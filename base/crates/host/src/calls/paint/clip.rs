@@ -42,6 +42,8 @@ struct Saved {
     clip: Option<Region>,
     meta: Option<Region>,
     attr: Vec<u8>,
+    /// 开着的、收了尾的路径（`Window/path_saved_*`）
+    path: Option<super::bitmap::path::Traced>,
 }
 
 /// 写进程序内存的 RECT
@@ -759,10 +761,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.memory.read(dc.attr, &mut attr) {
             return Status(0);
         }
+        let path = self.path_of(&dc);
         let level = {
             let mut clips = self.clips();
             let entry = clips.entry(dc.handle & 0xffff).or_default();
-            let saved = Saved { dc, clip: entry.clip.clone(), meta: entry.meta.clone(), attr };
+            let saved = Saved { dc, clip: entry.clip.clone(), meta: entry.meta.clone(), attr, path };
             entry.saved.push(saved);
             entry.saved.len()
         };
@@ -815,6 +818,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             kept.mirrored = saved.dc.mirrored;
             kept.justify = saved.dc.justify;
             kept.dash = saved.dc.dash;
+        }
+        if dc.tracing != Default::default() || saved.path.is_some() {
+            self.set_path(&dc, saved.dc.tracing, saved.path);
         }
         let left = self.clips().get(&(dc.handle & 0xffff)).map_or(0, |c| c.saved.len());
         self.write_save_level(&dc, left);

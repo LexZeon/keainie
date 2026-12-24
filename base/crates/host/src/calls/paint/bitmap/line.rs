@@ -10,6 +10,7 @@ use base_nt::path::{Path, PIXEL};
 use base_nt::region::Region;
 use base_nt::widen::Tip;
 
+use super::path::Tracing;
 use super::*;
 
 /// Wine 的 NtGdiPolyPolyDraw 第五个参数（ntgdi.h 的枚举，从 1 起）
@@ -207,10 +208,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         points.iter().map(at).collect()
     }
 
+    /// DC 的斜接上限（文档「SetMiterLimit」）
+    pub(super) fn miter_limit(&self, dc: &Dc) -> f64 {
+        f64::from(f32::from_bits(self.attr_color(dc, crate::wine::dc_attr::MITER_LIMIT)))
+    }
+
     /// 粗笔、两头不是圆的几何笔描一条路（设备坐标，28.4）：整条加宽成轮廓一起填，叠着的地方只画一次
     pub(super) fn draw_wide(&self, dc: &Dc, path: &Path, pen: &Pen) {
-        let limit = f32::from_bits(self.attr_color(dc, crate::wine::dc_attr::MITER_LIMIT));
-        let tip = Tip::of(pen, f64::from(limit));
+        let tip = Tip::of(pen, self.miter_limit(dc));
         let mut outline = Vec::new();
         path.figures.iter().for_each(|figure| tip.stroke(figure, &mut outline));
         let rows = self.pixels_of(dc).map_or((0, 0), |(_, (_, y), on)| (on.top - y, on.bottom - y));
@@ -226,8 +231,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.stroke(dc, around, |plot| region.rects().iter().for_each(|r| plot.fill(*r, pen.pixel)));
     }
 
-    /// 照 DC 的笔画一条路 `points`（细笔一段段画、虚线接着走；粗笔整条一起画，拐角只画一次），虚线节拍记回 DC
-    fn draw_path(&self, dc: &Dc, points: &[(i32, i32)]) {
+    /// 照 DC 的笔画一条路 `points`（细笔一段段画、虚线接着走；粗笔整条一起画，拐角只画一次），虚线节拍记回 DC。
+    /// `onward` 是接着当前位置画的（LineTo、PolylineTo）：开着路径时接在最后一个图形后面
+    fn draw_path(&self, dc: &Dc, points: &[(i32, i32)], onward: bool) {
+        if dc.tracing == Tracing::Open {
+            let mut path = if onward { Path::onward() } else { Path::default() };
+            for pair in self.corners_on(dc, points).windows(2) {
+                path.line(pair[0], pair[1]);
+            }
+            if !onward {
+                path.lift();
+            }
+            self.trace(dc, path);
+            return;
+        }
         let Some(pen) = self.pen_of(dc) else { return };
         if pen.is_null() || points.len() < 2 {
             return;
@@ -304,6 +321,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         self.set_position(&dc, (a.get(1) as u32 as i32, a.get(2) as u32 as i32));
         self.set_dash(&dc, 0);
+        self.lift_path(&dc);
         Status(1)
     }
 
@@ -312,7 +330,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
         let to = (a.get(1) as u32 as i32, a.get(2) as u32 as i32);
         let from = self.position(&dc);
-        self.draw_path(&dc, &[from, to]);
+        self.draw_path(&dc, &[from, to], true);
         self.set_position(&dc, to);
         Status(1)
     }
@@ -356,7 +374,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let Some(&last) = points.last() else { return Status(1) };
             let mut path = vec![self.position(&dc)];
             path.extend_from_slice(&points);
-            self.draw_path(&dc, &path);
+            self.draw_path(&dc, &path, true);
             self.set_position(&dc, last);
             return Status(1);
         }
@@ -366,7 +384,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.set_last_error(base_nt::class::ERROR_INVALID_PARAMETER);
                 return Status(0);
             }
-            self.poly_bezier(&dc, &points);
+            self.poly_bezier(&dc, &points, false);
             return Status(1);
         }
         if function == POLY_BEZIER_TO {
@@ -376,7 +394,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             let mut path = vec![self.position(&dc)];
             path.extend_from_slice(&points);
-            self.poly_bezier(&dc, &path);
+            self.poly_bezier(&dc, &path, true);
             self.set_position(&dc, points[points.len() - 1]);
             return Status(1);
         }
@@ -403,7 +421,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         for &c in &counts {
             let dc = self.find_dc(a.get(0)).unwrap_or(dc);
-            self.draw_path(&dc, &points[at..at + c as usize]);
+            self.draw_path(&dc, &points[at..at + c as usize], false);
             at += c as usize;
         }
         Status(1)
@@ -448,6 +466,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let r =
             Rect { left: at(1).min(at(3)), top: at(2).min(at(4)), right: at(1).max(at(3)), bottom: at(2).max(at(4)) };
         if r.left == r.right || r.top == r.bottom {
+            return Status(1);
+        }
+        if dc.tracing == Tracing::Open {
+            self.trace_rectangle(&dc, (r.left, r.top, r.right, r.bottom));
             return Status(1);
         }
         let pen = self.pen_of(&dc);

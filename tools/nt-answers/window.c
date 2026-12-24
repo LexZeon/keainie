@@ -445,6 +445,7 @@ static void where(const char *name)
 #include "w_through.h"
 #include "w_menua.h"
 #include "w_ansiwin.h"
+#include "w_path.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -666,6 +667,7 @@ second_half:
     probe_through();
     probe_ansiwin();
     probe_menua();
+    probe_path(); probe_path_more(); probe_path_left();
     printf("%s\tok\n", first ? "END" : "END_rest");
     return 0;
 }

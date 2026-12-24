@@ -9,6 +9,7 @@ use base_nt::path::{self as shape, Arc, Bounds, Path, Point, PIXEL};
 use base_nt::region::Region;
 
 use super::line::MOST_POINTS;
+use super::path::Tracing;
 use super::*;
 
 /// 文档「SetArcDirection」：AD_CLOCKWISE
@@ -32,9 +33,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Bounds::of(whole(p.0) + edge, whole(p.1), whole(q.0) + edge, whole(q.1))
     }
 
-    /// 填和描一条路（设备坐标）：先用画刷填里面、再用笔描边，虚线从头来
+    /// 填和描一条路（设备坐标）：先用画刷填里面、再用笔描边，虚线从头来。DC 的路径开着的不画，记下来
     pub(super) fn paint_path(&self, dc: &Dc, path: &Path, fill: bool, stroke: bool) {
         use crate::wine::dc_attr;
+        if dc.tracing == Tracing::Open {
+            self.trace(dc, path.clone());
+            return;
+        }
         let flat = dc.flat();
         if fill {
             self.fill_path_with(&flat, path);
@@ -107,6 +112,28 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         })
     }
 
+    /// 路径里的矩形（文档「Rectangle」）：不管什么笔，右、下都少 1 个像素（`Window/path_no_pen`），PS_INSIDEFRAME 的照样缩进来
+    pub(super) fn trace_rectangle(&self, dc: &Dc, sides: (i32, i32, i32, i32)) {
+        let space = dc.shape_space();
+        let whole = Self::device_bounds(&space, sides);
+        let more = if self.is_advanced(dc) { PIXEL } else { 0.0 };
+        let b = Bounds { right: whole.right + more, bottom: whole.bottom + more, ..whole }.stroked();
+        let mut path = Path::default();
+        path.rectangle(self.pen_of(dc).map_or(b, |pen| Self::inside_frame(b, &pen)));
+        // 从右往左的比画出来的再往右 1 个像素（`Window/path_rtl`）
+        let path = path.mapped(|(x, y)| (x + f64::from(dc.edge()) * PIXEL, y));
+        self.trace(dc, dc.on_device(Self::turned_round(dc, path, b)));
+    }
+
+    /// 从右往左的布局里，矩形、椭圆记进路径时上下倒着走（`Window/path_rtl`）；别的原样
+    fn turned_round(dc: &Dc, path: Path, b: Bounds) -> Path {
+        if dc.mirrored {
+            path.mapped(|(x, y)| (x, b.top + b.bottom - y))
+        } else {
+            path
+        }
+    }
+
     /// PS_INSIDEFRAME 的粗笔整个缩在外框里（文档「CreatePen」）
     fn inside_frame(b: Bounds, pen: &Pen) -> Bounds {
         if pen.style & 0xf != pen_line::PS_INSIDEFRAME || pen.thickness() < 2 {
@@ -128,6 +155,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if let Some(b) = self.outline_of(&dc.shape_space(), Self::sides(a, 1)) {
             let mut path = Path::default();
             path.ellipse(b);
+            if dc.tracing == Tracing::Open {
+                path = Self::turned_round(&dc, path, b);
+            }
             self.paint_path(&dc, &dc.on_device(path), true, true);
         }
         Status(1)
@@ -167,7 +197,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let space = dc.shape_space();
         let whole = Self::device_bounds(&space, Self::sides(a, 2));
         let fill = matches!(kind, Arc::Chord | Arc::Pie);
-        if whole.is_empty() || !fill && !self.has_pen(&dc) && kind != Arc::To {
+        let unseen = !fill && !self.has_pen(&dc) && kind != Arc::To && dc.tracing != Tracing::Open;
+        if whole.is_empty() || unseen {
             return Status(1);
         }
         let b = self.outline_of(&space, Self::sides(a, 2)).unwrap_or(whole);
@@ -175,7 +206,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let ends = (Self::device_point(&space, (x0, y0)), Self::device_point(&space, (x1, y1)));
         // 方向是看上去的方向，y 朝上的不反过来（`Window/sh_map_up` 的 arc），从右往左的反过来（`Window/sc_rtl_0` 的 arc）
         let clockwise = (self.attr_color(&dc, crate::wine::dc_attr::ARC_DIRECTION) == AD_CLOCKWISE) != dc.mirrored;
-        let mut path = Path::default();
+        let mut path = if kind == Arc::To { Path::onward() } else { Path::default() };
         let end = path.arc(kind, b, whole, ends, clockwise, Self::device_point(&space, self.position(&dc)));
         self.paint_path(&dc, &dc.on_device(path), fill, true);
         if kind == Arc::To {
@@ -200,7 +231,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let space = if dc.map.is_some() { dc.flat() } else { dc };
         let center = Self::device_point(&space, (a.get(1) as u32 as i32, a.get(2) as u32 as i32));
         let from = Self::device_point(&space, self.position(&dc));
-        let mut path = Path::default();
+        let mut path = Path::onward();
         let end = path.angle_arc(center, f64::from(radius) * PIXEL, degrees(4), degrees(5), from);
         self.paint_path(&dc, &dc.sent_to_device(path), false, true);
         self.move_to_end(&dc, &space, end);
@@ -216,15 +247,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.paint_path(dc, &path, true, true);
     }
 
-    /// 从 `points` 的头一点起，每三个点一段贝塞尔（文档「PolyBezier」）
-    pub(super) fn poly_bezier(&self, dc: &Dc, points: &[(i32, i32)]) {
+    /// 从 `points` 的头一点起，每三个点一段贝塞尔（文档「PolyBezier」）；`onward` 是接着当前位置画的（PolyBezierTo）
+    pub(super) fn poly_bezier(&self, dc: &Dc, points: &[(i32, i32)], onward: bool) {
+        let points = self.corners_on(dc, points);
         let Some((&start, rest)) = points.split_first() else { return };
-        let mut path = Path::default();
-        let mut from = Self::device_point(dc, start);
-        for [a, b, to] in rest.as_chunks::<3>().0 {
-            let [a, b, to] = [*a, *b, *to].map(|p| Self::device_point(dc, p));
+        let mut path = if onward { Path::onward() } else { Path::default() };
+        let mut from = start;
+        for &[a, b, to] in rest.as_chunks::<3>().0 {
             path.curve(from, a, b, to);
             from = to;
+        }
+        if !onward {
+            path.lift();
         }
         self.paint_path(dc, &path, false, true);
     }
@@ -246,10 +280,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(base_nt::class::ERROR_INVALID_PARAMETER);
             Status(0)
         };
-        let start = Self::device_point(&dc, self.position(&dc));
-        let at = |i: usize| Self::device_point(&dc, points[i]);
-        let mut path = Path::default();
+        if count == 0 {
+            return Status(1);
+        }
+        let start = self.corners_on(&dc, &[self.position(&dc)])[0];
+        let places = self.corners_on(&dc, &points);
+        let at = |i: usize| places[i];
+        let moves = kinds[0] & !shape::PT_CLOSEFIGURE == shape::PT_MOVETO;
+        let mut path = if moves { Path::default() } else { Path::onward() };
         let (mut from, mut first) = (start, start);
+        // 这个图形从哪一点起、是不是刚合上：路径里合上以后当前位置回到起点（`Window/path_polydraw`），平常画的停在最后一点
+        let (mut begins, mut closed) = (None, false);
         let mut i = 0;
         while i < kinds.len() {
             let mut last = i;
@@ -257,6 +298,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 shape::PT_MOVETO => {
                     path.lift();
                     first = at(i);
+                    begins = Some(points[i]);
                 }
                 shape::PT_LINETO => path.line(from, at(i)),
                 shape::PT_BEZIERTO if kinds.len() - i >= 3 => {
@@ -270,15 +312,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 _ => return bad(),
             }
             from = at(last);
-            if kinds[last] & shape::PT_CLOSEFIGURE != 0 {
+            closed = kinds[last] & shape::PT_CLOSEFIGURE != 0;
+            if closed {
                 path.close();
                 from = first;
             }
             i = last + 1;
         }
         self.paint_path(&dc, &path, false, true);
-        if let Some(&last) = points.last() {
-            self.set_position(&dc, last);
+        match (begins, points.last()) {
+            (Some(begins), _) if closed && dc.tracing == Tracing::Open => self.set_position(&dc, begins),
+            // 从当前位置起的图形合上：当前位置不动
+            (None, _) if closed && dc.tracing == Tracing::Open => {}
+            (_, Some(&last)) => self.set_position(&dc, last),
+            _ => {}
         }
         Status(1)
     }

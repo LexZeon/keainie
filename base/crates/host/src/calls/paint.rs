@@ -82,6 +82,8 @@ struct Dc {
     justify: (i32, i32),
     /// 去不去掉子窗口：GetDCEx 不照窗口样式（没有 DCX_USESTYLE）的照它的标志，None 是照样式（WS_CLIPCHILDREN）
     clip_children: Option<bool>,
+    /// 路径（BeginPath）到哪一步了；记下的在 [`State::paths`]
+    tracing: bitmap::path::Tracing,
 }
 
 /// 一个顶层窗口的画面和上屏用的缓冲
@@ -117,6 +119,8 @@ pub(super) struct State {
     tiles: std::sync::Mutex<HashMap<u32, (std::sync::Arc<Tile>, bool)>>,
     /// DC 表里第几项 → 它的裁剪和存起来的几份（[`clip::Clipping`]）
     clips: std::sync::Mutex<HashMap<u32, clip::Clipping>>,
+    /// DC 表里第几项 → 开着的、收了尾的路径（只有 [`Dc::tracing`] 说有的才有）
+    paths: std::sync::Mutex<HashMap<u32, bitmap::path::Traced>>,
     /// 有 DC 叫过记画过的范围（没有的话画的路不用看下面那一格）
     noting: std::sync::atomic::AtomicBool,
     /// LockWindowUpdate 锁着哪个窗口
@@ -287,6 +291,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             mirrored: false,
             justify: (0, 0),
             clip_children: None,
+            tracing: Default::default(),
         };
         drop(gdi);
         let visible = if memory {
@@ -312,6 +317,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         self.forget_clipping(&dc);
         self.forget_drawn(&dc);
+        if dc.tracing != Default::default() {
+            self.set_path(&dc, Default::default(), None);
+        }
         self.paint.adjustments.lock().unwrap_or_else(PoisonError::into_inner).remove(&(dc.handle & 0xffff));
         self.dcs().remove(&(dc.handle & 0xffff));
         let removed =

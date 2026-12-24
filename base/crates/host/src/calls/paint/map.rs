@@ -89,6 +89,18 @@ impl Dc {
         }
     }
 
+    /// 设备坐标的一点（28.4）换回逻辑坐标，四舍五入（文档「GetPath」）
+    pub(super) fn logical_fixed(&self, (x, y): Point) -> (i32, i32) {
+        let round = |v: f64| (v + 0.5).floor() as i32;
+        match self.map.as_ref().and_then(Xform::back) {
+            Some(back) => {
+                let (x, y) = back.apply((x / PIXEL, y / PIXEL));
+                (round(x), round(y))
+            }
+            None => (round(x / PIXEL).wrapping_sub(self.shift.0), round(y / PIXEL).wrapping_sub(self.shift.1)),
+        }
+    }
+
     /// 一个逻辑单位横着、竖着是几个像素
     pub(super) fn scale(&self) -> (f64, f64) {
         self.map.map_or((1.0, 1.0), |m| m.scale())
@@ -516,6 +528,7 @@ mod tests {
             world: None,
             mirrored,
             justify: (0, 0),
+            tracing: Default::default(),
         }
     }
 

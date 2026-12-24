@@ -20,6 +20,7 @@ mod font_files;
 mod glyph;
 mod icon;
 mod line;
+pub(super) mod path;
 mod shape;
 mod stretch;
 mod table;

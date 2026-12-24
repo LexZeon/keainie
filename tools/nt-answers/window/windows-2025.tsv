@@ -3896,3 +3896,119 @@ Window/ansiwin_wide_send_null	unicode=1 W=0,0: A=0,0: A3=0: sendA=0 sendW=0
 Window/ansiwin_wide_made_w	unicode=1 W=3,3:78.4e2d.20ac. A=3,3:78.3f.80. A3=2:78.3f. sendA=3 sendW=3
 Window/poplook_tall	 top=0 less=2
 Window/poplook_tall_own	 m2 top=0 less=6
+Window/path_rect	n=4:39,5/6 10,5/2 10,29/2 39,29/3 at=7,9
+Window/path_ellipse	n=13:39,16/6 39,9/4 31,3/4 21,3/4 11,3/4 3,9/4 3,16/4 3,23/4 11,29/4 21,29/4 31,29/4 39,23/4 39,16/5 at=7,9
+Window/path_round	n=16:39,7/6 39,5/4 37,3/4 34,3/4 8,3/2 5,3/4 3,5/4 3,7/4 3,25/2 3,27/4 5,29/4 8,29/4 34,29/2 37,29/4 39,27/4 39,25/5 at=7,9
+Window/path_arc	n=7:38,12/6 36,7/4 29,3/4 21,3/4 15,3/4 10,5/4 7,8/4 at=7,9
+Window/path_arc_to	n=9:7,9/6 38,12/2 36,7/4 29,3/4 21,3/4 15,3/4 10,5/4 7,8/4 1,1/2 at=1,1
+Window/path_chord	n=7:38,12/6 36,7/4 29,3/4 21,3/4 15,3/4 10,5/4 7,8/5 at=7,9
+Window/path_pie	n=10:38,12/6 36,7/4 29,3/4 21,3/4 15,3/4 10,5/4 7,8/4 21,16/3 7,9/6 1,1/2 at=1,1
+Window/path_angle	n=9:7,9/6 45,27/2 44,20/4 37,15/4 30,15/4 28,15/4 27,15/4 25,16/4 1,1/2 at=1,1
+Window/path_lines	n=6:7,9/6 20,9/2 20,9/2 30,12/2 30,12/6 40,40/2 at=2,2
+Window/path_close_twice	n=5:7,9/6 20,9/2 20,30/3 20,30/6 5,5/3 at=5,5
+Window/path_shape_between	n=8:7,9/6 20,9/2 4,1/6 1,1/2 1,4/2 4,4/3 20,9/6 30,30/2 at=30,30
+Window/path_bezier	n=6:10,5/6 20,25/4 30,1/4 40,20/4 7,9/6 50,50/2 at=50,50
+Window/path_bezier_to	n=7:7,9/6 10,5/4 20,25/4 30,1/4 50,50/2 10,5/2 20,25/2 at=20,25
+Window/path_polyline	n=7:7,9/6 3,3/2 10,5/6 20,25/2 30,1/2 3,3/6 50,50/2 at=50,50
+Window/path_polydraw	n=8:7,9/6 3,3/2 10,5/2 20,25/6 30,1/2 40,20/3 20,25/6 50,50/2 at=50,50
+Window/path_polydraw_curve	n=6:10,5/6 20,25/4 30,1/4 40,20/5 10,5/6 50,50/2 at=50,50
+Window/path_other_calls	n=2:7,9/6 3,3/2 at=3,3
+Window/path_drawn_inside	patblt=0 pixel=0
+Window/path_no_pen	n=26:39,5/6 10,5/2 10,29/2 39,29/3 38,16/6 38,9/4 30,3/4 21,3/4 11,3/4 3,9/4 3,16/4 3,23/4 11,28/4 21,28/4 30,28/4 38,23/4 38,16/5 37,12/6 35,6/4 28,3/4 21,3/4 15,3/4 10,5/4 6,8/4 7,9/6 1,1/2 at=1,1
+Window/path_inside_pen	n=4:37,8/6 13,8/2 13,27/2 37,27/3 at=7,9
+Window/path_advanced	n=17:40,5/6 10,5/2 10,30/2 40,30/3 40,17/6 40,9/4 32,3/4 22,3/4 11,3/4 3,9/4 3,17/4 3,24/4 11,30/4 22,30/4 32,30/4 40,24/4 40,17/5 at=7,9
+Window/path_half	n=6:40,6/6 10,6/2 10,30/2 40,30/3 7,9/6 21,21/2 at=21,21
+Window/path_turned	n=6:40,5/6 10,5/2 10,30/2 40,30/3 7,9/6 20,20/2 at=20,20
+Window/path_turned_back	n=6:50,35/6 32,11/2 12,26/2 30,50/3 27,11/6 26,28/2 at=20,20
+Window/path_moved_origin	n=4:15,15/6 15,15/2 20,20/6 20,30/2 at=20,30
+Window/path_origin_back	n=4:20,20/6 20,20/2 25,25/6 25,35/2 at=20,30
+Window/path_text	n=12:4,23/6 4,6/2 6,6/2 6,23/2 4,23/3 10,23/6 10,6/2 12,6/2 12,21/2 20,21/2 20,23/2 10,23/3 at=7,9
+Window/path_text_opaque	n=9:2,2/6 8,2/2 8,29/2 2,29/3 4,23/6 4,6/2 6,6/2 6,23/2 4,23/3 at=7,9
+Window/path_text_rect	n=0 at=7,9
+Window/path_text_empty	n=0 at=7,9
+Window/path_text_cp	n=7:9,9/6 9,-8/2 11,-8/2 11,9/2 9,9/3 13,9/6 60,50/2 at=60,50
+Window/path_saved_ended	n=3:5,5/6 9,9/2 20,9/2 at=20,9
+Window/path_restored	restore=1 get=-1 end=1
+Window/path_restored_ended	n=3:5,5/6 9,9/2 30,30/2 at=30,30
+Window/path_saved_filled	gone=-1 back=5
+Window/path_star_fill	ok=1 after=-1 hash=21b6505 ink=899 box=4,3,75,54 7f00000 fffffff0001ffff ff000001fe0 1fff03ffe00 1f8000000fe0
+Window/path_star_fill_winding	ok=1 after=-1 hash=83257605 ink=1296 box=4,3,75,54 7f00000 fffffffffffffff fffffffffe0 1fffffffe00 1f8000000fe0
+Window/path_star_stroke	ok=1 after=-1 hash=319146f1 ink=288 box=4,2,76,55 8100000 fffffffffffffff 81000001030 10008600200 20c000000820
+Window/path_star_both	ok=1 after=-1 hash=7fbc58f1 ink=1018 box=4,2,76,55 ff00000 fffffffffffffff ff000001ff0 1fff87ffe00 3fc000000fe0
+Window/path_star_wide	ok=1 after=-1 hash=fbc6cd1b ink=1422 box=2,0,78,57 3f7c0000 3fffffffffffffff fffe0000ffff 7c0fffe0fc0 fffc0000fff8
+Window/path_star_wide_fill	ok=1 after=-1 hash=c4a7521b ink=1679 box=2,0,78,57 3ffc0000 3fffffffffffffff fffe0000ffff 7ffffffffc0 fffc0000fff8
+Window/path_star_xor	ok=1 after=-1 hash=55d3020e ink=899 box=4,3,75,54 7f00000 fffffff0001ffff ff000001fe0 1fff03ffe00 1f8000000fe0
+Window/path_star_clipped	ok=1 after=-1 hash=f448e205 ink=284 box=20,10,49,39 7f00000 fff0001c000 ff000000000 0 0
+Window/path_region	kind=3 box=4,3,76,55 size=1328 after=-1 ink=899 box=4,3,75,54 7f00000 fffffff0001ffff ff000001fe0 1fff03ffe00 1f8000000fe0
+Window/path_clip	ok=1 after=-1 ink=899 box=4,3,75,54 7f00000 fffffff0001ffff ff000001fe0 1fff03ffe00 1f8000000fe0
+Window/path_clip_line	ok=1 kind=1 empty=0,2 region=0,57005
+Window/path_bad_dc	begin=0,6 end=0,6 get=-1,87 fill=0,6 abort=0,6
+Window/path_in_rect	ok=1 hash=47270885 ink=696 box=20,5,48,28 fffffff8000 fffffff8000 0 0 0 clip=1:20,5,49,29 rgn=48:20,5,49,29/1
+Window/path_in_lines	ok=1 hash=47270885 ink=696 box=20,5,48,28 fffffff8000 fffffff8000 0 0 0 clip=1:20,5,49,29 rgn=48:20,5,49,29/1
+Window/path_in_open_lines	ok=1 hash=47270885 ink=696 box=20,5,48,28 fffffff8000 fffffff8000 0 0 0 clip=1:20,5,49,29 rgn=48:20,5,49,29/1
+Window/path_in_polygon	ok=1 hash=47270885 ink=696 box=20,5,48,28 fffffff8000 fffffff8000 0 0 0 clip=1:20,5,49,29 rgn=48:20,5,49,29/1
+Window/path_in_diamond	ok=1 hash=2ac4a6ed ink=200 box=20,11,39,29 0 fffff000000 0 0 0 clip=1:20,11,40,30 rgn=336:29,11,31,12 28,12,32,13 27,13,33,14 26,14,34,15 25,15,35,16 24,16,36,17/19
+Window/path_in_slant	ok=1 hash=659a15bd ink=600 box=10,5,49,24 7ffffffe00000 3fffffff0000 0 0 0 clip=1:10,5,50,25 rgn=208:10,5,40,6 11,6,41,8 12,8,42,10 13,10,43,12 14,12,44,14 15,14,45,16/11
+Window/path_in_ellipse	ok=1 hash=d06ff939 ink=716 box=3,4,38,28 3fffffff8000000 7fffffffc000000 0 0 0 clip=1:3,4,39,29 rgn=336:14,4,29,5 12,5,31,6 10,6,33,7 9,7,34,8 8,8,35,9 7,9,36,10/19
+Window/path_in_ellipse_even	ok=1 hash=d050567d ink=810 box=21,11,58,36 0 7ffffffffc0 1ffffffff80 0 0 clip=1:21,11,59,37 rgn=336:33,11,47,12 30,12,50,13 28,13,52,14 26,14,54,15 25,15,55,16 24,16,56,17/19
+Window/path_in_round	ok=1 hash=ccda7ae8 ink=917 box=3,3,38,28 1ffffffffe000000 1ffffffffe000000 0 0 0 clip=1:3,3,39,29 rgn=128:8,3,35,4 5,4,38,5 4,5,39,7 3,7,39,26 4,26,39,28 5,28,38,29/6
+Window/path_in_rects	ok=1 hash=257379f2 ink=705 box=20,5,48,48 ffc01ff8000 ffc01ff8000 3fe000000 3fe000000 0 clip=1:20,5,49,49 rgn=96:20,5,49,10 20,10,30,29 39,10,49,29 30,29,39,49/4
+Window/path_in_rect_no_pen	ok=1 hash=47270885 ink=696 box=20,5,48,28 fffffff8000 fffffff8000 0 0 0 clip=1:20,5,49,29 rgn=48:20,5,49,29/1
+Window/path_in_ellipse_no_pen	ok=1 hash=b3dd6a29 ink=692 box=3,3,38,28 7fffffff8000000 7fffffff8000000 0 0 0 clip=1:3,3,39,29 rgn=336:19,3,23,4 14,4,28,5 12,5,30,6 9,6,33,7 8,7,34,8 7,8,35,9/19
+Window/path_round_no_pen	n=16:38,7/6 38,4/4 36,3/4 33,3/4 8,3/2 5,3/4 3,4/4 3,7/4 3,25/2 3,27/4 5,28/4 8,28/4 33,28/2 36,28/4 38,27/4 38,25/5 at=7,9
+Window/path_chord_no_pen	n=7:37,12/6 35,6/4 28,3/4 21,3/4 15,3/4 10,5/4 6,8/5 at=7,9
+Window/path_stroke_no_pen	ok=1 after=-1 ink=0 box=99,99,-1,-1 0 0 0 0 0
+Window/path_fill_no_brush	ok=1 after=-1 ink=0 box=99,99,-1,-1 0 0 0 0 0
+Window/path_both_no_brush	ok=1 after=-1 ink=106 box=20,5,49,29 80000004000 80000004000 0 0 0
+Window/path_in_rect_advanced	ok=1 hash=dac641ab ink=750 box=20,5,49,29 fffffffc000 fffffffc000 0 0 0 clip=1:20,5,50,30 rgn=48:20,5,50,30/1
+Window/path_rect_wide_pen	n=4:39,5/6 10,5/2 10,29/2 39,29/3 at=7,9
+Window/path_empty_shapes	n=2:7,9/6 3,3/2 at=3,3
+Window/path_empty_shapes_ok	1,1
+Window/path_tiny_shapes	n=17:10,5/6 10,5/2 10,5/2 10,5/3 20,5/6 20,5/4 20,5/4 20,5/4 20,5/4 20,5/4 20,5/4 20,5/4 20,5/4 20,5/4 20,5/4 20,5/4 20,5/5 at=7,9
+Window/path_tiny_shapes_ok	1,1
+Window/path_poly_polyline	n=7:1,1/6 9,9/2 20,1/6 20,9/2 30,9/2 7,9/6 3,3/2 at=3,3
+Window/path_move_only	n=0 at=20,20
+Window/path_close_first	n=2:7,9/6 20,20/2 at=20,20
+Window/path_close_first_ok	1
+Window/path_empty	flatten=1 widen=1 stroke=1 after=-1 both=1
+Window/path_clip_fresh	1,57005:2:20,5,49,29 1,57005:2:0,0,80,60 1,57005:3:0,0,80,60 1,57005:3:0,0,80,60 1,57005:2:20,5,49,29
+Window/path_line_0	ok=1 hash=ce728ff ink=90 box=5,10,60,40 7fffe07fffe07f8 6000008 8 8 0
+Window/path_line_1	ok=1 hash=6e34ac49 ink=520 box=4,8,61,41 ffffffffffffffc 1fe0003c 78001f83c 7c 0
+Window/path_line_2	ok=1 hash=6e34ac49 ink=520 box=4,8,61,41 ffffffffffffffc 1fe0003c 78001f83c 7c 0
+Window/path_rtl	n=19:19,29/6 48,29/2 48,5/2 19,5/3 7,9/6 15,9/2 3,16/6 3,23/4 11,29/4 21,29/4 31,29/4 39,23/4 39,16/4 39,9/4 31,3/4 21,3/4 11,3/4 3,9/4 3,16/5 at=15,9
+Window/path_rtl_back	n=19:60,29/6 31,29/2 31,5/2 60,5/3 72,9/6 64,9/2 76,16/6 76,23/4 68,29/4 58,29/4 48,29/4 40,23/4 40,16/4 40,9/4 48,3/4 58,3/4 68,3/4 76,9/4 76,16/5 at=15,9
+Window/path_zoom	n=11:7,9/6 11,21/2 9,3/6 3,3/2 3,9/2 9,9/3 11,21/6 1,1/4 9,9/4 20,1/4 5,5/2 at=5,5
+Window/path_zoom_back	n=11:11,14/6 17,32/2 14,5/6 5,5/2 5,14/2 14,14/3 17,32/6 2,2/4 14,14/4 30,2/4 8,8/2 at=5,5
+Window/path_text_o	n=55:3,17/6 3,14/4 4,13/4 5,11/4 6,11/4 7,10/4 9,10/4 10,10/4 11,11/4 12,12/4 14,13/4 14,14/4 14,16/4 14,18/4 14,19/4 13,20/4 13,21/4 12,22/4 11,22/4 10,23/4 10,23/4 9,23/4 7,23/4 6,23/4 5,21/4 4,20/4 3,19/4 3,17/4 3,17/3 5,17/6 5,18/4 5,19/4 6,20/4 7,21/4 8,21/4 9,21/4 10,21/4 10,21/4 11,20/4 12,19/4 12,18/4 12,16/4 12,15/4 12,14/4 11,13/4 10,12/4 10,12/4 9,12/4 8,12/4 7,12/4 6,13/4 5,14/4 5,15/4 5,17/4 5,17/3 at=7,9
+Window/path_text_ok	1
+Window/path_text_i	n=10:4,8/6 4,6/2 6,6/2 6,8/2 4,8/3 4,23/6 4,10/2 6,10/2 6,23/2 4,23/3 at=7,9
+Window/path_text_glyph	n=5:4,23/6 4,6/2 6,6/2 6,23/2 4,23/3 at=7,9
+Window/path_text_dx	n=10:4,23/6 4,6/2 6,6/2 6,23/2 4,23/3 24,23/6 24,6/2 26,6/2 26,23/2 24,23/3 at=7,9
+Window/path_text_opaque_rect	n=9:1,1/6 30,1/2 30,20/2 1,20/3 4,23/6 4,6/2 6,6/2 6,23/2 4,23/3 at=7,9
+Window/path_text_opaque_rect_ok	1 ink=520 box=4,8,61,41 ffffffffffffffc 1fe0003c 78001f83c 7c 0
+Window/path_text_clipped	n=0 at=7,9
+Window/path_text_clipped_ok	1
+Window/path_text_no_rect	n=5:4,23/6 4,6/2 6,6/2 6,23/2 4,23/3 at=7,9
+Window/path_text_no_rect_ok	1
+Window/path_text_fill	ok=1 n=0 ink=551 box=1,1,29,19 7ffffffc00000000 0 0 0 0
+Window/path_text_right	n=5:36,34/6 36,17/2 38,17/2 38,34/2 36,34/3 at=7,9
+Window/path_text_raster	n=0 at=7,9
+Window/path_text_raster_ok	1
+Window/path_text_lined	n=13:4,23/6 4,6/2 6,6/2 6,23/2 4,23/3 2,26/6 8,26/2 8,28/2 2,28/3 2,17/6 8,17/2 8,18/2 2,18/3 at=7,9
+Window/path_text_turned	n=5:43,38/6 26,38/2 26,36/2 43,36/2 43,38/3 at=7,9
+Window/path_text_bold_italic	n=5:3,24/6 6,7/2 9,7/2 6,24/2 3,24/3 at=7,9
+Window/path_left_bad_mode	ok=0 n=4
+Window/path_left_empty	clip=0 n=-1 region=0 n=-1 line=1,1 n=-1
+Window/path_left_text_0	ok=1 n=0 ink=0 box=99,99,-1,-1 0 0 0 0 0
+Window/path_left_text_1	ok=1 n=0 ink=0 box=99,99,-1,-1 0 0 0 0 0
+Window/path_left_text_2	ok=1 n=5 ink=0 box=99,99,-1,-1 0 0 0 0 0
+Window/path_left_both_backs	n=13:1,1/6 30,1/2 30,20/2 1,20/3 2,2/6 8,2/2 8,29/2 2,29/3 4,23/6 4,6/2 6,6/2 6,23/2 4,23/3 at=7,9
+Window/path_left_wide_back	n=14:2,2/6 20,2/2 20,29/2 2,29/3 4,23/6 4,6/2 6,6/2 6,23/2 4,23/3 13,23/6 13,6/2 15,6/2 15,23/2 13,23/3 at=7,9
+Window/path_left_space_back	n=4:2,2/6 9,2/2 9,29/2 2,29/3 at=7,9
+Window/path_left_raster_back	n=0 at=7,9
+Window/path_left_widen_0	ok=1,57005 n=6
+Window/path_left_widen_1	ok=1,57005 n=6
+Window/path_left_widen_2	ok=1,57005 n=8
+Window/path_left_widen_3	ok=1,57005 n=6
+Window/path_left_zoomed_curve	hash=858404ee ink=2707 box=0,0,79,59 200000000007ff 40007ff 7ff ffffffffffffffff ffffffffffffffff
+Window/path_left_zoomed_stroke	hash=858404ee ink=2707 box=0,0,79,59 200000000007ff 40007ff 7ff ffffffffffffffff ffffffffffffffff

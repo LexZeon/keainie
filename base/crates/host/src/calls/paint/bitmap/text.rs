@@ -390,6 +390,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let fore = pixel(self.attr_color(&dc, dc_attr::TEXT_COLOR));
         let opaque = self.attr_word(&dc, dc_attr::BACKGROUND_MODE) == OPAQUE;
 
+        // 路径开着：记轮廓；带 ETO_CLIPPED 矩形的、点阵字体的什么也不记、不画，只涂矩形的（一个字也没有）照样上屏
+        // （`Window/path_text_*`、`path_left_text_*`）
+        if dc.tracing == path::Tracing::Open && count > 0 {
+            let clipped = rect.is_some() && flags & text::ETO_CLIPPED != 0;
+            if !clipped && !crate::fonts::is_raster(&chosen.name) {
+                let placed = path::Placed { laid: &laid, widths: &widths, cell, baseline: top + sized.ascent };
+                self.trace_text(&dc, &chosen, rect, &placed, opaque);
+            }
+            self.lift_path(&dc);
+            return Status(1);
+        }
+
         let smooth = chosen.main.sized.ppem > 0
             && lf_quality(&self.object_of(dc.font)) != text::NONANTIALIASED_QUALITY
             && self.has_grays(&dc);
