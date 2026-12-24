@@ -24,46 +24,76 @@ const OPAQUE: u32 = 2;
 /// 一次最多多少个字（再多答失败）
 const MOST_CHARACTERS: usize = 1 << 20;
 
-/// 排好的一串字（`laid`，每个字多宽 `widths`，一共 `width`）画成透明度：字格左上角是 (0, 0)，每个字从字格左边几个像素起，
-/// 照用哪个字体分段画。一个字形也没有、CoreText 装不上答 None
-pub(super) fn text_mask(
-    chosen: &Chosen,
-    laid: &[(usize, u16, i32)],
-    widths: &[i32],
-    width: i32,
-    smooth: bool,
-) -> Option<glyphs::Mask> {
-    let sized = chosen.sized();
-    let mut runs: Vec<(usize, Vec<(u16, i32)>)> = Vec::new();
-    let mut at = 0i32;
-    for (l, w) in laid.iter().zip(widths) {
-        if l.1 != 0 || l.2 != 0 {
-            match runs.last_mut() {
-                Some(run) if run.0 == l.0 => run.1.push((l.1, at)),
-                _ => runs.push((l.0, vec![(l.1, at)])),
+/// 排好的一串字要画的：照用哪个字体分好段的字形（每个离字格左边几个像素），和会画到哪（字格左上角是 (0, 0)）
+struct Ink<'a> {
+    chosen: &'a Chosen,
+    runs: Vec<(usize, Vec<(u16, i32)>)>,
+    reach: Rect,
+}
+
+impl<'a> Ink<'a> {
+    /// `laid` 每个字多宽 `widths`，一共 `width`。一个字形也没有答 None
+    fn new(chosen: &'a Chosen, laid: &[(usize, u16, i32)], widths: &[i32], width: i32) -> Option<Ink<'a>> {
+        let mut runs: Vec<(usize, Vec<(u16, i32)>)> = Vec::new();
+        let mut at = 0i32;
+        for (l, w) in laid.iter().zip(widths) {
+            if l.1 != 0 || l.2 != 0 {
+                match runs.last_mut() {
+                    Some(run) if run.0 == l.0 => run.1.push((l.1, at)),
+                    _ => runs.push((l.0, vec![(l.1, at)])),
+                }
             }
+            at = at.saturating_add(*w);
         }
-        at = at.saturating_add(*w);
+        let ppem = runs.iter().map(|r| chosen.picked(r.0).sized.ppem).max()?;
+        Some(Ink { chosen, runs, reach: glyphs::reach(ppem, width, chosen.sized().height()) })
     }
-    let ranges: Vec<glyphs::Run> = runs
-        .iter()
-        .map(|(which, g)| {
-            let p = chosen.picked(*which);
-            glyphs::Run {
-                postscript: &p.postscript,
-                // 再大的蒙版放不下，画出来也没意义
-                ppem: p.sized.ppem.min(2048),
-                slant: p.sized.slant,
-                bold: p.sized.bold,
-                stretch: p.face.stretch(&p.sized),
-                glyphs: g,
-            }
-        })
-        .collect();
-    if ranges.is_empty() {
-        return None;
+
+    /// 画成透明度，只画 `visible`（字格左上角是 (0, 0)）里的：大字号的整个字比画布大得多，看不见的不占地方。
+    /// 都看不见、CoreText 装不上、看得见的还是太大答 None
+    fn mask(&self, visible: &Rect, smooth: bool) -> Option<glyphs::Mask> {
+        let runs: Vec<glyphs::Run> = self
+            .runs
+            .iter()
+            .map(|(which, g)| {
+                let p = self.chosen.picked(*which);
+                glyphs::Run {
+                    postscript: &p.postscript,
+                    ppem: p.sized.ppem,
+                    slant: p.sized.slant,
+                    bold: p.sized.bold,
+                    stretch: p.face.stretch(&p.sized),
+                    glyphs: g,
+                }
+            })
+            .collect();
+        glyphs::draw(&runs, self.chosen.sized().ascent, &intersect(&self.reach, visible), smooth)
     }
-    glyphs::draw(&ranges, sized.ascent, width, sized.height(), smooth)
+
+    /// 会画到的那块，字格左上角在 (`left`, `top`)
+    fn bounds(&self, left: i32, top: i32) -> Rect {
+        let r = &self.reach;
+        Rect {
+            left: left.saturating_add(r.left),
+            top: top.saturating_add(r.top),
+            right: left.saturating_add(r.right),
+            bottom: top.saturating_add(r.bottom),
+        }
+    }
+}
+
+/// 现在能画的那块，换成字格左上角（DC 坐标 (`left`, `top`)）是 (0, 0) 的坐标
+fn visible_from(plot: &Plot, left: i32, top: i32) -> Rect {
+    let back = |v: i32, shift: i32, from: i32| {
+        (i64::from(v) - i64::from(shift) - i64::from(from)).clamp(i32::MIN.into(), i32::MAX.into()) as i32
+    };
+    let (c, (dx, dy)) = (&plot.clip, plot.shift);
+    Rect {
+        left: back(c.left, dx, left),
+        top: back(c.top, dy, top),
+        right: back(c.right, dx, left),
+        bottom: back(c.bottom, dy, top),
+    }
 }
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
@@ -83,14 +113,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let widths: Vec<i32> = laid.iter().map(|l| l.2).collect();
         let width: i32 = widths.iter().sum();
         let sized = *chosen.sized();
-        let Some(mask) = text_mask(&chosen, &laid, &widths, width, true) else { return width };
+        let Some(ink) = Ink::new(&chosen, &laid, &widths, width) else { return width };
         let fore = pixel(color);
-        let bounds = Rect {
-            left: x + mask.left,
-            top: y + mask.top,
-            right: x + mask.left + mask.width as i32,
-            bottom: (y + mask.top + mask.height as i32).max(y + sized.height()),
-        };
         // 下划线在基线下一行，从那个字的左边到右边
         let line = underline.and_then(|i| {
             let start: i32 = widths.get(..i)?.iter().sum();
@@ -101,10 +125,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 bottom: y + sized.ascent + 2,
             })
         });
-        self.plot_on(dc, bounds, 0xf0, |plot: &mut Plot| {
-            for (i, row) in mask.alpha.chunks_exact(mask.width).enumerate() {
-                for (j, &cover) in row.iter().enumerate() {
-                    plot.cover(x + mask.left + j as i32, y + mask.top + i as i32, fore, cover);
+        self.plot_on(dc, ink.bounds(x, y), 0xf0, |plot: &mut Plot| {
+            if let Some(mask) = ink.mask(&visible_from(plot, x, y), true) {
+                for (i, row) in mask.alpha.chunks_exact(mask.width).enumerate() {
+                    for (j, &cover) in row.iter().enumerate() {
+                        plot.cover(x + mask.left + j as i32, y + mask.top + i as i32, fore, cover);
+                    }
                 }
             }
             if let Some(r) = line {
@@ -300,19 +326,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let opaque = self.attr_word(&dc, dc_attr::BACKGROUND_MODE) == OPAQUE;
 
         let smooth = chosen.main.sized.ppem > 0 && lf_quality(&self.object_of(dc.font)) != text::NONANTIALIASED_QUALITY;
-        let mask = text_mask(&chosen, &laid, &widths, width, smooth);
+        let ink = Ink::new(&chosen, &laid, &widths, width);
 
         let mut bounds = cell;
         if let Some(r) = rect {
             bounds = if is_empty(&bounds) { r } else { bounds.union(r) };
         }
-        if let Some(m) = &mask {
-            let r = Rect {
-                left: left + m.left,
-                top: top + m.top,
-                right: left + m.left + m.width as i32,
-                bottom: top + m.top + m.height as i32,
-            };
+        if let Some(ink) = &ink {
+            let r = ink.bounds(left, top);
             bounds = if is_empty(&bounds) { r } else { bounds.union(r) };
         }
         if is_empty(&bounds) {
@@ -333,7 +354,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if opaque && count > 0 {
                 plot.fill(cell, back);
             }
-            if let Some(m) = &mask {
+            if let Some(m) = ink.as_ref().and_then(|ink| ink.mask(&visible_from(plot, left, top), smooth)) {
                 for (i, row) in m.alpha.chunks_exact(m.width).enumerate() {
                     for (j, &cover) in row.iter().enumerate() {
                         let cover = if smooth {
@@ -369,5 +390,73 @@ fn lf_quality(object: &Option<(GdiObject, u32)>) -> u8 {
     match object {
         Some((GdiObject::Font(lf), _)) => lf.quality,
         _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 字高 `height` 的 Arial，排好一个「H」交给 `f`
+    fn with_h(height: i32, f: impl FnOnce(&Ink)) {
+        let lf = LogFont { height, weight: 400, ..Default::default() }.with_face("Arial");
+        let chosen = crate::fonts::choose(&lf).unwrap();
+        let laid = chosen.layout(&[0x48], false);
+        f(&Ink::new(&chosen, &laid, &[laid[0].2], laid[0].2).unwrap());
+    }
+
+    /// 字形和字宽、基线用的是同一个字号，多大都一样：真 Windows（2025）写 -1000、-4096、-12000、-16000 的「H」，
+    /// 竖的那一笔从基线往上 716、2932、8589、11453 个像素
+    #[test]
+    fn big_glyphs_fill_their_cells() {
+        for (height, expected) in [(1000, 716), (4096, 2932), (12_000, 8589), (16_000, 11_453)] {
+            with_h(-height, |ink| {
+                let sized = ink.chosen.sized();
+                // 左边那一竖里的一列：最大的字号整个字的蒙版有 5 亿多点，只要看得见的这一列
+                let x = height / 10;
+                let column = Rect { left: x, top: -100, right: x + 1, bottom: sized.height() + 100 };
+                let m = ink.mask(&column, true).unwrap();
+                assert_eq!((m.left, m.width), (x, 1));
+                let first = m.alpha.iter().position(|&a| a >= 128).unwrap() as i32 + m.top;
+                let last = m.alpha.iter().rposition(|&a| a >= 128).unwrap() as i32 + m.top;
+                assert_eq!(last + 1, sized.ascent, "{height}：底边在基线上");
+                let tall = last + 1 - first;
+                assert!((tall - expected).abs() <= 1, "{height}：H 高 {tall}，真 Windows {expected}");
+            });
+        }
+    }
+
+    /// 只画一块和整个画了再切出那一块一样；都看不见的不画
+    #[test]
+    fn a_visible_piece_is_cut_from_the_whole() {
+        let everything = Rect { left: i32::MIN, top: i32::MIN, right: i32::MAX, bottom: i32::MAX };
+        with_h(-40, |ink| {
+            for smooth in [true, false] {
+                let whole = ink.mask(&everything, smooth).unwrap();
+                assert_eq!((whole.left, whole.top), (ink.reach.left, ink.reach.top));
+                let part = Rect { left: 3, top: 7, right: 21, bottom: 33 };
+                let piece = ink.mask(&part, smooth).unwrap();
+                assert_eq!((piece.left, piece.top, piece.width, piece.height), (3, 7, 18, 26));
+                assert!(piece.alpha.contains(&255) && piece.alpha.contains(&0));
+                for (i, row) in piece.alpha.chunks_exact(piece.width).enumerate() {
+                    let at = (i as i32 + 7 - whole.top) as usize * whole.width + (3 - whole.left) as usize;
+                    assert_eq!(row, &whole.alpha[at..at + piece.width], "第 {i} 行");
+                }
+            }
+            assert!(ink.mask(&offset(&ink.reach, 1000, 0), true).is_none());
+            assert!(ink.mask(&Rect::default(), true).is_none());
+        });
+    }
+
+    /// 能画的那块（像素坐标）换成从字格左上角量的；程序给的坐标再离谱也不溢出
+    #[test]
+    fn the_clip_is_measured_from_the_cell() {
+        let clip = Rect { left: 10, top: 20, right: 110, bottom: 220 };
+        let plot = Plot::new(clip, (5, 6), 0xf0);
+        let expected = Rect { left: 3, top: 4, right: 103, bottom: 204 };
+        assert_eq!(visible_from(&plot, 2, 10), expected);
+        assert_eq!(visible_from(&plot, i32::MIN, 10).right, i32::MAX);
+        let far = Plot::new(clip, (i32::MAX, i32::MIN), 0xf0);
+        assert_eq!(visible_from(&far, i32::MAX, i32::MIN).left, i32::MIN);
     }
 }
