@@ -135,8 +135,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn nearest_color(&self, a: &Arguments) -> Status {
         const CLR_INVALID: u32 = 0xffff_ffff;
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(CLR_INVALID) };
+        let place = if dc.memory { self.bitmap_target(dc.bitmap) } else { None };
+        // 有颜色表的答表里最近的（Window/dibpal_pixels_* 的 nearest）
+        if let Some(table) = place.and_then(|(target, _)| self.table_of(&target)) {
+            let rgb = base_nt::dib::swap(base_nt::gdi::nearest_color(a.get(1) as u32, false));
+            return Status(base_nt::dib::swap(table[base_nt::dib::nearest(&table, rgb) as usize]));
+        }
         let mono = dc.memory
-            && match self.bitmap_target(dc.bitmap) {
+            && match place {
                 Some((bitmap::Target::Bitmap { mono, .. }, _)) => mono,
                 Some(_) => false,
                 None => true,
@@ -534,6 +540,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Self::device_of(dc, (x, y), &intersect(&offset(&rect, x, y), &bounds))
             }
         };
+        let table = self.pixels_of(dc).filter(|(target, ..)| self.table_of(target).is_some());
+        if let Some((target, (x, y), bounds)) = table {
+            let r = intersect(&offset(&rect, x, y), &bounds);
+            if !is_empty(&r) {
+                self.draw_rop(dc, target, r, &[], false, (brush, from), rop);
+            }
+            return;
+        }
         self.paint_on(dc, rect, |surface, at| {
             surface.brush(at, &[], brush, from, rop);
         });

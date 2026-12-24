@@ -923,6 +923,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserSetCursorPos" => Self::set_cursor_pos,
             "NtGdiDeleteObjectApp" => Self::gdi_delete_object,
             "NtGdiGetNearestColor" => Self::nearest_color,
+            "NtGdiDoPalette" => Self::do_palette,
             // 画（ADR 0277，[`paint`]）
             "NtUserGetDCEx" => Self::get_dc,
             "NtUserGetDC" => Self::get_dc_simple,
