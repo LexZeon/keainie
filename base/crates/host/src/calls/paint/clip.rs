@@ -368,7 +368,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 看得见的那块（系统区域），屏幕坐标
-    fn system_region(&self, dc: &Dc) -> Region {
+    pub(super) fn system_region(&self, dc: &Dc) -> Region {
         use base_nt::window::{WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_VISIBLE};
         if dc.memory {
             let size = match self.object_of(dc.bitmap) {
@@ -392,7 +392,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return region;
         }
         let Some((style, parent)) = self.windows.with(u64::from(dc.window), |w| (w.style, w.parent)) else {
-            return Region::empty();
+            let far = self.far_view(dc).map(|(_, view)| view.visible);
+            return far.and_then(|visible| region.combine(&visible, RGN_AND)).unwrap_or_default();
         };
         let minus = |region: Region, hwnd: u32| -> Region {
             match self.windows.with(u64::from(hwnd), |w| (w.style & WS_VISIBLE != 0, w.window)) {
@@ -466,6 +467,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if dc.memory || dc.window == 0 {
             return false;
         }
+        if let Some((_, view)) = self.far_view(dc) {
+            return !view.is_whole();
+        }
         self.windows.with(u64::from(dc.window), |w| w.style & (WS_CHILD | WS_VISIBLE) != WS_VISIBLE).unwrap_or(false)
             || (self.windows.with(u64::from(dc.window), |w| w.style & WS_CLIPCHILDREN != 0).unwrap_or(false)
                 && !self.windows.children(dc.window).is_empty())
@@ -496,6 +500,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let outside = Region::rect(r).combine(&mask, RGN_DIFF).unwrap_or_default();
         if outside.is_empty() {
             self.edit(target, r, f);
+            return;
+        }
+        // 别的进程的：区域外的根本不写回去，不用放回原样
+        if let Target::Afar(process, top) = target {
+            self.edit_afar((process, top), r, Some(&mask), f);
             return;
         }
         self.edit(target, r, |surface, at| {

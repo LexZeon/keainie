@@ -21,6 +21,7 @@ use base_nt::paint::{
 
 use super::*;
 
+mod afar;
 mod bitmap;
 mod caret;
 mod clip;
@@ -38,7 +39,7 @@ const ERROR_INVALID_HANDLE: u32 = 6;
 const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
 
 /// 底座记着的一个 DC
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 struct Dc {
     /// 完整的句柄（高 16 位是表里这一项的 Unique）
     handle: u32,
@@ -131,6 +132,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn find_dc(&self, hdc: u64) -> Option<Dc> {
         let hdc = hdc as u32;
         let dc = self.dcs().get(&(hdc & 0xffff)).copied()?;
+        afar::forget(dc.window);
         (hdc >> 16 == 0 || hdc == dc.handle).then_some(dc)
     }
 
@@ -185,12 +187,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let screen = self.screen.get_or_init(crate::display::screen);
             ((0, 0), screen.all)
         } else {
-            let (window, client, updated) =
-                self.windows.with(u64::from(dc.window), |w| (w.window, w.client, w.layer.is_updated()))?;
-            let r = if dc.whole { window } else { client };
-            // 画面是程序交来的窗口，它的 DC 没有能画的地方（真 Windows 的 `Window/layered_update_dc`）
-            let bounds = if updated { Rect { right: r.left, bottom: r.top, ..r } } else { r };
-            ((r.left, r.top), bounds)
+            let own = self.windows.with(u64::from(dc.window), |w| {
+                let r = if dc.whole { w.window } else { w.client };
+                // 画面是程序交来的窗口，它的 DC 没有能画的地方（真 Windows 的 `Window/layered_update_dc`）
+                let bounds = if w.layer.is_updated() { Rect { right: r.left, bottom: r.top, ..r } } else { r };
+                ((r.left, r.top), bounds)
+            });
+            own.or_else(|| self.far_view(dc).map(|(_, view)| ((view.bounds.left, view.bounds.top), view.bounds)))?
         };
         Some((origin, dc.clip.map_or(bounds, |clip| intersect(&bounds, &offset(&clip, origin.0, origin.1)))))
     }
@@ -610,7 +613,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if hwnd == 0 || hwnd as u32 == base_nt::window::DESKTOP {
             return Some(0);
         }
-        let window = self.windows.full(hwnd);
+        let window = self.windows.full(hwnd).or_else(|| self.window_afar(hwnd));
         if window.is_none() {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
         }

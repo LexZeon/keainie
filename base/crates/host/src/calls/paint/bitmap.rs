@@ -70,6 +70,8 @@ pub(super) enum Target {
     Dib(Dib),
     /// 屏幕，只读得了（[`Calls::screen_pixels`]：这个程序自己的窗口）；像素坐标就是屏幕坐标
     Screen,
+    /// 别的进程（Mac 的进程号）的顶层窗口的画面，写进去那边就上屏（[`super::afar`]）
+    Afar(u32, u32),
 }
 
 /// 程序内存里的一张 DIB：从 `bits` 起一行 `stride` 个字节，从下往上的最后一行在最前面
@@ -178,14 +180,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return None;
         }
         let ((x, y), bounds) = self.dc_place(dc)?;
-        let top = self.windows.top_level(u64::from(dc.window))?;
-        let area = self.canvas_area(top)?;
-        if self.windows.with(u64::from(top), |w| w.layer.is_updated())? {
-            // 画面是程序交来的：窗口的 DC 一点也画不上、读不出（真 Windows 的 `Window/layered_update_dc`、`layered_update_draw`）
-            return Some((Target::Canvas(top), (x - area.left, y - area.top), Rect::default()));
-        }
+        let (target, area) = match self.windows.top_level(u64::from(dc.window)) {
+            Some(top) => {
+                let area = self.canvas_area(top)?;
+                if self.windows.with(u64::from(top), |w| w.layer.is_updated())? {
+                    // 画面是程序交来的：窗口的 DC 一点也画不上、读不出（真 Windows 的 `Window/layered_update_dc`、`layered_update_draw`）
+                    return Some((Target::Canvas(top), (x - area.left, y - area.top), Rect::default()));
+                }
+                (Target::Canvas(top), area)
+            }
+            None => self.far_view(dc).map(|(process, view)| (Target::Afar(process, view.top), view.area))?,
+        };
         let on = offset(&intersect(&bounds, &area), -area.left, -area.top);
-        Some((Target::Canvas(top), (x - area.left, y - area.top), on))
+        Some((target, (x - area.left, y - area.top), on))
     }
 
     /// `r`（在那块像素里）的像素，一行行从上往下
@@ -224,6 +231,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Target::Screen => *out = self.screen_pixels(r),
             Target::Dib(dib) if dib.has_table() => self.table_read(&dib, r, out),
             Target::Dib(dib) => self.dib_read(&dib, r, out),
+            Target::Afar(process, top) => self.read_afar(process, top, r, out),
         }
     }
 
@@ -261,6 +269,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 f(&mut surface, Rect { left: 0, top: 0, right: r.width(), bottom: r.height() });
                 self.dib_write(&dib, r, &mut surface.pixels);
             }
+            Target::Afar(process, top) => self.edit_afar((process, top), r, None, f),
         }
     }
 

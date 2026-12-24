@@ -4,9 +4,11 @@
 //! 见 tools/nt-answers/chromium/xdup.c（「XD/…」），那边的句柄表由宿主去说（[`Elsewhere`]）。
 
 use crate::handles::{Handle, HandleFlags, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
+use crate::metrics::Rect;
 use crate::process::{Process, PROCESS_DUP_HANDLE};
 use crate::remote::{Outcome, Parcel};
 use crate::thread::Thread;
+use crate::view::View;
 use crate::{Host, Object, Status};
 use std::sync::Arc;
 
@@ -57,6 +59,25 @@ pub trait Elsewhere<H: Host>: Send + Sync {
     }
     /// 同 `run`，进程是 [`Elsewhere::window_owner`] 答的。`patient` 是可能要等很久的（发消息，等窗口过程答）
     fn run_in(&self, _process: u32, _name: &str, _parcel: &Parcel, _patient: bool) -> Result<Outcome, Status> {
+        Err(Status::NOT_IMPLEMENTED)
+    }
+    /// 往 `process` 的窗口上画以前问它（[`crate::view::View`]）；`whole` 是整个窗口的 DC。窗口不在了答错
+    fn view(&self, _process: u32, _window: u32, _whole: bool) -> Result<View, Status> {
+        Err(Status::NOT_IMPLEMENTED)
+    }
+    /// 读 `process` 的顶层窗口 `top` 画面里 `r` 那块像素（画面坐标），一行行放进 `out`
+    fn read_picture(&self, _process: u32, _top: u32, _r: Rect, _out: &mut Vec<u32>) -> Result<(), Status> {
+        Err(Status::NOT_IMPLEMENTED)
+    }
+    /// 把 `pixels`（`r` 那块，一行行）写进那张画面，只写 `parts` 这几块（都在 `r` 里），马上上屏
+    fn write_picture(
+        &self,
+        _process: u32,
+        _top: u32,
+        _r: Rect,
+        _parts: &[Rect],
+        _pixels: &[u32],
+    ) -> Result<(), Status> {
         Err(Status::NOT_IMPLEMENTED)
     }
 }

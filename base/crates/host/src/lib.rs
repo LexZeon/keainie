@@ -40,6 +40,8 @@ pub mod request;
 pub mod resume;
 pub mod runtime_registry;
 mod shared;
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+mod sheet;
 pub mod suspend;
 // 只有在 ntdll.dll 里跑（run.rs，x86_64）时摆 winsxs
 #[cfg(target_arch = "x86_64")]

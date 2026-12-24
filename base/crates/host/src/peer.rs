@@ -16,10 +16,13 @@
 
 use crate::carried::{Body, Carried, Fields, What};
 use crate::run::{Mac, MacProcess};
+use crate::sheet::Sheet;
 use base_nt::duplicate::{Elsewhere, PROCESS_ALL_ACCESS};
 use base_nt::handles::{Handle, HandleFlags, Handles, Opened, CURRENT_PROCESS};
+use base_nt::metrics::Rect;
 use base_nt::remote::{Outcome, Parcel};
 use base_nt::shared::{Shared, SharedKind, Shelf};
+use base_nt::view::View;
 use base_nt::{Event, Mutant, Object, Semaphore, Status};
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
@@ -55,6 +58,12 @@ const JOIN: u8 = 9;
 const ADMIT: u8 = 10;
 /// 你在不在作业里：答 1、0
 const IN_A_JOB: u8 = 11;
+/// 往你的窗口上画以前要知道的：窗口、是不是整个窗口的 DC → [`View`]
+const LOOK: u8 = 12;
+/// 你那张画面里的一块像素：顶层窗口、哪一块、放在哪儿的 fd（[`Sheet`]）→ 放好了
+const READ_PICTURE: u8 = 13;
+/// 往你那张画面里写：顶层窗口、`r`、`r` 里的哪几块、像素在的 fd → 写好了，已经上屏
+const WRITE_PICTURE: u8 = 14;
 
 /// 一条消息最长多少（只有先预留的共享内存提交过哪些段是变长的）
 const MOST: usize = 1 << 20;
@@ -361,6 +370,32 @@ pub trait Owner: Send + Sync {
     fn peb(&self) -> u64;
     /// 别的进程要在这里跑的一个调用
     fn run(&self, name: &str, parcel: Parcel, section: Option<Opened<Object<Mac>>>) -> Outcome;
+    /// 窗口的 DC 从别的进程看是什么样；不是这个进程的、没了的答 None
+    fn look(&self, window: u32, whole: bool) -> Option<View>;
+    /// 顶层窗口画面里的 `r`，一行行放进 `out`
+    fn read_picture(&self, top: u32, r: Rect, out: &mut [u32]);
+    /// `pixels` 是 `r` 那块，写进画面里的 `parts`，上屏
+    fn write_picture(&self, top: u32, r: Rect, parts: &[Rect], pixels: &[u32]);
+}
+
+/// 一次最多几个像素：画面最大也就几块屏幕，多出来的当乱的
+const MOST_PIXELS: i64 = 1 << 28;
+
+/// 消息里的一个矩形
+fn rect_in(from: &mut Fields) -> Option<Rect> {
+    let mut side = || from.number().map(|n| n as i32);
+    Some(Rect { left: side()?, top: side()?, right: side()?, bottom: side()? })
+}
+
+fn with_rect(body: Body, r: &Rect) -> Body {
+    [r.left, r.top, r.right, r.bottom].iter().fold(body, |body, &side| body.number(side as u32))
+}
+
+/// 一个矩形有几个像素；反的、大得不像话的答 None
+fn pixels_of(r: &Rect) -> Option<usize> {
+    let (w, h) = (i64::from(r.right) - i64::from(r.left), i64::from(r.bottom) - i64::from(r.top));
+    let count = w.checked_mul(h).filter(|&count| w > 0 && h > 0 && count <= MOST_PIXELS)?;
+    usize::try_from(count).ok()
 }
 
 /// 开始听（见本模块的说明）。要在告诉父进程「装好了」以前：它一放行就可能往这边放句柄
@@ -552,8 +587,47 @@ fn answer(line: &UnixStream, owner: &impl Owner, kind: u8, mut from: Fields, fd:
             let body = answers.iter().fold(body, |body, (at, bytes)| body.wide(*at).piece(bytes));
             send(line, &body.0, None)
         }
+        LOOK => {
+            let (window, whole) = from.number().zip(from.byte()).ok_or_else(garbled)?;
+            match owner.look(window, whole != 0) {
+                None => reply(Err(Status::INVALID_HANDLE)),
+                Some(view) => {
+                    let mut body = Body::default().number(0);
+                    body.0.extend_from_slice(&view.encode());
+                    send(line, &body.0, None)
+                }
+            }
+        }
+        READ_PICTURE | WRITE_PICTURE => {
+            let read = || {
+                let (top, r) = (from.number()?, rect_in(&mut from)?);
+                let count = pixels_of(&r)?;
+                let parts = if kind == READ_PICTURE { Some(Vec::new()) } else { rects_in(&mut from, &r) };
+                Some((top, r, parts?, Sheet::received(fd?, count).ok()?))
+            };
+            let (top, r, parts, mut sheet) = read().ok_or_else(garbled)?;
+            if kind == READ_PICTURE {
+                owner.read_picture(top, r, sheet.pixels());
+            } else {
+                owner.write_picture(top, r, &parts, sheet.pixels());
+            }
+            reply(Ok(0))
+        }
         _ => Err(garbled()),
     }
+}
+
+/// 剩下的都是矩形，一个个都要在 `within` 里
+fn rects_in(from: &mut Fields, within: &Rect) -> Option<Vec<Rect>> {
+    let mut parts = Vec::with_capacity(from.0.len() / 16);
+    while !from.0.is_empty() {
+        let part = rect_in(from)?;
+        if pixels_of(&part).is_none() || base_nt::paint::intersect(&part, within) != part {
+            return None;
+        }
+        parts.push(part);
+    }
+    Some(parts)
 }
 
 /// 别的进程要的句柄：-1 是这个进程自己（XD/their_pseudo_process）
@@ -579,6 +653,8 @@ type Line = Arc<Mutex<Option<UnixStream>>>;
 #[derive(Default)]
 pub struct Peers {
     lines: Mutex<HashMap<u32, Line>>,
+    /// 读写别人的画面用的那块共享内存，一次一个人用
+    sheet: Mutex<Option<Sheet>>,
 }
 
 /// 那边已经没了
@@ -718,6 +794,32 @@ impl Elsewhere<Mac> for Peers {
 
     fn with_windows(&self) -> Vec<u32> {
         crate::shared::shared().map(|shared| shared.range_owners()).unwrap_or_default()
+    }
+
+    fn view(&self, process: u32, window: u32, whole: bool) -> Result<View, Status> {
+        let body = Body::default().byte(LOOK).number(window).byte(whole.into());
+        self.ask_mac(process, &body.0, None, |_, answer, _| View::decode(answer.0).ok_or(Status::UNSUCCESSFUL))
+    }
+
+    fn read_picture(&self, process: u32, top: u32, r: Rect, out: &mut Vec<u32>) -> Result<(), Status> {
+        let count = pixels_of(&r).ok_or(Status::INVALID_PARAMETER)?;
+        let mut slot = lock(&self.sheet);
+        let sheet = Sheet::room(&mut slot, count).map_err(|_| Status::NO_MEMORY)?;
+        let body = with_rect(Body::default().byte(READ_PICTURE).number(top), &r);
+        self.ask_mac(process, &body.0, Some(sheet.fd()), |_, _, _| Ok(()))?;
+        out.clear();
+        out.extend_from_slice(&sheet.pixels()[..count]);
+        Ok(())
+    }
+
+    fn write_picture(&self, process: u32, top: u32, r: Rect, parts: &[Rect], pixels: &[u32]) -> Result<(), Status> {
+        let count = pixels_of(&r).filter(|&count| count <= pixels.len()).ok_or(Status::INVALID_PARAMETER)?;
+        let mut slot = lock(&self.sheet);
+        let sheet = Sheet::room(&mut slot, count).map_err(|_| Status::NO_MEMORY)?;
+        sheet.pixels()[..count].copy_from_slice(&pixels[..count]);
+        let body = with_rect(Body::default().byte(WRITE_PICTURE).number(top), &r);
+        let body = parts.iter().fold(body, with_rect);
+        self.ask_mac(process, &body.0, Some(sheet.fd()), |_, _, _| Ok(()))
     }
 
     fn run_in(&self, process: u32, name: &str, parcel: &Parcel, patient: bool) -> Result<Outcome, Status> {

@@ -117,6 +117,15 @@ impl crate::peer::Owner for Calls<Mac, Current> {
     fn run(&self, name: &str, parcel: Parcel, section: Option<Opened<Object<Mac>>>) -> Outcome {
         self.run_for_another(name, parcel, section)
     }
+    fn look(&self, window: u32, whole: bool) -> Option<base_nt::view::View> {
+        Calls::look(self, window, whole)
+    }
+    fn read_picture(&self, top: u32, r: base_nt::metrics::Rect, out: &mut [u32]) {
+        self.give_picture(top, r, out);
+    }
+    fn write_picture(&self, top: u32, r: base_nt::metrics::Rect, parts: &[base_nt::metrics::Rect], pixels: &[u32]) {
+        self.take_strokes(top, r, parts, pixels);
+    }
 }
 
 impl ThisProcess for Current {

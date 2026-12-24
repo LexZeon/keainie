@@ -2046,12 +2046,12 @@ impl MacFile {
         Ok(entries)
     }
 
-    /// 命名管道建实例的那一端带着的实例；别的是 None
     /// 是 Mac 的管道、套接字（不是终端、设备）
     fn is_mac_pipe(&self) -> bool {
         self.stat().is_ok_and(|stat| matches!(stat.st_mode & libc::S_IFMT, libc::S_IFIFO | libc::S_IFSOCK))
     }
 
+    /// 命名管道建实例的那一端带着的实例；别的是 None
     pub(crate) fn instance(&self) -> Option<&Arc<crate::pipes::Instance>> {
         match &self.pipe {
             Some(crate::pipes::End::Server(instance)) => Some(instance),

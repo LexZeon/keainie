@@ -88,6 +88,7 @@ pub mod token;
 pub mod topology;
 pub mod tuning;
 pub mod uuids;
+pub mod view;
 pub mod wait;
 pub mod window;
 pub mod winstation;
