@@ -455,6 +455,51 @@ fn accepting_someone_already_gone_still_tells_who_it_was() {
     }
 }
 
+/// Net/acceptex_cancel_*：接到了、等头一批数据的 AcceptEx 从听的那个上撤，从接到的那个上撤不了；撤了连接还在
+#[test]
+fn waiting_for_the_first_data_is_cancelled_on_the_listener() {
+    let listener = made(SOCK_STREAM);
+    let at = listener.bind(&LOCAL).unwrap();
+    listener.listen(5).unwrap();
+    let mut made_pairs = Vec::new();
+    for _ in 0..3 {
+        let (server, client) = (made(SOCK_STREAM), made(SOCK_STREAM));
+        let (mut out, mut accept, mut connect) = (Box::new([0u8; 72]), Call::new(0), Call::new(0));
+        let mut request = accept.request();
+        request.thread = made_pairs.len() as u64;
+        let into = (out.as_mut_ptr() as u64, 8, 32, 72);
+        assert_eq!(listener.accept_into(server.socket.clone(), into, request), Status::PENDING);
+        let request = connect.request();
+        connect_to(&client, at, request);
+        connect.end();
+        until(|| server.state().reads.front().is_some_and(|r| r.accepted));
+        made_pairs.push((server, client, out, accept));
+    }
+    let iosb = |i: usize| made_pairs[i].3.iosb.as_ptr() as u64;
+    assert_eq!(made_pairs[0].0.cancel(None, None), 0);
+    assert_eq!((listener.cancel(Some(iosb(0)), None), listener.cancel(Some(iosb(0)), None)), (1, 0));
+    assert_eq!((listener.cancel(None, Some(1)), listener.cancel(None, None)), (1, 1));
+    for (server, client, _, accept) in &made_pairs {
+        assert_eq!(accept.end(), (status::CANCELLED, 0));
+        assert_eq!(sending(b"still").send(client, None), Status::SUCCESS);
+        until(|| server.available() == Ok(5));
+    }
+    // 不等了的、没了的，记着的不会越来越多
+    drop(made_pairs);
+    for _ in 0..200 {
+        let (server, client) = (made(SOCK_STREAM), made(SOCK_STREAM));
+        let (mut out, mut accept, mut connect) = (Box::new([0u8; 72]), Call::new(0), Call::new(0));
+        let request = accept.request();
+        listener.accept_into(server.socket.clone(), (out.as_mut_ptr() as u64, 8, 32, 72), request);
+        let request = connect.request();
+        connect_to(&client, at, request);
+        connect.end();
+        sending(b"hi").send(&client, None);
+        assert_eq!(accept.end(), (Status::SUCCESS, 2));
+    }
+    assert!(listener.state().given.len() <= 16);
+}
+
 /// Net/reset_options、both_shut_options 的 peer，Net/udp_peer：断了以后照样知道对面是谁，没连上的、不要对面了的没有
 #[test]
 fn the_peer_is_known_after_the_end() {

@@ -68,6 +68,8 @@ struct Reading {
     buffers: Vec<Buffer>,
     flags: u32,
     got: u64,
+    /// AcceptEx 接到了、等头一批数据的：请求是在听的那个上提的
+    accepted: bool,
 }
 
 /// 要发的一段
@@ -155,6 +157,8 @@ struct State {
     connecting: Option<Connecting>,
     /// 还给听的那个的连接（WSAAccept 答了 CF_DEFER）
     deferred: VecDeque<Incoming>,
+    /// 听的这个接到了哪些还在等头一批数据的（AcceptEx）：从这里撤
+    given: Vec<Weak<Socket>>,
     /// 一直挂着的（SIO_ADDRESS_LIST_CHANGE）
     others: VecDeque<Request>,
     /// 谁在看着这个套接字
@@ -213,6 +217,7 @@ impl Socket {
                 accepts: VecDeque::new(),
                 connecting: None,
                 deferred: VecDeque::new(),
+                given: Vec::new(),
                 others: VecDeque::new(),
                 polls: Vec::new(),
                 issued: Vec::new(),
@@ -642,8 +647,19 @@ impl Socket {
                     buffers: vec![Buffer { at: out, length: receive }],
                     flags: 0,
                     got: 0,
+                    accepted: true,
                 });
                 given.settle(&mut theirs);
+                drop(theirs);
+                // 满了才清一遍（不等了的、没了的），清完空出一倍，摊下来每接一个只看一两个
+                if state.given.len() == state.given.capacity() {
+                    state
+                        .given
+                        .retain(|one| one.upgrade().is_some_and(|one| one.state().reads.iter().any(|r| r.accepted)));
+                    let more = state.given.len().max(8);
+                    state.given.reserve(more);
+                }
+                state.given.push(Arc::downgrade(&given));
                 status
             }
         }
@@ -733,7 +749,7 @@ impl Socket {
             return Status::NOT_SUPPORTED;
         }
         let nonblocking = state.nonblocking && !call.overlapped;
-        let mut reading = Reading { number: next_number(), request, call, buffers, flags, got: 0 };
+        let mut reading = Reading { number: next_number(), request, call, buffers, flags, got: 0, accepted: false };
         if state.reads.is_empty() || flags & socket::MSG_OOB != 0 {
             if let Some((status, got)) = self.receive_now(&mut state, create, &mut reading) {
                 let status = reading.request.finish(status, got);
@@ -1071,7 +1087,15 @@ impl Socket {
         let mut state = self.state();
         let mut found = Vec::new();
         let state_ref = &mut *state;
-        found.extend(take_where(&mut state_ref.reads, |r| wanted(&r.request)).map(|r| (r.request, r.got)));
+        // AcceptEx 等头一批数据的归听的那个（Net/acceptex_cancel_one、_all、_thread），从接到的这个上撤不了
+        //（Net/acceptex_cancel_accepted）。撤了连接照旧，接到的那个也不能再拿去接
+        found.extend(
+            take_where(&mut state_ref.reads, |r| !r.accepted && wanted(&r.request)).map(|r| (r.request, r.got)),
+        );
+        for given in state_ref.given.iter().filter_map(Weak::upgrade) {
+            let mut theirs = given.state();
+            found.extend(take_where(&mut theirs.reads, |r| r.accepted && wanted(&r.request)).map(|r| (r.request, 0)));
+        }
         found.extend(take_where(&mut state_ref.writes, |w| wanted(&w.request)).map(|w| (w.request, w.sent)));
         found.extend(take_where(&mut state_ref.accepts, |a| wanted(&a.request)).map(|a| (a.request, 0)));
         found.extend(take_where(&mut state_ref.others, |r| wanted(r)).map(|r| (r, 0)));
