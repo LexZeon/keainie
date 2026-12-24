@@ -193,6 +193,7 @@ mod keyed;
 mod keys;
 mod monitor;
 mod more;
+mod objects;
 mod ownmenu;
 mod paint;
 mod params;
@@ -1935,7 +1936,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         open().err().unwrap_or(Status::SUCCESS)
     }
-    /// 目录的权限还没用到，照给的记着
+    /// 句柄有哪几种权限只记着，拿它当起点找、建都不看（NtCreateDirectoryObject/handle_with_only_*）
     fn open_directory(&self, a: &Arguments) -> Status {
         self.open_named(a, Kind::Directory, a.get(1) as u32)
     }
@@ -1957,7 +1958,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
     /// 文档「ZwOpenSymbolicLinkObject」：句柄放在哪、权限、OBJECT_ATTRIBUTES，和打开目录一样（ADR 0185）
     fn open_symbolic_link(&self, a: &Arguments) -> Status {
-        self.open_named(a, Kind::Link, base_nt::link::specific_access(a.get(1) as u32))
+        self.open_named(a, Kind::Link, a.get(1) as u32)
     }
     /// 文档「ZwQuerySymbolicLinkObject」：句柄、放目标的 UNICODE_STRING 在哪、实际多长放在哪（规矩在 [`base_nt::link::query`]）
     fn query_symbolic_link(&self, a: &Arguments) -> Status {
@@ -2754,33 +2755,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Opened { object: Object::Completion(port), .. } => Ok(port),
             _ => Err(Status::OBJECT_TYPE_MISMATCH),
         }
-    }
-
-    /// NtCreateIoCompletion 的 4 个参数（照 Wine 的 winternl.h）：放句柄的地方、要的权限、OBJECT_ATTRIBUTES、同时跑几个线程（v5-22）。
-    /// 有名字的还没做；同时跑几个线程不管
-    fn create_io_completion(&self, a: &Arguments) -> Status {
-        let create = || {
-            let given = match a.get(2) {
-                0 => None,
-                at => Some(Name::read(&self.memory, at)?),
-            };
-            if given.as_ref().is_some_and(|name| name.text.is_some()) {
-                return Err(Status::NOT_IMPLEMENTED);
-            }
-            if !self.memory.can_write(a.get(0), 8) {
-                return Err(Status::ACCESS_VIOLATION);
-            }
-            let access = match a.get(1) as u32 {
-                a if a & 0x0200_0000 != 0 => completion::IO_COMPLETION_ALL_ACCESS,
-                a => a,
-            };
-            let flags =
-                given.as_ref().map_or_else(HandleFlags::default, |name| HandleFlags::from_attributes(name.flags));
-            let handle = self.handles.insert_with(Object::Completion(Arc::default()), access, flags, None);
-            self.memory.write(a.get(0), &(handle as u64).to_le_bytes());
-            Ok(())
-        };
-        create().err().unwrap_or(Status::SUCCESS)
     }
 
     /// NtSetIoCompletion 的 5 个参数：端口、键、值、状态、Information（PostQueuedCompletionStatus）

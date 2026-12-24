@@ -1,10 +1,11 @@
-//! 几个进程共用的有名字的对象（ADR 0288）：事件、互斥体、信号量的名字和状态，放在共用的表（[`super::Shared`]）后面一段里。
+//! 几个进程共用的有名字的对象（ADR 0288）：事件、互斥体、信号量、section、程序建的目录和链接的名字和状态，放在共用的表（[`super::Shared`]）后面一段里。
 //!
 //! - 表头三页，第 0 个字是「变了几次」：共用的对象变了就加一，再用 `os_sync_wake_by_address_all` 叫醒睡在它上面的
 //!   （`<os/os_sync_wait_on_address.h>`，macOS 14.4 起有，带 SHARED 标志的几个进程之间也行）。每个用到共用对象的进程有一条看守线程睡在它上面，
 //!   醒了就叫醒这个进程里等着的（[`base_nt::wait::changed`]），它们自己再看等的东西。老系统没有这两个函数，就每 5 毫秒看一次。
 //! - 表头第 1 个字是「建过几项」，新建的一项拿它加一当号（[`Record::serial`]）：没有文件的 section 的内存是底座文件夹里
 //!   `named-sections/<号>` 这个文件（[`crate::pages::MacSource`] 的 `shared`），别的进程按号打开同一个文件映射；这一项空出来时删掉它。
+//!   链接指着谁也是一份小文件（[`Shared::note_path`]）；目录里头的名字也是这张表里的项，名字前面带着目录的号（[`base_nt::names`]）。
 //! - 一共 [`NAMED`] 项。每一项的头（种类、哪个目录、名字多长）挨着放在表头后两页，后面每项 [`RECORD_WORDS`] 个字：名字的散列；有句柄的槽、在用的槽（各 512 位）；门；状态；
 //!   上限（section 是大小）；号；名字（最多 [`NAME_UNITS`] 个字，再长的只在这个进程里）；安全描述符多长、内容。种类是 0 的是空的。
 //! - 安全描述符最多 [`SECURITY_BYTES`] 个字节放在项里，再长的放在底座文件夹的 `named-security/<号>` 里，这一项空出来时一起删。
@@ -21,6 +22,8 @@
 use super::{held_elsewhere, Shared, SLOTS, SLOT_BYTE, WORDS};
 use base_nt::shared::{Fresh, Record, SharedKind, Shelf};
 use std::collections::HashMap;
+use std::io::Write as _;
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Once, PoisonError};
 use std::time::Duration;
@@ -139,6 +142,11 @@ impl Shared {
         alive
     }
 
+    /// 第 `serial` 号附带的一段放在哪（[`Shelf::write_note`]）
+    fn note_path(&self, serial: u64) -> std::path::PathBuf {
+        self.links.join(format!("{serial:016x}"))
+    }
+
     /// 在表锁里：没有活着的槽有句柄、在用，就空出来
     fn tidy_named(&self, record: usize) -> bool {
         if self.head(record).load(Ordering::Acquire) == 0 {
@@ -149,10 +157,15 @@ impl Shared {
         }
         let head = self.head(record).swap(0, Ordering::AcqRel);
         self.forget_security(record);
-        if SharedKind::from_number(head & 0xff) == Some(SharedKind::Section) {
-            if let Some(path) = crate::pages::shared_section_path(self.named(record, SERIAL).load(Ordering::Acquire)) {
-                let _ = std::fs::remove_file(path);
-            }
+        // 它在盘上的那一份（section 的内存、链接的目标）
+        let serial = self.named(record, SERIAL).load(Ordering::Acquire);
+        let file = match SharedKind::from_number(head & 0xff) {
+            Some(SharedKind::Section) => crate::pages::shared_section_path(serial),
+            Some(SharedKind::Link) => Some(self.note_path(serial)),
+            _ => None,
+        };
+        if let Some(path) = file {
+            let _ = std::fs::remove_file(path);
         }
         for field in (0..WORDS).flat_map(|w| [HOLDERS + w, USERS + w]).chain([GATE, STATE]) {
             self.named(record, field).store(0, Ordering::Release);
@@ -187,7 +200,8 @@ impl Shared {
     /// 在表锁里：第 `record` 项是不是 `directory` 里的 `name`
     fn named_is(&self, record: usize, directory: u8, name: &[u16], ignore_case: bool, hash: u64) -> bool {
         let head = self.head(record).load(Ordering::Acquire);
-        if head == 0
+        // 种类不认得的（0 是空的；同时开着的别的版本的底座放的）当没有
+        if SharedKind::from_number(head & 0xff).is_none()
             || (head >> 8 & 0xff) as u8 != directory
             || self.named(record, HASH).load(Ordering::Acquire) != hash
         {
@@ -421,6 +435,9 @@ impl Shelf for Named {
     }
     fn create(&'static self, directory: u8, name: &[u16], ignore_case: bool, fresh: Fresh) -> Option<(Record, bool)> {
         if name.len() > NAME_UNITS {
+            if crate::verbose() {
+                eprintln!("几个进程共用的有名字的对象：名字有 {} 个字，太长，这个对象只在这个进程里", name.len());
+            }
             return None;
         }
         let slot = self.shared.slot()?;
@@ -465,6 +482,23 @@ impl Shelf for Named {
             self.fill(r, NAMELESS, &[], 0, &fresh)?;
             Some(self.hand_out(r, slot))
         })
+    }
+    /// 一份小文件（[`Shared::note_path`]），这一项空出来时删（[`Shared::tidy_named`]）
+    fn write_note(&self, serial: u64, note: &[u8]) -> bool {
+        let path = self.shared.note_path(serial);
+        let _ = std::fs::create_dir_all(&self.shared.links);
+        // 先删掉同号的旧文件：表被删了重建，号会从头数
+        let _ = std::fs::remove_file(&path);
+        let mut new = std::fs::OpenOptions::new();
+        new.write(true).create_new(true).mode(0o600);
+        let written = new.open(&path).and_then(|mut file| file.write_all(note));
+        if let (Err(error), true) = (&written, crate::verbose()) {
+            eprintln!("几个进程共用的有名字的链接：写不了 {}（{error}），只在这个进程里", path.display());
+        }
+        written.is_ok()
+    }
+    fn read_note(&self, serial: u64) -> Option<Vec<u8>> {
+        std::fs::read(self.shared.note_path(serial)).ok()
     }
     fn adopt(&'static self, index: u32, serial: u64) -> Option<Record> {
         let (record, slot) = (index as usize, self.shared.slot()?);
@@ -724,6 +758,85 @@ mod tests {
             nb.open(&hb, &name(local, 0), Kind::Event, EVENT_ALL_ACCESS).err(),
             Some(Status::OBJECT_NAME_NOT_FOUND)
         );
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// 程序建的目录、链接几个进程都看得见（NtCreateDirectoryObject/xp_child_sees）：里头的名字也是共用的；目录都关了再建一个同名的，
+    /// 里头是空的（/anew_is_empty）；目录、链接的名字总不分大小写（/again_case），里头的事件照标志（/event_case）
+    #[test]
+    fn made_directories_and_links_are_shared_too() {
+        use base_nt::handles::{Handle, Handles};
+        use base_nt::link::Link;
+        use base_nt::names::{Directory, Kind, Name, Names, OBJ_CASE_INSENSITIVE, OBJ_OPENIF};
+        use base_nt::{Event, Object, Status, EVENT_ALL_ACCESS};
+        type Tree = (Names<TestHost>, Handles<Object<TestHost>>);
+        let _one = super::super::tests::ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, a) = table("named-made");
+        let (a, b) = (shelf(a), shelf(Shared::open(&path).unwrap()));
+        let trees: [Tree; 2] = Default::default();
+        trees[0].0.share_with(a);
+        trees[1].0.share_with(b);
+        let [a, b] = &trees;
+        let full = |last: &str| Name::absolute(&format!("\\BaseNamedObjects\\{last}"), 0);
+        let make = |tree: &Tree, name: &Name, object: Object<TestHost>| tree.0.insert(&tree.1, name, object, 0xf0001);
+        let directory = || Object::Directory(Arc::new(Directory::made()));
+        let event = || Object::Event(Arc::new(Event::new(false, false)));
+        let link = |to: &str| Object::Link(Arc::new(Link::new(to)));
+        let open = |tree: &Tree, last: &str| tree.0.open(&tree.1, &full(last), Kind::Event, EVENT_ALL_ACCESS);
+        let made = |result: Result<(Handle, Status), Status>| result.map(|(_, status)| status);
+        let (missing, no_path) = (Status::OBJECT_NAME_NOT_FOUND, Status::OBJECT_PATH_NOT_FOUND);
+
+        let (room, _) = make(a, &full("room"), directory()).unwrap();
+        make(a, &full("room\\inside"), event()).unwrap();
+        // 一样的名字：在这个目录里和在外面是两个，在两个目录里也是两个
+        assert_eq!(open(b, "inside").err(), Some(missing));
+        make(b, &full("other"), directory()).unwrap();
+        assert_eq!(open(a, "other\\inside").err(), Some(missing));
+        let theirs = open(b, "room\\inside").unwrap();
+        // 目录不分大小写，里头的事件分
+        assert_eq!(made(make(b, &full("ROOM"), directory())).err(), Some(Status::OBJECT_NAME_COLLISION));
+        assert_eq!(open(b, "ROOM\\inside").err(), Some(no_path));
+        assert_eq!(open(b, "room\\INSIDE").err(), Some(missing));
+        let reopen = Name { flags: OBJ_OPENIF, ..full("ROOM\\sub") };
+        assert_eq!(made(make(b, &reopen, directory())), Ok(Status::SUCCESS));
+        assert_eq!(made(make(a, &reopen, directory())), Ok(Status::OBJECT_NAME_EXISTS));
+
+        // 链接：目标别的进程也读得到，跟得过去；一圈圈指回来的找不到
+        make(a, &full("door"), link("\\BaseNamedObjects\\room")).unwrap();
+        open(b, "door\\inside").unwrap();
+        assert_eq!(made(make(b, &full("DOOR"), link("x"))).err(), Some(Status::OBJECT_NAME_COLLISION));
+        make(a, &full("loop"), link("\\BaseNamedObjects\\loop")).unwrap();
+        assert_eq!(open(b, "loop").err(), Some(missing));
+        assert_eq!(open(b, "loop\\x").err(), Some(missing));
+        // 指着的还没有：别的进程去建，也建在那一头
+        make(b, &full("later"), link("\\BaseNamedObjects\\room\\new")).unwrap();
+        make(a, &full("later"), event()).unwrap();
+        open(b, "room\\new").unwrap();
+        make(b, &full("round"), link("\\BaseNamedObjects\\round")).unwrap();
+        assert_eq!(made(make(a, &full("round"), event())).err(), Some(missing));
+        // 完成端口只在一个进程里，和别的进程建的重名照样不行
+        make(b, &full("taken"), event()).unwrap();
+        let port = || Object::Completion(Arc::default());
+        assert_eq!(made(make(a, &full("taken"), port())).err(), Some(Status::OBJECT_TYPE_MISMATCH));
+
+        // 和链接同名：跟过去是会话目录，种类不对；那里（\Sessions\1）本来不让程序建（NtCreateEvent/named_like_link）
+        assert_eq!(made(make(a, &full("Local"), event())).err(), Some(Status::OBJECT_TYPE_MISMATCH));
+        let beside = Name::absolute("\\Sessions\\1\\mine", 0);
+        assert_eq!(made(make(a, &beside, event())).err(), Some(Status::ACCESS_DENIED));
+
+        // 目录的句柄都关了，里头的事件还开着：名字没了，再建的同名目录里是空的
+        a.1.close(room);
+        let anywhere = Name { flags: OBJ_CASE_INSENSITIVE, ..full("room") };
+        assert_eq!(b.0.open(&b.1, &anywhere, Kind::Directory, 1).err(), Some(missing));
+        assert_eq!(open(b, "room\\inside").err(), Some(no_path));
+        make(b, &full("room"), directory()).unwrap();
+        assert_eq!(open(a, "room\\inside").err(), Some(missing));
+        assert!(b.1.get(theirs).is_ok());
+        let folder = path.with_file_name("table-links");
+        let left = || std::fs::read_dir(&folder).unwrap().count();
+        assert_eq!(left(), 4);
+        drop(trees);
+        assert_eq!(left(), 0, "链接没了，写着它指谁的文件也没了");
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

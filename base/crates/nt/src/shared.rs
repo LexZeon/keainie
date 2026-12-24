@@ -32,6 +32,10 @@ pub enum SharedKind {
     /// 窗口站、桌面（[`crate::winstation`]）：只有名字，没有状态
     WindowStation = 6,
     Desktop = 7,
+    /// 程序建的目录：里头的名字也放在这张表里，前面加上它的 [`Record::serial`]（[`crate::names`]）
+    Directory = 8,
+    /// 程序建的符号链接：目标写在 [`Shelf::write_note`] 里，写好了状态才是 1
+    Link = 9,
 }
 
 impl SharedKind {
@@ -44,6 +48,8 @@ impl SharedKind {
             5 => SharedKind::Section,
             6 => SharedKind::WindowStation,
             7 => SharedKind::Desktop,
+            8 => SharedKind::Directory,
+            9 => SharedKind::Link,
             _ => return None,
         })
     }
@@ -66,6 +72,15 @@ pub trait Shelf: Send + Sync {
     fn names(&self, directory: u8) -> Vec<Vec<u16>> {
         let _ = directory;
         Vec::new()
+    }
+    /// 给一项（[`Record::serial`]）附一段字节，几个进程都读得到；这一项空出来时一起没了。写不了答 false
+    fn write_note(&self, serial: u64, note: &[u8]) -> bool {
+        let _ = (serial, note);
+        false
+    }
+    fn read_note(&self, serial: u64) -> Option<Vec<u8>> {
+        let _ = serial;
+        None
     }
     /// 照 `fresh` 建一项没有名字的：没名字的对象要交给别的进程时，状态搬到这里（[`crate::Event::share`] 这些）。按名字找不到它。
     /// 做不了、放不下的答 None

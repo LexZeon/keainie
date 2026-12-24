@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! 有名字的对象（ADR 0147）：一棵目录树，在本进程里。两个 BaseNamedObjects 里的事件、互斥体、信号量几个进程共用（ADR 0288）：
+//! 有名字的对象（ADR 0147）：一棵目录树，在本进程里。两个 BaseNamedObjects 里的事件、互斥体、信号量、section、
+//! 程序建的目录和链接几个进程共用（ADR 0288）：
 //! 这个进程里没有时去宿主给的表（[`Shelf`]）里找、建，找到的也放进这棵树，这个进程的句柄都关了再从树上没掉。`NtOpenDirectoryObject`、`NtOpenSection`、
-//! `NtOpenSymbolicLinkObject`、带名字的 `NtCreateSection`、`NtCreateEvent` 用它。走名字时碰到符号链接就跟过去（ADR 0185）。
+//! `NtOpenSymbolicLinkObject`、带名字的 `NtCreateSection`、`NtCreateEvent`、`NtCreateDirectoryObject` 这些用它。走名字时碰到符号链接就跟过去（ADR 0185）。
 //!
 //! 依据：文档「OBJECT_ATTRIBUTES structure」「InitializeObjectAttributes macro」「Kernel object namespaces」「CreateFileMapping」，
-//! 和 tools/nt-answers/q_names.h 的题（题目名写在规则旁边）。没问过的写着「没问过」，下一批题问（docs/research/nt-answers.md）。
+//! 和 tools/nt-answers/q_names.h、q_link.h、q_dirs.h 的题（题目名写在规则旁边）。没问过的写着「没问过」，下一批题问（docs/research/nt-answers.md）。
 
+use crate::completion::Port;
 use crate::handles::{Handle, HandleFlags, Handles, NameHold, Opened};
 use crate::link::Link;
 use crate::section::Section;
-use crate::shared::{Record, SharedKind, Shelf};
+use crate::security::Secured;
+use crate::shared::{Fresh, Record, SharedKind, Shelf};
 use crate::space::Pages;
 use crate::{Event, Host, Memory, Mutant, Object, Semaphore, Status};
 use std::collections::BTreeMap;
@@ -21,6 +24,8 @@ pub const OBJ_CASE_INSENSITIVE: u32 = 0x40;
 pub const OBJ_INHERIT: u32 = 2;
 /// 建的时候这个名字已经有了，就打开原来的（同上）
 pub const OBJ_OPENIF: u32 = 0x80;
+/// 句柄都关了名字也还在（同上）。要 SeCreatePermanentPrivilege，普通程序没有：C0000061（NtCreateDirectoryObject/permanent、/permanent_unnamed）
+pub const OBJ_PERMANENT: u32 = 0x10;
 /// 64 位程序里 OBJECT_ATTRIBUTES 有多大
 const ATTRIBUTES_SIZE: u32 = 0x30;
 const BACKSLASH: u16 = b'\\' as u16;
@@ -39,6 +44,14 @@ impl Name {
     /// 从根写起的名字，比如 `\KnownDlls\ntdll.dll`。
     pub fn absolute(path: &str, flags: u32) -> Name {
         Name { root: 0, text: Some(path.encode_utf16().collect()), flags }
+    }
+
+    /// 打开、建一个 `kind` 时名字怎么比，整条路径都这么比。目录、链接不管给不给 OBJ_CASE_INSENSITIVE 都不分大小写
+    /// （NtOpenDirectoryObject/other_case_sensitive、NtOpenSymbolicLinkObject/local_lowercase、NtCreateDirectoryObject/again_case、
+    /// /walk_other_case、NtCreateSymbolicLinkObject/again_case）；别的给了才不分（NtOpenSection/named_other_case、
+    /// /named_other_case_sensitive、NtCreateDirectoryObject/event_other_case_beside、/event_walk_other_case）
+    fn ignore_case(&self, kind: Kind) -> bool {
+        self.flags & OBJ_CASE_INSENSITIVE != 0 || matches!(kind, Kind::Directory | Kind::Link)
     }
 
     /// 从程序的内存里读 OBJECT_ATTRIBUTES：长度、根目录、名字（UNICODE_STRING 的指针）、标志，后面两个指针还没用到。
@@ -91,6 +104,7 @@ pub enum Kind {
     Link,
     Timer,
     Job,
+    Completion,
     Other,
 }
 
@@ -105,13 +119,14 @@ impl Kind {
             Object::Link(_) => Kind::Link,
             Object::Timer(_) => Kind::Timer,
             Object::Job(_) => Kind::Job,
+            Object::Completion(_) => Kind::Completion,
             Object::File(_)
             | Object::Process(_)
             | Object::Thread(_)
             | Object::Token(_)
             | Object::Key(_)
             | Object::User(_)
-            | Object::Completion(_)
+            | Object::Reserve(_)
             | Object::Keyed(_) => Kind::Other,
         }
     }
@@ -121,19 +136,43 @@ impl Kind {
 /// （NtCreateSection/named_other_case_sensitive），分大小写地找时比写法。
 pub struct Directory<H: Host> {
     entries: Mutex<BTreeMap<Vec<u16>, Vec<Entry<H>>>>,
-    /// 程序能不能在这里建有名字的对象。`\KnownDlls` 不能：C0000022（NtCreateSection/named_in_known_dlls）；根目录没问过，也不能
+    /// 程序能不能在这里建有名字的对象。`\KnownDlls` 不能：C0000022（NtCreateSection/named_in_known_dlls）；根目录没问过，也不能；
+    /// 程序自己建的都能
     open_to_programs: bool,
-    /// 几个进程共用的目录在表里的号（ADR 0288）：`\BaseNamedObjects` 是 1，会话的是 2；别的目录只在这个进程里
-    shared: Option<u8>,
+    /// 几个进程共用的目录在表里怎么记（ADR 0288）；没有的只在这个进程里
+    shared: Option<Common>,
+    pub security: Secured,
+}
+
+/// 几个进程共用的目录：里头的名字在表里是哪个目录号、前面加什么。
+///
+/// `\BaseNamedObjects` 是 1 号，会话的是 2 号，名字照原样。程序在它们里头建的目录也占表里一项（[`SharedKind::Directory`]），
+/// 目录号跟上一级一样，里头的名字前面加「\<这一项的号>\」：一段名字里不会有反斜杠，不会和上一级的名字撞；号不重复，
+/// 目录都关了再建一个同名的，里头是空的（NtCreateDirectoryObject/anew_is_empty）
+#[derive(Debug, Clone, Copy)]
+struct Common {
+    number: u8,
+    within: Option<u64>,
+}
+
+impl Common {
+    fn name(&self, last: &[u16]) -> Vec<u16> {
+        let before = self.within.map_or_else(String::new, |serial| format!("\\{serial:x}\\"));
+        before.encode_utf16().chain(last.iter().copied()).collect()
+    }
 }
 
 impl<H: Host> Directory<H> {
-    fn new(open_to_programs: bool, shared: Option<u8>) -> Directory<H> {
-        Directory { entries: Mutex::default(), open_to_programs, shared }
+    fn new(open_to_programs: bool, shared: Option<Common>) -> Directory<H> {
+        Directory { entries: Mutex::default(), open_to_programs, shared, security: Secured::default() }
     }
-    /// 是不是会话的 BaseNamedObjects（里面的对象没说 DACL 时用另一份，[`Object::secure_by_name`]）
+    /// 程序建的（`NtCreateDirectoryObject`）：里头什么都没有，能在里头建
+    pub fn made() -> Directory<H> {
+        Directory::new(true, None)
+    }
+    /// 是不是会话的 BaseNamedObjects 本身（往里头的对象传另一份 DACL，[`Object::secure_by_name`]）
     fn is_the_sessions(&self) -> bool {
-        self.shared == Some(IN_SESSION)
+        self.shared.is_some_and(|common| common.number == IN_SESSION && common.within.is_none())
     }
 }
 
@@ -156,6 +195,9 @@ enum Temporary<H: Host> {
     Timer(Weak<crate::timer::Timer>),
     Job(Weak<crate::job::Held<H::Process>>),
     Section(Weak<Section<<H::Pages as Pages>::Source>>),
+    Directory(Weak<Directory<H>>),
+    Link(Weak<Link>),
+    Completion(Weak<Port>),
 }
 
 /// 找到的对象，和打开它的新句柄该带上的东西。
@@ -176,6 +218,9 @@ impl<H: Host> Held<H> {
             Object::Timer(timer) => Temporary::Timer(Arc::downgrade(timer)),
             Object::Job(job) => Temporary::Job(Arc::downgrade(job)),
             Object::Section(section) => Temporary::Section(Arc::downgrade(section)),
+            Object::Directory(directory) => Temporary::Directory(Arc::downgrade(directory)),
+            Object::Link(link) => Temporary::Link(Arc::downgrade(link)),
+            Object::Completion(port) => Temporary::Completion(Arc::downgrade(port)),
             _ => return None,
         };
         Some(Held::Temporary { object, hold: Arc::downgrade(hold) })
@@ -192,6 +237,9 @@ impl<H: Host> Held<H> {
                     Temporary::Timer(timer) => Object::Timer(timer.upgrade()?),
                     Temporary::Job(job) => Object::Job(job.upgrade()?),
                     Temporary::Section(section) => Object::Section(section.upgrade()?),
+                    Temporary::Directory(directory) => Object::Directory(directory.upgrade()?),
+                    Temporary::Link(link) => Object::Link(link.upgrade()?),
+                    Temporary::Completion(port) => Object::Completion(port.upgrade()?),
                 };
                 Some(Found { object, allowed: u32::MAX, hold: Some(hold) })
             }
@@ -235,6 +283,7 @@ impl Kind {
             Kind::Link => "SymbolicLink",
             Kind::Timer => "Timer",
             Kind::Job => "Job",
+            Kind::Completion => "IoCompletion",
             Kind::Other => "",
         }
     }
@@ -286,7 +335,7 @@ impl<H: Host> Directory<H> {
 /// 真 Windows 上程序也不在会话 0（NtOpenSymbolicLinkObject/local 指的不是 `\BaseNamedObjects`）。PEB 里写的也是它。
 pub const SESSION: u32 = 1;
 
-/// 会话的 BaseNamedObjects 在共用的表里的号（[`Directory`] 的 `shared`）
+/// 会话的 BaseNamedObjects 在共用的表里的号（[`Common`]）
 const IN_SESSION: u8 = 2;
 
 /// 盘的设备叫 `\Device\HarddiskVolume<几号>`（题 Window/drives_dos_c；号每台机器不一样）：A: 是 1 号，往后一个盘符加一
@@ -295,7 +344,7 @@ pub const DEVICE_NUMBER_OF_A: u32 = 1;
 /// 设备都在 `\Device` 里：底座的名字树没有它们，只有指着它们的链接
 const DEVICE: [u16; 7] = [b'D' as u16, b'E' as u16, b'V' as u16, b'I' as u16, b'C' as u16, b'E' as u16, BACKSLASH];
 
-/// 链接一个指一个，最多跟这么多次。一圈圈指回来的：没问过，跟够了答 C000003A
+/// 链接一个指一个，最多跟这么多次，再多就答 C0000034（一圈圈指回来的，NtCreateSymbolicLinkObject/loop、/loop_walk、/loop_create）
 const MOST_HOPS: u32 = 32;
 
 /// 整棵树。开始时有 `\`、`\BaseNamedObjects`、`\KnownDlls`、`\Sessions`，和会话 [`SESSION`] 的 `BaseNamedObjects`。
@@ -320,13 +369,13 @@ impl<H: Host> Default for Names<H> {
         // 程序能在两个 BaseNamedObjects 里建对象（NtCreateEvent/through_local、/through_global），\KnownDlls 不能；
         // \Sessions 那几个没问过，不让建
         let directories = [
-            ("\\BaseNamedObjects".to_string(), true, Some(1)),
+            ("\\BaseNamedObjects".to_string(), true, Some(Common { number: 1, within: None })),
             ("\\KnownDlls".to_string(), false, None),
             ("\\Sessions".to_string(), false, None),
             ("\\Sessions\\BNOLINKS".to_string(), false, None),
             ("\\Sessions\\0".to_string(), false, None),
             (format!("\\Sessions\\{SESSION}"), false, None),
-            (session.clone(), true, Some(IN_SESSION)),
+            (session.clone(), true, Some(Common { number: IN_SESSION, within: None })),
             // 借来的 user32 建窗口站、桌面时先打开它当根目录；里面的东西另外记（[`crate::winstation`]）
             (format!("\\Sessions\\{SESSION}\\Windows"), false, None),
             (format!("\\Sessions\\{SESSION}\\Windows\\WindowStations"), false, None),
@@ -341,7 +390,7 @@ impl<H: Host> Default for Names<H> {
         // （Window/drives_link_question）。真 Windows 上它是这次登录自己的，里面找不到的到 `\GLOBAL??` 里找，列出来也没有 C:
         // （Window/drives_list_question）；底座只有一次登录，两个名字是同一个目录。借来的 kernelbase 列 `\DosDevices\` 找盘符，
         // 所以 `\??` 里要看得见 C:，GetLogicalDrives 才和真 Windows 一样（Window/drives_mask）
-        let global = names.locate(&Handles::default(), &Name::absolute("\\GLOBAL??\\NUL", 0), true);
+        let global = names.locate(&Handles::default(), &Name::absolute("\\GLOBAL??\\NUL", 0), Goal::KEEP);
         let global = global.map(|place| place.directory).expect("刚放的目录");
         names.keep("\\??", Object::Directory(global), u32::MAX).expect("一开始的目录");
         let mut links = vec![(format!("\\Sessions\\BNOLINKS\\{SESSION}"), session.clone())];
@@ -373,23 +422,51 @@ impl<H: Host> Default for Names<H> {
     }
 }
 
-/// 名字指到哪里：在哪个目录里、叫什么。没有最后一段的，指的就是那个目录本身。
+/// 名字指到哪里：在哪个目录里、叫什么、现在有没有。没有最后一段的，指的就是那个目录本身。
 struct Place<H: Host> {
     directory: Arc<Directory<H>>,
     last: Option<Vec<u16>>,
+    found: Option<Found<H>>,
+}
+
+/// 走一个名字为的是什么（[`Names::locate`]）
+#[derive(Clone, Copy)]
+struct Goal {
+    ignore_case: bool,
+    /// 最后一段是链接时停在它上面，不跟过去
+    link_itself: bool,
+    /// 要在那里建
+    creating: bool,
+}
+
+impl Goal {
+    /// 系统自己放的（[`Names::keep`]）
+    const KEEP: Goal = Goal { ignore_case: true, link_itself: true, creating: true };
+}
+
+/// 从一个目录往下走到了哪里
+enum Walked<H: Host> {
+    There(Place<H>),
+    /// 碰到链接了，和它后面还剩的（不是空的话以 \ 开头）
+    Link(Arc<Link>, Vec<u16>),
 }
 
 impl<H: Host> Names<H> {
-    fn locate(&self, handles: &Handles<Object<H>>, name: &Name, ignore_case: bool) -> Result<Place<H>, Status> {
+    /// 名字指到哪里。碰到符号链接就把走过的那一段换成链接里写的，从根再走一遍（NtCreateEvent/through_local、/through_local_twice、
+    /// NtOpenSymbolicLinkObject/global_through_local），大小写一直照程序这次给的比（NtCreateSymbolicLinkObject/target_other_case）。
+    /// 最后一段是链接也跟，建的时候也是：指着的名字还没有，就建在那一头（/dangling_create、/dangling_created_there）；
+    /// 只有建、打开链接本身的（`goal.link_itself`）停在它上面。
+    fn locate(&self, handles: &Handles<Object<H>>, name: &Name, goal: Goal) -> Result<Place<H>, Status> {
         let text = name.text.as_deref().unwrap_or_default();
-        let (start, rest) = if name.root == 0 {
+        let (mut directory, rest) = if name.root == 0 {
             // 没给目录，名字要从根写起：空的、不以 \ 开头的都是 C000003B（NtOpenDirectoryObject/empty_name、/relative_without_root）
             match text.split_first() {
                 Some((&BACKSLASH, rest)) => (Arc::clone(&self.root), rest),
                 _ => return Err(Status::OBJECT_PATH_SYNTAX_BAD),
             }
         } else {
-            // 给了目录：句柄关了是 C0000008（/closed_root）；不是目录是 C0000024（/root_is_a_section）
+            // 给了目录：句柄关了是 C0000008（/closed_root）；不是目录是 C0000024（/root_is_a_section）。
+            // 句柄有哪几种权限不看（NtCreateDirectoryObject/handle_with_only_*）
             let Opened { object, .. } = handles.get(name.root)?;
             let Object::Directory(directory) = object else { return Err(Status::OBJECT_TYPE_MISMATCH) };
             // 名字的指针是空的：C0000033（/null_name_with_root）；没给目录时和空名字一样，C000003B（/null_name）
@@ -402,99 +479,81 @@ impl<H: Host> Names<H> {
             }
             (directory, text)
         };
-        // 根本身（/root），给的目录本身（/empty_name_with_root）
-        if rest.is_empty() {
-            return Ok(Place { directory: start, last: None });
+        let mut rest = rest.to_vec();
+        for _ in 0..=MOST_HOPS {
+            // 根本身（/root），给的目录本身（/empty_name_with_root）
+            if rest.is_empty() {
+                return Ok(Place { directory, last: None, found: None });
+            }
+            let (link, after) = match self.walk(directory, &rest, goal)? {
+                Walked::There(place) => return Ok(place),
+                Walked::Link(link, after) => (link, after),
+            };
+            // 换好以后不从根写起的、空的：C0000033（NtCreateSymbolicLinkObject/relative_target、/relative_walk、/empty_open_directory）；
+            // 指着空的，后面还有 \ 开头的一段就行（/empty_walk，`\GLOBAL??\GLOBALROOT` 是这么用的）
+            let whole = [link.target(), &after].concat();
+            let Some((&BACKSLASH, from_root)) = whole.split_first() else { return Err(Status::OBJECT_NAME_INVALID) };
+            // 跟到设备上去了：那边的名字归文件系统，找到的不是名字树里的东西（Window/drives_link_c_slash）
+            if key(from_root).starts_with(&DEVICE) {
+                return Err(Status::OBJECT_TYPE_MISMATCH);
+            }
+            rest = from_root.to_vec();
+            directory = Arc::clone(&self.root);
         }
-        self.walk(start, rest, ignore_case, &mut 0)
+        Err(Status::OBJECT_NAME_NOT_FOUND)
     }
 
-    /// 从 `start` 往下走 `rest`（不以 \ 开头，不是空的），走到最后一段的上一级。中间的每一段都要是目录，
-    /// 是符号链接就跟过去（NtCreateEvent/through_local、/through_local_twice、NtOpenSymbolicLinkObject/global_through_local）；
+    /// 从 `directory` 往下走 `rest`（不以 \ 开头，不是空的），走到最后一段，或者碰到链接。中间的每一段都要是目录；
     /// 大小写照程序给的比（/through_local_lowercase 找不到 Local，/through_local_lowercase_insensitive 找得到）。
-    fn walk(
-        &self,
-        start: Arc<Directory<H>>,
-        rest: &[u16],
-        ignore_case: bool,
-        hops: &mut u32,
-    ) -> Result<Place<H>, Status> {
-        let parts: Vec<&[u16]> = rest.split(|&unit| unit == BACKSLASH).collect();
-        let (last, between) = parts.split_last().expect("split 至少给一段");
-        let mut directory = start;
-        for part in between {
-            // 两个 \ 连着，中间空了一段：C0000033（/double_slash）
+    fn walk(&self, mut directory: Arc<Directory<H>>, mut rest: &[u16], goal: Goal) -> Result<Walked<H>, Status> {
+        loop {
+            let end = rest.iter().position(|&unit| unit == BACKSLASH).unwrap_or(rest.len());
+            let (part, after) = rest.split_at(end);
+            // 两个 \ 连着、中间空了一段，结尾多一个 \：C0000033（/double_slash、/trailing_slash）
             if part.is_empty() {
                 return Err(Status::OBJECT_NAME_INVALID);
             }
-            let found = match directory.find(part, ignore_case) {
-                Some(found) => Some(self.follow(found, hops)?.object),
-                None => None,
+            // 建的时候最后一段先只看这个进程里的：几个进程共用的表，占一项时本来就要找一遍（[`Names::create_shared`]）
+            let found = if goal.creating && after.is_empty() {
+                directory.find(part, goal.ignore_case)
+            } else {
+                self.find(&directory, part, goal.ignore_case)
             };
             directory = match found {
-                Some(Object::Directory(next)) => next,
+                Some(Found { object: Object::Link(link), .. }) if !(goal.link_itself && after.is_empty()) => {
+                    return Ok(Walked::Link(link, after.to_vec()));
+                }
+                found if after.is_empty() => {
+                    return Ok(Walked::There(Place { directory, last: Some(part.to_vec()), found }));
+                }
+                Some(Found { object: Object::Directory(next), .. }) => next,
                 // 前面的某一段找不到：C000003A（/missing_parent，/missing_then_empty：后面再有空段也是它）
                 None => return Err(Status::OBJECT_PATH_NOT_FOUND),
                 // 是别的对象：C0000024（NtOpenSection/through_a_section）
                 Some(_) => return Err(Status::OBJECT_TYPE_MISMATCH),
             };
+            rest = &after[1..];
         }
-        // 结尾多一个 \，最后一段是空的：C0000033（/trailing_slash）
-        if last.is_empty() {
-            return Err(Status::OBJECT_NAME_INVALID);
-        }
-        Ok(Place { directory, last: Some(last.to_vec()) })
     }
 
-    /// 找到的是符号链接就跟到它指的地方，一直跟到不是链接的（NtOpenDirectoryObject/through_local、NtCreateEvent/through_global）。
-    /// 链接里写的名字从根写起；系统放的链接写法都和目录名一样，按不分大小写找。
-    fn follow(&self, mut found: Found<H>, hops: &mut u32) -> Result<Found<H>, Status> {
-        loop {
-            let Object::Link(link) = &found.object else { return Ok(found) };
-            let link = Arc::clone(link);
-            *hops += 1;
-            if *hops > MOST_HOPS {
-                return Err(Status::OBJECT_PATH_NOT_FOUND);
-            }
-            let rest = match link.target().split_first() {
-                Some((&BACKSLASH, rest)) => rest,
-                // 指着空的就是根（Window/drives_link_globalroot）
-                None => &[],
-                Some(_) => return Err(Status::OBJECT_PATH_SYNTAX_BAD),
-            };
-            // 跟到设备上去了：那边的名字归文件系统，找到的不是名字树里的东西（Window/drives_link_c_slash）
-            if key(rest).starts_with(&DEVICE) {
-                return Err(Status::OBJECT_TYPE_MISMATCH);
-            }
-            found = if rest.is_empty() {
-                Found { object: Object::Directory(Arc::clone(&self.root)), allowed: u32::MAX, hold: None }
-            } else {
-                let place = self.walk(Arc::clone(&self.root), rest, true, hops)?;
-                let last = place.last.expect("walk 总给最后一段");
-                place.directory.find(&last, true).ok_or(Status::OBJECT_NAME_NOT_FOUND)?
-            };
-        }
+    /// `directory` 里叫 `part` 的。这个进程里没有的，再去几个进程共用的表里找（ADR 0288，Named/xp_set_event）
+    fn find(&self, directory: &Directory<H>, part: &[u16], ignore_case: bool) -> Option<Found<H>> {
+        directory.find(part, ignore_case).or_else(|| self.find_shared(directory, part, ignore_case))
     }
 
     /// `NtOpenDirectoryObject`、`NtOpenSection`、`NtOpenSymbolicLinkObject` 这一类：按名字找，类型要对，找到了放进句柄表。
-    /// `access` 照程序给的：事件这几种带描述符的，通用权限、MAXIMUM_ALLOWED 在这里换（[`Object::open_with`]）；目录、链接是换算好的。
+    /// `access` 照程序给的，通用权限、MAXIMUM_ALLOWED 在这里换（[`Object::open_with`]）。
     pub fn open(&self, handles: &Handles<Object<H>>, name: &Name, kind: Kind, access: u32) -> Result<Handle, Status> {
-        // 目录、链接不管给不给 OBJ_CASE_INSENSITIVE 都不分大小写（NtOpenDirectoryObject/other_case_sensitive、
-        // NtOpenSymbolicLinkObject/local_lowercase）；section 给了才不分（NtOpenSection/named_other_case、/named_other_case_sensitive）
-        let ignore_case = name.flags & OBJ_CASE_INSENSITIVE != 0 || matches!(kind, Kind::Directory | Kind::Link);
-        let place = self.locate(handles, name, ignore_case)?;
+        let ignore_case = name.ignore_case(kind);
+        // 最后一段是链接：打开链接本身时不跟（/global_through_local），打开别的就跟过去（NtOpenDirectoryObject/through_global）
+        let place =
+            self.locate(handles, name, Goal { ignore_case, link_itself: kind == Kind::Link, creating: false })?;
         let found = match place.last {
             // 给的目录本身、根目录本身。根目录是系统放的，权限照目录的给：没问过
             None => Found { object: Object::Directory(place.directory), allowed: u32::MAX, hold: None },
-            // 最后一段找不到：C0000034（NtOpenDirectoryObject/missing、NtOpenSection/known_dll_missing、Named/open_missing）。
-            // 这个进程里没有的，再去几个进程共用的表里找（ADR 0288，Named/xp_set_event）
-            Some(last) => match place.directory.find(&last, ignore_case) {
-                Some(found) => found,
-                None => self.find_shared(&place.directory, &last, ignore_case).ok_or(Status::OBJECT_NAME_NOT_FOUND)?,
-            },
+            // 最后一段找不到：C0000034（NtOpenDirectoryObject/missing、NtOpenSection/known_dll_missing、Named/open_missing）
+            Some(_) => place.found.ok_or(Status::OBJECT_NAME_NOT_FOUND)?,
         };
-        // 最后一段是链接：打开链接本身时不跟（/global_through_local），打开别的就跟过去（NtOpenDirectoryObject/through_global）
-        let found = if kind == Kind::Link { found } else { self.follow(found, &mut 0)? };
         // 会话目录本身不是链接（NtOpenSymbolicLinkObject/session_directory_itself）
         if Kind::of(&found.object) != kind {
             return Err(Status::OBJECT_TYPE_MISMATCH);
@@ -514,7 +573,8 @@ impl<H: Host> Names<H> {
     /// 和链接同名也是，NtCreateEvent/named_like_link、/named_like_link_openif）；
     /// 类型对，给了 OBJ_OPENIF 就打开原来的，状态码是 OBJECT_NAME_EXISTS（/named_again_openif），没给是 C0000035（/named_again）。
     /// 原来的对象打开时，新建的这个直接丢掉，大小也照原来的（/named_again_openif_size）。
-    /// 程序不能建名字的目录（`\KnownDlls`）：C0000022（/named_in_known_dlls）。
+    /// 程序不能建名字的目录（`\KnownDlls`）：C0000022（/named_in_known_dlls）；名字已经在那儿的照上面的
+    /// （/named_like_link：`Local` 指着的会话目录在 `\Sessions\1` 里）。
     pub fn insert(
         &self,
         handles: &Handles<Object<H>>,
@@ -522,30 +582,58 @@ impl<H: Host> Names<H> {
         object: Object<H>,
         access: u32,
     ) -> Result<(Handle, Status), Status> {
-        let ignore_case = name.flags & OBJ_CASE_INSENSITIVE != 0;
-        let place = self.locate(handles, name, ignore_case)?;
-        // 名字指的是一个目录本身：没问过
-        let Some(last) = place.last else { return Err(Status::OBJECT_NAME_COLLISION) };
-        if !place.directory.open_to_programs {
-            return Err(Status::ACCESS_DENIED);
+        if name.flags & OBJ_PERMANENT != 0 {
+            return Err(Status::PRIVILEGE_NOT_HELD);
         }
-        let flags = HandleFlags::from_attributes(name.flags);
-        object.secure_by_name(place.directory.is_the_sessions());
-        if let Some(done) = self.insert_shared(handles, &place.directory, &last, name.flags, &object, access) {
-            return done;
-        }
-        let hold = Arc::new(NameHold::default());
-        let held = Held::temporary(&object, &hold).ok_or(Status::NOT_IMPLEMENTED)?;
-        match place.directory.put(&last, held, ignore_case) {
-            Ok(()) => {
-                let given = object.new_with(access)?;
-                Ok((handles.insert_with(object, given, flags, Some(hold)), Status::SUCCESS))
+        let kind = Kind::of(&object);
+        let (ignore_case, is_link) = (name.ignore_case(kind), kind == Kind::Link);
+        let goal = Goal { ignore_case, link_itself: is_link, creating: true };
+        // 别的进程建的链接，占的时候才知道有它：这时已经放进这棵树了，拿着它再走一遍，就跟过去
+        let mut links = Vec::new();
+        let made = loop {
+            let Place { directory, last, found } = self.locate(handles, name, goal)?;
+            // 名字指的是一个目录本身：没问过
+            let Some(last) = last else { return Err(Status::OBJECT_NAME_COLLISION) };
+            if let Some(found) = found {
+                break Err(found);
             }
-            Err(existing) if Kind::of(&existing.object) != Kind::of(&object) => Err(Status::OBJECT_TYPE_MISMATCH),
+            if !directory.open_to_programs {
+                return Err(Status::ACCESS_DENIED);
+            }
+            let theirs = || self.find_shared(&directory, &last, ignore_case);
+            let shared = match object.secure_by_name(&directory.security, directory.is_the_sessions()) {
+                // 只在这个进程里的几种，也不能和别的进程建的重名
+                Ok(()) => self.create_shared(&directory, &last, ignore_case, &object).or_else(|| theirs().map(Err)),
+                // 目录不准在里头建：名字已经有了的先算有了（chromium/secdirs.c 的 `later`），别的进程建的也是
+                Err(status) => Some(Err(theirs().ok_or(status)?)),
+            };
+            match shared {
+                Some(Err(link)) if !is_link && matches!(link.object, Object::Link(_)) => links.push(link),
+                Some(made) => break made,
+                None => {
+                    let hold = Arc::new(NameHold::default());
+                    let held = Held::temporary(&object, &hold).ok_or(Status::NOT_IMPLEMENTED)?;
+                    let made = directory.put(&last, held, ignore_case);
+                    break made.map(|()| Found { object, allowed: u32::MAX, hold: Some(hold) });
+                }
+            }
+            if links.len() > MOST_HOPS as usize {
+                return Err(Status::OBJECT_NAME_NOT_FOUND);
+            }
+        };
+        let flags = HandleFlags::from_attributes(name.flags);
+        match made {
+            Ok(new) => {
+                let given = new.object.new_with(access)?;
+                Ok((handles.insert_with(new.object, given, flags, new.hold), Status::SUCCESS))
+            }
+            Err(existing) if Kind::of(&existing.object) != kind => Err(Status::OBJECT_TYPE_MISMATCH),
             Err(_) if name.flags & OBJ_OPENIF == 0 => Err(Status::OBJECT_NAME_COLLISION),
             Err(existing) => {
                 let given = existing.object.open_with(access, existing.allowed)?;
-                Ok((handles.insert_with(existing.object, given, flags, existing.hold), Status::OBJECT_NAME_EXISTS))
+                let handle = handles.insert_with(existing.object, given, flags, existing.hold);
+                // 链接答的是 0，不是 OBJECT_NAME_EXISTS，拿到的一样是原来那个（NtCreateSymbolicLinkObject/open_if）
+                Ok((handle, if is_link { Status::SUCCESS } else { Status::OBJECT_NAME_EXISTS }))
             }
         }
     }
@@ -557,25 +645,36 @@ impl<H: Host> Names<H> {
 
     /// 共用的目录里这个进程没有的名字，去表里找；找到了照它做一个对象，也放进这个进程的树里（同一个进程以后直接找到）
     fn find_shared(&self, directory: &Directory<H>, last: &[u16], ignore_case: bool) -> Option<Found<H>> {
-        let (shelf, number) = (self.shelf.get()?, directory.shared?);
-        let record = shelf.find(number, last, ignore_case)?;
-        Self::adopt(directory, last, ignore_case, &record, false)
+        let (shelf, common) = (self.shelf.get()?, directory.shared?);
+        let record = shelf.find(common.number, &common.name(last), ignore_case)?;
+        Self::adopt(directory, common, last, ignore_case, &record, None)
     }
 
     /// 表里的一项做成这个进程的对象，放进 `directory`。同一个进程里两条线程同时放的，用先放进去的那个。
-    /// section 的内存找不到（`create` 是这个进程刚建的这一项，要新建一块）答 None
+    /// `new` 是程序要建的那个：这一项是这个进程刚照它占的，section 的内存、链接的目标要新写一份。
+    /// 那一份写不了、找不到的答 None
     fn adopt(
         directory: &Directory<H>,
+        common: Common,
         last: &[u16],
         ignore_case: bool,
         record: &Record,
-        create: bool,
+        new: Option<&Object<H>>,
     ) -> Option<Found<H>> {
         let object = match record.kind {
             SharedKind::Event | SharedKind::AutoEvent => Object::Event(Arc::new(Event::shared(record))),
             SharedKind::Semaphore => Object::Semaphore(Arc::new(Semaphore::shared(record))),
             SharedKind::Mutant => Object::Mutant(Mutant::shared(record)),
-            SharedKind::Section => Object::Section(Arc::new(Section::shared(record, create)?)),
+            SharedKind::Section => Object::Section(Arc::new(Section::shared(record, new.is_some())?)),
+            SharedKind::Directory => {
+                let within = Some(record.serial);
+                let directory = Directory::new(true, Some(Common { within, ..common }));
+                Object::Directory(Arc::new(Directory { security: Secured::shared(record), ..directory }))
+            }
+            SharedKind::Link => Object::Link(Arc::new(match new {
+                Some(Object::Link(link)) => link.write_to(record)?,
+                _ => Link::shared(record)?,
+            })),
             // 在自己的目录里，不会在这里找到（[`crate::winstation`]）
             SharedKind::WindowStation | SharedKind::Desktop => return None,
         };
@@ -587,61 +686,41 @@ impl<H: Host> Names<H> {
         })
     }
 
-    /// 在共用的目录里建事件、信号量、互斥体（ADR 0288）。不是共用的目录、别的种类、没有表、表里放不下的答 None，照只在这个进程里建。
-    /// 规矩和 [`Names::insert`] 一样：这个进程里、表里已经有了，种类不一样 C0000024，没给 OBJ_OPENIF 是 C0000035，给了就打开原来的
-    /// （Named/event_twice、/mutex_twice、/semaphore_twice、/xp_create_exists、/xp_single_instance）。
+    /// 在共用的目录里建事件、信号量、互斥体、section、目录、链接（ADR 0288）。不是共用的目录、别的种类、没有表、表里放不下的答 None，
+    /// 照只在这个进程里建。表里已经有了的答 Err(那一个)，规矩和只在这个进程里的一样
+    /// （Named/event_twice、/mutex_twice、/semaphore_twice、/xp_create_exists、/xp_single_instance、NtCreateDirectoryObject/xp_child_sees）。
     /// 新建的互斥体程序要一开始就拥有，建好了再拿；原来就有的这一条不管（文档「CreateMutexW」的 bInitialOwner）
-    fn insert_shared(
+    fn create_shared(
         &self,
-        handles: &Handles<Object<H>>,
         directory: &Directory<H>,
         last: &[u16],
-        flags: u32,
+        ignore_case: bool,
         object: &Object<H>,
-        access: u32,
-    ) -> Option<Result<(Handle, Status), Status>> {
-        let (shelf, number) = (self.shelf.get()?, directory.shared?);
+    ) -> Option<Result<Found<H>, Found<H>>> {
+        let (shelf, common) = (self.shelf.get()?, directory.shared?);
         let fresh = match object {
             Object::Event(event) => event.fresh(),
             Object::Semaphore(semaphore) => semaphore.fresh(),
             Object::Mutant(_) => Mutant::fresh(),
             Object::Section(section) => section.fresh()?,
+            Object::Directory(_) => Fresh { kind: SharedKind::Directory, state: 0, extra: 0, security: Vec::new() },
+            Object::Link(_) => Fresh { kind: SharedKind::Link, state: 0, extra: 0, security: Vec::new() },
             _ => return None,
         };
-        let fresh = crate::shared::Fresh { security: object.handed_security(), ..fresh };
-        let ignore_case = flags & OBJ_CASE_INSENSITIVE != 0;
-        let handle_flags = HandleFlags::from_attributes(flags);
-        let existing = match directory.find(last, ignore_case) {
-            Some(found) => found,
-            None => {
-                let (record, existed) = shelf.create(number, last, ignore_case, fresh)?;
-                // section 的内存做不出来：这一项丢掉（没人拿着就空出来），只在这个进程里建
-                let found = Self::adopt(directory, last, ignore_case, &record, !existed)?;
-                if existed {
-                    found
-                } else {
-                    if let (Object::Mutant(mine), Object::Mutant(new)) = (object, &found.object) {
-                        if mine.owned_by_me() {
-                            let _ = new.take();
-                        }
-                    }
-                    return Some(found.object.new_with(access).map(|given| {
-                        (handles.insert_with(found.object, given, handle_flags, found.hold), Status::SUCCESS)
-                    }));
-                }
+        let fresh = Fresh { security: object.handed_security(), ..fresh };
+        let (record, existed) = shelf.create(common.number, &common.name(last), ignore_case, fresh)?;
+        // section 的内存、链接的目标写不出来：这一项丢掉（没人拿着就空出来），只在这个进程里建
+        let new = (!existed).then_some(object);
+        let found = Self::adopt(directory, common, last, ignore_case, &record, new)?;
+        if existed {
+            return Some(Err(found));
+        }
+        if let (Object::Mutant(mine), Object::Mutant(new)) = (object, &found.object) {
+            if mine.owned_by_me() {
+                let _ = new.take();
             }
-        };
-        Some(if Kind::of(&existing.object) != Kind::of(object) {
-            Err(Status::OBJECT_TYPE_MISMATCH)
-        } else if flags & OBJ_OPENIF == 0 {
-            Err(Status::OBJECT_NAME_COLLISION)
-        } else {
-            let opened = existing.object.open_with(access, existing.allowed);
-            opened.map(|given| {
-                let handle = handles.insert_with(existing.object, given, handle_flags, existing.hold);
-                (handle, Status::OBJECT_NAME_EXISTS)
-            })
-        })
+        }
+        Some(Ok(found))
     }
 
     /// 有了一个盘（[`DEVICE_NUMBER_OF_A`]）：`\GLOBAL??` 里放上它的盘符，指着设备的名字
@@ -655,7 +734,7 @@ impl<H: Host> Names<H> {
 
     /// 系统自己放、一直在的对象，比如 `\KnownDlls\ntdll.dll`、会话目录里的链接。`path` 从根写起，上一级要已经有了。程序打开它只能要 `allowed` 里的权限。
     pub fn keep(&self, path: &str, object: Object<H>, allowed: u32) -> Result<(), Status> {
-        let place = self.locate(&Handles::default(), &Name::absolute(path, OBJ_CASE_INSENSITIVE), true)?;
+        let place = self.locate(&Handles::default(), &Name::absolute(path, OBJ_CASE_INSENSITIVE), Goal::KEEP)?;
         let last = place.last.ok_or(Status::OBJECT_NAME_COLLISION)?;
         place.directory.put(&last, Held::Kept { object, allowed }, true).map_err(|_| Status::OBJECT_NAME_COLLISION)
     }

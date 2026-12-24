@@ -13,6 +13,8 @@
 //!   （`skip_write_packet`）；没给 APC 参数（kernel32 的 OVERLAPPED）的不来（文档「GetQueuedCompletionStatus」：事件句柄最低位置 1 的不进端口，
 //!   kernel32 那时不给 APC 参数）。
 
+use crate::reserve::InUse;
+use crate::security::Secured;
 use crate::Status;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -20,6 +22,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 /// 文档「Synchronization Object Security and Access Rights」那一套之外，Wine 的 winternl.h：IO_COMPLETION_ALL_ACCESS
 pub const IO_COMPLETION_ALL_ACCESS: u32 = 0x1F_0003;
+/// 问里头有几个包要的权限（NtQueryIoCompletion/no_right）
+pub const IO_COMPLETION_QUERY_STATE: u32 = 0x1;
 /// 放包要的权限（IO_COMPLETION_MODIFY_STATE）
 pub const IO_COMPLETION_MODIFY_STATE: u32 = 0x2;
 /// 文档「SetFileCompletionNotificationModes」
@@ -62,21 +66,30 @@ impl Packet {
 /// 端口：一队包。
 #[derive(Debug, Default)]
 pub struct Port {
-    packets: Mutex<VecDeque<Packet>>,
-    pub(crate) security: crate::security::Secured,
+    /// 带着的是装它的预留（[`crate::reserve`]），拿走时放开
+    packets: Mutex<VecDeque<(Packet, Option<InUse>)>>,
+    pub(crate) security: Secured,
 }
 
 impl Port {
     /// 放一个包，叫醒等着的
     pub fn post(&self, packet: Packet) {
-        self.packets.lock().unwrap_or_else(PoisonError::into_inner).push_back(packet);
+        self.post_with(packet, None);
+    }
+    /// 同上，装在一个预留里
+    pub fn post_with(&self, packet: Packet, reserve: Option<InUse>) {
+        self.packets.lock().unwrap_or_else(PoisonError::into_inner).push_back((packet, reserve));
         crate::wait::changed_at(crate::wait::key_of(self));
     }
     /// 从头拿最多 `most` 个
     pub fn take(&self, most: usize) -> Vec<Packet> {
         let mut packets = self.packets.lock().unwrap_or_else(PoisonError::into_inner);
         let n = most.min(packets.len());
-        packets.drain(..n).collect()
+        packets.drain(..n).map(|(packet, _)| packet).collect()
+    }
+    /// 里头有几个包（NtQueryIoCompletion/two）
+    pub fn len(&self) -> usize {
+        self.packets.lock().unwrap_or_else(PoisonError::into_inner).len()
     }
     pub fn is_empty(&self) -> bool {
         self.packets.lock().unwrap_or_else(PoisonError::into_inner).is_empty()

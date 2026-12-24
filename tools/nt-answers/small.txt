@@ -27,6 +27,7 @@ chromium/pipemode.c	chromium/pipemode.windows-2025.txt	32	-lntdll
 chromium/ptimes.c	chromium/ptimes.windows-2025.txt	8	-lntdll
 chromium/samebase.c	chromium/samebase.windows-2025.txt	6	-
 chromium/sdbits.c	chromium/sdbits.windows-2025.txt	49	-ladvapi32
+chromium/secdirs.c	chromium/secdirs.windows-2025.txt	277	-lntdll -ladvapi32
 chromium/secdup.c	chromium/secdup.windows-2025.txt	286	-lntdll -ladvapi32
 chromium/secmap.c	chromium/secmap.windows-2025.txt	104	-lntdll -ladvapi32
 chromium/secname.c	chromium/secname.windows-2025.txt	136	-lntdll -ladvapi32 -lpsapi

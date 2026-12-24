@@ -17,27 +17,29 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 5 个参数：线程、函数、交给它的三个（Wine 的 winternl.h 是线索；文档「QueueUserAPC」：要 THREAD_SET_CONTEXT）。
     /// 结束了的线程答不成功（Window/apc_sleep 的 after_exit）；别的进程里的还做不了
     pub(super) fn queue_apc_thread(&self, a: &Arguments) -> Status {
-        self.queue_apc(a.handle(0), Apc { function: a.get(1), arguments: [a.get(2), a.get(3), a.get(4)] })
+        self.queue_apc(a.handle(0), 0, Apc { function: a.get(1), arguments: [a.get(2), a.get(3), a.get(4)] })
     }
 
     /// 比 [`Self::queue_apc_thread`] 在线程后面多一个：预留的内存，或者几个标志（文档「QueueUserAPC2」的 QUEUE_USER_APC_FLAGS）。
     /// 只做不给的；「特殊的」（不等到能被叫醒就跑）还没做
     pub(super) fn queue_apc_thread_ex(&self, a: &Arguments) -> Status {
-        if a.get(1) != 0 {
+        // 1 不是句柄，是「马上打断它跑」（Wine 的 winternl.h 里 QueueUserAPC2 的特殊调用走的那个数），没做
+        if a.get(1) == 1 {
             return Status::NOT_IMPLEMENTED;
         }
-        self.queue_apc(a.handle(0), Apc { function: a.get(2), arguments: [a.get(3), a.get(4), a.get(5)] })
+        self.queue_apc(a.handle(0), a.handle(1), Apc { function: a.get(2), arguments: [a.get(3), a.get(4), a.get(5)] })
     }
 
     /// 线程、预留的内存、标志、函数、三个参数（QueueUserAPC2 走它）
     pub(super) fn queue_apc_thread_ex2(&self, a: &Arguments) -> Status {
-        if a.get(1) != 0 || a.get(2) as u32 != 0 {
+        if a.get(2) as u32 != 0 {
             return Status::NOT_IMPLEMENTED;
         }
-        self.queue_apc(a.handle(0), Apc { function: a.get(3), arguments: [a.get(4), a.get(5), a.get(6)] })
+        self.queue_apc(a.handle(0), a.handle(1), Apc { function: a.get(3), arguments: [a.get(4), a.get(5), a.get(6)] })
     }
 
-    fn queue_apc(&self, thread: base_nt::handles::Handle, apc: Apc) -> Status {
+    /// `reserve` 是装它的预留（[`base_nt::reserve`]），0 是没给（NtQueueApcThreadEx/reserve、/io_reserve、/bad_reserve）
+    fn queue_apc(&self, thread: Handle, reserve: Handle, apc: Apc) -> Status {
         let thread = match base_nt::thread::target(&self.handles, thread, THREAD_SET_CONTEXT) {
             Ok(thread) => thread,
             Err(status) => return status,
@@ -48,7 +50,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if thread.process() != base_nt::process::this_id() {
             return Status::NOT_IMPLEMENTED;
         }
-        thread.apcs().push(apc);
+        let held = match reserve {
+            0 => None,
+            handle => match self.claim(handle, base_nt::reserve::Kind::Apc) {
+                Ok(held) => Some(held),
+                Err(status) => return status,
+            },
+        };
+        thread.apcs().push_with(apc, held);
         Status::SUCCESS
     }
 

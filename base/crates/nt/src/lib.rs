@@ -78,6 +78,7 @@ pub mod region;
 pub mod registrar;
 pub mod registry;
 pub mod remote;
+pub mod reserve;
 pub mod resolution;
 pub mod scroll;
 pub mod scroll_area;
@@ -801,6 +802,8 @@ pub enum Object<H: Host> {
     Completion(Arc<completion::Port>),
     /// 键控事件（v5-23，[`keyed`]）
     Keyed(Arc<keyed::Keyed>),
+    /// 预留（[`reserve`]）
+    Reserve(Arc<reserve::Reserve>),
     /// 作业（[`job`]）
     Job(Arc<job::Held<H::Process>>),
 }
@@ -823,6 +826,7 @@ impl<H: Host> Clone for Object<H> {
             Object::Timer(t) => Object::Timer(t.clone()),
             Object::Completion(c) => Object::Completion(c.clone()),
             Object::Keyed(k) => Object::Keyed(k.clone()),
+            Object::Reserve(r) => Object::Reserve(r.clone()),
             Object::Job(j) => Object::Job(j.clone()),
         }
     }
@@ -849,6 +853,7 @@ impl<H: Host> Object<H> {
             (Object::Timer(a), Object::Timer(b)) => Arc::ptr_eq(a, b),
             (Object::Completion(a), Object::Completion(b)) => Arc::ptr_eq(a, b),
             (Object::Keyed(a), Object::Keyed(b)) => Arc::ptr_eq(a, b),
+            (Object::Reserve(a), Object::Reserve(b)) => Arc::ptr_eq(a, b),
             (Object::Job(a), Object::Job(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }

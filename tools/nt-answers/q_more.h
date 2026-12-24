@@ -10,6 +10,7 @@
 #include "q_token2.h"
 #include "q_secobj.h"
 #include "q_misc3.h"
+#include "q_dirs.h"
 
 static const struct { const WCHAR *name; void (*run)(void); } more_parts[] = {
     { L"Calls", q_calls },
@@ -20,6 +21,7 @@ static const struct { const WCHAR *name; void (*run)(void); } more_parts[] = {
     { L"Token2", q_token2 },
     { L"Secobj", q_secobj },
     { L"Misc3", q_misc3 },
+    { L"Dirs", q_dirs },
 };
 static int more_part(const WCHAR *name)
 {

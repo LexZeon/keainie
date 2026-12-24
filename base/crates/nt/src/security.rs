@@ -54,6 +54,9 @@ const SE_SELF_RELATIVE: u16 = 0x8000;
 const ALLOWED: u8 = 0;
 const DENIED: u8 = 1;
 const MANDATORY_LABEL: u8 = 0x11;
+const OBJECT_INHERIT: u8 = 1;
+const CONTAINER_INHERIT: u8 = 2;
+const NO_PROPAGATE: u8 = 4;
 const INHERIT_ONLY: u8 = 8;
 
 /// 一类对象：叫什么（[`crate::object`] 的第 2 类）、GENERIC_READ、WRITE、EXECUTE、ALL 各是哪些（SM/<种类>_80000000 这些）
@@ -74,6 +77,10 @@ pub(crate) const SECTION: Class = class("Section", [0x2_0005, 0x2_0002, 0x2_0008
 // Constants」「Registry Key Security and Access Rights」
 const FILE: Class = Class { never_more: true, ..class("File", [0x12_0089, 0x12_0116, 0x12_00A0, 0x1F_01FF]) };
 const JOB: Class = class("Job", [0x2_0004, 0x2_000B, 0x12_0000, 0x1F_003F]);
+const DIRECTORY: Class = class("Directory", [0x2_0003, 0x2_000C, 0x2_0003, 0xF_000F]);
+/// 目录的权限（文档「Directory Object Access Rights」）：在里头建对象、建目录
+const CREATE_OBJECT: u32 = 4;
+const CREATE_SUBDIRECTORY: u32 = 8;
 const EVENT: Class = class("Event", [0x2_0001, 0x2_0002, 0x12_0000, 0x1F_0003]);
 
 /// 照文档「Desktop Security and Access Rights」「Window Station Security and Access Rights」
@@ -99,10 +106,14 @@ impl Class {
             Object::File(_) => FILE,
             Object::Key(_) => Class { never_more: true, ..class("Key", [0x2_0019, 0x2_0006, 0x2_0039, 0xF_003F]) },
             Object::User(user) => user_class(user.kind()),
-            // 这三种没问过：目录、链接照文档「ZwOpenDirectoryObject」「ZwOpenSymbolicLinkObject」的权限常数
-            Object::Directory(_) => class("Directory", [0x2_0003, 0x2_000C, 0x2_0003, 0xF_000F]),
+            // 目录、链接问过（NtCreateDirectoryObject/generic_*、NtCreateSymbolicLinkObject/generic_*），键控事件没问过
+            Object::Directory(_) => DIRECTORY,
             Object::Link(_) => class("SymbolicLink", [0x2_0001, 0x2_0000, 0x2_0001, 0xF_0001]),
             Object::Job(_) => JOB,
+            Object::Reserve(reserve) => {
+                let all = crate::reserve::RESERVE_ALL_ACCESS;
+                class(reserve.kind().name(), [0x2_0001, 0x2_0002, 0x2_0000, all])
+            }
             Object::Keyed(_) => class("KeyedEvent", [0x2_0001, 0x2_0002, 0x2_0000, 0xF_0003]),
         }
     }
@@ -279,6 +290,41 @@ impl Acl {
         }
         self
     }
+
+    /// 目录的这张表往下传给里头新建的哪几条（文档「ACE Inheritance Rules」，chromium/secdirs.c 的 `inside_*`）：目录要 CONTAINER_INHERIT，
+    /// 别的要 OBJECT_INHERIT；写着 CREATOR OWNER、CREATOR GROUP 的换成新对象的属主、组。传给目录的接着往下传：换了人、有通用权限的
+    /// 拆成两条，自己用的一条，照原样只往下传的一条；NO_PROPAGATE_INHERIT 的到它为止。这类对象一位都没有的去掉（`inside_deny link`）。
+    /// 一条都没有的 `None`（都去掉了的没问过，也当没有）
+    fn handed_down(&self, class: Class, owner: &Sid, group: &Sid) -> Option<Acl> {
+        const GENERIC: u32 = 0xF000_0000;
+        let directory = class == DIRECTORY;
+        let (creator_owner, creator_group) = (Sid::new(3, &[0]), Sid::new(3, &[1]));
+        let mut aces = Vec::new();
+        for ace in &self.aces {
+            let further = match directory && ace.flags & NO_PROPAGATE == 0 {
+                true => ace.flags & (OBJECT_INHERIT | CONTAINER_INHERIT),
+                false => 0,
+            };
+            let mine = ace.flags & if directory { CONTAINER_INHERIT } else { OBJECT_INHERIT } != 0;
+            let (own, split) = match ace.rule() {
+                Some((mask, sid)) if sid == creator_owner => (Ace::new(ace.kind, mask, owner), true),
+                Some((mask, sid)) if sid == creator_group => (Ace::new(ace.kind, mask, group), true),
+                rule => (ace.clone(), rule.is_some_and(|(mask, _)| mask & GENERIC != 0)),
+            };
+            match (mine, further) {
+                (true, further) if further == 0 || !split => aces.push(Ace { flags: further, ..own }),
+                (true, further) => {
+                    aces.push(Ace { flags: 0, ..own });
+                    aces.push(Ace { flags: further | INHERIT_ONLY, ..ace.clone() });
+                }
+                (false, 0) => {}
+                (false, further) => aces.push(Ace { flags: further | INHERIT_ONLY, ..ace.clone() }),
+            }
+        }
+        let mut down = Acl::new(aces).mapped(class);
+        down.aces.retain(|ace| ace.flags & INHERIT_ONLY != 0 || ace.rule().is_none_or(|(mask, _)| mask != 0));
+        (!down.aces.is_empty()).then_some(down)
+    }
 }
 
 /// 程序给的描述符。外层的 `None` 是没给；表的里一层 `None` 是给了空指针：谁都准（文档「Null DACLs and Empty DACLs」）
@@ -402,18 +448,26 @@ pub struct Descriptor {
     by_default: bool,
 }
 
-/// 没说 DACL 的照什么定。有名字、放在会话的目录里的（`session`）照那个目录给里面的对象的：SYSTEM、这个用户、这次登录，都是全部。
-/// 别的（`Global\` 里的、没名字的）照令牌的 TokenDefaultDacl（文档「TOKEN_DEFAULT_DACL」）：用户和 SYSTEM 全部，这次登录的能读能执行
-fn default_dacl(session: bool) -> Acl {
-    const ALL: u32 = 0x1000_0000;
+const GENERIC_ALL: u32 = 0x1000_0000;
+
+/// 没说 DACL、目录也没往下传的（`Global\` 里的、没名字的）照令牌的 TokenDefaultDacl（文档「TOKEN_DEFAULT_DACL」）：
+/// 用户和 SYSTEM 全部，这次登录的能读能执行
+fn default_dacl() -> Acl {
     let me = crate::token::identity();
-    let allow = |mask, sid: &Sid| Ace::new(ALLOWED, mask, sid);
-    let system = Sid::new(5, &[18]);
-    Acl::new(if session {
-        vec![allow(ALL, &system), allow(ALL, &me.user), allow(ALL, &me.logon)]
-    } else {
-        vec![allow(ALL, &me.user), allow(ALL, &system), allow(0xA000_0000, &me.logon)]
-    })
+    Acl::allowing(&[(GENERIC_ALL, &me.user), (GENERIC_ALL, &Sid::new(5, &[18])), (0xA000_0000, &me.logon)])
+}
+
+/// 会话的 BaseNamedObjects 往下传的（chromium/secdirs.c 的 `session_directory`）：SYSTEM、建它的人、这次登录都是全部，
+/// 里头的目录谁都能查、能走过。目录自己的别的几条还没做
+fn session_dacl() -> Acl {
+    const EVERYTHING_INSIDE: u8 = OBJECT_INHERIT | CONTAINER_INHERIT | INHERIT_ONLY;
+    let down = |flags, mask, sid: &Sid| Ace { flags, ..Ace::new(ALLOWED, mask, sid) };
+    Acl::new(vec![
+        down(EVERYTHING_INSIDE, GENERIC_ALL, &Sid::new(5, &[18])),
+        down(EVERYTHING_INSIDE, GENERIC_ALL, &Sid::new(3, &[0])),
+        down(EVERYTHING_INSIDE, GENERIC_ALL, &crate::token::identity().logon),
+        down(CONTAINER_INHERIT, 3, &Sid::new(1, &[0])),
+    ])
 }
 
 impl Descriptor {
@@ -431,7 +485,7 @@ impl Descriptor {
             by_default: given.dacl.is_none(),
             // 建的时候给的只留「不准改」那一位（chromium/sdbits.c 的 `made D:PARAI…` 是 9004）
             dacl_control: given.control & SE_DACL_PROTECTED,
-            dacl: given.dacl.unwrap_or_else(|| Some(default_dacl(false))).map(|acl| acl.mapped(class)),
+            dacl: given.dacl.unwrap_or_else(|| Some(default_dacl())).map(|acl| acl.mapped(class)),
             label: given.sacl.flatten().map(labels).filter(|acl| !acl.aces.is_empty()),
             label_inherited: false,
         }
@@ -696,6 +750,8 @@ impl<H: Host> Object<H> {
             Object::Completion(port) => Some(&port.security),
             Object::Keyed(keyed) => Some(&keyed.security),
             Object::File(file) if !file.is_on_disk() => Some(&file.security),
+            Object::Directory(directory) => Some(&directory.security),
+            Object::Link(link) => Some(&link.security),
             _ => None,
         }
     }
@@ -725,13 +781,18 @@ impl<H: Host> Object<H> {
             (_, Some(place)) => place.get()?.map(Arc::unwrap_or_clone),
             (_, None) => return Err(Status::NOT_IMPLEMENTED),
         };
+        // 程序建的总有（[`Object::secure`]、[`Object::secure_by_name`]）；系统放的真 Windows 上也有（chromium/secdirs.c 最后几行），还没做
+        if kept.is_none() && matches!(self, Object::Directory(_) | Object::Link(_)) {
+            return Err(Status::NOT_IMPLEMENTED);
+        }
         Ok(kept.or_else(|| self.usual()))
     }
 
-    /// 新建的，程序给了描述符。作业没给也有，照令牌默认的（别的几种没名字又没给就是没有）
+    /// 新建的，程序给了描述符。作业、目录没给也有，照令牌默认的（chromium/secdirs.c 的 `unnamed directory`；别的几种没名字又没给就是没有）
     pub fn secure(self, given: Option<Given>) -> Object<H> {
         if let Some(place) = self.secured() {
-            let given = if matches!(self, Object::Job(_)) { given.or_else(|| Some(Given::default())) } else { given };
+            let always = matches!(self, Object::Job(_) | Object::Directory(_));
+            let given = if always { given.or_else(|| Some(Given::default())) } else { given };
             place.assign(Class::of(&self), given);
         }
         self
@@ -750,23 +811,34 @@ impl<H: Host> Object<H> {
         Ok(())
     }
 
-    /// 新建的要放进目录里了：没给描述符的也有一份，没说 DACL 的照这个目录定（`session`：会话的 BaseNamedObjects，[`default_dacl`]）
-    pub(crate) fn secure_by_name(&self, session: bool) {
-        let Some(place) = self.secured() else { return };
+    /// 新建的要放进目录里了，`directory` 是目录的描述符。程序建的目录的 DACL 要准在里头建（chromium/secdirs.c 的 `shut`、`right_*`：
+    /// 目录要一样、别的要另一样；句柄有没有不看，NtCreateDirectoryObject/handle_with_only_*；系统放的没有描述符，叫的人看）。
+    /// 没给描述符的也有一份，没说 DACL 的照这个目录往下传的定（[`Acl::handed_down`]），`session` 是会话的 BaseNamedObjects
+    pub(crate) fn secure_by_name(&self, directory: &Secured, session: bool) -> Result<(), Status> {
         let class = Class::of(self);
+        let above = directory.get()?;
+        if let Some(above) = &above {
+            above.check(DIRECTORY, if class == DIRECTORY { CREATE_SUBDIRECTORY } else { CREATE_OBJECT })?;
+        }
+        let Some(place) = self.secured() else { return Ok(()) };
         let mut place = place.lock();
-        let Place::Here(now) = &mut *place else { return };
+        let Place::Here(now) = &mut *place else { return Ok(()) };
         let mut settled = now.as_deref().cloned().unwrap_or_else(|| Descriptor::new(Given::default(), class));
         if settled.by_default {
-            settled.dacl = Some(default_dacl(session).mapped(class));
+            let above = match &above {
+                Some(above) => above.dacl.clone(),
+                None => session.then(session_dacl),
+            };
+            let down = above.and_then(|dacl| dacl.handed_down(class, &settled.owner, &settled.group));
+            settled.dacl = Some(down.unwrap_or_else(|| default_dacl().mapped(class)));
         }
         *now = Some(Arc::new(settled));
+        Ok(())
     }
 
     /// 按名字打开的、名字已经有了又打开原来的：要这些（通用的还没换），给哪些（SD/named_open_modify、named_create_again）。
     /// 系统放的没有描述符，只给 `allowed` 里的（真 Windows 的 `\KnownDlls\ntdll.dll`：MAXIMUM_ALLOWED 给 2000F，要 1F 不给）
     pub(crate) fn open_with(&self, access: u32, allowed: u32) -> Result<u32, Status> {
-        // 目录、链接的权限叫的人换过了
         let Some(place) = self.secured() else {
             return if access & !allowed != 0 { Err(Status::ACCESS_DENIED) } else { Ok(access) };
         };
@@ -916,8 +988,11 @@ pub fn set<H: Host>(
                 let old = object.descriptor()?.ok_or(Status::NO_SECURITY_ON_OBJECT)?;
                 crate::file::Storage::set_security(file.storage(), &change.apply(&old).whole())
             }
-            (_, Some(place)) => place.change(&change, object.usual()),
-            // 目录、链接、别的进程的还没做
+            (_, Some(place)) => {
+                object.descriptor()?;
+                place.change(&change, object.usual())
+            }
+            // 别的进程的还没做
             (_, None) => Err(Status::NOT_IMPLEMENTED),
         }
     };
@@ -1263,7 +1338,9 @@ mod tests {
                 Kind::Semaphore => Object::Semaphore(Arc::new(crate::Semaphore::new(0, 9).unwrap())),
                 Kind::Section => Object::Section(Arc::new(crate::section::Section::for_test(Block, 4096, 4, false))),
                 Kind::Timer => Object::Timer(Arc::new(crate::timer::Timer::new(false))),
-                _ => return Object::Job(Arc::default()).secure(given),
+                Kind::Directory => Object::Directory(Arc::new(crate::names::Directory::made())),
+                Kind::Link => Object::Link(Arc::new(crate::link::Link::new("\\BaseNamedObjects"))),
+                _ => Object::Job(Arc::default()),
             };
             object.secure(given)
         }
@@ -1294,7 +1371,7 @@ mod tests {
         }
         fn set_dacl(&self, handle: Handle, dacl: Option<Acl>) -> Status {
             let object = self.handles.get(handle).unwrap().object;
-            let new = Descriptor::new(Given { dacl: Some(dacl), ..Given::default() }, EVENT);
+            let new = Descriptor::new(Given { dacl: Some(dacl), ..Given::default() }, Class::of(&object));
             set(&Handed(&new.bytes(DACL)), || Ok((object, u32::MAX)), DACL, 0, 0x2000)
         }
     }
@@ -1361,6 +1438,126 @@ mod tests {
             }
             let bare = one.handles.insert(One::fresh(kind, no_dacl()), all);
             assert_eq!(one.look(bare).2, token, "{what}");
+        }
+    }
+
+    /// 真 Windows（Server 2025，chromium/secdirs.c 的 `dir_*`、`inside_*`、`deeper_*`）：在会话目录里建一个目录，写着第一样；再在它里头建
+    /// 事件、目录、链接，在里头的目录里建事件。各得到哪几条：种类.标志.掩码.谁（`T` 是令牌默认的三条，`-` 是建不了）
+    const DOWN: &str = "\
+none|0.0.F000F.S 0.B.10000000.S 0.0.F000F.M 0.B.10000000.O 0.0.F000F.L 0.B.10000000.L 0.2.3.W|0.0.1F0003.S 0.0.1F0003.M 0.0.1F0003.L|=|\
+0.0.F0001.S 0.0.F0001.M 0.0.F0001.L|0.0.1F0003.S 0.0.1F0003.M 0.0.1F0003.L
+null||T|T|T|T
+0.0.10000000.W|0.0.F000F.W|T|T|T|T
+0.3.10000000.W|0.3.F000F.W|0.0.F0003.W|=|0.0.F0001.W|0.0.F0003.W
+0.2.10000000.W 0.1.80000000.W|0.2.F000F.W 0.1.20003.W|0.0.20003.W|0.2.F000F.W 0.9.20003.W|0.0.20001.W|0.0.20003.W
+0.B.10000000.W 0.0.10000000.W|0.B.10000000.W 0.0.F000F.W|0.0.1F0003.W|0.0.F000F.W 0.B.10000000.W|0.0.F0001.W|0.0.1F0003.W
+0.7.10000000.W|0.7.F000F.W|0.0.F0003.W|0.0.F000F.W|0.0.F0001.W|T
+0.3.10000000.O 0.0.10000000.W|0.3.F000F.O 0.0.F000F.W|0.0.F0003.M|0.0.F000F.M 0.B.F000F.O|0.0.F0001.M|0.0.F0003.M
+0.B.10000000.G 0.0.10000000.W|0.B.10000000.G 0.0.F000F.W|0.0.1F0003.P|0.0.F000F.P 0.B.10000000.G|0.0.F0001.P|0.0.1F0003.P
+1.3.2.W 0.3.10000000.W|1.3.2.W 0.3.F000F.W|1.0.2.W 0.0.F0003.W|=|0.0.F0001.W|1.0.2.W 0.0.F0003.W
+0.B.20001.W 0.0.10000000.W|0.B.20001.W 0.0.F000F.W|0.0.20001.W|0.3.20001.W|0.0.20001.W|-
+0.1.10000000.O 0.0.10000000.W|0.1.F000F.O 0.0.F000F.W|0.0.F0003.M|0.9.F000F.O|0.0.F0001.M|-";
+
+    #[test]
+    fn what_a_directory_hands_down() {
+        let me = crate::token::identity();
+        let who = |letter: &str| match letter {
+            "W" => everyone(),
+            "S" => Sid::new(5, &[18]),
+            "O" => Sid::new(3, &[0]),
+            "G" => Sid::new(3, &[1]),
+            "M" => me.user.clone(),
+            "P" => me.group.clone(),
+            _ => me.logon.clone(),
+        };
+        let aces = |text: &str| -> Vec<Ace> {
+            let ace = |text: &str| {
+                let [kind, flags, mask, sid] = text.split('.').collect::<Vec<_>>()[..] else { panic!("{text}") };
+                let number = |text| u32::from_str_radix(text, 16).unwrap();
+                Ace { flags: number(flags) as u8, ..Ace::new(number(kind) as u8, number(mask), &who(sid)) }
+            };
+            text.split_whitespace().map(ace).collect()
+        };
+        for row in DOWN.lines() {
+            let one = One::default();
+            let [given, own, event, inner, link, deeper] = row.split('|').collect::<Vec<_>>()[..] else {
+                panic!("{row}")
+            };
+            let given = match given {
+                "none" => None,
+                "null" => Some(Given { dacl: Some(None), ..Given::default() }),
+                text => Some(Given { dacl: Some(Some(Acl::new(aces(text)))), ..Given::default() }),
+            };
+            let look = |kind, given, path: &str| {
+                let (handle, _) = one.make(kind, given, &format!("{SESSION}{path}"), 0x0200_0000)?;
+                let descriptor = one.handles.get(handle).unwrap().object.descriptor().unwrap().unwrap();
+                Ok(descriptor.dacl.map_or_else(Vec::new, |acl| acl.aces))
+            };
+            let same = |what: &str, got: Result<Vec<Ace>, Status>, want: &str, class: Class| match want {
+                "-" => assert_eq!(got, Err(Status::ACCESS_DENIED), "{row} {what}"),
+                "T" => assert_eq!(got, Ok(default_dacl().mapped(class).aces), "{row} {what}"),
+                want => assert_eq!(got, Ok(aces(want)), "{row} {what}"),
+            };
+            same("目录", look(Kind::Directory, given, "room"), own, DIRECTORY);
+            same("事件", look(Kind::Event, None, "room\\event"), event, EVENT);
+            same("没说 DACL 的事件", look(Kind::Event, Some(Given::default()), "room\\no-dacl"), event, EVENT);
+            same(
+                "里头的目录",
+                look(Kind::Directory, None, "room\\sub"),
+                if inner == "=" { own } else { inner },
+                DIRECTORY,
+            );
+            same("链接", look(Kind::Link, None, "room\\link"), link, Class::of(&One::fresh(Kind::Link, None)));
+            same("再里头的事件", look(Kind::Event, None, "room\\sub\\event"), deeper, EVENT);
+            // 程序给了 DACL 的就是它
+            let said = Some(Given { dacl: Some(Some(Acl::new(aces("0.0.80000000.W")))), ..Given::default() });
+            same("自己说的", look(Kind::Event, said, "room\\said"), "0.0.20001.W", EVENT);
+        }
+        // 没名字的目录也有一份，照令牌默认的；放在 `Global\` 里的也是；系统放的还没做
+        let one = One::default();
+        let bare = One::fresh(Kind::Directory, None);
+        assert_eq!(bare.descriptor().unwrap().unwrap().dacl, Some(default_dacl().mapped(DIRECTORY)));
+        let (global, _) = one.make(Kind::Directory, None, "\\BaseNamedObjects\\room", 1).unwrap();
+        let global = one.handles.get(global).unwrap().object;
+        assert_eq!(global.descriptor().unwrap().unwrap().dacl, Some(default_dacl().mapped(DIRECTORY)));
+        let kept = one.names.open(&one.handles, &Name::absolute("\\BaseNamedObjects", 0), Kind::Directory, 1).unwrap();
+        assert_eq!(one.handles.get(kept).unwrap().object.descriptor(), Err(Status::NOT_IMPLEMENTED));
+    }
+
+    /// 真 Windows（同上的 `shut`、`right_*`、`later`）：在里头建要目录的 DACL 准，建目录、建别的各要一样；走过它、打开里头的不看。
+    /// 名字已经有了的先算有了，别的进程看到的一样
+    #[test]
+    fn creating_inside_needs_the_directorys_leave() {
+        let store: &'static Store = Box::leak(Box::default());
+        let (a, b) = (One::at(1, store), One::at(2, store));
+        let only = |mask| acl(&[(ALLOWED, mask, &everyone())]);
+        const REFUSED: Result<(), Status> = Err(Status::ACCESS_DENIED);
+        for (mask, event, directory) in [
+            (1, REFUSED, REFUSED),
+            (2, REFUSED, REFUSED),
+            (4, Ok(()), REFUSED),
+            (6, Ok(()), REFUSED),
+            (8, REFUSED, Ok(())),
+        ] {
+            let room = format!("{SESSION}room-{mask}");
+            a.make(Kind::Directory, given(only(0x1000_0000)), &room, 0xF_000F).unwrap();
+            a.make(Kind::Event, None, &format!("{room}\\early"), 0x1F_0003).unwrap();
+            let (handle, _) = a.make(Kind::Directory, None, &room, WRITE_DAC).unwrap();
+            assert_eq!(a.set_dacl(handle, only(mask).unwrap()), Status::SUCCESS);
+            for (who, one) in [("自己", &a), ("别的进程", &b)] {
+                let new =
+                    |kind, last: &str| one.make(kind, None, &format!("{room}\\{who}-{last}"), 0xF_0001).map(|_| ());
+                assert_eq!(new(Kind::Event, "event"), event, "{mask} {who}");
+                assert_eq!(new(Kind::Directory, "sub"), directory, "{mask} {who}");
+                // 已经有的：打开原来的，看的是它自己的描述符
+                let early = format!("{room}\\early");
+                assert_eq!(one.open(Kind::Event, &early, 0x1F_0003), Ok(0x1F_0003), "{mask} {who}");
+                let again = one.make(Kind::Event, None, &early, 0x1F_0003).map(|(_, status)| status);
+                assert_eq!(again, Ok(Status::OBJECT_NAME_EXISTS), "{mask} {who}");
+                assert_eq!(one.open(Kind::Directory, &room, 0xF_000F), Err(Status::ACCESS_DENIED), "{mask} {who}");
+                assert_eq!(one.open(Kind::Directory, &room, READ_CONTROL), Ok(READ_CONTROL), "{mask} {who}");
+                assert_eq!(one.open(Kind::Directory, &room, MAXIMUM_ALLOWED), Ok(0x6_0000 | mask), "{mask} {who}");
+            }
         }
     }
 

@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::context::{rip_of, rsp_of, RIP, RSP, SIZE};
+use crate::reserve::InUse;
 use crate::wait;
 
 /// 排着的一个：NtQueueApcThread 给的函数和三个参数（QueueUserAPC 给的是 kernelbase 自己的一个函数，再由它调程序的）
@@ -22,20 +23,26 @@ pub struct Apc {
 /// 一条线程排着的
 #[derive(Debug, Default)]
 pub struct Queue {
-    waiting: Mutex<VecDeque<Apc>>,
+    /// 带着的是装它的预留（[`crate::reserve`]），拿走时放开
+    waiting: Mutex<VecDeque<(Apc, Option<InUse>)>>,
     /// 排着几个：每次能被叫醒的等待都要看一眼，不拿锁
     count: AtomicUsize,
 }
 
 impl Queue {
-    fn lock(&self) -> MutexGuard<'_, VecDeque<Apc>> {
+    fn lock(&self) -> MutexGuard<'_, VecDeque<(Apc, Option<InUse>)>> {
         self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// 排在最后，叫醒正在能被叫醒地等着的这条线程
     pub fn push(&self, apc: Apc) {
+        self.push_with(apc, None);
+    }
+
+    /// 同上，装在一个预留里
+    pub fn push_with(&self, apc: Apc, reserve: Option<InUse>) {
         let mut waiting = self.lock();
-        waiting.push_back(apc);
+        waiting.push_back((apc, reserve));
         self.count.store(waiting.len(), Ordering::Release);
         drop(waiting);
         wait::changed_at(self.key());
@@ -49,7 +56,7 @@ impl Queue {
         let mut waiting = self.lock();
         let first = waiting.pop_front();
         self.count.store(waiting.len(), Ordering::Release);
-        first
+        first.map(|(apc, _)| apc)
     }
 
     pub fn is_empty(&self) -> bool {

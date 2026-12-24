@@ -1,51 +1,88 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! 符号链接（ADR 0185）：名字空间里指向另一个名字的对象，比如会话目录里的 `Local`、`Global`。
 //! `NtOpenSymbolicLinkObject` 打开（[`crate::names::Names::open`]），`NtQuerySymbolicLinkObject` 查它指到哪（[`query`]）；
-//! 走名字时碰到链接就跟过去（[`crate::names`]）。程序自己建链接（`NtCreateSymbolicLinkObject`）还没做。
+//! 走名字时碰到链接就跟过去（[`crate::names`]）。程序自己建的（`NtCreateSymbolicLinkObject`，[`target_given`]）和系统放的一样。
 //!
-//! 依据：文档「ZwOpenSymbolicLinkObject」「ZwQuerySymbolicLinkObject」，和 tools/nt-answers/q_link.h 的题（题目名写在规则旁边）。
-//! 通用权限换成链接的权限参照 Wine 的 server/symlink.c（LGPL，只取接口）：读、执行是查询加 READ_CONTROL，写只有 READ_CONTROL。
+//! 依据：文档「ZwOpenSymbolicLinkObject」「ZwQuerySymbolicLinkObject」，和 tools/nt-answers/q_link.h、q_dirs.h 的题（题目名写在规则旁边）。
 
 use crate::handles::{Handle, Handles, Opened};
+use crate::security::Secured;
+use crate::shared::Record;
 use crate::{Host, Memory, Object, Status};
+use std::sync::atomic::Ordering;
 
 /// 能查链接指到哪
 pub const SYMBOLIC_LINK_QUERY: u32 = 1;
-const READ_CONTROL: u32 = 0x2_0000;
-/// DELETE、READ_CONTROL、WRITE_DAC、WRITE_OWNER（文档「ACCESS_MASK」）
-const STANDARD_RIGHTS_REQUIRED: u32 = 0xf_0000;
+
+/// 共用的一项写好了目标时的状态
+const WRITTEN: u64 = 1;
+/// 等别的进程写好目标，最多几毫秒
+const MOST_TRIES: u32 = 100;
 
 /// 一个链接：指着的名字，从根写起（UTF-16，不带结尾的 0）。
 #[derive(Debug)]
 pub struct Link {
     target: Vec<u16>,
+    pub security: Secured,
 }
 
 impl Link {
     pub fn new(target: &str) -> Link {
-        Link { target: target.encode_utf16().collect() }
+        Link::to(target.encode_utf16().collect())
+    }
+
+    pub fn to(target: Vec<u16>) -> Link {
+        Link { target, security: Secured::default() }
     }
 
     pub fn target(&self) -> &[u16] {
         &self.target
     }
+
+    /// 几个进程共用的一项（[`crate::shared::SharedKind::Link`]）刚占到：目标写进去，写好了才说写好了，做成共用的那个。
+    /// 写不了答 None
+    pub(crate) fn write_to(&self, record: &Record) -> Option<Link> {
+        let bytes: Vec<u8> = self.target.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+        record.shelf.write_note(record.serial, &bytes).then(|| record.state.store(WRITTEN, Ordering::Release))?;
+        Some(Link { target: self.target.clone(), security: Secured::shared(record) })
+    }
+
+    /// 别的进程建的那一项。那边占到了还没写好的等它一下（只差写一个小文件）；等不到、读不到的答 None，当没有这个名字
+    pub(crate) fn shared(record: &Record) -> Option<Link> {
+        let mut tries = 0;
+        while record.state.load(Ordering::Acquire) != WRITTEN {
+            tries += 1;
+            if tries > MOST_TRIES {
+                return None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let bytes = record.shelf.read_note(record.serial)?;
+        let target = bytes.as_chunks::<2>().0.iter().map(|&pair| u16::from_le_bytes(pair)).collect();
+        Some(Link { target, security: Secured::shared(record) })
+    }
 }
 
-/// 程序要的权限换成链接的权限：GENERIC_READ 能查（NtOpenSymbolicLinkObject/local 带 GENERIC_READ 打开以后查得了）。
-/// 别的三种照 Wine 的换法，没问过；MAXIMUM_ALLOWED 照原样留着。
-pub fn specific_access(access: u32) -> u32 {
-    let mut specific = access & 0x0fff_ffff;
-    for (generic, rights) in [
-        (0x8000_0000, READ_CONTROL | SYMBOLIC_LINK_QUERY),
-        (0x4000_0000, READ_CONTROL),
-        (0x2000_0000, READ_CONTROL | SYMBOLIC_LINK_QUERY),
-        (0x1000_0000, STANDARD_RIGHTS_REQUIRED | SYMBOLIC_LINK_QUERY),
-    ] {
-        if access & generic != 0 {
-            specific |= rights;
-        }
+/// 程序建链接时给的目标：UNICODE_STRING 在 `at`。
+///
+/// 读不了 C0000005（NtCreateSymbolicLinkObject/null_target、/target_null_buffer）；MaximumLength 比 Length 小、Length 是单数、
+/// 两个都是 0 是 C000000D（/target_max_short、/target_odd、/empty_target_max_0）。目标写什么都行，从不从根写起、有没有那个名字，
+/// 建的时候都不看（/plain、/empty_target）
+pub fn target_given(memory: &impl Memory, at: u64) -> Result<Vec<u16>, Status> {
+    let mut string = [0u8; 16];
+    if !memory.read(at, &mut string) {
+        return Err(Status::ACCESS_VIOLATION);
     }
-    specific
+    let length = u16::from_le_bytes([string[0], string[1]]);
+    let most = u16::from_le_bytes([string[2], string[3]]);
+    if most < length || length % 2 != 0 || most == 0 {
+        return Err(Status::INVALID_PARAMETER);
+    }
+    let mut bytes = vec![0u8; usize::from(length)];
+    if !memory.read(u64::from_le_bytes(string[8..].try_into().unwrap()), &mut bytes) {
+        return Err(Status::ACCESS_VIOLATION);
+    }
+    Ok(bytes.as_chunks::<2>().0.iter().map(|&pair| u16::from_le_bytes(pair)).collect())
 }
 
 /// `NtQuerySymbolicLinkObject` 的 3 个参数：句柄、放目标的 UNICODE_STRING 在哪、实际多长放在哪（0 是不要）。次序：

@@ -190,11 +190,12 @@ fn ready<H: Host>(object: &Object<H>, take: bool) -> Result<Got, Status> {
         Object::Process(process) => Ok(process.exit_code().is_some().into()),
         // 作业能等，超了时间上限才触发（文档「Job Objects」），那个限额没做：总是没有（JB/job_wait_running、job_wait_empty）
         Object::Job(_) => Ok(Got::No),
-        // 不能等的（/section、/directory、/directory_synchronize）；链接没问过
+        // 不能等的（/section、/directory、/directory_synchronize、NtCreateDirectoryObject/wait、NtAllocateReserveObject/wait）；链接没问过
         // 窗口站、桌面能不能等没问过，先和这些一样
         Object::Section(_)
         | Object::Directory(_)
         | Object::Link(_)
+        | Object::Reserve(_)
         | Object::Token(_)
         | Object::Key(_)
         | Object::User(_)
