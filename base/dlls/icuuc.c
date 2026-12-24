@@ -8,7 +8,8 @@
  * 名字、分几次给、地方不够、回调收到什么，问的是 icuuc.c。
  *
  * 没做的：ISO-2022、HZ、UTF-7、UTF-32、EBCDIC（037 以外）、别的老编码——ucnv_open 答 U_FILE_ACCESS_ERROR，和真的不认得的名字一样，
- * ucnv_countAvailable 也不数它们；ICU 别的函数没有。 */
+ * ucnv_countAvailable 也不数它们。名字看着像我们有的、真 Windows 开的却是另一张表的也这样：cp874、cp943、ibm-943、cp949、cp950、
+ * ibm-1252、ibm-1255、ibm-1386、cp1363、gb2312-1980。ICU 别的函数没有。 */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdint.h>
@@ -63,44 +64,54 @@ static const Run gb18030[] = {{0x80, 1, NONE, 0}, {0xFF, 1, NONE, 0}, {0xA2E3, 1
 
 /* TWO：后一个字节 0x40～0x7E、0x80～0xFE；SJIS 到 0xFC；EUC 的 0xA1～0xFE */
 enum { SINGLE, TWO, SJIS, EUC, EUC_JP, GB18030, UTF8, UTF16, UTF16LE, UTF16BE };
-/* also：别的名字，空格隔开，已经去掉大小写、横线、数字前头的 0。前面带 ! 的真 Windows 说「不只一种编码叫这个」（照样开这一种）。
+/* also：别的名字，空格隔开，已经去掉大小写、横线、数字前头的 0；真 Windows 2025 认的全在这里（`Icu/alias_*`，那边用 ucnv_getAlias 列的）。
+ * 前面带 ! 的真 Windows 说「不只一种编码叫这个」（照样开这一种）；带 - 的问 IANA 的名字时答没有；带 * 的是 EUC-KR 也叫的，
+ * 和 ! 一样，问 IANA 的名字时答的是 EUC-KR 的。
  * sub：换不出去时写的（两个字节的先写高的），low 不是 0 的话 U+0100 以下的写它；mark：换不进来的只有一个字节时写 U+001A，不写 U+FFFD */
 typedef struct { const char *name, *mime, *iana, *also; uint8_t kind, max; uint16_t page; const Run *runs; uint16_t sub; uint8_t low, mark; } Encoding;
-#define WIN(n, ibm, runs) {ibm, 0, "windows-" #n, "cp" #n " !windows" #n, SINGLE, 1, n, runs, 0x1A, 0, 0}
-#define ISO(n, name, iana, also, runs) {name, "ISO-8859-" #n, iana, "iso8859" #n " " also, SINGLE, 1, 28590 + n, runs, 0x1A, 0, 0}
-#define PC(n, name, mime, iana, runs) {name, mime, iana, "ibm" #n " cp" #n " " #n, SINGLE, 1, n, runs, 0x7F, 0, 0}
+#define WIN(n, ibm, also, runs) {ibm, 0, "windows-" #n, "cp" #n " !windows" #n " " also, SINGLE, 1, n, runs, 0x1A, 0, 0}
+#define ISO(n, name, iana, also, runs) {name, "ISO-8859-" #n, iana, "iso8859" #n " 8859" #n " " also, SINGLE, 1, 28590 + n, runs, 0x1A, 0, 0}
+#define PC(n, name, mime, iana, also, runs) {name, mime, iana, "ibm" #n " cp" #n " " #n " " also, SINGLE, 1, n, runs, 0x7F, 0, 0}
 static const Encoding encodings[] = {
-    {"UTF-8", "UTF-8", "UTF-8", "", UTF8, 3, 0, 0, 0, 0, 0},
-    {"UTF-16", "UTF-16", "UTF-16", "ucs2 iso10646ucs2", UTF16, 2, 0, 0, 0, 0, 0},
-    {"UTF-16BE", "UTF-16BE", "UTF-16BE", "", UTF16BE, 2, 0, 0, 0, 0, 0},
-    {"UTF-16LE", "UTF-16LE", "UTF-16LE", "", UTF16LE, 2, 0, 0, 0, 0, 0},
-    {"ISO-8859-1", "ISO-8859-1", "ISO_8859-1:1987", "latin1 l1", SINGLE, 1, 28591, 0, 0x1A, 0, 0},
-    {"US-ASCII", "US-ASCII", "ANSI_X3.4-1968", "ascii", SINGLE, 1, 20127, ascii, 0x1A, 0, 0},
-    {"gb18030", "GB18030", "gb18030", "", GB18030, 4, 936, gb18030, 0x1A, 0, 0},
-    ISO(2, "ibm-912_P100-1995", "ISO_8859-2:1987", "latin2 l2", 0), ISO(3, "ibm-913_P100-2000", "ISO_8859-3:1988", "latin3 l3", 0),
-    ISO(4, "ibm-914_P100-1995", "ISO_8859-4:1988", "latin4 l4", 0), ISO(5, "ibm-915_P100-1995", "ISO_8859-5:1988", "", 0),
-    ISO(6, "ibm-1089_P100-1995", "ISO_8859-6:1987", "", 0), ISO(7, "ibm-9005_X110-2007", "ISO_8859-7:1987", "", iso7),
-    ISO(8, "ibm-5012_P100-1999", "ISO_8859-8:1988", "", iso8), ISO(9, "ibm-920_P100-1995", "ISO_8859-9:1989", "latin5 l5", 0),
-    ISO(13, "ibm-921_P100-1995", "ISO-8859-13", "", 0), ISO(15, "ibm-923_P100-1998", "ISO-8859-15", "latin9 l9", 0),
-    {"ibm-943_P15A-2003", "Shift_JIS", "Shift_JIS", "!shiftjis sjis !cp932 windows31j mskanji", SJIS, 2, 932, japanese, 0xFCFC, 0, 1},
-    {"euc-jp-2007", "EUC-JP", "Extended_UNIX_Code_Packed_Format_for_Japanese", "eucjp", EUC_JP, 3, 20932, euc_jp, 0xF4FE, 0, 1},
-    {"windows-950-2000", "Big5", "Big5", "big5", TWO, 2, 950, big5, 0x3F, 0, 0},
-    {"windows-936-2000", 0, "GBK", "gbk cp936 !windows936 -xgbk", TWO, 2, 936, gbk, 0x3F, 0, 0},
-    {"ibm-1383_P110-1999", "GB2312", "GB2312", "gb2312 euccn", EUC, 2, 936, gb2312, 0xA1A1, 0x1A, 1},
-    {"ibm-970_P110_P110-2006_U2", "EUC-KR", "EUC-KR", "euckr", EUC, 2, 949, euc_kr, 0xAFFE, 0x1A, 1},
-    {"windows-949-2000", "KSC_5601", "EUC-KR", "windows949 !ksc56011987", TWO, 2, 949, korean, 0x3F, 0, 0},
-    {"windows-874-2000", 0, "TIS-620", "-windows874 !tis620", SINGLE, 1, 874, thai, 0x3F, 0, 0},
-    PC(437, "ibm-437_P100-1995", 0, "IBM437", pc_mu), PC(737, "ibm-737_P100-1997", 0, 0, pc), PC(775, "ibm-775_P100-1996", 0, "IBM775", pc),
-    PC(850, "ibm-850_P100-1995", "IBM850", "IBM850", pc), PC(852, "ibm-852_P100-1995", 0, "IBM852", pc852), PC(855, "ibm-855_P100-1995", 0, "IBM855", pc),
-    PC(857, "ibm-857_P100-1995", "IBM857", "IBM857", pc), PC(860, "ibm-860_P100-1995", "IBM860", "IBM860", pc_mu), PC(861, "ibm-861_P100-1995", "IBM861", "IBM861", pc_mu),
-    PC(862, "ibm-862_P100-1995", "IBM862", "IBM862", pc_mu), PC(863, "ibm-863_P100-1995", "IBM863", "IBM863", pc_mu), PC(865, "ibm-865_P100-1995", "IBM865", "IBM865", pc_mu),
-    PC(866, "ibm-866_P100-1995", "IBM866", "IBM866", pc), PC(869, "ibm-869_P100-1995", "IBM869", "IBM869", pc869),
-    {"ibm-878_P100-1996", "KOI8-R", "KOI8-R", "koi8r", SINGLE, 1, 20866, 0, 0x1A, 0, 0},
-    {"ibm-1168_P100-2002", 0, "KOI8-U", "koi8u", SINGLE, 1, 21866, ukrainian, 0x1A, 0, 0},
-    WIN(1250, "ibm-5346_P100-1998", 0), WIN(1251, "ibm-5347_P100-1998", 0), WIN(1252, "ibm-5348_P100-1997", 0), WIN(1253, "ibm-5349_P100-1998", greek), WIN(1254, "ibm-5350_P100-1998", 0),
-    WIN(1255, "ibm-9447_P100-2002", hebrew), WIN(1256, "ibm-9448_X100-2005", 0), WIN(1257, "ibm-9449_P100-2002", 0), WIN(1258, "ibm-5354_P100-1998", 0),
-    {"macos-0_2-10.2", "macintosh", "macintosh", "macintosh xmacroman", SINGLE, 1, 10000, roman, 0x3F, 0, 0},
-    {"ibm-37_P100-1995", 0, "IBM037", "ibm37 cp37", SINGLE, 1, 37, 0, 0x3F, 0, 0},
+    {"UTF-8", "UTF-8", "UTF-8", "ibm1208 ibm1209 ibm5304 ibm5305 ibm13496 ibm13497 ibm17592 ibm17593 windows65001 cp1208 xutf8j unicode11utf8 unicode20utf8", UTF8, 3, 0, 0, 0, 0, 0},
+    {"UTF-16", "UTF-16", "UTF-16", "ucs2 iso10646ucs2 ibm1204 ibm1205 unicode csunicode", UTF16, 2, 0, 0, 0, 0, 0},
+    {"UTF-16BE", "UTF-16BE", "UTF-16BE", "xutf16be unicodebigunmarked ibm1200 ibm1201 ibm13488 ibm13489 ibm17584 ibm17585 ibm21680 ibm21681 ibm25776 ibm25777 ibm29872 ibm29873 ibm61955 ibm61956 windows1201 cp1200 cp1201 utf16bigendian", UTF16BE, 2, 0, 0, 0, 0, 0},
+    {"UTF-16LE", "UTF-16LE", "UTF-16LE", "xutf16le unicodelittleunmarked ibm1202 ibm1203 ibm13490 ibm13491 ibm17586 ibm17587 ibm21682 ibm21683 ibm25778 ibm25779 ibm29874 ibm29875 utf16littleendian windows1200", UTF16LE, 2, 0, 0, 0, 0, 0},
+    {"ISO-8859-1", "ISO-8859-1", "ISO_8859-1:1987", "latin1 l1 ibm819 cp819 88591 csisolatin1 isoir100 iso88591:1987 819", SINGLE, 1, 28591, 0, 0x1A, 0, 0},
+    {"US-ASCII", "US-ASCII", "ANSI_X3.4-1968", "ascii ansix3.41968 ansix3.41986 iso646.irv:1991 iso646.irv:1983 iso646us us csascii isoir6 cp367 ascii7 646 windows20127 ibm367", SINGLE, 1, 20127, ascii, 0x1A, 0, 0},
+    {"gb18030", "GB18030", "gb18030", "ibm1392 windows54936", GB18030, 4, 936, gb18030, 0x1A, 0, 0},
+    ISO(2, "ibm-912_P100-1995", "ISO_8859-2:1987", "latin2 l2 ibm912 iso88592:1987 csisolatin2 isoir101 cp912 912 windows28592", 0),
+    ISO(3, "ibm-913_P100-2000", "ISO_8859-3:1988", "latin3 l3 ibm913 iso88593:1988 csisolatin3 isoir109 cp913 913 windows28593", 0),
+    ISO(4, "ibm-914_P100-1995", "ISO_8859-4:1988", "latin4 l4 ibm914 csisolatin4 isoir110 iso88594:1988 cp914 914 windows28594", 0),
+    ISO(5, "ibm-915_P100-1995", "ISO_8859-5:1988", "ibm915 cyrillic csisolatincyrillic isoir144 iso88595:1988 cp915 915 windows28595", 0),
+    ISO(6, "ibm-1089_P100-1995", "ISO_8859-6:1987", "ibm1089 arabic csisolatinarabic isoir127 iso88596:1987 ecma114 asmo708 cp1089 1089 windows28596 iso88596i iso88596e xiso88596s", 0),
+    ISO(7, "ibm-9005_X110-2007", "ISO_8859-7:1987", "ibm9005 greek greek8 elot928 ecma118 csisolatingreek isoir126 iso88597:1987 windows28597 suneugreek", iso7),
+    ISO(8, "ibm-5012_P100-1999", "ISO_8859-8:1988", "ibm5012 hebrew csisolatinhebrew isoir138 iso88598:1988 iso88598i iso88598e windows28598 hebrew8", iso8),
+    ISO(9, "ibm-920_P100-1995", "ISO_8859-9:1989", "latin5 l5 ibm920 csisolatin5 isoir148 iso88599:1989 cp920 920 windows28599 ecma128 turkish8 turkish", 0),
+    ISO(13, "ibm-921_P100-1995", "ISO-8859-13", "ibm921 windows28603 cp921 921 xibm921", 0), ISO(15, "ibm-923_P100-1998", "ISO-8859-15", "latin9 l9 ibm923 latin0 csisolatin0 csisolatin9 iso885915fdis cp923 923 windows28605", 0),
+    {"ibm-943_P15A-2003", "Shift_JIS", "Shift_JIS", "!shiftjis sjis !cp932 windows31j mskanji csshiftjis cswindows31j xsjis xmscp932 windows932 cp943c ibm943c ms932 pck ibm943vsubvpua xms932213 xjisautodetect", SJIS, 2, 932, japanese, 0xFCFC, 0, 1},
+    {"euc-jp-2007", "EUC-JP", "Extended_UNIX_Code_Packed_Format_for_Japanese", "eucjp extendedunixcodepackedformatforjapanese cseucpkdfmtjapanese xeucjp eucjis ujis", EUC_JP, 3, 20932, euc_jp, 0xF4FE, 0, 1},
+    {"windows-950-2000", "Big5", "Big5", "big5 csbig5 !windows950 xwindows950 xbig5 ms950", TWO, 2, 950, big5, 0x3F, 0, 0},
+    {"windows-936-2000", 0, "GBK", "gbk cp936 !windows936 -xgbk ms936", TWO, 2, 936, gbk, 0x3F, 0, 0},
+    {"ibm-1383_P110-1999", "GB2312", "GB2312", "gb2312 euccn ibm1383 csgb2312 cp1383 1383 ibmeuccn hp15cn ibm1383vpua", EUC, 2, 936, gb2312, 0xA1A1, 0x1A, 1},
+    {"ibm-970_P110_P110-2006_U2", "EUC-KR", "EUC-KR", "euckr ibm970 windows51949 cseuckr ibmeuckr !5601 cp970 970 ibm970vpua xibm970", EUC, 2, 949, euc_kr, 0xAFFE, 0x1A, 1},
+    {"windows-949-2000", "KSC_5601", "KS_C_5601-1987", "!windows949 *ksc56011987 *ksc5601 -windows9492000 !ksc56011989 !csksc56011987 !korean !isoir149 -ms949 -xksc5601", TWO, 2, 949, korean, 0x3F, 0, 0},
+    {"windows-874-2000", 0, "TIS-620", "-windows874 !tis620 -windows8742000 -ms874 -xwindows874", SINGLE, 1, 874, thai, 0x3F, 0, 0},
+    PC(437, "ibm-437_P100-1995", 0, "IBM437", "cspc8codepage437 windows437", pc_mu), PC(737, "ibm-737_P100-1997", 0, 0, "windows737 xibm737", pc), PC(775, "ibm-775_P100-1996", 0, "IBM775", "cspc775baltic windows775", pc),
+    PC(850, "ibm-850_P100-1995", "IBM850", "IBM850", "cspc850multilingual windows850", pc), PC(852, "ibm-852_P100-1995", 0, "IBM852", "cspcp852 windows852", pc852),
+    PC(855, "ibm-855_P100-1995", 0, "IBM855", "csibm855 cspcp855 windows855", pc),
+    PC(857, "ibm-857_P100-1995", "IBM857", "IBM857", "csibm857 windows857", pc), PC(860, "ibm-860_P100-1995", "IBM860", "IBM860", "csibm860", pc_mu),
+    PC(861, "ibm-861_P100-1995", "IBM861", "IBM861", "cpis csibm861 windows861", pc_mu),
+    PC(862, "ibm-862_P100-1995", "IBM862", "IBM862", "cspc862latinhebrew dos862 windows862", pc_mu), PC(863, "ibm-863_P100-1995", "IBM863", "IBM863", "csibm863", pc_mu),
+    PC(865, "ibm-865_P100-1995", "IBM865", "IBM865", "csibm865", pc_mu),
+    PC(866, "ibm-866_P100-1995", "IBM866", "IBM866", "csibm866 windows866", pc), PC(869, "ibm-869_P100-1995", "IBM869", "IBM869", "cpgr csibm869 windows869", pc869),
+    {"ibm-878_P100-1996", "KOI8-R", "KOI8-R", "koi8r ibm878 koi8 cskoi8r windows20866 cp878", SINGLE, 1, 20866, 0, 0x1A, 0, 0},
+    {"ibm-1168_P100-2002", 0, "KOI8-U", "koi8u ibm1168 windows21866", SINGLE, 1, 21866, ukrainian, 0x1A, 0, 0},
+    WIN(1250, "ibm-5346_P100-1998", "ibm5346", 0), WIN(1251, "ibm-5347_P100-1998", "ibm5347 ansi1251", 0), WIN(1252, "ibm-5348_P100-1997", "ibm5348", 0), WIN(1253, "ibm-5349_P100-1998", "ibm5349", greek),
+    WIN(1254, "ibm-5350_P100-1998", "ibm5350", 0),
+    WIN(1255, "ibm-9447_P100-2002", "ibm9447", hebrew), WIN(1256, "ibm-9448_X100-2005", "ibm9448 xwindows1256s", 0), WIN(1257, "ibm-9449_P100-2002", "ibm9449", 0), WIN(1258, "ibm-5354_P100-1998", "ibm5354", 0),
+    {"macos-0_2-10.2", "macintosh", "macintosh", "macintosh xmacroman mac csmacintosh windows10000 macroman", SINGLE, 1, 10000, roman, 0x3F, 0, 0},
+    {"ibm-37_P100-1995", 0, "IBM037", "ibm37 cp37 ebcdiccpus ebcdiccpca ebcdiccpwt ebcdiccpnl csibm37 37 cpibm37", SINGLE, 1, 37, 0, 0x3F, 0, 0},
 };
 enum { ENCODINGS = sizeof encodings / sizeof encodings[0] };
 
@@ -234,7 +245,7 @@ static void plain(const char *from, char *to, size_t room)
     to[n] = 0;
 }
 
-/* 名字是哪种编码；*mark 是名字前面的记号（! 或 -，没有是 0） */
+/* 名字是哪种编码；*mark 是名字前面的记号（!、-、*，没有是 0）。正名自己也带记号的写在 also 里，所以先看 also */
 static const Encoding *named(const char *name, char *mark)
 {
     char want[64], have[64]; int i;
@@ -242,14 +253,14 @@ static const Encoding *named(const char *name, char *mark)
     if (!want[0]) return NULL;
     for (i = 0; i < ENCODINGS; i++) {
         const char *p = encodings[i].also; size_t n = strlen(want);
-        plain(encodings[i].name, have, sizeof have);
-        if (!strcmp(have, want)) return &encodings[i];
         while (*p) {
-            const char *end = strchr(p, ' '); size_t k = end ? (size_t)(end - p) : strlen(p); char m = *p == '!' || *p == '-' ? *p : 0;
+            const char *end = strchr(p, ' '); size_t k = end ? (size_t)(end - p) : strlen(p); char m = *p == '!' || *p == '-' || *p == '*' ? *p : 0;
             if (m) { p++; k--; }
             if (k == n && !memcmp(p, want, n)) { *mark = m; return &encodings[i]; }
             p += k; while (*p == ' ') p++;
         }
+        plain(encodings[i].name, have, sizeof have);
+        if (!strcmp(have, want)) return &encodings[i];
     }
     return NULL;
 }
@@ -269,7 +280,7 @@ API Converter *ucnv_open(const char *name, int *e)
     c->of = n; c->table = table_of(n); c->to = UCNV_TO_U_CALLBACK_SUBSTITUTE; c->from = UCNV_FROM_U_CALLBACK_SUBSTITUTE;
     if (n->kind == GB18030 && c->table) c->four = four_of(c->table);
     if (n->kind < UTF8 && (!c->table || (n->kind == GB18030 && !c->four))) { free(c); *e = NO_MEMORY; return NULL; }
-    if (mark == '!') *e = AMBIGUOUS;
+    if (mark == '!' || mark == '*') *e = AMBIGUOUS;
     return c;
 }
 
@@ -295,9 +306,8 @@ API const char *ucnv_getStandardName(const char *name, const char *standard, int
     if (!e || *e > 0) return NULL;
     if (!name || !standard) { *e = ILLEGAL_ARGUMENT; return NULL; }
     if (!(n = named(name, &mark))) return NULL;
-    if (mark == '!') *e = AMBIGUOUS;
-    if (mark == '-') return NULL;
-    return !_stricmp(standard, "MIME") ? n->mime : !_stricmp(standard, "IANA") ? n->iana : NULL;
+    if (mark == '!' || mark == '*') *e = AMBIGUOUS;
+    return !_stricmp(standard, "MIME") ? n->mime : _stricmp(standard, "IANA") || mark == '-' ? NULL : mark == '*' ? "EUC-KR" : n->iana;
 }
 API void ucnv_getToUCallBack(const Converter *c, ToCall *call, const void **context) { *call = c->to; *context = c->to_context; }
 API void ucnv_getFromUCallBack(const Converter *c, FromCall *call, const void **context) { *call = c->from; *context = c->from_context; }
