@@ -1001,6 +1001,33 @@ mod tests {
         assert_eq!(all.previous, vec![(23, 3)], "关全部只关开着的");
     }
 
+    /// 复制令牌时不拿着特权的锁去等状态的锁：[`Token::encode`]、[`Token::information`] 是拿着状态再要特权，次序反过来，
+    /// 两条线程（一条开子进程、一条复制或者冒充）会一直等下去
+    #[test]
+    fn copying_never_waits_for_one_lock_while_holding_the_other() {
+        let token = Token::this_process();
+        let (started, starts) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            // 当成那条正在编码的线程：拿着状态
+            let state = token.state();
+            let copying = scope.spawn(|| {
+                started.send(()).unwrap();
+                token.copy()
+            });
+            starts.recv().unwrap();
+            // 复制的那条要停在等状态的地方；这一会儿里特权一直拿得到
+            let until = std::time::Instant::now() + std::time::Duration::from_millis(100);
+            let mut free = true;
+            while free && std::time::Instant::now() < until {
+                free = token.privileges.try_lock().is_ok();
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            drop(state);
+            assert!(copying.join().unwrap().same_rights(&token));
+            assert!(free, "复制时拿着特权在等状态");
+        });
+    }
+
     #[test]
     fn generic_rights_become_token_rights() {
         assert_eq!(token_access(TOKEN_QUERY), TOKEN_QUERY);
