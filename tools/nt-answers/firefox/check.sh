@@ -9,8 +9,9 @@ set -u
 base=${1:?底座在哪} ntdll=${2:?ntdll.dll 在哪}; shift 2
 here=$(cd "$(dirname "$0")" && pwd); work=$(mktemp -d) || exit 1; trap 'rm -rf "${work:?}"' EXIT
 libs() { case $1 in nccalc | xwin) echo -lgdi32 -luser32 ;; esac; }
+[ $# -gt 0 ] || set -- thr leaf nccalc xmem xpart xwin
 bad=0
-for name in ${*:-thr leaf nccalc xmem xpart xwin}; do
+for name; do
     # shellcheck disable=SC2046
     x86_64-w64-mingw32-gcc -O2 -o "$work/$name.exe" "$here/$name.c" $(libs "$name") || exit 2
     KEAINIE_BASE_HEADLESS=1 "$base" --ntdll-start "$ntdll" "$work/$name.exe" 2>"$work/$name.err" | tr -d '\r' | grep '^答 ' >"$work/$name.txt"
@@ -18,7 +19,7 @@ for name in ${*:-thr leaf nccalc xmem xpart xwin}; do
         awk 'NR == FNR { if ($1 !~ /^#/) skip[$1] = 1; next } !($2 in skip)' "$here/not-yet.txt" "$side" >"$work/$(basename "$side").same"
     done
     if diff "$work/$name.windows.txt.same" "$work/$name.txt.same"; then
-        echo "$name：$(wc -l <"$work/$name.txt.same" | tr -d ' ') 行都一样，跳过还没做的 $(($(wc -l <"$here/$name.windows.txt") - $(wc -l <"$work/$name.windows.txt.same"))) 行"
+        echo "${name}：$(wc -l <"$work/$name.txt.same" | tr -d ' ') 行都一样，跳过还没做的 $(($(wc -l <"$here/$name.windows.txt") - $(wc -l <"$work/$name.windows.txt.same"))) 行"
     else
         bad=1; tail -5 "$work/$name.err"
     fi

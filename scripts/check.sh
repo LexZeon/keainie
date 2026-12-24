@@ -25,8 +25,9 @@ done
 
 ascii_check() {
     # macOS 自带的 bash 3.2 在 ASCII 环境下会把紧跟在变量后面的中文当成变量名的一部分
-    perl -ne 'if (/\$[A-Za-z_]\w*[^\x00-\x7f]/) { print "$ARGV:$.: $_"; $bad = 1 } close ARGV if eof; END { exit($bad ? 1 : 0) }' \
-        scripts/*.sh tools/*/*.sh .github/workflows/*.yml
+    # 名单跟着 git 走：以前写 tools/*/*.sh，再深一层的文件夹就漏了
+    git ls-files -z '*.sh' '.github/workflows/*.yml' |
+        xargs -0 perl -ne 'if (/\$[A-Za-z_]\w*[^\x00-\x7f]/) { print "$ARGV:$.: $_"; $bad = 1 } close ARGV if eof; END { exit($bad ? 1 : 0) }'
 }
 
 # 临时文件夹建不出来（磁盘满了）还往下走，路径就是空的：cd "" 在 bash 3.2 里算成功、留在原地，末尾收拾的就成了当前文件夹
