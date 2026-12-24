@@ -415,6 +415,8 @@ impl Socket {
             return status::NOT_AVAILABLE;
         }
         state.error = Status::SUCCESS;
+        // 又连一次：这次的结果、以后的断开都重新说（Net/connect_again、connect_again_message）
+        state.record.enable(flag::CONNECT | flag::CONNECT_ERROR | flag::HUP | flag::RESET);
         let tried = mac::connect(self.fd, &call.address);
         state.bound = true;
         let nonblocking = call.synchronous && state.nonblocking;

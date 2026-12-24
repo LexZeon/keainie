@@ -258,6 +258,21 @@ fn nobody_listening_is_told_and_can_be_tried_again() {
     assert_eq!(call.end().0, Status::SUCCESS);
 }
 
+/// Net/connect_again：同一个套接字连了又连，每回连不上都触发事件
+#[test]
+fn every_failed_connect_is_told() {
+    let at = made(SOCK_STREAM).bind(&LOCAL).unwrap();
+    let client = made(SOCK_STREAM);
+    let event = Arc::new(Event::new(true, false));
+    client.event_select(Some(event.clone()), flag::CONNECT | flag::CONNECT_ERROR).unwrap();
+    for _ in 0..3 {
+        let request = Call::new(0).request();
+        assert_eq!(connect_to(&client, at, request), status::WOULD_BLOCK);
+        until(|| event.is_set());
+        assert_eq!(client.take_events(Some(&event)).unwrap()[..4], flag::CONNECT_ERROR.to_le_bytes());
+    }
+}
+
 /// Net/udp_empty、udp_over_not_peer、udp_big
 #[test]
 fn datagrams_can_be_empty_and_go_to_someone_else_than_the_peer() {

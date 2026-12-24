@@ -399,6 +399,11 @@ impl Record {
         let told = if self.told & CLOSES != 0 { self.told | CLOSES } else { self.told };
         let new = flags & self.mask & !told;
         self.told |= new;
+        // 上一次连的结果还没来拿，又有了新的：只剩新的（Net/connect_again_not_taken）
+        const CONNECTS: u32 = flag::CONNECT | flag::CONNECT_ERROR;
+        if new & CONNECTS != 0 {
+            self.pending &= !CONNECTS;
+        }
         self.pending |= new;
         for (i, slot) in self.status.iter_mut().enumerate() {
             if new >> i & 1 != 0 {
@@ -750,6 +755,12 @@ mod tests {
         let got = r.take();
         assert_eq!(word(&got, 4 + 4 * 8), Some(status::REFUSED.0));
         assert_eq!(word(&got, 4), Some(0));
+        // 没连上的还没来拿，又连上了：只答连上了（Net/connect_again_not_taken）
+        r.select(flag::CONNECT | flag::CONNECT_ERROR);
+        r.raise(flag::CONNECT_ERROR, status::REFUSED);
+        r.enable(flag::CONNECT | flag::CONNECT_ERROR);
+        assert_eq!(r.raise(flag::CONNECT, Status::SUCCESS), flag::CONNECT);
+        assert_eq!(r.take()[..4], flag::CONNECT.to_le_bytes());
         // 换一份：以前的都不算，已经有的重新说
         r.raise(flag::HUP, Status::SUCCESS);
         r.select(flag::READ);
