@@ -35,8 +35,7 @@ const MAC_PATIENCE: Duration = Duration::from_secs(3);
 /// 有窗口盯着剪贴板、是它的主人时，隔多久看一次 Mac 的剪贴板变没变（AppKit 没有通知，只能看 `changeCount`；看一次几微秒）
 const LOOK_EVERY: Duration = Duration::from_millis(250);
 
-/// Mac 的程序往剪贴板上放是先清空、再一种一种加，只有清空时 `changeCount` 变：正好在中间看见的不全
-/// （三个底座一起跑剪贴板的题，24 遍里碰上 10 遍）。看见新的一回以后这么久里再看都重新数一遍有哪几种
+/// 看见新的一回以后这么久里，再看都重新数一遍有哪几种（[`Seen`]）
 const SETTLE: Duration = Duration::from_millis(500);
 /// 隔一会儿看一眼的那条线程看见变了，先等一等再读，免得盯着的窗口收两次
 const LET_THEM_FINISH: Duration = Duration::from_millis(20);
@@ -62,12 +61,47 @@ pub(super) struct State {
 #[derive(Default)]
 struct Board {
     rules: Clipboard,
-    /// 上回看、上回放时 Mac 的剪贴板是第几回的；还没看过是 None
-    seen: Option<i64>,
+    seen: Seen,
     /// Mac 的剪贴板上的几种（[`Source::Mac`]）各从哪一种读
     sources: Vec<(u32, ReadAs)>,
+}
+
+/// 看到 Mac 的剪贴板第几回了。Mac 的程序往上放是先清空、再一种一种加，只有清空时 `changeCount` 变（`NSPasteboard.h`），
+/// 正好在中间看见的不全：三个底座一起跑剪贴板的题，24 遍里碰上 10 遍。所以刚看见的一回，过一会儿还要再数一遍
+#[derive(Default)]
+struct Seen {
+    /// 上回看、上回放时是第几回；还没看过是 None
+    count: Option<i64>,
     /// 别的程序放的刚看见不久（[`SETTLE`]）：那时看见的是哪几种、什么时候。放稳了、自己放的是 None
     fresh: Option<(Vec<String>, Instant)>,
+}
+
+impl Seen {
+    /// 第 `count` 回的已经看全了，不用再数有哪几种
+    fn is_settled(&self, count: i64) -> bool {
+        self.count == Some(count) && self.fresh.is_none()
+    }
+
+    /// 第 `count` 回的上面有 `kinds` 这几种：和上回看见的不一样答 true，记下来
+    fn is_news(&mut self, count: i64, kinds: Vec<String>, now: Instant) -> bool {
+        if self.count == Some(count) {
+            // 两条线程一起看见的、自己刚放的，也走这里
+            let Some((before, since)) = &self.fresh else { return false };
+            if *before == kinds {
+                if now.duration_since(*since) > SETTLE {
+                    self.fresh = None;
+                }
+                return false;
+            }
+        }
+        (self.count, self.fresh) = (Some(count), Some((kinds, now)));
+        true
+    }
+
+    /// 自己放好了，是第 `count` 回：上面有什么自己知道
+    fn is_ours(&mut self, count: i64) {
+        (self.count, self.fresh) = (Some(count), None);
+    }
 }
 
 impl Board {
@@ -191,7 +225,7 @@ where
         if let Some(calls) = weak.upgrade().filter(|calls| calls.clipboard_is_watched()) {
             // 先问 Mac 再拿锁：放完的那一刻 Mac 的主线程也要拿这把锁（[`Calls::publish`]），拿着锁等它就都不动了
             let count = pasteboard::change_count();
-            if calls.clipboard.board().seen != count {
+            if calls.clipboard.board().seen.count != count {
                 std::thread::sleep(LET_THEM_FINISH);
             }
             calls.clipboard_sync();
@@ -282,11 +316,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     fn look_at_mac(&self, opening: bool) {
         let Some(count) = pasteboard::change_count() else { return };
-        {
-            let board = self.clipboard.board();
-            if board.seen == Some(count) && board.fresh.is_none() {
-                return;
-            }
+        if self.clipboard.board().seen.is_settled(count) {
+            return;
         }
         if !opening && crate::shared::shared().is_some_and(|shared| shared.clipboard_open_elsewhere()) {
             return;
@@ -301,19 +332,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if board.rules.is_changed() {
                 return;
             }
-            if board.seen == Some(count) {
-                // 还是上回那几种（两条线程一起看见的也是），或者自己刚放的
-                let same = board.fresh.as_ref().is_none_or(|(before, _)| *before == kinds);
-                if same {
-                    if board.fresh.as_ref().is_some_and(|(_, since)| since.elapsed() > SETTLE) {
-                        board.fresh = None;
-                    }
-                    return;
-                }
-            }
-            let first = board.seen.replace(count).is_none();
-            board.fresh = Some((kinds, Instant::now()));
-            if first && sources.is_empty() {
+            let first = board.seen.count.is_none();
+            if !board.seen.is_news(count, kinds, Instant::now()) || first && sources.is_empty() {
                 return;
             }
             let numbers: Vec<u32> = sources.iter().map(|(format, _)| *format).collect();
@@ -468,7 +488,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             std::thread::sleep(Duration::from_millis(1));
         }
         let count = pasteboard::change_count();
-        let ours = count.is_some() && self.clipboard.board().seen == count;
+        let ours = count.is_some() && self.clipboard.board().seen.count == count;
         if ours {
             self.publish();
         }
@@ -636,7 +656,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn fetch(&self, format: u32, serial: u32) {
         let (from, seen) = {
             let board = self.clipboard.board();
-            (board.sources.iter().find(|(f, _)| *f == format).map(|(_, from)| from.clone()), board.seen)
+            (board.sources.iter().find(|(f, _)| *f == format).map(|(_, from)| from.clone()), board.seen.count)
         };
         let Some(data) = from.and_then(|from| self.read_mac(&from)) else { return };
         if pasteboard::change_count() == seen {
@@ -709,8 +729,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let state = Arc::clone(&self.clipboard);
         pasteboard::write(offers, files, move |count| {
-            let mut board = state.board();
-            (board.seen, board.fresh) = (Some(count), None);
+            state.board().seen.is_ours(count);
         });
     }
 
@@ -1066,6 +1085,24 @@ mod tests {
             let both = sentence.contains(".board()") && asks.iter().any(|ask| sentence.contains(ask));
             assert!(!both, "先问 Mac，再拿锁：{sentence}");
         }
+    }
+
+    #[test]
+    fn a_half_written_clipboard_is_counted_again() {
+        let (mut seen, start) = (Seen::default(), Instant::now());
+        let after = |ms: u64| start + Duration::from_millis(ms);
+        let kinds = |kinds: &[&str]| kinds.iter().map(|kind| (*kind).to_owned()).collect::<Vec<_>>();
+        // 清空了还没放、放了一种、又放了一种，都是第 7 回的
+        assert!(!seen.is_settled(7) && seen.is_news(7, kinds(&[]), after(0)));
+        assert!(!seen.is_settled(7) && seen.is_news(7, kinds(&["a"]), after(1)));
+        assert!(seen.is_news(7, kinds(&["a", "b"]), after(400)));
+        // 从最后一回变了的算起，过了一会儿还是这几种，就不再数了
+        assert!(!seen.is_news(7, kinds(&["a", "b"]), after(800)) && !seen.is_settled(7));
+        assert!(!seen.is_news(7, kinds(&["a", "b"]), after(1000)) && seen.is_settled(7));
+        assert!(!seen.is_settled(8) && seen.is_news(8, kinds(&["a", "b"]), after(1001)));
+        // 自己放的不用数；别的线程慢了一步、数到的是放到一半的，不算
+        seen.is_ours(9);
+        assert!(seen.is_settled(9) && !seen.is_news(9, kinds(&["a"]), after(1002)));
     }
 
     #[test]
