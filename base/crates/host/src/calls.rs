@@ -9075,7 +9075,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn set_file_information(&self, a: &Arguments) -> Status {
         let call = Self::information(a);
         let done = match call.class {
-            file::FILE_RENAME_INFORMATION => self.rename(call),
+            // IO_STATUS_BLOCK 自己写
+            file::FILE_RENAME_INFORMATION | file::FILE_RENAME_INFORMATION_EX => return self.rename(call),
             // 建硬链接（ADR 0254）：CreateHardLinkW 走第 11 类，IO_STATUS_BLOCK 自己写
             file::FILE_LINK_INFORMATION | file::FILE_LINK_INFORMATION_EX => return self.link(call),
             file::FILE_END_OF_FILE_INFORMATION | file::FILE_ALLOCATION_INFORMATION => {
@@ -9117,15 +9118,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Ok(_) if how.unknown => Err(Status::NOT_SUPPORTED),
             Ok(place) => crate::files::link(&opened, place, how),
         };
-        match done {
-            Ok(()) => self.finish(call, 0),
-            Err(status) => {
-                let mut result = [0; 16];
-                result[..4].copy_from_slice(&status.0.to_le_bytes());
-                self.memory.write(call.io_status_block, &result);
-                status
-            }
-        }
+        self.end(call, done)
+    }
+
+    /// 设完了，成不成 IO_STATUS_BLOCK 都写，Information 是 0
+    fn end(&self, call: FileInformation, done: Result<(), Status>) -> Status {
+        let status = done.err().unwrap_or(Status::SUCCESS);
+        let mut result = [0; 16];
+        result[..4].copy_from_slice(&status.0.to_le_bytes());
+        self.memory.write(call.io_status_block, &result);
+        status
     }
 
     /// 第 9、18 类里的名字：盘上的文件是不带盘符的路径，命名管道的两头是管道的名字（Pipe/name_server、name_client、all）
@@ -9214,25 +9216,40 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 改名（ADR 0241）：名字照打开文件的规矩找（[`base_nt::dos::parse`]，从一个打开的文件夹算起的还没做），
     /// 只能改成盘上的文件；只有一段、不带反斜杠的，在原来的文件夹里改（/rename_simple_name）。成功时 Information 是 0。
-    fn rename(&self, call: FileInformation) -> Result<(), Status> {
-        let (opened, to) = file::rename(&self.handles, &self.memory, call)?;
-        if to.root == 0 && !to.name.is_empty() && !to.name.contains(&u16::from(b'\\')) {
-            let name = String::from_utf16(&to.name).map_err(|_| Status::OBJECT_NAME_INVALID)?;
-            let place = crate::files::beside(&opened, &name)?;
-            return crate::files::rename(&self.drives, &opened, place, &to.name, to.replace);
-        }
-        let name = Name { root: to.root, text: Some(to.name), flags: base_nt::names::OBJ_CASE_INSENSITIVE };
-        let path = match base_nt::dos::parse(&name)? {
-            base_nt::dos::Target::File(path) => path,
-            _ => return Err(Status::ACCESS_DENIED),
+    ///
+    /// 找到目标那一层以后出的错 IO_STATUS_BLOCK 也写，前面的不写，同 [`Calls::link`]（`tools/nt-answers/rename.c`）
+    fn rename(&self, call: FileInformation) -> Status {
+        let (opened, to, how) = match file::rename(&self.handles, &self.memory, call) {
+            Ok(got) => got,
+            Err(status) => return status,
         };
-        let last = path.parts.last().cloned().unwrap_or_default();
-        // 目标正在删：按名字找答 C0000056，不替换时照「已经有了」答 C0000035（第五十三批 /dispose2_target_full）
-        let place = match crate::files::locate_itself(&self.drives, &path) {
-            Err(status) if status == Status::DELETE_PENDING && !to.replace => Err(Status::OBJECT_NAME_COLLISION),
-            other => other,
-        }?;
-        crate::files::rename(&self.drives, &opened, place, &last, to.replace)
+        let find = || {
+            if to.root == 0 && !to.name.is_empty() && !to.name.contains(&u16::from(b'\\')) {
+                let name = String::from_utf16(&to.name).map_err(|_| Status::OBJECT_NAME_INVALID)?;
+                return Ok((crate::files::beside(&opened, &name)?, to.name.clone()));
+            }
+            let name = Name { root: to.root, text: Some(to.name.clone()), flags: base_nt::names::OBJ_CASE_INSENSITIVE };
+            let path = match base_nt::dos::parse(&name)? {
+                base_nt::dos::Target::File(path) => path,
+                _ => return Err(Status::ACCESS_DENIED),
+            };
+            let last = path.parts.last().cloned().unwrap_or_default();
+            // 目标正在删：按名字找答 C0000056，不替换时照「已经有了」答 C0000035（第五十三批 /dispose2_target_full）
+            match crate::files::locate_itself(&self.drives, &path) {
+                Err(status) if status == Status::DELETE_PENDING && !how.replace => Err(Status::OBJECT_NAME_COLLISION),
+                other => other.map(|place| (place, last)),
+            }
+        };
+        let done = match find() {
+            Err(status) if status != Status::DELETE_PENDING && status != Status::OBJECT_NAME_COLLISION => {
+                return status
+            }
+            Err(status) => Err(status),
+            // 文档没列的 Flags：目标在不在都一样，找到文件夹了才说不支持（Rename/bit_200_there_3、bit_200_missing_folder）
+            Ok(_) if how.unknown => Err(Status::NOT_SUPPORTED),
+            Ok((place, last)) => crate::files::rename(&self.drives, &opened, place, &last, how),
+        };
+        self.end(call, done)
     }
 }
 

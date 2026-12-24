@@ -50,7 +50,7 @@ pub fn reparse_tag(attributes: u32) -> u32 {
     }
 }
 /// 文档「Standard Access Rights」
-const DELETE: u32 = 0x1_0000;
+pub const DELETE: u32 = 0x1_0000;
 
 /// 文档「NtCreateFile」的 CreateDisposition：有的时候、没有的时候各怎么做。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1057,6 +1057,8 @@ const EFFECTIVE_ACCESS: u32 = FILE_ALL_ACCESS;
 
 /// 10 是改名（FileRenameInformation），只能设
 pub const FILE_RENAME_INFORMATION: u32 = 10;
+/// 65 是改名带 Flags（FileRenameInformationEx，文档「FILE_RENAME_INFORMATION」：Windows 10 1709 起）。Rust、Go 的标准库、git 先用它
+pub const FILE_RENAME_INFORMATION_EX: u32 = 65;
 /// 11 是建硬链接（FileLinkInformation，ADR 0254）：和改名一样的结构（文档「FILE_LINK_INFORMATION」），只能设
 pub const FILE_LINK_INFORMATION: u32 = 11;
 /// 72 是建硬链接带 Flags（FileLinkInformationEx，文档「FILE_LINK_INFORMATION」：Windows 10 1809 起，ADR 0256）
@@ -1431,14 +1433,14 @@ pub fn rename_from(bytes: &[u8]) -> Result<Rename, Status> {
     })
 }
 
-/// `NtSetInformationFile` 改名的前一半：先后照 [`information_file`]，再要句柄有删除的权限（C0000022），最后读名字。
+/// `NtSetInformationFile` 改名的前一半：先后照 [`information_file`]，再要句柄有删除的权限（C0000022），最后读名字和怎么替换。
 /// 真的改名（找目标、动 Mac 上的文件）在外面做。
 pub fn rename<H: Host>(
     handles: &Handles<Object<H>>,
     memory: &impl Memory,
     call: FileInformation,
-) -> Result<(OpenFile<H>, Rename), Status> {
-    let size = |class| (class == FILE_RENAME_INFORMATION).then_some(RENAME_SIZE);
+) -> Result<(OpenFile<H>, Rename, LinkHow), Status> {
+    let size = |class| matches!(class, FILE_RENAME_INFORMATION | FILE_RENAME_INFORMATION_EX).then_some(RENAME_SIZE);
     let file = information_file(handles, memory, call, size, |at, len| memory.can_read(at, len as usize))?;
     if handles.get(call.file)?.access & DELETE == 0 {
         return Err(Status::ACCESS_DENIED);
@@ -1447,10 +1449,13 @@ pub fn rename<H: Host>(
     if !memory.read(call.buffer, &mut bytes) {
         return Err(Status::ACCESS_VIOLATION);
     }
-    Ok((file, rename_from(&bytes)?))
+    let to = rename_from(&bytes)?;
+    let how = LinkHow::given(&bytes, &to, call.class == FILE_RENAME_INFORMATION_EX, RENAME_FLAGS);
+    Ok((file, to, how))
 }
 
-/// 建硬链接时怎么对待已经有的目标（第 72 类的 Flags，文档「FILE_LINK_INFORMATION」；第 11 类只有替换不替换）
+/// 改名、建硬链接时怎么对待已经有的目标（第 65、72 类的 Flags，文档「FILE_RENAME_INFORMATION」「FILE_LINK_INFORMATION」；
+/// 第 10、11 类只有替换不替换）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LinkHow {
     /// FILE_LINK_REPLACE_IF_EXISTS（1）：换掉已经有的
@@ -1466,14 +1471,25 @@ pub struct LinkHow {
 /// 文档列的 Flags：替换 1、POSIX 2、不继承存储保留区 8、存储保留区那几个 0x10、0x20、0x80、0x100（Mac 上没有存储保留区，不做什么）、
 /// 忽略只读 0x40。别的位 C00000BB，找到目标以后才说、IO_STATUS_BLOCK 也写（第五十六批 /link2_ex_unknown_flag）
 pub const LINK_FLAGS: u32 = 0x1 | 0x2 | 0x8 | 0x10 | 0x20 | 0x40 | 0x80 | 0x100;
+/// 改名的多一位：不跟着新文件夹的「留在本机」（4，网盘那种占位文件的），Mac 上没有。别的位一样答 C00000BB（Rename/bit_*）
+pub const RENAME_FLAGS: u32 = LINK_FLAGS | 0x4;
 
 impl LinkHow {
-    pub fn from_flags(flags: u32) -> LinkHow {
+    /// `known` 是文档给这一类列的位（[`LINK_FLAGS`]、[`RENAME_FLAGS`]）
+    pub fn from_flags(flags: u32, known: u32) -> LinkHow {
         LinkHow {
             replace: flags & 1 != 0,
             posix: flags & 2 != 0,
             ignore_read_only: flags & 0x40 != 0,
-            unknown: flags & !LINK_FLAGS != 0,
+            unknown: flags & !known != 0,
+        }
+    }
+
+    /// 程序给的那块（[`rename_from`] 读过，够长）里写的：`flags` 是带 Flags 的那一类，不然只有替换不替换
+    fn given(bytes: &[u8], to: &Rename, flags: bool, known: u32) -> LinkHow {
+        match bytes.first_chunk() {
+            Some(first) if flags => LinkHow::from_flags(u32::from_le_bytes(*first), known),
+            _ => LinkHow { replace: to.replace, ..LinkHow::default() },
         }
     }
 }
@@ -1492,11 +1508,7 @@ pub fn link<H: Host>(
         return Err(Status::ACCESS_VIOLATION);
     }
     let to = rename_from(&bytes)?;
-    let how = if call.class == FILE_LINK_INFORMATION_EX {
-        LinkHow::from_flags(u32::from_le_bytes(bytes[..4].try_into().unwrap()))
-    } else {
-        LinkHow { replace: to.replace, ..LinkHow::default() }
-    };
+    let how = LinkHow::given(&bytes, &to, call.class == FILE_LINK_INFORMATION_EX, LINK_FLAGS);
     Ok((file, to, how))
 }
 
@@ -1731,6 +1743,23 @@ mod tests {
         let mut bytes = rename_bytes(0, 0, "a", 4);
         bytes[1] = 1;
         assert!(!rename_from(&bytes).unwrap().replace);
+    }
+
+    /// 第 65 类看 4 个字节的 Flags，第 10 类只看头一个字节（Rename/old_2、old_100）；改名比建硬链接多认一位（bit_4、bit_200）
+    #[test]
+    fn rename_flags_are_read_only_from_the_ex_class() {
+        let how = |flags: u32, ex| {
+            let mut bytes = rename_bytes(0, 0, "x", 0);
+            bytes[..4].copy_from_slice(&flags.to_le_bytes());
+            LinkHow::given(&bytes, &rename_from(&bytes).unwrap(), ex, RENAME_FLAGS)
+        };
+        let replace = LinkHow { replace: true, ..LinkHow::default() };
+        assert_eq!((how(2, false), how(0x100, false), how(0x243, false)), (replace, LinkHow::default(), replace));
+        assert_eq!(how(3, true), LinkHow { posix: true, ..replace });
+        assert_eq!(how(0x43, true), LinkHow { posix: true, ignore_read_only: true, ..replace });
+        assert_eq!(how(0x1bc, true), LinkHow::default());
+        assert!(how(0x200, true).unknown && how(0x8000_0003, true).unknown);
+        assert!(LinkHow::from_flags(4, LINK_FLAGS).unknown);
     }
 
     #[test]
