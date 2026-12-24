@@ -9,7 +9,8 @@
 // 给 tools/gpu-health/frames.py 按段算；--dry 只把时间线打出来，什么都不发。
 // 按键、点击只发给这个进程，不经最前面的程序。挪鼠标是从系统入口发的，会动真的光标：游戏把光标圈在窗口里以后，Wine 从系统入口收，
 // 只发给进程的收不到（手册 v5-88：量了几版「边跑边转视角」，镜头其实没转）。所以每挪一下以前都核对最前面的就是这个程序，不是就全停。
-// 有人在用电脑就不发，发到一半有人动了键鼠也停，停的时候按着的都松开。
+// 键鼠 8 秒内动过就不发。只有鼠标动过的，和时刻表里上一段的「站」对：动得比它晚就是别人，早的是自己上一段挪的。
+// 发到一半有人按键、点、滚也停，停的时候按着的都松开；只挪鼠标的这时候认不出来，和我们自己挪的分不开。
 // 退出码：0 做完了；1 有人在用、它不在最前面、或者被叫停，这一段不能拿来量；2 用法不对。
 import AppKit
 import CoreGraphics
@@ -86,11 +87,21 @@ if dry {
     exit(0)
 }
 
+func uptime() -> Double { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e6 }
+
 /// 真键盘、真点击、真滚轮几秒没动过。这几样我们只发给进程，不从系统入口发，不会算到自己头上；移动会，所以不看
 func someone() -> Double {
     [CGEventType.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown, .scrollWheel].map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min()!
 }
 if someone() < 8 { fail("有人在用，不发", 1) }
+// 游戏把光标拨回中间用的 CGWarpMouseCursorPosition 不产生事件（CGRemoteOperation.h 里写的），不会算进来。ACT_MOVED 给自测用：当成这么多秒前动过
+let moved = ProcessInfo.processInfo.environment["ACT_MOVED"].flatMap { Double($0) }
+    ?? CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .mouseMoved)
+if moved < 8 {
+    let marks = (try? String(contentsOfFile: table, encoding: .utf8))?.split(separator: "\n") ?? []
+    let ours = marks.last { $0.hasSuffix(" 站") }.flatMap { Double($0.prefix { $0 != " " }) } ?? -.infinity
+    if uptime() - moved * 1000 > ours + 250 { fail("有人在用：鼠标 \(Int(moved)) 秒前动过，不是我们挪的，不发", 1) }
+}
 
 let source = CGEventSource(stateID: .privateState)
 var stop = false
@@ -126,7 +137,7 @@ func move(_ dx: Double, _ dy: Double) {
 }
 func mark(_ name: String) {
     if table.isEmpty { return }
-    let line = String(format: "%.3f ", Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e6) + name + "\n"
+    let line = String(format: "%.3f ", uptime()) + name + "\n"
     guard let to = fopen(table, "a") else { fail("写不了 \(table)") }
     fputs(line, to)
     fclose(to)

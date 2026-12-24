@@ -563,6 +563,36 @@ case_hangup() { # 真的 act：终端关掉（HUP）也走到「松开」那一�
     that "答 1" is "$code" 1
     that "记了「站」，走到松开那一段了" says "$FAKE/marks.txt" 站
 }
+case_moved() { # 真的 act：开始以前有人只挪了鼠标，也不发；是自己上一段挪的，照发。动作排在一分钟以后，什么都不会发出去
+    command -v swiftc > /dev/null || { echo "跳过 ${name}：没有 swiftc"; return; }
+    swiftc -o "$FAKE/act" "$drive/act.swift" || { bad "编不过"; return; }
+    /bin/sleep 90 &
+    local target=$! table=$FAKE/marks.txt
+    begins() { # <鼠标几秒前动过> <上一段几秒前停的，- 是没有> [act 的选项]…：发不发
+        local moved=$1 stopped=$2
+        shift 2
+        rm -f "$table"
+        [ "$stopped" = - ] || awk -v now="$("$FAKE/tools/desk" now)" -v ago="$stopped" 'BEGIN { printf "%.3f 上一段\n%.3f 站\n", now - 60000, now - ago * 1000 }' > "$table"
+        ACT_MOVED=$moved start "$FAKE/act" "$@" "$target" k49@60000+10
+        until_true 3 gone || kill -HUP "$job"
+        ends 5
+        ! says "$FAKE/out.txt" "有人在用，" || busy=1 # 真有人在按键：这一样验不了
+        ! says "$FAKE/out.txt" "不是我们挪的"
+    }
+    refuses() { ! begins "$@"; }
+    local busy=0 said
+    said=$(
+        that "没有上一段，3 秒前动过，不发" refuses 3 - --marks "$table" 段
+        that "没有时刻表（play.sh 过菜单），不发" refuses 3 -
+        that "上一段停了以后又动过，不发" refuses 1 3 --marks "$table" 段
+        that "是上一段自己挪的，照发" begins 3 1 --marks "$table" 段
+        that "段名记进去了" says "$table" 段$
+        that "早就没动了，照发" begins 20 - --marks "$table" 段
+        [ $busy = 0 ] || echo "跳过 ${name}：有人在用电脑，act 不肯跑"
+    )
+    { kill $target; wait $target; } 2> /dev/null
+    if grep -q "^跳过" <<< "$said"; then grep "^跳过" <<< "$said"; else echo "$said"; fi
+}
 
 all=$(declare -F | sed -n 's/^declare -f case_//p')
 [ $# -gt 0 ] || set -- $all
