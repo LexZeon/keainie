@@ -149,6 +149,7 @@ leaves() {
 # 这一家用了多少处理器（百分之一秒）、占多少内存（KB，footprint 说的实占：
 # ps 的常驻内存在别的程序抢内存时忽高忽低，挤出去的一换回来就像是涨了）
 spent() { ps -o time= -p "$(echo $family | tr ' ' ,)" | awk -F'[:.]' '{ s += ($1 * 60 + $2) * 100 + $3 } END { print s }'; }
+# shellcheck disable=SC2046 # 就是要按空白拆开
 memory() { footprint -f bytes $(printf -- '-p %s ' $family) 2>/dev/null | awk '/\]: .*Footprint: [0-9]+ B/ { for (i = 1; i < NF; i++) if ($i == "Footprint:") s += $(i + 1) } END { print int(s / 1024) }'; }
 
 say "M9 VS Code（$(date '+%F %T')）"
