@@ -259,15 +259,25 @@ fn big_sends_are_taken_whole() {
         }
         let mut third = sending(&vec![7; BIG]);
         assert_eq!(third.send(&client, None), Status::PENDING, "重叠的等着");
-        let buffer = Buffer { at: third.data.as_ptr() as u64, length: 1 };
-        let mut fourth = Call::new(0);
+        let mut fourth = sending(&[7]);
+        let buffer = Buffer { at: fourth.data.as_ptr() as u64, length: 1 };
         let request = fourth.request();
         let blocking = client.send(vec![Segment::Program(buffer)], None, (0, false, false), request);
         assert_eq!(blocking, if nonblocking { status::WOULD_BLOCK } else { Status::PENDING });
+        // 前面的送完了、它自己进去一部分，也就算收下了，不用等对面都收走
+        let mut all = 0;
+        while !third.done.is_set() {
+            let mut call = Call::new(1 << 16);
+            call.receive(&server, true, 0);
+            all += call.end().1 as usize;
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        assert!(all <= 2 * BIG, "收了 {all}");
+        assert_eq!(third.end(), (Status::SUCCESS, BIG as u64));
+        third.data.fill(9);
         let mut shut = Call::new(0);
         assert_eq!(client.shutdown(1, shut.request()), Status::SUCCESS);
-        assert_eq!(drain(&server), (3 * BIG + usize::from(!nonblocking), Status::SUCCESS));
-        assert_eq!(third.end(), (Status::SUCCESS, BIG as u64));
+        assert_eq!(drain(&server), (3 * BIG - all + usize::from(!nonblocking), Status::SUCCESS));
     }
     let (client, server) = pair();
     client.set_option(Opt::SendBuffer, &[0; 4]).unwrap();
@@ -574,28 +584,26 @@ fn accepting_someone_already_gone_still_tells_who_it_was() {
     let listener = made(SOCK_STREAM);
     let at = listener.bind(&LOCAL).unwrap();
     listener.listen(5).unwrap();
+    let Address::V4 { port, .. } = at else { unreachable!() };
+    let port = u16::from_be_bytes(port);
     for (receive, later) in [(0, false), (32, false), (0, true), (32, true)] {
         let server = made(SOCK_STREAM);
         let mut out = Box::new([0x55u8; 96]);
         let mut accept = Call::new(0);
-        let request = accept.request();
         let into = (out.as_mut_ptr() as u64, receive, 32, receive + 64);
+        let request = accept.request();
         if later {
             assert_eq!(listener.accept_into(server.socket.clone(), into, request), Status::PENDING);
         }
-        let client = made(SOCK_STREAM);
-        let mut connect = Call::new(0);
-        let request = connect.request();
-        connect_to(&client, at, request);
-        assert_eq!(connect.end().0, Status::SUCCESS);
-        let name = client.name().unwrap();
-        client.set_option(Opt::Linger, &1u32.to_le_bytes()).unwrap();
-        if later && receive == 0 {
-            accept.end();
-        }
+        // 拿着锁，等接的那条线程到对面断了以后才接得到
+        let held = listener.state();
+        let client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let name = mac::name(client.as_raw_fd()).unwrap();
+        mac::reset_when_closed(client.as_raw_fd(), true);
         drop(client);
+        std::thread::sleep(Duration::from_millis(50));
+        drop(held);
         if !later {
-            std::thread::sleep(Duration::from_millis(50));
             let request = accept.request();
             assert_eq!(listener.accept_into(server.socket.clone(), into, request), Status::PENDING);
         }

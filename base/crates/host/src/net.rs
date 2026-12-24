@@ -162,7 +162,7 @@ struct State {
     bound: bool,
     read_shut: bool,
     write_shut: bool,
-    /// 对面是谁。断了以后照样答（Net/reset_options、both_shut_options 的 peer），Mac 那时不答了
+    /// 连上了的，对面是谁。断了以后照样答（Net/reset_options、both_shut_options 的 peer），Mac 那时不答了
     peer: Option<Address>,
     /// 对面不再发了（读到过末尾）
     ended: bool,
@@ -326,7 +326,6 @@ impl Socket {
             let _ = mac::bind(self.fd, &address);
         }
         state.phase = Phase::Fresh;
-        state.peer = None;
         state.broken = None;
         state.ended = false;
         Ok(())
@@ -453,7 +452,6 @@ impl Socket {
             let done = if call.address.is_any() && call.address.no_port() {
                 mac::disconnect(self.fd);
                 state.phase = Phase::Fresh;
-                state.peer = None;
                 Ok(true)
             } else {
                 mac::connect(self.fd, &call.address).inspect(|_| {
