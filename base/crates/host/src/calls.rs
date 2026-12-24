@@ -162,6 +162,7 @@ mod find;
 mod folder_watch;
 mod hook;
 mod hover;
+mod idle;
 mod layout;
 mod memory_ex;
 mod menu;
@@ -383,6 +384,8 @@ pub struct Calls<H: Host, P> {
     queues: std::sync::Mutex<std::collections::HashMap<u64, base_nt::queue::Queue>>,
     /// 有人投递了：在 GetMessage 里等的线程醒来再看一眼自己的队列
     queue_changed: std::sync::Condvar,
+    /// 这个进程闲下来过没有（[`idle`]）
+    idle: base_nt::idle::Idle,
     /// 正在结束会话（ADR 0279，[`Calls::end_session`]）：这一轮在等谁、每条线程问过哪些窗口
     session: std::sync::Mutex<Option<EndSession>>,
     /// 程序给自己起的、任务栏拿来分组的名字（文档「SetCurrentProcessExplicitAppUserModelID」），没起过是空的
@@ -656,6 +659,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             shown_cursor: std::sync::atomic::AtomicU64::new(u64::MAX),
             queues: std::sync::Mutex::new(std::collections::HashMap::new()),
             queue_changed: std::sync::Condvar::new(),
+            idle: base_nt::idle::Idle::default(),
             session: std::sync::Mutex::new(None),
             app_id: std::sync::Mutex::new(Vec::new()),
             session_changed: std::sync::Condvar::new(),
@@ -1035,6 +1039,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetMessage" => Self::get_message,
             "NtUserGetQueueStatus" => Self::queue_status,
             "NtUserWaitMessage" => Self::wait_message,
+            idle::NAME => Self::wait_for_input_idle,
             "NtUserTrackMouseEvent" => Self::track_mouse_event,
             "NtUserSetTimer" => Self::set_timer,
             "NtUserKillTimer" => Self::kill_timer,
@@ -4213,6 +4218,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 queue.next_due()
             };
+            self.idle.reach();
             let instant = std::time::Instant::now();
             if until.is_some_and(|until| instant >= until) {
                 return Status(WAIT_TIMEOUT);
@@ -4983,6 +4989,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 now,
                 focus,
             );
+            self.looked_for_message(&mut queues, taken.is_some(), flags, now.at);
             drop(queues);
             let remove = flags & base_nt::queue::PM_REMOVE != 0;
             return match taken {
@@ -5044,18 +5051,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     self.set_last_error(ERROR_NOACCESS);
                     return Status(u32::MAX);
                 }
-                // 有计时器的最多等到它到点（ADR 0273）
-                None => match queues.get(&me).and_then(|queue| queue.next_due()) {
-                    Some(due) => {
-                        let left = std::time::Duration::from_nanos(due.saturating_sub(now.at) * 100);
-                        drop(
-                            self.queue_changed
-                                .wait_timeout(queues, left)
-                                .unwrap_or_else(std::sync::PoisonError::into_inner),
-                        );
-                    }
-                    None => drop(self.queue_changed.wait(queues).unwrap_or_else(std::sync::PoisonError::into_inner)),
-                },
+                None => {
+                    self.idle.reach();
+                    // 有计时器的最多等到它到点（ADR 0273）
+                    let due = queues.get(&me).and_then(|queue| queue.next_due());
+                    let changed = &self.queue_changed;
+                    let Some(due) = due else {
+                        drop(changed.wait(queues).unwrap_or_else(std::sync::PoisonError::into_inner));
+                        continue;
+                    };
+                    let left = std::time::Duration::from_nanos(due.saturating_sub(now.at) * 100);
+                    drop(changed.wait_timeout(queues, left).unwrap_or_else(std::sync::PoisonError::into_inner));
+                }
             }
         }
     }

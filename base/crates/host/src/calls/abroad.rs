@@ -156,7 +156,7 @@ pub(super) fn looks_abroad(name: &str) -> bool {
 /// 别的进程能要这里跑的窗口调用
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 pub(super) fn known(name: &str) -> bool {
-    looks_abroad(name) || matches!(name, REGISTER | POST_THREAD)
+    looks_abroad(name) || matches!(name, REGISTER | POST_THREAD | idle::NAME)
 }
 
 /// 替这条线程跑一趟：在别的线程上把调用交过去，等到了答案放进 [`Back`]、答这封信（[`Calls::by_number`] 装上）
@@ -288,7 +288,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 同 [`Calls::ask_abroad`]，要等那边的窗口过程。`patience`：SendMessageTimeout 的标志、最多等多久
-    fn do_abroad(
+    pub(super) fn do_abroad(
         &self,
         process: u32,
         name: &str,

@@ -223,6 +223,7 @@ pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Err
     // 主线程从 exe 的入口开始跑：查它的起始地址时给这个（NtQueryInformationThread/start_address_current）
     let main = Arc::new(base_nt::thread::Thread::new(entry));
     main.register();
+    calls.idle().start(image.subsystem, main.id());
     let _main = main.enter();
     main.set_host(crate::times::this_mac_thread());
     crate::suspend::here(&main);
@@ -557,11 +558,13 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         Ok((process, created.thread))
     }));
 
+    let subsystem = image.subsystem;
     // Windows 的主线程另开一条 Mac 线程跑，Mac 的主线程留给 Mac 的框架（ADR 0237）
     crate::main_thread::hand_off(move || {
         let thread = Thread::new(process)?;
         let main = Arc::new(base_nt::thread::Thread::new(entry));
         main.register();
+        calls.idle().start(subsystem, main.id());
         thread.set_ids(base_nt::process::this_id().into(), main.id());
         main.set_teb(thread.teb() as u64);
         main.started();

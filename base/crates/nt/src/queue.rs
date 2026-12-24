@@ -251,6 +251,8 @@ pub struct Queue {
     pub caret: crate::caret::Carets,
     /// 这条线程盯着的鼠标（TrackMouseEvent，[`crate::hover`]）
     pub hover: crate::hover::Hover,
+    /// 光看不等、接连空手（[`crate::idle`]）
+    pub spin: crate::idle::Spin,
 }
 
 impl Queue {

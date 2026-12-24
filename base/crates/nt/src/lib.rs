@@ -31,6 +31,7 @@ pub mod gdi;
 pub mod handles;
 pub mod hook;
 pub mod hover;
+pub mod idle;
 pub mod image;
 pub mod info;
 pub mod input;
