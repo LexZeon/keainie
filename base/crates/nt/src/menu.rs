@@ -14,6 +14,7 @@ pub const MF_DISABLED: u32 = 0x2;
 pub const MF_CHECKED: u32 = 0x8;
 pub const MFT_BITMAP: u32 = 0x4;
 pub const MFT_OWNERDRAW: u32 = 0x100;
+pub const MFT_RADIOCHECK: u32 = 0x200;
 pub const MFT_SEPARATOR: u32 = 0x800;
 
 /// 文档「MENUITEMINFOW」的 fMask
@@ -285,24 +286,25 @@ fn locate(slots: &[Slot], handle: u64, which: u32, flags: u32) -> Option<(usize,
     if flags & MF_BYPOSITION != 0 {
         return ((which as usize) < menu(slots, at).items.len()).then_some((at, which as usize));
     }
-    by_command(slots, at, which, DEPTH)
+    by_command(slots, at, &|id| id == which, DEPTH)
 }
 
-fn by_command(slots: &[Slot], at: usize, id: u32, depth: usize) -> Option<(usize, usize)> {
+/// 往子菜单里找 ID 合 `fits` 的头一项
+fn by_command(slots: &[Slot], at: usize, fits: &dyn Fn(u32) -> bool, depth: usize) -> Option<(usize, usize)> {
     let mut fallback = None;
     for (i, item) in menu(slots, at).items.iter().enumerate() {
         if item.sub != 0 {
             if let Some(found) = (depth > 0)
                 .then(|| menu_at(slots, item.sub))
                 .flatten()
-                .and_then(|s| by_command(slots, s, id, depth - 1))
+                .and_then(|s| by_command(slots, s, fits, depth - 1))
             {
                 return Some(found);
             }
-            if item.id == id && fallback.is_none() {
+            if fits(item.id) && fallback.is_none() {
                 fallback = Some((at, i));
             }
-        } else if item.id == id {
+        } else if fits(item.id) {
             return Some((at, i));
         }
     }
@@ -478,6 +480,34 @@ impl Icons {
         self.change_state(handle, which, flags, MF_CHECKED)
     }
 
+    /// CheckMenuRadioItem（文档）：`first` 到 `last` 里只有 `check` 有圆点（MFT_RADIOCHECK、MF_CHECKED），别的去掉勾、
+    /// 圆点那个样式留着。照真 Windows 的 `Window/bits_radio_*`：
+    /// - 按命令时范围是 ID 的大小，和摆在第几个没关系（`mixed`），可以在子菜单里（`inside_submenu`）；按位置时 `last` 超出去当到最后一项；
+    /// - 一项都不在范围里（`missing`、`backwards`）答 None，什么也不改；
+    /// - `check` 不在范围里（`outside`）、是分隔线（`with_separator`）答 Some(false)，范围里的勾照样去掉
+    pub fn check_radio(&self, handle: u64, first: u32, last: u32, check: u32, flags: u32) -> Option<bool> {
+        let mut slots = self.slots();
+        let at = menu_at(&slots, handle)?;
+        let by_position = flags & MF_BYPOSITION != 0;
+        let at = if by_position { at } else { by_command(&slots, at, &|id| (first..=last).contains(&id), DEPTH)?.0 };
+        let (mut any, mut done) = (false, false);
+        for (i, item) in menu_mut(&mut slots, at).items.iter_mut().enumerate() {
+            let number = if by_position { i as u32 } else { item.id };
+            if !(first..=last).contains(&number) {
+                continue;
+            }
+            any = true;
+            if number == check && item.kind & MFT_SEPARATOR == 0 {
+                item.kind |= MFT_RADIOCHECK;
+                item.state |= MF_CHECKED;
+                done = true;
+            } else {
+                item.state &= !MF_CHECKED;
+            }
+        }
+        any.then_some(done)
+    }
+
     /// EnableMenuItem：答原来的 MF_GRAYED、MF_DISABLED；没有答 None（-1）
     pub fn enable(&self, handle: u64, which: u32, flags: u32) -> Option<u32> {
         self.change_state(handle, which, flags, MF_GRAYED | MF_DISABLED)
@@ -636,6 +666,52 @@ mod tests {
 
     fn w(s: &str) -> Vec<u16> {
         s.encode_utf16().collect()
+    }
+
+    /// 真 Windows 的 `Window/bits_radio_*`（CheckMenuRadioItem）
+    #[test]
+    fn one_of_a_group_has_the_dot() {
+        let t = Icons::new();
+        let look = |m: u64| -> Vec<(u32, u32)> {
+            t.with_menu(m, |m| m.items.iter().map(|i| (i.kind, i.state)).collect()).unwrap()
+        };
+        let build = |items: &[(u32, u32)]| {
+            let m = u64::from(t.create_menu(true).unwrap());
+            for &(id, state) in items {
+                let mut c = with_id(text("x"), id);
+                c.state = state;
+                assert!(t.insert(m, END, BY_POS, &c));
+            }
+            m
+        };
+        // 按命令：范围是号的大小
+        let m = build(&[(104, 0), (101, 8), (109, 8), (103, 8), (102, 8)]);
+        assert_eq!(t.check_radio(m, 101, 103, 102, 0), Some(true));
+        assert_eq!(look(m), [(0, 0), (0, 0), (0, 8), (0, 0), (0x200, 8)]);
+        assert_eq!(t.check_radio(m, 101, 103, 109, 0), Some(false), "不在范围里");
+        assert_eq!(look(m), [(0, 0), (0, 0), (0, 8), (0, 0), (0x200, 0)]);
+        assert_eq!(t.check_radio(m, 101, 110, 103, 0), Some(true));
+        assert_eq!(look(m), [(0, 0), (0, 0), (0, 0), (0x200, 8), (0x200, 0)]);
+        // 一项都没有、倒过来的什么也不改
+        for (first, last) in [(201, 204), (103, 101)] {
+            assert_eq!(t.check_radio(m, first, last, 103, 0), None);
+        }
+        assert_eq!(t.check_radio(m, 3, 0, 1, BY_POS), None);
+        assert_eq!(look(m)[3], (0x200, 8));
+        // 按位置：超出去的当到最后；分隔线点不上；按命令找得到子菜单里
+        let line = Change { mask: MIIM_FTYPE | MIIM_ID, kind: MFT_SEPARATOR, ..Change::default() };
+        let m = build(&[(1, 8), (2, 8)]);
+        assert!(t.insert(m, END, BY_POS, &line));
+        assert_eq!(t.check_radio(m, 0, 99, 1, BY_POS), Some(true));
+        assert_eq!(look(m), [(0, 0), (0x200, 8), (MFT_SEPARATOR, 0)]);
+        assert_eq!(t.check_radio(m, 0, 99, 2, BY_POS), Some(false));
+        assert_eq!(look(m), [(0, 0), (0x200, 0), (MFT_SEPARATOR, 0)]);
+        let inside = build(&[(301, 0), (302, 0)]);
+        let sub = Change { mask: MIIM_SUBMENU, sub: inside, ..Change::default() };
+        assert!(t.insert(m, END, BY_POS, &sub));
+        assert_eq!(t.check_radio(m, 301, 302, 302, 0), Some(true));
+        assert_eq!(look(inside), [(0, 0), (0x200, 8)]);
+        assert_eq!(t.check_radio(0x1234, 0, 1, 0, BY_POS), None);
     }
 
     /// 写出来的字：& 去掉、记下划线的位置，&& 是 &，\t 后面单拿出来

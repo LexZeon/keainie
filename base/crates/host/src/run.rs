@@ -295,7 +295,10 @@ fn system_calls(ntdll: &Path, mut numbers: BTreeMap<u32, String>) -> Result<(BTr
     let window = base_nt::numbers::read_file(&file)?;
     let unix = ntdll.parent().and_then(Path::parent).map(|lib| lib.join("x86_64-unix").join("ntdll.so"));
     let build = unix.and_then(|path| std::fs::read(path).ok()).and_then(|file| crate::wine::build_of(&file));
-    let table = crate::wine::fingerprint(window.iter().map(|(n, name)| (*n, name.as_str())));
+    let table = crate::wine::fingerprint(
+        // 指纹只算 Nt 开头的（Wine 自己加的后来才收进表里）
+        window.iter().filter(|(_, name)| !base_nt::numbers::is_own_extra(name)).map(|(n, name)| (*n, name.as_str())),
+    );
     let checked = crate::wine::check(table, build.as_deref());
     for (number, name) in window {
         if numbers.insert(number, name).is_some() {

@@ -55,6 +55,9 @@ impl Arguments {
     }
 }
 
+/// 程序给自己起的名字最多几个字，连结尾的 0（文档「Application User Model IDs」：不超过 128 个字）
+const APP_ID_MOST: usize = 128;
+
 /// 两个 16 位拼成一个 lParam，低的在前（文档「MAKELPARAM」）；负数取它的低 16 位
 fn low_high(low: i32, high: i32) -> u64 {
     u64::from(low as u16) | u64::from(high as u16) << 16
@@ -336,6 +339,8 @@ pub struct Calls<H: Host, P> {
     queue_changed: std::sync::Condvar,
     /// 正在结束会话（ADR 0279，[`Calls::end_session`]）：这一轮在等谁、每条线程问过哪些窗口
     session: std::sync::Mutex<Option<EndSession>>,
+    /// 程序给自己起的、任务栏拿来分组的名字（文档「SetCurrentProcessExplicitAppUserModelID」），没起过是空的
+    app_id: std::sync::Mutex<Vec<u16>>,
     /// 有线程答了结束会话
     session_changed: std::sync::Condvar,
     /// 只关这个程序的结束会话上次被程序拒绝的时刻（[`counter`]）：这之后 [`FORCE_AFTER_REFUSAL`] 以内再要退出就强制（ADR 0279 后来）
@@ -593,6 +598,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             queues: std::sync::Mutex::new(std::collections::HashMap::new()),
             queue_changed: std::sync::Condvar::new(),
             session: std::sync::Mutex::new(None),
+            app_id: std::sync::Mutex::new(Vec::new()),
             session_changed: std::sync::Condvar::new(),
             quit_refused: std::sync::Mutex::new(None),
         }
@@ -831,6 +837,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserDestroyAcceleratorTable" => Self::destroy_accelerator_table,
             "NtUserTranslateAccelerator" => Self::translate_accelerator,
             "NtUserCallTwoParam" => Self::call_two_param,
+            "__wine_set_current_process_explicit_app_user_model_id" => Self::set_app_id,
+            "__wine_get_current_process_explicit_app_user_model_id" => Self::get_app_id,
             "NtGdiExtGetObjectW" => Self::gdi_get_object,
             "NtUserRegisterClassExWOW" => Self::register_class,
             "NtUserGetClassInfoEx" => Self::class_info,
@@ -2872,9 +2880,25 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let word = |b: &[u8; 16], i: usize| u32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap());
                 let side = |i| word(&rect, i) as i32;
                 let client = base_nt::metrics::Rect { left: side(0), top: side(1), right: side(2), bottom: side(3) };
-                let window =
-                    base_nt::window::window_rect(word(&params, 0), word(&params, 1), word(&params, 2) != 0, client);
+                // DPI 是 0：答 0、错误码 87，矩形不动（真 Windows 的 `Window/bits_adjust_0`）
+                let dpi = word(&params, 3);
+                if dpi == 0 {
+                    self.set_last_error(base_nt::class::ERROR_INVALID_PARAMETER);
+                    return Status(0);
+                }
+                let menu = word(&params, 2) != 0;
+                let window = base_nt::window::window_rect(word(&params, 0), word(&params, 1), menu, client, dpi);
                 Status(u32::from(self.memory.write(a.get(0), &rect_bytes(window))))
+            }
+            // 文档「GetSystemMetricsForDpi」：DPI 是 0 答 0、错误码 87（真 Windows 的 `Window/bits_metric_0`）
+            crate::wine::TWO_PARAM_GET_SYSTEM_METRICS_FOR_DPI => {
+                let dpi = a.get(1) as u32;
+                if dpi == 0 {
+                    self.set_last_error(base_nt::class::ERROR_INVALID_PARAMETER);
+                    return Status(0);
+                }
+                let screen = self.screen.get_or_init(crate::display::screen);
+                Status(base_nt::metrics::metric_for_dpi(a.get(0) as u32 as i32, screen, dpi) as u32)
             }
             crate::wine::TWO_PARAM_MONITOR_FROM_RECT => {
                 let mut rect = [0u8; 16];
@@ -2885,15 +2909,47 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Status(self.monitor_from(rect, a.get(1) as u32))
             }
             crate::wine::TWO_PARAM_GET_MONITOR_INFO => self.monitor_info(a.get(0), a.get(1)),
-            crate::wine::TWO_PARAM_GET_SYSTEM_METRICS_FOR_DPI => {
-                let screen = self.screen.get_or_init(crate::display::screen);
-                Status(base_nt::metrics::metric_for_dpi(a.get(0) as i32, a.get(1) as u32, screen) as u32)
-            }
             crate::wine::TWO_PARAM_GET_MENU_INFO => self.menu_info(a.get(0), a.get(1)),
             _ => {
                 self.not_done("NtUserCallTwoParam", code, crate::wine::two_param(code));
                 Status::NOT_IMPLEMENTED
             }
+        }
+    }
+
+    /// 程序给自己起名字（文档「SetCurrentProcessExplicitAppUserModelID」，照它的窗口归一组用）：以 0 结尾的一串，存着，问的时候照答。
+    /// 真 Windows 的 `Window/bits_app_id`：127 个字以内收，128 个起、NULL 是 E_INVALIDARG（借来的 shcore 先拦下，这里再拦一遍）
+    fn set_app_id(&self, a: &Arguments) -> Status {
+        let mut text = Vec::new();
+        let at = a.get(0);
+        let mut unit = [0u8; 2];
+        while at != 0 && text.len() < APP_ID_MOST && self.memory.read(at + text.len() as u64 * 2, &mut unit) {
+            match u16::from_le_bytes(unit) {
+                0 => {
+                    *self.app_id.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = text;
+                    return Status::SUCCESS;
+                }
+                unit => text.push(unit),
+            }
+        }
+        Status::INVALID_PARAMETER
+    }
+
+    /// 起过的名字（文档「GetCurrentProcessExplicitAppUserModelID」），`(放哪, 放得下几个字)`；没起过、起的是空的不成功
+    /// （`Window/bits_app_id` 的 none、empty）
+    fn get_app_id(&self, a: &Arguments) -> Status {
+        let text = self.app_id.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        if text.is_empty() {
+            return Status::OBJECT_NAME_NOT_FOUND;
+        }
+        if text.len() >= a.get(1) as u32 as usize {
+            return Status::BUFFER_TOO_SMALL;
+        }
+        let bytes: Vec<u8> = text.iter().chain([&0]).flat_map(|c| c.to_le_bytes()).collect();
+        if self.memory.write(a.get(0), &bytes) {
+            Status::SUCCESS
+        } else {
+            Status::ACCESS_VIOLATION
         }
     }
 
@@ -3453,6 +3509,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             max_position: (-1, -1),
             message: !child && given_parent == HWND_MESSAGE,
             dialog: 0,
+            mdi_client: 0,
+            last_popup: 0,
             fnid: 0,
             props: Vec::new(),
             help_id: 0,
@@ -4884,6 +4942,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }),
             // 文档「GetDpiForWindow」：程序没声明感知 DPI，窗口都按 96 算（真 Windows 的 `Window/paint_dpi`；Retina 上由 Mac 放大，ADR 0277）；
             // 窗口不在答 0
+            // 文档「GetLastActivePopup」：窗口不在答 0、错误码 1400（真 Windows 的 `Window/bits_popup`）
+            CALL_HWND_GET_LAST_ACTIVE_POPUP => {
+                let last = self.windows.last_active_popup(hwnd);
+                if last.is_none() {
+                    self.set_last_error(1400);
+                }
+                last
+            }
             CALL_HWND_GET_DPI_FOR_WINDOW => Some(if self.windows.full(hwnd).is_some() { 96 } else { 0 }),
             // 窗口要没了或者藏起来了：它是这条线程的活动窗口的，激活下一个（借来的 user32 的对话框结束时调）
             CALL_HWND_ACTIVATE_OTHER_WINDOW => self.windows.full(hwnd).map(|full| {
@@ -4895,6 +4961,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 对话框的信息（ADR 0286）：借来的 user32 建对话框时放的 DIALOGINFO 指针；不是对话框的答 0，
             // user32 就照窗口多出来的字节读写第 8 字节（`Window/long_extra`）
             CALL_HWND_GET_DIALOG_INFO => return self.windows.with(hwnd, |w| wide(w.dialog)).unwrap_or(Status(0)),
+            // MDI 客户区窗口的信息：借来的 user32 建 MDICLIENT 时放的指针，别的窗口答 0（它照这个认父窗口是不是 MDI 的）
+            CALL_HWND_GET_MDI_CLIENT_INFO => {
+                return self.windows.with(hwnd, |w| wide(w.mdi_client)).unwrap_or(Status(0));
+            }
             // 桌面窗口在、看得见、能用（真 Windows 的 `Window/desktop_window`，ADR 0286）
             CALL_HWND_IS_WINDOW | CALL_HWND_IS_WINDOW_VISIBLE | CALL_HWND_IS_WINDOW_ENABLED
                 if hwnd as u32 == DESKTOP =>
@@ -5078,6 +5148,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             CALL_HWND_PARAM_SET_DIALOG_INFO => {
                 let info = a.get(1);
                 return Status(u32::from(self.windows.with(a.get(0), |w| w.dialog = info).is_some()));
+            }
+            // MDI 客户区窗口的信息：借来的 user32 建 MDICLIENT 时放
+            CALL_HWND_PARAM_SET_MDI_CLIENT_INFO => {
+                let info = a.get(1);
+                return Status(u32::from(self.windows.with(a.get(0), |w| w.mdi_client = info).is_some()));
             }
             CALL_HWND_PARAM_GET_WINDOW_LONG_A | CALL_HWND_PARAM_GET_WINDOW_LONG_W => {
                 return self.window_long(a.get(0), a.get(1) as u32 as i32, 4);
@@ -6230,6 +6305,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.send_window_pos(WM_WINDOWPOSCHANGED, &mut top);
         }
         self.input.set_active(me, hwnd);
+        self.windows.note_activated(hwnd);
         if from != me {
             for window in self.windows.top_levels(me) {
                 let _ = self.send(window, WM_ACTIVATEAPP, 1, from);

@@ -79,6 +79,8 @@ pub const TWO_PARAM_GET_SYSTEM_METRICS_FOR_DPI: u32 = 3;
 pub const TWO_PARAM_GET_MONITOR_INFO: u32 = 2;
 /// `NtUserCallTwoParam(RECT 在哪, MONITOR_DEFAULTTO*, 4)`：MonitorFromRect，user32 的 MonitorFromPoint 也走它（1×1 的矩形，ADR 0280）
 pub const TWO_PARAM_MONITOR_FROM_RECT: u32 = 4;
+/// 几号、DPI：答那个 DPI 下的系统指标（GetSystemMetricsForDpi）
+pub const TWO_PARAM_GET_SYSTEM_METRICS_FOR_DPI: u32 = 3;
 
 /// `NtUserCallOneParam(是不是图标, 0)`：CreateCursorIcon，要一个空的光标句柄（ADR 0287）
 pub const ONE_PARAM_CREATE_CURSOR_ICON: u32 = 0;
@@ -354,6 +356,10 @@ pub const CALL_HWND_ACTIVATE_OTHER_WINDOW: u32 = 0;
 pub const CALL_HWND_GET_DIALOG_INFO: u32 = 1;
 /// 文档「GetDpiForWindow」（ADR 0277）
 pub const CALL_HWND_GET_DPI_FOR_WINDOW: u32 = 2;
+/// 答最后激活的弹出窗口（GetLastActivePopup）
+pub const CALL_HWND_GET_LAST_ACTIVE_POPUP: u32 = 3;
+/// MDI 客户区窗口的信息（NtUserCallHwnd_GetMDIClientInfo）
+pub const CALL_HWND_GET_MDI_CLIENT_INFO: u32 = 4;
 pub const CALL_HWND_GET_PARENT: u32 = 5;
 pub const CALL_HWND_GET_WINDOW_DPI_AWARENESS_CONTEXT: u32 = 6;
 /// 文档「IsWindow」：窗口在不在（ADR 0275 以前没做，一直答 0）
@@ -385,6 +391,8 @@ pub const CALL_HWND_PARAM_GET_SCROLL_INFO: u32 = 7;
 pub const CALL_HWND_PARAM_MAP_WINDOW_POINTS: u32 = 20;
 /// 对话框的信息（NtUserCallHwndParam_SetDialogInfo，ADR 0286）
 pub const CALL_HWND_PARAM_SET_DIALOG_INFO: u32 = 24;
+/// MDI 客户区窗口的信息（NtUserCallHwndParam_SetMDIClientInfo）
+pub const CALL_HWND_PARAM_SET_MDI_CLIENT_INFO: u32 = 25;
 /// 自带控件放自己东西的那几个字节（NtUserCallHwndParam_GetPrivateData、SetPrivateData，ADR 0286）：
 /// 参数指着 `{ UINT 位置; UINT 几个字节; LONG64 新值 }`
 pub const CALL_HWND_PARAM_GET_PRIVATE_DATA: u32 = 30;

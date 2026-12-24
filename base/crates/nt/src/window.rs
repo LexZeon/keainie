@@ -15,7 +15,7 @@
 //! 输入的状态（ADR 0233，文档「Keyboard Input」的 Keyboard Focus and Activation、「Foreground and Background Windows」）：
 //! 整个桌面一个前台窗口；每条线程各有自己的活动窗口和键盘焦点（[`Input`]）。
 
-use crate::metrics::{metric_for, new_program, system_metric, Rect, Screen};
+use crate::metrics::{metric_for_dpi, new_program, system_metric, Rect, Screen};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -397,6 +397,10 @@ pub struct Window {
     pub message: bool,
     /// 对话框的信息（借来的 user32 放的 DIALOGINFO 指针，SetDialogInfo、GetDialogInfo，ADR 0286），不是对话框的是 0
     pub dialog: u64,
+    /// MDI 客户区窗口的信息（借来的 user32 放的指针，SetMDIClientInfo、GetMDIClientInfo），不是的是 0
+    pub mdi_client: u64,
+    /// 主人那一串最上面的窗口上：这一串里最后激活的是谁（文档「GetLastActivePopup」）；0 是还没有
+    pub last_popup: u32,
     /// 自带控件的种类（借来的 user32 用 NtUserSetWindowFNID 记，高 8 位是它的字节从哪起、低 8 位几个），0 是还没记
     pub fnid: u16,
     /// 窗口的属性（SetProp、GetProp、RemoveProp，ADR 0286）：原子、值、是不是用名字加的（拿掉时要把全局原子减一次）
@@ -684,6 +688,26 @@ impl Windows {
         None
     }
 
+    /// `hwnd` 激活了：记在它主人那一串最上面的窗口上（孙辈的弹出窗口也算到最上面的主人，真 Windows 的 `Window/bits_popup`）
+    pub fn note_activated(&self, hwnd: u32) {
+        let mut top = hwnd;
+        for _ in 0..MOST {
+            match self.with(u64::from(top), |w| w.owner) {
+                Some(owner) if owner != 0 && self.full(u64::from(owner)).is_some() => top = owner,
+                _ => break,
+            }
+        }
+        self.with(u64::from(top), |w| w.last_popup = hwnd);
+    }
+
+    /// 文档「GetLastActivePopup」：自己，或者它这一串里最后激活的弹出窗口（没了就又是自己）。
+    /// 有主人的、子窗口都答自己（`Window/bits_popup`）；窗口不在答 None
+    pub fn last_active_popup(&self, handle: u64) -> Option<u32> {
+        let me = self.full(handle)?;
+        let last = self.with(handle, |w| w.last_popup)?;
+        Some(self.full(u64::from(last)).unwrap_or(me))
+    }
+
     /// 句柄对得上的那个窗口的格子号；只看低 32 位
     fn find(slots: &[Slot], handle: u64) -> Option<usize> {
         let index = index_of(handle)?;
@@ -896,14 +920,16 @@ impl Input {
 
 /// 非客户区有多宽（见模块说明）：左右各几、上下各几、标题栏多高
 fn frame(style: u32, ex_style: u32) -> (i32, i32, i32) {
-    frame_for(style, ex_style, new_program())
+    frame_for(style, ex_style, new_program(), 96)
 }
 
 /// 同 [`frame`]，新老程序由 `new` 给（ADR 0285，真 Windows 的 Window/spi_subsystem、spi_subsystem6）：
 /// - 能拖大小的边框是 SM_CXFRAME 加 SM_CXPADDEDBORDER（新老都是 8），没有 WS_BORDER 的少一个 SM_CXBORDER（7）；
 /// - 新程序里带标题栏的窗口不能拖大小也是这么宽（老程序是对话框的 3）；不带标题栏的新老一样
-fn frame_for(style: u32, ex_style: u32, new: bool) -> (i32, i32, i32) {
-    let metric = |index| metric_for(index, &Screen::FALLBACK, new);
+///
+/// `dpi` 不是 96 的，每个数都换成那个 DPI 的（文档「AdjustWindowRectExForDpi」，真 Windows 的 `Window/bits_adjust_*`）
+fn frame_for(style: u32, ex_style: u32, new: bool, dpi: u32) -> (i32, i32, i32) {
+    let metric = |index| metric_for_dpi(index, &Screen::FALLBACK, dpi);
     let sizing = |frame, border| metric(frame) + metric(92) - if style & WS_BORDER == 0 { metric(border) } else { 0 };
     let (mut x, mut y) = if style & WS_THICKFRAME != 0 || (new && style & WS_CAPTION == WS_CAPTION) {
         (sizing(32, 5), sizing(33, 6))
@@ -989,10 +1015,14 @@ pub fn menu_bar_rect(style: u32, ex_style: u32, window: Rect) -> Rect {
 }
 
 /// 文档「AdjustWindowRectEx」（ADR 0259）：想要客户区 `client`，窗口矩形要多大，和 [`client_rect`] 正好反过来；
-/// 有菜单（`menu`）的上边再加一行菜单（SM_CYMENU，文档说不算菜单折行）
-pub fn window_rect(style: u32, ex_style: u32, menu: bool, client: Rect) -> Rect {
-    let (x, y, caption) = frame(style, ex_style);
-    let bar = if menu { system_metric(15, &Screen::FALLBACK) } else { 0 };
+/// 有菜单（`menu`）的上边再加一行菜单（SM_CYMENU，文档说不算菜单折行）；照哪个 DPI 算由 `dpi` 给（文档「AdjustWindowRectExForDpi」）
+pub fn window_rect(style: u32, ex_style: u32, menu: bool, client: Rect, dpi: u32) -> Rect {
+    window_rect_for(style, ex_style, menu, client, new_program(), dpi)
+}
+
+fn window_rect_for(style: u32, ex_style: u32, menu: bool, client: Rect, new: bool, dpi: u32) -> Rect {
+    let (x, y, caption) = frame_for(style, ex_style, new, dpi);
+    let bar = if menu { metric_for_dpi(15, &Screen::FALLBACK, dpi) } else { 0 };
     Rect {
         left: client.left - x,
         top: client.top - y - caption - bar,
@@ -1004,6 +1034,7 @@ pub fn window_rect(style: u32, ex_style: u32, menu: bool, client: Rect) -> Rect 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::metrics::metric_for;
 
     /// `Window/default_*`（ADR 0307，2022 那台第一遍，工作区 1024×728）：弹出窗口、子窗口给 CW_USEDEFAULT 当 0；
     /// 重叠窗口大小是工作区宽的 3/4、高的 3/4 少 21（768×525），位置在第几格就离工作区左上角几个 26；
@@ -1055,6 +1086,8 @@ mod tests {
             max_position: (-1, -1),
             message: false,
             dialog: 0,
+            mdi_client: 0,
+            last_popup: 0,
             fnid: 0,
             props: Vec::new(),
             help_id: 0,
@@ -1260,7 +1293,7 @@ mod tests {
     fn window_rect_is_the_inverse_of_client_rect() {
         let client = Rect { left: 0, top: 0, right: 320, bottom: 240 };
         assert_eq!(
-            window_rect(WS_OVERLAPPEDWINDOW, 0, false, client),
+            window_rect(WS_OVERLAPPEDWINDOW, 0, false, client, 96),
             Rect { left: -8, top: -31, right: 328, bottom: 248 }
         );
         for (style, ex_style) in [
@@ -1271,12 +1304,12 @@ mod tests {
             (WS_BORDER, WS_EX_CLIENTEDGE),
             (WS_CAPTION, WS_EX_TOOLWINDOW | WS_EX_DLGMODALFRAME),
         ] {
-            let window = window_rect(style, ex_style, false, client);
+            let window = window_rect(style, ex_style, false, client, 96);
             assert_eq!(client_rect(style, ex_style, false, window), client, "{style:#x} {ex_style:#x}");
         }
         // 有菜单的上边再加一行菜单（SM_CYMENU）；客户区照样让出这一行（`Window/menu_window`，ADR 0310）
-        let with_menu = window_rect(WS_OVERLAPPEDWINDOW, 0, true, client);
-        let without = window_rect(WS_OVERLAPPEDWINDOW, 0, false, client);
+        let with_menu = window_rect(WS_OVERLAPPEDWINDOW, 0, true, client, 96);
+        let without = window_rect(WS_OVERLAPPEDWINDOW, 0, false, client, 96);
         assert_eq!(without.top - with_menu.top, system_metric(15, &Screen::FALLBACK));
         assert_eq!((with_menu.left, with_menu.right, with_menu.bottom), (without.left, without.right, without.bottom));
         assert_eq!(client_rect(WS_OVERLAPPEDWINDOW, 0, true, with_menu), client);
@@ -1307,7 +1340,7 @@ mod tests {
         ];
         for (style, ex_style, menu, old, new) in cases {
             for (is_new, want) in [(false, old), (true, new)] {
-                let (x, y, caption) = frame_for(style, ex_style, is_new);
+                let (x, y, caption) = frame_for(style, ex_style, is_new, 96);
                 let bar = if menu { system_metric(15, &Screen::FALLBACK) } else { 0 };
                 assert_eq!((-x, -y - caption - bar), want, "{style:#x} {ex_style:#x} 新程序 {is_new}");
             }
@@ -1333,6 +1366,49 @@ mod tests {
         assert_eq!(windows.top_level(u64::from(child)), Some(b));
         assert_eq!(windows.top_level(u64::from(a)), Some(a));
         assert_eq!(windows.top_level(0x1234), None);
+    }
+
+    /// 真 Windows 的 `Window/bits_popup`（GetLastActivePopup）
+    #[test]
+    fn the_last_active_popup_is_kept_on_the_root_owner() {
+        let windows = Windows::new();
+        let owner = windows.add(plain()).unwrap();
+        let one = windows.add(Window { owner, ..plain() }).unwrap();
+        let two = windows.add(Window { owner: one, ..plain() }).unwrap();
+        let last = |w: u32| windows.last_active_popup(u64::from(w));
+        assert_eq!(last(owner), Some(owner), "还没激活过谁");
+        windows.note_activated(one);
+        assert_eq!((last(owner), last(one)), (Some(one), Some(one)));
+        windows.note_activated(two);
+        assert_eq!(
+            (last(owner), last(one), last(two)),
+            (Some(two), Some(one), Some(two)),
+            "孙辈的也记在最上面的主人上"
+        );
+        windows.note_activated(owner);
+        assert_eq!(last(owner), Some(owner));
+        windows.note_activated(two);
+        windows.remove(u64::from(two));
+        assert_eq!(last(owner), Some(owner), "没了的不答");
+        assert_eq!(windows.last_active_popup(0x7ffe_1234), None);
+    }
+
+    /// 真 Windows 的 `Window/bits_adjust_*`（AdjustWindowRectExForDpi，老程序）：100×100 的客户区从 (100, 100) 起
+    #[test]
+    fn frames_scale_with_the_dpi() {
+        let client = Rect { left: 100, top: 100, right: 200, bottom: 200 };
+        #[rustfmt::skip]
+        let cases = [
+            (WS_OVERLAPPEDWINDOW, 0, false, 120, (91, 62, 209)), (WS_OVERLAPPEDWINDOW, 0, true, 120, (91, 37, 209)),
+            (WS_OVERLAPPEDWINDOW, 0, true, 144, (89, 25, 211)), (WS_OVERLAPPEDWINDOW, 0, true, 168, (88, 14, 212)),
+            (WS_OVERLAPPEDWINDOW, 0, true, 192, (87, 3, 213)), (WS_CAPTION, 0, false, 192, (97, 52, 203)),
+            (WS_BORDER, 0, true, 144, (99, 69, 201)), (WS_THICKFRAME, 0, false, 144, (90, 90, 210)),
+            (WS_OVERLAPPEDWINDOW, WS_EX_CLIENTEDGE | WS_EX_TOOLWINDOW, true, 192, (85, 1, 215)),
+        ];
+        for (style, ex_style, menu, dpi, want) in cases {
+            let r = window_rect_for(style, ex_style, menu, client, false, dpi);
+            assert_eq!((r.left, r.top, r.right), want, "{style:#x} {ex_style:#x} {menu} {dpi}");
+        }
     }
 
     /// 真 Windows 的 `Window/hide_flags`：五种窗口各显示、隐藏一次，WM_WINDOWPOSCHANGED 里多给的那一位
@@ -1393,7 +1469,7 @@ mod tests {
         assert_eq!((both.width(), both.height()), (183, 63));
         let vertical = client_rect(WS_CHILD | WS_VSCROLL, 0, false, window);
         assert_eq!((vertical.width(), vertical.height()), (183, 80));
-        assert_eq!(window_rect(WS_CHILD | WS_VSCROLL, 0, false, window), window);
+        assert_eq!(window_rect(WS_CHILD | WS_VSCROLL, 0, false, window, 96), window);
     }
 
     /// 父窗口挪了：子孙的矩形（屏幕坐标）跟着挪，别的窗口不动（文档「Window Features」：子窗口的位置从父窗口客户区的左上角算）
