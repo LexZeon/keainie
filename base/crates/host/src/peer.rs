@@ -2,7 +2,7 @@
 //! 别的底座进程：往它的句柄表里放、从它的句柄表里拿（文档「DuplicateHandle」的 hSourceProcessHandle、hTargetProcessHandle），
 //! 等它结束（`tools/nt-answers/chromium/xdup.c`，「XD/…」）。
 //!
-//! 每个 Windows 进程是一个 Mac 进程，各有各的句柄表。每个进程在底座文件夹的 `p/<Mac 的进程号>` 开一个本地套接字，
+//! 每个 Windows 进程是一个 Mac 进程，各有各的句柄表。每个进程在底座文件夹的 `p-2/<Mac 的进程号>` 开一个本地套接字，
 //! 一条线程等着，别的进程连上来说要什么（[`TAKE`] 这几种），一条连接一条线程、一问一答。只有这个用户进得了那个文件夹（0700）。
 //!
 //! 交过去的是对象怎么重新做出来（[`Carried`]，开子进程时继承的也是这样交，[`crate::child::Inherited`]）：
@@ -52,7 +52,7 @@ const END: u8 = 7;
 /// 状态、高 32 位、设了的错误码（没设是 0）、要写回的每一块
 const RUN: u8 = 8;
 
-/// 你进了我的第几个作业。答完以后这条连接留着：来一个字节说「我没了你要不要跟着结束」，断开就是我没了，或者你不在里面了
+/// 你进了我的第几个作业，我没了你要不要跟着结束。答完以后这条连接留着：来一个字节是改「跟着结束」，断开就是我没了，或者你不在里面了
 const JOIN: u8 = 9;
 /// 我开的子进程（Mac 进程号、说没说要出去）进不进你的第几个作业
 const ADMIT: u8 = 10;
@@ -72,10 +72,13 @@ const MOST: usize = 1 << 20;
 /// 那边多久不答就不等了
 const WITHIN_TIME: Duration = Duration::from_secs(20);
 
+/// 套接字放在哪个文件夹。消息的样子改了就换名字：两版底座同时开着时互相不认，不会读错
+const FOLDER: &str = "p-2";
+
 /// 进程 `mac` 的套接字放在哪。套接字的路径最长 103 个字节（`man 4 unix`），底座文件夹太深的放系统给这个用户的临时文件夹里，
 /// 名字带上底座文件夹的散列，两个环境不会撞
 fn socket_path(folder: &Path, mac: u32) -> PathBuf {
-    let path = folder.join("p").join(mac.to_string());
+    let path = folder.join(FOLDER).join(mac.to_string());
     if path.as_os_str().len() <= 103 {
         return path;
     }
@@ -85,7 +88,7 @@ fn socket_path(folder: &Path, mac: u32) -> PathBuf {
         .as_bytes()
         .iter()
         .fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
-    std::env::temp_dir().join(format!("keainie-p-{hash:016x}")).join(mac.to_string())
+    std::env::temp_dir().join(format!("keainie-{FOLDER}-{hash:016x}")).join(mac.to_string())
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -549,10 +552,11 @@ fn answer_all(line: UnixStream, owner: &Weak<impl Owner>) {
                 return;
             }
             Some(JOIN) => {
-                if let Some((owner, job)) = from.number().zip(from.wide()) {
-                    let joined = crate::jobs::Membership::new(owner, job);
+                let mut read = || Some((from.number()?, from.wide()?, from.byte()? != 0));
+                if let Some((owner, job, together)) = read() {
+                    let joined = crate::jobs::Membership::new(owner, job, together);
                     if send(&line, &Body::default().number(0).0, None).is_ok() {
-                        stay(&line);
+                        stay(&line, &joined);
                     }
                     drop(joined);
                 }
@@ -570,20 +574,19 @@ fn answer_all(line: UnixStream, owner: &Weak<impl Owner>) {
 }
 
 /// 在别人的作业里，直到那边断开。最后一次听到的是「跟着结束」的，建作业的没了就结束，退出码 0（JB/owner_killed）
-fn stay(line: &UnixStream) {
-    let mut together = false;
+fn stay(line: &UnixStream, joined: &crate::jobs::Membership) {
     while let Ok(Some((body, _))) = receive(line) {
-        together = body.first().is_some_and(|&b| b != 0);
+        joined.set_together(body.first().is_some_and(|&b| b != 0));
     }
-    if together {
+    if joined.together() {
         crate::run::exit_now(0);
     }
 }
 
-/// 说给 `mac` 听：它进了这个进程的第 `job` 个作业。答的那条连接留着（[`JOIN`]）
-pub(crate) fn join(mac: u32, job: u64) -> Result<UnixStream, Status> {
+/// 说给 `mac` 听：它进了这个进程的第 `job` 个作业，这个进程没了它要不要跟着结束。答的那条连接留着（[`JOIN`]）
+pub(crate) fn join(mac: u32, job: u64, together: bool) -> Result<UnixStream, Status> {
     let line = connect(mac).map_err(|_| Status::PROCESS_IS_TERMINATING)?;
-    let body = Body::default().byte(JOIN).number(std::process::id()).wide(job);
+    let body = Body::default().byte(JOIN).number(std::process::id()).wide(job).byte(together.into());
     let answer = send(&line, &body.0, None).and_then(|()| receive(&line));
     answer.ok().flatten().map(|_| line).ok_or(Status::PROCESS_IS_TERMINATING)
 }
@@ -594,15 +597,15 @@ pub(crate) fn together(line: &UnixStream, on: bool) {
     let _ = send(line, &[on.into()], None);
 }
 
-/// 问建作业的进程 `owner`：刚开的 `mac` 进不进它的第 `job` 个作业。那边已经没了的，作业也没了
-pub(crate) fn admit(owner: u32, job: u64, mac: u32, breakaway: bool) -> Result<(), Status> {
-    let Ok(line) = connect(owner) else { return Ok(()) };
+/// 问建作业的进程 `owner`：刚开的 `mac` 进不进它的第 `job` 个作业。没问到（那边没了、没等到答）是 None
+pub(crate) fn admit(owner: u32, job: u64, mac: u32, breakaway: bool) -> Option<Result<(), Status>> {
+    let line = connect(owner).ok()?;
     let body = Body::default().byte(ADMIT).wide(job).number(mac).byte(breakaway.into());
     let answer = send(&line, &body.0, None).and_then(|()| receive(&line));
-    match answer.ok().flatten().and_then(|(body, _)| Fields(&body).number()) {
-        None | Some(0) => Ok(()),
-        Some(status) => Err(Status(status)),
-    }
+    Some(match answer.ok().flatten().and_then(|(body, _)| Fields(&body).number())? {
+        0 => Ok(()),
+        status => Err(Status(status)),
+    })
 }
 
 /// 问 `mac` 在不在作业里
@@ -1068,6 +1071,27 @@ mod tests {
         }
         assert!(soon(|| other.exit_code().is_some()));
         assert_eq!(other.exit_code(), Some(0x1234_5600));
+    }
+
+    /// 进作业的那一下就知道要不要跟着结束：建作业的还没来得及再说什么就没了，也照办（PL/job_owner_exits）
+    #[test]
+    fn joining_already_says_whether_to_end_together() {
+        if !on_its_own("joining_already_says_whether_to_end_together") {
+            return;
+        }
+        let _owner = listening();
+        let me = std::process::id();
+        drop(join(me, 7, false).unwrap());
+        assert!(soon(|| !crate::jobs::here()), "没说跟着结束的接着跑");
+        let line = join(me, 7, true).unwrap();
+        assert!(crate::jobs::here());
+        together(&line, false);
+        drop(line);
+        assert!(soon(|| !crate::jobs::here()), "收回了的接着跑");
+        drop(join(me, 7, true).unwrap());
+        // 断开了：这个进程自己结束，退出码 0，走不到下面
+        std::thread::sleep(Duration::from_secs(5));
+        std::process::exit(1);
     }
 
     /// 一条连接的两头

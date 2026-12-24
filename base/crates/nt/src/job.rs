@@ -152,15 +152,16 @@ impl<P: Process> Job<P> {
         if inside(&self.state()) {
             return Ok(());
         }
-        // 告诉那边时不拿着锁
-        let tie = process.join_job(self.serial)?;
+        // 告诉那边时不拿着锁。要不要跟着结束一起说：答完再补一条的话，这个进程正好夹在中间没了，那边就不知道要跟着（PL/job_owner_exits）
+        let together = self.state().flags() & LIMIT_KILL_ON_JOB_CLOSE != 0;
+        let tie = process.join_job(self.serial, together)?;
         let mut state = self.state();
-        if inside(&state) {
-            return Ok(());
-        }
         let limit = number(&state.limits, 40);
-        if state.flags() & LIMIT_ACTIVE_PROCESS != 0 && state.members.len() >= limit as usize {
-            return Err(Status::QUOTA_EXCEEDED);
+        let full = state.flags() & LIMIT_ACTIVE_PROCESS != 0 && state.members.len() >= limit as usize;
+        if inside(&state) || full {
+            // 这一次不算：丢掉 `tie` 是断开，先收回「跟着结束」（PL/job_full）
+            tie(false);
+            return if inside(&state) { Ok(()) } else { Err(Status::QUOTA_EXCEEDED) };
         }
         tie(state.flags() & LIMIT_KILL_ON_JOB_CLOSE != 0);
         state.members.push(Member { process, tie });
@@ -391,14 +392,17 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicU32};
 
     /// 假进程：号、退出码、那边听到的「跟着结束」
+    #[derive(Default)]
     struct Fake {
         id: u32,
         code: Mutex<Option<u32>>,
         kill: Arc<AtomicBool>,
+        /// 进来的那一下就听到的
+        told: AtomicBool,
         joined: AtomicU32,
     }
     fn fake(id: u32) -> Arc<Fake> {
-        Arc::new(Fake { id, code: Mutex::new(None), kill: Arc::default(), joined: AtomicU32::new(0) })
+        Arc::new(Fake { id, ..Fake::default() })
     }
     impl Process for Fake {
         fn is_this_process(&self) -> bool {
@@ -417,9 +421,11 @@ mod tests {
         fn times(&self) -> Option<Times> {
             Some(Times { kernel: 1, user: 10, ..Times::default() })
         }
-        fn join_job(&self, _: u64) -> Result<Tie, Status> {
+        fn join_job(&self, _: u64, together: bool) -> Result<Tie, Status> {
             self.joined.fetch_add(1, Ordering::Relaxed);
             let kill = Arc::clone(&self.kill);
+            kill.store(together, Ordering::Relaxed);
+            self.told.store(together, Ordering::Relaxed);
             Ok(Box::new(move |on| kill.store(on, Ordering::Relaxed)))
         }
     }
@@ -481,6 +487,20 @@ mod tests {
         job.set(EXTENDED_LIMITS, &extended(LIMIT_SILENT_BREAKAWAY_OK, 0)).unwrap();
         job.admit(fake(12), false).unwrap();
         assert_eq!(counts(job).0, 2);
+    }
+
+    /// PL/job_owner_exits：进来的那一下就知道要跟着结束。PL/job_full：满了没进来的，不跟着
+    #[test]
+    fn a_newcomer_knows_at_once_whether_to_end_together() {
+        let held = Held::<Fake>::new();
+        held.job.set(EXTENDED_LIMITS, &extended(LIMIT_KILL_ON_JOB_CLOSE | LIMIT_ACTIVE_PROCESS, 1)).unwrap();
+        let (one, two) = (fake(4), fake(8));
+        held.job.assign(Arc::clone(&one)).unwrap();
+        assert!(one.told.load(Ordering::Relaxed) && one.kill.load(Ordering::Relaxed));
+        assert_eq!(held.job.assign(Arc::clone(&two)), Err(Status::QUOTA_EXCEEDED));
+        assert!(!two.kill.load(Ordering::Relaxed), "没进来的收回了");
+        drop(held);
+        assert_eq!((one.exit_code(), two.exit_code()), (Some(0), None));
     }
 
     /// JB/close_plain、close_last、terminate_code

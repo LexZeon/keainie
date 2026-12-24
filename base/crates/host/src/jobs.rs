@@ -8,12 +8,13 @@ use crate::run::MacProcess;
 use base_nt::job::{Job, Tie};
 use base_nt::process::Process;
 use base_nt::Status;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// 这个进程建的，还有用的
 static JOBS: Mutex<Vec<Arc<Job<MacProcess>>>> = Mutex::new(Vec::new());
-/// 这个进程在谁的（Mac 进程号）第几个作业里
-static IN: Mutex<Vec<(u32, u64)>> = Mutex::new(Vec::new());
+/// 这个进程在谁的（Mac 进程号）第几个作业里，那边没了要不要跟着结束
+static IN: Mutex<Vec<(u32, u64, Arc<AtomicBool>)>> = Mutex::new(Vec::new());
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -34,20 +35,27 @@ pub fn settle() {
     }
 }
 
-/// 这个进程在一个作业里，丢掉就是出来了
-pub struct Membership(u32, u64);
+/// 这个进程在一个作业里，丢掉就是出来了。拿着「跟着结束」
+pub struct Membership(Arc<AtomicBool>);
 
 impl Membership {
-    pub fn new(owner: u32, job: u64) -> Membership {
-        lock(&IN).push((owner, job));
-        Membership(owner, job)
+    pub fn new(owner: u32, job: u64, together: bool) -> Membership {
+        let together = Arc::new(AtomicBool::new(together));
+        lock(&IN).push((owner, job, Arc::clone(&together)));
+        Membership(together)
+    }
+    pub fn set_together(&self, on: bool) {
+        self.0.store(on, Ordering::Release);
+    }
+    pub fn together(&self) -> bool {
+        self.0.load(Ordering::Acquire)
     }
 }
 
 impl Drop for Membership {
     fn drop(&mut self) {
         let mut all = lock(&IN);
-        if let Some(at) = all.iter().position(|&(owner, job)| (owner, job) == (self.0, self.1)) {
+        if let Some(at) = all.iter().position(|(_, _, together)| Arc::ptr_eq(together, &self.0)) {
             all.remove(at);
         }
     }
@@ -77,16 +85,16 @@ pub fn in_any(process: &MacProcess) -> Result<bool, Status> {
 }
 
 /// [`Process::join_job`]
-pub fn join(process: &MacProcess, job: u64) -> Result<Tie, Status> {
+pub fn join(process: &MacProcess, job: u64, together: bool) -> Result<Tie, Status> {
     let mac = mac_of(process);
     if matches!(process, MacProcess::This) {
         // 自己没了，自己建的作业也没了：不用另外说
-        let inside = Membership::new(mac, job);
+        let inside = Membership::new(mac, job, together);
         return Ok(Box::new(move |_| {
             let _ = &inside;
         }));
     }
-    let line = crate::peer::join(mac, job)?;
+    let line = crate::peer::join(mac, job, together)?;
     Ok(Box::new(move |on| crate::peer::together(&line, on)))
 }
 
@@ -101,9 +109,14 @@ pub fn admit(job: u64, mac: u32, breakaway: bool) -> Result<(), Status> {
 pub fn place_new(process: &Arc<MacProcess>, into: &crate::calls::IntoJobs<MacProcess>) -> Result<(), Status> {
     let (me, mac) = (std::process::id(), mac_of(process));
     let mine = lock(&IN).clone();
-    for (owner, job) in mine {
+    for (owner, job, together) in mine {
         if owner != me {
-            crate::peer::admit(owner, job, mac, into.breakaway)?;
+            match crate::peer::admit(owner, job, mac, into.breakaway) {
+                Some(answer) => answer?,
+                // 没问到，建作业的多半没了。说过跟着结束的，这个进程自己也马上结束，再放一个出去就没人管了（PL/job_owner_exits）
+                None if together.load(Ordering::Acquire) => return Err(Status::PROCESS_IS_TERMINATING),
+                None => {}
+            }
         } else {
             // 先放开锁再放进去
             let job = lock(&JOBS).iter().find(|j| j.serial() == job).cloned();
@@ -113,4 +126,23 @@ pub fn place_new(process: &Arc<MacProcess>, into: &crate::calls::IntoJobs<MacPro
         }
     }
     into.given.iter().try_for_each(|held| held.job.assign(Arc::clone(process)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 建作业的进程没了，问不到：说过跟着结束的，新开的不放行；没说过的照旧
+    #[test]
+    fn a_new_process_is_not_let_go_when_the_owner_is_gone_and_all_end_together() {
+        let into = crate::calls::IntoJobs { breakaway: false, given: Vec::new() };
+        // Mac 的进程号到不了这么大
+        let member = Membership::new(4_000_000, 1, false);
+        let new = Arc::new(MacProcess::This);
+        assert_eq!(place_new(&new, &into), Ok(()));
+        member.set_together(true);
+        assert_eq!(place_new(&new, &into), Err(Status::PROCESS_IS_TERMINATING));
+        drop(member);
+        assert_eq!(place_new(&new, &into), Ok(()));
+    }
 }

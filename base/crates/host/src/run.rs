@@ -90,8 +90,8 @@ impl process::Process for MacProcess {
     fn this() -> Option<Self> {
         Some(MacProcess::This)
     }
-    fn join_job(&self, job: u64) -> Result<base_nt::job::Tie, Status> {
-        crate::jobs::join(self, job)
+    fn join_job(&self, job: u64, together: bool) -> Result<base_nt::job::Tie, Status> {
+        crate::jobs::join(self, job, together)
     }
     fn token(&self) -> Result<base_nt::token::Token, Status> {
         match self {

@@ -73,10 +73,10 @@ pub trait Process {
         let _ = id;
         None
     }
-    /// 它进了这个进程的第 `job` 个作业（[`crate::job::Job::serial`]）：告诉它自己。答的那个用来说「建作业的没了你要不要跟着结束」，
-    /// 丢掉就是不在里面了
-    fn join_job(&self, job: u64) -> Result<crate::job::Tie, Status> {
-        let _ = job;
+    /// 它进了这个进程的第 `job` 个作业（[`crate::job::Job::serial`]）：告诉它自己。`together`：建作业的没了它要不要跟着结束。
+    /// 答的那个用来以后改这一条，丢掉就是不在里面了
+    fn join_job(&self, job: u64, together: bool) -> Result<crate::job::Tie, Status> {
+        let _ = (job, together);
         Err(Status::NOT_IMPLEMENTED)
     }
     /// 它的令牌现在的样子（照抄的一份，`NtOpenProcessToken` 打开别的进程的）
