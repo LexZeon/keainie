@@ -29,7 +29,17 @@ ascii_check() {
         scripts/*.sh tools/*/*.sh .github/workflows/*.yml
 }
 
+# 临时文件夹建不出来（磁盘满了）还往下走，路径就是空的：cd "" 在 bash 3.2 里算成功、留在原地，末尾收拾的就成了当前文件夹
+mktemp_check() {
+    local f bad=0
+    for f in "${shell_scripts[@]}"; do
+        awk '/^set -[a-z]*e/ { exit } /^[^#]*mktemp -d/ && !/\|\|/ && !/&& trap/ { print FILENAME ":" FNR ": " $0; bad = 1 } END { exit bad }' "$f" || bad=1
+    done
+    return "$bad"
+}
+
 run "脚本里变量后面不能直接跟中文" ascii_check
+run "临时文件夹建不出来就停" mktemp_check
 
 adr_dates() {
     # ADR 的日期写本机的日子（date +%F）。答案机日志里的时间是 UTC，照着写过，四条 ADR 写成了第二天（ADR 0264 那一轮改正）

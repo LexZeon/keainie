@@ -51,7 +51,7 @@ sheet() { # <名> <图名>…：几张小的拼成一张 <名>-all.png，两列
     local out=$round/$1-all.png frames one i=0
     shift
     command -v ffmpeg > /dev/null || { echo "没有 ffmpeg，不拼图"; return 0; }
-    frames=$(mktemp -d)
+    frames=$(mktemp -d) || exit 1
     for one in "$@"; do
         ffmpeg -v error -y -i "$round/$one.png" -vf "scale=640:360:force_original_aspect_ratio=decrease,pad=644:364:(ow-iw)/2:(oh-ih)/2:gray,setsar=1,format=rgb24" \
             "$frames/$(printf %03d $i).png" < /dev/null && i=$((i + 1))

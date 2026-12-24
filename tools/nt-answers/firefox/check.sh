@@ -7,7 +7,7 @@
 # 还没做到一样的写在 not-yet.txt，跳过。
 set -u
 base=${1:?底座在哪} ntdll=${2:?ntdll.dll 在哪}; shift 2
-here=$(cd "$(dirname "$0")" && pwd); work=$(mktemp -d); trap 'rm -rf "${work:?}"' EXIT
+here=$(cd "$(dirname "$0")" && pwd); work=$(mktemp -d) || exit 1; trap 'rm -rf "${work:?}"' EXIT
 libs() { case $1 in nccalc | xwin) echo -lgdi32 -luser32 ;; esac; }
 bad=0
 for name in ${*:-thr leaf nccalc xmem xpart xwin}; do

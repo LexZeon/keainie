@@ -4,7 +4,7 @@
 #   tools/base-round/test.sh        用假底座、假日志，在临时文件夹里跑，不碰仓库里的答案，几秒
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
-work=$(mktemp -d "${TMPDIR:-/tmp}/base-round-test.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-/tmp}/base-round-test.XXXXXX") || exit 1
 trap 'rm -rf "${work:?}"' EXIT
 mkdir -p "$work/tree/tools" "$work/answers" "$work/empty" "$work/out"
 cp -R "$here" "$work/tree/tools/base-round" # take-section.py 按自己在哪找存的答案，--add 会改它们

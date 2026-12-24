@@ -52,7 +52,7 @@ print(f"{sum(abs(x - y) for x, y in zip(a, b)) / max(len(a), 1):.3f}")' "$a" "$b
 # 比大于门槛
 above() { python3 -I -c "import sys; sys.exit(0 if float('$1') > float('$2') else 1)"; }
 
-work=$(mktemp -d)
+work=$(mktemp -d) || exit 1
 pid=
 trap '[ -n "$pid" ] && kill "$pid" 2>/dev/null; rm -rf "$work"' EXIT
 mkdir -p "$shots" "$work/game/savegames"

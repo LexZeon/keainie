@@ -29,7 +29,7 @@ while [ $# -gt 0 ]; do
 done
 [ $# -gt 0 ] || usage
 
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/gpu-guard.XXXXXX")
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/gpu-guard.XXXXXX") || exit 1
 before=" $(pgrep -f MTLCompilerService | tr '\n' ' ') "
 new_services() {
     local p

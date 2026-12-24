@@ -4,7 +4,7 @@
 #   tools/shader-corpus/test.sh     用假的着色器、假的翻译器，在临时文件夹里跑，一两秒
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
-work=$(mktemp -d "${TMPDIR:-/tmp}/arrays-test.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-/tmp}/arrays-test.XXXXXX") || exit 1
 trap 'rm -rf "${work:?}"' EXIT
 fails=0
 number=0

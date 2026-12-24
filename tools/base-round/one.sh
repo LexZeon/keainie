@@ -10,7 +10,7 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 [ $# -ge 3 ] || { sed -n '4p' "$0" >&2; exit 2; }
 source=$1 answers=$2 prefix=$3 out=${4:-}
-work=$(mktemp -d "${TMPDIR:-/tmp}/base-one.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-/tmp}/base-one.XXXXXX") || exit 1
 trap 'rm -rf "${work:?}"' EXIT
 [ -n "$out" ] || out=$work/ours.tsv
 [ -n "${ONE_SHOW:-}" ] || export KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_ONE_DISPLAY=1

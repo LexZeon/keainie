@@ -38,7 +38,7 @@ key() { printf 'key %s down %s\nkey %s up %s\n' "$1" "${2:-0}" "$1" "${2:-0}"; }
 # 按着 Control 按一个键：照真键盘的次序，先 Control 按下（flagsChanged，左 Control 键码 3B），再按键，再 Control 松开
 ctrl() { say "flags 3b 40000"; key "$1" 40000; say "flags 3b 0"; }
 
-work=$(mktemp -d)
+work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$shots"
 cd "$work" || exit 2

@@ -29,7 +29,7 @@ key() { printf 'key %s down 0\nkey %s up 0\n' "$1" "$1"; }
 # 一个进程和它下面所有的进程（先列孩子再列自己，停的时候从下往上）
 tree() { local c; for c in $(pgrep -P "$1"); do tree "$c"; done; say "$1"; }
 
-work=$(mktemp -d)
+work=$(mktemp -d) || exit 1
 pid=
 cleanup() {
     if [ -n "$pid" ]; then
