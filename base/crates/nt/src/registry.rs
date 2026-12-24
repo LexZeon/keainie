@@ -922,6 +922,30 @@ mod tests {
         assert_eq!(open(&r, at, "KeainieAnswers").unwrap_err(), Status::OBJECT_NAME_NOT_FOUND);
     }
 
+    /// 改了名字的照新名字找得到、照名字排着列（文档「NtRenameKey」「RegRenameKey」）；改成自己的名字（换大小写）也行，和别人重名不行
+    #[test]
+    fn a_renamed_key_is_found_and_listed_in_order() {
+        let r = Registry::new(USER);
+        let software = open(&r, None, &format!("\\Registry\\User\\{USER}\\Software")).unwrap();
+        let (top, _) = r.create(Some(&software), &wide("Renames"), &[], 0, REG_OPTION_VOLATILE).unwrap();
+        let make = |name: &str| r.create(Some(&top), &wide(name), &[], 0, REG_OPTION_VOLATILE).unwrap().0;
+        let (first, _, _) = (make("a"), make("m"), make("t"));
+        first.rename(&wide("p")).unwrap();
+        for name in ["m", "p", "t"] {
+            open(&r, Some(&top), name).unwrap();
+        }
+        assert_eq!(open(&r, Some(&top), "a").unwrap_err(), Status::OBJECT_NAME_NOT_FOUND);
+        first.rename(&wide("P")).unwrap();
+        assert_eq!(first.rename(&wide("T")).unwrap_err(), Status::ACCESS_DENIED);
+        // KEY_BASIC_INFORMATION：16 个字节以后是名字
+        let listed = |at| {
+            let bytes = top.enumerate_key(at, 0).unwrap().bytes;
+            let text: Vec<u16> = bytes[16..].as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+            String::from_utf16(&text).unwrap()
+        };
+        assert_eq!([listed(0), listed(1), listed(2)], ["m", "P", "t"]);
+    }
+
     #[test]
     fn value_layouts_follow_the_documents() {
         let r = Registry::new(USER);

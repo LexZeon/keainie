@@ -134,6 +134,17 @@ mod tests {
         assert_eq!(waiter.join().unwrap(), one(7));
     }
 
+    /// 放进去以后一定说一声变了：别的测试也在说，所以多试几回
+    #[test]
+    fn queueing_always_announces_itself() {
+        let queue = Queue::default();
+        for n in 0..200 {
+            let seen = wait::generation();
+            queue.push(one(n));
+            assert_ne!(wait::generation(), seen);
+        }
+    }
+
     #[test]
     fn the_frame_carries_the_call_and_the_way_back() {
         let segments = Segments { cs: 0x2b, ds: 0, es: 0, fs: 0, gs: 0, ss: 0x23 };
