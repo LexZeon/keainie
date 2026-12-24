@@ -1332,3 +1332,142 @@ Window/numfmt_zero_d2_l0	4[.00]
 Window/numfmt_half_d1_l0	3[.5]
 Window/numfmt_small_d0_l0	2[0]
 Window/numfmt_big_d0_l0	6[1,234]
+Window/fontlist_arial	ret=1 n=34 | Regular/Western:0,400,0,4 | Regular/Hebrew:177,400,0,4 | Regular/Arabic:178,400,0,4 | Regular/Greek:161,400,0,4 | Regular/Turkish:162,400,0,4 | Regular/Baltic:186,400,0,4 | Regular/Central_European:238,400,0,4 | Regular/Cyrillic:204,400,0,4 | Regular/Vietnamese:163,400,0,4 | Bold/Western:0,700,0,4 | Bold/Hebrew:177,700,0,4 | Bold/Arabic:178,700,0,4 | Bold/Greek:161,700,0,4 | Bold/Turkish:162,700,0,4 | Bold/Baltic:186,700,0,4 | Bold/Central_European:238,700,0,4 | Bold/Cyrillic:204,700,0,4 | Bold/Vietnamese:163,700,0,4 | Bold_Italic/Western:0,700,255,4 | Bold_Italic/Hebrew:177,700,255,4 | Bold_Italic/Greek:161,700,255,4 | Bold_Italic/Turkish:162,700,255,4 | Bold_Italic/Baltic:186,700,255,4 | Bold_Italic/Central_European:238,700,255,4 | Bold_Italic/Cyrillic:204,700,255,4 | Bold_Italic/Vietnamese:163,700,255,4 | Italic/Western:0,400,255,4 | Italic/Hebrew:177,400,255,4 | Italic/Greek:161,400,255,4 | Italic/Turkish:162,400,255,4 | Italic/Baltic:186,400,255,4 | Italic/Central_European:238,400,255,4 | Italic/Cyrillic:204,400,255,4 | Italic/Vietnamese:163,400,255,4
+Window/fontlist_arial_regular	full=Arial lf=36,14,0,0,400,000,cs0,out3,clip2,q1,pf22 tm=36,29,7,4,1,14,86,w400,o0,96,96,0020-fffc,001f,0020,000,pf27,cs0 ntm=00000040,2048,2288,904 sig=e0002eff,c000785b,00000009,00000000,400001ff,ffff0000
+Window/fontlist_arial_bold	full=Arial_Bold lf=36,15,0,0,700,000,cs0,out3,clip2,q1,pf22 tm=36,29,7,4,1,15,85,w700,o0,96,96,0020-fffc,001f,0020,000,pf27,cs0 ntm=00000020,2048,2288,980 sig=e0002eff,c000785b,00000009,00000000,400001ff,ffff0000
+Window/fontlist_arial_italic	full=Arial_Italic lf=36,14,0,0,400,25500,cs0,out3,clip2,q1,pf22 tm=36,29,7,4,1,14,60,w400,o0,96,96,0020-fffc,001f,0020,25500,pf27,cs0 ntm=00000001,2048,2288,904 sig=e0000eff,0000785b,00000001,00000000,400001bf,dff70000
+Window/fontlist_round_trip	same=0 height=36,36 ave=14,14
+Window/fontlist_courier_new_ansi	ret=1 n=4 | Courier_New/Regular/Western:0,400,0,4 | Courier_New/Bold/Western:0,700,0,4 | Courier_New/Bold_Italic/Western:0,700,255,4 | Courier_New/Italic/Western:0,400,255,4
+Window/fontlist_courier_new_numbers	full=Courier_New lf=36,19,0,0,400,000,cs0,out3,clip2,q1,pf31 tm=36,26,10,4,0,19,24,w400,o0,96,96,0020-fffc,001f,0020,000,pf36,cs0 ntm=00240040,2048,2320,1229 sig=e0002eff,c0007843,00000009,00000000,400001ff,ffff0000
+Window/fontlist_times_ansi	ret=1 n=4 | Times_New_Roman/Regular/Western:0,400,0,4 | Times_New_Roman/Bold/Western:0,700,0,4 | Times_New_Roman/Bold_Italic/Western:0,700,255,4 | Times_New_Roman/Italic/Western:0,400,255,4
+Window/fontlist_times_numbers	full=Times_New_Roman lf=35,13,0,0,400,000,cs0,out3,clip2,q1,pf12 tm=35,28,7,3,1,13,83,w400,o0,96,96,0020-fffc,001f,0020,000,pf17,cs0 ntm=00000040,2048,2268,821 sig=e0002eff,c000785b,00000009,00000000,400001ff,ffff0000
+Window/fontlist_arial_cs0	ret=1 n=4 | Regular/Western:0,400,0,4 | Bold/Western:0,700,0,4 | Bold_Italic/Western:0,700,255,4 | Italic/Western:0,400,255,4
+Window/fontlist_arial_cs2	ret=1 n=0
+Window/fontlist_arial_cs128	ret=1 n=0
+Window/fontlist_arial_cs134	ret=1 n=0
+Window/fontlist_arial_cs204	ret=1 n=4 | Regular/Cyrillic:204,400,0,4 | Bold/Cyrillic:204,700,0,4 | Bold_Italic/Cyrillic:204,700,255,4 | Italic/Cyrillic:204,400,255,4
+Window/fontlist_arial_cs255	ret=1 n=4 | Regular/OEM/DOS:255,400,0,4 | Bold/OEM/DOS:255,700,0,4 | Bold_Italic/OEM/DOS:255,700,255,4 | Italic/OEM/DOS:255,400,255,4
+Window/fontlist_arial_cs77	ret=1 n=0
+Window/fontlist_arial_cs99	ret=1 n=0
+Window/fontlist_dialog_MS_Shell_Dlg	ret=1 n=10 | MS_Shell_Dlg/Regular:0,0,4 | MS_Shell_Dlg/Regular:177,0,4 | MS_Shell_Dlg/Regular:178,0,4
+Window/fontlist_dialog_MS_Shell_Dlg_2	ret=1 n=20 | MS_Shell_Dlg_2/Regular:0,0,4 | MS_Shell_Dlg_2/Regular:177,0,4 | MS_Shell_Dlg_2/Regular:178,0,4
+Window/fontlist_name_Helv	ret=1 n=12 | Helv/:0,13,1 | Helv/:0,16,1 | Helv/:0,20,1
+Window/fontlist_name_Helvetica	ret=1 n=34 | Helvetica/Regular:0,0,4 | Helvetica/Regular:177,0,4 | Helvetica/Regular:178,0,4
+Window/fontlist_name_Tms_Rmn	ret=1 n=14 | Tms_Rmn/:0,13,1 | Tms_Rmn/:0,16,1 | Tms_Rmn/:0,19,1
+Window/fontlist_name_Times	ret=1 n=34 | Times/Regular:0,0,4 | Times/Regular:177,0,4 | Times/Regular:178,0,4
+Window/fontlist_name_Arial_Bold	ret=1 n=9 | Arial/Bold:0,0,4 | Arial/Bold:177,0,4 | Arial/Bold:178,0,4
+Window/fontlist_name_Arial,Bold	ret=1 n=0
+Window/fontlist_name_Arial_	ret=1 n=0
+Window/fontlist_name_ARIAL	ret=1 n=34 | Arial/Regular:0,0,4 | Arial/Regular:177,0,4 | Arial/Regular:178,0,4
+Window/fontlist_name_Arial_Black	ret=1 n=6 | Arial_Black/Regular:0,0,4 | Arial_Black/Regular:161,0,4 | Arial_Black/Regular:162,0,4
+Window/fontlist_name_Arial_CE	ret=1 n=34 | Arial_CE/Regular:0,0,4 | Arial_CE/Regular:177,0,4 | Arial_CE/Regular:178,0,4
+Window/fontlist_name_No_Such_Font_123	ret=1 n=0
+Window/fontlist_name_System	ret=1 n=1 | System/:0,16,1
+Window/fontlist_name_Courier	ret=1 n=6 | Courier/:0,13,1 | Courier/:0,16,1 | Courier/:0,20,1
+Window/fontlist_name_MS_Sans_Serif	ret=1 n=12 | MS_Sans_Serif/:0,13,1 | MS_Sans_Serif/:0,16,1 | MS_Sans_Serif/:0,20,1
+Window/fontlist_name_Fixedsys	ret=1 n=1 | Fixedsys/:0,15,1
+Window/fontlist_name_Terminal	ret=1 n=11 | Terminal/:255,12,1 | Terminal/:255,6,1 | Terminal/:255,12,1
+Window/fontlist_name_MS_Serif	ret=1 n=14 | MS_Serif/:0,13,1 | MS_Serif/:0,16,1 | MS_Serif/:0,19,1
+Window/fontlist_name_Small_Fonts	ret=1 n=12 | Small_Fonts/:0,3,1 | Small_Fonts/:0,5,1 | Small_Fonts/:0,6,1
+Window/fontlist_cjk_SimSun	ret=1 n=2 | SimSun/Regular:0,pf02,full=SimSun | SimSun/Regular:134,pf02,full=SimSun
+Window/fontlist_cjk_<5b8b><4f53>	ret=1 n=2 | SimSun/Regular:0,pf02,full=SimSun | SimSun/Regular:134,pf02,full=SimSun
+Window/fontlist_cjk_@SimSun	ret=1 n=2 | @SimSun/Regular:0,pf02,full=@SimSun | @SimSun/Regular:134,pf02,full=@SimSun
+Window/fontlist_cjk_Microsoft_YaHei	ret=1 n=12 | Microsoft_YaHei/Regular:0,pf22,full=Microsoft_YaHei | Microsoft_YaHei/Regular:134,pf22,full=Microsoft_YaHei | Microsoft_YaHei/Regular:161,pf22,full=Microsoft_YaHei | Microsoft_YaHei/Regular:162,pf22,full=Microsoft_YaHei | Microsoft_YaHei/Regular:238,pf22,full=Microsoft_YaHei | Microsoft_YaHei/Regular:204,pf22,full=Microsoft_YaHei | Microsoft_YaHei/Bold:0,pf22,full=Microsoft_YaHei_Bold | Microsoft_YaHei/Bold:134,pf22,full=Microsoft_YaHei_Bold | Microsoft_YaHei/Bold:161,pf22,full=Microsoft_YaHei_Bold | Microsoft_YaHei/Bold:162,pf22,full=Microsoft_YaHei_Bold | Microsoft_YaHei/Bold:238,pf22,full=Microsoft_YaHei_Bold | Microsoft_YaHei/Bold:204,pf22,full=Microsoft_YaHei_Bold
+Window/fontlist_cjk_<5fae><8f6f><96c5><9ed1>	ret=1 n=12 | Microsoft_YaHei/Regular:0,pf22,full=Microsoft_YaHei | Microsoft_YaHei/Regular:134,pf22,full=Microsoft_YaHei | Microsoft_YaHei/Regular:161,pf22,full=Microsoft_YaHei | Microsoft_YaHei/Regular:162,pf22,full=Microsoft_YaHei | Microsoft_YaHei/Regular:238,pf22,full=Microsoft_YaHei | Microsoft_YaHei/Regular:204,pf22,full=Microsoft_YaHei | Microsoft_YaHei/Bold:0,pf22,full=Microsoft_YaHei_Bold | Microsoft_YaHei/Bold:134,pf22,full=Microsoft_YaHei_Bold | Microsoft_YaHei/Bold:161,pf22,full=Microsoft_YaHei_Bold | Microsoft_YaHei/Bold:162,pf22,full=Microsoft_YaHei_Bold | Microsoft_YaHei/Bold:238,pf22,full=Microsoft_YaHei_Bold | Microsoft_YaHei/Bold:204,pf22,full=Microsoft_YaHei_Bold
+Window/fontlist_cjk_MS_Gothic	ret=1 n=7 | MS_Gothic/Regular:0,pf31,full=MS_Gothic | MS_Gothic/Regular:128,pf31,full=MS_Gothic | MS_Gothic/Regular:161,pf31,full=MS_Gothic | MS_Gothic/Regular:162,pf31,full=MS_Gothic | MS_Gothic/Regular:186,pf31,full=MS_Gothic | MS_Gothic/Regular:238,pf31,full=MS_Gothic | MS_Gothic/Regular:204,pf31,full=MS_Gothic
+Window/fontlist_cjk_@MS_Gothic	ret=1 n=7 | @MS_Gothic/Regular:0,pf31,full=@MS_Gothic | @MS_Gothic/Regular:128,pf31,full=@MS_Gothic | @MS_Gothic/Regular:161,pf31,full=@MS_Gothic | @MS_Gothic/Regular:162,pf31,full=@MS_Gothic | @MS_Gothic/Regular:186,pf31,full=@MS_Gothic | @MS_Gothic/Regular:238,pf31,full=@MS_Gothic | @MS_Gothic/Regular:204,pf31,full=@MS_Gothic
+Window/fontlist_cjk_<ff2d><ff33>_<30b4><30b7><30c3><30af>	ret=1 n=7 | MS_Gothic/Regular:0,pf31,full=MS_Gothic | MS_Gothic/Regular:128,pf31,full=MS_Gothic | MS_Gothic/Regular:161,pf31,full=MS_Gothic | MS_Gothic/Regular:162,pf31,full=MS_Gothic | MS_Gothic/Regular:186,pf31,full=MS_Gothic | MS_Gothic/Regular:238,pf31,full=MS_Gothic | MS_Gothic/Regular:204,pf31,full=MS_Gothic
+Window/fontlist_symbol_Symbol	ret=1 n=1 | cs2,pf12,Symbol ansi=1,1
+Window/fontlist_symbol_Wingdings	ret=1 n=1 | cs2,pf02,Symbol ansi=1,1
+Window/fontlist_symbol_Webdings	ret=1 n=1 | cs2,pf12,Symbol ansi=1,1
+Window/fontlist_answer	seven=7,1 stop=0,1 minus=-3
+Window/fontlist_all	ret=1 some=1 twice=0 apart=0 types=13 vertical=1 | Regular/Western | Regular/Hebrew | Regular/Arabic | Regular/Greek | Regular/Turkish | Regular/Baltic | Regular/Central_European | Regular/Cyrillic | Regular/Vietnamese
+Window/fontlist_info_names	n=974 System Terminal Fixedsys Courier MS_Serif MS_Sans_Serif Small_Fonts Modern Roman Script Marlett Arial Arial_Black Bahnschrift_Light Bahnschrift_SemiLight Bahnschrift Bahnschrift_SemiBold Bahnschrift_Light_SemiCondensed Bahnschrift_SemiLight_SemiConde Bahnschrift_SemiCondensed Bahnschrift_SemiBold_SemiConden Bahnschrift_Light_Condensed Bahnschrift_SemiLight_Condensed Bahnschrift_Condensed Bahnschrift_SemiBold_Condensed Calibri Calibri_Light Cambria Cambria_Math Comic_Sans_MS Courier_New Ebrima Gadugi Georgia Ink_Free Javanese_Text Leelawadee_UI Leelawadee_UI_Semilight Lucida_Console Malgun_Gothic @Malgun_Gothic Microsoft_Himalaya Microsoft_JhengHei @Microsoft_JhengHei Microsoft_JhengHei_UI @Microsoft_JhengHei_UI Microsoft_New_Tai_Lue Microsoft_PhagsPa Microsoft_Tai_Le Microsoft_YaHei @Microsoft_YaHei Microsoft_YaHei_UI @Microsoft_YaHei_UI Microsoft_Yi_Baiti Mongolian_Baiti MV_Boli Myanmar_Text Nirmala_UI Nirmala_UI_Semilight Nirmala_Text Nirmala_Text_Semilight Sans_Serif_Collection Segoe_Fluent_Icons Segoe_MDL2_Assets Segoe_Print Segoe_UI Segoe_UI_Black Segoe_UI_Emoji Segoe_UI_Historic Segoe_UI_Light Segoe_UI_Semibold Segoe_UI_Semilight Segoe_UI_Symbol Segoe_UI_Variable_Small_Light Segoe_UI_Variable_Small_Semilig Segoe_UI_Variable_Small Segoe_UI_Variable_Small_Semibol Segoe_UI_Variable_Text_Light Segoe_UI_Variable_Text_Semiligh Segoe_UI_Variable_Text Segoe_UI_Variable_Text_Semibold Segoe_UI_Variable_Display_Light Segoe_UI_Variable_Display_Semil Segoe_UI_Variable_Display Segoe_UI_Variable_Display_Semib SimSun @SimSun NSimSun @NSimSun Times_New_Roman Trebuchet_MS Verdana Webdings Wingdings Yu_Gothic_Medium @Yu_Gothic_Medium Yu_Gothic_UI @Yu_Gothic_UI Consolas Candara Candara_Light Constantia Corbel Corbel_Light Franklin_Gothic_Medium Gabriola Gulim @Gulim GulimChe @GulimChe Dotum @Dotum DotumChe @DotumChe Impact Lucida_Sans_Unicode Malgun_Gothic_Semilight @Malgun_Gothic_Semilight Microsoft_JhengHei_Light @Microsoft_JhengHei_Light Microsoft_JhengHei_UI_Light @Microsoft_JhengHei_UI_Light Microsoft_Sans_Serif Microsoft_YaHei_Light @Microsoft_YaHei_Light Microsoft_YaHei_UI_Light @Microsoft_YaHei_UI_Light MingLiU @MingLiU PMingLiU @PMingLiU MingLiU_HKSCS @MingLiU_HKSCS MingLiU_MSCS @MingLiU_MSCS MingLiU-ExtB @MingLiU-ExtB PMingLiU-ExtB @PMingLiU-ExtB MingLiU_HKSCS-ExtB @MingLiU_HKSCS-ExtB MingLiU_MSCS-ExtB @MingLiU_MSCS-ExtB MS_Gothic @MS_Gothic MS_UI_Gothic @MS_UI_Gothic MS_PGothic @MS_PGothic Palatino_Linotype Segoe_Script SimSun-ExtB @SimSun-ExtB Sitka_Small Sitka_Small_Semibold Sitka_Text Sitka_Text_Semibold Sitka_Subheading Sitka_Subheading_Semibold Sitka_Heading Sitka_Heading_Semibold Sitka_Display Sitka_Display_Semibold Sitka_Banner Sitka_Banner_Semibold Sylfaen Symbol Tahoma Yu_Gothic @Yu_Gothic Yu_Gothic_UI_Semibold @Yu_Gothic_UI_Semibold Yu_Gothic_Light @Yu_Gothic_Light Yu_Gothic_UI_Light @Yu_Gothic_UI_Light Yu_Gothic_UI_Semilight @Yu_Gothic_UI_Semilight SimSun-ExtG @SimSun-ExtG Cascadia_Code_ExtraLight Cascadia_Code_Light Cascadia_Code_SemiLight Cascadia_Code Cascadia_Code_SemiBold Cascadia_Mono_ExtraLight Cascadia_Mono_Light Cascadia_Mono_SemiLight Cascadia_Mono Cascadia_Mono_SemiBold
+Window/fontlist_all_ansi	ret=1 fewer=1 wrong=0 null=1,1 others=1,1
+Window/fontlist_families_arial	ret=1 n=28 | Arial/Regular/:0,400,0,4 | Arabic_Transparent/Regular/Western:0,400,0,4 | Arial_Baltic/Regular/Baltic:186,400,0,4 | Arial_CE/Regular/Central_European:238,400,0,4 | Arial_CYR/Regular/Cyrillic:204,400,0,4 | Arial_Greek/Regular/Greek:161,400,0,4 | Arial_TUR/Regular/Turkish:162,400,0,4 | Arial/Bold/:0,700,0,4 | Arabic_Transparent/Bold/Western:0,700,0,4 | Arial_Baltic/Bold/Baltic:186,700,0,4 | Arial_CE/Bold/Central_European:238,700,0,4 | Arial_CYR/Bold/Cyrillic:204,700,0,4 | Arial_Greek/Bold/Greek:161,700,0,4 | Arial_TUR/Bold/Turkish:162,700,0,4 | Arial/Bold_Italic/:0,700,255,4 | Arabic_Transparent/Bold_Italic/Western:0,700,255,4 | Arial_Baltic/Bold_Italic/Baltic:186,700,255,4 | Arial_CE/Bold_Italic/Central_European:238,700,255,4 | Arial_CYR/Bold_Italic/Cyrillic:204,700,255,4 | Arial_Greek/Bold_Italic/Greek:161,700,255,4 | Arial_TUR/Bold_Italic/Turkish:162,700,255,4 | Arial/Italic/:0,400,255,4 | Arabic_Transparent/Italic/Western:0,400,255,4 | Arial_Baltic/Italic/Baltic:186,400,255,4 | Arial_CE/Italic/Central_European:238,400,255,4 | Arial_CYR/Italic/Cyrillic:204,400,255,4 | Arial_Greek/Italic/Greek:161,400,255,4 | Arial_TUR/Italic/Turkish:162,400,255,4
+Window/fontlist_families_all	ret=1 twice=0 | Regular:0,
+Window/fontlist_fonts_arial	ret=1 n=28 | 400,0,cs0,4 | 400,0,cs0,4 | 400,0,cs186,4 | 400,0,cs238,4 | 400,0,cs204,4 | 400,0,cs161,4 | 400,0,cs162,4 | 700,0,cs0,4
+Window/fontlist_dc	mem=1,1 null=0,0,e6 bad=0,0,e6
+Window/sysmenu_overlapped	menu=1 n=7 f120:t0:s0:b9:1 f010:t0:s0:b0:1 f000:t0:s0:b0:1 f020:t0:s0:b11:1 f030:t0:s0:b10:1 0:t800:s3:b0:0 f060:t0:s0:b8:1
+Window/sysmenu_handle	same=1 is=1 bar=1 default=-1
+Window/sysmenu_change	delete=1 enable=0 append=1 n=7
+Window/sysmenu_revert	answer=0 e579 old=0 n=7
+Window/sysmenu_after_init	menu=1 n=7 f120:t0:s0:b9:1 f010:t0:s0:b0:1 f000:t0:s0:b0:1 f020:t0:s0:b11:1 f030:t0:s0:b10:1 0:t800:s3:b0:0 f060:t0:s0:b8:1
+Window/sysmenu_gone	is=0
+Window/sysmenu_popup	menu=0 edead
+Window/sysmenu_popup_sysmenu	menu=1 n=7 f120:t0:s0:b9:1 f010:t0:s0:b0:1 f000:t0:s0:b0:1 f020:t0:s0:b11:1 f030:t0:s0:b10:1 0:t800:s3:b0:0 f060:t0:s0:b8:1
+Window/sysmenu_child_sysmenu	menu=1 n=7 f120:t0:s0:b9:1 f010:t0:s0:b0:1 f000:t0:s0:b0:1 f020:t0:s0:b11:1 f030:t0:s0:b10:1 0:t800:s3:b0:0 f060:t0:s0:b8:1
+Window/sysmenu_noclose	menu=1 n=5 f120:t0:s0:b9:1 f010:t0:s0:b0:1 f000:t0:s0:b0:1 f020:t0:s0:b11:1 f030:t0:s0:b10:1
+Window/sysmenu_bad	menu=0 e578
+Window/pattern_whole	rgbrgbrgbrgb/w.ww.ww.ww.w/rgbrgbrgbrgb/w.ww.ww.ww.w/rgbrgbrgbrgb/w.ww.ww.ww.w
+Window/pattern_part	............/...w.ww.w.../...rgbrgb.../...w.ww.w.../...rgbrgb.../............
+Window/pattern_origin	set=1 was=0,0
+Window/pattern_moved	w.ww.ww.ww.w/rgbrgbrgbrgb/w.ww.ww.ww.w/rgbrgbrgbrgb/w.ww.ww.ww.w/rgbrgbrgbrgb
+Window/pattern_copied	rgbrgbrgbrgb/w.ww.ww.ww.w/rgbrgbrgbrgb/w.ww.ww.ww.w/rgbrgbrgbrgb/w.ww.ww.ww.w
+Window/pattern_object	n=16 style=3 color=0 hatch=1 type=2
+Window/pattern_invert	????????????/.w..w..w..w./????????????/.w..w..w..w./????????????/.w..w..w..w.
+Window/pattern_mono	rbrbrbrbrbrb/brbrbrbrbrbr/rbrbrbrbrbrb/brbrbrbrbrbr/rbrbrbrbrbrb/brbrbrbrbrbr
+Window/pattern_mono_other_colours	.g.g.g.g.g.g/g.g.g.g.g.g./.g.g.g.g.g.g/g.g.g.g.g.g./.g.g.g.g.g.g/g.g.g.g.g.g.
+Window/pattern_bad	null=0 deleted=0
+Window/flash	inactive=0 stop=32768 bad=0 e57
+Window/caret_blink	530
+Window/execution_state	80000000 80000003 80000003 bad=0 after=80000000
+Window/ui_language	user=0409 system=0409 locale=0409
+Window/apc_self	sleep=0 ex=c0 order=123 then=0
+Window/apc_zero	sleep=c0 wait=c0 order=12
+Window/apc_ready	wait=c0 ran=1 again=0 ran=1
+Window/apc_auto	wait=c0 ran=1 left=0 after=1
+Window/apc_in_apc	ex=c0 order=ab then=0 order=ab
+Window/apc_nested	ex=c0 order=nm1N
+Window/apc_sleep	queued=1 code=c0 ran=1 after_exit=0,e1f
+Window/apc_wait_one	queued=1 code=c0 ran=1 after_exit=0,e1f
+Window/apc_wait_all	queued=1 code=c0 ran=1 after_exit=0,e1f
+Window/apc_msg_wait	queued=1 code=c0 ran=1 after_exit=0,e1f
+Window/apc_deaf	queued=1 before=0 code=0 ran=0 after_exit=0,e1f
+Window/apc_signal_and_wait	queued=1 code=c0 ran=1 after_exit=0,e1f
+Window/apc_before_start	queued=1 ran=0 after=1
+Window/apc_bad	queued=0 e6 event=0 e6
+Window/notify_name	arm=0 quiet=0 value=0 subkey=1 once=0 delete=0
+Window/notify_value	arm=0 in_subkey=0 same_value=0 delete=0
+Window/notify_tree	arm=0 in_subkey=0
+Window/notify_close	closed=1
+Window/notify_bad	nothing=0 unknown=87 no_event=87 no_access=5
+Window/rename_key	rename=0 read=0,2 old=2 taken=5 missing=2 old_handle=0,0
+Window/outline_metrics	 | 48 ret=338b0 box=1150,1466 origin=164,1466 inc=1479,0 | 49 ret=8f3c box=194,1466 origin=191,1466 inc=569,0 | 6f ret=21e10 box=995,1110 origin=68,1086 inc=1139,0 | 67 ret=2b564 box=936,1517 origin=66,1086 inc=1139,0 | 4c ret=292a0 box=916,1466 origin=150,1466 inc=1139,0 | 2e ret=14e4 box=205,205 origin=186,205 inc=569,0 | 20 ret=14 box=1,1 origin=0,0 inc=569,0
+Window/outline_metrics_other	 | index ret=2b564 box=936,1517 origin=66,1086 inc=1139,0 | unhinted ret=2b564 box=936,1517 origin=66,1086 inc=1139,0 | bitmap ret=2c718 box=936,1517 origin=66,1086 inc=1139,0 | gray8 ret=15aa88 box=936,1517 origin=66,1086 inc=1139,0 | native ret=1b8 box=936,1517 origin=66,1086 inc=1139,0 | bezier ret=2d8 box=936,1517 origin=66,1086 inc=1139,0
+Window/outline_matrix	 | twice ret=ad554 box=1872,3034 origin=132,2172 inc=2278,0 | half ret=af00 box=468,759 origin=33,543 inc=570,0 | turn ret=2b6c0 box=1517,936 origin=-1086,1002 inc=0,-1139 | upside ret=2b564 box=936,1517 origin=66,431 inc=1139,0 | lean ret=2af40 box=959,1466 origin=150,1466 inc=1139,0
+Window/outline_abc	 48:164,1150,165 same=1 49:191,194,184 same=1 6f:68,995,76 same=1 67:66,936,137 same=1 4c:150,916,73 same=1 2e:186,205,178 same=1 20:0,1,568 same=1
+Window/outline_native_H	size=108 got=108 box=1150,1466 origin=164,1466 | cb=108 t24 164.0000,0.0000 ; t1 n11 164.0000,1466.0000 358.0000,0.0000 | contours=1 curves=1 points=11
+Window/outline_native_o	size=276 got=276 box=995,1110 origin=68,1086 | cb=148 t24 68.0000,531.0000 ; t2 n2 68.0000,826.0000 232.0000,968.0000 ; t2 n2 369.0000,1086.0000 566.0000,1086.0000 ; t2 n3 785.0000,1086.0000 1063.0000,546.0000 ; t2 n4 1063.0000,341.0000 566.0000,-24.0000 ; t2 n3 343.0000,-24.0000 68.0000,531.0000 | cb=128 t24 253.0000,531.0000 ; t2 n3 253.0000,327.0000 566.0000,124.0000 ; t2 n3 700.0000,124.0000 878.0000,537.0000 ; t2 n3 878.0000,734.0000 566.0000,937.0000 ; t2 n3 431.0000,937.0000 253.0000,531.0000 | contours=2 curves=9 points=26
+Window/outline_native_i	size=88 got=88 box=180,1466 origin=136,1466 | cb=44 t24 136.0000,1259.0000 ; t1 n3 136.0000,1466.0000 316.0000,1259.0000 | cb=44 t24 136.0000,0.0000 ; t1 n3 136.0000,1062.0000 316.0000,0.0000 | contours=2 curves=2 points=6
+Window/outline_native_space	size=0 got=0 box=1,1 origin=0,0 | contours=0 curves=0 points=0
+Window/outline_bezier_o	size=476 got=476 box=995,1110 origin=68,1086 | cb=252 t24 68.0000,531.0000 ; t3 n3 68.0000,727.aaab 232.0000,968.0000 ; t3 n3 323.5556,1046.aaab 566.0000,1086.0000 ; t3 n6 712.0000,1086.0000 1063.0000,546.0000 ; t3 n9 1063.0000,409.5556 566.0000,-24.0000 ; t3 n6 417.5556,-24.0001 68.0000,531.0000 | cb=224 t24 253.0000,531.0000 ; t3 n6 253.0000,395.0000 566.0000,124.0000 ; t3 n6 655.5556,124.0000 878.0000,537.0000 ; t3 n6 878.0000,668.5556 566.0000,937.0000 ; t3 n6 476.0000,937.0000 253.0000,531.0000 | contours=2 curves=9 points=51
+Window/outline_info_native_half	size=276 got=276 box=498,555 origin=34,543 | cb=148 t24 34.0000,265.8000 ; t2 n2 34.0000,413.0000 116.1400,484.0000 ; t2 n2 184.a800,543.0000 283.4000,543.0000 ; t2 n3 392.dc00,543.0000 532.0000,273.0000 ; t2 n4 532.0000,170.8000 283.4000,-12.0000 ; t2 n3 171.a400,-12.0000 34.0000,265.8000 | cb=128 t24 127.0000,265.4000 ; t2 n3 127.0000,163.6000 283.4000,62.0000 | contours=2 curves=9 points=26
+Window/outline_native_turn	size=60 got=60 box=1466,916 origin=-1466,1066 | cb=60 t24 0.0000,150.0000 ; t1 n5 -1466.0000,150.0000 0.0000,1066.0000 | contours=1 curves=1 points=5
+Window/outline_bits	 | bitmap size=170056 fits=1 got=1 past=1 max=1 all=409310 top=194 end=916 | gray2 size=1342856 fits=1 got=1 past=1 max=4 all=1637240 top=776 end=3664 | gray4 size=1342856 fits=1 got=1 past=1 max=16 all=6548960 top=3104 end=14656 | gray8 size=1342856 fits=1 got=1 past=1 max=64 all=26195840 top=12416 end=58624
+Window/outline_bits_space	 | bitmap size=0 fits=0 got=1 past=1 max=0 all=0 top=0 end=0 | gray8 size=0 fits=0 got=1 past=1 max=0 all=0 top=0 end=0
+Window/outline_info_round	 | bitmap size=142080 fits=1 got=1 past=1 max=1 all=486103 top=51 end=50 | gray8 size=1105560 fits=1 got=1 past=1 max=64 all=31110239 top=3081 end=3050
+Window/outline_wrong	 small=ffffffff,ebeef kept=1 small_native=ffffffff,ebeef kept=1 no_size=6c,ebeef no_buffer=6c,ebeef metrics_buffer=338b0,ebeef format7=ffffffff,ebeef format9=ffffffff,ebeef no_matrix=ffffffff,ebeef no_dc=ffffffff,ebeef zero=ffffffff,e3eb box=1150,1466 far_index=ffffffff,ebeef absent=28010,ebeef like_0=1 ansi=338b0,ebeef same=1
+Window/outline_made	 | wide ret=67150 box=2300,1466 origin=328,1466 inc=2958,0 | plain ret=80010 box=2048,2048 origin=0,1638 inc=2048,0 | italic ret=ab810 box=2744,2048 origin=-139,1638 inc=2048,0 | italic_native ret=2c box=2744,2048 origin=-139,1638 inc=2048,0
+Window/outline_native_italic	size=44 got=44 box=2744,2048 origin=-139,1638 | cb=44 t24 1908.a800,-410.0000 ; t1 n3 -140.a800,-410.0000 2604.ac00,1638.0000 | contours=1 curves=1 points=3
+Window/outline_raster	 metrics=ffffffff,ebeef bitmap=ffffffff,ebeef
+Window/outline_info_bold	 | bold ret=80810 box=2049,2040 origin=0,1638 inc=2049,0
+Window/outline_info_small	 | hinted ret=30 box=9,15 origin=1,11 inc=11,0 | unhinted ret=30 box=9,15 origin=1,11 inc=11,0 | gray8 ret=b4 box=9,15 origin=1,11 inc=11,0 | gray8_unhinted ret=b4 box=9,15 origin=1,11 inc=11,0 | native ret=1b8 box=9,15 origin=1,11 inc=11,0
+Window/outline_info_gray	ret=180 0004273c3e29034040 0133404040402c4040 1a403a1100123b4040 304016000000194040 3c4004000000044040 404000000000004040 3d4004000000044040 304015000000154040 18403a1100113a4040 013140404040404040 0003273c403417403e 000000000000074036 3e401903000a2e4026 264040404040403a06 011c343f4038250500
+Window/apc_infinite	asleep=102 code=c0 ran=1
+Window/apc_fiber	ex=c0 order=f
+Window/notify_sync	waiting=102 event=0 done=0 answer=0 event=0
+Window/notify_manual	arm=0 now=102 changed=102 again=102
+Window/notify_thread	gone=0 agnostic=0,102
+Window/notify_duplicate	arm=0 before=102 closed=1,0
+Window/pattern_tall0	.....|.....|.....|.....|.....|.....|.....|.....|.....|.....|.....|.....
+Window/pattern_tall1	.....|.....|.....|.....|.....|.....|.....|.....|.....|.....|.....|.....
+Window/execution_present	0 alone=0 after=80000000
+Window/menu_default_gray	gray=-1 use=12 disabled=-1
+Window/abc_kind0	w=1,ebeef i=1 float=1 outline=0 pitch=1
+Window/abc_kind1	w=1,ebeef i=1 float=1 outline=0 pitch=1
+Window/abc_kind2	w=1,ebeef i=1 float=1 outline=0 pitch=0
+Window/abc_kind3	w=1,ebeef i=1 float=1 outline=0 pitch=0
+Window/abc_kind4	w=1,ebeef i=1 float=1 outline=0 pitch=1
+Window/abc_kind5	w=1,ebeef i=1 float=1 outline=1 pitch=7
+Window/outline_huge	box=2300,2932 inc=2958 ppem=4096

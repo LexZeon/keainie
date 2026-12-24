@@ -30,6 +30,8 @@ pub struct MacFile {
     quota: Option<u64>,
     /// 盘的根：列的时候没有 `.`、`..`（根上的 `..` 在 Mac 上是环境外面的文件夹）
     root: bool,
+    /// 经只读挂着的文件夹、Fonts 里的链接开的（[`Found::read_only`]）：不能再给它起别的名字（[`link`]）
+    guarded: bool,
     /// 盘上的文件、文件夹：在 [`OPEN_FILES`] 里记着（设备号、inode）
     id: Option<(u64, u64)>,
     /// 经哪个名字开的：[`Opens::links`] 里的第几个（ADR 0254）。那张表在这个文件还有打开时只加不减，号一直算数
@@ -414,9 +416,17 @@ pub fn wrap_inherited(fd: OwnedFd, inherited: &crate::child::Inherited) -> io::R
     Ok(file.with_mode(mode))
 }
 
-/// 打开时已经知道的：问过的 stat（不用再问一次）、这次打开占着的共享方式、经哪个 Mac 路径开的（文件有几个名字时才给，
-/// 只有一个名字的不复制路径，见 [`Link::name`]）
-type Known = (libc::stat, Option<Sharing>, Option<std::path::PathBuf>);
+/// 打开时已经知道的
+struct Known {
+    /// 问过的，不用再问一次
+    stat: libc::stat,
+    /// 这次打开占着的共享方式
+    sharing: Option<Sharing>,
+    /// 经哪个 Mac 路径开的：文件有几个名字时才给，只有一个名字的不复制路径（[`Link::name`]）
+    name: Option<std::path::PathBuf>,
+    /// [`MacFile::guarded`]
+    guarded: bool,
+}
 
 /// 同 [`wrap`]，`remove` 是关上时要删掉的
 fn wrap_removing(
@@ -478,9 +488,9 @@ fn wrap_with(
     root: bool,
     known: Option<Known>,
 ) -> io::Result<File<MacFile>> {
-    let (stat, sharing, name) = match known {
+    let Known { stat, sharing, name, guarded } = match known {
         Some(known) => known,
-        None => (stat_of(&fd)?, None, None),
+        None => Known { stat: stat_of(&fd)?, sharing: None, name: None, guarded: false },
     };
     // 安全：fd 是打开的
     let (flags, mode, id) = unsafe {
@@ -526,6 +536,7 @@ fn wrap_with(
             pipe,
             quota,
             root,
+            guarded,
             id,
             link,
             owner,
@@ -596,11 +607,21 @@ struct DriveTable {
     mounts: Vec<Mount>,
 }
 
-/// 挂在盘下面某一处的只读文件夹
+/// 挂在盘下面某一处的文件夹
 struct Mount {
     drive: u8,
     parts: Vec<Vec<u16>>,
     folder: std::path::PathBuf,
+    guard: Guard,
+}
+
+/// 一处文件夹里什么是只读的
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Guard {
+    Nothing,
+    Everything,
+    /// 只有符号链接：里面的真文件是程序的，链接那头是 Mac 的
+    Links,
 }
 
 impl Drives {
@@ -648,14 +669,36 @@ impl Drives {
     }
     /// 把 `folder` 只读地挂在盘 `letter` 的 `under`（用反斜杠分段，比如 `windows\system32`）
     pub fn mount_read_only(&self, letter: u8, under: &str, folder: std::path::PathBuf) {
+        self.mount(letter, under, folder, Guard::Everything);
+    }
+    /// 盘 `letter` 的 `under` 就是 `folder`，能写；直接放在里面的符号链接不能，免得程序顺着改到 Mac 的文件
+    pub fn guard_links(&self, letter: u8, under: &str, folder: std::path::PathBuf) {
+        self.mount(letter, under, folder, Guard::Links);
+    }
+    fn mount(&self, letter: u8, under: &str, folder: std::path::PathBuf, guard: Guard) {
         let parts = under.split('\\').filter(|p| !p.is_empty()).map(|p| p.encode_utf16().collect()).collect();
-        self.table().mounts.push(Mount { drive: letter.to_ascii_uppercase(), parts, folder });
+        self.table().mounts.push(Mount { drive: letter.to_ascii_uppercase(), parts, folder, guard });
+    }
+    /// Mac 上的这个文件夹（设备号、inode）是不是挂着东西的那个，或者在它上面。这样的不能改名：盘下面挂的按路径认，
+    /// 名字一变，Fonts 里指着 Mac 字体的链接就没人护了，删一个链接删掉的是 Mac 的原文件。
+    /// 比的是哪个文件夹，不比路径：经别的盘符、换了大小写、中间有符号链接都认得
+    fn holds_a_mount(&self, id: (u64, u64)) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        let folders: Vec<std::path::PathBuf> = self.table().mounts.iter().map(|m| m.folder.clone()).collect();
+        folders.into_iter().any(|folder| {
+            let real = folder.canonicalize().ok();
+            [Some(folder), real]
+                .iter()
+                .flatten()
+                .flat_map(|form| form.ancestors())
+                .any(|at| std::fs::metadata(at).is_ok_and(|m| (m.dev(), m.ino()) == id))
+        })
     }
     fn table(&self) -> std::sync::MutexGuard<'_, DriveTable> {
         self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
-    /// `path` 从哪个 Mac 文件夹开始找、跳过前面几段、是不是只读：挂上的文件夹里最深的那个，没有就是盘自己的
-    fn start(&self, path: &base_nt::dos::FilePath) -> Option<(std::path::PathBuf, usize, bool)> {
+    /// `path` 从哪个 Mac 文件夹开始找、跳过前面几段、什么是只读的：挂上的文件夹里最深的那个，没有就是盘自己的
+    fn start(&self, path: &base_nt::dos::FilePath) -> Option<(std::path::PathBuf, usize, Guard)> {
         let table = self.table();
         let under = |m: &&Mount| {
             m.drive == path.drive
@@ -663,9 +706,9 @@ impl Drives {
                 && m.parts.iter().zip(&path.parts).all(|(a, b)| same_part(a, b))
         };
         if let Some(m) = table.mounts.iter().filter(under).max_by_key(|m| m.parts.len()) {
-            return Some((m.folder.clone(), m.parts.len(), true));
+            return Some((m.folder.clone(), m.parts.len(), m.guard));
         }
-        table.folders.get(&path.drive).map(|f| (f.clone(), 0, false))
+        table.folders.get(&path.drive).map(|f| (f.clone(), 0, Guard::Nothing))
     }
 }
 
@@ -706,7 +749,9 @@ pub enum Place {
 /// 同 [`find`]，只是最后一段没有时说在哪个文件夹里、叫什么。
 pub fn locate(drives: &Drives, path: &base_nt::dos::FilePath) -> Result<Place, Status> {
     let before = GONE.load(std::sync::atomic::Ordering::Acquire);
-    let (mut at, skip, read_only) = drives.start(path).ok_or(Status::OBJECT_PATH_NOT_FOUND)?;
+    let (mut at, skip, guard) = drives.start(path).ok_or(Status::OBJECT_PATH_NOT_FOUND)?;
+    let read_only = guard == Guard::Everything
+        || guard == Guard::Links && path.parts.get(skip).is_some_and(|name| is_link(&at, name));
     if let Some(place) = locate_at_once(&at, &path.parts[skip.min(path.parts.len())..], read_only) {
         return match place {
             Place::Found(found) if path.must_be_folder && !found.metadata.is_dir() => Err(Status::NOT_A_DIRECTORY),
@@ -804,6 +849,12 @@ fn locate_at_once(start: &std::path::Path, parts: &[Vec<u16>], read_only: bool) 
         }
         Err(_) => None,
     }
+}
+
+/// `folder` 里叫 `name` 的是不是符号链接
+fn is_link(folder: &std::path::Path, name: &[u16]) -> bool {
+    let found = plain_part(name).and_then(|name| entry(folder, &name));
+    found.and_then(|at| at.symlink_metadata().ok()).is_some_and(|m| m.is_symlink())
 }
 
 /// 能原样当 Mac 名字一段用的：成对的 UTF-16、不空、没有 `/` 和 0、不是 `.`、`..`
@@ -909,11 +960,12 @@ pub fn open_existing(
         how.keeps_position,
         remove.then(|| found.path.clone()),
         found.root,
-        Some((
+        Some(Known {
             stat,
             sharing,
-            (names(u32::from(stat.st_mode), u64::from(stat.st_nlink)) > 1).then(|| found.path.clone()),
-        )),
+            name: (names(u32::from(stat.st_mode), u64::from(stat.st_nlink)) > 1).then(|| found.path.clone()),
+            guarded: found.read_only,
+        }),
     )
     .map_err(mac_error)
 }
@@ -952,7 +1004,8 @@ pub fn make(
     let stat = stat_of(&fd).map_err(mac_error)?;
     let sharing =
         if how.want == base_nt::file::Want::Folder { None } else { Sharing::take(&stat, how.access, how.share)? };
-    wrap_removing(fd, how.keeps_position, remove.then_some(path), false, Some((stat, sharing, None))).map_err(mac_error)
+    let known = Known { stat, sharing, name: None, guarded: false };
+    wrap_removing(fd, how.keeps_position, remove.then_some(path), false, Some(known)).map_err(mac_error)
 }
 
 /// NUL 设备：Mac 的 /dev/null（ADR 0158）
@@ -1030,11 +1083,17 @@ pub fn beside(file: &File<MacFile>, name: &str) -> Result<Place, Status> {
 /// （/rename_exists、/rename_over_folder、/rename_replace_open）。
 /// 不替换时用 `renamex_np` 的 RENAME_EXCL（`man rename`），找和改之间别人建了同名的也不会盖掉。
 /// 不在同一个盘上（EXDEV）答 C00000D4（[MS-ERREF] 的 STATUS_NOT_SAME_DEVICE）。
-pub fn rename(file: &File<MacFile>, to: Place, last: &[u16], replace: bool) -> Result<(), Status> {
+///
+/// 挂着东西的文件夹和它上面的（[`Drives::holds_a_mount`]）答 C0000022：真 Windows（Server 2025，管理员）的 `C:\Windows\Fonts`
+/// 带 DELETE 开得了、改名答 5；`C:\Windows` 有人用着，开都开不了
+pub fn rename(drives: &Drives, file: &File<MacFile>, to: Place, last: &[u16], replace: bool) -> Result<(), Status> {
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::MetadataExt;
     // 正在删的不能改名，谁设的都一样（第五十三批 /dispose2_rename_self、_other）
     if file.storage().doom().0 {
+        return Err(Status::ACCESS_DENIED);
+    }
+    if file.is_folder() && file.storage().id.is_some_and(|id| drives.holds_a_mount(id)) {
         return Err(Status::ACCESS_DENIED);
     }
     let from = file.storage().mac_path()?;
@@ -1098,6 +1157,10 @@ pub fn rename(file: &File<MacFile>, to: Place, last: &[u16], replace: bool) -> R
 /// （/link_pending_target_replace），开着的答 C0000022（/link_open_target_replace），就是这个文件自己的成功、什么都不改
 /// （/link_self_replace），别的先删再建（/link_exists_replace）。源是文件夹答 C00000BA（/link_folder）。
 /// 是文件夹、在只读的地方的目标照改名答 C0000022（ADR 0241，没问过）；不在同一个盘上答 C00000D4。
+///
+/// 源是经只读的地方开的（system32、Fonts 里指着 Mac 字体的链接）也答 C0000022。真 Windows（Server 2025，管理员）给
+/// `C:\Windows\Fonts\arial.ttf`、`System32\version.dll` 建得成，可新名字照样写不了（答 5）：权限跟着文件走。
+/// 底座护的是名字，Mac 上的新名字没人护，写它改的就是 Mac 的原文件，所以不给建
 pub fn link(file: &File<MacFile>, to: Place, how: base_nt::file::LinkHow) -> Result<(), Status> {
     use std::os::unix::fs::MetadataExt;
     let mac = file.storage();
@@ -1106,6 +1169,9 @@ pub fn link(file: &File<MacFile>, to: Place, how: base_nt::file::LinkHow) -> Res
     }
     if !mac.regular {
         return Err(Status::FILE_IS_A_DIRECTORY);
+    }
+    if mac.guarded {
+        return Err(Status::ACCESS_DENIED);
     }
     let from = mac.mac_path()?;
     let target = match to {
@@ -2269,7 +2335,7 @@ mod tests {
         file.storage().set_basic(SetBasic { attributes: Some(0x4), ..SetBasic::default() }).unwrap();
         assert_eq!(listed("one"), [("s.dat".to_string(), 0x4)], "设过的系统位列得出来");
         let to = Place::Missing { folder: root.join("two"), name: "s.dat".into(), read_only: false };
-        rename(&file, to, &"s.dat".encode_utf16().collect::<Vec<_>>(), false).unwrap();
+        rename(&drives, &file, to, &"s.dat".encode_utf16().collect::<Vec<_>>(), false).unwrap();
         assert_eq!(listed("two"), [("s.dat".to_string(), 0x4)], "挪到别的文件夹还列得出来");
         drop(file);
         std::fs::remove_dir_all(&root).unwrap();
@@ -2332,7 +2398,7 @@ mod tests {
     #[test]
     fn deleting_follows_batch_53() {
         use base_nt::file::{Dispose, Storage};
-        let (root, _drives) = dispose_drive("dispose-53");
+        let (root, drives) = dispose_drive("dispose-53");
         let delete = Dispose { delete: true, posix: false, ignore_read_only: false };
         let open = |name: &str| {
             let path = root.join(name);
@@ -2349,15 +2415,15 @@ mod tests {
         }
         let to = || Place::Missing { folder: root.clone(), name: "z.dat".into(), read_only: false };
         let z: Vec<u16> = "z.dat".encode_utf16().collect();
-        assert_eq!(rename(&a, to(), &z, false), Err(Status::ACCESS_DENIED), "自己设的");
-        assert_eq!(rename(&b, to(), &z, false), Err(Status::ACCESS_DENIED), "别的打开设的");
+        assert_eq!(rename(&drives, &a, to(), &z, false), Err(Status::ACCESS_DENIED), "自己设的");
+        assert_eq!(rename(&drives, &b, to(), &z, false), Err(Status::ACCESS_DENIED), "别的打开设的");
 
         let (y, other) = (open("y.dat"), open("w.dat"));
         y.storage().dispose(delete).unwrap();
         let target = || beside(&other, "y.dat").unwrap();
         let named: Vec<u16> = "y.dat".encode_utf16().collect();
-        assert_eq!(rename(&other, target(), &named, false), Err(Status::OBJECT_NAME_COLLISION));
-        assert_eq!(rename(&other, target(), &named, true), Err(Status::DELETE_PENDING));
+        assert_eq!(rename(&drives, &other, target(), &named, false), Err(Status::OBJECT_NAME_COLLISION));
+        assert_eq!(rename(&drives, &other, target(), &named, true), Err(Status::DELETE_PENDING));
 
         let mapped_file = open("m.dat");
         let id = mapped_file.storage().id.unwrap();
@@ -2458,7 +2524,7 @@ mod tests {
 
         assert_eq!(status_of_name(&drives, "y.dat"), None);
         let z: Vec<u16> = "z.dat".encode_utf16().collect();
-        rename(&a, beside(&a, "z.dat").unwrap(), &z, false).unwrap();
+        rename(&drives, &a, beside(&a, "z.dat").unwrap(), &z, false).unwrap();
         let there = |name: &str| root.join(name).exists();
         assert_eq!((there("x.dat"), there("y.dat"), there("z.dat")), (false, true, true));
         assert_eq!(a.storage().mac_path().unwrap().file_name().unwrap(), "z.dat", "改了名的跟着");
@@ -2636,7 +2702,133 @@ mod tests {
             );
         }
         assert!(open_found(&ini, open(FILE_WRITE_DATA)).is_ok());
+
+        // 只护链接的文件夹：能新建，真文件能写；链接（不管什么大小写）只能读，那头的文件改不了
+        let fonts = c.join("windows").join("Fonts");
+        std::fs::create_dir_all(&fonts).unwrap();
+        std::fs::write(fonts.join("mine.ttf"), b"1").unwrap();
+        std::os::unix::fs::symlink(system.join("kernel32.dll"), fonts.join("Arial.ttf")).unwrap();
+        drives.guard_links(b'C', r"windows\Fonts", fonts);
+        let place = |name| locate(&drives, &path(&["windows", "fonts", name], false)).unwrap();
+        assert!(matches!(place("new.ttf"), Place::Missing { read_only: false, .. }));
+        assert!(matches!(place("mine.ttf"), Place::Found(Found { read_only: false, .. })));
+        assert!(matches!(place("ARIAL.TTF"), Place::Found(Found { read_only: true, .. })));
+        let link = find(&drives, &path(&["windows", "Fonts", "Arial.ttf"], false)).unwrap();
+        assert!(open_found(&link, open(FILE_READ_DATA)).is_ok());
+        assert_eq!(open_found(&link, open(FILE_WRITE_DATA)).err().map(|e| e.0), Some(Status::ACCESS_DENIED.0));
         assert_eq!(std::fs::read(system.join("kernel32.dll")).unwrap(), b"MZ");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 一个盘：`C:\windows\Fonts` 护着链接，里面的 `Foo.ttf` 指着 Mac 上能写的 `mac/Foo.ttf`，`own.ttf` 是程序自己的真文件；
+    /// `C:\windows\system32` 只读地挂在 `system`。返回 Mac 上的根、盘
+    fn fonts_drive(name: &str) -> (std::path::PathBuf, Drives) {
+        let (root, drives) = dispose_drive(name);
+        let (c, mac, system) = (root.join("c"), root.join("mac"), root.join("system"));
+        let fonts = c.join("windows").join("Fonts");
+        for folder in [&fonts, &mac, &system, &c.join("temp")] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(mac.join("Foo.ttf"), b"mac").unwrap();
+        std::fs::write(system.join("kernel32.dll"), b"MZ").unwrap();
+        std::fs::write(fonts.join("own.ttf"), b"own").unwrap();
+        std::os::unix::fs::symlink(mac.join("Foo.ttf"), fonts.join("Foo.ttf")).unwrap();
+        drives.set(b'C', c);
+        drives.mount_read_only(b'C', r"windows\system32", system);
+        drives.guard_links(b'C', r"windows\Fonts", fonts);
+        (root, drives)
+    }
+
+    /// 照程序给的 `C:` 盘里的路径（反斜杠分段）找
+    fn place_of(drives: &Drives, path: &str) -> Place {
+        let parts = path.split('\\').map(|p| p.encode_utf16().collect()).collect();
+        locate(drives, &base_nt::dos::FilePath { drive: b'C', parts, must_be_folder: false }).unwrap()
+    }
+
+    fn open_place(drives: &Drives, path: &str, access: u32) -> Result<File<MacFile>, Status> {
+        let Place::Found(found) = place_of(drives, path) else { panic!("没有 {path}") };
+        let want = base_nt::file::Want::Either;
+        open_found(&found, base_nt::file::Open { access, keeps_position: true, want, share: 7, mode: 0x20 })
+    }
+
+    /// 经 Fonts 里的链接、从只读挂着的文件夹开的，建不了硬链接（C0000022）：新名字在护着的地方外面，写它就改到 Mac 的原文件。
+    /// 源只要同步权限就开得了，所以得在建的时候拦。Fonts 里程序自己的真文件照样能建
+    #[test]
+    fn guarded_files_get_no_second_name() {
+        use std::os::unix::fs::MetadataExt;
+        const SYNCHRONIZE: u32 = 0x10_0000;
+        let how = base_nt::file::LinkHow::from_flags;
+        let (root, drives) = fonts_drive("link-guarded");
+        for (source, mac) in
+            [(r"windows\fonts\FOO.TTF", "mac/Foo.ttf"), (r"windows\system32\kernel32.dll", "system/kernel32.dll")]
+        {
+            let file = open_place(&drives, source, SYNCHRONIZE).unwrap();
+            let to = place_of(&drives, r"temp\a.ttf");
+            assert_eq!(link(&file, to, how(0)), Err(Status::ACCESS_DENIED), "{source}");
+            // 只给一段名字的建在原文件旁边，也不行
+            assert_eq!(link(&file, beside(&file, "b.ttf").unwrap(), how(0)), Err(Status::ACCESS_DENIED), "{source}");
+            assert_eq!(std::fs::metadata(root.join(mac)).unwrap().nlink(), 1, "{source}");
+        }
+        assert!(!root.join("c/temp/a.ttf").exists() && !root.join("mac/b.ttf").exists());
+        let own = open_place(&drives, r"windows\Fonts\own.ttf", SYNCHRONIZE).unwrap();
+        assert_eq!(link(&own, place_of(&drives, r"temp\own.ttf"), how(0)), Ok(()));
+        assert_eq!(std::fs::read(root.join("c/temp/own.ttf")).unwrap(), b"own");
+        drop(own);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 挂着东西的文件夹、它上面的文件夹改不了名（C0000022）：改了名，里面的链接就不在护着的地方了，删一个链接删掉的是 Mac 的原文件。
+    /// 旁边的文件夹、Fonts 里程序自己的文件和文件夹照样能改
+    #[test]
+    fn a_folder_that_holds_a_mount_keeps_its_name() {
+        const DELETE_ACCESS: u32 = 0x1_0000 | 0x10_0000;
+        let (root, drives) = fonts_drive("rename-guarded");
+        std::fs::create_dir_all(root.join("c/windows/Fonts/sub")).unwrap();
+        let rename_to = |from: &str, to: &str| {
+            let file = open_place(&drives, from, DELETE_ACCESS)?;
+            let last: Vec<u16> = to.rsplit('\\').next().unwrap().encode_utf16().collect();
+            rename(&drives, &file, place_of(&drives, to), &last, false)
+        };
+        for (from, to) in [
+            (r"windows\Fonts", r"windows\Fonts.old"),
+            (r"WINDOWS\fonts", r"windows\FONTS"),
+            (r"windows\Fonts", r"temp\Fonts"),
+            ("windows", "windows.old"),
+            (r"windows\system32", r"windows\system33"),
+        ] {
+            assert_eq!(rename_to(from, to), Err(Status::ACCESS_DENIED), "{from} -> {to}");
+        }
+        // 只给一段名字的
+        let fonts = open_place(&drives, r"windows\Fonts", DELETE_ACCESS).unwrap();
+        let old: Vec<u16> = "Fonts.old".encode_utf16().collect();
+        assert_eq!(
+            rename(&drives, &fonts, beside(&fonts, "Fonts.old").unwrap(), &old, false),
+            Err(Status::ACCESS_DENIED)
+        );
+        drop(fonts);
+        // 经别的盘符也认得
+        drives.set(b'Z', root.clone());
+        let parts = r"c\windows".split('\\').map(|p| p.encode_utf16().collect()).collect();
+        let z = find(&drives, &base_nt::dos::FilePath { drive: b'Z', parts, must_be_folder: true }).unwrap();
+        let want = base_nt::file::Want::Folder;
+        let how = base_nt::file::Open { access: DELETE_ACCESS, keeps_position: true, want, share: 7, mode: 0x20 };
+        let z = open_found(&z, how).unwrap();
+        assert_eq!(rename(&drives, &z, beside(&z, "w").unwrap(), &[b'w'.into()], false), Err(Status::ACCESS_DENIED));
+        drop(z);
+        assert!(root.join("c/windows/Fonts/Foo.ttf").exists());
+        // 挂的路径中间是符号链接：真在的那个文件夹上面的也不能改
+        std::fs::create_dir_all(root.join("c/real/deep/Extra")).unwrap();
+        std::os::unix::fs::symlink(root.join("c/real/deep"), root.join("alias")).unwrap();
+        drives.guard_links(b'C', r"windows\Extra", root.join("alias").join("Extra"));
+        assert_eq!(rename_to("real", "real2"), Err(Status::ACCESS_DENIED));
+        for (from, to) in [
+            ("temp", "temp2"),
+            (r"windows\Fonts\own.ttf", r"windows\Fonts\own2.ttf"),
+            (r"windows\Fonts\sub", r"windows\Fonts\sub2"),
+        ] {
+            assert_eq!(rename_to(from, to), Ok(()), "{from} -> {to}");
+        }
+        assert_eq!(std::fs::read(root.join("mac/Foo.ttf")).unwrap(), b"mac");
         std::fs::remove_dir_all(&root).unwrap();
     }
 

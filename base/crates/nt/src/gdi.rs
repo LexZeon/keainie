@@ -21,6 +21,8 @@ pub const OBJ_EXTPEN: u32 = 11;
 /// 文档「LOGBRUSH」：实心、空的画刷
 pub const BS_SOLID: u32 = 0;
 pub const BS_NULL: u32 = 1;
+/// 文档「LOGBRUSH」：位图做的图案画刷
+pub const BS_PATTERN: u32 = 3;
 /// 文档「LOGPEN」：实线、空的画笔
 pub const PS_SOLID: u32 = 0;
 pub const PS_NULL: u32 = 5;
@@ -30,6 +32,8 @@ pub const PS_NULL: u32 = 5;
 pub enum Object {
     /// LOGBRUSH 的样式、颜色（COLORREF）
     Brush { style: u32, color: u32 },
+    /// 图案画刷：建它的位图的句柄（图案建的时候就抄走了，宿主另外存）
+    Pattern { bitmap: u32 },
     /// LOGPEN 的样式、宽、颜色
     Pen { style: u32, width: i32, color: u32 },
     /// 调色板：GetObject 答的是有几项（一个 WORD）
@@ -106,7 +110,7 @@ impl Object {
     /// GetObjectType 答的类型
     pub fn kind(&self) -> u32 {
         match self {
-            Object::Brush { .. } => OBJ_BRUSH,
+            Object::Brush { .. } | Object::Pattern { .. } => OBJ_BRUSH,
             Object::Pen { .. } => OBJ_PEN,
             Object::Palette { .. } => OBJ_PAL,
             Object::Font(_) => OBJ_FONT,
@@ -121,7 +125,7 @@ impl Object {
     /// GetObject 不给地方时答几个字节：LOGBRUSH、LOGPEN 16，WORD 2，LOGFONTW 92，BITMAP 32（Window/stock_*）
     pub fn size(&self) -> u32 {
         match self {
-            Object::Brush { .. } | Object::Pen { .. } => 16,
+            Object::Brush { .. } | Object::Pattern { .. } | Object::Pen { .. } => 16,
             Object::Palette { .. } => 2,
             Object::Font(_) => crate::font::LOGFONT_SIZE as u32,
             Object::Bitmap { .. } => BITMAP_SIZE,
@@ -141,6 +145,12 @@ impl Object {
                 out.extend(style.to_le_bytes());
                 out.extend(color.to_le_bytes());
                 out.extend(0u64.to_le_bytes());
+            }
+            // 图案画刷：样式 BS_PATTERN、颜色 0，lbHatch 是建它的位图（Window/pattern_object）
+            Object::Pattern { bitmap } => {
+                out.extend(BS_PATTERN.to_le_bytes());
+                out.extend(0u32.to_le_bytes());
+                out.extend(u64::from(bitmap).to_le_bytes());
             }
             // LOGPEN：样式，宽是一个 POINT（只用 x），颜色
             Object::Pen { style, width, color } => {

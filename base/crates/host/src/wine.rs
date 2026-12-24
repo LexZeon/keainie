@@ -89,6 +89,9 @@ pub const CALLBACK_ENUM_DISPLAY_MONITOR: u32 = 1;
 /// 参数是 `struct load_image_params`（实例、名字、类型、宽、高、标志），答一个句柄（ADR 0287）
 pub const CALLBACK_LOAD_IMAGE: u32 = 15;
 
+/// LoadSysMenu 是第几个：参数是 `struct load_sys_menu_params`（是不是 MDI 子窗口的，一个 BOOL），答从 user32 的资源里装好的菜单句柄
+pub const CALLBACK_LOAD_SYS_MENU: u32 = 16;
+
 /// `NtUserCallOneParam(菜单, 4)`：GetMenuItemCount（ADR 0310）
 pub const ONE_PARAM_GET_MENU_ITEM_COUNT: u32 = 4;
 /// `NtUserCallTwoParam(菜单, MENUINFO 在哪, 1)`：GetMenuInfo，user32 的 IsMenu 也走它（ADR 0310）
@@ -493,6 +496,8 @@ pub mod dc_attr {
     pub const MAP_MODE: usize = 60;
     pub const VIS_RECT: usize = 72;
     pub const MITER_LIMIT: usize = 88;
+    /// 画刷的原点（SetBrushOrgEx）：x、y
+    pub const BRUSH_ORIGIN: usize = 92;
     pub const WND_ORG: usize = 100;
     pub const WND_EXT: usize = 108;
     pub const VPORT_ORG: usize = 116;

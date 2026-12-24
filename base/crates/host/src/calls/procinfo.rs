@@ -14,6 +14,9 @@ const PROCESS_DEBUG_PORT: u32 = 7;
 const PROCESS_DEFAULT_HARD_ERROR_MODE: u32 = 12;
 const PROCESS_WOW64_INFORMATION: u32 = 26;
 const PROCESS_IMAGE_INFORMATION: u32 = 37;
+/// 给线程、纤程的栈留地址（编号和摆法参照 Wine 的 ProcessThreadStackAllocation、PROCESS_STACK_ALLOCATION_INFORMATION：
+/// 留多大、高位要几个 0、写回留在哪，各 8 字节）。借来的 ntdll 的 RtlCreateUserStack 用它，CreateFiber 就靠这个
+const PROCESS_THREAD_STACK_ALLOCATION: u32 = 41;
 /// 查、设线程的两类（文档「GetThreadTimes」「SetThreadDescription」；编号参照 Wine 的 ThreadTimes、ThreadNameInformation）
 const THREAD_TIMES: u32 = 1;
 /// 把每条线程里一个 TLS 槽清零（参照 Wine 的 ThreadZeroTlsCell，TlsFree 用它）
@@ -91,6 +94,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 正好 4 个字节（/hard_error_mode_long、/hard_error_mode_short 答 C0000004），读不了 C0000005（/hard_error_mode_null）
     pub(super) fn set_process(&self, a: &Arguments) -> Status {
         let class = a.get(1) as u32;
+        if class == PROCESS_THREAD_STACK_ALLOCATION {
+            return self.reserve_stack(a).err().unwrap_or(Status::SUCCESS);
+        }
         let set = || {
             if class != PROCESS_DEFAULT_HARD_ERROR_MODE {
                 return Err(unknown_class(class));
@@ -107,6 +113,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Ok(())
         };
         set().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 只留地址，提交哪几页由调的人自己来。长度不对 C0000004、读写不了 C0000005
+    fn reserve_stack(&self, a: &Arguments) -> Result<(), Status> {
+        const MEM_RESERVE: u32 = 0x2000;
+        const PAGE_READWRITE: u32 = 4;
+        if a.get(3) & 0xffff_ffff != 24 {
+            return Err(Status::INFO_LENGTH_MISMATCH);
+        }
+        let at = a.get(2);
+        let (Some(size), Some(zero_bits)) = (self.memory.read_i64(at), self.memory.read_i64(at + 8)) else {
+            return Err(Status::ACCESS_VIOLATION);
+        };
+        if !self.memory.can_write(at + 16, 8) {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        base_nt::process::check_is_this(&self.handles, a.handle(0), PROCESS_SET_INFORMATION)?;
+        let range = self.space.allocate(0, zero_bits as u64, size as u64, MEM_RESERVE, PAGE_READWRITE)?;
+        self.memory.write(at + 16, &range.start.to_le_bytes());
+        Ok(())
     }
 
     /// 查线程的这两类（`query_thread` 先问这里，不是这两类答 None）

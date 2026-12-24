@@ -15,6 +15,8 @@
 # KEAINIE_M6_OFFSET 毫秒（默认 -70）。截图用 `screencapture -l <窗口号>` 只截 osu! 的窗口（要录屏权限：只查不问，没有就答 2）。
 # 窗口放副屏（KEAINIE_BASE_SHOW_ON=1，没有副屏放主屏）；合成输入不碰真的鼠标键盘。会出声音（40 秒）。
 set -u
+# 截图里的字按英语核对：底座的界面语言平时跟着 Mac 走
+export KEAINIE_BASE_LANG=${KEAINIE_BASE_LANG:-en-US}
 base=$1 ntdll=$2 app=$3
 shots=${4:-$(pwd)/m6-shots}
 offset=${KEAINIE_M6_OFFSET:--70}

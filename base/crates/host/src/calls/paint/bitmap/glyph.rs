@@ -5,10 +5,12 @@
 //! 画出来是一个个缺字的方块。
 //!
 //! 字形号是主字体（[`crate::fonts::Chosen::main`]）里的；按字问宽和 GetTextExtentPoint32W 一样走 [`crate::fonts::Chosen::layout`]
-//! （主字体没有的字去别的字体找），每个字加起来等于一串的宽。ABC 三段：A、C 先答 0，宽全给 B（三段加起来等于字宽，
-//! 真 Windows 的 `Window/glyph_abc_*` 问的是这个；字形伸出去多少还没量）。照真 Windows 的 `Window/glyph_*`。
+//! （主字体没有的字去别的字体找），每个字加起来等于一串的宽。ABC 三段照字形的框算（真 Windows 的 `Window/outline_abc`：B 是黑框的宽，
+//! A 是它左边空多少，三段加起来等于字宽）。照真 Windows 的 `Window/glyph_*`。字的轮廓和点阵（GetGlyphOutlineW）在
+//! [`base_nt::outline`]。
 
 use base_nt::font::{self as text};
+use base_nt::outline::{self, Matrix};
 
 use super::*;
 
@@ -74,20 +76,82 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_INVALID_PARAMETER);
             return Status(0);
         };
-        let Some(widths) = self.code_widths(&dc, &codes, indices) else { return Status(0) };
-        let mut out = Vec::with_capacity(widths.len() * 12);
-        for w in widths {
-            if flags & text::ABC_INT != 0 {
-                out.extend_from_slice(&0i32.to_le_bytes());
-                out.extend_from_slice(&(w.max(0) as u32).to_le_bytes());
-                out.extend_from_slice(&0i32.to_le_bytes());
-            } else {
-                out.extend_from_slice(&0f32.to_le_bytes());
-                out.extend_from_slice(&(w as f32).to_le_bytes());
-                out.extend_from_slice(&0f32.to_le_bytes());
+        let Some(chosen) = self.font_of(&dc) else { return Status(0) };
+        let mut out = Vec::with_capacity(codes.len() * 12);
+        for code in codes {
+            let laid = chosen.layout(&[code], indices);
+            let width = self.widths(&dc, &laid).first().copied().unwrap_or(0);
+            let ink = laid.first().filter(|l| l.1 != 0 || l.2 != 0).and_then(|&(which, glyph, _)| {
+                let picked = chosen.picked(which);
+                let steps = picked.outline(glyph)?;
+                let m = picked.metrics(glyph, &steps, &Matrix::SAME);
+                Some((m.left, m.width))
+            });
+            let (a, b) = ink.unwrap_or((0, width.max(0)));
+            for v in [a, b, width - a - b] {
+                out.extend_from_slice(&if flags & text::ABC_INT != 0 {
+                    v.to_le_bytes()
+                } else {
+                    (v as f32).to_le_bytes()
+                });
             }
         }
         Status(u32::from(out.is_empty() || self.memory.write(a.get(5), &out)))
+    }
+
+    /// `NtGdiGetGlyphOutline(DC, 字, 格式, GLYPHMETRICS, 多少字节, 放的地方, MAT2, 不管转没转)`（文档「GetGlyphOutlineW」）。
+    /// 只要框的答 [`outline::Metrics::answer`]；别的没给地方答要多少字节，地方不够、格式不认得、没给 MAT2、点阵字体、没有这个字形号
+    /// 答 GDI_ERROR，错误码不动，压扁了的 MAT2 设 1003（Window/outline_wrong、outline_raster）。只看主字体，没有的字是 0 号字形
+    pub(crate) fn glyph_outline(&self, a: &Arguments) -> Status {
+        const ERROR_CAN_NOT_COMPLETE: u32 = 1003;
+        const FAILED: Status = Status(outline::GDI_ERROR);
+        let Some(dc) = self.find_dc(a.get(0)) else { return FAILED };
+        let Some(chosen) = self.font_of(&dc).filter(|c| !crate::fonts::is_raster(&c.name)) else { return FAILED };
+        let mut b = [0u8; 16];
+        if a.get(6) == 0 || !self.memory.read(a.get(6), &mut b) {
+            return FAILED;
+        }
+        let Some(matrix) = Matrix::from_bytes(&b) else {
+            self.set_last_error(ERROR_CAN_NOT_COMPLETE);
+            return FAILED;
+        };
+        let asked = a.get(2) as u32;
+        let format = asked & !(outline::GGO_GLYPH_INDEX | outline::GGO_UNHINTED);
+        let picked = &chosen.main;
+        let code = a.get(1) as u32;
+        let glyph = if asked & outline::GGO_GLYPH_INDEX != 0 { code as u16 } else { picked.face.glyph(code) };
+        if glyph >= picked.face.glyphs {
+            return FAILED;
+        }
+        let Some(steps) = picked.outline(glyph) else { return FAILED };
+        let steps = outline::transform(&steps, &matrix);
+        let metrics = picked.metrics(glyph, &steps, &matrix);
+        let needed = match format {
+            outline::GGO_METRICS => metrics.answer(),
+            _ => match outline::bytes_needed(&steps, &metrics, format).map(u32::try_from) {
+                Some(Ok(needed)) => needed,
+                _ => return FAILED,
+            },
+        };
+        let (size, buffer) = (a.get(4) as u32, a.get(5));
+        if format != outline::GGO_METRICS && size != 0 && buffer != 0 && needed != 0 {
+            if size < needed {
+                return FAILED;
+            }
+            let data = match format {
+                outline::GGO_NATIVE | outline::GGO_BEZIER => {
+                    Some(outline::polygons(&steps, format == outline::GGO_BEZIER))
+                }
+                _ => outline::bitmap(&steps, &metrics, format, picked.sized.bold),
+            };
+            if !data.is_some_and(|d| self.memory.write(buffer, &d)) {
+                return FAILED;
+            }
+        }
+        if a.get(3) != 0 && !self.memory.write(a.get(3), &metrics.to_bytes()) {
+            return FAILED;
+        }
+        Status(needed)
     }
 
     /// `NtGdiGetCharWidthW(DC, 第一个, 最后一个, 一串字, 标志, 放的地方)`（文档「GetCharWidth32W」「GetCharWidthI」

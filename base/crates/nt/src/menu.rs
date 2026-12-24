@@ -30,6 +30,8 @@ pub const MIIM_FTYPE: u32 = 0x100;
 /// fType 能存的（文档「MENUITEMINFOW」的 MFT_*）、fState 能存的（MFS_*）
 pub const TYPE_MASK: u32 = 0x6b64;
 pub const STATE_MASK: u32 = 0x108b;
+/// 默认项（粗体，双击就是选它）
+const MFS_DEFAULT: u32 = 0x1000;
 
 /// 错误码（文档「System Error Codes」）：菜单句柄不对、找不到菜单项（`menu_create_bad`、`menu_info_missing`）、快捷键表句柄不对（`accel_destroy`）
 pub const ERROR_INVALID_MENU_HANDLE: u32 = 1401;
@@ -319,6 +321,30 @@ fn destroy(slots: &mut [Slot], handle: u64, depth: usize) -> bool {
     true
 }
 
+/// 从资源里装进来的窗口菜单改成真 Windows 的样子（Window/sysmenu_overlapped、sysmenu_noclose）：普通窗口的到「关闭」为止，
+/// 每项前面的小图标，分隔条是灰的；类带 CS_NOCLOSE 的去掉「关闭」和它上面的分隔条
+pub fn as_system_menu(menu: &mut Menu, mdi: bool, no_close: bool) {
+    const SC_MINIMIZE: u32 = 0xf020;
+    const SC_MAXIMIZE: u32 = 0xf030;
+    const SC_CLOSE: u32 = 0xf060;
+    const SC_RESTORE: u32 = 0xf120;
+    // HBMMENU_POPUP_CLOSE、_RESTORE、_MAXIMIZE、_MINIMIZE
+    const PICTURES: [(u32, u64); 4] = [(SC_CLOSE, 8), (SC_RESTORE, 9), (SC_MAXIMIZE, 10), (SC_MINIMIZE, 11)];
+    menu.popup = true;
+    let close = menu.items.iter().position(|i| i.id == SC_CLOSE);
+    if let (Some(at), false) = (close, mdi) {
+        menu.items.truncate(at + 1);
+    }
+    for item in &mut menu.items {
+        item.bitmap = PICTURES.iter().find(|p| p.0 == item.id).map_or(0, |p| p.1);
+        item.state = if item.kind & MFT_SEPARATOR != 0 { MF_GRAYED | MF_DISABLED } else { 0 };
+    }
+    if let (Some(at), true) = (close, no_close) {
+        let first = if at > 0 && menu.items[at - 1].kind & MFT_SEPARATOR != 0 { at - 1 } else { at };
+        menu.items.drain(first..=at);
+    }
+}
+
 impl Icons {
     /// `NtUserCreateMenu`、`NtUserCreatePopupMenu`：一个空菜单。满了答 None
     pub fn create_menu(&self, popup: bool) -> Option<u32> {
@@ -393,6 +419,48 @@ impl Icons {
         let mut slots = self.slots();
         let Some((at, i)) = locate(&slots, handle, which, flags) else { return false };
         menu_mut(&mut slots, at).items[i].apply(change);
+        true
+    }
+
+    /// GetMenuDefaultItem（文档）：头一个默认项的位置（`by_position`）或 ID，没有答 None（Window/sysmenu_handle）。
+    /// `flags` 有 GMDI_USEDISABLED 的灰着的也算，有 GMDI_GOINTOPOPUPS 的默认项是子菜单时往里找，里头没有还是它
+    pub fn default_item(&self, handle: u64, by_position: bool, flags: u32) -> Option<u32> {
+        const GMDI_USEDISABLED: u32 = 1;
+        const GMDI_GOINTOPOPUPS: u32 = 2;
+        fn look(slots: &[Slot], handle: u64, by_position: bool, flags: u32, depth: usize) -> Option<u32> {
+            let items = &menu(slots, menu_at(slots, handle)?).items;
+            let at = items.iter().position(|i| i.state & MFS_DEFAULT != 0)?;
+            let item = &items[at];
+            if item.state & (MF_GRAYED | MF_DISABLED) != 0 && flags & GMDI_USEDISABLED == 0 {
+                return None;
+            }
+            let inside = if flags & GMDI_GOINTOPOPUPS != 0 && item.sub != 0 && depth > 0 {
+                look(slots, item.sub, by_position, flags, depth - 1)
+            } else {
+                None
+            };
+            inside.or(Some(if by_position { at as u32 } else { item.id }))
+        }
+        look(&self.slots(), handle, by_position, flags, DEPTH)
+    }
+
+    /// SetMenuDefaultItem（文档）：一个菜单只有一个默认项，`which` 是 u32::MAX 就一个也没有。没有这一项答 false
+    pub fn set_default_item(&self, handle: u64, which: u32, by_position: bool) -> bool {
+        let mut slots = self.slots();
+        let Some(at) = menu_at(&slots, handle) else { return false };
+        let items = &mut menu_mut(&mut slots, at).items;
+        let found = match which {
+            u32::MAX => None,
+            _ if by_position => Some(which as usize).filter(|&i| i < items.len()),
+            _ => items.iter().position(|i| i.id == which),
+        };
+        if found.is_none() && which != u32::MAX {
+            return false;
+        }
+        items.iter_mut().for_each(|i| i.state &= !MFS_DEFAULT);
+        if let Some(i) = found {
+            items[i].state |= MFS_DEFAULT;
+        }
         true
     }
 
@@ -822,5 +890,64 @@ mod tests {
         // 子菜单绕回自己也不会一直找下去
         let looped = |m: u64| (m == 5).then(|| vec![item(0, 5, 0)]);
         assert_eq!(command_path(5, 1, &looped), None);
+    }
+
+    /// 真 Windows 的 Window/sysmenu_overlapped、sysmenu_noclose：从资源里来的后面多一条分隔、一项「关于」
+    #[test]
+    fn system_menus_look_like_windows() {
+        let item = |id: u32| Item { id, text: Some(vec![65]), ..Item::default() };
+        let line = || Item { kind: MFT_SEPARATOR, ..Item::default() };
+        let loaded = || Menu {
+            items: vec![
+                item(0xf120),
+                item(0xf010),
+                item(0xf000),
+                item(0xf020),
+                item(0xf030),
+                line(),
+                item(0xf060),
+                line(),
+                item(61761),
+            ],
+            ..Menu::default()
+        };
+        let shape = |m: &Menu| m.items.iter().map(|i| (i.id, i.kind, i.state, i.bitmap)).collect::<Vec<_>>();
+        let mut m = loaded();
+        as_system_menu(&mut m, false, false);
+        let five = [(0xf120, 0, 0, 9), (0xf010, 0, 0, 0), (0xf000, 0, 0, 0), (0xf020, 0, 0, 11), (0xf030, 0, 0, 10)];
+        assert_eq!(shape(&m), [&five[..], &[(0, 0x800, 3, 0), (0xf060, 0, 0, 8)]].concat());
+        assert!(m.popup);
+        let mut m = loaded();
+        as_system_menu(&mut m, false, true);
+        assert_eq!(shape(&m), five);
+        let mut m = loaded();
+        as_system_menu(&mut m, true, false);
+        assert_eq!(m.items.len(), 9, "MDI 子窗口的后面还有「下一个」");
+        as_system_menu(&mut Menu::default(), false, true);
+    }
+
+    /// 默认项：没有答 None（Window/sysmenu_handle 的 default=-1），设了新的旧的就不是了
+    #[test]
+    fn one_default_item_at_a_time() {
+        let t = Icons::default();
+        let (outer, inner) = (u64::from(t.create_menu(true).unwrap()), u64::from(t.create_menu(true).unwrap()));
+        let add = |menu: u64, id: u32, sub: u64| {
+            let change = Change { mask: MIIM_ID | MIIM_SUBMENU, id, sub, ..Change::default() };
+            assert!(t.insert(menu, u32::MAX, MF_BYPOSITION, &change));
+        };
+        add(outer, 11, 0);
+        add(outer, 12, inner);
+        add(inner, 21, 0);
+        assert_eq!(t.default_item(outer, false, 0), None);
+        assert!(t.set_default_item(outer, 0, true) && t.set_default_item(outer, 12, false));
+        assert_eq!((t.default_item(outer, false, 0), t.default_item(outer, true, 0)), (Some(12), Some(1)));
+        assert_eq!(t.default_item(outer, false, 2), Some(12), "子菜单里没有默认项，还是它");
+        assert!(t.set_default_item(inner, 21, false));
+        assert_eq!(t.default_item(outer, false, 2), Some(21));
+        assert_eq!(t.enable(outer, 12, MF_GRAYED), Some(0));
+        assert_eq!((t.default_item(outer, false, 0), t.default_item(outer, false, 1)), (None, Some(12)));
+        assert!(!t.set_default_item(outer, 99, false) && !t.set_default_item(outer, 9, true));
+        assert!(t.set_default_item(outer, u32::MAX, false));
+        assert_eq!(t.default_item(outer, false, 1), None);
     }
 }

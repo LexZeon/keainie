@@ -394,6 +394,11 @@ static void where(const char *name)
 #include "w_hook.h"
 #include "w_nearest.h"
 #include "w_numfmt.h"
+#include "w_fontlist.h"
+#include "w_sysmenu.h"
+#include "w_async.h"
+#include "w_outline.h"
+#include "w_again.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -552,6 +557,11 @@ int main(void)
     probe_hook();
     probe_nearest();
     probe_numfmt();
+    probe_fontlist();
+    probe_sysmenu();
+    probe_async();
+    probe_outline();
+    probe_again();
     printf("END\tok\n");
     return 0;
 }

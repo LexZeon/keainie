@@ -31,6 +31,7 @@ pub const WS_DLGFRAME: u32 = 0x0040_0000;
 pub const WS_THICKFRAME: u32 = 0x0004_0000;
 /// 文档「Window Styles」：标题栏上有窗口菜单（关闭按钮）；最小化、最大化按钮要和它一起才有
 pub const WS_SYSMENU: u32 = 0x0008_0000;
+pub const WS_EX_MDICHILD: u32 = 0x40;
 pub const WS_MINIMIZEBOX: u32 = 0x0002_0000;
 pub const WS_MAXIMIZEBOX: u32 = 0x0001_0000;
 pub const WS_DISABLED: u32 = 0x0800_0000;
@@ -369,6 +370,10 @@ pub struct Window {
     pub instance: u64,
     /// 菜单，子窗口是它的号
     pub menu: u64,
+    /// 窗口菜单（文档「GetSystemMenu」）：头一回有人要才建，0 是还没建
+    pub system_menu: u64,
+    /// 正闪着（FlashWindowEx 叫过、还没叫停）
+    pub flashing: bool,
     /// 哪条线程建的
     pub thread: u64,
     /// 窗口的文字（标题），不带结尾的 0
@@ -1031,6 +1036,8 @@ mod tests {
             props: Vec::new(),
             help_id: 0,
             scroll: None,
+            system_menu: 0,
+            flashing: false,
         }
     }
 

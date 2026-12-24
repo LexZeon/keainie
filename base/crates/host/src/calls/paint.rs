@@ -15,7 +15,9 @@ use std::sync::PoisonError;
 
 use base_nt::gdi::Object as GdiObject;
 use base_nt::metrics::Rect;
-use base_nt::paint::{intersect, is_empty, offset, pixel, uses_pattern, uses_source, Fill, Frames, Surface};
+use base_nt::paint::{
+    intersect, is_empty, offset, pixel, uses_pattern, uses_source, Brush, Fill, Frames, Surface, Tile,
+};
 
 use super::*;
 
@@ -87,6 +89,8 @@ pub(super) struct State {
     bitmaps: std::sync::Mutex<HashMap<u32, bitmap::Held>>,
     /// 表里第几项 → 区域的形状（ADR 0289）
     regions: std::sync::Mutex<HashMap<u32, base_nt::region::Region>>,
+    /// 表里第几项 → 图案画刷的图案，是不是单色的（单色的画的时候才照 DC 的文字、背景颜色上色）
+    tiles: std::sync::Mutex<HashMap<u32, (std::sync::Arc<Tile>, bool)>>,
     /// DC 表里第几项 → 它的裁剪和存起来的几份（[`clip::Clipping`]）
     clips: std::sync::Mutex<HashMap<u32, clip::Clipping>>,
 }
@@ -465,18 +469,67 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if background == 0 {
             return 0;
         }
-        let color = if background <= COLOR_MAX_PLUS_ONE {
-            Some(base_nt::metrics::system_color(background as i32 - 1))
+        let Some(dc) = self.find_dc(hdc) else { return 1 };
+        let brush = if background <= COLOR_MAX_PLUS_ONE {
+            Some(Brush::Color(pixel(base_nt::metrics::system_color(background as i32 - 1))))
         } else {
-            self.brush_color(background as u32, None)
+            let color = self.brush_color(background as u32, None).map(|color| Brush::Color(pixel(color)));
+            color.or_else(|| self.tiled(background as u32, &dc))
         };
-        if let (Some(dc), Some(color)) = (self.find_dc(hdc), color) {
+        if let Some(brush) = brush {
             // 客户区在这个 DC 里的位置（整个窗口的 DC 要挪一下）
             if let (Some(((x, y), _)), Some(client)) = (self.dc_place(&dc), self.windows.with(hwnd, |w| w.client)) {
-                self.fill_on(&dc, offset(&client, -x, -y), Fill::Color(color));
+                self.brush_on(&dc, offset(&client, -x, -y), &brush, 0xf0);
             }
         }
         1
+    }
+
+    /// 图案画刷在 `dc` 上铺的样子：左上角照 DC 的画刷原点（Window/pattern_part、pattern_moved），单色图案 0 的位用文字颜色、
+    /// 1 的位用背景颜色（Window/pattern_mono）。不是图案画刷答 None
+    fn tiled(&self, brush: u32, dc: &Dc) -> Option<Brush> {
+        let (tile, mono) =
+            self.paint.tiles.lock().unwrap_or_else(PoisonError::into_inner).get(&(brush & 0xffff)).cloned()?;
+        // 表里那一项换了别的对象的不算
+        if !matches!(self.object_of(brush)?.0, GdiObject::Pattern { .. }) {
+            return None;
+        }
+        let tile = if mono {
+            let text = pixel(self.attr_color(dc, crate::wine::dc_attr::TEXT_COLOR));
+            let back = pixel(self.attr_color(dc, crate::wine::dc_attr::BACKGROUND_COLOR));
+            let pixels = tile.pixels.iter().map(|p| if p & 0x00ff_ffff == 0 { text } else { back }).collect();
+            std::sync::Arc::new(Tile { pixels, ..*tile })
+        } else {
+            tile
+        };
+        let org = |at: usize| self.attr_color(dc, crate::wine::dc_attr::BRUSH_ORIGIN + at) as i32;
+        Some(Brush::Tiled(tile, org(0), org(4)))
+    }
+
+    /// 画刷在 `dc` 上涂的是什么；空画刷、认不得的答 None
+    fn brush_of(&self, brush: u32, dc: &Dc) -> Option<Brush> {
+        let color = self.brush_color(brush, Some(dc)).map(|color| Brush::Color(pixel(color)));
+        color.or_else(|| self.tiled(brush, dc))
+    }
+
+    /// 用画刷照光栅操作（不要来源的）涂 `rect`（DC 坐标），裁剪照算
+    fn brush_on(&self, dc: &Dc, rect: Rect, brush: &Brush, rop: u8) {
+        let from = match brush {
+            Brush::Color(_) => (0, 0),
+            // 图案照设备坐标对齐：先看裁剩下的那块从哪儿起
+            Brush::Tiled(..) => {
+                let Some((_, (x, y), bounds)) = self.pixels_of(dc) else { return };
+                Self::device_of(dc, (x, y), &intersect(&offset(&rect, x, y), &bounds))
+            }
+        };
+        self.paint_on(dc, rect, |surface, at| {
+            surface.brush(at, &[], brush, from, rop);
+        });
+    }
+
+    /// `r`（画的那块像素的坐标）左上角在 DC 的设备坐标里是哪儿；`to` 是 [`Self::pixels_of`] 答的偏移（带着挪过的原点，图案不跟它走）
+    fn device_of(dc: &Dc, to: (i32, i32), r: &Rect) -> (i32, i32) {
+        (r.left - to.0.wrapping_sub(dc.shift.0), r.top - to.1.wrapping_sub(dc.shift.1))
     }
 
     /// 画刷的颜色：实心的答颜色（DC 画刷答 DC 属性里的），空画刷、认不得的答 None
@@ -942,15 +995,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.not_done("NtGdiPatBlt", a.get(5) as u32, Some("要来源的光栅操作"));
             return Status(0);
         }
-        let pattern = if uses_pattern(rop) {
-            let Some(color) = self.brush_color(dc.brush, Some(&dc)) else { return Status(1) };
-            pixel(color)
+        let brush = if uses_pattern(rop) {
+            let Some(brush) = self.brush_of(dc.brush, &dc) else { return Status(1) };
+            brush
         } else {
-            0
+            Brush::Color(0)
         };
-        self.paint_on(&dc, Rect { left: x0, top: y0, right: x1, bottom: y1 }, |surface, r| {
-            surface.blt(r, &[], pattern, rop);
-        });
+        self.brush_on(&dc, Rect { left: x0, top: y0, right: x1, bottom: y1 }, &brush, rop);
         Status(1)
     }
 

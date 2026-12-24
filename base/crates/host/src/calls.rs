@@ -120,6 +120,7 @@ const ATTRIBUTE_HANDLE_LIST: u64 = 0x2_000b;
 /// 号码照 Wine 的 include/winternl.h 的 PROCESS_CREATE_FLAGS_INHERIT_HANDLES
 const INHERIT_HANDLES: u32 = 0x4;
 mod alert;
+mod apc;
 mod arrange;
 mod console;
 mod cursor;
@@ -132,11 +133,13 @@ mod menu;
 mod procinfo;
 mod raw;
 mod scroll;
+mod session;
 mod track;
 
 /// NtQueryObject 的第 1 类（文档「NtQueryObject」的 ObjectNameInformation）
 const OBJECT_NAME_INFORMATION: u32 = 1;
 mod keyed;
+mod keys;
 mod monitor;
 mod paint;
 mod params;
@@ -167,9 +170,11 @@ pub struct AfterCall {
     pub exit: Option<u32>,
     /// 答的值的高 32 位（[`wide`]，ADR 0280）：win32u 有的调用答的是 64 位的（窗口过程、GWLP_USERDATA 这些）
     pub high: u32,
+    /// 回程序以前先跑排给这条线程的调用（[`apc`]：能被叫醒的等待、NtTestAlert、NtContinue 说的，确实有排着的）
+    pub apcs: bool,
 }
 
-const NOTHING_AFTER: AfterCall = AfterCall { exit: None, high: 0 };
+const NOTHING_AFTER: AfterCall = AfterCall { exit: None, high: 0, apcs: false };
 
 thread_local! {
     static AFTER_CALL: std::cell::Cell<AfterCall> = const { std::cell::Cell::new(NOTHING_AFTER) };
@@ -632,12 +637,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtTerminateThread" => Self::terminate_thread,
             "NtDuplicateObject" => Self::duplicate_object,
             "NtContinue" => Self::continue_from,
+            "NtContinueEx" => Self::continue_from_ex,
+            "NtQueueApcThread" => Self::queue_apc_thread,
+            "NtQueueApcThreadEx" => Self::queue_apc_thread_ex,
+            "NtQueueApcThreadEx2" => Self::queue_apc_thread_ex2,
+            "NtTestAlert" => Self::test_alert,
             "NtCallbackReturn" => Self::callback_return,
             "NtCreateSection" => Self::create_section,
             "NtFreeVirtualMemory" => Self::free_memory,
             "NtGetNlsSectionPtr" => Self::get_nls_section,
             "NtInitializeNlsFiles" => Self::initialize_nls,
             "NtQueryDefaultLocale" => Self::query_default_locale,
+            "NtQueryDefaultUILanguage" | "NtQueryInstallUILanguage" => Self::query_ui_language,
+            "NtSetThreadExecutionState" => Self::set_execution_state,
             "NtSetDefaultLocale" => Self::set_default_locale,
             "NtMapViewOfSection" => Self::map_view,
             "NtOpenDirectoryObject" => Self::open_directory,
@@ -700,6 +712,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtSetValueKey" => Self::set_value_key,
             "NtQueryValueKey" => Self::query_value_key,
             "NtDeleteKey" => Self::delete_key,
+            "NtDeleteValueKey" => Self::delete_value_key,
+            "NtRenameKey" => Self::rename_key,
+            "NtNotifyChangeKey" => Self::notify_change_key,
+            "NtNotifyChangeMultipleKeys" => Self::notify_change_multiple_keys,
+            "NtSignalAndWaitForSingleObject" => Self::signal_and_wait,
             "NtEnumerateKey" => Self::enumerate_key,
             "NtEnumerateValueKey" => Self::enumerate_value_key,
             "NtQueryKey" => Self::query_key,
@@ -747,6 +764,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserRemoveMenu" => Self::remove_menu,
             "NtUserDeleteMenu" => Self::delete_menu,
             "NtUserSetMenu" => Self::set_menu,
+            "NtUserGetSystemMenu" => Self::system_menu,
+            "NtUserSetMenuDefaultItem" => Self::set_menu_default_item,
+            "NtUserFlashWindowEx" => Self::flash_window,
+            "NtUserGetCaretBlinkTime" => Self::caret_blink_time,
+            "NtUserSetCaretBlinkTime" => Self::set_caret_blink_time,
             "NtUserGetMenuBarInfo" => Self::get_menu_bar_info,
             "NtUserEndMenu" => Self::end_menu,
             "NtUserDrawMenuBar" => Self::draw_menu_bar_call,
@@ -896,6 +918,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtGdiTransformPoints" => Self::transform_points,
             // 内存 DC、位图、BitBlt（ADR 0281）
             "NtGdiCreateSolidBrush" => Self::create_solid_brush,
+            "NtGdiCreatePatternBrushInternal" => Self::create_pattern_brush,
+            "NtGdiEnumFonts" => Self::enum_fonts,
             "NtGdiCreateCompatibleDC" => Self::create_compatible_dc,
             "NtGdiCreateCompatibleBitmap" => Self::create_compatible_bitmap,
             "NtGdiCreateBitmap" => Self::create_bitmap,
@@ -925,6 +949,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtGdiGetTextExtentExW" => Self::text_extent,
             "NtGdiGetGlyphIndicesW" => Self::glyph_indices,
             "NtGdiGetCharABCWidthsW" => Self::char_abc_widths,
+            "NtGdiGetGlyphOutline" => Self::glyph_outline,
             "NtGdiGetCharWidthW" => Self::char_widths,
             "NtGdiGetTextCharsetInfo" => Self::text_charset_info,
             "NtGdiGetFontData" => Self::font_data,
@@ -1472,6 +1497,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return Err(Status::ACCESS_VIOLATION);
             }
             let key = self.registry.open(name.start.as_ref(), &name.text, name.flags)?;
+            self.fill_fonts(&key);
             self.put_key(a.get(0), key, a.get(1) as u32, name.flags);
             Ok(())
         };
@@ -1494,6 +1520,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             };
             let (key, disposition) =
                 self.registry.create(name.start.as_ref(), &name.text, &class, name.flags, a.get(5) as u32)?;
+            self.fill_fonts(&key);
             self.put_key(a.get(0), key, a.get(1) as u32, name.flags);
             if disposition_at != 0 {
                 self.memory.write(disposition_at, &disposition.to_le_bytes());
@@ -1501,6 +1528,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Ok(())
         };
         create().err().unwrap_or(Status::SUCCESS)
+    }
+    /// 头一回有程序打开登记字体的那把键：把字体填进去。几百条，用不上的进程不用等它认字体
+    fn fill_fonts(&self, key: &Key) {
+        const REG_SZ: u32 = 1;
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        if ONCE.is_completed() || !key.is_fonts() {
+            return;
+        }
+        ONCE.call_once(|| {
+            let wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+            let value = |(name, file): (String, String)| {
+                let data = wide(&file).into_iter().chain([0]).flat_map(u16::to_le_bytes).collect();
+                (wide(&name), REG_SZ, data)
+            };
+            key.fill(crate::fonts::registered().into_iter().map(value).collect());
+        });
     }
     /// 键的 OBJECT_ATTRIBUTES：整个是空的 C0000005（NtOpenKeyEx/null_attributes，和打开目录的 C000000D 不一样）；
     /// 根句柄要指着键（不是 C0000024，没问过）。名字的指针是空的当空名字。
@@ -1517,7 +1560,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
     fn put_key(&self, at: u64, key: Arc<Key>, access: u32, flags: u32) {
         let flags = HandleFlags::from_attributes(flags);
-        let handle = self.handles.insert_with(Object::Key(key), registry::specific_access(access), flags, None);
+        let open = Object::Key(Arc::new(registry::OpenKey::new(key)));
+        let handle = self.handles.insert_with(open, registry::specific_access(access), flags, None);
         self.memory.write(at, &handle.to_ne_bytes());
     }
     /// 文档「ZwSetValueKey」的 6 个参数：键、值的名字（UNICODE_STRING）、序号（不用）、类型、数据、多长。要 KEY_SET_VALUE。
@@ -1695,7 +1739,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if !self.memory.can_write(at, 8) || !self.memory.can_write(lcid, 4) {
                 return Err(Status::ACCESS_VIOLATION);
             }
-            self.memory.write(lcid, &crate::nls::DEFAULT_LCID.to_ne_bytes());
+            self.memory.write(lcid, &u32::from(crate::nls::own_language()).to_ne_bytes());
             let view = self.map_nls("locale.nls")?;
             self.memory.write(at, &view.start.to_ne_bytes());
             Ok(())
@@ -1704,7 +1748,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 文档「ZwQueryDefaultLocale」的 2 个参数：要用户的（TRUE）还是系统的、放 LCID 的地方。
-    /// 没设过答 [`crate::nls::DEFAULT_LCID`]（和 NtInitializeNlsFiles 给的一样；真 Windows 的 NtQueryDefaultLocale/*）
+    /// 没设过答 [`crate::nls::own_language`]（和 NtInitializeNlsFiles 给的一样；真 Windows 的 NtQueryDefaultLocale/*）
     fn query_default_locale(&self, a: &Arguments) -> Status {
         let lcid = crate::nls::default_locale(a.get(0) as u8 != 0);
         if self.memory.write(a.get(1), &lcid.to_le_bytes()) {
@@ -1727,15 +1771,41 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.map_read_only(file)
     }
 
-    /// 没有公开文档（ADR 0167）。2 个参数：CONTEXT 的地址、要不要先处理 APC（底座还没有 APC，不用管）。
+    /// 没有公开文档（ADR 0167）。2 个参数：CONTEXT 的地址、要不要先跑排给这条线程的调用（跑完再照这一份接着执行）。
     /// 照它接着执行，不回来：这里只查、记下；回到 Windows 那一侧以后由线程换寄存器、跳过去（`resume`）。
+    /// 排队的调用跑完也从这里回去，和别的一样办
     fn continue_from(&self, a: &Arguments) -> Status {
+        self.continue_at(a.get(0), a.get(1) as u8 != 0)
+    }
+
+    /// 第二个参数是 KCONTINUE_ARGUMENT 的地址（Wine 的 winternl.h）：第 4 个字节起的标志里 1 是先看有没有排着的调用。
+    /// 太小的值不是地址，和 NtContinue 一样当 BOOLEAN（Wine 的 ntdll 也这样分）
+    fn continue_from_ex(&self, a: &Arguments) -> Status {
+        const TEST_ALERT: u32 = 1;
+        let argument = a.get(1);
+        let alert = match argument {
+            0..=0xff => argument != 0,
+            at => {
+                let mut flags = [0u8; 4];
+                if !self.memory.read(at.wrapping_add(4), &mut flags) {
+                    return Status::ACCESS_VIOLATION;
+                }
+                u32::from_le_bytes(flags) & TEST_ALERT != 0
+            }
+        };
+        self.continue_at(a.get(0), alert)
+    }
+
+    fn continue_at(&self, at: u64, alert: bool) -> Status {
         let mut context = Box::new(crate::resume::Context([0; base_nt::context::SIZE]));
-        if !self.memory.read(a.get(0), &mut context.0) {
+        if !self.memory.read(at, &mut context.0) {
             return Status::ACCESS_VIOLATION;
         }
         if let Err(status) = base_nt::context::prepare_to_continue(&mut context.0) {
             return status;
+        }
+        if alert {
+            Self::run_apcs();
         }
         crate::resume::request(context);
         Status::SUCCESS
@@ -2191,14 +2261,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 从端口拿最多 `most` 个包，没有就等：`timeout_at` 是放 LARGE_INTEGER 的地方，0 是一直等。
     /// 等到时间还没有答 102（IoCompletion/empty_now、empty_wait）
-    fn take_packets(&self, port: &Port, most: usize, timeout_at: u64) -> Result<Vec<Packet>, Status> {
+    /// `alertable`：睡着时排给这条线程的调用也叫得醒（[`Self::alerted`]）
+    fn take_packets(&self, port: &Port, most: usize, timeout_at: u64, alertable: u64) -> Result<Vec<Packet>, Status> {
         let timeout = match timeout_at {
             0 => None,
             at => Some(self.memory.read_i64(at).ok_or(Status::ACCESS_VIOLATION)?),
         };
         let until = timeout.map(|value| wait::left(value, now).map(|left| std::time::Instant::now() + left));
+        let keys = Self::with_apcs(alertable, vec![wait::key_of(port)]);
         loop {
             let seen = wait::generation();
+            if let Some(status) = Self::alerted(alertable) {
+                return Err(status);
+            }
             let got = port.take(most);
             if !got.is_empty() {
                 return Ok(got);
@@ -2206,8 +2281,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             match until {
                 Some(None) => return Err(Status::TIMEOUT),
                 Some(Some(until)) if std::time::Instant::now() >= until => return Err(Status::TIMEOUT),
-                Some(until) => wait::wait_for_change_on(seen, until, &[wait::key_of(port)]),
-                None => wait::wait_for_change_on(seen, None, &[wait::key_of(port)]),
+                Some(until) => wait::wait_for_change_on(seen, until, &keys),
+                None => wait::wait_for_change_on(seen, None, &keys),
             }
         }
     }
@@ -2216,7 +2291,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn remove_io_completion(&self, a: &Arguments) -> Status {
         let remove = || {
             let port = self.port(a.handle(0), wait::SYNCHRONIZE | completion::IO_COMPLETION_MODIFY_STATE)?;
-            let packet = self.take_packets(&port, 1, a.get(4))?[0];
+            let packet = self.take_packets(&port, 1, a.get(4), 0)?[0];
             if !self.memory.write(a.get(1), &packet.key.to_le_bytes())
                 || !self.memory.write(a.get(2), &packet.value.to_le_bytes())
                 || !self.memory.write(a.get(3), &packet.io_status())
@@ -2229,7 +2304,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// NtRemoveIoCompletionEx 的 6 个参数：端口、FILE_IO_COMPLETION_INFORMATION 的表、表有几格、放拿了几个的地方、放超时的地方、
-    /// 能不能被叫醒（APC 还没做，不管）（GetQueuedCompletionStatusEx）。等到时间也写拿了 0 个（IoCompletion/ex_empty）
+    /// 能不能被叫醒（GetQueuedCompletionStatusEx）。等到时间也写拿了 0 个（IoCompletion/ex_empty）
     fn remove_io_completion_ex(&self, a: &Arguments) -> Status {
         let remove = || {
             let port = self.port(a.handle(0), wait::SYNCHRONIZE | completion::IO_COMPLETION_MODIFY_STATE)?;
@@ -2237,7 +2312,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if most == 0 {
                 return Err(Status::INVALID_PARAMETER);
             }
-            let got = match self.take_packets(&port, most, a.get(4)) {
+            let got = match self.take_packets(&port, most, a.get(4), a.get(5)) {
                 Ok(got) => got,
                 Err(status) => {
                     self.memory.write(a.get(3), &0u32.to_le_bytes());
@@ -2820,6 +2895,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 if matches!(found, base_nt::gdi::Object::Region { .. }) {
                     self.forget_region(handle);
                 }
+                if matches!(found, base_nt::gdi::Object::Pattern { .. }) {
+                    self.forget_tile(handle);
+                }
                 let removed = self
                     .gdi
                     .lock()
@@ -3198,6 +3276,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         let thread = base_nt::thread::Thread::current().map_or(0, |t| t.id());
         let window = Window {
+            system_menu: 0,
+            flashing: false,
             class: class.atom,
             procedure: class.fields.procedure,
             ansi: class.ansi,
@@ -3232,7 +3312,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         let gone = || self.windows.full(u64::from(hwnd)).is_none();
         let fail = || {
-            self.windows.remove(u64::from(hwnd));
+            self.remove_window(hwnd);
             Status(0)
         };
 
@@ -3472,6 +3552,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         const ERROR_INVALID_PARAMETER: u32 = 87;
         const ERROR_INVALID_HANDLE: u32 = 6;
         const MWMO_WAITALL: u32 = 0x1;
+        const MWMO_ALERTABLE: u32 = 0x2;
         const MWMO_INPUTAVAILABLE: u32 = 0x4;
         const INFINITE: u32 = u32::MAX;
         let (count, list, timeout, mask, flags) =
@@ -3498,6 +3579,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let me = Self::thread_id();
         loop {
             let seen = wait::generation();
+            if let Some(status) = Self::alerted(u64::from(flags & MWMO_ALERTABLE)) {
+                return status;
+            }
             if let Some(index) = many.as_ref().and_then(|many| many.check()) {
                 return Status(index);
             }
@@ -5094,7 +5178,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// Mac 那一半关掉（放了锁再关：关要等主线程）
     fn forget_window(&self, hwnd: u32) {
         self.drop_props(hwnd);
-        self.windows.remove(u64::from(hwnd));
+        self.remove_window(hwnd);
         for queue in self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values_mut() {
             queue.forget_window(hwnd);
         }
@@ -5104,6 +5188,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if mac.is_some() {
             drop(mac);
             self.check_covering();
+        }
+    }
+
+    /// 从窗口表拿掉，连它的窗口菜单（GetSystemMenu 建的，Window/sysmenu_gone）：子窗口跟着父窗口没的、线程结束时没的、
+    /// 建到一半不建了的都走这里
+    fn remove_window(&self, hwnd: u32) {
+        let menu = self.windows.remove(u64::from(hwnd)).map_or(0, |w| w.system_menu);
+        if menu != 0 {
+            self.icons.destroy_menu(menu);
         }
     }
 
@@ -6198,16 +6291,46 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         info::performance_counter(&self.memory, a.get(0), a.get(1), counter())
     }
 
-    /// 文档「ZwWaitForSingleObject」的 3 个参数：句柄、能不能被叫醒（底座还没有 APC，不管）、放超时的地方。
+    /// 文档「ZwWaitForSingleObject」的 3 个参数：句柄、能不能被叫醒（[`Self::alerted`]）、放超时的地方。
     /// 没触发就睡，等到有东西变了（事件触发、线程结束，[`wait::changed`]）再看一遍，到了时间答超时（ADR 0194）。
     /// 只剩这一条线程在跑时，一直等就是谁也不会来触发：说一句，答 NOT_IMPLEMENTED，不让整个进程卡死（底座还没有定时器、APC）。
     fn wait_for_single_object(&self, a: &Arguments) -> Status {
+        self.wait_for_one(a.handle(0), a.get(1), a.get(2))
+    }
+
+    /// 文档「SignalObjectAndWait」：触发第一个（事件、信号量放一个、互斥体放开），再等第二个；能不能被叫醒、放超时的地方。
+    /// 两步中间别的线程看得见（文档说不保证是一步做完的）
+    fn signal_and_wait(&self, a: &Arguments) -> Status {
+        let signal = a.handle(0);
+        let opened = match self.handles.get(signal) {
+            Ok(opened) => opened.object,
+            Err(status) => return status,
+        };
+        let signalled = match opened {
+            Object::Semaphore(_) => wait::release_semaphore(&self.handles, signal, 1).map(|_| ()),
+            Object::Mutant(_) => wait::release_mutant(&self.handles, signal).map(|_| ()),
+            _ => wait::set_event(&self.handles, signal).map(|_| ()),
+        };
+        match signalled {
+            Ok(()) => self.wait_for_one(a.handle(1), a.get(2), a.get(3)),
+            Err(status) => status,
+        }
+    }
+
+    fn wait_for_one(&self, object: Handle, alertable: u64, timeout_at: u64) -> Status {
         let mut until = None;
         // 睡着时只等这一样变（[`wait::changed_at`]，v5-25）；头一回要睡时才问
         let mut keys = None;
         loop {
             let seen = wait::generation();
-            match wait::wait_for_single(&self.handles, &self.memory, a.handle(0), a.get(2), now) {
+            // 排着的先跑，等的东西好没好都不看、也不拿走（Window/apc_ready、apc_auto）；句柄不对的先答不对（没问过）。
+            // 不能被叫醒的不去查这一遍句柄：多 16 纳秒，等一个已经好了的一共才 76
+            if alertable as u8 != 0 && (object < 0 || self.handles.get(object).is_ok()) {
+                if let Some(status) = Self::alerted(alertable) {
+                    return status;
+                }
+            }
+            match wait::wait_for_single(&self.handles, &self.memory, object, timeout_at, now) {
                 Wait::Done(status) => {
                     if status == Status::NOT_IMPLEMENTED && crate::verbose() {
                         eprintln!("底座：NtWaitForSingleObject 还不会等这种东西");
@@ -6220,16 +6343,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                         return Status::TIMEOUT;
                     }
                     // 等的是计时器：到点时醒来看（ADR 0292）
-                    let keys = keys.get_or_insert_with(|| wait::key(&self.handles, a.handle(0)));
-                    wait::wait_for_change_on(
-                        seen,
-                        wait::earlier(Some(until), wait::due(&self.handles, a.handle(0))),
-                        keys,
-                    );
+                    let keys = keys.get_or_insert_with(|| Self::with_apcs(alertable, wait::key(&self.handles, object)));
+                    wait::wait_for_change_on(seen, wait::earlier(Some(until), wait::due(&self.handles, object)), keys);
                 }
                 // 计时器设了：到点会触发（ADR 0292）
-                Wait::Forever if let Some(due) = wait::due(&self.handles, a.handle(0)) => {
-                    let keys = keys.get_or_insert_with(|| wait::key(&self.handles, a.handle(0)));
+                Wait::Forever if let Some(due) = wait::due(&self.handles, object) => {
+                    let keys = keys.get_or_insert_with(|| Self::with_apcs(alertable, wait::key(&self.handles, object)));
                     wait::wait_for_change_on(seen, Some(due), keys);
                 }
                 // 子进程还在的话，它结束时会触发（ADR 0211）
@@ -6242,14 +6361,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     return Status::NOT_IMPLEMENTED;
                 }
                 Wait::Forever => {
-                    let keys = keys.get_or_insert_with(|| wait::key(&self.handles, a.handle(0)));
+                    let keys = keys.get_or_insert_with(|| Self::with_apcs(alertable, wait::key(&self.handles, object)));
                     wait::wait_for_change_on(seen, None, keys);
                 }
             }
         }
     }
 
-    /// 5 个参数：几个、句柄表在哪、等的方式、能不能被叫醒（底座还没有 APC，不管）、放超时的地方（文档「WaitForMultipleObjects」，
+    /// 5 个参数：几个、句柄表在哪、等的方式、能不能被叫醒（[`Self::alerted`]）、放超时的地方（文档「WaitForMultipleObjects」，
     /// 参数的样子照 Wine 的 winternl.h，是线索，以第四十五批真 Windows 的答案为准）。查参数、等到没有见 [`wait::many`]；
     /// 怎么等和 [`Self::wait_for_single_object`] 一样：没等到就睡，有东西变了再看一遍，到了时间答超时。
     fn wait_for_multiple_objects(&self, a: &Arguments) -> Status {
@@ -6263,6 +6382,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut keys = None;
         loop {
             let seen = wait::generation();
+            if let Some(status) = Self::alerted(a.get(3)) {
+                return status;
+            }
             if let Some(index) = many.check() {
                 // STATUS_WAIT_0 加上第几个
                 return Status(index);
@@ -6275,9 +6397,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Some(Some(until)) => wait::wait_for_change_on(
                     seen,
                     wait::earlier(Some(until), due),
-                    keys.get_or_insert_with(|| many.keys()),
+                    keys.get_or_insert_with(|| Self::with_apcs(a.get(3), many.keys())),
                 ),
-                None if due.is_some() => wait::wait_for_change_on(seen, due, keys.get_or_insert_with(|| many.keys())),
+                None if due.is_some() => wait::wait_for_change_on(
+                    seen,
+                    due,
+                    keys.get_or_insert_with(|| Self::with_apcs(a.get(3), many.keys())),
+                ),
                 // 子进程还在的话，它结束时会触发（ADR 0211）
                 None if nobody_can_signal(seen) => {
                     if crate::verbose() {
@@ -6285,7 +6411,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     }
                     return Status::NOT_IMPLEMENTED;
                 }
-                None => wait::wait_for_change_on(seen, None, keys.get_or_insert_with(|| many.keys())),
+                None => wait::wait_for_change_on(
+                    seen,
+                    None,
+                    keys.get_or_insert_with(|| Self::with_apcs(a.get(3), many.keys())),
+                ),
             }
         }
     }
@@ -6358,6 +6488,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 两个参数：能不能被叫醒（BOOLEAN，底座没有谁会来叫醒，不看）、放睡多久的地方（ADR 0181）
     fn delay_execution(&self, a: &Arguments) -> Status {
         match wait::delay(&self.memory, a.get(1), now) {
+            Ok(delay) if a.get(0) as u8 != 0 => Self::alertable_delay(delay),
             Ok(Delay::Sleep(time)) => {
                 crate::clock::sleep(time);
                 Status::SUCCESS
@@ -7285,7 +7416,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (opened, to) = file::rename(&self.handles, &self.memory, call)?;
         if to.root == 0 && !to.name.is_empty() && !to.name.contains(&u16::from(b'\\')) {
             let name = String::from_utf16(&to.name).map_err(|_| Status::OBJECT_NAME_INVALID)?;
-            return crate::files::rename(&opened, crate::files::beside(&opened, &name)?, &to.name, to.replace);
+            let place = crate::files::beside(&opened, &name)?;
+            return crate::files::rename(&self.drives, &opened, place, &to.name, to.replace);
         }
         let name = Name { root: to.root, text: Some(to.name), flags: base_nt::names::OBJ_CASE_INSENSITIVE };
         let path = match base_nt::dos::parse(&name)? {
@@ -7298,7 +7430,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Err(status) if status == Status::DELETE_PENDING && !to.replace => Err(Status::OBJECT_NAME_COLLISION),
             other => other,
         }?;
-        crate::files::rename(&opened, place, &last, to.replace)
+        crate::files::rename(&self.drives, &opened, place, &last, to.replace)
     }
 }
 

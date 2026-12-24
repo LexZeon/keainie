@@ -310,11 +310,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     // ---------- 区域画出来 ----------
 
     /// 在 DC 上把区域（逻辑坐标）每个矩形照光栅操作涂一遍；裁剪照算
-    fn paint_region(&self, dc: &Dc, region: &Region, pattern: u32, rop: u8) {
+    fn paint_region(&self, dc: &Dc, region: &Region, brush: &Brush, rop: u8) {
         for r in region.rects() {
-            self.paint_on(dc, *r, |surface, at| {
-                surface.blt(at, &[], pattern, rop);
-            });
+            self.brush_on(dc, *r, brush, rop);
         }
     }
 
@@ -322,11 +320,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(crate) fn fill_rgn(&self, a: &Arguments) -> Status {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
         let Some(region) = self.region_of(a.get(1) as u32) else { return Status(0) };
-        let Some(color) = self.brush_color(a.get(2) as u32, Some(&dc)) else {
-            self.not_done("NtGdiFillRgn", 1, Some("不是实心的画刷"));
+        let Some(brush) = self.brush_of(a.get(2) as u32, &dc) else {
+            self.not_done("NtGdiFillRgn", 1, Some("空画刷或者没做的画刷"));
             return Status(0);
         };
-        self.paint_region(&dc, &region, pixel(color), 0xf0);
+        self.paint_region(&dc, &region, &brush, 0xf0);
         Status(1)
     }
 
@@ -334,12 +332,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(crate) fn frame_rgn(&self, a: &Arguments) -> Status {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
         let Some(region) = self.region_of(a.get(1) as u32) else { return Status(0) };
-        let Some(color) = self.brush_color(a.get(2) as u32, Some(&dc)) else {
-            self.not_done("NtGdiFrameRgn", 1, Some("不是实心的画刷"));
+        let Some(brush) = self.brush_of(a.get(2) as u32, &dc) else {
+            self.not_done("NtGdiFrameRgn", 1, Some("空画刷或者没做的画刷"));
             return Status(0);
         };
         let frame = region.frame(Self::arg_i32(a, 3).max(0), Self::arg_i32(a, 4).max(0));
-        self.paint_region(&dc, &frame, pixel(color), 0xf0);
+        self.paint_region(&dc, &frame, &brush, 0xf0);
         Status(1)
     }
 
@@ -347,7 +345,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(crate) fn invert_rgn(&self, a: &Arguments) -> Status {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
         let Some(region) = self.region_of(a.get(1) as u32) else { return Status(0) };
-        self.paint_region(&dc, &region, 0, 0x55);
+        self.paint_region(&dc, &region, &Brush::Color(0), 0x55);
         Status(1)
     }
 

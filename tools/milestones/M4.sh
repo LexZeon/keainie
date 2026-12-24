@@ -16,6 +16,8 @@
 # 没有就答 2）；合成输入的 mark、until 和这里对时。窗口放副屏（KEAINIE_BASE_SHOW_ON=1，没有副屏放主屏）；合成输入不碰真的鼠标键盘。
 # 会出声音（几秒）。
 set -u
+# 截图里的字按英语核对：底座的界面语言平时跟着 Mac 走
+export KEAINIE_BASE_LANG=${KEAINIE_BASE_LANG:-en-US}
 base=$1 ntdll=$2 game=$3
 shots=${4:-$(pwd)/m4-shots}
 export KEAINIE_BASE_SHOW_ON=${KEAINIE_BASE_SHOW_ON:-1}
