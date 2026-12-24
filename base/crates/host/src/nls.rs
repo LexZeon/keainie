@@ -15,10 +15,44 @@ pub fn own_language() -> u16 {
     *OWN.get_or_init(|| {
         let asked = std::env::var("KEAINIE_BASE_LANG").ok().filter(|l| !l.is_empty());
         asked
-            .or_else(mac_language)
+            .or_else(|| match STAMP.get() {
+                Some(stamp) => remembered(&settings()?, stamp, mac_language),
+                None => mac_language(),
+            })
             .and_then(|l| base_nt::language::language_id(&l))
             .unwrap_or(base_nt::language::ENGLISH)
     })
+}
+
+/// 上回问到的语言记在哪（[`keep_language_in`]）
+static STAMP: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// 问一次 Mac 的首选语言要 5～7 毫秒（头一回要叫醒系统管设置的进程），开一个程序总共才四十几毫秒：答案记在文件 `stamp` 里，
+/// 系统的设置没动过就不再问
+pub fn keep_language_in(stamp: PathBuf) {
+    let _ = STAMP.set(stamp);
+}
+
+/// 首选语言存在用户的全局设置文件里，它什么时候改的。没有这个文件答空的，当动过
+fn settings() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("HOME")?).join("Library/Preferences/.GlobalPreferences.plist"))
+}
+
+/// `settings` 从上回问过以后没改过，答记在 `stamp` 里的；改过、没记过的用 `ask` 问，记下来
+fn remembered(settings: &Path, stamp: &Path, ask: impl FnOnce() -> Option<String>) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(m) = std::fs::metadata(settings) else { return ask() };
+    let now = format!("{}.{:09} ", m.mtime(), m.mtime_nsec());
+    if let Some(known) = std::fs::read_to_string(stamp).ok().and_then(|s| s.strip_prefix(&now).map(str::to_owned)) {
+        return Some(known);
+    }
+    let found = ask()?;
+    // 几个程序一起写：先写到自己的文件再换上去，读的那头不会读到半份
+    let mine = stamp.with_extension(format!("{}", std::process::id()));
+    if std::fs::write(&mine, now + &found).is_ok() && std::fs::rename(&mine, stamp).is_err() {
+        let _ = std::fs::remove_file(&mine);
+    }
+    Some(found)
 }
 
 /// Mac 的首选语言排第一的那个（文档「CFLocaleCopyPreferredLanguages」），像「zh-Hans-CN」
@@ -113,6 +147,27 @@ mod locale_tests {
     use super::*;
 
     /// 没设过答系统语言；用户的、系统的各记各的；设成 0 当没设过
+    #[test]
+    fn the_language_is_asked_again_only_after_the_settings_change() {
+        let folder = std::env::temp_dir().join(format!("keainie-language-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (settings, stamp) = (folder.join("settings"), folder.join("stamp"));
+        let say = |text: &'static str| move || Some(text.to_owned());
+        let never = || -> Option<String> { panic!("不该再问") };
+        assert_eq!(remembered(&settings, &stamp, say("en-US")).unwrap(), "en-US", "没有设置文件：问，不记");
+        assert!(!stamp.exists());
+        std::fs::write(&settings, "1").unwrap();
+        assert_eq!(remembered(&settings, &stamp, say("zh-Hans-CN")).unwrap(), "zh-Hans-CN");
+        assert_eq!(remembered(&settings, &stamp, never).unwrap(), "zh-Hans-CN");
+        let file = std::fs::File::options().write(true).open(&settings).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000)).unwrap();
+        assert_eq!(remembered(&settings, &stamp, || None), None, "动过了：重新问；问不到的不记");
+        assert_eq!(remembered(&settings, &stamp, say("ja-JP")).unwrap(), "ja-JP");
+        assert_eq!(remembered(&settings, &stamp, never).unwrap(), "ja-JP");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2, "没留下别的文件");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
     #[test]
     fn default_locales_start_at_the_system_language_and_keep_what_was_set() {
         let own = u32::from(own_language());

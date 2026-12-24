@@ -32,24 +32,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if later && event == 0 {
                 return Err(Status::INVALID_PARAMETER);
             }
-            let watched = registry::key_of(&self.handles, key, KEY_NOTIFY)?;
+            let watched = registry::open_key_of(&self.handles, key, KEY_NOTIFY)?;
             // 等着的不看程序给的事件（文档「RegNotifyChangeKeyValue」的 hEvent）
             let event = if later {
                 wait::event_to_set(&self.handles, event)?
             } else {
                 Arc::new(base_nt::Event::new(false, false))
             };
-            watched.watch(key, filter, tree, event.clone())?;
             // 文档「RegNotifyChangeKeyValue」：没说跟线程没关系的，登记它的线程结束了也算响
-            if later && filter & registry::REG_NOTIFY_THREAD_AGNOSTIC == 0 {
-                if let Some(me) = base_nt::thread::Thread::current() {
-                    me.watches(&watched, &event);
-                }
+            let mine = later && filter & registry::REG_NOTIFY_THREAD_AGNOSTIC == 0;
+            let me = mine.then(base_nt::thread::Thread::current).flatten();
+            watched.watch(me.as_ref().map(|me| me.id()), filter, tree, event.clone())?;
+            if let Some(me) = me {
+                me.watches(watched.key());
             }
-            // 刚才别的线程把句柄关了：那一下没看见这一个，自己补上
-            if registry::key_of(&self.handles, key, 0).map_or(true, |now| !Arc::ptr_eq(&now, &watched)) {
-                watched.closed(key);
-            }
+            // 刚才别的线程把句柄关了：`watched` 是最后一个，出去就丢，那时响。等着以前一定要丢掉它
             Ok(event)
         };
         let event = match watch() {

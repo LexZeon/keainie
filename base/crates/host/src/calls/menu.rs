@@ -3,8 +3,10 @@
 //! 参数的摆法照 Wine 的 `include/ntuser.h`（线索），答什么照真 Windows 的 `Window/menu_*`、`Window/accel_*`。
 
 use super::*;
+use base_nt::cursor::Icons;
 use base_nt::menu::{self, Accel, Change, Item};
 use base_nt::metrics::Rect;
+use base_nt::window::Windows;
 
 /// 文档「MENUITEMINFOW」64 位的大小和各项的位置
 const ITEM_INFO_SIZE: usize = 80;
@@ -46,6 +48,38 @@ fn u32_at(b: &[u8], at: usize) -> u32 {
 }
 fn u64_at(b: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(b[at..at + 8].try_into().expect("8 个字节"))
+}
+
+/// 把刚装好的窗口菜单 `made` 放进窗口：`seen` 是装以前看到的那一格（不是活着的菜单）。装的时候没拿着锁，别的线程可能已经放好
+/// 一份：毁掉自己的、用它的。答窗口的那份；窗口没了答 0。
+///
+/// 真 Windows（2025，问过）在这里也抢：两条线程头一回同时要，各拿一份、后放的算数，先放的那份窗口没了也还活着；错开 100 微秒
+/// 就都是同一份。底座总照错开的那样答：文档「GetSystemMenu」说答的是正在用的那一份，也不在句柄表里留没人要的
+fn keep_system_menu(windows: &Windows, icons: &Icons, hwnd: u64, mut seen: u64, made: u64) -> u64 {
+    loop {
+        let now = windows.with(hwnd, |w| {
+            if w.system_menu == seen {
+                w.system_menu = made;
+            }
+            w.system_menu
+        });
+        match now {
+            Some(menu) if menu == made => return made,
+            // 别的线程放的那份又没了（还原了、程序毁了）：再放一次
+            Some(menu) if !icons.is_menu(menu) => seen = menu,
+            _ => {
+                icons.destroy_menu(made);
+                return now.unwrap_or(0);
+            }
+        }
+    }
+}
+
+/// 还原：把窗口的那份拿出来毁掉。拿的和清的是同一份，别的线程刚换上的不会丢在外面
+fn drop_system_menu(windows: &Windows, icons: &Icons, hwnd: u64) {
+    if let Some(menu) = windows.with(hwnd, |w| std::mem::take(&mut w.system_menu)) {
+        icons.destroy_menu(menu);
+    }
 }
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
@@ -299,8 +333,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(0);
         }
         if a.get(1) as u32 != 0 {
-            self.windows.with(a.get(0), |w| w.system_menu = 0);
-            self.icons.destroy_menu(old);
+            drop_system_menu(&self.windows, &self.icons, a.get(0));
             return Status(0);
         }
         if self.icons.is_menu(old) {
@@ -318,12 +351,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if self.icons.with_menu(menu, |m| menu::as_system_menu(m, mdi, no_close)).is_none() {
             return Status(0);
         }
-        if self.windows.with(a.get(0), |w| w.system_menu = menu).is_none() {
-            // 回调的时候窗口没了
-            self.icons.destroy_menu(menu);
-            return Status(0);
-        }
-        wide(menu)
+        wide(keep_system_menu(&self.windows, &self.icons, a.get(0), old, menu))
     }
 
     /// 顶层窗口挂着的菜单（毁窗口时一起毁，`menu_window_destroyed`；算客户区时让出一行）：子窗口那一格是 ID，不算
@@ -567,5 +595,83 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let _ = self.send(hwnd, WM_COMMAND, u64::from(cmd) | 1 << 16, 0);
         Status(1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base_nt::window::Window;
+
+    /// 一扇窗口、一张菜单表
+    fn one_window() -> (Windows, Icons, u64) {
+        let windows = Windows::new();
+        let window = Window {
+            class: 0xC000,
+            procedure: 0x1000,
+            ansi: false,
+            style: base_nt::window::WS_SYSMENU,
+            ex_style: 0,
+            window: Rect::default(),
+            client: Rect::default(),
+            parent: 0,
+            owner: 0,
+            instance: 0,
+            menu: 0,
+            thread: 1,
+            text: Vec::new(),
+            update: base_nt::paint::Update::default(),
+            background: 0,
+            need_size: true,
+            user_data: 0,
+            extra: Vec::new(),
+            min_position: (-1, -1),
+            max_position: (-1, -1),
+            message: false,
+            dialog: 0,
+            fnid: 0,
+            props: Vec::new(),
+            help_id: 0,
+            scroll: None,
+            system_menu: 0,
+            flashing: false,
+        };
+        let hwnd = u64::from(windows.add(window).unwrap());
+        (windows, Icons::new(), hwnd)
+    }
+
+    /// 两条线程都看到还没有、各装了一份：先放的那份算数，两边答的是同一个，后来的那份毁掉（真 Windows 错开 100 微秒的样子）
+    #[test]
+    fn the_first_system_menu_stays() {
+        let (windows, icons, hwnd) = one_window();
+        let [a, b, c] = [(); 3].map(|()| u64::from(icons.create_menu(true).unwrap()));
+        assert_eq!(keep_system_menu(&windows, &icons, hwnd, 0, a), a);
+        assert_eq!(keep_system_menu(&windows, &icons, hwnd, 0, b), a);
+        assert!(icons.is_menu(a) && !icons.is_menu(b));
+        assert_eq!(windows.with(hwnd, |w| w.system_menu), Some(a));
+        // 先放的那份没了（程序自己毁的）：装以前看没看到它都换成新的
+        assert!(icons.destroy_menu(a));
+        assert_eq!(keep_system_menu(&windows, &icons, hwnd, 0, c), c);
+        assert_eq!(windows.with(hwnd, |w| w.system_menu), Some(c));
+        assert!(icons.is_menu(c));
+        // 装的时候窗口没了：自己这份毁掉、答 0
+        let d = u64::from(icons.create_menu(true).unwrap());
+        windows.remove(hwnd);
+        assert_eq!(keep_system_menu(&windows, &icons, hwnd, 0, d), 0);
+        assert!(!icons.is_menu(d));
+    }
+
+    /// 还原毁的是窗口那一刻的那份；还没有的、窗口没了的什么也不做
+    #[test]
+    fn restoring_destroys_the_menu_it_takes_out() {
+        let (windows, icons, hwnd) = one_window();
+        drop_system_menu(&windows, &icons, hwnd);
+        let menu = u64::from(icons.create_menu(true).unwrap());
+        assert_eq!(keep_system_menu(&windows, &icons, hwnd, 0, menu), menu);
+        drop_system_menu(&windows, &icons, hwnd);
+        assert_eq!(windows.with(hwnd, |w| w.system_menu), Some(0));
+        assert!(!icons.is_menu(menu));
+        windows.remove(hwnd);
+        drop_system_menu(&windows, &icons, hwnd);
     }
 }

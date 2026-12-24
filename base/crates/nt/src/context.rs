@@ -22,8 +22,8 @@ const SEG_SS: usize = 0x42;
 const EFLAGS: usize = 0x44;
 const RCX: usize = 0x80;
 const RDX: usize = 0x88;
-const RSP: usize = 0x98;
-const RIP: usize = 0xf8;
+pub(crate) const RSP: usize = 0x98;
+pub(crate) const RIP: usize = 0xf8;
 /// FltSave（512 字节的 `XMM_SAVE_AREA32`）从这里开始；它的 ControlWord 在开头，MxCsr 在 0x18
 const FLT_SAVE: usize = 0x100;
 

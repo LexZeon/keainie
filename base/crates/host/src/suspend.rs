@@ -27,6 +27,13 @@ pub fn here(thread: &Arc<Thread>) {
     ME.set(Arc::as_ptr(thread));
 }
 
+/// 这条 Mac 线程当的 Windows 线程；还没当是 None
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn me<'a>() -> Option<&'a Thread> {
+    // 安全：here 记的，线程活着时一直在；用的都是这条线程自己
+    unsafe { ME.get().as_ref() }
+}
+
 fn install() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {

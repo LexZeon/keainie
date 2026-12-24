@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::ffi::{c_void, CStr};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use base_nt::metrics::Rect;
 use base_nt::outline::{Step, SLANT};
 
 type Ref = *const c_void;
@@ -212,7 +213,7 @@ pub struct Run<'a> {
     pub glyphs: &'a [(u16, i32)],
 }
 
-/// 画出来的透明度：左上角在字格左上角的 (`left`, `top`)，一行 `width` 个点
+/// 画出来的透明度：左上角是 (`left`, `top`)（字格左上角是 (0, 0)），一行 `width` 个点
 pub struct Mask {
     pub left: i32,
     pub top: i32,
@@ -221,15 +222,19 @@ pub struct Mask {
     pub alpha: Vec<u8>,
 }
 
-/// 画几段字形：基线在字格往下 `ascent`，字格 `width` × `height`；`smooth` 是要不要抗锯齿。
-/// CoreText 装不上、图太大答 None；字体建不出的那段不画
-pub fn draw(runs: &[Run], ascent: i32, width: i32, height: i32, smooth: bool) -> Option<Mask> {
+/// 最大的字号是 `ppem` 的一串字，字格 `width` × `height`（左上角是 (0, 0)），会画到哪：字形会伸出字格，四面各放出半个字号
+pub fn reach(ppem: i32, width: i32, height: i32) -> Rect {
+    let pad = ppem.max(0) / 2 + 2;
+    Rect { left: -pad, top: -pad, right: width.max(0).saturating_add(pad), bottom: height.max(0).saturating_add(pad) }
+}
+
+/// 画几段字形在 `area` 里的那块（字格左上角是 (0, 0)，基线在字格往下 `ascent`）；`smooth` 是要不要抗锯齿。
+/// CoreText 装不上、`area` 是空的或者太大答 None；字体建不出的那段不画
+pub fn draw(runs: &[Run], ascent: i32, area: &Rect, smooth: bool) -> Option<Mask> {
     let api = api()?;
-    let biggest = runs.iter().map(|r| r.ppem).max().unwrap_or(0);
-    let pad = biggest / 2 + 2;
-    let w = usize::try_from(width.max(0).checked_add(pad * 2)?).ok()?;
-    let h = usize::try_from(height.max(0).checked_add(pad * 2)?).ok()?;
-    if w == 0 || h == 0 || w.checked_mul(h)? > LARGEST_MASK {
+    let size = |from: i32, to: i32| usize::try_from(i64::from(to) - i64::from(from)).ok().filter(|&n| n > 0);
+    let (w, h) = (size(area.left, area.right)?, size(area.top, area.bottom)?);
+    if w.checked_mul(h)? > LARGEST_MASK {
         return None;
     }
     let mut alpha = vec![0u8; w * h];
@@ -242,19 +247,22 @@ pub fn draw(runs: &[Run], ascent: i32, width: i32, height: i32, smooth: bool) ->
         (api.antialias)(context, smooth);
         (api.smooth)(context, false);
         // CoreGraphics 的 y 从下往上：缓冲第一行是最上面
-        let baseline = h as f64 - f64::from(pad + ascent);
+        let baseline = f64::from(area.bottom) - f64::from(ascent);
         for run in runs {
             let Some(font) = font(api, run.postscript, run.ppem, run.slant, run.stretch) else { continue };
             let glyphs: Vec<u16> = run.glyphs.iter().map(|g| g.0).collect();
             for shift in 0..=i32::from(run.bold) {
-                let points: Vec<Point> =
-                    run.glyphs.iter().map(|g| Point { x: f64::from(pad + g.1 + shift), y: baseline }).collect();
+                let points: Vec<Point> = run
+                    .glyphs
+                    .iter()
+                    .map(|g| Point { x: f64::from(g.1) + f64::from(shift) - f64::from(area.left), y: baseline })
+                    .collect();
                 (api.draw_glyphs)(font.0 as Ref, glyphs.as_ptr(), points.as_ptr(), glyphs.len(), context);
             }
         }
         (api.context_release)(context);
     }
-    Some(Mask { left: -pad, top: -pad, width: w, height: h, alpha })
+    Some(Mask { left: area.left, top: area.top, width: w, height: h, alpha })
 }
 
 #[cfg(test)]
@@ -277,7 +285,7 @@ mod tests {
             stretch: 1.0,
             glyphs: &[(laid[0].1, 0)],
         };
-        let mask = draw(&[run], 15, laid[0].2, 18, false).unwrap();
+        let mask = draw(&[run], 15, &reach(16, laid[0].2, 18), false).unwrap();
         let ink = mask.alpha.iter().filter(|&&a| a != 0).count();
         assert!(ink > 20, "{ink}");
         assert!(mask.alpha.iter().all(|&a| a == 0 || a == 255));

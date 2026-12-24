@@ -576,7 +576,8 @@ pub enum Object<H: Host> {
     Link(Arc<link::Link>),
     Thread(Arc<thread::Thread>),
     Token(Arc<token::Token>),
-    Key(Arc<registry::Key>),
+    /// 打开一次的登记项，复制出来的句柄指着同一个
+    Key(Arc<registry::OpenKey>),
     /// 可等待计时器（ADR 0292）
     Timer(Arc<timer::Timer>),
     /// IO 完成端口（v5-22，[`completion`]）

@@ -294,6 +294,7 @@ fn set_drives(drives: &files::Drives, system: &Path, print: Option<&str>) -> Res
     if let Some(winsxs) = print.and_then(|print| crate::side_by_side::folder(system, print, &base, crate::verbose())) {
         drives.mount_read_only(b'C', r"windows\winsxs", winsxs);
     }
+    crate::nls::keep_language_in(base.join("language.stamp"));
     crate::fonts::place_links(&fonts, &base.join("fonts.stamp"));
     drives.guard_links(b'C', r"windows\Fonts", fonts);
     Ok(())

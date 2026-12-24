@@ -9,8 +9,8 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use crate::context::{Segments, SIZE};
-use crate::{wait, Status};
+use crate::context::{rip_of, rsp_of, RIP, RSP, SIZE};
+use crate::wait;
 
 /// 排着的一个：NtQueueApcThread 给的函数和三个参数（QueueUserAPC 给的是 kernelbase 自己的一个函数，再由它调程序的）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,31 +67,41 @@ impl Queue {
 pub const FRAME_SIZE: usize = 0x560;
 const CONTINUE_ARGUMENT: usize = 0x4f0;
 const MACHINE_FRAME: usize = 0x530;
-/// CONTEXT 里（winnt.h）rbx、rsi、rdi、r12～r15 在哪
-const KEPT: [usize; 7] = [0x90, 0xa8, 0xb0, 0xd8, 0xe0, 0xe8, 0xf0];
+/// 回去时的栈顶下面空着的：系统调用的入口（host 的 entry.rs）在那里压着返回地址和 rbp，别的线程这时来读这条线程的寄存器要看
+const GAP: u64 = 0x10;
 /// 文档没有公开的 KCONTINUE_ARGUMENT：种类 KCONTINUE_RESUME，标志是「回去以前再看看还有没有排着的」和「有就接着跑」（Wine 的 winternl.h）
 const KCONTINUE_RESUME: u32 = 1;
 const TEST_ALERT_AND_DELIVER: u32 = 3;
 
-/// 跑 `apc` 时摆在程序栈上的一整块：开头是回去时的寄存器（`rip`、`rsp` 是系统调用回到的地方，答的是 STATUS_USER_APC），
-/// 前四格（P1Home～P4Home）是三个参数和函数。`kept` 是进系统调用时的 rbx、rsi、rdi、r12～r15：函数里抛出来的异常往外找谁接时，
-/// 借来的 `KiUserApcDispatcher` 的展开说明从这里取（Window/apc_throw）
-pub fn frame(apc: &Apc, rip: u64, rsp: u64, rbp: u64, kept: [u64; 7], segments: Segments) -> [u8; FRAME_SIZE] {
+/// 照 `back` 回程序以前先跑一个：那一整块摆在程序栈上哪里——回去时的栈顶下面（CONTEXT 要 16 字节对齐）。
+/// 跑完一个再跑下一个时回去的地方没变，所以都摆在同一个地方，排着多少个也不越摆越低。放不下是 None
+pub fn place(back: &[u8; SIZE]) -> Option<u64> {
+    Some(rsp_of(back).checked_sub(FRAME_SIZE as u64 + GAP)? & !15)
+}
+
+/// 跑 `apc` 时摆的那一整块：开头是跑完以后照着接着执行的寄存器 `back`（系统调用回去时的、NtContinue 给的），只有前四格
+/// （P1Home～P4Home，本来就是留给被调的函数存参数的）换成三个参数和函数。函数里抛出来的异常往外找谁接时
+/// （真 Windows 上外面接得住，该留着的寄存器都在，2025 上问过），借来的 `KiUserApcDispatcher` 的展开说明也从这一份里取寄存器
+pub fn frame(apc: &Apc, back: &[u8; SIZE]) -> [u8; FRAME_SIZE] {
     let mut frame = [0u8; FRAME_SIZE];
-    let context = crate::context::at_call(rip, rsp, rbp, segments);
-    frame[..SIZE].copy_from_slice(&context);
+    frame[..SIZE].copy_from_slice(back);
     let mut put = |at: usize, value: u64| frame[at..at + 8].copy_from_slice(&value.to_le_bytes());
     for (i, value) in apc.arguments.into_iter().chain([apc.function]).enumerate() {
         put(i * 8, value);
     }
-    for (at, value) in KEPT.into_iter().zip(kept) {
-        put(at, value);
-    }
-    put(crate::context::RAX, u64::from(Status::USER_APC.0));
     put(CONTINUE_ARGUMENT, u64::from(TEST_ALERT_AND_DELIVER) << 32 | u64::from(KCONTINUE_RESUME));
-    put(MACHINE_FRAME, rip);
-    put(MACHINE_FRAME + 0x18, rsp);
+    put(MACHINE_FRAME, rip_of(back));
+    put(MACHINE_FRAME + 0x18, rsp_of(back));
     frame
+}
+
+/// 开始跑时的寄存器：从 `dispatcher` 起，栈顶是摆好的那一整块（`place`），别的和 `back` 一样——该留着的寄存器、
+/// 浮点的控制字，函数进去时和系统调用那一刻的一样
+pub fn start(back: &[u8; SIZE], dispatcher: u64, place: u64) -> [u8; SIZE] {
+    let mut start = *back;
+    start[RIP..RIP + 8].copy_from_slice(&dispatcher.to_le_bytes());
+    start[RSP..RSP + 8].copy_from_slice(&place.to_le_bytes());
+    start
 }
 
 #[cfg(test)]
@@ -134,16 +144,58 @@ mod tests {
         assert_eq!(waiter.join().unwrap(), one(7));
     }
 
+    /// 放进去以后一定说一声变了：别的测试也在说，所以多试几回
+    #[test]
+    fn queueing_always_announces_itself() {
+        let queue = Queue::default();
+        for n in 0..200 {
+            let seen = wait::generation();
+            queue.push(one(n));
+            assert_ne!(wait::generation(), seen);
+        }
+    }
+
+    /// 每一格都不一样的一份寄存器，回到 `rip`、`rsp`
+    fn back(rip: u64, rsp: u64) -> [u8; SIZE] {
+        let mut back = std::array::from_fn(|i| (i / 8) as u8 ^ (i as u8).rotate_left(3));
+        back[RIP..RIP + 8].copy_from_slice(&rip.to_le_bytes());
+        back[RSP..RSP + 8].copy_from_slice(&rsp.to_le_bytes());
+        back
+    }
+
     #[test]
     fn the_frame_carries_the_call_and_the_way_back() {
-        let segments = Segments { cs: 0x2b, ds: 0, es: 0, fs: 0, gs: 0, ss: 0x23 };
-        let frame = frame(&one(0x100), 0x7000, 0x8000, 0x9000, [1, 2, 3, 4, 5, 6, 7], segments);
+        let back = back(0x7000, 0x8008);
+        let frame = frame(&one(0x100), &back);
         let at = |at: usize| u64::from_le_bytes(frame[at..at + 8].try_into().unwrap());
         assert_eq!([at(0), at(8), at(0x10), at(0x18)], [0x101, 0x102, 0x103, 0x100]);
-        assert_eq!(at(crate::context::RAX), 0xc0);
-        assert_eq!([at(0x90), at(0xa0), at(0xa8), at(0xb0), at(0xd8), at(0xf0)], [1, 0x9000, 2, 3, 4, 7]);
-        assert_eq!((at(MACHINE_FRAME), at(MACHINE_FRAME + 0x18)), (0x7000, 0x8000));
-        let context: [u8; SIZE] = frame[..SIZE].try_into().unwrap();
-        assert_eq!((crate::context::rip_of(&context), crate::context::rsp_of(&context)), (0x7000, 0x8000));
+        assert_eq!((at(MACHINE_FRAME), at(MACHINE_FRAME + 0x18)), (0x7000, 0x8008));
+        assert_eq!(at(CONTINUE_ARGUMENT), 3 << 32 | 1);
+        // 前四格以外，回去时的寄存器一个字节也不差：整数的、浮点的都在里面
+        assert!(frame[0x20..SIZE] == back[0x20..]);
+    }
+
+    /// 只换了从哪起、栈顶在哪
+    #[test]
+    fn it_starts_with_the_registers_it_goes_back_to() {
+        let back = back(0x7000, 0x8008);
+        let start = start(&back, 0x1234_5678, 0x7a00);
+        assert_eq!((rip_of(&start), rsp_of(&start)), (0x1234_5678, 0x7a00));
+        let differ: Vec<usize> = (0..SIZE).filter(|&i| start[i] != back[i]).collect();
+        assert!(differ.iter().all(|i| (RIP..RIP + 8).contains(i) || (RSP..RSP + 8).contains(i)), "{differ:x?}");
+    }
+
+    /// 在回去时的栈顶下面，不盖紧挨着的两格（入口压的返回地址、rbp），按 16 对齐；放不下的说放不下
+    #[test]
+    fn the_frame_goes_below_the_stack_it_goes_back_to() {
+        for rsp in [0x8000u64, 0x8008, 0x8001] {
+            let place = place(&back(1, rsp)).unwrap();
+            assert_eq!(place % 16, 0);
+            assert!(
+                place + FRAME_SIZE as u64 <= rsp - 0x10 && place + FRAME_SIZE as u64 + 0x20 > rsp,
+                "{rsp:x} {place:x}"
+            );
+        }
+        assert_eq!(place(&back(1, 0x500)), None);
     }
 }

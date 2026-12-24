@@ -206,10 +206,67 @@ extern "C" {
     fn keainie_base_call_back(frame: u64, to: u64) -> !;
 }
 
+// 回程序以前先跑排给这条线程的调用（[`Thread::before_queued`]）。system_call 答完以后不回 ntdll.dll 的入口，回到这里：
+// 该留着的寄存器（rbx、rbp、rsi、rdi、r12～r15、xmm6～xmm15、两个浮点控制字）这时都已经是程序的，只有在这里才拿得全；
+// rax 是答的，栈顶和真回去时一样。在栈顶下面照 `AtReturn` 存成一份交给 `queued`，不再回来。
+// 栈顶下面先空着 0x10：入口压的返回地址和 rbp 在那里，别的线程来读寄存器时要看
+std::arch::global_asm!(
+    ".globl _keainie_base_queued",
+    "_keainie_base_queued:",
+    "mov rcx, rsp",
+    "sub rsp, 0x280",
+    "and rsp, -16",
+    "fxsave [rsp + 0x20]",
+    "mov [rsp + 0x220], rax",
+    "mov [rsp + 0x228], rbx",
+    "mov [rsp + 0x230], rcx",
+    "mov [rsp + 0x238], rbp",
+    "mov [rsp + 0x240], rsi",
+    "mov [rsp + 0x248], rdi",
+    "mov [rsp + 0x250], r12",
+    "mov [rsp + 0x258], r13",
+    "mov [rsp + 0x260], r14",
+    "mov [rsp + 0x268], r15",
+    "lea rcx, [rsp + 0x20]",
+    "call {queued}",
+    "ud2",
+    queued = sym queued,
+);
+
+extern "C" {
+    fn keainie_base_queued();
+}
+
+/// 系统调用答完、正要回程序那一刻的寄存器（keainie_base_queued 存的）
+#[repr(C, align(16))]
+struct AtReturn {
+    /// `fxsave` 的：x87、MXCSR、xmm0～15
+    flt_save: [u8; 512],
+    rax: u64,
+    rbx: u64,
+    rsp: u64,
+    rbp: u64,
+    rsi: u64,
+    rdi: u64,
+    r12: u64,
+    r13: u64,
+    r14: u64,
+    r15: u64,
+}
+
+extern "win64" fn queued(now: *const AtReturn) -> ! {
+    // 安全：刚从系统调用回到程序那一侧，gs 还指着这条线程的数据块；now 指着上面存好的一份
+    let (thread, now) = unsafe { (Thread::current(), &*now) };
+    thread.mac(|| thread.queued(now))
+}
+
+/// 正在回答的系统调用（[`CALL`]）
+type Call = Option<(*const c_void, u64)>;
+
 thread_local! {
     /// 正在回答的系统调用：哪条线程（`Thread`，生命期抹掉了）、参数从哪里起。开回调要知道回到哪；
     /// 只在 Mac 这一侧回答的时候有，套着的调用回答完换回外面那一次的
-    static CALL: Cell<Option<(*const c_void, u64)>> = const { Cell::new(None) };
+    static CALL: Cell<Call> = const { Cell::new(None) };
 }
 
 /// 开着的一层回调，放在开它的那一层的 Mac 栈上：从哪里接着执行、外面一层、程序带回来的
@@ -221,8 +278,6 @@ struct Opened {
     thread: *const c_void,
     frame: u64,
     dispatcher: u64,
-    /// 是在跑排给这条线程的调用（不是用户态回调）
-    apc: bool,
     result: Option<(u32, Vec<u8>)>,
 }
 
@@ -235,24 +290,6 @@ pub(crate) fn call_back(id: u32, arguments: &[u8]) -> Result<(u32, Vec<u8>), Sta
     // 回调里的系统调用回答完都换回去了；从回调跳回来的那一次没有，这里补上
     CALL.set(Some(call));
     back
-}
-
-/// 见 [`crate::callback::run_apc`]
-pub(crate) fn run_apc(apc: &base_nt::apc::Apc) -> Result<(), Status> {
-    let Some(call) = CALL.get() else { return Err(Status::NOT_IMPLEMENTED) };
-    // 安全：同 call_back
-    let thread = unsafe { &*call.0.cast::<Thread>() };
-    let ran = thread.run_apc(call.1, apc);
-    CALL.set(Some(call));
-    ran
-}
-
-/// 最里面开着的那一层是不是在跑排队的调用、摆给它的那一块从 `at` 起（[`crate::callback::finish_apc`]）
-pub(crate) fn in_apc_at(at: u64) -> bool {
-    // 安全：同 call_back；开着的那一层在这条线程的 Mac 栈上
-    CALL.get().is_some_and(|(thread, _)| unsafe {
-        (*thread.cast::<Thread>()).callback.get().as_ref().is_some_and(|opened| opened.apc && opened.frame == at)
-    })
 }
 
 /// 见 [`crate::callback::active`]
@@ -766,7 +803,19 @@ impl<'p> Thread<'p> {
             }
             // 挂起着：在这里停下，恢复了再回去；别人改了寄存器的，照改过的接着跑（v5-23）
             crate::suspend::before_return(arguments.address());
-            let Some(context) = resume::take() else { return (status, false) };
+            let context = resume::take();
+            if after.apcs {
+                match context {
+                    // 本来就不回到调用的地方：回去时的寄存器是一整份现成的。这一份在 Mac 的堆上，先放掉再走
+                    Some(context) => {
+                        let back = *context;
+                        drop(context);
+                        self.run_queued(back, outer)
+                    }
+                    None => self.before_queued(arguments.address()),
+                }
+            }
+            let Some(context) = context else { return (status, false) };
             // 安全：自己线程上的格子，只有这里写、下面读
             unsafe { *self.resume.get() = *context };
             (status, true)
@@ -807,41 +856,104 @@ impl<'p> Thread<'p> {
             std::ptr::copy_nonoverlapping(head.as_ptr(), frame as *mut u8, CALLBACK_HEAD);
             std::ptr::copy_nonoverlapping(arguments.as_ptr(), (frame as *mut u8).add(CALLBACK_HEAD), arguments.len());
         }
-        self.run_in_windows(frame, dispatcher, false)
+        self.run_in_windows(frame, dispatcher)
     }
 
-    /// 跑一个排给这条线程的调用：`at` 同 [`Thread::call_back`]。摆好 [`base_nt::apc::frame`]，从 `KiUserApcDispatcher` 开始执行；
-    /// 它调完函数用 `NtContinue` 照摆的那份寄存器回去，那时跳回这里（[`crate::callback::finish_apc`]），由这次系统调用照常回答：
-    /// 该留着的寄存器都在 Mac 这一侧的栈上，不用从那份寄存器里还原
-    fn run_apc(&self, at: u64, apc: &base_nt::apc::Apc) -> Result<(), Status> {
-        use base_nt::apc::{frame, FRAME_SIZE};
+    /// 参数从 `at` 起的这次系统调用回去时先绕到 keainie_base_queued：换掉入口压的返回地址，原来的放在留给被调的函数存第一个参数的
+    /// 那一格（答完了，参数不再用）
+    fn before_queued(&self, at: u64) {
+        // 安全：两格都在程序的栈上（entry.rs），归这次系统调用用
+        unsafe {
+            let back = (at - 0x10) as *mut u64;
+            (at as *mut u64).write(back.read());
+            back.write(keainie_base_queued as *const () as u64);
+        }
+    }
+
+    /// 系统调用答完了，该留着的寄存器都在 `now` 里：照它们回程序以前跑排着的（[`Thread::run_queued`]）
+    fn queued(&self, now: &AtReturn) -> ! {
+        // 从栈顶起：回到调用入口的人，再就是这次系统调用的参数（entry.rs）
+        let at = now.rsp + 8;
+        // 安全：before_queued 换过的两格；换回来，别的线程这时来读寄存器看到的还是回到入口里
+        let rip = unsafe {
+            let rip = (at as *const u64).read();
+            ((at - 0x10) as *mut u64).write(rip);
+            rip
+        };
+        let outer = CALL.replace(Some(((self as *const Thread).cast(), at)));
+        let machine = context::Machine {
+            integer: [
+                now.rax, 0, 0, now.rbx, now.rsp, now.rbp, now.rsi, now.rdi, 0, 0, 0, 0, now.r12, now.r13, now.r14,
+                now.r15,
+            ],
+            rip,
+            eflags: 0x200,
+            mxcsr: u32::from_le_bytes(now.flt_save[0x18..0x1c].try_into().unwrap()),
+            flt_save: now.flt_save,
+            segments: segments(),
+        };
+        self.run_queued(Context(context::at_exception(&machine)), outer)
+    }
+
+    /// 要照 `back` 回程序了：先跑排给这条线程的头一个。在程序的栈上摆好 [`base_nt::apc::frame`]，从 ntdll.dll 的
+    /// `KiUserApcDispatcher` 开始执行；它调完函数用 `NtContinue` 照摆的 `back` 回来，那时还有排着的再从这里跑下一个。
+    ///
+    /// 和真 Windows 一样是从系统调用回去时才跑：Mac 这一侧一层也不留，函数抛异常、`longjmp` 跳到哪去都行，不用谁来收拾。
+    /// `outer` 是这次系统调用外面那一次（[`CALL`]）。在 Mac 这一侧、什么也没拿着的时候叫
+    fn run_queued(&self, back: Context, outer: Call) -> ! {
+        // 这次系统调用换过来的栈不再换回去：程序那一侧的栈顶还成换以前的（keainie_base_switch 压在最上面）。
+        // 要在摆那一整块以前，会盖掉
+        // 安全：正在 Thread::mac 里面，那一格指着 keainie_base_switch 刚压好的
+        self.windows_stack.set(unsafe { (self.windows_stack.get() as *const u64).read() });
+        let next = base_nt::thread::Thread::current().and_then(|me| me.apcs().pop());
+        let start = next.map(|apc| self.place_queued(&apc, &back));
+        if matches!(start, Some(None)) {
+            eprintln!("底座：排给线程的调用没跑成：没接 KiUserApcDispatcher，或者程序的栈放不下");
+        }
+        self.go(start.flatten().unwrap_or(back), outer)
+    }
+
+    /// 摆好 `apc`，答从哪开始执行；没有接 `KiUserApcDispatcher`、栈放不下是 None
+    fn place_queued(&self, apc: &base_nt::apc::Apc, back: &Context) -> Option<Context> {
+        use base_nt::apc::{frame, place, start, FRAME_SIZE};
         let dispatcher = self.process.apc_dispatcher;
-        if dispatcher == 0 {
-            return Err(Status::NOT_IMPLEMENTED);
+        let place = place(&back.0)?;
+        if dispatcher == 0 || !self.room_on_stack(place, context::rsp_of(&back.0)) {
+            return None;
         }
-        if self.exiting.get().is_some() {
-            return Err(Status::THREAD_IS_TERMINATING);
-        }
-        // 安全：at 是这次系统调用的参数，前面是入口压的返回地址和进来时的 rbp，在程序的栈上
-        let (rip, rbp) = unsafe { (((at - 0x10) as *const u64).read(), ((at - 0x18) as *const u64).read()) };
-        let rsp = at - 8;
-        let used = self.windows_stack.get().min(rsp);
-        // CONTEXT 要 16 字节对齐
-        let place = used.checked_sub(FRAME_SIZE as u64).ok_or(Status::STACK_OVERFLOW)? & !15;
-        if !self.room_on_stack(place, used) {
-            return Err(Status::STACK_OVERFLOW);
-        }
-        // 安全：入口（entry.rs）在 rbp 下面留的 7 个，从 at - 0x20 起往下
-        let kept = std::array::from_fn(|i| unsafe { ((at - 0x20 - 8 * i as u64) as *const u64).read() });
-        let bytes = frame(apc, rip, rsp, rbp, kept, segments());
-        // 安全：room_on_stack 查过，这一段在这条线程自己的栈里、已经提交了，在程序正用着的地方下面
+        let bytes = frame(apc, &back.0);
+        // 安全：room_on_stack 查过，这一段在这条线程自己的栈里、已经提交了，在回去时的栈顶下面，没有人用
         unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), place as *mut u8, FRAME_SIZE) };
-        self.run_in_windows(place, dispatcher, true).map(|_| ())
+        Some(Context(start(&back.0, dispatcher, place)))
+    }
+
+    /// 从 Mac 这一侧直接照 `next` 回程序，这次系统调用在两边的几层都丢掉：叫以前什么也不能拿着。
+    ///
+    /// 挂起着的不能跑程序的代码。先进到 Windows 那一侧再看：看以前挂起的看得到，看以后才挂起的，信号来时已经在那一侧，会停在信号里
+    /// （[`crate::suspend`]）。挂起着就停在要开始的地方，等到恢复；别人改了寄存器的，照改过的
+    fn go(&self, mut next: Context, outer: Call) -> ! {
+        let me = crate::suspend::me();
+        loop {
+            // 安全：自己线程上的格子，只有这条线程读写
+            unsafe { *self.resume.get() = next };
+            CALL.set(outer);
+            self.enter();
+            let Some(me) = me.filter(|me| me.pending()) else {
+                // 安全：back 查过（prepare_to_continue）或者是底座自己填的；gs 已经是 Windows 的
+                unsafe { keainie_base_resume(self.resume.get()) }
+            };
+            self.leave();
+            if let Some(mut changed) = me.stop_in_program(Box::new(next.0)) {
+                if context::prepare_to_continue(&mut changed).is_ok() {
+                    next = Context(*changed);
+                }
+            }
+        }
     }
 
     /// 在程序那一侧从 `dispatcher` 开始执行，栈顶是 `frame`，等 [`Thread::close_callback`] 跳回来。答带回来的；
     /// 没带结果回来的是线程在里面结束了
-    fn run_in_windows(&self, frame: u64, dispatcher: u64, apc: bool) -> Result<(u32, Vec<u8>), Status> {
+    fn run_in_windows(&self, frame: u64, dispatcher: u64) -> Result<(u32, Vec<u8>), Status> {
         extern "C" fn open(opened: *mut c_void) {
             // 安全：下面传进来的就是它，在 keainie_base_run_thread 回来以前一直在
             let opened = unsafe { &*opened.cast::<Opened>() };
@@ -858,7 +970,6 @@ impl<'p> Thread<'p> {
             thread: (self as *const Thread).cast(),
             frame,
             dispatcher,
-            apc,
             result: None,
         };
         let (mac, windows) = (self.mac_stack.get(), self.windows_stack.get());
