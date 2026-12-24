@@ -423,11 +423,15 @@ impl Other {
             let code = last.map_or(1, |(code, _)| code);
             if let Some(other) = mine.upgrade() {
                 other.times();
-                if let Some((_, look)) = last {
-                    *lock(&other.look) = look;
-                }
                 lock(&other.times).exited = base_nt::info::system_time(std::time::SystemTime::now());
-                *lock(&other.exit) = Some(code);
+                {
+                    // 锁着退出码再换：不让正问着的（[`Other::look`]）拿早先问到的盖掉最后的
+                    let mut exit = lock(&other.exit);
+                    if let Some((_, look)) = last {
+                        *lock(&other.look) = look;
+                    }
+                    *exit = Some(code);
+                }
                 // 句柄还开着也不占着连接
                 other.line.hang_up();
                 lock(&other.watched).take();
