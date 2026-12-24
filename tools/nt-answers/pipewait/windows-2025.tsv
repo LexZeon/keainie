@@ -1,0 +1,43 @@
+Wait/default_0	e121 about 50
+Wait/default_1	e121 at once
+Wait/default_250	e121 about 250
+Wait/default_250_0	e121 about 250
+Wait/default_0_250	e121 about 50
+Wait/cancel_io_other	1 e0 / waiting
+Wait/cancel_io_other_after	1 e0 n5 / 1 e0
+Wait/cancel_ex_other	0 e1168 / waiting
+Wait/cancel_ex_other_after	1 e0 n5 / 0 e1168
+Wait/cancel_ex_all	1 e0 / 0 e995 n0
+Wait/cancel_ex_all_after	0 e995 n0 / 1 e0
+Wait/peek_other	stuck / waiting
+Wait/peek_other_after	1 e0 n5 / 1 e0
+Wait/flush_disconnect	1 e0 / 0 e233
+Wait/flush_disconnect_after	1 e0 / 0 e233
+Wait/flush_disconnect_sync	stuck / stuck
+Wait/flush_disconnect_sync_after	1 e0 / 0 e109
+Wait/flush_client_disconnect	1 e0 / 0 e233
+Wait/flush_cancel_ex	1 e0 / 0 e995
+Wait/flush_cancel_sync	0 e1168 / 0 e995
+Wait/flush_closed	0 e995
+Wait/connect_cancel_io	1 e0 / waiting
+Wait/connect_cancel_io_after	1 e0
+Wait/connect_cancel_other	0 e1168 / waiting
+Wait/connect_cancel_other_after	1 e0
+Wait/connect_cancel_ex	1 e0 / 0 e995
+Wait/connect_cancel_ex_after	0 e995
+Wait/connect_cancel_sync	1 e0 / 0 e995
+Wait/connect_cancel_sync_after	0 e995
+Wait/connect_again	1 e0
+Wait/connect_twice	9970000 9970000 / 1 1
+Wait/nowait_room	4000 0 96 0
+Wait/nowait_room_again	0 1000
+Wait/nowait_reader	1000 0
+Wait/nowait_huge	back
+Wait/nowait_until_full	same
+Wait/nowait_message	100 0
+Wait/big_200000	whole=60 cut=0 bad=0
+Wait/big_1000000	whole=60 cut=0 bad=0
+Wait/big_roomy	whole=60 cut=0 bad=0
+Wait/peek_while_reading	1 odd=0
+Wait/loop	done bytes=1 odd=0
+Wait/end	1

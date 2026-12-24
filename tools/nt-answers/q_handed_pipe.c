@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: MIT
  * 建实例的那一端继承给子进程、父进程关掉自己那份以后（文档「CreateNamedPipe」「Handle Inheritance」：实例跟着指它的句柄走，最后一个关了才没）：
  * 名字还在不在、父进程按名字连不连得上、子进程等连接、断开、再等答什么、子进程退了以后名字还在不在、
- * 子进程一边断开头一个一边建第二个行不行。
+ * 子进程一边断开头一个一边建第二个行不行；还没人连的时候子进程等连接是真的等着，父进程留着自己那份、关了、整个退了都一样。
  * 崩溃报告程序都这样起：父进程建好管道交给它，关掉自己的，再连回去。
- * 单独编、单独跑：x86_64-w64-mingw32-gcc -O1 -o q_handed_pipe.exe q_handed_pipe.c；答案在 handed_pipe/windows-2025.tsv */
+ * 三个别的进程各连 300 次，一次也不断。跑：one.sh … handed_pipe；答案在 handed_pipe/windows-2025.tsv */
 #define _WIN32_WINNT 0x0A00
 #include <windows.h>
 #include <stdio.h>
@@ -23,12 +23,75 @@ static DWORD WINAPI serve_once(void *pipe)
     return 0;
 }
 
+static HANDLE start_with(const char *kind, HANDLE pipe, HANDLE ready, int rounds, HANDLE quit, const char *pipe_name)
+{
+    char self[MAX_PATH], line_[600]; STARTUPINFOA s = {sizeof s}; PROCESS_INFORMATION p = {0};
+    GetModuleFileNameA(NULL, self, sizeof self);
+    snprintf(line_, sizeof line_, "\"%s\" child %s %llx %llx %d %llx", self, kind, (unsigned long long)(ULONG_PTR)pipe, (unsigned long long)(ULONG_PTR)ready, rounds, (unsigned long long)(ULONG_PTR)quit);
+    if (pipe_name) snprintf(line_, sizeof line_, "\"%s\" child %s %llx %llx 0 %s", self, kind, (unsigned long long)(ULONG_PTR)pipe, (unsigned long long)(ULONG_PTR)ready, pipe_name);
+    if (!CreateProcessA(NULL, line_, NULL, NULL, TRUE, 0, NULL, NULL, &s, &p)) { word("start", "error", GetLastError()); return NULL; }
+    CloseHandle(p.hThread); return p.hProcess;
+}
+
+/* 子进程：说一声要等了，等连接，等到了说一声；读、答、断开。came 是等到了的事件，overlapped 的管道另等 */
+static HANDLE handle_in(const char *text) { return (HANDLE)(ULONG_PTR)strtoull(text, NULL, 16); }
+static int listener(char **v)
+{
+    HANDLE pipe = handle_in(v[3]), ready = handle_in(v[4]), came = handle_in(v[6]);
+    int rounds = atoi(v[5]), i;
+    for (i = 0; i < rounds; i++) {
+        char text[64] = "", back[64], id[40], b[120]; DWORD got = 0, e, n; BOOL ok;
+        SetEvent(ready); e = connect_error(pipe); SetEvent(came);
+        ok = ReadFile(pipe, text, sizeof text - 1, &got, NULL); n = ok ? 0 : GetLastError();
+        snprintf(id, sizeof id, "%s_listen_%d", v[2], i); snprintf(b, sizeof b, "listen=%lu read=%lu %.*s", e, n, (int)got, text); line(id, b);
+        snprintf(back, sizeof back, "back:%.*s", (int)got, text); WriteFile(pipe, back, (DWORD)strlen(back), &got, NULL);
+        FlushFileBuffers(pipe); DisconnectNamedPipe(pipe);
+    }
+    return 0;
+}
+/* 按名字连 300 次，每次收五个字节、答两个就关。收不到的个数当退出码 */
+static int many_client(char **v)
+{
+    int i, bad = 0;
+    for (i = 0; i < 300; i++) {
+        HANDLE h; DWORD got = 0, e; char t[8]; ULONGLONG from = GetTickCount64();
+        while ((h = CreateFileA(v[6], GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL)) == INVALID_HANDLE_VALUE) {
+            e = GetLastError();
+            if ((e != ERROR_PIPE_BUSY && e != ERROR_FILE_NOT_FOUND) || GetTickCount64() - from > 5000) break;
+            if (!WaitNamedPipeA(v[6], 20)) Sleep(1);
+        }
+        if (h == INVALID_HANDLE_VALUE || !ReadFile(h, t, 5, &got, NULL) || got != 5 || !WriteFile(h, "ok", 2, &got, NULL)) bad++;
+        CloseHandle(h);
+    }
+    return bad;
+}
+static int later_listener(char **v)
+{
+    HANDLE pipe = handle_in(v[3]), ready = handle_in(v[4]); OVERLAPPED o = {0}; DWORD e, w, got; char id[40], b[120];
+    o.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL); SetLastError(0);
+    e = ConnectNamedPipe(pipe, &o) ? 0 : GetLastError(); SetEvent(ready);
+    w = WaitForSingleObject(o.hEvent, 5000); SetLastError(0);
+    snprintf(b, sizeof b, "listen=%lu wait=%lu result=%d e%lu", e, w, w ? 0 : GetOverlappedResult(pipe, &o, &got, FALSE), GetLastError());
+    snprintf(id, sizeof id, "%s_later", v[2]); line(id, b);
+    WaitForSingleObject(handle_in(v[6]), 5000);
+    return 0;
+}
+
 /* 子进程：一次次等、读、答、断开 */
 static int child(int c, char **v)
 {
     HANDLE pipe = (HANDLE)(ULONG_PTR)strtoull(v[3], NULL, 16), ready = (HANDLE)(ULONG_PTR)strtoull(v[4], NULL, 16);
     int rounds = atoi(v[5]), i;
     (void)c;
+    if (!strncmp(v[2], "wait", 4)) return listener(v);
+    if (!strncmp(v[2], "later", 5)) return later_listener(v);
+    if (!strcmp(v[2], "many")) return many_client(v);
+    if (!strcmp(v[2], "middle")) {
+        /* 建好管道交给下一个，自己退 */
+        SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
+        pipe = CreateNamedPipeA(v[6], PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_WAIT, 2, 512, 512, 0, &sa);
+        start_with("wait_orphan", pipe, handle_in(v[4]), 2, handle_in(v[3]), NULL); return 0;
+    }
     if (!strcmp(v[2], "both")) {
         /* 一条线程伺候头一个，这条线程同时建第二个：最多两个，建得了 */
         HANDLE t = CreateThread(NULL, 0, serve_once, pipe, 0, NULL), second = CreateNamedPipeA(v[6], PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_WAIT, 2, 512, 512, 0, NULL);
@@ -51,15 +114,7 @@ static int child(int c, char **v)
 }
 
 static const char *pipe_name;
-static HANDLE start(const char *kind, HANDLE pipe, HANDLE ready, int rounds, HANDLE quit)
-{
-    char self[MAX_PATH], line_[600]; STARTUPINFOA s = {sizeof s}; PROCESS_INFORMATION p = {0};
-    GetModuleFileNameA(NULL, self, sizeof self);
-    snprintf(line_, sizeof line_, "\"%s\" child %s %llx %llx %d %llx", self, kind, (unsigned long long)(ULONG_PTR)pipe, (unsigned long long)(ULONG_PTR)ready, rounds, (unsigned long long)(ULONG_PTR)quit);
-    if (pipe_name) snprintf(line_, sizeof line_, "\"%s\" child %s %llx 0 0 %s", self, kind, (unsigned long long)(ULONG_PTR)pipe, pipe_name);
-    if (!CreateProcessA(NULL, line_, NULL, NULL, TRUE, 0, NULL, NULL, &s, &p)) { word("start", "error", GetLastError()); return NULL; }
-    CloseHandle(p.hThread); return p.hProcess;
-}
+static HANDLE start(const char *kind, HANDLE pipe, HANDLE ready, int rounds, HANDLE quit) { return start_with(kind, pipe, ready, rounds, quit, pipe_name); }
 
 /* 连上去、写一句、读回答 */
 static void talk(const char *id, const char *name, const char *text)
@@ -100,6 +155,12 @@ int main(int c, char **v)
       SetEvent(quit); WaitForSingleObject(child_, 20000);
       if (h != INVALID_HANDLE_VALUE) { char b[8]; DWORD got; n = ReadFile(h, b, 1, &got, NULL) ? 0 : GetLastError(); word("idle_read_after", "error", n); CloseHandle(h); } }
     n = WaitNamedPipeA(name, 10) ? 0 : GetLastError(); word("idle_gone", "wait", n);
+    /* 从来没有人连过，子进程就退了：也没了 */
+    ResetEvent(gate); ResetEvent(quit); snprintf(name, sizeof name, "\\\\.\\pipe\\handed2-%lu-b", GetCurrentProcessId());
+    pipe = MAKE(); child_ = start("quit", pipe, gate, 0, quit); WaitForSingleObject(gate, 20000); CloseHandle(pipe);
+    n = WaitNamedPipeA(name, 10) ? 0 : GetLastError(); word("untouched_wait", "wait", n);
+    SetEvent(quit); WaitForSingleObject(child_, 20000); CloseHandle(child_);
+    n = WaitNamedPipeA(name, 10) ? 0 : GetLastError(); word("untouched_gone", "wait", n);
     {   /* 一边断开、一边建第二个，来 30 回，记几回建不了 */
         int i; DWORD bad = 0, code, got; char back[8];
         for (i = 0; i < 30; i++) {
@@ -112,6 +173,61 @@ int main(int c, char **v)
             if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
         }
         word("second_while_moving", "bad", bad);
+        pipe_name = NULL;
+    }
+    {   /* 还没人连，子进程就等：真的等着，有人连上才回来；断开了再等也是。父进程留着自己那份、关了、建管道的整个退了 */
+        static const char *kinds[] = {"wait_keep", "wait_left", "wait_orphan"};
+        int i, k; HANDLE came = CreateEventA(&sa, FALSE, FALSE, NULL), at = CreateEventA(&sa, FALSE, FALSE, NULL);
+        for (i = 0; i < 3; i++) {
+            char id[60]; snprintf(name, sizeof name, "\\\\.\\pipe\\handed4-%lu-%d", GetCurrentProcessId(), i);
+            if (i == 2) { child_ = start_with("middle", came, at, 0, NULL, name); WaitForSingleObject(child_, 20000); pipe = NULL; }
+            else { pipe = MAKE(); child_ = start(kinds[i], pipe, at, 2, came); }
+            if (i == 1) CloseHandle(pipe);
+            for (k = 0; k < 2; k++) {
+                DWORD w = WaitForSingleObject(at, 20000);
+                n = WaitForSingleObject(came, 300);
+                { char b[80]; snprintf(b, sizeof b, "ready=%lu came=%lu", w, n); snprintf(id, sizeof id, "%s_%d", kinds[i], k); line(id, b); }
+                snprintf(id, sizeof id, "%s_talk_%d", kinds[i], k); talk(id, name, k ? "two" : "one");
+                if (n) WaitForSingleObject(came, 5000);
+            }
+            if (i < 2) WaitForSingleObject(child_, 20000); else Sleep(300);
+            n = WaitNamedPipeA(name, 10) ? 0 : GetLastError(); snprintf(id, sizeof id, "%s_gone", kinds[i]); word(id, "wait", n);
+            if (i == 0) {
+                /* 父进程留着的那一份：断开着；自己再等，照样连得上 */
+                HANDLE h; DWORD got; char t[8]; n = ReadFile(pipe, t, 1, &got, NULL) ? 0 : GetLastError(); word("keep_read", "error", n); CloseHandle(pipe); (void)h;
+            }
+            CloseHandle(child_);
+        }
+    }
+    {   /* 异步等的：子进程等；父进程先等着、子进程也等 */
+        int i; HANDLE at = CreateEventA(&sa, FALSE, FALSE, NULL), over = CreateEventA(&sa, TRUE, FALSE, NULL);
+        for (i = 0; i < 2; i++) {
+            OVERLAPPED o = {0}; HANDLE h; DWORD e = 0, w = 0, got; BOOL ok = 0;
+            snprintf(name, sizeof name, "\\\\.\\pipe\\handed5-%lu-%d", GetCurrentProcessId(), i);
+            pipe = CreateNamedPipeA(name, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED, PIPE_TYPE_BYTE | PIPE_WAIT, 2, 512, 512, 0, &sa);
+            o.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL); ResetEvent(over);
+            if (i) { SetLastError(0); e = ConnectNamedPipe(pipe, &o) ? 0 : GetLastError(); }
+            child_ = start(i ? "later_two" : "later_one", pipe, at, 0, over); WaitForSingleObject(at, 20000);
+            h = CreateFileA(name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL); word(i ? "later_two_open" : "later_one_open", "error", h == INVALID_HANDLE_VALUE ? GetLastError() : 0);
+            if (i) { char b[80]; w = WaitForSingleObject(o.hEvent, 3000); if (!w) ok = GetOverlappedResult(pipe, &o, &got, FALSE); snprintf(b, sizeof b, "listen=%lu wait=%lu result=%d", e, w, ok); line("later_two_parent", b); }
+            SetLastError(0); { OVERLAPPED again = {0}; again.hEvent = o.hEvent; e = ConnectNamedPipe(pipe, &again) ? 0 : GetLastError(); word(i ? "later_two_again" : "later_one_again", "error", e); }
+            Sleep(200); SetEvent(over); WaitForSingleObject(child_, 20000); CloseHandle(child_); CloseHandle(pipe); CloseHandle(h);
+        }
+    }
+    {   /* 三个别的进程各连 300 次，一次也不许断：一个用完关掉以前先建好下一个 */
+        HANDLE next, clients[3]; int i, bad = 0; DWORD n; char t[8], b[80];
+        snprintf(name, sizeof name, "\\\\.\\pipe\\handed6-%lu", GetCurrentProcessId());
+        pipe = CreateNamedPipeA(name, PIPE_ACCESS_DUPLEX, 0, PIPE_UNLIMITED_INSTANCES, 512, 512, 0, NULL);
+        for (i = 0; i < 3; i++) clients[i] = start_with("many", NULL, NULL, 0, NULL, name);
+        for (i = 0; i < 900; i++, pipe = next) {
+            DWORD e = connect_error(pipe);
+            next = CreateNamedPipeA(name, PIPE_ACCESS_DUPLEX, 0, PIPE_UNLIMITED_INSTANCES, 512, 512, 0, NULL);
+            if ((e && e != ERROR_PIPE_CONNECTED) || !WriteFile(pipe, "hello", 5, &n, NULL) || !ReadFile(pipe, t, 2, &n, NULL)) bad++;
+            CloseHandle(pipe);
+        }
+        n = 0;
+        for (i = 0; i < 3; i++) { DWORD code = 1000; WaitForSingleObject(clients[i], 20000); GetExitCodeProcess(clients[i], &code); n += code; CloseHandle(clients[i]); }
+        CloseHandle(pipe); snprintf(b, sizeof b, "bad=%d bad=%lu", bad, n); line("many", b);
     }
     line("end", "1"); return 0;
 }

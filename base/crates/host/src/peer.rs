@@ -80,6 +80,9 @@ const PIPE_OPEN: u8 = 31;
 /// 问的那边没了，这边的线程不会一直等着
 const PIPE_WAIT: u8 = 32;
 const SLICE: Duration = Duration::from_millis(500);
+/// 建实例的那一端在我这里、实例在你那里，我要等人来连：哪个实例、等不等、名字 → 状态，PENDING 是等着。等到了在这条连接上再来一个状态；
+/// 我不等了就断开
+const PIPE_LISTEN: u8 = 33;
 
 /// 进程单子里你那一条（[`Owner::listed`]）
 const LISTED: u8 = 20;
@@ -796,6 +799,16 @@ fn answer_all(line: UnixStream, owner: &Weak<impl Owner>) {
                 }
                 return;
             }
+            Some(PIPE_LISTEN) => {
+                let mut read = || Some((from.home()?, from.byte()? != 0, from.text()?));
+                let Some((home, no_wait, name)) = read() else { return };
+                let line = Arc::new(line);
+                let _waiting = owner.pipes().listen_for(&name, home, no_wait, &line);
+                drop(owner);
+                // 那边不会再说话，读得回来就是断开了：等到了、撤了、没了
+                while (&*line).read(&mut [0]).is_err_and(|e| e.kind() == io::ErrorKind::Interrupted) {}
+                return;
+            }
             Some(END) => crate::run::exit_now(from.number().unwrap_or(1)),
             Some(kind) => {
                 if answer(&line, &*owner, kind, from, fd).is_err() {
@@ -1050,6 +1063,15 @@ pub(crate) fn pipe_open(mac: u32, name: &[u16], access: u32) -> Result<(Handed, 
     let mut from = Fields(&body);
     status_first(&mut from)?;
     from.pipe_end().zip(fd).ok_or(Status::OBJECT_NAME_NOT_FOUND)
+}
+
+/// 去实例所在的进程等人来连（[`crate::pipes::Pipes::listen`]）：那边先答的状态，和以后说等到了的那条连接（[`crate::pipes::told`]）。
+/// 那个进程没了的答 None
+pub(crate) fn pipe_listen(home: crate::pipes::Home, name: &[u16], no_wait: bool) -> Option<(Status, UnixStream)> {
+    let line = connect(home.mac).ok()?;
+    let body = Body::default().byte(PIPE_LISTEN).home(&home).byte(no_wait.into()).text(name);
+    send(&line, &body.0, None).ok()?;
+    crate::pipes::told(&line).map(|status| (status, line))
 }
 
 /// 等进程 `mac` 的管道 `name`（大写）有空的实例，规矩见 [`crate::pipes::Pipes::wait`]

@@ -1,0 +1,8 @@
+# 题目名 缘由
+Wait/peek_other 同一个同步句柄上，真 Windows 要等前面那个读做完才轮到看一眼；我们不排队，马上答，等着的读不受影响
+Wait/flush_disconnect_sync 同上：真 Windows 上断开排在等对面读完的后面，两个都卡住，要对面关了才动；我们照重叠打开的那样，断开就收场
+Wait/flush_disconnect_sync_after 同上，我们已经收场了
+Wait/nowait_room 缓冲至少 64 KB，不照建管道时说的配额 4096 算，放得下就写进去
+Wait/nowait_room_again 同上
+Wait/nowait_reader 同上；真 Windows 只交给等着读的那 1000 个，剩下的 5000 个放不进配额
+Wait/nowait_message 同上

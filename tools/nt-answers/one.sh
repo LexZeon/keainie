@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# 一份题（<题>.c）在底座上跑一遍，逐行和真 Windows 的答案（<题>/windows-2025.tsv，tools/ask-windows/ask.sh 问的）对。
+# 一份题（<题>.c 或者 q_<题>.c）在底座上跑一遍，逐行和真 Windows 的答案（<题>/windows-2025.tsv，tools/ask-windows/ask.sh 问的）对。
 # 要的库写在 <题>.c 开头的注释里「库：-l…」；知道不一样的一行一个写在 <题>/known（题目名、空格、缘由；题目名里有空格的用制表符隔），别的不一样就算错，退出 1。
 #   tools/nt-answers/one.sh <底座的程序> <运行时文件夹> <题>…
 set -euo pipefail
@@ -11,8 +11,10 @@ work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT
 bad=0
 for one in "$@"; do
-    read -ra libraries <<< "$(sed -n 's/.*库：\(-l[-a-z0-9_ ]*\).*/\1/p' "$one.c" | head -1)"
-    x86_64-w64-mingw32-gcc -O1 -static -o "$work/$one.exe" "$one.c" ${libraries[@]+"${libraries[@]}"}
+    from=$one.c
+    [ -e "$from" ] || from=q_$one.c
+    read -ra libraries <<< "$(sed -n 's/.*库：\(-l[-a-z0-9_ ]*\).*/\1/p' "$from" | head -1)"
+    x86_64-w64-mingw32-gcc -O1 -static -o "$work/$one.exe" "$from" ${libraries[@]+"${libraries[@]}"}
     KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_RT=$runtime timeout 120 "$base" --ntdll-start \
         "$runtime/lib/wine/x86_64-windows/ntdll.dll" "$work/$one.exe" 2> "$work/err" < /dev/null > "$work/raw" || tail "$work/err"
     tr -d '\r' < "$work/raw" > "$work/ours"

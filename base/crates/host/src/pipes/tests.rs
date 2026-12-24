@@ -556,3 +556,304 @@ fn a_pipe_from_the_mac_works_too() {
     assert_eq!(read(end(&reader), 9), (Status::SUCCESS, b"de".to_vec()));
     assert_eq!(read(end(&reader), 9).0, Status::PIPE_BROKEN);
 }
+
+/// 在另一条线程上做一件会等的事，等它真的等上
+fn waiting<T: Send + 'static>(what: impl FnOnce() -> T + Send + 'static) -> std::sync::mpsc::Receiver<T> {
+    let (tell, answer) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tell.send(what());
+    });
+    std::thread::sleep(Duration::from_millis(20));
+    answer
+}
+
+/// 等到 `what` 成了。别的线程什么时候真的等上了说不准
+fn until(mut what: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !what() {
+        assert!(start.elapsed() < WITHIN * 2, "一直不成");
+        std::thread::sleep(Duration::from_micros(200));
+    }
+}
+
+/// 在这条线程上同步读一次，IO_STATUS_BLOCK 在 `call` 里
+fn read_here(call: &Call, end: &Arc<End>, thread: u64) -> Status {
+    let mut request = call.request();
+    request.thread = thread;
+    end.read(call.data.as_ptr() as u64, 1, request, true)
+}
+
+/// Wait/loop：一头断开、另一头正要同步地读，哪一刻撞上都不卡，读的答 C00000B0 或者读到了
+#[test]
+fn disconnecting_never_waits_for_a_reader() {
+    let pair = Arc::new(listening_pipe("loop", &duplex()));
+    let serving = pair.clone();
+    let done = waiting(move || {
+        for _ in 0..500 {
+            let instance = serving.end().instance().unwrap();
+            assert!(matches!(
+                instance.listen(serving.end(), Call::new().request(), true),
+                Status::SUCCESS | Status::PIPE_CONNECTED
+            ));
+            write(serving.end(), b"x");
+            assert_eq!(instance.disconnect(serving.end()), Status::SUCCESS);
+        }
+    });
+    let start = Instant::now();
+    while matches!(done.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)) {
+        assert!(start.elapsed() < WITHIN * 4, "卡住了");
+        let Ok(client) = pair.open() else { continue };
+        let last = loop {
+            match read_here(&Call::new(), end(&client), 0) {
+                Status::SUCCESS => {}
+                status => break status,
+            }
+        };
+        assert_eq!(last, Status::PIPE_DISCONNECTED);
+    }
+}
+
+/// Wait/cancel_io_other、cancel_ex_other、cancel_ex_all：撤别人的、撤没有的马上答没有，等着的接着等
+#[test]
+fn cancelling_does_not_wait_for_somebody_else() {
+    let pair = listening_pipe("others", &duplex());
+    let client = pair.open().unwrap();
+    let (end_, reading) = (pair.end().clone(), Call::new());
+    let iosb = reading.iosb();
+    let answer = waiting(move || read_here(&reading, &end_, 5));
+    for (which, thread) in [(None, Some(6)), (Some(iosb + 16), None), (Some(iosb), Some(6))] {
+        assert_eq!(pair.end().cancel(which, thread), 0);
+    }
+    assert!(answer.try_recv().is_err());
+    assert_eq!(pair.end().peek(0, 0).unwrap().available, 0);
+    until(|| pair.end().cancel(None, Some(5)) == 1);
+    assert_eq!(answer.recv_timeout(WITHIN), Ok(CANCELLED));
+    // 排在后面的不看 fd，前一个走了轮到它
+    let ends = [(); 2].map(|()| pair.end().clone());
+    let answers = ends.map(|end| {
+        waiting(move || {
+            let call = Call::new();
+            (read_here(&call, &end, 0), call.data[0])
+        })
+    });
+    assert_eq!(write(end(&client), b"ab"), Status::SUCCESS);
+    let mut got = answers.map(|answer| answer.recv_timeout(WITHIN).unwrap());
+    got.sort_by_key(|one| one.1);
+    assert_eq!(got, [(Status::SUCCESS, b'a'), (Status::SUCCESS, b'b')]);
+}
+
+/// Wait/flush_disconnect、flush_client_disconnect、flush_cancel_ex：等对面读完的，断开、撤都收得了场
+#[test]
+fn flushing_can_be_ended() {
+    for call in [duplex(), messages()] {
+        let pair = listening_pipe("flush ends", &call);
+        let client = pair.open().unwrap();
+        let instance = pair.end().instance().unwrap();
+        assert_eq!(write(pair.end(), b"abc"), Status::SUCCESS);
+        let flush = |end: &Arc<End>| {
+            let end = end.clone();
+            waiting(move || end.flush())
+        };
+        let flushed = flush(pair.end());
+        until(|| pair.end().cancel(None, None) == 1);
+        assert_eq!(flushed.recv_timeout(WITHIN), Ok(Err(CANCELLED)));
+        // 撤过以后低水位还原了，照样写得进、读得出
+        assert_eq!(write(pair.end(), b"d"), Status::SUCCESS);
+        let flushed = flush(pair.end());
+        assert_eq!(write(end(&client), b"abc"), Status::SUCCESS);
+        let other = flush(end(&client));
+        assert_eq!(instance.disconnect(pair.end()), Status::SUCCESS);
+        assert_eq!(flushed.recv_timeout(WITHIN), Ok(Err(Status::PIPE_DISCONNECTED)));
+        assert_eq!(other.recv_timeout(WITHIN), Ok(Err(Status::PIPE_DISCONNECTED)));
+    }
+}
+
+/// Wait/connect_cancel_ex、connect_cancel_sync：同步等人来连的撤得掉；一刻不停地撤也不卡（这样问真 Windows，它自己卡住了，不当题）
+#[test]
+fn waiting_for_a_client_can_be_cancelled() {
+    let pair = Arc::new(listening_pipe("connect", &duplex()));
+    let answer = listen(&pair);
+    assert_eq!(pair.end().cancel(Some(1), None), 0);
+    until(|| pair.end().cancel(None, None) == 1);
+    assert_eq!(answer.recv_timeout(WITHIN), Ok(CANCELLED));
+    let theirs = pair.clone();
+    let done = waiting(move || {
+        for _ in 0..2000 {
+            let mut request = Call::new().request();
+            request.thread = 78;
+            let call = Call::new();
+            request.iosb = call.iosb();
+            assert_eq!(theirs.pipes.listen(theirs.end(), request, true), CANCELLED);
+        }
+    });
+    let start = Instant::now();
+    while matches!(done.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)) {
+        assert!(start.elapsed() < WITHIN * 4, "卡住了");
+        cancel_synchronous(78, None);
+    }
+    assert!(pair.open().is_ok(), "撤了以后还连得上");
+}
+
+/// Wait/peek_while_reading：别的线程一条条地读着，看到的长度也都是真的
+#[test]
+fn peeking_while_reading_sees_whole_messages() {
+    let pair = listening_pipe("glances", &messages());
+    let client = pair.open().unwrap();
+    std::thread::scope(|scope| {
+        let reading = scope.spawn(|| {
+            for _ in 0..20_000 {
+                // 看的那条线程一刻不停，这里也轮得上（[`Call::wait`] 最多等 5 秒）
+                assert_eq!(read(pair.end(), 50), (Status::SUCCESS, vec![b'x'; 50]));
+            }
+        });
+        scope.spawn(|| (0..20_000).for_each(|_| assert_eq!(write(end(&client), &[b'x'; 50]), Status::SUCCESS)));
+        while !reading.is_finished() {
+            let seen = pair.end().peek(0, 0).unwrap();
+            assert!(matches!(seen.length, 0 | 50) && seen.available.is_multiple_of(50), "{seen:?}");
+        }
+    });
+}
+
+/// Wait/big_200000、nowait_huge、nowait_room：说好不等的，大消息读到一半不丢；写不下的马上答，放得进缓冲的要么整个进去要么不进
+#[test]
+fn not_waiting_loses_nothing_and_never_blocks() {
+    let pair = listening_pipe("nowait", &messages());
+    let client = pair.open().unwrap();
+    pair.end().set_mode(1, 1).unwrap();
+    let data: Vec<u8> = (0..300_000u32).map(|i| (i / 3) as u8).collect();
+    std::thread::scope(|scope| {
+        scope.spawn(|| (0..30).for_each(|_| assert_eq!(write(end(&client), &data), Status::SUCCESS)));
+        let (mut got, start) = (vec![0u8; data.len()], Instant::now());
+        for _ in 0..30 {
+            let status = loop {
+                let call = Call::new();
+                match pair.end().read(got.as_mut_ptr() as u64, got.len() as u32, call.request(), true) {
+                    Status::PIPE_EMPTY => assert!(start.elapsed() < WITHIN * 2),
+                    status => break (status, call.iosb[1]),
+                }
+            };
+            assert_eq!(status, (Status::SUCCESS, data.len() as u64));
+            assert!(got == data);
+        }
+    });
+
+    let pair = listening_pipe("nowait bytes", &duplex());
+    let client = pair.open().unwrap();
+    pair.end().set_mode(0, 1).unwrap();
+    let put = |length: usize| {
+        let call = Call::new();
+        let status = pair.end().write(data.as_ptr() as u64, length as u32, call.request(), true);
+        assert_eq!(status, Status::SUCCESS);
+        call.iosb[1] as usize
+    };
+    let first = put(data.len());
+    assert!(first < data.len(), "只进去一部分：{first}");
+    let mut whole = vec![0u8; first];
+    client.storage().read_here(whole.as_mut_ptr() as u64, first as u32).unwrap();
+    let mut all = 0;
+    let last = loop {
+        // 最后剩两千多个地方，比平时的低水位多
+        match put(7000) {
+            7000 => all += 7000,
+            other => break other,
+        }
+    };
+    assert_eq!((last, end(&client).look().0), (0, all));
+}
+
+/// Handed/wait_keep、wait_orphan：实例在别的进程里的，隔着连接等人来连；那个进程没了，在这边接着等。两份 [`Pipes`] 当两个进程
+#[test]
+fn a_handed_over_end_waits_for_a_client() {
+    let hand_over = |pair: &Pair| {
+        let (fd, passed) = files::to_inherit(&pair.server);
+        files::wrap_inherited(fd.try_clone_to_owned().unwrap(), passed, 0).unwrap()
+    };
+    let pair = listening_pipe("far", &duplex());
+    let there = hand_over(&pair);
+    let home = end(&there).home().unwrap();
+    assert_eq!(home, pair.end().instance().unwrap().home());
+    let key = key(&pair.name);
+    let ask = |home: Home, no_wait: bool| {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        ours.set_read_timeout(Some(WITHIN)).unwrap();
+        let for_far = pair.pipes.listen_for(&key, home, no_wait, &Arc::new(theirs));
+        (told(&ours), ours, for_far)
+    };
+    let nobody = Home { number: home.number + (1 << 32), ..home };
+    assert_eq!(ask(nobody, false).0, Some(Status::OBJECT_NAME_NOT_FOUND));
+    assert_eq!(ask(home, true).0, Some(Status::PIPE_LISTENING));
+    let queued = || pair.end().instance().unwrap().state().waiting.len();
+    let (said, line, for_far) = ask(home, false);
+    assert_eq!((said, for_far.is_some(), queued()), (Some(Status::PENDING), true, 1));
+    // 那边撤了、没了
+    drop((line, for_far));
+    assert_eq!(queued(), 0);
+    let (_, line, _for_far) = ask(home, false);
+    let client = pair.open().unwrap();
+    assert_eq!(told(&line), Some(Status::SUCCESS));
+    assert_eq!(ask(home, false).0, Some(Status::PIPE_CONNECTED));
+    drop(client);
+    pair.end().instance().unwrap().disconnect(pair.end());
+    assert_eq!(ask(home, false).0, Some(Status::NOT_SUPPORTED), "交过去的那个 fd 已经不是它的了");
+
+    // 建它的进程没了
+    let pair = listening_pipe("orphan", &duplex());
+    let there = hand_over(&pair);
+    let theirs = Arc::new(Pipes::default());
+    let (end_, name) = (end(&there).clone(), pair.name.clone());
+    drop(pair);
+    // 家在这个进程里、可是没有人听着：连不上，当它没了
+    let pipes = theirs.clone();
+    let answer = waiting(move || pipes.listen(&end_, Call::new().request(), true));
+    assert!(answer.try_recv().is_err());
+    let mut client = theirs.open(&name, OPEN);
+    until(|| {
+        if client.is_err() {
+            client = theirs.open(&name, OPEN);
+        }
+        client.is_ok()
+    });
+    let client = client.unwrap();
+    assert_eq!(answer.recv_timeout(WITHIN), Ok(Status::SUCCESS));
+    assert_eq!(write(end(&client), b"one"), Status::SUCCESS);
+    assert_eq!(read(end(&there), 9), (Status::SUCCESS, b"one".to_vec()));
+}
+
+/// 留下来的实例（[`Instance::leave`]），另一头都没了就自己收，不用等谁再看这个名字
+#[test]
+fn instances_left_behind_go_away_by_themselves() {
+    let pipes = Pipes::default();
+    let call = duplex();
+    let mut there = Vec::new();
+    for number in 0..6 {
+        let name = wide(&format!("left {number}"));
+        let (server, _) = pipes.create(&name, &call, pipe::check(&call).unwrap()).unwrap();
+        let (fd, passed) = files::to_inherit(&server);
+        let handed = files::wrap_inherited(fd.try_clone_to_owned().unwrap(), passed, 0).unwrap();
+        drop(server);
+        // 一半没人连过，一半连了、说过话再走
+        let client = (number % 2 == 0).then(|| pipes.open(&name, OPEN).unwrap());
+        if let Some(client) = &client {
+            assert_eq!(write(end(client), b"x"), Status::SUCCESS);
+        }
+        there.push((handed, client));
+    }
+    let names = || lock(&pipes.board.entries).len();
+    assert_eq!(names(), 6);
+    let guests_before = there.iter().filter(|(handed, _)| guest(&key(&end(handed).given_name())).is_some()).count();
+    assert_eq!(guests_before, 6);
+    let mut still = 0;
+    for (handed, client) in there {
+        let mine = key(&end(&handed).given_name());
+        drop((handed, client));
+        // 马上看：别的测试问名字的时候也会顺手清
+        still += lock(&GUESTS).iter().filter(|guest| guest.key == mine).count();
+    }
+    assert_eq!(still, 0);
+    let start = Instant::now();
+    while names() > 0 {
+        let still = || lock(&pipes.board.entries).keys().map(|key| String::from_utf16_lossy(key)).collect::<Vec<_>>();
+        assert!(start.elapsed() < WITHIN, "还剩 {:?}", still());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}

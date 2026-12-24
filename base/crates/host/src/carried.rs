@@ -5,7 +5,7 @@
 // arm64 上只有测试用
 #![cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 
-use crate::pipes::Handed;
+use crate::pipes::{Handed, Home};
 use base_nt::handles::HandleFlags;
 use base_nt::pipe::{Mode, Shape};
 use base_nt::shared::Shared;
@@ -108,7 +108,13 @@ impl Body {
     /// 管道的一端
     pub(crate) fn pipe_end(self, end: &Handed) -> Body {
         let body = self.byte(end.server.into()).shape(&end.shape).number(end.mode.pack()).number(end.other);
-        body.maybe(end.left.map(u64::from)).byte(end.cut.into()).text(&end.name)
+        let body =
+            body.maybe(end.left.map(u64::from)).byte(end.cut.into()).text(&end.name).byte(end.home.is_some().into());
+        end.home.iter().fold(body, |body, home| body.home(home))
+    }
+    /// 实例在哪
+    pub(crate) fn home(self, home: &Home) -> Body {
+        self.number(home.mac).wide(home.number).wide(home.turn)
     }
     /// 一串 UTF-16
     pub(crate) fn text(self, text: &[u16]) -> Body {
@@ -208,7 +214,11 @@ impl<'a> Fields<'a> {
             left: self.maybe()?.map(|left| left as u32),
             cut: self.byte()? != 0,
             name: self.text()?,
+            home: if self.byte()? != 0 { Some(self.home()?) } else { None },
         })
+    }
+    pub(crate) fn home(&mut self) -> Option<Home> {
+        Some(Home { mac: self.number()?, number: self.wide()?, turn: self.wide()? })
     }
     pub(crate) fn text(&mut self) -> Option<Vec<u16>> {
         let length = (self.number()? as usize).checked_mul(2)?;
@@ -279,6 +289,7 @@ mod tests {
             left,
             cut: left.is_some(),
             other: 1234,
+            home: left.map(|_| Home { mac: 77, number: 1 << 40, turn: 3 }),
         };
         let socket = crate::net::Carried {
             create: base_nt::socket::Create { family: 23, kind: 1, protocol: 6 },
