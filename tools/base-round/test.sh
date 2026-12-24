@@ -123,4 +123,33 @@ round() { # <文件夹> <后一半做什么>
 check "round.sh：两半都跑完，分数后面没有话" 0 "^窗口  5 / 5$" round r1 'printf "Window/c\t3\nWindow/d\t4\nEND_rest\tok\n"'
 check "round.sh：后一半崩了，记分牌说是哪一半、停在哪" 0 "^窗口  4 / 5（没答 1 道）；rest 没跑完（退出码 139），停在 Window/d" round r2 'printf "Window/c\t3\nWindow/d\t"; exit 139'
 
+# 窗口题的日志：缺了哪一半的记号，不许往标准答案里插
+log() { # <哪个文件> <接好的答案>
+    local version line
+    for version in windows-2022 windows-2025; do
+        { echo "==== 答案 window $version ===="; cat "$2"; echo "==== 答案结束 ===="; } | while IFS= read -r line; do printf '答题\t开窗口\t2026-12-23T00:00:00Z %s\n' "$line"; done
+    done > "$work/$1"
+}
+half first 0 'Window/a\t1\nWindow/n\t7\nEND\tok\n'
+half rest 0 'Window/c\t3\nWindow/d\t4\nEND_rest\tok\n'
+joined > "$work/half/good"
+printf 'Window/a\t1\nWindow/n\thalfWindow/c\t3\nWindow/d\t4\nEND_rest\tok\n' > "$work/half/glued" # 以前直接 cat 接的
+half first 139 'Window/a\t1\nWindow/n\thalf'
+joined > "$work/half/broken"
+half first 0 'Window/a\t1\nWindow/n\t7\nEND\tok\n'
+half rest 5 ''
+joined > "$work/half/alone"
+for name in good glued broken alone; do log "w-$name" "$work/half/$name"; done
+section() { python3 -I "$tools/take-section.py" "$work/w-$1" window "$work/out" --again="$work/w-$2" "${@:3}"; }
+stored() { cat "$nt/window/windows-2022.tsv" "$nt/window/windows-2025.tsv" | cksum; }
+before=$(stored)
+check "take-section.py：前一半没走完，粘在一起的也不插" 1 "windows-2022 没有 END，" section glued glued --add --only=Window/
+check "take-section.py：前一半没走完，不插" 1 "windows-2025 没有 END，" section broken broken --add --only=Window/
+check "take-section.py：后一半没走完，不插" 1 "没有 END_rest，" section alone alone --add --only=Window/
+check "take-section.py：拿来比的那一次没走完，也不插" 1 "没有 END_rest，" section good alone --add --only=Window/
+check "take-section.py：只看不插的也说没走完" 0 "没有 END_rest，" section alone good
+check "没走完的，标准答案一个字没动" 0 "^$before$" stored
+check "take-section.py：两半都走完，照插" 0 "1 道新题" section good good --add --only=Window/
+check "take-section.py：插的是整行" 0 "^Window/n	7$" cat "$nt/window/windows-2025.tsv"
+
 [ "$fails" = 0 ] && echo "都过" || { echo "$fails 样没过"; exit 1; }
