@@ -664,10 +664,13 @@ impl Socket {
         }
         if how != 1 {
             state.read_shut = true;
-            for reading in std::mem::take(&mut state.reads) {
-                reading.request.finish(taken_away(reading.call.overlapped), 0);
+            // 数据报的只管以后：正等着的不叫醒，来了包照样给（Net/udp_shut_under）
+            if create.kind == SOCK_STREAM {
+                for reading in std::mem::take(&mut state.reads) {
+                    reading.request.finish(taken_away(reading.call.overlapped), 0);
+                }
+                mac::shutdown(self.fd, libc::SHUT_RD);
             }
-            mac::shutdown(self.fd, libc::SHUT_RD);
         }
         if how != 0 {
             state.write_shut = true;
@@ -677,7 +680,14 @@ impl Socket {
             }
         }
         self.settle(&mut state);
-        request.finish(Status::SUCCESS, 0)
+        let status = request.finish(Status::SUCCESS, 0);
+        // 数据报的 Mac 不知道，看着它的自己去说
+        let polls = state.polls.clone();
+        drop(state);
+        for poll in polls {
+            poll.check();
+        }
+        status
     }
 
     /// RECEIVE
@@ -1161,7 +1171,11 @@ impl Socket {
         }
         let mask = state.record.mask();
         if mask != 0 {
-            let flags = self.look(state, mask) & !(flag::CONNECT | flag::CONNECT_ERROR);
+            let mut flags = self.look(state, mask) & !(flag::CONNECT | flag::CONNECT_ERROR);
+            // 数据报说过不收了：select 说能读，事件不说（Net/udp_shut_event）
+            if !stream && state.read_shut {
+                flags &= !flag::READ;
+            }
             let status = state.broken.unwrap_or(Status::SUCCESS);
             self.tell(state, flags, status);
         }
@@ -1201,7 +1215,10 @@ impl Socket {
         const READS: u32 = flag::READ | flag::HUP | flag::RESET;
         let mut found = if stream { flag::CONNECT } else { 0 };
         // 收、发分两次问：一起问的话，对面不发了 Mac 只答 POLLHUP，不说还能写（量过）
-        if want & READS != 0 && state.broken.is_none() && !state.read_shut {
+        if !stream && state.read_shut {
+            // 再收马上有答案（10058），算能读（Net/udp_shut_*）
+            found |= flag::READ;
+        } else if want & READS != 0 && state.broken.is_none() && !state.read_shut {
             let ready = mac::ready(self.fd, libc::POLLIN);
             if !stream {
                 found |= if ready & libc::POLLIN != 0 { flag::READ } else { 0 };
@@ -1234,12 +1251,12 @@ impl Socket {
 }
 
 impl State {
-    /// 能不能收（Net/fresh、udp_recv_unbound、shut_receive）
+    /// 能不能收（Net/fresh、udp_recv_unbound、udp_shut_*、shut_receive）。数据报的说过不收了，排着的也不给
     fn may_receive(&self, create: Create) -> Result<(), Status> {
-        if create.kind != SOCK_STREAM {
-            return if self.bound { Ok(()) } else { Err(Status::INVALID_PARAMETER) };
+        if create.kind != SOCK_STREAM && !self.bound {
+            return Err(Status::INVALID_PARAMETER);
         }
-        if self.phase != Phase::Connected {
+        if create.kind == SOCK_STREAM && self.phase != Phase::Connected {
             return Err(status::NOT_CONNECTED);
         }
         if self.read_shut {

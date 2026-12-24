@@ -296,6 +296,33 @@ fn every_failed_connect_is_told() {
     }
 }
 
+/// Net/udp_shut_*、udp_shut_under：说过不收了，排着的也不给，再收当场答；正等着的不叫醒，来了包照样给
+#[test]
+fn a_datagram_socket_that_stopped_receiving_says_so() {
+    let sender = made(SOCK_DGRAM);
+    for how in [0, 2] {
+        let (idle, waiting) = (made(SOCK_DGRAM), made(SOCK_DGRAM));
+        let (at_idle, at_waiting) = (idle.bind(&LOCAL).unwrap(), waiting.bind(&LOCAL).unwrap());
+        sending(b"old").send(&sender, Some(at_idle));
+        until(|| seen(&idle, flag::READ) != 0);
+        let mut call = Call::new(8);
+        assert_eq!(call.receive(&waiting, false, 0), Status::PENDING);
+        let event = Arc::new(Event::new(true, false));
+        waiting.event_select(Some(event.clone()), flag::READ).unwrap();
+        for socket in [&idle, &waiting] {
+            assert_eq!(socket.shutdown(how, Call::new(0).request()), Status::SUCCESS);
+            assert_eq!(seen(socket, flag::READ), flag::READ);
+            assert_eq!(Call::new(8).receive(socket, false, 0), status::SHUT_DOWN);
+        }
+        assert!(!call.done.is_set() && !event.is_set());
+        sending(b"new").send(&sender, Some(at_waiting));
+        assert_eq!(call.end(), (Status::SUCCESS, 3));
+    }
+    let unbound = made(SOCK_DGRAM);
+    unbound.shutdown(0, Call::new(0).request());
+    assert_eq!(Call::new(8).receive(&unbound, false, 0), Status::INVALID_PARAMETER);
+}
+
 /// Net/udp_empty、udp_over_not_peer、udp_big
 #[test]
 fn datagrams_can_be_empty_and_go_to_someone_else_than_the_peer() {
