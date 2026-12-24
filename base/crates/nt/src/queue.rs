@@ -479,6 +479,23 @@ impl Queue {
         self.caret.due().into_iter().chain(self.hover.due()).min()
     }
 
+    /// 什么都没有、也没有事要做（消息循环空转的那一圈）：答 true，留下的痕迹和取空了一回一样——「新来的」清零，记下取过。
+    /// 有任何一样都答 false、什么也不动，照平常的走
+    pub fn idle(&mut self, at: u64) -> bool {
+        let nothing = self.posted.is_empty()
+            && self.input.is_empty()
+            && self.quit.is_none()
+            && self.paint.is_empty()
+            && self.timers.is_empty()
+            && self.events.is_empty()
+            && self.chores_due().is_none();
+        if nothing {
+            self.changed &= QS_SENDMESSAGE;
+            self.looked(at);
+        }
+        nothing
+    }
+
     /// 照过滤条件取一条；`remove` 是 PM_REMOVE。先投递的、再输入的，都没有才是 WM_QUIT。没有可取的答 None。
     /// 取过以后「新来的」清零（文档「GetQueueStatus」）
     pub fn take(&mut self, filter: Filter, remove: bool) -> Option<Message> {
@@ -648,6 +665,34 @@ mod tests {
         assert_eq!(q.status(QS_SENDMESSAGE), QS_SENDMESSAGE << 16 | QS_SENDMESSAGE);
         assert_eq!(q.status(QS_SENDMESSAGE), QS_SENDMESSAGE << 16);
         assert!(!q.wakes(QS_SENDMESSAGE, false) && q.wakes(QS_SENDMESSAGE, true));
+    }
+
+    /// 空转的那一圈和取空了一回留下的痕迹一样；有任何一样东西都不算空转
+    #[test]
+    fn an_idle_look_is_the_same_as_an_empty_take() {
+        let now = |at| Now { at, ..Now::default() };
+        let mut q = Queue::default();
+        q.post(message(W, 0x400));
+        assert!(!q.idle(5) && q.seen() == 0, "有东西的不动");
+        q.changed |= QS_SENDMESSAGE;
+        q.posted.clear();
+        assert!(q.idle(7));
+        assert_eq!((q.changed, q.seen()), (QS_SENDMESSAGE, 7), "投递的记号清了，发来的留着");
+        let busy: [fn(&mut Queue); 7] = [
+            |q| q.post(message(0, 0x400)),
+            |q| q.quit = Some(0),
+            |q| q.set_paint(W, true),
+            |q| q.post_input(message(W, 0x200), 0),
+            |q| q.push_event(Event::Reframe(W)),
+            |q| _ = q.set_timer(W, 1, 1000, 0),
+            |q| _ = q.hover.start(W, crate::hover::TME_HOVER, 400, Some((W, true)), (0, 0), 0),
+        ];
+        for fill in busy {
+            let mut q = Queue::default();
+            fill(&mut q);
+            q.tick(now(1));
+            assert!(!q.idle(9) && q.seen() == 0);
+        }
     }
 
     /// 只取发来的、只取投递的不换前台；这样取过一回，MsgWait 就不再为它醒，又来一件才醒（真 Windows 2025 的 `Window/out_front_late`）
