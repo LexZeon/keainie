@@ -870,8 +870,18 @@ impl Socket {
             let got = match mac::receive(self.fd, &reading.buffers, reading.got, reading.flags) {
                 Ok(Some(got)) => got,
                 Ok(None) => return None,
-                // 没有带外数据 Mac 答 EINVAL，Windows 等着（Afd/tcp_urgent_none）
-                Err(Status::INVALID_PARAMETER) if stream && reading.flags & socket::MSG_OOB != 0 => return None,
+                // 没有带外数据 Mac 答 EINVAL，Windows 等着（Afd/tcp_urgent_none）；对面不再发了、断了，也还是 EINVAL，
+                // 那就不会来了：正常关的答 0 个字节，断了的答 10054（Urgent/closed、reset）。
+                // 没读的普通数据还在，不算读到了末尾（Urgent/data_then_closed_plain）
+                Err(Status::INVALID_PARAMETER) if stream && reading.flags & socket::MSG_OOB != 0 => {
+                    if mac::ready(self.fd, libc::POLLIN) & libc::POLLHUP == 0 {
+                        return None;
+                    }
+                    return Some(match mac::peek(self.fd) {
+                        Ok(_) => (Status::SUCCESS, reading.got),
+                        Err(status) => (state.break_with(status), reading.got),
+                    });
+                }
                 Err(status) if stream => return Some((state.break_with(status), reading.got)),
                 // 定了对面、那个端口没人收：Mac 答 ECONNREFUSED，Windows 是 10054（Net/udp_unreachable；
                 // 没定对面的 Mac 不告诉，也就不答）
