@@ -80,6 +80,8 @@ pub enum Event {
     Place(WindowPos),
     /// 别的线程要显示、隐藏这条线程的窗口、不等（ShowWindowAsync）
     Show { hwnd: u32, command: u32 },
+    /// 这条线程的顶层窗口去掉了标题栏，照新样式重算边框（SetWindowLong 说完就回去了，过后才算）
+    Reframe(u32),
 }
 
 impl Event {
@@ -99,7 +101,7 @@ impl Event {
         match self {
             Event::Sent(letter) => letter.hwnd == hwnd,
             Event::Place(pos) => pos.hwnd == u64::from(hwnd),
-            Event::Show { hwnd: h, .. } => *h == hwnd,
+            Event::Show { hwnd: h, .. } | Event::Reframe(h) => *h == hwnd,
             _ => false,
         }
     }
@@ -686,6 +688,7 @@ mod tests {
         }
         q.push_event(Event::Show { hwnd: W, command: 5 });
         q.push_event(Event::Place(WindowPos { hwnd: W.into(), after: 0, x: 0, y: 0, cx: 0, cy: 0, flags: 0 }));
+        q.push_event(Event::Reframe(W));
         assert!(q.forget_window(W) && !q.forget_window(W));
         assert_eq!(q.events.len(), 1);
         assert_eq!((gone.outcome(), kept.outcome()), (Outcome::Lost, Outcome::Pending));

@@ -6474,6 +6474,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             child,
             was_foreground: self.input.foreground() == hwnd,
             asker: Asker::Me,
+            quiet: false,
         })
     }
 
@@ -6745,16 +6746,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 落下的最后一步：WM_WINDOWPOSCHANGED，带真的位置、大小、变了什么
     fn tell_placed(&self, p: Placing, done: &Settled) {
         use base_nt::window::*;
-        let Placing { hwnd, mut pos, origin, client, old_client, .. } = p;
+        let Placing { hwnd, mut pos, origin, client, old_client, quiet, .. } = p;
         let Some(window) = self.windows.with(u64::from(hwnd), |w| w.window) else { return };
         pos.x = window.left - origin.0;
         pos.y = window.top - origin.1;
         pos.cx = window.width();
         pos.cy = window.height();
-        if (client.width(), client.height()) == (old_client.width(), old_client.height()) {
+        if quiet || (client.width(), client.height()) == (old_client.width(), old_client.height()) {
             pos.flags |= SWP_NOCLIENTSIZE;
         }
-        if (client.left, client.top) == (old_client.left, old_client.top) && !p.stuck {
+        if quiet || (client.left, client.top) == (old_client.left, old_client.top) && !p.stuck {
             pos.flags |= SWP_NOCLIENTMOVE;
         }
         // 没挪的补 SWP_NOMOVE、大小没变的补 SWP_NOSIZE（真 Windows 的 `Window/layout_move_empty` 的 101e、`layout_move_no_repaint` 的 081d）
@@ -6898,7 +6899,30 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.layer_restyled(hwnd, old, new);
         }
         self.send_to_procedure(hwnd, WM_STYLECHANGED, wparam, 0, &pack(old, new));
+        self.reframe_later(hwnd, ex, old, new);
         Some(old)
+    }
+
+    /// 顶层窗口去掉了标题栏的，过后照新样式重算一次边框：放一件事，这条线程取消息、做别的线程发来的时候做
+    /// （真 Windows 的 `Window/seam_plain_borderless`、`seam_plain_dialog`：WM_WINDOWPOSCHANGING 的标志是 0037；只去掉粗边框、细边框的，
+    /// 加上标题栏的没有，`seam_plain_thinner`、`seam_plain_border`、`seam_plain_framed`）
+    fn reframe_later(&self, hwnd: u32, ex: bool, old: u32, new: u32) {
+        use base_nt::window::*;
+        let captioned = |style: u32| style & WS_CAPTION == WS_CAPTION;
+        if ex || !captioned(old) || captioned(new) || self.windows.with(u64::from(hwnd), |w| w.parent) != Some(0) {
+            return;
+        }
+        self.push_event(Self::thread_id(), base_nt::queue::Event::Reframe(hwnd));
+    }
+
+    /// [`Calls::reframe_later`] 过后做的。客户区变了，WM_WINDOWPOSCHANGED 照样说没变（标志是 1837），没有 WM_SIZE、WM_MOVE
+    fn reframe(&self, hwnd: u32) {
+        use base_nt::window::*;
+        let flags = SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+        let pos = WindowPos { hwnd: hwnd.into(), after: 0, x: 0, y: 0, cx: 0, cy: 0, flags };
+        if let Some(p) = self.prepare_place(pos, None, None) {
+            self.commit_places(vec![Placing { quiet: true, ..p }], None, Asker::Me);
+        }
     }
 
     /// 窗口的「工作区坐标」从哪里起（文档「WINDOWPLACEMENT」：不是 WS_EX_TOOLWINDOW 的顶层窗口用工作区坐标，
@@ -7296,6 +7320,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     Self::send_answered(callback, hwnd, message, data, result);
                 }
                 Some(Event::Place(p)) => self.place_all(&[p]),
+                Some(Event::Reframe(hwnd)) => self.reframe(hwnd),
                 Some(Event::Show { hwnd, command }) => {
                     if let Some(style) = self.windows.with(u64::from(hwnd), |w| w.style) {
                         self.show(hwnd, style, command);
@@ -9019,6 +9044,8 @@ struct Placing {
     /// 除了 Z 序什么也没变
     still: bool,
     asker: Asker,
+    /// 客户区变了也不说（[`Calls::reframe`]）
+    quiet: bool,
     child: bool,
     /// 摆以前就是前台窗口
     was_foreground: bool,
