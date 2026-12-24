@@ -213,7 +213,38 @@ pub fn key(part: &[u16]) -> Vec<u16> {
     part.iter().map(|&unit| upper(unit).unwrap_or(unit)).collect()
 }
 
+impl Kind {
+    /// `NtQueryDirectoryObject` 说的种类名字（文档「Object Directories」「NtQueryDirectoryObject」；题 Window/drives_list_* 打的是
+    /// `SymbolicLink`、`Directory`，别的几种照 NtQueryObject 答的类型名，见 [`crate::object`]）
+    fn type_name(self) -> &'static str {
+        match self {
+            Kind::Directory => "Directory",
+            Kind::Section => "Section",
+            Kind::Event => "Event",
+            Kind::Semaphore => "Semaphore",
+            Kind::Mutant => "Mutant",
+            Kind::Link => "SymbolicLink",
+            Kind::Timer => "Timer",
+            Kind::Job => "Job",
+            Kind::Other => "",
+        }
+    }
+}
+
 impl<H: Host> Directory<H> {
+    /// 里面有什么，照名字的大写排（真 Windows 的次序是散列出来的，文档没有说次序）。
+    /// 几个进程共用的目录只列这个进程里已经有的
+    pub fn list(&self) -> Vec<crate::directory::Listed> {
+        // 找出来的对象拿着，放开锁以后才丢（见 [`lock`]）
+        let alive: Vec<_> = lock(&self.entries)
+            .values()
+            .flatten()
+            .filter_map(|entry| Some((entry.name.clone(), entry.held.found()?)))
+            .collect();
+        let kind = |found: &Found<H>| Kind::of(&found.object).type_name();
+        alive.into_iter().map(|(name, found)| crate::directory::Listed { name, kind: kind(&found) }).collect()
+    }
+
     /// 不分大小写时取第一个还在的；分大小写时写法要一样（NtOpenSection/named_other_case_sensitive）
     fn find(&self, part: &[u16], ignore_case: bool) -> Option<Found<H>> {
         let entries = lock(&self.entries);
@@ -245,6 +276,12 @@ impl<H: Host> Directory<H> {
 /// 程序在哪个会话里跑：1。文档「Kernel object namespaces」：会话 0 只给服务用，第一个登录的用户是会话 1；
 /// 真 Windows 上程序也不在会话 0（NtOpenSymbolicLinkObject/local 指的不是 `\BaseNamedObjects`）。PEB 里写的也是它。
 pub const SESSION: u32 = 1;
+
+/// 盘的设备叫 `\Device\HarddiskVolume<几号>`（题 Window/drives_dos_c；号每台机器不一样）：A: 是 1 号，往后一个盘符加一
+pub const DEVICE_NUMBER_OF_A: u32 = 1;
+
+/// 设备都在 `\Device` 里：底座的名字树没有它们，只有指着它们的链接
+const DEVICE: [u16; 7] = [b'D' as u16, b'E' as u16, b'V' as u16, b'I' as u16, b'C' as u16, b'E' as u16, BACKSLASH];
 
 /// 链接一个指一个，最多跟这么多次。一圈圈指回来的：没问过，跟够了答 C000003A
 const MOST_HOPS: u32 = 32;
@@ -278,13 +315,34 @@ impl<H: Host> Default for Names<H> {
             ("\\Sessions\\0".to_string(), false, None),
             (format!("\\Sessions\\{SESSION}"), false, None),
             (session.clone(), true, Some(2)),
+            ("\\GLOBAL??".to_string(), false, None),
         ];
         for (path, open_to_programs, shared) in directories {
             let directory = Object::Directory(Arc::new(Directory::new(open_to_programs, shared)));
             // 目录要什么权限都给：没问过
             names.keep(&path, directory, u32::MAX).expect("一开始的目录");
         }
+        // 盘符这些 MS-DOS 设备名（文档「Naming Files, Paths, and Namespaces」的 NT Namespaces）：`\??` 是目录，不是链接
+        // （Window/drives_link_question）。真 Windows 上它是这次登录自己的，里面找不到的到 `\GLOBAL??` 里找，列出来也没有 C:
+        // （Window/drives_list_question）；底座只有一次登录，两个名字是同一个目录。借来的 kernelbase 列 `\DosDevices\` 找盘符，
+        // 所以 `\??` 里要看得见 C:，GetLogicalDrives 才和真 Windows 一样（Window/drives_mask）
+        let global = names.locate(&Handles::default(), &Name::absolute("\\GLOBAL??\\NUL", 0), true);
+        let global = global.map(|place| place.directory).expect("刚放的目录");
+        names.keep("\\??", Object::Directory(global), u32::MAX).expect("一开始的目录");
         let mut links = vec![(format!("\\Sessions\\BNOLINKS\\{SESSION}"), session.clone())];
+        // Window/drives_link_*：真 Windows 上指着谁
+        for (name, target) in [
+            ("\\DosDevices", "\\??"),
+            ("\\SystemRoot", "\\Device\\BootDevice\\Windows"),
+            ("\\GLOBAL??\\Global", "\\GLOBAL??"),
+            ("\\GLOBAL??\\GLOBALROOT", ""),
+            ("\\GLOBAL??\\NUL", "\\Device\\Null"),
+            ("\\GLOBAL??\\CON", "\\Device\\ConDrv\\Console"),
+            ("\\GLOBAL??\\PIPE", "\\Device\\NamedPipe"),
+            ("\\GLOBAL??\\UNC", "\\Device\\Mup"),
+        ] {
+            links.push((name.to_string(), target.to_string()));
+        }
         for directory in ["\\BaseNamedObjects", &session] {
             for (name, target) in
                 [("Local", directory), ("Global", "\\BaseNamedObjects"), ("Session", "\\Sessions\\BNOLINKS")]
@@ -383,9 +441,16 @@ impl<H: Host> Names<H> {
             if *hops > MOST_HOPS {
                 return Err(Status::OBJECT_PATH_NOT_FOUND);
             }
-            let Some((&BACKSLASH, rest)) = link.target().split_first() else {
-                return Err(Status::OBJECT_PATH_SYNTAX_BAD);
+            let rest = match link.target().split_first() {
+                Some((&BACKSLASH, rest)) => rest,
+                // 指着空的就是根（Window/drives_link_globalroot）
+                None => &[],
+                Some(_) => return Err(Status::OBJECT_PATH_SYNTAX_BAD),
             };
+            // 跟到设备上去了：那边的名字归文件系统，找到的不是名字树里的东西（Window/drives_link_c_slash）
+            if key(rest).starts_with(&DEVICE) {
+                return Err(Status::OBJECT_TYPE_MISMATCH);
+            }
             found = if rest.is_empty() {
                 Found { object: Object::Directory(Arc::clone(&self.root)), allowed: u32::MAX, hold: None }
             } else {
@@ -564,6 +629,15 @@ impl<H: Host> Names<H> {
                 (handle, Status::OBJECT_NAME_EXISTS)
             })
         })
+    }
+
+    /// 有了一个盘（[`DEVICE_NUMBER_OF_A`]）：`\GLOBAL??` 里放上它的盘符，指着设备的名字
+    pub fn add_drive(&self, letter: u8) {
+        let letter = letter.to_ascii_uppercase();
+        let device = format!("\\Device\\HarddiskVolume{}", u32::from(letter - b'A') + DEVICE_NUMBER_OF_A);
+        let path = format!("\\GLOBAL??\\{}:", char::from(letter));
+        // 已经有的照旧
+        let _ = self.keep(&path, Object::Link(Arc::new(Link::new(&device))), u32::MAX);
     }
 
     /// 系统自己放、一直在的对象，比如 `\KnownDlls\ntdll.dll`、会话目录里的链接。`path` 从根写起，上一级要已经有了。程序打开它只能要 `allowed` 里的权限。

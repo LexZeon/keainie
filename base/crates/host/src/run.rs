@@ -388,6 +388,9 @@ pub fn run_in_ntdll(
     // 运行时的指纹：注册表的种子、winsxs 都按它认缓存，只查一次
     let print = crate::runtime_registry::fingerprint(&system);
     set_drives(&calls.drives, &system, print.as_deref())?;
+    for letter in calls.drives.letters() {
+        calls.names.add_drive(letter);
+    }
     // 运行时 dll 自己带的注册脚本（COM 类、时区这些，ADR 0262）：每个环境跑一次存成种子，接在注册表上
     let user = calls.token.user().to_string();
     let cache = base_folder()?.join("runtime-registry.seed");
@@ -522,6 +525,49 @@ mod tests {
             let real = super::base_folder().unwrap();
             assert!(!real.starts_with(std::env::temp_dir()), "{} 在临时文件夹里", real.display());
         }
+    }
+
+    /// 三种写法都到同一个盘符目录，里面的盘符是链接，指着设备的名字（题 Window/drives_*）
+    #[test]
+    fn drive_letters_are_links_in_the_global_directory() {
+        use base_nt::handles::{Handles, Opened};
+        use base_nt::link::SYMBOLIC_LINK_QUERY;
+        use base_nt::names::{Kind, Name, Names, OBJ_CASE_INSENSITIVE};
+        use base_nt::{Object, Status};
+        let names = Names::<super::Mac>::default();
+        names.add_drive(b'c');
+        names.add_drive(b'Z');
+        names.add_drive(b'C');
+        let handles = Handles::default();
+        for path in ["\\DosDevices", "\\??", "\\GLOBAL??", "\\??\\Global"] {
+            let name = Name::absolute(path, OBJ_CASE_INSENSITIVE);
+            let handle = names.open(&handles, &name, Kind::Directory, 1).unwrap_or_else(|e| panic!("{path}：{e:?}"));
+            let Opened { object: Object::Directory(directory), .. } = handles.get(handle).unwrap() else { panic!() };
+            let listed = directory.list();
+            let letters: Vec<String> = listed
+                .iter()
+                .map(|one| String::from_utf16_lossy(&one.name))
+                .filter(|name| name.ends_with(':'))
+                .collect();
+            assert_eq!(letters, ["C:", "Z:"], "{path}");
+            assert!(listed.iter().all(|one| one.kind == "SymbolicLink"));
+            let drive = Name::absolute(&format!("{path}\\c:"), OBJ_CASE_INSENSITIVE);
+            let handle = names.open(&handles, &drive, Kind::Link, SYMBOLIC_LINK_QUERY).unwrap();
+            let Opened { object: Object::Link(link), .. } = handles.get(handle).unwrap() else { panic!() };
+            assert_eq!(String::from_utf16_lossy(link.target()), "\\Device\\HarddiskVolume3");
+        }
+        let missing = Name::absolute("\\??\\D:", OBJ_CASE_INSENSITIVE);
+        let status = names.open(&handles, &missing, Kind::Link, SYMBOLIC_LINK_QUERY).err();
+        assert_eq!(status, Some(Status::OBJECT_NAME_NOT_FOUND));
+        // `\??` 是目录不是链接；盘里头的归文件系统，不是名字树里的（Window/drives_link_question、_c_slash）
+        for path in ["\\??", "\\??\\C:\\"] {
+            let name = Name::absolute(path, OBJ_CASE_INSENSITIVE);
+            let status = names.open(&handles, &name, Kind::Link, SYMBOLIC_LINK_QUERY).err();
+            assert_eq!(status, Some(Status::OBJECT_TYPE_MISMATCH), "{path}");
+        }
+        // GLOBALROOT 指着空的，跟过去是根（Window/drives_link_globalroot）
+        let root = Name::absolute("\\??\\GLOBALROOT\\KnownDlls", OBJ_CASE_INSENSITIVE);
+        assert!(names.open(&handles, &root, Kind::Directory, 1).is_ok());
     }
 
     /// 电脑名第一次生成、存下来，以后读回同一个；文件坏了就重新生成（ADR 0215「后来」）

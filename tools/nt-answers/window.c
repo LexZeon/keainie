@@ -405,6 +405,10 @@ static void where(const char *name)
 #include "w_bars.h"
 #include "w_notify.h"
 #include "w_side.h"
+#include "w_state.h"
+#include "w_drives.h"
+#include "w_dibpal.h"
+#include "w_watch.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -574,6 +578,10 @@ int main(void)
     probe_bars();
     probe_notify();
     probe_side();
+    probe_state(-1);
+    probe_drives();
+    probe_dibpal();
+    probe_watch();
     printf("END\tok\n");
     return 0;
 }

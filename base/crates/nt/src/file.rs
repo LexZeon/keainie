@@ -26,6 +26,8 @@ pub const FILE_ALL_ACCESS: u32 = 0x1F_01FF;
 
 /// 文档「NtCreateFile」的选项。
 pub const FILE_DIRECTORY_FILE: u32 = 0x1;
+/// 文件夹句柄的「列里面有什么」（文档「File Access Rights Constants」；和文件的 [`FILE_READ_DATA`] 是同一位）
+pub const FILE_LIST_DIRECTORY: u32 = 1;
 pub const FILE_SYNCHRONOUS_IO_ALERT: u32 = 0x10;
 pub const FILE_SYNCHRONOUS_IO_NONALERT: u32 = 0x20;
 pub const FILE_NON_DIRECTORY_FILE: u32 = 0x40;
@@ -226,6 +228,10 @@ pub trait Storage {
     fn peek(&self, _into: u64, _len: u32) -> Result<crate::control::Peeked, Status> {
         Err(Status::NOT_IMPLEMENTED)
     }
+    /// 是不是盘的根（`C:\`）
+    fn is_drive_root(&self) -> bool {
+        false
+    }
     /// 查文件的标准信息（第 5 类）。问过的只有普通文件、文件夹（第四十一批）；别的先答「还没做」。
     fn standard(&self) -> Result<Standard, Status> {
         Err(Status::NOT_IMPLEMENTED)
@@ -371,6 +377,14 @@ impl<S> File<S> {
             mode: 0,
             completion: Default::default(),
             signal: std::sync::Arc::new(crate::Event::new(false, true)),
+        }
+    }
+    /// 有异步读写没做完（真）、做完了（假，等这个句柄的要自己叫醒，[`crate::wait::changed`]）
+    pub fn set_busy(&self, busy: bool) {
+        if busy {
+            self.signal.reset();
+        } else {
+            self.signal.set();
         }
     }
     /// 控制台的话当输入端（标准输入，[`crate::console`]）；别的不变
@@ -862,7 +876,13 @@ pub fn query_volume<H: Host>(
     let room = u32::try_from(length).unwrap_or(u32::MAX);
     Ok(match class {
         FILE_FS_DEVICE_INFORMATION => {
-            let (device, characteristics) = file.kind.device();
+            let (device, characteristics) = match file.kind.device() {
+                // 真 Windows 盘的根也是 7（文档「Specifying Device Types」的 FILE_DEVICE_DISK）。借来的 kernelbase 的 GetDriveTypeW
+                // 只问盘的根，只把 8（FILE_DEVICE_DISK_FILE_SYSTEM）当成固定的盘，照 7 答程序就看到「不知道是什么盘」；
+                // 为了程序看到的和真 Windows 一样（Window/drives_mask 的 type=3），盘的根答 8
+                (0x7, characteristics) if file.storage().is_drive_root() => (0x8, characteristics),
+                device => device,
+            };
             fixed(Answer {
                 size: 8,
                 fields: vec![(0, device.into(), 4), (4, characteristics.into(), 4)],

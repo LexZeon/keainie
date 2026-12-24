@@ -48,6 +48,8 @@ pub struct MacFile {
     /// 记在打开上，只有它自己再设才换掉：别的打开取消、再设普通删除，它关了照样马上删（第五十三批 /dispose2_cancel_reset 的 afterA；
     /// 推翻了 ADR 0249「后来」照 Codex T-290 记在文件上的做法）
     posix: std::sync::atomic::AtomicBool,
+    /// 盯着这个文件夹（NtNotifyChangeDirectoryFile 头一回要时起，[`crate::watch`]）；这个打开关了就停
+    watch: std::sync::OnceLock<crate::watch::Watch>,
 }
 
 /// 这个进程每个文件（设备号、inode）上开着的共享方式（ADR 0245），规矩见 [`base_nt::share`]；
@@ -335,6 +337,7 @@ impl Drop for MacFile {
                     forget_if_empty(&mut all, id, true);
                 }
             }
+            let mut waiting = false;
             let mut open = open_files();
             if let Some(opens) = open.get_mut(&id) {
                 opens.count -= 1;
@@ -353,6 +356,7 @@ impl Drop for MacFile {
                         GONE.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                         link.gone = true;
                     }
+                    waiting = self.remove.is_some() && !link.gone;
                 }
                 if opens.count == 0 {
                     for link in opens.links.iter_mut() {
@@ -360,6 +364,10 @@ impl Drop for MacFile {
                     }
                     open.remove(&id);
                 }
+            }
+            drop(open);
+            if waiting && !self.regular {
+                crate::watch::doomed(id);
             }
         } else if let Some(opened_as) = &self.remove {
             let path = self.mac_path().unwrap_or_else(|_| opened_as.clone());
@@ -572,6 +580,7 @@ fn wrap_with(
             frozen: std::sync::Mutex::new([None; 4]),
             frozen_any: std::sync::atomic::AtomicBool::new(false),
             posix: std::sync::atomic::AtomicBool::new(false),
+            watch: std::sync::OnceLock::new(),
         },
         kind,
     ))
@@ -653,6 +662,11 @@ enum Guard {
 }
 
 impl Drives {
+    /// 有哪些盘符（大写），从 A 往后
+    pub fn letters(&self) -> Vec<u8> {
+        self.table().folders.keys().copied().collect()
+    }
+
     /// Mac 上的 `mac` 在 Windows 这边叫什么，不带盘符、从 `\` 起（第 9 类 FileNameInformation，ADR 0254）：
     /// 挑包含它的最深的那个盘或挂上的文件夹。盘的文件夹和 `F_GETPATH` 给的可能一个经过符号链接（/tmp、/var），两种写法都比。
     /// 不在任何盘上的 None
@@ -1363,6 +1377,22 @@ impl MacFile {
 
     /// 这个打开现在在 Mac 上叫什么：改过名的是改过以后的。只有一个名字的问 Mac（`man fcntl` 的 F_GETPATH，别处改的名也跟得上）；
     /// 几个名字的用经它开的那个名字（ADR 0254：F_GETPATH 答的是最近查过的名字），那个名字已经不指着这个文件了才问 Mac
+    /// 盯着这个文件夹的那一份，没有就起：条件（要哪几种、看不看子文件夹、最多攒多少字节）只认头一回给的
+    /// （文档「ReadDirectoryChangesW」；Window/watch_other_filter）。起不来答 None
+    pub(crate) fn watch(&self, filter: u32, subtree: bool, most: usize) -> Option<&crate::watch::Watch> {
+        if let Some(watch) = self.watch.get() {
+            return Some(watch);
+        }
+        let fresh = crate::watch::Watch::start(self.mac_path().ok()?, self.id?, filter, subtree, most)?;
+        // 两条线程同时头一回要：留先放进去的那个
+        Some(self.watch.get_or_init(|| fresh))
+    }
+
+    /// 已经在盯的那一份
+    pub(crate) fn watching(&self) -> Option<&crate::watch::Watch> {
+        self.watch.get()
+    }
+
     pub(crate) fn mac_path(&self) -> Result<std::path::PathBuf, Status> {
         let stat = self.stat()?;
         if self.id.is_none() || names(u32::from(stat.st_mode), u64::from(stat.st_nlink)) <= 1 {
@@ -1535,6 +1565,9 @@ impl MacFile {
 }
 
 impl Storage for MacFile {
+    fn is_drive_root(&self) -> bool {
+        self.root
+    }
     fn write_here(&self, data: u64, len: u32) -> Result<(), Status> {
         self.check_locks(|| self.position(), len, true)?;
         self.write_all(data, len, |from, part, _| unsafe { libc::write(self.raw(), from, part) })?;
@@ -1718,6 +1751,10 @@ impl Storage for MacFile {
         let mut open = open_files();
         if let Some(link) = open.get_mut(&id).and_then(|opens| opens.links.get_mut(self.link)) {
             set_doomed(link, how.delete);
+        }
+        drop(open);
+        if how.delete && !self.regular {
+            crate::watch::doomed(id);
         }
         self.posix.store(how.delete && how.posix, std::sync::atomic::Ordering::Release);
         Ok(())

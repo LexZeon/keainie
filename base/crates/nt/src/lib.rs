@@ -16,6 +16,7 @@ pub mod context;
 pub mod control;
 pub mod cursor;
 pub mod dib;
+pub mod directory;
 pub mod display;
 pub mod dos;
 pub mod duplicate;
@@ -45,6 +46,7 @@ pub mod metrics;
 pub mod monitor;
 pub mod mutant;
 pub mod names;
+pub mod notify;
 pub mod numbers;
 pub mod object;
 pub mod outline;
@@ -101,6 +103,12 @@ impl Status {
     pub const SUCCESS: Status = Status(0);
     /// 交给系统了、还没做完（[MS-ERREF] 2.3.1 STATUS_PENDING）。异步打开的文件读完了也这么答（NtReadFile/no_position_at_offset）
     pub const PENDING: Status = Status(0x0000_0103);
+    /// 列了一批，后面还有（[MS-ERREF] 2.3.1 STATUS_MORE_ENTRIES；Window/drives_query_batch）
+    pub const MORE_ENTRIES: Status = Status(0x0000_0105);
+    /// 盯着的文件夹的句柄关了（[MS-ERREF] 2.3.1 STATUS_NOTIFY_CLEANUP；Window/watch_close）
+    pub const NOTIFY_CLEANUP: Status = Status(0x0000_010B);
+    /// 盯着的文件夹变了，变的太多放不下，程序要自己从头看一遍（[MS-ERREF] 2.3.1 STATUS_NOTIFY_ENUM_DIR；Window/watch_room_*）
+    pub const NOTIFY_ENUM_DIR: Status = Status(0x0000_010C);
     /// 成功，但映像没放在它自己的地址上
     pub const IMAGE_NOT_AT_BASE: Status = Status(0x4000_0003);
     /// 成功，但映像是给别的处理器的
@@ -216,7 +224,6 @@ impl Status {
     pub const BUFFER_TOO_SMALL: Status = Status(0xC000_0023);
     /// 安全描述符的版本不是 1（[MS-ERREF] 2.3.1 STATUS_UNKNOWN_REVISION，SM/bad_revision）
     pub const UNKNOWN_REVISION: Status = Status(0xC000_0058);
-    /// 要的特权没有（STATUS_PRIVILEGE_NOT_HELD，SD/section_empty_01000000）
     /// 访问控制表、SID 不对（STATUS_INVALID_ACL、STATUS_INVALID_SID，SM/bad_acl_*、bad_owner_revision）
     pub const INVALID_ACL: Status = Status(0xC000_0077);
     pub const INVALID_SID: Status = Status(0xC000_0078);
@@ -255,6 +262,10 @@ impl Status {
     pub const CANNOT_DELETE: Status = Status(0xC000_0121);
     /// 正在删：设成了关掉时删除、还有句柄开着，按名字查、再打开都是它（NtSetInformationFile/dispose_file 的 held、again）
     pub const DELETE_PENDING: Status = Status(0xC000_0056);
+    /// 没有要找的那一样（[MS-ERREF] 2.3.1 STATUS_NOT_FOUND；文档「CancelIoEx」：没有等着的）
+    pub const NOT_FOUND: Status = Status(0xC000_0225);
+    /// 等着的时候被取消了（文档「CancelIo」；[MS-ERREF] 2.3.1 STATUS_CANCELLED；Window/watch_cancel）
+    pub const CANCELLED: Status = Status(0xC000_0120);
     /// 文件夹里还有东西，不能删（NtSetInformationFile/dispose_folder_not_empty）
     pub const DIRECTORY_NOT_EMPTY: Status = Status(0xC000_0101);
     /// 没对齐（[MS-ERREF] 2.3.1）。是警告，不是错误码：放睡多久的地址不是 4 的倍数（NtDelayExecution/misaligned_by_1）

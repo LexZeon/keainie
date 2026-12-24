@@ -46,6 +46,7 @@ pub mod times;
 pub mod unix;
 pub mod unix_libraries;
 pub mod usage;
+pub mod watch;
 pub mod wine;
 mod winmeta;
 pub mod zone;

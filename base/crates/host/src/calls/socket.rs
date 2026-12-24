@@ -379,7 +379,13 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.memory.can_write(iosb, 16) {
             return Status::ACCESS_VIOLATION;
         }
-        let count = file.storage().socket().map_or(0, |socket| socket.cancel(which, thread));
+        let mut count = file.storage().socket().map_or(0, |socket| socket.cancel(which, thread));
+        // 盯着文件夹等变的（Window/watch_cancel）
+        if let Some(watch) = file.storage().watching() {
+            count += watch.cancel(|request| {
+                which.is_none_or(|at| request.io_status_block == at) && thread.is_none_or(|id| request.thread == id)
+            });
+        }
         let status = if count == 0 && must { status::NOT_FOUND } else { Status::SUCCESS };
         self.memory.write(iosb, &[u64::from(status.0).to_ne_bytes(), [0; 8]].concat());
         status

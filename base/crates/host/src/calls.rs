@@ -138,6 +138,7 @@ mod display_config;
 mod drag;
 mod enable;
 mod find;
+mod folder_watch;
 mod hook;
 mod hover;
 mod layout;
@@ -738,6 +739,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtCreateNamedPipeFile" => Self::create_named_pipe,
             "NtQueryInformationFile" => Self::query_file,
             "NtQueryDirectoryFile" => Self::query_directory,
+            "NtNotifyChangeDirectoryFile" => Self::notify_change_directory,
             "NtSetInformationFile" => Self::set_file_information,
             "NtWaitForSingleObject" => Self::wait_for_single_object,
             "NtWaitForMultipleObjects" => Self::wait_for_multiple_objects,
@@ -752,6 +754,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtSetInformationObject" => Self::set_information_object,
             "NtOpenSymbolicLinkObject" => Self::open_symbolic_link,
             "NtQuerySymbolicLinkObject" => Self::query_symbolic_link,
+            "NtQueryDirectoryObject" => Self::query_directory_object,
             "NtQuerySection" => Self::query_section,
             "NtQuerySystemInformation" => Self::query_system,
             "NtQuerySystemTime" => Self::query_system_time,
@@ -1619,6 +1622,49 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 文档「ZwQuerySymbolicLinkObject」：句柄、放目标的 UNICODE_STRING 在哪、实际多长放在哪（规矩在 [`base_nt::link::query`]）
     fn query_symbolic_link(&self, a: &Arguments) -> Status {
         base_nt::link::query(&self.handles, &self.memory, a.handle(0), a.get(1), a.get(2))
+    }
+
+    /// 文档「NtQueryDirectoryObject」的 7 个参数：目录句柄、放在哪、多大、一次只要一个、从头问、问到第几个（读了再写回去）、
+    /// 用了（不够时是要）几个字节（可以不给）。怎么摆在 [`base_nt::directory`]
+    fn query_directory_object(&self, a: &Arguments) -> Status {
+        use base_nt::directory;
+        let (buffer, length, context_at, need_at) = (a.get(1), a.get(2) as u32, a.get(5), a.get(6));
+        let directory = match self.handles.get(a.handle(0)) {
+            Ok(Opened { object: Object::Directory(_), access }) if access & directory::DIRECTORY_QUERY == 0 => {
+                return Status::ACCESS_DENIED;
+            }
+            Ok(Opened { object: Object::Directory(directory), .. }) => directory,
+            Ok(_) => return Status::OBJECT_TYPE_MISMATCH,
+            Err(status) => return status,
+        };
+        let (single, restart) = (a.get(3) as u8 != 0, a.get(4) as u8 != 0);
+        let mut context = [0u8; 4];
+        if !self.memory.read(context_at, &mut context) || !self.memory.can_write(context_at, 4) {
+            return Status::ACCESS_VIOLATION;
+        }
+        let from = if restart { 0 } else { u32::from_le_bytes(context) as usize };
+        let all = directory.list();
+        let Some(rest) = all.get(from..).filter(|rest| !rest.is_empty()) else { return Status::NO_MORE_ENTRIES };
+        let batch = directory::fill(rest, single, buffer, length as usize);
+        if need_at != 0 && !self.memory.write(need_at, &(batch.need as u32).to_le_bytes()) {
+            return Status::ACCESS_VIOLATION;
+        }
+        if batch.count == 0 {
+            if single {
+                return Status::BUFFER_TOO_SMALL;
+            }
+            // 要一批的，一个也放不下也说还有（Window/drives_query_batch_short）
+            self.memory.write(context_at, &(from as u32).to_le_bytes());
+            return Status::MORE_ENTRIES;
+        }
+        if !self.memory.write(buffer, &batch.bytes) {
+            return Status::ACCESS_VIOLATION;
+        }
+        self.memory.write(context_at, &((from + batch.count) as u32).to_le_bytes());
+        if !single && batch.count < rest.len() {
+            return Status::MORE_ENTRIES;
+        }
+        Status::SUCCESS
     }
 
     /// 文档「ZwOpenKey」：句柄放在哪、权限、OBJECT_ATTRIBUTES（ADR 0198，规矩在 [`base_nt::registry`]）。
