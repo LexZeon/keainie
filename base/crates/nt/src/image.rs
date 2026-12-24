@@ -7,6 +7,7 @@ use crate::section::Source;
 use crate::space::{self, PAGE};
 use crate::Status;
 use base_pe::{Error, Piece, Relocations, MACHINE_AMD64};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
@@ -29,6 +30,8 @@ pub struct Image<S> {
     /// （image_twice、image_again）。不能换地方的一开始就定了，是文件里写的地址
     home: Mutex<Option<u64>>,
     preferred: u64,
+    /// 见 [`Image::usual`]
+    usual: Option<u64>,
     /// 系统会替它改的才有
     relocations: Option<Relocations>,
     /// 入口的地址还没填
@@ -64,6 +67,19 @@ fn protect_of(section: &base_pe::Section) -> u32 {
         (true, true, _) if section.shared() => space::PAGE_EXECUTE_READWRITE,
         (true, true, _) => space::PAGE_EXECUTE_WRITECOPY,
     }
+}
+
+/// 能挪的 64 位映像放在哪一片：高处空着的 256 GB（macOS 自己的东西在 0x7f80_0000_0000 以上和低处）
+const USUAL: Range<u64> = 0x7E00_0000_0000..0x7E40_0000_0000;
+/// Windows 上地址按这个分
+const UNIT: u64 = 0x1_0000;
+
+/// 照「是哪个文件」算出来的一处：每个进程算出来都一样，不用互相问。两个文件碰巧算到一起时，后来的放到别处
+fn usual_place(identity: &impl Hash, size: u64) -> Option<u64> {
+    let mut hasher = DefaultHasher::new();
+    identity.hash(&mut hasher);
+    let places = (USUAL.end - USUAL.start).checked_sub(size)? / UNIT;
+    Some(USUAL.start + hasher.finish() % places.max(1) * UNIT)
 }
 
 /// 整个映像一段一段的保护：文件头只读，后面一节一段。不按节分的整个是一段（image_low_alignment）。
@@ -113,7 +129,12 @@ impl<S: Source> Image<S> {
         })??;
 
         let preferred = image.preferred_base;
+        let usual = match relocations.is_some() && image.is_64 {
+            true => usual_place(&file.identity()?, size),
+            false => None,
+        };
         Ok(Image {
+            usual,
             source,
             size,
             parts: parts_of(&image),
@@ -177,6 +198,11 @@ impl<S> Image<S> {
     /// 文件里写的地址。[`Image::settle`] 里定地方时用（那里已经拿着锁，不能再问 [`Image::not_at`]）
     pub fn preferred(&self) -> u64 {
         self.preferred
+    }
+    /// 第一次挑地方时先试哪：能挪的 64 位映像，同一个文件在每个进程里都是这一处，和真 Windows 一样（SB/ntdll.dll 这些）。
+    /// Chromium 的沙箱靠这个：照自己进程里 ntdll.dll 的地址去改子进程里的
+    pub fn usual(&self) -> Option<u64> {
+        self.usual
     }
     /// 有没有能执行的节。没有的不会特意放到自己的地址上（image_all_writable）
     pub fn has_code(&self) -> bool {
@@ -269,5 +295,24 @@ impl<S: Source> Images<S> {
         };
         placed.last = image.may_be_kept().then(|| Arc::clone(&image));
         Ok(image)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 同一个文件总是同一处，别的文件是别处，都放得下
+    #[test]
+    fn a_file_has_one_usual_place() {
+        let place = |id: [i64; 7], size| usual_place(&id, size);
+        let one = place([1, 2, 3, 4, 5, 6, 7], 0x10_0000).unwrap();
+        assert_eq!(place([1, 2, 3, 4, 5, 6, 7], 0x10_0000), Some(one));
+        assert_ne!(place([1, 2, 3, 4, 5, 6, 8], 0x10_0000), Some(one));
+        for i in 0..1000 {
+            let at = place([i, 0, 0, 0, 0, 0, 0], 0x4000_0000).unwrap();
+            assert!(at % UNIT == 0 && USUAL.start <= at && at + 0x4000_0000 <= USUAL.end, "{at:x}");
+        }
+        assert_eq!(place([0; 7], USUAL.end - USUAL.start + 1), None);
     }
 }

@@ -32,7 +32,7 @@ const MORE: u32 = 0x1000_0000 | 0x4000_0000 | 0x8000_0000;
 pub trait Source: Sized {
     type File;
     /// 两次打开的是不是同一个文件、内容变过没有
-    type Identity: PartialEq;
+    type Identity: PartialEq + std::hash::Hash;
     /// 一块新的共享内存，内容是 0
     fn memory(size: u64) -> Option<Self>;
     /// 打开着的文件。以后文件的句柄关了，这里还能用

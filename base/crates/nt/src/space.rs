@@ -778,6 +778,11 @@ impl<P: Pages> Space<P> {
             match home.and_then(|home| map(Some(home))) {
                 Some(start) => start,
                 None => {
+                    // 能挪的 64 位映像先试每个进程都一样的那一处（[`Image::usual`]），那里有人才由 Mac 挑
+                    let usual = section.image().filter(|image| image.home().is_none()).and_then(|image| image.usual());
+                    let usual = usual.and_then(|at| at.checked_add(offset)).filter(|at| {
+                        bounds.lowest <= *at && size <= highest.saturating_sub(*at) && check_free(*at).is_ok()
+                    });
                     let avoid = section.image().and_then(|image| image.not_at()).and_then(|at| at.checked_add(offset));
                     let held = self.keep_off(&mut regions, avoid, size);
                     let low = if bounds.lowest > GRANULARITY {
@@ -791,7 +796,7 @@ impl<P: Pages> Space<P> {
                         let start = match low {
                             // 挑好的已经占着了（[`Space::find_low`]），直接盖上去
                             Some(at) => self.pages.map_over(at, mac_size, section.source(), offset),
-                            None => map(None),
+                            None => usual.and_then(|at| map(Some(at))).or_else(|| map(None)),
                         };
                         start.ok_or(Status::NO_MEMORY)
                     });
@@ -917,7 +922,9 @@ impl<P: Pages> Space<P> {
         let at = self.low_for(regions, Some(image), image.size(), HIGHEST, false).ok().flatten().or_else(|| {
             // 占着不还：问完「放在哪」再映射，中间别人（同一个进程里任何向 macOS 要内存的）拿不走
             let size = up(image.size(), self.pages.page_size());
-            let at = self.pages.reserve(None, size)?;
+            let usual = image.usual().map(|at| at..at + size);
+            let usual = usual.filter(|range| check_free(regions, range).is_ok() && self.hold(range));
+            let at = usual.map(|range| range.start).or_else(|| self.pages.reserve(None, size))?;
             self.kept().push((at..at + size, Arc::downgrade(image)));
             Some(at)
         });

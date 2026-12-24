@@ -182,6 +182,18 @@ impl<T: Clone> Handles<T> {
         kept.collect()
     }
 
+    /// 现在开着的句柄，从小到大（`NtQueryInformationProcess` 第 58 类，HT/table_shape）。
+    pub fn open(&self) -> Vec<Handle> {
+        let slots = self.lock();
+        slots
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.is_some())
+            .map(|(i, _)| (i as Handle + 1) << 2)
+            .collect()
+    }
+
     /// 查一个真句柄。伪句柄（-1 到 -6）指什么，由用到它的调用自己决定，这里一律算无效。
     pub fn get(&self, handle: Handle) -> Result<Opened<T>, Status> {
         let slots = self.lock();

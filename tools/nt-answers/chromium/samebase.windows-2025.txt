@@ -1,0 +1,6 @@
+SB/ntdll.dll	6 of 6
+SB/kernel32.dll	6 of 6
+SB/kernelbase.dll	6 of 6
+SB/user32.dll	6 of 6
+SB/exe	6 of 6
+SB/above_4gb	1
