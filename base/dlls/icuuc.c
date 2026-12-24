@@ -432,7 +432,8 @@ API void ucnv_toUnicode(Converter *c, WCHAR **target, const WCHAR *limit, const 
 {
     ToArgs a = {sizeof a, flush, c, 0, end, 0, limit, offsets}; const char *begin; int i;
     if (!e || *e > 0) return;
-    if (!c || !target || !source || !*source || end < *source || limit < *target) { *e = ILLEGAL_ARGUMENT; return; }
+    /* *source 和 end 都是 NULL 的是空串（空的 std::string_view 就是），留着的半个字照样收尾（`Icu/null_*`） */
+    if (!c || !target || !source || (!*source && end) || end < *source || limit < *target) { *e = ILLEGAL_ARGUMENT; return; }
     a.source = begin = *source; a.target = *target;
     for (i = 0; i < c->over_in_count && a.target < limit; i++) { *a.target++ = c->over_in[i]; if (a.offsets) *a.offsets++ = -1; }
     memmove(c->over_in, c->over_in + i, (size_t)(c->over_in_count - i) * sizeof(WCHAR)); c->over_in_count -= i;
@@ -551,7 +552,7 @@ API void ucnv_fromUnicode(Converter *c, char **target, const char *limit, const 
 {
     FromArgs a = {sizeof a, flush, c, 0, end, 0, limit, offsets}; const WCHAR *begin; int i;
     if (!e || *e > 0) return;
-    if (!c || !target || !source || !*source || end < *source || limit < *target) { *e = ILLEGAL_ARGUMENT; return; }
+    if (!c || !target || !source || (!*source && end) || end < *source || limit < *target) { *e = ILLEGAL_ARGUMENT; return; }
     a.source = begin = *source; a.target = *target;
     for (i = 0; i < c->over_out_count && a.target < limit; i++) { *a.target++ = c->over_out[i]; if (a.offsets) *a.offsets++ = -1; }
     memmove(c->over_out, c->over_out + i, (size_t)(c->over_out_count - i)); c->over_out_count -= i;
