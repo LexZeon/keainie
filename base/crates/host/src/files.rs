@@ -39,6 +39,8 @@ pub struct MacFile {
     guarded: bool,
     /// 文件夹里直接放着的符号链接是底座自己的摆法，列的时候当普通文件（[`Found::hides_links`]）
     hides_links: bool,
+    /// 直接挂在这个文件夹下面的（[`Found::hung`]）：列的时候要有
+    hung: Vec<Hung>,
     /// 开的是符号链接自己（[`locate_itself`]，Mac 上用 O_SYMLINK 开的），指着文件还是文件夹。删、改名、设属性动的都是链接，那头不动
     symlink: Option<Points>,
     /// 盘上的文件、文件夹：在 [`OPEN_FILES`] 里记着（设备号、inode）
@@ -553,6 +555,7 @@ pub fn wrap_inherited(fd: OwnedFd, passed: Passed, access: u32) -> io::Result<Fi
         kept: name.map(|path| keep(path, &stat, deletes)),
         guarded: passed.guarded,
         hides_links: passed.hides_links,
+        hung: Vec::new(),
     };
     let end = passed.pipe.map(|name| crate::pipes::End::Inherited(name.as_slice().into()));
     let file = wrap_with(fd, passed.keeps_position, None, passed.facts, end, passed.root, Some(known))?;
@@ -572,6 +575,8 @@ struct Known {
     guarded: bool,
     /// [`MacFile::hides_links`]
     hides_links: bool,
+    /// [`MacFile::hung`]
+    hung: Vec<Hung>,
 }
 
 /// 同 [`wrap`]，`remove` 是关上时要删掉的
@@ -691,12 +696,12 @@ fn wrap_with(
     root: bool,
     known: Option<Known>,
 ) -> io::Result<File<MacFile>> {
-    let Known { stat, sharing, kept, guarded, hides_links } = match known {
+    let Known { stat, sharing, kept, guarded, hides_links, hung } = match known {
         Some(known) => known,
         None => {
             let stat = stat_of(&fd)?;
             let kept = remove.clone().map(|path| keep(path, &stat, true));
-            Known { stat, sharing: None, kept, guarded: false, hides_links: false }
+            Known { stat, sharing: None, kept, guarded: false, hides_links: false, hung: Vec::new() }
         }
     };
     // 安全：fd 是打开的
@@ -753,6 +758,7 @@ fn wrap_with(
             root,
             guarded,
             hides_links,
+            hung,
             symlink,
             id,
             link,
@@ -934,6 +940,16 @@ impl Drives {
         }
         table.folders.get(&path.drive).map(|f| (f.clone(), 0, Guard::Nothing))
     }
+    /// 直接挂在 `path` 下面的
+    fn hung_under(&self, path: &base_nt::dos::FilePath) -> Vec<Hung> {
+        let under = |m: &&Mount| {
+            m.drive == path.drive
+                && m.parts.len() == path.parts.len() + 1
+                && m.parts.iter().zip(&path.parts).all(|(a, b)| same_part(a, b))
+        };
+        let table = self.table();
+        table.mounts.iter().filter(under).filter_map(|m| Some((m.parts.last()?.clone(), m.folder.clone()))).collect()
+    }
 }
 
 /// 找到的文件或文件夹。
@@ -952,7 +968,12 @@ pub struct Found {
     /// 这个文件夹里直接放着的符号链接是底座自己的摆法（只读挂着的运行时、`C:\windows\Fonts` 里指着 Mac 字体的）：
     /// 程序看到的是普通文件，不当链接
     pub hides_links: bool,
+    /// 直接挂在它下面的文件夹：盘上没有这一项，列它的时候也要有（文档「FindFirstFile」：`C:\windows` 里找得到 system32）
+    pub hung: Vec<Hung>,
 }
+
+/// 挂在一个文件夹下面的：在那里叫什么、是 Mac 的哪个文件夹
+pub type Hung = (Vec<u16>, std::path::PathBuf);
 
 impl Found {
     /// 找到的是符号链接自己时它指着什么
@@ -965,7 +986,16 @@ impl Found {
         let metadata = if itself { std::fs::symlink_metadata(&path)? } else { std::fs::metadata(&path)? };
         let symlink = metadata.is_symlink();
         let folder = if symlink { std::fs::metadata(&path).is_ok_and(|m| m.is_dir()) } else { metadata.is_dir() };
-        Ok(Found { path, metadata, root: false, read_only: false, folder, symlink, hides_links: false })
+        Ok(Found {
+            path,
+            metadata,
+            root: false,
+            read_only: false,
+            folder,
+            symlink,
+            hides_links: false,
+            hung: Vec::new(),
+        })
     }
 }
 
@@ -1030,7 +1060,7 @@ fn locate_last(drives: &Drives, path: &base_nt::dos::FilePath, itself: bool) -> 
             return Err(Status::NOT_A_DIRECTORY);
         }
         let metadata = still_there(&found.path, found.metadata, found.symlink, before)?;
-        Ok(Place::Found(Found { metadata, root, read_only, hides_links, ..found }))
+        Ok(Place::Found(Found { metadata, root, read_only, hides_links, hung: drives.hung_under(path), ..found }))
     };
     let parts = &path.parts[skip.min(path.parts.len())..];
     if let Some(place) = locate_at_once(&at, parts, read_only, itself) {
@@ -1158,6 +1188,22 @@ fn locate_at_once(start: &std::path::Path, parts: &[Vec<u16>], read_only: bool, 
         }
         Err(_) => None,
     }
+}
+
+/// 列文件夹时，挂在里面的 Mac 文件夹 `folder` 那一项；没有了答 None
+fn hung_entry(name: &[u16], folder: &std::path::Path) -> Option<base_nt::listing::Entry> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(folder.as_os_str().as_bytes()).ok()?;
+    // 安全：path 以 0 结尾，stat 是自己的内存
+    let stat = unsafe {
+        let mut stat: libc::stat = std::mem::zeroed();
+        (libc::stat(path.as_ptr(), &mut stat) == 0).then_some(stat)
+    }?;
+    let who = crate::winmeta::Identity::of_stat(&stat);
+    let record = crate::winmeta::lookup(crate::winmeta::Where::Path(folder), who).0;
+    let (times, attributes) = crate::winmeta::answer(&crate::winmeta::Facts::of_stat(&stat), record.as_ref(), false);
+    let id = u128::from(stat.st_ino);
+    Some(base_nt::listing::Entry { name: name.to_vec(), times, end_of_file: 0, allocation: 0, attributes, id })
 }
 
 /// `folder` 里叫 `name` 的是不是符号链接
@@ -1305,7 +1351,8 @@ pub fn open_existing(
     let deletes = remove || how.access & DELETE != 0;
     let kept = (deletes || names(u32::from(stat.st_mode), u64::from(stat.st_nlink)) > 1)
         .then(|| keep(goes.clone().unwrap_or_else(own_name), &stat, deletes));
-    let known = Known { stat, sharing, kept, guarded: found.read_only, hides_links: found.hides_links };
+    let hung = found.hung.clone();
+    let known = Known { stat, sharing, kept, guarded: found.read_only, hides_links: found.hides_links, hung };
     wrap_removing(fd, how.keeps_position, goes, found.root, Some(known)).map_err(mac_error)
 }
 
@@ -1378,7 +1425,7 @@ pub fn make(
         if how.want == base_nt::file::Want::Folder { None } else { Sharing::take(&stat, how.access, how.share)? };
     let deletes = remove || how.access & DELETE != 0;
     let kept = deletes.then(|| keep(path.clone(), &stat, deletes));
-    let known = Known { stat, sharing, kept, guarded: false, hides_links: false };
+    let known = Known { stat, sharing, kept, guarded: false, hides_links: false, hung: Vec::new() };
     wrap_removing(fd, how.keeps_position, remove.then_some(path), false, Some(known)).map_err(mac_error)
 }
 
@@ -2530,6 +2577,9 @@ impl Storage for MacFile {
         if text.contains('/') || text.contains('\0') || text == "." || text == ".." {
             return false;
         }
+        if self.hung.iter().any(|(hung, _)| same_part(hung, name)) {
+            return false;
+        }
         let Ok(c) = std::ffi::CString::new(text) else { return false };
         let mut stat: libc::stat = unsafe { std::mem::zeroed() };
         // 安全：fd 是开着的文件夹，c 以 0 结尾，stat 是自己的内存
@@ -2644,6 +2694,12 @@ impl Storage for MacFile {
         }
         // 安全：只关一次
         unsafe { libc::closedir(dir) };
+        // 挂在下面的（ADR 0164）：盘上已经有同名的（Fonts 就是盘上那个）不列两遍
+        for (name, folder) in &self.hung {
+            if keep(name) && !entries.iter().any(|e| same_part(&e.name, name)) {
+                entries.extend(hung_entry(name, folder));
+            }
+        }
         Ok(entries)
     }
 }
@@ -3429,6 +3485,24 @@ mod tests {
         let ini = find(&drives, &path(&["Windows", "win.ini"], false)).unwrap();
         assert!(same_file(&ini, c.join("windows").join("win.ini")));
         assert!(!ini.read_only);
+
+        // 列上一层的时候有它，按名字找也有（文档「FindFirstFile」）；盘上本来就有的 Fonts 只列一遍，别的文件夹里没有
+        let names = |parts: &[&str], keep: &dyn Fn(&[u16]) -> bool| {
+            let want = Open { access: FILE_READ_DATA, keeps_position: true, want: Want::Folder, share: 7, mode: 0x21 };
+            let folder = open_found(&find(&drives, &path(parts, true)).unwrap(), want).unwrap();
+            let listed = folder.storage().entries(keep).unwrap();
+            let mut names: Vec<(String, u32)> =
+                listed.iter().map(|e| (String::from_utf16_lossy(&e.name), e.attributes)).collect();
+            names.retain(|(name, _)| !name.starts_with('.'));
+            names.sort();
+            (names, folder.storage().surely_missing(&"SYSTEM32".encode_utf16().collect::<Vec<_>>()))
+        };
+        std::fs::create_dir_all(c.join("windows").join("Fonts")).unwrap();
+        drives.guard_links(b'C', r"windows\Fonts", c.join("windows").join("Fonts"));
+        let all = [("Fonts", 0x10), ("system32", 0x10), ("win.ini", 0x20)].map(|(n, a)| (n.to_string(), a)).to_vec();
+        assert_eq!(names(&["WINDOWS"], &|_| true), (all, false));
+        assert_eq!(names(&["windows"], &|n| n.len() == 8), (vec![("system32".to_string(), 0x10)], false));
+        assert!(names(&[], &|_| true).0.iter().all(|(n, _)| n != "system32"));
 
         // 读可以；要写、改属性、删的权限都不给（文档「Windows Resource Protection」：系统文件只有 TrustedInstaller 能改）
         let open = |access| Open { access, keeps_position: true, want: Want::File, share: 7, mode: 0x20 };
