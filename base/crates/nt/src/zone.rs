@@ -132,6 +132,9 @@ impl Zone {
             b[0x44..0x54].copy_from_slice(&d.ends.bytes());
             b[0x98..0xa8].copy_from_slice(&d.starts.bytes());
             b[0xa8..0xac].copy_from_slice(&d.bias.to_le_bytes());
+        } else if standard != daylight {
+            // 不过夏令时、名字里有「Standard」的地方，真 Windows 的 DaylightBias 照样是 -60（中国、印度；UTC、UTC-02 是 0）
+            b[0xa8..0xac].copy_from_slice(&(-60i32).to_le_bytes());
         }
         b
     }
@@ -226,11 +229,11 @@ mod tests {
         // DaylightDate：三月第二个星期天 2 点；DaylightBias -60
         assert_eq!([0x98, 0x9a, 0x9c, 0x9e, 0xa0].map(&word), [0, 3, 0, 2, 2]);
         assert_eq!(i32::from_le_bytes(b[0xa8..0xac].try_into().unwrap()), -60);
-        // 没有夏令时的：只有 Bias（中国 UTC+8 是 -480）
+        // 没有夏令时的：两个日期都是 0（中国 UTC+8 是 -480）
         let china = Zone { bias: -480, daylight: None, in_daylight: false, key: "China Standard Time" };
         let b = china.dynamic();
         assert_eq!(i32::from_le_bytes(b[0..4].try_into().unwrap()), -480);
-        assert!(b[0x44..0x58].iter().chain(&b[0x98..0xac]).all(|&x| x == 0));
+        assert!(b[0x44..0x58].iter().chain(&b[0x98..0xa8]).all(|&x| x == 0));
     }
 
     #[test]
@@ -243,5 +246,21 @@ mod tests {
         assert_eq!(eastern(false).id(), 1);
         assert_eq!(Zone { bias: -480, daylight: None, in_daylight: false, key: "" }.id(), 0);
         assert!(b[28..].iter().all(|&x| x == 0));
+    }
+
+    /// 真 Windows 设成这几个时区以后问回来的名字和 DaylightBias（windows-2022、2025 一样）
+    #[test]
+    fn a_zone_without_daylight_time_still_names_one() {
+        let zone = |key| Zone { bias: 0, daylight: None, in_daylight: false, key }.dynamic();
+        for (key, standard, daylight, bias) in [
+            ("China Standard Time", "China Standard Time", "China Daylight Time", -60),
+            ("India Standard Time", "India Standard Time", "India Daylight Time", -60),
+            ("UTC-02", "UTC-02", "UTC-02", 0),
+            ("UTC", "Coordinated Universal Time", "Coordinated Universal Time", 0),
+        ] {
+            let b = zone(key);
+            assert_eq!((text(&b, 4, 32), text(&b, 0x58, 32)), (standard.into(), daylight.into()), "{key}");
+            assert_eq!(b[0xa8..0xac], i32::to_le_bytes(bias), "{key}");
+        }
     }
 }
