@@ -343,8 +343,18 @@ fn a_small_stack_opens_whole_and_settles_back() {
         }
         at -= 0x1000;
     }
-    // 离底太近、放不下保护页和保底的不摆，什么也不动
+    // 提交得多、离底近的，保护页最低放在离底两页（真 Windows 的 small_stack_d000 也收得到栈用完）；再低的没有保护页，底下只预留
+    for (at, guard) in [(0x4000, Some(0x3000)), (0x3000, Some(0x2000)), (0x2000, None), (0x1000, None)] {
+        assert!(stack.open() && stack.settle(bottom + at), "{at:#x}");
+        assert_eq!(committed(bottom + at), (true, 4), "{at:#x}");
+        if let Some(guard) = guard {
+            assert_eq!(committed(bottom + guard), (true, 0x104), "{at:#x}");
+        }
+        assert!(!committed(bottom + guard.unwrap_or(at) - 0x1000).0, "{at:#x}");
+        assert!(!committed(bottom).0, "{at:#x}");
+    }
+    // 连最底下一页都用着的不摆，什么也不动
     assert!(stack.open());
-    assert!(!stack.settle(bottom + 0x4000));
+    assert!(!stack.settle(bottom));
     assert_eq!(committed(bottom), (true, 4));
 }

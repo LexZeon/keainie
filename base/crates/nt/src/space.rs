@@ -1147,6 +1147,20 @@ impl<P: Pages> Space<P> {
         Ok(Growth::Grew(page))
     }
 
+    /// 整块提交着的小栈（预留从 `bottom` 起）摆回平常的样子：`limit` 以上不动，下面一页是保护页，再下面只预留。
+    ///
+    /// 照真 Windows 预留 64 KB、提交得多的几档（答案 `small_stack_*`）：保护页离底至少两页才摆，碰到照样收到 STATUS_STACK_OVERFLOW
+    /// （提交 0xC000、0xD000）；再低的没有保护页，`limit` 以下只预留（0xE000），栈用完整个进程就没了，可是写不到栈的外面去。
+    /// `limit` 就在底上的（连最底下一页都用着）答 false，什么也不动
+    pub fn settle_stack(&self, bottom: u64, limit: u64) -> bool {
+        if limit < bottom + PAGE {
+            return false;
+        }
+        let guard = (limit >= bottom + 3 * PAGE).then_some(limit - PAGE);
+        self.free(bottom, guard.unwrap_or(limit) - bottom, MEM_DECOMMIT).is_ok()
+            && guard.is_none_or(|at| self.allocate(at, 0, PAGE, MEM_COMMIT, PAGE_READWRITE | PAGE_GUARD).is_ok())
+    }
+
     /// 挑一块空地。
     fn find_room(
         &self,
@@ -2566,6 +2580,38 @@ mod tests {
             [0x2000, 0x3000, 0x1000, 0x3000]
         );
         assert_eq!(stack_guarantee(u32::MAX, true), 0x1_0000_0000);
+    }
+
+    /// 64 KB 的小栈从整块提交摆回去（答案 `small_stack_*`）：提交 0xC000、0xD000 的有保护页，碰到就是用完了；0xE000、0xF000 的没有，
+    /// 最底下只预留。以前 0xC000 起就整块提交着，栈用完了直接写到外面
+    #[test]
+    fn a_small_stack_never_stays_committed_to_the_bottom() {
+        for mac in [0x1000, 0x4000] {
+            for (commit, pages, ends) in [
+                (0xb000, "rrrrgccc", Some(3)),
+                (0xc000, "rrrgcccc", Some(3)),
+                (0xd000, "rrgccccc", Some(2)),
+                (0xe000, "rrcccccc", None),
+                (0xf000, "rccccccc", None),
+            ] {
+                let s = space(mac);
+                let bottom = s.allocate(0, 0, 0x1_0000, BOTH, PAGE_READWRITE).unwrap().start;
+                let limit = bottom + 0x1_0000 - commit;
+                assert!(s.settle_stack(bottom, limit), "{commit:#x}");
+                assert_eq!(pages_from(&s, bottom), pages, "{commit:#x}");
+                s.consistent();
+                let Some(ends) = ends else {
+                    assert_eq!(s.fault(limit - 8, true), Fault::Wrong, "{commit:#x}：没有保护页，碰了是访问错");
+                    continue;
+                };
+                assert_eq!(used_up(&s, limit, 2 * PAGE), (bottom + ends * PAGE, bottom + PAGE), "{commit:#x}");
+                assert_eq!(pages_from(&s, bottom), "rccccccc", "{commit:#x}");
+            }
+            let s = space(mac);
+            let bottom = s.allocate(0, 0, 0x1_0000, BOTH, PAGE_READWRITE).unwrap().start;
+            assert!(!s.settle_stack(bottom, bottom));
+            assert_eq!(pages_from(&s, bottom), "cccccccc");
+        }
     }
 
     /// 乱来几千次，和每 4 KB 记一项的表对答案：映射、取消、改保护、在预留的里提交、程序来写。
