@@ -52,9 +52,9 @@ impl Vertex {
     }
 }
 
-/// 红绿蓝（16 位的，取高 8 位）换成像素；最高字节是 0（`be_gradient_h` 的 0000FF80）
-fn gradient_pixel(color: [i64; 3]) -> u32 {
-    color.iter().fold(0, |out, &v| out << 8 | (v >> 8).clamp(0, 255) as u32)
+/// 红绿蓝和 alpha（16 位的，取高 8 位）换成像素；alpha 也照样渐变，放在最高字节（`Window/ro_gradient`）
+fn gradient_pixel([r, g, b, a]: [i64; 4]) -> u32 {
+    [a, r, g, b].iter().fold(0, |out, &v| out << 8 | (v >> 8).clamp(0, 255) as u32)
 }
 
 /// 横的、竖的渐变（文档「GRADIENT_RECT」）：两个顶点摆正以后，第 `i` 列（行）是 头 + (尾 - 头)·i / 宽，往下取整（`be_gradient_h`、
@@ -63,7 +63,7 @@ pub fn gradient(a: &Vertex, b: &Vertex, length: i32, from: i32, to: i32) -> Vec<
     let length = i64::from(length.max(1));
     (i64::from(from)..i64::from(to))
         .map(|i| {
-            gradient_pixel([0, 1, 2].map(|k| {
+            gradient_pixel([0, 1, 2, 3].map(|k| {
                 let (p, q) = (i64::from(a.color[k]), i64::from(b.color[k]));
                 p + ((q - p) * i).div_euclid(length)
             }))
@@ -83,7 +83,7 @@ pub fn gradient_at(v: &[Vertex; 3], x: i32, y: i32) -> Option<u32> {
         return None;
     }
     let part = [area((x, y), at[1], at[2]), area(at[0], (x, y), at[2]), area(at[0], at[1], (x, y))];
-    Some(gradient_pixel([0, 1, 2].map(|k| {
+    Some(gradient_pixel([0, 1, 2, 3].map(|k| {
         let sum: i128 = (0..3).map(|i| part[i] * i128::from(v[i].color[k])).sum();
         sum.div_euclid(whole).clamp(0, 0xffff) as i64
     })))
@@ -192,6 +192,13 @@ mod tests {
         let at = |x, y| format!("{:06X}", gradient_at(&t, x, y).unwrap());
         assert_eq!([at(2, 2), at(8, 2), at(16, 3), at(5, 13)], ["E10B11", "8D6E02", "0EEE02", "0F05EA"]);
         assert_eq!(gradient_at(&[t[0], t[0], t[1]], 1, 1), None, "一条线");
+        // Window/ro_gradient：alpha 也渐变
+        let v = |x, y, color| Vertex { at: (x, y), color };
+        let (a, b) = (v(0, 0, [0, 0, 0, 0xff00]), v(8, 1, [0xff00, 0xff00, 0xff00, 0x1000]));
+        assert_eq!(hex(gradient(&a, &b, 8, 0, 3)), "FF000000,E11F1F1F,C33F3F3F");
+        let red = [0xff00, 0, 0, 0xff00];
+        let t = [v(0, 0, red), v(8, 0, [0, 0xff00, 0, 0x8000]), v(0, 8, [0, 0, 0xff00, 0x4000])];
+        assert_eq!(gradient_at(&t, 1, 0), Some(0xefdf_1f00));
     }
 
     #[test]

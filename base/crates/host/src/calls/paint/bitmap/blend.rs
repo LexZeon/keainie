@@ -33,14 +33,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 来源 DC 里 `r`（逻辑坐标）那块的像素（一行行从上往下）；超出来源的答 None。单色的照文档「BitBlt」换颜色
-    fn source_block(&self, dst: &Dc, target: &Target, src: &Dc, from: &From, r: Rect) -> Option<Vec<u32>> {
+    /// 来源 DC 里 `r`（逻辑坐标）那块的像素（一行行从上往下）；超出来源的答 None。单色的是黑和白
+    fn source_block(&self, from: &From, r: Rect) -> Option<Vec<u32>> {
         let at = offset(&r, from.1 .0, from.1 .1);
         if intersect(&at, &from.2) != at {
             return None;
         }
         let mut pixels = self.read_pixels(from.0, at);
-        self.convert_source(dst, src, &from.0, target, &mut pixels);
         if !self.has_alpha(&from.0) {
             pixels.iter_mut().for_each(|p| *p |= 0xff00_0000);
         }
@@ -126,7 +125,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if same || per_pixel && !self.has_alpha(&from.0) {
             return self.refuse(ERROR_INVALID_PARAMETER);
         }
-        let Some(source) = self.source_block(&dst, &target, &src, &from, r) else {
+        let Some(source) = self.source_block(&from, r) else {
             return self.refuse(ERROR_INVALID_PARAMETER);
         };
         self.blend_block(&dst, target, bounds, place, (r.width(), r.height()), &source, |s, d| {
@@ -137,7 +136,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// `NtGdiTransparentBlt(目标 DC, x, y, 宽, 高, 来源 DC, x, y, 宽, 高, 颜色)`（文档「TransparentBlt」）：来源里是那个颜色的
     /// 点不画（两边都不看最高字节），画上去的最高字节是 0；缩放不管 DC 的缩放方式。宽高不是正的答 0、不设错误码，
-    /// 来源那块超出来源的答 0、错误码 87（`Window/be_transparent`）
+    /// 来源那块超出来源的答 0、错误码 87（`Window/be_transparent`）。单色的来源里，不画的是离那个颜色近的黑或者白，画的那种
+    /// 照文档「BitBlt」换成 DC 的文字颜色、背景颜色（`Window/ro_mono`）
     pub(crate) fn transparent_blt(&self, a: &Arguments) -> Status {
         let (Some(dst), Some(src)) = (self.find_dc(a.get(0)), self.find_dc(a.get(5))) else { return Status(0) };
         let (to, r, key) = (Self::block(a, 1), Self::block(a, 6), pixel(a.get(10) as u32));
@@ -146,15 +146,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let Some((target, (dx, dy), bounds)) = self.pixels_of(&dst) else { return Status(1) };
         let Some(from) = self.source_pixels_of(&src) else { return Status(1) };
-        let Some(source) = self.source_block(&dst, &target, &src, &from, r) else {
+        let Some(mut source) = self.source_block(&from, r) else {
             return self.refuse(ERROR_INVALID_PARAMETER);
         };
         const COLORS: u32 = 0x00ff_ffff;
+        const SKIP: u32 = 0xff00_0000;
+        let key = if Self::is_mono(&from.0) { mono_pixel(key) } else { key };
+        let skip: Vec<bool> = source.iter().map(|p| p & COLORS == key).collect();
+        self.convert_source(&dst, &src, &from.0, &target, &mut source);
+        // 画上去的最高字节都是 0，不画的拿它记着
+        source.iter_mut().zip(skip).for_each(|(p, skip)| *p = if skip { SKIP } else { *p & COLORS });
         self.blend_block(&dst, target, bounds, offset(&to, dx, dy), (r.width(), r.height()), &source, |s, d| {
-            if s & COLORS == key {
+            if s == SKIP {
                 d
             } else {
-                s & COLORS
+                s
             }
         });
         Status(1)
@@ -180,14 +186,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 掩码是 1 的点照前景的光栅操作（第 16～23 位），是 0 的照背景的（第 24～31 位）；没给掩码的全照前景的
     pub(crate) fn mask_blt(&self, a: &Arguments) -> Status {
         let Some(dst) = self.find_dc(a.get(0)) else { return Status(0) };
-        let (to, rop) = (Self::block(a, 1), a.get(11) as u32);
+        let (mut to, rop) = (Self::block(a, 1), a.get(11) as u32);
         let [_, _, front, back] = rop.to_le_bytes();
-        let at = |i: usize| a.get(i) as u32 as i32;
+        // 宽高是负的：目标、来源、掩码都是从那一点往左、往上的那块，不翻过来（Window/ro_mono 的 negative）
         let (w, h) = (to.width(), to.height());
-        if w <= 0 || h <= 0 {
-            if w < 0 || h < 0 {
-                self.not_done("NtGdiMaskBlt", 1, Some("负的宽高"));
-            }
+        let (left, top) = (w.min(0), h.min(0));
+        to = Rect { left: to.left.min(to.right), top: to.top.min(to.bottom), right: to.left.max(to.right), bottom: to.top.max(to.bottom) };
+        let at = |i: usize| (a.get(i) as u32 as i32).saturating_add(if matches!(i, 6 | 9) { left } else { top });
+        let (w, h) = (to.width(), to.height());
+        if w == 0 || h == 0 {
             return Status(1);
         }
         let mask = match self.mask_bits(a.get(8) as u32, at(9), at(10), w, h) {
