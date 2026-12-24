@@ -36,6 +36,16 @@ fn layouts_of_threads() {
     assert_eq!(name[9], 0xA5A5, "只写 9 个字");
 }
 
+/// Kbdus/activate_same、activate_next、activate_bad（tools/nt-answers/q_kbdus.c）
+#[test]
+fn activating_answers_the_layout_before() {
+    let calls = calls();
+    for layout in [US, 1, 0] {
+        assert_eq!(call(&calls, "NtUserActivateKeyboardLayout", &[layout, 0]), US as u32, "{layout:x}");
+    }
+    assert_eq!(call(&calls, "NtUserActivateKeyboardLayout", &[0x1234_5678, 0]), 0);
+}
+
 #[test]
 fn map_virtual_key_checks_the_layout() {
     let calls = calls();

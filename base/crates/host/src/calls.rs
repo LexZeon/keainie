@@ -1114,6 +1114,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetKeyboardLayout" => Self::keyboard_layout,
             "NtUserGetKeyboardLayoutList" => Self::keyboard_layout_list,
             "NtUserGetKeyboardLayoutName" => Self::keyboard_layout_name,
+            "NtUserActivateKeyboardLayout" => Self::activate_keyboard_layout,
             "NtUserMapVirtualKeyEx" => Self::map_virtual_key,
             "NtUserToUnicodeEx" => Self::to_unicode,
             "NtUserGetKeyNameText" => Self::key_name_text,

@@ -1,0 +1,3 @@
+/* SPDX-License-Identifier: MIT */
+/* dll 自己带的登记脚本：底座照 system32 里每个 dll 的这一段登记（ADR 0262） */
+1 WINE_REGISTRY "kbdus.rgs"

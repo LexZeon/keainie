@@ -1,0 +1,371 @@
+Kbdus/file_00000409	KBDUS.DLL
+Kbdus/text_00000409	US
+Kbdus/display_00000409	@%SystemRoot%\system32\input.dll,-5000
+Kbdus/id_00000409	error=2
+Kbdus/file_00000804	KBDUS.DLL
+Kbdus/text_00000804	Chinese (Simplified) - US Keyboard
+Kbdus/display_00000804	@%SystemRoot%\system32\input.dll,-5072
+Kbdus/id_00000804	error=2
+Kbdus/file_00000404	KBDUS.DLL
+Kbdus/text_00000404	Chinese (Traditional) - US Keyboard
+Kbdus/display_00000404	@%SystemRoot%\system32\input.dll,-5065
+Kbdus/id_00000404	error=2
+Kbdus/file_00000c04	KBDUS.DLL
+Kbdus/text_00000c04	Chinese (Traditional, Hong Kong S.A.R.) - US Keyboard
+Kbdus/display_00000c04	@%SystemRoot%\system32\input.dll,-5192
+Kbdus/id_00000c04	error=2
+Kbdus/preload_1	00000409
+Kbdus/open_substitutes	0
+Kbdus/open_toggle	0
+Kbdus/load_00000409	ok
+Kbdus/same_twice_00000409	1
+Kbdus/scan_count	7f
+Kbdus/flags	10000
+Kbdus/type	0
+Kbdus/subtype	0
+Kbdus/ligature_most	0
+Kbdus/ligature_size	0
+Kbdus/has_ligatures	0
+Kbdus/has_dead_keys	0
+Kbdus/has_names_dead	0
+Kbdus/modifier_10	1
+Kbdus/modifier_11	2
+Kbdus/modifier_12	4
+Kbdus/modifier_most	3
+Kbdus/column_of_0	0
+Kbdus/column_of_1	1
+Kbdus/column_of_2	2
+Kbdus/column_of_3	3
+Kbdus/key_db	a=0 005b 007b 001b
+Kbdus/key_dd	a=0 005d 007d 001d
+Kbdus/key_dc	a=0 005c 007c 001c
+Kbdus/key_e2	a=0 005c 007c 001c
+Kbdus/key_08	a=0 0008 0008 007f
+Kbdus/key_1b	a=0 001b 001b 001b
+Kbdus/key_0d	a=0 000d 000d 000a
+Kbdus/key_20	a=0 0020 0020 0020
+Kbdus/key_03	a=0 0003 0003 0003
+Kbdus/key_32	a=0 0032 0040 f000 0000
+Kbdus/key_36	a=0 0036 005e f000 001e
+Kbdus/key_bd	a=0 002d 005f f000 001f
+Kbdus/key_c0	a=0 0060 007e
+Kbdus/key_31	a=0 0031 0021
+Kbdus/key_33	a=0 0033 0023
+Kbdus/key_34	a=0 0034 0024
+Kbdus/key_35	a=0 0035 0025
+Kbdus/key_37	a=0 0037 0026
+Kbdus/key_38	a=0 0038 002a
+Kbdus/key_39	a=0 0039 0028
+Kbdus/key_30	a=0 0030 0029
+Kbdus/key_bb	a=0 003d 002b
+Kbdus/key_51	a=1 0071 0051
+Kbdus/key_57	a=1 0077 0057
+Kbdus/key_45	a=1 0065 0045
+Kbdus/key_52	a=1 0072 0052
+Kbdus/key_54	a=1 0074 0054
+Kbdus/key_59	a=1 0079 0059
+Kbdus/key_55	a=1 0075 0055
+Kbdus/key_49	a=1 0069 0049
+Kbdus/key_4f	a=1 006f 004f
+Kbdus/key_50	a=1 0070 0050
+Kbdus/key_41	a=1 0061 0041
+Kbdus/key_53	a=1 0073 0053
+Kbdus/key_44	a=1 0064 0044
+Kbdus/key_46	a=1 0066 0046
+Kbdus/key_47	a=1 0067 0047
+Kbdus/key_48	a=1 0068 0048
+Kbdus/key_4a	a=1 006a 004a
+Kbdus/key_4b	a=1 006b 004b
+Kbdus/key_4c	a=1 006c 004c
+Kbdus/key_ba	a=0 003b 003a
+Kbdus/key_de	a=0 0027 0022
+Kbdus/key_5a	a=1 007a 005a
+Kbdus/key_58	a=1 0078 0058
+Kbdus/key_43	a=1 0063 0043
+Kbdus/key_56	a=1 0076 0056
+Kbdus/key_42	a=1 0062 0042
+Kbdus/key_4e	a=1 006e 004e
+Kbdus/key_4d	a=1 006d 004d
+Kbdus/key_bc	a=0 002c 003c
+Kbdus/key_be	a=0 002e 003e
+Kbdus/key_bf	a=0 002f 003f
+Kbdus/key_6e	a=0 002e 002e
+Kbdus/key_09	a=0 0009 0009
+Kbdus/key_6b	a=0 002b 002b
+Kbdus/key_6f	a=0 002f 002f
+Kbdus/key_6a	a=0 002a 002a
+Kbdus/key_6d	a=0 002d 002d
+Kbdus/key_60	a=0 0030
+Kbdus/key_61	a=0 0031
+Kbdus/key_62	a=0 0032
+Kbdus/key_63	a=0 0033
+Kbdus/key_64	a=0 0034
+Kbdus/key_65	a=0 0035
+Kbdus/key_66	a=0 0036
+Kbdus/key_67	a=0 0037
+Kbdus/key_68	a=0 0038
+Kbdus/key_69	a=0 0039
+Kbdus/scan_00	ff
+Kbdus/scan_01	1b
+Kbdus/scan_02	31
+Kbdus/scan_03	32
+Kbdus/scan_04	33
+Kbdus/scan_05	34
+Kbdus/scan_06	35
+Kbdus/scan_07	36
+Kbdus/scan_08	37
+Kbdus/scan_09	38
+Kbdus/scan_0a	39
+Kbdus/scan_0b	30
+Kbdus/scan_0c	bd
+Kbdus/scan_0d	bb
+Kbdus/scan_0e	8
+Kbdus/scan_0f	9
+Kbdus/scan_10	51
+Kbdus/scan_11	57
+Kbdus/scan_12	45
+Kbdus/scan_13	52
+Kbdus/scan_14	54
+Kbdus/scan_15	59
+Kbdus/scan_16	55
+Kbdus/scan_17	49
+Kbdus/scan_18	4f
+Kbdus/scan_19	50
+Kbdus/scan_1a	db
+Kbdus/scan_1b	dd
+Kbdus/scan_1c	d
+Kbdus/scan_1d	a2
+Kbdus/scan_1e	41
+Kbdus/scan_1f	53
+Kbdus/scan_20	44
+Kbdus/scan_21	46
+Kbdus/scan_22	47
+Kbdus/scan_23	48
+Kbdus/scan_24	4a
+Kbdus/scan_25	4b
+Kbdus/scan_26	4c
+Kbdus/scan_27	ba
+Kbdus/scan_28	de
+Kbdus/scan_29	c0
+Kbdus/scan_2a	a0
+Kbdus/scan_2b	dc
+Kbdus/scan_2c	5a
+Kbdus/scan_2d	58
+Kbdus/scan_2e	43
+Kbdus/scan_2f	56
+Kbdus/scan_30	42
+Kbdus/scan_31	4e
+Kbdus/scan_32	4d
+Kbdus/scan_33	bc
+Kbdus/scan_34	be
+Kbdus/scan_35	bf
+Kbdus/scan_36	1a1
+Kbdus/scan_37	26a
+Kbdus/scan_38	a4
+Kbdus/scan_39	20
+Kbdus/scan_3a	14
+Kbdus/scan_3b	70
+Kbdus/scan_3c	71
+Kbdus/scan_3d	72
+Kbdus/scan_3e	73
+Kbdus/scan_3f	74
+Kbdus/scan_40	75
+Kbdus/scan_41	76
+Kbdus/scan_42	77
+Kbdus/scan_43	78
+Kbdus/scan_44	79
+Kbdus/scan_45	390
+Kbdus/scan_46	291
+Kbdus/scan_47	c24
+Kbdus/scan_48	c26
+Kbdus/scan_49	c21
+Kbdus/scan_4a	6d
+Kbdus/scan_4b	c25
+Kbdus/scan_4c	c0c
+Kbdus/scan_4d	c27
+Kbdus/scan_4e	6b
+Kbdus/scan_4f	c23
+Kbdus/scan_50	c28
+Kbdus/scan_51	c22
+Kbdus/scan_52	c2d
+Kbdus/scan_53	c2e
+Kbdus/scan_54	2c
+Kbdus/scan_55	ff
+Kbdus/scan_56	e2
+Kbdus/scan_57	7a
+Kbdus/scan_58	7b
+Kbdus/scan_59	c
+Kbdus/scan_5a	ee
+Kbdus/scan_5b	f1
+Kbdus/scan_5c	ea
+Kbdus/scan_5d	f9
+Kbdus/scan_5e	f5
+Kbdus/scan_5f	f3
+Kbdus/scan_60	ff
+Kbdus/scan_61	ff
+Kbdus/scan_62	fb
+Kbdus/scan_63	2f
+Kbdus/scan_64	7c
+Kbdus/scan_65	7d
+Kbdus/scan_66	7e
+Kbdus/scan_67	7f
+Kbdus/scan_68	80
+Kbdus/scan_69	81
+Kbdus/scan_6a	82
+Kbdus/scan_6b	83
+Kbdus/scan_6c	84
+Kbdus/scan_6d	85
+Kbdus/scan_6e	86
+Kbdus/scan_6f	ed
+Kbdus/scan_70	ff
+Kbdus/scan_71	e9
+Kbdus/scan_72	ff
+Kbdus/scan_73	c1
+Kbdus/scan_74	ff
+Kbdus/scan_75	ff
+Kbdus/scan_76	87
+Kbdus/scan_77	ff
+Kbdus/scan_78	ff
+Kbdus/scan_79	ff
+Kbdus/scan_7a	ff
+Kbdus/scan_7b	eb
+Kbdus/scan_7c	9
+Kbdus/scan_7d	ff
+Kbdus/scan_7e	c2
+Kbdus/scan_e010	1b1
+Kbdus/scan_e019	1b0
+Kbdus/scan_e01d	1a3
+Kbdus/scan_e020	1ad
+Kbdus/scan_e021	1b7
+Kbdus/scan_e022	1b3
+Kbdus/scan_e024	1b2
+Kbdus/scan_e02e	1ae
+Kbdus/scan_e030	1af
+Kbdus/scan_e032	1ac
+Kbdus/scan_e035	16f
+Kbdus/scan_e037	12c
+Kbdus/scan_e038	1a5
+Kbdus/scan_e047	124
+Kbdus/scan_e048	126
+Kbdus/scan_e049	121
+Kbdus/scan_e04b	125
+Kbdus/scan_e04d	127
+Kbdus/scan_e04f	123
+Kbdus/scan_e050	128
+Kbdus/scan_e051	122
+Kbdus/scan_e052	12d
+Kbdus/scan_e053	12e
+Kbdus/scan_e05b	15b
+Kbdus/scan_e05c	15c
+Kbdus/scan_e05d	15d
+Kbdus/scan_e05f	15f
+Kbdus/scan_e065	1aa
+Kbdus/scan_e066	1ab
+Kbdus/scan_e067	1a8
+Kbdus/scan_e068	1a9
+Kbdus/scan_e069	1a7
+Kbdus/scan_e06a	1a6
+Kbdus/scan_e06b	1b6
+Kbdus/scan_e06c	1b4
+Kbdus/scan_e06d	1b5
+Kbdus/scan_e01c	10d
+Kbdus/scan_e046	103
+Kbdus/scan_e11d	13
+Kbdus/name_01	Esc
+Kbdus/name_0e	Backspace
+Kbdus/name_0f	Tab
+Kbdus/name_1c	Enter
+Kbdus/name_1d	Ctrl
+Kbdus/name_2a	Shift
+Kbdus/name_36	Right Shift
+Kbdus/name_37	Num *
+Kbdus/name_38	Alt
+Kbdus/name_39	Space
+Kbdus/name_3a	Caps Lock
+Kbdus/name_3b	F1
+Kbdus/name_3c	F2
+Kbdus/name_3d	F3
+Kbdus/name_3e	F4
+Kbdus/name_3f	F5
+Kbdus/name_40	F6
+Kbdus/name_41	F7
+Kbdus/name_42	F8
+Kbdus/name_43	F9
+Kbdus/name_44	F10
+Kbdus/name_45	Pause
+Kbdus/name_46	Scroll Lock
+Kbdus/name_47	Num 7
+Kbdus/name_48	Num 8
+Kbdus/name_49	Num 9
+Kbdus/name_4a	Num -
+Kbdus/name_4b	Num 4
+Kbdus/name_4c	Num 5
+Kbdus/name_4d	Num 6
+Kbdus/name_4e	Num +
+Kbdus/name_4f	Num 1
+Kbdus/name_50	Num 2
+Kbdus/name_51	Num 3
+Kbdus/name_52	Num 0
+Kbdus/name_53	Num Del
+Kbdus/name_54	Sys Req
+Kbdus/name_57	F11
+Kbdus/name_58	F12
+Kbdus/name_7c	F13
+Kbdus/name_7d	F14
+Kbdus/name_7e	F15
+Kbdus/name_7f	F16
+Kbdus/name_80	F17
+Kbdus/name_81	F18
+Kbdus/name_82	F19
+Kbdus/name_83	F20
+Kbdus/name_84	F21
+Kbdus/name_85	F22
+Kbdus/name_86	F23
+Kbdus/name_87	F24
+Kbdus/name_e01c	Num Enter
+Kbdus/name_e01d	Right Ctrl
+Kbdus/name_e035	Num /
+Kbdus/name_e037	Prnt Scrn
+Kbdus/name_e038	Right Alt
+Kbdus/name_e045	Num Lock
+Kbdus/name_e046	Break
+Kbdus/name_e047	Home
+Kbdus/name_e048	Up
+Kbdus/name_e049	Page Up
+Kbdus/name_e04b	Left
+Kbdus/name_e04d	Right
+Kbdus/name_e04f	End
+Kbdus/name_e050	Down
+Kbdus/name_e051	Page Down
+Kbdus/name_e052	Insert
+Kbdus/name_e053	Delete
+Kbdus/name_e054	<00>
+Kbdus/name_e056	Help
+Kbdus/name_e05b	Left Windows
+Kbdus/name_e05c	Right Windows
+Kbdus/name_e05d	Application
+Kbdus/load_00000804	ok
+Kbdus/same_twice_00000804	1
+Kbdus/layout	4090409
+Kbdus/activate_same	4090409
+Kbdus/activate_same_error	beef
+Kbdus/activate_next	4090409
+Kbdus/activate_next_error	beef
+Kbdus/activate_prev	4090409
+Kbdus/activate_prev_error	beef
+Kbdus/activate_bad	0
+Kbdus/activate_bad_error	beef
+Kbdus/activate_low_word	4090409
+Kbdus/activate_low_word_error	beef
+Kbdus/activate_process	4090409
+Kbdus/activate_process_error	beef
+Kbdus/told_same	0
+Kbdus/told_next	0
+Kbdus/layout_after	4090409
+Kbdus/load_layout	4090409
+Kbdus/load_layout_activate	4090409
+Kbdus/layout_name	00000409
+Kbdus/list	1
+Kbdus/control_c	1
+Kbdus/control_c_char	3
+Kbdus/end	1
