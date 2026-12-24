@@ -568,6 +568,8 @@ static LONG_PTR ow_j_front_late(void) { ow_j_front_1(); ow_ask(ow_j_late); retur
 static void ow_background(void)
 {
     ow_front('1');
+    /* 前面到没到过前台，1、2 谁在上面不一样：摆成 1 在上面 */
+    SetWindowPos(ow_at('1'), HWND_TOP, 0, 0, 0, 0, OW_SAME);
     ow_try("back_make", OW_ACTIVE, 1, ow_j_make_x);
     ow_try("back_make_two", OW_ACTIVE, 1, ow_j_make_y);
     ow_try("back_active", OW_ACTIVE, 1, ow_j_active_x);
