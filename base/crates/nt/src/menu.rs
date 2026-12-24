@@ -35,8 +35,9 @@ pub const HBMMENU_POPUP_RESTORE: u64 = 9;
 pub const HBMMENU_POPUP_MAXIMIZE: u64 = 10;
 pub const HBMMENU_POPUP_MINIMIZE: u64 = 11;
 
-/// 文档「MENUINFO」的 dwStyle：不留记号那一栏
+/// 文档「MENUINFO」的 dwStyle：不留记号那一栏；勾选图和图占同一个地方
 pub const MNS_NOCHECK: u32 = 0x8000_0000;
+pub const MNS_CHECKORBMP: u32 = 0x0400_0000;
 
 /// 文档「MENUITEMINFOW」的 fMask
 pub const MIIM_STATE: u32 = 0x1;
@@ -143,13 +144,14 @@ pub fn next_item(items: &[Item], from: Option<usize>, step: i32) -> Option<usize
 }
 
 /// 弹出菜单里量好的一项：字、快捷键的字多宽（没有快捷键的是 None），程序自己画的多大（WM_MEASUREITEM 答的），
-/// 字左边的图多大（位图的大小，HBMMENU_CALLBACK 的也是 WM_MEASUREITEM 答的）
+/// 字左边的图多大（位图的大小，HBMMENU_CALLBACK 的也是 WM_MEASUREITEM 答的），现在用得上的勾选图多大（SetMenuItemBitmaps 给的）
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Cell {
     pub text: i32,
     pub keys: Option<i32>,
     pub own: Option<(i32, i32)>,
     pub picture: Option<(i32, i32)>,
+    pub mark: Option<(i32, i32)>,
 }
 
 /// 弹出菜单摆好的样子：客户区多大、每项在哪（客户区坐标，左、上、右、下）
@@ -157,23 +159,34 @@ pub struct Cell {
 pub struct Layout {
     pub size: (i32, i32),
     pub rects: Vec<(i32, i32, i32, i32)>,
-    /// 旧样式（有自己画的项）
+    /// 旧样式（[`is_classic`]）
     pub classic: bool,
     /// 字从项的哪儿写起、快捷键的字从哪儿写起（减掉项的左边）
     pub text_left: i32,
     pub keys_left: Vec<i32>,
+    /// 勾和勾选图靠着哪条右边（减掉项的左边）
+    pub mark_right: i32,
+    /// MFT_MENUBARBREAK 的竖线在哪（客户区坐标，两个点宽的左边那个）
+    pub lines: Vec<i32>,
+}
+
+/// 整个菜单是旧样式：有自己画的项、自己画的图，或者分栏的（真 Windows 的 `Window/poplook_columns`、`poplook_mark_columns_*`）
+pub fn is_classic(items: &[Item]) -> bool {
+    items.iter().any(|item| item.is_owned() || item.kind & (MFT_MENUBREAK | MFT_MENUBARBREAK) != 0)
 }
 
 /// 弹出菜单怎么摆（真 Windows 2025 的 `Window/poplook_*`、`ownmenu_popup_*`）：
 /// - 都是系统画的：每项高 22、分隔线 9；字从 35 起，再往后 34 是快捷键的字，右边留 23，没有快捷键的一样宽（字加 92）；
 /// - 带图的（`Window/poplook_pic_*`）：左边那一栏让图多宽就多宽，没图的项按记号的 16 算；项高是图高加 6、最少 19；
 ///   每一项都带图的右边少留 14（系统的小图不算）。没有字的图摆在字的地方；
+/// - 用得上的勾选图（`Window/poplook_mark_*`）和图一样占左边那一栏，右边不少留；有一项勾选图和图都给了的，勾选图一栏、
+///   图一栏，隔 6，右边少留 14。旧样式里勾选图不占地方；
 /// - MNS_NOCHECK 不留左边那一栏，记号和图都不画，字从 7 起，项高 19；
-/// - 有程序自己画的项、自己画的图（HBMMENU_CALLBACK）的整个是旧样式：字的项高 19；字从 19 起，快捷键在最宽的字后面 9 起，
+/// - 有程序自己画的项、自己画的图（HBMMENU_CALLBACK）、分栏的整个是旧样式：字的项高 19；字从 19 起，快捷键在最宽的字后面 9 起，
 ///   没有快捷键的是字加 43、有的是字加快捷键加 50；图放在字左边（字往右让图宽加 2），项高是图高加 2；
 /// - 自己画的项高多少就是多少，宽加 14；菜单里还有系统画的项再加 22，有快捷键再加 7 和快捷键的宽；
 /// - 快捷键的字对齐在右边那一栏（从右边数，新样式留 23、旧样式留 22），菜单让自己画的项撑宽了也是；
-/// - MFT_MENUBREAK、MFT_MENUBARBREAK 另起一栏，隔 4，每栏自己的宽
+/// - MFT_MENUBREAK、MFT_MENUBARBREAK 另起一栏，隔 4，每栏自己的宽；后一种中间有竖线，头一项写了的前面也让出 4、画线
 pub fn popup_layout(items: &[Item], cells: &[Cell], style: u32) -> Layout {
     const SEPARATOR: i32 = 9;
     const COLUMN_GAP: i32 = 4;
@@ -181,23 +194,43 @@ pub fn popup_layout(items: &[Item], cells: &[Cell], style: u32) -> Layout {
     const MARK: i32 = 16;
     const TEXT_ROW: i32 = 19;
     let drawn = |item: &Item| item.kind & MFT_OWNERDRAW != 0;
-    let classic = items.iter().any(Item::asks_size);
+    let classic = is_classic(items);
     let mut out = Layout { classic, ..Layout::default() };
     let nocheck = style & MNS_NOCHECK != 0;
     let is_text = |i: &Item| !drawn(i) && i.kind & MFT_SEPARATOR == 0;
     let row = || items.iter().zip(cells).filter(|(i, _)| is_text(i));
     let picture = row().filter_map(|(_, c)| c.picture).map(|p| p.0).max();
+    // 勾选图和图各占一栏
+    const BETWEEN: i32 = 6;
+    let two = !nocheck && row().any(|(_, c)| c.mark.is_some() && c.picture.is_some());
     out.text_left = match picture {
         // 图宽多出来的 2 不在字左边，在右边（`poppic` 的 classic）
         _ if classic => 19 + picture.unwrap_or(0),
         _ if nocheck => 7,
-        _ => 19 + row().map(|(_, c)| c.picture.map_or(MARK, |p| p.0)).max().unwrap_or(MARK),
+        _ => {
+            let marks = row().map(|(_, c)| match (c.mark, c.picture) {
+                (Some(mark), _) => mark.0,
+                (None, Some(_)) => 0,
+                (None, None) => MARK,
+            });
+            let (marks, pictures) = (marks.max().unwrap_or(MARK), picture.unwrap_or(0));
+            let column = if two { marks + BETWEEN + pictures } else { marks.max(pictures) };
+            out.mark_right = 6 + if two { marks } else { column };
+            19 + column
+        }
     };
     let spare = if classic && picture.is_some() { 2 } else { 0 };
     let plain = items.iter().any(|i| !drawn(i));
     let mut left = 0;
     let mut start = 0;
+    let lined = |i: &Item| i.kind & MFT_MENUBARBREAK != 0;
+    if items.first().is_some_and(lined) {
+        left = COLUMN_GAP;
+    }
     while start < items.len() {
+        if lined(&items[start]) {
+            out.lines.push(left - COLUMN_GAP + 1);
+        }
         let breaks = |i: &Item| i.kind & (MFT_MENUBREAK | MFT_MENUBARBREAK) != 0;
         let end = items[start + 1..].iter().position(breaks).map_or(items.len(), |n| start + 1 + n);
         let column = || items[start..end].iter().zip(&cells[start..end]);
@@ -208,14 +241,16 @@ pub fn popup_layout(items: &[Item], cells: &[Cell], style: u32) -> Layout {
             _ if written().next().is_none() => 0,
             (false, keys) => {
                 let pictures = column().filter(|(i, _)| is_text(i)).all(|(i, _)| i.bitmap > HBMMENU_POPUP_MINIMIZE);
-                let less = if pictures && !nocheck { 14 } else { 0 };
+                let less = if (pictures || two) && !nocheck { 14 } else { 0 };
                 out.text_left + text + 57 + keys.unwrap_or(0) - less
             }
             (true, None) => out.text_left + spare + text + 24,
             (true, Some(keys)) => out.text_left + spare + text + 9 + keys + 22,
         };
-        for (_, cell) in column().filter(|(i, _)| drawn(i)) {
-            let room = 14 + if plain { 22 } else { 0 } + keys.map_or(0, |keys| 7 + keys);
+        for (item, cell) in column().filter(|(i, _)| drawn(i)) {
+            // 又给了图的不留记号那一栏（`poplook_mark_ask_callback`、`_picture`）
+            let room =
+                if item.bitmap != 0 { 0 } else { 14 } + if plain { 22 } else { 0 } + keys.map_or(0, |keys| 7 + keys);
             width = width.max(cell.own.unwrap_or_default().0 + room);
         }
         let mut y = 0;
@@ -225,7 +260,10 @@ pub fn popup_layout(items: &[Item], cells: &[Cell], style: u32) -> Layout {
                 () if item.kind & MFT_SEPARATOR != 0 => SEPARATOR,
                 () if classic => TEXT_ROW.max(cell.picture.map_or(0, |p| p.1 + 2)),
                 () if nocheck => TEXT_ROW,
-                () => TEXT_ROW.max(cell.picture.map_or(MARK, |p| p.1) + 6),
+                () => {
+                    let highs = [cell.picture, cell.mark].into_iter().flatten().map(|p| p.1);
+                    TEXT_ROW.max(highs.max().unwrap_or(MARK).saturating_add(6))
+                }
             };
             out.rects.push((left, y, left + width, y + h));
             out.keys_left.push(width - if classic { 22 } else { 23 } - keys.unwrap_or(0));
@@ -258,7 +296,7 @@ pub struct Item {
     pub text: Option<Vec<u16>>,
     pub bitmap: u64,
     /// 自己画的项、自己画的图，窗口答过的宽高（WM_MEASUREITEM）：一项只问一次，后来换了类型、字、数据、ID，连 ModifyMenu
-    /// 整个换过也不再问，新插的那项才问（真 Windows 的 `Window/poplook_own_*`）
+    /// 整个换过也不再问，新插的、换了图的才问（真 Windows 的 `Window/poplook_own_*`）
     pub measured: Option<(i32, i32)>,
 }
 
@@ -308,9 +346,15 @@ pub enum Other {
 }
 
 impl Item {
-    /// 多大要问窗口：自己画的项、自己画的图
+    /// 多大要问窗口：自己画的项（又给了位图的不问）、自己画的图
     pub fn asks_size(&self) -> bool {
-        self.kind & MFT_OWNERDRAW != 0 || self.bitmap == HBMMENU_CALLBACK
+        let picture = self.bitmap > HBMMENU_POPUP_MINIMIZE;
+        self.bitmap == HBMMENU_CALLBACK || self.kind & MFT_OWNERDRAW != 0 && !picture
+    }
+
+    /// 自己画的项、自己画的图：整个菜单、整条菜单栏是旧样式
+    pub fn is_owned(&self) -> bool {
+        self.bitmap == HBMMENU_CALLBACK || self.kind & MFT_OWNERDRAW != 0
     }
 
     /// 旧的 MIIM_TYPE 取的（真 Windows 的 `Window/ownmenu_*` 的 old）：类型，带图的加 MFT_BITMAP；dwTypeData 是图的句柄，
@@ -356,6 +400,10 @@ impl Item {
             self.data = c.data;
         }
         if c.mask & MIIM_BITMAP != 0 {
+            // 给了图、拿掉图的，下次弹重新问（`Window/poplook_mark_ask_*`）
+            if (self.bitmap, c.bitmap) != (0, 0) {
+                self.measured = None;
+            }
             self.bitmap = c.bitmap;
         }
         // 字设成 NULL 的变成分隔线，变灰（真 Windows 的 `Window/ownmenu_no_text`、`ownmenu_text_to_null`；带图的没问过，不变）
@@ -939,6 +987,24 @@ mod tests {
         // poplook_pic_30x40_5：MNS_NOCHECK
         let l = popup_layout(&[plain.clone(), plain.clone()], &[text(36), keys(36, 18)], MNS_NOCHECK);
         assert_eq!((l.size, l.text_left, l.keys_left[1]), ((64 + 36 + 18, 38), 7, 7 + 36 + 34));
+        // poplook_mark_16_off、_16_item、_30x40_off、_30_and_item、_item_30、_8_and_both、_8_and_plain（字宽 41）
+        let marked = |mark: Option<(i32, i32)>, bitmap: Option<(i32, i32)>| {
+            let item = Item { bitmap: bitmap.map_or(0, |_| 55), ..Item::default() };
+            (item, Cell { text: 41, picture: bitmap, mark, ..Cell::default() })
+        };
+        let plain_41 = marked(None, None);
+        let wide = |items: &[(Item, Cell)]| {
+            let l = look(items);
+            (l.size.0, l.mark_right, l.text_left)
+        };
+        let small = Some((16, 16));
+        assert_eq!(wide(&[marked(small, None), plain_41.clone()]), (92 + 41, 22, 35));
+        assert_eq!(wide(&[marked(small, small), plain_41.clone()]), (57 + 43 + 41, 22, 57));
+        assert_eq!(wide(&[marked(Some((30, 40)), None), plain_41.clone()]), (106 + 41, 36, 49));
+        assert_eq!(wide(&[marked(Some((30, 40)), None), marked(None, small)]), (106 + 41, 36, 49));
+        assert_eq!(look(&[marked(Some((30, 40)), None)]).size.1, 46);
+        // 有一项两样都给了的，右边少留 14
+        assert_eq!(wide(&[marked(small, small)]), (57 + 43 + 41, 22, 57));
         // poplook_columns：三栏，隔 4
         let l = look(&[
             (drawn.clone(), own(50, 23)),
@@ -946,6 +1012,12 @@ mod tests {
             (item(MFT_OWNERDRAW | MFT_MENUBARBREAK), own(30, 10)),
         ]);
         assert_eq!((l.size, &l.rects[..]), ((170, 23), &[(0, 0, 64, 23), (68, 0, 122, 20), (126, 0, 170, 10)][..]));
+        assert_eq!((l.classic, &l.lines[..]), (true, &[123][..]));
+        let both = Item { bitmap: HBMMENU_CALLBACK, ..drawn.clone() };
+        assert_eq!(look(&[(both, own(50, 23))]).size, (50, 23));
+        // 头一项写了 MFT_MENUBARBREAK 的（poplook_mark_columns_first）：前面也让出 4、有线
+        let l = look(&[(item(MFT_MENUBARBREAK), text(9)), (item(MFT_MENUBREAK), text(9))]);
+        assert_eq!((l.classic, l.rects[0].0, &l.lines[..]), (true, 4, &[1][..]));
         assert_eq!(look(&[]).size, (0, 0));
     }
 
@@ -969,7 +1041,8 @@ mod tests {
         assert_eq!((item.old_type(), item.asks_size(), item.measured), ((0, None), false, Some((50, 23))));
         let pic = Change { mask: MIIM_BITMAP, bitmap: 5, ..Change::default() };
         assert!(icons.set_item(m, 0, BY_POS, &pic));
-        assert_eq!(icons.item(m, 0, BY_POS).unwrap().old_type(), (4, Some(5)));
+        let item = icons.item(m, 0, BY_POS).unwrap();
+        assert_eq!((item.old_type(), item.measured), ((4, Some(5)), None));
         // 字是 NULL 的变成分隔线
         assert!(icons.insert(m, END, BY_POS, &Change { text: None, ..text("") }));
         let item = icons.item(m, 1, BY_POS).unwrap();

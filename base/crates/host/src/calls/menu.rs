@@ -521,7 +521,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let letters: Vec<u16> = (b'A'..=b'Z').chain(b'a'..=b'z').map(u16::from).collect();
         let pad = (measure(&letters) / 26 + 1) / 2;
         let framed = items.iter().any(|item| menubar::button(item.bitmap).is_some()) && self.mdi_client(hwnd).is_some();
-        let look = menubar::Look { classic: items.iter().any(Item::asks_size), framed };
+        let look = menubar::Look { classic: items.iter().any(Item::is_owned), framed };
         let cells: Vec<menubar::Cell> = items
             .iter()
             .zip(self.bar_pictures(&items))
@@ -677,7 +677,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 bitmap => {
                     let high = self.bitmap_size(bitmap as u32).map_or(0, |size| size.1);
-                    pictures.push(((r.left + menubar::SIDE, middle(high)), bitmap as u32, gray(item)));
+                    let at = (r.left + menubar::SIDE, middle(high));
+                    pictures.push(track::Picture { at, bitmap: bitmap as u32, gray: gray(item), old_mark: false });
                 }
             }
         }

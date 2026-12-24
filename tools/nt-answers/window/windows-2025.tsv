@@ -1309,6 +1309,124 @@ Window/barmdi_colors	 edge=e5e5e5 ring=fdfdfd inside=ffffff line=96887a
 Window/barmdi_click_close	C:f060,close count=6 zoomed=1 iconic=0
 Window/barmdi_click_restore	C:f120 count=2 zoomed=0 iconic=0
 Window/barmdi_click_min	C:f020 count=2 zoomed=0 iconic=1
+Window/poplook_mark_13_off	 w=95 h=25 client=3,3,89,19 | 1:3,3,92,22
+Window/poplook_mark_13_off_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:32,5-13 back=f9f9f9 edge=f9f9f9 dark=0 pic=6,3,18,15:ff0000
+Window/poplook_mark_13_old	 m9 w=49 h=34 client=3,3,43,28 | 1:3,3,46,22 1:3,22,46,31
+Window/poplook_mark_13_old_ink	 corner a0a0a0 f0f0f0 f0f0f0 f0f0f0 f0f0f0 ink0:19,4-12 back=f0f0f0 edge=f0f0f0 dark=0 ink1:79,9--1 back=f0f0f0 edge=f0f0f0 dark=4
+Window/poplook_mark_16_off	 w=98 h=28 client=3,3,92,22 | 1:3,3,95,25
+Window/poplook_mark_16_off_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:35,6-14 back=f9f9f9 edge=f9f9f9 dark=0 pic=6,3,21,18:ff0000
+Window/poplook_mark_16_off_checked	 w=98 h=28 client=3,3,92,22 | 1:3,3,95,25
+Window/poplook_mark_16_off_checked_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:9,6-14 back=f9f9f9 edge=f9f9f9 dark=0
+Window/poplook_mark_16_on	 w=98 h=28 client=3,3,92,22 | 1:3,3,95,25
+Window/poplook_mark_16_on_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:35,6-14 back=f9f9f9 edge=f9f9f9 dark=0 pic=6,3,21,18:ff0000
+Window/poplook_mark_16_on_unchecked	 w=98 h=28 client=3,3,92,22 | 1:3,3,95,25
+Window/poplook_mark_16_on_unchecked_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:35,6-14 back=f9f9f9 edge=f9f9f9 dark=0
+Window/poplook_mark_16_both_off	 w=98 h=50 client=3,3,92,44 | 1:3,3,95,25 1:3,25,95,47
+Window/poplook_mark_16_both_off_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:35,6-14 back=f9f9f9 edge=f9f9f9 dark=0 pic=6,3,21,18:ff0000 ink1:35,6-14 back=f9f9f9 edge=f9f9f9 dark=0
+Window/poplook_mark_16_both_on	 w=98 h=50 client=3,3,92,44 | 1:3,3,95,25 1:3,25,95,47
+Window/poplook_mark_16_both_on_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:35,6-14 back=f9f9f9 edge=f9f9f9 dark=0 pic=6,3,21,18:ff0000 ink1:35,6-14 back=f9f9f9 edge=f9f9f9 dark=0
+Window/poplook_mark_16_radio	 w=98 h=50 client=3,3,92,44 | 1:3,3,95,25 1:3,25,95,47
+Window/poplook_mark_16_radio_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:35,6-14 back=f9f9f9 edge=f9f9f9 dark=0 pic=6,3,21,18:ff0000 ink1:35,6-14 back=f9f9f9 edge=f9f9f9 dark=0
+Window/poplook_mark_16_gray	 w=98 h=50 client=3,3,92,44 | 1:3,3,95,25 1:3,25,95,47
+Window/poplook_mark_16_gray_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:6,3-18 back=f9f9f9 edge=f9f9f9 dark=2 ink1:35,6-14 back=f9f9f9 edge=f9f9f9 dark=0
+Window/poplook_mark_16_item	 w=106 h=50 client=3,3,100,44 | 1:3,3,103,25 1:3,25,103,47
+Window/poplook_mark_16_item_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:28,3-18 back=f9f9f9 edge=f9f9f9 dark=0 pic=6,3,21,18:ff0000 ink1:57,6-14 back=f9f9f9 edge=f9f9f9 dark=0
+Window/poplook_mark_16_old	 m9 w=49 h=53 client=3,3,43,47 | 1:3,3,46,22 1:3,22,46,41 1:3,41,46,50
+Window/poplook_mark_16_old_ink	 corner a0a0a0 f0f0f0 f0f0f0 f0f0f0 f0f0f0 ink0:19,4-12 back=f0f0f0 edge=f0f0f0 dark=0 pic=4,2,16,16:ff0000 ink1:19,4-12 back=f0f0f0 edge=f0f0f0 dark=0 ink2:79,9--1 back=f0f0f0 edge=f0f0f0 dark=4
+Window/poplook_mark_16_old_gray	 w=49 h=53 client=3,3,43,47 | 1:3,3,46,22 1:3,22,46,41 1:3,41,46,50
+Window/poplook_mark_16_old_gray_ink	 corner a0a0a0 f0f0f0 f0f0f0 f0f0f0 f0f0f0 ink0:4,2-17 back=f0f0f0 edge=a0a0a0 dark=3 ink1:19,4-12 back=f0f0f0 edge=f0f0f0 dark=0 ink2:79,9--1 back=f0f0f0 edge=f0f0f0 dark=4
+Window/poplook_mark_30x40_off	 w=112 h=52 client=3,3,106,46 | 1:3,3,109,49
+Window/poplook_mark_30x40_off_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:49,18-26 back=f9f9f9 edge=f9f9f9 dark=0 pic=6,3,35,42:ff0000
+Window/poplook_mark_30x40_old	 m9 w=49 h=34 client=3,3,43,28 | 1:3,3,46,22 1:3,22,46,31
+Window/poplook_mark_30x40_old_ink	 corner a0a0a0 f0f0f0 f0f0f0 f0f0f0 f0f0f0 ink0:19,4-12 back=f0f0f0 edge=f0f0f0 dark=0 pic=4,2,16,16:ff0000 ink1:79,9--1 back=f0f0f0 edge=f0f0f0 dark=4
+Window/poplook_mark_8_and_plain	 w=98 h=47 client=3,3,92,41 | 1:3,3,95,22 1:3,22,95,44
+Window/poplook_mark_8_and_plain_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:35,5-13 back=f9f9f9 edge=f9f9f9 dark=0 pic=14,5,21,12:ff0000 ink1:35,6-14 back=f9f9f9 edge=f9f9f9 dark=0
+Window/poplook_mark_8_and_both	 w=106 h=47 client=3,3,100,41 | 1:3,3,103,22 1:3,22,103,44
+Window/poplook_mark_8_and_both_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:57,5-13 back=f9f9f9 edge=f9f9f9 dark=0 pic=14,5,21,12:ff0000 ink1:6,3-18 back=f9f9f9 edge=f9f9f9 dark=0
+Window/poplook_mark_30_on_unchecked	 w=98 h=28 client=3,3,92,22 | 1:3,3,95,25
+Window/poplook_mark_30_on_unchecked_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:35,6-14 back=f9f9f9 edge=f9f9f9 dark=0
+Window/poplook_mark_30_off_checked	 w=98 h=28 client=3,3,92,22 | 1:3,3,95,25
+Window/poplook_mark_30_off_checked_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:9,6-14 back=f9f9f9 edge=f9f9f9 dark=0
+Window/poplook_mark_30_and_check	 w=112 h=74 client=3,3,106,68 | 1:3,3,109,49 1:3,49,109,71
+Window/poplook_mark_30_and_check_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:49,18-26 back=f9f9f9 edge=f9f9f9 dark=0 pic=6,3,35,42:ff0000 ink1:23,6-14 back=f9f9f9 edge=f9f9f9 dark=0
+Window/poplook_mark_30_and_item	 w=112 h=74 client=3,3,106,68 | 1:3,3,109,49 1:3,49,109,71
+Window/poplook_mark_30_and_item_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:49,18-26 back=f9f9f9 edge=f9f9f9 dark=0 pic=6,3,35,42:ff0000 ink1:20,3-18 back=f9f9f9 edge=f9f9f9 dark=0
+Window/poplook_mark_30_item_plain	 w=112 h=96 client=3,3,106,90 | 1:3,3,109,49 1:3,49,109,71 1:3,71,109,93
+Window/poplook_mark_30_item_plain_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:49,18-26 back=f9f9f9 edge=f9f9f9 dark=0 pic=6,3,35,42:ff0000 ink1:20,3-18 back=f9f9f9 edge=f9f9f9 dark=0 ink2:49,6-14 back=f9f9f9 edge=f9f9f9 dark=0
+Window/poplook_mark_item_30	 w=120 h=52 client=3,3,114,46 | 1:3,3,117,49
+Window/poplook_mark_item_30_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:6,15-30 back=f9f9f9 edge=f9f9f9 dark=0 pic=28,3,57,42:ff0000
+Window/poplook_mark_nocheck	 w=70 h=25 client=3,3,64,19 | 1:3,3,67,22
+Window/poplook_mark_nocheck_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:7,5-13 back=f9f9f9 edge=f9f9f9 dark=0
+Window/poplook_mark_either	 w=98 h=52 client=3,3,92,46 | 1:3,3,95,49
+Window/poplook_mark_either_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:49,18-26 back=f9f9f9 edge=f9f9f9 dark=0 pic=6,3,35,42:ff0000
+Window/poplook_mark_either_checked	 w=98 h=52 client=3,3,92,46 | 1:3,3,95,49
+Window/poplook_mark_either_checked_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:49,18-26 back=f9f9f9 edge=f9f9f9 dark=0 pic=6,3,35,42:ff0000
+Window/poplook_mark_15_old	 m9 w=49 h=34 client=3,3,43,28 | 1:3,3,46,22 1:3,22,46,31
+Window/poplook_mark_15_old_ink	 corner a0a0a0 f0f0f0 f0f0f0 f0f0f0 f0f0f0 ink0:19,4-12 back=f0f0f0 edge=f0f0f0 dark=0 pic=4,2,16,16:ff0000 ink1:79,9--1 back=f0f0f0 edge=f0f0f0 dark=4
+Window/poplook_mark_20_old	 m9 w=49 h=34 client=3,3,43,28 | 1:3,3,46,22 1:3,22,46,31
+Window/poplook_mark_20_old_ink	 corner a0a0a0 f0f0f0 f0f0f0 f0f0f0 f0f0f0 ink0:19,4-12 back=f0f0f0 edge=f0f0f0 dark=0 pic=4,2,16,16:ff0000 ink1:79,9--1 back=f0f0f0 edge=f0f0f0 dark=4
+Window/poplook_mark_20_old_item	 w=67 h=34 client=3,3,61,28 | 1:3,3,64,22 1:3,22,64,31
+Window/poplook_mark_20_old_item_ink	 corner a0a0a0 f0f0f0 f0f0f0 f0f0f0 f0f0f0 ink0:19,1-16 back=f0f0f0 edge=f0f0f0 dark=0 pic=4,2,16,16:ff0000 ink1:97,9--1 back=f0f0f0 edge=f0f0f0 dark=4
+Window/poplook_mark_old_gray_ff000000	 m9 a0a0a0
+Window/poplook_mark_old_gray_ff404040	 a0a0a0
+Window/poplook_mark_old_gray_ff808080	 f0f0f0
+Window/poplook_mark_old_gray_ffffffff	 f0f0f0
+Window/poplook_mark_old_gray_ffff0000	 a0a0a0
+Window/poplook_mark_old_gray_ff00ff00	 a0a0a0
+Window/poplook_mark_old_gray_ffffff00	 f0f0f0
+Window/poplook_mark_old_gray_80000000	 a0a0a0
+Window/poplook_mark_old_gray_at_0	 a0a0a0
+Window/poplook_mark_old_gray_at_1	 a0a0a0
+Window/poplook_mark_old_gray_at_15	 ffffff
+Window/poplook_mark_old_gray_at_16	 f0f0f0
+Window/poplook_mark_mono_old_gray_dots	 m9 .................. .................. ............#..... ...........##..... ..........###..... .........####..... ........#####..... .......######..... ......#######..... .....########..... ....#########..... ...##########..... ..###########..... .############..... #############..... .................. .................. ..................
+Window/poplook_mark_mono_old_gray_at_4	 f0f0f0
+Window/poplook_mark_mono_old_gray_at_16	 a0a0a0
+Window/poplook_mark_mono_dots	 .................. .................. .................# ................## ...............### ..............#### .............##### ............###### ...........####### ..........######## .........######### ........########## .......########### ......############ .....############# ....############## ...############### ..................
+Window/poplook_mark_mono_at_6	 f0f0f0
+Window/poplook_mark_mono_at_20	 000000
+Window/poplook_mark_mono_gray	 fbfbfb
+Window/poplook_mark_mono_item_dots	 .................. .................. .................# ................## ...............### ..............#### .............##### ............###### ...........####### ..........######## .........######### ........########## .......########### ......############ .....############# ....############## ...############### ..................
+Window/poplook_mark_mono_item_at_6	 f0f0f0
+Window/poplook_mark_mono_item_at_20	 000000
+Window/poplook_mark_mono_old_dots	 m9 .................. .................. ............#..... ...........##..... ..........###..... .........####..... ........#####..... .......######..... ......#######..... .....########..... ....#########..... ...##########..... ..###########..... .############..... #############..... .................. .................. ..................
+Window/poplook_mark_mono_old_at_4	 f0f0f0
+Window/poplook_mark_mono_old_at_18	 f0f0f0
+Window/menumark_split_bar	 high=44 1:a0a0a0,3-4 2:ffffff,3-4
+Window/poplook_mark_columns_bar	 w=168 h=44 client=3,3,162,38 | 1:3,3,82,22 1:3,22,82,41 1:86,3,165,22
+Window/menumark_split_plain	 high=44
+Window/menumark_split_break	 high=25
+Window/poplook_mark_columns_break	 w=132 h=25 client=3,3,126,19 | 1:3,3,46,22 1:86,3,129,22
+Window/poplook_mark_columns_break_ink	 corner a0a0a0 f0f0f0 f0f0f0 f0f0f0 f0f0f0 ink0:19,4-12 back=f0f0f0 edge=f0f0f0 dark=0 ink1:19,4-12 back=f0f0f0 edge=f0f0f0 dark=0
+Window/poplook_mark_columns_first	 w=53 h=44 client=3,3,47,38 | 1:7,3,50,22 1:7,22,50,41
+Window/poplook_mark_columns_first_ink	 corner a0a0a0 f0f0f0 f0f0f0 f0f0f0 a0a0a0 ink0:19,4-12 back=f0f0f0 edge=f0f0f0 dark=0 ink1:19,4-12 back=f0f0f0 edge=f0f0f0 dark=0
+Window/menumark_split_own_bar	 m1 m2 m3 high=52 1:a0a0a0,3-4 2:ffffff,3-4
+Window/menumark_split_own_mixed	 high=52 1:a0a0a0,3-4 2:ffffff,3-4
+Window/menumark_arrow_plain	 ...................... ...................... ...................... ...........#.......... ...........##......... ...........###........ ...........####....... ...........###........ ...........##......... ...........#.......... ...................... ...................... ...................... ...................... ...................... back=f0f0f0 dark=000000
+Window/menumark_arrow_fill	 ...................... ...................... ...................... ...........#.......... ...........##......... ...........###........ ...........####....... ...........###........ ...........##......... ...........#.......... ...................... ...................... ...................... ...................... ...................... back=00ffff dark=000000
+Window/menumark_arrow_clip	 ...................... ...................... ...................... ...................... ...................... ...................... ...................... ...................... ...................... ...................... ...................... ...................... ...................... ...................... ...................... back=00ffff dark=ffffff
+Window/menumark_arrow_colors	 ...................... ...................... ...................... ...........#.......... ...........##......... ...........###........ ...........####....... ...........###........ ...........##......... ...........#.......... ...................... ...................... ...................... ...................... ...................... back=00ffff dark=000000
+Window/menumark_arrow_origin	 ...................... ...................... ...................... ...................... ...................... ...................... .#.................... .##................... .###.................. .####................. .###.................. .##................... .#.................... ...................... ...................... back=00ffff dark=000000
+Window/menumark_arrow_gray	 ...................... ...................... ...................... ...........#.......... ...........##......... ...........###........ ...........####....... ...........###........ ...........##......... ...........#.......... ...................... ...................... ...................... ...................... ...................... back=00ffff dark=000000
+Window/menumark_arrow_selected	 ...................... ...................... ...................... ...........#.......... ...........##......... ...........###........ ...........####....... ...........###........ ...........##......... ...........#.......... ...................... ...................... ...................... ...................... ...................... back=00ffff dark=ffffff
+Window/menumark_arrow_tall	 ...................... ...................... ...................... ...................... ...................... ...................... ...................... ...................... ...................... ...................... ...................... ...........#.......... ...........##......... ...........###........ ...........####....... ...........###........ ...........##......... ...........#.......... ...................... ...................... ...................... ...................... ...................... ...................... ...................... ...................... ...................... ...................... ...................... ...................... ...................... ...................... back=00ffff dark=000000
+Window/menumark_arrow_low	 ...................... ...................... ...................... ...................... ...................... ...................... back=00ffff dark=ffffff
+Window/poplook_mark_ask_own	 m1 corner a0a0a0 f0f0f0 f0f0f0 f0f0f0 f0f0f0 ink0:64,23--1 back=f0f0f0 edge=f0f0f0 dark=4
+Window/poplook_mark_ask_callback	 m1 corner a0a0a0 f0f0f0 f0f0f0 f0f0f0 f0f0f0 ink0:50,23--1 back=f0f0f0 edge=f0f0f0 dark=4
+Window/poplook_mark_ask_same	 m1 corner a0a0a0 f0f0f0 f0f0f0 f0f0f0 f0f0f0 ink0:50,23--1 back=f0f0f0 edge=f0f0f0 dark=4
+Window/poplook_mark_ask_off	 m1 corner a0a0a0 f0f0f0 f0f0f0 f0f0f0 f0f0f0 ink0:64,23--1 back=f0f0f0 edge=f0f0f0 dark=4
+Window/poplook_mark_ask_back	 m1 corner a0a0a0 f0f0f0 f0f0f0 f0f0f0 f0f0f0 ink0:50,23--1 back=f0f0f0 edge=f0f0f0 dark=4
+Window/poplook_mark_ask_picture	 corner a0a0a0 f0f0f0 f0f0f0 f0f0f0 f0f0f0 ink0:16,16--1 back=f0f0f0 edge=f0f0f0 dark=4
+Window/poplook_mark_ask_back2	 m1 corner a0a0a0 f0f0f0 f0f0f0 f0f0f0 f0f0f0 ink0:50,23--1 back=f0f0f0 edge=f0f0f0 dark=4
+Window/poplook_mark_ask_string	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:35,6-14 back=f9f9f9 edge=f9f9f9 dark=0
+Window/poplook_mark_ask_own2	 m1 corner a0a0a0 f0f0f0 f0f0f0 f0f0f0 f0f0f0 ink0:74,25--1 back=f0f0f0 edge=f0f0f0 dark=4
+Window/menumark_default_bar	 draw(0):t1 c0 i7 a1 s120 m=bar r=8,31,22,50 d1 o=0,0 dc=w
+Window/menumark_default_plain	 211 116 117 measure(0):t1 c0 i1 w0 h16 d1 measure(0):t1 c0 i2 w0 h16 d1 measure(0):t1 c0 i3 w0 h16 d1 draw(0):t1 c0 i1 a1 s120 m=sub r=0,0,55,23 d1 o=0,0 dc=x draw(0):t1 c0 i2 a1 s100 m=sub r=0,23,55,46 d1 o=0,0 dc=x draw(0):t1 c0 i3 a1 s100 m=sub r=0,46,55,69 d1 o=0,0 dc=x | key 1b 125 select:ffff0000 212
+Window/menumark_default_checked	 211 116 117 draw(0):t1 c0 i1 a1 s128 m=sub r=0,0,55,23 d1 o=0,0 dc=x draw(0):t1 c0 i2 a1 s100 m=sub r=0,23,55,46 d1 o=0,0 dc=x draw(0):t1 c0 i3 a1 s100 m=sub r=0,46,55,69 d1 o=0,0 dc=x | key 1b 125 select:ffff0000 212
+Window/menumark_default_gray	 211 116 117 draw(0):t1 c0 i1 a1 s12e m=sub r=0,0,55,23 d1 o=0,0 dc=x draw(0):t1 c0 i2 a1 s100 m=sub r=0,23,55,46 d1 o=0,0 dc=x draw(0):t1 c0 i3 a1 s100 m=sub r=0,46,55,69 d1 o=0,0 dc=x | key 1b 125 select:ffff0000 212
+Window/menumark_default_callback	 211 116 117 measure(0):t1 c0 i1 w0 h16 d1 draw(0):t1 c0 i1 a1 s120 m=sub r=19,1,60,24 d1 o=0,0 dc=x draw(0):t1 c0 i2 a1 s100 m=sub r=0,25,95,48 d1 o=0,0 dc=x draw(0):t1 c0 i3 a1 s100 m=sub r=0,48,95,71 d1 o=0,0 dc=x | key 1b 125 select:ffff0000 212
+Window/menumark_sub_id	 211 116 117 measure(0):t1 c0 i77 w0 h16 d1 measure(0):t1 c0 i78 w0 h16 d1 draw(0):t1 c0 i77 a1 s100 m=x r=0,0,55,23 d1 o=0,0 dc=x draw(0):t1 c0 i78 a1 s100 m=x r=0,23,55,46 d1 o=0,0 dc=x | key 1b 125 select:ffff0000 212
+Window/menumark_sub_id_bar	 measure(0):t1 c0 i79 w0 h16 d1 draw(0):t1 c0 i79 a1 s100 m=bar r=8,31,63,50 d1 o=0,0 dc=w draw(0):t1 c0 i7 a1 s120 m=bar r=63,31,77,50 d1 o=0,0 dc=w
 Window/menutall_fits	 below left h=-1 items sel=0 exit
 Window/menutall_fits_hold	 below left h=-1 items open exit
 Window/menutall_neither	 left screen_bottom h=-1 items sel=0 exit

@@ -87,9 +87,24 @@ pub(super) struct Look {
     classic: bool,
     text_left: i32,
     keys_left: Vec<i32>,
+    mark_right: i32,
+    lines: Vec<i32>,
     /// 不画记号和图（MNS_NOCHECK）
     nocheck: bool,
+    /// 勾选图和图都给了的只画勾选图（MNS_CHECKORBMP）
+    either: bool,
 }
+
+/// 菜单里要画的一张位图：左上角在窗口的哪、哪张、灰不灰、是不是旧样式的勾选图
+pub(super) struct Picture {
+    pub at: (i32, i32),
+    pub bitmap: u32,
+    pub gray: bool,
+    pub old_mark: bool,
+}
+/// 旧样式的勾选图画多大：小一点的不画，大的截掉（真 Windows 的 `Window/poplook_mark_*_old`：14 的不画，15 的正好）
+const OLD_MARK: i32 = 15;
+const OLD_MARK_LEFT: i32 = 2;
 
 /// 菜单开着时别的地方要知道的（[`Calls::menus`]）：每个线程开着的菜单、要不要关；弹出来的窗口；菜单栏上亮着的那项
 #[derive(Default)]
@@ -536,8 +551,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if items.is_empty() {
             return false;
         }
-        let Some(cells) = self.popup_cells(&items) else { return false };
-        let menu::Layout { size, rects, classic, text_left, keys_left } = menu::popup_layout(&items, &cells, style);
+        let either = style & menu::MNS_CHECKORBMP != 0;
+        let Some(cells) = self.popup_cells(&items, either) else { return false };
+        let menu::Layout { size, rects, classic, text_left, keys_left, mark_right, lines } =
+            menu::popup_layout(&items, &cells, style);
         let monitor = monitor_near(near);
         let most = if limit == 0 { i32::MAX } else { i32::try_from(limit).unwrap_or(i32::MAX) };
         let spans: Vec<menuplace::Span> = rects.iter().map(|r| (r.1, r.3)).collect();
@@ -553,7 +570,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             .into_iter()
             .map(|(l, tp, r, b)| Rect { left: x + l, top: y + tp, right: x + r, bottom: y + b })
             .collect();
-        let look = Look { classic, text_left, keys_left, nocheck: style & menu::MNS_NOCHECK != 0 };
+        let nocheck = style & menu::MNS_NOCHECK != 0;
+        let look = Look { classic, text_left, keys_left, mark_right, lines, nocheck, either };
         let popup = Popup { menu, window, items, rects, selected: None, by_mouse: false, look, roll };
         self.shown().popups.insert(window, popup);
         t.popups.push(window);
@@ -570,7 +588,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         while t.popups.len() > keep {
             let Some(&window) = t.popups.last() else { break };
             // 自己画的项先告诉窗口不选了（`Window/ownmenu_popup_track`）
-            let own = |p: &mut Popup| p.selected.take().filter(|&k| p.items.get(k).is_some_and(Item::asks_size));
+            let own = |p: &mut Popup| p.selected.take().filter(|&k| p.items.get(k).is_some_and(Item::is_owned));
             let left = self.shown().popups.get_mut(&window).and_then(own);
             if let Some(k) = left {
                 self.draw_popup(window, Some(&[k]));
@@ -952,16 +970,30 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// 现在用得上的勾选图（文档「SetMenuItemBitmaps」）：勾上的（连单选的）用 hbmpChecked，没勾上的用 hbmpUnchecked。没给、认不得的
+    /// 答 None，照平常画勾、空着（真 Windows 的 `Window/poplook_mark_16_*`）
+    fn mark_picture(&self, item: &Item) -> Option<(u32, (i32, i32))> {
+        let bitmap = if item.state & menu::MF_CHECKED != 0 { item.checked } else { item.unchecked };
+        if bitmap == 0 || item.kind & (menu::MFT_OWNERDRAW | menu::MFT_SEPARATOR) != 0 {
+            return None;
+        }
+        Some((bitmap as u32, self.bitmap_size(bitmap as u32)?))
+    }
+
     /// 弹出菜单每项的字、快捷键多宽，自己画的多大（[`menu::popup_layout`] 用）
-    fn popup_cells(&self, items: &[Item]) -> Option<Vec<menu::Cell>> {
+    fn popup_cells(&self, items: &[Item], either: bool) -> Option<Vec<menu::Cell>> {
         let chosen = crate::fonts::choose(&base_nt::params::menu_font())?;
         let bold = crate::fonts::choose(&bold_menu_font())?;
-        let classic = items.iter().any(Item::asks_size);
+        let classic = menu::is_classic(items);
         let cell = |item: &Item| {
             let chosen = if item.state & menu::MFS_DEFAULT != 0 { &bold } else { &chosen };
             let measure = |text: &[u16]| -> i32 { chosen.layout(text, false).iter().map(|l| l.2).sum() };
             let (shown, _, keys) = menu::shown_text(item.text.as_deref().unwrap_or_default());
-            let own = (item.kind & menu::MFT_OWNERDRAW != 0).then(|| item.measured.unwrap_or_default());
+            // 给了位图的不问，就是位图那么大（`Window/poplook_mark_ask_picture`）
+            let own = (item.kind & menu::MFT_OWNERDRAW != 0).then(|| match item.asks_size() {
+                true => item.measured.unwrap_or_default(),
+                false => self.bitmap_size(item.bitmap as u32).unwrap_or_default(),
+            });
             let picture = match item.bitmap {
                 0 => None,
                 menu::HBMMENU_CALLBACK => Some(item.measured.unwrap_or_default()),
@@ -970,12 +1002,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 1..=menu::HBMMENU_POPUP_MINIMIZE => Some((11, 16)),
                 bitmap => self.bitmap_size(bitmap as u32),
             };
+            let mark = self.mark_picture(item).map(|(_, size)| size).filter(|_| !classic);
+            let picture = picture.filter(|_| !(either && mark.is_some()));
             // 没有字的，图摆在字的地方（`Window/poplook_pic_alone`）
             let (text, picture) = match picture {
                 Some((w, h)) if item.text.is_none() => (w, Some((16, h))),
                 _ => (measure(&shown), picture),
             };
-            menu::Cell { text, keys: keys.as_deref().map(measure), own, picture }
+            menu::Cell { text, keys: keys.as_deref().map(measure), own, picture, mark }
         };
         Some(items.iter().map(cell).collect())
     }
@@ -1070,6 +1104,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut pictures = Vec::new();
         // 左边那一栏到哪儿为止：图和记号靠它的右边
         let column = popup.look.text_left - if classic { 0 } else { 13 };
+        if only.is_none() {
+            for &x in &popup.look.lines {
+                let line = |x: i32| Rect {
+                    left: POPUP_EDGE + x,
+                    top: POPUP_EDGE,
+                    right: POPUP_EDGE + x + 1,
+                    bottom: at.height() - POPUP_EDGE,
+                };
+                pieces.push((line(x), shadow));
+                pieces.push((line(x + 1), system_color(COLOR_BTNHIGHLIGHT)));
+            }
+        }
         for (k, item) in popup.items.iter().enumerate() {
             if only.is_some_and(|only| !only.contains(&k)) {
                 continue;
@@ -1152,8 +1198,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             let ink = if classic || gray { color } else { menulook::INK };
             let mut marks = Vec::new();
-            // 有图的不画勾（`Window/poplook_pic_*_2_ink`）
-            if item.bitmap != 0 && !popup.look.nocheck {
+            let own_mark = self.mark_picture(item).filter(|_| !popup.look.nocheck);
+            if let Some((bitmap, (w, h))) = own_mark {
+                if !classic {
+                    let at = (r.left + popup.look.mark_right - w, r.top + (r.height() - h) / 2);
+                    pictures.push(Picture { at, bitmap, gray, old_mark: false });
+                } else if w >= OLD_MARK && h >= OLD_MARK {
+                    let at = (r.left + OLD_MARK_LEFT, r.top + (r.height() - OLD_MARK) / 2);
+                    pictures.push(Picture { at, bitmap, gray, old_mark: true });
+                }
+            }
+            // 有图的、有勾选图的不画勾（`Window/poplook_pic_*_2_ink`）
+            if item.bitmap != 0 && !popup.look.nocheck && !(popup.look.either && own_mark.is_some()) {
                 match item.bitmap {
                     menu::HBMMENU_CALLBACK => {}
                     menu::HBMMENU_POPUP_CLOSE => marks.push(Mark::Close),
@@ -1164,11 +1220,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     bitmap => {
                         if let Some((w, h)) = self.bitmap_size(bitmap as u32) {
                             let x = if item.text.is_none() { popup.look.text_left } else { column - w };
-                            pictures.push(((r.left + x, r.top + (r.height() - h) / 2), bitmap as u32, gray));
+                            let at = (r.left + x, r.top + (r.height() - h) / 2);
+                            pictures.push(Picture { at, bitmap: bitmap as u32, gray, old_mark: false });
                         }
                     }
                 }
-            } else if item.state & menu::MF_CHECKED != 0 && !popup.look.nocheck {
+            } else if item.state & menu::MF_CHECKED != 0 && !popup.look.nocheck && own_mark.is_none() {
                 marks.push(match item.kind & menu::MFT_RADIOCHECK != 0 {
                     true if classic => Mark::OldDot,
                     true => Mark::Dot,
@@ -1190,7 +1247,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     // 旧样式的小图从 21 起
                     _ if classic => popup.look.text_left - 23,
                     // 左边那一栏宽了、窄了，跟着字挪（`Window/poplook_pic_24_3_ink` 的勾）
-                    Mark::Check | Mark::Dot => popup.look.text_left - 35,
+                    Mark::Check | Mark::Dot => popup.look.mark_right - 22,
                     _ => popup.look.text_left - 30,
                 };
                 let shape = menulook::mark(mark, r.width());
@@ -1219,14 +1276,51 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 菜单里的位图，一张张画在窗口上：摆在哪、哪张、灰不灰
-    pub(super) fn lay_pictures(&self, window: u32, pictures: &[((i32, i32), u32, bool)]) {
+    /// 菜单里的位图，一张张画在窗口上。黑白的位图 0 是菜单字的颜色、1 是菜单底的颜色（`Window/poplook_mark_mono_*`），变灰的照黑和白算
+    pub(super) fn lay_pictures(&self, window: u32, pictures: &[Picture]) {
         use base_nt::menulook;
-        for &(at, bitmap, gray) in pictures {
-            if gray {
-                self.lay_bitmap(window, at, bitmap, menulook::GRAY_PICTURE, menulook::gray_pixel);
-            } else {
-                self.lay_bitmap(window, at, bitmap, 255, |p| p);
+        use base_nt::metrics::system_color;
+        /// 文档「GetSysColor」
+        const COLOR_MENU: i32 = 4;
+        const COLOR_MENUTEXT: i32 = 7;
+        const COLOR_BTNSHADOW: i32 = 16;
+        const COLOR_BTNHIGHLIGHT: i32 = 20;
+        // COLORREF 是红在低位，画面的点是蓝在低位
+        let pixel = |index: i32| system_color(index).swap_bytes() >> 8 | 0xff00_0000;
+        for &Picture { at, bitmap, gray, old_mark } in pictures {
+            let mono = self.is_mono_bitmap(bitmap);
+            let (all, most) = (i32::MAX, if old_mark { OLD_MARK } else { i32::MAX });
+            let two = |dark: u32, light: u32| move |p: u32| if p & 0xff_ffff == 0 { dark } else { light };
+            match (gray, old_mark) {
+                (true, false) => self.lay_bitmap(window, at, bitmap, all, menulook::GRAY_PICTURE, menulook::gray_pixel),
+                (true, true) if mono => {
+                    self.lay_bitmap(window, at, bitmap, most, 255, two(pixel(COLOR_BTNSHADOW), pixel(COLOR_MENU)));
+                }
+                // 从项的左边画起，右下错一个点垫一层亮的（`Window/poplook_mark_old_gray_at_*`）
+                (true, true) => {
+                    for (by, color) in [(1, COLOR_BTNHIGHLIGHT), (0, COLOR_BTNSHADOW)] {
+                        let ink = pixel(color);
+                        let at = (at.0 - OLD_MARK_LEFT + by, at.1 + by);
+                        self.lay_bitmap(
+                            window,
+                            at,
+                            bitmap,
+                            most,
+                            255,
+                            |p| {
+                                if menulook::dark_pixel(p) {
+                                    ink
+                                } else {
+                                    0
+                                }
+                            },
+                        );
+                    }
+                }
+                (false, _) if mono => {
+                    self.lay_bitmap(window, at, bitmap, most, 255, two(pixel(COLOR_MENUTEXT), pixel(COLOR_MENU)));
+                }
+                (false, _) => self.lay_bitmap(window, at, bitmap, most, 255, |p| p),
             }
         }
     }

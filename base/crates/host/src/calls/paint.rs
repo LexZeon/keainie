@@ -367,6 +367,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         color
     }
 
+    /// 几块颜色（逻辑坐标）涂在 `hdc` 上
+    pub(super) fn fill_pieces(&self, hdc: u32, pieces: &[(Rect, u32)]) {
+        let Some(dc) = self.find_dc(u64::from(hdc)) else { return };
+        for &(rect, color) in pieces {
+            self.fill_on(&dc, rect, Fill::Color(color));
+        }
+    }
+
     /// 在窗口 `hwnd` 整个窗口的 DC 上（窗口坐标）先填几块颜色，再用字体 `lf` 写几串字（[`Label`]），画完上屏（DefWindowProc 画菜单栏用）
     pub(super) fn draw_on_window(
         &self,
@@ -376,10 +384,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         lf: &base_nt::font::LogFont,
     ) {
         let Some(hdc) = self.new_dc(hwnd, true, None, false) else { return };
+        self.fill_pieces(hdc, pieces);
         if let Some(dc) = self.find_dc(u64::from(hdc)) {
-            for &(rect, color) in pieces {
-                self.fill_on(&dc, rect, Fill::Color(color));
-            }
             for (at, units, underline, color) in texts {
                 self.plain_text(&dc, *at, units, lf, *color, *underline);
             }

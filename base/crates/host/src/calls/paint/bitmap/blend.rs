@@ -117,17 +117,28 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.bitmap_target(bitmap).map(|(_, r)| (r.width(), r.height()))
     }
 
-    /// 位图 `bitmap` 照原来的大小盖在窗口的 `at`（窗口坐标）上，带 alpha 的照 alpha 盖；每个点先用 `change` 换过，再按 `constant` 盖多浓。
-    /// 认不得的位图什么也不画
+    /// 是不是黑白的位图（CreateBitmap 给 1 位的）
+    pub(in crate::calls) fn is_mono_bitmap(&self, bitmap: u32) -> bool {
+        self.bitmap_target(bitmap).is_some_and(|(target, _)| Self::is_mono(&target))
+    }
+
+    /// 位图 `bitmap` 照原来的大小（宽、高最多 `most`）盖在窗口的 `at`（窗口坐标）上，带 alpha 的照 alpha 盖；每个点先用 `change` 换过，
+    /// 再按 `constant` 盖多浓。认不得的位图什么也不画
     pub(in crate::calls) fn lay_bitmap(
         &self,
         window: u32,
         at: (i32, i32),
         bitmap: u32,
+        most: i32,
         constant: u8,
         change: impl Fn(u32) -> u32,
     ) {
-        let Some((from, bounds)) = self.bitmap_target(bitmap) else { return };
+        let Some((from, whole)) = self.bitmap_target(bitmap) else { return };
+        let bounds = Rect {
+            right: whole.right.min(whole.left.saturating_add(most)),
+            bottom: whole.bottom.min(whole.top.saturating_add(most)),
+            ..whole
+        };
         let mut pixels = self.read_pixels(from, bounds);
         if !self.has_alpha(&from) {
             pixels.iter_mut().for_each(|p| *p |= 0xff00_0000);
