@@ -1,0 +1,259 @@
+TK/primary_0	empty=c0000003 full=c0000003 short=c0000003 need=5555,5555,5555
+TK/primary_1	empty=c0000023 full=00000000 short=c0000023 need=1/1
+TK/primary_2	empty=c0000023 full=00000000 short=c0000023 need=1/1
+TK/primary_3	empty=c0000023 full=00000000 short=c0000023 need=1/1
+TK/primary_4	empty=c0000023 full=00000000 short=c0000023 need=1/1
+TK/primary_5	empty=c0000023 full=00000000 short=c0000023 need=1/1
+TK/primary_6	empty=c0000023 full=00000000 short=c0000023 need=1/1
+TK/primary_7	empty=c0000023 full=00000000 short=c0000023 need=10,10,10
+TK/primary_8	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=1
+TK/primary_9	empty=c0000003 full=c0000003 short=c0000003 need=5555,5555,5555
+TK/primary_10	empty=c0000023 full=00000000 short=c0000023 need=38,38,38
+TK/primary_11	empty=c0000023 full=00000000 short=c0000023 need=8,8,8
+TK/primary_12	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=2
+TK/primary_13	empty=c0000023 full=00000000 short=c0000023 need=360,360,360
+TK/primary_14	empty=c0000003 full=c0000003 short=c0000003 need=5555,5555,5555
+TK/primary_15	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=0
+TK/primary_16	empty=c0000061 full=c0000061 short=c0000061 need=5555,5555,5555
+TK/primary_17	empty=c0000023 full=00000000 short=c0000023 need=8,8,8
+TK/primary_18	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=1
+TK/primary_19	empty=c0000004 full=c0000004 short=c0000004 need=8,8,8
+TK/primary_20	empty=c0000004 full=c0000004 short=c0000004 need=4,4,4
+TK/primary_21	empty=c0000023 full=00000000 short=00000000 need=1,1,1
+TK/primary_22	empty=c0000023 full=00000000 short=c0000023 need=1/1
+TK/primary_23	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=0
+TK/primary_24	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=0
+TK/primary_25	empty=c0000023 full=00000000 short=c0000023 need=1c,1c,1c
+TK/primary_26	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=0
+TK/primary_27	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=3
+TK/primary_28	empty=c0000023 full=00000000 short=c0000023 need=1/1
+TK/primary_29	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=0
+TK/primary_30	empty=c0000023 full=00000000 short=c0000023 need=8,8,8
+TK/primary_31	empty=c0000023 full=00000000 short=c0000023 need=8,8,8
+TK/primary_32	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=0
+TK/primary_33	empty=c0000023 full=00000000 short=c0000023 need=10,10,10
+TK/primary_34	empty=c0000023 full=00000000 short=c0000023 need=10,10,10
+TK/primary_35	empty=c0000003 full=c0000003 short=c0000003 need=5555,5555,5555
+TK/primary_36	empty=c0000003 full=c0000003 short=c0000003 need=5555,5555,5555
+TK/primary_37	empty=c0000023 full=00000000 short=c0000023 need=18,18,18
+TK/primary_38	empty=c0000003 full=c0000003 short=c0000003 need=5555,5555,5555
+TK/primary_39	empty=c0000023 full=00000000 short=c0000023 need=1/1
+TK/primary_40	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=0
+TK/primary_41	empty=c0000023 full=00000000 short=c0000023 need=8,8,8
+TK/primary_42	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=0
+TK/primary_43	empty=c0000023 full=00000000 short=c0000023 need=10,10,10
+TK/primary_44	empty=c0000023 full=00000000 short=c0000023 need=10,10,10
+TK/primary_45	empty=c0000003 full=c0000003 short=c0000003 need=5555,5555,5555
+TK/primary_46	empty=c0000003 full=c0000003 short=c0000003 need=5555,5555,5555
+TK/primary_47	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=0
+TK/primary_48	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=0
+TK/primary_49	empty=c0000003 full=c0000003 short=c0000003 need=5555,5555,5555
+TK/primary_50	empty=c0000003 full=c0000003 short=c0000003 need=5555,5555,5555
+TK/primary_51	empty=c0000003 full=c0000003 short=c0000003 need=5555,5555,5555
+TK/primary_52	empty=c0000003 full=c0000003 short=c0000003 need=5555,5555,5555
+TK/groups_layout	packed=1
+TK/groups	14 L:c0000007 S-1-1-0:7 S-1-16-12288:60 S-1-2-0:7 S-1-2-1:7 S-1-5-113:7 S-1-5-114:7 S-1-5-11:7 S-1-5-15:7 S-1-5-32-544:f S-1-5-32-545:7 S-1-5-4:7 S-1-5-64-10:7 U-513:7
+TK/privileges	24 5:0 8:0 9:0 10:0 11:0 12:0 13:0 14:0 15:0 17:2 18:2 19:0 20:2 22:0 23:3 24:0 25:0 28:0 29:3 30:3 33:0 34:0 35:0 36:0
+TK/owner	U
+TK/primary_group	U-513
+TK/dacl	at=8 rev=2 count=3 0:0:10000000:U 0:0:10000000:S-1-5-32-544 0:0:10000000:S-1-5-18
+TK/source	User32  id=1
+TK/statistics	type=1 level=0 charged=1 available=1 groups=1 privs=1 expires=1 ids=1,1
+TK/logon_sid	1 L:c0000007
+TK/integrity	S-1-16-12288:60 at=16
+TK/container_sid	null
+TK/capabilities	0
+TK/restricting	0
+TK/dup_primary	00000000 rights=f01ff type=1 level=0 groups=14 privs=24 il=S-1-16-12288:60 restricted=0/0/0
+TK/dup_ids	token=0 auth=1 modified=1
+TK/dup_impersonation_default	00000000 rights=f01ff type=2 level=0 groups=14 privs=24 il=S-1-16-12288:60 restricted=0/0/0
+TK/dup_level_-1	c00000a5 
+TK/dup_level_0	00000000 type=2 level=0 groups=14 privs=24 il=S-1-16-12288:60 restricted=0/0/0
+TK/dup_level_1	00000000 type=2 level=1 groups=14 privs=24 il=S-1-16-12288:60 restricted=0/0/0
+TK/dup_level_2	00000000 type=2 level=2 groups=14 privs=24 il=S-1-16-12288:60 restricted=0/0/0
+TK/dup_level_3	00000000 type=2 level=3 groups=14 privs=24 il=S-1-16-12288:60 restricted=0/0/0
+TK/dup_level_4	c00000a5 
+TK/dup_up_primary	c00000a5
+TK/dup_up_level	c00000a5
+TK/dup_down_level	00000000 type=2 level=0 groups=14 privs=24 il=S-1-16-12288:60 restricted=0/0/0
+TK/dup_type_0	c000000d
+TK/dup_type_3	c000000d
+TK/dup_no_right	c0000022
+TK/dup_same_right	00000000 rights=a
+TK/dup_more	00000000 rights=f01ff
+TK/dup_maximum	00000000 rights=f01ff
+TK/dup_generic	00000000 rights=2001a
+TK/dup_nowhere	c0000005
+TK/dup_effective	00000000 type=2 level=0 groups=14 privs=6 il=S-1-16-12288:60 restricted=0/0/0
+TK/dup_pseudo	c0000008
+TK/dup_process	c0000024
+TK/impersonation_0	empty=c0000003 full=c0000003 short=c0000003 need=5555,5555,5555
+TK/impersonation_1	empty=c0000023 full=00000000 short=c0000023 need=1/1
+TK/impersonation_2	empty=c0000023 full=00000000 short=c0000023 need=1/1
+TK/impersonation_3	empty=c0000023 full=00000000 short=c0000023 need=1/1
+TK/impersonation_4	empty=c0000023 full=00000000 short=c0000023 need=1/1
+TK/impersonation_5	empty=c0000023 full=00000000 short=c0000023 need=1/1
+TK/impersonation_6	empty=c0000023 full=00000000 short=c0000023 need=1/1
+TK/impersonation_7	empty=c0000023 full=00000000 short=c0000023 need=10,10,10
+TK/impersonation_8	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=2
+TK/impersonation_9	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=0
+TK/impersonation_10	empty=c0000023 full=00000000 short=c0000023 need=38,38,38
+TK/impersonation_11	empty=c0000023 full=00000000 short=c0000023 need=8,8,8
+TK/impersonation_12	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=2
+TK/impersonation_13	empty=c0000023 full=00000000 short=c0000023 need=360,360,360
+TK/impersonation_14	empty=c0000003 full=c0000003 short=c0000003 need=5555,5555,5555
+TK/impersonation_15	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=0
+TK/impersonation_16	empty=c0000061 full=c0000061 short=c0000061 need=5555,5555,5555
+TK/impersonation_17	empty=c0000023 full=00000000 short=c0000023 need=8,8,8
+TK/impersonation_18	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=1
+TK/impersonation_19	empty=c0000004 full=c0000004 short=c0000004 need=8,8,8
+TK/impersonation_20	empty=c0000004 full=c0000004 short=c0000004 need=4,4,4
+TK/impersonation_21	empty=c0000023 full=00000000 short=00000000 need=1,1,1
+TK/impersonation_22	empty=c0000023 full=00000000 short=c0000023 need=1/1
+TK/impersonation_23	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=0
+TK/impersonation_24	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=0
+TK/impersonation_25	empty=c0000023 full=00000000 short=c0000023 need=1c,1c,1c
+TK/impersonation_26	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=0
+TK/impersonation_27	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=3
+TK/impersonation_28	empty=c0000023 full=00000000 short=c0000023 need=1/1
+TK/impersonation_29	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=0
+TK/impersonation_30	empty=c0000023 full=00000000 short=c0000023 need=8,8,8
+TK/impersonation_31	empty=c0000023 full=00000000 short=c0000023 need=8,8,8
+TK/impersonation_32	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=0
+TK/impersonation_33	empty=c0000023 full=00000000 short=c0000023 need=10,10,10
+TK/impersonation_34	empty=c0000023 full=00000000 short=c0000023 need=10,10,10
+TK/impersonation_35	empty=c0000003 full=c0000003 short=c0000003 need=5555,5555,5555
+TK/impersonation_36	empty=c0000003 full=c0000003 short=c0000003 need=5555,5555,5555
+TK/impersonation_37	empty=c0000023 full=00000000 short=c0000023 need=18,18,18
+TK/impersonation_38	empty=c0000003 full=c0000003 short=c0000003 need=5555,5555,5555
+TK/impersonation_39	empty=c0000023 full=00000000 short=c0000023 need=1/1
+TK/impersonation_40	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=0
+TK/impersonation_41	empty=c0000023 full=00000000 short=c0000023 need=8,8,8
+TK/impersonation_42	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=0
+TK/impersonation_43	empty=c0000023 full=00000000 short=c0000023 need=10,10,10
+TK/impersonation_44	empty=c0000023 full=00000000 short=c0000023 need=10,10,10
+TK/impersonation_45	empty=c0000003 full=c0000003 short=c0000003 need=5555,5555,5555
+TK/impersonation_46	empty=c0000003 full=c0000003 short=c0000003 need=5555,5555,5555
+TK/impersonation_47	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=1
+TK/impersonation_48	empty=c0000023 full=00000000 short=c0000023 need=4,4,4 value=0
+TK/impersonation_49	empty=c0000003 full=c0000003 short=c0000003 need=5555,5555,5555
+TK/impersonation_50	empty=c0000003 full=c0000003 short=c0000003 need=5555,5555,5555
+TK/impersonation_51	empty=c0000003 full=c0000003 short=c0000003 need=5555,5555,5555
+TK/impersonation_52	empty=c0000003 full=c0000003 short=c0000003 need=5555,5555,5555
+TK/filter_flag_0	00000000 rights=f01ff type=1 level=0 groups=14 privs=24 il=S-1-16-12288:60 restricted=0/0/0 privs=24 5:0 8:0 9:0 10:0 11:0 12:0 13:0 14:0 15:0 17:2 18:2 19:0 20:2 22:0 23:3 24:0 25:0 28:0 29:3 30:3 33:0 34:0 35:0 36:0 inert=0
+TK/filter_flag_1	00000000 rights=f01ff type=1 level=0 groups=14 privs=1 il=S-1-16-12288:60 restricted=1/0/0 privs=1 23:3 inert=0
+TK/filter_flag_2	00000000 rights=f01ff type=1 level=0 groups=14 privs=24 il=S-1-16-12288:60 restricted=0/0/0 privs=24 5:0 8:0 9:0 10:0 11:0 12:0 13:0 14:0 15:0 17:2 18:2 19:0 20:2 22:0 23:3 24:0 25:0 28:0 29:3 30:3 33:0 34:0 35:0 36:0 inert=0
+TK/filter_flag_4	00000000 rights=f01ff type=1 level=0 groups=14 privs=5 il=S-1-16-12288:60 restricted=1/0/0 privs= inert=0
+TK/filter_flag_8	00000000 rights=f01ff type=1 level=0 groups=14 privs=24 il=S-1-16-12288:60 restricted=1/1/0 privs=24 5:0 8:0 9:0 10:0 11:0 12:0 13:0 14:0 15:0 17:2 18:2 19:0 20:2 22:0 23:3 24:0 25:0 28:0 29:3 30:3 33:0 34:0 35:0 36:0 inert=0
+TK/filter_flag_16	00000000 rights=f01ff type=1 level=0 groups=14 privs=24 il=S-1-16-12288:60 restricted=0/0/0 privs=24 5:0 8:0 9:0 10:0 11:0 12:0 13:0 14:0 15:0 17:2 18:2 19:0 20:2 22:0 23:3 24:0 25:0 28:0 29:3 30:3 33:0 34:0 35:0 36:0 inert=0
+TK/filter_disable	00000000 type=1 level=0 groups=14 privs=24 il=S-1-16-12288:60 restricted=1/0/0
+TK/filter_disable_groups	14 L:c0000007 S-1-1-0:7 S-1-16-12288:60 S-1-2-0:7 S-1-2-1:7 S-1-5-113:7 S-1-5-114:7 S-1-5-11:7 S-1-5-15:7 S-1-5-32-544:f S-1-5-32-545:10 S-1-5-4:7 S-1-5-64-10:7 U-513:7
+TK/filter_twice	00000000 14 L:c0000007 S-1-1-0:7 S-1-16-12288:60 S-1-2-0:7 S-1-2-1:7 S-1-5-113:7 S-1-5-114:7 S-1-5-11:10 S-1-5-15:7 S-1-5-32-544:f S-1-5-32-545:10 S-1-5-4:7 S-1-5-64-10:7 U-513:7
+TK/filter_user	00000000 attr=10
+TK/filter_disable_attributes	00000000
+TK/filter_privileges	00000000 23 5:0 8:0 9:0 10:0 11:0 12:0 13:0 14:0 15:0 17:2 18:2 19:0 20:2 22:0 24:0 25:0 28:0 29:3 30:3 33:0 34:0 35:0 36:0
+TK/filter_restrict	00000000 type=1 level=0 groups=14 privs=24 il=S-1-16-12288:60 restricted=1/1/2 list=2 S-1-1-0:7 U:7
+TK/filter_restrict_twice	00000000 1 S-1-1-0:7
+TK/filter_restricted_win32	1 0
+TK/filter_restrict_attributes	c000000d
+TK/filter_write_restricted	00000000 type=1 level=0 groups=14 privs=24 il=S-1-16-12288:60 restricted=1/1/1
+TK/filter_no_right	c0000022
+TK/filter_same_right	00000000 a
+TK/filter_pseudo	c0000008
+TK/filter_nowhere	c0000005
+TK/filter_ids	token=0 auth=1 modified=0 parent=0
+TK/set_integrity_0	00000000 now S-1-16-8192:60
+TK/set_integrity_1	00000000 now S-1-16-4096:60
+TK/set_integrity_2	00000000 now S-1-16-0:60
+TK/set_integrity_3	c0000061 now S-1-16-0:60
+TK/set_integrity_4	c0000061 now S-1-16-0:60
+TK/set_integrity_5	c0000446 now S-1-16-0:60
+TK/set_integrity_short	c0000004
+TK/set_integrity_16	00000000
+TK/integrity_group	S-1-16-0:60 S-1-2-0:7 S-1-2-1:7 S-1-5-113:7 S-1-5-114:7 S-1-5-11:7 S-1-5-15:7 S-1-5-32-544:f S-1-5-32-545:7 S-1-5-4:7 S-1-5-64-10:7 U-513:7
+TK/set_no_right	c0000022
+TK/set_owner_user	00000000 U
+TK/set_owner_everyone	c000005a
+TK/set_group_everyone	00000000 S-1-1-0
+TK/set_group_other	c000005b
+TK/set_dacl_empty	00000000 count=0
+TK/set_dacl_null	00000000 null=1
+TK/set_session_same	c0000061
+TK/set_virtualization_off	00000000 0
+TK/set_virtualization_on	00000000 0
+TK/set_policy	c0000061 3
+TK/set_class_0	c0000003
+TK/set_class_1	c0000003
+TK/set_class_2	c0000003
+TK/set_class_3	c0000003
+TK/set_class_7	c0000003
+TK/set_class_8	c0000003
+TK/set_class_9	c0000003
+TK/set_class_10	c0000003
+TK/set_class_11	c0000003
+TK/set_class_13	c0000003
+TK/set_class_14	c0000004
+TK/set_class_15	c0000003
+TK/set_class_16	c0000061
+TK/set_class_17	c0000004
+TK/set_class_18	c0000003
+TK/set_class_19	c0000004
+TK/set_class_20	c0000003
+TK/set_class_21	c0000003
+TK/set_class_22	c0000003
+TK/set_class_28	c0000003
+TK/set_class_29	c0000003
+TK/set_class_30	c0000003
+TK/set_class_31	c0000003
+TK/set_class_32	c0000003
+TK/set_class_33	c0000003
+TK/set_class_34	c0000003
+TK/set_class_35	c0000003
+TK/set_class_36	c0000003
+TK/set_class_37	c0000003
+TK/set_class_38	c0000003
+TK/set_class_39	c0000004
+TK/set_class_40	c0000003
+TK/set_class_41	c0000003
+TK/set_class_42	c0000004
+TK/set_class_43	c0000003
+TK/set_class_44	c0000003
+TK/token_label	00000000 S:AI(ML;;NW;;;HI)
+TK/process_label	00000000 S:AI(ML;;NWNR;;;HI)
+TK/remove_privilege	00000000 fewer=1
+TK/remove_again	00000106
+TK/thread_none	c000007c
+TK/thread_none_0	c000007c
+TK/thread_process	c0000024
+TK/thread_nowhere	c0000005
+TK/thread_set_primary	c00000a8
+TK/thread_set_short	c0000004
+TK/thread_set_no_right	c0000022
+TK/thread_set	00000000
+TK/thread_open	00000000 same=1 rights=8 type=2 level=2 groups=14 privs=24 il=S-1-16-12288:60 restricted=0/0/0
+TK/thread_pseudo_mine	00000000 2
+TK/thread_pseudo_effective	00000000 2
+TK/thread_pseudo_process	00000000 1
+TK/thread_revert	1 c000007c
+TK/thread_logged_on	1 00000000 type=2 level=2 groups=14 privs=24 il=S-1-16-12288:60 restricted=0/0/0
+TK/thread_self	1 00000000 type=2 level=2 groups=14 privs=24 il=S-1-16-12288:60 restricted=0/0/0
+TK/member_everyone	1 1
+TK/member_none	1 0
+TK/member_disabled	1 0 e0
+TK/member_primary	0 e1309
+TK/child_plain	1 e0
+TK/in_plain	type=1 level=0 groups=14 privs=24 il=S-1-16-12288:60 restricted=0/0/0
+TK/in_plain_groups	14 L:c0000007 S-1-1-0:7 S-1-16-12288:60 S-1-2-0:7 S-1-2-1:7 S-1-5-113:7 S-1-5-114:7 S-1-5-11:7 S-1-5-15:7 S-1-5-32-544:f S-1-5-32-545:7 S-1-5-4:7 S-1-5-64-10:7 U-513:7
+TK/in_plain_restricting	0
+TK/in_plain_thread	c000007c 
+TK/child_low	1 e0
+TK/child_low_from_here	00000000 type=1 level=0 groups=14 privs=24 il=S-1-16-4096:60 restricted=0/0/0
+TK/child_low_same	0
+TK/child_thread_token	00000000
+TK/child_narrow	1 e0
+TK/in_narrow	type=1 level=0 groups=14 privs=1 il=S-1-16-12288:60 restricted=1/1/2
+TK/in_narrow_groups	14 L:c0000007 S-1-1-0:7 S-1-16-12288:60 S-1-2-0:7 S-1-2-1:7 S-1-5-113:7 S-1-5-114:7 S-1-5-11:10 S-1-5-15:7 S-1-5-32-544:f S-1-5-32-545:10 S-1-5-4:7 S-1-5-64-10:7 U-513:7
+TK/in_narrow_restricting	2 S-1-1-0:7 U:7
+TK/in_narrow_thread	c000007c 
+TK/child_narrow_exit	0
+TK/token_to_gone_child	0 e5
