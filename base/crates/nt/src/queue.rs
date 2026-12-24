@@ -420,6 +420,11 @@ impl Queue {
         &self.keys
     }
 
+    /// SetKeyboardState 换这条线程看到的键
+    pub fn set_keys(&mut self, keys: Keys) {
+        self.keys = keys;
+    }
+
     /// 时间走到 `now`（取消息、问队列状态之前调）：有计时器刚到点，记成新来的 QS_TIMER
     /// 这条线程自己来取消息了（[`Queue::seen`]）
     pub fn looked(&mut self, at: u64) {

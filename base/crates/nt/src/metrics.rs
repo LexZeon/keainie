@@ -178,14 +178,42 @@ const COLORS: [u32; 31] = [
     0xE1FFFF, 0x000000, 0xCC6600, 0xEAD1B9, 0xF2E4D7, 0xD47800, 0xF0F0F0,           // 24～30
 ];
 
+/// SetSysColors 换过的（文档「SetSysColors」）：和 [`COLORS`] 异或存着，没换过的是 0
+static CHANGED: [std::sync::atomic::AtomicU32; COLORS.len()] =
+    [const { std::sync::atomic::AtomicU32::new(0) }; COLORS.len()];
+
 /// 第 `index` 号系统颜色（文档「GetSysColor」）。超出 0～30 的答 0（文档：没有这个号时答 0）
 pub fn system_color(index: i32) -> u32 {
-    usize::try_from(index).ok().and_then(|i| COLORS.get(i)).copied().unwrap_or(0)
+    let Some((color, changed)) = usize::try_from(index).ok().and_then(|i| COLORS.get(i).zip(CHANGED.get(i))) else {
+        return 0;
+    };
+    color ^ changed.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// 换第 `index` 号系统颜色；没有这个号答 false
+pub fn set_system_color(index: i32, color: u32) -> bool {
+    let Some((old, changed)) = usize::try_from(index).ok().and_then(|i| COLORS.get(i).zip(CHANGED.get(i))) else {
+        return false;
+    };
+    changed.store(old ^ color, std::sync::atomic::Ordering::Relaxed);
+    true
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 只碰 25 号（文档没有、别的题不看的那个），换完换回来：颜色是整个进程一份，别的单测同时在看
+    #[test]
+    fn system_colors_can_be_changed_and_put_back() {
+        assert_eq!(system_color(25), 0);
+        assert!(set_system_color(25, 0x01_0203));
+        assert_eq!(system_color(25), 0x01_0203);
+        assert_eq!(system_color(24), 0xE1_FFFF, "别的不动");
+        assert!(set_system_color(25, 0));
+        assert_eq!(system_color(25), 0);
+        assert!(!set_system_color(31, 1) && !set_system_color(-1, 1), "没有这个号");
+    }
 
     /// 真 Windows Server 2025 的答案（`tools/nt-answers/chromium/smd.windows-2025.txt`）：跟着点数变的每一号都对。
     #[test]

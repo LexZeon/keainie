@@ -122,6 +122,16 @@ impl Table {
         self.cached_object(false, -1, Object::Brush { style: gdi::BS_SOLID, color: average })
     }
 
+    /// 系统颜色换过了（SetSysColors）：建过的画刷、画笔句柄不变，颜色跟着变（`Window/as_colors` 的 brush）
+    pub fn recolor_system(&mut self) {
+        let made: Vec<_> = self.sys_brushes.iter().map(|(&key, &handle)| (key, handle)).collect();
+        for ((pen, index), handle) in made {
+            if let Some(object) = if pen { gdi::sys_color_pen(index) } else { gdi::sys_color_brush(index) } {
+                self.replace(handle, object);
+            }
+        }
+    }
+
     fn sys_color_object(&mut self, pen: bool, index: i32) -> Option<(u32, Option<Write>)> {
         if let Some(&handle) = self.sys_brushes.get(&(pen, index)) {
             return Some((handle, None));

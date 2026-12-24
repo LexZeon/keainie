@@ -568,7 +568,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 按着滚动条时等下一件事：鼠标挪了、松开了，到了该再发一次的时候，别的消息（照常交给窗口过程，答 Other）。
     /// 捕获没了答 None
-    fn held_event(&self, again: Option<Instant>) -> Option<HeldEvent> {
+    pub(in crate::calls) fn held_event(&self, again: Option<Instant>) -> Option<HeldEvent> {
         use base_nt::queue::{Filter, Window, WM_QUIT};
         const VK_ESCAPE: u64 = 0x1B;
         let me = Self::thread_id();
@@ -630,7 +630,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 }
 
 /// 按着的时候来的一件事
-enum HeldEvent {
+pub(in crate::calls) enum HeldEvent {
     /// 该再发一次了
     Again,
     /// 鼠标在哪（屏幕坐标）、是不是松开

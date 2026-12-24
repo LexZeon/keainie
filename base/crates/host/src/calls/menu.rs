@@ -149,6 +149,84 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(u32::from(self.memory.write(at, &info)))
     }
 
+    /// `NtUserThunkedMenuInfo(菜单, MENUINFO)`（文档「SetMenuInfo」）：照 fMask 改；MIM_APPLYTOSUBMENUS 的连子菜单一起
+    pub(super) fn set_menu_info(&self, a: &Arguments) -> Status {
+        const MIM_APPLYTOSUBMENUS: u32 = 0x8000_0000;
+        let mut info = [0u8; MENU_INFO_SIZE];
+        if !self.memory.read(a.get(1), &mut info) || u32_at(&info, 0) as usize != MENU_INFO_SIZE {
+            self.set_last_error(ERROR_INVALID_PARAMETER);
+            return Status(0);
+        }
+        let mask = u32_at(&info, 4);
+        let set = |m: &mut menu::Menu| {
+            if mask & MIM_STYLE != 0 {
+                m.style = u32_at(&info, 8);
+            }
+            if mask & MIM_MAXHEIGHT != 0 {
+                m.max_height = u32_at(&info, 12);
+            }
+            if mask & MIM_BACKGROUND != 0 {
+                m.background = u64_at(&info, 16);
+            }
+            if mask & MIM_HELPID != 0 {
+                m.help = u32_at(&info, 24);
+            }
+            if mask & MIM_MENUDATA != 0 {
+                m.menu_data = u64_at(&info, 32);
+            }
+            m.items.iter().map(|i| i.sub).filter(|&sub| sub != 0).collect::<Vec<_>>()
+        };
+        let Some(mut below) = self.icons.with_menu(a.get(0), set) else { return self.not_a_menu() };
+        // 子菜单可以自己套自己：一共改这么多张就停
+        let mut left = 1000;
+        while let Some(sub) = below.pop().filter(|_| mask & MIM_APPLYTOSUBMENUS != 0 && left > 0) {
+            below.extend(self.icons.with_menu(sub, set).unwrap_or_default());
+            left -= 1;
+        }
+        Status(1)
+    }
+
+    /// 文档「SetMenuContextHelpId」
+    pub(super) fn set_menu_help_id(&self, a: &Arguments) -> Status {
+        match self.icons.with_menu(a.get(0), |m| m.help = a.get(1) as u32) {
+            Some(()) => Status(1),
+            None => self.not_a_menu(),
+        }
+    }
+
+    /// `NtUserHiliteMenuItem(窗口, 菜单, 哪一项, 旗标)`（文档「HiliteMenuItem」）：菜单栏上那一项选中的样子。没有这一项的真 Windows
+    /// 也答 TRUE（`Window/mo_menu` 的 missing）
+    pub(super) fn hilite_menu_item(&self, a: &Arguments) -> Status {
+        if self.window_or_1400(a.get(0)).is_none() {
+            return Status(0);
+        }
+        if !self.icons.is_menu(a.get(1)) {
+            return self.not_a_menu();
+        }
+        let (which, flags) = (a.get(2) as u32, a.get(3) as u32);
+        if self.icons.hilite(a.get(1), which, flags) == Some(true) {
+            if let Some(full) = self.windows.full(a.get(0)) {
+                self.draw_menu_bar(full);
+            }
+            // 真 Windows 改了的把错误码清成 0（`Window/mo_menu` 的 hilite）
+            self.set_last_error(0);
+        }
+        Status(1)
+    }
+
+    /// `NtUserMenuItemFromPoint(窗口, 菜单, x, y)`（文档「MenuItemFromPoint」）：屏幕上的点落在第几项，不在哪一项上答 -1
+    pub(super) fn menu_item_from_point(&self, a: &Arguments) -> Status {
+        let (x, y) = (a.get(2) as u32 as i32, a.get(3) as u32 as i32);
+        let count = self.icons.count(a.get(1)).unwrap_or(0);
+        let bar = self.menu_bar(a.get(0)).filter(|bar| bar.menu == a.get(1)).map(|bar| bar.items);
+        let at = |i: usize| match &bar {
+            Some(items) => items.get(i).copied(),
+            None => self.popup_item_rect(a.get(1), i),
+        };
+        let inside = |r: Rect| (r.left..r.right).contains(&x) && (r.top..r.bottom).contains(&y);
+        Status((0..count).find(|&i| at(i).is_some_and(inside)).map_or(u32::MAX, |i| i as u32))
+    }
+
     /// 找不到那一项：菜单不对是 1401，菜单对、项没有是 ERROR_MENU_ITEM_NOT_FOUND（`menu_info_missing`）
     fn missing_item(&self, handle: u64) -> Status {
         if self.icons.is_menu(handle) {

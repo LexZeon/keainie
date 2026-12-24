@@ -391,7 +391,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     // ---------- 看得见的那块、DC 的裁剪 ----------
 
     /// DC 的设备坐标 (0, 0) 在屏幕上哪里（内存 DC 是 0, 0）
-    fn device_origin(&self, dc: &Dc) -> (i32, i32) {
+    pub(super) fn device_origin(&self, dc: &Dc) -> (i32, i32) {
         if dc.memory || dc.window == 0 {
             return (0, 0);
         }
@@ -469,7 +469,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 真能画的那块（设备坐标）：看得见的那块和程序的裁剪、元区域都在的地方
-    fn effective_region(&self, dc: &Dc) -> Region {
+    pub(super) fn effective_region(&self, dc: &Dc) -> Region {
         let (ox, oy) = self.device_origin(dc);
         let visible = self.system_region(dc).offset(-ox, -oy);
         match Self::app_region(&self.clipping(dc)) {

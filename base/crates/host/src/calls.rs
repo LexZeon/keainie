@@ -167,6 +167,7 @@ mod imc;
 mod layout;
 mod memory_ex;
 mod menu;
+mod odds;
 mod procinfo;
 mod raw;
 mod relate;
@@ -337,6 +338,8 @@ pub struct Calls<H: Host, P> {
     client: std::sync::Mutex<Option<[u64; 4]>>,
     /// 进程的窗口站、线程的桌面（[`desk`]）
     place: desk::Place,
+    /// SetProcessDefaultLayout 设的
+    default_layout: std::sync::atomic::AtomicU32,
     /// 全局原子表（ADR 0217）：先放在进程里，子进程看不到父进程加的
     atoms: base_nt::atom::Atoms,
     /// 窗口系统自己的原子表（ADR 0228）：窗口类、注册的窗口消息、注册的剪贴板格式共用，和全局原子表是两张（真 Windows 的 Window/class_atom_*）
@@ -627,6 +630,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             errand: std::sync::OnceLock::new(),
             client: std::sync::Mutex::new(None),
             place: desk::Place::default(),
+            default_layout: std::sync::atomic::AtomicU32::new(0),
             atoms: base_nt::atom::Atoms::new(),
             user_atoms: base_nt::atom::Atoms::new(),
             classes: base_nt::class::Classes::new(),
@@ -915,6 +919,31 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetProcessWindowStation" => Self::process_window_station,
             "NtUserGetThreadDesktop" => Self::thread_desktop,
             "NtUserGetObjectInformation" => Self::object_information,
+            "NtUserActivateKeyboardLayout" => Self::activate_layout,
+            "NtUserArrangeIconicWindows" => Self::arrange_iconic,
+            "NtUserBuildPropList" => Self::build_prop_list,
+            "NtUserChangeDisplaySettings" => Self::change_display_settings,
+            "NtUserDragDetect" => Self::drag_detect,
+            "NtUserEnableMouseInPointer" => Self::enable_mouse_in_pointer,
+            "NtUserExcludeUpdateRgn" => Self::exclude_update_rgn,
+            "NtUserGetProcessDefaultLayout" => Self::process_layout,
+            "NtUserGetWindowContextHelpId" => Self::help_id,
+            "NtUserGetWindowDisplayAffinity" => Self::display_affinity,
+            "NtUserHiliteMenuItem" => Self::hilite_menu_item,
+            "NtUserIsMouseInPointerEnabled" => |_, _| Status(0),
+            "NtUserLockWindowUpdate" => Self::lock_window_update,
+            "NtUserMenuItemFromPoint" => Self::menu_item_from_point,
+            "NtUserMessageBeep" => Self::message_beep,
+            "NtUserPrintWindow" => Self::print_window,
+            "NtUserSetKeyboardState" => Self::set_keyboard_state,
+            "NtUserSetMenuContextHelpId" => Self::set_menu_help_id,
+            "NtUserSetProcessDefaultLayout" => Self::set_process_layout,
+            "NtUserSetProgmanWindow" => Self::set_shell_window,
+            "NtUserSetShellWindowEx" => Self::set_shell_window,
+            "NtUserSetSysColors" => Self::set_sys_colors,
+            "NtUserSetTaskmanWindow" => Self::set_shell_window,
+            "NtUserSetWindowWord" => Self::set_window_word,
+            "NtUserThunkedMenuInfo" => Self::set_menu_info,
             "NtUserSetObjectInformation" => Self::set_object_information,
             "NtUserCreateWindowStation" => Self::create_window_station,
             "NtUserOpenWindowStation" => Self::open_window_station,
@@ -3875,6 +3904,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Rect { left, top, right: left.saturating_add(cs.cx.max(0)), bottom: top.saturating_add(cs.cy.max(0)) }
         };
         let thread = base_nt::thread::Thread::current().map_or(0, |t| t.id());
+        // SetProcessDefaultLayout 说了从右往左的：没有主人、不是子窗口的都带上（`Window/od_layout`）
+        const WS_EX_LAYOUTRTL: u32 = 0x40_0000;
+        let mirrored = parent == 0 && owner == 0 && self.default_layout.load(Ordering::Relaxed) != 0;
+        let kept_ex_style = kept_ex_style | if mirrored { WS_EX_LAYOUTRTL } else { 0 };
         let window = Window {
             system_menu: 0,
             flashing: false,
@@ -5128,6 +5161,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             crate::wine::MESSAGE_CALL_SEND_MESSAGE => self.send_message(a),
             crate::wine::MESSAGE_CALL_SEND_MESSAGE_TIMEOUT => self.send_message_timeout(a),
             crate::wine::MESSAGE_CALL_SEND_NOTIFY => self.send_notify(a),
+            // 手写板（wintab32）：没有驱动、没有板子的都答 0
+            crate::wine::MESSAGE_CALL_WINTAB => Status(0),
             crate::wine::MESSAGE_CALL_SEND_CALLBACK => self.send_callback(a),
             // 只是调试信息：写消息的号（0x 开头的十六进制），放得下多少写多少，最后是 0
             crate::wine::MESSAGE_CALL_SPY_GET_MSG_NAME => {
@@ -5572,7 +5607,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 文档「GetWindowDpiAwarenessContext」：程序没声明感知 DPI，窗口都是不感知的（ADR 0286）
             CALL_HWND_GET_WINDOW_DPI_AWARENESS_CONTEXT => self.windows.full(hwnd).map(|_| crate::wine::DPI_UNAWARE),
             // 文档「GetWindowTextLengthW」给别的进程的窗口用的：直接数窗口记着的字，不发 WM_GETTEXTLENGTH
-            CALL_HWND_GET_WINDOW_TEXT_LENGTH => self.windows.with(hwnd, |w| w.text.len() as u32),
+            CALL_HWND_GET_WINDOW_TEXT_LENGTH => {
+                self.window_or_1400(hwnd).and_then(|_| self.windows.with(hwnd, |w| w.text.len() as u32))
+            }
             // 对话框的信息（ADR 0286）：借来的 user32 建对话框时放的 DIALOGINFO 指针；不是对话框的答 0，
             // user32 就照窗口多出来的字节读写第 8 字节（`Window/long_extra`）
             CALL_HWND_GET_DIALOG_INFO => return self.windows.with(hwnd, |w| wide(w.dialog)).unwrap_or(Status(0)),
@@ -5770,6 +5807,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return self.class_long(a.get(0), a.get(1) as i32, 8, code == CALL_HWND_PARAM_GET_CLASS_LONG_PTR_A);
             }
             CALL_HWND_PARAM_GET_CLASS_WORD => return self.class_long(a.get(0), a.get(1) as i32, 2, false),
+            CALL_HWND_PARAM_GET_WINDOW_WORD => return self.window_word(a.get(0), a.get(1) as u32 as i32, None),
             CALL_HWND_PARAM_GET_WINDOW_INFO => return self.window_info(a.get(0), a.get(1)),
             CALL_HWND_PARAM_GET_WINDOW_LONG_A | CALL_HWND_PARAM_GET_WINDOW_LONG_W => {
                 return self.window_long(a.get(0), a.get(1) as u32 as i32, 4);

@@ -828,7 +828,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// BitBlt 裁好、读好来源以后画：`r` 是目标那块（目标像素坐标），`source` 是接着用的缓冲
     #[allow(clippy::too_many_arguments)]
-    fn blt_with(
+    pub(super) fn blt_with(
         &self,
         dst: &Dc,
         target: Target,

@@ -513,6 +513,21 @@ impl Icons {
         self.change_state(handle, which, flags, MF_GRAYED | MF_DISABLED)
     }
 
+    /// HiliteMenuItem：那一项标不标成选中的，别的都不是；答变没变，没有这一项答 None
+    pub fn hilite(&self, handle: u64, which: u32, flags: u32) -> Option<bool> {
+        let old = self.change_state(handle, which, flags, MF_HILITE)?;
+        if flags & MF_HILITE != 0 {
+            let mut slots = self.slots();
+            let (at, i) = locate(&slots, handle, which, flags)?;
+            for (n, item) in menu_mut(&mut slots, at).items.iter_mut().enumerate() {
+                if n != i {
+                    item.state &= !MF_HILITE;
+                }
+            }
+        }
+        Some(old != flags & MF_HILITE)
+    }
+
     /// RemoveMenu：拿掉那一项，子菜单留着；答子菜单（没有是 0），没有这一项答 None
     pub fn remove(&self, handle: u64, which: u32, flags: u32) -> Option<u64> {
         let mut slots = self.slots();
@@ -949,6 +964,23 @@ mod tests {
     }
 
     /// 命令在菜单里哪：一路经过的子菜单和它在上一层第几项、那项的状态（`accel_ctrl_f`：WM_INITMENUPOPUP(file, 0)）
+    /// HiliteMenuItem：选中的只有一项，答变没变（`Window/mo_menu`）
+    #[test]
+    fn only_one_item_is_highlighted() {
+        let table = Icons::new();
+        let menu = u64::from(table.create_menu(false).unwrap());
+        for id in [11, 12] {
+            assert!(table.insert(menu, END, BY_POS, &with_id(text("x"), id)));
+        }
+        assert_eq!(table.hilite(menu, 0, MF_BYPOSITION | MF_HILITE), Some(true));
+        assert_eq!(table.hilite(menu, 12, MF_HILITE), Some(true));
+        assert_eq!(table.state(menu, 0, MF_BYPOSITION), Some(0), "前一项不再是选中的");
+        assert_eq!(table.state(menu, 1, MF_BYPOSITION), Some(MF_HILITE));
+        assert_eq!(table.hilite(menu, 12, MF_HILITE), Some(false), "本来就是");
+        assert_eq!(table.hilite(menu, 12, 0), Some(true));
+        assert_eq!(table.hilite(menu, 77, MF_HILITE), None, "没有这一项");
+    }
+
     #[test]
     fn commands_are_found_through_the_submenus() {
         let item = |id: u32, sub: u64, state: u32| Item { id, sub, state, ..Item::default() };

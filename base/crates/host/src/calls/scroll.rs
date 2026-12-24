@@ -10,7 +10,7 @@ use base_nt::metrics::Rect;
 use base_nt::paint::offset;
 use base_nt::scroll::*;
 
-mod bar;
+pub(super) mod bar;
 pub(super) use bar::{command, Live};
 
 /// 文档「System Error Codes」

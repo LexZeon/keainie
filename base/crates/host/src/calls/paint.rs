@@ -27,6 +27,7 @@ mod caret;
 mod clip;
 mod frame;
 mod layered;
+mod locked;
 mod map;
 mod state;
 
@@ -111,6 +112,8 @@ pub(super) struct State {
     clips: std::sync::Mutex<HashMap<u32, clip::Clipping>>,
     /// 有 DC 叫过记画过的范围（没有的话画的路不用看下面那一格）
     noting: std::sync::atomic::AtomicBool,
+    /// LockWindowUpdate 锁着哪个窗口
+    locked: locked::Locked,
     /// DC 表里第几项 → 画过的范围（SetBoundsRect）
     drawn: std::sync::Mutex<HashMap<u32, state::Drawn>>,
     /// DC 表里第几项 → 程序设过的 COLORADJUSTMENT
@@ -218,6 +221,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 新建一个 DC：画在 `window`（0 是屏幕）上，答句柄。GDI 对象表还没放、表满了、程序内存不够答 None
     fn new_dc(&self, window: u32, whole: bool, clip: Option<Rect>, painting: bool) -> Option<u32> {
+        // 锁着的窗口什么也画不上（[`locked`]）
+        let clip = if self.is_locked(window) { Some(Rect::default()) } else { clip };
         self.make_dc(false, window, whole, clip, painting)
     }
 
@@ -649,7 +654,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status::NOT_IMPLEMENTED;
         }
         let Some(window) = self.window_for_dc(a.get(0)) else { return Status(0) };
-        let whole = a.get(2) as u32 & DCX_WINDOW != 0;
+        let flags = a.get(2) as u32;
+        let whole = flags & DCX_WINDOW != 0;
+        if Self::draws_when_locked(flags) {
+            return Status(self.make_dc(false, window, whole, None, false).unwrap_or(0));
+        }
         Status(self.new_dc(window, whole, None, false).unwrap_or(0))
     }
 
@@ -727,6 +736,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }) else {
             return Status(0);
         };
+        if self.is_locked(full) {
+            update.region = base_nt::region::Region::empty();
+            update.erase = false;
+        }
         self.sync_paint(full);
         self.caret_begin_paint(full);
         let (paint, region) = (update.rect(), update.region.clone());
