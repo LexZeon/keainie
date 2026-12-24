@@ -8,7 +8,7 @@
 //! 读、写内存的一次搬一块（[`COPY_AT_ONCE`]），自己的、别的进程的走同一段。
 
 use super::*;
-use base_nt::remote::{Answer, Argument, Kind, Parcel, COPY_AT_ONCE};
+use base_nt::remote::{Argument, Kind, Outcome, Parcel, COPY_AT_ONCE};
 
 const READ: &str = "NtReadVirtualMemory";
 const WRITE: &str = "NtWriteVirtualMemory";
@@ -30,30 +30,32 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return Err(Status::OBJECT_TYPE_MISMATCH);
             }
             let parcel = Parcel::pack(kinds, &values, &self.memory)?;
-            let (status, answers) = elsewhere.run(&process, name, &parcel, section.as_ref())?;
-            parcel.settle(&values, answers, &self.memory)?;
-            Ok(status)
+            let outcome = elsewhere.run(&process, name, &parcel, section.as_ref())?;
+            parcel.settle(outcome.answers, &self.memory)?;
+            Ok(outcome.status)
         };
         Some(run().unwrap_or_else(|status| status))
     }
 
-    /// 别的进程要在这里跑的一个调用（[`crate::peer`]）：用平常的处理函数，进程句柄是 -1。跟着来的共享内存临时放进句柄表，跑完就关
+    /// 别的进程要在这里跑的一个调用（[`crate::peer`]）：用平常的处理函数，进程句柄是 -1。跟着来的共享内存临时放进句柄表，跑完就关。
+    /// 这条线程不是 Windows 的线程，没有 TEB：处理函数设的错误码另外收着（[`Calls::set_last_error`]），和答案一起交回去
     pub(crate) fn run_for_another(
         &self,
         name: &str,
         mut parcel: Parcel,
         section: Option<base_nt::handles::Opened<Object<H>>>,
-    ) -> (Status, Vec<Answer>) {
-        let known = base_nt::remote::shape(name).is_some() || matches!(name, READ | WRITE);
-        let Some(handler) = Self::named(name).filter(|_| known) else { return (Status::NOT_IMPLEMENTED, Vec::new()) };
+    ) -> Outcome {
+        let known = base_nt::remote::shape(name).is_some() || matches!(name, READ | WRITE) || abroad::known(name);
+        let Some(handler) = Self::named(name).filter(|_| known) else { return Status::NOT_IMPLEMENTED.into() };
         // 8 个字节对齐：处理函数照真 Windows 的规矩，没对齐的不收
         let mut rooms: Vec<Vec<u64>> =
             parcel.pieces.iter().map(|piece| vec![0; piece.bytes.len().div_ceil(8).max(1)]).collect();
         let places: Vec<u64> = rooms.iter_mut().map(|room| room.as_mut_ptr() as u64).collect();
         let handle = section.map(|opened| self.handles.insert(opened.object, opened.access));
         let mut answers = Vec::new();
-        let run = parcel.unfold(&places, base_nt::handles::CURRENT_PROCESS as u64, handle.unwrap_or(0) as u64);
-        let status = run.map_or(Status::UNSUCCESSFUL, |mut values| {
+        take_after_call();
+        let values = parcel.unfold(&places, base_nt::handles::CURRENT_PROCESS as u64, handle.unwrap_or(0) as u64);
+        let run = |mut values: Vec<u64>| {
             values.resize(values.len().max(MOST_ARGUMENTS), 0);
             for (piece, &place) in parcel.pieces.iter().zip(&places) {
                 // 安全：每块自己有地方，至少这么长，`rooms` 活到这个函数结束
@@ -67,11 +69,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 answers.push((place, now.to_vec()));
             }
             status
-        });
+        };
+        let (status, error) = abroad::for_another(|| values.map_or(Status::UNSUCCESSFUL, run));
         if let Some(handle) = handle {
             self.close_handle(handle);
         }
-        (status, answers)
+        Outcome { status, high: take_after_call().high, error, answers }
     }
 
     /// 在 `process` 里读、写一块：答状态、做了多少、读到的
@@ -86,11 +89,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let parcel = Parcel::copy(at, size, source);
         debug_assert_eq!(parcel.arguments[0], Argument::Process);
         let elsewhere = self.elsewhere.get().ok_or(Status::NOT_IMPLEMENTED)?;
-        let (status, mut answers) = elsewhere.run(process, name, &parcel, None).map_err(|status| match status {
-            // 已经结束的（`gone_read`、`gone_write`）
-            Status::PROCESS_IS_TERMINATING => Status::PARTIAL_COPY,
-            status => status,
-        })?;
+        let Outcome { status, mut answers, .. } =
+            elsewhere.run(process, name, &parcel, None).map_err(|status| match status {
+                // 已经结束的（`gone_read`、`gone_write`）
+                Status::PROCESS_IS_TERMINATING => Status::PARTIAL_COPY,
+                status => status,
+            })?;
         let done = answers.pop().and_then(|(_, bytes)| Some(u64::from_le_bytes(*bytes.first_chunk()?)));
         let content = answers.pop().map(|(_, bytes)| bytes).unwrap_or_default();
         Ok((status, done.ok_or(Status::UNSUCCESSFUL)?.min(size), content))

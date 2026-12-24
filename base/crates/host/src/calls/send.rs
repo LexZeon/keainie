@@ -200,6 +200,36 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.windows.with(u64::from(hwnd), |_| 0)
     }
 
+    /// 等 `letter` 有人答，或者到 `until`。`serve`：别的线程发来的照样做
+    pub(super) fn hold_on(&self, letter: &Letter, serve: bool, until: Option<Instant>) {
+        let me = Self::thread_id();
+        loop {
+            let queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
+            if letter.outcome() != Outcome::Pending {
+                return;
+            }
+            if serve && queues.get(&me).is_some_and(|queue| queue.has_due(None)) {
+                drop(queues);
+                self.run_events(None);
+                continue;
+            }
+            let Some(until) = until else {
+                drop(self.queue_changed.wait(queues).unwrap_or_else(PoisonError::into_inner));
+                continue;
+            };
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return letter.give_up();
+            }
+            drop(self.queue_changed.wait_timeout(queues, left).unwrap_or_else(PoisonError::into_inner));
+        }
+    }
+
+    /// 答一封没有内容的信（替人跑一趟的回来了，[`abroad`]）
+    pub(super) fn back_from_abroad(&self, letter: &Letter) {
+        let _ = self.reply(letter, Some((0, Vec::new())));
+    }
+
     /// 在自己的线程上做一封别的线程发来的（取消息时，[`Calls::run_events`]）
     pub(super) fn handle(&self, letter: Arc<Letter>) {
         let me = Self::thread_id();

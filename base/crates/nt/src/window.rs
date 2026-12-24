@@ -411,6 +411,8 @@ pub struct Window {
 }
 
 struct Slot {
+    /// 整个桌面里的第几格（句柄的低 16 位）
+    index: usize,
     /// 这一格用到第几次了（句柄的高 16 位）
     uses: u16,
     window: Option<Window>,
@@ -419,6 +421,9 @@ struct Slot {
 }
 
 impl Slot {
+    fn handle(&self) -> u32 {
+        u32::from(self.uses) << 16 | (0x20 + 2 * self.index) as u32
+    }
     /// 排 Z 序用：置顶的顶层窗口一层，在不置顶的上面（ADR 0280），同一层里看 z
     fn rank(&self) -> (bool, u64) {
         (self.window.as_ref().is_some_and(|w| w.parent == 0 && w.ex_style & WS_EX_TOPMOST != 0), self.z)
@@ -441,10 +446,30 @@ pub const GW_OWNER: u32 = 4;
 pub const GW_CHILD: u32 = 5;
 pub const GW_ENABLEDPOPUP: u32 = 6;
 
+/// 窗口句柄整个桌面一份（tools/nt-answers/firefox/xwin.c 的 `handle_differs`：别的进程的窗口，低 16 位也不和自己的一样），
+/// 所以每个进程要多少窗口就一段一段地占：一段 [`BLOCK`] 个，谁占了哪段记在几个进程共用的表里（[`Range::owner`]）
+pub const BLOCK: usize = 64;
+/// 一共几段（末尾不满一段的 48 个不用）
+pub const BLOCKS: usize = MOST / BLOCK;
+
+/// 占到的一段
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Range {
+    /// 第几段
+    pub block: usize,
+    /// 句柄的高 16 位从几往后数：以前占过这段的进程没了，它的旧句柄不会又指着新窗口
+    pub uses: u16,
+}
+
+/// 再占一段：答 None 是满了
+pub type Claim = Box<dyn Fn() -> Option<Range> + Send + Sync>;
+
 /// 窗口表
 #[derive(Default)]
 pub struct Windows {
     slots: Mutex<Vec<Slot>>,
+    /// 向谁要段；没有的（测试）就是整个桌面只有这一张表，一段接一段
+    claim: std::sync::OnceLock<Claim>,
 }
 
 fn index_of(handle: u64) -> Option<usize> {
@@ -452,13 +477,33 @@ fn index_of(handle: u64) -> Option<usize> {
     (low >= 0x20 && low.is_multiple_of(2)).then(|| (low - 0x20) / 2)
 }
 
-fn handle_of(index: usize, uses: u16) -> u32 {
-    u32::from(uses) << 16 | (0x20 + 2 * index) as u32
+/// 这个句柄在第几段里（不看那里有没有窗口）
+pub fn block_of(handle: u64) -> Option<usize> {
+    index_of(handle).map(|index| index / BLOCK)
 }
 
 impl Windows {
     pub fn new() -> Windows {
         Windows::default()
+    }
+
+    /// 以后句柄的段向 `claim` 要。只能设一次，要在放进第一个窗口以前
+    pub fn claim_from(&self, claim: Claim) {
+        let _ = self.claim.set(claim);
+    }
+
+    /// 要一段新的，接在 `slots` 后面
+    fn grow(&self, slots: &mut Vec<Slot>) -> Option<()> {
+        let range = match self.claim.get() {
+            Some(claim) => claim()?,
+            None => Range { block: slots.len() / BLOCK, uses: 0 },
+        };
+        if range.block >= BLOCKS {
+            return None;
+        }
+        let first = range.block * BLOCK;
+        slots.extend((first..first + BLOCK).map(|index| Slot { index, uses: range.uses, window: None, z: 0 }));
+        Some(())
     }
 
     /// 放进一个窗口，答它的句柄。满了答 None。新的顶层窗口在 Z 序的最上面（文档「Window Features」的 Z-Order）；
@@ -478,18 +523,14 @@ impl Windows {
             let sibling = |slot: &&Slot| slot.window.as_ref().is_some_and(|w| w.parent == window.parent);
             slots.iter().filter(sibling).map(|slot| slot.z).min().unwrap_or(CHILD_Z) - 1
         };
-        if let Some(index) = slots.iter().position(|slot| slot.window.is_none()) {
-            let slot = &mut slots[index];
-            slot.uses = slot.uses.wrapping_add(1).max(1);
-            slot.window = Some(window);
-            slot.z = z;
-            return Some(handle_of(index, slot.uses));
+        if slots.iter().all(|slot| slot.window.is_some()) {
+            self.grow(&mut slots)?;
         }
-        if slots.len() >= MOST {
-            return None;
-        }
-        slots.push(Slot { uses: 1, window: Some(window), z });
-        Some(handle_of(slots.len() - 1, 1))
+        let slot = slots.iter_mut().find(|slot| slot.window.is_none())?;
+        slot.uses = slot.uses.wrapping_add(1).max(1);
+        slot.window = Some(window);
+        slot.z = z;
+        Some(slot.handle())
     }
 
     /// 顶层窗口里最上面的 Z 值，一个也没有答 0
@@ -591,10 +632,9 @@ impl Windows {
         let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut found: Vec<((bool, u64), u32)> = slots
             .iter()
-            .enumerate()
-            .filter_map(|(index, slot)| {
+            .filter_map(|slot| {
                 let w = slot.window.as_ref()?;
-                keep(w).then(|| (slot.rank(), handle_of(index, slot.uses)))
+                keep(w).then(|| (slot.rank(), slot.handle()))
             })
             .collect();
         found.sort_by_key(|&(rank, _)| std::cmp::Reverse(rank));
@@ -664,8 +704,15 @@ impl Windows {
     /// 句柄对得上的那个窗口的格子号；只看低 32 位
     fn find(slots: &[Slot], handle: u64) -> Option<usize> {
         let index = index_of(handle)?;
-        let slot = slots.get(index)?;
-        (slot.window.is_some() && handle as u32 == handle_of(index, slot.uses)).then_some(index)
+        // 只有这一个进程开窗口的时候，段是从头一段接一段的，在表里的位置就是它；不是的话找是哪一段
+        let at = if slots.get(index).is_some_and(|slot| slot.index == index) {
+            index
+        } else {
+            let block = slots.chunks(BLOCK).position(|range| range[0].index / BLOCK == index / BLOCK)?;
+            block * BLOCK + index % BLOCK
+        };
+        let slot = slots.get(at)?;
+        (slot.window.is_some() && handle as u32 == slot.handle()).then_some(at)
     }
 
     /// 有没有这个窗口，有的话答它完整的句柄
@@ -711,12 +758,11 @@ impl Windows {
         let top_most = |parent: u32| {
             slots
                 .iter()
-                .enumerate()
-                .filter_map(|(index, slot)| {
+                .filter_map(|slot| {
                     let w = slot.window.as_ref()?;
                     let usable = parent == 0 || w.style & WS_DISABLED == 0;
                     let hit = w.parent == parent && w.style & WS_VISIBLE != 0 && usable && inside(&area(w));
-                    let hwnd = handle_of(index, slot.uses);
+                    let hwnd = slot.handle();
                     (hit && !clear.contains(&hwnd)).then(|| (slot.rank(), hwnd, area(w)))
                 })
                 .max_by_key(|&(rank, _, _)| rank)

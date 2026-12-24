@@ -99,7 +99,7 @@ use std::sync::Arc;
 use shared::{Gate, GateGuard, Link, Moved, Shelf, Word};
 
 /// 系统调用的返回值（NTSTATUS）。数值见公开文档 [MS-ERREF] 2.3.1。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Status(pub u32);
 
 impl Status {

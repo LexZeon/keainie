@@ -1,0 +1,100 @@
+答 XW/handle_differs 1 low=1
+答 XW/is_window 1 e=777
+答 XW/visible 1 0 e=777
+答 XW/enabled 1 e=777
+答 XW/unicode 1 e=777
+答 XW/iconic 0 zoomed=0 e=777
+答 XW/thread 1 pid=1 e=777
+答 XW/thread_no_pid 1 e=777
+答 XW/client_rect 1 0,0,384,261 e=777
+答 XW/client_rect_kid 1 0,0,90,30 e=777
+答 XW/window_rect 1 100,80,500,380 e=777
+答 XW/window_rect_kid 1 118,131,208,161 e=777
+答 XW/client_to_screen 1 121,135 e=777
+答 XW/screen_to_client 1 3,4 e=777
+答 XW/map_points 14000a 13,24 e=777
+答 XW/map_points_mine 119,132
+答 XW/parent_kid top e=777
+答 XW/parent_owned top e=777
+答 XW/parent_top none e=777
+答 XW/ancestor_root top e=777
+答 XW/ancestor_parent top e=777
+答 XW/ancestor_top desktop e=777
+答 XW/get_child kid e=777
+答 XW/get_owner top e=777
+答 XW/is_child 1 0 e=777
+答 XW/style 16cf0000 e=777
+答 XW/ex_style 100 e=777
+答 XW/user_data 1122334455667788 e=777
+答 XW/extra 55 e=777
+答 XW/extra_past 0 e=1413
+答 XW/id 2a e=777
+答 XW/long_parent top e=777
+答 XW/wndproc 0 e=5
+答 XW/wndproc_a 0 e=5
+答 XW/hinstance 1 e=777
+答 XW/set_wndproc 0 e=5
+答 XW/set_user_data 1122334455667788 e=777 now=1234
+答 XW/set_extra 55 e=777 now=99
+答 XW/class_style 8 e=777
+答 XW/class_wndproc 1 e=777
+答 XW/class_atom 1 e=777
+答 XW/class_name 10 XwinParent e=777
+答 XW/class_name_kid 6 Static e=777
+答 XW/text 8 xwin top e=777
+答 XW/text_length 8 e=777
+答 XW/text_control 8 kid text e=777
+答 XW/internal_text 8 xwin top e=777
+答 XW/send_get_text 8 xwin top e=777
+答 XW/send_get_text_kid 8 kid text e=777
+答 XW/placement 1 show=1 flags=0 normal=100,80,500,380 e=777
+答 XW/prop 4321 e=777
+答 XW/set_prop 1 e=777 now=55
+答 XW/remove_prop 55 e=777
+答 XW/monitor 1 e=777
+答 XW/dpi 96 e=777
+答 XW/update_rect e=777
+答 XW/get_dc 1 box=3 384,261 e=777 release=1
+答 XW/enum top=1 hidden=1 kid=0
+答 XW/enum_children kid=1
+答 XW/enum_thread top=1 hidden=1
+答 XW/find top e=777
+答 XW/find_class 1 e=777
+答 XW/find_title top e=777
+答 XW/find_child kid e=777
+答 XW/find_message only e=777
+答 XW/gui_thread 1 e=777
+答 XW/post 1 e=777
+答 XW/post_pointer 0 e=1159
+答 XW/post_thread 1 e=777
+答 XW/send 700001b60 e=777
+答 XW/send_timeout 1 700002329 e=777
+答 XW/send_notify 1 e=777
+答 XW/send_back 134 e=777
+答 XW/copy_data 321 e=777
+答 XW/set_text 1 changed e=777
+答 XW/set_text_control 1 changed kid e=777
+答 XW/send_set_text 1 sent kid e=777
+答 XW/set_pos 1 30,40,340,260 e=777
+答 XW/move 1 35,45,335,245 e=777
+答 XW/show 0 now=1 e=777
+答 XW/hide 24 now=0 e=777
+答 XW/show_async 1 now=1 e=777
+答 XW/enable 0 now=0 e=777
+答 XW/invalidate 1 e=777
+答 XW/update 1 e=777
+答 XW/redraw 1 e=777
+答 XW/destroy 0 still=1 e=5
+答 XW/set_focus none e=5
+答 XW/set_capture none e=777 now=none
+答 XW/set_timer 0 e=5
+答 XW/registered 1
+答 XW/format 1
+答 XW/global_atom 1
+答 XW/create_inside 1 e=777 parent=top root=top
+答 XW/inside_rect 5,6,55,46 visible=1
+答 XW/set_parent desktop e=0 now=top
+答 XW/bad_window 0 e=1400
+答 XW/child_exit 0
+答 XW/parent_got post=2 w=1 l=2 user=2 flags=1 thread=12 destroyed=0
+答 XW/parent_set_texts 0

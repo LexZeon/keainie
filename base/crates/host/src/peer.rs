@@ -18,7 +18,7 @@ use crate::carried::{Body, Carried, Fields, What};
 use crate::run::{Mac, MacProcess};
 use base_nt::duplicate::{Elsewhere, PROCESS_ALL_ACCESS};
 use base_nt::handles::{Handle, HandleFlags, Handles, Opened, CURRENT_PROCESS};
-use base_nt::remote::{Answer, Parcel};
+use base_nt::remote::{Outcome, Parcel};
 use base_nt::shared::{Shared, SharedKind, Shelf};
 use base_nt::{Event, Mutant, Object, Semaphore, Status};
 use std::collections::HashMap;
@@ -45,7 +45,8 @@ const WITHIN: u8 = 5;
 const WATCH: u8 = 6;
 /// 结束它：退出码。不答
 const END: u8 = 7;
-/// 在它里面跑一个调用（[`base_nt::remote`]）：名字、跟着来的共享内存（有的话：权限、[`Carried`]、fd）、参数 → 状态、要写回的每一块
+/// 在它里面跑一个调用（[`base_nt::remote`]）：名字、跟着来的共享内存（有的话：权限、[`Carried`]、fd）、参数 →
+/// 状态、高 32 位、设了的错误码（没设是 0）、要写回的每一块
 const RUN: u8 = 8;
 
 /// 你进了我的第几个作业。答完以后这条连接留着：来一个字节说「我没了你要不要跟着结束」，断开就是我没了，或者你不在里面了
@@ -358,7 +359,7 @@ pub trait Owner: Send + Sync {
     fn close(&self, handle: Handle) -> Status;
     fn peb(&self) -> u64;
     /// 别的进程要在这里跑的一个调用
-    fn run(&self, name: &str, parcel: Parcel, section: Option<Opened<Object<Mac>>>) -> (Status, Vec<Answer>);
+    fn run(&self, name: &str, parcel: Parcel, section: Option<Opened<Object<Mac>>>) -> Outcome;
 }
 
 /// 开始听（见本模块的说明）。要在告诉父进程「装好了」以前：它一放行就可能往这边放句柄
@@ -541,8 +542,9 @@ fn answer(line: &UnixStream, owner: &impl Owner, kind: u8, mut from: Fields, fd:
                 Some((access, Ok(object))) => Some(Opened { object, access }),
                 None => None,
             };
-            let (status, answers) = owner.run(&name, parcel, section);
-            let body = Body::default().number(0).number(status.0).number(answers.len() as u32);
+            let Outcome { status, high, error, answers } = owner.run(&name, parcel, section);
+            let body = Body::default().number(0).number(status.0).number(high);
+            let body = body.byte(error.is_some().into()).number(error.unwrap_or(0)).number(answers.len() as u32);
             let body = answers.iter().fold(body, |body, (at, bytes)| body.wide(*at).piece(bytes));
             send(line, &body.0, None)
         }
@@ -580,6 +582,9 @@ impl Default for Peers {
     }
 }
 
+/// 那边已经没了
+const GONE: Status = Status::PROCESS_IS_TERMINATING;
+
 impl Peers {
     /// 问 `process` 一件事，`then` 看答案（状态后面的部分）。那边已经结束了的答 [`Status::PROCESS_IS_TERMINATING`]
     /// （XD/put_after_exit、take_after_exit）
@@ -591,7 +596,6 @@ impl Peers {
         then: impl FnOnce(&UnixStream, Fields, Option<OwnedFd>) -> Result<T, Status>,
     ) -> Result<T, Status> {
         use base_nt::process::Process;
-        const GONE: Status = Status::PROCESS_IS_TERMINATING;
         let mac = match process {
             MacProcess::This => return Err(Status::UNSUCCESSFUL),
             MacProcess::Child(child) => child.mac(),
@@ -600,6 +604,17 @@ impl Peers {
         if process.exit_code().is_some() {
             return Err(GONE);
         }
+        self.ask_mac(mac, body, fd, then)
+    }
+
+    /// 同 [`Peers::ask`]，进程给的是 Mac 的进程号
+    fn ask_mac<T>(
+        &self,
+        mac: u32,
+        body: &[u8],
+        fd: Option<BorrowedFd>,
+        then: impl FnOnce(&UnixStream, Fields, Option<OwnedFd>) -> Result<T, Status>,
+    ) -> Result<T, Status> {
         let line = lock(&self.lines).entry(mac).or_default().clone();
         let mut line = lock(&line);
         if line.is_none() {
@@ -622,11 +637,12 @@ impl Peers {
 }
 
 /// 在别的进程里跑完一个调用的答案（[`RUN`]）
-fn answers_in(mut answer: Fields) -> Option<(Status, Vec<Answer>)> {
-    let status = Status(answer.number()?);
+fn outcome_in(mut answer: Fields) -> Option<Outcome> {
+    let (status, high) = (Status(answer.number()?), answer.number()?);
+    let (set, error) = (answer.byte()? != 0, answer.number()?);
     let count = answer.number()?;
     let answers = (0..count).map(|_| Some((answer.wide()?, answer.piece()?.to_vec()))).collect::<Option<_>>()?;
-    Some((status, answers))
+    Some(Outcome { status, high, error: set.then_some(error), answers })
 }
 
 fn handle_in(mut answer: Fields) -> Result<Handle, Status> {
@@ -683,7 +699,7 @@ impl Elsewhere<Mac> for Peers {
         name: &str,
         parcel: &Parcel,
         section: Option<&Opened<Object<Mac>>>,
-    ) -> Result<(Status, Vec<Answer>), Status> {
+    ) -> Result<Outcome, Status> {
         let shelf = crate::shared::named().map(|shelf| shelf as &'static dyn Shelf);
         let body = Body::default().byte(RUN).piece(name.as_bytes());
         let (mut body, fd) = match section {
@@ -694,6 +710,33 @@ impl Elsewhere<Mac> for Peers {
             }
         };
         body.0.extend_from_slice(&parcel.encode());
-        self.ask(process, &body.0, fd, |_, answer, _| answers_in(answer).ok_or(Status::UNSUCCESSFUL))
+        self.ask(process, &body.0, fd, |_, answer, _| outcome_in(answer).ok_or(Status::UNSUCCESSFUL))
+    }
+
+    fn window_owner(&self, window: u64) -> Option<u32> {
+        crate::shared::shared()?.range_owner(base_nt::window::block_of(window)?)
+    }
+
+    fn with_windows(&self) -> Vec<u32> {
+        crate::shared::shared().map(|shared| shared.range_owners()).unwrap_or_default()
+    }
+
+    fn run_in(&self, process: u32, name: &str, parcel: &Parcel, patient: bool) -> Result<Outcome, Status> {
+        let mut body = Body::default().byte(RUN).piece(name.as_bytes()).byte(0);
+        body.0.extend_from_slice(&parcel.encode());
+        if !patient {
+            return self.ask_mac(process, &body.0, None, |_, answer, _| outcome_in(answer).ok_or(Status::UNSUCCESSFUL));
+        }
+        // 要等窗口过程答的自己开一条连接：不占着大家问事的那条，等多久都行，那边没了连接就断
+        let line = connect(process).map_err(|_| GONE)?;
+        let _ = line.set_read_timeout(None);
+        let answer = send(&line, &body.0, None).and_then(|()| receive(&line));
+        let Ok(Some((body, _))) = answer else { return Err(GONE) };
+        let mut fields = Fields(&body);
+        match fields.number() {
+            Some(0) => outcome_in(fields).ok_or(Status::UNSUCCESSFUL),
+            Some(status) => Err(Status(status)),
+            None => Err(Status::UNSUCCESSFUL),
+        }
     }
 }

@@ -5,7 +5,7 @@
 
 use crate::handles::{Handle, HandleFlags, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
 use crate::process::{Process, PROCESS_DUP_HANDLE};
-use crate::remote::{Answer, Parcel};
+use crate::remote::{Outcome, Parcel};
 use crate::thread::Thread;
 use crate::{Host, Object, Status};
 use std::sync::Arc;
@@ -46,7 +46,19 @@ pub trait Elsewhere<H: Host>: Send + Sync {
         name: &str,
         parcel: &Parcel,
         section: Option<&Opened<Object<H>>>,
-    ) -> Result<(Status, Vec<Answer>), Status>;
+    ) -> Result<Outcome, Status>;
+    /// 窗口句柄 `window` 在别的进程占着的那一段里（[`crate::window::BLOCK`]）：是哪个进程（Mac 的进程号）。自己的、没人占的答 None
+    fn window_owner(&self, _window: u64) -> Option<u32> {
+        None
+    }
+    /// 开着窗口的别的进程（Mac 的进程号）
+    fn with_windows(&self) -> Vec<u32> {
+        Vec::new()
+    }
+    /// 同 `run`，进程是 [`Elsewhere::window_owner`] 答的。`patient` 是可能要等很久的（发消息，等窗口过程答）
+    fn run_in(&self, _process: u32, _name: &str, _parcel: &Parcel, _patient: bool) -> Result<Outcome, Status> {
+        Err(Status::NOT_IMPLEMENTED)
+    }
 }
 
 /// 从别的进程拿来的：对象和那边的权限，那边句柄的标志

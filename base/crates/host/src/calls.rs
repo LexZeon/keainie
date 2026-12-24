@@ -110,7 +110,7 @@ static RESOLUTION: base_nt::resolution::Resolution = base_nt::resolution::Resolu
 
 /// 前台离开这个程序时 WM_ACTIVATEAPP 的 lParam：程序外面的线程（ADR 0275）。真 Windows 给的是接着拿到前台的那个程序的线程
 /// （`Window/destroy_detail` 的 001c[0 thread=1]：不是 0）；底座里没有别的程序的窗口，给一个这个程序里不会有的号：
-/// 线程号从 0x104 起，进程号是 Mac 的进程号乘 4（进程号 1 是 launchd，所以不会是 4）
+/// 线程号从 0x104 起（[`base_nt::thread::ids_from`] 的更大），进程号是 Mac 的进程号乘 4（进程号 1 是 launchd，所以不会是 4）
 const OUTSIDE_THREAD: u64 = 4;
 
 /// ShowWindow 时窗口原来就看得见答的（真 Windows 2022、2025 的 `Window/hide_active`、`hide_flags`：隐藏、再显示都答 24；
@@ -140,6 +140,7 @@ const PROCESS_CREATE_FLAGS_BREAKAWAY: u32 = 1;
 /// `NtCreateUserProcess` 的进程标志：把标了继承的句柄交给子进程（CreateProcess 的 bInheritHandles）。
 /// 号码照 Wine 的 include/winternl.h 的 PROCESS_CREATE_FLAGS_INHERIT_HANDLES
 const INHERIT_HANDLES: u32 = 0x4;
+mod abroad;
 mod alert;
 mod apc;
 mod arrange;
@@ -318,6 +319,8 @@ pub struct Calls<H: Host, P> {
     processes: std::sync::OnceLock<ProcessSpawn<H>>,
     /// 怎么和别的进程的句柄表打交道，由启动程序装上（[`Calls::set_elsewhere`]）
     elsewhere: std::sync::OnceLock<Box<dyn base_nt::duplicate::Elsewhere<H>>>,
+    /// 替一条线程去别的进程跑一趟（[`abroad`]），由 [`Calls::by_number`] 装上
+    errand: std::sync::OnceLock<abroad::Errand>,
     /// user32 交过来的回调表（窗口层，ADR 0214「后来」；[`Calls::client_procedures`]）
     client: std::sync::Mutex<Option<[u64; 4]>>,
     /// 进程的窗口站、线程的桌面的句柄：第一次问时放进句柄表，之后一直是这个（ADR 0214「后来」）
@@ -563,6 +566,8 @@ struct Entry<H: Host, P> {
     told: AtomicBool,
     /// 还没做时答 0 的窗口调用（[`crate::wine::fails_with_zero`]，借来的 win32u.dll 核过才算）
     fails_with_zero: bool,
+    /// 要先看窗口是不是别的进程的（[`abroad::looks_abroad`]）
+    abroad: bool,
     /// 编了 `count` 的：这种调用的账（[`crate::count`]，ADR 0297）
     #[cfg(feature = "count")]
     counter: Arc<crate::count::Counter>,
@@ -597,6 +602,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             spawn: std::sync::OnceLock::new(),
             processes: std::sync::OnceLock::new(),
             elsewhere: std::sync::OnceLock::new(),
+            errand: std::sync::OnceLock::new(),
             client: std::sync::Mutex::new(None),
             station: std::sync::OnceLock::new(),
             desktop: std::sync::OnceLock::new(),
@@ -652,6 +658,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 以后 `NtDuplicateObject` 的源、目标是别的进程时经它。只能设一次。
     pub fn set_elsewhere(&self, elsewhere: Box<dyn base_nt::duplicate::Elsewhere<H>>) {
         let _ = self.elsewhere.set(elsewhere);
+    }
+
+    /// 以后窗口句柄的段向 `claim` 要（[`base_nt::window::Range`]），不和别的进程的重。要在开第一个窗口以前
+    pub fn set_window_ranges(&self, claim: base_nt::window::Claim) {
+        self.windows.claim_from(claim);
     }
 
     /// 以后 `NtCreateThreadEx` 用这个开线程（ADR 0194）。只能设一次。
@@ -1119,6 +1130,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         for (number, name) in numbers {
             let handler = Self::named(&name);
             let fails_with_zero = crate::wine::fails_with_zero(&name);
+            let abroad = handler.is_some() && abroad::looks_abroad(&name);
             #[cfg(feature = "count")]
             let counter = Arc::new(crate::count::Counter::new(&name));
             table[number as usize] = Some(Entry {
@@ -1128,8 +1140,34 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 handler,
                 told: AtomicBool::new(false),
                 fails_with_zero,
+                abroad,
             });
         }
+        let calls = Arc::downgrade(&self);
+        let _ = self.errand.set(Box::new(move |process, name, parcel, letter, back| {
+            let (calls, name) = (calls.clone(), name.to_string());
+            let run = move || {
+                let Some(calls) = calls.upgrade() else { return };
+                let elsewhere = calls.elsewhere.get().ok_or(Status::NOT_IMPLEMENTED);
+                let done = elsewhere.and_then(|elsewhere| elsewhere.run_in(process, &name, &parcel, true));
+                *back.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(done);
+                calls.back_from_abroad(&letter);
+            };
+            // 开不出线程就在这条线程上跑：等的时候别人发来的做不了，答案一样
+            let run = Arc::new(std::sync::Mutex::new(Some(run)));
+            let take = move |run: &std::sync::Mutex<Option<_>>| run.lock().ok().and_then(|mut run| run.take());
+            let there = run.clone();
+            let started = std::thread::Builder::new().name("keainie-abroad".into()).spawn(move || {
+                if let Some(run) = take(&there) {
+                    run();
+                }
+            });
+            if started.is_err() {
+                if let Some(run) = take(&run) {
+                    run();
+                }
+            }
+        }));
         #[cfg(feature = "count")]
         crate::count::start(Arc::new(table.iter().flatten().map(|e| e.counter.clone()).collect()));
         #[cfg(feature = "count")]
@@ -1146,13 +1184,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 return Status::NOT_IMPLEMENTED.0;
             };
-            let Entry { name, handler, told, fails_with_zero, .. } = entry;
+            let Entry { name, handler, told, fails_with_zero, abroad, .. } = entry;
             // 编了 `trace` 的（ADR 0291）每个调用进出各打一行：真程序卡住时看最后几个调用和答了什么
             #[cfg(feature = "trace")]
             trace(format_args!("进 {name} {:x?}", (0..8).map(|i| arguments.get(i)).collect::<Vec<_>>()));
             #[cfg(feature = "count")]
             let started = crate::count::enter();
-            let mut status = handler.map_or(Status::NOT_IMPLEMENTED, |handler| handler(&self, &arguments));
+            let done_abroad = if *abroad { self.on_anothers_window(name, &arguments) } else { None };
+            let here = || handler.map_or(Status::NOT_IMPLEMENTED, |handler| handler(&self, &arguments));
+            let mut status = done_abroad.unwrap_or_else(here);
             // 处理函数只管这个进程自己的：句柄指着别的进程的答没做，交到那边去跑
             if status == Status::NOT_IMPLEMENTED {
                 status = self.run_on_another(name, &arguments).unwrap_or(status);
@@ -3206,6 +3246,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn set_last_error(&self, code: u32) {
         if let Some(teb) = base_nt::thread::Thread::current().map(|t| t.teb()).filter(|&teb| teb != 0) {
             self.memory.write(teb + crate::wine::TEB_LAST_ERROR, &code.to_le_bytes());
+        } else {
+            abroad::keep_error(code);
         }
     }
 
@@ -3798,6 +3840,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(queue) = queues.get_mut(&thread) else {
             drop(queues);
+            if self.post_thread_abroad(a) {
+                return Status(1);
+            }
             self.set_last_error(ERROR_INVALID_THREAD_ID);
             return Status(0);
         };
@@ -5368,14 +5413,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     u64::from_le_bytes(params[8..16].try_into().unwrap()),
                     u32::from_le_bytes(params[16..20].try_into().unwrap()) as usize,
                 );
-                let origin = |h: u64| {
-                    if h == 0 || h as u32 == base_nt::window::DESKTOP {
-                        Some((0, 0))
-                    } else {
-                        self.client_origin(h)
-                    }
-                };
-                let (Some(from), Some(to)) = (origin(a.get(0)), origin(to)) else {
+                let (Some(from), Some(to)) = (self.origin_anywhere(a.get(0)), self.origin_anywhere(to)) else {
                     self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
                     return Status(0);
                 };

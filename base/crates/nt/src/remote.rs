@@ -5,6 +5,9 @@
 //! 这里只管「一个调用的哪个参数指着什么」（[`shape`]，照公开文档的参数表），把参数连同指着的内容打成一包（[`Parcel`]），
 //! 回来以后写回程序给的地方（[`Parcel::settle`]）。交过去、在那边跑在 `base-host` 的 `calls/remote.rs`。
 //! 真 Windows 的答案是 tools/nt-answers/firefox/xmem.c。
+//!
+//! 别的进程的窗口（文档「IsWindow」「GetClientRect」「SendMessageW」这些，tools/nt-answers/firefox/xwin.c）也这样交过去：
+//! 哪个窗口调用的参数是什么在 `base-host` 的 `calls/abroad.rs`，消息的两个参数指着什么在 [`message_shape`]。
 
 use crate::{Memory, Status};
 
@@ -19,6 +22,8 @@ pub enum Kind {
     Section,
     /// 指着这么多字节，读了再写回（可以是空的）
     Both(u32),
+    /// 指着这么多字节，只读（可以是空的）
+    Look(u32),
     /// 指着第几个参数说的那么多字节，只读。那个参数是 ULONG：高 32 位是没清掉的旧东西，不看
     In(usize),
     /// 同上，要写回
@@ -27,6 +32,46 @@ pub enum Kind {
     OutWide(usize),
     /// 指着 MEM_EXTENDED_PARAMETER 的数组，第几个参数说有几项
     Extended(usize),
+    /// 同 `Out`，说的是有几个 UTF-16 的字
+    OutUnits(usize),
+    /// 指着以 0 结尾的 UTF-16 的字，只读；比 0x10000 小的是原子，照原样交
+    Text,
+    /// 同上，一个字一个字节的
+    NarrowText,
+    /// 指着 UNICODE_STRING，它的 Buffer 有 Length 那么长（比 0x10000 小的是原子），只读
+    Text16,
+    /// 指着 16 个字节的结构，它的头 8 个字节又指着这么多字节，要写回
+    Points(u32),
+    /// 指着 UNICODE_STRING，它的 Buffer 有 MaximumLength 那么长，要写回
+    Name,
+    /// 指着 COPYDATASTRUCT（文档：dwData、cbData、lpData），lpData 指着 cbData 个字节，只读
+    CopyData,
+}
+
+/// 这条消息的 wParam、lParam 指着什么（`wparam` 是它的值，`narrow` 是 A 版的）。别的进程发来的，系统把指着的内容一起搬过去：
+/// 文档「WM_SETTEXT」「WM_GETTEXT」「WM_COPYDATA」，真 Windows 的 `send_get_text`、`send_set_text`、`copy_data`。
+/// 别的消息照数交（WM_USER 以上的本来就不搬，文档「SendMessageW」）
+pub fn message_shape(message: u32, narrow: bool) -> [Kind; 2] {
+    match (message, narrow) {
+        (WM_SETTEXT, false) => [Kind::Value, Kind::Text],
+        (WM_SETTEXT, true) => [Kind::Value, Kind::NarrowText],
+        // lParam 那一块有多长在 wParam 里，它前面是窗口、消息
+        (WM_GETTEXT, false) => [Kind::Value, Kind::OutUnits(MESSAGE_WPARAM)],
+        (WM_GETTEXT, true) => [Kind::Value, Kind::Out(MESSAGE_WPARAM)],
+        (WM_COPYDATA, _) => [Kind::Value, Kind::CopyData],
+        _ => [Kind::Value; 2],
+    }
+}
+/// 发消息的调用里 wParam 是第几个参数（前面是窗口、消息）
+const MESSAGE_WPARAM: usize = 2;
+const WM_SETTEXT: u32 = 0x000C;
+const WM_GETTEXT: u32 = 0x000D;
+const WM_COPYDATA: u32 = 0x004A;
+
+/// 投递（PostMessage、SendNotifyMessage）不了的消息：参数里有指针，发的人不等，指着的内容留不住
+/// （文档「PostMessageW」的 ERROR_MESSAGE_SYNC_ONLY，`post_pointer`）
+pub fn carries_pointers(message: u32) -> bool {
+    message_shape(message, false).iter().any(|&kind| kind != Kind::Value)
 }
 
 /// 哪些调用能交到别的进程去做、参数一个个是什么。读、写内存的不在这里（[`Parcel::copy`]）。
@@ -59,6 +104,26 @@ pub struct Piece {
     pub bytes: Vec<u8>,
     pub writes: bool,
     pub points: Vec<(u32, u32)>,
+    /// 在程序的哪儿（只有打包的这边知道，不交过去）
+    pub home: u64,
+}
+
+/// 那边跑完的答案
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Outcome {
+    /// 答的值；窗口调用答的是 64 位的，`high` 是高 32 位
+    pub status: Status,
+    pub high: u32,
+    /// 设了的 GetLastError
+    pub error: Option<u32>,
+    /// 要写回的每一块，按次序
+    pub answers: Vec<Answer>,
+}
+
+impl From<Status> for Outcome {
+    fn from(status: Status) -> Outcome {
+        Outcome { status, ..Outcome::default() }
+    }
 }
 
 /// 要写回的一块：在那边的地址、现在的内容
@@ -85,6 +150,8 @@ pub struct Parcel {
 pub const COPY_AT_ONCE: u64 = 0xE000;
 /// 指着的一块最多多大：查进程、问内存的都用不到这么大
 const LARGEST: u64 = 0x4_0000;
+/// 字最多多长（个数，算上末尾的 0）
+const LONGEST_TEXT: usize = 0x8000;
 /// 扩展参数最多几项。文档列出来的种类一共不到十种，每种最多给一次
 const MOST_EXTENDED: u64 = 16;
 
@@ -100,10 +167,21 @@ impl Parcel {
                 Kind::Process => Argument::Process,
                 Kind::Section => Argument::Section,
                 Kind::Both(size) => parcel.piece(value, size.into(), true, memory)?,
+                Kind::Look(size) => parcel.piece(value, size.into(), false, memory)?,
                 Kind::In(which) => parcel.piece(value, short(which), false, memory)?,
                 Kind::Out(which) => parcel.piece(value, short(which), true, memory)?,
                 Kind::OutWide(which) => parcel.piece(value, wide(which), true, memory)?,
                 Kind::Extended(which) => parcel.extended(value, short(which), memory)?,
+                Kind::OutUnits(which) => parcel.piece(value, short(which) * 2, true, memory)?,
+                Kind::Text => parcel.text(value, 2, memory)?,
+                Kind::NarrowText => parcel.text(value, 1, memory)?,
+                Kind::Points(size) => parcel.pointing(value, 16, 0, true, memory, |_| size.into())?,
+                Kind::Name => parcel.pointing(value, 16, 8, true, memory, |head| u16_at(head, 2).into())?,
+                Kind::Text16 => parcel.pointing(value, 16, 8, false, memory, |head| match u64_at(head, 8) {
+                    0..0x1_0000 => 0,
+                    _ => u16_at(head, 0).into(),
+                })?,
+                Kind::CopyData => parcel.pointing(value, 24, 16, false, memory, |head| u32_at(head, 8).into())?,
                 Kind::Value => Argument::Value(value),
             };
             parcel.arguments.push(argument);
@@ -114,11 +192,37 @@ impl Parcel {
     /// 读（`source` 是 None）、写别人的内存的一块：从 `at` 起 `size` 个字节。头一块是内容，后一块是做了多少
     pub fn copy(at: u64, size: u64, source: Option<Vec<u8>>) -> Parcel {
         let reads = source.is_none();
-        let content = Piece { bytes: source.unwrap_or_else(|| vec![0; size as usize]), writes: reads, points: vec![] };
-        let done = Piece { bytes: vec![0; 8], writes: true, points: vec![] };
+        let bytes = source.unwrap_or_else(|| vec![0; size as usize]);
+        let content = Piece { bytes, writes: reads, ..Piece::default() };
+        let done = Piece { bytes: vec![0; 8], writes: true, ..Piece::default() };
         let arguments =
             vec![Argument::Process, Argument::Value(at), Argument::Piece(0), Argument::Value(size), Argument::Piece(1)];
         Parcel { arguments, pieces: vec![content, done] }
+    }
+
+    /// `NtUserRegisterWindowMessage(UNICODE_STRING *)` 的参数：指着 `name`
+    pub fn named(name: &[u16]) -> Parcel {
+        let bytes: Vec<u8> = name.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+        let length = (bytes.len() as u16).to_le_bytes();
+        let head = [&length[..], &length, &[0; 12]].concat();
+        let head = Piece { bytes: head, points: vec![(8, 1)], ..Piece::default() };
+        let pieces = vec![head, Piece { bytes, ..Piece::default() }];
+        Parcel { arguments: vec![Argument::Piece(0)], pieces }
+    }
+
+    /// `NtUserBuildHwndList` 的参数：前 5 个照原样，再是有几格、那些格（一格 8 个字节）、实际几格
+    pub fn listing(first: [u64; 5], room: usize) -> Parcel {
+        let out = |size: usize| Piece { bytes: vec![0; size], writes: true, ..Piece::default() };
+        let tail = [Argument::Value(room as u64), Argument::Piece(0), Argument::Piece(1)];
+        let arguments = first.into_iter().map(Argument::Value).chain(tail).collect();
+        Parcel { arguments, pieces: vec![out(room * 8), out(4)] }
+    }
+
+    /// `NtUserCallHwndParam(窗口, POINT *, 子号)` 的参数，点是 (0, 0)
+    pub fn point(window: u64, code: u64) -> Parcel {
+        let point = Piece { bytes: vec![0; 8], writes: true, ..Piece::default() };
+        let arguments = vec![Argument::Value(window), Argument::Piece(0), Argument::Value(code)];
+        Parcel { arguments, pieces: vec![point] }
     }
 
     /// `at` 起的 `length` 个字节单独放一块。空指针、长度是 0 的照原样交过去，那边的处理函数去说
@@ -134,8 +238,49 @@ impl Parcel {
         if !memory.read(at, &mut bytes) || writes && !memory.can_write(at, bytes.len()) {
             return Err(Status::ACCESS_VIOLATION);
         }
-        self.pieces.push(Piece { bytes, writes, points: Vec::new() });
+        self.pieces.push(Piece { bytes, writes, points: Vec::new(), home: at });
         Ok(Argument::Piece(self.pieces.len() as u32 - 1))
+    }
+
+    /// `at` 起以 0 结尾的字，一个字 `unit` 个字节
+    fn text(&mut self, at: u64, unit: usize, memory: &impl Memory) -> Result<Argument, Status> {
+        if at < 0x1_0000 {
+            return Ok(Argument::Value(at));
+        }
+        let mut length = 0;
+        loop {
+            let mut one = [0; 2];
+            if !memory.read(at + (length * unit) as u64, &mut one[..unit]) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            length += 1;
+            if one == [0; 2] {
+                return self.piece(at, (length * unit) as u64, false, memory);
+            }
+            if length == LONGEST_TEXT {
+                return Err(Status::NOT_IMPLEMENTED);
+            }
+        }
+    }
+
+    /// `at` 是 `size` 个字节的结构，它第 `offset` 个字节起是一个指针，指着 `length` 说的那么多字节。结构自己只读
+    fn pointing(
+        &mut self,
+        at: u64,
+        size: u64,
+        offset: usize,
+        writes: bool,
+        memory: &impl Memory,
+        length: impl Fn(&[u8]) -> u64,
+    ) -> Result<Argument, Status> {
+        let outer = self.piece(at, size, false, memory)?;
+        let Argument::Piece(index) = outer else { return Ok(outer) };
+        let head = self.pieces[index as usize].bytes.clone();
+        let to = head[offset..].first_chunk().map_or(0, |to| u64::from_le_bytes(*to));
+        if let Argument::Piece(inner) = self.piece(to, length(&head), writes, memory)? {
+            self.pieces[index as usize].points.push((offset as u32, inner));
+        }
+        Ok(outer)
     }
 
     /// 文档「MEM_EXTENDED_PARAMETER」：每项 16 字节，前 8 字节的低 8 位是种类，后 8 字节是值；
@@ -183,21 +328,17 @@ impl Parcel {
     /// 那边跑完了：`answers` 是要写回的每一块现在的内容（按 `pieces` 的次序，不写回的不在里头），`there` 是那块在那边的哪里。
     /// 写到程序给的地方。名字这类答案开头是一个 UNICODE_STRING，它的 Buffer 指着这一块里面（`mapped_name`、`image_name`
     /// 的 inside）：在那边是那边的地址，换成这边的
-    pub fn settle(&self, arguments: &[u64], answers: Vec<Answer>, memory: &impl Memory) -> Result<(), Status> {
+    pub fn settle(&self, answers: Vec<Answer>, memory: &impl Memory) -> Result<(), Status> {
         let mut answers = answers.into_iter();
-        for (argument, &at) in self.arguments.iter().zip(arguments) {
-            let Argument::Piece(which) = argument else { continue };
-            if !self.pieces.get(*which as usize).is_some_and(|piece| piece.writes) {
-                continue;
-            }
+        for piece in self.pieces.iter().filter(|piece| piece.writes) {
             let Some((there, mut bytes)) = answers.next() else { return Err(Status::UNSUCCESSFUL) };
             if let Some(buffer) = bytes.get_mut(8..).and_then(|rest| rest.first_chunk_mut::<8>()) {
                 let offset = u64::from_le_bytes(*buffer).wrapping_sub(there);
-                if (16..self.pieces[*which as usize].bytes.len() as u64).contains(&offset) {
-                    *buffer = (at + offset).to_le_bytes();
+                if (16..piece.bytes.len() as u64).contains(&offset) {
+                    *buffer = (piece.home + offset).to_le_bytes();
                 }
             }
-            if !memory.write(at, &bytes) {
+            if !memory.write(piece.home, &bytes) {
                 return Err(Status::ACCESS_VIOLATION);
             }
         }
@@ -261,8 +402,266 @@ impl Parcel {
             let length = number(from)? as usize;
             let bytes = from.get(..length)?.to_vec();
             *from = &from[length..];
-            parcel.pieces.push(Piece { bytes, writes, points });
+            parcel.pieces.push(Piece { bytes, writes, points, home: 0 });
         }
         from.is_empty().then_some(parcel)
+    }
+}
+
+fn u16_at(bytes: &[u8], at: usize) -> u16 {
+    bytes.get(at..).and_then(|rest| rest.first_chunk()).map_or(0, |units| u16::from_le_bytes(*units))
+}
+fn u64_at(bytes: &[u8], at: usize) -> u64 {
+    bytes.get(at..).and_then(|rest| rest.first_chunk()).map_or(0, |units| u64::from_le_bytes(*units))
+}
+fn u32_at(bytes: &[u8], at: usize) -> u32 {
+    bytes.get(at..).and_then(|rest| rest.first_chunk()).map_or(0, |units| u32::from_le_bytes(*units))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    /// 程序的内存：从 `base` 起一段，最后 16 个字节只读
+    struct Fake {
+        base: u64,
+        bytes: RefCell<Vec<u8>>,
+    }
+
+    impl Fake {
+        fn new(base: u64, length: usize) -> Fake {
+            Fake { base, bytes: RefCell::new(vec![0; length]) }
+        }
+        fn range(&self, at: u64, length: usize) -> Option<std::ops::Range<usize>> {
+            let start = usize::try_from(at.checked_sub(self.base)?).ok()?;
+            let end = start.checked_add(length)?;
+            (end <= self.bytes.borrow().len()).then_some(start..end)
+        }
+        fn put(&self, at: u64, bytes: &[u8]) {
+            let range = self.range(at, bytes.len()).unwrap();
+            self.bytes.borrow_mut()[range].copy_from_slice(bytes);
+        }
+        fn get(&self, at: u64, length: usize) -> Vec<u8> {
+            self.bytes.borrow()[self.range(at, length).unwrap()].to_vec()
+        }
+        fn text(&self, at: u64, text: &str) {
+            let units: Vec<u8> = text.encode_utf16().chain([0]).flat_map(|unit| unit.to_le_bytes()).collect();
+            self.put(at, &units);
+        }
+    }
+
+    impl Memory for Fake {
+        fn read_i64(&self, at: u64) -> Option<i64> {
+            let mut bytes = [0; 8];
+            self.read(at, &mut bytes).then(|| i64::from_le_bytes(bytes))
+        }
+        fn can_read(&self, at: u64, length: usize) -> bool {
+            self.range(at, length).is_some()
+        }
+        fn read(&self, at: u64, into: &mut [u8]) -> bool {
+            let Some(range) = self.range(at, into.len()) else { return false };
+            into.copy_from_slice(&self.bytes.borrow()[range]);
+            true
+        }
+        fn write(&self, at: u64, bytes: &[u8]) -> bool {
+            let allowed = self.can_write(at, bytes.len());
+            if allowed {
+                self.put(at, bytes);
+            }
+            allowed
+        }
+        fn can_write(&self, at: u64, length: usize) -> bool {
+            self.range(at, length).is_some_and(|range| range.end + 16 <= self.bytes.borrow().len())
+        }
+    }
+
+    const BASE: u64 = 0x10_0000;
+
+    /// 那边：把一包摊开，每块放在自己的地方（地址从 0x7000_0000 起，隔 0x1000），答参数和各块的地址
+    fn there(parcel: &Parcel) -> (Parcel, Vec<u64>, Vec<u64>) {
+        let mut parcel = Parcel::decode(&parcel.encode()).unwrap();
+        let places: Vec<u64> = (0..parcel.pieces.len() as u64).map(|which| 0x7000_0000 + which * 0x1000).collect();
+        let values = parcel.unfold(&places, u64::MAX, 0x44).unwrap();
+        (parcel, places, values)
+    }
+
+    /// 参数照种类打包、交过去、摊开：句柄换成那边的，指着的换成那边放的地方；回来写到程序原来的地方
+    #[test]
+    fn a_call_goes_over_and_comes_back() {
+        let memory = Fake::new(BASE, 0x200);
+        memory.put(BASE + 0x10, &0x5_0000u64.to_le_bytes());
+        memory.put(BASE + 0x18, &0x2000u64.to_le_bytes());
+        let kinds = shape("NtAllocateVirtualMemory").unwrap();
+        let arguments = [0x88, BASE + 0x10, 7, BASE + 0x18, 0x3000, 4];
+        let parcel = Parcel::pack(kinds, &arguments, &memory).unwrap();
+        let (arrived, places, values) = there(&parcel);
+        assert_eq!(values, [u64::MAX, places[0], 7, places[1], 0x3000, 4]);
+        assert_eq!(arrived.pieces[0].bytes, 0x5_0000u64.to_le_bytes());
+        let answers = vec![(places[0], 0x6_0000u64.to_le_bytes().to_vec()), (places[1], vec![0; 8])];
+        parcel.settle(answers.clone(), &memory).unwrap();
+        assert_eq!((memory.get(BASE + 0x10, 8), memory.get(BASE + 0x18, 8)), (answers[0].1.clone(), vec![0; 8]));
+        // 答案少了一块：不当成功
+        assert_eq!(parcel.settle(answers[..1].to_vec(), &memory), Err(Status::UNSUCCESSFUL));
+        // 共享内存的句柄也换
+        let kinds = shape("NtUnmapViewOfSection").unwrap();
+        assert_eq!(there(&Parcel::pack(kinds, &[0x88, 0x99], &memory).unwrap()).2, [u64::MAX, 0x99]);
+        assert_eq!(there(&Parcel::pack(&[Kind::Section], &[0x88], &memory).unwrap()).2, [0x44]);
+        assert_eq!(shape("NtClose"), None);
+    }
+
+    /// 空指针照原样交过去由那边说；读不了的、要写回却写不了的 C0000005（xmem.c 的 `alloc_null`）；太大的不交
+    #[test]
+    fn bad_places_are_refused_before_going_over() {
+        let memory = Fake::new(BASE, 0x100);
+        let pack = |kind, at| Parcel::pack(&[kind], &[at], &memory).map(|parcel| parcel.arguments[0]);
+        assert_eq!(pack(Kind::Both(8), 0), Ok(Argument::Value(0)));
+        assert_eq!(pack(Kind::Both(8), BASE), Ok(Argument::Piece(0)));
+        assert_eq!(pack(Kind::Both(8), BASE - 8), Err(Status::ACCESS_VIOLATION));
+        // 最后 16 个字节只读：只看的可以，要写回的不行
+        assert_eq!(pack(Kind::Both(8), BASE + 0xf0), Err(Status::ACCESS_VIOLATION));
+        assert_eq!(pack(Kind::Look(8), BASE + 0xf0), Ok(Argument::Piece(0)));
+        let out = |kind, length| Parcel::pack(&[kind, Kind::Value], &[BASE, length], &memory);
+        // 长度是 ULONG 的不看高 32 位，SIZE_T 的都算
+        assert_eq!(out(Kind::Out(1), 0xffff_ffff_0000_0020).unwrap().pieces[0].bytes.len(), 0x20);
+        assert_eq!(out(Kind::OutWide(1), 0xffff_ffff_0000_0020), Err(Status::NOT_IMPLEMENTED));
+        assert_eq!(out(Kind::OutUnits(1), 0x20).unwrap().pieces[0].bytes.len(), 0x40);
+        assert_eq!(out(Kind::Out(1), LARGEST + 1), Err(Status::NOT_IMPLEMENTED));
+    }
+
+    /// 扩展参数里的地址要求跟着过去，指针换成那边的（xmem.c 的 `alloc2_required`）
+    #[test]
+    fn an_extended_parameter_takes_its_requirements_along() {
+        let memory = Fake::new(BASE, 0x200);
+        // 一项种类 1（指着要求），一项种类 3（就是个数）
+        memory.put(BASE, &1u64.to_le_bytes());
+        memory.put(BASE + 8, &(BASE + 0x100).to_le_bytes());
+        memory.put(BASE + 16, &3u64.to_le_bytes());
+        memory.put(BASE + 24, &0x77u64.to_le_bytes());
+        memory.put(BASE + 0x100, &[9; 24]);
+        let pack = |count| Parcel::pack(&[Kind::Extended(1), Kind::Value], &[BASE, count], &memory);
+        let (arrived, places, values) = there(&pack(2).unwrap());
+        assert_eq!(values, [places[0], 2]);
+        assert_eq!(arrived.pieces[0].bytes[8..16], places[1].to_le_bytes());
+        assert_eq!(arrived.pieces[0].bytes[24..32], 0x77u64.to_le_bytes());
+        assert_eq!((arrived.pieces[1].bytes.clone(), arrived.pieces[1].writes), (vec![9; 24], false));
+        assert_eq!(pack(MOST_EXTENDED + 1), Err(Status::INVALID_PARAMETER));
+    }
+
+    /// 答案开头是 UNICODE_STRING、Buffer 指着自己这一块里面的，换成程序那边的地址（xmem.c 的 `image_name` 的 inside）；
+    /// 指着别处的不动
+    #[test]
+    fn a_name_inside_the_answer_points_back_at_the_program() {
+        let memory = Fake::new(BASE, 0x200);
+        let parcel = Parcel::pack(&[Kind::Out(1), Kind::Value], &[BASE + 0x40, 0x30], &memory).unwrap();
+        let name = |buffer: u64| {
+            let mut bytes = vec![0; 0x30];
+            bytes[8..16].copy_from_slice(&buffer.to_le_bytes());
+            bytes
+        };
+        for (buffer, now) in [(0x7000_0010, BASE + 0x50), (0x7000_0030, 0x7000_0030), (0x7000_0000, 0x7000_0000)] {
+            parcel.settle(vec![(0x7000_0000, name(buffer))], &memory).unwrap();
+            assert_eq!(memory.get(BASE + 0x48, 8), now.to_le_bytes(), "{buffer:#x}");
+        }
+    }
+
+    /// 窗口消息的参数：WM_SETTEXT 的字、WM_GETTEXT 的地方、WM_COPYDATA 里头那一块都跟着过去（xwin.c 的 `send_set_text`、
+    /// `send_get_text`、`copy_data`）；投递不了的正是这三样（`post_pointer`）
+    #[test]
+    fn a_message_takes_what_it_points_at_along() {
+        let memory = Fake::new(BASE, 0x400);
+        let pack = |message: u32, narrow, wparam, lparam| {
+            let [first, second] = message_shape(message, narrow);
+            Parcel::pack(&[Kind::Value, Kind::Value, first, second], &[1, message.into(), wparam, lparam], &memory)
+        };
+        memory.text(BASE + 0x20, "changed");
+        let set = pack(WM_SETTEXT, false, 0, BASE + 0x20).unwrap();
+        assert_eq!((set.pieces[0].bytes.len(), set.pieces[0].writes), (16, false));
+        memory.put(BASE + 0x80, b"narrow\0");
+        assert_eq!(pack(WM_SETTEXT, true, 0, BASE + 0x80).unwrap().pieces[0].bytes, b"narrow\0");
+        let get = |narrow| pack(WM_GETTEXT, narrow, 32, BASE + 0x100).unwrap().pieces[0].clone();
+        assert_eq!([get(false), get(true)].map(|piece| (piece.bytes.len(), piece.writes)), [(64, true), (32, true)]);
+        // COPYDATASTRUCT：dwData、cbData（4 个字节，后面 4 个不看）、lpData
+        memory.put(BASE + 0x200, &0x77u64.to_le_bytes());
+        memory.put(BASE + 0x208, &0xeeee_eeee_0000_0006u64.to_le_bytes());
+        memory.put(BASE + 0x210, &(BASE + 0x240).to_le_bytes());
+        memory.put(BASE + 0x240, b"hello\0rest");
+        let (arrived, places, values) = there(&pack(WM_COPYDATA, false, 0x99, BASE + 0x200).unwrap());
+        assert_eq!((values[2], values[3]), (0x99, places[0]));
+        assert_eq!(arrived.pieces[0].bytes[16..24], places[1].to_le_bytes());
+        assert_eq!(arrived.pieces[1].bytes, b"hello\0");
+        // 别的照数交；字没有末尾的 0、一直到读不了的地方是 C0000005
+        assert_eq!(pack(0x8001, false, 5, BASE + 1).unwrap().pieces, []);
+        memory.put(BASE + 0x3e0, &[1; 0x20]);
+        assert_eq!(pack(WM_SETTEXT, false, 0, BASE + 0x3e0), Err(Status::ACCESS_VIOLATION));
+        let carried = [WM_SETTEXT, WM_GETTEXT, WM_COPYDATA, 0x0010, 0x8001].map(carries_pointers);
+        assert_eq!(carried, [true, true, true, false, false]);
+    }
+
+    /// 矩形、类名这些：结构自己不写回，里头指着的写回；名字是原子（不是指针）的照原样
+    #[test]
+    fn what_a_structure_points_at_comes_back() {
+        let memory = Fake::new(BASE, 0x200);
+        memory.put(BASE, &(BASE + 0x40).to_le_bytes());
+        let parcel = Parcel::pack(&[Kind::Points(16)], &[BASE], &memory).unwrap();
+        parcel.settle(vec![(0x7000_1000, vec![5; 16])], &memory).unwrap();
+        assert_eq!(
+            (memory.get(BASE + 0x40, 16), memory.get(BASE, 8)),
+            (vec![5; 16], (BASE + 0x40).to_le_bytes().to_vec())
+        );
+        let string = |length: u16, room: u16, buffer: u64| {
+            memory.put(BASE + 0x80, &[length.to_le_bytes(), room.to_le_bytes(), [0; 2], [0; 2]].concat());
+            memory.put(BASE + 0x88, &buffer.to_le_bytes());
+        };
+        string(0, 0x20, BASE + 0x100);
+        let name = Parcel::pack(&[Kind::Name], &[BASE + 0x80], &memory).unwrap();
+        assert_eq!((name.pieces[1].bytes.len(), name.pieces[1].writes), (0x20, true));
+        string(6, 8, BASE + 0x100);
+        memory.text(BASE + 0x100, "abc");
+        let class = Parcel::pack(&[Kind::Text16], &[BASE + 0x80], &memory).unwrap();
+        assert_eq!((class.pieces[1].bytes.clone(), class.pieces[1].writes), (memory.get(BASE + 0x100, 6), false));
+        // 类名给的是原子
+        string(0, 0, 0x8002);
+        let atom = there(&Parcel::pack(&[Kind::Text16, Kind::Text], &[BASE + 0x80, 0xc123], &memory).unwrap());
+        assert_eq!((atom.0.pieces.len(), atom.2[1]), (1, 0xc123));
+        assert_eq!(atom.0.pieces[0].bytes[8..], 0x8002u64.to_le_bytes());
+    }
+
+    /// 自己摆的几种：名字、列窗口、一个点
+    #[test]
+    fn hand_made_parcels_unfold_like_the_real_calls() {
+        let units: Vec<u16> = "Registered".encode_utf16().collect();
+        let (named, places, values) = there(&Parcel::named(&units));
+        assert_eq!(values, [places[0]]);
+        assert_eq!(named.pieces[0].bytes[..4], [20, 0, 20, 0]);
+        assert_eq!(named.pieces[0].bytes[8..], places[1].to_le_bytes());
+        assert_eq!(named.pieces[1].bytes.len(), 20);
+        let (list, places, values) = there(&Parcel::listing([1, 2, 3, 4, 5], 6));
+        assert_eq!(values, [1, 2, 3, 4, 5, 6, places[0], places[1]]);
+        assert_eq!(
+            list.pieces.iter().map(|piece| (piece.bytes.len(), piece.writes)).collect::<Vec<_>>(),
+            [(48, true), (4, true)]
+        );
+        let (_, places, values) = there(&Parcel::point(0x1_0020, 0));
+        assert_eq!(values, [0x1_0020, places[0], 0]);
+    }
+
+    /// 读写一块内存的那一包；乱的、截断的、多出来的都不认
+    #[test]
+    fn garbled_parcels_are_refused() {
+        let read = Parcel::copy(0x5000, 0x10, None);
+        assert_eq!((read.pieces[0].bytes.len(), read.pieces[0].writes, read.pieces[1].writes), (0x10, true, true));
+        let write = Parcel::copy(0x5000, 3, Some(vec![1, 2, 3]));
+        assert_eq!((write.pieces[0].bytes.clone(), write.pieces[0].writes), (vec![1, 2, 3], false));
+        let whole = write.encode();
+        assert_eq!(Parcel::decode(&whole), Some(write));
+        assert!((0..whole.len()).all(|length| Parcel::decode(&whole[..length]).is_none()));
+        assert_eq!(Parcel::decode(&[&whole[..], &[0]].concat()), None);
+        let mut kind = whole;
+        kind[4] = 9;
+        assert_eq!(Parcel::decode(&kind), None);
+        // 指着没有的那块
+        let mut wild = Parcel { arguments: vec![Argument::Piece(3)], pieces: vec![] };
+        assert_eq!(wild.unfold(&[], 0, 0), None);
     }
 }

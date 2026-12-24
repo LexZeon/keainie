@@ -25,12 +25,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 最后一格放 HWND_BOTTOM；放不下答 STATUS_BUFFER_TOO_SMALL，告诉它要几格
     pub(super) fn build_hwnd_list(&self, a: &Arguments) -> Status {
         let (hwnd, children, thread) = (a.get(1), a.get(2) as u32 != 0, a.get(4) as u32);
+        if let Some(process) = self.owner_abroad(hwnd).filter(|_| a.get(0) == 0) {
+            return self.give_list(a, &self.list_abroad(a, Some(process)));
+        }
         let thread = (thread != 0).then_some(u64::from(thread));
         let list = if a.get(0) != 0 || hwnd == 0 {
             if children {
                 Vec::new()
             } else {
-                self.windows.desktop_children(thread)
+                // 整个桌面的：别的进程的接在后面（`enum`、`enum_thread`）。还没做：几个进程的窗口谁在上面
+                let mut all = self.windows.desktop_children(thread);
+                if thread.is_none() || all.is_empty() {
+                    all.extend(self.list_abroad(a, None));
+                }
+                all
             }
         } else if hwnd as u32 == DESKTOP {
             if children {
@@ -61,6 +69,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     .collect()
             }
         };
+        self.give_list(a, &list)
+    }
+
+    /// 把列出来的写到 `NtUserBuildHwndList` 的参数说的地方
+    fn give_list(&self, a: &Arguments, list: &[u32]) -> Status {
         let need = list.len() as u64 + 1;
         if a.get(7) != 0 && !self.memory.write(a.get(7), &(need as u32).to_le_bytes()) {
             return Status::ACCESS_VIOLATION;
@@ -118,10 +131,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     Some(buffer as u16)
                 } else {
                     let Ok(name) = self.unicode_string(at) else { return Status(0) };
-                    match self.user_atoms.find(&name) {
-                        Ok(atom) if !name.is_empty() => Some(atom),
-                        _ => return Status(0),
-                    }
+                    // 这个进程没注册过的类：这边没有（没有哪个窗口的类是 0），别的进程里还要找
+                    Some(self.user_atoms.find(&name).ok().filter(|_| !name.is_empty()).unwrap_or(0))
                 }
             }
         };
@@ -139,7 +150,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     && title.as_ref().is_none_or(|t| *t == fold(&w.text))
             }) == Some(true)
         });
-        Status(found.unwrap_or(0))
+        // 这边没有的，别的进程里找（`find`、`find_message`）
+        let everywhere = after == 0 && (parent == 0 || parent == HWND_MESSAGE || parent as u32 == DESKTOP);
+        Status(found.unwrap_or_else(|| if everywhere { self.find_abroad(a) } else { 0 }))
     }
 
     /// NtUserCallNoParam(子号)：桌面窗口、对话框基本单位；别的每种说一次、答「还没做」

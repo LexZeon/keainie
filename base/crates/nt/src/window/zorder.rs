@@ -3,7 +3,7 @@
 //! 出题在 tools/nt-answers/w_zorder.h、w_zorder2.h）。SetWindowPos 说把一个窗口摆到谁下面，先列出要跟着动的（[`Windows::plan`]）：
 //! 有主人的窗口总在主人上面，动一个，主人和主人的别的弹窗一起动；再一个个落下（[`Windows::put`]）。
 
-use super::{handle_of, Slot, Windows, CHILD_Z, HWND_TOP, WS_EX_TOPMOST};
+use super::{Slot, Windows, CHILD_Z, HWND_TOP, WS_EX_TOPMOST};
 
 /// 文档「SetWindowPos」的 hWndInsertAfter：最下面、置顶、取消置顶（[`HWND_TOP`] 在 [`crate::window`]）。都只看低 32 位
 pub const HWND_BOTTOM: u32 = 1;
@@ -203,10 +203,9 @@ impl Windows {
         let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         slots
             .iter()
-            .enumerate()
-            .filter(|(index, slot): &(usize, &Slot)| slot.rank().0 && !moving.contains(&handle_of(*index, slot.uses)))
-            .min_by_key(|(_, slot)| slot.z)
-            .map_or(0, |(index, slot)| handle_of(index, slot.uses))
+            .filter(|slot: &&Slot| slot.rank().0 && !moving.contains(&slot.handle()))
+            .min_by_key(|slot| slot.z)
+            .map_or(0, Slot::handle)
     }
 }
 

@@ -20,6 +20,7 @@
 //!   进程里一把 Mutex，进程之间是这个文件另一个字节的 OFD 锁（拿着锁的进程死了 Mac 也放，不会卡住别人）。
 //!
 //! - **有名字的对象**（ADR 0288，[`named`]）：两个 BaseNamedObjects 里的事件、互斥体、信号量的名字和状态，几个进程共用。
+//! - **窗口句柄的段**（[`ranges`]）：窗口句柄整个桌面一份，每个进程一段一段地占。
 //!
 //! 打不开、文件不对、槽满了：照以前那样只管这个进程自己的，`KEAINIE_BASE_VERBOSE` 时说一句。
 //! 一个用户同时开着的底座进程超过 128 个时，多出来的进程的锁、section 别人看不到（记在 ADR 0244）。
@@ -30,8 +31,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 mod named;
+mod ranges;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use named::Named;
+#[cfg(target_arch = "x86_64")]
+pub(crate) use ranges::{claim as claim_windows, thread_ids};
 
 const SLOTS: usize = 128;
 /// 一个桶、一项的掩码有几个 64 位的字
@@ -47,18 +51,21 @@ const ENTRY_AT: usize = BUCKET_AT + BUCKETS * WORDS * 8;
 const ENTRY_WORDS: usize = 3 + WORDS;
 /// 有名字的对象（[`named`]）：头一页，后面一项一项
 const NAMED_AT: usize = ENTRY_AT + ENTRIES * ENTRY_WORDS * 8;
-pub(crate) const SIZE: usize = NAMED_AT + named::HEADER + named::NAMED * named::RECORD_WORDS * 8;
+/// 窗口句柄的段（[`ranges`]）：两页
+const RANGES_AT: usize = NAMED_AT + named::HEADER + named::NAMED * named::RECORD_WORDS * 8;
+pub(crate) const SIZE: usize = RANGES_AT + ranges::ROOM;
 /// 每个槽「写过哪几页」用几个 64 位的字
 const PAGE_WORDS: usize = 3;
 // 桶和文件记录是整页（4096 + 4096 × 16 + 16384 × 40 = 724992 个字节，177 页），每个槽的页图放得下 177 页、放得进头里；
-// 有名字的对象接在后面（4096 + 1024 × 592，149 页），不记页图，新占到槽的人一项项看（[`named`]）
+// 有名字的对象接在后面（4096 + 1024 × 592，149 页），再后面是窗口句柄的段（2 页），都不记页图，新占到槽的人一项项看
 const _: () = assert!(
     NAMED_AT.is_multiple_of(4096)
         && NAMED_AT == 724_992
         && NAMED_AT / 4096 <= PAGE_WORDS * 64
         && PAGES_AT + SLOTS * PAGE_WORDS * 8 <= BUCKET_AT
         && SIZE.is_multiple_of(4096)
-        && SIZE == 1_335_296
+        && RANGES_AT == 1_335_296
+        && SIZE == 1_343_488
 );
 
 /// OFD 锁用的字节，在文件尾以后（Mac 上文件尾以后照样能锁）：表锁一个，每个槽一个
@@ -344,6 +351,7 @@ impl Shared {
             }
         }
         self.forget_named(slot);
+        self.forget_ranges(slot);
     }
 
     /// 在表锁里：用过又空了的项能改回没用过的都改回去。表在盘上、几个进程一直用着，[`Self::tidy`] 只收拾后面挨着没用过的项，
@@ -730,6 +738,34 @@ mod tests {
         assert!(files.iter().all(|&id| !b.others_have(id, Kind::Section)));
         assert!(files.iter().all(|&id| !b.others_may_lock(id)));
         assert!(b.others_have((4, 4), Kind::Section));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// 窗口句柄的段：两个进程占到的不一样，拿着句柄问得到是谁的；没了的人的段给别人时高 16 位换了，旧句柄不会指着新窗口
+    #[test]
+    fn window_ranges_belong_to_one_process_at_a_time() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, a) = table("ranges");
+        let b = Shared::open(&path).unwrap();
+        let (first, second, third) = (a.claim_range().unwrap(), b.claim_range().unwrap(), a.claim_range().unwrap());
+        assert_eq!([first.block, second.block, third.block], [0, 1, 2]);
+        assert_eq!([first.uses, second.uses], [0, 0]);
+        let me = Some(std::process::id());
+        assert_eq!([0, 1, 2, 3].map(|block| a.range_owner(block)), [None, me, None, None]);
+        assert_eq!([0, 1, 2, 3].map(|block| b.range_owner(block)), [me, None, me, None]);
+        assert_eq!(b.range_owners(), [std::process::id()]);
+        assert_eq!(a.range_owner(base_nt::window::BLOCKS), None);
+        a.die();
+        // a 的槽没人拿着了：它的头一段给下一个来占的
+        let again = b.claim_range().unwrap();
+        assert_eq!(again.block, 0);
+        assert_ne!(again.uses, first.uses);
+        // 占到 a 那个槽的新进程不会把 a 剩下的那段当成自己的
+        let c = Shared::open(&path).unwrap();
+        assert!(c.slot().is_some());
+        assert_eq!([b.range_owner(2), c.range_owner(2)], [None, None]);
+        let last = c.claim_range().unwrap();
+        assert_eq!((last.block, last.uses == third.uses), (2, false));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

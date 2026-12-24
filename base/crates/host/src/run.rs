@@ -15,7 +15,7 @@ use crate::pages::MacPages;
 use crate::thread::{Process, Thread};
 use base_nt::handles::{Handle, HandleFlags, Opened};
 use base_nt::process::{self, mac_exit_code, ThisProcess};
-use base_nt::remote::{Answer, Parcel};
+use base_nt::remote::{Outcome, Parcel};
 use base_nt::start::Start;
 use base_nt::{Host, Object, Status};
 use base_pe::{Image, DIR_TLS, FILE_DLL};
@@ -114,7 +114,7 @@ impl crate::peer::Owner for Calls<Mac, Current> {
     fn peb(&self) -> u64 {
         self.this_process().peb
     }
-    fn run(&self, name: &str, parcel: Parcel, section: Option<Opened<Object<Mac>>>) -> (Status, Vec<Answer>) {
+    fn run(&self, name: &str, parcel: Parcel, section: Option<Opened<Object<Mac>>>) -> Outcome {
         self.run_for_another(name, parcel, section)
     }
 }
@@ -470,6 +470,8 @@ pub fn run_in_ntdll(
     let process: &'static Process = Box::leak(Box::new(process));
     calls.set_spawn(Box::new(move |new| crate::thread::spawn(process, init, thread_start, new)));
     calls.set_elsewhere(Box::new(crate::peer::Peers::default()));
+    calls.set_window_ranges(Box::new(crate::shared::claim_windows));
+    base_nt::thread::ids_from(crate::shared::thread_ids);
     // 子进程用同一个 ntdll.dll（ADR 0211）
     calls.set_process_spawn(Box::new(move |exe, mut launch, inheritable, into| {
         // `inheritable` 拿着这些对象，一直到子进程装好、自己也接过去了

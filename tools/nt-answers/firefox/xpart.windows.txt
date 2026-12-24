@@ -1,0 +1,32 @@
+答 XP/self_10_of_20 read=8000000d n=0 given=0 write=8000000d n=10
+答 XP/self_100_of_1ff read=8000000d n=0 given=0 write=8000000d n=100
+答 XP/self_100_of_200 read=8000000d n=0 given=0 write=8000000d n=100
+答 XP/self_100_of_201 read=8000000d n=0 given=0 write=8000000d n=100
+答 XP/self_100_of_400 read=8000000d n=0 given=0 write=8000000d n=100
+答 XP/self_800_of_1000 read=8000000d n=0 given=0 write=8000000d n=800
+答 XP/self_1000_of_1010 read=8000000d n=0 given=0 write=8000000d n=1000
+答 XP/self_1000_of_2000 read=8000000d n=0 given=0 write=8000000d n=1000
+答 XP/self_1800_of_2800 read=8000000d n=0 given=0 write=8000000d n=1800
+答 XP/self_3000_of_8000 read=8000000d n=0 given=0 write=8000000d n=3000
+答 XP/self_10000_of_18000 read=8000000d n=e000 given=e000 write=8000000d n=10000
+答 XP/self_12345_of_20000 read=8000000d n=e000 given=e000 write=8000000d n=12345
+答 XP/self_20000_of_20001 read=8000000d n=1c000 given=1c000 write=8000000d n=20000
+答 XP/self_half_buffer read=8000000d n=1000 write=8000000d n=0
+答 XP/self_hole read=8000000d n=0 write=8000000d n=2000
+答 XP/self_guard read=8000000d n=0 protect=104
+答 XP/child_10_of_20 read=8000000d n=0 given=0 write=8000000d n=10
+答 XP/child_100_of_1ff read=8000000d n=0 given=0 write=8000000d n=100
+答 XP/child_100_of_200 read=8000000d n=0 given=0 write=8000000d n=100
+答 XP/child_100_of_201 read=8000000d n=0 given=0 write=8000000d n=100
+答 XP/child_100_of_400 read=8000000d n=0 given=0 write=8000000d n=100
+答 XP/child_800_of_1000 read=8000000d n=0 given=0 write=8000000d n=800
+答 XP/child_1000_of_1010 read=8000000d n=0 given=0 write=8000000d n=1000
+答 XP/child_1000_of_2000 read=8000000d n=0 given=0 write=8000000d n=1000
+答 XP/child_1800_of_2800 read=8000000d n=0 given=0 write=8000000d n=1800
+答 XP/child_3000_of_8000 read=8000000d n=0 given=0 write=8000000d n=3000
+答 XP/child_10000_of_18000 read=8000000d n=e000 given=e000 write=8000000d n=10000
+答 XP/child_12345_of_20000 read=8000000d n=e000 given=e000 write=8000000d n=12345
+答 XP/child_20000_of_20001 read=8000000d n=1c000 given=1c000 write=8000000d n=20000
+答 XP/child_half_buffer read=8000000d n=1000 write=8000000d n=0
+答 XP/child_hole read=8000000d n=0 write=8000000d n=2000
+答 XP/child_guard read=8000000d n=0 protect=104

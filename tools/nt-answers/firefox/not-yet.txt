@@ -1,0 +1,17 @@
+# 和真 Windows 还不一样的，check.sh 比的时候跳过。一行一个：答案的名字、缘由
+XM/read_past 后面接着完全空闲的内存时真 Windows 给前面能读的那一页，我们整块不给（接着只预留的两边都不给）
+XM/read_past_w32 同上
+XM/flush_map 别的进程里没有文件的映射，真 Windows 答 C0000088，我们答成功
+XM/mapped_name NtQueryVirtualMemory 第 2 类还没做
+XW/class_style GetClassLong 还没做（自己的窗口也是）
+XW/class_wndproc 同上
+XW/class_atom 同上
+XW/text_length NtUserCallHwnd 的 GetWindowTextLength 还没做
+XW/get_dc 画别的进程的窗口还没做
+XW/registered 注册的消息、剪贴板格式、全局原子每个进程各一张表，号对不上（投递、发过去的时候照名字换）
+XW/format 同上
+XW/global_atom 同上
+XW/create_inside 在别的进程的窗口里建子窗口还没做
+XW/inside_rect 同上
+XW/set_parent 同上
+XW/parent_set_texts 借来的 user32 的 SetWindowText 对别的进程的窗口也发 WM_SETTEXT，真 Windows 不发、直接改字
