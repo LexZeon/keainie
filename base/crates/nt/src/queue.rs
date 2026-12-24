@@ -155,6 +155,10 @@ impl Look {
 
     /// GetMessage、PeekMessage 的过滤条件：消息号范围碰得到按键的看得到键盘，碰得到鼠标消息的看得到鼠标
     pub fn of_filter(filter: &Filter) -> Look {
+        // 消息循环平常就是这样取的，快一点
+        if (filter.first, filter.last, filter.kinds) == (0, 0, 0) {
+            return Look { some: true, all: filter.window == Window::Any };
+        }
         let reaches = |first: u32, last: u32| {
             (filter.first == 0 && filter.last == 0) || (filter.first <= last && first <= filter.last)
         };

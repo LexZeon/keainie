@@ -45,22 +45,21 @@ struct Acting {
 
 thread_local! {
     /// 做到窗口过程里面的时候是空的：窗口过程自己再发的消息不是这件事的一步
-    static ACTING: std::cell::Cell<Option<Acting>> = const { std::cell::Cell::new(None) };
+    static ACTING: std::cell::RefCell<Option<Acting>> = const { std::cell::RefCell::new(None) };
 }
 
 /// 接下来那条发给窗口过程的消息是正替别的线程做的这件事的最后一条，做完答 `answer`。自己的事什么也不做
 pub(super) fn last_message(answer: i64) {
-    if let Some(acting) = ACTING.take() {
-        ACTING.set(Some(Acting { last: Some(answer), ..acting }));
-    }
+    ACTING.with_borrow_mut(|acting| {
+        if let Some(acting) = acting {
+            acting.last = Some(answer);
+        }
+    });
 }
 
 /// 正替别的线程做的是哪一件；自己的事答 None
 pub(super) fn acting() -> Option<Arc<Letter>> {
-    let acting = ACTING.take()?;
-    let whole = acting.whole.clone();
-    ACTING.set(Some(acting));
-    Some(whole)
+    ACTING.with_borrow(|acting| acting.as_ref().map(|acting| acting.whole.clone()))
 }
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
@@ -206,9 +205,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         late.then_some(letter)
     }
 
-    /// 把消息交给窗口过程（[`Calls::run_procedure`]）。正替别的线程做一件事的，这一条单算一封信（[`Letter::step`]）：
-    /// ReplyMessage 答的是它，答过的照答的算，窗口过程后来返回的、带回来的（WINDOWPOS 这些）都不算，答以前改的也不算
-    /// （`Window/thr_reply_move_edited`、`seam_reply_change`、`seam_reply_client`）
+    /// 把消息交给窗口过程（[`Calls::run_procedure`]）；正替别的线程做一件事的走 [`Calls::one_step`]
+    #[inline(always)]
     pub(super) fn call_procedure(
         &self,
         hwnd: u32,
@@ -218,9 +216,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         packed: &[u8],
         ansi: bool,
     ) -> Option<Answer> {
-        let Some(Acting { whole, last }) = ACTING.take() else {
+        if ACTING.with_borrow(Option::is_none) {
             return self.run_procedure(hwnd, message, wparam, lparam, packed, ansi);
-        };
+        }
+        self.one_step(hwnd, message, wparam, lparam, packed, ansi)
+    }
+
+    /// 正替别的线程做一件事，发给窗口过程的这一条单算一封信（[`Letter::step`]）：ReplyMessage 答的是它，答过的照答的算，
+    /// 窗口过程后来返回的、带回来的（WINDOWPOS 这些）都不算，答以前改的也不算（`Window/thr_reply_move_edited`、`seam_reply_change`、
+    /// `seam_reply_client`）
+    #[cold]
+    #[inline(never)]
+    fn one_step(&self, hwnd: u32, message: u32, wparam: u64, lparam: u64, packed: &[u8], ansi: bool) -> Option<Answer> {
+        let Acting { whole, last } = ACTING.take()?;
         let step = Arc::new(Letter::step(&whole, hwnd, message, last));
         // TEB 里的标志这时是整件事的，和刚开始的这一步一样；答过了才要写回去
         self.with_queue_left(|queue| queue.begin(step.clone()));

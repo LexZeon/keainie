@@ -4198,11 +4198,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 这条线程自己的队列，还没有的建一个。别的线程的不这么拿：没有的是线程已经没了，不替它再建
+    #[inline(always)]
     fn own_queue(queues: &mut std::collections::HashMap<u64, base_nt::queue::Queue>) -> &mut base_nt::queue::Queue {
         queues.entry(Self::thread_id()).or_insert_with(|| base_nt::queue::Queue::new(counter()))
     }
 
     /// 对这条线程自己的队列做 `f`（[`Calls::own_queue`]）。`f` 里不要再碰队列
+    #[inline(always)]
     fn with_own_queue<R>(&self, f: impl FnOnce(&mut base_nt::queue::Queue) -> R) -> R {
         f(Self::own_queue(&mut self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner)))
     }
