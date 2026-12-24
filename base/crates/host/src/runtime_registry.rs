@@ -14,6 +14,8 @@
 //!   DllRegisterServer（[`base_nt::registrar::registers_itself`]），头一回跑时另开一个底座进程，用运行时的 regsvr32 真的叫一遍，它结束时
 //!   把整个注册表摆成种子交回来（[`registered_for_real`]，二十几个 dll 一起 0.3 秒左右）。没跑成就先只用脚本的，没登记全的都记着，
 //!   以后启动再试（[`worth_another`]）：不然头一回机器忙、卡过一次，这个环境里的 PNG 就一直打不开。
+//! - windowscodecs.dll 自己登记的像素格式比真 Windows 少几十种，有它的先照真 Windows 的登记一遍（[`base_nt::wic`]），
+//!   叫不成它登记自己的时候图片照样读写得了。
 //! - 32 位的（`Wow6432Node`）还没做。
 
 use std::path::{Path, PathBuf};
@@ -97,6 +99,12 @@ pub fn build(system: &Path, user: &str, verbose: bool) -> (Vec<u8>, Count) {
                     }
                 }
             }
+        }
+    }
+    if system.join("windowscodecs.dll").exists() {
+        match base_nt::wic::steps() {
+            Some(steps) => tree.register(&steps),
+            None => count.failed += 1,
         }
     }
     (tree.to_bytes(), count)
@@ -417,7 +425,8 @@ fn seed_with(
         let (bytes, count) = build(system, user, verbose);
         return (Arc::from(bytes), Some(count));
     }
-    let identity = print.map(|print| format!("{print}\n{user}"));
+    // 底座自己写的那一份（图像组件）换了也要重跑
+    let identity = print.map(|print| format!("{print}\n{user}\n{:016x}", base_nt::wic::fingerprint()));
     let kept = identity.as_deref().and_then(|identity| Kept::read(cache, identity));
     let age = || std::fs::metadata(cache).and_then(|m| m.modified()).ok()?.elapsed().ok();
     let kept = match kept {
@@ -605,6 +614,21 @@ mod tests {
         });
         assert_eq!(seed, b"whole");
         assert_eq!(start(&|| panic!("不该再登记")), b"whole");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// 有 windowscodecs.dll 的才登记图像组件：PNG 解码器查得到
+    #[test]
+    fn image_components_come_with_windowscodecs() {
+        let folder = folder("wic");
+        assert_eq!(build(&folder, "S-1-5-21-1", false).0, registrar::Tree::new("S-1-5-21-1").to_bytes());
+        std::fs::write(folder.join("windowscodecs.dll"), b"x").unwrap();
+        let (bytes, count) = build(&folder, "S-1-5-21-1", false);
+        assert_eq!(count, Count::default());
+        let png: Vec<u8> = "{389EA17B-5078-4CDE-B6EF-25C15175C751}".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let text =
+            |b: &[u8]| b.windows(png.len()).any(|w| w == png) || String::from_utf8_lossy(b).contains("{389EA17B-");
+        assert!(text(&bytes));
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

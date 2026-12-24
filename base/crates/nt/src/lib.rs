@@ -97,6 +97,7 @@ pub mod uuids;
 pub mod view;
 pub mod wait;
 pub mod widen;
+pub mod wic;
 pub mod window;
 pub mod winstation;
 pub mod xform;
