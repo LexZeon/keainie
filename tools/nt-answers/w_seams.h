@@ -96,6 +96,11 @@ static LRESULT CALLBACK se_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
     if ((kinds & SE_ACTIVE) && (m == WM_SETFOCUS || m == WM_KILLFOCUS)) se_got(w, " %x", m);
     if ((kinds & SE_PAINT) && (m == WM_NCPAINT || m == WM_ERASEBKGND || m == WM_SYNCPAINT)) se_got(w, " %x", m);
     if (m == WM_KEYDOWN) se_got(w, " key");
+    if (m == WM_APP) {
+        se_got(w, " [in=%lx", InSendMessageEx(NULL));
+        se_got(w, " reply=%d", ReplyMessage(5));
+        se_got(w, " in=%lx]", InSendMessageEx(NULL));
+    }
     act = se_trap.act;
     if (act && w == se_trap.w && m == se_trap.m) {
         LRESULT answer;
@@ -367,6 +372,13 @@ static BOOL se_a_min(void) { return ShowWindow(se_w[1], SW_MINIMIZE); }
 static BOOL se_a_show_min(void) { return ShowWindow(se_w[1], SW_SHOWMINIMIZED); }
 static BOOL se_a_hide(void) { return ShowWindow(se_w[1], SW_HIDE); }
 static BOOL se_a_top(void) { return BringWindowToTop(se_w[1]); }
+static BOOL se_a_parent(void) { return SetParent(se_w[1], se_w[0]) != NULL; }
+static BOOL se_a_restore_async(void)
+{
+    ShowWindowAsync(se_w[1], SW_SHOWMINNOACTIVE);
+    se_settle();
+    return ShowWindowAsync(se_w[1], SW_RESTORE);
+}
 static BOOL se_a_placement(void)
 {
     WINDOWPLACEMENT p;
@@ -395,6 +407,7 @@ static void se_other_asks(const char *name, int command, int hidden, int with_b,
     se_command = command;
     if (!third) se_show2();
     else se_ask(&se_t3, command < 0 ? se_place2 : se_show2);
+    se_settle();
     se_note(" seen=%d iconic=%d", IsWindowVisible(se_w[1]), IsIconic(se_w[1]));
     se_look(name, key);
     se_end();
@@ -409,7 +422,11 @@ static void se_own(const char *name, int hidden, int with_b, int command)
         se_ask(&se_t2, se_make2b);
         se_ask(&se_t2, se_active2);
     }
-    se_watch(SE_ALL);
+    if (command == SW_RESTORE) {
+        se_command = SW_SHOWMINNOACTIVE;
+        se_ask(&se_t2, se_show2);
+    }
+    se_watch(command == SW_RESTORE ? SE_ACTIVE : SE_ALL);
     se_command = command;
     se_ask(&se_t2, command == -2 ? se_destroy2 : command < 0 ? se_place2 : se_show2);
     if (with_b && command == SW_HIDE) {
@@ -556,6 +573,20 @@ static LRESULT se_reply_slow(HWND w, WPARAM wp, LPARAM lp)
     return SE_GONE;
 }
 
+static void se_send2(void) { SendMessageW(se_w[1], WM_APP, 0, 0); }
+
+/* 答完了，还在里头的时候又来了第三条线程发的。摆窗口剩下的几条真 Windows 也嵌在这里头来（发的那条线程接着发），底座一条条接着做，不看 */
+static LRESULT se_reply_nested(HWND w, WPARAM wp, LPARAM lp)
+{
+    (void)wp;
+    (void)lp;
+    se_got(w, " reply=%d", ReplyMessage(77));
+    se_ask(&se_t3, se_send2);
+    se_got(w, " in=%lx", InSendMessageEx(NULL));
+    se_got(w, " again=%d", ReplyMessage(78));
+    return SE_GONE;
+}
+
 /* 答完再改 WINDOWPOS */
 static LRESULT se_reply_then_change(HWND w, WPARAM wp, LPARAM lp)
 {
@@ -596,13 +627,13 @@ static void se_replied(const char *name, int which, UINT m, se_action act)
 {
     RECT at;
     LONG_PTR r = 0;
-    se_begin(1);
+    se_begin(act == se_reply_nested ? 2 : 1);
     se_ask(&se_t2, which == 1 ? se_make2_hidden : se_make2);
     if (which == 4) {
         se_command = SW_MINIMIZE;
         se_ask(&se_t2, se_show2);
     }
-    se_watch(SE_PLACE);
+    se_watch(act == se_reply_nested ? 0 : SE_PLACE);
     se_arm(se_w[1], m, act);
     if (which == 1) r = ShowWindow(se_w[1], SW_SHOWNA) != 0;
     if (which == 2) r = SetWindowLongPtrW(se_w[1], GWL_STYLE, GetWindowLongPtrW(se_w[1], GWL_STYLE) | WS_CLIPCHILDREN);
@@ -672,7 +703,8 @@ static void se_embed(const char *name, int two, DWORD before, DWORD after, int p
     } else {
         w = se_w[3] = se_make(before, 200, NULL);
     }
-    se_watch(SE_PLACE);
+    /* 改完样式不等就换父窗口的，重算边框那件事插在换父窗口的哪一步前面，真 Windows 上几趟也不一样，只看最后 */
+    se_watch(two && !pump ? 0 : SE_PLACE);
     if (after) {
         SetWindowLongPtrW(w, GWL_STYLE, after);
         if (!two) se_measure("styled", w);
@@ -825,6 +857,7 @@ static void probe_seams(void)
     se_front_asks("front_placement", 0, 0, SE_ALL, se_a_placement, 0);
     se_front_asks("front_show_min", 1, 0, SE_ALL, se_a_show_min, 0);
     se_front_asks("front_restore", 0, 0, 0, se_a_restore, 0);
+    se_front_asks("front_parent", 0, 0, SE_ACTIVE, se_a_parent, 0); /* 样式还是重叠窗口的，嵌进去照样激活 */
     se_front_asks("front_top", 0, 0, SE_ALL | SE_TOP, se_a_top, 0);
     se_front_asks("front_hide", 0, 1, SE_ALL, se_a_hide, 0);
     se_front_asks("front_min", 0, 1, SE_ALL, se_a_min, 0);
@@ -832,12 +865,14 @@ static void probe_seams(void)
     se_front_asks("async_place", 0, 0, SE_ALL | SE_PAINT, se_a_place_async, 0);
     se_front_asks("async_show", 1, 0, SE_ALL | SE_PAINT, se_a_show_async, 0);
     se_front_asks("async_max", 0, 0, SE_ALL | SE_PAINT, se_a_max_async, 0);
+    se_front_asks("async_restore", 0, 0, 0, se_a_restore_async, 0);
     /* 后台线程动自己的 */
     se_own("own_show", 1, 0, SW_SHOW);
     se_own("own_place", 0, 0, -1);
     se_own("own_min", 0, 1, SW_MINIMIZE);
     se_own("own_hide", 0, 1, SW_HIDE);
     se_own("own_destroy", 0, 1, -2);
+    se_own("own_restore", 0, 0, SW_RESTORE);
     se_fresh = 1;
     se_own("own_fresh", 1, 0, SW_SHOW);
     se_own("own_fresh_place", 0, 0, -1);
@@ -892,6 +927,7 @@ static void probe_seams(void)
     se_replied("reply_show", 1, WM_SHOWWINDOW, se_reply_slow);
     se_replied("reply_style", 2, WM_STYLECHANGED, se_reply_slow);
     se_replied("reply_place", 3, WM_WINDOWPOSCHANGING, se_reply_slow);
+    se_replied("reply_nested", 3, WM_WINDOWPOSCHANGING, se_reply_nested);
     se_replied("reply_change", 3, WM_WINDOWPOSCHANGING, se_reply_then_change);
     se_replied("reply_client", 3, WM_NCCALCSIZE, se_reply_no);
     se_replied("reply_style_change", 2, WM_STYLECHANGING, se_reply_style_then_change);
