@@ -24,6 +24,7 @@ const ERROR_NOT_GUI_PROCESS: u32 = 1471;
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 这个进程闲下来过没有
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     pub(crate) fn idle(&self) -> &base_nt::idle::Idle {
         &self.idle
     }
