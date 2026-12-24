@@ -279,29 +279,93 @@ pub fn mono_ink(table: &[u32], p: u32, back: u32) -> u32 {
     }
 }
 
-/// 一串像素换成号码：一样的颜色只找一次
+/// 一串像素换成号码，答案和 [`nearest`] 一样。画一条线、涂一块只有几种颜色，一张图有几万种：头 [`Matcher::FEW`] 种一个个记着，
+/// 再多才备 [`Many`]
 #[derive(Debug)]
 pub struct Matcher<'a> {
     table: &'a [u32],
-    known: std::collections::HashMap<u32, u32>,
-    last: Option<(u32, u32)>,
+    last: (u32, u32),
+    few: Vec<(u32, u32)>,
+    many: Option<Box<Many>>,
 }
 
 impl<'a> Matcher<'a> {
+    const FEW: usize = 16;
+
     pub fn new(table: &'a [u32]) -> Matcher<'a> {
-        Matcher { table, known: std::collections::HashMap::new(), last: None }
+        Matcher { table, last: (Many::NONE, 0), few: Vec::new(), many: None }
     }
 
+    #[inline]
     pub fn index(&mut self, p: u32) -> u32 {
         let p = p & 0x00ff_ffff;
-        if let Some((color, index)) = self.last {
-            if color == p {
-                return index;
-            }
+        if self.last.0 != p {
+            self.last = (p, self.find(p));
         }
-        let index = *self.known.entry(p).or_insert_with(|| nearest(self.table, p));
-        self.last = Some((p, index));
+        self.last.1
+    }
+
+    fn find(&mut self, p: u32) -> u32 {
+        if let Some(many) = &mut self.many {
+            return many.index(p);
+        }
+        if let Some(&(_, index)) = self.few.iter().find(|(color, _)| *color == p) {
+            return index;
+        }
+        let index = nearest(self.table, p);
+        if self.few.len() < Self::FEW {
+            self.few.push((p, index));
+        } else if self.table.len() <= Many::MOST {
+            self.many = Some(Box::new(Many::new(self.table)));
+        }
         index
+    }
+}
+
+/// 颜色多的时候：找过的照颜色直接对号放着，撞上了就换成新的；没找过的整张表一起算，红、绿、蓝分开放，几项一起算得了
+#[derive(Debug)]
+struct Many {
+    channels: [[i32; Many::MOST]; 3],
+    kept: Vec<(u32, u32)>,
+}
+
+impl Many {
+    /// 8 位的最多这么多项
+    const MOST: usize = 256;
+    /// 不是哪种颜色（颜色只有 24 位）
+    const NONE: u32 = u32::MAX;
+    const SLOT_BITS: u32 = 12;
+
+    fn new(table: &[u32]) -> Many {
+        // 表里没有的那几项放得比哪种颜色都远
+        const FAR: i32 = 1 << 14;
+        let mut channels = [[FAR; Many::MOST]; 3];
+        for (list, shift) in channels.iter_mut().zip([16, 8, 0]) {
+            list.iter_mut().zip(table).for_each(|(v, color)| *v = (color >> shift & 0xff) as i32);
+        }
+        Many { channels, kept: vec![(Many::NONE, 0); 1 << Many::SLOT_BITS] }
+    }
+
+    fn index(&mut self, p: u32) -> u32 {
+        // 乘 2 的 32 次方除以黄金分割再取高几位：挨着的颜色分散到各处（Knuth《The Art of Computer Programming》第三卷 6.4 节的乘法散列）
+        let slot = (p.wrapping_mul(2_654_435_769) >> (32 - Many::SLOT_BITS)) as usize;
+        if self.kept[slot].0 != p {
+            self.kept[slot] = (p, self.nearest(p));
+        }
+        self.kept[slot].1
+    }
+
+    /// 同 [`nearest`]：一样近的给前面那个
+    fn nearest(&self, p: u32) -> u32 {
+        let [red, green, blue] = &self.channels;
+        let [r, g, b] = [16, 8, 0].map(|shift| (p >> shift & 0xff) as i32);
+        let mut far = [0i32; Many::MOST];
+        for i in 0..Many::MOST {
+            let (x, y, z) = (red[i] - r, green[i] - g, blue[i] - b);
+            far[i] = x * x + y * y + z * z;
+        }
+        let least = far.iter().fold(i32::MAX, |a, &b| a.min(b));
+        far.iter().position(|&v| v == least).unwrap_or(0) as u32
     }
 }
 
@@ -398,6 +462,29 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// 颜色少的、多的都和一个个找的答案一样：表里有几份一样的、不满 256 项的、空的也是
+    #[test]
+    fn a_matcher_answers_like_nearest() {
+        let mut seed = 99u32;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed
+        };
+        for size in [0usize, 1, 2, 16, 20, 200, 256, 300] {
+            // 几种颜色分量，免不了有一样的、一样近的
+            let table: Vec<u32> = (0..size).map(|_| next() & 0x00e0_e0e0).collect();
+            let mut matcher = Matcher::new(&table);
+            for i in 0..3000 {
+                let p = if i % 5 == 0 { table.get(i % 97).copied().unwrap_or(7) } else { next() >> (i % 9) };
+                assert_eq!(matcher.index(p), nearest(&table, p), "{size} 项的表找 {p:#x}");
+                assert_eq!(matcher.index(p), nearest(&table, p), "接着再问一回");
+            }
+            assert_eq!(matcher.many.is_some(), size <= Many::MOST, "找了这么多种，该换办法了");
         }
     }
 

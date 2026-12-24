@@ -98,22 +98,30 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if !self.memory.read(Self::dib_at(dib, row, 0) + from as u64, &mut line) {
                 line.fill(0);
             }
-            out.extend((skip..skip + width).map(|x| dib::index_at(dib.bpp, &line, x)));
+            if dib.bpp == 8 {
+                out.extend(line.iter().map(|&number| u32::from(number)));
+            } else {
+                out.extend((skip..skip + width).map(|x| dib::index_at(dib.bpp, &line, x)));
+            }
         }
     }
 
-    /// 号码写回 `r`，一行行从上往下；一个字节里别的像素照内存里现在的。读不到的行不写
+    /// 号码写回 `r`，一行行从上往下；一个字节里别的像素照内存里现在的
     pub(super) fn put_numbers(&self, dib: &Dib, r: Rect, numbers: &[u32]) {
         let width = r.width().max(0) as usize;
         let (from, bytes, skip) = dib::bytes_of(dib.bpp, r.left.max(0) as usize, width);
         let mut line = vec![0u8; bytes];
         for (n, row) in (r.top..r.bottom).enumerate() {
             let at = Self::dib_at(dib, row, 0) + from as u64;
-            if !self.memory.read(at, &mut line) {
+            let fresh = &numbers[n * width..n * width + width];
+            if dib.bpp == 8 {
+                line.iter_mut().zip(fresh).for_each(|(b, &number)| *b = number as u8);
+            } else if self.memory.read(at, &mut line) {
+                for (i, &number) in fresh.iter().enumerate() {
+                    dib::put_index(dib.bpp, &mut line, skip + i, number);
+                }
+            } else {
                 continue;
-            }
-            for (i, &number) in numbers[n * width..n * width + width].iter().enumerate() {
-                dib::put_index(dib.bpp, &mut line, skip + i, number);
             }
             self.memory.write(at, &line);
         }
