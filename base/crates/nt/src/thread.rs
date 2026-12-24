@@ -60,8 +60,8 @@ pub struct Thread {
     alert: crate::alert::Alert,
     /// 排给这条线程的调用（NtQueueApcThread）
     apcs: crate::apc::Queue,
-    /// 这条线程登记的、等注册表的键变的事件（[`Thread::watches`]）
-    watching: Mutex<Vec<(std::sync::Weak<crate::registry::Key>, std::sync::Weak<crate::Event>)>>,
+    /// 这条线程在哪几把键上登记过监看（[`Thread::watches`]）
+    watching: Mutex<Vec<std::sync::Weak<crate::registry::Key>>>,
     /// 什么时候建的（Windows 的系统时间，查线程第 1 类，文档「GetThreadTimes」）
     created: u64,
     /// 线程名（第 38 类，文档「SetThreadDescription」）
@@ -387,8 +387,8 @@ impl Thread {
         }
         crate::power::forget(self.id);
         let watching = std::mem::take(&mut *self.watching.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
-        for (key, event) in watching.iter().filter_map(|(k, e)| k.upgrade().zip(e.upgrade())) {
-            key.abandoned(&event);
+        for key in watching.iter().filter_map(std::sync::Weak::upgrade) {
+            key.abandoned(self.id);
         }
         {
             let mut state = self.state();
@@ -405,13 +405,13 @@ impl Thread {
     pub(crate) fn owns(&self, mutant: std::sync::Weak<crate::Mutant>) {
         self.state().owned.push(mutant);
     }
-    /// 等着键 `key` 变的 `event` 是这条线程登记的：结束时要响（[`crate::registry::Key::abandoned`]）
-    pub fn watches(&self, key: &Arc<crate::registry::Key>, event: &Arc<crate::Event>) {
+    /// 这条线程在键 `key` 上登记了监看（[`crate::registry::OpenKey::watch`] 的 `owner` 是它）：结束时还等着的要响
+    /// （[`crate::registry::Key::abandoned`]）
+    pub fn watches(&self, key: &Arc<crate::registry::Key>) {
         let mut watching = self.watching.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let new = (Arc::downgrade(key), Arc::downgrade(event));
-        // 同一个事件反复登记的只记一回；没了的顺手扔掉
-        watching
-            .retain(|(k, e)| k.strong_count() != 0 && e.strong_count() != 0 && !(k.ptr_eq(&new.0) && e.ptr_eq(&new.1)));
+        let new = Arc::downgrade(key);
+        // 一把键只记一回；没了的顺手扔掉
+        watching.retain(|k| k.strong_count() != 0 && !k.ptr_eq(&new));
         watching.push(new);
     }
     /// 放完了一个互斥体：不记了
@@ -656,6 +656,35 @@ mod tests {
         thread.ended_elsewhere(0x2345_6700);
         thread.ended_elsewhere(7);
         assert_eq!(thread.exit_code(), Some(0x2345_6700));
+    }
+
+    /// 登记过监看的线程结束：还等着的那份响（Window/notify_thread）；同一把键登记多少回只记一回，键没了的扔掉
+    #[test]
+    fn an_ending_thread_rings_what_it_watches() {
+        use crate::registry::{OpenKey, Registry, REG_NOTIFY_CHANGE_LAST_SET};
+        let wide = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+        let registry = Registry::new("S-1-5-21-0-0-0-1000");
+        let make = |name: &str| {
+            let path = wide(&format!("\\Registry\\Machine\\Software\\{name}"));
+            registry.create(None, &path, &[], 0, 0).unwrap().0
+        };
+        let (gone, kept) = (make("gone"), make("kept"));
+        let (me, other) = (Thread::new(0), Thread::new(0));
+        let open = OpenKey::new(kept.clone());
+        let (mine, others) = (Arc::new(crate::Event::new(false, false)), Arc::new(crate::Event::new(false, false)));
+        me.watches(&gone);
+        gone.delete().unwrap();
+        drop(gone);
+        for _ in 0..3 {
+            open.watch(Some(me.id()), REG_NOTIFY_CHANGE_LAST_SET, false, mine.clone()).unwrap();
+            me.watches(&kept);
+        }
+        open.watch(Some(other.id()), REG_NOTIFY_CHANGE_LAST_SET, false, others.clone()).unwrap();
+        other.watches(&kept);
+        assert_eq!(me.watching.lock().unwrap().len(), 1);
+        me.started();
+        me.exit(0);
+        assert_eq!((mine.is_set(), others.is_set()), (true, false));
     }
 
     #[test]

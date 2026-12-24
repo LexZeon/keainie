@@ -10,6 +10,7 @@
 //! 「Registry Key Security and Access Rights」，和 tools/nt-answers/probe.c 的 `q_registry`（题名 NtOpenKey/、NtCreateKey/、
 //! NtSetValueKey/、NtQueryValueKey/）、`q_open_key_ex`（NtOpenKeyEx/）两组题，题目名写在规则旁边。
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use crate::handles::{Handle, Handles, Opened};
@@ -125,26 +126,45 @@ pub const REG_NOTIFY_THREAD_AGNOSTIC: u32 = 0x1000_0000;
 const NOTIFY_FILTERS: u32 =
     REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_ATTRIBUTES | REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_CHANGE_SECURITY;
 
-/// 从一个句柄监看这把键（文档「RegNotifyChangeKeyValue」）。等什么、下面的算不算照这个句柄头一回要的，后来再要的改不了；
+/// 从一次打开（[`OpenKey`]）监看这把键（文档「RegNotifyChangeKeyValue」）。等什么、下面的算不算照这次打开头一回要的，后来再要的改不了；
 /// 每回等响一次就没了，没人等着时变的记着，下一回一要就响（真 Windows 的 Window/notify_name、notify_value、notify_tree、notify_close）
 #[derive(Debug)]
 struct Watch {
-    /// 从哪个句柄等的：那个句柄关了，等着的都响（[`Key::closed`]）
-    handle: Handle,
+    /// 从哪一次打开等的（[`OpenKey::id`]）
+    open: u64,
     filter: u32,
     /// 下面的键变了也算
     tree: bool,
-    /// 等着的
-    events: Vec<Arc<crate::Event>>,
+    waiting: Vec<Waiting>,
     /// 没人等着时变过
     changed: bool,
 }
 
+/// 登记了、还等着的一份
+#[derive(Debug)]
+struct Waiting {
+    /// 登记它的线程（线程号），那条线程结束了这一份也响；跟线程没关系的是 None
+    owner: Option<u64>,
+    event: Arc<crate::Event>,
+}
+
 impl Watch {
     /// 变了：等着的拿出来（放开锁再触发），没人等着就记下
-    fn fire(&mut self) -> Vec<Arc<crate::Event>> {
-        self.changed = self.events.is_empty();
-        std::mem::take(&mut self.events)
+    fn fire(&mut self) -> Vec<Waiting> {
+        self.changed = self.waiting.is_empty();
+        std::mem::take(&mut self.waiting)
+    }
+}
+
+impl State {
+    /// 放进一个值，有这个名字的（不分大小写）换掉。答变没变：类型、数据都一样的不算，名字的大小写也不换
+    fn put(&mut self, value: Value) -> bool {
+        match self.values.iter_mut().find(|v| same_name(&v.name, &value.name)) {
+            Some(old) if old.kind == value.kind && old.data == value.data => return false,
+            Some(old) => *old = value,
+            None => self.values.push(value),
+        }
+        true
     }
 }
 
@@ -282,9 +302,75 @@ fn fire(key: &mut State, which: impl Fn(&Watch) -> bool) -> Option<Arc<Key>> {
     key.parent.upgrade()
 }
 
-fn ring(events: &[Arc<crate::Event>]) {
-    for event in events {
-        event.set();
+fn ring(waiting: &[Waiting]) {
+    for one in waiting {
+        one.event.set();
+    }
+}
+
+/// 打开一次键得到的：句柄指着它，复制出来的句柄指着同一个，另打开一次是另一个（真 Windows 2025 的 CompareObjectHandles
+/// 这么说，NtQueryObject 的句柄个数也是，tools/ask-windows 问的）。监看记在它身上，不记句柄的数：数会重用，低两位程序拿去
+/// 做记号（NtClose/low_bits）。最后一个句柄关了它就没了，还等着的响（Window/notify_close、notify_duplicate）；
+/// 复制出来的还开着就接着等，条件、记着的变化几个句柄共用（也问过）
+#[derive(Debug)]
+pub struct OpenKey {
+    key: Arc<Key>,
+    /// 第几次打开，不会重
+    id: u64,
+}
+
+impl OpenKey {
+    pub fn new(key: Arc<Key>) -> OpenKey {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        OpenKey { key, id: NEXT.fetch_add(1, Ordering::Relaxed) }
+    }
+
+    pub fn key(&self) -> &Arc<Key> {
+        &self.key
+    }
+
+    /// 等这把键变（`NtNotifyChangeKey`，[`Watch`]）：`filter` 是等什么，`tree` 是下面的键也算，变了就触发 `event`。
+    /// `owner` 是登记的线程，它结束时叫 [`Key::abandoned`]；跟线程没关系的给 None。
+    /// 事件先复原：手动重置的反复拿来等，不会一登记就响（Window/notify_manual）。同一条线程拿同一个事件反复登记的只留一份，
+    /// 不然一直不变就一直涨；别的线程登记的各算各的。真 Windows 一份份触发（登记两回，两条线程等同一个自动重置的事件都醒）；
+    /// 底座的事件连着触发两下只醒一条，少记一份看不出差别。
+    /// 有不认识的位：C000000D；一样也没等的收下（Window/notify_bad）。键删了：C000017C（没问过）
+    pub fn watch(&self, owner: Option<u64>, filter: u32, tree: bool, event: Arc<crate::Event>) -> Result<(), Status> {
+        let filter = filter & !REG_NOTIFY_THREAD_AGNOSTIC;
+        if filter & !NOTIFY_FILTERS != 0 {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let now = {
+            let mut me = lock(&self.key);
+            if me.deleted {
+                return Err(Status::KEY_DELETED);
+            }
+            let at = me.watches.iter().position(|watch| watch.open == self.id).unwrap_or_else(|| {
+                me.watches.push(Watch { open: self.id, filter, tree, waiting: Vec::new(), changed: false });
+                me.watches.len() - 1
+            });
+            let watch = &mut me.watches[at];
+            event.reset();
+            if !watch.waiting.iter().any(|one| one.owner == owner && Arc::ptr_eq(&one.event, &event)) {
+                watch.waiting.push(Waiting { owner, event });
+            }
+            if watch.changed {
+                watch.fire()
+            } else {
+                Vec::new()
+            }
+        };
+        ring(&now);
+        Ok(())
+    }
+}
+
+/// 最后一个句柄关了（正用着它的调用也做完了）：从它等着的都响，不再监看
+impl Drop for OpenKey {
+    fn drop(&mut self) {
+        // 不碰种子：没用到的键不为了关它展开
+        let gone: Vec<Watch> = raw_lock(&self.key).watches.extract_if(.., |watch| watch.open == self.id).collect();
+        gone.iter().for_each(|watch| ring(&watch.waiting));
     }
 }
 
@@ -366,54 +452,14 @@ impl Key {
         Ok(())
     }
 
-    /// 等这把键变（`NtNotifyChangeKey`，[`Watch`]）：`filter` 是等什么，`tree` 是下面的键也算，变了就触发 `event`。
-    /// 事件先复原：手动重置的反复拿来等，不会一登记就响（Window/notify_manual）。有不认识的位：C000000D；一样也没等的收下（Window/notify_bad）。键删了：C000017C（没问过）
-    pub fn watch(&self, handle: Handle, filter: u32, tree: bool, event: Arc<crate::Event>) -> Result<(), Status> {
-        let filter = filter & !REG_NOTIFY_THREAD_AGNOSTIC;
-        if filter & !NOTIFY_FILTERS != 0 {
-            return Err(Status::INVALID_PARAMETER);
-        }
-        let now = {
-            let mut me = lock(self);
-            if me.deleted {
-                return Err(Status::KEY_DELETED);
-            }
-            let at = me.watches.iter().position(|watch| watch.handle == handle).unwrap_or_else(|| {
-                me.watches.push(Watch { handle, filter, tree, events: Vec::new(), changed: false });
-                me.watches.len() - 1
-            });
-            let watch = &mut me.watches[at];
-            event.reset();
-            watch.events.push(event);
-            if watch.changed {
-                watch.fire()
-            } else {
-                Vec::new()
-            }
-        };
-        ring(&now);
-        Ok(())
-    }
-
-    /// 句柄 `handle` 关了：从它等着的都响，不再监看
-    pub fn closed(&self, handle: Handle) {
-        let gone: Vec<Watch> = lock(self).watches.extract_if(.., |watch| watch.handle == handle).collect();
-        gone.iter().for_each(|watch| ring(&watch.events));
-    }
-
-    /// 登记 `event` 的线程结束了：还等着的响
-    pub fn abandoned(&self, event: &Arc<crate::Event>) {
-        let mut waiting = false;
+    /// 线程 `owner`（线程号）结束了：它登记的、还等着的响。拿着同一个事件的别的登记接着等：别的线程登记的、跟线程没关系的
+    /// （Window/notify_thread；几份混在一起的也问过真 Windows 2025）
+    pub fn abandoned(&self, owner: u64) {
+        let mut gone = Vec::new();
         for watch in &mut lock(self).watches {
-            watch.events.retain(|e| {
-                let it = Arc::ptr_eq(e, event);
-                waiting |= it;
-                !it
-            });
+            gone.extend(watch.waiting.extract_if(.., |one| one.owner == Some(owner)));
         }
-        if waiting {
-            event.set();
-        }
+        ring(&gone);
     }
 
     /// 这把键的 `what` 变了：等它的响，等它上面哪把键、连下面一起等的也响。不能拿着哪把键的锁叫：一次只锁一把
@@ -455,14 +501,22 @@ impl Key {
         if me.deleted {
             return Err(Status::KEY_DELETED);
         }
-        let value = Value { name: name.to_vec(), kind, data: data.to_vec() };
-        match me.values.iter_mut().find(|v| same_name(&v.name, name)) {
-            Some(old) if old.kind == kind && old.data == data => return Ok(false),
-            Some(old) => *old = value,
-            None => me.values.push(value),
+        let changed = me.put(Value { name: name.to_vec(), kind, data: data.to_vec() });
+        if changed {
+            me.written = now();
         }
-        me.written = now();
-        Ok(true)
+        Ok(changed)
+    }
+
+    /// 底座自己往里填的值（名字、类型、数据），比如登记字体的键头一回打开时才填的那几百条：不是谁写了注册表，
+    /// 监看的不响、修改时间不动（问过真 Windows 2025：打开字体键，监看上一层的不响、列出来的修改时间一样）
+    pub fn fill(&self, values: Vec<(Vec<u16>, u32, Vec<u8>)>) {
+        let mut me = lock(self);
+        if !me.deleted {
+            values.into_iter().for_each(|(name, kind, data)| {
+                me.put(Value { name, kind, data });
+            });
+        }
     }
 
     /// `NtQueryValueKey`：先看查什么（不认识的 C000000D，NtQueryValueKey/bad_class），再找值（没有 C0000034，/missing）。
@@ -810,9 +864,14 @@ pub fn check_open_options(options: u32) -> Result<(), Status> {
 /// 句柄指着的键，要有 `need` 这些权限（不够 C0000022，文档「Registry Key Security and Access Rights」，没问过）；
 /// 不是键 C0000024。
 pub fn key_of<H: Host>(handles: &Handles<Object<H>>, handle: Handle, need: u32) -> Result<Arc<Key>, Status> {
+    open_key_of(handles, handle, need).map(|open| Arc::clone(open.key()))
+}
+
+/// 同 [`key_of`]，要的是那一次打开。拿着它的时候句柄关了也不算关完，用完就丢，别拿着它等
+pub fn open_key_of<H: Host>(handles: &Handles<Object<H>>, handle: Handle, need: u32) -> Result<Arc<OpenKey>, Status> {
     match handles.get(handle)? {
         Opened { object: Object::Key(_), access } if access & need != need => Err(Status::ACCESS_DENIED),
-        Opened { object: Object::Key(key), .. } => Ok(key),
+        Opened { object: Object::Key(open), .. } => Ok(open),
         _ => Err(Status::OBJECT_TYPE_MISMATCH),
     }
 }
@@ -1008,7 +1067,7 @@ mod tests {
         assert_eq!(specific_access(KEY_ALL_ACCESS | 0x200), KEY_ALL_ACCESS);
     }
 
-    /// 真 Windows 的 Window/notify_*：条件照这个句柄头一回的，没人等的时候变的记着、下一次等马上响，句柄关了等着的响
+    /// 真 Windows 的 Window/notify_*：条件照这次打开头一回的，没人等的时候变的记着、下一次等马上响，句柄关了等着的响
     #[test]
     fn watches_follow_windows() {
         let r = Registry::new(USER);
@@ -1017,51 +1076,139 @@ mod tests {
             |under: &Arc<Key>, name: &str| r.create(Some(under), &wide(name), &[], 0, REG_OPTION_VOLATILE).unwrap().0;
         let k = make(&software, "KeainieWatch");
         let sub = make(&k, "sub");
-        let wait = |handle: Handle, filter: u32, tree: bool| {
+        let open = || OpenKey::new(k.clone());
+        let wait = |from: &OpenKey, filter: u32, tree: bool| {
             let event = Arc::new(crate::Event::new(false, false));
-            k.watch(handle, filter, tree, event.clone()).unwrap();
+            from.watch(None, filter, tree, event.clone()).unwrap();
             event
         };
+        let first = open();
         // 只等名字：改值不响，多一把键响；响过一次就完了
-        let e = wait(4, REG_NOTIFY_CHANGE_NAME, false);
+        let e = wait(&first, REG_NOTIFY_CHANGE_NAME, false);
         k.set_value(&wide("v"), 4, &[0; 4]).unwrap();
         assert!(!e.is_set());
         make(&k, "another");
         assert!(e.is_set());
-        // 写的和原来一模一样的不算变：不响，也不换名字的大小写
-        let e = wait(20, REG_NOTIFY_CHANGE_LAST_SET, false);
+        // 写的和原来一模一样的不算变：不响，不动修改时间，也不换名字的大小写
+        let second = open();
+        let e = wait(&second, REG_NOTIFY_CHANGE_LAST_SET, false);
+        lock(&k).written = 7;
         k.set_value(&wide("V"), 4, &[0; 4]).unwrap();
         assert!(!e.is_set() && lock(&k).values[0].name == wide("v"));
+        assert_eq!(lock(&k).written, 7);
         k.set_value(&wide("v"), 3, &[0; 4]).unwrap();
         assert!(e.is_set());
         // 没人等着时又变了：下一次等马上响，再等就不响了；条件还是头一回的，这回给的不算
         make(&k, "third");
-        assert!(wait(4, REG_NOTIFY_CHANGE_NAME, false).is_set());
-        let e = wait(4, REG_NOTIFY_CHANGE_LAST_SET, false);
+        assert!(wait(&first, REG_NOTIFY_CHANGE_NAME, false).is_set());
+        let e = wait(&first, REG_NOTIFY_CHANGE_LAST_SET, false);
         k.set_value(&wide("v"), 4, &[1; 4]).unwrap();
         assert!(!e.is_set());
-        // 别的句柄自己一份；下面的键变了，只有连下面一起等的响
-        let (flat, tree) = (wait(8, REG_NOTIFY_CHANGE_LAST_SET, false), wait(12, REG_NOTIFY_CHANGE_LAST_SET, true));
+        // 另打开一次的自己一份；下面的键变了，只有连下面一起等的响
+        let (alone, above) = (open(), open());
+        let flat = wait(&alone, REG_NOTIFY_CHANGE_LAST_SET, false);
+        let tree = wait(&above, REG_NOTIFY_CHANGE_LAST_SET, true);
         sub.set_value(&wide("v"), 4, &[2; 4]).unwrap();
         assert_eq!((flat.is_set(), tree.is_set()), (false, true));
-        k.closed(8);
+        drop(alone);
         assert!(flat.is_set() && !e.is_set());
+        assert_eq!(lock(&k).watches.len(), 3, "关了的不留在键上");
         // 给的事件先复原，再看有没有记着的
         let manual = Arc::new(crate::Event::new(true, true));
-        k.watch(28, REG_NOTIFY_CHANGE_NAME, false, manual.clone()).unwrap();
+        let third = open();
+        third.watch(Some(8), REG_NOTIFY_CHANGE_NAME, false, manual.clone()).unwrap();
         assert!(!manual.is_set());
         // 登记的线程结束了：还等着的响，响过的不再响
-        k.abandoned(&manual);
+        k.abandoned(8);
         assert!(manual.is_set());
         manual.reset();
-        k.abandoned(&manual);
+        k.abandoned(8);
         make(&k, "fourth");
         assert!(!manual.is_set());
         // 一样也不等的收下，不认识的不收
-        assert!(!wait(16, 0, false).is_set());
+        assert!(!wait(&open(), 0, false).is_set());
         let event = || Arc::new(crate::Event::new(false, false));
-        assert_eq!(k.watch(20, 0x100, false, event()), Err(Status::INVALID_PARAMETER));
+        assert_eq!(open().watch(None, 0x100, false, event()), Err(Status::INVALID_PARAMETER));
         k.delete_tree().unwrap();
-        assert_eq!(k.watch(24, REG_NOTIFY_CHANGE_NAME, false, event()), Err(Status::KEY_DELETED));
+        assert_eq!(open().watch(None, REG_NOTIFY_CHANGE_NAME, false, event()), Err(Status::KEY_DELETED));
+    }
+
+    /// 几条线程拿同一个事件登记（问过真 Windows 2025）：结束的线程只带走自己那份还等着的，响过的、别的线程登记的、
+    /// 跟线程没关系的都不算它的
+    #[test]
+    fn an_ending_thread_takes_only_its_own() {
+        let r = Registry::new(USER);
+        let k = r.create(None, &wide("\\Registry\\Machine\\Software\\K"), &[], 0, 0).unwrap().0;
+        let open = OpenKey::new(k.clone());
+        let event = Arc::new(crate::Event::new(true, false));
+        let mut data = 0u32;
+        let mut change = || {
+            data += 1;
+            k.set_value(&wide("v"), 4, &data.to_le_bytes()).unwrap();
+        };
+        // 头一条线程的那份响过没有、后来那份是谁的（没有是跟线程没关系）
+        for (fired, later) in [(true, Some(8)), (true, None), (false, Some(8)), (false, None)] {
+            open.watch(Some(4), REG_NOTIFY_CHANGE_LAST_SET, false, event.clone()).unwrap();
+            if fired {
+                change();
+                assert!(event.take());
+            }
+            open.watch(later, REG_NOTIFY_CHANGE_LAST_SET, false, event.clone()).unwrap();
+            k.abandoned(4);
+            assert_eq!(event.take(), !fired, "{fired} {later:?}");
+            change();
+            assert!(event.take(), "后来那份还在等：{fired} {later:?}");
+        }
+    }
+
+    /// 同一条线程拿同一个事件反复登记、一直没变：只留一份；别的线程的另算一份
+    #[test]
+    fn waiting_again_with_the_same_event_does_not_pile_up() {
+        let r = Registry::new(USER);
+        let k = r.create(None, &wide("\\Registry\\Machine\\Software\\K"), &[], 0, 0).unwrap().0;
+        let open = OpenKey::new(k.clone());
+        let event = Arc::new(crate::Event::new(true, false));
+        for owner in [Some(4), Some(8), None] {
+            for _ in 0..100 {
+                open.watch(owner, REG_NOTIFY_CHANGE_LAST_SET, false, event.clone()).unwrap();
+            }
+        }
+        let other = Arc::new(crate::Event::new(true, false));
+        open.watch(None, REG_NOTIFY_CHANGE_LAST_SET, false, other.clone()).unwrap();
+        assert_eq!(lock(&k).watches[0].waiting.len(), 4);
+        k.set_value(&wide("v"), 4, &[0; 4]).unwrap();
+        assert!(event.take() && other.take());
+        assert!(lock(&k).watches[0].waiting.is_empty());
+    }
+
+    /// 底座自己填的值：读得到，可是监看的不响、没人等时也不记着、修改时间不动；已经有的换成新的
+    #[test]
+    fn filling_is_not_a_change() {
+        let r = Registry::new(USER);
+        r.create_fonts_key();
+        assert!(open(&r, None, FONTS_KEY).is_err(), "上几层没有就不建");
+        let (above, _) = r.create(None, &wide("\\Registry\\Machine\\Software\\K"), &[], 0, 0).unwrap();
+        let (k, _) = r.create(Some(&above), &wide("Fonts"), &[], 0, 0).unwrap();
+        k.set_value(&wide("a"), 1, &[1]).unwrap();
+        lock(&k).written = 5;
+        let from = OpenKey::new(above.clone());
+        let event = Arc::new(crate::Event::new(true, false));
+        from.watch(None, REG_NOTIFY_CHANGE_LAST_SET, true, event.clone()).unwrap();
+        k.fill(vec![(wide("A"), 1, vec![2]), (wide("b"), 1, vec![3])]);
+        assert!(!event.is_set());
+        let (written, values) = {
+            let me = lock(&k);
+            (me.written, me.values.len())
+        };
+        assert_eq!((written, values), (5, 2));
+        assert_eq!(k.query_value(&wide("a"), 2).unwrap().bytes[12..], [2]);
+        k.set_value(&wide("b"), 1, &[4]).unwrap();
+        assert!(event.take(), "程序真写的响");
+        k.fill(vec![(wide("c"), 1, vec![5])]);
+        from.watch(None, REG_NOTIFY_CHANGE_LAST_SET, true, event.clone()).unwrap();
+        assert!(!event.is_set(), "没人等着时填的也不记");
+        k.delete().unwrap();
+        k.fill(vec![(wide("d"), 1, vec![6])]);
+        assert_eq!(lock(&k).values.len(), 3);
     }
 }

@@ -1045,14 +1045,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     fn close(&self, a: &Arguments) -> Status {
-        let handle = a.handle(0);
-        // 键的句柄关了，从它等的通知要响（文档「RegNotifyChangeKeyValue」）
-        let key = registry::key_of(&self.handles, handle, 0).ok();
-        let status = self.handles.close(handle);
-        if let Some(key) = key.filter(|_| status == Status::SUCCESS) {
-            key.closed(handle);
-        }
-        status
+        self.handles.close(a.handle(0))
     }
 
     /// 文档「ZwAllocateVirtualMemory」的 6 个参数：进程、地址放在哪、上限、大小放在哪、做什么、保护。
@@ -1427,11 +1420,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if target != 0 && !self.memory.can_write(target, 8) {
             return Status::ACCESS_VIOLATION;
         }
-        // 连原来的一起关的：那是一把键的话，等它变的要响（同 NtClose，[`registry::Key::closed`]）
-        let source = a.handle(1);
-        let watched = (a.get(6) as u32 & base_nt::duplicate::DUPLICATE_CLOSE_SOURCE != 0)
-            .then(|| registry::key_of(&self.handles, source, 0).ok())
-            .flatten();
         let done = base_nt::duplicate::duplicate(
             &self.handles,
             a.handle(0),
@@ -1441,12 +1429,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             a.get(5) as u32,
             a.get(6) as u32,
         );
-        if let Some(key) = watched {
-            // 关不掉的（保护着的）还在；新的那个可能正好落在空出来的同一个号上
-            if done == Ok(source) || self.handles.get(source).is_err() {
-                key.closed(source);
-            }
-        }
         if target != 0 {
             self.memory.write(target, &done.unwrap_or(0).to_ne_bytes());
         }
@@ -1554,10 +1536,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         ONCE.call_once(|| {
             let wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
-            for (name, file) in crate::fonts::registered() {
-                let data: Vec<u8> = wide(&file).into_iter().chain([0]).flat_map(u16::to_le_bytes).collect();
-                let _ = key.set_value(&wide(&name), REG_SZ, &data);
-            }
+            let value = |(name, file): (String, String)| {
+                let data = wide(&file).into_iter().chain([0]).flat_map(u16::to_le_bytes).collect();
+                (wide(&name), REG_SZ, data)
+            };
+            key.fill(crate::fonts::registered().into_iter().map(value).collect());
         });
     }
     /// 键的 OBJECT_ATTRIBUTES：整个是空的 C0000005（NtOpenKeyEx/null_attributes，和打开目录的 C000000D 不一样）；
@@ -1575,7 +1558,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
     fn put_key(&self, at: u64, key: Arc<Key>, access: u32, flags: u32) {
         let flags = HandleFlags::from_attributes(flags);
-        let handle = self.handles.insert_with(Object::Key(key), registry::specific_access(access), flags, None);
+        let open = Object::Key(Arc::new(registry::OpenKey::new(key)));
+        let handle = self.handles.insert_with(open, registry::specific_access(access), flags, None);
         self.memory.write(at, &handle.to_ne_bytes());
     }
     /// 文档「ZwSetValueKey」的 6 个参数：键、值的名字（UNICODE_STRING）、序号（不用）、类型、数据、多长。要 KEY_SET_VALUE。
