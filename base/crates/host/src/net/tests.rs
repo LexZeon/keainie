@@ -220,6 +220,23 @@ fn a_poll_waits_for_the_first_thing_and_times_out() {
     assert!(client.state().polls.is_empty(), "完了的不留着");
 }
 
+/// 登记到一半就完了的一次 poll，不能留在后面的套接字上
+#[test]
+fn a_poll_over_before_it_joined_leaves_nothing_behind() {
+    let ((a, b), (c, d)) = (pair(), pair());
+    let watched = [&a, &b, &c, &d, &a].map(|s| (0x44, flag::READ, s.socket.clone())).to_vec();
+    for over in [false, true] {
+        let mut call = Call::new(0);
+        let poll = Arc::new(poll::Poll::over(watched.clone(), (!over).then(|| call.request())));
+        poll.join();
+        for socket in [&a, &b, &c, &d] {
+            assert_eq!(socket.state().polls.len(), usize::from(!over));
+        }
+        poll.time_out();
+        assert!([&a, &b, &c, &d].iter().all(|socket| socket.state().polls.is_empty()));
+    }
+}
+
 #[test]
 fn nobody_listening_is_told_and_can_be_tried_again() {
     // 绑了没听的，Mac 不答（要等重传），所以先关掉

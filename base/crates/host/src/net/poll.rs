@@ -69,29 +69,46 @@ pub fn watch(from: &Arc<Socket>, asked: Asked, watched: Vec<Watched>, out: (u64,
         state.issued.retain(|weak| weak.strong_count() > 0);
         state.issued.push(Arc::downgrade(&poll));
     }
-    let mut dropped = Vec::new();
-    for (i, (_, _, socket)) in poll.watched.iter().enumerate() {
-        // 同一个套接字列了几次（select 的读、写、异常三张表）只登记一次
-        if poll.watched[..i].iter().any(|(_, _, before)| Arc::ptr_eq(before, socket)) {
-            continue;
-        }
-        let mut state = socket.state();
-        if poll.exclusive {
-            // 独占的来了，同一个套接字上以前独占的都撤掉（libuv 靠它撤自己的）
-            dropped.extend(state.polls.iter().filter(|p| p.exclusive).cloned());
-        }
-        state.polls.push(poll.clone());
-        socket.settle(&mut state);
-    }
-    for old in dropped {
-        old.cancel_if(&|_| true);
-    }
-    // 看过以后、登记以前可能来了：再看一眼
-    poll.check();
+    poll.join();
     status
 }
 
 impl Poll {
+    /// 测试用：一直等的，`request` 空着是已经完了的
+    #[cfg(test)]
+    pub fn over(watched: Vec<Watched>, request: Option<Request>) -> Poll {
+        let (request, timer) = (Mutex::new(request), Mutex::new(None));
+        Poll { number: next_number(), timeout: i64::MAX, exclusive: false, watched, out: (0, 0), request, timer }
+    }
+
+    /// 在各个套接字上登记
+    pub(super) fn join(self: &Arc<Self>) {
+        let mut dropped = Vec::new();
+        for (i, (_, _, socket)) in self.watched.iter().enumerate() {
+            // 同一个套接字列了几次（select 的读、写、异常三张表）只登记一次
+            if self.watched[..i].iter().any(|(_, _, before)| Arc::ptr_eq(before, socket)) {
+                continue;
+            }
+            let mut state = socket.state();
+            if self.exclusive {
+                // 独占的来了，同一个套接字上以前独占的都撤掉（libuv 靠它撤自己的）
+                dropped.extend(state.polls.iter().filter(|p| p.exclusive).cloned());
+            }
+            state.polls.push(self.clone());
+            socket.settle(&mut state);
+        }
+        for old in dropped {
+            old.cancel_if(&|_| true);
+        }
+        // 登记到一半就完了的（到时候了、来了事、撤了）：完的那一方清的时候后面几个还没登记，现在再清一遍，
+        // 不然留在那些套接字上，要到它们关了才没。没完的，以后谁拿走请求谁清
+        if self.request.lock().unwrap_or_else(PoisonError::into_inner).is_none() {
+            return self.leave();
+        }
+        // 看过以后、登记以前可能来了：再看一眼
+        self.check();
+    }
+
     /// 几个套接字合起来看哪些
     pub fn interest(&self) -> u32 {
         self.watched.iter().fold(0, |all, (_, flags, _)| all | flags)
