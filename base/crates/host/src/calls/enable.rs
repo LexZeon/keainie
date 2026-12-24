@@ -20,12 +20,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 键盘焦点正好在它上面的拿掉（WM_KILLFOCUS，焦点在它的子窗口上的不动，`enable_top_off`），再发 WM_ENABLE(FALSE)。
     /// 打开：真变了才去掉 WS_DISABLED、发 WM_ENABLE(TRUE)。子窗口自己的样式不变（`enable_top_child`）。窗口不在答 0、错误码 1400
     pub(super) fn enable_window(&self, a: &Arguments) -> Status {
-        use base_nt::window::WS_DISABLED;
-        let enable = a.get(1) as u32 != 0;
         let Some(full) = self.windows.full(a.get(0)) else {
             self.set_last_error(1400);
             return Status(0);
         };
+        self.enable(full, a.get(1) as u32 != 0)
+    }
+
+    /// 窗口 `full` 能不能用：见 [`Self::enable_window`]
+    pub(super) fn enable(&self, full: u32, enable: bool) -> Status {
+        use base_nt::window::WS_DISABLED;
         let Some((was_disabled, thread)) =
             self.windows.with(u64::from(full), |w| (w.style & WS_DISABLED != 0, w.thread))
         else {

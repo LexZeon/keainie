@@ -55,6 +55,8 @@ static LRESULT CALLBACK mo_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
             snprintf(b, sizeof b, " %s:%04x(%d,%d,%dx%d,%04x)", mo_who(w), m, p->x, p->y, p->cx, p->cy, p->flags);
         } else if (m == WM_ERASEBKGND || m == WM_PAINT || m == WM_NCPAINT || m == WM_NCCALCSIZE || m == WM_ACTIVATE || m == WM_SETFOCUS || m == WM_KILLFOCUS || m == WM_ACTIVATEAPP) {
             snprintf(b, sizeof b, " %s:%04x", mo_who(w), m);
+        } else if (m == WM_NCACTIVATE) {
+            snprintf(b, sizeof b, " %s:%04x(%llx,%s)", mo_who(w), m, (unsigned long long)wp, mo_who((HWND)lp));
         } else {
             snprintf(b, sizeof b, " %s:%04x(%llx,%llx)", mo_who(w), m, (unsigned long long)wp, (unsigned long long)lp);
         }

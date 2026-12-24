@@ -133,6 +133,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         (hdc >> 16 == 0 || hdc == dc.handle).then_some(dc)
     }
 
+    /// DC 是哪个窗口的（WindowFromDC）：不是 DC 答 None，内存 DC 答 Some(None)，屏幕的是 0
+    pub(super) fn dc_window(&self, hdc: u64) -> Option<Option<u32>> {
+        self.find_dc(hdc).map(|dc| (!dc.memory).then_some(dc.window))
+    }
+
     /// `NtGdiGetNearestColor(DC, 颜色)`（[`base_nt::gdi::nearest_color`]）：不是 DC 答 CLR_INVALID、错误码不动；
     /// 内存 DC 没选位图（默认的 1x1 单色）、选的是单色位图的在黑白里挑，别的（屏幕、窗口、真彩位图）原样
     pub(super) fn nearest_color(&self, a: &Arguments) -> Status {
@@ -296,6 +301,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
         }
         self.free_dc(u64::from(hdc));
+    }
+
+    /// 控件画自己以前问父窗口用什么底色（WM_CTLCOLORSCROLLBAR 这几条，wParam 是控件的 DC、lParam 是控件）：
+    /// 父窗口答的是自己的画刷的，答它的颜色；答系统给的那个、没答、没有父窗口的答 None
+    pub(super) fn ask_control_color(&self, hwnd: u32, message: u32) -> Option<u32> {
+        let parent = self.windows.with(u64::from(hwnd), |w| w.parent).filter(|&parent| parent != 0)?;
+        let hdc = self.new_dc(hwnd, false, None, false)?;
+        let brush = self.send(parent, message, u64::from(hdc), u64::from(hwnd)).unwrap_or(0) as u32;
+        let color = (brush != 0 && i64::from(brush) != self.default_control_color(message, u64::from(hdc)))
+            .then(|| self.brush_color(brush, None))
+            .flatten();
+        self.free_dc(u64::from(hdc));
+        color
     }
 
     /// 在窗口 `hwnd` 整个窗口的 DC 上（窗口坐标）先填几块颜色，再用字体 `lf` 写几串字（[`Label`]），画完上屏（DefWindowProc 画菜单栏用）

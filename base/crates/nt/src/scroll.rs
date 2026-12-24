@@ -25,6 +25,21 @@ pub const SB_VERT: u32 = 1;
 pub const SB_CTL: u32 = 2;
 pub const SB_BOTH: u32 = 3;
 
+/// 文档「EnableScrollBar」的 wArrows
+pub const ESB_DISABLE_LTUP: u32 = 1;
+pub const ESB_DISABLE_RTDN: u32 = 2;
+pub const ESB_DISABLE_BOTH: u32 = 3;
+/// 文档「WM_VSCROLL」的 LOWORD(wParam)
+pub const SB_THUMBPOSITION: u32 = 4;
+pub const SB_THUMBTRACK: u32 = 5;
+pub const SB_TOP: u32 = 6;
+pub const SB_BOTTOM: u32 = 7;
+pub const SB_ENDSCROLL: u32 = 8;
+/// 按住箭头、槽不放：头一回停多久、以后隔多久再来一次（毫秒）。真 Windows 的 `Window/ba_hold_*`：按住 350 毫秒 1 次、650 毫秒 5 次、
+/// 1050 毫秒 12 次（计时器一格 15.6 毫秒，50 毫秒的到 62.4 才响）
+pub const HOLD_FIRST: u64 = 400;
+pub const HOLD_AGAIN: u64 = 62;
+
 /// 一条滚动条
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bar {
@@ -33,12 +48,19 @@ pub struct Bar {
     pub page: u32,
     pub pos: i32,
     pub track: i32,
+    /// 禁用了哪头（ESB_DISABLE_*，EnableScrollBar）
+    pub disabled: u32,
+}
+
+impl Bar {
+    /// 滚动条控件刚建好的样子（`Window/ba_ctl_fresh`：范围 0～0）
+    pub const CONTROL: Bar = Bar { min: 0, max: 0, page: 0, pos: 0, track: 0, disabled: 0 };
 }
 
 impl Default for Bar {
     /// 带滚动条样式建的窗口一开始的样子（`Window/scroll_fresh`）
     fn default() -> Bar {
-        Bar { min: 0, max: 100, page: 0, pos: 0, track: 0 }
+        Bar { min: 0, max: 100, page: 0, pos: 0, track: 0, disabled: 0 }
     }
 }
 
@@ -125,26 +147,151 @@ impl Bar {
         }
     }
 
-    /// 画的时候滑块在哪：条长 `length`、两头的箭头按钮各 `arrow`、滑块最短 `least`，答滑块从条头算起的 (开始, 结束)。
-    /// 两头按钮放不下的没有滑块（答 None）
-    pub fn thumb(&self, length: i32, arrow: i32, least: i32) -> Option<(i32, i32)> {
+    /// 条长 `length`（竖的是高、横的是宽）时两头的箭头、滑块摆在哪（真 Windows 的 `Window/ba_thumb_*`、`ba_short_*`、`mo_sbinfo_*`）：
+    /// - 箭头 17 长，放不下的各占一半；中间是槽；
+    /// - 滑块长是槽长乘 页 / (max - min + 1)，四舍五入，最短 8；页是 0 的固定 17（SM_CYVTHUMB）；
+    /// - 滑块开始是箭头后面 (槽长 - 滑块长) 乘 (位置 - min) / (最大的位置 - min)，四舍五入；没地方动的在箭头前面 1 个像素
+    ///   （`ba_noscroll` 的 16；这时本来也不画）。条太短的照样算，滑块会压着箭头
+    pub fn layout(&self, length: i32) -> Layout {
+        let arrow = ARROW.min(length / 2);
         let track = length - 2 * arrow;
-        if track <= least {
-            return None;
-        }
         let range = i64::from(self.max) - i64::from(self.min) + 1;
         let size = if self.page == 0 {
-            least
+            ARROW
         } else {
-            ((i64::from(track) * i64::from(self.page) / range.max(1)) as i32).max(least).min(track)
+            rounded(i64::from(track), i64::from(self.page), range).max(LEAST_THUMB)
         };
-        let span = i64::from(self.top()) - i64::from(self.min);
-        let offset = if span <= 0 {
-            0
-        } else {
-            (i64::from(track - size) * (i64::from(self.pos) - i64::from(self.min)) / span) as i32
+        let start = arrow + rounded(i64::from(track - size), self.offset(), self.span());
+        Layout { length, arrow, start, end: start + size }
+    }
+
+    /// 位置离 min 多远
+    fn offset(&self) -> i64 {
+        i64::from(self.pos) - i64::from(self.min)
+    }
+
+    /// 位置能动多远
+    fn span(&self) -> i64 {
+        i64::from(self.top()) - i64::from(self.min)
+    }
+
+    /// 滑块从 `layout` 那里拖了 `moved` 个像素，位置该是多少（`ba_drag`：从 30 拖 20、40 个像素是 42、54）
+    pub fn dragged(&self, layout: &Layout, moved: i32) -> i32 {
+        let room = layout.room();
+        let at = (layout.start - layout.arrow + moved).clamp(0, room.max(0));
+        let offset = if room <= 0 { 0 } else { rounded(i64::from(at), self.span(), i64::from(room)) };
+        self.min.saturating_add(offset)
+    }
+
+    /// `part` 能不能按：两头都禁用的整条不能按；只禁用一头的只有那个箭头不能按（`ba_disabled_*`）
+    pub fn usable(&self, part: Part) -> bool {
+        self.disabled & ESB_DISABLE_BOTH != ESB_DISABLE_BOTH
+            && match part {
+                Part::Back => self.disabled & ESB_DISABLE_LTUP == 0,
+                Part::Forward => self.disabled & ESB_DISABLE_RTDN == 0,
+                _ => true,
+            }
+    }
+
+    /// SCROLLBARINFO 的 6 格状态：整条、往回的箭头、滑块前面的槽、滑块、后面的槽、往前的箭头（文档「SCROLLBARINFO」）。
+    /// 滑块顶到头的那边槽没有了（STATE_SYSTEM_INVISIBLE，看的是像素：`ba_thumb_2` 位置还差 1 也算顶到了）；禁用的箭头连那边的槽是 STATE_SYSTEM_UNAVAILABLE，两头都禁用的整条也是
+    /// （`mo_sbenable`、`ba_noscroll`）；按住的那一格是 STATE_SYSTEM_PRESSED
+    pub fn states(&self, layout: &Layout, pressed: Option<Part>) -> [u32; 6] {
+        const UNAVAILABLE: u32 = 1;
+        const PRESSED: u32 = 8;
+        const INVISIBLE: u32 = 0x8000;
+        let (back, forward) = (self.disabled & ESB_DISABLE_LTUP != 0, self.disabled & ESB_DISABLE_RTDN != 0);
+        let off = |on: bool| if on { UNAVAILABLE } else { 0 };
+        let gone = |on: bool| if on { INVISIBLE } else { 0 };
+        let (at_start, at_end) = (layout.start == layout.arrow, layout.end == layout.length - layout.arrow);
+        let mut states =
+            [off(back && forward), off(back), off(back) | gone(at_start), 0, off(forward) | gone(at_end), off(forward)];
+        let part = match pressed {
+            Some(Part::Back) => 1,
+            Some(Part::PageBack) => 2,
+            Some(Part::Thumb) => 3,
+            Some(Part::PageForward) => 4,
+            Some(Part::Forward) => 5,
+            None => return states,
         };
-        Some((arrow + offset, arrow + offset + size))
+        states[part] |= PRESSED;
+        states
+    }
+}
+
+/// a 乘 b 除以 c，四舍五入（文档「MulDiv」：c 是 0 的答 -1）
+fn rounded(a: i64, b: i64, c: i64) -> i32 {
+    if c == 0 {
+        return -1;
+    }
+    let product = i128::from(a) * i128::from(b);
+    let half = i128::from(c.abs()) / 2;
+    let up = if (product < 0) == (c < 0) {
+        product + half * i128::from(c.signum())
+    } else {
+        product - half * i128::from(c.signum())
+    };
+    (up / i128::from(c)) as i32
+}
+
+/// 箭头按钮、页是 0 时的滑块多长（SM_CYVSCROLL、SM_CXHSCROLL、SM_CYVTHUMB、SM_CXHTHUMB 都是 17，`ba_metrics`）
+const ARROW: i32 = 17;
+/// 滑块最短多长
+const LEAST_THUMB: i32 = 8;
+
+/// 滚动条上的一格：往回（上、左）的箭头、滑块前面的槽、滑块、后面的槽、往前（下、右）的箭头
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Back,
+    PageBack,
+    Thumb,
+    PageForward,
+    Forward,
+}
+
+impl Part {
+    /// WM_VSCROLL、WM_HSCROLL 的种类（SB_LINEUP、SB_PAGEUP……）；滑块的另算
+    pub fn code(self) -> u32 {
+        match self {
+            Part::Back => 0,
+            Part::Forward => 1,
+            Part::PageBack => 2,
+            Part::PageForward => 3,
+            Part::Thumb => SB_THUMBTRACK,
+        }
+    }
+}
+
+/// 一条滚动条上各格摆在哪（从条头算起）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Layout {
+    pub length: i32,
+    pub arrow: i32,
+    pub start: i32,
+    pub end: i32,
+}
+
+impl Layout {
+    /// 滑块能动几个像素
+    fn room(&self) -> i32 {
+        self.length - 2 * self.arrow - (self.end - self.start)
+    }
+
+    /// 槽里画不画得下滑块
+    pub fn shows_thumb(&self) -> bool {
+        self.room() >= 0
+    }
+
+    /// 离条头 `at` 的那一点在哪一格；不在条上答 None
+    pub fn part(&self, at: i32) -> Option<Part> {
+        Some(match at {
+            at if at < 0 || at >= self.length => return None,
+            at if at < self.arrow => Part::Back,
+            at if at >= self.length - self.arrow => Part::Forward,
+            at if at < self.start => Part::PageBack,
+            at if at < self.end => Part::Thumb,
+            _ => Part::PageForward,
+        })
     }
 }
 
@@ -189,23 +336,96 @@ mod tests {
     /// GetScrollInfo 只填要的（`Window/scroll_get_pos_only`）；结构大小认整的和少 nTrackPos 的
     #[test]
     fn only_asked_fields_are_filled() {
-        let bar = Bar { min: 1, max: 2, page: 3, pos: 4, track: 5 };
+        let bar = Bar { min: 1, max: 2, page: 3, pos: 4, track: 5, disabled: 0 };
         let mut info = Info { mask: 0, min: 9, max: 9, page: 9, pos: 9, track: 9 };
         bar.fill(SIF_POS, &mut info);
         assert_eq!(info, Info { mask: 0, min: 9, max: 9, page: 9, pos: 4, track: 9 });
         assert!(size_ok(28) && size_ok(24) && !size_ok(32));
     }
 
-    /// 滑块：页占范围的比例、最短、位置从头到尾
+    /// 真 Windows 的 `Window/ba_thumb_*`（条长 204：范围、页、位置 → 滑块从哪到哪）
     #[test]
     fn the_thumb_follows_page_and_position() {
+        let cases = [
+            ((0, 1000, 1, 0), (17, 25)),
+            ((0, 1000, 50, 0), (17, 25)),
+            ((0, 1000, 50, 950), (179, 187)),
+            ((0, 1000, 50, 951), (179, 187)),
+            ((0, 1000, 500, 123), (38, 123)),
+            ((0, 9999, 10, 5000), (98, 106)),
+            ((0, 9, 9, 1), (34, 187)),
+            ((0, 9, 5, 2), (51, 136)),
+            ((-50, 50, 10, 0), (101, 118)),
+            ((0, 1000, 0, 500), (94, 111)),
+            ((0, 2, 0, 1), (94, 111)),
+            ((0, 37, 7, 13), (75, 106)),
+            ((0, 1000, 60, 700), (136, 146)),
+            ((0, 1000, 70, 333), (74, 86)),
+            ((0, 100, 20, 30), (67, 101)),
+        ];
+        for ((min, max, page, pos), (start, end)) in cases {
+            let mut bar = Bar::default();
+            bar.set(&all(min, max, page, pos));
+            assert_eq!(bar.layout(204), Layout { length: 204, arrow: 17, start, end }, "{min} {max} {page} {pos}");
+        }
+        // `ba_short_*`：太短的条
         let mut bar = Bar::default();
-        bar.set(&all(0, 99, 10, 0));
-        assert_eq!(bar.thumb(134, 17, 8), Some((17, 27)), "100 长的槽，一页占一成");
-        bar.set(&Info { mask: SIF_POS, pos: 90, ..Info::default() });
-        assert_eq!(bar.thumb(134, 17, 8), Some((107, 117)), "到底");
-        bar.set(&all(0, 9999, 10, 0));
-        assert_eq!(bar.thumb(134, 17, 8), Some((17, 25)), "太短的用最短");
-        assert_eq!(bar.thumb(40, 17, 8), None, "放不下");
+        bar.set(&all(0, 100, 20, 30));
+        for (length, arrow, start) in [(54, 17, 21), (44, 17, 18), (34, 17, 14), (24, 12, 9), (14, 7, 4), (4, 2, -1)] {
+            assert_eq!(bar.layout(length), Layout { length, arrow, start, end: start + 8 });
+        }
+        assert!(bar.layout(44).shows_thumb() && !bar.layout(34).shows_thumb());
+        bar.set(&all(0, 10, 20, 0));
+        assert_eq!(
+            bar.layout(204),
+            Layout { length: 204, arrow: 17, start: 16, end: 186 },
+            "用不着的（`ba_noscroll`）"
+        );
+    }
+
+    /// 拖滑块（`Window/ba_drag*`）：从 30 往下 20、40、50、30 个像素，过头的停在两头
+    #[test]
+    fn dragging_scales_with_the_free_track() {
+        let mut bar = Bar::default();
+        bar.set(&all(0, 100, 20, 30));
+        let layout = bar.layout(204);
+        for (moved, pos) in [(0, 30), (20, 42), (40, 54), (30, 48), (105, 81), (-60, 0)] {
+            assert_eq!(bar.dragged(&layout, moved), pos, "{moved}");
+        }
+    }
+
+    /// 点在哪一格、禁用的格（`Window/ba_disabled_*`、`mo_sbinfo_*`、`mo_sbenable`）
+    #[test]
+    fn parts_and_their_states() {
+        let mut bar = Bar::default();
+        bar.set(&all(0, 100, 20, 30));
+        let layout = bar.layout(204);
+        let at = |y| layout.part(y);
+        assert_eq!([at(-1), at(0), at(16), at(17)], [None, Some(Part::Back), Some(Part::Back), Some(Part::PageBack)]);
+        assert_eq!(
+            [at(66), at(67), at(100), at(101)],
+            [Part::PageBack, Part::Thumb, Part::Thumb, Part::PageForward].map(Some)
+        );
+        assert_eq!(
+            [at(186), at(187), at(203), at(204)],
+            [Some(Part::PageForward), Some(Part::Forward), Some(Part::Forward), None]
+        );
+        assert_eq!(bar.states(&layout, None), [0; 6]);
+        bar.disabled = ESB_DISABLE_RTDN;
+        assert!(!bar.usable(Part::Forward) && bar.usable(Part::Back) && bar.usable(Part::PageForward));
+        bar.disabled = ESB_DISABLE_BOTH;
+        assert!(![Part::Back, Part::PageBack, Part::Thumb, Part::PageForward, Part::Forward]
+            .iter()
+            .any(|&p| bar.usable(p)));
+        bar.pos = 0;
+        assert_eq!(bar.states(&bar.layout(204), None), [1, 1, 0x8001, 0, 1, 1], "`mo_sbenable`：横的，位置在头上");
+        bar.disabled = 0;
+        bar.pos = 81;
+        assert_eq!(bar.states(&bar.layout(204), Some(Part::Thumb)), [0, 0, 0, 8, 0x8000, 0]);
+        bar.set(&all(0, 1000, 50, 950));
+        assert_eq!(bar.states(&bar.layout(204), None), [0, 0, 0, 0, 0x8000, 0], "`ba_thumb_2`");
+        bar.set(&all(0, 10, 20, 0));
+        bar.disabled = ESB_DISABLE_BOTH;
+        assert_eq!(bar.states(&bar.layout(204), None), [1, 1, 1, 0, 1, 1], "`ba_noscroll`");
     }
 }

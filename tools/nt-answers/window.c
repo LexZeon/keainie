@@ -402,6 +402,8 @@ static void where(const char *name)
 #include "w_send.h"
 #include "w_blend.h"
 #include "w_more.h"
+#include "w_bars.h"
+#include "w_notify.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -568,6 +570,8 @@ int main(void)
     probe_send();
     probe_blend();
     probe_more();
+    probe_bars();
+    probe_notify();
     printf("END\tok\n");
     return 0;
 }

@@ -317,6 +317,8 @@ pub fn pack_create_struct(cs: &base_nt::window::CreateStruct, title: Option<&[u1
 /// `NtUserMessageCall` 的第 6 个参数：DefWindowProc（`include/ntuser.h` 的 `NtUserDefWindowProc`）。
 /// 7 个参数：窗口、消息号、wParam、lParam、结果放哪、种类、是不是 A 版的；答 LRESULT
 pub const MESSAGE_CALL_DEF_WINDOW_PROC: u32 = 0x029e;
+/// 滚动条控件的窗口过程（`SCROLLBAR` 类，Wine 的 ntuser.h 叫 NtUserScrollBarWndProc）
+pub const MESSAGE_CALL_SCROLL_BAR: u32 = 0x029a;
 /// 弹出菜单窗口的窗口过程（`#32768` 类，借来的 user32 的 `PopupMenuWndProcW` 转过来；Wine 的 ntuser.h 叫 NtUserPopupMenuWndProc）
 pub const MESSAGE_CALL_POPUP_MENU: u32 = 0x029c;
 /// `NtUserMessageCall` 的第 6 个参数：取派发参数（`include/ntuser.h` 的 `NtUserGetDispatchParams`，Wine 自己加的种类）。
@@ -358,6 +360,7 @@ pub const CALL_HWND_GET_DPI_FOR_WINDOW: u32 = 2;
 pub const CALL_HWND_GET_LAST_ACTIVE_POPUP: u32 = 3;
 /// MDI 客户区窗口的信息（NtUserCallHwnd_GetMDIClientInfo）
 pub const CALL_HWND_GET_MDI_CLIENT_INFO: u32 = 4;
+pub const CALL_HWND_GET_WINDOW_TEXT_LENGTH: u32 = 9;
 pub const CALL_HWND_GET_PARENT: u32 = 5;
 pub const CALL_HWND_GET_WINDOW_DPI_AWARENESS_CONTEXT: u32 = 6;
 /// 文档「IsWindow」：窗口在不在（ADR 0275 以前没做，一直答 0）
@@ -396,6 +399,13 @@ pub const CALL_HWND_PARAM_SET_MDI_CLIENT_INFO: u32 = 25;
 pub const CALL_HWND_PARAM_GET_PRIVATE_DATA: u32 = 30;
 pub const CALL_HWND_PARAM_SET_PRIVATE_DATA: u32 = 31;
 /// 参数是位置，答那一格（GetWindowLongA、W 读 4 个字节，GetWindowLongPtrA、W 读 8 个，ADR 0280）
+pub const CALL_HWND_PARAM_GET_CLASS_LONG_A: u32 = 2;
+pub const CALL_HWND_PARAM_GET_CLASS_LONG_W: u32 = 3;
+pub const CALL_HWND_PARAM_GET_CLASS_LONG_PTR_A: u32 = 4;
+pub const CALL_HWND_PARAM_GET_CLASS_LONG_PTR_W: u32 = 5;
+pub const CALL_HWND_PARAM_GET_CLASS_WORD: u32 = 6;
+pub const CALL_HWND_PARAM_GET_WINDOW_INFO: u32 = 8;
+pub const CALL_HWND_PARAM_GET_WINDOW_WORD: u32 = 18;
 pub const CALL_HWND_PARAM_GET_WINDOW_LONG_A: u32 = 9;
 pub const CALL_HWND_PARAM_GET_WINDOW_LONG_W: u32 = 10;
 pub const CALL_HWND_PARAM_GET_WINDOW_LONG_PTR_A: u32 = 11;

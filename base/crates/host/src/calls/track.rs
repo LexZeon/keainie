@@ -607,10 +607,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     .or_default()
                     .post_quit(m.wparam as u32 as i32);
             }
-            _ if m.hwnd != 0 => {
-                let _ = self.send(m.hwnd, m.message, m.wparam, m.lparam);
-            }
-            _ => {}
+            _ => self.dispatch_here(m),
         }
     }
 

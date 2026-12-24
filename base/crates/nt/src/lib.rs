@@ -9,6 +9,7 @@ pub mod apc;
 pub mod atom;
 pub mod caret;
 pub mod class;
+pub mod class_long;
 pub mod completion;
 pub mod console;
 pub mod context;

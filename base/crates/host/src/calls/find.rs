@@ -13,6 +13,7 @@ const HWND_MESSAGE: u64 = -3i64 as u64;
 /// NtUserCallNoParam 的子号（接口照 Wine 的 ntuser.h）
 const NO_PARAM_GET_DESKTOP_WINDOW: u32 = 0;
 const NO_PARAM_GET_DIALOG_BASE_UNITS: u32 = 1;
+const NO_PARAM_GET_LAST_INPUT_TIME: u32 = 2;
 const NO_PARAM_EXITING_THREAD: u32 = 7;
 const NO_PARAM_THREAD_DETACH: u32 = 8;
 
@@ -145,6 +146,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             NO_PARAM_GET_DESKTOP_WINDOW => Status(DESKTOP),
             // 文档「GetDialogBaseUnits」：低 16 位横、高 16 位竖（真 Windows 的 `Window/desktop_window` 的 units）
             NO_PARAM_GET_DIALOG_BASE_UNITS => Status(16 << 16 | 8),
+            // 文档「GetLastInputInfo」：最后一次有输入时的 GetTickCount（`Window/mo_lock` 的 input）；整个 Mac 的，和真的一样不分程序
+            NO_PARAM_GET_LAST_INPUT_TIME => {
+                Status(Self::tick_count().wrapping_sub(crate::display::idle_milliseconds()))
+            }
             // 线程要走了：先说一声（借来的 user32 接着调 ThreadDetach）
             NO_PARAM_EXITING_THREAD => Status(0),
             NO_PARAM_THREAD_DETACH => {

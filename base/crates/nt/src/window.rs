@@ -35,6 +35,8 @@ pub const WS_EX_MDICHILD: u32 = 0x40;
 pub const WS_MINIMIZEBOX: u32 = 0x0002_0000;
 pub const WS_MAXIMIZEBOX: u32 = 0x0001_0000;
 pub const WS_DISABLED: u32 = 0x0800_0000;
+/// 文档「Extended Window Styles」：下面的兄弟先画
+pub const WS_EX_TRANSPARENT: u32 = 0x0000_0020;
 /// 文档「Extended Window Styles」：点它也不激活，系统也不拿它当下一个活动窗口
 pub const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
 pub const WS_CLIPSIBLINGS: u32 = 0x0400_0000;
@@ -729,6 +731,12 @@ impl Windows {
         let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let index = Windows::find(&slots, handle)?;
         slots[index].window.as_mut().map(f)
+    }
+
+    /// 每个窗口做一遍 `f`（换类的背景画刷：同一类的窗口都跟着换）。`f` 里不要再碰窗口表
+    pub fn each(&self, mut f: impl FnMut(&mut Window)) {
+        let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        slots.iter_mut().filter_map(|slot| slot.window.as_mut()).for_each(&mut f);
     }
 
     /// 鼠标消息给谁（ADR 0271、0276）：光标下面看得见的顶层窗口里 Z 序最上面的，再往下找盖住那一点、看得见的子窗口，

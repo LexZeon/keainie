@@ -207,15 +207,11 @@ mod tests {
             }
             // 0 点的都答 0，由调用的人答
             for (dpi, value) in pairs.into_iter().filter(|(dpi, _)| *dpi != 0) {
-                // 97 点真的答 136，中间按比例算的是 137：没问过的点数只求差不多
-                if (index == 28 || index == 34) && dpi == 97 {
-                    continue;
-                }
                 assert_eq!(metric_for_dpi(index, &screen, dpi), value, "第 {index} 号，{dpi} 点");
                 checked += 1;
             }
         }
-        assert_eq!(checked, 31 * 7 - 2);
+        assert_eq!(checked, 32 * 7);
     }
 
     /// 真 Windows 的 `Window/bits_metric_*`（GetSystemMetricsForDpi）

@@ -131,6 +131,7 @@ mod alert;
 mod apc;
 mod arrange;
 mod basics;
+mod class_long;
 mod console;
 mod cursor;
 mod display_config;
@@ -143,6 +144,7 @@ mod memory_ex;
 mod menu;
 mod procinfo;
 mod raw;
+mod relate;
 mod scroll;
 mod send;
 mod session;
@@ -317,6 +319,8 @@ pub struct Calls<H: Host, P> {
     destroying: std::sync::Mutex<std::collections::HashSet<u32>>,
     /// 前台窗口、每条线程的活动窗口和焦点（ADR 0233）
     input: base_nt::window::Input,
+    /// 跟着主人藏起来的弹出窗口（ShowOwnedPopups）：主人显示时只有它们再显示
+    parted: std::sync::Mutex<std::collections::BTreeSet<u32>>,
     /// 借来的 win32u.dll 是不是对接表认得的那一版（[`crate::wine::check`]，[`Calls::set_wine_checked`]）。
     /// 不是（或者还没核）的话，照 Wine 私有约定答的（NtUserCallOneParam 的子号这些）都答「还没做」
     wine_checked: std::sync::atomic::AtomicBool,
@@ -331,6 +335,8 @@ pub struct Calls<H: Host, P> {
     clicks: std::sync::Mutex<base_nt::input::Clicks>,
     /// 开着的菜单、弹出来的菜单窗口、菜单栏上亮着的项（[`track::Shown`]）
     menus: std::sync::Mutex<track::Shown>,
+    /// 滚动条控件、正按着的滚动条（[`scroll`]）
+    scrolls: std::sync::Mutex<scroll::Live>,
     /// D3DKMT 开着的显卡（ADR 0296）：D3DKMTOpenAdapterFromLuid、FromGdiDisplayName 发句柄，D3DKMTCloseAdapter 收
     kmt_adapters: std::sync::Mutex<base_nt::display::Adapters>,
     /// SetProcessDpiAwarenessContext 设的（ADR 0291，Wine 的上下文数，[`base_nt::monitor::valid_dpi_context`]）：0 是还没设，
@@ -583,6 +589,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             cocoa: std::sync::Mutex::new(std::collections::HashMap::new()),
             destroying: std::sync::Mutex::new(std::collections::HashSet::new()),
             input: base_nt::window::Input::new(),
+            parted: std::sync::Mutex::default(),
             wine_checked: std::sync::atomic::AtomicBool::new(false),
             gdi: std::sync::Mutex::new(None),
             paint: paint::State::default(),
@@ -591,6 +598,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             double_click: std::sync::atomic::AtomicU32::new(500),
             clicks: std::sync::Mutex::default(),
             menus: std::sync::Mutex::default(),
+            scrolls: std::sync::Mutex::default(),
             kmt_adapters: std::sync::Mutex::new(base_nt::display::Adapters::default()),
             dpi_context: std::sync::atomic::AtomicU32::new(0),
             subcodes_told: std::sync::Mutex::new(std::collections::BTreeSet::new()),
@@ -804,6 +812,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetAncestor" => Self::get_ancestor,
             "NtUserGetGUIThreadInfo" => Self::gui_thread_info,
             "NtUserSetCapture" => Self::set_capture,
+            "NtUserGetScrollBarInfo" => Self::scroll_bar_info,
+            "NtUserEnableScrollBar" => Self::enable_scroll_bar,
+            "NtUserSetClassLong" => Self::set_class_long,
+            "NtUserSetClassLongPtr" => Self::set_class_long_ptr,
+            "NtUserSetClassWord" => Self::set_class_word,
+            "NtUserChildWindowFromPointEx" => Self::child_window_from_point,
+            "NtUserRealChildWindowFromPoint" => Self::real_child_from_point,
+            "NtUserSetActiveWindow" => Self::set_active_window,
+            "NtUserWindowFromDC" => Self::window_from_dc,
+            "NtUserGetTitleBarInfo" => Self::title_bar_info,
+            "NtUserShowOwnedPopups" => Self::show_owned_popups,
             "NtUserEnableWindow" => Self::enable_window,
             "NtUserWindowFromPoint" => Self::window_from_point,
             "NtUserReleaseCapture" => Self::release_capture,
@@ -3357,6 +3376,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.ask(owner, hwnd, message, wparam, lparam, packed)
     }
 
+    /// 系统自己转的循环（菜单、按着滚动条）里取到的别的消息，照 DispatchMessage 交出去：带回调的 WM_TIMER 调回调
+    /// （文档「WM_TIMER」：lParam 是 TimerProc，第 4 个参数是 GetTickCount），别的交给窗口过程；没有窗口的扔掉
+    fn dispatch_here(&self, m: &base_nt::queue::Message) {
+        const WM_TIMER: u32 = 0x0113;
+        if m.message == WM_TIMER && m.lparam != 0 {
+            let ansi = self.windows.with(u64::from(m.hwnd), |w| w.ansi).unwrap_or(false);
+            let tick = u64::from(Self::tick_count());
+            let block = crate::wine::send_params(m.lparam, m.hwnd, m.message, m.wparam, tick, ansi, ansi);
+            let _ = crate::callback::user_callback(crate::wine::CALL_WIN_PROC, &block);
+        } else if m.hwnd != 0 {
+            let _ = self.send(m.hwnd, m.message, m.wparam, m.lparam);
+        }
+    }
+
     /// 把消息交给窗口过程（ADR 0230）：开 4 号用户态回调（借来的 user32 的 `User32CallWinProc`，摆法见 [`crate::wine::WIN_PROC_PARAMS`]），
     /// 答窗口过程的返回值和带回来的数据。窗口不在、回调开不了、程序没带回 8 个字节，答 None。
     /// 回调里程序会再进系统调用：叫这个时不能拿着锁。`ansi_message`：消息是 A 版的（SendMessageA）
@@ -4233,30 +4266,32 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `NtUserSetCapture(窗口)`（文档「SetCapture」）：这条线程抓着鼠标的换成它，答原来的；原来有的收到 WM_CAPTURECHANGED
     /// （lParam 是新的，原来就是它也发，真 Windows 的 `Window/capture_same`）。窗口不在答 0、错误码 1400
     fn set_capture(&self, a: &Arguments) -> Status {
-        /// 文档「WM_CAPTURECHANGED」
-        const WM_CAPTURECHANGED: u32 = 0x0215;
         let hwnd = a.get(0) as u32;
         let full = if hwnd == 0 { Some(0) } else { self.windows.full(u64::from(hwnd)) };
         let Some(full) = full else {
             self.set_last_error(1400);
             return Status(0);
         };
+        Status(self.capture(full))
+    }
+
+    /// 这条线程的鼠标归 `full` 抓着（0 是放开），答原来抓着的；原来抓着的收到 WM_CAPTURECHANGED（自己抓自己也有）
+    fn capture(&self, full: u32) -> u32 {
+        /// 文档「WM_CAPTURECHANGED」
+        const WM_CAPTURECHANGED: u32 = 0x0215;
         let old = self.input.set_capture(Self::thread_id(), full);
         if old != 0 {
             let _ = self.send(old, WM_CAPTURECHANGED, 0, u64::from(full));
         }
-        self.hover_moved();
-        Status(old)
+        if old != 0 || full != 0 {
+            self.hover_moved();
+        }
+        old
     }
 
     /// `NtUserReleaseCapture()`（文档「ReleaseCapture」）：这条线程不再抓着鼠标；原来抓着的收到 WM_CAPTURECHANGED（lParam 0）。答 1
     fn release_capture(&self, _a: &Arguments) -> Status {
-        const WM_CAPTURECHANGED: u32 = 0x0215;
-        let old = self.input.set_capture(Self::thread_id(), 0);
-        if old != 0 {
-            let _ = self.send(old, WM_CAPTURECHANGED, 0, 0);
-            self.hover_moved();
-        }
+        self.capture(0);
         Status(1)
     }
 
@@ -4285,11 +4320,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 线程从输入队列取走一条鼠标消息，交给程序之前（文档「WM_NCHITTEST」「WM_MOUSEACTIVATE」「WM_SETCURSOR」，ADR 0276）。
-    /// 次序照真 Windows 2022、2025 的 `Window/activate_*`：先问窗口点在哪（WM_NCHITTEST，lParam 是屏幕坐标）；
-    /// 是按下鼠标键、窗口的顶层窗口不是前台窗口的，问 WM_MOUSEACTIVATE（wParam 顶层窗口，lParam 低 16 位命中、高 16 位消息号），
+    /// 次序照真 Windows 2022、2025 的 `Window/activate_*`、`Window/nf_*`：先问窗口点在哪（WM_NCHITTEST，lParam 是屏幕坐标）；
+    /// 按下鼠标键的，点的是子窗口就先告诉祖先（[`Calls::parent_notify`]）；点的不是前台窗口自己的（子窗口也算，顶层窗口已经在前台了也问，
+    /// `nf_left`），问 WM_MOUSEACTIVATE（wParam 顶层窗口，lParam 低 16 位命中、高 16 位消息号），
     /// 除了 MA_NOACTIVATE、MA_NOACTIVATEANDEAT 都换前台（WM_ACTIVATE 带 WA_CLICKACTIVE），激活了再给光标原地补一条 WM_MOUSEMOVE
     /// （真 Windows 松开键以后还有一条）；再 WM_SETCURSOR（wParam 是光标下的窗口）。答「吃掉」的（MA_ACTIVATEANDEAT、
-    /// MA_NOACTIVATEANDEAT）这一下不交给程序，答 false；松开那一下照旧交给程序。滚轮给的是焦点，不做这一套（还没量）。
+    /// MA_NOACTIVATEANDEAT）这一下不交给程序，答 false；松开那一下照旧交给程序。抓着鼠标的时候这几样都没有（`nf_capture`）。滚轮给的是焦点，不做这一套（还没量）。
     /// 答的命中不是 HTCLIENT、这条线程没抓着鼠标的，换成非客户区的消息（[`base_nt::input::non_client`]），改写放在 `at` 的 MSG
     fn hardware_mouse(&self, m: &base_nt::queue::Message, at: u64) -> bool {
         use base_nt::window::*;
@@ -4305,7 +4341,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(hit) = self.send(hwnd, WM_NCHITTEST, 0, low_high(m.pt.0, m.pt.1)) else { return true };
         let code = low_high(hit as i32, m.message as i32);
         let mut given = m.message;
-        if self.input.of(Self::thread_id()).capture == 0 {
+        let captured = self.input.of(Self::thread_id()).capture != 0;
+        if !captured {
             if let Some((message, wparam, lparam)) = base_nt::input::non_client(m.message, hit, m.pt) {
                 let changed = base_nt::queue::Message { message, wparam, lparam, ..*m };
                 self.memory.write(at, &changed.to_bytes());
@@ -4316,12 +4353,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.mouse_hook(given, m.pt, hwnd, hit as u32) {
             return false;
         }
+        if captured {
+            return true;
+        }
         let mut keep = true;
         if matches!(m.message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN) {
-            let top = self.windows.top_level(u64::from(hwnd)).filter(|&top| top != self.input.foreground());
-            if let Some(top) = top {
+            self.parent_notify(hwnd, m);
+            let front = self.input.foreground();
+            if let Some(top) = self.windows.top_level(u64::from(hwnd)).filter(|_| hwnd != front) {
                 let answer = self.send(hwnd, WM_MOUSEACTIVATE, u64::from(top), code).unwrap_or(MA_ACTIVATE);
-                if !matches!(answer, MA_NOACTIVATE | MA_NOACTIVATEANDEAT) {
+                if top != front && !matches!(answer, MA_NOACTIVATE | MA_NOACTIVATEANDEAT) {
                     self.set_foreground_how(top, WA_CLICKACTIVE);
                     self.mouse_move_here();
                 }
@@ -4330,6 +4371,31 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let _ = self.send(hwnd, WM_SETCURSOR, u64::from(hwnd), code);
         keep
+    }
+
+    /// 鼠标键按在子窗口上：挨个告诉它的父窗口、父窗口的父窗口……直到顶层窗口（文档「WM_PARENTNOTIFY」，真 Windows 的 `Window/nf_*`）：
+    /// wParam 低 16 位是按下的消息（点在非客户区的也是客户区的那个），X 键的高 16 位是哪个 X 键；lParam 是光标在收的那个窗口客户区里的坐标。
+    /// 点的窗口带 WS_EX_NOPARENTNOTIFY 的不告诉；中间的窗口带不带不管（`nf_midquiet`）
+    fn parent_notify(&self, hwnd: u32, m: &base_nt::queue::Message) {
+        use base_nt::window::*;
+        const WM_PARENTNOTIFY: u32 = 0x0210;
+        const WM_XBUTTONDOWN: u32 = 0x020B;
+        const WS_EX_NOPARENTNOTIFY: u32 = 0x4;
+        if self.windows.with(u64::from(hwnd), |w| w.ex_style & WS_EX_NOPARENTNOTIFY != 0) != Some(false) {
+            return;
+        }
+        let which = if m.message == WM_XBUTTONDOWN { m.wparam & 0xffff_0000 } else { 0 };
+        let mut child = hwnd;
+        for _ in 0..100 {
+            let up = self.windows.with(u64::from(child), |w| if w.style & WS_CHILD != 0 { w.parent } else { 0 });
+            let Some(parent) = up.filter(|&parent| parent != 0) else { return };
+            let Some((left, top)) = self.windows.with(u64::from(parent), |w| (w.client.left, w.client.top)) else {
+                return;
+            };
+            let at = low_high(m.pt.0 - left, m.pt.1 - top);
+            let _ = self.send(parent, WM_PARENTNOTIFY, u64::from(m.message) | which, at);
+            child = parent;
+        }
     }
 
     /// 鼠标键按下、松开：此刻的键先变，wParam 是变了以后按着的（真 Windows：左键按下 1、松开 0，`Window/input_left`）；
@@ -4591,6 +4657,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             crate::wine::MESSAGE_CALL_POPUP_MENU => {
                 Status(self.popup_menu_proc(a.get(0), a.get(1) as u32, a.get(2), a.get(3), a.get(6) as u32 != 0) as u32)
             }
+            crate::wine::MESSAGE_CALL_SCROLL_BAR => {
+                wide(self.scroll_bar_proc(a.get(0), a.get(1) as u32, a.get(2), a.get(3), a.get(6) as u32 != 0) as u64)
+            }
             crate::wine::MESSAGE_CALL_CALL_WINDOW_PROC => self.call_window_proc(a),
             crate::wine::MESSAGE_CALL_SEND_MESSAGE => self.send_message(a),
             crate::wine::MESSAGE_CALL_SEND_MESSAGE_TIMEOUT => self.send_message_timeout(a),
@@ -4841,6 +4910,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 /// 文档「WM_NCHITTEST」
                 const HTCAPTION: i64 = 2;
                 const HTMENU: i64 = 5;
+                const HTBOTTOMRIGHT: i64 = 17;
                 let (x, y) = (i32::from(lparam as u16 as i16), i32::from((lparam >> 16) as u16 as i16));
                 let inside = |r: &base_nt::metrics::Rect| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
                 let Some((client, window, style, ex_style)) =
@@ -4848,6 +4918,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 else {
                     return HTNOWHERE;
                 };
+                if self.is_size_grip(full) {
+                    return HTBOTTOMRIGHT;
+                }
                 if inside(&client) {
                     return HTCLIENT;
                 }
@@ -4908,6 +4981,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.track_menu_bar(full, track::Start::Key(c));
                 0
             }
+            // 点在滚动条上：WM_SYSCOMMAND(SC_VSCROLL、SC_HSCROLL)，再转到松开为止（[`scroll`]，真 Windows 的 `Window/ba_*`）
+            0x00A1 | 0x00A3 if matches!(wparam as i64, scroll::HTHSCROLL | scroll::HTVSCROLL) => {
+                let command = scroll::command(wparam, message == 0x00A3);
+                let _ = self.send(full, WM_SYSCOMMAND, command, lparam);
+                0
+            }
+            WM_SYSCOMMAND if matches!(wparam as u32 & 0xFFF0, 0xF070 | 0xF080) => {
+                self.scroll_system_command(full, wparam, lparam);
+                0
+            }
             // 文档「WM_NCLBUTTONDOWN」：点在菜单栏上发 WM_SYSCOMMAND(SC_MOUSEMENU + HTMENU, 屏幕坐标)
             // （真 Windows 的 `Window/menubar_click_*`：`ncdown:5 sys:f090:0`）
             0x00A1 if wparam == 5 => {
@@ -4922,6 +5005,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             base_nt::keyboard::WM_SYSCHAR if wparam != 0x0D => {
                 let _ = self.send(full, WM_SYSCOMMAND, u64::from(SC_KEYMENU), wparam & 0xFFFF);
+                0
+            }
+            // 主人叫它藏、显示（ShowOwnedPopups、主人最小化还原，文档「WM_SHOWWINDOW」的 SW_PARENTCLOSING、SW_PARENTOPENING）
+            WM_SHOWWINDOW if lparam != 0 => {
+                self.shown_with_owner(full, wparam as u32 != 0);
                 0
             }
             // 文档「WM_CLOSE」：DefWindowProc 销毁窗口（真 Windows 的 `Window/close_message`：接着的次序和 DestroyWindow 一样）。
@@ -4970,6 +5058,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }),
             // 文档「GetWindowDpiAwarenessContext」：程序没声明感知 DPI，窗口都是不感知的（ADR 0286）
             CALL_HWND_GET_WINDOW_DPI_AWARENESS_CONTEXT => self.windows.full(hwnd).map(|_| crate::wine::DPI_UNAWARE),
+            // 文档「GetWindowTextLengthW」给别的进程的窗口用的：直接数窗口记着的字，不发 WM_GETTEXTLENGTH
+            CALL_HWND_GET_WINDOW_TEXT_LENGTH => self.windows.with(hwnd, |w| w.text.len() as u32),
             // 对话框的信息（ADR 0286）：借来的 user32 建对话框时放的 DIALOGINFO 指针；不是对话框的答 0，
             // user32 就照窗口多出来的字节读写第 8 字节（`Window/long_extra`）
             CALL_HWND_GET_DIALOG_INFO => return self.windows.with(hwnd, |w| wide(w.dialog)).unwrap_or(Status(0)),
@@ -5166,6 +5256,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let info = a.get(1);
                 return Status(u32::from(self.windows.with(a.get(0), |w| w.mdi_client = info).is_some()));
             }
+            CALL_HWND_PARAM_GET_CLASS_LONG_A | CALL_HWND_PARAM_GET_CLASS_LONG_W => {
+                return self.class_long(a.get(0), a.get(1) as i32, 4, code == CALL_HWND_PARAM_GET_CLASS_LONG_A);
+            }
+            CALL_HWND_PARAM_GET_CLASS_LONG_PTR_A | CALL_HWND_PARAM_GET_CLASS_LONG_PTR_W => {
+                return self.class_long(a.get(0), a.get(1) as i32, 8, code == CALL_HWND_PARAM_GET_CLASS_LONG_PTR_A);
+            }
+            CALL_HWND_PARAM_GET_CLASS_WORD => return self.class_long(a.get(0), a.get(1) as i32, 2, false),
+            CALL_HWND_PARAM_GET_WINDOW_INFO => return self.window_info(a.get(0), a.get(1)),
             CALL_HWND_PARAM_GET_WINDOW_LONG_A | CALL_HWND_PARAM_GET_WINDOW_LONG_W => {
                 return self.window_long(a.get(0), a.get(1) as u32 as i32, 4);
             }
@@ -5444,6 +5542,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.notify_queues();
         }
         self.input.forget(hwnd);
+        self.forget_scroll_bar(hwnd);
         self.forget_canvas(hwnd);
         let mac = self.cocoa.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&hwnd);
         if mac.is_some() {

@@ -1561,3 +1561,96 @@ Window/mo_desktop	enum=1 default=1 open=1,dead close=1 none=0,2 input=1,Default 
 Window/mo_station	enum=1 winsta0=1 open=1,dead close=1 none=0,2 create=1,0,KeainieSta set=1,dead,1 close=1 unnamed=1,0 inuse=0,170
 Window/mo_misc	layout=1,dead badlayout=0,dead dir=1,0 color=1,030201,1 keys=1,ff80,1 beep=1 wait=1
 Window/mo_print	ret=1,dead msgs:001 bad=0,1400
+Window/ba_v_up	00a1(7) 0112(f087) v0:0 0215 v8:0 pos=30,30
+Window/ba_v_down	00a1(7) 0112(f087) v1:0 0215 v8:0 pos=30,30
+Window/ba_v_pageup	00a1(7) 0112(f087) v2:0 0215 v8:0 pos=30,30
+Window/ba_v_pagedown	00a1(7) 0112(f087) v3:0 0215 v8:0 pos=30,30
+Window/ba_h_left	00a1(6) 0112(f076) h0:0 0215 h8:0 pos=30,30
+Window/ba_h_right	00a1(6) 0112(f076) h1:0 0215 h8:0 pos=30,30
+Window/ba_h_pagedown	00a1(6) 0112(f076) h3:0 0215 h8:0 pos=30,30
+Window/ba_v_thumb_click	00a1(7) 0112(f087) v5:30 0215 0215 v4:30 v8:0 pos=30,30
+Window/ba_v_down_follow	00a1(7) 0112(f087) v1:0 0215 v8:0 pos=31,30
+Window/ba_v_pagedown_follow	00a1(7) 0112(f087) v3:0 0215 v8:0 pos=51,30
+Window/ba_drag	00a1(7) 0112(f087) v5:30 0215 v5:42 v5:54 0215 v4:54 v8:0 pos=30,30
+Window/ba_drag_away	00a3(7) 0112(f077) v5:30 0215 v5:42 v5:30 v5:48 v5:30 v5:81 0215 v4:81 v8:0 pos=30,30
+Window/ba_drag_follow	00a1(7) 0112(f087) v5:30 0215 v5:42 v5:54 0215 v4:54 v8:0 pos=54,30
+Window/ba_drag_away_follow	00a3(7) 0112(f077) v5:30 0215 v5:42 v5:30 v5:48 v5:30 v5:81 0215 v4:81 v8:0 pos=81,30
+Window/ba_drag_edge	00a1(7) 0112(f087) v5:30 0215 v5:42 v5:30 v5:42 0215 v4:42 v8:0 pos=30,30
+Window/ba_hold_away	00a1(7) 0112(f087) v1:0 v1:0 0215 v8:0 pos=30,30
+Window/ba_out_0	20:42 28:42 36:42 44:42 52:42 60:42 68:42 76:42 84:42 92:42 100:42 108:42 116:42 124:42 132:42 136:42 140:30 148:30 156:30
+Window/ba_out_1	20:42 28:42 36:42 44:42 52:42 60:42 68:42 76:42 84:42 92:42 100:42 108:42 116:42 124:42 132:42 136:42 140:30 148:30 156:30
+Window/ba_out_2	20:0 28:0 36:30 44:30 52:30 60:30 68:30 76:30 84:30 92:30 100:30 108:30 116:30 124:30 132:30 136:30 140:30 148:30 156:30
+Window/ba_out_3	20:81 28:81 36:30 44:30 52:30 60:30 68:30 76:30 84:30 92:30 100:30 108:30 116:30 124:30 132:30 136:30 140:30 148:30 156:30
+Window/ba_return_0	00a1(7) 0112(f087) v1:0 0215 v8:0 pos=30,30
+Window/ba_return_1	00a3(7) 0112(f077) v1:0 0215 v8:0 pos=30,30
+Window/ba_return_2	00a1(7) 0112(f087) v1:0 0215 v8:0 pos=30,30
+Window/ba_enable_kept	reset=0,0,1 pos=0,0,1 both=1,1,1 flag=1,1,1
+Window/ba_hold_page	00a1(7) 0112(f087) v3:0 v3:0 0215 v8:0 pos=70,30
+Window/ba_disabled_down	00a1(7) 0112(f087) 00a2(7) pos=30,30
+Window/ba_disabled_up	00a1(7) 0112(f087) v0:0 0215 v8:0 pos=30,30
+Window/ba_disabled_page	00a1(7) 0112(f087) v3:0 0215 v8:0 pos=30,30
+Window/ba_disabled_both	00a1(7) 0112(f087) 00a2(7) pos=30,30
+Window/ba_disabled_thumb	00a1(7) 0112(f087) 00a2(7) pos=30,30
+Window/ba_noscroll	line=17 thumb=16,186 state=1,1,1,0,1,1 again=0 thumb=17,51 state=0,0,8000,0,0,0 hidden=1 thumb=0,0 state=8000,0
+Window/ba_short_0	rect=17,54 line=17 thumb=21,29 state=0,0,0,0,0,0
+Window/ba_short_1	rect=17,44 line=17 thumb=18,26 state=0,0,0,0,0,0
+Window/ba_short_2	rect=17,34 line=17 thumb=14,22 state=0,0,0,0,0,0
+Window/ba_short_3	rect=17,24 line=12 thumb=9,17 state=0,0,0,0,0,0
+Window/ba_short_4	rect=17,14 line=7 thumb=4,12 state=0,0,0,0,0,0
+Window/ba_short_5	rect=17,4 line=2 thumb=-1,7 state=0,0,0,0,0,0
+Window/ba_thumb_0	rect=204 thumb=17,25 state=8000,0
+Window/ba_thumb_1	rect=204 thumb=17,25 state=8000,0
+Window/ba_thumb_2	rect=204 thumb=179,187 state=0,8000
+Window/ba_thumb_3	rect=204 thumb=179,187 state=0,8000
+Window/ba_thumb_4	rect=204 thumb=38,123 state=0,0
+Window/ba_thumb_5	rect=204 thumb=98,106 state=0,0
+Window/ba_thumb_6	rect=204 thumb=34,187 state=0,8000
+Window/ba_thumb_7	rect=204 thumb=51,136 state=0,0
+Window/ba_thumb_8	rect=204 thumb=101,118 state=0,0
+Window/ba_thumb_9	rect=204 thumb=94,111 state=0,0
+Window/ba_thumb_10	rect=204 thumb=94,111 state=0,0
+Window/ba_thumb_11	rect=204 thumb=75,106 state=0,0
+Window/ba_thumb_12	rect=204 thumb=136,146 state=0,0
+Window/ba_thumb_13	rect=204 thumb=74,86 state=0,0
+Window/ba_ctl_fresh	 info=1,dead:0,0,0,0,0 asvert=0,5a7:286331153,286331153,286331153,286331153,286331153 range=1:0,0 pos=0 style=50000000 dlg=1 top=1,dead:286331153,286331153,286331153,286331153,286331153
+Window/ba_ctl_align_0	 a0=5,5,105,22 client=100,17 style=50000002 hit=0 cursor=1
+Window/ba_ctl_align_1	 a1=5,48,105,65 client=100,17 style=50000004 hit=0 cursor=1
+Window/ba_ctl_align_2	 a2=5,5,22,105 client=17,100 style=50000003 hit=0 cursor=1
+Window/ba_ctl_align_3	 a3=48,5,65,105 client=17,100 style=50000005 hit=0 cursor=1
+Window/ba_ctl_align_4	 a4=5,5,65,65 client=60,60 style=50000008 hit=0 cursor=1
+Window/ba_ctl_align_5	 a5=5,5,22,22 client=17,17 style=5000000a hit=0 cursor=1
+Window/ba_ctl_align_6	 a6=48,48,65,65 client=17,17 style=5000000c hit=0 cursor=1
+Window/ba_ctl_align_7	 a7=48,48,65,65 client=17,17 style=50000014 hit=17 cursor=1
+Window/ba_ctl_messages	setrange=0 setpos=10 getpos=20 getrange=3932170:10,60 setpos2=20 redraw=30 setinfo=81 getinfo=1:0,100,20,81 barinfo=1 rect=0,200 line=17 thumb=150,183 state=0,0,0,0,8000,0 call=1,150,183 arrows=1,0 enable=1
+Window/ba_ctl_noneed	visible=1 enabled=1 disable=1,1 back=1,1 show=1,0 window_off=1,1,1 both=8 enabled=0 enabled=1
+Window/ba_ctl_key_0	h0:0c / h8:0c / v0:0c v8:0c
+Window/ba_ctl_key_1	h1:0c / h8:0c / v1:0c v8:0c
+Window/ba_ctl_key_2	h0:0c / h8:0c / v0:0c v8:0c
+Window/ba_ctl_key_3	h1:0c / h8:0c / v1:0c v8:0c
+Window/ba_ctl_key_4	h2:0c / h8:0c / v2:0c v8:0c
+Window/ba_ctl_key_5	h3:0c / h8:0c / v3:0c v8:0c
+Window/ba_ctl_key_6	h6:0c / h8:0c / v6:0c v8:0c
+Window/ba_ctl_key_7	h7:0c / h8:0c / v7:0c v8:0c
+Window/ba_ctl_key_8	/ /
+Window/ba_ctl_right	0137 0137 0210 h1:0c h8:0c pos=30,30
+Window/ba_ctl_focus	0
+Window/ba_ctl_page	0210 h3:0c h8:0c pos=30,30
+Window/ba_ctl_drag	0210 h5:30c 0137 h5:42c 0137 0137 h5:54c 0137 0137 h4:54c 0137 0137 h8:0c 0137 pos=54
+Window/ba_ctl_tabstop	0210 0008 h0:0c 0137 h8:0c 0137 pos=30,30
+Window/ba_ctl_tab_focus	1
+Window/ba_ctl_v_up	0210 v0:0c 0137 v8:0c 0137 pos=30,30
+Window/ba_metrics	sizes=17,17,17,17,17,17,136,4
+Window/nf_left	m:0210(201,15,21) t:0210(201,35,51) l:0021 m:0021 t:0021 l:0020 m:0020 t:0020 l:0201 l:0020 m:0020 t:0020 l:0202
+Window/nf_double	m:0210(201,15,21) t:0210(201,35,51) l:0021 m:0021 t:0021 l:0020 m:0020 t:0020 l:0201 l:0020 m:0020 t:0020 l:0202
+Window/nf_right	m:0210(204,35,21) t:0210(204,55,51) l:0021 m:0021 t:0021 l:0020 m:0020 t:0020 l:0204 l:0020 m:0020 t:0020 l:0205
+Window/nf_middle	m:0210(207,35,51) t:0210(207,55,81) l:0021 m:0021 t:0021 l:0020 m:0020 t:0020 l:0207 l:0020 m:0020 t:0020 l:0208
+Window/nf_x	m:0210(2020b,55,21) t:0210(2020b,75,51) l:0021 m:0021 t:0021 l:0020 m:0020 t:0020 l:020b l:0020 m:0020 t:0020 l:020c
+Window/nf_top	t:0020(?) t:0201 t:0020(?) t:0202
+Window/nf_mid	t:0210(201,25,36) m:0021 t:0021 m:0020(?) t:0020(?) m:0201 m:0020(?) t:0020(?) m:0202
+Window/nf_bar	m:0210(201,100,55) t:0210(201,120,85) l:0021 m:0021 t:0021 l:0020 m:0020 t:0020 l:00a1 l:0020 m:0020 t:0020
+Window/nf_quiet	l:0021 m:0021 t:0021 l:0020 m:0020 t:0020 l:0201 l:0020 m:0020 t:0020 l:0202
+Window/nf_midquiet	m:0210(201,25,41) t:0210(201,45,71) l:0021 m:0021 t:0021 l:0020 m:0020 t:0020 l:0201 l:0020 m:0020 t:0020 l:0202
+Window/nf_capture	l:0201 l:0202
+Window/nf_behind	m:0210(201,45,21) t:0210(201,65,51) l:0021 m:0021 t:0021 p:0006 t:0006 l:0020 m:0020 t:0020 l:0201 l:0020 m:0020 t:0020 l:0202 l:0020 m:0020 t:0020
+Window/nf_eaten	m:0210(201,45,41) t:0210(201,65,71) l:0021 m:0021 t:0021 p:0006 t:0006 l:0020 m:0020 t:0020 l:0020 m:0020 t:0020 l:0202 l:0020 m:0020 t:0020
+Window/nf_noactivate	m:0210(201,45,61) t:0210(201,65,91) l:0021 m:0021 t:0021 l:0020 m:0020 t:0020 l:0201 l:0020 m:0020 t:0020 l:0202

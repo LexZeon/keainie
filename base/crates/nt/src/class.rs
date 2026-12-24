@@ -104,6 +104,8 @@ pub struct Class<T> {
     pub global: bool,
     /// 调用的那一边要留着的东西（借来的 user32 的菜单名），注销时还回去
     pub kept: T,
+    /// 类多出来的字节（cbClsExtra，注册时全是 0；文档「Extra Class Memory」）
+    pub extra: Vec<u8>,
 }
 
 /// 一个进程的窗口类
@@ -151,7 +153,8 @@ impl<T: Clone> Classes<T> {
             }
         }
         let atom = atoms.add(name).map_err(atom_error)?;
-        list.push(Class { atom, fields, ansi, global, kept });
+        let extra = vec![0; fields.class_extra.min(crate::long::MOST_EXTRA as i32) as usize];
+        list.push(Class { atom, fields, ansi, global, kept, extra });
         Ok(atom)
     }
 
@@ -182,6 +185,17 @@ impl<T: Clone> Classes<T> {
             .or_else(|| named().find(|c| c.global))
             .or_else(|| named().next())
             .cloned()
+    }
+
+    /// 对窗口的类做 `f`（SetClassLongPtr）；怎么找同 [`Self::by_atom`]。`f` 里不要再碰类的表
+    pub fn with<R>(&self, atom: u16, instance: u64, f: impl FnOnce(&mut Class<T>) -> R) -> Option<R> {
+        let mut list = self.lock();
+        let at = list
+            .iter()
+            .position(|c| c.atom == atom && c.fields.instance == instance)
+            .or_else(|| list.iter().position(|c| c.atom == atom && c.global))
+            .or_else(|| list.iter().position(|c| c.atom == atom))?;
+        list.get_mut(at).map(f)
     }
 
     /// 全局的类里光标还是系统光标的号（IDC_*，0x10000 以下、不是 0）的那几个号，不重复（ADR 0287）：
