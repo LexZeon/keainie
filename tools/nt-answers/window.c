@@ -644,8 +644,7 @@ second_half:
     probe_dibdraw();
     probe_while();
     probe_scrollwin();
-    printf("%s\tok\n", first ? "END" : "END_rest");
     probe_redraw();
-    printf("END\tok\n");
+    printf("%s\tok\n", first ? "END" : "END_rest");
     return 0;
 }

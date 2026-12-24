@@ -725,8 +725,14 @@ mod tests {
         q.posted.clear();
         assert!(q.idle(7));
         assert_eq!((q.changed, q.seen()), (QS_SENDMESSAGE, 7), "投递的记号清了，发来的留着");
-        let busy: [fn(&mut Queue); 7] = [
+        let busy: [fn(&mut Queue); 10] = [
             |q| q.post(message(0, 0x400)),
+            |q| q.post(message(0, crate::hotkey::WM_HOTKEY)),
+            |q| q.post_input_from(message(W, crate::raw_input::WM_INPUT), 0, true),
+            |q| {
+                _ = q.caret.create(W, 1, 8, crate::caret::Look::Solid);
+                _ = q.caret.show(None, 0, 500);
+            },
             |q| q.quit = Some(0),
             |q| q.set_paint(W, true),
             |q| q.post_input(message(W, 0x200), 0),
