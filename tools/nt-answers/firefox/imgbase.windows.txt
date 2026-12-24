@@ -1,0 +1,11 @@
+答 IB/ntdll 1 1 1
+答 IB/kernel32 1 1 1
+答 IB/kernelbase 1 1 1
+答 IB/user32 1 1 1
+答 IB/gdi32 1 1 1
+答 IB/exe 1 1 1
+答 IB/winhttp 1 1 1
+答 IB/version 1 1 1
+答 IB/suspended_exe 1
+答 IB/suspended_ntdll 1
+答 IB/high ntdll=1 user32=1

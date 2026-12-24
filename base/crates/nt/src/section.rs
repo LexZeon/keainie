@@ -32,7 +32,7 @@ const MORE: u32 = 0x1000_0000 | 0x4000_0000 | 0x8000_0000;
 pub trait Source: Sized {
     type File;
     /// 两次打开的是不是同一个文件、内容变过没有
-    type Identity: PartialEq + std::hash::Hash;
+    type Identity: PartialEq;
     /// 一块新的共享内存，内容是 0
     fn memory(size: u64) -> Option<Self>;
     /// 打开着的文件。以后文件的句柄关了，这里还能用
@@ -43,6 +43,11 @@ pub trait Source: Sized {
     fn identity(&self) -> Result<Self::Identity, Status>;
     /// 文件在 Mac 上的哪里：Wine 的 dll 要找旁边的 unix 库（ADR 0235）。不是从文件来的、问不出来的是 None
     fn origin(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+    /// 这个文件的映像平时放在哪，要 `size` 字节：真 Windows 上每个进程都一样（imgbase.c）。给不了的答 None，这时现找一处
+    fn usual_place(identity: &Self::Identity, size: u64) -> Option<u64> {
+        let _ = (identity, size);
         None
     }
     /// 从文件的 `at` 读，返回读了多少。只有到了末尾才会比 `out` 少

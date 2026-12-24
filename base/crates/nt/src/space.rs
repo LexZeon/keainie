@@ -892,19 +892,14 @@ impl<P: Pages> Space<P> {
             self.give_up_kept(&(base..base + mac_size));
             map(Some(base)).ok_or(Status::CONFLICTING_ADDRESSES)?
         } else {
-            // 映像先试它自己的地址，有人用着就放到别处（/image_no_dynamicbase_base_is_free、image_again）
-            let home = section.image().filter(|_| section.wants_home()).and_then(|image| image.home());
+            // 映像先试它自己的地址（还没定的是每个进程都一样的那处，imgbase.c），有人用着就放到别处（/image_no_dynamicbase_base_is_free、image_again）
+            let home = section.image().filter(|_| section.wants_home()).and_then(|image| image.home_or_usual());
             let home = home.and_then(|home| home.checked_add(offset));
             let home = home.filter(|at| (bounds.lowest..=highest).contains(at) && size <= highest - at);
             let home = home.filter(|at| check_free(*at).is_ok());
             match home.and_then(|home| map(Some(home))) {
                 Some(start) => start,
                 None => {
-                    // 能挪的 64 位映像先试每个进程都一样的那一处（[`Image::usual`]），那里有人才由 Mac 挑
-                    let usual = section.image().filter(|image| image.home().is_none()).and_then(|image| image.usual());
-                    let usual = usual.and_then(|at| at.checked_add(offset)).filter(|at| {
-                        bounds.lowest <= *at && size <= highest.saturating_sub(*at) && check_free(*at).is_ok()
-                    });
                     let avoid = section.image().and_then(|image| image.not_at()).and_then(|at| at.checked_add(offset));
                     let held = self.keep_off(&mut regions, avoid, size);
                     let low = if bounds.lowest > GRANULARITY {
@@ -918,7 +913,7 @@ impl<P: Pages> Space<P> {
                         let start = match low {
                             // 挑好的已经占着了（[`Space::find_low`]），直接盖上去
                             Some(at) => self.pages.map_over(at, mac_size, section.source(), offset),
-                            None => usual.and_then(|at| map(Some(at))).or_else(|| map(None)),
+                            None => map(None),
                         };
                         start.ok_or(Status::NO_MEMORY)
                     });

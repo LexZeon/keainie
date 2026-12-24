@@ -4,13 +4,14 @@
 #   check.sh <keainie-base> <运行时的 ntdll.dll> [题名…]
 # 题：thr 新线程的 TLS 指针和小栈；stk 64 KB 的栈、各种提交大小，用完了收到什么；leaf 自己生成的代码里出错；nccalc 自己画标题栏的窗口；xmem、xpart 对别的进程的内存做事；
 # xwin 别的进程的窗口；xsta 窗口站和桌面、desksd 它们的描述符（连同窗口过程就是 DefWindowProc 的窗口的标题）；tzq 只有答案（它要改时区，底座上由 base_nt::zone 的单元测试照着对）。
-# xcommit 几个进程映射同一块先预留的内存，谁提交的别的都看得到；order 进程开头加载 dll 的次序和走哪个入口（要带 base/wine-patches/0008 的 ntdll.dll）。
+# xcommit 几个进程映射同一块先预留的内存，谁提交的别的都看得到；order 进程开头加载 dll 的次序和走哪个入口（要带 base/wine-patches/0008 的 ntdll.dll）；
+# imgbase 映像在每个进程里放在同一个地址。
 # 还没做到一样的写在 not-yet.txt，跳过。
 set -u
 base=${1:?底座在哪} ntdll=${2:?ntdll.dll 在哪}; shift 2
 here=$(cd "$(dirname "$0")" && pwd); work=$(mktemp -d) || exit 1; trap 'rm -rf "${work:?}"' EXIT
-libs() { case $1 in nccalc | xwin) echo -lgdi32 -luser32 ;; xsta | desksd) echo -luser32 -ladvapi32 ;; order) echo -luser32 -lntdll -fno-stack-protector ;; stk) echo -Xlinker --stack -Xlinker 0x10000,0x1000 ;; esac; }
-[ $# -gt 0 ] || set -- thr stk leaf nccalc xmem xpart xwin xsta desksd xcommit order
+libs() { case $1 in nccalc | xwin) echo -lgdi32 -luser32 ;; xsta | desksd) echo -luser32 -ladvapi32 ;; order) echo -luser32 -lntdll -fno-stack-protector ;; stk) echo -Xlinker --stack -Xlinker 0x10000,0x1000 ;; imgbase) echo -lntdll -Wl,--dynamicbase,--high-entropy-va ;; esac; }
+[ $# -gt 0 ] || set -- thr stk leaf nccalc xmem xpart xwin xsta desksd xcommit order imgbase
 bad=0
 for name; do
     # shellcheck disable=SC2046
