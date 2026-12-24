@@ -167,19 +167,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 掩码位图（文档「MaskBlt」「PlgBlt」：只能是单色的）里从 (`x`, `y`) 起 `w × h` 点，是 1 的答真。没给的答 Ok(None)；
-    /// 不是单色位图的错误码 6，不够大的 87
+    /// 不是单色位图的错误码 6，不够大的 87。1 位的 DIB section 也收，看的是位，不管颜色表（真 Windows 的 `Window/dibdraw_mask_*`）
     fn mask_bits(&self, mask: u32, x: i32, y: i32, w: i32, h: i32) -> Result<Option<Vec<bool>>, u32> {
         if mask == 0 {
             return Ok(None);
         }
-        let Some((target, whole)) = self.bitmap_target(mask).filter(|(t, _)| Self::is_mono(t)) else {
+        let one_bit = |t: &Target| Self::is_mono(t) || matches!(t, Target::Dib(dib) if dib.bpp == 1);
+        let Some((target, whole)) = self.bitmap_target(mask).filter(|(t, _)| one_bit(t)) else {
             return Err(ERROR_INVALID_HANDLE);
         };
         let r = Rect { left: x, top: y, right: x.saturating_add(w), bottom: y.saturating_add(h) };
         if intersect(&r, &whole) != r {
             return Err(ERROR_INVALID_PARAMETER);
         }
-        Ok(Some(self.read_pixels(target, r).iter().map(|p| p & 0x00ff_ffff != 0).collect()))
+        Ok(Some(self.read_pixels(target.by_number(), r).iter().map(|p| p & 0x00ff_ffff != 0).collect()))
     }
 
     /// `NtGdiMaskBlt(目标 DC, x, y, 宽, 高, 来源 DC, x, y, 掩码, 掩码 x, 掩码 y, 两种光栅操作, 背景色)`（文档「MaskBlt」）：
