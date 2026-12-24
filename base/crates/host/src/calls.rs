@@ -4258,7 +4258,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let queue = queues.entry(thread).or_default();
         // 按着的键看这条线程看到的（ADR 0272）
-        let (answer, posted) = base_nt::keyboard::translate(&message, queue.keys());
+        let (answer, posted) = base_nt::keyboard::translate(&message, queue.keys(), queue.packet());
         if let Some(message) = posted {
             queue.post(message);
             drop(queues);
@@ -4454,32 +4454,35 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 一个 KEYBDINPUT（文档：wVk、wScan、dwFlags）。真 Windows 照给的扫描码、扩展位放进消息，不自己补（`Window/input_key_vk`）；
-    /// 只给扫描码（KEYEVENTF_SCANCODE）时虚拟键照美式键盘反查。KEYEVENTF_UNICODE 给 VK_PACKET，换成字符还没做
+    /// 只给扫描码（KEYEVENTF_SCANCODE）时虚拟键照美式键盘反查，反查不出的不做。
+    /// 直接送字（KEYEVENTF_UNICODE）是 VK_PACKET，字在 wScan 里，由 TranslateMessage 换成 WM_CHAR（[`base_nt::keyboard::translate`]）；
+    /// 文档说 wVk 要是 0，给了的、又带着别的标志的，真 Windows 2025 当成平常的按键，扩展位也不算（`PK/vk_given`、`PK/extended`）
     fn keyboard_input(&self, ki: &[u8]) {
         use base_nt::input::{key_of_scan, side_of, Key};
         const EXTENDED: u32 = 0x1;
         const KEY_UP: u32 = 0x2;
         const UNICODE: u32 = 0x4;
         const SCANCODE: u32 = 0x8;
-        const VK_PACKET: u8 = 0xE7;
         let given = u16::from_le_bytes([ki[0], ki[1]]);
         let scan = u16::from_le_bytes([ki[2], ki[3]]);
         let flags = u32::from_le_bytes(ki[4..8].try_into().unwrap());
-        let extended = flags & EXTENDED != 0;
-        let vk = if flags & UNICODE != 0 {
-            VK_PACKET
-        } else if flags & SCANCODE != 0 {
-            key_of_scan(scan & 0xFF, extended)
+        let extended = flags & (EXTENDED | UNICODE) == EXTENDED;
+        let up = flags & KEY_UP != 0;
+        // dwExtraInfo：64 位的 KEYBDINPUT 里 time 后面空 4 字节对齐，它在第 16 字节
+        let extra = ki.get(16..24).map_or(0, |b| u64::from_le_bytes(b.try_into().unwrap()));
+        if given == 0 && flags & (UNICODE | EXTENDED | SCANCODE) == UNICODE {
+            return self.press(Key::packet(scan, up), extra, 0);
+        }
+        let vk = if flags & SCANCODE != 0 {
+            match key_of_scan(scan & 0xFF, extended) {
+                0 => return,
+                vk => vk,
+            }
         } else {
             given as u8
         };
-        if vk == 0 {
-            return;
-        }
         // 只给了不分左右的 Shift、Ctrl、Alt：照扫描码、扩展位定是哪一边（线程看到的键要分左右）
-        // dwExtraInfo：64 位的 KEYBDINPUT 里 time 后面空 4 字节对齐，它在第 16 字节
-        let extra = ki.get(16..24).map_or(0, |b| u64::from_le_bytes(b.try_into().unwrap()));
-        self.press(Key { vk: side_of(vk, scan, extended), scan, extended, up: flags & KEY_UP != 0 }, extra, 0);
+        self.press(Key { vk: side_of(vk, scan, extended), scan, extended, up, packet: None }, extra, 0);
     }
 
     /// 一次按键（分左右的虚拟键）：此刻的键先变，换成消息给键盘焦点。SendInput、Mac 的键盘都走这里；`device` 是原始输入里的设备句柄
@@ -4518,7 +4521,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         match input {
             MacInput::Key { code, up } => {
                 if let Some((vk, scan, extended)) = crate::mac_input::key(code) {
-                    self.press(base_nt::input::Key { vk, scan, extended, up }, 0, raw::MAC_KEYBOARD);
+                    self.press(base_nt::input::Key { vk, scan, extended, up, packet: None }, 0, raw::MAC_KEYBOARD);
                 }
             }
             MacInput::Move { x, y } => {

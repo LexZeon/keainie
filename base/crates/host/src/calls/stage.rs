@@ -3,6 +3,7 @@
 //! `in`，多一行做一行，结果一行行写进 `out`。给自动试软件用：好几个程序能同时试，不抢屏幕、不抢键盘鼠标。命令：
 //! - `windows`：顶层窗口按 Z 序从上往下，一行一个：`window <句柄> <左> <上> <宽> <高> <看得见吗> <类名> <标题>`；`tree`：连子窗口一起，缩进
 //! - `shot <文件>`：看得见的顶层窗口照位置、照 Z 序叠成一张屏幕，存成 24 位 BMP；文件名里的 `%p` 换成进程号
+//! - `say <随便什么字>`：直接送字，和程序用 SendInput 的 KEYEVENTF_UNICODE 送的一样，中文、表情都行
 //! - `move <x> <y>`、`left|right|middle down|up <x> <y>`、`click|double|rclick <x> <y>`、`wheel <格>`（Windows 屏幕坐标）
 //! - `key <虚拟键，十六进制> [down|up]`（不给是按一下）；`text <可见的 ASCII 字>`；`wait <毫秒>`
 //! - `quit`：和在 Mac 上按 Cmd-Q 一样，照结束会话的规矩问程序
@@ -137,6 +138,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Some(match words.as_slice() {
             ["windows"] => self.windows.desktop_children(None).into_iter().map(|w| self.stage_window(w, 0)).collect(),
             ["tree"] => self.windows.desktop_children(None).into_iter().map(|w| self.stage_tree(w, 0)).collect(),
+            ["say", ..] => {
+                for c in line.trim_start().strip_prefix("say ").unwrap_or("").encode_utf16() {
+                    for up in [false, true] {
+                        self.press(base_nt::input::Key::packet(c, up), 0, 0);
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                String::new()
+            }
             ["shot", path] => {
                 // 几个进程看同一个文件夹时各写各的
                 let path = path.replace("%p", &base_nt::process::this_id().to_string());

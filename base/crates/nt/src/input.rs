@@ -43,6 +43,8 @@ pub const VK_LCONTROL: u8 = 0xA2;
 pub const VK_RCONTROL: u8 = 0xA3;
 pub const VK_LMENU: u8 = 0xA4;
 pub const VK_RMENU: u8 = 0xA5;
+/// SendInput 直接送字（KEYEVENTF_UNICODE）时的虚拟键
+pub const VK_PACKET: u8 = 0xE7;
 
 /// 文档「WM_LBUTTONDOWN」的 wParam
 pub const MK_LBUTTON: u64 = 0x0001;
@@ -249,18 +251,37 @@ pub struct Key {
     pub scan: u16,
     pub extended: bool,
     pub up: bool,
+    /// 直接送的字（[`Key::packet`]）；平常的按键没有
+    pub packet: Option<u16>,
 }
 
-/// 文档「Keystroke Message Flags」：重复 1 次、扫描码、扩展键（第 24 位）、按着 Alt（第 29 位）、原来按着（第 30 位）、松开（第 31 位）
+impl Key {
+    /// 直接送一个 UTF-16 的字（KEYEVENTF_UNICODE）：虚拟键 VK_PACKET，扫描码 0
+    pub fn packet(c: u16, up: bool) -> Key {
+        Key { vk: VK_PACKET, scan: 0, extended: false, up, packet: Some(c) }
+    }
+}
+
+/// 排着队的按键消息 `lparam` 里直接送来的字，和程序该看到的 lParam。按键的 lParam 只有低 32 位有用（文档「Keystroke Message Flags」），
+/// 字借高 32 位跟着消息排队，取消息时拿下来，程序看不到（真 Windows 2025 的 `PK/zh`：VK_PACKET 的 lParam 就是 1）
+pub fn packet_of(lparam: u64) -> (Option<u16>, u64) {
+    ((lparam >> 48 & 1 != 0).then_some((lparam >> 32) as u16), lparam & 0xFFFF_FFFF)
+}
+
+/// 文档「Keystroke Message Flags」：重复 1 次、扫描码、扩展键（第 24 位）、按着 Alt（第 29 位）、原来按着（第 30 位）、松开（第 31 位）。
+/// 虚拟键是 0 的松开时没有第 30 位（真 Windows 2025 的 `PK/vk_zero`）。直接送的字见 [`packet_of`]
 pub fn key_lparam(key: &Key, alt: bool, was_down: bool) -> u64 {
     let mut lparam = 1 | u64::from(key.scan & 0xFF) << 16;
+    if let Some(c) = key.packet {
+        lparam |= 1 << 48 | u64::from(c) << 32;
+    }
     if key.extended {
         lparam |= 1 << 24;
     }
     if alt {
         lparam |= 1 << 29;
     }
-    if was_down || key.up {
+    if key.vk != 0 && (was_down || key.up) {
         lparam |= 1 << 30;
     }
     if key.up {
@@ -514,12 +535,12 @@ mod tests {
 
     fn key(vk: u8, up: bool) -> Key {
         let (scan, extended) = scan_code(vk);
-        Key { vk, scan, extended, up }
+        Key { vk, scan, extended, up, packet: None }
     }
 
     /// 只给虚拟键的按法（SendInput 的 wScan 是 0）：消息里扫描码是 0，扩展位只看给的
     fn bare(vk: u8, up: bool) -> Key {
-        Key { vk, scan: 0, extended: false, up }
+        Key { vk, scan: 0, extended: false, up, packet: None }
     }
 
     /// 同一点两下换成双击、第三下又是普通的；类不带 CS_DBLCLKS、换了窗口、换了键、隔得太久的都不换
@@ -574,6 +595,28 @@ mod tests {
         // 扩展位只看给的（`input_key_right`、`input_key_right_extended`）
         assert_eq!(board.key(bare(0x27, false)).2, 0x0000_0001);
         assert_eq!(board.key(Key { extended: true, ..bare(0x27, true) }).2, 0xC100_0001);
+        // 虚拟键是 0 的：松开没有第 30 位（`PK/vk_zero`、`PK/vk_zero_extended`）
+        assert_eq!(board.key(Key { scan: 0x2D, ..bare(0, false) }), (WM_KEYDOWN, 0, 0x002D_0001));
+        assert_eq!(board.key(Key { scan: 0x2D, ..bare(0, true) }), (WM_KEYUP, 0, 0x802D_0001));
+    }
+
+    /// 直接送的字：按着 Alt 是系统键，再来一个字没松开的第 30 位是 1，程序看到的扫描码是 0
+    /// （真 Windows 2025 的 `PK/zh`、`PK/alt`、`PK/down_down_up`）
+    #[test]
+    fn a_packet_carries_its_character_beside_the_flags() {
+        let mut board = Keyboard::default();
+        let mut send = |c, up| {
+            let (message, vk, lparam) = board.key(Key::packet(c, up));
+            assert_eq!(vk, 0xE7);
+            (message, packet_of(lparam))
+        };
+        assert_eq!(send(0x4F60, false), (WM_KEYDOWN, (Some(0x4F60), 1)));
+        assert_eq!(send(0x597D, false), (WM_KEYDOWN, (Some(0x597D), 0x4000_0001)));
+        assert_eq!(send(0, true), (WM_KEYUP, (Some(0), 0xC000_0001)), "0 也是送来的字");
+        board.key(bare(VK_LMENU, false));
+        let (message, _, lparam) = board.key(Key::packet(0x4E2D, false));
+        assert_eq!((message, packet_of(lparam)), (WM_SYSKEYDOWN, (Some(0x4E2D), 0x2000_0001)));
+        assert_eq!(packet_of(board.key(bare(VK_PACKET, false)).2).0, None, "只按 VK_PACKET 这个键");
     }
 
     /// 真 Windows 的 `input_alt_alone`、`input_alt_a`、`input_ctrl_alt_a`、`input_key_f10`，消息号、wParam、lParam 一字不差

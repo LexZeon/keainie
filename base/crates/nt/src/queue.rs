@@ -25,7 +25,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use crate::input::Keys;
+use crate::input::{Keys, VK_PACKET};
 use crate::letter::Letter;
 use crate::window::WindowPos;
 
@@ -236,6 +236,8 @@ pub struct Queue {
     keys: Keys,
     /// 最近取走的一条是真从键盘来的：哪种消息、哪个键（DefWindowProc 靠它认菜单键、F1，[`crate::defproc`]）
     typed: Option<(u32, u8)>,
+    /// 这条线程最近看见（只看不取也算）的 VK_PACKET 送来的字，TranslateMessage 用（[`crate::keyboard::translate`]）
+    packet: Option<u16>,
     /// PostQuitMessage 记的退出码，取走以前一直在
     quit: Option<i32>,
     /// 上次 GetQueueStatus、PeekMessage、GetMessage 以后新来的种类（GetQueueStatus 答的低 16 位）
@@ -438,6 +440,11 @@ impl Queue {
         self.keys = keys;
     }
 
+    /// 这条线程最近看见的那个直接送来的字（TranslateMessage 用）
+    pub fn packet(&self) -> Option<u16> {
+        self.packet
+    }
+
     /// 时间走到 `now`（取消息、问队列状态之前调）：有计时器刚到点，记成新来的 QS_TIMER
     /// 这条线程自己来取消息了（[`Queue::seen`]）
     pub fn looked(&mut self, at: u64) {
@@ -560,10 +567,15 @@ impl Queue {
         if let Some(at) =
             self.input.iter().position(|(m, ..)| filter.takes(m) && filter.wants(crate::input::kind(m.message)))
         {
-            if !remove {
-                return self.input.get(at).map(|(m, ..)| (*m, true));
+            let (mut taken, key, injected) = if remove { self.input.remove(at)? } else { *self.input.get(at)? };
+            if key == VK_PACKET {
+                let (packet, lparam) = crate::input::packet_of(taken.lparam);
+                self.packet = packet.or(self.packet);
+                taken.lparam = lparam;
             }
-            let (taken, key, injected) = self.input.remove(at)?;
+            if !remove {
+                return Some((taken, true));
+            }
             self.source = crate::input::source(taken.message, injected);
             crate::input::take(&mut self.keys, taken.message, key);
             self.typed = (crate::input::kind(taken.message) == crate::input::QS_KEY)
@@ -1152,5 +1164,32 @@ mod tests {
         q.retarget_keys(0);
         assert_eq!(q.take(any, true).map(|m| (m.hwnd, m.message)), Some((W, WM_CHAR)));
         assert_eq!(q.take(any, true).map(|m| (m.hwnd, m.message)), Some((OTHER, WM_KEYDOWN)));
+    }
+
+    /// 直接送的字跟着消息排队，各是各的，程序看到的 lParam 里没有（真 Windows 2025 的 `PK/three`）；只看不取也算看见（`PK/peeked`），
+    /// 松开的、投来的 VK_PACKET 不换掉它（`PK/after_up`、`PK/posted_after_untranslated`）
+    #[test]
+    fn a_packet_is_seen_with_its_message() {
+        use crate::input::{Key, Keyboard};
+        use crate::keyboard::WM_KEYDOWN;
+        let any = only(0, 0);
+        let (mut q, mut board) = (Queue::default(), Keyboard::default());
+        for c in [0x4F60, 0x597D] {
+            for up in [false, true] {
+                let (kind, wparam, lparam) = board.key(Key::packet(c, up));
+                q.post_input(Message { wparam, lparam, ..message(W, kind) }, VK_PACKET);
+            }
+        }
+        assert_eq!(q.packet(), None);
+        for c in [0x4F60, 0x597D] {
+            for remove in [false, true] {
+                assert_eq!(q.take(any, remove).map(|m| m.lparam), Some(1));
+                assert_eq!(q.packet(), Some(c));
+            }
+            assert_eq!(q.take(any, true).map(|m| m.lparam), Some(0xC000_0001));
+        }
+        q.post(Message { wparam: VK_PACKET.into(), ..message(W, WM_KEYDOWN) });
+        q.take(any, true);
+        assert_eq!(q.packet(), Some(0x597D));
     }
 }
