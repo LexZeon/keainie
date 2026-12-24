@@ -165,10 +165,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                         .post_quit(found.wparam as u32 as i32);
                     return Next::Stop;
                 }
-                _ if found.hwnd != 0 => {
-                    let _ = self.send(found.hwnd, found.message, found.wparam, found.lparam);
-                }
-                _ => {}
+                // 带回调的计时器叫回调，没有窗口的也叫（文档「WM_TIMER」，`Window/wh_drag_timers`）
+                _ => self.dispatch_here(&found),
             }
         }
     }
