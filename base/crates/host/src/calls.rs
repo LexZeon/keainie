@@ -5635,8 +5635,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 if let Some(menu) = menu {
                     self.measure_menu(full, menu);
                 }
+                // 菜单栏上的图比一行高的多让一点（`Window/barpic_40x30`）
+                let more = menu.map_or(0, |menu| self.menu_bar_height(menu) - base_nt::menubar::ROW);
                 let menu = menu.is_some();
-                if let Some(client) = self.windows.with(hwnd, |w| client_rect(w.style, w.ex_style, menu, window)) {
+                if let Some(mut client) = self.windows.with(hwnd, |w| client_rect(w.style, w.ex_style, menu, window)) {
+                    client.top = (client.top + more).min(client.bottom);
                     self.memory.write(lparam, &rect_bytes(client));
                 }
                 0
@@ -5663,8 +5666,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 if let Some(hit) = self.scroll_hit(hwnd, x, y) {
                     return hit;
                 }
-                if self.window_menu(hwnd).is_some() && inside(&menu_bar_rect(style, ex_style, window)) {
-                    return HTMENU;
+                if let Some(menu) = self.window_menu(hwnd) {
+                    if inside(&menu_bar_rect(style, ex_style, window, self.menu_bar_height(menu))) {
+                        return HTMENU;
+                    }
                 }
                 hit_edges(style, ex_style, window, x, y)
             }

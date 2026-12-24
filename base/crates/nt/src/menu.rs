@@ -18,8 +18,17 @@ pub const MFT_RADIOCHECK: u32 = 0x200;
 pub const MFT_SEPARATOR: u32 = 0x800;
 pub const MFT_MENUBARBREAK: u32 = 0x20;
 pub const MFT_MENUBREAK: u32 = 0x40;
+/// 菜单栏上靠右（AppendMenu 的 MF_HELP）
+pub const MFT_RIGHTJUSTIFY: u32 = 0x4000;
 /// 文档「MENUITEMINFOW」的 hbmpItem：图由窗口在 WM_DRAWITEM 里画
 pub const HBMMENU_CALLBACK: u64 = u64::MAX;
+/// 窗口的小图标，菜单栏上最小化、还原、关闭的小图（_D 是按不动的）
+pub const HBMMENU_SYSTEM: u64 = 1;
+pub const HBMMENU_MBAR_RESTORE: u64 = 2;
+pub const HBMMENU_MBAR_MINIMIZE: u64 = 3;
+pub const HBMMENU_MBAR_CLOSE: u64 = 5;
+pub const HBMMENU_MBAR_CLOSE_D: u64 = 6;
+pub const HBMMENU_MBAR_MINIMIZE_D: u64 = 7;
 /// 系统菜单上的小图（文档「MENUITEMINFOW」的 hbmpItem）
 pub const HBMMENU_POPUP_CLOSE: u64 = 8;
 pub const HBMMENU_POPUP_RESTORE: u64 = 9;
@@ -72,21 +81,6 @@ pub fn shown_text(text: &[u16]) -> (Vec<u16>, Option<usize>, Option<Vec<u16>>) {
         i += 1;
     }
     (out, underline, keys)
-}
-
-/// 菜单栏里一项一项摆：从菜单栏左边起挨着排，每项是字宽加两边各 `pad`，和菜单栏一样高（真 Windows 的 `Window/menubar_items`：
-/// File、Edit、Help 是 0-32、32-66、66-105，高 19）。`widths` 是每项写出来的字多宽
-pub fn bar_items(bar: (i32, i32, i32), widths: &[i32], pad: i32) -> Vec<(i32, i32, i32, i32)> {
-    let (left, top, bottom) = bar;
-    let mut x = left;
-    widths
-        .iter()
-        .map(|&w| {
-            let item = (x, top, x + w + 2 * pad, bottom);
-            x = item.2;
-            item
-        })
-        .collect()
 }
 
 /// 文档「WM_MENUSELECT」的标志
@@ -473,13 +467,25 @@ pub fn system_menu(has: bool, style: u32, revert: bool) -> SystemMenu {
     }
 }
 
+/// 文档「WM_SYSCOMMAND」
+const SC_MINIMIZE: u32 = 0xf020;
+const SC_CLOSE: u32 = 0xf060;
+const SC_RESTORE: u32 = 0xf120;
+
+/// 菜单栏右边的最小化、还原、关闭
+fn is_bar_button(item: &Item) -> bool {
+    (HBMMENU_MBAR_RESTORE..=HBMMENU_MBAR_CLOSE_D).contains(&item.bitmap)
+}
+
+/// 插到菜单栏第 `i` 项前面的：前面挨着的是那几个小按钮就挪到它们前面去（`Window/barpic_magic`）
+fn before_buttons(items: &[Item], i: usize) -> usize {
+    items[..i].iter().rposition(|item| !is_bar_button(item)).map_or(0, |last| last + 1)
+}
+
 /// 从资源里装进来的窗口菜单改成真 Windows 的样子（Window/sysmenu_overlapped、sysmenu_noclose）：普通窗口的到「关闭」为止，
 /// 每项前面的小图标，分隔条是灰的；类带 CS_NOCLOSE 的去掉「关闭」和它上面的分隔条
 pub fn as_system_menu(menu: &mut Menu, mdi: bool, no_close: bool) {
-    const SC_MINIMIZE: u32 = 0xf020;
     const SC_MAXIMIZE: u32 = 0xf030;
-    const SC_CLOSE: u32 = 0xf060;
-    const SC_RESTORE: u32 = 0xf120;
     // HBMMENU_POPUP_CLOSE、_RESTORE、_MAXIMIZE、_MINIMIZE
     const PICTURES: [(u32, u64); 4] = [(SC_CLOSE, 8), (SC_RESTORE, 9), (SC_MAXIMIZE, 10), (SC_MINIMIZE, 11)];
     menu.popup = true;
@@ -567,8 +573,30 @@ impl Icons {
         };
         let mut item = Item::default();
         item.apply(change);
-        menu_mut(&mut slots, at).items.insert(i, item);
+        let menu = menu_mut(&mut slots, at);
+        let stays = is_bar_button(&item) || item.bitmap == HBMMENU_MBAR_MINIMIZE_D;
+        let i = if menu.popup || stays { i } else { before_buttons(&menu.items, i) };
+        menu.items.insert(i, item);
         true
+    }
+
+    /// 借来的 user32 往 MDI 框架的菜单栏加的：最后三项是关闭、还原、最小化，头一项是最大化的子窗口的图标画成的位图。摆成真 Windows
+    /// 的样子（`Window/barmdi_items`）：最小化、还原、关闭，头一项是 HBMMENU_SYSTEM、数据是子窗口 `child`。答换下来的位图，没有它的
+    /// 事答 None。程序自己照样加的没有图标那一项，不动（`barpic_magic`）
+    pub fn order_mdi_buttons(&self, handle: u64, child: u32) -> Option<u64> {
+        let mut slots = self.slots();
+        let at = menu_at(&slots, handle)?;
+        let items = &mut menu_mut(&mut slots, at).items;
+        let last = items.len().checked_sub(3)?;
+        let ids: Vec<u32> = items[last..].iter().map(|item| item.id).collect();
+        let icon = items[0].sub != 0 && items[0].bitmap > HBMMENU_POPUP_MINIMIZE && items[0].bitmap != HBMMENU_CALLBACK;
+        if ids != [SC_CLOSE, SC_RESTORE, SC_MINIMIZE] || !items[last..].iter().all(is_bar_button) || !icon {
+            return None;
+        }
+        items[last..].reverse();
+        items[0].kind &= !MFT_BITMAP;
+        items[0].data = u64::from(child);
+        Some(std::mem::replace(&mut items[0].bitmap, HBMMENU_SYSTEM))
     }
 
     /// 改一项（SetMenuItemInfoW）：没有这一项答 false
@@ -950,6 +978,40 @@ mod tests {
         assert_eq!(icons.item(m, 2, BY_POS).unwrap().old_type(), (0, Some(0)));
     }
 
+    /// 真 Windows 的 `Window/barpic_magic`、`barmdi_items`：菜单栏上普通的项总在三个小按钮前面
+    #[test]
+    fn bar_buttons_stay_at_the_end() {
+        let icons = Icons::default();
+        let bar = u64::from(icons.create_menu(false).unwrap());
+        let ids = || icons.with_menu(bar, |m| m.items.iter().map(|i| i.id).collect::<Vec<_>>()).unwrap();
+        let picture = |id: u32, bitmap: u64| {
+            with_id(Change { mask: MIIM_ID | MIIM_FTYPE | MIIM_BITMAP, bitmap, ..Change::default() }, id)
+        };
+        assert!(icons.insert(bar, END, BY_POS, &with_id(text("One"), 1)));
+        for (id, bitmap) in [(SC_CLOSE, 5), (SC_RESTORE, 2), (SC_MINIMIZE, 3)] {
+            assert!(icons.insert(bar, END, BY_POS, &picture(id, bitmap)));
+        }
+        assert!(icons.insert(bar, END, BY_POS, &with_id(text("Two"), 40)));
+        assert!(icons.insert(bar, 5, BY_POS, &with_id(text("Three"), 45)));
+        assert_eq!(ids(), [1, 40, 45, SC_CLOSE, SC_RESTORE, SC_MINIMIZE]);
+        // 没有图标那一项的是程序自己加的，不动
+        assert_eq!(icons.order_mdi_buttons(bar, 9), None);
+        let sub = u64::from(icons.create_menu(true).unwrap());
+        let icon = Change {
+            mask: MIIM_FTYPE | MIIM_BITMAP | MIIM_SUBMENU,
+            kind: MFT_BITMAP,
+            bitmap: 77,
+            sub,
+            ..Change::default()
+        };
+        assert!(icons.insert(bar, 0, BY_POS, &icon));
+        assert_eq!(icons.order_mdi_buttons(bar, 9), Some(77));
+        assert_eq!(ids(), [0, 1, 40, 45, SC_MINIMIZE, SC_RESTORE, SC_CLOSE]);
+        let first = icons.item(bar, 0, BY_POS).unwrap();
+        assert_eq!((first.kind, first.bitmap, first.data), (0, HBMMENU_SYSTEM, 9));
+        assert_eq!(icons.order_mdi_buttons(bar, 9), None);
+    }
+
     /// 真 Windows 的 `Window/menua_line_state`、`menua_to_line`
     #[test]
     fn lines_stay_grey() {
@@ -1019,16 +1081,6 @@ mod tests {
         assert_eq!(shown_text(&w("E&xit\tAlt+F4")), (w("Exit"), Some(1), Some(w("Alt+F4"))));
         assert_eq!(shown_text(&w("A&&B")), (w("A&B"), None, None));
         assert_eq!(shown_text(&w("end&")), (w("end&"), None, None));
-    }
-
-    /// 字宽 18、20、25，两边各 7：和真 Windows 的 File、Edit、Help 一样排
-    #[test]
-    fn bar_items_line_up_from_the_left() {
-        let items = bar_items((8, 31, 50), &[18, 20, 25], 7);
-        assert_eq!(items, vec![(8, 31, 40, 50), (40, 31, 74, 50), (74, 31, 113, 50)]);
-        assert_eq!(item_at(&items, 40, 31), Some(1));
-        assert_eq!(item_at(&items, 113, 40), None, "最后一项右边空着");
-        assert_eq!(item_at(&items, 10, 50), None, "菜单栏下面那一行");
     }
 
     fn item(text: &str, id: u32, state: u32, sub: u64) -> Item {

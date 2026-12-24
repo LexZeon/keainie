@@ -457,10 +457,11 @@ static void where(const char *name)
 #include "w_kept.h"
 #include "w_menutall.h"
 #include "w_barchar.h"
+#include "w_barpic.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
-    (void)p; Sleep(200000);
+    (void)p; Sleep(240000);
     printf("Window/watchdog\tgave_up\n"); fflush(stdout);
     ExitProcess(0xEE);
 }
@@ -667,7 +668,7 @@ second_half:
     probe_ownmenu();
     probe_poplook();
     probe_poppic();
-    probe_barchar();
+    probe_barchar(); probe_barpic(); probe_barlook(); probe_barmdi();
     probe_alpha();
     probe_under();
     probe_dibdraw();

@@ -123,7 +123,7 @@ if ! skip window; then
     # 整卷分两半同时跑（window.c 的 first、rest），答案接在一起；各用各的环境文件夹，不然两半的窗口会互相抢前台
     (
         for half in first rest; do
-            (cd "$W/exe" && KEAINIE_HOME="$W/home-$half" KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_ONE_DISPLAY=1 timeout 220 "$B" --ntdll-start "$N" "$W/exe/window.exe" "$half" 2> "$W/window-$half.err" | tr -d '\r' > "$W/window-$half.out"
+            (cd "$W/exe" && KEAINIE_HOME="$W/home-$half" KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_ONE_DISPLAY=1 timeout 260 "$B" --ntdll-start "$N" "$W/exe/window.exe" "$half" 2> "$W/window-$half.err" | tr -d '\r' > "$W/window-$half.out"
                 echo "${PIPESTATUS[0]}" > "$W/window-$half.code") &
         done
         wait

@@ -55,6 +55,7 @@ pub mod listing;
 pub mod lock;
 pub mod long;
 pub mod menu;
+pub mod menubar;
 pub mod menulook;
 pub mod menuplace;
 pub mod metrics;

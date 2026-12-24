@@ -1078,11 +1078,11 @@ pub fn own_caption(style: u32, ex_style: u32, window: Rect, client: Rect) -> boo
         && client.top < inner_rect(style, ex_style, window).top
 }
 
-/// 菜单栏（文档「GetMenuBarInfo」的 rcBar）：在 [`inner_rect`] 的最上面，高 SM_CYMENU 少一行，那一行空着、客户区从下面开始
+/// 菜单栏（文档「GetMenuBarInfo」的 rcBar）：在 [`inner_rect`] 的最上面，高 `high`（平常 SM_CYMENU 少一行），下面空一行再是客户区
 /// （真 Windows 的 `Window/menubar_bar`：400×240 的重叠窗口在窗口里 (8, 31)、384×19，SM_CYMENU 20，客户区在它下面 1 个像素）
-pub fn menu_bar_rect(style: u32, ex_style: u32, window: Rect) -> Rect {
+pub fn menu_bar_rect(style: u32, ex_style: u32, window: Rect, high: i32) -> Rect {
     let inner = inner_rect(style, ex_style, window);
-    let bottom = (inner.top + system_metric(15, &Screen::FALLBACK) - 1).min(inner.bottom);
+    let bottom = (inner.top + high).min(inner.bottom);
     Rect { bottom, ..inner }
 }
 
@@ -1290,7 +1290,7 @@ mod tests {
     fn the_menu_bar_sits_under_the_caption_and_above_the_client() {
         let window = Rect { left: 120, top: 120, right: 520, bottom: 360 };
         let overlapped = 0x00CF_0000;
-        let bar = menu_bar_rect(overlapped, 0, window);
+        let bar = menu_bar_rect(overlapped, 0, window, crate::menubar::ROW);
         assert_eq!((bar.left - window.left, bar.top - window.top, bar.width(), bar.height()), (8, 31, 384, 19));
         assert_eq!(client_rect(overlapped, 0, true, window).top - bar.bottom, 1);
         let inner = inner_rect(overlapped, 0, window);

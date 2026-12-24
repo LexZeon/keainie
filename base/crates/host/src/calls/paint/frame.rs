@@ -134,11 +134,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 标题栏上的小图标：WM_SETICON 给的小的、大的，类的小的、大的，头一个有的（文档「WM_GETICON」「WNDCLASSEXW」的 hIconSm）
-    fn small_icon(&self, hwnd: u32) -> Option<u64> {
+    pub(in crate::calls) fn small_icon(&self, hwnd: u32) -> Option<u64> {
         let (kept, class, instance) =
             self.windows.with(u64::from(hwnd), |w| ((w.kept.icon_small, w.kept.icon_big), w.class, w.instance))?;
         let class = self.classes.by_atom(class, instance).map_or((0, 0), |c| (c.fields.small_icon, c.fields.icon));
         [kept.0, kept.1, class.0, class.1].into_iter().find(|&icon| icon != 0)
+    }
+
+    /// 在 `hdc` 的 (`x`, `y`) 画 16 乘 16 的图标
+    pub(in crate::calls) fn draw_small_icon(&self, hdc: u32, icon: u64, (x, y): (i32, i32)) {
+        const DI_NORMAL: u64 = 3;
+        self.draw_icon_ex(&Arguments::over(&[u64::from(hdc), x as u64, y as u64, icon, 16, 16, 0, 0, DI_NORMAL]));
     }
 
     /// 把边框画在 `dc` 上，窗口左上角在 DC 的 (0, 0)
@@ -147,10 +153,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.fill_on(dc, rect, Fill::Color(color));
         }
         if let Some((icon, x, y)) = frame.icon {
-            const DI_NORMAL: u64 = 3;
-            let given = [u64::from(dc.handle), x as u64, y as u64, icon, 16, 16, 0, 0, DI_NORMAL];
-            // 安全：DrawIconEx 的九个参数都在
-            self.draw_icon_ex(&unsafe { Arguments::new(given.as_ptr()) });
+            self.draw_small_icon(dc.handle, icon, (x, y));
         }
         if let Some((at, text, color)) = &frame.title {
             self.plain_text(dc, *at, text, &base_nt::params::menu_font(), *color, None);
@@ -171,7 +174,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 把 `hdc` 的原点挪 (`dx`, `dy`)、裁到 `clip`（挪以前的逻辑坐标，不裁给 None），叫 `run`，再摆回去
-    fn with_origin(&self, hdc: u64, (dx, dy): (i32, i32), clip: Option<Rect>, run: impl FnOnce()) {
+    pub(in crate::calls) fn with_origin(&self, hdc: u64, (dx, dy): (i32, i32), clip: Option<Rect>, run: impl FnOnce()) {
         use crate::wine::dc_attr::VPORT_ORG;
         use base_nt::region::RGN_AND;
         let Some(dc) = self.find_dc(hdc) else { return };

@@ -1092,7 +1092,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if item.kind & menu::MFT_OWNERDRAW != 0 {
                 let action = if only.is_some() { ownmenu::ODA_SELECT } else { ownmenu::ODA_DRAWENTIRE };
                 let rect = client(r.left, r.top, r.right, r.bottom);
-                drawn.push(ownmenu::Drawn { item: item.clone(), rect, selected, action });
+                drawn.push(ownmenu::Drawn { item: item.clone(), origin: (0, 0), rect, selected, action });
                 continue;
             }
             if item.kind & menu::MFT_SEPARATOR != 0 {
@@ -1205,23 +1205,29 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let (left, top) = (r.left + 19, r.top + 1);
                 let rect = client(left, top, left + w, top + h);
                 let action = ownmenu::ODA_DRAWENTIRE;
-                drawn.push(ownmenu::Drawn { item: item.clone(), rect, selected, action });
+                drawn.push(ownmenu::Drawn { item: item.clone(), origin: (0, 0), rect, selected, action });
             }
         }
         self.draw_on_window(window, &pieces, &texts, &lf);
         if !bold.is_empty() {
             self.draw_on_window(window, &[], &bold, &bold_menu_font());
         }
-        for (at, bitmap, gray) in pictures {
+        self.lay_pictures(window, &pictures);
+        self.draw_own_items(owner, popup.menu, window, false, &drawn);
+        if let Some(roll) = &popup.roll {
+            self.draw_arrows(window, roll, (at.width(), at.height()), back, edge);
+        }
+    }
+
+    /// 菜单里的位图，一张张画在窗口上：摆在哪、哪张、灰不灰
+    pub(super) fn lay_pictures(&self, window: u32, pictures: &[((i32, i32), u32, bool)]) {
+        use base_nt::menulook;
+        for &(at, bitmap, gray) in pictures {
             if gray {
                 self.lay_bitmap(window, at, bitmap, menulook::GRAY_PICTURE, menulook::gray_pixel);
             } else {
                 self.lay_bitmap(window, at, bitmap, 255, |p| p);
             }
-        }
-        self.draw_own_items(owner, popup.menu, window, false, &drawn);
-        if let Some(roll) = &popup.roll {
-            self.draw_arrows(window, roll, (at.width(), at.height()), back, edge);
         }
     }
 

@@ -31,9 +31,10 @@ fn item_id(item: &Item) -> u32 {
     }
 }
 
-/// 要窗口画的一项：画在哪（DC 的坐标）、选中了没有、做什么
+/// 要窗口画的一项：DC 的原点挪到哪（窗口、客户区的坐标）、画在哪（挪过以后的坐标）、选中了没有、做什么
 pub(super) struct Drawn {
     pub item: Item,
+    pub origin: (i32, i32),
     pub rect: Rect,
     pub selected: bool,
     pub action: u32,
@@ -66,7 +67,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if items.is_empty() {
             return;
         }
-        for Drawn { item, rect, selected, action } in items {
+        for Drawn { item, origin, rect, selected, action } in items {
             // 一项一个新的 DC：上一项换的字体、颜色不留给下一项
             let Some(hdc) = self.new_dc(on, whole, None, false) else { return };
             let state = ODS_NOACCEL
@@ -82,7 +83,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             b[32..40].copy_from_slice(&u64::from(hdc).to_le_bytes());
             b[40..56].copy_from_slice(&rect_bytes(*rect));
             b[56..].copy_from_slice(&item.data.to_le_bytes());
-            let sent = self.send_to_procedure(owner, WM_DRAWITEM, 0, 0, &b);
+            let mut sent = None;
+            self.with_origin(u64::from(hdc), *origin, None, || {
+                sent = self.send_to_procedure(owner, WM_DRAWITEM, 0, 0, &b);
+            });
             self.free_dc(u64::from(hdc));
             if sent.is_none() {
                 return;

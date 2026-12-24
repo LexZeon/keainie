@@ -114,7 +114,7 @@ jobs:
       - name: 开窗口（window.c，探路，不算分，ADR 0214）
         # 运行器能不能开窗口、窗口过程收到哪些消息；跑两遍看次序稳不稳。程序自己 20 秒没完就退出，这一步不拦后面的
         continue-on-error: true
-        timeout-minutes: 15  # 探路的一步卡住只丢这一步（ADR 0279：结束会话第一版卡了 15 分钟，整个任务被杀）；两遍、每遍两半，一半最多 200 秒（看门狗）
+        timeout-minutes: 17  # 探路的一步卡住只丢这一步（ADR 0279：结束会话第一版卡了 15 分钟，整个任务被杀）；两遍、每遍两半，一半最多 240 秒（看门狗）
         run: |
           CC=gcc tools/nt-answers/answers.sh build-window window.exe
           # 整卷分两半（window.c 的 first、rest），一半一个进程；接起来、看哪一半没跑完用 halves.sh
