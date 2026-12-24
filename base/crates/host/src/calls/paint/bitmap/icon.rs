@@ -63,7 +63,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// （带 DI_DEFAULTSIZE 的用 SM_CXICON、SM_CYICON，DrawIcon 就是这样）；给了画刷先涂满那一块再画；怎么合见
     /// [`base_nt::cursor::draw_icon`]。图标认不得答 0、错误码 1402（真 Windows 的 `Window/draw_invalid`）
     pub(crate) fn draw_icon_ex(&self, a: &Arguments) -> Status {
-        use base_nt::cursor::{draw_icon, Pixels, DI_DEFAULTSIZE};
+        use base_nt::cursor::{draw_icon, draw_icon_skewed, Pixels, DI_DEFAULTSIZE};
         const SM_CXICON: i32 = 11;
         const SM_CYICON: i32 = 12;
         let at = |i: usize| a.get(i) as u32 as i32;
@@ -82,8 +82,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some((mut mask, mut color, mut alpha)) = self.frame_pixels(&frame) else { return Status(0) };
         // 从右往左的 DC 里图标左右翻过来画，DI_NOMIRROR 的不翻、往左 1 个像素（`Window/sc_rtl_0` 的 icon、noicon）
         const DI_NOMIRROR: u32 = 0x10;
-        let turned = dc.mirrored && flags & DI_NOMIRROR == 0 && !self.keeps_bitmaps(&dc);
-        if turned {
+        let flipped = dc.mirrored && flags & DI_NOMIRROR == 0 && !self.keeps_bitmaps(&dc);
+        // 转过的跟着坐标画，从右往左的已经翻过来了：不要翻的才翻回去
+        if if dc.turned() { dc.mirrored && !flipped } else { flipped } {
             for pixels in [Some(&mut mask), color.as_mut(), alpha.as_mut()].into_iter().flatten() {
                 pixels.chunks_exact_mut(frame.width.max(1) as usize).for_each(<[u32]>::reverse);
             }
@@ -98,9 +99,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let brush = (a.get(7) != 0).then(|| self.brush_of(a.get(7) as u32, &dc)).flatten();
         let (x, y) = (at(1), at(2));
         let place = Rect { left: x, top: y, right: x.saturating_add(w), bottom: y.saturating_add(h) };
-        // 坐标放大的跟着放大；转过的画在包住它的那块里（真 Windows 怎么画没问过）
+        // 坐标放大的跟着放大；转过、斜过的画进平行四边形
+        let skewed = dc.turned().then(|| {
+            [(place.left, place.top), (place.right, place.top), (place.left, place.bottom)].map(|p| {
+                let (x, y) = dc.device_fixed(p);
+                (x as i32, y as i32)
+            })
+        });
         let place = match dc.map {
-            Some(_) => offset(&dc.device_rect(place), if turned { 0 } else { -dc.edge() }, 0),
+            // 边上的点归不归它，画的时候自己判
+            Some(_) if skewed.is_some() => around_by_one(&dc.device_rect(place)),
+            Some(_) => offset(&dc.device_rect(place), if flipped { 0 } else { -dc.edge() }, 0),
             None => place,
         };
         let dc = if dc.map.is_some() { dc.flat() } else { dc };
@@ -112,6 +121,30 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let from = Self::device_of(&dc, (dx, dy), &r);
         self.edit_clipped(&dc, target, r, |s, local| {
+            if let Some(corners) = &skewed {
+                // `local` 的左上角在设备坐标哪里，[`draw_icon_skewed`] 照设备坐标算
+                let at = Rect { left: r.left - dx, top: r.top - dy, right: r.right - dx, bottom: r.bottom - dy };
+                let before = s.read(local);
+                if let Some(brush) = &brush {
+                    s.brush(local, &[], brush, from, 0xf0);
+                }
+                let mut dst = s.read(local);
+                draw_icon_skewed(&icon, flags, corners, &at, &mut dst);
+                if brush.is_some() {
+                    let inside = |i: usize| {
+                        let (x, y) =
+                            (at.left + (i % at.width() as usize) as i32, at.top + (i / at.width() as usize) as i32);
+                        base_nt::blend::skewed(corners, (icon.width, icon.height), x * 16, y * 16).is_some()
+                    };
+                    for (i, (new, old)) in dst.iter_mut().zip(&before).enumerate() {
+                        if !inside(i) {
+                            *new = *old;
+                        }
+                    }
+                }
+                s.blt(local, &dst, 0, SRCCOPY);
+                return;
+            }
             if let Some(brush) = &brush {
                 s.brush(local, &[], brush, from, 0xf0);
             }
@@ -125,5 +158,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
         }
         Status(1)
+    }
+}
+
+/// 往四边各多一个像素
+fn around_by_one(r: &Rect) -> Rect {
+    Rect {
+        left: r.left.saturating_sub(1),
+        top: r.top.saturating_sub(1),
+        right: r.right.saturating_add(1),
+        bottom: r.bottom.saturating_add(1),
     }
 }

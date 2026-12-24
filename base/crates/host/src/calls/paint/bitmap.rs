@@ -25,6 +25,7 @@ mod shape;
 mod stretch;
 mod table;
 mod text;
+mod turned;
 
 thread_local! {
     /// BitBlt 读来源用的缓冲：一次几 MB，每条线程留一块接着用

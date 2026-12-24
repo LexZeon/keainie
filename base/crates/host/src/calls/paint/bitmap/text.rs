@@ -17,10 +17,10 @@ use crate::glyphs;
 use super::*;
 
 /// DC 属性里（Wine 的 DC_ATTR）：文字对齐（WORD）、字间多加的（INT）
-const TEXT_ALIGN: usize = 48;
-const CHAR_EXTRA: usize = 64;
+pub(super) const TEXT_ALIGN: usize = 48;
+pub(super) const CHAR_EXTRA: usize = 64;
 /// 文档「SetBkMode」
-const OPAQUE: u32 = 2;
+pub(super) const OPAQUE: u32 = 2;
 /// 一次最多多少个字（再多答失败）
 const MOST_CHARACTERS: usize = 1 << 20;
 
@@ -145,7 +145,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// DC 画的地方存得下字边上的中间色：有颜色表的（1、4、8 位的 DIB section）存不下，字要多好的质量都不抗锯齿（真 Windows 的
     /// `Window/dibdraw_text_*`：只有字的颜色和底色那两号）
-    fn has_grays(&self, dc: &Dc) -> bool {
+    pub(super) fn has_grays(&self, dc: &Dc) -> bool {
         !matches!(self.base_pixels(dc), Some((Target::Dib(dib), ..)) if dib.has_table())
     }
 
@@ -165,7 +165,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// DC 属性里的一个 INT
-    fn attr_long(&self, dc: &Dc, at: usize) -> i32 {
+    pub(super) fn attr_long(&self, dc: &Dc, at: usize) -> i32 {
         let mut b = [0u8; 4];
         if self.memory.read(dc.attr + at as u64, &mut b) {
             i32::from_le_bytes(b)
@@ -225,6 +225,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `NtGdiGetTextMetricsW(DC, TEXTMETRICW, 标志)`（文档「GetTextMetricsW」）
     pub(crate) fn text_metrics(&self, a: &Arguments) -> Status {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
+        if let Some(turned) = self.turned_text(&dc) {
+            return Status(u32::from(self.memory.write(a.get(1), &text::text_metrics(&turned.sized()))));
+        }
         let Some(chosen) = self.font_of(&dc) else { return Status(0) };
         let mut metrics = text::text_metrics(chosen.sized());
         Self::logical_metrics(&dc, &mut metrics);
@@ -292,13 +295,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let Ok(count) = usize::try_from(a.get(2) as u32 as i32) else { return Status(0) };
         let Some(units) = self.units(a.get(1), count) else { return Status(0) };
-        let Some(chosen) = self.font_of(&dc) else { return Status(0) };
-        let laid = chosen.layout(&units, a.get(7) as u32 & 1 != 0);
-        let mut widths = self.widths(&dc, &laid);
-        if a.get(7) as u32 & 1 == 0 {
+        let turned = self.turned_text(&dc);
+        let Some(chosen) = turned.as_ref().map_or_else(|| self.font_of(&dc), |t| Some(t.chosen.clone())) else {
+            return Status(0);
+        };
+        let indices = a.get(7) as u32 & 1 != 0;
+        let laid = chosen.layout(&units, indices);
+        let mut widths = if turned.is_some() { Vec::new() } else { self.widths(&dc, &laid) };
+        if !indices {
             Self::justified(&dc, &units, &mut widths);
         }
-        let (each, fit) = if dc.map.is_some() {
+        let (each, fit) = if let Some(turned) = &turned {
+            let each =
+                Self::turned_extents(turned, &self.turned_steps(&dc, turned, &laid, (!indices).then_some(&units)));
+            let fit = each.iter().take_while(|&&to| to <= a.get(3) as u32 as i32).count();
+            (each, fit)
+        } else if dc.map.is_some() {
             // 到每个字为止有多宽换回逻辑坐标，再看放得下几个
             let mut to = 0i32;
             let mut last = 0;
@@ -316,7 +328,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut size = [0u8; 8];
         size[..4].copy_from_slice(&total.to_le_bytes());
         // 一个字也没有的高也是 0（真 Windows 的 Window/text_extent_ex）
-        let height = if count == 0 { 0 } else { dc.logical_length(chosen.sized().height(), false) };
+        let height = match &turned {
+            _ if count == 0 => 0,
+            Some(turned) => turned.sized().height(),
+            None => dc.logical_length(chosen.sized().height(), false),
+        };
         size[4..].copy_from_slice(&height.to_le_bytes());
         if !self.memory.write(a.get(6), &size) {
             return Status(0);
@@ -337,6 +353,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(crate) fn ext_text_out(&self, a: &Arguments) -> Status {
         use crate::wine::dc_attr;
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
+        if let Some(turned) = self.turned_text(&dc) {
+            return self.turned_text_out(&dc, &turned, a);
+        }
         let (x, y, flags) = (a.get(1) as u32 as i32, a.get(2) as u32 as i32, a.get(3) as u32);
         let rect = if a.get(4) != 0 && flags & (text::ETO_OPAQUE | text::ETO_CLIPPED) != 0 {
             let mut b = [0u8; 16];
@@ -468,7 +487,7 @@ fn covered(cover: u8, smooth: bool) -> u8 {
 }
 
 /// 字体对象要的质量（lfQuality）
-fn lf_quality(object: &Option<(GdiObject, u32)>) -> u8 {
+pub(super) fn lf_quality(object: &Option<(GdiObject, u32)>) -> u8 {
     match object {
         Some((GdiObject::Font(lf), _)) => lf.quality,
         _ => 0,
