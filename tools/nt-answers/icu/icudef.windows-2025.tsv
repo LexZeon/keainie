@@ -1,0 +1,266 @@
+Icu/bad_gbk	81-FE 00-3F:1/1 7F-7F:1/1 FF-FF:1/1
+Icu/bad_gbk	FF-FF
+Icu/mixed_gbk	e=0 0061@0.FFFD@1.0020@2.F8F5@3.FFFD@4.F8F5@5.0020@6.007A@7.FFFD@8
+Icu/sub_low_gbk	e=0 61@0.3F@1.3F@2.7F@4.1A@5.3F@6
+Icu/sub_high_gbk	e=0 62@0.3F@1.63@2.3F@3.3F@5.3F@6.3F@7.64@11
+Icu/bad_shift_jis	80-80 00-FF:1/0
+Icu/bad_shift_jis	81-81 00-3F:1/1 7F-7F:1/1 AD-B7:2/0 C0-C7:2/0 CF-D9:2/0 E9-EF:2/0 F8-FB:2/0 FD-FF:1/1
+Icu/bad_shift_jis	82-82 00-3F:1/1 40-4E:2/0 59-5F:2/0 7A-7E:2/0 7F-7F:1/1 80-80:2/0 9B-9E:2/0 F2-FC:2/0 FD-FF:1/1
+Icu/bad_shift_jis	83-83 00-3F:1/1 7F-7F:1/1 97-9E:2/0 B7-BE:2/0 D7-FC:2/0 FD-FF:1/1
+Icu/bad_shift_jis	84-84 00-3F:1/1 61-6F:2/0 7F-7F:1/1 92-9E:2/0 BF-FC:2/0 FD-FF:1/1
+Icu/bad_shift_jis	85-86 00-3F:1/1 40-7E:2/0 7F-7F:1/1 80-FC:2/0 FD-FF:1/1
+Icu/bad_shift_jis	87-87 00-3F:1/1 5E-5E:2/0 76-7D:2/0 7F-7F:1/1 9D-FC:2/0 FD-FF:1/1
+Icu/bad_shift_jis	88-88 00-3F:1/1 40-7E:2/0 7F-7F:1/1 80-9E:2/0 FD-FF:1/1
+Icu/bad_shift_jis	89-97 00-3F:1/1 7F-7F:1/1 FD-FF:1/1
+Icu/bad_shift_jis	98-98 00-3F:1/1 73-7E:2/0 7F-7F:1/1 80-9E:2/0 FD-FF:1/1
+Icu/bad_shift_jis	99-9F 00-3F:1/1 7F-7F:1/1 FD-FF:1/1
+Icu/bad_shift_jis	A0-A0 00-FF:1/0
+Icu/bad_shift_jis	A1-DF
+Icu/bad_shift_jis	E0-E9 00-3F:1/1 7F-7F:1/1 FD-FF:1/1
+Icu/bad_shift_jis	EA-EA 00-3F:1/1 7F-7F:1/1 A5-FC:2/0 FD-FF:1/1
+Icu/bad_shift_jis	EB-EC 00-3F:1/1 40-7E:2/0 7F-7F:1/1 80-FC:2/0 FD-FF:1/1
+Icu/bad_shift_jis	ED-ED 00-3F:1/1 7F-7F:1/1 FD-FF:1/1
+Icu/bad_shift_jis	EE-EE 00-3F:1/1 7F-7F:1/1 ED-EE:2/0 FD-FF:1/1
+Icu/bad_shift_jis	EF-EF 00-3F:1/1 40-7E:2/0 7F-7F:1/1 80-FC:2/0 FD-FF:1/1
+Icu/bad_shift_jis	F0-FB 00-3F:1/1 7F-7F:1/1 FD-FF:1/1
+Icu/bad_shift_jis	FC-FC 00-3F:1/1 4C-7E:2/0 7F-7F:1/1 80-FC:2/0 FD-FF:1/1
+Icu/bad_shift_jis	FD-FF 00-FF:1/0
+Icu/sub1_shift_jis_80	e=0 001A@0
+Icu/sub2_shift_jis_81AD	e=0 FFFD@0
+Icu/mixed_shift_jis	e=0 0061@0.001A@1.0020@2.001A@3.001A@4.001A@5.0020@6.007A@7.001A@8
+Icu/sub_low_shift_jis	e=0 61@0.FC@1.FC@1.FC@2.FC@2.1C@4.7F@5.FC@6.FC@6
+Icu/sub_high_shift_jis	e=0 62@0.FC@1.FC@1.63@2.FC@3.FC@3.FC@5.FC@5.FC@6.FC@6.FC@7.FC@7.64@11
+Icu/bad_big5	81-A2 00-3F:1/1 7F-7F:1/1 80-A0:2/0 FF-FF:1/1
+Icu/bad_big5	A3-A3 00-3F:1/1 7F-7F:1/1 80-A0:2/0 C0-E0:2/0 E2-FE:2/0 FF-FF:1/1
+Icu/bad_big5	A4-FE 00-3F:1/1 7F-7F:1/1 80-A0:2/0 FF-FF:1/1
+Icu/bad_big5	FF-FF
+Icu/sub2_big5_8180	e=0 FFFD@0
+Icu/mixed_big5	e=0 0061@0.FFFD@1.0020@2.F8F8@3.FFFD@4.F8F8@5.0020@6.007A@7.FFFD@8
+Icu/sub_low_big5	e=0 61@0.3F@1.3F@2.7F@4.1A@5.80@6
+Icu/sub_high_big5	e=0 62@0.3F@1.63@2.3F@3.3F@5.3F@6.3F@7.64@11
+Icu/bad_euc-kr	8E-8F 00-FF:1/0
+Icu/bad_euc-kr	90-9F
+Icu/bad_euc-kr	A0-A0 00-FF:1/1
+Icu/bad_euc-kr	A1-A1 00-9F:1/1 A0-A0:2/1 FF-FF:2/1
+Icu/bad_euc-kr	A2-A2 00-9F:1/1 A0-A0:2/1 E6-FE:2/0 FF-FF:2/1
+Icu/bad_euc-kr	A3-A4 00-9F:1/1 A0-A0:2/1 FF-FF:2/1
+Icu/bad_euc-kr	A5-A5 00-9F:1/1 A0-A0:2/1 AB-AF:2/0 BA-C0:2/0 D9-E0:2/0 F9-FE:2/0 FF-FF:2/1
+Icu/bad_euc-kr	A6-A6 00-9F:1/1 A0-A0:2/1 E5-FE:2/0 FF-FF:2/1
+Icu/bad_euc-kr	A7-A7 00-9F:1/1 A0-A0:2/1 F0-FE:2/0 FF-FF:2/1
+Icu/bad_euc-kr	A8-A8 00-9F:1/1 A0-A0:2/1 A5-A5:2/0 A7-A7:2/0 B0-B0:2/0 FF-FF:2/1
+Icu/bad_euc-kr	A9-A9 00-9F:1/1 A0-A0:2/1 FF-FF:2/1
+Icu/bad_euc-kr	AA-AA 00-9F:1/1 A0-A0:2/1 F4-FE:2/0 FF-FF:2/1
+Icu/bad_euc-kr	AB-AB 00-9F:1/1 A0-A0:2/1 F7-FE:2/0 FF-FF:2/1
+Icu/bad_euc-kr	AC-AC 00-9F:1/1 A0-A0:2/1 C2-D0:2/0 F2-FE:2/0 FF-FF:2/1
+Icu/bad_euc-kr	AD-AF 00-9F:1/1 A0-A0:2/1 A1-FE:2/0 FF-FF:2/1
+Icu/bad_euc-kr	B0-FE 00-9F:1/1 A0-A0:2/1 FF-FF:2/1
+Icu/bad_euc-kr	FF-FF 00-FF:1/1
+Icu/sub1_euc-kr_8E	e=0 001A@0
+Icu/sub2_euc-kr_A2E6	e=0 FFFD@0
+Icu/mixed_euc-kr	e=0 0061@0.0081@1.0020@2.001A@3.0081@4.001A@5.0020@6.007A@7.0081@8
+Icu/sub_low_euc-kr	e=0 61@0.1A@1.A8@2.A1@2.A1@3.A9@3.7F@4.1A@5.80@6
+Icu/sub_high_euc-kr	e=0 62@0.AF@1.FE@1.63@2.AF@3.FE@3.AF@5.FE@5.AF@6.FE@6.AF@7.FE@7.A1@10.A9@10.64@11
+Icu/bad_windows-949	81-A1 00-3F:1/1 40-40:2/0 5B-60:2/0 7B-7E:2/0 7F-7F:1/1 80-80:2/0 FF-FF:1/1
+Icu/bad_windows-949	A2-A2 00-3F:1/1 40-40:2/0 5B-60:2/0 7B-7E:2/0 7F-7F:1/1 80-80:2/0 E8-FE:2/0 FF-FF:1/1
+Icu/bad_windows-949	A3-A4 00-3F:1/1 40-40:2/0 5B-60:2/0 7B-7E:2/0 7F-7F:1/1 80-80:2/0 FF-FF:1/1
+Icu/bad_windows-949	A5-A5 00-3F:1/1 40-40:2/0 5B-60:2/0 7B-7E:2/0 7F-7F:1/1 80-80:2/0 AB-AF:2/0 BA-C0:2/0 D9-E0:2/0 F9-FE:2/0 FF-FF:1/1
+Icu/bad_windows-949	A6-A6 00-3F:1/1 40-40:2/0 5B-60:2/0 7B-7E:2/0 7F-7F:1/1 80-80:2/0 E5-FE:2/0 FF-FF:1/1
+Icu/bad_windows-949	A7-A7 00-3F:1/1 40-40:2/0 5B-60:2/0 7B-7E:2/0 7F-7F:1/1 80-80:2/0 F0-FE:2/0 FF-FF:1/1
+Icu/bad_windows-949	A8-A8 00-3F:1/1 40-40:2/0 5B-60:2/0 7B-7E:2/0 7F-7F:1/1 80-80:2/0 A5-A5:2/0 A7-A7:2/0 B0-B0:2/0 FF-FF:1/1
+Icu/bad_windows-949	A9-A9 00-3F:1/1 40-40:2/0 5B-60:2/0 7B-7E:2/0 7F-7F:1/1 80-80:2/0 FF-FF:1/1
+Icu/bad_windows-949	AA-AA 00-3F:1/1 40-40:2/0 5B-60:2/0 7B-7E:2/0 7F-7F:1/1 80-80:2/0 F4-FE:2/0 FF-FF:1/1
+Icu/bad_windows-949	AB-AB 00-3F:1/1 40-40:2/0 5B-60:2/0 7B-7E:2/0 7F-7F:1/1 80-80:2/0 F7-FE:2/0 FF-FF:1/1
+Icu/bad_windows-949	AC-AC 00-3F:1/1 40-40:2/0 5B-60:2/0 7B-7E:2/0 7F-7F:1/1 80-80:2/0 C2-D0:2/0 F2-FE:2/0 FF-FF:1/1
+Icu/bad_windows-949	AD-AF 00-3F:1/1 40-40:2/0 5B-60:2/0 7B-7E:2/0 7F-7F:1/1 80-80:2/0 A1-FE:2/0 FF-FF:1/1
+Icu/bad_windows-949	B0-C5 00-3F:1/1 40-40:2/0 5B-60:2/0 7B-7E:2/0 7F-7F:1/1 80-80:2/0 FF-FF:1/1
+Icu/bad_windows-949	C6-C6 00-3F:1/1 40-40:2/0 53-7E:2/0 7F-7F:1/1 80-A0:2/0 FF-FF:1/1
+Icu/bad_windows-949	C7-FE 00-3F:1/1 40-7E:2/0 7F-7F:1/1 80-A0:2/0 FF-FF:1/1
+Icu/bad_windows-949	FF-FF
+Icu/sub2_windows-949_8140	e=0 FFFD@0
+Icu/mixed_windows-949	e=0 0061@0.FFFD@1.0020@2.F8F7@3.FFFD@4.F8F7@5.0020@6.007A@7.FFFD@8
+Icu/sub_low_windows-949	e=0 61@0.3F@1.A8@2.A1@2.A1@3.A9@3.7F@4.1A@5.80@6
+Icu/sub_high_windows-949	e=0 62@0.3F@1.63@2.3F@3.3F@5.3F@6.3F@7.A1@10.A9@10.64@11
+Icu/bad_gb2312	8E-8F 00-FF:1/0
+Icu/bad_gb2312	90-9F
+Icu/bad_gb2312	A0-A0 00-FF:1/1
+Icu/bad_gb2312	A1-FE 00-9F:1/1 A0-A0:2/1 FF-FF:2/1
+Icu/bad_gb2312	FF-FF 00-FF:1/1
+Icu/sub1_gb2312_8E	e=0 001A@0
+Icu/mixed_gb2312	e=0 0061@0.0081@1.0020@2.001A@3.0081@4.001A@5.0020@6.007A@7.0081@8
+Icu/sub_low_gb2312	e=0 61@0.1A@1.1A@2.7F@4.1A@5.80@6
+Icu/sub_high_gb2312	e=0 62@0.A1@1.A1@1.63@2.A1@3.A1@3.A1@5.A1@5.A1@6.A1@6.A1@7.A1@7.64@11
+Icu/bad_euc-jp	8E-8E 00-9F:1/1 A0-A0:2/1 E3-E4:2/0 E5-FE:1/1 FF-FF:2/1
+Icu/bad_euc-jp	8F-8F 00-9F:1/1 A0-FF:2/1
+Icu/bad_euc-jp	90-9F
+Icu/bad_euc-jp	A0-A0 00-FF:1/1
+Icu/bad_euc-jp	A1-A1 00-9F:1/1 A0-A0:2/1 FF-FF:2/1
+Icu/bad_euc-jp	A2-A2 00-9F:1/1 A0-A0:2/1 AF-B9:2/0 C2-C9:2/0 D1-DB:2/0 EB-F1:2/0 FA-FD:2/0 FF-FF:2/1
+Icu/bad_euc-jp	A3-A3 00-9F:1/1 A0-A0:2/1 A1-AF:2/0 BA-C0:2/0 DB-E0:2/0 FB-FE:2/0 FF-FF:2/1
+Icu/bad_euc-jp	A4-A4 00-9F:1/1 A0-A0:2/1 F4-FE:2/0 FF-FF:2/1
+Icu/bad_euc-jp	A5-A5 00-9F:1/1 A0-A0:2/1 F7-FE:2/0 FF-FF:2/1
+Icu/bad_euc-jp	A6-A6 00-9F:1/1 A0-A0:2/1 B9-C0:2/0 D9-FE:2/0 FF-FF:2/1
+Icu/bad_euc-jp	A7-A7 00-9F:1/1 A0-A0:2/1 C2-D0:2/0 F2-FE:2/0 FF-FF:2/1
+Icu/bad_euc-jp	A8-A8 00-9F:1/1 A0-A0:2/1 C1-FE:2/0 FF-FF:2/1
+Icu/bad_euc-jp	A9-AC 00-9F:1/1 A0-A0:2/1 A1-FE:2/0 FF-FF:2/1
+Icu/bad_euc-jp	AD-AD 00-9F:1/1 A0-A0:2/1 BF-BF:2/0 D7-DE:2/0 FD-FE:2/0 FF-FF:2/1
+Icu/bad_euc-jp	AE-AF 00-9F:1/1 A0-A0:2/1 A1-FE:2/0 FF-FF:2/1
+Icu/bad_euc-jp	B0-CE 00-9F:1/1 A0-A0:2/1 FF-FF:2/1
+Icu/bad_euc-jp	CF-CF 00-9F:1/1 A0-A0:2/1 D4-FE:2/0 FF-FF:2/1
+Icu/bad_euc-jp	D0-F3 00-9F:1/1 A0-A0:2/1 FF-FF:2/1
+Icu/bad_euc-jp	F4-F4 00-9F:1/1 A0-A0:2/1 A7-FE:2/0 FF-FF:2/1
+Icu/bad_euc-jp	F5-F8 00-9F:1/1 A0-A0:2/1 A1-FE:2/0 FF-FF:2/1
+Icu/bad_euc-jp	F9-FB 00-9F:1/1 A0-A0:2/1 FF-FF:2/1
+Icu/bad_euc-jp	FC-FC 00-9F:1/1 A0-A0:2/1 EF-F0:2/0 FF-FF:2/1
+Icu/bad_euc-jp	FD-FE 00-9F:1/1 A0-A0:2/1 A1-FE:2/0 FF-FF:2/1
+Icu/bad_euc-jp	FF-FF 00-FF:1/1
+Icu/sub2_euc-jp_8EE3	e=0 FFFD@0
+Icu/mixed_euc-jp	e=0 0061@0.0081@1.0020@2.001A@3.0081@4.001A@5.0020@6.007A@7.0081@8
+Icu/sub_low_euc-jp	e=0 61@0.F4@1.FE@1.8F@2.A9@2.A1@2.7F@4.1A@5.80@6
+Icu/sub_high_euc-jp	e=0 62@0.F4@1.FE@1.63@2.F4@3.FE@3.F4@5.FE@5.F4@6.FE@6.F4@7.FE@7.64@11
+Icu/bad_gb18030	80-80 00-FF:1/1
+Icu/bad_gb18030	81-FE 00-2F:1/1 30-39:2/1 3A-3F:1/1 7F-7F:1/1 FF-FF:2/1
+Icu/bad_gb18030	FF-FF 00-FF:1/1
+Icu/mixed_gb18030	e=0 0061@0.FFFD@1.0020@2.FFFD@3.FFFD@4.0020@6.007A@7.FFFD@8
+Icu/sub_low_gb18030	e=0 61@0.81@1.30@1.84@1.37@1.81@2.30@2.87@2.34@2.81@3.30@3.85@3.32@3.7F@4.1A@5.81@6.30@6.81@6.30@6
+Icu/sub_high_gb18030	e=0 62@0.81@1.30@1.C8@1.36@1.63@2.94@3.39@3.FC@3.36@3.1A@5.84@6.31@6.A4@6.39@6.84@7.31@7.A4@7.37@7.81@8.36@8.A4@8.37@8.84@9.31@9.82@9.35@9.81@10.30@10.85@10.32@10.64@11
+Icu/mixed_windows-874	e=0 0061@0.0081@1.0020@2.F8C8@3.0081@4.F8C8@5.0020@6.007A@7.0081@8
+Icu/sub_low_windows-874	e=0 61@0.3F@1.3F@2.7F@4.1A@5.3F@6
+Icu/sub_high_windows-874	e=0 62@0.3F@1.63@2.3F@3.3F@5.3F@6.3F@7.64@11
+Icu/mixed_windows-1250	e=0 0061@0.0081@1.0020@2.02D9@3.0081@4.02D9@5.0020@6.007A@7.0081@8
+Icu/sub_low_windows-1250	e=0 61@0.A6@1.1A@2.AD@3.7F@4.1A@5.1A@6
+Icu/sub_high_windows-1250	e=0 62@0.1A@1.63@2.1A@3.1A@5.1A@6.1A@7.AD@10.64@11
+Icu/mixed_windows-1252	e=0 0061@0.0081@1.0020@2.00FF@3.0081@4.00FF@5.0020@6.007A@7.0081@8
+Icu/sub_low_windows-1252	e=0 61@0.A6@1.C6@2.AD@3.7F@4.1A@5.1A@6
+Icu/sub_high_windows-1252	e=0 62@0.1A@1.63@2.1A@3.1A@5.1A@6.1A@7.AD@10.64@11
+Icu/bad_windows-1253	D2-D2 00-FF:1/0
+Icu/bad_windows-1253	D3-FE
+Icu/bad_windows-1253	FF-FF 00-FF:1/0
+Icu/sub1_windows-1253_D2	e=0 FFFD@0
+Icu/mixed_windows-1253	e=0 0061@0.0081@1.0020@2.FFFD@3.0081@4.FFFD@5.0020@6.007A@7.0081@8
+Icu/sub_low_windows-1253	e=0 61@0.A6@1.1A@2.AD@3.7F@4.1A@5.1A@6
+Icu/sub_high_windows-1253	e=0 62@0.1A@1.63@2.1A@3.1A@5.1A@6.1A@7.AD@10.64@11
+Icu/bad_windows-1255	CA-CA 00-FF:1/0
+Icu/bad_windows-1255	CB-D8
+Icu/bad_windows-1255	D9-DF 00-FF:1/0
+Icu/bad_windows-1255	E0-FA
+Icu/bad_windows-1255	FB-FC 00-FF:1/0
+Icu/bad_windows-1255	FD-FE
+Icu/bad_windows-1255	FF-FF 00-FF:1/0
+Icu/sub1_windows-1255_CA	e=0 FFFD@0
+Icu/mixed_windows-1255	e=0 0061@0.0081@1.0020@2.FFFD@3.0081@4.FFFD@5.0020@6.007A@7.0081@8
+Icu/sub_low_windows-1255	e=0 61@0.A6@1.1A@2.AD@3.7F@4.1A@5.1A@6
+Icu/sub_high_windows-1255	e=0 62@0.1A@1.63@2.1A@3.1A@5.1A@6.1A@7.AD@10.64@11
+Icu/bad_windows-1257	A1-A1 00-FF:1/0
+Icu/bad_windows-1257	A2-A4
+Icu/bad_windows-1257	A5-A5 00-FF:1/0
+Icu/bad_windows-1257	A6-FF
+Icu/sub1_windows-1257_A1	e=0 FFFD@0
+Icu/mixed_windows-1257	e=0 0061@0.0081@1.0020@2.02D9@3.0081@4.02D9@5.0020@6.007A@7.0081@8
+Icu/sub_low_windows-1257	e=0 61@0.A6@1.AF@2.AD@3.7F@4.1A@5.1A@6
+Icu/sub_high_windows-1257	e=0 62@0.1A@1.63@2.1A@3.1A@5.1A@6.1A@7.AD@10.64@11
+Icu/mixed_iso-8859-1	e=0 0061@0.0081@1.0020@2.00FF@3.0081@4.00FF@5.0020@6.007A@7.0081@8
+Icu/sub_low_iso-8859-1	e=0 61@0.A6@1.C6@2.AD@3.7F@4.1A@5.80@6
+Icu/sub_high_iso-8859-1	e=0 62@0.1A@1.63@2.1A@3.1A@5.1A@6.1A@7.AD@10.64@11
+Icu/bad_iso-8859-3	A5-A5 00-FF:1/0
+Icu/bad_iso-8859-3	A6-AD
+Icu/bad_iso-8859-3	AE-AE 00-FF:1/0
+Icu/bad_iso-8859-3	AF-BD
+Icu/bad_iso-8859-3	BE-BE 00-FF:1/0
+Icu/bad_iso-8859-3	BF-C2
+Icu/bad_iso-8859-3	C3-C3 00-FF:1/0
+Icu/bad_iso-8859-3	C4-CF
+Icu/bad_iso-8859-3	D0-D0 00-FF:1/0
+Icu/bad_iso-8859-3	D1-E2
+Icu/bad_iso-8859-3	E3-E3 00-FF:1/0
+Icu/bad_iso-8859-3	E4-EF
+Icu/bad_iso-8859-3	F0-F0 00-FF:1/0
+Icu/bad_iso-8859-3	F1-FF
+Icu/sub1_iso-8859-3_A5	e=0 FFFD@0
+Icu/mixed_iso-8859-3	e=0 0061@0.0081@1.0020@2.02D9@3.0081@4.02D9@5.0020@6.007A@7.0081@8
+Icu/sub_low_iso-8859-3	e=0 61@0.1A@1.1A@2.AD@3.7F@4.1A@5.80@6
+Icu/sub_high_iso-8859-3	e=0 62@0.1A@1.63@2.1A@3.1A@5.1A@6.1A@7.AD@10.64@11
+Icu/bad_iso-8859-6	A1-A3 00-FF:1/0
+Icu/bad_iso-8859-6	A4-A4
+Icu/bad_iso-8859-6	A5-AB 00-FF:1/0
+Icu/bad_iso-8859-6	AC-AD
+Icu/bad_iso-8859-6	AE-BA 00-FF:1/0
+Icu/bad_iso-8859-6	BB-BB
+Icu/bad_iso-8859-6	BC-BE 00-FF:1/0
+Icu/bad_iso-8859-6	BF-BF
+Icu/bad_iso-8859-6	C0-C0 00-FF:1/0
+Icu/bad_iso-8859-6	C1-DA
+Icu/bad_iso-8859-6	DB-DF 00-FF:1/0
+Icu/bad_iso-8859-6	E0-F2
+Icu/bad_iso-8859-6	F3-FF 00-FF:1/0
+Icu/sub1_iso-8859-6_A1	e=0 FFFD@0
+Icu/mixed_iso-8859-6	e=0 0061@0.0081@1.0020@2.FFFD@3.0081@4.FFFD@5.0020@6.007A@7.0081@8
+Icu/sub_low_iso-8859-6	e=0 61@0.1A@1.1A@2.AD@3.7F@4.1A@5.80@6
+Icu/sub_high_iso-8859-6	e=0 62@0.1A@1.63@2.1A@3.1A@5.1A@6.1A@7.AD@10.64@11
+Icu/bad_iso-8859-7	AE-AE 00-FF:1/0
+Icu/bad_iso-8859-7	AF-D1
+Icu/bad_iso-8859-7	D2-D2 00-FF:1/0
+Icu/bad_iso-8859-7	D3-FE
+Icu/bad_iso-8859-7	FF-FF 00-FF:1/0
+Icu/sub1_iso-8859-7_AE	e=0 FFFD@0
+Icu/mixed_iso-8859-7	e=0 0061@0.0081@1.0020@2.FFFD@3.0081@4.FFFD@5.0020@6.007A@7.0081@8
+Icu/sub_low_iso-8859-7	e=0 61@0.A6@1.1A@2.AD@3.7F@4.1A@5.80@6
+Icu/sub_high_iso-8859-7	e=0 62@0.1A@1.63@2.1A@3.1A@5.1A@6.1A@7.AD@10.64@11
+Icu/bad_iso-8859-8	A1-A1 00-FF:1/0
+Icu/bad_iso-8859-8	A2-BE
+Icu/bad_iso-8859-8	BF-DE 00-FF:1/0
+Icu/bad_iso-8859-8	DF-FA
+Icu/bad_iso-8859-8	FB-FC 00-FF:1/0
+Icu/bad_iso-8859-8	FD-FE
+Icu/bad_iso-8859-8	FF-FF 00-FF:1/0
+Icu/sub1_iso-8859-8_A1	e=0 FFFD@0
+Icu/mixed_iso-8859-8	e=0 0061@0.0081@1.0020@2.FFFD@3.0081@4.FFFD@5.0020@6.007A@7.0081@8
+Icu/sub_low_iso-8859-8	e=0 61@0.A6@1.1A@2.AD@3.7F@4.1A@5.80@6
+Icu/sub_high_iso-8859-8	e=0 62@0.1A@1.63@2.1A@3.1A@5.1A@6.1A@7.AD@10.64@11
+Icu/bad_us-ascii	80-FF 00-FF:1/1
+Icu/mixed_us-ascii	e=0 0061@0.FFFD@1.0020@2.FFFD@3.FFFD@4.FFFD@5.0020@6.007A@7.FFFD@8
+Icu/sub_low_us-ascii	e=0 61@0.1A@1.1A@2.7F@4.1A@5.1A@6
+Icu/sub_high_us-ascii	e=0 62@0.1A@1.63@2.1A@3.1A@5.1A@6.1A@7.64@11
+Icu/mixed_koi8-r	e=0 0061@0.2502@1.0020@2.042A@3.2502@4.042A@5.0020@6.007A@7.2502@8
+Icu/sub_low_koi8-r	e=0 61@0.1A@1.1A@2.7F@4.1A@5.1A@6
+Icu/sub_high_koi8-r	e=0 62@0.1A@1.63@2.1A@3.1A@5.1A@6.1A@7.64@11
+Icu/mixed_macintosh	e=0 0061@0.00C5@1.0020@2.02C7@3.00C5@4.02C7@5.0020@6.007A@7.00C5@8
+Icu/sub_low_macintosh	e=0 61@0.3F@1.AE@2.7F@4.1A@5.3F@6
+Icu/sub_high_macintosh	e=0 62@0.3F@1.63@2.3F@3.3F@5.3F@6.3F@7.64@11
+Icu/mixed_ibm437	e=0 0061@0.00FC@1.0020@2.00A0@3.00FC@4.00A0@5.0020@6.007A@7.00FC@8
+Icu/sub_low_ibm437	e=0 61@0.7F@1.92@2.1C@4.7F@5.7F@6
+Icu/sub_high_ibm437	e=0 62@0.7F@1.63@2.7F@3.7F@5.7F@6.7F@7.64@11
+Icu/bad_ibm852	AA-AA 00-FF:1/0
+Icu/bad_ibm852	AB-FF
+Icu/sub1_ibm852_AA	e=0 FFFD@0
+Icu/mixed_ibm852	e=0 0061@0.00FC@1.0020@2.00A0@3.00FC@4.00A0@5.0020@6.007A@7.00FC@8
+Icu/sub_low_ibm852	e=0 61@0.7F@1.7F@2.F0@3.1C@4.7F@5.7F@6
+Icu/sub_high_ibm852	e=0 62@0.7F@1.63@2.7F@3.7F@5.7F@6.7F@7.F0@10.64@11
+Icu/bad_ibm869	80-85 00-FF:1/0
+Icu/bad_ibm869	86-86
+Icu/bad_ibm869	87-87 00-FF:1/0
+Icu/bad_ibm869	88-92
+Icu/bad_ibm869	93-94 00-FF:1/0
+Icu/bad_ibm869	95-FF
+Icu/sub1_ibm869_80	e=0 FFFD@0
+Icu/mixed_ibm869	e=0 0061@0.FFFD@1.0020@2.00A0@3.FFFD@4.00A0@5.0020@6.007A@7.FFFD@8
+Icu/sub_low_ibm869	e=0 61@0.8A@1.7F@2.F0@3.1C@4.7F@5.7F@6
+Icu/sub_high_ibm869	e=0 62@0.7F@1.63@2.7F@3.7F@5.7F@6.7F@7.F0@10.64@11
+Icu/mixed_ibm037	e=0 002F@0.0061@1.0080@2.009F@3.0061@4.009F@5.0080@6.003A@7.0061@8
+Icu/sub_low_ibm037	e=0 81@0.6A@1.9E@2.CA@3.07@4.3F@5.20@6
+Icu/sub_high_ibm037	e=0 82@0.3F@1.83@2.3F@3.3F@5.3F@6.3F@7.CA@10.84@11
+Icu/bad_utf-8	80-C1 00-FF:1/1
+Icu/bad_utf-8	C2-DF 00-7F:1/1 C0-FF:1/1
+Icu/bad_utf-8	E0-E0 00-9F:1/1 A0-BF:2/1 C0-FF:1/1
+Icu/bad_utf-8	E1-EC 00-7F:1/1 80-BF:2/1 C0-FF:1/1
+Icu/bad_utf-8	ED-ED 00-7F:1/1 80-9F:2/1 A0-FF:1/1
+Icu/bad_utf-8	EE-EF 00-7F:1/1 80-BF:2/1 C0-FF:1/1
+Icu/bad_utf-8	F0-F0 00-8F:1/1 90-BF:2/1 C0-FF:1/1
+Icu/bad_utf-8	F1-F3 00-7F:1/1 80-BF:2/1 C0-FF:1/1
+Icu/bad_utf-8	F4-F4 00-7F:1/1 80-8F:2/1 90-FF:1/1
+Icu/bad_utf-8	F5-FF 00-FF:1/1
+Icu/mixed_utf-8	e=0 0061@0.FFFD@1.0020@2.FFFD@3.FFFD@4.FFFD@5.0020@6.007A@7.FFFD@8
+Icu/sub_low_utf-8	e=0 61@0.C2@1.A6@1.C3@2.86@2.C2@3.AD@3.7F@4.1A@5.C2@6.80@6
+Icu/sub_high_utf-8	e=0 62@0.CD@1.B8@1.63@2.F0@3.9F@3.98@3.80@3.EF@5.BF@5.BD@5.EF@6.BF@6.BF@6.EF@7.BF@7.BD@7.E2@8.80@8.8B@8.EF@9.B8@9.8F@9.C2@10.AD@10.64@11
+Icu/life_set	 to:3,flush=1,units=0,n=0,e=0 to:3,flush=1,units=0,n=0,e=0 to:3,flush=1,units=0,n=0,e=0 to:3,flush=1,units=0,n=0,e=0 to:3,flush=1,units=0,n=0,e=0 to:3,flush=1,units=0,n=0,e=0 to:3,flush=1,units=0,n=0,e=0 to:3,flush=1,units=0,n=0,e=0 to:3,flush=1,units=0,n=0,e=0 to:3,flush=1,units=0,n=0,e=0 to:3,flush=1,units=0,n=0,e=0 to:3,flush=1,units=0,n=0,e=0 to:3,flush=1,units=0,n=0,e=0 to:3,flush=1,units=0,
+Icu/life_reset	 to:3,flush=1,units=0,n=0,e=0 from:3,flush=1,units=0,n=0,p=0,e=0
+Icu/life_close	 to:4,flush=1,units=0,n=0,e=0 from:4,flush=1,units=0,n=0,p=0,e=0

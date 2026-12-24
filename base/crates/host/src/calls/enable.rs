@@ -55,7 +55,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `NtUserWindowFromPoint(x, y)`（文档「WindowFromPoint」）：那一点上的窗口（[`base_nt::window::Windows::window_at`]：
     /// 禁用的子窗口落在父窗口上，禁用的顶层窗口照样答）；没有答 0
     pub(super) fn window_from_point(&self, a: &Arguments) -> Status {
-        Status(self.windows.window_at(a.get(0) as u32 as i32, a.get(1) as u32 as i32).unwrap_or(0))
+        Status(self.window_under(a.get(0) as u32 as i32, a.get(1) as u32 as i32).unwrap_or(0))
     }
 
     /// 鼠标消息能不能给 `hwnd`：它的顶层窗口禁用了的不给（真 Windows 的 `Window/enable_click_top`：点禁用的顶层窗口什么也不发、前台不换）

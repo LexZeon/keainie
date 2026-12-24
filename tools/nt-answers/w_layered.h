@@ -3,7 +3,7 @@
  * 「BLENDFUNCTION」「Extended Window Styles」的 WS_EX_LAYERED、「WindowFromPoint」）。GTK 的主窗口、菜单、提示，Qt 的半透明窗口、菜单阴影都靠它。
  * 底下先垫一扇纯色的置顶窗口（颜色 0x204060 这种），上面的分层窗口也置顶，屏幕上读几个点看混成了什么；再问点上去归谁、收到哪些消息、
  * 两套（给一个总的透明度、自己交一张带透明度的图）换着用时答什么。屏幕上的颜色等合成器一会儿再读。
- * window.c 在 main 前包含这个文件，probe_send() 以后调 probe_layered()。 */
+ * layered.c 包含这个文件，调 probe_layered()。 */
 
 static HWND lay_under;
 static COLORREF lay_color = RGB(0x20, 0x40, 0x60);

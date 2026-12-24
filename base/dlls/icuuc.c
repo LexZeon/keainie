@@ -378,8 +378,9 @@ static Found decode(Converter *c, const uint8_t *b, int n)
     if (of->kind == EUC || of->kind == EUC_JP) {
         if (b[1] < 0xA0 || (b[0] == 0x8E && b[1] >= 0xE5 && b[1] != 0xFF)) return fault(1, ILLEGAL);
         if (b[0] == 0x8F && of->kind == EUC_JP) {
+            if (b[1] == 0xA0 || b[1] == 0xFF) return fault(2, ILLEGAL);
             if (n < 3) return MORE;
-            if (b[1] == 0xA0 || b[1] == 0xFF || b[2] < 0xA0) return fault(2, ILLEGAL);
+            if (b[2] < 0xA0) return fault(2, ILLEGAL);
             return b[2] == 0xA0 || b[2] == 0xFF ? fault(3, ILLEGAL) : found_in(3, t->in2[b[1] - 0x80][b[2] & 0x7F]);
         }
         if (b[1] == 0xA0 || b[1] == 0xFF) return fault(2, ILLEGAL);

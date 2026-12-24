@@ -64,6 +64,8 @@ pub(super) enum Target {
     Bitmap { slot: u32, width: i32, height: i32, mono: bool },
     /// 像素在程序内存里的位图
     Dib(Dib),
+    /// 屏幕，只读得了（[`Calls::screen_pixels`]：这个程序自己的窗口）；像素坐标就是屏幕坐标
+    Screen,
 }
 
 /// 程序内存里的一张 DIB：从 `bits` 起一行 `stride` 个字节，从下往上的最后一行在最前面
@@ -153,7 +155,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 拷贝的来源：裁剪不管（文档「BitBlt」只裁目标），原点照挪
+    /// 整个屏幕的 DC 也读得了（截图、取色）：看得到的只有这个程序自己的窗口
     pub(super) fn source_pixels_of(&self, dc: &Dc) -> Option<(Target, (i32, i32), Rect)> {
+        if dc.window == 0 && !dc.memory {
+            return Some((Target::Screen, dc.shift, self.screen.get_or_init(crate::display::screen).all));
+        }
         let (target, device, bounds) = self.base_pixels(dc)?;
         Some((target, (device.0.wrapping_add(dc.shift.0), device.1.wrapping_add(dc.shift.1)), bounds))
     }
@@ -170,6 +176,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let ((x, y), bounds) = self.dc_place(dc)?;
         let top = self.windows.top_level(u64::from(dc.window))?;
         let area = self.canvas_area(top)?;
+        if self.windows.with(u64::from(top), |w| w.layer.is_updated())? {
+            // 画面是程序交来的：窗口的 DC 一点也画不上、读不出（真 Windows 的 `Window/layered_update_dc`、`layered_update_draw`）
+            return Some((Target::Canvas(top), (x - area.left, y - area.top), Rect::default()));
+        }
         let on = offset(&intersect(&bounds, &area), -area.left, -area.top);
         Some((Target::Canvas(top), (x - area.left, y - area.top), on))
     }
@@ -207,6 +217,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 // 还没画过的位图是黑的
                 None => blank(out, 0),
             },
+            Target::Screen => *out = self.screen_pixels(r),
             Target::Dib(dib) if dib.has_table() => self.table_read(&dib, r, out),
             Target::Dib(dib) => self.dib_read(&dib, r, out),
         }
@@ -237,6 +248,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     }
                 }
             }
+            Target::Screen => {}
             Target::Dib(dib) if dib.has_table() => self.table_edit(&dib, r, f),
             Target::Dib(dib) => {
                 let mut pixels = Vec::new();
@@ -700,7 +712,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `NtGdiGetPixel(DC, x, y)`（文档「GetPixel」）：答那个点的颜色；DC 认不得、点在能画的那块外面答 CLR_INVALID
     pub(crate) fn get_pixel(&self, a: &Arguments) -> Status {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(CLR_INVALID) };
-        let Some((target, (x, y), bounds)) = self.pixels_of(&dc) else { return Status(CLR_INVALID) };
+        let pixels = if dc.window == 0 && !dc.memory { self.source_pixels_of(&dc) } else { self.pixels_of(&dc) };
+        let Some((target, (x, y), bounds)) = pixels else { return Status(CLR_INVALID) };
         let (px, py) = ((a.get(1) as u32 as i32).saturating_add(x), (a.get(2) as u32 as i32).saturating_add(y));
         let one = Rect { left: px, top: py, right: px.saturating_add(1), bottom: py.saturating_add(1) };
         if intersect(&one, &bounds) != one {

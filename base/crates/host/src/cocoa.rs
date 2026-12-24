@@ -543,6 +543,8 @@ pub struct Window {
     client: usize,
     /// 客户区最底下铺满的视图，自己托管一个 CALayer，程序画的画面放在它的 contents 上（ADR 0277）；Metal 视图在它上面
     picture: usize,
+    /// 鼠标正点到底下去（[`Clear::passes`]）
+    passes: std::sync::atomic::AtomicBool,
     /// 还没交给主线程摆上去的最新一张（[`Window::present`]）
     next: std::sync::Mutex<Option<Picture>>,
     /// 已经叫主线程来摆、它还没来拿
@@ -585,7 +587,26 @@ pub struct Picture {
     pub width: i32,
     pub height: i32,
     pub pixels: Vec<u32>,
+    /// 第四个字节是透明度，颜色已经乘过它（透明的窗口，[`Clear::pixels`]）
+    pub clear: bool,
     pub done: Box<dyn FnOnce(Vec<u32>) + Send>,
+}
+
+/// 窗口怎么透明（[`Window::set_clear`]）
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Clear {
+    /// 画面的像素自己带透明度（[`Picture::clear`]）
+    pub pixels: bool,
+    /// 整扇窗口的透明度，1 是不透明
+    pub alpha: f64,
+    /// 鼠标点到底下的窗口去
+    pub passes: bool,
+}
+
+impl Default for Clear {
+    fn default() -> Clear {
+        Clear { pixels: false, alpha: 1.0, passes: false }
+    }
 }
 
 impl Picture {
@@ -798,6 +819,7 @@ impl Window {
                 window,
                 client,
                 picture,
+                passes: std::sync::atomic::AtomicBool::new(false),
                 next: std::sync::Mutex::new(None),
                 posted: std::sync::atomic::AtomicBool::new(false),
             })
@@ -860,6 +882,32 @@ impl Window {
                 let now = send::<extern "C" fn(Id, Id) -> u64>(runtime)(window as Id, sel(runtime, c"styleMask"));
                 if now != mask {
                     with_integer(runtime, window as Id, c"setStyleMask:", mask);
+                }
+            }
+        });
+    }
+
+    /// 换透明的样子（分层窗口，[`base_nt::layered`]）。AppKit 文档「NSWindow」的 isOpaque、backgroundColor、alphaValue、hasShadow、
+    /// ignoresMouseEvents：不透明的窗口要说自己不是不透明的、背景是透明色，底下才看得见；Windows 的透明窗口没有影子。
+    /// 全透明的像素 AppKit 自己让点到底下去，可是 `setIgnoresMouseEvents:` 叫过以后就不让了，所以只在真要全点不到时才叫
+    pub fn set_clear(&self, clear: Clear) {
+        use std::sync::atomic::Ordering;
+        let (window, picture) = (self.window, self.picture);
+        let passed = self.passes.swap(clear.passes, Ordering::AcqRel);
+        on_main(move |runtime| {
+            // 安全：在主线程上；窗口、画面视图我们持有，方法照 AppKit、QuartzCore 的头文件
+            unsafe {
+                let window = window as Id;
+                with_bool(runtime, window, c"setOpaque:", !clear.pixels);
+                let color = if clear.pixels { c"clearColor" } else { c"windowBackgroundColor" };
+                let color = object(runtime, class(runtime, c"NSColor"), color);
+                with_object(runtime, window, c"setBackgroundColor:", color);
+                with_bool(runtime, window, c"setHasShadow:", !clear.pixels);
+                let layer = object(runtime, picture as Id, c"layer");
+                with_bool(runtime, layer, c"setOpaque:", !clear.pixels);
+                send::<extern "C" fn(Id, Id, f64)>(runtime)(window, sel(runtime, c"setAlphaValue:"), clear.alpha);
+                if clear.passes != passed {
+                    with_bool(runtime, window, c"setIgnoresMouseEvents:", clear.passes);
                 }
             }
         });
@@ -1006,12 +1054,12 @@ impl Window {
         if width == 0 || height == 0 || picture.pixels.len() < width * height {
             return picture.give_back();
         }
-        let layer_of = self.picture;
+        let (layer_of, clear) = (self.picture, picture.clear);
         let data = picture.pixels.as_ptr().cast::<c_void>();
         let info = Box::into_raw(Box::new(picture)).cast::<c_void>();
         // 安全：在主线程上（show_picture 只经 main_thread::later 来）；像素在 info 里，交还以前不动；
         // 参数照 CoreGraphics 的头文件：每个分量 8 位、每个像素 32 位、小端、最高字节不用（kCGImageAlphaNoneSkipFirst |
-        // kCGBitmapByteOrder32Little）；provider 建不成时自己交还
+        // kCGBitmapByteOrder32Little），带透明度的是 kCGImageAlphaPremultipliedFirst；provider 建不成时自己交还
         unsafe {
             let pool = object(runtime, class(runtime, c"NSAutoreleasePool"), c"new");
             let provider = (graphics.provider)(info, data, width * height * 4, Some(picture_released));
@@ -1019,6 +1067,7 @@ impl Window {
                 picture_released(info, data, 0);
             } else {
                 const SKIP_FIRST_LITTLE: u32 = 6 | 2 << 12;
+                const PREMULTIPLIED_FIRST_LITTLE: u32 = 2 | 2 << 12;
                 let image = (graphics.image)(
                     width,
                     height,
@@ -1026,7 +1075,7 @@ impl Window {
                     32,
                     width * 4,
                     graphics.space as Id,
-                    SKIP_FIRST_LITTLE,
+                    if clear { PREMULTIPLIED_FIRST_LITTLE } else { SKIP_FIRST_LITTLE },
                     provider,
                     std::ptr::null(),
                     false,

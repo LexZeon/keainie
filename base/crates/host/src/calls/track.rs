@@ -799,6 +799,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             fnid: 0,
             props: Vec::new(),
             help_id: 0,
+            layer: Default::default(),
             scroll: None,
             system_menu: 0,
             flashing: false,

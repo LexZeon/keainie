@@ -1,0 +1,28 @@
+Pipe/name_listening	00000000 iosb=00000000 info=24 len=20 name=\KeainieName.A\b|
+Pipe/name_server	00000000 iosb=00000000 info=24 len=20 name=\KeainieName.A\b|
+Pipe/name_client	00000000 iosb=00000000 info=24 len=20 name=\KeainieName.A\b|
+Pipe/name_ex_server	ok=1 error=0 len=20 name=\KeainieName.A\b
+Pipe/name_ex_client	ok=1 error=0 len=20 name=\KeainieName.A\b
+Pipe/name_room_4	C0000004 iosb=a5a5a5a5 info=a5a5a5a5 len=a5a5a5a5 name=|
+Pipe/name_room_7	C0000004 iosb=a5a5a5a5 info=a5a5a5a5 len=a5a5a5a5 name=|
+Pipe/name_room_8	80000005 iosb=80000005 info=8 len=20 name=\K|
+Pipe/name_room_9	80000005 iosb=80000005 info=9 len=20 name=\K|
+Pipe/name_room_c	80000005 iosb=80000005 info=c len=20 name=\Kea|
+Pipe/name_ex_room_8	ok=0 error=234 len=0 name=
+Pipe/name_ex_room_10	ok=0 error=234 len=0 name=
+Pipe/all	00000000 iosb=00000000 info=84 len=20 name=\KeainieName.A\b|
+Pipe/all_client	00000000 iosb=00000000 info=84 len=20 name=\KeainieName.A\b|
+Pipe/normalized_name	C000000D iosb=a5a5a5a5 info=a5a5a5a5 len=a5a5a5a5 name=|
+Pipe/final_path	n=0 error=1 
+Pipe/final_path_nt	n=0 error=1 
+Pipe/final_path_none	n=0 error=1 
+Pipe/name_in_child	00000000 iosb=00000000 info=24 len=20 name=\KeainieName.A\b|
+Pipe/name_ex_in_child	ok=1 error=0 len=20 name=\KeainieName.A\b
+Pipe/name_after_client_left	00000000 iosb=00000000 info=24 len=20 name=\KeainieName.A\b|
+Pipe/name_disconnected	00000000 iosb=00000000 info=24 len=20 name=\KeainieName.A\b|
+Pipe/name_second_instance	00000000 iosb=00000000 info=24 len=20 name=\KeainieName.A\b|
+Pipe/name_client_2	00000000 iosb=00000000 info=24 len=20 name=\KeainieName.A\b|
+Pipe/name_after_server_left	00000000 iosb=00000000 info=4 len=0 name=|
+Pipe/name_anonymous_0	00000000 
+Pipe/name_anonymous_1	00000000 
+Pipe/info_client	ok=1 flags=0 out=200 in=200 max=2 e=0

@@ -184,38 +184,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.stage_window(hwnd, depth) + &below.collect::<String>()
     }
 
-    /// 看得见的顶层窗口从下往上叠到主显示器那么大的一张上；窗口的标题栏、边框底座不画，用一条灰代替
+    /// 主显示器上这个程序的窗口（[`Calls::screen_pixels`]），存成一张图
     fn stage_picture(&self) -> Vec<u8> {
-        const DESKTOP: u32 = 0x3a_6e_a5;
-        const FRAME: u32 = 0x80_80_80;
         let screen =
             crate::display::monitors().first().map_or(Rect { left: 0, top: 0, right: 1920, bottom: 1080 }, |m| m.area);
         let (width, height) = (screen.width().max(1) as usize, screen.height().max(1) as usize);
-        let mut out = vec![DESKTOP; width * height];
-        for top in self.windows.desktop_children(None).into_iter().rev() {
-            if !self.visible(u64::from(top)) {
-                continue;
-            }
-            let (Some(area), Some(window)) = (self.canvas_area(top), self.windows.with(u64::from(top), |w| w.window))
-            else {
-                continue;
-            };
-            let mut put = |rect: Rect, color: &dyn Fn(i32, i32) -> Option<u32>| {
-                for y in rect.top.max(screen.top)..rect.bottom.min(screen.bottom) {
-                    for x in rect.left.max(screen.left)..rect.right.min(screen.right) {
-                        if let Some(color) = color(x - rect.left, y - rect.top) {
-                            out[(y - screen.top) as usize * width + (x - screen.left) as usize] = color;
-                        }
-                    }
-                }
-            };
-            put(window, &|_, _| Some(FRAME));
-            self.with_canvas(top, |surface| {
-                put(area, &|x, y| {
-                    surface.pixels.get((y * surface.width + x) as usize).filter(|_| x < surface.width).copied()
-                });
-            });
-        }
+        let out = self.screen_pixels(Rect {
+            right: screen.left + width as i32,
+            bottom: screen.top + height as i32,
+            ..screen
+        });
         crate::cocoa::bmp(width, height, &out)
     }
 }

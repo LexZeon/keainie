@@ -250,7 +250,11 @@ const FORCE_AFTER_REFUSAL: u64 = 5 * 10_000_000;
 /// 顶层窗口在 Mac 上用什么样式（[`crate::cocoa::style_mask`]）。标题栏程序自己画的（[`base_nt::window::own_caption`]），
 /// Mac 的标题栏和三个按钮都不要：程序的画面占满整个窗口，按钮也是它自己的；能不能拖大小照旧
 fn mac_style(w: &base_nt::window::Window) -> u64 {
-    use base_nt::window::{own_caption, WS_CAPTION};
+    use base_nt::window::{own_caption, WS_CAPTION, WS_THICKFRAME};
+    if w.layer.is_updated() {
+        // 画面是程序整张交来的（UpdateLayeredWindow）：边框、标题栏那里也是它的
+        return crate::cocoa::style_mask(w.style & !(WS_CAPTION | WS_THICKFRAME));
+    }
     let own = own_caption(w.style, w.ex_style, w.window, w.client);
     crate::cocoa::style_mask(if own { w.style & !WS_CAPTION } else { w.style })
 }
@@ -819,6 +823,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetSystemMenu" => Self::system_menu,
             "NtUserSetMenuDefaultItem" => Self::set_menu_default_item,
             "NtUserFlashWindowEx" => Self::flash_window,
+            "NtUserSetLayeredWindowAttributes" => Self::set_layered,
+            "NtUserGetLayeredWindowAttributes" => Self::get_layered,
+            "NtUserUpdateLayeredWindow" => Self::update_layered,
             "NtUserCreateCaret" => Self::create_caret,
             "NtUserDestroyCaret" => Self::destroy_caret,
             "NtUserShowCaret" => Self::show_caret,
@@ -3514,6 +3521,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             fnid: 0,
             props: Vec::new(),
             help_id: 0,
+            layer: base_nt::layered::Layer::created(kept_ex_style & WS_EX_LAYERED != 0),
             // 带滚动条样式建的两条都有（真 Windows 的 `Window/scroll_fresh`、`scroll_fresh_horz`）
             scroll: (kept_style & (WS_VSCROLL | WS_HSCROLL) != 0).then(Default::default),
         };
@@ -4194,8 +4202,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         // 整个窗口矩形里的都算（点在菜单栏、标题栏上的取的时候换成 WM_NC* 的，[`Calls::hardware_mouse`]）
         let under = self
-            .windows
-            .window_at(x, y)
+            .window_under(x, y)
             .and_then(|hwnd| self.windows.with(u64::from(hwnd), |w| w.client).map(|client| (hwnd, client)));
         let under_thread = under.and_then(|(hwnd, _)| self.windows.with(u64::from(hwnd), |w| w.thread));
         let foreground = self.input.foreground();
@@ -5520,6 +5527,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (area, client) = self.mac_area(hwnd)?;
         let window =
             crate::cocoa::Window::create(area.left, area.top, area.width(), area.height(), client, &text, mask)?;
+        if let Some(clear) = self.clear_of(hwnd) {
+            window.set_clear(clear);
+        }
         if style & WS_VISIBLE != 0 {
             window.show(self.input.foreground() == hwnd);
         }
@@ -5721,7 +5731,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         } = placing;
         let show = pos.flags & SWP_SHOWWINDOW != 0;
         let hide = pos.flags & SWP_HIDEWINDOW != 0 && !show;
-        let Some((shown, hidden, visible, child)) = self.windows.with(u64::from(hwnd), |w| {
+        let Some((shown, hidden, visible, child, draws)) = self.windows.with(u64::from(hwnd), |w| {
             (w.window, w.client) = (window, client);
             let shown = show && w.style & WS_VISIBLE == 0;
             let hidden = hide && w.style & WS_VISIBLE != 0;
@@ -5736,10 +5746,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 // 看不见的窗口没有要画的（`Window/paint_hidden`）
                 w.update.clear();
             }
-            (shown, hidden, visible, w.style & WS_CHILD != 0)
+            // 还没说怎么透明的、画面是程序交来的：不画边框、不擦背景、没有要画的（真 Windows 的 `Window/layered_untouched_seen`）
+            (shown, hidden, visible, w.style & WS_CHILD != 0, w.parent != 0 || w.layer.draws())
         }) else {
             return;
         };
+        if resized && !draws {
+            self.resize_picture(hwnd);
+        }
         // 子孙跟着客户区挪（矩形存的是屏幕坐标，子窗口的位置从父窗口的客户区算，真 Windows 的 `Window/layout_parent_moved`）
         self.windows.shift_descendants(hwnd, client.left - old_client.left, client.top - old_client.top);
         // 看得见要连父窗口一起算（IsWindowVisible）：父窗口看不见的子窗口不画，WM_WINDOWPOSCHANGED 带 SWP_NOREDRAW
@@ -5776,7 +5790,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if self.erase_now(parent).is_none() {
                 return;
             }
-        } else if visible && (shown || resized || moved || reframed) {
+        } else if visible && (shown || resized || moved || reframed) && draws {
             // 整个客户区都要画（ADR 0277）：看得见了才记得上（[`Calls::invalidate`]）
             let whole = Rect { left: 0, top: 0, right: client.width(), bottom: client.height() };
             self.invalidate(u64::from(hwnd), whole, pos.flags & SWP_NOREDRAW != 0);
@@ -5968,6 +5982,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             new
         })?;
+        if ex {
+            self.layer_restyled(hwnd, old, new);
+        }
         self.send_to_procedure(hwnd, WM_STYLECHANGED, wparam, 0, &pack(old, new));
         Some(old)
     }

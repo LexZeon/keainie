@@ -24,6 +24,7 @@ use super::*;
 mod bitmap;
 mod caret;
 mod clip;
+mod layered;
 
 /// 程序内存里一次要多少放 DC 属性（一块放 341 个）
 const ATTR_BLOCK: u64 = 0x1_0000;
@@ -67,6 +68,8 @@ struct Dc {
 #[derive(Default)]
 struct Canvas {
     surface: Option<Surface>,
+    /// 画面是程序交来的窗口改过大小以前的整张（[`layered`]）
+    whole: Option<Surface>,
     frames: Frames,
 }
 
@@ -176,9 +179,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let screen = self.screen.get_or_init(crate::display::screen);
             ((0, 0), screen.all)
         } else {
-            let (window, client) = self.windows.with(u64::from(dc.window), |w| (w.window, w.client))?;
+            let (window, client, updated) =
+                self.windows.with(u64::from(dc.window), |w| (w.window, w.client, w.layer.is_updated()))?;
             let r = if dc.whole { window } else { client };
-            ((r.left, r.top), r)
+            // 画面是程序交来的窗口，它的 DC 没有能画的地方（真 Windows 的 `Window/layered_update_dc`）
+            let bounds = if updated { Rect { right: r.left, bottom: r.top, ..r } } else { r };
+            ((r.left, r.top), bounds)
         };
         Some((origin, dc.clip.map_or(bounds, |clip| intersect(&bounds, &clip))))
     }
@@ -315,11 +321,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 顶层窗口 `top` 画过的地方交给它的 Mac 窗口（没有 Mac 窗口的留着）
     fn present(&self, top: u32) {
         let Some(mac) = self.cocoa.lock().unwrap_or_else(PoisonError::into_inner).get(&top).cloned() else { return };
+        let layer = self.windows.with(u64::from(top), |w| w.layer).unwrap_or_default();
         let picture = {
             let mut canvases = self.paint.canvases.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(canvas) = canvases.get_mut(&top) else { return };
             let Some(surface) = canvas.surface.as_mut() else { return };
             let Some(dirty) = surface.take_dirty() else { return };
+            if layer.has_clear_pixels() && !layer.is_updated() {
+                // 有一种颜色当透明的：缓冲里存的是换过的，不能接着补，每次整张换
+                let pixels = surface.pixels.iter().map(|p| layer.cut(*p)).collect();
+                let (width, height) = (surface.width, surface.height);
+                drop(canvases);
+                mac.present(crate::cocoa::Picture { width, height, pixels, clear: true, done: Box::new(drop) });
+                return;
+            }
             let frame = canvas.frames.next(surface, dirty);
             let give = canvas.frames.giver();
             let generation = frame.generation;
@@ -327,6 +342,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 width: surface.width,
                 height: surface.height,
                 pixels: frame.pixels,
+                clear: layer.is_updated(),
                 done: Box::new(move |pixels| give(generation, pixels)),
             }
         };
@@ -664,7 +680,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some((update, client)) = self.windows.with(hwnd, |w| {
             let update = w.update.clone();
             w.update.clear();
-            (update, w.client)
+            // 画面是程序交来的窗口：WM_PAINT 照来，可是没有能画的地方，也不擦背景（真 Windows 的 `Window/layered_update_begin`）
+            (if w.layer.is_updated() { base_nt::paint::Update::default() } else { update }, w.client)
         }) else {
             return Status(0);
         };
@@ -1042,7 +1059,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 客户区），Mac 窗口露出来的也是这一块；边框、标题栏 Mac 那一半自己画。客户区伸进了标题栏的（程序自己画标题栏）连那里一起
     /// （[`base_nt::window::canvas_rect`]）
     pub(crate) fn canvas_area(&self, top: u32) -> Option<Rect> {
-        self.windows.with(u64::from(top), |w| base_nt::window::canvas_rect(w.style, w.ex_style, w.window, w.client))
+        // 画面是程序交来的（[`layered`]）盖住整个窗口
+        self.windows.with(u64::from(top), |w| match w.layer.is_updated() {
+            true => w.window,
+            false => base_nt::window::canvas_rect(w.style, w.ex_style, w.window, w.client),
+        })
     }
 
     /// 发 WM_NCPAINT：`whole` 的 wParam 是 1（整个窗口），不然是一个窗口那么大的区域（屏幕坐标），发完删掉

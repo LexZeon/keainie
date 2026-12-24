@@ -103,6 +103,8 @@ pub fn stored_style(ex: bool, _child: bool, current: u32, new: u32) -> u32 {
 
 /// 置顶（文档「Extended Window Styles」）：顶层窗口里置顶的一层总在不置顶的上面，SetWindowPos 的 HWND_TOPMOST、HWND_NOTOPMOST 改它（ADR 0280）
 pub const WS_EX_TOPMOST: u32 = 0x0000_0008;
+pub const WS_EX_TRANSPARENT: u32 = 0x0000_0020;
+pub const WS_EX_LAYERED: u32 = 0x0008_0000;
 pub const WS_EX_DLGMODALFRAME: u32 = 0x0000_0001;
 pub const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
 pub const WS_EX_CLIENTEDGE: u32 = 0x0000_0200;
@@ -409,6 +411,8 @@ pub struct Window {
     pub help_id: u32,
     /// 窗口自己的两条滚动条（横的、竖的，[`crate::scroll`]）：带滚动条样式建的、设过的才有
     pub scroll: Option<[crate::scroll::Bar; 2]>,
+    /// 透明的样子（WS_EX_LAYERED）
+    pub layer: crate::layered::Layer,
 }
 
 struct Slot {
@@ -731,17 +735,22 @@ impl Windows {
     /// 一层层找到最里面的（真 Windows 的 `Window/activate_child`：点在子窗口上，消息给子窗口）。答窗口和它的客户区；
     /// 只看客户区，边框、标题栏还没算（Mac 那一半自己有边框）
     pub fn client_at(&self, x: i32, y: i32) -> Option<(u32, Rect)> {
-        self.point_in(x, y, |w| w.client)
+        self.point_in(x, y, &[], |w| w.client)
     }
 
     /// 那一点在哪个窗口上（文档「WindowFromPoint」，ADR 0290）：和 [`Windows::client_at`] 一样找，只是看整个窗口矩形（边框、标题栏也算）
     pub fn window_at(&self, x: i32, y: i32) -> Option<u32> {
-        self.point_in(x, y, |w| w.window).map(|(hwnd, _)| hwnd)
+        self.window_under(x, y, &[])
+    }
+
+    /// 同 [`Windows::window_at`]，顶层窗口里 `clear` 这几个不算（那一点是透明的，点到底下去，[`crate::layered::Layer::takes`]）
+    pub fn window_under(&self, x: i32, y: i32, clear: &[u32]) -> Option<u32> {
+        self.point_in(x, y, clear, |w| w.window).map(|(hwnd, _)| hwnd)
     }
 
     /// 顶层窗口按 Z 序找 `area` 含这一点、看得见的（禁用的也算，真 Windows 的 `Window/enable_click_top`：WindowFromPoint 答它），
     /// 再一层层往里找看得见、没禁用的子窗口（禁用的子窗口不算，落在父窗口上，`Window/enable_click_child`）
-    fn point_in(&self, x: i32, y: i32, area: impl Fn(&Window) -> Rect) -> Option<(u32, Rect)> {
+    fn point_in(&self, x: i32, y: i32, clear: &[u32], area: impl Fn(&Window) -> Rect) -> Option<(u32, Rect)> {
         let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let inside = |c: &Rect| x >= c.left && x < c.right && y >= c.top && y < c.bottom;
         let top_most = |parent: u32| {
@@ -752,7 +761,8 @@ impl Windows {
                     let w = slot.window.as_ref()?;
                     let usable = parent == 0 || w.style & WS_DISABLED == 0;
                     let hit = w.parent == parent && w.style & WS_VISIBLE != 0 && usable && inside(&area(w));
-                    hit.then(|| (slot.rank(), handle_of(index, slot.uses), area(w)))
+                    let hwnd = handle_of(index, slot.uses);
+                    (hit && !clear.contains(&hwnd)).then(|| (slot.rank(), hwnd, area(w)))
                 })
                 .max_by_key(|&(rank, _, _)| rank)
                 .map(|(_, hwnd, rect)| (hwnd, rect))
@@ -1091,6 +1101,7 @@ mod tests {
             fnid: 0,
             props: Vec::new(),
             help_id: 0,
+            layer: Default::default(),
             scroll: None,
             system_menu: 0,
             flashing: false,

@@ -305,10 +305,15 @@ impl Surface {
 
     /// 改大小：重叠的那块留着，新出来的是白的，整个算画过
     pub fn resize(&mut self, width: i32, height: i32) {
+        self.resize_with(width, height, 0x00ff_ffff);
+    }
+
+    /// 同 [`Surface::resize`]，新出来的是 `blank` 这个颜色（COLORREF）
+    pub fn resize_with(&mut self, width: i32, height: i32, blank: u32) {
         if (width, height) == (self.width, self.height) {
             return;
         }
-        let mut next = Surface::new(width, height);
+        let mut next = Surface::blank(width, height, blank);
         let (w, h) = (self.width.min(next.width) as usize, self.height.min(next.height) as usize);
         for row in 0..h {
             let from = row * self.width as usize;

@@ -31,6 +31,7 @@ pub mod input;
 pub mod keyboard;
 pub mod keyed;
 pub mod language;
+pub mod layered;
 pub mod layout;
 pub mod letter;
 pub mod line;

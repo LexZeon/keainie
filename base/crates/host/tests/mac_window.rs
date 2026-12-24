@@ -188,7 +188,7 @@ fn check_menu_row(title: &[u16], style: u64) -> Result<(), String> {
     }
     let mut pixels = vec![base_nt::paint::pixel(0x00ff_ffff); 320 * 260];
     pixels[27 * 320 + 5] = base_nt::paint::pixel(0x0012_3456);
-    window.present(Picture { width: 320, height: 260, pixels, done: Box::new(|_| {}) });
+    window.present(Picture { width: 320, height: 260, pixels, clear: false, done: Box::new(|_| {}) });
     let started = Instant::now();
     loop {
         match window.picture_pixel(5, 7) {
@@ -236,6 +236,7 @@ fn check_picture(window: &std::sync::Arc<base_host::cocoa::Window>) -> Result<()
         width: 320,
         height: 240,
         pixels,
+        clear: false,
         done: Box::new(move |p| {
             let _ = first_back.send(p.len());
         }),
@@ -248,6 +249,7 @@ fn check_picture(window: &std::sync::Arc<base_host::cocoa::Window>) -> Result<()
         width: 320,
         height: 240,
         pixels,
+        clear: false,
         done: Box::new(move |p| {
             let _ = second_back.send(p.len());
         }),
