@@ -9,7 +9,8 @@
  *
  * 没做的：ISO-2022、HZ、UTF-7、UTF-32、EBCDIC（037 以外）、别的老编码——ucnv_open 答 U_FILE_ACCESS_ERROR，和真的不认得的名字一样，
  * ucnv_countAvailable 也不数它们。名字看着像我们有的、真 Windows 开的却是另一张表的也这样：cp874、cp943、ibm-943、cp949、cp950、
- * ibm-1252、ibm-1255、ibm-1386、cp1363、gb2312-1980。ICU 别的函数没有。 */
+ * ibm-1252、ibm-1255、ibm-1386、cp1363、gb2312-1980。名字后面带的选项
+ * 不看（UTF-16,version=1 没有 BOM 时真 Windows 报错误 18）。ICU 别的函数没有。 */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdint.h>
@@ -356,9 +357,9 @@ static Found utf16(Converter *c, const uint8_t *b, int n)
 {
     int kind = c->of->kind, little; uint32_t u, v;
     if (n < 2) return MORE;
-    if (kind == UTF16 && !c->order) { /* 开头的 BOM 定次序，没有 BOM 的照本机（ucnv.h 说的 UTF-16） */
+    if (kind == UTF16 && !c->order) { /* 开头的 BOM 定次序，没有 BOM 的当高字节在前（`Icu/u16_*`）；写出去的才照本机 */
         int bom = b[0] == 0xFF && b[1] == 0xFE ? 1 : b[0] == 0xFE && b[1] == 0xFF ? 2 : 0;
-        c->order = (int8_t)(bom ? bom : 1);
+        c->order = (int8_t)(bom ? bom : 2);
         if (bom) return found(2, 0xFFFFFFFF);
     }
     little = kind == UTF16LE || (kind == UTF16 && c->order == 1);
