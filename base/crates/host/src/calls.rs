@@ -171,7 +171,8 @@ mod memory_ex;
 mod menu;
 mod odds;
 mod procinfo;
-pub(crate) use procinfo::processor;
+#[cfg(target_arch = "x86_64")]
+pub(crate) use procinfo::{processor, vendor};
 mod raw;
 mod relate;
 mod remote;
@@ -9404,6 +9405,7 @@ mod tests {
 
     /// Python 的 multiprocessing 子进程只剩一条线程、等父进程放信号量：共用的东西别的进程触发得了，不算没人能触发。
     /// 自己建的、后来才交出去的也算
+    #[cfg(target_arch = "x86_64")]
     #[test]
     fn what_other_processes_share_can_still_be_signalled() {
         use base_nt::{Event, Semaphore};

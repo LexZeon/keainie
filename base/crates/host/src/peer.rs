@@ -1134,16 +1134,9 @@ impl Elsewhere<Mac> for Peers {
     }
 
     fn everyone(&self) -> Vec<base_nt::process::Listed> {
-        let Some(folder) = OWN_PATH.get().and_then(|path| Path::new(path.to_str().ok()?).parent()) else {
-            return Vec::new();
-        };
-        let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
-        let named = entries.filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok());
-        // 没了的、问不到的不列
-        named
-            .filter(|&mac| mac != std::process::id())
-            .filter_map(|mac| self.ask_mac(mac, &[LISTED], None, |_, answer, _| listed_in(answer)).ok())
-            .collect()
+        // 头一个是自己。没了的、问不到的不列
+        let others = everyone().into_iter().skip(1);
+        others.filter_map(|mac| self.ask_mac(mac, &[LISTED], None, |_, answer, _| listed_in(answer)).ok()).collect()
     }
 
     fn window_owner(&self, window: u64) -> Option<u32> {

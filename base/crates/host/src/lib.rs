@@ -92,6 +92,9 @@ pub mod low;
 mod module;
 #[cfg(target_arch = "x86_64")]
 mod peer;
+#[cfg(not(target_arch = "x86_64"))]
+#[path = "alone.rs"]
+mod peer;
 #[cfg(target_arch = "x86_64")]
 pub mod run;
 #[cfg(target_arch = "x86_64")]

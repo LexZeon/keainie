@@ -318,19 +318,7 @@ pub fn default_environment() -> Result<Vec<String>, Error> {
     let folder = base_folder()?;
     std::fs::create_dir_all(&folder).map_err(|e| Error::File(folder.clone(), e))?;
     let computer = computer_name_in(&folder).map_err(|e| Error::File(folder.join("computer-name"), e))?;
-    Ok(base_nt::start::default_environment(&crate::calls::machine(), &vendor(), &computer))
-}
-
-/// 处理器的厂商名：CPUID 第 0 叶，按 EBX、EDX、ECX 的次序（Intel 手册卷 2「CPUID」）
-pub(crate) fn vendor() -> String {
-    #[cfg(target_arch = "x86_64")]
-    {
-        let leaf = std::arch::x86_64::__cpuid(0);
-        let bytes: Vec<u8> = [leaf.ebx, leaf.edx, leaf.ecx].iter().flat_map(|r| r.to_le_bytes()).collect();
-        String::from_utf8_lossy(&bytes).trim_end_matches('\0').to_string()
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    String::new()
+    Ok(base_nt::start::default_environment(&crate::calls::machine(), &crate::calls::vendor(), &computer))
 }
 
 /// 底座自己的文件夹（电脑名、C: 盘放在这里）：Keainie 的根目录（`KEAINIE_HOME`，没有就是 `~/.keainie`）下面的 `base`。
@@ -398,7 +386,7 @@ fn system_keys(folder: &Path, computer: &str) -> Result<Vec<base_nt::registrar::
     let (processor, mhz) = crate::calls::processor();
     Ok(base_nt::system_keys::steps(&base_nt::system_keys::Facts {
         machine: &crate::calls::machine(),
-        vendor: &vendor(),
+        vendor: &crate::calls::vendor(),
         processor: &processor,
         mhz,
         computer,

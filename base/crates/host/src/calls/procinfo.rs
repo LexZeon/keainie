@@ -491,6 +491,18 @@ pub(crate) fn processor() -> (String, u32) {
     (sysctl_text(c"machdep.cpu.brand_string").unwrap_or_default(), mhz)
 }
 
+/// 处理器的厂商名：CPUID 第 0 叶，按 EBX、EDX、ECX 的次序（Intel 手册卷 2「CPUID」）
+pub(crate) fn vendor() -> String {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let leaf = std::arch::x86_64::__cpuid(0);
+        let bytes: Vec<u8> = [leaf.ebx, leaf.edx, leaf.ecx].iter().flat_map(|r| r.to_le_bytes()).collect();
+        String::from_utf8_lossy(&bytes).trim_end_matches('\0').to_string()
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    String::new()
+}
+
 /// SMBIOS 表里的处理器 ID（规格 7.5.3）：CPUID 第 1 叶的 EAX，高 4 字节是 EDX
 pub(super) fn processor_id() -> u64 {
     #[cfg(target_arch = "x86_64")]

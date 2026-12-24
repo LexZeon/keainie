@@ -653,7 +653,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let (processor, mhz) = super::procinfo::processor();
                 base_nt::smbios::raw(&base_nt::smbios::Facts {
                     processor,
-                    vendor: crate::run::vendor(),
+                    vendor: super::procinfo::vendor(),
                     id: super::procinfo::processor_id(),
                     mhz,
                     cores: topology.levels.iter().map(|l| l.cores).sum(),
