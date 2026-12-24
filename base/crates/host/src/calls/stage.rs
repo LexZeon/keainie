@@ -150,7 +150,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             ["shot", path] => {
                 // 几个进程看同一个文件夹时各写各的
                 let path = path.replace("%p", &base_nt::process::this_id().to_string());
-                match std::fs::write(&path, self.stage_picture()) {
+                // 先写在旁边再换名字：看的人碰不到写了一半的图
+                let half = format!("{path}.part");
+                match std::fs::write(&half, self.stage_picture()).and_then(|()| std::fs::rename(&half, &path)) {
                     Ok(()) => format!("shot {path}\n"),
                     Err(e) => format!("没写成 {path}：{e}\n"),
                 }
