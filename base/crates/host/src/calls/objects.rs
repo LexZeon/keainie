@@ -55,15 +55,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// NtCreateIoCompletion 的 4 个参数：句柄放在哪、权限、OBJECT_ATTRIBUTES、同时跑几个线程（不管，v5-22）。
-    /// 有名字的只有这个进程按名字找得到（别的进程的包放不进来），会说一声
+    /// 有名字的只有这个进程按名字找得到（别的进程的包放不进来），会说一声；名字写全的、相对一个目录句柄的都一样
     pub(super) fn create_io_completion(&self, a: &Arguments) -> Status {
         let port = Object::Completion(Arc::default());
         let made = self.put_new(a.get(0), a.get(1) as u32, a.get(2), port);
-        if made.is_ok() && a.get(2) != 0 {
-            let named = Name::read(&self.memory, a.get(2)).is_ok_and(|name| name.root == 0 && Self::has_name(&name));
-            if named {
-                self.not_done("NtCreateIoCompletion", 0, Some("别的进程按名字打开这个端口，它只在这个进程里"));
-            }
+        let named = || a.get(2) != 0 && Name::read(&self.memory, a.get(2)).is_ok_and(|name| Self::has_name(&name));
+        if made.is_ok() && named() {
+            self.not_done("NtCreateIoCompletion", 0, Some("别的进程按名字打开这个端口，它只在这个进程里"));
         }
         made.unwrap_or_else(|status| status)
     }
@@ -137,5 +135,59 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Ok(_) => Status::SUCCESS,
             Err(status) => status,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base_nt::names::OBJ_CASE_INSENSITIVE;
+
+    struct TestHost;
+    impl Host for TestHost {
+        type File = crate::files::MacFile;
+        type Process = NoOther;
+        type Pages = crate::pages::MacPages;
+    }
+    enum NoOther {}
+    impl process::Process for NoOther {
+        fn is_this_process(&self) -> bool {
+            match *self {}
+        }
+        fn end(&self, _: u32) -> Result<(), Status> {
+            match *self {}
+        }
+    }
+    struct Alone;
+    impl ThisProcess for Alone {
+        fn end_other_threads(&self, _: u32) {}
+        fn exit(&self, _: u32) -> ! {
+            panic!("这里不该结束进程")
+        }
+    }
+
+    /// 别的进程按名字打不开的端口，建的时候要说一声：名字相对一个目录给的也说，没有名字的不说
+    #[test]
+    fn a_named_port_says_it_stays_in_this_process() {
+        let told = |name: &str, in_directory: bool| {
+            let calls = Calls::<TestHost, Alone>::new(Alone, crate::pages::MacPages::without_low());
+            let call = |run: fn(&Calls<TestHost, Alone>, &Arguments) -> Status, attributes: u64| {
+                let mut handle = 0u64;
+                let arguments = [(&raw mut handle) as u64, 0x1f_0003, attributes, 0];
+                assert_eq!(run(&calls, &Arguments::over(&arguments)), Status::SUCCESS);
+                handle
+            };
+            let root = if in_directory { call(Calls::create_directory, 0) } else { 0 };
+            let text: Vec<u16> = name.encode_utf16().collect();
+            let length = text.len() as u64 * 2;
+            let string = [length | length << 16, text.as_ptr() as u64];
+            let attributes = [0x30, root, string.as_ptr() as u64, OBJ_CASE_INSENSITIVE.into(), 0, 0];
+            call(Calls::create_io_completion, attributes.as_ptr() as u64);
+            let told = calls.subcodes_told.lock().unwrap().contains(&("NtCreateIoCompletion", 0));
+            told
+        };
+        assert!(told("\\BaseNamedObjects\\kn_said_port", false));
+        assert!(told("kn_said_port", true));
+        assert!(!told("", false));
     }
 }
