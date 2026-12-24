@@ -519,6 +519,7 @@ mod tests {
             let box_ = some(1, 40)[0];
             let mut pieces = Vec::new();
             fast.each_in(box_, |p| pieces.push(p));
+            assert!(!pieces.iter().any(is_empty), "空的小块不交出来：{pieces:?}");
             for y in -6..90 {
                 for x in -6..90 {
                     let on = |r: &Rect| x >= r.left && x < r.right && y >= r.top && y < r.bottom;

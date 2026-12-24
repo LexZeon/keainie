@@ -554,6 +554,28 @@ mod tests {
         rectangle(plot, r, pen, None);
     }
 
+    /// 横条、字的点都切到区域里，次序不变；换成号码的也是两样都换
+    #[test]
+    fn a_plot_is_cut_to_a_region() {
+        use crate::region::{Region, RGN_DIFF};
+        let whole = Rect { left: 0, top: 0, right: 10, bottom: 4 };
+        let hole = Region::rect(Rect { left: 3, top: 1, right: 6, bottom: 3 });
+        let ring = Region::rect(whole).combine(&hole, RGN_DIFF).unwrap();
+        let mut plot = Plot::new(whole, (0, 0), 0xf0);
+        plot.fill(Rect { left: 2, top: 2, right: 9, bottom: 3 }, 7);
+        plot.fill(Rect { left: 3, top: 1, right: 5, bottom: 2 }, 8);
+        plot.fill(Rect { left: 0, top: 0, right: 4, bottom: 1 }, 9);
+        for x in 1..8 {
+            plot.cover(x, 1, 5, 200);
+        }
+        plot.cut(&ring);
+        plot.recolor(|p| p + 100);
+        let spans: Vec<_> = plot.spans().iter().map(|s| (s.y, s.left, s.right, s.pixel)).collect();
+        assert_eq!(spans, [(2, 2, 3, 107), (2, 6, 9, 107), (0, 0, 4, 109)], "洞里的不画，照记下的次序");
+        let soft: Vec<_> = plot.soft().iter().map(|(s, c)| (s.y, s.left, s.right, s.pixel, *c)).collect();
+        assert_eq!(soft, [(1, 1, 3, 105, 200), (1, 6, 8, 105, 200)]);
+    }
+
     #[test]
     fn fixed_lines_with_whole_ends_are_the_same_lines() {
         let clip = Rect { left: -30, top: -30, right: 30, bottom: 30 };
