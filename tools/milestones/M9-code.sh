@@ -10,10 +10,11 @@
 #
 # 沙箱、多进程、显卡都照它默认的，一个开关也不关。更新、遥测、扩展商店、试验功能、AI 功能在设置里关掉，所以要联网的一样没有。
 # 不开 Mac 窗口、不碰真的鼠标键盘和剪贴板（KEAINIE_BASE_HEADLESS，键鼠和截图走 KEAINIE_BASE_STAGE）。
-# C: 盘、用户数据、要改的文件夹都在临时文件夹里，跑完就删。平常半分钟；偶尔有一回开窗口要 45 秒以上（原因没查清），整份量到过 122 秒。
+# C: 盘、用户数据、要改的文件夹都在临时文件夹里，跑完就删。平常半分钟，Mac 的 Vision 偶尔认一张图要 55 秒，
+# 那一回整份量到过 122 秒。
 # 裁判：存下来的文件逐字节比；标题栏上的字是窗口自己的标题；画面上的字由 Mac 自己认（screen.m，公开的 Vision 框架），
 # 认字有时差一两个，所以每处给几个词，认出要的几个就算。
-# 打的字里有一个表情：只比盘上的字节，不查画面（现在画出来是方框）。内存是各进程相加，几个进程共用的重复算，只看涨不涨。
+# 打的字里有一个表情：只比盘上的字节，不查画面（现在画出来是方框）。
 set -u
 [ $# -ge 3 ] || { sed -n 3,16p "$0"; exit 2; }
 base=$1 ntdll=$2 app=$3 shots=${4:-}
@@ -114,14 +115,16 @@ reads() {
     for word in "$@"; do case $seen in *"$word"*) hit=$((hit + 1)) ;; *) missed="$missed $word" ;; esac; done
     [ "$hit" -ge "$need" ]
 }
-# 截图、认字，不对就过一会儿再来，最多 $1 秒；后面和 reads 一样
+# 截图、认字，不对就过一会儿再来，最多 $1 秒；后面和 reads 一样。截止照截图的时刻算（taken）：Vision 偶尔认一张要 55 秒，
+# 那是裁判慢，不能算到程序头上
 wait_reads() {
     local until=$((SECONDS + $1))
     shift
     while :; do
         shot "$1"
+        taken=$SECONDS
         reads "$@" && return 0
-        [ $SECONDS -ge $until ] && return 1
+        [ $taken -ge $until ] && return 1
         kill -0 "$pid" 2>/dev/null || return 1
         sleep 0.2
     done
@@ -143,9 +146,10 @@ leaves() {
         code=$?
     fi
 }
-# 这一家用了多少处理器（百分之一秒）、占多少内存（KB）
+# 这一家用了多少处理器（百分之一秒）、占多少内存（KB，footprint 说的实占：
+# ps 的常驻内存在别的程序抢内存时忽高忽低，挤出去的一换回来就像是涨了）
 spent() { ps -o time= -p "$(echo $family | tr ' ' ,)" | awk -F'[:.]' '{ s += ($1 * 60 + $2) * 100 + $3 } END { print s }'; }
-memory() { ps -o rss= -p "$(echo $family | tr ' ' ,)" | awk '{ s += $1 } END { print s }'; }
+memory() { footprint -f bytes $(printf -- '-p %s ' $family) 2>/dev/null | awk '/\]: .*Footprint: [0-9]+ B/ { for (i = 1; i < NF; i++) if ($i == "Footprint:") s += $(i + 1) } END { print int(s / 1024) }'; }
 
 say "M9 VS Code（$(date '+%F %T')）"
 SECONDS=0
@@ -155,11 +159,12 @@ open_code 1
 if wait_title '^project - Visual Studio Code$' 40; then
     window=$(frame)
     read -r x y w h <<<"$window"
-    menu="$x $y $w 40" side="$((x + 48)) $y $((w / 5)) $h"
-    wait_reads 15 main "$side" 4 project hello.py sub Outline Timeline && ok "开出来了，左边列着文件夹里的文件（$SECONDS 秒）" ||
+    # 框别又扁又宽：1456 × 40 的一条 Vision 每次都认错，截一半就全对
+    menu="$x $y $((w / 2)) 40" upper="$x $y $((w / 2)) $h" middle="$((x + w / 4)) $y $((w / 2)) $((h / 2))" side="$((x + 48)) $y $((w / 5)) $h"
+    wait_reads 15 main "$side" 4 project hello.py sub Outline Timeline && ok "开出来了，左边列着文件夹里的文件（$taken 秒）" ||
         bad "开出来了，左边没认出$missed"
+    wait_reads 5 main "$menu" 6 File Edit Selection View Go Run Terminal && ok "菜单栏" || bad "菜单栏：没认出$missed"
     keep main
-    reads main "$menu" 6 File Edit Selection View Go Run Terminal && ok "菜单栏" || bad "菜单栏：没认出$missed"
 else
     bad "没开出来：标题是「$(title)」"
     tail -5 "$work/err1.txt" | cut -c1-200
@@ -168,10 +173,11 @@ else
 fi
 
 # 二、点开文件
-stage "click $(spot main "$side" hello.py)" >/dev/null
+at=$(spot main "$side" hello.py)
+stage "click $at" >/dev/null
 edit="$((x + w / 4)) $((y + 36)) $((w * 3 / 4)) $((h - 60))"
 wait_title '^hello.py - project' 8 && wait_reads 8 file "$edit" 3 greet return hello print world && ok "点左边的 hello.py：打开了，字对" ||
-    bad "点左边的 hello.py：标题「$(title)」，没认出${missed:-}"
+    bad "点左边的 hello.py：点的是「$at」（空的是裁判没找到字），标题「$(title)」，没认出${missed:-}"
 keep file
 
 # 三、改：点到字上，到文件末尾，一个个键打一行，直接送一行中文
@@ -200,12 +206,12 @@ cmp "$work/project/hello.py" "$work/before" >"$work/cmp.txt" 2>&1 && ok "撤销�
 
 # 六、File 菜单、命令面板
 stage "click $(spot main "$menu" File)" >/dev/null
-wait_reads 5 menu "$window" 4 "New File" "Open File" "Open Folder" "Save As" Exit && ok "File 菜单" || bad "File 菜单：没认出$missed"
+wait_reads 5 menu "$upper" 4 "New File" "Open File" "Open Folder" "Save As" Exit && ok "File 菜单" || bad "File 菜单：没认出$missed"
 keep menu
 stage "key 1B" "key 1B" >/dev/null
 hold 50 shift
 stage "text toggle word" >/dev/null
-wait_reads 6 palette "$window" 1 "Toggle Word Wrap" && ok "Ctrl+Shift+P：命令面板搜得到命令" || bad "Ctrl+Shift+P：没认出$missed"
+wait_reads 6 palette "$middle" 1 "Toggle Word Wrap" && ok "Ctrl+Shift+P：命令面板搜得到命令" || bad "Ctrl+Shift+P：没认出$missed"
 keep palette
 stage "key 1B" >/dev/null
 
@@ -222,7 +228,7 @@ before=$(spent) held=$(memory)
 sleep 4
 used=$((($(spent) - before) / 4)) now=$(memory)
 count=$(wc -w <<<"$family" | tr -d ' ')
-[ "$count" -ge 5 ] && [ "$used" -lt 60 ] && [ $((now - held)) -lt 51200 ] && ok "放着 4 秒：$count 个进程，处理器 $used%，内存相加 $((now / 1024)) MB" ||
+[ "$count" -ge 5 ] && [ "$used" -lt 60 ] && [ $((now - held)) -lt 51200 ] && ok "放着 4 秒：$count 个进程，处理器 $used%，内存 $((now / 1024)) MB" ||
     bad "放着 4 秒：$count 个进程，处理器 $used%（要不到 60%），内存 $((held / 1024)) → $((now / 1024)) MB"
 
 # 九、点右上角的叉退出
