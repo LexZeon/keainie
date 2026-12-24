@@ -733,6 +733,38 @@ mod tests {
         assert_eq!(until(&watch, &["1", "3"]), ["1:in\\new", "3:in\\new"]);
     }
 
+    /// 写了没关的，刷盘才说改了，改的时间不变；没写过的刷盘不说（Window/watch_flush）
+    #[test]
+    fn a_flush_tells_what_was_written() {
+        use base_nt::file::Storage;
+        let folder = Folder::new("flush");
+        folder.write("log");
+        std::thread::sleep(Duration::from_millis(50));
+        let watch = folder.watch("");
+        let open = || {
+            let file = std::fs::File::options().read(true).write(true).open(folder.at("log")).unwrap();
+            crate::files::wrap(file.into(), true).unwrap()
+        };
+        let (file, bytes) = (open(), *b"abc");
+        let nothing = || assert_eq!(rest(&watch), Vec::<String>::new());
+        file.storage().flush().unwrap();
+        nothing();
+        for _ in 0..2 {
+            file.storage().write_at(bytes.as_ptr() as u64, 3, 0).unwrap();
+            nothing();
+            let time = || std::fs::metadata(folder.at("log")).unwrap().modified().unwrap();
+            let before = time();
+            file.storage().flush().unwrap();
+            assert_eq!(until(&watch, &["3"]), ["3:log"]);
+            assert_eq!(time(), before);
+            file.storage().flush().unwrap();
+            nothing();
+        }
+        // 再开一次的没写过
+        open().storage().flush().unwrap();
+        nothing();
+    }
+
     /// 盯着的文件夹改名、搬走、上面一层改名：都不报，接着报新地方的；真没了才收场（Window/watch_moved）
     #[test]
     fn a_moved_folder_is_still_watched() {

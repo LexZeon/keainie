@@ -61,6 +61,8 @@ pub struct MacFile {
     posix: std::sync::atomic::AtomicBool,
     /// 盯着这个文件夹（NtNotifyChangeDirectoryFile 头一回要时起，[`crate::watch`]）；这个打开关了就停
     watch: std::sync::OnceLock<crate::watch::Watch>,
+    /// 上次刷盘（[`Storage::flush`]）以后经这个打开写过、改过大小
+    wrote: std::sync::atomic::AtomicBool,
 }
 
 /// 这个进程每个文件（设备号、inode）上开着的共享方式（ADR 0245），规矩见 [`base_nt::share`]；
@@ -778,6 +780,7 @@ fn wrap_with(
             frozen_any: std::sync::atomic::AtomicBool::new(false),
             posix: std::sync::atomic::AtomicBool::new(false),
             watch: std::sync::OnceLock::new(),
+            wrote: std::sync::atomic::AtomicBool::new(false),
         },
         kind,
     ))
@@ -2138,6 +2141,7 @@ impl MacFile {
 
     /// 写成了以后：经这个打开冻住过时间的，照冻住的改回去（ADR 0251）；没冻住的（几乎都是）只看一个数
     fn after_write(&self) -> Result<(), Status> {
+        self.wrote.store(true, std::sync::atomic::Ordering::Relaxed);
         if !self.frozen_any.load(std::sync::atomic::Ordering::Acquire) {
             return Ok(());
         }
@@ -2509,6 +2513,7 @@ impl Storage for MacFile {
         if unsafe { libc::ftruncate(self.raw(), end as libc::off_t) } != 0 {
             return Err(status_of(&io::Error::last_os_error()));
         }
+        self.wrote.store(true, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     }
 
@@ -2538,7 +2543,9 @@ impl Storage for MacFile {
     }
 
     /// 写到盘上（ADR 0242）：`man fcntl` 的 F_FULLFSYNC，连硬盘自己的缓存也写下去，和 Windows 的 FlushFileBuffers 一样保证断电不丢；
-    /// 光 fsync 只交给硬盘，硬盘的缓存里的断电会丢。这台 Mac 上一次约 0.94 毫秒（fsync 0.03）。不支持的文件系统退回 fsync
+    /// 光 fsync 只交给硬盘，硬盘的缓存里的断电会丢。这台 Mac 上一次约 0.94 毫秒（fsync 0.03）。不支持的文件系统退回 fsync。
+    /// 上次刷过以后写过的，盯着文件夹的这时就要听到「改了」（Window/watch_flush）：Mac 的 FSEvents 要到关文件才出声，写、fsync 都不说，
+    /// 把改的时间照原样再设一次它马上就说（量过，改的、建的时间都不变），别的底座进程、Mac 上的程序也听得到
     fn flush(&self) -> Result<(), Status> {
         // 往符号链接自己里写不进东西，没有要写到盘上的
         if self.symlink == Some(Points::File) {
@@ -2551,10 +2558,18 @@ impl Storage for MacFile {
             return Err(Status::NOT_IMPLEMENTED);
         }
         // 安全：fd 是打开的
-        if unsafe { libc::fcntl(self.raw(), libc::F_FULLFSYNC) } == 0 || unsafe { libc::fsync(self.raw()) } == 0 {
-            return Ok(());
+        if unsafe { libc::fcntl(self.raw(), libc::F_FULLFSYNC) } != 0 && unsafe { libc::fsync(self.raw()) } != 0 {
+            return Err(status_of(&io::Error::last_os_error()));
         }
-        Err(status_of(&io::Error::last_os_error()))
+        if self.wrote.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            if let Ok(stat) = self.stat() {
+                let keep = libc::timespec { tv_sec: 0, tv_nsec: libc::UTIME_OMIT };
+                let written = libc::timespec { tv_sec: stat.st_mtime, tv_nsec: stat.st_mtime_nsec };
+                // 安全：fd 是打开的，两个时间在自己栈上。设不了（不是自己的文件）只是盯着的晚点知道
+                unsafe { libc::futimens(self.raw(), [keep, written].as_ptr()) };
+            }
+        }
+        Ok(())
     }
 
     /// 基本信息（第 4 类，ADR 0241）：和按名字查的一样算（[`basic_information`]）。管道、终端没问过
