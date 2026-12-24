@@ -116,10 +116,10 @@ impl<T: Clone> Handles<T> {
     }
 
     /// `NtDuplicateObject` 在这个进程里（ADR 0171）：再开一个句柄指着同一个对象，名字跟着走，最后一个句柄关了名字才没。
-    /// `access` 从对象和源句柄的权限算出新句柄的权限，不给的什么都不动（源句柄也不关）。`flags` 从源句柄的标志算出新句柄的：
+    /// `access` 从对象和源句柄的权限算出新句柄的权限，不给的不建。`flags` 从源句柄的标志算出新句柄的：
     /// 照搬时关不掉的新句柄也关不掉（NtDuplicateObject/protected_same_attributes），不然关得掉（/protected_plain）。
-    /// `close_source` 时先关源句柄，新句柄就落在它空出来的号码上（/close_source 的新句柄和源句柄一样）；
-    /// 源句柄关不掉时不关，复制照样成功（/protected_close_source）。
+    /// `close_source` 时先关源句柄，新句柄就落在它空出来的号码上（/close_source 的新句柄和源句柄一样），权限不给的也关
+    /// （chromium/secname.c 的 `dup access`）；源句柄关不掉时不关，复制照样成功（/protected_close_source）。
     pub fn duplicate(
         &self,
         handle: Handle,
@@ -131,19 +131,24 @@ impl<T: Clone> Handles<T> {
         let i = index(handle).ok_or(Status::INVALID_HANDLE)?;
         let source = slots.entries.get(i).and_then(Option::as_ref).ok_or(Status::INVALID_HANDLE)?;
         let object = source.opened.object.clone();
-        let access = access(&object, source.opened.access)?;
-        let entry = Entry { opened: Opened { object, access }, flags: flags(source.flags), name: source.name.clone() };
+        let access = access(&object, source.opened.access);
+        let (flags, name) = (flags(source.flags), source.name.clone());
         let closed = if close_source && !source.flags.protect {
             slots.free.push(i);
             slots.entries[i].take()
         } else {
             None
         };
-        let new = Self::put(&mut slots, entry);
+        let new = access.map(|access| {
+            Self::put(
+                &mut slots,
+                Entry { opened: Opened { object: object.clone(), access }, flags, name: name.clone() },
+            )
+        });
         drop(slots);
-        // 和 close 一样，放开锁以后才丢掉对象
-        drop(closed);
-        Ok(new)
+        // 和 close 一样，放开锁以后才丢掉对象（没建成的，手里这份也是）
+        drop((closed, object, name));
+        new
     }
 
     /// 子进程从父进程继承来的句柄，放在父进程那边同一个号码上（文档「Handle Inheritance」：

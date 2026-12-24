@@ -130,8 +130,9 @@ impl Class {
     ///
     /// 源句柄都有的直接给（SD/section_empty_from_full_00000006）；多要的连同已经有的整个去看描述符
     /// （SD/section_generic_read_00000006：2 源句柄有、4 描述符准，6 还是不给），没有描述符的都给。
-    /// 低 16 位里这类对象没有的去掉，别的照给（DB/mutex_00100002：要 2，互斥体没有，给 100000）；高的那几位里有不认的，
-    /// 整个不给（SM/section_00FFFFFF、DB/mutex_00200001）；MAXIMUM_ALLOWED 什么都换不来（SD/section_none_02000000 是 0）
+    /// 低 16 位里这类对象没有的去掉，别的照给（DB/mutex_00100002：要 2，互斥体没有，给 100000；chromium/secname2.c 的
+    /// `dup_strange`）；高的那几位里有不认的，整个不给（SM/section_00FFFFFF、DB/mutex_00200001）；MAXIMUM_ALLOWED 什么都换不来
+    /// （SD/section_none_02000000 是 0）
     fn duplicated(&self, security: Option<&Secured>, has: u32, wanted: u32) -> Result<u32, Status> {
         let wanted = self.with_implied(self.map(wanted)) & !MAXIMUM_ALLOWED;
         let wanted = wanted & (self.generic[3] | !SPECIFIC);
@@ -873,6 +874,32 @@ mod tests {
         assert_eq!(event(given(None)).duplicated_access(0, 0x1F_0003), Ok(0x1F_0003));
     }
 
+    /// 真 Windows（Server 2025，tools/nt-answers/chromium/secname2.c 的 `dup_strange`）：这类对象没有的位不给，保留的位拒绝。
+    /// 事件、共享内存没有描述符，作业是默认的那个
+    #[test]
+    fn bits_a_class_does_not_have_are_dropped() {
+        let mutant = Class::of::<crate::bare::Bare<crate::bare::NoProcess>>(&Object::Mutant(crate::Mutant::new(false)));
+        let timer = Class { name: "Timer", ..EVENT };
+        for (class, short, all, system) in [
+            (EVENT, 3, 0x1F_0003, 0x100_0002),
+            (mutant, 1, 0x1F_0001, 0x100_0000),
+            (timer, 3, 0x1F_0003, 0x100_0002),
+            (SECTION, 0x1F, 0x1F_001F, 0x100_0002),
+        ] {
+            for (wanted, got) in [(0xFFFF, short), (0x1F_FFFF, all), (0x100_0002, system), (0x200_0000, 0)] {
+                assert_eq!(class.duplicated(None, 0x10_0000, wanted), Ok(got), "{} {wanted:x}", class.name);
+            }
+            for wanted in [0x20_0000, 0x40_0000, 0x80_0000, 0xFF_FFFF, 0xC00_0000] {
+                assert_eq!(class.duplicated(None, 0x10_0000, wanted), DENIED_, "{} {wanted:x}", class.name);
+            }
+        }
+        let job = Secured::default();
+        job.assign(JOB, given(None));
+        let ask = |wanted| JOB.duplicated(Some(&job), 0x10_0000, wanted);
+        assert_eq!((ask(0xFFFF), ask(0x1F_FFFF)), (Ok(0x3F), Ok(0x1F_003F)));
+        assert_eq!((ask(0x100_0002), ask(0x40_0000)), (Err(Status::PRIVILEGE_NOT_HELD), DENIED_));
+    }
+
     /// SD/section_deny_write_*、section_allow_first_*、section_guests_*：一条条按次序看
     #[test]
     fn the_first_matching_entry_wins() {
@@ -1000,116 +1027,8 @@ mod tests {
         assert_eq!(ask(&thread, sync, 0x10_0002), Ok(0x10_1002));
     }
 
-    /// 只有名字、描述符的一个「Windows」：没有文件、进程、内存
-    struct Bare;
-    impl Host for Bare {
-        type File = NoFile;
-        type Process = NoProcess;
-        type Pages = NoPages;
-    }
-    enum NoFile {}
-    impl crate::file::Storage for NoFile {
-        fn write_here(&self, _: u64, _: u32) -> Result<(), Status> {
-            match *self {}
-        }
-        fn write_at(&self, _: u64, _: u32, _: u64) -> Result<(), Status> {
-            match *self {}
-        }
-        fn append(&self, _: u64, _: u32) -> Result<(), Status> {
-            match *self {}
-        }
-        fn set_position(&self, _: u64) {
-            match *self {}
-        }
-        fn position(&self) -> u64 {
-            match *self {}
-        }
-        fn read_here(&self, _: u64, _: u32) -> Result<u32, Status> {
-            match *self {}
-        }
-        fn read_at(&self, _: u64, _: u32, _: u64) -> Result<u32, Status> {
-            match *self {}
-        }
-    }
-    enum NoProcess {}
-    impl crate::process::Process for NoProcess {
-        fn is_this_process(&self) -> bool {
-            match *self {}
-        }
-        fn end(&self, _: u32) -> Result<(), Status> {
-            match *self {}
-        }
-    }
-    struct Block;
-    impl crate::section::Source for Block {
-        type File = NoFile;
-        type Identity = ();
-        fn memory(_: u64) -> Option<Block> {
-            Some(Block)
-        }
-        fn file(file: &NoFile) -> Result<Block, Status> {
-            match *file {}
-        }
-        fn size(&self) -> Result<u64, Status> {
-            Err(Status::NOT_IMPLEMENTED)
-        }
-        fn grow(&self, _: u64) -> Result<(), Status> {
-            Err(Status::NOT_IMPLEMENTED)
-        }
-        fn identity(&self) -> Result<(), Status> {
-            Err(Status::NOT_IMPLEMENTED)
-        }
-        fn read(&self, _: u64, _: &mut [u8]) -> Result<usize, Status> {
-            Err(Status::NOT_IMPLEMENTED)
-        }
-        fn edit<R>(&self, _: u64, _: impl FnOnce(&mut [u8]) -> R) -> Result<R, Status> {
-            Err(Status::NOT_IMPLEMENTED)
-        }
-        fn shared(_: u64, _: u64, _: bool) -> Option<Block> {
-            Some(Block)
-        }
-    }
-    enum NoPages {}
-    impl crate::space::Pages for NoPages {
-        type Source = Block;
-        fn page_size(&self) -> u64 {
-            match *self {}
-        }
-        fn own(&self) -> std::ops::Range<u64> {
-            match *self {}
-        }
-        fn reserve(&self, _: Option<u64>, _: u64) -> Option<u64> {
-            match *self {}
-        }
-        fn taken_until(&self, _: &std::ops::Range<u64>) -> Option<u64> {
-            match *self {}
-        }
-        fn release(&self, _: u64, _: u64) {
-            match *self {}
-        }
-        fn clear(&self, _: u64, _: u64) {
-            match *self {}
-        }
-        fn allow(&self, _: u64, _: u64, _: crate::space::Access) -> bool {
-            match *self {}
-        }
-        fn zero(&self, _: u64, _: u64) {
-            match *self {}
-        }
-        fn map(&self, _: Option<u64>, _: u64, _: &Block, _: u64) -> Option<u64> {
-            match *self {}
-        }
-        fn map_over(&self, _: u64, _: u64, _: &Block, _: u64) -> Option<u64> {
-            match *self {}
-        }
-        fn unshare(&self, _: u64, _: u64, _: crate::space::Access) -> bool {
-            match *self {}
-        }
-        fn flush(&self, _: u64, _: u64, _: &Block) {
-            match *self {}
-        }
-    }
-
+    type Bare = crate::bare::Bare<crate::bare::NoProcess>;
+    use crate::bare::Block;
     use crate::handles::{Handle, Handles};
     use crate::names::{Kind, Name, Names, OBJ_OPENIF};
     const KINDS: [(&str, Kind, u32); 6] = [
