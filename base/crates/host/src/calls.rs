@@ -7652,6 +7652,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Ok(exe) => exe,
             Err(status) => return status,
         };
+        if crate::verbose() {
+            // 几个进程一起跑时，看得出哪个是干什么的
+            eprintln!("底座：{} 号进程开子进程：{}", process::this_id(), launch.command_line);
+        }
         let inherited = if process_flags & INHERIT_HANDLES != 0 { self.to_inherit(list) } else { Vec::new() };
         if crate::verbose() {
             let (me, handles) = (std::process::id(), inherited.len());
