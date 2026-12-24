@@ -7,6 +7,8 @@
 #include "q_infoset2.h"
 #include "q_vmx.h"
 #include "q_vmx2.h"
+#include "q_token2.h"
+#include "q_secobj.h"
 
 static const struct { const WCHAR *name; void (*run)(void); } more_parts[] = {
     { L"Calls", q_calls },
@@ -14,6 +16,8 @@ static const struct { const WCHAR *name; void (*run)(void); } more_parts[] = {
     { L"Infoset2", q_infoset2 },
     { L"Vmx", q_vmx },
     { L"Vmx2", q_vmx2 },
+    { L"Token2", q_token2 },
+    { L"Secobj", q_secobj },
 };
 static int more_part(const WCHAR *name)
 {

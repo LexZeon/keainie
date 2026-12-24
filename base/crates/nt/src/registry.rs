@@ -88,6 +88,8 @@ pub struct Key {
     /// 类名（文档「ZwCreateKey」的 Class），建的时候给，以后不变
     class: Vec<u16>,
     state: Mutex<State>,
+    /// 程序设过、建的时候给的安全描述符；没有的照在哪一半（[`crate::security`]）
+    pub(crate) security: crate::security::Secured,
 }
 
 /// 父键手里的一把子键
@@ -392,6 +394,7 @@ impl Key {
             this: this.clone(),
             class: class.to_vec(),
             state: Mutex::new(state),
+            security: Default::default(),
         })
     }
 
@@ -648,7 +651,7 @@ impl Key {
     }
 
     /// 从根起的整条路径：`\REGISTRY\USER\…`
-    fn path(&self) -> Vec<u16> {
+    pub(crate) fn path(&self) -> Vec<u16> {
         let mut parts = vec![self.name()];
         let mut parent = lock(self).parent.upgrade();
         while let Some(key) = parent {

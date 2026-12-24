@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! 令牌的调用：线程的令牌、复制、收窄、改它、冒充（令牌是什么样在 [`base_nt::token`]）。
+//! 令牌的调用：线程的令牌、复制、收窄、改它、冒充、准不准（令牌是什么样在 [`base_nt::token`]）。
 //! 参数顺序照公开的头文件（ntifs.h 的 Zw*）、文档里对应的 Win32 函数，和 Wine 的 include/winternl.h。
 
 use super::*;
-use base_nt::security::Acl;
+use base_nt::security::{Acl, Given, Mapping};
 use base_nt::token::{self, Level, Sid, Token};
 
 /// 文档「Thread Security and Access Rights」
@@ -26,6 +26,81 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
     fn put(&self, at: u64, bytes: &[u8]) -> Result<(), Status> {
         self.memory.write(at, bytes).then_some(()).ok_or(Status::ACCESS_VIOLATION)
+    }
+
+    /// `NtAccessCheck`（文档「AccessCheck」）的 8 个参数：描述、令牌、要什么、通用权限怎么对、用上的特权放在哪、多大放在哪、
+    /// 准了哪些放在哪、准不准放在哪。令牌要是冒充用的（C000005C，`/primary`）、不能是「匿名」（C00000A5）、要 TOKEN_QUERY；
+    /// 要的里面还有通用权限 C00000E6；描述缺所有者、缺组 C0000079；放特权的地方不到 0x14 个字节 C0000023、写要多大。
+    /// 答案写在后两个地方，调用本身成功
+    pub(super) fn access_check(&self, a: &Arguments) -> Status {
+        const SET: u32 = 0x14;
+        let check = || {
+            let [descriptor_at, _, want, mapping_at, set_at, length_at, granted_at, status_at] =
+                std::array::from_fn(|i| a.get(i));
+            let want = want as u32;
+            if !self.memory.can_write(granted_at, 4) || !self.memory.can_write(status_at, 4) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let mapping = self.bytes_at::<16>(mapping_at)?;
+            let [read, write, execute, all] =
+                [0, 4, 8, 12].map(|i| u32::from_le_bytes(mapping[i..i + 4].try_into().unwrap()));
+            if self.u32_at(length_at)? < SET {
+                self.put(length_at, &SET.to_le_bytes())?;
+                return Err(Status::BUFFER_TOO_SMALL);
+            }
+            // 没用上特权的：0 个。后面不成的也先写上（`/generic_wanted`、`/bad_token` 的 privs=0）
+            self.put(set_at, &[0; 8])?;
+            if want & 0xF000_0000 != 0 {
+                return Err(Status::GENERIC_NOT_MAPPED);
+            }
+            let token = token::find(&self.handles, &self.token, a.handle(1), token::TOKEN_QUERY)?;
+            if !token.is_impersonation() {
+                return Err(Status::NO_IMPERSONATION_TOKEN);
+            }
+            if token.level() < Level::Identification {
+                return Err(Status::BAD_IMPERSONATION_LEVEL);
+            }
+            if descriptor_at == 0 {
+                return Err(Status::INVALID_SECURITY_DESCR);
+            }
+            let descriptor = Given::read(&self.memory, descriptor_at)?;
+            if !descriptor.is_whole() {
+                return Err(Status::INVALID_SECURITY_DESCR);
+            }
+            let (status, granted) = descriptor.check(&token, want, &Mapping { read, write, execute, all });
+            self.put(granted_at, &granted.to_le_bytes())?;
+            self.put(status_at, &status.0.to_le_bytes())
+        };
+        check().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// `NtPrivilegeCheck`（文档「PrivilegeCheck」）的 3 个参数：令牌、PRIVILEGE_SET（几个、是不是全都要、各 12 个字节）、答在哪。
+    /// 有而且开着的那几个标上「用过」（`/enabled`、`/any_of_two`）
+    pub(super) fn privilege_check(&self, a: &Arguments) -> Status {
+        const USED_FOR_ACCESS: u32 = 0x8000_0000;
+        let check = || {
+            let (set_at, answer_at) = (a.get(1), a.get(2));
+            let (count, control) = (self.u32_at(set_at)?, self.u32_at(set_at + 4)?);
+            if !self.memory.can_write(answer_at, 1) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let token = token::find(&self.handles, &self.token, a.handle(0), token::TOKEN_QUERY)?;
+            if token.is_impersonation() && token.level() < Level::Identification {
+                return Err(Status::BAD_IMPERSONATION_LEVEL);
+            }
+            if count > MOST {
+                return Err(Status::INVALID_PARAMETER);
+            }
+            let entry = |i: usize| set_at + 8 + 12 * i as u64;
+            let wanted = (0..count as usize).map(|i| self.u64_at(entry(i))).collect::<Result<Vec<_>, _>>()?;
+            let (held, ok) = token.has(&wanted, control & 1 != 0);
+            for i in (0..held.len()).filter(|i| held[*i]) {
+                let state = self.u32_at(entry(i) + 8)? | USED_FOR_ACCESS;
+                self.put(entry(i) + 8, &state.to_le_bytes())?;
+            }
+            self.put(answer_at, &[ok.into()])
+        };
+        check().err().unwrap_or(Status::SUCCESS)
     }
 
     fn give_token(&self, at: u64, token: Arc<Token>, access: u32, inherit: bool) -> Result<(), Status> {
@@ -262,14 +337,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             .unwrap_or(Status::SUCCESS)
     }
 
-    /// 子进程的令牌：属性表里给了的照给的（文档「CreateProcessAsUserW」：主令牌，句柄要 TOKEN_QUERY、TOKEN_DUPLICATE、
-    /// TOKEN_ASSIGN_PRIMARY），没给的照这个进程现在的。给的是冒充用的答什么没问过，照设线程那边的
+    /// 子进程的令牌：属性表里给了的照给的，没给的照这个进程现在的。句柄要 TOKEN_ASSIGN_PRIMARY、TOKEN_QUERY，不要
+    /// TOKEN_DUPLICATE（文档「CreateProcessAsUserW」说要，真 Windows 不要：`CreateProcess/as_user_no_assign`、`/as_user_no_query`、
+    /// `/as_user_no_duplicate`）；给冒充用的也行（`/as_user_impersonation`），子进程拿到的是主令牌
     pub(super) fn token_for_child(&self, given: Option<Handle>) -> Result<Arc<Token>, Status> {
-        const NEEDS: u32 = token::TOKEN_QUERY | token::TOKEN_DUPLICATE | token::TOKEN_ASSIGN_PRIMARY;
+        const NEEDS: u32 = token::TOKEN_QUERY | token::TOKEN_ASSIGN_PRIMARY;
         let Some(handle) = given else { return Ok(Arc::clone(&self.token)) };
         let (token, _) = token::find_real(&self.handles, &self.token, handle, NEEDS)?;
         if token.is_impersonation() {
-            return Err(Status::BAD_TOKEN_TYPE);
+            return token.duplicate(None, false).map(Arc::new);
         }
         Ok(token)
     }

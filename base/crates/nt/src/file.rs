@@ -256,6 +256,18 @@ pub trait Storage {
     fn peek(&self, _into: u64, _len: u32) -> Result<crate::control::Peeked, Status> {
         Err(Status::NOT_IMPLEMENTED)
     }
+    /// 存在文件上的安全描述符（挨着放的样子）；没存过、这种没有的是 `None`
+    fn security(&self) -> Option<Vec<u8>> {
+        None
+    }
+    /// 存一份，下次打开、别的程序打开都看得见
+    fn set_security(&self, _descriptor: &[u8]) -> Result<(), Status> {
+        Err(Status::NOT_IMPLEMENTED)
+    }
+    /// Mac 这一边这个用户能不能写它（不是问这次打开给没给）
+    fn is_writable(&self) -> bool {
+        true
+    }
     /// 是不是盘的根（`C:\`）
     fn is_drive_root(&self) -> bool {
         false
@@ -397,6 +409,8 @@ pub struct File<S> {
     /// 文件对象自己触发了没有（文档「Synchronous and Asynchronous I/O」：没给事件的异步读写可以等文件的句柄）：
     /// 平时触发着，有读写挂着时不触发，做完又触发
     signal: std::sync::Arc<crate::Event>,
+    /// 管道、控制台的安全描述符，跟着这一个文件对象；盘上的存在文件上（[`Storage::security`]）
+    pub(crate) security: crate::security::Secured,
 }
 
 impl<S> File<S> {
@@ -409,6 +423,7 @@ impl<S> File<S> {
             mode: 0,
             completion: Default::default(),
             signal: std::sync::Arc::new(crate::Event::new(false, true)),
+            security: Default::default(),
         }
     }
     /// 有异步读写没做完（真）、做完了（假，等这个句柄的要自己叫醒，[`crate::wait::changed`]）
@@ -446,6 +461,10 @@ impl<S> File<S> {
     }
     pub fn is_disk(&self) -> bool {
         matches!(self.kind, Kind::Disk { .. })
+    }
+    /// 盘上的文件、文件夹（管道、控制台、NUL 不是）
+    pub fn is_on_disk(&self) -> bool {
+        !matches!(self.kind, Kind::Stream(_))
     }
     pub fn is_folder(&self) -> bool {
         matches!(self.kind, Kind::Folder)

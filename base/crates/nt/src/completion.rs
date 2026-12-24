@@ -63,6 +63,7 @@ impl Packet {
 #[derive(Debug, Default)]
 pub struct Port {
     packets: Mutex<VecDeque<Packet>>,
+    pub(crate) security: crate::security::Secured,
 }
 
 impl Port {

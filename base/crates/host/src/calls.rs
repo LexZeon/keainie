@@ -817,6 +817,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtSetInformationProcess" => Self::set_process,
             "NtGetNextThread" => Self::get_next_thread,
             "NtAdjustPrivilegesToken" => Self::adjust_privileges,
+            "NtAccessCheck" => Self::access_check,
+            "NtPrivilegeCheck" => Self::privilege_check,
             "NtAdjustGroupsToken" => Self::adjust_groups,
             "NtCompareTokens" => Self::compare_tokens,
             "NtDuplicateToken" => Self::duplicate_token,
@@ -841,8 +843,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtQueryAttributesFile" => Self::query_attributes,
             "NtQueryFullAttributesFile" => Self::query_full_attributes,
             "NtOpenFile" => Self::open_file,
-            "NtCreateFile" => Self::create_file,
-            "NtCreateNamedPipeFile" => Self::create_named_pipe,
+            "NtCreateFile" => Self::create_file_secured,
+            "NtCreateNamedPipeFile" => Self::create_pipe_secured,
             "NtQueryInformationFile" => Self::query_file,
             "NtQueryDirectoryFile" => Self::query_directory,
             "NtNotifyChangeDirectoryFile" => Self::notify_change_directory,
@@ -883,7 +885,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtWriteFile" => Self::write_file_counted,
             "NtOpenKey" => Self::open_key,
             "NtOpenKeyEx" => Self::open_key_ex,
-            "NtCreateKey" => Self::create_key,
+            "NtCreateKey" => Self::create_key_secured,
             "NtSetValueKey" => Self::set_value_key,
             "NtQueryValueKey" => Self::query_value_key,
             "NtDeleteKey" => Self::delete_key,
@@ -1592,6 +1594,49 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn query_security(&self, a: &Arguments) -> Status {
         let opened = self.secured_object(a.handle(0));
         security::query(&self.memory, opened, a.get(1) as u32, a.get(2), a.get(3) as u32, a.get(4))
+    }
+
+    /// 建文件、管道、登记项，带着给的安全描述符：真建了新的才放上（文档「SECURITY_ATTRIBUTES」：已经有的不看）。
+    /// 描述符本身不对的先说；属性不对的让建的那个去说
+    fn with_descriptor(
+        &self,
+        a: &Arguments,
+        create: fn(&Self, &Arguments) -> Status,
+        made: impl Fn() -> bool,
+    ) -> Status {
+        let attributes = a.get(2);
+        if attributes == 0 || matches!(self.memory.read_i64(attributes.wrapping_add(0x20)), None | Some(0)) {
+            return create(self, a);
+        }
+        let given = match security::Given::of_attributes(&self.memory, attributes) {
+            Ok(given) => given,
+            Err(status) => return status,
+        };
+        let status = create(self, a);
+        let (Some(given), true) = (given, status == Status::SUCCESS && made()) else { return status };
+        let handle = self.memory.read_i64(a.get(0)).unwrap_or(0) as Handle;
+        // 存不上（盘不认扩展属性）不影响建成
+        if self.handles.get(handle).is_ok_and(|opened| opened.object.keep(given).is_err()) {
+            self.not_done("NtCreateFile", 0, Some("这个盘存不了安全描述符，建好的文件用默认的"));
+        }
+        status
+    }
+    /// 文件只在新建的时候（IO_STATUS_BLOCK 的 Information 是 FILE_CREATED；`NtQuerySecurityObject/file_given_at_create`）
+    fn create_file_secured(&self, a: &Arguments) -> Status {
+        const FILE_CREATED: i64 = 2;
+        self.with_descriptor(a, Self::create_file, || self.memory.read_i64(a.get(3) + 8) == Some(FILE_CREATED))
+    }
+    fn create_pipe_secured(&self, a: &Arguments) -> Status {
+        self.with_descriptor(a, Self::create_named_pipe, || true)
+    }
+    /// 登记项：处置写回 REG_CREATED_NEW_KEY 的才是新的；没要处置的不知道是不是新的，不放
+    fn create_key_secured(&self, a: &Arguments) -> Status {
+        const CREATED: u32 = 1;
+        let made = || {
+            let mut disposition = [0; 4];
+            self.memory.read(a.get(6), &mut disposition) && u32::from_le_bytes(disposition) == CREATED
+        };
+        self.with_descriptor(a, Self::create_key, made)
     }
 
     /// 句柄指着的对象和权限；伪句柄有全部权限

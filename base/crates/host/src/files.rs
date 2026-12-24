@@ -1258,6 +1258,8 @@ fn same_part(a: &[u16], b: &[u16]) -> bool {
 
 /// 删、改名要的权限（文档「Standard Access Rights」）
 const DELETE: u32 = 0x1_0000;
+/// 盘上的文件，安全描述符存在这个扩展属性里（挨着放的一段，照原样）
+const FILE_SECURITY: &std::ffi::CStr = c"com.keainie.security";
 /// 会改动文件的权限：写、追加、写扩展属性、删子项、写属性、删、改权限、改所有者（文档「File Access Rights Constants」「Standard Access Rights」）
 const CHANGES: u32 = FILE_WRITE_DATA | FILE_APPEND_DATA | 0x10 | 0x40 | 0x100 | 0x1_0000 | 0x4_0000 | 0x8_0000;
 
@@ -2142,6 +2144,37 @@ impl MacFile {
 impl Storage for MacFile {
     fn is_drive_root(&self) -> bool {
         self.root
+    }
+    fn security(&self) -> Option<Vec<u8>> {
+        let name = FILE_SECURITY.as_ptr();
+        // 安全：先问多大，再照那么大读进自己的内存；名字以 0 结尾
+        unsafe {
+            let size = usize::try_from(libc::fgetxattr(self.raw(), name, std::ptr::null_mut(), 0, 0, 0)).ok()?;
+            let mut bytes = vec![0u8; size];
+            let got = libc::fgetxattr(self.raw(), name, bytes.as_mut_ptr().cast(), size, 0, 0);
+            bytes.truncate(usize::try_from(got).ok()?);
+            Some(bytes)
+        }
+    }
+    fn set_security(&self, descriptor: &[u8]) -> Result<(), Status> {
+        let (name, from) = (FILE_SECURITY.as_ptr(), descriptor.as_ptr().cast());
+        // 安全：从自己的内存写，名字以 0 结尾
+        let done = unsafe { libc::fsetxattr(self.raw(), name, from, descriptor.len(), 0, 0) };
+        if done == 0 {
+            Ok(())
+        } else {
+            Err(status_of(&std::io::Error::last_os_error()))
+        }
+    }
+    fn is_writable(&self) -> bool {
+        // 是哪个文件（`man fcntl` 的 F_GETPATH）；问不出来的当不能写
+        let mut path = [0u8; libc::PATH_MAX as usize];
+        // 安全：地方有 PATH_MAX 个字节，写的是这么长以内、以 0 结尾的路径
+        if unsafe { libc::fcntl(self.raw(), libc::F_GETPATH, path.as_mut_ptr()) } < 0 {
+            return false;
+        }
+        // 安全：路径以 0 结尾，只问不改
+        unsafe { libc::faccessat(libc::AT_FDCWD, path.as_ptr().cast(), libc::W_OK, 0) == 0 }
     }
     fn write_here(&self, data: u64, len: u32) -> Result<(), Status> {
         if let Some(end) = &self.pipe {

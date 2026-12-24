@@ -16,6 +16,10 @@ use crate::token::Sid;
 use crate::{Host, Memory, Object, Status};
 use std::sync::{Arc, Mutex, PoisonError};
 
+mod check;
+mod usual;
+pub use check::Mapping;
+
 /// 文档「Standard Access Rights」「Access Mask Format」
 pub const READ_CONTROL: u32 = 0x2_0000;
 pub const WRITE_DAC: u32 = 0x4_0000;
@@ -39,6 +43,9 @@ pub const LABEL: u32 = 0x10;
 
 /// 文档「SECURITY_DESCRIPTOR_CONTROL」
 const SE_DACL_PRESENT: u16 = 4;
+const SE_DACL_AUTO_INHERIT_REQ: u16 = 0x100;
+const SE_DACL_AUTO_INHERITED: u16 = 0x400;
+const SE_DACL_PROTECTED: u16 = 0x1000;
 const SE_SACL_PRESENT: u16 = 0x10;
 const SE_SACL_AUTO_INHERITED: u16 = 0x800;
 const SE_SELF_RELATIVE: u16 = 0x8000;
@@ -126,6 +133,17 @@ impl Class {
         access & 0x0FFF_FFFF | given(0) | given(1) | given(2) | given(3)
     }
 
+    /// 描述符的条目里，通用权限换成哪些：和复制句柄时一样，只是进程、线程不带有限的那几样
+    /// （`NtSetSecurityObject/generic_process` 读 20410、写 20BEA，`/generic_thread` 20048、20437）
+    fn in_list(self) -> Class {
+        let [_, _, execute, all] = self.generic;
+        match self.name {
+            "Process" => Class { generic: [0x2_0410, 0x2_0BEA, execute, all], ..self },
+            "Thread" => Class { generic: [0x2_0048, 0x2_0437, execute, all], ..self },
+            _ => self,
+        }
+    }
+
     /// 复制句柄时要 `wanted`，源句柄有 `has`，新句柄给哪些。
     ///
     /// 源句柄都有的直接给（SD/section_empty_from_full_00000006）；多要的连同已经有的整个去看描述符
@@ -190,11 +208,13 @@ impl Ace {
 pub struct Acl {
     revision: u8,
     aces: Vec<Ace>,
+    /// 条目后面空着的，程序说表多大就多大（chromium/sdbits.c 的 `roomy`、`NtQueryInformationToken/dacl_now`：查出来还是 0x100）
+    room: Vec<u8>,
 }
 
 impl Acl {
     fn new(aces: Vec<Ace>) -> Acl {
-        Acl { revision: 2, aces }
+        Acl { revision: 2, aces, room: Vec::new() }
     }
     /// 一条条都是准的：掩码、准谁
     pub(crate) fn allowing(entries: &[(u32, &Sid)]) -> Acl {
@@ -227,7 +247,7 @@ impl Acl {
                 aces.push(ace);
                 rest = &rest[size..];
             }
-            Some(Acl { revision, aces })
+            Some(Acl { revision, aces, room: rest.to_vec() })
         };
         parse().ok_or(Status::INVALID_ACL)
     }
@@ -239,19 +259,22 @@ impl Acl {
             out.extend((ace.body.len() as u16 + 4).to_le_bytes());
             out.extend(&ace.body);
         }
+        out.extend(&self.room);
         let (size, count) = (out.len() as u16, self.aces.len() as u16);
         out[2..4].copy_from_slice(&size.to_le_bytes());
         out[4..6].copy_from_slice(&count.to_le_bytes());
         out
     }
 
-    /// 放到这类对象上：条目里的通用权限换成它的（文档「Generic Access Rights」；SD/section_generic_read_80000000 要得到 20005）。
-    /// 窗口站、桌面没有的位也去掉（DS/share_station_there：窗口站没有 80，桌面有）
+    /// 放到这类对象上：条目里的通用权限换成它的（文档「Generic Access Rights」；SD/section_generic_read_80000000 要得到 20005），
+    /// 它没有的位去掉（`NtSetSecurityObject/generic_*` 的 0xffffff；DS/share_station_there：窗口站没有 80，桌面有）。
+    /// 只往下传的（INHERIT_ONLY_ACE）不动，既自己用又往下传的照换（chromium/sdbits.c 的 `event D:P(A;OICI…` 这些）
     fn mapped(mut self, class: Class) -> Acl {
-        let has = if matches!(class.name, "WindowStation" | "Desktop") { class.valid() } else { u32::MAX };
-        for ace in self.aces.iter_mut().filter(|ace| matches!(ace.kind, ALLOWED | DENIED)) {
+        let class = class.in_list();
+        let own = |ace: &&mut Ace| matches!(ace.kind, ALLOWED | DENIED) && ace.flags & INHERIT_ONLY == 0;
+        for ace in self.aces.iter_mut().filter(own) {
             if let Some(mask) = ace.body.first_chunk_mut::<4>() {
-                *mask = (class.map(u32::from_le_bytes(*mask)) & has).to_le_bytes();
+                *mask = (class.map(u32::from_le_bytes(*mask)) & class.generic[3]).to_le_bytes();
             }
         }
         self
@@ -265,6 +288,8 @@ pub struct Given {
     group: Option<Sid>,
     dacl: Option<Option<Acl>>,
     sacl: Option<Option<Acl>>,
+    /// 标志，照原样
+    control: u16,
 }
 
 impl Given {
@@ -339,7 +364,13 @@ impl Given {
             Acl::read(memory, at).map(|acl| Some(Some(acl)))
         };
         let (owner, group) = (sid(part(0))?, sid(part(1))?);
-        Ok(Given { owner, group, sacl: list(SE_SACL_PRESENT, part(2))?, dacl: list(SE_DACL_PRESENT, part(3))? })
+        Ok(Given {
+            owner,
+            group,
+            sacl: list(SE_SACL_PRESENT, part(2))?,
+            dacl: list(SE_DACL_PRESENT, part(3))?,
+            control,
+        })
     }
 
     /// OBJECT_ATTRIBUTES 里指着的（64 位里在 0x20），没给是 `None`
@@ -361,6 +392,8 @@ pub struct Descriptor {
     group: Sid,
     /// `None` 是空指针：谁都准
     dacl: Option<Acl>,
+    /// 跟着 DACL 的标志：不从上面继承（SE_DACL_PROTECTED）、是继承来的（SE_DACL_AUTO_INHERITED）
+    dacl_control: u16,
     /// 完整性标签这一条（文档「Mandatory Integrity Control」）。程序放在 SACL 里的别的条目是审计，要特权，不收
     label: Option<Acl>,
     /// 标签是系统给的，不是程序放的：查出来带 SE_SACL_AUTO_INHERITED（`TS/token` 是 8810，`TS/token_after` 是 8010）
@@ -388,12 +421,16 @@ impl Descriptor {
     /// 给了描述符、没说 DACL 的也是，三条，SD/query_section_no_dacl_7）
     fn new(given: Given, class: Class) -> Descriptor {
         let me = crate::token::identity();
-        let labels =
-            |acl: Acl| Acl { aces: acl.aces.into_iter().filter(|a| a.kind == MANDATORY_LABEL).collect(), ..acl };
+        let labels = |acl: Acl| Acl {
+            revision: acl.revision,
+            ..Acl::new(acl.aces.into_iter().filter(|a| a.kind == MANDATORY_LABEL).collect())
+        };
         Descriptor {
             owner: given.owner.unwrap_or_else(|| me.user.clone()),
             group: given.group.unwrap_or_else(|| me.group.clone()),
             by_default: given.dacl.is_none(),
+            // 建的时候给的只留「不准改」那一位（chromium/sdbits.c 的 `made D:PARAI…` 是 9004）
+            dacl_control: given.control & SE_DACL_PROTECTED,
             dacl: given.dacl.unwrap_or_else(|| Some(default_dacl(false))).map(|acl| acl.mapped(class)),
             label: given.sacl.flatten().map(labels).filter(|acl| !acl.aces.is_empty()),
             label_inherited: false,
@@ -421,6 +458,8 @@ impl Descriptor {
                 _ => {}
             }
         }
+        // 准了「查」就有「有限的查」，条目里不写（`generic_process`）
+        let got = class.with_implied(got);
         let given = need | got & class.all(wanted);
         if need & !got != 0 || given == 0 && wanted != 0 {
             return Err(Status::ACCESS_DENIED);
@@ -430,13 +469,14 @@ impl Descriptor {
 
     /// 从表里读回来（[`Descriptor::bytes`] 放的那样，四样都有）。不是那样的是 `None`
     fn read_back(bytes: &[u8]) -> Option<Descriptor> {
-        let Given { owner, group, dacl, sacl } = Given::read(&Handed(bytes), 0).ok()?;
+        let Given { owner, group, dacl, sacl, control } = Given::read(&Handed(bytes), 0).ok()?;
         Some(Descriptor {
             owner: owner?,
             group: group?,
             dacl: dacl?,
+            dacl_control: control & (SE_DACL_PROTECTED | SE_DACL_AUTO_INHERITED),
             label: sacl.flatten(),
-            label_inherited: false,
+            label_inherited: control & SE_SACL_AUTO_INHERITED != 0,
             by_default: false,
         })
     }
@@ -456,13 +496,14 @@ impl Descriptor {
             out.extend(bytes);
         };
         if what & LABEL != 0 {
+            control |= if self.label_inherited { SE_SACL_AUTO_INHERITED } else { 0 };
             if let Some(label) = &self.label {
-                control |= SE_SACL_PRESENT | if self.label_inherited { SE_SACL_AUTO_INHERITED } else { 0 };
+                control |= SE_SACL_PRESENT;
                 part(2, label.bytes());
             }
         }
         if what & DACL != 0 {
-            control |= SE_DACL_PRESENT;
+            control |= SE_DACL_PRESENT | self.dacl_control;
             if let Some(dacl) = &self.dacl {
                 part(3, dacl.bytes());
             }
@@ -485,6 +526,40 @@ fn anyone(class: Class, wanted: u32) -> Result<u32, Status> {
         return Err(Status::ACCESS_DENIED);
     }
     Ok(wanted & class.valid() | class.all(wanted))
+}
+
+/// 要改的几样（[`set`]）
+struct Change {
+    what: u32,
+    new: Descriptor,
+}
+
+impl Change {
+    /// 说要改属主、组却没给的 C0000079（`NtSetSecurityObject/owner_missing`）；说要改 DACL 却没给的是去掉，谁都准
+    /// （chromium/sdbits.c 的 `no_dacl`）。「是继承来的」要连着要求一起说才留（`inherited` 8004、`request_inherited` 8404）
+    fn new(class: Class, what: u32, given: Given) -> Result<Change, Status> {
+        if what & OWNER != 0 && given.owner.is_none() || what & GROUP != 0 && given.group.is_none() {
+            return Err(Status::INVALID_SECURITY_DESCR);
+        }
+        const INHERITED: u16 = SE_DACL_AUTO_INHERIT_REQ | SE_DACL_AUTO_INHERITED;
+        let inherited = if given.control & INHERITED == INHERITED { SE_DACL_AUTO_INHERITED } else { 0 };
+        let given = Given { dacl: Some(given.dacl.flatten()), ..given };
+        let mut new = Descriptor::new(given, class);
+        new.dacl_control |= inherited;
+        Ok(Change { what, new })
+    }
+    fn apply(&self, old: &Descriptor) -> Descriptor {
+        let from = |which: u32| if self.what & which != 0 { &self.new } else { old };
+        Descriptor {
+            owner: from(OWNER).owner.clone(),
+            group: from(GROUP).group.clone(),
+            dacl: from(DACL).dacl.clone(),
+            dacl_control: from(DACL).dacl_control,
+            label: from(LABEL).label.clone(),
+            label_inherited: from(LABEL).label_inherited,
+            by_default: false,
+        }
+    }
 }
 
 /// 对象上放描述符的地方，没有就是谁都准。几个进程共用的对象放在表里它那一项上（[`crate::shared::Shelf::security`]）：
@@ -566,28 +641,18 @@ impl Secured {
         *place = Place::of(&record);
         Some(record)
     }
-    /// 改 `what` 那几样（[`set`]）。`usual` 是没人动过时的样子，本来就没有描述符的是 `None`
-    fn change(&self, class: Class, what: u32, given: Given, usual: Option<Descriptor>) -> Result<(), Status> {
-        let new = Descriptor::new(given, class);
-        let pick = |which: u32| what & which != 0;
-        let changed = |old: &Descriptor| Descriptor {
-            owner: if pick(OWNER) { &new } else { old }.owner.clone(),
-            group: if pick(GROUP) { &new } else { old }.group.clone(),
-            dacl: if pick(DACL) { &new } else { old }.dacl.clone(),
-            label: if pick(LABEL) { &new } else { old }.label.clone(),
-            label_inherited: !pick(LABEL) && old.label_inherited,
-            by_default: false,
-        };
+    /// 改一份（[`Change`]）。`usual` 是没人动过时的样子，本来就没有描述符的是 `None`
+    fn change(&self, change: &Change, usual: Option<Descriptor>) -> Result<(), Status> {
         match &mut *self.lock() {
             Place::Here(now) => {
                 let old = now.as_deref().or(usual.as_ref()).ok_or(Status::NO_SECURITY_ON_OBJECT)?;
-                *now = Some(Arc::new(changed(old)));
+                *now = Some(Arc::new(change.apply(old)));
             }
             // 总有描述符、不放在对象上的（进程、线程、令牌）不进这张表，不看 `usual`
             Place::Table { link, gate } => {
                 let _gate = gate.lock();
                 let old = in_table(link)?.ok_or(Status::NO_SECURITY_ON_OBJECT)?;
-                if !link.shelf.set_security(link.index, &changed(&old).whole()) {
+                if !link.shelf.set_security(link.index, &change.apply(&old).whole()) {
                     return Err(Status::INSUFFICIENT_RESOURCES);
                 }
             }
@@ -627,20 +692,40 @@ impl<H: Host> Object<H> {
             Object::Thread(thread) => Some(&thread.security),
             Object::Token(token) => Some(&token.security),
             Object::Process(process) => crate::process::Process::security(&**process),
+            Object::Key(open) => Some(&open.key().security),
+            Object::Completion(port) => Some(&port.security),
+            Object::Keyed(keyed) => Some(&keyed.security),
+            Object::File(file) if !file.is_on_disk() => Some(&file.security),
             _ => None,
         }
     }
 
-    /// 进程、线程、令牌总有描述符。没人动过时是系统给的：属主是这个用户，完整性是中等；进程、线程的标签连读也管
+    /// 总有描述符的几种，没人动过时的样子。进程、线程、令牌是系统给的：属主是这个用户，完整性是中等；进程、线程的标签连读也管
     /// （`TS/process`、`TS/thread` 的掩码是 3，`TS/token` 是 1）
     fn usual(&self) -> Option<Descriptor> {
+        let class = Class::of(self);
         let mask = match self {
             Object::Process(_) | Object::Thread(_) => 3,
             Object::Token(_) => 1,
+            Object::File(file) => return Some(usual::file(file, class)),
+            Object::Key(open) => return Some(usual::key(&open.key().path())),
             _ => return None,
         };
-        let usual = Descriptor::new(Given::default(), Class::of(self));
+        let usual = Descriptor::new(Given::default(), class);
         Some(Descriptor { label: Some(medium(mask)), label_inherited: true, ..usual })
+    }
+
+    /// 现在的描述符：放着的，没人动过的照 [`Object::usual`]。里一层 `None` 是没有描述符；还没做的种类 C0000002
+    fn descriptor(&self) -> Result<Option<Descriptor>, Status> {
+        let kept = match (self, self.secured()) {
+            // 存着的认不出来就当没存过
+            (Object::File(file), None) => {
+                crate::file::Storage::security(file.storage()).and_then(|bytes| Descriptor::read_back(&bytes))
+            }
+            (_, Some(place)) => place.get()?.map(Arc::unwrap_or_clone),
+            (_, None) => return Err(Status::NOT_IMPLEMENTED),
+        };
+        Ok(kept.or_else(|| self.usual()))
     }
 
     /// 新建的，程序给了描述符。作业没给也有，照令牌默认的（别的几种没名字又没给就是没有）
@@ -650,6 +735,19 @@ impl<H: Host> Object<H> {
             place.assign(Class::of(&self), given);
         }
         self
+    }
+
+    /// 刚建好的，把程序给的放上去：盘上的文件存在文件上，别的跟着对象
+    pub fn keep(&self, given: Given) -> Result<(), Status> {
+        let class = Class::of(self);
+        match (self, self.secured()) {
+            (_, Some(place)) => place.assign(class, Some(given)),
+            (Object::File(file), None) => {
+                crate::file::Storage::set_security(file.storage(), &Descriptor::new(given, class).whole())?
+            }
+            (_, None) => return Err(Status::NOT_IMPLEMENTED),
+        }
+        Ok(())
     }
 
     /// 新建的要放进目录里了：没给描述符的也有一份，没说 DACL 的照这个目录定（`session`：会话的 BaseNamedObjects，[`default_dacl`]）
@@ -748,7 +846,7 @@ impl Memory for Handed<'_> {
 /// 属主、组、DACL、标签要 READ_CONTROL（没有的 C0000022，什么都不写，SD/query_no_right_4），SACL 要 ACCESS_SYSTEM_SECURITY。
 /// 放不下 C0000023，照样说要多大（SD/query_short）。
 ///
-/// 进程、线程、令牌没人动过时照 [`Object::usual`]
+/// 进程、线程、令牌、文件、登记项没人动过时照 [`Object::usual`]
 pub fn query<H: Host>(
     memory: &impl Memory,
     opened: Result<(Object<H>, u32), Status>,
@@ -767,12 +865,10 @@ pub fn query<H: Host>(
         if access & needs != needs {
             return Err(Status::ACCESS_DENIED);
         }
-        let bytes = match (object.secured().map_or(Ok(None), |place| place.get().map(Some))?, object.usual()) {
-            (Some(Some(descriptor)), _) => descriptor.bytes(what),
-            (_, Some(usual)) => usual.bytes(what),
+        let bytes = match object.descriptor()? {
+            Some(descriptor) => descriptor.bytes(what),
             // 没有描述符：只有头，标志只有「挨着放的」（SD/query_event_none_7）
-            (Some(None), None) => [1, 0, 0, 0x80].into_iter().chain([0; 16]).collect(),
-            (None, None) => return Err(Status::NOT_IMPLEMENTED),
+            None => [1, 0, 0, 0x80].into_iter().chain([0; 16]).collect(),
         };
         if !memory.write(need_at, &(bytes.len() as u32).to_le_bytes()) {
             return Err(Status::ACCESS_VIOLATION);
@@ -814,9 +910,16 @@ pub fn set<H: Host>(
             return Err(Status::ACCESS_DENIED);
         }
         given.label_fits(what, integrity)?;
-        // 文件、登记项、别的进程的还没做
-        let place = object.secured().ok_or(Status::NOT_IMPLEMENTED)?;
-        place.change(Class::of(&object), what, given, object.usual())
+        let change = Change::new(Class::of(&object), what, given)?;
+        match (&object, object.secured()) {
+            (Object::File(file), None) => {
+                let old = object.descriptor()?.ok_or(Status::NO_SECURITY_ON_OBJECT)?;
+                crate::file::Storage::set_security(file.storage(), &change.apply(&old).whole())
+            }
+            (_, Some(place)) => place.change(&change, object.usual()),
+            // 目录、链接、别的进程的还没做
+            (_, None) => Err(Status::NOT_IMPLEMENTED),
+        }
     };
     set().err().unwrap_or(Status::SUCCESS)
 }
@@ -953,17 +1056,116 @@ mod tests {
     /// SD/set_empty、after_set_*、after_null_*、SM/bad_none
     #[test]
     fn a_new_dacl_counts_from_now_on() {
-        let empty = || given(acl(&[])).unwrap();
-        assert_eq!(event(None).0.change(EVENT, DACL, empty(), None), Err(Status::NO_SECURITY_ON_OBJECT));
+        let me = &crate::token::identity().user;
+        let empty = || Given { owner: Some(me.clone()), ..given(acl(&[])).unwrap() };
+        let change = |object: &Made, what, given| object.0.change(&Change::new(EVENT, what, given)?, None);
+        assert_eq!(change(&event(None), DACL, empty()), Err(Status::NO_SECURITY_ON_OBJECT));
         let object = event(given(None));
         assert_eq!(object.duplicated_access(0, 2), Ok(2));
-        assert_eq!(object.0.change(EVENT, OWNER, empty(), None), Ok(()));
+        assert_eq!(change(&object, OWNER, empty()), Ok(()));
         assert_eq!(object.duplicated_access(0, 2), Ok(2), "只改属主");
-        assert_eq!(object.0.change(EVENT, DACL, empty(), None), Ok(()));
+        assert_eq!(change(&object, DACL, empty()), Ok(()));
         assert_eq!(object.duplicated_access(0, 2), DENIED_);
         assert_eq!(object.duplicated_access(0x1F_0003, 2), Ok(2), "已经有的不变");
-        assert_eq!(object.0.change(EVENT, DACL, given(Some(None)).unwrap(), None), Ok(()));
+        assert_eq!(change(&object, DACL, given(Some(None)).unwrap()), Ok(()));
         assert_eq!(object.duplicated_access(0, 2), Ok(2));
+        // 说要改 DACL 却没给的是去掉：谁都准（chromium/sdbits.c 的 `no_dacl`）；属主、组没给的不行（`no_owner`、`no_group`）
+        assert_eq!((change(&object, DACL, empty()), object.duplicated_access(0, 2)), (Ok(()), DENIED_));
+        assert_eq!((change(&object, DACL, Given::default()), object.duplicated_access(0, 2)), (Ok(()), Ok(2)));
+        for what in [OWNER, GROUP, OWNER | DACL] {
+            assert_eq!(change(&object, what, Given::default()), Err(Status::INVALID_SECURITY_DESCR));
+        }
+    }
+
+    /// 哪几位记着（chromium/sdbits.c）：「不准改」总记着；「是继承来的」设的时候连着要求一起说才记，建的时候给的不记；
+    /// 改属主不动 DACL 的位。表后面空着的留着，只往下传的条目不换
+    #[test]
+    fn the_bits_and_room_of_a_dacl_are_kept_like_windows() {
+        let world = Sid::new(1, &[0]);
+        let with = |control| Given { control, ..Given::everyone(0x1000_0000) };
+        let control = |descriptor: &Descriptor| u16::from_le_bytes(descriptor.bytes(DACL)[2..4].try_into().unwrap());
+        let old = Descriptor::new(Given::default(), EVENT);
+        for (given, set, made) in [
+            (SE_DACL_PRESENT, 0x8004, 0x8004),
+            (SE_DACL_PROTECTED, 0x9004, 0x9004),
+            (SE_DACL_AUTO_INHERITED, 0x8004, 0x8004),
+            (SE_DACL_AUTO_INHERIT_REQ, 0x8004, 0x8004),
+            (SE_DACL_AUTO_INHERIT_REQ | SE_DACL_AUTO_INHERITED, 0x8404, 0x8004),
+            (SE_DACL_PROTECTED | SE_DACL_AUTO_INHERIT_REQ | SE_DACL_AUTO_INHERITED, 0x9404, 0x9004),
+        ] {
+            let changed = Change::new(EVENT, DACL, with(given)).unwrap().apply(&old);
+            assert_eq!((control(&changed), control(&Descriptor::new(with(given), EVENT))), (set, made), "{given:x}");
+            let owner = Given { owner: Some(world.clone()), ..Given::default() };
+            let owned = Change::new(EVENT, OWNER, owner).unwrap().apply(&changed);
+            assert_eq!((control(&owned), Descriptor::read_back(&changed.whole())), (set, Some(changed.clone())));
+        }
+        let down = Ace { flags: INHERIT_ONLY | 3, ..Ace::new(ALLOWED, 0x1000_0000, &world) };
+        let both = Ace { flags: 3, ..Ace::new(ALLOWED, 0x1000_0000, &world) };
+        let list = Acl { room: vec![7; 20], ..Acl::new(vec![down, both, Ace::new(DENIED, 0xFF_FFFF, &world)]) };
+        let list = Acl::parse(&list.bytes()).unwrap().mapped(EVENT);
+        let masks: Vec<u32> = list.aces.iter().map(|ace| ace.rule().unwrap().0).collect();
+        assert_eq!((masks, list.room.len()), (vec![0x1000_0000, 0x1F_0003, 0x1F_0003], 20));
+        // 标签那张重新拼过，不留（`TS/token_after`：给了 100 个字节的，查出来是 48）
+        let label = Given { sacl: Some(Some(Acl { room: vec![0; 72], ..medium(1) })), ..Given::default() };
+        assert_eq!(Descriptor::new(label, EVENT).bytes(LABEL).len(), 48);
+    }
+
+    /// `NtSetSecurityObject/generic_*`：通用的四样各换成哪些，全开的只剩这类对象有的
+    #[test]
+    fn generic_rights_in_a_list_become_the_objects_own() {
+        let kind = |name, generic| class(name, generic);
+        for (class, masks) in [
+            (EVENT, [0x2_0001, 0x2_0002, 0x12_0000, 0x1F_0003, 0x1F_0003]),
+            (SECTION, [0x2_0005, 0x2_0002, 0x2_0008, 0xF_001F, 0xF_001F]),
+            (FILE, [0x12_0089, 0x12_0116, 0x12_00A0, 0x1F_01FF, 0x1F_01FF]),
+            (
+                kind("Process", [0x2_1410, 0x2_3BEA, 0x12_1001, 0x1F_FFFF]),
+                [0x2_0410, 0x2_0BEA, 0x12_1001, 0x1F_FFFF, 0x1F_FFFF],
+            ),
+            (
+                kind("Thread", [0x2_0848, 0x2_1437, 0x12_1800, 0x1F_FFFF]),
+                [0x2_0048, 0x2_0437, 0x12_1800, 0x1F_FFFF, 0x1F_FFFF],
+            ),
+        ] {
+            for (mask, want) in [0x8000_0000, 0x4000_0000, 0x2000_0000, 0x1000_0000, 0xFF_FFFF].into_iter().zip(masks) {
+                let list = Acl::allowing(&[(mask, &Sid::new(1, &[0]))]).mapped(class);
+                assert_eq!(list.aces[0].rule().unwrap().0, want, "{} {mask:x}", class.name);
+            }
+        }
+        // 只准「查」的，「有限的查」也给
+        let process = kind("Process", [0x2_1410, 0x2_3BEA, 0x12_1001, 0x1F_FFFF]);
+        let one = Descriptor::new(Given::everyone(0x8000_0000), process);
+        assert_eq!(one.check(process, 0x1400), Ok(0x1400));
+    }
+
+    /// 没人动过的文件、登记项（`NtQuerySecurityObject/file`、`/file_label`、`/nul`、`/key`、`/machine_key`）
+    #[test]
+    fn untouched_files_and_keys_have_the_usual_ones() {
+        use crate::file::{File, Kind, Storage, Stream};
+        struct Blank;
+        #[rustfmt::skip]
+        impl Storage for Blank {
+            fn write_here(&self, _: u64, _: u32) -> Result<(), Status> { Err(Status::NOT_IMPLEMENTED) }
+            fn write_at(&self, _: u64, _: u32, _: u64) -> Result<(), Status> { Err(Status::NOT_IMPLEMENTED) }
+            fn append(&self, _: u64, _: u32) -> Result<(), Status> { Err(Status::NOT_IMPLEMENTED) }
+            fn set_position(&self, _: u64) {}
+            fn position(&self) -> u64 { 0 }
+            fn read_here(&self, _: u64, _: u32) -> Result<u32, Status> { Err(Status::NOT_IMPLEMENTED) }
+            fn read_at(&self, _: u64, _: u32, _: u64) -> Result<u32, Status> { Err(Status::NOT_IMPLEMENTED) }
+        }
+        let of = |kind| usual::file(&File::new(Blank, kind), FILE);
+        let control = |d: &Descriptor, what| u16::from_le_bytes(d.bytes(what)[2..4].try_into().unwrap());
+        let (disk, folder) = (of(Kind::Disk { keeps_position: true }), of(Kind::Folder));
+        assert_eq!((control(&disk, 7), control(&disk, LABEL)), (0x8004, 0x8800));
+        let flags = |d: &Descriptor| d.dacl.as_ref().unwrap().aces.iter().map(|ace| ace.flags).collect::<Vec<_>>();
+        assert_eq!((flags(&disk), flags(&folder)), (vec![0; 3], vec![3; 3]));
+        let null = of(Kind::Stream(Stream::Null));
+        assert_eq!((flags(&null).len(), null.group), (4, Sid::new(5, &[18])));
+        assert_eq!(of(Kind::Stream(Stream::Pipe)), Descriptor::new(Given::default(), FILE));
+        let path = |path: &str| usual::key(&path.encode_utf16().collect::<Vec<_>>());
+        let (mine, machine) = (path("\\Registry\\User\\S-1-5-21"), path("\\REGISTRY\\MACHINE\\Software"));
+        assert_eq!((control(&mine, 7), control(&machine, 7)), (0x9004, 0x9404));
+        assert_eq!((mine.owner, machine.owner), (Sid::new(5, &[18]), Sid::new(5, &[32, 544])));
     }
 
     /// `TS/set_token_up` 这些：标签不能比自己高，没说要改标签的不看
@@ -987,7 +1189,7 @@ mod tests {
         let new = || Descriptor::new(Given::default(), class);
         let usual = || Descriptor { label: Some(medium(1)), label_inherited: true, ..new() };
         let given = Given { sacl: Some(Some(medium(3))), ..Given::default() };
-        assert_eq!(place.change(class, LABEL, given, Some(usual())), Ok(()));
+        assert_eq!(place.change(&Change::new(class, LABEL, given).unwrap(), Some(usual())), Ok(()));
         let now = place.get().unwrap().unwrap();
         assert_eq!(*now, Descriptor { label: Some(medium(3)), by_default: false, ..new() });
         assert_eq!(

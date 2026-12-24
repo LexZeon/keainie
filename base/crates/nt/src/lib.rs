@@ -251,6 +251,10 @@ impl Status {
     /// 访问控制表、SID 不对（STATUS_INVALID_ACL、STATUS_INVALID_SID，SM/bad_acl_*、bad_owner_revision）
     pub const INVALID_ACL: Status = Status(0xC000_0077);
     pub const INVALID_SID: Status = Status(0xC000_0078);
+    /// 令牌不是冒充用的、描述符缺所有者或者组、要的里面还有通用权限（[MS-ERREF] 2.3.1；`NtAccessCheck`）
+    pub const NO_IMPERSONATION_TOKEN: Status = Status(0xC000_005C);
+    pub const INVALID_SECURITY_DESCR: Status = Status(0xC000_0079);
+    pub const GENERIC_NOT_MAPPED: Status = Status(0xC000_00E6);
     /// 对象没有安全描述符，设不了（STATUS_NO_SECURITY_ON_OBJECT，SM/bad_none）
     pub const NO_SECURITY_ON_OBJECT: Status = Status(0xC000_00D7);
     pub const NO_TOKEN: Status = Status(0xC000_007C);
