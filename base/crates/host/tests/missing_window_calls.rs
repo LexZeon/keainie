@@ -56,7 +56,7 @@ fn calls_that_answer_a_status_keep_not_implemented() {
     for name in ["NtGdiDdDDICreateDevice", "NtGdiDdDDIDestroyDevice", "NtBindCompositionSurface"] {
         assert_eq!(ask(&calls, name, &[1, 2, 3, 4]), NOT_IMPLEMENTED, "{name}");
     }
-    // NtUserInitializeClientPfnArrays（答成功）、NtUserBuildHwndList（ADR 0286）、显示设备和 D3DKMT 开显卡那几个（ADR 0296）底座做了，不算
+    // NtUserInitializeClientPfnArrays（答成功）、NtUserBuildHwndList（ADR 0286）和别的 NtUserBuild*List、显示设备和 D3DKMT 开显卡那几个（ADR 0296）底座做了，不算
     let done = [
         "NtUserInitializeClientPfnArrays",
         "NtUserBuildHwndList",

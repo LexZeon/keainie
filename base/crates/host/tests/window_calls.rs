@@ -64,6 +64,8 @@ fn client_procedures_are_kept() {
 #[test]
 fn the_process_is_on_winsta0_and_the_thread_on_default() {
     let thread = Arc::new(Thread::new(0));
+    // 桌面按线程号找：登记过的才算这个进程的线程
+    thread.register();
     let _entered = thread.enter();
     let calls = calls();
     let station = ask(&calls, "NtUserGetProcessWindowStation", &[]);
