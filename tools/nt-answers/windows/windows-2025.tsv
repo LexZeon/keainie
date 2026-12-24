@@ -2545,4 +2545,110 @@ NtQueryVolumeInformationFile/attribute_flags	ok=1 max=255 fs=NTFS same_as_kernel
 FileByHandle/info	ok=1 attributes=20 links=1 index_internal=1 serial_volume=1 size=000000008 times_basic=1
 FileByHandle/ex_id	ok=1 same_as_nt=1
 FileByHandle/info_sync_only	ok=0 error=5
+NtWriteVirtualMemory/ok	00000000 done=10 first=5a
+NtWriteVirtualMemory/null_done	00000000 first=5a
+NtWriteVirtualMemory/zero	00000000 done=0 first=00
+NtWriteVirtualMemory/zero_unmapped	00000000 done=0 first=x
+NtWriteVirtualMemory/zero_bad_handle	00000000 done=0 first=00
+NtWriteVirtualMemory/reserved	8000000D done=0 first=x
+NtWriteVirtualMemory/low	8000000D done=0 first=x
+NtWriteVirtualMemory/kernel	C0000005 done=a5a5 first=x
+NtWriteVirtualMemory/partial	8000000D done=100 first=5a
+NtWriteVirtualMemory/partial_tail	5a
+NtWriteVirtualMemory/partial_pages	00000000 done=2000 first=5a
+NtWriteVirtualMemory/unreadable_source	8000000D
+NtWriteVirtualMemory/half_source	8000000D done=0 first=00
+NtWriteVirtualMemory/readonly	8000000D done=0 first=11 protect=2
+NtWriteVirtualMemory/execute_read	8000000D done=0 first=11 protect=20
+NtWriteVirtualMemory/execute	8000000D done=0 first=11 protect=10
+NtWriteVirtualMemory/noaccess	8000000D done=0 first=11 protect=1
+NtWriteVirtualMemory/execute_readwrite	00000000 done=10 first=5a protect=40
+NtWriteVirtualMemory/guard	8000000D done=0 first=11 protect=4
+NtWriteVirtualMemory/only_write	00000000 done=10 first=5a
+NtWriteVirtualMemory/no_write_access	C0000022 done=0 first=00
+NtWriteVirtualMemory/bad_handle	C0000008 done=0 first=00
+NtWriteVirtualMemory/thread_handle	C0000024 done=0 first=00
+NtWriteVirtualMemory/done_unwritable	C0000005
+NtFlushInstructionCache/all	00000000
+NtFlushInstructionCache/all_with_size	00000000
+NtFlushInstructionCache/page	00000000
+NtFlushInstructionCache/zero_size	00000000
+NtFlushInstructionCache/reserved	00000000
+NtFlushInstructionCache/low	00000000
+NtFlushInstructionCache/kernel	00000000
+NtFlushInstructionCache/wraps	00000000
+NtFlushInstructionCache/bad_handle	00000000
+NtFlushInstructionCache/thread_handle	00000000
+NtFlushInstructionCache/only_write	00000000
+NtFlushInstructionCache/no_write_access	00000000
+NtFlushProcessWriteBuffers/returns	1
+NtGetCurrentProcessorNumber/in_range	1
+NtYieldExecution/code	0_or_40000024=1
+NtPulseEvent/set_manual	00000000 was=1 after=0
+NtPulseEvent/null_previous	00000000
+NtPulseEvent/bad_previous	C0000005
+NtPulseEvent/no_modify_access	C0000022 was=77
+NtPulseEvent/set_auto	00000000 was=1 after=0
+NtPulseEvent/bad_handle	C0000008 was=77
+NtPulseEvent/process_handle	C0000024
+NtPulseEvent/two_waiters_manual	00000000 was=0 woke=2 after=0
+NtPulseEvent/two_waiters_auto	00000000 was=0 woke=1 after=0
+NtQueryEvent/auto_clear	00000000 ret=8 type=1 state=0
+NtQueryEvent/auto_set	00000000 ret=8 type=1 state=1
+NtQueryEvent/manual_clear	00000000 ret=8 type=0 state=0
+NtQueryEvent/manual_set	00000000 ret=8 type=0 state=1
+NtQueryEvent/short	C0000004 ret=a5
+NtQueryEvent/long	C0000004 ret=a5
+NtQueryEvent/bad_class	C0000003 ret=a5
+NtQueryEvent/null_return	00000000
+NtQueryEvent/null_buffer	C0000005
+NtQueryEvent/misaligned	80000002
+NtQueryEvent/no_query_access	C0000022 ret=a5
+NtQueryEvent/bad_handle	C0000008
+NtQueryEvent/bad_handle_short	C0000004
+NtQueryEvent/process_handle	C0000024
+NtCompareObjects/itself	00000000
+NtCompareObjects/duplicate	00000000
+NtCompareObjects/two_events	C00001AC
+NtCompareObjects/process_pseudo	00000000
+NtCompareObjects/thread_pseudo	00000000
+NtCompareObjects/two_pseudo	00000000
+NtCompareObjects/process_thread	C00001AC
+NtCompareObjects/bad_first	C0000008
+NtCompareObjects/bad_second	C0000008
+NtCompareObjects/bad_both_same	C0000008
+NtCompareObjects/null	C0000008
+NtOpenThread/self	00000000 access=800 attributes=0 tid_same=1
+NtOpenThread/no_pid	00000000 access=800 attributes=0 tid_same=1
+NtOpenThread/wrong_pid	C000000B handle=untouched
+NtOpenThread/tid_plus_1	00000000 access=800 attributes=0 tid_same=1
+NtOpenThread/tid_plus_3_no_pid	00000000 access=800 attributes=0 tid_same=1
+NtOpenThread/no_such_tid	C000000B handle=untouched
+NtOpenThread/tid_zero	C000000B handle=untouched
+NtOpenThread/tid_is_pid	C000000B handle=untouched
+NtOpenThread/all	00000000 access=1fffff attributes=0 tid_same=1
+NtOpenThread/maximum	00000000 access=1fffff attributes=0 tid_same=1
+NtOpenThread/generic_all	00000000 access=1fffff attributes=0 tid_same=1
+NtOpenThread/generic_read	00000000 access=20848 attributes=0 tid_same=1
+NtOpenThread/generic_write	00000000 access=21437 attributes=0 tid_same=0
+NtOpenThread/generic_execute	00000000 access=121800 attributes=0 tid_same=1
+NtOpenThread/query	00000000 access=840 attributes=0 tid_same=1
+NtOpenThread/set	00000000 access=420 attributes=0 tid_same=0
+NtOpenThread/suspend	00000000 access=1002 attributes=0 tid_same=0
+NtOpenThread/no_access	C0000022 handle=untouched
+NtOpenThread/no_access_no_tid	C000000B handle=untouched
+NtOpenThread/inherit	00000000 access=800 attributes=2 tid_same=1
+NtOpenThread/named	C0000030 handle=untouched
+NtOpenThread/bad_attributes_length	00000000 access=800 attributes=0 tid_same=1
+NtOpenThread/null_attributes	C0000005 handle=untouched
+NtOpenThread/no_cid	C0000030
+NtOpenThread/null_handle	C0000005
+NtOpenThread/other_thread	00000000 access=800 attributes=0 tid_same=1
+NtOpenThread/exited_still_held	00000000 access=800 attributes=0 tid_same=1
+NtOpenThread/exited_closed	C000000B handle=untouched
+NtAllocateLocallyUniqueId/two	00000000 nonzero=1 grows=1
+NtAllocateLocallyUniqueId/above_well_known	1
+NtAllocateLocallyUniqueId/null	C0000005
+NtAllocateUuids/two	00000000 00000000 range_positive=1 seq_same=1 advances=1
+NtAllocateUuids/time	near_now=1
 END	ok

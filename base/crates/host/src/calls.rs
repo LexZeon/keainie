@@ -122,6 +122,7 @@ const INHERIT_HANDLES: u32 = 0x4;
 mod alert;
 mod apc;
 mod arrange;
+mod basics;
 mod console;
 mod cursor;
 mod display_config;
@@ -144,6 +145,7 @@ const OBJECT_NAME_INFORMATION: u32 = 1;
 mod keyed;
 mod keys;
 mod monitor;
+mod more;
 mod paint;
 mod params;
 mod timer;
@@ -970,7 +972,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtGdiGetOutlineTextMetricsInternalW" => Self::outline_text_metrics,
             "NtGdiGetTextFaceW" => Self::text_face,
             "NtGdiExtTextOutW" => Self::ext_text_out,
-            _ => return None,
+            name => return Self::named_more(name),
         })
     }
 
@@ -6387,8 +6389,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     fn wait_for_one(&self, object: Handle, alertable: u64, timeout_at: u64) -> Status {
         let mut until = None;
-        // 睡着时只等这一样变（[`wait::changed_at`]，v5-25）；头一回要睡时才问
+        // 睡着时只等这一样变（[`wait::changed_at`]，v5-25）；头一回要睡时才问，同时登记脉冲（[`base_nt::pulse`]）
         let mut keys = None;
+        let falling_asleep =
+            || (Self::with_apcs(alertable, wait::key(&self.handles, object)), wait::watch(&self.handles, object));
         loop {
             let seen = wait::generation();
             // 排着的先跑，等的东西好没好都不看、也不拿走（Window/apc_ready、apc_auto）；句柄不对的先答不对（没问过）
@@ -6396,6 +6400,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 if let Some(status) = Self::alerted(alertable) {
                     return status;
                 }
+            }
+            if keys
+                .as_mut()
+                .is_some_and(|(_, watch): &mut (_, base_nt::pulse::Watch)| watch.released(|_| true).is_some())
+            {
+                return Status::SUCCESS;
             }
             match wait::wait_for_single(&self.handles, &self.memory, object, timeout_at, now) {
                 Wait::Done(status) => {
@@ -6410,12 +6420,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                         return Status::TIMEOUT;
                     }
                     // 等的是计时器：到点时醒来看（ADR 0292）
-                    let keys = keys.get_or_insert_with(|| Self::with_apcs(alertable, wait::key(&self.handles, object)));
+                    let (keys, _) = keys.get_or_insert_with(falling_asleep);
                     wait::wait_for_change_on(seen, wait::earlier(Some(until), wait::due(&self.handles, object)), keys);
                 }
                 // 计时器设了：到点会触发（ADR 0292）
                 Wait::Forever if let Some(due) = wait::due(&self.handles, object) => {
-                    let keys = keys.get_or_insert_with(|| Self::with_apcs(alertable, wait::key(&self.handles, object)));
+                    let (keys, _) = keys.get_or_insert_with(falling_asleep);
                     wait::wait_for_change_on(seen, Some(due), keys);
                 }
                 // 子进程还在的话，它结束时会触发（ADR 0211）
@@ -6428,7 +6438,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     return Status::NOT_IMPLEMENTED;
                 }
                 Wait::Forever => {
-                    let keys = keys.get_or_insert_with(|| Self::with_apcs(alertable, wait::key(&self.handles, object)));
+                    let (keys, _) = keys.get_or_insert_with(falling_asleep);
                     wait::wait_for_change_on(seen, None, keys);
                 }
             }
@@ -6445,12 +6455,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         // 超时是 0、早就过了：看一眼就答；`now` 只在超时是哪个时刻时才读（ADR 0205）
         let until = many.timeout.map(|value| wait::left(value, now).map(|left| std::time::Instant::now() + left));
-        // 睡着时只等这几样变（[`wait::changed_at`]，v5-25）；头一回要睡时才问
+        // 睡着时只等这几样变（[`wait::changed_at`]，v5-25）；头一回要睡时才问，同时登记脉冲（[`base_nt::pulse`]）
         let mut keys = None;
+        let falling_asleep = || (Self::with_apcs(a.get(3), many.keys()), many.watch());
         loop {
             let seen = wait::generation();
             if let Some(status) = Self::alerted(a.get(3)) {
                 return status;
+            }
+            if let Some(index) = keys.as_mut().and_then(|(_, watch)| many.check_pulse(watch)) {
+                return Status(index);
             }
             if let Some(index) = many.check() {
                 // STATUS_WAIT_0 加上第几个
@@ -6464,13 +6478,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Some(Some(until)) => wait::wait_for_change_on(
                     seen,
                     wait::earlier(Some(until), due),
-                    keys.get_or_insert_with(|| Self::with_apcs(a.get(3), many.keys())),
+                    &keys.get_or_insert_with(falling_asleep).0,
                 ),
-                None if due.is_some() => wait::wait_for_change_on(
-                    seen,
-                    due,
-                    keys.get_or_insert_with(|| Self::with_apcs(a.get(3), many.keys())),
-                ),
+                None if due.is_some() => {
+                    wait::wait_for_change_on(seen, due, &keys.get_or_insert_with(falling_asleep).0)
+                }
                 // 子进程还在的话，它结束时会触发（ADR 0211）
                 None if nobody_can_signal(seen) => {
                     if crate::verbose() {
@@ -6478,11 +6490,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     }
                     return Status::NOT_IMPLEMENTED;
                 }
-                None => wait::wait_for_change_on(
-                    seen,
-                    None,
-                    keys.get_or_insert_with(|| Self::with_apcs(a.get(3), many.keys())),
-                ),
+                None => wait::wait_for_change_on(seen, None, &keys.get_or_insert_with(falling_asleep).0),
             }
         }
     }

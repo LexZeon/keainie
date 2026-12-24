@@ -1258,6 +1258,21 @@ impl<P: Pages> Space<P> {
         true
     }
 
+    /// `at` 所在的那一页在 Windows 看来能不能写（`NtWriteVirtualMemory`）：保护页的保护照真 Windows 去掉
+    /// （NtWriteVirtualMemory/guard 之后的保护是 4），算不能写。没记着的不管，由调用方再问 Mac
+    pub fn windows_writable(&self, at: u64) -> bool {
+        let Ok(info) = self.query(at) else { return false };
+        match info.state {
+            MEM_FREE => true,
+            MEM_COMMIT if info.protect & PAGE_GUARD != 0 => {
+                self.fault(at, true);
+                false
+            }
+            MEM_COMMIT => Access::of(written(info.protect)).write,
+            _ => false,
+        }
+    }
+
     /// `NtQueryVirtualMemory` 的 MemoryBasicInformation：从 `at` 那一页起，状态一样的有多长。
     pub fn query(&self, at: u64) -> Result<Information, Status> {
         if at > HIGHEST {

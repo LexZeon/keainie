@@ -50,6 +50,7 @@ pub mod pipe;
 pub mod power;
 pub mod process;
 pub mod processor;
+pub mod pulse;
 pub mod queue;
 pub mod raw_input;
 pub mod region;
@@ -70,6 +71,7 @@ pub mod thread;
 pub mod timer;
 pub mod token;
 pub mod topology;
+pub mod uuids;
 pub mod wait;
 pub mod window;
 pub mod winstation;
@@ -278,6 +280,8 @@ pub struct Event {
     link: Option<Link>,
     /// 交给过别的进程的：以后都看它（[`Event::share`]）
     moved: Moved<Box<Event>>,
+    /// 脉冲过几次、放行谁（[`pulse`]）
+    pulses: pulse::Pulse,
 }
 
 /// [`Event`] 状态字里的两位。搬走是单独一位：手动重置的触发、复原不锁门，一次原子操作里就知道自己改的还算不算数
@@ -307,6 +311,7 @@ impl Event {
             gate: Gate::local(),
             link: None,
             moved: Moved::default(),
+            pulses: pulse::Pulse::default(),
         }
     }
     /// 几个进程共用的（ADR 0288）：状态在 `record` 里
@@ -317,6 +322,7 @@ impl Event {
             gate: Gate::shared(record),
             link: Some(Link::of(record)),
             moved: Moved::default(),
+            pulses: pulse::Pulse::default(),
         }
     }
     /// 要交给别的进程：本来只在这个进程里的，搬到 `shelf` 里新的一项（状态照抄），以后两边看的是同一个。答是哪一项，表满了是 None。
@@ -379,6 +385,22 @@ impl Event {
             return self.moved.wait().reset();
         }
         was & SET != 0
+    }
+    /// 脉冲：触发一下马上复原，返回原来触发了没有。放行谁见 [`pulse`]
+    pub fn pulse(&self) -> bool {
+        let gate = self.auto_reset.then(|| self.gate());
+        let was = self.set.swap(0, Ordering::AcqRel) != 0;
+        self.pulses.fire(self.auto_reset);
+        drop(gate);
+        changed(crate::wait::key_of(self), None);
+        was
+    }
+    pub(crate) fn pulse_account(&self) -> &pulse::Pulse {
+        &self.pulses
+    }
+    /// 是不是几个进程共用的（ADR 0288）
+    pub fn is_shared(&self) -> bool {
+        self.link.is_some()
     }
     pub fn is_set(&self) -> bool {
         match self.set.load(Ordering::Acquire) {
