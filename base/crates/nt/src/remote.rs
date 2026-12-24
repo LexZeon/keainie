@@ -471,7 +471,8 @@ impl Memory for Arrived<'_> {
         self.find(at, len).is_some()
     }
     fn can_write(&self, at: u64, len: usize) -> bool {
-        self.find(at, len).is_some_and(|(piece, _)| piece.writes)
+        // 该不该写回 [`Parcel::fits`] 自己比
+        self.can_read(at, len)
     }
     fn write(&self, _: u64, _: &[u8]) -> bool {
         false
@@ -779,8 +780,14 @@ mod tests {
                 }
             }
             for (which, argument) in good.arguments.iter().enumerate() {
-                if let Argument::Piece(_) = argument {
-                    refused("拿地址顶替", &|bad| bad.arguments[which] = Argument::Value(0x7fff_0000));
+                match argument {
+                    Argument::Piece(_) => {
+                        refused("拿地址顶替", &|bad| bad.arguments[which] = Argument::Value(0x7fff_0000));
+                    }
+                    Argument::Process | Argument::Section => {
+                        refused("自己说句柄是几", &|bad| bad.arguments[which] = Argument::Value(0x44));
+                    }
+                    Argument::Value(_) => {}
                 }
             }
             for (which, kind) in kinds.iter().enumerate() {
