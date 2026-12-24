@@ -658,12 +658,11 @@ mod tests {
         std::fs::write(root.join("a.txt"), "x").unwrap();
         let start = |id, filter| Watch::start(root.clone(), (1, id), filter, false, 1 << 16).unwrap();
         let (creation, access) = (start(1, base_nt::notify::CREATION), start(2, base_nt::notify::LAST_ACCESS));
-        std::thread::sleep(LATE);
         let file = std::fs::File::options().write(true).open(root.join("a.txt")).unwrap();
         // 照底座设的时间设：光改看过的时间 Mac 不出声（量过），底座记的那一份在扩展属性里，改它才出声
         let set = |created: Option<i64>, accessed: Option<i64>| {
             let how = base_nt::file::SetBasic { times: [created, accessed, None, None], ..Default::default() };
-            crate::winmeta::set(std::os::fd::AsRawFd::as_raw_fd(&file), &how, &mut [None; 4]).unwrap();
+            crate::winmeta::set(std::os::fd::AsRawFd::as_raw_fd(&file), &how, &mut [None; 4], None).unwrap();
         };
         const DAY: i64 = 864_000_000_000;
         // 头一回见到，不知道改了哪一样：两边都说

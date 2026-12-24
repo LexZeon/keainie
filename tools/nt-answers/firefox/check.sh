@@ -9,13 +9,13 @@
 # idle 等别的程序头一回闲下来（WaitForInputIdle），要跑二十来秒；selfidle 控制台程序拿它问自己。
 # mitig 问、设进程的减灾（要带 base/wine-patches/0009 的 kernelbase.dll，和 ntdll.dll 放在一起）。
 # dwface 几条线程一起建、放 DirectWrite 的字体（要带 base/wine-patches/0010 的 dwrite.so，不带的一半会崩）。
-# watchtime 盯文件夹时只要建立时间、只要看过的时间。
+# xctl 给别的进程的编辑框、列表框、组合框发消息，哪些系统消息带着指针过去，问别的进程的线程的焦点；watchtime 盯文件夹时只要建立时间、只要看过的时间。
 # 还没做到一样的写在 not-yet.txt，跳过。
 set -u
 base=${1:?底座在哪} ntdll=${2:?ntdll.dll 在哪}; shift 2
 here=$(cd "$(dirname "$0")" && pwd); work=$(mktemp -d) || exit 1; trap 'rm -rf "${work:?}"' EXIT
-libs() { case $1 in nccalc | xwin) echo -lgdi32 -luser32 ;; idle | selfidle) echo -luser32 ;; dwface) echo -ldwrite ;; xsta | desksd) echo -luser32 -ladvapi32 ;; devpath | parent) echo -lntdll ;; order) echo -luser32 -lntdll -fno-stack-protector ;; imgbase) echo -lntdll -Wl,--dynamicbase,--high-entropy-va ;; stk) echo -Xlinker --stack -Xlinker 0x10000,0x1000 ;; esac; }
-[ $# -gt 0 ] || set -- thr stk leaf nccalc xmem xpart xwin xsta desksd xcommit order parent devpath imgbase idle selfidle mitig dwface watchtime
+libs() { case $1 in nccalc | xwin) echo -lgdi32 -luser32 ;; idle | selfidle | xctl) echo -luser32 ;; dwface) echo -ldwrite ;; xsta | desksd) echo -luser32 -ladvapi32 ;; devpath | parent) echo -lntdll ;; order) echo -luser32 -lntdll -fno-stack-protector ;; imgbase) echo -lntdll -Wl,--dynamicbase,--high-entropy-va ;; stk) echo -Xlinker --stack -Xlinker 0x10000,0x1000 ;; esac; }
+[ $# -gt 0 ] || set -- thr stk leaf nccalc xmem xpart xwin xsta desksd xcommit order parent devpath imgbase idle selfidle mitig dwface watchtime xctl
 bad=0
 for name; do
     # shellcheck disable=SC2046

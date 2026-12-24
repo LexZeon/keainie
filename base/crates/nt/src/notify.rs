@@ -699,7 +699,7 @@ mod tests {
     fn times_are_told_apart() {
         let told = |filter: u32, change: fn(&mut Now), before: bool| {
             let mut watcher = Watcher::new(filter, false, START, 4096);
-            watcher.has([("a".encode_utf16().collect(), 7)]);
+            watcher.has([file("a", 7)]);
             let first = now(7, 5, 900, 1001);
             if before {
                 watcher.saw(&[Happened { written: true, ..event("a", Some(first)) }]);

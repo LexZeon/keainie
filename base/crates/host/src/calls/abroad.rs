@@ -9,6 +9,9 @@
 //! - 发消息、挪窗口这些要等那边的窗口过程，等的时候别人发给这条线程的消息照样做（[`Calls::wait_abroad`]），不然两个进程互相发就都卡住；
 //! - 不许做的（销毁、给焦点、换窗口过程）答 0、错误码 5，和真 Windows 一样（`destroy`、`set_focus`、`set_wndproc`）。
 //!
+//! 发过去的系统消息（0 到 WM_USER-1）参数指着的内容跟着搬（[`message_shape`]，tools/nt-answers/firefox/xctl.c）；还不会搬的几条
+//! （WM_MDICREATE、WM_NCCALCSIZE、WM_HELP、WM_GETTITLEBARINFOEX 这些）出声、答 0、错误码 120，不把这边的地址交过去。
+//!
 //! 还没做的：画别的进程的窗口（GetDC）、在别的进程的窗口里建子窗口、SendMessageCallback、广播给别的进程、
 //! 给没开窗口的进程的线程投递消息、问它（GetGUIThreadInfo 答没有这条线程）、前台窗口归别的进程时问得到它；注册的消息、类、剪贴板格式的号两个进程不一样（真 Windows 一样），投递、发过去的消息号照名字换成那边的。
 
@@ -16,7 +19,8 @@ use super::*;
 use crate::wine::*;
 use base_nt::duplicate::Elsewhere;
 use base_nt::letter::{How, Letter, SMTO_BLOCK, SMTO_NOTIMEOUTIFNOTHUNG};
-use base_nt::remote::{carries_pointers, message_shape, Kind, Outcome, Parcel, LISTING_SHAPE, NAMED_SHAPE};
+use base_nt::remote::{carries_pointers, is_private, keeps_text, length_message, message_shape, refuses_notify};
+use base_nt::remote::{Kind, Outcome, Parcel, LARGEST, LISTING_SHAPE, MESSAGE_ROOM, NAMED_SHAPE};
 use base_nt::window::DESKTOP;
 use std::sync::PoisonError;
 use std::time::{Duration, Instant};
@@ -31,15 +35,20 @@ const HWND_PARAM: &str = "NtUserCallHwndParam";
 const GUI_THREAD: &str = "NtUserGetGUIThreadInfo";
 
 const ERROR_ACCESS_DENIED: u32 = 5;
+const ERROR_CALL_NOT_IMPLEMENTED: u32 = 120;
+const ERROR_NOACCESS: u32 = 998;
 const ERROR_MESSAGE_SYNC_ONLY: u32 = 1159;
 const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
 const ERROR_TIMEOUT: u32 = 1460;
 /// 文档「SetWindowLongPtrW」
 const GWLP_WNDPROC: i32 = -4;
+const GWL_STYLE: i32 = -16;
 /// 注册的消息从这里起（文档「RegisterWindowMessageW」）
 const REGISTERED: u32 = 0xC000;
 /// 列别的进程的窗口先准备几格，不够照它说的再问
 const LIST_ROOM: usize = 256;
+/// 取一项的字，多备几个字的地方：问了多长以后、取以前，那边可能换成更长的
+const SPARE: u64 = 256;
 
 /// 一个窗口调用怎么办
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -163,15 +172,24 @@ pub(super) fn known(name: &str) -> bool {
 /// 投递，和给线程投递
 const POST_SHAPE: &[Kind] = &[Kind::Value; 4];
 
-/// 发消息的（[`Way::Send`]）交过去时参数是什么：消息说 wParam、lParam 指着什么；SendMessageTimeout 的第五个指着
-/// `{ UINT 标志; UINT 等多久; DWORD_PTR 成没成 }`，那边照着等、写成没成
-fn send_shape(a: &Arguments) -> [Kind; 7] {
-    let [first, second] = message_shape(a.get(1) as u32, a.get(6) as u32 != 0);
-    let result = if a.get(5) as u32 == MESSAGE_CALL_SEND_MESSAGE_TIMEOUT { Kind::Both(16) } else { Kind::Value };
-    [Kind::Value, Kind::Value, first, second, result, Kind::Value, Kind::Value]
+/// 发消息的（[`Way::Send`]）交过去的参数：窗口、消息、wParam、lParam、结果、哪一种、A 还是 W，再加一格 [`MESSAGE_ROOM`]
+type Sent = [u64; MESSAGE_ROOM + 1];
+
+/// [`Sent`] 里哪些指着东西，只看这些数就算得出来。
+/// SendMessageTimeout 的结果指着 `{ UINT 标志; UINT 等多久; DWORD_PTR 成没成 }`，那边照着等、写成没成；
+/// 不等答案的（SendNotifyMessage）指着的内容留不到那边做的时候，带指针的不搬
+fn send_shape(sent: &Sent) -> [Kind; MESSAGE_ROOM + 1] {
+    use Kind::*;
+    let how = sent[5] as u32;
+    let mut moved = message_shape(sent[1] as u32, sent[6] as u32 != 0, sent[MESSAGE_ROOM] != 0);
+    if how == MESSAGE_CALL_SEND_NOTIFY {
+        moved = moved.map(|kind| if kind == Value { Value } else { Unmoved });
+    }
+    let result = if how == MESSAGE_CALL_SEND_MESSAGE_TIMEOUT { Both(16) } else { Value };
+    [Value, Value, moved[0], moved[1], result, Value, Value, Value]
 }
 
-/// 别的进程交过来的窗口调用，参数该是什么样。这边不会这样交的（不许做的、不等人却带着指针的消息）答 None
+/// 别的进程交过来的窗口调用，参数该是什么样。这边不会这样交的（不许做的、不许跨进程发的、不等人却带着指针的消息）答 None
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 pub(super) fn arrives(name: &str, a: &Arguments) -> Option<Vec<Kind>> {
     let shape = match name {
@@ -183,11 +201,13 @@ pub(super) fn arrives(name: &str, a: &Arguments) -> Option<Vec<Kind>> {
             Way::Ask(kinds) | Way::Wait(kinds) => kinds,
             Way::Post => POST_SHAPE,
             Way::Refuse(_) => return None,
-            // 不等答案的，交过来的几块跑完就没了，指着它们的消息留不住
-            Way::Send if a.get(5) as u32 == MESSAGE_CALL_SEND_NOTIFY && carries_pointers(a.get(1) as u32) => {
-                return None;
+            Way::Send => {
+                let sent: Sent = std::array::from_fn(|i| a.get(i));
+                let (message, notify) = (sent[1] as u32, sent[5] as u32 == MESSAGE_CALL_SEND_NOTIFY);
+                let kinds = send_shape(&sent);
+                let refused = is_private(message, sent[3]) || notify && refuses_notify(message);
+                return (!refused && !kinds.contains(&Kind::Unmoved)).then(|| kinds.to_vec());
             }
-            Way::Send => return Some(send_shape(a).to_vec()),
         },
     };
     Some(shape.to_vec())
@@ -261,35 +281,106 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 发消息（文档「SendMessageW」「SendMessageTimeoutW」「SendNotifyMessageW」）
     fn send_abroad(&self, process: u32, a: &Arguments) -> Status {
-        let (message, wparam, how) = (a.get(1) as u32, a.get(2), a.get(5) as u32);
+        let (hwnd, message, lparam, how) = (a.get(0), a.get(1) as u32, a.get(3), a.get(5) as u32);
+        let notify = how == MESSAGE_CALL_SEND_NOTIFY;
+        if is_private(message, lparam) || notify && refuses_notify(message) {
+            let refused = if notify && refuses_notify(message) { ERROR_MESSAGE_SYNC_ONLY } else { ERROR_ACCESS_DENIED };
+            self.set_last_error(refused);
+            return Status(0);
+        }
+        // 自己画的列表框、组合框给的是数据还是字，看那边窗口的样式
+        let keeps_text = keeps_text(message, || {
+            let values = [hwnd, i64::from(GWL_STYLE) as u64, CALL_HWND_PARAM_GET_WINDOW_LONG_W.into()];
+            self.ask_abroad(process, HWND_PARAM, &[Kind::Value; 3], &values).map_or(0, |outcome| outcome.status.0)
+        });
+        let block = if how == MESSAGE_CALL_SEND_MESSAGE_TIMEOUT { a.get(4) } else { 0 };
         let there = u64::from(self.message_abroad(process, message));
-        let kinds = send_shape(a);
-        let mut values = [a.get(0), there, wparam, a.get(3), 0, u64::from(how), a.get(6)];
-        let mut patience = None;
-        match how {
-            MESSAGE_CALL_SEND_NOTIFY => {
-                if carries_pointers(message) {
-                    self.set_last_error(ERROR_MESSAGE_SYNC_ONLY);
-                    return Status(0);
-                }
-                return self.answered_abroad(self.ask_abroad(process, MESSAGE_CALL, &kinds, &values));
-            }
-            MESSAGE_CALL_SEND_MESSAGE_TIMEOUT => {
-                values[4] = a.get(4);
-                let asked = self.memory.read_i64(a.get(4)).unwrap_or(0) as u64;
-                patience = Some((asked as u32, Duration::from_millis(asked >> 32)));
-            }
-            _ => {}
+        let sent = [hwnd, there, a.get(2), lparam, block, how.into(), a.get(6), keeps_text.into()];
+        if let Some(length) = length_message(message).filter(|_| !notify) {
+            return self.fetch_text_abroad(process, sent, length);
         }
-        match self.do_abroad(process, MESSAGE_CALL, &kinds, &values, patience) {
-            // 到时间了：成没成那一格是 0
-            Err(Status::TIMEOUT) => {
-                self.memory.write(a.get(4) + 8, &0u64.to_le_bytes());
-                self.set_last_error(ERROR_TIMEOUT);
-                Status(0)
-            }
-            outcome => self.answered_abroad(outcome),
+        let outcome = self.send_there(process, &sent);
+        self.sent_abroad(&sent, outcome)
+    }
+
+    /// 发一条，参数照 [`send_shape`]
+    fn send_there(&self, process: u32, sent: &Sent) -> Result<Outcome, Status> {
+        let (kinds, how) = (send_shape(sent), sent[5] as u32);
+        if how == MESSAGE_CALL_SEND_NOTIFY {
+            return self.ask_abroad(process, MESSAGE_CALL, &kinds, sent);
         }
+        let patience = (how == MESSAGE_CALL_SEND_MESSAGE_TIMEOUT).then(|| {
+            let asked = self.memory.read_i64(sent[4]).unwrap_or(0) as u64;
+            (asked as u32, Duration::from_millis(asked >> 32))
+        });
+        self.do_abroad(process, MESSAGE_CALL, &kinds, sent, patience)
+    }
+
+    /// 发过去的答案给程序。没交成的，SendMessageTimeout 成没成那一格写 0（取字的前一步可能已经写成 1）；参数指着的还不会搬：出声，答 0
+    fn sent_abroad(&self, sent: &Sent, outcome: Result<Outcome, Status>) -> Status {
+        if outcome.is_err() && sent[4] != 0 {
+            self.memory.write(sent[4] + 8, &0u64.to_le_bytes());
+        }
+        let code = match outcome {
+            Err(Status::TIMEOUT) => ERROR_TIMEOUT,
+            Err(Status::NOT_IMPLEMENTED) => {
+                let name = "给别的进程的窗口发这条消息，参数指着的东西搬不过去";
+                self.not_done(MESSAGE_CALL, sent[1] as u32, Some(name));
+                ERROR_CALL_NOT_IMPLEMENTED
+            }
+            outcome => return self.answered_abroad(outcome),
+        };
+        self.set_last_error(code);
+        Status(0)
+    }
+
+    /// 取列表框、组合框一项的字（文档「LB_GETTEXT」「CB_GETLBTEXT」）：程序没说地方有多大，先发 `length` 问那一项多长
+    /// （真 Windows 也先问，xctl.c 的 `shape_more`），字放在自己备的一块里，再照窗口答的长短抄给程序，多的一个字节也不写（`lb_get`）。
+    /// 答 -1 的（没有这一项）不写。不存字的给的是那一项的数据：真 Windows 只写低 4 个字节、答 4（`raw_get`）
+    fn fetch_text_abroad(&self, process: u32, given: Sent, length: u32) -> Status {
+        let (to, block, unit) = (given[3], given[4], if given[6] as u32 != 0 { 1 } else { 2 });
+        let keeps_text = given[MESSAGE_ROOM] != 0;
+        let send = |sent: &Sent| -> Result<i64, Status> {
+            let outcome = self.send_there(process, sent);
+            // SendMessageTimeout 没成的（那一格是 0），错误码已经在答案里
+            let done = block == 0 || self.memory.read_i64(block + 8) != Some(0);
+            match outcome {
+                Ok(Outcome { status, high, .. }) if done => Ok((u64::from(high) << 32 | u64::from(status.0)) as i64),
+                outcome => Err(self.sent_abroad(&given, outcome)),
+            }
+        };
+        let fetch = || -> Result<i64, Status> {
+            let mut sent = given;
+            (sent[1], sent[3]) = (length.into(), 0);
+            let long = send(&sent)?;
+            if long < 0 || to == 0 {
+                return Ok(-1);
+            }
+            // 多长是那边的窗口过程答的，什么数都可能：一趟搬不下的不备地方
+            let units = (long as u64).saturating_add(1 + SPARE);
+            if units.saturating_mul(unit) > LARGEST {
+                return Err(self.sent_abroad(&given, Err(Status::NOT_IMPLEMENTED)));
+            }
+            // 8 个字节对齐；不存字的那 8 个字节也放得下
+            let mut room = vec![0u64; (units * unit).div_ceil(8) as usize];
+            sent = given;
+            sent[3] = room.as_mut_ptr() as u64;
+            if keeps_text {
+                sent[MESSAGE_ROOM] = units;
+            }
+            let answer = send(&sent)?;
+            if answer < 0 {
+                return Ok(answer);
+            }
+            let (answer, size) =
+                if keeps_text { (answer, (answer as u64).saturating_add(1).min(units) * unit) } else { (4, 4) };
+            let mut text = vec![0; size as usize];
+            if !self.memory.read(sent[3], &mut text) || !self.memory.write(to, &text) {
+                return Err(self.sent_abroad(&given, Err(Status::ACCESS_VIOLATION)));
+            }
+            Ok(answer)
+        };
+        fetch().map_or_else(|status| status, |answer| wide(answer as u64))
     }
 
     /// 那边答的：错误码设上，高 32 位带上。那边没了就是窗口不在
@@ -305,7 +396,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 if status == Status::NOT_IMPLEMENTED {
                     self.not_done("别的进程的窗口", 0, None);
                 }
-                self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+                // 程序给的地方读不了、写不了（xctl.c 的 `bad_line`）
+                let bad_place = status == Status::ACCESS_VIOLATION;
+                self.set_last_error(if bad_place { ERROR_NOACCESS } else { ERROR_INVALID_WINDOW_HANDLE });
                 Status(0)
             }
         }
@@ -466,13 +559,15 @@ mod tests {
         const WM_GETTEXT: u64 = 0xD;
         let send =
             |message: u64, how: u32, narrow: u64| arrives(MESSAGE_CALL, &[9, message, 0, 0, 0, how.into(), narrow]);
-        let sent = |wide, result| Some(vec![Value, Value, Value, wide, result, Value, Value]);
+        let sent = |wide, result| Some(vec![Value, Value, Value, wide, result, Value, Value, Value]);
         assert_eq!(send(WM_SETTEXT, MESSAGE_CALL_SEND_MESSAGE, 0), sent(Text, Value));
         assert_eq!(send(WM_SETTEXT, MESSAGE_CALL_SEND_MESSAGE, 1), sent(NarrowText, Value));
         assert_eq!(send(WM_GETTEXT, MESSAGE_CALL_SEND_MESSAGE_TIMEOUT, 0), sent(OutUnits(2), Both(16)));
         // 不等答案的：没有指针的才行
         assert_eq!(send(0x8001, MESSAGE_CALL_SEND_NOTIFY, 0), sent(Value, Value));
         assert_eq!(send(WM_SETTEXT, MESSAGE_CALL_SEND_NOTIFY, 0), None);
+        // 不许跨进程发的（WM_CREATE），这边不交
+        assert_eq!(send(1, MESSAGE_CALL_SEND_MESSAGE, 0), None);
         assert_eq!(arrives(LIST, &[]).as_deref(), Some(LISTING_SHAPE));
         assert_eq!(arrives(REGISTER, &[]).as_deref(), Some(NAMED_SHAPE));
         assert_eq!(
@@ -490,5 +585,21 @@ mod tests {
         assert_eq!(arrives("NtUserSetWindowLongPtr", &[9, GWLP_WNDPROC as u32 as u64]), None);
         assert_eq!(arrives("NtUserCallHwnd", &[9, 0xffff]), None);
         assert_eq!(arrives("NtUserRedrawWindow", &[9, 0, 0x44]), None);
+    }
+
+    /// 等答案的照消息搬，不等的（SendNotifyMessage）回来时那边还没做，带指针的一样也不搬；SendMessageTimeout 的结果要写回
+    #[test]
+    fn pointers_only_go_with_messages_that_wait() {
+        use Kind::*;
+        const EM_GETSEL: u32 = 0xB0;
+        const LB_ADDSTRING: u32 = 0x180;
+        let shape = |message: u32, how: u32| send_shape(&[1, message.into(), 0, 0, 0, how.into(), 0, 1])[2..5].to_vec();
+        assert_eq!(shape(EM_GETSEL, MESSAGE_CALL_SEND_MESSAGE), [Both(4), Both(4), Value]);
+        assert_eq!(shape(LB_ADDSTRING, MESSAGE_CALL_SEND_MESSAGE_TIMEOUT), [Value, Text, Both(16)]);
+        assert_eq!(shape(EM_GETSEL, MESSAGE_CALL_SEND_NOTIFY), [Unmoved, Unmoved, Value]);
+        assert_eq!(shape(0x8001, MESSAGE_CALL_SEND_NOTIFY), [Value; 3]);
+        // 最后一格是 0：不存字的列表框，给的是数据
+        let data = [1, LB_ADDSTRING.into(), 0, 0x5000, 0, MESSAGE_CALL_SEND_MESSAGE.into(), 0, 0];
+        assert_eq!(send_shape(&data), [Value; 8]);
     }
 }
