@@ -64,6 +64,9 @@ fn click(button: Button, x: i32, y: i32) {
     }
 }
 
+/// 隔多久看一次 `in`
+const LOOK_EVERY: Duration = Duration::from_millis(40);
+
 /// 给了文件夹、不开窗口
 pub(crate) fn on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -81,24 +84,31 @@ pub(crate) fn start(answer: impl Fn(&str) -> Option<String> + Send + 'static) {
     // 子进程用的是同一个文件夹：它起来以前的命令不是给它的
     let before = if crate::child::is_child() { read(&folder) } else { None };
     let mut done = before.map_or(0, |text| text.matches('\n').count());
-    let _ = std::thread::Builder::new().name("keainie-stage".into()).spawn(move || {
-        loop {
-            // 不歇的话这条线程占满一个核（合并时丢过一次，tools/milestones/M9-vlc.sh 的「处理器」那一项抓得到）
-            std::thread::sleep(Duration::from_millis(40));
-            // 清空了重写的从头做
-            let Some(text) = read(&folder) else { continue };
-            // 最后一行没写完的（没有换行）等写完
-            let whole = &text[..text.rfind('\n').map_or(0, |at| at + 1)];
-            for line in whole.lines().skip(done) {
-                let Some(answer) = answer(line) else { continue };
+    let _ = std::thread::Builder::new().name("keainie-stage".into()).spawn(move || loop {
+        done = round(
+            || read(&folder),
+            done,
+            |line| {
+                let Some(answer) = answer(line) else { return };
                 let out = std::fs::OpenOptions::new().append(true).create(true).open(folder.join("out"));
                 if let Ok(mut out) = out {
                     let _ = writeln!(out, "> {line}\n{answer}.");
                 }
-            }
-            done = whole.lines().count();
-        }
+            },
+        );
     });
+}
+
+/// 看一眼 `in`：`read` 读它（读不出来答 None），前面 `done` 行做过了；答做到第几行。先歇一下再看，读不出来的也歇：
+/// 不歇的话每个带着台子的进程白占大半个核，拿它量的快慢、处理器占用都不准
+fn round(read: impl FnOnce() -> Option<String>, done: usize, mut one: impl FnMut(&str)) -> usize {
+    std::thread::sleep(LOOK_EVERY);
+    // 清空了重写的从头做
+    let Some(text) = read() else { return done };
+    // 最后一行没写完的（没有换行）等写完
+    let whole = &text[..text.rfind('\n').map_or(0, |at| at + 1)];
+    whole.lines().skip(done).for_each(&mut one);
+    whole.lines().count()
 }
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
@@ -226,5 +236,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             ..screen
         });
         crate::cocoa::bmp(width, height, &out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_look_rests_and_does_only_the_new_whole_lines() {
+        let started = std::time::Instant::now();
+        let mut did = Vec::new();
+        let mut look =
+            |text: Option<&str>, done| round(|| text.map(Into::into), done, |line| did.push(line.to_owned()));
+        assert_eq!(look(Some("a\nb\nc"), 0), 2, "没写完的一行等写完");
+        assert_eq!(look(None, 2), 2, "读不出来不算清空");
+        assert_eq!(look(Some("a\nb\ncd\n"), 2), 3);
+        assert_eq!(look(Some(""), 3), 0, "清空了从头做");
+        assert_eq!(did, ["a", "b", "cd"]);
+        assert!(started.elapsed() >= 4 * LOOK_EVERY, "每看一次都歇，读不出来的也歇");
     }
 }

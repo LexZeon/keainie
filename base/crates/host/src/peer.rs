@@ -1000,9 +1000,17 @@ mod tests {
         fn peb(&self) -> u64 {
             0x1234_5678_9000
         }
+        fn token(&self) -> Vec<u8> {
+            Vec::new()
+        }
         fn run(&self, _: &str, _: Parcel, _: Option<Opened<Object<Mac>>>) -> Outcome {
             Status::NOT_IMPLEMENTED.into()
         }
+        fn look(&self, _: u32, _: bool) -> Option<View> {
+            None
+        }
+        fn read_picture(&self, _: u32, _: Rect, _: &mut [u32]) {}
+        fn write_picture(&self, _: u32, _: Rect, _: &[Rect], _: &[u32]) {}
     }
     /// 这个进程开始听
     fn listening() -> Arc<Nobody> {
