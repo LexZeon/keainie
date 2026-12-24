@@ -855,6 +855,8 @@ impl<'p> Thread<'p> {
 
     /// 参数从 `at` 起的这次系统调用回去时先绕到 keainie_base_queued：换掉入口压的返回地址，原来的放在留给被调的函数存第一个参数的
     /// 那一格（答完了，参数不再用）
+    #[cold]
+    #[inline(never)]
     fn before_queued(&self, at: u64) {
         // 安全：两格都在程序的栈上（entry.rs），归这次系统调用用
         unsafe {
@@ -894,6 +896,8 @@ impl<'p> Thread<'p> {
     ///
     /// 和真 Windows 一样是从系统调用回去时才跑：Mac 这一侧一层也不留，函数抛异常、`longjmp` 跳到哪去都行，不用谁来收拾。
     /// `outer` 是这次系统调用外面那一次（[`CALL`]）。在 Mac 这一侧、什么也没拿着的时候叫
+    #[cold]
+    #[inline(never)]
     fn run_queued(&self, back: Context, outer: Call) -> ! {
         // 这次系统调用换过来的栈不再换回去：程序那一侧的栈顶还成换以前的（keainie_base_switch 压在最上面）。
         // 要在摆那一整块以前，会盖掉
