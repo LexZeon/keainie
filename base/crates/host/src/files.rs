@@ -551,7 +551,7 @@ pub fn wrap_inherited(fd: OwnedFd, passed: Passed, access: u32) -> io::Result<Fi
     }
     let stat = stat_of(&fd)?;
     let deletes = access & DELETE != 0;
-    let name = passed.link.and_then(|id| path_by_id(fd.as_raw_fd(), id));
+    let name = passed.link.and_then(|id| path_by_id(fd.as_raw_fd(), id).ok());
     let name = name.or_else(|| fd_path(fd.as_raw_fd()).ok().filter(|_| deletes));
     let known = Known {
         stat,
@@ -625,7 +625,7 @@ fn register(id: (u64, u64), kept: Kept, nlink: u64) -> usize {
 /// 这个 fd 现在在 Mac 上叫什么（`man fcntl` 的 F_GETPATH）。文件有几个名字时答的是最近查过的那个，
 /// 不一定是经它开的（量过：开 x、查一次 y，就一直答 y）；名字被删了、换掉了的，还答原来的路径，那上面可能是后来的文件。
 /// 所以要按路径动手的用 [`MacFile::where_is`]，见 [`MacFile::mac_path`]
-fn fd_path(fd: libc::c_int) -> Result<std::path::PathBuf, Status> {
+pub(crate) fn fd_path(fd: libc::c_int) -> Result<std::path::PathBuf, Status> {
     use std::os::unix::ffi::OsStrExt;
     let mut path = vec![0u8; libc::PATH_MAX as usize];
     // 安全：fd 是打开的，F_GETPATH 要的是 MAXPATHLEN 那么大的地方
@@ -654,8 +654,9 @@ fn link_id(path: &std::path::Path) -> Option<u64> {
     (done == 0 && whole).then(|| u64::from_ne_bytes(std::array::from_fn(|i| out[4 + i])))
 }
 
-/// 和 `fd` 同一个卷上，号是 `id` 的（inode，或者 [`link_id`]）现在在哪（`man 2 fsgetpath`，公开的）。没有了的、不会答的卷是 None
-fn path_by_id(fd: RawFd, id: u64) -> Option<std::path::PathBuf> {
+/// 和 `fd` 同一个卷上，号是 `id` 的（inode，或者 [`link_id`]）现在在哪（`man 2 fsgetpath`，公开的）；给 inode 的硬链接答其中一个名字。
+/// 已经删掉的是 ENOENT（量过，还开着也是），不会答的卷是别的错
+pub(crate) fn path_by_id(fd: RawFd, id: u64) -> io::Result<std::path::PathBuf> {
     use std::os::unix::ffi::OsStrExt;
     extern "C" {
         fn fsgetpath(into: *mut libc::c_char, size: usize, fsid: *mut libc::fsid_t, id: u64) -> isize;
@@ -665,13 +666,16 @@ fn path_by_id(fd: RawFd, id: u64) -> Option<std::path::PathBuf> {
     let len = unsafe {
         let mut fs: libc::statfs = std::mem::zeroed();
         if libc::fstatfs(fd, &mut fs) != 0 {
-            return None;
+            return Err(io::Error::last_os_error());
         }
         fsgetpath(path.as_mut_ptr().cast(), path.len(), &mut fs.f_fsid, id)
     };
+    if len <= 0 {
+        return Err(io::Error::last_os_error());
+    }
     // 长度连着最后的 0
-    let len = usize::try_from(len).ok()?.checked_sub(1)?;
-    Some(std::ffi::OsStr::from_bytes(path.get(..len)?).into())
+    let path = path.get(..len as usize - 1).ok_or(io::ErrorKind::InvalidData)?;
+    Ok(std::ffi::OsStr::from_bytes(path).into())
 }
 
 /// `path` 上现在的是哪个（设备号、inode）；是符号链接的看链接自己
@@ -688,7 +692,7 @@ pub(crate) fn any_name(fd: RawFd) -> Option<std::path::PathBuf> {
         (libc::fstat(fd, &mut stat) == 0).then_some((stat.st_dev as u64, stat.st_ino))
     }?;
     let mine = |path: &std::path::PathBuf| identity_at(path) == Some(id);
-    fd_path(fd).ok().filter(mine).or_else(|| path_by_id(fd, id.1).filter(mine))
+    fd_path(fd).ok().filter(mine).or_else(|| path_by_id(fd, id.1).ok().filter(mine))
 }
 
 fn wrap_with(
@@ -1250,7 +1254,7 @@ fn ignores_case(folder: &std::path::Path) -> bool {
 }
 
 /// 两个名字是不是同一个：不分大小写
-fn same_name(a: &str, b: &str) -> bool {
+pub(crate) fn same_name(a: &str, b: &str) -> bool {
     a.to_uppercase() == b.to_uppercase()
 }
 
@@ -1427,6 +1431,7 @@ pub fn make(
         .into();
     // 带上程序给的属性（ADR 0251）：只读的先建好、打开了再去掉写权限，这个打开照样能写
     crate::winmeta::set_new(fd.as_raw_fd(), attributes)?;
+    crate::watch::made(fd.as_raw_fd());
     // 刚建的也记上共享方式：之后再开的要和它比（别的进程刚好同时开了它才会不让，那时建好的文件留着）
     let stat = stat_of(&fd).map_err(mac_error)?;
     let sharing =
@@ -1940,8 +1945,8 @@ impl MacFile {
             return Some(kept.name.clone());
         }
         let moved = match kept.anchor? {
-            Anchor::Link(id) => path_by_id(self.raw(), id)?,
-            Anchor::Folder(id) => path_by_id(self.raw(), id)?.join(kept.name.file_name()?),
+            Anchor::Link(id) => path_by_id(self.raw(), id).ok()?,
+            Anchor::Folder(id) => path_by_id(self.raw(), id).ok()?.join(kept.name.file_name()?),
         };
         Some(moved).filter(mine)
     }

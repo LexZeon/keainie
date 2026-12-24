@@ -24,6 +24,26 @@ pub fn any_waiting() -> bool {
     WAITING.load(Ordering::Acquire) > 0
 }
 
+/// 挂着的一个，不走 [`Request`] 的也这样算（[`crate::watch`]）：建的时候加，丢掉就减
+#[derive(Debug)]
+pub struct Waiting(());
+
+impl Waiting {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Waiting {
+        WAITING.fetch_add(1, Ordering::AcqRel);
+        Waiting(())
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        WAITING.fetch_sub(1, Ordering::AcqRel);
+        // 只剩一条线程在等的，重新判断还有没有人能触发
+        base_nt::wait::changed();
+    }
+}
+
 /// 一次请求做完以后要告诉谁
 #[derive(Debug)]
 pub struct Request {

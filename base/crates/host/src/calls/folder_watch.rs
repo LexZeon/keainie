@@ -43,7 +43,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let room = if buffer == 0 { 0 } else { length as usize };
         let Some(watch) = file.storage().watch(filter, subtree, room) else {
             self.not_done("NtNotifyChangeDirectoryFile", filter, Some("Mac 不让盯这个文件夹"));
-            return Err(Status::NOT_IMPLEMENTED);
+            return Err(Status::INSUFFICIENT_RESOURCES);
         };
         // 同步打开的要等到变了才回来（Window/watch_sync）。借来的 kernelbase 的 FindFirstChangeNotificationW 是同步打开、不给地方、
         // 不给事件，指望马上答 PENDING 再等文件的句柄：这一种不等
@@ -75,6 +75,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             file: Arc::downgrade(&file),
             thread: me.map_or(0, |thread| thread.id()),
             told: synchronous.then_some(told),
+            waiting: crate::request::Waiting::new(),
         };
         if let Err(status) = watch.ask(request) {
             file.set_busy(false);
