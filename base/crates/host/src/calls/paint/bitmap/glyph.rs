@@ -83,9 +83,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let laid = chosen.layout(&[code], indices);
             let width = self.widths(&dc, &laid).first().copied().unwrap_or(0);
             let ink = laid.first().filter(|l| l.1 != 0 || l.2 != 0).and_then(|&(which, glyph, _)| {
-                let picked = chosen.picked(which);
-                let steps = picked.outline(glyph)?;
-                let m = picked.metrics(glyph, &steps, &Matrix::SAME);
+                let m = chosen
+                    .picked(which)
+                    .shape(glyph, &Matrix::SAME, outline::GGO_METRICS)?
+                    .metrics(outline::GGO_METRICS);
                 Some((m.left, m.width))
             });
             let (a, b) = ink.unwrap_or((0, width.max(0)));
@@ -124,32 +125,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if glyph >= picked.face.glyphs {
             return FAILED;
         }
-        let Some(steps) = picked.outline(glyph) else { return FAILED };
-        let steps = outline::transform(&steps, &matrix);
-        let metrics = picked.metrics(glyph, &steps, &matrix);
-        let needed = match format {
-            outline::GGO_METRICS => metrics.answer(),
-            _ => match outline::bytes_needed(&steps, &metrics, format).map(u32::try_from) {
-                Some(Ok(needed)) => needed,
-                _ => return FAILED,
-            },
-        };
+        let Some(shape) = picked.shape(glyph, &matrix, asked) else { return FAILED };
+        let full = shape.metrics(format);
+        let Some(needed) = shape.needed(format, &full) else { return FAILED };
         let (size, buffer) = (a.get(4) as u32, a.get(5));
-        if format != outline::GGO_METRICS && size != 0 && buffer != 0 && needed != 0 {
+        if format != outline::GGO_METRICS && size != 0 && buffer != 0 {
             if size < needed {
                 return FAILED;
             }
-            let data = match format {
-                outline::GGO_NATIVE | outline::GGO_BEZIER => {
-                    Some(outline::polygons(&steps, format == outline::GGO_BEZIER))
-                }
-                _ => outline::bitmap(&steps, &metrics, format, picked.sized.bold),
-            };
-            if !data.is_some_and(|d| self.memory.write(buffer, &d)) {
+            if !shape.data(format, &full).is_some_and(|d| d.is_empty() || self.memory.write(buffer, &d)) {
                 return FAILED;
             }
         }
-        if a.get(3) != 0 && !self.memory.write(a.get(3), &metrics.to_bytes()) {
+        if a.get(3) != 0 && !self.memory.write(a.get(3), &shape.shown(format, full).to_bytes()) {
             return FAILED;
         }
         Status(needed)

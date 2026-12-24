@@ -29,6 +29,7 @@ pub mod file;
 pub mod font;
 pub mod gdi;
 pub mod handles;
+pub mod hint;
 pub mod hook;
 pub mod hotkey;
 pub mod hover;

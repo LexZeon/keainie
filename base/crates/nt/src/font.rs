@@ -15,6 +15,9 @@
 //!
 //! 字形怎么画（Mac 的 CoreText）在 host；这里只管数，所以在 arm64 上就能测。
 
+use crate::hint::{Look, Size};
+use crate::outline::{self, Fit, Matrix};
+
 /// LOGFONTW 多少字节（64 位、32 位程序一样）
 pub const LOGFONT_SIZE: usize = 92;
 /// TEXTMETRICW 多少字节：11 个 LONG、4 个 WCHAR、5 个 BYTE，对齐到 4
@@ -459,7 +462,11 @@ pub struct Face {
     /// hdmx：每个字号一条，从 `hdmx_data` 第几个字节起
     hdmx: Vec<(u8, usize)>,
     hdmx_data: Vec<u8>,
+    /// LTSH：每个字形从多大的字号起字宽就是照比例放大的
+    linear: Vec<u8>,
     advances: Vec<u16>,
+    /// `head` 的标志说字形的程序会改字宽（位 4）
+    moves_advance: bool,
     pub glyphs: u16,
     pub cmap: Cmap,
 }
@@ -563,11 +570,19 @@ impl Face {
                 o(28).map(|v| i32::from(v as i16)).unwrap_or(units / 4),
             ),
             advances,
+            moves_advance: u16_at(&head, 16)? & 1 << 4 != 0,
             glyphs,
             ..Face::default()
         };
         if let Some(v) = table(b"VDMX") {
             face.vdmx = vdmx(&v);
+        }
+        // 文档「LTSH」：版本、几个字形，后面一个字形一个字节；个数和 maxp 对不上的不用
+        if let Some(mut t) =
+            table(b"LTSH").filter(|t| u16_at(t, 2) == Some(glyphs) && t.len() >= 4 + usize::from(glyphs))
+        {
+            t.drain(..4);
+            face.linear = t;
         }
         if let Some(h) = table(b"hdmx") {
             let records = usize::from(u16_at(&h, 2).unwrap_or(0));
@@ -672,18 +687,96 @@ impl Face {
         self.cmap.glyph(c)
     }
 
-    /// 字形 `glyph` 在 `sized` 下多宽（像素）
+    /// `hdmx` 里这个字号的那一条从第几个字节起
+    fn recorded(&self, sized: &Sized) -> Option<usize> {
+        let ppem = u8::try_from(sized.ppem).ok().filter(|_| sized.width == 0)?;
+        self.hdmx.iter().find(|h| h.0 == ppem).map(|h| h.1)
+    }
+
+    /// 字宽要不要跑字形的微调程序才知道（[`crate::hint`]）：字体自己说程序会改字宽，`hdmx` 里又没记这个字号的。没说的，程序改了
+    /// 真 Windows 也不认，照 `hmtx` 的（自己造的字体，`head` 的标志各写一种问的）。lfWidth 给了的也照 `hmtx`
+    pub fn asks_program(&self, sized: &Sized) -> bool {
+        self.truetype && self.moves_advance && sized.width == 0 && self.recorded(sized).is_none()
+    }
+
+    /// 字形 `glyph` 到了这个字号就照比例放大（LTSH 表），微调过的宽不算：真 Windows 八个自带字体、30 个字号、94 个字，
+    /// 照不照它宽不一样的 2300 多个全照它。假的粗体照没加粗的字号查、照没变小的字号放大（Webdings 2048 像素的 g 答 2049）
+    pub fn is_linear(&self, sized: &Sized, glyph: u16) -> bool {
+        self.linear.get(usize::from(glyph)).is_some_and(|&from| sized.ppem >= i32::from(from))
+    }
+
+    /// 字形 `glyph` 的宽，字体单位
+    pub fn units_wide(&self, glyph: u16) -> u16 {
+        self.advances.get(usize::from(glyph)).or(self.advances.last()).copied().unwrap_or(0)
+    }
+
+    /// lfWidth 给了的时候一个字体单位横着多少像素：16.16 的定点（真 Windows：照这个舍入，两个字体、100 种 lfWidth 和字高的
+    /// 19200 个字宽一个不差；直接照 lfWidth ÷ 平均宽算有 124 个差 1）
+    fn across(&self, sized: &Sized) -> i64 {
+        let average = i64::from(self.average.max(1));
+        ((i64::from(sized.width) << 17) + average).div_euclid(average * 2)
+    }
+
+    /// 要的样子照什么微调、调完再怎么变：`matrix` 是程序给的，`format` 是 GetGlyphOutlineW 的（带着 GGO_UNHINTED）
+    pub fn fit(&self, sized: &Sized, matrix: &Matrix, format: u32) -> Fit {
+        /// 假的粗体每大这么多像素再加粗一个像素
+        const THICKER: i32 = 50;
+        let units = self.units.max(1);
+        let down = ((i64::from(sized.ppem) << 17) + i64::from(units)).div_euclid(i64::from(units) * 2);
+        let across = if sized.width > 0 { self.across(sized) } else { down };
+        // 一个字体单位多少像素，四个数都落在 16.16 的定点上（真 Windows：转 30 度的轮廓照没落过的算，点差 1/64）
+        let grid = |one: i64, by: f64| (one as f64 * by + 0.5).floor();
+        let (across, down) =
+            ([grid(across, matrix.a), grid(across, matrix.b)], [grid(down, matrix.c), grid(down, matrix.d)]);
+        let all = Matrix { a: across[0], b: across[1], c: down[0], d: down[1] };
+        let ((x, y), rest) = all.split((f64::from(units) / 65536.0, f64::from(units) / 65536.0));
+        let whole = |v: f64| (v + 0.5).floor().clamp(1.0, 32767.0) as i32;
+        let mut ppem = (whole(x), whole(y));
+        let stretched = x != y;
+        let format = format & !outline::GGO_GLYPH_INDEX;
+        // GGO_UNHINTED 真 Windows 只在要轮廓的时候管，要点阵、只要框的照样微调
+        let plain = matches!(format & !outline::GGO_UNHINTED, outline::GGO_NATIVE | outline::GGO_BEZIER);
+        let plain = plain && format & outline::GGO_UNHINTED != 0;
+        let look = match format & !outline::GGO_UNHINTED {
+            outline::GGO_GRAY2_BITMAP | outline::GGO_GRAY4_BITMAP | outline::GGO_GRAY8_BITMAP => Look::Gray,
+            _ => Look::Mono,
+        };
+        // 51 像素起照小 1 的字号微调，再往上、往右多加 1；101 起再多 1（真 Windows，24 到 156 像素、两个字体、25 个字形的字宽都对）
+        let more = if sized.bold { (ppem.0.max(ppem.1) - 1) / THICKER } else { 0 };
+        ppem = ((ppem.0 - more).max(1), (ppem.1 - more).max(1));
+        // 斜是在放大以前加的：横着拉窄了的，斜得也少
+        let lean = if sized.slant { Matrix { c: outline::SLANT * x / y, ..Matrix::SAME } } else { Matrix::SAME };
+        Fit {
+            size: Size { ppem, stretched, rotated: !rest.is_square(), look },
+            plain,
+            rest: lean.then(&rest),
+            tuned_advance: !stretched && rest == Matrix::SAME,
+            across: x / f64::from(units),
+            bold: if sized.bold { (more + 1, more) } else { (0, 0) },
+            lines: self.reach(sized, matrix.c.abs().max(matrix.d.abs())),
+        }
+    }
+
+    /// 基线往上、往下多高，没取整的；`times` 是程序又竖着放大了多少（[`crate::outline::Matrix::split`]）
+    fn reach(&self, sized: &Sized, times: f64) -> (f64, f64) {
+        let units = f64::from(self.units.max(1));
+        let exact = |v: i32| f64::from(v) * f64::from(sized.ppem) / units;
+        let (up, down) = (exact(self.win_ascent), exact(self.win_descent));
+        // VDMX 另说了的照它
+        let same = (up + 0.5).floor() as i32 == sized.ascent && (down + 0.5).floor() as i32 == sized.descent;
+        let (up, down) = if same { (up, down) } else { (sized.ascent.into(), sized.descent.into()) };
+        (up * times, down * times)
+    }
+
+    /// 字形 `glyph` 在 `sized` 下多宽（像素），不管微调程序（[`Self::asks_program`]）
     pub fn advance(&self, sized: &Sized, glyph: u16) -> i32 {
         let g = usize::from(glyph);
-        let units = self.advances.get(g).or(self.advances.last()).copied().unwrap_or(0);
+        let units = self.units_wide(glyph);
         if sized.width > 0 {
-            return scale(i32::from(units), sized.width, self.average) + i32::from(sized.bold);
+            let wide = (i64::from(units) * self.across(sized) + (1 << 15)) >> 16;
+            return i32::try_from(wide).unwrap_or(i32::MAX - 1) + i32::from(sized.bold);
         }
-        let from_table = u8::try_from(sized.ppem)
-            .ok()
-            .and_then(|p| self.hdmx.iter().find(|h| h.0 == p))
-            .and_then(|&(_, at)| self.hdmx_data.get(at + g))
-            .map(|&w| i32::from(w));
+        let from_table = self.recorded(sized).and_then(|at| self.hdmx_data.get(at + g)).map(|&w| i32::from(w));
         let width = from_table.unwrap_or_else(|| scale(i32::from(units), sized.ppem, self.units));
         width + i32::from(sized.bold)
     }
@@ -1196,15 +1289,19 @@ mod tests {
 
     const SUPPLEMENTAL: &str = "/System/Library/Fonts/Supplemental/";
 
-    /// 读 Mac 自带的字体文件（底座只在 Mac 上跑，测试也在 Mac 上跑）
-    fn face(file: &str) -> Face {
+    /// 读 Mac 自带的字体文件（底座只在 Mac 上跑，测试也在 Mac 上跑）：答取一张表的
+    fn tables(file: &str) -> impl Fn(&[u8; 4]) -> Option<Vec<u8>> + use<> {
         let data = std::fs::read(format!("{SUPPLEMENTAL}{file}")).expect("Mac 自带的字体");
         let mut read = |at: u64, n: usize| data.get(at as usize..at as usize + n).map(<[u8]>::to_vec);
         let directory = directories(&mut read).remove(0);
-        let mut table = |tag: &[u8; 4]| {
+        move |tag| {
             let (at, n) = directory.find(tag)?;
             data.get(at as usize..(at + n) as usize).map(<[u8]>::to_vec)
-        };
+        }
+    }
+
+    fn face(file: &str) -> Face {
+        let mut table = tables(file);
         let name = table(b"name").unwrap();
         let named = naming(&name, table(b"OS/2").as_deref(), table(b"head").as_deref()).unwrap();
         Face::parse(named.family, &mut table).unwrap()
@@ -1223,6 +1320,71 @@ mod tests {
     fn width(face: &Face, lf: &LogFont, text: &str) -> i32 {
         let s = face.size(lf);
         text.chars().map(|c| face.advance(&s, face.glyph(c as u32))).sum()
+    }
+
+    /// 每个字多宽，要跑微调程序的跑（host 的 `Picked::advance`）
+    fn tuned(file: &str, height: i32, weight: i32, text: &str) -> Vec<i32> {
+        let (face, mut table) = (face(file), tables(file));
+        let sized = face.size(&font(height, weight));
+        let program = crate::hint::Program::parse(&mut table).unwrap();
+        let strike = program.strike(face.fit(&sized, &Matrix::SAME, outline::GGO_METRICS).size).unwrap();
+        let glyf = table(b"glyf").unwrap();
+        let mut read = |at: u32, n: usize| glyf.get(at as usize..at as usize + n).map(<[u8]>::to_vec);
+        let mut one = |c: char| {
+            let g = face.glyph(c as u32);
+            if !face.asks_program(&sized) || face.is_linear(&sized, g) {
+                return face.advance(&sized, g);
+            }
+            program.glyph(&strike, g, &mut read).unwrap().pixels() + i32::from(sized.bold)
+        };
+        text.chars().map(&mut one).collect()
+    }
+
+    /// 字宽从三处来：`hdmx` 记着的（17）、LTSH 说到了这个字号就照比例的（45 的 C、D、H）、跑一遍微调程序的（26、45 的 b）。
+    /// 真 Windows 2025 的 GetCharWidth32W，照比例的数在注释里
+    #[test]
+    fn widths_come_from_three_places() {
+        assert_eq!(tuned("Arial.ttf", -17, 400, "GHMN"), [12, 11, 13, 11]); // 13 12 14 12
+        assert_eq!(tuned("Arial.ttf", -26, 400, "!IMWYb"), [8, 6, 21, 26, 16, 15]); // 7 7 22 25 17 14
+        assert_eq!(tuned("Arial.ttf", -45, 400, "CDHNRU"), [32; 6]); // 程序跑出来都是 33
+        assert_eq!(tuned("Times New Roman.ttf", -26, 400, "!\"':?A"), [8, 10, 4, 6, 11, 18]); // 9 11 5 7 12 19
+        assert_eq!(tuned("Times New Roman.ttf", -70, 400, "AVX"), [51; 3]); // 程序跑出来都是 50
+        assert_eq!(tuned("Tahoma.ttf", -26, 400, "hnu{}"), [15, 15, 15, 13, 13]); // 14 14 14 12 12
+                                                                                  // 9 像素（字高 12）的 Hello：Window/text_sizes_arial
+        assert_eq!(tuned("Arial.ttf", 12, 400, "Hello").iter().sum::<i32>(), 21); // 20
+                                                                                  // 假的粗体照没变小的字号放大：Window/outline_info_bold
+        assert_eq!(tuned("Webdings.ttf", -2048, 700, "\u{f067}"), [2049]);
+    }
+
+    /// 微调用多大的字号、调完再乘什么：假的粗体 51 像素起小 1；拉宽的、变了形的；GGO_UNHINTED 只在要轮廓的时候管
+    #[test]
+    fn sizes_to_tune_at() {
+        let face = face("Webdings.ttf");
+        let fit = |lf: &LogFont, m: &Matrix, format: u32| face.fit(&face.size(lf), m, format);
+        let plain = |ppem: (i32, i32)| Size { ppem, ..Size::default() };
+        let native = outline::GGO_NATIVE;
+        let f = fit(&font(-16, 400), &Matrix::SAME, native);
+        assert_eq!(
+            (f.size, f.rest, f.bold, f.tuned_advance, f.plain),
+            (plain((16, 16)), Matrix::SAME, (0, 0), true, false)
+        );
+        for (size, at, bold) in [(50, 50, (1, 0)), (51, 50, (2, 1)), (100, 99, (2, 1)), (101, 99, (3, 2))] {
+            let f = fit(&font(-size, 700), &Matrix::SAME, native);
+            assert_eq!((f.size.ppem, f.bold), ((at, at), bold), "{size} 像素");
+        }
+        let half = Matrix { a: 0.5, b: 0.0, c: 0.0, d: 0.5 };
+        let f = fit(&font(-16, 400), &half, outline::GGO_GRAY8_BITMAP);
+        assert_eq!((f.size, f.rest), (Size { look: Look::Gray, ..plain((8, 8)) }, Matrix::SAME));
+        let turn = Matrix { a: 0.8, b: 0.6, c: -0.6, d: 0.8 };
+        let f = fit(&font(-16, 400), &turn, native);
+        assert!(f.size.rotated && !f.tuned_advance && f.size.ppem == (13, 13));
+        // 拉窄的取整以后一样大，也记着不一样；假的斜体照拉窄的比例少斜
+        let narrow = LogFont { width: face.size(&font(-16, 400)).average - 1, italic: 1, ..font(-16, 400) };
+        let f = fit(&narrow, &Matrix::SAME, native);
+        assert!(f.size.stretched && !f.size.rotated && !f.tuned_advance);
+        assert!(f.size.ppem.0 < 16 && f.size.ppem.1 == 16 && f.rest.c < outline::SLANT && f.rest.c > 0.2);
+        let unhinted = |format: u32| fit(&font(-16, 400), &Matrix::SAME, format | outline::GGO_UNHINTED).plain;
+        assert_eq!([0, 1, 2, 3, 6, 0x82].map(unhinted), [false, false, true, true, false, true]);
     }
 
     #[test]
@@ -1332,7 +1494,7 @@ mod tests {
         assert_eq!(short(&font(0, 400)), [18, 15, 3, 2, 7, 43, 35]);
         assert_eq!(short(&font(-12, 400)), [15, 12, 3, 3, 5, 32, 29]);
         assert_eq!(short(&font(-24, 400)), [27, 21, 6, 3, 11, 64, 55]);
-        // 字号 9 hdmx 表里没有：真 Windows 的字宽是跑过 hinting 的（Hello 21），这里照比例是 20，只比度量
+        // 字号 9 hdmx 表里没有，字宽要跑微调程序（`widths_come_from_three_places`），这里只比度量
         assert_eq!(short(&font(12, 400))[..6], [12, 9, 3, 3, 4, 24]);
         assert_eq!(short(&font(24, 400)), [24, 19, 5, 3, 9, 56, 46]);
         assert_eq!(short(&font(72, 400)), [72, 58, 14, 8, 28, 171, 146]);
