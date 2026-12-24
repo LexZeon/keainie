@@ -29,7 +29,6 @@
  * 显示设备和显示配置（w_display.h，ADR 0296）：EnumDisplayDevicesW、GetDisplayConfigBufferSizes、QueryDisplayConfig、
  *   DisplayConfigGetDeviceInfo、D3DKMTOpenAdapterFromLuid、D3DKMTOpenAdapterFromGdiDisplayName。
  * 剪贴板（w_clipboard.h）：谁能打开、自动有的格式、说好要了才给的、主人没了、盯着的、别的程序放的；会先清空剪贴板。
- * 20 秒还没完就自己退出（卡在等别的进程答消息时，不拖住整个工作流）。
  * 200 秒还没完就自己退出（卡在等别的进程答消息时，不拖住整个工作流）。
  * 编译：answers.sh build-window <输出.exe> */
 #include <windows.h>
@@ -636,6 +635,7 @@ int main(void)
     probe_again();
     probe_send();
     probe_owner();
+    probe_threads();
     probe_seams();
     probe_kept();
     probe_menutall(); probe_menupress(); probe_menusub(); probe_menuroll(); probe_menumax();
@@ -700,7 +700,5 @@ second_half:
     probe_turned_source();
     probe_turned_more();
     printf("%s\tok\n", first ? "END" : "END_rest");
-    probe_threads();
-    printf("END\tok\n");
     return 0;
 }

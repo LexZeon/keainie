@@ -91,17 +91,29 @@ pub struct Letter {
     pub act: Option<Act>,
     /// 做一件事时最后发的那条消息：它答了，整件事也就答了（[`Letter::step`]）
     pub last_of: Option<Arc<Letter>>,
-    /// 请它摆的一批窗口里已经没了的（[`Letter::forget_window`]）
-    gone: Mutex<Vec<u32>>,
     /// 对面开始做过
     begun: AtomicBool,
     /// 对面不会再碰它了（[`Letter::is_over`]）
     over: AtomicBool,
+    inside: Mutex<Inside>,
+}
+
+/// 做的时候会变的，一把锁管着（一把 Mac 的锁头一回用要现开，几把的话动一次别的线程的窗口看得出慢）
+#[derive(Debug)]
+struct Inside {
+    state: State,
     /// 整件事答什么已经定了的（[`Letter::promise`]）
-    promised: Mutex<Option<i64>>,
+    promised: Option<i64>,
     /// 做的时候露出来的，请的那条线程自己画（[`Letter::leave_bare`]）
-    bare: Mutex<Vec<Vec<u32>>>,
-    state: Mutex<State>,
+    bare: Vec<Vec<u32>>,
+    /// 请它摆的一批窗口里已经没了的（[`Letter::forget_window`]）
+    gone: Vec<u32>,
+}
+
+impl Inside {
+    fn promised(&self) -> Option<Answer> {
+        self.promised.map(|answer| (answer, Vec::new()))
+    }
 }
 
 impl PartialEq for Letter {
@@ -123,7 +135,7 @@ impl Letter {
         how: How,
         from: u64,
     ) -> Letter {
-        let state = Mutex::new(State::Waiting);
+        let inside = Inside { state: State::Waiting, promised: None, bare: Vec::new(), gone: Vec::new() };
         Letter {
             hwnd,
             message,
@@ -135,12 +147,9 @@ impl Letter {
             from,
             act: None,
             last_of: None,
-            gone: Mutex::new(Vec::new()),
             begun: AtomicBool::new(false),
             over: AtomicBool::new(false),
-            promised: Mutex::new(None),
-            bare: Mutex::new(Vec::new()),
-            state,
+            inside: Mutex::new(inside),
         }
     }
 
@@ -153,42 +162,38 @@ impl Letter {
     /// ReplyMessage 只答眼前这一条，后面的照样发、照样做完才答请的人（`Window/thr_reply_moving`、`thr_reply_show`）；
     /// 是最后一条（`last`）的，请的人这时就走，拿到的是说定了的（[`Letter::promise`]；`thr_reply_moved`、`thr_last_*`）
     pub fn step(whole: &Arc<Letter>, hwnd: u32, message: u32, last: bool) -> Letter {
-        let step = Letter::new(hwnd, message, 0, 0, &[], false, How::Wait, whole.from);
-        step.start();
-        Letter { last_of: last.then(|| whole.clone()), ..step }
+        let mut step = Letter::new(hwnd, message, 0, 0, &[], false, How::Wait, whole.from);
+        step.inside.get_mut().unwrap_or_else(PoisonError::into_inner).state = State::Handling;
+        Letter { last_of: last.then(|| whole.clone()), begun: AtomicBool::new(true), ..step }
     }
 
     /// 从这里起，这件事不管后面怎么样都答 `answer`：最后一条消息先答了、线程没了，发的人拿到的都是它。真 Windows 上做这件事的
     /// 是请的那条线程，对面没了它照样有答案（`Window/thr_ends_*`）。None 是还没定
     pub fn promise(&self, answer: Option<i64>) {
-        *self.promised.lock().unwrap_or_else(PoisonError::into_inner) = answer;
+        self.inside().promised = answer;
     }
 
     /// 替别的线程动了一个子窗口，父窗口、兄弟窗口露出来了（`list`）。真 Windows 上动手的是请的那条线程，当场画的是它自己的窗口
     /// （`Window/thr_uncover_far_hide`），留给它画
     pub fn leave_bare(&self, list: Vec<u32>) {
-        self.bare.lock().unwrap_or_else(PoisonError::into_inner).push(list);
+        self.inside().bare.push(list);
     }
 
     /// 留下来要请的那条线程自己画的（[`Letter::leave_bare`]）
     pub fn take_bare(&self) -> Vec<Vec<u32>> {
-        std::mem::take(&mut *self.bare.lock().unwrap_or_else(PoisonError::into_inner))
+        std::mem::take(&mut self.inside().bare)
     }
 
-    fn promised(&self) -> Option<Answer> {
-        self.promised.lock().unwrap_or_else(PoisonError::into_inner).map(|answer| (answer, Vec::new()))
-    }
-
-    fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    fn inside(&self) -> MutexGuard<'_, Inside> {
+        self.inside.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// 对面开始做；发的人已经不等了的答 false，不做
     pub fn start(&self) -> bool {
-        let mut state = self.state();
-        let fresh = *state == State::Waiting;
+        let mut inside = self.inside();
+        let fresh = inside.state == State::Waiting;
         if fresh {
-            *state = State::Handling;
+            inside.state = State::Handling;
             self.begun.store(true, Ordering::Relaxed);
         } else {
             self.over.store(true, Ordering::Relaxed);
@@ -208,26 +213,27 @@ impl Letter {
 
     /// 答了（窗口过程返回了，或者 ReplyMessage）。只有头一次算，答 true；已经答过、没人等的答 false
     pub fn answer(&self, answer: Answer) -> bool {
-        let first = self.finish(State::Answered(answer));
+        let first = self.finish(|_| State::Answered(answer));
         if let (true, Some(whole)) = (first, &self.last_of) {
-            whole.answer(whole.promised().unwrap_or_default());
+            whole.finish(|whole| State::Answered(whole.promised().unwrap_or_default()));
         }
         first
     }
 
     /// 没人会答了；答案已经说定的（[`Letter::promise`]）照它答
     pub fn lose(&self) -> bool {
-        self.finish(self.promised().map_or(State::Lost, State::Answered))
+        self.finish(|inside| inside.promised().map_or(State::Lost, State::Answered))
     }
 
-    fn finish(&self, end: State) -> bool {
-        let mut state = self.state();
+    fn finish(&self, end: impl FnOnce(&Inside) -> State) -> bool {
+        let mut inside = self.inside();
+        let end = end(&inside);
         if end != State::GivenUp {
             self.over.store(true, Ordering::Relaxed);
         }
-        let open = matches!(*state, State::Waiting | State::Handling);
+        let open = matches!(inside.state, State::Waiting | State::Handling);
         if open {
-            *state = end;
+            inside.state = end;
         }
         open
     }
@@ -237,9 +243,9 @@ impl Letter {
     pub fn forget_window(&self, hwnd: u32) -> bool {
         let lost = match &self.act {
             Some(Act::Place(list, _)) => {
-                let mut gone = self.gone.lock().unwrap_or_else(PoisonError::into_inner);
-                gone.push(hwnd);
-                list.iter().all(|p| gone.contains(&(p.hwnd as u32)))
+                let mut inside = self.inside();
+                inside.gone.push(hwnd);
+                list.iter().all(|p| inside.gone.contains(&(p.hwnd as u32)))
             }
             _ => self.hwnd == hwnd,
         };
@@ -248,13 +254,12 @@ impl Letter {
 
     /// 发的人不等了
     pub fn give_up(&self) {
-        self.finish(State::GivenUp);
+        self.finish(|_| State::GivenUp);
     }
 
     /// 等的人来看：答了的把答案拿走
     pub fn outcome(&self) -> Outcome {
-        let mut state = self.state();
-        match &mut *state {
+        match &mut self.inside().state {
             State::Answered((result, back)) => Outcome::Answered((*result, std::mem::take(back))),
             State::Lost | State::GivenUp => Outcome::Lost,
             State::Waiting | State::Handling => Outcome::Pending,
@@ -268,7 +273,7 @@ impl Letter {
             How::Notify => ISMEX_NOTIFY,
             How::Callback { .. } => ISMEX_CALLBACK,
         };
-        let replied = !matches!(*self.state(), State::Waiting | State::Handling);
+        let replied = !matches!(self.inside().state, State::Waiting | State::Handling);
         how | if replied { ISMEX_REPLIED } else { 0 }
     }
 }

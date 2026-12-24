@@ -141,15 +141,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (style, ex_style, parent) = self.windows.with(u64::from(hwnd), |w| (w.style, w.ex_style, w.parent))?;
         let seen = style & WS_VISIBLE != 0;
         let answer = match act {
-            Act::Place(..) => 0,
+            Act::Place(..) | Act::Parented(_) => 0,
             Act::Show(_) if seen => WAS_VISIBLE,
             Act::Show(_) => 0,
             Act::Style(ex, _) => [style, ex_style][usize::from(*ex)],
             Act::Parent(_) if seen => return None,
             Act::Parent(_) if parent == 0 => DESKTOP,
             Act::Parent(_) => parent,
-            // 早换好了，答什么都不看（[`Calls::set_parent`]）
-            Act::Parented(_) => 0,
         };
         Some(answer.into())
     }
@@ -287,6 +285,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let answer = self.run_procedure(hwnd, message, wparam, lparam, packed, ansi);
         self.with_queue_left(|queue| queue.end());
         ACTING.set(Some(Acting { whole, last: false, more }));
+        if !step.is_over() {
+            return answer;
+        }
         let Outcome::Answered((replied, _)) = step.outcome() else { return answer };
         self.show_receive_flags();
         answer.map(|_| (replied, packed.to_vec()))
@@ -443,17 +444,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let _ = self.reply(letter, Some((0, Vec::new())));
     }
 
-    /// 在自己的线程上做一封别的线程发来的（取消息时，[`Calls::run_events`]）。`leaves`：这回取消息，换前台的事留着不做
+    /// 在自己的线程上做一封别的线程发来的（取消息时，[`Calls::run_events`]）。`leaves`：这回取消息，换前台的事留着不做。
+    /// 开头、收尾各只拿一次队列的锁：发的那条线程这时也在拿它，多拿几次就常常撞上、一撞就要睡一觉
     pub(super) fn handle(&self, letter: Arc<Letter>, leaves: bool) {
-        {
+        let flags = {
             let mut queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
             // 发的人已经不等了的不做
             if !letter.start() {
                 return;
             }
             Self::own_queue(&mut queues).begin(letter.clone());
-        }
-        self.show_receive_flags();
+            letter.flags()
+        };
+        self.write_receive_flags(flags);
         // 自己正替别人做到一半（等别的线程答），又来了一封：里面的不算那件事的
         let acting = letter.act.is_some().then(|| Acting { whole: letter.clone(), last: false, more: 0 });
         let outer = ACTING.replace(acting);
@@ -465,15 +468,37 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
         };
         ACTING.set(outer);
-        self.with_queue_left(|queue| queue.end());
-        self.show_receive_flags();
-        self.reply(&letter, answer);
+        let mut queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
+        // 窗口过程把自己这条线程结束了的，队列已经收了（[`Calls::with_queue_left`]）
+        let flags = queues.get_mut(&Self::thread_id()).map_or(letter::ISMEX_NOSEND, |queue| {
+            queue.end();
+            Self::receive_flags(queue)
+        });
+        let first = Self::settle_letter(&mut queues, &letter, answer);
+        drop(queues);
+        self.write_receive_flags(flags);
+        if first {
+            self.notify_queues();
+        }
     }
 
     /// 答一封信：叫醒等着的，或者让发的那条线程去调它的回调。已经答过的答 false
     fn reply(&self, letter: &Letter, answer: Option<Answer>) -> bool {
+        let first =
+            Self::settle_letter(&mut self.queues.lock().unwrap_or_else(PoisonError::into_inner), letter, answer);
+        if first {
+            self.notify_queues();
+        }
+        first
+    }
+
+    /// [`Calls::reply`] 拿着队列的锁做的那一半；答 true 的，放了锁要叫醒等着的
+    fn settle_letter(
+        queues: &mut std::collections::HashMap<u64, Queue>,
+        letter: &Letter,
+        answer: Option<Answer>,
+    ) -> bool {
         let result = answer.as_ref().map(|(result, _)| *result);
-        let mut queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
         let first = match answer {
             Some(answer) => letter.answer(answer),
             None => letter.lose(),
@@ -484,20 +509,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 queue.push_event(Event::Replied { callback, hwnd, message, data, result });
             }
         }
-        drop(queues);
-        if first {
-            self.notify_queues();
-        }
         first
     }
 
     /// 正在做的那封信写进 TEB，user32 的 InSendMessageEx 直接读
     fn show_receive_flags(&self) {
+        let flags = {
+            let queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
+            queues.get(&Self::thread_id()).map_or(letter::ISMEX_NOSEND, Self::receive_flags)
+        };
+        self.write_receive_flags(flags);
+    }
+
+    fn receive_flags(queue: &Queue) -> u32 {
+        queue.current().map_or(letter::ISMEX_NOSEND, |letter| letter.flags())
+    }
+
+    fn write_receive_flags(&self, flags: u32) {
         use crate::wine::{CLIENT_INFO_RECEIVE_FLAGS, TEB_WIN32_CLIENT_INFO};
-        let queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
-        let flags =
-            queues.get(&Self::thread_id()).and_then(|q| q.current()).map_or(letter::ISMEX_NOSEND, |l| l.flags());
-        drop(queues);
         if let Some(teb) = base_nt::thread::Thread::current().map(|t| t.teb()).filter(|&teb| teb != 0) {
             self.memory.write(teb + TEB_WIN32_CLIENT_INFO + CLIENT_INFO_RECEIVE_FLAGS, &flags.to_le_bytes());
         }

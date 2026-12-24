@@ -4401,22 +4401,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let now = self.queue_now();
             let instant = std::time::Instant::now();
             let expired = until.is_some_and(|until| instant >= until);
-            let (ready, next_due) = self.with_own_queue(|queue| {
-                queue.tick(now);
-                if std::mem::take(&mut first) {
-                    queue.looked(now.at, look);
-                }
-                let ready = queue.wakes(mask, flags & MWMO_INPUTAVAILABLE != 0);
-                if ready || expired {
-                    queue.wake(now.at);
-                } else {
-                    queue.sleep(look);
-                }
-                (ready, queue.next_due())
-            });
+            let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let queue = Self::own_queue(&mut queues);
+            queue.tick(now);
+            let ready = queue.wakes(mask, flags & MWMO_INPUTAVAILABLE != 0);
+            if std::mem::take(&mut first) {
+                queue.looked(now.at, look);
+            } else if ready || expired {
+                queue.wake(now.at);
+            }
             if ready {
                 return Status(count);
             }
+            if !expired {
+                queue.sleep(look);
+            }
+            let next_due = queue.next_due();
+            drop(queues);
             self.idle.reach();
             if expired {
                 return Status(WAIT_TIMEOUT);
