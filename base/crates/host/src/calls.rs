@@ -7966,7 +7966,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     wait::wait_for_change_on(seen, Some(due), keys);
                 }
                 // 子进程还在的话，它结束时会触发（ADR 0211）
-                Wait::Forever if nobody_can_signal(seen) => {
+                Wait::Forever if nobody_can_signal(seen) && !wait::from_elsewhere(&self.handles, object) => {
                     if crate::verbose() {
                         eprintln!(
                             "底座：NtWaitForSingleObject 要一直等一个没触发的东西，只剩这一条线程，没有谁能触发它"
@@ -8021,7 +8021,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     wait::wait_for_change_on(seen, due, &keys.get_or_insert_with(falling_asleep).0)
                 }
                 // 子进程还在的话，它结束时会触发（ADR 0211）
-                None if nobody_can_signal(seen) => {
+                None if nobody_can_signal(seen) && !many.from_elsewhere() => {
                     if crate::verbose() {
                         eprintln!("底座：NtWaitForMultipleObjects 要一直等，只剩这一条线程，没有谁能触发");
                     }
@@ -9280,6 +9280,34 @@ mod tests {
         let seen = wait::generation();
         wait::changed();
         assert!(!nobody_can_signal(seen));
+    }
+
+    /// Python 的 multiprocessing 子进程只剩一条线程、等父进程放信号量：共用的东西别的进程触发得了，不算没人能触发。
+    /// 自己建的、后来才交出去的也算
+    #[test]
+    fn what_other_processes_share_can_still_be_signalled() {
+        use base_nt::{Event, Semaphore};
+        let Some(shelf) = crate::shared::named() else { return };
+        let (event, semaphore) = (Arc::new(Event::new(true, false)), Arc::new(Semaphore::new(0, 1).unwrap()));
+        let mutant = base_nt::Mutant::new(false);
+        let handles = Handles::<Object<crate::run::Mac>>::default();
+        let all = [
+            handles.insert(Object::Event(event.clone()), 0x1F_0003),
+            handles.insert(Object::Semaphore(semaphore.clone()), 0x1F_0003),
+            handles.insert(Object::Mutant(mutant.clone()), 0x1F_0001),
+        ];
+        let seen = || all.map(|handle| wait::from_elsewhere(&handles, handle));
+        let any = || {
+            let list = all.map(|handle| handle as u64);
+            wait::many(&handles, &ProgramMemory::new(), 3, list.as_ptr() as u64, 1, 0).unwrap().from_elsewhere()
+        };
+        assert_eq!((seen(), any()), ([false; 3], false));
+        semaphore.share(shelf).unwrap();
+        assert_eq!((seen(), any()), ([false, true, false], true));
+        event.share(shelf).unwrap();
+        mutant.share(shelf).unwrap();
+        assert_eq!(seen(), [true; 3]);
+        assert!(!wait::from_elsewhere(&handles, 0x7770), "句柄不对的不算");
     }
 
     /// 第三十九批 NtQueryPerformanceCounter/never_back、rate_matches_system_time 在底座这一层的样子：

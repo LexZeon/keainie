@@ -71,6 +71,11 @@ fn me() -> (u64, Option<Arc<Thread>>) {
 }
 
 impl Mutant {
+    /// 是不是几个进程共用的（和 [`crate::Event::is_shared`] 一样）
+    pub fn is_shared(&self) -> bool {
+        self.link.is_some() || self.moved.get().is_some()
+    }
+
     /// `owned`：建它的线程一开始就拥有（NtCreateMutant 的 InitialOwner，/owned、/owner_two）
     pub fn new(owned: bool) -> Arc<Mutant> {
         let mutant = Arc::new(Mutant {

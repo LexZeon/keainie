@@ -491,9 +491,9 @@ impl Event {
     pub(crate) fn pulse_account(&self) -> &pulse::Pulse {
         &self.pulses
     }
-    /// 是不是几个进程共用的（ADR 0288）
+    /// 是不是几个进程共用的（ADR 0288），一开始就是的、后来交给过别的进程的都算
     pub fn is_shared(&self) -> bool {
-        self.link.is_some()
+        self.link.is_some() || self.moved.get().is_some()
     }
     pub fn is_set(&self) -> bool {
         match self.set.load(Ordering::Acquire) {
@@ -673,6 +673,10 @@ impl Semaphore {
             moved: Moved::default(),
             security: Default::default(),
         }
+    }
+    /// 是不是几个进程共用的（和 [`Event::is_shared`] 一样）
+    pub fn is_shared(&self) -> bool {
+        self.link.is_some() || self.moved.get().is_some()
     }
     /// 要交给别的进程：搬到共享内存里（和 [`Event::share`] 一样）
     pub fn share(&self, shelf: &'static dyn Shelf) -> Option<shared::Shared> {
