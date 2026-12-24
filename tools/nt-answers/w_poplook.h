@@ -7,7 +7,7 @@ static HWND pl_window;
 static HMENU pl_menu, pl_old; /* pl_old 的第 6 项不看：旧样式的灰字描两遍，头一列有没有毛边看字体 */
 static int pl_texts, pl_keys, pl_measured, pl_step, pl_letter;
 static const char *pl_name;
-static int pl_spot, pl_moved, pl_colored, pl_bold, pl_wait, pl_ink; /* 看画在哪：1 是没选中的，2 是先按一下向下 */
+static int pl_spot, pl_moved, pl_colored, pl_bold, pl_wait, pl_tall, pl_ink; /* 看画在哪：1 是没选中的，2 是先按一下向下 */
 
 static LRESULT CALLBACK pl_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 {
@@ -117,6 +117,7 @@ static void CALLBACK pl_look(HWND w, UINT m, UINT_PTR id, DWORD t)
     while ((menu = FindWindowExW(NULL, menu, L"#32768", NULL)) != NULL) if (IsWindowVisible(menu)) break;
     if (pl_letter) { KillTimer(w, id); PostMessageW(w, WM_KEYDOWN, pl_letter, 1); SetTimer(w, id, 200, pl_look); return; }
     if (!menu) { om_log("no window"); return; }
+    if (pl_tall) { GetWindowRect(menu, &win); om_log("top=%ld less=%ld", win.top, GetSystemMetrics(SM_CYSCREEN) - (win.bottom - win.top)); return; }
     if (pl_ink) {
         HDC screen = GetDC(NULL);
         static const int spots[] = {1, 2, 3, 4};
@@ -265,6 +266,9 @@ static void probe_poplook(void)
     /* 分栏 */
     m = CreatePopupMenu(); AppendMenuW(m, MF_OWNERDRAW, 1, PL_SIZE(50, 23)); AppendMenuW(m, MF_OWNERDRAW | MF_MENUBREAK, 2, PL_SIZE(40, 20));
     AppendMenuW(m, MF_OWNERDRAW | MF_MENUBARBREAK, 3, PL_SIZE(30, 10)); pl_show("columns", m, NULL, NULL); DestroyMenu(m);
+    /* 比屏幕高的 */
+    pl_tall = 1; m = CreatePopupMenu(); for (i.cch = 0; i.cch < 200; i.cch++) AppendMenuW(m, MF_STRING, 1, L"One"); pl_show("tall", m, NULL, NULL);
+    AppendMenuW(m, MF_OWNERDRAW, 2, PL_SIZE(20, 5)); pl_show("tall_own", m, NULL, NULL); pl_tall = 0; DestroyMenu(m);
     /* 空的 */
     m = CreatePopupMenu(); pl_show("empty", m, NULL, NULL); DestroyMenu(m);
     /* 助记键：自己画的项原来的字还在；没有字的 */

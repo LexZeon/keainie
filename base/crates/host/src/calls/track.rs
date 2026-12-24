@@ -467,7 +467,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let Some(cells) = self.popup_cells(&items) else { return false };
         let menu::Layout { size, rects, classic, text_left, keys_left } = menu::popup_layout(&items, &cells, style);
-        let at = place((size.0 + 2 * POPUP_EDGE, size.1 + 2 * POPUP_EDGE));
+        // 最高是屏幕的高减 2、旧样式减 6，这时从屏幕顶上开始（真 Windows 的 `Window/poplook_tall`、`poplook_tall_own`）；自己画的项答多高都行，不截会照着要内存。
+        // 上下两头的箭头、滚动还没做，够不着的说一声
+        let all = self.screen.get_or_init(crate::display::screen).all;
+        let (height, most) = (size.1 + 2 * POPUP_EDGE, all.height() - if classic { 6 } else { 2 });
+        let mut at = place((size.0 + 2 * POPUP_EDGE, height.min(most)));
+        if height > most {
+            self.not_done("弹出菜单", 0, Some("比屏幕高的往下滚"));
+            (at.top, at.bottom) = (all.top, all.top + most);
+        }
         let Some(window) = self.make_popup_window(t.hwnd, at) else { return false };
         let (x, y) = (at.left + POPUP_EDGE, at.top + POPUP_EDGE);
         let rects = rects

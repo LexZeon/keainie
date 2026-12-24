@@ -3894,3 +3894,5 @@ Window/ansiwin_wide_set_w	unicode=1 W=4,4:20ac.4e2d.71.201c. A=4,4:80.3f.71.93. 
 Window/ansiwin_wide_send_a	unicode=1 W=2,2:201c.6b. A=2,2:93.6b. A3=2:93.6b. sendA=2 sendW=2
 Window/ansiwin_wide_send_null	unicode=1 W=0,0: A=0,0: A3=0: sendA=0 sendW=0
 Window/ansiwin_wide_made_w	unicode=1 W=3,3:78.4e2d.20ac. A=3,3:78.3f.80. A3=2:78.3f. sendA=3 sendW=3
+Window/poplook_tall	 top=0 less=2
+Window/poplook_tall_own	 m2 top=0 less=6
