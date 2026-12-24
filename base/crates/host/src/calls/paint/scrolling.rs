@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! 滚一块画面（`NtUserScrollWindowEx`、`NtUserScrollDC`；文档「ScrollWindowEx」「ScrollWindow」「ScrollDC」）：哪些点拷过去、
 //! 哪些地方露出来在 [`base_nt::scroll_area`]；这里拷像素、记下要画的、挪子窗口。答什么照真 Windows 2025 的 `Window/sx_*`、
-//! `Window/mo_scroll*`（`tools/nt-answers/w_scrollwin.h`、`w_more.h`）。参数的摆法照 Wine 的 ntuser.h（线索）。
+//! `Window/sk_*`、`Window/mo_scroll*`（`tools/nt-answers/w_scrollwin.h`、`w_more.h`）。参数的摆法照 Wine 的 ntuser.h（线索）。
 
 use super::*;
-use base_nt::region::Region;
-use base_nt::scroll_area::{scroll, Scrolled};
+use base_nt::region::{Region, RGN_AND, RGN_DIFF, RGN_OR};
+use base_nt::scroll_area::{caret_follows, scroll, within, Scrolled};
+use base_nt::window::WS_CLIPCHILDREN;
 
 /// 文档「ScrollWindowEx」的 flags
 const SW_SCROLLCHILDREN: u32 = 1;
@@ -24,36 +25,50 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.memory.read(at, &mut b).then(|| rect_from(&b))
     }
 
-    /// 在 `dc` 那块像素上把 `done`（设备坐标）里拷好的那些点从 (`dx`, `dy`) 以前的地方拷过来。来源、落点都得在画得到的地方里
-    /// （[`Calls::base_pixels`] 的那块：画面是程序交来的窗口一点也没有）
-    fn copy_scrolled(&self, dc: &Dc, done: &Scrolled, (dx, dy): (i32, i32)) {
-        let Some((target, to, bounds)) = self.base_pixels(dc) else { return };
-        let there = Region::rect(intersect(&bounds, &offset(&bounds, dx, dy)));
-        let copied = done.copied.offset(to.0, to.1).combine(&there, base_nt::region::RGN_AND).unwrap_or_default();
+    /// 在 `dc` 那块像素上把 `copied`（落点，设备坐标）里的点从 (`dx`, `dy`) 以前的地方拷过来，答真拷了的（设备坐标）。来源、落点都得在
+    /// 画得到的地方里（[`Calls::base_pixels`] 的那块）：整窗 DC 伸到 Mac 画的标题栏、边框上，换进父窗口里的弹窗伸出去，那里没有像素
+    fn copy_scrolled(&self, dc: &Dc, copied: &Region, (dx, dy): (i32, i32)) -> Region {
+        let Some((target, to, bounds)) = self.base_pixels(dc) else { return Region::empty() };
+        let copied = within(&copied.offset(to.0, to.1), bounds, (dx, dy));
         if copied.is_empty() {
-            return;
+            return copied;
         }
         let on = copied.bounds();
         self.note_pixels(dc, on);
         let from = offset(&on, -dx, -dy);
-        // 来源和落点会叠着：先整块读出来
-        let pixels = self.pixels_in(target, from);
-        let width = on.width() as usize;
+        let (width, height) = (on.width() as usize, on.height() as usize);
+        // 来源和落点会叠着：先整块读出来。窗口的画面到要改它的时候才跟上窗口现在的大小，别的线程也会这时候改窗口大小，所以窗口的、
+        // 底座存的位图在改的那把锁里读；还是不够大的不拷
+        let read = match target {
+            bitmap::Target::Canvas(_) | bitmap::Target::Bitmap { .. } => None,
+            _ => Some(self.pixels_in(target, from)),
+        };
+        let mut done = false;
         // 别的进程的窗口（[`super::afar`]）只写拷好的，中间没动的不写回去
         let mask = matches!(target, bitmap::Target::Afar(..)).then_some(&copied);
         self.edit_in(mask, target, on, |surface, at| {
+            let (x, y) = (at.left - on.left, at.top - on.top);
+            let pixels = read.unwrap_or_else(|| surface.read(offset(&from, x, y)));
+            if pixels.len() != width * height {
+                return;
+            }
             let mut piece = Vec::new();
-            for r in copied.rects() {
+            done = copied.rects().iter().all(|r| {
                 piece.clear();
-                for y in r.top..r.bottom {
-                    let start = (y - on.top) as usize * width + (r.left - on.left) as usize;
+                for row in r.top..r.bottom {
+                    let start = (row - on.top) as usize * width + (r.left - on.left) as usize;
                     piece.extend_from_slice(&pixels[start..start + r.width() as usize]);
                 }
-                surface.blt(offset(r, at.left - on.left, at.top - on.top), &piece, 0, 0xcc);
-            }
+                surface.blt(offset(r, x, y), &piece, 0, 0xcc)
+            });
         });
         if let bitmap::Target::Canvas(top) = target {
             self.present(top);
+        }
+        if done {
+            copied.offset(-to.0, -to.1)
+        } else {
+            Region::empty()
         }
     }
 
@@ -95,11 +110,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         if flags & SW_INVALIDATE != 0 && !done.exposed.is_empty() {
             let erase = flags & SW_ERASE != 0;
-            self.windows.with(u64::from(hwnd), |w| w.update.invalidate_region(&done.exposed, erase));
+            let look = self.windows.with(u64::from(hwnd), |w| {
+                w.update.invalidate_region(&done.exposed, erase);
+                (w.style, w.client)
+            });
             self.sync_paint(hwnd);
+            // 压到的子窗口也要画：带着滚的都算，不带着滚的看窗口有没有 WS_CLIPCHILDREN（`sk_stay`、`sk_stay_plain`）
+            if let Some((_, client)) = look.filter(|(style, _)| children || style & WS_CLIPCHILDREN == 0) {
+                self.uncover_children(hwnd, &done.exposed.offset(client.left, client.top));
+            }
         }
-        if caret {
-            self.caret_back(hwnd, if children { by } else { (0, 0) });
+        if let Some(caret) = caret {
+            let follows = children && caret_follows((a.get(3) != 0).then_some(part), caret);
+            self.caret_back(hwnd, if follows { by } else { (0, 0) });
         }
         // ScrollWindow 成了就答 TRUE（`Window/mo_scroll_window`）
         Status(if flags & SW_NODCCACHE != 0 { 1 } else { done.exposed.kind() as u32 })
@@ -110,10 +133,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(hdc) = self.new_dc(hwnd, false, None, false) else { return Scrolled::default() };
         let done = self.find_dc(u64::from(hdc)).and_then(|dc| {
             let ((x, y), _) = self.dc_place(&dc)?;
-            let visible = self.visible_region(&dc, !children).offset(-x, -y);
+            // 伸到画面外面去的看不见（换进父窗口里的弹窗，真 Windows 的 `Window/sk_out`）；画面是程序交来的窗口没有这一块
+            let (_, to, on) = self.base_pixels(&dc)?;
+            let mut visible = self.visible_region(&dc, !children).offset(-x, -y);
+            if !is_empty(&on) {
+                visible = visible.combine(&Region::rect(offset(&on, -to.0, -to.1)), RGN_AND)?;
+            }
             let pending = self.windows.with(u64::from(hwnd), |w| w.update.region.clone())?;
-            let done = scroll(part, clip, &visible, &pending, by);
-            self.copy_scrolled(&dc, &done, by);
+            let mut done = scroll(part, clip, &visible, &pending, by);
+            let copied = self.copy_scrolled(&dc, &done.copied, by);
+            // 没拷成的都要重画
+            done.exposed = done.exposed.combine(&done.copied.combine(&copied, RGN_DIFF)?, RGN_OR)?;
+            done.copied = copied;
             Some(done)
         });
         self.free_dc(u64::from(hdc));
@@ -146,8 +177,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// DC 的窗口还等着画的地方（DC 的设备坐标）；内存 DC、屏幕 DC 没有
+    fn pending_on(&self, dc: &Dc) -> Region {
+        let update =
+            self.windows.with(u64::from(dc.window), |w| (w.update.region.clone(), w.client)).filter(|_| !dc.memory);
+        match (update, self.dc_place(dc)) {
+            (Some((region, client)), Some(((x, y), _))) => region.offset(client.left - x, client.top - y),
+            _ => Region::empty(),
+        }
+    }
+
     /// `NtUserScrollDC(DC, dx, dy, 滚哪块, 裁剪, 区域, 矩形)`（文档「ScrollDC」）：只拷，不记要画的；露出来的是设备坐标
-    /// （文档说矩形是客户区坐标，不管映射方式）。不是 DC 答 0
+    /// （文档说矩形是客户区坐标，不管映射方式）。窗口还等着画的地方没有对的像素，也不拷（真 Windows 的 `Window/sk_dc_pending`）。
+    /// 整窗 DC 连边框、标题栏一起算（`sk_window_dc`）。不是 DC 答 0
     pub(in crate::calls) fn scroll_dc(&self, a: &Arguments) -> Status {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
         let by = (a.get(1) as u32 as i32, a.get(2) as u32 as i32);
@@ -162,8 +204,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(998);
             return Status(0);
         };
-        let done = scroll(part, clip, &visible, &Region::empty(), by);
-        self.copy_scrolled(&dc, &done, by);
+        let done = scroll(part, clip, &visible, &self.pending_on(&dc), by);
+        if self.copy_scrolled(&dc, &done.copied, by) != done.copied {
+            // 标题栏、边框是 Mac 画的，画面里没有
+            self.not_done("NtUserScrollDC", 0, Some("和 Mac 画的标题栏、边框之间的拷贝"));
+        }
         self.give_exposed(&done.exposed, a.get(5), a.get(6));
         Status(1)
     }

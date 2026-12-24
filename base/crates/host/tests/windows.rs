@@ -131,6 +131,8 @@ const DISPLAY_SETTINGS: u32 = 0xcd;
 const SET_DPI_CONTEXT: u32 = 0xce;
 const PROCESS_DPI_CONTEXT: u32 = 0xcf;
 const DOUBLE_CLICK_TIME: u32 = 0xd0;
+const SCROLL_DC: u32 = 0xd1;
+const SCROLL_WINDOW: u32 = 0xd2;
 const NOT_IMPLEMENTED: u32 = 0xC000_0002;
 
 const WS_OVERLAPPEDWINDOW: u64 = 0x00CF_0000;
@@ -370,6 +372,8 @@ fn names() -> std::collections::BTreeMap<u32, String> {
         (MESSAGE, "NtUserMessageCall"),
         (HWND_PARAM, "NtUserCallHwndParam"),
         (HWND, "NtUserCallHwnd"),
+        (SCROLL_DC, "NtUserScrollDC"),
+        (SCROLL_WINDOW, "NtUserScrollWindowEx"),
         (SHOW, "NtUserShowWindow"),
         (REDRAW, "NtUserRedrawWindow"),
         (FOREGROUND, "NtUserGetForegroundWindow"),
@@ -1152,6 +1156,64 @@ fn painting_lands_in_the_window_picture() {
     assert_eq!(probe.calls.canvas_color(hwnd, 12, 22), Some(0), "要画的那块外面不动");
     assert_eq!(probe.ask(END_PAINT, &[u64::from(hwnd), ps.as_ptr() as u64]), 1);
     assert_eq!(probe.ask(PAT_BLT, &[u64::from(hdc), 0, 0, 1, 1, PATCOPY]), 0, "EndPaint 放掉了 DC");
+}
+
+/// 滚一块画面时画面不够大的：整窗 DC 伸到 Mac 画的边框上、窗口刚变大还没人画过，都不越界，拷得到的照拷（真 Windows 2025 的
+/// `Window/sk_window_dc`、`sk_grown`）；带着子窗口滚，从滚动矩形外面滚进来的那一半记给子窗口（`sk_rect_in`）
+#[test]
+fn scrolling_stays_inside_the_picture_and_uncovers_children() {
+    use base_nt::window::*;
+    const PATCOPY: u64 = 0x00F0_0021;
+    const DCX_WINDOW: u64 = 1;
+    const SW_SCROLLCHILDREN: u64 = 1;
+    const SW_INVALIDATE: u64 = 2;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    probe.calls.place_gdi().unwrap();
+    let hwnd = probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0);
+    assert_eq!(probe.call(probe.show_stub, [u64::from(hwnd), u64::from(SW_SHOWNORMAL), 0, 0]), 0);
+    let hwnd64 = u64::from(hwnd);
+    let up = -20i32 as u32 as u64;
+    let mut rect = [0i32; 4];
+    let at = rect.as_mut_ptr() as u64;
+
+    let hdc = u64::from(probe.ask(GET_DC, &[hwnd64, 0, 0]));
+    let black = wine::gdi_handle(wine::FIRST_GDI_HANDLE + 4, wine::gdi_unique(base_nt::gdi::OBJ_BRUSH, true).unwrap());
+    probe.ask(SELECT_BRUSH, &[hdc, u64::from(black)]);
+    assert_eq!(probe.ask(PAT_BLT, &[hdc, 10, 100, 5, 5, PATCOPY]), 1);
+    assert_eq!(probe.ask(VALIDATE, &[hwnd64, 0]), 1);
+
+    let whole = u64::from(probe.ask(GET_DC, &[hwnd64, 0, DCX_WINDOW]));
+    assert_eq!(probe.ask(SCROLL_DC, &[whole, 0, up, 0, 0, 0, at]), 1);
+    assert_eq!(rect, [0, 220, 320, 240], "整窗 DC 连边框一起算");
+    assert_eq!(probe.calls.canvas_color(hwnd, 12, 82), Some(0), "客户区里的拷过去了");
+
+    // 变大以后画面还是旧的大小
+    probe.set_pos(hwnd, 0, 0, 0, 420, 300, SWP_NOMOVE | SWP_NOZORDER);
+    assert_eq!(probe.ask(VALIDATE, &[hwnd64, 0]), 1);
+    assert_eq!(probe.ask(SCROLL_DC, &[hdc, 0, up, 0, 0, 0, at]), 1);
+    let client = probe.rect(hwnd, wine::CALL_HWND_PARAM_GET_CLIENT_RECT).unwrap();
+    assert_eq!(rect, [0, client[3] - 20, client[2], client[3]]);
+    assert_eq!(probe.calls.canvas_color(hwnd, 12, 62), Some(0));
+    probe.set_pos(hwnd, 0, 0, 0, 520, 360, SWP_NOMOVE | SWP_NOZORDER);
+    assert_eq!(probe.ask(VALIDATE, &[hwnd64, 0]), 1);
+    assert_eq!(probe.ask(SCROLL_WINDOW, &[hwnd64, 0, up, 0, 0, 0, at, SW_INVALIDATE]), 2);
+    assert_eq!(probe.calls.canvas_color(hwnd, 12, 42), Some(0));
+
+    let child = probe.create(u64::from(WS_CHILD | WS_VISIBLE), [10, 60, 50, 40], hwnd64);
+    let child64 = u64::from(child);
+    // 子窗口先画一遍，边框也不欠着
+    let begin = stubs(&[BEGIN_PAINT])[0];
+    let mut ps = [0u8; 72];
+    assert_ne!(probe.call(begin, [child64, ps.as_mut_ptr() as u64, 0, 0]), 0);
+    assert_eq!((probe.ask(END_PAINT, &[child64, ps.as_ptr() as u64]), probe.ask(VALIDATE, &[hwnd64, 0])), (1, 1));
+    let part = [0i32, 0, 200, 80];
+    let flags = SW_INVALIDATE | SW_SCROLLCHILDREN;
+    assert_eq!(probe.ask(SCROLL_WINDOW, &[hwnd64, 0, up, part.as_ptr() as u64, 0, 0, at, flags]), 2);
+    assert_eq!(rect, [0, 60, 200, 80]);
+    assert_eq!(probe.ask(UPDATE_RECT, &[child64, at, 0]), 1, "滚进来的那一半等着画");
+    assert_eq!(rect, [0, 20, 50, 40]);
 }
 
 /// 内存 DC、位图、BitBlt（ADR 0281，照真 Windows 2022、2025 的 `Window/memdc_*`）：新内存 DC 选着库存的 1×1 单色位图；

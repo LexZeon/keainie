@@ -75,9 +75,12 @@ impl Update {
     /// 该不该来 WM_PAINT：有要画的地方，要一条空的，或者还欠着边框（客户区都 ValidateRect 掉了也照样来，真 Windows 2025 的
     /// `Window/out_valid_keeps_frame`、`redraw_free_valid`；没有边框的窗口去掉以后什么也不剩，不来）
     pub fn pending(&self) -> bool {
-        !self.region.is_empty()
-            || self.internal
-            || (self.frame && self.border.as_ref().is_none_or(|border| !border.is_empty()))
+        !self.region.is_empty() || self.internal || self.owes_border()
+    }
+
+    /// 还欠着边框，也有要画的那块
+    pub fn owes_border(&self) -> bool {
+        self.frame && self.border.as_ref().is_none_or(|border| !border.is_empty())
     }
 
     /// 要擦、也有要擦的地方

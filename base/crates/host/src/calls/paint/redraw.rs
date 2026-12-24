@@ -8,7 +8,7 @@
 //! - RDW_ERASENOW 都不给时只穿过带 WS_CLIPCHILDREN 的（不带的，子窗口留到它自己的 WM_PAINT 里擦）；
 //! - 同时给了要画、不用画的，算要画；RDW_NOERASE、RDW_NOFRAME、RDW_NOINTERNALPAINT 只跟着 RDW_VALIDATE 管用。
 
-use base_nt::region::{Region, RGN_AND};
+use base_nt::region::{Region, RGN_AND, RGN_DIFF};
 use base_nt::window::{Window, WM_NCPAINT, WM_PAINT, WS_CLIPCHILDREN, WS_VISIBLE};
 
 use super::*;
@@ -60,6 +60,11 @@ impl Reach {
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 窗口 `hwnd` 和跟着的子窗口在 `region`（屏幕坐标）里的都照 `how` 标上
     fn mark(&self, hwnd: u32, region: &Region, how: Mark, reach: Reach) {
+        self.mark_within(hwnd, region, None, how, reach);
+    }
+
+    /// 同 [`Calls::mark`]，窗口只有 `seen`（屏幕坐标）里的露在外面，别的被外面几层的客户区裁掉了；None 是没有外面几层
+    fn mark_within(&self, hwnd: u32, region: &Region, seen: Option<Rect>, how: Mark, reach: Reach) {
         let look = |w: &mut Window| (w.style, w.window, w.client);
         let Some((style, window, client)) = self.windows.with(u64::from(hwnd), look) else { return };
         let Some(inside) = region.combine(&Region::rect(client), RGN_AND) else { return };
@@ -69,7 +74,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Mark::Paint { erase, frame } => {
                 w.update.invalidate_region(&own, erase);
                 if frame && region.touches(window) {
-                    w.update.add_border(&region.offset(-window.left, -window.top), size);
+                    // 露在外面的都盖住了就是整个边框，WM_NCPAINT 的 wParam 给 1（`Window/sk_part_in`：一半伸在父窗口外面）
+                    let shown = Region::rect(seen.map_or(window, |seen| intersect(&seen, &window)));
+                    let covered = shown.combine(region, RGN_DIFF).is_some_and(|left| left.is_empty());
+                    let part = if covered { Region::rect(window) } else { region.clone() };
+                    w.update.add_border(&part.offset(-window.left, -window.top), size);
                 }
             }
             Mark::Done { erase, frame } => {
@@ -85,6 +94,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if reach == Reach::Own || (reach == Reach::Open && style & WS_CLIPCHILDREN != 0) {
             return;
         }
+        let seen = seen.map_or(client, |seen| intersect(&seen, &client));
+        self.mark_children(hwnd, &inside, seen, how, reach);
+    }
+
+    /// 滚 `hwnd` 的画面露出来的 `exposed`（屏幕坐标，在它的客户区里）压到的子窗口也要画：客户区里压到的那块要画、要擦，边框也画，
+    /// 只压到边框的也算；里头一层层都算，不看它们自己的 WS_CLIPCHILDREN（真 Windows 2025 的 `Window/sk_*`、`sk_inner_clips_stay`）
+    pub(super) fn uncover_children(&self, hwnd: u32, exposed: &Region) {
+        if let Some(client) = self.windows.with(u64::from(hwnd), |w| w.client) {
+            self.mark_children(hwnd, exposed, client, Mark::Paint { erase: true, frame: true }, Reach::All);
+        }
+    }
+
+    /// [`Calls::mark_within`] 里子窗口那一半：`inside`（屏幕坐标，在 `seen` 里）压到的、看得见的
+    fn mark_children(&self, hwnd: u32, inside: &Region, seen: Rect, how: Mark, reach: Reach) {
         let how = match how {
             Mark::Paint { .. } => Mark::Paint { erase: true, frame: true },
             other => other,
@@ -94,7 +117,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let Some(at) = self.windows.with(u64::from(child), shown).flatten() else { continue };
             // 去掉的不挨着也算去掉过：边框以后给的是区域，不是 1（`Window/redraw_free_validate_part` 的 D）
             if !matches!(how, Mark::Paint { .. }) || inside.touches(at) {
-                self.mark(child, &inside, how, reach);
+                self.mark_within(child, inside, Some(seen), how, reach);
             }
         }
     }

@@ -4328,3 +4328,37 @@ Window/kept_b_gray_same	ret=0 get=1 error=0 min=0 max=9 page=10 pos=0 track=0 vs
 Window/kept_b_gray_needed	ret=0 get=1 error=0 min=0 max=20 page=10 pos=0 track=0 vs=1 hs=0 client=200x80 msgs=-
 Window/kept_b_nothing	ret=0 get=1 error=0 min=0 max=20 page=10 pos=0 track=0 vs=0 hs=0 client=200x80 msgs=-
 Window/kept_b_flag_only	ret=0 get=1 error=0 min=0 max=20 page=10 pos=0 track=0 vs=0 hs=0 client=200x80 msgs=-
+Window/sk_whole	2 rgn=0,40,200,140 top=2,1 =0,40,200,140 kid=2,1 =0,0,40,40 at=60,100 in=2,1 =0,0,20,20 at=70,110 edge=2,1 =0,0,38,38 at=140,100 msgs: k:3 e:3 then: t:f t:14 k:f k:85all k:14 i:f i:85all i:14 e:f e:85all e:14
+Window/sk_part_in	2 rgn=0,100,200,140 top=2,1 =0,100,200,140 kid=2,1 =0,0,40,20 at=60,120 in=2,1 =0,0,20,10 at=70,130 edge=2,1 =0,0,38,19 at=140,120 msgs: k:3 e:3 then: t:f t:14 k:f k:85all k:14 i:f i:85all i:14 e:f e:85all e:14
+Window/sk_rest	2 rgn=0,120,200,140 top=2,1 =0,120,200,140 kid=2,1 =0,20,40,40 at=60,100 in=2,1 =0,10,20,20 at=70,110 edge=2,1 =0,19,38,38 at=140,100 msgs: k:3 e:3 then: t:f t:14 k:f k:85rgn k:14 i:f i:85rgn i:14 e:f e:85rgn e:14
+Window/sk_no_erase	2 rgn=0,120,200,140 top=2,1 =0,120,200,140 kid=2,1 =0,20,40,40 at=60,100 in=2,1 =0,10,20,20 at=70,110 edge=2,1 =0,19,38,38 at=140,100 msgs: k:3 e:3 then: t:f k:f k:85rgn k:14 i:f i:85rgn i:14 e:f e:85rgn e:14
+Window/sk_noflag	2 rgn=0,120,200,140 top=1,0 =- kid=1,0 =- at=60,100 in=1,0 =- at=70,110 edge=1,0 =- at=140,100 msgs: k:3 e:3 then: -
+Window/sk_stay	3 rgn=60,80,100,100;140,80,180,100;0,120,60,140;100,120,140,140;180,120,200,140 top=3,1 =60,80,100,100;140,80,180,100;0,120,60,140;100,120,140,140;180,120,200,140 kid=1,0 =- at=60,100 in=1,0 =- at=70,110 edge=1,0 =- at=140,100 msgs: - then: t:f t:14
+Window/sk_parent_pending	3 rgn=0,0,200,20;60,80,80,120 top=3,1 =0,0,200,20;60,80,80,120 kid=2,1 =0,20,20,40 at=60,60 in=2,1 =0,10,10,20 at=70,70 edge=1,0 =- at=140,60 msgs: k:3 e:3 then: t:f t:14 k:f k:85rgn k:14 i:f i:85rgn i:14
+Window/sk_parent_pending_all	2 rgn=0,0,200,140 top=2,1 =0,0,200,140 kid=2,1 =0,0,40,40 at=60,60 in=2,1 =0,0,20,20 at=70,70 edge=2,1 =0,0,38,38 at=140,60 msgs: k:3 e:3 then: t:f t:14 k:f k:85all k:14 i:f i:85all i:14 e:f e:85all e:14
+Window/sk_rect	2 rgn=0,0,200,20 top=2,1 =0,0,200,20 kid=1,0 =- at=60,60 in=1,0 =- at=70,70 edge=1,0 =- at=140,60 msgs: - then: t:f t:14
+Window/sk_rect_in	2 rgn=0,80,200,100 top=2,1 =0,80,200,100 kid=2,1 =0,20,40,40 at=60,60 in=2,1 =0,10,20,20 at=70,70 edge=2,1 =0,19,38,38 at=140,60 msgs: - then: t:f t:14 k:f k:85rgn k:14 i:f i:85rgn i:14 e:f e:85rgn e:14
+Window/sk_clip_in	2 rgn=0,80,200,100 top=2,1 =0,80,200,100 kid=2,1 =0,20,40,40 at=60,60 in=2,1 =0,10,20,20 at=70,70 edge=2,1 =0,19,38,38 at=140,60 msgs: k:3 e:3 then: t:f t:14 k:f k:85rgn k:14 i:f i:85rgn i:14 e:f e:85rgn e:14
+Window/sk_in_pending	2 rgn=0,0,200,20 top=2,1 =0,0,200,20 kid=1,0 =- at=60,60 in=2,1 =0,0,20,20 at=70,70 edge=1,0 =- at=140,60 msgs: k:3 e:3 then: t:f t:14 i:f
+Window/sk_whole_plain	2 rgn=0,40,200,140 top=2,1 =0,40,200,140 kid=2,1 =0,0,40,40 at=60,100 in=2,1 =0,0,20,20 at=70,110 edge=2,1 =0,0,38,38 at=140,100 msgs: k:3 e:3 then: t:f t:14 k:f k:85all k:14 i:f i:85all i:14 e:f e:85all e:14
+Window/sk_part_in_plain	2 rgn=0,100,200,140 top=2,1 =0,100,200,140 kid=2,1 =0,0,40,20 at=60,120 in=2,1 =0,0,20,10 at=70,130 edge=2,1 =0,0,38,19 at=140,120 msgs: k:3 e:3 then: t:f t:14 k:f k:85all k:14 i:f i:85all i:14 e:f e:85all e:14
+Window/sk_rest_plain	2 rgn=0,120,200,140 top=2,1 =0,120,200,140 kid=2,1 =0,20,40,40 at=60,100 in=2,1 =0,10,20,20 at=70,110 edge=2,1 =0,19,38,38 at=140,100 msgs: k:3 e:3 then: t:f t:14 k:f k:85rgn k:14 i:f i:85rgn i:14 e:f e:85rgn e:14
+Window/sk_no_erase_plain	2 rgn=0,120,200,140 top=2,1 =0,120,200,140 kid=2,1 =0,20,40,40 at=60,100 in=2,1 =0,10,20,20 at=70,110 edge=2,1 =0,19,38,38 at=140,100 msgs: k:3 e:3 then: t:f k:f k:85rgn k:14 i:f i:85rgn i:14 e:f e:85rgn e:14
+Window/sk_noflag_plain	2 rgn=0,120,200,140 top=1,0 =- kid=1,0 =- at=60,100 in=1,0 =- at=70,110 edge=1,0 =- at=140,100 msgs: k:3 e:3 then: -
+Window/sk_stay_plain	2 rgn=0,120,200,140 top=2,1 =0,120,200,140 kid=2,1 =0,20,40,40 at=60,100 in=2,1 =0,10,20,20 at=70,110 edge=2,1 =0,19,38,38 at=140,100 msgs: - then: t:f t:14 k:f k:85rgn k:14 i:f i:85rgn i:14 e:f e:85rgn e:14
+Window/sk_parent_pending_plain	3 rgn=0,0,200,20;60,80,80,120 top=3,1 =0,0,200,20;60,80,80,120 kid=2,1 =0,20,20,40 at=60,60 in=2,1 =0,10,10,20 at=70,70 edge=1,0 =- at=140,60 msgs: k:3 e:3 then: t:f t:14 k:f k:85rgn k:14 i:f i:85rgn i:14
+Window/sk_parent_pending_all_plain	2 rgn=0,0,200,140 top=2,1 =0,0,200,140 kid=2,1 =0,0,40,40 at=60,60 in=2,1 =0,0,20,20 at=70,70 edge=2,1 =0,0,38,38 at=140,60 msgs: k:3 e:3 then: t:f t:14 k:f k:85all k:14 i:f i:85all i:14 e:f e:85all e:14
+Window/sk_rect_plain	2 rgn=0,0,200,20 top=2,1 =0,0,200,20 kid=1,0 =- at=60,60 in=1,0 =- at=70,70 edge=1,0 =- at=140,60 msgs: - then: t:f t:14
+Window/sk_rect_in_plain	2 rgn=0,80,200,100 top=2,1 =0,80,200,100 kid=2,1 =0,20,40,40 at=60,60 in=2,1 =0,10,20,20 at=70,70 edge=2,1 =0,19,38,38 at=140,60 msgs: - then: t:f t:14 k:f k:85rgn k:14 i:f i:85rgn i:14 e:f e:85rgn e:14
+Window/sk_clip_in_plain	2 rgn=0,80,200,100 top=2,1 =0,80,200,100 kid=2,1 =0,20,40,40 at=60,60 in=2,1 =0,10,20,20 at=70,70 edge=2,1 =0,19,38,38 at=140,60 msgs: k:3 e:3 then: t:f t:14 k:f k:85rgn k:14 i:f i:85rgn i:14 e:f e:85rgn e:14
+Window/sk_in_pending_plain	2 rgn=0,0,200,20 top=2,1 =0,0,200,20 kid=1,0 =- at=60,60 in=2,1 =0,0,20,20 at=70,70 edge=1,0 =- at=140,60 msgs: k:3 e:3 then: t:f t:14 i:f
+Window/sk_inner_clips	2 rgn=0,120,200,140 top=2,1 =0,120,200,140 kid=2,1 =0,20,40,40 at=60,100 in=2,1 =0,10,20,20 at=70,110 edge=2,1 =0,19,38,38 at=140,100 msgs: k:3 e:3 then: t:f t:14 k:f k:85rgn k:14 i:f i:85rgn i:14 e:f e:85rgn e:14
+Window/sk_inner_clips_stay	2 rgn=0,120,200,140 top=2,1 =0,120,200,140 kid=2,1 =0,20,40,40 at=60,100 in=2,1 =0,10,20,20 at=70,110 edge=2,1 =0,19,38,38 at=140,100 msgs: - then: t:f t:14 k:f k:85rgn k:14 i:f i:85rgn i:14 e:f e:85rgn e:14
+Window/sk_border_only	2 rgn=0,120,200,140 top=2,1 =0,120,200,140 kid=2,1 =0,39,40,40 at=60,81 in=1,0 =- at=70,91 edge=1,1 =- at=140,81 msgs: k:3 e:3 then: t:f t:14 k:f k:85rgn k:14 e:f e:85rgn
+Window/sk_in_hidden	2 rgn=0,120,200,140 top=2,1 =0,120,200,140 kid=2,1 =0,20,40,40 at=60,100 edge=2,1 =0,19,38,38 at=140,100 msgs: k:3 e:3 then: t:f t:14 k:f k:85rgn k:14 e:f e:85rgn e:14
+Window/sk_siblings	2 rgn=0,120,200,140 top=2,1 =0,120,200,140 kid=2,1 =0,20,40,40 at=60,100 in=2,1 =0,10,20,20 at=70,110 edge=2,1 =0,19,38,38 at=80,100 msgs: k:3 e:3 then: t:f t:14 k:f k:85rgn k:14 i:f i:85rgn i:14 e:f e:85rgn e:14
+Window/sk_caret	 in=50,50 out=10,120 beside=38,30 touch=39,50 above=50,10 touch_top=50,31 away=50,50 outside=10,320 noflag=50,50 hidden=50,50 hidden_out=10,120
+Window/sk_dc_pending	ret=1 rect=40,20,120,100 rgn=40,20,80,80;40,80,80,100;100,80,120,100 whole=1 rgn=40,20,80,80;40,80,80,100;100,80,120,100 top=2,1 =60,80,80,100
+Window/sk_grown	dc=1 rgn=0,160,300,180 0000ff window=2 rgn=0,220,340,240 0000ff
+Window/sk_out	down=2 rgn=20,30,360,50 left=2 rgn=350,30,360,270
+Window/sk_window_dc	down=1,0,0,0,10 up=1,0,-10,0,0 right=1,0,0,10,0

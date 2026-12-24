@@ -170,16 +170,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(u32::from(self.memory.write(a.get(0), &b)))
     }
 
-    /// 滚画面以前：这个窗口上的插入符先藏起来，藏了答 true（之后 [`Self::caret_back`]）
-    pub(super) fn caret_away(&self, hwnd: u32) -> bool {
-        let answer = self.with_caret(|c| c.hide(Some(hwnd)));
-        if let Ok(flip) = &answer {
-            self.flip_all(flip.clone());
-        }
-        answer.is_ok()
+    /// 滚画面以前：这个窗口上的插入符先藏起来，答它在哪（客户区坐标，之后 [`Self::caret_back`]）；没有答 None
+    pub(super) fn caret_away(&self, hwnd: u32) -> Option<Rect> {
+        let (flip, rect) = self.with_caret(|c| Some((c.hide(Some(hwnd)).ok()?, c.info()?.2)))?;
+        self.flip_all(flip);
+        Some(rect)
     }
 
-    /// 滚完放回来；带着子窗口滚的，插入符跟着挪（真 Windows 的 `Window/sx_caret`：不带的不挪）
+    /// 滚完放回来，挪 (`dx`, `dy`)：带着子窗口滚、碰得到滚动矩形的才跟着挪（[`base_nt::scroll_area::caret_follows`]）
     pub(super) fn caret_back(&self, hwnd: u32, (dx, dy): (i32, i32)) {
         if (dx, dy) != (0, 0) {
             let (x, y) = self.with_caret(|c| c.pos());

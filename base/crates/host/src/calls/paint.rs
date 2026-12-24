@@ -843,11 +843,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if a.get(2) as u32 != 0 && self.pay_owed(full).is_none() {
             return Status(0);
         }
-        let Some(rect) = self.windows.with(hwnd, |w| w.update.asked(w.window, w.client)) else { return Status(0) };
+        let look = |w: &mut base_nt::window::Window| (w.update.asked(w.window, w.client), w.update.owes_border());
+        let Some((rect, border)) = self.windows.with(hwnd, look) else { return Status(0) };
         if a.get(1) != 0 && !self.memory.write(a.get(1), &rect_bytes(&rect)) {
             return Status(0);
         }
-        Status(u32::from(!is_empty(&rect)))
+        // 只露出边框、一点也不在客户区里的：矩形是空的，也答有（`Window/sk_border_only`）
+        Status(u32::from(border || !is_empty(&rect)))
     }
 
     /// `NtUserGetUpdateRgn(窗口, 区域, 擦不擦)`（文档「GetUpdateRgn」）：要画的地方（客户区坐标）拷进区域，答它的种类；

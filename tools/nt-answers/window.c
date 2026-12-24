@@ -684,6 +684,7 @@ second_half:
     probe_rops();
     probe_scale();
     probe_shapewin();
+    probe_scrollkids();
     printf("%s\tok\n", first ? "END" : "END_rest");
     return 0;
 }

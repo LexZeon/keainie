@@ -39,6 +39,17 @@ pub fn scroll(part: Rect, clip: Rect, visible: &Region, pending: &Region, (dx, d
     Scrolled { copied, exposed }
 }
 
+/// `copied`（落点）里真拷得了的：像素只有 `on` 这么大，来源、落点有一头在外面的拷不了（窗口的画面不带 Mac 画的标题栏、边框）
+pub fn within(copied: &Region, on: Rect, (dx, dy): (i32, i32)) -> Region {
+    mix(copied, &Region::rect(intersect(&on, &offset(&on, dx, dy))), RGN_AND)
+}
+
+/// 带 SW_SCROLLCHILDREN 滚的时候插入符跟不跟着挪（文档「ScrollWindowEx」：插入符的矩形和滚动矩形相交才挪；没给滚动矩形的都挪，
+/// 不管在不在客户区里，裁剪不看，真 Windows 2025 的 `Window/sk_caret`）
+pub fn caret_follows(part: Option<Rect>, caret: Rect) -> bool {
+    part.is_none_or(|part| !is_empty(&intersect(&part, &caret)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,6 +99,27 @@ mod tests {
             "pending_clip"
         );
         assert_eq!(exposed(ALL, ALL, ALL, (0, 20)), "0,0,200,140", "pending_all");
+    }
+
+    #[test]
+    fn only_what_is_in_the_picture_is_copied() {
+        let whole = |by| scroll(ALL, ALL, &Region::rect(ALL), &Region::empty(), by).copied;
+        assert_eq!(text(&within(&whole((0, 20)), ALL, (0, 20))), "0,20,200,140", "都在画面里");
+        // 带边框、标题栏的窗口的整窗 DC：画面只有去掉它们的那块
+        let inner = r(8, 31, 192, 132);
+        assert_eq!(text(&within(&whole((0, 10)), inner, (0, 10))), "8,41,192,132", "从标题栏拷下来的没有");
+        assert_eq!(text(&within(&whole((-10, 0)), inner, (-10, 0))), "8,31,182,132");
+        assert_eq!(text(&within(&whole((0, 110)), inner, (0, 110))), "", "来源全在外面");
+        assert_eq!(text(&within(&whole((0, 20)), Rect::default(), (0, 20))), "", "画面是空的");
+    }
+
+    /// 真 Windows 2025 的 `Window/sk_caret`：插入符 2 宽 10 高
+    #[test]
+    fn the_caret_follows_when_it_touches_the_scrolled_part() {
+        let at = |x, y, part| caret_follows(part, r(x, y, x + 2, y + 10));
+        assert!(at(50, 30, Some(PART)) && at(39, 30, Some(PART)) && at(50, 11, Some(PART)));
+        assert!(!at(38, 30, Some(PART)) && !at(50, 10, Some(PART)) && !at(10, 120, Some(r(0, 0, 200, 60))));
+        assert!(at(10, 300, None), "没给滚动矩形的，在客户区外面也挪");
     }
 
     #[test]
