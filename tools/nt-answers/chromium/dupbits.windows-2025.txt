@@ -1,0 +1,266 @@
+DB/mutex_few	00000000 rights=100000 full=1f0001
+DB/mutex_bits	ok=31fffff exact=11f0001
+DB/mutex_00100002	00000000 rights=100000
+DB/mutex_0010ffff	00000000 rights=100001
+DB/mutex_001f0000	00000000 rights=1f0000
+DB/mutex_001fffff	00000000 rights=1f0001
+DB/mutex_003f0001	c0000022 rights=0
+DB/mutex_00200001	c0000022 rights=0
+DB/mutex_01000001	00000000 rights=1000001
+DB/mutex_01800000	c0000022 rights=0
+DB/mutex_02000001	00000000 rights=1
+DB/mutex_80000002	00000000 rights=20001
+DB/mutex_04000001	c0000022 rights=0
+DB/mutex_bits_from_full	ok=31fffff
+DB/mutex_all_few	00000000 rights=100000 full=1f0001
+DB/mutex_all_bits	ok=21fffff exact=01f0001
+DB/mutex_all_00100002	00000000 rights=100000
+DB/mutex_all_0010ffff	00000000 rights=100001
+DB/mutex_all_001f0000	00000000 rights=1f0000
+DB/mutex_all_001fffff	00000000 rights=1f0001
+DB/mutex_all_003f0001	c0000022 rights=0
+DB/mutex_all_00200001	c0000022 rights=0
+DB/mutex_all_01000001	c0000061 rights=0
+DB/mutex_all_01800000	c0000022 rights=0
+DB/mutex_all_02000001	00000000 rights=1
+DB/mutex_all_80000002	00000000 rights=20001
+DB/mutex_all_04000001	c0000022 rights=0
+DB/mutex_all_bits_from_full	ok=21fffff
+DB/mutex_ffff_few	00000000 rights=100000 full=1f0001
+DB/mutex_ffff_bits	ok=216ffff exact=0160001
+DB/mutex_ffff_00100002	00000000 rights=100000
+DB/mutex_ffff_0010ffff	c0000022 rights=0
+DB/mutex_ffff_001f0000	c0000022 rights=0
+DB/mutex_ffff_001fffff	c0000022 rights=0
+DB/mutex_ffff_003f0001	c0000022 rights=0
+DB/mutex_ffff_00200001	c0000022 rights=0
+DB/mutex_ffff_01000001	c0000061 rights=0
+DB/mutex_ffff_01800000	c0000022 rights=0
+DB/mutex_ffff_02000001	00000000 rights=1
+DB/mutex_ffff_80000002	00000000 rights=20001
+DB/mutex_ffff_04000001	c0000022 rights=0
+DB/mutex_ffff_bits_from_full	ok=21fffff
+DB/mutex_named_few	00000000 rights=100000 full=1f0001
+DB/mutex_named_bits	ok=21fffff exact=01f0001
+DB/mutex_named_00100002	00000000 rights=100000
+DB/mutex_named_0010ffff	00000000 rights=100001
+DB/mutex_named_001f0000	00000000 rights=1f0000
+DB/mutex_named_001fffff	00000000 rights=1f0001
+DB/mutex_named_003f0001	c0000022 rights=0
+DB/mutex_named_00200001	c0000022 rights=0
+DB/mutex_named_01000001	c0000061 rights=0
+DB/mutex_named_01800000	c0000022 rights=0
+DB/mutex_named_02000001	00000000 rights=1
+DB/mutex_named_80000002	00000000 rights=20001
+DB/mutex_named_04000001	c0000022 rights=0
+DB/mutex_named_bits_from_full	ok=21fffff
+DB/event_few	00000000 rights=100000 full=1f0003
+DB/event_bits	ok=31fffff exact=11f0003
+DB/event_00100002	00000000 rights=100002
+DB/event_0010ffff	00000000 rights=100003
+DB/event_001f0000	00000000 rights=1f0000
+DB/event_001fffff	00000000 rights=1f0003
+DB/event_003f0001	c0000022 rights=0
+DB/event_00200001	c0000022 rights=0
+DB/event_01000001	00000000 rights=1000001
+DB/event_01800000	c0000022 rights=0
+DB/event_02000001	00000000 rights=1
+DB/event_80000002	00000000 rights=20003
+DB/event_04000001	c0000022 rights=0
+DB/event_bits_from_full	ok=31fffff
+DB/event_all_few	00000000 rights=100000 full=1f0003
+DB/event_all_bits	ok=21fffff exact=01f0003
+DB/event_all_00100002	00000000 rights=100002
+DB/event_all_0010ffff	00000000 rights=100003
+DB/event_all_001f0000	00000000 rights=1f0000
+DB/event_all_001fffff	00000000 rights=1f0003
+DB/event_all_003f0001	c0000022 rights=0
+DB/event_all_00200001	c0000022 rights=0
+DB/event_all_01000001	c0000061 rights=0
+DB/event_all_01800000	c0000022 rights=0
+DB/event_all_02000001	00000000 rights=1
+DB/event_all_80000002	00000000 rights=20003
+DB/event_all_04000001	c0000022 rights=0
+DB/event_all_bits_from_full	ok=21fffff
+DB/event_ffff_few	00000000 rights=100000 full=1f0003
+DB/event_ffff_bits	ok=216ffff exact=0160003
+DB/event_ffff_00100002	c0000022 rights=0
+DB/event_ffff_0010ffff	c0000022 rights=0
+DB/event_ffff_001f0000	c0000022 rights=0
+DB/event_ffff_001fffff	c0000022 rights=0
+DB/event_ffff_003f0001	c0000022 rights=0
+DB/event_ffff_00200001	c0000022 rights=0
+DB/event_ffff_01000001	c0000061 rights=0
+DB/event_ffff_01800000	c0000022 rights=0
+DB/event_ffff_02000001	00000000 rights=1
+DB/event_ffff_80000002	00000000 rights=20003
+DB/event_ffff_04000001	c0000022 rights=0
+DB/event_ffff_bits_from_full	ok=21fffff
+DB/semaphore_few	00000000 rights=100000 full=1f0003
+DB/semaphore_bits	ok=31fffff exact=11f0003
+DB/semaphore_00100002	00000000 rights=100002
+DB/semaphore_0010ffff	00000000 rights=100003
+DB/semaphore_001f0000	00000000 rights=1f0000
+DB/semaphore_001fffff	00000000 rights=1f0003
+DB/semaphore_003f0001	c0000022 rights=0
+DB/semaphore_00200001	c0000022 rights=0
+DB/semaphore_01000001	00000000 rights=1000001
+DB/semaphore_01800000	c0000022 rights=0
+DB/semaphore_02000001	00000000 rights=1
+DB/semaphore_80000002	00000000 rights=20003
+DB/semaphore_04000001	c0000022 rights=0
+DB/semaphore_bits_from_full	ok=31fffff
+DB/section_few	00000000 rights=4 full=f0007
+DB/section_bits	ok=31fffff exact=11f001f
+DB/section_00100002	00000000 rights=100002
+DB/section_0010ffff	00000000 rights=10001f
+DB/section_001f0000	00000000 rights=1f0000
+DB/section_001fffff	00000000 rights=1f001f
+DB/section_003f0001	c0000022 rights=0
+DB/section_00200001	c0000022 rights=0
+DB/section_01000001	00000000 rights=1000001
+DB/section_01800000	c0000022 rights=0
+DB/section_02000001	00000000 rights=1
+DB/section_80000002	00000000 rights=20007
+DB/section_04000001	c0000022 rights=0
+DB/section_bits_from_full	ok=31fffff
+DB/section_ffff_few	00000000 rights=4 full=f0007
+DB/section_ffff_bits	ok=206ffff exact=006001f
+DB/section_ffff_00100002	c0000022 rights=0
+DB/section_ffff_0010ffff	c0000022 rights=0
+DB/section_ffff_001f0000	c0000022 rights=0
+DB/section_ffff_001fffff	c0000022 rights=0
+DB/section_ffff_003f0001	c0000022 rights=0
+DB/section_ffff_00200001	c0000022 rights=0
+DB/section_ffff_01000001	c0000061 rights=0
+DB/section_ffff_01800000	c0000022 rights=0
+DB/section_ffff_02000001	00000000 rights=1
+DB/section_ffff_80000002	00000000 rights=20007
+DB/section_ffff_04000001	c0000022 rights=0
+DB/section_ffff_bits_from_full	ok=20fffff
+DB/job_few	00000000 rights=4 full=1f003f
+DB/job_bits	ok=21fffff exact=01f003f
+DB/job_00100002	00000000 rights=100002
+DB/job_0010ffff	00000000 rights=10003f
+DB/job_001f0000	00000000 rights=1f0000
+DB/job_001fffff	00000000 rights=1f003f
+DB/job_003f0001	c0000022 rights=0
+DB/job_00200001	c0000022 rights=0
+DB/job_01000001	c0000061 rights=0
+DB/job_01800000	c0000022 rights=0
+DB/job_02000001	00000000 rights=1
+DB/job_80000002	00000000 rights=20006
+DB/job_04000001	c0000022 rights=0
+DB/job_bits_from_full	ok=21fffff
+DB/timer_few	00000000 rights=100000 full=1f0003
+DB/timer_bits	ok=31fffff exact=11f0003
+DB/timer_00100002	00000000 rights=100002
+DB/timer_0010ffff	00000000 rights=100003
+DB/timer_001f0000	00000000 rights=1f0000
+DB/timer_001fffff	00000000 rights=1f0003
+DB/timer_003f0001	c0000022 rights=0
+DB/timer_00200001	c0000022 rights=0
+DB/timer_01000001	00000000 rights=1000001
+DB/timer_01800000	c0000022 rights=0
+DB/timer_02000001	00000000 rights=1
+DB/timer_80000002	00000000 rights=20003
+DB/timer_04000001	c0000022 rights=0
+DB/timer_bits_from_full	ok=31fffff
+DB/completion_few	00000000 rights=100000 full=1f0003
+DB/completion_bits	ok=31fffff exact=11f0003
+DB/completion_00100002	00000000 rights=100002
+DB/completion_0010ffff	00000000 rights=100003
+DB/completion_001f0000	00000000 rights=1f0000
+DB/completion_001fffff	00000000 rights=1f0003
+DB/completion_003f0001	c0000022 rights=0
+DB/completion_00200001	c0000022 rights=0
+DB/completion_01000001	00000000 rights=1000001
+DB/completion_01800000	c0000022 rights=0
+DB/completion_02000001	00000000 rights=1
+DB/completion_80000002	00000000 rights=20003
+DB/completion_04000001	c0000022 rights=0
+DB/completion_bits_from_full	ok=31fffff
+DB/process_few	00000000 rights=100000 full=1fffff
+DB/process_bits	ok=21fffff exact=01ff9ff
+DB/process_00100002	00000000 rights=100002
+DB/process_0010ffff	00000000 rights=10ffff
+DB/process_001f0000	00000000 rights=1f0000
+DB/process_001fffff	00000000 rights=1fffff
+DB/process_003f0001	c0000022 rights=0
+DB/process_00200001	c0000022 rights=0
+DB/process_01000001	c0000061 rights=0
+DB/process_01800000	c0000022 rights=0
+DB/process_02000001	00000000 rights=1
+DB/process_80000002	00000000 rights=21412
+DB/process_04000001	c0000022 rights=0
+DB/process_bits_from_full	ok=21fffff
+DB/thread_few	00000000 rights=100000 full=1fffff
+DB/thread_bits	ok=21fffff exact=01fff9d
+DB/thread_00100002	00000000 rights=101002
+DB/thread_0010ffff	00000000 rights=10ffff
+DB/thread_001f0000	00000000 rights=1f0000
+DB/thread_001fffff	00000000 rights=1fffff
+DB/thread_003f0001	c0000022 rights=0
+DB/thread_00200001	c0000022 rights=0
+DB/thread_01000001	c0000061 rights=0
+DB/thread_01800000	c0000022 rights=0
+DB/thread_02000001	00000000 rights=1
+DB/thread_80000002	00000000 rights=2184a
+DB/thread_04000001	c0000022 rights=0
+DB/thread_bits_from_full	ok=21fffff
+DB/token_few	00000000 rights=8 full=f01ff
+DB/token_bits	ok=20fffff exact=00f01ff
+DB/token_00100002	c0000022 rights=0
+DB/token_0010ffff	c0000022 rights=0
+DB/token_001f0000	c0000022 rights=0
+DB/token_001fffff	c0000022 rights=0
+DB/token_003f0001	c0000022 rights=0
+DB/token_00200001	c0000022 rights=0
+DB/token_01000001	c0000061 rights=0
+DB/token_01800000	c0000022 rights=0
+DB/token_02000001	00000000 rights=1
+DB/token_80000002	00000000 rights=2001a
+DB/token_04000001	c0000022 rights=0
+DB/token_bits_from_full	ok=20fffff
+DB/file_few	00000000 rights=100000 full=1f01ff
+DB/file_bits	ok=210fe00 exact=0100000
+DB/file_00100002	c0000022 rights=0
+DB/file_0010ffff	c0000022 rights=0
+DB/file_001f0000	c0000022 rights=0
+DB/file_001fffff	c0000022 rights=0
+DB/file_003f0001	c0000022 rights=0
+DB/file_00200001	c0000022 rights=0
+DB/file_01000001	c0000022 rights=0
+DB/file_01800000	c0000022 rights=0
+DB/file_02000001	c0000022 rights=0
+DB/file_80000002	c0000022 rights=0
+DB/file_04000001	c0000022 rights=0
+DB/file_bits_from_full	ok=21fffff
+DB/pipe_few	00000000 rights=100000 full=12019f
+DB/pipe_bits	ok=210fe00 exact=0100000
+DB/pipe_00100002	c0000022 rights=0
+DB/pipe_0010ffff	c0000022 rights=0
+DB/pipe_001f0000	c0000022 rights=0
+DB/pipe_001fffff	c0000022 rights=0
+DB/pipe_003f0001	c0000022 rights=0
+DB/pipe_00200001	c0000022 rights=0
+DB/pipe_01000001	c0000022 rights=0
+DB/pipe_01800000	c0000022 rights=0
+DB/pipe_02000001	c0000022 rights=0
+DB/pipe_80000002	c0000022 rights=0
+DB/pipe_04000001	c0000022 rights=0
+DB/pipe_bits_from_full	ok=212ff9f
+DB/key_few	00000000 rights=1 full=f003f
+DB/key_bits	ok=200ffc1 exact=0000001
+DB/key_00100002	c0000022 rights=0
+DB/key_0010ffff	c0000022 rights=0
+DB/key_001f0000	c0000022 rights=0
+DB/key_001fffff	c0000022 rights=0
+DB/key_003f0001	c0000022 rights=0
+DB/key_00200001	c0000022 rights=0
+DB/key_01000001	c0000022 rights=0
+DB/key_01800000	c0000022 rights=0
+DB/key_02000001	00000000 rights=1
+DB/key_80000002	c0000022 rights=0
+DB/key_04000001	c0000022 rights=0
+DB/key_bits_from_full	ok=20fffff

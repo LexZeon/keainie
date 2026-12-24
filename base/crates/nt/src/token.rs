@@ -635,11 +635,11 @@ impl Token {
             }
         } else {
             // 从令牌里拿掉，再也开不回来（文档「AdjustTokenPrivileges」的 SE_PRIVILEGE_REMOVED，`TK/remove_privilege`）。
-            // 拿掉的也算改过的，记进旧状态（这一点没问过）
+            // 拿掉的不记进旧状态（`TS/removed_before`）
             for &(luid, attributes) in change {
                 if attributes & SE_PRIVILEGE_REMOVED != 0 {
                     match after.iter().position(|(held, _)| *held == luid) {
-                        Some(at) => previous.push(after.remove(at)),
+                        Some(at) => drop(after.remove(at)),
                         None => all_assigned &= !KNOWN_PRIVILEGES.contains(&luid),
                     }
                     continue;
@@ -1057,7 +1057,8 @@ mod tests {
 
         let copy = token.duplicate(None, false).unwrap();
         assert!(!copy.is_limited());
-        assert_eq!(copy.adjust(false, &[(23, SE_PRIVILEGE_REMOVED)], true).previous, [(23, 3)]);
+        let removed = copy.adjust(false, &[(23, SE_PRIVILEGE_REMOVED)], true);
+        assert_eq!(removed, Adjusted { previous: vec![], all_assigned: true });
         assert!(!copy.enabled(23) && token.enabled(23));
         assert!(!copy.adjust(false, &[(23, SE_PRIVILEGE_REMOVED)], true).all_assigned);
         assert_eq!(copy.set_integrity(LOW), Ok(()));

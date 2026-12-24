@@ -1501,7 +1501,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 文档「ZwSetSecurityObject」的 3 个参数：句柄、改哪几样、新的描述符在哪（规矩在 [`security::set`]）
     fn set_security(&self, a: &Arguments) -> Status {
-        security::set(&self.memory, || self.secured_object(a.handle(0)), a.get(1) as u32, a.get(2))
+        let integrity = self.token.integrity();
+        security::set(&self.memory, || self.secured_object(a.handle(0)), a.get(1) as u32, a.get(2), integrity)
     }
 
     /// 文档「ZwCreateEvent」的 5 个参数：句柄放在哪、权限、OBJECT_ATTRIBUTES、类型、开始时触发没有（ADR 0169）。
