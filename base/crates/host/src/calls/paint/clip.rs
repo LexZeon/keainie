@@ -425,10 +425,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             };
             return Region::rect(size);
         }
-        // 藏着的窗口（自己藏着，或者哪一层父窗口藏着）什么也画不上去，读也读不到（真 Windows 的 `Window/hidden_*`）
-        if dc.window != 0 && !self.visible(u64::from(dc.window)) {
-            return Region::empty();
-        }
         let Some(((left, top), bounds)) = self.dc_place(dc) else { return Region::empty() };
         let mut region = Region::rect(bounds);
         if let Some(paint) = self.clips().get(&(dc.handle & 0xffff)).and_then(|c| c.paint.clone()) {
@@ -442,6 +438,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let far = self.far_view(dc).map(|(_, view)| view.visible);
             return far.and_then(|visible| region.combine(&visible, RGN_AND)).unwrap_or_default();
         };
+        // 藏着的窗口（自己藏着，或者哪一层父窗口藏着）什么也画不上去，读也读不到（真 Windows 的 `Window/hidden_*`）。
+        // 只问自己进程的：`visible` 只认自己的窗口表，别的进程的窗口在上面已经由主人答过了（xdraw.c）
+        if !self.visible(u64::from(dc.window)) {
+            return Region::empty();
+        }
         self.uncovered_part(dc.window, region, clip_children && dc.clip_children.unwrap_or(clips))
     }
 
