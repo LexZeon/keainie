@@ -90,6 +90,8 @@ pub struct Letter {
     pub act: Option<Act>,
     /// 对面开始做过
     begun: AtomicBool,
+    /// 对面不会再碰它了（[`Letter::is_over`]）
+    over: AtomicBool,
     state: Mutex<State>,
 }
 
@@ -124,6 +126,7 @@ impl Letter {
             from,
             act: None,
             begun: AtomicBool::new(false),
+            over: AtomicBool::new(false),
             state,
         }
     }
@@ -144,6 +147,8 @@ impl Letter {
         if fresh {
             *state = State::Handling;
             self.begun.store(true, Ordering::Relaxed);
+        } else {
+            self.over.store(true, Ordering::Relaxed);
         }
         fresh
     }
@@ -151,6 +156,11 @@ impl Letter {
     /// 对面开始做过没有（没人答的时候，发的人看到的错误码跟着变，真 Windows 的 `Window/xowner_exit_in_proc`、`xsend_thread_gone`）
     pub fn begun(&self) -> bool {
         self.begun.load(Ordering::Relaxed)
+    }
+
+    /// 对面做完了，或者拿到手发现没人等、不做了，或者没了：发的人不等了以后，靠它知道对面几时忙完
+    pub fn is_over(&self) -> bool {
+        self.over.load(Ordering::Relaxed)
     }
 
     /// 答了（窗口过程返回了，或者 ReplyMessage）。只有头一次算，答 true；已经答过、没人等的答 false
@@ -165,6 +175,9 @@ impl Letter {
 
     fn finish(&self, end: State) -> bool {
         let mut state = self.state();
+        if end != State::GivenUp {
+            self.over.store(true, Ordering::Relaxed);
+        }
         let open = matches!(*state, State::Waiting | State::Handling);
         if open {
             *state = end;
@@ -234,5 +247,22 @@ mod tests {
         assert!(l.lose() && !l.start());
         assert_eq!(l.outcome(), Outcome::Lost);
         assert!(!l.begun());
+    }
+
+    /// 不等了以后：对面做完、拿到手不做、没了，都算忙完
+    #[test]
+    fn a_given_up_letter_is_over_when_the_other_side_is_done_with_it() {
+        let ends: [fn(&Letter) -> bool; 3] = [|l| l.answer((1, Vec::new())), |l| l.lose(), |l| l.start()];
+        for end in ends {
+            let l = letter(How::Wait);
+            l.give_up();
+            assert!(!l.is_over());
+            assert!(!end(&l) && l.is_over());
+        }
+        let l = letter(How::Wait);
+        assert!(l.start() && !l.is_over());
+        l.give_up();
+        assert!(!l.is_over(), "对面还在做");
+        assert!(!l.answer((1, Vec::new())) && l.is_over());
     }
 }

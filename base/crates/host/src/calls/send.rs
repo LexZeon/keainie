@@ -15,7 +15,7 @@ use super::*;
 
 pub(super) const HWND_BROADCAST: u64 = 0xFFFF;
 const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
-const ERROR_TIMEOUT: u32 = 1460;
+pub(super) const ERROR_TIMEOUT: u32 = 1460;
 
 /// 等到什么时候
 #[derive(Clone, Copy)]
@@ -130,23 +130,47 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 在 Mac 的主线程上发一条、等窗口过程做完，最多等 `most`：等的时候照样做交给主线程的事
-    /// （窗口过程可能正要主线程做点什么，[`crate::main_thread::serve_while`]）
+    /// 同 [`Calls::send_within`]，不管答的是什么；等过头了答那封信，看得出对面几时忙完（[`Letter::is_over`]）
+    pub(super) fn ask_within(&self, hwnd: u32, message: u32, wparam: u64, most: Duration) -> Option<Arc<Letter>> {
+        let owner = self.windows.with(u64::from(hwnd), |w| w.thread)?;
+        let me = Self::thread_id();
+        if owner == me {
+            let _ = self.send(hwnd, message, wparam, 0);
+            return None;
+        }
+        let letter = Arc::new(Letter::new(hwnd, message, wparam, 0, &[], false, How::Wait, me));
+        let answer = self.deliver(owner, letter.clone(), Some(Patience { flags: 0, timeout: most }));
+        matches!(answer, Err(Failure::TimedOut)).then_some(letter)
+    }
+
+    /// 在 Mac 的主线程上发一条、等窗口过程做完：对面 `most` 里还没开始做就不等了，开始做了的最多等 `begun`。
+    /// 等的时候照样做交给主线程的事（窗口过程可能正要主线程做点什么，[`crate::main_thread::serve_while`]）。等过头了答那封信
     #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
-    pub(super) fn send_from_main(&self, hwnd: u32, message: u32, wparam: u64, most: Duration) {
-        let Some(owner) = self.windows.with(u64::from(hwnd), |w| w.thread) else { return };
+    pub(super) fn send_from_main(
+        &self,
+        hwnd: u32,
+        message: u32,
+        wparam: u64,
+        most: Duration,
+        begun: Duration,
+    ) -> Option<Arc<Letter>> {
+        let owner = self.windows.with(u64::from(hwnd), |w| w.thread)?;
         let letter = Arc::new(Letter::new(hwnd, message, wparam, 0, &[], false, How::Wait, Self::thread_id()));
         if !self.drop_off(owner, &letter) {
-            return;
+            return None;
         }
         let done = || {
             let _queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
             !matches!(letter.outcome(), Outcome::Pending)
         };
-        if !crate::main_thread::serve_while(most, done) {
-            let _queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
-            letter.give_up();
+        let wait = crate::main_thread::serve_while;
+        if wait(most, done) || letter.begun() && wait(begun.saturating_sub(most), done) {
+            return None;
         }
+        let _queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
+        let late = letter.outcome() == Outcome::Pending;
+        letter.give_up();
+        late.then_some(letter)
     }
 
     /// 放进 `owner` 的队列；它没有队列（线程没了）答 false
@@ -160,8 +184,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 送过去、等答案。`patience` 是 None 的一直等
-    fn deliver(&self, owner: u64, letter: Letter, patience: Option<Patience>) -> Result<Answer, Failure> {
-        let letter = Arc::new(letter);
+    fn deliver(
+        &self,
+        owner: u64,
+        letter: impl Into<Arc<Letter>>,
+        patience: Option<Patience>,
+    ) -> Result<Answer, Failure> {
+        let letter = letter.into();
         if !self.drop_off(owner, &letter) {
             return Err(Failure::Lost);
         }

@@ -23,6 +23,7 @@ use base_nt::clipboard::{Clipboard, Entry, Source, Step};
 use base_nt::clipboard::{CF_BITMAP, CF_DIB, CF_DIBV5, CF_HDROP, CF_LOCALE, CF_OEMTEXT, CF_TEXT, CF_UNICODETEXT};
 use base_nt::clipboard::{ERROR_ACCESS_DENIED, WM_CHANGECBCHAIN, WM_CLIPBOARDUPDATE, WM_DESTROYCLIPBOARD};
 use base_nt::clipboard::{WM_DRAWCLIPBOARD, WM_RENDERALLFORMATS, WM_RENDERFORMAT};
+use base_nt::letter::Letter;
 use base_nt::window::DESKTOP;
 
 use super::*;
@@ -31,7 +32,10 @@ use crate::cocoa::pasteboard::{self, Offer, Word};
 /// 主人、盯着的窗口在别的线程上时最多等它多久。真 Windows 上原来的主人不收消息时，别的程序的 EmptyClipboard 等了 5 秒多才走
 /// （第一版题里父进程没收消息，`clip_child_text` 的 ready=0）
 const PATIENCE: Duration = Duration::from_secs(5);
-/// Mac 的程序来要、主人不答时最多等多久：等的时候 Mac 的那个程序是卡着的，比上面短
+/// 要一种说好要了才给的（WM_RENDERFORMAT），主人不答时最多等多久：真 Windows 2025 等满 30000 毫秒才答空，
+/// 做一份要 4 秒、10 秒的都拿得到（`Window/wh_clip_slow`）
+const RENDER_PATIENCE: Duration = Duration::from_secs(30);
+/// Mac 的程序来要、主人连信都没取时最多等多久：等的时候 Mac 的那个程序是卡着的，比上面短；主人取了信、正在做的照等
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 const MAC_PATIENCE: Duration = Duration::from_secs(3);
 /// 有窗口盯着剪贴板、是它的主人时，隔多久看一次 Mac 的剪贴板变没变（AppKit 没有通知，只能看 `changeCount`；看一次几微秒）
@@ -67,6 +71,15 @@ struct Board {
     seen: Seen,
     /// Mac 的剪贴板上的几种（[`Source::Mac`]）各从哪一种读
     sources: Vec<(u32, ReadAs)>,
+    /// 问主人要、等过头了的
+    late: Option<Late>,
+}
+
+/// 等过头了的那封 WM_RENDERFORMAT
+struct Late {
+    letter: Arc<Letter>,
+    /// 答了空给 Mac 的程序：那时是第几回。NSPasteboard 记着这个空的，同一回里不会再来要
+    empty_on: Option<i64>,
 }
 
 /// 看到 Mac 的剪贴板第几回了。Mac 的程序往上放是先清空、再一种一种加，只有清空时 `changeCount` 变（`NSPasteboard.h`），
@@ -260,6 +273,7 @@ where
             if calls.clipboard.board().seen.count != count {
                 std::thread::sleep(LET_THEM_FINISH);
             }
+            calls.offer_again();
             calls.clipboard_sync();
         }
     }));
@@ -546,6 +560,47 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         ours
     }
 
+    /// 等过头了的那封信主人答完了、不忙了：Mac 的程序那时拿到的是空的，重放一遍，它再来要就再问主人。
+    /// 真 Windows 上主人不忙了以后再读，又收到一次 WM_RENDERFORMAT、拿得到（`Window/wh_clip_busy`）。剪贴板开着的下回再看
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    fn offer_again(&self) {
+        let ours = {
+            let mut board = self.clipboard.board();
+            if !board.rules.is_closed() {
+                return;
+            }
+            let Some(late) = board.late.take_if(|late| late.letter.is_over()) else { return };
+            late.empty_on.is_some() && late.empty_on == board.seen.count
+        };
+        if ours {
+            self.publish_again();
+        }
+    }
+
+    /// 叫 `ask` 问主人 `owner` 要 `format`（不拿着锁）：它等过头了答那封信。上回等过头的主人还没答完的不问，马上算没给
+    /// （真 Windows 2025：主人还忙着的时候再读，0 毫秒答空）；主人自己的线程来要的直接问得到。`mac`：是 Mac 的程序来要。答是不是等过头了
+    fn ask_owner(&self, owner: u32, format: u32, mac: bool, ask: impl FnOnce() -> Option<Arc<Letter>>) -> bool {
+        let own = self.windows.with(u64::from(owner), |w| w.thread) == Some(Self::thread_id());
+        {
+            let mut board = self.clipboard.board();
+            let count = board.seen.count.filter(|_| mac);
+            let busy = |late: &&mut Late| !own && late.letter.hwnd == owner && !late.letter.is_over();
+            if let Some(late) = board.late.as_mut().filter(busy) {
+                late.empty_on = count.or(late.empty_on);
+                return false;
+            }
+            board.rules.ask(format);
+        }
+        let letter = ask();
+        let mut board = self.clipboard.board();
+        board.rules.asked(format);
+        let Some(letter) = letter else { return false };
+        let before = board.late.take().and_then(|late| late.empty_on);
+        let empty_on = board.seen.count.filter(|_| mac).or(before);
+        board.late = Some(Late { letter, empty_on });
+        true
+    }
+
     /// `NtUserEmptyClipboard()`（文档「EmptyClipboard」）：原来的主人先收 WM_DESTROYCLIPBOARD，自己清空自己的也收
     pub(super) fn empty_clipboard(&self, _: &Arguments) -> Status {
         let me = Self::thread_id();
@@ -641,7 +696,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// `NtUserGetClipboardData(格式, 参数)`（[`crate::wine::GET_CLIPBOARD_SIZE`]；文档「GetClipboardData」）：还没有内容的，
-    /// 问主人要、叫 user32 换、到 Mac 上读，各试一次。没给的答 NULL、错误码 0（`Window/clip_later` 的 not_given）
+    /// 问主人要、叫 user32 换、到 Mac 上读，各试一次。没给的答 NULL、错误码 0（`Window/clip_later` 的 not_given），
+    /// 主人一直不答的 1460（真 Windows 2025）
     pub(super) fn get_clipboard_data(&self, a: &Arguments) -> Status {
         if !self.wine_checked.load(Ordering::Relaxed) {
             self.not_done("NtUserGetClipboardData", 0, Some("借来的 win32u.dll 没核过"));
@@ -649,6 +705,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let (format, params) = (a.get(0) as u32, a.get(1));
         let me = Self::thread_id();
+        let mut failure = 0;
         for tried in [false, true] {
             let step = match self.clipboard.board().rules.get(me, format) {
                 Ok(step) => step,
@@ -658,9 +715,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Step::Ready(entry) => return self.hand_out(&entry, params),
                 _ if tried => break,
                 Step::Ask { owner } => {
-                    self.clipboard.board().rules.ask(format);
-                    self.send_within(owner, WM_RENDERFORMAT, u64::from(format), PATIENCE);
-                    self.clipboard.board().rules.asked(format);
+                    let ask = || self.ask_within(owner, WM_RENDERFORMAT, u64::from(format), RENDER_PATIENCE);
+                    if self.ask_owner(owner, format, false, ask) {
+                        failure = send::ERROR_TIMEOUT;
+                    }
                 }
                 Step::Make { from } => {
                     self.clipboard.board().rules.make(Some(format));
@@ -671,7 +729,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Step::Fetch { serial } => self.fetch(format, serial),
             }
         }
-        self.clipboard_failed(0)
+        self.clipboard_failed(failure)
     }
 
     /// 有句柄的答句柄；没有的把字节交给 user32 去建
@@ -852,8 +910,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Some(format) => format,
             None => self.source_of(kind, &entries)?.format,
         };
-        let data = self.given(format, |owner| {
-            self.send_from_main(owner, WM_RENDERFORMAT, u64::from(format), MAC_PATIENCE);
+        let data = self.given(format, true, |owner| {
+            self.send_from_main(owner, WM_RENDERFORMAT, u64::from(format), MAC_PATIENCE, RENDER_PATIENCE)
         })?;
         match raw {
             Some(_) => Some(data.to_vec()),
@@ -861,14 +919,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 剪贴板上的一种的内容，还没给的叫 `ask` 问主人（不拿着锁）
+    /// 剪贴板上的一种的内容，还没给的叫 `ask` 问主人（[`Calls::ask_owner`]）
     #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
-    fn given(&self, format: u32, ask: impl FnOnce(u32)) -> Option<Arc<[u8]>> {
+    fn given(&self, format: u32, mac: bool, ask: impl FnOnce(u32) -> Option<Arc<Letter>>) -> Option<Arc<[u8]>> {
         let look = || self.clipboard.board().rules.look(format).ok();
         if let Step::Ask { owner } = look()? {
-            self.clipboard.board().rules.ask(format);
-            ask(owner);
-            self.clipboard.board().rules.asked(format);
+            self.ask_owner(owner, format, mac, || ask(owner));
         }
         match look()? {
             Step::Ready(entry) => entry.data,
@@ -889,8 +945,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     fn ask_for_files(&self) {
-        let given = self.given(CF_HDROP, |owner| {
-            self.send_within(owner, WM_RENDERFORMAT, u64::from(CF_HDROP), PATIENCE);
+        let given = self.given(CF_HDROP, false, |owner| {
+            self.ask_within(owner, WM_RENDERFORMAT, u64::from(CF_HDROP), RENDER_PATIENCE)
         });
         if given.is_some() {
             self.publish_again();
