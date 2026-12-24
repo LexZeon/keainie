@@ -1160,7 +1160,10 @@ fn ask_with(call: &str, run: impl Fn(&CStr) -> c_int) {
     if call == NAMES {
         // 带名字建 section 的几道（NtCreateSection/named_*）也在这组里问；经链接打开目录的在链接那组
         let not_here = |question: &str| {
-            question.starts_with(SECTIONS) && !question.starts_with(NAMED_SECTIONS) || asked_with_links(question)
+            question.starts_with(SECTIONS) && !question.starts_with(NAMED_SECTIONS)
+                || asked_with_links(question)
+                // 自己建的目录（q_dirs.h）：只在整卷问，底座的答案由整卷对照
+                || question.starts_with("NtOpenDirectoryObject/made_")
         };
         return answers::check_calls(&[NAMES, "NtOpenSection", SECTIONS], &got, not_here);
     }
@@ -1289,6 +1292,15 @@ const MEMORY_CALLS: [&str; 8] = [
 /// 第四十六批（q_sync.h）里名字算在 NtWaitForSingleObject 下的几道：要开线程、建互斥体信号量，single.c 那个什么都不导入的小 dll 问不了，
 /// 只在「整卷」里问（answers.yml 的 later 也跳过这几道），底座的答案由整卷和 tests/semaphores.rs 对照（ADR 0216）
 const SYNC_IN_THE_WHOLE_PROBE: &[&str] = &[
+    // q_misc4.h：读写计数、按进程号问别的进程的映像，要 kernel32、要开子进程，只在整卷问
+    "NtQueryInformationProcess/io_read",
+    "NtQueryInformationProcess/io_write",
+    "NtQueryInformationProcess/io_pipe",
+    "NtQueryInformationProcess/io_socket",
+    "NtQuerySystemInformation/image_by_pid_child",
+    "NtQuerySystemInformation/image_by_pid_parent",
+    "NtQuerySystemInformation/image_by_thread_id",
+    "NtReadFile/pipe_later_no_event",
     // q_token2.h：令牌的其余几十类，要 advapi32、要开线程，只在整卷问
     "NtQueryInformationToken/mine_",
     "NtQueryInformationToken/tu_",
