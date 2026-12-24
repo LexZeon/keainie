@@ -8,7 +8,7 @@
 #   KEAINIE_BASE_KEEP   棘轮的底（answers.sh ratchet 用的 .keep.tsv，没有就不比棘轮）
 #   KEAINIE_BASE_REAL   真程序文件夹（默认 ~/.keainie/base/drive_c/real-programs）
 #   CARGO_TARGET_DIR    x86_64 的编译目录（默认 <工作文件夹>/target）；arm64 用仓库默认的
-#   ROUND_SKIP          不跑的几样，空格分开：whole window console triangle rotation d3d12 game macinput pipes real tests clippy
+#   ROUND_SKIP          不跑的几样，空格分开：whole window console triangle rotation d3d12 game macinput clipmac pipes real tests clippy
 #   KEAINIE_BASE_DXMT   三角形、小游戏、转向题用的 DXMT 根目录（默认装好的 k3，带补丁 0003，转向全对，ADR 0295；k1 只对 87 道）
 #   ROUND_MAIN_SCREEN   开窗口的几样也在主屏上跑（默认接着副屏时摆到副屏上，ADR 0295）
 #   ROUND_TIME          跑完以后和上一轮的程序交替成对量快慢：名字,名字[:轮数]（量的时候别的都停了，不互相挤）
@@ -153,6 +153,10 @@ fi
 if ! skip macinput; then
     (export KEAINIE_BASE_SHOW_ON="$SHOW_ON"; "$repo/tools/nt-answers/macinput.sh" "$B" "$N" "$W/macinput" > "$W/macinput.txt" 2>&1) &
 fi
+# Mac 的程序读 Windows 程序放的剪贴板：不开窗口，剪贴板用自己的一块
+if ! skip clipmac; then
+    ("$repo/tools/nt-answers/clipmac.sh" "$B" "$N" "$W/clipmac" > "$W/clipmac.txt" 2>&1) &
+fi
 if ! skip pipes; then
     (
         R="$RT/lib/wine/x86_64-windows"
@@ -202,6 +206,7 @@ ran=$(date +%s)
     [ -f "$W/d3d12.txt" ] && echo "自己的 D3D12  $(grep -m1 '^D3D12 ' "$W/d3d12.txt") $(grep -c '没做' "$W/d3d12.txt" | sed 's/^0$//; s/^\([0-9][0-9]*\)$/（撞上没做的 \1 处）/')"
     [ -f "$W/game.txt" ] && echo "小游戏  $(grep -m1 '^小游戏' "$W/game.txt")"
     [ -f "$W/macinput.txt" ] && echo "Mac 输入  $(grep -m1 '^Mac 输入' "$W/macinput.txt")"
+    [ -f "$W/clipmac.txt" ] && grep -m1 '^Mac 读剪贴板' "$W/clipmac.txt"
     [ -f "$W/pipes.txt" ] && echo "管道  $(cat "$W/pipes.txt")"
     [ -f "$W/real.txt" ] && echo "真程序  $(grep -m1 '真程序' "$W/real.txt") $(grep '不对' "$W/real.txt" | tr '\n' ' ')"
     [ -f "$W/static.txt" ] && echo "静态检查（check.sh 里快的那几样）  $(tail -1 "$W/static.txt")"
