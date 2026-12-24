@@ -25,6 +25,7 @@ use base_nt::wait::{self, Delay, Wait};
 use base_nt::winstation;
 use base_nt::zone;
 use base_nt::{Host, Memory, Object, Status};
+use raw::Came;
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -3294,6 +3295,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// 说过「底座还没做」没有（测试用）
+    #[doc(hidden)]
+    pub fn told_not_done(&self, call: &'static str, code: u32) -> bool {
+        self.subcodes_told.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&(call, code))
+    }
+
     /// `NtUserCallTwoParam`：两个参数加子号（[`crate::wine::TWO_PARAM`]），没核过版本不答。做了的：
     /// AdjustWindowRect（文档「AdjustWindowRectEx」，[`base_nt::window::window_rect`]，ADR 0259）。别的子号每种说一次、答「还没做」
     fn call_two_param(&self, a: &Arguments) -> Status {
@@ -4542,7 +4549,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 crate::cocoa::cursor::warp(x, y);
             }
             MacInput::Gone { x, y } => {
-                self.move_cursor(x, y);
+                self.move_cursor(x, y, Came::now());
                 self.pointer_out.store(true, Ordering::Relaxed);
                 self.hover_gone();
             }
@@ -4551,11 +4558,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.clipboard_give_files();
             }
             MacInput::Button { button, up, x, y } => {
+                let came = Came::now();
                 // 关住时 Mac 那边的位置不算（光标是底座摆的）
                 if self.pointer.clip().is_none() {
-                    self.move_cursor(x, y);
+                    self.move_cursor(x, y, came);
                 }
-                self.mouse_pressed(button, up);
+                self.mouse_pressed(button, up, came);
             }
             MacInput::Wheel { delta, across } => self.mouse_wheeled(delta, across),
             MacInput::Close { window } => {
@@ -4748,6 +4756,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let extra = mi.get(24..32).map_or(0, |b| u64::from_le_bytes(b.try_into().unwrap()));
         // 登记了鼠标的先给原始输入（一个 MOUSEINPUT 一条，`Window/rawin_move_down`）；说了不要老消息的只挪光标、记下按着没有
         let quiet = self.raw_mouse(base_nt::raw_input::Mouse::from_send_input(flags, dx, dy, data, extra), 0);
+        // 一个 MOUSEINPUT 是一个时刻：又挪又按的，拿按下那条的时间也问得到走过的点（`Window/tn_points_setpos` 的 down）
+        let came = Came { extra, ..Came::now() };
         if flags & MOVE != 0 {
             let (x, y) = if flags & ABSOLUTE != 0 {
                 let screen = self.screen.get_or_init(crate::display::screen);
@@ -4757,11 +4767,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 (x.saturating_add(dx), y.saturating_add(dy))
             };
-            self.note_point(x, y, extra);
             if quiet {
-                *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = self.pointer.clamp((x, y));
+                self.place_cursor(x, y, came);
             } else {
-                self.move_cursor(x, y);
+                self.move_cursor(x, y, came);
             }
         }
         // 侧键：哪几个在 mouseData 里，一个也没说的当两个都是（真 Windows 的 `Window/sd_x_none`）
@@ -4791,7 +4800,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if quiet {
                 self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys.set(button.vk(), !up);
             } else {
-                self.mouse_button(button, up);
+                self.mouse_button(button, up, came);
             }
         }
         if flags & WHEEL != 0 && !quiet {
@@ -4811,16 +4820,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 放一条输入消息进 `hwnd` 那条线程的队列；`key` 是按键分左右的那个键
     fn post_input(&self, hwnd: u32, message: u32, wparam: u64, lparam: u64, key: u8) {
+        self.post_input_from(hwnd, message, (wparam, lparam), key, Came::now());
+    }
+
+    /// 同 [`Self::post_input`]，谁送的、什么时候由调的一方给
+    fn post_input_from(&self, hwnd: u32, message: u32, (wparam, lparam): (u64, u64), key: u8, came: Came) {
         let Some(thread) = self.windows.with(u64::from(hwnd), |w| w.thread) else { return };
         let pt = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let message = base_nt::queue::Message { hwnd, message, wparam, lparam, time: Self::tick_count(), pt };
+        let message = base_nt::queue::Message { hwnd, message, wparam, lparam, time: came.time, pt };
         self.queues
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entry(thread)
             .or_default()
-            // Mac 的键盘鼠标在输入线程上来，不是程序的线程；程序的线程上来的都是它自己送的
-            .post_input_from(message, key, base_nt::thread::Thread::current().is_some());
+            .post_input_from(message, key, came.origin);
         self.notify_queues();
     }
 
@@ -4910,34 +4923,37 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 光标挪到 (`x`, `y`)，关住了的夹到那块里（[`base_nt::cursor::clamp`]）；真挪了的话，光标下面的窗口收到 WM_MOUSEMOVE
-    /// （真 Windows：SetCursorPos 以后有，`Window/input_cursor_moves`）
-    fn move_cursor(&self, x: i32, y: i32) {
-        self.pointer_out.store(false, Ordering::Relaxed);
-        let (x, y) = self.pointer.clamp((x, y));
-        let before =
-            std::mem::replace(&mut *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner), (x, y));
-        if before == (x, y) {
+    /// （真 Windows：SetCursorPos 以后有，`Window/input_cursor_moves`）。走过的点记下来，时刻和那条消息的一样：程序拿
+    /// GetMessagePos、GetMessageTime 去问 GetMouseMovePointsEx 都找得到（`Window/tn_points_message`、`tn_points_setpos`）
+    fn move_cursor(&self, x: i32, y: i32, came: Came) {
+        if !self.place_cursor(x, y, came) {
             return;
         }
-        self.pointer_again();
+        self.tell_pointer(came);
     }
 
     /// 光标没动，底下的窗口可能不一样了：光标此刻在哪，就给那里的窗口放一条 WM_MOUSEMOVE，盯着鼠标的看看是不是离开了。
     /// 真 Windows 的 `Window/un_*`：窗口显示、藏起来、挪、改大小、换前后、换父窗口、没了，放开抓着的鼠标，都有这一条，
-    /// 动的是别处的、看不见的窗口也有；什么都没变的 SetWindowPos、改标题、改样式、重画没有。
+    /// 动的是别处的、看不见的窗口也有；什么都没变的 SetWindowPos、改标题、改样式、重画没有。这一条是系统补的（`Window/tn_source_under`）。
     /// 光标在别的 Mac 程序上面的不算
     fn pointer_again(&self) {
+        self.tell_pointer(Came::made_up());
+    }
+
+    /// 光标底下的窗口收一条 WM_MOUSEMOVE，盯着鼠标的看看是不是离开了；光标在别的 Mac 程序上面的不算
+    fn tell_pointer(&self, came: Came) {
         if !self.pointer_out.load(Ordering::Relaxed) {
-            let told = self.mouse_move_here();
+            let told = self.mouse_move_here(came);
             self.hover_moved(told);
         }
     }
 
     /// 光标此刻在哪，就给那里的窗口放一条 WM_MOUSEMOVE；答放给了哪条线程
-    fn mouse_move_here(&self) -> Option<u64> {
+    fn mouse_move_here(&self, came: Came) -> Option<u64> {
         let (hwnd, cx, cy) = self.mouse_target(self.buttons_held())?;
         let flags = self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys.mouse_flags();
-        self.post_input(hwnd, base_nt::input::WM_MOUSEMOVE, flags, base_nt::input::point_lparam(cx, cy), 0);
+        let at = base_nt::input::point_lparam(cx, cy);
+        self.post_input_from(hwnd, base_nt::input::WM_MOUSEMOVE, (flags, at), 0, came);
         self.windows.with(u64::from(hwnd), |w| w.thread)
     }
 
@@ -5026,7 +5042,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let answer = self.send(hwnd, WM_MOUSEACTIVATE, u64::from(top), code).unwrap_or(MA_ACTIVATE);
                 if top != front && !matches!(answer, MA_NOACTIVATE | MA_NOACTIVATEANDEAT) {
                     self.set_foreground_how(top, WA_CLICKACTIVE);
-                    self.mouse_move_here();
+                    self.mouse_move_here(Came::made_up());
                 }
                 keep = !matches!(answer, MA_ACTIVATEANDEAT | MA_NOACTIVATEANDEAT);
             }
@@ -5082,7 +5098,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 鼠标键按下、松开：此刻的键先变，wParam 是变了以后按着的（真 Windows：左键按下 1、松开 0，`Window/input_left`）；
     /// 给光标下面的窗口，坐标是客户区里的
-    fn mouse_button(&self, button: base_nt::input::Button, up: bool) {
+    fn mouse_button(&self, button: base_nt::input::Button, up: bool, came: Came) {
         // 松开那一下也给抓着的窗口：按着键的状态照变以前的算
         let before = self.buttons_held();
         if !before {
@@ -5105,7 +5121,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             } else {
                 self.double_click_or_not(hwnd, button.message(up) | button.which() as u32) & 0xffff
             };
-            self.post_input(hwnd, message, flags | button.which(), base_nt::input::point_lparam(cx, cy), 0);
+            let at = base_nt::input::point_lparam(cx, cy);
+            self.post_input_from(hwnd, message, (flags | button.which(), at), 0, came);
         }
     }
 
@@ -5192,7 +5209,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 文档「SetCursorPos」：挪光标（[`Calls::move_cursor`]，关住的夹到那块里），答 1。这个程序在前台时 Mac 的光标跟着挪
     /// （[`crate::cocoa::cursor::warp`]：转视角的游戏每帧把光标摆回中间）
     fn set_cursor_pos(&self, a: &Arguments) -> Status {
-        self.move_cursor(a.get(0) as u32 as i32, a.get(1) as u32 as i32);
+        self.move_cursor(a.get(0) as u32 as i32, a.get(1) as u32 as i32, Came::made_up());
         let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         crate::cocoa::cursor::warp(x, y);
         Status(1)
@@ -8061,7 +8078,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// `NtUserGetThreadState(种类)`（种类见 [`crate::wine::THREAD_STATE_FOCUS_WINDOW`] 那一组）：GetFocus、GetActiveWindow 答这条线程的；
-    /// 前台窗口是不是这条线程的。别的种类（捕获鼠标的窗口、输入法、消息时间这些）还没做，答 0
+    /// 前台窗口是不是这条线程的；GetMessageTime 问的是最后取到的那条的时间（[`Calls::take_message`] 记在 TEB 里的，
+    /// `Window/tn_points_message`）。别的种类（输入法、GetMessageExtraInfo 这些）还没做，答 0
     fn thread_state(&self, a: &Arguments) -> Status {
         use crate::wine::*;
         if !self.wine_checked.load(Ordering::Relaxed) {
@@ -8075,6 +8093,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             THREAD_STATE_IS_FOREGROUND => {
                 let foreground = u64::from(self.input.foreground());
                 u32::from(self.windows.with(foreground, |w| w.thread) == Some(me))
+            }
+            THREAD_STATE_MESSAGE_TIME => {
+                let mut time = [0u8; 4];
+                if let Some(thread) = base_nt::thread::Thread::current() {
+                    self.memory.read(thread.teb() + TEB_WIN32_CLIENT_INFO + CLIENT_INFO_MESSAGE_TIME, &mut time);
+                }
+                u32::from_le_bytes(time)
             }
             _ => 0,
         };

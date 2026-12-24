@@ -445,6 +445,7 @@ pub const CALL_HWND_PARAM_MONITOR_FROM_WINDOW: u32 = 22;
 pub const THREAD_STATE_FOCUS_WINDOW: u32 = 0;
 pub const THREAD_STATE_ACTIVE_WINDOW: u32 = 1;
 pub const THREAD_STATE_CAPTURE_WINDOW: u32 = 2;
+pub const THREAD_STATE_MESSAGE_TIME: u32 = 9;
 pub const THREAD_STATE_IS_FOREGROUND: u32 = 10;
 
 /// `NtUserCreateWindowEx` 的 17 个参数（`include/ntuser.h`、`dlls/user32/win.c` 怎么调，ADR 0230）：

@@ -11,7 +11,8 @@
 //! - PM_NOREMOVE 取了也留着，再取还是它（`peek_keep`）。
 //!
 //! - 输入（按键、鼠标，ADR 0271，[`crate::input`]）另排一队，投递的都取不到了才取（文档「About Messages and Message Queues」：
-//!   先同步发来的、再投递的、再输入的），取走按键、鼠标按键时更新这条线程看到的键（GetKeyState）；WM_QUIT 在两队都取完以后。
+//!   先同步发来的、再投递的、再输入的），取走按键、鼠标按键时更新这条线程看到的键（GetKeyState）；WM_QUIT 在输入前面
+//!   （真 Windows 2025 的 `Window/tn_source_quit`）。
 //!
 //! - 计时器（ADR 0273，文档「SetTimer」「KillTimer」「WM_TIMER」）：不在队列里排，到点只记一笔（QS_TIMER），
 //!   别的都取不到了才在取的那一刻生成 WM_TIMER；不取就只有一条，取走以后下次从取走那一刻算起。
@@ -25,7 +26,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use crate::input::{Keys, VK_PACKET};
+use crate::input::{Keys, Origin, VK_PACKET};
 use crate::letter::Letter;
 use crate::window::WindowPos;
 
@@ -247,8 +248,8 @@ pub struct Queue {
     posted: VecDeque<Message>,
     /// 按键、鼠标（[`Queue::post_input`]），带着分左右的那个键（真 Windows：SendInput 只给 VK_RSHIFT 时消息里扫描码是 0，
     /// 取走以后 GetKeyState 照样分得清左右，`Window/input_rshift_state`）
-    input: VecDeque<(Message, u8, bool)>,
-    /// 最后取走的那条是哪来的（GetCurrentInputMessageSource，[`Queue::source`]）
+    input: VecDeque<(Message, u8, Origin)>,
+    /// 最后取到的那条是哪来的（GetCurrentInputMessageSource，[`Queue::source`]）
     source: (u32, u32),
     /// 这条线程看到的键（GetKeyState、GetKeyboardState）：取走按键、鼠标按键消息时更新
     keys: Keys,
@@ -336,27 +337,27 @@ impl Queue {
     /// 和队尾那条还没取的合并（真 Windows 2022、2025）：同一个窗口、同样按着的鼠标移动只留最后一次的坐标（`Window/input_two_moves`），
     /// 同一个窗口的滚轮把转的量加起来（往前、往后各一格合成一条 0：`input_wheel`，同方向两格合成 240：`input_wheel_twice`）
     pub fn post_input(&mut self, message: Message, key: u8) {
-        self.post_input_from(message, key, false);
+        self.post_input_from(message, key, Origin::Hardware);
     }
 
-    /// 同 [`Queue::post_input`]；`injected` 是程序送进来的（SendInput），不是真的键盘鼠标
-    pub fn post_input_from(&mut self, message: Message, key: u8, injected: bool) {
+    /// 同 [`Queue::post_input`]，谁送的；合并了的算后来那次的
+    pub fn post_input_from(&mut self, message: Message, key: u8, origin: Origin) {
         use crate::input::{WM_MOUSEMOVE, WM_MOUSEWHEEL};
         self.changed |= crate::input::kind(message.message);
-        if let Some((last, ..)) = self.input.back_mut() {
+        if let Some((last, _, from)) = self.input.back_mut() {
             let same = last.hwnd == message.hwnd && last.message == message.message;
             if same && message.message == WM_MOUSEMOVE && last.wparam == message.wparam {
-                *last = message;
+                (*last, *from) = (message, origin);
                 return;
             }
             if same && message.message == WM_MOUSEWHEEL && last.wparam & 0xFFFF == message.wparam & 0xFFFF {
                 let delta = (last.wparam >> 16) as u16 as i16 as i32 + (message.wparam >> 16) as u16 as i16 as i32;
                 let wparam = u64::from(delta.clamp(-32768, 32767) as i16 as u16) << 16 | message.wparam & 0xFFFF;
-                *last = Message { wparam, ..message };
+                (*last, *from) = (Message { wparam, ..message }, origin);
                 return;
             }
         }
-        self.input.push_back((message, key, injected));
+        self.input.push_back((message, key, origin));
     }
 
     /// 放一件系统给的事（[`Event`]）
@@ -539,13 +540,14 @@ impl Queue {
         nothing
     }
 
-    /// 照过滤条件取一条；`remove` 是 PM_REMOVE。先投递的、再输入的，都没有才是 WM_QUIT。没有可取的答 None。
+    /// 照过滤条件取一条；`remove` 是 PM_REMOVE。先投递的，再 WM_QUIT，再输入的（`Window/queue_quit`、`tn_source_quit`）。没有可取的答 None。
     /// 看过的那几种「新来的」清零（文档「GetQueueStatus」，[`Filter::looks_at`]）
     pub fn take(&mut self, filter: Filter, remove: bool) -> Option<Message> {
         self.take_marked(filter, remove).map(|(message, _)| message)
     }
 
-    /// 最后取走的那条消息是哪种设备来的、谁送的（文档「INPUT_MESSAGE_SOURCE」）
+    /// 最后取到的那条消息是哪种设备来的、谁送的（文档「INPUT_MESSAGE_SOURCE」）。只看不取的也算；投递的、WM_TIMER 是 (0, 0)；
+    /// WM_PAINT、WM_QUIT 不改，还是上一条的（真 Windows 2025 的 `Window/tn_source_paint`、`tn_source_after`、`tn_source_peek`）
     pub fn source(&self) -> (u32, u32) {
         self.source
     }
@@ -572,31 +574,13 @@ impl Queue {
         self.changed &= QS_SENDMESSAGE | !filter.looks_at();
         if filter.wants(QS_POSTMESSAGE) {
             if let Some(at) = self.posted.iter().position(|m| filter.takes(m)) {
+                self.source = (0, 0);
                 if remove {
                     self.typed = None;
-                    self.source = (0, 0);
                 }
                 let found = if remove { self.posted.remove(at) } else { self.posted.get(at).copied() };
                 return found.map(|m| (m, false));
             }
-        }
-        if let Some(at) =
-            self.input.iter().position(|(m, ..)| filter.takes(m) && filter.wants(crate::input::kind(m.message)))
-        {
-            let (mut taken, key, injected) = if remove { self.input.remove(at)? } else { *self.input.get(at)? };
-            if key == VK_PACKET {
-                let (packet, lparam) = crate::input::packet_of(taken.lparam);
-                self.packet = packet.or(self.packet);
-                taken.lparam = lparam;
-            }
-            if !remove {
-                return Some((taken, true));
-            }
-            self.source = crate::input::source(taken.message, injected);
-            crate::input::take(&mut self.keys, taken.message, key);
-            self.typed = (crate::input::kind(taken.message) == crate::input::QS_KEY)
-                .then_some((taken.message, taken.wparam as u8));
-            return Some((taken, true));
         }
         if filter.wants(QS_POSTMESSAGE) {
             if let Some(code) = self.quit {
@@ -607,6 +591,24 @@ impl Queue {
                     Message { hwnd: 0, message: WM_QUIT, wparam: code as u32 as u64, lparam: 0, time: 0, pt: (0, 0) };
                 return Some((quit, false));
             }
+        }
+        if let Some(at) =
+            self.input.iter().position(|(m, ..)| filter.takes(m) && filter.wants(crate::input::kind(m.message)))
+        {
+            let (mut taken, key, origin) = if remove { self.input.remove(at)? } else { *self.input.get(at)? };
+            if key == VK_PACKET {
+                let (packet, lparam) = crate::input::packet_of(taken.lparam);
+                self.packet = packet.or(self.packet);
+                taken.lparam = lparam;
+            }
+            self.source = crate::input::source(taken.message, origin);
+            if !remove {
+                return Some((taken, true));
+            }
+            crate::input::take(&mut self.keys, taken.message, key);
+            self.typed = (crate::input::kind(taken.message) == crate::input::QS_KEY)
+                .then_some((taken.message, taken.wparam as u8));
+            return Some((taken, true));
         }
         if filter.wants(QS_PAINT) {
             let now = self.now;
@@ -622,6 +624,7 @@ impl Queue {
             let timer = self.timers.iter_mut().find(|t| t.due <= now.at && filter.takes(&t.message(now)))?;
             timer.due = now.at + timer.rate;
             let message = timer.message(now);
+            self.source = (0, 0);
             if !remove {
                 self.posted.push_back(message);
             }
@@ -756,7 +759,7 @@ mod tests {
         let busy: [fn(&mut Queue); 10] = [
             |q| q.post(message(0, 0x400)),
             |q| q.post(message(0, crate::hotkey::WM_HOTKEY)),
-            |q| q.post_input_from(message(W, crate::raw_input::WM_INPUT), 0, true),
+            |q| q.post_input_from(message(W, crate::raw_input::WM_INPUT), 0, Origin::Injected),
             |q| {
                 _ = q.caret.create(W, 1, 8, crate::caret::Look::Solid);
                 _ = q.caret.show(None, 0, 500);
@@ -989,8 +992,8 @@ mod tests {
         let mut q = Queue::default();
         assert_eq!(q.source(), (0, 0));
         for (handle, up) in [(4, false), (8, true)] {
-            q.post_input_from(Message { lparam: handle, ..message(W, WM_INPUT) }, 0, true);
-            q.post_input_from(message(W, if up { WM_KEYDOWN + 1 } else { WM_KEYDOWN }), 0x41, true);
+            q.post_input_from(Message { lparam: handle, ..message(W, WM_INPUT) }, 0, Origin::Injected);
+            q.post_input_from(message(W, if up { WM_KEYDOWN + 1 } else { WM_KEYDOWN }), 0x41, Origin::Injected);
         }
         assert_eq!(q.status(QS_KEY | QS_RAWINPUT) >> 16, QS_KEY | QS_RAWINPUT, "等输入的醒得过来");
         assert_eq!(q.raw_input().collect::<Vec<_>>(), [4, 8]);
@@ -1007,6 +1010,58 @@ mod tests {
         assert_eq!(q.status(u32::MAX) >> 16, QS_POSTMESSAGE | QS_HOTKEY);
         q.take(any, true);
         assert_eq!(q.source(), (0, 0), "投递的不是输入");
+    }
+
+    /// 按键以后取到的（真 Windows 2025 的 `Window/tn_source_paint`、`tn_source_after`、`tn_source_peek`）：WM_TIMER、投递的不是输入，
+    /// 只看了看的也算；WM_PAINT、WM_QUIT 不改，还是按键的。WM_QUIT 在按键前面（`tn_source_quit`）；系统补的鼠标移动是 (0, 4)，
+    /// 合并了的算后来那次的
+    #[test]
+    fn messages_made_on_the_way_are_not_input() {
+        use crate::input::WM_MOUSEMOVE;
+        use crate::keyboard::WM_KEYDOWN;
+        let any = Filter { window: Window::Any, first: 0, last: 0, kinds: 0 };
+        let mut q = Queue::default();
+        let after_a_key = |q: &mut Queue, want: u32, looked: (u32, u32), make: &dyn Fn(&mut Queue)| {
+            for look in [true, false] {
+                q.post(message(W, MID));
+                assert_eq!(q.take(any, true).map(|m| m.message), Some(MID));
+                assert_eq!(q.source(), (0, 0));
+                q.post_input_from(message(W, WM_KEYDOWN), 0x41, Origin::Injected);
+                assert_eq!(q.take(any, false).map(|m| m.message), Some(WM_KEYDOWN));
+                assert_eq!(q.source(), (1, 2), "只看了看按键");
+                q.take(any, true);
+                make(q);
+                assert_eq!(q.take(any, !look).map(|m| m.message), Some(want));
+                assert_eq!(q.source(), looked, "{want:x} 只看 {look}");
+                if look {
+                    q.take(any, true);
+                }
+            }
+        };
+        after_a_key(&mut q, WM_PAINT, (1, 2), &|q| q.set_paint(W, true));
+        q.set_paint(W, false);
+        after_a_key(&mut q, WM_QUIT, (1, 2), &|q| q.post_quit(3));
+        after_a_key(&mut q, MID, (0, 0), &|q| {
+            q.post(message(W, MID));
+        });
+        q.set_timer(W, 7, 10, 0);
+        let at = std::cell::Cell::new(0);
+        after_a_key(&mut q, WM_TIMER, (0, 0), &|q| {
+            at.set(at.get() + 1_000_000_000);
+            q.tick(Now { at: at.get(), ..Now::default() });
+        });
+        q.kill_timer(W, 7);
+        q.post_input_from(message(W, WM_KEYDOWN), 0x42, Origin::Injected);
+        q.post_quit(3);
+        assert_eq!(q.take(any, true).map(|m| m.message), Some(WM_QUIT));
+        assert_eq!(q.source(), (0, 0), "按键还没取");
+        assert_eq!(q.take(any, true).map(|m| m.message), Some(WM_KEYDOWN));
+
+        q.post_input_from(message(W, WM_MOUSEMOVE), 0, Origin::Injected);
+        q.post_input_from(message(W, WM_MOUSEMOVE), 0, Origin::System);
+        assert_eq!(q.take(any, true).map(|m| m.message), Some(WM_MOUSEMOVE));
+        assert_eq!(q.source(), (0, 4));
+        assert_eq!(q.take(any, true), None);
     }
 
     /// 连着的鼠标移动、滚轮合并（真 Windows 的 `input_two_moves`、`input_wheel`、`input_wheel_twice`）；中间隔着别的、别的窗口的不合
@@ -1054,10 +1109,12 @@ mod tests {
         let posted_only = Filter { kinds: QS_POSTMESSAGE, ..any };
         assert_eq!(q.take(posted_only, true), None);
         assert_eq!(q.status(QS_MOUSEBUTTON) >> 16, QS_MOUSEBUTTON);
-        // 退出在两队都取完以后
+        // 退出在投递的后面、输入的前面（`Window/tn_source_quit`）
+        q.post(message(W, MID));
         q.post_quit(3);
-        assert_eq!(q.take(any, true).map(|m| m.message), Some(WM_LBUTTONDOWN));
+        assert_eq!(q.take(any, true).map(|m| m.message), Some(MID));
         assert_eq!(q.take(any, true).map(|m| m.message), Some(WM_QUIT));
+        assert_eq!(q.take(any, true).map(|m| m.message), Some(WM_LBUTTONDOWN));
     }
 
     /// 计时器（ADR 0273）：到点前没有；到点不取也只有一条，取走以后从取走那一刻重新算；PM_NOREMOVE 留着；投递的先取；
