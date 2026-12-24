@@ -1619,8 +1619,8 @@
     7. 用过两轮的工具进仓库（流程第六条），已经进的：`ask.sh`、`repeat.sh`、`store.sh`、`stall.py`；v5-72 又进了四个：`tools/d3d12-probe/one.sh`（拿一份 dll 只看几行题）、
        `tools/d3d12-probe/ticks.sh`（时间戳多线程压测；搬的时候发现草稿里有一种命令本来就不合法、一直在报错却没人看，换掉以后 5.8 万回不倒退、不出错，v5-71 那一版 2.8 万回倒退 8 万次）、`tools/shader-corpus/compare.sh`（改翻译器前后各翻一遍，说碰到了哪些）、`tools/gpu-health/frames.py`（按段说每帧花在哪、停顿几次）。
        还没进：故意弄坏的清单。开游戏的 `run.sh`、`fresh.sh`、`hunt-6.sh` 认游戏和 Steam 的名字，留在本机（备份在 `keep-v43`，**改了当场备份**：12-22 死机丢了四个没备份的）；主线：B122、B123。
-  - **下一轮（v5-95）第一条命令**（底座，M9；跑过，44 秒，27 / 27）：`tools/milestones/M9-vlc.sh <keainie-base> <运行时的 ntdll.dll> <VLC 3.0.24 的文件夹> <片子>`，
-    VLC 从哪下、片子怎么做写在脚本开头。下一件：把「往别的进程的窗口上画」合进来，VS Code 的窗口里就有东西了；B132 里丢数据、崩溃的几条修好一块进一块。
+  - **下一轮（v5-96）第一条命令**（底座，M9；跑过，44 秒，27 / 27）：`tools/milestones/M9-vlc.sh <keainie-base> <运行时的 ntdll.dll> <VLC 3.0.24 的文件夹> <片子>`，
+    VLC 从哪下、片子怎么做写在脚本开头。下一件：VS Code、火狐各写一份不开窗口的验收脚本（打字、存盘、翻页），B132 里还没进来的几条修好一块进一块。
   - **D3D12 的（v5-92）第一条命令**（跑过，`D3D12 2392 / 2392`，编 25 秒、跑 10 秒；改过代码先跑 `python3 -I tools/d3d12-probe/break.py --find`，一秒）：
     `tools/d3d12-probe/mac.sh target/d3d12-mac | tail -1`；每次绘制花多少：`cd target/d3d12-mac && KEAINIE_D3D12_SHADER_STORE= ./probe --draws 1600 1500`（一帧 262 微秒上下）；
     解码器：`tools/media-probe/native.sh`，在 Wine 里比是 `tools/media-probe/ours.sh <环境> <build.sh 编出来的文件夹>`（484 / 484）。
