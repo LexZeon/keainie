@@ -215,6 +215,17 @@ pub fn shutdown(fd: RawFd, how: i32) {
     unsafe { libc::shutdown(fd, how) };
 }
 
+/// 关的时候不送了、对面收到硬关（SO_LINGER 开着、0 秒），还是照常送完
+pub fn reset_when_closed(fd: RawFd, reset: bool) {
+    let linger = [i32::from(reset).to_ne_bytes(), 0i32.to_ne_bytes()].concat();
+    let _ = set_bytes(fd, libc::SOL_SOCKET, libc::SO_LINGER, &linger);
+}
+
+/// 发送缓冲调到 Mac 肯给的最大（kern.ipc.maxsockbuf，默认 8 MB）
+pub fn largest_buffer(fd: RawFd) {
+    let _ = (20..=23).rev().any(|bits| set_number(fd, libc::SOL_SOCKET, libc::SO_SNDBUF, 1 << bits).is_ok());
+}
+
 /// 现在有 `events` 里的哪些（POLLHUP、POLLERR 也会答）
 pub fn ready(fd: RawFd, events: i16) -> i16 {
     let mut one = libc::pollfd { fd, events, revents: 0 };

@@ -5,6 +5,7 @@
 //! （EV_ONESHOT）：不挂着的时候，读写再多也不来吵这条线程。挂着的都是先试过、做不了才挂的，而试和处理变化拿的是同一把锁，
 //! 所以不会漏：变化在试以前来的，试就成了；在试以后来的，会再试一遍。
 
+use std::any::Any;
 use std::collections::{BTreeMap, HashMap};
 use std::os::fd::RawFd;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,7 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Instant;
 
 /// 引擎看着的：一个套接字、管道的一头、一次 poll
-pub trait Watched: Send + Sync {
+pub trait Watched: Any + Send + Sync {
     /// 收（0）、发（1）那一边有变化
     fn changed(self: Arc<Self>, side: usize);
     /// 登记的时候到了。`number` 是哪一号请求
@@ -106,6 +107,14 @@ pub fn forget(id: u64) {
     if let Some(engine) = ENGINE.get() {
         engine.watched().remove(&id);
     }
+}
+
+/// 正看着的里面是 `T` 的（套接字有东西没发完的都在里面）
+pub fn watched<T: Watched>() -> Vec<Arc<T>> {
+    let all: Vec<Arc<dyn Watched>> =
+        ENGINE.get().map_or_else(Vec::new, |engine| engine.watched().values().filter_map(Weak::upgrade).collect());
+    // 锁放了再挑：别的是最后一个的，丢掉时要来 [`forget`]
+    all.into_iter().filter_map(|what| (what as Arc<dyn Any + Send + Sync>).downcast().ok()).collect()
 }
 
 /// 到 `at` 时叫 `what`（[`Watched::timed_out`]）。答的号码拿来取消（[`cancel`]）

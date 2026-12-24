@@ -11,9 +11,11 @@
 //!
 //! 答什么照真 Windows 的答案（`tools/nt-answers/net.c`，题目写成 Net/题）和公开文档「Windows Sockets 2」各函数。
 
+mod leave;
 mod mac;
 mod poll;
 
+pub use leave::finish;
 pub use poll::watch;
 
 use crate::adapters::Changes;
@@ -95,7 +97,8 @@ impl Segment {
 #[derive(Debug)]
 struct Writing {
     number: u64,
-    request: Request,
+    /// 没有的是已经答过「收下了」、归我们接着送的（[`Writing::keep`]）
+    request: Option<Request>,
     segments: VecDeque<Segment>,
     /// 最前面那一段已经发了多少
     into: u64,
@@ -104,6 +107,29 @@ struct Writing {
     flags: u32,
     /// 发完就不再发（TransmitFile 的 TF_DISCONNECT）
     then_shut: bool,
+}
+
+impl Writing {
+    /// 剩下的从程序那里拷一份自己留着：答了「收下了」，程序的内存就随它改了。读不了的答 false
+    fn keep(&mut self) -> bool {
+        let memory = ProgramMemory::new();
+        for (i, segment) in self.segments.iter_mut().enumerate() {
+            if let Segment::Program(from) = *segment {
+                let skip = if i == 0 { self.into } else { 0 };
+                let mut bytes = vec![0; (u64::from(from.length) - skip) as usize];
+                if !memory.read(from.at + skip, &mut bytes) {
+                    return false;
+                }
+                *segment = Segment::Ours(bytes);
+                self.into -= skip;
+            }
+        }
+        true
+    }
+    /// 一共要发多少
+    fn whole(&self) -> u64 {
+        self.sent + self.segments.iter().map(Segment::length).sum::<u64>() - self.into
+    }
 }
 
 /// 挂着的一次接
@@ -164,6 +190,8 @@ struct State {
     record: Record,
     event: Option<Arc<Event>>,
     messages: Option<Messages>,
+    /// 程序关了、还在替它送的（[`leave`]）：我们自己的 fd，送完才关
+    leaving: Option<OwnedFd>,
     /// kqueue 里登记了收、发
     armed: [bool; 2],
     /// 看着带外数据没有。看上了就一直看着：来一次说一次，很少
@@ -231,6 +259,7 @@ impl Socket {
                 record: Record::default(),
                 event: None,
                 messages: None,
+                leaving: None,
                 armed: [false; 2],
                 armed_urgent: false,
                 options: BTreeMap::new(),
@@ -504,7 +533,7 @@ impl Socket {
         }
         state.writes.push_front(Writing {
             number: next_number(),
-            request,
+            request: Some(request),
             segments: VecDeque::from([Segment::Ours(data)]),
             into: 0,
             sent: 0,
@@ -922,7 +951,7 @@ impl Socket {
         let nonblocking = state.nonblocking && !overlapped;
         let mut writing = Writing {
             number: next_number(),
-            request,
+            request: None,
             segments: segments.into(),
             into: 0,
             sent: 0,
@@ -935,6 +964,9 @@ impl Socket {
             let tried = self.send_now(&mut state, stream, &mut writing);
             state.bound = true;
             let news = state.unreachable && !knew;
+            if tried.is_none() && writing.sent > 0 && state.holds(create, &writing) && writing.keep() {
+                return self.hold(&mut state, writing, request);
+            }
             // 不阻塞的流套接字：发出去一部分也算成（文档「send function」）
             let tried = tried.or((nonblocking && writing.sent > 0).then_some((Status::SUCCESS, writing.sent)));
             if let Some((status, sent)) = tried {
@@ -942,7 +974,7 @@ impl Socket {
                     state.write_shut = true;
                     mac::shutdown(self.fd, libc::SHUT_WR);
                 }
-                let status = writing.request.finish(status, sent);
+                let status = request.finish(status, sent);
                 if news {
                     // 正等着收的、看着的马上知道
                     drop(state);
@@ -950,22 +982,31 @@ impl Socket {
                 }
                 return status;
             }
+        } else if state.has_room() && state.holds(create, &writing) && writing.keep() {
+            return self.hold(&mut state, writing, request);
         }
         if nonblocking {
             state.record.enable(flag::WRITE);
             self.settle(&mut state);
             return status::WOULD_BLOCK;
         }
-        request = writing.request;
         let status = request.wait();
         if !overlapped {
             if let Some(after) = state.timeout(Opt::SendTimeout) {
                 engine::at(Instant::now() + after, self.watched(), writing.number);
             }
         }
-        state.writes.push_back(Writing { request, ..writing });
+        state.writes.push_back(Writing { request: Some(request), ..writing });
         self.settle(&mut state);
         status
+    }
+
+    /// 整块收下了：没送完的归我们接着送，当场答发成
+    fn hold(self: &Arc<Self>, state: &mut State, writing: Writing, request: Request) -> Status {
+        let whole = writing.whole();
+        state.writes.push_back(writing);
+        self.settle(state);
+        request.finish(Status::SUCCESS, whole)
     }
 
     /// 旁边再开一个绑在同一个地址、端口上的，没有对面。Mac 上原来那个定了对面，所以两个不撞（都带着 SO_REUSEADDR）。
@@ -1147,7 +1188,10 @@ impl Socket {
             let mut theirs = given.state();
             found.extend(take_where(&mut theirs.reads, |r| r.accepted && wanted(&r.request)).map(|r| (r.request, 0)));
         }
-        found.extend(take_where(&mut state_ref.writes, |w| wanted(&w.request)).map(|w| (w.request, w.sent)));
+        found.extend(
+            take_where(&mut state_ref.writes, |w| w.request.as_ref().is_some_and(wanted))
+                .filter_map(|w| Some((w.request?, w.sent))),
+        );
         found.extend(take_where(&mut state_ref.accepts, |a| wanted(&a.request)).map(|a| (a.request, 0)));
         if let Some(connecting) = &mut state_ref.connecting {
             found.extend(connecting.request.take_if(|r| wanted(r)).map(|r| (r, 0)));
@@ -1176,9 +1220,7 @@ impl Socket {
         for reading in std::mem::take(&mut state.reads) {
             reading.request.finish(ended(reading.call.overlapped), 0);
         }
-        for writing in std::mem::take(&mut state.writes) {
-            writing.request.finish(ended(true), 0);
-        }
+        self.close_writes(&mut state, connected);
         for accepting in std::mem::take(&mut state.accepts) {
             let overlapped = matches!(accepting.into, Target::Given(..));
             accepting.request.finish(taken_away(overlapped), 0);
@@ -1206,12 +1248,42 @@ impl Socket {
         weak
     }
 
+    /// 关的时候没发完的（Net/close_sending_*）：都接着送完，还没答的答撤了（没说过不发了的答 10053）；程序要了硬关又没说过
+    /// 不发了的才不要了。没说过不发了、还有没答的，真 Windows 不送了、硬断（Net/close_sending_many）；Mac 的硬断碰上路上还有
+    /// 数据会丢（量过，六十次丢九次），对面就一直等下去，所以照样送完
+    fn close_writes(&self, state: &mut State, connected: bool) {
+        let mut writes = std::mem::take(&mut state.writes);
+        let Some(create) = state.create.filter(|_| connected) else {
+            for request in writes.into_iter().filter_map(|w| w.request) {
+                request.finish(taken_away(true), 0);
+            }
+            return;
+        };
+        let resets = state.resets();
+        if state.write_shut {
+            mac::reset_when_closed(self.fd, false);
+        }
+        if writes.is_empty() {
+            return;
+        }
+        let keep = !resets && state.broken.is_none() && writes.iter_mut().all(Writing::keep);
+        for request in writes.iter_mut().filter_map(|w| w.request.take()) {
+            request.finish(if state.write_shut { status::CANCELLED } else { status::LOCAL_DISCONNECT }, 0);
+        }
+        // 送不完的不能让对面当是正常收尾
+        if !keep || !leave::leave(self.fd, create, writes, state.write_shut) {
+            mac::reset_when_closed(self.fd, true);
+        }
+    }
+
     /// 到时候了：还挂着的收、发答超时
     fn give_up(&self, number: u64) {
         let mut state = self.state();
         let reading = state.reads.iter().position(|r| r.number == number).and_then(|i| state.reads.remove(i));
-        let writing = state.writes.iter().position(|w| w.number == number).and_then(|i| state.writes.remove(i));
-        for request in reading.map(|r| r.request).into_iter().chain(writing.map(|w| w.request)) {
+        // 答过「收下了」的不算
+        let writing = state.writes.iter().position(|w| w.number == number && w.request.is_some());
+        let writing = writing.and_then(|i| state.writes.remove(i));
+        for request in reading.map(|r| r.request).into_iter().chain(writing.and_then(|w| w.request)) {
             request.finish(status::TIMED_OUT, 0);
         }
     }
@@ -1226,6 +1298,10 @@ impl Socket {
         if !state.wanted()[side] && state.armed[side] {
             state.armed[side] = false;
             engine::unwatch(self.fd, side);
+        }
+        if state.leaving.is_some() && state.writes.is_empty() {
+            drop(state);
+            return leave::left(self);
         }
         let polls = state.polls.clone();
         drop(state);
@@ -1257,13 +1333,20 @@ impl Socket {
             let Some(mut writing) = state.writes.pop_front() else { break };
             match self.send_now(state, stream, &mut writing) {
                 Some((status, sent)) => {
-                    writing.request.finish(status, sent);
+                    if let Some(request) = writing.request {
+                        request.finish(status, sent);
+                    }
                     if state.writes.is_empty() && (state.write_shut || writing.then_shut) {
                         state.write_shut = true;
                         mac::shutdown(self.fd, libc::SHUT_WR);
                     }
                 }
                 None => {
+                    if writing.sent > 0 && state.holds(create, &writing) && writing.keep() {
+                        if let Some(request) = writing.request.take() {
+                            request.finish(Status::SUCCESS, writing.whole());
+                        }
+                    }
                     state.writes.push_front(writing);
                     break;
                 }
@@ -1363,7 +1446,8 @@ impl Socket {
             found |= if mac::out_of_band(self.fd) { flag::OOB } else { 0 };
         }
         // 断了的、说过不发了的也算能写：写了马上有答案（Net/afd_reset、both_shut）。Mac 那时答 POLLHUP，不答 POLLOUT
-        if want & flag::WRITE != 0 && state.writes.is_empty() && mac::ready(self.fd, libc::POLLOUT) != 0 {
+        let empty = || state.writes.is_empty() && mac::ready(self.fd, libc::POLLOUT) != 0;
+        if want & flag::WRITE != 0 && (state.has_room() || empty()) {
             found |= flag::WRITE;
         }
         found
@@ -1394,6 +1478,27 @@ impl State {
             return Err(status::SHUT_DOWN);
         }
         Ok(())
+    }
+
+    /// 这一次发，Mac 收下一部分就能算整块收下了：Windows 收下就答发成，多大都是（Net/big_block、big_both_ways），
+    /// 两头都先发再收的才不会卡死。程序不要系统替它攒的（SO_SNDBUF 设成 0，Net/big_no_buffer）、发文件的等真发完
+    fn holds(&self, create: Create, writing: &Writing) -> bool {
+        let plain = |s: &Segment| !matches!(s, Segment::File { .. });
+        create.kind == SOCK_STREAM && self.gathers() && writing.segments.iter().all(plain)
+    }
+    /// 没把 SO_SNDBUF 设成 0
+    fn gathers(&self) -> bool {
+        self.options.get(&Opt::SendBuffer).is_none_or(|v| v.iter().any(|b| *b != 0))
+    }
+    /// 前面只有一块还在替它送，再来一块也收下（Net/big_nonblock：两块，第三块才答 10035）
+    fn has_room(&self) -> bool {
+        self.writes.len() == 1 && self.writes[0].request.is_none() && self.gathers() && self.broken.is_none()
+    }
+
+    /// 关了就硬断：程序要的（SO_LINGER 开着、0 秒），又没说过不发了（Net/close_sending_many_shut_hard、close_shut_hard）
+    fn resets(&self) -> bool {
+        let hard = |v: &Vec<u8>| v[..2] != [0; 2] && v[2..4] == [0; 2];
+        !self.write_shut && self.options.get(&Opt::Linger).is_some_and(hard)
     }
 
     /// 连接断了：以后都答它。SO_ERROR 不算它（Net/reset_so_error）

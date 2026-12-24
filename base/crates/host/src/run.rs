@@ -202,6 +202,7 @@ pub fn exit_now(code: u32) -> ! {
     crate::child::report_exit(code);
     crate::runtime_registry::finish(code);
     crate::peer::report_exit(code);
+    crate::net::finish();
     // 安全：不再回来
     unsafe { libc::_exit(mac_exit_code(code).into()) }
 }
