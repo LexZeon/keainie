@@ -145,6 +145,13 @@ impl<S: Source> Image<S> {
 }
 
 impl<S> Image<S> {
+    /// 没人用了还能留着给下一次用。有共用的节的不行：写进去的东西，都放掉以后就该没了
+    fn may_be_kept(&self) -> bool {
+        let shared =
+            |&(_, protect): &(_, u32)| [space::PAGE_READWRITE, space::PAGE_EXECUTE_READWRITE].contains(&protect);
+        self.size <= KEPT_AT_MOST && !self.parts.iter().any(shared)
+    }
+
     /// 从 Mac 上的哪个文件来的。问不出来的是 None
     pub fn origin(&self) -> Option<&std::path::Path> {
         self.origin.as_deref()
@@ -226,11 +233,22 @@ fn information(image: &base_pe::Image, file_size: u64, movable: bool) -> [u8; IN
 type Known<S> = (<S as Source>::Identity, Weak<Image<S>>);
 
 /// 现在有人用着的映像。同一个文件的只摆一份：再建一个 section，看到的是同一份（image_other_section）。
-pub struct Images<S: Source>(Mutex<Vec<Known<S>>>);
+///
+/// 最近一份没人用了也先留着，等下一份来了再扔：程序常把同一个 dll 装了又放、放了又装，取一句文字就是一回
+/// （RegLoadMUIString、LoadString）。文件改过没有看 [`Source::identity`]，改过的重摆；原文件不拿着，删、改都不碍事
+pub struct Images<S: Source>(Mutex<Placed<S>>);
+
+struct Placed<S: Source> {
+    known: Vec<Known<S>>,
+    last: Option<Arc<Image<S>>>,
+}
+
+/// 比这大的不留：没人用了还占着内存不值得
+const KEPT_AT_MOST: u64 = 4 << 20;
 
 impl<S: Source> Default for Images<S> {
     fn default() -> Self {
-        Images(Mutex::default())
+        Images(Mutex::new(Placed { known: Vec::new(), last: None }))
     }
 }
 
@@ -238,14 +256,18 @@ impl<S: Source> Images<S> {
     pub fn open(&self, file: &S) -> Result<Arc<Image<S>>, Status> {
         let identity = file.identity()?;
         // 摆的时候一直锁着：别的线程正好也要同一个的话，等它摆完直接用
-        let mut images = lock(&self.0);
-        images.retain(|(_, image)| image.strong_count() > 0);
-        if let Some(image) = images.iter().find(|(known, _)| *known == identity).and_then(|(_, image)| image.upgrade())
-        {
-            return Ok(image);
-        }
-        let image = Arc::new(Image::open(file)?);
-        images.push((identity, Arc::downgrade(&image)));
+        let mut placed = lock(&self.0);
+        placed.known.retain(|(_, image)| image.strong_count() > 0);
+        let found = placed.known.iter().find(|(known, _)| *known == identity).and_then(|(_, image)| image.upgrade());
+        let image = match found {
+            Some(image) => image,
+            None => {
+                let image = Arc::new(Image::open(file)?);
+                placed.known.push((identity, Arc::downgrade(&image)));
+                image
+            }
+        };
+        placed.last = image.may_be_kept().then(|| Arc::clone(&image));
         Ok(image)
     }
 }
