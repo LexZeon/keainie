@@ -5696,7 +5696,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.force_minimize(full, outside);
                 return answer;
             }
-            0..=10 => {}
+            1..=10 => {}
             _ => return answer,
         }
         let Some((parent, owner, restore_max)) = self.windows.with(hwnd, |w| (w.parent, w.owner, w.restore_max)) else {
@@ -6894,6 +6894,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if target == me && !self.cbt_activate(hwnd, how) {
             return false;
         }
+        if target == me {
+            // 前台刚被别的线程拿走、那件事还没做的，先做完再拿回来：不然它晚到，把刚激活的又摘掉（`Window/focus_window`）
+            self.catch_up_activation();
+        }
         let before = self.input.set_foreground(hwnd);
         let before_thread = (before != 0).then(|| self.windows.with(u64::from(before), |w| w.thread)).flatten();
         if let Some(old) = before_thread.filter(|&old| old != target) {
@@ -6914,6 +6918,37 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.push_event(target, Event::Activate { hwnd, from });
         }
         true
+    }
+
+    /// 这条线程排着的换前台的事按次序做完
+    fn catch_up_activation(&self) {
+        use base_nt::queue::Event;
+        let me = Self::thread_id();
+        let next = || {
+            let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            queues.get_mut(&me).and_then(|q| q.pop_activation())
+        };
+        while let Some(event) = next() {
+            match event {
+                Event::Activate { hwnd, from } => self.activate_asked(hwnd, from, base_nt::window::WA_ACTIVE),
+                Event::Deactivate { to } => self.lose_foreground(to),
+                _ => {}
+            }
+        }
+    }
+
+    /// 前台换到 `to` 那条线程去了。做到这一件时前台又已经是这条线程的、后面也没排着要激活的，就是过时的，不做
+    fn lose_foreground(&self, to: u64) {
+        let me = Self::thread_id();
+        let foreground = self.input.foreground();
+        let mine = foreground != 0 && self.windows.with(u64::from(foreground), |w| w.thread) == Some(me);
+        let coming = || {
+            let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            queues.get(&me).is_some_and(|q| q.has_activation())
+        };
+        if !mine || coming() {
+            self.deactivate_here(to);
+        }
     }
 
     /// 只换这条线程的活动窗口（不动前台）：先问 WH_CBT，再 [`Calls::activate_here`]
@@ -6946,7 +6981,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 .and_then(|q| q.pop_event(filter));
             match event {
                 Some(Event::Activate { hwnd, from }) => self.activate_asked(hwnd, from, base_nt::window::WA_ACTIVE),
-                Some(Event::Deactivate { to }) => self.deactivate_here(to),
+                Some(Event::Deactivate { to }) => self.lose_foreground(to),
                 Some(Event::EndSession { ending, flags }) => self.end_session_here(ending, flags),
                 Some(Event::Sent(letter)) => self.handle(letter),
                 Some(Event::Replied { callback, hwnd, message, data, result }) => {

@@ -31,6 +31,7 @@ use crate::cocoa::pasteboard::{self, Offer, Word};
 /// （第一版题里父进程没收消息，`clip_child_text` 的 ready=0）
 const PATIENCE: Duration = Duration::from_secs(5);
 /// Mac 的程序来要、主人不答时最多等多久：等的时候 Mac 的那个程序是卡着的，比上面短
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 const MAC_PATIENCE: Duration = Duration::from_secs(3);
 /// 有窗口盯着剪贴板、是它的主人时，隔多久看一次 Mac 的剪贴板变没变（AppKit 没有通知，只能看 `changeCount`；看一次几微秒）
 const LOOK_EVERY: Duration = Duration::from_millis(250);
@@ -213,6 +214,7 @@ fn windows_can_open(path: &str) -> bool {
 }
 
 /// 起来时给一次：Mac 的程序来要、隔一会儿看一眼，都找这个进程的剪贴板
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 pub(crate) fn start<H, P>(calls: &Arc<Calls<H, P>>)
 where
     H: Host<File = crate::files::MacFile>,
@@ -394,6 +396,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     fn clipboard_is_watched(&self) -> bool {
         let board = self.clipboard.board();
         board.rules.viewer() != 0 || !board.rules.listeners().is_empty() || board.rules.owner() != 0
@@ -401,6 +404,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 别的底座程序正在清空剪贴板、等着：主人是这里的窗口的，告诉它，做完放开。
     /// 那个程序已经不等了、关上了的（主人那时卡着），等看到新内容时再说（[`Calls::look_at_mac`]）
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     fn emptied_elsewhere(&self) {
         let owner = self.clipboard.board().rules.owner();
         let waiting = crate::shared::shared().is_some_and(|shared| shared.clipboard_open_elsewhere());
@@ -798,6 +802,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 别的程序来要说好要了才给的一种（Mac 的主线程上）：问主人的窗口，换成它要的
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     fn provide(&self, kind: &str) -> Option<Vec<u8>> {
         let entries = self.clipboard.board().rules.entries().to_vec();
         let raw = match RawName::from_type(kind) {
@@ -819,6 +824,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 剪贴板上的一种的内容，还没给的叫 `ask` 问主人（不拿着锁）
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     fn given(&self, format: u32, ask: impl FnOnce(u32)) -> Option<Arc<[u8]>> {
         let look = || self.clipboard.board().rules.look(format).ok();
         if let Step::Ask { owner } = look()? {
@@ -843,6 +849,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     fn ask_for_files(&self) {
         let given = self.given(CF_HDROP, |owner| {
             self.send_within(owner, WM_RENDERFORMAT, u64::from(CF_HDROP), PATIENCE);

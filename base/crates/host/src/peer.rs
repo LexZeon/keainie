@@ -572,14 +572,9 @@ fn connect(mac: u32) -> io::Result<UnixStream> {
 type Line = Arc<Mutex<Option<UnixStream>>>;
 
 /// 往别的进程的句柄表里放、从里面拿
+#[derive(Default)]
 pub struct Peers {
     lines: Mutex<HashMap<u32, Line>>,
-}
-
-impl Default for Peers {
-    fn default() -> Self {
-        Peers { lines: Mutex::default() }
-    }
 }
 
 /// 那边已经没了

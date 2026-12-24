@@ -12,6 +12,8 @@
 //! 键鼠走真的那条路（[`crate::mac_input::deliver`]）。只在不开窗口时管用：开着窗口的用 `KEAINIE_BASE_FAKE_INPUT`。
 //! 程序看到的是一台 1920×1080 的显示器
 
+#![cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+
 use std::io::Write;
 use std::time::Duration;
 

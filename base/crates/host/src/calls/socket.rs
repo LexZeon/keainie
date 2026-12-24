@@ -21,6 +21,7 @@ const MOST_INPUT: u32 = 1 << 20;
 
 impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
     /// 接到的连接放进句柄表：和 socket 建出来的一样能给子进程（Net/handle 的 flags）
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     pub(crate) fn insert_socket(&self, fd: std::os::fd::OwnedFd, socket: Arc<Socket>) -> Option<u64> {
         let file = crate::files::wrap_socket(fd, socket).ok()?;
         const ACCESS: u32 = 0x12_019F;

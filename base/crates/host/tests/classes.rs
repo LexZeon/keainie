@@ -338,7 +338,8 @@ fn classes_share_the_window_system_atoms() {
         "预先定义的格式没有名字"
     );
     assert_eq!(probe.ask("NtUserRegisterWindowMessage", &[0]), (0, INVALID_PARAMETER));
-    assert_eq!(probe.ask("NtUserRegisterWindowMessage", &[text("").at()]), (0, INVALID_NAME));
+    // 空名字答 0、错误码不动（`Window/clip_named` 的 empty_name）
+    assert_eq!(probe.ask("NtUserRegisterWindowMessage", &[text("").at()]), (0, 0));
 }
 
 /// 借来的 win32u.dll 没核过：参数怎么摆是 Wine 的，不知道，照旧答还没做（ADR 0226）

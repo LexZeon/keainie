@@ -104,8 +104,12 @@ pub fn place_new(process: &Arc<MacProcess>, into: &crate::calls::IntoJobs<MacPro
     for (owner, job) in mine {
         if owner != me {
             crate::peer::admit(owner, job, mac, into.breakaway)?;
-        } else if let Some(job) = { lock(&JOBS).iter().find(|j| j.serial() == job).cloned() } {
-            job.admit(Arc::clone(process), into.breakaway)?;
+        } else {
+            // 先放开锁再放进去
+            let job = lock(&JOBS).iter().find(|j| j.serial() == job).cloned();
+            if let Some(job) = job {
+                job.admit(Arc::clone(process), into.breakaway)?;
+            }
         }
     }
     into.given.iter().try_for_each(|held| held.job.assign(Arc::clone(process)))

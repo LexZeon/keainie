@@ -187,8 +187,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.windows.full(u64::from(hwnd))?;
         let Some(back) = back.filter(|b| b.len() >= 40) else { return Some(info) };
         let mut out = [0; 10];
-        for (v, b) in out.iter_mut().zip(back.chunks_exact(4)) {
-            *v = i32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+        for (v, b) in out.iter_mut().zip(back.as_chunks::<4>().0) {
+            *v = i32::from_le_bytes(*b);
         }
         Some(out)
     }
@@ -243,10 +243,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.windows.with(u64::from(hwnd), |w| w.parked = true);
                 self.show(hwnd, style, SW_HIDE);
             }
-            zoom::SW_PARENTOPENING if shown && style & WS_VISIBLE == 0 => {
-                if self.windows.with(u64::from(hwnd), |w| std::mem::replace(&mut w.parked, false)) == Some(true) {
-                    self.show(hwnd, style, SW_SHOWNOACTIVATE);
-                }
+            zoom::SW_PARENTOPENING
+                if shown
+                    && style & WS_VISIBLE == 0
+                    && self.windows.with(u64::from(hwnd), |w| std::mem::replace(&mut w.parked, false))
+                        == Some(true) =>
+            {
+                self.show(hwnd, style, SW_SHOWNOACTIVATE);
             }
             _ => {}
         }

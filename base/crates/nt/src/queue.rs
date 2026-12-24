@@ -89,6 +89,10 @@ impl Event {
     fn sent(&self) -> bool {
         matches!(self, Event::Sent(_) | Event::Replied { .. } | Event::EndSession { .. })
     }
+    /// 换前台的事
+    fn is_activation(&self) -> bool {
+        matches!(self, Event::Activate { .. } | Event::Deactivate { .. })
+    }
     /// 是要窗口 `hwnd` 做的
     fn is_for(&self, hwnd: u32) -> bool {
         match self {
@@ -369,6 +373,17 @@ impl Queue {
         self.events.remove(self.due(filter)?)
     }
 
+    /// 拿走最早的一件换前台的事（激活、失去激活），不管前面还排着别的什么
+    pub fn pop_activation(&mut self) -> Option<Event> {
+        let at = self.events.iter().position(Event::is_activation)?;
+        self.events.remove(at)
+    }
+
+    /// 有没有要这条线程激活哪个窗口的事排着
+    pub fn has_activation(&self) -> bool {
+        self.events.iter().any(|event| matches!(event, Event::Activate { .. }))
+    }
+
     /// 有没有该做的
     pub fn has_due(&self, filter: Option<&Filter>) -> bool {
         self.due(filter).is_some()
@@ -585,6 +600,22 @@ mod tests {
 
     /// 别的线程发来的（真 Windows 的 `Window/xsend_late`、`xsend_wait`）：GetQueueStatus、MsgWait 看得见 QS_SENDMESSAGE，
     /// 换前台这些系统自己的看不见、但照样叫醒
+    /// 换前台的事能越过前面排着的先拿走，别的不动（`Window/focus_window` 偶尔答错就是差这个）
+    #[test]
+    fn activation_can_be_caught_up() {
+        let mut q = Queue::default();
+        assert_eq!(q.pop_activation(), None);
+        q.push_event(Event::Sent(letter(W)));
+        q.push_event(Event::Deactivate { to: 9 });
+        assert!(!q.has_activation(), "失去激活的不算");
+        q.push_event(Event::Activate { hwnd: W, from: 9 });
+        assert!(q.has_activation());
+        assert_eq!(q.pop_activation(), Some(Event::Deactivate { to: 9 }));
+        assert_eq!(q.pop_activation(), Some(Event::Activate { hwnd: W, from: 9 }));
+        assert_eq!(q.pop_activation(), None);
+        assert!(matches!(q.pop_event(None), Some(Event::Sent(_))), "发来的消息还在");
+    }
+
     #[test]
     fn sent_messages_show_in_status() {
         let mut q = Queue::default();

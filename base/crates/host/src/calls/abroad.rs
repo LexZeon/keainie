@@ -154,6 +154,7 @@ pub(super) fn looks_abroad(name: &str) -> bool {
 }
 
 /// 别的进程能要这里跑的窗口调用
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 pub(super) fn known(name: &str) -> bool {
     looks_abroad(name) || matches!(name, REGISTER | POST_THREAD)
 }
@@ -169,6 +170,7 @@ thread_local! {
 }
 
 /// 替别的进程跑 `f`：答它的结果和它设的错误码
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 pub(super) fn for_another<R>(f: impl FnOnce() -> R) -> (R, Option<u32>) {
     FOR_ANOTHER.set(Some(None));
     let done = f();

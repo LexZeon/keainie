@@ -78,6 +78,7 @@ impl Shared {
     }
 
     /// 第 `block` 段是哪个进程占着（Mac 的进程号）。这个进程自己的、没人占的答 None；占着的人刚没了也可能答它，连过去就知道
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     pub(crate) fn range_owner(&self, block: usize) -> Option<u32> {
         if block >= BLOCKS {
             return None;
@@ -90,6 +91,7 @@ impl Shared {
     }
 
     /// 占着段的别的进程，按段的次序，一个只说一次
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     pub(crate) fn range_owners(&self) -> Vec<u32> {
         let mut owners = Vec::new();
         for mac in (0..BLOCKS).filter_map(|block| self.range_owner(block)) {

@@ -107,6 +107,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 在 Mac 的主线程上发一条、等窗口过程做完，最多等 `most`：等的时候照样做交给主线程的事
     /// （窗口过程可能正要主线程做点什么，[`crate::main_thread::serve_while`]）
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     pub(super) fn send_from_main(&self, hwnd: u32, message: u32, wparam: u64, most: Duration) {
         let Some(owner) = self.windows.with(u64::from(hwnd), |w| w.thread) else { return };
         let letter = Arc::new(Letter::new(hwnd, message, wparam, 0, &[], false, How::Wait, Self::thread_id()));

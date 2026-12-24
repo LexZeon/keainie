@@ -779,7 +779,7 @@ fn a_false_nccreate_stops_the_window() {
     reset_answers();
 }
 
-/// 文档「WM_CREATE」：答 -1 就不建了
+/// 文档「WM_CREATE」：答 -1 就不建了，照样收到 WM_DESTROY、WM_NCDESTROY（`Window/cbt_create_fails`）
 #[test]
 fn a_minus_one_create_stops_the_window() {
     let _serial = one_at_a_time();
@@ -787,7 +787,7 @@ fn a_minus_one_create_stops_the_window() {
     let probe = Probe::new();
     CREATE_ANSWER.store(-1, Ordering::Relaxed);
     assert_eq!(probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0), 0);
-    assert_eq!(probe.seen().iter().map(|s| s.0).collect::<Vec<_>>(), vec![0x24, 0x81, 0x83, 0x01]);
+    assert_eq!(probe.seen().iter().map(|s| s.0).collect::<Vec<_>>(), vec![0x24, 0x81, 0x83, 0x01, 0x90, 0x02, 0x82]);
     reset_answers();
 }
 
@@ -872,7 +872,8 @@ fn showing_a_window_activates_and_focuses_it() {
             (WM_SETFOCUS, 0, 0),
             (WM_NCPAINT, 1, 0),
             (WM_ERASEBKGND, 0, 0),
-            (WM_WINDOWPOSCHANGED, 0, 0x1000_1843),
+            // 0004：本来就在最上面，Z 序没变（`Window/create_size_overlapped_visible` 的 10001847；`Window/show` 那时上面还有别的窗口）
+            (WM_WINDOWPOSCHANGED, 0, 0x1000_1847),
             (WM_SIZE, 0, pair(304, 201)),
             (WM_MOVE, 0, pair(108, 131)),
         ]
@@ -984,7 +985,7 @@ fn hiding_the_active_window_activates_the_next() {
     assert_eq!(probe.call(probe.show_stub, [u64::from(b), u64::from(SW_HIDE), 0, 0]), 24);
     assert_eq!(
         probe.messages(),
-        vec![(WM_SHOWWINDOW, 0, 0), (WM_WINDOWPOSCHANGING, 0, 0x0093), (WM_WINDOWPOSCHANGED, 0, 0x2000_1897)]
+        vec![(WM_SHOWWINDOW, 0, 0), (WM_WINDOWPOSCHANGING, 0, 0x0097), (WM_WINDOWPOSCHANGED, 0, 0x2000_1897)]
     );
     assert_eq!(probe.ask(FOREGROUND, &[]), a);
 }
@@ -1369,7 +1370,8 @@ fn stretching_and_dib_bits_follow_windows() {
     let mut i24 = info(-2);
     i24[14] = 24;
     assert_eq!(ask(GET_DIBITS, &[wdc, sb, 0, 2, out24.as_mut_ptr() as u64, i24.as_mut_ptr() as u64, 0, 0, 0]), 2);
-    assert_eq!(&out24[..3], &[0x30, 0xf0, 0x10], "B、G、R");
+    // 第 0 条从位图最下面一行数起，要从上往下的也是（`Window/dibpal_read_*`）：4 行的图给的是第 2、3 行
+    assert_eq!(&out24[..3], &[0x3e, 0xc8, 0x40], "B、G、R");
 
     // SetDIBits（位图句柄在最后一个参数）、GetBitmapBits、SetBitmapBits、CreateDIBitmap
     let t = u64::from(ask(COMPATIBLE_BITMAP, &[wdc, 8, 4]));
@@ -1678,7 +1680,7 @@ fn lines_follow_windows() {
     assert_eq!(ask(POLY_DRAW, &[d, two.as_ptr() as u64, count.as_ptr() as u64, 1, 5]), 1);
     assert_eq!(position(), [12, 12]);
     assert_eq!(ask(POLY_DRAW, &[d, two.as_ptr() as u64, zero.as_ptr() as u64, 1, 5]), 1);
-    assert_eq!(ask(POLY_DRAW, &[d, two.as_ptr() as u64, count.as_ptr() as u64, 1, 1]), 0, "多边形还没做");
+    assert_eq!(ask(POLY_DRAW, &[d, two.as_ptr() as u64, count.as_ptr() as u64, 1, 1]), 1, "两个点的多边形");
 
     // Rectangle：右下不含，里面用画刷；反着给一样；空笔时少一圈
     clear();
@@ -1724,10 +1726,7 @@ fn showing_without_activation_leaves_focus_alone() {
         messages,
         vec![WM_SHOWWINDOW, WM_WINDOWPOSCHANGING, WM_NCPAINT, WM_ERASEBKGND, WM_WINDOWPOSCHANGED, WM_SIZE, WM_MOVE]
     );
-    assert_eq!(
-        probe.messages()[1].2,
-        u64::from(SWP_SHOWWINDOW | SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER)
-    );
+    assert_eq!(probe.messages()[1].2, u64::from(SWP_SHOWWINDOW | SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE));
     assert_eq!(probe.ask(FOREGROUND, &[]), 0);
     assert_eq!(probe.ask(THREAD_STATE, &[u64::from(wine::THREAD_STATE_FOCUS_WINDOW)]), 0);
     assert_eq!(probe.hwnd(hwnd, wine::CALL_HWND_IS_WINDOW_VISIBLE), 1);

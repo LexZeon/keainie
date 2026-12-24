@@ -13,6 +13,7 @@ use base_nt::remote::{Argument, Kind, Outcome, Parcel, COPY_AT_ONCE};
 const READ: &str = "NtReadVirtualMemory";
 const WRITE: &str = "NtWriteVirtualMemory";
 /// 哪个调用的参数也没有这么多：处理函数多看几个也读得到 0
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 const MOST_ARGUMENTS: usize = 16;
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
@@ -39,6 +40,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 别的进程要在这里跑的一个调用（[`crate::peer`]）：用平常的处理函数，进程句柄是 -1。跟着来的共享内存临时放进句柄表，跑完就关。
     /// 这条线程不是 Windows 的线程，没有 TEB：处理函数设的错误码另外收着（[`Calls::set_last_error`]），和答案一起交回去
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     pub(crate) fn run_for_another(
         &self,
         name: &str,

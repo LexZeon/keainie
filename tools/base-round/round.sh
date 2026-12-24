@@ -120,10 +120,10 @@ fi
 if ! skip window; then
     # 不开 Mac 窗口（KEAINIE_BASE_HEADLESS，ADR 0275）：几十扇题里的窗口不往屏幕上弹、不抢前台；Mac 那一半由 macinput 题管
     # 只当有主显示器一台（KEAINIE_BASE_ONE_DISPLAY，ADR 0291）：和出答案的真 Windows 一样，分数不跟着接没接副屏变
-    # 整卷分两半同时跑（window.c 的 first、rest），答案接在一起
+    # 整卷分两半同时跑（window.c 的 first、rest），答案接在一起；各用各的环境文件夹，不然两半的窗口会互相抢前台
     (
         for half in first rest; do
-            (cd "$W/exe" && KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_ONE_DISPLAY=1 timeout 220 "$B" --ntdll-start "$N" "$W/exe/window.exe" "$half" 2> "$W/window-$half.err" | tr -d '\r' > "$W/window-$half.out") &
+            (cd "$W/exe" && KEAINIE_HOME="$W/home-$half" KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_ONE_DISPLAY=1 timeout 220 "$B" --ntdll-start "$N" "$W/exe/window.exe" "$half" 2> "$W/window-$half.err" | tr -d '\r' > "$W/window-$half.out") &
         done
         wait
         cat "$W/window-first.out" "$W/window-rest.out" > "$W/window.out"
