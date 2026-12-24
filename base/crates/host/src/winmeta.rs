@@ -400,16 +400,10 @@ pub(crate) fn before_moving(fd: RawFd, to: &std::path::Path) -> Result<(), Statu
     }
 }
 
-/// 经 fd 找到它在的文件夹（`fcntl` 的 F_GETPATH），打上记号
+/// 经 fd 找到它在的文件夹（[`crate::files::any_name`]），打上记号。一个名字都没有了的不用打：谁也列不到它，
+/// 属性、时间照样设得上（真 Windows Server 2025）
 fn mark_parent_of(fd: RawFd) -> Result<(), Status> {
-    use std::os::unix::ffi::OsStrExt;
-    let mut buf = [0u8; libc::PATH_MAX as usize];
-    // 安全：fd 是打开的，buf 有 MAXPATHLEN 那么长（fcntl(2) 的 F_GETPATH）
-    if unsafe { libc::fcntl(fd, libc::F_GETPATH, buf.as_mut_ptr()) } != 0 {
-        return Err(last_error());
-    }
-    let path = std::ffi::CStr::from_bytes_until_nul(&buf).map_err(|_| Status::OBJECT_NAME_INVALID)?;
-    match std::path::Path::new(std::ffi::OsStr::from_bytes(path.to_bytes())).parent() {
+    match crate::files::any_name(fd).as_deref().and_then(std::path::Path::parent) {
         Some(dir) => mark_folder(dir),
         None => Ok(()),
     }
@@ -554,6 +548,8 @@ pub(crate) fn set(fd: RawFd, how: &SetBasic, frozen: &mut Frozen, symlink: Optio
     for (i, slot) in frozen.iter_mut().enumerate() {
         if how.frozen[i] {
             *slot = Some(times[i]);
+        } else if how.resumed[i] {
+            *slot = None;
         }
     }
     let [creation, access, write, change] = how.times;
@@ -623,10 +619,10 @@ fn set_attributes(fd: RawFd, before: &Facts, wanted: u32) -> Result<Option<u32>,
 }
 
 /// 刚建的文件、文件夹带上程序给的属性（`NtCreateFile` 的第 6 个参数，/basic_new_readonly、/basic_new_hidden）：
-/// 文件总还有存档（0x21、0x22）；NORMAL、能设以外的位不算
+/// 文件总还有存档（0x21、0x22）；NORMAL、留不下的（[`base_nt::file::CREATE_ATTRIBUTES`]）不算
 pub(crate) fn set_new(fd: RawFd, given: u32) -> Result<(), Status> {
     let before = Facts::of_stat(&stat(fd)?);
-    let wanted = given & SETTABLE | if before.folder() { 0 } else { ARCHIVE };
+    let wanted = given & base_nt::file::CREATE_ATTRIBUTES | if before.folder() { 0 } else { ARCHIVE };
     if wanted == if before.folder() { 0 } else { ARCHIVE } {
         return Ok(());
     }
@@ -798,11 +794,7 @@ mod tests {
         let fd = file.as_raw_fd();
         let (before, _) = answer(&Facts::of_stat(&stat(fd).unwrap()), read_fd(fd).as_ref(), false);
         let year_2000 = 125_911_584_000_000_000;
-        let how = base_nt::file::SetBasic {
-            times: [None, None, Some(year_2000), None],
-            frozen: [false; 4],
-            attributes: None,
-        };
+        let how = base_nt::file::SetBasic { times: [None, None, Some(year_2000), None], ..Default::default() };
         set(fd, &how, &mut [None; 4], None).unwrap();
         let (after, _) = answer(&Facts::of_stat(&stat(fd).unwrap()), read_fd(fd).as_ref(), false);
         drop(file);

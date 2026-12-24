@@ -196,11 +196,12 @@ pub(crate) fn pack<'a>(
     Ok((Carried { what, security: object.handed_security() }, fd))
 }
 
-/// 照交过来的样子做一个对象
+/// 照交过来的样子做一个对象。`access` 是那个句柄的权限
 pub(crate) fn unpack(
     carried: Carried,
     fd: Option<OwnedFd>,
     shelf: Option<&'static dyn Shelf>,
+    access: u32,
 ) -> Result<Object<Mac>, Status> {
     let adopt = |shared: Shared, kinds: &[SharedKind]| {
         let record = shelf.and_then(|shelf| shelf.adopt(shared.index, shared.serial));
@@ -216,7 +217,7 @@ pub(crate) fn unpack(
         }
         What::Mutant(shared) => Object::Mutant(Mutant::shared(&adopt(shared, &[SharedKind::Mutant])?)),
         What::File(passed) => {
-            let file = crate::files::wrap_inherited(fd()?, passed).map_err(|e| crate::files::status_of(&e))?;
+            let file = crate::files::wrap_inherited(fd()?, passed, access).map_err(|e| crate::files::status_of(&e))?;
             Object::File(Arc::new(file))
         }
         What::Section(shape) => {
@@ -506,7 +507,10 @@ fn answer(line: &UnixStream, owner: &impl Owner, kind: u8, mut from: Fields, fd:
         PUT => {
             let mut read = || Some((from.number()?, from.flags()?, from.carried()?));
             let (access, flags, carried) = read().ok_or_else(garbled)?;
-            reply(unpack(carried, fd, shelf).map(|object| owner.handles().insert_with(object, access, flags, None)))
+            reply(
+                unpack(carried, fd, shelf, access)
+                    .map(|object| owner.handles().insert_with(object, access, flags, None)),
+            )
         }
         CLOSE => {
             let status = owner.close(from.wide().ok_or_else(garbled)? as Handle);
@@ -537,7 +541,7 @@ fn answer(line: &UnixStream, owner: &impl Owner, kind: u8, mut from: Fields, fd:
                 Some((name, section, Parcel::decode(from.0)?))
             };
             let (name, section, parcel) = read().ok_or_else(garbled)?;
-            let section = match section.map(|(access, carried)| (access, unpack(carried, fd, shelf))) {
+            let section = match section.map(|(access, carried)| (access, unpack(carried, fd, shelf, access))) {
                 Some((_, Err(status))) => return reply(Err(status)),
                 Some((access, Ok(object))) => Some(Opened { object, access }),
                 None => None,
@@ -656,7 +660,7 @@ impl Elsewhere<Mac> for Peers {
         self.ask(from, &body.0, None, |line, mut answer, fd| {
             let mut read = || Some((answer.number()?, answer.flags()?, answer.carried()?));
             let taken = read().ok_or(Status::UNSUCCESSFUL).and_then(|(access, flags, carried)| {
-                Ok((Opened { object: unpack(carried, fd, shelf)?, access }, flags))
+                Ok((Opened { object: unpack(carried, fd, shelf, access)?, access }, flags))
             });
             // 接好了（或者接不了）：那边可以放手了
             let _ = send(line, &[TAKEN], None);

@@ -647,6 +647,7 @@ mod tests {
                             socket: None,
                             guarded: true,
                             hides_links: false,
+                            link: None,
                         }),
                         security: Vec::new(),
                     },

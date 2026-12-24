@@ -280,6 +280,8 @@ impl Status {
     pub const NOT_FOUND: Status = Status(0xC000_0225);
     /// 等着的时候被取消了（文档「CancelIo」；[MS-ERREF] 2.3.1 STATUS_CANCELLED；Window/watch_cancel）
     pub const CANCELLED: Status = Status(0xC000_0120);
+    /// 名字已经没了（删了、被换掉了）的文件，再设关掉时删除（真 Windows Server 2025）
+    pub const FILE_DELETED: Status = Status(0xC000_0123);
     /// 文件夹里还有东西，不能删（NtSetInformationFile/dispose_folder_not_empty）
     pub const DIRECTORY_NOT_EMPTY: Status = Status(0xC000_0101);
     /// 没对齐（[MS-ERREF] 2.3.1）。是警告，不是错误码：放睡多久的地址不是 4 的倍数（NtDelayExecution/misaligned_by_1）

@@ -8571,7 +8571,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 改名、建链接的目标在哪（ADR 0241、0254）：只有一段、不带反斜杠的在 `opened` 现在所在的文件夹里（/rename_simple_name）；
     /// 别的照打开文件的规矩找（从一个打开的文件夹算起的还没做），只能是盘上的文件。
-    /// 目标正在删：按名字找答 C0000056，不替换时照「已经有了」答 C0000035（第五十三批 /dispose2_target_full）
+    /// 目标正在删：按名字找答 C0000056，不替换时照「已经有了」答 C0000035（第五十三批 /dispose2_target_full）。
+    /// 只有一段的，经 `opened` 开的名字已经没了、文件还有别的名字：没有文件夹可放，C000000D（真 Windows Server 2025）
     fn target_of(
         &self,
         opened: &base_nt::file::File<crate::files::MacFile>,
@@ -8579,6 +8580,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     ) -> Result<crate::files::Place, Status> {
         if to.root == 0 && !to.name.is_empty() && !to.name.contains(&u16::from(b'\\')) {
             let name = String::from_utf16(&to.name).map_err(|_| Status::OBJECT_NAME_INVALID)?;
+            let mac = opened.storage();
+            if mac.own_name().is_none() && crate::files::any_name(mac.raw()).is_some() {
+                return Err(Status::INVALID_PARAMETER);
+            }
             return crate::files::beside(opened, &name);
         }
         let name = Name { root: to.root, text: Some(to.name.clone()), flags: base_nt::names::OBJ_CASE_INSENSITIVE };

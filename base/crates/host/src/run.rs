@@ -219,7 +219,7 @@ fn place_inherited(
     let shelf = crate::shared::named().map(|shelf| shelf as _);
     for Inherited { handle, access, protect, what } in inherited {
         let fd = if what.has_fd() { fds.next() } else { None };
-        let object = crate::peer::unpack(what, fd, shelf).map_err(Error::Status)?;
+        let object = crate::peer::unpack(what, fd, shelf, access).map_err(Error::Status)?;
         let flags = HandleFlags { inherit: true, protect };
         calls.handles.insert_at(handle as Handle, object, access, flags).map_err(Error::Status)?;
         placed.push(handle as Handle);

@@ -376,7 +376,7 @@ mod tests {
         let client = pipes.open(&"KEAINIE.a\\B".encode_utf16().collect::<Vec<_>>(), open).unwrap();
         assert_eq!((text(&server), text(&client)), ("\\Keainie.A\\b".into(), "\\Keainie.A\\b".into()));
         let (fd, passed) = files::to_inherit(&server);
-        let child = files::wrap_inherited(fd.try_clone_to_owned().unwrap(), passed).unwrap();
+        let child = files::wrap_inherited(fd.try_clone_to_owned().unwrap(), passed, 0).unwrap();
         assert_eq!(text(&child), "\\Keainie.A\\b");
         drop(server);
         assert_eq!(text(&client), "");

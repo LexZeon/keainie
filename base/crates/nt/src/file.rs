@@ -1279,11 +1279,15 @@ pub fn set_end<H: Host>(
     }
 }
 
-/// 文档「SetFileAttributes」「File Attribute Constants」说能设的：只读、隐藏、系统、存档、临时、脱机、不建索引
-pub const SETTABLE_ATTRIBUTES: u32 = 0x1 | 0x2 | 0x4 | 0x20 | 0x100 | 0x1000 | 0x2000;
-/// FILE_ATTRIBUTE_DIRECTORY、FILE_ATTRIBUTE_NORMAL
+/// 设基本信息时留得下的（真 Windows Server 2025，一位一位问的；名字见文档「File Attribute Constants」）：只读、隐藏、系统、存档、临时、
+/// 脱机、不建索引，再加上不擦洗 0x20000、总在本地 0x80000、可以不在本地 0x100000。别的位（重解析点 0x400、压缩、稀疏、加密……）
+/// 给了不算，照样成功，所以读出来改一位再设回去总是成的
+pub const SETTABLE_ATTRIBUTES: u32 = 0x1 | 0x2 | 0x4 | 0x20 | 0x100 | 0x1000 | 0x2000 | 0x2_0000 | 0x8_0000 | 0x10_0000;
+/// 建的时候给的留得下的少几样（真 Windows Server 2025，NtCreateFile 一位一位问的）
+pub const CREATE_ATTRIBUTES: u32 = 0x1 | 0x2 | 0x4 | 0x20 | 0x100 | 0x1000;
+/// FILE_ATTRIBUTE_DIRECTORY、FILE_ATTRIBUTE_TEMPORARY
 const DIRECTORY: u32 = 0x10;
-const NORMAL: u32 = 0x80;
+const TEMPORARY: u32 = 0x100;
 
 /// 设基本信息时程序给的（文档「FILE_BASIC_INFORMATION」：创建、访问、写入、元数据变更 4 个时间，再是属性）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1292,27 +1296,27 @@ pub struct SetBasic {
     pub times: [Option<i64>; 4],
     /// 给了 -1 的：这次不改，以后经这个打开的读写也不再更新它（文档；/basic_*_minus、/basic_nomtime_then_write）
     pub frozen: [bool; 4],
-    /// 要设成的属性，去掉了 NORMAL、文件夹位；None 是 0，不改（/basic_keep_attrs）。
+    /// 给了 -2 的：这次不改，前面用 -1 停了的重新开始更新（文档「FILE_BASIC_INFORMATION」；真 Windows Server 2025 答成功、时间不动）
+    pub resumed: [bool; 4],
+    /// 要设成的属性，去掉了设不了的（[`SETTABLE_ATTRIBUTES`]）；None 是 0，不改（/basic_keep_attrs）。
     /// 整个换掉原来的（/basic_readonly：原来的存档也没了）；只有 NORMAL 是什么都不留（/basic_normal），和别的一起时不算（/basic_hidden_normal）
     pub attributes: Option<u32>,
 }
 
-/// 读程序给的 40 个字节（[`SetBasic`]）。别的负数时间（文档后来的 -2）、能设以外的属性位没问过，答「还没做」；
-/// 文件夹位只看是不是给了文件（[`set_basic`]）
+/// 读程序给的 40 个字节（[`SetBasic`]）。比 -2 还小的时间 C000000D（真 Windows Server 2025）；
+/// 文件夹位、临时这一位给错了东西的在 [`set_basic`] 里答
 pub fn basic_from(bytes: &[u8; 40]) -> Result<SetBasic, Status> {
     let mut how = SetBasic::default();
     for i in 0..4 {
         match i64::from_le_bytes(bytes[i * 8..i * 8 + 8].try_into().unwrap_or_default()) {
             0 => {}
             -1 => how.frozen[i] = true,
-            time if time < 0 => return Err(Status::NOT_IMPLEMENTED),
+            -2 => how.resumed[i] = true,
+            time if time < 0 => return Err(Status::INVALID_PARAMETER),
             time => how.times[i] = Some(time),
         }
     }
     let attributes = u32::from_le_bytes(bytes[32..36].try_into().unwrap_or_default());
-    if attributes & !(SETTABLE_ATTRIBUTES | DIRECTORY | NORMAL) != 0 {
-        return Err(Status::NOT_IMPLEMENTED);
-    }
     how.attributes = (attributes != 0).then_some(attributes & SETTABLE_ATTRIBUTES);
     Ok(how)
 }
@@ -1320,7 +1324,8 @@ pub fn basic_from(bytes: &[u8; 40]) -> Result<SetBasic, Status> {
 /// 设基本信息（第 4 类，第五十二批 q_basic.h，2022、2025，64、32 位四份一字不差）：
 /// 先看长度，40 个字节，少一个 C0000004、什么都不动（/basic_short），多给的不看（/basic_long）；
 /// 再看权限，要写属性，只有读属性、只有同步的都是 C0000022（/basic_ra_only、/basic_sync_only），只有写属性的异步句柄也行（/basic_wa_only）；
-/// 给文件设文件夹位 C000000D、什么都不改（/basic_dir_on_file），给文件夹设不算数（/basic_dir_on_dir）。
+/// 给文件设文件夹位 C000000D、什么都不改（/basic_dir_on_file），给文件夹设不算数（/basic_dir_on_dir）；
+/// 给文件夹设临时这一位也是 C000000D、什么都不改（真 Windows Server 2025）。
 /// 成功时 Information 是 0
 pub fn set_basic<H: Host>(
     handles: &Handles<Object<H>>,
@@ -1337,7 +1342,8 @@ pub fn set_basic<H: Host>(
         return Err(Status::ACCESS_VIOLATION);
     }
     let how = basic_from(&bytes)?;
-    if u32::from_le_bytes([bytes[32], bytes[33], bytes[34], bytes[35]]) & DIRECTORY != 0 && !file.is_folder() {
+    let wrong = if file.is_folder() { TEMPORARY } else { DIRECTORY };
+    if u32::from_le_bytes([bytes[32], bytes[33], bytes[34], bytes[35]]) & wrong != 0 {
         return Err(Status::INVALID_PARAMETER);
     }
     file.storage().set_basic(how)
@@ -1525,7 +1531,7 @@ pub fn dispose<H: Host>(
 mod tests {
     use super::*;
 
-    /// 设基本信息给的 40 个字节（第五十二批）：0 不改，-1 冻住，属性去掉 NORMAL、文件夹位，0 是不改属性
+    /// 设基本信息给的 40 个字节（第五十二批）：0 不改，-1 冻住，-2 不再冻住，属性去掉设不了的位，0 是不改属性
     #[test]
     fn basic_settings_read_like_the_answers() {
         let bytes = |times: [i64; 4], attributes: u32| {
@@ -1540,14 +1546,29 @@ mod tests {
         let mark = 132_537_600_000_000_000;
         let how = basic_from(&bytes([mark, -1, 0, mark + 1], 0)).unwrap();
         assert_eq!((how.times, how.frozen), ([Some(mark), None, None, Some(mark + 1)], [false, true, false, false]));
-        for (given, kept) in
-            [(1, 1), (2, 2), (0x20, 0x20), (0x80, 0), (0x82, 2), (0x10, 0), (0x12, 2), (0x2125, 0x2125)]
-        {
+        for (given, kept) in [
+            (1, 1),
+            (2, 2),
+            (0x20, 0x20),
+            (0x80, 0),
+            (0x82, 2),
+            (0x10, 0),
+            (0x12, 2),
+            (0x2125, 0x2125),
+            // 链接读出来的加一位设回去；别的设不了的（真 Windows Server 2025）
+            (0x422, 0x22),
+            (0x400, 0),
+            (0x40, 0),
+            (0xffff_ffef, 0x1a_3127),
+        ] {
             assert_eq!(basic_from(&bytes([0; 4], given)).unwrap().attributes, Some(kept), "属性 {given:#x}");
         }
-        // 没问过的：别的负数、能设以外的位
-        assert_eq!(basic_from(&bytes([-2, 0, 0, 0], 0)), Err(Status::NOT_IMPLEMENTED));
-        assert_eq!(basic_from(&bytes([0; 4], 0x40)), Err(Status::NOT_IMPLEMENTED));
+        let how = basic_from(&bytes([-2, 0, -1, -2], 0)).unwrap();
+        assert_eq!((how.times, how.frozen), ([None; 4], [false, false, true, false]));
+        assert_eq!(how.resumed, [true, false, false, true]);
+        for time in [-3, -1000, i64::MIN] {
+            assert_eq!(basic_from(&bytes([0, 0, time, 0], 0)), Err(Status::INVALID_PARAMETER), "{time}");
+        }
     }
 
     /// 真 Windows Server 2025：指着文件的链接自己 0x420、文件夹的 0x410，标记都是 A000000C；断了的链接、要的是文件夹时先答链接自己是文件
