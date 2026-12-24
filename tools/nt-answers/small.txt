@@ -42,3 +42,6 @@ chromium/toksec.c	chromium/toksec.windows-2025.txt	25	-lntdll -ladvapi32
 chromium/xdraw.c	chromium/xdraw.windows-2025.txt	16	-lgdi32 -luser32
 chromium/xdup.c	chromium/xdup.windows-2025.txt	49	-lntdll -ladvapi32
 chromium/zeroread.c	chromium/zeroread.windows-2025.txt	39	-
+pipewait.c	pipewait/windows-2025.tsv	36	-ladvapi32
+urgent.c	urgent/windows-2025.tsv	24	-lws2_32
+q_handed_pipe.c	handed_pipe/windows-2025.tsv	52	-ladvapi32
