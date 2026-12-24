@@ -182,12 +182,13 @@ impl Region {
     /// 每一行 y 看边和 y 的交点，`winding` 是 WINDING（绕的圈数不是 0 的在里面），不然是 ALTERNATE（隔一段算一段）；
     /// 一段 [左, 右) 里的整数点算进去，上边那一行算、下边那一行不算（真 Windows 的 `Window/rgn_polygon_*`）
     pub fn polygons(polys: &[&[(i32, i32)]], winding: bool) -> Region {
-        Self::scan(
-            polys.iter().map(|p| p.iter().map(|&(x, y)| (i64::from(x), i64::from(y)))),
-            1,
-            winding,
-            (i32::MIN, i32::MAX),
-        )
+        Self::polygons_in(polys, winding, (i32::MIN, i32::MAX))
+    }
+
+    /// 同 [`Region::polygons`]，只算 [`rows`.0, `rows`.1) 那些行：顶点在画面外很远的（真 Windows 的 `Window/dibdraw_triangle_*`），
+    /// 花的时间照画得到的行数算，不照多边形有多高
+    pub fn polygons_in(polys: &[&[(i32, i32)]], winding: bool, rows: (i32, i32)) -> Region {
+        Self::scan(polys.iter().map(|p| p.iter().map(|&(x, y)| (i64::from(x), i64::from(y)))), 1, winding, rows)
     }
 
     /// 28.4 定点的多边形（[`crate::path`] 压平了的）：取样的规矩和 [`Region::polygons`] 一样，只算 [`rows`.0, `rows`.1) 那些行
@@ -428,6 +429,13 @@ mod tests {
             text(&Region::polygons(&[star], true)),
             "5,1,6,4;0,4,10,5;2,5,9,6;3,6,8,8;3,8,5,9;6,8,8,9;3,9,4,10;7,9,8,10"
         );
+        let part = Region::polygons_in(&[star], true, (3, 7));
+        assert_eq!(text(&part), "5,3,6,4;0,4,10,5;2,5,9,6;3,6,8,7", "只要中间几行的，那几行和整个的一样");
+        // 顶点很远的（`Window/dibdraw_triangle_10000000`）：几行就几条带，不是两千万条
+        const FAR: i32 = 10_000_000;
+        let far = Region::polygons_in(&[&[(-FAR, -FAR), (FAR, -FAR), (0, FAR)]], false, (0, 50));
+        assert_eq!(far.bounds(), r(-FAR / 2, 0, FAR / 2, 50));
+        assert_eq!(far.rects().len(), 50);
         assert!(Region::polygons(&[&[(0, 0), (5, 0)]], false).is_empty(), "只有横边");
         assert!(Region::polygons(&[], true).is_empty());
     }

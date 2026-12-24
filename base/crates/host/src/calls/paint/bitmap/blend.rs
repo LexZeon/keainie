@@ -373,7 +373,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 一个三角形（目标像素坐标）：哪几点照多边形的规矩（左边、上边算，右边、下边不算）
     fn gradient_triangle(&self, dc: &Dc, target: Target, bounds: Rect, v: [Vertex; 3]) {
-        let shape = Region::polygons(&[&v.map(|v| v.at)], false);
+        let shape = Region::polygons_in(&[&v.map(|v| v.at)], false, (bounds.top, bounds.bottom));
         let visible = intersect(&shape.bounds(), &bounds);
         if is_empty(&visible) {
             return;
