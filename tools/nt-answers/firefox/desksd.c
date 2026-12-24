@@ -17,8 +17,38 @@ static PACL acl_of(const char *text, PSECURITY_DESCRIPTOR *sd)
 {
     BOOL there, dflt; PACL acl = NULL; ConvertStringSecurityDescriptorToSecurityDescriptorA(text, 1, sd, NULL); GetSecurityDescriptorDacl(*sd, &there, &acl, &dflt); return acl;
 }
-int main(void)
+static char all[600];
+static BOOL CALLBACK wnd_cb(HWND w, LPARAM p) { char c[60]; GetClassNameA(w, c, 60); if (!strncmp(c, "Ds", 2)) { char t[60] = ""; GetWindowTextA(w, t, 60); strcat(all, " "); strcat(all, t); } (void)p; return TRUE; }
+static HWND make(const char *text)
 {
+    WNDCLASSA c = { 0, DefWindowProcA, 0, 0, GetModuleHandleA(0), 0, 0, 0, 0, "DsA" }; RegisterClassA(&c);
+    return CreateWindowExA(0, "DsA", text, WS_POPUP, 0, 0, 10, 10, 0, 0, 0, 0);
+}
+/* 子进程在哪个桌面上，看得见哪些窗口：自己的、父进程在别的桌面上的 */
+static int child(const char *how)
+{
+    char id[40]; make("inner"); all[0] = 0; EnumWindows(wnd_cb, 0); sprintf(id, "child_%s_enum", how); say(id, "%s", all);
+    all[0] = 0; EnumDesktopWindows(GetThreadDesktop(GetCurrentThreadId()), wnd_cb, 0); sprintf(id, "child_%s_desktop", how); say(id, "%s", all);
+    HDESK d = OpenDesktopA("Default", 0, FALSE, DESKTOP_READOBJECTS | DESKTOP_ENUMERATE); all[0] = 0; BOOL ok = d && EnumDesktopWindows(d, wnd_cb, 0); sprintf(id, "child_%s_default", how); say(id, "%d%s", ok, all);
+    return 0;
+}
+static void run(const char *how, const char *desktop)
+{
+    char self[MAX_PATH], line[500], where[100] = ""; GetModuleFileNameA(0, self, MAX_PATH); sprintf(line, "\"%s\" child %s", self, how); if (desktop) strcpy(where, desktop);
+    STARTUPINFOA si = { sizeof(si) }; PROCESS_INFORMATION pi = { 0 }; si.lpDesktop = desktop ? where : NULL; DWORD code = 99;
+    if (CreateProcessA(NULL, line, 0, 0, 0, 0, 0, 0, &si, &pi)) { WaitForSingleObject(pi.hProcess, 15000); GetExitCodeProcess(pi.hProcess, &code); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); }
+    if (code) say("child_failed", "%s %lx", how, code);
+}
+static HDESK other; static HANDLE go, ready;
+static DWORD WINAPI on_other(void *p)
+{
+    (void)p; SetThreadDesktop(other); HWND w = make("there"); ShowWindow(w, SW_SHOW); SetLastError(777); BOOL ok = SetForegroundWindow(w);
+    say("show_there", "visible=%d set=%d fg=%d active=%d focus=%d", IsWindowVisible(w), ok, GetForegroundWindow() == w, GetActiveWindow() == w, GetFocus() == w);
+    SetEvent(ready); WaitForSingleObject(go, 30000); DestroyWindow(w); return 0;
+}
+int main(int argc, char **argv)
+{
+    if (argc > 2 && !strcmp(argv[1], "child")) return child(argv[2]);
     HWINSTA st = GetProcessWindowStation(); HDESK dk = GetThreadDesktop(GetCurrentThreadId());
     say("own", "station=%d desktop=%d", !strncmp(sd_of(st, SE_WINDOW_OBJECT), "D:", 2), !strncmp(sd_of(dk, SE_WINDOW_OBJECT), "D:", 2));
     PSECURITY_DESCRIPTOR sd = NULL, s2 = NULL; ConvertStringSecurityDescriptorToSecurityDescriptorA("D:(A;;GA;;;WD)(D;;0x2;;;RC)", 1, &sd, NULL);
@@ -43,5 +73,10 @@ int main(void)
         h = CreateWindowExA(0, "DsW", "mixed", styles[i], 0, 0, 10, 10, 0, 0, 0, 0); t[0] = 0; n = GetWindowTextA(h, t, 60); sprintf(id, "title_a_on_w%d", i); say(id, "%d %s", n, t); DestroyWindow(h);
         h = CreateWindowExW(0, L"DsA", L"mixed", styles[i], 0, 0, 10, 10, 0, 0, 0, 0); t[0] = 0; n = GetWindowTextA(h, t, 60); sprintf(id, "title_w_on_a%d", i); say(id, "%d %s", n, t); DestroyWindow(h);
     }
+    /* 别的桌面上的窗口：显示了、要当前台，这边的前台不变；子进程只看得见自己桌面上的 */
+    HWND here = make("here"); ShowWindow(here, SW_SHOW); SetForegroundWindow(here);
+    other = CreateDesktopA("KeainieDs", 0, 0, 0, GENERIC_ALL, NULL); go = CreateEventA(0, 0, 0, 0); ready = CreateEventA(0, 0, 0, 0); HANDLE t = CreateThread(0, 0, on_other, 0, 0, 0);
+    WaitForSingleObject(ready, 30000); say("here_after", "active=%d fg_there=%d", GetActiveWindow() == here, GetForegroundWindow() == FindWindowExA(0, 0, "DsA", "there") && GetForegroundWindow());
+    run("same", NULL); run("other", "KeainieDs"); SetEvent(go); WaitForSingleObject(t, 30000); CloseHandle(t);
     say("end", "ok"); return 0;
 }

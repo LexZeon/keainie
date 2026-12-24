@@ -6969,8 +6969,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if target == me && !self.cbt_activate(hwnd, how) {
             return false;
         }
-        // 只有能显示的桌面上的窗口会是前台（`focus_there`）
+        // 只有能显示的桌面上的窗口会是前台；别的桌面上的照样是自己线程的活动窗口、有焦点（xsta.c 的 `focus_there`、
+        // desksd.c 的 `show_there`）
         if !self.on_screen(hwnd.into()) {
+            if target == me {
+                self.activate_here(hwnd, me, how);
+            }
             return true;
         }
         if target == me {
@@ -7292,7 +7296,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
-        Status(u32::from(self.set_foreground(top)))
+        // 不在能显示的桌面上的当不成前台，答 FALSE（desksd.c 的 `show_there`）
+        Status((self.set_foreground(top) && self.on_screen(top.into())).into())
     }
 
     /// `NtUserGetForegroundWindow`：前台窗口（文档「GetForegroundWindow」），没有答 0

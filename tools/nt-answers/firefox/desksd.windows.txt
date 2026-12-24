@@ -19,4 +19,12 @@
 答 DS/title_w1 6 6 last=e9 u=e9
 答 DS/title_a_on_w1 5 mixed
 答 DS/title_w_on_a1 5 mixed
+答 DS/show_there visible=1 set=0 fg=0 active=1 focus=1
+答 DS/here_after active=1 fg_there=0
+答 DS/child_same_enum  inner here
+答 DS/child_same_desktop  inner here
+答 DS/child_same_default 1 inner here
+答 DS/child_other_enum  inner there
+答 DS/child_other_desktop  inner there
+答 DS/child_other_default 1 here
 答 DS/end ok
