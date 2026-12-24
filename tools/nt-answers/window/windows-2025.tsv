@@ -3376,3 +3376,114 @@ Window/sx_kids_hidden	2 rgn=0,0,200,20 upd=2 =0,0,200,20 kid=1 =- at=60,60 -----
 Window/sx_hidden_kid	140,80
 Window/sx_caret	in=50,30 out=10,30 all=50,50 away=50,30
 Window/sx_hidden	1 rgn=- rect=0,0,0,0
+Window/redraw_free_plain	1 | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_free_erase	1 | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( P:erase(0,0,200,150) 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_free_frame	1 | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( P:nc1 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_free_all	1 | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_free_all_erase	1 | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( P:erase(0,0,200,150) 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_free_all_frame	1 | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( P:nc1 P:erase(0,0,200,150) 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_free_none	1 | P=0,0,200,150:2 | P:paint( P:erase(0,0,200,150) 0,0,0,200,150)
+Window/redraw_free_part	1 | P=15,15,45,35:2 C=4,4,34,24:2 G=0,0,29,19:2 | P:paint( P:erase(15,15,45,35) 0,15,15,45,35) C:paint( C:nc(5,5,35,25) C:erase(4,4,34,24) 0,4,4,34,24) G:paint( G:nc(-1,-1,29,19) G:erase(0,0,29,19) 0,0,0,29,19)
+Window/redraw_free_part_all	1 | P=15,15,45,35:2 C=4,4,34,24:2 G=0,0,29,19:2 | P:paint( P:erase(15,15,45,35) 0,15,15,45,35) C:paint( C:nc(5,5,35,25) C:erase(4,4,34,24) 0,4,4,34,24) G:paint( G:nc(-1,-1,29,19) G:erase(0,0,29,19) 0,0,0,29,19)
+Window/redraw_free_part_frame	1 | P=15,15,45,35:2 C=4,4,34,24:2 G=0,0,29,19:2 | P:paint( P:nc(15,15,45,35) 0,15,15,45,35) C:paint( C:nc(5,5,35,25) C:erase(4,4,34,24) 0,4,4,34,24) G:paint( G:nc(-1,-1,29,19) G:erase(0,0,29,19) 0,0,0,29,19)
+Window/redraw_free_now	1 P:paint( P:erase(0,0,200,150) 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60) | |
+Window/redraw_free_now_all	1 P:paint( P:nc1 P:erase(0,0,200,150) 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60) | |
+Window/redraw_free_now_none	1 P:paint( P:erase(0,0,200,150) 0,0,0,200,150) | |
+Window/redraw_free_erasenow	1 P:erase(0,0,200,150) | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_free_erasenow_all	1 P:nc1 P:erase(0,0,200,150) C:nc1 C:erase(0,0,78,58) G:nc1 G:erase(0,0,30,20) D:nc1 D:erase(0,0,80,60) | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( 0,0,0,200,150) C:paint( 0,0,0,78,58) G:paint( 0,0,0,30,20) D:paint( 0,0,0,80,60)
+Window/redraw_free_erasenow_bare	1 | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_free_kid	1 | C=0,0,78,58:2 G=0,0,30,20:2 | C:paint( C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20)
+Window/redraw_free_kid_all	1 | C=0,0,78,58:2 G=0,0,30,20:2 | C:paint( C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20)
+Window/redraw_free_hidden	1 | |
+Window/redraw_free_internal	1 | | P:paint( 0,0,0,0,0) C:paint( 0,0,0,0,0) G:paint( 0,0,0,0,0) D:paint( 0,0,0,0,0)
+Window/redraw_free_internal_now	1 P:paint( 0,0,0,0,0) C:paint( 0,0,0,0,0) G:paint( 0,0,0,0,0) D:paint( 0,0,0,0,0) | |
+Window/redraw_free_internal_all	1 | | P:paint( 0,0,0,0,0) C:paint( 0,0,0,0,0) G:paint( 0,0,0,0,0) D:paint( 0,0,0,0,0)
+Window/redraw_free_frame_only	1 | |
+Window/redraw_free_erase_only	1 | |
+Window/redraw_free_nothing	1 | |
+Window/redraw_free_both	1 | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_free_valid	1 | C=0,0,78,58:1 | C:paint( C:nc(0,0,80,60) G:nc1 0,0,0,0,0)
+Window/redraw_free_valid_all	1 | C=0,0,78,58:1 | C:paint( C:nc(0,0,80,60) G:nc1 0,0,0,0,0)
+Window/redraw_free_valid_none	1 | C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_free_valid_noerase	1 | C=0,0,78,58:1 | C:paint( C:nc(0,0,80,60) G:nc1 0,0,0,0,0)
+Window/redraw_free_valid_noframe	1 | |
+Window/redraw_free_noerase	1 | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( P:nc1 P:erase(0,0,200,150) 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_free_noframe	1 | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( P:nc1 P:erase(0,0,200,150) 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_free_again_noerase	1 | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( P:nc1 P:erase(0,0,200,150) 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_free_update	1 P:paint( P:nc1 P:erase(0,0,200,150) 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60) | |
+Window/redraw_free_update_all	1 P:paint( P:nc1 P:erase(0,0,200,150) 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60) | |
+Window/redraw_free_update_none	1 P:paint( P:nc1 P:erase(0,0,200,150) 0,0,0,200,150) | C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_free_erasenow_later	1 P:nc1 P:erase(0,0,200,150) | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_free_erasenow_later_all	1 P:nc1 P:erase(0,0,200,150) C:nc1 C:erase(0,0,78,58) G:nc1 G:erase(0,0,30,20) D:nc1 D:erase(0,0,80,60) | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( 0,0,0,200,150) C:paint( 0,0,0,78,58) G:paint( 0,0,0,30,20) D:paint( 0,0,0,80,60)
+Window/redraw_free_update_kid	1 C:paint( C:erase(0,0,5,5) 0,0,0,5,5) | |
+Window/redraw_free_update_kid_all	1 G:paint( G:erase(0,0,5,5) 0,0,0,5,5) | |
+Window/redraw_free_update_kid_none	1 | G=0,0,5,5:2 | G:paint( G:erase(0,0,5,5) 0,0,0,5,5)
+Window/redraw_free_invalidate	1 | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( P:erase(0,0,200,150) 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_free_invalidate_plain	1 | P=15,15,45,35:2 C=4,4,34,24:2 G=0,0,29,19:2 | P:paint( 0,15,15,45,35) C:paint( C:nc(5,5,35,25) C:erase(4,4,34,24) 0,4,4,34,24) G:paint( G:nc(-1,-1,29,19) G:erase(0,0,29,19) 0,0,0,29,19)
+Window/redraw_free_invalidate_rgn	1 | P=0,0,59,59:3 C=0,0,48,48:3 G=0,0,30,20:2 | P:paint( P:erase(0,0,59,59) 0,0,0,59,59) C:paint( C:nc(-10,-10,49,49) C:erase(0,0,48,48) 0,0,0,48,48) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20)
+Window/redraw_free_redraw_rgn	1 | P=0,0,59,59:3 C=0,0,48,48:3 G=0,0,30,20:2 | P:paint( 0,0,0,59,59) C:paint( C:nc(-10,-10,49,49) C:erase(0,0,48,48) 0,0,0,48,48) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20)
+Window/redraw_free_validate	1 | C=0,0,78,58:1 | C:paint( C:nc(0,0,80,60) G:nc1 0,0,0,0,0)
+Window/redraw_free_validate_part	1 | P=0,0,200,150:3 C=0,0,78,58:3 G=0,0,30,20:3 D=0,0,80,60:2 | P:paint( 0,0,0,200,150) C:paint( C:nc(0,0,80,60) C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc(0,0,30,20) G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc(0,0,80,60) D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_free_null	1 | |
+Window/redraw_free_null_all	1 | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( P:nc1 P:erase(0,0,200,150) 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_free_null_now	1 | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( P:nc1 P:erase(0,0,200,150) 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_free_null_invalidate	1 | |
+Window/redraw_free_null_invalidate_plain	1 | |
+Window/redraw_free_null_validate	1 P:nc1 P:erase(0,0,200,150) C:nc1 C:erase(0,0,78,58) G:nc1 G:erase(0,0,30,20) D:nc1 D:erase(0,0,80,60) | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( 0,0,0,200,150) C:paint( 0,0,0,78,58) G:paint( 0,0,0,30,20) D:paint( 0,0,0,80,60)
+Window/redraw_free_off	1 | |
+Window/redraw_clip_plain	1 | P=0,0,200,150:2 | P:paint( 0,0,0,200,150)
+Window/redraw_clip_erase	1 | P=0,0,200,150:2 | P:paint( P:erase(0,0,200,150) 0,0,0,200,150)
+Window/redraw_clip_frame	1 | P=0,0,200,150:2 | P:paint( P:nc1 0,0,0,200,150)
+Window/redraw_clip_all	1 | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_clip_all_erase	1 | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( P:erase(0,0,200,150) 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_clip_all_frame	1 | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( P:nc1 P:erase(0,0,200,150) 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_clip_none	1 | P=0,0,200,150:2 | P:paint( P:erase(0,0,200,150) 0,0,0,200,150)
+Window/redraw_clip_part	1 | P=15,15,45,35:2 | P:paint( 0,0,0,0,0)
+Window/redraw_clip_part_all	1 | P=15,15,45,35:2 C=4,4,34,24:2 G=0,0,29,19:2 | P:paint( 0,0,0,0,0) C:paint( C:nc(5,5,35,25) C:erase(4,4,34,24) 0,4,4,34,24) G:paint( G:nc(-1,-1,29,19) G:erase(0,0,29,19) 0,0,0,29,19)
+Window/redraw_clip_part_frame	1 | P=15,15,45,35:2 C=4,4,34,24:2 G=0,0,29,19:2 | P:paint( P:nc(15,15,45,35) 0,0,0,0,0) C:paint( C:nc(5,5,35,25) C:erase(4,4,34,24) 0,4,4,34,24) G:paint( G:nc(-1,-1,29,19) G:erase(0,0,29,19) 0,0,0,29,19)
+Window/redraw_clip_now	1 P:paint( P:erase(0,0,200,150) 0,0,0,200,150) | |
+Window/redraw_clip_now_all	1 P:paint( P:nc1 P:erase(0,0,200,150) 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60) | |
+Window/redraw_clip_now_none	1 P:paint( P:erase(0,0,200,150) 0,0,0,200,150) | |
+Window/redraw_clip_erasenow	1 P:erase(0,0,200,150) | P=0,0,200,150:2 | P:paint( 0,0,0,200,150)
+Window/redraw_clip_erasenow_all	1 P:nc1 P:erase(0,0,200,150) C:nc1 C:erase(0,0,78,58) G:nc1 G:erase(0,0,30,20) D:nc1 D:erase(0,0,80,60) | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( 0,0,0,200,150) C:paint( 0,0,0,78,58) G:paint( 0,0,0,30,20) D:paint( 0,0,0,80,60)
+Window/redraw_clip_erasenow_bare	1 | P=0,0,200,150:2 | P:paint( 0,0,0,200,150)
+Window/redraw_clip_kid	1 | C=0,0,78,58:2 G=0,0,30,20:2 | C:paint( C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20)
+Window/redraw_clip_kid_all	1 | C=0,0,78,58:2 G=0,0,30,20:2 | C:paint( C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20)
+Window/redraw_clip_hidden	1 | |
+Window/redraw_clip_internal	1 | | P:paint( 0,0,0,0,0)
+Window/redraw_clip_internal_now	1 P:paint( 0,0,0,0,0) | |
+Window/redraw_clip_internal_all	1 | | P:paint( 0,0,0,0,0) C:paint( 0,0,0,0,0) G:paint( 0,0,0,0,0) D:paint( 0,0,0,0,0)
+Window/redraw_clip_frame_only	1 | |
+Window/redraw_clip_erase_only	1 | |
+Window/redraw_clip_nothing	1 | |
+Window/redraw_clip_both	1 | P=0,0,200,150:2 | P:paint( 0,0,0,200,150)
+Window/redraw_clip_valid	1 | C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_clip_valid_all	1 | C=0,0,78,58:1 | C:paint( C:nc(0,0,80,60) G:nc1 0,0,0,0,0)
+Window/redraw_clip_valid_none	1 | C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_clip_valid_noerase	1 | C=0,0,78,58:1 | C:paint( C:nc(0,0,80,60) G:nc1 0,0,0,0,0)
+Window/redraw_clip_valid_noframe	1 | |
+Window/redraw_clip_noerase	1 | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( P:nc1 P:erase(0,0,200,150) 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_clip_noframe	1 | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( P:nc1 P:erase(0,0,200,150) 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_clip_again_noerase	1 | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( P:nc1 P:erase(0,0,200,150) 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_clip_update	1 P:paint( P:nc1 P:erase(0,0,200,150) 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60) | |
+Window/redraw_clip_update_all	1 P:paint( P:nc1 P:erase(0,0,200,150) 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60) | |
+Window/redraw_clip_update_none	1 P:paint( P:nc1 P:erase(0,0,200,150) 0,0,0,200,150) | C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_clip_erasenow_later	1 P:nc1 P:erase(0,0,200,150) C:nc1 C:erase(0,0,78,58) D:nc1 D:erase(0,0,80,60) | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( 0,0,0,200,150) C:paint( 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( 0,0,0,80,60)
+Window/redraw_clip_erasenow_later_all	1 P:nc1 P:erase(0,0,200,150) C:nc1 C:erase(0,0,78,58) G:nc1 G:erase(0,0,30,20) D:nc1 D:erase(0,0,80,60) | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( 0,0,0,200,150) C:paint( 0,0,0,78,58) G:paint( 0,0,0,30,20) D:paint( 0,0,0,80,60)
+Window/redraw_clip_update_kid	1 C:paint( C:erase(0,0,5,5) 0,0,0,5,5) | |
+Window/redraw_clip_update_kid_all	1 G:paint( G:erase(0,0,5,5) 0,0,0,5,5) | |
+Window/redraw_clip_update_kid_none	1 | G=0,0,5,5:2 | G:paint( G:erase(0,0,5,5) 0,0,0,5,5)
+Window/redraw_clip_invalidate	1 | P=0,0,200,150:2 | P:paint( P:erase(0,0,200,150) 0,0,0,200,150)
+Window/redraw_clip_invalidate_plain	1 | P=15,15,45,35:2 | P:paint( 0,0,0,0,0)
+Window/redraw_clip_invalidate_rgn	1 | P=0,0,59,59:3 | P:paint( P:erase(0,0,51,51) 0,0,0,51,51)
+Window/redraw_clip_redraw_rgn	1 | P=0,0,59,59:3 C=0,0,48,48:3 G=0,0,30,20:2 | P:paint( 0,0,0,51,51) C:paint( C:nc(-10,-10,49,49) C:erase(0,0,48,48) 0,0,0,48,48) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20)
+Window/redraw_clip_validate	1 | C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_clip_validate_part	1 | P=0,0,200,150:3 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_clip_null	1 | |
+Window/redraw_clip_null_all	1 | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( P:nc1 P:erase(0,0,200,150) 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_clip_null_now	1 | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( P:nc1 P:erase(0,0,200,150) 0,0,0,200,150) C:paint( C:nc1 C:erase(0,0,78,58) 0,0,0,78,58) G:paint( G:nc1 G:erase(0,0,30,20) 0,0,0,30,20) D:paint( D:nc1 D:erase(0,0,80,60) 0,0,0,80,60)
+Window/redraw_clip_null_invalidate	1 | |
+Window/redraw_clip_null_invalidate_plain	1 | |
+Window/redraw_clip_null_validate	1 P:nc1 P:erase(0,0,200,150) C:nc1 C:erase(0,0,78,58) G:nc1 G:erase(0,0,30,20) D:nc1 D:erase(0,0,80,60) | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( 0,0,0,200,150) C:paint( 0,0,0,78,58) G:paint( 0,0,0,30,20) D:paint( 0,0,0,80,60)
+Window/redraw_clip_off	1 | |
+Window/redraw_bad	0 error=1400

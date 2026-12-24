@@ -6723,12 +6723,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let whole = Rect { left: 0, top: 0, right: p.client.width(), bottom: p.client.height() };
         // 只换了边框、客户区没变的，只欠边框，客户区不用重画（真 Windows 2025 的 `Window/out_far_frame`、`out_far_frame_deferred`）
         let bare = reframed && !shown && !p.resized && !p.moved && p.client == p.old_client;
+        let size = (p.window.width(), p.window.height());
         let owe = |w: &mut Window| {
             if bare {
-                w.update.reframe();
+                w.update.reframe(size);
             } else {
                 w.update.invalidate(whole, true);
-                w.update.owe_frame(shown);
+                w.update.owe_frame(shown, size);
             }
         };
         if self.windows.with(u64::from(hwnd), |w| w.style & WS_MINIMIZE != 0) == Some(true) {
@@ -7776,77 +7777,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             _ => 0,
         };
         Status(answer)
-    }
-
-    /// `NtUserRedrawWindow(窗口, 矩形, 区域, 标志)`（文档「RedrawWindow」）：RDW_INVALIDATE 加上要画的（RDW_ERASE 的也要擦，
-    /// RDW_FRAME 的边框也要画），RDW_VALIDATE 去掉（带 RDW_NOERASE 的不擦了，带 RDW_NOFRAME 的欠着的边框也不画了，
-    /// 真 Windows 2025 的 `Window/out_paint_no_frame`），矩形没给的照区域，都没给是整个客户区；RDW_ERASENOW 时欠着的边框、背景当场画
-    /// （真 Windows 2025 的 `Window/out_erasenow`）；RDW_UPDATENOW 时有要画的发 WM_PAINT（UpdateWindow 就是这个，
-    /// 真 Windows 的 `Window/update`）。看不见的窗口不画。窗口不在答 0、错误码 1400
-    fn redraw_window(&self, a: &Arguments) -> Status {
-        use base_nt::metrics::Rect;
-        use base_nt::window::*;
-        const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
-        /// 文档「RedrawWindow」
-        const RDW_ERASE: u32 = 0x4;
-        const RDW_ERASENOW: u32 = 0x200;
-        const RDW_FRAME: u32 = 0x400;
-        const RDW_NOERASE: u32 = 0x20;
-        const RDW_NOFRAME: u32 = 0x800;
-        if !self.wine_checked.load(Ordering::Relaxed) {
-            return Status::NOT_IMPLEMENTED;
-        }
-        let flags = a.get(3) as u32;
-        let hwnd = a.get(0);
-        let Some(full) = self.windows.full(hwnd) else {
-            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
-            return Status(0);
-        };
-        let whole =
-            self.windows.with(hwnd, |w| Rect { left: 0, top: 0, right: w.client.width(), bottom: w.client.height() });
-        let mut b = [0u8; 16];
-        let rect = if a.get(1) != 0 && self.memory.read(a.get(1), &mut b) {
-            let at = |i: usize| i32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap());
-            Some(Rect { left: at(0), top: at(1), right: at(2), bottom: at(3) })
-        } else {
-            whole
-        };
-        let Some(rect) = rect else { return Status(0) };
-        // 没给矩形、给了区域的照区域（客户区坐标，ADR 0289）
-        let region = if a.get(1) == 0 && a.get(2) != 0 { self.region_of(a.get(2) as u32) } else { None };
-        let region = region.unwrap_or_else(|| base_nt::region::Region::rect(rect));
-        if flags & RDW_INVALIDATE != 0 && self.visible(hwnd) {
-            let inside =
-                region.combine(&base_nt::region::Region::rect(whole.unwrap_or_default()), base_nt::region::RGN_AND);
-            let erase = flags & RDW_ERASE != 0;
-            self.windows.with(hwnd, |w| {
-                w.update.invalidate_region(&inside.unwrap_or_default(), erase);
-                if flags & RDW_FRAME != 0 {
-                    w.update.owe_frame(true);
-                }
-            });
-            self.sync_paint(full);
-        }
-        if flags & RDW_VALIDATE != 0 {
-            self.windows.with(hwnd, |w| {
-                w.update.validate_region(&region);
-                if flags & RDW_NOERASE != 0 {
-                    w.update.erase = false;
-                }
-                if flags & RDW_NOFRAME != 0 {
-                    w.update.forgive_frame();
-                }
-            });
-            self.sync_paint(full);
-        }
-        if flags & RDW_ERASENOW != 0 && self.visible(hwnd) && self.pay_owed(full).is_none() {
-            return Status(1);
-        }
-        let paint = self.windows.with(hwnd, |w| w.update.pending()) == Some(true);
-        if flags & RDW_UPDATENOW != 0 && paint && self.visible(hwnd) {
-            let _ = self.send(full, WM_PAINT, 0, 0);
-        }
-        Status(1)
     }
 
     /// 进程的 DPI 上下文：SetProcessDpiAwarenessContext 设过的（[`Calls::set_process_dpi_context`]），没设过答不感知

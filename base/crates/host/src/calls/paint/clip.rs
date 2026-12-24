@@ -483,6 +483,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// 删掉 [`Self::make_region`] 建的
+    pub(super) fn drop_region_object(&self, handle: u32) {
+        self.forget_region(handle);
+        let gone =
+            self.gdi.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut().and_then(|t| t.remove(handle));
+        if let Some((_, (at, blank))) = gone {
+            self.memory.write(at, &blank);
+        }
+    }
+
     /// 逻辑坐标的这一点在不在真能画的那块外面
     pub(super) fn clipped_out(&self, dc: &Dc, x: i32, y: i32) -> bool {
         let (x, y) = dc.device_pixel((x, y));
