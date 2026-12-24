@@ -57,7 +57,7 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
         Ok(request)
     }
 
-    fn input(&self, (at, length): (u64, u32)) -> Result<Vec<u8>, Status> {
+    pub(super) fn input(&self, (at, length): (u64, u32)) -> Result<Vec<u8>, Status> {
         if length > MOST_INPUT {
             return Err(Status::INVALID_PARAMETER);
         }
@@ -222,7 +222,7 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
                 if number(&input()?, 0)? == 0 && socket.carried().is_some_and(|c| c.nonblocking) {
                     return Err(status::WOULD_BLOCK);
                 }
-                Ok(socket.never(request()?))
+                socket.address_change(request()?)
             }
             socket::INTERFACES => {
                 socket.info()?;
@@ -393,6 +393,11 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
             (_, Some(end)) => end.cancel(which, thread),
             _ => 0,
         };
+        // 等着网卡、地址变的（Adapters/notify_cancel）
+        if let Some(changes) = file.storage().changes() {
+            count += changes
+                .cancel(|r| which.is_none_or(|at| r.iosb == at) && thread.is_none_or(|thread| r.thread == thread));
+        }
         // 盯着文件夹等变的（Window/watch_cancel）
         if let Some(watch) = file.storage().watching() {
             count += watch.cancel(|request| {

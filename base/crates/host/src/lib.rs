@@ -5,6 +5,7 @@
 //! （经 Rosetta 跑，ADR 0119）。别的（文件、安全地碰程序给的地址）在 arm64 上也能用，方便测。
 #![cfg(target_os = "macos")]
 
+pub mod adapters;
 pub mod api_sets;
 pub mod blocks;
 pub mod callback;

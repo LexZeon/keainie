@@ -102,8 +102,8 @@ pub fn control<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call
                 _ => Written(Status::NOT_SUPPORTED, 0),
             }
         }
-        // 控制台、NUL 没问过
-        Kind::Stream(Stream::Console(_) | Stream::Null) => Untouched(Status::NOT_IMPLEMENTED),
+        // 控制台、NUL、网卡那个设备没问过
+        Kind::Stream(Stream::Console(_) | Stream::Null | Stream::Network) => Untouched(Status::NOT_IMPLEMENTED),
     }
 }
 

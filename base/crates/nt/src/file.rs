@@ -361,6 +361,8 @@ pub enum Stream {
     Console(crate::console::End),
     /// NUL 设备：写什么都收
     Null,
+    /// 设备 `\\.\Nsi`（[`crate::adapters`]）：只收控制码，读写不行
+    Network,
 }
 
 impl Kind {
@@ -375,6 +377,8 @@ impl Kind {
             Kind::Stream(Stream::Console(_)) => (0x50, 0x2_0000),
             // NtQueryVolumeInformationFile/device_null：0x15 是 NUL，特性 0x100（ADR 0157）
             Kind::Stream(Stream::Null) => (0x15, 0x100),
+            // 0x12 是 FILE_DEVICE_NETWORK（Adapters/device_numbers_*），GetFileType 答「不知道」（device_type_*）
+            Kind::Stream(Stream::Network) => (0x12, 0x100),
         }
     }
 }
@@ -803,6 +807,8 @@ impl<S: Storage> File<S> {
                 Ok(got)
             }
             (Kind::Disk { .. }, Place::At(at)) => self.storage.read_at(into, len, at),
+            // Adapters/device_read_c0000000
+            (Kind::Stream(Stream::Network), _) => Err(Status::INVALID_DEVICE_REQUEST),
             // 管道、控制台：没有位置，读的时候可能要等，不占着「一次一个」，免得另一个线程往同一个句柄写也得等
             (Kind::Stream(_), _) => self.storage.read_here(into, len),
             _ => {
@@ -818,6 +824,8 @@ impl<S: Storage> File<S> {
         let readable = memory.can_read(data, len as usize);
         let turn = || self.turn.lock().unwrap_or_else(PoisonError::into_inner);
         match (self.kind, place) {
+            // Adapters/device_write_c0000000
+            (Kind::Stream(Stream::Network), _) => Err(Status::INVALID_DEVICE_REQUEST),
             // 位置不算数（NtWriteFile/pipe_offset、console_offset）。写 0 个字节也要走一趟：读的一端走了要报出来，
             // 而且排在坏地址前面（NtWriteFile/pipe_broken_zero、pipe_broken_null_buffer）
             (Kind::Stream(_), _) => {

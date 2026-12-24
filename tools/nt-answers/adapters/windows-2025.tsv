@@ -1,0 +1,106 @@
+Adapters/main	type=card status=1 mac=6 guid=1 luid_type=1 same_index=1 friendly=1 description=1
+Adapters/main_flags	v4=1 v6=1 dhcp=1 receive_only=0 no_multicast=0
+Adapters/main_state	mtu=1 tx=1 rx=1 compartment=1 connection=1 tunnel=0
+Adapters/main_unicast_v4	/0 prefix=3 suffix=3 dad=4 valid=forever preferred=forever lease=some flags=1
+Adapters/main_gateway	1
+Adapters/main_dns	1
+Adapters/main_dhcp_server	1
+Adapters/loop	index=1 index6=1 length=448 friendly=Loopback Pseudo-Interface 1 description=Software Loopback Interface 1 suffix= guid=1
+Adapters/loop_state	status=1 flags=185 mtu=ffffffff mac=0 tx=40000000 rx=40000000
+Adapters/loop_metric	v4=75 v6=75
+Adapters/loop_luid	type=24 index=0 compartment=1 connection=1 tunnel=0
+Adapters/loop_unicast_v6	::1/128 prefix=2 suffix=2 dad=4 valid=forever preferred=forever lease=some flags=0
+Adapters/loop_unicast_v4	127.0.0.1/8 prefix=2 suffix=2 dad=4 valid=forever preferred=forever lease=some flags=0
+Adapters/loop_prefix_0	::1/128
+Adapters/loop_prefix_1	ff00::/8
+Adapters/loop_prefix_2	127.0.0.0/8
+Adapters/loop_prefix_3	127.0.0.1/32
+Adapters/loop_prefix_4	127.255.255.255/32
+Adapters/loop_prefix_5	224.0.0.0/4
+Adapters/loop_prefix_6	255.255.255.255/32
+Adapters/loop_multicast	some=0
+Adapters/loop_gateway	0
+Adapters/loop_wins	0
+Adapters/loops	1
+Adapters/mains	1
+Adapters/only_v4_others	0
+Adapters/no_gateway_flag	0 prefixes=0
+Adapters/skipped	unicast=0 friendly=1
+Adapters/index_to_luid	0 same=1
+Adapters/index_to_luid_main	0 same=1
+Adapters/index_to_luid_bad	2
+Adapters/luid_to_index	0 same=1
+Adapters/loop_name	0 loopback_0
+Adapters/loop_alias	0 Loopback Pseudo-Interface 1
+Adapters/luid_to_guid	0 same=1
+Adapters/guid_to_luid	0 same=1
+Adapters/alias_to_luid	0 same=1
+Adapters/name_to_index	same=1
+Adapters/loop_entry2	index=1 alias=Loopback Pseudo-Interface 1 description=Software Loopback Interface 1
+Adapters/loop_entry2_kind	tunnel=0 access=1 direction=0 admin=1 oper=1 media=1 connection=1
+Adapters/loop_entry2_medium	medium=17 physical=0 mac=0 permanent_same=1
+Adapters/loop_entry2_bits	hardware=0 filter=0 connector=0 not_auth=0 not_media=0 paused=0 low=0 end=0
+Adapters/loop_entry2_traffic	in=0 out=0
+Adapters/main_entry2	index=1 alias=1
+Adapters/main_entry2_kind	tunnel=0 access=2 direction=0 admin=1 oper=1 media=1 connection=1
+Adapters/main_entry2_medium	medium=0 physical=0 mac=6 permanent_same=1
+Adapters/main_entry2_bits	hardware=1 filter=0 connector=1 not_auth=0 not_media=0 paused=0 low=0 end=0
+Adapters/main_entry2_traffic	in=1 out=1
+Adapters/loop_interface4	index=1 mtu=ffffffff metric=75 automatic=1 connected=1 forwarding=0 dad=0 advertising=0 prefix=64
+Adapters/loop_interface6	index=1 mtu=ffffffff metric=75 automatic=1 connected=1 forwarding=0 dad=0 advertising=0 prefix=64
+Adapters/main_interface4	index=1 mtu=1 metric=1 connected=1 forwarding=0
+Adapters/if_table	0
+Adapters/if_table_loop	index=1 mtu=5dc speed=1073741824 mac=0 admin=1 oper=5 description=Software Loopback Interface 1 name=1
+Adapters/if_table_main	mac=6 admin=1 oper=5
+Adapters/if_table_found	loop=1 main=1
+Adapters/addr_table	0
+Adapters/addr_table_main	index=1 mask=1 broadcast=1 reassembly=65535 type=5
+Adapters/addr_table_loop	index=1 mask=000000ff broadcast=1 reassembly=65535 type=1
+Adapters/best_interface	0 main=1
+Adapters/best_interface_loop	0 1
+Adapters/best_route	0 to=0 mask=0 via=1 index=1 type=4 protocol=3 metric=1
+Adapters/best_route2	0 prefix=0 from=1 index=1
+Adapters/routes	0
+Adapters/route_127.0.0.0_8	via=0.0.0.0 index=1 metric=256 protocol=2 loopback=0 autoconf=1 publish=0 immortal=0 origin=0 valid=forever
+Adapters/route_127.0.0.1_32	via=0.0.0.0 index=1 metric=256 protocol=2 loopback=1 autoconf=1 publish=0 immortal=0 origin=0 valid=forever
+Adapters/route_127.255.255.255_32	via=0.0.0.0 index=1 metric=256 protocol=2 loopback=1 autoconf=1 publish=0 immortal=0 origin=0 valid=forever
+Adapters/route_224.0.0.0_4	via=0.0.0.0 index=1 metric=256 protocol=2 loopback=0 autoconf=1 publish=0 immortal=0 origin=1 valid=forever
+Adapters/route_255.255.255.255_32	via=0.0.0.0 index=1 metric=256 protocol=2 loopback=1 autoconf=1 publish=0 immortal=0 origin=0 valid=forever
+Adapters/route_default	1
+Adapters/unicast_table	0
+Adapters/unicast_127.0.0.1	index=1 prefix=2 suffix=2 length=8 dad=4 skip=0 scope=0
+Adapters/unicast_::1	index=1 prefix=2 suffix=2 length=128 dad=4 skip=0 scope=0
+Adapters/unicast_main	1
+Adapters/unicast_entry	0 length=8
+Adapters/unicast_entry_missing	1168
+Adapters/info	0
+Adapters/info_main	type=1 mac=6 address=1 gateway=1 mask=1 same_name=1
+Adapters/info_loops	0
+Adapters/params	0 host=1 routing=0 proxy=0 dns=1
+Adapters/interfaces	0 some=1
+Adapters/neighbours	0
+Adapters/notify	997 handle=1
+Adapters/notify_waiting	258
+Adapters/notify_cancel	1 error=0
+Adapters/notify_cancelled	0
+Adapters/notify_result	0 error=995
+Adapters/notify_interface	0 handle=1 calls=2 type=3 row=0
+Adapters/notify_interface_cancel	0
+Adapters/notify_address	0 handle=1 calls=0
+Adapters/tcp_mine	state=2 pid=1 remote=0
+Adapters/tcp_table	0 found=1
+Adapters/udp_mine	pid=1
+Adapters/udp_table	0 found=1
+Adapters/device_open_0	1 error=0
+Adapters/device_type_0	0 error=0
+Adapters/device_read_0	0 got=0 error=5
+Adapters/device_write_0	0 got=0 error=5
+Adapters/device_numbers_0	0 type=12 characteristics=100
+Adapters/device_size_0	ffffffff error=1
+Adapters/device_open_c0000000	1 error=0
+Adapters/device_type_c0000000	0 error=0
+Adapters/device_read_c0000000	0 got=0 error=1
+Adapters/device_write_c0000000	0 got=0 error=1
+Adapters/device_numbers_c0000000	0 type=12 characteristics=100
+Adapters/device_size_c0000000	ffffffff error=1
+Adapters/end	1

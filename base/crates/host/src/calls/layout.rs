@@ -35,7 +35,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 2 个参数：布局、标志（换到整个进程、排第一这些）。答切以前的布局，不认识的答 0，都不改上一次的错误。
-    /// 现在只有一个布局，切不切都是它，也就不发 WM_INPUTLANGCHANGE（Kbdus/told_same、told_next）
+    /// 现在只有一个布局，切不切都是它，也就不发 WM_INPUTLANGCHANGE（Kbdus/told_same、told_next，Window/mo_misc）
     pub(super) fn activate_keyboard_layout(&self, a: &Arguments) -> Status {
         Status(layout::activate(a.get(0)) as u32)
     }

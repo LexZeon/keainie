@@ -145,6 +145,7 @@ const PROCESS_CREATE_FLAGS_BREAKAWAY: u32 = 1;
 /// 号码照 Wine 的 include/winternl.h 的 PROCESS_CREATE_FLAGS_INHERIT_HANDLES
 const INHERIT_HANDLES: u32 = 0x4;
 mod abroad;
+mod adapters;
 mod alert;
 mod apc;
 mod arrange;
@@ -935,7 +936,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetProcessWindowStation" => Self::process_window_station,
             "NtUserGetThreadDesktop" => Self::thread_desktop,
             "NtUserGetObjectInformation" => Self::object_information,
-            "NtUserActivateKeyboardLayout" => Self::activate_layout,
             "NtUserArrangeIconicWindows" => Self::arrange_iconic,
             "NtUserBuildPropList" => Self::build_prop_list,
             "NtUserChangeDisplaySettings" => Self::change_display_settings,
@@ -2971,6 +2971,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let file = match base_nt::dos::parse(&name)? {
                 base_nt::dos::Target::Nul => crate::files::open_nul(how)?,
                 base_nt::dos::Target::Socket => crate::files::open_socket()?,
+                base_nt::dos::Target::Network => crate::files::open_network(how)?,
                 // 打开管道的另一端（NtCreateNamedPipeFile/open_other_end，ADR 0173）
                 base_nt::dos::Target::Pipe(name) => self.pipes.open(&name, how)?,
                 base_nt::dos::Target::PipeRoot => crate::files::open_pipe_root(how)?,
@@ -3012,6 +3013,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 // NUL 设备只当它总在：除了打开的几种都没问过
                 base_nt::dos::Target::Nul => (crate::files::open_nul(how.open)?, file::FILE_OPENED),
                 base_nt::dos::Target::Socket => (crate::files::open_socket()?, file::FILE_OPENED),
+                base_nt::dos::Target::Network => (crate::files::open_network(how.open)?, file::FILE_OPENED),
                 // 管道的另一端：和 NtOpenFile 一样。怎么建（disposition）对管道有什么用还没问过，都当打开
                 base_nt::dos::Target::Pipe(name) => (self.pipes.open(&name, how.open)?, file::FILE_OPENED),
                 base_nt::dos::Target::PipeRoot => (crate::files::open_pipe_root(how.open)?, file::FILE_OPENED),
@@ -3083,9 +3085,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 // `\??\pipe\` 后面没有名字：C0000033（NtCreateNamedPipeFile/pipe_folder_itself）
                 base_nt::dos::Target::PipeRoot => return Err(Status::OBJECT_NAME_INVALID),
                 // 在别处建管道还没问过
-                base_nt::dos::Target::Nul | base_nt::dos::Target::Socket | base_nt::dos::Target::File(_) => {
-                    return Err(Status::NOT_IMPLEMENTED)
-                }
+                base_nt::dos::Target::Nul
+                | base_nt::dos::Target::Socket
+                | base_nt::dos::Target::Network
+                | base_nt::dos::Target::File(_) => return Err(Status::NOT_IMPLEMENTED),
             };
             let flags = HandleFlags::from_attributes(name.flags);
             // 记上打开方式：没带 FILE_SYNCHRONOUS_IO_* 的是异步的，读不到东西时挂着（v5-22）
@@ -3117,10 +3120,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let found = match base_nt::dos::parse(&Name::read(&self.memory, a.get(0))?)? {
                 // NUL 设备不答这个（/nul）
                 base_nt::dos::Target::Nul => return Err(Status::INVALID_INFO_CLASS),
-                // 管道答什么还没问过
-                base_nt::dos::Target::Pipe(_) | base_nt::dos::Target::PipeRoot | base_nt::dos::Target::Socket => {
-                    return Err(Status::NOT_IMPLEMENTED)
-                }
+                // 管道、网络的两个设备答什么还没问过
+                base_nt::dos::Target::Pipe(_)
+                | base_nt::dos::Target::PipeRoot
+                | base_nt::dos::Target::Socket
+                | base_nt::dos::Target::Network => return Err(Status::NOT_IMPLEMENTED),
                 base_nt::dos::Target::File(path) => match crate::files::find_itself(&self.drives, &path) {
                     // 中间转着圈的，打开答 C0000280，这两个调用答 C0000034（真 Windows Server 2025）
                     Err(Status::REPARSE_POINT_NOT_RESOLVED) => return Err(Status::OBJECT_NAME_NOT_FOUND),

@@ -29,6 +29,8 @@ pub struct MacFile {
     pipe_root: bool,
     /// 套接字（`\Device\Afd`）：收发都归它
     socket: Option<std::sync::Arc<crate::net::Socket>>,
+    /// 设备 `\\.\Nsi`：等着网卡、地址变的（[`crate::adapters`]）
+    changes: Option<std::sync::Arc<crate::adapters::Changes>>,
     /// 盘的根：列的时候没有 `.`、`..`（根上的 `..` 在 Mac 上是环境外面的文件夹）
     root: bool,
     /// 经只读挂着的文件夹、Fonts 里的链接开的（[`Found::read_only`]）：不能再给它起别的名字（[`link`]）
@@ -400,6 +402,9 @@ impl Drop for MacFile {
         if let Some(socket) = &self.socket {
             socket.close();
         }
+        if let Some(changes) = &self.changes {
+            changes.close();
+        }
         if let Some(end) = &self.pipe {
             end.close();
         }
@@ -749,6 +754,7 @@ fn wrap_with(
             pipe,
             pipe_root: false,
             socket: None,
+            changes: None,
             root,
             guarded,
             hides_links,
@@ -1450,6 +1456,13 @@ pub fn wrap_socket(fd: OwnedFd, socket: std::sync::Arc<crate::net::Socket>) -> i
     Ok(file)
 }
 
+/// 设备 `\\.\Nsi`：问网卡、地址、路由（[`crate::adapters`]）
+pub fn open_network(how: base_nt::file::Open) -> Result<File<MacFile>, Status> {
+    let mut mac = open_nul(how)?.into_storage();
+    mac.changes = Some(crate::adapters::Changes::new());
+    Ok(File::new(mac, Kind::Stream(Stream::Network)))
+}
+
 /// 管道的根（`\??\pipe\`）：WaitNamedPipe 打开它，在上面等
 pub fn open_pipe_root(how: base_nt::file::Open) -> Result<File<MacFile>, Status> {
     let mut mac = open_nul(how)?.into_storage();
@@ -2057,6 +2070,11 @@ impl MacFile {
         self.socket.as_ref()
     }
 
+    /// 是 `\\.\Nsi` 的话
+    pub(crate) fn changes(&self) -> Option<&std::sync::Arc<crate::adapters::Changes>> {
+        self.changes.as_ref()
+    }
+
     pub(crate) fn raw(&self) -> RawFd {
         self.fd.as_raw_fd()
     }
@@ -2201,6 +2219,10 @@ impl Storage for MacFile {
         if let Some(end) = &self.pipe {
             let readable = end.peek(0, 0).map_or(0, |seen| seen.available);
             return Ok(base_nt::pipe::standard(end.shape().quota(), readable.into()));
+        }
+        // Adapters/device_size_*
+        if self.changes.is_some() {
+            return Err(Status::INVALID_DEVICE_REQUEST);
         }
         let stat = self.stat()?;
         let (allocation, end_of_file, links, directory) = match stat.st_mode & libc::S_IFMT {

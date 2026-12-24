@@ -557,6 +557,18 @@ pub fn serve(folder: &Path, owner: Weak<impl Owner + 'static>) -> io::Result<()>
     Ok(())
 }
 
+/// 这个环境里还在的底座进程（Mac 进程号），自己在头一个
+pub(crate) fn everyone() -> Vec<u32> {
+    use std::os::unix::ffi::OsStrExt;
+    let me = std::process::id();
+    let folder = OWN_PATH.get().and_then(|path| Path::new(std::ffi::OsStr::from_bytes(path.as_bytes())).parent());
+    let others = folder.and_then(|folder| std::fs::read_dir(folder).ok()).into_iter().flatten().flatten();
+    let number = |entry: std::fs::DirEntry| entry.file_name().to_str()?.parse::<u32>().ok();
+    // 安全：信号 0 只问在不在
+    let alive = |mac: &u32| *mac != me && *mac != 0 && unsafe { libc::kill(*mac as libc::pid_t, 0) } == 0;
+    std::iter::once(me).chain(others.filter_map(number).filter(alive)).collect()
+}
+
 /// 被强行结束的进程留下的套接字文件：进程号上已经没人了就删掉
 fn sweep(folder: &Path) {
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {

@@ -16,10 +16,12 @@ mod poll;
 
 pub use poll::watch;
 
+use crate::adapters::Changes;
 use crate::engine::{self, next_number, Watched};
 use crate::memory::ProgramMemory;
 use crate::request::Request;
-use base_nt::socket::{self, flag, status, Address, Buffer, Create, Messages, Opt, Record, SOCK_STREAM};
+use base_nt::adapters::{Family, Table};
+use base_nt::socket::{self, flag, status, Address, Buffer, Create, Messages, Opt, Record, AF_INET6, SOCK_STREAM};
 use base_nt::{Event, Memory, Status};
 use std::collections::{BTreeMap, VecDeque};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
@@ -153,8 +155,8 @@ struct State {
     deferred: VecDeque<Incoming>,
     /// 听的这个接到了哪些还在等头一批数据的（AcceptEx）：从这里撤
     given: Vec<Weak<Socket>>,
-    /// 一直挂着的（SIO_ADDRESS_LIST_CHANGE）
-    others: VecDeque<Request>,
+    /// 等着本机的地址变的（SIO_ADDRESS_LIST_CHANGE）
+    addresses: Option<Arc<Changes>>,
     /// 谁在看着这个套接字
     polls: Vec<Arc<poll::Poll>>,
     /// 从这个句柄提出的 poll（句柄关了、撤了要找到）
@@ -223,7 +225,7 @@ impl Socket {
                 connecting: None,
                 deferred: VecDeque::new(),
                 given: Vec::new(),
-                others: VecDeque::new(),
+                addresses: None,
                 polls: Vec::new(),
                 issued: Vec::new(),
                 record: Record::default(),
@@ -1121,11 +1123,13 @@ impl Socket {
         Ok(())
     }
 
-    /// 一直挂着，撤了、关了才完（SIO_ADDRESS_LIST_CHANGE：地址变没变还没看，先当一直没变）
-    pub fn never(&self, mut request: Request) -> Status {
-        let status = request.wait();
-        self.state().others.push_back(request);
-        status
+    /// 等本机的地址变（文档「SIO_ADDRESS_LIST_CHANGE」：套接字是哪一族的就看哪一族的）
+    pub fn address_change(&self, request: Request) -> Result<Status, Status> {
+        let (mut state, create) = self.made()?;
+        let family = if create.family == AF_INET6 { Family::V6 } else { Family::V4 };
+        let changes = state.addresses.get_or_insert_with(Changes::new).clone();
+        drop(state);
+        changes.wait(Table::Locals(family), request)
     }
 
     /// 撤掉挂着的（文档「CancelIoEx」「CancelIo」）：`iosb` 给了只撤那一个，`thread` 给了只撤那条线程提的。答撤了几个
@@ -1145,12 +1149,11 @@ impl Socket {
         }
         found.extend(take_where(&mut state_ref.writes, |w| wanted(&w.request)).map(|w| (w.request, w.sent)));
         found.extend(take_where(&mut state_ref.accepts, |a| wanted(&a.request)).map(|a| (a.request, 0)));
-        found.extend(take_where(&mut state_ref.others, |r| wanted(r)).map(|r| (r, 0)));
         if let Some(connecting) = &mut state_ref.connecting {
             found.extend(connecting.request.take_if(|r| wanted(r)).map(|r| (r, 0)));
         }
         let polls: Vec<_> = state_ref.issued.iter().filter_map(Weak::upgrade).collect();
-        let count = found.len();
+        let count = found.len() + state_ref.addresses.as_ref().map_or(0, |changes| changes.cancel(wanted));
         for (request, information) in found {
             request.finish(status::CANCELLED, information);
         }
@@ -1163,8 +1166,10 @@ impl Socket {
         let mut state = self.state();
         state.closed = true;
         engine::forget(self.id);
-        let mut left: Vec<Request> = std::mem::take(&mut state.others).into();
-        left.extend(state.connecting.take().and_then(|c| c.request));
+        if let Some(changes) = state.addresses.take() {
+            changes.close();
+        }
+        let connecting = state.connecting.take().and_then(|c| c.request);
         // 连着的流：收、发答断了（Net/over_own_close、close_under_recv）；别的照 [`taken_away`]
         let connected = state.phase == Phase::Connected && state.create.is_some_and(|c| c.kind == SOCK_STREAM);
         let ended = |overlapped: bool| if connected { status::ABORTED } else { taken_away(overlapped) };
@@ -1184,7 +1189,7 @@ impl Socket {
         state.event = None;
         state.messages = None;
         drop(state);
-        for request in left {
+        if let Some(request) = connecting {
             request.finish(status::CANCELLED, 0);
         }
         for poll in watching {

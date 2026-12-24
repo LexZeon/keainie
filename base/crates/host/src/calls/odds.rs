@@ -70,17 +70,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(1)
     }
 
-    /// 文档「ActivateKeyboardLayout」：答原来的布局。底座只有一个（美式，ADR 0293），HKL_PREV（0）、HKL_NEXT（1）转一圈还是它；
-    /// 没有的答 0，错误码不动（`Window/mo_misc`）
-    pub(super) fn activate_layout(&self, a: &Arguments) -> Status {
-        let layout = a.get(0);
-        if layout <= 1 || base_nt::layout::known(layout) {
-            Status(base_nt::layout::US as u32)
-        } else {
-            Status(0)
-        }
-    }
-
     /// 文档「GetProcessDefaultLayout」
     pub(super) fn process_layout(&self, a: &Arguments) -> Status {
         const ERROR_NOACCESS: u32 = 998;
