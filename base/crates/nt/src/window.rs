@@ -342,7 +342,7 @@ pub fn show_hide_extra(shown: bool, hidden: bool, owner: u32, ex_style: u32) -> 
 const MOST: usize = (0x1_0000 - 0x20) / 2;
 
 /// 一个窗口。矩形都是屏幕坐标
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Window {
     /// 类的原子
     pub class: u16,

@@ -621,32 +621,12 @@ mod tests {
         let window = Window {
             class: 0xC000,
             procedure: 0x1000,
-            ansi: false,
             style: base_nt::window::WS_SYSMENU,
-            ex_style: 0,
-            window: Rect::default(),
-            client: Rect::default(),
-            parent: 0,
-            owner: 0,
-            instance: 0,
-            menu: 0,
             thread: 1,
-            text: Vec::new(),
-            update: base_nt::paint::Update::default(),
-            background: 0,
             need_size: true,
-            user_data: 0,
-            extra: Vec::new(),
             min_position: (-1, -1),
             max_position: (-1, -1),
-            message: false,
-            dialog: 0,
-            fnid: 0,
-            props: Vec::new(),
-            help_id: 0,
-            scroll: None,
-            system_menu: 0,
-            flashing: false,
+            ..Window::default()
         };
         let hwnd = u64::from(windows.add(window).unwrap());
         (windows, Icons::new(), hwnd)
