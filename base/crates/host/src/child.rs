@@ -298,6 +298,10 @@ pub fn create(ntdll: &Path, exe: &Path, launch: &Launch, inherited: &[BorrowedFd
             None => command.env_remove(name),
         };
     }
+    // 剪贴板用自己起名的那块的，子进程也用它：上面去掉了的变量不会让子进程去碰用户的剪贴板
+    if let Some((name, value)) = crate::cocoa::pasteboard::for_child(crate::cocoa::pasteboard::board()) {
+        command.env(name, value);
+    }
     // 通道放到 3 号，继承的从 4 号起。要放的号码上可能正是另一个要挪的 fd，所以先都复制到最大的号码上面，再放到位
     let mut moves = vec![(child_end.as_raw_fd(), CHANNEL_FD)];
     moves.extend(inherited.iter().zip(FIRST_INHERITED_FD..).map(|(fd, to)| (fd.as_raw_fd(), to)));

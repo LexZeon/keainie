@@ -274,12 +274,14 @@ pub fn to_tiff(picture: &Picture) -> Vec<u8> {
     }
     out.extend(72u32.to_le_bytes());
     out.extend(1u32.to_le_bytes());
-    for pixel in &picture.pixels {
-        let [blue, green, red, alpha] = pixel.to_le_bytes();
-        out.extend([red, green, blue]);
-        if picture.alpha {
-            out.push(alpha);
-        }
+    let from = out.len();
+    out.resize(from + size, 0);
+    // 一张 4K 的图有 800 万个点：两种分开写，一圈里不再问有没有透明
+    let points = picture.pixels.iter().map(|pixel| pixel.to_le_bytes());
+    if picture.alpha {
+        out[from..].as_chunks_mut::<4>().0.iter_mut().zip(points).for_each(|(to, [b, g, r, a])| *to = [r, g, b, a]);
+    } else {
+        out[from..].as_chunks_mut::<3>().0.iter_mut().zip(points).for_each(|(to, [b, g, r, _])| *to = [r, g, b]);
     }
     out
 }

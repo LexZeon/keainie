@@ -24,15 +24,26 @@ pub enum Board {
     Named(String),
 }
 
+/// 我们起的名字都这样开头：环境变量里写什么都碰不到用户的那块（它也有名字，`NSPasteboard.h` 的 NSPasteboardNameGeneral）
+const OURS: &str = "org.keainie.";
+
 /// 用哪一块。`quiet`：不开窗口、在测试；`name`：环境变量给了名字的用它；`home`：底座的文件夹（几个底座程序是不是一家的）
 fn choose(quiet: bool, name: Option<String>, home: Option<&std::path::Path>) -> Board {
     if let Some(name) = name.filter(|name| !name.is_empty()) {
-        return Board::Named(name);
+        return Board::Named(if name.starts_with(OURS) { name } else { format!("{OURS}{name}") });
     }
     if !quiet {
         return Board::General;
     }
-    Board::Named(format!("org.keainie.base.{:016x}", home_number(home)))
+    Board::Named(format!("{OURS}base.{:016x}", home_number(home)))
+}
+
+/// 不开窗口、跑测试：这几个环境变量有一个有值就是（`KEAINIE_BASE_HEADLESS` 空的也算，和 [`headless`] 一样）
+fn is_quiet(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
+    var("KEAINIE_BASE_HEADLESS").is_some()
+        || ["KEAINIE_BASE_SHOW_ON", "KEAINIE_BASE_FAKE_INPUT", "KEAINIE_BASE_STAGE"]
+            .iter()
+            .any(|name| var(name).is_some_and(|value| !value.is_empty()))
 }
 
 /// 底座的文件夹换成一个数（FNV-1a）：几个进程算出来要一样
@@ -46,17 +57,25 @@ fn this_home() -> u64 {
     *HOME.get_or_init(|| home_number(crate::base_folder_from(|name| std::env::var_os(name)).as_deref()))
 }
 
-/// 这个进程用的那一块，头一回问时定。不开窗口（`KEAINIE_BASE_HEADLESS`）、跑测试（`KEAINIE_BASE_SHOW_ON`、
-/// `KEAINIE_BASE_FAKE_INPUT`、单元测试）时不碰用户的；`KEAINIE_BASE_PASTEBOARD` 可以指定名字
+/// 这个进程用的那一块，头一回问时定。不开窗口、跑测试（[`is_quiet`]、单元测试）时不碰用户的；`KEAINIE_BASE_PASTEBOARD` 可以指定名字
 pub fn board() -> &'static Board {
     static BOARD: OnceLock<Board> = OnceLock::new();
     BOARD.get_or_init(|| {
-        let set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
-        let quiet = cfg!(test) || headless() || set("KEAINIE_BASE_SHOW_ON") || set("KEAINIE_BASE_FAKE_INPUT");
+        let quiet = cfg!(test) || is_quiet(|name| std::env::var_os(name));
         let home = crate::base_folder_from(|name| std::env::var_os(name));
-        choose(quiet, std::env::var("KEAINIE_BASE_PASTEBOARD").ok(), home.as_deref())
+        choose(quiet, std::env::var(NAME_VARIABLE).ok(), home.as_deref())
     })
 }
+
+/// 开子进程时给它哪个环境变量，它才和这个进程用同一块；用户的那块不用给
+pub fn for_child(board: &Board) -> Option<(&'static str, &str)> {
+    match board {
+        Board::General => None,
+        Board::Named(name) => Some((NAME_VARIABLE, name)),
+    }
+}
+
+const NAME_VARIABLE: &str = "KEAINIE_BASE_PASTEBOARD";
 
 /// 在主线程上、一个 autorelease pool 里做；测试里没有主线程在等活，当场做
 fn with_board<R: Send + 'static>(f: impl FnOnce(&'static Runtime, Id) -> R + Send + 'static) -> Option<R> {
@@ -223,7 +242,7 @@ pub const FILE: &str = "public.file-url";
 /// 放上去的一种：叫什么、内容；None 是要了才给（[`Provide`]）
 pub struct Offer {
     pub kind: String,
-    pub data: Option<Vec<u8>>,
+    pub data: Option<Arc<[u8]>>,
 }
 
 /// Mac 来要说好要了才给的一种：在主线程上叫，给不出答 None
@@ -520,7 +539,7 @@ pub fn picture(bytes: &[u8]) -> Option<convert::Picture> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
 
     /// 用户的剪贴板只有真的开着窗口、不在测试时才碰
     #[test]
@@ -528,12 +547,26 @@ mod tests {
         let (one, two) = (std::path::Path::new("/a/base"), std::path::Path::new("/b/base"));
         assert_eq!(choose(false, None, Some(one)), Board::General);
         assert_eq!(choose(false, Some(String::new()), Some(one)), Board::General);
-        assert_eq!(choose(false, Some("x".into()), Some(one)), Board::Named("x".into()));
+        assert_eq!(choose(false, Some("org.keainie.x".into()), Some(one)), Board::Named("org.keainie.x".into()));
+        let general = "Apple CFPasteboard general";
+        assert_eq!(choose(true, Some(general.into()), Some(one)), Board::Named(format!("org.keainie.{general}")));
+        let with = |set: &'static str, value: &'static str| is_quiet(|name| (name == set).then(|| value.into()));
+        assert!(with("KEAINIE_BASE_HEADLESS", "1") && with("KEAINIE_BASE_HEADLESS", ""));
+        assert!(
+            with("KEAINIE_BASE_SHOW_ON", "1")
+                && with("KEAINIE_BASE_FAKE_INPUT", "1")
+                && with("KEAINIE_BASE_STAGE", "x")
+        );
+        assert!(!with("KEAINIE_BASE_SHOW_ON", "") && !with("KEAINIE_BASE_VERBOSE", "1"));
         let quiet = choose(true, None, Some(one));
         assert!(matches!(&quiet, Board::Named(name) if name.starts_with("org.keainie.base.")), "{quiet:?}");
         assert_eq!(quiet, choose(true, None, Some(one)), "同一个文件夹的几个进程要算出同一块");
         assert_ne!(quiet, choose(true, None, Some(two)));
         assert!(matches!(choose(true, None, None), Board::Named(_)));
+        // 子进程的环境变量不一样了（自己的 FAKE_INPUT 不给它），照样是同一块
+        let (variable, name) = for_child(&quiet).unwrap();
+        assert_eq!((variable, choose(false, Some(name.into()), Some(two))), ("KEAINIE_BASE_PASTEBOARD", quiet.clone()));
+        assert_eq!(for_child(&Board::General), None);
         // 单元测试自己也不碰
         assert!(matches!(board(), Board::Named(_)));
         // 源码里只有一处拿得到用户的那块，就在 Board::General 那一支
@@ -548,7 +581,7 @@ mod tests {
     fn what_is_written_is_read_back() {
         let before = change_count().expect("AppKit 装得上");
         let raw = convert::RawName::Name("My Format".encode_utf16().collect()).to_type();
-        let offer = |kind: &str, data: &[u8]| Offer { kind: kind.into(), data: Some(data.to_vec()) };
+        let offer = |kind: &str, data: &[u8]| Offer { kind: kind.into(), data: Some(data.into()) };
         set_provide(Box::new(|kind: &str| (kind == RTF).then(|| b"{\\rtf1 later}".to_vec())));
         let told = Arc::new(Mutex::new(0));
         let tell = Arc::clone(&told);
