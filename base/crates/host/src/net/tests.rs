@@ -412,6 +412,38 @@ fn options_know_their_kind_of_socket() {
     assert_eq!(other.bind(&at), Err(Status::ACCESS_DENIED));
 }
 
+/// Net/reset_options、both_shut_options、both_closed_options、refused_options：断了、不收不发了、没连上以后照样设得了
+#[test]
+fn options_can_be_set_after_the_end() {
+    let one = 1u32.to_le_bytes();
+    let set = |socket: &Made| {
+        for option in [Opt::NoDelay, Opt::KeepAlive, Opt::Linger, Opt::Ttl] {
+            assert_eq!(socket.set_option(option, &one), Ok(()), "{option:?}");
+        }
+        assert_eq!(socket.option(Opt::NoDelay), Ok(one.to_vec()));
+    };
+    let (client, server) = pair();
+    client.set_option(Opt::Linger, &one).unwrap();
+    drop(client);
+    until(|| seen(&server, flag::RESET) != 0);
+    set(&server);
+    let (client, server) = pair();
+    server.shutdown(2, Call::new(0).request());
+    set(&server);
+    client.shutdown(1, Call::new(0).request());
+    drop(server);
+    until(|| seen(&client, flag::HUP) != 0);
+    set(&client);
+    let at = made(SOCK_STREAM).bind(&LOCAL).unwrap();
+    let client = made(SOCK_STREAM);
+    let mut call = Call::new(0);
+    let request = call.request();
+    if connect_to(&client, at, request) == Status::PENDING {
+        call.end();
+    }
+    set(&client);
+}
+
 #[test]
 fn what_a_child_gets_survives_packing() {
     let one = Carried {

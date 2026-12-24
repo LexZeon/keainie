@@ -67,7 +67,12 @@ fn number(fd: RawFd, level: i32, name: i32) -> io::Result<i32> {
 /// UDP 一次最多发这么多（IPv4 的头、UDP 的头除外），和 Windows 一样；Mac 默认只让发 9216（net.inet.udp.maxdgram），发送缓冲够大就行
 const LARGEST_DATAGRAM: i32 = 65535 + 1024;
 
-/// 每个套接字开出来都要的：不阻塞、不给子进程、不发 SIGPIPE
+/// `<sys/socket.h>` 的 SO_NP_EXTENSIONS 和它带的 SONPX_SETOPTSHUT（写着：收、发都关了还许设选项）
+const SO_NP_EXTENSIONS: i32 = 0x1083;
+const SONPX_SETOPTSHUT: u32 = 1;
+
+/// 每个套接字开出来都要的：不阻塞、不给子进程、不发 SIGPIPE；断了、两边都不收不发了、没连上以后还能设选项
+/// （Net/reset_options、both_shut_options、refused_options）。最后一样断了再要就来不及，接到的从听的那个带过来（量过）
 fn prepare(fd: &OwnedFd) {
     let fd = fd.as_raw_fd();
     // 安全：fd 是打开的
@@ -77,6 +82,8 @@ fn prepare(fd: &OwnedFd) {
         libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
     }
     let _ = set_number(fd, libc::SOL_SOCKET, libc::SO_NOSIGPIPE, 1);
+    // so_np_extensions：哪几位、改哪几位
+    let _ = set_bytes(fd, libc::SOL_SOCKET, SO_NP_EXTENSIONS, &[SONPX_SETOPTSHUT.to_ne_bytes(); 2].concat());
 }
 
 pub fn socket(create: Create) -> Result<OwnedFd, Status> {
