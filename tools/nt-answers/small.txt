@@ -5,7 +5,7 @@ afdrecv.c	afdrecv/windows-2025.tsv	85	-lws2_32 -lntdll
 connecting.c	connecting/windows-2025.tsv	9	-lws2_32
 firmware.c	firmware/windows-2025.tsv	27	-
 net.c	net/windows-2025.tsv	274	-lws2_32 -liphlpapi -lntdll
-pipes.c	pipes/windows-2025.tsv	199	-
+pipes.c	pipes/windows-2025.tsv	200	-
 rename.c	rename/windows-2025.tsv	95	-lntdll
 start.c	start/windows-2025.tsv	12	-municode
 startup.c	startup/windows-2025.tsv	32	-
@@ -24,7 +24,7 @@ chromium/pgone.c	chromium/pgone.windows-2025.txt	61	-lntdll -lpsapi
 chromium/ph.c	chromium/ph.windows-2025.txt	134	-
 chromium/pipeinfo.c	chromium/pipeinfo.windows-2025.txt	18	-lntdll
 chromium/pipemode.c	chromium/pipemode.windows-2025.txt	32	-lntdll
-chromium/ptimes.c	chromium/ptimes.windows-2025.txt	8	-lntdll
+chromium/ptimes.c	chromium/ptimes.windows-2025.txt	10	-lntdll
 chromium/samebase.c	chromium/samebase.windows-2025.txt	6	-
 chromium/sdbits.c	chromium/sdbits.windows-2025.txt	49	-ladvapi32
 chromium/secdirs.c	chromium/secdirs.windows-2025.txt	277	-lntdll -ladvapi32
