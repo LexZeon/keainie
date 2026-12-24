@@ -505,7 +505,7 @@ pub const DEFAULT_BITMAP_STOCK: u32 = 20;
 pub const GDI_STOCK_FLAG: u32 = 0x0080_0000;
 
 /// GetObjectType 的类型 ↔ 表里的 ExtType（`include/ntgdi.h` 的 NTGDI_OBJ_* 右移 16 位；gdi32 的 GetObjectType 照这个换）
-pub const GDI_TYPES: [(u32, u8); 9] = [
+pub const GDI_TYPES: [(u32, u8); 12] = [
     (base_nt::gdi::OBJ_PEN, 0x30),
     (base_nt::gdi::OBJ_BRUSH, 0x10),
     (base_nt::gdi::OBJ_PAL, 0x08),
@@ -517,6 +517,9 @@ pub const GDI_TYPES: [(u32, u8); 9] = [
     (base_nt::gdi::OBJ_MEMDC, 0x41),
     // ExtCreatePen 的笔：Wine 的 NTGDI_OBJ_EXTPEN（0x500000 的 ExtType 0x50），gdi32 的 GetObjectType 照它答 OBJ_EXTPEN
     (base_nt::gdi::OBJ_EXTPEN, 0x50),
+    (base_nt::gdi::OBJ_METAFILE, 0x26),
+    (base_nt::gdi::OBJ_ENHMETAFILE, 0x46),
+    (base_nt::gdi::OBJ_METADC, 0x66),
 ];
 
 /// 表里一项的 UserPointer 在第几个字节（`GDI_HANDLE_ENTRY`；gdi32 的 get_dc_attr 照它找 DC_ATTR）

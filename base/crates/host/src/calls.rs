@@ -1017,6 +1017,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetCursorPos" => Self::cursor_pos,
             "NtUserSetCursorPos" => Self::set_cursor_pos,
             "NtGdiDeleteObjectApp" => Self::gdi_delete_object,
+            "NtGdiCreateClientObj" => Self::create_metafile_handle,
+            "NtGdiDeleteClientObj" => Self::delete_metafile_handle,
             "NtGdiGetNearestColor" => Self::nearest_color,
             "NtGdiDoPalette" => Self::do_palette,
             // 画（ADR 0277，[`paint`]）
@@ -3250,6 +3252,32 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Status(1)
             }
         }
+    }
+
+    /// `NtGdiCreateClientObj(类)`：内容在借来的 gdi32 那一侧的对象（图元文件，和录旧式图元文件的 DC），这里只给一个句柄。
+    /// 类是 `include/ntgdi.h` 的 NTGDI_OBJ_*（[`crate::wine::GDI_TYPES`] 的 ExtType 左移 16 位）；别的类没人这样建，答 0
+    fn create_metafile_handle(&self, a: &Arguments) -> Status {
+        use base_nt::gdi::{Object, OBJ_ENHMETAFILE, OBJ_METADC, OBJ_METAFILE};
+        let kind = u8::try_from((a.get(0) as u32) >> 16).ok().and_then(crate::wine::gdi_object_type);
+        let Some(kind) = kind.filter(|kind| [OBJ_METAFILE, OBJ_ENHMETAFILE, OBJ_METADC].contains(kind)) else {
+            return Status(0);
+        };
+        Status(self.add_object(Object::Metafile(kind)).unwrap_or(0))
+    }
+
+    /// `NtGdiDeleteClientObj(句柄)`：上面建的放掉；不是的、已经放掉的答 0
+    fn delete_metafile_handle(&self, a: &Arguments) -> Status {
+        let removed = {
+            let mut gdi = self.gdi.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let handle = a.get(0) as u32;
+            gdi.as_mut().and_then(|table| match table.find(handle)? {
+                base_nt::gdi::Object::Metafile(_) => table.remove(handle),
+                _ => None,
+            })
+        };
+        let Some((_, (at, blank))) = removed else { return Status(0) };
+        self.memory.write(at, &blank);
+        Status(1)
     }
 
     /// 窗口调用失败时的错误码写进这条线程 TEB 的 LastErrorValue（[`crate::wine::TEB_LAST_ERROR`]，ADR 0228）：

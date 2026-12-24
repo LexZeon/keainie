@@ -10,6 +10,10 @@ use crate::metrics::system_color;
 pub const OBJ_PEN: u32 = 1;
 pub const OBJ_BRUSH: u32 = 2;
 pub const OBJ_DC: u32 = 3;
+/// 图元文件：录旧式图元文件的 DC、录好的旧式图元文件、增强型图元文件
+pub const OBJ_METADC: u32 = 4;
+pub const OBJ_METAFILE: u32 = 9;
+pub const OBJ_ENHMETAFILE: u32 = 13;
 pub const OBJ_PAL: u32 = 5;
 pub const OBJ_FONT: u32 = 6;
 pub const OBJ_BITMAP: u32 = 7;
@@ -74,6 +78,8 @@ pub enum Object {
     Region { rect: crate::metrics::Rect },
     /// ExtCreatePen 建的笔（文档「EXTLOGPEN」，ADR 0289）：样式、宽、画刷的样式、颜色、阴影线，PS_USERSTYLE 的几段长度
     ExtPen(ExtPen),
+    /// 图元文件和录它的 DC（文档「Metafiles」）：录下的内容都在程序那一侧，这里只占一个句柄。值是 GetObjectType 答的类型
+    Metafile(u32),
 }
 
 /// 文档「EXTLOGPEN」里程序看得见的
@@ -142,6 +148,7 @@ impl Object {
             Object::MemoryDc => OBJ_MEMDC,
             Object::Region { .. } => OBJ_REGION,
             Object::ExtPen(_) => OBJ_EXTPEN,
+            Object::Metafile(kind) => *kind,
         }
     }
 
@@ -152,14 +159,14 @@ impl Object {
             Object::Palette { .. } => 2,
             Object::Font(_) => crate::font::LOGFONT_SIZE as u32,
             Object::Bitmap { .. } => BITMAP_SIZE,
-            // GetObject 不认 DC、区域，答 0
-            Object::Dc | Object::MemoryDc | Object::Region { .. } => 0,
+            // GetObject 不认 DC、区域、图元文件（文档「GetObject」列的几类里没有），答 0
+            Object::Dc | Object::MemoryDc | Object::Region { .. } | Object::Metafile(_) => 0,
             // EXTLOGPEN 在 64 位程序里：到 elpStyleEntry 是 28 个字节，再每段 4 个（`Window/extpen_*` 的 need）
             Object::ExtPen(p) => 28 + 4 * p.count,
         }
     }
 
-    /// GetObject 放进来的字节；GetObject 不认的（DC、区域）是 None
+    /// GetObject 放进来的字节；GetObject 不认的（DC、区域、图元文件）是 None
     pub fn bytes(&self) -> Option<Vec<u8>> {
         let mut out = Vec::with_capacity(16);
         match *self {
@@ -196,7 +203,7 @@ impl Object {
                 out.extend(bits.to_le_bytes());
             }
             Object::Font(lf) => out.extend(lf.to_bytes()),
-            Object::Dc | Object::MemoryDc | Object::Region { .. } => return None,
+            Object::Dc | Object::MemoryDc | Object::Region { .. } | Object::Metafile(_) => return None,
             Object::ExtPen(p) => {
                 for v in [p.style, p.width, p.brush_style, p.color] {
                     out.extend(v.to_le_bytes());

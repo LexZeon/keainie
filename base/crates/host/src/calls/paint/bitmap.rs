@@ -105,7 +105,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 放进 GDI 对象表，答句柄；表还没放、满了答 None
-    pub(super) fn add_object(&self, object: GdiObject) -> Option<u32> {
+    pub(in crate::calls) fn add_object(&self, object: GdiObject) -> Option<u32> {
         let (handle, (at, entry)) = self.gdi.lock().unwrap_or_else(PoisonError::into_inner).as_mut()?.add(object, 0)?;
         self.memory.write(at, &entry);
         Some(handle)
