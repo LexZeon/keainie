@@ -314,7 +314,126 @@ impl Become {
     }
 }
 
-type Regions<S> = BTreeMap<u64, Region<S>>;
+/// 内存表：每一块从哪里开始 → 这一块。看的时候就是一张普通的表；加、减只走这里的两个，好让 [`Room`] 跟着变。
+struct Regions<S> {
+    blocks: BTreeMap<u64, Region<S>>,
+    room: Room,
+}
+
+impl<S> std::ops::Deref for Regions<S> {
+    type Target = BTreeMap<u64, Region<S>>;
+    fn deref(&self) -> &Self::Target {
+        &self.blocks
+    }
+}
+
+impl<S> Regions<S> {
+    /// `own` 是 [`Pages::own`]
+    fn new(own: Range<u64>) -> Regions<S> {
+        let own = up(own.start.max(GRANULARITY), GRANULARITY)..own.end;
+        let mut room = Room { own: own.clone(), places: BTreeMap::new(), sizes: BTreeSet::new() };
+        room.add(own.start, own.end);
+        Regions { blocks: BTreeMap::new(), room }
+    }
+    /// 改一块里面的东西。它的开头、结尾不能改
+    fn get_mut(&mut self, start: &u64) -> Option<&mut Region<S>> {
+        self.blocks.get_mut(start)
+    }
+    /// 加一块，或者换掉一样大的一块。平常的块都在自己那段低地址以上，和空地无关，直接改（减也一样）
+    fn insert(&mut self, start: u64, region: Region<S>) {
+        if start >= self.room.own.end {
+            self.blocks.insert(start, region);
+            return;
+        }
+        self.change(start..region.end, |blocks| drop(blocks.insert(start, region)));
+    }
+    fn remove(&mut self, start: &u64) -> Option<Region<S>> {
+        if *start >= self.room.own.end {
+            return self.blocks.remove(start);
+        }
+        let end = self.blocks.get(start)?.end;
+        self.change(*start..end, |blocks| blocks.remove(start))
+    }
+    /// `range` 里的块要变：它两边挨着的空地先拿掉，变完再照表记上
+    fn change<R>(&mut self, range: Range<u64>, what: impl FnOnce(&mut BTreeMap<u64, Region<S>>) -> R) -> R {
+        if range.start >= self.room.own.end {
+            return what(&mut self.blocks);
+        }
+        let from = self.blocks.range(..range.start).next_back().map_or(0, |(_, r)| r.end);
+        let to = self.blocks.range(range.end..).next().map_or(self.room.own.end, |(start, _)| *start);
+        self.room.forget(from..to);
+        let done = what(&mut self.blocks);
+        let mut free = from;
+        for (start, region) in self.blocks.range(range) {
+            self.room.add(free, *start);
+            free = region.end;
+        }
+        self.room.add(free, to);
+        done
+    }
+}
+
+/// 自己那段低地址里的空地，[`Space::find_low`] 照它找。以前每次从最低处把一块块看过去，总时间按块数的平方涨：
+/// 没写 HIGH_ENTROPY_VA 的程序要到 6 万块 64 KB 时，一次几百微秒，还一直拿着内存表的锁（真 Windows 每次一直是 0.8 微秒）。
+///
+/// 每处空地从 64 KB 的整数倍记起（新的一块只能从那里开始），到下一块的开头为止；里头没有这样的起点的不记。
+struct Room {
+    /// 管的是哪一段，开头已经取到 64 KB 的整数倍
+    own: Range<u64>,
+    /// 开头 → 结尾
+    places: BTreeMap<u64, u64>,
+    /// （多大，开头）
+    sizes: BTreeSet<(u64, u64)>,
+}
+
+impl Room {
+    /// `from` 到 `to` 空着
+    fn add(&mut self, from: u64, to: u64) {
+        let (from, to) = (up(from.max(self.own.start), GRANULARITY), to.min(self.own.end));
+        if from < to {
+            self.places.insert(from, to);
+            self.sizes.insert((to - from, from));
+        }
+    }
+    /// 从 `range` 里开始的都拿掉
+    fn forget(&mut self, range: Range<u64>) {
+        while let Some((&start, &end)) = self.places.range(range.clone()).next() {
+            self.places.remove(&start);
+            self.sizes.remove(&(end - start, start));
+        }
+    }
+    /// `within` 里放得下 `size` 的最低一处（`top_down` 是最高一处），从 `align` 的整数倍开始
+    fn find(&self, size: u64, within: Range<u64>, align: u64, top_down: bool) -> Option<u64> {
+        if within.start >= within.end {
+            return None;
+        }
+        let fits = |(&start, &end): (&u64, &u64)| {
+            let lowest = up(start.max(within.start), align);
+            let highest = down(end.min(within.end).checked_sub(size)?, align);
+            (lowest <= highest).then_some(if top_down { highest } else { lowest })
+        };
+        if top_down {
+            let above = |(_, end): &(&u64, &u64)| **end > within.start;
+            return self.places.range(..within.end).rev().take_while(above).find_map(fits);
+        }
+        // `within` 的开头在一处空地中间的
+        if let Some(at) = self.places.range(..within.start).next_back().and_then(fits) {
+            return Some(at);
+        }
+        if align > GRANULARITY {
+            return self.places.range(within.clone()).find_map(fits);
+        }
+        // 够大的每种大小各看最低的一处。不一样大的最多两千来种（加起来不超过这 8 GB），平常一两种，和有几块、几处空地没关系
+        let (mut found, mut least) = (None, size);
+        while let Some(&(one, _)) = self.sizes.range((least, 0)..).next() {
+            let lowest = self.sizes.range((one, within.start)..(one + 1, 0)).next();
+            let at = lowest.and_then(|(_, start)| fits((start, &(start + one))));
+            found = found.into_iter().chain(at).min();
+            least = one + 1;
+        }
+        found
+    }
+}
 
 fn region_at<S>(regions: &Regions<S>, at: u64) -> Option<(u64, &Region<S>)> {
     regions.range(..=at).next_back().filter(|(_, r)| at < r.end).map(|(start, r)| (*start, r))
@@ -415,8 +534,8 @@ pub struct Place {
 impl<P: Pages> Space<P> {
     pub fn new(pages: P) -> Space<P> {
         Space {
+            regions: Mutex::new(Regions::new(pages.own())),
             pages,
-            regions: Mutex::default(),
             kept: Mutex::default(),
             spare: Mutex::default(),
             low_first: AtomicBool::new(false),
@@ -1200,7 +1319,8 @@ impl<P: Pages> Space<P> {
         Ok(start)
     }
 
-    /// 有上下限的：自己那段低地址里哪里空着看表就知道，先在那里找；下限在它以上的，照表从下限往上一处一处向 Mac 要。
+    /// 有上下限的：自己那段低地址里哪里空着看 [`Room`] 就知道，先在那里找；下限在它以上的，照表从下限往上一处一处向 Mac 要。
+    /// 答的那一处已经占好了（自己那段里的本来就占着，上面的刚向 Mac 要来），直接用或者盖上去：再占一次一定占不到，要来的也没人还。
     fn find_low(&self, regions: &Regions<P::Source>, size: u64, bounds: Bounds, top_down: bool) -> Result<u64, Status> {
         let Bounds { lowest, highest, align } = bounds;
         let own = self.pages.own();
@@ -1212,21 +1332,8 @@ impl<P: Pages> Space<P> {
         let (low, high) = (up(own.start.max(floor), align), own.end.min(highest + 1));
         let above = Bounds { lowest: floor.max(own.end), ..bounds };
         // 上限在自己那段以上、又要从高往低的，先看上面（`NtAllocateVirtualMemoryEx/half_top_down`）
-        let mut found = (top_down && highest >= own.end).then(|| self.reserve_in(regions, size, above, true)).flatten();
-        let mut free_from = low;
-        if found.is_none() && low < high {
-            let taken = regions.range(..high).filter(|(_, r)| r.end > low).map(|(start, r)| (*start, r.end));
-            for (start, end) in taken.chain([(high, high)]) {
-                if free_from < start && start - free_from >= size {
-                    let top = down(start - size, align);
-                    found = Some(if top_down { top } else { free_from });
-                    if !top_down {
-                        break;
-                    }
-                }
-                free_from = free_from.max(up(end, align));
-            }
-        }
+        let up_there = (top_down && highest >= own.end).then(|| self.reserve_in(regions, size, above, true)).flatten();
+        let mut found = up_there.or_else(|| regions.room.find(size, low..high, align, top_down));
         // 自己那段放不下、上限又在它以上：从它的末尾（或者下限）起往上找
         if found.is_none() && highest >= own.end {
             found = self.reserve_in(regions, size, above, false);
@@ -1692,8 +1799,10 @@ fn coalesce<S>(regions: &mut Regions<S>, range: Range<u64>) -> Result<Range<u64>
     if parts < 2 {
         return Err(Status::CONFLICTING_ADDRESSES);
     }
-    regions.retain(|start, _| !range.contains(start));
-    regions.insert(range.start, Region::placeholder(&range));
+    regions.change(range.clone(), |blocks| {
+        blocks.retain(|start, _| !range.contains(start));
+        blocks.insert(range.start, Region::placeholder(&range));
+    });
     Ok(range)
 }
 
@@ -1945,9 +2054,12 @@ mod tests {
 
     const OWN: Range<u64> = 0x1000..0x10_0000;
     fn space(page: u64) -> Space<Fake> {
+        space_with(page, OWN)
+    }
+    fn space_with(page: u64, own: Range<u64>) -> Space<Fake> {
         Space::new(Fake {
             page,
-            own: OWN,
+            own,
             next: Cell::new(0x1000_0000),
             left: Cell::new(usize::MAX),
             pages: RefCell::default(),
@@ -2032,7 +2144,7 @@ mod tests {
                     }
                 }
                 assert_eq!(*access, sum, "{page:#x}");
-                assert!(owners > 0 || OWN.contains(page) || in_spare(*page), "{page:#x} 没还");
+                assert!(owners > 0 || self.pages.own.contains(page) || in_spare(*page), "{page:#x} 没还");
             }
         }
     }
@@ -2235,6 +2347,114 @@ mod tests {
         assert_eq!(here.origin_at(a + 0x1234), Ok(Origin::PageFile));
         let private = here.allocate(0, 0, 0x1000, MEM_RESERVE, PAGE_READWRITE).unwrap().start;
         assert_eq!(here.origin_at(private), Err(Status::INVALID_ADDRESS));
+    }
+
+    /// 笨办法：从低往高（`top_down` 从高往低）把一块块看过去，挑头一处放得下的
+    fn slow_low(s: &Space<Fake>, size: u64, within: Range<u64>, align: u64, top_down: bool) -> Option<u64> {
+        let regions = s.lock();
+        let mut free_from = up(within.start, align);
+        let mut found = None;
+        let taken = regions.range(..within.end).filter(|(_, r)| r.end > within.start).map(|(start, r)| (*start, r.end));
+        for (start, end) in taken.chain([(within.end, within.end)]) {
+            if free_from < start && start - free_from >= size {
+                found = Some(if top_down { down(start - size, align) } else { free_from });
+                if !top_down {
+                    break;
+                }
+            }
+            free_from = free_from.max(up(end, align));
+        }
+        found
+    }
+
+    /// 低处挑的地方和笨办法一模一样：随便申请、放掉（整块、中间一截）、占位切开合起来几千次，各种大小、上下限、对齐
+    #[test]
+    fn low_places_match_a_slow_search() {
+        const END: u64 = 0x100_0000;
+        let s = space_with(PAGE, 0x1000..END);
+        s.adopt(0x7000..0x8000, PAGE_READONLY);
+        s.adopt(0x42_3000..0x42_4000, PAGE_READONLY);
+        let mut seed = 0x1357_9bdf_0246_8aceu64;
+        let mut random = |below: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 20) % below
+        };
+        let (mut found, mut full) = (0, 0);
+        for step in 0..12_000 {
+            // 一阵子多申请、一阵子多放掉，松的紧的都试到
+            let busy = step / 1000 % 2 == 0;
+            if random(10) < if busy { 7 } else { 3 } {
+                let size = match random(3) {
+                    0 => (1 + random(4)) * GRANULARITY,
+                    1 => (1 + random(80)) * PAGE,
+                    _ => PAGE,
+                };
+                let align = [GRANULARITY, GRANULARITY, GRANULARITY, 0x4_0000][random(4) as usize];
+                let highest = [END, END, 0x80_0000, 0x42_0000][random(4) as usize] - 1;
+                let lowest = [0, 0, 0x20_0000, 0x3f_0000][random(4) as usize];
+                let top_down = random(3) == 0;
+                let within = up(lowest.max(GRANULARITY), align)..highest + 1;
+                let want = if size > highest + 1 - lowest.max(GRANULARITY) {
+                    Err(Status::INVALID_PARAMETER)
+                } else {
+                    slow_low(&s, size, within, align, top_down).ok_or(Status::NO_MEMORY)
+                };
+                let kind = MEM_RESERVE | if top_down { MEM_TOP_DOWN } else { 0 };
+                let got = s.allocate_ex(0, size, kind, PAGE_READWRITE, Place { lowest, highest, align });
+                assert_eq!(got.map(|range| range.start), want, "第 {step} 步，{size:#x} {lowest:#x} {highest:#x}");
+                *(if want.is_ok() { &mut found } else { &mut full }) += 1;
+                continue;
+            }
+            let blocks: Vec<(u64, u64)> = s.lock().iter().map(|(start, r)| (*start, r.end)).collect();
+            let (start, end) = blocks[random(blocks.len() as u64) as usize];
+            let pages = (end - start) / PAGE;
+            let (from, count) = (random(pages), 1 + random(pages));
+            let _ = match random(3) {
+                0 => s.free(start + from * PAGE, count.min(pages - from) * PAGE, MEM_RELEASE),
+                _ => s.free(start, 0, MEM_RELEASE),
+            };
+        }
+        assert!(found > 1000 && full > 100, "{found} {full}");
+        // 占位切开、合起来以后空地也对
+        let s = space_with(PAGE, 0x1000..END);
+        let place = Place { highest: END - 1, ..Place::default() };
+        let hold = MEM_RESERVE | MEM_RESERVE_PLACEHOLDER;
+        let range = s.allocate_ex(0, 0x4_0000, hold, PAGE_NOACCESS, place).unwrap();
+        s.free(range.start + 0x1_0000, 0x1_0000, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER).unwrap();
+        s.free(range.start, 0x4_0000, MEM_RELEASE | MEM_COALESCE_PLACEHOLDERS).unwrap();
+        for size in [0x1_0000, 0x5_0000] {
+            let got = s.allocate(0, 0xff_ffff, size, MEM_RESERVE, PAGE_READWRITE).unwrap().start;
+            assert!(got >= range.end, "{got:#x}");
+        }
+        s.free(range.start, 0, MEM_RELEASE).unwrap();
+        assert_eq!(s.allocate(0, 0xff_ffff, 0x4_0000, MEM_RESERVE, PAGE_READWRITE), Ok(range));
+    }
+
+    /// 没写 HIGH_ENTROPY_VA 的程序要 6 万块 64 KB，后面的不能比前面慢出几倍（真 Windows 每次一直是 0.8 微秒；以前这里按块数涨，
+    /// 6 万块时一次几百微秒）。每 500 块量一次，各取最快的一次比，机器忙也不会错怪；隔一块放掉一块再要大一点的也一样
+    #[test]
+    fn finding_a_low_place_does_not_slow_down() {
+        const BLOCK: u64 = 0x1_0000;
+        let s = space_with(PAGE, 0x1000..0x2_0000_0000);
+        s.follow_exe(false, true);
+        let reserve = |size| s.allocate(0, 0, size, MEM_RESERVE, PAGE_READWRITE).unwrap().start;
+        let batch = |size| {
+            let start = std::time::Instant::now();
+            (0..500).for_each(|_| assert!(reserve(size) < 0x2_0000_0000));
+            start.elapsed()
+        };
+        let times: Vec<_> = (0..120).map(|_| batch(BLOCK)).collect();
+        let fastest = |of: &[std::time::Duration]| of.iter().min().copied().unwrap();
+        let (first, last) = (fastest(&times[..20]), fastest(&times[100..]));
+        assert!(last < first * 8, "头 1 万块里最快 {first:?}，最后 1 万块里最快 {last:?}");
+        for n in 0..30_000 {
+            s.free(BLOCK + n * 2 * BLOCK, 0, MEM_RELEASE).unwrap();
+        }
+        let holes = fastest(&(0..10).map(|_| batch(BLOCK + PAGE)).collect::<Vec<_>>());
+        assert!(holes < first * 8, "头 1 万块里最快 {first:?}，三万个小空地以上最快 {holes:?}");
+        assert_eq!(reserve(BLOCK), BLOCK, "小空地还是从最低的补起");
     }
 
     /// 程序要的地方只有一部分是底座留着的（ADR 0219「后来」，顾问审 e2072b3）：留着的那部分不先还给 Mac，只向 Mac 要缺的几段。
