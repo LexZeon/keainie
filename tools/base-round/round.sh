@@ -1,14 +1,14 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # 底座一轮的检查，一条命令（ADR 0252）：先并行编（release、两种架构的测试和 clippy），再并行跑
-# 整卷、窗口题、三角形、小游戏、Mac 真输入、管道、真程序、两种架构的测试，最后打一页记分牌，和上一轮逐题比。
+# 整卷、窗口题、三角形、小游戏、Mac 真输入、管道、小题、真程序、两种架构的测试，最后打一页记分牌，和上一轮逐题比。
 #
 # 用法：tools/base-round/round.sh <这一轮的工作文件夹> [上一轮的工作文件夹]
 #   KEAINIE_BASE_RT     运行时副本（必须，里面有 lib/wine/x86_64-windows/ntdll.dll）
 #   KEAINIE_BASE_KEEP   棘轮的底（answers.sh ratchet 用的 .keep.tsv，没有就不比棘轮）
 #   KEAINIE_BASE_REAL   真程序文件夹（默认 ~/.keainie/base/drive_c/real-programs）
 #   CARGO_TARGET_DIR    x86_64 的编译目录（默认 <工作文件夹>/target）；arm64 用仓库默认的
-#   ROUND_SKIP          不跑的几样，空格分开：whole window console triangle rotation d3d12 game macinput clipmac pipes real tests clippy
+#   ROUND_SKIP          不跑的几样，空格分开：whole window console triangle rotation d3d12 game macinput clipmac pipes small real tests clippy
 #   KEAINIE_BASE_DXMT   三角形、小游戏、转向题用的 DXMT 根目录（默认装好的 k3，带补丁 0003，转向全对，ADR 0295；k1 只对 87 道）
 #   ROUND_MAIN_SCREEN   开窗口的几样也在主屏上跑（默认接着副屏时摆到副屏上，ADR 0295）
 #   ROUND_TIME          跑完以后和上一轮的程序交替成对量快慢：名字,名字[:轮数]（量的时候别的都停了，不互相挤）
@@ -169,6 +169,11 @@ if ! skip pipes; then
         echo "$good / 20" > "$W/pipes.txt"
     ) &
 fi
+# 单独成一份的小题：两个进程之间的事、网络、命名对象这些（v5-96 起：等别的程序闲下来那一样退步了，整卷、窗口题都看不出来）
+if ! skip small; then
+    ("$repo/tools/nt-answers/small.sh" "$B" "$RT" "$W/small" > "$W/small.txt" 2>&1) &
+    ("$repo/tools/nt-answers/firefox/check.sh" "$B" "$N" > "$W/firefox.txt" 2>&1; echo "退出 $?" >> "$W/firefox.txt") &
+fi
 if ! skip real && [ -d "$REAL" ]; then
     (
         bash "$repo/tools/real-programs/run.sh" "$REAL" "$B" --ntdll-start "$N" > "$W/real.tsv" 2> "$W/real.err"
@@ -208,6 +213,8 @@ ran=$(date +%s)
     [ -f "$W/macinput.txt" ] && echo "Mac 输入  $(grep -m1 '^Mac 输入' "$W/macinput.txt")"
     [ -f "$W/clipmac.txt" ] && grep -m1 '^Mac 读剪贴板' "$W/clipmac.txt"
     [ -f "$W/pipes.txt" ] && echo "管道  $(cat "$W/pipes.txt")"
+    [ -f "$W/small.txt" ] && tail -1 "$W/small.txt"
+    [ -f "$W/firefox.txt" ] && echo "火狐要的题  $(grep -c '行都一样' "$W/firefox.txt") 份一样，$(tail -1 "$W/firefox.txt")"
     [ -f "$W/real.txt" ] && echo "真程序  $(grep -m1 '真程序' "$W/real.txt") $(grep '不对' "$W/real.txt" | tr '\n' ' ')"
     [ -f "$W/static.txt" ] && echo "静态检查（check.sh 里快的那几样）  $(tail -1 "$W/static.txt")"
     for a in arm x86; do
