@@ -153,16 +153,19 @@ pub fn listen(fd: RawFd, backlog: i32) -> Result<(), Status> {
     }
 }
 
-/// 接一个。没有答 `None`；刚连上又断了的（ECONNABORTED）跳过
-pub fn accept(fd: RawFd) -> Option<Result<OwnedFd, Status>> {
+/// 接一个，连着对面的地址：接到以前对面就硬关了的，再问 getpeername 就不答了（量过）。没有答 `None`；
+/// 刚连上又断了的（ECONNABORTED）跳过
+pub fn accept(fd: RawFd) -> Option<Result<(OwnedFd, Option<Address>), Status>> {
     loop {
-        // 安全：不要地址
-        let new = unsafe { libc::accept(fd, std::ptr::null_mut(), std::ptr::null_mut()) };
+        let mut room = [0u8; 128];
+        let mut len = room.len() as libc::socklen_t;
+        // 安全：room 是自己的，长度对
+        let new = unsafe { libc::accept(fd, room.as_mut_ptr().cast(), &mut len) };
         if new >= 0 {
             // 安全：刚接到的，只有这里拿着
             let new = unsafe { OwnedFd::from_raw_fd(new) };
             prepare(&new);
-            return Some(Ok(new));
+            return Some(Ok((new, room.get(..len as usize).and_then(Address::from_mac))));
         }
         match io::Error::last_os_error().raw_os_error() {
             Some(libc::EINTR | libc::ECONNABORTED) => {}

@@ -68,8 +68,6 @@ struct Reading {
     buffers: Vec<Buffer>,
     flags: u32,
     got: u64,
-    /// AcceptEx 接到了、等头一批数据的：输出那一块在哪、数据多大、本地地址那块多大、一共多大
-    accepted: Option<(u64, u32, u32, u32)>,
 }
 
 /// 要发的一段
@@ -156,7 +154,7 @@ struct State {
     accepts: VecDeque<Accepting>,
     connecting: Option<Connecting>,
     /// 还给听的那个的连接（WSAAccept 答了 CF_DEFER）
-    deferred: VecDeque<OwnedFd>,
+    deferred: VecDeque<Incoming>,
     /// 一直挂着的（SIO_ADDRESS_LIST_CHANGE）
     others: VecDeque<Request>,
     /// 谁在看着这个套接字
@@ -178,6 +176,9 @@ pub struct Socket {
     fd: RawFd,
     state: Mutex<State>,
 }
+
+/// 接到的一个连接，和对面是谁
+type Incoming = (OwnedFd, Option<Address>);
 
 /// 试了一次
 type Tried = Option<(Status, u64)>;
@@ -570,12 +571,12 @@ impl Socket {
         self.accept(Target::Given(given, out, receive, local, room), request, true)
     }
 
-    fn take_connection(&self, state: &mut State) -> Option<Result<OwnedFd, Status>> {
+    fn take_connection(&self, state: &mut State) -> Option<Result<Incoming, Status>> {
         state.deferred.pop_front().map(Ok).or_else(|| mac::accept(self.fd))
     }
 
     /// 接到一个：照要的样子交出去
-    fn accepted(self: &Arc<Self>, state: &mut State, fd: OwnedFd, one: Accepting) -> Status {
+    fn accepted(self: &Arc<Self>, state: &mut State, (fd, peer): Incoming, one: Accepting) -> Status {
         let Some(create) = state.create else { return Status::INVALID_PARAMETER };
         match one.into {
             Target::New(out) => {
@@ -583,7 +584,7 @@ impl Socket {
                 {
                     // 文档「accept function」：新套接字和听的那个性质一样，选的事件也算
                     let mut new = socket.state();
-                    new.peer = mac::peer(socket.fd);
+                    new.peer = peer;
                     new.nonblocking = state.nonblocking;
                     new.record = state.record.inherited();
                     new.event = state.event.clone();
@@ -613,16 +614,26 @@ impl Socket {
                 }
                 drop(fd);
                 theirs.phase = Phase::Connected;
-                theirs.peer = mac::peer(given.fd);
+                theirs.peer = peer;
                 theirs.bound = true;
                 theirs.connected_at = Some(Instant::now());
+                given.write_accepted(peer, out + u64::from(receive), local, room.saturating_sub(receive));
+                let mut request = one.request;
                 if receive == 0 {
-                    given.write_accepted(out, 0, local, room);
-                    let status = one.request.finish(Status::SUCCESS, 0);
+                    // 提出来的时候对面已经硬关了的：先答 PENDING，再答断了，两个地址照样有（Net/acceptex_reset_0_before）；
+                    // 先提出来的，一连上就算成了，后来断不断不管（Net/acceptex_reset_0_later）
+                    let gone = if request.is_waiting() { None } else { mac::peek(given.fd).err() };
+                    let status = match gone {
+                        Some(gone) => {
+                            let status = request.wait();
+                            request.finish(theirs.break_with(gone), 0);
+                            status
+                        }
+                        None => request.finish(Status::SUCCESS, 0),
+                    };
                     given.settle(&mut theirs);
                     return status;
                 }
-                let mut request = one.request;
                 let status = request.wait();
                 theirs.reads.push_front(Reading {
                     number: next_number(),
@@ -631,7 +642,6 @@ impl Socket {
                     buffers: vec![Buffer { at: out, length: receive }],
                     flags: 0,
                     got: 0,
-                    accepted: Some((out, receive, local, room)),
                 });
                 given.settle(&mut theirs);
                 status
@@ -639,14 +649,11 @@ impl Socket {
         }
     }
 
-    /// AcceptEx 的输出：头一批数据后面是本地地址、远端地址
-    fn write_accepted(&self, out: u64, receive: u32, local: u32, room: u32) {
+    /// AcceptEx 的输出：头一批数据后面（`at` 起，一共 `room`）是本地地址、远端地址
+    fn write_accepted(&self, peer: Option<Address>, at: u64, local: u32, room: u32) {
         let memory = ProgramMemory::new();
-        let remote = room.saturating_sub(receive).saturating_sub(local);
-        let at = out + u64::from(receive);
-        for (address, at, size) in
-            [(mac::name(self.fd), at, local), (mac::peer(self.fd), at + u64::from(local), remote)]
-        {
+        let remote = room.saturating_sub(local);
+        for (address, at, size) in [(mac::name(self.fd), at, local), (peer, at + u64::from(local), remote)] {
             if let Some(address) = address {
                 memory.write(at, &socket::accepted_address(&address, size as usize));
             }
@@ -656,8 +663,9 @@ impl Socket {
     /// DEFER：`socket` 是 WSAAccept 刚接到又不要的，放回去等下一次接
     pub fn defer(self: &Arc<Self>, socket: &Socket) -> Result<(), Status> {
         let fd = mac::duplicate(socket.fd).ok_or(Status::INSUFFICIENT_RESOURCES)?;
+        let peer = socket.state().peer;
         let mut state = self.state();
-        state.deferred.push_back(fd);
+        state.deferred.push_back((fd, peer));
         self.settle(&mut state);
         Ok(())
     }
@@ -725,7 +733,7 @@ impl Socket {
             return Status::NOT_SUPPORTED;
         }
         let nonblocking = state.nonblocking && !call.overlapped;
-        let mut reading = Reading { number: next_number(), request, call, buffers, flags, got: 0, accepted: None };
+        let mut reading = Reading { number: next_number(), request, call, buffers, flags, got: 0 };
         if state.reads.is_empty() || flags & socket::MSG_OOB != 0 {
             if let Some((status, got)) = self.receive_now(&mut state, create, &mut reading) {
                 let status = reading.request.finish(status, got);
@@ -797,9 +805,6 @@ impl Socket {
                 continue;
             }
             self.write_received(create, reading, &got);
-            if let Some((out, receive, local, room)) = reading.accepted {
-                self.write_accepted(out, receive, local, room);
-            }
             let status = if got.cut && !stream { Status::BUFFER_OVERFLOW } else { Status::SUCCESS };
             return Some((status, reading.got));
         }

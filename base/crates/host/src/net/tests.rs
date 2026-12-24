@@ -412,6 +412,49 @@ fn options_know_their_kind_of_socket() {
     assert_eq!(other.bind(&at), Err(Status::ACCESS_DENIED));
 }
 
+/// Net/accept_reset、acceptex_reset_*：接到以前对面就硬关了。先提出来的一连上就算成了，后提的、等头一批数据的先答
+/// PENDING 再答断了；两个地址都有，断了的也知道对面是谁
+#[test]
+fn accepting_someone_already_gone_still_tells_who_it_was() {
+    let listener = made(SOCK_STREAM);
+    let at = listener.bind(&LOCAL).unwrap();
+    listener.listen(5).unwrap();
+    for (receive, later) in [(0, false), (32, false), (0, true), (32, true)] {
+        let server = made(SOCK_STREAM);
+        let mut out = Box::new([0x55u8; 96]);
+        let mut accept = Call::new(0);
+        let request = accept.request();
+        let into = (out.as_mut_ptr() as u64, receive, 32, receive + 64);
+        if later {
+            assert_eq!(listener.accept_into(server.socket.clone(), into, request), Status::PENDING);
+        }
+        let client = made(SOCK_STREAM);
+        let mut connect = Call::new(0);
+        let request = connect.request();
+        connect_to(&client, at, request);
+        assert_eq!(connect.end().0, Status::SUCCESS);
+        let name = client.name().unwrap();
+        client.set_option(Opt::Linger, &1u32.to_le_bytes()).unwrap();
+        if later && receive == 0 {
+            accept.end();
+        }
+        drop(client);
+        if !later {
+            std::thread::sleep(Duration::from_millis(50));
+            let request = accept.request();
+            assert_eq!(listener.accept_into(server.socket.clone(), into, request), Status::PENDING);
+        }
+        let end = if later && receive == 0 { Status::SUCCESS } else { status::RESET };
+        assert_eq!(accept.end(), (end, 0), "{receive} {later}");
+        let addresses = &out[receive as usize..][..64];
+        assert_eq!(addresses[..32], socket::accepted_address(&at, 32)[..]);
+        assert_eq!(addresses[32..], socket::accepted_address(&name, 32)[..]);
+        assert_eq!(server.peer(), Ok(name));
+        until(|| seen(&server, flag::RESET) != 0);
+        assert_eq!(Call::new(4).receive(&server, false, 0), status::RESET);
+    }
+}
+
 /// Net/reset_options、both_shut_options 的 peer，Net/udp_peer：断了以后照样知道对面是谁，没连上的、不要对面了的没有
 #[test]
 fn the_peer_is_known_after_the_end() {
