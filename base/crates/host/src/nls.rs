@@ -142,16 +142,20 @@ pub fn folder_next_to(ntdll: &Path) -> Option<PathBuf> {
     folder.is_dir().then_some(folder)
 }
 
-/// 一张代码页表（`c_936.nls` 这些）：把 ANSI、OEM 代码页的字节换成字，和程序自己叫 MultiByteToWideChar 用的是同一份，
+/// 一张代码页表（`c_936.nls` 这些）：ANSI、OEM 代码页的字节和字互换，和程序自己叫 MultiByteToWideChar、WideCharToMultiByte 用的是同一份，
 /// 128 到 255 单个字节的和真 Windows 2025 一个个比过，23 种代码页都一样。
 ///
 /// 文件里都是 16 位的数，什么放在哪照 Wine 的 `dlls/ntdll/locale_private.h`（LGPL，只为格式）：第 0 个说头有几个数，第 4 个是换不了的
 /// 写成哪个字；头后面隔一个数是单个字节的 256 个字；下一个数不是 0 的，再有 256 个画图用的（不看）；再下一个数不是 0 的有两个字节的字：
-/// 256 个头字节各自的那张表从哪起（0 是它不当头字节），从这 256 个的开头数起
+/// 256 个头字节各自的那张表从哪起（0 是它不当头字节），从这 256 个的开头数起。
+/// 字换成字节的那张在最后，头后面那一个数说它从哪起（从那个数的下一个数起）：没有两个字节的字的一字一个字节，有的一字两个字节（高的先写，
+/// 是 0 的只写低的）
 pub struct CodePage {
     words: Vec<u16>,
     single: usize,
     pairs: Option<usize>,
+    /// 字换成字节的那张；文件里没有、不全的是 None
+    back: Option<usize>,
 }
 
 impl CodePage {
@@ -162,12 +166,41 @@ impl CodePage {
         at += if *words.get(at)? != 0 { 257 } else { 1 };
         let pairs = (*words.get(at)? != 0).then_some(at + 1);
         words.get(pairs.unwrap_or(single)..)?.get(..256)?;
-        Some(CodePage { words, single, pairs })
+        let back = single + usize::from(words[single - 1]);
+        let need = if pairs.is_some() { 0x1_0000 } else { 0x8000 };
+        let back = (words.len() >= back + need).then_some(back);
+        Some(CodePage { words, single, pairs, back })
+    }
+
+    /// UTF-16 换成字节，最多 `room` 个；放不下整个字的停在那里，不放半个（`Window/menua_other_letters_cut`）。
+    /// 换不了的字表里写着「?」（`Window/menua_other_letters`）；没有这张表的，ASCII 以外的都写「?」
+    pub fn encode(&self, text: &[u16], room: usize) -> Vec<u8> {
+        let mut out = Vec::with_capacity(text.len().min(room));
+        for &c in text {
+            let value = match self.back {
+                Some(back) if self.pairs.is_some() => self.words[back + usize::from(c)],
+                Some(back) => self.words[back + usize::from(c / 2)].to_le_bytes()[usize::from(c % 2)].into(),
+                None if c < 0x80 => c,
+                None => b'?'.into(),
+            };
+            let [high, low] = value.to_be_bytes();
+            if out.len() + if high != 0 { 2 } else { 1 } > room {
+                break;
+            }
+            out.extend((high != 0).then_some(high));
+            out.push(low);
+        }
+        out
     }
 
     /// 换不了的写成表里说的那个字，不整段不要（文档「MultiByteToWideChar」没给 MB_ERR_INVALID_CHARS 的；
     /// 切在半个汉字上的、欧元号，`Window/clip_broken_text`）
     pub fn decode(&self, bytes: &[u8]) -> String {
+        String::from_utf16_lossy(&self.decode_wide(bytes))
+    }
+
+    /// 同 [`Self::decode`]，答 UTF-16
+    pub fn decode_wide(&self, bytes: &[u8]) -> Vec<u16> {
         let word = |at: usize| self.words.get(at).copied().unwrap_or(self.words[4]);
         let mut out = Vec::with_capacity(bytes.len());
         let mut at = 0;
@@ -186,7 +219,44 @@ impl CodePage {
                 (Some(_), None) => self.words[4],
             });
         }
-        String::from_utf16_lossy(&out)
+        out
+    }
+}
+
+/// 程序的 ANSI 代码页怎么换：有表的照表；65001（文档「Code Page Identifiers」的 UTF-8）不用表
+pub enum Ansi {
+    Utf8,
+    Table(CodePage),
+}
+
+impl Ansi {
+    /// 代码页 `id`，表的文件由 `read` 给；读不了、不全的答 None
+    pub fn load(id: u32, read: impl FnOnce() -> Option<Vec<u8>>) -> Option<Ansi> {
+        const UTF8: u32 = 65001;
+        if id == UTF8 {
+            return Some(Ansi::Utf8);
+        }
+        CodePage::parse(&read()?).filter(|page| page.back.is_some()).map(Ansi::Table)
+    }
+
+    /// [`CodePage::encode`]
+    pub fn encode(&self, text: &[u16], room: usize) -> Vec<u8> {
+        let Ansi::Table(page) = self else {
+            let mut out = String::from_utf16_lossy(text);
+            while out.len() > room {
+                out.pop();
+            }
+            return out.into_bytes();
+        };
+        page.encode(text, room)
+    }
+
+    /// [`CodePage::decode_wide`]
+    pub fn decode(&self, bytes: &[u8]) -> Vec<u16> {
+        match self {
+            Ansi::Utf8 => String::from_utf8_lossy(bytes).encode_utf16().collect(),
+            Ansi::Table(page) => page.decode_wide(bytes),
+        }
     }
 }
 
@@ -226,6 +296,55 @@ mod code_page_tests {
             let single = CodePage::parse(&bytes(&table(false, glyphs))).unwrap();
             assert_eq!(single.decode(b"\x81a"), "\u{181}a");
         }
+    }
+
+    /// [`table`] 再接上字换成字节的那张：0x100 加自己的换回去，「中」是 0x81 'a'，别的是「?」
+    fn both_ways(pairs: bool) -> Vec<u8> {
+        let mut words = table(pairs, false);
+        words[13] = (words.len() - 14) as u16;
+        let mut back = vec![u16::from(b'?'); 0x1_0000];
+        (0..0x80).for_each(|c| back[c] = c as u16);
+        (0x80..0x100).filter(|&c| !pairs || c != 0x81).for_each(|c| back[0x100 + c] = c as u16);
+        if pairs {
+            back[0x4e2d] = 0x8161;
+            words.extend(back);
+        } else {
+            words.extend(back.chunks(2).map(|p| p[0] | p[1] << 8));
+        }
+        bytes(&words)
+    }
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().collect()
+    }
+
+    /// `Window/menua_other_letters`、`_cut`：换不了的是「?」；两个字节的字不截成半个
+    #[test]
+    fn letters_go_back_to_bytes_whole() {
+        let single = Ansi::load(1252, || Some(both_ways(false))).unwrap();
+        assert_eq!(single.encode(&wide("a中\u{1e9}z"), usize::MAX), b"a?\xe9z");
+        assert_eq!(single.encode(&wide("a中\u{1e9}z"), 2), b"a?");
+        assert_eq!(single.decode(b"\xe9z"), wide("\u{1e9}z"));
+        let double = Ansi::load(936, || Some(both_ways(true))).unwrap();
+        assert_eq!(double.encode(&wide("a中中\u{180}é"), usize::MAX), b"a\x81a\x81a\x80?");
+        assert_eq!(double.encode(&wide("a中中"), 4), b"a\x81a", "第二个字只放得下一半");
+        assert_eq!(double.encode(&wide("a中"), 0), b"");
+        assert_eq!(double.decode(b"a\x81a"), wide("a中"));
+    }
+
+    #[test]
+    fn utf8_needs_no_table_and_a_short_table_is_refused() {
+        let page = Ansi::load(65001, || None).unwrap();
+        assert_eq!((page.encode(&wide("a中"), 3), page.encode(&wide("a中"), 4)), (b"a".to_vec(), "a中".into()));
+        assert_eq!(page.decode("中é".as_bytes()), wide("中é"));
+        for pairs in [false, true] {
+            let whole = both_ways(pairs);
+            assert!(Ansi::load(1252, || Some(whole.clone())).is_some());
+            assert!(Ansi::load(1252, || Some(whole[..whole.len() - 2].to_vec())).is_none());
+            let page = CodePage::parse(&whole[..whole.len() - 2]).unwrap();
+            assert_eq!(page.encode(&wide("a\u{1e9}"), 9), b"a?");
+        }
+        assert!(Ansi::load(1252, || None).is_none());
     }
 
     #[test]

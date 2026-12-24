@@ -33,6 +33,7 @@ const INSERT_MENU_ITEM: u32 = 1;
 const CHECK_MENU_RADIO_ITEM: u32 = 2;
 const GET_MENU_DEFAULT_ITEM: u32 = 3;
 const GET_MENU_ITEM_ID: u32 = 4;
+const GET_MENU_ITEM_INFO_A: u32 = 5;
 const GET_MENU_ITEM_INFO_W: u32 = 6;
 const GET_MENU_STATE: u32 = 7;
 const GET_SUB_MENU: u32 = 8;
@@ -265,9 +266,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         })
     }
 
-    /// GetMenuItemInfoW 填回去（文档「GetMenuItemInfoW」「MENUITEMINFOW」）：照 fMask 填；要字的，dwTypeData 没给只答 cch（字数），
-    /// 给了抄 cch−1 个字加 0、cch 改成字数；没有字的 cch 是 0（`menu_info_separator`）
-    fn write_item_info(&self, at: u64, item: &Item) -> bool {
+    /// GetMenuItemInfoW、GetMenuItemInfoA（`ansi`，字换成代码页的字节）填回去（文档「GetMenuItemInfoW」「MENUITEMINFOW」）：照 fMask 填。
+    /// 要字的，dwTypeData 没给或者 cch 是 0：只答 cch 是整个字多长，dwTypeData 改成 0；给了：抄 cch−1 个加 0，cch 改成抄了几个
+    /// （`menua_*`）。旧的 MIIM_TYPE 只在类型是字的时候要字（[`Item::old_type`]、`menua_line_type`、`menua_wide_drawn_type`）
+    fn write_item_info(&self, at: u64, item: &Item, ansi: bool) -> bool {
         let mut b = [0u8; ITEM_INFO_SIZE];
         if !self.memory.read(at, &mut b) {
             return false;
@@ -306,21 +308,32 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             None
         };
         if let Some(value) = instead {
+            let text = item.text.as_deref().unwrap_or(&[]);
+            let count = if ansi { self.ansi_bytes(text, usize::MAX).len() } else { text.len() };
             put(&mut b, 56, &value.to_le_bytes());
-            put(&mut b, 64, &(item.text.as_ref().map_or(0, Vec::len) as u32).to_le_bytes());
+            put(&mut b, 64, &(count as u32).to_le_bytes());
         } else if mask & (menu::MIIM_STRING | menu::MIIM_TYPE) != 0 {
             let room = u32_at(&b, 64) as usize;
             let to = u64_at(&b, 56);
             let text = item.text.as_deref().unwrap_or(&[]);
-            if to != 0 && room > 0 {
-                let n = text.len().min(room - 1);
-                let mut bytes: Vec<u8> = text[..n].iter().flat_map(|c| c.to_le_bytes()).collect();
-                bytes.extend([0, 0]);
+            let most = if to != 0 && room > 0 { room - 1 } else { usize::MAX };
+            let (mut bytes, count) = if ansi {
+                let bytes = self.ansi_bytes(text, most);
+                let count = bytes.len();
+                (bytes, count)
+            } else {
+                let count = text.len().min(most);
+                (text[..count].iter().flat_map(|c| c.to_le_bytes()).collect(), count)
+            };
+            if most == usize::MAX {
+                put(&mut b, 56, &[0; 8]);
+            } else {
+                bytes.extend_from_slice(if ansi { &[0] } else { &[0, 0] });
                 if !self.memory.write(to, &bytes) {
                     return false;
                 }
             }
-            put(&mut b, 64, &(text.len() as u32).to_le_bytes());
+            put(&mut b, 64, &(count as u32).to_le_bytes());
         }
         self.memory.write(at, &b)
     }
@@ -349,8 +362,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             // 带子菜单的、没有的都答 -1（`menu_build`、`menu_build_far`）
             GET_MENU_ITEM_ID => Status(self.icons.item_id(handle, which, flags).unwrap_or(u32::MAX)),
-            GET_MENU_ITEM_INFO_W => match self.icons.item(handle, which, flags) {
-                Some(item) => Status(u32::from(self.write_item_info(info, &item))),
+            // 不是菜单的设 87，别的调用设 1401（`menua_no_menu`、`menua_wide_no_menu`）
+            GET_MENU_ITEM_INFO_A | GET_MENU_ITEM_INFO_W => match self.icons.item(handle, which, flags) {
+                Some(item) => Status(u32::from(self.write_item_info(info, &item, method == GET_MENU_ITEM_INFO_A))),
+                None if !self.icons.is_menu(handle) => {
+                    self.set_last_error(ERROR_INVALID_PARAMETER);
+                    Status(0)
+                }
                 None => self.missing_item(handle),
             },
             // 借来的 user32 把 last 放在 cch（64）、check 放在 fMask（4）里带过来

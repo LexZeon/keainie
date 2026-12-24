@@ -443,6 +443,8 @@ static void where(const char *name)
 #include "w_marlett.h"
 #include "w_nofont.h"
 #include "w_through.h"
+#include "w_menua.h"
+#include "w_ansiwin.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -662,6 +664,8 @@ second_half:
     probe_masked();
     probe_nofont();
     probe_through();
+    probe_ansiwin();
+    probe_menua();
     printf("%s\tok\n", first ? "END" : "END_rest");
     return 0;
 }

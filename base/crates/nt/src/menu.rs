@@ -329,6 +329,7 @@ impl Item {
 
     /// 照 fMask 设（文档「MENUITEMINFOW」）。MIIM_TYPE 是旧的写法：类型连字一起设，类型是位图、自画、分隔线的不带字
     fn apply(&mut self, c: &Change) {
+        let was_line = self.kind & MFT_SEPARATOR != 0;
         if c.mask & MIIM_TYPE != 0 {
             self.kind = c.kind & TYPE_MASK;
             if c.kind & (MFT_BITMAP | MFT_OWNERDRAW | MFT_SEPARATOR) == 0 {
@@ -362,6 +363,13 @@ impl Item {
         // 字设成 NULL 的变成分隔线，变灰（真 Windows 的 `Window/ownmenu_no_text`、`ownmenu_text_to_null`；带图的没问过，不变）
         if c.mask & MIIM_STRING != 0 && c.text.is_none() && self.bitmap == 0 && self.kind & MFT_OWNERDRAW == 0 {
             self.kind |= MFT_SEPARATOR;
+            self.state |= MF_GRAYED | MF_DISABLED;
+        }
+        // 没有字的分隔条改不回普通的项；设类型、设状态的时候分隔条总是灰的、按不动的（`Window/menua_to_line`、`menua_line_state`）
+        if was_line && self.text.is_none() && self.kind & (MFT_BITMAP | MFT_OWNERDRAW) == 0 {
+            self.kind |= MFT_SEPARATOR;
+        }
+        if c.mask & (MIIM_TYPE | MIIM_FTYPE | MIIM_STATE) != 0 && self.kind & MFT_SEPARATOR != 0 {
             self.state |= MF_GRAYED | MF_DISABLED;
         }
     }
@@ -913,6 +921,22 @@ mod tests {
         assert_eq!(icons.item(m, 2, BY_POS).unwrap().old_type(), (0, Some(0)));
     }
 
+    /// 真 Windows 的 `Window/menua_line_state`、`menua_to_line`
+    #[test]
+    fn lines_stay_grey() {
+        let mut item = Item::default();
+        let set = |item: &mut Item, mask, kind, state| {
+            item.apply(&Change { mask, kind, state, ..Change::default() });
+            (item.kind, item.state)
+        };
+        assert_eq!(set(&mut item, MIIM_FTYPE | MIIM_STATE, MFT_SEPARATOR, MF_CHECKED), (MFT_SEPARATOR, 0xb));
+        assert_eq!(set(&mut item, MIIM_STATE, 0, 0), (MFT_SEPARATOR, 3));
+        assert_eq!(set(&mut item, MIIM_FTYPE, 0, 0), (MFT_SEPARATOR, 3), "没有字的改不回来");
+        item.text = Some(vec![45]);
+        assert_eq!(set(&mut item, MIIM_FTYPE | MIIM_STATE, 0, 0), (0, 0));
+        assert_eq!(set(&mut item, MIIM_FTYPE, MFT_SEPARATOR, 0), (MFT_SEPARATOR, 3));
+    }
+
     /// 真 Windows 的 `Window/bits_radio_*`（CheckMenuRadioItem）
     #[test]
     fn one_of_a_group_has_the_dot() {
@@ -948,9 +972,9 @@ mod tests {
         let m = build(&[(1, 8), (2, 8)]);
         assert!(t.insert(m, END, BY_POS, &line));
         assert_eq!(t.check_radio(m, 0, 99, 1, BY_POS), Some(true));
-        assert_eq!(look(m), [(0, 0), (0x200, 8), (MFT_SEPARATOR, 0)]);
+        assert_eq!(look(m), [(0, 0), (0x200, 8), (MFT_SEPARATOR, 3)]);
         assert_eq!(t.check_radio(m, 0, 99, 2, BY_POS), Some(false));
-        assert_eq!(look(m), [(0, 0), (0x200, 0), (MFT_SEPARATOR, 0)]);
+        assert_eq!(look(m), [(0, 0), (0x200, 0), (MFT_SEPARATOR, 3)]);
         let inside = build(&[(301, 0), (302, 0)]);
         let sub = Change { mask: MIIM_SUBMENU, sub: inside, ..Change::default() };
         assert!(t.insert(m, END, BY_POS, &sub));

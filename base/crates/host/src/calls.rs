@@ -230,11 +230,6 @@ thread_local! {
     static AFTER_CALL: std::cell::Cell<AfterCall> = const { std::cell::Cell::new(NOTHING_AFTER) };
 }
 
-/// UTF-16 换成 ANSI 字节：代码页还没做（ADR 0286），ASCII 照原样，别的是「?」
-fn ansi_bytes(text: &[u16]) -> Vec<u8> {
-    text.iter().map(|&c| if c < 0x80 { c as u8 } else { b'?' }).collect()
-}
-
 /// 答一个 64 位的值（ADR 0280）：低 32 位照常放进 [`Status`]，高 32 位留给 `thread` 回 Windows 那一侧时拼进 rax
 fn wide(value: u64) -> Status {
     AFTER_CALL.set(AfterCall { high: (value >> 32) as u32, ..AFTER_CALL.get() });
@@ -328,6 +323,8 @@ pub struct Calls<H: Host, P> {
     pub(crate) unix_libraries: crate::unix_libraries::Libraries,
     /// NLS 表的文件在哪个文件夹（ADR 0166），由启动程序告诉这里（[`Calls::set_nls_folder`]）
     nls: std::sync::OnceLock<std::path::PathBuf>,
+    /// 程序的 ANSI 代码页（[`Calls::ansi`]）
+    ansi_page: std::sync::OnceLock<Option<crate::nls::Ansi>>,
     /// 怎么开一条线程（ADR 0194），由启动程序装上（[`Calls::set_spawn`]）
     spawn: std::sync::OnceLock<Spawn>,
     /// 怎么开子进程（ADR 0211），由启动程序装上（[`Calls::set_process_spawn`]）
@@ -632,6 +629,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             reserved_peak: AtomicU64::new(0),
             unix_libraries: crate::unix_libraries::Libraries::default(),
             nls: std::sync::OnceLock::new(),
+            ansi_page: std::sync::OnceLock::new(),
             spawn: std::sync::OnceLock::new(),
             processes: std::sync::OnceLock::new(),
             elsewhere: std::sync::OnceLock::new(),
@@ -3688,11 +3686,46 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.put_atom_name(&name.name, a.get(1), room)
     }
 
-    /// 程序内存里以 0 结尾的一串 UTF-16，最多 `most` 个字（不含结尾）。读不到、太长答 None
-    /// 程序内存里以 0 结尾的 ANSI 字串，最多 `most` 个字节，换成 UTF-16。代码页还没做（ADR 0286）：ASCII 照原样，
-    /// 别的字节照 Latin-1，第一次碰到说一声
+    /// 程序的 ANSI 代码页（文档「GetACP」）：PEB 的 AnsiCodePageData（Wine 的 winternl.h）指着 ntdll 挑好的那张表，第 1 个字是代码页；
+    /// 照它读同一个文件。ntdll 还没挑好、文件读不了答 None
+    fn ansi(&self) -> Option<&crate::nls::Ansi> {
+        const ANSI_CODE_PAGE_DATA: u64 = 0xa0;
+        if let Some(page) = self.ansi_page.get() {
+            return page.as_ref();
+        }
+        let table = self.memory.read_i64(self.peb.load(Ordering::Relaxed) + ANSI_CODE_PAGE_DATA)? as u64;
+        let mut id = [0u8; 2];
+        if table == 0 || !self.memory.read(table + 2, &mut id) {
+            return None;
+        }
+        let id = u32::from(u16::from_le_bytes(id));
+        self.ansi_page
+            .get_or_init(|| {
+                let page = crate::nls::Ansi::load(id, || {
+                    std::fs::read(self.nls.get()?.join(crate::nls::file_name(11, id).ok()?)).ok()
+                });
+                if page.is_none() {
+                    self.not_done("ANSI 字串", id, Some("代码页的表读不了，非 ASCII 的字当「?」"));
+                }
+                page
+            })
+            .as_ref()
+    }
+
+    /// UTF-16 换成 ANSI 字节，最多 `room` 个（不放半个字）
+    fn ansi_bytes(&self, text: &[u16], room: usize) -> Vec<u8> {
+        if text.iter().all(|&c| c < 0x80) {
+            return text.iter().take(room).map(|&c| c as u8).collect();
+        }
+        match self.ansi() {
+            Some(page) => page.encode(text, room),
+            None => text.iter().take(room).map(|&c| if c < 0x80 { c as u8 } else { b'?' }).collect(),
+        }
+    }
+
+    /// 程序内存里以 0 结尾的 ANSI 字串，最多 `most` 个字节，换成 UTF-16。读不到答 None
     fn ansi_z(&self, at: u64, most: usize) -> Option<Vec<u16>> {
-        let mut out = Vec::new();
+        let mut bytes = Vec::new();
         let mut byte = [0u8; 1];
         for i in 0..most as u64 {
             if !self.memory.read(at + i, &mut byte) {
@@ -3701,14 +3734,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if byte[0] == 0 {
                 break;
             }
-            if byte[0] >= 0x80 {
-                self.not_done("ANSI 字串", 0, Some("代码页（非 ASCII 的字节先照 Latin-1）"));
-            }
-            out.push(u16::from(byte[0]));
+            bytes.push(byte[0]);
         }
-        Some(out)
+        if bytes.is_ascii() {
+            return Some(bytes.iter().map(|&b| u16::from(b)).collect());
+        }
+        Some(match self.ansi() {
+            Some(page) => page.decode(&bytes),
+            None => bytes.iter().map(|&b| u16::from(if b < 0x80 { b } else { b'?' })).collect(),
+        })
     }
 
+    /// 程序内存里以 0 结尾的一串 UTF-16，最多 `most` 个字（不含结尾）。读不到、太长答 None
     fn wide_z(&self, at: u64, most: usize) -> Option<Vec<u16>> {
         let mut text = Vec::new();
         let mut at = at;
@@ -5478,8 +5515,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             // 文档「WM_GETTEXTLENGTH」：字有几个（A 版的是几个字节）
             WM_GETTEXTLENGTH => {
-                self.windows.with(hwnd, |w| if ansi { ansi_bytes(&w.text).len() } else { w.text.len() }).unwrap_or(0)
-                    as i64
+                let text = self.windows.with(hwnd, |w| w.text.clone()).unwrap_or_default();
+                (if ansi { self.ansi_bytes(&text, usize::MAX).len() } else { text.len() }) as i64
             }
             // 文档「WM_GETTEXT」：wParam 是放得下几个（连最后的 0），放不下的截断；答放了几个，不算 0；wParam 是 0 的什么也不放、答 0
             WM_GETTEXT => {
@@ -5489,8 +5526,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     return 0;
                 }
                 let (mut bytes, count) = if ansi {
-                    let mut out = ansi_bytes(&text);
-                    out.truncate(room - 1);
+                    let out = self.ansi_bytes(&text, room - 1);
                     let count = out.len();
                     (out, count)
                 } else {
@@ -5508,6 +5544,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 if lparam != 0 && self.memory.read(lparam, &mut bytes) {
                     let name = CreateStruct::from_bytes(&bytes).map_or(0, |cs| cs.name);
                     if name >= 0x10000 {
+                        // A 版的窗口过程收到的是 CREATESTRUCTA，名字是代码页的字节
                         let text = if ansi { self.ansi_z(name, 0x7fff) } else { self.wide_z(name, 0x7fff) };
                         if let Some(text) = text {
                             self.windows.with(hwnd, |w| w.text = text);
