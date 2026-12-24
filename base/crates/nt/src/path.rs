@@ -59,6 +59,15 @@ impl Figure {
     }
 }
 
+/// 描边走的一段（见 [`Figure::edges`]）
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Edge {
+    pub from: Point,
+    pub to: Point,
+    pub start: Point,
+    pub end: Point,
+}
+
 /// 四个边在哪（28.4）
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Bounds {
@@ -137,6 +146,23 @@ pub struct Path {
 impl Path {
     pub fn is_empty(&self) -> bool {
         self.figures.is_empty()
+    }
+
+    /// 每一点（控制点也是）照 `f` 换过去：世界变换转过的形状，在逻辑坐标里算好再整条换到设备坐标
+    pub fn mapped(&self, f: impl Fn(Point) -> Point) -> Path {
+        let figures = self.figures.iter().map(|figure| Figure {
+            start: f(figure.start),
+            segments: figure
+                .segments
+                .iter()
+                .map(|segment| match *segment {
+                    Segment::Line(p) => Segment::Line(f(p)),
+                    Segment::Curve(a, b, p) => Segment::Curve(f(a), f(b), f(p)),
+                })
+                .collect(),
+            closed: figure.closed,
+        });
+        Path { figures: figures.collect(), open: self.open }
     }
 
     /// 挪了当前位置：下一段另起一个图形
@@ -337,6 +363,46 @@ impl Path {
 }
 
 impl Figure {
+    /// 描边走的一段段：（从哪, 到哪, 起头往哪走, 末尾往哪走）。曲线压平以后头一段起、末尾照曲线的切线
+    /// （真 Windows 加宽椭圆时就这样，`widen/answers.txt` 的 well），别的照这一段自己；长度是零的不要；合上的末尾回到起点
+    pub fn edges(&self) -> Vec<Edge> {
+        let way = |a: Point, b: Point| (b.0 - a.0, b.1 - a.1);
+        let mut out: Vec<Edge> = Vec::new();
+        let mut from = self.start;
+        for segment in &self.segments {
+            let first = out.len();
+            match *segment {
+                Segment::Line(to) => out.push(Edge { from, to, start: way(from, to), end: way(from, to) }),
+                Segment::Curve(a, b, to) => {
+                    let mut points = vec![from];
+                    flatten([from, a, b, to], &mut points);
+                    out.extend(points.windows(2).map(|p| {
+                        let d = way(p[0], p[1]);
+                        Edge { from: p[0], to: p[1], start: d, end: d }
+                    }));
+                    let tangent = |tries: [(Point, Point); 3]| {
+                        tries.iter().map(|(p, q)| way(*p, *q)).find(|d| *d != (0.0, 0.0)).unwrap_or_default()
+                    };
+                    let (start, end) =
+                        (tangent([(from, a), (from, b), (from, to)]), tangent([(b, to), (a, to), (from, to)]));
+                    let last = out.len();
+                    if let [only] = &mut out[first..last] {
+                        (only.start, only.end) = (start, end);
+                    } else if let [head, .., tail] = &mut out[first..last] {
+                        (head.start, head.end, tail.start, tail.end) = (start, start, end, end);
+                    }
+                }
+            }
+            from = segment.end();
+        }
+        if self.closed {
+            let d = way(from, self.start);
+            out.push(Edge { from, to: self.start, start: d, end: d });
+        }
+        out.retain(|e| e.from != e.to);
+        out
+    }
+
     /// 压平了的点，从起点起；合上的不重复起点
     pub fn flat(&self) -> Vec<Point> {
         let mut out = vec![self.start];

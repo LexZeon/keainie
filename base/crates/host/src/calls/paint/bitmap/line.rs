@@ -6,6 +6,9 @@
 //! 当前位置在 DC 属性里（gdi32 的 GetCurrentPositionEx 直接读），虚线走到第几点记在底座的 DC 里。
 
 use base_nt::line::{self as pen_line, Pen, Plot};
+use base_nt::path::{Path, PIXEL};
+use base_nt::region::Region;
+use base_nt::widen::Tip;
 
 use super::*;
 
@@ -30,6 +33,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// DC 选着的笔；DC 笔（库存 19 号）的颜色在 DC 属性里（SetDCPenColor）。认不得的答 None
     pub(super) fn pen_of(&self, dc: &Dc) -> Option<Pen> {
         const DC_PEN: u32 = 19;
+        // 笔宽是逻辑单位，跟着放大（文档「CreatePen」）；宽 0 的、ExtCreatePen 的化妆笔永远 1 个像素
+        let scaled = |width: i32| match dc.map {
+            Some(_) if width > 0 => base_nt::xform::round(f64::from(width) * dc.scale().0).max(1),
+            _ => width,
+        };
         let gdi = self.gdi.lock().unwrap_or_else(PoisonError::into_inner);
         let table = gdi.as_ref()?;
         let is_dc_pen = dc.pen & 0xffff == Self::stock_handle(table, DC_PEN) & 0xffff;
@@ -38,12 +46,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         match found? {
             GdiObject::Pen { style, width, color } => {
                 let color = if is_dc_pen { self.attr_color(dc, crate::wine::dc_attr::PEN_COLOR) } else { color };
-                Some(Pen::new(style, width, pixel(color)))
+                Some(Pen::new(style, scaled(width), pixel(color)))
             }
             // ExtCreatePen 的（ADR 0289）：画刷只用颜色（阴影线、图案的画刷先当实心的）
             GdiObject::ExtPen(e) => Some(Pen {
                 style: e.style,
-                width: e.width as i32,
+                width: if e.style & base_nt::gdi::PS_TYPE_MASK == base_nt::gdi::PS_GEOMETRIC {
+                    scaled(e.width as i32)
+                } else {
+                    e.width as i32
+                },
                 pixel: pixel(e.color),
                 user: e.entries,
                 user_count: e.count as usize,
@@ -53,7 +65,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// DC 属性里的一个 u16（二元光栅操作、背景模式，gdi32 自己写）
-    pub(super) fn attr_word(&self, dc: &Dc, at: usize) -> u32 {
+    pub(in crate::calls::paint) fn attr_word(&self, dc: &Dc, at: usize) -> u32 {
         let mut b = [0u8; 2];
         if self.memory.read(dc.attr + at as u64, &mut b) {
             u32::from(u16::from_le_bytes(b))
@@ -96,6 +108,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// （二元光栅操作照 DC 的），再画上去：程序内存的 DIB 只读写那几段。一点也看不见、画不了的 DC 也调 `f`（虚线的节拍照样要走）
     pub(super) fn stroke(&self, dc: &Dc, bounds: Rect, f: impl FnOnce(&mut Plot)) {
         let rop = pen_line::ternary_of(self.attr_word(dc, crate::wine::dc_attr::ROP_MODE)).unwrap_or(0xf0);
+        // 两头的点都算画过（`reach_of` 往外多放了一个像素）
+        let drawn = Rect {
+            left: bounds.left.saturating_add(1),
+            top: bounds.top.saturating_add(1),
+            right: bounds.right.saturating_sub(1),
+            bottom: bounds.bottom.saturating_sub(1),
+        };
+        self.note_drawn(dc, offset(&drawn, dc.shift.0, dc.shift.1));
         self.plot_on(dc, bounds, rop, f);
     }
 
@@ -177,15 +197,33 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 粗笔、两头不是圆的几何笔画一条折线：整条一起画，拐角只画一次
-    pub(super) fn draw_wide(&self, dc: &Dc, points: &[(i32, i32)], pen: &Pen) {
-        self.stroke(dc, Self::reach_of(points, pen.thickness()), |plot| {
-            if pen.geometric() {
-                pen_line::geometric(plot, points, pen);
-            } else {
-                pen_line::wide(plot, points, pen);
-            }
-        });
+    /// 折线、多边形的点在设备坐标哪里（28.4）：GM_COMPATIBLE 的先取整到像素（`Window/sh_map_half` 的 line、poly）
+    pub(super) fn corners_on(&self, dc: &Dc, points: &[(i32, i32)]) -> Vec<base_nt::path::Point> {
+        let whole = !self.is_advanced(dc);
+        let at = |&p: &(i32, i32)| match dc.device_pixel(p) {
+            (x, y) if whole => (f64::from(x) * PIXEL, f64::from(y) * PIXEL),
+            _ => dc.device_fixed(p),
+        };
+        points.iter().map(at).collect()
+    }
+
+    /// 粗笔、两头不是圆的几何笔描一条路（设备坐标，28.4）：整条加宽成轮廓一起填，叠着的地方只画一次
+    pub(super) fn draw_wide(&self, dc: &Dc, path: &Path, pen: &Pen) {
+        let limit = f32::from_bits(self.attr_color(dc, crate::wine::dc_attr::MITER_LIMIT));
+        let tip = Tip::of(pen, f64::from(limit));
+        let mut outline = Vec::new();
+        path.figures.iter().for_each(|figure| tip.stroke(figure, &mut outline));
+        let rows = self.pixels_of(dc).map_or((0, 0), |(_, (_, y), on)| (on.top - y, on.bottom - y));
+        let region = Region::outline(&outline, true, rows);
+        // `stroke` 把给的框往里收 1 个像素当成画过的
+        let b = region.bounds();
+        let around = Rect {
+            left: b.left.saturating_sub(1),
+            top: b.top.saturating_sub(1),
+            right: b.right.saturating_add(1),
+            bottom: b.bottom.saturating_add(1),
+        };
+        self.stroke(dc, around, |plot| region.rects().iter().for_each(|r| plot.fill(*r, pen.pixel)));
     }
 
     /// 照 DC 的笔画一条路 `points`（细笔一段段画、虚线接着走；粗笔整条一起画，拐角只画一次），虚线节拍记回 DC
@@ -194,8 +232,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if pen.is_null() || points.len() < 2 {
             return;
         }
+        if dc.map.is_some() {
+            let mut path = Path::default();
+            path.lines(&self.corners_on(dc, points), false);
+            self.paint_path(dc, &path, false, true);
+            return;
+        }
         if pen.is_wide() {
-            self.draw_wide(dc, points, &pen);
+            let mut path = Path::default();
+            let fixed = |&(x, y): &(i32, i32)| (f64::from(x) * PIXEL, f64::from(y) * PIXEL);
+            path.lines(&points.iter().map(fixed).collect::<Vec<_>>(), false);
+            self.draw_wide(dc, &path, &pen);
             return;
         }
         let back = self.back_of(dc);
@@ -404,6 +451,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(1);
         }
         let pen = self.pen_of(&dc);
+        if dc.turned() {
+            let mut path = Path::default();
+            path.lines(&dc.device_corners(r), true);
+            self.paint_path(&dc, &path, true, true);
+            return Status(1);
+        }
+        let more = i32::from(self.is_advanced(&dc));
+        let (dc, r) = if dc.map.is_some() { (dc.flat(), dc.device_rect(r)) } else { (dc, r) };
+        let r = Rect { right: r.right.saturating_add(more), bottom: r.bottom.saturating_add(more), ..r };
         let back = self.back_of(&dc);
         let inside = pen_line::rectangle_inside(r, pen.as_ref());
         if let Some(brush) = self.inside_of(dc.brush, &dc).filter(|_| !is_empty(&inside)) {

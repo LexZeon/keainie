@@ -63,7 +63,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if is_empty(&visible) {
             return;
         }
-        let axis = |from: i32, to: i32| Axis { from, to, flip: false };
+        let axis = |from: i32, to: i32| Axis { from, to, flip: false, middle: true };
         let (x, y) = (axis(size.0, place.width()), axis(size.1, place.height()));
         let mut pixels = Vec::new();
         let part = offset(&visible, -place.left, -place.top);
@@ -72,11 +72,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// `r`（目标像素坐标）每一点用 `f(给的, 原来的)` 换掉，裁剪照算，窗口的上屏
-    fn put_block(&self, dst: &Dc, target: Target, r: Rect, pixels: &[u32], f: impl Fn(u32, u32) -> u32) {
+    pub(super) fn put_block(&self, dst: &Dc, target: Target, r: Rect, pixels: &[u32], f: impl Fn(u32, u32) -> u32) {
         let w = r.width().max(0) as usize;
         if w == 0 || pixels.len() < w * r.height().max(0) as usize {
             return;
         }
+        self.note_pixels(dst, r);
         self.edit_clipped(dst, target, r, |surface, at| {
             let stride = surface.width as usize;
             for (n, line) in pixels.chunks_exact(w).enumerate() {
@@ -94,6 +95,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// 两边只有一边是从右往左的、又没说位图不翻：图左右翻过来画（`Window/sc_rtl_0` 的 alpha；TransparentBlt 从来不翻）
+    fn turns_bitmaps(&self, dst: &Dc, src: &Dc) -> bool {
+        dst.mirrored != src.mirrored && !self.keeps_bitmaps(dst) && !self.keeps_bitmaps(src)
+    }
+
+    /// 逻辑坐标的矩形换成设备坐标，答坐标已经是设备坐标的 DC；转过的答 None
+    fn flatten(dc: &Dc, r: &mut Rect) -> Option<Dc> {
+        if dc.map.is_none() {
+            return Some(*dc);
+        }
+        if dc.turned() {
+            return None;
+        }
+        *r = dc.device_rect(*r);
+        Some(dc.flat())
+    }
+
     /// 参数从第 `i` 个起的左、上、宽、高
     fn block(a: &Arguments, i: usize) -> Rect {
         let at = |k: usize| a.get(i + k) as u32 as i32;
@@ -109,7 +127,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         const AC_SRC_ALPHA: u8 = 1;
         let (Some(dst), Some(src)) = (self.find_dc(a.get(0)), self.find_dc(a.get(5))) else { return Status(0) };
         let [operation, _, constant, format] = (a.get(10) as u32).to_le_bytes();
-        let (to, r) = (Self::block(a, 1), Self::block(a, 6));
+        let (mut to, mut r) = (Self::block(a, 1), Self::block(a, 6));
         let negative = [to.width(), to.height(), r.width(), r.height()].iter().any(|&v| v < 0);
         if operation != AC_SRC_OVER || format > AC_SRC_ALPHA || negative {
             return self.refuse(ERROR_INVALID_PARAMETER);
@@ -118,6 +136,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(1);
         }
         let per_pixel = format == AC_SRC_ALPHA;
+        let turned = self.turns_bitmaps(&dst, &src);
+        // 不翻的往左 1 个像素（`Window/sc_rtl_1` 的 alpha；transparent 不挪）
+        let back = if turned || src.mirrored { 0 } else { -dst.edge() };
+        let (Some(dst), Some(src)) = (Self::flatten(&dst, &mut to), Self::flatten(&src, &mut r)) else {
+            self.not_done("NtGdiAlphaBlend", 0, Some("坐标转过的 DC"));
+            return Status(0);
+        };
+        to = offset(&to, back, 0);
         let Some((target, (dx, dy), bounds)) = self.pixels_of(&dst) else { return Status(1) };
         let Some(from) = self.source_pixels_of(&src) else { return Status(1) };
         let place = offset(&to, dx, dy);
@@ -125,9 +151,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if same || per_pixel && !self.has_alpha(&from.0) {
             return self.refuse(ERROR_INVALID_PARAMETER);
         }
-        let Some(source) = self.source_block(&from, r) else {
+        let Some(mut source) = self.source_block(&from, r) else {
             return self.refuse(ERROR_INVALID_PARAMETER);
         };
+        if turned {
+            source.chunks_exact_mut(r.width() as usize).for_each(<[u32]>::reverse);
+        }
         self.blend_block(&dst, target, bounds, place, (r.width(), r.height()), &source, |s, d| {
             mix::over(s, d, constant, per_pixel)
         });
@@ -140,10 +169,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 照文档「BitBlt」换成 DC 的文字颜色、背景颜色（`Window/ro_mono`）
     pub(crate) fn transparent_blt(&self, a: &Arguments) -> Status {
         let (Some(dst), Some(src)) = (self.find_dc(a.get(0)), self.find_dc(a.get(5))) else { return Status(0) };
-        let (to, r, key) = (Self::block(a, 1), Self::block(a, 6), pixel(a.get(10) as u32));
+        let (mut to, mut r, key) = (Self::block(a, 1), Self::block(a, 6), pixel(a.get(10) as u32));
         if is_empty(&to) || is_empty(&r) {
             return Status(0);
         }
+        let (Some(dst), Some(src)) = (Self::flatten(&dst, &mut to), Self::flatten(&src, &mut r)) else {
+            self.not_done("NtGdiTransparentBlt", 0, Some("坐标转过的 DC"));
+            return Status(0);
+        };
         let Some((target, (dx, dy), bounds)) = self.pixels_of(&dst) else { return Status(1) };
         let Some(from) = self.source_pixels_of(&src) else { return Status(1) };
         let Some(mut source) = self.source_block(&from, r) else {
@@ -203,6 +236,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if w == 0 || h == 0 {
             return Status(1);
         }
+        if dst.map.is_some() {
+            self.not_done("NtGdiMaskBlt", 0, Some("放大、翻过来的坐标"));
+            return Status(0);
+        }
         let mask = match self.mask_bits(a.get(8) as u32, at(9), at(10), w, h) {
             Ok(mask) => mask,
             Err(code) => return self.refuse(code),
@@ -256,8 +293,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 左下角是那三个点的平行四边形里；给了掩码的只画是 1 的
     pub(crate) fn plg_blt(&self, a: &Arguments) -> Status {
         let (Some(dst), Some(src)) = (self.find_dc(a.get(0)), self.find_dc(a.get(2))) else { return Status(0) };
-        let Some(points) = self.read_points(a.get(1), 3) else { return Status(0) };
-        let r = Self::block(a, 3);
+        let Some(mut points) = self.read_points(a.get(1), 3) else { return Status(0) };
+        points.iter_mut().for_each(|p| *p = dst.device_pixel(*p));
+        let (dst, mut r) = (dst.flat(), Self::block(a, 3));
+        let Some(src) = Self::flatten(&src, &mut r) else { return Status(0) };
         let at = |i: usize| a.get(i) as u32 as i32;
         if is_empty(&r) {
             return Status(1);
@@ -322,11 +361,33 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.memory.read(a.get(1), &mut raw) || !self.memory.read(a.get(3), &mut picks) {
             return Status(0);
         }
-        let vertices: Vec<Vertex> = raw.as_chunks::<{ Vertex::SIZE }>().0.iter().map(Vertex::read).collect();
+        let mut vertices: Vec<Vertex> = raw.as_chunks::<{ Vertex::SIZE }>().0.iter().map(Vertex::read).collect();
         let picks: Vec<usize> = picks.as_chunks::<4>().0.iter().map(|b| u32::from_le_bytes(*b) as usize).collect();
         if picks.iter().any(|&i| i >= vertices.len()) {
             return Status(0);
         }
+        // 转过的矩形照两个三角形画
+        let (mode, picks, each) = if mode != TRIANGLE && dc.turned() {
+            let mut triangles = Vec::with_capacity(picks.len() * 3);
+            for &[from, to] in picks.as_chunks::<2>().0 {
+                let (a, b) = (vertices[from], vertices[to]);
+                let across = mode == RECT_H;
+                let right = Vertex { at: (b.at.0, a.at.1), ..if across { b } else { a } };
+                let left = Vertex { at: (a.at.0, b.at.1), ..if across { a } else { b } };
+                let from = vertices.len();
+                vertices.extend([a, right, left, b]);
+                triangles.extend([from, from + 1, from + 2, from + 1, from + 3, from + 2]);
+            }
+            (TRIANGLE, triangles, 3)
+        } else {
+            (mode, picks, each)
+        };
+        let edge = if mode == TRIANGLE { 0 } else { dc.edge() };
+        for v in &mut vertices {
+            let (x, y) = dc.device_pixel(v.at);
+            v.at = (x.saturating_add(edge), y);
+        }
+        let dc = dc.flat();
         let Some((target, (dx, dy), bounds)) = self.pixels_of(&dc) else { return Status(1) };
         // 几块画完再一起上屏
         let quiet = Dc { painting: true, ..dc };
@@ -401,7 +462,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         const FLOODFILLBORDER: u32 = 0;
         const FLOODFILLSURFACE: u32 = 1;
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
-        let (x, y) = (a.get(1) as u32 as i32, a.get(2) as u32 as i32);
+        let ((x, y), dc) = (dc.device_pixel((a.get(1) as u32 as i32, a.get(2) as u32 as i32)), dc.flat());
         let (color, kind) = (pixel(a.get(3) as u32), a.get(4) as u32);
         if kind != FLOODFILLBORDER && kind != FLOODFILLSURFACE {
             return Status(0);

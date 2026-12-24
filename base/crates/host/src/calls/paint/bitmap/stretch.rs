@@ -162,6 +162,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if is_empty(&visible) {
             return;
         }
+        self.note_pixels(dst, visible);
         let part = offset(&visible, -place.left, -place.top);
         let (brush, from) = self.pattern_for(dst, rop, &visible);
         let same = x.from == x.to && y.from == y.to && !x.flip && !y.flip && visible == place;
@@ -194,16 +195,132 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         } else {
             None
         };
-        let (w_src, h_src) = if src.is_some() { (at(8), at(9)) } else { (at(3), at(4)) };
+        if dst.map.is_some() || src.is_some_and(|s| s.map.is_some()) {
+            let from = src.map(|s| (s, [at(6), at(7), at(8), at(9)]));
+            return self.stretch_mapped(&dst, [at(1), at(2), at(3), at(4)], from, a.get(10) as u32);
+        }
+        let given = [at(1), at(2), at(3), at(4)];
+        self.stretch_block(&dst, given, src.map(|s| (s, [at(6), at(7), at(8), at(9)])), rop)
+    }
+
+    /// 有一边的坐标不只是挪了整数个像素的 BitBlt、StretchBlt：两边都先换成设备坐标的一块（宽高带正负，翻过来的画出来也翻过来）
+    /// 再缩放；目标转过的画进平行四边形（[`base_nt::blend::skewed`]），来源转过的答 0（文档「BitBlt」「StretchBlt」）
+    pub(super) fn stretch_mapped(&self, dst: &Dc, to: [i32; 4], src: Option<(Dc, [i32; 4])>, rop: u32) -> Status {
+        /// 文档「BitBlt」：从右往左的 DC 里位图不翻
+        const NOMIRRORBITMAP: u32 = 0x8000_0000;
+        let keep =
+            rop & NOMIRRORBITMAP != 0 || self.keeps_bitmaps(dst) || src.is_some_and(|(dc, _)| self.keeps_bitmaps(&dc));
+        let rop = (rop >> 16) as u8;
+        let edge = src.map_or(0, |(dc, _)| dc.edge());
+        let src = match src {
+            Some((dc, from)) => match dc.device_block(from) {
+                Some(from) => Some((dc.flat(), from)),
+                None => return Status(0),
+            },
+            None => None,
+        };
+        if let Some(mut to) = dst.device_block(to) {
+            // 两边都翻过来的等于没翻，从右往左的各往右一个像素（见 `Dc::edge`）；只有一边翻的 `normalize` 已经加了
+            // 不翻的往左退一整块、照原样画（`Window/sc_rtl_0` 的 keep、`sc_rtl_1` 的 blt）
+            let unmirror = |block: &mut [i32; 4], dc: bool| {
+                if keep && dc && block[2] < 0 {
+                    (block[0], block[2]) = (block[0] + block[2], -block[2]);
+                }
+            };
+            unmirror(&mut to, dst.mirrored);
+            let src = src.map(|(dc, mut from)| {
+                unmirror(&mut from, edge != 0);
+                if to[2] < 0 && from[2] < 0 {
+                    to[0] += dst.edge();
+                    from[0] += edge;
+                }
+                (dc, from)
+            });
+            return self.stretch_block(&dst.flat(), to, src, rop);
+        }
+        let Some((src, from)) = src else {
+            let brush = if uses_pattern(rop) { self.brush_of(dst.brush, dst) } else { Some(Brush::Color(0)) };
+            let r = Rect { left: to[0], top: to[1], right: to[0] + to[2], bottom: to[1] + to[3] };
+            if let Some(brush) = brush {
+                self.brush_on(dst, r, &brush, rop);
+            }
+            return Status(1);
+        };
+        let Some((from_target, (fx, fy), from_bounds)) = self.source_pixels_of(&src) else { return Status(1) };
+        let r = Rect {
+            left: from[0].min(from[0] + from[2]),
+            top: from[1].min(from[1] + from[3]),
+            right: from[0].max(from[0] + from[2]),
+            bottom: from[1].max(from[1] + from[3]),
+        };
+        let have = intersect(&offset(&r, fx, fy), &from_bounds);
+        if is_empty(&have) {
+            return Status(1);
+        }
+        let mut source = self.read_pixels(from_target, have);
+        let flat = dst.flat();
+        if let Some((target, ..)) = self.pixels_of(&flat) {
+            self.convert_source(dst, &src, &from_target, &target, &mut source);
+        }
+        let place = offset(&have, -fx - r.left, -fy - r.top);
+        self.skew_block(dst, to, (r.width(), r.height()), place, &source, rop);
+        Status(1)
+    }
+
+    /// 转过的目标：来源（一共 `size` 大，`source` 是里面 `have` 那块）画进 `to`（逻辑坐标的左、上、宽、高）换过去的平行四边形里
+    fn skew_block(&self, dst: &Dc, to: [i32; 4], size: (i32, i32), have: Rect, source: &[u32], rop: u8) {
+        let [x, y, w, h] = to;
+        let corners = [(x, y), (x + w, y), (x, y + h)].map(|p| {
+            let (x, y) = dst.device_fixed(p);
+            (x as i32, y as i32)
+        });
+        let flat = dst.flat();
+        let r = Rect { left: x.min(x + w), top: y.min(y + h), right: x.max(x + w), bottom: y.max(y + h) };
+        let whole = dst.device_region(r).bounds();
+        // 平行四边形边上的点归不归它，`skewed` 自己判
+        let whole = Rect { left: whole.left - 1, top: whole.top - 1, right: whole.right + 1, bottom: whole.bottom + 1 };
+        let Some((target, (dx, dy), bounds)) = self.pixels_of(&flat) else { return };
+        let visible = intersect(&offset(&whole, dx, dy), &bounds);
+        if is_empty(&visible) {
+            return;
+        }
+        let old = self.read_pixels(target, visible);
+        let (width, brush) = (visible.width() as usize, self.pattern_for(&flat, rop, &visible));
+        let mut drawn = Vec::with_capacity(old.len());
+        let mut inside = Vec::with_capacity(old.len());
+        for (i, &p) in old.iter().enumerate() {
+            let (x, y) = (visible.left - dx + (i % width) as i32, visible.top - dy + (i / width) as i32);
+            let found = base_nt::blend::skewed(&corners, size, x * 16, y * 16)
+                .filter(|&(u, v)| u >= have.left && v >= have.top && u < have.right && v < have.bottom)
+                .map(|(u, v)| source[((v - have.top) * have.width() + u - have.left) as usize]);
+            inside.push(found.is_some());
+            drawn.push(found.unwrap_or(p));
+        }
+        let mut surface =
+            Surface { width: visible.width(), height: visible.height(), pixels: old.clone(), dirty: Rect::default() };
+        surface.brush(surface.bounds(), &drawn, &brush.0, brush.1, rop);
+        for ((new, old), inside) in surface.pixels.iter_mut().zip(&old).zip(inside) {
+            if !inside {
+                *new = *old;
+            }
+        }
+        self.put_block(&flat, target, visible, &surface.pixels, |new, _| new);
+    }
+
+    /// 缩放拷贝：`to` 是目标那块（左、上、宽、高，宽高能是负的），来源是哪个 DC 的哪一块
+    fn stretch_block(&self, dst: &Dc, to: [i32; 4], src: Option<(Dc, [i32; 4])>, rop: u8) -> Status {
+        let from = src.map_or(to, |(_, from)| from);
+        let src = src.map(|(dc, _)| dc);
+        let dst = *dst;
         let (Some((dx, sx, flip_x)), Some((dy, sy, flip_y))) =
-            (fit::normalize(at(1), at(3), at(6), w_src), fit::normalize(at(2), at(4), at(7), h_src))
+            (fit::normalize(to[0], to[2], from[0], from[2]), fit::normalize(to[1], to[3], from[1], from[3]))
         else {
             return Status(1);
         };
         let Some((target, (ox, oy), bounds)) = self.pixels_of(&dst) else { return Status(1) };
         let place = offset(&rect(dx, dy), ox, oy);
         let Some(src) = src else {
-            let one = Axis { from: 1, to: 1, flip: false };
+            let one = Axis { from: 1, to: 1, flip: false, middle: false };
             self.draw_stretched(&dst, target, bounds, place, (one, one), rop, &[]);
             return Status(1);
         };
@@ -221,7 +338,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         ) else {
             return Status(1);
         };
-        let axes = (Axis { from: sx.len, to: dx.len, flip: flip_x }, Axis { from: sy.len, to: dy.len, flip: flip_y });
+        let axis = |from: Span, to: Span, flip| Axis { from: from.len, to: to.len, flip, middle: false };
+        let axes = (axis(sx, dx, flip_x), axis(sy, dy, flip_y));
         SCRATCH.with_borrow_mut(|source| {
             self.read_pixels_into(from, rect(sx, sy), source);
             self.convert_source(&dst, &src, &from, &target, source);
@@ -245,15 +363,39 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let lines = Status(info.height as u32);
         let at = |i: usize| a.get(i) as u32 as i32;
+        let to = [at(1), at(2), at(3), at(4)];
+        let Some(place) = dst.device_block(to) else {
+            // 转过的：来源那块整个读出来画进平行四边形
+            let whole = Rect { left: 0, top: 0, right: info.width, bottom: info.height };
+            let bottom = info.height.saturating_sub(at(6));
+            let r = Rect { left: at(5), top: bottom.saturating_sub(at(8)), right: at(5).saturating_add(at(7)), bottom };
+            let have = intersect(&r, &whole);
+            if !is_empty(&have) && uses_source(rop) {
+                let source = Source { info, decoder, bits, start: 0, lines: info.height as u32 };
+                let mut pixels = Vec::new();
+                self.read_source(&source, have, &mut pixels);
+                self.skew_block(&dst, to, (r.width(), r.height()), offset(&have, -r.left, -r.top), &pixels, rop);
+            } else if !uses_source(rop) {
+                return Status(if self.stretch_mapped(&dst, to, None, a.get(12) as u32) == Status(1) {
+                    lines.0
+                } else {
+                    0
+                });
+            }
+            return lines;
+        };
+        let dst = if dst.map.is_some() { dst.flat() } else { dst };
+        // 没有 `map` 的 `device_block` 已经加了 `shift`，`flat` 掉免得加两遍
+        let dst = Dc { shift: (0, 0), ..dst };
         let (Some((dx, sx, flip_x)), Some((dy, sy, flip_y))) =
-            (fit::normalize(at(1), at(3), at(5), at(7)), fit::normalize(at(2), at(4), at(6), at(8)))
+            (fit::normalize(place[0], place[2], at(5), at(7)), fit::normalize(place[1], place[3], at(6), at(8)))
         else {
             return lines;
         };
         let sy = Span { start: info.height - sy.end(), len: sy.len };
         let Some((target, (ox, oy), bounds)) = self.pixels_of(&dst) else { return lines };
         if !uses_source(rop) {
-            let one = Axis { from: 1, to: 1, flip: false };
+            let one = Axis { from: 1, to: 1, flip: false, middle: false };
             self.draw_stretched(&dst, target, bounds, offset(&rect(dx, dy), ox, oy), (one, one), rop, &[]);
             return lines;
         }
@@ -263,7 +405,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return lines;
         };
         let source = Source { info, decoder, bits, start: 0, lines: info.height as u32 };
-        let axes = (Axis { from: sx.len, to: dx.len, flip: flip_x }, Axis { from: sy.len, to: dy.len, flip: flip_y });
+        let axis = |from: Span, to: Span, flip| Axis { from: from.len, to: to.len, flip, middle: true };
+        let axes = (axis(sx, dx, flip_x), axis(sy, dy, flip_y));
         SCRATCH.with_borrow_mut(|pixels| {
             self.read_source(&source, rect(sx, sy), pixels);
             self.draw_stretched(&dst, target, bounds, offset(&rect(dx, dy), ox, oy), axes, rop, pixels);
@@ -288,7 +431,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let Some(dst) = self.find_dc(a.get(0)) else { return Status(0) };
         let at = |i: usize| a.get(i) as u32 as i32;
-        let (x, y, cx, cy, xs, ys) = (at(1), at(2), at(3), at(4), at(5), at(6));
+        // 只有左上角跟着坐标换，一个点还是一个像素（文档「SetDIBitsToDevice」）
+        let (cx, cy, xs, ys) = (at(3), at(4), at(5), at(6));
+        let (x, y) = dst.device_pixel((at(1), at(2)));
+        // 从右往左的图不翻，右边对着那一点（`Window/sc_rtl_0` 的 todevice）
+        let x = if dst.mirrored { x.saturating_add(1).saturating_sub(cx) } else { x };
+        let dst = dst.flat();
         let h = info.height;
         let count = if info.top_down {
             lines.min((h as u32).saturating_sub(start))
@@ -313,6 +461,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         SCRATCH.with_borrow_mut(|pixels| {
             self.read_source(&source, offset(&visible, shift_x, shift_y), pixels);
+            self.note_pixels(&dst, visible);
             self.edit_clipped(&dst, target, visible, |s, at| {
                 s.blt(at, pixels, 0, SRC_COPY);
             });

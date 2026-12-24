@@ -79,7 +79,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             n => n,
         };
         let (w, h) = (size(at(4), frame.width, SM_CXICON), size(at(5), frame.height, SM_CYICON));
-        let Some((mask, color, alpha)) = self.frame_pixels(&frame) else { return Status(0) };
+        let Some((mut mask, mut color, mut alpha)) = self.frame_pixels(&frame) else { return Status(0) };
+        // 从右往左的 DC 里图标左右翻过来画，DI_NOMIRROR 的不翻、往左 1 个像素（`Window/sc_rtl_0` 的 icon、noicon）
+        const DI_NOMIRROR: u32 = 0x10;
+        let turned = dc.mirrored && flags & DI_NOMIRROR == 0 && !self.keeps_bitmaps(&dc);
+        if turned {
+            for pixels in [Some(&mut mask), color.as_mut(), alpha.as_mut()].into_iter().flatten() {
+                pixels.chunks_exact_mut(frame.width.max(1) as usize).for_each(<[u32]>::reverse);
+            }
+        }
         let icon = Pixels {
             width: frame.width as i32,
             height: frame.height as i32,
@@ -88,9 +96,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             alpha: alpha.as_deref(),
         };
         let brush = (a.get(7) != 0).then(|| self.brush_of(a.get(7) as u32, &dc)).flatten();
-        let Some((target, (dx, dy), bounds)) = self.pixels_of(&dc) else { return Status(1) };
-        let (x, y) = (at(1).saturating_add(dx), at(2).saturating_add(dy));
+        let (x, y) = (at(1), at(2));
         let place = Rect { left: x, top: y, right: x.saturating_add(w), bottom: y.saturating_add(h) };
+        // 坐标放大的跟着放大；转过的画在包住它的那块里（真 Windows 怎么画没问过）
+        let place = match dc.map {
+            Some(_) => offset(&dc.device_rect(place), if turned { 0 } else { -dc.edge() }, 0),
+            None => place,
+        };
+        let dc = if dc.map.is_some() { dc.flat() } else { dc };
+        let Some((target, (dx, dy), bounds)) = self.pixels_of(&dc) else { return Status(1) };
+        let place = offset(&place, dx, dy);
         let r = intersect(&place, &bounds);
         if is_empty(&r) {
             return Status(1);

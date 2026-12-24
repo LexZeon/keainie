@@ -27,6 +27,8 @@ mod caret;
 mod clip;
 mod frame;
 mod layered;
+mod map;
+mod state;
 
 /// 程序内存里一次要多少放 DC 属性（一块放 341 个）
 const ATTR_BLOCK: u64 = 0x1_0000;
@@ -62,8 +64,16 @@ struct Dc {
     memory: bool,
     /// 虚线走到第几点（接着画的下一段节拍接着走，重新选笔也接着走；MoveToEx 从头来，ADR 0283）
     dash: u64,
-    /// 逻辑坐标加多少是设备坐标（MM_TEXT：视口原点减窗口原点，ADR 0289）
+    /// 逻辑坐标加多少是设备坐标（MM_TEXT：视口原点减窗口原点，ADR 0289）；有 `map` 的是 (0, 0)、不看它
     shift: (i32, i32),
+    /// 不只是挪了整数个像素的：逻辑坐标怎么换成设备坐标（[`map`]）
+    map: Option<base_nt::xform::Xform>,
+    /// 世界变换（SetWorldTransform）；没有的是原样
+    world: Option<base_nt::xform::Xform>,
+    /// 从右往左的布局（SetLayout）
+    mirrored: bool,
+    /// SetTextJustification：多出来几个单位、分给几个空格
+    justify: (i32, i32),
 }
 
 /// 一个顶层窗口的画面和上屏用的缓冲
@@ -99,6 +109,14 @@ pub(super) struct State {
     tiles: std::sync::Mutex<HashMap<u32, (std::sync::Arc<Tile>, bool)>>,
     /// DC 表里第几项 → 它的裁剪和存起来的几份（[`clip::Clipping`]）
     clips: std::sync::Mutex<HashMap<u32, clip::Clipping>>,
+    /// 有 DC 叫过记画过的范围（没有的话画的路不用看下面那一格）
+    noting: std::sync::atomic::AtomicBool,
+    /// DC 表里第几项 → 画过的范围（SetBoundsRect）
+    drawn: std::sync::Mutex<HashMap<u32, state::Drawn>>,
+    /// DC 表里第几项 → 程序设过的 COLORADJUSTMENT
+    adjustments: std::sync::Mutex<HashMap<u32, [u8; state::ADJUSTMENT_SIZE]>>,
+    /// 程序设过的伽马（SetDeviceGammaRamp）
+    gamma: std::sync::Mutex<Option<Vec<u8>>>,
 }
 
 /// 像素换成毫米（文档「GetDeviceCaps」的 HORZSIZE：一英寸 96 个像素、25.4 毫米，四舍五入）
@@ -252,6 +270,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             memory,
             dash: 0,
             shift: (0, 0),
+            map: None,
+            world: None,
+            mirrored: false,
+            justify: (0, 0),
         };
         drop(gdi);
         let visible = if memory {
@@ -276,6 +298,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.deselect(&dc);
         }
         self.forget_clipping(&dc);
+        self.forget_drawn(&dc);
+        self.paint.adjustments.lock().unwrap_or_else(PoisonError::into_inner).remove(&(dc.handle & 0xffff));
         self.dcs().remove(&(dc.handle & 0xffff));
         let removed =
             self.gdi.lock().unwrap_or_else(PoisonError::into_inner).as_mut().and_then(|t| t.remove(dc.handle));
@@ -294,7 +318,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 在 DC 上画：`rect` 是 DC 坐标（MM_TEXT，一个逻辑单位一个像素），裁到 DC 能画的那块里（窗口的是顶层窗口的画面，
     /// 内存 DC 的是选着的位图）。窗口的不在 BeginPaint 里的画完马上上屏；屏幕 DC 还没有桌面的画面，画了看不见
     fn fill_on(&self, dc: &Dc, rect: Rect, fill: Fill) {
-        self.paint_on(dc, rect, |surface, r| surface.fill(r, fill));
+        let (dc, rect) = if dc.map.is_some() { (dc.flat(), dc.device_rect(rect)) } else { (*dc, rect) };
+        self.paint_on(&dc, rect, |surface, r| surface.fill(r, fill));
     }
 
     /// 在窗口 `hwnd` 整个窗口的 DC 上（窗口坐标）一块块填颜色（0x00BBGGRR），画完上屏（DefWindowProc 画滚动条用）
@@ -573,6 +598,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 用画刷照光栅操作（不要来源的）涂 `rect`（DC 坐标），裁剪照算
     fn brush_on(&self, dc: &Dc, rect: Rect, brush: &Brush, rop: u8) {
+        if dc.map.is_some() {
+            return self.paint_rects(&dc.flat(), dc.device_region(rect).rects(), brush, rop);
+        }
         self.paint_rects(dc, &[rect], brush, rop);
     }
 
@@ -902,80 +930,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(region) = region else { return Status(0) };
         self.windows.with(hwnd, |w| w.update.validate_region(&region));
         self.sync_paint(full);
-        Status(1)
-    }
-
-    /// `NtGdiGetDeviceCaps(DC, 第几项)`（文档「GetDeviceCaps」）：屏幕的样子，没感知 DPI 的程序看到 96（真 Windows 的
-    /// `Window/screen_dc`、`paint_dpi`）。还没做的项每种说一次、答 0
-    pub(super) fn device_caps(&self, a: &Arguments) -> Status {
-        const TECHNOLOGY: u32 = 2;
-        const HORZSIZE: u32 = 4;
-        const VERTSIZE: u32 = 6;
-        const HORZRES: u32 = 8;
-        const VERTRES: u32 = 10;
-        const BITSPIXEL: u32 = 12;
-        const PLANES: u32 = 14;
-        const NUMCOLORS: u32 = 24;
-        const LOGPIXELSX: u32 = 88;
-        const LOGPIXELSY: u32 = 90;
-        const DESKTOPVERTRES: u32 = 117;
-        const DESKTOPHORZRES: u32 = 118;
-        /// 文档「GetDeviceCaps」：显示器
-        const DT_RASDISPLAY: u32 = 1;
-        if self.find_dc(a.get(0)).is_none() {
-            self.set_last_error(ERROR_INVALID_HANDLE);
-            return Status(0);
-        }
-        let screen = self.screen.get_or_init(crate::display::screen);
-        let (width, height) = (screen.primary.width(), screen.primary.height());
-        let cap = a.get(1) as u32;
-        let answer = match cap {
-            TECHNOLOGY => DT_RASDISPLAY as i32,
-            HORZSIZE => millimetres(width),
-            VERTSIZE => millimetres(height),
-            HORZRES | DESKTOPHORZRES => width,
-            VERTRES | DESKTOPVERTRES => height,
-            BITSPIXEL => 32,
-            PLANES => 1,
-            // 每个像素超过 8 位的答 -1
-            NUMCOLORS => -1,
-            LOGPIXELSX | LOGPIXELSY => 96,
-            _ => {
-                self.not_done("NtGdiGetDeviceCaps", cap, None);
-                0
-            }
-        };
-        Status(answer as u32)
-    }
-
-    /// `NtGdiGetAndSetDCDword(DC, 哪一项, 新值, 旧值放在哪)`（[`crate::wine::dc_dword`]）：DC 属性里那一格换成新值，旧值写给程序，
-    /// 答 1。文档「SetGraphicsMode」只认 GM_COMPATIBLE、GM_ADVANCED；「SetMapMode」现在只做 MM_TEXT（别的要改坐标换算，
-    /// 说一次、答 0）。认不得的 DC、哪一项答 0
-    pub(super) fn get_and_set_dc_dword(&self, a: &Arguments) -> Status {
-        use crate::wine::{dc_attr, dc_dword};
-        let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
-        let (method, value) = (a.get(1) as u32, a.get(2) as u32);
-        let at = match method {
-            dc_dword::SET_BK_COLOR => dc_attr::BACKGROUND_COLOR,
-            dc_dword::SET_TEXT_COLOR => dc_attr::TEXT_COLOR,
-            dc_dword::SET_DC_BRUSH_COLOR => dc_attr::BRUSH_COLOR,
-            dc_dword::SET_DC_PEN_COLOR => dc_attr::PEN_COLOR,
-            dc_dword::SET_GRAPHICS_MODE if matches!(value, 1 | 2) => dc_attr::GRAPHICS_MODE,
-            dc_dword::SET_MAP_MODE if value == 1 => dc_attr::MAP_MODE,
-            dc_dword::SET_GRAPHICS_MODE => return Status(0),
-            _ => {
-                self.not_done("NtGdiGetAndSetDCDword", method | value << 16, None);
-                return Status(0);
-            }
-        };
-        let mut old = [0u8; 4];
-        if !self.memory.read(dc.attr + at as u64, &mut old) {
-            return Status(0);
-        }
-        self.memory.write(dc.attr + at as u64, &value.to_le_bytes());
-        if a.get(3) != 0 {
-            self.memory.write(a.get(3), &old);
-        }
         Status(1)
     }
 

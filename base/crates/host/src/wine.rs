@@ -530,10 +530,35 @@ pub const GDI_ENTRY_USER_POINTER: usize = 16;
 pub mod dc_dword {
     pub const SET_MAP_MODE: u32 = 8;
     pub const SET_BK_COLOR: u32 = 100;
+    pub const SET_BK_MODE: u32 = 101;
     pub const SET_TEXT_COLOR: u32 = 102;
     pub const SET_DC_BRUSH_COLOR: u32 = 103;
     pub const SET_DC_PEN_COLOR: u32 = 104;
     pub const SET_GRAPHICS_MODE: u32 = 105;
+    pub const SET_ROP2: u32 = 106;
+    pub const SET_TEXT_ALIGN: u32 = 107;
+}
+
+/// `NtGdiGetDCDword(DC, 哪一项, 放在哪)` 的哪一项（`include/ntgdi.h`，Wine 自己的号）
+pub mod dc_word {
+    pub const ARC_DIRECTION: u32 = 0;
+    pub const BK_COLOR: u32 = 1;
+    pub const BK_MODE: u32 = 2;
+    pub const DC_BRUSH_COLOR: u32 = 3;
+    pub const DC_PEN_COLOR: u32 = 4;
+    pub const GRAPHICS_MODE: u32 = 5;
+    pub const LAYOUT: u32 = 6;
+    pub const POLY_FILL_MODE: u32 = 7;
+    pub const ROP2: u32 = 8;
+    pub const TEXT_COLOR: u32 = 9;
+    pub const IS_MEMORY: u32 = 10;
+}
+
+/// `NtGdiGetDCPoint(DC, 哪一项, 放在哪)` 的哪一项（`include/ntgdi.h`，Wine 自己的号）
+pub mod dc_point {
+    pub const BRUSH_ORIGIN: u32 = 0;
+    pub const CURRENT_POSITION: u32 = 1;
+    pub const DC_ORIGIN: u32 = 2;
 }
 
 /// gdi32 读写的 DC 属性（`include/ntgdi.h` 的 `DC_ATTR`，192 个字节，ADR 0277）：颜色、模式这些 gdi32 自己读写，
@@ -550,6 +575,8 @@ pub mod dc_attr {
     pub const CUR_POS: usize = 28;
     pub const GRAPHICS_MODE: usize = 36;
     pub const ARC_DIRECTION: usize = 40;
+    pub const LAYOUT: usize = 44;
+    pub const TEXT_ALIGN: usize = 48;
     pub const BACKGROUND_MODE: usize = 50;
     pub const POLY_FILL_MODE: usize = 52;
     pub const ROP_MODE: usize = 54;

@@ -787,6 +787,23 @@ pub fn advance_position(align: u32, (x, y): (i32, i32), width: i32) -> (i32, i32
     }
 }
 
+/// 两端对齐（文档「SetTextJustification」）：多出来的 `extra` 分给 `count` 个空格，第 k 个空格以前一共多出 k · extra / count
+/// 四舍五入；一串里的空格比 `count` 多的接着照这么多，空格再窄也不窄过 0（真 Windows 的 `Window/sc_justify`）
+pub fn justify(units: &[u16], widths: &mut [i32], extra: i32, count: i32) {
+    if count == 0 {
+        return;
+    }
+    let to = |k: i64| {
+        let v = f64::from(extra) * k as f64 / f64::from(count);
+        v.round() as i64
+    };
+    let spaces = units.iter().zip(widths).filter(|(unit, _)| **unit == u16::from(b' '));
+    for (k, (_, width)) in (0i64..).zip(spaces) {
+        let more = to(k + 1) - to(k);
+        *width = (i64::from(*width) + more).clamp(0, i64::from(i32::MAX)) as i32;
+    }
+}
+
 /// 文档「GetTextExtentExPointW」：每个字到哪（累加），放得下 `max` 的有几个
 pub fn extents(widths: &[i32], max: i32) -> (Vec<i32>, usize) {
     let mut total = 0i32;
@@ -1072,6 +1089,34 @@ pub fn font_data(data: &[u8], offset: u32, wanted: u32) -> Result<&[u8], u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn justification_spreads_like_windows() {
+        // Window/sc_justify：「a b c d」每个字到哪（a 9、空格 4、b 9、c 8、d 9 像素），最后一个是一共多宽
+        // （GetTextExtentPoint32；GetTextExtentExPoint 数组的最后一格在 10/3、11/3 时少 1，没跟）
+        let units: Vec<u16> = "a b c d".encode_utf16().collect();
+        for (extra, count, to) in [
+            (9, 3, [9, 16, 25, 32, 40, 47, 56]),
+            (10, 3, [9, 16, 25, 33, 41, 48, 57]),
+            (11, 3, [9, 17, 26, 33, 41, 49, 58]),
+            (10, 0, [9, 13, 22, 26, 34, 38, 47]),
+            (-7, 3, [9, 11, 20, 21, 29, 31, 40]),
+            (2, 5, [9, 13, 22, 27, 35, 39, 48]),
+            (100, 1, [9, 113, 122, 226, 234, 338, 347]),
+        ] {
+            let mut widths = [9, 4, 9, 4, 8, 4, 9];
+            justify(&units, &mut widths, extra, count);
+            let mut sum = 0;
+            let got = widths.map(|w| {
+                sum += w;
+                sum
+            });
+            assert_eq!(got, to, "{extra}/{count}");
+        }
+        let mut widths = [9, 4, 9, 4, 8, 4, 9];
+        justify(&units, &mut widths, 9, -1);
+        assert_eq!(widths.iter().sum::<i32>(), 35, "空格最窄是 0");
+    }
 
     /// FONTSIGNATURE 照 OS/2 表的位置取；版本 0 的没有代码页那两格
     #[test]

@@ -114,6 +114,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let width: i32 = widths.iter().sum();
         let sized = *chosen.sized();
         let Some(ink) = Ink::new(&chosen, &laid, &widths, width) else { return width };
+        // WM_PRINT 给的 DC 的坐标可能是放大过的：字从换过去的那一点起
+        let ((x, y), dc) = (dc.device_pixel((x, y)), &dc.flat());
         let (fore, smooth) = (pixel(color), self.has_grays(dc));
         // 下划线在基线下一行，从那个字的左边到右边
         let line = underline.and_then(|i| {
@@ -147,12 +149,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         !matches!(self.base_pixels(dc), Some((Target::Dib(dib), ..)) if dib.has_table())
     }
 
-    /// DC 选着的字体在 Mac 上是哪个
+    /// DC 选着的字体在 Mac 上是哪个。坐标放大的 DC 上字跟着放大：高照竖着的、给了宽的照横着的，没给宽的字形不拉宽
+    /// （真 Windows 的 `Window/sc_text_twice`、`sc_text_wide`）；高是 0 的（默认高）不跟着
     pub(super) fn font_of(&self, dc: &Dc) -> Option<Arc<Chosen>> {
-        match self.object_of(dc.font)?.0 {
-            GdiObject::Font(lf) => crate::fonts::choose(&lf),
-            _ => None,
+        let GdiObject::Font(mut lf) = self.object_of(dc.font)?.0 else { return None };
+        if dc.map.is_some() {
+            let (sx, sy) = dc.scale();
+            let scaled = |v: i32, by: f64| match base_nt::xform::round(f64::from(v) * by) {
+                0 if v != 0 => v.signum(),
+                n => n,
+            };
+            (lf.width, lf.height) = (scaled(lf.width, sx), scaled(lf.height, sy));
         }
+        crate::fonts::choose(&lf)
     }
 
     /// DC 属性里的一个 INT
@@ -177,10 +186,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Some(b.as_chunks::<2>().0.iter().map(|&c| u16::from_le_bytes(c)).collect())
     }
 
-    /// 每个字多宽：字体给的加上 SetTextCharacterExtra 的
+    /// 每个字多宽（像素）：字体给的加上 SetTextCharacterExtra 的
     pub(super) fn widths(&self, dc: &Dc, laid: &[(usize, u16, i32)]) -> Vec<i32> {
-        let extra = self.attr_long(dc, CHAR_EXTRA);
+        let extra = dc.device_length(self.attr_long(dc, CHAR_EXTRA));
         laid.iter().map(|l| l.2 + if l.2 != 0 { extra } else { 0 }).collect()
+    }
+
+    /// 两端对齐的 DC（SetTextJustification）里空格再宽一点（[`text::justify`]）；`units` 是字形号的不管
+    fn justified(dc: &Dc, units: &[u16], widths: &mut [i32]) {
+        let (extra, count) = dc.justify;
+        if extra != 0 && count != 0 && units.len() == widths.len() {
+            text::justify(units, widths, dc.device_length(extra), count);
+        }
     }
 
     /// `NtGdiHfontCreate(ENUMLOGFONTEXDVW, 大小, …)`（文档「CreateFontIndirectExW」）：前 92 个字节是 LOGFONTW，原样存着。
@@ -197,11 +214,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(self.add_object(GdiObject::Font(lf)).unwrap_or(0))
     }
 
+    /// TEXTMETRICW 里的高、宽换回逻辑坐标，四舍五入（真 Windows 的 `Window/sc_text_*`）
+    pub(super) fn logical_metrics(dc: &Dc, metrics: &mut [u8]) {
+        // 文档「TEXTMETRICW」：前五格是竖着的（高、上、下、里头的、行间），后两格是平均宽、最宽
+        for (i, b) in metrics.as_chunks_mut::<4>().0.iter_mut().take(7).enumerate() {
+            *b = dc.logical_length(i32::from_le_bytes(*b), i >= 5).to_le_bytes();
+        }
+    }
+
     /// `NtGdiGetTextMetricsW(DC, TEXTMETRICW, 标志)`（文档「GetTextMetricsW」）
     pub(crate) fn text_metrics(&self, a: &Arguments) -> Status {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
         let Some(chosen) = self.font_of(&dc) else { return Status(0) };
-        Status(u32::from(self.memory.write(a.get(1), &text::text_metrics(chosen.sized()))))
+        let mut metrics = text::text_metrics(chosen.sized());
+        Self::logical_metrics(&dc, &mut metrics);
+        Status(u32::from(self.memory.write(a.get(1), &metrics)))
     }
 
     /// `NtGdiEnumFonts(DC, 类型, 兼容, 名字几个字, 名字, 字符集, 给了多少字节, 放在哪)`（文档「EnumFontFamiliesExW」，gdi32 的几个列字体的
@@ -267,13 +294,29 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(units) = self.units(a.get(1), count) else { return Status(0) };
         let Some(chosen) = self.font_of(&dc) else { return Status(0) };
         let laid = chosen.layout(&units, a.get(7) as u32 & 1 != 0);
-        let widths = self.widths(&dc, &laid);
-        let (each, fit) = text::extents(&widths, a.get(3) as u32 as i32);
+        let mut widths = self.widths(&dc, &laid);
+        if a.get(7) as u32 & 1 == 0 {
+            Self::justified(&dc, &units, &mut widths);
+        }
+        let (each, fit) = if dc.map.is_some() {
+            // 到每个字为止有多宽换回逻辑坐标，再看放得下几个
+            let mut to = 0i32;
+            let mut last = 0;
+            for w in &mut widths {
+                to = to.saturating_add(*w);
+                let now = dc.logical_length(to, true);
+                *w = now - last;
+                last = now;
+            }
+            text::extents(&widths, a.get(3) as u32 as i32)
+        } else {
+            text::extents(&widths, a.get(3) as u32 as i32)
+        };
         let total = each.last().copied().unwrap_or(0);
         let mut size = [0u8; 8];
         size[..4].copy_from_slice(&total.to_le_bytes());
         // 一个字也没有的高也是 0（真 Windows 的 Window/text_extent_ex）
-        let height = if count == 0 { 0 } else { chosen.sized().height() };
+        let height = if count == 0 { 0 } else { dc.logical_length(chosen.sized().height(), false) };
         size[4..].copy_from_slice(&height.to_le_bytes());
         if !self.memory.write(a.get(6), &size) {
             return Status(0);
@@ -301,7 +344,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return Status(0);
             }
             let v = |i: usize| i32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
-            Some(Rect { left: v(0), top: v(4), right: v(8), bottom: v(12) })
+            let r = Rect { left: v(0), top: v(4), right: v(8), bottom: v(12) };
+            Some(if dc.map.is_some() { dc.device_rect(r) } else { offset(&r, dc.shift.0, dc.shift.1) })
         } else {
             None
         };
@@ -315,18 +359,32 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if !self.memory.read(a.get(7), &mut b) {
                 return Status(0);
             }
-            b.chunks_exact(4 * step).map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+            let given = b.chunks_exact(4 * step).map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]));
+            // 逻辑坐标给的：每个字到哪换过去再减，免得一个个取整越差越多
+            let (mut to, mut last) = (0i32, 0);
+            given
+                .map(|w| {
+                    to = to.saturating_add(w);
+                    let now = dc.device_length(to);
+                    now - std::mem::replace(&mut last, now)
+                })
+                .collect()
         } else {
-            self.widths(&dc, &laid)
+            let mut widths = self.widths(&dc, &laid);
+            if flags & text::ETO_GLYPH_INDEX == 0 {
+                Self::justified(&dc, &units, &mut widths);
+            }
+            widths
         };
         let width: i32 = widths.iter().fold(0i32, |t, &w| t.saturating_add(w));
         let sized = *chosen.sized();
         let align = self.attr_word(&dc, TEXT_ALIGN);
         let origin = if align & text::TA_UPDATECP != 0 { self.position(&dc) } else { (x, y) };
-        let (left, top) = text::place(align, origin, width, sized.ascent, sized.height());
         if align & text::TA_UPDATECP != 0 {
-            self.set_position(&dc, text::advance_position(align, origin, width));
+            self.set_position(&dc, text::advance_position(align, origin, dc.logical_length(width, true)));
         }
+        let (align, dc, origin) = (dc.mirrored_align(align), dc.flat(), dc.device_pixel(origin));
+        let (left, top) = text::place(align, origin, width, sized.ascent, sized.height());
         let cell = Rect { left, top, right: left.saturating_add(width), bottom: top.saturating_add(sized.height()) };
         let back = pixel(self.attr_color(&dc, dc_attr::BACKGROUND_COLOR));
         let fore = pixel(self.attr_color(&dc, dc_attr::TEXT_COLOR));

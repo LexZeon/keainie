@@ -22,6 +22,14 @@ static unsigned long dc_hash(const void *p, size_t n)
     while (n--) h = (h ^ *b++) * 16777619u;
     return h & 0xffffffffu;
 }
+/* 固定大小的映射模式的范围跟着屏幕多大走：是整个屏幕那么大的打 screen，免得换台机器就不一样 */
+static void dc_ext(HDC dc, const SIZE *s, int viewport)
+{
+    static const int per_inch[] = {0, 0, 254, 2540, 100, 1000, 1440, 254, 0};
+    int w = GetDeviceCaps(dc, HORZRES), h = GetDeviceCaps(dc, VERTRES), n = per_inch[GetMapMode(dc)];
+    if (viewport ? s->cx == w && s->cy == -h : n && s->cx == MulDiv(w, n, 96) && s->cy == MulDiv(h, n, 96)) printf("screen");
+    else printf("%ld,%ld", s->cx, s->cy);
+}
 static void dc_map(HDC dc, const char *name)
 {
     SIZE we, ve;
@@ -32,7 +40,11 @@ static void dc_map(HDC dc, const char *name)
     GetViewportOrgEx(dc, &vo);
     LPtoDP(dc, p, 3);
     DPtoLP(dc, q, 2);
-    printf(" %s=%d:%ld,%ld/%ld,%ld@%ld,%ld/%ld,%ld>%ld,%ld;%ld,%ld;%ld,%ld<%ld,%ld;%ld,%ld", name, GetMapMode(dc), we.cx, we.cy, ve.cx, ve.cy, wo.x, wo.y, vo.x, vo.y,
+    printf(" %s=%d:", name, GetMapMode(dc));
+    dc_ext(dc, &we, 0);
+    printf("/");
+    dc_ext(dc, &ve, 1);
+    printf("@%ld,%ld/%ld,%ld>%ld,%ld;%ld,%ld;%ld,%ld<%ld,%ld;%ld,%ld", wo.x, wo.y, vo.x, vo.y,
            p[0].x, p[0].y, p[1].x, p[1].y, p[2].x, p[2].y, q[0].x, q[0].y, q[1].x, q[1].y);
 }
 static void dc_path(HDC dc, const char *name)
@@ -176,16 +188,21 @@ static void probe_dcs(void)
         printf("Window/dc_map_%d\twas=%d", i, a);
         dc_map(m, "fresh");
         a = SetWindowExtEx(m, 300, 200, &z);
-        printf(" wext=%d:%ld,%ld", a, z.cx, z.cy);
+        printf(" wext=%d:", a);
+        dc_ext(m, &z, 0);
         a = SetViewportExtEx(m, 100, -150, &z);
-        printf(" vext=%d:%ld,%ld", a, z.cx, z.cy);
+        /* MM_ISOTROPIC 的跟着屏幕的长宽比走，不打 */
+        printf(" vext=%d:", a);
+        if (i != MM_ISOTROPIC) dc_ext(m, &z, 1);
         SetWindowOrgEx(m, 10, 20, NULL);
         SetViewportOrgEx(m, 5, -7, NULL);
         dc_map(m, "set");
         a = ScaleWindowExtEx(m, 3, 2, 5, 4, &z);
-        printf(" sw=%d:%ld,%ld", a, z.cx, z.cy);
+        printf(" sw=%d:", a);
+        dc_ext(m, &z, 0);
         a = ScaleViewportExtEx(m, 2, 3, 7, 2, &z);
-        printf(" sv=%d:%ld,%ld", a, z.cx, z.cy);
+        printf(" sv=%d:", a);
+        dc_ext(m, &z, 1);
         a = DC_ERR(ScaleWindowExtEx(m, 1, 0, 1, 1, &z));
         printf(" s0=%d,%s", a, dc_err());
         a = DC_ERR(SetWindowExtEx(m, 0, 5, &z));

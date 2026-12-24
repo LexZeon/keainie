@@ -458,7 +458,8 @@ pub struct Pixels<'a> {
 ///   有 DI_MASK 时 SRCINVERT、没有时 SRCCOPY（最高字节原样拷，`draw_alpha_image`）。
 ///
 /// `dst` 是目标 `r` 那一块（一行行），图标整个摆在 `place`（同一个坐标里，宽高是拉成多大），只画两块重叠的地方；拉大缩小取最近的一点
-/// （第 i 点取来源的 i × 来源宽 / 目标宽，`draw_stretch`、`draw_icon_default`）
+/// （和 StretchBlt 一样挑，[`crate::stretch::Axis::pick`]：`draw_stretch`、`draw_icon_default`，4 点画成 6 点、3 点、2 点的
+/// `Window/sc_draw_wide`、`sc_draw_half` 的 icon、icon8）
 pub fn draw_icon(icon: &Pixels, flags: u32, place: &Rect, r: &Rect, dst: &mut [u32]) {
     use crate::paint::ternary;
     let (w, h) = (place.right - place.left, place.bottom - place.top);
@@ -471,10 +472,12 @@ pub fn draw_icon(icon: &Pixels, flags: u32, place: &Rect, r: &Rect, dst: &mut [u
     let at = |pixels: &[u32], x: i32, y: i32| {
         pixels.get(y as usize * icon.width as usize + x as usize).copied().unwrap_or(0)
     };
+    let axis = |from: i32, to: i32| crate::stretch::Axis { from, to, flip: false, middle: false };
+    let (across, down) = (axis(icon.width, w), axis(icon.height, h));
     for y in inside.top..inside.bottom {
-        let v = ((i64::from(y - place.top) * i64::from(icon.height)) / i64::from(h)) as i32;
+        let v = down.pick(y - place.top);
         for x in inside.left..inside.right {
-            let u = ((i64::from(x - place.left) * i64::from(icon.width)) / i64::from(w)) as i32;
+            let u = across.pick(x - place.left);
             let Some(d) = dst.get_mut((y - r.top) as usize * row_width + (x - r.left) as usize) else { continue };
             if blend {
                 let s = at(icon.alpha.unwrap_or_default(), u, v);

@@ -100,7 +100,10 @@ pub fn skewed(corners: &[(i32, i32); 3], size: (i32, i32), x: i32, y: i32) -> Op
     }
     let (dx, dy) = (i128::from(x) - c[0].0, i128::from(y) - c[0].1);
     let u = ((dx * down.1 - dy * down.0) * i128::from(size.0) * whole.signum()).div_euclid(whole.abs());
-    let v = ((across.0 * dy - across.1 * dx) * i128::from(size.1) * whole.signum()).div_euclid(whole.abs());
+    let down_by = (across.0 * dy - across.1 * dx) * i128::from(size.1) * whole.signum();
+    // 斜的：正好在上边线上的点不算、在下边线上的算（`Window/sc_draw_twice` 的 plg）；横平竖直的照平常上边算、下边不算
+    let slanted = (across.1 != 0 || down.0 != 0) && (across.0 != 0 || down.1 != 0);
+    let v = if slanted { -(-down_by).div_euclid(whole.abs()) - 1 } else { down_by.div_euclid(whole.abs()) };
     let inside = u >= 0 && v >= 0 && u < i128::from(size.0) && v < i128::from(size.1);
     inside.then_some((u as i32, v as i32))
 }
@@ -214,6 +217,9 @@ mod tests {
         let flip = row([(9, 1), (1, 1), (9, 5)], &|x| (x, 1));
         assert_eq!((flip[1], flip[2], flip[9], flip[10]), (None, Some((7, 0)), Some((0, 0)), None));
         assert_eq!(skewed(&[(0, 0), (4, 4), (8, 8)], (8, 4), 2, 2), None, "一条线");
+        // 斜的：上边线上的不算、下边线上的算
+        let slant = [(0, 0), (8, 0), (2, 4)];
+        assert_eq!((skewed(&slant, (8, 4), 3, 0), skewed(&slant, (8, 4), 5, 4)), (None, Some((3, 3))));
     }
 
     #[test]
