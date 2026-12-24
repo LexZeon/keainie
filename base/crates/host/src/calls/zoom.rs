@@ -17,7 +17,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// - SW_MINIMIZE 换别的窗口当活动窗口（`zn_min`）
     ///
     /// 别的线程请的（`outside`，[`Placing::outside`]）不换活动窗口
-    pub(super) fn change_state(&self, hwnd: u32, step: Step, outside: bool) {
+    pub(super) fn change_state(&self, hwnd: u32, step: Step, asker: Asker) {
         let at = u64::from(hwnd);
         let Some(now) = self.windows.with(at, |w| State::of(w.style)) else { return };
         let info = match step.to {
@@ -37,7 +37,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.change_focus(0);
             }
         }
-        if !self.go_to_state(hwnd, now, step, info, outside) {
+        if !self.go_to_state(hwnd, now, step, info, asker) {
             return;
         }
         if now == State::Minimized {
@@ -50,13 +50,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             let _ = self.send(hwnd, WM_ACTIVATE, WA_ACTIVE.into(), 0);
         }
-        if step.next && !outside {
-            self.activate_next(hwnd);
+        if step.next && asker.activates() {
+            self.activate_next(hwnd, true);
         }
     }
 
     /// 算出新的矩形、记下还原要的，摆过去。`info` 是最大化问回来的 MINMAXINFO。答窗口还在不在
-    fn go_to_state(&self, hwnd: u32, now: State, step: Step, info: Option<[i32; 10]>, outside: bool) -> bool {
+    fn go_to_state(&self, hwnd: u32, now: State, step: Step, info: Option<[i32; 10]>, asker: Asker) -> bool {
         let at = u64::from(hwnd);
         // 从平常的样子变走，记下现在的矩形
         let kept = self.windows.with(at, |w| {
@@ -126,7 +126,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             cy: rect.height(),
             flags: step.flags,
         };
-        self.place_as(&[pos], Some(step.to), !outside, outside);
+        self.place_as(&[pos], Some(step.to), true, asker);
         self.windows.full(at).is_some()
     }
 
@@ -147,11 +147,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             _ => None,
         };
         let flags = SWP_STATECHANGED | SWP_FRAMECHANGED | SWP_NOACTIVATE | copy;
-        self.go_to_state(hwnd, to, Step { to, flags, reopen: false, next: false, forget: false }, info, false);
+        self.go_to_state(hwnd, to, Step { to, flags, reopen: false, next: false, forget: false }, info, Asker::Me);
     }
 
     /// SW_FORCEMINIMIZE：不发 WM_SHOWWINDOW、WM_WINDOWPOSCHANGING，直接藏起来，换别的窗口当活动窗口（`zm_forcemin`）
-    pub(super) fn force_minimize(&self, hwnd: u32, outside: bool) {
+    pub(super) fn force_minimize(&self, hwnd: u32, asker: Asker) {
         let gone = self.windows.with(u64::from(hwnd), |w| {
             let was = w.style & WS_VISIBLE != 0;
             w.style &= !WS_VISIBLE;
@@ -167,8 +167,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             mac.hide();
             self.check_covering();
         }
-        if !outside {
-            self.activate_next(hwnd);
+        if asker.activates() {
+            self.activate_next(hwnd, true);
         }
     }
 

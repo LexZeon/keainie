@@ -337,6 +337,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             self.forget_window(top);
         }
+        self.windows.each(|w| w.joined = if w.joined == me { 0 } else { w.joined });
+        self.input.forget_thread(me, &self.window_thread());
         self.clipboard_thread_gone(me);
         // 别的线程发来、没做的和做到一半的没人答了，叫醒等着的
         let queue = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&me);

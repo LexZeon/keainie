@@ -60,8 +60,8 @@ pub enum Outcome {
 /// 真 Windows 上动别的线程的窗口也要等那条线程（SetWindowPos 的消息要它答，文档「SetWindowPos」的 SWP_ASYNCWINDOWPOS）
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Act {
-    /// 摆一批（SetWindowPos、EndDeferWindowPos）
-    Place(Vec<WindowPos>),
+    /// 摆一批（SetWindowPos、EndDeferWindowPos）；false 的不激活（正在激活，只是提到最上面）
+    Place(Vec<WindowPos>, bool),
     /// ShowWindow 的命令
     Show(u32),
     /// 改样式、扩展样式：（是不是扩展样式，新的）

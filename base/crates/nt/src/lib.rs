@@ -7,6 +7,7 @@
 pub mod alert;
 pub mod apc;
 pub mod atom;
+pub mod attach;
 pub mod blend;
 pub mod caret;
 pub mod class;

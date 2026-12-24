@@ -58,28 +58,49 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.deliver(owner, letter, None).ok()
     }
 
-    /// 窗口 `hwnd` 是别的线程的：请那条线程做 `act`（[`Act`]），答它答的（窗口没了答 0）。是自己线程的（自己做）、窗口不在的答 None
+    /// 窗口 `hwnd` 是别的线程的：请那条线程做 `act`（[`Act`]），答它答的（窗口没了答 0）。是自己线程的（自己做）、窗口不在的答 None。
+    /// 那条线程不激活、要激活的带回来（[`super::WANTED`]）：前台在这条线程这边的，前台换给它（真 Windows 2025 的 `Window/out_front_places`），
+    /// 不在的算了
     pub(super) fn by_owner(&self, hwnd: u32, act: Act) -> Option<u32> {
         let owner = self.windows.with(u64::from(hwnd), |w| w.thread).filter(|&owner| owner != Self::thread_id())?;
         let letter = Letter::asking(hwnd, act, Self::thread_id());
-        Some(self.deliver(owner, letter, None).map_or(0, |(result, _)| result as u32))
+        let (result, wanted) = self.deliver(owner, letter, None).unwrap_or_default();
+        let wanted = wanted.try_into().map_or(0, u32::from_le_bytes);
+        if wanted != 0 && self.input.foreground() != wanted && self.in_front(Self::thread_id()) {
+            self.set_foreground(wanted);
+        }
+        Some(result as u32)
     }
 
-    /// 替发的人动自己线程的窗口（[`Calls::by_owner`]），答要交回去的。别的线程请的从不换活动窗口（[`super::Placing::outside`]）
-    fn act(&self, hwnd: u32, act: &Act) -> Option<Answer> {
-        let answer = match act {
-            Act::Place(list) => {
-                self.place_as(list, None, false, true);
+    /// 不等答的一条，排进窗口那条线程的队列，自己的窗口也排着（InSendMessageEx 是 ISMEX_NOTIFY）
+    pub(super) fn notify_later(&self, hwnd: u32, message: u32, wparam: u64, lparam: u64) {
+        let Some(owner) = self.window_thread()(hwnd) else { return };
+        let letter = Letter::new(hwnd, message, wparam, lparam, &[], false, How::Notify, Self::thread_id());
+        self.drop_off(owner, &Arc::new(letter));
+    }
+
+    /// 替 `from` 那条线程动自己线程的窗口（[`Calls::by_owner`]），答要交回去的；没激活、要激活的窗口跟在后面
+    fn act(&self, hwnd: u32, act: &Act, from: u64) -> Option<Answer> {
+        let asker = if self.input.linked(from, Self::thread_id()) { Asker::Joined } else { Asker::Other };
+        let kept = WANTED.replace(0);
+        let answer = self.act_as(hwnd, act, asker);
+        let wanted = WANTED.replace(kept);
+        Some((answer?.into(), wanted.to_le_bytes().to_vec()))
+    }
+
+    fn act_as(&self, hwnd: u32, act: &Act, asker: Asker) -> Option<u32> {
+        Some(match act {
+            Act::Place(list, activate) => {
+                self.place_as(list, None, *activate, asker);
                 0
             }
             Act::Show(command) => {
                 let style = self.windows.with(u64::from(hwnd), |w| w.style)?;
-                self.show_here(hwnd, style, *command, true)
+                self.show_here(hwnd, style, *command, asker)
             }
             Act::Style(ex, new) => self.change_style(hwnd, *ex, *new)?,
-            Act::Parent(parent) => self.change_parent(hwnd, *parent, true)?,
-        };
-        Some((answer.into(), Vec::new()))
+            Act::Parent(parent) => self.change_parent(hwnd, *parent, asker)?,
+        })
     }
 
     /// 同 [`Calls::send_as`]，别的线程的最多等 `most`
@@ -245,7 +266,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         self.show_receive_flags();
         let answer = match &letter.act {
-            Some(act) => self.act(letter.hwnd, act),
+            Some(act) => self.act(letter.hwnd, act, letter.from),
             None => {
                 let (message, wparam, lparam) = (letter.message, letter.wparam, letter.lparam);
                 self.call_procedure(letter.hwnd, message, wparam, lparam, &letter.packed, letter.ansi)

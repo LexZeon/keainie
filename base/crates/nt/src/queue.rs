@@ -364,7 +364,10 @@ impl Queue {
         self.events.iter().position(sent).or_else(|| {
             let filter = filter?;
             let posted = filter.wants(QS_POSTMESSAGE) && self.posted.iter().any(|m| filter.takes(m));
-            (!posted).then_some(0)
+            // 只看发来的（PM_QS_SENDMESSAGE）时，换前台留着（真 Windows 2025：这样取，GetActiveWindow 还是原来的，`Window/out_front_late`）
+            let input = |e: &Event| matches!(e, Event::Activate { .. } | Event::Deactivate { .. });
+            let only_sent = filter.kinds == QS_SENDMESSAGE;
+            self.events.iter().position(|e| !(only_sent && input(e))).filter(|_| !posted)
         })
     }
 

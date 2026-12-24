@@ -347,7 +347,7 @@ pub struct Calls<H: Host, P> {
     /// 正在销毁的窗口（[`Calls::destroy`]）：窗口过程收到 WM_DESTROY 时再 DestroyWindow 它，不再从头销毁一遍
     destroying: std::sync::Mutex<std::collections::HashSet<u32>>,
     /// 前台窗口、每条线程的活动窗口和焦点（ADR 0233）
-    input: base_nt::window::Input,
+    input: base_nt::attach::Input,
     /// 借来的 win32u.dll 是不是对接表认得的那一版（[`crate::wine::check`]，[`Calls::set_wine_checked`]）。
     /// 不是（或者还没核）的话，照 Wine 私有约定答的（NtUserCallOneParam 的子号这些）都答「还没做」
     wine_checked: std::sync::atomic::AtomicBool,
@@ -624,7 +624,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             windows: base_nt::window::Windows::new(),
             cocoa: std::sync::Mutex::new(std::collections::HashMap::new()),
             destroying: std::sync::Mutex::new(std::collections::HashSet::new()),
-            input: base_nt::window::Input::new(),
+            input: base_nt::attach::Input::new(),
             wine_checked: std::sync::atomic::AtomicBool::new(false),
             gdi: std::sync::Mutex::new(None),
             paint: paint::State::default(),
@@ -1019,6 +1019,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserSetForegroundWindow" => Self::set_foreground_call,
             "NtUserSetFocus" => Self::set_focus_call,
             "NtUserSetActiveWindow" => Self::set_active_window,
+            "NtUserAttachThreadInput" => Self::attach_thread_input,
             "NtUserGetThreadState" => Self::thread_state,
             "NtUserRedrawWindow" => Self::redraw_window,
             "NtUserPostMessage" => Self::post_message,
@@ -3828,6 +3829,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             mdi_client: 0,
             last_popup: 0,
             kept: Default::default(),
+            joined: 0,
             fnid: 0,
             props: Vec::new(),
             help_id: 0,
@@ -3853,6 +3855,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         if gone() {
             return Status(0);
+        }
+        self.join_input(hwnd);
+        // 前台在别的线程上的，建出来就不在前台那条线程的窗口上面（真 Windows 2025 的 `Window/out_back_make`）
+        let after = self.top_for(hwnd);
+        if after != HWND_TOP {
+            self.windows.put(Move { hwnd, after, topmost: None, stay: false });
         }
         if asked != (cs.x, cs.y, cs.cx, cs.cy) {
             let rect = place(&cs);
@@ -5449,7 +5457,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             CALL_HWND_GET_DPI_FOR_WINDOW => Some(if self.windows.full(hwnd).is_some() { 96 } else { 0 }),
             // 窗口要没了或者藏起来了：它是这条线程的活动窗口的，激活下一个（借来的 user32 的对话框结束时调）
             CALL_HWND_ACTIVATE_OTHER_WINDOW => self.windows.full(hwnd).map(|full| {
-                self.activate_next(full);
+                self.activate_next(full, true);
                 0
             }),
             // 文档「GetWindowDpiAwarenessContext」：程序没声明感知 DPI，窗口都是不感知的（ADR 0286）
@@ -5759,7 +5767,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn show(&self, full: u32, style: u32, command: u32) -> u32 {
         let still = self.shown_already(full, style, command);
         let done = if still { None } else { self.by_owner(full, base_nt::letter::Act::Show(command)) };
-        done.unwrap_or_else(|| self.show_here(full, style, command, false))
+        done.unwrap_or_else(|| self.show_here(full, style, command, Asker::Me))
     }
 
     /// 这条命令什么也不用做：看不见的再藏，看得见、样子也不变的再显示（顶层窗口的 SW_SHOWNA 照样提到最上面，不算）
@@ -5779,8 +5787,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// [`Calls::show`]，窗口在这条线程上。`outside` 见 [`Placing::outside`]
-    fn show_here(&self, full: u32, style: u32, command: u32, outside: bool) -> u32 {
+    /// [`Calls::show`]，窗口在这条线程上
+    fn show_here(&self, full: u32, style: u32, command: u32, asker: Asker) -> u32 {
         use base_nt::window::*;
         use base_nt::zoom::{self, SW_FORCEMINIMIZE, SW_MINIMIZE, SW_SHOWMINNOACTIVE};
         let hwnd = u64::from(full);
@@ -5788,9 +5796,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let answer = if was { WAS_VISIBLE } else { 0 };
         let child = style & WS_CHILD != 0;
         match command {
-            SW_HIDE => return self.hide(full, style, outside),
+            SW_HIDE => return self.hide(full, style, asker),
             SW_FORCEMINIMIZE => {
-                self.force_minimize(full, outside);
+                self.force_minimize(full, asker);
                 return answer;
             }
             1..=10 => {}
@@ -5800,7 +5808,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return answer;
         };
         if let Some(step) = zoom::step(command, style, restore_max, child || owner != 0) {
-            self.change_state(full, step, outside);
+            self.change_state(full, step, asker);
             return answer;
         }
         if was && (command != SW_SHOWNA || child) {
@@ -5823,7 +5831,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 flags |= SWP_NOZORDER;
             }
         }
-        self.place_own(full, flags, outside);
+        self.place_own(full, flags, asker);
         self.first_size(full);
         answer
     }
@@ -5842,8 +5850,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 子窗口加 SWP_NOACTIVATE|SWP_NOZORDER）；
     /// 它是活动窗口的激活下一个（[`Calls::activate_next`]）。本来就看不见的什么也不发、答 0；看得见的答 [`WAS_VISIBLE`]
     ///
-    /// 别的线程请的（`outside`）不换活动窗口，它是活动窗口也还是
-    fn hide(&self, hwnd: u32, style: u32, outside: bool) -> u32 {
+    /// 输入没连在一起的线程请的（[`Asker::Other`]）不换活动窗口，它是活动窗口也还是
+    fn hide(&self, hwnd: u32, style: u32, asker: Asker) -> u32 {
         use base_nt::window::*;
         if style & WS_VISIBLE == 0 {
             return 0;
@@ -5862,18 +5870,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return WAS_VISIBLE;
         }
         let mut flags = SWP_HIDEWINDOW | SWP_NOSIZE | SWP_NOMOVE;
-        if style & WS_CHILD != 0 || outside {
-            flags |= SWP_NOACTIVATE | SWP_NOZORDER;
-        } else if self.input.of(Self::thread_id()).active != hwnd {
+        if style & WS_CHILD != 0 || self.input.of(Self::thread_id()).active != hwnd || !asker.activates() {
             // 不是活动窗口的带上 SWP_NOACTIVATE、不动 Z 序（`Window/hide_flags` 的 20001897：没激活的窗口隐藏时有这一位；
             // `Window/zn_owner_min` 里弹窗的 97）
             flags |= SWP_NOACTIVATE | SWP_NOZORDER;
         }
-        self.place_own(hwnd, flags, outside);
+        self.place_own(hwnd, flags, asker);
         // 一直最大化着、还没照一般的样子显示过的，这时才补头一次的 WM_SIZE（`Window/zm_max_hide`）
         self.first_size(hwnd);
-        if !outside {
-            self.activate_next(hwnd);
+        if asker.activates() {
+            self.activate_next(hwnd, true);
         }
         WAS_VISIBLE
     }
@@ -5942,7 +5948,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         for owned in self.windows.owned(hwnd) {
             self.destroy(owned);
         }
-        self.activate_next(hwnd);
+        self.activate_next(hwnd, false);
         // 文档「DestroyWindow」：连窗口的菜单一起毁（`Window/menu_window_destroyed`，ADR 0310）
         let menu = self.window_menu(u64::from(hwnd));
         self.send_destroy(hwnd);
@@ -5999,7 +6005,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 从窗口表拿掉，连它的窗口菜单（GetSystemMenu 建的，Window/sysmenu_gone）：子窗口跟着父窗口没的、线程结束时没的、
     /// 建到一半不建了的都走这里
     fn remove_window(&self, hwnd: u32) {
-        let menu = self.windows.remove(u64::from(hwnd)).map_or(0, |w| w.system_menu);
+        let Some(gone) = self.windows.remove(u64::from(hwnd)) else { return };
+        if gone.joined != 0 {
+            self.input.unlink(gone.thread, gone.joined, &self.window_thread());
+        }
+        let menu = gone.system_menu;
         if menu != 0 {
             self.icons.destroy_menu(menu);
         }
@@ -6034,13 +6044,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         crate::cocoa::hide_menu_bar_and_dock(covers);
     }
 
-    /// 活动窗口 `gone` 隐藏了、要销毁了，换一个激活（ADR 0275，真 Windows 的 `Window/destroy_tree`、`hide_active`、`destroy_detail`）。
-    /// 它不是这条线程的活动窗口什么也不做。有合适的（[`base_nt::window::Windows::next_active`]）就激活它，次序和 SetForegroundWindow 一样
-    /// （这条线程有前台或者谁都没有时换前台，不然只换这条线程的活动窗口）；一个也没有，前台离开这个程序：
-    /// [`Calls::deactivate_here`]，WM_ACTIVATEAPP 的 lParam 是 [`OUTSIDE_THREAD`]
-    fn activate_next(&self, gone: u32) {
+    /// 活动窗口 `gone` 隐藏了、要销毁了（`hidden` 是 false），换一个激活（ADR 0275，真 Windows 的 `Window/destroy_tree`、`hide_active`、
+    /// `destroy_detail`）。它不是这条线程的活动窗口什么也不做。有合适的（[`base_nt::window::Windows::next_active`]）就激活它，次序和
+    /// SetForegroundWindow 一样；一个也没有，前台离开这个程序：[`Calls::deactivate_here`]，WM_ACTIVATEAPP 的 lParam 是 [`OUTSIDE_THREAD`]。
+    ///
+    /// 前台在别的线程上的不换（真 Windows 2025 的 `Window/out_back_hide`、`out_back_kill`）：藏起来的还是活动窗口，只是没有焦点了；
+    /// 销毁的，这条线程就没有活动窗口了
+    fn activate_next(&self, gone: u32, hidden: bool) {
         let me = Self::thread_id();
-        if self.input.of(me).active != gone {
+        let now = self.input.of(me);
+        if now.active != gone {
+            return;
+        }
+        if !self.in_front(me) {
+            if hidden && now.focus != 0 {
+                self.change_focus(0);
+            }
             return;
         }
         let Some(next) = self.windows.next_active(gone) else {
@@ -6050,13 +6069,93 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.deactivate_here(OUTSIDE_THREAD);
             return;
         };
+        self.set_foreground(next);
+    }
+
+    /// 窗口是哪条线程的（给 [`base_nt::attach::Input`]）
+    fn window_thread(&self) -> impl Fn(u32) -> Option<u64> + '_ {
+        |hwnd| self.windows.with(u64::from(hwnd), |w| w.thread)
+    }
+
+    /// 输入和前台连着的线程，没有前台窗口的一条也没有
+    fn front_threads(&self) -> Vec<u64> {
         let foreground = self.input.foreground();
-        let owner = (foreground != 0).then(|| self.windows.with(u64::from(foreground), |w| w.thread)).flatten();
-        if owner.is_none_or(|owner| owner == me) {
-            self.set_foreground(next);
-        } else if self.windows.with(u64::from(next), |w| w.thread) == Some(me) {
-            self.activate_asked(next, me, base_nt::window::WA_ACTIVE);
+        self.window_thread()(foreground).map_or(Vec::new(), |thread| self.input.together(thread))
+    }
+
+    /// 前台是不是在 `thread` 这边（输入连在一起的也是）；没有前台窗口的也算
+    fn in_front(&self, thread: u64) -> bool {
+        let front = self.front_threads();
+        front.is_empty() || front.contains(&thread)
+    }
+
+    /// HWND_TOP 对 `hwnd` 是摆到谁下面：前台不在它这边的，不盖住前台那条线程的窗口（[`base_nt::window::Windows::behind`]）
+    fn top_for(&self, hwnd: u32) -> u32 {
+        let front = self.front_threads();
+        match self.windows.with(u64::from(hwnd), |w| (w.thread, w.parent)) {
+            Some((thread, 0)) if !front.is_empty() && !front.contains(&thread) => self.windows.behind(hwnd, &front),
+            _ => base_nt::window::HWND_TOP,
         }
+    }
+
+    /// 主人、父窗口在另一条线程上的窗口建好了、换了主人和父窗口：两条线程的输入跟着连、断（[`base_nt::window::Windows::rejoin`]）
+    fn join_input(&self, hwnd: u32) {
+        let Some(thread) = self.window_thread()(hwnd) else { return };
+        let (old, new) = self.windows.rejoin(hwnd);
+        if old == new {
+            return;
+        }
+        if old != 0 {
+            self.input.unlink(thread, old, &self.window_thread());
+        }
+        if new != 0 {
+            self.link_input(thread, new);
+        }
+    }
+
+    /// 两条线程的输入连一回（[`base_nt::attach::Input::link`]）。两边原来都有活动窗口的，留下后来那条线程的，另一边照不等答的消息收到
+    /// 失去激活（真 Windows 2025 的 `Window/out_link_both`：InSendMessageEx 都是 ISMEX_NOTIFY，WM_ACTIVATEAPP 的 lParam 是它自己那条线程）
+    fn link_input(&self, a: u64, b: u64) {
+        use base_nt::window::*;
+        let before = self.input.foreground();
+        let Some(lost) = self.input.link(a, b) else { return };
+        let Some(thread) = self.window_thread()(lost.active) else { return };
+        self.notify_later(lost.active, WM_NCACTIVATE, 0, 0);
+        self.notify_later(lost.active, WM_ACTIVATE, u64::from(WA_INACTIVE), 0);
+        for window in self.windows.top_levels(thread) {
+            self.notify_later(window, WM_ACTIVATEAPP, 0, thread);
+        }
+        if lost.focus != 0 {
+            self.notify_later(lost.focus, WM_KILLFOCUS, 0, 0);
+        }
+        if self.input.foreground() != before {
+            // 显示的是前台线程的光标（ADR 0287）
+            self.cursor_changed();
+        }
+    }
+
+    /// `NtUserAttachThreadInput(线程, 线程, 连还是断)`（文档「AttachThreadInput」）：两条线程合用一份活动窗口、焦点、抓着鼠标的窗口。
+    /// 连几回要断几回，哪边在前都一样；自己连自己、没有的线程、没连着就断的答 0、错误码 87（真 Windows 2025 的 `Window/out_link_*`）
+    fn attach_thread_input(&self, a: &Arguments) -> Status {
+        const ERROR_INVALID_PARAMETER: u32 = 87;
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let (one, two) = (u64::from(a.get(0) as u32), u64::from(a.get(1) as u32));
+        let alive = |thread| base_nt::thread::Thread::by_id(thread).is_some();
+        let fine = one != two && alive(one) && alive(two);
+        let done = match a.get(2) as u32 {
+            _ if !fine => false,
+            0 => self.input.unlink(one, two, &self.window_thread()),
+            _ => {
+                self.link_input(one, two);
+                true
+            }
+        };
+        if !done {
+            self.set_last_error(ERROR_INVALID_PARAMETER);
+        }
+        Status(done.into())
     }
 
     /// 顶层窗口在 Mac 上的那一半（ADR 0238），没有就建：照客户区的位置、大小，标题，WS_THICKFRAME 的能改大小，
@@ -6154,31 +6253,31 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
         }
         if threads.iter().all(|(thread, _)| *thread == Self::thread_id()) {
-            return self.place_as(list, None, true, false);
+            return self.place_as(list, None, true, Asker::Me);
         }
         for (_, its) in threads {
             let first = its[0].hwnd as u32;
-            if self.by_owner(first, base_nt::letter::Act::Place(its.clone())).is_none() {
-                self.place_as(&its, None, true, false);
+            if self.by_owner(first, base_nt::letter::Act::Place(its.clone(), true)).is_none() {
+                self.place_as(&its, None, true, Asker::Me);
             }
         }
     }
 
-    /// 摆自己线程的一个窗口，位置、大小不动（`flags` 里带着 SWP_NOSIZE|SWP_NOMOVE），`outside` 见 [`Placing::outside`]
-    fn place_own(&self, hwnd: u32, flags: u32, outside: bool) {
+    /// 摆自己线程的一个窗口，位置、大小不动（`flags` 里带着 SWP_NOSIZE|SWP_NOMOVE）
+    fn place_own(&self, hwnd: u32, flags: u32, asker: Asker) {
         let after = base_nt::window::HWND_TOP.into();
         let pos = base_nt::window::WindowPos { hwnd: hwnd.into(), after, x: 0, y: 0, cx: 0, cy: 0, flags };
-        self.place_as(&[pos], None, !outside, outside);
+        self.place_as(&[pos], None, true, asker);
     }
 
     /// [`Calls::place_all`]，窗口都在这条线程上。`to` 是同时换成最大化、最小化、平常的（[`Calls::change_state`]）；`activate` 是
-    /// false 的不激活（正在激活，只是提到最上面，[`Calls::activate_here`]；别的线程请的）；`outside` 见 [`Placing::outside`]
+    /// false 的不激活（正在激活，只是提到最上面，[`Calls::raise`]）
     fn place_as(
         &self,
         list: &[base_nt::window::WindowPos],
         to: Option<base_nt::zoom::State>,
         activate: bool,
-        outside: bool,
+        asker: Asker,
     ) {
         use base_nt::window::*;
         let mut prepared: Vec<Placing> = Vec::with_capacity(list.len());
@@ -6193,7 +6292,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 顶层窗口摆到最下面、又没带 SWP_NOACTIVATE 的，真 Windows 摆到最上面（`Window/out_bottom_active`）
             let bottom = asked.after as u32 == HWND_BOTTOM && asked.flags & (SWP_NOACTIVATE | SWP_HIDEWINDOW) == 0;
             let top = bottom && self.windows.with(asked.hwnd, |w| w.style & WS_CHILD == 0) == Some(true);
-            let after = if top { HWND_TOP } else { asked.after as u32 };
+            let after = if top || asked.after as u32 == HWND_TOP { self.top_for(hwnd) } else { asked.after as u32 };
             let Some(plan) = self.windows.plan(hwnd, after, alone) else { continue };
             for put in plan {
                 let (pos, to) = if put.hwnd == hwnd {
@@ -6205,12 +6304,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 prepared.extend(self.prepare_place(pos, Some(put), to));
             }
         }
-        // 激活头一个没带 SWP_NOACTIVATE 的顶层窗口，别的都没变的也激活
-        let first = |p: &&Placing| {
-            !p.child
-                && p.pos.flags & SWP_NOACTIVATE == 0
-                && (p.pos.flags & (SWP_HIDEWINDOW | SWP_SHOWWINDOW)) != SWP_HIDEWINDOW
-        };
+        // 激活头一个没带 SWP_NOACTIVATE 的顶层窗口，别的都没变的也激活；一起藏掉的照样先激活（真 Windows 2025 的 `Window/out_hide_active`）
+        let first = |p: &&Placing| !p.child && p.pos.flags & SWP_NOACTIVATE == 0;
         let active = prepared.iter().find(first).map(|p| p.hwnd).filter(|_| activate);
         // 什么也没变的也发（`Window/out_child_again`）
         let child = prepared.iter().find(|p| p.child && p.pos.flags & SWP_NOACTIVATE == 0).map(|p| p.hwnd);
@@ -6226,7 +6321,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             });
             moved || !p.still
         });
-        prepared.iter_mut().for_each(|p| p.outside = outside);
+        prepared.iter_mut().for_each(|p| p.asker = asker);
         if let Some(hwnd) = child {
             if self.send(hwnd, WM_CHILDACTIVATE, 0, 0).is_none() {
                 return;
@@ -6338,7 +6433,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             still,
             child,
             was_foreground: self.input.foreground() == hwnd,
-            outside: false,
+            asker: Asker::Me,
         })
     }
 
@@ -6352,7 +6447,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             })
             .collect();
         if let Some(hwnd) = active {
-            self.activate(hwnd);
+            if settled.iter().any(|(p, _)| !p.asker.activates()) {
+                WANTED.set(hwnd);
+            } else {
+                self.activate(hwnd);
+            }
         }
         for (p, done) in &settled {
             self.paint_placed(p, done);
@@ -6419,7 +6518,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let reframed = p.pos.flags & SWP_FRAMECHANGED != 0;
         let changed = shown || p.resized || p.moved || reframed;
         // 别的线程只挪了顶层窗口：画面跟着走，不重画（`Window/xact_move`，不等的那种 `out_async_move`）
-        let kept = (p.outside || p.pos.flags & SWP_ASYNCWINDOWPOS != 0) && !shown && !p.resized && !reframed;
+        let kept = (p.asker != Asker::Me || p.pos.flags & SWP_ASYNCWINDOWPOS != 0) && !shown && !p.resized && !reframed;
         let redraw = p.pos.flags & SWP_NOREDRAW == 0;
         let whole = Rect { left: 0, top: 0, right: p.client.width(), bottom: p.client.height() };
         if self.windows.with(u64::from(hwnd), |w| w.style & WS_MINIMIZE != 0) == Some(true) {
@@ -6452,7 +6551,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
             }
             // 别的线程请的、带 SWP_DEFERERASE 的，父窗口也留到它自己的 WM_PAINT 里擦（真 Windows 2025 的 `Window/out_far_child`）
-            if !p.outside && p.pos.flags & SWP_DEFERERASE == 0 && self.erase_now(p.parent).is_none() {
+            if p.asker == Asker::Me && p.pos.flags & SWP_DEFERERASE == 0 && self.erase_now(p.parent).is_none() {
                 return;
             }
         } else if visible
@@ -6479,7 +6578,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 // `out_here_deferred`）；主人、弹窗跟着动、可它在别的线程上的，不能站在这儿等它画（它可能正等着这条线程放锁）
                 let painted = if p.pos.flags & SWP_DEFERERASE != 0 || !self.owns(hwnd) {
                     Some(())
-                } else if p.outside {
+                } else if p.asker != Asker::Me {
                     self.sync_paint_message(hwnd)
                 } else {
                     self.pay_owed(hwnd)
@@ -6572,7 +6671,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         } else if done.shown && !iconic || p.to.is_some_and(|to| to != State::Minimized) && done.visible {
             self.cocoa_window(hwnd);
         }
-        if done.lifted && done.visible && !iconic {
+        // 刚显示的也摆：它可能不在最上面（前台在别的线程上的，[`Calls::top_for`]）
+        if (done.lifted || done.shown) && done.visible && !iconic {
             self.restack(hwnd);
         }
         if done.shown || done.hidden || p.moved || p.resized || reframed {
@@ -6715,6 +6815,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 })
                 .unwrap_or(0),
         };
+        if field == Field::Parent {
+            self.join_input(full);
+        }
         if size == 4 {
             Status(old as u32)
         } else {
@@ -6999,17 +7102,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 激活一个窗口（ShowWindow、SetWindowPos 不带 SWP_NOACTIVATE 时）：换前台（[`Calls::set_foreground`]）
+    /// 激活一个窗口（ShowWindow、SetWindowPos 不带 SWP_NOACTIVATE 时，SetActiveWindow、SetFocus）：前台在这条线程这边的换前台
+    /// （[`Calls::set_foreground`]）；不在的只换这条线程的活动窗口，不抢前台（真 Windows 2025 的 `Window/out_back_*`）
     fn activate(&self, hwnd: u32) {
-        if let Some(top) = self.windows.top_level(u64::from(hwnd)) {
-            self.set_foreground(top);
+        if self.in_front(Self::thread_id()) {
+            self.set_foreground(hwnd);
+        } else {
+            self.activate_asked(hwnd, 0, base_nt::window::WA_ACTIVE);
         }
     }
 
     /// 换前台窗口（文档「SetForegroundWindow」「WM_ACTIVATEAPP」，ADR 0273）：`hwnd` 是顶层窗口。原来的前台窗口在别的线程上的，
     /// 那条线程失去激活（[`Calls::deactivate_here`]）；`hwnd` 那条线程激活它（[`Calls::activate_here`]）。
-    /// 是自己这条线程的马上做，别的线程的放一件事进它的队列（[`base_nt::queue::Event`]），它取消息时做：窗口过程要在自己的线程上调
-    /// （真 Windows 2022、2025 的 `Window/foreground_other_thread`、`foreground_back`：两边各收各的，WM_ACTIVATEAPP 的 lParam 是对面那条线程）
+    /// 是自己这条线程的、输入连着的马上做，别的线程的放一件事进它的队列（[`base_nt::queue::Event`]），它取消息时做：窗口过程要在自己的
+    /// 线程上调（真 Windows 2022、2025 的 `Window/foreground_other_thread`、`foreground_back`：两边各收各的，WM_ACTIVATEAPP 的 lParam
+    /// 是对面那条线程）
     fn set_foreground(&self, hwnd: u32) -> bool {
         self.set_foreground_how(hwnd, base_nt::window::WA_ACTIVE)
     }
@@ -7019,7 +7126,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn set_foreground_how(&self, hwnd: u32, how: u32) -> bool {
         use base_nt::queue::Event;
         let me = Self::thread_id();
-        let Some(target) = self.windows.with(u64::from(hwnd), |w| w.thread) else { return true };
+        let thread = self.window_thread();
+        let Some(target) = thread(hwnd) else { return true };
         if target == me && !self.cbt_activate(hwnd, how) {
             return false;
         }
@@ -7036,9 +7144,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.catch_up_activation();
         }
         let before = self.input.set_foreground(hwnd);
-        let before_thread = (before != 0).then(|| self.windows.with(u64::from(before), |w| w.thread)).flatten();
-        if let Some(old) = before_thread.filter(|&old| old != target) {
-            if old == me {
+        let before_thread = thread(before);
+        if let Some(old) = before_thread.filter(|&old| !self.input.linked(old, target)) {
+            if self.input.linked(old, me) {
                 self.deactivate_here(target);
             } else {
                 self.push_event(old, Event::Deactivate { to: target });
@@ -7049,7 +7157,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.cursor_changed();
         }
         let from = before_thread.unwrap_or(0);
-        if target == me {
+        if self.input.linked(target, me) {
             self.activate_here(hwnd, from, how);
         } else {
             self.push_event(target, Event::Activate { hwnd, from });
@@ -7088,7 +7196,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 只换这条线程的活动窗口（不动前台）：先问 WH_CBT，再 [`Calls::activate_here`]
+    /// 激活这条线程的顶层窗口（前台已经换好了，或者不换前台、`from` 是 0）：先问 WH_CBT，再 [`Calls::activate_here`]
     fn activate_asked(&self, hwnd: u32, from: u64, how: u32) {
         if self.cbt_activate(hwnd, how) {
             self.activate_here(hwnd, from, how);
@@ -7145,37 +7253,53 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 在这条线程上激活它的顶层窗口 `hwnd`（文档「WM_ACTIVATE」「WM_NCACTIVATE」「WM_ACTIVATEAPP」，ADR 0273）。
-    /// 次序照真 Windows 2022、2025 的 `Window/foreground_switch`、`focus_switch`、`foreground_back`：
-    /// 这条线程原来的活动窗口 WM_NCACTIVATE(0)、WM_ACTIVATE(WA_INACTIVE, 新的)；新的 WM_WINDOWPOSCHANGING，Z 序真变了再 WM_WINDOWPOSCHANGED；
-    /// 原来的前台不是这条线程的（`from`），这条线程每个顶层窗口按 Z 序 WM_ACTIVATEAPP(1, from)；新的 WM_NCACTIVATE(1)、
-    /// WM_ACTIVATE(WA_ACTIVE, 原来的活动窗口)，焦点由 DefWindowProc 收到 WM_ACTIVATE 时给。已经是活动窗口的什么也不发（`foreground_same`）
+    /// 激活顶层窗口 `hwnd`，它是这条线程的，或者输入连着的线程的（文档「WM_ACTIVATE」「WM_NCACTIVATE」「WM_ACTIVATEAPP」，ADR 0273）；
+    /// `from` 是原来前台在哪条线程（没有、不换前台的是 0）。次序照真 Windows 2022、2025 的 `Window/foreground_switch`、`focus_switch`、
+    /// `foreground_back`、`out_link_*`、`out_back_*`：
+    /// 1. 原来的活动窗口 WM_NCACTIVATE(0)、WM_ACTIVATE(WA_INACTIVE, 新的)；
+    /// 2. 新的提到最上面：WM_WINDOWPOSCHANGING，Z 序真变了再 WM_WINDOWPOSCHANGED；
+    /// 3. 原来没有活动窗口、前台也不在这条线程的，它那条线程每个顶层窗口按 Z 序 WM_ACTIVATEAPP(1, from)；连着的两条线程之间换的，
+    ///    原来那条线程的 WM_ACTIVATEAPP(0, 这条线程)，新的那条 WM_ACTIVATEAPP(1, 0)；
+    /// 4. 新的 WM_NCACTIVATE（前台在这边的 1，不在的 0）、WM_ACTIVATE(WA_ACTIVE, 原来的活动窗口)，焦点由 DefWindowProc 收到 WM_ACTIVATE 时给。
+    ///
+    /// 已经是活动窗口的什么也不发（`foreground_same`）；在后台时就激活了、现在才到前台的，WM_NCACTIVATE(1)，提到最上面（`out_back_front`）
     fn activate_here(&self, hwnd: u32, from: u64, how: u32) {
         use base_nt::window::*;
         let me = Self::thread_id();
-        if self.windows.full(u64::from(hwnd)).is_none() {
-            return;
-        }
+        let thread = self.window_thread();
+        let Some(target) = thread(hwnd) else { return };
+        let front = self.in_front(target);
         let old = self.input.of(me).active;
         if old == hwnd {
+            if front && from != 0 && !self.input.linked(from, target) {
+                let _ = self.send(hwnd, WM_NCACTIVATE, 1, 0);
+                self.raise(hwnd);
+                self.bring_forward(hwnd);
+            }
             return;
         }
-        if old != 0 && self.windows.full(u64::from(old)).is_some() {
+        let old_thread = thread(old);
+        if old_thread.is_some() {
             let _ = self.send(old, WM_NCACTIVATE, 0, 0);
             let _ = self.send(old, WM_ACTIVATE, u64::from(WA_INACTIVE) | self.iconic_word(old), u64::from(hwnd));
         }
-        // 提到最上面，主人、弹窗跟着（真 Windows 的 `Window/zo_activate_owner`、`zo_activate_owned`）
-        let flags = SWP_NOSIZE | SWP_NOMOVE;
-        let top = WindowPos { hwnd: hwnd.into(), after: HWND_TOP.into(), x: 0, y: 0, cx: 0, cy: 0, flags };
-        self.place_as(&[top], None, false, false);
+        self.raise(hwnd);
         self.input.set_active(me, hwnd);
         self.windows.note_activated(hwnd);
-        if from != me {
-            for window in self.windows.top_levels(me) {
-                let _ = self.send(window, WM_ACTIVATEAPP, 1, from);
+        let tell = |thread: u64, active: u64, other: u64| {
+            for window in self.windows.top_levels(thread) {
+                let _ = self.send(window, WM_ACTIVATEAPP, active, other);
             }
+        };
+        match old_thread {
+            Some(left) if left != target => {
+                tell(left, 0, me);
+                tell(target, 1, 0);
+            }
+            None if from != target => tell(target, 1, from),
+            _ => {}
         }
-        if self.send(hwnd, WM_NCACTIVATE, 1, 0).is_none() {
+        if self.send(hwnd, WM_NCACTIVATE, front.into(), 0).is_none() {
             return;
         }
         let _ = self.send(hwnd, WM_ACTIVATE, u64::from(how) | self.iconic_word(hwnd), u64::from(old));
@@ -7186,35 +7310,54 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         {
             self.change_focus(0);
         }
-        // 有 Mac 那一半、看得见的摆到最前（协作式，不硬抢别的程序，[`crate::cocoa::Window::bring_forward`]）；
-        // 看不见的不摆，不然 Mac 那边先露出来了
+        if front {
+            self.bring_forward(hwnd);
+        }
+    }
+
+    /// 正在激活的提到最上面，主人、弹窗跟着（真 Windows 的 `Window/zo_activate_owner`、`zo_activate_owned`）；别的线程的请它自己摆
+    fn raise(&self, hwnd: u32) {
+        use base_nt::window::*;
+        let flags = SWP_NOSIZE | SWP_NOMOVE;
+        let top = WindowPos { hwnd: hwnd.into(), after: HWND_TOP.into(), x: 0, y: 0, cx: 0, cy: 0, flags };
+        if self.by_owner(hwnd, base_nt::letter::Act::Place(vec![top], false)).is_none() {
+            self.place_as(&[top], None, false, Asker::Me);
+        }
+    }
+
+    /// 有 Mac 那一半、看得见的摆到最前（协作式，不硬抢别的程序，[`crate::cocoa::Window::bring_forward`]）；
+    /// 看不见的不摆，不然 Mac 那边先露出来了
+    fn bring_forward(&self, hwnd: u32) {
         let cocoa = self.cocoa.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&hwnd).cloned();
-        let visible = self.windows.with(u64::from(hwnd), |w| w.style & WS_VISIBLE != 0) == Some(true);
+        let visible = self.windows.with(u64::from(hwnd), |w| w.style & base_nt::window::WS_VISIBLE != 0) == Some(true);
         if let Some(window) = cocoa.filter(|_| visible) {
             window.bring_forward();
         }
     }
 
     /// 前台换到 `to` 那条线程去了，这条线程失去激活（真 Windows 的 `Window/foreground_other_thread`）：活动窗口 WM_NCACTIVATE(0)、
-    /// WM_ACTIVATE(WA_INACTIVE, 0)（另一边的窗口不在这条线程上，给 0）；每个顶层窗口按 Z 序 WM_ACTIVATEAPP(0, to)；
+    /// WM_ACTIVATE(WA_INACTIVE, 0)（另一边的窗口不在这条线程上，给 0）；它那条线程每个顶层窗口按 Z 序 WM_ACTIVATEAPP(0, to)；
     /// 没有活动窗口了，焦点也拿走（[`Calls::change_focus`]）
     fn deactivate_here(&self, to: u64) {
         use base_nt::window::*;
         let me = Self::thread_id();
         let old = self.input.of(me).active;
-        if old != 0 && self.windows.full(u64::from(old)).is_some() {
+        let thread = self.window_thread()(old);
+        if thread.is_some() {
             let _ = self.send(old, WM_NCACTIVATE, 0, 0);
             let _ = self.send(old, WM_ACTIVATE, u64::from(WA_INACTIVE), 0);
         }
-        for window in self.windows.top_levels(me) {
+        for window in self.windows.top_levels(thread.unwrap_or(me)) {
             let _ = self.send(window, WM_ACTIVATEAPP, 0, to);
         }
         self.input.set_active(me, 0);
         self.change_focus(0);
+        // 抓着的鼠标也放开（`Window/out_front_capture`）
+        self.capture(0);
     }
 
-    /// 键盘焦点给这条线程的 `hwnd`（SetFocus、DefWindowProc 收到 WM_ACTIVATE，文档「SetFocus」）：答换之前的焦点。
-    /// 已经是它的什么也不发。它的顶层窗口不是活动窗口的先激活：这条线程有前台（或者谁都没有）时换前台，不然只换这条线程的活动窗口。
+    /// 键盘焦点给这条线程（或者输入连着的线程）的 `hwnd`（SetFocus、DefWindowProc 收到 WM_ACTIVATE，文档「SetFocus」）：答换之前的焦点。
+    /// 已经是它的什么也不发。它的顶层窗口不是活动窗口的先激活（[`Calls::activate`]）。
     /// 激活时 DefWindowProc 已经把焦点给了它，真 Windows 接着照样再换一次、答的是那时的焦点（`Window/focus_switch`）。
     /// WH_CBT 最先问一次，后面那次不再问（`Window/cbt_focus_a`）；不让的答 0、错误码 5（`cbt_focus_block`）
     fn focus(&self, hwnd: u32) -> u32 {
@@ -7228,14 +7371,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_ACCESS_DENIED);
             return 0;
         }
-        if let Some(top) = self.windows.top_level(u64::from(hwnd)).filter(|&top| top != self.input.of(me).active) {
-            let foreground = self.input.foreground();
-            let owner = (foreground != 0).then(|| self.windows.with(u64::from(foreground), |w| w.thread)).flatten();
-            if owner.is_none_or(|owner| owner == me) {
-                self.set_foreground(top);
-            } else {
-                self.activate_asked(top, me, base_nt::window::WA_ACTIVE);
+        // 换进别的窗口里的弹窗激活它自己（真 Windows 2025 的 `Window/out_popup_in_active`），只有子窗口（WS_CHILD）往上找
+        let mut top = hwnd;
+        while let Some((true, up)) =
+            self.windows.with(u64::from(top), |w| (w.style & base_nt::window::WS_CHILD != 0, w.parent))
+        {
+            if up == 0 {
+                break;
             }
+            top = up;
+        }
+        if top != self.input.of(me).active {
+            self.activate(top);
         }
         if self.windows.full(u64::from(hwnd)).is_none() {
             return 0;
@@ -7278,7 +7425,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// `NtUserSetFocus(窗口)`（文档「SetFocus」，ADR 0273）：给 0 是拿走焦点；窗口不在答 0、错误码 1400；
-    /// 别的线程的窗口答 0、错误码 5（真 Windows 的 `Window/focus_bad`、`focus_other_thread`）。答原来的焦点（[`Calls::focus`]）
+    /// 输入没连着的线程的窗口答 0、错误码 5（真 Windows 的 `Window/focus_bad`、`focus_other_thread`、`out_link_focus`）。答原来的焦点（[`Calls::focus`]）
     fn set_focus_call(&self, a: &Arguments) -> Status {
         const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
         const ERROR_ACCESS_DENIED: u32 = 5;
@@ -7297,7 +7444,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
-        if thread != Self::thread_id() {
+        if !self.input.linked(thread, Self::thread_id()) {
             self.set_last_error(ERROR_ACCESS_DENIED);
             return Status(0);
         }
@@ -7305,8 +7452,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// `NtUserSetActiveWindow(窗口)`（文档「SetActiveWindow」）：这条线程的顶层窗口换成活动窗口，答原来的活动窗口。前台在这条线程的
-    /// （或者没有前台）跟着换前台，不在的只换这条线程自己的。子窗口不换、照样答原来的。换了的错误码清成 0；别的线程的窗口、0 答 0、错误码不动，
-    /// 窗口不在的错误码 1400（真 Windows 的 `Window/xact_set_active`、`xact_own_*`）
+    /// （或者没有前台）跟着换前台，不在的只换这条线程自己的。子窗口不换、照样答原来的。换了的错误码清成 0；输入没连着的线程的窗口、0 答 0、
+    /// 错误码不动，窗口不在的错误码 1400（真 Windows 的 `Window/xact_set_active`、`xact_own_*`、`out_link_active`）
     fn set_active_window(&self, a: &Arguments) -> Status {
         const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
         if !self.wine_checked.load(Ordering::Relaxed) {
@@ -7320,20 +7467,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
-        if !self.owns(full) {
+        if !self.window_thread()(full).is_some_and(|thread| self.input.linked(thread, me)) {
             return Status(0);
         }
         let old = self.input.of(me).active;
         if old == full || self.windows.full(hwnd) != Some(full) {
             return Status(old);
         }
-        let foreground = self.input.foreground();
-        let owner = (foreground != 0).then(|| self.windows.with(u64::from(foreground), |w| w.thread)).flatten();
-        if owner.is_none_or(|owner| owner == me) {
-            self.set_foreground(full);
-        } else {
-            self.activate_here(full, me, base_nt::window::WA_ACTIVE);
-        }
+        self.activate(full);
         self.set_last_error(0);
         Status(old)
     }
@@ -8796,12 +8937,33 @@ struct Placing {
     stuck: bool,
     /// 除了 Z 序什么也没变
     still: bool,
-    /// 别的线程请这条线程摆的（[`base_nt::letter::Act`]）。照真 Windows 2025 的 `Window/xact_*`：没带 SWP_NOACTIVATE 也不激活，
-    /// 显示的不激活，藏掉活动窗口也不换一个；边框和背景发 WM_SYNCPAINT 让窗口过程画
-    outside: bool,
+    asker: Asker,
     child: bool,
     /// 摆以前就是前台窗口
     was_foreground: bool,
+}
+
+/// 谁请这条线程摆它的窗口（[`base_nt::letter::Act`]）。别的线程请的，边框和背景都发 WM_SYNCPAINT 让窗口过程画（真 Windows 2025 的
+/// `Window/xact_*`）；换不换活动窗口看两条线程的输入连没连着（`Window/out_link_*`）
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Asker {
+    /// 这条线程自己
+    Me,
+    /// 输入和这条线程连着的线程：和自己摆的一样激活、藏了换一个
+    Joined,
+    /// 别的线程：没带 SWP_NOACTIVATE 也不激活，藏掉活动窗口也不换。那条线程在前台的，摆完由它换前台（[`WANTED`]）
+    Other,
+}
+
+impl Asker {
+    fn activates(self) -> bool {
+        self != Asker::Other
+    }
+}
+
+thread_local! {
+    /// 替 [`Asker::Other`] 摆的时候没激活的窗口，跟着答案带回去（[`Calls::by_owner`]）；没有的是 0
+    static WANTED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// [`Calls::settle`] 落下以后变了什么

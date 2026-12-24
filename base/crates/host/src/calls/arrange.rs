@@ -135,7 +135,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(0);
         }
         let done = self.by_owner(full, base_nt::letter::Act::Parent(parent));
-        let old = done.or_else(|| self.change_parent(full, parent, false)).unwrap_or(0);
+        let old = done.or_else(|| self.change_parent(full, parent, Asker::Me)).unwrap_or(0);
         if old == 0 && self.windows.full(full.into()).is_some() {
             // 轮到它换的时候新父窗口已经没了、成了它自己的子孙：真 Windows 2025 答 0、错误码 87，窗口照旧
             self.set_last_error(ERROR_INVALID_PARAMETER);
@@ -143,15 +143,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(old)
     }
 
-    /// [`Calls::set_parent`] 做的事，在窗口自己的线程上；答旧的父窗口，换不成答 0。`outside`：是别的线程请它换的
-    /// （[`Placing::outside`]）
-    pub(super) fn change_parent(&self, full: u32, parent: u32, outside: bool) -> Option<u32> {
+    /// [`Calls::set_parent`] 做的事，在窗口自己的线程上；答旧的父窗口，换不成答 0
+    pub(super) fn change_parent(&self, full: u32, parent: u32, asker: Asker) -> Option<u32> {
         use base_nt::window::*;
         let hwnd = u64::from(full);
         let (style, old_parent, window) = self.windows.with(hwnd, |w| (w.style, w.parent, w.window))?;
         let visible = style & WS_VISIBLE != 0;
         if visible {
-            self.show_here(full, style, SW_HIDE, outside);
+            self.show_here(full, style, SW_HIDE, asker);
         }
         let origin = |p: u32| match p {
             0 => Some((0, 0)),
@@ -162,9 +161,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let changed = self.windows.set_parent(hwnd, parent).is_some();
         if !changed {
             if visible {
-                self.show_here(full, self.windows.with(hwnd, |w| w.style)?, SW_SHOW, outside);
+                self.show_here(full, self.windows.with(hwnd, |w| w.style)?, SW_SHOW, asker);
             }
             return Some(0);
+        }
+        self.join_input(full);
+        let after = self.top_for(full);
+        if after != HWND_TOP {
+            self.windows.put(Move { hwnd: full, after, topmost: None, stay: false });
         }
         // 顶层的换成子窗口：Mac 那一半拿掉；换到桌面上的看得见时 [`Calls::place`] 再建
         if parent != 0 {
@@ -173,11 +177,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         // 照原来相对父窗口的位置摆进新父窗口（x、y 从新父窗口的客户区算），边框重算（真 Windows 的 `Window/layout_parent`：
         // WM_WINDOWPOSCHANGING 的标志是 0025；别的线程来换的是 0005，`xact_set_parent`）
-        let flags = SWP_NOSIZE | SWP_NOZORDER | if outside { 0 } else { SWP_FRAMECHANGED };
-        self.place_as(&[WindowPos { hwnd, after: 0, x, y, cx: 0, cy: 0, flags }], None, !outside, outside);
+        let flags = SWP_NOSIZE | SWP_NOZORDER | if asker == Asker::Me { SWP_FRAMECHANGED } else { 0 };
+        self.place_as(&[WindowPos { hwnd, after: 0, x, y, cx: 0, cy: 0, flags }], None, true, asker);
         if visible {
             if let Some(style) = self.windows.with(hwnd, |w| w.style) {
-                self.show_here(full, style, SW_SHOW, outside);
+                self.show_here(full, style, SW_SHOW, asker);
             }
         }
         Some(if old_parent == 0 { DESKTOP } else { old_parent })

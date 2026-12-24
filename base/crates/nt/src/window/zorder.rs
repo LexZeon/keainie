@@ -3,7 +3,7 @@
 //! 出题在 tools/nt-answers/w_zorder.h、w_zorder2.h）。SetWindowPos 说把一个窗口摆到谁下面，先列出要跟着动的（[`Windows::plan`]）：
 //! 有主人的窗口总在主人上面，动一个，主人和主人的别的弹窗一起动；再一个个落下（[`Windows::put`]）。
 
-use super::{Slot, Windows, CHILD_Z, HWND_TOP, WS_EX_TOPMOST};
+use super::{Slot, Windows, CHILD_Z, HWND_TOP, WS_EX_TOPMOST, WS_VISIBLE};
 
 /// 文档「SetWindowPos」的 hWndInsertAfter：最下面、置顶、取消置顶（[`HWND_TOP`] 在 [`crate::window`]）。都只看低 32 位
 pub const HWND_BOTTOM: u32 = 1;
@@ -129,6 +129,25 @@ impl Windows {
             last = (hwnd, now);
         }
         Some(out)
+    }
+
+    /// 前台不在它那条线程上的窗口摆到最上面，真 Windows 不让它盖住前台那条线程（`front`，输入和前台连着的几条）的窗口：从上往下，
+    /// 跳过那几条线程的、看不见的，落在头一个别的窗口上面；头一个就是它自己的不动（真 Windows 2025 的 `Window/out_back_*`，新建的也是）。
+    /// 答紧挨着的上面那个；上面没有的答 0，就是最上面。跟着它的弹窗当成它自己
+    pub fn behind(&self, hwnd: u32, front: &[u64]) -> u32 {
+        let topmost = self.is_topmost(hwnd);
+        let mine = self.popups(hwnd, 0);
+        let mut last = HWND_TOP;
+        for (other, _) in self.order(hwnd).into_iter().filter(|&(_, t)| t == topmost) {
+            let stop = self.with(u64::from(other), |w| w.style & WS_VISIBLE != 0 && !front.contains(&w.thread));
+            if stop == Some(true) {
+                break;
+            }
+            if other != hwnd && !mine.contains(&other) {
+                last = other;
+            }
+        }
+        last
     }
 
     /// 主人是 `owner` 的弹窗从上往下，每个上面先是它自己的弹窗

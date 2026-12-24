@@ -12,8 +12,7 @@
 //! WS_EX_CLIENTEDGE 四边再加 SM_CXEDGE、SM_CYEDGE。真 Windows 2022、2025 上 WS_OVERLAPPEDWINDOW 的 320×240 客户区是 304×201
 //! （ADR 0230 引的 `Window/after_create`），和这样算的一样。菜单栏、滚动条还没算。
 //!
-//! 输入的状态（ADR 0233，文档「Keyboard Input」的 Keyboard Focus and Activation、「Foreground and Background Windows」）：
-//! 整个桌面一个前台窗口；每条线程各有自己的活动窗口和键盘焦点（[`Input`]）。
+//! 前台窗口、活动窗口、键盘焦点在 [`crate::attach`]。
 
 use crate::metrics::{metric_for_dpi, new_program, system_metric, Rect, Screen};
 use std::collections::HashMap;
@@ -412,6 +411,8 @@ pub struct Window {
     pub thread: u64,
     /// 在哪个桌面上（[`crate::winstation::UserObject::id`]，建它的线程的）
     pub desktop: u64,
+    /// 主人（子窗口是父窗口）在另一条线程上时，两条线程的输入为它连着一回（[`crate::attach`]）：那条线程，没有的是 0
+    pub joined: u64,
     /// 窗口的文字（标题），不带结尾的 0
     pub text: Vec<u16>,
     /// 还要画的地方（更新区域，客户区坐标，ADR 0277）：不是空的、窗口看得见时队列里有 WM_PAINT，UpdateWindow 当场发
@@ -786,6 +787,19 @@ impl Windows {
         slots[index].window.as_mut().map(f)
     }
 
+    /// 主人、父窗口建好了、换了：答它以前为哪条线程连着输入、现在该连哪条（0 是没有），记下现在的。子窗口（WS_CHILD）看父窗口，
+    /// 别的看主人：弹窗换进别的窗口里（SetParent）不算（真 Windows 2025 的 `Window/out_link_*`）
+    pub fn rejoin(&self, hwnd: u32) -> (u64, u64) {
+        let Some((me, by, old)) = self
+            .with(u64::from(hwnd), |w| (w.thread, if w.style & WS_CHILD != 0 { w.parent } else { w.owner }, w.joined))
+        else {
+            return (0, 0);
+        };
+        let new = self.with(u64::from(by), |w| w.thread).filter(|&thread| thread != me).unwrap_or(0);
+        self.with(u64::from(hwnd), |w| w.joined = new);
+        (old, new)
+    }
+
     /// 每个窗口做一遍 `f`（换类的背景画刷：同一类的窗口都跟着换）。`f` 里不要再碰窗口表
     pub fn each(&self, mut f: impl FnMut(&mut Window)) {
         let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -913,81 +927,6 @@ impl Deferred {
     /// 拿走攒下的（结束、放弃）；句柄不对答 None
     pub fn take(&mut self, handle: u32) -> Option<Vec<WindowPos>> {
         self.open.remove(&handle)
-    }
-}
-
-/// 一条线程的活动窗口、键盘焦点、抓着鼠标的窗口（文档「SetCapture」，ADR 0289）；0 是没有
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct Focus {
-    pub active: u32,
-    pub focus: u32,
-    pub capture: u32,
-}
-
-#[derive(Default)]
-struct InputState {
-    foreground: u32,
-    threads: HashMap<u64, Focus>,
-}
-
-/// 前台窗口、每条线程的活动窗口和焦点（见模块说明）
-#[derive(Default)]
-pub struct Input {
-    state: Mutex<InputState>,
-}
-
-impl Input {
-    pub fn new() -> Input {
-        Input::default()
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, InputState> {
-        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// 前台窗口，没有是 0
-    pub fn foreground(&self) -> u32 {
-        self.lock().foreground
-    }
-
-    /// 换前台窗口，答原来的
-    pub fn set_foreground(&self, hwnd: u32) -> u32 {
-        std::mem::replace(&mut self.lock().foreground, hwnd)
-    }
-
-    /// `thread` 这条线程的活动窗口和焦点
-    pub fn of(&self, thread: u64) -> Focus {
-        self.lock().threads.get(&thread).copied().unwrap_or_default()
-    }
-
-    /// 换 `thread` 的活动窗口，答原来的
-    pub fn set_active(&self, thread: u64, hwnd: u32) -> u32 {
-        std::mem::replace(&mut self.lock().threads.entry(thread).or_default().active, hwnd)
-    }
-
-    /// 换 `thread` 的焦点，答原来的
-    pub fn set_focus(&self, thread: u64, hwnd: u32) -> u32 {
-        std::mem::replace(&mut self.lock().threads.entry(thread).or_default().focus, hwnd)
-    }
-
-    /// 换 `thread` 抓着鼠标的窗口，答原来的
-    pub fn set_capture(&self, thread: u64, hwnd: u32) -> u32 {
-        std::mem::replace(&mut self.lock().threads.entry(thread).or_default().capture, hwnd)
-    }
-
-    /// 窗口没了：前台、活动、焦点里是它的都清掉
-    pub fn forget(&self, hwnd: u32) {
-        let mut state = self.lock();
-        if state.foreground == hwnd {
-            state.foreground = 0;
-        }
-        for focus in state.threads.values_mut() {
-            for slot in [&mut focus.active, &mut focus.focus, &mut focus.capture] {
-                if *slot == hwnd {
-                    *slot = 0;
-                }
-            }
-        }
     }
 }
 
@@ -1199,6 +1138,7 @@ mod tests {
             mdi_client: 0,
             last_popup: 0,
             kept: Kept::default(),
+            joined: 0,
             fnid: 0,
             props: Vec::new(),
             help_id: 0,
@@ -1303,21 +1243,6 @@ mod tests {
         let client = client_rect(WS_OVERLAPPEDWINDOW, 0, false, window);
         assert_eq!((client.width(), client.height()), (304, 201));
         assert_eq!((client.left, client.top), (108, 131));
-    }
-
-    /// 前台窗口整个桌面一个；活动窗口、焦点每条线程各一个；窗口没了，记着它的地方都清掉
-    #[test]
-    fn input_is_per_thread_except_the_foreground() {
-        let input = Input::new();
-        assert_eq!(input.set_foreground(0x20), 0);
-        assert_eq!(input.set_active(1, 0x20), 0);
-        assert_eq!(input.set_focus(1, 0x22), 0);
-        assert_eq!(input.set_active(2, 0x24), 0);
-        assert_eq!(input.of(1), Focus { active: 0x20, focus: 0x22, capture: 0 });
-        assert_eq!(input.of(2), Focus { active: 0x24, focus: 0, capture: 0 });
-        assert_eq!(input.of(3), Focus::default());
-        input.forget(0x20);
-        assert_eq!((input.foreground(), input.of(1)), (0, Focus { active: 0, focus: 0x22, capture: 0 }));
     }
 
     #[test]
@@ -1506,7 +1431,8 @@ mod tests {
         assert!(already(&top, BASE) && already(&top, BASE & !SWP_NOACTIVATE) && already(&child, BASE));
         assert!(already(&top, BASE & !SWP_NOMOVE & !SWP_NOSIZE), "位置、大小给的就是现在的");
         assert!(already(&top, BASE | SWP_SHOWWINDOW) && already(&hidden, BASE | SWP_HIDEWINDOW));
-        for flags in [BASE & !SWP_NOSENDCHANGING, BASE & !SWP_NOZORDER, BASE | SWP_FRAMECHANGED, BASE | SWP_HIDEWINDOW] {
+        for flags in [BASE & !SWP_NOSENDCHANGING, BASE & !SWP_NOZORDER, BASE | SWP_FRAMECHANGED, BASE | SWP_HIDEWINDOW]
+        {
             assert!(!already(&top, flags), "{flags:#x}");
         }
         assert!(!already(&hidden, BASE | SWP_SHOWWINDOW) && !already(&child, BASE & !SWP_NOACTIVATE));

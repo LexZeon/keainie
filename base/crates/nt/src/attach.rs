@@ -1,0 +1,300 @@
+// SPDX-License-Identifier: MIT
+//! 输入的状态（ADR 0233，文档「Keyboard Input」的 Keyboard Focus and Activation、「Foreground and Background Windows」）：
+//! 整个桌面一个前台窗口；活动窗口、键盘焦点、抓着鼠标的窗口每条线程一份，几条线程的输入连在一起的合用一份（文档「AttachThreadInput」）。
+//!
+//! 连在一起有两种来由：程序调 AttachThreadInput；一条线程的窗口的主人、父窗口在另一条线程上（文档「AttachThreadInput」的 Remarks
+//! 没写，真 Windows 2025 的 `Window/out_link_*`）。两种记在同一个数里：连一回加一，断一回减一，不分哪边连的哪边，减到 0 才真断。
+//! - 连上：只有一边有活动窗口的用那一份；两边都有的留后来那条线程的，另一边失去激活，前台跟着换（真 Windows 四种情形都是这样）。
+//! - 断开：各自留下自己线程的窗口。
+
+use std::collections::BTreeMap;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+/// 活动窗口、键盘焦点、抓着鼠标的窗口（文档「SetCapture」，ADR 0289）；0 是没有
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Focus {
+    pub active: u32,
+    pub focus: u32,
+    pub capture: u32,
+}
+
+impl Focus {
+    /// 只留 `keep` 答真的窗口
+    fn only(self, keep: impl Fn(u32) -> bool) -> Focus {
+        let pick = |hwnd: u32| if hwnd != 0 && keep(hwnd) { hwnd } else { 0 };
+        Focus { active: pick(self.active), focus: pick(self.focus), capture: pick(self.capture) }
+    }
+}
+
+/// 一份输入状态，合用它的线程
+#[derive(Default)]
+struct Share {
+    threads: Vec<u64>,
+    focus: Focus,
+}
+
+#[derive(Default)]
+struct State {
+    foreground: u32,
+    /// 先用到的线程在前面
+    shares: Vec<Share>,
+    /// 两条线程（小的在前）连了几回
+    links: BTreeMap<(u64, u64), u32>,
+}
+
+impl State {
+    fn at(&self, thread: u64) -> Option<usize> {
+        self.shares.iter().position(|s| s.threads.contains(&thread))
+    }
+
+    /// `thread` 那一份在第几个，没有就建
+    fn entry(&mut self, thread: u64) -> usize {
+        self.at(thread).unwrap_or_else(|| {
+            self.shares.push(Share { threads: vec![thread], focus: Focus::default() });
+            self.shares.len() - 1
+        })
+    }
+
+    /// 还连在一起的线程分成一份份（断了一条、少了一条线程以后）；`owner` 答窗口是哪条线程的
+    fn split(&mut self, at: usize, owner: &dyn Fn(u32) -> Option<u64>) {
+        let share = self.shares.remove(at);
+        let mut left = share.threads;
+        let mut parts = Vec::new();
+        while !left.is_empty() {
+            let mut part = vec![left.remove(0)];
+            let mut next = 0;
+            while let Some(&thread) = part.get(next) {
+                let (near, far) =
+                    left.into_iter().partition(|&t| self.links.contains_key(&(t.min(thread), t.max(thread))));
+                left = far;
+                part.extend::<Vec<u64>>(near);
+                next += 1;
+            }
+            let focus = share.focus.only(|hwnd| owner(hwnd).is_some_and(|t| part.contains(&t)));
+            parts.push(Share { threads: part, focus });
+        }
+        self.shares.splice(at..at, parts);
+    }
+}
+
+/// 前台窗口、每条线程的活动窗口和焦点（见模块说明）。`owner` 答一扇窗口是哪条线程的，它可以去拿窗口表的锁：
+/// 拿着窗口表的锁时不碰这里
+#[derive(Default)]
+pub struct Input {
+    state: Mutex<State>,
+}
+
+impl Input {
+    pub fn new() -> Input {
+        Input::default()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// 前台窗口，没有是 0
+    pub fn foreground(&self) -> u32 {
+        self.lock().foreground
+    }
+
+    /// 换前台窗口，答原来的
+    pub fn set_foreground(&self, hwnd: u32) -> u32 {
+        std::mem::replace(&mut self.lock().foreground, hwnd)
+    }
+
+    /// `thread` 的活动窗口和焦点
+    pub fn of(&self, thread: u64) -> Focus {
+        let state = self.lock();
+        state.at(thread).map_or(Focus::default(), |at| state.shares[at].focus)
+    }
+
+    fn change(&self, thread: u64, field: impl Fn(&mut Focus) -> &mut u32, hwnd: u32) -> u32 {
+        let mut state = self.lock();
+        let at = state.entry(thread);
+        std::mem::replace(field(&mut state.shares[at].focus), hwnd)
+    }
+
+    /// 换 `thread` 的活动窗口，答原来的
+    pub fn set_active(&self, thread: u64, hwnd: u32) -> u32 {
+        self.change(thread, |f| &mut f.active, hwnd)
+    }
+
+    /// 换 `thread` 的焦点，答原来的
+    pub fn set_focus(&self, thread: u64, hwnd: u32) -> u32 {
+        self.change(thread, |f| &mut f.focus, hwnd)
+    }
+
+    /// 换 `thread` 抓着鼠标的窗口，答原来的
+    pub fn set_capture(&self, thread: u64, hwnd: u32) -> u32 {
+        self.change(thread, |f| &mut f.capture, hwnd)
+    }
+
+    /// 和 `thread` 合用一份的线程，连它自己
+    pub fn together(&self, thread: u64) -> Vec<u64> {
+        let state = self.lock();
+        state.at(thread).map_or(vec![thread], |at| state.shares[at].threads.clone())
+    }
+
+    /// 两条线程的输入是不是一份（同一条线程也是）
+    pub fn linked(&self, a: u64, b: u64) -> bool {
+        a == b || self.together(a).contains(&b)
+    }
+
+    /// 连一回。两边原来都有活动窗口的答失去激活的那一份，它是前台的话前台换成留下的那个
+    pub fn link(&self, a: u64, b: u64) -> Option<Focus> {
+        if a == b {
+            return None;
+        }
+        let mut state = self.lock();
+        *state.links.entry((a.min(b), a.max(b))).or_default() += 1;
+        let (one, two) = (state.entry(a), state.entry(b));
+        if one == two {
+            return None;
+        }
+        let gone = state.shares.remove(one.min(two));
+        let kept = &mut state.shares[one.max(two) - 1];
+        kept.threads.splice(0..0, gone.threads);
+        let (mut focus, mut lost) = (kept.focus, gone.focus);
+        if focus.active == 0 && lost.active != 0 {
+            (focus, lost) = (lost, focus);
+        }
+        if focus.capture == 0 {
+            focus.capture = lost.capture;
+        }
+        kept.focus = focus;
+        if lost.active == 0 {
+            return None;
+        }
+        if state.foreground == lost.active {
+            state.foreground = focus.active;
+        }
+        Some(lost)
+    }
+
+    /// 断一回；本来没连着答 false
+    pub fn unlink(&self, a: u64, b: u64, owner: &dyn Fn(u32) -> Option<u64>) -> bool {
+        let mut state = self.lock();
+        let pair = (a.min(b), a.max(b));
+        let Some(count) = state.links.get_mut(&pair) else { return false };
+        *count -= 1;
+        if *count == 0 {
+            state.links.remove(&pair);
+            if let Some(at) = state.at(a) {
+                state.split(at, owner);
+            }
+        }
+        true
+    }
+
+    /// 线程没了：它连着的都断开
+    pub fn forget_thread(&self, thread: u64, owner: &dyn Fn(u32) -> Option<u64>) {
+        let mut state = self.lock();
+        state.links.retain(|&(a, b), _| a != thread && b != thread);
+        if let Some(at) = state.at(thread) {
+            state.shares[at].threads.retain(|&t| t != thread);
+            state.split(at, owner);
+        }
+    }
+
+    /// 窗口没了：前台、活动、焦点里是它的都清掉
+    pub fn forget(&self, hwnd: u32) {
+        let mut state = self.lock();
+        if state.foreground == hwnd {
+            state.foreground = 0;
+        }
+        for share in &mut state.shares {
+            share.focus = share.focus.only(|h| h != hwnd);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 窗口 0x10x 是 1 号线程的，0x20x 是 2 号的，0x30x 是 3 号的
+    fn owner(hwnd: u32) -> Option<u64> {
+        Some(u64::from(hwnd >> 8))
+    }
+
+    fn focus(active: u32, focus: u32, capture: u32) -> Focus {
+        Focus { active, focus, capture }
+    }
+
+    /// 前台窗口整个桌面一个；活动窗口、焦点每条线程各一个；窗口没了，记着它的地方都清掉
+    #[test]
+    fn input_is_per_thread_except_the_foreground() {
+        let input = Input::new();
+        assert_eq!(input.set_foreground(0x20), 0);
+        assert_eq!(input.set_active(1, 0x20), 0);
+        assert_eq!(input.set_focus(1, 0x22), 0);
+        assert_eq!(input.set_active(2, 0x24), 0);
+        assert_eq!(input.of(1), focus(0x20, 0x22, 0));
+        assert_eq!(input.of(2), focus(0x24, 0, 0));
+        assert_eq!(input.of(3), Focus::default());
+        input.forget(0x20);
+        assert_eq!((input.foreground(), input.of(1)), (0, focus(0, 0x22, 0)));
+    }
+
+    /// 连两回要断两回，哪边断都行（`Window/out_link_twice`、`out_link_swapped`）；断开以后各留各的（`out_link_capture`）
+    #[test]
+    fn linked_threads_share_one_state() {
+        let input = Input::new();
+        input.set_foreground(0x101);
+        input.set_active(1, 0x101);
+        input.set_focus(1, 0x102);
+        assert!(!input.unlink(2, 1, &owner), "没连着");
+        assert_eq!(input.link(2, 1), None);
+        assert_eq!((input.of(2), input.linked(1, 2)), (focus(0x101, 0x102, 0), true));
+        assert_eq!(input.link(1, 2), None);
+        input.set_capture(2, 0x103);
+        assert!(input.unlink(2, 1, &owner));
+        assert_eq!(input.of(2), focus(0x101, 0x102, 0x103));
+        assert!(input.unlink(1, 2, &owner));
+        assert_eq!((input.of(1), input.of(2)), (focus(0x101, 0x102, 0x103), Focus::default()));
+        assert!(!input.linked(1, 2));
+        assert!(!input.unlink(1, 2, &owner));
+        assert_eq!((input.link(1, 1), input.unlink(1, 1, &owner)), (None, false), "自己连自己");
+    }
+
+    /// 两边都有活动窗口的：留后来那条线程的，不管谁在前台（`Window/out_link_both`、`out_link_behind`）
+    #[test]
+    fn the_later_thread_keeps_its_active_window() {
+        for (foreground, after) in [(0x101, 0x201), (0x201, 0x201), (0x301, 0x301)] {
+            for (a, b) in [(1, 2), (2, 1)] {
+                let input = Input::new();
+                input.set_active(1, 0x101);
+                input.set_focus(1, 0x102);
+                input.set_active(2, 0x201);
+                input.set_foreground(foreground);
+                assert_eq!(input.link(a, b), Some(focus(0x101, 0x102, 0)));
+                assert_eq!((input.of(1), input.foreground()), (focus(0x201, 0, 0), after));
+                input.unlink(a, b, &owner);
+                assert_eq!((input.of(1), input.of(2)), (Focus::default(), focus(0x201, 0, 0)));
+            }
+        }
+    }
+
+    /// 三条线程串着：断一头，另外两条还是一份；中间那条没了，两头分开
+    #[test]
+    fn chains_split_where_they_break() {
+        let input = Input::new();
+        input.set_active(1, 0x101);
+        input.link(1, 2);
+        input.link(2, 3);
+        let mut all = input.together(3);
+        all.sort_unstable();
+        assert_eq!(all, [1, 2, 3]);
+        assert_eq!(input.of(3).active, 0x101);
+        input.unlink(2, 3, &owner);
+        assert!(input.linked(1, 2) && !input.linked(1, 3));
+        assert_eq!((input.of(3).active, input.of(2).active), (0, 0x101));
+        input.link(2, 3);
+        input.forget_thread(2, &owner);
+        assert!(!input.linked(1, 3) && !input.linked(1, 2));
+        assert_eq!((input.of(1).active, input.of(3).active), (0x101, 0));
+        input.link(1, 3);
+        assert_eq!(input.of(3).active, 0x101, "号再用的时候从头数");
+    }
+}
