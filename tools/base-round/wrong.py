@@ -2,7 +2,8 @@
 """列出某个前缀下没对的题：底座的答案和真 Windows 的（2022 一行，2025 不一样再一行），逐个字段标出不一样的（ADR 0252）。
 用法：python3 -I wrong.py <底座的答案.tsv> <标准答案> <题名前缀> [最多几道]
 底座的答案是整卷的 whole.tsv，或者 one.sh 跑一份小题的输出。标准答案是文件夹（里面的 windows-20*.tsv）；也可以是一个文件（刚从 CI 取回来的，
-或者 tools/ask-windows/ask.sh 的结果，行头的「答 」会去掉）。答案太长的只打头一处不一样的地方前后那一段。全对答 0，有没对的答 1。"""
+或者 tools/ask-windows/ask.sh 的结果，行头的「答 」会去掉）。答案太长的只打头一处不一样的地方前后那一段。全对答 0，有没对的答 1，
+一道都没比（题名前缀写错、文件夹里没有标准答案）答 2。"""
 import sys
 from pathlib import Path
 
@@ -33,6 +34,9 @@ where = Path(sys.argv[2])
 refs = {f.stem: load(f) for f in (sorted(where.glob("windows-20*.tsv")) if where.is_dir() else [where])}
 prefix, most = sys.argv[3], int(sys.argv[4]) if len(sys.argv) > 4 else 40
 names = sorted({k for r in refs.values() for k in r if k.startswith(prefix)})
+if not names:
+    print(f"{prefix}：一道都没比，{where} 里没有以它开头的题", file=sys.stderr)
+    sys.exit(2)
 wrong = [k for k in names if not any(r.get(k) == base.get(k) for r in refs.values())]
 print(f"{prefix}：{len(names)} 道，没对 {len(wrong)} 道")
 for k in wrong[:most]:

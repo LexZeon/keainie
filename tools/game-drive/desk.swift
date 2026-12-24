@@ -7,7 +7,8 @@
 //   desk windows <进程号>       这个进程的所有窗口：号 层 显示｜藏 x y 宽 高 标题（标题要「屏幕录制」的权限，没有就是空的）
 //   desk window <进程号> [字]   它在屏幕上最大的那扇（给了字的，标题里要有）：号 x y 宽 高。没有就答 1。给 screencapture -l 用
 //   desk raise [--dry] <进程号> 找一处露在外面的、属于它的地方点一下，让它到最前面；找不到就不点、答 1。--dry 只说会点哪
-// raise 真的点鼠标：先用 idle 看有没有人在用。Wine 开的游戏叫 activate 常常叫不动，点一下才行，所以有这一样。
+// raise 真的点鼠标：先用 idle 看有没有人在用，点完等 8 秒再用 act（这一下从系统入口发，act 会当成有人在用）。drive.sh raise 两样都做了。
+// Wine 开的游戏叫 activate 常常叫不动，点一下才行，所以有这一样。
 import AppKit
 import CoreGraphics
 

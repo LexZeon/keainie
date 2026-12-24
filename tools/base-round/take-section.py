@@ -9,7 +9,8 @@
   （ADR 0259 那一轮用 sed 切，答案里带 tab 的行切错了）。
 - 写进 <输出文件夹>（默认当前文件夹）的 <段名>-windows-20xx.tsv，打出两版之间、和 tools/nt-answers/<段名>/windows-20xx.tsv 的不同。
   只看不改仓库里的答案：新题接进去、旧答案变了要不要换，看过再定。
-- `--again=<另一次的运行号>`：两次运行逐题比，列出两次答得不一样的新题。答案不稳的题不能当标准，加了 `--add` 也不插。
+- `--again=<另一次的运行号>`：两次运行逐题比，列出两次答得不一样的新题（存过的只说几道）。答案不稳的题不能当标准，
+  加了 `--add` 也不插，插完再说一遍丢下了哪几道。
 - 看过以后加 `--add` 再跑一次：两版都答了、存的答案里还没有的新题，两版答得一样的插进两份存的答案（接在程序打它前面那一题的后面，
   找不到前一题就放 `END` 那行前面）；两版答得不一样的不插、列出来（多半跟机器、时机有关，先改题）。旧题的答案变了的不动
   （ADR 0273：以前每轮手写一段 Python 插）。
@@ -74,6 +75,9 @@ def add(repo, name, got, only, bad, each):
     first = [key(l) for l in got[versions[0]] if "\t" in l]
     new = [k for k in dict.fromkeys(first) if k.startswith(only) and k not in have and k not in bad and all(k in keyed[v] for v in versions)]
     differ = [k for k in new if len({keyed[v][k] for v in versions}) != 1]
+    seen = [k for k in dict.fromkeys(k for v in versions for k in keyed[v]) if k.startswith(only) and k not in have]
+    unsure = [k for k in seen if k in bad]
+    alone = [k for k in seen if k not in bad and not all(k in keyed[v] for v in versions)]
     put = new if each else [k for k in new if k not in differ]
     for v in versions:
         lines = olds[v]
@@ -90,6 +94,10 @@ def add(repo, name, got, only, bad, each):
     print(f"== 插进两份存的答案：{len(put)} 道新题")
     if differ:
         print(f"== 两版答得不一样的新题 {len(differ)} 道，{'各存各的' if each else '没插'}：" + " ".join(differ))
+    if unsure:
+        print(f"== 两次运行答得不一样的新题 {len(unsure)} 道，没插：" + " ".join(unsure))
+    if alone:
+        print(f"== 只有一版答了的新题 {len(alone)} 道，没插：" + " ".join(alone))
 
 
 def main():
@@ -106,10 +114,12 @@ def main():
     if not got:
         sys.exit(f"运行 {run} 的日志里没有「答案 {name}」那一段")
     repo = Path(__file__).resolve().parents[2]
+    have = set()  # 存过的题
     for version, lines in sorted(got.items()):
         (out / f"{name}-{version}.tsv").write_text("\n".join(lines) + "\n", encoding="utf-8")
         stored = repo / "tools/nt-answers" / name / f"{version}.tsv"
         old = stored.read_text(encoding="utf-8").splitlines() if stored.exists() else []
+        have |= {key(l) for l in old}
         # 存的文件里行的次序可能和程序打的不一样（细节行放在后面），排好再比
         changes = difflib.unified_diff(sorted(old), sorted(lines), "存的", "这次", n=0, lineterm="")
         diff = [d for d in changes if d[:1] in "+-" and d[:3] not in ("+++", "---")]
@@ -122,8 +132,9 @@ def main():
         if again.keys() != got.keys():
             sys.exit("两次运行答的版本不一样多，没法比")
         bad = shaky(got, again)
-        fresh = sorted(k for k in bad if k.startswith(only))
-        print(f"== 两次运行答得不一样的：{len(bad)} 道" + (f"，要插的里面有 {len(fresh)} 道：" + " ".join(fresh[:20]) if fresh and any(only) else ""))
+        fresh = sorted(k for k in bad if k.startswith(only) and k not in have)
+        print(f"== 两次运行答得不一样的：{len(bad)} 道，其中{'要插的' if any(only) else '没存过的'} {len(fresh)} 道"
+              + ("：" + " ".join(fresh[:40]) if fresh else "") + (f" ……还有 {len(fresh) - 40} 道" if len(fresh) > 40 else ""))
     if "--add" in options:
         add(repo, name, got, only, bad, "--each" in options)
     versions = sorted(got)

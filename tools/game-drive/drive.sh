@@ -7,7 +7,7 @@
 #   drive.sh <局> turn <名> <度> <毫秒> [动作]…      先转这么多度（负数往左）、再往前走这么久，走到一半和走完各一张
 #   drive.sh <局> around <名>                       原地转一圈，每 60 度一张，拼成一张
 #   drive.sh <局> shoot <名> <隔几秒> <几张>         只截图，不发任何东西
-#   drive.sh <局> raise                             它不在最前面时点一下露出来的地方，让它到最前面
+#   drive.sh <局> raise                             它不在最前面时点一下露出来的地方，让它到最前面；点过要等 9 秒，免得把自己这一下当成有人在用
 #   drive.sh <局> tell [段名]                       帧率、停顿、每帧花在哪（gpu-health/frames.py）；GAME_RIGHT=<画对的那局的文件夹> 时顺便比画的是不是一样多
 #   drive.sh <局> keep｜stop                        用户接手玩了，别按时间收；收局（都是给 play.sh 看的）
 # 环境变量：GAME_PER_DEGREE  镜头转一度鼠标要挪几个单位（默认 2.84，在一款虚幻 5 的游戏里量的；换游戏先 around 看是不是正好一圈）
@@ -15,7 +15,7 @@
 #   GAME_EXTRA  混着打时另外加的动作，空格分开（比如换着出招：'k3@700+90*12/1500 k56@2500+300*4/4700'）
 #   GAME_TOOLS  desk、act 在哪（默认 target/game-drive，没有就现编）
 # 截图是 <局>/<名>.png，旁边的 <名>-s.png 是缩小的；拼图要 ffmpeg，没有就只留单张。截图要「屏幕录制」的权限。
-# 有人在用电脑就不发（答 1）。退出码：0 做了；1 没做成或半路停了，这一段不能拿来量；2 用法不对。
+# 有人在用电脑就不发（答 1）。半路停掉它（TERM、关终端），按着的键会松开。退出码：0 做了；1 没做成或半路停了，这一段不能拿来量；2 用法不对。
 set -u
 usage() { sed -n '4,12p' "$0" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
@@ -59,10 +59,22 @@ sheet() { # <名> <图名>…：几张小的拼成一张 <名>-all.png，两列
     ffmpeg -v error -y -framerate 1 -i "$frames/%03d.png" -vf "tile=2x$(((i + 1) / 2))" -frames:v 1 -update 1 "$out" < /dev/null && echo "$out"
     rm -rf "${frames:?}"
 }
+called_off() { # act 和截图的都停掉，等 act 把按着的松开。前台跑着它时 bash 要等它完才理信号，被 kill 的又只有这一层，光标、按键就没人管了
+    local one
+    trap '' TERM INT HUP
+    for one in $(jobs -pr); do kill "$one" 2> /dev/null; done
+    wait
+    exit 1
+}
 perform() { # <段名> [--for <毫秒>] <进程号> <动作>…：段的头尾记进时刻表
-    local part=$1
+    local part=$1 status
     shift
-    "$tools/act" --marks "$marks" "$part" "$@"
+    trap called_off TERM INT HUP
+    "$tools/act" --marks "$marks" "$part" "$@" &
+    wait $!
+    status=$?
+    trap - TERM INT HUP
+    return $status
 }
 
 case $what in
@@ -146,7 +158,10 @@ shoot)
     ;;
 raise)
     need_game
-    exec "$tools/desk" raise "$pid"
+    [ "$("$tools/desk" front | awk '$1 == "最前面" { print $NF }')" != "$pid" ] || { echo "已经在最前面"; exit 0; }
+    [ "$("$tools/desk" idle | cut -d' ' -f1)" -ge 8 ] || { echo "键鼠 8 秒内动过，有人在用电脑（或者是刚才自己挪的鼠标），不点" >&2; exit 1; }
+    "$tools/desk" raise "$pid" || exit 1
+    sleep 9 # act 看左键 8 秒内动过就不发，分不清是不是我们点的
     ;;
 tell)
     log=$(cat "$round/log")

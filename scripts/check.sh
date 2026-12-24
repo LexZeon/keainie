@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# 提交前的一键检查（B65，ADR 0113）：和 CI 跑的一样，再加 shellcheck、actionlint。哪一步失败就停在哪一步。
+# 提交前的一键检查（B65，ADR 0113）：和 CI 跑的一样，再加 shellcheck、actionlint 和开发工具的自测。哪一步失败就停在哪一步。
 # 没装的工具（shellcheck、actionlint、cargo-deny、swiftc）会说怎么装并跳过；CI 里 cargo-deny 和 Swift 测试照样跑。
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -61,6 +61,9 @@ fi
 run "bench.sh 的去隐私自测" scripts/bench.sh --self-test
 run "人流统计脚本的自测" tools/nt-traffic/traffic.sh --self-test
 run "对标准答案脚本的自测" tools/nt-answers/answers.sh --self-test
+run "底座逐题比、接答案的自测" tools/base-round/test.sh
+run "数译文里局部数组的自测" tools/shader-corpus/test.sh
+run "开真游戏那一套的自测（假游戏、假键鼠，不开窗口）" tools/game-drive/test.sh
 run "一句话安装脚本的自测" scripts/test-install.sh
 run "装 Keainie.app 的自测" scripts/test-install-app.sh
 run "打包 Keainie.app 的自测" scripts/test-package-app.sh

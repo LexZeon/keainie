@@ -15,6 +15,9 @@ position = 0
 while True:
     try:
         with open(path, 'rb') as f:
+            if os.fstat(f.fileno()).st_size < position: # 有人把记录清空重记了（play.sh）：清掉的里头可能有「完」，以前等着的都不算
+                position = 0
+                waiting.clear()
             f.seek(position)
             data = f.read()
         keep = data.rfind(b'\n') + 1

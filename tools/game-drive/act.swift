@@ -132,9 +132,8 @@ func mark(_ name: String) {
     fclose(to)
 }
 
-// 被停掉的时候也要把按着的松开，不然游戏里一直往前走
-signal(SIGINT) { _ in stop = true }
-signal(SIGTERM) { _ in stop = true }
+// 被停掉的时候也要把按着的松开，不然游戏里一直往前走。终端的窗口关掉收到的是 HUP
+for one in [SIGINT, SIGTERM, SIGHUP] { signal(one) { _ in stop = true } }
 var held = [Bool](repeating: false, count: acts.count)
 mark(part)
 let start = DispatchTime.now().uptimeNanoseconds
