@@ -83,11 +83,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let laid = chosen.layout(&[code], indices);
             let width = self.widths(&dc, &laid).first().copied().unwrap_or(0);
             let ink = laid.first().filter(|l| l.1 != 0 || l.2 != 0).and_then(|&(which, glyph, _)| {
-                let m = chosen
-                    .picked(which)
-                    .shape(glyph, &Matrix::SAME, outline::GGO_METRICS)?
-                    .metrics(outline::GGO_METRICS);
-                Some((m.left, m.width))
+                Some(chosen.picked(which).shape(glyph, &Matrix::SAME, outline::GGO_METRICS)?.ink())
             });
             let (a, b) = ink.unwrap_or((0, width.max(0)));
             for v in [a, b, width - a - b].map(|v| dc.logical_length(v, true)) {

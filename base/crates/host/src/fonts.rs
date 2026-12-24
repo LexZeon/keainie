@@ -597,13 +597,13 @@ impl Picked {
                 let em = f64::from(self.face.units.max(1));
                 let ppem = (f64::from(fit.size.ppem.0) / em, f64::from(fit.size.ppem.1) / em);
                 let steps = outline::scale(&self.drawn(glyph)?, ppem);
-                fit.shape(steps, Gaps::of(4), (f64::from(units) * fit.across + 0.5).floor() as i32, units)
+                fit.shape(steps, Gaps::of(4), (f64::from(units) * fit.across.0 + 0.5).floor() as i32, units)
             }
         };
         // 没变过的照 GetCharWidth32W 说的（hdmx、LTSH 也算）
         let asks = self.face.asks_program(&self.sized) && !self.face.is_linear(&self.sized, glyph);
         if *matrix == Matrix::SAME && !fit.plain && !asks {
-            shape.advance = self.advance(glyph).into();
+            shape.advance = (self.advance(glyph).into(), 0.0);
         }
         Some(shape)
     }

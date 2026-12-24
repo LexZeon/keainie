@@ -777,17 +777,17 @@ impl Glyph {
             if ring.len() < 2 {
                 continue;
             }
-            // 从第一个在曲线上的点起；一个也没有的从头两个点正中起
-            let first = ring.iter().position(|p| p.2);
-            let (start, turn) = match first {
-                Some(i) => (at(ring[i]), i + 1),
-                None => (mid(at(ring[ring.len() - 1]), at(ring[0])), 0),
+            // 头一个点在曲线上就从它起，不然末一个在就从末一个起，都不在的从它俩正中起，不管中间有没有在曲线上的
+            // （真 Windows：2 到 5 个点、在不在曲线上各种排法的圈，头一个 TTPOLYGONHEADER 的 pfxStart）
+            let (first, last) = (ring[0], ring[ring.len() - 1]);
+            let (start, rest) = match (first.2, last.2) {
+                (true, _) => (at(first), &ring[1..]),
+                (false, true) => (at(last), ring),
+                (false, false) => (mid(at(last), at(first)), ring),
             };
             out.push(Step::Move(start));
             let mut control: Option<Dot> = None;
-            let rest = if first.is_some() { ring.len() - 1 } else { ring.len() };
-            for i in 0..rest {
-                let p = ring[(turn + i) % ring.len()];
+            for &p in rest {
                 let q = at(p);
                 match (control.take(), p.2) {
                     (None, true) => out.push(Step::Line(q)),
@@ -800,8 +800,9 @@ impl Glyph {
                 }
             }
             match control {
-                Some(c) if first.is_none() => out.push(Step::Bend(c, start)),
+                Some(c) if !first.2 => out.push(Step::Bend(c, start)),
                 Some(c) => out.push(Step::Quad(c, start)),
+                // 从末一个点起的，走到它那里已经合上了，这一条是零长的：交给程序的时候省掉的是这条，走到末点的那条直线照写
                 None => out.push(Step::Line(start)),
             }
         }
@@ -1035,6 +1036,8 @@ impl<'a> Machine<'a> {
                     let which = self.pop()?;
                     let mut at = next;
                     while *bytes.get(at).filter(|_| at < now.body.to).ok_or(Bad)? != 0x2d {
+                        // 跳过去的也算一条：不然循环里一遍遍定义一个很长的函数，条数的上限拦不住
+                        self.spend(1)?;
                         if matches!(bytes[at], 0x2c | 0x89) {
                             return Err(Bad);
                         }
@@ -1345,7 +1348,8 @@ impl<'a> Machine<'a> {
                 (self.rp[0], self.rp[1]) = (i, i);
             }
             0x30 | 0x31 => {
-                self.spend(self.zones[1].len())?;
+                // 一个点也没有的圈照样要看一眼
+                self.spend(self.zones[1].len() + self.zones[1].ends.len())?;
                 self.interpolate_untouched(op == 0x31)?;
             }
             0x32 | 0x33 => {
@@ -1734,7 +1738,8 @@ impl<'a> Machine<'a> {
     }
 
     /// IUP：每一圈里没碰过的点，照前后两个碰过的点挪：夹在中间的按比例，外面的跟着近的那头。真 Windows 拿放大以后、
-    /// 没调过的位置看在不在中间（和一头舍到一起的就跟着那头），比例却拿字体单位的数算
+    /// 没调过的位置看在不在中间（和一头舍到一起的就跟着那头），比例却拿字体单位的数算。两头放大以后舍到一起了的，跟字体单位大的
+    /// 那头（真 Windows：两头差 2 到 4 个单位，前大后小、前小后大各问了 8 到 16 像素）
     fn interpolate_untouched(&mut self, x: bool) -> Run {
         let Zone { raw, original, now, touched, ends, .. } = self.zone(1)?;
         let mask = if x { TOUCHED_X } else { TOUCHED_Y };
@@ -1752,9 +1757,9 @@ impl<'a> Machine<'a> {
                 }
                 let was = (axis(&original[a]), axis(&original[b]));
                 let is = (axis(&now[a]), axis(&now[b]));
-                // 从小的那头数；一样大的都跟后一个走（真 Windows）
+                // 从小的那头数；字体单位也一样大的都跟后一个走（真 Windows）
                 let units = (axis(&raw[a]), axis(&raw[b]));
-                let up = was.0 < was.1;
+                let up = if was.0 == was.1 { units.0 < units.1 } else { was.0 < was.1 };
                 let ((low, low_now), (high, high_now)) =
                     if up { ((was.0, is.0), (was.1, is.1)) } else { ((was.1, is.1), (was.0, is.0)) };
                 let (from_units, to_units) = if up { units } else { (units.1, units.0) };
@@ -1763,7 +1768,7 @@ impl<'a> Machine<'a> {
                 while i != b {
                     let at = axis(&original[i]);
                     let p = if x { &mut now[i].0 } else { &mut now[i].1 };
-                    *p = if at <= low || low == high {
+                    *p = if at < low || low == high && units.0 == units.1 || at == low && low != high {
                         p.wrapping_add(low_now.wrapping_sub(low))
                     } else if at >= high {
                         p.wrapping_add(high_now.wrapping_sub(high))
@@ -2137,5 +2142,54 @@ mod tests {
             (steps.len(), steps[0], steps[3]),
             (4, Step::Move(p(0.5, 0.0)), Step::Bend(p(1.0, 0.0), p(0.5, 0.0)))
         );
+        // 从哪起：头一个点；它不在就末一个，走到它的那条直线留着；都不在的从它俩正中，中间有在曲线上的也不管
+        let ring = |on: [bool; 3]| {
+            let points = [(0, 0), (0, 64), (64, 0)].iter().zip(on).map(|(&(x, y), on)| (x, y, on)).collect();
+            Glyph { points, ends: vec![2], ..Glyph::default() }.steps()
+        };
+        let (a, b, c, half) = (p(0.0, 0.0), p(0.0, 1.0), p(1.0, 0.0), p(0.5, 0.0));
+        assert_eq!(ring([true, false, true]), [Step::Move(a), Step::Quad(b, c), Step::Line(a)]);
+        assert_eq!(ring([false, true, true]), [Step::Move(c), Step::Quad(a, b), Step::Line(c), Step::Line(c)]);
+        assert_eq!(ring([false, true, false]), [Step::Move(half), Step::Quad(a, b), Step::Bend(c, half)]);
+    }
+
+    /// 跳过函数的身子、一圈圈看点也要算条数：循环里一遍遍定义一个三万字节的函数、几万个空圈反复 IUP，都停得下来
+    #[test]
+    fn skipping_and_looking_cost_too() {
+        // 0 号函数的身子是 32000 条 SVTCA，定义 `times` 遍；最后定义 1 号：答 77
+        let tell = |times: i16| {
+            let mut fpgm = vec![0xb8];
+            fpgm.extend(times.to_be_bytes());
+            let begin = fpgm.len();
+            fpgm.extend([0xb0, 0, 0x2c]);
+            fpgm.extend([0; 32000]);
+            // 减 1、还不是 0 就跳回去（DUP、PUSHW、SWAP、JROT）
+            fpgm.extend([0x2d, 0xb0, 1, 0x61, 0x20, 0xb8]);
+            let back = begin as i16 - (fpgm.len() as i16 + 3);
+            fpgm.extend(back.to_be_bytes());
+            fpgm.extend([0x23, 0x78, 0xb0, 1, 0x2c, 0xb0, 77, 0x2d]);
+            let glyphs = vec![square(&[&[0xb0, 1, 0x2b][..], &TELL].concat())];
+            let made = Parts { fpgm, glyphs, most: 8, ..Parts::default() }.made()?;
+            made.at(SIXTEEN, 0).map(|g| g.points[1].0)
+        };
+        assert_eq!(tell(3), Some(77));
+        assert_ne!(tell(3000), Some(77), "跳过了九千六百万条，没算");
+        // 一个方块后面跟着 30000 个空圈，IUP 循环 2000 遍，再写第 1 个点
+        let many = |loops: i16| {
+            let mut code = vec![0xb8];
+            code.extend(loops.to_be_bytes());
+            // IUP[x]，减 1，不是 0 就往回跳 9 个字节
+            code.extend([0x31, 0xb0, 1, 0x61, 0x20, 0xb8, 0xff, 0xf7, 0x23, 0x78, 0xb0, 77]);
+            code.extend(TELL);
+            let one = square(&code);
+            let mut g = 30001i16.to_be_bytes().to_vec();
+            g.extend(&one[2..10]);
+            g.extend(3i16.to_be_bytes().repeat(30001));
+            g.extend(&one[12..]);
+            let made = Parts { glyphs: vec![g], most: 8, ..Parts::default() }.made().unwrap();
+            made.at(SIXTEEN, 0).map(|g| g.points[1].0)
+        };
+        assert_eq!(many(2), Some(77));
+        assert_ne!(many(2000), Some(77), "看了六千万个圈，没算");
     }
 }

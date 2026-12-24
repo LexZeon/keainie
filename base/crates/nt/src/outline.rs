@@ -23,8 +23,9 @@ pub const GGO_UNHINTED: u32 = 0x100;
 pub const GDI_ERROR: u32 = u32::MAX;
 /// 点阵最大多少个字节：再大当失败
 const LARGEST: usize = 1 << 28;
-/// 假的斜体往右斜多少（Window/outline_made、outline_native_italic：Webdings 高 1638 的地方挪了 556.67，低 410 的地方挪了 -139.34）
-pub const SLANT: f64 = 0.33985;
+/// 假的斜体往右斜多少（Window/outline_made、outline_native_italic：Webdings 高 1638 的地方挪了 556.67，低 410 的地方挪了 -139.34；
+/// 500 像素、7812.5 像素高的柱子挪了 2655.03）：比 0x5700 ÷ 65536 多一点点，正好那么多的话头两个是一半，会舍到另一边
+pub const SLANT: f64 = 0.339844;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Point {
@@ -122,12 +123,14 @@ fn map(steps: &[Step], f: impl Fn(Point) -> Point) -> Vec<Step> {
     out
 }
 
-/// 假的粗体的轮廓：朝右的边往右、朝上的边往上挪 `by` 像素，左边下边不动。字越大加得越粗（[`crate::font::Face::fit`]）。
+/// 假的粗体的轮廓：每条边照它朝哪边往外推，相邻两条推过以后的交点是新的角；整个再挪到左边、下边不动的地方。`by` 是往右、往上加粗
+/// 多少像素，字越大越粗（[`crate::font::Face::fit`]）。
 ///
-/// 直角的、一段接一段都朝一边的，和真 Windows 一个点不差；左右两边碰头的尖角、斜的边它另有一套挪法，没弄清，差不到一个像素。
-/// 画出来的点阵不从这里来（[`bitmap`]），所以不受影响
-fn thicken(steps: &[Step], by: (i32, i32)) -> Vec<Step> {
-    let (right, up) = (f64::from(by.0), f64::from(by.1));
+/// 全是照真 Windows 的答案量的（自己造的 fat.ttf：各种角度的三角、星形、细条、洞，16 到 1000 像素），不全对：fat.ttf 的数 7% 差过
+/// 5/64 个像素；真字体的 67 个字母数字、13 到 60 像素，一半一点不差，另一半里 3% 的点差过 5/64（点阵不走这里）。50 像素以下一两个
+/// 像素大的尖角最多差 1 个像素；圈和圈半叠着的，真 Windows 有时把其中一个反过来推，怎么挑的没弄清（docs/adr/0284-text.md）。
+/// `plain` 是不微调的
+fn thicken(steps: &[Step], by: (i32, i32), plain: bool) -> Vec<Step> {
     let mut to: Vec<Point> = Vec::with_capacity(steps.len() * 2);
     let mut rings: Vec<Vec<(usize, Point)>> = Vec::new();
     let mut slots = 0;
@@ -157,35 +160,98 @@ fn thicken(steps: &[Step], by: (i32, i32)) -> Vec<Step> {
         }
     }
     to.resize(slots, Point::default());
-    // 两倍的面积：TrueType 的外圈顺时针，是负的；反着的字体（CFF）左右对调
-    let area: f64 = rings
-        .iter()
-        .flat_map(|r| r.iter().zip(r.iter().cycle().skip(1)))
-        .map(|((_, a), (_, b))| a.x * b.y - b.x * a.y)
-        .sum();
-    let turn = if area > 0.0 { -1.0 } else { 1.0 };
-    for ring in &rings {
+    for (ring, outward) in rings.iter().zip(outwards(&rings)) {
+        // 前后头一个不和它重合的点：重合的跟着一起，不用每个点都绕一圈找
+        let n = ring.len();
+        let mut before = vec![None; n];
+        let mut after = vec![None; n];
+        for k in 0..n * 2 {
+            let (i, last) = (k % n, (k + n - 1) % n);
+            before[i] = if ring[last].1 == ring[i].1 { before[last] } else { Some(ring[last].1) };
+            let (i, next) = ((n * 2 - 1 - k) % n, (n * 2 - k) % n);
+            after[i] = if ring[next].1 == ring[i].1 { after[next] } else { Some(ring[next].1) };
+        }
         for (i, &(slot, p)) in ring.iter().enumerate() {
-            // 前后头一个不和它重合的点
-            let before = ring.iter().rev().cycle().skip(ring.len() - i).take(ring.len()).find(|q| q.1 != p);
-            let after = ring.iter().cycle().skip(i + 1).take(ring.len()).find(|q| q.1 != p);
-            let (a, b) = (before.map_or(p, |q| q.1), after.map_or(p, |q| q.1));
-            // `along` 是两条边在这个方向上走多少（往外的是正的），`side` 是另一个方向：正好横平竖直的边说了算，都不是的照出去的那条
-            let share = |along: [f64; 2], side: [f64; 2], flat: f64| match along.map(|v| v * turn) {
-                [0.0, 0.0] => flat,
-                [v, 0.0] | [0.0, v] => f64::from(u8::from(v > 0.0)),
-                [v, _] if side[0] == 0.0 && side[1] != 0.0 => f64::from(u8::from(v > 0.0)),
-                [_, v] => f64::from(u8::from(v > 0.0)),
+            let (x, y) = match (before[i], after[i]) {
+                (Some(a), Some(b)) => corner([a, p, b], outward, by, plain),
+                // 整圈就一个点
+                _ => (f64::from(by.0), f64::from(by.1 - by.1 / 2)),
             };
-            // 往下走的边朝右，往右走的边朝上
-            let (across, down) = ([p.x - a.x, b.x - p.x], [a.y - p.y, p.y - b.y]);
-            let x = share(down, across, if up > 0.0 { 0.5 } else { 0.0 });
-            let y = share(across, down, 1.0);
-            to[slot] = Point { x: p.x + right * x, y: p.y + up * y };
+            // 真 Windows 交出来的点都在 1/64 像素上
+            let grid = |v: f64| (v * 64.0).round() / 64.0;
+            to[slot] = Point { x: grid(p.x + x), y: grid(p.y + y) };
         }
     }
     let at = Cell::new(0);
     map(steps, |p| to.get(at.replace(at.get() + 1)).copied().unwrap_or(p))
+}
+
+/// 每一圈往外是走的方向的左手边（1）还是右手边（-1）：顺时针的外圈、逆时针的洞是左手边。算不算洞，看从它最右边的点再往右碰到别的圈
+/// 单数条边还是双数条（真 Windows：fat.ttf 在 100 像素，看得出往哪边推的 205 圈，这么算对 186 圈；照整圈套在里头的算对 174 圈）
+fn outwards(rings: &[Vec<(usize, Point)>]) -> Vec<f64> {
+    /// 圈再多就一律当外圈：一圈圈两两比，坏字体能放两万多圈
+    const MOST: usize = 512;
+    let sides =
+        |r: &[(usize, Point)]| r.iter().zip(r.iter().cycle().skip(1)).map(|(a, b)| (a.1, b.1)).collect::<Vec<_>>();
+    let all: Vec<_> = rings.iter().map(|r| sides(r)).collect();
+    let hole = |i: usize| {
+        // 一样靠右的取最后一个
+        let Some(p) = rings[i].iter().map(|q| q.1).reduce(|a, b| if b.x >= a.x { b } else { a }) else { return false };
+        let others = all.iter().enumerate().filter(|(j, _)| *j != i).flat_map(|(_, r)| r);
+        let hits = others
+            .filter(|(a, b)| (a.y >= p.y) != (b.y >= p.y) && a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y) >= p.x);
+        rings.len() <= MOST && hits.count() % 2 == 1
+    };
+    let clockwise = |r: &[(Point, Point)]| r.iter().map(|(a, b)| a.x * b.y - b.x * a.y).sum::<f64>() < 0.0;
+    (0..rings.len()).map(|i| if clockwise(&all[i]) != hole(i) { 1.0 } else { -1.0 }).collect()
+}
+
+/// [`thicken`] 的一个角（前一个点、它、后一个点）往右、往上挪多少像素
+fn corner([a, p, b]: [Point; 3], outward: f64, (right, up): (i32, i32), plain: bool) -> (f64, f64) {
+    // 左边、下边挪回来多少：各是一半的整像素，零头归右边、下边
+    let (left, down) = (right / 2, up - up / 2);
+    // 朝外的方向，长 1；每个数照 2.14 舍入、再往下取到 1/64（1 度一个的三角量出来的）
+    let side = |a: Point, b: Point| {
+        let (x, y) = (b.x - a.x, b.y - a.y);
+        let long = x.hypot(y) * outward;
+        (-y / long, x / long)
+    };
+    let step = |v: f64| ((v * 16384.0).round() / 256.0).floor() / 64.0;
+    let push = |n: (f64, f64)| {
+        let (x, y) = (step(n.0), step(n.1));
+        // 只加粗 1 个像素的，朝右的边整个挪过去，朝左的、正好横着的不动；不微调的（GGO_UNHINTED）朝左的也挪半个像素
+        let x = if right == 1 {
+            let least = if plain { 0.5 } else { 0.0 };
+            if n.0 > 0.0 {
+                1.0
+            } else {
+                least
+            }
+        } else {
+            f64::from(left) + x * f64::from(if n.0 >= 0.0 { right - left } else { left })
+        };
+        (x, f64::from(down) + y * f64::from(if n.1 >= 0.0 { up - down } else { down }))
+    };
+    let (e, f) = (side(a, p), side(p, b));
+    let (from, to) = (push(e), push(f));
+    let (cross, dot) = (e.0 * f.1 - e.1 * f.0, e.0 * f.0 + e.1 * f.1);
+    // 后一个点离前一条边多远
+    let far = cross.abs() * (b.x - p.x).hypot(b.y - p.y);
+    let (x, y) = if cross.abs() < 0.035 && dot > 0.0 {
+        // 差不多一直往前走：跟后一条
+        to
+    } else if cross.abs() < 1e-9 {
+        // 原路折回
+        (0.0, 0.0)
+    } else if far < 0.25 {
+        ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0)
+    } else {
+        let (c, d) = (from.0 * e.0 + from.1 * e.1, to.0 * f.0 + to.1 * f.1);
+        ((c * f.1 - e.1 * d) / cross, (e.0 * d - c * f.0) / cross)
+    };
+    // 往上挪得比加粗的还多的，挪到头
+    let y = if y > f64::from(up) + 0.5 / 64.0 { f64::MAX } else { y };
+    (x.clamp(0.0, f64::from(right)), y.clamp(0.0, f64::from(if up > 0 { down * 2 } else { 0 })))
 }
 
 /// 字体单位的轮廓放大到像素：横着、竖着每单位多少像素；点落在 1/64 像素上（TrueType 的 26.6 定点）
@@ -218,11 +284,11 @@ pub const METRICS_SIZE: usize = 20;
 
 impl Metrics {
     /// `steps`（变换过的）照 `format` 画的框：格心盖得到的那些格，至少 1 × 1；灰度的照细的那种格子算，再往外凑整到像素
-    /// （真 Windows 的灰度框常比黑白的大一圈）。什么也没画的字是 (0, 0) 起的 1 × 1。`advance` 是没变换时往右走多少
-    pub fn of(steps: &[Step], advance: f64, matrix: &Matrix, format: u32) -> Metrics {
-        let along = matrix.apply(Point { x: advance, y: 0.0 });
-        let short = |v: f64| (v + 0.5).floor().clamp(i16::MIN.into(), i16::MAX.into()) as i16;
-        let step = (short(along.x), short(along.y).saturating_neg());
+    /// （真 Windows 的灰度框常比黑白的大一圈）。什么也没画的字是 (0, 0) 起的 1 × 1。`advance` 是写完往右、往上走多少像素
+    pub fn of(steps: &[Step], advance: (f64, f64), format: u32) -> Metrics {
+        // 正好一半的往离 0 远的方向（真 Windows：左右翻的 6.5 答 -7，转 90 度的上下都是 7）
+        let short = |v: f64| (v.abs() + 0.5).floor().copysign(v).clamp(i16::MIN.into(), i16::MAX.into()) as i16;
+        let step = (short(advance.0), short(advance.1).saturating_neg());
         let grid = fineness(format);
         let Some((left, right, low, high)) = reach(&pieces(steps, grid)) else {
             return Metrics { width: 1, height: 1, step, ..Default::default() };
@@ -250,6 +316,46 @@ impl Metrics {
     pub fn answer(&self) -> u32 {
         let bytes = (self.width as u64).div_ceil(8) * self.height as u64 + 16;
         u32::try_from(bytes.next_multiple_of(4)).unwrap_or(GDI_ERROR)
+    }
+}
+
+/// 涂一个字形最多扫多少处：每处记 24 个字节，抄一遍，一共不到 200 MB。32767 像素的汉字分一格的还不到一半
+const MOST_SCANS: u64 = 1 << 22;
+
+/// 涂 `steps` 要扫多少处：横着、竖着各多少条扫描线（一个像素一条），加上每段跨过几条，都往多里算
+fn scans(steps: &[Step]) -> u64 {
+    let (mut at, mut start) = (Point::default(), None);
+    let mut all = 0.0;
+    let (mut low, mut high) = ([f64::MAX; 2], [f64::MIN; 2]);
+    let mut to = |from: Point, p: Point| {
+        all += (p.x - from.x).abs() + (p.y - from.y).abs() + 2.0;
+        (low, high) = ([low[0].min(p.x), low[1].min(p.y)], [high[0].max(p.x), high[1].max(p.y)]);
+        p
+    };
+    for step in steps {
+        let (points, n) = match *step {
+            Step::Move(p) => {
+                // 上一圈合上
+                if let Some(start) = start.replace(p) {
+                    to(at, start);
+                }
+                at = p;
+                ([p; 3], 1)
+            }
+            Step::Line(p) => ([p; 3], 1),
+            Step::Quad(c, p) | Step::Bend(c, p) => ([c, p, p], 2),
+            Step::Cubic(c, d, p) => ([c, d, p], 3),
+        };
+        at = points[..n].iter().fold(at, |at, &p| to(at, p));
+    }
+    let Some(start) = start else { return 0 };
+    to(at, start);
+    all += high[0] - low[0] + high[1] - low[1];
+    // 不是数的当太多
+    if all.is_finite() {
+        all as u64
+    } else {
+        u64::MAX
     }
 }
 
@@ -580,7 +686,9 @@ impl Hits {
 
     /// 第 `line` 条线上从 `low` 到 `high` 碰到几处
     fn count(&self, line: i32, low: Place, high: Place) -> usize {
-        self.line(line).iter().filter(|h| low <= h.at && h.at <= high).count()
+        // 照位置排过的
+        let hits = self.line(line);
+        hits.partition_point(|h| h.at <= high).saturating_sub(hits.partition_point(|h| h.at < low))
     }
 }
 
@@ -699,15 +807,28 @@ fn paint(steps: &[Step], metrics: &Metrics, grid: i32, gaps: Gaps) -> Dots {
 /// `bold` 是假的粗体加了多粗（[`Shape::bold`]，`metrics` 是已经加上的）：和往右、往上挪一个个像素的自己叠起来，灰度的加起来、不过满
 pub fn bitmap(steps: &[Step], metrics: &Metrics, format: u32, gaps: Gaps, bold: (i32, i32)) -> Option<Vec<u8>> {
     let (pitch, all) = bitmap_size(metrics, format)?;
+    let work = scans(steps);
+    if work > MOST_SCANS {
+        return None;
+    }
     let mut out = vec![0u8; all];
     let width = metrics.width as usize;
     let mut grid = fineness(format);
     let full = (grid * grid) as u8;
-    // 字大得一格一位都放不下的，分得粗一点：边上的灰差一点点，看不出
-    while grid > 1 && width * metrics.height as usize > LARGEST / (grid * grid) as usize * 8 {
+    // 字大得一格一位都放不下的、扫描线太多的，分得粗一点：边上的灰差一点点，看不出
+    while grid > 1
+        && (width * metrics.height as usize > LARGEST / (grid * grid) as usize * 8 || work * grid as u64 > MOST_SCANS)
+    {
         grid /= 2;
     }
-    let dots = paint(steps, metrics, grid, gaps);
+    // 往左、往下叠的：先画在左边、下边，再照样往右、往上叠
+    let frame = Metrics {
+        left: metrics.left.saturating_add(bold.0.min(0).saturating_neg()),
+        top: metrics.top.saturating_add(bold.1.min(0).saturating_neg()),
+        ..*metrics
+    };
+    let bold = (bold.0.saturating_abs(), bold.1.saturating_abs());
+    let dots = paint(steps, &frame, grid, gaps);
     if format == GGO_BITMAP {
         for (row, dots) in out.chunks_exact_mut(pitch).zip(dots.bits.chunks_exact(dots.stride)) {
             row[..dots.len()].copy_from_slice(dots);
@@ -790,25 +911,48 @@ pub struct Fit {
     pub rest: Matrix,
     /// 步进照调过的；不然照 `hmtx` 放大（转了、斜了、翻了、横竖不一样大的，不微调的：真 Windows）
     pub tuned_advance: bool,
-    /// `hmtx` 的一个单位横着多少像素
-    pub across: f64,
+    /// `hmtx` 的一个单位往右、往上走多少像素
+    pub across: (f64, f64),
     /// 假的粗体往右、往上加多少像素
     pub bold: (i32, i32),
-    /// 见 [`Shape::lines`]
+    pub reach: Reach,
+}
+
+/// 字体在一个字号下占的地方，没取整的像素；微调以后再乘的变换（[`Fit::rest`]）还没乘
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Reach {
+    /// 基线往上、往下多高（OS/2 的 usWinAscent、usWinDescent）
     pub lines: (f64, f64),
+    /// `head` 说的总框：左右、上下；没说的（左边不比右边小）None
+    pub around: Option<[(f64, f64); 2]>,
+    /// 每 em 横着、竖着多少像素
+    pub em: (f64, f64),
+    /// 假的斜体每高一个像素往右多少
+    pub slant: f64,
+    /// [`Fit::rest`] 里除了假的斜体，程序要的那份
+    pub turn: Matrix,
+    /// 假的粗体的轮廓最低到哪（加粗以后、变换以前），再低的点都提上来；不提的负无穷
+    pub floor: f64,
 }
 
 impl Fit {
     /// `steps` 是照 [`Self::size`] 调好的，`tuned` 是调过的步进，`units` 是 `hmtx` 的宽
     pub fn shape(&self, steps: Vec<Step>, gaps: Gaps, tuned: i32, units: u16) -> Shape {
-        let advance = if self.tuned_advance { f64::from(tuned) } else { f64::from(units) * self.across };
+        let units = f64::from(units);
+        let plain =
+            if self.tuned_advance { (tuned.into(), 0.0) } else { (units * self.across.0, units * self.across.1) };
+        // 假的粗体朝写字的方向多走 1 个像素（真 Windows：横着放大一倍的也只多 1；转 60 度的往右 4.5 答 4，是算的时候舍过）
+        let more = if self.bold.0 > 0 { 1.0 / self.across.0.hypot(self.across.1).max(f64::MIN_POSITIVE) } else { 0.0 };
+        let turned = self.rest != Matrix::SAME;
         Shape {
-            steps: if self.rest == Matrix::SAME { steps } else { transform(&steps, &self.rest) },
-            advance: advance + if self.bold.0 > 0 { 1.0 } else { 0.0 },
+            upright: if turned && self.bold != (0, 0) { steps.clone() } else { Vec::new() },
+            steps: if turned { transform(&steps, &self.rest) } else { steps },
+            advance: (plain.0 + self.across.0 * more, plain.1 + self.across.1 * more),
             rest: self.rest,
             gaps,
             bold: self.bold,
-            lines: self.lines,
+            plain: self.plain,
+            reach: self.reach,
         }
     }
 }
@@ -818,73 +962,152 @@ impl Fit {
 pub struct Shape {
     /// 变换过的轮廓
     pub steps: Vec<Step>,
-    /// 没转没斜时写完往右走多少像素；照表放大的没取整，转过以后才取
-    pub advance: f64,
+    /// 假的粗体又变换过的：变换以前的轮廓（先加粗再变，真 Windows）；别的是空的
+    pub upright: Vec<Step>,
+    /// 写完往右、往上走多少像素；照表放大的没取整
+    pub advance: (f64, f64),
     /// 微调以后又乘的变换（[`Matrix::split`]）
     pub rest: Matrix,
     pub gaps: Gaps,
-    /// 假的粗体往右、往上加了多少像素；不是的 (0, 0)
+    /// 假的粗体往右、往上加了多少像素，变换以前的；不是的 (0, 0)
     pub bold: (i32, i32),
-    /// 字体在这个字号下基线往上、往下多高，没取整的
-    pub lines: (f64, f64),
+    /// 一个微调程序也没跑（[`Fit::plain`]）
+    pub plain: bool,
+    pub reach: Reach,
 }
 
 impl Shape {
-    /// 照 `format` 画的框；假的粗体大出加的那几个像素（Window/outline_made）
+    /// 照 `format` 画的框；假的粗体大出加的那几个像素（Window/outline_made），转了、翻了的朝那边大
     pub fn metrics(&self, format: u32) -> Metrics {
-        let mut m = Metrics::of(&self.steps, self.advance, &self.rest, format);
+        if self.bold != (0, 0) && matches!(format, GGO_NATIVE | GGO_BEZIER) {
+            return Metrics::of(&self.drawn(), self.advance, format);
+        }
+        let mut m = Metrics::of(&self.steps, self.advance, format);
         if !self.steps.is_empty() {
-            (m.width, m.height, m.top) = (m.width + self.bold.0, m.height + self.bold.1, m.top + self.bold.1);
+            let (x, y) = self.smear();
+            (m.left, m.width) = (m.left.saturating_add(x.min(0)), m.width.saturating_add(x.abs()));
+            (m.top, m.height) = (m.top.saturating_add(y.max(0)), m.height.saturating_add(y.abs()));
         }
         m
     }
 
-    /// 交给程序的 GLYPHMETRICS：真 Windows 除了 GGO_NATIVE、GGO_BEZIER 都把高出字体上下的那截切掉，数据照样是整个的
-    /// （自己造的比字体高的字，拿 8 种变换问的：转 90 度的切左右，斜的、转别的角度的不切）。`full` 是 [`Self::metrics`]
+    /// 假的粗体的点阵横着、竖着叠多少，往右、往上是正的。斜的、转别的角度的照没转的叠（没问过）
+    fn smear(&self) -> (i32, i32) {
+        let turn = &self.reach.turn;
+        if !turn.is_square() {
+            return self.bold;
+        }
+        let p = turn.apply(Point { x: self.bold.0.into(), y: self.bold.1.into() });
+        (p.x as i32, p.y as i32)
+    }
+
+    /// 真 Windows 让字形占的地方：左右、上下，从哪到哪（不含）；第三个是左右最多能多出去几个像素，再多就当这个字形什么也没画。
+    /// 全是拿总框比字形小的字体（box.ttf，7 到 256 像素，九种变换，假粗、假斜、拉宽的）量的
+    fn room(&self) -> [(f64, f64); 2] {
+        let Reach { lines: (up, down), around, em, slant, turn, .. } = self.reach;
+        let near = |v: f64| (v + 0.5).floor();
+        let far = (f64::MIN, f64::MAX);
+        let order = |a: f64, b: f64| (a.min(b), a.max(b));
+        let out = |(low, high): (f64, f64)| (low.floor(), high.ceil());
+        // 转了、斜了的上下各多留 1/64 em
+        let spare = em.1 / 64.0;
+        if !turn.is_square() {
+            let Some([(left, right), (low, high)]) = around else { return [far; 2] };
+            let corner = |x: f64, y: f64| self.rest.apply(Point { x, y });
+            let (low, high) = (low - spare, high + spare);
+            let corners = [corner(left, low), corner(left, high), corner(right, low), corner(right, high)];
+            let span = |of: fn(&Point) -> f64| {
+                let all = corners.iter().map(of);
+                out((all.clone().fold(f64::MAX, f64::min), all.fold(f64::MIN, f64::max)))
+            };
+            return [span(|p| p.x), span(|p| p.y)];
+        }
+        // 总框的左右先落到 1/16 像素上；假的斜体算上斜出去的
+        let grid = |v: f64| near(v.abs() * 16.0).copysign(v) / 16.0;
+        let across = around.map(|[(left, right), _]| {
+            (grid(left) - slant * near(down), grid(right) + slant * (near(up) - f64::from(self.bold.1)))
+        });
+        if turn.d == 0.0 {
+            let (a, b) = (-down - spare, up + spare);
+            return [
+                out(order(a * turn.c, b * turn.c)),
+                across.map_or(far, |(left, right)| out(order(left * turn.b, right * turn.b))),
+            ];
+        }
+        let across = across.map_or(far, |(left, right)| {
+            let (left, right) = out(order(left * turn.a, right * turn.a));
+            (left - 2.0, right + 1.0)
+        });
+        [across, order(-near(down) * turn.d, near(up) * turn.d)]
+    }
+
+    /// 交给程序的 GLYPHMETRICS，ABC 的 A、B 也是它：真 Windows 把字形出了 [`Self::room`] 的那截切掉，数据照样是整个的；切得什么也
+    /// 不剩的、左右多出去太多的答 (0, 0) 起的 1 × 1。GGO_NATIVE、GGO_BEZIER 不切，整个在外头、挨都不挨着的才答 1 × 1。
+    /// `full` 是 [`Self::metrics`]
     pub fn shown(&self, format: u32, full: Metrics) -> Metrics {
-        let mut m = full;
-        if matches!(format, GGO_NATIVE | GGO_BEZIER) || !self.rest.is_square() || self.steps.is_empty() {
-            return m;
+        if self.steps.is_empty() {
+            return full;
         }
-        // 转了 90 度的往外取，别的四舍五入（真 Windows）
-        let whole = |v: f64| if self.rest.d == 0.0 { v.ceil() } else { (v + 0.5).floor() }.clamp(0.0, 1e9) as i32;
-        let (up, down) = (whole(self.lines.0), whole(self.lines.1));
-        // 从 `from` 起 `size` 个，切到 `low`..`high` 里头；整个在外头的不动
-        let cut = |from: i32, size: i32, low: i32, high: i32| {
-            let (a, b) = (from.max(low), (from + size).min(high));
-            if a < b {
-                (a, b - a)
-            } else {
-                (from, size)
-            }
-        };
-        if self.rest.d != 0.0 {
-            let (low, high) = if self.rest.d > 0.0 { (-down, up) } else { (-up, down) };
-            let (bottom, height) = cut(m.top - m.height, m.height, low, high);
-            (m.top, m.height) = (bottom + height, height);
-        } else {
-            let (low, high) = if self.rest.c > 0.0 { (-down, up) } else { (-up, down) };
-            (m.left, m.width) = cut(m.left, m.width, low, high);
+        let nothing = Metrics { width: 1, height: 1, step: full.step, ..Metrics::default() };
+        let [x, y] = self.room();
+        let span = |from: i32, size: i32| (f64::from(from), f64::from(from) + f64::from(size));
+        let (across, tall) = (span(full.left, full.width), span(full.top.saturating_sub(full.height), full.height));
+        if matches!(format, GGO_NATIVE | GGO_BEZIER) {
+            let apart = across.0 > x.1 || across.1 < x.0 || tall.0 > y.1 || tall.1 < y.0;
+            return if apart { nothing } else { full };
         }
-        m
+        let (left, right) = (across.0.max(x.0), across.1.min(x.1));
+        let (low, high) = (tall.0.max(y.0), tall.1.min(y.1));
+        // 多出去 10 个像素还切，字大的照占的地方一行几个字节算，一个字节 2 个（真 Windows：edge.ttf 从 24 到 400 像素，一个像素
+        // 一个像素地往外伸）
+        let wide = x.1 - x.0 + f64::from(self.smear().0.saturating_abs());
+        let most = ((wide / 8.0).ceil() * 2.0).max(10.0);
+        let wild = self.reach.turn.is_square()
+            && self.reach.turn.d != 0.0
+            && (left - across.0 > most || across.1 - right > most);
+        if left >= right || low >= high || wild {
+            return nothing;
+        }
+        // 框是 i32 的，切过的只会更小
+        Metrics {
+            left: left as i32,
+            width: (right - left) as i32,
+            top: high as i32,
+            height: (high - low) as i32,
+            ..full
+        }
     }
 
-    /// 交给程序的轮廓：假的粗体加粗过
+    /// ABC 的 A 和 B：从哪起、多宽。和 GetGlyphOutlineW 答的框一样，也切过（真 Windows：box.ttf，两个问法一个不差）
+    pub fn ink(&self) -> (i32, i32) {
+        let m = self.shown(GGO_METRICS, self.metrics(GGO_METRICS));
+        (m.left, m.width)
+    }
+
+    /// 交给程序的轮廓：假的粗体加粗过，再变换
     fn drawn(&self) -> Cow<'_, [Step]> {
         if self.bold == (0, 0) {
-            Cow::Borrowed(&self.steps)
-        } else {
-            Cow::Owned(thicken(&self.steps, self.bold))
+            return Cow::Borrowed(&self.steps);
         }
+        let turned = self.rest != Matrix::SAME;
+        let thick = thicken(if turned { &self.upright } else { &self.steps }, self.bold, self.plain);
+        let thick = map(&thick, |p| Point { y: p.y.max(self.reach.floor), ..p });
+        Cow::Owned(if turned { transform(&thick, &self.rest) } else { thick })
     }
 
     /// 要多少字节才放得下，不真涂（程序先问一遍大小）；只要框的答 [`Metrics::answer`]；认不得的格式、太大答 None
     pub fn needed(&self, format: u32, full: &Metrics) -> Option<u32> {
         let n = match format {
-            GGO_METRICS => return Some(full.answer()),
+            // 不比把字体占的地方全画上的多（真 Windows：box.ttf 斜了、转了的）
+            GGO_METRICS => {
+                let [x, y] = self.room();
+                let all = Metrics { width: (x.1 - x.0) as i32, height: (y.1 - y.0) as i32, ..*full };
+                return Some(full.answer().min(all.answer()));
+            }
             // 什么也没画的字是 0
             GGO_BITMAP..=GGO_GRAY8_BITMAP if self.steps.is_empty() => 0,
             GGO_NATIVE | GGO_BEZIER => polygons(&self.drawn(), format == GGO_BEZIER).len(),
+            _ if scans(&self.steps) > MOST_SCANS => return None,
             _ => bitmap_size(full, format)?.1,
         };
         u32::try_from(n).ok()
@@ -895,7 +1118,7 @@ impl Shape {
         match format {
             GGO_NATIVE | GGO_BEZIER => Some(polygons(&self.drawn(), format == GGO_BEZIER)),
             _ if self.steps.is_empty() => None,
-            _ => bitmap(&self.steps, full, format, self.gaps, self.bold),
+            _ => bitmap(&self.steps, full, format, self.gaps, self.smear()),
         }
     }
 }
@@ -1026,7 +1249,8 @@ mod tests {
     }
 
     fn of(steps: &[Step], advance: f64, matrix: &Matrix) -> Metrics {
-        Metrics::of(steps, advance, matrix, GGO_METRICS)
+        let along = matrix.apply(p(advance, 0.0));
+        Metrics::of(steps, (along.x, along.y), GGO_METRICS)
     }
 
     /// 照常补点、没加粗的
@@ -1035,7 +1259,18 @@ mod tests {
     }
 
     fn shaped(steps: Vec<Step>) -> Shape {
-        Shape { steps, advance: 0.0, rest: SAME, gaps: Gaps::of(4), bold: (0, 0), lines: (1e6, 1e6) }
+        let reach =
+            Reach { lines: (1e6, 1e6), around: None, em: (16.0, 16.0), slant: 0.0, turn: SAME, floor: f64::MIN };
+        Shape {
+            steps,
+            upright: Vec::new(),
+            advance: (0.0, 0.0),
+            rest: SAME,
+            gaps: Gaps::of(4),
+            bold: (0, 0),
+            plain: false,
+            reach,
+        }
     }
 
     /// Arial 的 L（2048 像素），字宽 1139：Window/outline_metrics、outline_bits、outline_native_turn
@@ -1129,7 +1364,7 @@ mod tests {
         for (points, half) in [([(0., 0.), (0., 4.), (4., 0.)], 36), ([(0., 0.), (4., 0.), (0., 4.)], 28)] {
             let [a, b, c] = points.map(|(x, y)| p(x, y));
             let s = [Step::Move(a), Step::Line(b), Step::Line(c)];
-            let m = Metrics::of(&s, 4.0, &SAME, GGO_GRAY8_BITMAP);
+            let m = Metrics::of(&s, (4.0, 0.0), GGO_GRAY8_BITMAP);
             let b = bitmap(&s, &m, GGO_GRAY8_BITMAP, Gaps::NONE, (0, 0)).unwrap();
             assert_eq!(b, [half, 0, 0, 0, 64, half, 0, 0, 64, 64, half, 0, 64, 64, 64, half]);
         }
@@ -1202,7 +1437,7 @@ mod tests {
         assert_eq!((rows(&edges, 2), rows(&back, 2)), (vec![0, 0xe0, 0xe0], vec![0, 0, 0]));
     }
 
-    /// 假的粗体：点阵往右、往上叠，框跟着大；轮廓朝右、朝上的边挪出去（真 Windows 的整套在 tests/hint.rs）
+    /// 假的粗体：点阵往右、往上叠，框跟着大；转了、翻了的跟着换方向（真 Windows：boxboldturn、boxboldmirror 的框）
     #[test]
     fn made_up_bold_smears_right_and_up() {
         let bold = Shape { bold: (2, 1), ..shaped(block(0.0, 0.0, 1.0, 1.0)) };
@@ -1210,7 +1445,19 @@ mod tests {
         assert_eq!((m.width, m.height, m.left, m.top), (3, 2, 0, 2));
         assert_eq!(bold.data(GGO_BITMAP, &m).unwrap(), [0xe0, 0, 0, 0, 0xe0, 0, 0, 0]);
         assert_eq!(bold.data(GGO_GRAY4_BITMAP, &m).unwrap(), [16, 16, 16, 0, 16, 16, 16, 0]);
-        assert_eq!(thicken(&block(1.0, 1.0, 3.0, 4.0), (2, 1)), block(1.0, 1.0, 5.0, 5.0));
+        // 转 90 度：右变上、上变左；左右翻
+        let turned = |turn: Matrix, steps: Vec<Step>| {
+            let reach = Reach { turn, ..bold.reach };
+            Shape { rest: turn, reach, bold: (2, 1), ..shaped(steps) }
+        };
+        let up = turned(Matrix { a: 0.0, b: 1.0, c: -1.0, d: 0.0 }, block(-1.0, 0.0, 0.0, 1.0));
+        let m = up.metrics(GGO_BITMAP);
+        assert_eq!((m.width, m.height, m.left, m.top), (2, 3, -2, 3));
+        assert_eq!(up.data(GGO_BITMAP, &m).unwrap(), [0xc0, 0, 0, 0, 0xc0, 0, 0, 0, 0xc0, 0, 0, 0]);
+        let back = turned(Matrix { a: -1.0, ..SAME }, block(-1.0, 0.0, 0.0, 1.0));
+        let m = back.metrics(GGO_BITMAP);
+        assert_eq!((m.width, m.height, m.left, m.top), (3, 2, -3, 2));
+        assert_eq!(back.data(GGO_BITMAP, &m).unwrap(), [0xe0, 0, 0, 0, 0xe0, 0, 0, 0]);
         // 9 个像素宽的，进位过了字节；框右边不带墨
         let wide = Shape { bold: (1, 0), ..shaped(block(7.0, 0.0, 8.0, 1.0)) };
         let m = Metrics { width: 9, height: 1, left: 0, top: 1, step: (0, 0) };
@@ -1219,21 +1466,123 @@ mod tests {
         assert_eq!(wide.data(GGO_BITMAP, &m).unwrap(), [0x01, 0, 0, 0]);
     }
 
-    /// 高出字体上下的那截不算进 GLYPHMETRICS，数据照样是整个的；要轮廓的、转了别的角度的不切
+    /// 假的粗体的轮廓，数都是真 Windows 的（tools/nt-answers/hint/ 的 fat.ttf，加粗 2、1 和 8、7 像素；1/64 像素）
     #[test]
-    fn boxes_stop_at_the_lines_of_the_font() {
-        let tall = Shape { lines: (12.4, 3.6), ..shaped(block(0.0, -6.0, 4.0, 17.0)) };
+    fn made_up_bold_moves_edges_out() {
+        let ring = |points: &[(i32, i32)]| -> Vec<Step> {
+            let dot = |&(x, y): &(i32, i32)| p(f64::from(x) / 64.0, f64::from(y) / 64.0);
+            let rest = points[1..].iter().map(|q| Step::Line(dot(q)));
+            std::iter::once(Step::Move(dot(&points[0]))).chain(rest).collect()
+        };
+        let moved = |points: &[(i32, i32)], by: (i32, i32)| -> Vec<(i32, i32)> {
+            let ends = |s: &Step| match *s {
+                Step::Move(p) | Step::Line(p) => p,
+                _ => unreachable!(),
+            };
+            let (from, to) = (ring(points), thicken(&ring(points), by, false));
+            let gap = |a: f64, b: f64| ((b - a) * 64.0).round() as i32;
+            from.iter().zip(&to).map(|(a, b)| (ends(a), ends(b))).map(|(a, b)| (gap(a.x, b.x), gap(a.y, b.y))).collect()
+        };
+        // 方块：右边、上边整个挪
+        assert_eq!(thicken(&block(1.0, 1.0, 3.0, 4.0), (2, 1), false), block(1.0, 1.0, 5.0, 5.0));
+        // 尖朝上的：挪到头；朝里的缺口照两条边的交点
+        let peak = [(0, 0), (4913, 22106), (9825, 0)];
+        assert_eq!(moved(&peak, (8, 7)), [(0, 0), (254, 512), (512, 0)]);
+        // 斜着的三角：每条边只推它朝的那边
+        let tilted = [(70396, 21787), (-54062, 50083), (-16334, -71845)];
+        assert_eq!(moved(&tilted, (8, 7)), [(512, 355), (0, 512), (139, 0)]);
+        // 逆时针的单独一圈也是往外；套在外圈里头的是洞，往里收
+        let around: Vec<_> = tilted.iter().rev().copied().collect();
+        assert_eq!(moved(&around, (8, 7)), [(139, 0), (0, 512), (512, 355)]);
+        let mut hole = block(0.0, 0.0, 9.0, 9.0);
+        hole.extend(ring(&[(192, 192), (384, 192), (384, 384), (192, 384)]));
+        let inner = &thicken(&hole, (2, 1), false)[block(0.0, 0.0, 9.0, 9.0).len()..];
+        assert_eq!(inner, ring(&[(320, 256), (384, 256), (384, 384), (320, 384)]));
+        // 只加粗 1 个像素的：真 Windows 40 像素不微调的一根细棍（最远的角差 1/8 个像素）；微调的朝左的边不动，正好横着的也不动
+        let stick = [(718, 938), (1015, 133), (1000, 128), (703, 933)];
+        let real = [(779, 938), (1079, 133), (1028, 128), (735, 933)];
+        let thick = thicken(&ring(&stick), (1, 0), true);
+        let close = |a: &Step, b: &Step| match (*a, *b) {
+            (Step::Move(a) | Step::Line(a), Step::Move(b) | Step::Line(b)) => (a.x - b.x).hypot(a.y - b.y) <= 0.125,
+            _ => false,
+        };
+        assert!(thick.iter().zip(&ring(&real)).all(|(a, b)| close(a, b)), "{thick:?}");
+        assert_eq!(
+            moved(&[(0, 0), (0, 640), (300, 640), (640, 640), (640, 0)], (1, 0)),
+            [(0, 0), (0, 0), (0, 0), (64, 0), (64, 0)]
+        );
+        // 整圈一个点的、原路折回的不崩
+        assert_eq!(moved(&[(5, 5), (5, 5), (5, 5)], (3, 2)), [(192, 64); 3]);
+        assert_eq!(moved(&[(0, 0), (640, 320)], (3, 2)), [(0, 0); 2]);
+    }
+
+    /// 出了字体上下、`head` 总框的那截不算进 GLYPHMETRICS，数据照样是整个的；切得什么也不剩的答 1 × 1；要轮廓的不切
+    /// （真 Windows 的整套在 tests/hint.rs）
+    #[test]
+    fn boxes_stop_at_the_room_of_the_font() {
+        let reach = Reach { lines: (12.4, 3.6), ..shaped(Vec::new()).reach };
+        let tall = Shape { reach, ..shaped(block(0.0, -6.0, 4.0, 17.0)) };
         let m = tall.metrics(GGO_BITMAP);
         let cut = tall.shown(GGO_BITMAP, m);
         assert_eq!((m.top, m.height, cut.top, cut.height), (17, 23, 12, 16));
         assert_eq!(tall.shown(GGO_NATIVE, m), m);
-        // 转 90 度的切左右，往外取整
+        // 转 90 度的切左右，多留 1/64 em 再往外取整
         let turn = Matrix { a: 0.0, b: 1.0, c: -1.0, d: 0.0 };
-        let turned = Shape { steps: transform(&tall.steps, &turn), rest: turn, ..tall.clone() };
+        let turned =
+            Shape { steps: transform(&tall.steps, &turn), rest: turn, reach: Reach { turn, ..reach }, ..tall.clone() };
         let m = turned.shown(GGO_BITMAP, turned.metrics(GGO_BITMAP));
         assert_eq!((m.left, m.width), (-13, 17));
-        let lean = Shape { rest: Matrix { c: 0.25, ..SAME }, ..tall };
-        assert_eq!(lean.shown(GGO_BITMAP, m), m);
+        // 总框 0.58 到 6.42：左边留到 -2，右边留到 8
+        let around = Some([(0.578, 6.422), (-1.4, 5.2)]);
+        let reach = Reach { around, ..reach };
+        let cut = |left: f64, low: f64, right: f64, high: f64, format: u32| {
+            let s = Shape { reach, ..shaped(block(left, low, right, high)) };
+            let full = s.metrics(format);
+            let m = s.shown(format, full);
+            assert_eq!(s.data(format, &full).map(|b| b.len() as u32), s.needed(format, &full));
+            (m.left, m.width, m.top, m.height)
+        };
+        assert_eq!(cut(-3.0, 1.0, 11.0, 3.0, GGO_BITMAP), (-2, 10, 3, 2));
+        // 整个在左边、上边、下边外头的；右边多出去 11 个像素的
+        for (left, low, right, high) in [(-6.0, 1.0, -3.0, 3.0), (1.0, 13.0, 3.0, 15.0), (1.0, -9.0, 3.0, -5.0)] {
+            assert_eq!(cut(left, low, right, high, GGO_BITMAP), (0, 1, 0, 1));
+            assert_eq!(cut(left, low, right, high, GGO_NATIVE), (0, 1, 0, 1));
+        }
+        assert_eq!(cut(1.0, 1.0, 18.0, 3.0, GGO_BITMAP), (1, 7, 3, 2));
+        assert_eq!(cut(1.0, 1.0, 19.0, 3.0, GGO_BITMAP), (0, 1, 0, 1));
+        // 要轮廓的挨着边就算在里头
+        assert_eq!(cut(1.0, -6.0, 3.0, -4.0, GGO_NATIVE), (1, 2, -4, 2));
+        // 斜的切到总框变换以后的外框
+        let lean = Matrix { c: 0.25, ..SAME };
+        let s = shaped(transform(&block(-3.0, 1.0, 11.0, 3.0), &lean));
+        let s = Shape { rest: lean, reach: Reach { turn: lean, ..reach }, ..s };
+        let m = s.shown(GGO_BITMAP, s.metrics(GGO_BITMAP));
+        assert_eq!((m.left, m.width), (0, 8));
+    }
+
+    /// 又高又窄、一像素宽几千万像素高的字形，点阵本身放得下，扫描线放不下：答失败，不要几个 GB 的内存；大字的灰度分粗一点照样画
+    #[test]
+    fn scan_lines_have_a_limit() {
+        let start = std::time::Instant::now();
+        for format in [GGO_BITMAP, GGO_GRAY8_BITMAP] {
+            for s in [block(0.0, 0.0, 1.0, 6e7), block(0.0, 0.0, 6e7, 1.0)] {
+                let s = shaped(s);
+                let m = s.metrics(format);
+                assert_eq!((s.needed(format, &m), s.data(format, &m)), (None, None), "{format}");
+            }
+        }
+        // 来回折 65000 趟的
+        let folds = (0..65000).map(|i| Step::Line(p(f64::from(i) / 1000.0, if i % 2 == 0 { 0.0 } else { 9000.0 })));
+        let s = shaped(std::iter::once(Step::Move(p(0.0, 0.0))).chain(folds).collect());
+        assert_eq!(s.data(GGO_BITMAP, &s.metrics(GGO_BITMAP)), None);
+        let big = shaped(block(0.0, 0.0, 2.0, 1_000_000.0));
+        let m = big.metrics(GGO_GRAY8_BITMAP);
+        let b = big.data(GGO_GRAY8_BITMAP, &m).unwrap();
+        assert_eq!(
+            (b.len(), &b[..4], Some(b.len() as u32)),
+            (4_000_000, &[64, 64, 0, 0][..], big.needed(GGO_GRAY8_BITMAP, &m))
+        );
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
     }
 
     /// 缩放并进微调的字号，剩下的转、斜、翻调完再乘

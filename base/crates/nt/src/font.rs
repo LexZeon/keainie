@@ -16,7 +16,7 @@
 //! 字形怎么画（Mac 的 CoreText）在 host；这里只管数，所以在 arm64 上就能测。
 
 use crate::hint::{Look, Size};
-use crate::outline::{self, Fit, Matrix};
+use crate::outline::{self, Fit, Matrix, Reach};
 
 /// LOGFONTW 多少字节（64 位、32 位程序一样）
 pub const LOGFONT_SIZE: usize = 92;
@@ -492,6 +492,8 @@ pub struct Face {
     pub average: i32,
     pub x_min: i32,
     pub x_max: i32,
+    pub y_min: i32,
+    pub y_max: i32,
     pub weight: i32,
     pub italic: bool,
     pub first: u16,
@@ -600,6 +602,8 @@ impl Face {
             average: o(2).map(|v| i32::from(v as i16)).unwrap_or(units / 2),
             x_min: i32::from(i16_at(&head, 36)?),
             x_max: i32::from(i16_at(&head, 40)?),
+            y_min: i32::from(i16_at(&head, 38)?),
+            y_max: i32::from(i16_at(&head, 42)?),
             weight: match o(4).map(i32::from) {
                 Some(w @ 1..=9) => w * 100,
                 Some(w @ 1..) => w,
@@ -782,7 +786,7 @@ impl Face {
     /// 要的样子照什么微调、调完再怎么变：`matrix` 是程序给的，`format` 是 GetGlyphOutlineW 的（带着 GGO_UNHINTED）
     pub fn fit(&self, sized: &Sized, matrix: &Matrix, format: u32) -> Fit {
         /// 假的粗体每大这么多像素再加粗一个像素
-        const THICKER: i32 = 50;
+        const THICKER: f64 = 50.0;
         let units = self.units.max(1);
         let down = ((i64::from(sized.ppem) << 17) + i64::from(units)).div_euclid(i64::from(units) * 2);
         let across = if sized.width > 0 { self.across(sized) } else { down };
@@ -791,9 +795,13 @@ impl Face {
         let (across, down) =
             ([grid(across, matrix.a), grid(across, matrix.b)], [grid(down, matrix.c), grid(down, matrix.d)]);
         let all = Matrix { a: across[0], b: across[1], c: down[0], d: down[1] };
-        let ((x, y), rest) = all.split((f64::from(units) / 65536.0, f64::from(units) / 65536.0));
+        let em = (f64::from(units) / 65536.0, f64::from(units) / 65536.0);
+        let (_, turn) = all.split(em);
+        // 假的斜体是在放大以前斜的：横着拉窄了的，斜得也少
+        let slant = if sized.slant { outline::SLANT } else { 0.0 };
+        let leaned = Matrix { c: slant, ..Matrix::SAME }.then(&all);
+        let ((x, y), rest) = leaned.split(em);
         let whole = |v: f64| (v + 0.5).floor().clamp(1.0, 32767.0) as i32;
-        let mut ppem = (whole(x), whole(y));
         let stretched = x != y;
         let format = format & !outline::GGO_GLYPH_INDEX;
         // GGO_UNHINTED 真 Windows 只在要轮廓的时候管，要点阵、只要框的照样微调
@@ -803,31 +811,61 @@ impl Face {
             outline::GGO_GRAY2_BITMAP | outline::GGO_GRAY4_BITMAP | outline::GGO_GRAY8_BITMAP => Look::Gray,
             _ => Look::Mono,
         };
-        // 51 像素起照小 1 的字号微调，再往上、往右多加 1；101 起再多 1（真 Windows，24 到 156 像素、两个字体、25 个字形的字宽都对）
-        let more = if sized.bold { (ppem.0.max(ppem.1) - 1) / THICKER } else { 0 };
-        ppem = ((ppem.0 - more).max(1), (ppem.1 - more).max(1));
-        // 斜是在放大以前加的：横着拉窄了的，斜得也少
-        let lean = if sized.slant { Matrix { c: outline::SLANT * x / y, ..Matrix::SAME } } else { Matrix::SAME };
+        // 假的粗体往右、往上加粗几个像素照字多高（MAT2 斜的顺着斜的量），51 像素起每 50 多 1。变换的四个数各自少那么多个像素，照少过的
+        // 微调；斜出去的那个不到 51 像素就不少，所以又加粗又斜的斜得多一点点（真 Windows：一根 15 个 em 高的柱子，16 到 500 像素、
+        // 六种变换，点差不到 5/64；MAT2 斜的 51、500 像素，转 60 度的 250 像素差 1 个像素，没弄清）
+        let steps = |v: f64| ((v - 1.0) / THICKER).floor().max(0.0);
+        let more = if sized.bold { steps(whole(em.1 * all.c.hypot(all.d)).into()) } else { 0.0 };
+        // 竖着不到 51 像素的一个也不少，横着放大到 80 像素的也是（真 Windows）
+        let fewer = |v: f64| if more > 0.0 { steps(v) } else { 0.0 };
+        let least = |v: f64| v - fewer(whole(v).into());
+        let less = |v: f64, most: f64| match v.abs() {
+            // 大的那个就是字号
+            1.0 => v,
+            one => (one * most - fewer(one * most)).copysign(v) / least(most),
+        };
+        let row = |(a, b): (f64, f64), most: f64| (less(a, most), less(b, most));
+        let ((a, b), (c, d)) = (row((rest.a, rest.b), x), row((rest.c, rest.d), y));
+        let slant = slant * x / y;
+        let mut reach = self.reach(sized, matrix.c.abs().max(matrix.d.abs()), (x, y), slant, turn);
+        if sized.bold {
+            // 太低的点提到字体下线（真 Windows：mast.ttf，十种样子、18 个字号；换个程序问，偶尔
+            // 又不提，docs/adr/0284-text.md）。MAT2 斜的不提，转 45 度以内的照它，没问过
+            let down = reach.lines.1;
+            reach.floor = if turn.d == 0.0 {
+                (-down - y / 64.0).floor()
+            } else if turn.is_square() {
+                -(down + 0.5).floor()
+            } else if turn.c.abs() > turn.d.abs() {
+                (-f64::from(self.win_descent) * least(y) / f64::from(units)).floor()
+            } else {
+                f64::MIN
+            };
+        }
         Fit {
-            size: Size { ppem, stretched, rotated: !rest.is_square(), look },
+            size: Size { ppem: (whole(least(x)), whole(least(y))), stretched, rotated: !turn.is_square(), look },
             plain,
-            rest: lean.then(&rest),
-            tuned_advance: !stretched && rest == Matrix::SAME,
-            across: x / f64::from(units),
-            bold: if sized.bold { (more + 1, more) } else { (0, 0) },
-            lines: self.reach(sized, matrix.c.abs().max(matrix.d.abs())),
+            rest: Matrix { a, b, c, d },
+            tuned_advance: !stretched && turn == Matrix::SAME,
+            across: (all.a / 65536.0, all.b / 65536.0),
+            bold: if sized.bold { (more as i32 + 1, more as i32) } else { (0, 0) },
+            reach,
         }
     }
 
-    /// 基线往上、往下多高，没取整的；`times` 是程序又竖着放大了多少（[`crate::outline::Matrix::split`]）
-    fn reach(&self, sized: &Sized, times: f64) -> (f64, f64) {
+    /// 字形占的地方（[`Reach`]）；`times` 是程序又竖着放大了多少（[`crate::outline::Matrix::split`]），`em` 是每 em 横着、竖着多少像素
+    fn reach(&self, sized: &Sized, times: f64, em: (f64, f64), slant: f64, turn: Matrix) -> Reach {
         let units = f64::from(self.units.max(1));
         let exact = |v: i32| f64::from(v) * f64::from(sized.ppem) / units;
         let (up, down) = (exact(self.win_ascent), exact(self.win_descent));
         // VDMX 另说了的照它
         let same = (up + 0.5).floor() as i32 == sized.ascent && (down + 0.5).floor() as i32 == sized.descent;
         let (up, down) = if same { (up, down) } else { (sized.ascent.into(), sized.descent.into()) };
-        (up * times, down * times)
+        let span = |a: i32, b: i32, em: f64| (f64::from(a) * em / units, f64::from(b) * em / units);
+        // 左边不比右边小的，真 Windows 整个字体一个字形都不给（GDI_ERROR）；我们照画，不切
+        let around =
+            (self.x_min < self.x_max).then(|| [span(self.x_min, self.x_max, em.0), span(self.y_min, self.y_max, em.1)]);
+        Reach { lines: (up * times, down * times), around, em, slant, turn, floor: f64::MIN }
     }
 
     /// 字形 `glyph` 在 `sized` 下多宽（像素），不管微调程序（[`Self::asks_program`]）
