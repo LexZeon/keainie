@@ -69,6 +69,7 @@ fn way(name: &str, a: &Arguments) -> Option<Way> {
             CALL_HWND_GET_PARENT
             | CALL_HWND_GET_DPI_FOR_WINDOW
             | CALL_HWND_GET_WINDOW_DPI_AWARENESS_CONTEXT
+            | CALL_HWND_GET_WINDOW_TEXT_LENGTH
             | CALL_HWND_IS_WINDOW
             | CALL_HWND_IS_WINDOW_ENABLED
             | CALL_HWND_IS_WINDOW_UNICODE
@@ -80,9 +81,13 @@ fn way(name: &str, a: &Arguments) -> Option<Way> {
             CALL_HWND_PARAM_CLIENT_TO_SCREEN | CALL_HWND_PARAM_SCREEN_TO_CLIENT => Way::Ask(&[Value, Both(8), Value]),
             CALL_HWND_PARAM_GET_WINDOW_RECT | CALL_HWND_PARAM_GET_CLIENT_RECT => Way::Ask(&[Value, Points(16), Value]),
             CALL_HWND_PARAM_GET_WINDOW_THREAD => Way::Ask(&[Value, Both(4), Value]),
-            CALL_HWND_PARAM_GET_WINDOW_RELATIVE | CALL_HWND_PARAM_IS_CHILD | CALL_HWND_PARAM_MONITOR_FROM_WINDOW => {
-                Way::Ask(&[Value; 3])
-            }
+            CALL_HWND_PARAM_GET_WINDOW_RELATIVE
+            | CALL_HWND_PARAM_IS_CHILD
+            | CALL_HWND_PARAM_MONITOR_FROM_WINDOW
+            | CALL_HWND_PARAM_GET_CLASS_LONG_A
+            | CALL_HWND_PARAM_GET_CLASS_LONG_W
+            | CALL_HWND_PARAM_GET_CLASS_LONG_PTR_A
+            | CALL_HWND_PARAM_GET_CLASS_LONG_PTR_W => Way::Ask(&[Value; 3]),
             CALL_HWND_PARAM_GET_WINDOW_LONG_A
             | CALL_HWND_PARAM_GET_WINDOW_LONG_W
             | CALL_HWND_PARAM_GET_WINDOW_LONG_PTR_A
