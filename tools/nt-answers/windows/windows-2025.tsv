@@ -3913,4 +3913,40 @@ NtCreateDirectoryObject/xp_childs_directory	wait=0 open=00000000
 NtCreateDirectoryObject/xp_child_done	77
 NtCreateDirectoryObject/xp_gone_after_exit	C0000034
 NtMakePermanentObject/bad_handle	C0000061
+NtQuerySystemInformation/image_by_pid_child	00000000 same_as_mine=1 length_right=1
+NtQuerySystemInformation/image_by_pid_child_short	C0000004 max_right=1
+NtQuerySystemInformation/image_by_pid_child_suspended	00000000 same_as_mine=1 length_right=1
+NtQuerySystemInformation/image_by_pid_parent	00000077
+NtQuerySystemInformation/image_by_pid_child_ended	00000000 same_as_mine=1 length_right=1
+NtQuerySystemInformation/image_by_thread_id	C000000B same_as_mine=0 length_right=0
+NtQueryInformationProcess/io_write_async	reads=0,0 writes=1,5000
+NtQueryInformationProcess/io_read_async	reads=1,4096 writes=0,0
+NtQueryInformationProcess/io_read_async_partly	reads=1,904 writes=0,0
+NtQueryInformationProcess/io_read_async_at_end	reads=1,0 writes=0,0
+NtQueryInformationProcess/io_read_async_none	reads=1,0 writes=0,0
+NtQueryInformationProcess/io_write	reads=0,0 writes=1,6000
+NtQueryInformationProcess/io_write_none	reads=0,0 writes=1,0
+NtQueryInformationProcess/io_read_write_only	reads=0,0 writes=0,0
+NtQueryInformationProcess/io_read_bad_handle	reads=0,0 writes=0,0
+NtQueryInformationProcess/io_read_null_buffer	reads=0,0 writes=0,0
+NtQueryInformationProcess/io_read_negative	reads=0,0 writes=0,0
+NtQueryInformationProcess/io_read_partly	reads=1,6000 writes=0,0
+NtQueryInformationProcess/io_read_at_end	reads=1,0 writes=0,0
+NtQueryInformationProcess/io_write_read_only	reads=0,0 writes=0,0
+NtQueryInformationProcess/io_pipe_read_waiting	reads=1,0 writes=0,0
+NtQueryInformationProcess/io_pipe_read_done	reads=0,10 writes=1,10
+NtQueryInformationProcess/io_pipe_read_now	reads=1,20 writes=1,20
+NtQueryInformationProcess/io_pipe_write_async	reads=0,0 writes=1,30
+NtQueryInformationProcess/io_pipe_read	reads=1,30 writes=0,0
+NtReadFile/pipe_later_no_event	now=0,997 waiting=102 done=1,40 after=0
+NtQueryInformationProcess/io_pipe_read_broken	reads=1,0 writes=0,0
+NtQueryInformationProcess/io_socket_send_recv	reads=0,0 writes=0,0
+NtQueryInformationProcess/io_socket_read_waiting	reads=1,0 writes=0,0
+NtQueryInformationProcess/io_socket_read_done	reads=0,20 writes=0,0
+NtQueryInformationProcess/io_socket_write	reads=0,0 writes=1,30
+NtQueryInformationProcess/io_socket_read_now	reads=1,30 writes=0,0
+NtQueueApcThreadEx/reserve_thread_ended	00000000 busy=C00000F0 after=00000000 ran=0
+NtQueueApcThreadEx/reserve_to_ended	C0000001 after=00000000
+NtQueueApcThreadEx/busy_reserve_to_ended	C00000F0
+NtFlushProcessWriteBuffers/other_threads	missed=0
 END	ok
