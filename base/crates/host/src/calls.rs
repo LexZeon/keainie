@@ -1202,56 +1202,92 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let unknown_classes = std::sync::Mutex::new(std::collections::BTreeSet::new());
         move |number, arguments| {
             let Some(Some(entry)) = table.get(number as usize) else {
-                if unknown.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(number) {
-                    eprintln!("底座不认识这个系统调用编号：{number:#x}");
-                }
+                Self::unknown_number(&unknown, number);
                 return Status::NOT_IMPLEMENTED.0;
             };
-            let Entry { name, handler, told, fails_with_zero, abroad, .. } = entry;
             // 编了 `trace` 的（ADR 0291）每个调用进出各打一行：真程序卡住时看最后几个调用和答了什么
+            #[cfg(feature = "trace")]
+            let name = &entry.name;
             #[cfg(feature = "trace")]
             trace(format_args!("进 {name} {:x?}", (0..8).map(|i| arguments.get(i)).collect::<Vec<_>>()));
             #[cfg(feature = "count")]
             let started = crate::count::enter();
-            let done_abroad = if *abroad { self.on_anothers_window(name, &arguments) } else { None };
-            let here = || handler.map_or(Status::NOT_IMPLEMENTED, |handler| handler(&self, &arguments));
-            let mut status = done_abroad.unwrap_or_else(here);
-            // 处理函数只管这个进程自己的：句柄指着别的进程的答没做，交到那边去跑
-            if status == Status::NOT_IMPLEMENTED {
-                status = self.run_on_another(name, &arguments).unwrap_or(status);
+            let mut status = match entry.handler {
+                Some(handler) if !entry.abroad => handler(&self, &arguments),
+                Some(handler) => self.here_or_abroad(&entry.name, handler, &arguments),
+                None => Status::NOT_IMPLEMENTED,
+            };
+            // 平常的到这里就完了；下面这一句是每次系统调用都要付的，别的都在冷的那一头（v5-95：全写在这里每次多 6 到 10 纳秒）
+            if status == Status::NOT_IMPLEMENTED || status == Status::INVALID_INFO_CLASS {
+                status = self.uncommon_answer(entry, number, &arguments, status, &unknown_classes);
             }
             #[cfg(feature = "count")]
             crate::count::leave(&entry.counter, started);
             #[cfg(feature = "trace")]
             trace(format_args!("出 {name} {:#x}", status.0));
-            if status == Status::NOT_IMPLEMENTED && !told.swap(true, Ordering::Relaxed) {
-                let what = if handler.is_some() { "这个系统调用的这种用法" } else { "这个系统调用" };
-                eprintln!("底座还没做{what}：{name}（{number:#x}）");
-                // verbose 时头一次连前 6 个参数也说：是哪一类、哪一种，不用另编带追踪的
-                if crate::verbose() {
-                    eprintln!("  参数 {:x?}", (0..6).map(|i| arguments.get(i)).collect::<Vec<_>>());
-                }
-            }
-            // 答了不认的类：verbose 时每种说一次（tools/base-round/missing.py 收）。真 Windows 对真没有的类也这样答，只当线索
-            if status == Status::INVALID_INFO_CLASS && crate::verbose() {
-                if let Some(at) = class_argument(name) {
-                    let class = arguments.get(at) as u32;
-                    if unknown_classes.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert((number, class))
-                    {
-                        eprintln!("底座答了不认的类：{name} 第 {class} 类");
-                    }
-                }
-            }
-            // 带追踪编的，这种用法每次都把前 6 个参数也打出来：看是哪一类、哪一种（ADR 0294）
-            #[cfg(feature = "trace")]
-            if status == Status::NOT_IMPLEMENTED && handler.is_some() {
-                eprintln!("  这种用法的参数 {:x?}", (0..6).map(|i| arguments.get(i)).collect::<Vec<_>>());
-            }
-            if status == Status::NOT_IMPLEMENTED && *fails_with_zero && self.wine_checked.load(Ordering::Relaxed) {
-                return 0;
-            }
             status.0
         }
+    }
+
+    /// 编号表里没有的，每个编号说一次
+    #[cold]
+    #[inline(never)]
+    fn unknown_number(told: &std::sync::Mutex<std::collections::BTreeSet<u32>>, number: u32) {
+        if told.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(number) {
+            eprintln!("底座不认识这个系统调用编号：{number:#x}");
+        }
+    }
+
+    /// 窗口可能是别的进程的（[`abroad::looks_abroad`]）：是就到那边去做，不是就在这里做
+    #[inline(never)]
+    fn here_or_abroad(&self, name: &str, handler: Handler<H, P>, arguments: &Arguments) -> Status {
+        self.on_anothers_window(name, arguments).unwrap_or_else(|| handler(self, arguments))
+    }
+
+    /// 答了没做、答了不认的类：该交给别的进程的交过去，剩下的说一声。答最后给程序什么
+    #[cold]
+    #[inline(never)]
+    fn uncommon_answer(
+        &self,
+        entry: &Entry<H, P>,
+        number: u32,
+        arguments: &Arguments,
+        status: Status,
+        told_classes: &std::sync::Mutex<std::collections::BTreeSet<(u32, u32)>>,
+    ) -> Status {
+        let Entry { name, handler, told, fails_with_zero, .. } = entry;
+        // 处理函数只管这个进程自己的：句柄指着别的进程的答没做，交到那边去跑
+        let status = if status == Status::NOT_IMPLEMENTED {
+            self.run_on_another(name, arguments).unwrap_or(status)
+        } else {
+            status
+        };
+        if status == Status::NOT_IMPLEMENTED && !told.swap(true, Ordering::Relaxed) {
+            let what = if handler.is_some() { "这个系统调用的这种用法" } else { "这个系统调用" };
+            eprintln!("底座还没做{what}：{name}（{number:#x}）");
+            // verbose 时头一次连前 6 个参数也说：是哪一类、哪一种，不用另编带追踪的
+            if crate::verbose() {
+                eprintln!("  参数 {:x?}", (0..6).map(|i| arguments.get(i)).collect::<Vec<_>>());
+            }
+        }
+        // 答了不认的类：verbose 时每种说一次（tools/base-round/missing.py 收）。真 Windows 对真没有的类也这样答，只当线索
+        if status == Status::INVALID_INFO_CLASS && crate::verbose() {
+            if let Some(at) = class_argument(name) {
+                let class = arguments.get(at) as u32;
+                if told_classes.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert((number, class)) {
+                    eprintln!("底座答了不认的类：{name} 第 {class} 类");
+                }
+            }
+        }
+        // 带追踪编的，这种用法每次都把前 6 个参数也打出来：看是哪一类、哪一种（ADR 0294）
+        #[cfg(feature = "trace")]
+        if status == Status::NOT_IMPLEMENTED && handler.is_some() {
+            eprintln!("  这种用法的参数 {:x?}", (0..6).map(|i| arguments.get(i)).collect::<Vec<_>>());
+        }
+        if status == Status::NOT_IMPLEMENTED && *fails_with_zero && self.wine_checked.load(Ordering::Relaxed) {
+            return Status(0);
+        }
+        status
     }
 
     fn close(&self, a: &Arguments) -> Status {
