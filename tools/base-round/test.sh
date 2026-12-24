@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# wrong.py、one.sh、take-section.py 的自测：退出码有人拿去接「&& 下一步」，没比成、没跑好的不许答 0；丢下没插的题要说出来。
+# wrong.py、one.sh、take-section.py、窗口题分两半跑（halves.sh、wscore.awk、round.sh）的自测：退出码有人拿去接「&& 下一步」，没比成、没跑好的不许答 0；丢下没插的题要说出来。
 #   tools/base-round/test.sh        用假底座、假日志，在临时文件夹里跑，不碰仓库里的答案，几秒
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -69,5 +69,58 @@ check "take-section.py：--add 丢下不稳的，说是哪几道" 0 "没插.*Z/n
 check "take-section.py：--add 丢下只有一版答了的，也说" 0 "没插.*Z/n3" take --add
 check "take-section.py：稳的插进去了" 0 "Z/n2	2" cat "$answers/windows-2022.tsv"
 check "take-section.py：不稳的没插" 1 "" grep -q "Z/n1" "$answers/windows-2025.tsv"
+
+# 窗口题分两半跑，一半一个进程：哪一半没跑完都要说出来，分数不许反而好看，半行不许当答案
+nt=$work/tree/tools/nt-answers
+mkdir -p "$nt/window" "$work/half"
+cp "$here/../nt-answers/answers.sh" "$here/../nt-answers/halves.sh" "$nt/"
+printf 'Window/a\t1\nWindow/b\t2\nEND\tok\nWindow/c\t3\nWindow/d\t4\n' | tee "$nt/window/windows-2022.tsv" > "$nt/window/windows-2025.tsv"
+half() { # <哪一半> <退出码> <printf 的样子>
+    # shellcheck disable=SC2059 # 就是要它展开
+    printf "$3" > "$work/half/w-$1.out"
+    echo "$2" > "$work/half/w-$1.code"
+}
+halves() { "$nt/halves.sh" "$work/half/w"; }
+joined() { halves 2> /dev/null; }
+score() { joined > "$work/half/w.out"; awk -f "$tools/wscore.awk" "$work/half/w.out" "$nt"/window/windows-*.tsv; }
+half first 0 'Window/a\t1\nWindow/b\t2\nEND\tok\n'
+half rest 0 'Window/c\t3\nWindow/d\t9\nEND_rest\tok\n'
+check "两半都跑完：接起来，答 0" 0 "Window/d	9" halves
+check "两半都跑完：没有多话" 0 "^6$" sh -c '"$1/halves.sh" "$2" 2>&1 | grep -c .' _ "$nt" "$work/half/w"
+check "两半都跑完的分数" 0 "^4 / 5$" score
+half rest 139 'Window/c\t3\nWindow/d\t4'
+check "后一半死在半行：说停在哪、退出码" 1 "rest 没跑完（退出码 139），停在 Window/d" halves
+check "后一半死在半行：那半行不当答案" 1 "" sh -c '"$1/halves.sh" "$2" 2> /dev/null | grep "^Window/d	"' _ "$nt" "$work/half/w"
+check "后一半没跑完：没答的算在一共里" 0 "^4 / 5（没答 1 道）" score
+half rest 5 ''
+check "后一半一开门就崩" 1 "rest 没跑完（退出码 5），一道都没答" halves
+check "后一半一开门就崩的分数" 0 "^3 / 5（没答 2 道）" score
+half first 5 ''
+check "两半都一道没答：不是满分" 0 "^0 / 5" score
+half first 139 'Window/a\t1\nWindow/b\t'
+half rest 0 'Window/c\t3\nWindow/d\t4\nEND_rest\tok\n'
+check "前一半死在半行：不和后一半的头一题粘在一起" 0 "^Window/c	3$" sh -c '"$1/halves.sh" "$2" 2> /dev/null; :' _ "$nt" "$work/half/w"
+check "前一半死在半行：那半行不当答案" 1 "" sh -c '"$1/halves.sh" "$2" 2> /dev/null | grep "^Window/b	"' _ "$nt" "$work/half/w"
+half first 1 'Window/a\t1\nWindow/b\t2\nEND\tok\n'
+check "答完了可没好好退出，也说" 1 "first 答完了，可没好好退出（退出码 1）" halves
+
+# 整个 round.sh 走一遍，只跑窗口题：编译的都是假的，底座答的由 FAKE_REST 说
+mkdir -p "$work/fake" "$work/tree/base" "$work/tree/tools/base-bench"
+touch "$nt/probe.c" "$nt/q_x.h" "$nt/window.c" "$nt/console.c" "$work/tree/tools/base-bench/bench.c"
+for name in shellcheck actionlint cc; do printf '#!/bin/sh\nexit 0\n' > "$work/fake/$name"; done
+# shellcheck disable=SC2016 # 里面的变量等它运行时再展开
+{
+    printf '#!/bin/sh\nshift\nexec "$@"\n' > "$work/fake/timeout"
+    printf '#!/bin/sh\nwhile [ $# -gt 1 ]; do [ "$1" != -o ] || : > "$2"; shift; done\n' > "$work/fake/x86_64-w64-mingw32-gcc"
+    printf '#!/bin/sh\ncase "$*" in *--release*) out=$CARGO_TARGET_DIR/x86_64-apple-darwin/release; mkdir -p "$out" && cp "$FAKE_BASE" "$out/keainie-base" && : > "$out/libbase_host.dylib" ;; esac\n' > "$work/fake/cargo"
+    printf '#!/bin/bash\n[ "$4" != first ] || { printf "Window/a\\t1\\nWindow/b\\t2\\nEND\\tok\\n"; exit; }\neval "$FAKE_REST"\n' > "$work/round-base"
+}
+chmod +x "$work/fake"/* "$work/round-base"
+round() { # <文件夹> <后一半做什么>
+    PATH=$work/fake:$PATH FAKE_BASE=$work/round-base FAKE_REST=$2 ROUND_SKIP="whole console triangle rotation d3d12 game macinput pipes real tests clippy" \
+        CARGO_TARGET_DIR=$work/target "$tools/round.sh" "$work/$1"
+}
+check "round.sh：两半都跑完，分数后面没有话" 0 "^窗口  5 / 5$" round r1 'printf "Window/c\t3\nWindow/d\t4\nEND_rest\tok\n"'
+check "round.sh：后一半崩了，记分牌说是哪一半、停在哪" 0 "^窗口  4 / 5（没答 1 道）；rest 没跑完（退出码 139），停在 Window/d" round r2 'printf "Window/c\t3\nWindow/d\t"; exit 139'
 
 [ "$fails" = 0 ] && echo "都过" || { echo "$fails 样没过"; exit 1; }

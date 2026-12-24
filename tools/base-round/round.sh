@@ -123,10 +123,11 @@ if ! skip window; then
     # 整卷分两半同时跑（window.c 的 first、rest），答案接在一起；各用各的环境文件夹，不然两半的窗口会互相抢前台
     (
         for half in first rest; do
-            (cd "$W/exe" && KEAINIE_HOME="$W/home-$half" KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_ONE_DISPLAY=1 timeout 220 "$B" --ntdll-start "$N" "$W/exe/window.exe" "$half" 2> "$W/window-$half.err" | tr -d '\r' > "$W/window-$half.out") &
+            (cd "$W/exe" && KEAINIE_HOME="$W/home-$half" KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_ONE_DISPLAY=1 timeout 220 "$B" --ntdll-start "$N" "$W/exe/window.exe" "$half" 2> "$W/window-$half.err" | tr -d '\r' > "$W/window-$half.out"
+                echo "${PIPESTATUS[0]}" > "$W/window-$half.code") &
         done
         wait
-        cat "$W/window-first.out" "$W/window-rest.out" > "$W/window.out"
+        "$repo/tools/nt-answers/halves.sh" "$W/window" > "$W/window.out" 2> "$W/window.short" # 哪一半没跑完，记分牌要说
         cat "$W/window-first.err" "$W/window-rest.err" > "$W/window.err"
     ) &
 fi
@@ -189,7 +190,7 @@ ran=$(date +%s)
         grep "^没全对" "$W/whole.score" | cut -c1-200
     fi
     [ -f "$W/ratchet.txt" ] && echo "棘轮  $(tail -1 "$W/ratchet.txt")；不是新题的：$(grep -vc '新题，还没对\|^退出' "$W/ratchet.txt")"
-    [ -f "$W/window.out" ] && echo "窗口  $(awk -f "$here/wscore.awk" "$W/window.out" "$repo"/tools/nt-answers/window/windows-{2022,2025}.tsv)"
+    [ -f "$W/window.out" ] && echo "窗口  $(awk -f "$here/wscore.awk" "$W/window.out" "$repo"/tools/nt-answers/window/windows-{2022,2025}.tsv)$(sed 's/^/；/' "$W/window.short" 2> /dev/null | tr -d '\n')"
     # 窗口题里底座说「还没做」的（ADR 0275：没做的悄悄答 0，旧题可能碰巧对，IsWindow 就是这样藏了很久）
     if [ -f "$W/window.err" ]; then
         grep -h '^底座还没做\|^底座不认识' "$W/window.err" | sort -u > "$W/window.todo"
