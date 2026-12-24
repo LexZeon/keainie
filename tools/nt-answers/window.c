@@ -453,6 +453,7 @@ static void where(const char *name)
 #include "w_rops.h"
 #include "w_scale.h"
 #include "w_shapewin.h"
+#include "w_turned.h"
 #include "w_kept.h"
 
 static DWORD WINAPI watchdog(void *p)
@@ -685,6 +686,10 @@ second_half:
     probe_scale();
     probe_shapewin();
     probe_scrollkids();
+    probe_turned_text();
+    probe_turned_flip();
+    probe_turned_source();
+    probe_turned_more();
     printf("%s\tok\n", first ? "END" : "END_rest");
     return 0;
 }
