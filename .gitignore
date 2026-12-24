@@ -5,3 +5,5 @@
 # scripts/bench.sh 的报告：可能是别人的机器信息，不提交
 bench-report.md
 __pycache__/
+# tools/milestones/M7b.sh 以前默认放在当前文件夹的：里面有用户的存档、截图
+/m7b-*/

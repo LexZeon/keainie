@@ -3,7 +3,8 @@
 # 里程碑 M7b「自己写 D3D12 → Metal，影之刃零能进游戏」的验收（骨架，手册「总纲 v5」里程碑表和五级台阶的 D、E）：
 # 照用户的路子从 Steam 里开游戏，从主菜单进关卡，混着打几遍（一直跑、镜头快速来回转、连着攻击、跳、换着出招），看帧率、显卡、停顿过不过门槛。
 #
-#   tools/milestones/M7b.sh [记录和截图放哪，默认 ./m7b-<时刻>]
+#   tools/milestones/M7b.sh [记录和截图放哪，默认仓库的 target/m7b/<时刻>：git 不收，cargo clean 会清掉，要长期留的自己给]
+# 里面有整份存档的拷贝，文件夹名里常带账号：别放进会提交的地方。
 #
 # 会开窗口、发真的键盘鼠标、占满显卡十来分钟：没人在用电脑时才跑，跑以前退出 Steam。要「屏幕录制」「辅助功能」的权限。
 # 要的东西：装好的 Keainie、名叫 steam 的环境（登录好、装了这款游戏）、存档停在能「继续游戏」的地方。
@@ -24,7 +25,7 @@
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 drive=$here/../game-drive
-out=${1:-$(pwd)/m7b-$(date +%m%d-%H%M%S)}
+out=${1:-$here/../../target/m7b/$(date +%m%d-%H%M%S)}
 rounds=${M7B_ROUNDS:-3} seconds=${M7B_SECONDS:-30} load=${M7B_LOAD:-600}
 want_fps=${M7B_FPS:-59} want_gpu=${M7B_GPU_MS:-16} want_pauses=${M7B_PAUSES:-0}
 environment=${M7B_ENV:-steam}

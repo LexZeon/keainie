@@ -261,6 +261,20 @@ case_pass() { # 顺顺利利的一局：答 0，设置还原，什么都不留
     that "游戏、Steam 都停了" none "$game|$steam"
     that "没有欠账留下" is "$(find "$FAKE/home" -type f)" ""
 }
+case_saves_private() { # 在仓库根目录跑，不说结果放哪：留的那份存档（文件夹名里有账号）、截图不许 git add -A 就进提交
+    local save=saves/76561190000000000/slot.sav
+    M7B_SAVES=$FAKE/saves
+    mkdir -p "$FAKE/${save%/*}" "$tree/m7b-1224-0100/${save%/*}"
+    echo 1 | tee "$FAKE/$save" > "$tree/m7b-1224-0100/$save" # 后一个：以前跑的，放在仓库里
+    cp "$root/.gitignore" "$tree/"
+    git -C "$tree" init -q
+    cd "$tree" || exit 1
+    M7B_ENV=没有的 start tools/milestones/M7b.sh # 留完存档才看有没有这个环境
+    ends 30
+    that "没有这个环境，答 2" is "$code" 2
+    that "存档留在 target 里" [ -n "$(find "$tree/target/m7b" -path "*/$save")" ]
+    that "git 看不见" is "$(git status --porcelain -uall | grep -c "slot.sav\|play.txt")" 0
+}
 case_crash() { # 打到一半游戏崩了：没过，不是没验成
     M7B_SECONDS=20 start "$tree/tools/milestones/M7b.sh" "$FAKE/out"
     until_true 60 says "$FAKE/acted" "M20" || bad "没打起来"
