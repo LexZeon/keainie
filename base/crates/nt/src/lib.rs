@@ -233,6 +233,9 @@ impl Status {
     /// 资源不够（文档「NTSTATUS Values」）：开子进程时系统不给开进程、建通道
     pub const INSUFFICIENT_RESOURCES: Status = Status(0xC000_009A);
     pub const INVALID_IMAGE_FORMAT: Status = Status(0xC000_007B);
+    /// 文档「System Error Codes (0-499)」的 ERROR_EXE_MACHINE_TYPE_MISMATCH（216），照「NTSTATUS_FROM_WIN32」包起来，
+    /// 借来的 ntdll 换回错误码时原样拿出来：开别的处理器的程序时真 Windows 的错误码是它（chromium/secname3.c 的 `machine aa64`）
+    pub const EXE_MACHINE_TYPE_MISMATCH: Status = Status(0xC007_00D8);
     pub const INVALID_IMAGE_NOT_MZ: Status = Status(0xC000_012F);
     /// 找不到 dll（[MS-ERREF] 的 NTSTATUS 表 STATUS_DLL_NOT_FOUND）。Wine 的 1000 类在 dll 没有 unix 库时也这样答（ADR 0235）
     pub const DLL_NOT_FOUND: Status = Status(0xC000_0135);

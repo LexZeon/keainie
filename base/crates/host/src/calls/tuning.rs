@@ -732,9 +732,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (input, input_length) = (a.get(1), a.get(2) & 0xffff_ffff);
         let query = || {
             match class {
-                // 能跑哪几种处理器的程序（文档「IsWow64Process2」「GetProcessInformation」的 ProcessMachineTypeInfo），一种 4 个字节：
-                // 「IMAGE_FILE_MACHINE」的号，再是几位（真 Windows 的 `/machines`：内核、用户、本机的、这个进程的各一位，
-                // WoW64 里能跑的 0x10 加用户），最后一个全 0。没给进程就没有「这个进程的」（`/machines_no_process`）
+                // 能跑哪几种处理器的程序（文档「IsWow64Process2」「GetProcessInformation」的 ProcessMachineTypeInfo，
+                // [`topology::machines`]）。没给进程就没有「这个进程的」（`/machines_no_process`）
                 181 | 230 => {
                     if input == 0 || input_length != 8 {
                         return Err(Status::INVALID_PARAMETER);
@@ -743,10 +742,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     if process != 0 {
                         info::check_process(&self.handles, process as i64 as base_nt::handles::Handle)?;
                     }
-                    let own = if process == 0 { 7u32 } else { 0xf };
-                    let all = [0x8664 | own << 16, 0x014c | 0x12 << 16, 0];
-                    let bytes: Vec<u8> = all.iter().flat_map(|v| v.to_le_bytes()).collect();
-                    self.give_bytes(&rest, &bytes, true, Status::BUFFER_TOO_SMALL)
+                    self.give_bytes(&rest, &topology::machines(process != 0), true, Status::BUFFER_TOO_SMALL)
                 }
                 175 => {
                     let [process] = if input_length == 8 { self.words::<1>(input, 8)? } else { [0] };
