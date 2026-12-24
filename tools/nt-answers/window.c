@@ -455,6 +455,7 @@ static void where(const char *name)
 #include "w_shapewin.h"
 #include "w_turned.h"
 #include "w_kept.h"
+#include "w_menutall.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -631,6 +632,7 @@ int main(void)
     probe_owner();
     probe_seams();
     probe_kept();
+    probe_menutall(); probe_menupress(); probe_menusub(); probe_menuroll(); probe_menumax();
     if (!rest) { printf("END\tok\n"); return 0; }
 second_half:
     probe_blend();

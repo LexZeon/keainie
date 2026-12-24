@@ -117,7 +117,7 @@ static void CALLBACK pl_look(HWND w, UINT m, UINT_PTR id, DWORD t)
     while ((menu = FindWindowExW(NULL, menu, L"#32768", NULL)) != NULL) if (IsWindowVisible(menu)) break;
     if (pl_letter) { KillTimer(w, id); PostMessageW(w, WM_KEYDOWN, pl_letter, 1); SetTimer(w, id, 200, pl_look); return; }
     if (!menu) { om_log("no window"); return; }
-    if (pl_tall) { GetWindowRect(menu, &win); om_log("top=%ld less=%ld", win.top, GetSystemMetrics(SM_CYSCREEN) - (win.bottom - win.top)); return; }
+    if (pl_tall) { GetWindowRect(menu, &win); i = GetSystemMetrics(SM_CYSCREEN) - (win.bottom - win.top); om_log("top=%ld less=%s", win.top, i < 0 ? "over" : i < 22 ? "part of one" : "more"); return; }
     if (pl_ink) {
         HDC screen = GetDC(NULL);
         static const int spots[] = {1, 2, 3, 4};

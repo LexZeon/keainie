@@ -292,6 +292,8 @@ pub struct Menu {
     pub background: u64,
     pub help: u32,
     pub menu_data: u64,
+    /// 比屏幕高的上回滚到第几项了，下回弹出来还在那儿（[`crate::menuplace`]）
+    pub scrolled: usize,
 }
 
 /// 文档「ACCEL」：fVirt、键、命令
