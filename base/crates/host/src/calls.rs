@@ -7432,7 +7432,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (opened, to) = file::rename(&self.handles, &self.memory, call)?;
         if to.root == 0 && !to.name.is_empty() && !to.name.contains(&u16::from(b'\\')) {
             let name = String::from_utf16(&to.name).map_err(|_| Status::OBJECT_NAME_INVALID)?;
-            return crate::files::rename(&opened, crate::files::beside(&opened, &name)?, &to.name, to.replace);
+            let place = crate::files::beside(&opened, &name)?;
+            return crate::files::rename(&self.drives, &opened, place, &to.name, to.replace);
         }
         let name = Name { root: to.root, text: Some(to.name), flags: base_nt::names::OBJ_CASE_INSENSITIVE };
         let path = match base_nt::dos::parse(&name)? {
@@ -7445,7 +7446,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Err(status) if status == Status::DELETE_PENDING && !to.replace => Err(Status::OBJECT_NAME_COLLISION),
             other => other,
         }?;
-        crate::files::rename(&opened, place, &last, to.replace)
+        crate::files::rename(&self.drives, &opened, place, &last, to.replace)
     }
 }
 

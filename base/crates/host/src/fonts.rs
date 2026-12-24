@@ -133,9 +133,15 @@ fn table(file: &File, d: &Directory, tag: &[u8; 4]) -> Option<Vec<u8>> {
     read_at(file, u64::from(at), n as usize)
 }
 
-fn scan() -> Vec<Known> {
+/// 认 `folders` 里的字体。同一个字体（PostScript 名、全名都一样）只算一个，先来的算：Mac 上几个文件夹里能有好几份，
+/// `/Library/Fonts/Arial Unicode.ttf` 就是指着系统那一份的链接，不去重的话 EnumFontFamiliesExW 每个样式都列两遍。
+/// 真 Windows（Server 2025）同一个文件加几遍也只列一遍，装好的字体记在登记表里、值名是全名（[`registered`]），一个全名只有一条。
+/// （程序自己加的几个文件里是同一个字体，它各列一遍；那不是装好的，这里不管。）
+/// 只看全名不够：Mac 的「.SF Compact」正的、斜的是两个文件，全名一样
+fn scan(folders: &[&Path]) -> Vec<Known> {
     let mut out = Vec::new();
-    for folder in FOLDERS {
+    let mut seen = std::collections::HashSet::new();
+    for folder in folders {
         let Ok(entries) = std::fs::read_dir(folder) else { continue };
         let mut paths: Vec<PathBuf> =
             entries.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| is_font_file(p)).collect();
@@ -148,6 +154,9 @@ fn scan() -> Vec<Known> {
                 let head = table(&file, &directory, b"head");
                 let Some(naming) = font::naming(&name, os2.as_deref(), head.as_deref()) else { continue };
                 let full = font::name_string(&name, 4).unwrap_or_else(|| naming.family.clone());
+                if !seen.insert((naming.postscript.clone(), full.to_lowercase())) {
+                    continue;
+                }
                 let style = font::name_string(&name, 2).unwrap_or_default();
                 let mut signature = font::font_signature(os2.as_deref());
                 // Mac 的 Symbol 没写自己是符号字体，真 Windows 的写了（Window/fontlist_symbol_Symbol 的 cs2）
@@ -165,7 +174,7 @@ fn scan() -> Vec<Known> {
 /// Mac 上认出来的字体（头一回调时认）
 pub fn known() -> &'static [Known] {
     static KNOWN: OnceLock<Vec<Known>> = OnceLock::new();
-    KNOWN.get_or_init(scan)
+    KNOWN.get_or_init(|| scan(&FOLDERS.map(Path::new)))
 }
 
 /// 第 `i` 个认出来的字体的表（读过的留着）
@@ -192,36 +201,73 @@ fn is_symbol(family: &str) -> bool {
     family.eq_ignore_ascii_case("Symbol")
 }
 
-/// 程序给的字体名认不认得出字体自己的名字：不分大小写。LOGFONT 里只放得下 31 个字（带 @ 的 30 个），
-/// 列给程序的长名字是截过的，程序再拿它来要，就看开头
+/// LOGFONT 里的字体名放得下几个 UTF-16 单位（后面还要一个 0）
+const NAME_ROOM: usize = font::FACE_LENGTH - 1;
+
+/// 名字的头 `room` 个 UTF-16 单位，不分大小写
+fn cut(name: &str, room: usize) -> String {
+    // 字节数不比 UTF-16 单位少，几乎都从这里走
+    if name.len() <= room {
+        return name.to_lowercase();
+    }
+    let units: Vec<u16> = name.encode_utf16().take(room).collect();
+    String::from_utf16_lossy(&units).to_lowercase()
+}
+
+/// 程序给的字体名（竖排的带着 `@`）认不认得出字体自己的名字。LOGFONT 放得下的那 31 个字一样就是，`@` 也占一个，不分大小写。
+/// 问过真 Windows（Server 2025，程序现拼的字体）：31 个字的家族名，和它后面再加「 Medium」「 Condensed」的几个家族算一个，
+/// 一起列、一起挑粗细，GetTextFaceW 答挑中的那个完整的名字；30 个字的只认一模一样的；全名也这样比
 struct Wanted {
-    lower: String,
-    cut: bool,
+    whole: String,
+    seen: String,
+    room: usize,
 }
 
 impl Wanted {
     fn new(name: &str) -> Wanted {
-        Wanted { lower: name.to_lowercase(), cut: name.encode_utf16().count() >= 30 }
+        let (name, room) = match name.strip_prefix('@') {
+            Some(rest) => (rest, NAME_ROOM - 1),
+            None => (name, NAME_ROOM),
+        };
+        Wanted { whole: name.to_lowercase(), seen: cut(name, room), room }
     }
     fn is(&self, own: &str) -> bool {
-        let own = own.to_lowercase();
-        own == self.lower || (self.cut && own.starts_with(&self.lower))
+        // 没给名字的谁都不是，坏字体的家族名可能是空的
+        !self.seen.is_empty() && cut(own, self.room) == self.seen
     }
+    /// 整个名字都一样，不是截短了才一样
+    fn is_whole(&self, own: &str) -> bool {
+        own.to_lowercase() == self.whole
+    }
+}
+
+/// `all` 里哪几个（下标）叫 `want`，`own` 是拿字体自己的哪种名字比
+fn called(all: &[Known], want: &Wanted, own: fn(&Known) -> &[String]) -> Vec<usize> {
+    (0..all.len()).filter(|&i| own(&all[i]).iter().any(|n| want.is(n))).collect()
 }
 
 /// 家族 `family`（哪种语言的名字都行，不分大小写）里粗细、斜体最接近的那个。Windows 的家族是 name 表第 1 项
 /// （Segoe UI Semibold 自己是一个家族，Window/fontlist_info_names），合起来的名字（第 16 项）第 1 项里没有才看
 fn member(family: &str, weight: i32, italic: bool) -> Option<usize> {
+    closest(known(), family, weight, italic)
+}
+
+fn closest(all: &[Known], family: &str, weight: i32, italic: bool) -> Option<usize> {
     let want = Wanted::new(family);
-    let closest = |names: fn(&Naming) -> &[String]| {
-        known()
-            .iter()
-            .enumerate()
-            .filter(|(_, k)| names(&k.naming).iter().any(|f| want.is(f)))
-            .min_by_key(|(_, k)| (i32::from(k.naming.italic != italic) * 10_000) + (k.naming.weight - weight).abs())
-            .map(|(i, _)| i)
+    let among = |own: fn(&Known) -> &[String]| {
+        called(all, &want, own).into_iter().min_by_key(|&i| {
+            let naming = &all[i].naming;
+            let far = (i32::from(naming.italic != italic) * 10_000) + (naming.weight - weight).abs();
+            // 一样近的真 Windows 挑先装的；这里的先后只是文件名的次序，挑名字整个对上的
+            (far, !own(&all[i]).iter().any(|n| want.is_whole(n)))
+        })
     };
-    closest(|n| &n.families).or_else(|| closest(|n| &n.typographic))
+    among(|k| &k.naming.families).or_else(|| among(|k| &k.naming.typographic))
+}
+
+/// 程序给的名字 `raw`（LOGFONT 里原样的）在真装了的字体里是哪个。先原样找（长名字可能正好截在空格后面），再去掉两头的空格
+fn installed(all: &[Known], raw: &str, weight: i32, italic: bool) -> Option<usize> {
+    closest(all, raw, weight, italic).or_else(|| closest(all, raw.trim(), weight, italic))
 }
 
 /// 选中的一个字体文件和它在这个字号下的样子
@@ -368,15 +414,15 @@ fn weight_of(lf: &LogFont) -> i32 {
 
 /// 照 Windows 的替换表、Mac 上有的字体挑一个
 fn choose_now(lf: &LogFont) -> Option<Chosen> {
-    let asked = lf.face_name();
-    let asked = asked.trim();
+    let raw = lf.face_name();
+    let asked = raw.trim();
     // 竖排用的「@字体名」：字还没有转过来，先照横的画
     let (vertical, asked) = match asked.strip_prefix('@') {
         Some(rest) => ("@", rest),
         None => ("", asked),
     };
     let (weight, italic) = (weight_of(lf), lf.italic != 0);
-    let real = || if asked.is_empty() { None } else { member(asked, weight, italic) };
+    let real = || installed(known(), &raw, weight, italic);
     let own = |i: usize| (format!("{vertical}{}", known()[i].naming.family), Some(i));
     let (name, i) = match substitute(asked) {
         // 真装了这个字体的用它自己
@@ -515,11 +561,13 @@ fn listed_substitute(name: &str, families: &[&str], kind: Kind) -> Vec<(Listed, 
 
 /// 家族 `family` 的每个样式：照真 Windows 的次序，平常的、粗的、粗斜的、斜的（Window/fontlist_arial）
 fn members(family: &str) -> Vec<usize> {
-    let want = Wanted::new(family);
-    let mine = |k: &Known| k.naming.families.iter().any(|f| want.is(f));
-    let mut found: Vec<usize> = (0..known().len()).filter(|&i| mine(&known()[i])).collect();
+    styles(known(), family)
+}
+
+fn styles(all: &[Known], family: &str) -> Vec<usize> {
+    let mut found = called(all, &Wanted::new(family), |k| &k.naming.families);
     found.sort_by_key(|&i| {
-        let naming = &known()[i].naming;
+        let naming = &all[i].naming;
         match (naming.weight >= font::FW_SEMIBOLD, naming.italic) {
             (false, false) => 0,
             (true, false) => 1,
@@ -528,6 +576,20 @@ fn members(family: &str) -> Vec<usize> {
         }
     });
     found
+}
+
+/// 不给名字时列哪些家族：每个家族头一个字体的下标。31 个字以后才不同的算一个家族（[`Wanted`]），真 Windows 也只列一条
+fn families(all: &[Known]) -> Vec<usize> {
+    let mut seen = std::collections::HashSet::new();
+    (0..all.len())
+        .filter(|&i| {
+            let family = &all[i].naming.family;
+            // 「.」开头的是 Mac 界面自己用的，不给人选；和点阵字体重名的（Courier）列过了；在 Windows 上是别名的
+            // （Helvetica）只有明着要才列
+            let taken = matches!(substitute(family), Some((.., kind)) if !matches!(kind, Font(..)));
+            !family.starts_with('.') && seen.insert(cut(family, NAME_ROOM)) && !taken
+        })
+        .collect()
 }
 
 /// `NtGdiEnumFonts`（文档「EnumFontFamiliesExW」）给程序的一条条，接在一起（[`Listed::entry`]）。`name` 是空的列每个家族一个样式，
@@ -566,15 +628,8 @@ pub fn enumerate(name: &str, wanted: u8) -> Vec<u8> {
                 }
             }
         }
-        let mut seen = std::collections::HashSet::new();
-        for k in known() {
-            let family = &k.naming.family;
-            // 「.」开头的是 Mac 界面自己用的，不给人选；和点阵字体重名的（Courier）列过了；在 Windows 上是别名的
-            // （Helvetica）只有明着要才列
-            let taken = matches!(substitute(family), Some((.., kind)) if !matches!(kind, Font(..)));
-            if family.starts_with('.') || !seen.insert(family.to_lowercase()) || taken {
-                continue;
-            }
+        for i in families(known()) {
+            let family = &known()[i].naming.family;
             let Some(one) = member(family, font::FW_NORMAL, false).and_then(listed) else { continue };
             // 换成这个家族自己的名字：合起来的家族名对上的可能是别的家族
             let one = &Listed { family: family.clone(), ..one.clone() };
@@ -585,12 +640,13 @@ pub fn enumerate(name: &str, wanted: u8) -> Vec<u8> {
         }
         return out;
     }
+    let mut found: Vec<(Listed, Option<u8>)> = Vec::new();
+    let mine = members(name);
+    let wanted_name = Wanted::new(name);
     let (vertical, name) = match name.strip_prefix('@') {
         Some(rest) => (true, rest),
         None => (false, name),
     };
-    let mut found: Vec<(Listed, Option<u8>)> = Vec::new();
-    let mine = members(name);
     match substitute(name) {
         Some((names, families, kind)) if mine.is_empty() || !matches!(kind, Font(..)) => {
             // 真字体答正式的名字，别名答程序给的
@@ -598,9 +654,8 @@ pub fn enumerate(name: &str, wanted: u8) -> Vec<u8> {
             found = listed_substitute(shown, families, *kind);
         }
         _ => {
-            let want = Wanted::new(name);
-            let full = |i: &usize| want.is(&known()[*i].full);
-            let which = if mine.is_empty() { (0..known().len()).filter(full).collect() } else { mine };
+            let full = || called(known(), &wanted_name, |k| std::slice::from_ref(&k.full));
+            let which = if mine.is_empty() { full() } else { mine };
             found.extend(which.into_iter().filter_map(listed).map(|one| (one.clone(), None)));
         }
     }
@@ -876,7 +931,99 @@ mod tests {
         assert!(!enumerate(&cut, font::DEFAULT_CHARSET).is_empty(), "{cut}");
         assert_eq!(choose(&named(&cut, -12)).map(|c| known()[c.main.index].naming.family.clone()).as_ref(), Some(long));
         assert!(Wanted::new("Avenir Next Condensed Ultra Lig").is("Avenir Next Condensed Ultra Light"));
+        assert!(
+            !Wanted::new("Avenir Next Condensed Ultra Li").is("Avenir Next Condensed Ultra Light"),
+            "30 个字的没截过"
+        );
         assert!(!Wanted::new("Avenir Next").is("Avenir Next Condensed"));
+    }
+
+    /// 假的字体：家族名、全名、粗细
+    fn made(family: &str, full: &str, weight: i32) -> Known {
+        let naming = Naming {
+            families: vec![family.into()],
+            typographic: Vec::new(),
+            family: family.into(),
+            postscript: full.replace(' ', ""),
+            weight,
+            italic: false,
+        };
+        let (path, directory) = (PathBuf::new(), Directory::default());
+        Known { path, directory, naming, full: full.into(), style: String::new(), signature: [0; 24], signed: false }
+    }
+
+    /// 长名字（真 Windows Server 2025，程序现拼的字体）：LOGFONT 放得下的 31 个字一样就是同一个家族，一起列、一起挑粗细；
+    /// 30 个字的放得下，多一个字都不是。竖排的 `@` 占一个字
+    #[test]
+    fn families_are_told_apart_by_what_fits_in_a_logfont() {
+        let (long, short) = ("KQ Alpha Display Semi Condensed", "KQ Bravo Display SemiCondensed");
+        assert_eq!((long.len(), short.len()), (31, 30));
+        // 照文件名排，名字更长的在前面
+        let fonts = |base: &str| {
+            let named = |more: &str, weight| made(&format!("{base}{more}"), &format!("{base}{more}"), weight);
+            vec![
+                named(" Condensed", 400),
+                named(" Medium", 500),
+                named("", 400),
+                made(base, &format!("{base} Bold"), 700),
+            ]
+        };
+        let picks = |all: &[Known], name: &str| [400, 500, 700].map(|w| installed(all, name, w, false));
+
+        let all = fonts(long);
+        assert_eq!(styles(&all, long), [0, 1, 2, 3]);
+        // 一样近的真 Windows 挑先装的；底座没有先后，挑名字正好的
+        assert_eq!(picks(&all, long), [Some(2), Some(1), Some(3)]);
+        assert_eq!(styles(&all[..2], long), [0, 1], "正好叫这个名字的没装也一样");
+        assert_eq!(families(&all), [0], "不给名字时只列一条");
+
+        let all = fonts(short);
+        assert_eq!(styles(&all, short), [2, 3]);
+        assert_eq!(picks(&all, short), [Some(2), Some(2), Some(3)]);
+        assert_eq!((styles(&all[..2], short), picks(&all[..2], short)), (vec![], [None; 3]));
+        // 截出来带着末尾空格的是另一个家族，拿它再要还找得到
+        let cut = format!("{short} ");
+        assert_eq!(styles(&all, &cut), [0, 1]);
+        assert_eq!(picks(&all, &cut), [Some(0), Some(1), Some(1)]);
+        assert_eq!(families(&all), [0, 2]);
+        assert_eq!(picks(&all, &format!("@{short}")), [Some(2), Some(1), Some(3)], "竖排的只剩 30 个字的地方");
+        assert_eq!(styles(&all, &format!("@{short}")), [0, 1, 2, 3]);
+        let shorter = "KQ India Display SemiCondense";
+        assert_eq!(picks(&fonts(shorter), &format!("@{shorter}")), [Some(2), Some(2), Some(3)]);
+
+        let nameless = [made("", "", 400)];
+        assert_eq!(["", "@", " "].map(|name| installed(&nameless, name, 400, false)), [None; 3]);
+
+        // 全名也只比 31 个字
+        let all = [made("KQ A", long, 400), made("KQ B", &format!("{long} Condensed"), 400), made("KQ C", short, 400)];
+        let full = |name: &str| called(&all, &Wanted::new(name), |k| std::slice::from_ref(&k.full));
+        assert_eq!((full(long), full(short), full(&short[..29])), (vec![0, 1], vec![2], vec![]));
+    }
+
+    /// 同一个字体在几个文件夹里（这台 Mac 的 `/Library/Fonts/Arial Unicode.ttf` 就是指着系统那一份的链接）只算一个，
+    /// 先来的算；同一家族的别的样式都在
+    #[test]
+    fn a_font_in_two_folders_counts_once() {
+        let home = std::env::temp_dir().join(format!("base-fonts-twice-{}", std::process::id()));
+        let (system, mine) = (home.join("system"), home.join("mine"));
+        std::fs::create_dir_all(&system).unwrap();
+        std::fs::create_dir_all(&mine).unwrap();
+        let mac = Path::new(FOLDERS[1]);
+        std::fs::copy(mac.join("Arial.ttf"), system.join("Arial.ttf")).unwrap();
+        std::fs::copy(mac.join("Arial.ttf"), mine.join("arial copy.ttf")).unwrap();
+        std::os::unix::fs::symlink(system.join("Arial.ttf"), mine.join("Arial.ttf")).unwrap();
+        std::os::unix::fs::symlink(mac.join("Arial Bold.ttf"), mine.join("Arial Bold.ttf")).unwrap();
+        let found = scan(&[&system, &mine]);
+        let found: Vec<_> = found.iter().map(|k| (k.path.clone(), k.full.as_str())).collect();
+        assert_eq!(found, [(system.join("Arial.ttf"), "Arial"), (mine.join("Arial Bold.ttf"), "Arial Bold")]);
+        std::fs::remove_dir_all(&home).unwrap();
+        // 全名一样、PostScript 名不一样的（「.SF Compact」的正体、斜体）是两个字体
+        let italic = Path::new(FOLDERS[0]).join("SFCompactItalic.ttf");
+        assert!(!italic.exists() || known().iter().any(|k| k.path == italic));
+        // 真列出来的也不重样
+        let listed = read(&enumerate("Arial Unicode MS", font::DEFAULT_CHARSET));
+        let mut seen = std::collections::HashSet::new();
+        assert!(!listed.is_empty() && listed.iter().all(|one| seen.insert(one)), "{listed:?}");
     }
 
     /// 点阵字体的 tmPitchAndFamily 不说自己有轮廓；真装了的字体名不分大小写
