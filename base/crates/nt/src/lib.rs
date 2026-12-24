@@ -215,7 +215,6 @@ impl Status {
     /// 安全描述符的版本不是 1（[MS-ERREF] 2.3.1 STATUS_UNKNOWN_REVISION，SM/bad_revision）
     pub const UNKNOWN_REVISION: Status = Status(0xC000_0058);
     /// 要的特权没有（STATUS_PRIVILEGE_NOT_HELD，SD/section_empty_01000000）
-    pub const PRIVILEGE_NOT_HELD: Status = Status(0xC000_0061);
     /// 访问控制表、SID 不对（STATUS_INVALID_ACL、STATUS_INVALID_SID，SM/bad_acl_*、bad_owner_revision）
     pub const INVALID_ACL: Status = Status(0xC000_0077);
     pub const INVALID_SID: Status = Status(0xC000_0078);
