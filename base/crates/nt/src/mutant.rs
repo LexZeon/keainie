@@ -6,7 +6,8 @@
 //! 下一个等到的答 0x80（任意一个答 0x80 加第几个，全都要答 0x80），拿到时这个记号清掉。
 //!
 //! 改状态都在 `gate` 里（等到了拿、放、放弃、全都要的一起拿，和 [`crate::Event`]、[`crate::Semaphore`] 一样）；
-//! 看状态只锁 `state`，所以全都要锁着 `gate` 时还能看。线程记着自己拥有哪些（[`Thread`] 的 `owned`），结束时一个个放弃。
+//! 看状态只锁 `state`，所以全都要锁着 `gate` 时还能看。线程记着自己拥有哪些（[`Thread`] 的 `owned`），结束时一个个放弃；
+//! 几个进程共用的，这边的句柄都关了也照样放弃（PL/mutex_…_closed）。
 //!
 //! 有名字、几个进程共用的（ADR 0288）：状态塞进共享内存里的一个字（[`crate::shared::pack`]），门也在共享内存里；
 //! 拥有者是「进程槽 + 线程号」（几个进程的线程号会重）。拥有它的进程没了（被 kill -9、退出了），看的时候当它放弃了。
@@ -108,11 +109,17 @@ impl Mutant {
             return Some(link.into());
         }
         let record = self.security.move_to(|security| shelf.nameless(shared::Fresh { security, ..Self::fresh() }))?;
-        let State { owner, depth, abandoned } = self.view();
-        // 拥有者换成带进程槽的；测试自己的 Mac 线程那种号只留低 32 位，和 `me` 算出来的一样
-        let owner = owner.map(|id| shared::owner_id(shelf.me(), id));
-        record.state.store(shared::pack(owner, depth, abandoned), Ordering::Release);
         let there = Mutant::shared(&record);
+        let mut state = self.view();
+        // 拥有它的线程以后记着新的那个：这边的句柄关了，线程结束时照样放弃（PL/mutex_moved_closed）。
+        // 正在结束的已经不认了，它回头来放弃时原来的可能没了，这里就当放弃了
+        let ending = |id| Thread::by_id(id).is_some_and(|thread| !thread.moves(self, &there));
+        if state.owner.is_some_and(ending) {
+            state = State { owner: None, depth: 0, abandoned: true };
+        }
+        // 拥有者换成带进程槽的；测试自己的 Mac 线程那种号只留低 32 位，和 `me` 算出来的一样
+        let owner = state.owner.map(|id| shared::owner_id(shelf.me(), id));
+        record.state.store(shared::pack(owner, state.depth, state.abandoned), Ordering::Release);
         let shared = there.link.as_ref().map(shared::Shared::from);
         self.moved.set(there);
         shared
@@ -224,7 +231,7 @@ impl Mutant {
             Some(_) => (None, false),
         });
         if let (true, Some(thread)) = (first, thread) {
-            thread.owns(Arc::downgrade(self));
+            thread.owns(self);
         }
         got
     }

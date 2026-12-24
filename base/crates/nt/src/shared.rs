@@ -537,6 +537,40 @@ pub(crate) mod tests {
         assert_eq!(mine.take(), Some(true));
     }
 
+    // PL/mutex_moved_closed、mutex_named_closed：这边的句柄都关了，线程没放就结束，那边等得到，是被放弃的
+    #[test]
+    fn a_thread_abandons_shared_mutexes_whose_handles_are_closed() {
+        let store: &'static Store = Box::leak(Box::default());
+        let shelf = FakeShelf::leak(1, store);
+        let thread = Arc::new(crate::thread::Thread::new(0));
+        thread.register();
+        thread.started();
+        let entered = thread.enter();
+        // 拿着的时候交过去；交过去以后再拿；放过了的；还没交就正在结束的（线程的名单已经拿走了）
+        let given = |mutant: &crate::Mutant| crate::Mutant::shared(&hand_over(store, mutant.share(shelf).unwrap()));
+        let first = crate::Mutant::new(true);
+        let held = given(&first);
+        let second = crate::Mutant::new(false);
+        let taken = given(&second);
+        assert_eq!(second.take(), Some(false));
+        let third = crate::Mutant::new(true);
+        let freed = given(&third);
+        assert_eq!(third.release(), Ok(0));
+        let fourth = crate::Mutant::new(true);
+        thread.disowns(&fourth);
+        let ending = given(&fourth);
+        drop((first, second, third, fourth));
+        let users = |i: usize| store.records.lock().unwrap()[i].users.lock().unwrap().clone();
+        // 还拥有着的这边接着占着那一项；放了的不占
+        assert_eq!([users(0), users(1), users(2), users(3)], [vec![1, 2], vec![1, 2], vec![2], vec![2]]);
+        drop(entered);
+        assert!(!held.ready() && !taken.ready());
+        assert_eq!((freed.take(), ending.take()), (Some(false), Some(true)));
+        thread.exit(0);
+        assert_eq!((held.take(), taken.take()), (Some(true), Some(true)));
+        assert_eq!([users(0), users(1)], [vec![2], vec![2]]);
+    }
+
     // 同时全都要：搬走了的几个，和没搬的一起拿
     #[test]
     fn waiting_for_all_sees_moved_objects() {
