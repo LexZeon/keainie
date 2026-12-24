@@ -7023,7 +7023,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let pending = w.update.pending() && w.style & WS_MINIMIZE == 0 && w.layer.draws();
                 if pending {
                     w.update.erase = true;
-                    w.update.owe_frame(false);
+                    w.update.owe_frame(false, (w.window.width(), w.window.height()));
                 }
                 pending
             });

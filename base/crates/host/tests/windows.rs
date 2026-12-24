@@ -828,7 +828,7 @@ fn a_window_can_have_the_desktop_for_a_parent() {
     const WS_POPUP: u64 = 0x8000_0000;
     let style = |hwnd: u32| {
         let (at, code) = (-16i64 as u64, u64::from(wine::CALL_HWND_PARAM_GET_WINDOW_LONG_W));
-        probe.ask(HWND_PARAM, &[u64::from(hwnd), at, code]) as u32
+        probe.ask(HWND_PARAM, &[u64::from(hwnd), at, code])
     };
     for (given, kept, parent) in [
         (WS_POPUP, 0x8400_0000, 0),
