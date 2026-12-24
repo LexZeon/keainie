@@ -30,7 +30,7 @@ use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
@@ -281,6 +281,7 @@ pub fn process(mac: u32, exit: Option<u32>) -> Option<MacProcess> {
         return Some(MacProcess::Other(Arc::new(Other {
             mac,
             peb: 0,
+            line: None,
             exit: Mutex::new(exit),
             times: Mutex::default(),
         })));
@@ -293,9 +294,20 @@ pub fn process(mac: u32, exit: Option<u32>) -> Option<MacProcess> {
 pub struct Other {
     mac: u32,
     peb: u64,
+    /// 等它结束的那条连接（[`WATCH`]），另一份在等着的线程手里
+    line: Option<Arc<UnixStream>>,
     exit: Mutex<Option<u32>>,
     /// 最近问到的四个时间：结束以后问不到了，留着最后一次的
     times: Mutex<base_nt::process::Times>,
+}
+
+/// 句柄都关了，不等了：断开连接。等着的线程一直堵在读上，不断开它不走，那边也不知道没人等了
+impl Drop for Other {
+    fn drop(&mut self) {
+        if let Some(line) = &self.line {
+            let _ = line.shutdown(std::net::Shutdown::Both);
+        }
+    }
 }
 
 impl Other {
@@ -310,18 +322,16 @@ impl Other {
         if known.is_some() {
             return known;
         }
-        let line = connect(mac).ok()?;
-        send(&line, &Body::default().byte(WATCH).0, None).ok()?;
-        let (body, _) = receive(&line).ok()??;
-        let _ = line.set_read_timeout(None);
+        let (line, peb) = ask_to_watch(mac).ok()?;
+        let line = Arc::new(line);
         let times = base_nt::process::Times { created: crate::times::started(mac).unwrap_or(0), ..Default::default() };
-        let other =
-            Arc::new(Other { mac, peb: Fields(&body).wide()?, exit: Mutex::new(None), times: Mutex::new(times) });
+        let (exit, times) = (Mutex::new(None), Mutex::new(times));
+        let other = Arc::new(Other { mac, peb, line: Some(Arc::clone(&line)), exit, times });
         let watched = Arc::downgrade(&other);
         let wait = move || {
             // 正常结束的交回退出码；被强行结束的只看得到断开，退出码记 1（那边给的是多少，这里问不到了）
             let mut code = [0u8; 4];
-            let code = (&line).read_exact(&mut code).map_or(1, |()| u32::from_le_bytes(code));
+            let code = (&*line).read_exact(&mut code).map_or(1, |()| u32::from_le_bytes(code));
             if let Some(other) = watched.upgrade() {
                 other.times();
                 lock(&other.times).exited = base_nt::info::system_time(std::time::SystemTime::now());
@@ -361,20 +371,77 @@ impl Other {
     }
 }
 
-/// 等着这个进程结束的连接（[`WATCH`]），0 是空的。退出时在信号处理里也要写，所以不用锁、不申请内存
-static WATCHERS: [AtomicI32; 128] = [const { AtomicI32::new(0) }; 128];
+/// 连上 `mac`，说要等它结束（[`WATCH`]）。答这条连接和它的 PEB 在哪
+fn ask_to_watch(mac: u32) -> io::Result<(UnixStream, u64)> {
+    let line = connect(mac)?;
+    send(&line, &Body::default().byte(WATCH).0, None)?;
+    let peb = receive(&line)?.and_then(|(body, _)| Fields(&body).wide()).ok_or(io::ErrorKind::UnexpectedEof)?;
+    let _ = line.set_read_timeout(None);
+    Ok((line, peb))
+}
+
+/// 等着这个进程结束的连接（[`WATCH`]）：一格放 fd 加一，0 是空的；满了再接一块。退出时在信号处理里也要看，所以不用锁；
+/// 接上的块一直留着，那时只读几个原子变量，不申请、不释放内存
+struct Watchers {
+    slots: [AtomicI32; 128],
+    more: AtomicPtr<Watchers>,
+}
+static WATCHERS: Watchers = Watchers::new();
+/// 这个进程在结束了（[`report_exit`]）：以后 [`WATCHERS`] 里的 fd 都不关。那时可能刚读到号码，这边一关、号码给了别的文件，
+/// 退出码就写进别的文件里去了。先置它再看格子，关的先清格子再看它，两边都用 SeqCst，总有一边看得到另一边
+static LEAVING: AtomicBool = AtomicBool::new(false);
+
+impl Watchers {
+    const fn new() -> Watchers {
+        Watchers { slots: [const { AtomicI32::new(0) }; 128], more: AtomicPtr::new(std::ptr::null_mut()) }
+    }
+    fn next(&self) -> Option<&'static Watchers> {
+        // 安全：接上的块不释放
+        unsafe { self.more.load(Ordering::Acquire).as_ref() }
+    }
+    /// 记下一个，答它在哪一格
+    fn add(&'static self, fd: i32) -> &'static AtomicI32 {
+        let free = |slot: &&AtomicI32| slot.compare_exchange(0, fd + 1, Ordering::SeqCst, Ordering::Relaxed).is_ok();
+        let mut block = self;
+        loop {
+            if let Some(slot) = block.slots.iter().find(free) {
+                return slot;
+            }
+            block = block.next().unwrap_or_else(|| {
+                let fresh = Box::into_raw(Box::new(Watchers::new()));
+                let was = block.more.compare_exchange(std::ptr::null_mut(), fresh, Ordering::AcqRel, Ordering::Acquire);
+                // 安全：接上了的不释放；别的线程先接了一块的，自己这块没人见过，收回来
+                unsafe {
+                    match was {
+                        Ok(_) => &*fresh,
+                        Err(theirs) => {
+                            drop(Box::from_raw(fresh));
+                            &*theirs
+                        }
+                    }
+                }
+            });
+        }
+    }
+}
+
 /// 这个进程的套接字文件，退出时删掉
 static OWN_PATH: OnceLock<std::ffi::CString> = OnceLock::new();
 
 /// 这个进程要结束了：退出码交给等着的，套接字文件删掉。信号处理里也能调
 pub fn report_exit(code: u32) {
     let code = code.to_le_bytes();
-    for watcher in &WATCHERS {
-        let fd = watcher.load(Ordering::Acquire);
-        if fd != 0 {
-            // 安全：fd 记在表里就一直开着；写不进去（那边没了）不管
-            unsafe { libc::write(fd, code.as_ptr().cast(), 4) };
+    LEAVING.store(true, Ordering::SeqCst);
+    let mut block = Some(&WATCHERS);
+    while let Some(watchers) = block {
+        for watcher in &watchers.slots {
+            let fd = watcher.load(Ordering::SeqCst) - 1;
+            if fd >= 0 {
+                // 安全：看到它还在格子里，就没人会关（[`LEAVING`]）；写不进去（那边没了）不管
+                unsafe { libc::write(fd, code.as_ptr().cast(), 4) };
+            }
         }
+        block = watchers.next();
     }
     if let Some(path) = OWN_PATH.get() {
         // 安全：路径以 0 结尾，一直在
@@ -382,14 +449,14 @@ pub fn report_exit(code: u32) {
     }
 }
 
-/// 记下等着的连接，一直开到进程结束。放不下（128 个进程都等着它）就不记，那边等它断开
+/// 记下等着的连接，直到那边断开（句柄都关了、它自己没了），或者这个进程结束
 fn watch(line: UnixStream) {
-    use std::os::fd::IntoRawFd;
-    // 那边没了还往里写，不要 SIGPIPE
-    let fd = line.into_raw_fd();
-    let full = WATCHERS.iter().all(|slot| slot.compare_exchange(0, fd, Ordering::AcqRel, Ordering::Relaxed).is_err());
-    if full && crate::verbose() {
-        eprintln!("底座：等这个进程结束的太多了，退出码交不过去");
+    let slot = WATCHERS.add(line.as_raw_fd());
+    // 那边不会再说话，读得回来就是断开了
+    while (&line).read(&mut [0]).is_err_and(|e| e.kind() == io::ErrorKind::Interrupted) {}
+    slot.store(0, Ordering::SeqCst);
+    if LEAVING.load(Ordering::SeqCst) {
+        std::mem::forget(line);
     }
 }
 
@@ -474,7 +541,9 @@ fn answer_all(line: UnixStream, owner: &Weak<impl Owner>) {
         let mut from = Fields(&body);
         match from.byte() {
             Some(WATCH) => {
-                if send(&line, &Body::default().wide(owner.peb()).0, None).is_ok() {
+                let sent = send(&line, &Body::default().wide(owner.peb()).0, None);
+                drop(owner);
+                if sent.is_ok() {
                     watch(line);
                 }
                 return;
@@ -889,6 +958,117 @@ impl Elsewhere<Mac> for Peers {
 mod tests {
     use super::*;
     use std::os::fd::RawFd;
+
+    /// 有自己的底座文件夹、自己一个 Mac 进程的题：再跑一遍这个测试程序，只跑 `name` 这一道，那边照 `KEAINIE_PEER_TEST` 知道该做事。
+    /// 答的是不是那边（那边做完就回，过没过看它的退出码）
+    fn on_its_own(name: &str) -> bool {
+        if std::env::var_os("KEAINIE_PEER_TEST").is_some() {
+            return true;
+        }
+        let home = std::env::temp_dir().join(format!("kn-peer-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let done = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("peer::tests::{name}"), "--nocapture", "--test-threads=1"])
+            .envs([("KEAINIE_HOME", home.as_os_str()), ("KEAINIE_PEER_TEST", "1".as_ref())])
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&home);
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+        false
+    }
+
+    /// 句柄表是空的一个主人
+    struct Nobody(Handles<Object<Mac>>);
+    impl Owner for Nobody {
+        fn handles(&self) -> &Handles<Object<Mac>> {
+            &self.0
+        }
+        fn close(&self, handle: Handle) -> Status {
+            self.0.close(handle)
+        }
+        fn peb(&self) -> u64 {
+            0x1234_5678_9000
+        }
+        fn run(&self, _: &str, _: Parcel, _: Option<Opened<Object<Mac>>>) -> Outcome {
+            Status::NOT_IMPLEMENTED.into()
+        }
+    }
+    /// 这个进程开始听
+    fn listening() -> Arc<Nobody> {
+        let owner = Arc::new(Nobody(Handles::default()));
+        serve(&crate::base_folder_from(|name| std::env::var_os(name)).unwrap(), Arc::downgrade(&owner)).unwrap();
+        owner
+    }
+
+    /// 这个进程有几条线程、开着几个 fd
+    fn threads_and_fds() -> (i32, usize) {
+        // 安全：info 是自己的，长度照实说
+        let threads = unsafe {
+            let mut info: libc::proc_taskinfo = std::mem::zeroed();
+            let size = std::mem::size_of_val(&info) as i32;
+            let me = std::process::id() as i32;
+            assert_eq!(libc::proc_pidinfo(me, libc::PROC_PIDTASKINFO, 0, (&raw mut info).cast(), size), size);
+            info.pti_threadnum
+        };
+        (threads, std::fs::read_dir("/dev/fd").unwrap().count())
+    }
+
+    /// 等到 `settled`，最多五秒
+    fn soon(settled: impl Fn() -> bool) -> bool {
+        for _ in 0..500 {
+            if settled() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+
+    /// 打开一个不是自己开的进程、马上关掉，几百次：两边的线程、连接都不留（这里两边是同一个进程）
+    #[test]
+    fn opening_and_closing_a_process_leaves_nothing_behind() {
+        if !on_its_own("opening_and_closing_a_process_leaves_nothing_behind") {
+            return;
+        }
+        let _owner = listening();
+        let me = std::process::id();
+        drop(Other::open(me).unwrap());
+        let few = |(threads, fds): (i32, usize)| threads <= 6 && fds <= 12;
+        assert!(soon(|| few(threads_and_fds())), "开头 {:?}", threads_and_fds());
+        for _ in 0..300 {
+            assert_eq!(Other::open(me).unwrap().peb(), 0x1234_5678_9000);
+        }
+        assert!(soon(|| few(threads_and_fds())), "三百次以后 {:?}", threads_and_fds());
+        // 空出来的格子接着用：不接新的一块
+        assert!(WATCHERS.next().is_none());
+    }
+
+    /// 等着的再多，每一个都拿到真退出码；关了的不占地方（PL/exit_code_after_130）
+    #[test]
+    fn every_watcher_hears_the_exit_code() {
+        if !on_its_own("every_watcher_hears_the_exit_code") {
+            return;
+        }
+        let _owner = listening();
+        let me = std::process::id();
+        let mut lines: Vec<UnixStream> = (0..300).map(|_| ask_to_watch(me).unwrap().0).collect();
+        lines.drain(..150);
+        let watched = || {
+            let mut blocks = std::iter::successors(Some(&WATCHERS), |block| block.next());
+            blocks.by_ref().flat_map(|block| &block.slots).filter(|slot| slot.load(Ordering::SeqCst) != 0).count()
+        };
+        assert!(soon(|| watched() == 150), "{}", watched());
+        let other = Other::open(me).unwrap();
+        assert!(soon(|| watched() == 151));
+        report_exit(0x1234_5600);
+        for mut line in lines {
+            let mut code = [0; 4];
+            line.read_exact(&mut code).unwrap();
+            assert_eq!(u32::from_le_bytes(code), 0x1234_5600);
+        }
+        assert!(soon(|| other.exit_code().is_some()));
+        assert_eq!(other.exit_code(), Some(0x1234_5600));
+    }
 
     /// 一条连接的两头
     fn pair() -> (UnixStream, UnixStream) {
