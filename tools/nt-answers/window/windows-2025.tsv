@@ -4120,3 +4120,39 @@ Window/we_window	hook=1,dead create: - show: - fore: o:3:0:0 move: - top: - text
 Window/we_child	 fore: - create: - focus: - move: - top: - parent: - capture: k:8:0:0 release: k:9:0:0 off: - on: - caret: - showcaret: - caretpos: - nocaret: - destroy: -
 Window/we_bars	 style: - frame: - range: - pos: - same: - pos: - quiet: - none: - hide: - hidekid: - showkid: - still: - kidtext: - edit: - text: - focus: - char: - away: - gone: -
 Window/we_kinds	un=1 in=1,0 at_once: - later: - un=1,dead skip: - twice: - there=1,dead un=1,1 lost: - again=0,6 none=1,dead badthread=0,1444 badprocess=1,dead badwindow=1400
+Window/kept_fits	ret=0 get=1 error=0 min=0 max=2 page=3 pos=0 track=0 vs=0 hs=0 client=200x80 msgs=-
+Window/kept_fits_same	ret=0 get=1 error=0 min=0 max=2 page=3 pos=0 track=0 vs=1 hs=0 client=183x80 msgs=-
+Window/kept_fits_pos	ret=0 get=1 error=0 min=0 max=2 page=3 pos=0 track=0 vs=1 hs=0 client=183x80 msgs=-
+Window/kept_fits_page	ret=0 get=1 error=0 min=0 max=2 page=3 pos=0 track=0 vs=1 hs=0 client=183x80 msgs=-
+Window/kept_fits_range	ret=0 get=1 error=0 min=0 max=2 page=3 pos=0 track=0 vs=1 hs=0 client=183x80 msgs=-
+Window/kept_fits_page_clamped	ret=0 get=1 error=0 min=0 max=2 page=3 pos=0 track=0 vs=1 hs=0 client=183x80 msgs=-
+Window/kept_fits_page_small	ret=0 get=1 error=0 min=0 max=1 page=2 pos=0 track=0 vs=0 hs=0 client=200x80 msgs=x:0046(0x0,37) x:0083(1) x:0014 x:0047(200x80,1037) x:0005(200x80)
+Window/kept_fits_setpos	- get=1 error=0 min=0 max=1 page=2 pos=0 track=0 vs=1 hs=0 client=183x80 msgs=-
+Window/kept_fits_setrange	- get=1 error=0 min=0 max=1 page=2 pos=0 track=0 vs=1 hs=0 client=183x80 msgs=-
+Window/kept_setrange_zero	- get=1 error=0 min=0 max=0 page=1 pos=0 track=0 vs=0 hs=0 client=200x80 msgs=x:0046(0x0,37) x:0083(1) x:0014 x:0047(200x80,1037) x:0005(200x80)
+Window/kept_setrange_zero_same	- get=1 error=0 min=0 max=0 page=1 pos=0 track=0 vs=0 hs=0 client=200x80 msgs=x:0046(0x0,37) x:0083(1) x:0014 x:0047(200x80,1037) x:0005(200x80)
+Window/kept_needed	ret=5 get=1 error=0 min=0 max=99 page=10 pos=5 track=5 vs=1 hs=0 client=183x80 msgs=x:0046(0x0,37) x:0083(1) x:0014 x:0047(200x80,1037) x:0005(183x80)
+Window/kept_needed_same	ret=5 get=1 error=0 min=0 max=99 page=10 pos=5 track=5 vs=0 hs=0 client=200x80 msgs=-
+Window/kept_needed_pos	ret=6 get=1 error=0 min=0 max=99 page=10 pos=6 track=6 vs=0 hs=0 client=200x80 msgs=-
+Window/kept_needed_pos_same	ret=6 get=1 error=0 min=0 max=99 page=10 pos=6 track=6 vs=0 hs=0 client=200x80 msgs=-
+Window/kept_needed_page	ret=6 get=1 error=0 min=0 max=99 page=10 pos=6 track=6 vs=0 hs=0 client=200x80 msgs=-
+Window/kept_needed_page_other	ret=6 get=1 error=0 min=0 max=99 page=11 pos=6 track=6 vs=1 hs=0 client=183x80 msgs=x:0046(0x0,37) x:0083(1) x:0014 x:0047(200x80,1037) x:0005(183x80)
+Window/kept_needed_setpos	- get=1 error=0 min=0 max=99 page=11 pos=7 track=7 vs=0 hs=0 client=200x80 msgs=-
+Window/kept_needed_setrange	- get=1 error=0 min=0 max=99 page=11 pos=7 track=7 vs=1 hs=0 client=200x80 msgs=-
+Window/kept_gray	ret=0 get=1 error=0 min=0 max=9 page=10 pos=0 track=0 vs=1 hs=0 client=200x80 msgs=-
+Window/kept_gray_same	ret=0 get=1 error=0 min=0 max=9 page=10 pos=0 track=0 vs=1 hs=0 client=200x80 msgs=-
+Window/kept_gray_again	ret=0 get=1 error=0 min=0 max=9 page=10 pos=0 track=0 vs=1 hs=0 client=200x80 msgs=-
+Window/kept_gray_hidden	ret=0 get=1 error=0 min=0 max=9 page=10 pos=0 track=0 vs=0 hs=0 client=200x80 msgs=-
+Window/kept_gray_hidden_other	ret=0 get=1 error=0 min=0 max=8 page=9 pos=0 track=0 vs=0 hs=0 client=200x80 msgs=-
+Window/kept_b_first	ret=5 get=1 error=0 min=0 max=99 page=10 pos=5 track=5 vs=1 hs=0 client=183x80 msgs=x:0046(0x0,37) x:0083(1) x:0014 x:0047(200x80,1037) x:0005(183x80)
+Window/kept_b_range	ret=5 get=1 error=0 min=0 max=99 page=10 pos=5 track=5 vs=0 hs=0 client=200x80 msgs=-
+Window/kept_b_range_other	ret=5 get=1 error=0 min=0 max=98 page=10 pos=5 track=5 vs=1 hs=0 client=183x80 msgs=x:0046(0x0,37) x:0083(1) x:0014 x:0047(200x80,1037) x:0005(183x80)
+Window/kept_b_zero	ret=0 get=1 error=0 min=0 max=0 page=1 pos=0 track=0 vs=0 hs=0 client=200x80 msgs=x:0046(0x0,37) x:0083(1) x:0014 x:0047(200x80,1037) x:0005(200x80)
+Window/kept_b_zero_same	ret=0 get=1 error=0 min=0 max=0 page=1 pos=0 track=0 vs=0 hs=0 client=200x80 msgs=x:0046(0x0,37) x:0083(1) x:0014 x:0047(200x80,1037) x:0005(200x80)
+Window/kept_b_zero_all	ret=0 get=1 error=0 min=0 max=0 page=1 pos=0 track=0 vs=0 hs=0 client=200x80 msgs=x:0046(0x0,37) x:0083(1) x:0014 x:0047(200x80,1037) x:0005(200x80)
+Window/kept_b_zero_page	ret=0 get=1 error=0 min=0 max=0 page=1 pos=0 track=0 vs=1 hs=0 client=183x80 msgs=-
+Window/kept_b_gray	ret=0 get=1 error=0 min=0 max=9 page=10 pos=0 track=0 vs=1 hs=0 client=183x80 msgs=-
+Window/kept_b_gray_same	ret=0 get=1 error=0 min=0 max=9 page=10 pos=0 track=0 vs=1 hs=0 client=183x80 msgs=-
+Window/kept_b_gray_needed	ret=0 get=1 error=0 min=0 max=20 page=10 pos=0 track=0 vs=1 hs=0 client=200x80 msgs=-
+Window/kept_b_nothing	ret=0 get=1 error=0 min=0 max=20 page=10 pos=0 track=0 vs=0 hs=0 client=200x80 msgs=-
+Window/kept_b_flag_only	ret=0 get=1 error=0 min=0 max=20 page=10 pos=0 track=0 vs=0 hs=0 client=200x80 msgs=-

@@ -6,7 +6,8 @@
 //!   （`scroll_fresh_plain`），设过一次以后就有了（`scroll_set_plain_horz_fits`）；
 //! - 先设页、范围（max 比 min 小的当和 min 一样，`scroll_set_range_backwards`），页夹到范围那么大（`scroll_set_page_big`），
 //!   再设位置，位置夹在 min 到 max - 页 + 1 之间（页是 0 的当 1，`scroll_set_pos_high`、`scroll_pos`）；拖动位置跟着位置；
-//! - 用得着（max 比 min 大、页不超过 max - min）就显示，用不着就藏起来；带 SIF_DISABLENOSCROLL 的用不着也不藏（`scroll_set_disable`）。
+//! - 用得着（max 比 min 大、页不超过 max - min）就显示，用不着就藏起来；带 SIF_DISABLENOSCROLL 的用不着也不藏（`scroll_set_disable`）；
+//!   范围和页都没变的不动它，程序自己用 ShowScrollBar 显示、藏起来的留着（`kept_*`，`tools/nt-answers/w_kept.h`，见 [`after_set`]）。
 
 /// 文档「SCROLLINFO」的 fMask
 pub const SIF_RANGE: u32 = 0x1;
@@ -88,6 +89,39 @@ impl Info {
             track: word(6) as i32,
         };
         (word(0), info)
+    }
+}
+
+/// SetScrollInfo 设完以后，窗口样式里那一位怎么办
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AfterSet {
+    /// 不动
+    Keep,
+    /// 显示出来，照边框变了重摆
+    Show,
+    /// 只加上样式那一位，不重摆、不发消息
+    ShowLater,
+    /// 藏起来，照边框变了重摆
+    Hide,
+}
+
+/// 设完（`before` 变成了 `after`）那一位怎么办，`shown` 是样式里现在有没有。照真 Windows 2025 的 `Window/kept_*`：
+/// - 范围、页夹过以后和以前一样的不动，只有位置变了也不动（`kept_fits_same`、`_pos`、`_page_clamped`，`kept_needed_same`、`_pos`、
+///   `_page`，`kept_b_range`、`_nothing`）。树控件在 WM_SIZE 里先设再 ShowScrollBar，每次都藏、都显示就没完没了；
+/// - 给了范围、min 和 max 一样的除外，没变也藏（`kept_b_zero_same`、`_zero_all`，只给页的 `kept_b_zero_page` 不藏）；
+/// - 带 SIF_DISABLENOSCROLL 的用不着也不藏（`kept_gray`），该显示的只加上样式那一位、客户区不变（`kept_b_gray_needed`）。
+pub fn after_set(before: &Bar, after: &Bar, info: &Info, shown: bool) -> AfterSet {
+    let changed = (before.min, before.max, before.page) != (after.min, after.max, after.page);
+    let emptied = info.mask & SIF_RANGE != 0 && after.min == after.max;
+    let gray = info.mask & SIF_DISABLENOSCROLL != 0;
+    if !changed && !emptied {
+        return AfterSet::Keep;
+    }
+    match (after.needed(), shown) {
+        (true, false) if gray => AfterSet::ShowLater,
+        (true, false) => AfterSet::Show,
+        (false, true) if !gray => AfterSet::Hide,
+        _ => AfterSet::Keep,
     }
 }
 
@@ -427,5 +461,41 @@ mod tests {
         bar.set(&all(0, 10, 20, 0));
         bar.disabled = ESB_DISABLE_BOTH;
         assert_eq!(bar.states(&bar.layout(204), None), [1, 1, 1, 0, 1, 1], "`ba_noscroll`");
+    }
+
+    /// 设完藏不藏、显不显示：真 Windows 2025 的 `Window/kept_*`
+    #[test]
+    fn setting_the_same_numbers_leaves_the_bar_as_the_program_put_it() {
+        use AfterSet::*;
+        let all = SIF_RANGE | SIF_PAGE | SIF_POS;
+        let gray = SIF_RANGE | SIF_PAGE | SIF_DISABLENOSCROLL;
+        let bar = |max, page| Bar { min: 0, max, page, ..Bar::default() };
+        let set = |mask, max, page, pos| Info { mask, max, page, pos, ..Info::default() };
+        for (name, mut now, info, shown, want) in [
+            ("kept_fits_same", bar(2, 3), set(all, 2, 3, 0), true, Keep),
+            ("kept_fits_pos", bar(2, 3), set(SIF_POS, 0, 0, 1), true, Keep),
+            ("kept_fits_page_clamped", bar(2, 3), set(SIF_PAGE, 0, 7, 0), true, Keep),
+            ("kept_fits_page_small", bar(2, 3), set(SIF_RANGE | SIF_PAGE, 1, 2, 0), true, Hide),
+            ("kept_needed", bar(0, 1), set(all, 99, 10, 5), false, Show),
+            ("kept_needed_same", bar(99, 10), set(all, 99, 10, 5), false, Keep),
+            ("kept_needed_pos", bar(99, 10), set(SIF_POS, 0, 0, 6), false, Keep),
+            ("kept_needed_page_other", bar(99, 10), set(SIF_PAGE, 0, 11, 0), false, Show),
+            ("kept_b_range", bar(99, 10), set(SIF_RANGE, 99, 0, 0), false, Keep),
+            ("kept_b_range_other", bar(99, 10), set(SIF_RANGE, 98, 0, 0), false, Show),
+            ("kept_b_zero", bar(98, 10), set(SIF_RANGE, 0, 0, 0), true, Hide),
+            ("kept_b_zero_same", bar(0, 1), set(SIF_RANGE, 0, 0, 0), true, Hide),
+            ("kept_b_zero_all", bar(0, 1), set(all, 0, 1, 0), true, Hide),
+            ("kept_b_zero_page", bar(0, 1), set(SIF_PAGE, 0, 1, 0), true, Keep),
+            ("kept_b_gray", bar(0, 1), set(gray, 9, 10, 0), true, Keep),
+            ("kept_b_gray_same", bar(9, 10), set(SIF_RANGE | SIF_PAGE, 9, 10, 0), true, Keep),
+            ("kept_gray_hidden_other", bar(9, 10), set(gray, 8, 9, 0), false, Keep),
+            ("kept_b_gray_needed", bar(9, 10), set(gray, 20, 10, 0), false, ShowLater),
+            ("kept_b_nothing", bar(20, 10), set(0, 0, 0, 0), false, Keep),
+            ("kept_b_flag_only", bar(20, 10), set(SIF_DISABLENOSCROLL, 0, 0, 0), false, Keep),
+        ] {
+            let before = now;
+            now.set(&info);
+            assert_eq!(after_set(&before, &now, &info, shown), want, "{name}");
+        }
     }
 }

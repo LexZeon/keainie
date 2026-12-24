@@ -453,6 +453,7 @@ static void where(const char *name)
 #include "w_rops.h"
 #include "w_scale.h"
 #include "w_shapewin.h"
+#include "w_kept.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -628,6 +629,7 @@ int main(void)
     probe_send();
     probe_owner();
     probe_seams();
+    probe_kept();
     if (!rest) { printf("END\tok\n"); return 0; }
 second_half:
     probe_blend();
