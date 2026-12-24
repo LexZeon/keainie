@@ -12,16 +12,17 @@ const ERROR_INVALID_DWP_HANDLE: u32 = 1405;
 const ERROR_INVALID_PARAMETER: u32 = 87;
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
-    /// 窗口在、是这条线程的：答完整的句柄。不在的设 1400 答 Err(Status(0))；别的线程的还没做
-    pub(super) fn own_window(&self, handle: u64) -> Result<u32, Status> {
-        let Some((full, thread)) = self.windows.full(handle).zip(self.windows.with(handle, |w| w.thread)) else {
+    /// 窗口在：答完整的句柄。不在的设 1400 答 Err(Status(0))。别的线程的窗口一样摆，消息由 [`Calls::ask`] 送过去
+    pub(super) fn real_window(&self, handle: u64) -> Result<u32, Status> {
+        self.windows.full(handle).ok_or_else(|| {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
-            return Err(Status(0));
-        };
-        if thread != Self::thread_id() {
-            return Err(Status::NOT_IMPLEMENTED);
-        }
-        Ok(full)
+            Status(0)
+        })
+    }
+
+    /// 是这条线程的窗口
+    pub(super) fn owns(&self, hwnd: u32) -> bool {
+        self.windows.with(u64::from(hwnd), |w| w.thread) == Some(Self::thread_id())
     }
 
     /// `NtUserMoveWindow(窗口, x, y, 宽, 高, 重画)`（文档「MoveWindow」）：照 SetWindowPos 不改 Z 序、不激活那样摆，
@@ -31,7 +32,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
         }
-        let full = match self.own_window(a.get(0)) {
+        let full = match self.real_window(a.get(0)) {
             Ok(full) => full,
             Err(status) => return status,
         };
@@ -55,7 +56,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 句柄不对设 1405 答 0；窗口不在设 1400 答 0，攒下的那一份留着，照样能 End（真 Windows 的 `Window/layout_defer_bad_window`）
     pub(super) fn defer_window_pos(&self, a: &Arguments) -> Status {
         let handle = a.get(0) as u32;
-        let full = match self.own_window(a.get(1)) {
+        let full = match self.real_window(a.get(1)) {
             Ok(full) => full,
             Err(status) => return status,
         };
@@ -102,7 +103,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
         }
-        let full = match self.own_window(a.get(0)) {
+        let full = match self.real_window(a.get(0)) {
             Ok(full) => full,
             Err(status) => return status,
         };

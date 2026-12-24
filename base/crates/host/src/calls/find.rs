@@ -312,6 +312,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             self.forget_window(top);
         }
+        // 别的线程发来、没做的和做到一半的没人答了，叫醒等着的
+        let queue = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&me);
+        if let Some(mut queue) = queue {
+            let _queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            queue.close();
+        }
+        self.notify_queues();
     }
 }
 

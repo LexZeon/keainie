@@ -337,6 +337,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.present(top);
     }
 
+    /// 看顶层窗口 `top` 的画面（[`stage`] 截图用）；还没画过的不叫 `see`
+    pub(super) fn with_canvas(&self, top: u32, see: impl FnOnce(&Surface)) {
+        let canvases = self.paint.canvases.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(surface) = canvases.get(&top).and_then(|c| c.surface.as_ref()) {
+            see(surface);
+        }
+    }
+
     /// DC 的字色、底色（SetTextColor、SetBkColor 改的那两格，COLORREF）；认不得的 DC 不管
     pub(super) fn set_dc_colors(&self, hdc: u64, text: u32, back: u32) {
         use crate::wine::dc_attr;
@@ -432,8 +440,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 要擦的当场擦（RedrawWindow 的 RDW_ERASENOW）：有要画的、也要擦，发 WM_ERASEBKGND，DC 只画在要画的那块，擦过的清掉。
-    /// 窗口没了答 None
+    /// 窗口没了答 None；别的线程的窗口不等它，留到它自己的 WM_PAINT 里擦
     pub(super) fn erase_now(&self, hwnd: u32) -> Option<()> {
+        if !self.owns(hwnd) {
+            return self.windows.with(u64::from(hwnd), |_| ());
+        }
         let (update, client) = self.windows.with(u64::from(hwnd), |w| (w.update.clone(), w.client))?;
         if update.erase && update.pending() {
             self.windows.with(u64::from(hwnd), |w| w.update.erase = false);

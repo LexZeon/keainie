@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 给别的线程的窗口发消息（文档「SendMessageW」「SendMessageTimeoutW」「SendNotifyMessageW」「SendMessageCallbackW」「ReplyMessage」
+//! 「InSendMessageEx」）。信放进对面的队列（[`base_nt::letter`]），对面取消息时先做它；发的人等答案的时候，别的线程发给它的照样做，
+//! 不然两边互相问就都卡住。答案照真 Windows 2022、2025 的 `Window/xsend_*`。
+//!
+//! 等的和答的用同一把锁：信的样子只在拿着队列的锁时变，等的人看过没答、放锁去睡之间不会漏掉叫醒。
+
+use std::sync::{Arc, PoisonError};
+use std::time::{Duration, Instant};
+
+use base_nt::letter::{self, Answer, How, Letter, Outcome};
+use base_nt::queue::Event;
+
+use super::*;
+
+pub(super) const HWND_BROADCAST: u64 = 0xFFFF;
+const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
+const ERROR_TIMEOUT: u32 = 1460;
+
+/// 等到什么时候
+#[derive(Clone, Copy)]
+struct Patience {
+    /// SMTO_*
+    flags: u32,
+    timeout: Duration,
+}
+
+/// 没等到答案
+enum Failure {
+    /// 对面的线程、窗口没了
+    Lost,
+    TimedOut,
+}
+
+impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    /// 发一条消息给 `hwnd`，答窗口过程的返回值；窗口不在、没人答的答 None。`ansi`：消息是 A 版的
+    pub(super) fn send_as(&self, hwnd: u32, message: u32, wparam: u64, lparam: u64, ansi: bool) -> Option<i64> {
+        let owner = self.windows.with(u64::from(hwnd), |w| w.thread)?;
+        let me = Self::thread_id();
+        if owner == me {
+            return self.call_procedure(hwnd, message, wparam, lparam, &[], ansi).map(|(result, _)| result);
+        }
+        let letter = Letter::new(hwnd, message, wparam, lparam, &[], ansi, How::Wait, me);
+        self.deliver(owner, letter, None).ok().map(|(result, _)| result)
+    }
+
+    /// 让 `owner` 那条线程调它的窗口 `hwnd` 的窗口过程，等它答
+    pub(super) fn ask(
+        &self,
+        owner: u64,
+        hwnd: u32,
+        message: u32,
+        wparam: u64,
+        lparam: u64,
+        packed: &[u8],
+    ) -> Option<Answer> {
+        let letter = Letter::new(hwnd, message, wparam, lparam, packed, false, How::Wait, Self::thread_id());
+        self.deliver(owner, letter, None).ok()
+    }
+
+    /// 放进 `owner` 的队列；它没有队列（线程没了）答 false
+    fn drop_off(&self, owner: u64, letter: &Arc<Letter>) -> bool {
+        let mut queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(queue) = queues.get_mut(&owner) else { return false };
+        queue.push_event(Event::Sent(letter.clone()));
+        drop(queues);
+        self.notify_queues();
+        true
+    }
+
+    /// 送过去、等答案。`patience` 是 None 的一直等
+    fn deliver(&self, owner: u64, letter: Letter, patience: Option<Patience>) -> Result<Answer, Failure> {
+        let letter = Arc::new(letter);
+        if !self.drop_off(owner, &letter) {
+            return Err(Failure::Lost);
+        }
+        let me = Self::thread_id();
+        let flags = patience.map_or(0, |p| p.flags);
+        let started = Instant::now();
+        loop {
+            let queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
+            match letter.outcome() {
+                Outcome::Answered(answer) => return Ok(answer),
+                Outcome::Lost => return Err(Failure::Lost),
+                Outcome::Pending => {}
+            }
+            // 等的时候别的线程发来的照样做；SMTO_BLOCK 说好了不做
+            if flags & letter::SMTO_BLOCK == 0 && queues.get(&me).is_some_and(|queue| queue.has_due(None)) {
+                drop(queues);
+                self.run_events(None);
+                continue;
+            }
+            let Some(patience) = patience else {
+                drop(self.queue_changed.wait(queues).unwrap_or_else(PoisonError::into_inner));
+                continue;
+            };
+            // 对面多久没取消息了：SMTO_ABORTIFHUNG 等到它算没响应为止，SMTO_NOTIMEOUTIFNOTHUNG 只要它还有响应就一直等
+            let quiet = queues.get(&owner).map_or(0, |queue| counter().saturating_sub(queue.seen()));
+            let hung_in = Duration::from_nanos(base_nt::session::HUNG_AFTER.saturating_sub(quiet) * 100);
+            let mut left = patience.timeout.saturating_sub(started.elapsed());
+            if flags & letter::SMTO_NOTIMEOUTIFNOTHUNG != 0 && left.is_zero() {
+                left = hung_in;
+            }
+            if flags & letter::SMTO_ABORTIFHUNG != 0 {
+                left = left.min(hung_in);
+            }
+            if left.is_zero() {
+                letter.give_up();
+                return Err(Failure::TimedOut);
+            }
+            drop(self.queue_changed.wait_timeout(queues, left).unwrap_or_else(PoisonError::into_inner));
+        }
+    }
+
+    /// 在自己的线程上做一封别的线程发来的（取消息时，[`Calls::run_events`]）
+    pub(super) fn handle(&self, letter: Arc<Letter>) {
+        let me = Self::thread_id();
+        {
+            let mut queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
+            // 发的人已经不等了的不做
+            if !letter.start() {
+                return;
+            }
+            queues.entry(me).or_default().begin(letter.clone());
+        }
+        self.show_receive_flags();
+        let answer =
+            self.call_procedure(letter.hwnd, letter.message, letter.wparam, letter.lparam, &letter.packed, letter.ansi);
+        if let Some(queue) = self.queues.lock().unwrap_or_else(PoisonError::into_inner).get_mut(&me) {
+            queue.end();
+        }
+        self.show_receive_flags();
+        self.reply(&letter, answer);
+    }
+
+    /// 答一封信：叫醒等着的，或者让发的那条线程去调它的回调。已经答过的答 false
+    fn reply(&self, letter: &Letter, answer: Option<Answer>) -> bool {
+        let result = answer.as_ref().map(|(result, _)| *result);
+        let mut queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
+        let first = match answer {
+            Some(answer) => letter.answer(answer),
+            None => letter.lose(),
+        };
+        if let (true, How::Callback { callback, data }, Some(result)) = (first, letter.how, result) {
+            if let Some(queue) = queues.get_mut(&letter.from) {
+                let (hwnd, message) = (letter.hwnd, letter.message);
+                queue.push_event(Event::Replied { callback, hwnd, message, data, result });
+            }
+        }
+        drop(queues);
+        if first {
+            self.notify_queues();
+        }
+        first
+    }
+
+    /// 正在做的那封信写进 TEB，user32 的 InSendMessageEx 直接读
+    fn show_receive_flags(&self) {
+        use crate::wine::{CLIENT_INFO_RECEIVE_FLAGS, TEB_WIN32_CLIENT_INFO};
+        let queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
+        let flags =
+            queues.get(&Self::thread_id()).and_then(|q| q.current()).map_or(letter::ISMEX_NOSEND, |l| l.flags());
+        drop(queues);
+        if let Some(teb) = base_nt::thread::Thread::current().map(|t| t.teb()).filter(|&teb| teb != 0) {
+            self.memory.write(teb + TEB_WIN32_CLIENT_INFO + CLIENT_INFO_RECEIVE_FLAGS, &flags.to_le_bytes());
+        }
+    }
+
+    /// `NtUserReplyMessage(结果)`（文档「ReplyMessage」）：窗口过程还没返回就先答，发的人接着走；窗口过程返回的就不算了。
+    /// 不是在做别的线程发来的、已经答过的答 FALSE
+    pub(super) fn reply_message(&self, a: &Arguments) -> Status {
+        let current = {
+            let queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
+            queues.get(&Self::thread_id()).and_then(|queue| queue.current().cloned())
+        };
+        let Some(letter) = current else { return Status(0) };
+        let first = self.reply(&letter, Some((a.get(0) as i64, Vec::new())));
+        self.show_receive_flags();
+        Status(first.into())
+    }
+
+    /// SendMessageCallback 的回调（用户态回调，user32 替程序调）
+    pub(super) fn send_answered(callback: u64, hwnd: u32, message: u32, data: u64, result: i64) {
+        let block = crate::wine::send_async_params(callback, hwnd, message, data, result);
+        let _ = crate::callback::user_callback(crate::wine::CALL_SEND_ASYNC, &block);
+    }
+
+    /// 发给所有顶层窗口（HWND_BROADCAST）的是哪些：这个进程里的顶层窗口，只收消息的不算（文档「SendMessageW」）
+    pub(super) fn to_everyone(&self) -> Vec<u32> {
+        self.windows.desktop_children(None)
+    }
+
+    /// 文档「SendMessageTimeoutW」：第 5 个参数指着 `{ UINT 标志; UINT 等多久; DWORD_PTR 成没成 }`，答窗口过程答的。
+    /// 这条线程的窗口照 SendMessage 直接调窗口过程，等不等都一样（ADR 0286）；到时间的错误码 1460
+    pub(super) fn send_message_timeout(&self, a: &Arguments) -> Status {
+        let (hwnd, params, ansi) = (a.get(0), a.get(4), a.get(6) as u32 != 0);
+        let (message, wparam, lparam) = (a.get(1) as u32, a.get(2), a.get(3));
+        let asked = self.memory.read_i64(params).unwrap_or(0) as u64;
+        let patience = Patience { flags: asked as u32, timeout: Duration::from_millis(asked >> 32) };
+        let me = Self::thread_id();
+        let one = |full: u32, owner: u64| -> Result<i64, Failure> {
+            if owner == me {
+                let answer = self.call_procedure(full, message, wparam, lparam, &[], ansi);
+                return answer.map(|(result, _)| result).ok_or(Failure::Lost);
+            }
+            let letter = Letter::new(full, message, wparam, lparam, &[], ansi, How::Wait, me);
+            self.deliver(owner, letter, Some(patience)).map(|(result, _)| result)
+        };
+        let owner_of = |hwnd: u64| self.windows.full(hwnd).zip(self.windows.with(hwnd, |w| w.thread));
+        let answer = if hwnd == HWND_BROADCAST {
+            for (full, owner) in self.to_everyone().into_iter().filter_map(|w| owner_of(u64::from(w))) {
+                let _ = one(full, owner);
+            }
+            Ok(1)
+        } else {
+            owner_of(hwnd).ok_or(Failure::Lost).and_then(|(full, owner)| one(full, owner))
+        };
+        let (done, result) = match answer {
+            Ok(result) => (1u64, result as u64),
+            Err(failure) => {
+                self.set_last_error(match failure {
+                    Failure::Lost => ERROR_INVALID_WINDOW_HANDLE,
+                    Failure::TimedOut => ERROR_TIMEOUT,
+                });
+                (0, 0)
+            }
+        };
+        self.memory.write(params + 8, &done.to_le_bytes());
+        wide(result)
+    }
+
+    /// 文档「SendNotifyMessageW」：这条线程的窗口和 SendMessage 一样当场做，别的线程的放进它的队列就走。答 TRUE
+    pub(super) fn send_notify(&self, a: &Arguments) -> Status {
+        self.send_without_waiting(a, How::Notify)
+    }
+
+    /// 文档「SendMessageCallbackW」：同 [`Calls::send_notify`]，窗口过程答了以后调回调：这条线程的窗口当场就调，
+    /// 别的线程的等这条线程取消息时调
+    pub(super) fn send_callback(&self, a: &Arguments) -> Status {
+        let read = |at| self.memory.read_i64(at).map(|v| v as u64);
+        let (Some(callback), Some(data)) = (read(a.get(4)), read(a.get(4) + 8)) else { return Status(0) };
+        self.send_without_waiting(a, How::Callback { callback, data })
+    }
+
+    fn send_without_waiting(&self, a: &Arguments, how: How) -> Status {
+        let (hwnd, message, wparam, lparam) = (a.get(0), a.get(1) as u32, a.get(2), a.get(3));
+        let ansi = a.get(6) as u32 != 0;
+        let me = Self::thread_id();
+        let one = |full: u32| -> bool {
+            let Some(owner) = self.windows.with(u64::from(full), |w| w.thread) else { return false };
+            if owner != me {
+                return self.drop_off(owner, &Arc::new(Letter::new(full, message, wparam, lparam, &[], ansi, how, me)));
+            }
+            let result = self.call_procedure(full, message, wparam, lparam, &[], ansi).map_or(0, |(result, _)| result);
+            if let How::Callback { callback, data } = how {
+                Self::send_answered(callback, full, message, data, result);
+            }
+            true
+        };
+        let done = if hwnd == HWND_BROADCAST {
+            self.to_everyone().into_iter().for_each(|window| {
+                one(window);
+            });
+            true
+        } else {
+            self.windows.full(hwnd).is_some_and(one)
+        };
+        if !done {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+        }
+        Status(done.into())
+    }
+
+    /// 文档「ShowWindowAsync」：交给窗口自己的线程去显示、隐藏，不等；答 TRUE。自己线程的窗口和 ShowWindow 一样当场做
+    pub(super) fn show_window_async(&self, a: &Arguments) -> Status {
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let (hwnd, command) = (a.get(0), a.get(1) as u32);
+        let Some((full, owner)) = self.windows.full(hwnd).zip(self.windows.with(hwnd, |w| w.thread)) else {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+            return Status(0);
+        };
+        if owner == Self::thread_id() {
+            return self.show_window(a);
+        }
+        self.push_event(owner, Event::Show { hwnd: full, command });
+        Status(1)
+    }
+}

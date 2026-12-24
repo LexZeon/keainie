@@ -699,7 +699,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let filter = Filter { window: Window::Any, first: 0, last: 0, kinds: 0 };
         let mut idle = false;
         loop {
-            self.run_events();
+            self.run_events(Some(&filter));
             if self.shown().tracking.get(&me) != Some(&false) {
                 return None;
             }
@@ -720,6 +720,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             queue.looked(now.at);
             if let Some((found, _)) = queue.take_marked(filter, true) {
                 return Some(found);
+            }
+            // 上面做完以后又来的：睡下去就没人叫了
+            if queue.has_due(Some(&filter)) {
+                continue;
             }
             if !idle {
                 drop(queues);

@@ -196,6 +196,11 @@ fn show_on() -> bool {
 
 /// 屏幕和一个个显示器（主显示器在最前面）
 fn ask() -> Option<(Screen, Vec<Rect>)> {
+    // 不开窗口、画面自己存着看的时候（[`crate::calls::stage`]）：一台 1920×1080 的，和这台 Mac 接着什么无关
+    if crate::calls::stage::on() {
+        let primary = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
+        return Some((Screen { primary, work: primary, all: primary, monitors: 1 }, vec![primary]));
+    }
     let (screen, rects) = ask_all()?;
     if one_display() {
         // 挪到别的屏上时，程序看到的那台就是那块屏那么大，左上角在 (0, 0)

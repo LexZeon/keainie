@@ -325,6 +325,8 @@ pub fn run_in_ntdll(
             calls.mac_input(input);
         }
     });
+    let weak = Arc::downgrade(&calls);
+    crate::calls::stage::start(move |line| weak.upgrade().map_or_else(String::new, |calls| calls.stage_line(line)));
     let inherited = place_inherited(&calls, inherited)?;
     calls.watch_faults();
     let system = system_folder(ntdll)?;

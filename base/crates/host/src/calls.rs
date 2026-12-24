@@ -133,7 +133,9 @@ mod menu;
 mod procinfo;
 mod raw;
 mod scroll;
+mod send;
 mod session;
+pub(crate) mod stage;
 mod track;
 
 /// NtQueryObject 的第 1 类（文档「NtQueryObject」的 ObjectNameInformation）
@@ -801,6 +803,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtGdiDdDDIOpenAdapterFromLuid" => Self::open_adapter_from_luid,
             "NtGdiDdDDICloseAdapter" => Self::close_adapter,
             "NtUserShowWindow" => Self::show_window,
+            "NtUserShowWindowAsync" => Self::show_window_async,
+            "NtUserReplyMessage" => Self::reply_message,
             "NtUserDestroyWindow" => Self::destroy_window,
             "NtUserSetWindowPos" => Self::set_window_pos,
             "NtUserMoveWindow" => Self::move_window,
@@ -3155,9 +3159,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 把消息交给窗口过程（ADR 0230）：开 4 号用户态回调（借来的 user32 的 `User32CallWinProc`，摆法见 [`crate::wine::WIN_PROC_PARAMS`]），
-    /// 答窗口过程的返回值和带回来的数据。窗口不在、回调开不了、程序没带回 8 个字节，答 None。
-    /// 回调里程序会再进系统调用：叫这个时不能拿着锁
+    /// 发一条带数据的消息，答窗口过程的返回值和带回来的数据；窗口不在、没人答的答 None。这条线程的窗口当场调窗口过程，
+    /// 别的线程的交给那条线程、等它答（[`Calls::ask`]，窗口过程只能在建窗口的线程上调）
     fn send_to_procedure(
         &self,
         hwnd: u32,
@@ -3166,11 +3169,30 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         lparam: u64,
         packed: &[u8],
     ) -> Option<(i64, Vec<u8>)> {
-        use crate::wine::{win_proc_params, CALL_WIN_PROC, WIN_PROC_PACKED};
+        let owner = self.windows.with(u64::from(hwnd), |w| w.thread)?;
+        if owner == Self::thread_id() {
+            return self.call_procedure(hwnd, message, wparam, lparam, packed, false);
+        }
+        self.ask(owner, hwnd, message, wparam, lparam, packed)
+    }
+
+    /// 把消息交给窗口过程（ADR 0230）：开 4 号用户态回调（借来的 user32 的 `User32CallWinProc`，摆法见 [`crate::wine::WIN_PROC_PARAMS`]），
+    /// 答窗口过程的返回值和带回来的数据。窗口不在、回调开不了、程序没带回 8 个字节，答 None。
+    /// 回调里程序会再进系统调用：叫这个时不能拿着锁。`ansi_message`：消息是 A 版的（SendMessageA）
+    fn call_procedure(
+        &self,
+        hwnd: u32,
+        message: u32,
+        wparam: u64,
+        lparam: u64,
+        packed: &[u8],
+        ansi_message: bool,
+    ) -> Option<(i64, Vec<u8>)> {
+        use crate::wine::{send_params, CALL_WIN_PROC, WIN_PROC_PACKED};
         let (procedure, ansi) = self.windows.with(u64::from(hwnd), |w| (w.procedure, w.ansi))?;
         // 钩子（[`hook`]）：发给窗口过程的前后
         self.before_procedure(hwnd, message, wparam, lparam, packed);
-        let mut block = win_proc_params(procedure, hwnd, message, wparam, lparam, ansi).to_vec();
+        let mut block = send_params(procedure, hwnd, message, wparam, lparam, ansi_message, ansi).to_vec();
         if !packed.is_empty() {
             block.resize(WIN_PROC_PACKED, 0);
             block.extend_from_slice(packed);
@@ -4253,7 +4275,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let flags = a.get(4) as u32;
         let filter = base_nt::queue::Filter { kinds: flags >> 16, ..filter };
         loop {
-            self.run_events();
+            self.run_events(Some(&filter));
             let now = self.queue_now();
             let focus = self.input.of(Self::thread_id()).focus;
             let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -4301,10 +4323,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let me = Self::thread_id();
         loop {
             // 系统给的事先做（别的线程换了前台，ADR 0273），做的时候不拿队列的锁
-            self.run_events();
+            self.run_events(Some(&filter));
             let focus = self.input.of(me).focus;
             let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if queues.get(&me).is_some_and(|queue| queue.has_events()) {
+            if queues.get(&me).is_some_and(|queue| queue.has_due(Some(&filter))) {
                 continue;
             }
             let now = self.queue_now();
@@ -4359,29 +4381,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             crate::wine::MESSAGE_CALL_CALL_WINDOW_PROC => self.call_window_proc(a),
             crate::wine::MESSAGE_CALL_SEND_MESSAGE => self.send_message(a),
-            // 文档「SendMessageTimeoutW」（ADR 0286）：这条线程的窗口照 SendMessage 直接调窗口过程，等不等都一样；
-            // 第 5 个参数指着 `{ UINT 标志; UINT 等多久; DWORD_PTR 成没成 }`，答窗口过程答的。别的线程的还没做（和 SendMessage 一样）
-            crate::wine::MESSAGE_CALL_SEND_MESSAGE_TIMEOUT => {
-                let (hwnd, params) = (a.get(0), a.get(4));
-                let found = self.windows.full(hwnd).zip(self.windows.with(hwnd, |w| w.thread));
-                let Some((full, thread)) = found else {
-                    self.set_last_error(1400);
-                    self.memory.write(params + 8, &0u64.to_le_bytes());
-                    return Status(0);
-                };
-                if thread != Self::thread_id() {
-                    self.not_done(
-                        "NtUserMessageCall",
-                        crate::wine::MESSAGE_CALL_SEND_MESSAGE_TIMEOUT,
-                        Some("SendMessageTimeout 发给别的线程的窗口"),
-                    );
-                    self.memory.write(params + 8, &0u64.to_le_bytes());
-                    return Status(0);
-                }
-                let result = self.send(full, a.get(1) as u32, a.get(2), a.get(3));
-                self.memory.write(params + 8, &u64::from(result.is_some()).to_le_bytes());
-                wide(result.unwrap_or(0) as u64)
-            }
+            crate::wine::MESSAGE_CALL_SEND_MESSAGE_TIMEOUT => self.send_message_timeout(a),
+            crate::wine::MESSAGE_CALL_SEND_NOTIFY => self.send_notify(a),
+            crate::wine::MESSAGE_CALL_SEND_CALLBACK => self.send_callback(a),
             // 只是调试信息：写消息的号（0x 开头的十六进制），放得下多少写多少，最后是 0
             crate::wine::MESSAGE_CALL_SPY_GET_MSG_NAME => {
                 let room = a.get(2).min(64) as usize;
@@ -4432,33 +4434,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 文档「SendMessageW」：这条线程的窗口，摆好窗口过程和参数放进第 5 个参数指着的地方（[`crate::wine::send_params`]），
     /// 答 0，user32 看到摆好了就在程序里自己调，答窗口过程的返回值（LRESULT 整个 64 位）。窗口不在答 0、错误码 1400。
-    /// 别的线程的窗口要等那条线程取消息时调、这边等着，还没做（ADR 0276：还没出题量），说一次答 0
+    /// 别的线程的窗口交给那条线程、等它答（[`Calls::ask`]）；发给所有顶层窗口的挨个发（[`Calls::to_everyone`]）
     fn send_message(&self, a: &Arguments) -> Status {
         const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
-        const HWND_BROADCAST: u64 = 0xFFFF;
         let hwnd = a.get(0);
-        if hwnd == HWND_BROADCAST {
-            self.not_done(
-                "NtUserMessageCall",
-                crate::wine::MESSAGE_CALL_SEND_MESSAGE,
-                Some("SendMessage 发给所有顶层窗口"),
-            );
-            return Status(0);
+        if hwnd == send::HWND_BROADCAST {
+            for window in self.to_everyone() {
+                let _ = self.send_as(window, a.get(1) as u32, a.get(2), a.get(3), a.get(6) as u32 != 0);
+            }
+            return Status(1);
         }
         let found = self.windows.with(hwnd, |w| (w.procedure, w.ansi, w.thread)).zip(self.windows.full(hwnd));
         let Some(((procedure, ansi, thread), full)) = found else {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
-        if thread != Self::thread_id() {
-            self.not_done(
-                "NtUserMessageCall",
-                crate::wine::MESSAGE_CALL_SEND_MESSAGE,
-                Some("SendMessage 发给别的线程的窗口"),
-            );
-            return Status(0);
-        }
         let ansi_message = a.get(6) as u32 != 0;
+        if thread != Self::thread_id() {
+            let answer = self.send_as(full, a.get(1) as u32, a.get(2), a.get(3), ansi_message);
+            return wide(answer.unwrap_or(0) as u64);
+        }
         let block = crate::wine::send_params(procedure, full, a.get(1) as u32, a.get(2), a.get(3), ansi_message, ansi);
         // 装了发消息的钩子：底座自己调窗口过程，前后叫钩子，不摆参数块、答结果（[`hook`]，`Window/hook_send`）
         if let Some(result) = self.send_hooked(&block, full, a.get(1) as u32, a.get(2), a.get(3)) {
@@ -5196,8 +5191,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn forget_window(&self, hwnd: u32) {
         self.drop_props(hwnd);
         self.remove_window(hwnd);
+        let mut lost = false;
         for queue in self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values_mut() {
-            queue.forget_window(hwnd);
+            lost |= queue.forget_window(hwnd);
+        }
+        if lost {
+            self.notify_queues();
         }
         self.input.forget(hwnd);
         self.forget_canvas(hwnd);
@@ -5561,8 +5560,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if pos.flags & SWP_NOREDRAW == 0 {
                 // 边框、背景当场画：刚显示的 WM_NCPAINT 是 1（整个窗口），挪了、改了大小的是一个区域（文档「WM_NCPAINT」，
                 // `Window/show_detail`、`move_detail`）；背景用一个画在客户区上的 DC 擦（[`Calls::send_erase`]），客户区等 WM_PAINT
-                if self.send_nc_paint(hwnd, shown).is_none() || self.send_erase(hwnd, None).is_none() {
-                    return;
+                // 别的线程的窗口不能站在这儿等它画（它可能正等着这条线程放锁），留到它自己的 WM_PAINT 里画
+                if self.owns(hwnd) {
+                    if self.send_nc_paint(hwnd, shown).is_none() || self.send_erase(hwnd, None).is_none() {
+                        return;
+                    }
+                } else {
+                    self.windows.with(u64::from(hwnd), |w| {
+                        w.update.invalidate(whole, true);
+                        w.update.frame = true;
+                    });
+                    self.sync_paint(hwnd);
                 }
             }
         }
@@ -5666,15 +5674,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// SetWindowLong、SetWindowLongPtr 做的事（[`base_nt::long`]）：答原来的值，成功了也不清错误码（文档：原来是 0 时答 0，
     /// 错误码不动）。样式、扩展样式照 [`Calls::change_style`] 先问再改；子窗口的 GWLP_HWNDPARENT 不改（文档说换父窗口要用 SetParent），
-    /// 别的窗口的是主人。窗口不在答 0、错误码 1400；位置不对答 0、错误码 1413。别的线程的窗口改样式要把消息送过去，还没做
+    /// 别的窗口的是主人。窗口不在答 0、错误码 1400；位置不对答 0、错误码 1413
     fn change_long(&self, hwnd: u64, offset: i32, value: u64, size: usize) -> Status {
         use base_nt::long::*;
         const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
         }
-        let Some((full, thread, extra)) =
-            self.windows.full(hwnd).and_then(|full| self.windows.with(hwnd, |w| (full, w.thread, w.extra.len())))
+        let Some((full, extra)) =
+            self.windows.full(hwnd).and_then(|full| self.windows.with(hwnd, |w| (full, w.extra.len())))
         else {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
@@ -5687,15 +5695,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
         };
         let old = match field {
-            Field::Style | Field::ExStyle => {
-                if thread != Self::thread_id() {
-                    return Status::NOT_IMPLEMENTED;
-                }
-                match self.change_style(full, field == Field::ExStyle, value as u32) {
-                    Some(old) => u64::from(old),
-                    None => return Status(0),
-                }
-            }
+            Field::Style | Field::ExStyle => match self.change_style(full, field == Field::ExStyle, value as u32) {
+                Some(old) => u64::from(old),
+                None => return Status(0),
+            },
             _ => self
                 .windows
                 .with(hwnd, |w| match field {
@@ -5807,9 +5810,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status::NOT_IMPLEMENTED;
         }
         let hwnd = a.get(0);
-        let Some(((full, thread), (dx, dy))) =
-            self.windows.full(hwnd).zip(self.windows.with(hwnd, |w| w.thread)).zip(self.placement_origin(hwnd))
-        else {
+        let Some((full, (dx, dy))) = self.windows.full(hwnd).zip(self.placement_origin(hwnd)) else {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
@@ -5823,9 +5824,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(base_nt::class::ERROR_INVALID_PARAMETER);
             return Status(0);
         }
-        if thread != Self::thread_id() {
-            return Status::NOT_IMPLEMENTED;
-        }
         self.windows.with(hwnd, |w| (w.min_position, w.max_position) = (placement.min, placement.max));
         let n = placement.normal;
         self.place(full, 0, n.left + dx, n.top + dy, n.width(), n.height(), SWP_NOZORDER | SWP_NOACTIVATE);
@@ -5836,7 +5834,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// `NtUserSetWindowPos(窗口, 放在谁后面, x, y, 宽, 高, 标志)`（文档「SetWindowPos」，ADR 0259）：这条线程的窗口照
-    /// [`Calls::place`] 挪、改大小，答 TRUE；窗口不在答 FALSE、错误码 1400。别的线程的窗口要把消息送过去，还没做
+    /// [`Calls::place`] 挪、改大小，答 TRUE；窗口不在答 FALSE、错误码 1400。别的线程的窗口也是在这条线程上摆，消息发过去等它答；
+    /// 带 SWP_ASYNCWINDOWPOS 的交给那条线程自己摆，不等
     fn set_window_pos(&self, a: &Arguments) -> Status {
         const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
         if !self.wine_checked.load(Ordering::Relaxed) {
@@ -5846,11 +5845,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
-        if thread != Self::thread_id() {
-            return Status::NOT_IMPLEMENTED;
-        }
+        const SWP_ASYNCWINDOWPOS: u32 = 0x4000;
         let int = |i: usize| a.get(i) as u32 as i32;
-        self.place(full, a.get(1), int(2), int(3), int(4), int(5), a.get(6) as u32);
+        let (after, x, y, cx, cy, flags) = (a.get(1), int(2), int(3), int(4), int(5), a.get(6) as u32);
+        if flags & SWP_ASYNCWINDOWPOS != 0 && thread != Self::thread_id() {
+            let flags = flags & !SWP_ASYNCWINDOWPOS;
+            let pos = base_nt::window::WindowPos { hwnd: u64::from(full), after, x, y, cx, cy, flags };
+            self.push_event(thread, base_nt::queue::Event::Place(pos));
+        } else {
+            self.place(full, after, x, y, cx, cy, flags);
+        }
         Status(1)
     }
 
@@ -5998,8 +6002,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.notify_queues();
     }
 
-    /// 把这条线程队列里系统给的事做完（取消息之前，[`base_nt::queue::Event`]）。做的时候不拿队列的锁：要调窗口过程
-    fn run_events(&self) {
+    /// 把这条线程队列里该做的事做完（[`base_nt::queue::Queue::pop_event`]）：取消息之前给取消息的过滤条件，等别的线程答时给 None。
+    /// 做的时候不拿队列的锁：要调窗口过程
+    fn run_events(&self, filter: Option<&base_nt::queue::Filter>) {
         use base_nt::queue::Event;
         let me = Self::thread_id();
         loop {
@@ -6008,11 +6013,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get_mut(&me)
-                .and_then(|q| q.pop_event());
+                .and_then(|q| q.pop_event(filter));
             match event {
                 Some(Event::Activate { hwnd, from }) => self.activate_here(hwnd, from, base_nt::window::WA_ACTIVE),
                 Some(Event::Deactivate { to }) => self.deactivate_here(to),
                 Some(Event::EndSession { ending, flags }) => self.end_session_here(ending, flags),
+                Some(Event::Sent(letter)) => self.handle(letter),
+                Some(Event::Replied { callback, hwnd, message, data, result }) => {
+                    Self::send_answered(callback, hwnd, message, data, result);
+                }
+                Some(Event::Place(p)) => self.place(p.hwnd as u32, p.after, p.x, p.y, p.cx, p.cy, p.flags),
+                Some(Event::Show { hwnd, command }) => {
+                    if let Some(style) = self.windows.with(u64::from(hwnd), |w| w.style) {
+                        self.show(hwnd, style, command);
+                    }
+                }
                 None => return,
             }
         }

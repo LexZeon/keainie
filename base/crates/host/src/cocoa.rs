@@ -1594,7 +1594,7 @@ fn play_fake_input(script: std::path::PathBuf) {
 
 /// 一张从上往下、0xRRGGBB 的画面换成 24 位 BMP 文件（BITMAPFILEHEADER、BITMAPINFOHEADER，文档「Bitmap Storage」：
 /// 一行行从下往上存，每行 BGR、补齐到 4 字节）
-fn bmp(width: usize, height: usize, pixels: &[u32]) -> Vec<u8> {
+pub(crate) fn bmp(width: usize, height: usize, pixels: &[u32]) -> Vec<u8> {
     let row = (width * 3).div_ceil(4) * 4;
     let image = row * height;
     let mut out = Vec::with_capacity(54 + image);

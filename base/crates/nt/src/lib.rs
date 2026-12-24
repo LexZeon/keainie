@@ -30,6 +30,7 @@ pub mod keyboard;
 pub mod keyed;
 pub mod language;
 pub mod layout;
+pub mod letter;
 pub mod line;
 pub mod link;
 pub mod listing;

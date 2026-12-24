@@ -329,6 +329,21 @@ pub const MESSAGE_CALL_CALL_WINDOW_PROC: u32 = 0x02ab;
 pub const MESSAGE_CALL_SEND_MESSAGE: u32 = 0x02b1;
 /// `NtUserMessageCall` 的 SendMessageTimeout（ADR 0286）
 pub const MESSAGE_CALL_SEND_MESSAGE_TIMEOUT: u32 = 0x02b3;
+/// SendNotifyMessage、SendMessageCallback；后一个的第 5 个参数指着 `{ 回调; 程序的数据 }`（`struct send_message_callback_params`）
+pub const MESSAGE_CALL_SEND_NOTIFY: u32 = 0x02b7;
+pub const MESSAGE_CALL_SEND_CALLBACK: u32 = 0x02b8;
+/// 用户态回调：SendMessageCallback 的回调（`NtUserCallSendAsyncCallback`），参数是 `struct send_async_params`：
+/// 0 回调、8 窗口、0x10 消息号（4 字节）、0x18 程序的数据、0x20 结果
+pub const CALL_SEND_ASYNC: u32 = 2;
+pub fn send_async_params(callback: u64, hwnd: u32, message: u32, data: u64, result: i64) -> [u8; 0x28] {
+    let mut block = [0; 0x28];
+    block[0..8].copy_from_slice(&callback.to_le_bytes());
+    block[8..16].copy_from_slice(&u64::from(hwnd).to_le_bytes());
+    block[0x10..0x14].copy_from_slice(&message.to_le_bytes());
+    block[0x18..0x20].copy_from_slice(&data.to_le_bytes());
+    block[0x20..0x28].copy_from_slice(&result.to_le_bytes());
+    block
+}
 
 /// `NtUserCallHwnd(窗口, 子号)` 的子号（`include/ntuser.h` 的 `NtUserCallHwnd_*`，0 起）
 /// GetDialogInfo：user32 的 GetWindowLongPtrW、SetWindowLongPtrW 碰第 8 字节（DWLP_DLGPROC）时先问是不是对话框（ADR 0280）
@@ -401,6 +416,8 @@ pub const TEB_LAST_ERROR: u64 = 0x68;
 pub const TEB_WIN32_CLIENT_INFO: u64 = 0x800;
 pub const CLIENT_INFO_MESSAGE_TIME: u64 = 8;
 pub const CLIENT_INFO_MESSAGE_POS: u64 = 12;
+/// 正在做的是谁发来的（`receive_flags`）：user32 的 InSendMessageEx 直接读它
+pub const CLIENT_INFO_RECEIVE_FLAGS: u64 = 36;
 
 /// 共享数据页（0x7ffe0000）里时间的几格（ADR 0231）。程序不进系统调用、直接读：借来的 kernelbase 的 GetTickCount、GetTickCount64、
 /// QueryInterruptTime（Wine 11.0 `dlls/kernelbase/sync.c` 185–219 行）、ntdll 的 NtGetTickCount、RtlQueryUnbiasedInterruptTime
