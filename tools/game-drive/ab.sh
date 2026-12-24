@@ -6,7 +6,8 @@
 #         「名=」后面空着就是平常的跑法。
 #         或者 @<文件夹>，把里面的 <着色器名字>.metal 换上去（开局时要给 play.sh --swap）。换上去的回不到原来那份（库里只有文件变了才换），
 #         所以要换就每一种都是 @<文件夹>、里面的名字都一样：要和原来的比，把原来那份译文也放一个文件夹（shader-corpus 的 translate 写的 .out 去掉头两行）。
-#   --seconds <秒>   每回混着打多久，默认 12。时刻表里记 <名>，打完用 frames.py 把同名的合起来比帧率、停顿、显卡每帧忙多久
+#   --seconds <秒>   每回混着打多久，默认 12。时刻表里记 <名>，打完用 frames.py 把同名的合起来比帧率、停顿、显卡每帧忙多久。
+#                    只算这一次跑的：同一局里改了着色器再量，名字不用换
 #   --passes <几帧>  不打，站着量每一趟的显卡时间（控制文件的 passes），用 gpu-health/passes.py 比哪一趟省了
 #   --warm <秒>      先每种各打这么久、不算数：换上去的着色器头一回用要编
 #   例：ab.sh <局> 4 'one=encoders 1' 'many=encoders 4'          ab.sh --passes 30 --warm 15 <局> 5 old=@old new=@new
@@ -14,7 +15,7 @@
 # 换过着色器的，这一局往后都带着最后换上的那份，要平常的得重开一局。
 # 退出码：0 量完了；1 半路停了（有人在用电脑、游戏没了）；2 用法不对。
 set -u
-usage() { sed -n '4,12p' "$0" >&2; exit 2; }
+usage() { sed -n '4,13p' "$0" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
 seconds=12 passes=0 warm=0
 while [ $# -gt 0 ]; do
@@ -82,6 +83,7 @@ switch() { # <名=怎么换>
     control "$line"
     sleep 1.2
 }
+before=$(cat "$round/marks.txt" 2> /dev/null | wc -l) # 时刻表一直往后接，这以后的才是这一次的
 if [ "$warm" -gt 0 ]; then
     for one in "$@"; do
         switch "$one"
@@ -95,7 +97,8 @@ if [ "$passes" = 0 ]; then
             drive mix "${one%%=*}-$turn" "$seconds" "${one%%=*}" || exit 1
         done
     done
-    "$here/drive.sh" "$round" tell > /dev/null
+    tail -n "+$((before + 1))" "$round/marks.txt" > "$round/marks-ab.txt"
+    python3 -I "$here/../gpu-health/frames.py" "$log" "$round/marks-ab.txt" > "$round/frames.txt" 2>&1
     for name in "${names[@]}"; do
         # 只有一轮的没有「合起来」那一行，打它自己的
         if [ "$turns" -gt 1 ]; then grep "^合起来 ${name}：" "$round/frames.txt"; else grep -A 3 "^${name}：" "$round/frames.txt"; fi

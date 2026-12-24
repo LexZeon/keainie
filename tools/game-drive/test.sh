@@ -73,9 +73,18 @@ if len(sys.argv) < 2 and os.getpid() != os.getsid(0):
     os.setsid()
 def now():
     return time.clock_gettime_ns(time.CLOCK_UPTIME_RAW) / 1e6
+def pace():  # 换上去的假着色器里写着每帧几毫秒；0 是不再交帧
+    try:
+        return float(open(fake + "/swap/a.metal").read() or 16)
+    except (OSError, ValueError):
+        return 16
 n = 0
 with open(os.environ["KEAINIE_D3D12_SUBMIT_LOG"], "a") as log:
     while not os.path.exists(fake + "/crash"):
+        ms = pace()
+        if ms == 0:
+            time.sleep(.016)
+            continue
         n += 1
         t = now()
         log.write(f"交 {n} 画 10 带索引画 0 间接 0 算 100 网格画 0\n钟 {n} {t - 6} {t - 5} {t - 4} {t - 1}\n完 {n}\n交帧 {n} 1 0 {t} 0.1\n上屏 {n} {t}\n")
@@ -83,7 +92,7 @@ with open(os.environ["KEAINIE_D3D12_SUBMIT_LOG"], "a") as log:
             log.write("注 " + "x" * 400_000 + "\n")
         log.flush()
         if n > 120:
-            time.sleep(.016)
+            time.sleep(ms / 1000)
 GAME
     fake "$FAKE/tools/desk" << DESK
 #!/bin/bash
@@ -196,6 +205,31 @@ case_swap() { # 换上去的着色器回不到原来那份：和平常的混着�
     start "$drive/ab.sh" --seconds 1 "$round" 1 one= 'two=tidy 0'
     ends 30
     that "换过以后再比开关，提醒不是平常的着色器" says "$FAKE/out.txt" 换过着色器
+}
+swap_ready() { # 开好假游戏，两份假着色器：old、new
+    alone
+    mkdir -p "$FAKE/swap" "$FAKE/new" "$FAKE/old"
+    printf '%s\n' "$FAKE/swap" > "$round/swap"
+    echo 16 > "$FAKE/old/a.metal"
+}
+rate() { # <名>：out.txt 里「合起来 <名>」那一行的帧率，取整
+    sed -n "s/^合起来 $1：\([0-9]*\).* 帧.*/\1/p" "$FAKE/out.txt"
+}
+case_ab_again() { # 同一局里改了着色器、名字没换，再量一次：只算这一次的，不和上一次的混在一起平均
+    swap_ready
+    echo 10 > "$FAKE/new/a.metal"
+    start "$drive/ab.sh" --seconds 1 "$round" 2 "old=@$FAKE/old" "new=@$FAKE/new"
+    ends 60
+    that "头一次量完了" is "$code" 0
+    that "头一次的数是快的" [ "$(rate new)" -gt 20 ]
+    echo 100 > "$FAKE/new/a.metal" # 改坏了：一秒最多 10 帧
+    start "$drive/ab.sh" --seconds 1 "$round" 2 "old=@$FAKE/old" "new=@$FAKE/new"
+    ends 60
+    that "第二次量完了" is "$code" 0
+    that "第二次的数跟着改过的走（$(rate new) 帧/秒）" [ "$(rate new)" -le 11 ]
+    start "$drive/ab.sh" --seconds 1 "$round" 1 "old=@$FAKE/old" "new=@$FAKE/new"
+    ends 60
+    that "只量一轮，也只打这一次的" is "$(grep -c "^new：" "$FAKE/out.txt")" 1
 }
 case_pass() { # 顺顺利利的一局：答 0，设置还原，什么都不留
     start "$tree/tools/milestones/M7b.sh" "$FAKE/out"
