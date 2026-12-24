@@ -445,6 +445,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// NtUserGetGUIThreadInfo(线程号, GUITHREADINFO *)（文档「GetGUIThreadInfo」）：线程号是 0 的是前台窗口的线程。
+    /// 别的进程的线程也问得到；没有这条线程、它还没有消息队列（没建过窗口、没取过消息）的答 FALSE、错误码 87
+    /// （tools/nt-answers/firefox/xctl.c 的 `gui_*`），自己的总问得到。
     /// 有活动窗口、焦点、鼠标捕获和插入符（在哪个窗口、那块矩形，显示着的标志带 GUI_CARETBLINKING，真 Windows 2025 的
     /// `Window/mo_caret`）；菜单、拖动还没有，都是 0。cbSize 不对答 FALSE、错误码 87
     pub(super) fn gui_thread_info(&self, a: &Arguments) -> Status {
@@ -462,6 +464,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             id => u64::from(id),
         };
+        let has_queue = || self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains_key(&thread);
+        if a.get(0) as u32 != 0 && thread != Self::thread_id() && !has_queue() {
+            return self.gui_thread_abroad(a).unwrap_or_else(|| {
+                self.set_last_error(87);
+                Status(0)
+            });
+        }
         let focus = self.input.of(thread);
         let mut info = [0u8; SIZE];
         info[..4].copy_from_slice(&(SIZE as u32).to_le_bytes());

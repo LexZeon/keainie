@@ -10,7 +10,7 @@
 //! - 不许做的（销毁、给焦点、换窗口过程）答 0、错误码 5，和真 Windows 一样（`destroy`、`set_focus`、`set_wndproc`）。
 //!
 //! 还没做的：画别的进程的窗口（GetDC）、在别的进程的窗口里建子窗口、SendMessageCallback、广播给别的进程、
-//! 给没开窗口的进程的线程投递消息；注册的消息、类、剪贴板格式的号两个进程不一样（真 Windows 一样），投递、发过去的消息号照名字换成那边的。
+//! 给没开窗口的进程的线程投递消息、问它（GetGUIThreadInfo 答没有这条线程）、前台窗口归别的进程时问得到它；注册的消息、类、剪贴板格式的号两个进程不一样（真 Windows 一样），投递、发过去的消息号照名字换成那边的。
 
 use super::*;
 use crate::wine::*;
@@ -28,6 +28,7 @@ const LIST: &str = "NtUserBuildHwndList";
 const REGISTER: &str = "NtUserRegisterWindowMessage";
 const POST_THREAD: &str = "NtUserPostThreadMessage";
 const HWND_PARAM: &str = "NtUserCallHwndParam";
+const GUI_THREAD: &str = "NtUserGetGUIThreadInfo";
 
 const ERROR_ACCESS_DENIED: u32 = 5;
 const ERROR_MESSAGE_SYNC_ONLY: u32 = 1159;
@@ -156,7 +157,7 @@ pub(super) fn looks_abroad(name: &str) -> bool {
 /// 别的进程能要这里跑的窗口调用
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 pub(super) fn known(name: &str) -> bool {
-    looks_abroad(name) || matches!(name, REGISTER | POST_THREAD | idle::NAME)
+    looks_abroad(name) || matches!(name, REGISTER | POST_THREAD | GUI_THREAD | idle::NAME)
 }
 
 /// 投递，和给线程投递
@@ -390,6 +391,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             done.is_ok_and(|done| done.status.0 != 0)
         };
         elsewhere.with_windows().into_iter().any(posted)
+    }
+
+    /// 问别的进程的线程（文档「GetGUIThreadInfo」：活动窗口不在这个进程里也问得到）：挨个问开着窗口的进程，有这条线程的就答。
+    /// 都没有的答 None
+    pub(super) fn gui_thread_abroad(&self, a: &Arguments) -> Option<Status> {
+        /// GUITHREADINFO 多大
+        const SIZE: u32 = 72;
+        let ask = |process: u32| {
+            let outcome = self.ask_abroad(process, GUI_THREAD, &[Kind::Value, Kind::Both(SIZE)], &[a.get(0), a.get(1)]);
+            outcome.ok().map(|outcome| outcome.status).filter(|status| status.0 != 0)
+        };
+        self.abroad()?.with_windows().into_iter().find_map(ask)
     }
 
     /// 别的进程的 `NtUserBuildHwndList` 列出来的，一个进程接着一个。`of` 是只问哪个进程
