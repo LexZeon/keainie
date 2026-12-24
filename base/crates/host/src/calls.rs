@@ -1670,20 +1670,29 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         create().err().unwrap_or(Status::SUCCESS)
     }
-    /// 头一回有程序打开登记字体的那把键：把字体填进去。几百条，用不上的进程不用等它认字体
+    /// 头一回有程序打开登记字体的那把键、dwrite 的换名单：把字体填进去。几百条，用不上的进程不用等它认字体
     fn fill_fonts(&self, key: &Key) {
         const REG_SZ: u32 = 1;
-        static ONCE: std::sync::Once = std::sync::Once::new();
-        if ONCE.is_completed() || !key.is_fonts() {
-            return;
+        const REG_MULTI_SZ: u32 = 7;
+        static FONTS: std::sync::Once = std::sync::Once::new();
+        static REPLACEMENTS: std::sync::Once = std::sync::Once::new();
+        let wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        let bytes = |s: &str| wide(s).into_iter().chain([0]).flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+        if !FONTS.is_completed() && key.is_fonts() {
+            FONTS.call_once(|| {
+                for (name, file) in crate::fonts::registered() {
+                    let _ = key.set_value(&wide(&name), REG_SZ, &bytes(&file));
+                }
+            });
         }
-        ONCE.call_once(|| {
-            let wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
-            for (name, file) in crate::fonts::registered() {
-                let data: Vec<u8> = wide(&file).into_iter().chain([0]).flat_map(u16::to_le_bytes).collect();
-                let _ = key.set_value(&wide(&name), REG_SZ, &data);
-            }
-        });
+        if !REPLACEMENTS.is_completed() && key.is_font_replacements() {
+            REPLACEMENTS.call_once(|| {
+                for (name, families) in crate::fonts::replacements() {
+                    let list: Vec<u8> = families.iter().flat_map(|f| bytes(f)).chain([0, 0]).collect();
+                    let _ = key.set_value(&wide(&name), REG_MULTI_SZ, &list);
+                }
+            });
+        }
     }
     /// 键的 OBJECT_ATTRIBUTES：整个是空的 C0000005（NtOpenKeyEx/null_attributes，和打开目录的 C000000D 不一样）；
     /// 根句柄要指着键（不是 C0000024，没问过）。名字的指针是空的当空名字。

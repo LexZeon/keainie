@@ -394,6 +394,7 @@ pub fn run_in_ntdll(
     let (seed, built) = crate::runtime_registry::seed_known(&system, print.as_deref(), &user, &cache, crate::verbose());
     calls.registry.attach_seed(seed);
     calls.registry.create_fonts_key();
+    calls.registry.create_font_replacements_key(&user);
     if let Some(count) = built.filter(|c| c.failed != 0) {
         eprintln!("底座：运行时的注册脚本有 {} 段没跑成（KEAINIE_BASE_VERBOSE=1 看是哪几段）", count.failed);
     }

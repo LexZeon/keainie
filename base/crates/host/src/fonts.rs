@@ -96,6 +96,31 @@ fn substitute(name: &str) -> Option<&'static (&'static [&'static str], &'static 
     SUBSTITUTES.iter().find(|(names, ..)| names.iter().any(|n| n.to_lowercase() == lower))
 }
 
+/// 借来的 dwrite 的系统回退表（IDWriteFontFallback::MapCharacters：这个字该用哪个字体）点名要的家族 → Mac 上依次试的。
+/// 那张表写的是 Noto，Mac 只有其中冷门文字的那些；中日韩这些不换过来，MapCharacters 就答没有字体，画出来是方框
+const DIRECT_WRITE: &[(&str, &[&str])] = &[
+    ("Noto Sans CJK SC", HEI),
+    ("Noto Sans CJK TC", &["PingFang TC", "Heiti TC", "Hiragino Sans GB"]),
+    ("Noto Sans CJK JP", GOTHIC),
+    ("Noto Sans CJK KR", KOREAN),
+    ("Noto Sans Arabic", &["Geeza Pro", "Arial"]),
+    ("Noto Sans Hebrew", &["Arial Hebrew", "Arial"]),
+    ("Noto Sans Devanagari", &["Kohinoor Devanagari", "Devanagari Sangam MN"]),
+    ("Noto Sans Bengali", &["Kohinoor Bangla", "Bangla Sangam MN", "Arial Unicode MS"]),
+    ("Noto Sans Gurmukhi", &["Mukta Mahee", "Gurmukhi Sangam MN"]),
+    ("Noto Sans Gujarati", &["Kohinoor Gujarati", "Gujarati Sangam MN"]),
+    ("Noto Sans Tamil", &["Tamil Sangam MN"]),
+    ("Noto Sans Telugu", &["Kohinoor Telugu", "Telugu Sangam MN"]),
+    ("Noto Sans Malayalam", &["Malayalam Sangam MN"]),
+    ("Noto Sans Sinhala", &["Sinhala Sangam MN"]),
+    ("Noto Sans Thai", &["Thonburi", "Ayuthaya"]),
+    ("Noto Sans Lao", &["Lao Sangam MN"]),
+    ("Noto Serif Tibetan", &["Kailasa", "Kokonor"]),
+    ("Noto Sans Georgian", &["Arial Unicode MS"]),
+    ("Noto Sans Symbols 2", &["Zapf Dingbats", "Apple Symbols", "Arial Unicode MS"]),
+    ("Segoe UI Symbol", &["Apple Symbols", "Arial Unicode MS"]),
+];
+
 /// 字体里没有的字依次在这几个里找
 const FALLBACK: &[&str] = &[
     "Hiragino Sans GB",
@@ -767,9 +792,51 @@ pub fn registered() -> Vec<(String, String)> {
     out
 }
 
+/// 借来的 dwrite 按它给系统字体集添家族（[`base_nt::registry::REPLACEMENTS_KEY`]）：Windows 有、Mac 没有的
+/// （[`SUBSTITUTES`] 里真有的那种字体，微软雅黑、Segoe UI）和 [`DIRECT_WRITE`]。它挑名字的办法和 GDI 不一样
+/// （「Hiragino Sans GB W3」还是「Hiragino Sans GB」），顶上来的字体每一种叫法都给，它认得哪个用哪个
+pub fn replacements() -> Vec<(String, Vec<String>)> {
+    let windows = SUBSTITUTES.iter().filter(|(.., kind)| matches!(kind, Font(..))).map(|&(names, f, _)| (names[0], f));
+    windows
+        .chain(DIRECT_WRITE.iter().copied())
+        .filter(|(name, _)| members(name).is_empty())
+        .filter_map(|(name, families)| {
+            let mut own: Vec<String> = Vec::new();
+            for i in families.iter().filter_map(|f| member(f, font::FW_NORMAL, false)) {
+                let naming = &known()[i].naming;
+                let all = std::iter::once(&naming.family).chain(&naming.families).chain(&naming.typographic);
+                for one in all {
+                    if !own.contains(one) {
+                        own.push(one.clone());
+                    }
+                }
+            }
+            (!own.is_empty()).then(|| (name.to_string(), own))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// dwrite 的换名单：中日韩、常用的 Windows 字体都有真的 Mac 字体顶着，Mac 自己有的不换
+    #[test]
+    fn direct_write_gets_families_that_exist() {
+        let all = replacements();
+        for name in ["Noto Sans CJK SC", "Noto Sans CJK TC", "Noto Sans CJK JP", "Noto Sans CJK KR", "Noto Sans Thai"] {
+            let (_, families) = all.iter().find(|(n, _)| n == name).unwrap_or_else(|| panic!("{name} 没有顶上来的"));
+            assert!(families.iter().all(|f| member(f, 400, false).is_some()), "{name}：{families:?}");
+        }
+        for name in ["Microsoft YaHei", "SimSun", "Segoe UI", "MS Gothic"] {
+            assert!(all.iter().any(|(n, f)| n == name && !f.is_empty()), "{name}");
+        }
+        assert!(!all.iter().any(|(n, _)| n == "Arial" || n == "MS Shell Dlg"), "Mac 有的、只是别名的不进名单");
+        // 顶中文的真有中文字
+        let (_, chinese) = all.iter().find(|(n, _)| n == "Noto Sans CJK SC").unwrap();
+        let face = face_of(member(&chinese[0], 400, false).unwrap()).unwrap();
+        assert_ne!(face.glyph('测' as u32), 0);
+    }
 
     fn named(face: &str, height: i32) -> LogFont {
         LogFont { height, weight: 400, char_set: font::DEFAULT_CHARSET, ..LogFont::default() }.with_face(face)
