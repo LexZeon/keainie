@@ -458,7 +458,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if room == 0 {
             return Err(Status::INFO_LENGTH_MISMATCH);
         }
-        if a.get(2) % 4 != 0 {
+        if !a.get(2).is_multiple_of(4) {
             return Err(Status::DATATYPE_MISALIGNMENT);
         }
         for access in [process::PROCESS_QUERY_INFORMATION, process::PROCESS_DUP_HANDLE] {

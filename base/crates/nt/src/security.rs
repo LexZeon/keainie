@@ -248,6 +248,14 @@ pub struct Given {
 }
 
 impl Given {
+    /// 要改标签时，新的不能比程序自己的（`integrity`）高
+    fn label_fits(&self, what: u32, integrity: u32) -> Result<(), Status> {
+        if what & LABEL != 0 && self.level().is_some_and(|level| level > integrity) {
+            return Err(Status::INVALID_LABEL);
+        }
+        Ok(())
+    }
+
     /// 标签说的完整性（文档「Well-known SIDs」：S-1-16-级别）
     fn level(&self) -> Option<u32> {
         let labels = self.sacl.as_ref()?.as_ref()?.aces.iter().filter(|ace| ace.kind == MANDATORY_LABEL);
@@ -631,9 +639,7 @@ pub fn set<H: Host>(
         if access & needs != needs {
             return Err(Status::ACCESS_DENIED);
         }
-        if what & LABEL != 0 && given.level().is_some_and(|level| level > integrity) {
-            return Err(Status::INVALID_LABEL);
-        }
+        given.label_fits(what, integrity)?;
         // 文件、登记项、别的进程的还没做
         let place = object.secured().ok_or(Status::NOT_IMPLEMENTED)?;
         place.change(Class::of(&object), what, given, object.usual())
@@ -757,6 +763,19 @@ mod tests {
         assert_eq!(object.duplicated_access(0x1F_0003, 2), Ok(2), "已经有的不变");
         assert_eq!(object.0.change(EVENT, DACL, given(Some(None)).unwrap(), None), Ok(()));
         assert_eq!(object.duplicated_access(0, 2), Ok(2));
+    }
+
+    /// `TS/set_token_up` 这些：标签不能比自己高，没说要改标签的不看
+    #[test]
+    fn a_label_is_not_above_the_one_who_sets_it() {
+        let given = |level| {
+            let label = Acl::new(vec![Ace::new(MANDATORY_LABEL, 1, &Sid::new(16, &[level]))]);
+            Given { sacl: Some(Some(label)), ..Given::default() }
+        };
+        let fits = |level, what| given(level).label_fits(what, 0x2000);
+        assert_eq!((fits(0x1000, LABEL), fits(0x2000, LABEL)), (Ok(()), Ok(())));
+        assert_eq!(fits(0x2001, LABEL), Err(Status::INVALID_LABEL));
+        assert_eq!((fits(0x3000, DACL), Given::default().label_fits(LABEL, 0)), (Ok(()), Ok(())));
     }
 
     /// 进程、令牌没人动过时有系统给的那份：头一回改从它改起，没说要改的不动

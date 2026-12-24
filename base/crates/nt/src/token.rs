@@ -331,7 +331,7 @@ impl Token {
 
     /// 比底座自己的用户少了什么没有：收窄过、完整性低于中等。底座不替它拦（文件头），开这样的进程时要说一声
     pub fn is_limited(&self) -> bool {
-        self.narrowed || self.limited || self.state().integrity < MEDIUM
+        self.narrowed || self.state().integrity < MEDIUM
     }
 
     /// 交给别的底座进程时的样子（子进程的令牌、它主线程先冒充着的）。那边做出来的是另一个令牌，号是新的
@@ -1041,7 +1041,7 @@ mod tests {
             (8, &[], [1, 1, 0]),
             (16, &[], [0, 0, 0]),
             (0, &[world.clone(), me.clone()], [1, 1, 2]),
-            (8, &[world.clone()], [1, 1, 1]),
+            (8, std::slice::from_ref(&world), [1, 1, 1]),
         ] {
             assert_eq!(brief(&token.filter(flags, &[], &[], restrict).unwrap()), want, "{flags}");
         }
@@ -1051,6 +1051,10 @@ mod tests {
         // 只管写的又加一份什么都管的：什么都管
         let write = token.filter(8, &[], &[], std::slice::from_ref(&me)).unwrap();
         assert!(!write.filter(0, &[], &[], std::slice::from_ref(&me)).unwrap().only_write);
+        // 反过来，本来什么都管的变不成只管写的
+        let all = token.filter(0, &[], &[], std::slice::from_ref(&me)).unwrap();
+        assert!(!all.filter(8, &[], &[], std::slice::from_ref(&me)).unwrap().only_write);
+        assert!(all.is_limited() && write.is_limited());
         let modified = |token: &Token| token.state().modified;
         assert_ne!(modified(&token.filter(0, &[], &[], &[]).unwrap()), modified(&token));
         assert_eq!(modified(&token.duplicate(None, false).unwrap()), modified(&token));
