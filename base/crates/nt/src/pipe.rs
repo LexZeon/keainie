@@ -101,7 +101,7 @@ impl Shape {
             server.into(),
         ];
         let mut out = [0; 40];
-        for (place, number) in out.chunks_exact_mut(4).zip(numbers) {
+        for (place, number) in out.as_chunks_mut::<4>().0.iter_mut().zip(numbers) {
             place.copy_from_slice(&number.to_le_bytes());
         }
         out
@@ -112,13 +112,16 @@ impl Shape {
     }
 }
 
+/// 句柄指着的那个文件
+type PipeFile<H> = Arc<File<<H as Host>::File>>;
+
 /// 查第 23、24 类的参数：长度不够 C0000004（Pipes/get_23_short、get_24_short），先后同 `NtQueryInformationFile` 别的类；
 /// 要读属性的权限（文档「GetNamedPipeHandleState」）。答是哪个文件
 pub fn query_target<H: Host>(
     handles: &Handles<Object<H>>,
     memory: &impl Memory,
     call: FileInformation,
-) -> Result<Arc<File<H::File>>, Status> {
+) -> Result<PipeFile<H>, Status> {
     let size = |class| match class {
         FILE_PIPE_INFORMATION => Some(8),
         FILE_PIPE_LOCAL_INFORMATION => Some(40),
@@ -137,7 +140,7 @@ pub fn set_target<H: Host>(
     handles: &Handles<Object<H>>,
     memory: &impl Memory,
     call: FileInformation,
-) -> Result<(Arc<File<H::File>>, [u32; 2]), Status> {
+) -> Result<(PipeFile<H>, [u32; 2]), Status> {
     let size = |class| (class == FILE_PIPE_INFORMATION).then_some(8);
     let file = file::information_file(handles, memory, call, size, |at, len| memory.can_read(at, len as usize))?;
     if handles.get(call.file)?.access & file::FILE_WRITE_ATTRIBUTES == 0 {
@@ -313,9 +316,8 @@ mod tests {
     /// Pipes/msg_server、msg_client、listening、anon_write_closed
     #[test]
     fn both_ends_describe_the_same_pipe() {
-        let numbers = |bytes: [u8; 40]| -> Vec<u32> {
-            bytes.chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect()
-        };
+        let numbers =
+            |bytes: [u8; 40]| -> Vec<u32> { bytes.as_chunks::<4>().0.iter().map(|b| u32::from_le_bytes(*b)).collect() };
         let duplex = Shape { share: 3, most: 4, message: true, inbound: 1024, outbound: 512 };
         assert_eq!(numbers(duplex.local(true, 1, 0, State::Connected)), [1, 2, 4, 1, 1024, 0, 512, 512, 3, 1]);
         assert_eq!(numbers(duplex.local(false, 1, 0, State::Connected)), [1, 2, 4, 1, 1024, 0, 512, 1024, 3, 0]);

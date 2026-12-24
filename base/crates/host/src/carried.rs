@@ -173,7 +173,7 @@ impl<'a> Fields<'a> {
         let length = (self.number()? as usize).checked_mul(2)?;
         let (text, rest) = self.0.split_at_checked(length)?;
         self.0 = rest;
-        Some(text.chunks_exact(2).map(|unit| u16::from_le_bytes([unit[0], unit[1]])).collect())
+        Some(text.as_chunks::<2>().0.iter().map(|unit| u16::from_le_bytes(*unit)).collect())
     }
     fn what(&mut self) -> Option<What> {
         Some(match self.byte()? {

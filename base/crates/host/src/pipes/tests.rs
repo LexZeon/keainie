@@ -339,7 +339,7 @@ fn full_pipes_wait() {
     let mut got = vec![0u8; data.len()];
     for call in &calls {
         assert_eq!(pair.server.storage().read_here(got.as_mut_ptr() as u64, got.len() as u32), Ok(data.len() as u32));
-        assert_eq!((call.wait().0, call.iosb[1], &got == &data), (Status::SUCCESS, data.len() as u64, true));
+        assert_eq!((call.wait().0, call.iosb[1], got == data), (Status::SUCCESS, data.len() as u64, true));
     }
     // 挂着的写，对面关了：C000014B
     let call = loop {

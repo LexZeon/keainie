@@ -156,7 +156,7 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
             if name.len() < 2 {
                 return Err(Status::INVALID_PARAMETER);
             }
-            let name: Vec<u16> = name.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            let name: Vec<u16> = name.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
             let time = time.unsigned_abs();
             let time = std::time::Duration::new(time / 10_000_000, (time % 10_000_000) as u32 * 100);
             Ok(self.pipes.wait(&name, (given[12] != 0).then_some(time)))
