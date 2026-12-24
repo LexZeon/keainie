@@ -978,9 +978,17 @@ pub fn registered() -> Vec<(String, String)> {
     out
 }
 
+/// 借来的 dwrite 从 `i` 所在的家族（它照 name 表第 1 项分，「Hiragino Sans GB W3」和「… W6」是两个）里给不给得出粗的：
+/// 有 600 以上的，或者最粗的在 350 到 550 之间，它拿来合成；再细的（W3 是 300）不合成，要粗的也给细的
+fn has_bold(i: usize) -> bool {
+    let weights = styles(known(), &known()[i].naming.family).into_iter().map(|i| known()[i].naming.weight);
+    matches!(weights.max(), Some(350..=550 | font::FW_SEMIBOLD..))
+}
+
 /// 借来的 dwrite 按它给系统字体集添家族（[`base_nt::registry::REPLACEMENTS_KEY`]）：Windows 有、Mac 没有的
 /// （[`SUBSTITUTES`] 里真有的那种字体，微软雅黑、Segoe UI）和 [`DIRECT_WRITE`]。它挑名字的办法和 GDI 不一样
-/// （「Hiragino Sans GB W3」还是「Hiragino Sans GB」），顶上来的字体每一种叫法都给，它认得哪个用哪个
+/// （「Hiragino Sans GB W3」还是「Hiragino Sans GB」），顶上来的字体每一种叫法都给，它认得哪个用哪个。
+/// 它只用头一个认得的，所以要粗的给不出粗的家族（[`has_bold`]）往后排：真 Windows 的雅黑有单独的 700，标题加粗得看得出来
 pub fn replacements() -> Vec<(String, Vec<String>)> {
     let windows = SUBSTITUTES.iter().filter(|(.., kind)| matches!(kind, Font(..))).map(|&(names, f, _)| (names[0], f));
     windows
@@ -988,7 +996,10 @@ pub fn replacements() -> Vec<(String, Vec<String>)> {
         .filter(|(name, _)| styles(known(), name).is_empty())
         .filter_map(|(name, families)| {
             let mut own: Vec<String> = Vec::new();
-            for i in families.iter().filter_map(|f| installed_member(f, font::FW_NORMAL, false)) {
+            let mut members: Vec<usize> =
+                families.iter().filter_map(|f| installed_member(f, font::FW_NORMAL, false)).collect();
+            members.sort_by_key(|&i| !has_bold(i));
+            for i in members {
                 let naming = &known()[i].naming;
                 let all = std::iter::once(&naming.family).chain(&naming.families).chain(&naming.typographic);
                 for one in all {
@@ -1018,6 +1029,12 @@ mod tests {
             assert!(all.iter().any(|(n, f)| n == name && !f.is_empty()), "{name}");
         }
         assert!(!all.iter().any(|(n, _)| n == "Arial" || n == "MS Shell Dlg"), "Mac 有的、只是别名的不进名单");
+        // 要粗的给得出粗的：头一个认得出的家族（dwrite 只看它）里有 600 以上的，或者最粗的不太细（真 Windows 的雅黑有单独的 700）
+        for name in ["Microsoft YaHei", "Microsoft YaHei UI", "SimHei", "Noto Sans CJK SC"] {
+            let (_, families) = all.iter().find(|(n, _)| n == name).unwrap();
+            let heaviest = styles(known(), &families[0]).into_iter().map(|i| known()[i].naming.weight).max().unwrap();
+            assert!(matches!(heaviest, 350..=550 | 600..), "{name} 头一个 {}：最粗 {heaviest}", families[0]);
+        }
         // 顶中文的真有中文字
         let (_, chinese) = all.iter().find(|(n, _)| n == "Noto Sans CJK SC").unwrap();
         let face = face_of(member(&chinese[0], 400, false).unwrap()).unwrap();
