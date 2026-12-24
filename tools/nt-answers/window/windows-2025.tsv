@@ -3670,3 +3670,153 @@ Window/nofont_empty_script	0:Arial/0,1:Arial/0,2:Wingdings/2,128:MS PGothic/128,
 Window/nofont_empty_decorative	0:Arial/0,1:Arial/0,2:Wingdings/2,128:MS PGothic/128,129:Gulim/129,134:SimSun/134,136:PMingLiU/136,161:Gabriola/161,162:Gabriola/162,177:Ebrima/177,178:Ebrima/178,186:Gabriola/186,204:Gabriola/204,222:Segoe UI Variable Small/222,238:Gabriola/238,255:Segoe UI Variable Small/255,77:Gabriola/0
 Window/nofont_empty_fixed_roman	0:Courier New/0,1:Courier New/0,2:Webdings/2,128:NSimSun/128,129:NSimSun/129,134:NSimSun/134,136:NSimSun/136,161:Courier New/161,162:Courier New/162,177:Courier New/177,178:Courier New/178,186:Courier New/186,204:Courier New/204,222:MingLiU/222,238:Courier New/238,255:Courier New/255,77:Courier New/0
 Window/nofont_empty_variable_modern	0:Arial/0,1:Arial/0,2:Wingdings/2,128:MS PGothic/128,129:Gulim/129,134:SimSun/134,136:PMingLiU/136,161:Courier New/161,162:Courier New/162,177:Courier New/177,178:Courier New/178,186:Courier New/186,204:Courier New/204,222:MingLiU/222,238:Courier New/238,255:Courier New/255,77:Courier New/0
+Window/ownmenu_plain	string=8,8,&File	F1 type=0 data=0 cch=8 bmp=0 state=0 id=11 old=0,8,text
+Window/ownmenu_ftype	string=8,8,&File	F1 type=100 data=0 cch=8 bmp=0 state=0 id=11 old=100,8,null
+Window/ownmenu_ftype_data	string=8,8,&File	F1 type=100 data=77 cch=8 bmp=0 state=0 id=11 old=100,8,null
+Window/ownmenu_ftype_back	string=8,8,&File	F1 type=0 data=77 cch=8 bmp=0 state=0 id=11 old=0,8,text
+Window/ownmenu_modify	string=3,3,Two type=100 data=55 cch=3 bmp=0 state=0 id=12 old=100,3,null
+Window/ownmenu_modify_back	string=5,5,Again type=0 data=55 cch=5 bmp=0 state=0 id=12 old=0,5,text
+Window/ownmenu_type	string=5,5,Three type=100 data=0 cch=5 bmp=0 state=0 id=13 old=100,5,null
+Window/ownmenu_type_data	string=5,5,Three type=100 data=88 cch=5 bmp=0 state=0 id=13 old=100,5,null
+Window/ownmenu_append	string=0,0, type=100 data=99 cch=0 bmp=0 state=0 id=14 old=100,0,null
+Window/ownmenu_append_string	string=4,4,Late type=100 data=99 cch=4 bmp=0 state=0 id=14 old=100,4,null
+Window/ownmenu_separator	string=0,0, type=900 data=0 cch=0 bmp=0 state=3 id=0 old=900,0,null
+Window/ownmenu_bitmap	string=3,3,Pic type=0 data=0 cch=3 bmp=ffffffffffffffff state=0 id=15 old=4,3,value
+Window/ownmenu_bitmap_off	string=3,3,Pic type=0 data=0 cch=3 bmp=0 state=0 id=15 old=0,3,text
+Window/ownmenu_append_bitmap	string=0,0, type=4 data=0 cch=0 bmp=5 state=0 id=16 old=4,0,value
+Window/ownmenu_no_text	string=0,0, type=800 data=0 cch=0 bmp=0 state=3 id=17 old=800,0,null
+Window/ownmenu_empty_text	string=0,0, type=0 data=0 cch=0 bmp=0 state=0 id=18 old=0,0,null
+Window/ownmenu_text_to_null	string=0,0, type=800 data=0 cch=0 bmp=0 state=3 id=19 old=800,0,null
+Window/ownmenu_insert	type=100 state=1 string=0, state2=101
+Window/ownmenu_popup	string=4,4,&Sub type=100 data=33 cch=4 bmp=0 state=0 id=sub old=100,4,null
+Window/ownmenu_popup_sub	1 1 alive=1
+Window/ownmenu_popup_gone	string=4,4,&Sub type=100 data=34 cch=4 bmp=0 state=0 id=5 old=100,4,null
+Window/ownmenu_popup_gone_sub	0 alive=1
+Window/ownmenu_create	 measure(0):t1 c0 isub w0 h16 d5 measure(0):t1 c0 i36 w0 h16 d6
+Window/ownmenu_bar_rects	 1:8,31,67,50 1:67,31,127,50
+Window/ownmenu_draw_bar	 draw(0):t1 c0 isub a1 s100 m=bar r=8,31,67,50 d5 o=0,0 dc=w draw(0):t1 c0 i36 a1 s100 m=bar r=67,31,127,50 d6 o=0,0 dc=w
+Window/ownmenu_draw_bar_gray	 draw(0):t1 c0 isub a1 s100 m=bar r=8,31,67,50 d5 o=0,0 dc=w draw(0):t1 c0 i36 a1 s106 m=bar r=67,31,127,50 d6 o=0,0 dc=w
+Window/ownmenu_redraw_frame	 draw(0):t1 c0 isub a1 s100 m=bar r=8,31,67,50 d5 o=0,0 dc=w draw(0):t1 c0 i36 a1 s106 m=bar r=67,31,127,50 d6 o=0,0 dc=w
+Window/ownmenu_popup_track	 211 116 117 measure(0):t1 c0 i31 w0 h16 d10 measure(0):t1 c0 i33 w0 h16 d50 measure(0):t1 c0 i34 w0 h16 d20 measure(0):t1 c0 i0 w0 h16 d21 draw(0):t1 c0 i31 a1 s100 m=sub r=0,0,156,23 d10 o=0,0 dc=x draw(0):t1 c0 i33 a1 s106 m=sub r=0,42,156,65 d50 o=0,0 dc=x draw(0):t1 c0 i34 a1 s108 m=sub r=0,65,156,88 d20 o=0,0 dc=x draw(0):t1 c0 i0 a1 s106 m=sub r=0,88,156,111 d21 o=0,0 dc=x | key 28 draw(0):t1 c0 i31 a2 s101 m=sub r=0,0,156,23 d10 o=0,0 dc=x select:180001f | key 28 draw(0):t1 c0 i31 a2 s100 m=sub r=0,0,156,23 d10 o=0,0 dc=x select:800020 | key 28 draw(0):t1 c0 i33 a2 s107 m=sub r=0,42,156,65 d50 o=0,0 dc=x select:1810021 | key 1b draw(0):t1 c0 i33 a2 s106 m=sub r=0,42,156,65 d50 o=0,0 dc=x 125 select:ffff0000 212 r=1
+Window/ownmenu_popup_again	 draw(0):t1 c0 i31 a1 s100 m=sub r=0,0,156,23 d10 o=0,0 dc=x draw(0):t1 c0 i33 a1 s106 m=sub r=0,42,156,65 d50 o=0,0 dc=x draw(0):t1 c0 i34 a1 s108 m=sub r=0,65,156,88 d20 o=0,0 dc=x draw(0):t1 c0 i0 a1 s106 m=sub r=0,88,156,111 d21 o=0,0 dc=x | key 28 draw(0):t1 c0 i31 a2 s101 m=sub r=0,0,156,23 d10 o=0,0 dc=x select:180001f | key 28 draw(0):t1 c0 i31 a2 s100 m=sub r=0,0,156,23 d10 o=0,0 dc=x select:800020 | key 28 draw(0):t1 c0 i33 a2 s107 m=sub r=0,42,156,65 d50 o=0,0 dc=x select:1810021 | key 1b draw(0):t1 c0 i33 a2 s106 m=sub r=0,42,156,65 d50 o=0,0 dc=x select:ffff0000
+Window/ownmenu_popup_callback_bitmap	 211 116 117 measure(0):t1 c0 i32 w0 h16 d12 draw(0):t1 c0 i32 a1 s100 m=sub r=19,1,77,24 d12 o=0,0 dc=x | key 28 draw(0):t1 c0 i32 a1 s101 m=sub r=19,1,77,24 d12 o=0,0 dc=x select:800020 | key 28 | key 1b draw(0):t1 c0 i32 a1 s100 m=sub r=19,1,77,24 d12 o=0,0 dc=x 125 select:ffff0000 212
+Window/poplook_metrics	cymenu=20 check=15,15 size=19,19
+Window/poplook_one	 w=98 h=28 client=3,3,92,22 | 1:3,3,95,25
+Window/poplook_two	 w=98 h=50 client=3,3,92,44 | 1:3,3,95,25 1:3,25,95,47
+Window/poplook_separator	 w=98 h=81 client=3,3,92,75 | 1:3,3,95,25 1:3,25,95,47 1:3,47,95,56 1:3,56,95,78
+Window/poplook_key	 w=98 h=103 client=3,3,92,97 | 1:3,3,95,25 1:3,25,95,47 1:3,47,95,56 1:3,56,95,78 1:3,78,95,100
+Window/poplook_sub	 w=98 h=28 client=3,3,92,22 | 1:3,3,95,25
+Window/poplook_picture	 w=84 h=28 client=3,3,78,22 | 1:3,3,81,25
+Window/poplook_picture_big	 w=98 h=52 client=3,3,92,46 | 1:3,3,95,49
+Window/poplook_picture_big_two	 w=112 h=74 client=3,3,106,68 | 1:3,3,109,49 1:3,49,109,71
+Window/poplook_bitmap_only	 w=100 h=28 client=3,3,94,22 | 1:3,3,97,25
+Window/poplook_own	 m1 w=70 h=29 client=3,3,64,23 | 1:3,3,67,26
+Window/poplook_own_small	 m2 w=70 h=34 client=3,3,64,28 | 1:3,3,67,26 1:3,26,67,31
+Window/poplook_own_again	 w=70 h=34 client=3,3,64,28 | 1:3,3,67,26 1:3,26,67,31
+Window/poplook_own_state	 w=70 h=34 client=3,3,64,28 | 1:3,3,67,26 1:3,26,67,31
+Window/poplook_own_check	 w=70 h=34 client=3,3,64,28 | 1:3,3,67,26 1:3,26,67,31
+Window/poplook_own_data	 w=70 h=34 client=3,3,64,28 | 1:3,3,67,26 1:3,26,67,31
+Window/poplook_own_id	 w=70 h=34 client=3,3,64,28 | 1:3,3,67,26 1:3,26,67,31
+Window/poplook_own_string	 w=70 h=34 client=3,3,64,28 | 1:3,3,67,26 1:3,26,67,31
+Window/poplook_own_ftype	 w=70 h=34 client=3,3,64,28 | 1:3,3,67,26 1:3,26,67,31
+Window/poplook_own_insert	 m8 w=90 h=46 client=3,3,84,40 | 1:3,3,87,26 1:3,26,87,38 1:3,38,87,43
+Window/poplook_own_delete	 w=90 h=23 client=3,3,84,17 | 1:3,3,87,15 1:3,15,87,20
+Window/poplook_own_modify	 w=90 h=23 client=3,3,84,17 | 1:3,3,87,15 1:3,15,87,20
+Window/poplook_own_no_check	 w=90 h=23 client=3,3,84,17 | 1:3,3,87,15 1:3,15,87,20
+Window/poplook_own_mixed	 m1 w=99 h=48 client=3,3,93,42 | 1:3,3,96,26 1:3,26,96,45
+Window/poplook_own_mixed_text	 m1 w=49 h=48 client=3,3,43,42 | 1:3,3,46,26 1:3,26,46,45
+Window/poplook_own_mixed_key	 m1 w=56 h=48 client=3,3,50,42 | 1:3,3,53,26 1:3,26,53,45
+Window/poplook_own_mixed_wide	 m1 w=242 h=48 client=3,3,236,42 | 1:3,3,239,26 1:3,26,239,45
+Window/poplook_own_mixed_separator	 m1 w=242 h=38 client=3,3,236,32 | 1:3,3,239,26 1:3,26,239,35
+Window/poplook_own_checked	 m1 w=70 h=29 client=3,3,64,23 | 1:3,3,67,26
+Window/poplook_own_sub	 msub w=70 h=29 client=3,3,64,23 | 1:3,3,67,26
+Window/poplook_callback_16	 m1 w=67 h=25 client=3,3,61,19 | 1:3,3,64,22
+Window/poplook_callback_40	 m1 w=91 h=38 client=3,3,85,32 | 1:3,3,88,35
+Window/poplook_callback_40_two	 w=91 h=57 client=3,3,85,51 | 1:3,3,88,35 1:3,35,88,54
+Window/poplook_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:35,6-14 back=f9f9f9 edge=f9f9f9 dark=0 ink1:35,6-14 back=f9f9f9 edge=f9f9f9 dark=0 ink2:105,6-14 back=f9f9f9 edge=f9f9f9 dark=0 ink3:128,7-15 back=f9f9f9 edge=f9f9f9 dark=1 ink4:9,8-14 back=f9f9f9 edge=f9f9f9 dark=1 ink5:6,4-4 back=f9f9f9 edge=f9f9f9 dark=3 ink6:35,6-14 back=f9f9f9 edge=f9f9f9 dark=2 ink7:35,6-14 back=f9f9f9 edge=f9f9f9 dark=0
+Window/poplook_ink_selected	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:4,1-20 back=f9f9f9 edge=f9f9f9 ink1:35,6-14 back=f9f9f9 edge=f9f9f9 ink2:105,6-14 back=f9f9f9 edge=f9f9f9 ink3:128,7-15 back=f9f9f9 edge=f9f9f9 ink4:9,8-14 back=f9f9f9 edge=f9f9f9 ink5:6,4-4 back=f9f9f9 edge=f9f9f9 ink6:35,6-14 back=f9f9f9 edge=f9f9f9 ink7:35,6-14 back=f9f9f9 edge=f9f9f9
+Window/poplook_ink_radio	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:35,6-14 back=f9f9f9 edge=f9f9f9 dark=0 ink1:35,6-14 back=f9f9f9 edge=f9f9f9 dark=0 ink2:105,6-14 back=f9f9f9 edge=f9f9f9 dark=0 ink3:128,7-15 back=f9f9f9 edge=f9f9f9 dark=1 ink4:12,9-12 back=f9f9f9 edge=f9f9f9 dark=0 ink5:6,4-4 back=f9f9f9 edge=f9f9f9 dark=3 ink6:35,6-14 back=f9f9f9 edge=f9f9f9 dark=2 ink7:35,6-14 back=f9f9f9 edge=f9f9f9 dark=0
+Window/poplook_ink_own	 m9 corner a0a0a0 f0f0f0 f0f0f0 f0f0f0 f0f0f0 ink0:19,4-12 back=f0f0f0 edge=f0f0f0 dark=0 ink1:19,4-12 back=f0f0f0 edge=f0f0f0 dark=0 ink2:71,4-12 back=f0f0f0 edge=f0f0f0 dark=0 ink3:100,5-11 back=f0f0f0 edge=f0f0f0 dark=0 ink4:6,6-11 back=f0f0f0 edge=f0f0f0 dark=0 ink5:4,3-4 back=f0f0f0 edge=ffffff dark=3 ink7:19,4-12 back=f0f0f0 edge=f0f0f0 dark=0 ink8:111,23--1 back=f0f0f0 edge=f0f0f0 dark=4
+Window/poplook_ink_own_selected	 corner a0a0a0 f0f0f0 f0f0f0 d47800 d47800 ink0:19,4-12 back=d47800 edge=d47800 ink1:19,4-12 back=f0f0f0 edge=f0f0f0 ink2:71,4-12 back=f0f0f0 edge=f0f0f0 ink3:100,5-11 back=f0f0f0 edge=f0f0f0 ink4:6,6-11 back=f0f0f0 edge=f0f0f0 ink5:4,3-4 back=f0f0f0 edge=ffffff ink7:19,4-12 back=f0f0f0 edge=f0f0f0 ink8:111,23--1 back=f0f0f0 edge=f0f0f0
+Window/poplook_selected_corner	 .....### ....#... ...#.... ...#.... ...#.... ...#.... middle=f9f9f9
+Window/poplook_hover_corner	 .....### ....#### ...##### ...##### ...##### ...##### middle=f0f0f0
+Window/poplook_hover_gray	 .....### ....#### ...##### ...##### ...##### ...##### middle=f0f0f0
+Window/poplook_check_dots	 ...................... ...................... ...................... .................#.... ................#..... ..........#....#...... ...........#..#....... ............##........ ...................... ...................... ......................
+Window/poplook_radio_dots	 ...................... ...................... ...................... .............##....... ............####...... ............####...... .............##....... ...................... ...................... ...................... ......................
+Window/poplook_arrow_dots	 ...................... ...................... .....#................ ......#............... .......#.............. .......##............. .......#.............. ......#............... .....#................ ...................... ......................
+Window/poplook_own_text_sub	 m1 w=49 h=67 client=3,3,43,61 | 1:3,3,46,26 1:3,26,46,45 1:3,45,46,64
+Window/poplook_own_key_sub	 w=56 h=86 client=3,3,50,80 | 1:3,3,53,26 1:3,26,53,45 1:3,45,53,64 1:3,64,53,83
+Window/poplook_own_text_check	 m1 w=49 h=67 client=3,3,43,61 | 1:3,3,46,26 1:3,26,46,45 1:3,45,46,64
+Window/poplook_own_key_check	 w=56 h=86 client=3,3,50,80 | 1:3,3,53,26 1:3,26,53,45 1:3,45,53,64 1:3,64,53,83
+Window/poplook_thin	 same
+Window/poplook_thick	 darker
+Window/poplook_own_bold	 m2 w=49 h=48 client=3,3,43,42 | 1:3,3,46,22 1:3,22,46,45
+Window/poplook_own_thin	 same
+Window/poplook_own_thick	 darker
+Window/poplook_own_keys	 m1 w=249 h=67 client=3,3,243,61 | 1:3,3,246,26 1:3,26,246,45 1:3,45,246,64
+Window/poplook_own_keys_ink	 corner a0a0a0 f0f0f0 f0f0f0 f0f0f0 f0f0f0 ink0:279,23--1 back=f0f0f0 edge=f0f0f0 dark=4 ink1:221,4-12 back=f0f0f0 edge=f0f0f0 dark=0 ink2:19,4-12 back=f0f0f0 edge=f0f0f0 dark=0
+Window/poplook_columns	 m1 m2 m3 w=176 h=29 client=3,3,170,23 | 1:3,3,67,26 1:71,3,125,23 1:129,3,173,13
+Window/poplook_empty	
+Window/poplook_letter_own	 m1 command:1
+Window/poplook_letter_text	 command:2
+Window/poplook_letter_none	 char:10007a
+Window/poplook_pic_16_0	 w=84 h=28 client=3,3,78,22 | 1:3,3,81,25
+Window/poplook_pic_16_0_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:35,6-14 back=f9f9f9 edge=f9f9f9 dark=0 pic=6,3,21,18:ff0000
+Window/poplook_pic_24_0	 w=92 h=36 client=3,3,86,30 | 1:3,3,89,33
+Window/poplook_pic_24_0_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:43,10-18 back=f9f9f9 edge=f9f9f9 dark=0 pic=6,3,29,26:ff0000
+Window/poplook_pic_30x40_0	 w=98 h=52 client=3,3,92,46 | 1:3,3,95,49
+Window/poplook_pic_30x40_0_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:49,18-26 back=f9f9f9 edge=f9f9f9 dark=0 pic=6,3,35,42:ff0000
+Window/poplook_pic_30x40_1	 w=112 h=74 client=3,3,106,68 | 1:3,3,109,49 1:3,49,109,71
+Window/poplook_pic_30x40_1_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:49,18-26 back=f9f9f9 edge=f9f9f9 dark=0 pic=6,3,35,42:ff0000 ink1:49,6-14 back=f9f9f9 edge=f9f9f9 dark=0
+Window/poplook_pic_30x40_2	 w=98 h=52 client=3,3,92,46 | 1:3,3,95,49
+Window/poplook_pic_30x40_2_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:49,18-26 back=f9f9f9 edge=f9f9f9 dark=0 pic=6,3,35,42:ff0000
+Window/poplook_pic_30x40_3	 w=112 h=74 client=3,3,106,68 | 1:3,3,109,49 1:3,49,109,71
+Window/poplook_pic_30x40_3_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:49,18-26 back=f9f9f9 edge=f9f9f9 dark=0 pic=6,3,35,42:ff0000 ink1:23,6-14 back=f9f9f9 edge=f9f9f9 dark=0
+Window/poplook_pic_30x40_4	 w=112 h=74 client=3,3,106,68 | 1:3,3,109,49 1:3,49,109,71
+Window/poplook_pic_30x40_4_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:49,18-26 back=f9f9f9 edge=f9f9f9 dark=0 pic=6,3,35,42:ff0000 ink1:23,6-14 back=f9f9f9 edge=f9f9f9 dark=0
+Window/poplook_pic_30x40_5	 w=70 h=44 client=3,3,64,38 | 1:3,3,67,22 1:3,22,67,41
+Window/poplook_pic_30x40_5_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:7,5-13 back=f9f9f9 edge=f9f9f9 dark=0 ink1:7,5-13 back=f9f9f9 edge=f9f9f9 dark=0
+Window/poplook_pic_8_0	 w=76 h=25 client=3,3,70,19 | 1:3,3,73,22
+Window/poplook_pic_8_0_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:27,5-13 back=f9f9f9 edge=f9f9f9 dark=0 pic=6,5,13,12:ff0000
+Window/poplook_pic_alpha_0	 w=84 h=28 client=3,3,78,22 | 1:3,3,81,25
+Window/poplook_pic_alpha_0_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:35,6-14 back=f9f9f9 edge=f9f9f9 dark=0 pic=6,3,21,18:fc7c7c
+Window/poplook_pic_clear_0	 w=84 h=28 client=3,3,78,22 | 1:3,3,81,25
+Window/poplook_pic_clear_0_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:35,6-14 back=f9f9f9 edge=f9f9f9 dark=0
+Window/poplook_pic_no_alpha_0	 w=84 h=28 client=3,3,78,22 | 1:3,3,81,25
+Window/poplook_pic_no_alpha_0_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:35,6-14 back=f9f9f9 edge=f9f9f9 dark=0
+Window/poplook_pic_24bit_0	 w=84 h=28 client=3,3,78,22 | 1:3,3,81,25
+Window/poplook_pic_24bit_0_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:6,3-18 back=f9f9f9 edge=f9f9f9 dark=0
+Window/poplook_pic_classic	 m2 w=67 h=34 client=3,3,61,28 | 1:3,3,64,22 1:3,22,64,31
+Window/poplook_pic_classic_ink	 corner a0a0a0 f0f0f0 f0f0f0 f0f0f0 f0f0f0 ink0:35,4-12 back=f0f0f0 edge=f0f0f0 dark=0 pic=19,1,34,16:ff0000 ink1:97,9--1 back=f0f0f0 edge=f0f0f0 dark=4
+Window/poplook_pic_gray_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:6,3-18 back=f9f9f9 edge=f9f9f9 dark=2
+Window/poplook_pic_alone	 w=100 h=28 client=3,3,94,22 | 1:3,3,97,25
+Window/poplook_pic_alone_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:94,22--1 back=f9f9f9 edge=f9f9f9 dark=4 pic=35,3,50,18:ff0000
+Window/poplook_pic_close	 w=93 h=28 client=3,3,87,22 | 1:3,3,90,25
+Window/poplook_pic_close_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:6,6-14 back=f9f9f9 edge=f9f9f9 dark=0
+Window/poplook_pic_narrow	 w=92 h=55 client=3,3,86,49 | 1:3,3,89,22 1:3,22,89,52
+Window/poplook_pic_narrow_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:43,5-13 back=f9f9f9 edge=f9f9f9 dark=0 pic=22,5,29,12:ff0000 ink1:43,10-18 back=f9f9f9 edge=f9f9f9 dark=0 pic=6,3,29,26:ff0000
+Window/poplook_pic_narrow_plain	 w=98 h=47 client=3,3,92,41 | 1:3,3,95,22 1:3,22,95,44
+Window/poplook_pic_narrow_plain_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:35,5-13 back=f9f9f9 edge=f9f9f9 dark=0 pic=14,5,21,12:ff0000 ink1:35,6-14 back=f9f9f9 edge=f9f9f9 dark=0
+Window/poplook_pic_key	 w=92 h=36 client=3,3,86,30 | 1:3,3,89,33
+Window/poplook_pic_key_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:43,10-18 back=f9f9f9 edge=f9f9f9 dark=0 pic=6,3,29,26:ff0000
+Window/poplook_pic_key_left_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:43,10-18 back=f9f9f9 edge=f9f9f9 dark=0 pic=6,3,29,26:ff0000 ink1:99,5-13 back=f9f9f9 edge=f9f9f9 dark=0 pic=22,5,29,12:ff0000
+Window/poplook_pic_key_left_plain_ink	 corner e5e5e5 f9f9f9 f9f9f9 f9f9f9 f9f9f9 ink0:43,10-18 back=f9f9f9 edge=f9f9f9 dark=0 pic=6,3,29,26:ff0000 ink1:113,5-13 back=f9f9f9 edge=f9f9f9 dark=0 pic=22,5,29,12:ff0000 ink2:43,6-14 back=f9f9f9 edge=f9f9f9 dark=0
+Window/poplook_pic_long	 w=106 h=58 client=3,3,100,52 | 1:3,3,103,33 1:3,33,103,55
+Window/poplook_glyph_plain	 .................. .................. .................. .................. .................. ........#.....#... ........##...##... .........##.##.... ..........###..... ..........###..... .........##.##.... ........##...##... ........#.....#... .................. .................. .................. .................. ..................
+Window/poplook_glyph_old_size	 m2 w=70 h=36 client=3,3,64,30 | 1:3,3,67,24 1:3,24,67,33
+Window/poplook_glyph_close	 .................. .................. .................. .................. .................. ...#.....#........ ...##...##........ ....##.##......... .....###.......... .....###.......... ....##.##......... ...##...##........ ...#.....#........ .................. .................. .................. .................. ..................
+Window/poplook_glyph_close_gray	 .................. .................. .................. .................. .................. ...#.....#........ ...##...##........ ....##.##......... .....###.......... .....###.......... ....##.##......... ...##...##........ ...#.....#........ .................. .................. .................. .................. ..................
+Window/poplook_glyph_restore	 .................. .................. .................. .................. .................. .....####......... .........#........ ...#######........ ...#....##........ ...#....##........ ...#....##........ ...#....#......... ...#####.......... .................. .................. .................. .................. ..................
+Window/poplook_glyph_restore_gray	 .................. .................. .................. .................. .................. .....####......... .........#........ ...#######........ ...#....##........ ...#....##........ ...#....##........ ...#....#......... ...#####.......... .................. .................. .................. .................. ..................
+Window/poplook_glyph_max	 .................. .................. .................. .................. .................. ...#######........ ...#.....#........ ...#.....#........ ...#.....#........ ...#.....#........ ...#.....#........ ...#.....#........ ...#######........ .................. .................. .................. .................. ..................
+Window/poplook_glyph_max_gray	 .................. .................. .................. .................. .................. ...#######........ ...#.....#........ ...#.....#........ ...#.....#........ ...#.....#........ ...#.....#........ ...#.....#........ ...#######........ .................. .................. .................. .................. ..................
+Window/poplook_glyph_min	 .................. .................. .................. .................. .................. .................. .................. .................. ...#######........ .................. .................. .................. .................. .................. .................. .................. .................. ..................
+Window/poplook_glyph_min_gray	 .................. .................. .................. .................. .................. .................. .................. .................. ...#######........ .................. .................. .................. .................. .................. .................. .................. .................. ..................
+Window/poplook_pic_gray_ffff0000	 a1a1a1
+Window/poplook_pic_gray_ffff0000_old	 m2 9c9c9c
+Window/poplook_pic_gray_ff00ff00	 d1d1d1
+Window/poplook_pic_gray_ff0000ff	 b4b4b4
+Window/poplook_pic_gray_ffffffff	 fbfbfb
+Window/poplook_pic_gray_ff000000	 959595
+Window/poplook_pic_gray_80000000	 c7c7c7
+Window/poplook_pic_gray_80800000	 cdcdcd

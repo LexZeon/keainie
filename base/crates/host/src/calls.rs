@@ -189,6 +189,7 @@ mod keyed;
 mod keys;
 mod monitor;
 mod more;
+mod ownmenu;
 mod paint;
 mod params;
 mod timer;
@@ -5454,8 +5455,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     return 0;
                 }
                 let Some(window) = rect_from(&bytes) else { return 0 };
-                // 顶层窗口挂着菜单的上边让出一行（`Window/menu_window`，ADR 0310）
-                let menu = self.window_menu(hwnd).is_some();
+                // 顶层窗口挂着菜单的上边让出一行（`Window/menu_window`，ADR 0310）；菜单栏上自己画的项这时量
+                let menu = self.window_menu(hwnd);
+                if let Some(menu) = menu {
+                    self.measure_menu(full, menu);
+                }
+                let menu = menu.is_some();
                 if let Some(client) = self.windows.with(hwnd, |w| client_rect(w.style, w.ex_style, menu, window)) {
                     self.memory.write(lparam, &rect_bytes(client));
                 }

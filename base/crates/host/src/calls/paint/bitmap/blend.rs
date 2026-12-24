@@ -112,6 +112,36 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Some(dc.flat())
     }
 
+    /// 位图多大；认不得的答 None
+    pub(in crate::calls) fn bitmap_size(&self, bitmap: u32) -> Option<(i32, i32)> {
+        self.bitmap_target(bitmap).map(|(_, r)| (r.width(), r.height()))
+    }
+
+    /// 位图 `bitmap` 照原来的大小盖在窗口的 `at`（窗口坐标）上，带 alpha 的照 alpha 盖；每个点先用 `change` 换过，再按 `constant` 盖多浓。
+    /// 认不得的位图什么也不画
+    pub(in crate::calls) fn lay_bitmap(
+        &self,
+        window: u32,
+        at: (i32, i32),
+        bitmap: u32,
+        constant: u8,
+        change: impl Fn(u32) -> u32,
+    ) {
+        let Some((from, bounds)) = self.bitmap_target(bitmap) else { return };
+        let mut pixels = self.read_pixels(from, bounds);
+        if !self.has_alpha(&from) {
+            pixels.iter_mut().for_each(|p| *p |= 0xff00_0000);
+        }
+        let Some(hdc) = self.new_dc(window, true, None, false) else { return };
+        let dc = self.find_dc(u64::from(hdc));
+        self.free_dc(u64::from(hdc));
+        let Some(dc) = dc else { return };
+        let Some((target, device, clip)) = self.pixels_of(&dc) else { return };
+        let place = offset(&bounds, at.0 + device.0, at.1 + device.1);
+        let size = (bounds.width(), bounds.height());
+        self.blend_block(&dc, target, clip, place, size, &pixels, |s, d| mix::over(change(s), d, constant, true));
+    }
+
     /// 参数从第 `i` 个起的左、上、宽、高
     fn block(a: &Arguments, i: usize) -> Rect {
         let at = |k: usize| a.get(i + k) as u32 as i32;

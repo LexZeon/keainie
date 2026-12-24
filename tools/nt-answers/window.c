@@ -428,6 +428,9 @@ static void where(const char *name)
 #include "w_bits.h"
 #include "w_frame.h"
 #include "w_hidden.h"
+#include "w_ownmenu.h"
+#include "w_poplook.h"
+#include "w_poppic.h"
 #include "w_alpha.h"
 #include "w_under.h"
 #include "w_dibdraw.h"
@@ -644,6 +647,9 @@ second_half:
     probe_frame();
     probe_marlett();
     probe_hidden();
+    probe_ownmenu();
+    probe_poplook();
+    probe_poppic();
     probe_alpha();
     probe_under();
     probe_dibdraw();

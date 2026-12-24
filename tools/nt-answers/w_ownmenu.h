@@ -1,11 +1,20 @@
 /* SPDX-License-Identifier: MIT
  * 自己画的菜单项、带图的菜单项（文档「MENUITEMINFOW」「ModifyMenuW」「WM_MEASUREITEM」「WM_DRAWITEM」「MEASUREITEMSTRUCT」「DRAWITEMSTRUCT」
  * 「GetMenuItemRect」）。老式界面库把菜单项改成 MFT_OWNERDRAW，再用 GetMenuString 要原来的字。
- * 先问字、数据、类型怎么互相影响；再问菜单栏、弹出菜单上发的消息和次序。还没接进 window.c，答案也没进表：底座还不会给自己画的菜单项发消息。 */
+ * 先问字、数据、类型怎么互相影响；再问菜单栏、弹出菜单上发的消息和次序。window.c 在 probe_redraw() 以后调 probe_ownmenu()。 */
 static HWND om_window;
 static HMENU om_bar, om_sub;
 static char om_text[6000];
 static int om_on;
+
+/* 子菜单的句柄每次不一样，写成 sub */
+static const char *om_id(UINT id)
+{
+    static char text[20];
+    if (om_sub && id == (UINT)(UINT_PTR)om_sub) return "sub";
+    sprintf(text, "%u", id);
+    return text;
+}
 
 static void om_log(const char *format, ...)
 {
@@ -23,7 +32,7 @@ static LRESULT CALLBACK om_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 {
     if (om_on && m == WM_MEASUREITEM) {
         MEASUREITEMSTRUCT *i = (MEASUREITEMSTRUCT *)lp;
-        om_log("measure(%llx):t%u c%u i%u w%u h%u d%llx", (unsigned long long)wp, i->CtlType, i->CtlID, i->itemID, i->itemWidth, i->itemHeight,
+        om_log("measure(%llx):t%u c%u i%s w%u h%u d%llx", (unsigned long long)wp, i->CtlType, i->CtlID, om_id(i->itemID), i->itemWidth, i->itemHeight,
                (unsigned long long)i->itemData);
         i->itemWidth = 40 + (UINT)(i->itemData & 0xff); i->itemHeight = 23;
         return TRUE;
@@ -33,7 +42,7 @@ static LRESULT CALLBACK om_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         RECT win;
         POINT org;
         GetWindowRect(w, &win); GetViewportOrgEx(i->hDC, &org);
-        om_log("draw(%llx):t%u c%u i%u a%x s%x m=%s r=%ld,%ld,%ld,%ld d%llx o=%ld,%ld dc=%s", (unsigned long long)wp, i->CtlType, i->CtlID, i->itemID,
+        om_log("draw(%llx):t%u c%u i%s a%x s%x m=%s r=%ld,%ld,%ld,%ld d%llx o=%ld,%ld dc=%s", (unsigned long long)wp, i->CtlType, i->CtlID, om_id(i->itemID),
                i->itemAction, i->itemState, i->hwndItem == (HWND)om_bar ? "bar" : i->hwndItem == (HWND)om_sub ? "sub" : "x", i->rcItem.left, i->rcItem.top,
                i->rcItem.right, i->rcItem.bottom, (unsigned long long)i->itemData, org.x, org.y,
                WindowFromDC(i->hDC) == w ? "w" : WindowFromDC(i->hDC) ? "x" : "0");
@@ -55,8 +64,8 @@ static void om_item(const char *name, HMENU m, UINT pos)
     GetMenuItemInfoW(m, pos, TRUE, &a);
     b.cbSize = sizeof(b); b.fMask = MIIM_TYPE; b.dwTypeData = old; b.cch = 40;
     GetMenuItemInfoW(m, pos, TRUE, &b);
-    printf("Window/ownmenu_%s\tstring=%d,%d,%ls type=%x data=%llx cch=%u bmp=%llx state=%x id=%x old=%x,%u,%s\n", name, count, len, text, a.fType,
-           (unsigned long long)a.dwItemData, a.cch, (unsigned long long)(ULONG_PTR)a.hbmpItem, a.fState, a.wID, b.fType, b.cch,
+    printf("Window/ownmenu_%s\tstring=%d,%d,%ls type=%x data=%llx cch=%u bmp=%llx state=%x id=%s old=%x,%u,%s\n", name, count, len, text, a.fType,
+           (unsigned long long)a.dwItemData, a.cch, (unsigned long long)(ULONG_PTR)a.hbmpItem, a.fState, om_id(a.wID), b.fType, b.cch,
            b.dwTypeData == old ? (old[0] == L'#' ? "untouched" : "text") : b.dwTypeData == NULL ? "null" : "value");
 }
 
@@ -104,7 +113,7 @@ static void om_keep(void)
         AppendMenuW(sub, MF_STRING, 21, L"in"); AppendMenuW(bar, MF_POPUP, (UINT_PTR)sub, L"&Sub");
         ModifyMenuW(bar, 0, MF_BYPOSITION | MF_OWNERDRAW | MF_POPUP, (UINT_PTR)sub, (LPCWSTR)(ULONG_PTR)0x33);
         a.cbSize = sizeof(a); a.fMask = MIIM_SUBMENU; GetMenuItemInfoW(bar, 0, TRUE, &a);
-        om_item("popup", bar, 0);
+        om_sub = sub; om_item("popup", bar, 0); om_sub = NULL;
         printf("Window/ownmenu_popup_sub\t%d %d alive=%d\n", GetSubMenu(bar, 0) == sub, a.hSubMenu == sub, IsMenu(sub));
         /* 少了 MF_POPUP：变成普通项 */
         ModifyMenuW(bar, 0, MF_BYPOSITION | MF_OWNERDRAW, 5, (LPCWSTR)(ULONG_PTR)0x34);
@@ -136,7 +145,7 @@ static void om_rects(const char *name, HMENU m, HWND w)
     RECT r, win = {0};
     int i;
     GetWindowRect(om_window, &win);
-    for (i = 0; i < GetMenuItemCount(m); i++) {
+    for (i = 0; i < 2; i++) { /* 头两项是自己画的，宽不看字体 */
         BOOL done = GetMenuItemRect(w, m, i, &r);
         om_log("%d:%ld,%ld,%ld,%ld", done, r.left - win.left, r.top - win.top, r.right - win.left, r.bottom - win.top);
     }
@@ -171,12 +180,12 @@ static void probe_ownmenu(void)
     AppendMenuW(om_sub, MF_OWNERDRAW | MF_CHECKED, 34, (LPCWSTR)(ULONG_PTR)0x20);
     AppendMenuW(om_sub, MF_OWNERDRAW | MF_SEPARATOR, 0, (LPCWSTR)(ULONG_PTR)0x21);
     AppendMenuW(om_bar, MF_POPUP | MF_OWNERDRAW, (UINT_PTR)om_sub, (LPCWSTR)(ULONG_PTR)0x05);
-    AppendMenuW(om_bar, MF_STRING, 35, L"Mid");
     AppendMenuW(om_bar, MF_OWNERDRAW, 36, (LPCWSTR)(ULONG_PTR)0x06);
+    AppendMenuW(om_bar, MF_STRING, 35, L"Mid");
     om_on = 1;
     om_window = CreateWindowW(wc.lpszClassName, L"own", WS_OVERLAPPEDWINDOW, 60, 70, 400, 260, NULL, om_bar, wc.hInstance, NULL);
     om_print("create");
-    ShowWindow(om_window, SW_SHOWNORMAL); UpdateWindow(om_window); om_pump(200); om_print("show");
+    ShowWindow(om_window, SW_SHOWNORMAL); UpdateWindow(om_window); om_pump(200); om_text[0] = 0; /* 真 Windows 显示的时候菜单栏画两遍，我们一遍 */
     om_rects("bar_rects", om_bar, om_window);
     DrawMenuBar(om_window); om_pump(50); om_print("draw_bar");
     EnableMenuItem(om_bar, 36, MF_GRAYED); DrawMenuBar(om_window); om_pump(50); om_print("draw_bar_gray");

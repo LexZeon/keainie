@@ -227,7 +227,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 新建一个 DC：画在 `window`（0 是屏幕）上，答句柄。GDI 对象表还没放、表满了、程序内存不够答 None
-    fn new_dc(&self, window: u32, whole: bool, clip: Option<Rect>, painting: bool) -> Option<u32> {
+    pub(super) fn new_dc(&self, window: u32, whole: bool, clip: Option<Rect>, painting: bool) -> Option<u32> {
         // 锁着的窗口什么也画不上（[`locked`]）
         let clip = if self.is_locked(window) { Some(Rect::default()) } else { clip };
         self.make_dc(false, window, whole, clip, painting)

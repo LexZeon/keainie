@@ -297,7 +297,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if mask & menu::MIIM_BITMAP != 0 {
             put(&mut b, 72, &item.bitmap.to_le_bytes());
         }
-        if mask & (menu::MIIM_STRING | menu::MIIM_TYPE) != 0 {
+        // 旧的 MIIM_TYPE：dwTypeData 不是字的时候是图的句柄、0，字数照答（[`Item::old_type`]）
+        let instead = if mask & menu::MIIM_TYPE != 0 {
+            let (kind, instead) = item.old_type();
+            put(&mut b, 8, &kind.to_le_bytes());
+            instead
+        } else {
+            None
+        };
+        if let Some(value) = instead {
+            put(&mut b, 56, &value.to_le_bytes());
+            put(&mut b, 64, &(item.text.as_ref().map_or(0, Vec::len) as u32).to_le_bytes());
+        } else if mask & (menu::MIIM_STRING | menu::MIIM_TYPE) != 0 {
             let room = u32_at(&b, 64) as usize;
             let to = u64_at(&b, 56);
             let text = item.text.as_deref().unwrap_or(&[]);
@@ -459,17 +470,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let bar = base_nt::window::menu_bar_rect(style, ex_style, window);
         let chosen = crate::fonts::choose(&base_nt::params::menu_font())?;
         let items = self.icons.with_menu(menu, |m| m.items.clone())?;
-        let widths: Vec<i32> = items
+        let mut widths = items
             .iter()
             .map(|item| {
                 let (text, _, _) = menu::shown_text(item.text.as_deref().unwrap_or_default());
                 chosen.layout(&text, false).iter().map(|l| l.2).sum()
             })
-            .collect();
+            .collect::<Vec<i32>>();
         // 两边各留字的平均宽：52 个大小写字母的总宽除以 26、加 1 再除以 2（微软知识库「How To Calculate Dialog Base Units with
         // Non-System-Based Font」的算法），不是 tmAveCharWidth
         let letters: Vec<u16> = (b'A'..=b'Z').chain(b'a'..=b'z').map(u16::from).collect();
         let pad = (chosen.layout(&letters, false).iter().map(|l| l.2).sum::<i32>() / 26 + 1) / 2;
+        // 自己画的宽是答的加 14，高不看（真 Windows 的 `Window/ownmenu_bar_rects`）
+        for (width, item) in widths.iter_mut().zip(&items).filter(|(_, i)| i.kind & menu::MFT_OWNERDRAW != 0) {
+            *width = item.measured.unwrap_or_default().0 + 14 - 2 * pad;
+        }
         let rects = menu::bar_items((bar.left, bar.top, bar.bottom), &widths, pad)
             .into_iter()
             .map(|(left, top, right, bottom)| Rect { left, top, right, bottom })
@@ -482,6 +497,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// （文档「Keyboard Accelerators」：按 Alt 以前不显示，SPI_GETKEYBOARDCUES 默认关）。菜单开着时选中的那项底是 COLOR_MENUHILIGHT、
     /// 字是 COLOR_HIGHLIGHTTEXT（平的菜单，文档「GetSysColor」的 COLOR_MENUHILIGHT）
     pub(super) fn draw_menu_bar(&self, hwnd: u32) {
+        self.draw_menu_items(hwnd, None);
+    }
+
+    /// 画菜单栏；`only` 是只画这几项（选中的换了），自己画的项告诉窗口是选中变了
+    pub(super) fn draw_menu_items(&self, hwnd: u32, only: Option<&[usize]>) {
         /// 文档「GetSysColor」
         const COLOR_MENUTEXT: i32 = 7;
         const COLOR_GRAYTEXT: i32 = 17;
@@ -502,14 +522,25 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         const COLOR_MENUHILIGHT: i32 = 29;
         let back = Rect { bottom: bar.bar.bottom + 1, ..bar.bar };
         let lit = self.bar_hilite(hwnd);
-        let mut pieces = vec![(to_window(&back), base_nt::metrics::system_color(COLOR_MENUBAR))];
-        if let Some(r) = lit.and_then(|i| bar.items.get(i)) {
+        let empty = base_nt::metrics::system_color(COLOR_MENUBAR);
+        let wanted = |i: usize| only.is_none_or(|only| only.contains(&i));
+        let own = |item: &Item| item.kind & menu::MFT_OWNERDRAW != 0;
+        let mut pieces = Vec::new();
+        match only {
+            None => pieces.push((to_window(&back), empty)),
+            Some(only) => {
+                let plain = only.iter().filter(|&&i| items.get(i).is_some_and(|item| !own(item)));
+                pieces.extend(plain.filter_map(|&i| bar.items.get(i)).map(|r| (to_window(r), empty)));
+            }
+        }
+        if let Some(r) = lit.filter(|&i| wanted(i) && !items.get(i).is_some_and(own)).and_then(|i| bar.items.get(i)) {
             pieces.push((to_window(r), base_nt::metrics::system_color(COLOR_MENUHILIGHT)));
         }
         let texts: Vec<_> = items
             .iter()
             .zip(&bar.items)
             .enumerate()
+            .filter(|(i, (item, _))| wanted(*i) && !own(item))
             .map(|(i, (item, r))| {
                 let (text, _, _) = menu::shown_text(item.text.as_deref().unwrap_or_default());
                 let r = to_window(r);
@@ -526,14 +557,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             })
             .collect();
         self.draw_on_window(hwnd, &pieces, &texts, &lf);
+        let drawn: Vec<_> = items
+            .iter()
+            .zip(&bar.items)
+            .enumerate()
+            .filter(|(i, (item, _))| wanted(*i) && own(item))
+            .map(|(i, (item, r))| ownmenu::Drawn {
+                item: item.clone(),
+                rect: to_window(r),
+                selected: lit == Some(i),
+                action: if only.is_some() { ownmenu::ODA_SELECT } else { ownmenu::ODA_DRAWENTIRE },
+            })
+            .collect();
+        self.draw_own_items(hwnd, bar.menu, hwnd, true, &drawn);
     }
 
     /// `NtUserDrawMenuBar(窗口)`（文档「DrawMenuBar」）：菜单改了以后重画菜单栏。窗口没挂菜单答 0
     pub(super) fn draw_menu_bar_call(&self, a: &Arguments) -> Status {
         let Some(full) = self.windows.full(a.get(0)) else { return Status(0) };
-        if self.window_menu(u64::from(full)).is_none() {
-            return Status(0);
-        }
+        let Some(menu) = self.window_menu(u64::from(full)) else { return Status(0) };
+        self.measure_menu(full, menu);
         self.draw_menu_bar(full);
         Status(1)
     }

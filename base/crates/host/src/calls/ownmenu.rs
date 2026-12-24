@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 程序自己画的菜单项（MFT_OWNERDRAW）、自己画的图（HBMMENU_CALLBACK）：多大问窗口 WM_MEASUREITEM，画的时候给窗口 WM_DRAWITEM
+//! （文档「MEASUREITEMSTRUCT」「DRAWITEMSTRUCT」「WM_MEASUREITEM」「WM_DRAWITEM」）。照真 Windows 2025 的 `Window/ownmenu_*`、`poplook_own_*`：
+//! - 菜单栏上的在算客户区时量（建窗口的时候就来），弹出菜单的在 WM_INITMENUPOPUP 以后量；一项只量一次（[`base_nt::menu::Item::measured`]）；
+//! - wParam 是 0，CtlType 是 ODT_MENU，itemID 开子菜单的是子菜单的句柄，量的时候宽给 0、高给 16；
+//! - 菜单栏上的 rcItem 是窗口坐标、DC 是整个窗口的；弹出菜单的是菜单客户区坐标；
+//! - 选中、不选的只画那两项，itemAction 是 ODA_SELECT（自己画的图是 ODA_DRAWENTIRE）；TPM_NONOTIFY 的也发 WM_DRAWITEM。
+
+use super::*;
+use base_nt::menu::{self, Item};
+use base_nt::metrics::Rect;
+
+const WM_DRAWITEM: u32 = 0x002B;
+const WM_MEASUREITEM: u32 = 0x002C;
+/// 文档「DRAWITEMSTRUCT」
+const ODT_MENU: u32 = 1;
+pub(super) const ODA_DRAWENTIRE: u32 = 1;
+pub(super) const ODA_SELECT: u32 = 2;
+const ODS_SELECTED: u32 = 0x1;
+const ODS_CHECKED: u32 = 0x8;
+/// 不显示助记键的下划线（不按 Alt 的时候）
+const ODS_NOACCEL: u32 = 0x100;
+/// 量的时候先填的高（真 Windows 的 `Window/ownmenu_create`）
+const HEIGHT_HINT: u32 = 16;
+
+fn item_id(item: &Item) -> u32 {
+    if item.sub != 0 {
+        item.sub as u32
+    } else {
+        item.id
+    }
+}
+
+/// 要窗口画的一项：画在哪（DC 的坐标）、选中了没有、做什么
+pub(super) struct Drawn {
+    pub item: Item,
+    pub rect: Rect,
+    pub selected: bool,
+    pub action: u32,
+}
+
+impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    /// 菜单里没量过的问窗口 `hwnd`
+    pub(super) fn measure_menu(&self, hwnd: u32, handle: u64) {
+        let Some(items) = self.icons.with_menu(handle, |m| m.items.clone()) else { return };
+        for (at, item) in items.iter().enumerate().filter(|(_, i)| i.asks_size() && i.measured.is_none()) {
+            let mut b = [0u8; 32];
+            for (k, v) in [ODT_MENU, 0, item_id(item), 0, HEIGHT_HINT].iter().enumerate() {
+                b[k * 4..k * 4 + 4].copy_from_slice(&v.to_le_bytes());
+            }
+            b[24..].copy_from_slice(&item.data.to_le_bytes());
+            let Some((_, back)) = self.send_to_procedure(hwnd, WM_MEASUREITEM, 0, 0, &b) else { return };
+            // 窗口没答的（DefWindowProc 答 0）留着原来填的
+            let back = if back.len() >= b.len() { &back[..] } else { &b[..] };
+            let number = |at: usize| {
+                let bytes = back[at..].first_chunk::<4>().copied().unwrap_or_default();
+                i32::from_le_bytes(bytes).clamp(0, 0x7fff)
+            };
+            self.icons.set_measured(handle, at, (number(12), number(16)));
+        }
+    }
+
+    /// 叫窗口 `owner` 画菜单 `handle` 的几项，画在 `on` 上（`whole` 是整个窗口的 DC，不然是客户区的）。
+    /// 画完画面交给 Mac
+    pub(super) fn draw_own_items(&self, owner: u32, handle: u64, on: u32, whole: bool, items: &[Drawn]) {
+        if items.is_empty() {
+            return;
+        }
+        for Drawn { item, rect, selected, action } in items {
+            // 一项一个新的 DC：上一项换的字体、颜色不留给下一项
+            let Some(hdc) = self.new_dc(on, whole, None, false) else { return };
+            let state = ODS_NOACCEL
+                | if *selected { ODS_SELECTED } else { 0 }
+                // MFS_GRAYED、MFS_DISABLED 和 ODS_GRAYED、ODS_DISABLED 差一位（`ownmenu_draw_bar_gray` 的 106）
+                | if item.state & (menu::MF_GRAYED | menu::MF_DISABLED) != 0 { 6 } else { 0 }
+                | if item.state & menu::MF_CHECKED != 0 { ODS_CHECKED } else { 0 };
+            let mut b = [0u8; 64];
+            for (k, v) in [ODT_MENU, 0, item_id(item), *action, state].iter().enumerate() {
+                b[k * 4..k * 4 + 4].copy_from_slice(&v.to_le_bytes());
+            }
+            b[24..32].copy_from_slice(&handle.to_le_bytes());
+            b[32..40].copy_from_slice(&u64::from(hdc).to_le_bytes());
+            b[40..56].copy_from_slice(&rect_bytes(*rect));
+            b[56..].copy_from_slice(&item.data.to_le_bytes());
+            let sent = self.send_to_procedure(owner, WM_DRAWITEM, 0, 0, &b);
+            self.free_dc(u64::from(hdc));
+            if sent.is_none() {
+                return;
+            }
+        }
+    }
+}
