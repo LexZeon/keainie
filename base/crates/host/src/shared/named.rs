@@ -1,11 +1,11 @@
 //! 几个进程共用的有名字的对象（ADR 0288）：事件、互斥体、信号量的名字和状态，放在共用的表（[`super::Shared`]）后面一段里。
 //!
-//! - 表头一页，第 0 个字是「变了几次」：共用的对象变了就加一，再用 `os_sync_wake_by_address_all` 叫醒睡在它上面的
+//! - 表头三页，第 0 个字是「变了几次」：共用的对象变了就加一，再用 `os_sync_wake_by_address_all` 叫醒睡在它上面的
 //!   （`<os/os_sync_wait_on_address.h>`，macOS 14.4 起有，带 SHARED 标志的几个进程之间也行）。每个用到共用对象的进程有一条看守线程睡在它上面，
 //!   醒了就叫醒这个进程里等着的（[`base_nt::wait::changed`]），它们自己再看等的东西。老系统没有这两个函数，就每 5 毫秒看一次。
 //! - 表头第 1 个字是「建过几项」，新建的一项拿它加一当号（[`Record::serial`]）：没有文件的 section 的内存是底座文件夹里
 //!   `named-sections/<号>` 这个文件（[`crate::pages::MacSource`] 的 `shared`），别的进程按号打开同一个文件映射；这一项空出来时删掉它。
-//! - 后面 [`NAMED`] 项，每项 [`RECORD_WORDS`] 个字：种类、哪个目录、名字多长；名字的散列；有句柄的槽、在用的槽（各 128 位）；门；状态；
+//! - 一共 [`NAMED`] 项。每一项的头（种类、哪个目录、名字多长）挨着放在表头后两页，后面每项 [`RECORD_WORDS`] 个字：名字的散列；有句柄的槽、在用的槽（各 512 位）；门；状态；
 //!   上限（section 是大小）；号；名字（最多 [`NAME_UNITS`] 个字，再长的只在这个进程里）；安全描述符多长、内容。种类是 0 的是空的。
 //! - 安全描述符最多 [`SECURITY_BYTES`] 个字节放在项里，再长的放在底座文件夹的 `named-security/<号>` 里，这一项空出来时一起删。
 //!   新建的在表锁里和别的几样一起放好，以后改、读都锁着那一项的门。写之前先记成 [`BROKEN`]，写完再记多长：写到一半的进程没了，
@@ -29,10 +29,9 @@ use std::time::Duration;
 pub(super) const NAMED: usize = 1024;
 /// 名字最多几个字
 pub(super) const NAME_UNITS: usize = 256;
-/// 一项的字：头、散列、有句柄的槽、在用的槽、门、状态、上限、名字
-const HEAD: usize = 0;
-const HASH: usize = 1;
-const HOLDERS: usize = 2;
+/// 一项的字：散列、有句柄的槽、在用的槽、门、状态、上限、名字（头在 [`Shared::head`]）
+const HASH: usize = 0;
+const HOLDERS: usize = 1;
 const USERS: usize = HOLDERS + WORDS;
 const GATE: usize = USERS + WORDS;
 const STATE: usize = GATE + 1;
@@ -46,8 +45,10 @@ const SECURITY_BYTES: usize = 504;
 pub(super) const RECORD_WORDS: usize = SECURITY + SECURITY_BYTES / 8;
 /// 描述符写到一半
 const BROKEN: u64 = u64::MAX;
-/// 表头那一页
-pub(super) const HEADER: usize = 4096;
+/// 每一项的头从表头的哪里起：挨在一起放，找空的、找名字、替以前的人收尾时没人用的项只看这两页
+const HEADS_AT: usize = 4096;
+/// 表头那三页
+pub(super) const HEADER: usize = HEADS_AT + (NAMED * 8).next_multiple_of(4096);
 
 /// 没名字的（[`Shelf::nameless`]）记的目录号：没有哪个目录用它，按名字找不到
 const NAMELESS: u8 = 0xff;
@@ -101,6 +102,10 @@ impl Shared {
     fn named(&self, record: usize, field: usize) -> &AtomicU64 {
         self.word(Self::named_at(record, field))
     }
+    /// 一项的头：种类、哪个目录、名字多长；0 是空的
+    fn head(&self, record: usize) -> &AtomicU64 {
+        self.word(super::NAMED_AT + HEADS_AT + record * 8)
+    }
     /// 「变了几次」
     fn generation(&self) -> &AtomicU64 {
         self.word(super::NAMED_AT)
@@ -136,13 +141,13 @@ impl Shared {
 
     /// 在表锁里：没有活着的槽有句柄、在用，就空出来
     fn tidy_named(&self, record: usize) -> bool {
-        if self.named(record, HEAD).load(Ordering::Acquire) == 0 {
+        if self.head(record).load(Ordering::Acquire) == 0 {
             return true;
         }
         if self.any_alive(record, HOLDERS) || self.any_alive(record, USERS) {
             return false;
         }
-        let head = self.named(record, HEAD).swap(0, Ordering::AcqRel);
+        let head = self.head(record).swap(0, Ordering::AcqRel);
         self.forget_security(record);
         if SharedKind::from_number(head & 0xff) == Some(SharedKind::Section) {
             if let Some(path) = crate::pages::shared_section_path(self.named(record, SERIAL).load(Ordering::Acquire)) {
@@ -160,7 +165,7 @@ impl Shared {
         let (word, bit) = (slot / 64, 1u64 << (slot % 64));
         let gate_holder = slot as u64 + 1;
         for r in 0..NAMED {
-            let head = self.named(r, HEAD).load(Ordering::Acquire);
+            let head = self.head(r).load(Ordering::Acquire);
             if head == 0 {
                 continue;
             }
@@ -181,7 +186,7 @@ impl Shared {
 
     /// 在表锁里：第 `record` 项是不是 `directory` 里的 `name`
     fn named_is(&self, record: usize, directory: u8, name: &[u16], ignore_case: bool, hash: u64) -> bool {
-        let head = self.named(record, HEAD).load(Ordering::Acquire);
+        let head = self.head(record).load(Ordering::Acquire);
         if head == 0
             || (head >> 8 & 0xff) as u8 != directory
             || self.named(record, HASH).load(Ordering::Acquire) != hash
@@ -285,7 +290,7 @@ impl Named {
             counts[0] += 1;
             counts[1] += 1;
         }
-        let head = self.shared.named(record, HEAD).load(Ordering::Acquire);
+        let head = self.shared.head(record).load(Ordering::Acquire);
         let kind = SharedKind::from_number(head & 0xff).expect("表里的种类都认得");
         let mutant = kind == SharedKind::Mutant;
         if mutant {
@@ -324,7 +329,7 @@ impl Named {
             return None;
         }
         let head = fresh.kind as u64 | u64::from(directory) << 8 | (name.len() as u64) << 16;
-        self.shared.named(r, HEAD).store(head, Ordering::Release);
+        self.shared.head(r).store(head, Ordering::Release);
         Some(())
     }
 
@@ -445,7 +450,7 @@ impl Shelf for Named {
     fn names(&self, directory: u8) -> Vec<Vec<u16>> {
         self.shared.locked(|| {
             let live = |r: usize| {
-                let head = self.shared.named(r, HEAD).load(Ordering::Acquire);
+                let head = self.shared.head(r).load(Ordering::Acquire);
                 (head != 0 && (head >> 8 & 0xff) as u8 == directory && self.shared.any_alive(r, HOLDERS))
                     .then(|| self.shared.name_of(r, (head >> 16 & 0xffff) as usize))
             };
@@ -467,7 +472,7 @@ impl Shelf for Named {
             return None;
         }
         self.shared.locked(|| {
-            let same = self.shared.named(record, HEAD).load(Ordering::Acquire) != 0
+            let same = self.shared.head(record).load(Ordering::Acquire) != 0
                 && self.shared.named(record, SERIAL).load(Ordering::Acquire) == serial;
             same.then(|| self.hand_out(record, slot))
         })

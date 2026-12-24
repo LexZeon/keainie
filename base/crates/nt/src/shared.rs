@@ -250,19 +250,21 @@ impl Gate {
     }
 }
 
-/// 互斥体的状态（[`crate::mutant`]）塞进一个字：低 40 位是拥有者（[`owner_id`]，0 是没人），第 40 位「被放弃了」，往上 23 位拿了几次
+/// 互斥体的状态（[`crate::mutant`]）塞进一个字：低 42 位是拥有者（[`owner_id`]，0 是没人），第 42 位「被放弃了」，往上 21 位拿了几次
 pub fn pack(owner: Option<u64>, depth: u32, abandoned: bool) -> u64 {
-    owner.unwrap_or(0) & OWNER_MASK | u64::from(abandoned) << 40 | u64::from(depth.min(MOST_SHARED)) << 41
+    owner.unwrap_or(0) & OWNER_MASK | u64::from(abandoned) << 42 | u64::from(depth.min(MOST_SHARED)) << 43
 }
 pub fn unpack(word: u64) -> (Option<u64>, u32, bool) {
     let owner = word & OWNER_MASK;
-    ((owner >> 32 != 0).then_some(owner), (word >> 41) as u32, word >> 40 & 1 != 0)
+    ((owner >> 32 != 0).then_some(owner), (word >> 43) as u32, word >> 42 & 1 != 0)
 }
-const OWNER_MASK: u64 = (1 << 40) - 1;
-/// 共用的互斥体最多拿这么多次（23 位）
-pub(crate) const MOST_SHARED: u32 = (1 << 23) - 1;
+const OWNER_MASK: u64 = (1 << 42) - 1;
+/// 共用的互斥体最多拿这么多次（21 位）
+pub(crate) const MOST_SHARED: u32 = (1 << 21) - 1;
+/// 宿主的表最多几个进程槽：加 1 以后要放得进 10 位（[`owner_id`]）
+pub const MOST_SLOTS: usize = (1 << 10) - 1;
 
-/// 共用的互斥体的拥有者：进程槽加 1 放在 32 到 40 位，线程号放在低 32 位（几个进程的线程号会重，加上槽就不重了）
+/// 共用的互斥体的拥有者：进程槽加 1 放在 32 到 41 位，线程号放在低 32 位（几个进程的线程号会重，加上槽就不重了）
 pub fn owner_id(slot: u32, thread: u64) -> u64 {
     (u64::from(slot) + 1) << 32 | (thread & 0xffff_ffff)
 }
@@ -425,11 +427,11 @@ pub(crate) mod tests {
             (None, 0, false),
             (None, 0, true),
             (Some(owner_id(0, 0x104)), 1, false),
-            (Some(owner_id(127, 0xffff_fffc)), MOST_SHARED, true),
+            (Some(owner_id(MOST_SLOTS as u32 - 1, 0xffff_fffc)), MOST_SHARED, true),
         ] {
             assert_eq!(unpack(pack(owner, depth, abandoned)), (owner, depth, abandoned));
         }
-        assert_eq!(owner_slot(owner_id(5, 0x108)), 5);
+        assert_eq!((owner_slot(owner_id(5, 0x108)), owner_slot(owner_id(511, 0x108))), (5, 511));
         // 几个进程的线程号一样，槽不一样就不是同一个拥有者
         assert_ne!(owner_id(1, 0x104), owner_id(2, 0x104));
     }
