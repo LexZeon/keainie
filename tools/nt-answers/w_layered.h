@@ -213,7 +213,7 @@ static void lay_get(const char *id, HWND w)
 
 static void probe_layered_more(void)
 {
-    HBITMAP bs, bo, bt = NULL; HDC steps, solid, thin; HWND w; SIZE s = {100, 80}; POINT o = {0, 0}; BOOL ok; DWORD e; char t[400]; RECT r; int i;
+    HBITMAP bs, bo; HDC steps, solid; HWND w; SIZE s = {100, 80}; POINT o = {0, 0}; BOOL ok; char t[400]; RECT r; int i;
     steps = lay_picture(100, 80, lay_steps, &bs); solid = lay_picture(100, 80, lay_solid, &bo);
     lay_back(RGB(0x20, 0x40, 0x60));
     w = lay_make(0, WS_POPUP, 1); lay_log[0] = 0; lay_on = 1; lay_style(w, 1); lay_pump(60); lay_on = 0; lay_get("layered_added_shown", w); printf("Window/layered_added_seen\t%s\n", lay_log);
@@ -229,6 +229,15 @@ static void probe_layered_more(void)
     /* 压得几乎没有了：0x01 乘 128 */
     w = lay_make(WS_EX_LAYERED, WS_POPUP, 1); for (i = 0; i < 4; i++) { static const int a[] = {255, 128, 127, 1}; lay_give(w, NULL, &s, steps, &o, 0, a[i], AC_SRC_ALPHA, ULW_ALPHA); lay_pump(60); lay_row(t, sizeof t); printf("Window/layered_faint_%d\t%s hit=%s,%s,%s,%s\n", a[i], t, lay_who(w, 15, 5), lay_who(w, 25, 5), lay_who(w, 35, 5), lay_who(w, 85, 5)); }
     { DWORD x = GetWindowLongW(w, GWL_EXSTYLE); SetWindowLongW(w, GWL_EXSTYLE, x | WS_EX_TRANSPARENT); lay_give(w, NULL, &s, steps, &o, 0, 255, AC_SRC_ALPHA, ULW_ALPHA); lay_pump(60); printf("Window/layered_update_transparent\tpixel=%06lX at=%s\n", lay_at(35, 5), lay_who(w, 35, 5)); SetWindowLongW(w, GWL_EXSTYLE, x); }
+    DestroyWindow(w); lay_pump(30); DeleteDC(steps); DeleteDC(solid); DeleteObject(bs); DeleteObject(bo);
+}
+
+/* 第二批的后一半（一趟问不完，分开跑） */
+static void probe_layered_rest(void)
+{
+    HBITMAP bs, bo, bt = NULL; HDC steps, solid, thin; HWND w; SIZE s = {100, 80}; POINT o = {0, 0}; BOOL ok; DWORD e; char t[400]; RECT r; int i;
+    steps = lay_picture(100, 80, lay_steps, &bs); solid = lay_picture(100, 80, lay_solid, &bo);
+    lay_back(RGB(0x20, 0x40, 0x60)); w = lay_make(WS_EX_LAYERED, WS_POPUP, 1);
     /* 三种 prcDirty：每次先整张交一遍 */
     { UPDATELAYEREDWINDOWINFO u; BLENDFUNCTION b = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA}; static const RECT dirty[] = {{0, 0, 40, 80}, {0, 0, 100, 80}, {20, 0, 200, 80}, {50, 0, 50, 80}}; BOOL (WINAPI *indirect)(HWND, const UPDATELAYEREDWINDOWINFO *) = (void *)GetProcAddress(GetModuleHandleW(L"user32.dll"), "UpdateLayeredWindowIndirect");
       for (i = 0; i < 4; i++) { ZeroMemory(&u, sizeof u); u.cbSize = sizeof u; u.psize = &s; u.hdcSrc = solid; u.pptSrc = &o; u.pblend = &b; u.dwFlags = ULW_ALPHA; u.prcDirty = &dirty[i]; ok = lay_give(w, NULL, &s, steps, &o, 0, 255, AC_SRC_ALPHA, ULW_ALPHA); lay_pump(60); SetLastError(0); ok = indirect(w, &u); e = GetLastError(); lay_pump(60); lay_row(t, sizeof t); printf("Window/layered_dirty_%d\tok=%d error=%lu %s hit=%s\n", i, ok, e, t, lay_who(w, 5, 5)); } }
@@ -243,7 +252,7 @@ static void probe_layered_more(void)
     DestroyWindow(w); DeleteDC(steps); DeleteDC(solid); DeleteDC(thin); DeleteObject(bs); DeleteObject(bo); DeleteObject(bt);
 }
 
-static void probe_layered(void)
+static void lay_start(void)
 {
     WNDCLASSW wc = {0};
     wc.lpfnWndProc = lay_proc; wc.hInstance = GetModuleHandleW(NULL); wc.lpszClassName = L"KeainieLayered"; RegisterClassW(&wc);
@@ -251,6 +260,10 @@ static void probe_layered(void)
     lay_under = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"KeainieUnder", L"u", WS_POPUP | WS_VISIBLE, 100, 100, 200, 160, NULL, NULL, wc.hInstance, NULL);
     lay_pump(200);
     printf("Window/layered_backdrop\tpixel=%06lX\n", lay_at(5, 5));
-    lay_attributes(); lay_update(); probe_layered_more();
+}
+
+static void probe_layered(void)
+{
+    lay_start(); lay_attributes(); lay_update(); probe_layered_more(); probe_layered_rest();
     DestroyWindow(lay_under);
 }
