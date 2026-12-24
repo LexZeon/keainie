@@ -57,10 +57,16 @@ static LRESULT CALLBACK xs_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         xs_note(" %s:slow_end", who);
         return 6;
     case XS_REPLY:
+    {
+        /* 发的那条线程这时已经醒了，睡完再记，两边记的先后才是定的 */
+        DWORD flags;
+        BOOL again;
         r = ReplyMessage(77);
-        xs_note(" %s:reply=%d,%lx,again=%d", who, (int)r, InSendMessageEx(NULL), ReplyMessage(78));
+        flags = InSendMessageEx(NULL);
+        again = ReplyMessage(78);
         Sleep(60);
-        xs_note(" %s:reply_end", who);
+        xs_note(" %s:reply=%d,%lx,again=%d %s:reply_end", who, (int)r, flags, again, who);
+    }
         return 8;
     case XS_POSTED: xs_note(" %s:posted(%d)in=%d", who, (int)wp, InSendMessage()); return 0;
     case XS_KILL:

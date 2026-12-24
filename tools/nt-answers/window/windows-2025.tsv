@@ -1474,7 +1474,7 @@ Window/outline_huge	box=2300,2932 inc=2958 ppem=4096
 Window/xsend_plain	 far:ask(1,2)in=1,1,mine=1 send=1234567800000001,ebeef near:ask(3,4)in=0,0,mine=1 near=1234567800000003,ebeef far:ask(5,6)in=1,1,mine=1 timeout=1,ebeef out=1234567800000005
 Window/xsend_nested	 far:back near:ask(9,7)in=1,1,mine=1 far:got=9 back=5,ebeef
 Window/xsend_nested_block	 far:back block=0,e5b4 near:ask(9,7)in=1,1,mine=1 far:got=9
-Window/xsend_reply	 far:reply=1,9,again=0 reply=4d,ebeef early=1 far:reply_end
+Window/xsend_reply	 reply=4d,ebeef early=1 far:reply=1,9,again=0 far:reply_end
 Window/xsend_one_way	 near_reply=0,ebeef post=1,ebeef far:posted(1)in=0 notify=1,ebeef far:ask(2,0)in=1,2,mine=1 callback=1,ebeef far:ask(3,0)in=1,4,mine=1 pump callback(1,1,42,3) near:ask(4,0)in=0,0,mine=1 callback(0,1,43,4) callback_near=1,ebeef
 Window/xsend_text	 far:settext! settext=1,ebeef far:gettext! gettext=5,ebeef ho length=5,ebeef
 Window/xsend_pos	 far:changing! far:changed! far:size(60,70)! pos=1,ebeef at=20,30,80,100
