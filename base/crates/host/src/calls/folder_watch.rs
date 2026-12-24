@@ -71,6 +71,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             event,
             apc,
             value: a.get(3),
+            completion: file.completion().clone(),
             file: Arc::downgrade(&file),
             thread: me.map_or(0, |thread| thread.id()),
             told: synchronous.then_some(told),

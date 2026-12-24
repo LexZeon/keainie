@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
+use base_nt::completion::Completion;
 use base_nt::file::File;
 use base_nt::notify::{Happened, Now, Taken, Watcher};
 use base_nt::{wait, Event, Status};
@@ -131,7 +132,10 @@ pub struct Request {
     pub apc: Option<(Arc<base_nt::thread::Thread>, base_nt::apc::Apc)>,
     /// 完成端口的包里带的（程序给的 APC 参数），0 是不要
     pub value: u64,
-    /// 关了就没有：句柄关掉收场的那一回不放包
+    /// 绑着的完成端口。自己拿着：句柄关掉才收场的那一回，文件已经没了，端口照样要收到
+    /// （真 Windows 的 tools/nt-answers/chromium/closeport.c：watch_close、watch_two_close）
+    pub completion: Arc<Completion>,
+    /// 文件自己的触发状态归它管；关了就没有
     pub file: Weak<File<MacFile>>,
     /// 是哪条线程要的（取消只取消自己的）
     pub thread: u64,
@@ -161,8 +165,8 @@ impl Request {
         }
         if let Some((thread, apc)) = &self.apc {
             thread.apcs().push(*apc);
-        } else if let Some(file) = &file {
-            file.completion().done(self.value, status, bytes.len() as u64, false);
+        } else {
+            self.completion.done(self.value, status, bytes.len() as u64, false);
         }
         if let Some(told) = &self.told {
             // 等的线程不在了（进程在结束）就算了
@@ -447,6 +451,7 @@ unsafe extern "C" fn heard(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base_nt::completion::{Packet, Port};
 
     /// 等到 `watch` 攒够 `want` 里写的（「号:名字」），或者 3 秒
     fn until(watch: &Watch, want: &[&str]) -> Vec<String> {
@@ -475,6 +480,39 @@ mod tests {
             }
         }
         got
+    }
+
+    /// 带着没做完的请求关掉：每一笔都回到端口，次序是要的次序，0x10B、0 字节（真 Windows 的 closeport.c：watch_two_close）
+    #[test]
+    fn closing_sends_every_request_to_the_port() {
+        let root = std::env::temp_dir().join(format!("keainie-watch-close-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let watch = Watch::start(root.canonicalize().unwrap(), (0, 3), 0x1, false, 1 << 10).unwrap();
+        let port = Arc::new(Port::default());
+        let completion = Arc::new(Completion::default());
+        completion.associate(port.clone(), 5).unwrap();
+        let mut results = [[0u64; 2]; 2];
+        for (i, result) in results.iter_mut().enumerate() {
+            let request = Request {
+                io_status_block: result.as_mut_ptr() as u64,
+                buffer: 0,
+                room: 0,
+                event: None,
+                apc: None,
+                value: 0x10 + i as u64,
+                completion: completion.clone(),
+                file: Weak::new(),
+                thread: 0,
+                told: None,
+            };
+            watch.ask(request).unwrap();
+        }
+        assert!(port.is_empty(), "没变就等着");
+        drop(watch);
+        let packet = |value| Packet { key: 5, value, status: Status::NOTIFY_CLEANUP, information: 0 };
+        assert_eq!(port.take(9), [packet(0x10), packet(0x11)]);
+        assert_eq!(results, [[0x10B, 0]; 2]);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// 真的 Mac 文件夹：建、写、改名、删、子文件夹里的，都说得对；开始盯以前就有的不说
