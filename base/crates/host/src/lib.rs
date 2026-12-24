@@ -21,6 +21,8 @@ pub mod fonts;
 pub mod gdi;
 pub mod glyphs;
 pub mod gpu;
+#[cfg(target_arch = "x86_64")]
+mod jobs;
 pub mod limits;
 pub mod load;
 pub mod mac_input;

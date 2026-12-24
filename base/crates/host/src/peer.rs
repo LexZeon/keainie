@@ -45,6 +45,13 @@ const WATCH: u8 = 6;
 /// 结束它：退出码。不答
 const END: u8 = 7;
 
+/// 你进了我的第几个作业。答完以后这条连接留着：来一个字节说「我没了你要不要跟着结束」，断开就是我没了，或者你不在里面了
+const JOIN: u8 = 8;
+/// 我开的子进程（Mac 进程号、说没说要出去）进不进你的第几个作业
+const ADMIT: u8 = 9;
+/// 你在不在作业里：答 1、0
+const IN_A_JOB: u8 = 10;
+
 /// 一条消息最长多少（只有先预留的共享内存提交过哪些段是变长的）
 const MOST: usize = 1 << 20;
 /// 那边多久不答就不等了
@@ -248,6 +255,9 @@ pub struct Other {
 }
 
 impl Other {
+    pub fn mac(&self) -> u32 {
+        self.mac
+    }
     fn open(mac: u32) -> Option<Arc<Other>> {
         static OPEN: Mutex<Vec<Weak<Other>>> = Mutex::new(Vec::new());
         let mut open = lock(&OPEN);
@@ -272,6 +282,7 @@ impl Other {
                 other.times();
                 lock(&other.times).exited = base_nt::info::system_time(std::time::SystemTime::now());
                 *lock(&other.exit) = Some(code);
+                crate::jobs::settle();
                 base_nt::wait::changed();
             }
         };
@@ -394,6 +405,16 @@ fn answer_all(line: UnixStream, owner: &Weak<impl Owner>) {
                 }
                 return;
             }
+            Some(JOIN) => {
+                if let Some((owner, job)) = from.number().zip(from.wide()) {
+                    let joined = crate::jobs::Membership::new(owner, job);
+                    if send(&line, &Body::default().number(0).0, None).is_ok() {
+                        stay(&line);
+                    }
+                    drop(joined);
+                }
+                return;
+            }
             Some(END) => crate::run::exit_now(from.number().unwrap_or(1)),
             Some(kind) => {
                 if answer(&line, &*owner, kind, from, fd).is_err() {
@@ -403,6 +424,51 @@ fn answer_all(line: UnixStream, owner: &Weak<impl Owner>) {
             None => return,
         }
     }
+}
+
+/// 在别人的作业里，直到那边断开。最后一次听到的是「跟着结束」的，建作业的没了就结束，退出码 0（JB/owner_killed）
+fn stay(line: &UnixStream) {
+    let mut together = false;
+    while let Ok(Some((body, _))) = receive(line) {
+        together = body.first().is_some_and(|&b| b != 0);
+    }
+    if together {
+        crate::run::exit_now(0);
+    }
+}
+
+/// 说给 `mac` 听：它进了这个进程的第 `job` 个作业。答的那条连接留着（[`JOIN`]）
+pub(crate) fn join(mac: u32, job: u64) -> Result<UnixStream, Status> {
+    let line = connect(mac).map_err(|_| Status::PROCESS_IS_TERMINATING)?;
+    let body = Body::default().byte(JOIN).number(std::process::id()).wide(job);
+    let answer = send(&line, &body.0, None).and_then(|()| receive(&line));
+    answer.ok().flatten().map(|_| line).ok_or(Status::PROCESS_IS_TERMINATING)
+}
+
+/// 在作业里的那个进程听着的连接：说一声建作业的没了要不要跟着结束
+pub(crate) fn together(line: &UnixStream, on: bool) {
+    // 那边已经没了的写不进去，不管
+    let _ = send(line, &[on.into()], None);
+}
+
+/// 问建作业的进程 `owner`：刚开的 `mac` 进不进它的第 `job` 个作业。那边已经没了的，作业也没了
+pub(crate) fn admit(owner: u32, job: u64, mac: u32, breakaway: bool) -> Result<(), Status> {
+    let Ok(line) = connect(owner) else { return Ok(()) };
+    let body = Body::default().byte(ADMIT).wide(job).number(mac).byte(breakaway.into());
+    let answer = send(&line, &body.0, None).and_then(|()| receive(&line));
+    match answer.ok().flatten().and_then(|(body, _)| Fields(&body).number()) {
+        None | Some(0) => Ok(()),
+        Some(status) => Err(Status(status)),
+    }
+}
+
+/// 问 `mac` 在不在作业里
+pub(crate) fn in_a_job(mac: u32) -> Result<bool, Status> {
+    let line = connect(mac).map_err(|_| Status::PROCESS_IS_TERMINATING)?;
+    let answer = send(&line, &[IN_A_JOB], None).and_then(|()| receive(&line));
+    let answer = answer.ok().flatten().ok_or(Status::PROCESS_IS_TERMINATING)?;
+    let mut answer = Fields(&answer.0);
+    Ok(answer.number() == Some(0) && answer.wide() == Some(1))
 }
 
 /// 答一件：4 字节的状态，成功的后面跟着答案
@@ -448,6 +514,12 @@ fn answer(line: &UnixStream, owner: &impl Owner, kind: u8, mut from: Fields, fd:
                 base_nt::duplicate::duplicate(owner.handles(), None, me, source, me, access, attributes, options);
             reply(done)
         }
+        ADMIT => {
+            let mut read = || Some((from.wide()?, from.number()?, from.byte()? != 0));
+            let (job, mac, breakaway) = read().ok_or_else(garbled)?;
+            reply(crate::jobs::admit(job, mac, breakaway).map(|()| 0))
+        }
+        IN_A_JOB => reply(Ok(crate::jobs::here().into())),
         _ => Err(garbled()),
     }
 }

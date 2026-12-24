@@ -1,0 +1,123 @@
+JB/create access=1F003F
+JB/empty 1 total=0 active=0 terminated=0 list 1 0 0
+JB/query_0_size C0000003 need=5555
+JB/query_1_size C0000004 need=5555
+JB/query_2_size C0000004 need=5555
+JB/query_3_size C0000004 need=5555
+JB/query_4_size C0000004 need=5555
+JB/query_5_size C0000004 need=5555
+JB/query_6_size C0000004 need=5555
+JB/query_7_size C0000004 need=5555
+JB/query_8_size C0000004 need=5555
+JB/query_9_size C0000004 need=5555
+JB/query_10_size C0000004 need=5555
+JB/query_11_size C0000004 need=5555
+JB/query_12_size C0000004 need=5555
+JB/query_13_size C0000004 need=5555
+JB/query_14_size C0000023 need=10
+JB/query_1_48 00000000 need=30
+JB/query_1_47 C0000004 need=5555
+JB/query_1_49 C0000004 need=5555
+JB/query_2_64 00000000 need=40
+JB/query_2_63 C0000004 need=5555
+JB/query_2_80 C0000004 need=5555
+JB/query_3_8 C0000004 need=5555
+JB/query_3_7 C0000004 need=5555
+JB/query_3_16 00000000 need=8
+JB/query_4_4 00000000 need=4
+JB/query_4_8 C0000004 need=5555
+JB/query_5_72 00000000 need=48
+JB/query_6_4 00000000 need=4
+JB/query_7_16 C0000003 need=10
+JB/query_8_96 00000000 need=60
+JB/query_9_144 00000000 need=90
+JB/query_9_143 C0000004 need=5555
+JB/query_9_200 C0000004 need=5555
+JB/query_11_2 00000000 need=0
+JB/query_12_40 C0000004 need=5555
+JB/query_15_8 00000000 need=8
+JB/query_99_8 C0000003 need=5555
+JB/fresh_limits flags=0 active=0 affinity=0 class=32 scheduling=5 pm=0 jm=0 min=0 max=0
+JB/set_2000 extended=00000000 now=2000 basic=C000000D
+JB/set_3FFF extended=C000000D now=0 basic=C000000D
+JB/set_4000 extended=C000000D now=0 basic=C000000D
+JB/set_7FFF extended=C000000D now=0 basic=C000000D
+JB/set_8000 extended=C000000D now=0 basic=C000000D
+JB/set_80000000 extended=C000000D now=0 basic=C000000D
+JB/set_800 extended=00000000 now=800 basic=C000000D
+JB/set_1000 extended=00000000 now=1000 basic=C000000D
+JB/set_400 extended=00000000 now=400 basic=C000000D
+JB/set_8 extended=00000000 now=8 basic=00000000
+JB/set_200 extended=00000000 now=200 basic=C000000D
+JB/set_100 extended=00000000 now=100 basic=C000000D
+JB/set_10 extended=00000000 now=10 basic=00000000
+JB/set_20 extended=C000000D now=0 basic=C000000D
+JB/set_80 extended=00000000 now=80 basic=00000000
+JB/set_1 extended=C0000061 now=0 basic=C0000061
+JB/set_2 extended=00000000 now=2 basic=00000000
+JB/set_4 extended=00000000 now=4 basic=00000000
+JB/set_short C0000004
+JB/set_long C0000004
+JB/set_class_1 C0000003
+JB/set_class_99 C0000003
+JB/set_bad_buffer C0000005
+JB/ui_ff 00000000 FF
+JB/ui_100 00000000
+JB/end_1 00000000
+JB/end_2 C000000D
+JB/port 1
+JB/port_again 0 87
+JB/before_assign 0 00000123
+JB/assign 1 0
+JB/after_assign 1 00000124 any=00000124 self=00000123
+JB/assign_again 00000000
+JB/one 1 total=1 active=1 terminated=0 list 1 1 1
+JB/list_room_1 00000000 need=10 is_it=1
+JB/list_room_0 C0000004 need=10 1 1
+JB/job_wait_running 102
+JB/quit_code 7
+JB/after_quit 1 total=1 active=0 terminated=0 list 1 0 0
+JB/job_wait_empty 102
+JB/message_0 6 key=77 pid=1
+JB/message_1 7 key=77 pid=1
+JB/message_2 4 key=77 pid=0
+JB/message_3 none
+JB/assign_exited C0000022
+JB/after_exited 1 total=1 active=0 terminated=0 list 1 0 0
+JB/nest_code 1
+JB/nest 1 total=3 active=1 terminated=0 list 1 1 1
+JB/terminate 00000000
+JB/terminated 1 total=3 active=0 terminated=0 list 1 0 0
+JB/terminate_code 34
+JB/limit_first 00000000
+JB/limit_second C0000044
+JB/limit_second_alive 102
+JB/limit 1 total=1 active=1 terminated=0 list 1 1 1
+JB/limit_nest 1916
+JB/break_no 105
+JB/break_no 1 total=1 active=0 terminated=0 list 1 0 0
+JB/break_silent 1
+JB/break_silent 1 total=1 active=0 terminated=0 list 1 0 0
+JB/close_plain 102
+JB/close_first 102
+JB/close_last 0
+JB/owner_child_alive 102
+JB/owner_killed 0
+JB/list_attribute 1 0
+JB/list_create 1
+JB/list_in 00000124
+JB/list_code 7
+JB/no_right_assign C0000022
+JB/no_right_query C0000022
+JB/no_right_set C0000022
+JB/no_right_terminate C0000022
+JB/no_right_in C0000022
+JB/wrong_type C0000024
+JB/wrong_process C0000024
+JB/bad_job C0000008
+JB/named_again 1 183
+JB/named_open 1 0 access=4
+JB/named_missing 0 2
+JB/self_assign 00000000
+JB/self_in 00000124
+JB/self 1 total=5 active=1 terminated=0 list 1 1 1

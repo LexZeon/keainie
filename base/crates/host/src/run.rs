@@ -69,8 +69,8 @@ impl process::Process for MacProcess {
     }
     fn end(&self, code: u32) -> Result<(), Status> {
         match self {
-            // 结束这个进程自己由 `terminate` 先认出来、自己退出，走不到这里
-            MacProcess::This => unreachable!("这个进程自己的句柄"),
+            // 自己也在要结束的作业里
+            MacProcess::This => exit_now(code),
             MacProcess::Child(child) => child.end(code),
             MacProcess::Other(other) => other.end(code),
         }
@@ -88,6 +88,15 @@ impl process::Process for MacProcess {
     }
     fn this() -> Option<Self> {
         Some(MacProcess::This)
+    }
+    fn join_job(&self, job: u64) -> Result<base_nt::job::Tie, Status> {
+        crate::jobs::join(self, job)
+    }
+    fn in_a_job(&self) -> Result<bool, Status> {
+        crate::jobs::in_any(self)
+    }
+    fn keep_job(job: &Arc<base_nt::job::Job<Self>>) {
+        crate::jobs::keep(job);
     }
 }
 
@@ -457,7 +466,7 @@ pub fn run_in_ntdll(
     calls.set_spawn(Box::new(move |new| crate::thread::spawn(process, init, thread_start, new)));
     calls.set_elsewhere(Box::new(crate::peer::Peers::default()));
     // 子进程用同一个 ntdll.dll（ADR 0211）
-    calls.set_process_spawn(Box::new(move |exe, mut launch, inheritable| {
+    calls.set_process_spawn(Box::new(move |exe, mut launch, inheritable, into| {
         // `inheritable` 拿着这些对象，一直到子进程装好、自己也接过去了
         let (mut fds, shelf) = (Vec::new(), crate::shared::named().map(|shelf| shelf as _));
         for (handle, opened, flags) in &inheritable {
@@ -476,7 +485,13 @@ pub fn run_in_ntdll(
             fds.extend(fd);
         }
         let created = crate::child::create(&ntdll_path, &exe, &launch, &fds)?;
-        Ok((Arc::new(MacProcess::Child(created.process)), created.thread))
+        let process = Arc::new(MacProcess::Child(created.process));
+        // 主线程还挂着，程序的代码一句都没跑：进不了作业的，当没开过
+        if let Err(status) = crate::jobs::place_new(&process, &into) {
+            let _ = process::Process::end(&*process, status.0);
+            return Err(status);
+        }
+        Ok((process, created.thread))
     }));
 
     // Windows 的主线程另开一条 Mac 线程跑，Mac 的主线程留给 Mac 的框架（ADR 0237）

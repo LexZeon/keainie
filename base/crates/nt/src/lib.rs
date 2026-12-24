@@ -31,6 +31,7 @@ pub mod hover;
 pub mod image;
 pub mod info;
 pub mod input;
+pub mod job;
 pub mod keyboard;
 pub mod keyed;
 pub mod language;
@@ -252,6 +253,12 @@ impl Status {
     /// 不是重解析点（NtFsControlFile/not_a_reparse_point）
     pub const NOT_A_REPARSE_POINT: Status = Status(0xC000_0275);
     /// 放回答的地方不够，放得下的已经放了。是警告，不是错误码（文档「NTSTATUS Values」）
+    /// 进程不在、在作业里（[MS-ERREF] 2.3.1 STATUS_PROCESS_NOT_IN_JOB、STATUS_PROCESS_IN_JOB，JB/before_assign、after_assign）。
+    /// 都是成功码
+    pub const PROCESS_NOT_IN_JOB: Status = Status(0x0000_0123);
+    pub const PROCESS_IN_JOB: Status = Status(0x0000_0124);
+    /// 超过限额（STATUS_QUOTA_EXCEEDED，JB/limit_second）
+    pub const QUOTA_EXCEEDED: Status = Status(0xC000_0044);
     pub const BUFFER_OVERFLOW: Status = Status(0x8000_0005);
     /// 列举到头了（文档「ZwEnumerateKey」）
     pub const NO_MORE_ENTRIES: Status = Status(0x8000_001A);
@@ -746,6 +753,8 @@ pub enum Object<H: Host> {
     Completion(Arc<completion::Port>),
     /// 键控事件（v5-23，[`keyed`]）
     Keyed(Arc<keyed::Keyed>),
+    /// 作业（[`job`]）
+    Job(Arc<job::Held<H::Process>>),
 }
 
 impl<H: Host> Clone for Object<H> {
@@ -766,6 +775,7 @@ impl<H: Host> Clone for Object<H> {
             Object::Timer(t) => Object::Timer(t.clone()),
             Object::Completion(c) => Object::Completion(c.clone()),
             Object::Keyed(k) => Object::Keyed(k.clone()),
+            Object::Job(j) => Object::Job(j.clone()),
         }
     }
 }
@@ -791,6 +801,7 @@ impl<H: Host> Object<H> {
             (Object::Timer(a), Object::Timer(b)) => Arc::ptr_eq(a, b),
             (Object::Completion(a), Object::Completion(b)) => Arc::ptr_eq(a, b),
             (Object::Keyed(a), Object::Keyed(b)) => Arc::ptr_eq(a, b),
+            (Object::Job(a), Object::Job(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }

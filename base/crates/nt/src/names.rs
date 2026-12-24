@@ -90,6 +90,7 @@ pub enum Kind {
     Mutant,
     Link,
     Timer,
+    Job,
     Other,
 }
 
@@ -103,6 +104,7 @@ impl Kind {
             Object::Mutant(_) => Kind::Mutant,
             Object::Link(_) => Kind::Link,
             Object::Timer(_) => Kind::Timer,
+            Object::Job(_) => Kind::Job,
             Object::File(_)
             | Object::Process(_)
             | Object::Thread(_)
@@ -148,6 +150,7 @@ enum Temporary<H: Host> {
     Semaphore(Weak<Semaphore>),
     Mutant(Weak<Mutant>),
     Timer(Weak<crate::timer::Timer>),
+    Job(Weak<crate::job::Held<H::Process>>),
     Section(Weak<Section<<H::Pages as Pages>::Source>>),
 }
 
@@ -167,6 +170,7 @@ impl<H: Host> Held<H> {
             Object::Semaphore(semaphore) => Temporary::Semaphore(Arc::downgrade(semaphore)),
             Object::Mutant(mutant) => Temporary::Mutant(Arc::downgrade(mutant)),
             Object::Timer(timer) => Temporary::Timer(Arc::downgrade(timer)),
+            Object::Job(job) => Temporary::Job(Arc::downgrade(job)),
             Object::Section(section) => Temporary::Section(Arc::downgrade(section)),
             _ => return None,
         };
@@ -182,6 +186,7 @@ impl<H: Host> Held<H> {
                     Temporary::Semaphore(semaphore) => Object::Semaphore(semaphore.upgrade()?),
                     Temporary::Mutant(mutant) => Object::Mutant(mutant.upgrade()?),
                     Temporary::Timer(timer) => Object::Timer(timer.upgrade()?),
+                    Temporary::Job(job) => Object::Job(job.upgrade()?),
                     Temporary::Section(section) => Object::Section(section.upgrade()?),
                 };
                 Some(Found { object, allowed: u32::MAX, hold: Some(hold) })

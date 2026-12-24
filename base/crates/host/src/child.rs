@@ -404,6 +404,9 @@ fn reap(mut channel: UnixStream, mut process: std::process::Child, child: &Child
     };
     // 先叫醒（`ended_elsewhere` 里有一次）再减「还有几个子进程」：一直等的看到一个也不剩时，世代一定已经变了，
     // 会再看一次自己等的东西（`NtWaitForSingleObject` 的 nobody_can_signal）。减完再叫一次，让还在等的重新判断
+    // 作业先数清楚，再叫醒等这个进程的
+    #[cfg(target_arch = "x86_64")]
+    crate::jobs::settle();
     main.ended_elsewhere(code);
     LIVE.fetch_sub(1, Ordering::AcqRel);
     base_nt::wait::changed();

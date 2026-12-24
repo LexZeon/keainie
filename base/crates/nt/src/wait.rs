@@ -172,6 +172,8 @@ fn ready<H: Host>(object: &Object<H>, take: bool) -> Result<Got, Status> {
         Object::Thread(thread) => Ok(thread.exit_code().is_some().into()),
         // 别的进程结束了就算触发，一直是（文档「WaitForSingleObject」；子进程，ADR 0211）
         Object::Process(process) => Ok(process.exit_code().is_some().into()),
+        // 作业能等，超了时间上限才触发（文档「Job Objects」），那个限额没做：总是没有（JB/job_wait_running、job_wait_empty）
+        Object::Job(_) => Ok(Got::No),
         // 不能等的（/section、/directory、/directory_synchronize）；链接没问过
         // 窗口站、桌面能不能等没问过，先和这些一样
         Object::Section(_)

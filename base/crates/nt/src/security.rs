@@ -5,7 +5,7 @@
 //! 结构都是公开的：SECURITY_DESCRIPTOR（分开放的：四个指针）、SECURITY_DESCRIPTOR_RELATIVE（挨着放的：四个偏移）、
 //! ACL、ACCESS_ALLOWED_ACE、ACCESS_DENIED_ACE、SYSTEM_MANDATORY_LABEL_ACE、SID。
 //!
-//! 事件、信号量、互斥体、共享内存建的时候没给描述符、又没有名字的，就是没有：谁都能要（SD/section_none_*），
+//! 事件、信号量、互斥体、共享内存、作业建的时候没给描述符、又没有名字的，就是没有：谁都能要（SD/section_none_*），
 //! 查出来是空的（SD/query_section_none_*），也设不了（SM/bad_none 的 set）。
 
 use crate::handles::Handles;
@@ -58,6 +58,7 @@ const SECTION: Class = class("Section", [0x2_0005, 0x2_0002, 0x2_0008, 0xF_001F]
 // 文件、登记项的执行、全部只知道比 GENERIC_READ 开的多（SM/file_20000000、key_20000000）；照文档「File Access Rights
 // Constants」「Registry Key Security and Access Rights」
 const FILE: Class = Class { never_more: true, ..class("File", [0x12_0089, 0x12_0116, 0x12_00A0, 0x1F_01FF]) };
+const JOB: Class = class("Job", [0x2_0004, 0x2_000B, 0x12_0000, 0x1F_003F]);
 const EVENT: Class = class("Event", [0x2_0001, 0x2_0002, 0x12_0000, 0x1F_0003]);
 
 impl Class {
@@ -82,8 +83,15 @@ impl Class {
             // 这三种没问过：目录、链接照文档「ZwOpenDirectoryObject」「ZwOpenSymbolicLinkObject」的权限常数
             Object::Directory(_) => class("Directory", [0x2_0003, 0x2_000C, 0x2_0003, 0xF_000F]),
             Object::Link(_) => class("SymbolicLink", [0x2_0001, 0x2_0000, 0x2_0001, 0xF_0001]),
+            Object::Job(_) => JOB,
             Object::Keyed(_) => class("KeyedEvent", [0x2_0001, 0x2_0002, 0x2_0000, 0xF_0003]),
         }
+    }
+
+    /// 建、打开时要的权限换成具体的：MAXIMUM_ALLOWED 照全部给（没有描述符的谁都准，有的由描述符再看）
+    pub fn specific(&self, access: u32) -> u32 {
+        let all = if access & MAXIMUM_ALLOWED != 0 { self.generic[3] } else { 0 };
+        self.map(access) & !MAXIMUM_ALLOWED | all
     }
 
     /// 通用权限换成这类对象的，别的位照原样
@@ -112,6 +120,11 @@ impl Class {
     fn strange(&self, access: u32) -> u32 {
         access & !(STANDARD | self.generic[3] | ACCESS_SYSTEM_SECURITY | MAXIMUM_ALLOWED)
     }
+}
+
+/// 打开作业时要的权限换成具体的
+pub fn job_access(access: u32) -> u32 {
+    JOB.specific(access)
 }
 
 /// 访问控制表的一条。`body` 是 4 个字节的头后面的：掩码，再是 SID（别的种类的照原样留着）
@@ -412,6 +425,7 @@ impl<H: Host> Object<H> {
             Object::Semaphore(semaphore) => Some(&semaphore.security),
             Object::Mutant(mutant) => Some(&mutant.security),
             Object::Section(section) => Some(&section.security),
+            Object::Job(job) => Some(&job.security),
             _ => None,
         }
     }

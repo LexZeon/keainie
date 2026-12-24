@@ -73,6 +73,23 @@ pub trait Process {
         let _ = id;
         None
     }
+    /// 它进了这个进程的第 `job` 个作业（[`crate::job::Job::serial`]）：告诉它自己。答的那个用来说「建作业的没了你要不要跟着结束」，
+    /// 丢掉就是不在里面了
+    fn join_job(&self, job: u64) -> Result<crate::job::Tie, Status> {
+        let _ = job;
+        Err(Status::NOT_IMPLEMENTED)
+    }
+    /// 它在不在随便哪个作业里（文档「IsProcessInJob」的 JobHandle 是空的）
+    fn in_a_job(&self) -> Result<bool, Status> {
+        Err(Status::NOT_IMPLEMENTED)
+    }
+    /// 新建了一个作业：句柄都关了、里面还有进程时，要有人拿着它
+    fn keep_job(job: &std::sync::Arc<crate::job::Job<Self>>)
+    where
+        Self: Sized,
+    {
+        let _ = job;
+    }
     /// 结束别的进程，退出码是 `code`。已经结束的返回 [`Status::PROCESS_IS_TERMINATING`]，退出码不变。
     fn end(&self, code: u32) -> Result<(), Status>;
 }

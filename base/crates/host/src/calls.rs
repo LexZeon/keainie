@@ -83,13 +83,22 @@ pub struct NewThread {
 /// 开线程：返回新线程的 TEB 在哪
 pub type Spawn = Box<dyn Fn(NewThread) -> Result<u64, Status> + Send + Sync>;
 
-/// 开子进程（ADR 0211）：程序在 Mac 上的路径、子程序启动要的东西、要交给它的句柄（号码、对象和权限、标志）
+/// 开的子进程进哪些作业
+pub struct IntoJobs<P: process::Process> {
+    /// CREATE_BREAKAWAY_FROM_JOB：不进开它的进程在的那些（作业准才行）
+    pub breakaway: bool,
+    /// 属性表里给的（文档「UpdateProcThreadAttribute」的 PROC_THREAD_ATTRIBUTE_JOB_LIST）
+    pub given: Vec<Arc<base_nt::job::Held<P>>>,
+}
+
+/// 开子进程（ADR 0211）：程序在 Mac 上的路径、子程序启动要的东西、要交给它的句柄（号码、对象和权限、标志）、进哪些作业
 /// → 进程，和它的主线程在这边的替身（挂起着）
 pub type ProcessSpawn<H> = Box<
     dyn Fn(
             std::path::PathBuf,
             crate::child::Launch,
             Vec<(Handle, base_nt::handles::Opened<Object<H>>, HandleFlags)>,
+            IntoJobs<<H as Host>::Process>,
         ) -> Result<(Arc<<H as Host>::Process>, Arc<base_nt::thread::Thread>), Status>
         + Send
         + Sync,
@@ -124,6 +133,10 @@ const ATTRIBUTE_IMAGE_NAME: u64 = 0x2_0005;
 /// 只把这几个句柄交给子进程（文档「UpdateProcThreadAttribute」的 PROC_THREAD_ATTRIBUTE_HANDLE_LIST）。
 /// 号码照 Wine 的 include/winternl.h（PsAttributeHandleList | PS_ATTRIBUTE_INPUT）
 const ATTRIBUTE_HANDLE_LIST: u64 = 0x2_000b;
+/// 开好就放进这几个作业（PROC_THREAD_ATTRIBUTE_JOB_LIST，号照 Wine 的 winternl.h 的 PS_ATTRIBUTE_JOB_LIST）
+const ATTRIBUTE_JOB_LIST: u64 = 0x2_0013;
+/// 文档「Process Creation Flags」的 CREATE_BREAKAWAY_FROM_JOB，在进程的标志里是这一位（Wine 的 winternl.h）
+const PROCESS_CREATE_FLAGS_BREAKAWAY: u32 = 1;
 /// `NtCreateUserProcess` 的进程标志：把标了继承的句柄交给子进程（CreateProcess 的 bInheritHandles）。
 /// 号码照 Wine 的 include/winternl.h 的 PROCESS_CREATE_FLAGS_INHERIT_HANDLES
 const INHERIT_HANDLES: u32 = 0x4;
@@ -159,6 +172,7 @@ mod zoom;
 
 /// NtQueryObject 的第 1 类（文档「NtQueryObject」的 ObjectNameInformation）
 const OBJECT_NAME_INFORMATION: u32 = 1;
+mod job;
 mod keyed;
 mod keys;
 mod monitor;
@@ -733,6 +747,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtAreMappedFilesTheSame" => Self::mapped_files_same,
             "NtQuerySystemInformationEx" => Self::query_system_ex,
             "NtQuerySecurityObject" => Self::query_security,
+            "NtCreateJobObject" => Self::create_job,
+            "NtOpenJobObject" => Self::open_job,
+            "NtAssignProcessToJobObject" => Self::assign_to_job,
+            "NtIsProcessInJob" => Self::is_process_in_job,
+            "NtTerminateJobObject" => Self::terminate_job,
+            "NtQueryInformationJobObject" => Self::query_job,
+            "NtSetInformationJobObject" => Self::set_job,
             "NtSetSecurityObject" => Self::set_security,
             "NtQueryInformationToken" => Self::query_token,
             "NtQueryVolumeInformationFile" => Self::query_volume,
@@ -7534,7 +7555,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let (me, handles) = (std::process::id(), inherited.len());
             eprintln!("底座[{me}]：开子进程 {}（继承 {handles} 个句柄）", launch.command_line);
         }
-        let (process, thread) = match spawn(exe, launch, inherited) {
+        let into = match self.jobs_given(list) {
+            Ok(given) => IntoJobs { breakaway: process_flags & PROCESS_CREATE_FLAGS_BREAKAWAY != 0, given },
+            Err(status) => return status,
+        };
+        let (process, thread) = match spawn(exe, launch, inherited, into) {
             Ok(created) => created,
             Err(status) => {
                 if crate::verbose() {
