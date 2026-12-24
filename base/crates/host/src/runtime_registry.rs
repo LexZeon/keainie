@@ -12,8 +12,8 @@
 //! - 有的 dll 登记的东西一部分是代码写的，不在脚本里（WIC 的解码器、DirectShow 的滤镜、验签名的几家），只跑脚本就缺：
 //!   `IWICImagingFactory::CreateDecoderFromStream` 答 80070002，PNG 都打不开。运行时自己的 `share/wine/wine.inf` 写着要叫哪些 dll 的
 //!   DllRegisterServer（[`base_nt::registrar::registers_itself`]），头一回跑时另开一个底座进程，用运行时的 regsvr32 真的叫一遍，它结束时
-//!   把整个注册表摆成种子交回来（[`registered_for_real`]，二十几个 dll 一起 0.3 秒左右）。没成（那个进程中途没了、超时、存不下）就先用
-//!   脚本的，说一句缘由，存的时候记上没成几回：以后开程序再试（[`Kept::due`]），试成了换成完整的。
+//!   把整个注册表摆成种子交回来（[`registered_for_real`]，二十几个 dll 一起 0.3 秒左右）。没跑成就先只用脚本的，没登记全的都记着，
+//!   以后启动再试（[`worth_another`]）：不然头一回机器忙、卡过一次，这个环境里的 PNG 就一直打不开。
 //! - 32 位的（`Wow6432Node`）还没做。
 
 use std::path::{Path, PathBuf};
@@ -106,6 +106,9 @@ pub fn build(system: &Path, user: &str, verbose: bool) -> (Vec<u8>, Count) {
 const SAVE: &str = "KEAINIE_BASE_SAVE_REGISTRY";
 /// 登记最多等多久：平常不到一秒
 const LONGEST: std::time::Duration = std::time::Duration::from_secs(20);
+/// 没登记全的，头几回启动都再试；还不全就隔一阵才试一回：真卡死的 dll 一回要等 [`LONGEST`] 那么久
+const TRIES: u32 = 3;
+const AGAIN: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 /// 登记时要上网装东西的（.NET 的 Mono），不叫：没人点就一直等着
 const INSTALLS: &[&str] = &["mscoree.dll"];
 
@@ -125,9 +128,8 @@ pub fn save_when_done(seed: impl Fn() -> Vec<u8> + Send + Sync + 'static) {
 /// 进程结束时叫：专门来登记的存下注册表；出错没的（退出码是 NTSTATUS 的错）不存
 pub fn finish(code: u32) {
     if let (Some(seed), Some(path)) = (SAVER.get(), std::env::var_os(SAVE)) {
-        if code < 0x8000_0000 && std::fs::write(&path, seed()).is_err() {
-            // 写了一半的（磁盘满了）不留，不然那边当完整的用
-            let _ = std::fs::remove_file(path);
+        if code < 0x8000_0000 {
+            let _ = std::fs::write(path, seed());
         }
     }
 }
@@ -141,126 +143,122 @@ fn to_register(system: &Path) -> Vec<String> {
     names
 }
 
-/// 叫运行时的 dll 登记自己，结果怎样
-#[derive(Debug, PartialEq, Eq)]
-enum Registered {
-    /// 这个运行时没有要叫的（没有 regsvr32，wine.inf 没点名）：脚本里的就是全部
-    NotNeeded,
-    /// 登记完的种子
-    Done(Vec<u8>),
-    /// 没成，缘由
-    Failed(String),
+/// 真的叫 dll 登记自己的结果。没有要叫的，三样都是空的
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Registered {
+    /// 登记完的种子。子进程没有自己正常结束的（被杀了、卡住了、崩了）没有
+    seed: Option<Vec<u8>>,
+    /// 没登记上、下回再叫也许就行的：装不进来、没轮到、子进程没正常结束
+    missing: Vec<String>,
+    /// 叫过了、自己答登记不成的，再叫也一样（现在的 winevulkan.dll 每次都是）
+    refused: Vec<String>,
 }
 
-/// 另开一个底座进程，叫 `system` 里那些 dll 的 DllRegisterServer（见文件头），答登记完的种子
+/// 交给 regsvr32 的名字：完整的 Windows 路径。只给文件名的话，它从自己所在的文件夹（Mac 上运行时的路径，在 Z: 上）装 dll，
+/// dll 就把那个路径写进注册表；真 Windows 上都是 `C:\Windows\System32\…`
+fn windows_path(name: &str) -> String {
+    format!(r"C:\windows\system32\{name}")
+}
+
+/// 照 regsvr32 说的（`/s` 时每个 dll 在标准错误里说一行，固定是英文）分出没登记上的、自己答不成的。
+/// 装不进来的（Failed to load）它当场就退出，后面的都没轮到
+fn sort_out(names: Vec<String>, said: &str) -> (Vec<String>, Vec<String>) {
+    let (mut missing, mut refused) = (Vec::new(), Vec::new());
+    for name in names {
+        let quoted = format!("'{}'", windows_path(&name));
+        let line = said.lines().find(|line| line.starts_with("regsvr32: ") && line.contains(&quoted));
+        match line {
+            Some(line) if line.starts_with("regsvr32: Successfully registered") => {}
+            Some(line) if !line.starts_with("regsvr32: Failed to load") => refused.push(name),
+            _ => missing.push(name),
+        }
+    }
+    (missing, refused)
+}
+
+/// 另开一个底座进程，叫 `system` 里那些 dll 的 DllRegisterServer（见文件头）
 fn registered_for_real(system: &Path, scratch: &Path) -> Registered {
     let names = to_register(system);
     let regsvr32 = system.join("regsvr32.exe");
     if names.is_empty() || !regsvr32.is_file() {
-        return Registered::NotNeeded;
+        return Registered::default();
     }
-    let base = match std::env::current_exe() {
-        Ok(base) => base,
-        Err(e) => return Registered::Failed(format!("不知道自己是哪个程序：{e}")),
-    };
-    let mut command = std::process::Command::new(base);
-    command.arg("--ntdll-start").args([system.join("ntdll.dll"), regsvr32]).arg("/s").args(names);
-    match handed_back(command, scratch, LONGEST) {
-        Ok(seed) => Registered::Done(seed),
-        Err(why) => Registered::Failed(why),
+    let log = scratch.with_extension("said");
+    // 以前同一个进程号留下的不能当成这回的
+    for file in [scratch, &log] {
+        let _ = std::fs::remove_file(file);
     }
+    let seed = register_apart(system, &regsvr32, &names, scratch, &log);
+    let said = std::fs::read(&log).unwrap_or_default();
+    for file in [scratch, &log] {
+        let _ = std::fs::remove_file(file);
+    }
+    if seed.is_none() {
+        return Registered { seed, missing: names, refused: Vec::new() };
+    }
+    let (missing, refused) = sort_out(names, &String::from_utf8_lossy(&said));
+    Registered { seed, missing, refused }
 }
 
-/// 开 `command` 去登记，最多等 `longest`，答它存在 `scratch` 里的种子；没成答缘由
-fn handed_back(
-    mut command: std::process::Command,
-    scratch: &Path,
-    longest: std::time::Duration,
-) -> Result<Vec<u8>, String> {
+/// [`registered_for_real`] 的子进程：种子从 `scratch` 交回来，说的话写进 `log`。没有自己正常结束的答 None
+fn register_apart(system: &Path, regsvr32: &Path, names: &[String], scratch: &Path, log: &Path) -> Option<Vec<u8>> {
     let nothing = std::process::Stdio::null;
-    // 以前同一个进程号留下的不能当成这回的
-    let _ = std::fs::remove_file(scratch);
-    let mut child = command
+    let mut child = std::process::Command::new(std::env::current_exe().ok()?)
+        .arg("--ntdll-start")
+        .args([&system.join("ntdll.dll"), regsvr32])
+        .arg("/s")
+        .args(names.iter().map(|name| windows_path(name)))
         .env(SAVE, scratch)
         .env("KEAINIE_BASE_HEADLESS", "1")
         .env_remove("KEAINIE_BASE_STAGE")
+        .env_remove("KEAINIE_BASE_VERBOSE")
         .stdin(nothing())
         .stdout(nothing())
-        .stderr(nothing())
+        .stderr(std::fs::File::create(log).ok()?)
         .spawn()
-        .map_err(|e| format!("开不了登记的进程：{e}"))?;
+        .ok()?;
     let start = std::time::Instant::now();
     let ended = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break Ok(status),
-            Ok(None) if start.elapsed() <= longest => std::thread::sleep(std::time::Duration::from_millis(5)),
-            Ok(None) => {
+            Ok(None) if start.elapsed() <= LONGEST => std::thread::sleep(std::time::Duration::from_millis(5)),
+            Ok(Some(status)) => break status.code().is_some(),
+            _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                break Err(format!("等了 {} 秒还没完", longest.as_secs()));
+                break false;
             }
-            Err(e) => break Err(format!("等不到登记的进程：{e}")),
         }
     };
-    let bytes = std::fs::read(scratch);
-    let _ = std::fs::remove_file(scratch);
-    // 有 dll 没登记成时 regsvr32 的退出码不是 0，别的照样登记好了、也存了，所以只看是不是自己结束的
-    let status = ended?;
-    if status.code().is_none() {
-        return Err(format!("登记的进程中途没了（{status}）"));
-    }
-    let bytes = bytes.map_err(|e| format!("登记的进程没交回注册表（{status}）：{e}"))?;
-    if base_nt::seed::read(&bytes, 0).is_some_and(|root| !root.children.is_empty()) {
-        Ok(bytes)
-    } else {
-        Err(format!("登记的进程交回来的注册表读不了（{} 字节）", bytes.len()))
-    }
+    let bytes = std::fs::read(scratch).ok().filter(|_| ended)?;
+    base_nt::seed::read(&bytes, 0).is_some_and(|root| !root.children.is_empty()).then_some(bytes)
 }
 
-/// 种子文件开头：认得的格式。后面是登记没成几回（u32，0 是完整的）、上回什么时候试的（1970 年起的秒，u64）、
-/// 「是哪个运行时、哪个用户的」那段字的长度（u32）和字，再后面是种子
-const MAGIC: &[u8; 8] = b"KNSEED04";
-/// 登记没成的，后面几次开程序各再试一回；还不成就隔这么久（秒）试一回，免得一直不成的机器每次开程序都等满 [`LONGEST`]
-const SOON: u32 = 3;
-const LATER: u64 = 24 * 60 * 60;
+/// 种子文件开头：认得的格式。后面跟试过几次还没登记全（全了是 0，[`worth_another`]）、
+/// 「是哪个运行时、哪个用户的」那段字的长度和字，再后面是种子
+const MAGIC: &[u8; 8] = b"KNSEED05";
 
-/// 存着的一份种子
+/// 盘上存着的、就是 `identity` 的那一份
 struct Kept {
-    /// 登记没成几回，0 是完整的
-    failed: u32,
-    /// 上回什么时候试的
-    tried: u64,
+    tries: u32,
     seed: Arc<[u8]>,
 }
 
 impl Kept {
-    /// `file` 是 `identity` 的才答
-    fn read(file: &[u8], identity: &str) -> Option<Kept> {
-        let rest = file.strip_prefix(MAGIC)?;
-        let (failed, rest) = rest.split_first_chunk()?;
-        let (tried, rest) = rest.split_first_chunk()?;
-        let (length, rest) = rest.split_first_chunk()?;
-        let key = identity.as_bytes();
-        let seed = rest
-            .strip_prefix(key)
-            .filter(|seed| !seed.is_empty() && u32::from_le_bytes(*length) as usize == key.len())?;
-        Some(Kept { failed: u32::from_le_bytes(*failed), tried: u64::from_le_bytes(*tried), seed: Arc::from(seed) })
+    fn read(cache: &Path, identity: &str) -> Option<Kept> {
+        let file = std::fs::read(cache).ok()?;
+        let (tries, rest) = file.strip_prefix(MAGIC)?.split_first_chunk::<4>()?;
+        let seed = rest.strip_prefix(&(identity.len() as u32).to_le_bytes())?.strip_prefix(identity.as_bytes())?;
+        (!seed.is_empty()).then(|| Kept { tries: u32::from_le_bytes(*tries), seed: Arc::from(seed) })
     }
+    fn file(tries: u32, identity: &str, seed: &[u8]) -> Vec<u8> {
+        let length = (identity.len() as u32).to_le_bytes();
+        [MAGIC, &tries.to_le_bytes()[..], &length, identity.as_bytes(), seed].concat()
+    }
+}
 
-    fn to_file(&self, identity: &str) -> Vec<u8> {
-        let mut file = MAGIC.to_vec();
-        file.extend_from_slice(&self.failed.to_le_bytes());
-        file.extend_from_slice(&self.tried.to_le_bytes());
-        file.extend_from_slice(&(identity.len() as u32).to_le_bytes());
-        file.extend_from_slice(identity.as_bytes());
-        file.extend_from_slice(&self.seed);
-        file
-    }
-
-    /// 到再试一回登记的时候了：没成过，而且次数还少，或者隔了一天（钟往回拨了也算）
-    fn due(&self, now: u64) -> bool {
-        self.failed != 0 && (self.failed <= SOON || !(self.tried..self.tried.saturating_add(LATER)).contains(&now))
-    }
+/// 存着的种子没登记全、试过 `tries` 次（不是 0），是 `age` 以前存的：这回启动再试不试
+fn worth_another(tries: u32, age: std::time::Duration) -> bool {
+    tries < TRIES || age >= AGAIN
 }
 
 /// 一份种子是谁的：运行时 dll 文件夹的完整路径、里面每个文件的指纹（这个函数答的这两行），再加一行用户（[`seed_known`]）。
@@ -388,7 +386,7 @@ fn bulk(_folder: &Path) -> Option<Vec<FileStamp>> {
     None
 }
 
-/// 拿种子：`cache` 存的是这个运行时、这个用户的就直接用；不是（或者没有、坏了）就跑一遍（[`build`]）再存。
+/// 拿种子：`cache` 存的是这个运行时、这个用户的就直接用；不是（或者没有、坏了、没登记全该再试了）就跑一遍（[`build`]）再存。
 /// 第二个是跑了的话跑出来的数。存不下只是下次再跑，照样答种子
 pub fn seed(system: &Path, user: &str, cache: &Path, verbose: bool) -> (Arc<[u8]>, Option<Count>) {
     seed_known(system, fingerprint(system).as_deref(), user, cache, verbose)
@@ -402,79 +400,74 @@ pub fn seed_known(
     cache: &Path,
     verbose: bool,
 ) -> (Arc<[u8]>, Option<Count>) {
-    let identity = print.map(|print| format!("{print}\n{user}"));
-    if is_registering() {
-        let (seed, count) = build(system, user, verbose);
-        return (Arc::from(seed), Some(count));
-    }
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs());
-    // 程序自己开的子进程用现成的，不再试：开一次程序只等一回
-    let retry = !crate::child::is_child();
-    let keep = Keep { identity: identity.as_deref(), cache, now, retry, verbose };
-    keep.seed(|| build(system, user, verbose), |scratch| registered_for_real(system, scratch))
+    let scratch: PathBuf = cache.with_extension(format!("{}.registered", std::process::id()));
+    seed_with(system, print, user, cache, verbose, || registered_for_real(system, &scratch))
 }
 
-/// 种子存在哪、是谁的，这回什么时候、能不能再试登记
-struct Keep<'a> {
-    identity: Option<&'a str>,
-    cache: &'a Path,
-    now: u64,
-    retry: bool,
+/// [`seed_known`] 的本体：`register` 是真的登记一遍的办法
+fn seed_with(
+    system: &Path,
+    print: Option<&str>,
+    user: &str,
+    cache: &Path,
     verbose: bool,
-}
-
-impl Keep<'_> {
-    fn kept(&self) -> Option<Kept> {
-        Kept::read(&std::fs::read(self.cache).ok()?, self.identity?)
+    register: impl FnOnce() -> Registered,
+) -> (Arc<[u8]>, Option<Count>) {
+    if is_registering() {
+        let (bytes, count) = build(system, user, verbose);
+        return (Arc::from(bytes), Some(count));
     }
-
-    /// 存着的还能用就用，不然跑脚本（`scripts`）、真的登记（`register`，给它一个临时文件的路径），存下
-    fn seed(
-        &self,
-        scripts: impl FnOnce() -> (Vec<u8>, Count),
-        register: impl FnOnce(&Path) -> Registered,
-    ) -> (Arc<[u8]>, Option<Count>) {
-        let (plain, count, failed) = match self.kept() {
-            Some(kept) if !(self.retry && kept.due(self.now)) => return (kept.seed, None),
-            // 上回登记没成：脚本跑出来的现成，只再试登记
-            Some(kept) => (kept.seed, None, kept.failed),
-            None => {
-                let (bytes, count) = scripts();
-                (Arc::from(bytes), Some(count), 0)
-            }
-        };
-        let scratch: PathBuf = self.cache.with_extension(format!("{}.registered", std::process::id()));
-        let kept = match register(&scratch) {
-            Registered::NotNeeded => Kept { failed: 0, tried: self.now, seed: plain },
-            Registered::Done(seed) => Kept { failed: 0, tried: self.now, seed: Arc::from(seed) },
-            Registered::Failed(why) => {
-                // 同时开着的别的程序可能登记成了：用它的，不拿没登记成的盖掉
-                if let Some(whole) = self.kept().filter(|kept| kept.failed == 0) {
-                    return (whole.seed, count);
-                }
-                let kept = Kept { failed: failed.saturating_add(1), tried: self.now, seed: plain };
-                let again = if kept.due(self.now) { "下次开程序" } else { "过一天开程序时" };
-                eprintln!("底座：没能叫运行时的 dll 登记自己（{why}），这回只有脚本里的，有的类没有（PNG 这些图片打不开）；{again}再试");
-                kept
-            }
-        };
-        self.save(&kept);
-        (kept.seed, count)
+    let identity = print.map(|print| format!("{print}\n{user}"));
+    let kept = identity.as_deref().and_then(|identity| Kept::read(cache, identity));
+    let age = || std::fs::metadata(cache).and_then(|m| m.modified()).ok()?.elapsed().ok();
+    let kept = match kept {
+        // 程序自己开的子进程用现成的，不再试：开一次程序只等一回
+        Some(kept)
+            if kept.tries == 0 || crate::child::is_child() || !worth_another(kept.tries, age().unwrap_or_default()) =>
+        {
+            return (kept.seed, None);
+        }
+        kept => kept,
+    };
+    let (scripts, count) = build(system, user, verbose);
+    let done = register();
+    let mut tries = 0;
+    if !done.missing.is_empty() {
+        // 同时开着的别的程序可能登记全了：用它的，不拿没登记全的盖掉
+        let whole = identity.as_deref().and_then(|identity| Kept::read(cache, identity)).filter(|kept| kept.tries == 0);
+        if let Some(whole) = whole {
+            return (whole.seed, Some(count));
+        }
+        tries = kept.as_ref().map_or(0, |kept| kept.tries).saturating_add(1);
+        eprintln!(
+            "底座：运行时的 {} 个 dll 没登记上，它们的 COM 类（比如解 PNG 的）这回用不了，{}：{}",
+            done.missing.len(),
+            if tries < TRIES { "下次启动再试" } else { "过一天再试" },
+            done.missing.join("、")
+        );
     }
-
-    fn save(&self, kept: &Kept) {
-        let Some(identity) = self.identity else { return };
+    if verbose && !done.refused.is_empty() {
+        eprintln!("底座：这几个 dll 自己答登记不成：{}", done.refused.join("、"));
+    }
+    // 这回没跑成的，上回登记了一部分的也比只有脚本的强
+    let bytes: Arc<[u8]> = match (done.seed, kept) {
+        (Some(registered), _) => Arc::from(registered),
+        (None, Some(kept)) => kept.seed,
+        (None, None) => Arc::from(scripts),
+    };
+    if let Some(identity) = identity {
+        let file = Kept::file(tries, &identity, &bytes);
         // 先写到旁边再换名字：几个进程一起写也不会读到写了一半的
-        let temporary = self.cache.with_extension(format!("{}.tmp", std::process::id()));
-        let saved =
-            std::fs::write(&temporary, kept.to_file(identity)).and_then(|()| std::fs::rename(&temporary, self.cache));
+        let temporary = cache.with_extension(format!("{}.tmp", std::process::id()));
+        let saved = std::fs::write(&temporary, &file).and_then(|()| std::fs::rename(&temporary, cache));
         if let Err(e) = saved {
             let _ = std::fs::remove_file(&temporary);
-            if self.verbose {
-                eprintln!("底座：注册表的种子没存下（{}）：{e}", self.cache.display());
+            if verbose {
+                eprintln!("底座：注册表的种子没存下（{}）：{e}", cache.display());
             }
         }
     }
+    (bytes, Some(count))
 }
 
 #[cfg(test)]
@@ -515,7 +508,7 @@ mod tests {
         let inf = "[RegisterDllsSection]\n11,,one.dll,1\n11,,mscoree.dll,1\n11,,missing.dll,1\n";
         std::fs::write(root.join("share").join("wine").join("wine.inf"), inf).unwrap();
         assert_eq!(to_register(&system), ["one.dll"]);
-        assert_eq!(registered_for_real(&system, &root.join("scratch")), Registered::NotNeeded, "没有 regsvr32");
+        assert_eq!(registered_for_real(&system, &root.join("scratch")), Registered::default(), "没有 regsvr32");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -532,94 +525,86 @@ mod tests {
         assert!(built.is_none(), "第二次直接读");
         assert_eq!(first, again);
         assert!(seed(&system, "S-1-5-21-2", &cache, false).1.is_some(), "用户换了重跑");
-        std::fs::write(&cache, b"KNSEED04broken").unwrap();
+        std::fs::write(&cache, b"KNSEED05broken").unwrap();
         assert!(seed(&system, "S-1-5-21-2", &cache, false).1.is_some(), "坏了重跑");
         assert!(seed(&system, "S-1-5-21-2", &cache, false).1.is_none());
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
-    /// 登记没成的不当成完整的：接下来三次开程序各再试一回，还不成隔一天再试，成了换成完整的、不再叫；子进程不试；不用登记的只问一回
+    /// 每个 dll 都要有交代：说登记好了的、自己答不成的算；装不进来的、没轮到的不算。头一样是真的 regsvr32 说的
     #[test]
-    fn a_failed_registration_is_tried_again() {
+    fn every_dll_has_to_be_accounted_for() {
+        let names = || ["shell32.dll", "cryptdlg.dll", "winevulkan.dll", "l3codecx.ax"].map(String::from).to_vec();
+        let said = "regsvr32: Successfully registered DLL 'C:\\windows\\system32\\shell32.dll'\r\n\
+                    底座：不装 unix 库 /x/winegstreamer.so\n\
+                    regsvr32: Successfully registered DLL 'C:\\windows\\system32\\cryptdlg.dll'\n\
+                    regsvr32: Failed to register DLL 'C:\\windows\\system32\\winevulkan.dll'\n\
+                    regsvr32: 'DllRegisterServer' not implemented in DLL 'C:\\windows\\system32\\l3codecx.ax'\n";
+        let refused = ["winevulkan.dll", "l3codecx.ax"].map(String::from).to_vec();
+        assert_eq!(sort_out(names(), said), (Vec::new(), refused));
+        // 装不进 cryptdlg.dll，regsvr32 当场退出
+        let said = "regsvr32: Successfully registered DLL 'C:\\windows\\system32\\shell32.dll'\n\
+                    regsvr32: Failed to load DLL 'C:\\windows\\system32\\cryptdlg.dll'\n";
+        assert_eq!(sort_out(names(), said), (names()[1..].to_vec(), Vec::new()));
+        assert_eq!(sort_out(names(), ""), (names(), Vec::new()));
+    }
+
+    /// 没登记全的种子这回照用，下次启动再试；以前当成好的一直用下去，那些 COM 类再也没有了
+    #[test]
+    fn an_incomplete_registration_is_tried_again() {
         let folder = folder("again");
+        let system = folder.join("system32");
+        std::fs::create_dir_all(&system).unwrap();
         let cache = folder.join("seed");
-        let (start, day) = (1_000_000, 24 * 60 * 60);
-        let run = |now: u64, retry: bool, answer: Registered| {
-            let keep = Keep { identity: Some("运行时\n用户"), cache: &cache, now, retry, verbose: false };
-            let asked = std::cell::Cell::new(false);
-            let (seed, count) = keep.seed(
-                || (b"scripts".to_vec(), Count::default()),
-                |_| {
-                    asked.set(true);
-                    answer
-                },
-            );
-            (seed.to_vec(), count.is_some(), asked.get())
+        let user = "S-1-5-21-1";
+        let print = fingerprint(&system);
+        let start = |register: &dyn Fn() -> Registered| {
+            let (seed, built) = seed_with(&system, print.as_deref(), user, &cache, false, register);
+            (seed.to_vec(), built.is_some())
         };
-        let failed = || Registered::Failed("试的".into());
-        let done = || Registered::Done(b"whole".to_vec());
-        let (scripts, whole) = (b"scripts".to_vec(), b"whole".to_vec());
-        assert_eq!(run(start, true, failed()), (scripts.clone(), true, true), "头一回");
-        assert_eq!(run(start + 1, false, done()), (scripts.clone(), false, false), "程序自己开的子进程不试");
-        for n in 2..=4 {
-            assert_eq!(run(start + n, true, failed()), (scripts.clone(), false, true), "第 {n} 回，脚本不用重跑");
-        }
-        assert_eq!(run(start + 5, true, done()), (scripts.clone(), false, false), "试过三回，先不试了");
-        assert_eq!(run(start + 3 + day, true, done()), (scripts.clone(), false, false), "还差一秒到一天");
-        assert_eq!(run(start + 4 + day, true, failed()), (scripts.clone(), false, true), "隔了一天");
-        assert_eq!(run(start + 5 + day, true, done()), (scripts, false, false), "又要隔一天");
-        assert_eq!(run(start, true, done()), (whole.clone(), false, true), "钟往回拨了照试，这回成了");
-        assert_eq!(run(start + 9 * day, true, failed()), (whole, false, false), "成了以后不再叫");
-        std::fs::remove_file(&cache).unwrap();
-        assert_eq!(run(start, true, Registered::NotNeeded), (b"scripts".to_vec(), true, true));
-        assert_eq!(run(start + 1, true, done()), (b"scripts".to_vec(), false, false), "不用登记的就是完整的");
+        let not_again = || -> Registered { panic!("不该再登记") };
+        let registered = |seed: &[u8], missing: &[&str]| Registered {
+            seed: (!seed.is_empty()).then(|| seed.to_vec()),
+            missing: missing.iter().map(ToString::to_string).collect(),
+            refused: vec!["winevulkan.dll".into()],
+        };
+        let scripts = build(&system, user, false).0;
+        // 没跑成（被杀、卡住）：只有脚本的；只跑了一半：用那一半的；又没跑成：还用那一半的
+        assert_eq!(start(&|| registered(b"", &["a.dll", "b.dll"])), (scripts, true));
+        assert_eq!(start(&|| registered(b"half", &["b.dll"])), (b"half".to_vec(), true));
+        assert_eq!(start(&|| registered(b"", &["a.dll", "b.dll"])), (b"half".to_vec(), true));
+        // 试够了就先不试，过一天再试一回；还不成，再过一天
+        assert_eq!(start(&not_again), (b"half".to_vec(), false));
+        let a_day_ago = std::time::SystemTime::now() - AGAIN;
+        let age = || std::fs::File::options().append(true).open(&cache).unwrap().set_modified(a_day_ago).unwrap();
+        age();
+        assert_eq!(start(&|| registered(b"", &["a.dll"])), (b"half".to_vec(), true));
+        assert_eq!(start(&not_again), (b"half".to_vec(), false));
+        // 全了就一直用，多久都不再跑；自己答不成的不算没登记全
+        age();
+        assert_eq!(start(&|| registered(b"whole", &[])), (b"whole".to_vec(), true));
+        age();
+        assert_eq!(start(&not_again), (b"whole".to_vec(), false));
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
-    /// 两个程序一起开、都在登记：没成的那个不把成了的盖掉
+    /// 两个程序一起开、都在登记：没登记全的那个不把登记全了的盖掉
     #[test]
     fn a_failure_does_not_replace_a_whole_seed() {
         let folder = folder("race");
-        let cache = folder.join("seed");
-        let keep = || Keep { identity: Some("谁"), cache: &cache, now: 5, retry: true, verbose: false };
-        let scripts = || (b"scripts".to_vec(), Count::default());
-        let (seed, _) = keep().seed(scripts, |_| {
-            keep().seed(scripts, |_| Registered::Done(b"whole".to_vec()));
-            Registered::Failed("试的".into())
-        });
-        assert_eq!(&seed[..], b"whole");
-        assert_eq!(keep().kept().map(|kept| (kept.failed, kept.seed.to_vec())), Some((0, b"whole".to_vec())));
-        std::fs::remove_dir_all(&folder).unwrap();
-    }
-
-    /// 登记的进程各种没成都说得出缘由：超时、中途没了、没交、交了读不了的；退出码不是 0 但交了的算成
-    #[test]
-    fn a_registration_that_did_not_finish_says_why() {
-        let folder = folder("handed");
-        let (scratch, good) = (folder.join("scratch"), folder.join("good"));
-        let mut tree = registrar::Tree::new("S-1-5-21-1");
-        tree.register(&registrar::parse("HKCR { NoRemove one { val a = s 'b' } }").unwrap());
-        std::fs::write(&good, tree.to_bytes()).unwrap();
-        let run = |script: &str, longest: u64| {
-            let mut command = std::process::Command::new("/bin/sh");
-            command.arg("-c").arg(script).env("GOOD", &good);
-            handed_back(command, &scratch, std::time::Duration::from_millis(longest))
+        let (system, cache) = (folder.join("system32"), folder.join("seed"));
+        std::fs::create_dir_all(&system).unwrap();
+        let print = fingerprint(&system);
+        let start = |register: &dyn Fn() -> Registered| {
+            seed_with(&system, print.as_deref(), "S-1-5-21-1", &cache, false, register).0.to_vec()
         };
-        let save = format!("cat \"$GOOD\" > \"${SAVE}\"");
-        assert_eq!(run(&save, 60_000), Ok(tree.to_bytes()));
-        assert_eq!(run(&format!("{save}; exit 5"), 60_000), Ok(tree.to_bytes()), "有的 dll 没登记成，别的有");
-        for (script, longest, why) in [
-            (format!("{save}; exec sleep 60"), 300, "还没完"),
-            (format!("{save}; kill -9 $$"), 60_000, "中途没了"),
-            ("exit 3".into(), 60_000, "没交回"),
-            (format!("echo no > \"${SAVE}\""), 60_000, "读不了"),
-        ] {
-            let said = run(&script, longest).unwrap_err();
-            assert!(said.contains(why), "{script}：{said}");
-            assert!(!scratch.exists(), "{script}：临时文件留着");
-        }
-        std::fs::write(&scratch, tree.to_bytes()).unwrap();
-        assert!(run("exit 0", 60_000).is_err(), "以前留下的不算");
+        let whole = || Registered { seed: Some(b"whole".to_vec()), ..Registered::default() };
+        let seed = start(&|| {
+            start(&whole);
+            Registered { seed: None, missing: vec!["a.dll".into()], refused: Vec::new() }
+        });
+        assert_eq!(seed, b"whole");
+        assert_eq!(start(&|| panic!("不该再登记")), b"whole");
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
