@@ -141,7 +141,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 facts.charging = now.charging;
                 facts.minutes = now.minutes;
             }
-            electric::PROCESSORS => facts.mhz = mhz(),
+            electric::PROCESSORS => facts.mhz = super::procinfo::mhz(),
             electric::INFORMATION => facts.idle = idle(),
             electric::LAST_WAKE => facts.wake = since_boot(c"kern.waketime"),
             electric::LAST_SLEEP => facts.sleep = since_boot(c"kern.sleeptime"),
@@ -268,11 +268,6 @@ fn sysctl<const N: usize>(name: &std::ffi::CStr) -> Option<[u8; N]> {
     (ok == 0 && size == N).then_some(out)
 }
 
-/// 处理器多少 MHz：`sysctl` 的 hw.cpufrequency（man sysctl，单位是赫兹）；底座在 Rosetta 里跑，它也答，和 CPUID 说的是一回事
-fn mhz() -> u32 {
-    sysctl::<8>(c"hw.cpufrequency").map_or(0, |hertz| (u64::from_le_bytes(hertz) / 1_000_000) as u32)
-}
-
 /// 上一次睡、醒离开机多久，100 纳秒数（`sysctl` 的 kern.waketime、kern.sleeptime、kern.boottime，都是 timeval）；没睡过 0
 fn since_boot(name: &std::ffi::CStr) -> u64 {
     let ticks = |name| {
@@ -302,7 +297,8 @@ fn idle() -> u32 {
 mod tests {
     #[test]
     fn the_mac_answers_make_sense() {
-        assert!((500..10_000).contains(&super::mhz()), "{}", super::mhz());
+        #[cfg(target_arch = "x86_64")]
+        assert!((500..10_000).contains(&crate::calls::processor().1), "{}", crate::calls::processor().1);
         assert!(super::idle() <= 100);
         let (sleep, wake) = (super::since_boot(c"kern.sleeptime"), super::since_boot(c"kern.waketime"));
         let up = super::sysctl::<16>(c"kern.boottime").unwrap();

@@ -479,16 +479,24 @@ pub(super) fn sysctl_text(name: &std::ffi::CStr) -> Option<String> {
     (ok == 0).then(|| text.to_string_lossy().into_owned())
 }
 
-/// 处理器叫什么、多少 MHz：和 SMBIOS 表里写的是同一个名字；频率是 `hw.cpufrequency`（Rosetta 里有，读不到的是 0）
-pub(crate) fn processor() -> (String, u32) {
+/// 处理器多少 MHz：`hw.cpufrequency`（man sysctl，单位是赫兹）。Rosetta 里有，和 CPUID 说的是一回事；读不到的（arm 上）是 0
+pub(super) fn mhz() -> u32 {
     let mut hertz = 0u64;
     let mut size = size_of::<u64>();
     // 安全：给的是自己栈上的 8 个字节
     let ok = unsafe {
         libc::sysctlbyname(c"hw.cpufrequency".as_ptr(), (&raw mut hertz).cast(), &mut size, std::ptr::null_mut(), 0)
     };
-    let mhz = if ok == 0 && size == size_of::<u64>() { (hertz / 1_000_000) as u32 } else { 0 };
-    (sysctl_text(c"machdep.cpu.brand_string").unwrap_or_default(), mhz)
+    if ok == 0 && size == size_of::<u64>() {
+        (hertz / 1_000_000) as u32
+    } else {
+        0
+    }
+}
+
+/// 处理器叫什么、多少 MHz：和 SMBIOS 表里写的是同一个名字
+pub(crate) fn processor() -> (String, u32) {
+    (sysctl_text(c"machdep.cpu.brand_string").unwrap_or_default(), mhz())
 }
 
 /// 处理器的厂商名：CPUID 第 0 叶，按 EBX、EDX、ECX 的次序（Intel 手册卷 2「CPUID」）
