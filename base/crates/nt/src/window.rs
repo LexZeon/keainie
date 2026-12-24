@@ -1577,6 +1577,26 @@ mod tests {
         assert_eq!(deferred.take(e).map(|list| list.len()), Some(0));
     }
 
+    /// 主人、父窗口在别的线程上的，输入跟着连：子窗口看父窗口，别的看主人，弹窗换进别的窗口里不算（真 Windows 2025 的
+    /// `Window/out_link_owner`、`out_popup_in`）；换回来、换到同一条线程的断开
+    #[test]
+    fn input_follows_the_owner_or_the_parent() {
+        let windows = Windows::new();
+        let on = |thread| windows.add(Window { thread, ..plain() }).unwrap();
+        let (mine, far) = (on(1), on(2));
+        assert_eq!(windows.rejoin(mine), (0, 0), "没有主人");
+        windows.with(u64::from(mine), |w| w.owner = far);
+        assert_eq!((windows.rejoin(mine), windows.rejoin(mine)), ((0, 2), (2, 2)));
+        windows.with(u64::from(mine), |w| (w.owner, w.parent) = (0, far));
+        assert_eq!(windows.rejoin(mine), (2, 0), "弹窗换进去不算");
+        windows.with(u64::from(mine), |w| w.style |= WS_CHILD);
+        assert_eq!(windows.rejoin(mine), (0, 2));
+        let same = on(1);
+        windows.with(u64::from(mine), |w| w.parent = same);
+        assert_eq!(windows.rejoin(mine), (2, 0), "自己线程的不用连");
+        assert_eq!(windows.rejoin(0x1234), (0, 0), "窗口不在");
+    }
+
     /// 销毁、隐藏时要的（ADR 0275）：子窗口、拥有的窗口按 Z 序从上往下；下一个活动窗口先给主人，
     /// 主人不合适（看不见、禁用）给 Z 序最上面的；自己、自己拥有的、WS_EX_NOACTIVATE 的、子窗口不算
     #[test]
