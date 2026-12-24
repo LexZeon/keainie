@@ -44,6 +44,8 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
             };
         }
         let mut request = Request::new(iosb, a.get(3), file.completion().clone(), file.signal().clone());
+        // 字节做完了才算，后来才读完的那时算（NtQueryInformationProcess/io_pipe_read_waiting、io_pipe_read_done）
+        request.counts = Some(if write { Way::Write } else { Way::Read });
         if let Some(event) = event {
             // 文档「NtReadFile」：开始时把事件设成没触发
             event.reset();

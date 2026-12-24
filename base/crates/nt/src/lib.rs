@@ -99,6 +99,7 @@ pub mod thread;
 pub mod timer;
 pub mod token;
 pub mod topology;
+pub mod traffic;
 pub mod tuning;
 pub mod turned;
 pub mod uuids;

@@ -13,6 +13,7 @@ use crate::memory::ProgramMemory;
 use base_nt::apc::Apc;
 use base_nt::completion::Completion;
 use base_nt::thread::Thread;
+use base_nt::traffic::{Way, TRAFFIC};
 use base_nt::{Event, Status};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -59,13 +60,16 @@ pub struct Request {
     pub signal: Option<Arc<Event>>,
     /// 提出它的线程（CancelIo 只撤自己的）
     pub thread: u64,
+    /// NtReadFile、NtWriteFile 提的：做完了把字节算进 [`base_nt::traffic`]；别的（控制码）不算
+    pub counts: Option<Way>,
     /// 已经答过 PENDING 了
     waiting: bool,
 }
 
 impl Request {
     pub fn new(iosb: u64, value: u64, completion: Arc<Completion>, signal: Arc<Event>) -> Request {
-        Request { iosb, event: None, apc: None, value, completion, signal: Some(signal), thread: 0, waiting: false }
+        let (event, apc, signal) = (None, None, Some(signal));
+        Request { iosb, event, apc, value, completion, signal, thread: 0, counts: None, waiting: false }
     }
 
     /// 要等：文件的句柄从现在起不算触发，答 PENDING
@@ -96,6 +100,9 @@ impl Request {
         // 当场答错误（最高两位是 11）：什么都不碰
         if !self.waiting && status.0 >> 30 == 3 {
             return status;
+        }
+        if let Some(way) = self.counts {
+            TRAFFIC.moved(way, information);
         }
         let memory = ProgramMemory::new();
         // 状态最后写：别的线程只看它就知道做完了没有（文档「HasOverlappedIoCompleted」）
@@ -186,6 +193,28 @@ mod tests {
         let alone = Request::new(s.iosb.as_ptr() as u64, 9, Arc::new(Completion::default()), s.signal.clone());
         assert_eq!(alone.finish(Status::BUFFER_OVERFLOW, 4), Status::BUFFER_OVERFLOW);
         assert_eq!(s.iosb[1], 4);
+    }
+
+    /// NtReadFile、NtWriteFile 提的做完了才算字节（NtQueryInformationProcess/io_pipe_read_done）；控制码的、当场就错的不算
+    #[test]
+    fn bytes_count_when_the_request_is_done() {
+        let s = setup();
+        // 别的测试也可能在写，只看多了多少里头有没有这一笔：这么大的只有这里有
+        const MANY: u64 = 1 << 40;
+        let written = || TRAFFIC.counters()[4] / MANY;
+        let before = written();
+        s.request().finish(Status::SUCCESS, MANY);
+        let ask = || {
+            let mut request = s.request();
+            request.counts = Some(Way::Write);
+            request
+        };
+        ask().finish(Status::ACCESS_DENIED, MANY);
+        let mut request = ask();
+        request.wait();
+        assert_eq!(written(), before);
+        request.finish(Status::SUCCESS, MANY);
+        assert_eq!(written(), before + 1);
     }
 
     /// 等过的：文件自己不算触发了，做完才算；错误也写、也来包，不管「成功了不要包」

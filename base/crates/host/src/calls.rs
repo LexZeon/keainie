@@ -21,6 +21,7 @@ use base_nt::space::{
     self, Information, MapView, Space, MEM_COMMIT, MEM_RESERVE, PAGE, PAGE_EXECUTE_READ, PAGE_EXECUTE_WRITECOPY,
     PAGE_READONLY, PAGE_READWRITE,
 };
+use base_nt::traffic::{Way, TRAFFIC};
 use base_nt::wait::{self, Delay, Wait};
 use base_nt::winstation;
 use base_nt::zone;
@@ -8984,6 +8985,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         match file::write_found(found.as_ref().map_err(|e| *e), &self.handles, &self.memory, call) {
             Ok(written) => {
+                TRAFFIC.moved(Way::Write, written.into());
                 let mut result = [0; 16];
                 result[8..].copy_from_slice(&u64::from(written).to_ne_bytes());
                 // 写之前查过这里能写。万一别的线程刚把它收走，数据已经写出去了，还是算成功
@@ -9072,6 +9074,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         match file::read_found(found.as_ref().map_err(|e| *e), &self.handles, &self.memory, call) {
             Ok(done) => {
+                TRAFFIC.moved(Way::Read, done.got.into());
                 let mut result = [0; 16];
                 result[..4].copy_from_slice(&done.status.0.to_ne_bytes());
                 result[8..].copy_from_slice(&u64::from(done.got).to_ne_bytes());
