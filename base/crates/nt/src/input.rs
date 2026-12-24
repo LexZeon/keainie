@@ -24,6 +24,8 @@ pub const WM_MOUSEHWHEEL: u32 = 0x020E;
 pub const QS_KEY: u32 = 0x0001;
 pub const QS_MOUSEMOVE: u32 = 0x0002;
 pub const QS_MOUSEBUTTON: u32 = 0x0004;
+/// 文档「GetQueueStatus」：原始输入（QS_INPUT 里有它，等输入的线程照样醒）
+pub const QS_RAWINPUT: u32 = 0x0400;
 
 /// 文档「Virtual-Key Codes」
 pub const VK_LBUTTON: u8 = 0x01;
@@ -335,8 +337,20 @@ pub fn kind(message: u32) -> u32 {
         WM_KEYDOWN..=WM_SYSKEYUP => QS_KEY,
         WM_MOUSEMOVE => QS_MOUSEMOVE,
         WM_LBUTTONDOWN..=WM_MOUSEHWHEEL => QS_MOUSEBUTTON,
+        crate::raw_input::WM_INPUT => QS_RAWINPUT,
         _ => 0,
     }
+}
+
+/// 输入队列里取走的一条是哪来的（文档「INPUT_MESSAGE_SOURCE」）：设备（键盘 1、鼠标 2）、谁送的
+/// （真的硬件 1、程序送进来的 2；`Window/od_source` 里 SendInput 的都是 2）；不是键盘鼠标的消息 (0, 0)
+pub fn source(message: u32, injected: bool) -> (u32, u32) {
+    let device = match kind(message) {
+        QS_KEY => 1,
+        QS_MOUSEMOVE | QS_MOUSEBUTTON => 2,
+        _ => return (0, 0),
+    };
+    (device, if injected { 2 } else { 1 })
 }
 
 /// 鼠标键：哪种消息（按下、松开）、对应的虚拟键

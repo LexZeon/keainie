@@ -30,6 +30,7 @@ pub mod font;
 pub mod gdi;
 pub mod handles;
 pub mod hook;
+pub mod hotkey;
 pub mod hover;
 pub mod idle;
 pub mod image;

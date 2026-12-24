@@ -161,6 +161,7 @@ mod enable;
 mod find;
 mod folder_watch;
 mod hook;
+mod hotkey;
 mod hover;
 mod idle;
 mod imc;
@@ -338,6 +339,10 @@ pub struct Calls<H: Host, P> {
     client: std::sync::Mutex<Option<[u64; 4]>>,
     /// 进程的窗口站、线程的桌面（[`desk`]）
     place: desk::Place,
+    /// 登记了的快捷键
+    hotkeys: std::sync::Mutex<base_nt::hotkey::Hotkeys>,
+    /// 光标走过的点（GetMouseMovePointsEx）
+    trail: std::sync::Mutex<raw::Trail>,
     /// SetProcessDefaultLayout 设的
     default_layout: std::sync::atomic::AtomicU32,
     /// 全局原子表（ADR 0217）：先放在进程里，子进程看不到父进程加的
@@ -630,6 +635,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             errand: std::sync::OnceLock::new(),
             client: std::sync::Mutex::new(None),
             place: desk::Place::default(),
+            hotkeys: std::sync::Mutex::default(),
+            trail: std::sync::Mutex::default(),
             default_layout: std::sync::atomic::AtomicU32::new(0),
             atoms: base_nt::atom::Atoms::new(),
             user_atoms: base_nt::atom::Atoms::new(),
@@ -924,6 +931,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserBuildPropList" => Self::build_prop_list,
             "NtUserChangeDisplaySettings" => Self::change_display_settings,
             "NtUserDragDetect" => Self::drag_detect,
+            "NtUserRegisterHotKey" => Self::register_hot_key,
+            "NtUserUnregisterHotKey" => Self::unregister_hot_key,
+            "NtUserGetCurrentInputMessageSource" => Self::message_source,
+            "NtUserGetMouseMovePointsEx" => Self::mouse_move_points,
+            "NtUserGetRawInputBuffer" => Self::raw_input_buffer,
+            "NtUserGetRawInputDeviceInfo" => Self::raw_device_info,
             "NtUserEnableMouseInPointer" => Self::enable_mouse_in_pointer,
             "NtUserExcludeUpdateRgn" => Self::exclude_update_rgn,
             "NtUserGetProcessDefaultLayout" => Self::process_layout,
@@ -4352,13 +4365,31 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return;
         }
         // 只给了不分左右的 Shift、Ctrl、Alt：照扫描码、扩展位定是哪一边（线程看到的键要分左右）
-        self.press(Key { vk: side_of(vk, scan, extended), scan, extended, up: flags & KEY_UP != 0 });
+        // dwExtraInfo：64 位的 KEYBDINPUT 里 time 后面空 4 字节对齐，它在第 16 字节
+        let extra = ki.get(16..24).map_or(0, |b| u64::from_le_bytes(b.try_into().unwrap()));
+        self.press(Key { vk: side_of(vk, scan, extended), scan, extended, up: flags & KEY_UP != 0 }, extra, 0);
     }
 
-    /// 一次按键（分左右的虚拟键）：此刻的键先变，换成消息给键盘焦点。SendInput、Mac 的键盘都走这里
-    fn press(&self, key: base_nt::input::Key) {
+    /// 一次按键（分左右的虚拟键）：此刻的键先变，换成消息给键盘焦点。SendInput、Mac 的键盘都走这里；`device` 是原始输入里的设备句柄
+    /// （SendInput 的是 0），`extra` 是 SendInput 给的 dwExtraInfo
+    fn press(&self, key: base_nt::input::Key, extra: u64, device: u64) {
         let (message, wparam, lparam) =
             self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).key(key);
+        // lParam 第 30 位：本来就按着
+        if !key.up && self.hot_key(wparam as u8, lparam & 1 << 30 != 0) {
+            return;
+        }
+        let record = base_nt::raw_input::Keyboard {
+            scan: key.scan,
+            up: key.up,
+            extended: key.extended,
+            vk: wparam as u8,
+            message,
+            extra: extra as u32,
+        };
+        if self.raw_key(record, device) {
+            return;
+        }
         let target = self.key_target();
         if target != 0 {
             self.post_input(target, message, wparam, lparam, key.vk);
@@ -4375,7 +4406,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         match input {
             MacInput::Key { code, up } => {
                 if let Some((vk, scan, extended)) = crate::mac_input::key(code) {
-                    self.press(base_nt::input::Key { vk, scan, extended, up });
+                    self.press(base_nt::input::Key { vk, scan, extended, up }, 0, raw::MAC_KEYBOARD);
                 }
             }
             MacInput::Move { x, y } => {
@@ -4605,6 +4636,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 (x.saturating_add(dx), y.saturating_add(dy))
             };
+            self.note_point(x, y, extra);
             if quiet {
                 *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = self.pointer.clamp((x, y));
             } else {
@@ -4666,7 +4698,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entry(thread)
             .or_default()
-            .post_input(message, key);
+            // Mac 的键盘鼠标在输入线程上来，不是程序的线程；程序的线程上来的都是它自己送的
+            .post_input_from(message, key, base_nt::thread::Thread::current().is_some());
         self.notify_queues();
     }
 
@@ -6139,6 +6172,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.notify_queues();
         }
         self.input.forget(hwnd);
+        self.hotkeys.lock().unwrap_or_else(std::sync::PoisonError::into_inner).forget_window(hwnd);
         self.contexts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).forget_window(hwnd);
         self.forget_scroll_bar(hwnd);
         self.clipboard_window_gone(hwnd);

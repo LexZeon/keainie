@@ -10,7 +10,7 @@
 //!   却给了窗口、窗口不在，都是 87（ERROR_INVALID_PARAMETER）；文档没列的标志位是 1004（ERROR_INVALID_FLAGS）。
 //! - 去掉没登记的那一类也算成。窗口销毁了，登记还在。
 //!
-//! 设备的输入（WM_INPUT）要等 Mac 的键盘鼠标接进来；设备表先答一个鼠标、一个键盘（Mac 上总有），设备详情还没做。
+//! 设备表答一个鼠标、一个键盘（Mac 上总有），设备叫什么、是什么样的见 [`device_name`]、[`device_info`]。
 
 use std::collections::BTreeMap;
 
@@ -54,6 +54,8 @@ pub const DEVICES: [(u64, u32); 2] = [(0x0001_0041, RIM_TYPEMOUSE), (0x0001_0043
 pub const HEADER_SIZE: usize = 24;
 /// 文档「RAWMOUSE」：usFlags 2（后面空 2）、usButtonFlags 2、usButtonData 2、ulRawButtons 4、lLastX 4、lLastY 4、ulExtraInformation 4
 pub const MOUSE_SIZE: usize = 24;
+/// 文档「RAWKEYBOARD」：MakeCode 2、Flags 2、Reserved 2、VKey 2、Message 4、ExtraInformation 4
+pub const KEYBOARD_SIZE: usize = 16;
 /// 文档「GetRawInputData」的 uiCommand
 pub const RID_INPUT: u32 = 0x1000_0003;
 pub const RID_HEADER: u32 = 0x1000_0005;
@@ -141,6 +143,83 @@ impl Mouse {
         m[20..24].copy_from_slice(&self.extra.to_le_bytes());
         b
     }
+}
+
+/// 一次按键的原始输入（文档「RAWKEYBOARD」）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Keyboard {
+    /// MakeCode：扫描码照给的（SendInput 没给的是 0，不补）
+    pub scan: u16,
+    pub up: bool,
+    pub extended: bool,
+    /// VKey：不分左右的虚拟键
+    pub vk: u8,
+    /// Message：对应的老消息（WM_KEYDOWN、WM_SYSKEYDOWN 这些）
+    pub message: u32,
+    pub extra: u32,
+}
+
+impl Keyboard {
+    /// 整条 RAWINPUT（真 Windows 2025 的 `Window/od_rawkey`：头接 16 个字节，整条 40；松开 RI_KEY_BREAK 1，扩展键 RI_KEY_E0 2）
+    pub fn record(&self, device: u64, wparam: u64) -> [u8; HEADER_SIZE + KEYBOARD_SIZE] {
+        let mut b = [0u8; HEADER_SIZE + KEYBOARD_SIZE];
+        b[0..4].copy_from_slice(&RIM_TYPEKEYBOARD.to_le_bytes());
+        b[4..8].copy_from_slice(&((HEADER_SIZE + KEYBOARD_SIZE) as u32).to_le_bytes());
+        b[8..16].copy_from_slice(&device.to_le_bytes());
+        b[16..24].copy_from_slice(&wparam.to_le_bytes());
+        let k = &mut b[HEADER_SIZE..];
+        k[0..2].copy_from_slice(&self.scan.to_le_bytes());
+        k[2..4].copy_from_slice(&(u16::from(self.up) | u16::from(self.extended) << 1).to_le_bytes());
+        k[6..8].copy_from_slice(&u16::from(self.vk).to_le_bytes());
+        k[8..12].copy_from_slice(&self.message.to_le_bytes());
+        k[12..16].copy_from_slice(&self.extra.to_le_bytes());
+        b
+    }
+}
+
+/// 文档「GetRawInputDeviceInfoW」的 uiCommand
+pub const RIDI_PREPARSEDDATA: u32 = 0x2000_0005;
+pub const RIDI_DEVICENAME: u32 = 0x2000_0007;
+pub const RIDI_DEVICEINFO: u32 = 0x2000_000b;
+/// 文档「RID_DEVICE_INFO」：cbSize 4、dwType 4，接最长的那种（键盘 24）
+pub const DEVICE_INFO_SIZE: usize = 32;
+
+/// 设备的路径（文档 RIDI_DEVICENAME：设备接口的名字）：结尾是文档「GUID_DEVINTERFACE_MOUSE」「GUID_DEVINTERFACE_KEYBOARD」。
+/// 中间那段是底座自己起的
+pub fn device_name(kind: u32) -> &'static str {
+    match kind {
+        RIM_TYPEKEYBOARD => r"\\?\HID#MAC_KEYBOARD#1&0&0&0000#{884b96c3-56ef-11d1-bc8c-00a0c91405dd}",
+        _ => r"\\?\HID#MAC_MOUSE#1&0&0&0000#{378de44c-56ef-11d1-bc8c-00a0c91405dd}",
+    }
+}
+
+/// 设备是什么样的（文档「RID_DEVICE_INFO_MOUSE」「RID_DEVICE_INFO_KEYBOARD」）。键盘照真 Windows 2025 的 `Window/od_device_1`：
+/// 扫描码模式 1、12 个功能键、3 个灯、101 个键；鼠标是五个键、能横着滚（Mac 的鼠标、触控板都能），采样率不知道答 0
+pub fn device_info(kind: u32) -> [u8; DEVICE_INFO_SIZE] {
+    /// 文档「RID_DEVICE_INFO_KEYBOARD」：101、102 键的
+    const ENHANCED: u32 = 4;
+    let words: [u32; 8] = match kind {
+        RIM_TYPEKEYBOARD => [DEVICE_INFO_SIZE as u32, RIM_TYPEKEYBOARD, ENHANCED, 0, 1, 12, 3, 101],
+        _ => [DEVICE_INFO_SIZE as u32, RIM_TYPEMOUSE, 0, 5, 0, 1, 0, 0],
+    };
+    let mut b = [0u8; DEVICE_INFO_SIZE];
+    for (at, word) in b.as_chunks_mut::<4>().0.iter_mut().zip(words) {
+        *at = word.to_le_bytes();
+    }
+    b
+}
+
+/// 一批里放得下几条（文档「GetRawInputBuffer」）：每条占的凑成 8 的倍数，最后一条不用；头一条都放不下答 None
+pub fn batch(sizes: impl Iterator<Item = usize>, room: usize) -> Option<Vec<usize>> {
+    let (mut at, mut places) = (0, Vec::new());
+    for size in sizes {
+        if at + size > room {
+            return (!places.is_empty()).then_some(places);
+        }
+        places.push(at);
+        at = (at + size).next_multiple_of(8);
+    }
+    Some(places)
 }
 
 pub const ERROR_NOACCESS: u32 = 998;
@@ -285,6 +364,11 @@ impl Registry {
         self.devices.get(&(1, 2)).copied()
     }
 
+    /// 键盘（用途页 1、用途 6）登记了没有
+    pub fn keyboard(&self) -> Option<Device> {
+        self.devices.get(&(1, 6)).copied()
+    }
+
     /// 登记了的，按用途页、用途排好
     pub fn registered(&self) -> Vec<Device> {
         self.devices.values().copied().collect()
@@ -315,6 +399,36 @@ pub fn fit(have: usize, room: Option<u32>) -> Fit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `Window/od_rawkey`：左 Shift 松开（扫描码没给）、右方向键按下（扩展）
+    #[test]
+    fn keyboard_records_are_laid_out_like_real_windows() {
+        let half = |b: &[u8], at: usize| u16::from_le_bytes([b[at], b[at + 1]]);
+        let word = |b: &[u8], at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+        let right = Keyboard { scan: 0x4d, up: false, extended: true, vk: 0x27, message: 0x100, extra: 0x55 };
+        let b = right.record(0, RIM_INPUT);
+        assert_eq!((b.len(), word(&b, 0), word(&b, 4)), (40, RIM_TYPEKEYBOARD, 40));
+        assert_eq!((half(&b, 24), half(&b, 26), half(&b, 28), half(&b, 30)), (0x4d, 2, 0, 0x27));
+        assert_eq!((word(&b, 32), word(&b, 36)), (0x100, 0x55));
+        let shift = Keyboard { scan: 0, up: true, extended: false, vk: 0x10, message: 0x101, extra: 0 };
+        assert_eq!(half(&shift.record(0, RIM_INPUT), 26), 1);
+        let info = device_info(RIM_TYPEKEYBOARD);
+        assert_eq!(
+            [word(&info, 0), word(&info, 4), word(&info, 16), word(&info, 20), word(&info, 28)],
+            [32, 1, 1, 12, 101]
+        );
+        assert!(device_name(RIM_TYPEMOUSE).starts_with(r"\\?\"), "照设备路径写的");
+    }
+
+    /// 文档「GetRawInputBuffer」：一条接一条凑成 8 的倍数，放不下的留着
+    #[test]
+    fn a_batch_takes_what_fits() {
+        assert_eq!(batch([40, 48, 40].into_iter(), 1024), Some(vec![0, 40, 88]));
+        assert_eq!(batch([40, 48].into_iter(), 60), Some(vec![0]));
+        assert_eq!(batch([41, 40].into_iter(), 88), Some(vec![0, 48]));
+        assert_eq!(batch([40].into_iter(), 39), None);
+        assert_eq!(batch([].into_iter(), 0), Some(vec![]));
+    }
 
     /// RAWINPUT 的排法（文档「RAWINPUTHEADER」「RAWMOUSE」，x64）和 SendInput 标志的换法
     #[test]
