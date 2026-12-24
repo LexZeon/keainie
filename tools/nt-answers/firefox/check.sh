@@ -6,13 +6,13 @@
 # xwin 别的进程的窗口；xsta 窗口站和桌面、desksd 它们的描述符（连同窗口过程就是 DefWindowProc 的窗口的标题）；tzq 只有答案（它要改时区，底座上由 base_nt::zone 的单元测试照着对）。
 # xcommit 几个进程映射同一块先预留的内存，谁提交的别的都看得到；order 进程开头加载 dll 的次序和走哪个入口（要带 base/wine-patches/0008 的 ntdll.dll）。
 # parent 谁开的子进程、从进程号找到父进程的 exe；devpath 不从 \??\ 写起的 NT 路径（设备路径这些）；imgbase 映像在每个进程里放在同一个地址；
-# idle 等别的程序头一回闲下来（WaitForInputIdle），要跑二十来秒。
+# idle 等别的程序头一回闲下来（WaitForInputIdle），要跑二十来秒；selfidle 控制台程序拿它问自己。
 # 还没做到一样的写在 not-yet.txt，跳过。
 set -u
 base=${1:?底座在哪} ntdll=${2:?ntdll.dll 在哪}; shift 2
 here=$(cd "$(dirname "$0")" && pwd); work=$(mktemp -d) || exit 1; trap 'rm -rf "${work:?}"' EXIT
-libs() { case $1 in nccalc | xwin) echo -lgdi32 -luser32 ;; idle) echo -luser32 ;; xsta | desksd) echo -luser32 -ladvapi32 ;; devpath | parent) echo -lntdll ;; order) echo -luser32 -lntdll -fno-stack-protector ;; imgbase) echo -lntdll -Wl,--dynamicbase,--high-entropy-va ;; stk) echo -Xlinker --stack -Xlinker 0x10000,0x1000 ;; esac; }
-[ $# -gt 0 ] || set -- thr stk leaf nccalc xmem xpart xwin xsta desksd xcommit order parent devpath imgbase idle
+libs() { case $1 in nccalc | xwin) echo -lgdi32 -luser32 ;; idle | selfidle) echo -luser32 ;; xsta | desksd) echo -luser32 -ladvapi32 ;; devpath | parent) echo -lntdll ;; order) echo -luser32 -lntdll -fno-stack-protector ;; imgbase) echo -lntdll -Wl,--dynamicbase,--high-entropy-va ;; stk) echo -Xlinker --stack -Xlinker 0x10000,0x1000 ;; esac; }
+[ $# -gt 0 ] || set -- thr stk leaf nccalc xmem xpart xwin xsta desksd xcommit order parent devpath imgbase idle selfidle
 bad=0
 for name; do
     # shellcheck disable=SC2046

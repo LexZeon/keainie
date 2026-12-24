@@ -5188,12 +5188,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         let flags = a.get(4) as u32;
         let filter = base_nt::queue::Filter { kinds: flags >> 16, ..filter };
-        // 游戏的消息循环一秒空转几百万圈：什么都没有的，拿一次锁就答
-        let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if queues.get_mut(&Self::thread_id()).is_some_and(|queue| queue.idle(counter())) {
-            return Status(0);
+        // 游戏的消息循环一秒空转几百万圈：什么都没有的，拿一次锁就答。这个进程头一回闲下来以前，空手的次数要数（[`idle`]），照平常的走
+        if self.idle.is_reached() || flags & idle::PM_NOYIELD != 0 {
+            let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if queues.get_mut(&Self::thread_id()).is_some_and(|queue| queue.idle(counter())) {
+                return Status(0);
+            }
         }
-        drop(queues);
         loop {
             self.run_events(Some(&filter));
             if crate::callback::ending() {
