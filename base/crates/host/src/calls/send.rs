@@ -10,7 +10,6 @@ use std::time::{Duration, Instant};
 
 use base_nt::letter::{self, Act, Answer, How, Letter, Outcome};
 use base_nt::queue::Event;
-use base_nt::window::WindowPos;
 
 use super::*;
 
@@ -66,22 +65,62 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Some(self.deliver(owner, letter, None).map_or(0, |(result, _)| result as u32))
     }
 
-    /// 替发的人动自己线程的窗口（[`Calls::by_owner`]），答要交回去的。别的线程请的从不换活动窗口（[`SWP_FROM_OUTSIDE`]）
+    /// 替发的人动自己线程的窗口（[`Calls::by_owner`]），答要交回去的。别的线程请的从不换活动窗口（[`super::Placing::outside`]）
     fn act(&self, hwnd: u32, act: &Act) -> Option<Answer> {
         let answer = match act {
             Act::Place(list) => {
-                let list: Vec<_> = list.iter().map(|p| WindowPos { flags: p.flags | SWP_FROM_OUTSIDE, ..*p }).collect();
-                self.place_all(&list);
+                self.place_as(list, None, false, true);
                 0
             }
             Act::Show(command) => {
                 let style = self.windows.with(u64::from(hwnd), |w| w.style)?;
-                self.show_with(hwnd, style, *command, SWP_FROM_OUTSIDE)
+                self.show_here(hwnd, style, *command, true)
             }
             Act::Style(ex, new) => self.change_style(hwnd, *ex, *new)?,
             Act::Parent(parent) => self.change_parent(hwnd, *parent, true)?,
         };
         Some((answer.into(), Vec::new()))
+    }
+
+    /// 同 [`Calls::send_as`]，别的线程的最多等 `most`
+    pub(super) fn send_within(&self, hwnd: u32, message: u32, wparam: u64, most: Duration) -> Option<i64> {
+        let owner = self.windows.with(u64::from(hwnd), |w| w.thread)?;
+        let me = Self::thread_id();
+        if owner == me {
+            return self.send(hwnd, message, wparam, 0);
+        }
+        let letter = Letter::new(hwnd, message, wparam, 0, &[], false, How::Wait, me);
+        self.deliver(owner, letter, Some(Patience { flags: 0, timeout: most })).ok().map(|(result, _)| result)
+    }
+
+    /// 同 [`Calls::send_as`]，别的线程的放进它的队列就走（文档「SendNotifyMessageW」）
+    pub(super) fn notify(&self, hwnd: u32, message: u32, wparam: u64, lparam: u64) {
+        let Some(owner) = self.windows.with(u64::from(hwnd), |w| w.thread) else { return };
+        let me = Self::thread_id();
+        if owner == me {
+            self.send(hwnd, message, wparam, lparam);
+        } else {
+            let letter = Letter::new(hwnd, message, wparam, lparam, &[], false, How::Notify, me);
+            self.drop_off(owner, &Arc::new(letter));
+        }
+    }
+
+    /// 在 Mac 的主线程上发一条、等窗口过程做完，最多等 `most`：等的时候照样做交给主线程的事
+    /// （窗口过程可能正要主线程做点什么，[`crate::main_thread::serve_while`]）
+    pub(super) fn send_from_main(&self, hwnd: u32, message: u32, wparam: u64, most: Duration) {
+        let Some(owner) = self.windows.with(u64::from(hwnd), |w| w.thread) else { return };
+        let letter = Arc::new(Letter::new(hwnd, message, wparam, 0, &[], false, How::Wait, Self::thread_id()));
+        if !self.drop_off(owner, &letter) {
+            return;
+        }
+        let done = || {
+            let _queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
+            !matches!(letter.outcome(), Outcome::Pending)
+        };
+        if !crate::main_thread::serve_while(most, done) {
+            let _queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
+            letter.give_up();
+        }
     }
 
     /// 放进 `owner` 的队列；它没有队列（线程没了）答 false

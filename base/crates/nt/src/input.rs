@@ -345,6 +345,9 @@ pub enum Button {
     Left,
     Right,
     Middle,
+    /// 侧键：后退、前进（文档「WM_XBUTTONDOWN」）
+    X1,
+    X2,
 }
 
 impl Button {
@@ -353,6 +356,17 @@ impl Button {
             Button::Left => VK_LBUTTON,
             Button::Right => VK_RBUTTON,
             Button::Middle => VK_MBUTTON,
+            Button::X1 => VK_XBUTTON1,
+            Button::X2 => VK_XBUTTON2,
+        }
+    }
+
+    /// 消息 wParam 的高 16 位：哪个侧键（文档「WM_XBUTTONDOWN」），别的键是 0
+    pub fn which(self) -> u64 {
+        match self {
+            Button::X1 => 1 << 16,
+            Button::X2 => 2 << 16,
+            _ => 0,
         }
     }
 
@@ -364,6 +378,8 @@ impl Button {
             (Button::Right, true) => WM_RBUTTONUP,
             (Button::Middle, false) => WM_MBUTTONDOWN,
             (Button::Middle, true) => WM_MBUTTONUP,
+            (Button::X1 | Button::X2, false) => WM_XBUTTONDOWN,
+            (Button::X1 | Button::X2, true) => WM_XBUTTONUP,
         }
     }
 }
@@ -377,13 +393,23 @@ pub fn point_lparam(x: i32, y: i32) -> u64 {
 pub const HTCLIENT: i64 = 1;
 
 /// 鼠标点在窗口的非客户区（文档「Mouse Input Overview」的 Nonclient Area Mouse Messages）：WM_NCHITTEST 答的不是 HTCLIENT，
-/// WM_MOUSEMOVE 到 WM_MBUTTONDBLCLK 换成 WM_NCMOUSEMOVE 到 WM_NCMBUTTONDBLCLK（号码少 0x160），wParam 是答的那个命中，
-/// lParam 是屏幕坐标（`pt`）。客户区的、负的（HTTRANSPARENT、HTERROR）、别的消息答 None，照原样交
-pub fn non_client(message: u32, hit: i64, pt: (i32, i32)) -> Option<(u32, u64, u64)> {
-    if hit == HTCLIENT || hit < 0 || !(WM_MOUSEMOVE..=0x0209).contains(&message) {
+/// WM_MOUSEMOVE 到 WM_MBUTTONDBLCLK、WM_XBUTTONDOWN 到 WM_XBUTTONDBLCLK 换成 WM_NC* 的（号码少 0x160），wParam 是答的那个命中
+/// （侧键的高 16 位还是哪个键，`Window/sd_caption`），lParam 是屏幕坐标（`pt`）。客户区的、负的（HTTRANSPARENT、HTERROR）、
+/// 别的消息答 None，照原样交
+pub fn non_client(message: u32, wparam: u64, hit: i64, pt: (i32, i32)) -> Option<(u32, u64, u64)> {
+    let side = (WM_XBUTTONDOWN..=0x020D).contains(&message);
+    if hit == HTCLIENT || hit < 0 || !((WM_MOUSEMOVE..=0x0209).contains(&message) || side) {
         return None;
     }
-    Some((message - 0x160, hit as u64, point_lparam(pt.0, pt.1)))
+    let which = if side { wparam & 0xffff_0000 } else { 0 };
+    Some((message - 0x160, hit as u64 | which, point_lparam(pt.0, pt.1)))
+}
+
+/// 键盘上的浏览器键、音量键、媒体键、开程序的键（VK_BROWSER_BACK 0xA6 到 VK_LAUNCH_APP2 0xB7，文档「Virtual-Key Codes」）对应的
+/// APPCOMMAND_*（文档「WM_APPCOMMAND」：APPCOMMAND_BROWSER_BACKWARD 1 到 APPCOMMAND_LAUNCH_APP2 18，两张表次序一样；
+/// `Window/sd_back_key`、`sd_forward_key`）；别的键答 None
+pub fn app_command_key(vk: u64) -> Option<u32> {
+    (0xA6..=0xB7).contains(&vk).then(|| (vk - 0xA5) as u32)
 }
 
 /// 双击（文档「Mouse Input Overview」的 Double-Click Messages）：同一个窗口、同一个键，第二下按下离第一下不超过双击时间
@@ -408,7 +434,8 @@ pub struct DoubleClick {
 }
 
 impl Clicks {
-    /// 一下按下（`message` 是 WM_LBUTTONDOWN、WM_RBUTTONDOWN、WM_MBUTTONDOWN）给 `hwnd`：答真放进队列的消息
+    /// 一下按下（`message` 是 WM_LBUTTONDOWN、WM_RBUTTONDOWN、WM_MBUTTONDOWN、WM_XBUTTONDOWN，侧键的高 16 位是哪个键）
+    /// 给 `hwnd`：答真放进队列的消息（高 16 位照旧）
     pub fn press(
         &mut self,
         hwnd: u32,
@@ -433,16 +460,26 @@ impl Clicks {
 
 #[cfg(test)]
 mod tests {
+    /// 侧键（`Window/sd_x1`、`sd_caption`）、浏览器键（`sd_back_key`）
+    #[test]
+    fn side_buttons_say_which() {
+        use super::{app_command_key, non_client, Button};
+        assert_eq!([Button::X1, Button::X2, Button::Left].map(Button::which), [0x1_0000, 0x2_0000, 0]);
+        assert_eq!([Button::X2.message(false), Button::X1.message(true)], [0x020B, 0x020C]);
+        assert_eq!(non_client(0x020B, 0x2_0040, 2, (150, 52)), Some((0x00AB, 0x2_0002, 0x0034_0096)));
+        assert_eq!([0xA5, 0xA6, 0xA7, 0xB7, 0xB8].map(app_command_key), [None, Some(1), Some(2), Some(18), None]);
+    }
+
     /// 点在菜单栏（HTMENU 5）上：左键按下换成 WM_NCLBUTTONDOWN、带命中和屏幕坐标；客户区的、滚轮不换
     #[test]
     fn presses_outside_the_client_become_non_client_messages() {
         use super::non_client;
-        assert_eq!(non_client(0x0201, 5, (130, 160)), Some((0x00A1, 5, 160 << 16 | 130)));
-        assert_eq!(non_client(0x0200, 2, (-3, 4)), Some((0x00A0, 2, 4 << 16 | 0xfffd)));
-        assert_eq!(non_client(0x0203, 2, (1, 1)), Some((0x00A3, 2, 1 << 16 | 1)), "双击");
-        assert_eq!(non_client(0x0201, 1, (1, 1)), None, "客户区");
-        assert_eq!(non_client(0x0201, -1, (1, 1)), None, "HTTRANSPARENT");
-        assert_eq!(non_client(0x020A, 5, (1, 1)), None, "滚轮");
+        assert_eq!(non_client(0x0201, 0, 5, (130, 160)), Some((0x00A1, 5, 160 << 16 | 130)));
+        assert_eq!(non_client(0x0200, 0, 2, (-3, 4)), Some((0x00A0, 2, 4 << 16 | 0xfffd)));
+        assert_eq!(non_client(0x0203, 0, 2, (1, 1)), Some((0x00A3, 2, 1 << 16 | 1)), "双击");
+        assert_eq!(non_client(0x0201, 0, 1, (1, 1)), None, "客户区");
+        assert_eq!(non_client(0x0201, 0, -1, (1, 1)), None, "HTTRANSPARENT");
+        assert_eq!(non_client(0x020A, 0, 5, (1, 1)), None, "滚轮");
     }
 
     use super::*;

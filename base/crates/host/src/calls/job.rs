@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 作业的系统调用（规矩在 [`base_nt::job`]，文档「Job Objects」；参数照 Wine 的 include/winternl.h，只取接口）。
+
+use super::*;
+use base_nt::job::{self, Held, Job};
+use base_nt::process::Process as _;
+use base_nt::security::{Class, Given};
+
+/// 文档「AssignProcessToJobObject」：进程的句柄要 PROCESS_SET_QUOTA 和 PROCESS_TERMINATE
+const PROCESS_SET_QUOTA: u32 = 0x100;
+
+impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    /// 句柄放在哪、权限、OBJECT_ATTRIBUTES（文档「CreateJobObjectW」：名字和事件这些同一个名字空间）
+    pub(super) fn create_job(&self, a: &Arguments) -> Status {
+        let create = || {
+            let given = match a.get(2) {
+                0 => None,
+                at => Some(Name::read(&self.memory, at)?),
+            };
+            let flags =
+                given.as_ref().map_or_else(HandleFlags::default, |name| HandleFlags::from_attributes(name.flags));
+            let name = given.filter(Self::has_name);
+            if !self.memory.can_write(a.get(0), 8) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let security = Given::of_attributes(&self.memory, a.get(2))?;
+            let job = Object::Job(Arc::new(Held::new())).secure(security);
+            let access = Class::of(&job).specific(a.get(1) as u32);
+            let (handle, status) = match name {
+                None => (self.handles.insert_with(job, access, flags, None), Status::SUCCESS),
+                Some(name) => self.names.insert(&self.handles, &name, job, access)?,
+            };
+            self.memory.write(a.get(0), &handle.to_ne_bytes());
+            Ok(status)
+        };
+        create().unwrap_or_else(|status| status)
+    }
+
+    /// 句柄放在哪、权限、OBJECT_ATTRIBUTES，和打开事件一样（JB/named_open、named_missing）
+    pub(super) fn open_job(&self, a: &Arguments) -> Status {
+        self.open_named(a, Kind::Job, base_nt::security::job_access(a.get(1) as u32))
+    }
+
+    /// 要有 `need` 那种权限的作业（JB/no_right_*、wrong_type、bad_job）
+    fn job(&self, handle: Handle, need: u32) -> Result<Arc<Job<H::Process>>, Status> {
+        match self.handles.get(handle)? {
+            Opened { object: Object::Job(_), access } if access & need != need => Err(Status::ACCESS_DENIED),
+            Opened { object: Object::Job(held), .. } => Ok(Arc::clone(&held.job)),
+            _ => Err(Status::OBJECT_TYPE_MISMATCH),
+        }
+    }
+
+    fn process_for_job(&self, handle: Handle, need: u32) -> Result<Arc<H::Process>, Status> {
+        match handle {
+            CURRENT_PROCESS => H::Process::this().map(Arc::new).ok_or(Status::NOT_IMPLEMENTED),
+            CURRENT_THREAD => Err(Status::OBJECT_TYPE_MISMATCH),
+            handle => match self.handles.get(handle)? {
+                Opened { object: Object::Process(_), access } if access & need == 0 => Err(Status::ACCESS_DENIED),
+                Opened { object: Object::Process(process), .. } => Ok(process),
+                _ => Err(Status::OBJECT_TYPE_MISMATCH),
+            },
+        }
+    }
+
+    /// 作业、进程
+    pub(super) fn assign_to_job(&self, a: &Arguments) -> Status {
+        let assign = || {
+            let job = self.job(a.handle(0), job::JOB_OBJECT_ASSIGN_PROCESS)?;
+            // 两样都要
+            self.process_for_job(a.handle(1), PROCESS_SET_QUOTA)?;
+            job.assign(self.process_for_job(a.handle(1), process::PROCESS_TERMINATE)?)
+        };
+        assign().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 进程、作业；作业是空的问在不在随便哪一个里（文档「IsProcessInJob」）
+    pub(super) fn is_process_in_job(&self, a: &Arguments) -> Status {
+        let ask = || {
+            let process =
+                self.process_for_job(a.handle(0), PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_QUERY_INFORMATION)?;
+            match a.handle(1) {
+                0 => process.in_a_job(),
+                job => Ok(self.job(job, job::JOB_OBJECT_QUERY)?.contains(&process)),
+            }
+        };
+        match ask() {
+            Ok(true) => Status::PROCESS_IN_JOB,
+            Ok(false) => Status::PROCESS_NOT_IN_JOB,
+            Err(status) => status,
+        }
+    }
+
+    /// 作业、退出码
+    pub(super) fn terminate_job(&self, a: &Arguments) -> Status {
+        match self.job(a.handle(0), job::JOB_OBJECT_TERMINATE) {
+            Ok(job) => {
+                job.terminate(a.get(1) as u32);
+                Status::SUCCESS
+            }
+            Err(status) => status,
+        }
+    }
+
+    /// 作业、哪一类、放在哪、多大、实际多大放在哪（可以不要）。失败时什么都不写（JB/query_*）。
+    /// 作业是空的是问自己在的那个（文档「QueryInformationJobObject」），还没做
+    pub(super) fn query_job(&self, a: &Arguments) -> Status {
+        let (class, length) = (a.get(1) as u32, a.get(3) as u32);
+        let query = || {
+            if a.handle(0) == 0 {
+                return Err(Status::NOT_IMPLEMENTED);
+            }
+            let job = self.job(a.handle(0), job::JOB_OBJECT_QUERY)?;
+            let bytes = job.query(class, length)?;
+            let written = self.memory.write(a.get(2), &bytes)
+                && (a.get(4) == 0 || self.memory.write(a.get(4), &(bytes.len() as u32).to_le_bytes()));
+            match written {
+                false => Err(Status::ACCESS_VIOLATION),
+                true if job.list_is_short(class, length) => Err(Status::BUFFER_OVERFLOW),
+                true => Ok(()),
+            }
+        };
+        query().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 作业、哪一类、在哪、多大
+    pub(super) fn set_job(&self, a: &Arguments) -> Status {
+        let (class, length) = (a.get(1) as u32, a.get(3) as u32);
+        let set = || {
+            let job = self.job(a.handle(0), job::JOB_OBJECT_SET_ATTRIBUTES)?;
+            // 公开的几类最大是 JOBOBJECT_EXTENDED_LIMIT_INFORMATION 的 144 个字节
+            let mut given = vec![0; length.min(1 << 12) as usize];
+            if !self.memory.read(a.get(2), &mut given) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            if class != job::PORT {
+                let ignored = job.set(class, &given)?;
+                if ignored != 0 {
+                    // 照记，查得回来，但是不管：说一声
+                    self.not_done("NtSetInformationJobObject", ignored, Some("这几个限额（只记着，不照着办）"));
+                }
+                return Ok(());
+            }
+            // JOBOBJECT_ASSOCIATE_COMPLETION_PORT：键、端口
+            let (key, port) = match given.as_chunks::<8>() {
+                ([key, port], []) => (u64::from_le_bytes(*key), i64::from_le_bytes(*port)),
+                _ => return Err(Status::INFO_LENGTH_MISMATCH),
+            };
+            if port == 0 {
+                return job.set_port(None);
+            }
+            match self.handles.get(port)?.object {
+                Object::Completion(port) => job.set_port(Some((port, key))),
+                _ => Err(Status::OBJECT_TYPE_MISMATCH),
+            }
+        };
+        set().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 开子进程时属性表里给的作业
+    pub(super) fn jobs_given(&self, list: u64) -> Result<Vec<Arc<Held<H::Process>>>, Status> {
+        let Some([_, size, at, _]) = self.attributes(list).into_iter().find(|item| item[0] == ATTRIBUTE_JOB_LIST)
+        else {
+            return Ok(Vec::new());
+        };
+        let mut bytes = vec![0u8; (size as usize).min(1 << 12) & !7];
+        if !self.memory.read(at, &mut bytes) {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        let handles = bytes.as_chunks::<8>().0.iter().map(|c| i64::from_le_bytes(*c));
+        handles
+            .map(|handle| match self.handles.get(handle)? {
+                Opened { object: Object::Job(_), access } if access & job::JOB_OBJECT_ASSIGN_PROCESS == 0 => {
+                    Err(Status::ACCESS_DENIED)
+                }
+                Opened { object: Object::Job(held), .. } => Ok(held),
+                _ => Err(Status::OBJECT_TYPE_MISMATCH),
+            })
+            .collect()
+    }
+}

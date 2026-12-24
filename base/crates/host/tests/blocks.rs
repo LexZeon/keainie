@@ -297,6 +297,9 @@ fn stack_sizes_are_rounded_like_the_documentation_says() {
     assert_eq!(stack_sizes(0x10_0000, 0x10_0000).unwrap(), (0x10_0000, 0xf_f000));
     assert_eq!(stack_sizes(0x10_0000, 0x18_0000).unwrap(), (0x20_0000, 0x18_0000));
     assert_eq!(stack_sizes(0x11_0000, 0x11_0000).unwrap(), (0x20_0000, 0x11_0000));
+    // 预留的比提交的一页还小（一样大也算）：1 MB；刚够 64 KB 的就是 64 KB（线程题 reserve_4k、reserve_64k）
+    assert_eq!(stack_sizes(0x1000, 0x1000).unwrap(), (0x10_0000, 0x1000));
+    assert_eq!(stack_sizes(0x1_0000, 0x1000).unwrap(), (0x1_0000, 0x1000));
     // 文件头写 0 的：至少提交一页，预留 1 MB
     assert_eq!(stack_sizes(0, 0).unwrap(), (0x10_0000, 0x1000));
     // 大到放不下的不回绕

@@ -427,7 +427,15 @@ fn trap(signal: c_int, info: &libc::siginfo_t, machine: &mut libc::__darwin_mcon
         (libc::SIGILL, _) if privileged() => (Status::PRIVILEGED_INSTRUCTION, &[], 0),
         (libc::SIGILL, _) => (Status::ILLEGAL_INSTRUCTION, &[], 0),
         // 断点带一个参数 0（答案 params=1 info0=0）
-        (libc::SIGTRAP, BREAKPOINT) => (Status::BREAKPOINT, &[0], 1),
+        (libc::SIGTRAP, BREAKPOINT) => {
+            #[cfg(feature = "trace")]
+            crate::calls::trace(format_args!("断点 {rip:#x}"));
+            if crate::verbose_if_known() {
+                // 多半是程序自己查出不对、要停下。在哪个文件里，照「程序映射了映像」那几行对
+                say(format_args!("底座[{}]：程序停在断点 {rip:#x}\n", std::process::id()));
+            }
+            (Status::BREAKPOINT, &[0], 1)
+        }
         (libc::SIGSEGV, GENERAL_PROTECTION) if machine.__es.__err == 0 && privileged() => {
             (Status::PRIVILEGED_INSTRUCTION, &[], 0)
         }

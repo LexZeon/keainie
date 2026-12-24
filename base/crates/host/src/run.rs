@@ -13,8 +13,9 @@ use crate::files::{self, MacFile};
 use crate::load::{self, Error};
 use crate::pages::MacPages;
 use crate::thread::{Process, Thread};
-use base_nt::handles::{Handle, HandleFlags};
+use base_nt::handles::{Handle, HandleFlags, Opened};
 use base_nt::process::{self, mac_exit_code, ThisProcess};
+use base_nt::remote::{Answer, Parcel};
 use base_nt::start::Start;
 use base_nt::{Host, Object, Status};
 use base_pe::{Image, DIR_TLS, FILE_DLL};
@@ -34,10 +35,12 @@ impl Host for Mac {
     type Pages = MacPages;
 }
 
-/// 进程句柄能指的：这个进程自己（复制当前进程的伪句柄得来的，ADR 0171），和它开的子进程（ADR 0211）
+/// 进程句柄能指的：这个进程自己（复制当前进程的伪句柄得来的，ADR 0171），它开的子进程（ADR 0211），
+/// 和别的底座进程（按进程号打开的、别的进程交过来的，[`crate::peer`]）
 pub enum MacProcess {
     This,
     Child(Arc<crate::child::Child>),
+    Other(Arc<crate::peer::Other>),
 }
 
 impl process::Process for MacProcess {
@@ -48,33 +51,73 @@ impl process::Process for MacProcess {
         match self {
             MacProcess::This => process::this_id(),
             MacProcess::Child(child) => child.id,
+            MacProcess::Other(other) => other.id(),
         }
     }
     fn exit_code(&self) -> Option<u32> {
         match self {
             MacProcess::This => None,
             MacProcess::Child(child) => child.exit_code(),
+            MacProcess::Other(other) => other.exit_code(),
         }
     }
     fn peb(&self) -> u64 {
         match self {
             MacProcess::This => 0,
             MacProcess::Child(child) => child.peb,
+            MacProcess::Other(other) => other.peb(),
         }
     }
     fn end(&self, code: u32) -> Result<(), Status> {
         match self {
-            // 结束这个进程自己由 `terminate` 先认出来、自己退出，走不到这里
-            MacProcess::This => unreachable!("这个进程自己的句柄"),
+            // 自己也在要结束的作业里
+            MacProcess::This => exit_now(code),
             MacProcess::Child(child) => child.end(code),
+            MacProcess::Other(other) => other.end(code),
         }
+    }
+    fn times(&self) -> Option<process::Times> {
+        match self {
+            MacProcess::This => None,
+            MacProcess::Child(child) => Some(child.times()),
+            MacProcess::Other(other) => Some(other.times()),
+        }
+    }
+    fn by_id(id: u32) -> Option<Self> {
+        // 程序看到的进程号是 Mac 的乘 4（[`process::this_id`]）
+        id.is_multiple_of(4).then(|| crate::peer::process(id / 4, None)).flatten()
     }
     fn this() -> Option<Self> {
         Some(MacProcess::This)
     }
+    fn join_job(&self, job: u64) -> Result<base_nt::job::Tie, Status> {
+        crate::jobs::join(self, job)
+    }
+    fn in_a_job(&self) -> Result<bool, Status> {
+        crate::jobs::in_any(self)
+    }
+    fn keep_job(job: &Arc<base_nt::job::Job<Self>>) {
+        crate::jobs::keep(job);
+    }
 }
 
 struct Current;
+
+/// 别的进程往这个进程的句柄表里放、从里面拿
+impl crate::peer::Owner for Calls<Mac, Current> {
+    fn handles(&self) -> &base_nt::handles::Handles<Object<Mac>> {
+        &self.handles
+    }
+    fn close(&self, handle: Handle) -> Status {
+        self.close_handle(handle)
+    }
+    fn peb(&self) -> u64 {
+        self.this_process().peb
+    }
+    fn run(&self, name: &str, parcel: Parcel, section: Option<Opened<Object<Mac>>>) -> (Status, Vec<Answer>) {
+        self.run_for_another(name, parcel, section)
+    }
+}
 
 impl ThisProcess for Current {
     /// 结束别的线程还没做（ADR 0194）：它们接着跑，到进程退出时和进程一起结束
@@ -90,6 +133,7 @@ impl ThisProcess for Current {
 pub fn exit_now(code: u32) -> ! {
     // 是别的底座开的子进程：先把完整的退出码交回去（ADR 0211）
     crate::child::report_exit(code);
+    crate::peer::report_exit(code);
     // 安全：不再回来
     unsafe { libc::_exit(mac_exit_code(code).into()) }
 }
@@ -118,6 +162,8 @@ pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Err
             calls.mac_input(input);
         }
     });
+    connect_sockets(&calls);
+    crate::calls::clipboard::start(&calls);
     calls.watch_faults();
     let ntdll_path = ntdll;
     let ntdll = load::place(&calls, ntdll, |_| Err(Error::Unsupported("要从别的 dll 导入东西的 ntdll.dll")))?;
@@ -148,15 +194,33 @@ pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Err
     calls.this.exit(code)
 }
 
+/// 套接字要底座做的两件事（[`crate::net::Hooks`]）：接到的连接放进句柄表、WSAAsyncSelect 的消息投给窗口
+fn connect_sockets(calls: &Arc<Calls<Mac, Current>>) {
+    let (one, two) = (Arc::downgrade(calls), Arc::downgrade(calls));
+    crate::net::set_hooks(crate::net::Hooks {
+        insert: Box::new(move |fd, socket| one.upgrade()?.insert_socket(fd, socket)),
+        post: Box::new(move |hwnd, message, wparam, lparam| {
+            if let Some(calls) = two.upgrade() {
+                calls.post(hwnd.into(), message, wparam, lparam);
+            }
+        }),
+    });
+}
+
 /// 父进程交过来的句柄放到同样的号码上（ADR 0211「后来」）。要在开别的句柄以前放。返回放好的号码。
-fn place_inherited(calls: &Calls<Mac, Current>, inherited: Vec<(Inherited, OwnedFd)>) -> Result<Vec<Handle>, Error> {
-    let mut placed = Vec::new();
-    for (handle, fd) in inherited {
-        let file = files::wrap_inherited(fd, &handle).map_err(Error::Memory)?;
-        let flags = HandleFlags { inherit: true, protect: handle.protect };
-        let at = handle.handle as Handle;
-        calls.handles.insert_at(at, Object::File(Arc::new(file)), handle.access, flags).map_err(Error::Status)?;
-        placed.push(at);
+fn place_inherited(
+    calls: &Calls<Mac, Current>,
+    inherited: Vec<Inherited>,
+    fds: Vec<OwnedFd>,
+) -> Result<Vec<Handle>, Error> {
+    let (mut placed, mut fds) = (Vec::new(), fds.into_iter());
+    let shelf = crate::shared::named().map(|shelf| shelf as _);
+    for Inherited { handle, access, protect, what } in inherited {
+        let fd = if what.has_fd() { fds.next() } else { None };
+        let object = crate::peer::unpack(what, fd, shelf).map_err(Error::Status)?;
+        let flags = HandleFlags { inherit: true, protect };
+        calls.handles.insert_at(handle as Handle, object, access, flags).map_err(Error::Status)?;
+        placed.push(handle as Handle);
     }
     Ok(placed)
 }
@@ -245,7 +309,10 @@ fn system_calls(ntdll: &Path, mut numbers: BTreeMap<u32, String>) -> Result<(BTr
     let window = base_nt::numbers::read_file(&file)?;
     let unix = ntdll.parent().and_then(Path::parent).map(|lib| lib.join("x86_64-unix").join("ntdll.so"));
     let build = unix.and_then(|path| std::fs::read(path).ok()).and_then(|file| crate::wine::build_of(&file));
-    let table = crate::wine::fingerprint(window.iter().map(|(n, name)| (*n, name.as_str())));
+    let table = crate::wine::fingerprint(
+        // 指纹只算 Nt 开头的（Wine 自己加的后来才收进表里）
+        window.iter().filter(|(_, name)| !base_nt::numbers::is_own_extra(name)).map(|(n, name)| (*n, name.as_str())),
+    );
     let checked = crate::wine::check(table, build.as_deref());
     for (number, name) in window {
         if numbers.insert(number, name).is_some() {
@@ -306,7 +373,8 @@ pub fn run_in_ntdll(
     ntdll: &Path,
     exe: &Path,
     mut start: Start,
-    inherited: Vec<(Inherited, OwnedFd)>,
+    inherited: Vec<Inherited>,
+    inherited_fds: Vec<OwnedFd>,
 ) -> Result<Infallible, Error> {
     let ntdll_path = ntdll.to_path_buf();
     let file = std::fs::read(exe).map_err(|e| Error::File(exe.to_path_buf(), e))?;
@@ -326,20 +394,26 @@ pub fn run_in_ntdll(
             calls.mac_input(input);
         }
     });
+    connect_sockets(&calls);
+    crate::calls::clipboard::start(&calls);
     let weak = Arc::downgrade(&calls);
-    crate::calls::stage::start(move |line| weak.upgrade().map_or_else(String::new, |calls| calls.stage_line(line)));
-    let inherited = place_inherited(&calls, inherited)?;
+    crate::calls::stage::start(move |line| weak.upgrade().and_then(|calls| calls.stage_answer(line)));
+    let inherited = place_inherited(&calls, inherited, inherited_fds)?;
     calls.watch_faults();
     let system = system_folder(ntdll)?;
     // 运行时的指纹：注册表的种子、winsxs 都按它认缓存，只查一次
     let print = crate::runtime_registry::fingerprint(&system);
     set_drives(&calls.drives, &system, print.as_deref())?;
+    for letter in calls.drives.letters() {
+        calls.names.add_drive(letter);
+    }
     // 运行时 dll 自己带的注册脚本（COM 类、时区这些，ADR 0262）：每个环境跑一次存成种子，接在注册表上
     let user = calls.token.user().to_string();
     let cache = base_folder()?.join("runtime-registry.seed");
     let (seed, built) = crate::runtime_registry::seed_known(&system, print.as_deref(), &user, &cache, crate::verbose());
     calls.registry.attach_seed(seed);
     calls.registry.create_fonts_key();
+    calls.registry.create_font_replacements_key(&user);
     if let Some(count) = built.filter(|c| c.failed != 0) {
         eprintln!("底座：运行时的注册脚本有 {} 段没跑成（KEAINIE_BASE_VERBOSE=1 看是哪几段）", count.failed);
     }
@@ -355,7 +429,7 @@ pub fn run_in_ntdll(
     let module = load::map(&calls, exe)?;
     let entry = module.entry().ok_or(Error::Unsupported("没有入口的程序"))?;
     if crate::verbose() {
-        eprintln!("底座：ntdll.dll 在 {:#x}，exe 在 {:#x}", ntdll.base(), module.base());
+        eprintln!("底座[{}]：ntdll.dll 在 {:#x}，exe 在 {:#x}", std::process::id(), ntdll.base(), module.base());
     }
     let export = |name: &str| ntdll.export(name)?.ok_or_else(|| Error::Missing(format!("ntdll.dll 里的 {name}")));
     let (init, thread_start) = (export("LdrInitializeThunk")?, export("RtlUserThreadStart")?);
@@ -395,20 +469,34 @@ pub fn run_in_ntdll(
     // 别的线程也要用，跟进程一样长（进程结束时整个 Mac 进程退出）
     let process: &'static Process = Box::leak(Box::new(process));
     calls.set_spawn(Box::new(move |new| crate::thread::spawn(process, init, thread_start, new)));
+    calls.set_elsewhere(Box::new(crate::peer::Peers::default()));
     // 子进程用同一个 ntdll.dll（ADR 0211）
-    calls.set_process_spawn(Box::new(move |exe, mut launch, inheritable| {
-        // 有 fd 的（文件、管道）才交得过去；事件这些要等跨进程的命名对象（ADR 0211「后来」）
-        let mut fds = Vec::new();
+    calls.set_process_spawn(Box::new(move |exe, mut launch, inheritable, into| {
+        // `inheritable` 拿着这些对象，一直到子进程装好、自己也接过去了
+        let (mut fds, shelf) = (Vec::new(), crate::shared::named().map(|shelf| shelf as _));
         for (handle, opened, flags) in &inheritable {
-            let Object::File(file) = &opened.object else { continue };
-            let (fd, keeps_position, root, quota) = files::to_inherit(file);
-            let protect = flags.protect;
-            let handle = *handle as u64;
-            launch.handles.push(Inherited { handle, access: opened.access, protect, keeps_position, root, quota });
-            fds.push(fd);
+            let (what, fd) = match crate::peer::pack(&opened.object, shelf) {
+                Ok(packed) => packed,
+                // 这一种还交不过去：子进程里没有这个句柄，照旧开
+                Err(status) => {
+                    if crate::verbose() {
+                        eprintln!("底座：句柄 {handle:#x} 这种对象还不能让子进程继承（{:08X}）", status.0);
+                    }
+                    continue;
+                }
+            };
+            let (handle, access, protect) = (*handle as u64, opened.access, flags.protect);
+            launch.handles.push(Inherited { handle, access, protect, what });
+            fds.extend(fd);
         }
         let created = crate::child::create(&ntdll_path, &exe, &launch, &fds)?;
-        Ok((Arc::new(MacProcess::Child(created.process)), created.thread))
+        let process = Arc::new(MacProcess::Child(created.process));
+        // 主线程还挂着，程序的代码一句都没跑：进不了作业的，当没开过
+        if let Err(status) = crate::jobs::place_new(&process, &into) {
+            let _ = process::Process::end(&*process, status.0);
+            return Err(status);
+        }
+        Ok((process, created.thread))
     }));
 
     // Windows 的主线程另开一条 Mac 线程跑，Mac 的主线程留给 Mac 的框架（ADR 0237）
@@ -422,6 +510,13 @@ pub fn run_in_ntdll(
         let _main = main.enter();
         main.set_host(crate::times::this_mac_thread());
         crate::suspend::here(&main);
+        // 别的进程从现在起能往这里放句柄。开不了：说一句，接着跑，只是别的进程打不开它
+        if let Err(e) = base_folder().map_err(|e| e.to_string()).and_then(|folder| {
+            let owner = Arc::downgrade(&calls);
+            crate::peer::serve(&folder, owner).map_err(|e| e.to_string())
+        }) {
+            eprintln!("底座：别的进程往这个进程放不了句柄：{e}");
+        }
         // 是别的底座开的子进程：说装好了，等那边放行再跑（ADR 0211）
         crate::child::ready_and_wait(base_nt::process::this_id(), main.id(), process.peb() as u64);
         thread.start_in_ntdll(init, thread_start, entry, process.peb() as u64)
@@ -452,6 +547,49 @@ mod tests {
             let real = super::base_folder().unwrap();
             assert!(!real.starts_with(std::env::temp_dir()), "{} 在临时文件夹里", real.display());
         }
+    }
+
+    /// 三种写法都到同一个盘符目录，里面的盘符是链接，指着设备的名字（题 Window/drives_*）
+    #[test]
+    fn drive_letters_are_links_in_the_global_directory() {
+        use base_nt::handles::{Handles, Opened};
+        use base_nt::link::SYMBOLIC_LINK_QUERY;
+        use base_nt::names::{Kind, Name, Names, OBJ_CASE_INSENSITIVE};
+        use base_nt::{Object, Status};
+        let names = Names::<super::Mac>::default();
+        names.add_drive(b'c');
+        names.add_drive(b'Z');
+        names.add_drive(b'C');
+        let handles = Handles::default();
+        for path in ["\\DosDevices", "\\??", "\\GLOBAL??", "\\??\\Global"] {
+            let name = Name::absolute(path, OBJ_CASE_INSENSITIVE);
+            let handle = names.open(&handles, &name, Kind::Directory, 1).unwrap_or_else(|e| panic!("{path}：{e:?}"));
+            let Opened { object: Object::Directory(directory), .. } = handles.get(handle).unwrap() else { panic!() };
+            let listed = directory.list();
+            let letters: Vec<String> = listed
+                .iter()
+                .map(|one| String::from_utf16_lossy(&one.name))
+                .filter(|name| name.ends_with(':'))
+                .collect();
+            assert_eq!(letters, ["C:", "Z:"], "{path}");
+            assert!(listed.iter().all(|one| one.kind == "SymbolicLink"));
+            let drive = Name::absolute(&format!("{path}\\c:"), OBJ_CASE_INSENSITIVE);
+            let handle = names.open(&handles, &drive, Kind::Link, SYMBOLIC_LINK_QUERY).unwrap();
+            let Opened { object: Object::Link(link), .. } = handles.get(handle).unwrap() else { panic!() };
+            assert_eq!(String::from_utf16_lossy(link.target()), "\\Device\\HarddiskVolume3");
+        }
+        let missing = Name::absolute("\\??\\D:", OBJ_CASE_INSENSITIVE);
+        let status = names.open(&handles, &missing, Kind::Link, SYMBOLIC_LINK_QUERY).err();
+        assert_eq!(status, Some(Status::OBJECT_NAME_NOT_FOUND));
+        // `\??` 是目录不是链接；盘里头的归文件系统，不是名字树里的（Window/drives_link_question、_c_slash）
+        for path in ["\\??", "\\??\\C:\\"] {
+            let name = Name::absolute(path, OBJ_CASE_INSENSITIVE);
+            let status = names.open(&handles, &name, Kind::Link, SYMBOLIC_LINK_QUERY).err();
+            assert_eq!(status, Some(Status::OBJECT_TYPE_MISMATCH), "{path}");
+        }
+        // GLOBALROOT 指着空的，跟过去是根（Window/drives_link_globalroot）
+        let root = Name::absolute("\\??\\GLOBALROOT\\KnownDlls", OBJ_CASE_INSENSITIVE);
+        assert!(names.open(&handles, &root, Kind::Directory, 1).is_ok());
     }
 
     /// 电脑名第一次生成、存下来，以后读回同一个；文件坏了就重新生成（ADR 0215「后来」）

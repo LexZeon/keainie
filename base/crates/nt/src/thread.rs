@@ -66,6 +66,8 @@ pub struct Thread {
     created: u64,
     /// 线程名（第 38 类，文档「SetThreadDescription」）
     name: Mutex<Vec<u16>>,
+    /// 优先级、处理器掩码这些（[`crate::tuning`]）
+    tuning: crate::tuning::Tuning,
     /// 宿主记下的、跑它的那条 Mac 线程（取 CPU 时间用；0 是不知道）
     host: AtomicU64,
     /// 挂起着（挂起次数不是 0）：系统调用回去以前看一眼，不用拿锁
@@ -137,6 +139,7 @@ impl Thread {
             watching: Mutex::default(),
             created: crate::info::system_time(std::time::SystemTime::now()),
             name: Mutex::default(),
+            tuning: crate::tuning::Tuning::default(),
             host: AtomicU64::new(0),
             pending: AtomicBool::new(times > 0),
             call_at: AtomicU64::new(0),
@@ -159,6 +162,7 @@ impl Thread {
             watching: Mutex::default(),
             created: crate::info::system_time(std::time::SystemTime::now()),
             name: Mutex::default(),
+            tuning: crate::tuning::Tuning::default(),
             host: AtomicU64::new(0),
             pending: AtomicBool::new(true),
             call_at: AtomicU64::new(0),
@@ -207,6 +211,14 @@ impl Thread {
     pub fn set_name(&self, name: Vec<u16>) {
         *self.name.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = name;
     }
+    /// 优先级、处理器掩码这些
+    pub fn tuning(&self) -> &crate::tuning::Tuning {
+        &self.tuning
+    }
+    /// 挂起了几次（查线程第 35 类）
+    pub fn suspend_count(&self) -> u32 {
+        self.state().suspended
+    }
     /// 宿主记下跑它的 Mac 线程（开始跑时记一次）
     pub fn set_host(&self, host: u64) {
         self.host.store(host, Ordering::Relaxed);
@@ -238,6 +250,10 @@ impl Thread {
     pub fn by_id(id: u64) -> Option<Arc<Thread>> {
         let thread = BY_ID.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&id)?.upgrade()?;
         thread.exit_code().is_none().then_some(thread)
+    }
+    /// 和 [`Thread::by_id`] 一样，结束了、还有人拿着的也算（NtOpenThread/exited_still_held）
+    pub fn by_id_even_ended(id: u64) -> Option<Arc<Thread>> {
+        BY_ID.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&id)?.upgrade()
     }
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -505,26 +521,118 @@ pub fn target<H: Host>(handles: &Handles<Object<H>>, thread: Handle, needs: u32)
     }
 }
 
+/// `NtOpenThread` 打开哪条线程（文档「OpenThread」；CLIENT_ID 和名字二选一，同 [`crate::process::open_target`]）。
+/// 真 Windows（tools/nt-answers/q_calls.h）：没给 CLIENT_ID、给了名字都是 C0000030（`no_cid`、`named`）；线程号低两位不看
+/// （`tid_plus_1`）；进程号是 0 不看，给了就要对（`no_pid`、`wrong_pid`）；没有这条线程、结束了又没人拿着的 C000000B
+/// （`no_such_tid`、`tid_zero`、`exited_closed`），结束了还有人拿着的打得开（`exited_still_held`）。
+/// 别的进程的线程不在这里，也答 C000000B
+pub fn open_target(client: Option<(u64, u64)>, named: bool, this: u32) -> Result<Arc<Thread>, Status> {
+    let (Some((process, id)), false) = (client, named) else { return Err(Status::INVALID_PARAMETER_MIX) };
+    if process != 0 && process != u64::from(this) {
+        return Err(Status::INVALID_CID);
+    }
+    Thread::by_id_even_ended(id & !3).filter(|thread| thread.process() == this).ok_or(Status::INVALID_CID)
+}
+
+/// 打开线程给的权限（文档「Thread Security and Access Rights」「Generic Access Rights」；数是真 Windows 的 `NtOpenThread/generic_*`、
+/// `query`、`set`、`suspend`）：什么都不要答 C0000022（`no_access`，先找线程再看，`no_access_no_tid`）；通用权限换成线程的；
+/// 有「查」「设」「挂起」的，连带给有限的那一样
+pub fn open_access(access: u32) -> Result<u32, Status> {
+    const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
+    const GENERIC: [(u32, u32); 4] =
+        [(0x8000_0000, 0x2_0048), (0x4000_0000, 0x2_0037), (0x2000_0000, 0x12_0800), (0x1000_0000, THREAD_ALL_ACCESS)];
+    const THREAD_SET_INFORMATION: u32 = 0x20;
+    const THREAD_SET_LIMITED_INFORMATION: u32 = 0x400;
+    const THREAD_RESUME: u32 = 0x1000;
+    let mut given = access & !0xf000_0000;
+    for (generic, specific) in GENERIC {
+        if access & generic != 0 {
+            given |= specific;
+        }
+    }
+    if given & MAXIMUM_ALLOWED != 0 {
+        given = THREAD_ALL_ACCESS;
+    }
+    // 真 Windows 的通用「执行」里也有 THREAD_RESUME
+    if access & 0x2000_0000 != 0 {
+        given |= THREAD_RESUME;
+    }
+    for (whole, limited) in [
+        (THREAD_QUERY_INFORMATION, THREAD_QUERY_LIMITED_INFORMATION),
+        (THREAD_SET_INFORMATION, THREAD_SET_LIMITED_INFORMATION),
+        (THREAD_SUSPEND_RESUME, THREAD_RESUME),
+    ] {
+        if given & whole != 0 {
+            given |= limited;
+        }
+    }
+    if given == 0 {
+        Err(Status::ACCESS_DENIED)
+    } else {
+        Ok(given)
+    }
+}
+
 /// `THREAD_BASIC_INFORMATION`（Wine 的 include/winternl.h）：退出码、TEB、进程号和线程号、处理器掩码、优先级、基本优先级。
-/// 进程号是它在的那个进程的（ADR 0196；子进程的主线程，ADR 0211）。处理器掩码和两个优先级还没有题：掩码给全部处理器；优先级照借来的 kernelbase 的用法给 0
-/// （Wine 的 GetThreadPriority 直接返回 Priority，0 是 THREAD_PRIORITY_NORMAL）。
+/// 进程号是它在的那个进程的（ADR 0196；子进程的主线程，ADR 0211）。处理器掩码、优先级见 [`crate::tuning`]。
 fn basic(thread: &Thread) -> Vec<(usize, u64, usize)> {
     let processors = std::thread::available_parallelism().map_or(1, |n| n.get()).min(64);
-    let mask = if processors == 64 { u64::MAX } else { (1u64 << processors) - 1 };
+    let system = if processors == 64 { u64::MAX } else { (1u64 << processors) - 1 };
+    let process = &crate::tuning::PROCESS;
+    let mask = thread.tuning.affinity(process.affinity(system));
     vec![
         (0, u64::from(thread.exit_code().unwrap_or(STILL_ACTIVE)), 8),
         (0x08, thread.teb(), 8),
         (0x10, thread.process.into(), 8),
         (0x18, thread.id(), 8),
         (0x20, mask, 8),
-        (0x28, 0, 4),
-        (0x2c, 0, 4),
+        // 绝对优先级、相对类别的加减（tools/nt-answers/q_infoset.h 的 NtSetInformationThread/base_priority_*）
+        (0x28, thread.tuning.priority(process) as u32 as u64, 4),
+        (0x2c, thread.tuning.increment() as u32 as u64, 4),
     ]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// NtOpenThread 的权限（真 Windows 的 `NtOpenThread/generic_*`、`query`、`set`、`suspend`、`all`、`maximum`、`no_access`）
+    #[test]
+    fn opening_a_thread_maps_the_access() {
+        for (asked, given) in [
+            (0x8000_0000, 0x2_0848),
+            (0x4000_0000, 0x2_1437),
+            (0x2000_0000, 0x12_1800),
+            (0x1000_0000, 0x1f_ffff),
+            (0x0200_0000, 0x1f_ffff),
+            (0x40, 0x840),
+            (0x20, 0x420),
+            (0x2, 0x1002),
+            (0x800, 0x800),
+        ] {
+            assert_eq!(open_access(asked), Ok(given), "{asked:x}");
+        }
+        assert_eq!(open_access(0), Err(Status::ACCESS_DENIED));
+    }
+
+    /// NtOpenThread 打开哪条（`tid_plus_1`、`no_pid`、`wrong_pid`、`no_cid`、`named`、`exited_closed`）
+    #[test]
+    fn opening_a_thread_finds_it_by_its_number() {
+        let this = crate::process::this_id();
+        let thread = Arc::new(Thread::new(0));
+        thread.register();
+        let id = thread.id();
+        for (process, id) in [(this.into(), id), (0, id), (0, id + 3)] {
+            assert!(open_target(Some((process, id)), false, this).is_ok_and(|t| Arc::ptr_eq(&t, &thread)));
+        }
+        let status = |client, named| open_target(client, named, this).err();
+        assert_eq!(status(Some((u64::from(this) + 4, id)), false), Some(Status::INVALID_CID));
+        assert_eq!(status(Some((0, 0)), false), Some(Status::INVALID_CID));
+        assert_eq!(status(None, false), Some(Status::INVALID_PARAMETER_MIX));
+        assert_eq!(status(Some((0, id)), true), Some(Status::INVALID_PARAMETER_MIX));
+        drop(thread);
+        assert_eq!(status(Some((0, id)), false), Some(Status::INVALID_CID));
+    }
 
     /// q_suspend.h 在这一层的样子：挂起答的是原来几次；恢复到 0 才算不再挂起；结束了的不能挂起（NtSuspendThread/counts、exited）
     #[test]

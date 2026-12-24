@@ -223,7 +223,10 @@ impl Object {
         let compression = if masks == [0; 3] { 0u32 } else { crate::dib::BI_BITFIELDS };
         out.extend(compression.to_le_bytes());
         out.extend((self.row_bytes().saturating_mul(height) as u32).to_le_bytes());
-        out.resize(72, 0);
+        out.resize(64, 0);
+        // 颜色表几项、几项要紧：给少了也答整张（Window/dibpal_make_*、dibpal_used）
+        let colors = if bpp <= 8 { 1u32 << bpp } else { 0 };
+        out.extend([colors.to_le_bytes(); 2].concat());
         out.extend(masks.iter().flat_map(|m| m.to_le_bytes()));
         out.resize(88, 0);
         out.extend(section.to_le_bytes());

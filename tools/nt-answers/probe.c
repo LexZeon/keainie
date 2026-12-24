@@ -727,6 +727,7 @@ static void q_thread(void) { q_thread_info(); }
 #include "q_suspend.h"
 #include "q_listen.h"
 #include "q_keyed.h"
+#include "q_more.h"
 
 /* answers.exe machine：这台机器是什么样的（不算答案，ADR 0153）。栈用完那道题在 Server 2025 的某些机器上把整个程序弄崩，
  * 对比崩的和不崩的差在哪：处理器（CPUID 指令的品牌字符串，Intel、AMD 的公开手册）；系统开着哪些扩展寄存器
@@ -853,13 +854,14 @@ int main(void)
       if (argv && argc == 2 && !wcscmp(argv[1], L"overflow")) { setvbuf(stdout, NULL, _IONBF, 0); q_overflow(); return 0; }
       if (argv && argc == 3 && !wcscmp(argv[1], L"single")) dll = argv[2]; }
     setvbuf(stdout, NULL, _IONBF, 0); /* 中途崩溃时前面的答案也留得住 */
+    { int argc = 0; WCHAR **argv = CommandLineToArgvW(GetCommandLineW(), &argc); if (argv && argc == 3 && !wcscmp(argv[1], L"part")) return !more_part(argv[2]); }
     GetTempPathW(MAX_PATH, tmp);
     swprintf(dir, MAX_PATH * 2, L"%lskeainie-answers-%lu", tmp, GetCurrentProcessId());
     if (!CreateDirectoryW(dir, NULL)) { fprintf(stderr, "建不了临时文件夹\n"); return 2; }
     if (dll) { missing = single(dll); delete_images(); DeleteFileW(test_file()); RemoveDirectoryW(dir); return missing; }
     /* 只问一组（本机先试、对底座单问）：开子进程、列文件夹、同时等几个、信号量和互斥体、全局原子、真程序要的文件信息、锁文件、改文件尾、映射文件共享、别的进程结束以后、共享方式 */
     if (only) {
-        int known = !wcscmp(only, L"CreateProcess") || !wcscmp(only, L"NtQueryDirectoryFile") || !wcscmp(only, L"NtWaitForMultipleObjects") || !wcscmp(only, L"Sync") || !wcscmp(only, L"Atom") || !wcscmp(only, L"FileInfo") || !wcscmp(only, L"Lock") || !wcscmp(only, L"Eof") || !wcscmp(only, L"Shm") || !wcscmp(only, L"Xproc") || !wcscmp(only, L"Share") || !wcscmp(only, L"Flush") || !wcscmp(only, L"Capacity") || !wcscmp(only, L"Dispose") || !wcscmp(only, L"Named") || !wcscmp(only, L"Timer") || !wcscmp(only, L"Alert") || !wcscmp(only, L"Stat") || !wcscmp(only, L"Process") || !wcscmp(only, L"IoCompletion") || !wcscmp(only, L"Suspend") || !wcscmp(only, L"PipeListen") || !wcscmp(only, L"Keyed");
+        int known = more_part(only) || !wcscmp(only, L"CreateProcess") || !wcscmp(only, L"NtQueryDirectoryFile") || !wcscmp(only, L"NtWaitForMultipleObjects") || !wcscmp(only, L"Sync") || !wcscmp(only, L"Atom") || !wcscmp(only, L"FileInfo") || !wcscmp(only, L"Lock") || !wcscmp(only, L"Eof") || !wcscmp(only, L"Shm") || !wcscmp(only, L"Xproc") || !wcscmp(only, L"Share") || !wcscmp(only, L"Flush") || !wcscmp(only, L"Capacity") || !wcscmp(only, L"Dispose") || !wcscmp(only, L"Named") || !wcscmp(only, L"Timer") || !wcscmp(only, L"Alert") || !wcscmp(only, L"Stat") || !wcscmp(only, L"Process") || !wcscmp(only, L"IoCompletion") || !wcscmp(only, L"Suspend") || !wcscmp(only, L"PipeListen") || !wcscmp(only, L"Keyed");
         if (!wcscmp(only, L"CreateProcess")) { q_spawn(); q_env(); }
         if (!wcscmp(only, L"NtQueryDirectoryFile")) { q_listdir(); DeleteFileW(test_file()); }
         if (!wcscmp(only, L"NtWaitForMultipleObjects")) q_waitmany();
@@ -916,6 +918,7 @@ int main(void)
     q_timer();
     q_alert();
     q_stat();
+    q_more();
     delete_images(); DeleteFileW(test_file());
     RemoveDirectoryW(dir);
     printf("END\tok\n");

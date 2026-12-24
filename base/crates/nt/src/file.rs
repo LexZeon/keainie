@@ -26,6 +26,8 @@ pub const FILE_ALL_ACCESS: u32 = 0x1F_01FF;
 
 /// 文档「NtCreateFile」的选项。
 pub const FILE_DIRECTORY_FILE: u32 = 0x1;
+/// 文件夹句柄的「列里面有什么」（文档「File Access Rights Constants」；和文件的 [`FILE_READ_DATA`] 是同一位）
+pub const FILE_LIST_DIRECTORY: u32 = 1;
 pub const FILE_SYNCHRONOUS_IO_ALERT: u32 = 0x10;
 pub const FILE_SYNCHRONOUS_IO_NONALERT: u32 = 0x20;
 pub const FILE_NON_DIRECTORY_FILE: u32 = 0x40;
@@ -226,6 +228,10 @@ pub trait Storage {
     fn peek(&self, _into: u64, _len: u32) -> Result<crate::control::Peeked, Status> {
         Err(Status::NOT_IMPLEMENTED)
     }
+    /// 是不是盘的根（`C:\`）
+    fn is_drive_root(&self) -> bool {
+        false
+    }
     /// 查文件的标准信息（第 5 类）。问过的只有普通文件、文件夹（第四十一批）；别的先答「还没做」。
     fn standard(&self) -> Result<Standard, Status> {
         Err(Status::NOT_IMPLEMENTED)
@@ -354,8 +360,11 @@ pub struct File<S> {
     listing: Mutex<crate::listing::Cursor>,
     /// 打开时给的 [`MODE_BITS`] 那几位（第 16 类，ADR 0294）。复制的句柄是同一个文件对象，答的一样
     mode: u32,
-    /// 关联的 IO 完成端口、通知方式（v5-22）
-    completion: crate::completion::Completion,
+    /// 关联的 IO 完成端口、通知方式（v5-22）。挂着的读写拿着它，不拿着文件：最后一个句柄关了文件照样关
+    completion: std::sync::Arc<crate::completion::Completion>,
+    /// 文件对象自己触发了没有（文档「Synchronous and Asynchronous I/O」：没给事件的异步读写可以等文件的句柄）：
+    /// 平时触发着，有读写挂着时不触发，做完又触发
+    signal: std::sync::Arc<crate::Event>,
 }
 
 impl<S> File<S> {
@@ -367,6 +376,15 @@ impl<S> File<S> {
             listing: Mutex::default(),
             mode: 0,
             completion: Default::default(),
+            signal: std::sync::Arc::new(crate::Event::new(false, true)),
+        }
+    }
+    /// 有异步读写没做完（真）、做完了（假，等这个句柄的要自己叫醒，[`crate::wait::changed`]）
+    pub fn set_busy(&self, busy: bool) {
+        if busy {
+            self.signal.reset();
+        } else {
+            self.signal.set();
         }
     }
     /// 控制台的话当输入端（标准输入，[`crate::console`]）；别的不变
@@ -384,8 +402,12 @@ impl<S> File<S> {
         self
     }
     /// 关联的 IO 完成端口（v5-22）
-    pub fn completion(&self) -> &crate::completion::Completion {
+    pub fn completion(&self) -> &std::sync::Arc<crate::completion::Completion> {
         &self.completion
+    }
+    /// 文件对象自己的触发状态
+    pub fn signal(&self) -> &std::sync::Arc<crate::Event> {
+        &self.signal
     }
     pub fn mode(&self) -> u32 {
         self.mode
@@ -402,6 +424,10 @@ impl<S> File<S> {
     }
     pub fn storage(&self) -> &S {
         &self.storage
+    }
+    /// 拿走里头的，重新包
+    pub fn into_storage(self) -> S {
+        self.storage
     }
     pub fn kind(&self) -> Kind {
         self.kind
@@ -850,7 +876,13 @@ pub fn query_volume<H: Host>(
     let room = u32::try_from(length).unwrap_or(u32::MAX);
     Ok(match class {
         FILE_FS_DEVICE_INFORMATION => {
-            let (device, characteristics) = file.kind.device();
+            let (device, characteristics) = match file.kind.device() {
+                // 真 Windows 盘的根也是 7（文档「Specifying Device Types」的 FILE_DEVICE_DISK）。借来的 kernelbase 的 GetDriveTypeW
+                // 只问盘的根，只把 8（FILE_DEVICE_DISK_FILE_SYSTEM）当成固定的盘，照 7 答程序就看到「不知道是什么盘」；
+                // 为了程序看到的和真 Windows 一样（Window/drives_mask 的 type=3），盘的根答 8
+                (0x7, characteristics) if file.storage().is_drive_root() => (0x8, characteristics),
+                device => device,
+            };
             fixed(Answer {
                 size: 8,
                 fields: vec![(0, device.into(), 4), (4, characteristics.into(), 4)],
@@ -1144,13 +1176,18 @@ pub fn name_query<H: Host>(
 }
 
 /// 第 9 类的答案：4 个字节的名字长度（字节数），再是名字（UTF-16，不带结尾的 0），给的地方有 `room` 个字节。
-/// 放不下时写放得下的、长度照全的写，答 80000005（文档「NtQueryInformationFile」的 STATUS_BUFFER_OVERFLOW；没问过）
+/// 放不下时写放得下的整个字（给 11 个字节写 10 个，/name_room_11）、长度照全的写，答 80000005
 pub fn name_bytes(name: &str, room: u32) -> (Vec<u8>, Status) {
+    pipe_name_bytes(name, room & !1)
+}
+
+/// 命名管道的第 9 类：同 [`name_bytes`]，只是放不下时单数个字节也写满（给 9 个写 9 个，Pipe/name_room_9）
+pub fn pipe_name_bytes(name: &str, room: u32) -> (Vec<u8>, Status) {
     let wide: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let mut out = (wide.len() as u32).to_le_bytes().to_vec();
     out.extend_from_slice(&wide);
     if out.len() > room as usize {
-        out.truncate(room as usize & !1);
+        out.truncate(room as usize);
         (out, Status::BUFFER_OVERFLOW)
     } else {
         (out, Status::SUCCESS)
@@ -1546,6 +1583,9 @@ mod tests {
         assert_eq!(whole.len(), 20);
         let (part, status) = name_bytes("\\d\\y.dat", 9);
         assert_eq!((status, part.len(), &part[..4]), (Status::BUFFER_OVERFLOW, 8, &16u32.to_le_bytes()[..]));
+        // 管道的单数个字节也写满（Pipe/name_room_9）
+        let (part, status) = pipe_name_bytes("\\d\\y.dat", 9);
+        assert_eq!((status, part.len(), &part[..4]), (Status::BUFFER_OVERFLOW, 9, &16u32.to_le_bytes()[..]));
     }
 
     #[test]

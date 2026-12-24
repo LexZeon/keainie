@@ -21,6 +21,8 @@ pub enum MacInput {
     Key { code: u16, up: bool },
     /// 光标挪到了 Windows 的屏幕坐标
     Move { x: i32, y: i32 },
+    /// 光标离开了这个程序的窗口，到了别的程序上面
+    Gone { x: i32, y: i32 },
     /// 光标关住时（ClipCursor，ADR 0287）鼠标挪了多少
     Delta { dx: i32, dy: i32 },
     /// 这个程序离开前台（Cmd-Tab 这些）：关住的光标放开
@@ -28,7 +30,7 @@ pub enum MacInput {
     /// 鼠标键按下、松开，那一刻光标在 Windows 的屏幕坐标
     Button { button: Button, up: bool, x: i32, y: i32 },
     /// 滚轮：往前正，一格 120（文档「WM_MOUSEWHEEL」的 WHEEL_DELTA）
-    Wheel { delta: i32 },
+    Wheel { delta: i32, across: bool },
     /// 点了 Mac 窗口的关闭按钮（ADR 0276）：哪个 NSWindow（地址）
     Close { window: usize },
     /// 要退出（ADR 0279）：Cmd-Q、Dock 的「退出」、注销、重启、关机，照 Windows 结束会话的规矩先问程序

@@ -18,6 +18,7 @@ mod glyph;
 mod icon;
 mod line;
 mod stretch;
+mod table;
 mod text;
 
 thread_local! {
@@ -43,6 +44,8 @@ pub(super) struct Held {
     selected: Option<u32>,
     /// 像素放在程序给的文件映射里的 DIB section：程序给的句柄、偏移，底座映射的视图从哪儿起
     mapped: Option<Mapped>,
+    /// 1、4、8 位的 DIB section 的颜色表（0x00RRGGBB），见 [`table`]
+    table: Option<table::Table>,
 }
 
 #[derive(Clone, Copy)]
@@ -61,6 +64,8 @@ pub(super) enum Target {
     Bitmap { slot: u32, width: i32, height: i32, mono: bool },
     /// 像素在程序内存里的位图
     Dib(Dib),
+    /// 屏幕，只读得了（[`Calls::screen_pixels`]：这个程序自己的窗口）；像素坐标就是屏幕坐标
+    Screen,
 }
 
 /// 程序内存里的一张 DIB：从 `bits` 起一行 `stride` 个字节，从下往上的最后一行在最前面
@@ -73,6 +78,10 @@ pub(super) struct Dib {
     top_down: bool,
     /// 16、32 位的像素按什么掩码存（BI_RGB 的也填上：16 位 5-5-5、32 位标准的，ADR 0291）
     masks: [u32; 3],
+    /// 位图在表里第几项（颜色表跟着它）
+    slot: u32,
+    /// 有颜色表的，像素当号码读写，不换成颜色（[`table`]）
+    by_number: bool,
 }
 
 /// 单色位图里一个像素存成黑还是白：黑白里离得近的那个（文档「SetPixel」答「最接近的颜色」）。离白的距离平方减离黑的是
@@ -121,7 +130,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 ([0, 0, 0], _) => base_nt::dib::STANDARD,
                 (given, _) => given,
             };
-            Target::Dib(Dib { bits, height, bpp, stride: object.row_bytes(), top_down, masks })
+            Target::Dib(Dib {
+                bits,
+                height,
+                bpp,
+                stride: object.row_bytes(),
+                top_down,
+                masks,
+                slot: full & 0xffff,
+                by_number: false,
+            })
         } else {
             Target::Bitmap { slot: full & 0xffff, width, height, mono: bpp == 1 }
         };
@@ -137,7 +155,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 拷贝的来源：裁剪不管（文档「BitBlt」只裁目标），原点照挪
+    /// 整个屏幕的 DC 也读得了（截图、取色）：看得到的只有这个程序自己的窗口
     pub(super) fn source_pixels_of(&self, dc: &Dc) -> Option<(Target, (i32, i32), Rect)> {
+        if dc.window == 0 && !dc.memory {
+            return Some((Target::Screen, dc.shift, self.screen.get_or_init(crate::display::screen).all));
+        }
         let (target, device, bounds) = self.base_pixels(dc)?;
         Some((target, (device.0.wrapping_add(dc.shift.0), device.1.wrapping_add(dc.shift.1)), bounds))
     }
@@ -154,6 +176,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let ((x, y), bounds) = self.dc_place(dc)?;
         let top = self.windows.top_level(u64::from(dc.window))?;
         let area = self.canvas_area(top)?;
+        if self.windows.with(u64::from(top), |w| w.layer.is_updated())? {
+            // 画面是程序交来的：窗口的 DC 一点也画不上、读不出（真 Windows 的 `Window/layered_update_dc`、`layered_update_draw`）
+            return Some((Target::Canvas(top), (x - area.left, y - area.top), Rect::default()));
+        }
         let on = offset(&intersect(&bounds, &area), -area.left, -area.top);
         Some((Target::Canvas(top), (x - area.left, y - area.top), on))
     }
@@ -163,6 +189,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut out = Vec::new();
         self.read_pixels_into(target, r, &mut out);
         out
+    }
+
+    /// 同 [`Self::read_pixels`]（别的模块用）
+    pub(super) fn pixels_in(&self, target: Target, r: Rect) -> Vec<u32> {
+        self.read_pixels(target, r)
     }
 
     /// 同 [`Self::read_pixels`]，放进 `out`（先清空）
@@ -186,6 +217,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 // 还没画过的位图是黑的
                 None => blank(out, 0),
             },
+            Target::Screen => *out = self.screen_pixels(r),
+            Target::Dib(dib) if dib.has_table() => self.table_read(&dib, r, out),
             Target::Dib(dib) => self.dib_read(&dib, r, out),
         }
     }
@@ -215,6 +248,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     }
                 }
             }
+            Target::Screen => {}
+            Target::Dib(dib) if dib.has_table() => self.table_edit(&dib, r, f),
             Target::Dib(dib) => {
                 let mut pixels = Vec::new();
                 self.dib_read(&dib, r, &mut pixels);
@@ -225,7 +260,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 程序内存里第 `row` 行（从上往下数）从第 `left` 个像素起的地址
+    /// 程序内存里第 `row` 行（从上往下数）从第 `left` 个像素起的地址（一个像素不到一个字节的只能从 0 起）
     fn dib_at(dib: &Dib, row: i32, left: i32) -> u64 {
         let line = if dib.top_down { row } else { dib.height - 1 - row };
         dib.bits + line as u64 * dib.stride as u64 + left as u64 * u64::from(dib.bpp / 8)
@@ -393,10 +428,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let selected = if dc.memory { self.object_of(dc.bitmap).map(|(o, _)| o) } else { None };
         let handle = match selected {
-            Some(GdiObject::Bitmap { bpp: 1, .. }) => self.new_bitmap(width, height, 1),
             Some(GdiObject::Bitmap { bpp, bits, top_down, masks, .. }) if bits != 0 => {
-                self.new_dib(width, if top_down { -height } else { height }, bpp, masks)
+                let made = self.new_dib(width, if top_down { -height } else { height }, bpp, masks);
+                if let Some(made) = made {
+                    self.copy_table(dc.bitmap, made);
+                }
+                made
             }
+            Some(GdiObject::Bitmap { bpp: 1, .. }) => self.new_bitmap(width, height, 1),
             _ => self.new_bitmap(width, height, 32),
         };
         Status(handle.unwrap_or(0))
@@ -522,10 +561,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// `NtGdiCreateDIBSection(DC, 文件映射, 偏移, BITMAPINFO *, 颜色用法, 头大小, 标志, 颜色空间, void **像素)`
-    /// （文档「CreateDIBSection」）：答新位图，像素的地址写进最后一个参数。做 BI_RGB 的 16、24、32 位和 BI_BITFIELDS 的 16、32 位，
-    /// 像素放在新要的内存里，给了文件映射的放在映射的那个偏移处；别的位数和压缩说一次、答 0
+    /// （文档「CreateDIBSection」）：答新位图，像素的地址写进最后一个参数。做 BI_RGB 的各种位数（1、4、8 位的带颜色表，
+    /// 给少了的后面当黑，Window/dibpal_used）和 BI_BITFIELDS 的 16、32 位，像素放在新要的内存里，给了文件映射的放在映射的那个偏移处；别的位数和压缩说一次、答 0
     pub(crate) fn create_dib_section(&self, a: &Arguments) -> Status {
-        let mut header = [0u8; 20];
+        let mut header = [0u8; INFO_HEADER_SIZE as usize];
         if !self.memory.read(a.get(3), &mut header) {
             return Status(0);
         }
@@ -553,10 +592,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return Status(0);
             }
         }
-        if !(compression == BI_RGB || compression == base_nt::dib::BI_BITFIELDS) || !matches!(bpp, 16 | 24 | 32) {
+        if !(compression == BI_RGB || compression == base_nt::dib::BI_BITFIELDS)
+            || !matches!(bpp, 1 | 4 | 8 | 16 | 24 | 32)
+        {
             self.not_done("NtGdiCreateDIBSection", u32::from(bpp) | compression << 16, Some("这种位数或压缩"));
             return Status(0);
         }
+        let table = if bpp <= 8 {
+            let all = 1usize << bpp;
+            let used = match word(32) as usize {
+                0 => all,
+                used => used.min(all),
+            };
+            let Some(mut table) = self.read_table(a.get(3) + u64::from(size), a.get(4) as u32, used) else {
+                return Status(0);
+            };
+            table.resize(all, 0);
+            Some(std::sync::Arc::new(table))
+        } else {
+            None
+        };
         // 给了文件映射的，像素在映射的这个偏移处（文档「CreateDIBSection」的 hSection、dwOffset）。真 Windows 的 `Window/dibsec_*`：
         // 偏移不是 4 的倍数的答 0、错误码不动；映射放不下、只读的答 0、错误码 87
         let mapped = (a.get(1) != 0).then(|| (a.get(1), a.get(2) as u32));
@@ -569,6 +624,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             return Status(0);
         };
+        if let Some(table) = table {
+            self.keep_table(handle, table);
+        }
         if a.get(8) != 0 {
             let bits = match self.object_of(handle) {
                 Some((GdiObject::Bitmap { bits, .. }, _)) => bits,
@@ -654,7 +712,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `NtGdiGetPixel(DC, x, y)`（文档「GetPixel」）：答那个点的颜色；DC 认不得、点在能画的那块外面答 CLR_INVALID
     pub(crate) fn get_pixel(&self, a: &Arguments) -> Status {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(CLR_INVALID) };
-        let Some((target, (x, y), bounds)) = self.pixels_of(&dc) else { return Status(CLR_INVALID) };
+        let pixels = if dc.window == 0 && !dc.memory { self.source_pixels_of(&dc) } else { self.pixels_of(&dc) };
+        let Some((target, (x, y), bounds)) = pixels else { return Status(CLR_INVALID) };
         let (px, py) = ((a.get(1) as u32 as i32).saturating_add(x), (a.get(2) as u32 as i32).saturating_add(y));
         let one = Rect { left: px, top: py, right: px.saturating_add(1), bottom: py.saturating_add(1) };
         if intersect(&one, &bounds) != one {
@@ -719,6 +778,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         source: &mut Vec<u32>,
     ) {
         source.clear();
+        let mut numbers = false;
         if let Some((src, x_src, y_src)) = src {
             let Some((from, (sx, sy), from_bounds)) = self.source_pixels_of(&src) else { return };
             // 来源那块在目标坐标里差多少
@@ -727,6 +787,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if is_empty(&r) {
                 return;
             }
+            numbers = self.same_table(&from, &target);
+            let from = if numbers { from.by_number() } else { from };
             self.read_pixels_into(from, offset(&r, shift_x, shift_y), source);
             self.convert_source(dst, &src, &from, &target, source);
         } else {
@@ -736,9 +798,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
         }
         let (brush, from) = self.pattern_for(dst, rop, &r);
-        self.edit_clipped(dst, target, r, |s, at| {
-            s.brush(at, source, &brush, from, rop);
-        });
+        self.draw_rop(dst, target, r, source, numbers, (&brush, from), rop);
         if let Target::Canvas(top) = target {
             if !dst.painting {
                 self.present(top);

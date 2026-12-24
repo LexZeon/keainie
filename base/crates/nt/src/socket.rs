@@ -1,0 +1,823 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 套接字（Windows Sockets 2）里和 Mac 无关的规矩：控制码和参数怎么摆、地址怎么换、什么事该记给程序。
+//!
+//! Windows 上 ws2_32.dll 打开 `\Device\Afd`，一个句柄就是一个套接字，每件事都是 `NtDeviceIoControlFile` 的一个控制码。
+//! 这一层没有公开文档。两套码：
+//! - Windows 自己的（设备 1）：libuv、wepoll、mio 这些开源库直接用其中的 poll（0x12024），参数怎么摆照它们公开的用法，
+//!   答什么照真 Windows 的答案（`tools/nt-answers/net.c`）；
+//! - Wine 的 ws2_32.dll 自己加的（设备 0x12，200 号起）：借来的 dll 用它们，编号和参数照 `include/wine/afd.h`（LGPL-2.1-or-later，
+//!   只照接口，没有抄实现）。
+//!
+//! 每个函数该做什么照公开文档「Windows Sockets 2」各函数、「WSAEventSelect」「WSAAsyncSelect」「Windows Sockets Error Codes」。
+
+use crate::Status;
+
+/// 网络用到的状态码（[MS-ERREF] 2.3.1）。ws2_32 照它们换成 WSA 错误号，换法在每行后面
+pub mod status {
+    use crate::Status;
+    /// 现在做不了，套接字又不等：WSAEWOULDBLOCK
+    pub const WOULD_BLOCK: Status = Status(0xC000_00A3);
+    /// WSAECONNREFUSED
+    pub const REFUSED: Status = Status(0xC000_0236);
+    /// WSAENOTCONN
+    pub const NOT_CONNECTED: Status = Status(0xC000_0140);
+    /// WSAEISCONN
+    pub const CONNECTED: Status = Status(0xC000_023B);
+    /// 正在连（connect 自己换成 WSAEALREADY）
+    pub const ALREADY: Status = Status(0xC000_0238);
+    /// WSAESHUTDOWN
+    pub const SHUT_DOWN: Status = Status::PIPE_DISCONNECTED;
+    /// WSAETIMEDOUT
+    pub const TIMED_OUT: Status = Status(0xC000_00B5);
+    /// WSAEADDRINUSE
+    pub const IN_USE: Status = Status(0xC000_020A);
+    /// WSAEADDRNOTAVAIL
+    pub const NOT_AVAILABLE: Status = Status(0xC000_0207);
+    /// WSAECONNRESET
+    pub const RESET: Status = Status(0xC000_020D);
+    /// WSAECONNABORTED
+    pub const ABORTED: Status = Status(0xC000_0241);
+    /// 自己这边断开的：WSAECONNABORTED
+    pub const LOCAL_DISCONNECT: Status = Status(0xC000_013B);
+    /// WSAEINTR
+    pub const REQUEST_ABORTED: Status = Status(0xC000_0240);
+    /// WSAENETUNREACH
+    pub const NETWORK_UNREACHABLE: Status = Status(0xC000_023C);
+    /// WSAEHOSTUNREACH
+    pub const HOST_UNREACHABLE: Status = Status(0xC000_023D);
+    /// WSAEMSGSIZE
+    pub const TOO_LONG: Status = Status(0xC000_0206);
+    /// 撤掉的：WSA_OPERATION_ABORTED
+    pub const CANCELLED: Status = Status(0xC000_0120);
+    /// 没有这样的请求（CancelIoEx 答 1168）
+    pub const NOT_FOUND: Status = Status(0xC000_0225);
+
+    /// 直接带着一个 Win32 错误号的状态（[MS-ERREF] 2.3：FACILITY_NTWIN32），RtlNtStatusToDosError 原样换回来。
+    /// 建套接字时答的错误没有对得上的 NTSTATUS（10043、10044、10047）
+    pub const fn win32(error: u32) -> Status {
+        Status(0xC007_0000 | error)
+    }
+}
+
+/// 控制码：设备、功能号、传法（文档「Defining I/O Control Codes」）
+const fn code(device: u32, function: u32, method: u32) -> u32 {
+    device << 16 | function << 2 | method
+}
+const NEITHER: u32 = 3;
+
+pub const BIND: u32 = code(1, 0x800, NEITHER);
+pub const LISTEN: u32 = code(1, 0x802, NEITHER);
+pub const POLL: u32 = code(1, 0x809, 0);
+pub const GET_NAME: u32 = code(1, 0x80b, NEITHER);
+pub const EVENT_SELECT: u32 = code(1, 0x821, NEITHER);
+pub const GET_EVENTS: u32 = code(1, 0x822, NEITHER);
+
+/// Wine 自己加的那些从这里起，一号一样
+const WINE: u32 = code(0x12, 200, 0);
+const fn wine(n: u32) -> u32 {
+    WINE + (n - 200) * 4
+}
+pub const CREATE: u32 = wine(200);
+pub const ACCEPT: u32 = wine(201);
+pub const ACCEPT_INTO: u32 = wine(202);
+pub const CONNECT: u32 = wine(203);
+pub const SHUTDOWN: u32 = wine(204);
+pub const RECEIVE: u32 = wine(205);
+pub const SEND: u32 = wine(206);
+pub const TRANSMIT: u32 = wine(207);
+pub const ADDRESS_LIST_CHANGE: u32 = wine(208);
+pub const SET_NONBLOCKING: u32 = wine(209);
+pub const COMPLETE: u32 = wine(210);
+pub const AVAILABLE: u32 = wine(211);
+pub const AT_MARK: u32 = wine(212);
+pub const INTERFACES: u32 = wine(213);
+pub const KEEPALIVE_VALUES: u32 = wine(214);
+pub const MESSAGE_SELECT: u32 = wine(215);
+pub const GET_PEER: u32 = wine(216);
+pub const DEFER: u32 = wine(217);
+pub const GET_INFO: u32 = wine(218);
+
+/// 这个码是不是套接字的
+pub fn is_socket_code(code: u32) -> bool {
+    matches!(code, BIND | LISTEN | POLL | GET_NAME | EVENT_SELECT | GET_EVENTS) || option_of(code).is_some() || {
+        (CREATE..=GET_INFO).contains(&code) && code & 3 == 0
+    }
+}
+
+/// 套接字选项（文档「SOL_SOCKET Socket Options」「IPPROTO_IP」「IPPROTO_IPV6」「IPPROTO_TCP」），一个选项一个取的码、一个设的码
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Opt {
+    AcceptConn,
+    Broadcast,
+    Error,
+    KeepAlive,
+    Linger,
+    OobInline,
+    ReceiveBuffer,
+    ReceiveTimeout,
+    ReuseAddress,
+    SendBuffer,
+    SendTimeout,
+    ExclusiveAddress,
+    ConnectTime,
+    AddMembership,
+    DropMembership,
+    DontFragment,
+    MulticastInterface,
+    MulticastLoop,
+    MulticastTtl,
+    PacketInfo,
+    ServiceType,
+    Ttl,
+    UnicastInterface,
+    ReceiveTtl,
+    ReceiveServiceType,
+    JoinGroup6,
+    LeaveGroup6,
+    DontFragment6,
+    MulticastHops6,
+    MulticastInterface6,
+    MulticastLoop6,
+    UnicastHops6,
+    UnicastInterface6,
+    Only6,
+    ReceiveHopLimit6,
+    PacketInfo6,
+    ReceiveClass6,
+    NoDelay,
+    KeepAliveIdle,
+    KeepAliveCount,
+    KeepAliveInterval,
+}
+
+/// 这个码是取还是设哪个选项
+pub fn option_of(code: u32) -> Option<(Opt, bool)> {
+    use Opt::*;
+    let n = 200 + code.checked_sub(WINE)? / 4;
+    if code & 3 != 0 || n > 304 {
+        return None;
+    }
+    let (get, set) = (|o| Some((o, false)), |o| Some((o, true)));
+    match n {
+        219 => get(AcceptConn),
+        220 => get(Broadcast),
+        221 => set(Broadcast),
+        222 => get(Error),
+        223 => get(KeepAlive),
+        224 => set(KeepAlive),
+        225 => get(Linger),
+        226 => set(Linger),
+        227 => get(OobInline),
+        228 => set(OobInline),
+        229 => set(ReceiveBuffer),
+        230 => get(ReceiveBuffer),
+        231 => set(ReceiveTimeout),
+        232 => get(ReceiveTimeout),
+        233 => get(ReuseAddress),
+        234 => set(ReuseAddress),
+        235 => set(SendBuffer),
+        236 => get(SendBuffer),
+        237 => get(SendTimeout),
+        238 => set(SendTimeout),
+        239 => set(AddMembership),
+        242 => get(DontFragment),
+        243 => set(DontFragment),
+        244 => set(DropMembership),
+        248 => get(MulticastInterface),
+        249 => set(MulticastInterface),
+        250 => get(MulticastLoop),
+        251 => set(MulticastLoop),
+        252 => get(MulticastTtl),
+        253 => set(MulticastTtl),
+        256 => get(PacketInfo),
+        257 => set(PacketInfo),
+        258 => get(ServiceType),
+        259 => set(ServiceType),
+        260 => get(Ttl),
+        261 => set(Ttl),
+        263 => get(UnicastInterface),
+        264 => set(UnicastInterface),
+        265 => set(JoinGroup6),
+        266 => get(DontFragment6),
+        267 => set(DontFragment6),
+        268 => set(LeaveGroup6),
+        269 => get(MulticastHops6),
+        270 => set(MulticastHops6),
+        271 => get(MulticastInterface6),
+        272 => set(MulticastInterface6),
+        273 => get(MulticastLoop6),
+        274 => set(MulticastLoop6),
+        275 => get(UnicastHops6),
+        276 => set(UnicastHops6),
+        277 => get(UnicastInterface6),
+        278 => set(UnicastInterface6),
+        279 => get(Only6),
+        280 => set(Only6),
+        284 => get(NoDelay),
+        285 => set(NoDelay),
+        286 => get(ReceiveHopLimit6),
+        287 => set(ReceiveHopLimit6),
+        288 => get(PacketInfo6),
+        289 => set(PacketInfo6),
+        290 => get(ReceiveClass6),
+        291 => set(ReceiveClass6),
+        292 => get(ConnectTime),
+        293 => get(ReceiveTtl),
+        294 => set(ReceiveTtl),
+        295 => get(ReceiveServiceType),
+        296 => set(ReceiveServiceType),
+        297 => get(ExclusiveAddress),
+        298 => set(ExclusiveAddress),
+        299 => get(KeepAliveIdle),
+        300 => set(KeepAliveIdle),
+        301 => get(KeepAliveCount),
+        302 => set(KeepAliveCount),
+        303 => get(KeepAliveInterval),
+        304 => set(KeepAliveInterval),
+        _ => None,
+    }
+}
+
+/// 地址族、种类（文档「socket function (winsock2.h)」）
+pub const AF_INET: i32 = 2;
+pub const AF_INET6: i32 = 23;
+pub const SOCK_STREAM: i32 = 1;
+pub const SOCK_DGRAM: i32 = 2;
+/// 地址的长短：sockaddr_in、sockaddr_in6
+const SIZE4: usize = 16;
+const SIZE6: usize = 28;
+
+/// 一个 IPv4、IPv6 地址，两边的写法都从它来。端口、流标签照网络的次序原样留着
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Address {
+    V4 { port: [u8; 2], ip: [u8; 4] },
+    V6 { port: [u8; 2], flow: [u8; 4], ip: [u8; 16], scope: u32 },
+}
+
+fn part<const N: usize>(bytes: &[u8], at: usize) -> Option<[u8; N]> {
+    bytes.get(at..at.checked_add(N)?)?.try_into().ok()
+}
+fn word(bytes: &[u8], at: usize) -> Option<u32> {
+    part(bytes, at).map(u32::from_le_bytes)
+}
+fn wide(bytes: &[u8], at: usize) -> Option<u64> {
+    part(bytes, at).map(u64::from_le_bytes)
+}
+
+impl Address {
+    /// 程序给的 SOCKADDR：开头两个字节是地址族（文档「sockaddr」「SOCKADDR_IN6」）。太短答 C0000005（WSAEFAULT），
+    /// 族不认识答 10047
+    pub fn from_windows(bytes: &[u8]) -> Result<Address, Status> {
+        let family = i32::from(u16::from_le_bytes(part(bytes, 0).ok_or(Status::ACCESS_VIOLATION)?));
+        let need = match family {
+            AF_INET => SIZE4,
+            AF_INET6 => SIZE6,
+            _ => return Err(status::win32(10047)),
+        };
+        if bytes.len() < need {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        Address::fields(family == AF_INET6, bytes).ok_or(Status::ACCESS_VIOLATION)
+    }
+    /// Mac 的 sockaddr：开头是长度、地址族各一个字节（`<netinet/in.h>`、`<netinet6/in6.h>`），后面的位置和 Windows 一样
+    pub fn from_mac(bytes: &[u8]) -> Option<Address> {
+        match *bytes.get(1)? {
+            MAC_AF_INET => Address::fields(false, bytes),
+            MAC_AF_INET6 => Address::fields(true, bytes),
+            _ => None,
+        }
+    }
+    fn fields(six: bool, bytes: &[u8]) -> Option<Address> {
+        let port = part(bytes, 2)?;
+        Some(match six {
+            false => Address::V4 { port, ip: part(bytes, 4)? },
+            true => Address::V6 { port, flow: part(bytes, 4)?, ip: part(bytes, 8)?, scope: word(bytes, 24)? },
+        })
+    }
+    fn put(&self, first: [u8; 2]) -> Vec<u8> {
+        let mut out = first.to_vec();
+        match self {
+            Address::V4 { port, ip } => {
+                out.extend_from_slice(port);
+                out.extend_from_slice(ip);
+                out.resize(SIZE4, 0);
+            }
+            Address::V6 { port, flow, ip, scope } => {
+                out.extend_from_slice(port);
+                out.extend_from_slice(flow);
+                out.extend_from_slice(ip);
+                out.extend_from_slice(&scope.to_le_bytes());
+            }
+        }
+        out
+    }
+    pub fn to_windows(&self) -> Vec<u8> {
+        self.put((self.family() as u16).to_le_bytes())
+    }
+    pub fn to_mac(&self) -> Vec<u8> {
+        self.put(match self {
+            Address::V4 { .. } => [SIZE4 as u8, MAC_AF_INET],
+            Address::V6 { .. } => [SIZE6 as u8, MAC_AF_INET6],
+        })
+    }
+    pub fn family(&self) -> i32 {
+        match self {
+            Address::V4 { .. } => AF_INET,
+            Address::V6 { .. } => AF_INET6,
+        }
+    }
+    /// 端口是 0
+    pub fn no_port(&self) -> bool {
+        matches!(self, Address::V4 { port: [0, 0], .. } | Address::V6 { port: [0, 0], .. })
+    }
+    /// 全 0 的地址（INADDR_ANY、in6addr_any）
+    pub fn is_any(&self) -> bool {
+        match self {
+            Address::V4 { ip, .. } => *ip == [0; 4],
+            Address::V6 { ip, .. } => *ip == [0; 16],
+        }
+    }
+    /// 没绑过的套接字自己的地址：全 0
+    pub fn any(family: i32) -> Address {
+        match family {
+            AF_INET6 => Address::V6 { port: [0; 2], flow: [0; 4], ip: [0; 16], scope: 0 },
+            _ => Address::V4 { port: [0; 2], ip: [0; 4] },
+        }
+    }
+}
+/// `<sys/socket.h>`
+const MAC_AF_INET: u8 = 2;
+const MAC_AF_INET6: u8 = 30;
+
+/// poll 看的、事件选择记的那些事
+pub mod flag {
+    pub const READ: u32 = 0x1;
+    pub const OOB: u32 = 0x2;
+    pub const WRITE: u32 = 0x4;
+    /// 对面不再发了
+    pub const HUP: u32 = 0x8;
+    /// 对面硬关了
+    pub const RESET: u32 = 0x10;
+    /// 这个套接字自己的句柄关了
+    pub const CLOSE: u32 = 0x20;
+    pub const CONNECT: u32 = 0x40;
+    pub const ACCEPT: u32 = 0x80;
+    pub const CONNECT_ERROR: u32 = 0x100;
+}
+
+/// 事件一共几样（GET_EVENTS 的 13 个状态）
+pub const EVENTS: usize = 13;
+
+/// WSAEventSelect、WSAAsyncSelect 记的账（文档「WSAEventSelect function」）：程序要看哪些事，哪些记下了还没来拿，
+/// 哪些已经说过、要等程序叫过「重新开」的函数（recv、accept、send 答了 WOULDBLOCK）才再说。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Record {
+    mask: u32,
+    pending: u32,
+    told: u32,
+    status: [u32; EVENTS],
+}
+
+impl Record {
+    /// 换一份要看的：以前记下的都不算（文档：再叫一次就取消上一次的）
+    pub fn select(&mut self, mask: u32) {
+        *self = Record { mask, ..Record::default() };
+    }
+    /// 收到的连接照着听的那个看一样的事，从头记（文档「accept」：the accepted socket has the same properties）
+    pub fn inherited(&self) -> Record {
+        Record { mask: self.mask, ..Record::default() }
+    }
+    pub fn mask(&self) -> u32 {
+        self.mask
+    }
+    /// 现在是 `flags` 这个样子，`status` 是连接、断开带的状态。答新记下了哪些：不是 0 就该触发事件、发消息
+    pub fn raise(&mut self, flags: u32, status: Status) -> u32 {
+        let new = flags & self.mask & !self.told;
+        self.told |= new;
+        self.pending |= new;
+        for (i, slot) in self.status.iter_mut().enumerate() {
+            if new >> i & 1 != 0 {
+                let carries = flag::CONNECT_ERROR | flag::RESET;
+                *slot = if carries >> i & 1 != 0 { status.0 } else { 0 };
+            }
+        }
+        new
+    }
+    /// 程序叫了重新开 `flags` 的函数
+    pub fn enable(&mut self, flags: u32) {
+        self.told &= !flags;
+    }
+    /// WSAEnumNetworkEvents：拿走记下的。答 GET_EVENTS 要的 56 个字节
+    pub fn take(&mut self) -> [u8; 4 + 4 * EVENTS] {
+        let mut out = [0; 4 + 4 * EVENTS];
+        out[..4].copy_from_slice(&self.pending.to_le_bytes());
+        for (i, status) in self.status.iter().enumerate() {
+            if self.pending >> i & 1 != 0 {
+                out[4 + 4 * i..][..4].copy_from_slice(&status.to_le_bytes());
+            }
+        }
+        self.pending = 0;
+        out
+    }
+    /// WSAAsyncSelect 的消息说完就算拿走了
+    pub fn forget(&mut self, flags: u32) {
+        self.pending &= !flags;
+    }
+}
+
+/// WSAAsyncSelect 的消息里 lParam 低 16 位说是哪件事（文档「WSAAsyncSelect」，winsock2.h 的 FD_*）。一次一件，照这个先后
+pub const MESSAGES: [(u32, u32); 6] = [
+    (flag::CONNECT | flag::CONNECT_ERROR, 0x10),
+    (flag::ACCEPT, 0x08),
+    (flag::READ, 0x01),
+    (flag::OOB, 0x04),
+    (flag::WRITE, 0x02),
+    (flag::HUP | flag::RESET, 0x20),
+];
+
+/// CREATE 给的
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Create {
+    pub family: i32,
+    pub kind: i32,
+    pub protocol: i32,
+}
+
+impl Create {
+    /// 哪几种能建、错了答什么照真 Windows 的答案（Net/create_*）：族不认识 10047，种类不认识 10044，协议和种类对不上 10043
+    pub fn read(bytes: &[u8]) -> Result<Create, Status> {
+        let at = |i: usize| word(bytes, i * 4).map(|v| v as i32).ok_or(Status::INVALID_PARAMETER);
+        let (family, kind, protocol) = (at(0)?, at(1)?, at(2)?);
+        if !matches!(family, AF_INET | AF_INET6) {
+            return Err(status::win32(10047));
+        }
+        const TCP: i32 = 6;
+        const UDP: i32 = 17;
+        let own = match kind {
+            SOCK_STREAM => TCP,
+            SOCK_DGRAM => UDP,
+            _ => return Err(status::win32(10044)),
+        };
+        match protocol {
+            0 => Ok(Create { family, kind, protocol: own }),
+            p if p == own => Ok(Create { family, kind, protocol }),
+            _ => Err(status::win32(10043)),
+        }
+    }
+}
+
+/// CONNECT 给的：地址，连上以后马上发的（ConnectEx）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Connect {
+    pub address: Address,
+    /// connect、WSAConnect；不是的话是 ConnectEx
+    pub synchronous: bool,
+    pub data: Vec<u8>,
+}
+
+impl Connect {
+    pub fn read(bytes: &[u8]) -> Result<Connect, Status> {
+        let (len, synchronous) = (word(bytes, 0), word(bytes, 4));
+        let (Some(len), Some(synchronous)) = (len, synchronous) else { return Err(Status::BUFFER_TOO_SMALL) };
+        let rest = &bytes[8..];
+        let address = rest.get(..len as usize).ok_or(Status::ACCESS_VIOLATION)?;
+        Ok(Connect {
+            address: Address::from_windows(address)?,
+            synchronous: synchronous != 0,
+            data: rest[len as usize..].to_vec(),
+        })
+    }
+}
+
+/// 收、发的标志（文档「recv」「send」「WSARecv」）
+pub const MSG_OOB: u32 = 0x1;
+pub const MSG_PEEK: u32 = 0x2;
+pub const MSG_WAITALL: u32 = 0x8;
+/// 答的（文档「LPFN_WSARECVMSG」的 dwFlags）：一份数据报没放下、控制数据没放下
+pub const MSG_TRUNC: u32 = 0x100;
+pub const MSG_CTRUNC: u32 = 0x200;
+
+/// RECEIVE 给的，都是地址
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Receive {
+    pub control: u64,
+    pub address: u64,
+    pub address_length: u64,
+    pub flags: u64,
+    /// 重叠的：不阻塞的套接字也挂着等
+    pub overlapped: bool,
+    pub count: u32,
+    pub buffers: u64,
+}
+
+impl Receive {
+    pub fn read(bytes: &[u8]) -> Option<Receive> {
+        Some(Receive {
+            control: wide(bytes, 0)?,
+            address: wide(bytes, 8)?,
+            address_length: wide(bytes, 16)?,
+            flags: wide(bytes, 24)?,
+            overlapped: word(bytes, 32)? != 0,
+            count: word(bytes, 36)?,
+            buffers: wide(bytes, 40)?,
+        })
+    }
+}
+
+/// SEND 给的
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Send {
+    pub address: u64,
+    pub address_length: u32,
+    pub flags: u32,
+    pub overlapped: bool,
+    pub count: u32,
+    pub buffers: u64,
+}
+
+impl Send {
+    pub fn read(bytes: &[u8]) -> Option<Send> {
+        Some(Send {
+            address: wide(bytes, 0)?,
+            address_length: word(bytes, 8)?,
+            flags: word(bytes, 12)?,
+            overlapped: word(bytes, 16)? != 0,
+            count: word(bytes, 20)?,
+            buffers: wide(bytes, 24)?,
+        })
+    }
+}
+
+/// 一块内存（WSABUF：长度 4 个字节，补 4 个，地址 8 个）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Buffer {
+    pub at: u64,
+    pub length: u32,
+}
+
+/// 一次最多几块、一共多少字节：Mac 的 `sendmsg` 最多 1024 块（IOV_MAX）、长度是 int
+pub const MOST_BUFFERS: u32 = 1024;
+
+pub fn buffers(bytes: &[u8]) -> Vec<Buffer> {
+    bytes
+        .as_chunks::<16>()
+        .0
+        .iter()
+        .map(|b| Buffer { length: word(b, 0).unwrap_or(0), at: wide(b, 8).unwrap_or(0) })
+        .collect()
+}
+
+/// TRANSMIT 给的（文档「TransmitFile」）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Transmit {
+    /// -2 是从文件当前的位置
+    pub offset: i64,
+    pub head: Buffer,
+    pub tail: Buffer,
+    pub file: u64,
+    /// 0 是到末尾
+    pub length: u32,
+    pub flags: u32,
+}
+
+impl Transmit {
+    pub fn read(bytes: &[u8]) -> Option<Transmit> {
+        Some(Transmit {
+            offset: wide(bytes, 0)? as i64,
+            head: Buffer { at: wide(bytes, 8)?, length: word(bytes, 24)? },
+            tail: Buffer { at: wide(bytes, 16)?, length: word(bytes, 28)? },
+            file: word(bytes, 32)?.into(),
+            length: word(bytes, 36)?,
+            flags: word(bytes, 44)?,
+        })
+    }
+}
+
+/// POLL 要看的一个
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Watch {
+    pub socket: u64,
+    pub flags: u32,
+}
+
+/// POLL 给的：开头 16 个字节是等多久、几个、独占，后面一个 16 字节
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Poll {
+    /// 100 纳秒一格，负的是从现在起，`i64::MAX` 是一直等（文档「LARGE_INTEGER」超时的惯例，Net/afd_*）
+    pub timeout: i64,
+    pub exclusive: bool,
+    pub watches: Vec<Watch>,
+}
+
+const POLL_HEAD: usize = 16;
+const POLL_EACH: usize = 16;
+
+impl Poll {
+    pub fn read(bytes: &[u8]) -> Option<Poll> {
+        let count = word(bytes, 8)? as usize;
+        let each = bytes.get(POLL_HEAD..)?.as_chunks::<POLL_EACH>().0;
+        if count == 0 || each.len() < count {
+            return None;
+        }
+        Some(Poll {
+            timeout: part(bytes, 0).map(i64::from_le_bytes)?,
+            exclusive: bytes[12] != 0,
+            watches: each[..count]
+                .iter()
+                .map(|b| Watch { socket: wide(b, 0).unwrap_or(0), flags: word(b, 8).unwrap_or(0) })
+                .collect(),
+        })
+    }
+    /// 答的：开头原样，个数是几个有事的，只写有事的
+    pub fn answer(timeout: i64, exclusive: bool, ready: &[(u64, u32, Status)]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(POLL_HEAD + POLL_EACH * ready.len());
+        out.extend_from_slice(&timeout.to_le_bytes());
+        out.extend_from_slice(&(ready.len() as u32).to_le_bytes());
+        out.extend_from_slice(&u32::from(exclusive).to_le_bytes());
+        for (socket, flags, status) in ready {
+            out.extend_from_slice(&socket.to_le_bytes());
+            out.extend_from_slice(&flags.to_le_bytes());
+            out.extend_from_slice(&status.0.to_le_bytes());
+        }
+        out
+    }
+}
+
+/// EVENT_SELECT 给的：事件的句柄、看哪些
+pub fn event_select(bytes: &[u8]) -> Option<(u64, u32)> {
+    Some((wide(bytes, 0)?, word(bytes, 8)?))
+}
+
+/// MESSAGE_SELECT 给的
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Messages {
+    /// 消息的 wParam：套接字的句柄
+    pub socket: u32,
+    pub window: u32,
+    pub message: u32,
+}
+
+pub fn message_select(bytes: &[u8]) -> Option<(Messages, u32)> {
+    let (socket, window, message) = (word(bytes, 0)?, word(bytes, 4)?, word(bytes, 8)?);
+    Some((Messages { socket, window, message }, word(bytes, 12)?))
+}
+
+/// ACCEPT_INTO 给的：接到哪个套接字、头一批数据多大、本地地址那一块多大
+pub fn accept_into(bytes: &[u8]) -> Option<(u64, u32, u32)> {
+    Some((word(bytes, 0)?.into(), word(bytes, 4)?, word(bytes, 8)?))
+}
+
+/// AcceptEx 的输出里一个地址（GetAcceptExSockaddrs 来拆）：长度 4 个字节，后面是地址，放不下的截掉
+pub fn accepted_address(address: &Address, room: usize) -> Vec<u8> {
+    let bytes = address.to_windows();
+    let mut out = (bytes.len() as u32).to_le_bytes().to_vec();
+    out.extend_from_slice(&bytes);
+    out.resize(room, 0);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 码的数值：poll 是开源库里写着的 0x12024，Wine 的照 afd.h 用 CTL_CODE 算
+    #[test]
+    fn the_codes() {
+        assert_eq!((POLL, BIND, GET_NAME), (0x12024, 0x12003, 0x1202f));
+        assert_eq!((CREATE, GET_INFO), (0x12_0320, 0x12_0368));
+        assert_eq!(option_of(wine(222)), Some((Opt::Error, false)));
+        assert_eq!(option_of(wine(285)), Some((Opt::NoDelay, true)));
+        assert_eq!((option_of(CREATE), option_of(wine(305)), option_of(wine(285) + 1)), (None, None, None));
+        assert!(is_socket_code(POLL) && is_socket_code(GET_INFO) && is_socket_code(wine(304)));
+        assert!(!is_socket_code(0x9_00a4) && !is_socket_code(wine(305)) && !is_socket_code(CREATE + 1));
+    }
+
+    #[test]
+    fn addresses_go_both_ways() {
+        let v4 = [2, 0, 0x1f, 0x90, 127, 0, 0, 1, 9, 9, 9, 9, 9, 9, 9, 9];
+        let a = Address::from_windows(&v4).unwrap();
+        assert_eq!(a, Address::V4 { port: [0x1f, 0x90], ip: [127, 0, 0, 1] });
+        assert_eq!(a.to_mac(), [16, 2, 0x1f, 0x90, 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(a.to_windows()[..8], v4[..8]);
+        assert_eq!(a.to_windows()[8..], [0; 8]);
+        let mut v6 = vec![23, 0, 1, 2, 3, 4, 5, 6];
+        v6.extend(10..26);
+        v6.extend(7u32.to_le_bytes());
+        let b = Address::from_windows(&v6).unwrap();
+        assert_eq!(b.to_windows(), v6);
+        assert_eq!((b.to_mac()[0], b.to_mac()[1], b.to_mac().len()), (28, 30, 28));
+        assert_eq!(Address::from_mac(&b.to_mac()), Some(b));
+        assert_eq!(Address::from_mac(&a.to_mac()), Some(a));
+        // 太短是坏地址，不认识的族是 10047
+        assert_eq!(Address::from_windows(&v4[..8]), Err(Status::ACCESS_VIOLATION));
+        assert_eq!(Address::from_windows(&[23; 1]), Err(Status::ACCESS_VIOLATION));
+        assert_eq!(Address::from_windows(&[99, 0, 0, 0]), Err(status::win32(10047)));
+        assert!(Address::any(AF_INET6).is_any() && Address::any(AF_INET).no_port() && !a.is_any() && !a.no_port());
+    }
+
+    /// Net/create_*
+    #[test]
+    fn which_sockets_there_are() {
+        let ask = |f: i32, t: i32, p: i32| {
+            let bytes: Vec<u8> = [f, t, p, 0].iter().flat_map(|v| v.to_le_bytes()).collect();
+            Create::read(&bytes).map(|c| c.protocol)
+        };
+        assert_eq!((ask(2, 1, 0), ask(23, 2, 0), ask(2, 1, 6)), (Ok(6), Ok(17), Ok(6)));
+        assert_eq!((ask(2, 1, 17), ask(2, 2, 6)), (Err(status::win32(10043)), Err(status::win32(10043))));
+        assert_eq!((ask(99, 1, 0), ask(2, 99, 0)), (Err(status::win32(10047)), Err(status::win32(10044))));
+        assert_eq!(Create::read(&[0; 8]), Err(Status::INVALID_PARAMETER));
+    }
+
+    /// 说过的不再说，程序来收过才再说；拿走以后不再有
+    #[test]
+    fn events_are_told_once_until_enabled() {
+        let mut r = Record::default();
+        assert_eq!(r.raise(flag::READ, Status::SUCCESS), 0);
+        r.select(flag::READ | flag::WRITE | flag::HUP | flag::CONNECT_ERROR);
+        assert_eq!(r.raise(flag::READ | flag::ACCEPT, Status::SUCCESS), flag::READ);
+        assert_eq!(r.raise(flag::READ, Status::SUCCESS), 0);
+        assert_eq!(r.take()[..4], flag::READ.to_le_bytes());
+        assert_eq!(r.take()[..4], [0; 4]);
+        assert_eq!(r.raise(flag::READ, Status::SUCCESS), 0, "没来收过，不再说");
+        r.enable(flag::READ);
+        assert_eq!(r.raise(flag::READ | flag::WRITE, Status::SUCCESS), flag::READ | flag::WRITE);
+        assert_eq!(r.raise(flag::CONNECT_ERROR, status::REFUSED), flag::CONNECT_ERROR);
+        let got = r.take();
+        assert_eq!(word(&got, 4 + 4 * 8), Some(status::REFUSED.0));
+        assert_eq!(word(&got, 4), Some(0));
+        // 换一份：以前的都不算，已经有的重新说
+        r.raise(flag::HUP, Status::SUCCESS);
+        r.select(flag::READ);
+        assert_eq!(r.take()[..4], [0; 4]);
+        assert_eq!(r.raise(flag::READ, Status::SUCCESS), flag::READ);
+        assert_eq!(r.inherited().mask(), flag::READ);
+        assert_eq!(r.inherited().take()[..4], [0; 4]);
+    }
+
+    #[test]
+    fn parameters_are_read_where_they_are() {
+        let mut bytes = Vec::new();
+        for v in [1u64, 2, 3, 4] {
+            bytes.extend(v.to_le_bytes());
+        }
+        bytes.extend(1u32.to_le_bytes());
+        bytes.extend(6u32.to_le_bytes());
+        bytes.extend(7u64.to_le_bytes());
+        let r = Receive::read(&bytes).unwrap();
+        assert_eq!((r.control, r.address, r.address_length, r.flags), (1, 2, 3, 4));
+        assert_eq!((r.overlapped, r.count, r.buffers), (true, 6, 7));
+        assert_eq!(Receive::read(&bytes[..47]), None);
+        let mut bytes = 9u64.to_le_bytes().to_vec();
+        for v in [16u32, 1, 0, 2] {
+            bytes.extend(v.to_le_bytes());
+        }
+        bytes.extend(0x55u64.to_le_bytes());
+        let s = Send::read(&bytes).unwrap();
+        assert_eq!((s.address, s.address_length, s.flags, s.overlapped), (9, 16, 1, false));
+        assert_eq!((s.count, s.buffers), (2, 0x55));
+        let mut two = vec![5, 0, 0, 0, 0xff, 0xff, 0, 0];
+        two.extend(0x1234u64.to_le_bytes());
+        assert_eq!(buffers(&two), [Buffer { at: 0x1234, length: 5 }]);
+    }
+
+    #[test]
+    fn connect_carries_the_first_data() {
+        let mut bytes = [16u32, 0].iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
+        bytes.extend([2, 0, 0, 80, 1, 2, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0]);
+        bytes.extend(b"hi");
+        let c = Connect::read(&bytes).unwrap();
+        assert_eq!((c.synchronous, &c.data[..]), (false, &b"hi"[..]));
+        assert_eq!(c.address, Address::V4 { port: [0, 80], ip: [1, 2, 3, 4] });
+        // 说的长度比给的长
+        bytes[0] = 200;
+        assert_eq!(Connect::read(&bytes), Err(Status::ACCESS_VIOLATION));
+        assert_eq!(Connect::read(&bytes[..6]), Err(Status::BUFFER_TOO_SMALL));
+    }
+
+    #[test]
+    fn poll_answers_only_the_ready_ones() {
+        let mut bytes = (-5i64).to_le_bytes().to_vec();
+        bytes.extend(2u32.to_le_bytes());
+        bytes.extend(1u32.to_le_bytes());
+        for (s, f) in [(0x40u64, 1u32), (0x44, 4)] {
+            bytes.extend(s.to_le_bytes());
+            bytes.extend(f.to_le_bytes());
+            bytes.extend([0; 4]);
+        }
+        let p = Poll::read(&bytes).unwrap();
+        assert_eq!((p.timeout, p.exclusive), (-5, true));
+        assert_eq!(p.watches, [Watch { socket: 0x40, flags: 1 }, Watch { socket: 0x44, flags: 4 }]);
+        assert_eq!(Poll::read(&bytes[..40]), None, "说两个只给了一个");
+        let out = Poll::answer(-5, false, &[(0x44, 4, Status::SUCCESS)]);
+        assert_eq!((out.len(), word(&out, 8), wide(&out, 16), word(&out, 24)), (32, Some(1), Some(0x44), Some(4)));
+        assert_eq!(Poll::answer(-5, false, &[]).len(), 16);
+    }
+
+    #[test]
+    fn acceptex_addresses_start_with_their_length() {
+        let a = Address::V4 { port: [1, 2], ip: [3, 4, 5, 6] };
+        let out = accepted_address(&a, 32);
+        assert_eq!((out.len(), word(&out, 0), out[4], out[6]), (32, Some(16), 2, 1));
+        assert_eq!(accepted_address(&a, 8).len(), 8);
+    }
+}

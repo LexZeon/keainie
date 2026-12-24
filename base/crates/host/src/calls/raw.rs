@@ -36,6 +36,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn mouse_moved(&self, x: i32, y: i32, moved: (i32, i32)) {
         if moved != (0, 0) && self.raw_mouse(Mouse { x: moved.0, y: moved.1, ..Mouse::default() }, MAC_MOUSE) {
             *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = self.pointer.clamp((x, y));
+            self.hover_moved();
         } else {
             self.move_cursor(x, y);
         }
@@ -51,9 +52,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 滚轮：先给原始输入（RI_MOUSE_WHEEL，转了多少放 usButtonData），再照常
-    pub(super) fn mouse_wheeled(&self, delta: i32) {
-        if !self.raw_mouse(Mouse { buttons: 0x400, data: delta as u16, ..Mouse::default() }, MAC_MOUSE) {
-            self.wheel(delta);
+    pub(super) fn mouse_wheeled(&self, delta: i32, across: bool) {
+        use base_nt::input::{WM_MOUSEHWHEEL, WM_MOUSEWHEEL};
+        let (buttons, message) = if across { (0x800, WM_MOUSEHWHEEL) } else { (0x400, WM_MOUSEWHEEL) };
+        if !self.raw_mouse(Mouse { buttons, data: delta as u16, ..Mouse::default() }, MAC_MOUSE) {
+            self.wheel(delta, message);
         }
     }
 

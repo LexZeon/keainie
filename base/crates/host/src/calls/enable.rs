@@ -20,12 +20,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 键盘焦点正好在它上面的拿掉（WM_KILLFOCUS，焦点在它的子窗口上的不动，`enable_top_off`），再发 WM_ENABLE(FALSE)。
     /// 打开：真变了才去掉 WS_DISABLED、发 WM_ENABLE(TRUE)。子窗口自己的样式不变（`enable_top_child`）。窗口不在答 0、错误码 1400
     pub(super) fn enable_window(&self, a: &Arguments) -> Status {
-        use base_nt::window::WS_DISABLED;
-        let enable = a.get(1) as u32 != 0;
         let Some(full) = self.windows.full(a.get(0)) else {
             self.set_last_error(1400);
             return Status(0);
         };
+        self.enable(full, a.get(1) as u32 != 0)
+    }
+
+    /// 窗口 `full` 能不能用：见 [`Self::enable_window`]
+    pub(super) fn enable(&self, full: u32, enable: bool) -> Status {
+        use base_nt::window::WS_DISABLED;
         let Some((was_disabled, thread)) =
             self.windows.with(u64::from(full), |w| (w.style & WS_DISABLED != 0, w.thread))
         else {
@@ -42,7 +46,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             if !was_disabled {
                 self.windows.with(u64::from(full), |w| w.style |= WS_DISABLED);
-                if thread == Self::thread_id() && self.input.of(thread).focus == full {
+                // 拿走焦点以前也问 WH_CBT（`Window/cbt_dialog`：建对话框先禁用主人）
+                if thread == Self::thread_id() && self.input.of(thread).focus == full && self.cbt_focus(0) {
                     self.change_focus(0);
                 }
                 let _ = self.send(full, WM_ENABLE, 0, 0);
@@ -54,7 +59,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `NtUserWindowFromPoint(x, y)`（文档「WindowFromPoint」）：那一点上的窗口（[`base_nt::window::Windows::window_at`]：
     /// 禁用的子窗口落在父窗口上，禁用的顶层窗口照样答）；没有答 0
     pub(super) fn window_from_point(&self, a: &Arguments) -> Status {
-        Status(self.windows.window_at(a.get(0) as u32 as i32, a.get(1) as u32 as i32).unwrap_or(0))
+        Status(self.window_under(a.get(0) as u32 as i32, a.get(1) as u32 as i32).unwrap_or(0))
     }
 
     /// 鼠标消息能不能给 `hwnd`：它的顶层窗口禁用了的不给（真 Windows 的 `Window/enable_click_top`：点禁用的顶层窗口什么也不发、前台不换）

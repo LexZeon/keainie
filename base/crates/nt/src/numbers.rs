@@ -43,10 +43,11 @@ pub fn entry(id: u32) -> [u8; ENTRY] {
 }
 
 /// 从摆好的 ntdll.dll 里读出整张表。`Nt` 开头但不是入口的（比如 `NtGetTickCount`，自己读共享页就算完）不在表里。
+/// Wine 自己加的几个（`__wine_` 开头）入口的样子一样，也收进来（[`is_own_extra`]）。
 pub fn read(ntdll: &Image, laid_out: &[u8]) -> Result<BTreeMap<u32, String>, Error> {
     let mut table = BTreeMap::new();
     for name in ntdll.export_names(laid_out)? {
-        if !name.starts_with("Nt") {
+        if !name.starts_with("Nt") && !is_own_extra(&name) {
             continue;
         }
         let Some(Export::Rva(rva)) = ntdll.export(laid_out, &name)? else { continue };
@@ -57,6 +58,11 @@ pub fn read(ntdll: &Image, laid_out: &[u8]) -> Result<BTreeMap<u32, String>, Err
         }
     }
     Ok(table)
+}
+
+/// 是不是 Wine 在 Windows 的系统调用以外自己加的（比如存程序在任务栏上的名字的那两个）
+pub fn is_own_extra(name: &str) -> bool {
+    name.starts_with("__wine_")
 }
 
 /// 从文件读一个 dll 的系统调用编号，不装进内存：照第一次映射到首选地址的样子摆好再读（入口里没有要改的地址）。

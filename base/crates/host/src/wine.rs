@@ -73,6 +73,8 @@ pub const MESSAGE_CALL_SPY_GET_MSG_NAME: u32 = 0x3002;
 /// `NtUserCallTwoParam` 的 AdjustWindowRect：第一个参数是 RECT 的地址（客户区进、窗口矩形出），第二个指着
 /// `struct adjust_window_rect_params`（0 样式、4 扩展样式、8 有没有菜单、0xc DPI，各 4 字节），答 BOOL
 pub const TWO_PARAM_ADJUST_WINDOW_RECT: u32 = 7;
+/// `NtUserCallTwoParam(SM_ 的号, DPI, 3)`：GetSystemMetricsForDpi，答的是值本身
+pub const TWO_PARAM_GET_SYSTEM_METRICS_FOR_DPI: u32 = 3;
 /// `NtUserCallTwoParam(显示器, MONITORINFO 在哪, 2)`：GetMonitorInfo（ADR 0280）
 pub const TWO_PARAM_GET_MONITOR_INFO: u32 = 2;
 /// `NtUserCallTwoParam(RECT 在哪, MONITOR_DEFAULTTO*, 4)`：MonitorFromRect，user32 的 MonitorFromPoint 也走它（1×1 的矩形，ADR 0280）
@@ -315,6 +317,8 @@ pub fn pack_create_struct(cs: &base_nt::window::CreateStruct, title: Option<&[u1
 /// `NtUserMessageCall` 的第 6 个参数：DefWindowProc（`include/ntuser.h` 的 `NtUserDefWindowProc`）。
 /// 7 个参数：窗口、消息号、wParam、lParam、结果放哪、种类、是不是 A 版的；答 LRESULT
 pub const MESSAGE_CALL_DEF_WINDOW_PROC: u32 = 0x029e;
+/// 滚动条控件的窗口过程（`SCROLLBAR` 类，Wine 的 ntuser.h 叫 NtUserScrollBarWndProc）
+pub const MESSAGE_CALL_SCROLL_BAR: u32 = 0x029a;
 /// 弹出菜单窗口的窗口过程（`#32768` 类，借来的 user32 的 `PopupMenuWndProcW` 转过来；Wine 的 ntuser.h 叫 NtUserPopupMenuWndProc）
 pub const MESSAGE_CALL_POPUP_MENU: u32 = 0x029c;
 /// `NtUserMessageCall` 的第 6 个参数：取派发参数（`include/ntuser.h` 的 `NtUserGetDispatchParams`，Wine 自己加的种类）。
@@ -345,6 +349,30 @@ pub fn send_async_params(callback: u64, hwnd: u32, message: u32, data: u64, resu
     block
 }
 
+/// `NtUserSetClipboardData(格式, 句柄, 参数)`：user32 先把句柄里的东西摊成一段字节，参数是 `struct set_clipboard_params`：
+/// 0 字节在哪、8 多长、0x10 只是登记句柄（内容是刚从 [`GET_CLIPBOARD_SIZE`] 拿的，BOOL）、0x14 是哪一份的（那时给的号）。答 NTSTATUS
+pub const SET_CLIPBOARD_SIZE: usize = 0x18;
+/// `NtUserGetClipboardData(格式, 参数)`：答句柄。还没有句柄的答 0，把字节放进参数里，user32 照它建一个、再登记：
+/// `struct get_clipboard_params`：0 放在哪、8 那里多大（改成实际多长）、0x10 放不下时要多大（放下了是全 1）、0x18 是哪一份的（号）、
+/// 0x1c 只要字节（BOOL：不答句柄，答放的地方）
+pub const GET_CLIPBOARD_SIZE: usize = 0x20;
+/// 用户态回调：user32 照格式放掉一个剪贴板的句柄（`NtUserFreeCachedClipboardData`），参数是 0 格式、8 句柄
+pub const CALLBACK_FREE_CACHED_CLIPBOARD_DATA: u32 = 10;
+pub fn free_cached_clipboard_data(format: u32, handle: u64) -> [u8; 16] {
+    let mut block = [0; 16];
+    block[0..4].copy_from_slice(&format.to_le_bytes());
+    block[8..16].copy_from_slice(&handle.to_le_bytes());
+    block
+}
+/// 用户态回调：user32 把剪贴板上的一种换成另一种（`NtUserRenderSynthesizedFormat`），参数是 0 要哪种、4 从哪种；它自己取、自己放回来
+pub const CALLBACK_RENDER_SYNTHESIZED_FORMAT: u32 = 18;
+pub fn render_synthesized_format(format: u32, from: u32) -> [u8; 8] {
+    let mut block = [0; 8];
+    block[0..4].copy_from_slice(&format.to_le_bytes());
+    block[4..8].copy_from_slice(&from.to_le_bytes());
+    block
+}
+
 /// `NtUserCallHwnd(窗口, 子号)` 的子号（`include/ntuser.h` 的 `NtUserCallHwnd_*`，0 起）
 /// GetDialogInfo：user32 的 GetWindowLongPtrW、SetWindowLongPtrW 碰第 8 字节（DWLP_DLGPROC）时先问是不是对话框（ADR 0280）
 /// 窗口要没了或者藏起来了，激活别的（NtUserCallHwnd_ActivateOtherWindow，ADR 0286）
@@ -352,6 +380,11 @@ pub const CALL_HWND_ACTIVATE_OTHER_WINDOW: u32 = 0;
 pub const CALL_HWND_GET_DIALOG_INFO: u32 = 1;
 /// 文档「GetDpiForWindow」（ADR 0277）
 pub const CALL_HWND_GET_DPI_FOR_WINDOW: u32 = 2;
+/// 答最后激活的弹出窗口（GetLastActivePopup）
+pub const CALL_HWND_GET_LAST_ACTIVE_POPUP: u32 = 3;
+/// MDI 客户区窗口的信息（NtUserCallHwnd_GetMDIClientInfo）
+pub const CALL_HWND_GET_MDI_CLIENT_INFO: u32 = 4;
+pub const CALL_HWND_GET_WINDOW_TEXT_LENGTH: u32 = 9;
 pub const CALL_HWND_GET_PARENT: u32 = 5;
 pub const CALL_HWND_GET_WINDOW_DPI_AWARENESS_CONTEXT: u32 = 6;
 /// 文档「IsWindow」：窗口在不在（ADR 0275 以前没做，一直答 0）
@@ -383,11 +416,20 @@ pub const CALL_HWND_PARAM_GET_SCROLL_INFO: u32 = 7;
 pub const CALL_HWND_PARAM_MAP_WINDOW_POINTS: u32 = 20;
 /// 对话框的信息（NtUserCallHwndParam_SetDialogInfo，ADR 0286）
 pub const CALL_HWND_PARAM_SET_DIALOG_INFO: u32 = 24;
+/// MDI 客户区窗口的信息（NtUserCallHwndParam_SetMDIClientInfo）
+pub const CALL_HWND_PARAM_SET_MDI_CLIENT_INFO: u32 = 25;
 /// 自带控件放自己东西的那几个字节（NtUserCallHwndParam_GetPrivateData、SetPrivateData，ADR 0286）：
 /// 参数指着 `{ UINT 位置; UINT 几个字节; LONG64 新值 }`
 pub const CALL_HWND_PARAM_GET_PRIVATE_DATA: u32 = 30;
 pub const CALL_HWND_PARAM_SET_PRIVATE_DATA: u32 = 31;
 /// 参数是位置，答那一格（GetWindowLongA、W 读 4 个字节，GetWindowLongPtrA、W 读 8 个，ADR 0280）
+pub const CALL_HWND_PARAM_GET_CLASS_LONG_A: u32 = 2;
+pub const CALL_HWND_PARAM_GET_CLASS_LONG_W: u32 = 3;
+pub const CALL_HWND_PARAM_GET_CLASS_LONG_PTR_A: u32 = 4;
+pub const CALL_HWND_PARAM_GET_CLASS_LONG_PTR_W: u32 = 5;
+pub const CALL_HWND_PARAM_GET_CLASS_WORD: u32 = 6;
+pub const CALL_HWND_PARAM_GET_WINDOW_INFO: u32 = 8;
+pub const CALL_HWND_PARAM_GET_WINDOW_WORD: u32 = 18;
 pub const CALL_HWND_PARAM_GET_WINDOW_LONG_A: u32 = 9;
 pub const CALL_HWND_PARAM_GET_WINDOW_LONG_W: u32 = 10;
 pub const CALL_HWND_PARAM_GET_WINDOW_LONG_PTR_A: u32 = 11;

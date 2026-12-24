@@ -236,6 +236,10 @@ pub struct Queue {
     /// 这条线程最近一次取消息（PeekMessage、GetMessage、MsgWaitForMultipleObjectsEx）的时刻，100 纳秒为单位：
     /// 文档「IsHungAppWindow」5 秒没取过消息的算没响应（[`crate::session`]）
     seen: u64,
+    /// 这条线程的插入符（[`crate::caret`]）
+    pub caret: crate::caret::Carets,
+    /// 这条线程盯着的鼠标（TrackMouseEvent，[`crate::hover`]）
+    pub hover: crate::hover::Hover,
 }
 
 impl Queue {
@@ -424,9 +428,14 @@ impl Queue {
         self.timers.len() != before
     }
 
-    /// 下一个计时器到点的时刻（GetMessage 最多等到这时候），没有计时器答 None
+    /// 下一个计时器到点的时刻（GetMessage 最多等到这时候），插入符该闪、鼠标停够了的也算（[`Queue::chores_due`]）；都没有答 None
     pub fn next_due(&self) -> Option<u64> {
-        self.timers.iter().map(|t| t.due).min()
+        self.timers.iter().map(|t| t.due).chain(self.chores_due()).min()
+    }
+
+    /// 底座自己的事（插入符闪、鼠标停够了没有）最早什么时候要做；程序看不见，取消息、等消息时顺手做
+    pub fn chores_due(&self) -> Option<u64> {
+        self.caret.due().into_iter().chain(self.hover.due()).min()
     }
 
     /// 照过滤条件取一条；`remove` 是 PM_REMOVE。先投递的、再输入的，都没有才是 WM_QUIT。没有可取的答 None。
@@ -535,6 +544,8 @@ impl Queue {
         self.input.retain(|(m, _)| m.hwnd != hwnd);
         self.timers.retain(|t| t.hwnd != hwnd);
         self.paint.retain(|&h| h != hwnd);
+        self.caret.forget_window(hwnd);
+        self.hover.forget_window(hwnd);
         lost
     }
 }
@@ -629,6 +640,21 @@ mod tests {
         assert!(q.has_due(Some(&Filter { kinds: QS_PAINT, ..any })));
         q.take(any, true);
         assert_eq!(q.pop_event(Some(&any)), Some(show));
+    }
+
+    /// 插入符该闪、鼠标停够了也叫醒 GetMessage；窗口没了都不算了
+    #[test]
+    fn chores_wake_the_wait() {
+        let mut q = Queue::default();
+        assert_eq!((q.next_due(), q.chores_due()), (None, None));
+        q.set_timer(W, 1, 100, 0);
+        q.caret.create(W, 1, 1, crate::caret::Look::Solid);
+        q.caret.show(None, 0, 50).unwrap();
+        assert_eq!(q.next_due(), Some(500_000));
+        q.hover.start(W, crate::hover::TME_HOVER, 20, Some((W, true)), (0, 0), 0);
+        assert_eq!((q.next_due(), q.chores_due()), (Some(200_000), Some(200_000)));
+        q.forget_window(W);
+        assert_eq!(q.next_due(), None);
     }
 
     #[test]

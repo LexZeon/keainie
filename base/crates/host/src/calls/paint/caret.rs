@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 插入符（`NtUserCreateCaret` 这几个，规矩在 [`base_nt::caret`]）：画在窗口的画面上，画一遍、擦一遍都是把那块反色（真 Windows 2025 的
+//! `Window/mo_caret_paint`）。闪是取消息、等消息时顺手做的（[`Calls::chores`]），程序一直不取消息就不闪，和 Windows 看着一样。
+//! 参数的摆法照 Wine 的 ntuser.h（线索）。
+
+use super::*;
+use base_nt::caret::{Carets, Flip, Look};
+
+/// 文档「CreateCaret」：hBitmap 给 1 是灰的
+const GRAY: u64 = 1;
+/// 文档「GetSystemMetrics」的 SM_CXBORDER、SM_CYBORDER：宽、高给 0 的用窗口边框那么宽
+const SM_CXBORDER: i32 = 5;
+const SM_CYBORDER: i32 = 6;
+
+impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    /// 这条线程的插入符
+    fn with_caret<R>(&self, f: impl FnOnce(&mut Carets) -> R) -> R {
+        let mut queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
+        f(&mut queues.entry(Self::thread_id()).or_default().caret)
+    }
+
+    /// 把窗口客户区的一块翻一遍；窗口看不见的不画
+    pub(in crate::calls) fn flip_caret(&self, flip: &Flip) {
+        if !self.visible(u64::from(flip.window)) {
+            return;
+        }
+        let Some(hdc) = self.new_dc(flip.window, false, None, false) else { return };
+        if let Some(dc) = self.find_dc(u64::from(hdc)) {
+            let (width, whole) = (flip.rect.width(), flip.rect);
+            // 裁掉的那几行、几列还要对得上位图：先看窗口坐标到画面坐标差多少
+            if let Some((_, (dx, dy), _)) = self.pixels_of(&dc) {
+                self.paint_on(&dc, whole, |surface, r| match &flip.look {
+                    Look::Solid => {
+                        surface.blt(r, &[], 0, 0x55);
+                    }
+                    look => {
+                        for y in r.top..r.bottom {
+                            for x in r.left..r.right {
+                                let (cx, cy) = (x - dx - whole.left, y - dy - whole.top);
+                                let mask = match look {
+                                    Look::Bitmap(pixels) => {
+                                        pixels.get((cy * width + cx) as usize).copied().unwrap_or(0) & 0xff_ffff
+                                    }
+                                    _ if (cx + cy) & 1 == 0 => 0xff_ffff,
+                                    _ => 0,
+                                };
+                                if let Some(p) = surface.pixels.get_mut((y * surface.width + x) as usize) {
+                                    *p ^= mask;
+                                }
+                            }
+                        }
+                        surface.touch(r);
+                    }
+                });
+            }
+        }
+        self.free_dc(u64::from(hdc));
+    }
+
+    fn flip_all(&self, flips: impl IntoIterator<Item = Flip>) {
+        for flip in flips {
+            self.flip_caret(&flip);
+        }
+    }
+
+    /// `NtUserCreateCaret(窗口, 位图, 宽, 高)`（文档「CreateCaret」）：这条线程原来的毁掉，新的藏着。给了位图的照位图的大小。
+    /// 窗口不在、不是这条线程的答 0（前一种错误码 1400）
+    pub(in crate::calls) fn create_caret(&self, a: &Arguments) -> Status {
+        let Some(full) = self.windows.full(a.get(0)) else {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+            return Status(0);
+        };
+        if self.windows.with(a.get(0), |w| w.thread) != Some(Self::thread_id()) {
+            self.set_last_error(base_nt::caret::ERROR_ACCESS_DENIED);
+            return Status(0);
+        }
+        let (mut width, mut height) = (a.get(2) as u32 as i32, a.get(3) as u32 as i32);
+        let mut look = if a.get(1) == GRAY { Look::Gray } else { Look::Solid };
+        if a.get(1) > GRAY {
+            let Some((target, whole)) = self.bitmap_target(a.get(1) as u32) else { return Status(0) };
+            let pixels = self.pixels_in(target, whole);
+            (width, height) = (whole.width(), whole.height());
+            look = Look::Bitmap(std::sync::Arc::new(pixels));
+        }
+        let border = |given: i32, index| if given == 0 { self.metric(index) } else { given };
+        let (width, height) = (border(width, SM_CXBORDER), border(height, SM_CYBORDER));
+        let old = self.with_caret(|c| c.create(full, width, height, look));
+        self.flip_all(old);
+        Status(1)
+    }
+
+    fn metric(&self, index: i32) -> i32 {
+        base_nt::metrics::system_metric(index, self.screen.get_or_init(crate::display::screen))
+    }
+
+    /// `NtUserDestroyCaret()`（文档「DestroyCaret」）：没有的答 0、错误码 5
+    pub(in crate::calls) fn destroy_caret(&self, _: &Arguments) -> Status {
+        match self.with_caret(Carets::destroy) {
+            Ok(old) => {
+                self.flip_all(old);
+                Status(1)
+            }
+            Err(code) => {
+                self.set_last_error(code);
+                Status(0)
+            }
+        }
+    }
+
+    /// ShowCaret、HideCaret 给的窗口：0 是不管哪个；不在的错误码 1400
+    fn caret_window(&self, hwnd: u64) -> Result<Option<u32>, ()> {
+        if hwnd == 0 {
+            return Ok(None);
+        }
+        let full = self.windows.full(hwnd);
+        if full.is_none() {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+        }
+        full.map(Some).ok_or(())
+    }
+
+    fn caret_answer(&self, answer: Result<Option<Flip>, Option<u32>>) -> Status {
+        match answer {
+            Ok(flip) => {
+                self.flip_all(flip);
+                Status(1)
+            }
+            Err(code) => {
+                if let Some(code) = code {
+                    self.set_last_error(code);
+                }
+                Status(0)
+            }
+        }
+    }
+
+    /// `NtUserShowCaret(窗口)`（文档「ShowCaret」）
+    pub(in crate::calls) fn show_caret(&self, a: &Arguments) -> Status {
+        let Ok(window) = self.caret_window(a.get(0)) else { return Status(0) };
+        self.caret_answer(self.with_caret(|c| c.show(window, counter(), Self::blink_time())))
+    }
+
+    /// `NtUserHideCaret(窗口)`（文档「HideCaret」）
+    pub(in crate::calls) fn hide_caret(&self, a: &Arguments) -> Status {
+        let Ok(window) = self.caret_window(a.get(0)) else { return Status(0) };
+        self.caret_answer(self.with_caret(|c| c.hide(window)))
+    }
+
+    /// `NtUserSetCaretPos(x, y)`（文档「SetCaretPos」）：没有插入符答 0、错误码 5
+    pub(in crate::calls) fn set_caret_pos(&self, a: &Arguments) -> Status {
+        let (x, y) = (a.get(0) as u32 as i32, a.get(1) as u32 as i32);
+        match self.with_caret(|c| c.place(x, y, counter(), Self::blink_time())) {
+            Ok(flips) => {
+                self.flip_all(flips.into_iter().flatten());
+                Status(1)
+            }
+            Err(code) => {
+                self.set_last_error(code);
+                Status(0)
+            }
+        }
+    }
+
+    /// `NtUserGetCaretPos(POINT *)`（文档「GetCaretPos」）：没有插入符也答上次的位置
+    pub(in crate::calls) fn get_caret_pos(&self, a: &Arguments) -> Status {
+        let (x, y) = self.with_caret(|c| c.pos());
+        let mut b = [0u8; 8];
+        b[..4].copy_from_slice(&x.to_le_bytes());
+        b[4..].copy_from_slice(&y.to_le_bytes());
+        Status(u32::from(self.memory.write(a.get(0), &b)))
+    }
+
+    /// BeginPaint 之前：这个窗口上的插入符先藏起来（文档「BeginPaint」）
+    pub(super) fn caret_begin_paint(&self, hwnd: u32) {
+        let flip = self.with_caret(|c| c.begin_paint(hwnd));
+        self.flip_all(flip);
+    }
+
+    /// EndPaint 之后放回来（文档「EndPaint」）
+    pub(super) fn caret_end_paint(&self, hwnd: u64) {
+        let Some(full) = self.windows.full(hwnd) else { return };
+        let flip = self.with_caret(|c| c.end_paint(full, counter(), Self::blink_time()));
+        self.flip_all(flip);
+    }
+}

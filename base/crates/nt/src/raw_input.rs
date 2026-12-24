@@ -67,7 +67,7 @@ pub const WM_INPUT: u32 = 0x00FF;
 pub struct Mouse {
     /// usFlags：0 是相对移动（MOUSE_MOVE_RELATIVE）
     pub flags: u16,
-    /// usButtonFlags：RI_MOUSE_*（左键按下 0x1、松开 0x2，右键 0x4、0x8，中键 0x10、0x20，滚轮 0x400，横滚 0x800）
+    /// usButtonFlags：RI_MOUSE_*（左键按下 0x1、松开 0x2，右键 0x4、0x8，中键 0x10、0x20，侧键 0x40、0x80 和 0x100、0x200，滚轮 0x400，横滚 0x800）
     pub buttons: u16,
     /// usButtonData：滚轮转了多少
     pub data: u16,
@@ -84,10 +84,21 @@ impl Mouse {
         const MOVE: u32 = 0x0001;
         const WHEEL: u32 = 0x0800;
         const HWHEEL: u32 = 0x1000;
+        const XDOWN: u32 = 0x0080;
+        const XUP: u32 = 0x0100;
         let mut buttons = 0u16;
         for (bit, raw) in [(0x2, 0x1), (0x4, 0x2), (0x8, 0x4), (0x10, 0x8), (0x20, 0x10), (0x40, 0x20)] {
             if flags & bit != 0 {
                 buttons |= raw;
+            }
+        }
+        // 侧键：哪个在 mouseData 里（XBUTTON1、XBUTTON2），RI_MOUSE_BUTTON_4_DOWN 0x40、UP 0x80，BUTTON_5 0x100、0x200
+        for (which, down) in [(1, 0x40), (2, 0x100)] {
+            if data & which != 0 && flags & XDOWN != 0 {
+                buttons |= down;
+            }
+            if data & which != 0 && flags & XUP != 0 {
+                buttons |= down << 1;
             }
         }
         let mut wheel = 0;
@@ -108,6 +119,8 @@ impl Mouse {
             crate::input::Button::Left => 0x1,
             crate::input::Button::Right => 0x4,
             crate::input::Button::Middle => 0x10,
+            crate::input::Button::X1 => 0x40,
+            crate::input::Button::X2 => 0x100,
         };
         Mouse { buttons: if up { down << 1 } else { down }, ..Mouse::default() }
     }
@@ -324,6 +337,9 @@ mod tests {
         assert_eq!(Mouse::from_send_input(0x0010 | 0x0040, 0, 0, 0, 0).buttons, 0x8 | 0x20);
         assert_eq!(Mouse::button(crate::input::Button::Right, false).buttons, 0x4);
         assert_eq!(Mouse::button(crate::input::Button::Middle, true).buttons, 0x20);
+        assert_eq!(Mouse::button(crate::input::Button::X2, true).buttons, 0x200);
+        assert_eq!(Mouse::from_send_input(0x80, 0, 0, 1, 0).buttons, 0x40);
+        assert_eq!(Mouse::from_send_input(0x100, 0, 0, 2, 0).buttons, 0x200);
     }
 
     /// 真 Windows 2022、2025 的 `Window/rawin_move`（问大小、头、整条）、`rawin_errors`

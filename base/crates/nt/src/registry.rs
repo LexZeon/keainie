@@ -30,7 +30,7 @@ pub const KEY_WRITE: u32 = READ_CONTROL | KEY_SET_VALUE | KEY_CREATE_SUB_KEY;
 pub const KEY_ALL_ACCESS: u32 = 0xF_003F;
 const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
 /// 要 64 位、32 位哪一边的两位（文档「Accessing an Alternate Registry View」）：只管 Wow6432Node 怎么走，不是句柄的权限
-const KEY_WOW64_VIEWS: u32 = 0x300;
+pub(crate) const KEY_WOW64_VIEWS: u32 = 0x300;
 
 /// 文档「ZwCreateKey」的 CreateOptions、「ZwOpenKeyEx」的 OpenOptions
 pub const REG_OPTION_VOLATILE: u32 = 1;
@@ -621,6 +621,19 @@ impl Key {
         last && same_name(&self.path(), &wide(FONTS_KEY))
     }
 
+    /// 是不是借来的 dwrite 读的那张换名单（[`REPLACEMENTS_KEY`]），在哪个用户下面都算
+    pub fn is_font_replacements(&self) -> bool {
+        let want = wide(REPLACEMENTS_KEY);
+        let last = want.rsplit(|&unit| unit == BACKSLASH).next().is_some_and(|l| same_name(l, &self.name()));
+        last && {
+            let path = self.path();
+            let users = wide(r"\REGISTRY\USER\");
+            path.len() > users.len() + want.len()
+                && same_name(&path[..users.len()], &users)
+                && same_name(&path[path.len() - want.len()..], &want)
+        }
+    }
+
     /// 从根起的整条路径：`\REGISTRY\USER\…`
     fn path(&self) -> Vec<u16> {
         let mut parts = vec![self.name()];
@@ -723,6 +736,10 @@ impl Key {
 /// 登记字体文件的键（文档「Font Installation and Deletion」）：值的名字是字体的全名，内容是文件名
 pub const FONTS_KEY: &str = r"\REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts";
 
+/// 借来的 dwrite 按它给系统字体集添家族（在当前用户下面）：值的名字是要添的家族，内容是 REG_MULTI_SZ，依次试的、真有的家族。
+/// 不是 Windows 的键，是和借来的那份 dll 的约定
+pub const REPLACEMENTS_KEY: &str = r"\SOFTWARE\Wine\Fonts\Replacements";
+
 /// 整个注册表：根是 `\Registry`。
 #[derive(Debug)]
 pub struct Registry {
@@ -760,6 +777,15 @@ impl Registry {
     /// 上几层没有（种子没接上）就不建
     pub fn create_fonts_key(&self) {
         let _ = self.create(None, &wide(FONTS_KEY), &[], 0, 0);
+    }
+
+    /// 也先摆一把空的换名单（[`Key::is_font_replacements`]），`user` 是这个用户的 SID。上面几层没有就一层层建
+    pub fn create_font_replacements_key(&self, user: &str) {
+        let mut path = format!("\\REGISTRY\\USER\\{user}");
+        for part in REPLACEMENTS_KEY.split('\\').skip(1) {
+            path = format!("{path}\\{part}");
+            let _ = self.create(None, &wide(&path), &[], 0, 0);
+        }
     }
 
     /// 名字拆成一段段，从哪把键找起：
@@ -888,6 +914,23 @@ mod tests {
 
     fn open(r: &Registry, start: Option<&Arc<Key>>, name: &str) -> Result<Arc<Key>, Status> {
         r.open(start, &wide(name), 0)
+    }
+
+    /// dwrite 的换名单：在哪个用户下面都认得，别处同名的不认；上面几层没有也建得出来
+    #[test]
+    fn the_font_replacements_key_is_known() {
+        let r = Registry::new(USER);
+        r.create_font_replacements_key(USER);
+        let user = open(&r, None, &format!("\\Registry\\User\\{USER}")).unwrap();
+        let key = open(&r, Some(&user), "Software\\Wine\\Fonts\\Replacements").unwrap();
+        assert!(key.is_font_replacements() && !key.is_fonts());
+        let software = open(&r, Some(&user), "Software").unwrap();
+        let (other, _) = r.create(Some(&software), &wide("Replacements"), &[], 0, 0).unwrap();
+        assert!(!other.is_font_replacements());
+        let (machine, _) = r.create(None, &wide("\\REGISTRY\\MACHINE\\SOFTWARE\\Wine"), &[], 0, 0).unwrap();
+        let (fonts, _) = r.create(Some(&machine), &wide("Fonts"), &[], 0, 0).unwrap();
+        let (elsewhere, _) = r.create(Some(&fonts), &wide("Replacements"), &[], 0, 0).unwrap();
+        assert!(!elsewhere.is_font_replacements());
     }
 
     /// probe.c 的 `q_registry` 一步步照做，答案是 tools/nt-answers/windows/*.tsv 里的

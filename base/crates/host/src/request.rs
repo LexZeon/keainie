@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 一次可能要等的读写（异步请求）怎么收尾：写 IO_STATUS_BLOCK、触发事件、排完成例程、往完成端口放包，几样一起。
+//!
+//! 依据：公开文档「NtReadFile」「NtDeviceIoControlFile」的参数说明、「Synchronous and Asynchronous I/O」「I/O Completion Ports」：
+//! - 当场答了错误的，什么都不碰（不写 IO_STATUS_BLOCK、不触发事件、不来包）；
+//! - 当场成了的，和后来才成的一样收尾，只是文件设了「成功了不要包」时不来包；
+//! - 没给事件的，等文件自己的句柄（文件对象在有请求挂着时不算触发，做完了算触发）；给了事件的只碰事件；
+//! - 完成例程排给提出请求的那条线程，它能被叫醒地等着时才跑，参数是程序给的值、IO_STATUS_BLOCK、0。
+//!
+//! 挂着的请求只拿着完成端口的关联，不拿着文件：最后一个句柄关了，文件照样关，挂着的都撤掉（[`crate::net`]、[`crate::pipes`]）。
+
+use crate::memory::ProgramMemory;
+use base_nt::apc::Apc;
+use base_nt::completion::Completion;
+use base_nt::thread::Thread;
+use base_nt::{Event, Status};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+/// 挂着几个。只剩一条线程、又要一直等时，有它们在就不算「没人能触发」
+static WAITING: AtomicUsize = AtomicUsize::new(0);
+
+pub fn any_waiting() -> bool {
+    WAITING.load(Ordering::Acquire) > 0
+}
+
+/// 一次请求做完以后要告诉谁
+#[derive(Debug)]
+pub struct Request {
+    /// IO_STATUS_BLOCK 在哪
+    pub iosb: u64,
+    pub event: Option<Arc<Event>>,
+    /// 完成例程，和要跑它的线程
+    pub apc: Option<(Arc<Thread>, u64)>,
+    /// 程序给的值（kernel32 给的是 OVERLAPPED 的地址）
+    pub value: u64,
+    pub completion: Arc<Completion>,
+    /// 文件对象自己触发了没有。当场答完的控制码不碰它（Net/handle：建好的套接字等不到），是空的
+    pub signal: Option<Arc<Event>>,
+    /// 提出它的线程（CancelIo 只撤自己的）
+    pub thread: u64,
+    /// 已经答过 PENDING 了
+    waiting: bool,
+}
+
+impl Request {
+    pub fn new(iosb: u64, value: u64, completion: Arc<Completion>, signal: Arc<Event>) -> Request {
+        Request { iosb, event: None, apc: None, value, completion, signal: Some(signal), thread: 0, waiting: false }
+    }
+
+    /// 要等：文件的句柄从现在起不算触发，答 PENDING
+    pub fn wait(&mut self) -> Status {
+        if !self.waiting {
+            self.waiting = true;
+            WAITING.fetch_add(1, Ordering::AcqRel);
+            if let (None, Some(signal)) = (&self.event, &self.signal) {
+                signal.reset();
+            }
+        }
+        Status::PENDING
+    }
+
+    /// 答过 PENDING 没有
+    pub fn is_waiting(&self) -> bool {
+        self.waiting
+    }
+
+    /// 做完了。答的就是这次系统调用该答的（还没答过 PENDING 的话）
+    pub fn finish(self, status: Status, information: u64) -> Status {
+        // 当场答错误（最高两位是 11）：什么都不碰
+        if !self.waiting && status.0 >> 30 == 3 {
+            return status;
+        }
+        let memory = ProgramMemory::new();
+        // 状态最后写：别的线程只看它就知道做完了没有（文档「HasOverlappedIoCompleted」）
+        memory.write(self.iosb + 8, &information.to_ne_bytes());
+        memory.write(self.iosb, &status.0.to_ne_bytes());
+        if let Some(event) = self.event.as_ref().or(self.signal.as_ref()) {
+            event.set();
+        }
+        match &self.apc {
+            Some((thread, function)) => {
+                thread.apcs().push(Apc { function: *function, arguments: [self.value, self.iosb, 0] });
+            }
+            None => self.completion.done(self.value, status, information, !self.waiting),
+        }
+        status
+    }
+}
+
+impl Drop for Request {
+    fn drop(&mut self) {
+        if self.waiting {
+            WAITING.fetch_sub(1, Ordering::AcqRel);
+            // 只剩一条线程在等的，重新判断还有没有人能触发
+            base_nt::wait::changed();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base_nt::completion::{Packet, Port, FILE_SKIP_COMPLETION_PORT_ON_SUCCESS};
+
+    struct Setup {
+        iosb: Box<[u64; 2]>,
+        port: Arc<Port>,
+        completion: Arc<Completion>,
+        signal: Arc<Event>,
+        event: Arc<Event>,
+    }
+
+    fn setup() -> Setup {
+        let (port, completion) = (Arc::new(Port::default()), Arc::new(Completion::default()));
+        completion.associate(port.clone(), 7).unwrap();
+        Setup {
+            iosb: Box::new([0x55; 2]),
+            port,
+            completion,
+            signal: Arc::new(Event::new(false, true)),
+            event: Arc::new(Event::default()),
+        }
+    }
+
+    impl Setup {
+        fn request(&self) -> Request {
+            let at = self.iosb.as_ptr() as u64;
+            let mut request = Request::new(at, 0x99, self.completion.clone(), self.signal.clone());
+            request.event = Some(self.event.clone());
+            request
+        }
+    }
+
+    #[test]
+    fn an_immediate_error_touches_nothing() {
+        let s = setup();
+        assert_eq!(s.request().finish(Status::ACCESS_DENIED, 3), Status::ACCESS_DENIED);
+        assert_eq!((*s.iosb, s.event.is_set(), s.port.is_empty()), ([0x55; 2], false, true));
+    }
+
+    #[test]
+    fn success_tells_everyone_and_can_skip_the_packet() {
+        let s = setup();
+        assert_eq!(s.request().finish(Status::SUCCESS, 3), Status::SUCCESS);
+        assert_eq!((s.iosb[0] as u32, s.iosb[1], s.event.is_set()), (0, 3, true));
+        assert_eq!(s.port.take(9), [Packet { key: 7, value: 0x99, status: Status::SUCCESS, information: 3 }]);
+        s.completion.set_flags(FILE_SKIP_COMPLETION_PORT_ON_SUCCESS);
+        s.request().finish(Status::SUCCESS, 3);
+        assert!(s.port.is_empty());
+    }
+
+    /// 等过的：文件自己不算触发了，做完才算；错误也写、也来包，不管「成功了不要包」
+    #[test]
+    fn a_waiting_request_tells_even_its_errors() {
+        let s = setup();
+        s.completion.set_flags(FILE_SKIP_COMPLETION_PORT_ON_SUCCESS);
+        let mut request = s.request();
+        assert_eq!(request.wait(), Status::PENDING);
+        assert!(s.signal.is_set() && any_waiting(), "给了事件的不碰文件自己");
+        request.finish(Status::PIPE_BROKEN, 0);
+        assert_eq!((s.iosb[0] as u32, s.iosb[1]), (Status::PIPE_BROKEN.0, 0));
+        assert!(s.event.is_set());
+        assert_eq!(s.port.take(9).len(), 1);
+        let mut request = s.request();
+        request.event = None;
+        request.wait();
+        assert!(!s.signal.is_set(), "没给事件的等文件自己");
+        request.finish(Status::SUCCESS, 0);
+        assert!(s.signal.is_set());
+    }
+}

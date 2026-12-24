@@ -26,6 +26,8 @@ pub struct MacFile {
     regular: bool,
     /// 命名管道建实例的那一端：实例跟着它走（ADR 0173）
     pipe: Option<crate::pipes::End>,
+    /// 套接字（`\Device\Afd`）：收发都归它
+    socket: Option<std::sync::Arc<crate::net::Socket>>,
     /// 命名管道的两头：建管道时两个配额之和（第 5 类的分配量）。别的管道、套接字是 None
     quota: Option<u64>,
     /// 盘的根：列的时候没有 `.`、`..`（根上的 `..` 在 Mac 上是环境外面的文件夹）
@@ -48,6 +50,8 @@ pub struct MacFile {
     /// 记在打开上，只有它自己再设才换掉：别的打开取消、再设普通删除，它关了照样马上删（第五十三批 /dispose2_cancel_reset 的 afterA；
     /// 推翻了 ADR 0249「后来」照 Codex T-290 记在文件上的做法）
     posix: std::sync::atomic::AtomicBool,
+    /// 盯着这个文件夹（NtNotifyChangeDirectoryFile 头一回要时起，[`crate::watch`]）；这个打开关了就停
+    watch: std::sync::OnceLock<crate::watch::Watch>,
 }
 
 /// 这个进程每个文件（设备号、inode）上开着的共享方式（ADR 0245），规矩见 [`base_nt::share`]；
@@ -322,6 +326,10 @@ impl Drop for MacFile {
     /// 打开时带 FILE_DELETE_ON_CLOSE 的（ADR 0168）：关的时候设成删除，别的打开还在就等它们，中间按名字找的答 C0000056
     /// （NtCreateFile/share_all_delete_on_close 的 held）
     fn drop(&mut self) {
+        // 套接字先收尾（挂着的都撤掉），fd 才能关
+        if let Some(socket) = &self.socket {
+            socket.close();
+        }
         if let Some(id) = self.id {
             // 最后一个句柄关了：这个文件对象的锁都放掉（NtLockFile/other_handle_after_owner_closed）。Mac 上的 OFD 锁跟着 fd 关掉放
             if LOCKED_FILES.load(std::sync::atomic::Ordering::Acquire) != 0 {
@@ -331,6 +339,7 @@ impl Drop for MacFile {
                     forget_if_empty(&mut all, id, true);
                 }
             }
+            let mut waiting = false;
             let mut open = open_files();
             if let Some(opens) = open.get_mut(&id) {
                 opens.count -= 1;
@@ -349,6 +358,7 @@ impl Drop for MacFile {
                         GONE.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                         link.gone = true;
                     }
+                    waiting = self.remove.is_some() && !link.gone;
                 }
                 if opens.count == 0 {
                     for link in opens.links.iter_mut() {
@@ -356,6 +366,10 @@ impl Drop for MacFile {
                     }
                     open.remove(&id);
                 }
+            }
+            drop(open);
+            if waiting && !self.regular {
+                crate::watch::doomed(id);
             }
         } else if let Some(opened_as) = &self.remove {
             let path = self.mac_path().unwrap_or_else(|_| opened_as.clone());
@@ -393,26 +407,58 @@ pub(crate) fn wrap_pipe_end(
     wrap_with(fd, keeps_position, None, Some(quota), Some(end), false, None)
 }
 
-/// 开子进程时交过去要的（ADR 0211「后来」）：fd，和子进程重新包成文件时要的三项（系统记不记位置、是不是盘的根、管道的配额）。
+/// 开子进程时交过去要的（ADR 0211「后来」）：fd，和子进程重新包成文件时要的四项（系统记不记位置、是不是盘的根、管道的配额、
+/// 命名管道的名字）。
 /// fd 交过去是同一个打开的文件（同一个当前位置、同样的追加），和 Windows 继承的句柄指着同一个文件对象一样。
 ///
 /// 「系统记位置」也就是同步打开的（带了 FILE_SYNCHRONOUS_IO_*）：管道、控制台的 kind 里不记这个，看打开方式。
 /// 以前只看磁盘文件，同步打开的管道到了子进程成了异步的，读的时候没数据就答 PENDING，kernelbase 当读到末尾
 /// （`cmd /c "echo zz| sort"` 几个一起跑时 120 遍错 15 遍，v5-22 管道先挂读以后才有）
-pub fn to_inherit(file: &File<MacFile>) -> (BorrowedFd<'_>, bool, bool, Option<u64>) {
+pub fn to_inherit(file: &File<MacFile>) -> (BorrowedFd<'_>, Passed) {
     use base_nt::file::{FILE_SYNCHRONOUS_IO_ALERT, FILE_SYNCHRONOUS_IO_NONALERT};
     let keeps_position = matches!(file.kind(), Kind::Disk { keeps_position: true })
         || file.mode() & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT) != 0;
     let mac = file.storage();
-    (mac.fd.as_fd(), keeps_position, mac.root, mac.quota)
+    // 交过去的是不带开头那个反斜杠的
+    let pipe = mac.pipe.as_ref().map(|end| end.name().get(1..).unwrap_or_default().to_vec());
+    (
+        mac.fd.as_fd(),
+        Passed {
+            keeps_position,
+            root: mac.root,
+            quota: mac.quota,
+            pipe,
+            socket: mac.socket.as_ref().and_then(|socket| socket.carried()),
+        },
+    )
+}
+
+/// 文件交给别的进程时，fd 以外要说的
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Passed {
+    /// 系统替程序记当前位置（打开时带了 FILE_SYNCHRONOUS_IO_*）
+    pub keeps_position: bool,
+    /// 是盘的根
+    pub root: bool,
+    /// 命名管道的两头：两个配额之和
+    pub quota: Option<u64>,
+    /// 命名管道的一头：管道的名字（不带开头的反斜杠；没有名字的是空的）。程序靠它在子进程里认出继承来的是哪条管道
+    pub pipe: Option<Vec<u16>>,
+    /// 是套接字：那边照它接着用
+    pub socket: Option<crate::net::Carried>,
 }
 
 /// 子进程这边：把父进程交过来的 fd 重新包成文件（ADR 0211「后来」）。关上时删掉、命名管道的实例留在父进程那边：
 /// 子进程关了不删，父进程最后关了才删（没问过）。
 /// 同步打开的照样同步（只交过来「同步」这一位，提醒的和不提醒的不分，底座还不管提醒）
-pub fn wrap_inherited(fd: OwnedFd, inherited: &crate::child::Inherited) -> io::Result<File<MacFile>> {
-    let file = wrap_with(fd, inherited.keeps_position, None, inherited.quota, None, inherited.root, None)?;
-    let mode = if inherited.keeps_position { base_nt::file::FILE_SYNCHRONOUS_IO_NONALERT } else { 0 };
+pub fn wrap_inherited(fd: OwnedFd, passed: Passed) -> io::Result<File<MacFile>> {
+    if let Some(carried) = passed.socket {
+        let socket = crate::net::Socket::arrived(fd.as_raw_fd(), carried);
+        return wrap_socket(fd, socket);
+    }
+    let end = passed.pipe.map(|name| crate::pipes::End::Inherited(name.as_slice().into()));
+    let file = wrap_with(fd, passed.keeps_position, None, passed.quota, end, passed.root, None)?;
+    let mode = if passed.keeps_position { base_nt::file::FILE_SYNCHRONOUS_IO_NONALERT } else { 0 };
     Ok(file.with_mode(mode))
 }
 
@@ -534,6 +580,7 @@ fn wrap_with(
             remove,
             regular,
             pipe,
+            socket: None,
             quota,
             root,
             guarded,
@@ -544,6 +591,7 @@ fn wrap_with(
             frozen: std::sync::Mutex::new([None; 4]),
             frozen_any: std::sync::atomic::AtomicBool::new(false),
             posix: std::sync::atomic::AtomicBool::new(false),
+            watch: std::sync::OnceLock::new(),
         },
         kind,
     ))
@@ -625,6 +673,11 @@ enum Guard {
 }
 
 impl Drives {
+    /// 有哪些盘符（大写），从 A 往后
+    pub fn letters(&self) -> Vec<u8> {
+        self.table().folders.keys().copied().collect()
+    }
+
     /// Mac 上的 `mac` 在 Windows 这边叫什么，不带盘符、从 `\` 起（第 9 类 FileNameInformation，ADR 0254）：
     /// 挑包含它的最深的那个盘或挂上的文件夹。盘的文件夹和 `F_GETPATH` 给的可能一个经过符号链接（/tmp、/var），两种写法都比。
     /// 不在任何盘上的 None
@@ -1017,6 +1070,23 @@ pub fn open_nul(how: base_nt::file::Open) -> Result<File<MacFile>, Status> {
     wrap(file.into(), how.keeps_position).map_err(mac_error)
 }
 
+/// 打开 `\Device\Afd`：还没建套接字，先占一个 fd（[`crate::net::placeholder`]）
+pub fn open_socket() -> Result<File<MacFile>, Status> {
+    let fd = crate::net::placeholder()?;
+    let socket = crate::net::Socket::new(fd.as_raw_fd());
+    wrap_socket(fd, socket).map_err(mac_error)
+}
+
+/// 包一个套接字：类型和管道一样是 3（FILE_TYPE_PIPE，Net/handle）。读写不走普通的那条（[`MacFile::socket`]）
+pub fn wrap_socket(fd: OwnedFd, socket: std::sync::Arc<crate::net::Socket>) -> io::Result<File<MacFile>> {
+    let mut mac = wrap(fd, false)?.into_storage();
+    mac.socket = Some(socket);
+    let file = File::new(mac, Kind::Stream(Stream::Pipe));
+    // 还没收发过的套接字，等它的句柄等不到（Net/handle）
+    file.signal().reset();
+    Ok(file)
+}
+
 /// Mac 打不开：没权限是 C0000022，刚被删了是 C0000034，别的没问过
 fn mac_error(e: io::Error) -> Status {
     match e.kind() {
@@ -1348,6 +1418,22 @@ impl MacFile {
 
     /// 这个打开现在在 Mac 上叫什么：改过名的是改过以后的。只有一个名字的问 Mac（`man fcntl` 的 F_GETPATH，别处改的名也跟得上）；
     /// 几个名字的用经它开的那个名字（ADR 0254：F_GETPATH 答的是最近查过的名字），那个名字已经不指着这个文件了才问 Mac
+    /// 盯着这个文件夹的那一份，没有就起：条件（要哪几种、看不看子文件夹、最多攒多少字节）只认头一回给的
+    /// （文档「ReadDirectoryChangesW」；Window/watch_other_filter）。起不来答 None
+    pub(crate) fn watch(&self, filter: u32, subtree: bool, most: usize) -> Option<&crate::watch::Watch> {
+        if let Some(watch) = self.watch.get() {
+            return Some(watch);
+        }
+        let fresh = crate::watch::Watch::start(self.mac_path().ok()?, self.id?, filter, subtree, most)?;
+        // 两条线程同时头一回要：留先放进去的那个
+        Some(self.watch.get_or_init(|| fresh))
+    }
+
+    /// 已经在盯的那一份
+    pub(crate) fn watching(&self) -> Option<&crate::watch::Watch> {
+        self.watch.get()
+    }
+
     pub(crate) fn mac_path(&self) -> Result<std::path::PathBuf, Status> {
         let stat = self.stat()?;
         if self.id.is_none() || names(u32::from(stat.st_mode), u64::from(stat.st_nlink)) <= 1 {
@@ -1460,6 +1546,11 @@ impl MacFile {
         unsafe { libc::poll(&mut poll, 1, -1) };
     }
 
+    /// 是套接字的话
+    pub(crate) fn socket(&self) -> Option<&std::sync::Arc<crate::net::Socket>> {
+        self.socket.as_ref()
+    }
+
     pub(crate) fn raw(&self) -> RawFd {
         self.fd.as_raw_fd()
     }
@@ -1489,6 +1580,11 @@ impl MacFile {
         }
     }
 
+    /// 命名管道的一头叫什么（[`crate::pipes::End::name`]）；不是命名管道的答 None
+    pub(crate) fn pipe_name(&self) -> Option<Vec<u16>> {
+        self.pipe.as_ref().map(crate::pipes::End::name)
+    }
+
     /// 断开命名管道（建实例的那一端，[`crate::pipes::Instance::disconnect`]）；别的答 None
     pub(crate) fn disconnect_pipe(&self) -> Option<Result<(), Status>> {
         self.instance().map(|instance| instance.disconnect(self.raw()))
@@ -1510,6 +1606,9 @@ impl MacFile {
 }
 
 impl Storage for MacFile {
+    fn is_drive_root(&self) -> bool {
+        self.root
+    }
     fn write_here(&self, data: u64, len: u32) -> Result<(), Status> {
         self.check_locks(|| self.position(), len, true)?;
         self.write_all(data, len, |from, part, _| unsafe { libc::write(self.raw(), from, part) })?;
@@ -1693,6 +1792,10 @@ impl Storage for MacFile {
         let mut open = open_files();
         if let Some(link) = open.get_mut(&id).and_then(|opens| opens.links.get_mut(self.link)) {
             set_doomed(link, how.delete);
+        }
+        drop(open);
+        if how.delete && !self.regular {
+            crate::watch::doomed(id);
         }
         self.posix.store(how.delete && how.posix, std::sync::atomic::Ordering::Release);
         Ok(())
@@ -1958,19 +2061,17 @@ mod tests {
     fn an_inherited_synchronous_pipe_stays_synchronous() {
         let (reader, _writer) = socket_pair().unwrap();
         let parent = wrap(reader, false).unwrap().with_mode(base_nt::file::FILE_SYNCHRONOUS_IO_NONALERT);
-        let (fd, keeps_position, root, quota) = to_inherit(&parent);
-        assert!(keeps_position);
-        let inherited = crate::child::Inherited { handle: 8, access: 1, protect: false, keeps_position, root, quota };
-        let child = wrap_inherited(fd.try_clone_to_owned().unwrap(), &inherited).unwrap();
+        let (fd, passed) = to_inherit(&parent);
+        assert!(passed.keeps_position);
+        let child = wrap_inherited(fd.try_clone_to_owned().unwrap(), passed).unwrap();
         assert_ne!(child.mode() & base_nt::file::FILE_SYNCHRONOUS_IO_NONALERT, 0);
         assert!(!base_nt::file::would_wait(&child));
         // 异步打开的照旧异步，没数据时挂着读
         let (reader, _writer) = socket_pair().unwrap();
         let parent = wrap(reader, false).unwrap();
-        let (fd, keeps_position, root, quota) = to_inherit(&parent);
-        assert!(!keeps_position);
-        let inherited = crate::child::Inherited { handle: 8, access: 1, protect: false, keeps_position, root, quota };
-        let child = wrap_inherited(fd.try_clone_to_owned().unwrap(), &inherited).unwrap();
+        let (fd, passed) = to_inherit(&parent);
+        assert!(!passed.keeps_position);
+        let child = wrap_inherited(fd.try_clone_to_owned().unwrap(), passed).unwrap();
         assert!(base_nt::file::would_wait(&child));
     }
 

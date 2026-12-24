@@ -1,0 +1,91 @@
+Window/layered_backdrop	pixel=604020
+Window/layered_untouched	get=0 error=0 key=99 alpha=99 flags=99 visible=1 pixel=604020 at=me
+Window/layered_alpha_get	set=1 error=0 key=0 alpha=80 flags=2
+Window/layered_alpha_0	0:604020/under 1:614021/me 2:603F22/me 64:683450/me 127:702880/me 128:702880/me 200:791BB7/me 254:7F10DF/me 255:8010E0/me
+Window/layered_alpha_1	0:FFFFFF/under 1:FFFEFF/me 2:FEFDFF/me 64:DFC3F7/me 127:C088F0/me 128:BF87EF/me 200:9B44E7/me 254:8011E0/me 255:8010E0/me
+Window/layered_alpha_2	0:000000/under 1:010001/me 2:010002/me 64:200438/me 127:400870/me 128:400870/me 200:640DB0/me 254:7F10DF/me 255:8010E0/me
+Window/layered_key	set=1 pixel=604020 at=under get=8010e0,ff,1
+Window/layered_key_near	in=8010E1/me out=604020/under
+Window/layered_key_alpha	set=1 in=702881/me out=604020/under
+Window/layered_no_flags	set=1 pixel=8010E1 at=me get=8010e0,80,0
+Window/layered_bad_flags	set=0 error=87
+Window/layered_get_null	ok=1 error=0
+Window/layered_style_off	get=0 error=87 ex=88 pixel=8010E1 at=me
+Window/layered_set_plain	set=0 error=87
+Window/layered_style_on_again	get=1 error=0 ex=80088 pixel=8010E1 at=me
+Window/layered_bad_window	set=0 error=1400
+Window/layered_transparent	pixel=8010E1 at=under
+Window/layered_update	ok=1 error=0 seen=
+Window/layered_update_pixels	604020,604020,302090,00FF00,FFFFFF,614121,302010,D81008,FFFFFF,563412
+Window/layered_update_hit	under,me,me,me,me,me,me,me,under,me
+Window/layered_update_white	FFFFFF,FEFEFE,7F7FFF,00FF00,FFFFFF,FFFFFF,7F7F7F,FF3F3F,FFFFFF,563412
+Window/layered_update_half	ok=1 604020,604020,483058,30A010,D4B89C,614121,483018,9C2814,E0C0A0,5B3A19 hit=under,me
+Window/layered_update_none	ok=1 604020,604020,604020,604020,604020,604020,604020,604020,604020,604020 hit=under,under
+Window/layered_update_constant	ok=1 302010,302010,302050,30A010,B0A090,312111,302010,902010,B0A090,5B3A19 hit=me,me
+Window/layered_update_key	ok=1 error=0 000000,000000,000080,604020,FFFFFF,010101,000000,C00000,FFFFFF,563412 hit=me,under
+Window/layered_update_key_alpha	ok=1 error=0 604020,604020,302090,604020,FFFFFF,614121,302010,D81008,FFFFFF,563412 hit=under,me
+Window/layered_update_opaque	ok=1 error=0 604020,604020,302090,00FF00,FFFFFF,614121,302010,D81008,FFFFFF,563412 hit=me,me
+Window/layered_update_draw	back=FFFFFFFF screen=00FF00
+Window/layered_update_paint	seen=000f pixel=00FF00
+Window/layered_update_get	get=0 error=0
+Window/layered_move	ok=1 error=0 at=130,125 100x80 pixel=00FF00 seen=
+Window/layered_resize	ok=1 error=0 at=120,120 50x40 in=996633 out=604020 seen=
+Window/layered_source_small	ok=1 error=0 60x40
+Window/layered_source_offset_small	ok=1 error=0
+Window/layered_source_offset	ok=1 error=0 00FF00 00FF00
+Window/layered_size_zero	ok=0 error=31
+Window/layered_size_null	ok=1 error=0
+Window/layered_from_null	ok=1 error=0
+Window/layered_no_source	ok=0 error=31
+Window/layered_no_blend	ok=0 error=31
+Window/layered_flags_0	ok=1 error=0
+Window/layered_flags_10	ok=0 error=87
+Window/layered_flags_6	ok=1 error=0
+Window/layered_dirty	ok=1 error=0 in=604020 out=604020
+Window/layered_no_resize_same	ok=1 error=0
+Window/layered_no_resize	ok=0 error=31 50x40
+Window/layered_info_size	ok=0 error=87
+Window/layered_update_then_set	set=1 error=0 get=1,2 pixel=702880
+Window/layered_set_then_update	ok=0 error=87
+Window/layered_update_plain	ok=0 error=87
+Window/layered_reset_then_update	ok=1 error=0 pixel=996633
+Window/layered_update_bad_window	ok=0 error=1400
+Window/layered_grown	in=996633 out=604020 hit=me,under
+Window/layered_shown_again	pixel=996633
+Window/layered_ramp	ok=1 604020,5A4329,554733,4F4B3D,494F47,445251,3E565B,385A65,335E6F,2D6178,286582,22698C,1C6D96,1770A0,1174AA,0B78B4,067CBE,007FC8
+Window/layered_hidden	ok=1 error=0 100x80 client=84x41 seen=
+Window/layered_framed	604020,604020,302090,00FF00,FFFFFF,614121,302010,D81008,FFFFFF,563412 hit=under,me seen=0018 0046 0047 0083 0005 0003
+Window/layered_child	there=1 ex=80000 set=1 error=0 in=8010E0 out=8010E0
+Window/layered_added_shown	get=1 error=0 key=0 alpha=0 flags=0 pixel=8010E0 at=me
+Window/layered_added_seen	007c 007d
+Window/layered_added_set	get=1 error=0 key=0 alpha=64 flags=2 pixel=6C2D6B at=me
+Window/layered_again	get=1 error=0 key=0 alpha=ff flags=2 pixel=8010E0 at=me
+Window/layered_again_update	ok=1 pixel=996633
+Window/layered_again_updated	get=0 error=0 key=99 alpha=99 flags=99 pixel=996633 at=me
+Window/layered_added_hidden	get=0 error=0 key=99 alpha=99 flags=99 pixel=604020 at=under
+Window/layered_added_hidden_shown	get=0 error=0 key=99 alpha=99 flags=99 pixel=604020 at=me
+Window/layered_set_then_shown	get=1 error=0 key=0 alpha=80 flags=2 pixel=702880 at=me
+Window/layered_shown_seen	0018 0046 0085 0014 0047 000f
+Window/layered_untouched_seen	0018 0046 0047
+Window/layered_first_update_seen	
+Window/layered_update_dc	clip=1 0,0,0,0 bpp=32 fill=1 pixel=FFFFFFFF
+Window/layered_update_begin	dc=1 rect=0,0,0,0 clip=1
+Window/layered_switch_seen	ok=1 000f 0085 0014
+Window/layered_switched	get=1 error=0 key=0 alpha=ff flags=2 pixel=8010E0 at=me
+Window/layered_faint_255	604020,604020,302090,00FF00,FFFFFF,614121,302010,D81008,FFFFFF,563412 hit=me,me,me,under
+Window/layered_faint_128	604020,604020,483058,30A010,D4B89C,614121,483018,9C2814,E0C0A0,5B3A19 hit=me,me,me,under
+Window/layered_faint_127	604020,604020,483058,309F10,D3B79B,604020,483018,9C2814,DFBF9F,5B3A19 hit=under,me,me,under
+Window/layered_faint_1	604020,604020,604021,604120,614121,604020,604020,614020,614121,604020 hit=under,me,me,under
+Window/layered_update_transparent	pixel=00FF00 at=under
+Window/layered_dirty_0	ok=1 error=0 996633,996633,996633,996633,FFFFFF,614121,302010,D81008,FFFFFF,563412 hit=me
+Window/layered_dirty_1	ok=1 error=0 996633,996633,996633,996633,996633,996633,996633,996633,996633,996633 hit=me
+Window/layered_dirty_2	ok=1 error=0 604020,604020,996633,996633,996633,996633,996633,996633,996633,996633 hit=under
+Window/layered_dirty_3	ok=1 error=0 604020,604020,302090,00FF00,FFFFFF,614121,302010,D81008,FFFFFF,563412 hit=under
+Window/layered_from_24_alpha	ok=1 error=0 pixel=BA9A7A
+Window/layered_from_24	ok=1 error=0 pixel=5A5A5A
+Window/layered_from_ddb	ok=1 pixel=090807 alpha=1,694827 hit=under
+Window/layered_shrunk	in=996633 out=604020
+Window/layered_back_again	in=996633 out=996633
+Window/layered_child_untouched	in=00FF00 out=00FF00
+Window/layered_child_alpha	set=1 error=0 in=408770 out=00FF00
+Window/layered_child_key	in=00FF00

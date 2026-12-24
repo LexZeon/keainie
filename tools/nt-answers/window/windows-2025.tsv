@@ -1514,3 +1514,557 @@ Window/xact_own_two	 1:86/0 1:6/0=0 2:46/0(3) 2:47/0(1803) 2:86/0 2:6/0=1 1:8/0 
 Window/xact_own_child	 old=2 error=beef active=2 top=2
 Window/xact_own_bad	 old=0 error=578 active=2 top=2
 Window/xact_own_null	 old=0 error=beef active=2 top=2
+Window/be_hatch_0	get=16:2,000000,0 ................../.yyyyyyyyyyyyyyyy./.yyyyyyyyyyyyyyyy./.################./.yyyyyyyyyyyyyyyy./.yyyyyyyyyyyyyyyy./.yyyyyyyyyyyyyyyy./.yyyyyyyyyyyyyyyy./.yyyyyyyyyyyyyyyy./.yyyyyyyyyyyyyyyy./.................. trans=........./.yyyyyyyy/.yyyyyyyy/.########/.yyyyyyyy/.yyyyyyyy/.yyyyyyyy/.yyyyyyyy/.yyyyyyyy org=........./.yyyyyyyy/.yyyyyyyy/.yyyyyyyy/.yyyyyyyy/.########/.yyyyyyyy/.yyyyyyyy/.yyyyyyyyWindow/be_hatch_1	get=16:2,000000,1 ................../.yyy#yyyyyyy#yyyy./.yyy#yyyyyyy#yyyy./.yyy#yyyyyyy#yyyy./.yyy#yyyyyyy#yyyy./.yyy#yyyyyyy#yyyy./.yyy#yyyyyyy#yyyy./.yyy#yyyyyyy#yyyy./.yyy#yyyyyyy#yyyy./.yyy#yyyyyyy#yyyy./.................. trans=........./.yyy#yyyy/.yyy#yyyy/.yyy#yyyy/.yyy#yyyy/.yyy#yyyy/.yyy#yyyy/.yyy#yyyy/.yyy#yyyy org=........./.yyyyyy#y/.yyyyyy#y/.yyyyyy#y/.yyyyyy#y/.yyyyyy#y/.yyyyyy#y/.yyyyyy#y/.yyyyyy#yWindow/be_hatch_2	get=16:2,000000,2 ................../.#yyyyyyy#yyyyyyy./.y#yyyyyyy#yyyyyy./.yy#yyyyyyy#yyyyy./.yyy#yyyyyyy#yyyy./.yyyy#yyyyyyy#yyy./.yyyyy#yyyyyyy#yy./.yyyyyy#yyyyyyy#y./.yyyyyyy#yyyyyyy#./.#yyyyyyy#yyyyyyy./.................. trans=........./.#yyyyyyy/.y#yyyyyy/.yy#yyyyy/.yyy#yyyy/.yyyy#yyy/.yyyyy#yy/.yyyyyy#y/.yyyyyyy# org=........./.y#yyyyyy/.yy#yyyyy/.yyy#yyyy/.yyyy#yyy/.yyyyy#yy/.yyyyyy#y/.yyyyyyy#/.#yyyyyyyWindow/be_hatch_3	get=16:2,000000,3 ................../.yyyyy#yyyyyyy#yy./.yyyy#yyyyyyy#yyy./.yyy#yyyyyyy#yyyy./.yy#yyyyyyy#yyyyy./.y#yyyyyyy#yyyyyy./.#yyyyyyy#yyyyyyy./.yyyyyyy#yyyyyyy#./.yyyyyy#yyyyyyy#y./.yyyyy#yyyyyyy#yy./.................. trans=........./.yyyyy#yy/.yyyy#yyy/.yyy#yyyy/.yy#yyyyy/.y#yyyyyy/.#yyyyyyy/.yyyyyyy#/.yyyyyy#y org=........./.yy#yyyyy/.y#yyyyyy/.#yyyyyyy/.yyyyyyy#/.yyyyyy#y/.yyyyy#yy/.yyyy#yyy/.yyy#yyyyWindow/be_hatch_4	get=16:2,000000,4 ................../.yyy#yyyyyyy#yyyy./.yyy#yyyyyyy#yyyy./.################./.yyy#yyyyyyy#yyyy./.yyy#yyyyyyy#yyyy./.yyy#yyyyyyy#yyyy./.yyy#yyyyyyy#yyyy./.yyy#yyyyyyy#yyyy./.yyy#yyyyyyy#yyyy./.................. trans=........./.yyy#yyyy/.yyy#yyyy/.########/.yyy#yyyy/.yyy#yyyy/.yyy#yyyy/.yyy#yyyy/.yyy#yyyy org=........./.yyyyyy#y/.yyyyyy#y/.yyyyyy#y/.yyyyyy#y/.########/.yyyyyy#y/.yyyyyy#y/.yyyyyy#yWindow/be_hatch_5	get=16:2,000000,5 ................../.#yyyy#yy#yyyy#yy./.y#yy#yyyy#yy#yyy./.yy##yyyyyy##yyyy./.yy##yyyyyy##yyyy./.y#yy#yyyy#yy#yyy./.#yyyy#yy#yyyy#yy./.yyyyyy##yyyyyy##./.yyyyyy##yyyyyy##./.#yyyy#yy#yyyy#yy./.................. trans=........./.#yyyy#yy/.y#yy#yyy/.yy##yyyy/.yy##yyyy/.y#yy#yyy/.#yyyy#yy/.yyyyyy##/.yyyyyy## org=........./.y##yyyyy/.y##yyyyy/.#yy#yyyy/.yyyy#yy#/.yyyyy##y/.yyyyy##y/.yyyy#yy#/.#yy#yyyyWindow/be_hatch_bad	6:1,57005 7:1,57005 8:1,57005 9:1,57005 10:1,57005 11:1,57005 
+Window/be_dibpattern	mono=1,16:5,000000 .............../.rrrrbrbbrrrrb./.rrrbrrbbrrrbr./.rrbrrrbbrrbrr./.rrrrrbbbrrrrr./.rrrrbrbbrrrrb./.rrrbrrbbrrrbr./.rrbrrrbbrrbrr./.rrrrrbbbrrrrr./.rrrrbrbbrrrrb./.rrrbrrbbrrrbr./.rrbrrrbbrrbrr./............... c24=1 .............../.#####b#######./.####b#######b./.###b#######b#./.##b#######b##./.#b#######b###./.b#######b####./.ggggggg?ggggg./.######b######./.#####b#######./.####b#######b./.###b#######b#./...............[00FFFF] null=0,57005
+Window/be_polygon_star	ok=1 pos=7,9 alt=...................../..........r........../..........r........../.........rbr........./.........rbr........./.........rbr........./........rbbbr......../.rrrrrrrrrrrrrrrrrrr./..rrbbbbr...rbbbbrr../....rbbr.....rbbr..../.....rbr.....rbr...../......rr.....rr....../......rbr...rbr....../......rbbr.rbbr....../.....rbbbrrrbbbr...../.....rbbr...rbbr...../.....rbr.....rbr...../....rrr.......rrr..../....r...........r..../..................... wind=...................../..........r........../..........r........../.........rbr........./.........rbr........./.........rbr........./........rbbbr......../.rrrrrrrrrrrrrrrrrrr./..rrbbbbrbbbrbbbbrr../....rbbrbbbbbrbbr..../.....rbrbbbbbrbr...../......rrbbbbbrr....../......rbrbbbrbr....../......rbbrbrbbr....../.....rbbbrrrbbbr...../.....rbbr...rbbr...../.....rbr.....rbr...../....rrr.......rrr..../....r...........r..../.....................
+Window/be_polygon_tri	both=..................../..................../..rrr.............../..rbbrrrr.........../...rbbbbbrrrr......./...rbbbbbbbbbrrrr.../...rbbbbbbbbbbbbbrr./...rbbbbbbbbbbbbbr../....rbbbbbbbbbbbr.../....rbbbbbbbbbbr..../....rbbbbbbbbbr...../....rbbbbbbbrr....../.....rbbbbbr......../.....rbbbbr........./.....rbbbr........../.....rbbr.........../......rr............/......r............./.................... fill=..................../..................../..................../...bbb............../...bbbbbbb........../...bbbbbbbbbbb....../....bbbbbbbbbbbbbb../....bbbbbbbbbbbbb.../....bbbbbbbbbbbb..../....bbbbbbbbbbb...../.....bbbbbbbbb....../.....bbbbbbbb......./.....bbbbbbb......../.....bbbbbb........./......bbbb........../......bbb.........../......bb............/..................../.................... line=..................../..................../..rrr.............../..r..rrrr.........../...r.....rrrr......./...r.........rrrr.../...r.............rr./...r.............r../....r...........r.../....r..........r..../....r.........r...../....r.......rr....../.....r.....r......../.....r....r........./.....r...r........../.....r..r.........../......rr............/......r............./.................... dot=..................../..................../..rrr.............../..r..yyyr.........../...y.....rryy......./...y.........yrrr.../...y.............yy./...r.............y../....r...........r.../....r..........r..../....y.........r...../....y.......yy....../.....y.....y......../.....r....r........./.....r...r........../.....r..r.........../......yy............/......y............./....................
+Window/be_polygon_thick	....................../..rrr................./.rrrrrrrr............./.rrrrrrrrrrrr........./.rrrrrrrrrrrrrrrr...../..rrrbbbrrrrrrrrrrr.../..rrrbbbbbbbrrrrrrrr../..rrrbbbbbbbbbbrrrr.../..rrrrbbbbbbbbrrrr..../...rrrbbbbbbbrrrr...../...rrrbbbbbbrrrr....../...rrrrbbbbrrrr......./....rrrbbbrrrr......../....rrrbbrrrr........./....rrrbrrrr........../....rrrrrrr.........../.....rrrrr............/.....rrrr............./......rr............../....................../......................
+Window/be_polygon_few	two=1,57005 ............../............../............../...r........../....rr......../......rr....../........rr..../..........rr../............r./.............. one=0,87 zero=0,87 null=0
+Window/be_polypolygon	ok=1 ....................../.rrrrrrrrrrrrrrr....../..rbbbbbbbbbbbr......./..rbbrrrrrrrrrrrrrrrr./...rbr.......rbbbbbbr./....rr......rbbbbbbbr./....rr......rbbbbbbbr./.....r.....rbbbbbbbbr./.....r.....rbbbbbbbbr./.....rr...rbbbbbbbbbr./.....rbr.rbbbbbbbbbbr./.....rbr.rbbbbbbbbbbr./.....rbbrbbbbbbbbbbbr./.....rbbbbbbbbbbbbbbr./.....rbbbbbbbbbbbbbbr./.....rrrrrrrrrrrrrrrr./...................... bad=0,87 zero=0,57005
+Window/be_bezier	ok=1 pos=1,1 ................................................/................................................/................................................/................................................/................................................/................................................/..........#####................................./.........#.....#................................/........#.......#.............................../.......#.........#..........................#.../......#...........#........................#..../......#...........#........................#..../.....#.............#.......................#..../.....#.............#.......................#..../....#...............#.....................#...../....#...............#.....................#...../...#.................#....................#...../...#.................#....................#...../...#.................#...................#....../..#...................#..................#....../..#...................#.................#......./......................#.................#......./.......................#...............#......../.......................#...............#......../.......................#...............#......../........................#.............#........./........................#............#........../.........................#..........#.........../..........................#.........#.........../...........................#......##............/............................#....#............../.............................####.............../................................................/................................................/................................................/................................................ to=1 pos=16,1 ................../.#.............#../.#...........##.../.#.........##...../.#........#......./.#.......#......../..#.....#........./..#....#........../..#...#.........../...###............/................../................../................../................../................../................../................../................../................../................../.................. bad=0,0,0,0,87
+Window/be_gradient_h	ok=1 0000FF80,001FDF80,003FBF80,005F9F80,007F7F80,009F5F80,00BF3F80,00DF1F80,00FFFFFF FFFFFF,12569A,205191,2E4C88,3C477F,4A4276,583D6D,663764,74325B,822D52,902849,9E2340,AC1E37,BA192E,C81425,D60F1C,E40A13,F2050A,FFFFFF row3=FFFFFF,FFFFFF,FFFFFF,FFFFFF row8=FFFFFF,12569A,205191 row9=FFFFFF,FFFFFF,FFFFFF
+Window/be_gradient_v	ok=1 00FF80,FFFFFF 55AA80,FFFFFF AA5580,FFFFFF FFFFFF,FFFFFF FFFFFF,FFFFFF FFFFFF,12569A FFFFFF,4D4074 FFFFFF,892B4D FFFFFF,C41527 FFFFFF,FFFFFF
+Window/be_gradient_back	ok=1 00FF80,1FDF80,3FBF80,5F9F80,7F7F80,9F5F80,BF3F80,DF1F80,FFFFFF v=1 00FF80,55AA80,AA5580,FFFFFF over=0,57005 mode=0,87 none=0,87
+Window/be_gradient_tri	ok=1  - - 2-8:E10B11,8D6E02 2-16:D20626,0EEE02 2-15:C3013A,0CD819 3-14:A50C4C,0BC330 3-13:960760,0AAD47 3-12:870275,08975E 4-11:690E87,078275 4-10:5A089B,066C8C 4-9:4B03AF,0556A3 5-8:2D0FC1,0341BA 5-7:1E0AD6,022BD1 5-6:0F05EA,0115E8 - -
+Window/be_gradient_clip	ok=1 007F7F7F,008F8F8F,009F9F9F,00AFAFAF,00BFBFBF,00CFCFCF,00DFDFDF,00EFEFEF,00FFFFFF
+Window/be_alpha_const	ok=1 007F7F7F,FF1933CC,8019734C,203A4354,489098A0,40A09088,FF091A2B,01404040,00FFFFFF next=00FFFFFF,FF336699
+Window/be_alpha_const_0	ok=1 00FEFEFE,FF336699,80336698,00336698,10213141,7F412111,FF000000,00808080
+Window/be_alpha_const_51	ok=1 00CCCCCC,FF2952AD,80296B7A,0D36587E,264D5966,66664D40,FF040A11,00676767
+Window/be_alpha_const_102	ok=1 00999999,FF1F3DC2,801F705C,1A384A62,3D79838C,4D8C7970,FF071522,004D4D4D
+Window/be_alpha_const_153	ok=1 00666666,FF1429D6,8014763D,263B3C47,53A6ACB3,33B3A69F,FF0B1F34,01343434
+Window/be_alpha_const_204	ok=1 00333333,FF0A14EB,800A7B1F,333D2E2B,6AD2D6D9,1AD9D2CF,FF0E2A45,011A1A1A
+Window/be_alpha_const_255	ok=1 00010101,FF0000FF,80008001,40402011,80FEFEFE,01FEFEFE,FF123456,01010101
+Window/be_alpha_pixel	ok=1 00FFFFFF,FF0000FF,C019B34C,40666C83,8910181F,80402010,FF123456,01808080 both=1 00FFFFFF,FF1F3EC1,9929847B,19476990,3F7E8B97,80402010,FF071422,00808080
+Window/be_alpha_bad	past=0,87 before=0,87 negdst=0,87 negsrc=0,87 op=0,87 flag=1,57005 fmt=0,87 empty=1,57005 nosrc=0,57005
+Window/be_alpha_stretch	up=1 00FFFFFF,00000000,00000000,FF0000FF,FF0000FF,80008000,80008000,40402010,40402010,80FFFFFF,80FFFFFF,00FFFFFF,00FFFFFF,FF123456,FF123456,01010101,01010101,00FFFFFF half=1 FFFFFF,000000,0000FF,0000FF,008000,402010,402010,FFFFFF,FFFFFF,FFFFFF,123456,010101,010101,FFFFFF down=1 FFFFFF,0000FF,402010,FFFFFF,010101,FFFFFF
+Window/be_alpha_self	overlap=0,87 apart=1,57005
+Window/be_alpha_24	pixel=0,87 00FFFFFF,FF336699 const=1 8084898E,FF19334C to24=1 FFFFFF,FF0000,7FFF7F,CFDFFF,7E7F7F,FFFFFF,563412,FFFFFF
+Window/be_transparent	ok=1 00000000,000000FF,00008000,00402010,10203040,80402010,00123456,00010101,00FFFFFF up=1 00FFFFFF,FF336699,80336699,000000FF,000000FF,00008000,00008000,00402010,00402010,00FFFFFF,00FFFFFF,00FFFFFF,00FFFFFF,00123456,00123456,00010101,00010101,00FFFFFF past=0,87 00FFFFFF,FF336699,80336699,00336699,10203040,80402010,FF000000,00808080 neg=0,57005 empty=0,57005
+Window/be_transparent_down	ok=1 000000FF,00402010,80336699,00010101,10203040 halftone=1 000000FF,00402010,80336699,00010101,10203040
+Window/be_maskblt	ok=1 00000000,00000000,80008000,00000000,80FFFFFF,00000000,FF123456,00000000,00FFFFFF 00000000,FF0000FF,80008000,40402010,00000000,00000000,00000000,00000000,00FFFFFF and=1 00000000,00C0C0C0,80000000,00C0C0C0,00203040,00C0C0C0,FF000000,00C0C0C0 nomask=1 00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000 small=0,87 00FFFFFF,FF336699,80336699,00336699,10203040,80402010,FF000000,00808080 color=0,6
+Window/be_plgblt	same=1 FFFFFF,000000,0000FF,008000,402010,FFFFFF,FFFFFF,123456,010101,FFFFFF FFFFFF,FFFFFF,FFFFFF mask=1 FFFFFF,000000,FFFFFF,008000,FFFFFF,FFFFFF,FFFFFF,123456,FFFFFF,FFFFFF turn=1 FFFFFF 000000 0000FF 008000 402010 FFFFFF FFFFFF 123456 010101 FFFFFF flip=1 FFFFFF,FFFFFF,010101,123456,FFFFFF,FFFFFF,402010,008000,0000FF,000000,FFFFFF
+Window/be_plgblt_skew	ok=1 ............./............./..###......../..#######..../..########.../..########.../...#######.../...#######.../...########../...########../.......####../............. color=0,6 null=0,57005
+Window/be_flood	border=1 bbbbbbbbbbbbbbbbbb/bbbbbbbbbbbbbbbbbb/bb#####b######bbbb/bb#bbbbbbbbbb#bbbb/bb#bbbbbbbbbb#bbbb/bb#bb####bbbb#bbbb/bb#bb#..#bbbb#bbbb/bb#bb####bbbb#bbbb/bb#bbbbbbbbbb#bbbb/bb#bbbbbbbbbb#bbbb/bb############bbbb/bbbbbbbbbbbbbbbbbb/bbbbbbbbbbbbbbbbbb surface=1 bbbbbb/b####b/b#bb#b/b####b/bbbbbb again=0,57005 onborder=0,57005 outside=0,57005  hatch=1 bbbbrbbbbbbbrbbbbb/bbbbrbbbbbbbrbbbbb/bb#####b######bbbb/rr#rrrrrrrrrr#rrrr/bb#brbbbbbbbr#bbbb/bb#br####bbbr#bbbb/bb#br#bb#bbbr#bbbb/bb#br####bbbr#bbbb/bb#brbbbbbbbr#bbbb/bb#brbbbbbbbr#bbbb/bb############bbbb/rrrrrrrrrrrrrrrrrr/bbbbrbbbbbbbrbbbbb
+Window/mo_sbinfo_0	ok=1,dead bar=315,31,332,235 line=17 thumb=67,101 state=0,0,0,0,0,0
+Window/mo_sbinfo_1	ok=1,dead bar=8,235,315,252 line=17 thumb=17,34 state=0,0,8000,0,0,0
+Window/mo_sbinfo_2	ok=0,dead bar=0,0,0,0 line=0 thumb=0,0 state=0,0,0,0,0,0
+Window/mo_sbinfo_3	ok=0,87 bar=0,0,0,0 line=0 thumb=0,0 state=0,0,0,0,0,0
+Window/mo_sbinfo_bad	size=0,87 none=0,1400
+Window/mo_sbenable	up=1,dead again=0 both=1 enable=1 same=0 state=1,1,8001,0,1,1 msgs: -
+Window/mo_scroll_plain	ret=3,dead rect=0,100,120,180 rgn=0,100,120,120;0,120,15,180 upd=0 rrggbbyy/grrggbby/bggbbyyr/ybbyyrrg msgs: -
+Window/mo_scroll_clip	ret=2 rect=85,110,100,160 rgn=85,110,100,160 upd=1 at=85,110,100,160 rrggbbyy/gbbyyrrr/byyrrggg/yyrrggbb msgs: -
+Window/mo_scroll_erase	ret=2 upd=1 at=0,160,120,180 ggbbyyrr/bbyyrrgg/yyrrggbb/yyrrggbb msgs: -
+Window/mo_scroll_pending	ret=3 upd=3 given=0,100,15,120;0,120,15,140;30,120,65,140;0,140,15,180 rgn=0,100,15,120;0,120,15,140;30,120,65,140;0,140,15,180
+Window/mo_scroll_far	ret=2 rect=0,100,120,180 none=1 rect=0,0,0,0 bad=0,1400
+Window/mo_scrolldc	ret=1,dead rect=20,110,100,160 rgn=20,110,100,130;20,130,35,160 upd=0 rrggbbyy/ggbbyyrr/bbgbbyyg/yyrrggbb noscroll=1 rect=0,100,30,180 rrrrggbb/ggggbbyy/bbbbyyrr/yyyyrrgg
+Window/mo_scrolldc_mem	ret=1 rect=0,0,10,10 px=ffffff,ffffff,ffffff,000000
+Window/mo_scroll_children	ret=3 msgs: k1:0003(0,f0011) k2:0003(0,23002f) k1=17,15,77,55 k2=47,35,107,75
+Window/mo_scroll_window	ret=1 msgs: k1:0003(0,a000a) k2:0003(0,1e0028)
+Window/mo_rgn_none	get=0,dead box=0 at=-1,-1,-1,-1
+Window/mo_rgn_set	ret=1,0 msgs: t:0046(0,0,0x0,1001837) t:0083 t:0085 t:000d(100,33d07fe440) t:0014 t:0047(100,100,340x260,1001837) get=3 box=0,0,199,149 hit_out=0 hit_in=t
+Window/mo_rgn_clip	kind=3 box=0,0,191,118
+Window/mo_rgn_clear	ret=1 msgs: t:0046(100,100,340x260,0037) t:0083 t:0085 t:0014 t:0047(100,100,340x260,1837) t:0083 t:0085 t:007c(fffffffffffffff0,33d07fe060) t:007d(fffffffffffffff0,33d07fe060) t:007c(fffffffffffffff0,33d07fe060) t:007d(fffffffffffffff0,33d07fe060) t:007c(fffffffffffffff0,33d07fe060) t:007d(fffffffffffffff0,33d07fe060) t:0014 t:0046(0,0,0x0,0037) t:0083 t:0085 t:0014 t:0047(100,100,340x260,1837) t:0083 t:0085 t:0014 get=0 bad=0,1400 badrgn=0,dead
+Window/mo_layer_plain	set=0,87 get=0,87:123456,77,55
+Window/mo_layer_set	fresh=1,dead set=1,dead msgs: - get=1:030201,c8,3 alpha=1,1:030201,64,2 badflag=0,87 nulls=1
+Window/mo_layer_update	after_attr=0,87 plain=0,87 pop=1,dead msgs: - at=50,60,114,108 client=0,0,64,48 attr=1,dead get=1,dead
+Window/mo_layer_update_bad	big=1,dead at=10,10,110,110 empty=0,31 flag9=0,87 nosrcpt=1,dead move=1,dead at=50,60,114,124 size=1,dead
+Window/mo_caret_none	destroy=0,5 show=0,5 hide=0,5 set=0,5 get=1:0,0
+Window/mo_caret	create=1,dead at=1:0,0 set=1:30,40 gui=0,t rc=30,40,32,56 show=1 gui=1 twice=1 other=0,dead hide=1,1,0,dead bad=0,1400 kept=1:30,40 replace=1,dead:30,40 destroy=1,0,5 pos=30,40 zero=1,1,2,2
+Window/mo_caret_paint	now=000000,ffff00,ffffff moved=ffffff,000000 hidden=ffffff,ffffff
+Window/mo_track	query=1,dead:0,0,0 size=0,87 leave=1,dead posted=1,t bad=0,1400 flag=0,1004
+Window/mo_class	style=0,dead now=a brush=6 now=1 proc=1 now=1 window=1 cursor=1 now=0 icon=0 now=1
+Window/mo_class_extra	set=0,dead get=1122334455667788 long=11223344 get=9955667788 word=7788 get=7777 past=0,1413 getpast=0,1413 neg=0,1413 wndextra=0,dead,18 clsextra=0,87,10 bad=0,1400
+Window/mo_from_point	k1,k1,k1,k1 k1,k1,k1,k1 k2,t,t,k2 t,t,t,t 0,0,0,0 hidden=k1,t bad=0,1400
+Window/mo_active	was=p,0 now=t focus=t msgs: p:0086(0,120026) p:0006 p:0046(0,0,0x0,0013) t:0046(0,0,0x0,0003) t:0086(1,20208) t:0006 p:0008 p:0281(0,c000000f) t:0281(1,c000000f) p:0282(1,0) t:0282(2,0) t:0007
+Window/mo_active_more	same=t,dead kid=t,dead,t bad=0,1400 null=0,dead,t last_popup=t
+Window/mo_titlebar	ok=1,dead rc=30,8,332,31 state=100000,8000,0,0,8000,0 pop=1,100000,8000,8000,8000,8000,0 kid=1,108000 size=0,87
+Window/mo_owned	hide=1,dead,0 msgs: p:0018(0,1) p:0018(0,0) p:0046(0,0,0x0,0097) p:0047(300,300,200x120,1897) show=1,1 msgs: p:0018(1,3) p:0018(1,0) p:0046(0,0,0x0,0057) p:0085 p:0014 p:0047(300,300,200x120,10001857) bad=0,1400
+Window/mo_from_dc	kid=k1 window=t screen=desk mem=0 bad=0,1400
+Window/mo_lock	lock=1 second=0 unlock=1,dead bad=0,1400 input=1,dead,1 size=0,87
+Window/mo_hotkey	reg=1,dead dup=0,1409 same_id=1,dead ctrl=1 keys=t:0312(9,7a0002) t:0100(11,0) t:0101(7a,0) t:0101(11,0)  unreg=1 missing=0,1419 thread=1,dead,1 bad=0,1400
+Window/mo_event	hook=1,dead before=0 seen: k1:8000:0:0 k1:8002:0:0 k1:800c:0:0 k1:800b:0:0 k1:8005:-4:0 0:8005:-4:0 k1:800a:0:0 k1:800e:-4:3 gone: k1:8003:0:0 k1:8001:0:0 unhook=1,0,6 order=0,1426 nomod=0,1428 noproc=0,1427
+Window/mo_attach	alone=0 on=1,dead focus=t active=t off=1,dead again=0,87 self=0,87 bad=0,87
+Window/mo_props	ret=1 both=1,1 bad=-1 help=1,4321 affinity=1,0
+Window/mo_menu	set=1,dead get=1,8000000,77,5,300,0 help=1,9 from=1,-1 hilite=1,0,80 off=1,0 missing=1,dead
+Window/mo_desktop	enum=1 default=1 open=1,dead close=1 none=0,2 input=1,Default inuse=0,170 bad=0,6 create=1,dead,KeainieDesk set=0,170 same=0,170 close=1
+Window/mo_station	enum=1 winsta0=1 open=1,dead close=1 none=0,2 create=1,0,KeainieSta set=1,dead,1 close=1 unnamed=1,0 inuse=0,170
+Window/mo_misc	layout=1,dead badlayout=0,dead dir=1,0 color=1,030201,1 keys=1,ff80,1 beep=1 wait=1
+Window/mo_print	ret=1,dead msgs:001 bad=0,1400
+Window/ba_v_up	00a1(7) 0112(f087) v0:0 0215 v8:0 pos=30,30
+Window/ba_v_down	00a1(7) 0112(f087) v1:0 0215 v8:0 pos=30,30
+Window/ba_v_pageup	00a1(7) 0112(f087) v2:0 0215 v8:0 pos=30,30
+Window/ba_v_pagedown	00a1(7) 0112(f087) v3:0 0215 v8:0 pos=30,30
+Window/ba_h_left	00a1(6) 0112(f076) h0:0 0215 h8:0 pos=30,30
+Window/ba_h_right	00a1(6) 0112(f076) h1:0 0215 h8:0 pos=30,30
+Window/ba_h_pagedown	00a1(6) 0112(f076) h3:0 0215 h8:0 pos=30,30
+Window/ba_v_thumb_click	00a1(7) 0112(f087) v5:30 0215 0215 v4:30 v8:0 pos=30,30
+Window/ba_v_down_follow	00a1(7) 0112(f087) v1:0 0215 v8:0 pos=31,30
+Window/ba_v_pagedown_follow	00a1(7) 0112(f087) v3:0 0215 v8:0 pos=51,30
+Window/ba_drag	00a1(7) 0112(f087) v5:30 0215 v5:42 v5:54 0215 v4:54 v8:0 pos=30,30
+Window/ba_drag_away	00a3(7) 0112(f077) v5:30 0215 v5:42 v5:30 v5:48 v5:30 v5:81 0215 v4:81 v8:0 pos=30,30
+Window/ba_drag_follow	00a1(7) 0112(f087) v5:30 0215 v5:42 v5:54 0215 v4:54 v8:0 pos=54,30
+Window/ba_drag_away_follow	00a3(7) 0112(f077) v5:30 0215 v5:42 v5:30 v5:48 v5:30 v5:81 0215 v4:81 v8:0 pos=81,30
+Window/ba_drag_edge	00a1(7) 0112(f087) v5:30 0215 v5:42 v5:30 v5:42 0215 v4:42 v8:0 pos=30,30
+Window/ba_hold_away	00a1(7) 0112(f087) v1:0 v1:0 0215 v8:0 pos=30,30
+Window/ba_out_0	20:42 28:42 36:42 44:42 52:42 60:42 68:42 76:42 84:42 92:42 100:42 108:42 116:42 124:42 132:42 136:42 140:30 148:30 156:30
+Window/ba_out_1	20:42 28:42 36:42 44:42 52:42 60:42 68:42 76:42 84:42 92:42 100:42 108:42 116:42 124:42 132:42 136:42 140:30 148:30 156:30
+Window/ba_out_2	20:0 28:0 36:30 44:30 52:30 60:30 68:30 76:30 84:30 92:30 100:30 108:30 116:30 124:30 132:30 136:30 140:30 148:30 156:30
+Window/ba_out_3	20:81 28:81 36:30 44:30 52:30 60:30 68:30 76:30 84:30 92:30 100:30 108:30 116:30 124:30 132:30 136:30 140:30 148:30 156:30
+Window/ba_return_0	00a1(7) 0112(f087) v1:0 0215 v8:0 pos=30,30
+Window/ba_return_1	00a3(7) 0112(f077) v1:0 0215 v8:0 pos=30,30
+Window/ba_return_2	00a1(7) 0112(f087) v1:0 0215 v8:0 pos=30,30
+Window/ba_enable_kept	reset=0,0,1 pos=0,0,1 both=1,1,1 flag=1,1,1
+Window/ba_hold_page	00a1(7) 0112(f087) v3:0 v3:0 0215 v8:0 pos=70,30
+Window/ba_disabled_down	00a1(7) 0112(f087) 00a2(7) pos=30,30
+Window/ba_disabled_up	00a1(7) 0112(f087) v0:0 0215 v8:0 pos=30,30
+Window/ba_disabled_page	00a1(7) 0112(f087) v3:0 0215 v8:0 pos=30,30
+Window/ba_disabled_both	00a1(7) 0112(f087) 00a2(7) pos=30,30
+Window/ba_disabled_thumb	00a1(7) 0112(f087) 00a2(7) pos=30,30
+Window/ba_noscroll	line=17 thumb=16,186 state=1,1,1,0,1,1 again=0 thumb=17,51 state=0,0,8000,0,0,0 hidden=1 thumb=0,0 state=8000,0
+Window/ba_short_0	rect=17,54 line=17 thumb=21,29 state=0,0,0,0,0,0
+Window/ba_short_1	rect=17,44 line=17 thumb=18,26 state=0,0,0,0,0,0
+Window/ba_short_2	rect=17,34 line=17 thumb=14,22 state=0,0,0,0,0,0
+Window/ba_short_3	rect=17,24 line=12 thumb=9,17 state=0,0,0,0,0,0
+Window/ba_short_4	rect=17,14 line=7 thumb=4,12 state=0,0,0,0,0,0
+Window/ba_short_5	rect=17,4 line=2 thumb=-1,7 state=0,0,0,0,0,0
+Window/ba_thumb_0	rect=204 thumb=17,25 state=8000,0
+Window/ba_thumb_1	rect=204 thumb=17,25 state=8000,0
+Window/ba_thumb_2	rect=204 thumb=179,187 state=0,8000
+Window/ba_thumb_3	rect=204 thumb=179,187 state=0,8000
+Window/ba_thumb_4	rect=204 thumb=38,123 state=0,0
+Window/ba_thumb_5	rect=204 thumb=98,106 state=0,0
+Window/ba_thumb_6	rect=204 thumb=34,187 state=0,8000
+Window/ba_thumb_7	rect=204 thumb=51,136 state=0,0
+Window/ba_thumb_8	rect=204 thumb=101,118 state=0,0
+Window/ba_thumb_9	rect=204 thumb=94,111 state=0,0
+Window/ba_thumb_10	rect=204 thumb=94,111 state=0,0
+Window/ba_thumb_11	rect=204 thumb=75,106 state=0,0
+Window/ba_thumb_12	rect=204 thumb=136,146 state=0,0
+Window/ba_thumb_13	rect=204 thumb=74,86 state=0,0
+Window/ba_ctl_fresh	 info=1,dead:0,0,0,0,0 asvert=0,5a7:286331153,286331153,286331153,286331153,286331153 range=1:0,0 pos=0 style=50000000 dlg=1 top=1,dead:286331153,286331153,286331153,286331153,286331153
+Window/ba_ctl_align_0	 a0=5,5,105,22 client=100,17 style=50000002 hit=0 cursor=1
+Window/ba_ctl_align_1	 a1=5,48,105,65 client=100,17 style=50000004 hit=0 cursor=1
+Window/ba_ctl_align_2	 a2=5,5,22,105 client=17,100 style=50000003 hit=0 cursor=1
+Window/ba_ctl_align_3	 a3=48,5,65,105 client=17,100 style=50000005 hit=0 cursor=1
+Window/ba_ctl_align_4	 a4=5,5,65,65 client=60,60 style=50000008 hit=0 cursor=1
+Window/ba_ctl_align_5	 a5=5,5,22,22 client=17,17 style=5000000a hit=0 cursor=1
+Window/ba_ctl_align_6	 a6=48,48,65,65 client=17,17 style=5000000c hit=0 cursor=1
+Window/ba_ctl_align_7	 a7=48,48,65,65 client=17,17 style=50000014 hit=17 cursor=1
+Window/ba_ctl_messages	setrange=0 setpos=10 getpos=20 getrange=3932170:10,60 setpos2=20 redraw=30 setinfo=81 getinfo=1:0,100,20,81 barinfo=1 rect=0,200 line=17 thumb=150,183 state=0,0,0,0,8000,0 call=1,150,183 arrows=1,0 enable=1
+Window/ba_ctl_noneed	visible=1 enabled=1 disable=1,1 back=1,1 show=1,0 window_off=1,1,1 both=8 enabled=0 enabled=1
+Window/ba_ctl_key_0	h0:0c / h8:0c / v0:0c v8:0c
+Window/ba_ctl_key_1	h1:0c / h8:0c / v1:0c v8:0c
+Window/ba_ctl_key_2	h0:0c / h8:0c / v0:0c v8:0c
+Window/ba_ctl_key_3	h1:0c / h8:0c / v1:0c v8:0c
+Window/ba_ctl_key_4	h2:0c / h8:0c / v2:0c v8:0c
+Window/ba_ctl_key_5	h3:0c / h8:0c / v3:0c v8:0c
+Window/ba_ctl_key_6	h6:0c / h8:0c / v6:0c v8:0c
+Window/ba_ctl_key_7	h7:0c / h8:0c / v7:0c v8:0c
+Window/ba_ctl_key_8	/ /
+Window/ba_ctl_right	0137 0137 0210 h1:0c h8:0c pos=30,30
+Window/ba_ctl_focus	0
+Window/ba_ctl_page	0210 h3:0c h8:0c pos=30,30
+Window/ba_ctl_drag	0210 h5:30c 0137 h5:42c 0137 0137 h5:54c 0137 0137 h4:54c 0137 0137 h8:0c 0137 pos=54
+Window/ba_ctl_tabstop	0210 0008 h0:0c 0137 h8:0c 0137 pos=30,30
+Window/ba_ctl_tab_focus	1
+Window/ba_ctl_v_up	0210 v0:0c 0137 v8:0c 0137 pos=30,30
+Window/ba_metrics	sizes=17,17,17,17,17,17,136,4
+Window/nf_left	m:0210(201,15,21) t:0210(201,35,51) l:0021 m:0021 t:0021 l:0020 m:0020 t:0020 l:0201 l:0020 m:0020 t:0020 l:0202
+Window/nf_double	m:0210(201,15,21) t:0210(201,35,51) l:0021 m:0021 t:0021 l:0020 m:0020 t:0020 l:0201 l:0020 m:0020 t:0020 l:0202
+Window/nf_right	m:0210(204,35,21) t:0210(204,55,51) l:0021 m:0021 t:0021 l:0020 m:0020 t:0020 l:0204 l:0020 m:0020 t:0020 l:0205
+Window/nf_middle	m:0210(207,35,51) t:0210(207,55,81) l:0021 m:0021 t:0021 l:0020 m:0020 t:0020 l:0207 l:0020 m:0020 t:0020 l:0208
+Window/nf_x	m:0210(2020b,55,21) t:0210(2020b,75,51) l:0021 m:0021 t:0021 l:0020 m:0020 t:0020 l:020b l:0020 m:0020 t:0020 l:020c
+Window/nf_top	t:0020(?) t:0201 t:0020(?) t:0202
+Window/nf_mid	t:0210(201,25,36) m:0021 t:0021 m:0020(?) t:0020(?) m:0201 m:0020(?) t:0020(?) m:0202
+Window/nf_bar	m:0210(201,100,55) t:0210(201,120,85) l:0021 m:0021 t:0021 l:0020 m:0020 t:0020 l:00a1 l:0020 m:0020 t:0020
+Window/nf_quiet	l:0021 m:0021 t:0021 l:0020 m:0020 t:0020 l:0201 l:0020 m:0020 t:0020 l:0202
+Window/nf_midquiet	m:0210(201,25,41) t:0210(201,45,71) l:0021 m:0021 t:0021 l:0020 m:0020 t:0020 l:0201 l:0020 m:0020 t:0020 l:0202
+Window/nf_capture	l:0201 l:0202
+Window/nf_behind	m:0210(201,45,21) t:0210(201,65,51) l:0021 m:0021 t:0021 p:0006 t:0006 l:0020 m:0020 t:0020 l:0201 l:0020 m:0020 t:0020 l:0202 l:0020 m:0020 t:0020
+Window/nf_eaten	m:0210(201,45,41) t:0210(201,65,71) l:0021 m:0021 t:0021 p:0006 t:0006 l:0020 m:0020 t:0020 l:0020 m:0020 t:0020 l:0202 l:0020 m:0020 t:0020
+Window/nf_noactivate	m:0210(201,45,61) t:0210(201,65,91) l:0021 m:0021 t:0021 l:0020 m:0020 t:0020 l:0201 l:0020 m:0020 t:0020 l:0202
+Window/sd_x1	t:020b(10020,4f00ca) t:020c(10000,4f00ca) t:0319(aa,80010000)
+Window/sd_x2	t:020b(20040,4f00ca) t:020c(20000,4f00ca) t:0319(aa,80020000)
+Window/sd_x_both	t:020b(10020,4f00ca) t:020b(20060,4f00ca) t:020c(10040,4f00ca) t:0319(aa,80010040) t:020c(20000,4f00ca) t:0319(aa,80020000)
+Window/sd_x_none	t:020b(10020,4f00ca) t:020b(20060,4f00ca) t:020c(10040,4f00ca) t:0319(aa,80010040) t:020c(20000,4f00ca) t:0319(aa,80020000)
+Window/sd_x1_twice	t:020b(10020,5100cc) t:020c(10000,5100cc) t:0319(aa,80010000) t:020d(10020,5100cc) t:020c(10000,5100cc) t:0319(aa,80010000)
+Window/sd_kid	k:020b(10020,1d0020) k:020c(10000,1d0020) k:0319(bb,80010000) t:0319(bb,80010000)
+Window/sd_caption	t:00ab(20002,340096) t:00ac(20002,340096) t:0319(aa,80020000)
+Window/sd_kid_taken	k:020b(10020,1d0020) k:020c(10000,1d0020) k:0319(bb,80010000)
+Window/sd_hwheel	t:020e(780000,9600fa)
+Window/sd_hwheel_left	k:020e(ff880000,820064) t:020e(ff880000,820064)
+Window/sd_wheel	k:020a(ff880000,820064) t:020a(ff880000,820064)
+Window/sd_back_key	t:0319(aa,10000) t:0100(a6,1000001) t:0101(a6,c1000001)
+Window/sd_forward_key	t:0319(aa,20000) t:0100(a7,1000001) t:0101(a7,c1000001)
+Window/sd_metrics	5,1,0,1
+Window/state_new_0	ans=0 seen= then= is= at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=0 focus=0
+Window/state_new_1	ans=0 seen=0018[1 0] 0046[0,0 0x0 0043] 0046[0,0 0x0 0003] 001c[1] 0086[1] 0006[1 0 0] 0007[0] 0085 0014 0047[100,100 320x240 10001843] 0005[0 304x201] 0003[108,131] then=000f is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_new_2	ans=0 seen=0046[-32000,-32000 160x28 8160] 0024 0083[1] 0046[0,0 0x0 0003] 001c[1] 0086[1] 0006[1 32 0] 0047[-32000,-32000 160x28 10008160] 0003[-32000,-32000] 0005[1 0x0] then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_new_3	ans=0 seen=0024 0046[-8,-8 w+16xH+16 8060] 0024 0083[1] 0046[0,0 0x0 0003] 001c[1] 0086[1] 0006[1 0 0] 0007[0] 0085 0014 0047[-8,-8 w+16xh+16 10008060] 0003[0,23] 0005[2 w+0x697] then=000f is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_new_4	ans=0 seen=0018[1 0] 0046[0,0 0x0 0057] 0085 0014 0047[100,100 320x240 10001857] 0005[0 304x201] 0003[108,131] then=000f is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=0 focus=0
+Window/state_new_5	ans=0 seen=0018[1 0] 0046[0,0 0x0 0043] 0046[0,0 0x0 0003] 001c[1] 0086[1] 0006[1 0 0] 0007[0] 0085 0014 0047[100,100 320x240 10001843] 0005[0 304x201] 0003[108,131] then=000f is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_new_6	ans=0 seen=0046[-32000,-32000 160x28 8170] 0024 0083[1] 0047[-32000,-32000 160x28 10008170] 0003[-32000,-32000] 0005[1 0x0] then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=0 focus=0
+Window/state_new_7	ans=0 seen=0046[-32000,-32000 160x28 8170] 0024 0083[1] 0047[-32000,-32000 160x28 10008170] 0003[-32000,-32000] 0005[1 0x0] then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=0 focus=0
+Window/state_new_8	ans=0 seen=0018[1 0] 0046[0,0 0x0 0053] 0085 0014 0047[100,100 320x240 10001853] 0005[0 304x201] 0003[108,131] then=000f is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=0 focus=0
+Window/state_new_9	ans=0 seen=0018[1 0] 0046[0,0 0x0 0043] 0046[0,0 0x0 0003] 001c[1] 0086[1] 0006[1 0 0] 0007[0] 0085 0014 0047[100,100 320x240 10001843] 0005[0 304x201] 0003[108,131] then=000f is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_new_10	ans=0 seen=0018[1 0] 0046[0,0 0x0 0043] 0046[0,0 0x0 0003] 001c[1] 0086[1] 0006[1 0 0] 0007[0] 0085 0014 0047[100,100 320x240 10001843] 0005[0 304x201] 0003[108,131] then=000f is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_new_11	ans=0 seen= then= is= at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=0 focus=0
+Window/state_new_12	ans=0 seen= then= is= at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=0 focus=0
+Window/state_normal_0	ans=24 seen=0018[0 0] 0046[0,0 0x0 0083] 0047[100,100 320x240 20001887] 0086[0] 0006[0 0 0] 001c[0] 0008[0] then= is= at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=0 focus=0
+Window/state_normal_1	ans=24 seen= then= is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_normal_2	ans=24 seen=0008[0] 0046[-32000,-32000 160x28 8160] 0024 0083[1] 0047[-32000,-32000 160x28 8124] 0003[-32000,-32000] 0005[1 0x0] then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_normal_3	ans=24 seen=0024 0046[-8,-8 w+16xH+16 8020] 0024 0083[1] 0085 0014 0047[-8,-8 w+16xh+16 8020] 0003[0,23] 0005[2 w+0x697] then=000f is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_normal_4	ans=24 seen= then= is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_normal_5	ans=24 seen= then= is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_normal_6	ans=24 seen=0008[0] 0046[-32000,-32000 160x28 8170] 0024 0083[1] 0047[-32000,-32000 160x28 8130] 0003[-32000,-32000] 0005[1 0x0] then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_normal_7	ans=24 seen=0008[0] 0046[-32000,-32000 160x28 8170] 0024 0083[1] 0047[-32000,-32000 160x28 8130] 0003[-32000,-32000] 0005[1 0x0] then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_normal_8	ans=24 seen=0018[1 0] 0046[0,0 0x0 0053] then= is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_normal_9	ans=24 seen= then= is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_normal_10	ans=24 seen= then= is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_normal_11	ans=24 seen= then=0008[0] 0046[-32000,-32000 160x28 8130] 0024 0083[1] 0047[-32000,-32000 160x28 8130] 0003[-32000,-32000] 0005[1 0x0] is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_normal_12	ans=0 seen= then= is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_max_0	ans=24 seen=0018[0 0] 0046[0,0 0x0 0083] 0047[-8,-8 w+16xh+16 20001887] 0008[0] then= is=zZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_max_1	ans=24 seen=0046[100,100 320x240 8020] 0024 0083[1] 0085 0014 0047[100,100 320x240 8024] 0003[108,131] 0005[0 304x201] then= is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_max_2	ans=24 seen=0008[0] 0046[-32000,-32000 160x28 8160] 0024 0083[1] 0047[-32000,-32000 160x28 8124] 0003[-32000,-32000] 0005[1 0x0] then= is=viI at=-32000,-32000 160x28 client=0x0 place=2/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_max_3	ans=24 seen= then= is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_max_4	ans=24 seen=0046[100,100 320x240 8030] 0024 0083[1] 0085 0014 0047[100,100 320x240 8034] 0003[108,131] 0005[0 304x201] then= is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_max_5	ans=24 seen= then= is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_max_6	ans=24 seen=0008[0] 0046[-32000,-32000 160x28 8170] 0024 0083[1] 0047[-32000,-32000 160x28 8130] 0003[-32000,-32000] 0005[1 0x0] then= is=viI at=-32000,-32000 160x28 client=0x0 place=2/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_max_7	ans=24 seen=0008[0] 0046[-32000,-32000 160x28 8170] 0024 0083[1] 0047[-32000,-32000 160x28 8130] 0003[-32000,-32000] 0005[1 0x0] then= is=viI at=-32000,-32000 160x28 client=0x0 place=2/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_max_8	ans=24 seen=0018[1 0] 0046[0,0 0x0 0053] then= is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_max_9	ans=24 seen=0046[100,100 320x240 8020] 0024 0083[1] 0085 0014 0047[100,100 320x240 8024] 0003[108,131] 0005[0 304x201] then= is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_max_10	ans=24 seen=0046[100,100 320x240 8020] 0024 0083[1] 0085 0014 0047[100,100 320x240 8024] 0003[108,131] 0005[0 304x201] then= is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_max_11	ans=24 seen= then=0008[0] 0046[-32000,-32000 160x28 8130] 0024 0083[1] 0047[-32000,-32000 160x28 8130] 0003[-32000,-32000] 0005[1 0x0] is=viI at=-32000,-32000 160x28 client=0x0 place=2/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_max_12	ans=0 seen= then= is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_min_0	ans=24 seen=0018[0 0] 0046[0,0 0x0 0083] 0047[-32000,-32000 160x28 20001887] then= is=iI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_min_1	ans=24 seen=0013 0086[1] 0046[0,0 0x0 0003] 0047[-32000,-32000 160x28 1803] 0046[100,100 320x240 8120] 0024 0083[1] 0085 0014 0047[100,100 320x240 8124] 0003[108,131] 0005[0 304x201] 0007[0] 0006[1 0 0] then=000f is=v at=100,100 320x240 client=304x201 place=0/1 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_min_2	ans=24 seen= then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_min_3	ans=24 seen=0024 0013 0086[1] 0046[0,0 0x0 0003] 0047[-32000,-32000 160x28 1803] 0046[-8,-8 w+16xH+16 8120] 0024 0083[1] 0085 0014 0047[-8,-8 w+16xh+16 8124] 0003[0,23] 0005[2 w+0x697] 0007[0] 0006[1 0 0] then=000f is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_min_4	ans=24 seen=0013 0046[100,100 320x240 8130] 0024 0083[1] 0085 0014 0047[100,100 320x240 8134] 0003[108,131] 0005[0 304x201] then=000f is=v at=100,100 320x240 client=304x201 place=0/1 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_min_5	ans=24 seen= then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_min_6	ans=24 seen= then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_min_7	ans=24 seen= then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_min_8	ans=24 seen=0018[1 0] 0046[0,0 0x0 0053] then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_min_9	ans=24 seen=0013 0086[1] 0046[0,0 0x0 0003] 0047[-32000,-32000 160x28 1803] 0046[100,100 320x240 8120] 0024 0083[1] 0085 0014 0047[100,100 320x240 8124] 0003[108,131] 0005[0 304x201] 0007[0] 0006[1 0 0] then=000f is=v at=100,100 320x240 client=304x201 place=0/1 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_min_10	ans=24 seen=0013 0046[100,100 320x240 8120] 0024 0083[1] 0085 0014 0047[100,100 320x240 8124] 0003[108,131] 0005[0 304x201] 0007[0] 0006[1 0 0] then=000f is=v at=100,100 320x240 client=304x201 place=0/1 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_min_11	ans=24 seen= then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_min_12	ans=0 seen= then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_maxmin_0	ans=24 seen=0018[0 0] 0046[0,0 0x0 0083] 0047[-32000,-32000 160x28 20001887] then= is=iI at=-32000,-32000 160x28 client=0x0 place=2/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_maxmin_1	ans=24 seen=0013 0086[1] 0046[0,0 0x0 0003] 0047[-32000,-32000 160x28 1803] 0046[100,100 320x240 8120] 0024 0083[1] 0085 0014 0047[100,100 320x240 8124] 0003[108,131] 0005[0 304x201] 0007[0] 0006[1 0 0] then=000f is=v at=100,100 320x240 client=304x201 place=2/1 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_maxmin_2	ans=24 seen= then= is=viI at=-32000,-32000 160x28 client=0x0 place=2/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_maxmin_3	ans=24 seen=0024 0013 0086[1] 0046[0,0 0x0 0003] 0047[-32000,-32000 160x28 1803] 0046[-8,-8 w+16xH+16 8120] 0024 0083[1] 0085 0014 0047[-8,-8 w+16xh+16 8124] 0003[0,23] 0005[2 w+0x697] 0007[0] 0006[1 0 0] then=000f is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_maxmin_4	ans=24 seen=0024 0013 0046[-8,-8 w+16xH+16 8130] 0024 0083[1] 0085 0014 0047[-8,-8 w+16xh+16 8134] 0003[0,23] 0005[2 w+0x697] then=000f is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_maxmin_5	ans=24 seen= then= is=viI at=-32000,-32000 160x28 client=0x0 place=2/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_maxmin_6	ans=24 seen= then= is=viI at=-32000,-32000 160x28 client=0x0 place=2/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_maxmin_7	ans=24 seen= then= is=viI at=-32000,-32000 160x28 client=0x0 place=2/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_maxmin_8	ans=24 seen=0018[1 0] 0046[0,0 0x0 0053] then= is=viI at=-32000,-32000 160x28 client=0x0 place=2/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_maxmin_9	ans=24 seen=0024 0013 0086[1] 0046[0,0 0x0 0003] 0047[-32000,-32000 160x28 1803] 0046[-8,-8 w+16xH+16 8120] 0024 0083[1] 0085 0014 0047[-8,-8 w+16xh+16 8124] 0003[0,23] 0005[2 w+0x697] 0007[0] 0006[1 0 0] then=000f is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_maxmin_10	ans=24 seen=0013 0046[100,100 320x240 8120] 0024 0083[1] 0085 0014 0047[100,100 320x240 8124] 0003[108,131] 0005[0 304x201] 0007[0] 0006[1 0 0] then=000f is=v at=100,100 320x240 client=304x201 place=2/1 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_maxmin_11	ans=24 seen= then= is=viI at=-32000,-32000 160x28 client=0x0 place=2/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_maxmin_12	ans=0 seen= then= is=viI at=-32000,-32000 160x28 client=0x0 place=2/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_hidmax_0	ans=0 seen= then= is=zZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_hidmax_1	ans=0 seen=0046[100,100 320x240 8060] 0024 0083[1] 0085 0014 0047[100,100 320x240 50008064] 0003[108,131] 0005[0 304x201] then=000f is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_hidmax_2	ans=0 seen=0046[-32000,-32000 160x28 8160] 0024 0083[1] 0047[-32000,-32000 160x28 50008164] 0003[-32000,-32000] 0005[1 0x0] then= is=viI at=-32000,-32000 160x28 client=0x0 place=2/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_hidmax_3	ans=0 seen=0024 0046[-8,-8 w+16xH+16 8060] 0024 0083[1] 0085 0014 0047[-8,-8 w+16xh+16 50009866] 0005[2 w+0x697] then=000f is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_hidmax_4	ans=0 seen=0046[100,100 320x240 8070] 0024 0083[1] 0085 0014 0047[100,100 320x240 50008074] 0003[108,131] 0005[0 304x201] then=000f is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_hidmax_5	ans=0 seen=0018[1 0] 0046[0,0 0x0 0043] 0085 0014 0047[-8,-8 w+16xh+16 50001847] then=000f is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_hidmax_6	ans=0 seen=0046[-32000,-32000 160x28 8170] 0024 0083[1] 0047[-32000,-32000 160x28 50008170] 0003[-32000,-32000] 0005[1 0x0] then= is=viI at=-32000,-32000 160x28 client=0x0 place=2/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_hidmax_7	ans=0 seen=0046[-32000,-32000 160x28 8170] 0024 0083[1] 0047[-32000,-32000 160x28 50008170] 0003[-32000,-32000] 0005[1 0x0] then= is=viI at=-32000,-32000 160x28 client=0x0 place=2/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_hidmax_8	ans=0 seen=0018[1 0] 0046[0,0 0x0 0053] 0085 0014 0047[-8,-8 w+16xh+16 50001857] then=000f is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_hidmax_9	ans=0 seen=0046[100,100 320x240 8060] 0024 0083[1] 0085 0014 0047[100,100 320x240 50008064] 0003[108,131] 0005[0 304x201] then=000f is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_hidmax_10	ans=0 seen=0046[100,100 320x240 8060] 0024 0083[1] 0085 0014 0047[100,100 320x240 50008064] 0003[108,131] 0005[0 304x201] then=000f is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_hidmax_11	ans=0 seen= then= is=zZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_hidmax_12	ans=0 seen= then= is=zZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_hidmin_0	ans=0 seen= then= is=iI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_hidmin_1	ans=0 seen=0013 0046[100,100 320x240 8160] 0024 0083[1] 0085 0014 0047[100,100 320x240 50008164] 0003[108,131] 0005[0 304x201] 0007[0] 0006[1 0 0] then=000f is=v at=100,100 320x240 client=304x201 place=0/1 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_hidmin_2	ans=0 seen=0046[0,0 0x0 0057] 0047[-32000,-32000 160x28 50001857] then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_hidmin_3	ans=0 seen=0024 0013 0046[-8,-8 w+16xH+16 8160] 0024 0083[1] 0085 0014 0047[-8,-8 w+16xh+16 50008164] 0003[0,23] 0005[2 w+0x697] 0007[0] 0006[1 0 0] then=000f is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_hidmin_4	ans=0 seen=0013 0046[100,100 320x240 8170] 0024 0083[1] 0085 0014 0047[100,100 320x240 50008174] 0003[108,131] 0005[0 304x201] then=000f is=v at=100,100 320x240 client=304x201 place=0/1 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_hidmin_5	ans=0 seen=0018[1 0] 0046[0,0 0x0 0043] 0047[-32000,-32000 160x28 50001847] then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_hidmin_6	ans=0 seen=0046[0,0 0x0 0057] 0047[-32000,-32000 160x28 50001857] then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_hidmin_7	ans=0 seen=0046[0,0 0x0 0057] 0047[-32000,-32000 160x28 50001857] then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_hidmin_8	ans=0 seen=0018[1 0] 0046[0,0 0x0 0053] 0047[-32000,-32000 160x28 50001857] then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_hidmin_9	ans=0 seen=0013 0046[100,100 320x240 8160] 0024 0083[1] 0085 0014 0047[100,100 320x240 50008164] 0003[108,131] 0005[0 304x201] 0007[0] 0006[1 0 0] then=000f is=v at=100,100 320x240 client=304x201 place=0/1 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_hidmin_10	ans=0 seen=0013 0046[100,100 320x240 8160] 0024 0083[1] 0085 0014 0047[100,100 320x240 50008164] 0003[108,131] 0005[0 304x201] 0007[0] 0006[1 0 0] then=000f is=v at=100,100 320x240 client=304x201 place=0/1 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_hidmin_11	ans=0 seen= then= is=iI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_hidmin_12	ans=0 seen= then= is=iI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_frame_popup	ans=0 seen=0024 0046[0,0 w+0xH+0 8060] 0083[1] 0046[0,0 0x0 0003] 001c[1] 0086[1] 0006[1 0 0] 0007[0] 0085 0014 0047[0,0 w+0xH+0 10008060] 0003[0,0] 0005[2 w+0xH+0] then=000f is=vzZ at=0,0 w+0xH+0 client=w+0xH+0 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_frame_popup_back	ans=24 seen=0046[100,100 320x240 8020] 0083[1] 0047[100,100 320x240 8024] 0003[100,100] 0005[0 320x240] then= is=v at=100,100 320x240 client=320x240 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_frame_popup_caption	ans=0 seen=0024 0046[-3,-3 w+6xH+6 8060] 0083[1] 0046[0,0 0x0 0003] 001c[1] 0086[1] 0006[1 0 0] 0007[0] 0085 0014 0047[-3,-3 w+6xH+6 10008060] 0003[0,23] 0005[2 w+0x745] then=000f is=vzZ at=-3,-3 w+6xH+6 client=w+0x745 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_frame_popup_caption_back	ans=24 seen=0046[100,100 320x240 8020] 0083[1] 0085 0014 0047[100,100 320x240 8024] 0003[103,126] 0005[0 314x211] then= is=v at=100,100 320x240 client=314x211 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_frame_popup_thick	ans=0 seen=0024 0046[-7,-7 w+14xH+14 8060] 0024 0083[1] 0046[0,0 0x0 0003] 001c[1] 0086[1] 0006[1 0 0] 0007[0] 0085 0014 0047[-7,-7 w+14xH+14 10008060] 0003[0,0] 0005[2 w+0xH+0] then=000f is=vzZ at=-7,-7 w+14xH+14 client=w+0xH+0 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_frame_popup_thick_back	ans=24 seen=0046[100,100 320x240 8020] 0024 0083[1] 0085 0014 0047[100,100 320x240 8024] 0003[107,107] 0005[0 306x226] then= is=v at=100,100 320x240 client=306x226 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_frame_popup_box	ans=0 seen=0024 0046[0,0 w+0xH+0 8060] 0083[1] 0046[0,0 0x0 0003] 001c[1] 0086[1] 0006[1 0 0] 0007[0] 0085 0014 0047[0,0 w+0xH+0 10008060] 0003[0,0] 0005[2 w+0xH+0] then=000f is=vzZ at=0,0 w+0xH+0 client=w+0xH+0 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_frame_popup_box_back	ans=24 seen=0046[100,100 320x240 8020] 0083[1] 0047[100,100 320x240 8024] 0003[100,100] 0005[0 320x240] then= is=v at=100,100 320x240 client=320x240 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_frame_popup_caption_box	ans=0 seen=0024 0046[-3,-3 w+6xH+6 8060] 0083[1] 0046[0,0 0x0 0003] 001c[1] 0086[1] 0006[1 0 0] 0007[0] 0085 0014 0047[-3,-3 w+6xh+6 10008060] 0003[0,23] 0005[2 w+0x697] then=000f is=vzZ at=-3,-3 w+6xh+6 client=w+0x697 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_frame_popup_caption_box_back	ans=24 seen=0046[100,100 320x240 8020] 0083[1] 0085 0014 0047[100,100 320x240 8024] 0003[103,126] 0005[0 314x211] then= is=v at=100,100 320x240 client=314x211 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_frame_overlapped	ans=0 seen=0024 0046[-3,-3 w+6xH+6 8060] 0024 0083[1] 0046[0,0 0x0 0003] 001c[1] 0086[1] 0006[1 0 0] 0007[0] 0085 0014 0047[-3,-3 w+6xH+6 10008060] 0003[0,23] 0005[2 w+0x745] then=000f is=vzZ at=-3,-3 w+6xH+6 client=w+0x745 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_frame_overlapped_back	ans=24 seen=0046[100,100 320x240 8020] 0024 0083[1] 0085 0014 0047[100,100 320x240 8024] 0003[103,126] 0005[0 314x211] then= is=v at=100,100 320x240 client=314x211 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_frame_caption	ans=0 seen=0024 0046[-3,-3 w+6xH+6 8060] 0024 0083[1] 0046[0,0 0x0 0003] 001c[1] 0086[1] 0006[1 0 0] 0007[0] 0085 0014 0047[-3,-3 w+6xH+6 10008060] 0003[0,23] 0005[2 w+0x745] then=000f is=vzZ at=-3,-3 w+6xH+6 client=w+0x745 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_frame_caption_back	ans=24 seen=0046[100,100 320x240 8020] 0024 0083[1] 0085 0014 0047[100,100 320x240 8024] 0003[103,126] 0005[0 314x211] then= is=v at=100,100 320x240 client=314x211 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_frame_thick	ans=0 seen=0024 0046[-8,-8 w+16xH+16 8060] 0024 0083[1] 0046[0,0 0x0 0003] 001c[1] 0086[1] 0006[1 0 0] 0007[0] 0085 0014 0047[-8,-8 w+16xH+16 10008060] 0003[0,23] 0005[2 w+0x745] then=000f is=vzZ at=-8,-8 w+16xH+16 client=w+0x745 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_frame_thick_back	ans=24 seen=0046[100,100 320x240 8020] 0024 0083[1] 0085 0014 0047[100,100 320x240 8024] 0003[108,131] 0005[0 304x201] then= is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_frame_tool	ans=0 seen=0024 0046[-8,-8 w+16xH+16 8060] 0024 0083[1] 0046[0,0 0x0 0003] 001c[1] 0086[1] 0006[1 0 0] 0007[0] 0085 0014 0047[-8,-8 w+16xH+16 8060] 0003[0,23] 0005[2 w+0x745] then=000f is=vzZ at=-8,-8 w+16xH+16 client=w+0x745 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_frame_tool_back	ans=24 seen=0046[100,100 320x240 8020] 0024 0083[1] 0085 0014 0047[100,100 320x240 8024] 0003[108,131] 0005[0 304x201] then= is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_frame_dialog	ans=0 seen=0024 0046[-3,-3 w+6xH+6 8060] 0083[1] 0046[0,0 0x0 0003] 001c[1] 0086[1] 0006[1 0 0] 0007[0] 0085 0014 0047[-3,-3 w+6xH+6 10008060] 0003[0,23] 0005[2 w+0x745] then=000f is=vzZ at=-3,-3 w+6xH+6 client=w+0x745 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_frame_dialog_back	ans=24 seen=0046[100,100 320x240 8020] 0083[1] 0085 0014 0047[100,100 320x240 8024] 0003[103,126] 0005[0 314x211] then= is=v at=100,100 320x240 client=314x211 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_sys_max	ans=0 seen=0112[F030] 0024 0046[-8,-8 w+16xH+16 8020] 0024 0083[1] 0085 0014 0047[-8,-8 w+16xh+16 8024] 0003[0,23] 0005[2 w+0x697] then=000f is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_sys_min	ans=0 seen=0112[F020] 0008[0] 0046[-32000,-32000 160x28 8170] 0024 0083[1] 0047[-32000,-32000 160x28 8130] 0003[-32000,-32000] 0005[1 0x0] 0086[0] 0006[0 32 0] 001c[0] then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=0 focus=0
+Window/state_sys_restore	ans=0 seen=0112[F120] then= is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_sys_max_max	ans=0 seen=0112[F030] then= is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_sys_restore_max	ans=0 seen=0112[F120] 0046[100,100 320x240 8020] 0024 0083[1] 0085 0014 0047[100,100 320x240 8024] 0003[108,131] 0005[0 304x201] then= is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_sys_min_max	ans=0 seen=0112[F020] 0008[0] 0046[-32000,-32000 160x28 8170] 0024 0083[1] 0047[-32000,-32000 160x28 8130] 0003[-32000,-32000] 0005[1 0x0] then= is=viI at=-32000,-32000 160x28 client=0x0 place=2/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_sys_restore_min	ans=0 seen=0112[F120] 0013 0086[1] 0046[0,0 0x0 0003] 0047[-32000,-32000 160x28 1803] 0046[100,100 320x240 8120] 0024 0083[1] 0085 0014 0047[100,100 320x240 8124] 0003[108,131] 0005[0 304x201] 0007[0] 0006[1 0 0] then=000f is=v at=100,100 320x240 client=304x201 place=0/1 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_sys_max_min	ans=0 seen=0112[F030] 0024 0013 0046[-8,-8 w+16xH+16 8120] 0024 0083[1] 0085 0014 0047[-8,-8 w+16xh+16 8124] 0003[0,23] 0005[2 w+0x697] 0007[0] 0006[1 0 0] then=000f is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_sys_restore_maxmin	ans=0 seen=0112[F120] 0024 0013 0046[-8,-8 w+16xH+16 8120] 0024 0083[1] 0085 0014 0047[-8,-8 w+16xh+16 8124] 0003[0,23] 0005[2 w+0x697] 0007[0] 0006[1 0 0] then=000f is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_sys_max_low	ans=0 seen=0112[F032] 0024 0046[-8,-8 w+16xH+16 8020] 0024 0083[1] 0085 0014 0047[-8,-8 w+16xh+16 8024] 0003[0,23] 0005[2 w+0x697] then=000f is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_double	ans=0 seen=00a3 0112[F032] 0024 0046[-8,-8 w+16xH+16 8020] 0024 0083[1] 0085 0014 0047[-8,-8 w+16xh+16 8024] 0003[0,23] 0005[2 w+0x697] then=000f is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_double_max	ans=0 seen=00a3 0112[F122] 0046[100,100 320x240 8020] 0024 0083[1] 0085 0014 0047[100,100 320x240 8024] 0003[108,131] 0005[0 304x201] then= is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_nobox_max	ans=0 seen=0112[F030] 0024 0046[-3,-3 w+6xH+6 8020] 0024 0083[1] 0085 0014 0047[-3,-3 w+6xH+6 8024] 0003[0,23] 0005[2 w+0x745] then=000f is=vzZ at=-3,-3 w+6xH+6 client=w+0x745 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_nobox_min	ans=0 seen=0112[F020] 0008[0] 0046[-32000,-32000 160x28 8170] 0024 0083[1] 0047[-32000,-32000 160x28 8130] 0003[-32000,-32000] 0005[1 0x0] 0086[0] 0006[0 32 0] 001c[0] then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=0 focus=0
+Window/state_nobox_double	ans=0 seen=00a3 then= is=v at=100,100 320x240 client=314x211 place=0/1 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_close_window	ans=1 seen=0008[0] 0046[-32000,-32000 160x28 8160] 0024 0083[1] 0047[-32000,-32000 160x28 8124] 0003[-32000,-32000] 0005[1 0x0] then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_open_icon	ans=1 seen=0013 0046[100,100 320x240 8120] 0024 0083[1] 0085 0014 0047[100,100 320x240 8124] 0003[108,131] 0005[0 304x201] 0007[0] 0006[1 0 0] then=000f is=v at=100,100 320x240 client=304x201 place=0/1 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_no_open	ans=24 seen=0013 then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=0 focus=0
+Window/state_no_open_sys	ans=0 seen=0112[F120] 0013 then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=0 focus=0
+Window/state_no_open_max	ans=24 seen=0024 0013 then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=0 focus=0
+Window/state_made_max	ans=-1 seen=0024 0083[0] 0024 0046[-8,-8 w+16xH+16 8030] 0024 0083[1] 0047[-8,-8 w+16xh+16 8038] 0003[0,23] 0005[2 w+0x697] 0018[1 0] 0046[0,0 0x0 0043] 0046[0,0 0x0 0003] 001c[1] 0086[0] 0006[1 0 0] 0007[0] 0085 0014 0047[-8,-8 w+16xh+16 10001847] 0005[2 w+0x697] 0003[0,23] then=000f is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_made_min	ans=-1 seen=0024 0083[0] 0046[-32000,-32000 160x28 8130] 0024 0083[1] 0047[-32000,-32000 160x28 8938] 0003[-32000,-32000] 0005[1 0x0] 0018[1 0] 0046[0,0 0x0 0043] 0046[0,0 0x0 0003] 001c[1] 0086[0] 0006[1 32 0] 0047[-32000,-32000 160x28 10001847] 0005[1 0x0] 0003[-32000,-32000] then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_made_max_hidden	ans=-1 seen=0024 0083[0] 0024 0046[-8,-8 w+16xH+16 8030] 0024 0083[1] 0047[-8,-8 w+16xh+16 8038] 0003[0,23] 0005[2 w+0x697] then= is=zZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=0 focus=0
+Window/state_made_max_1	ans=0 seen=0046[100,100 320x240 8060] 0024 0083[1] 0046[0,0 0x0 0003] 001c[1] 0086[0] 0006[1 0 0] 0007[0] 0085 0014 0047[100,100 320x240 10008064] 0003[108,131] 0005[0 304x201] then=000f is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_made_max_5	ans=0 seen=0018[1 0] 0046[0,0 0x0 0043] 0046[0,0 0x0 0003] 001c[1] 0086[0] 0006[1 0 0] 0007[0] 0085 0014 0047[-8,-8 w+16xh+16 10001847] 0005[2 w+0x697] 0003[0,23] then=000f is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_made_max_10	ans=0 seen=0046[100,100 320x240 8060] 0024 0083[1] 0046[0,0 0x0 0003] 001c[1] 0086[0] 0006[1 0 0] 0007[0] 0085 0014 0047[100,100 320x240 10008064] 0003[108,131] 0005[0 304x201] then=000f is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_made_min_1	ans=0 seen=0013 0046[100,100 320x240 8160] 0024 0083[1] 0046[0,0 0x0 0003] 001c[1] 0086[0] 0006[1 0 0] 0007[0] 0085 0014 0047[100,100 320x240 10008164] 0003[108,131] 0005[0 304x201] 0006[1 0 0] then=000f is=v at=100,100 320x240 client=304x201 place=0/1 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_made_min_5	ans=0 seen=0018[1 0] 0046[0,0 0x0 0043] 0046[0,0 0x0 0003] 001c[1] 0086[0] 0006[1 32 0] 0047[-32000,-32000 160x28 10001847] 0005[1 0x0] 0003[-32000,-32000] then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_place_new_max	ans=1 seen=0046[50,60 400x300 0014] 0024 0083[1] 0047[50,60 400x300 001C] 0003[58,91] 0005[0 384x261] 0024 0046[-8,-8 w+16xH+16 8060] 0024 0083[1] 0046[0,0 0x0 0003] 001c[1] 0086[0] 0006[1 0 0] 0007[0] 0085 0014 0047[-8,-8 w+16xh+16 10008060] 0003[0,23] 0005[2 w+0x697] then=000f is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=5,6 max=-1,-1 normal=50,60,450,360 active=m focus=m
+Window/state_place_new_max_back	ans=0 seen= then= is=v at=50,60 400x300 client=384x261 place=0/1 min=5,6 max=-1,-1 normal=50,60,450,360 active=m focus=m
+Window/state_place_min	ans=1 seen=0046[70,80 410x310 0014] 0024 0083[1] 0085 0014 0047[70,80 410x310 0014] 0003[78,111] 0005[0 394x271] 0008[0] 0046[-32000,-32000 160x28 8160] 0024 0083[1] 0085 0047[-32000,-32000 160x28 8124] 0003[-32000,-32000] 0005[1 0x0] then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=70,80,480,390 active=m focus=0
+Window/state_place_min_again	ans=1 seen=0046[5,6 0x0 0015] 0047[-32000,-32000 160x28 0815] 0003[-32000,-32000] then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=71,81,482,392 active=m focus=0
+Window/state_place_min_tomax	ans=1 seen= then= is=viI at=-32000,-32000 160x28 client=0x0 place=2/2 min=-32000,-32000 max=-1,-1 normal=72,82,484,394 active=m focus=0
+Window/state_place_min_tomax_back	ans=24 seen=0024 0013 0086[1] 0046[0,0 0x0 0003] 0047[-32000,-32000 160x28 1803] 0046[-8,-8 w+16xH+16 8120] 0024 0083[1] 0085 0014 0047[-8,-8 w+16xh+16 8124] 0003[0,23] 0005[2 w+0x697] 0007[0] 0006[1 0 0] then=000f is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-32000,-32000 max=-1,-1 normal=72,82,484,394 active=m focus=m
+Window/state_place_max_move	ans=1 seen= then= is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=5,6 max=-1,-1 normal=73,83,486,396 active=m focus=m
+Window/state_place_max_point	ans=1 seen= then= is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=5,6 max=-1,-1 normal=74,84,488,398 active=m focus=m
+Window/state_place_max_normal	ans=1 seen=0046[75,85 415x315 8020] 0024 0083[1] 0085 0014 0047[75,85 415x315 8024] 0003[83,116] 0005[0 399x276] then= is=v at=75,85 415x315 client=399x276 place=0/1 min=5,6 max=-1,-1 normal=75,85,490,400 active=m focus=m
+Window/state_place_max_hide	ans=1 seen=0046[76,86 416x316 0014] 0024 0083[1] 0085 0014 0047[76,86 416x316 0014] 0003[84,117] 0005[0 400x277] 0018[0 0] 0046[0,0 0x0 0083] 0047[76,86 416x316 20001887] 0005[0 400x277] 0003[84,117] 0086[0] 0006[0 0 0] 001c[0] 0008[0] then= is= at=76,86 416x316 client=400x277 place=0/1 min=5,6 max=-1,-1 normal=76,86,492,402 active=0 focus=0
+Window/state_place_tomax_normal	ans=1 seen=0046[77,87 417x317 0014] 0024 0083[1] 0047[77,87 417x317 001C] 0003[85,118] 0005[0 401x278] 0018[1 0] 0046[0,0 0x0 0043] 0046[0,0 0x0 0003] 001c[1] 0086[1] 0006[1 0 0] 0007[0] 0085 0014 0047[77,87 417x317 10001843] then=000f is=v at=77,87 417x317 client=401x278 place=0/1 min=5,6 max=-1,-1 normal=77,87,494,404 active=m focus=m
+Window/state_max_setpos	ans=1 seen=0046[30,40 333x222 0004] 0024 0083[1] 0085 0014 0047[30,40 333x222 0004] 0003[38,71] 0005[2 317x183] then= is=vzZ at=30,40 333x222 client=317x183 place=2/3 min=-1,-1 max=30,40 normal=100,100,420,340 active=m focus=m
+Window/state_max_setpos_back	ans=24 seen=0046[100,100 320x240 8020] 0024 0083[1] 0085 0014 0047[100,100 320x240 8024] 0003[108,131] 0005[0 304x201] then=000f is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_min_setpos	ans=1 seen=0046[31,41 334x223 0014] 0024 0047[-32000,-32000 160x28 0815] 0003[-32000,-32000] then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_min_setpos_back	ans=24 seen=0013 0046[100,100 320x240 8120] 0024 0083[1] 0085 0014 0047[100,100 320x240 8124] 0003[108,131] 0005[0 304x201] 0007[0] 0006[1 0 0] then=000f is=v at=100,100 320x240 client=304x201 place=0/1 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_min_invalidate	ok=1 update=1 0,0,0,0 visible=1
+Window/state_min_invalidate_pump	ans=0 seen= then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_info_max	ans=0 seen=0024 0046[11,22 300x200 8060] 0024 0083[1] 0046[0,0 0x0 0003] 001c[1] 0086[0] 0006[1 0 0] 0007[0] 0085 0014 0047[11,22 300x200 10008060] 0003[19,53] 0005[2 284x161] then=000f is=vzZ at=11,22 300x200 client=284x161 place=2/3 min=-1,-1 max=11,22 normal=100,100,420,340 active=m focus=m
+Window/state_info_max_back	ans=24 seen=0046[100,100 320x240 8020] 0024 0083[1] 0085 0014 0047[100,100 320x240 8020] 0003[108,131] 0005[0 304x201] then=000f is=v at=100,100 320x240 client=304x201 place=0/1 min=-1,-1 max=11,22 normal=100,100,420,340 active=m focus=m
+Window/state_info_track	ans=0 seen=0024 0046[-8,-8 w+16xH+16 8060] 0024 0083[1] 0046[0,0 0x0 0003] 001c[1] 0086[0] 0006[1 0 0] 0007[0] 0085 0014 0047[-8,-8 330x220 10008060] 0003[0,23] 0005[2 314x181] then=000f is=vzZ at=-8,-8 330x220 client=314x181 place=2/3 min=-1,-1 max=-8,-8 normal=100,100,420,340 active=m focus=m
+Window/state_info_track_back	ans=24 seen=0046[100,100 320x240 8020] 0024 0083[1] 0085 0014 0047[100,100 320x220 8020] 0003[108,131] 0005[0 304x181] then= is=v at=100,100 320x220 client=304x181 place=0/1 min=-1,-1 max=-1,-1 normal=100,100,420,320 active=m focus=m
+Window/state_child_max	ans=24 seen=0024 0046[-8,-8 500x377 8020] 0024 0083[1] 0022 0014 0047[-8,-8 500x377 8024] 0003[0,23] 0005[2 484x338] 0083[1] 0014 then=000f 000f 0085 0014 is=vzZ at=200,173 500x377 client=484x338 place=2/3 min=-1,-1 max=-8,-8 normal=20,30,156,120 active=? focus=?
+Window/state_child_max_back	ans=24 seen=0046[20,30 136x90 8020] 0024 0083[1] 0022 0014 0047[20,30 136x90 8024] 0003[28,61] 0005[0 120x51] 0083[1] 0014 then=000f 000f 0085 is=v at=228,211 136x90 client=120x51 place=0/1 min=-1,-1 max=-8,-8 normal=20,30,156,120 active=? focus=?
+Window/state_child_min	ans=24 seen=0046[0,333 160x28 8160] 0024 0083[1] 0022 0014 0047[0,333 160x28 8124] 0003[0,333] 0005[1 0x0] 0083[1] 0014 then=000f 000f 0085 is=viI at=208,514 160x28 client=0x0 place=0/2 min=0,333 max=-8,-8 normal=20,30,156,120 active=? focus=?
+Window/state_child_min_back	ans=24 seen=0013 0046[20,30 136x90 8120] 0024 0083[1] 0022 0014 0047[20,30 136x90 8124] 0003[28,61] 0005[0 120x51] 0083[1] 0014 0008[m] 0007[?] then=000f 000f 0085 0014 is=v at=228,211 136x90 client=120x51 place=0/1 min=0,333 max=-8,-8 normal=20,30,156,120 active=? focus=m
+Window/state_child_plain_max	ans=24 seen=0024 0046[0,0 484x361 8020] 0083[1] 0022 0014 0047[0,0 484x361 8024] 0003[0,0] 0005[2 484x361] then=000f 000f 0085 0014 is=vzZ at=208,181 484x361 client=484x361 place=2/3 min=-1,-1 max=0,0 normal=20,30,140,120 active=? focus=?
+Window/state_child_plain_max_back	ans=24 seen=0046[20,30 120x90 8020] 0083[1] 0022 0014 0047[20,30 120x90 8024] 0003[20,30] 0005[0 120x90] then=000f 0085 is=v at=228,211 120x90 client=120x90 place=0/1 min=-1,-1 max=0,0 normal=20,30,140,120 active=? focus=?
+Window/state_child_plain_min	ans=24 seen=0046[0,333 160x28 8160] 0083[1] 0022 0014 0047[0,333 160x28 8124] 0003[0,333] 0005[1 0x0] then=000f 000f 0085 is=viI at=208,514 160x28 client=0x0 place=0/2 min=0,333 max=0,0 normal=20,30,140,120 active=? focus=?
+Window/state_child_plain_min_back	ans=24 seen=0013 0046[20,30 120x90 8120] 0083[1] 0022 0014 0047[20,30 120x90 8124] 0003[20,30] 0005[0 120x90] 0008[m] 0007[?] then=000f 000f 0085 0014 is=v at=228,211 120x90 client=120x90 place=0/1 min=0,333 max=0,0 normal=20,30,140,120 active=? focus=m
+Window/state_owner_max	ans=24 seen=0024 o:0046[0,0 0x0 0013] 0046[-8,-8 w+16xH+16 8020] 0024 0083[1] o:0086[0] o:0006[0 0 m] o:0046[0,0 0x0 0013] 0046[0,0 0x0 0003] 0086[0] 0006[1 0 o] o:0008[m] 0007[o] 0085 0014 0047[-8,-8 w+16xh+16 8020] 0003[0,23] 0005[2 w+0x697] then=000f is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-1,-1 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_owner_min	ans=24 seen=o:0018[0 1] o:0018[0 0] o:0046[0,0 0x0 0097] o:0047[150,150 200x100 1897] 0008[0] o:0046[0,0 0x0 0013] 0046[-32000,-32000 160x28 8170] 0024 0083[1] o:0047[150,150 200x100 181B] 0047[-32000,-32000 160x28 8130] 0003[-32000,-32000] 0005[1 0x0] then= is=viI at=-32000,-32000 160x28 client=0x0 place=2/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_owner_min_owned	visible=0 style=0
+Window/state_owner_min_back	ans=24 seen=0024 0013 0086[1] o:0046[0,0 0x0 0013] 0046[0,0 0x0 0003] o:0047[150,150 200x100 181B] 0047[-32000,-32000 160x28 1803] o:0046[0,0 0x0 0013] 0046[-8,-8 w+16xH+16 8120] 0024 0083[1] 0085 0014 0047[-8,-8 w+16xh+16 8124] 0003[0,23] 0005[2 w+0x697] o:0018[1 3] o:0018[1 0] o:0046[0,0 0x0 0057] o:0085 o:0014 o:0047[150,150 200x100 10001857] 0007[0] 0006[1 0 0] then=o:000f 000f is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_owner_back_owned	visible=1 style=1
+Window/state_owner_hidden_owned_back	ans=24 seen=0024 0013 o:0046[0,0 0x0 0013] 0046[-8,-8 w+16xH+16 8120] 0024 0083[1] o:0046[0,0 0x0 0013] 0046[0,0 0x0 0003] o:001c[1] 001c[1] 0086[1] 0006[1 0 0] 0007[0] 0085 0014 o:0047[150,150 200x100 181B] 0047[-8,-8 w+16xh+16 8120] 0003[0,23] 0005[2 w+0x697] 0006[1 0 0] then=000f is=vzZ at=-8,-8 w+16xh+16 client=w+0x697 place=2/3 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_owner_hidden_owned	visible=0
+Window/state_beside_6	ans=24 seen=0008[0] 0046[-32000,-32000 160x28 8170] 0024 0083[1] 0047[-32000,-32000 160x28 8130] 0003[-32000,-32000] 0005[1 0x0] 0086[0] 0006[0 32 o] o:0046[0,0 0x0 0003] o:0086[1] o:0006[1 0 m] o:0007[0] then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=o focus=o
+Window/state_beside_6_back	ans=24 seen=0013 0046[100,100 320x240 8120] 0024 0083[1] o:0086[0] o:0006[0 0 m] 0046[0,0 0x0 0003] 0086[1] 0006[1 0 o] o:0008[m] 0007[o] 0085 0014 0047[100,100 320x240 8120] 0003[108,131] 0005[0 304x201] 0006[1 0 0] then=000f is=v at=100,100 320x240 client=304x201 place=0/1 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=m
+Window/state_beside_2	ans=24 seen=0008[0] 0046[-32000,-32000 160x28 8160] 0024 0083[1] 0047[-32000,-32000 160x28 8124] 0003[-32000,-32000] 0005[1 0x0] then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_beside_7	ans=24 seen=0008[0] 0046[-32000,-32000 160x28 8170] 0024 0083[1] 0047[-32000,-32000 160x28 8130] 0003[-32000,-32000] 0005[1 0x0] then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/state_beside_idle_6	ans=24 seen=0046[-32000,-32000 160x28 8170] 0024 0083[1] 0047[-32000,-32000 160x28 8130] 0003[-32000,-32000] 0005[1 0x0] then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=o focus=o
+Window/state_beside_activate_min	ans=1 seen=o:0086[0] o:0006[0 0 m] 0046[0,0 0x0 0003] 0047[-32000,-32000 160x28 1803] 0086[1] 0006[1 32 o] o:0008[0] then= is=viI at=-32000,-32000 160x28 client=0x0 place=0/2 min=-32000,-32000 max=-1,-1 normal=100,100,420,340 active=m focus=0
+Window/drives_list_dosdevices	open=00000000 first_need=68 name_at=64 type_at=2 name_max=2 type_max=2 next_zero=1 some=1 c=0 letters=0 others=1 all_links=1 directories=0 end=8000001A
+Window/drives_list_question	open=00000000 first_need=68 name_at=64 type_at=2 name_max=2 type_max=2 next_zero=1 some=1 c=0 letters=0 others=1 all_links=1 directories=0 end=8000001A
+Window/drives_list_global	open=00000000 first_need=68 name_at=64 type_at=2 name_max=2 type_max=2 next_zero=1 some=1 c=1 letters=1 others=1 all_links=1 directories=0 end=8000001A
+Window/drives_list_question_slash	open=C0000033
+Window/drives_list_root	open=00000000 first_need=68 name_at=64 type_at=2 name_max=2 type_max=2 next_zero=1 some=1 c=0 letters=0 others=1 all_links=0 directories=18 end=8000001A
+Window/drives_list_device	open=00000000 first_need=68 name_at=64 type_at=2 name_max=2 type_max=2 next_zero=1 some=1 c=0 letters=0 others=1 all_links=0 directories=5 end=8000001A
+Window/drives_link_dosdevices	open=00000000 read=00000000 length=some need=2 to=\??
+Window/drives_link_question	open=C0000024
+Window/drives_link_global_global	open=00000000 read=00000000 length=some need=2 to=\GLOBAL??
+Window/drives_link_question_global	open=00000000 read=00000000 length=some need=2 to=\Global??
+Window/drives_link_globalroot	open=00000000 read=00000000 length=0 need=2 to=
+Window/drives_link_c	open=00000000 read=00000000 length=some need=2 to=\Device\HarddiskVolumeN
+Window/drives_link_c_question	open=00000000 read=00000000 length=some need=2 to=\Device\HarddiskVolumeN
+Window/drives_link_c_global	open=00000000 read=00000000 length=some need=2 to=\Device\HarddiskVolumeN
+Window/drives_link_c_through_global	open=00000000 read=00000000 length=some need=2 to=\Device\HarddiskVolumeN
+Window/drives_link_c_small	open=00000000 read=00000000 length=some need=2 to=\Device\HarddiskVolumeN
+Window/drives_link_c_small_sensitive	open=00000000 read=00000000 length=some need=2 to=\Device\HarddiskVolumeN
+Window/drives_link_c_slash	open=C0000024
+Window/drives_link_nul	open=00000000 read=00000000 length=some need=2 to=\Device\Null
+Window/drives_link_con	open=00000000 read=00000000 length=some need=2 to=\Device\ConDrv\Console
+Window/drives_link_pipe	open=00000000 read=00000000 length=some need=2 to=\Device\NamedPipe
+Window/drives_link_unc	open=00000000 read=00000000 length=some need=2 to=\Device\Mup
+Window/drives_link_com9	open=C0000034
+Window/drives_link_missing	open=C0000034
+Window/drives_link_systemroot	open=00000000 read=00000000 length=some need=2 to=\Device\BootDevice\Windows
+Window/drives_query_short	C0000023 context=77 need_some=1
+Window/drives_query_none	C0000023 context=77 need_some=1
+Window/drives_query_batch	00000105 context_same=1 some=1 need_in=1
+Window/drives_query_batch_next	00000105 moved=1
+Window/drives_query_batch_short	00000105 context=0 need_some=1
+Window/drives_query_batch_all	00000000
+Window/drives_query_batch_after	8000001A
+Window/drives_query_beyond	8000001A context=5000
+Window/drives_query_no_context	C0000005
+Window/drives_query_no_need	00000000
+Window/drives_query_no_access	open=00000000 query=C0000022
+Window/drives_query_event	C0000024
+Window/drives_mask	c=1 strings=1 first=C:\ type=3
+Window/drives_dos_c	extra=2 err=0 to=\Device\HarddiskVolumeN
+Window/drives_dos_slash	n=0 err=6
+Window/drives_dos_short	n=0 err=122
+Window/drives_dos_missing	n=0 err=2
+Window/drives_dos_all	some=1 c=1 nul=1 pipe=1 end=0
+Window/drives_define	ok=1 mask=1 type=3 prefix=1 exists=1 removed=1 mask=0
+Window/drives_remove_again	ok=1 err=0
+Window/dibpal_make_1	ok=1 err=0 got=104 bm=16x4 stride=4 bpp=1 bits=1 used=2 important=2 size=16 comp=0
+Window/dibpal_table_1	n=2 first=000000 last=FFFFFF
+Window/dibpal_pixels_1	000000/000000 000000/000000 000000/000000 FFFFFF/FFFFFF 000000/000000 000000/000000 000000/000000 000000/000000 FFFFFF/FFFFFF 000000/000000 FFFFFF/FFFFFF FFFFFF/FFFFFF 000000/000000 000000/000000 000000/000000 000000/000000 nearest=000000
+Window/dibpal_pixel_bits_1	10B00000 00000000 00000000 00000000
+Window/dibpal_fill_bits_1	F8E00000
+Window/dibpal_dither_bits_1	00000000
+Window/dibpal_set_1	n=2 000000>010203 FFFFFF>070809 beyond=0 part=1 090807
+Window/dibpal_to_wide_1	ok=1 030201 030201 030201 090807 090807 030201 090807 090807 030201 090807 030201 030201 030201 030201 090807 030201
+Window/dibpal_from_wide_1	DDFF0000
+Window/dibpal_xor_wide_1	00000000
+Window/dibpal_stretch_1	ok=1 030201 030201 030201 030201 030201 030201 090807 090807
+Window/dibpal_other_table_1	E4BD0000
+Window/dibpal_query_1	n=1 bpp=1 comp=0 used=2 important=2 size=16 h=4 first=000000
+Window/dibpal_read_1_as_1	n=1 used=0 size=16 c0=000000 c1=FFFFFF c2=000000 clast=FFFFFF sum=00FFFFFF bits=E4BD
+Window/dibpal_read_1_as_4	n=1 used=0 size=32 c0=000000 c1=800000 c2=008000 clast=FFFFFF sum=F9488F00 bits=FFF00F00F0FFFF0F
+Window/dibpal_read_1_as_8	n=1 used=0 size=64 c0=000000 c1=800000 c2=008000 clast=FFFFFF sum=1A885064 bits=FFFFFF0000FF0000FF00FFFFFFFF00FF
+Window/dibpal_make_4	ok=1 err=0 got=104 bm=16x4 stride=8 bpp=4 bits=1 used=16 important=16 size=32 comp=0
+Window/dibpal_table_4	n=16 first=000000 last=FF00FF
+Window/dibpal_pixels_4	0000FF/0000FF 0000FF/0000FF 000000/000000 FFFFFF/FFFFFF 563412/563412 808080/808080 000000/000000 00FF00/00FF00 C0C0C0/C0C0C0 808080/808080 808080/808080 FF00FF/FF00FF 000000/000000 563412/563412 008080/008080 FF0000/FF0000 nearest=0000FF
+Window/dibpal_pixel_bits_4	22017503 855F07C4 00000000 00000000
+Window/dibpal_fill_bits_4	88888777 FFF70007
+Window/dibpal_dither_bits_4	55555555 55555555
+Window/dibpal_set_4	n=2 FFFFFF>070809 0000FF>0000FF beyond=0 part=3 090807
+Window/dibpal_to_wide_4	ok=1 090807 000080 0000FF FF0000 FFFF00 800000 800000 030201 000080 123456 800080 008080 030201 808080 FF0000 808000
+Window/dibpal_from_wide_4	22077503 855F17C4
+Window/dibpal_xor_wide_4	00000000 00000000
+Window/dibpal_stretch_4	ok=1 090807 090807 000080 000080 0000FF 0000FF FF0000 FF0000
+Window/dibpal_other_table_4	E4BD966F 4821FAD3
+Window/dibpal_query_4	n=1 bpp=4 comp=0 used=16 important=16 size=32 h=4 first=000000
+Window/dibpal_read_4_as_1	n=1 used=0 size=16 c0=000000 c1=FFFFFF c2=000000 clast=FFFFFF sum=00FFFFFF bits=0758
+Window/dibpal_read_4_as_4	n=1 used=0 size=32 c0=000000 c1=FFFFFF c2=FF0000 clast=FF00FF sum=403C26F5 bits=E4BD966F4821FAD3
+Window/dibpal_read_4_as_8	n=1 used=0 size=64 c0=000000 c1=800000 c2=008000 clast=FFFFFF sum=1A885064 bits=06FC040501FBFBFDFC07F9FFFD0205FA
+Window/dibpal_make_8	ok=1 err=0 got=104 bm=16x4 stride=16 bpp=8 bits=1 used=256 important=256 size=64 comp=0
+Window/dibpal_table_8	n=256 first=000000 last=FFFFFF
+Window/dibpal_pixels_8	0000FF/0000FF 0000FF/0000FF 000000/000000 FFFFFF/FFFFFF 563412/563412 646464/646464 000000/000000 00FF00/00FF00 C0C0C0/C0C0C0 7F7F7F/7F7F7F 808080/808080 FF00FF/FF00FF 111111/111111 3C3C3C/3C3C3C 008080/008080 FF0000/FF0000 nearest=0000FF
+Window/dibpal_pixel_bits_8	02020001 07640003 087F050F 113C0C04
+Window/dibpal_fill_bits_8	F8F8F8F8 F8070707 FFFFFF07 00000007
+Window/dibpal_dither_bits_8	5A5A5A5A 5A5A5A5A 5A5A5A5A 5A5A5A5A
+Window/dibpal_set_8	n=2 1B1B1B>1B1B1B 909090>909090 beyond=0 part=3 090807
+Window/dibpal_to_wide_8	ok=1 1B1B1B 424242 696969 909090 B7B7B7 DEDEDE 808080 2C2C2C 535353 7A7A7A A1A1A1 C8C8C8 EFEFEF 161616 3D3D3D 646464
+Window/dibpal_from_wide_8	02020034 34640003 C47C840F 143C9804
+Window/dibpal_xor_wide_8	00000000 00000000 00000000 00000000
+Window/dibpal_stretch_8	ok=1 1B1B1B 1B1B1B 424242 424242 696969 696969 909090 909090
+Window/dibpal_other_table_8	E4BD966F 4821FAD3 AC855E37 10E9C29B
+Window/dibpal_query_8	n=1 bpp=8 comp=0 used=256 important=256 size=64 h=4 first=000000
+Window/dibpal_read_8_as_1	n=1 used=0 size=16 c0=000000 c1=FFFFFF c2=000000 clast=FFFFFF sum=00FFFFFF bits=E3C7
+Window/dibpal_read_8_as_4	n=1 used=0 size=32 c0=000000 c1=800000 c2=008000 clast=FFFFFF sum=F9488F00 bits=F87770F887700F87
+Window/dibpal_read_8_as_8	n=1 used=0 size=64 c0=000000 c1=FFFFFF c2=FF0000 clast=FFFFFF sum=FF11096D bits=E4BD966F4821FAD3AC855E3710E9C29B
+Window/dibpal_read_wide_as_1	n=1 used=0 size=16 sum=00FFFFFF bits=0000 table=000000,FFFFFF
+Window/dibpal_read_wide_as_4	n=1 used=0 size=32 sum=F9488F00 bits=0000000000000000 table=000000,800000,008000,808000,000080,800080,008080,808080,C0C0C0,FF0000,00FF00,FFFF00,0000FF,FF00FF,00FFFF,FFFFFF
+Window/dibpal_read_wide_as_8	n=1 used=0 size=64 sum=1A885064 bits=00000000000000000000000000000000 table=000000,800000,008000,808000,000080,800080,008080,C0C0C0,C0DCC0,A6CAF0,402000,602000,802000,A02000,C02000,E02000,004000,204000,404000,604000,804000,A04000,C04000,E04000,006000,206000,406000,606000,806000,A06000,C06000,E06000,008000,208000,408000,608000,808000,A08000,C08000,E08000,00A000,20A000,40A000,60A000,80A000,A0A000,C0A000,E0A000,00C000,20C000,40C000,60C000,80C000,A0C000,C0C000,E0C000,00E000,20E000,40E000,60E000,80E000,A0E000,C0E000,E0E000,000040,200040,400040,600040,800040,A00040,C00040,E00040,002040,202040,402040,602040,802040,A02040,C02040,E02040,004040,204040,404040,604040,804040,A04040,C04040,E04040,006040,206040,406040,606040,806040,A06040,C06040,E06040,008040,208040,408040,608040,808040,A08040,C08040,E08040,00A040,20A040,40A040,60A040,80A040,A0A040,C0A040,E0A040,00C040,20C040,40C040,60C040,80C040,A0C040,C0C040,E0C040,00E040,20E040,40E040,60E040,80E040,A0E040,C0E040,E0E040,000080,200080,400080,600080,800080,A00080,C00080,E00080,002080,202080,402080,602080,802080,A02080,C02080,E02080,004080,204080,404080,604080,804080,A04080,C04080,E04080,006080,206080,406080,606080,806080,A06080,C06080,E06080,008080,208080,408080,608080,808080,A08080,C08080,E08080,00A080,20A080,40A080,60A080,80A080,A0A080,C0A080,E0A080,00C080,20C080,40C080,60C080,80C080,A0C080,C0C080,E0C080,00E080,20E080,40E080,60E080,80E080,A0E080,C0E080,E0E080,0000C0,2000C0,4000C0,6000C0,8000C0,A000C0,C000C0,E000C0,0020C0,2020C0,4020C0,6020C0,8020C0,A020C0,C020C0,E020C0,0040C0,2040C0,4040C0,6040C0,8040C0,A040C0,C040C0,E040C0,0060C0,2060C0,4060C0,6060C0,8060C0,A060C0,C060C0,E060C0,0080C0,2080C0,4080C0,6080C0,8080C0,A080C0,C080C0,E080C0,00A0C0,20A0C0,40A0C0,60A0C0,80A0C0,A0A0C0,C0A0C0,E0A0C0,00C0C0,20C0C0,40C0C0,60C0C0,80C0C0,A0C0C0,FFFBF0,A0A0A4,808080,FF0000,00FF00,FFFF00,0000FF,FF00FF,00FFFF,FFFFFF
+Window/dibpal_read_ddb_as_1	n=1 used=0 size=16 sum=00FFFFFF bits=0000 table=000000,FFFFFF
+Window/dibpal_read_ddb_as_4	n=1 used=0 size=32 sum=F9488F00 bits=0000000000000000 table=000000,800000,008000,808000,000080,800080,008080,808080,C0C0C0,FF0000,00FF00,FFFF00,0000FF,FF00FF,00FFFF,FFFFFF
+Window/dibpal_read_ddb_as_8	n=1 used=0 size=64 sum=1A885064 bits=00000000000000000000000000000000 table=000000,800000,008000,808000,000080,800080,008080,C0C0C0,C0DCC0,A6CAF0,402000,602000,802000,A02000,C02000,E02000,004000,204000,404000,604000,804000,A04000,C04000,E04000,006000,206000,406000,606000,806000,A06000,C06000,E06000,008000,208000,408000,608000,808000,A08000,C08000,E08000,00A000,20A000,40A000,60A000,80A000,A0A000,C0A000,E0A000,00C000,20C000,40C000,60C000,80C000,A0C000,C0C000,E0C000,00E000,20E000,40E000,60E000,80E000,A0E000,C0E000,E0E000,000040,200040,400040,600040,800040,A00040,C00040,E00040,002040,202040,402040,602040,802040,A02040,C02040,E02040,004040,204040,404040,604040,804040,A04040,C04040,E04040,006040,206040,406040,606040,806040,A06040,C06040,E06040,008040,208040,408040,608040,808040,A08040,C08040,E08040,00A040,20A040,40A040,60A040,80A040,A0A040,C0A040,E0A040,00C040,20C040,40C040,60C040,80C040,A0C040,C0C040,E0C040,00E040,20E040,40E040,60E040,80E040,A0E040,C0E040,E0E040,000080,200080,400080,600080,800080,A00080,C00080,E00080,002080,202080,402080,602080,802080,A02080,C02080,E02080,004080,204080,404080,604080,804080,A04080,C04080,E04080,006080,206080,406080,606080,806080,A06080,C06080,E06080,008080,208080,408080,608080,808080,A08080,C08080,E08080,00A080,20A080,40A080,60A080,80A080,A0A080,C0A080,E0A080,00C080,20C080,40C080,60C080,80C080,A0C080,C0C080,E0C080,00E080,20E080,40E080,60E080,80E080,A0E080,C0E080,E0E080,0000C0,2000C0,4000C0,6000C0,8000C0,A000C0,C000C0,E000C0,0020C0,2020C0,4020C0,6020C0,8020C0,A020C0,C020C0,E020C0,0040C0,2040C0,4040C0,6040C0,8040C0,A040C0,C040C0,E040C0,0060C0,2060C0,4060C0,6060C0,8060C0,A060C0,C060C0,E060C0,0080C0,2080C0,4080C0,6080C0,8080C0,A080C0,C080C0,E080C0,00A0C0,20A0C0,40A0C0,60A0C0,80A0C0,A0A0C0,C0A0C0,E0A0C0,00C0C0,20C0C0,40C0C0,60C0C0,80C0C0,A0C0C0,FFFBF0,A0A0A4,808080,FF0000,00FF00,FFFF00,0000FF,FF00FF,00FFFF,FFFFFF
+Window/dibpal_used	ok=1 used=256 n=256 c2=FF0000 c3=000000 c255=000000 bits=000100
+Window/dibpal_pal	ok=1 n=256 c0=000000 c1=800000 c7=C0C0C0 c8=C0DCC0 c15=FFFF00 c19=FFFFFF c20=000000 c255=FFFF00
+Window/dibpal_24	n=0 set=0
+Window/dibpal_screen	n=0
+Window/dibpal_mono_to_dib1	0000
+Window/dibpal_mono_to_dib1_plain	A53C
+Window/dibpal_dib1_to_mono	A50F
+Window/watch_nothing	ok=1
+Window/watch_create	ok=1 1:a.txt
+Window/watch_create_full	ok=1 1:full.txt 3:full.txt
+Window/watch_write	ok=1 3:a.txt
+Window/watch_write_names_only	ok=1
+Window/watch_write_size_only	ok=1 3:a.txt
+Window/watch_rename	ok=1 4:a.txt 5:b.txt
+Window/watch_replace	ok=1 2:b.txt 4:full.txt 5:b.txt
+Window/watch_delete	ok=1 2:b.txt
+Window/watch_folder_files_only	ok=1
+Window/watch_folder_gone	ok=1 2:inner
+Window/watch_folder	ok=1 1:inner
+Window/watch_inside	ok=1
+Window/watch_move_in	ok=1 1:c.txt
+Window/watch_move_out	ok=1 2:c.txt
+Window/watch_move_in_tree	ok=1 2:inner\d.txt
+Window/watch_inside_tree	ok=1 3:inner 1:inner\c.txt 3:inner\c.txt
+Window/watch_move_tree	ok=1 2:inner\c.txt 1:c.txt
+Window/watch_move_out_tree	ok=1 2:c.txt 1:inner\d.txt
+Window/watch_attributes_tree	ok=1 3:inner\d.txt
+Window/watch_pending	00000103 event=258 io=55555555 then=0 io=00000000 bytes=26 action=1 name=14 next=0 file=258
+Window/watch_between	00000103 wait=0 io=00000000 next_offset=28 1:two.txt 1:three 2:two.txt
+Window/watch_other_filter	00000103 wait=0
+Window/watch_cancel	ok=1 wait=0 io=C0000120 bytes=0
+Window/watch_close	00000103 wait=0 io=0000010B bytes=0
+Window/watch_room_0	00000103 wait=0 io=0000010C bytes=0 again=00000103 wait=258
+Window/watch_room_1	00000103 wait=0 io=0000010C bytes=0 again=00000103 wait=258
+Window/watch_room_2	00000103 wait=0 io=0000010C bytes=0 again=00000103 wait=258
+Window/watch_no_access	C0000022
+Window/watch_file	C000000D
+Window/watch_no_filter	C000000D beyond=C000000D event=C0000024 file_as_event=C0000024
+Window/watch_find	ok=1 before=258 after=0 still=0 next=1 wait=258 deleted=0 missed=1 wait=0 close=1
+Window/watch_find_missing	ok=0 err=2
+Window/watch_port	ok=1 got=1 key=77 mine=1 some=1
+Window/watch_sync	00000000 waited=1 event=0 io=00000000
+Window/watch_root_gone	00000103 removed=1 wait=0 io=C0000056 bytes=0 again=C0000056
+Window/clip_closed	 empty=0,e1418 close=0,e1418 set=0,e1418 get=0,e1418 enum=0,e1418 bad_window=0,e1400 holder=0,e48879
+Window/clip_open	 holder=1 again=1,e48879 two=0,e5 none=0,e5 thread=0,e5 holder=1 close=0,e1418 set=1,e0 get=0,e1418 empty=1,e48879 seq=1 owner=1 n=0 [ ]e0 close=1,e48879 seq=0 owner=1 holder=0
+Window/clip_open_messages	
+Window/clip_unicode	 same=1 seq=1 n=1 [ 13 ]e0 early=0,0 own=1 closed_seq=3 | n=4 [ 13 16 1 7 ]e0 again=1 unicode=10:61002d4e8765e9000000 text=5:613f3fe900 oem=5:613f3f8200 locale=4:09040000 absent=0,e1168 absent_far=0,e1168
+Window/clip_unicode_ask	 text=1 oem=1 locale=1 dib=0 html=0 zero=0 priority=1,-1 updated=1,4: 13 16 1 7 small=0,e122 n=4
+Window/clip_text	 n=1 [ 1 ]e0 n=4 [ 1 16 7 13 ]e0 unicode=10:630061006600e9000000 oem=5:6361668200 locale=4:09040000
+Window/clip_named	 range=1 same=1 name=11,H name_short=4,e48879 name_text=0,e87 name_none=0,e6 empty_name=0,e48879 n=3 [ HTML Format 512 13 ]e0 replaced=1 private=1 n=6 [ HTML Format 512 13 16 1 7 ]e0 html=4:3c693e00
+Window/clip_named_messages	 one:destroy(0,0) one:destroy(0,0) one:destroy(0,0)
+Window/clip_owner	 two=1 kept=1 none=1 set=1,e0 later=0,e48879 n=2 [ 1 8 ]e0
+Window/clip_owner_messages	 one:destroy(0,0) two:destroy(0,0)
+Window/clip_later	 set=0,e48879 seq=1 n=2 [ 1 HTML Format ]e0 not_given=0,e0 unicode=12:6c0061007400650072000000 seq=0 text=6:6c6174657200 n=5 [ 1 HTML Format 16 7 13 ]e0
+Window/clip_later_messages	 one:render(-1,0,open=1) / one:render(1,0,open=1)=1 /
+Window/clip_gone	 seq=1 owner=0 n=4 [ 1 16 7 13 ]e0 text=11:61742074686520656e6400
+Window/clip_gone_messages	 one:destroy(0,0) new:render_all(0,0,open=0)=1
+Window/clip_viewer	 none=1 was=0 now=1 bad=0,e1400
+Window/clip_viewer_first	 two:draw(0,0,sent=0)
+Window/clip_viewer_change	 / two:draw(one,0,sent=0) /
+Window/clip_viewer_chain	 not_first=0,e48879 first=1,e48879 now=0
+Window/clip_viewer_chain_messages	 two:chain(0,0)
+Window/clip_listener	 add=1,e48879 twice=0,e87 bad=0,e1400
+Window/clip_listener_first	
+Window/clip_listener_change	 one:destroy(0,0) / one:update(5,0,sent=0)
+Window/clip_listener_off	 remove=1,e48879 twice=0,e87
+Window/clip_dib	 n=3 [ 8 2 17 ]e0 bitmap=32,2x2 bits=0 070809 0a0b0c 010203 v5=140:7c00000002000000020000000100180000000000100000000000000000000000000000000000000000000000000000000000000000000000
+Window/clip_bitmap	 n=3 [ 2 8 17 ]e0 own=1 dib=76:2800000003000000020000000100200003000000 v5=160:7c00000003000000020000000100200003000000 freed=1
+Window/clip_dib_messages	 two:destroy(0,0) one:destroy(0,0) one:destroy(0,0)
+Window/clip_left_open	 holder=0 empty=0,e1418 open=1,e48879 close=1,e48879
+Window/clip_open_none	 open=1 holder=0 again=1,e48879 one=0,e5 thread=1,e48879 listener=1,1 close=0,e1418 close_twice=0,e1418 same=1,e48879 mine=0,e1418
+Window/clip_odd	 empty=0,0 zero=0,e1418 display=0,e48879 unnamed=0,e6 small=1,e0 far=1,e0 n=3 [ 128 511 74565 ]e0 next_absent=0,e0 next_far=0,e0 has=1,0 priority=-1,-1
+Window/clip_odd_messages	 one:render_all(0,0,open=0)
+Window/clip_only_empty	 one:destroy(0,0) one:update(0,0,sent=0)
+Window/clip_no_empty	 set=1,e0 owner=1,0 seq=4 nothing=0 emptied=1
+Window/clip_no_empty_messages	 one:destroy(0,0) one:update(4,0,sent=0) one:update(0,0,sent=0)
+Window/clip_add	 seq=1 n=4 [ 13 16 1 7 ]e0 seq=1 n=4 [ 13 16 1 7 ]e0 oem=5:613f3f8200 unicode=10:61002d4e
+Window/clip_add_messages	 two:draw(one,0,sent=0) / two:draw(one,0,sent=0) one:update(4,0,sent=0) one:update(4,0,sent=0)
+Window/clip_automatic	 oem: n=4 [ 7 16 1 13 ]e0 two_texts: n=4 [ 1 13 16 7 ]e0 locale: n=4 [ 16 1 7 13 ]e0 v5: n=7 [ 17 1 16 7 13 2 8 ]e0 enhanced: n=2 [ 14 3 ]e0 metafile: n=2 [ 3 14 ]e0 dib_and_enhanced: n=5 [ 14 8 3 2 17 ]e0 enhanced_and_text: n=6 [ 14 1 16 7 13 3 ]e0
+Window/clip_again	 set=1 cut=4:61626300 made=0
+Window/clip_again_messages	 one:destroy(0,0) one:destroy(0,0) one:destroy(0,0) one:destroy(0,0) one:destroy(0,0) one:destroy(0,0) one:destroy(0,0) one:destroy(0,0) one:destroy(0,0)
+Window/clip_all_gone	 owner=0 viewer=0 n=4 [ 1 16 7 13 ]e0 text=5:6c65667400 remove=0,e1400
+Window/clip_all_gone_messages	 new:render_all(0,0,open=0)
+Window/clip_owing	 seq=1 n=4 [ Keainie Probe Format 16 2 17 ]e0 text=0,e1168 bitmap=0,e0 locale=4:09040000
+Window/clip_owing_messages	 new:90,owner=1 new:render_all(0,0,open=0) new:2,owner=0 new:82,owner=0 one:update(4,0,sent=0)
+Window/clip_edit	 text=8: 00e9 4e2d 6587 0068 00e9 4e2d 6587 0021 n=4 [ 13 16 1 7 ]e0
+Window/clip_child_text	 ready=1 exit=0 seq=1 owner=0 n=5 [ 13 Keainie Probe Format 16 1 7 ]e0 unicode=8:505bdb8f0b7a0000 ours=3:010002 again=0
+Window/clip_child_text_messages	 one:destroy(0,0) two:update(5,0,sent=0)
+Window/clip_child_serve	 ready=1 n=8 [ 1 8 Keainie Probe Format 16 7 13 2 17 ]e0 text=6:6c6174657200 unicode=12:6c0061007400650072000000 exit=7
+Window/clip_child_late	 ready=1 exit=0 n=4 [ Keainie Probe Format 16 2 17 ]e0 text=0: ours=1:03
+Window/clip_child_hold	 ready=1 open=0,e5 empty=0,e1418 has=1 exit=0 after=1,e48879

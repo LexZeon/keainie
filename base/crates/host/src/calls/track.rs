@@ -446,7 +446,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             .collect();
         self.shown().popups.insert(window, Popup { menu, window, items, rects, selected: None });
         t.popups.push(window);
-        self.show_with(window, base_nt::window::WS_POPUP, base_nt::window::SW_SHOWNA, 0);
+        self.show(window, base_nt::window::WS_POPUP, base_nt::window::SW_SHOWNA);
         self.draw_popup(window);
         true
     }
@@ -607,10 +607,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     .or_default()
                     .post_quit(m.wparam as u32 as i32);
             }
-            _ if m.hwnd != 0 => {
-                let _ = self.send(m.hwnd, m.message, m.wparam, m.lparam);
-            }
-            _ => {}
+            _ => self.dispatch_here(m),
         }
     }
 
@@ -790,13 +787,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             need_size: false,
             user_data: 0,
             extra: vec![0; class.fields.window_extra.clamp(0, base_nt::long::MOST_EXTRA as i32) as usize],
+            normal: at,
+            restore_max: false,
+            parked: false,
             min_position: (-1, -1),
             max_position: (-1, -1),
             message: false,
             dialog: 0,
+            mdi_client: 0,
+            last_popup: 0,
             fnid: 0,
             props: Vec::new(),
             help_id: 0,
+            layer: Default::default(),
             scroll: None,
             system_menu: 0,
             flashing: false,
@@ -881,7 +884,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let x = r.right - (POPUP_RIGHT - POPUP_EDGE) - measure(&accel);
                 texts.push(((x, top), accel, None, color));
             }
-            if item.state & menu::MF_CHECKED != 0 {
+            if item.state & menu::MF_CHECKED != 0 && item.kind & menu::MFT_RADIOCHECK != 0 {
+                // 文档「MENUITEMINFOW」的 MFT_RADIOCHECK：不打勾，画圆点（6×6，四角各缺一个像素）
+                let (cx, cy) = (r.left + 7, r.top + r.height() / 2 - 3);
+                pieces.push((Rect { left: cx + 1, top: cy, right: cx + 5, bottom: cy + 6 }, color));
+                pieces.push((Rect { left: cx, top: cy + 1, right: cx + 6, bottom: cy + 5 }, color));
+            } else if item.state & menu::MF_CHECKED != 0 {
                 // 勾：左下一小撇、右上一长捺，一个像素一个像素填（7×5）
                 let (cx, cy) = (r.left + 6, r.top + r.height() / 2 - 2);
                 for (dx, dy) in [(0, 2), (1, 3), (2, 4), (3, 3), (4, 2), (5, 1), (6, 0)] {

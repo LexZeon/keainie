@@ -1,0 +1,13 @@
+PT/running 1 created_between=1 exit=0
+PT/cpu 1 used=1 not_too_much=1
+PT/wow64 1 0
+PT/priority 4000
+PT/affinity 1 same=1
+PT/handles 1 some=1
+PT/limited 1
+PT/no_right 0 5
+PT/times_short C0000004 0
+PT/after 1 created_kept=1 exit_near=1 used=1
+PT/after_wow64 1 0
+PT/after_priority 4000
+PT/after_handles 1 0

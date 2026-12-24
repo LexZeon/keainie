@@ -12,13 +12,17 @@ use crate::duplicate::{PROCESS_ALL_ACCESS, THREAD_ALL_ACCESS};
 use crate::handles::{Handle, HandleFlags, Handles, CURRENT_PROCESS, CURRENT_THREAD};
 use crate::names::OBJ_INHERIT;
 use crate::process::Process;
+use crate::security::Class;
 use crate::thread::Thread;
 use crate::{Host, Memory, Object, Status};
 use std::sync::Arc;
 
 pub const BASIC: u32 = 0;
+/// 文档「NtQueryObject」：PUBLIC_OBJECT_TYPE_INFORMATION，UNICODE_STRING 的类型名和 22 个保留的 ULONG
+pub const TYPE: u32 = 2;
 pub const FLAGS: u32 = 4;
 const BASIC_SIZE: u32 = 56;
+const TYPE_SIZE: u32 = 0x68;
 const FLAGS_SIZE: u32 = 2;
 /// 句柄属性里「保护不让关」那一位：第 0 类的 Attributes 这样答（NtQueryObject/basic_protected），
 /// 复制句柄时给它，新句柄就关不掉（NtSetInformationObject/then_duplicate_inherit_attribute）。继承是 OBJ_INHERIT（/basic_inheritable）。
@@ -33,6 +37,8 @@ impl HandleFlags {
 
 /// 一个句柄现在的样子。
 struct Seen {
+    /// 哪一类对象
+    name: &'static str,
     flags: HandleFlags,
     access: u32,
     handles: u32,
@@ -43,6 +49,7 @@ struct Seen {
 fn see<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Result<Seen, Status> {
     match handle {
         CURRENT_PROCESS => Ok(Seen {
+            name: "Process",
             flags: HandleFlags::default(),
             access: PROCESS_ALL_ACCESS,
             handles: handles.count(|o| matches!(o, Object::Process(p) if p.is_this_process())),
@@ -50,11 +57,13 @@ fn see<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Result<Seen, St
         CURRENT_THREAD => {
             let current = Thread::current();
             let is_current = |o: &Object<H>| matches!((o, &current), (Object::Thread(t), Some(c)) if Arc::ptr_eq(t, c));
-            Ok(Seen { flags: HandleFlags::default(), access: THREAD_ALL_ACCESS, handles: handles.count(is_current) })
+            let handles = handles.count(is_current);
+            Ok(Seen { name: "Thread", flags: HandleFlags::default(), access: THREAD_ALL_ACCESS, handles })
         }
         handle => {
             let found = handles.describe(handle, Object::same)?;
-            Ok(Seen { flags: found.flags, access: found.opened.access, handles: found.handles })
+            let name = Class::of(&found.opened.object).name;
+            Ok(Seen { name, flags: found.flags, access: found.opened.access, handles: found.handles })
         }
     }
 }
@@ -80,7 +89,7 @@ pub struct Query {
 ///
 /// 实际多大放不了：没问过，答 C0000005。
 pub fn query<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call: Query) -> Status {
-    let align = if call.class == BASIC { 4 } else { 1 };
+    let align = if matches!(call.class, BASIC | TYPE) { 4 } else { 1 };
     if call.length != 0 {
         if !call.at.is_multiple_of(align) {
             return Status::DATATYPE_MISALIGNMENT;
@@ -112,6 +121,21 @@ pub fn query<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call: 
                 bytes[i * 4..i * 4 + 4].copy_from_slice(&value.to_le_bytes());
             }
             (bytes, BASIC_SIZE)
+        }
+        // 名字跟在后面，带结尾的 0，整个凑成 8 的倍数；放不下也说要多大（tools/nt-answers/chromium/objtype.c，OT/size_*）。
+        // 保留的 22 个写 0
+        TYPE => {
+            let name: Vec<u8> = seen.name.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+            let size = TYPE_SIZE + (name.len() as u32).next_multiple_of(8);
+            if call.length < size {
+                return returned(memory, call.returned_at, size, Status::INFO_LENGTH_MISMATCH);
+            }
+            let mut bytes = vec![0; TYPE_SIZE as usize];
+            bytes[0..2].copy_from_slice(&(name.len() as u16 - 2).to_le_bytes());
+            bytes[2..4].copy_from_slice(&(name.len() as u16).to_le_bytes());
+            bytes[8..16].copy_from_slice(&call.at.wrapping_add(TYPE_SIZE.into()).to_le_bytes());
+            bytes.extend(name);
+            (bytes, size)
         }
         _ => return Status::INVALID_INFO_CLASS,
     };

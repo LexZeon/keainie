@@ -125,6 +125,34 @@ pub fn refresh_rates() -> Vec<u32> {
     rates
 }
 
+type SecondsSince = unsafe extern "C" fn(i32, u32) -> f64;
+
+/// 整个 Mac 多少毫秒没有键盘鼠标的输入了（GetLastInputInfo）：苹果公开的 `CGEventSourceSecondsSinceLastEventType`，
+/// 这个登录会话的（kCGEventSourceStateCombinedSessionState 是 0）、随便哪种输入（kCGAnyInputEventType 是全 1）。
+/// 只问过了多久，不要权限；问不到的当 0（刚有过）
+pub fn idle_milliseconds() -> u32 {
+    static FOUND: OnceLock<Option<usize>> = OnceLock::new();
+    let found = FOUND.get_or_init(|| {
+        // 安全：路径、名字是 0 结尾的字符串；打开的框架一直不关
+        let address = unsafe {
+            let library = libc::dlopen(FRAMEWORK.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL);
+            if library.is_null() {
+                return None;
+            }
+            libc::dlsym(library, c"CGEventSourceSecondsSinceLastEventType".as_ptr())
+        };
+        (!address.is_null()).then_some(address as usize)
+    });
+    let Some(address) = *found else { return 0 };
+    // 安全：这个地址是 CoreGraphics 导出的同名函数，签名照苹果的文档
+    let seconds = unsafe { std::mem::transmute::<*mut c_void, SecondsSince>(address as *mut c_void)(0, u32::MAX) };
+    if seconds.is_finite() && seconds > 0.0 {
+        (seconds * 1000.0) as u32
+    } else {
+        0
+    }
+}
+
 /// 显示器的编号，主显示器在最前面（和 [`ask`] 的次序一样）
 fn ordered_ids() -> Option<Vec<u32>> {
     let (list, _, main) = functions()?;

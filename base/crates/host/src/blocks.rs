@@ -58,7 +58,8 @@ pub trait Blocks: Send + Sync {
 pub const STACK_GROWS_BELOW: u64 = 0x1_0000;
 
 /// 栈的大小照文档「Thread Stack Size」取整：预留的取到分配粒度（64 KB）的整数倍，提交的取到页，至少一页；
-/// 提交的不比预留的小，预留的改成提交的取到 1 MB 的整数倍。栈最多长到预留的减一页，最下面那一页留作保护页，
+/// 提交的不比预留的小，预留的改成提交的取到 1 MB 的整数倍——比的是取整以前的：只要预留 4 KB 的，真 Windows 给 1 MB，
+/// 要 64 KB 的给 64 KB（线程题的 reserve_4k、reserve_64k）。栈最多长到预留的减一页，最下面那一页留作保护页，
 /// 所以提交的最多是预留的减一页（两个一样大时真 Windows 怎么摆，文档没说，还没问，ADR 0143）。
 ///
 /// 返回（预留，提交）。大到放不下的答 `STATUS_NO_MEMORY`（文档：要不到那么多内存，建线程就失败），不回绕。
@@ -66,10 +67,7 @@ pub fn stack_sizes(reserve: u64, commit: u64) -> Result<(u64, u64), Error> {
     const MB: u64 = 0x10_0000;
     let up = |n: u64, to: u64| n.checked_add(to - 1).map(|n| n & !(to - 1)).ok_or(Error::Status(Status::NO_MEMORY));
     let commit = up(commit.max(PAGE), PAGE)?;
-    let mut reserve = up(reserve, GRANULARITY)?;
-    if commit >= reserve {
-        reserve = up(commit, MB)?;
-    }
+    let reserve = if commit >= reserve { up(commit, MB)? } else { up(reserve, GRANULARITY)? };
     Ok((reserve, commit.min(reserve - PAGE)))
 }
 

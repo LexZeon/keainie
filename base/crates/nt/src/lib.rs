@@ -7,13 +7,17 @@
 pub mod alert;
 pub mod apc;
 pub mod atom;
+pub mod caret;
 pub mod class;
+pub mod class_long;
+pub mod clipboard;
 pub mod completion;
 pub mod console;
 pub mod context;
 pub mod control;
 pub mod cursor;
 pub mod dib;
+pub mod directory;
 pub mod display;
 pub mod dos;
 pub mod duplicate;
@@ -23,12 +27,15 @@ pub mod font;
 pub mod gdi;
 pub mod handles;
 pub mod hook;
+pub mod hover;
 pub mod image;
 pub mod info;
 pub mod input;
+pub mod job;
 pub mod keyboard;
 pub mod keyed;
 pub mod language;
+pub mod layered;
 pub mod layout;
 pub mod letter;
 pub mod line;
@@ -41,6 +48,7 @@ pub mod metrics;
 pub mod monitor;
 pub mod mutant;
 pub mod names;
+pub mod notify;
 pub mod numbers;
 pub mod object;
 pub mod outline;
@@ -50,19 +58,24 @@ pub mod pipe;
 pub mod power;
 pub mod process;
 pub mod processor;
+pub mod pulse;
 pub mod queue;
 pub mod raw_input;
 pub mod region;
 pub mod registrar;
 pub mod registry;
+pub mod remote;
 pub mod resolution;
 pub mod scroll;
 pub mod section;
+pub mod security;
 pub mod seed;
 pub mod session;
 pub mod share;
 pub mod shared;
 pub mod side_by_side;
+pub mod smbios;
+pub mod socket;
 pub mod space;
 pub mod start;
 pub mod stretch;
@@ -70,17 +83,20 @@ pub mod thread;
 pub mod timer;
 pub mod token;
 pub mod topology;
+pub mod tuning;
+pub mod uuids;
 pub mod wait;
 pub mod window;
 pub mod winstation;
 pub mod zone;
+pub mod zoom;
 
 pub use mutant::Mutant;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use shared::{Gate, GateGuard, Link, Word};
+use shared::{Gate, GateGuard, Link, Moved, Shelf, Word};
 
 /// 系统调用的返回值（NTSTATUS）。数值见公开文档 [MS-ERREF] 2.3.1。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +106,12 @@ impl Status {
     pub const SUCCESS: Status = Status(0);
     /// 交给系统了、还没做完（[MS-ERREF] 2.3.1 STATUS_PENDING）。异步打开的文件读完了也这么答（NtReadFile/no_position_at_offset）
     pub const PENDING: Status = Status(0x0000_0103);
+    /// 列了一批，后面还有（[MS-ERREF] 2.3.1 STATUS_MORE_ENTRIES；Window/drives_query_batch）
+    pub const MORE_ENTRIES: Status = Status(0x0000_0105);
+    /// 盯着的文件夹的句柄关了（[MS-ERREF] 2.3.1 STATUS_NOTIFY_CLEANUP；Window/watch_close）
+    pub const NOTIFY_CLEANUP: Status = Status(0x0000_010B);
+    /// 盯着的文件夹变了，变的太多放不下，程序要自己从头看一遍（[MS-ERREF] 2.3.1 STATUS_NOTIFY_ENUM_DIR；Window/watch_room_*）
+    pub const NOTIFY_ENUM_DIR: Status = Status(0x0000_010C);
     /// 成功，但映像没放在它自己的地址上
     pub const IMAGE_NOT_AT_BASE: Status = Status(0x4000_0003);
     /// 成功，但映像是给别的处理器的
@@ -106,6 +128,14 @@ impl Status {
     pub const USER_APC: Status = Status(0x0000_00C0);
     /// 线程号、进程号不对（[MS-ERREF] 2.3.1 STATUS_INVALID_CID）
     pub const INVALID_CID: Status = Status(0xC000_000B);
+    /// 工作集的上下限不对：下限比上限大（[MS-ERREF] 2.3.1 STATUS_BAD_WORKING_SET_LIMIT）
+    pub const BAD_WORKING_SET_LIMIT: Status = Status(0xC000_004C);
+    /// 给的工作集上下限太小，抬到了最少那么多；算成功（[MS-ERREF] 2.3.1 STATUS_WORKING_SET_LIMIT_RANGE）
+    pub const WORKING_SET_LIMIT_RANGE: Status = Status(0x4000_0002);
+    /// 没有这个端口：没人调试这个进程时问调试对象就答它（[MS-ERREF] 2.3.1 STATUS_PORT_NOT_SET）
+    pub const PORT_NOT_SET: Status = Status(0xC000_0353);
+    /// 要的特权没有（[MS-ERREF] 2.3.1 STATUS_PRIVILEGE_NOT_HELD）
+    pub const PRIVILEGE_NOT_HELD: Status = Status(0xC000_0061);
     /// 只做了一部分（[MS-ERREF] 2.3.1 STATUS_PARTIAL_COPY）：读进程的内存时有读不了的（NtReadVirtualMemory/unmapped、partial）
     pub const PARTIAL_COPY: Status = Status(0x8000_000D);
     /// 撤时钟精度时这个进程没设过（[MS-ERREF] 2.3.1 STATUS_TIMER_RESOLUTION_NOT_SET）：TimerResolution/unset_never_set（ADR 0269）
@@ -195,6 +225,13 @@ impl Status {
     /// 文件有映射着的 section，不能截短（[MS-ERREF] STATUS_USER_MAPPED_FILE，ADR 0243）
     pub const USER_MAPPED_FILE: Status = Status(0xC000_0243);
     pub const BUFFER_TOO_SMALL: Status = Status(0xC000_0023);
+    /// 安全描述符的版本不是 1（[MS-ERREF] 2.3.1 STATUS_UNKNOWN_REVISION，SM/bad_revision）
+    pub const UNKNOWN_REVISION: Status = Status(0xC000_0058);
+    /// 访问控制表、SID 不对（STATUS_INVALID_ACL、STATUS_INVALID_SID，SM/bad_acl_*、bad_owner_revision）
+    pub const INVALID_ACL: Status = Status(0xC000_0077);
+    pub const INVALID_SID: Status = Status(0xC000_0078);
+    /// 对象没有安全描述符，设不了（STATUS_NO_SECURITY_ON_OBJECT，SM/bad_none）
+    pub const NO_SECURITY_ON_OBJECT: Status = Status(0xC000_00D7);
     pub const NO_TOKEN: Status = Status(0xC000_007C);
     pub const NOT_A_DIRECTORY: Status = Status(0xC000_0103);
     pub const INVALID_DEVICE_REQUEST: Status = Status(0xC000_0010);
@@ -217,6 +254,12 @@ impl Status {
     /// 不是重解析点（NtFsControlFile/not_a_reparse_point）
     pub const NOT_A_REPARSE_POINT: Status = Status(0xC000_0275);
     /// 放回答的地方不够，放得下的已经放了。是警告，不是错误码（文档「NTSTATUS Values」）
+    /// 进程不在、在作业里（[MS-ERREF] 2.3.1 STATUS_PROCESS_NOT_IN_JOB、STATUS_PROCESS_IN_JOB，JB/before_assign、after_assign）。
+    /// 都是成功码
+    pub const PROCESS_NOT_IN_JOB: Status = Status(0x0000_0123);
+    pub const PROCESS_IN_JOB: Status = Status(0x0000_0124);
+    /// 超过限额（STATUS_QUOTA_EXCEEDED，JB/limit_second）
+    pub const QUOTA_EXCEEDED: Status = Status(0xC000_0044);
     pub const BUFFER_OVERFLOW: Status = Status(0x8000_0005);
     /// 列举到头了（文档「ZwEnumerateKey」）
     pub const NO_MORE_ENTRIES: Status = Status(0x8000_001A);
@@ -228,6 +271,10 @@ impl Status {
     pub const CANNOT_DELETE: Status = Status(0xC000_0121);
     /// 正在删：设成了关掉时删除、还有句柄开着，按名字查、再打开都是它（NtSetInformationFile/dispose_file 的 held、again）
     pub const DELETE_PENDING: Status = Status(0xC000_0056);
+    /// 没有要找的那一样（[MS-ERREF] 2.3.1 STATUS_NOT_FOUND；文档「CancelIoEx」：没有等着的）
+    pub const NOT_FOUND: Status = Status(0xC000_0225);
+    /// 等着的时候被取消了（文档「CancelIo」；[MS-ERREF] 2.3.1 STATUS_CANCELLED；Window/watch_cancel）
+    pub const CANCELLED: Status = Status(0xC000_0120);
     /// 文件夹里还有东西，不能删（NtSetInformationFile/dispose_folder_not_empty）
     pub const DIRECTORY_NOT_EMPTY: Status = Status(0xC000_0101);
     /// 没对齐（[MS-ERREF] 2.3.1）。是警告，不是错误码：放睡多久的地址不是 4 的倍数（NtDelayExecution/misaligned_by_1）
@@ -267,7 +314,7 @@ pub trait Memory {
 /// 事件（文档「ZwCreateEvent」「EVENT_TYPE」）。记有没有触发、是不是自动重置；等到了就复原（[`Event::take`]），触发时叫醒等着的线程（[`wait::changed`]）。
 /// `default()` 是手动重置、没触发的。有名字、几个进程共用的（ADR 0288）状态和门在共享内存里（[`shared`]）。
 pub struct Event {
-    /// 0 没触发，1 触发了
+    /// [`SET`]：触发了；[`MOVED`]：搬到共享内存里去了，看 `moved`
     set: Word,
     /// SynchronizationEvent：等到一次就复原
     auto_reset: bool,
@@ -276,7 +323,16 @@ pub struct Event {
     gate: Gate,
     /// 几个进程共用的：表里那一项
     link: Option<Link>,
+    /// 交给过别的进程的：以后都看它（[`Event::share`]）
+    moved: Moved<Box<Event>>,
+    /// 脉冲过几次、放行谁（[`pulse`]）
+    pulses: pulse::Pulse,
+    pub(crate) security: security::Secured,
 }
+
+/// [`Event`] 状态字里的两位。搬走是单独一位：手动重置的触发、复原不锁门，一次原子操作里就知道自己改的还算不算数
+const SET: u64 = 1;
+const MOVED: u64 = 2;
 
 impl Default for Event {
     fn default() -> Event {
@@ -295,7 +351,15 @@ pub const EVENT_ALL_ACCESS: u32 = 0x1F_0003;
 
 impl Event {
     pub fn new(auto_reset: bool, set: bool) -> Event {
-        Event { set: Word::Local(AtomicU64::new(set.into())), auto_reset, gate: Gate::local(), link: None }
+        Event {
+            set: Word::Local(AtomicU64::new(set.into())),
+            auto_reset,
+            gate: Gate::local(),
+            link: None,
+            moved: Moved::default(),
+            pulses: pulse::Pulse::default(),
+            security: Default::default(),
+        }
     }
     /// 几个进程共用的（ADR 0288）：状态在 `record` 里
     pub fn shared(record: &shared::Record) -> Event {
@@ -304,7 +368,25 @@ impl Event {
             auto_reset: record.kind == shared::SharedKind::AutoEvent,
             gate: Gate::shared(record),
             link: Some(Link::of(record)),
+            moved: Moved::default(),
+            pulses: pulse::Pulse::default(),
+            security: Default::default(),
         }
+    }
+    /// 要交给别的进程：本来只在这个进程里的，搬到 `shelf` 里新的一项（状态照抄），以后两边看的是同一个。答是哪一项，表满了是 None。
+    /// 已经在等它的线程不用动：它们再看一眼时看的就是新的那个，别的进程触发时看守线程会把它们都叫醒
+    pub fn share(&self, shelf: &'static dyn Shelf) -> Option<shared::Shared> {
+        let _gate = self.gate();
+        if let Some(link) = self.link.as_ref().or_else(|| self.moved.get()?.link.as_ref()) {
+            return Some(link.into());
+        }
+        let record = shelf.nameless(shared::Fresh { state: 0, ..self.fresh() })?;
+        let was = self.set.fetch_or(MOVED, Ordering::AcqRel);
+        record.state.store(was & SET, Ordering::Release);
+        let there = Event::shared(&record);
+        let shared = there.link.as_ref().map(shared::Shared::from);
+        self.moved.set(Box::new(there));
+        shared
     }
     /// 建共用的那一项时的样子
     pub fn fresh(&self) -> shared::Fresh {
@@ -327,32 +409,67 @@ impl Event {
     /// 触发，返回原来触发了没有（文档「ZwSetEvent」的 PreviousState）。自动重置的在锁里改：全都要的正在一起复原时等它复原完，
     /// 不然会看到第一个已经复原、最后一个还没有，触发的那一下还会被它接着复原掉。放开锁以后才叫醒等着的
     pub fn set(&self) -> bool {
-        let was = if self.auto_reset {
+        let mut was = if self.auto_reset {
             let _gate = self.gate();
-            self.set.swap(1, Ordering::AcqRel)
+            self.set.fetch_or(SET, Ordering::AcqRel)
         } else {
-            self.set.swap(1, Ordering::AcqRel)
+            self.set.fetch_or(SET, Ordering::AcqRel)
         };
+        if was & MOVED != 0 {
+            was = self.moved.wait().set().into();
+        }
         changed(crate::wait::key_of(self), self.link.as_ref());
-        was != 0
+        was & SET != 0
     }
     /// 复原，返回原来触发了没有（`NtResetEvent`、`NtClearEvent`，ADR 0247）。自动重置的也在锁里改，和 [`Event::set`] 一样
     pub fn reset(&self) -> bool {
-        if self.auto_reset {
+        let was = if self.auto_reset {
             let _gate = self.gate();
-            self.set.swap(0, Ordering::AcqRel) != 0
+            self.set.fetch_and(!SET, Ordering::AcqRel)
         } else {
-            self.set.swap(0, Ordering::AcqRel) != 0
+            self.set.fetch_and(!SET, Ordering::AcqRel)
+        };
+        if was & MOVED != 0 {
+            return self.moved.wait().reset();
         }
+        was & SET != 0
+    }
+    /// 脉冲：触发一下马上复原，返回原来触发了没有。放行谁见 [`pulse`]
+    pub fn pulse(&self) -> bool {
+        let gate = self.auto_reset.then(|| self.gate());
+        let was = self.set.fetch_and(!SET, Ordering::AcqRel);
+        self.pulses.fire(self.auto_reset);
+        drop(gate);
+        // 搬走了的：这个进程里等着的登记在这里，状态在那边
+        let was = if was & MOVED != 0 { self.moved.wait().reset() } else { was & SET != 0 };
+        changed(crate::wait::key_of(self), None);
+        was
+    }
+    pub(crate) fn pulse_account(&self) -> &pulse::Pulse {
+        &self.pulses
+    }
+    /// 是不是几个进程共用的（ADR 0288）
+    pub fn is_shared(&self) -> bool {
+        self.link.is_some()
     }
     pub fn is_set(&self) -> bool {
-        self.set.load(Ordering::Acquire) != 0
+        match self.set.load(Ordering::Acquire) {
+            word if word & MOVED != 0 => self.moved.wait().is_set(),
+            word => word & SET != 0,
+        }
     }
     /// 等它：触发了就是等到了，自动重置的顺手复原，两条线程同时等只有一条等得到
     pub fn take(&self) -> bool {
         if self.auto_reset {
-            let _gate = self.gate();
-            self.set.compare_exchange(1, 0, Ordering::AcqRel, Ordering::Acquire).is_ok()
+            {
+                let _gate = self.gate();
+                match self.set.compare_exchange(SET, 0, Ordering::AcqRel, Ordering::Acquire) {
+                    Ok(_) => return true,
+                    Err(word) if word & MOVED == 0 => return false,
+                    Err(_) => {}
+                }
+            }
+            self.moved.wait().take()
         } else {
             self.is_set()
         }
@@ -386,7 +503,24 @@ pub enum Taken<'a> {
     Timer(&'a timer::Timer),
 }
 
-impl Taken<'_> {
+impl<'a> Taken<'a> {
+    /// 搬到共享内存里去了的（[`Event::share`] 这些），换成新的那一个
+    fn here(self) -> Taken<'a> {
+        match self {
+            Taken::Event(event) => event.moved.get().map_or(self, |there| Taken::Event(there)),
+            Taken::Semaphore(semaphore) => semaphore.moved.get().map_or(self, |there| Taken::Semaphore(there)),
+            Taken::Mutant(mutant) => mutant.there().map_or(self, Taken::Mutant),
+            Taken::Timer(_) => self,
+        }
+    }
+    fn moved(&self) -> bool {
+        match self {
+            Taken::Event(event) => event.moved.get().is_some(),
+            Taken::Semaphore(semaphore) => semaphore.moved.get().is_some(),
+            Taken::Mutant(mutant) => mutant.there().is_some(),
+            Taken::Timer(_) => false,
+        }
+    }
     /// 锁门的次序：这个进程自己的按地址；几个进程共用的按表里第几项（几个进程里都一样，同时全都要的不会互相等），
     /// 两个对象指着同一项也只锁一次
     fn order(&self) -> u64 {
@@ -405,7 +539,7 @@ impl Taken<'_> {
             Taken::Semaphore(_) | Taken::Mutant(_) => true,
         }
     }
-    fn gate(&self) -> GateGuard<'_> {
+    fn gate(&self) -> GateGuard<'a> {
         match self {
             Taken::Event(event) => event.gate(),
             Taken::Semaphore(semaphore) => semaphore.gate(),
@@ -432,10 +566,16 @@ impl Taken<'_> {
 /// （[`Semaphore::count`]、[`Mutant::basic`] 要锁，在 `ready` 里调会自己等自己）。
 /// 拿到了答其中有没有被放弃的互斥体（全都要的这时答 0x80，/all_abandoned_second），没拿是 `None`。
 pub fn take_together(items: &[Taken], ready: impl FnOnce() -> bool) -> Option<bool> {
-    let mut taking: Vec<Taken> = items.iter().copied().filter(Taken::consumes).collect();
-    taking.sort_by_key(Taken::order);
-    taking.dedup_by_key(|t| t.order());
-    let _gates: Vec<_> = taking.iter().map(Taken::gate).collect();
+    let (taking, _gates) = loop {
+        let mut taking: Vec<Taken> = items.iter().map(|item| item.here()).filter(Taken::consumes).collect();
+        taking.sort_by_key(Taken::order);
+        taking.dedup_by_key(|t| t.order());
+        let gates: Vec<_> = taking.iter().map(Taken::gate).collect();
+        // 搬都在门里：都锁上以后还没搬的，放开以前就不会搬。锁上以前正好搬走的，换成新的重来
+        if !taking.iter().any(Taken::moved) {
+            break (taking, gates);
+        }
+    };
     if !ready() {
         return None;
     }
@@ -455,6 +595,9 @@ pub struct Semaphore {
     gate: Gate,
     /// 几个进程共用的（ADR 0288）：表里那一项，上限在它的 `extra` 里
     link: Option<Link>,
+    /// 交给过别的进程的：以后都看它（[`Semaphore::share`]）
+    moved: Moved<Box<Semaphore>>,
+    pub(crate) security: security::Secured,
 }
 
 /// 文档「Synchronization Object Security and Access Rights」：SEMAPHORE_ALL_ACCESS、查（SEMAPHORE_QUERY_STATE）、放（SEMAPHORE_MODIFY_STATE）
@@ -473,6 +616,8 @@ impl Semaphore {
             max,
             gate: Gate::local(),
             link: None,
+            moved: Moved::default(),
+            security: Default::default(),
         })
     }
     /// 几个进程共用的（ADR 0288）
@@ -482,7 +627,20 @@ impl Semaphore {
             max: record.extra as i32,
             gate: Gate::shared(record),
             link: Some(Link::of(record)),
+            moved: Moved::default(),
+            security: Default::default(),
         }
+    }
+    /// 要交给别的进程：搬到共享内存里（和 [`Event::share`] 一样）
+    pub fn share(&self, shelf: &'static dyn Shelf) -> Option<shared::Shared> {
+        let _gate = self.gate();
+        if let Some(link) = self.link.as_ref().or_else(|| self.moved.get()?.link.as_ref()) {
+            return Some(link.into());
+        }
+        let there = Semaphore::shared(&shelf.nameless(self.fresh())?);
+        let shared = there.link.as_ref().map(shared::Shared::from);
+        self.moved.set(Box::new(there));
+        shared
     }
     /// 建共用的那一项时的样子
     pub fn fresh(&self) -> shared::Fresh {
@@ -495,12 +653,16 @@ impl Semaphore {
     /// 现在的计数（`NtQuerySemaphore`）。锁着 `gate` 读：全都要的正在一个个拿时，等它拿完再读（Codex T-248：
     /// 不锁时依次查最先拿、最后拿的两个能看到 0、1，真 Windows 只可能 11、10、00）。`gate` 已经锁着的地方用 [`Semaphore::available`]
     pub fn count(&self) -> i32 {
-        let _gate = self.gate();
+        let gate = self.gate();
+        if let Some(there) = self.moved.get() {
+            drop(gate);
+            return there.count();
+        }
         self.now()
     }
     /// 能不能拿（计数大于 0），不锁：全都要的 `ready` 里、单个等之前先看一眼用（[`take_together`]）
     pub fn available(&self) -> bool {
-        self.now() > 0
+        self.moved.get().map_or(self, |there| there).now() > 0
     }
     fn now(&self) -> i32 {
         self.count.load(Ordering::Acquire) as u32 as i32
@@ -529,21 +691,30 @@ impl Semaphore {
             return Err(Status::INVALID_PARAMETER);
         }
         let was = {
-            let _gate = self.gate();
-            let was = self.now();
-            let now = i64::from(was) + i64::from(n);
-            if now > i64::from(self.max) {
-                return Err(Status::SEMAPHORE_LIMIT_EXCEEDED);
+            let gate = self.gate();
+            if let Some(there) = self.moved.get() {
+                drop(gate);
+                there.release(n as u32)?
+            } else {
+                let was = self.now();
+                let now = i64::from(was) + i64::from(n);
+                if now > i64::from(self.max) {
+                    return Err(Status::SEMAPHORE_LIMIT_EXCEEDED);
+                }
+                self.put(now as i32);
+                was
             }
-            self.put(now as i32);
-            was
         };
         changed(crate::wait::key_of(self), self.link.as_ref());
         Ok(was)
     }
     /// 等它：计数大于 0 就等到，减 1
     pub fn take(&self) -> bool {
-        let _gate = self.gate();
+        let gate = self.gate();
+        if let Some(there) = self.moved.get() {
+            drop(gate);
+            return there.take();
+        }
         let count = self.now();
         if count > 0 {
             self.put(count - 1);
@@ -584,6 +755,8 @@ pub enum Object<H: Host> {
     Completion(Arc<completion::Port>),
     /// 键控事件（v5-23，[`keyed`]）
     Keyed(Arc<keyed::Keyed>),
+    /// 作业（[`job`]）
+    Job(Arc<job::Held<H::Process>>),
 }
 
 impl<H: Host> Clone for Object<H> {
@@ -604,6 +777,7 @@ impl<H: Host> Clone for Object<H> {
             Object::Timer(t) => Object::Timer(t.clone()),
             Object::Completion(c) => Object::Completion(c.clone()),
             Object::Keyed(k) => Object::Keyed(k.clone()),
+            Object::Job(j) => Object::Job(j.clone()),
         }
     }
 }
@@ -629,6 +803,7 @@ impl<H: Host> Object<H> {
             (Object::Timer(a), Object::Timer(b)) => Arc::ptr_eq(a, b),
             (Object::Completion(a), Object::Completion(b)) => Arc::ptr_eq(a, b),
             (Object::Keyed(a), Object::Keyed(b)) => Arc::ptr_eq(a, b),
+            (Object::Job(a), Object::Job(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }

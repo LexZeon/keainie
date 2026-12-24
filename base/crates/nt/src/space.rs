@@ -30,6 +30,14 @@ pub const MEM_TOP_DOWN: u32 = 0x10_0000;
 pub const MEM_WRITE_WATCH: u32 = 0x20_0000;
 pub const MEM_PHYSICAL: u32 = 0x40_0000;
 pub const MEM_RESET_UNDO: u32 = 0x100_0000;
+/// 文档「VirtualAlloc2」：占一段位子（placeholder），以后切开、换成真的内存或者视图
+pub const MEM_RESERVE_PLACEHOLDER: u32 = 0x4_0000;
+/// 文档「VirtualAlloc2」「MapViewOfFile3」：把正好这么大的一段占位换成真的内存、视图
+pub const MEM_REPLACE_PLACEHOLDER: u32 = 0x4000;
+/// 文档「VirtualFree」：挨着的几段占位合成一段
+pub const MEM_COALESCE_PLACEHOLDERS: u32 = 1;
+/// 文档「VirtualFree」「UnmapViewOfFile2」：放掉以后那里还是占位；占位的一部分就是从那里切开
+pub const MEM_PRESERVE_PLACEHOLDER: u32 = 2;
 pub const MEM_LARGE_PAGES: u32 = 0x2000_0000;
 
 pub const PAGE_NOACCESS: u32 = 0x01;
@@ -175,6 +183,17 @@ struct View<S> {
     copied: BTreeSet<u64>,
 }
 
+/// 一块和占位（placeholder，文档「VirtualAlloc2」）的关系。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    /// 照平常申请、映射来的
+    No,
+    /// 就是占位，里面什么都没有
+    Empty,
+    /// 从占位换来的
+    Filled,
+}
+
 /// 一次申请得来的一块。
 struct Region<S> {
     end: u64,
@@ -183,6 +202,8 @@ struct Region<S> {
     kind: Kind,
     /// 系统自己放的，程序动不了
     fixed: bool,
+    /// 和占位的关系
+    held: Held,
     /// 不是映射来的就没有
     view: Option<View<S>>,
     /// 从这个地址到下一个键（或者 `end`）的页都是这种保护。相邻的两段不会一样，第一段从这一块的开头开始
@@ -197,7 +218,12 @@ impl<S> Region<S> {
             Some(view) if view.section.image().is_some() => Kind::Image,
             Some(_) => Kind::Mapped,
         };
-        Region { end: range.end, protect, kind, fixed: false, view, runs: BTreeMap::from([(range.start, RESERVED)]) }
+        let runs = BTreeMap::from([(range.start, RESERVED)]);
+        Region { end: range.end, protect, kind, fixed: false, held: Held::No, view, runs }
+    }
+    /// 一段占位
+    fn placeholder(range: &Range<u64>) -> Region<S> {
+        Region { held: Held::Empty, ..Region::new(range, PAGE_NOACCESS, None) }
     }
     /// 是程序自己申请的，能整块改。固定的谁也动不了（q_memory.h 的 shared_page 几道），
     /// 映射来的只能取消映射（NtFreeVirtualMemory/release_view、decommit_view）。
@@ -252,8 +278,8 @@ impl<S> Region<S> {
         let first = self.protect_at(at);
         let mut runs = self.runs.split_off(&at);
         runs.insert(at, first);
-        let right =
-            Region { end: self.end, protect: self.protect, kind: self.kind, fixed: self.fixed, view: None, runs };
+        let Region { end, protect, kind, fixed, held, .. } = *self;
+        let right = Region { end, protect, kind, fixed, held, view: None, runs };
         self.end = at;
         right
     }
@@ -339,6 +365,26 @@ pub struct MapView {
     pub protect: u32,
 }
 
+/// `NtMapViewOfSectionEx` 比 [`MapView`] 多的（文档「MapViewOfFile3」）。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MapViewMore {
+    /// 换掉正好这么大的一段占位（MEM_REPLACE_PLACEHOLDER）
+    pub replace: bool,
+    /// MEM_ADDRESS_REQUIREMENTS
+    pub place: Place,
+}
+
+/// 放在哪的要求（文档「MEM_ADDRESS_REQUIREMENTS」）：都是 0 就是没有要求。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Place {
+    /// 最低从哪起，64 KB 的整数倍
+    pub lowest: u64,
+    /// 最高到哪（含），0 是不限；加 1 要是 64 KB 的整数倍
+    pub highest: u64,
+    /// 对齐到多少，0 是 64 KB；要是 2 的幂，不小于 64 KB
+    pub align: u64,
+}
+
 impl<P: Pages> Space<P> {
     pub fn new(pages: P) -> Space<P> {
         Space { pages, regions: Mutex::default(), kept: Mutex::default(), spare: Mutex::default() }
@@ -349,7 +395,8 @@ impl<P: Pages> Space<P> {
     /// **不记的话，程序把它释放掉，后面的系统调用就会直接进到苹果的内核**（见 [`crate::numbers::SYSTEM_CALL_FLAG`]）。
     pub fn adopt(&self, range: Range<u64>, protect: u32) {
         let runs = BTreeMap::from([(range.start, protect)]);
-        let region = Region { end: range.end, protect, kind: Kind::Private, fixed: true, view: None, runs };
+        let region =
+            Region { end: range.end, protect, kind: Kind::Private, fixed: true, held: Held::No, view: None, runs };
         self.lock().insert(range.start, region);
     }
 
@@ -367,20 +414,70 @@ impl<P: Pages> Space<P> {
         kind: u32,
         protect: u32,
     ) -> Result<Range<u64>, Status> {
-        // 文档「VirtualAlloc」：MEM_RESET、MEM_RESET_UNDO 不能和别的一起用
-        // （/reset_and_commit），别的至少要有预留、提交里的一个（/no_type、/top_down_only）
-        let resets = kind == MEM_RESET || kind == MEM_RESET_UNDO;
-        let more = MEM_TOP_DOWN | MEM_WRITE_WATCH | MEM_PHYSICAL | MEM_LARGE_PAGES;
-        if !resets && (kind & !(MEM_COMMIT | MEM_RESERVE | more) != 0 || kind & (MEM_COMMIT | MEM_RESERVE) == 0) {
+        if kind & (MEM_RESERVE_PLACEHOLDER | MEM_REPLACE_PLACEHOLDER) != 0 {
             return Err(Status::INVALID_PARAMETER);
         }
-        check_protect(protect)?;
-        if protect & (PAGE_WRITECOPY | PAGE_EXECUTE_WRITECOPY) != 0 {
-            return Err(Status::INVALID_PAGE_PROTECTION);
-        }
+        let protect = without_targets(protect)?;
+        check_allocate(kind, protect)?;
         let highest = highest(zero_bits).ok_or(Status::INVALID_PARAMETER)?;
+        self.allocate_at(base, size, kind, protect, Bounds { lowest: 0, highest, align: GRANULARITY })
+    }
+
+    /// `NtAllocateVirtualMemoryEx`（文档「VirtualAlloc2」）：多了占位（placeholder）和放在哪的要求。
+    pub fn allocate_ex(
+        &self,
+        base: u64,
+        size: u64,
+        kind: u32,
+        protect: u32,
+        place: Place,
+    ) -> Result<Range<u64>, Status> {
+        let plain = kind & !(MEM_RESERVE_PLACEHOLDER | MEM_REPLACE_PLACEHOLDER);
+        let protect = without_targets(protect)?;
+        check_allocate(plain, protect)?;
+        let bounds = place.bounds()?;
+        if base != 0 && place != Place::default() {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        if kind & MEM_REPLACE_PLACEHOLDER != 0 {
+            return self.fill_placeholder(base, size, kind, protect);
+        }
+        if kind & MEM_RESERVE_PLACEHOLDER != 0 {
+            // 占位里什么都没有：只能预留、不许碰
+            if plain & !MEM_TOP_DOWN != MEM_RESERVE || protect != PAGE_NOACCESS {
+                return Err(Status::INVALID_PARAMETER);
+            }
+            let range = self.allocate_at(base, size, plain, protect, bounds)?;
+            if let Some(region) = self.lock().get_mut(&range.start) {
+                region.held = Held::Empty;
+            }
+            return Ok(range);
+        }
+        self.allocate_at(base, size, plain, protect, bounds)
+    }
+
+    /// 把正好 `base` 起 `size` 这么大的一段占位换成真的内存（文档「VirtualAlloc2」的 MEM_REPLACE_PLACEHOLDER）。
+    fn fill_placeholder(&self, base: u64, size: u64, kind: u32, protect: u32) -> Result<Range<u64>, Status> {
+        if kind & MEM_RESERVE == 0 || kind & MEM_RESERVE_PLACEHOLDER != 0 {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let mut regions = self.lock();
+        let range = placeholder_at(&regions, base, size)?;
+        regions.insert(base, Region { held: Held::Filled, ..Region::new(&range, protect, None) });
+        if kind & MEM_COMMIT != 0 {
+            if let Err(status) = self.commit(&mut regions, base, range.clone(), protect) {
+                self.change(&regions, &range, Become::Reserved);
+                regions.insert(base, Region::placeholder(&range));
+                return Err(status);
+            }
+        }
+        Ok(range)
+    }
+
+    /// [`Space::allocate`]、[`Space::allocate_ex`] 查过参数以后的事
+    fn allocate_at(&self, base: u64, size: u64, kind: u32, protect: u32, bounds: Bounds) -> Result<Range<u64>, Status> {
         // 给了地址就不看上限（/zero_bits_with_address）
-        let last = if base == 0 { highest } else { HIGHEST };
+        let last = if base == 0 { bounds.highest } else { HIGHEST };
         if size == 0 || base > last || size > last - base {
             return Err(Status::INVALID_PARAMETER);
         }
@@ -389,17 +486,20 @@ impl<P: Pages> Space<P> {
         }
 
         let mut regions = self.lock();
-        if resets {
+        if is_reset(kind) {
             return reset(&regions, base..base + size, kind);
         }
         // 不给地址时，只写提交也会先占地方（/commit_only）
         if base != 0 && kind & MEM_RESERVE == 0 {
             let range = down(base, PAGE)..up(base + size, PAGE);
-            let (start, _) = within(&regions, &range).ok_or(Status::CONFLICTING_ADDRESSES)?;
+            let (start, region) = within(&regions, &range).ok_or(Status::CONFLICTING_ADDRESSES)?;
+            if region.held == Held::Empty {
+                return Err(Status::CONFLICTING_ADDRESSES);
+            }
             return self.commit(&mut regions, start, range, protect);
         }
         let range = if base == 0 {
-            self.find_room(&regions, up(size, PAGE), highest, kind & MEM_TOP_DOWN != 0)?
+            self.find_room(&regions, up(size, PAGE), bounds, kind & MEM_TOP_DOWN != 0)?
         } else {
             self.take(&regions, down(base, GRANULARITY)..up(base + size, PAGE))?
         };
@@ -507,10 +607,33 @@ impl<P: Pages> Space<P> {
     where
         P::Source: Source,
     {
+        self.map_view_ex(section, call, MapViewMore::default())
+    }
+
+    /// `NtMapViewOfSectionEx`（文档「MapViewOfFile3」）：比 [`Space::map_view`] 多了换掉占位、放在哪的要求。
+    pub fn map_view_ex(
+        &self,
+        section: &Arc<Section<P::Source>>,
+        call: MapView,
+        more: MapViewMore,
+    ) -> Result<(Range<u64>, Status), Status>
+    where
+        P::Source: Source,
+    {
         let MapView { base, offset, protect, .. } = call;
         section.check_view(protect)?;
-        if base % GRANULARITY != 0 || offset % GRANULARITY != 0 {
+        // 换占位的时候地址和从哪起只要对齐 4 KB（文档「MapViewOfFile3」；占位题 map_replace_4k）
+        let unit = if more.replace { self.pages.page_size().min(GRANULARITY) } else { GRANULARITY };
+        if base % unit != 0 || offset % unit != 0 {
             return Err(Status::MAPPED_ALIGNMENT);
+        }
+        // 给了地址就不能再有要求；视图不能要求对齐（占位题 map_req_align）
+        let bounds = more.place.bounds()?;
+        if more.place.align > GRANULARITY || (base != 0 && more.place != Place::default()) {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        if more.replace {
+            return self.map_over_placeholder(section, &call);
         }
         let rest = section.mappable().checked_sub(offset).filter(|rest| *rest > 0).ok_or(Status::INVALID_VIEW_SIZE)?;
         if call.size > rest {
@@ -518,7 +641,7 @@ impl<P: Pages> Space<P> {
         }
         let size = if call.size == 0 { rest } else { up(call.size, PAGE) };
         // 和申请内存时不一样，这里说的是没地方（/zero_bits_21）
-        let highest = highest(call.zero_bits).ok_or(Status::NO_MEMORY)?;
+        let highest = highest(call.zero_bits).ok_or(Status::NO_MEMORY)?.min(bounds.highest);
         if base > HIGHEST || size > HIGHEST - base {
             return Err(Status::INVALID_PARAMETER);
         }
@@ -549,13 +672,18 @@ impl<P: Pages> Space<P> {
             // 映像先试它自己的地址，有人用着就放到别处（/image_no_dynamicbase_base_is_free、image_again）
             let home = section.image().filter(|_| section.wants_home()).and_then(|image| image.home());
             let home = home.and_then(|home| home.checked_add(offset));
-            let home = home.filter(|at| *at <= highest && size <= highest - at && check_free(*at).is_ok());
+            let home = home.filter(|at| (bounds.lowest..=highest).contains(at) && size <= highest - at);
+            let home = home.filter(|at| check_free(*at).is_ok());
             match home.and_then(|home| map(Some(home))) {
                 Some(start) => start,
                 None => {
                     let avoid = section.image().and_then(|image| image.not_at()).and_then(|at| at.checked_add(offset));
                     let held = self.keep_off(&mut regions, avoid, size);
-                    let low = self.low_for(&regions, section.image(), size, highest, call.top_down);
+                    let low = if bounds.lowest > GRANULARITY {
+                        self.find_low(&regions, size, Bounds { highest, ..bounds }, call.top_down).map(Some)
+                    } else {
+                        self.low_for(&regions, section.image(), size, highest, call.top_down)
+                    };
                     let start = low.and_then(|low| map(low).ok_or(Status::NO_MEMORY));
                     self.let_go(&mut regions, held);
                     start?
@@ -570,6 +698,46 @@ impl<P: Pages> Space<P> {
             Err(status) => {
                 self.change(&regions, &range, Become::Gone);
                 regions.remove(&start);
+                Err(status)
+            }
+        }
+    }
+
+    /// 正好盖住一段占位的视图（文档「MapViewOfFile3」的 MEM_REPLACE_PLACEHOLDER：只能是数据，不能是映像）。
+    fn map_over_placeholder(
+        &self,
+        section: &Arc<Section<P::Source>>,
+        call: &MapView,
+    ) -> Result<(Range<u64>, Status), Status>
+    where
+        P::Source: Source,
+    {
+        let MapView { base, offset, size, protect, .. } = *call;
+        if section.image().is_some() {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let mut regions = self.lock();
+        let range = placeholder_at(&regions, base, size)?;
+        if section.mappable().checked_sub(offset).is_none_or(|rest| up(rest, PAGE) < size) {
+            return Err(Status::INVALID_VIEW_SIZE);
+        }
+        // 那一段本来就占着，直接盖上去；盖不上时 [`Pages::map_over`] 已经把它还给 Mac 了，向 Mac 再要回来
+        if self.pages.map_over(base, size, section.source(), offset).is_none() {
+            if !self.pages.own().contains(&base) && self.pages.reserve(Some(base), size).is_none() {
+                regions.remove(&base);
+            }
+            return Err(Status::NO_MEMORY);
+        }
+        let view = View { section: Arc::clone(section), offset, copied: BTreeSet::new() };
+        regions.insert(
+            base,
+            Region { held: Held::Filled, ..Region::new(&range, section.view_protect(protect), Some(view)) },
+        );
+        match self.open_view(&mut regions, section, base, call, size) {
+            Ok(status) => Ok((range, status)),
+            Err(status) => {
+                self.change(&regions, &range, Become::Reserved);
+                regions.insert(base, Region::placeholder(&range));
                 Err(status)
             }
         }
@@ -617,11 +785,11 @@ impl<P: Pages> Space<P> {
         top_down: bool,
     ) -> Result<Option<u64>, Status> {
         if highest < HIGHEST {
-            return self.find_low(regions, size, highest, top_down).map(Some);
+            return self.find_low(regions, size, Bounds::below(highest), top_down).map(Some);
         }
         // 32 位的放到 4 GB 以上就改不了重定位了。实在没有低地址（arm64 的进程）也让它映射，反正不能执行
         let low = image.filter(|image| !image.is_64());
-        Ok(low.and_then(|_| self.find_low(regions, size, u32::MAX.into(), top_down).ok()))
+        Ok(low.and_then(|_| self.find_low(regions, size, Bounds::below(u32::MAX.into()), top_down).ok()))
     }
 
     /// 现在空着、放得下这个映像的一处。只在 [`Image::settle`] 里调：映像还没定，躲开文件里写的地址（[`Image::not_at`]）。
@@ -753,11 +921,24 @@ impl<P: Pages> Space<P> {
     }
 
     pub fn unmap_view(&self, at: u64) -> Result<(), Status> {
+        self.unmap_view_ex(at, false)
+    }
+
+    /// `NtUnmapViewOfSectionEx`（文档「UnmapViewOfFile2」）：`preserve` 是取消以后那里还是占位（MEM_PRESERVE_PLACEHOLDER），
+    /// 只有从占位换来的视图行（占位题的 unmap_*）
+    pub fn unmap_view_ex(&self, at: u64, preserve: bool) -> Result<(), Status> {
         let mut regions = self.lock();
         let found = region_at(&regions, at).filter(|(_, r)| r.view.is_some());
         let (start, region) = found.ok_or(Status::NOT_MAPPED_VIEW)?;
-        self.change(&regions, &(start..region.end), Become::Gone);
+        let range = start..region.end;
+        if preserve && region.held != Held::Filled {
+            return Err(Status::CONFLICTING_ADDRESSES);
+        }
+        self.change(&regions, &range, if preserve { Become::Reserved } else { Become::Gone });
         regions.remove(&start);
+        if preserve {
+            regions.insert(start, Region::placeholder(&range));
+        }
         Ok(())
     }
 
@@ -839,42 +1020,93 @@ impl<P: Pages> Space<P> {
         &self,
         regions: &Regions<P::Source>,
         size: u64,
-        highest: u64,
+        bounds: Bounds,
         top_down: bool,
     ) -> Result<Range<u64>, Status> {
-        let at = if highest == HIGHEST {
-            let mac_size = up(size, self.pages.page_size());
-            match self.spare_room(mac_size, top_down) {
-                Some(at) => at,
-                None => self.pages.reserve(None, mac_size).ok_or(Status::NO_MEMORY)?,
-            }
+        let at = if !bounds.anywhere() {
+            self.find_low(regions, size, bounds, top_down)?
         } else {
-            self.find_low(regions, size, highest, top_down)?
+            let mac_size = up(size, self.pages.page_size());
+            if bounds.align > GRANULARITY {
+                self.reserve_aligned(mac_size, bounds.align)?
+            } else {
+                match self.spare_room(mac_size, top_down) {
+                    Some(at) => at,
+                    None => self.pages.reserve(None, mac_size).ok_or(Status::NO_MEMORY)?,
+                }
+            }
         };
         Ok(at..at + size)
     }
 
-    /// 要低地址的：只有自己那一段里有，哪里空着看表就知道。
-    fn find_low(&self, regions: &Regions<P::Source>, size: u64, highest: u64, top_down: bool) -> Result<u64, Status> {
+    /// 向 Mac 多要一些，从里面挑对齐的一段，两头留着给以后用（[`Space::keep_spare`]）
+    fn reserve_aligned(&self, size: u64, align: u64) -> Result<u64, Status> {
+        let all = size.checked_add(align).filter(|all| *all < HIGHEST).ok_or(Status::NO_MEMORY)?;
+        let got = self.pages.reserve(None, all).ok_or(Status::NO_MEMORY)?;
+        let start = up(got, align);
+        for rest in [got..start, start + size..got + all] {
+            if !rest.is_empty() {
+                self.keep_spare(&rest);
+            }
+        }
+        Ok(start)
+    }
+
+    /// 有上下限的：自己那段低地址里哪里空着看表就知道，先在那里找；下限在它以上的，照表从下限往上一处一处向 Mac 要。
+    fn find_low(&self, regions: &Regions<P::Source>, size: u64, bounds: Bounds, top_down: bool) -> Result<u64, Status> {
+        let Bounds { lowest, highest, align } = bounds;
         let own = self.pages.own();
-        let (low, high) = (up(own.start.max(GRANULARITY), GRANULARITY), own.end.min(highest + 1));
-        // 放在哪里都超过上限的，是参数错（/zero_bits_no_room）
-        if highest < GRANULARITY || size > highest + 1 - GRANULARITY {
+        let floor = lowest.max(GRANULARITY);
+        // 放在哪里都超过上限的，是参数错（/zero_bits_no_room，占位题的 req_too_narrow）
+        if highest < floor || size > highest + 1 - floor {
             return Err(Status::INVALID_PARAMETER);
         }
+        let (low, high) = (up(own.start.max(floor), align), own.end.min(highest + 1));
         let mut found = None;
         let mut free_from = low;
-        let taken = regions.range(..high).filter(|(_, r)| r.end > low).map(|(start, r)| (*start, r.end));
-        for (start, end) in taken.chain([(high, high)]) {
-            if free_from < start && start - free_from >= size {
-                found = Some(if top_down { down(start - size, GRANULARITY) } else { free_from });
-                if !top_down {
-                    break;
+        if low < high {
+            let taken = regions.range(..high).filter(|(_, r)| r.end > low).map(|(start, r)| (*start, r.end));
+            for (start, end) in taken.chain([(high, high)]) {
+                if free_from < start && start - free_from >= size {
+                    let top = down(start - size, align);
+                    found = Some(if top_down { top } else { free_from });
+                    if !top_down {
+                        break;
+                    }
                 }
+                free_from = free_from.max(up(end, align));
             }
-            free_from = free_from.max(up(end, GRANULARITY));
+        }
+        // 自己那段放不下、上限又在它以上：从它的末尾（或者下限）起往上找
+        if found.is_none() && highest >= own.end {
+            found = self.reserve_above(regions, size, Bounds { lowest: floor.max(own.end), ..bounds });
         }
         found.ok_or(Status::NO_MEMORY)
+    }
+
+    /// 从 `bounds.lowest` 往上，躲开表里有的，一处一处占，占到的头一处就是它。Mac 自己用着的地方表里没有，要不到就往上挪一格再试
+    fn reserve_above(&self, regions: &Regions<P::Source>, size: u64, bounds: Bounds) -> Option<u64> {
+        /// 最多试几处
+        const TRIES: usize = 4096;
+        let mac_size = up(size, self.pages.page_size());
+        let mut at = up(bounds.lowest, bounds.align);
+        for _ in 0..TRIES {
+            if at > bounds.highest || mac_size > bounds.highest + 1 - at {
+                return None;
+            }
+            let range = at..at + mac_size;
+            match regions.range(..range.end).next_back().filter(|(_, r)| r.end > at) {
+                Some((_, taken)) => at = up(taken.end, bounds.align),
+                None => {
+                    self.give_up_kept(&range);
+                    if self.hold(&range) {
+                        return Some(at);
+                    }
+                    at = at.checked_add(up(mac_size, bounds.align))?;
+                }
+            }
+        }
+        None
     }
 
     /// 占住指定的地方。
@@ -896,15 +1128,28 @@ impl<P: Pages> Space<P> {
     }
 
     /// `NtFreeVirtualMemory`。`size` 是 0 就是整块。
+    ///
+    /// 放掉时可以带上占位的两种（文档「VirtualFree」，真 Windows 的回答在 tools/nt-answers/ph.c）：合起来
+    /// （MEM_COALESCE_PLACEHOLDERS），放回占位、把占位切开（MEM_PRESERVE_PLACEHOLDER）。
     pub fn free(&self, base: u64, size: u64, kind: u32) -> Result<Range<u64>, Status> {
-        if kind != MEM_DECOMMIT && kind != MEM_RELEASE {
+        let (kind, more) = (kind & !3, kind & 3);
+        if (kind != MEM_DECOMMIT || more != 0) && kind != MEM_RELEASE {
             return Err(Status::INVALID_PARAMETER_4);
+        }
+        if more == MEM_COALESCE_PLACEHOLDERS | MEM_PRESERVE_PLACEHOLDER {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        if more != 0 && size == 0 {
+            return Err(Status::INVALID_PARAMETER_3);
         }
         if base > HIGHEST || size > HIGHEST - base {
             return Err(Status::INVALID_PARAMETER);
         }
         let mut regions = self.lock();
         let start = down(base, PAGE);
+        if more == MEM_COALESCE_PLACEHOLDERS {
+            return coalesce(&mut regions, start..up(base + size, PAGE));
+        }
         let (first, region) = region_at(&regions, start).ok_or(Status::MEMORY_NOT_ALLOCATED)?;
         region.check_private()?;
         let range = match size {
@@ -915,14 +1160,31 @@ impl<P: Pages> Space<P> {
         if range.end > region.end {
             return Err(Status::UNABLE_TO_FREE_VM);
         }
+        let held = region.held;
         if kind == MEM_DECOMMIT {
+            // 占位里没有东西可以取消（/decommit_placeholder）
+            if held == Held::Empty {
+                return Err(Status::MEMORY_NOT_ALLOCATED);
+            }
             self.change(&regions, &range, Become::Reserved);
             if let Some(region) = regions.get_mut(&first) {
                 region.set(&range, RESERVED);
             }
             return Ok(range);
         }
-        self.change(&regions, &range, Become::Gone);
+        let preserve = more == MEM_PRESERVE_PLACEHOLDER;
+        if preserve {
+            // 不是从占位来的放不回占位（/plain_to_placeholder）；占位本身要切得开，整段的不算（/split_same_again）
+            let whole = range == (first..region.end);
+            if held == Held::No || (held == Held::Empty && whole) {
+                return Err(Status::CONFLICTING_ADDRESSES);
+            }
+            if held == Held::Filled {
+                self.change(&regions, &range, Become::Reserved);
+            }
+        } else {
+            self.change(&regions, &range, Become::Gone);
+        }
         // 还回去中间的一截，剩下的两头各成一块（/left_of_hole、/right_of_hole）
         if let Some(mut left) = regions.remove(&first) {
             if range.end < left.end {
@@ -933,11 +1195,15 @@ impl<P: Pages> Space<P> {
                 regions.insert(first, left);
             }
         }
+        if preserve {
+            regions.insert(range.start, Region::placeholder(&range));
+        }
         Ok(range)
     }
 
     /// `NtProtectVirtualMemory`。返回改了的范围，和第一页原来的保护（/mixed_old）。
     pub fn protect(&self, base: u64, size: u64, protect: u32) -> Result<(Range<u64>, u32), Status> {
+        let protect = without_targets(protect)?;
         check_protect(protect)?;
         if size == 0 || base > HIGHEST || size > HIGHEST - base {
             return Err(Status::INVALID_PARAMETER);
@@ -982,6 +1248,21 @@ impl<P: Pages> Space<P> {
             page = info.base + info.size;
         }
         true
+    }
+
+    /// `at` 所在的那一页在 Windows 看来能不能写（`NtWriteVirtualMemory`）：保护页的保护照真 Windows 去掉
+    /// （NtWriteVirtualMemory/guard 之后的保护是 4），算不能写。没记着的不管，由调用方再问 Mac
+    pub fn windows_writable(&self, at: u64) -> bool {
+        let Ok(info) = self.query(at) else { return false };
+        match info.state {
+            MEM_FREE => true,
+            MEM_COMMIT if info.protect & PAGE_GUARD != 0 => {
+                self.fault(at, true);
+                false
+            }
+            MEM_COMMIT => Access::of(written(info.protect)).write,
+            _ => false,
+        }
     }
 
     /// `NtQueryVirtualMemory` 的 MemoryBasicInformation：从 `at` 那一页起，状态一样的有多长。
@@ -1161,6 +1442,86 @@ fn cut_spare(spare: &mut BTreeMap<u64, u64>, range: &Range<u64>) -> bool {
     true
 }
 
+fn is_reset(kind: u32) -> bool {
+    kind == MEM_RESET || kind == MEM_RESET_UNDO
+}
+
+/// 申请内存时的种类和保护合不合规矩。
+fn check_allocate(kind: u32, protect: u32) -> Result<(), Status> {
+    // 文档「VirtualAlloc」：MEM_RESET、MEM_RESET_UNDO 不能和别的一起用
+    // （/reset_and_commit），别的至少要有预留、提交里的一个（/no_type、/top_down_only）
+    let more = MEM_TOP_DOWN | MEM_WRITE_WATCH | MEM_PHYSICAL | MEM_LARGE_PAGES;
+    if !is_reset(kind) && (kind & !(MEM_COMMIT | MEM_RESERVE | more) != 0 || kind & (MEM_COMMIT | MEM_RESERVE) == 0) {
+        return Err(Status::INVALID_PARAMETER);
+    }
+    check_protect(protect)?;
+    if protect & (PAGE_WRITECOPY | PAGE_EXECUTE_WRITECOPY) != 0 {
+        return Err(Status::INVALID_PAGE_PROTECTION);
+    }
+    Ok(())
+}
+
+/// 挑地方时的上下限（都含在内）和对齐
+#[derive(Debug, Clone, Copy)]
+struct Bounds {
+    lowest: u64,
+    highest: u64,
+    align: u64,
+}
+
+impl Bounds {
+    /// 只有上限的，像 [`highest`] 答的那样
+    fn below(highest: u64) -> Bounds {
+        Bounds { lowest: 0, highest, align: GRANULARITY }
+    }
+    fn anywhere(&self) -> bool {
+        self.lowest <= GRANULARITY && self.highest == HIGHEST
+    }
+}
+
+impl Place {
+    /// 文档「MEM_ADDRESS_REQUIREMENTS」：最低的是 64 KB 的整数倍；最高的加 1 是；对齐是 2 的幂、不小于 64 KB，0 就是 64 KB
+    fn bounds(&self) -> Result<Bounds, Status> {
+        let align = if self.align == 0 { GRANULARITY } else { self.align };
+        let highest = if self.highest == 0 { HIGHEST } else { self.highest };
+        let ok = align.is_power_of_two()
+            && align >= GRANULARITY
+            && self.lowest.is_multiple_of(GRANULARITY)
+            && highest <= HIGHEST
+            && (highest + 1).is_multiple_of(GRANULARITY)
+            && self.lowest <= highest;
+        ok.then_some(Bounds { lowest: self.lowest, highest, align }).ok_or(Status::INVALID_PARAMETER)
+    }
+}
+
+/// 挨着的几段占位合成一段：要正好从头一段的开头到最后一段的末尾，至少两段（真 Windows 的 coalesce_*）。
+fn coalesce<S>(regions: &mut Regions<S>, range: Range<u64>) -> Result<Range<u64>, Status> {
+    let mut at = range.start;
+    let mut parts = 0;
+    while at < range.end {
+        let part = regions.get(&at).filter(|r| r.held == Held::Empty && r.end <= range.end);
+        at = part.ok_or(Status::CONFLICTING_ADDRESSES)?.end;
+        parts += 1;
+    }
+    if parts < 2 {
+        return Err(Status::CONFLICTING_ADDRESSES);
+    }
+    regions.retain(|start, _| !range.contains(start));
+    regions.insert(range.start, Region::placeholder(&range));
+    Ok(range)
+}
+
+/// `base` 起正好 `size` 这么大的一段占位（文档「VirtualAlloc2」：地址和大小要和占位一样）。
+/// 不齐 4 KB 的、大小是 0 的是参数错（占位题 replace_unaligned、map_replace_zero_size），别的对不上都是 C0000018。
+fn placeholder_at<S>(regions: &Regions<S>, base: u64, size: u64) -> Result<Range<u64>, Status> {
+    if !base.is_multiple_of(PAGE) || !size.is_multiple_of(PAGE) || size == 0 || base > HIGHEST || size > HIGHEST - base
+    {
+        return Err(Status::INVALID_PARAMETER);
+    }
+    let exact = regions.get(&base).is_some_and(|r| r.held == Held::Empty && r.end == base + size);
+    exact.then_some(base..base + size).ok_or(Status::CONFLICTING_ADDRESSES)
+}
+
 /// 限定地址的上限时，最高能用到哪里。不合规矩的是 None（NtAllocateVirtualMemory/zero_bits_*）。
 fn highest(zero_bits: u64) -> Option<u64> {
     match zero_bits {
@@ -1197,6 +1558,21 @@ fn reset<S>(regions: &Regions<S>, range: Range<u64>, kind: u32) -> Result<Range<
         return Err(Status::RESET_UNDO_FAILED);
     }
     Ok(range)
+}
+
+/// PAGE_TARGETS_INVALID，改保护时叫 PAGE_TARGETS_NO_UPDATE（文档「Memory Protection Constants」）
+const PAGE_TARGETS: u32 = 0x4000_0000;
+
+/// 去掉 [`PAGE_TARGETS`]：它说的是这些页在控制流保护（CFG）里算不算能跳去的地方，底座不做 CFG，跳到哪都行，所以不用记。
+/// 真 Windows 也查不出来（Targets/commit_40 看到的就是 40）；只能和 PAGE_EXECUTE、PAGE_EXECUTE_READ、PAGE_EXECUTE_READWRITE
+/// 一起（带着 PAGE_GUARD 这些也行，Targets/commit_120），别的答 C0000045（Targets/commit_4、commit_80）。
+/// 共享内存不认它（Targets/section），走 [`check_protect`]
+fn without_targets(protect: u32) -> Result<u32, Status> {
+    match protect & 0xff {
+        _ if protect & PAGE_TARGETS == 0 => Ok(protect),
+        PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE => Ok(protect & !PAGE_TARGETS),
+        _ => Err(Status::INVALID_PAGE_PROTECTION),
+    }
 }
 
 /// 文档「Memory Protection Constants」：八种里挑一种；PAGE_GUARD、PAGE_NOCACHE、PAGE_WRITECOMBINE 互相不能一起用，也不能和 PAGE_NOACCESS 一起。
@@ -2065,6 +2441,24 @@ mod tests {
     }
 
     /// 乱来几千次，和一张笨办法的表（每 4 KB 记一项）对答案，真的内存也一直对得上。
+    /// Targets/*（tools/nt-answers/targets.c）
+    #[test]
+    fn the_control_flow_bit_only_goes_with_code() {
+        for (given, kept) in [(0x10, 0x10), (0x20, 0x20), (0x40, 0x40), (0x120, 0x120), (0x220, 0x220)] {
+            assert_eq!(without_targets(given | PAGE_TARGETS), Ok(kept));
+        }
+        for bad in [0, 1, 2, 4, 8, 0x80, 0x104] {
+            assert_eq!(without_targets(bad | PAGE_TARGETS), Err(Status::INVALID_PAGE_PROTECTION));
+            assert_eq!(without_targets(bad), Ok(bad), "没带这一位的不管");
+        }
+        let space = space(0x1000);
+        let range =
+            space.allocate(0, 0, 0x3000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE | PAGE_TARGETS).unwrap();
+        assert_eq!(space.query(range.start).unwrap().protect, PAGE_EXECUTE_READWRITE);
+        let (_, old) = space.protect(range.start, 0x1000, PAGE_EXECUTE_READ | PAGE_TARGETS).unwrap();
+        assert_eq!((old, space.query(range.start).unwrap().protect), (PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_READ));
+    }
+
     #[test]
     fn random_steps_match_a_page_by_page_table() {
         for mac in [0x1000, 0x4000] {
