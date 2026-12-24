@@ -299,7 +299,11 @@ impl Child {
     pub fn look(&self) -> Look {
         if self.exit_code().is_none() {
             // 不拿着状态锁问：那边可能正要结束，收尾线程要这把锁
+            #[cfg(target_arch = "x86_64")]
             let asked = crate::peer::ask_about(self.mac);
+            // 别的架构上没有套接字那一头，只有最后知道的
+            #[cfg(not(target_arch = "x86_64"))]
+            let asked: Option<(Look, String)> = None;
             let mut state = self.state();
             // 问的当口交回来了退出码的，那时一起交的才是最后的
             if let (Some((look, _)), None, None) = (asked, state.exit, state.reported) {

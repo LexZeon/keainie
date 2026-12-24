@@ -2630,6 +2630,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 记下启动时的映像路径
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     pub(crate) fn set_image(&self, image: &str) {
         let _ = self.image.set(image.encode_utf16().collect());
     }
