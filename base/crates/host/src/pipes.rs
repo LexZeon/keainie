@@ -5,6 +5,9 @@
 //! `pipes.c`，后一个的题写成 Pipes/题）。
 //!
 //! 实例跟着建它的那一端走：那一端的句柄都关了，等着的另一头也跟着关，名字也没了（Pipes/open_after_server）。
+//! 那一端给了别的进程（继承、复制）的，这边关了实例还在：等着的另一头留在这个进程的表里，照样让人连（`q_handed_pipe.c` 的
+//! Handed/idle_*），那边也没了（另一头报 POLLHUP）才收。那边一断开，实例就搬到那边名下（[`Pipes::adopt`]，Handed/serve_*）。
+//! 和真 Windows 不一样的：建管道的进程整个退了、那边还没断开过，就连不上了（答都占着）；第三个进程连着的不算进「几个实例」。
 //!
 //! 断开再连（DisconnectNamedPipe、ConnectNamedPipe）：断开时新建一对套接字，用 `dup2` 把建实例那一端的 fd 原地换成新的一头
 //! （句柄、MacFile 都不用变），老的客户端那头的对面就关了；在这个进程里的客户端还会知道自己是被断开的（C00000B0，233），
@@ -27,7 +30,7 @@ use end::{Blocked, Wake};
 use std::collections::HashMap;
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -42,6 +45,8 @@ pub struct Instance {
     shape: Shape,
     group: Arc<Group>,
     board: Weak<Board>,
+    /// 建它的那一端在这个进程里关了，别的进程还拿着
+    left: AtomicBool,
 }
 
 #[derive(Debug)]
@@ -98,6 +103,8 @@ struct Group {
 struct Entry {
     group: Arc<Group>,
     instances: Vec<Weak<Instance>>,
+    /// 建它的那一端只有别的进程还拿着的（[`Instance::leave`]）：没有人留着它们，留在这里
+    left: Vec<Arc<Instance>>,
 }
 
 /// 这个进程的管道，按名字（不分大小写）找。
@@ -106,6 +113,58 @@ struct Entry {
 #[derive(Debug, Default)]
 struct Board {
     entries: Mutex<HashMap<Vec<u16>, Entry>>,
+}
+
+impl Board {
+    /// 收掉 `key` 名下留着、别的进程也不拿着了的实例。看这个名字以前都先扫一遍
+    fn sweep(&self, key: &[u16]) {
+        let gone: Vec<Arc<Instance>> = {
+            let mut entries = lock(&self.entries);
+            let Some(entry) = entries.get_mut(key).filter(|entry| !entry.left.is_empty()) else { return };
+            let (held, gone) = std::mem::take(&mut entry.left).into_iter().partition(|instance| instance.is_held());
+            entry.left = held;
+            gone
+        };
+        gone.iter().for_each(|instance| instance.retire());
+    }
+}
+
+/// 建管道时说的默认等多久，交过来的没带着：用文档「CreateNamedPipe」没说时的 50 毫秒
+const DEFAULT_WAIT: Duration = Duration::from_millis(50);
+
+/// 别的进程交过来的、建实例的那一端，实例还没搬过来：这边关掉以前名字一直在，只是连不上（C00000AC）。有人用完关了、
+/// 这边还没断开的那一会儿，建它的进程已经不知道有它了，全靠这里（Handed/serve_second）
+#[derive(Debug)]
+struct Guest {
+    key: Vec<u16>,
+    end: Weak<End>,
+    /// 让别的进程看得见
+    _claim: Option<names::Claim>,
+}
+
+static GUESTS: Mutex<Vec<Guest>> = Mutex::new(Vec::new());
+
+/// 关了的、实例搬过来了的不算
+fn guests() -> MutexGuard<'static, Vec<Guest>> {
+    let mut guests = lock(&GUESTS);
+    guests.retain(|guest| guest.end.upgrade().is_some_and(|end| end.instance().is_none()));
+    guests
+}
+
+/// 交过来的有没有叫 `key` 的：它的样子
+fn guest(key: &[u16]) -> Option<Shape> {
+    guests().iter().find(|guest| guest.key == key).and_then(|guest| Some(*guest.end.upgrade()?.shape()))
+}
+
+/// 收到了建实例的那一端
+fn welcome(end: &Arc<End>) {
+    let name = end.given_name();
+    if name.is_empty() || is_nameless(&name) {
+        return;
+    }
+    let key = key(&name);
+    let claim = names::Table::shared().and_then(|table| table.claim(&key, std::process::id()));
+    guests().push(Guest { key, end: Arc::downgrade(end), _claim: claim });
 }
 
 /// 有实例能连了、没了：等空位的（WaitNamedPipe）醒过来看
@@ -270,6 +329,44 @@ impl Instance {
         count
     }
 
+    /// 建它的那一端在这个进程里关了，别的进程还拿着：等着人连的留在表里（Handed/idle_open），别的照关了算
+    fn leave(self: &Arc<Self>) {
+        let waiting = {
+            let mut state = self.state();
+            if !matches!(state.phase, Phase::Listening(_)) {
+                drop(state);
+                return self.retire();
+            }
+            std::mem::take(&mut state.waiting)
+        };
+        for request in waiting {
+            request.finish(Status::PIPE_BROKEN, 0);
+        }
+        self.left.store(true, Ordering::Release);
+        let kept = self.board.upgrade().is_some_and(|board| {
+            let mut entries = lock(&board.entries);
+            let entry = entries.get_mut(&self.group.key).filter(|entry| Arc::ptr_eq(&entry.group, &self.group));
+            entry.map(|entry| entry.left.push(self.clone())).is_some()
+        });
+        if !kept {
+            self.retire();
+        }
+    }
+
+    /// 留着的还有没有用：建它的那一端还有进程拿着（都关了，另一头报 POLLHUP）。连上了的另一头在客户端手里，
+    /// 客户端在这个进程里就看它的（Handed/idle_wait_busy），在别的进程里的看不到，当没有用了
+    fn is_held(&self) -> bool {
+        let state = self.state();
+        let Phase::Listening(other) = &state.phase else {
+            let client = state.client.upgrade();
+            return matches!(state.phase, Phase::Connected) && client.is_some_and(|client| !client.look().1);
+        };
+        let mut poll = libc::pollfd { fd: other.as_raw_fd(), events: 0, revents: 0 };
+        // 安全：一个自己的 pollfd，不等
+        unsafe { libc::poll(&mut poll, 1, 0) };
+        poll.revents & libc::POLLHUP == 0
+    }
+
     /// 建它的那一端关了：名字里没有它了，等着的都收场。叫几次都行
     fn retire(&self) {
         let waiting = {
@@ -335,12 +432,14 @@ impl Pipes {
         let key = key(name);
         let table = names::Table::shared();
         let far = table.map_or(Vec::new(), |table| table.owners(&key, std::process::id()));
+        self.board.sweep(&key);
         let far = far
             .into_iter()
             .filter_map(|mac| crate::peer::pipe_look(mac, &key))
             .reduce(|(shape, a), (_, b)| (shape, a + b));
         let mut entries = lock(&self.board.entries);
         let near = entries.get(&key).map(|entry| (entry.group.shape, entry.instances.len() as u32));
+        let near = near.or_else(|| guest(&key).map(|shape| (shape, 0)));
         let existing = match (near, far) {
             (Some((shape, here)), Some((_, there))) => Some((shape, here + there)),
             (near, far) => near.or(far),
@@ -359,35 +458,60 @@ impl Pipes {
             ..asked
         });
         let (mine, other) = pair(&shape).map_err(|_| Status::NO_MEMORY)?;
-        let entry = entries.entry(key.clone()).or_insert_with(|| {
-            let claim = table.and_then(|table| table.claim(&key, std::process::id()));
-            let (name, count) = (Arc::from(name), AtomicU32::new(0));
-            let group = Arc::new(Group { name, key, shape, timeout: call.timeout(), count, _claim: claim });
-            Entry { group, instances: Vec::new() }
-        });
-        let instance = Arc::new(Instance {
-            phase: AtomicU32::new(1),
-            state: Mutex::new(State {
-                phase: Phase::Listening(other),
-                client: Weak::new(),
-                client_id: 0,
-                turn: 0,
-                waiting: Vec::new(),
-            }),
-            changed: Condvar::new(),
-            shape,
-            group: entry.group.clone(),
-            board: Arc::downgrade(&self.board),
-        });
-        entry.group.count.fetch_add(1, Ordering::AcqRel);
-        entry.instances.push(Arc::downgrade(&instance));
-        let name = entry.group.name.clone();
+        let (instance, name) =
+            self.enlist(&mut entries, key, name.into(), shape, call.timeout(), Phase::Listening(other));
         drop(entries);
         freed();
         let mode = if shape.message { call.mode() } else { Mode { message: false, ..call.mode() } };
         let end = End::new(mine.as_raw_fd(), name, shape, mode, Server::Here(instance));
         let file = files::wrap_pipe_end(mine, open.keeps_position, end).map_err(|_| Status::NO_MEMORY)?;
         Ok((file, information))
+    }
+
+    /// 表里加一个实例，答它和这个名字头一回写的样子
+    fn enlist(
+        &self,
+        entries: &mut HashMap<Vec<u16>, Entry>,
+        key: Vec<u16>,
+        name: Arc<[u16]>,
+        shape: Shape,
+        timeout: Duration,
+        phase: Phase,
+    ) -> (Arc<Instance>, Arc<[u16]>) {
+        let entry = entries.entry(key.clone()).or_insert_with(|| {
+            let claim = names::Table::shared().and_then(|table| table.claim(&key, std::process::id()));
+            let group = Arc::new(Group { name, key, shape, timeout, count: AtomicU32::new(0), _claim: claim });
+            Entry { group, instances: Vec::new(), left: Vec::new() }
+        });
+        let instance = Arc::new(Instance {
+            phase: AtomicU32::new(phase.number()),
+            state: Mutex::new(State { phase, client: Weak::new(), client_id: 0, turn: 0, waiting: Vec::new() }),
+            changed: Condvar::new(),
+            shape,
+            group: entry.group.clone(),
+            board: Arc::downgrade(&self.board),
+            left: AtomicBool::new(false),
+        });
+        entry.group.count.fetch_add(1, Ordering::AcqRel);
+        entry.instances.push(Arc::downgrade(&instance));
+        (instance, entry.group.name.clone())
+    }
+
+    /// 别的进程交过来的建实例的那一端断开了：实例搬到这个进程名下，断开着，等它再等连接（Handed/serve_second）。
+    pub fn adopt(&self, end: &End) -> Result<(), Status> {
+        let (mine, other) = pair(end.shape()).map_err(|_| Status::INSUFFICIENT_RESOURCES)?;
+        let name = end.given_name();
+        let key = key(&name);
+        self.board.sweep(&key);
+        let (instance, _) = self.enlist(
+            &mut lock(&self.board.entries),
+            key,
+            name,
+            *end.shape(),
+            DEFAULT_WAIT,
+            Phase::Disconnected(other),
+        );
+        end.settle(instance, mine.as_raw_fd())
     }
 
     /// 打开另一端（`NtOpenFile`、`NtCreateFile` 用管道的名字）：拿走一个还没人连的实例等着的那一头。
@@ -397,7 +521,9 @@ impl Pipes {
         let answer = match self.take(&key, open.access, my_id()) {
             Ok((instance, fd)) => {
                 let (name, shape) = (instance.group.name.clone(), instance.shape);
-                let whose = Server::ThereOf(Arc::downgrade(&instance));
+                // 建它的那一端在别的进程里的，那边断开、关了这边只看得到对面没了
+                let left = instance.left.load(Ordering::Acquire);
+                let whose = if left { Server::Elsewhere(false) } else { Server::ThereOf(Arc::downgrade(&instance)) };
                 let end = End::new(fd.as_raw_fd(), name, shape, Mode::default(), whose);
                 end.met(my_id());
                 instance.state().client = Arc::downgrade(&end);
@@ -425,8 +551,11 @@ impl Pipes {
     fn take(&self, key: &[u16], access: u32, by: u32) -> Result<(Arc<Instance>, OwnedFd), Status> {
         // 先于锁放手的话，最后一个 Arc<Instance> 会在锁里收尾：放在锁外面（后声明的先放）
         let mut held = Vec::new();
+        self.board.sweep(key);
         let entries = lock(&self.board.entries);
-        let entry = entries.get(key).ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
+        let Some(entry) = entries.get(key) else {
+            return Err(guest(key).map_or(Status::OBJECT_NAME_NOT_FOUND, |_| Status::PIPE_NOT_AVAILABLE));
+        };
         pipe::other_end_allowed(entry.group.shape, access)?;
         for instance in &entry.instances {
             let Some(instance) = instance.upgrade() else { continue };
@@ -448,6 +577,7 @@ impl Pipes {
             shape: instance.shape,
             mode: Mode::default(),
             left: None,
+            cut: false,
             other: my_id(),
         };
         Ok((handed, fd))
@@ -455,7 +585,10 @@ impl Pipes {
 
     /// 这个名字在这个进程里的样子、几个实例
     pub fn look(&self, key: &[u16]) -> Option<(Shape, u32)> {
-        lock(&self.board.entries).get(key).map(|entry| (entry.group.shape, entry.instances.len() as u32))
+        self.board.sweep(key);
+        let here = lock(&self.board.entries).get(key).map(|entry| (entry.group.shape, entry.instances.len() as u32));
+        // 交过来的，实例算在建它的进程里
+        here.or_else(|| guest(key).map(|shape| (shape, 0)))
     }
 
     /// 建管道时说的默认等多久
@@ -487,12 +620,18 @@ impl Pipes {
         loop {
             // 先记下号再看：看完以后才变的，号就不一样了，不会漏
             let seen = *lock(&FREED.0);
+            self.board.sweep(key);
             let (free, default) = {
                 let mut held = Vec::new();
                 let entries = lock(&self.board.entries);
-                let Some(entry) = entries.get(key) else { return Status::OBJECT_NAME_NOT_FOUND };
-                held.extend(entry.instances.iter().filter_map(Weak::upgrade));
-                let default = entry.group.timeout;
+                let default = match entries.get(key) {
+                    Some(entry) => {
+                        held.extend(entry.instances.iter().filter_map(Weak::upgrade));
+                        entry.group.timeout
+                    }
+                    None if guest(key).is_some() => DEFAULT_WAIT,
+                    None => return Status::OBJECT_NAME_NOT_FOUND,
+                };
                 drop(entries);
                 (held.iter().any(|instance| instance.connected() == Err(Status::PIPE_LISTENING)), default)
             };

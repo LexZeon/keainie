@@ -1,0 +1,20 @@
+Handed/make	error=0
+Handed/serve_child_0	listen=fine read=0 one
+Handed/serve_first	open=0 read=0 back:one
+Handed/serve_child_0_cut	disconnect=1 again=0
+Handed/serve_child_1	listen=fine read=0 two
+Handed/serve_child_1_cut	disconnect=1 again=0
+Handed/serve_second	open=0 read=0 back:two
+Handed/serve_child_2	listen=fine read=0 three
+Handed/serve_child_2_cut	disconnect=1 again=0
+Handed/serve_third	open=0 read=0 back:three
+Handed/after_child	wait=2
+Handed/after_child_open	open=2
+Handed/idle_wait	wait=0
+Handed/idle_second	error=0
+Handed/idle_third	error=231
+Handed/idle_open	error=0
+Handed/idle_wait_busy	wait=121
+Handed/idle_read_after	error=109
+Handed/idle_gone	wait=2
+Handed/end	1

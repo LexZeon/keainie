@@ -28,7 +28,7 @@ use std::collections::VecDeque;
 use std::io;
 use std::os::fd::RawFd;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError, TryLockError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Once, OnceLock, PoisonError, TryLockError, Weak};
 use std::time::Duration;
 
 /// 消息的头：长度
@@ -70,8 +70,10 @@ pub struct End {
     server: bool,
     name: Arc<[u16]>,
     shape: Shape,
-    /// 建实例的那一端，实例就在这个进程里
-    instance: Option<Arc<Instance>>,
+    /// 建实例的那一端，实例就在这个进程里。继承来的一开始不在，断开以后才搬过来（[`super::Pipes::adopt`]）
+    instance: OnceLock<Arc<Instance>>,
+    /// 建实例的那一端交给过别的进程：这边关了，实例还在（[`Instance::leave`]）
+    lent: AtomicBool,
     /// 打开的那一端连的实例，在这个进程里的话
     served_by: Option<Weak<Instance>>,
     /// 对面是哪个进程（Windows 的进程号），0 是还不知道
@@ -99,6 +101,8 @@ pub struct Handed {
     pub mode: Mode,
     /// 正读到一条消息的中间，还剩多少
     pub left: Option<u32>,
+    /// 断开了，还没再等连接
+    pub cut: bool,
     pub other: u32,
 }
 
@@ -143,7 +147,8 @@ impl End {
             server,
             name,
             shape,
-            instance,
+            instance: instance.map_or_else(OnceLock::new, OnceLock::from),
+            lent: AtomicBool::new(false),
             served_by,
             other: AtomicU32::new(0),
             mode: AtomicU32::new(mode.pack()),
@@ -166,28 +171,40 @@ impl End {
 
     /// 别的进程交过来的一端
     pub fn arrived(fd: RawFd, handed: Handed) -> Arc<End> {
-        let Handed { server, name, shape, mode, left, other } = handed;
+        let Handed { server, name, shape, mode, left, cut, other } = handed;
         let end = End::new(fd, name.into(), shape, mode, Server::Elsewhere(server));
+        end.cut.store(cut, Ordering::Release);
         end.left.store(left.unwrap_or(NONE), Ordering::Release);
         end.met(other);
+        if server {
+            super::welcome(&end);
+        }
         end
     }
 
     /// 交给别的进程要说的；Mac 给的管道没有什么好说的
     pub fn handed(&self) -> Option<Handed> {
         let left = self.left.load(Ordering::Acquire);
+        if self.server {
+            self.lent.store(true, Ordering::Release);
+        }
         self.ours.then(|| Handed {
             server: self.server,
             name: self.name.to_vec(),
             shape: self.shape,
             mode: self.mode(),
             left: (left != NONE).then_some(left),
+            cut: self.connected() == Err(Status::PIPE_DISCONNECTED),
             other: self.other(),
         })
     }
 
     pub fn instance(&self) -> Option<&Arc<Instance>> {
-        self.instance.as_ref()
+        self.instance.get()
+    }
+    /// 建的时候起的名字，没有名字的也是原样
+    pub(super) fn given_name(&self) -> Arc<[u16]> {
+        self.name.clone()
     }
     pub fn shape(&self) -> &Shape {
         &self.shape
@@ -213,7 +230,7 @@ impl End {
     }
     /// 对面的进程号；建实例的那一端记在实例上
     pub fn other(&self) -> u32 {
-        self.instance.as_ref().map_or_else(|| self.other.load(Ordering::Acquire), |instance| instance.client_id())
+        self.instance.get().map_or_else(|| self.other.load(Ordering::Acquire), |instance| instance.client_id())
     }
     pub(super) fn met(&self, process: u32) {
         self.other.store(process, Ordering::Release);
@@ -232,7 +249,7 @@ impl End {
 
     /// 同名的实例还有几个（第 24 类）。实例在别的进程里的只知道自己连的这一个
     pub fn instances(&self) -> u32 {
-        match (&self.instance, &self.served_by) {
+        match (self.instance.get(), &self.served_by) {
             (Some(instance), _) => instance.count(),
             (None, Some(by)) => by.upgrade().map_or(0, |instance| instance.count()),
             (None, None) => 1,
@@ -254,7 +271,7 @@ impl End {
         if self.cut.load(Ordering::Acquire) {
             return Err(Status::PIPE_DISCONNECTED);
         }
-        self.instance.as_ref().map_or(Ok(()), |instance| instance.connected())
+        self.instance.get().map_or(Ok(()), |instance| instance.connected())
     }
 
     /// 能读多少字节（带着消息的头）、对面关了没有。先看关没关，再看有多少：关了以后不会再多，不会漏掉关以前写的
@@ -687,7 +704,7 @@ impl End {
     /// 撤：`which` 是哪个 IO_STATUS_BLOCK（不给是全部），`thread` 是谁提的（不给是谁都行）。答撤了几个
     pub fn cancel(&self, which: Option<u64>, thread: Option<u64>) -> usize {
         let wanted = |iosb: u64, by: u64| which.is_none_or(|at| at == iosb) && thread.is_none_or(|id| id == by);
-        let mut count = self.instance.as_ref().map_or(0, |instance| instance.cancel(&wanted));
+        let mut count = self.instance.get().map_or(0, |instance| instance.cancel(&wanted));
         for side in [READ, WRITE] {
             let mut queue = loop {
                 // 同步打开的，等着的那条线程拿着锁：叫它自己放手
@@ -767,12 +784,25 @@ impl End {
         Status::SUCCESS
     }
 
+    /// 实例搬到这个进程来了（`instance` 断开着、还没再等），换上新的一头 `mine`
+    pub(super) fn settle(&self, instance: Arc<Instance>, mine: RawFd) -> Result<(), Status> {
+        if self.instance.set(instance).is_err() {
+            // 两条线程一起断开，另一条先搬好了
+            return Ok(());
+        }
+        self.replace(mine)?;
+        self.cut.store(false, Ordering::Release);
+        Ok(())
+    }
+
     /// 最后一个句柄关了，fd 就要关：挂着的都答 C000014B（Pipes/close_last）
     pub fn close(&self) {
         engine::forget(self.id);
         self.end_all(Status::PIPE_BROKEN);
-        if let Some(instance) = &self.instance {
-            instance.retire();
+        match self.instance.get() {
+            Some(instance) if self.lent.load(Ordering::Acquire) => instance.leave(),
+            Some(instance) => instance.retire(),
+            None => {}
         }
     }
 }

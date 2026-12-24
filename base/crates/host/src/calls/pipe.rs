@@ -64,9 +64,15 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
         let done = |result: Result<Status, Status>| Some(result.unwrap_or_else(|status| status));
         match a.get(5) as u32 {
             control::FSCTL_PIPE_LISTEN if end.is_server() => done(self.request(file, a).map(|request| {
+                if end.instance().is_none() && end.state() == pipe::State::Disconnected {
+                    // 交过来的时候就断开着
+                    if let Err(status) = self.pipes.adopt(end) {
+                        return status;
+                    }
+                }
                 match end.instance() {
                     Some(instance) => instance.listen(end, request, is_synchronous(file)),
-                    // 实例在别的进程里，拿到这一端时已经连着了
+                    // 实例在别的进程里：有没有人连上那边才知道，这里当连上了（535），没有的话接着的读会等到他来
                     None if end.state() == pipe::State::Closing => Status::PIPE_CLOSING,
                     None => Status::PIPE_CONNECTED,
                 }
@@ -74,7 +80,11 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
             control::FSCTL_PIPE_DISCONNECT if end.is_server() => done(self.request(file, a).map(|request| {
                 let status = match end.instance() {
                     Some(instance) => instance.disconnect(end),
-                    None => end.hang_up(),
+                    // 实例在别的进程里：断开以后就归这边了，再等、再连都在这边（Handed/serve_*）
+                    None => {
+                        end.hang_up();
+                        self.pipes.adopt(end).err().unwrap_or(Status::SUCCESS)
+                    }
                 };
                 wait::changed();
                 request.finish(status, 0)

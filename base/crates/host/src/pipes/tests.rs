@@ -421,6 +421,57 @@ fn a_handed_over_end_goes_on_in_the_middle_of_a_message() {
     assert_eq!(read(end(&there), 9), (Status::SUCCESS, b"next".to_vec()));
 }
 
+/// `q_handed_pipe.c` 的 Handed/*：建实例的那一端交给别的进程、这边关了以后。两份 [`Pipes`] 当两个进程
+#[test]
+fn a_handed_over_instance_lives_on_in_the_other_process() {
+    let hand_over = |pair: &Pair| {
+        let (fd, passed) = files::to_inherit(&pair.server);
+        files::wrap_inherited(fd.try_clone_to_owned().unwrap(), passed, 0).unwrap()
+    };
+    let call = pipe::Create { most: 2, ..duplex() };
+    // idle_*：那边一下也没碰，这边关了，名字还在、算一个实例、连得上；那边也关了才没有
+    let mut pair = listening_pipe("idle", &call);
+    let there = hand_over(&pair);
+    let (second, _) = pair.pipes.create(&pair.name, &call, pipe::check(&call).unwrap()).unwrap();
+    drop(std::mem::replace(&mut pair.server, second));
+    let brief = Some(Duration::from_millis(5));
+    assert_eq!(pair.pipes.wait(&pair.name, brief), Status::SUCCESS);
+    let third = pair.pipes.create(&pair.name, &call, pipe::check(&call).unwrap());
+    assert_eq!(third.err(), Some(Status::INSTANCE_NOT_AVAILABLE));
+    let client = pair.open().unwrap();
+    let Pair { pipes, name, server } = pair;
+    drop(server);
+    assert_eq!(pipes.wait(&name, brief), Status::IO_TIMEOUT);
+    assert_eq!(write(end(&client), b"one"), Status::SUCCESS);
+    assert_eq!(read(end(&there), 9), (Status::SUCCESS, b"one".to_vec()));
+    // 客户端走了、那边还没断开：都占着，不是没有
+    drop(client);
+    assert_eq!(pipes.open(&name, OPEN).err(), Some(Status::PIPE_NOT_AVAILABLE));
+    assert_eq!(pipes.wait(&name, brief), Status::IO_TIMEOUT);
+    drop(there);
+    assert_eq!(pipes.wait(&name, brief), Status::OBJECT_NAME_NOT_FOUND);
+
+    // serve_*：那边断开，实例就搬过去，再等、再连、再断开都在那边
+    let Pair { pipes, name, server } = listening_pipe("serve", &call);
+    let there = hand_over(&Pair { pipes: Pipes::default(), name: name.clone(), server });
+    let first = pipes.open(&name, OPEN).unwrap();
+    let theirs = Pipes::default();
+    assert!(end(&there).instance().is_none());
+    end(&there).hang_up();
+    theirs.adopt(end(&there)).unwrap();
+    assert_eq!(read(end(&first), 9).0, Status::PIPE_BROKEN);
+    let instance = end(&there).instance().unwrap();
+    assert_eq!(instance.disconnect(end(&there)), Status::PIPE_DISCONNECTED);
+    assert_eq!(theirs.open(&name, OPEN).err(), Some(Status::PIPE_NOT_AVAILABLE), "还没再等");
+    let waiting = Call::new();
+    assert_eq!(instance.listen(end(&there), waiting.request(), false), Status::PENDING);
+    let next = theirs.open(&name, OPEN).unwrap();
+    assert_eq!(waiting.wait().0, Status::SUCCESS);
+    assert_eq!(write(end(&next), b"two"), Status::SUCCESS);
+    assert_eq!(read(end(&there), 9), (Status::SUCCESS, b"two".to_vec()));
+    assert_eq!(pipes.open(&name, OPEN).err(), Some(Status::OBJECT_NAME_NOT_FOUND));
+}
+
 /// Pipes/listening、two_instances、disconnected_server、anon_read_closed；关了的实例不算在内
 #[test]
 fn an_end_knows_its_state() {

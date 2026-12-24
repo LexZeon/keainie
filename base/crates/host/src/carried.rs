@@ -84,7 +84,7 @@ impl Body {
     /// 管道的一端
     pub(crate) fn pipe_end(self, end: &Handed) -> Body {
         let body = self.byte(end.server.into()).shape(&end.shape).number(end.mode.pack()).number(end.other);
-        body.maybe(end.left.map(u64::from)).text(&end.name)
+        body.maybe(end.left.map(u64::from)).byte(end.cut.into()).text(&end.name)
     }
     /// 一串 UTF-16
     pub(crate) fn text(self, text: &[u16]) -> Body {
@@ -166,6 +166,7 @@ impl<'a> Fields<'a> {
             mode: Mode::unpack(self.number()?),
             other: self.number()?,
             left: self.maybe()?.map(|left| left as u32),
+            cut: self.byte()? != 0,
             name: self.text()?,
         })
     }
@@ -221,6 +222,7 @@ mod tests {
             shape: Shape { share: 3, most: 255, message: true, inbound: 1, outbound: 2 },
             mode: Mode { message: true, no_wait: left.is_none() },
             left,
+            cut: left.is_some(),
             other: 1234,
         };
         let socket = crate::net::Carried {

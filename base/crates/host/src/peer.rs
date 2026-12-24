@@ -780,7 +780,12 @@ fn answer(line: &UnixStream, owner: &impl Owner, kind: u8, mut from: Fields, fd:
             let mut read = || Some((from.number()?, from.number()?, from.text()?));
             let (access, by, name) = read().ok_or_else(garbled)?;
             match owner.pipes().open_for(&name, access, by) {
-                Ok((handed, fd)) => send(line, &Body::default().number(0).pipe_end(&handed).0, Some(fd.as_fd())),
+                Ok((handed, fd)) => {
+                    send(line, &Body::default().number(0).pipe_end(&handed).0, Some(fd.as_fd()))?;
+                    // 等那边收到了再关这边的一份：还在路上就关，macOS 有时把它的读关掉，那边一读就是「对面关了」
+                    // （单独一个 C 程序两万次里三千多次；收到了再关，四万次没有一次）
+                    receive(line)?.filter(|(body, _)| body == &[TAKEN]).map(drop).ok_or_else(garbled)
+                }
                 Err(status) => reply(Err(status)),
             }
         }
@@ -809,12 +814,16 @@ fn rects_in(from: &mut Fields, within: &Rect) -> Option<Vec<Rect>> {
     Some(parts)
 }
 
-/// 问进程 `mac` 一件管道的事，用完就断：建、连管道不常有，用不着留着连接。没了的、答乱了的当没有这个名字
+/// 问进程 `mac` 一件管道的事，用完就断（带着 fd 来的先说一声收到了）：建、连管道不常有，用不着留着连接。没了的、答乱了的当没有这个名字
 fn ask_pipe(mac: u32, body: Body) -> Result<(Vec<u8>, Option<OwnedFd>), Status> {
     const NONE: Status = Status::OBJECT_NAME_NOT_FOUND;
     let line = connect(mac).map_err(|_| NONE)?;
     send(&line, &body.0, None).map_err(|_| NONE)?;
-    receive(&line).ok().flatten().ok_or(NONE)
+    let answer = receive(&line).ok().flatten().ok_or(NONE)?;
+    if answer.1.is_some() {
+        let _ = send(&line, &[TAKEN], None);
+    }
+    Ok(answer)
 }
 
 /// 答案的状态；成功的话 `from` 后面是答案
