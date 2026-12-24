@@ -13,7 +13,7 @@
 #   例：ab.sh <局> 4 'one=encoders 1' 'many=encoders 4'          ab.sh --passes 30 --warm 15 <局> 5 old=@old new=@new
 # 混着打用的是 drive.sh 的 mix，它认的环境变量（GAME_EXTRA 换着出招……）这里都管用。完了、或者半路停下，控制文件都清空，回到平常的跑法；
 # 换过着色器的，这一局往后都带着最后换上的那份，要平常的得重开一局。
-# 退出码：0 量完了；1 半路停了（有人在用电脑、游戏没了）；2 用法不对。
+# 退出码：0 量完了；1 半路停了（有人在用电脑、游戏没了），或者哪一种有几轮没画面（说得出是哪种）；2 用法不对。
 set -u
 usage() { sed -n '4,13p' "$0" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
@@ -98,13 +98,17 @@ if [ "$passes" = 0 ]; then
         done
     done
     tail -n "+$((before + 1))" "$round/marks.txt" > "$round/marks-ab.txt"
-    python3 -I "$here/../gpu-health/frames.py" "$log" "$round/marks-ab.txt" > "$round/frames.txt" 2>&1
+    python3 -I "$here/../gpu-health/frames.py" "$log" "$round/marks-ab.txt" > "$round/frames.txt" 2>&1 || { tail -1 "$round/frames.txt" >&2; exit 1; }
+    status=0
     for name in "${names[@]}"; do
         # 只有一轮的没有「合起来」那一行，打它自己的
         if [ "$turns" -gt 1 ]; then grep "^合起来 ${name}：" "$round/frames.txt"; else grep -A 3 "^${name}：" "$round/frames.txt"; fi
         awk -v part="${name}：" '/^[^ ]/ { on = index($0, part) == 1 } on && /停顿/ { sub(/（.*/, ""); print "   " $0 }' "$round/frames.txt"
+        # 不到 5 帧的一段 frames.py 不算：换上去以后画面停了、卡在加载画面
+        got=$(grep -c "^${name}：" "$round/frames.txt")
+        [ "$got" -ge "$turns" ] || { echo "${name}：$turns 轮里只有 $got 轮有画面，比不了" >&2; status=1; }
     done
-    exit 0
+    exit $status
 fi
 out=$round/ab-$(date +%H%M%S)
 mkdir "$out" || exit 1

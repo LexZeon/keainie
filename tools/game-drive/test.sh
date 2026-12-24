@@ -231,6 +231,28 @@ case_ab_again() { # 同一局里改了着色器、名字没换，再量一次：
     ends 60
     that "只量一轮，也只打这一次的" is "$(grep -c "^new：" "$FAKE/out.txt")" 1
 }
+case_ab_dark() { # 换上去以后不再交帧：要说出是哪一种、答 1，不许当成量完了
+    local both=("old=@$FAKE/old" "new=@$FAKE/new")
+    swap_ready
+    echo 0 > "$FAKE/new/a.metal"
+    start "$drive/ab.sh" --seconds 1 "$round" 2 "${both[@]}"
+    ends 60
+    that "量两轮，答 1" is "$code" 1
+    that "说 new 没画面" says "$FAKE/out.txt" "^new：2 轮里只有 0 轮"
+    that "有画面的照样打" says "$FAKE/out.txt" "^合起来 old："
+    start "$drive/ab.sh" --seconds 1 "$round" 1 "${both[@]}"
+    ends 60
+    that "量一轮，答 1" is "$code" 1
+    that "量一轮也说" says "$FAKE/out.txt" "^new：1 轮里只有 0 轮"
+    start "$drive/ab.sh" --seconds 1 "$round" 1 "new=@$FAKE/new"
+    ends 60
+    that "一段画面都没有，答 1" is "$code" 1
+    echo "交 1 画 1" > "$FAKE/submit.log" # 记录里连一帧都没有：frames.py 自己就算不了
+    start "$drive/ab.sh" --seconds 1 "$round" 1 "new=@$FAKE/new"
+    ends 60
+    that "算不了，答 1" is "$code" 1
+    that "算不了，说为什么" says "$FAKE/out.txt" "没有交过帧"
+}
 case_pass() { # 顺顺利利的一局：答 0，设置还原，什么都不留
     start "$tree/tools/milestones/M7b.sh" "$FAKE/out"
     ends 90
