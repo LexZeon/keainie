@@ -51,7 +51,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let _ = self.send(hwnd, WM_ACTIVATE, WA_ACTIVE.into(), 0);
         }
         if step.next && asker.activates() {
-            self.activate_next(hwnd, true);
+            self.activate_next(hwnd, true, true);
         }
     }
 
@@ -168,7 +168,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.check_covering();
         }
         if asker.activates() {
-            self.activate_next(hwnd, true);
+            self.activate_next(hwnd, true, true);
         }
     }
 

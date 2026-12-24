@@ -447,6 +447,8 @@ pub struct Window {
     pub last_popup: u32,
     /// DefWindowProc 替它记着的（[`crate::defproc`]）
     pub kept: Kept,
+    /// 激活过（[`Windows::note_activated`]，[`Windows::next_active`] 要）
+    pub activated: bool,
     /// 自带控件的种类（借来的 user32 用 NtUserSetWindowFNID 记，高 8 位是它的字节从哪起、低 8 位几个），0 是还没记
     pub fnid: u16,
     /// 窗口的属性（SetProp、GetProp、RemoveProp，ADR 0286）：原子、值、是不是用名字加的（拿掉时要把全局原子减一次）
@@ -712,7 +714,8 @@ impl Windows {
     }
 
     /// 活动窗口 `gone` 隐藏、最小化、销毁以后该激活谁（ADR 0275）：看得见、没最小化、没禁用、不是 WS_EX_NOACTIVATE 的顶层窗口，
-    /// 不是它自己、也不是它拥有的；它的主人合适就先给主人（对话框关了回到主窗口），不然给 Z 序最上面的。一个也没有答 None
+    /// 不是它自己、也不是它拥有的；它的主人合适就先给主人（对话框关了回到主窗口），不然给 Z 序最上面的。从来没激活过的排在后面，
+    /// 哪怕在上面（真 Windows 2025 的 `Window/out_first_next`：给原来的前台窗口）。一个也没有答 None
     pub fn next_active(&self, gone: u32) -> Option<u32> {
         let owner = self.with(u64::from(gone), |w| w.owner).unwrap_or(0);
         let fits = |w: &Window| {
@@ -726,6 +729,10 @@ impl Windows {
             .iter()
             .copied()
             .find(|&hwnd| hwnd == owner && owner != 0)
+            .or_else(|| {
+                let known = |hwnd| self.with(u64::from(hwnd), |w| w.activated) == Some(true);
+                found.iter().copied().find(|&hwnd| hwnd != gone && known(hwnd))
+            })
             .or_else(|| found.into_iter().find(|&hwnd| hwnd != gone))
     }
 
@@ -743,6 +750,7 @@ impl Windows {
 
     /// `hwnd` 激活了：记在它主人那一串最上面的窗口上（孙辈的弹出窗口也算到最上面的主人，真 Windows 的 `Window/bits_popup`）
     pub fn note_activated(&self, hwnd: u32) {
+        self.with(u64::from(hwnd), |w| w.activated = true);
         let mut top = hwnd;
         for _ in 0..MOST {
             match self.with(u64::from(top), |w| w.owner) {
@@ -1138,6 +1146,7 @@ mod tests {
             mdi_client: 0,
             last_popup: 0,
             kept: Kept::default(),
+            activated: false,
             joined: 0,
             fnid: 0,
             props: Vec::new(),
@@ -1601,5 +1610,11 @@ mod tests {
         windows.with(u64::from(q), |w| w.style |= WS_DISABLED);
         assert_eq!(windows.next_active(o), None);
         assert_eq!(windows.next_active(quiet), Some(o));
+        // 激活过的先，哪怕没激活过的在上面；只有没激活过的也给它
+        windows.with(u64::from(q), |w| w.style &= !WS_DISABLED);
+        assert!(windows.bring_to_top(u64::from(o)));
+        assert_eq!(windows.next_active(quiet), Some(o));
+        windows.note_activated(q);
+        assert_eq!(windows.next_active(quiet), Some(q));
     }
 }

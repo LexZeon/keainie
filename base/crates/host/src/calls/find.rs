@@ -333,7 +333,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.forget_window(child);
             }
             if self.input.foreground() == top {
-                self.input.set_foreground(0);
+                self.change_front(0);
             }
             self.forget_window(top);
         }

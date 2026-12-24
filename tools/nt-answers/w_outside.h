@@ -642,6 +642,89 @@ static void ow_linked(void)
 }
 
 static HANDLE ow_worker;
+/* 另一条线程换一条新的：线程没抢过前台的，头一回激活自己的窗口能到前台 */
+static void ow_renew(void)
+{
+    ow_on = 0;
+    ow_ask(ow_j_exit);
+    WaitForSingleObject(ow_worker, 5000);
+    CloseHandle(ow_worker);
+    ow_worker = CreateThread(NULL, 0, ow_thread, NULL, 0, &ow_other_id);
+    WaitForSingleObject(ow_done, 5000);
+    ow_front('1');
+}
+static LONG_PTR ow_j_make_x_na(void)
+{
+    ow_make('x', WS_OVERLAPPEDWINDOW, 200, 40, 150, 150, NULL);
+    return 1 + ShowWindow(ow_at('x'), SW_SHOWNA);
+}
+static LONG_PTR ow_j_least_x(void) { return ShowWindow(ow_at('x'), SW_MINIMIZE); }
+static LONG_PTR ow_j_restore_x(void) { return ShowWindow(ow_at('x'), SW_RESTORE); }
+static LONG_PTR ow_j_x_bottom_na(void) { return SetWindowPos(ow_at('x'), HWND_BOTTOM, 0, 0, 0, 0, OW_SAME | SWP_NOACTIVATE); }
+
+/* 又一条线程：建个看得见的弹窗，到了前台，马上毁掉；答到没到前台 */
+static DWORD CALLBACK ow_third(void *p)
+{
+    HWND w = CreateWindowExW(0, L"probe outside", L"", WS_POPUP | WS_VISIBLE, 90, 90, 60, 50, NULL, NULL, NULL, NULL);
+    (void)p;
+    ow_pump(4);
+    p = GetForegroundWindow() == w ? w : NULL;
+    DestroyWindow(w);
+    return p != NULL;
+}
+static LONG_PTR ow_j_third(void)
+{
+    DWORD came = 0;
+    HANDLE t = CreateThread(NULL, 0, ow_third, NULL, 0, NULL);
+    /* 什么都取：失去激活那件事还没做的线程，真 Windows 不给它 */
+    while (MsgWaitForMultipleObjects(1, &t, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0) ow_pump(0);
+    GetExitCodeThread(t, &came);
+    CloseHandle(t);
+    return came;
+}
+
+static void ow_first(void)
+{
+    enum { ALL = OW_ACTIVE | OW_WHERE };
+    /* 头一个窗口建出来就到前台；被 SetForegroundWindow 拿走以后，再激活就只在自己线程里 */
+    ow_renew();
+    ow_try("first_make", ALL, 1, ow_j_make_x);
+    ow_front('1');
+    ow_try("first_used", ALL, 1, ow_j_active_x);
+    ow_ask(ow_j_kill_x);
+    /* 不激活的显示不算；自己藏掉、最小化让出去的，还能要回来；别人把它换到前台的不算它用过 */
+    ow_renew();
+    ow_try("first_make_na", ALL, 1, ow_j_make_x_na);
+    ow_ask(ow_j_x_bottom_na);
+    ow_try("first_top_na", ALL, 1, ow_j_x_top_na);
+    /* 前台窗口没了：给激活过的，不给 x，哪怕 x 在最上面 */
+    ow_try("first_next", 0, 0, ow_j_third);
+    ow_j_front_x();
+    ow_front('1');
+    ow_try("first_after_front", ALL, 1, ow_j_active_x);
+    ow_try("first_hide", ALL, 1, ow_j_hide_x);
+    ow_try("first_show", ALL, 1, ow_j_show_x);
+    ow_try("first_least", ALL, 1, ow_j_least_x);
+    ow_try("first_restore", ALL, 1, ow_j_restore_x);
+    ow_front('1');
+    ow_try("first_gone", ALL, 1, ow_j_active_x);
+    ow_ask(ow_j_kill_x);
+    /* 自己调 SetForegroundWindow 的用掉了；已经在前台再调一次 SetActiveWindow 的也用掉了 */
+    ow_renew();
+    ow_ask(ow_j_make_x_na);
+    ow_ask(ow_j_front_x);
+    ow_front('1');
+    ow_try("first_own_front", OW_ACTIVE, 1, ow_j_active_x);
+    ow_ask(ow_j_kill_x);
+    ow_renew();
+    ow_ask(ow_j_make_x_na);
+    ow_j_front_x();
+    ow_ask(ow_j_active_x);
+    ow_front('1');
+    ow_try("first_again", OW_ACTIVE, 1, ow_j_active_x);
+    ow_ask(ow_j_kill_x);
+}
+
 static void ow_begin(void)
 {
     WNDCLASSW c = {.lpfnWndProc = ow_proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"probe outside", .hbrBackground = (HBRUSH)(COLOR_WINDOW + 1)};
@@ -697,5 +780,6 @@ static void probe_outside(void)
     ow_parent_gone("parent_gone_hidden", 0);
     ow_background();
     ow_linked();
+    ow_first();
     ow_end();
 }

@@ -6,8 +6,13 @@
 //! 没写，真 Windows 2025 的 `Window/out_link_*`）。两种记在同一个数里：连一回加一，断一回减一，不分哪边连的哪边，减到 0 才真断。
 //! - 连上：只有一边有活动窗口的用那一份；两边都有的留后来那条线程的，另一边失去激活，前台跟着换（真 Windows 四种情形都是这样）。
 //! - 断开：各自留下自己线程的窗口。
+//!
+//! 前台在别的线程上时，激活自己的窗口能不能到前台：每条线程有一回，新线程的头一个窗口靠它到前台来；自己激活过就用掉了，
+//! 以后只换自己线程里的活动窗口，直到自己把前台让出去（藏掉、最小化、销毁前台窗口）又有一回；别的线程把它换到前台、拿走前台都不算。
+//! 前台还不在这个程序的时候就碰过窗口、消息的线程没有这一回（[`Input::settle`]）
+//! （真 Windows 2025 的 `Window/out_first_*`、`out_back_*`；文档「SetForegroundWindow」的 Remarks 只说进程之间的限制）
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// 活动窗口、键盘焦点、抓着鼠标的窗口（文档「SetCapture」，ADR 0289）；0 是没有
@@ -40,6 +45,10 @@ struct State {
     shares: Vec<Share>,
     /// 两条线程（小的在前）连了几回
     links: BTreeMap<(u64, u64), u32>,
+    /// 到前台来的那一回用掉了的线程（见模块说明）
+    spent: BTreeSet<u64>,
+    /// 有没有那一回已经定了的线程（[`Input::settle`]）
+    settled: BTreeSet<u64>,
 }
 
 impl State {
@@ -101,6 +110,32 @@ impl Input {
     /// 换前台窗口，答原来的
     pub fn set_foreground(&self, hwnd: u32) -> u32 {
         std::mem::replace(&mut self.lock().foreground, hwnd)
+    }
+
+    /// `thread` 激活自己的窗口能不能从别的线程那里到前台来（见模块说明）
+    pub fn may_come_front(&self, thread: u64) -> bool {
+        !self.lock().spent.contains(&thread)
+    }
+
+    /// `thread` 自己激活了前台窗口（`false`），自己把前台让出去了（`true`）：到前台来的那一回用掉、又有了
+    pub fn set_may_come_front(&self, thread: u64, may: bool) {
+        let mut state = self.lock();
+        if may {
+            state.spent.remove(&thread);
+        } else {
+            state.spent.insert(thread);
+        }
+    }
+
+    /// 前台到这个程序来（`came`）、离开这个程序的时候，`threads` 是碰过窗口、消息的线程：来以前就碰过的没有到前台来的那一回，
+    /// 在的时候才碰的有。定过的不再改（真 Windows 2025 的 `Window/out_back_make`）
+    pub fn settle(&self, threads: impl IntoIterator<Item = u64>, came: bool) {
+        let mut state = self.lock();
+        for thread in threads {
+            if state.settled.insert(thread) && came {
+                state.spent.insert(thread);
+            }
+        }
     }
 
     /// `thread` 的活动窗口和焦点
@@ -190,6 +225,8 @@ impl Input {
     /// 线程没了：它连着的都断开
     pub fn forget_thread(&self, thread: u64, owner: &dyn Fn(u32) -> Option<u64>) {
         let mut state = self.lock();
+        state.spent.remove(&thread);
+        state.settled.remove(&thread);
         state.links.retain(|&(a, b), _| a != thread && b != thread);
         if let Some(at) = state.at(thread) {
             state.shares[at].threads.retain(|&t| t != thread);
@@ -235,6 +272,28 @@ mod tests {
         assert_eq!(input.of(3), Focus::default());
         input.forget(0x20);
         assert_eq!((input.foreground(), input.of(1)), (0, focus(0, 0x22, 0)));
+    }
+
+    /// 到前台来的那一回：新线程有，用掉就没了，让出去又有；线程没了，号给了新线程的从头算
+    #[test]
+    fn a_thread_comes_front_once() {
+        let input = Input::new();
+        assert!(input.may_come_front(1));
+        input.set_may_come_front(1, false);
+        assert!(!input.may_come_front(1) && input.may_come_front(2));
+        input.set_may_come_front(1, true);
+        assert!(input.may_come_front(1));
+        input.set_may_come_front(1, false);
+        input.forget_thread(1, &owner);
+        assert!(input.may_come_front(1));
+        // 前台来以前就有的线程没有，来了以后才有的有；走了再来不变
+        input.settle([1, 2], true);
+        input.settle([1, 2, 3], false);
+        input.settle([1, 2, 3, 4], true);
+        assert_eq!([1, 2, 3, 4].map(|t| input.may_come_front(t)), [false, false, true, false]);
+        input.forget_thread(1, &owner);
+        input.settle([1], false);
+        assert!(input.may_come_front(1));
     }
 
     /// 连两回要断两回，哪边断都行（`Window/out_link_twice`、`out_link_swapped`）；断开以后各留各的（`out_link_capture`）
