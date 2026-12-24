@@ -188,7 +188,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         now[4..].copy_from_slice(&y.wrapping_add(dy).to_le_bytes());
         self.memory.write(at, &now);
         if let Some(r) = clip {
-            let r = dc.device_region(r);
+            let r = dc.device_region(r, self.clip_rows(&dc));
             let clip = match &old.clip {
                 Some(c) => c.combine(&r, RGN_AND).unwrap_or_default(),
                 None => r,

@@ -622,7 +622,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 用画刷照光栅操作（不要来源的）涂 `rect`（DC 坐标），裁剪照算
     fn brush_on(&self, dc: &Dc, rect: Rect, brush: &Brush, rop: u8) {
         if dc.map.is_some() {
-            return self.paint_rects(&dc.flat(), dc.device_region(rect).rects(), brush, rop);
+            return self.paint_rects(&dc.flat(), dc.device_region(rect, self.rows_of(dc)).rects(), brush, rop);
         }
         self.paint_rects(dc, &[rect], brush, rop);
     }

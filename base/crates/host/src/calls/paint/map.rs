@@ -126,15 +126,13 @@ impl Dc {
         corners(upright(r)).map(|p| self.device_fixed(p))
     }
 
-    /// 逻辑坐标的矩形在设备坐标里盖住哪些点：转过的是个平行四边形
-    pub(super) fn device_region(&self, r: Rect) -> Region {
+    /// 逻辑坐标的矩形在设备坐标里盖住哪些点：转过的是个平行四边形，一行就是一条带，只算 [`rows`.0, `rows`.1) 那些行
+    /// （坐标几百万的转过来有上千万行，画得到的就那么多）
+    pub(super) fn device_region(&self, r: Rect, rows: (i32, i32)) -> Region {
         if !self.turned() {
             return Region::rect(self.device_rect(r));
         }
-        let points = self.device_corners(r);
-        let low = points.iter().map(|p| p.1).fold(f64::INFINITY, f64::min) / PIXEL;
-        let high = points.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max) / PIXEL;
-        Region::outline(&[points.to_vec()], false, (low.floor() as i32, high.ceil() as i32 + 1))
+        Region::outline(&[self.device_corners(r).to_vec()], false, rows)
     }
 
     /// 逻辑坐标的一块（起点和宽高，宽高能是负的）换成设备坐标的一块：翻过来的宽、高是负的，照
@@ -223,21 +221,29 @@ fn around(points: &[(i32, i32); 4]) -> Rect {
 }
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
-    /// 区域（逻辑坐标）在设备坐标里的样子
-    pub(super) fn region_on_device(dc: &Dc, region: &Region) -> Region {
-        if dc.map.is_none() {
-            return region.offset(dc.shift.0, dc.shift.1);
-        }
+    /// DC 上画得到的那几行（设备坐标），裁剪不算；画不了的 DC 一行也没有
+    pub(super) fn rows_of(&self, dc: &Dc) -> (i32, i32) {
+        let Some((_, (_, dy), on)) = self.base_pixels(dc) else { return (0, 0) };
+        (on.top.saturating_sub(dy), on.bottom.saturating_sub(dy))
+    }
+
+    /// 转过的裁剪留哪几行（设备坐标）：以后画面会变大、裁剪会挪，所以往外多留；几百万行的不全留（真 Windows 全留，
+    /// `Window/tn_clip_4194304` 的区域有一千多万个矩形；这里问 GetClipRgn 答的外框到这几行为止）
+    pub(super) fn clip_rows(&self, dc: &Dc) -> (i32, i32) {
+        const KEPT: i32 = 1 << 16;
+        let (top, bottom) = self.rows_of(dc);
+        (top.min(-KEPT), bottom.max(KEPT))
+    }
+
+    /// 几个矩形（逻辑坐标）合起来在设备坐标里的样子，转过的只算 `rows` 那些行
+    pub(super) fn rects_on_device(&self, dc: &Dc, rects: &[Rect], rows: (i32, i32)) -> Region {
         if !dc.turned() {
             // 从右往左的区域照点翻，没有矩形的那 1 个像素（`Window/sc_rtl_0` 的 rgn）
             let edge = dc.edge();
             let there = |r: &Rect| offset(&dc.device_rect(*r), -edge, 0);
-            return Region::from_rects(&region.rects().iter().map(there).collect::<Vec<_>>());
+            return Region::from_rects(&rects.iter().map(there).collect::<Vec<_>>());
         }
-        region.rects().iter().fold(Region::empty(), |all, r| {
-            let one = dc.device_region(*r);
-            all.combine(&one, base_nt::region::RGN_OR).unwrap_or(all)
-        })
+        Region::union_all(rects.iter().map(|r| dc.device_region(*r, rows)).collect())
     }
 
     /// GM_ADVANCED：形状的右边、下边也算进去（文档「SetGraphicsMode」）
@@ -553,7 +559,7 @@ mod tests {
             assert_eq!((sides(there), sides(map.logical_rect(there))), (device, logical));
         }
         let turned = dc(Some(Xform { m11: 0.8, m12: 0.6, m21: -0.6, m22: 0.8, dx: 9.0, dy: 0.0 }), false);
-        let there = turned.device_region(r).bounds();
+        let there = turned.device_region(r, (-9, 99)).bounds();
         assert_eq!((sides(there), sides(turned.logical_rect(there))), ([8, 4, 13, 8], [2, 0, 8, 7]));
         assert_eq!(turned.device_block([1, 2, 3, 4]), None);
     }

@@ -318,7 +318,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 再画，没画的像素不碰，图案一小块一小块地对齐（真 Windows 的 `Window/dibdraw_tile_*`）
     pub(super) fn paint_rects(&self, dc: &Dc, rects: &[Rect], brush: &Brush, rop: u8) {
         if dc.map.is_some() {
-            let there = Self::region_on_device(dc, &Region::from_rects(rects));
+            let there = self.rects_on_device(dc, rects, self.rows_of(dc));
             return self.paint_rects(&dc.flat(), there.rects(), brush, rop);
         }
         let Some(Place { target, to, bounds, mask }) = self.place_of(dc) else { return };
@@ -377,7 +377,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 宽、高是逻辑单位（文档），在设备坐标里照放大的量
         let (sx, sy) = dc.scale();
         let wide = |i: usize, scale: f64| base_nt::xform::round(f64::from(Self::arg_i32(a, i).max(0)) * scale);
-        let frame = Self::region_on_device(&dc, &region).frame(wide(3, sx), wide(4, sy));
+        let (width, height) = (wide(3, sx), wide(4, sy));
+        // 边框往里 `height` 行都要看得到，不然画面边上会多出一道边
+        let (top, bottom) = self.rows_of(&dc);
+        let rows = (top.saturating_sub(height).saturating_sub(1), bottom.saturating_add(height).saturating_add(1));
+        let there = match dc.map {
+            Some(_) => self.rects_on_device(&dc, region.rects(), rows),
+            None => region.offset(dc.shift.0, dc.shift.1),
+        };
+        let frame = there.frame(width, height);
         self.paint_region(&dc.flat(), &frame, &brush, 0xf0);
         Status(1)
     }
@@ -478,11 +486,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 真能画的那块（设备坐标）：看得见的那块和程序的裁剪、元区域都在的地方
     pub(super) fn effective_region(&self, dc: &Dc) -> Region {
         let (ox, oy) = self.device_origin(dc);
-        let visible = self.system_region(dc).offset(-ox, -oy);
-        match Self::app_region(&self.clipping(dc)) {
-            Some(app) => visible.combine(&app, RGN_AND).unwrap_or(visible),
-            None => visible,
+        let mut visible = self.system_region(dc).offset(-ox, -oy);
+        // 每画一笔都算：转过的裁剪可能有几万个矩形，不拷出来，只和看得见的那几行取交集
+        if let Some(clipping) = self.clips().get(&(dc.handle & 0xffff)) {
+            for part in [&clipping.clip, &clipping.meta].into_iter().flatten() {
+                visible = visible.combine(part, RGN_AND).unwrap_or(visible);
+            }
         }
+        visible
     }
 
     /// 删掉 [`Self::make_region`] 建的
@@ -636,12 +647,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 真 Windows 不管交出来是什么都答 COMPLEXREGION（交成一个矩形、交成空的都是 3）
     pub(crate) fn intersect_clip_rect(&self, a: &Arguments) -> Status {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(ERROR as u32) };
-        let given = dc.device_region(Rect {
+        let r = Rect {
             left: Self::arg_i32(a, 1),
             top: Self::arg_i32(a, 2),
             right: Self::arg_i32(a, 3),
             bottom: Self::arg_i32(a, 4),
-        });
+        };
+        let given = dc.device_region(r, self.clip_rows(&dc));
         let current = self.clipping(&dc);
         let clip = match current.clip {
             Some(c) => c.combine(&given, RGN_AND).unwrap_or_default(),
@@ -655,12 +667,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 真 Windows 去光了答 NULLREGION，别的都答 COMPLEXREGION（剩一个矩形也是 3）
     pub(crate) fn exclude_clip_rect(&self, a: &Arguments) -> Status {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(ERROR as u32) };
-        let given = dc.device_region(Rect {
+        let r = Rect {
             left: Self::arg_i32(a, 1),
             top: Self::arg_i32(a, 2),
             right: Self::arg_i32(a, 3),
             bottom: Self::arg_i32(a, 4),
-        });
+        };
+        let given = dc.device_region(r, self.clip_rows(&dc));
         let current = self.clipping(&dc);
         let base = current.clip.clone().unwrap_or_else(|| self.whole(&dc));
         let clip = base.combine(&given, RGN_DIFF).unwrap_or_default();
@@ -689,7 +702,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Some(((ox + dc.shift.0, oy + dc.shift.1), logical))
     }
 
-    /// `NtGdiGetAppClipBox(DC, RECT)`（文档「GetClipBox」）：真能画的那块的外框（逻辑坐标），答种类
+    /// `NtGdiGetAppClipBox(DC, RECT)`（文档「GetClipBox」）：真能画的那块的外框（逻辑坐标），答种类。转过的 DC 上设过裁剪的，
+    /// 整个盖住画面也答 COMPLEXREGION（真 Windows 2025 的 `Window/tn_clip_*`）
     pub(crate) fn get_app_clip_box(&self, a: &Arguments) -> Status {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(ERROR as u32) };
         let region = self.effective_region(&dc);
@@ -697,7 +711,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.memory.write(a.get(1), &rect_le(&logical)) {
             return Status(ERROR as u32);
         }
-        Status(region.kind() as u32)
+        const SIMPLEREGION: i32 = 2;
+        const COMPLEXREGION: i32 = 3;
+        let kind = match region.kind() {
+            SIMPLEREGION if dc.turned() && self.clipping(&dc).clip.is_some() => COMPLEXREGION,
+            kind => kind,
+        };
+        Status(kind as u32)
     }
 
     /// `NtGdiGetRandomRgn(DC, 区域, 哪一块)`（文档「GetRandomRgn」「GetClipRgn」「GetMetaRgn」）：拷进给的区域，答 1；

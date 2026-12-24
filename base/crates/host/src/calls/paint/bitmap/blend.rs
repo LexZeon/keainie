@@ -338,7 +338,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some((target, (dx, dy), bounds)) = self.pixels_of(&dst) else { return Status(1) };
         let Some((from, (sx, sy), from_bounds)) = self.source_pixels_of(&src) else { return Status(1) };
         let corners = [0, 1, 2].map(|i| (points[i].0.saturating_add(dx), points[i].1.saturating_add(dy)));
-        let last = (corners[1].0 + corners[2].0 - corners[0].0, corners[1].1 + corners[2].1 - corners[0].1);
+        let fourth = |a: i32, b: i32, c: i32| {
+            (i64::from(b) + i64::from(c) - i64::from(a)).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+        };
+        let last = (fourth(corners[0].0, corners[1].0, corners[2].0), fourth(corners[0].1, corners[1].1, corners[2].1));
         let all = corners.iter().chain([&last]);
         let whole = Rect {
             left: all.clone().map(|p| p.0).min().unwrap_or(0),
@@ -465,6 +468,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 一个三角形（目标像素坐标）：哪几点照多边形的规矩（左边、上边算，右边、下边不算）
     fn gradient_triangle(&self, dc: &Dc, target: Target, bounds: Rect, v: [Vertex; 3]) {
+        // 只要画得到的那几行：顶点在很远的地方，照样只算这么多
         let shape = Region::polygons_in(&[&v.map(|v| v.at)], false, (bounds.top, bounds.bottom));
         let visible = intersect(&shape.bounds(), &bounds);
         if is_empty(&visible) {

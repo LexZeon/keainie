@@ -238,13 +238,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Target::Canvas(top) => {
                 let canvases = self.paint.canvases.lock().unwrap_or_else(PoisonError::into_inner);
                 match canvases.get(&top).and_then(|c| c.surface.as_ref()) {
-                    Some(surface) => surface.read_into(r, out),
+                    // 窗口变大了还没画的那一截也是（[`Surface::resize`]）
+                    Some(surface) => surface.read_whole(r, pixel(0xff_ffff), out),
                     // 还没画过的窗口是白的（和 Mac 那边显示的一样）
                     None => blank(out, 0xff_ffff),
                 }
             }
             Target::Bitmap { slot, .. } => match self.bitmaps().get(&slot).and_then(|h| h.surface.as_ref()) {
-                Some(surface) => surface.read_into(r, out),
+                Some(surface) => surface.read_whole(r, 0, out),
                 // 还没画过的位图是黑的
                 None => blank(out, 0),
             },

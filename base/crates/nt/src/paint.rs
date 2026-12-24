@@ -36,7 +36,13 @@ pub fn intersect(a: &Rect, b: &Rect) -> Rect {
 
 /// 挪 (`dx`, `dy`)
 pub fn offset(r: &Rect, dx: i32, dy: i32) -> Rect {
-    Rect { left: r.left + dx, top: r.top + dy, right: r.right + dx, bottom: r.bottom + dy }
+    // 程序给的坐标可能挨着 32 位的边
+    Rect {
+        left: r.left.saturating_add(dx),
+        top: r.top.saturating_add(dy),
+        right: r.right.saturating_add(dx),
+        bottom: r.bottom.saturating_add(dy),
+    }
 }
 
 /// 两个都包进去；有一个空的就答另一个
@@ -325,6 +331,22 @@ impl Surface {
         }
     }
 
+    /// `r` 整块的像素，一行行从上往下，答的总是 `r` 那么多：画面外的（窗口刚变大、还没画第一笔，画面还是旧大小）是 `missing`
+    pub fn read_whole(&self, r: Rect, missing: u32, out: &mut Vec<u32>) {
+        if intersect(&r, &self.bounds()) == r {
+            return self.read_into(r, out);
+        }
+        out.clear();
+        out.resize(r.width().max(0) as usize * r.height().max(0) as usize, missing);
+        let have = intersect(&r, &self.bounds());
+        let (width, wide, w) = (self.width as usize, r.width().max(0) as usize, have.width().max(0) as usize);
+        for row in have.top..have.bottom {
+            let from = row as usize * width + have.left as usize;
+            let to = (row - r.top) as usize * wide + (have.left - r.left) as usize;
+            out[to..to + w].copy_from_slice(&self.pixels[from..from + w]);
+        }
+    }
+
     /// 在 `r`（画面坐标，要整个在画面里）照光栅操作 `rop` 画：来源是 `source`（`r` 那么大，一行行；不要来源的给空的），
     /// 图案是一个颜色的像素 `pattern`。记下画过的地方。`r` 出了画面、来源不够大的什么也不画、答 false
     pub fn blt(&mut self, r: Rect, source: &[u32], pattern: u32, rop: u8) -> bool {
@@ -565,6 +587,22 @@ mod tests {
 
     fn rect(left: i32, top: i32, right: i32, bottom: i32) -> Rect {
         Rect { left, top, right, bottom }
+    }
+
+    /// 窗口变大了、还没画第一笔：画面还是旧大小，要多少给多少，画面外的是补的
+    #[test]
+    fn reading_past_the_picture_fills_in() {
+        let mut s = Surface::new(3, 2);
+        s.pixels.copy_from_slice(&[1, 2, 3, 4, 5, 6]);
+        let mut out = vec![7; 99];
+        s.read_whole(rect(1, 0, 3, 2), 9, &mut out);
+        assert_eq!(out, [2, 3, 5, 6], "都在里面的照旧");
+        s.read_whole(rect(-1, 1, 4, 4), 9, &mut out);
+        assert_eq!(out, [9, 4, 5, 6, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9]);
+        s.read_whole(rect(5, 5, 7, 6), 9, &mut out);
+        assert_eq!(out, [9, 9]);
+        s.read_whole(rect(2, 2, 2, 5), 9, &mut out);
+        assert!(out.is_empty());
     }
 
     #[test]

@@ -270,15 +270,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 转过的目标：来源（一共 `size` 大，`source` 是里面 `have` 那块）画进 `to`（逻辑坐标的左、上、宽、高）换过去的平行四边形里
     fn skew_block(&self, dst: &Dc, to: [i32; 4], size: (i32, i32), have: Rect, source: &[u32], rop: u8) {
         let [x, y, w, h] = to;
-        let corners = [(x, y), (x + w, y), (x, y + h)].map(|p| {
+        let (right, bottom) = (x.saturating_add(w), y.saturating_add(h));
+        let corners = [(x, y), (right, y), (x, bottom)].map(|p| {
             let (x, y) = dst.device_fixed(p);
             (x as i32, y as i32)
         });
         let flat = dst.flat();
-        let r = Rect { left: x.min(x + w), top: y.min(y + h), right: x.max(x + w), bottom: y.max(y + h) };
-        let whole = dst.device_region(r).bounds();
+        let r = Rect { left: x.min(right), top: y.min(bottom), right: x.max(right), bottom: y.max(bottom) };
+        let whole = dst.device_region(r, self.rows_of(dst)).bounds();
         // 平行四边形边上的点归不归它，`skewed` 自己判
-        let whole = Rect { left: whole.left - 1, top: whole.top - 1, right: whole.right + 1, bottom: whole.bottom + 1 };
+        let whole = Rect {
+            left: whole.left.saturating_sub(1),
+            top: whole.top.saturating_sub(1),
+            right: whole.right.saturating_add(1),
+            bottom: whole.bottom.saturating_add(1),
+        };
         let Some((target, (dx, dy), bounds)) = self.pixels_of(&flat) else { return };
         let visible = intersect(&offset(&whole, dx, dy), &bounds);
         if is_empty(&visible) {
