@@ -58,7 +58,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// （/times_short、/times_long、/debug_port_short、/wow64_long、/image_short）；实际多大可以不要（/times_null_return）。
     pub(super) fn query_process_more(&self, a: &Arguments) -> Option<Status> {
         let class = a.get(1) as u32;
+        // 别的进程（PT/…，tools/nt-answers/chromium/ptimes.c）；句柄不对的下面 `give` 里答
+        let other = process::which(&self.handles, a.handle(0), info::QUERY_PROCESS).ok().flatten();
         let bytes: Vec<u8> = match class {
+            PROCESS_TIMES if other.is_some() => {
+                use base_nt::process::Process as _;
+                let Some(t) = other.and_then(|other| other.times()) else { return Some(Status::NOT_IMPLEMENTED) };
+                times::bytes(t.created, t.exited, (t.kernel, t.user)).to_vec()
+            }
+            PROCESS_DEFAULT_HARD_ERROR_MODE | PROCESS_IMAGE_INFORMATION if other.is_some() => {
+                return Some(Status::NOT_IMPLEMENTED)
+            }
             PROCESS_TIMES => times::bytes(times::process_started(), 0, times::process_cpu()).to_vec(),
             // 没有 Windows 的调试器（/debug_port 答 0）；底座只跑 64 位程序，不在 WOW64 里（/wow64 答 0）
             PROCESS_DEBUG_PORT | PROCESS_WOW64_INFORMATION => 0u64.to_le_bytes().to_vec(),

@@ -10,6 +10,7 @@
 //!
 //! 父进程这边每个子进程一条收尾线程：读到 EXIT 或者断开，再等 Mac 进程真的结束，才把退出码记到进程和主线程上。
 
+use crate::carried::{Body, Carried, Fields};
 use base_nt::Status;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
@@ -57,51 +58,14 @@ pub struct Launch {
 /// 子进程里继承来的句柄的 fd 从这里起，一个挨一个（3 号是通道）
 pub const FIRST_INHERITED_FD: i32 = CHANNEL_FD + 1;
 
-/// 交给子进程的一个文件句柄（磁盘文件、管道这些有 fd 的）。号码、权限和父进程这边一样，
-/// 继承的标志还在（文档「Handle Inheritance」：same value and access privileges），关不掉的标志也照搬。
-/// 后三项是子进程重新包成文件要的（[`crate::files::wrap_inherited`]）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// 交给子进程的一个句柄。号码、权限和父进程这边一样，继承的标志还在（文档「Handle Inheritance」：
+/// same value and access privileges），关不掉的标志也照搬。要带 fd 的（[`Carried::has_fd`]），fd 按次序另外交。
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Inherited {
-    pub handle: u64,
-    pub access: u32,
-    pub protect: bool,
-    /// 系统替程序记当前位置（打开时带了 FILE_SYNCHRONOUS_IO_*）
-    pub keeps_position: bool,
-    /// 是盘的根
-    pub root: bool,
-    /// 命名管道的两头：两个配额之和
-    pub quota: Option<u64>,
-}
-
-impl Inherited {
-    const PROTECT: u32 = 1;
-    const KEEPS_POSITION: u32 = 2;
-    const ROOT: u32 = 4;
-    const QUOTA: u32 = 8;
-
-    fn encode(&self, out: &mut Vec<u8>) {
-        let flags =
-            [(self.protect, Self::PROTECT), (self.keeps_position, Self::KEEPS_POSITION), (self.root, Self::ROOT)]
-                .into_iter()
-                .chain([(self.quota.is_some(), Self::QUOTA)])
-                .fold(0, |all, (on, bit)| if on { all | bit } else { all });
-        out.extend_from_slice(&self.handle.to_le_bytes());
-        out.extend_from_slice(&self.access.to_le_bytes());
-        out.extend_from_slice(&flags.to_le_bytes());
-        out.extend_from_slice(&self.quota.unwrap_or(0).to_le_bytes());
-    }
-
-    fn decode(from: &mut Fields) -> Option<Inherited> {
-        let (handle, access, flags, quota) = (from.wide()?, from.number()?, from.number()?, from.wide()?);
-        Some(Inherited {
-            handle,
-            access,
-            protect: flags & Self::PROTECT != 0,
-            keeps_position: flags & Self::KEEPS_POSITION != 0,
-            root: flags & Self::ROOT != 0,
-            quota: (flags & Self::QUOTA != 0).then_some(quota),
-        })
-    }
+    pub(crate) handle: u64,
+    pub(crate) access: u32,
+    pub(crate) protect: bool,
+    pub(crate) what: Carried,
 }
 
 impl Launch {
@@ -119,31 +83,32 @@ impl Launch {
         }
         out.extend_from_slice(&(self.handles.len() as u32).to_le_bytes());
         for inherited in &self.handles {
-            inherited.encode(&mut out);
+            let body = Body::default().wide(inherited.handle).number(inherited.access);
+            put(&mut out, &body.byte(inherited.protect.into()).carried(&inherited.what).0);
         }
         out
     }
 
     pub fn decode(bytes: &[u8]) -> Option<Launch> {
-        let mut from = Fields { bytes, at: 0 };
+        let mut from = Parts { bytes, at: 0 };
         let (image, directory, command_line) = (from.text()?, from.text()?, from.text()?);
         let count = from.number()? as usize;
         let environment = (0..count).map(|_| from.text()).collect::<Option<Vec<String>>>()?;
         let standard = [from.wide()?, from.wide()?, from.wide()?];
         let count = from.number()? as usize;
-        let handles = (0..count).map(|_| Inherited::decode(&mut from)).collect::<Option<Vec<Inherited>>>()?;
+        let handles = (0..count).map(|_| from.inherited()).collect::<Option<Vec<Inherited>>>()?;
         let launch = Launch { image, directory, command_line, environment, standard, handles };
         (from.at == bytes.len()).then_some(launch)
     }
 }
 
 /// 照 [`Launch::encode`] 的格式一项一项读
-struct Fields<'a> {
+struct Parts<'a> {
     bytes: &'a [u8],
     at: usize,
 }
 
-impl Fields<'_> {
+impl Parts<'_> {
     fn number(&mut self) -> Option<u32> {
         let value = u32_at(self.bytes, self.at)?;
         self.at += 4;
@@ -154,11 +119,19 @@ impl Fields<'_> {
         self.at += 8;
         Some(u64::from_le_bytes(bytes.try_into().ok()?))
     }
-    fn text(&mut self) -> Option<String> {
+    fn piece(&mut self) -> Option<&[u8]> {
         let len = self.number()? as usize;
-        let text = String::from_utf8(self.bytes.get(self.at..self.at.checked_add(len)?)?.to_vec()).ok()?;
+        let piece = self.bytes.get(self.at..self.at.checked_add(len)?)?;
         self.at += len;
-        Some(text)
+        Some(piece)
+    }
+    fn text(&mut self) -> Option<String> {
+        String::from_utf8(self.piece()?.to_vec()).ok()
+    }
+    fn inherited(&mut self) -> Option<Inherited> {
+        let mut from = Fields(self.piece()?);
+        let (handle, access, protect) = (from.wide()?, from.number()?, from.byte()? != 0);
+        Some(Inherited { handle, access, protect, what: from.carried()? })
     }
 }
 
@@ -208,6 +181,8 @@ pub struct Child {
     /// 它的 PEB 在它那边的哪里（子进程自己报的）
     pub peb: u64,
     mac: u32,
+    /// 什么时候开始的（Windows 的系统时间）
+    created: u64,
     state: Mutex<State>,
 }
 
@@ -219,6 +194,8 @@ struct State {
     ended_with: Option<u32>,
     /// 那边交回的退出码（[`EXIT`]），一收到就记：之后父进程再结束它答 C000010A，不盖掉它（Codex T-224）
     reported: Option<u32>,
+    /// 结束以后：什么时候结束的、用了多少 CPU（收尾时记的，收了就问不到了）
+    times: Option<base_nt::process::Times>,
 }
 
 impl State {
@@ -264,6 +241,15 @@ impl Child {
     pub fn exit_code(&self) -> Option<u32> {
         self.state().exit
     }
+    /// 什么时候开始、结束的，用了多少 CPU
+    pub fn times(&self) -> base_nt::process::Times {
+        let ended = self.state().times;
+        ended.unwrap_or_else(|| self.times_now(0))
+    }
+    fn times_now(&self, exited: u64) -> base_nt::process::Times {
+        let (kernel, user) = crate::times::cpu_of(self.mac).unwrap_or_default();
+        base_nt::process::Times { created: self.created, exited, kernel, user }
+    }
     /// 结束它（`NtTerminateProcess`）：退出码记成 `code`，Mac 进程用 SIGKILL 结束，收尾线程照常收。已经结束的答 C000010A。
     /// 拿着状态锁看、发信号：收尾在同一把锁里才真的收（[`reap`]），所以信号只会发给还是它的进程号。
     pub fn end(&self, code: u32) -> Result<(), Status> {
@@ -297,9 +283,9 @@ fn fake_input_for_child(child_script: Option<std::ffi::OsString>) -> [(&'static 
 
 /// 开一个子进程跑 `exe`（Mac 路径）。等它装好才返回。它在 Mac 上的当前文件夹和这个进程一样：
 /// 程序看到的当前文件夹是 `launch` 里的，底座找文件不看 Mac 的。
-/// `inherited` 是 `launch.handles` 一项一项的 fd，在子进程里放到 [`FIRST_INHERITED_FD`] 起（ADR 0211「后来」）。
+/// `inherited` 是 `launch.handles` 里带 fd 的那些的 fd，在子进程里放到 [`FIRST_INHERITED_FD`] 起（ADR 0211「后来」）。
 pub fn create(ntdll: &Path, exe: &Path, launch: &Launch, inherited: &[BorrowedFd]) -> Result<Created, Status> {
-    if inherited.len() != launch.handles.len() {
+    if inherited.len() != with_fds(launch) {
         return Err(Status::INVALID_PARAMETER);
     }
     let me = std::env::current_exe().map_err(|_| Status::UNSUCCESSFUL)?;
@@ -359,7 +345,9 @@ pub fn create(ntdll: &Path, exe: &Path, launch: &Launch, inherited: &[BorrowedFd
         _ => return fail(&mut process, Status::UNSUCCESSFUL),
     };
     let _ = parent.set_read_timeout(None);
-    let child = Arc::new(Child { id, peb, mac: process.id(), state: Mutex::new(State::default()) });
+    let created = crate::times::started(process.id())
+        .unwrap_or_else(|| base_nt::info::system_time(std::time::SystemTime::now()));
+    let child = Arc::new(Child { id, peb, mac: process.id(), created, state: Mutex::new(State::default()) });
     let gate = parent.try_clone().map_err(|_| Status::INSUFFICIENT_RESOURCES);
     let mut gate = match gate {
         Ok(gate) => gate,
@@ -399,8 +387,10 @@ fn reap(mut channel: UnixStream, mut process: std::process::Child, child: &Child
     // 先等它结束但不收（WNOWAIT）：收之前进程号一直是它的。真收（`wait`，这时马上回来）和定退出码在状态锁里，
     // 和结束请求排着队：收完以后来的结束请求答 C000010A，不会把信号发给拿到这个进程号的别人（Codex T-224）
     wait_without_reaping(process.id() as libc::pid_t);
+    let times = child.times_now(base_nt::info::system_time(std::time::SystemTime::now()));
     let code = {
         let mut state = child.state();
+        state.times = Some(times);
         let status = process.wait();
         let mac = status.as_ref().ok().and_then(std::process::ExitStatus::code);
         if state.ended_with.is_none() && state.reported.is_none() && crate::verbose() {
@@ -440,7 +430,12 @@ fn has_exited(pid: libc::pid_t) -> bool {
 /// 子进程这边：从 3 号 fd 拿到的通道。拿到以后标上 CLOEXEC，再开的子进程不继承它。
 static CHANNEL: OnceLock<Mutex<UnixStream>> = OnceLock::new();
 
-/// 子进程开头调：接上通道、读 START，拿到父进程交过来的 fd（`launch.handles` 一项一个，ADR 0211「后来」）。
+/// `launch.handles` 里有几个带 fd 的
+fn with_fds(launch: &Launch) -> usize {
+    launch.handles.iter().filter(|inherited| inherited.what.has_fd()).count()
+}
+
+/// 子进程开头调：接上通道、读 START，拿到父进程交过来的 fd（`launch.handles` 里带 fd 的一项一个，ADR 0211「后来」）。
 pub fn take_channel() -> std::io::Result<(Launch, Vec<OwnedFd>)> {
     // 安全：父进程在 exec 以前把通道放在 3 号；只拿一次
     let mut channel = unsafe { UnixStream::from_raw_fd(CHANNEL_FD) };
@@ -451,7 +446,7 @@ pub fn take_channel() -> std::io::Result<(Launch, Vec<OwnedFd>)> {
         _ => None,
     };
     let launch = launch.ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "没收到 START"))?;
-    let fds = (FIRST_INHERITED_FD..).take(launch.handles.len()).map(|fd| {
+    let fds = (FIRST_INHERITED_FD..).take(with_fds(&launch)).map(|fd| {
         // 安全：父进程在 exec 以前把它们放在这里，每个只拿一次；没开着的 fcntl 答 EBADF，不拿
         if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
             return Err(std::io::Error::last_os_error());
@@ -635,17 +630,13 @@ mod tests {
                     handle: 0x1c,
                     access: 0x12_0089,
                     protect: false,
-                    keeps_position: true,
-                    root: false,
-                    quota: None,
+                    what: Carried::File(crate::files::Passed { keeps_position: true, root: false, quota: None }),
                 },
                 Inherited {
                     handle: 0x40,
-                    access: 0x12_0116,
+                    access: 0x1F_0003,
                     protect: true,
-                    keeps_position: false,
-                    root: true,
-                    quota: Some(0x2000),
+                    what: Carried::Event(base_nt::shared::Shared { index: 3, serial: 4 }),
                 },
             ],
         };

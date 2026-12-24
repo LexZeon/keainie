@@ -352,6 +352,23 @@ pub struct Calls<H: Host, P> {
     shown_cursor: std::sync::atomic::AtomicU64,
 }
 
+/// 追踪的一行：几毫秒、哪条 Mac 线程。设了 `KEAINIE_BASE_TRACE=<开头>` 写进 `<开头>.<进程号>`（几个进程的不混在一起），没设打在终端里
+#[cfg(feature = "trace")]
+pub(crate) fn trace(what: std::fmt::Arguments) {
+    use std::io::Write;
+    static TO: std::sync::OnceLock<(Option<std::fs::File>, std::time::Instant)> = std::sync::OnceLock::new();
+    let (file, since) = TO.get_or_init(|| {
+        let prefix = std::env::var("KEAINIE_BASE_TRACE").ok().filter(|p| !p.is_empty());
+        let file = prefix.and_then(|p| std::fs::File::create(format!("{p}.{}", std::process::id())).ok());
+        (file, std::time::Instant::now())
+    });
+    let line = format!("{} {:x} {what}\n", since.elapsed().as_millis(), crate::times::this_mac_thread());
+    let _ = match file {
+        Some(file) => (&*file).write_all(line.as_bytes()),
+        None => std::io::stderr().write_all(line.as_bytes()),
+    };
+}
+
 type Handler<H, P> = fn(&Calls<H, P>, &Arguments) -> Status;
 
 /// 打开、新建键时读到的名字：名字、OBJECT_ATTRIBUTES 的标志、从哪把键找起（没给根键是 None）
@@ -1033,14 +1050,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let Entry { name, handler, told, fails_with_zero, .. } = entry;
             // 编了 `trace` 的（ADR 0291）每个调用进出各打一行：真程序卡住时看最后几个调用和答了什么
             #[cfg(feature = "trace")]
-            eprintln!("进 {name}");
+            trace(format_args!("进 {name} {:x?}", (0..8).map(|i| arguments.get(i)).collect::<Vec<_>>()));
             #[cfg(feature = "count")]
             let started = crate::count::enter();
             let status = handler.map_or(Status::NOT_IMPLEMENTED, |handler| handler(&self, &arguments));
             #[cfg(feature = "count")]
             crate::count::leave(&entry.counter, started);
             #[cfg(feature = "trace")]
-            eprintln!("出 {name} {:#x}", status.0);
+            trace(format_args!("出 {name} {:#x}", status.0));
             if status == Status::NOT_IMPLEMENTED && !told.swap(true, Ordering::Relaxed) {
                 let what = if handler.is_some() { "这个系统调用的这种用法" } else { "这个系统调用" };
                 eprintln!("底座还没做{what}：{name}（{number:#x}）");
@@ -1747,10 +1764,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let (range, status) = self.space.map_view(&section, call)?;
             if crate::verbose() && self.space.query(range.start).is_ok_and(|i| i.kind == space::Kind::Image as u32) {
                 eprintln!(
-                    "底座：程序映射了映像 {:#x}..{:#x}（{:#x}）",
+                    "底座[{}]：程序映射了映像 {:#x}..{:#x} {}",
+                    std::process::id(),
                     range.start,
                     range.end,
-                    range.end - range.start
+                    section::Source::origin(section.source()).unwrap_or_default().display()
                 );
             }
             self.memory.write(base_at, &range.start.to_ne_bytes());
@@ -2015,7 +2033,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 info::PROCESS_PRIORITY_CLASS => check().map(|()| info::process_priority_class())?,
                 info::PROCESS_AFFINITY_MASK => check().map(|()| info::process_affinity_mask(self.machine, length))?,
-                info::PROCESS_VM_COUNTERS => check().map(|()| info::process_vm_counters(self.usage(), length))?,
+                info::PROCESS_VM_COUNTERS => {
+                    // 别的进程用了多少内存还没做
+                    process::check_is_this(&self.handles, a.handle(0), info::QUERY_PROCESS)?;
+                    info::process_vm_counters(self.usage(), length)
+                }
                 _ => return Err(Status::INVALID_INFO_CLASS),
             };
             self.give(a.get(2), length, a.get(4), &answer)
@@ -2821,7 +2843,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             crate::wine::TWO_PARAM_GET_MONITOR_INFO => self.monitor_info(a.get(0), a.get(1)),
             crate::wine::TWO_PARAM_GET_SYSTEM_METRICS_FOR_DPI => {
                 let screen = self.screen.get_or_init(crate::display::screen);
-                Status(base_nt::metrics::system_metric(a.get(0) as i32, screen) as u32)
+                Status(base_nt::metrics::metric_for_dpi(a.get(0) as i32, a.get(1) as u32, screen) as u32)
             }
             crate::wine::TWO_PARAM_GET_MENU_INFO => self.menu_info(a.get(0), a.get(1)),
             _ => {
@@ -6847,7 +6869,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         let inherited = if process_flags & INHERIT_HANDLES != 0 { self.to_inherit(list) } else { Vec::new() };
         if crate::verbose() {
-            eprintln!("底座：开子进程 {}（继承 {} 个句柄）", launch.command_line, inherited.len());
+            let (me, handles) = (std::process::id(), inherited.len());
+            eprintln!("底座[{me}]：开子进程 {}（继承 {handles} 个句柄）", launch.command_line);
         }
         let (process, thread) = match spawn(exe, launch, inherited) {
             Ok(created) => created,

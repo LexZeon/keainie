@@ -5,7 +5,7 @@
 //! 每个 Windows 进程是一个 Mac 进程，各有各的句柄表。每个进程在底座文件夹的 `p/<Mac 的进程号>` 开一个本地套接字，
 //! 一条线程等着，别的进程连上来说要什么（[`TAKE`] 这几种），一条连接一条线程、一问一答。只有这个用户进得了那个文件夹（0700）。
 //!
-//! 交过去的是对象怎么重新做出来（[`Carried`]）：
+//! 交过去的是对象怎么重新做出来（[`Carried`]，开子进程时继承的也是这样交，[`crate::child::Inherited`]）：
 //! - 文件、管道、共享内存：fd 用 SCM_RIGHTS 交过去（`man 2 sendmsg`），是同一个打开的文件，当前位置、内容两边一样；
 //! - 事件、信号量、互斥体：状态先搬到几个进程共用的表里（[`base_nt::Event::share`]），交过去的是第几项；
 //! - 进程：Mac 的进程号。那边另开一条连接等它结束（[`WATCH`]）。
@@ -17,11 +17,12 @@
 use crate::run::{Mac, MacProcess};
 use base_nt::duplicate::{Elsewhere, PROCESS_ALL_ACCESS};
 use base_nt::handles::{Handle, HandleFlags, Handles, Opened, CURRENT_PROCESS};
+use crate::carried::{Body, Carried, Fields};
 use base_nt::shared::{Shared, SharedKind, Shelf};
 use base_nt::{Event, Mutant, Object, Semaphore, Status};
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -65,111 +66,6 @@ fn socket_path(folder: &Path, mac: u32) -> PathBuf {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// 对象到了别的进程怎么重新做出来
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Carried {
-    Event(Shared),
-    Semaphore(Shared),
-    Mutant(Shared),
-    File { keeps_position: bool, root: bool, quota: Option<u64> },
-    Section(base_nt::section::Shape),
-    /// Mac 的进程号；已经结束的带着退出码
-    Process(u32, Option<u32>),
-}
-
-/// 消息内容：一个个小端的数
-#[derive(Default)]
-struct Body(Vec<u8>);
-
-impl Body {
-    fn byte(mut self, value: u8) -> Body {
-        self.0.push(value);
-        self
-    }
-    fn number(mut self, value: u32) -> Body {
-        self.0.extend_from_slice(&value.to_le_bytes());
-        self
-    }
-    fn wide(mut self, value: u64) -> Body {
-        self.0.extend_from_slice(&value.to_le_bytes());
-        self
-    }
-    fn maybe(self, value: Option<u64>) -> Body {
-        self.byte(value.is_some().into()).wide(value.unwrap_or(0))
-    }
-    fn flags(self, flags: HandleFlags) -> Body {
-        self.byte(u8::from(flags.inherit) | u8::from(flags.protect) << 1)
-    }
-    fn carried(self, what: &Carried) -> Body {
-        match what {
-            Carried::Event(s) => self.byte(1).number(s.index).wide(s.serial),
-            Carried::Semaphore(s) => self.byte(2).number(s.index).wide(s.serial),
-            Carried::Mutant(s) => self.byte(3).number(s.index).wide(s.serial),
-            Carried::File { keeps_position, root, quota } => {
-                self.byte(4).byte((*keeps_position).into()).byte((*root).into()).maybe(*quota)
-            }
-            Carried::Section(shape) => {
-                let body = self.byte(5).number(shape.protect).number(shape.attributes).wide(shape.size);
-                shape.committed.iter().fold(body.number(shape.committed.len() as u32), |body, piece| {
-                    body.wide(piece.start).wide(piece.end)
-                })
-            }
-            Carried::Process(mac, exit) => self.byte(6).number(*mac).maybe(exit.map(u64::from)),
-        }
-    }
-}
-
-struct Fields<'a>(&'a [u8]);
-
-impl Fields<'_> {
-    fn bytes<const N: usize>(&mut self) -> Option<[u8; N]> {
-        let (head, rest) = self.0.split_first_chunk::<N>()?;
-        self.0 = rest;
-        Some(*head)
-    }
-    fn byte(&mut self) -> Option<u8> {
-        self.bytes::<1>().map(|b| b[0])
-    }
-    fn number(&mut self) -> Option<u32> {
-        self.bytes().map(u32::from_le_bytes)
-    }
-    fn wide(&mut self) -> Option<u64> {
-        self.bytes().map(u64::from_le_bytes)
-    }
-    fn maybe(&mut self) -> Option<Option<u64>> {
-        let (some, value) = (self.byte()? != 0, self.wide()?);
-        Some(some.then_some(value))
-    }
-    fn flags(&mut self) -> Option<HandleFlags> {
-        let bits = self.byte()?;
-        Some(HandleFlags { inherit: bits & 1 != 0, protect: bits & 2 != 0 })
-    }
-    fn shared(&mut self) -> Option<Shared> {
-        Some(Shared { index: self.number()?, serial: self.wide()? })
-    }
-    fn carried(&mut self) -> Option<Carried> {
-        Some(match self.byte()? {
-            1 => Carried::Event(self.shared()?),
-            2 => Carried::Semaphore(self.shared()?),
-            3 => Carried::Mutant(self.shared()?),
-            4 => Carried::File {
-                keeps_position: self.byte()? != 0,
-                root: self.byte()? != 0,
-                quota: self.maybe()?,
-            },
-            5 => {
-                let (protect, attributes, size) = (self.number()?, self.number()?, self.wide()?);
-                let count = self.number()? as usize;
-                let committed =
-                    (0..count).map(|_| Some(self.wide()?..self.wide()?)).collect::<Option<Vec<_>>>()?;
-                Carried::Section(base_nt::section::Shape { protect, attributes, size, committed })
-            }
-            6 => Carried::Process(self.number()?, self.maybe()?.map(|code| code as u32)),
-            _ => return None,
-        })
-    }
 }
 
 /// 写一条消息：长度、内容，有 fd 的跟着头一个字节一起交（SCM_RIGHTS）
@@ -253,7 +149,7 @@ fn receive(from: &UnixStream) -> io::Result<Option<(Vec<u8>, Option<OwnedFd>)>> 
 }
 
 /// 这个对象交过去是什么样，要带哪个 fd。还没做的种类答 [`Status::NOT_IMPLEMENTED`]
-fn pack<'a>(
+pub(crate) fn pack<'a>(
     object: &'a Object<Mac>,
     shelf: Option<&'static dyn Shelf>,
 ) -> Result<(Carried, Option<BorrowedFd<'a>>), Status> {
@@ -266,8 +162,8 @@ fn pack<'a>(
         Object::Semaphore(semaphore) => (Carried::Semaphore(semaphore.share(shelf()?).ok_or(full)?), None),
         Object::Mutant(mutant) => (Carried::Mutant(mutant.share(shelf()?).ok_or(full)?), None),
         Object::File(file) => {
-            let (fd, keeps_position, root, quota) = crate::files::to_inherit(file);
-            (Carried::File { keeps_position, root, quota }, Some(fd))
+            let (fd, passed) = crate::files::to_inherit(file);
+            (Carried::File(passed), Some(fd))
         }
         // 映像的还没做：没见谁把它交给别的进程
         Object::Section(section) => {
@@ -287,7 +183,7 @@ fn pack<'a>(
 }
 
 /// 照交过来的样子做一个对象
-fn unpack(what: Carried, fd: Option<OwnedFd>, shelf: Option<&'static dyn Shelf>) -> Result<Object<Mac>, Status> {
+pub(crate) fn unpack(what: Carried, fd: Option<OwnedFd>, shelf: Option<&'static dyn Shelf>) -> Result<Object<Mac>, Status> {
     let adopt = |shared: Shared, kinds: &[SharedKind]| {
         let record = shelf.and_then(|shelf| shelf.adopt(shared.index, shared.serial));
         record.filter(|record| kinds.contains(&record.kind)).ok_or(Status::INVALID_HANDLE)
@@ -301,10 +197,8 @@ fn unpack(what: Carried, fd: Option<OwnedFd>, shelf: Option<&'static dyn Shelf>)
             Object::Semaphore(Arc::new(Semaphore::shared(&adopt(shared, &[SharedKind::Semaphore])?)))
         }
         Carried::Mutant(shared) => Object::Mutant(Mutant::shared(&adopt(shared, &[SharedKind::Mutant])?)),
-        Carried::File { keeps_position, root, quota } => {
-            let inherited =
-                crate::child::Inherited { handle: 0, access: 0, protect: false, keeps_position, root, quota };
-            let file = crate::files::wrap_inherited(fd()?, &inherited).map_err(|e| crate::files::status_of(&e))?;
+        Carried::File(passed) => {
+            let file = crate::files::wrap_inherited(fd()?, passed).map_err(|e| crate::files::status_of(&e))?;
             Object::File(Arc::new(file))
         }
         Carried::Section(shape) => {
@@ -325,7 +219,12 @@ pub fn process(mac: u32, exit: Option<u32>) -> Option<MacProcess> {
         return Some(MacProcess::Child(child));
     }
     if exit.is_some() {
-        return Some(MacProcess::Other(Arc::new(Other { mac, peb: 0, exit: Mutex::new(exit) })));
+        return Some(MacProcess::Other(Arc::new(Other {
+            mac,
+            peb: 0,
+            exit: Mutex::new(exit),
+            times: Mutex::default(),
+        })));
     }
     Other::open(mac).map(MacProcess::Other)
 }
@@ -336,6 +235,8 @@ pub struct Other {
     mac: u32,
     peb: u64,
     exit: Mutex<Option<u32>>,
+    /// 最近问到的四个时间：结束以后问不到了，留着最后一次的
+    times: Mutex<base_nt::process::Times>,
 }
 
 impl Other {
@@ -351,13 +252,18 @@ impl Other {
         send(&line, &Body::default().byte(WATCH).0, None).ok()?;
         let (body, _) = receive(&line).ok()??;
         let _ = line.set_read_timeout(None);
-        let other = Arc::new(Other { mac, peb: Fields(&body).wide()?, exit: Mutex::new(None) });
+        let times =
+            base_nt::process::Times { created: crate::times::started(mac).unwrap_or(0), ..Default::default() };
+        let other =
+            Arc::new(Other { mac, peb: Fields(&body).wide()?, exit: Mutex::new(None), times: Mutex::new(times) });
         let watched = Arc::downgrade(&other);
         let wait = move || {
             // 正常结束的交回退出码；被强行结束的只看得到断开，退出码记 1（那边给的是多少，这里问不到了）
             let mut code = [0u8; 4];
             let code = (&line).read_exact(&mut code).map_or(1, |()| u32::from_le_bytes(code));
             if let Some(other) = watched.upgrade() {
+                other.times();
+                lock(&other.times).exited = base_nt::info::system_time(std::time::SystemTime::now());
                 *lock(&other.exit) = Some(code);
                 base_nt::wait::changed();
             }
@@ -374,6 +280,14 @@ impl Other {
     }
     pub fn exit_code(&self) -> Option<u32> {
         *lock(&self.exit)
+    }
+    pub fn times(&self) -> base_nt::process::Times {
+        let asked = if self.exit_code().is_none() { crate::times::cpu_of(self.mac) } else { None };
+        let mut times = lock(&self.times);
+        if let Some((kernel, user)) = asked {
+            (times.kernel, times.user) = (kernel, user);
+        }
+        *times
     }
     /// 结束它：让它自己退出，退出码它自己交给等着的每一个
     pub fn end(&self, code: u32) -> Result<(), Status> {

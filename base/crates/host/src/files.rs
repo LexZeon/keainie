@@ -397,20 +397,31 @@ pub(crate) fn wrap_pipe_end(
 /// 「系统记位置」也就是同步打开的（带了 FILE_SYNCHRONOUS_IO_*）：管道、控制台的 kind 里不记这个，看打开方式。
 /// 以前只看磁盘文件，同步打开的管道到了子进程成了异步的，读的时候没数据就答 PENDING，kernelbase 当读到末尾
 /// （`cmd /c "echo zz| sort"` 几个一起跑时 120 遍错 15 遍，v5-22 管道先挂读以后才有）
-pub fn to_inherit(file: &File<MacFile>) -> (BorrowedFd<'_>, bool, bool, Option<u64>) {
+pub fn to_inherit(file: &File<MacFile>) -> (BorrowedFd<'_>, Passed) {
     use base_nt::file::{FILE_SYNCHRONOUS_IO_ALERT, FILE_SYNCHRONOUS_IO_NONALERT};
     let keeps_position = matches!(file.kind(), Kind::Disk { keeps_position: true })
         || file.mode() & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT) != 0;
     let mac = file.storage();
-    (mac.fd.as_fd(), keeps_position, mac.root, mac.quota)
+    (mac.fd.as_fd(), Passed { keeps_position, root: mac.root, quota: mac.quota })
+}
+
+/// 文件交给别的进程时，fd 以外要说的
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Passed {
+    /// 系统替程序记当前位置（打开时带了 FILE_SYNCHRONOUS_IO_*）
+    pub keeps_position: bool,
+    /// 是盘的根
+    pub root: bool,
+    /// 命名管道的两头：两个配额之和
+    pub quota: Option<u64>,
 }
 
 /// 子进程这边：把父进程交过来的 fd 重新包成文件（ADR 0211「后来」）。关上时删掉、命名管道的实例留在父进程那边：
 /// 子进程关了不删，父进程最后关了才删（没问过）。
 /// 同步打开的照样同步（只交过来「同步」这一位，提醒的和不提醒的不分，底座还不管提醒）
-pub fn wrap_inherited(fd: OwnedFd, inherited: &crate::child::Inherited) -> io::Result<File<MacFile>> {
-    let file = wrap_with(fd, inherited.keeps_position, None, inherited.quota, None, inherited.root, None)?;
-    let mode = if inherited.keeps_position { base_nt::file::FILE_SYNCHRONOUS_IO_NONALERT } else { 0 };
+pub fn wrap_inherited(fd: OwnedFd, passed: Passed) -> io::Result<File<MacFile>> {
+    let file = wrap_with(fd, passed.keeps_position, None, passed.quota, None, passed.root, None)?;
+    let mode = if passed.keeps_position { base_nt::file::FILE_SYNCHRONOUS_IO_NONALERT } else { 0 };
     Ok(file.with_mode(mode))
 }
 
@@ -1917,19 +1928,17 @@ mod tests {
     fn an_inherited_synchronous_pipe_stays_synchronous() {
         let (reader, _writer) = socket_pair().unwrap();
         let parent = wrap(reader, false).unwrap().with_mode(base_nt::file::FILE_SYNCHRONOUS_IO_NONALERT);
-        let (fd, keeps_position, root, quota) = to_inherit(&parent);
-        assert!(keeps_position);
-        let inherited = crate::child::Inherited { handle: 8, access: 1, protect: false, keeps_position, root, quota };
-        let child = wrap_inherited(fd.try_clone_to_owned().unwrap(), &inherited).unwrap();
+        let (fd, passed) = to_inherit(&parent);
+        assert!(passed.keeps_position);
+        let child = wrap_inherited(fd.try_clone_to_owned().unwrap(), passed).unwrap();
         assert_ne!(child.mode() & base_nt::file::FILE_SYNCHRONOUS_IO_NONALERT, 0);
         assert!(!base_nt::file::would_wait(&child));
         // 异步打开的照旧异步，没数据时挂着读
         let (reader, _writer) = socket_pair().unwrap();
         let parent = wrap(reader, false).unwrap();
-        let (fd, keeps_position, root, quota) = to_inherit(&parent);
-        assert!(!keeps_position);
-        let inherited = crate::child::Inherited { handle: 8, access: 1, protect: false, keeps_position, root, quota };
-        let child = wrap_inherited(fd.try_clone_to_owned().unwrap(), &inherited).unwrap();
+        let (fd, passed) = to_inherit(&parent);
+        assert!(!passed.keeps_position);
+        let child = wrap_inherited(fd.try_clone_to_owned().unwrap(), passed).unwrap();
         assert!(base_nt::file::would_wait(&child));
     }
 

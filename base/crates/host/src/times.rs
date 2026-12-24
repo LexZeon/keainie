@@ -17,18 +17,51 @@ pub fn this_mac_thread() -> u64 {
 pub fn process_started() -> u64 {
     static STARTED: OnceLock<u64> = OnceLock::new();
     *STARTED.get_or_init(|| {
-        // 安全：全是整数的结构
-        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-        let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
-        // 安全：给的是这个结构和它多大
-        let got =
-            unsafe { libc::proc_pidinfo(libc::getpid(), libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
-        if got == size {
-            base_nt::info::system_time_from_unix(info.pbi_start_tvsec as i64, info.pbi_start_tvusec as i64 * 1000)
-        } else {
-            base_nt::info::system_time(std::time::SystemTime::now())
-        }
+        started(std::process::id()).unwrap_or_else(|| base_nt::info::system_time(std::time::SystemTime::now()))
     })
+}
+
+/// Mac 进程号是 `mac` 的进程什么时候开始的（Windows 的系统时间）。已经结束的问不到
+pub fn started(mac: u32) -> Option<u64> {
+    // 安全：全是整数的结构
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
+    // 安全：给的是这个结构和它多大
+    let got = unsafe { libc::proc_pidinfo(mac as i32, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+    (got == size).then(|| {
+        base_nt::info::system_time_from_unix(info.pbi_start_tvsec as i64, info.pbi_start_tvusec as i64 * 1000)
+    })
+}
+
+/// 同一个用户的另一个进程用了多少 CPU：内核、用户。结束了、还没收尾的也问得到，收了尾的问不到。
+///
+/// `proc_pid_rusage`（libproc.h、sys/resource.h）数的是处理器的时钟走了几格，一秒几格看 `hw.tbfrequency`：
+/// Rosetta 里 `mach_timebase_info` 说一格是一纳秒，这几个数却没换算（在 M 系列上量过：1.214 秒答 29135983 格）
+pub fn cpu_of(mac: u32) -> Option<(u64, u64)> {
+    // 安全：全是整数的结构
+    let mut info: libc::rusage_info_v0 = unsafe { std::mem::zeroed() };
+    // 安全：给的是第 0 版的结构
+    if unsafe { libc::proc_pid_rusage(mac as i32, libc::RUSAGE_INFO_V0, (&raw mut info).cast()) } != 0 {
+        return None;
+    }
+    static FREQUENCY: OnceLock<u64> = OnceLock::new();
+    let frequency = *FREQUENCY.get_or_init(|| {
+        let (mut hertz, mut size) = (0u64, std::mem::size_of::<u64>());
+        // 安全：给的是 8 个字节的地方和它多大
+        let got = unsafe {
+            libc::sysctlbyname(
+                c"hw.tbfrequency".as_ptr(),
+                (&raw mut hertz).cast(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        // 问不到：英特尔处理器上一格是一纳秒
+        if got == 0 && hertz != 0 { hertz } else { 1_000_000_000 }
+    });
+    let hundreds = |count: u64| (u128::from(count) * 10_000_000 / u128::from(frequency)) as u64;
+    Some((hundreds(info.ri_system_time), hundreds(info.ri_user_time)))
 }
 
 /// 100 纳秒为单位
@@ -104,6 +137,23 @@ mod tests {
         assert!(k + u > 0, "这条线程刚算过");
         assert!(k + u <= kernel + user + 10_000, "一条线程不比整个进程多");
         assert_eq!(thread_cpu(0), (0, 0));
+    }
+
+    /// 按进程号问自己，和 getrusage 说的差不多（换算错了会差几十倍）
+    #[test]
+    fn another_process_is_measured_in_the_same_units() {
+        let mut x = 0u64;
+        for i in 0..60_000_000u64 {
+            x = x.wrapping_add(std::hint::black_box(i) * i);
+        }
+        std::hint::black_box(x);
+        let me = std::process::id();
+        let (asked, own) = (cpu_of(me).unwrap(), process_cpu());
+        let (asked, own) = (asked.0 + asked.1, own.0 + own.1);
+        assert!(asked.abs_diff(own) < own / 4 + 200_000, "{asked} 和 {own}");
+        assert_eq!(started(me), Some(process_started()));
+        // 这个号上没有进程
+        assert_eq!((started(0x3fff_ffff), cpu_of(0x3fff_ffff)), (None, None));
     }
 
     #[test]

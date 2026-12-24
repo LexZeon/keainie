@@ -391,9 +391,11 @@ impl Event {
     /// 脉冲：触发一下马上复原，返回原来触发了没有。放行谁见 [`pulse`]
     pub fn pulse(&self) -> bool {
         let gate = self.auto_reset.then(|| self.gate());
-        let was = self.set.swap(0, Ordering::AcqRel) != 0;
+        let was = self.set.fetch_and(!SET, Ordering::AcqRel);
         self.pulses.fire(self.auto_reset);
         drop(gate);
+        // 搬走了的：这个进程里等着的登记在这里，状态在那边
+        let was = if was & MOVED != 0 { self.moved.wait().reset() } else { was & SET != 0 };
         changed(crate::wait::key_of(self), None);
         was
     }

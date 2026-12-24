@@ -75,6 +75,13 @@ impl process::Process for MacProcess {
             MacProcess::Other(other) => other.end(code),
         }
     }
+    fn times(&self) -> Option<process::Times> {
+        match self {
+            MacProcess::This => None,
+            MacProcess::Child(child) => Some(child.times()),
+            MacProcess::Other(other) => Some(other.times()),
+        }
+    }
     fn by_id(id: u32) -> Option<Self> {
         // 程序看到的进程号是 Mac 的乘 4（[`process::this_id`]）
         id.is_multiple_of(4).then(|| crate::peer::process(id / 4, None)).flatten()
@@ -173,14 +180,15 @@ pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Err
 }
 
 /// 父进程交过来的句柄放到同样的号码上（ADR 0211「后来」）。要在开别的句柄以前放。返回放好的号码。
-fn place_inherited(calls: &Calls<Mac, Current>, inherited: Vec<(Inherited, OwnedFd)>) -> Result<Vec<Handle>, Error> {
-    let mut placed = Vec::new();
-    for (handle, fd) in inherited {
-        let file = files::wrap_inherited(fd, &handle).map_err(Error::Memory)?;
-        let flags = HandleFlags { inherit: true, protect: handle.protect };
-        let at = handle.handle as Handle;
-        calls.handles.insert_at(at, Object::File(Arc::new(file)), handle.access, flags).map_err(Error::Status)?;
-        placed.push(at);
+fn place_inherited(calls: &Calls<Mac, Current>, inherited: Vec<Inherited>, fds: Vec<OwnedFd>) -> Result<Vec<Handle>, Error> {
+    let (mut placed, mut fds) = (Vec::new(), fds.into_iter());
+    let shelf = crate::shared::named().map(|shelf| shelf as _);
+    for Inherited { handle, access, protect, what } in inherited {
+        let fd = if what.has_fd() { fds.next() } else { None };
+        let object = crate::peer::unpack(what, fd, shelf).map_err(Error::Status)?;
+        let flags = HandleFlags { inherit: true, protect };
+        calls.handles.insert_at(handle as Handle, object, access, flags).map_err(Error::Status)?;
+        placed.push(handle as Handle);
     }
     Ok(placed)
 }
@@ -329,7 +337,8 @@ pub fn run_in_ntdll(
     ntdll: &Path,
     exe: &Path,
     mut start: Start,
-    inherited: Vec<(Inherited, OwnedFd)>,
+    inherited: Vec<Inherited>,
+    inherited_fds: Vec<OwnedFd>,
 ) -> Result<Infallible, Error> {
     let ntdll_path = ntdll.to_path_buf();
     let file = std::fs::read(exe).map_err(|e| Error::File(exe.to_path_buf(), e))?;
@@ -351,7 +360,7 @@ pub fn run_in_ntdll(
     });
     let weak = Arc::downgrade(&calls);
     crate::calls::stage::start(move |line| weak.upgrade().map_or_else(String::new, |calls| calls.stage_line(line)));
-    let inherited = place_inherited(&calls, inherited)?;
+    let inherited = place_inherited(&calls, inherited, inherited_fds)?;
     calls.watch_faults();
     let system = system_folder(ntdll)?;
     // 运行时的指纹：注册表的种子、winsxs 都按它认缓存，只查一次
@@ -378,7 +387,7 @@ pub fn run_in_ntdll(
     let module = load::map(&calls, exe)?;
     let entry = module.entry().ok_or(Error::Unsupported("没有入口的程序"))?;
     if crate::verbose() {
-        eprintln!("底座：ntdll.dll 在 {:#x}，exe 在 {:#x}", ntdll.base(), module.base());
+        eprintln!("底座[{}]：ntdll.dll 在 {:#x}，exe 在 {:#x}", std::process::id(), ntdll.base(), module.base());
     }
     let export = |name: &str| ntdll.export(name)?.ok_or_else(|| Error::Missing(format!("ntdll.dll 里的 {name}")));
     let (init, thread_start) = (export("LdrInitializeThunk")?, export("RtlUserThreadStart")?);
@@ -421,15 +430,22 @@ pub fn run_in_ntdll(
     calls.set_elsewhere(Box::new(crate::peer::Peers::default()));
     // 子进程用同一个 ntdll.dll（ADR 0211）
     calls.set_process_spawn(Box::new(move |exe, mut launch, inheritable| {
-        // 有 fd 的（文件、管道）才交得过去；事件这些要等跨进程的命名对象（ADR 0211「后来」）
-        let mut fds = Vec::new();
+        // `inheritable` 拿着这些对象，一直到子进程装好、自己也接过去了
+        let (mut fds, shelf) = (Vec::new(), crate::shared::named().map(|shelf| shelf as _));
         for (handle, opened, flags) in &inheritable {
-            let Object::File(file) = &opened.object else { continue };
-            let (fd, keeps_position, root, quota) = files::to_inherit(file);
-            let protect = flags.protect;
-            let handle = *handle as u64;
-            launch.handles.push(Inherited { handle, access: opened.access, protect, keeps_position, root, quota });
-            fds.push(fd);
+            let (what, fd) = match crate::peer::pack(&opened.object, shelf) {
+                Ok(packed) => packed,
+                // 这一种还交不过去：子进程里没有这个句柄，照旧开
+                Err(status) => {
+                    if crate::verbose() {
+                        eprintln!("底座：句柄 {handle:#x} 这种对象还不能让子进程继承（{:08X}）", status.0);
+                    }
+                    continue;
+                }
+            };
+            let (handle, access, protect) = (*handle as u64, opened.access, flags.protect);
+            launch.handles.push(Inherited { handle, access, protect, what });
+            fds.extend(fd);
         }
         let created = crate::child::create(&ntdll_path, &exe, &launch, &fds)?;
         Ok((Arc::new(MacProcess::Child(created.process)), created.thread))

@@ -4,7 +4,7 @@
 //! 文档写着「保留」的格子，装什么照真 Windows 上量出来的填（tools/nt-answers/q_info.h 的 `*_fields`、`*_layout`）。
 
 use crate::handles::{Handle, Handles};
-use crate::process::{check_is_this, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION};
+use crate::process::{which, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION};
 use crate::{Host, Object, Status};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -158,9 +158,12 @@ pub const PROCESS_BASIC_INFORMATION: u32 = 0;
 /// `NtQuerySystemInformation` 的 SystemBasicInformation（文档「NtQuerySystemInformation」）。
 pub const SYSTEM_BASIC_INFORMATION: u32 = 0;
 
-/// 句柄指着的进程能不能查（文档：要 PROCESS_QUERY_INFORMATION 或 PROCESS_QUERY_LIMITED_INFORMATION）。
+/// 查进程要的权限，有一个就行（文档「Process Security and Access Rights」）
+pub const QUERY_PROCESS: u32 = PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION;
+
+/// 句柄指着的进程能不能查。答的东西每个底座进程都一样的（优先级类别、处理器掩码这些）才能只看这个
 pub fn check_process<H: Host>(handles: &Handles<Object<H>>, process: Handle) -> Result<(), Status> {
-    check_is_this(handles, process, PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION)
+    which(handles, process, QUERY_PROCESS).map(drop)
 }
 
 /// 普通优先级类别的基本优先级（文档「Scheduling Priorities」）。底座还没有别的优先级类别

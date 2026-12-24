@@ -29,6 +29,15 @@ pub fn id_from_mac(mac: u32) -> u32 {
     }
 }
 
+/// 一个进程的四个时间，Windows 的系统时间、100 纳秒为单位
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Times {
+    pub created: u64,
+    pub exited: u64,
+    pub kernel: u64,
+    pub user: u64,
+}
+
 /// 句柄指着的一个进程。
 pub trait Process {
     fn is_this_process(&self) -> bool;
@@ -49,6 +58,11 @@ pub trait Process {
     where
         Self: Sized,
     {
+        None
+    }
+    /// 它什么时候开始、什么时候结束的（还在跑是 0）、用了多少内核和用户 CPU 时间（文档「GetProcessTimes」）。
+    /// 这个进程自己的由调用方另外知道；问不到的是 `None`
+    fn times(&self) -> Option<Times> {
         None
     }
     /// 进程号是 `id` 的别的进程（`NtOpenProcess`）。没有这个进程、打不开别的进程的（测试）是 `None`
