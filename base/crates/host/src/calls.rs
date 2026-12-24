@@ -403,6 +403,8 @@ pub struct Calls<H: Host, P> {
     cursor: std::sync::Mutex<(i32, i32)>,
     /// 光标在别的 Mac 程序上面（[`Calls::pointer_again`]）
     pointer_out: std::sync::atomic::AtomicBool,
+    /// 按着的鼠标键按下时给了哪条线程的窗口（[`Calls::under_cursor`]），还没有是 0
+    pressed_in: AtomicU64,
     /// 光标和图标（ADR 0287）
     icons: base_nt::cursor::Icons,
     /// 自带的类的系统光标装过了（[`Calls::load_builtin_cursors`]）
@@ -645,6 +647,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             keyboard: std::sync::Mutex::new(base_nt::input::Keyboard::default()),
             cursor: std::sync::Mutex::new((0, 0)),
             pointer_out: std::sync::atomic::AtomicBool::new(false),
+            pressed_in: AtomicU64::new(0),
             icons: base_nt::cursor::Icons::new(),
             builtin_cursors: std::sync::atomic::AtomicBool::new(false),
             pointer: base_nt::cursor::Pointer::new(),
@@ -4558,7 +4561,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 鼠标消息给谁：窗口和那一点在它客户区里的坐标。开着菜单的给菜单的主人。有窗口抓着鼠标的（文档「SetCapture」，ADR 0289）：
-    /// 光标在抓着的那条线程的窗口上，或者按着鼠标键（`held`），给抓着的窗口；不然给光标下面的
+    /// 光标在抓着的那条线程的窗口上，或者按着鼠标键（`held`），给抓着的窗口；不然给光标下面的。按着键时看的是前台线程抓着的，
+    /// 没有的看按下那一下给了的那条线程：窗口藏起来、前台没了，照样拖得下去（`Window/wh_bar_hide`）
     fn under_cursor(&self, held: bool) -> Option<(u32, i32, i32)> {
         let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // 开着菜单：全给菜单的主人（[`track::Shown::grab`]），菜单循环按屏幕坐标自己看点在哪
@@ -4573,10 +4577,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let under_thread = under.and_then(|(hwnd, _)| self.windows.with(u64::from(hwnd), |w| w.thread));
         let foreground = self.input.foreground();
         let front_thread = self.windows.with(u64::from(foreground), |w| w.thread);
-        let capture = under_thread
-            .map(|t| self.input.of(t).capture)
-            .filter(|&c| c != 0)
-            .or_else(|| front_thread.filter(|_| held).map(|t| self.input.of(t).capture).filter(|&c| c != 0));
+        let capture = under_thread.map(|t| self.input.of(t).capture).filter(|&c| c != 0).or_else(|| {
+            let pressed = self.pressed_in.load(Ordering::Relaxed);
+            let threads = front_thread.into_iter().chain([pressed]).filter(|_| held);
+            threads.map(|t| self.input.of(t).capture).find(|&c| c != 0)
+        });
         if let Some(capture) = capture {
             if let Some(client) = self.windows.with(u64::from(capture), |w| w.client) {
                 return Some((capture, x - client.left, y - client.top));
@@ -4584,6 +4589,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let (hwnd, client) = under?;
         Some((hwnd, x - client.left, y - client.top))
+    }
+
+    /// 鼠标消息给谁（[`Calls::under_cursor`]），不给的答 None：禁用的窗口收不到用户的鼠标输入（文档「Window Features」的
+    /// Disabled Windows），抓着鼠标的禁用着也照样收（`Window/wh_bar_disable`）
+    fn mouse_target(&self, held: bool) -> Option<(u32, i32, i32)> {
+        let has_capture = |hwnd: u32| {
+            let thread = self.windows.with(u64::from(hwnd), |w| w.thread);
+            thread.is_some_and(|t| self.input.of(t).capture == hwnd)
+        };
+        self.under_cursor(held).filter(|&(hwnd, _, _)| self.takes_mouse(hwnd) || has_capture(hwnd))
     }
 
     /// 鼠标键有没有按着（MK_LBUTTON、MK_RBUTTON、MK_MBUTTON）
@@ -4651,8 +4666,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 光标此刻在哪，就给那里的窗口放一条 WM_MOUSEMOVE；答放给了哪条线程
     fn mouse_move_here(&self) -> Option<u64> {
-        // 禁用的窗口收不到用户的鼠标输入（文档「Window Features」的 Disabled Windows）
-        let (hwnd, cx, cy) = self.under_cursor(self.buttons_held()).filter(|&(hwnd, _, _)| self.takes_mouse(hwnd))?;
+        let (hwnd, cx, cy) = self.mouse_target(self.buttons_held())?;
         let flags = self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys.mouse_flags();
         self.post_input(hwnd, base_nt::input::WM_MOUSEMOVE, flags, base_nt::input::point_lparam(cx, cy), 0);
         self.windows.with(u64::from(hwnd), |w| w.thread)
@@ -4742,13 +4756,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 给光标下面的窗口，坐标是客户区里的
     fn mouse_button(&self, button: base_nt::input::Button, up: bool) {
         // 松开那一下也给抓着的窗口：按着键的状态照变以前的算
-        let held = self.buttons_held() || !up;
+        let before = self.buttons_held();
+        if !before {
+            self.pressed_in.store(0, Ordering::Relaxed);
+        }
+        let held = before || !up;
         let flags = {
             let mut keyboard = self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             keyboard.keys.set(button.vk(), !up);
             keyboard.keys.mouse_flags()
         };
-        if let Some((hwnd, cx, cy)) = self.under_cursor(held).filter(|&(hwnd, _, _)| self.takes_mouse(hwnd)) {
+        if let Some((hwnd, cx, cy)) = self.mouse_target(held) {
+            if !up {
+                let thread = self.windows.with(u64::from(hwnd), |w| w.thread).unwrap_or(0);
+                self.pressed_in.store(thread, Ordering::Relaxed);
+            }
             // 两个侧键的消息号一样：分开算双击（真 Windows 的 `Window/sd_x_both`）
             let message = if up {
                 button.message(up)
@@ -7346,12 +7368,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 前台换到 `to` 那条线程去了，这条线程失去激活（真 Windows 的 `Window/foreground_other_thread`）：活动窗口 WM_NCACTIVATE(0)、
     /// WM_ACTIVATE(WA_INACTIVE, 0)（另一边的窗口不在这条线程上，给 0）；它那条线程每个顶层窗口按 Z 序 WM_ACTIVATEAPP(0, to)；
-    /// 没有活动窗口了，焦点也拿走（[`Calls::change_focus`]）
+    /// 没有活动窗口了，焦点也拿走（[`Calls::change_focus`]）。抓着鼠标的窗口最先收 WM_CANCELMODE，DefWindowProc 就放开了
+    /// （`Window/wh_grab_hide`、`wh_grab_destroy`、`wh_grab_minimize`、`out_front_capture`；前台还在这条线程上的没有这一条）
     fn deactivate_here(&self, to: u64) {
         use base_nt::window::*;
         let me = Self::thread_id();
-        // 抓着的鼠标最先放开（`Window/out_front_capture`）
-        self.capture(0);
+        let capture = self.input.of(me).capture;
+        if capture != 0 {
+            let _ = self.send(capture, enable::WM_CANCELMODE, 0, 0);
+        }
         let old = self.input.of(me).active;
         let thread = self.window_thread()(old);
         if thread.is_some() {
