@@ -1025,7 +1025,7 @@ mod tests {
             for look in [true, false] {
                 q.post(message(W, MID));
                 assert_eq!(q.take(any, true).map(|m| m.message), Some(MID));
-                assert_eq!(q.source(), (0, 0));
+                assert_eq!((q.source(), q.typed()), ((0, 0), None), "上一轮的按键不算刚取走的了");
                 q.post_input_from(message(W, WM_KEYDOWN), 0x41, Origin::Injected);
                 assert_eq!(q.take(any, false).map(|m| m.message), Some(WM_KEYDOWN));
                 assert_eq!(q.source(), (1, 2), "只看了看按键");
