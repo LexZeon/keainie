@@ -456,6 +456,7 @@ static void where(const char *name)
 #include "w_turned.h"
 #include "w_kept.h"
 #include "w_menutall.h"
+#include "w_barchar.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -666,6 +667,7 @@ second_half:
     probe_ownmenu();
     probe_poplook();
     probe_poppic();
+    probe_barchar();
     probe_alpha();
     probe_under();
     probe_dibdraw();

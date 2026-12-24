@@ -92,6 +92,8 @@ pub fn bar_items(bar: (i32, i32, i32), widths: &[i32], pad: i32) -> Vec<(i32, i3
 /// 文档「WM_MENUSELECT」的标志
 pub const MF_HILITE: u32 = 0x80;
 pub const MF_MOUSESELECT: u32 = 0x8000;
+/// 文档「WM_MENUCHAR」：按的是系统菜单的
+pub const MF_SYSMENU: u32 = 0x2000;
 
 /// 菜单选中一项时 WM_MENUSELECT 的 wParam（文档「WM_MENUSELECT」）：低 16 位是命令的 ID，开子菜单的那项是它在第几个；
 /// 高 16 位是标志：MF_HILITE，开子菜单的加 MF_POPUP，项本身变灰、禁用、勾上的那几位照抄，鼠标选的加 MF_MOUSESELECT

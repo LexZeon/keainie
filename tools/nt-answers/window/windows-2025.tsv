@@ -1245,6 +1245,31 @@ Window/menubar_alt_f_enter	sys:f100:102 enter:0 init:bar sel:0:0090:bar popup:fi
 Window/menubar_alt_tap	sys:f100:0 enter:0 init:bar sel:0:0090:bar idle sel:0:ffff:none exit:0
 Window/menubar_click_twice	ncdown:5 sys:f090:0 enter:0 init:bar sel:0:8090:bar popup:file:0:0 idle unpopup:file sel:0:ffff:none exit:0
 Window/menubar_move_across	ncdown:5 sys:f090:0 enter:0 init:bar sel:0:8090:bar popup:file:0:0 idle unpopup:file sel:0:8090:bar sel:1:8090:bar popup:edit:1:0 idle unpopup:edit sel:1:0090:bar idle sel:0:ffff:none exit:0
+Window/barchar_alt_file	 enter init:bar sel:0:90 popup:sub sel:b:80 open sel:0:ffff exit
+Window/barchar_alt_command	 enter init:bar sel:15:80 sel:0:ffff exit command:21 shut
+Window/barchar_alt_gray	 enter init:bar sel:0:ffff exit shut
+Window/barchar_alt_ignore	 enter init:bar char:7a,0,bar sel:0:ffff exit shut
+Window/barchar_alt_close	 enter init:bar char:7a,0,bar sel:0:ffff exit shut
+Window/barchar_alt_run	 enter init:bar char:7a,0,bar sel:0:90 popup:sub sel:b:80 open sel:0:ffff exit
+Window/barchar_alt_run_command	 enter init:bar char:7a,0,bar sel:15:80 sel:0:ffff exit command:21 shut
+Window/barchar_alt_run_gray	 enter init:bar char:7a,0,bar sel:16:81 sel:0:ffff exit shut
+Window/barchar_alt_run_missing	 enter init:bar char:7a,0,bar sel:0:ffff exit shut
+Window/barchar_alt_select	 enter init:bar char:7a,0,bar sel:15:80 shut sel:0:ffff exit
+Window/barchar_alt_select_missing	 enter init:bar char:7a,0,bar sel:0:ffff exit shut
+Window/barchar_alt_digit	 enter init:bar char:37,0,bar sel:0:ffff exit shut
+Window/barchar_f10_file	 enter init:bar sel:0:90 popup:sub sel:b:80 open sel:0:ffff exit
+Window/barchar_f10_command	 enter init:bar sel:0:90 sel:15:80 sel:0:ffff exit command:21 shut
+Window/barchar_f10_gray	 enter init:bar sel:0:90 sel:0:ffff exit shut
+Window/barchar_f10_ignore	 enter init:bar sel:0:90 char:7a,0,bar sel:0:ffff exit shut
+Window/barchar_f10_close	 enter init:bar sel:0:90 char:7a,0,bar sel:0:ffff exit shut
+Window/barchar_f10_run	 enter init:bar sel:0:90 char:7a,0,bar popup:sub sel:b:80 open sel:0:ffff exit
+Window/barchar_f10_run_command	 enter init:bar sel:0:90 char:7a,0,bar sel:15:80 sel:0:ffff exit command:21 shut
+Window/barchar_f10_run_gray	 enter init:bar sel:0:90 char:7a,0,bar sel:16:81 sel:0:ffff exit shut
+Window/barchar_f10_run_missing	 enter init:bar sel:0:90 char:7a,0,bar shut sel:0:ffff exit
+Window/barchar_f10_select	 enter init:bar sel:0:90 char:7a,0,bar sel:15:80 shut sel:0:ffff exit
+Window/barchar_f10_select_missing	 enter init:bar sel:0:90 char:7a,0,bar shut sel:0:ffff exit
+Window/barchar_f10_digit	 enter init:bar sel:0:90 char:37,0,bar sel:0:ffff exit shut
+Window/barchar_no_menu	 enter init:other char:7a,2000,other sel:0:ffff exit shut
 Window/menutall_fits	 below left h=-1 items sel=0 exit
 Window/menutall_fits_hold	 below left h=-1 items open exit
 Window/menutall_neither	 left screen_bottom h=-1 items sel=0 exit

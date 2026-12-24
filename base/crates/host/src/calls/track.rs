@@ -17,6 +17,7 @@ use std::collections::HashMap;
 const WM_INITMENU: u32 = 0x0116;
 const WM_INITMENUPOPUP: u32 = 0x0117;
 const WM_MENUSELECT: u32 = 0x011F;
+const WM_MENUCHAR: u32 = 0x0120;
 const WM_ENTERIDLE: u32 = 0x0121;
 const WM_UNINITMENUPOPUP: u32 = 0x0125;
 const WM_ENTERMENULOOP: u32 = 0x0211;
@@ -235,7 +236,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 菜单循环（DefWindowProc 的 WM_SYSCOMMAND SC_MOUSEMENU、SC_KEYMENU）。窗口没挂菜单、这条线程已经开着菜单的不进
     pub(super) fn track_menu_bar(&self, hwnd: u32, start: Start) {
         let me = Self::thread_id();
-        let Some(bar) = self.menu_bar(u64::from(hwnd)) else { return };
+        let Some(bar) = self.menu_bar(u64::from(hwnd)) else {
+            if let Start::Key(c @ 1..) = start {
+                self.key_without_bar(hwnd, c);
+            }
+            return;
+        };
         if self.shown().tracking.insert(me, false).is_some() {
             return;
         }
@@ -265,19 +271,57 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Some(i) => self.bar_select(&mut t, i),
                 None => t.done = true,
             },
-            // Alt+字：那个字的那项，弹出来、选中头一项（`menubar_alt_f_enter`）；没有那个字的不开
-            Start::Key(c) => match menu::item_with_key(&t.items, c) {
-                Some(i) => {
-                    self.bar_select(&mut t, i);
-                    if t.items[i].sub != 0 {
-                        self.open_bar_popup(&mut t, true);
-                    }
-                }
-                None => t.done = true,
-            },
+            Start::Key(c) => self.bar_key(&mut t, c),
         }
         self.run_menu(&mut t);
         self.finish_menu(&mut t);
+    }
+
+    /// 没有菜单栏、有系统菜单的窗口按 Alt+`key`：进一趟菜单，问 WM_MENUCHAR，出来（真 Windows 的 `Window/barchar_no_menu`；
+    /// DefWindowProc 的 WM_MENUCHAR 答不管，真 Windows 在那以后响一声）
+    fn key_without_bar(&self, hwnd: u32, key: u16) {
+        let hwnd64 = u64::from(hwnd);
+        let _ = self.system_menu(&Arguments::over(&[hwnd64, 0]));
+        let Some(menu) = self.windows.with(hwnd64, |w| w.system_menu).filter(|&m| self.icons.is_menu(m)) else {
+            return;
+        };
+        if self.shown().tracking.insert(Self::thread_id(), false).is_some() {
+            return;
+        }
+        let mut t = self.new_track(hwnd, true);
+        t.bar = menu;
+        self.say(&t, WM_ENTERMENULOOP, 0, 0);
+        self.say(&t, WM_INITMENU, menu, 0);
+        if self.menu_char(&mut t, key, menu::MF_SYSMENU, menu).is_some() {
+            self.not_done("NtUserMessageCall", WM_MENUCHAR, Some("窗口叫按 Alt+字选系统菜单里的一项，还没做"));
+        }
+        self.finish_menu(&mut t);
+    }
+
+    /// 菜单栏上按了 `key`：是哪项的助记键就选中它，有子菜单的弹出来、选中头一项，别的就是选了它；变灰的不选，关菜单。没有哪项认得的问
+    /// 窗口（[`Self::menu_char`]），窗口也不管的关菜单（真 Windows 的 `Window/barchar_*`、`menubar_alt_f_enter`）
+    fn bar_key(&self, t: &mut Track, key: u16) {
+        let gray = |item: &Item| item.state & (menu::MF_GRAYED | menu::MF_DISABLED) != 0;
+        let found = match menu::item_with_key(&t.items, key) {
+            Some(i) => (!gray(&t.items[i])).then_some((i, true)),
+            None => self.menu_char(t, key, 0, t.bar),
+        };
+        let Some((i, run)) = found else {
+            t.done = true;
+            return;
+        };
+        // 窗口说的那一项没有：本来有选中的还开着
+        let Some(item) = t.items.get(i).cloned() else {
+            t.done |= t.selected.is_none();
+            return;
+        };
+        if t.selected != Some(i) {
+            self.bar_select(t, i);
+        }
+        if run {
+            t.done |= gray(&item);
+            self.choose(t, None, i, &item, true);
+        }
     }
 
     /// `NtUserTrackPopupMenuEx(菜单, uFlags, x, y, 主人窗口, TPMPARAMS)`（文档「TrackPopupMenuEx」）：在 (x, y) 弹出菜单，
@@ -805,9 +849,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let key = (vk as u16) | if vk >= 0x41 { 0x20 } else { 0 };
                 match (top, popup_items) {
                     (Some(level), Some(items)) => {
+                        let menu = self.shown().popups.get(&t.popups[level]).map_or(0, |p| p.menu);
                         let found = match menu::item_with_key(&items, key) {
                             Some(k) => Some((k, true)),
-                            None => self.menu_char(t, key, menu::MF_POPUP, items.len()),
+                            None => self.menu_char(t, key, menu::MF_POPUP, menu).filter(|&(k, _)| k < items.len()),
                         };
                         if let Some((k, run)) = found {
                             self.popup_select(t, level, Some(k));
@@ -817,34 +862,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                             }
                         }
                     }
-                    _ => {
-                        if let Some(i) = menu::item_with_key(&t.items, key) {
-                            self.bar_select(t, i);
-                            let item = t.items[i].clone();
-                            self.choose(t, None, i, &item, true);
-                        }
-                    }
+                    _ => self.bar_key(t, key),
                 }
             }
             _ => {}
         }
     }
 
-    /// 没有哪项的助记键是 `key`：问窗口 WM_MENUCHAR（文档；wParam 低 16 位是字，高 16 位是哪种菜单，lParam 是菜单，真 Windows 的
-    /// `Window/poplook_letter_none`）。答高 16 位：不管、关菜单（MNC_CLOSE）、跑第几项（MNC_EXECUTE）、选第几项（MNC_SELECT）。
-    /// 答第几项、跑不跑
-    fn menu_char(&self, t: &mut Track, key: u16, kind: u32, items: usize) -> Option<(usize, bool)> {
-        const WM_MENUCHAR: u32 = 0x0120;
+    /// 没有哪项的助记键是 `key`：问窗口 WM_MENUCHAR（文档；wParam 低 16 位是字，高 16 位是哪种菜单 `kind`，lParam 是菜单 `menu`，真 Windows 的
+    /// `Window/poplook_letter_none`、`barchar_*`）。答高 16 位：不管、关菜单（MNC_CLOSE）、跑第几项（MNC_EXECUTE）、选第几项
+    /// （MNC_SELECT）。答第几项（不一定有）、跑不跑
+    fn menu_char(&self, t: &mut Track, key: u16, kind: u32, menu: u64) -> Option<(usize, bool)> {
         const MNC_CLOSE: u32 = 1;
         const MNC_EXECUTE: u32 = 2;
         const MNC_SELECT: u32 = 3;
-        let menu = t.popups.last().and_then(|w| self.shown().popups.get(w).map(|p| p.menu))?;
         let answer = self.send(t.hwnd, WM_MENUCHAR, u64::from(u32::from(key) | kind << 16), menu)? as u32;
-        let at = Some((answer & 0xffff) as usize).filter(|&k| k < items);
+        let at = (answer & 0xffff) as usize;
         match answer >> 16 {
             MNC_CLOSE => t.done = true,
-            MNC_EXECUTE => return at.map(|k| (k, true)),
-            MNC_SELECT => return at.map(|k| (k, false)),
+            MNC_EXECUTE => return Some((at, true)),
+            MNC_SELECT => return Some((at, false)),
             _ => {}
         }
         None
