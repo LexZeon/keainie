@@ -643,6 +643,99 @@ static void xt_last_ones(void)
     CloseHandle(xl_back);
 }
 
+/* ---- 线程没了，前台窗口是它的 ---- */
+
+enum { XF_FREE, XF_OWNED, XF_OWNED_BELOW, XF_FREE_TWO, XF_DISABLED, XF_BEHIND, XF_HELD };
+
+static HWND xf_main, xf_other, xf_pop;
+static DWORD xf_gone;
+
+static const char *xf_name(HWND w)
+{
+    return !w ? "0" : w == xf_main ? "main" : w == xf_other ? "other" : w == xf_pop ? "pop" : "?";
+}
+
+static LRESULT CALLBACK xf_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (xt_on && GetWindowThreadProcessId(w, NULL) != xf_gone) switch (m) {
+    case WM_NCACTIVATE: case WM_ACTIVATE: case WM_SETFOCUS: case WM_KILLFOCUS:
+        xt_note(&xt_line, " %s:%x(%x,%s)", xf_name(w), m, m == WM_SETFOCUS || m == WM_KILLFOCUS ? 0 : (unsigned)wp,
+                m == WM_NCACTIVATE ? "" : xf_name(m == WM_ACTIVATE ? (HWND)lp : (HWND)wp));
+        break;
+    case WM_ACTIVATEAPP:
+        xt_note(&xt_line, " %s:%x(%x,%s)", xf_name(w), m, (unsigned)wp, lp == (LPARAM)xf_gone ? "gone" : lp ? "?" : "0");
+        break;
+    case WM_KEYDOWN: xt_note(&xt_line, " %s:key", xf_name(w)); break;
+    }
+    return DefWindowProcW(w, m, wp, lp);
+}
+
+static DWORD WINAPI xf_leaves(void *how)
+{
+    int h = (int)(INT_PTR)how;
+    MSG m;
+    xf_gone = GetCurrentThreadId();
+    xf_pop = xt_window(WS_POPUP, 60, 60, 80, 70, h == XF_OWNED || h == XF_OWNED_BELOW ? xf_main : NULL);
+    ShowWindow(xf_pop, h == XF_BEHIND ? SW_SHOWNA : SW_SHOW);
+    if (h != XF_BEHIND) SetForegroundWindow(xf_pop);
+    while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+    if (h == XF_HELD) SetCapture(xf_pop);
+    SetEvent(xt_busy);
+    WaitForSingleObject(xt_done, 5000);
+    return 0;
+}
+
+static void xf_ask(const char *name, int how)
+{
+    INPUT in[2] = {{0}};
+    HANDLE t;
+    xt_on = 0;
+    xf_other = NULL;
+    xf_main = xt_window(WS_POPUP, 10, 10, 200, 180, NULL);
+    SetWindowLongPtrW(xf_main, GWLP_WNDPROC, (LONG_PTR)xf_proc);
+    if (how == XF_OWNED_BELOW || how == XF_FREE_TWO || how == XF_DISABLED) {
+        xf_other = xt_window(WS_POPUP, 40, 40, 200, 180, NULL);
+        SetWindowLongPtrW(xf_other, GWLP_WNDPROC, (LONG_PTR)xf_proc);
+    }
+    if (how == XF_DISABLED && xf_other) ShowWindow(xf_other, SW_SHOW);
+    ShowWindow(xf_main, SW_SHOW);
+    if (how != XF_DISABLED && xf_other) ShowWindow(xf_other, SW_SHOW);
+    SetForegroundWindow(xf_other && how != XF_DISABLED ? xf_other : xf_main);
+    if (how == XF_DISABLED) EnableWindow(xf_main, FALSE);
+    xt_pump(50);
+    t = CreateThread(NULL, 0, xf_leaves, (void *)(INT_PTR)how, 0, NULL);
+    while (WaitForSingleObject(xt_busy, 0) == WAIT_TIMEOUT) xt_pump(5);
+    xt_pump(100);
+    xt_note(&xt_line, "front=%s", xf_name(GetForegroundWindow()));
+    xt_on = 1;
+    SetEvent(xt_done);
+    while (WaitForSingleObject(t, 0) == WAIT_TIMEOUT) xt_pump(5);
+    xt_pump(150);
+    xt_note(&xt_line, " | front=%s active=%s focus=%s |", xf_name(GetForegroundWindow()), xf_name(GetActiveWindow()), xf_name(GetFocus()));
+    in[0].type = in[1].type = INPUT_KEYBOARD;
+    in[0].ki.wVk = in[1].ki.wVk = VK_F13;
+    in[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(2, in, sizeof(INPUT));
+    xt_pump(100);
+    xt_on = 0;
+    CloseHandle(t);
+    DestroyWindow(xf_main);
+    if (xf_other) DestroyWindow(xf_other);
+    xt_pump(20);
+    xt_print(name);
+}
+
+static void xt_fronts(void)
+{
+    xf_ask("front_left", XF_FREE);
+    xf_ask("front_left_owned", XF_OWNED);
+    xf_ask("front_left_owner_below", XF_OWNED_BELOW);
+    xf_ask("front_left_two", XF_FREE_TWO);
+    xf_ask("front_left_disabled", XF_DISABLED);
+    xf_ask("front_left_behind", XF_BEHIND);
+    xf_ask("front_left_held", XF_HELD);
+}
+
 /* ---- 子窗口没了、藏了、挪了，露出来的谁画、什么时候画 ---- */
 
 enum { XU_LEFT, XU_DESTROY, XU_HIDE, XU_SHOW, XU_MOVE, XU_FRESH, XU_SHRINK, XU_GROW, XU_FRAME };
@@ -869,6 +962,7 @@ static void probe_threads(void)
     xt_child_left("child_left", WS_CHILD | WS_VISIBLE);
     xt_child_left("child_left_hidden", WS_CHILD);
     xt_uncovered();
+    xt_fronts();
     xt_hung_begin();
     xt_replies();
     xt_last_ones();

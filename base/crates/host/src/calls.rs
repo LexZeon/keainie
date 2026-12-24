@@ -7751,11 +7751,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn change_front(&self, hwnd: u32) -> u32 {
         let before = self.input.set_foreground(hwnd);
         if (before == 0) != (hwnd == 0) {
-            let threads: Vec<u64> =
-                self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys().copied().collect();
-            self.input.settle(threads, hwnd != 0);
+            self.settle_front(hwnd != 0);
         }
         before
+    }
+
+    /// 前台刚从没有变成有（`any`），或者从有变成没有：每条线程能不能到前台来跟着定
+    fn settle_front(&self, any: bool) {
+        let threads: Vec<u64> =
+            self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys().copied().collect();
+        self.input.settle(threads, any);
     }
 
     /// 和 [`Calls::set_foreground`] 一样，`how` 是新窗口 WM_ACTIVATE 的 wParam（点鼠标激活的是 WA_CLICKACTIVE）。

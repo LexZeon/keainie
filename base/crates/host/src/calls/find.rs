@@ -329,13 +329,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 线程要走了（借来的 user32 的 DllMain 收到 DLL_THREAD_DETACH 时调 NtUserCallNoParam 的 ThreadDetach）：
-    /// 它建的窗口都没了（文档「DestroyWindow」：线程结束时系统销毁它建的窗口），不再发消息；前台是它的就谁都不是前台
+    /// 它建的窗口都没了（文档「DestroyWindow」：线程结束时系统销毁它建的窗口），不再发消息；前台是它的，换一个（[`Calls::front_left`]）
     pub(super) fn thread_detach(&self) {
         let me = Self::thread_id();
         self.pointer.forget_thread(me);
         self.place.forget(me);
         self.hotkeys.lock().unwrap_or_else(std::sync::PoisonError::into_inner).forget_thread(me);
         self.contexts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).forget_thread(me);
+        let front = self.input.foreground();
+        let mine = self.windows.with(u64::from(front), |w| (w.thread, w.owner)).filter(|&(thread, _)| thread == me);
         // 建在别的线程窗口里的子窗口也收：留着的话，再给它发消息的人等一条已经没了的线程
         for top in self.windows.of_thread(me) {
             // 盖着的那块父窗口、兄弟窗口要重画、要擦，都留到它们自己的 WM_PAINT（真 Windows 的 `Window/thr_child_left`、`thr_uncover_left`）
@@ -349,14 +351,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             for child in self.windows.descendants(top, None).into_iter().rev() {
                 self.forget_window(child);
             }
-            if self.input.foreground() == top {
-                self.change_front(0);
-            }
             self.forget_window(top);
         }
         self.windows.each(|w| w.joined = if w.joined == me { 0 } else { w.joined });
+        let previous = self.input.previous(me);
         self.input.forget_thread(me, &self.window_thread());
         self.clipboard_thread_gone(me);
+        if let Some((_, owner)) = mine {
+            self.front_left(front, owner, previous);
+        }
         // 别的线程发来、没做的和做到一半的没人答了，叫醒等着的
         let queue = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&me);
         if let Some(mut queue) = queue {
@@ -364,6 +367,36 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             queue.close();
         }
         self.notify_queues();
+    }
+
+    /// 前台窗口 `gone` 跟着线程没了，它的主人是 `owner`（没有的是 0），那条线程的上一个活动窗口是 `previous`：前台交给下一个，挑谁和销毁
+    /// 活动窗口时一样（[`base_nt::window::Windows::next_active_after`]），真 Windows 的 `Window/thr_front_left*`：一般的照样激活，
+    /// WM_ACTIVATEAPP 的 lParam 是 0（那条线程已经没了）；交回主人的，一条消息也没有，活动窗口、焦点已经是它了（主人和弹窗在两条线程上，
+    /// 它们的输入是连着的）
+    fn front_left(&self, gone: u32, owner: u32, previous: u32) {
+        // 收窗口的这一会儿，别的线程已经拿走了
+        if self.input.foreground() != 0 {
+            return;
+        }
+        let next = self.windows.next_active_after(gone, owner, previous, base_nt::window::Fallback::Recent);
+        let thread = next.and_then(|next| self.windows.with(u64::from(next), |w| w.thread));
+        let (Some(next), Some(thread)) = (next, thread) else { return self.settle_front(false) };
+        self.input.set_foreground(next);
+        self.cursor_changed();
+        if next != owner {
+            return self.push_event(thread, base_nt::queue::Event::Activate { hwnd: next, from: 0 });
+        }
+        if let Some(queue) = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_mut(&thread) {
+            queue.stay_active();
+        }
+        if self.input.of(thread).active != next {
+            self.input.set_active(thread, next);
+            self.input.set_focus(thread, next);
+        }
+        let mac = self.cocoa.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&next).cloned();
+        if let Some(mac) = mac {
+            mac.bring_forward();
+        }
     }
 }
 

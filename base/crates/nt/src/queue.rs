@@ -424,6 +424,11 @@ impl Queue {
         self.handling.last()
     }
 
+    /// 还没轮到做的「前台换到别的线程去了」不用做了：前台又直接交了回来
+    pub fn stay_active(&mut self) {
+        self.events.retain(|event| !matches!(event, Event::Deactivate { .. }));
+    }
+
     /// 这条线程要走了：没做的、做到一半的都没人答了
     pub fn close(&mut self) {
         let waiting =
@@ -801,6 +806,17 @@ mod tests {
 
     fn letter(hwnd: u32) -> Arc<Letter> {
         Arc::new(Letter::new(hwnd, MID, 0, 0, &[], false, crate::letter::How::Wait, 7))
+    }
+
+    /// 前台直接交了回来（真 Windows 的 `Window/thr_front_left_owned`）：还没轮到做的「失去激活」不做了，别的事照旧
+    #[test]
+    fn staying_active_drops_the_pending_deactivation() {
+        let mut q = Queue::default();
+        q.push_event(Event::Activate { hwnd: W, from: 0 });
+        q.push_event(Event::Deactivate { to: 9 });
+        q.stay_active();
+        assert_eq!(q.pop_event(Some(&only(0, 0))), Some(Event::Activate { hwnd: W, from: 0 }));
+        assert_eq!(q.pop_event(Some(&only(0, 0))), None);
     }
 
     /// 别的线程发来的（真 Windows 的 `Window/xsend_late`、`xsend_wait`）：GetQueueStatus、MsgWait 看得见 QS_SENDMESSAGE，

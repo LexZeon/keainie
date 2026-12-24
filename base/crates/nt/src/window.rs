@@ -779,6 +779,11 @@ impl Windows {
     /// [`crate::attach::Input::previous`]，真 Windows 2025 的 `Window/seam_next_*_before`），都不行的看 `fallback`。一个也没有答 None
     pub fn next_active(&self, gone: u32, previous: u32, fallback: Fallback) -> Option<u32> {
         let owner = self.with(u64::from(gone), |w| w.owner).unwrap_or(0);
+        self.next_active_after(gone, owner, previous, fallback)
+    }
+
+    /// 同 [`Windows::next_active`]，`gone` 可以已经不在表里了，它的主人是 `owner`
+    pub fn next_active_after(&self, gone: u32, owner: u32, previous: u32, fallback: Fallback) -> Option<u32> {
         let fits = |w: &Window| {
             w.parent == 0
                 && w.style & (WS_VISIBLE | WS_DISABLED | WS_MINIMIZE) == WS_VISIBLE
@@ -1724,6 +1729,22 @@ mod tests {
         assert_eq!(next(b, d, Recent), Some(c));
         windows.with(u64::from(b), |w| w.style &= !WS_VISIBLE);
         assert_eq!(next(b, 0, Under), Some(c));
+    }
+
+    /// 线程没了、窗口已经不在表里的（真 Windows 的 `Window/thr_front_left*`）：主人合适给主人，没有主人的给 Z 序最上面的
+    #[test]
+    fn next_active_after_a_window_is_gone() {
+        let windows = Windows::new();
+        let shown = |owner: u32| Window { owner, style: WS_POPUP | WS_VISIBLE, ..plain() };
+        let main = windows.add(shown(0)).unwrap();
+        let other = windows.add(shown(0)).unwrap();
+        let gone = windows.add(shown(main)).unwrap();
+        windows.remove(u64::from(gone));
+        let after = |owner| windows.next_active_after(gone, owner, 0, Fallback::Recent);
+        assert_eq!(windows.next_active(gone, 0, Fallback::Recent), Some(other));
+        assert_eq!((after(main), after(0)), (Some(main), Some(other)));
+        windows.with(u64::from(main), |w| w.style |= WS_DISABLED);
+        assert_eq!(after(main), Some(other));
     }
 
     /// 画的时候问的：看得见、碰得着的子窗口，从上往下；只要某一个上面的
