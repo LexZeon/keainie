@@ -7,8 +7,9 @@
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
-work=$(mktemp -d "${TMPDIR:-/tmp}/game-drive-test.XXXXXX")
-work=$(cd "$work" && pwd -P)
+# 建不出来就停：bash 3.2 的 cd "" 算成功、留在原地，接着往下走 work 就成了当前文件夹，末尾整个删掉
+work=$(mktemp -d "${TMPDIR:-/tmp}/game-drive-test.XXXXXX") || exit 1
+work=$(cd "$work" && pwd -P) || exit 1
 
 # ---- 每一样自己一个盒子：一份脚本、一套假的 ----
 box() { # <名>
@@ -468,6 +469,16 @@ case_raise() { # 叫到最前面要真点一下：接着打的时候不许把这
     ends 10
     that "已经在最前面就不等" [ $((SECONDS - before)) -lt 4 ]
 }
+case_no_temp() { # 临时文件夹建不出来（磁盘满、TMPDIR 指着已经没了的）：当场停，不许把当前文件夹当成临时文件夹用完删掉
+    mkdir "$FAKE/here"
+    echo 要紧的 > "$FAKE/here/keep.txt"
+    cd "$FAKE/here" || exit 1
+    TMPDIR=$FAKE/missing start "$drive/test.sh" stall
+    ends 60
+    that "不答 0" [ "$code" != 0 ]
+    that "没说都过" is "$(grep -c 都过 "$FAKE/out.txt")" 0
+    that "当前文件夹还在，里头没多东西" is "$(ls -A "$FAKE/here" 2>&1)" keep.txt
+}
 case_hangup() { # 真的 act：终端关掉（HUP）也走到「松开」那一段。动作排在一分钟以后，什么都不会发出去
     command -v swiftc > /dev/null || { echo "跳过 ${name}：没有 swiftc"; return; }
     swiftc -o "$FAKE/act" "$drive/act.swift" || { bad "编不过"; return; }
@@ -504,5 +515,8 @@ for one in "$@"; do
         for said in "$work/$one/out.txt" "$work/$one"/round*/play.txt "$work/$one/out/play.txt"; do [ ! -s "$said" ] || { echo "     -- ${said#"$work"/}"; sed 's/^/     /' "$said" | tail -15; }; done
     fi
 done
-rm -rf "${work:?}"
+case ${work##*/} in
+game-drive-test.*) rm -rf "${work:?}" ;;
+*) echo "临时文件夹不对，不删：$work" >&2; exit 1 ;;
+esac
 [ "$fails" = 0 ] && echo "都过" || { echo "$fails 样没过"; exit 1; }
