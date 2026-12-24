@@ -229,7 +229,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 None => blank(out, 0),
             },
             Target::Screen => *out = self.screen_pixels(r),
-            Target::Dib(dib) if dib.has_table() => self.table_read(&dib, r, out),
             Target::Dib(dib) => self.dib_read(&dib, r, out),
             Target::Afar(process, top) => self.read_afar(process, top, r, out),
         }
@@ -280,8 +279,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// DIB 里 `r` 的像素放进 `out`（先清空；32 位、24 位：B、G、R 各一个字节，32 位多一个 alpha）。
-    /// 32 位的和画面的像素一样摆（Mac、Windows 都是小端），整行直接读进 `out`，最高字节原样留着（ADR 0287）
+    /// 32 位的和画面的像素一样摆（Mac、Windows 都是小端），整行直接读进 `out`，最高字节原样留着（ADR 0287）。有颜色表的照 [`table`]
     fn dib_read(&self, dib: &Dib, r: Rect, out: &mut Vec<u32>) {
+        if dib.has_table() {
+            return self.table_read(dib, r, out);
+        }
         let (w, h) = (r.width().max(0) as usize, r.height().max(0) as usize);
         out.clear();
         if dib.bpp == 32 && dib.masks == base_nt::dib::STANDARD {
@@ -321,8 +323,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 把像素写回 DIB 的 `r`：32 位的最高字节照写（GDI 画的是 0，真 Windows 的 Window/memdc_dib；SRCCOPY 拷来的 alpha 留着，
-    /// Window/draw_alpha_image）
+    /// Window/draw_alpha_image）。有颜色表的 `pixels` 是号码
     fn dib_write(&self, dib: &Dib, r: Rect, pixels: &mut [u32]) {
+        if dib.has_table() {
+            return self.put_numbers(dib, r, pixels);
+        }
         let (size, w) = (usize::from(dib.bpp / 8), r.width().max(0) as usize);
         if dib.bpp == 32 && dib.masks == base_nt::dib::STANDARD {
             for (n, row) in (r.top..r.bottom).enumerate() {

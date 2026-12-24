@@ -116,6 +116,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let keep = |x: i32, y: i32| mask.as_ref().is_none_or(|m| m.contains(x, y));
         match target {
             Target::Dib(dib) => {
+                // 有颜色表的：要画的颜色换成号码，读写、光栅操作都照号码
+                if let Some(table) = self.table_of(&target) {
+                    plot.recolor(self.ink_of(dc, &target, &table));
+                }
+                let dib = Dib { by_number: true, ..dib };
                 let mut line = Vec::new();
                 for span in plot.spans() {
                     let one = Rect { left: span.left, top: span.y, right: span.right, bottom: span.y + 1 };

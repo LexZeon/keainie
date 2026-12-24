@@ -245,6 +245,12 @@ impl Plot {
         &self.soft
     }
 
+    /// 要画的颜色都换成 `number` 答的（画在有颜色表的 DIB 上：颜色换成号码，底下读出来的也是号码，光栅操作照号码算；真 Windows 的
+    /// `Window/dibdraw_rop_*`）
+    pub fn recolor(&mut self, mut number: impl FnMut(u32) -> u32) {
+        self.spans.iter_mut().chain(self.soft.iter_mut().map(|(span, _)| span)).for_each(|s| s.pixel = number(s.pixel));
+    }
+
     /// 和底下的颜色合
     #[inline]
     pub fn mix(&self, old: u32, pixel: u32) -> u32 {

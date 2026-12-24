@@ -264,6 +264,21 @@ pub fn nearest(table: &[u32], p: u32) -> u32 {
     best.1
 }
 
+/// 1 位的 DIB 上，笔、实心画刷、字的颜色 `p` 落到哪一号（不找最近的；真 Windows 的 `Window/dibdraw_mono_*`）：表里有一模一样的就是
+/// 那一号；和背景颜色 `back` 一样的是离背景颜色最近的那一号；别的都是另外那一号，这样总和背景分得开
+pub fn mono_ink(table: &[u32], p: u32, back: u32) -> u32 {
+    let (p, back) = (p & 0x00ff_ffff, back & 0x00ff_ffff);
+    if let Some(same) = table.iter().position(|&color| color == p) {
+        return same as u32;
+    }
+    let behind = nearest(table, back);
+    if p == back {
+        behind
+    } else {
+        1 - behind.min(1)
+    }
+}
+
 /// 一串像素换成号码：一样的颜色只找一次
 #[derive(Debug)]
 pub struct Matcher<'a> {
@@ -303,6 +318,15 @@ pub fn put_index(bpp: u16, line: &mut [u8], x: usize, index: u32) {
     if let Some(byte) = line.get_mut(byte) {
         *byte = *byte & !(mask << shift) | (index as u8 & mask) << shift;
     }
+}
+
+/// 1、4、8 位的一行里从第 `left` 个起 `count` 个像素占着哪几个字节：从第几个字节起、几个字节、第 `left` 个是这几个字节里的第几个像素。
+/// 只读写这几个字节：别的线程同时画同一行别的地方，不能把它画的盖回去（真 Windows 的 `Window/dibdraw_race_*`）
+pub fn bytes_of(bpp: u16, left: usize, count: usize) -> (usize, usize, usize) {
+    let bpp = usize::from(bpp);
+    let from = left * bpp / 8;
+    let to = if count == 0 { from } else { ((left + count) * bpp).div_ceil(8) };
+    (from, to - from, left - from * 8 / bpp)
 }
 
 /// 第 `x` 个像素在一行的第几个字节、往右移几位
@@ -351,6 +375,44 @@ mod tests {
         h[16..20].copy_from_slice(&compression.to_le_bytes());
         h[32..36].copy_from_slice(&used.to_le_bytes());
         h
+    }
+
+    /// 占着哪几个字节：这几个像素都在里面，两头的字节都至少有一个是它的
+    #[test]
+    fn a_run_owns_only_its_bytes() {
+        assert_eq!(bytes_of(8, 3, 5), (3, 5, 0));
+        assert_eq!(bytes_of(4, 3, 4), (1, 3, 1), "第 3 到 6 个：第 1 到 3 个字节");
+        assert_eq!(bytes_of(4, 2, 2), (1, 1, 0));
+        assert_eq!(bytes_of(1, 9, 14), (1, 2, 1));
+        assert_eq!(bytes_of(1, 9, 0).1, 0);
+        for bpp in [1u16, 4, 8] {
+            for left in 0..20 {
+                for count in 1..20 {
+                    let (from, bytes, skip) = bytes_of(bpp, left, count);
+                    assert_eq!(place(bpp, left).0, from);
+                    assert_eq!(place(bpp, left + count - 1).0, from + bytes - 1);
+                    let whole: Vec<u8> = (0..24u8).map(|i| i.wrapping_mul(73) ^ 0x5a).collect();
+                    let part = &whole[from..from + bytes];
+                    for i in 0..count {
+                        assert_eq!(index_at(bpp, part, skip + i), index_at(bpp, &whole, left + i));
+                    }
+                }
+            }
+        }
+    }
+
+    /// 真 Windows 的 Window/dibdraw_mono_*
+    #[test]
+    fn mono_ink_stands_out_from_the_background() {
+        let (gray, green, white) = (0x80_8080, 0xff00, 0xff_ffff);
+        let usual = [0, white];
+        assert_eq!([0, white, gray, green].map(|p| mono_ink(&usual, p, white)), [0, 1, 0, 0], "灰的离白近，也落黑的");
+        assert_eq!([0, white, gray, green].map(|p| mono_ink(&usual, p, 0)), [0, 1, 1, 1]);
+        assert_eq!([0, white, gray, green].map(|p| mono_ink(&usual, p, green)), [0, 1, 1, 0], "底色自己落最近的");
+        let odd = [0xff_0000, 0xff];
+        assert_eq!([0xff_0000, 0xff, 0, white].map(|p| mono_ink(&odd, p, white)), [0, 1, 1, 0]);
+        assert_eq!([gray, 0, white].map(|p| mono_ink(&[gray, gray], p, white)), [0, 1, 0]);
+        assert_eq!(mono_ink(&[], 0, white), 1, "没有表的不崩");
     }
 
     #[test]
