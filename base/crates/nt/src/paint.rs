@@ -381,6 +381,15 @@ impl Surface {
         *self = next;
     }
 
+    /// 从左上角起 `width` × `height` 那么大的一张，自己盖不满的地方是 `blank`（COLORREF）；整张都算画过：上过屏的也是新的一张，
+    /// 大小一样也要再交一遍
+    pub fn part(&self, width: i32, height: i32, blank: u32) -> Surface {
+        let mut out = self.clone();
+        out.resize_with(width, height, blank);
+        out.touch(out.bounds());
+        out
+    }
+
     /// 整个画面的矩形
     pub fn bounds(&self) -> Rect {
         Rect { left: 0, top: 0, right: self.width, bottom: self.height }
@@ -693,6 +702,21 @@ mod tests {
         assert_eq!(s.color_at(0, 0), Some(0));
         assert_eq!(s.color_at(2, 0), Some(0xff_ffff));
         assert_eq!(s.take_dirty(), Some(rect(0, 0, 3, 1)));
+    }
+
+    /// 改小再改回来：原来那块还在，露出来的是空的，每回都整张算画过（真 Windows 的 Window/layered_shrunk、layered_back_again）
+    #[test]
+    fn a_part_is_all_fresh() {
+        let mut whole = Surface { width: 3, height: 2, pixels: (1..=6).collect(), dirty: rect(0, 0, 3, 2) };
+        whole.take_dirty();
+        let mut small = whole.part(2, 1, 0);
+        assert_eq!((small.take_dirty(), small.pixels), (Some(rect(0, 0, 2, 1)), vec![1, 2]));
+        let mut same = whole.part(3, 2, 0);
+        assert_eq!(same.take_dirty(), Some(rect(0, 0, 3, 2)), "改回原来大小也要再交");
+        assert_eq!(same.pixels, whole.pixels);
+        let mut wide = whole.part(4, 2, 0);
+        assert_eq!(wide.pixels, [1, 2, 3, 0, 4, 5, 6, 0]);
+        assert_eq!(wide.take_dirty(), Some(rect(0, 0, 4, 2)));
     }
 
     /// 图案画刷：真 Windows 的 Window/pattern_whole、pattern_part、pattern_moved、pattern_invert

@@ -6459,6 +6459,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         for (p, done) in &settled {
             self.paint_placed(p, done);
             self.mac_placed(p, done);
+            if p.resized {
+                self.present_picture(p.hwnd);
+            }
         }
         if !settled.is_empty() {
             self.pointer_again();

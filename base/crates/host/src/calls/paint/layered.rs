@@ -183,7 +183,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         surface.touch(dirty);
     }
 
-    /// 画面是程序交来的窗口改了大小：露出来的是透明的，改小了再改大，原来那块还在（`Window/layered_shrunk`、`layered_back_again`）
+    /// 画面是程序交来的窗口改了大小：露出来的是透明的，改小了再改大，原来那块还在（`Window/layered_shrunk`、`layered_back_again`）。
+    /// 程序不会再画，换好的这张要由改大小的人交给 Mac（[`Self::present_picture`]）
     pub(in crate::calls) fn resize_picture(&self, hwnd: u32) {
         let Some((true, window)) = self.windows.with(u64::from(hwnd), |w| (w.layer.is_updated(), w.window)) else {
             return;
@@ -195,9 +196,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if (width, height) == (surface.width, surface.height) {
             return;
         }
-        let whole = canvas.whole.get_or_insert_with(|| surface.clone());
-        *surface = whole.clone();
-        surface.resize_with(width, height, 0);
+        *surface = canvas.whole.get_or_insert_with(|| surface.clone()).part(width, height, 0);
+    }
+
+    /// 画面是程序交来的窗口，换好的那张交给 Mac；别的窗口什么也不做（它们自己会重画）
+    pub(in crate::calls) fn present_picture(&self, hwnd: u32) {
+        if self.layer_of(hwnd).is_updated() {
+            self.present(hwnd);
+        }
     }
 
     /// 窗口透明的样子换成 `new`：记下，Mac 那一半跟着换；从程序自己交画面换过来、换过去的画面从头来；
