@@ -576,25 +576,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 用画刷照光栅操作（不要来源的）涂 `rect`（DC 坐标），裁剪照算
     fn brush_on(&self, dc: &Dc, rect: Rect, brush: &Brush, rop: u8) {
-        let from = match brush {
-            Brush::Color(_) => (0, 0),
-            // 图案照设备坐标对齐：先看裁剩下的那块从哪儿起
-            Brush::Tiled(..) => {
-                let Some((_, (x, y), bounds)) = self.pixels_of(dc) else { return };
-                Self::device_of(dc, (x, y), &intersect(&offset(&rect, x, y), &bounds))
-            }
-        };
-        let table = self.pixels_of(dc).filter(|(target, ..)| self.table_of(target).is_some());
-        if let Some((target, (x, y), bounds)) = table {
-            let r = intersect(&offset(&rect, x, y), &bounds);
-            if !is_empty(&r) {
-                self.draw_rop(dc, target, r, &[], false, (brush, from), rop);
-            }
-            return;
-        }
-        self.paint_on(dc, rect, |surface, at| {
-            surface.brush(at, &[], brush, from, rop);
-        });
+        self.paint_rects(dc, &[rect], brush, rop);
     }
 
     /// `r`（画的那块像素的坐标）左上角在 DC 的设备坐标里是哪儿；`to` 是 [`Self::pixels_of`] 答的偏移（带着挪过的原点，图案不跟它走）

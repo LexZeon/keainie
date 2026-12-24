@@ -12,7 +12,7 @@
 
 use base_nt::region::{Region, COMPLEXREGION, ERROR, NULLREGION, RGN_AND, RGN_COPY, RGN_DIFF};
 
-use super::bitmap::Target;
+use super::bitmap::{Place, Target};
 use super::*;
 
 /// 文档「GetRandomRgn」的哪一块
@@ -313,14 +313,38 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.paint_rects(dc, region.rects(), brush, rop);
     }
 
-    /// 几个矩形（逻辑坐标）各涂一遍，画完一起上屏
+    /// 几个矩形（逻辑坐标）用画刷照光栅操作（不要来源的）各涂一遍，裁剪照算，画完一起上屏。画在哪、裁剪只问一次；先切成能画的小块
+    /// 再画，没画的像素不碰，图案一小块一小块地对齐（真 Windows 的 `Window/dibdraw_tile_*`）
     pub(super) fn paint_rects(&self, dc: &Dc, rects: &[Rect], brush: &Brush, rop: u8) {
-        let quiet = Dc { painting: true, ..*dc };
+        let Some(Place { target, to, bounds, mask }) = self.place_of(dc) else { return };
+        let mut pieces = Vec::with_capacity(rects.len());
         for r in rects {
-            self.brush_on(&quiet, *r, brush, rop);
+            let r = intersect(&offset(r, to.0, to.1), &bounds);
+            match &mask {
+                _ if is_empty(&r) => {}
+                Some(mask) => mask.each_in(r, |piece| pieces.push(piece)),
+                None => pieces.push(r),
+            }
         }
-        if let Some((Target::Canvas(top), ..)) = self.pixels_of(dc).filter(|_| !dc.painting) {
-            self.present(top);
+        let Some(all) = pieces.iter().copied().reduce(|a, b| a.union(b)) else { return };
+        // 有颜色表的按号码算
+        let numbered = self.table_of(&target).map(|table| self.numbered(dc, &target, &table, brush));
+        let brush = numbered.as_ref().unwrap_or(brush);
+        let paint = |surface: &mut Surface, at: Rect, piece: &Rect| {
+            surface.brush(at, &[], brush, Self::device_of(dc, to, piece), rop);
+        };
+        if matches!(target, Target::Dib(_)) {
+            // 程序内存里的只读写这几块
+            for piece in &pieces {
+                self.edit(target.by_number(), *piece, |surface, at| paint(surface, at, piece));
+            }
+        } else {
+            self.edit(target, all, |surface, _| pieces.iter().for_each(|piece| paint(surface, *piece, piece)));
+        }
+        if let Target::Canvas(top) = target {
+            if !dc.painting {
+                self.present(top);
+            }
         }
     }
 
@@ -395,23 +419,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let far = self.far_view(dc).map(|(_, view)| view.visible);
             return far.and_then(|visible| region.combine(&visible, RGN_AND)).unwrap_or_default();
         };
-        let minus = |region: Region, hwnd: u32| -> Region {
-            match self.windows.with(u64::from(hwnd), |w| (w.style & WS_VISIBLE != 0, w.window)) {
-                Some((true, r)) => region.combine(&Region::rect(r), RGN_DIFF).unwrap_or(region),
-                _ => region,
+        // 盖着的窗口记下来，一次去掉
+        let mut over: Vec<Rect> = Vec::new();
+        let mut minus = |hwnd: u32| {
+            if let Some((true, r)) = self.windows.with(u64::from(hwnd), |w| (w.style & WS_VISIBLE != 0, w.window)) {
+                over.push(r);
             }
         };
         if style & WS_CLIPCHILDREN != 0 {
-            for child in self.windows.children(dc.window) {
-                region = minus(region, child);
-            }
+            self.windows.children(dc.window).into_iter().for_each(&mut minus);
         }
         // 子窗口：裁到每层父窗口的客户区里；WS_CLIPSIBLINGS 去掉 Z 序在上面的兄弟
         if style & WS_CHILD != 0 && parent != 0 {
             if style & WS_CLIPSIBLINGS != 0 {
-                for sibling in self.windows.children(parent).into_iter().take_while(|&s| s != dc.window) {
-                    region = minus(region, sibling);
-                }
+                self.windows.children(parent).into_iter().take_while(|&s| s != dc.window).for_each(&mut minus);
             }
             let mut at = parent;
             for _ in 0..64 {
@@ -427,7 +448,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 at = up;
             }
         }
-        region
+        region.without(&over)
     }
 
     /// 程序给的裁剪和元区域合起来（设备坐标）；两样都没有答 None
@@ -492,12 +513,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 在 DC 上改像素（同 [`Self::edit`]），区域外的像素画完放回去
     pub(super) fn edit_clipped(&self, dc: &Dc, target: Target, r: Rect, f: impl FnOnce(&mut Surface, Rect)) {
-        let mask = self.mask_of(dc);
+        self.edit_in(self.mask_of(dc).as_ref(), target, r, f);
+    }
+
+    /// 同 [`Self::edit_clipped`]，区域是 [`Self::place_of`] 答过的
+    pub(super) fn edit_in(&self, mask: Option<&Region>, target: Target, r: Rect, f: impl FnOnce(&mut Surface, Rect)) {
         let Some(mask) = mask else {
             self.edit(target, r, f);
             return;
         };
-        let outside = Region::rect(r).combine(&mask, RGN_DIFF).unwrap_or_default();
+        let outside = Region::rect(r).combine(mask, RGN_DIFF).unwrap_or_default();
         if outside.is_empty() {
             self.edit(target, r, f);
             return;

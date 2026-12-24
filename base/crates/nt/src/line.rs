@@ -245,6 +245,19 @@ impl Plot {
         &self.soft
     }
 
+    /// 只留 `region`（画面坐标）里的，次序不变
+    pub fn cut(&mut self, region: &crate::region::Region) {
+        let within = |s: &Span, keep: &mut dyn FnMut(Span)| {
+            let r = Rect { left: s.left, top: s.y, right: s.right, bottom: s.y + 1 };
+            region.each_in(r, |piece| keep(Span { left: piece.left, right: piece.right, ..*s }));
+        };
+        let mut spans = Vec::with_capacity(self.spans.len());
+        self.spans.iter().for_each(|s| within(s, &mut |piece| spans.push(piece)));
+        let mut soft = Vec::with_capacity(self.soft.len());
+        self.soft.iter().for_each(|(s, cover)| within(s, &mut |piece| soft.push((piece, *cover))));
+        (self.spans, self.soft) = (spans, soft);
+    }
+
     /// 要画的颜色都换成 `number` 答的（画在有颜色表的 DIB 上：颜色换成号码，底下读出来的也是号码，光栅操作照号码算；真 Windows 的
     /// `Window/dibdraw_rop_*`）
     pub fn recolor(&mut self, mut number: impl FnMut(u32) -> u32) {

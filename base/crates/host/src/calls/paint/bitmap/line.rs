@@ -101,19 +101,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 和 [`Self::stroke`] 一样，光栅操作由调的人给（画字不管二元光栅操作，ADR 0284）
     pub(super) fn plot_on(&self, dc: &Dc, bounds: Rect, rop: u8, f: impl FnOnce(&mut Plot)) {
-        let Some((target, (x, y), on)) = self.pixels_of(dc) else {
+        let Some(Place { target, to: (x, y), bounds: on, mask }) = self.place_of(dc) else {
             f(&mut Plot::new(Rect::default(), (0, 0), rop));
             return;
         };
         let r = intersect(&offset(&bounds, x, y), &on);
         let mut plot = Plot::new(if is_empty(&r) { Rect::default() } else { r }, (x, y), rop);
         f(&mut plot);
+        // 区域裁剪（ADR 0289）：区域外的点不动
+        if let Some(mask) = &mask {
+            plot.cut(mask);
+        }
         if plot.spans().is_empty() && plot.soft().is_empty() {
             return;
         }
-        // 区域裁剪（ADR 0289）：区域外的点不动
-        let mask = self.mask_of_dc(dc);
-        let keep = |x: i32, y: i32| mask.as_ref().is_none_or(|m| m.contains(x, y));
         match target {
             Target::Dib(dib) => {
                 // 有颜色表的：要画的颜色换成号码，读写、光栅操作都照号码
@@ -125,11 +126,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 for span in plot.spans() {
                     let one = Rect { left: span.left, top: span.y, right: span.right, bottom: span.y + 1 };
                     self.dib_read(&dib, one, &mut line);
-                    for (i, p) in line.iter_mut().enumerate() {
-                        if keep(span.left + i as i32, span.y) {
-                            *p = plot.mix(*p, span.pixel);
-                        }
-                    }
+                    line.iter_mut().for_each(|p| *p = plot.mix(*p, span.pixel));
                     self.dib_write(&dib, one, &mut line);
                 }
                 // 画字的点：一个点一段的多，挨着记下的、同一行的一起读写一次（ADR 0284）；中间没画的照读出来的写回去
@@ -145,17 +142,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     self.dib_read(&dib, row, &mut line);
                     for (span, cover) in group {
                         let from = (span.left - left) as usize;
-                        for (i, p) in line[from..from + (span.right - span.left) as usize].iter_mut().enumerate() {
-                            if keep(span.left + i as i32, y) {
-                                *p = plot.paint(*p, span.pixel, *cover);
-                            }
+                        for p in &mut line[from..from + (span.right - span.left) as usize] {
+                            *p = plot.paint(*p, span.pixel, *cover);
                         }
                     }
                     self.dib_write(&dib, row, &mut line);
                     i += same;
                 }
             }
-            _ => self.edit_clipped(dc, target, r, |s, _| plot.apply(s)),
+            _ => self.edit(target, r, |s, _| plot.apply(s)),
         }
         if let Target::Canvas(top) = target {
             if !dc.painting {

@@ -74,6 +74,17 @@ pub(super) enum Target {
     Afar(u32, u32),
 }
 
+/// DC 画在哪，一次问清（[`Calls::place_of`]）；都是那块像素的坐标
+pub(super) struct Place {
+    pub(super) target: Target,
+    /// DC 坐标的 (0, 0) 在哪里
+    pub(super) to: (i32, i32),
+    /// 能画的那块（裁剪、看不看得见都算过）
+    pub(super) bounds: Rect,
+    /// 能画的不止一个矩形的，是哪些
+    pub(super) mask: Option<base_nt::region::Region>,
+}
+
 /// 程序内存里的一张 DIB：从 `bits` 起一行 `stride` 个字节，从下往上的最后一行在最前面
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Dib {
@@ -155,9 +166,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// DC 画在哪：哪块像素、DC 坐标的 (0, 0) 在那块像素的哪里、能画的那块（像素坐标）。屏幕 DC（还没有桌面的画面）、
     /// 窗口没了答 None
     pub(super) fn pixels_of(&self, dc: &Dc) -> Option<(Target, (i32, i32), Rect)> {
+        self.place_of(dc).map(|place| (place.target, place.to, place.bounds))
+    }
+
+    /// 同 [`Self::pixels_of`]，裁剪的区域也答：算一遍要看所有的兄弟、子窗口，一次画里只问一回
+    pub(super) fn place_of(&self, dc: &Dc) -> Option<Place> {
         let (target, device, bounds) = self.base_pixels(dc)?;
-        let (bounds, _) = self.clip_target(dc, device, bounds);
-        Some((target, (device.0.wrapping_add(dc.shift.0), device.1.wrapping_add(dc.shift.1)), bounds))
+        let (bounds, mask) = self.clip_target(dc, device, bounds);
+        let to = (device.0.wrapping_add(dc.shift.0), device.1.wrapping_add(dc.shift.1));
+        Some(Place { target, to, bounds, mask })
     }
 
     /// 拷贝的来源：裁剪不管（文档「BitBlt」只裁目标），原点照挪
@@ -354,12 +371,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 在 DC 上画：`rect` 是 DC 坐标，裁到能画的那块里，`f` 在那块像素上画。窗口的不在 BeginPaint 里的画完马上上屏。
     /// 画不了的 DC（屏幕）答 false
     pub(super) fn paint_on(&self, dc: &Dc, rect: Rect, f: impl FnOnce(&mut Surface, Rect)) -> bool {
-        let Some((target, (x, y), bounds)) = self.pixels_of(dc) else { return false };
+        let Some(Place { target, to: (x, y), bounds, mask }) = self.place_of(dc) else { return false };
         let r = intersect(&offset(&rect, x, y), &bounds);
         if is_empty(&r) {
             return true;
         }
-        self.edit_clipped(dc, target, r, f);
+        self.edit_in(mask.as_ref(), target, r, f);
         if let Target::Canvas(top) = target {
             if !dc.painting {
                 self.present(top);

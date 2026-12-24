@@ -325,7 +325,8 @@ impl Surface {
         true
     }
 
-    /// 同 [`Surface::blt`]，图案是画刷 `brush`：`from` 是 `r` 左上角的设备坐标，图案照它对齐，分几块画出来的接得上
+    /// 同 [`Surface::blt`]，图案是画刷 `brush`：`from` 是 `r` 左上角的设备坐标，图案照它对齐。裁剪切成几块的，一块块分开画：
+    /// 真 Windows 每一块都从自己的左边起取余，原点左边的几块图案不一定接得上（`Window/dibdraw_tile_*`）
     pub fn brush(&mut self, r: Rect, source: &[u32], brush: &Brush, from: (i32, i32), rop: u8) -> bool {
         let (tile, left, top) = match brush {
             Brush::Color(p) => return self.blt(r, source, *p, rop),
@@ -342,8 +343,8 @@ impl Surface {
         if need && source.len() < w * r.height() as usize {
             return false;
         }
-        // 只在起点照没有符号的数取余，往下接着数：一行行都取余的话，图案高不是 2 的幂时过了原点会接不上（横着的也只取一回，见 row）
-        let top = if tile.height > 0 { (top as u32 % tile.height as u32) as usize } else { 0 };
+        // 竖着的原点上面也照样接得上（真 Windows 的 `Window/dibdraw_tile_*`：3 高的图案，原点上面一行是最后一行），横着的见 row
+        let top = if tile.height > 0 { top.rem_euclid(tile.height) as usize } else { 0 };
         let mut pattern = Vec::with_capacity(w);
         for (n, row) in (r.top as usize..r.bottom as usize).enumerate() {
             tile.row(left, top + n, w, &mut pattern);
@@ -712,11 +713,11 @@ mod tests {
         let mut s = Surface::blank(7, 3, 0);
         s.brush(whole, &[], &Brush::Tiled(tile.clone(), 1, 1), (0, 0), 0xf0);
         assert_eq!(s.pixels[..7], [w, 0, w, w, 0, w, w]);
-        // 三行高的，原点在第二行：过了原点接得上，不重一行也不跳一行
+        // 三行高的，原点在第二行：原点上面那一行是图案的最后一行（真 Windows 的 Window/dibdraw_tile_*）
         let tall = Arc::new(Tile { width: 1, height: 3, pixels: vec![r, g, b], holes: false });
         let mut s = Surface::blank(1, 6, 0);
         s.brush(Rect { left: 0, top: 0, right: 1, bottom: 6 }, &[], &Brush::Tiled(tall, 0, 1), (0, 0), 0xf0);
-        assert_eq!(s.pixels, [r, g, b, r, g, b]);
+        assert_eq!(s.pixels, [b, r, g, b, r, g]);
         // 和底下的异或
         let mut s = Surface::blank(7, 3, 0xff_ffff);
         s.brush(whole, &[], &Brush::Tiled(tile.clone(), 0, 0), (0, 0), 0x5a);

@@ -391,7 +391,7 @@ mod tests {
                     let (from, bytes, skip) = bytes_of(bpp, left, count);
                     assert_eq!(place(bpp, left).0, from);
                     assert_eq!(place(bpp, left + count - 1).0, from + bytes - 1);
-                    let whole: Vec<u8> = (0..24u8).map(|i| i.wrapping_mul(73) ^ 0x5a).collect();
+                    let whole: Vec<u8> = (0..40u8).map(|i| i.wrapping_mul(73) ^ 0x5a).collect();
                     let part = &whole[from..from + bytes];
                     for i in 0..count {
                         assert_eq!(index_at(bpp, part, skip + i), index_at(bpp, &whole, left + i));

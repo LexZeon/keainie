@@ -30,7 +30,7 @@ impl Dib {
 
 impl Target {
     /// 同一块像素，读写的是号码
-    pub(super) fn by_number(self) -> Target {
+    pub(in crate::calls::paint) fn by_number(self) -> Target {
         match self {
             Target::Dib(dib) => Target::Dib(Dib { by_number: true, ..dib }),
             other => other,
@@ -132,7 +132,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 在 `r` 上画：`f` 看到的是颜色（没碰的像素号码不变）；`by_number` 的看到的是号码
     pub(super) fn table_edit(&self, dib: &Dib, r: Rect, f: impl FnOnce(&mut Surface, Rect)) {
-        let Some(table) = self.table_of(&Target::Dib(*dib)) else { return };
         let mut before = Vec::new();
         self.numbers(dib, r, &mut before);
         let at = Rect { left: 0, top: 0, right: r.width(), bottom: r.height() };
@@ -143,6 +142,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.put_numbers(dib, r, &surface.pixels);
             return;
         }
+        let Some(table) = self.table_of(&Target::Dib(*dib)) else { return };
         let color = |number: u32| table.get(number as usize).copied().unwrap_or(0);
         let mut surface = surface_of(before.iter().map(|&n| color(n)).collect());
         f(&mut surface, at);
@@ -159,6 +159,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn same_table(&self, from: &Target, target: &Target) -> bool {
         let (Target::Dib(a), Target::Dib(b)) = (from, target) else { return false };
         a.bpp == b.bpp && a.has_table() && self.table_of(from) == self.table_of(target)
+    }
+
+    /// 画刷的颜色换成画在 `target`（颜色表是 `table`）上的号码
+    pub(in crate::calls::paint) fn numbered(&self, dc: &Dc, target: &Target, table: &Table, brush: &Brush) -> Brush {
+        match brush {
+            Brush::Color(p) => Brush::Color(self.ink_of(dc, target, table)(*p)),
+            Brush::Tiled(tile, x, y) => {
+                let mut matcher = Matcher::new(table);
+                // 阴影线空着不画的那几点照旧空着
+                let number = |&p: &u32| if tile.holes && p == Tile::HOLE { p } else { matcher.index(p) };
+                let pixels = tile.pixels.iter().map(number).collect();
+                Brush::Tiled(std::sync::Arc::new(Tile { pixels, ..**tile }), *x, *y)
+            }
+        }
     }
 
     /// 照光栅操作用画刷、来源涂 `r`（目标像素坐标）。目标有颜色表的按号码算；`numbers` 是说来源给的已经是号码
@@ -187,15 +201,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             found.extend(source.iter().map(|&p| matcher.index(p)));
             &found
         };
-        let brush = match brush {
-            Brush::Color(p) => Brush::Color(self.ink_of(dst, &target, &table)(*p)),
-            Brush::Tiled(tile, x, y) => {
-                // 阴影线空着不画的那几点照旧空着
-                let number = |&p: &u32| if tile.holes && p == Tile::HOLE { p } else { matcher.index(p) };
-                let pixels = tile.pixels.iter().map(number).collect();
-                Brush::Tiled(std::sync::Arc::new(Tile { pixels, ..**tile }), *x, *y)
-            }
-        };
+        let brush = self.numbered(dst, &target, &table, brush);
         self.edit_clipped(dst, target.by_number(), r, |s, at| {
             s.brush(at, source, &brush, from, rop);
         });
