@@ -350,22 +350,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let Some(canvas) = canvases.get_mut(&top) else { return };
             let Some(surface) = canvas.surface.as_mut() else { return };
             let Some(dirty) = surface.take_dirty() else { return };
-            if layer.has_clear_pixels() && !layer.is_updated() {
-                // 有一种颜色当透明的：缓冲里存的是换过的，不能接着补，每次整张换
-                let pixels = surface.pixels.iter().map(|p| layer.cut(*p)).collect();
-                let (width, height) = (surface.width, surface.height);
-                drop(canvases);
-                mac.present(crate::cocoa::Picture { width, height, pixels, clear: true, done: Box::new(drop) });
-                return;
-            }
-            let frame = canvas.frames.next(surface, dirty);
+            let frame = if layer.has_clear_pixels() && !layer.is_updated() {
+                // 有一种颜色当透明的：缓冲里存的是换过的。换了哪种颜色当透明，relayer 整张都算画过
+                canvas.frames.next_changed(surface, dirty, |p| layer.cut(p))
+            } else {
+                canvas.frames.next(surface, dirty)
+            };
             let give = canvas.frames.giver();
             let generation = frame.generation;
             crate::cocoa::Picture {
                 width: surface.width,
                 height: surface.height,
                 pixels: frame.pixels,
-                clear: layer.is_updated(),
+                clear: layer.has_clear_pixels(),
                 done: Box::new(move |pixels| give(generation, pixels)),
             }
         };

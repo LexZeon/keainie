@@ -468,6 +468,16 @@ pub struct Frame {
 impl Frames {
     /// 画面画过 `dirty`（[`Surface::take_dirty`]）：答一块和画面一样的缓冲
     pub fn next(&mut self, surface: &Surface, dirty: Rect) -> Frame {
+        self.fill(surface, dirty, |to, from| to.copy_from_slice(from))
+    }
+
+    /// 同 [`Frames::next`]，像素搬过去时都照 `change` 换（有一种颜色当透明的窗口）。换法变了的那次 `dirty` 要是整张：以前的缓冲里是
+    /// 照老办法换的
+    pub fn next_changed(&mut self, surface: &Surface, dirty: Rect, change: impl Fn(u32) -> u32) -> Frame {
+        self.fill(surface, dirty, |to, from| to.iter_mut().zip(from).for_each(|(to, &from)| *to = change(from)))
+    }
+
+    fn fill(&mut self, surface: &Surface, dirty: Rect, put: impl Fn(&mut [u32], &[u32])) -> Frame {
         let size = (surface.width as usize) * (surface.height as usize);
         let mut returned = std::mem::take(&mut *self.returned.lock().unwrap_or_else(PoisonError::into_inner));
         if (surface.width, surface.height) != (self.width, self.height) {
@@ -487,7 +497,9 @@ impl Frames {
         let reuse = returned.pop().filter(|(generation, _)| generation + 1 >= oldest);
         self.returned.lock().unwrap_or_else(PoisonError::into_inner).extend(returned);
         let Some((since, mut pixels)) = reuse else {
-            return Frame { generation: self.generation, pixels: surface.pixels.clone(), copied: size };
+            let mut pixels = vec![0; size];
+            put(&mut pixels, &surface.pixels);
+            return Frame { generation: self.generation, pixels, copied: size };
         };
         let width = surface.width as usize;
         let mut copied = 0;
@@ -495,7 +507,7 @@ impl Frames {
             for row in r.top as usize..r.bottom as usize {
                 let range = row * width + r.left as usize..row * width + r.right as usize;
                 copied += range.len();
-                pixels[range.clone()].copy_from_slice(&surface.pixels[range]);
+                put(&mut pixels[range.clone()], &surface.pixels[range]);
             }
         }
         Frame { generation: self.generation, pixels, copied }
@@ -702,6 +714,35 @@ mod tests {
         assert_eq!(s.color_at(0, 0), Some(0));
         assert_eq!(s.color_at(2, 0), Some(0xff_ffff));
         assert_eq!(s.take_dirty(), Some(rect(0, 0, 3, 1)));
+    }
+
+    /// 有一种颜色当透明的：只补变过的地方，和整张换的一样；换了当透明的颜色，整张算画过，老缓冲里一点不剩
+    #[test]
+    fn changed_frames_match_a_whole_change() {
+        let cut = |key: u32| move |p: u32| if p == key { 0 } else { p | 0xff00_0000 };
+        let whole = |s: &Surface, key: u32| s.pixels.iter().map(|&p| cut(key)(p)).collect::<Vec<u32>>();
+        let mut s = Surface { width: 20, height: 10, pixels: (0..200).map(|i| i % 7).collect(), dirty: EMPTY };
+        let mut frames = Frames::default();
+        let give = frames.giver();
+        let first = frames.next_changed(&s, s.bounds(), cut(3));
+        assert_eq!((first.copied, &first.pixels), (200, &whole(&s, 3)));
+        give(first.generation, first.pixels);
+        for (round, color) in [(1, 3), (2, 5), (3, 3)] {
+            let r = rect(round, round, round + 4, round + 2);
+            s.fill(r, Fill::Color(crate::dib::swap(color)));
+            let dirty = s.take_dirty().unwrap();
+            let next = frames.next_changed(&s, dirty, cut(3));
+            assert_eq!((next.copied, &next.pixels), (8, &whole(&s, 3)), "第 {round} 回只补这一小块");
+            give(next.generation, next.pixels);
+        }
+        s.touch(s.bounds());
+        let dirty = s.take_dirty().unwrap();
+        let other = frames.next_changed(&s, dirty, cut(5));
+        assert_eq!((other.copied, &other.pixels), (200, &whole(&s, 5)));
+        give(other.generation, other.pixels);
+        s.touch(s.bounds());
+        let dirty = s.take_dirty().unwrap();
+        assert_eq!(frames.next(&s, dirty).pixels, s.pixels, "不当透明了");
     }
 
     /// 改小再改回来：原来那块还在，露出来的是空的，每回都整张算画过（真 Windows 的 Window/layered_shrunk、layered_back_again）
