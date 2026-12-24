@@ -5944,7 +5944,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return true;
         };
         let _ = self.send(hwnd, DESTROY_NOTICE, 0, 0);
-        self.clipboard_owner_leaves(hwnd);
         if style & WS_VISIBLE != 0 && self.windows.full(u64::from(hwnd)).is_some() {
             self.place(hwnd, 0, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE);
         }
@@ -5963,12 +5962,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         true
     }
 
-    /// WM_DESTROY：先它，再往下每个子窗口。子窗口是剪贴板的主人的，它的 WM_DESTROY 前面先收 WM_RENDERALLFORMATS
-    /// （`Window/clip_child_window_messages`）
+    /// WM_DESTROY：先它，再往下每个子窗口。剪贴板的主人紧挨着在自己的 WM_DESTROY 以前收 WM_RENDERALLFORMATS，
+    /// 那时已经藏起来了，子窗口当主人也一样（`Window/wh_clip_top_gone`、`wh_clip_child_gone`、`wh_clip_grand_gone`）
     fn send_destroy(&self, hwnd: u32) {
+        self.clipboard_owner_leaves(hwnd);
         let _ = self.send(hwnd, base_nt::window::WM_DESTROY, 0, 0);
         for child in self.windows.children(hwnd) {
-            self.clipboard_owner_leaves(child);
             self.send_destroy(child);
         }
     }
