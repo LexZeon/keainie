@@ -105,17 +105,17 @@ impl Region {
 
     /// 点在不在里面（右、下不含）
     pub fn contains(&self, x: i32, y: i32) -> bool {
-        self.from_row(y).iter().take_while(|r| r.top <= y).any(|r| x >= r.left && x < r.right)
+        self.below(y).iter().take_while(|r| r.top <= y).any(|r| x >= r.left && x < r.right)
     }
 
     /// 下边在 `y` 这一行以下的那些矩形：排好的，前面的带不用一个个看
-    fn from_row(&self, y: i32) -> &[Rect] {
+    fn below(&self, y: i32) -> &[Rect] {
         &self.rects[self.rects.partition_point(|r| r.bottom <= y)..]
     }
 
     /// `r` 在区域里的那几块，照排好的次序一块块交给 `f`
     pub fn each_in(&self, r: Rect, mut f: impl FnMut(Rect)) {
-        for q in self.from_row(r.top).iter().take_while(|q| q.top < r.bottom) {
+        for q in self.below(r.top).iter().take_while(|q| q.top < r.bottom) {
             let piece = intersect(q, &r);
             if !is_empty(&piece) {
                 f(piece);
@@ -218,7 +218,7 @@ impl Region {
 
     /// 在 `top`～`bottom` 这一段（整段都在同一条带里）有的横线，从左到右
     fn spans_in(&self, top: i32, bottom: i32) -> Vec<Span> {
-        let band = self.from_row(top).iter().take_while(|r| r.top <= top);
+        let band = self.below(top).iter().take_while(|r| r.top <= top);
         band.filter(|r| r.bottom >= bottom).map(|r| (r.left, r.right)).collect()
     }
 

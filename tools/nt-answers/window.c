@@ -430,6 +430,7 @@ static void where(const char *name)
 #include "w_hidden.h"
 #include "w_alpha.h"
 #include "w_under.h"
+#include "w_dibdraw.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -632,6 +633,7 @@ second_half:
     probe_hidden();
     probe_alpha();
     probe_under();
+    probe_dibdraw();
     printf("%s\tok\n", first ? "END" : "END_rest");
     return 0;
 }
