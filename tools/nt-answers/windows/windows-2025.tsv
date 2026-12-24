@@ -2978,4 +2978,313 @@ NtQueryInformationProcess/quota_lengths	18:c0000004,a5 20:c0000004,a5 28:c000000
 NtQueryInformationProcess/win32_cycles	1 1
 NtQuerySystemInformation/win32_times	1
 NtQuerySystemInformation/win32_processors	1
+NtAllocateVirtualMemoryEx/plain	00000000 size=1000
+NtAllocateVirtualMemoryEx/pointer_count_zero	C000000D size=0
+NtAllocateVirtualMemoryEx/null_count_one	C000000D size=0
+NtAllocateVirtualMemoryEx/bad_pointer	C0000005 size=0
+NtAllocateVirtualMemoryEx/two_the_same	C000000D size=0
+NtAllocateVirtualMemoryEx/type_0	C000000D size=0
+NtAllocateVirtualMemoryEx/type_1_null	C0000005 size=0
+NtAllocateVirtualMemoryEx/type_2_numa_0	00000000 size=1000
+NtAllocateVirtualMemoryEx/type_3_partition_0	C000000D size=0
+NtAllocateVirtualMemoryEx/type_4_physical_0	C000000D size=0
+NtAllocateVirtualMemoryEx/type_5_flags_0	00000000 size=1000
+NtAllocateVirtualMemoryEx/type_6_machine_0	C000000D size=0
+NtAllocateVirtualMemoryEx/type_7	C000000D size=0
+NtAllocateVirtualMemoryEx/type_8	C000000D size=0
+NtAllocateVirtualMemoryEx/type_255	C000000D size=0
+NtAllocateVirtualMemoryEx/numa_77	C000000D size=0
+NtAllocateVirtualMemoryEx/numa_none	C000000D size=0
+NtAllocateVirtualMemoryEx/flags_ec_code	C000000D size=0
+NtAllocateVirtualMemoryEx/flags_1	C00000BB size=0
+NtAllocateVirtualMemoryEx/flags_4	C000000D size=0
+NtAllocateVirtualMemoryEx/reserved_bits	C000000D size=0
+NtAllocateVirtualMemoryEx/all_zero	00000000 size=1000 in_range=1 aligned=1
+NtAllocateVirtualMemoryEx/below_4g	00000000 size=3000 in_range=1 aligned=1
+NtAllocateVirtualMemoryEx/below_2g_top_down	00000000 size=3000 in_range=1 aligned=1
+NtAllocateVirtualMemoryEx/window	00000000 size=20000 in_range=1 aligned=1
+NtAllocateVirtualMemoryEx/window_exact	00000000 size=20000 in_range=1 aligned=1
+NtAllocateVirtualMemoryEx/window_too_small	C000000D base_untouched=1
+NtAllocateVirtualMemoryEx/window_only_low	00000000 size=20000 in_range=1 aligned=1
+NtAllocateVirtualMemoryEx/low_not_aligned	C000000D base_untouched=1
+NtAllocateVirtualMemoryEx/high_not_aligned	C000000D base_untouched=1
+NtAllocateVirtualMemoryEx/high_page_aligned	00000000 size=1000 in_range=1 aligned=1
+NtAllocateVirtualMemoryEx/high_64k_exclusive	C000000D base_untouched=1
+NtAllocateVirtualMemoryEx/low_above_high	C000000D base_untouched=1
+NtAllocateVirtualMemoryEx/high_beyond	C000000D base_untouched=1
+NtAllocateVirtualMemoryEx/high_last	00000000 size=1000 in_range=1 aligned=1
+NtAllocateVirtualMemoryEx/align_2m	00000000 size=3000 in_range=1 aligned=1
+NtAllocateVirtualMemoryEx/align_1g_reserve	00000000 size=3000 in_range=1 aligned=1
+NtAllocateVirtualMemoryEx/align_64k	00000000 size=3000 in_range=1 aligned=1
+NtAllocateVirtualMemoryEx/align_4k	C000000D base_untouched=1
+NtAllocateVirtualMemoryEx/align_192k	C000000D base_untouched=1
+NtAllocateVirtualMemoryEx/align_and_window	00000000 size=3000 in_range=1 aligned=1
+NtAllocateVirtualMemoryEx/commit_only	00000000 size=1000 in_range=1 aligned=1
+NtAllocateVirtualMemoryEx/base_and_range	C000000D base_untouched=1
+NtAllocateVirtualMemoryEx/base_and_zero_range	00000000 size=1000 in_range=1 aligned=1
+NtAllocateVirtualMemoryEx/zero_size	C000000D
+NtAllocateVirtualMemoryEx/bad_handle	C0000008
+NtAllocateVirtualMemoryEx/null_base	C0000005
+NtMapViewOfSectionEx/whole	00000000 size=40000
+NtMapViewOfSectionEx/part	00000000 size=2000
+NtMapViewOfSectionEx/null_offset	00000000 size=40000
+NtUnmapViewOfSectionEx/transient_boost	00000000
+NtMapViewOfSectionEx/bad_kind	C000000D
+NtMapViewOfSectionEx/bad_protect	C0000045
+NtMapViewOfSectionEx/window	00000000 in_range=1
+NtMapViewOfSectionEx/align_2m	C000000D aligned=0
+NtMapViewOfSectionEx/null_count_one	C000000D
+NtMapViewOfSectionEx/bad_section	C0000008
+NtUnmapViewOfSectionEx/not_a_view	C0000019
+NtUnmapViewOfSectionEx/bad_handle	C0000008
+NtUnmapViewOfSectionEx/preserve_plain_view	C0000018
+NtUnmapViewOfSectionEx/preserve_plain_view_after	state=1000 type=40000 protect=4 alloc=4 alloc_base=0 size=40000
+NtCreateSectionEx/plain	00000000
+NtCreateSectionEx/null_count_one	C000000D
+NtCreateSectionEx/type_0	C000000D
+NtCreateSectionEx/type_1_flags_0	C000000D
+NtCreateSectionEx/type_2_numa_0	00000000
+NtCreateSectionEx/type_3	C000000D
+NtCreateSectionEx/type_4	C000000D
+NtSetInformationVirtualMemory/prefetch	00000000
+NtSetInformationVirtualMemory/prefetch_two	00000000
+NtSetInformationVirtualMemory/prefetch_none	C00000F1
+NtSetInformationVirtualMemory/prefetch_null_entries	C0000005
+NtSetInformationVirtualMemory/prefetch_flags_1	00000000
+NtSetInformationVirtualMemory/prefetch_null_flags	C00000F3
+NtSetInformationVirtualMemory/prefetch_null_flags_4	C00000F3
+NtSetInformationVirtualMemory/prefetch_short	C00000F4
+NtSetInformationVirtualMemory/prefetch_long	C00000F4
+NtSetInformationVirtualMemory/prefetch_reserved	00000000
+NtSetInformationVirtualMemory/prefetch_zero_bytes	C00000F2
+NtSetInformationVirtualMemory/prefetch_low	00000000
+NtSetInformationVirtualMemory/prefetch_odd	00000000
+NtSetInformationVirtualMemory/prefetch_wrap	C00000F2
+NtSetInformationVirtualMemory/page_priority	00000000
+NtSetInformationVirtualMemory/page_priority_9	C00000F3
+NtSetInformationVirtualMemory/class_99	C00000F0
+NtSetInformationVirtualMemory/class_minus_1	C00000F0
+NtSetInformationVirtualMemory/bad_handle	C0000008
+NtLockVirtualMemory/page	00000000 moved=0 size=1000 changed=0
+NtLockVirtualMemory/again	40000019 moved=0 size=1000 changed=0
+NtLockVirtualMemory/odd	00000000 moved=-4080 size=2000 changed=1
+NtLockVirtualMemory/zero_size	C000000D moved=0 size=0 changed=0
+NtLockVirtualMemory/reserved	C0000005 moved=0 size=1000 changed=0
+NtLockVirtualMemory/into_reserved	C0000005 moved=0 size=2000 changed=0
+NtLockVirtualMemory/free	C0000005 moved=0 size=1000 changed=0
+NtLockVirtualMemory/kind_0	C000000D moved=0 size=1000 changed=0
+NtLockVirtualMemory/kind_4	C000000D moved=0 size=1000 changed=0
+NtLockVirtualMemory/noaccess	C0000005 moved=0 size=1000 changed=0
+NtLockVirtualMemory/guard	80000001 moved=0 size=1000 changed=0
+NtLockVirtualMemory/readonly	00000000 moved=0 size=1000 changed=0
+NtUnlockVirtualMemory/page	00000000 moved=0 size=1000 changed=0
+NtUnlockVirtualMemory/again	C000002A moved=0 size=1000 changed=0
+NtUnlockVirtualMemory/never	C000002A moved=0 size=1000 changed=0
+NtUnlockVirtualMemory/partly	C000002A moved=0 size=3000 changed=0
+NtUnlockVirtualMemory/odd	00000000 moved=-4080 size=2000 changed=1
+NtUnlockVirtualMemory/reserved	C000002A moved=0 size=1000 changed=0
+NtLockVirtualMemory/over_quota	C00000A1 moved=0 size=4000000 changed=0
+NtLockVirtualMemory/bad_handle	C0000008
+NtLockVirtualMemory/null_base	C0000005
+NtAllocateVirtualMemory/write_watch	state=1000 type=20000 protect=4 alloc=4 alloc_base=0 size=20000
+NtGetWriteWatch/fresh	00000000 n=0 g=1000 pages=
+NtGetWriteWatch/two	00000000 n=2 g=1000 pages= 3 1f
+NtGetWriteWatch/two_again	00000000 n=2 g=1000 pages= 3 1f
+NtGetWriteWatch/room_for_one	00000000 n=1 g=1000 pages= 3
+NtGetWriteWatch/room_for_one_reset	00000000 n=1 g=1000 pages= 3
+NtGetWriteWatch/after_partial_reset	00000000 n=1 g=1000 pages= 1f
+NtGetWriteWatch/reset	00000000 n=1 g=1000 pages= 1f
+NtGetWriteWatch/after_reset	00000000 n=0 g=1000 pages=
+NtGetWriteWatch/again	00000000 n=2 g=1000 pages= 3 4
+NtGetWriteWatch/odd_range	00000000 n=1 g=1000 pages= 3
+NtGetWriteWatch/odd_range_two	00000000 n=2 g=1000 pages= 3 4
+NtResetWriteWatch/one	00000000
+NtGetWriteWatch/after_reset_one	00000000 n=1 g=1000 pages= 4
+NtResetWriteWatch/all	00000000
+NtGetWriteWatch/after_reset_all	00000000 n=0 g=1000 pages=
+NtGetWriteWatch/after_protect	00000000 n=0 g=1000 pages=
+NtGetWriteWatch/after_protect_write	00000000 n=1 g=1000 pages= 6
+NtGetWriteWatch/by_system	00000000 n=1 g=1000 pages= 8
+NtGetWriteWatch/decommitted	00000000 n=0 g=1000 pages=
+NtGetWriteWatch/committed_again	00000000 n=0 g=1000 pages=
+NtGetWriteWatch/zero_size	C00000F2 n=20 g=a5 pages=
+NtGetWriteWatch/zero_room	C00000F3 n=0 g=a5 pages=
+NtGetWriteWatch/flags_2	C00000F0 n=20 g=a5 pages=
+NtGetWriteWatch/past_end	C00000EF n=20 g=a5 pages=
+NtGetWriteWatch/low	C00000EF n=20 g=a5 pages=
+NtGetWriteWatch/not_watched	C00000EF n=20 g=a5 pages=
+NtResetWriteWatch/not_watched	C00000EF
+NtResetWriteWatch/zero_size	C00000F1
+NtResetWriteWatch/past_end	C00000EF
+NtResetWriteWatch/bad_handle	C0000008
+NtGetWriteWatch/bad_handle	C0000008
+NtGetWriteWatch/null_list	C0000005
+NtGetWriteWatch/null_count	C0000005
+NtGetWriteWatch/null_granularity	C0000005
+NtAllocateVirtualMemory/write_watch_commit_only	C000000D
+NtGetWriteWatch/reserved_then_committed	00000000 n=1 g=1000 pages= 2
+NtQueryVirtualMemory/mapped_name	00000000 ret_is_need=1 device=1 tail=1 room_is_len_plus_2=1 after_header=1
+NtQueryVirtualMemory/mapped_name_inside	00000000 ret_is_need=1 device=1 tail=1 room_is_len_plus_2=1 after_header=1
+NtQueryVirtualMemory/mapped_name_short	80000005 ret_is_need=1 device=0 tail=0 room_is_len_plus_2=0 after_header=0
+NtQueryVirtualMemory/mapped_name_tiny	C0000004 ret_is_need=1 device=0 tail=0 room_is_len_plus_2=0 after_header=0
+NtQueryVirtualMemory/mapped_name_private	C0000141 ret_is_need=165 device=0 tail=0 room_is_len_plus_2=0 after_header=0
+NtQueryVirtualMemory/mapped_name_free	C0000141 ret_is_need=165 device=0 tail=0 room_is_len_plus_2=0 after_header=0
+NtQueryVirtualMemory/mapped_name_image	00000000 ret_is_need=1 device=1 tail=0 room_is_len_plus_2=1 after_header=1
+NtQueryVirtualMemory/mapped_name_pagefile	C0000098 ret_is_need=165 device=0 tail=0 room_is_len_plus_2=0 after_header=0
+NtQueryVirtualMemory/region_private	00000000 ret=20 base=0 protect=4 flags=20000 size=30000 commit=2000 next=0
+NtQueryVirtualMemory/region_private_28	00000000 ret=28 base=0 protect=4 flags=20000 size=30000 commit=2000 next=0
+NtQueryVirtualMemory/region_private_30	00000000 ret=30 base=0 protect=4 flags=20000 size=30000 commit=2000 next=0
+NtQueryVirtualMemory/region_18	00000000 ret=18 base=0 protect=4 flags=20000 size=30000 commit=0 next=0
+NtQueryVirtualMemory/region_10	C0000004 ret=a5 base=0 protect=0 flags=0 size=0 commit=0 next=0
+NtQueryVirtualMemory/region_view	00000000 ret=20 base=0 protect=4 flags=40000 size=3000 commit=0 next=0
+NtQueryVirtualMemory/region_free	C0000141 ret=a5 base=0 protect=0 flags=0 size=0 commit=0 next=0
+NtQueryVirtualMemory/region_image	00000000 base_same=1 protect=80 flags=1000000
+NtQueryVirtualMemory/region_placeholder	00000000 ret=20 base=0 protect=1 flags=20000 size=20000 commit=0 next=0
+NtQueryVirtualMemory/working_set_ex	00000000 ret=50 touched=1,2 untouched=0 reserved=0 view=1,4,shared=1 free=0
+NtQueryVirtualMemory/working_set_ex_short	C0000004 ret=a5
+NtQueryVirtualMemory/working_set_ex_18	00000000 ret=18
+NtQueryVirtualMemory/working_set_8	C0000004 ret=a5 count_nonzero=1
+NtQueryVirtualMemory/working_set_16	C0000004 ret=a5 count_above_100=1
+NtQueryVirtualMemory/image	00000000 ret=18 base_same=1 size_same=1
+NtQueryVirtualMemory/image_private	00000000 base=0 size=0 flags=0
+NtQueryVirtualMemory/image_view	00000000 base=0 size=0 flags=0
+NtAllocateVirtualMemoryEx/placeholder	00000000 state=2000 type=20000 protect=0 alloc=1 alloc_base=0 size=30000
+NtAllocateVirtualMemoryEx/placeholder_readwrite	C000000D
+NtAllocateVirtualMemoryEx/placeholder_commit	C000000D
+NtAllocateVirtualMemoryEx/placeholder_no_reserve	C000000D
+NtAllocateVirtualMemoryEx/placeholder_top_down	00000000 state=2000 type=20000 protect=0 alloc=1 alloc_base=0 size=30000
+NtAllocateVirtualMemory/placeholder_old_call	C000000D
+NtAllocateVirtualMemoryEx/placeholder_one_page	00000000 size=1000
+NtAllocateVirtualMemoryEx/commit_in_placeholder	C0000018 base=0 size=1000
+NtAllocateVirtualMemory/commit_in_placeholder	C0000018
+NtAllocateVirtualMemoryEx/replace_part	C0000018 base=0 size=10000
+NtFreeVirtualMemory/split_first	00000000 base=0 size=10000
+NtFreeVirtualMemory/split_first_left	state=2000 type=20000 protect=0 alloc=1 alloc_base=0 size=10000
+NtFreeVirtualMemory/split_first_right	state=2000 type=20000 protect=0 alloc=1 alloc_base=10000 size=30000
+NtFreeVirtualMemory/split_middle	00000000 base=0 size=10000
+NtFreeVirtualMemory/split_middle_right	state=2000 type=20000 protect=0 alloc=1 alloc_base=30000 size=10000
+NtFreeVirtualMemory/split_page	00000000 base=0 size=1000
+NtFreeVirtualMemory/split_page_left	state=2000 type=20000 protect=0 alloc=1 alloc_base=20000 size=1000
+NtFreeVirtualMemory/split_page_right	state=2000 type=20000 protect=0 alloc=1 alloc_base=21000 size=f000
+NtFreeVirtualMemory/split_whole	C0000018 base=0 size=10000
+NtFreeVirtualMemory/split_zero_size	C00000F1 base=0 size=0
+NtFreeVirtualMemory/split_across	C000001A base=0 size=20000
+NtFreeVirtualMemory/coalesce_two	00000000 base=0 size=20000
+NtFreeVirtualMemory/coalesce_two_after	state=2000 type=20000 protect=0 alloc=1 alloc_base=0 size=20000
+NtFreeVirtualMemory/coalesce_one	C0000018 base=0 size=20000
+NtFreeVirtualMemory/coalesce_partial	C0000018 base=0 size=28000
+NtFreeVirtualMemory/coalesce_zero_size	C00000F1 base=0 size=0
+NtFreeVirtualMemory/coalesce_and_preserve	C000000D base=0 size=40000
+NtFreeVirtualMemory/coalesce_all	00000000 base=0 size=40000
+NtFreeVirtualMemory/coalesce_all_after	state=2000 type=20000 protect=0 alloc=1 alloc_base=0 size=40000
+NtAllocateVirtualMemoryEx/replace_shorter	C0000018 base=0 size=8000
+NtAllocateVirtualMemoryEx/replace_longer	C0000018 base=0 size=20000
+NtAllocateVirtualMemoryEx/replace_no_reserve	C000000D base=0 size=10000
+NtAllocateVirtualMemoryEx/reserve_over_placeholder	C0000018 base=0 size=10000
+NtAllocateVirtualMemoryEx/replace	00000000 base=0 size=10000
+NtAllocateVirtualMemoryEx/replace_after	state=1000 type=20000 protect=4 alloc=4 alloc_base=0 size=10000
+NtAllocateVirtualMemoryEx/replace_not_placeholder	C0000018 base=0 size=10000
+NtFreeVirtualMemory/coalesce_private	C0000018 base=0 size=10000
+NtFreeVirtualMemory/preserve_part	00000000 base=0 size=8000
+NtFreeVirtualMemory/preserve_part_left	state=2000 type=20000 protect=0 alloc=1 alloc_base=0 size=8000
+NtFreeVirtualMemory/preserve_part_right	state=1000 type=20000 protect=4 alloc=4 alloc_base=8000 size=8000
+NtFreeVirtualMemory/preserve	00000000 base=0 size=8000
+NtFreeVirtualMemory/preserve_after	state=2000 type=20000 protect=0 alloc=1 alloc_base=8000 size=8000
+NtFreeVirtualMemory/coalesce_after_preserve	00000000 base=0 size=10000
+NtAllocateVirtualMemoryEx/replace_reserve_only	00000000 base=0 size=10000 state=2000 type=20000 protect=0 alloc=4 alloc_base=0 size=10000
+NtFreeVirtualMemory/release_replaced	00000000 base=0 size=10000 after=free
+NtMapViewOfSectionEx/replace_shorter	C0000018 base=0 size=8000
+NtMapViewOfSectionEx/over_placeholder	C0000018 base=0 size=10000
+NtMapViewOfSectionEx/replace_offset_page	00000000 base=0 size=10000
+NtMapViewOfSectionEx/replace	00000000 base=0 size=10000 state=1000 type=40000 protect=4 alloc=4 alloc_base=0 size=10000
+NtFreeVirtualMemory/preserve_view	C000001B base=0 size=10000
+NtUnmapViewOfSectionEx/flag_4	C00000F1
+NtUnmapViewOfSectionEx/preserve	00000000 after=state=2000 type=20000 protect=0 alloc=1 alloc_base=0 size=10000
+NtMapViewOfSectionEx/ring	00000000 base=0 size=10000 | 00000000 base=0 size=10000 same=1
+NtUnmapViewOfSectionEx/plain	00000000 after=free
+NtUnmapViewOfSection/replaced_view	00000000 after=free
+NtFreeVirtualMemory/release_placeholder	00000000 base=0 size=10000 after=free
+NtFreeVirtualMemory/release_placeholder_part	00000000 base=0 size=10000 after=free right=state=2000 type=20000 protect=0 alloc=1 alloc_base=30000 size=10000
+NtFreeVirtualMemory/decommit_placeholder	C00000A0 base=0 size=0
+NtProtectVirtualMemory/placeholder	C000002D
+NtFreeVirtualMemory/preserve_plain	C0000018 base=0 size=10000
+NtFreeVirtualMemory/preserve_plain_after	state=2000 type=20000 protect=0 alloc=4 alloc_base=0 size=20000 | state=2000 type=20000 protect=0 alloc=4 alloc_base=0 size=10000
+NtGetWriteWatch/read_file	ok=1 got=1800 count=2 first=2 data=7,7
+NtGetWriteWatch/read_pipe_after_reset	wait=0 ok=1 error=0 got=1800 count=2 first=5 data=9,9
+NtAllocateVirtualMemoryEx/high_odd	C000000D
+NtAllocateVirtualMemoryEx/high_page_exact	00000000 at=0
+NtAllocateVirtualMemoryEx/high_page_small	C000000D
+NtAllocateVirtualMemoryEx/aligned_past_end	C000000D
+NtAllocateVirtualMemoryEx/aligned_too_long	C000000D
+NtAllocateVirtualMemoryEx/full_exact	C0000018
+NtAllocateVirtualMemoryEx/full_exact_small	C0000017
+NtAllocateVirtualMemoryEx/full_wide	C0000017
+NtAllocateVirtualMemoryEx/full_wide_top_down	C0000017
+NtAllocateVirtualMemoryEx/full_all	C0000018
+NtAllocateVirtualMemoryEx/full_aligned	C0000017
+NtAllocateVirtualMemoryEx/half_no_room	C0000017
+NtAllocateVirtualMemoryEx/half_room	00000000 at=40000
+NtAllocateVirtualMemoryEx/half_room_aligned	00000000 at=40000
+NtAllocateVirtualMemoryEx/half_top_down	00000000 at=50000
+NtAllocateVirtualMemoryEx/low_first_64k	C0000017
+NtAllocateVirtualMemoryEx/low_one_slot	C0000018
+NtAllocateVirtualMemoryEx/low_two_slots	C0000018
+NtAllocateVirtualMemoryEx/low_too_big	C000000D
+NtAllocateVirtualMemoryEx/swap_top_down	C000000D state=2000 type=20000 protect=0 alloc=1 alloc_base=0 size=20000
+NtAllocateVirtualMemoryEx/swap_watch	00000000 watched=1
+NtAllocateVirtualMemoryEx/swap_watch_reserve	00000000 state=2000 type=20000 protect=0 alloc=4 alloc_base=0 size=20000
+NtAllocateVirtualMemoryEx/swap_large	C000000D state=2000 type=20000 protect=0 alloc=1 alloc_base=0 size=20000
+NtAllocateVirtualMemoryEx/swap_and_hold	C000000D state=2000 type=20000 protect=0 alloc=1 alloc_base=0 size=20000
+NtAllocateVirtualMemoryEx/swap_writecopy	C0000045 state=2000 type=20000 protect=0 alloc=1 alloc_base=0 size=20000
+NtAllocateVirtualMemoryEx/hold_watch	C000000D
+NtAllocateVirtualMemoryEx/hold_large	C000000D
+NtAllocateVirtualMemoryEx/hold_physical	C000000D
+NtAllocateVirtualMemoryEx/swap_odd_base	C000000D base=0 size=1f800
+NtAllocateVirtualMemoryEx/swap_odd_size	C000000D base=0 size=1f800
+NtMapViewOfSectionEx/numa_0	ok size=40000
+NtMapViewOfSectionEx/numa_77	C000000D
+NtMapViewOfSectionEx/type_3	C000000D
+NtMapViewOfSectionEx/type_4	C000000D
+NtMapViewOfSectionEx/flags_0	ok size=40000
+NtMapViewOfSectionEx/flags_1	C000000D
+NtMapViewOfSectionEx/flags_40	C000000D
+NtMapViewOfSectionEx/machine_0	ok size=40000
+NtMapViewOfSectionEx/machine_x64	C000000D
+NtMapViewOfSectionEx/kind_reserve	C000000D
+NtMapViewOfSectionEx/kind_large	C000000D
+NtMapViewOfSectionEx/kind_commit	C000000D
+NtMapViewOfSectionEx/kind_top_down	ok size=40000
+NtMapViewOfSectionEx/unknown_protect	C0000045
+NtMapViewOfSectionEx/two_protects	C0000045
+NtMapViewOfSectionEx/no_protect	C0000045
+NtMapViewOfSectionEx/two_and_unknown	C0000045
+NtMapViewOfSectionEx/reserved_section	ok size=40000
+NtMapViewOfSectionEx/reserved_section_reserve	C000000D
+NtMapViewOfSectionEx/image_machine_0	ok
+NtMapViewOfSectionEx/image_machine_x64	ok
+NtMapViewOfSectionEx/image_machine_x86	C00000BB
+NtMapViewOfSectionEx/image_machine_arm64	C00000BB
+NtMapViewOfSectionEx/full_exact	C0000017
+NtMapViewOfSectionEx/full_wide	C0000017
+NtMapViewOfSectionEx/window_too_small	C0000017
+NtMapViewOfSectionEx/low	C0000017
+NtMapViewOfSectionEx/align_64k	C000000D
+NtMapViewOfSectionEx/base_and_range	C000000D
+NtMapViewOfSectionEx/base_and_zero_range	ok size=40000
+NtMapViewOfSectionEx/replace_top_down	C000000D base=0 size=20000
+NtMapViewOfSectionEx/replace_odd_base	C0000220 base=0 size=1f800
+NtMapViewOfSectionEx/replace_range	C000000D
+NtMapViewOfSectionEx/replace_odd_size	00000000 base=0 size=20000
+NtMapViewOfSection/unknown_protect	C0000045
+NtMapViewOfSection/two_protects	C0000045
+NtMapViewOfSection/two_and_unknown	C0000045
+NtUnmapViewOfSectionEx/flag_4_bad_handle	C00000F1
+NtGetWriteWatch/commit_over	00000000 n=3 g=1000 pages= 1 2 3
+NtGetWriteWatch/protect_and_back	00000000 n=3 g=1000 pages= 1 2 3
+NtGetWriteWatch/mem_reset	00000000 n=2 g=1000 pages= 1 2
+NtGetWriteWatch/mem_reset_then_write	00000000 n=3 g=1000 pages= 1 2 3
+NtGetWriteWatch/peek_pipe	ok=1 got=1800 all=1800 data=9,9
+NtGetWriteWatch/peek_pipe_pages	00000000 n=2 g=1000 pages= 8 9
+NtGetWriteWatch/recv_after_reset	got=1800 data=9,9
+NtGetWriteWatch/recv_after_reset_count	0
 END	ok

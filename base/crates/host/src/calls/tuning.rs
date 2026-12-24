@@ -747,7 +747,7 @@ fn process_cookie() -> u32 {
 
 /// `X:\…` 写成设备路径（文档「QueryDosDevice」「GetProcessImageFileName」：盘符指着 `\Device\HarddiskVolume几`）。
 /// 几用盘符在字母表里第几个，C 是 3；不是盘符开头的照原样
-fn device_path(path: &[u16]) -> Vec<u16> {
+pub(super) fn device_path(path: &[u16]) -> Vec<u16> {
     match path {
         [letter, colon, rest @ ..] if *colon == u16::from(b':') => {
             let letter = (*letter as u8).to_ascii_uppercase();

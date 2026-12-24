@@ -1196,8 +1196,12 @@ fn ask_with(call: &str, run: impl Fn(&CStr) -> c_int) {
                 || SYNC_IN_THE_WHOLE_PROBE.iter().any(|start| question.starts_with(start))
         });
     }
+    let more = more_memory_questions();
     let skip = |question: &str| {
         ONLY_IN_THE_WHOLE_PROBE.contains(&question)
+            // 内存后来补的两组（q_vmx.h、q_vmx2.h）：要 kernel32、要开线程，只在整卷里问
+            || more.contains(&format!("\"{question}\""))
+            || MORE_MEMORY_BUILT_NAMES.iter().any(|start| question.starts_with(start))
             // 在名字空间那组里问（q_names.h）
             || question.starts_with(NAMED_SECTIONS)
             // 启动时系统备好的内存，要在主线程上问，只在整卷里有：PEB、TEB、启动参数由 tests/blocks.rs 对照（ADR 0140），栈还没做
@@ -1211,6 +1215,12 @@ fn ask_with(call: &str, run: impl Fn(&CStr) -> c_int) {
     };
     answers::check_calls(&MEMORY_CALLS, &got, skip);
 }
+
+/// 内存后来补的两组题的源文件，题名原样写在里面；拼出来的那几道的开头在 [`MORE_MEMORY_BUILT_NAMES`]
+fn more_memory_questions() -> String {
+    ["q_vmx.h", "q_vmx2.h"].map(|file| std::fs::read_to_string(answers::questions_dir().join(file)).unwrap()).concat()
+}
+const MORE_MEMORY_BUILT_NAMES: [&str; 2] = ["NtQueryVirtualMemory/mapped_name", "NtQueryVirtualMemory/region_"];
 
 /// 名字空间的两种调用一起答（q_names.h）：会话的目录（NtOpenDirectoryObject/session）在 NtOpenSection 那组里问
 const NAMES: &str = "NtOpenDirectoryObject";

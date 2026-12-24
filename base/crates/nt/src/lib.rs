@@ -287,6 +287,16 @@ impl Status {
     pub const IO_DEVICE_ERROR: Status = Status(0xC000_0185);
     /// 第 3 个参数不对（[MS-ERREF] 2.3.1）：`NtCreateThreadEx` 的 zero_bits 在 22～31 之间（照 Wine 的 unix 侧）
     pub const INVALID_PARAMETER_3: Status = Status(0xC000_00F1);
+    pub const INVALID_PARAMETER_2: Status = Status(0xC000_00F0);
+    pub const INVALID_PARAMETER_5: Status = Status(0xC000_00F3);
+    /// 要解锁的页没锁着（[MS-ERREF] 2.3.1 STATUS_NOT_LOCKED）
+    pub const NOT_LOCKED: Status = Status(0xC000_002A);
+    /// 锁得太多（[MS-ERREF] 2.3.1 STATUS_WORKING_SET_QUOTA）
+    pub const WORKING_SET_QUOTA: Status = Status(0xC000_00A1);
+    /// 这个地址上没有要问的东西（[MS-ERREF] 2.3.1 STATUS_INVALID_ADDRESS）
+    pub const INVALID_ADDRESS: Status = Status(0xC000_0141);
+    /// 共享内存后面没有文件（[MS-ERREF] 2.3.1 STATUS_FILE_INVALID）
+    pub const FILE_INVALID: Status = Status(0xC000_0098);
     /// 参数各自都对、放在一起不行（[MS-ERREF] 2.3.1 STATUS_INVALID_PARAMETER_MIX）。全都要的等，表里同一个东西两次（NtWaitForMultipleObjects/same_object_all）
     pub const INVALID_PARAMETER_MIX: Status = Status(0xC000_0030);
     pub const PROCESS_IS_TERMINATING: Status = Status(0xC000_010A);

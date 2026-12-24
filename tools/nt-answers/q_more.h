@@ -5,11 +5,15 @@
 #include "q_calls.h"
 #include "q_infoset.h"
 #include "q_infoset2.h"
+#include "q_vmx.h"
+#include "q_vmx2.h"
 
 static const struct { const WCHAR *name; void (*run)(void); } more_parts[] = {
     { L"Calls", q_calls },
     { L"Infoset", q_infoset },
     { L"Infoset2", q_infoset2 },
+    { L"Vmx", q_vmx },
+    { L"Vmx2", q_vmx2 },
 };
 static int more_part(const WCHAR *name)
 {

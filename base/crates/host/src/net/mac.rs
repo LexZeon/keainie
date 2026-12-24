@@ -2,6 +2,7 @@
 //! Mac 的套接字调用（`man 2 socket` 那一族，都是公开接口），错误换成状态码。套接字一律不阻塞，做不了答 `None`。
 
 use super::Segment;
+use crate::memory::ProgramMemory;
 use base_nt::socket::{status, Address, Buffer, Create, Opt, AF_INET6, MSG_OOB, MSG_PEEK, SOCK_DGRAM, SOCK_STREAM};
 use base_nt::Status;
 use std::io;
@@ -275,9 +276,30 @@ fn pieces(buffers: &[Buffer], mut skip: u64) -> Vec<libc::iovec> {
     out
 }
 
-/// 收一次，放进程序给的几块里（提出请求时查过能写）
+/// 收一次，放进程序给的几块里（提出请求时查过能写）。有写监视时先收进底座自己的一块再写过去：
+/// 查过以后程序可能又重置了监视，Mac 往那些页写会答 EFAULT（NtGetWriteWatch/recv_after_reset，见 [`base_nt::space::watching`]）
 pub fn receive(fd: RawFd, buffers: &[Buffer], skip: u64, flags: u32) -> Result<Option<Received>, Status> {
-    let mut iov = pieces(buffers, skip);
+    /// 自己那一块最大多大。流收得少一点没关系，数据报比它小得多
+    const MOST: u64 = 16 << 20;
+    if !base_nt::space::watching() {
+        return receive_into(fd, pieces(buffers, skip), flags);
+    }
+    let room = buffers.iter().map(|b| u64::from(b.length)).sum::<u64>().saturating_sub(skip).min(MOST);
+    let mut own = vec![0u8; room as usize];
+    let whole = Buffer { at: own.as_mut_ptr() as u64, length: room as u32 };
+    let Some(got) = receive_into(fd, pieces(&[whole], 0), flags)? else { return Ok(None) };
+    let mut left = &own[..own.len().min(got.bytes as usize)];
+    for piece in pieces(buffers, skip) {
+        let (now, rest) = left.split_at(left.len().min(piece.iov_len));
+        if !now.is_empty() && !ProgramMemory::new().write(piece.iov_base as u64, now) {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        left = rest;
+    }
+    Ok(Some(got))
+}
+
+fn receive_into(fd: RawFd, mut iov: Vec<libc::iovec>, flags: u32) -> Result<Option<Received>, Status> {
     let mut from = [0u8; 128];
     let mut control = [0u64; 32];
     loop {
@@ -289,7 +311,7 @@ pub fn receive(fd: RawFd, buffers: &[Buffer], skip: u64, flags: u32) -> Result<O
         message.msg_iovlen = iov.len() as libc::c_int;
         message.msg_control = control.as_mut_ptr().cast();
         message.msg_controllen = std::mem::size_of_val(&control) as libc::socklen_t;
-        // 安全：message 指着的都是自己的、长度对；数据块是程序的，写不了 Mac 答 EFAULT，不会崩
+        // 安全：message 指着的都是自己的、长度对；数据块是程序的或者自己的，写不了 Mac 答 EFAULT，不会崩
         let got = unsafe { libc::recvmsg(fd, &mut message, mac_flags(flags)) };
         if got >= 0 {
             let used = (message.msg_controllen as usize).min(std::mem::size_of_val(&control));

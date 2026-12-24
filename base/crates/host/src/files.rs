@@ -1513,6 +1513,9 @@ impl MacFile {
     ///
     /// 普通文件一次读不满只会是到了末尾，再读一次确认；管道和控制台有多少给多少，读到一点就返回。
     fn read_some(&self, into: u64, len: u32, once: impl Fn(*mut c_void, usize, u64) -> isize) -> Result<u32, Status> {
+        if base_nt::space::watching() {
+            return self.read_through(into, len, once);
+        }
         let mut done = 0;
         while done < len {
             let part = (len - done).min(MOST_AT_ONCE as u32);
@@ -1523,6 +1526,38 @@ impl MacFile {
                     continue;
                 }
                 return Err(status_of(&error));
+            }
+            done += got as u32;
+            if got == 0 || !self.regular {
+                break;
+            }
+        }
+        Ok(done)
+    }
+
+    /// 同上，先读进底座自己的一块再写过去（为什么见 [`base_nt::space::watching`]）。管道一次要按程序给的大小读
+    fn read_through(
+        &self,
+        into: u64,
+        len: u32,
+        once: impl Fn(*mut c_void, usize, u64) -> isize,
+    ) -> Result<u32, Status> {
+        const PIECE: usize = 0x10_0000;
+        let most = if self.regular { PIECE } else { MOST_AT_ONCE };
+        let mut own = vec![0u8; (len as usize).min(most)];
+        let mut done = 0;
+        while done < len {
+            let part = ((len - done) as usize).min(own.len());
+            let got = once(own.as_mut_ptr().cast(), part, done.into());
+            if got < 0 {
+                let error = io::Error::last_os_error();
+                if error.raw_os_error() == Some(libc::EINTR) {
+                    continue;
+                }
+                return Err(status_of(&error));
+            }
+            if !crate::memory::ProgramMemory::new().write(into + u64::from(done), &own[..got as usize]) {
+                return Err(Status::INVALID_USER_BUFFER);
             }
             done += got as u32;
             if got == 0 || !self.regular {
@@ -1675,12 +1710,13 @@ impl Storage for MacFile {
         unsafe { libc::poll(&mut poll, 1, 0) };
         let other_end_closed = poll.revents & libc::POLLHUP != 0;
         let want = len.min(available);
+        // 有写监视时先放进自己的一块（为什么见 [`base_nt::space::watching`]）
+        let mut own = vec![0u8; if base_nt::space::watching() { want as usize } else { 0 }];
+        let to = if own.is_empty() { into as *mut c_void } else { own.as_mut_ptr().cast() };
         let copied = match want {
             0 => 0,
             want => loop {
-                let got = unsafe {
-                    libc::recv(self.raw(), into as *mut c_void, want as usize, libc::MSG_PEEK | libc::MSG_DONTWAIT)
-                };
+                let got = unsafe { libc::recv(self.raw(), to, want as usize, libc::MSG_PEEK | libc::MSG_DONTWAIT) };
                 if got >= 0 {
                     break got as u32;
                 }
@@ -1692,6 +1728,10 @@ impl Storage for MacFile {
                 }
             },
         };
+        let own = &own[..own.len().min(copied as usize)];
+        if !own.is_empty() && !crate::memory::ProgramMemory::new().write(into, own) {
+            return Err(Status::INVALID_USER_BUFFER);
+        }
         Ok(Peeked { available, copied, other_end_closed })
     }
 

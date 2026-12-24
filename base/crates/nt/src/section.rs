@@ -243,6 +243,10 @@ impl<S> Section<S> {
     pub fn mappable(&self) -> u64 {
         self.size.next_multiple_of(PAGE)
     }
+    /// 内容在程序给的文件里（不是没有文件的共享内存，也不是映像）
+    pub fn is_file(&self) -> bool {
+        matches!(self.content, Content::Plain(_)) && self.attributes & SEC_FILE != 0
+    }
     pub fn is_reserved(&self) -> bool {
         self.committed.is_some()
     }

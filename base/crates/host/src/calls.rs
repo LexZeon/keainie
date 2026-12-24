@@ -183,6 +183,7 @@ mod more;
 mod paint;
 mod params;
 mod timer;
+mod vmem;
 
 /// 启动参数（RTL_USER_PROCESS_PARAMETERS）里几样东西的位置，和 [`base_nt::start`] 摆的一样
 mod parameters {
@@ -1351,7 +1352,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         match a.get(2) as u32 {
             MEMORY_BASIC_INFORMATION => {}
             MEMORY_WINE_UNIX_FUNCS => return self.unix_functions(a),
-            1..=0xff => return Status::NOT_IMPLEMENTED,
+            1..=0xff => return self.query_memory_more(a),
             _ => return Status::INVALID_INFO_CLASS,
         }
         let answer = || {
@@ -2020,7 +2021,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 _ => return Err(Status::INVALID_PARAMETER),
             };
             process::check_is_this(&self.handles, a.handle(1), PROCESS_VM_OPERATION)?;
-            space::check_protect(protect)?;
+            space::check_view_protect(protect)?;
             let section = section::find(&self.handles, a.handle(0), Rights::handle_access(protect))?;
             let [zero_bits, commit_size] = [a.get(3), a.get(4)];
             let call = MapView { base, zero_bits, commit_size, offset, size, top_down, protect };

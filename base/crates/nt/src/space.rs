@@ -15,6 +15,9 @@ use std::ops::{Bound, Range};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
+mod extra;
+pub use extra::{watching, Origin, Whole};
+
 pub const PAGE: u64 = 0x1000;
 /// 新的一块总是从 64 KB 的整数倍开始（文档「VirtualAlloc」的 allocation granularity）
 pub const GRANULARITY: u64 = 0x1_0000;
@@ -207,6 +210,8 @@ struct Region<S> {
     held: Held,
     /// 不是映射来的就没有
     view: Option<View<S>>,
+    /// 申请时要了写监视（MEM_WRITE_WATCH）的：哪几页写过（[`extra`]）
+    written: Option<BTreeSet<u64>>,
     /// 从这个地址到下一个键（或者 `end`）的页都是这种保护。相邻的两段不会一样，第一段从这一块的开头开始
     runs: BTreeMap<u64, u32>,
 }
@@ -220,7 +225,7 @@ impl<S> Region<S> {
             Some(_) => Kind::Mapped,
         };
         let runs = BTreeMap::from([(range.start, RESERVED)]);
-        Region { end: range.end, protect, kind, fixed: false, held: Held::No, view, runs }
+        Region { end: range.end, protect, kind, fixed: false, held: Held::No, view, written: None, runs }
     }
     /// 一段占位
     fn placeholder(range: &Range<u64>) -> Region<S> {
@@ -279,8 +284,8 @@ impl<S> Region<S> {
         let first = self.protect_at(at);
         let mut runs = self.runs.split_off(&at);
         runs.insert(at, first);
-        let Region { end, protect, kind, fixed, held, .. } = *self;
-        let right = Region { end, protect, kind, fixed, held, view: None, runs };
+        let written = self.written.as_mut().map(|written| written.split_off(&at));
+        let right = Region { view: None, written, runs, ..*self };
         self.end = at;
         right
     }
@@ -292,6 +297,19 @@ enum Become {
     Gone,
     Reserved,
     Committed(u32),
+    /// 提交成这种保护，但是先不许写：监视着、还没写过的（[`extra`]）
+    Armed(u32),
+}
+
+impl Become {
+    /// 提交了的，Mac 那边许做什么
+    fn access(self) -> Option<Access> {
+        match self {
+            Become::Gone | Become::Reserved => None,
+            Become::Committed(protect) => Some(Access::of(protect)),
+            Become::Armed(protect) => Some(Access { write: false, ..Access::of(protect) }),
+        }
+    }
 }
 
 type Regions<S> = BTreeMap<u64, Region<S>>;
@@ -324,6 +342,8 @@ pub struct Space<P: Pages> {
     low_first: AtomicBool,
     /// 不给地址时最高到哪里（[`Space::follow_exe`]）
     ceiling: AtomicU64,
+    /// 程序锁住的页（`NtLockVirtualMemory`，[`extra`]）
+    locked: extra::Locked,
 }
 
 /// 占着的一段，给哪个映像的。
@@ -384,7 +404,7 @@ pub struct MapViewMore {
 pub struct Place {
     /// 最低从哪起，64 KB 的整数倍
     pub lowest: u64,
-    /// 最高到哪（含），0 是不限；加 1 要是 64 KB 的整数倍
+    /// 最高到哪（含），0 是不限；加 1 要是一页的整数倍
     pub highest: u64,
     /// 对齐到多少，0 是 64 KB；要是 2 的幂，不小于 64 KB
     pub align: u64,
@@ -399,6 +419,7 @@ impl<P: Pages> Space<P> {
             spare: Mutex::default(),
             low_first: AtomicBool::new(false),
             ceiling: AtomicU64::new(HIGHEST),
+            locked: extra::Locked::default(),
         }
     }
 
@@ -425,8 +446,7 @@ impl<P: Pages> Space<P> {
     /// **不记的话，程序把它释放掉，后面的系统调用就会直接进到苹果的内核**（见 [`crate::numbers::SYSTEM_CALL_FLAG`]）。
     pub fn adopt(&self, range: Range<u64>, protect: u32) {
         let runs = BTreeMap::from([(range.start, protect)]);
-        let region =
-            Region { end: range.end, protect, kind: Kind::Private, fixed: true, held: Held::No, view: None, runs };
+        let region = Region { fixed: true, runs, ..Region::new(&range, protect, None) };
         self.lock().insert(range.start, region);
     }
 
@@ -466,7 +486,8 @@ impl<P: Pages> Space<P> {
         let protect = without_targets(protect)?;
         check_allocate(plain, protect)?;
         let bounds = place.bounds()?;
-        if base != 0 && place != Place::default() {
+        let asked = place != Place::default();
+        if asked && (base != 0 || !bounds.holds(size)) {
             return Err(Status::INVALID_PARAMETER);
         }
         if kind & MEM_REPLACE_PLACEHOLDER != 0 {
@@ -477,23 +498,34 @@ impl<P: Pages> Space<P> {
             if plain & !MEM_TOP_DOWN != MEM_RESERVE || protect != PAGE_NOACCESS {
                 return Err(Status::INVALID_PARAMETER);
             }
-            let range = self.allocate_at(base, size, plain, protect, bounds)?;
+        }
+        let range = self.allocate_at(base, size, plain, protect, bounds).map_err(|status| match status {
+            // 要求合规矩、只是占满了（或者只剩谁也占不了的头 64 KB）：没地方；正好只有一处的，和指定了地址一样答
+            // （`NtAllocateVirtualMemoryEx/full_wide`，`/full_exact`、`/low_one_slot`）
+            Status::INVALID_PARAMETER | Status::NO_MEMORY if asked => bounds.full(size),
+            status => status,
+        })?;
+        if kind & MEM_RESERVE_PLACEHOLDER != 0 {
             if let Some(region) = self.lock().get_mut(&range.start) {
                 region.held = Held::Empty;
             }
-            return Ok(range);
         }
-        self.allocate_at(base, size, plain, protect, bounds)
+        Ok(range)
     }
 
     /// 把正好 `base` 起 `size` 这么大的一段占位换成真的内存（文档「VirtualAlloc2」的 MEM_REPLACE_PLACEHOLDER）。
     fn fill_placeholder(&self, base: u64, size: u64, kind: u32, protect: u32) -> Result<Range<u64>, Status> {
-        if kind & MEM_RESERVE == 0 || kind & MEM_RESERVE_PLACEHOLDER != 0 {
+        // 只能再带提交、写监视（`NtAllocateVirtualMemoryEx/swap_*`）
+        if kind & MEM_RESERVE == 0 || kind & (MEM_RESERVE_PLACEHOLDER | MEM_TOP_DOWN | MEM_LARGE_PAGES) != 0 {
             return Err(Status::INVALID_PARAMETER);
         }
+        if kind & MEM_PHYSICAL != 0 {
+            return Err(Status::NOT_IMPLEMENTED);
+        }
+        let written = self.begin_watch(kind)?;
         let mut regions = self.lock();
         let range = placeholder_at(&regions, base, size)?;
-        regions.insert(base, Region { held: Held::Filled, ..Region::new(&range, protect, None) });
+        regions.insert(base, Region { held: Held::Filled, written, ..Region::new(&range, protect, None) });
         if kind & MEM_COMMIT != 0 {
             if let Err(status) = self.commit(&mut regions, base, range.clone(), protect) {
                 self.change(&regions, &range, Become::Reserved);
@@ -511,13 +543,16 @@ impl<P: Pages> Space<P> {
         if size == 0 || base > last || size > last - base {
             return Err(Status::INVALID_PARAMETER);
         }
-        if kind & (MEM_WRITE_WATCH | MEM_PHYSICAL | MEM_LARGE_PAGES) != 0 {
+        if kind & (MEM_PHYSICAL | MEM_LARGE_PAGES) != 0 {
             return Err(Status::NOT_IMPLEMENTED);
         }
+        let written = self.begin_watch(kind)?;
 
         let mut regions = self.lock();
         if is_reset(kind) {
-            return reset(&regions, base..base + size, kind);
+            let range = reset(&regions, base..base + size, kind)?;
+            self.reset_watched(&mut regions, &range);
+            return Ok(range);
         }
         // 不给地址时，只写提交也会先占地方（/commit_only）
         if base != 0 && kind & MEM_RESERVE == 0 {
@@ -534,7 +569,7 @@ impl<P: Pages> Space<P> {
         } else {
             self.take(&regions, down(base, GRANULARITY)..up(base + size, PAGE))?
         };
-        regions.insert(range.start, Region::new(&range, protect, None));
+        regions.insert(range.start, Region { written, ..Region::new(&range, protect, None) });
         if kind & MEM_COMMIT != 0 {
             if let Err(status) = self.commit(&mut regions, range.start, range.clone(), protect) {
                 self.change(&regions, &range, Become::Gone);
@@ -608,7 +643,12 @@ impl<P: Pages> Space<P> {
         range: &Range<u64>,
         protect: u32,
     ) -> Result<(), Status> {
-        if !self.change(regions, range, Become::Committed(protect)) {
+        // 没要过写监视的进程（几乎都是）只多看这一个数
+        let done = match watching() {
+            false => self.change(regions, range, Become::Committed(protect)),
+            true => self.commit_watched(regions, start, range, protect),
+        };
+        if !done {
             return Err(Status::NO_MEMORY);
         }
         if let Some(region) = regions.get_mut(&start) {
@@ -658,9 +698,10 @@ impl<P: Pages> Space<P> {
         if base % unit != 0 || offset % unit != 0 {
             return Err(Status::MAPPED_ALIGNMENT);
         }
-        // 给了地址就不能再有要求；视图不能要求对齐（占位题 map_req_align）
+        // 给了地址就不能再有要求；视图不能要求对齐，写 64 KB 也不行（占位题 map_req_align，`NtMapViewOfSectionEx/align_64k`）
         let bounds = more.place.bounds()?;
-        if more.place.align > GRANULARITY || (base != 0 && more.place != Place::default()) {
+        let asked = more.place != Place::default();
+        if more.place.align != 0 || (base != 0 && asked) {
             return Err(Status::INVALID_PARAMETER);
         }
         if more.replace {
@@ -716,7 +757,16 @@ impl<P: Pages> Space<P> {
                     } else {
                         self.low_for(&regions, section.image(), size, highest, call.top_down)
                     };
-                    let start = low.and_then(|low| map(low).ok_or(Status::NO_MEMORY));
+                    // 要求的范围里放不下，不管是占满了还是太小，都是没地方（`NtMapViewOfSectionEx/full_*`、`/window_too_small`）
+                    let low = low.map_err(|status| if asked { Status::NO_MEMORY } else { status });
+                    let start = low.and_then(|low| {
+                        let start = match low {
+                            // 挑好的已经占着了（[`Space::find_low`]），直接盖上去
+                            Some(at) => self.pages.map_over(at, mac_size, section.source(), offset),
+                            None => map(None),
+                        };
+                        start.ok_or(Status::NO_MEMORY)
+                    });
                     self.let_go(&mut regions, held);
                     start?
                 }
@@ -745,6 +795,8 @@ impl<P: Pages> Space<P> {
         P::Source: Source,
     {
         let MapView { base, offset, size, protect, .. } = *call;
+        // 大小往上取到整页再和占位比（`NtMapViewOfSectionEx/replace_odd_size`；换成真的内存不取，`NtAllocateVirtualMemoryEx/swap_odd_size`）
+        let size = size.checked_next_multiple_of(PAGE).ok_or(Status::INVALID_PARAMETER)?;
         if section.image().is_some() {
             return Err(Status::INVALID_PARAMETER);
         }
@@ -752,6 +804,10 @@ impl<P: Pages> Space<P> {
         let range = placeholder_at(&regions, base, size)?;
         if section.mappable().checked_sub(offset).is_none_or(|rest| up(rest, PAGE) < size) {
             return Err(Status::INVALID_VIEW_SIZE);
+        }
+        // Mac 的一页更大（arm64 的进程）、末尾不满一页的，盖上去会连旁边的一起盖掉
+        if !size.is_multiple_of(self.pages.page_size()) {
+            return Err(Status::NOT_IMPLEMENTED);
         }
         // 那一段本来就占着，直接盖上去；盖不上时 [`Pages::map_over`] 已经把它还给 Mac 了，向 Mac 再要回来
         if self.pages.map_over(base, size, section.source(), offset).is_none() {
@@ -996,7 +1052,7 @@ impl<P: Pages> Space<P> {
             return Fault::Wrong;
         }
         if Access::of(protect).write {
-            return Fault::Writable;
+            return self.first_write(&mut regions, start, page).unwrap_or(Fault::Writable);
         }
         if written(protect) == protect {
             return Fault::Wrong;
@@ -1099,9 +1155,11 @@ impl<P: Pages> Space<P> {
             return Err(Status::INVALID_PARAMETER);
         }
         let (low, high) = (up(own.start.max(floor), align), own.end.min(highest + 1));
-        let mut found = None;
+        let above = Bounds { lowest: floor.max(own.end), ..bounds };
+        // 上限在自己那段以上、又要从高往低的，先看上面（`NtAllocateVirtualMemoryEx/half_top_down`）
+        let mut found = (top_down && highest >= own.end).then(|| self.reserve_in(regions, size, above, true)).flatten();
         let mut free_from = low;
-        if low < high {
+        if found.is_none() && low < high {
             let taken = regions.range(..high).filter(|(_, r)| r.end > low).map(|(start, r)| (*start, r.end));
             for (start, end) in taken.chain([(high, high)]) {
                 if free_from < start && start - free_from >= size {
@@ -1116,32 +1174,41 @@ impl<P: Pages> Space<P> {
         }
         // 自己那段放不下、上限又在它以上：从它的末尾（或者下限）起往上找
         if found.is_none() && highest >= own.end {
-            found = self.reserve_above(regions, size, Bounds { lowest: floor.max(own.end), ..bounds });
+            found = self.reserve_in(regions, size, above, false);
         }
         found.ok_or(Status::NO_MEMORY)
     }
 
-    /// 从 `bounds.lowest` 往上，躲开表里有的，一处一处占，占到的头一处就是它。Mac 自己用着的地方表里没有，要不到就往上挪一格再试
-    fn reserve_above(&self, regions: &Regions<P::Source>, size: u64, bounds: Bounds) -> Option<u64> {
+    /// 照表躲开占着的，在 `bounds` 里从低往高（`top_down` 从高往低）一处一处占，占到的头一处就是它。
+    /// Mac 自己用着的地方表里没有，要不到就挪一格再试
+    fn reserve_in(&self, regions: &Regions<P::Source>, size: u64, bounds: Bounds, top_down: bool) -> Option<u64> {
         /// 最多试几处
         const TRIES: usize = 4096;
+        let Bounds { lowest, highest, align } = bounds;
         let mac_size = up(size, self.pages.page_size());
-        let mut at = up(bounds.lowest, bounds.align);
+        let step = up(mac_size, align);
+        let (first, last) = (up(lowest, align), down((highest + 1).checked_sub(mac_size)?, align));
+        let mut at = if top_down { last } else { first };
         for _ in 0..TRIES {
-            if at > bounds.highest || mac_size > bounds.highest + 1 - at {
+            if at < first || at > last {
                 return None;
             }
             let range = at..at + mac_size;
-            match regions.range(..range.end).next_back().filter(|(_, r)| r.end > at) {
-                Some((_, taken)) => at = up(taken.end, bounds.align),
+            at = match regions.range(..range.end).next_back().filter(|(_, r)| r.end > at) {
+                Some((start, _)) if top_down => down(start.checked_sub(mac_size)?, align),
+                Some((_, taken)) => up(taken.end, align),
                 None => {
                     self.give_up_kept(&range);
                     if self.hold(&range) {
                         return Some(at);
                     }
-                    at = at.checked_add(up(mac_size, bounds.align))?;
+                    if top_down {
+                        at.checked_sub(step)?
+                    } else {
+                        at.checked_add(step)?
+                    }
                 }
-            }
+            };
         }
         None
     }
@@ -1206,6 +1273,7 @@ impl<P: Pages> Space<P> {
             self.change(&regions, &range, Become::Reserved);
             if let Some(region) = regions.get_mut(&first) {
                 region.set(&range, RESERVED);
+                region.forget_written(&range);
             }
             return Ok(range);
         }
@@ -1337,6 +1405,9 @@ impl<P: Pages> Space<P> {
     ///
     /// Mac 的一页里可能有几个 Windows 的页：两头不满一页的，按里面最宽的那个放行。
     fn change(&self, regions: &Regions<P::Source>, range: &Range<u64>, new: Become) -> bool {
+        if new.access().is_none() {
+            self.locked.forget(range);
+        }
         let mac = self.pages.page_size();
         let whole = up(range.start, mac)..down(range.end, mac);
         if whole.start < whole.end && !self.change_whole(&whole, new) {
@@ -1353,8 +1424,8 @@ impl<P: Pages> Space<P> {
             let edge = edge..edge + mac;
             match new {
                 // 和邻居同一页：一起放行
-                Become::Committed(protect) => {
-                    if !self.pages.allow(edge.start, mac, access.or(Access::of(protect))) {
+                Become::Committed(_) | Become::Armed(_) => {
+                    if !self.pages.allow(edge.start, mac, access.or(new.access().unwrap_or_default())) {
                         return false;
                     }
                 }
@@ -1374,7 +1445,9 @@ impl<P: Pages> Space<P> {
     fn change_whole(&self, range: &Range<u64>, new: Become) -> bool {
         let size = range.end - range.start;
         match new {
-            Become::Committed(protect) => return self.pages.allow(range.start, size, Access::of(protect)),
+            Become::Committed(_) | Become::Armed(_) => {
+                return self.pages.allow(range.start, size, new.access().unwrap_or_default());
+            }
             Become::Reserved => self.pages.clear(range.start, size),
             Become::Gone => self.gone(range),
         }
@@ -1491,6 +1564,10 @@ fn check_allocate(kind: u32, protect: u32) -> Result<(), Status> {
     if !is_reset(kind) && (kind & !(MEM_COMMIT | MEM_RESERVE | more) != 0 || kind & (MEM_COMMIT | MEM_RESERVE) == 0) {
         return Err(Status::INVALID_PARAMETER);
     }
+    // 写监视是预留时定的（/write_watch_commit_only）
+    if kind & (MEM_WRITE_WATCH | MEM_RESERVE) == MEM_WRITE_WATCH {
+        return Err(Status::INVALID_PARAMETER);
+    }
     check_protect(protect)?;
     if protect & (PAGE_WRITECOPY | PAGE_EXECUTE_WRITECOPY) != 0 {
         return Err(Status::INVALID_PAGE_PROTECTION);
@@ -1514,10 +1591,25 @@ impl Bounds {
     fn anywhere(&self) -> bool {
         self.lowest <= GRANULARITY && self.highest == HIGHEST
     }
+    /// 里面都空着的话，对齐以后放不放得下 `size`。头 64 KB 谁也占不了，这里不管（`NtAllocateVirtualMemoryEx/low_first_64k` 不是参数错）
+    fn holds(&self, size: u64) -> bool {
+        let first = self.lowest.checked_next_multiple_of(self.align).filter(|first| *first <= self.highest);
+        size != 0 && first.is_some_and(|first| size - 1 <= self.highest - first)
+    }
+    /// 放得下、可是没有空着的，答什么
+    fn full(&self, size: u64) -> Status {
+        let only_place = self.highest - self.lowest == size - 1;
+        if only_place {
+            Status::CONFLICTING_ADDRESSES
+        } else {
+            Status::NO_MEMORY
+        }
+    }
 }
 
 impl Place {
-    /// 文档「MEM_ADDRESS_REQUIREMENTS」：最低的是 64 KB 的整数倍；最高的加 1 是；对齐是 2 的幂、不小于 64 KB，0 就是 64 KB
+    /// 文档「MEM_ADDRESS_REQUIREMENTS」：最低的是 64 KB 的整数倍；对齐是 2 的幂、不小于 64 KB，0 就是 64 KB。
+    /// 最高的加 1 只要是一页的整数倍（`NtAllocateVirtualMemoryEx/high_page_aligned`、`/high_page_exact`，`/high_odd` 不行）
     fn bounds(&self) -> Result<Bounds, Status> {
         let align = if self.align == 0 { GRANULARITY } else { self.align };
         let highest = if self.highest == 0 { HIGHEST } else { self.highest };
@@ -1525,7 +1617,7 @@ impl Place {
             && align >= GRANULARITY
             && self.lowest.is_multiple_of(GRANULARITY)
             && highest <= HIGHEST
-            && (highest + 1).is_multiple_of(GRANULARITY)
+            && (highest + 1).is_multiple_of(PAGE)
             && self.lowest <= highest;
         ok.then_some(Bounds { lowest: self.lowest, highest, align }).ok_or(Status::INVALID_PARAMETER)
     }
@@ -1623,6 +1715,11 @@ pub fn check_protect(protect: u32) -> Result<(), Status> {
         return Err(Status::INVALID_PAGE_PROTECTION);
     }
     Ok(())
+}
+
+/// 映射时的保护合不合规矩：哪里不对都答 C0000045，认不得的位也是（`NtMapViewOfSectionEx`、`NtMapViewOfSection` 的 `/two_protects`、`/unknown_protect`），和申请内存时不一样
+pub fn check_view_protect(protect: u32) -> Result<(), Status> {
+    check_protect(protect).map_err(|_| Status::INVALID_PAGE_PROTECTION)
 }
 
 #[cfg(test)]
@@ -1858,7 +1955,10 @@ mod tests {
                 for at in (*page..page + self.pages.page).step_by(PAGE as usize) {
                     if let Some((_, r)) = region_at(&regions, at) {
                         owners += 1;
-                        sum = sum.or(Access::of(r.protect_at(at)));
+                        let own = Access::of(r.protect_at(at));
+                        // 监视着、还没写过的，Mac 那边先不许写
+                        let armed = r.written.as_ref().is_some_and(|written| !written.contains(&at));
+                        sum = sum.or(Access { write: own.write && !armed, ..own });
                     }
                 }
                 assert_eq!(*access, sum, "{page:#x}");
@@ -2633,5 +2733,301 @@ mod tests {
             }
             assert!(worked > 1000 && refused > 1000, "{worked} {refused}");
         }
+    }
+
+    // 占位、地址要求、写监视、锁页（最后两样在 extra.rs）。题目在 tools/nt-answers/q_vmx.h、q_vmx2.h
+
+    const HOLD: u32 = MEM_RESERVE | MEM_RESERVE_PLACEHOLDER;
+    const SWAP: u32 = MEM_RESERVE | MEM_REPLACE_PLACEHOLDER;
+    /// 放在哪都行
+    const FREE: Place = Place { lowest: 0, highest: 0, align: 0 };
+
+    #[test]
+    fn placeholders_split_join_and_turn_into_memory_and_back() {
+        let s = space(PAGE);
+        for (kind, protect) in [
+            (HOLD, PAGE_READWRITE),
+            (HOLD | MEM_COMMIT, PAGE_NOACCESS),
+            (MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS),
+            (HOLD | MEM_REPLACE_PLACEHOLDER, PAGE_NOACCESS),
+        ] {
+            assert_eq!(s.allocate_ex(0, PAGE, kind, protect, FREE), Err(Status::INVALID_PARAMETER), "{kind:x}");
+        }
+        let all = s.allocate_ex(0, 0x4_0000, HOLD, PAGE_NOACCESS, FREE).unwrap();
+        let p = all.start;
+        let block =
+            |at: u64| s.query(at).map(|i| (i.allocation_base - p, i.size, i.state, i.allocation_protect)).unwrap();
+        assert_eq!(block(p), (0, 0x4_0000, MEM_RESERVE, PAGE_NOACCESS));
+        // 占位里什么都不能直接做
+        assert_eq!(s.allocate(p, 0, PAGE, MEM_COMMIT, PAGE_READWRITE), Err(Status::CONFLICTING_ADDRESSES));
+        assert_eq!(s.free(p, 0, MEM_DECOMMIT), Err(Status::MEMORY_NOT_ALLOCATED));
+        assert_eq!(s.protect(p, PAGE, PAGE_READWRITE), Err(Status::NOT_COMMITTED));
+        // 切开：前面、中间；整块、大小 0、跨两块、两个标志一起都不行
+        let split = MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER;
+        let join = MEM_RELEASE | MEM_COALESCE_PLACEHOLDERS;
+        assert_eq!(s.free(p, 0x1_0000, split), Ok(p..p + 0x1_0000));
+        assert_eq!(s.free(p + 0x2_0000, 0x1_0000, split), Ok(p + 0x2_0000..p + 0x3_0000));
+        assert_eq!(
+            (block(p), block(p + 0x3_0000)),
+            ((0, 0x1_0000, MEM_RESERVE, 1), (0x3_0000, 0x1_0000, MEM_RESERVE, 1))
+        );
+        assert_eq!(s.free(p, 0x1_0000, split), Err(Status::CONFLICTING_ADDRESSES));
+        assert_eq!(s.free(p, 0, split), Err(Status::INVALID_PARAMETER_3));
+        assert_eq!(s.free(p, 0x2_0000, split), Err(Status::UNABLE_TO_FREE_VM));
+        assert_eq!(s.free(p, 0x4_0000, split | join), Err(Status::INVALID_PARAMETER));
+        // 并：要正好在边上、至少两块、全是占位
+        assert_eq!(s.free(p, 0x1_8000, join), Err(Status::CONFLICTING_ADDRESSES));
+        assert_eq!(s.free(p, 0x1_0000, join), Err(Status::CONFLICTING_ADDRESSES));
+        assert_eq!(s.free(p, 0x2_0000, join), Ok(p..p + 0x2_0000));
+        assert_eq!(block(p), (0, 0x2_0000, MEM_RESERVE, 1));
+        // 换成内存：正好一块才行；换来的能提交、能写，一截变回占位后剩下的内容还在
+        let swap = |at: u64, size: u64, kind| s.allocate_ex(at, size, kind, PAGE_READWRITE, FREE);
+        assert_eq!(swap(p, 0x1_0000, SWAP), Err(Status::CONFLICTING_ADDRESSES));
+        assert_eq!(swap(p, 0x2_0000, MEM_REPLACE_PLACEHOLDER | MEM_COMMIT), Err(Status::INVALID_PARAMETER));
+        // 只能再带提交、写监视；大小不取整
+        for more in [MEM_TOP_DOWN, MEM_LARGE_PAGES, MEM_RESERVE_PLACEHOLDER] {
+            assert_eq!(swap(p, 0x2_0000, SWAP | more), Err(Status::INVALID_PARAMETER), "{more:x}");
+        }
+        assert_eq!(swap(p, 0x2_0000, SWAP | MEM_PHYSICAL), Err(Status::NOT_IMPLEMENTED));
+        assert_eq!(swap(p, 0x1_f800, SWAP), Err(Status::INVALID_PARAMETER));
+        assert_eq!(swap(p, 0x2_0000, SWAP | MEM_COMMIT), Ok(p..p + 0x2_0000));
+        assert!(s.program_writes(p, 1) && s.program_writes(p + 0x1_0000, 2));
+        assert_eq!(swap(p, 0x2_0000, SWAP), Err(Status::CONFLICTING_ADDRESSES));
+        assert_eq!(s.free(p, 0x1_0000, split), Ok(p..p + 0x1_0000));
+        assert_eq!(block(p), (0, 0x1_0000, MEM_RESERVE, PAGE_NOACCESS));
+        assert_eq!(block(p + 0x1_0000), (0x1_0000, 0x1_0000, MEM_COMMIT, PAGE_READWRITE));
+        assert!(!s.program_writes(p, 1) && s.program_writes(p + 0x1_0000, 3));
+        assert_eq!(s.free(p, 0x2_0000, join), Err(Status::CONFLICTING_ADDRESSES));
+        s.consistent();
+        // 平常申请来的不能变成占位
+        let plain = s.allocate(0, 0, 0x2_0000, MEM_RESERVE, PAGE_READWRITE).unwrap();
+        assert_eq!(s.free(plain.start, 0x1_0000, split), Err(Status::CONFLICTING_ADDRESSES));
+    }
+
+    #[test]
+    fn a_view_can_take_the_place_of_a_placeholder_and_give_it_back() {
+        let s = space(PAGE);
+        let shared = section(0x4_0000, PAGE_READWRITE, false);
+        let p = s.allocate_ex(0, 0x2_0000, HOLD, PAGE_NOACCESS, FREE).unwrap().start;
+        s.free(p, 0x1_0000, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER).unwrap();
+        let call = |base, size, offset| MapView {
+            base,
+            zero_bits: 0,
+            commit_size: 0,
+            offset,
+            size,
+            top_down: false,
+            protect: PAGE_READWRITE,
+        };
+        let over = MapViewMore { replace: true, ..Default::default() };
+        assert_eq!(s.map_view_ex(&shared, call(p, 0x8000, 0), over), Err(Status::CONFLICTING_ADDRESSES));
+        assert_eq!(s.map_view(&shared, call(p, 0x1_0000, 0)), Err(Status::CONFLICTING_ADDRESSES));
+        assert_eq!(s.map_view_ex(&shared, call(p, 0x1_0000, 0x800), over), Err(Status::MAPPED_ALIGNMENT));
+        // 环形缓冲：同一段挨着映射两次，一边写另一边看得见
+        // 大小不满一页的往上取整
+        for (at, size) in [(p, 0x1_0000), (p + 0x1_0000, 0xf800)] {
+            let done = s.map_view_ex(&shared, call(at, size, 0x1000), over);
+            assert_eq!(done, Ok((at..at + 0x1_0000, Status::SUCCESS)));
+        }
+        assert!(s.program_writes(p + 0x3000, 7));
+        let there = s.pages.shared.borrow()[&(p + 0x1_3000)].clone();
+        assert_eq!((there.0 .0.lock().unwrap()[&there.1], there.1), (7, 0x4000));
+        assert_eq!(s.query(p).unwrap().kind, Kind::Mapped as u32);
+        assert_eq!(s.free(p, 0x1_0000, MEM_RELEASE | 2), Err(Status::UNABLE_TO_DELETE_SECTION));
+        // 变回占位：又能换成别的
+        assert_eq!(s.unmap_view_ex(p + 0x5000, true), Ok(()));
+        let back = s.query(p).unwrap();
+        assert_eq!((back.state, back.kind, back.size), (MEM_RESERVE, Kind::Private as u32, 0x1_0000));
+        assert!(s.allocate_ex(p, 0x1_0000, SWAP | MEM_COMMIT, PAGE_READWRITE, FREE).is_ok());
+        assert_eq!(s.unmap_view(p + 0x1_0000), Ok(()));
+        assert_eq!(s.query(p + 0x1_0000).unwrap().state, MEM_FREE);
+        // 平常映射的不行，视图还在
+        let plain = view(&shared, &s, 0, 0, PAGE_READWRITE);
+        assert_eq!(s.unmap_view_ex(plain.start, true), Err(Status::CONFLICTING_ADDRESSES));
+        assert_eq!(s.query(plain.start).unwrap().state, MEM_COMMIT);
+        s.consistent();
+    }
+
+    #[test]
+    fn address_requirements_are_checked_and_kept() {
+        let s = space(PAGE);
+        let ask = |lowest, highest, align, size, kind| {
+            let place = Place { lowest, highest, align };
+            let got = s.allocate_ex(0, size, MEM_RESERVE | MEM_COMMIT | kind, PAGE_READWRITE, place);
+            if let Ok(range) = &got {
+                let last = if highest == 0 { HIGHEST } else { highest };
+                let fits = range.start >= lowest && range.end - 1 <= last;
+                assert!(fits && range.start % align.max(GRANULARITY) == 0, "{range:x?}");
+                assert!(s.program_writes(range.start, 1));
+            }
+            got.map(|range| range.start)
+        };
+        // 不合规矩的；放哪都放不下的也是，对齐以后才放不下的也算
+        for (low, high, align, size) in [
+            (0x3000_0000_1000, 0x3000_0fff_ffff, 0, PAGE),
+            (0, 0xffff_fffe, 0, PAGE),
+            (0, 0x1234_57ff, 0, PAGE),
+            (0, 0x1_0000_0000, 0, PAGE),
+            (0, 0x7fff_ffff_ffff, 0, PAGE),
+            (0x2_0000_0000, 0xffff_ffff, 0, PAGE),
+            (0, 0, 0x1000, PAGE),
+            (0, 0, 0x3_0000, PAGE),
+            (0x3100_0000_0000, 0x3100_0000_ffff, 0, 0x2_0000),
+            (0x3100_0000_0000, 0x3100_0000_2fff, 0, 0x4000),
+            (0x3700_0001_0000, 0x3700_000f_ffff, 0x10_0000, 0x1_0000),
+            (0x3700_0001_0000, 0x3700_0010_ffff, 0x10_0000, 0x2_0000),
+            (0, 0xffff, 0, 0x2_0000),
+        ] {
+            assert_eq!(ask(low, high, align, size, 0), Err(Status::INVALID_PARAMETER), "{low:x} {high:x} {align:x}");
+        }
+        // 给了地址就不能再要求；写了参数、里面全是 0 的不算要求
+        let window = Place { lowest: 0x3400_0000_0000, highest: 0x3400_0fff_ffff, align: 0 };
+        let with = |place| s.allocate_ex(0x3400_0000_0000, PAGE, MEM_RESERVE, PAGE_READWRITE, place);
+        assert_eq!(with(window), Err(Status::INVALID_PARAMETER));
+        assert!(with(FREE).is_ok());
+        // 最高的加 1 只要齐一页
+        for last in [0x7ffe_0fff, 0xffff_ffff, HIGHEST] {
+            assert!(ask(0x5000_0000, last, 0, PAGE, 0).is_ok(), "{last:x}");
+        }
+        // 自己那段低地址里：从低往高、从高往低；满了就没有了，正好只有一处的和指定了地址一样答
+        assert_eq!(ask(0, 0x7_ffff, 0, 0x2_0000, 0), Ok(0x1_0000));
+        assert_eq!(ask(0, 0x7_ffff, 0, 0x2_0000, MEM_TOP_DOWN), Ok(0x6_0000));
+        assert_eq!(ask(0, 0x7_ffff, 0x4_0000, 0x1_0000, 0), Ok(0x4_0000));
+        assert_eq!(ask(0, 0x7_ffff, 0, 0x2_0000, 0), Err(Status::NO_MEMORY));
+        assert_eq!(ask(0x6_0000, 0x7_ffff, 0, 0x2_0000, 0), Err(Status::CONFLICTING_ADDRESSES));
+        // 头 64 KB 谁也占不了，可是不算参数错
+        assert_eq!(ask(0, 0xffff, 0, PAGE, 0), Err(Status::NO_MEMORY));
+        assert_eq!(ask(0, 0xffff, 0, 0x1_0000, 0), Err(Status::CONFLICTING_ADDRESSES));
+        // 老的 zero_bits 那条路还是参数错（/zero_bits_no_room）
+        assert_eq!(s.allocate(0, 0x7fff, 0x1_0000, MEM_RESERVE, PAGE_READWRITE), Err(Status::INVALID_PARAMETER));
+        // 别处：Mac 占着的绕过去，两个方向都是
+        let taken = 0x3000_0000_0000;
+        s.pages.reserve(Some(taken), 0x5_0000).unwrap();
+        assert_eq!(ask(taken, taken + 0xfff_ffff, 0, 0x2_0000, 0), Ok(taken + 0x6_0000));
+        assert_eq!(ask(taken, taken + 0x4_ffff, 0, 0x2_0000, 0), Err(Status::NO_MEMORY));
+        assert_eq!(ask(taken, taken + 0x4_ffff, 0, 0x2_0000, MEM_TOP_DOWN), Err(Status::NO_MEMORY));
+        assert_eq!(ask(taken, taken + 0xf_ffff, 0, 0x2_0000, MEM_TOP_DOWN), Ok(taken + 0xe_0000));
+        assert_eq!(ask(taken, taken + 0xf_ffff, 0, 0x4000, MEM_TOP_DOWN), Ok(taken + 0xd_0000));
+        assert_eq!(ask(taken, taken + 0x4_ffff + 0x1_0000, 0, PAGE, MEM_TOP_DOWN), Ok(taken + 0x5_0000));
+        assert_eq!(ask(0x3300_0000_0000, 0x3300_ffff_ffff, 0x100_0000, 0x3000, 0), Ok(0x3300_0000_0000));
+        s.pages.release(taken, 0x5_0000);
+        // 只要对齐
+        s.pages.next.set(0x2000_3000);
+        assert_eq!(ask(0, 0, 0x20_0000, 0x3000, 0).unwrap() % 0x20_0000, 0);
+        s.consistent();
+        // 映射：范围里放不下，占满了还是太小都是没地方；不能要求对齐
+        let shared = section(0x4_0000, PAGE_READWRITE, false);
+        let map = |base, lowest, highest, align| {
+            let call = MapView {
+                base,
+                zero_bits: 0,
+                commit_size: 0,
+                offset: 0,
+                size: 0,
+                top_down: false,
+                protect: PAGE_READWRITE,
+            };
+            let more = MapViewMore { replace: false, place: Place { lowest, highest, align } };
+            s.map_view_ex(&shared, call, more).map(|(range, _)| range.start)
+        };
+        assert_eq!(map(0, 0x3500_0000_0000, 0x3500_0007_ffff, 0), Ok(0x3500_0000_0000));
+        assert_eq!(map(0, 0x3500_0000_0000, 0x3500_0007_ffff, 0), Ok(0x3500_0004_0000));
+        assert_eq!(map(0, 0x3500_0000_0000, 0x3500_0007_ffff, 0), Err(Status::NO_MEMORY));
+        assert_eq!(map(0, 0x3500_0000_0000, 0x3500_0003_ffff, 0), Err(Status::NO_MEMORY));
+        assert_eq!(map(0, 0x3500_0000_0000, 0x3500_0002_ffff, 0), Err(Status::NO_MEMORY));
+        assert_eq!(map(0, 0, 0, GRANULARITY), Err(Status::INVALID_PARAMETER));
+        assert_eq!(map(0x3600_0000_0000, 0x3600_0000_0000, 0x3600_0fff_ffff, 0), Err(Status::INVALID_PARAMETER));
+        assert_eq!(map(0x3600_0000_0000, 0, 0, 0), Ok(0x3600_0000_0000));
+        s.consistent();
+    }
+
+    #[test]
+    fn written_pages_are_reported_until_they_are_reset() {
+        let s = space(PAGE);
+        let kind = MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH;
+        let p = s.allocate(0, 0, 0x2_0000, kind, PAGE_READWRITE).unwrap().start;
+        assert_eq!(s.allocate(0, 0, PAGE, MEM_COMMIT | MEM_WRITE_WATCH, 4), Err(Status::INVALID_PARAMETER));
+        let written = |room, reset| {
+            let pages = s.written_pages(p, 0x2_0000, room, reset).unwrap();
+            pages.into_iter().map(|at| (at - p) / PAGE).collect::<Vec<_>>()
+        };
+        assert_eq!(written(9, false), []);
+        for page in [3u64, 0x1f, 4] {
+            assert!(s.program_writes(p + page * PAGE, 1));
+        }
+        assert_eq!(s.fault(p + 3 * PAGE, true), Fault::Writable, "记过的不再拦");
+        assert_eq!(written(9, false), [3, 4, 0x1f]);
+        // 给出去的才重新开始看
+        assert_eq!(written(2, true), [3, 4]);
+        assert_eq!(written(9, false), [0x1f]);
+        assert!(s.program_writes(p + 4 * PAGE + 8, 2));
+        assert_eq!(written(9, true), [4, 0x1f]);
+        assert_eq!(written(9, false), []);
+        assert_eq!(s.written_pages(p + 0x3800, 0x10, 9, false), Ok(vec![]));
+        // 改保护不算写；改回来以后写了才算。退了提交的不算了
+        s.protect(p + 6 * PAGE, PAGE, PAGE_READONLY).unwrap();
+        assert_eq!(s.fault(p + 6 * PAGE, true), Fault::Wrong);
+        s.protect(p + 6 * PAGE, PAGE, PAGE_READWRITE).unwrap();
+        assert_eq!(written(9, false), []);
+        assert!(s.program_writes(p + 6 * PAGE, 1) && s.program_writes(p + 9 * PAGE, 1));
+        s.free(p + 9 * PAGE, PAGE, MEM_DECOMMIT).unwrap();
+        assert_eq!(written(9, false), [6]);
+        s.allocate(p + 9 * PAGE, 0, PAGE, MEM_COMMIT, PAGE_READWRITE).unwrap();
+        assert_eq!(written(9, false), [6]);
+        assert!(s.program_writes(p + 9 * PAGE, 1));
+        assert_eq!(written(9, false), [6, 9]);
+        // 再提交一遍、改了保护再改回来，写过的还算；MEM_RESET 说内容不要了，就不算了
+        s.allocate(p + 6 * PAGE, 0, PAGE, MEM_COMMIT, PAGE_READWRITE).unwrap();
+        s.protect(p + 9 * PAGE, PAGE, PAGE_NOACCESS).unwrap();
+        s.protect(p + 9 * PAGE, PAGE, PAGE_READWRITE).unwrap();
+        assert_eq!(written(9, false), [6, 9]);
+        s.allocate(p + 6 * PAGE, 0, PAGE, MEM_RESET, PAGE_READWRITE).unwrap();
+        assert_eq!(written(9, false), [9]);
+        assert!(s.program_writes(p + 6 * PAGE, 1));
+        assert_eq!(written(9, false), [6, 9]);
+        assert_eq!(s.reset_written(p, 0x2_0000), Ok(()));
+        assert_eq!(written(9, false), []);
+        // 越界、没监视的
+        assert_eq!(s.written_pages(p, 0x2_1000, 9, false), Err(Status::INVALID_PARAMETER_1));
+        let plain = s.allocate(0, 0, PAGE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE).unwrap();
+        assert_eq!(s.written_pages(plain.start, PAGE, 9, false), Err(Status::INVALID_PARAMETER_1));
+        // 还掉中间一截，两头各记各的
+        assert!(s.program_writes(p + PAGE, 1) && s.program_writes(p + 0x10 * PAGE, 1));
+        s.free(p + 8 * PAGE, PAGE, MEM_RELEASE).unwrap();
+        assert_eq!(s.written_pages(p, 8 * PAGE, 9, false), Ok(vec![p + PAGE]));
+        assert_eq!(s.written_pages(p + 9 * PAGE, 8 * PAGE, 9, false), Ok(vec![p + 0x10 * PAGE]));
+        // 换掉占位时要的也算
+        let q = s.allocate_ex(0, 0x2_0000, HOLD, PAGE_NOACCESS, FREE).unwrap().start;
+        s.allocate_ex(q, 0x2_0000, SWAP | MEM_COMMIT | MEM_WRITE_WATCH, PAGE_READWRITE, FREE).unwrap();
+        assert!(s.program_writes(q + 3 * PAGE, 1));
+        assert_eq!(s.written_pages(q, 0x2_0000, 9, false), Ok(vec![q + 3 * PAGE]));
+        s.consistent();
+        // Mac 的一页里有几个 Windows 页的，分不清写的是哪一个
+        let arm = space(0x4000);
+        assert_eq!(arm.allocate(0, 0, PAGE, kind, PAGE_READWRITE), Err(Status::NOT_IMPLEMENTED));
+    }
+
+    #[test]
+    fn locked_pages_are_counted_and_forgotten_with_the_memory() {
+        let s = space(PAGE);
+        let p = s.allocate(0, 0, 0x2_0000, MEM_RESERVE, PAGE_READWRITE).unwrap().start;
+        s.allocate(p, 0, 0x1_0000, MEM_COMMIT, PAGE_READWRITE).unwrap();
+        assert_eq!(s.lock_pages(p, PAGE), Ok((p..p + PAGE, false)));
+        assert_eq!(s.lock_pages(p, PAGE), Ok((p..p + PAGE, true)));
+        assert_eq!(s.lock_pages(p + 0x1ff0, 0x20), Ok((p + 0x1000..p + 0x3000, false)));
+        assert_eq!(s.lock_pages(p, 0), Err(Status::INVALID_PARAMETER));
+        assert_eq!(s.lock_pages(p + 0xf000, 0x2000), Err(Status::ACCESS_VIOLATION));
+        s.protect(p + 0x6000, PAGE, PAGE_READWRITE | PAGE_GUARD).unwrap();
+        assert_eq!(s.lock_pages(p + 0x6000, PAGE), Err(Status::GUARD_PAGE_VIOLATION));
+        assert_eq!(s.query(p + 0x6000).unwrap().protect, PAGE_READWRITE, "保护页只报一次");
+        assert_eq!(s.unlock_pages(p, 0x4000), Err(Status::NOT_LOCKED));
+        assert_eq!(s.unlock_pages(p, 0x2000), Ok(p..p + 0x2000));
+        assert_eq!(s.unlock_pages(p, PAGE), Err(Status::NOT_LOCKED));
+        // 退了提交，锁也没了
+        s.free(p + 0x2000, PAGE, MEM_DECOMMIT).unwrap();
+        s.allocate(p + 0x2000, 0, PAGE, MEM_COMMIT, PAGE_READWRITE).unwrap();
+        assert_eq!(s.unlock_pages(p + 0x2000, PAGE), Err(Status::NOT_LOCKED));
+        let big = s.allocate(0, 0, 0x400_0000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE).unwrap();
+        assert_eq!(s.lock_pages(big.start, 0x400_0000), Err(Status::WORKING_SET_QUOTA));
     }
 }

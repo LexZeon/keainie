@@ -18,6 +18,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtOpenThread" => Self::open_thread,
             "NtAllocateLocallyUniqueId" => Self::allocate_luid,
             "NtAllocateUuids" => Self::allocate_uuids,
+            "NtCreateSectionEx" => Self::create_section_ex,
+            "NtSetInformationVirtualMemory" => Self::set_memory_information,
+            "NtLockVirtualMemory" => Self::lock_memory,
+            "NtUnlockVirtualMemory" => Self::unlock_memory,
+            "NtGetWriteWatch" => Self::get_write_watch,
+            "NtResetWriteWatch" => Self::reset_write_watch,
             _ => return None,
         })
     }
