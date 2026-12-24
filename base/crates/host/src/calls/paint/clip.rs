@@ -529,7 +529,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         // 别的进程的：区域外的根本不写回去，不用放回原样
         if let Target::Afar(process, top) = target {
-            self.edit_afar((process, top), r, Some(&mask), f);
+            self.edit_afar((process, top), r, Some(mask), f);
             return;
         }
         self.edit(target, r, |surface, at| {

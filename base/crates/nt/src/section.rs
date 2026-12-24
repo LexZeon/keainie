@@ -556,7 +556,8 @@ mod tests {
         s.commit(&(page(60)..page(200)));
         s.commit(&(page(299)..page(300)));
         assert_eq!(s.committed_in(0..page(300)), [page(60)..page(200), page(299)..page(300)]);
-        assert_eq!(s.committed_in(page(63) + 0x10..page(128) + 1), [page(63) + 0x10..page(128) + 1]);
+        let across = page(63) + 0x10..page(128) + 1;
+        assert_eq!(s.committed_in(across.clone()), std::slice::from_ref(&across));
         assert_eq!(s.committed_in(page(200)..page(299)), []);
         let twice = s.committed_since(0).unwrap();
         assert_eq!(s.committed_since(twice), None, "没有新的");

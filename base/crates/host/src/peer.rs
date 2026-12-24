@@ -1165,6 +1165,10 @@ mod tests {
     /// 跟着消息来的 fd：一个的照收；一个都没带的是没有，不是 0 号；多了的、跟着内容来的是乱来，一个不漏全关掉
     #[test]
     fn every_fd_that_comes_with_a_message_is_kept_or_closed() {
+        // 收到的 fd 会跟着进程里别的测试这时开的子进程走，关了也还有一份（6 遍里错 2 遍）：单独一个进程
+        if !on_its_own("every_fd_that_comes_with_a_message_is_kept_or_closed") {
+            return;
+        }
         const FRAME: &[u8] = &[1, 0, 0, 0, 9];
         let (from, to) = pair();
         send_with(&to, FRAME, 0, None);
