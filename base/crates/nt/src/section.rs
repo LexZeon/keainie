@@ -9,9 +9,9 @@ use crate::handles::{Handle, Handles, Opened};
 use crate::image::{Image, Images};
 use crate::space::{self, Pages, PAGE};
 use crate::{Host, Object, Status};
-use std::collections::BTreeMap;
 use std::ops::Range;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 pub const SECTION_QUERY: u32 = 0x1;
 pub const SECTION_MAP_WRITE: u32 = 0x2;
@@ -54,6 +54,70 @@ pub trait Source: Sized {
     fn shared(key: u64, size: u64, create: bool) -> Option<Self> {
         let _ = (key, size, create);
         None
+    }
+    /// 一片 `words` 个字，开始是 0，跟着这块共享内存走（内存有 `size` 字节）：哪个进程从这块内存来问，拿到的都是同一片。
+    /// 给不了的答 None，这时只在这个进程里记
+    fn marks(&self, size: u64, words: usize) -> Option<Marks> {
+        let _ = (size, words);
+        None
+    }
+}
+
+/// [`Source::marks`] 给的
+pub type Marks = Box<dyn std::ops::Deref<Target = [AtomicU64]> + Send + Sync>;
+
+/// 先预留的 section（SEC_RESERVE）哪些页提交过了。提交是对 section 说的，不是对哪个视图说的，所以别的视图、别的进程的视图
+/// 也算数（NtQueryVirtualMemory/reserve_other_view，xcommit.c 的 `after`、`named_after`）：记在跟着这块内存走的一片字里。
+/// 头一个字是改过几次，后面一页一位
+struct Committed(Marks);
+
+impl Committed {
+    fn of<S: Source>(source: &S, size: u64) -> Committed {
+        let words = Self::words(size);
+        source.marks(size, words).map_or_else(|| Self::alone(size), Committed)
+    }
+    /// 只在这个进程里记
+    fn alone(size: u64) -> Committed {
+        let words: Vec<AtomicU64> = std::iter::repeat_with(AtomicU64::default).take(Self::words(size)).collect();
+        Committed(Box::new(words))
+    }
+    fn words(size: u64) -> usize {
+        1 + size.div_ceil(PAGE).div_ceil(64) as usize
+    }
+    fn times(&self) -> u64 {
+        self.0[0].load(Ordering::Acquire)
+    }
+    fn add(&self, range: &Range<u64>) {
+        for page in range.start / PAGE..range.end.div_ceil(PAGE) {
+            if let Some(word) = self.0.get(1 + (page / 64) as usize) {
+                word.fetch_or(1 << (page % 64), Ordering::Relaxed);
+            }
+        }
+        // 先改位再加次数：看到新次数的，位一定也看得到
+        self.0[0].fetch_add(1, Ordering::Release);
+    }
+    /// `range` 里提交过的几段，挨着的连成一段
+    fn within(&self, range: Range<u64>) -> Vec<Range<u64>> {
+        let mut pieces: Vec<Range<u64>> = Vec::new();
+        let mut page = range.start / PAGE;
+        while page * PAGE < range.end {
+            let word = self.0.get(1 + (page / 64) as usize).map_or(0, |word| word.load(Ordering::Relaxed));
+            let rest = word >> (page % 64);
+            if rest == 0 {
+                page = (page / 64 + 1) * 64;
+                continue;
+            }
+            page += u64::from(rest.trailing_zeros());
+            let long = u64::from((!(word >> (page % 64))).trailing_zeros()).min(64 - page % 64);
+            let piece = (page * PAGE).max(range.start)..((page + long) * PAGE).min(range.end);
+            page += long;
+            match pieces.last_mut() {
+                _ if piece.start >= piece.end => {}
+                Some(last) if last.end == piece.start => last.end = piece.end,
+                _ => pieces.push(piece),
+            }
+        }
+        pieces
     }
 }
 
@@ -107,9 +171,9 @@ pub struct Section<S> {
     protect: u32,
     attributes: u32,
     size: u64,
-    /// 先预留的 section：哪些地方提交过了（开头 → 末尾，互不相连）。在一个视图里提交，别的视图也算数。别的种类全都提交了，是 None
-    committed: Option<Mutex<BTreeMap<u64, u64>>>,
-    /// 几个进程共用的（ADR 0288）：拿着表里那一项。提交过哪些只记在这个进程里
+    /// 先预留的 section：哪些页提交过了。别的种类全都提交了，是 None
+    committed: Option<Committed>,
+    /// 几个进程共用的（ADR 0288）：拿着表里那一项
     _link: Option<crate::shared::Link>,
     pub(crate) security: crate::security::Secured,
 }
@@ -120,7 +184,7 @@ impl<S: Source> Section<S> {
         let state = record.state.load(std::sync::atomic::Ordering::Acquire);
         let (protect, attributes, size) = (state as u32, (state >> 32) as u32, record.extra);
         let source = S::shared(record.serial, size, create)?;
-        let committed = (attributes == SEC_RESERVE).then(Mutex::default);
+        let committed = (attributes == SEC_RESERVE).then(|| Committed::of(&source, size));
         let link = Some(crate::shared::Link::of(record));
         Some(Section {
             content: Content::Plain(source),
@@ -134,14 +198,12 @@ impl<S: Source> Section<S> {
     }
 }
 
-/// 交给别的进程时，除了那块内存（文件）本身还要说的：保护、种类、多大、先预留的提交过哪些。
-/// 交过去以后再提交的，两边互相不知道（只在这个进程里记，[`Section::shared`] 也是这样）
+/// 交给别的进程时，除了那块内存（文件）本身还要说的：保护、种类、多大。先预留的提交过哪些跟着内存走（[`Source::marks`]）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shape {
     pub protect: u32,
     pub attributes: u32,
     pub size: u64,
-    pub committed: Vec<Range<u64>>,
 }
 
 impl Shape {
@@ -155,14 +217,15 @@ impl<S> Section<S> {
     /// 交给别的进程时说的（[`Shape`]）。映像的是 None
     pub fn shape(&self) -> Option<Shape> {
         let Content::Plain(_) = self.content else { return None };
-        let committed = if self.committed.is_some() { self.committed_in(0..u64::MAX) } else { Vec::new() };
-        Some(Shape { protect: self.protect, attributes: self.attributes, size: self.size, committed })
+        Some(Shape { protect: self.protect, attributes: self.attributes, size: self.size })
     }
     /// 别的进程交过来的：`source` 是同一块内存（同一个文件）
-    pub fn handed_over(source: S, shape: Shape) -> Section<S> {
-        let Shape { protect, attributes, size, committed } = shape;
-        let committed = (attributes & SEC_RESERVE != 0)
-            .then(|| Mutex::new(committed.into_iter().map(|piece| (piece.start, piece.end)).collect()));
+    pub fn handed_over(source: S, shape: Shape) -> Section<S>
+    where
+        S: Source,
+    {
+        let Shape { protect, attributes, size } = shape;
+        let committed = (attributes & SEC_RESERVE != 0).then(|| Committed::of(&source, size));
         Section {
             content: Content::Plain(source),
             protect,
@@ -174,8 +237,12 @@ impl<S> Section<S> {
         }
     }
     #[cfg(test)]
-    pub(crate) fn for_test(source: S, size: u64, protect: u32, reserved: bool) -> Section<S> {
-        let (attributes, committed) = if reserved { (SEC_RESERVE, Some(Mutex::default())) } else { (SEC_COMMIT, None) };
+    pub(crate) fn for_test(source: S, size: u64, protect: u32, reserved: bool) -> Section<S>
+    where
+        S: Source,
+    {
+        let attributes = if reserved { SEC_RESERVE } else { SEC_COMMIT };
+        let committed = reserved.then(|| Committed::of(&source, size));
         Section {
             content: Content::Plain(source),
             protect,
@@ -251,31 +318,18 @@ impl<S> Section<S> {
         self.committed.is_some()
     }
 
-    fn lock(committed: &Mutex<BTreeMap<u64, u64>>) -> MutexGuard<'_, BTreeMap<u64, u64>> {
-        committed.lock().unwrap_or_else(PoisonError::into_inner)
+    /// 有没有地方在 `seen` 那次以后提交过；有的答现在是第几次（全都提交了的答 None）
+    pub fn committed_since(&self, seen: u64) -> Option<u64> {
+        self.committed.as_ref().map(Committed::times).filter(|times| *times != seen)
     }
     /// `range` 里提交过的几段
     pub fn committed_in(&self, range: Range<u64>) -> Vec<Range<u64>> {
-        let Some(committed) = &self.committed else { return vec![range] };
-        let pieces = Section::<S>::lock(committed);
-        pieces
-            .range(..range.end)
-            .map(|(start, end)| (*start).max(range.start)..(*end).min(range.end))
-            .filter(|piece| piece.start < piece.end)
-            .collect()
+        self.committed.as_ref().map_or_else(|| vec![range.clone()], |committed| committed.within(range.clone()))
     }
     pub fn commit(&self, range: &Range<u64>) {
-        let Some(committed) = &self.committed else { return };
-        let mut pieces = Section::<S>::lock(committed);
-        let (mut start, mut end) = (range.start, range.end);
-        while let Some((from, to)) =
-            pieces.range(..=end).next_back().map(|(a, b)| (*a, *b)).filter(|(_, b)| *b >= start)
-        {
-            pieces.remove(&from);
-            start = start.min(from);
-            end = end.max(to);
+        if let Some(committed) = &self.committed {
+            committed.add(range);
         }
-        pieces.insert(start, end);
     }
 }
 
@@ -360,7 +414,7 @@ pub fn build<H: Host>(
         }
         let size = wanted.next_multiple_of(PAGE);
         let source = <H::Pages as Pages>::Source::memory(size).ok_or(Status::NO_MEMORY)?;
-        let committed = (kind == SEC_RESERVE).then(Mutex::default);
+        let committed = (kind == SEC_RESERVE).then(|| Committed::of(&source, size));
         Section {
             content: Content::Plain(source),
             protect,
@@ -464,6 +518,51 @@ impl<S> Section<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 只要大小的内容
+    impl Source for () {
+        type File = ();
+        type Identity = ();
+        fn memory(_: u64) -> Option<()> {
+            Some(())
+        }
+        fn file((): &()) -> Result<(), Status> {
+            unreachable!()
+        }
+        fn size(&self) -> Result<u64, Status> {
+            unreachable!()
+        }
+        fn grow(&self, _: u64) -> Result<(), Status> {
+            unreachable!()
+        }
+        fn identity(&self) -> Result<(), Status> {
+            unreachable!()
+        }
+        fn read(&self, _: u64, _: &mut [u8]) -> Result<usize, Status> {
+            unreachable!()
+        }
+        fn edit<R>(&self, _: u64, _: impl FnOnce(&mut [u8]) -> R) -> Result<R, Status> {
+            unreachable!()
+        }
+    }
+
+    /// 一页一位，记在一个个 64 位的字里：段跨过字的边、一整个字都是、最后不满一个字，拼出来都是连着的一段；要的范围不从页边开始也行
+    #[test]
+    fn committed_pieces_cross_the_words_they_are_kept_in() {
+        let page = |n: u64| n * PAGE;
+        let s = Section::for_test((), page(300), space::PAGE_READWRITE, true);
+        let first = s.committed_since(0);
+        assert_eq!(first, None, "还没提交过");
+        s.commit(&(page(60)..page(200)));
+        s.commit(&(page(299)..page(300)));
+        assert_eq!(s.committed_in(0..page(300)), [page(60)..page(200), page(299)..page(300)]);
+        assert_eq!(s.committed_in(page(63) + 0x10..page(128) + 1), [page(63) + 0x10..page(128) + 1]);
+        assert_eq!(s.committed_in(page(200)..page(299)), []);
+        let twice = s.committed_since(0).unwrap();
+        assert_eq!(s.committed_since(twice), None, "没有新的");
+        s.commit(&(page(1)..page(2)));
+        assert!(s.committed_since(twice).is_some_and(|times| times != twice));
+    }
 
     #[test]
     fn committed_pieces_join_up() {

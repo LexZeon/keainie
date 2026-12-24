@@ -133,7 +133,14 @@ int main(int argc, char **argv)
       s = pNtWriteVirtualMemory(p, (char *)base + ((char *)told - (char *)GetModuleHandleA(NULL)), to, sizeof(to), &n); SAY("tell", "%08lx", C(s));
       query(p, base, "query_image");
       ULONG64 name[0x120]; SIZE_T room = 0; memset(name, 0, sizeof(name)); s = pNtQueryVirtualMemory(p, base, 2, name, sizeof(name), &room); UNICODE_STRING *u = (UNICODE_STRING *)name;
-      SAY("mapped_name", "%08lx inside=%d exe=%d", C(s), (BYTE *)u->Buffer == (BYTE *)name + 16, !s && u->Length > 8 && !_wcsnicmp(u->Buffer + u->Length / 2 - 4, L".exe", 4)); }
+      SAY("mapped_name", "%08lx inside=%d exe=%d", C(s), (BYTE *)u->Buffer == (BYTE *)name + 16, !s && u->Length > 8 && !_wcsnicmp(u->Buffer + u->Length / 2 - 4, L".exe", 4));
+      SAY("mapped_name_sizes", "ret=%d room=%d zero=%d", room == 16 + u->Length + 2, u->MaximumLength == u->Length + 2, u->Buffer[u->Length / 2] == 0);
+      SIZE_T whole = room; room = 0; s = pNtQueryVirtualMemory(p, base, 2, name, 0x20, &room); SAY("mapped_name_short", "%08lx ret=%d", C(s), room == whole);
+      room = 0; s = pNtQueryVirtualMemory(p, base, 2, name, 8, &room); SAY("mapped_name_tiny", "%08lx ret=%d", C(s), room == whole);
+      room = 77; s = pNtQueryVirtualMemory(p, NULL, 2, name, sizeof(name), &room); SAY("mapped_name_nothing", "%08lx untouched=%d", C(s), room == 77);
+      HANDLE me = GetCurrentProcess(), plain = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 0x3000, NULL); void *at = MapViewOfFile(plain, FILE_MAP_WRITE, 0, 0, 0); room = 77; s = pNtQueryVirtualMemory(me, at, 2, name, sizeof(name), &room); SAY("mapped_name_no_file", "%08lx untouched=%d", C(s), room == 77); UnmapViewOfFile(at); CloseHandle(plain);
+      WCHAR own[MAX_PATH]; GetModuleFileNameW(NULL, own, MAX_PATH); HANDLE f = CreateFileW(own, GENERIC_READ, 7, NULL, OPEN_EXISTING, 0, NULL), data = CreateFileMappingW(f, NULL, PAGE_READONLY, 0, 0, NULL); at = MapViewOfFile(data, FILE_MAP_READ, 0, 0, 0);
+      memset(name, 0, sizeof(name)); s = pNtQueryVirtualMemory(me, (BYTE *)at + 0x1234, 2, name, sizeof(name), NULL); SAY("mapped_name_data", "%08lx device=%d exe=%d", C(s), !s && !wcsncmp(u->Buffer, L"\\Device\\HarddiskVolume", 22), !s && u->Length > 8 && !_wcsnicmp(u->Buffer + u->Length / 2 - 4, L".exe", 4)); UnmapViewOfFile(at); CloseHandle(data); CloseHandle(f); }
     { ULONG64 name[0x120]; memset(name, 0, sizeof(name)); s = pNtQIP(p, 27, name, sizeof(name), &got); UNICODE_STRING *u = (UNICODE_STRING *)name;
       SAY("image_name", "%08lx inside=%d exe=%d", C(s), (BYTE *)u->Buffer == (BYTE *)name + 16, !s && u->Length > 8 && !_wcsnicmp(u->Buffer + u->Length / 2 - 4, L".exe", 4)); }
     { WCHAR w[MAX_PATH]; DWORD len = MAX_PATH; BOOL ok = QueryFullProcessImageNameW(p, 0, w, &len); SAY("full_name", "%d exe=%d", ok, ok && len > 4 && !_wcsicmp(w + len - 4, L".exe")); }

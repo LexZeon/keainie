@@ -9,7 +9,7 @@ use std::ops::Range;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 /// 这个 Mac 进程的内存。
 #[derive(Debug, Clone)]
@@ -108,6 +108,20 @@ impl section::Source for MacSource {
         Some(source)
     }
 
+    /// 放在同一个文件里、内存后面隔开的几页上：拿着这个文件的进程都映射得到。文件不够长的先变长，几个进程一起变也是一样长
+    fn marks(&self, size: u64, words: usize) -> Option<section::Marks> {
+        let (at, length) = (size.next_multiple_of(MARKS_ALIGNED), words * size_of::<AtomicU64>());
+        if (self.stat().ok()?.st_size as u64) < at + length as u64 {
+            section::Source::grow(self, at + length as u64).ok()?;
+        }
+        let both = libc::PROT_READ | libc::PROT_WRITE;
+        // 安全：系统另外挑一个地方；文件够长，偏移是 Mac 页的整数倍。还不还由 [`SharedWords`] 管
+        let words_at = unsafe {
+            libc::mmap(std::ptr::null_mut(), length, both, libc::MAP_SHARED, self.0.as_raw_fd(), at as libc::off_t)
+        };
+        (words_at != libc::MAP_FAILED).then(|| Box::new(SharedWords { at: words_at.cast(), words }) as section::Marks)
+    }
+
     fn file(file: &MacFile) -> Result<MacSource, Status> {
         // 安全：file 还开着
         let fd = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
@@ -186,6 +200,31 @@ impl section::Source for MacSource {
             return Err(status_of(&io::Error::last_os_error()));
         }
         Ok(())
+    }
+}
+
+/// Mac 的页，Apple 芯片上是 16 KB
+const MARKS_ALIGNED: u64 = 0x4000;
+
+/// 几个进程一起看的一片字（[`section::Source::marks`]），用完还给 Mac
+struct SharedWords {
+    at: *mut AtomicU64,
+    words: usize,
+}
+// 安全：里面只有原子的字，哪条线程都能碰
+unsafe impl Send for SharedWords {}
+unsafe impl Sync for SharedWords {}
+impl std::ops::Deref for SharedWords {
+    type Target = [AtomicU64];
+    fn deref(&self) -> &[AtomicU64] {
+        // 安全：映射着 `words` 个字，丢掉以前一直在；文件只会变长
+        unsafe { std::slice::from_raw_parts(self.at, self.words) }
+    }
+}
+impl Drop for SharedWords {
+    fn drop(&mut self) {
+        // 安全：自己映射的，没有别人还指着
+        unsafe { libc::munmap(self.at.cast(), self.words * size_of::<AtomicU64>()) };
     }
 }
 

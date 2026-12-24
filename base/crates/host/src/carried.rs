@@ -101,12 +101,7 @@ impl Body {
                 body.0.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
                 body.wide(socket.map_or(0, |socket| socket.pack()))
             }
-            What::Section(shape) => {
-                let body = self.byte(5).number(shape.protect).number(shape.attributes).wide(shape.size);
-                shape.committed.iter().fold(body.number(shape.committed.len() as u32), |body, piece| {
-                    body.wide(piece.start).wide(piece.end)
-                })
-            }
+            What::Section(shape) => self.byte(5).number(shape.protect).number(shape.attributes).wide(shape.size),
             What::Process(mac, exit) => self.byte(6).number(*mac).maybe(exit.map(u64::from)),
         }
     }
@@ -183,9 +178,7 @@ impl<'a> Fields<'a> {
             }),
             5 => {
                 let (protect, attributes, size) = (self.number()?, self.number()?, self.wide()?);
-                let count = self.number()? as usize;
-                let committed = (0..count).map(|_| Some(self.wide()?..self.wide()?)).collect::<Option<Vec<_>>>()?;
-                What::Section(base_nt::section::Shape { protect, attributes, size, committed })
+                What::Section(base_nt::section::Shape { protect, attributes, size })
             }
             6 => What::Process(self.number()?, self.maybe()?.map(|code| code as u32)),
             _ => return None,
@@ -222,8 +215,7 @@ mod tests {
             bound: true,
             nonblocking: true,
         };
-        let shape =
-            |committed| base_nt::section::Shape { protect: 4, attributes: 0x400_0000, size: 1 << 33, committed };
+        let shape = base_nt::section::Shape { protect: 4, attributes: 0x400_0000, size: 1 << 33 };
         for what in [
             What::Event(shared),
             What::Semaphore(shared),
@@ -233,8 +225,7 @@ mod tests {
             What::File(crate::files::Passed { socket: Some(socket), ..passed(None) }),
             What::File(crate::files::Passed { pipe: Some(Vec::new()), ..passed(None) }),
             What::File(crate::files::Passed { guarded: false, hides_links: true, link: Some(7), ..passed(None) }),
-            What::Section(shape(vec![])),
-            What::Section(shape(vec![0..0x1000, 0x3000..0x8000])),
+            What::Section(shape),
             What::Process(123, None),
             What::Process(123, Some(0xC000_0005)),
         ] {

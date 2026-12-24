@@ -2,7 +2,6 @@
 XM/read_past 后面接着完全空闲的内存时真 Windows 给前面能读的那一页，我们整块不给（接着只预留的两边都不给）
 XM/read_past_w32 同上
 XM/flush_map 别的进程里没有文件的映射，真 Windows 答 C0000088，我们答成功
-XM/mapped_name NtQueryVirtualMemory 第 2 类还没做
 XW/get_dc 画别的进程的窗口还没做
 XW/registered 注册的消息、剪贴板格式、全局原子每个进程各一张表，号对不上（投递、发过去的时候照名字换）
 XW/format 同上
@@ -30,3 +29,5 @@ XS/desktops_named 同上
 XS/desktops_null 借来的 EnumDesktops(NULL) 换成进程的窗口站再问，真 Windows 列的是窗口站的名字
 DS/title_a0 代码页还没做：不是 ASCII 的字节换不过来
 DS/title_a1 同上
+XC/run_there 在别的进程里开线程（NtCreateThreadEx 给别的进程）还没做
+LO/start2 借来的 ntdll 映射一个就接一个的导入，真 Windows 全映射完才接

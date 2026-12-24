@@ -185,6 +185,8 @@ struct View<S> {
     offset: u64,
     /// 写时复制时已经复制过的页，以后一直是自己的（NtProtectVirtualMemory/writecopy_and_back_written）
     copied: BTreeSet<u64>,
+    /// 先预留的 section：照它第几次提交以后的样子改过这里的表了（[`Space::catch_up`]）
+    seen: u64,
 }
 
 /// 一块和占位（placeholder，文档「VirtualAlloc2」）的关系。
@@ -635,6 +637,32 @@ impl<P: Pages> Space<P> {
         news.into_iter().try_for_each(|(start, range, protect)| self.set_protect(regions, start, &range, protect))
     }
 
+    /// 先预留的 section，别的进程在它自己的视图里提交过的，这边的视图也算提交了（xcommit.c 的 `after`、`named_after`、`commit_there_seen`）。
+    /// 那边改不了这里的表，所以用到 `at` 那一块时照共用的记号补上；没有新提交的只看一个字
+    fn catch_up(&self, regions: &mut Regions<P::Source>, at: u64) {
+        let Some((start, region)) = region_at(regions, at) else { return };
+        let Some(view) = &region.view else { return };
+        let Some(times) = view.section.committed_since(view.seen) else { return };
+        let (offset, protect, end) = (view.offset, region.protect, region.end);
+        let mut news = Vec::new();
+        for piece in view.section.committed_in(offset..offset + (end - start)) {
+            let (mut at, last) = (start + (piece.start - offset), start + (piece.end - offset));
+            while at < last {
+                let next = region.run_end(at).min(last);
+                if region.protect_at(at) == RESERVED {
+                    news.push(at..next);
+                }
+                at = next;
+            }
+        }
+        // 内存不够的留着，下回再补
+        if news.into_iter().all(|range| self.set_protect(regions, start, &range, protect).is_ok()) {
+            if let Some(view) = regions.get_mut(&start).and_then(|region| region.view.as_mut()) {
+                view.seen = times;
+            }
+        }
+    }
+
     /// 真的内存和表一起改。`range` 整个在 `start` 那一块里。
     fn set_protect(
         &self,
@@ -773,7 +801,7 @@ impl<P: Pages> Space<P> {
             }
         };
         let range = start..start + size;
-        let view = View { section: Arc::clone(section), offset, copied: BTreeSet::new() };
+        let view = View { section: Arc::clone(section), offset, copied: BTreeSet::new(), seen: 0 };
         regions.insert(start, Region::new(&range, section.view_protect(protect), Some(view)));
         match self.open_view(&mut regions, section, start, &call, size) {
             Ok(status) => Ok((range, status)),
@@ -816,7 +844,7 @@ impl<P: Pages> Space<P> {
             }
             return Err(Status::NO_MEMORY);
         }
-        let view = View { section: Arc::clone(section), offset, copied: BTreeSet::new() };
+        let view = View { section: Arc::clone(section), offset, copied: BTreeSet::new(), seen: 0 };
         regions.insert(
             base,
             Region { held: Held::Filled, ..Region::new(&range, section.view_protect(protect), Some(view)) },
@@ -1042,6 +1070,12 @@ impl<P: Pages> Space<P> {
         let page = down(at, PAGE);
         let Some((start, region)) = region_at(&regions, page) else { return Fault::Wrong };
         let protect = region.protect_at(page);
+        if protect == RESERVED {
+            // 别的进程刚提交的：补上，再碰一次
+            self.catch_up(&mut regions, page);
+            let now = region_at(&regions, page).map_or(RESERVED, |(_, region)| region.protect_at(page));
+            return if now == RESERVED { Fault::Wrong } else { Fault::Fixed };
+        }
         if protect & PAGE_GUARD != 0 {
             return match self.set_protect(&mut regions, start, &(page..page + PAGE), protect & !PAGE_GUARD) {
                 Ok(()) => Fault::Guard,
@@ -1315,6 +1349,7 @@ impl<P: Pages> Space<P> {
         }
         let mut regions = self.lock();
         let range = down(base, PAGE)..up(base + size, PAGE);
+        self.catch_up(&mut regions, range.start);
         let (start, region) = within(&regions, &range).ok_or(Status::CONFLICTING_ADDRESSES)?;
         // 有一页没提交，就一页都不改（/partly_committed）
         if !region.all_committed(&range) {
@@ -1375,8 +1410,9 @@ impl<P: Pages> Space<P> {
         if at > HIGHEST {
             return Err(Status::INVALID_PARAMETER);
         }
-        let regions = self.lock();
+        let mut regions = self.lock();
         let base = down(at, PAGE);
+        self.catch_up(&mut regions, base);
         let Some((start, region)) = region_at(&regions, base) else {
             let end = regions.range(base..).next().map_or(HIGHEST + 1, |(next, _)| *next);
             return Ok(Information {
@@ -1745,7 +1781,16 @@ mod tests {
         flushed: RefCell<Vec<(u64, u64)>>,
     }
     #[derive(Debug, Clone, Default)]
-    struct FakeSource(Arc<Mutex<BTreeMap<u64, u8>>>);
+    struct FakeSource(Arc<Mutex<BTreeMap<u64, u8>>>, Arc<std::sync::OnceLock<Words>>);
+    /// 跟着内容走的一片字，几个 [`Section`] 拿到同一片
+    #[derive(Debug, Clone)]
+    struct Words(Arc<Vec<std::sync::atomic::AtomicU64>>);
+    impl std::ops::Deref for Words {
+        type Target = [std::sync::atomic::AtomicU64];
+        fn deref(&self) -> &Self::Target {
+            &self.0
+        }
+    }
     impl crate::section::Source for FakeSource {
         type File = ();
         type Identity = ();
@@ -1754,6 +1799,10 @@ mod tests {
         }
         fn file(_: &()) -> Result<FakeSource, Status> {
             unreachable!()
+        }
+        fn marks(&self, _: u64, words: usize) -> Option<crate::section::Marks> {
+            let fresh = || Words(Arc::new(std::iter::repeat_with(Default::default).take(words).collect()));
+            Some(Box::new(self.1.get_or_init(fresh).clone()))
         }
         fn size(&self) -> Result<u64, Status> {
             unreachable!()
@@ -2131,6 +2180,40 @@ mod tests {
         assert_eq!(s.allocate(0, 0, 0x7fff_0000, MEM_RESERVE, PAGE_READWRITE), Err(Status::NO_MEMORY));
         let shared = section(0x1_0000, PAGE_READWRITE, false);
         assert!(view(&shared, &s, 0, 0, PAGE_READWRITE).end <= 0x8000_0000);
+    }
+
+    /// 先预留的 section 交给别的进程：那边提交的，这边的视图用到时补上，两个方向都是（真 Windows：xcommit.c 的 `after`、
+    /// `commit_there_seen`、`protect_there`、`named_after`）
+    #[test]
+    fn pages_committed_by_another_process_are_committed_here_too() {
+        let source = FakeSource::default();
+        let ours = Arc::new(Section::for_test(source.clone(), 0x2_0000, PAGE_READWRITE, true));
+        let theirs = Arc::new(Section::handed_over(source, ours.shape().unwrap()));
+        let (here, there) = (space(PAGE), space(PAGE));
+        let a = view(&ours, &here, 0, 0, PAGE_READWRITE).start;
+        // 那边的视图从第 0x10000 字节开始
+        let b = view(&theirs, &there, 0x1_0000, 0x1_0000, PAGE_READONLY).start;
+        let state = |s: &Space<Fake>, at: u64| s.query(at).map(|i| (i.state, i.protect, i.size)).unwrap();
+        assert_eq!(state(&there, b), (MEM_RESERVE, 0, 0x1_0000));
+        assert_eq!(there.fault(b + 0x2010, false), Fault::Wrong, "谁都没提交");
+        here.allocate(a + 0x1_2000, 0, 0x2000, MEM_COMMIT, PAGE_READWRITE).unwrap();
+        assert_eq!(there.fault(b + 0x2010, false), Fault::Fixed, "碰到时补上");
+        assert_eq!(there.fault(b + 0x4000, false), Fault::Wrong, "没提交的不补");
+        assert_eq!(state(&there, b + 0x2000), (MEM_COMMIT, PAGE_READONLY, 0x2000), "照那边视图的保护");
+        assert_eq!(state(&there, b), (MEM_RESERVE, 0, 0x2000));
+        // 反过来：那边提交，这边先查、先改保护，都没碰过
+        there.allocate(b + 0x8000, 0, 0x1000, MEM_COMMIT, PAGE_READONLY).unwrap();
+        assert_eq!(state(&here, a + 0x1_8000), (MEM_COMMIT, PAGE_READWRITE, 0x1000));
+        there.allocate(b + 0x9000, 0, 0x1000, MEM_COMMIT, PAGE_READONLY).unwrap();
+        assert_eq!(here.protect(a + 0x1_9000, 0x1000, PAGE_READONLY).map(|(_, old)| old), Ok(PAGE_READWRITE));
+        assert_eq!(here.protect(a + 0x1_a000, 0x1000, PAGE_READONLY).map(|(_, old)| old), Err(Status::NOT_COMMITTED));
+        // 这边改过的保护，别的提交不会盖掉
+        there.allocate(b + 0xc000, 0, 0x1000, MEM_COMMIT, PAGE_READONLY).unwrap();
+        assert_eq!(state(&here, a + 0x1_9000), (MEM_COMMIT, PAGE_READONLY, 0x1000));
+        // 视图从哪来（查内存的第 2 类）：没有文件的说没有，私有的内存不是视图
+        assert_eq!(here.origin_at(a + 0x1234), Ok(Origin::PageFile));
+        let private = here.allocate(0, 0, 0x1000, MEM_RESERVE, PAGE_READWRITE).unwrap().start;
+        assert_eq!(here.origin_at(private), Err(Status::INVALID_ADDRESS));
     }
 
     /// 程序要的地方只有一部分是底座留着的（ADR 0219「后来」，顾问审 e2072b3）：留着的那部分不先还给 Mac，只向 Mac 要缺的几段。

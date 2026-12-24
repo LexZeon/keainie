@@ -42,6 +42,12 @@
 答 XM/tell 00000000
 答 XM/query_image 0 got=48 state=commit protect=2 type=1000000 size=1000 from_alloc=0
 答 XM/mapped_name 00000000 inside=1 exe=1
+答 XM/mapped_name_sizes ret=1 room=1 zero=1
+答 XM/mapped_name_short 80000005 ret=1
+答 XM/mapped_name_tiny c0000004 ret=1
+答 XM/mapped_name_nothing c0000141 untouched=1
+答 XM/mapped_name_no_file c0000098 untouched=1
+答 XM/mapped_name_data 00000000 device=1 exe=1
 答 XM/image_name 00000000 inside=1 exe=1
 答 XM/full_name 1 exe=1
 答 XM/wow64 00000000 0 8
