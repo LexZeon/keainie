@@ -390,7 +390,7 @@ struct Watchers {
     more: AtomicPtr<Watchers>,
 }
 static WATCHERS: Watchers = Watchers::new();
-/// 这个进程在结束了（[`report_exit`]）：以后 [`WATCHERS`] 里的 fd 都不关。那时可能刚读到号码，这边一关、号码给了别的文件，
+/// 这个进程在结束了（[`leave`]、[`report_exit`]）：刚开的子进程不再放行；以后 [`WATCHERS`] 里的 fd 都不关。那时可能刚读到号码，这边一关、号码给了别的文件，
 /// 退出码就写进别的文件里去了。先置它再看格子，关的先清格子再看它，两边都用 SeqCst，总有一边看得到另一边
 static LEAVING: AtomicBool = AtomicBool::new(false);
 
@@ -430,6 +430,14 @@ impl Watchers {
 
 /// 这个进程的套接字文件，退出时删掉
 static OWN_PATH: OnceLock<std::ffi::CString> = OnceLock::new();
+
+/// 这个进程开始结束了：在交回退出码以前说
+pub(crate) fn leave() {
+    LEAVING.store(true, Ordering::SeqCst);
+}
+pub(crate) fn leaving() -> bool {
+    LEAVING.load(Ordering::SeqCst)
+}
 
 /// 这个进程要结束了：退出码交给等着的，套接字文件删掉。信号处理里也能调
 pub fn report_exit(code: u32) {
@@ -1092,6 +1100,19 @@ mod tests {
         // 断开了：这个进程自己结束，退出码 0，走不到下面
         std::thread::sleep(Duration::from_secs(5));
         std::process::exit(1);
+    }
+
+    /// 自己在结束的进程不再放新开的子进程出去：退出码也许已经交回去，在作业那边它算走掉了（PL/job_ended）
+    #[test]
+    fn a_process_that_is_leaving_lets_no_child_go() {
+        if !on_its_own("a_process_that_is_leaving_lets_no_child_go") {
+            return;
+        }
+        let into = crate::calls::IntoJobs { breakaway: false, given: Vec::new() };
+        let new = Arc::new(MacProcess::This);
+        assert_eq!(crate::jobs::place_new(&new, &into), Ok(()));
+        leave();
+        assert_eq!(crate::jobs::place_new(&new, &into), Err(GONE));
     }
 
     /// 一条连接的两头

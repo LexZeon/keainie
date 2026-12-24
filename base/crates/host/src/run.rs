@@ -156,6 +156,8 @@ impl ThisProcess for Current {
 /// 整个进程马上结束，退出码照 Windows 的换成 Mac 的。
 /// 用 _exit：exit 会执行 Mac 这边的收尾函数，别的线程这时可能拿着它们要的锁。
 pub fn exit_now(code: u32) -> ! {
+    // 别的线程可能正在开子进程：从现在起不放行（作业，[`crate::jobs::place_new`]）
+    crate::peer::leave();
     // 是别的底座开的子进程：先把完整的退出码交回去（ADR 0211）
     crate::child::report_exit(code);
     crate::runtime_registry::finish(code);

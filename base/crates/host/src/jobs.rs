@@ -125,7 +125,12 @@ pub fn place_new(process: &Arc<MacProcess>, into: &crate::calls::IntoJobs<MacPro
             }
         }
     }
-    into.given.iter().try_for_each(|held| held.job.assign(Arc::clone(process)))
+    into.given.iter().try_for_each(|held| held.job.assign(Arc::clone(process)))?;
+    // 这个进程自己在结束了：退出码也许已经交回去，在作业那边它算走掉了，刚开的就放进去了（PL/job_ended）
+    if crate::peer::leaving() {
+        return Err(Status::PROCESS_IS_TERMINATING);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
