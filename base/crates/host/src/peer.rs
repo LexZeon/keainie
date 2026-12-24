@@ -58,6 +58,8 @@ const JOIN: u8 = 9;
 const ADMIT: u8 = 10;
 /// 你在不在作业里：答 1、0
 const IN_A_JOB: u8 = 11;
+/// 你的令牌现在什么样
+const TOKEN: u8 = 15;
 /// 往你的窗口上画以前要知道的：窗口、是不是整个窗口的 DC → [`View`]
 const LOOK: u8 = 12;
 /// 你那张画面里的一块像素：顶层窗口、哪一块、放在哪儿的 fd（[`Sheet`]）→ 放好了
@@ -368,6 +370,8 @@ pub trait Owner: Send + Sync {
     fn handles(&self) -> &Handles<Object<Mac>>;
     fn close(&self, handle: Handle) -> Status;
     fn peb(&self) -> u64;
+    /// 这个进程的令牌（[`base_nt::token::Token::encode`]）
+    fn token(&self) -> Vec<u8>;
     /// 别的进程要在这里跑的一个调用
     fn run(&self, name: &str, parcel: Parcel, section: Option<Opened<Object<Mac>>>) -> Outcome;
     /// 窗口的 DC 从别的进程看是什么样；不是这个进程的、没了的答 None
@@ -513,6 +517,16 @@ pub(crate) fn in_a_job(mac: u32) -> Result<bool, Status> {
     Ok(answer.number() == Some(0) && answer.wide() == Some(1))
 }
 
+/// `mac` 的令牌现在什么样
+pub(crate) fn token(mac: u32) -> Result<base_nt::token::Token, Status> {
+    let line = connect(mac).map_err(|_| Status::PROCESS_IS_TERMINATING)?;
+    let answer = send(&line, &[TOKEN], None).and_then(|()| receive(&line));
+    let answer = answer.ok().flatten().ok_or(Status::PROCESS_IS_TERMINATING)?;
+    let mut answer = Fields(&answer.0);
+    let bytes = answer.number().filter(|&status| status == 0).and_then(|_| answer.piece());
+    bytes.and_then(base_nt::token::Token::decode).ok_or(Status::UNSUCCESSFUL)
+}
+
 /// 答一件：4 字节的状态，成功的后面跟着答案
 fn answer(line: &UnixStream, owner: &impl Owner, kind: u8, mut from: Fields, fd: Option<OwnedFd>) -> io::Result<()> {
     let garbled = || io::Error::from(io::ErrorKind::InvalidData);
@@ -587,6 +601,7 @@ fn answer(line: &UnixStream, owner: &impl Owner, kind: u8, mut from: Fields, fd:
             let body = answers.iter().fold(body, |body, (at, bytes)| body.wide(*at).piece(bytes));
             send(line, &body.0, None)
         }
+        TOKEN => send(line, &Body::default().number(0).piece(&owner.token()).0, None),
         LOOK => {
             let (window, whole) = from.number().zip(from.byte()).ok_or_else(garbled)?;
             match owner.look(window, whole != 0) {

@@ -135,6 +135,8 @@ const ATTRIBUTE_IMAGE_NAME: u64 = 0x2_0005;
 const ATTRIBUTE_HANDLE_LIST: u64 = 0x2_000b;
 /// 开好就放进这几个作业（PROC_THREAD_ATTRIBUTE_JOB_LIST，号照 Wine 的 winternl.h 的 PS_ATTRIBUTE_JOB_LIST）
 const ATTRIBUTE_JOB_LIST: u64 = 0x2_0013;
+/// 子进程用哪个令牌（文档「CreateProcessAsUserW」的 hToken；号照 Wine 的 winternl.h 的 PS_ATTRIBUTE_TOKEN）
+const ATTRIBUTE_TOKEN: u64 = 0x6_0002;
 /// 文档「Process Creation Flags」的 CREATE_BREAKAWAY_FROM_JOB，在进程的标志里是这一位（Wine 的 winternl.h）
 const PROCESS_CREATE_FLAGS_BREAKAWAY: u32 = 1;
 /// `NtCreateUserProcess` 的进程标志：把标了继承的句柄交给子进程（CreateProcess 的 bInheritHandles）。
@@ -184,6 +186,7 @@ mod more;
 mod paint;
 mod params;
 mod timer;
+mod tokens;
 mod vmem;
 
 /// 启动参数（RTL_USER_PROCESS_PARAMETERS）里几样东西的位置，和 [`base_nt::start`] 摆的一样
@@ -779,6 +782,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtSetInformationProcess" => Self::set_process,
             "NtGetNextThread" => Self::get_next_thread,
             "NtAdjustPrivilegesToken" => Self::adjust_privileges,
+            "NtAdjustGroupsToken" => Self::adjust_groups,
+            "NtCompareTokens" => Self::compare_tokens,
+            "NtDuplicateToken" => Self::duplicate_token,
+            "NtFilterToken" => Self::filter_token,
+            "NtImpersonateAnonymousToken" => Self::impersonate_anonymous,
+            "NtOpenThreadToken" => Self::open_thread_token,
+            "NtOpenThreadTokenEx" => Self::open_thread_token_ex,
+            "NtSetInformationToken" => Self::set_token,
             "NtAreMappedFilesTheSame" => Self::mapped_files_same,
             "NtQuerySystemInformationEx" => Self::query_system_ex,
             "NtQuerySecurityObject" => Self::query_security,
@@ -1474,24 +1485,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 文档「NtQuerySecurityObject」的 5 个参数：句柄、要哪几样、放在哪、多大、实际多大放在哪（规矩在 [`security::query`]）
     fn query_security(&self, a: &Arguments) -> Status {
-        // 伪句柄有全部权限
-        let opened = match a.handle(0) {
-            CURRENT_PROCESS => <H::Process as process::Process>::this()
-                .map(|p| Object::Process(Arc::new(p)))
-                .ok_or(Status::NOT_IMPLEMENTED),
-            CURRENT_THREAD => base_nt::thread::Thread::current().map(Object::Thread).ok_or(Status::NOT_IMPLEMENTED),
-            handle => return self.query_security_of(self.handles.get(handle).map(|o| (o.object, o.access)), a),
-        };
-        self.query_security_of(opened.map(|object| (object, u32::MAX)), a)
+        let opened = self.secured_object(a.handle(0));
+        security::query(&self.memory, opened, a.get(1) as u32, a.get(2), a.get(3) as u32, a.get(4))
     }
 
-    fn query_security_of(&self, opened: Result<(Object<H>, u32), Status>, a: &Arguments) -> Status {
-        security::query(&self.memory, opened, a.get(1) as u32, a.get(2), a.get(3) as u32, a.get(4))
+    /// 句柄指着的对象和权限；伪句柄有全部权限
+    fn secured_object(&self, handle: Handle) -> Result<(Object<H>, u32), Status> {
+        let object = match handle {
+            CURRENT_PROCESS => <H::Process as process::Process>::this().map(|p| Object::Process(Arc::new(p))),
+            CURRENT_THREAD => base_nt::thread::Thread::current().map(Object::Thread),
+            handle => return self.handles.get(handle).map(|o| (o.object, o.access)),
+        };
+        object.map(|object| (object, u32::MAX)).ok_or(Status::NOT_IMPLEMENTED)
     }
 
     /// 文档「ZwSetSecurityObject」的 3 个参数：句柄、改哪几样、新的描述符在哪（规矩在 [`security::set`]）
     fn set_security(&self, a: &Arguments) -> Status {
-        security::set(&self.handles, &self.memory, a.handle(0), a.get(1) as u32, a.get(2))
+        security::set(&self.memory, || self.secured_object(a.handle(0)), a.get(1) as u32, a.get(2))
     }
 
     /// 文档「ZwCreateEvent」的 5 个参数：句柄放在哪、权限、OBJECT_ATTRIBUTES、类型、开始时触发没有（ADR 0169）。
@@ -2801,7 +2811,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 文档「NtQueryInformationToken」的 5 个参数：令牌、查什么、放在哪、多大、实际要多大放在哪。
     fn query_token(&self, a: &Arguments) -> Status {
         let query = || {
-            let answer = base_nt::token::query(&self.handles, &self.token, a.handle(0), a.get(1) as u32, a.get(2))?;
+            let class = a.get(1) as u32;
+            let answer = match base_nt::token::query(&self.handles, &self.token, a.handle(0), class, a.get(2)) {
+                // 连着的令牌：先看长度，再说没有（/linked_8）；多大都写
+                Err(Status::NO_SUCH_LOGON_SESSION) => {
+                    self.memory.write(a.get(4), &8u32.to_le_bytes());
+                    let exact = a.get(3) & 0xffff_ffff == 8;
+                    return Err(if exact { Status::NO_SUCH_LOGON_SESSION } else { Status::INFO_LENGTH_MISMATCH });
+                }
+                answer => answer?,
+            };
+            if base_nt::token::is_exact(class) && a.get(3) & 0xffff_ffff != answer.size as u64 {
+                self.memory.write(a.get(4), &(answer.size as u32).to_le_bytes());
+                return Err(Status::INFO_LENGTH_MISMATCH);
+            }
             self.give_at_least(a.get(2), a.get(3) & 0xffff_ffff, a.get(4), &answer)
         };
         query().err().unwrap_or(Status::SUCCESS)
@@ -7902,10 +7925,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.memory.can_write(process_at, 8) || !self.memory.can_write(thread_at, 8) {
             return Status::ACCESS_VIOLATION;
         }
-        let launch = match self.read_launch(a.get(8)) {
+        let mut launch = match self.read_launch(a.get(8)) {
             Ok(launch) => launch,
             Err(status) => return status,
         };
+        let given =
+            self.attributes(list).into_iter().find(|item| item[0] == ATTRIBUTE_TOKEN).map(|item| item[2] as Handle);
+        let token = match self.token_for_child(given) {
+            Ok(token) => token,
+            Err(status) => return status,
+        };
+        if token.is_limited() {
+            // 不悄悄装作拦住了：程序以为关进沙箱的，其实能碰的和这个用户一样多
+            self.not_done("NtCreateUserProcess", ATTRIBUTE_TOKEN as u32, Some("收窄的令牌：只记着，不真的拦"));
+        }
+        launch.token = token.encode();
         let exe = match self.find_image(list) {
             Ok(exe) => exe,
             Err(status) => return status,
@@ -8035,6 +8069,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             environment,
             desktop: self.place.for_child(Self::thread_id(), &text(DESKTOP)?),
             standard: [u64_at(STANDARD_INPUT), u64_at(STANDARD_OUTPUT), u64_at(STANDARD_ERROR)],
+            token: Vec::new(),
             handles: Vec::new(),
         })
     }

@@ -79,6 +79,14 @@ pub trait Process {
         let _ = job;
         Err(Status::NOT_IMPLEMENTED)
     }
+    /// 它的令牌现在的样子（照抄的一份，`NtOpenProcessToken` 打开别的进程的）
+    fn token(&self) -> Result<crate::token::Token, Status> {
+        Err(Status::NOT_IMPLEMENTED)
+    }
+    /// 它这个对象的描述符放在哪；`None` 是这里没有地方放
+    fn security(&self) -> Option<&crate::security::Secured> {
+        None
+    }
     /// 它在不在随便哪个作业里（文档「IsProcessInJob」的 JobHandle 是空的）
     fn in_a_job(&self) -> Result<bool, Status> {
         Err(Status::NOT_IMPLEMENTED)

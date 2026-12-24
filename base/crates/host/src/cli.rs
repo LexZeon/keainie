@@ -39,8 +39,14 @@ fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
             output,
             error,
         };
-        let inherited = launch.handles.clone();
-        let Err(error) = crate::run::run_in_ntdll(ntdll.as_ref(), exe.as_ref(), start, inherited, fds, &launch.desktop);
+        let token = base_nt::token::Token::decode(&launch.token).ok_or("父进程交过来的令牌不对")?;
+        let parent = crate::run::FromParent {
+            inherited: launch.handles.clone(),
+            fds,
+            desktop: launch.desktop.clone(),
+            token: Some(token),
+        };
+        let Err(error) = crate::run::run_in_ntdll(ntdll.as_ref(), exe.as_ref(), start, parent);
         crate::child::report_failure(crate::child::status_of(&error));
         return Err(error.into());
     }
@@ -73,7 +79,7 @@ fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
         error: 0,
     };
     if in_ntdll {
-        match crate::run::run_in_ntdll(ntdll.as_ref(), exe.as_ref(), start, Vec::new(), Vec::new(), "")? {}
+        match crate::run::run_in_ntdll(ntdll.as_ref(), exe.as_ref(), start, Default::default())? {}
     }
     match crate::run::run(ntdll.as_ref(), exe.as_ref(), start)? {}
 }

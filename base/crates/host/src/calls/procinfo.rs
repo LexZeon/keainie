@@ -20,6 +20,8 @@ const PROCESS_CYCLE_TIME: u32 = 38;
 const PROCESS_THREAD_STACK_ALLOCATION: u32 = 41;
 /// 查、设线程的两类（文档「GetThreadTimes」「SetThreadDescription」；编号参照 Wine 的 ThreadTimes、ThreadNameInformation）
 const THREAD_TIMES: u32 = 1;
+/// 冒充谁（ntddk.h 的 ThreadImpersonationToken，文档「SetThreadToken」用它）
+const THREAD_IMPERSONATION_TOKEN: u32 = 5;
 /// 把每条线程里一个 TLS 槽清零（参照 Wine 的 ThreadZeroTlsCell，TlsFree 用它）
 const THREAD_ZERO_TLS_CELL: u32 = 10;
 /// 文档「TEB structure」（winternl.h）里 64 位的 TlsSlots（64 个指针）和 TlsExpansionSlots（指着另外 1024 个）在哪
@@ -229,6 +231,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let class = a.get(1) as u32;
         if class == THREAD_ZERO_TLS_CELL {
             return self.zero_tls_cell(a);
+        }
+        if class == THREAD_IMPERSONATION_TOKEN {
+            return self.set_thread_impersonation(a);
         }
         if let Some(status) = self.tune_thread(a) {
             return status;

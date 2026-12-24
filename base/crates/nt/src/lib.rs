@@ -237,6 +237,15 @@ impl Status {
     /// 对象没有安全描述符，设不了（STATUS_NO_SECURITY_ON_OBJECT，SM/bad_none）
     pub const NO_SECURITY_ON_OBJECT: Status = Status(0xC000_00D7);
     pub const NO_TOKEN: Status = Status(0xC000_007C);
+    /// 令牌这一边的（都是 [MS-ERREF] 2.3.1 里的名字）
+    pub const INVALID_OWNER: Status = Status(0xC000_005A);
+    pub const INVALID_PRIMARY_GROUP: Status = Status(0xC000_005B);
+    pub const CANT_DISABLE_MANDATORY: Status = Status(0xC000_005D);
+    pub const NO_SUCH_LOGON_SESSION: Status = Status(0xC000_005F);
+    pub const BAD_IMPERSONATION_LEVEL: Status = Status(0xC000_00A5);
+    pub const CANT_OPEN_ANONYMOUS: Status = Status(0xC000_00A6);
+    pub const BAD_TOKEN_TYPE: Status = Status(0xC000_00A8);
+    pub const INVALID_LABEL: Status = Status(0xC000_0446);
     pub const NOT_A_DIRECTORY: Status = Status(0xC000_0103);
     pub const INVALID_DEVICE_REQUEST: Status = Status(0xC000_0010);
     pub const FILE_IS_A_DIRECTORY: Status = Status(0xC000_00BA);

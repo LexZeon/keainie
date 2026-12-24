@@ -93,6 +93,19 @@ impl process::Process for MacProcess {
     fn join_job(&self, job: u64) -> Result<base_nt::job::Tie, Status> {
         crate::jobs::join(self, job)
     }
+    fn token(&self) -> Result<base_nt::token::Token, Status> {
+        match self {
+            MacProcess::This => Err(Status::NOT_IMPLEMENTED),
+            // 结束了的问不到了
+            gone if gone.exit_code().is_some() => Err(Status::NOT_IMPLEMENTED),
+            other => crate::peer::token(crate::jobs::mac_of(other)),
+        }
+    }
+    fn security(&self) -> Option<&base_nt::security::Secured> {
+        static MINE: base_nt::security::Secured = base_nt::security::Secured::new();
+        // 别的进程的：在这里改了那边看不见，不收
+        matches!(self, MacProcess::This).then_some(&MINE)
+    }
     fn in_a_job(&self) -> Result<bool, Status> {
         crate::jobs::in_any(self)
     }
@@ -113,6 +126,9 @@ impl crate::peer::Owner for Calls<Mac, Current> {
     }
     fn peb(&self) -> u64 {
         self.this_process().peb
+    }
+    fn token(&self) -> Vec<u8> {
+        self.token.encode()
     }
     fn run(&self, name: &str, parcel: Parcel, section: Option<Opened<Object<Mac>>>) -> Outcome {
         self.run_for_another(name, parcel, section)
@@ -378,28 +394,36 @@ fn set_drives(drives: &files::Drives, system: &Path, print: Option<&str>) -> Res
     Ok(())
 }
 
+/// 别的底座开的子进程：那边交过来的东西。不是子进程的都是空的
+#[derive(Default)]
+pub struct FromParent {
+    pub inherited: Vec<Inherited>,
+    pub fds: Vec<OwnedFd>,
+    /// 在哪个窗口站的哪个桌面上
+    pub desktop: String,
+    /// 用哪个令牌；没有的照这台机器的用户
+    pub token: Option<base_nt::token::Token>,
+}
+
 /// 和 [`run`] 一样执行 `exe`，但走 ntdll.dll 自己的启动流程（ADR 0162）：只放 exe 和 ntdll.dll，往 ntdll.dll 里填 unix 调用的入口，
 /// 再照 Wine 的 unix 侧从 `LdrInitializeThunk` 进去。exe 的导入、TLS、要装的 dll 都交给 ntdll.dll 的装载器。
-pub fn run_in_ntdll(
-    ntdll: &Path,
-    exe: &Path,
-    mut start: Start,
-    inherited: Vec<Inherited>,
-    inherited_fds: Vec<OwnedFd>,
-    desktop: &str,
-) -> Result<Infallible, Error> {
+pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromParent) -> Result<Infallible, Error> {
     let ntdll_path = ntdll.to_path_buf();
     let file = std::fs::read(exe).map_err(|e| Error::File(exe.to_path_buf(), e))?;
     let image = Image::parse(&file)?;
     if image.characteristics & FILE_DLL != 0 {
         return Err(Error::Unsupported("直接执行 dll"));
     }
-    let calls = Arc::new(Calls::<Mac, Current>::new(Current, MacPages::new()?));
+    let mut calls = Calls::<Mac, Current>::new(Current, MacPages::new()?);
+    if let Some(token) = parent.token {
+        calls.token = Arc::new(token);
+    }
+    let calls = Arc::new(calls);
     // 两个 BaseNamedObjects 里的事件、互斥体、信号量几个进程共用（ADR 0288）
     if let Some(shelf) = crate::shared::named() {
         calls.share_names(shelf);
     }
-    calls.start_on_desktop(desktop);
+    calls.start_on_desktop(&parent.desktop);
     // Mac 窗口里的键盘鼠标由输入线程交给它（ADR 0272）；进程里只有这一个
     let weak = Arc::downgrade(&calls);
     crate::mac_input::set_sink(move |input| {
@@ -411,7 +435,7 @@ pub fn run_in_ntdll(
     crate::calls::clipboard::start(&calls);
     let weak = Arc::downgrade(&calls);
     crate::calls::stage::start(move |line| weak.upgrade().and_then(|calls| calls.stage_answer(line)));
-    let inherited = place_inherited(&calls, inherited, inherited_fds)?;
+    let inherited = place_inherited(&calls, parent.inherited, parent.fds)?;
     calls.watch_faults();
     let system = system_folder(ntdll)?;
     // 运行时的指纹：注册表的种子、winsxs 都按它认缓存，只查一次
@@ -540,7 +564,10 @@ pub fn run_in_ntdll(
             eprintln!("底座：别的进程往这个进程放不了句柄：{e}");
         }
         // 是别的底座开的子进程：说装好了，等那边放行再跑（ADR 0211）
-        crate::child::ready_and_wait(base_nt::process::this_id(), main.id(), process.peb() as u64);
+        if let Some(token) = crate::child::ready_and_wait(base_nt::process::this_id(), main.id(), process.peb() as u64)
+        {
+            main.impersonate(Some(Arc::new(token))).map_err(Error::Status)?;
+        }
         thread.start_in_ntdll(init, thread_start, entry, process.peb() as u64)
     })
 }

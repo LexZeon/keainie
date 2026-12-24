@@ -58,7 +58,7 @@ pub fn here() -> bool {
     !lock(&IN).is_empty()
 }
 
-fn mac_of(process: &MacProcess) -> u32 {
+pub(crate) fn mac_of(process: &MacProcess) -> u32 {
     match process {
         MacProcess::This => std::process::id(),
         MacProcess::Child(child) => child.mac(),
