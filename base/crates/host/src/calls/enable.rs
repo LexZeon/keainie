@@ -42,7 +42,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             if !was_disabled {
                 self.windows.with(u64::from(full), |w| w.style |= WS_DISABLED);
-                if thread == Self::thread_id() && self.input.of(thread).focus == full {
+                // 拿走焦点以前也问 WH_CBT（`Window/cbt_dialog`：建对话框先禁用主人）
+                if thread == Self::thread_id() && self.input.of(thread).focus == full && self.cbt_focus(0) {
                     self.change_focus(0);
                 }
                 let _ = self.send(full, WM_ENABLE, 0, 0);

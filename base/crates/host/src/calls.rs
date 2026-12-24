@@ -3409,7 +3409,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             style,
             name: if title.is_some() { 0 } else { title_at },
             class: if class_text.is_some() { 0 } else { class_given },
-            ex_style,
+            // CREATESTRUCT 里的扩展样式是补过的（真 Windows 的 `Window/cbt_create_top`：重叠窗口给 0 的是 100），样式照程序给的
+            ex_style: kept_ex_style,
         };
         // 位置、大小给的 CW_USEDEFAULT 换成系统挑的（ADR 0307）。第几格记在这个进程里（真 Windows 跨进程也接着排，没做）
         {
@@ -3467,6 +3468,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.remove_window(hwnd);
             Status(0)
         };
+        // 装了 WH_CBT 的先问它（[`Calls::cbt_create`]）：不让建的只收一条 WM_NCDESTROY，错误码不动（`Window/cbt_create_block`）；
+        // 改了位置大小的照改过的建
+        let asked = (cs.x, cs.y, cs.cx, cs.cy);
+        if !self.cbt_create(hwnd, &mut cs, title.as_deref(), class_text.as_deref()) {
+            let _ = self.send(hwnd, WM_NCDESTROY, 0, 0);
+            return fail();
+        }
+        if gone() {
+            return Status(0);
+        }
+        if asked != (cs.x, cs.y, cs.cx, cs.cy) {
+            let rect = place(&cs);
+            self.windows.with(u64::from(hwnd), |w| (w.window, w.client) = (rect, rect));
+        }
 
         // 能拖大小的、重叠窗口先问最大最小，宽高照答的夹住（[`Calls::clamp_size`]）
         if asks_min_max(style) {
@@ -3502,7 +3517,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
         match send_create(WM_CREATE, &mut cs) {
             None => return Status(0),
-            Some(-1) => return fail(),
+            // 答 -1 的照 DestroyWindow 销毁：HCBT_DESTROYWND、WM_DESTROY、WM_NCDESTROY（`Window/cbt_create_fails`）
+            Some(-1) => {
+                self.destroy(hwnd);
+                return Status(0);
+            }
             Some(_) => {}
         }
         // 弹出窗口、子窗口建好马上 WM_SIZE、WM_MOVE，看不看得见都发；重叠窗口等第一次显示（真 Windows 2022、2025 的
@@ -4624,6 +4643,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         const ICON_BIG: u64 = 1;
         const ICON_SMALL2: u64 = 2;
         let Some(full) = self.windows.full(hwnd) else { return 0 };
+        // 系统命令先问 WH_CBT（`Window/cbt_sys_maximize`：窗口过程收到以后、动手以前），不让的什么也不做（`cbt_sys_block`）
+        if message == WM_SYSCOMMAND && self.cbt_refuses(base_nt::hook::HCBT_SYSCOMMAND, wparam, lparam, &[]) {
+            return 0;
+        }
         match message {
             // 看不见的不画标题栏，不问图标（真 Windows 的 `Window/destroy_detail`：销毁时先隐藏，接着的 WM_NCACTIVATE(0) 后面没有 WM_GETICON）
             WM_NCACTIVATE if self.windows.with(hwnd, |w| w.style & WS_VISIBLE == 0) == Some(true) => 1,
@@ -5246,7 +5269,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_ACCESS_DENIED);
             return Status(0);
         }
-        self.destroy(full);
+        if !self.destroy(full) {
+            // 钩子不让：答 FALSE、错误码 0（`Window/cbt_destroy_block`）
+            self.set_last_error(0);
+            return Status(0);
+        }
         Status(1)
     }
 
@@ -5260,17 +5287,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     ///
     /// 6. 顶层窗口挂着的菜单最后一起毁（文档「DestroyWindow」）。
     ///
-    /// 窗口过程在这中间又销毁它的，什么也不做（答 TRUE）
-    fn destroy(&self, hwnd: u32) {
+    /// 窗口过程在这中间又销毁它的，什么也不做（答 TRUE）。装了 WH_CBT 的最先问它，不让的答 false
+    fn destroy(&self, hwnd: u32) -> bool {
         use base_nt::window::*;
         /// 真 Windows 销毁顶层窗口时头一条（`Window/destroy_detail` 的 0090），文档没写
         const DESTROY_NOTICE: u32 = 0x0090;
         if !self.destroying.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(hwnd) {
-            return;
+            return true;
+        }
+        let done = || {
+            self.destroying.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&hwnd);
+        };
+        if !self.cbt_destroy(hwnd) {
+            done();
+            return false;
         }
         let Some((style, parent)) = self.windows.with(u64::from(hwnd), |w| (w.style, w.parent)) else {
-            self.destroying.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&hwnd);
-            return;
+            done();
+            return true;
         };
         if parent == 0 {
             let _ = self.send(hwnd, DESTROY_NOTICE, 0, 0);
@@ -5289,7 +5323,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if let Some(menu) = menu {
             self.icons.destroy_menu(menu);
         }
-        self.destroying.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&hwnd);
+        done();
+        true
     }
 
     /// WM_DESTROY：先它，再往下每个子窗口
@@ -5389,7 +5424,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if owner.is_none_or(|owner| owner == me) {
             self.set_foreground(next);
         } else if self.windows.with(u64::from(next), |w| w.thread) == Some(me) {
-            self.activate_here(next, me, base_nt::window::WA_ACTIVE);
+            self.activate_asked(next, me, base_nt::window::WA_ACTIVE);
         }
     }
 
@@ -6076,16 +6111,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 那条线程失去激活（[`Calls::deactivate_here`]）；`hwnd` 那条线程激活它（[`Calls::activate_here`]）。
     /// 是自己这条线程的马上做，别的线程的放一件事进它的队列（[`base_nt::queue::Event`]），它取消息时做：窗口过程要在自己的线程上调
     /// （真 Windows 2022、2025 的 `Window/foreground_other_thread`、`foreground_back`：两边各收各的，WM_ACTIVATEAPP 的 lParam 是对面那条线程）
-    fn set_foreground(&self, hwnd: u32) {
-        self.set_foreground_how(hwnd, base_nt::window::WA_ACTIVE);
+    fn set_foreground(&self, hwnd: u32) -> bool {
+        self.set_foreground_how(hwnd, base_nt::window::WA_ACTIVE)
     }
 
     /// 和 [`Calls::set_foreground`] 一样，`how` 是新窗口 WM_ACTIVATE 的 wParam（点鼠标激活的是 WA_CLICKACTIVE）。
-    /// 别的线程的窗口照 WA_ACTIVE（点鼠标激活总在窗口自己的线程上）
-    fn set_foreground_how(&self, hwnd: u32, how: u32) {
+    /// 别的线程的窗口照 WA_ACTIVE（点鼠标激活总在窗口自己的线程上）。WH_CBT 不让激活的什么也不变，答 false（`Window/cbt_foreground_block`）
+    fn set_foreground_how(&self, hwnd: u32, how: u32) -> bool {
         use base_nt::queue::Event;
         let me = Self::thread_id();
-        let Some(target) = self.windows.with(u64::from(hwnd), |w| w.thread) else { return };
+        let Some(target) = self.windows.with(u64::from(hwnd), |w| w.thread) else { return true };
+        if target == me && !self.cbt_activate(hwnd, how) {
+            return false;
+        }
         let before = self.input.set_foreground(hwnd);
         let before_thread = (before != 0).then(|| self.windows.with(u64::from(before), |w| w.thread)).flatten();
         if let Some(old) = before_thread.filter(|&old| old != target) {
@@ -6104,6 +6142,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.activate_here(hwnd, from, how);
         } else {
             self.push_event(target, Event::Activate { hwnd, from });
+        }
+        true
+    }
+
+    /// 只换这条线程的活动窗口（不动前台）：先问 WH_CBT，再 [`Calls::activate_here`]
+    fn activate_asked(&self, hwnd: u32, from: u64, how: u32) {
+        if self.cbt_activate(hwnd, how) {
+            self.activate_here(hwnd, from, how);
         }
     }
 
@@ -6132,7 +6178,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 .get_mut(&me)
                 .and_then(|q| q.pop_event(filter));
             match event {
-                Some(Event::Activate { hwnd, from }) => self.activate_here(hwnd, from, base_nt::window::WA_ACTIVE),
+                Some(Event::Activate { hwnd, from }) => self.activate_asked(hwnd, from, base_nt::window::WA_ACTIVE),
                 Some(Event::Deactivate { to }) => self.deactivate_here(to),
                 Some(Event::EndSession { ending, flags }) => self.end_session_here(ending, flags),
                 Some(Event::Sent(letter)) => self.handle(letter),
@@ -6222,12 +6268,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 键盘焦点给这条线程的 `hwnd`（SetFocus、DefWindowProc 收到 WM_ACTIVATE，文档「SetFocus」）：答换之前的焦点。
     /// 已经是它的什么也不发。它的顶层窗口不是活动窗口的先激活：这条线程有前台（或者谁都没有）时换前台，不然只换这条线程的活动窗口。
-    /// 激活时 DefWindowProc 已经把焦点给了它，真 Windows 接着照样再换一次、答的是那时的焦点（`Window/focus_switch`）
+    /// 激活时 DefWindowProc 已经把焦点给了它，真 Windows 接着照样再换一次、答的是那时的焦点（`Window/focus_switch`）。
+    /// WH_CBT 最先问一次，后面那次不再问（`Window/cbt_focus_a`）；不让的答 0、错误码 5（`cbt_focus_block`）
     fn focus(&self, hwnd: u32) -> u32 {
+        const ERROR_ACCESS_DENIED: u32 = 5;
         let me = Self::thread_id();
         let current = self.input.of(me).focus;
         if current == hwnd {
             return current;
+        }
+        if !self.cbt_focus(hwnd) {
+            self.set_last_error(ERROR_ACCESS_DENIED);
+            return 0;
         }
         if let Some(top) = self.windows.top_level(u64::from(hwnd)).filter(|&top| top != self.input.of(me).active) {
             let foreground = self.input.foreground();
@@ -6235,7 +6287,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if owner.is_none_or(|owner| owner == me) {
                 self.set_foreground(top);
             } else {
-                self.activate_here(top, me, base_nt::window::WA_ACTIVE);
+                self.activate_asked(top, me, base_nt::window::WA_ACTIVE);
             }
         }
         if self.windows.full(u64::from(hwnd)).is_none() {
@@ -6288,6 +6340,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let hwnd = a.get(0);
         if hwnd == 0 {
+            if !self.cbt_focus(0) {
+                self.set_last_error(ERROR_ACCESS_DENIED);
+                return Status(0);
+            }
             return Status(self.change_focus(0));
         }
         let Some((full, thread)) = self.windows.full(hwnd).zip(self.windows.with(hwnd, |w| w.thread)) else {
@@ -6313,8 +6369,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
-        self.set_foreground(top);
-        Status(1)
+        Status(u32::from(self.set_foreground(top)))
     }
 
     /// `NtUserGetForegroundWindow`：前台窗口（文档「GetForegroundWindow」），没有答 0

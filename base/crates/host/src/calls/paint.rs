@@ -579,21 +579,25 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// GetDC、GetWindowDC、GetDCEx 的窗口：0 和桌面窗口都是整个屏幕（答 0），不在的答 None、错误码 1400
+    fn dc_window(&self, hwnd: u64) -> Option<u32> {
+        if hwnd == 0 || hwnd as u32 == base_nt::window::DESKTOP {
+            return Some(0);
+        }
+        let window = self.windows.full(hwnd);
+        if window.is_none() {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+        }
+        window
+    }
+
     /// `NtUserGetDCEx(窗口, 裁剪区域, 标志)`（文档「GetDCEx」）：窗口是 0 的是整个屏幕；DCX_WINDOW 的原点在窗口左上角。
     /// 裁剪区域还没做（当没给）。窗口不在答 0、错误码 1400
     pub(super) fn get_dc(&self, a: &Arguments) -> Status {
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
         }
-        let hwnd = a.get(0);
-        let window = if hwnd == 0 {
-            0
-        } else if let Some(full) = self.windows.full(hwnd) {
-            full
-        } else {
-            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
-            return Status(0);
-        };
+        let Some(window) = self.dc_window(a.get(0)) else { return Status(0) };
         let whole = a.get(2) as u32 & DCX_WINDOW != 0;
         Status(self.new_dc(window, whole, None, false).unwrap_or(0))
     }
@@ -603,15 +607,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
         }
-        let hwnd = a.get(0);
-        let window = if hwnd == 0 {
-            0
-        } else if let Some(full) = self.windows.full(hwnd) {
-            full
-        } else {
-            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
-            return Status(0);
-        };
+        let Some(window) = self.dc_window(a.get(0)) else { return Status(0) };
         Status(self.new_dc(window, false, None, false).unwrap_or(0))
     }
 
@@ -644,10 +640,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
         }
-        let Some(window) = self.windows.full(a.get(0)) else {
-            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
-            return Status(0);
-        };
+        let Some(window) = self.dc_window(a.get(0)) else { return Status(0) };
         Status(self.new_dc(window, true, None, false).unwrap_or(0))
     }
 
