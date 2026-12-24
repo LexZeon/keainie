@@ -30,6 +30,7 @@
  *   DisplayConfigGetDeviceInfo、D3DKMTOpenAdapterFromLuid、D3DKMTOpenAdapterFromGdiDisplayName。
  * 剪贴板（w_clipboard.h）：谁能打开、自动有的格式、说好要了才给的、主人没了、盯着的、别的程序放的；会先清空剪贴板。
  * 20 秒还没完就自己退出（卡在等别的进程答消息时，不拖住整个工作流）。
+ * 200 秒还没完就自己退出（卡在等别的进程答消息时，不拖住整个工作流）。
  * 编译：answers.sh build-window <输出.exe> */
 #include <windows.h>
 #include <stdio.h>
@@ -460,6 +461,7 @@ static void where(const char *name)
 #include "w_barpic.h"
 #include "w_menumark.h"
 #include "w_seethru.h"
+#include "w_threads.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -698,5 +700,7 @@ second_half:
     probe_turned_source();
     probe_turned_more();
     printf("%s\tok\n", first ? "END" : "END_rest");
+    probe_threads();
+    printf("END\tok\n");
     return 0;
 }

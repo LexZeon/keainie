@@ -61,12 +61,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_INVALID_PARAMETER);
             return Status(0);
         }
-        self.queues
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .entry(Self::thread_id())
-            .or_default()
-            .set_keys(base_nt::input::Keys(keys));
+        self.with_own_queue(|queue| queue.set_keys(base_nt::input::Keys(keys)));
         Status(1)
     }
 

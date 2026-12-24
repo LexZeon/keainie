@@ -350,9 +350,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let letter = Arc::new(Letter::new(0, 0, 0, 0, &[], false, How::Wait, me));
         let back = Back::default();
         errand(process, name, parcel, letter.clone(), back.clone());
-        // 那边自己会照标志等到时间；这里只防它整个停住了。只要它还有响应就一直等的（SMTO_NOTIMEOUTIFNOTHUNG）不设
+        // 那边自己会照标志等到时间；这里只防它整个停住了。只要它还有响应就一直等的（SMTO_NOTIMEOUTIFNOTHUNG）、时间给 0 一直等的不设
         let (flags, longest) = patience.unwrap_or((SMTO_NOTIMEOUTIFNOTHUNG, Duration::ZERO));
-        let until = (flags & SMTO_NOTIMEOUTIFNOTHUNG == 0).then(|| Instant::now() + longest + Duration::from_secs(1));
+        let ends = flags & SMTO_NOTIMEOUTIFNOTHUNG == 0 && !longest.is_zero();
+        let until = ends.then(|| Instant::now() + longest + Duration::from_secs(1));
         self.hold_on(&letter, flags & SMTO_BLOCK == 0, until);
         let done = back.lock().unwrap_or_else(PoisonError::into_inner).take();
         done.unwrap_or(Err(Status::TIMEOUT))

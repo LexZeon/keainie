@@ -26,7 +26,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use crate::input::{Keys, Origin, VK_PACKET};
+use crate::input::{Keys, Origin, QS_KEY, QS_MOUSEBUTTON, QS_MOUSEMOVE, VK_PACKET};
 use crate::letter::Letter;
 use crate::window::WindowPos;
 
@@ -102,16 +102,6 @@ impl Event {
     fn is_front(&self) -> bool {
         matches!(self, Event::Activate { .. } | Event::Deactivate { .. })
     }
-
-    /// 是要窗口 `hwnd` 做的
-    fn is_for(&self, hwnd: u32) -> bool {
-        match self {
-            Event::Sent(letter) => letter.hwnd == hwnd,
-            Event::Place(pos) => pos.hwnd == u64::from(hwnd),
-            Event::Show { hwnd: h, .. } | Event::Reframe(h) => *h == hwnd,
-            _ => false,
-        }
-    }
 }
 
 /// 一个计时器（文档「SetTimer」）
@@ -138,6 +128,46 @@ impl Timer {
             time: now.tick,
             pt: now.pt,
         }
+    }
+}
+
+/// 取消息、等消息的时候看不看输入：没响应（文档「IsHungAppWindow」「SendMessageTimeoutW」）照这个算。真 Windows 2025 一样样问的
+/// （tools/ask-windows，问了四十几种；收在 `Window/thr_hung_*` 里的是常见的几种）
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Look {
+    /// 键盘、鼠标、原始输入里看得到一样：睡着等的不算没响应
+    some: bool,
+    /// 不挑窗口，键盘、鼠标都看：IsHungAppWindow 只认这个
+    all: bool,
+}
+
+impl Look {
+    /// 什么都看
+    pub const ALL: Look = Look { some: true, all: true };
+
+    /// MsgWaitForMultipleObjectsEx 等的种类
+    pub fn of_mask(mask: u32) -> Look {
+        const KEY_AND_MOUSE: u32 = QS_KEY | QS_MOUSEMOVE | QS_MOUSEBUTTON;
+        /// 文档「GetQueueStatus」
+        const QS_RAWINPUT: u32 = 0x0400;
+        Look { some: mask & (KEY_AND_MOUSE | QS_RAWINPUT) != 0, all: mask & KEY_AND_MOUSE == KEY_AND_MOUSE }
+    }
+
+    /// GetMessage、PeekMessage 的过滤条件：消息号范围碰得到按键的看得到键盘，碰得到鼠标消息的看得到鼠标
+    pub fn of_filter(filter: &Filter) -> Look {
+        let reaches = |first: u32, last: u32| {
+            (filter.first == 0 && filter.last == 0) || (filter.first <= last && first <= filter.last)
+        };
+        let mut mask = 0;
+        // WM_KEYFIRST 到 WM_KEYLAST，WM_MOUSEFIRST 到 WM_MOUSELAST
+        if reaches(0x0100, 0x0109) {
+            mask |= QS_KEY;
+        }
+        if reaches(0x0200, 0x020E) {
+            mask |= QS_MOUSEMOVE | QS_MOUSEBUTTON;
+        }
+        let look = Look::of_mask(if filter.kinds == 0 { mask } else { mask & filter.kinds });
+        Look { all: look.all && filter.window == Window::Any, ..look }
     }
 }
 
@@ -273,9 +303,12 @@ pub struct Queue {
     handling: Vec<Arc<Letter>>,
     /// 要画的窗口（看得见、更新区域不是空的），先要画的在前
     paint: Vec<u32>,
-    /// 这条线程最近一次取消息（PeekMessage、GetMessage、MsgWaitForMultipleObjectsEx）的时刻，100 纳秒为单位：
-    /// 文档「IsHungAppWindow」5 秒没取过消息的算没响应（[`crate::session`]）
+    /// 这条线程最近一次取消息（PeekMessage、GetMessage、MsgWaitForMultipleObjectsEx）的时刻，100 纳秒为单位
     seen: u64,
+    /// 最近一次把输入都看了的时刻（[`Look::all`]）
+    seen_all: u64,
+    /// 正睡在 GetMessage、MsgWait 里等的是什么
+    asleep: Option<Look>,
     /// 这条线程的插入符（[`crate::caret`]）
     pub caret: crate::caret::Carets,
     /// 这条线程盯着的鼠标（TrackMouseEvent，[`crate::hover`]）
@@ -285,6 +318,11 @@ pub struct Queue {
 }
 
 impl Queue {
+    /// `at` 是建的那一刻：从这时候算起多久没取消息
+    pub fn new(at: u64) -> Queue {
+        Queue { seen: at, seen_all: at, ..Queue::default() }
+    }
+
     pub fn post(&mut self, message: Message) {
         self.changed |= posted_kind(&message);
         self.posted.push_back(message);
@@ -462,17 +500,63 @@ impl Queue {
         self.packet
     }
 
-    /// 时间走到 `now`（取消息、问队列状态之前调）：有计时器刚到点，记成新来的 QS_TIMER
-    /// 这条线程自己来取消息了（[`Queue::seen`]）
-    pub fn looked(&mut self, at: u64) {
+    /// 这条线程自己来取消息了、取到了：醒着
+    pub fn looked(&mut self, at: u64, look: Look) {
+        self.asleep = None;
         self.seen = self.seen.max(at);
+        if look.all {
+            self.seen_all = self.seen_all.max(at);
+        }
     }
 
-    /// 最近一次取消息的时刻（没取过是 0）
+    /// 没有可取的，要睡下去等了
+    pub fn sleep(&mut self, look: Look) {
+        self.asleep = Some(look);
+    }
+
+    /// 睡着等的时候来了要做的事、等到了：看得见输入的，忙从这时候算起；看不见的照旧从睡以前算
+    pub fn wake(&mut self, at: u64) {
+        let Some(look) = self.asleep.take() else { return };
+        if look.some {
+            self.seen = self.seen.max(at);
+        }
+        if look.all {
+            self.seen_all = self.seen_all.max(at);
+        }
+    }
+
+    /// 最近一次取消息的时刻
     pub fn seen(&self) -> u64 {
         self.seen
     }
 
+    /// 在问用户：结束会话的事（[`Event::EndSession`]）拿走了、又睡着等输入，是窗口过程开了对话框（文档「WM_QUERYENDSESSION」），等多久都不算
+    /// 没响应。还没拿走的不算在问：只睡在 MsgWait 里、不取消息的线程永远不来拿
+    pub fn asks_user(&self) -> bool {
+        let pending = self.events.iter().any(|event| matches!(event, Event::EndSession { .. }));
+        !pending && self.asleep.is_some_and(|look| look.some)
+    }
+
+    /// 到 `now` 多久没取消息了，SendMessageTimeout 照这个看它有没有响应：正睡着等输入的是 0（`Window/thr_hung_idle`），
+    /// 睡着只等投递的照样算（`thr_hung_waiting_posted`）
+    pub fn quiet(&self, now: u64) -> u64 {
+        if self.asleep.is_some_and(|look| look.some) {
+            0
+        } else {
+            now.saturating_sub(self.seen)
+        }
+    }
+
+    /// 同 [`Queue::quiet`]，IsHungAppWindow 用的：输入要都看
+    pub fn quiet_all(&self, now: u64) -> u64 {
+        if self.asleep.is_some_and(|look| look.all) {
+            0
+        } else {
+            now.saturating_sub(self.seen_all)
+        }
+    }
+
+    /// 时间走到 `now`（取消息、问队列状态之前调）：有计时器刚到点，记成新来的 QS_TIMER
     pub fn tick(&mut self, now: Now) {
         let before = self.timer_due();
         self.now = now;
@@ -525,7 +609,7 @@ impl Queue {
 
     /// 什么都没有、也没有事要做（消息循环空转的那一圈）：答 true，留下的痕迹和取空了一回一样——「新来的」清零，记下取过。
     /// 有任何一样都答 false、什么也不动，照平常的走
-    pub fn idle(&mut self, at: u64) -> bool {
+    pub fn idle(&mut self, at: u64, look: Look) -> bool {
         let nothing = self.posted.is_empty()
             && self.input.is_empty()
             && self.quit.is_none()
@@ -535,7 +619,7 @@ impl Queue {
             && self.chores_due().is_none();
         if nothing {
             self.changed &= QS_SENDMESSAGE;
-            self.looked(at);
+            self.looked(at, look);
         }
         nothing
     }
@@ -674,12 +758,15 @@ impl Queue {
     /// 别的线程发给它、还没做的没人答了；有这样的答 true（要叫醒等着的）
     pub fn forget_window(&mut self, hwnd: u32) -> bool {
         let mut lost = false;
-        self.events.retain(|event| {
-            let gone = event.is_for(hwnd);
-            if let (true, Event::Sent(letter)) = (gone, event) {
-                lost |= letter.lose();
+        self.events.retain(|event| match event {
+            Event::Sent(letter) => {
+                let gone = letter.forget_window(hwnd);
+                lost |= gone;
+                !gone
             }
-            !gone
+            Event::Place(pos) => pos.hwnd != u64::from(hwnd),
+            Event::Show { hwnd: h, .. } | Event::Reframe(h) => *h != hwnd,
+            _ => true,
         });
         self.posted.retain(|m| m.hwnd != hwnd);
         self.input.retain(|(m, ..)| m.hwnd != hwnd);
@@ -751,10 +838,10 @@ mod tests {
         let now = |at| Now { at, ..Now::default() };
         let mut q = Queue::default();
         q.post(message(W, 0x400));
-        assert!(!q.idle(5) && q.seen() == 0, "有东西的不动");
+        assert!(!q.idle(5, Look::ALL) && q.seen() == 0, "有东西的不动");
         q.changed |= QS_SENDMESSAGE;
         q.posted.clear();
-        assert!(q.idle(7));
+        assert!(q.idle(7, Look::ALL));
         assert_eq!((q.changed, q.seen()), (QS_SENDMESSAGE, 7), "投递的记号清了，发来的留着");
         let busy: [fn(&mut Queue); 10] = [
             |q| q.post(message(0, 0x400)),
@@ -775,7 +862,7 @@ mod tests {
             let mut q = Queue::default();
             fill(&mut q);
             q.tick(now(1));
-            assert!(!q.idle(9) && q.seen() == 0);
+            assert!(!q.idle(9, Look::ALL) && q.seen() == 0);
         }
     }
 
@@ -830,6 +917,54 @@ mod tests {
             assert_eq!(q.take(only(0, 0), true), None);
             assert!(q.wakes(QS_SENDMESSAGE, false));
         }
+    }
+
+    /// 多久没取消息（真 Windows 2025，tools/ask-windows 一样样问的；`Window/thr_hung_*`）：睡在 GetMessage 里不算，醒来开始算；
+    /// 睡在只等投递的 MsgWait 里照样算。IsHungAppWindow 要键盘、鼠标都看、不挑窗口，SendMessageTimeout 看得见一样就行
+    #[test]
+    fn waiting_for_input_is_not_quiet() {
+        const SECOND: u64 = 10_000_000;
+        let posted_only = Look::of_mask(QS_POSTMESSAGE | QS_SENDMESSAGE);
+        let mut q = Queue::new(SECOND);
+        assert_eq!((q.quiet(4 * SECOND), q.quiet_all(4 * SECOND)), (3 * SECOND, 3 * SECOND));
+        q.looked(2 * SECOND, Look::ALL);
+        q.sleep(Look::ALL);
+        assert_eq!((q.quiet(9 * SECOND), q.quiet_all(9 * SECOND)), (0, 0));
+        q.wake(9 * SECOND);
+        assert_eq!((q.quiet(10 * SECOND), q.quiet_all(10 * SECOND)), (SECOND, SECOND));
+        q.looked(11 * SECOND, posted_only);
+        q.sleep(posted_only);
+        assert_eq!((q.quiet(20 * SECOND), q.quiet_all(20 * SECOND)), (9 * SECOND, 11 * SECOND));
+        q.wake(20 * SECOND);
+        assert_eq!(q.quiet(20 * SECOND), 9 * SECOND);
+        // 只等按键的：SendMessageTimeout 当它有响应，IsHungAppWindow 不当
+        q.sleep(Look::of_mask(QS_KEY));
+        assert_eq!((q.quiet(20 * SECOND), q.quiet_all(20 * SECOND)), (0, 11 * SECOND));
+        let look = |window, first, last, kinds| {
+            let look = Look::of_filter(&Filter { window, first, last, kinds });
+            (look.some, look.all)
+        };
+        assert_eq!(look(Window::Any, 0, 0, 0), (true, true));
+        assert_eq!(look(Window::Only(W), 0, 0, 0), (true, false));
+        assert_eq!(look(Window::Any, 0x100, 0x109, 0), (true, false));
+        assert_eq!(look(Window::Any, 0x200, 0x20E, 0), (true, false));
+        assert_eq!(look(Window::Any, 0x100, 0x20E, 0), (true, true));
+        assert_eq!(look(Window::Any, 1, 0xFFFF, 0), (true, true));
+        assert_eq!(look(Window::Any, 0x8005, 0x8005, 0), (false, false));
+        assert_eq!(look(Window::Any, 0, 0, QS_POSTMESSAGE), (false, false));
+        assert_eq!(look(Window::Any, 0, 0, 0x0407), (true, true));
+    }
+
+    #[test]
+    fn a_dialog_during_end_session_asks_the_user() {
+        let mut q = Queue::new(0);
+        q.push_event(Event::EndSession { ending: None, flags: 0 });
+        q.sleep(Look::ALL);
+        assert!(!q.asks_user());
+        assert!(q.pop_event(Some(&Filter { window: Window::Any, first: 0, last: 0, kinds: 0 })).is_some());
+        assert!(q.asks_user());
+        q.looked(1, Look::ALL);
+        assert!(!q.asks_user());
     }
 
     /// 窗口没了、线程没了：没做的、做到一半的都没人答了，发的人不能一直等

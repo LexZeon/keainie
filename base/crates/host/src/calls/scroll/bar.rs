@@ -569,7 +569,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 按着滚动条时等下一件事：鼠标挪了、松开了，到了该再发一次的时候，别的消息（照常交给窗口过程，答 Other）。
     /// 捕获没了答 None
     pub(in crate::calls) fn held_event(&self, again: Option<Instant>) -> Option<HeldEvent> {
-        use base_nt::queue::{Filter, Window, WM_QUIT};
+        use base_nt::queue::{Filter, Look, Window, WM_QUIT};
         const VK_ESCAPE: u64 = 0x1B;
         let me = Self::thread_id();
         let filter = Filter { window: Window::Any, first: 0, last: 0, kinds: 0 };
@@ -581,9 +581,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let now = self.queue_now();
-            let queue = queues.entry(me).or_default();
+            let queue = Self::own_queue(&mut queues);
             queue.tick(now);
-            queue.looked(now.at);
+            queue.looked(now.at, Look::ALL);
             if let Some((m, _)) = queue.take_marked(filter, true) {
                 drop(queues);
                 return Some(match m.message {
@@ -593,12 +593,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     0x0201..=0x0209 | 0x00A1..=0x00A9 => continue,
                     base_nt::keyboard::WM_KEYDOWN if m.wparam == VK_ESCAPE => HeldEvent::Cancel,
                     WM_QUIT => {
-                        self.queues
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .entry(me)
-                            .or_default()
-                            .post_quit(m.wparam as u32 as i32);
+                        self.with_own_queue(|queue| queue.post_quit(m.wparam as u32 as i32));
                         HeldEvent::Cancel
                     }
                     _ => {
@@ -619,6 +614,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 left = Some(left.map_or(until, |l| l.min(until)));
             }
+            queue.sleep(Look::ALL);
             match left {
                 Some(left) => drop(
                     self.queue_changed.wait_timeout(queues, left).unwrap_or_else(std::sync::PoisonError::into_inner),

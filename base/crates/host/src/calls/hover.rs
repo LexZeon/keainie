@@ -120,7 +120,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let now = self.queue_now();
         let posted = {
             let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let queue = queues.entry(thread).or_default();
+            // 建窗口的线程有队列；没有的是线程已经没了，窗口也跟着没
+            let Some(queue) = queues.get_mut(&thread) else { return Status(1) };
             if flags & TME_CANCEL != 0 {
                 queue.hover.cancel(full, flags);
                 None

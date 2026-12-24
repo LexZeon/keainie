@@ -243,7 +243,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return FAILED;
         }
         let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let queue = queues.entry(Self::thread_id()).or_default();
+        let queue = Self::own_queue(&mut queues);
         let waiting: Vec<Vec<u8>> = {
             let records = self.raw_records.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             // 太久没取、整条已经不留了的答一条没动的鼠标，个数照样对得上

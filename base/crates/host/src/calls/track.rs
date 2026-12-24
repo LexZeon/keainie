@@ -793,12 +793,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // WM_QUIT：关菜单，放回去给程序的消息循环（文档「PostQuitMessage」）
             WM_QUIT => {
                 t.done = true;
-                self.queues
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .entry(Self::thread_id())
-                    .or_default()
-                    .post_quit(m.wparam as u32 as i32);
+                self.with_own_queue(|queue| queue.post_quit(m.wparam as u32 as i32));
             }
             _ => self.dispatch_here(m),
         }
@@ -908,7 +903,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 菜单开着时取下一条：这条线程队列里的，什么都取（输入不做命中测试，坐标用 `pt`）；队列空了先发一次
     /// WM_ENTERIDLE(MSGF_MENU, 最上面那层弹出菜单的窗口) 再等。光标停够了的子菜单在这里弹出来。关菜单的要求来了答 None
     fn menu_message(&self, t: &mut Track) -> Option<base_nt::queue::Message> {
-        use base_nt::queue::{Filter, Window};
+        use base_nt::queue::{Filter, Look, Window};
         let me = Self::thread_id();
         let filter = Filter { window: Window::Any, first: 0, last: 0, kinds: 0 };
         let mut idle = false;
@@ -939,9 +934,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let now = self.queue_now();
-            let queue = queues.entry(me).or_default();
+            let queue = Self::own_queue(&mut queues);
             queue.tick(now);
-            queue.looked(now.at);
+            queue.looked(now.at, Look::ALL);
             if let Some((found, _)) = queue.take_marked(filter, true) {
                 return Some(found);
             }
@@ -955,7 +950,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.tell(t, WM_ENTERIDLE, MSGF_MENU, u64::from(t.popups.last().copied().unwrap_or(0)));
                 continue;
             }
-            let due = queues.get(&me).and_then(|queue| queue.next_due());
+            queue.sleep(Look::ALL);
+            let due = queue.next_due();
             let mut left = due.map(|due| std::time::Duration::from_nanos(due.saturating_sub(now.at) * 100));
             for due in [t.hover.map(|h| h.2), t.rolling.map(|r| r.2)].into_iter().flatten() {
                 let until = due.saturating_duration_since(std::time::Instant::now());

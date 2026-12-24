@@ -7,7 +7,7 @@
 
 use crate::window::WindowPos;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// `InSendMessageEx` 答的（文档「InSendMessageEx」）
 pub const ISMEX_NOSEND: u32 = 0;
@@ -20,6 +20,7 @@ pub const ISMEX_REPLIED: u32 = 8;
 pub const SMTO_BLOCK: u32 = 1;
 pub const SMTO_ABORTIFHUNG: u32 = 2;
 pub const SMTO_NOTIMEOUTIFNOTHUNG: u32 = 8;
+pub const SMTO_ERRORONEXIT: u32 = 0x20;
 
 /// 怎么发的
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +89,10 @@ pub struct Letter {
     pub from: u64,
     /// 请对面做的事；没有的是消息
     pub act: Option<Act>,
+    /// 做一件事时最后发的那条消息：它答了，整件事也就答了这个（[`Letter::step`]）
+    pub last_of: Option<(Arc<Letter>, i64)>,
+    /// 请它摆的一批窗口里已经没了的（[`Letter::forget_window`]）
+    gone: Mutex<Vec<u32>>,
     /// 对面开始做过
     begun: AtomicBool,
     /// 对面不会再碰它了（[`Letter::is_over`]）
@@ -125,6 +130,8 @@ impl Letter {
             how,
             from,
             act: None,
+            last_of: None,
+            gone: Mutex::new(Vec::new()),
             begun: AtomicBool::new(false),
             over: AtomicBool::new(false),
             state,
@@ -134,6 +141,15 @@ impl Letter {
     /// 请 `hwnd` 的线程做 `act`，等它做完
     pub fn asking(hwnd: u32, act: Act, from: u64) -> Letter {
         Letter { act: Some(act), ..Letter::new(hwnd, 0, 0, 0, &[], false, How::Wait, from) }
+    }
+
+    /// 做 `whole` 请的事时发给窗口过程的一条消息。真 Windows 上做这件事的是请的那条线程，消息是它一条条发过来的，
+    /// ReplyMessage 只答眼前这一条，后面的照样发、照样做完才答请的人（`Window/thr_reply_moving`、`thr_reply_show`）；
+    /// 是最后一条（`last` 是整件事的答案）的，请的人这时就走（`thr_reply_moved`、`thr_reply_styled`）
+    pub fn step(whole: &Arc<Letter>, hwnd: u32, message: u32, last: Option<i64>) -> Letter {
+        let step = Letter::new(hwnd, message, 0, 0, &[], false, How::Wait, whole.from);
+        step.start();
+        Letter { last_of: last.map(|answer| (whole.clone(), answer)), ..step }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -153,7 +169,7 @@ impl Letter {
         fresh
     }
 
-    /// 对面开始做过没有（没人答的时候，发的人看到的错误码跟着变，真 Windows 的 `Window/xowner_exit_in_proc`、`xsend_thread_gone`）
+    /// 对面开始做过没有
     pub fn begun(&self) -> bool {
         self.begun.load(Ordering::Relaxed)
     }
@@ -165,7 +181,11 @@ impl Letter {
 
     /// 答了（窗口过程返回了，或者 ReplyMessage）。只有头一次算，答 true；已经答过、没人等的答 false
     pub fn answer(&self, answer: Answer) -> bool {
-        self.finish(State::Answered(answer))
+        let first = self.finish(State::Answered(answer));
+        if let (true, Some((whole, answer))) = (first, &self.last_of) {
+            whole.answer((*answer, Vec::new()));
+        }
+        first
     }
 
     /// 没人会答了
@@ -183,6 +203,20 @@ impl Letter {
             *state = end;
         }
         open
+    }
+
+    /// 窗口 `hwnd` 没了，这封信还没开始做：信是给它的就没人答了，答 true。请对面摆一批的，剩下的照样摆
+    /// （真 Windows 的 `Window/thr_batch_first_gone`），都没了才算
+    pub fn forget_window(&self, hwnd: u32) -> bool {
+        let lost = match &self.act {
+            Some(Act::Place(list, _)) => {
+                let mut gone = self.gone.lock().unwrap_or_else(PoisonError::into_inner);
+                gone.push(hwnd);
+                list.iter().all(|p| gone.contains(&(p.hwnd as u32)))
+            }
+            _ => self.hwnd == hwnd,
+        };
+        lost && self.lose()
     }
 
     /// 发的人不等了
@@ -233,6 +267,36 @@ mod tests {
         assert_eq!(l.outcome(), Outcome::Answered((77, vec![1])));
     }
 
+    /// 一批窗口（真 Windows 的 `Window/thr_batch_first_gone`、`thr_batch_all_gone`）：没了一个还得做，都没了才没人答
+    #[test]
+    fn a_batch_is_lost_with_its_last_window() {
+        let at = |hwnd: u32| WindowPos { hwnd: hwnd.into(), after: 0, x: 0, y: 0, cx: 0, cy: 0, flags: 0 };
+        let l = Letter::asking(1, Act::Place(vec![at(1), at(2)], true), 7);
+        assert!(!l.forget_window(1) && !l.forget_window(9));
+        assert_eq!(l.outcome(), Outcome::Pending);
+        assert!(l.forget_window(2));
+        assert_eq!(l.outcome(), Outcome::Lost);
+        let l = letter(How::Wait);
+        assert!(!l.forget_window(2) && l.forget_window(1));
+    }
+
+    /// 做一件事发的几条消息各答各的（真 Windows 的 `Window/thr_reply_moving`、`thr_reply_moved`）：前面的答了整件事还没答，最后一条答了才答，
+    /// 答的是整件事的答案，不是 ReplyMessage 给的
+    #[test]
+    fn a_step_answers_the_whole_only_when_it_is_the_last() {
+        let whole = Arc::new(Letter::asking(1, Act::Style(false, 5), 7));
+        whole.start();
+        let step = Letter::step(&whole, 1, 0x7C, None);
+        assert_eq!((step.flags(), step.from), (ISMEX_SEND, 7));
+        assert!(step.answer((9, Vec::new())));
+        assert_eq!(step.flags(), ISMEX_SEND | ISMEX_REPLIED);
+        assert_eq!((whole.outcome(), whole.flags()), (Outcome::Pending, ISMEX_SEND));
+        let step = Letter::step(&whole, 1, 0x7D, Some(24));
+        assert_eq!(whole.outcome(), Outcome::Pending);
+        assert!(step.answer((9, Vec::new())) && !step.answer((8, Vec::new())));
+        assert_eq!(whole.outcome(), Outcome::Answered((24, Vec::new())));
+    }
+
     /// 到时间不等了的：还没开始做的不做了，正在做的做完没人要
     #[test]
     fn given_up_letters_are_not_handled() {
@@ -246,7 +310,6 @@ mod tests {
         let l = letter(How::Notify);
         assert!(l.lose() && !l.start());
         assert_eq!(l.outcome(), Outcome::Lost);
-        assert!(!l.begun());
     }
 
     /// 不等了以后：对面做完、拿到手不做、没了，都算忙完

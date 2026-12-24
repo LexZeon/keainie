@@ -338,6 +338,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.contexts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).forget_thread(me);
         // 建在别的线程窗口里的子窗口也收：留着的话，再给它发消息的人等一条已经没了的线程
         for top in self.windows.of_thread(me) {
+            let covered = self.windows.with(u64::from(top), |w| (w.parent, w.window));
+            let covered = covered.filter(|&(parent, _)| parent != 0 && self.visible(u64::from(top)));
             for child in self.windows.descendants(top, None).into_iter().rev() {
                 self.forget_window(child);
             }
@@ -345,6 +347,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.change_front(0);
             }
             self.forget_window(top);
+            // 盖着的那块父窗口要重画、要擦（真 Windows 的 `Window/thr_child_left`）
+            if let Some((parent, area)) = covered {
+                if let Some(client) = self.windows.with(u64::from(parent), |w| w.client) {
+                    let area = base_nt::paint::offset(&area, -client.left, -client.top);
+                    self.invalidate(u64::from(parent), area, true);
+                }
+            }
         }
         self.windows.each(|w| w.joined = if w.joined == me { 0 } else { w.joined });
         self.input.forget_thread(me, &self.window_thread());
