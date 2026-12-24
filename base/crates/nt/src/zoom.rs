@@ -20,8 +20,6 @@ pub const WM_QUERYOPEN: u32 = 0x0013;
 /// 文档「WM_SHOWWINDOW」的 lParam：主人最小化了、还原了
 pub const SW_PARENTCLOSING: u64 = 1;
 pub const SW_PARENTOPENING: u64 = 3;
-/// 文档「SetWindowPos」：客户区的画面不搬
-pub const SWP_NOCOPYBITS: u32 = 0x0100;
 /// 文档「WM_SYSCOMMAND」
 pub const SC_SIZE: u32 = 0xF000;
 pub const SC_MOVE: u32 = 0xF010;

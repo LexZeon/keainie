@@ -18,6 +18,7 @@ use base_nt::metrics::Rect;
 use base_nt::paint::{
     intersect, is_empty, offset, pixel, uses_pattern, uses_source, Brush, Fill, Frames, Surface, Tile,
 };
+use base_nt::region::{Region, RGN_AND};
 
 use super::*;
 
@@ -114,7 +115,7 @@ pub(super) struct State {
     /// 表里第几项 → 底座记着的位图（[`bitmap::Held`]）
     bitmaps: std::sync::Mutex<HashMap<u32, bitmap::Held>>,
     /// 表里第几项 → 区域的形状（ADR 0289）
-    regions: std::sync::Mutex<HashMap<u32, base_nt::region::Region>>,
+    regions: std::sync::Mutex<HashMap<u32, Region>>,
     /// 表里第几项 → 图案画刷的图案，是不是单色的（单色的画的时候才照 DC 的文字、背景颜色上色）
     tiles: std::sync::Mutex<HashMap<u32, (std::sync::Arc<Tile>, bool)>>,
     /// DC 表里第几项 → 它的裁剪和存起来的几份（[`clip::Clipping`]）
@@ -530,14 +531,58 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 窗口加上要画的 `rect`（客户区坐标，裁到客户区里）。看不见的窗口不记（`Window/paint_hidden`）
-    pub(super) fn invalidate(&self, hwnd: u64, rect: Rect, erase: bool) {
-        if !self.visible(hwnd) {
-            return;
+    /// 子窗口 `hwnd` 照 `change` 变了：父窗口、兄弟窗口露出来的（[`base_nt::paint::Change::bare`]）要重画、要擦，兄弟的边框也要画。
+    /// 答动手的那条线程要当场画的（[`Calls::paint_bare`]），头一个是父窗口
+    pub(super) fn uncover(&self, hwnd: u32, change: base_nt::paint::Change) -> Vec<u32> {
+        use base_nt::window::WS_CLIPCHILDREN;
+        let parent = self.windows.with(u64::from(hwnd), |w| w.parent).unwrap_or(0);
+        let Some(clips) = self.windows.with(u64::from(parent), |w| w.style & WS_CLIPCHILDREN != 0) else {
+            return Vec::new();
+        };
+        // 它带 WS_CLIPSIBLINGS 的才要看上面的兄弟
+        let places = [change.was, change.now].into_iter().flatten().filter(|_| change.clips);
+        let above = places.flat_map(|place| self.windows.children_near(parent, &place, Some(hwnd)));
+        let above: Vec<Rect> = above.map(|child| child.window).collect();
+        let mut at_once = Vec::new();
+        self.expose(parent, change.bare(clips, &above), hwnd, Some(&mut at_once));
+        at_once
+    }
+
+    /// 窗口 `hwnd` 在 `bare`（屏幕坐标）里的要重画、要擦，和它的子窗口（`but` 除外，边框也要画）分着画（[`base_nt::paint::share`]）。
+    /// `at_once`：当场就画的记在这里；带 WS_CLIPCHILDREN 的，子窗口也当场画，不带的子窗口留到它们自己的 WM_PAINT
+    /// （真 Windows 2025 的 `Window/thr_uncover_open`、`thr_uncover_deep*`）
+    fn expose(&self, hwnd: u32, bare: Region, but: u32, mut at_once: Option<&mut Vec<u32>>) {
+        use base_nt::window::WS_CLIPCHILDREN;
+        let look = self.windows.with(u64::from(hwnd), |w| (w.style, w.client));
+        let Some((style, client)) = look.filter(|_| self.visible(u64::from(hwnd))) else { return };
+        let inside = bare.combine(&Region::rect(client), RGN_AND).unwrap_or_default();
+        let mut children = self.windows.children_near(hwnd, &inside.bounds(), None);
+        children.retain(|child| child.hwnd != but);
+        let clips = style & WS_CLIPCHILDREN != 0;
+        let (own, parts) = base_nt::paint::share(inside, clips, &children);
+        self.windows
+            .with(u64::from(hwnd), |w| w.update.invalidate_region(&own.offset(-client.left, -client.top), true));
+        self.sync_paint(hwnd);
+        if let Some(at_once) = &mut at_once {
+            at_once.push(hwnd);
         }
-        let Some(client) = self.client_size(hwnd) else { return };
-        self.windows.with(hwnd, |w| w.update.invalidate(intersect(&rect, &client), erase));
-        self.sync_paint(hwnd as u32);
+        for (child, part) in children.into_iter().zip(parts).filter(|(_, part)| !part.is_empty()) {
+            let (left, top) = (child.window.left, child.window.top);
+            let size = (child.window.width(), child.window.height());
+            self.windows.with(u64::from(child.hwnd), |w| w.update.add_border(&part.offset(-left, -top), size));
+            self.expose(child.hwnd, part, but, at_once.as_deref_mut().filter(|_| clips));
+        }
+    }
+
+    /// 子窗口变了，动手的那条线程当场擦父窗口、画兄弟窗口的边框、背景（`list` 是 [`Calls::uncover`] 答的）；别的线程的留到它们自己的
+    /// WM_PAINT（真 Windows 的 `Window/thr_uncover_far_hide`、`thr_uncover_self_hide`）。父窗口没了答 None
+    pub(super) fn paint_bare(&self, list: &[u32]) -> Option<()> {
+        let (&parent, others) = list.split_first()?;
+        self.erase_now(parent)?;
+        for &hwnd in others.iter().filter(|&&hwnd| self.owns(hwnd)) {
+            let _ = self.pay_owed(hwnd);
+        }
+        Some(())
     }
 
     /// 欠着的边框、背景现在就画（DefWindowProc 收到 WM_SYNCPAINT、GetUpdateRect 和 GetUpdateRgn 说要擦、RDW_ERASENOW）：
@@ -578,7 +623,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 发 WM_ERASEBKGND（wParam 是一个画在客户区上的 DC，只画在 `clip`、`region` 里，都是客户区坐标），答窗口过程答的；窗口没了答 None。
     /// 答 0（没擦）的记下来，以后的 BeginPaint 报 fErase 直到擦成了（`Window/paint_erase_later`）
-    fn send_erase_in(&self, hwnd: u32, clip: Option<Rect>, region: Option<&base_nt::region::Region>) -> Option<i64> {
+    fn send_erase_in(&self, hwnd: u32, clip: Option<Rect>, region: Option<&Region>) -> Option<i64> {
         let hdc = self.new_dc(hwnd, false, clip, true);
         if let (Some(hdc), Some(region)) = (hdc, region) {
             if region.rects().len() > 1 {

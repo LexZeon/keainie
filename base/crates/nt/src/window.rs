@@ -45,6 +45,9 @@ pub const WS_EX_TRANSPARENT: u32 = 0x0000_0020;
 /// 文档「Extended Window Styles」：点它也不激活，系统也不拿它当下一个活动窗口
 pub const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
 pub const WS_CLIPSIBLINGS: u32 = 0x0400_0000;
+/// 文档「Window Class Styles」：客户区的高、宽变了整个重画
+pub const CS_VREDRAW: u32 = 0x0001;
+pub const CS_HREDRAW: u32 = 0x0002;
 /// 文档「Window Styles」：画父窗口时不画到子窗口上
 pub const WS_CLIPCHILDREN: u32 = 0x0200_0000;
 pub const WS_MINIMIZE: u32 = 0x2000_0000;
@@ -198,6 +201,8 @@ pub const SWP_NOACTIVATE: u32 = 0x0010;
 pub const SWP_FRAMECHANGED: u32 = 0x0020;
 pub const SWP_SHOWWINDOW: u32 = 0x0040;
 pub const SWP_HIDEWINDOW: u32 = 0x0080;
+/// 客户区的画面不搬
+pub const SWP_NOCOPYBITS: u32 = 0x0100;
 pub const SWP_NOOWNERZORDER: u32 = 0x0200;
 pub const SWP_NOSENDCHANGING: u32 = 0x0400;
 /// 不产生 WM_SYNCPAINT（文档「SetWindowPos」）
@@ -362,6 +367,11 @@ impl CreateStruct {
     }
 }
 
+/// 宽高照 MINMAXINFO（10 个数，[`crate::zoom::min_max_info`]）里最小、最大能拖到多大夹住，不小于 0
+pub fn within(info: &[i32; 10], cx: i32, cy: i32) -> (i32, i32) {
+    (cx.min(info[8]).max(info[6]).max(0), cy.min(info[9]).max(info[7]).max(0))
+}
+
 /// 刚显示时 WM_WINDOWPOSCHANGED 的标志里真 Windows 多给的一位、刚隐藏时多给的一位（文档没写；
 /// 真 Windows 2022、2025 的 `Window/show_detail` 10001843、`destroy_detail` 20001897、`hide_flags`）
 pub const SWP_SHOWN_EXTRA: u32 = 0x1000_0000;
@@ -471,6 +481,17 @@ struct Slot {
     window: Option<Window>,
     /// 顶层窗口的 Z 序：越大越在上面（ADR 0273）。新建的在最上面
     z: u64,
+}
+
+/// [`Windows::children_near`] 答的一个子窗口
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Near {
+    pub hwnd: u32,
+    pub window: Rect,
+    /// 带 WS_CLIPSIBLINGS
+    pub clips: bool,
+    /// 带 WS_EX_TRANSPARENT
+    pub see_through: bool,
 }
 
 impl Slot {
@@ -721,6 +742,31 @@ impl Windows {
     /// `parent` 的子窗口（只是下一层），按 Z 序从上往下（DestroyWindow 一个个销毁，ADR 0275）
     pub fn children(&self, parent: u32) -> Vec<u32> {
         self.listed(|w| w.parent == parent && parent != 0)
+    }
+
+    /// `parent` 的子窗口里看得见、和 `near`（屏幕坐标）有重叠的，按 Z 序从上往下；给了 `over` 的只要排在它上面的。
+    /// 画一笔就要问一次，所以一趟扫完，不一个个去问
+    pub fn children_near(&self, parent: u32, near: &Rect, over: Option<u32>) -> Vec<Near> {
+        let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let floor = match over {
+            Some(over) => match Windows::find(&slots, u64::from(over)) {
+                Some(index) => slots[index].z + 1,
+                None => return Vec::new(),
+            },
+            None => 0,
+        };
+        let mut found: Vec<(u64, Near)> = Vec::new();
+        for slot in slots.iter().filter(|slot| slot.z >= floor) {
+            let child = |w: &&Window| parent != 0 && w.parent == parent && w.style & WS_VISIBLE != 0;
+            let Some(w) = slot.window.as_ref().filter(child) else { continue };
+            if !crate::paint::is_empty(&crate::paint::intersect(&w.window, near)) {
+                let clips = w.style & WS_CLIPSIBLINGS != 0;
+                let see_through = w.ex_style & WS_EX_TRANSPARENT != 0;
+                found.push((slot.z, Near { hwnd: slot.handle(), window: w.window, clips, see_through }));
+            }
+        }
+        found.sort_by_key(|&(z, _)| std::cmp::Reverse(z));
+        found.into_iter().map(|(_, near)| near).collect()
     }
 
     /// 主人是 `owner` 的顶层窗口，按 Z 序从上往下（DestroyWindow 先销毁它们，真 Windows 的 `Window/destroy_tree`，ADR 0275）
@@ -1678,5 +1724,40 @@ mod tests {
         assert_eq!(next(b, d, Recent), Some(c));
         windows.with(u64::from(b), |w| w.style &= !WS_VISIBLE);
         assert_eq!(next(b, 0, Under), Some(c));
+    }
+
+    /// 画的时候问的：看得见、碰得着的子窗口，从上往下；只要某一个上面的
+    #[test]
+    fn near_children_come_from_the_top_down() {
+        let windows = Windows::new();
+        let at = |left| Rect { left, top: 0, right: left + 10, bottom: 10 };
+        let p = windows.add(plain()).unwrap();
+        let child = |left, style| {
+            windows.add(Window { parent: p, style: WS_CHILD | style, window: at(left), ..plain() }).unwrap()
+        };
+        let a = child(0, WS_VISIBLE | WS_CLIPSIBLINGS);
+        let _hidden = child(0, 0);
+        let b = child(5, WS_VISIBLE);
+        let c = child(8, WS_VISIBLE);
+        let _far = child(10, WS_VISIBLE);
+        let names = |over| windows.children_near(p, &at(0), over).iter().map(|n| n.hwnd).collect::<Vec<_>>();
+        assert_eq!(names(None), [a, b, c], "先建的在上面，只挨着边的不算");
+        assert_eq!((names(Some(c)), names(Some(a))), (vec![a, b], vec![]));
+        assert_eq!(names(Some(0xdead)), []);
+        assert_eq!(
+            windows.children_near(p, &at(0), Some(b)),
+            [Near { hwnd: a, window: at(0), clips: true, see_through: false }]
+        );
+        assert_eq!(windows.children_near(0, &at(0), None), []);
+    }
+
+    /// 能拖大小的窗口宽高照 MINMAXINFO 夹住：最小在最大后面算，不会是负的
+    #[test]
+    fn sizes_stay_within_min_max_info() {
+        let info = [0, 0, 0, 0, 0, 0, 136, 39, 1940, 1100];
+        assert_eq!(within(&info, 200, 150), (200, 150));
+        assert_eq!(within(&info, 1, 5000), (136, 1100));
+        assert_eq!(within(&[0; 10], 200, 150), (0, 0));
+        assert_eq!(within(&[0, 0, 0, 0, 0, 0, 300, -5, 200, -9], 250, 250), (300, 0));
     }
 }

@@ -454,6 +454,403 @@ static void xt_hung_end(void)
     xt_print("hung_delivered");
 }
 
+/* ---- 哪一条是最后一条，线程没了答什么 ---- */
+
+enum { XL_BOX, XL_BOX2, XL_DAD, XL_DARK, XL_KID, XL_DARK_SEEN, XL_DARK_HIDDEN, XL_FRAME, XL_FRAME_SEEN, XL_TOPMOST, XL_COUNT };
+enum { XL_PARENT, XL_UNPARENT, XL_TO_DARK, XL_FIRST, XL_FIRST_HIDE, XL_LIGHT, XL_HIDE, XL_SHOW, XL_TOP, XL_AGAIN, XL_NOT_TOPMOST, XL_BATCH,
+    XL_BATCH_MOVES, XL_STILL, XL_MOVES, XL_STYLE, XL_POS };
+
+typedef struct {
+    const char *name;
+    int what, who; /* 做什么；在哪个窗口收到的 */
+    UINT at;       /* 哪条消息的第几条里先答（或者结束线程）；0 是还没轮到做就结束了 */
+    int nth;
+    int seen;      /* XL_BOX 一开始就看得见 */
+} XL_CASE;
+
+static HWND xl_w[XL_COUNT];
+static HANDLE xl_ready, xl_back;
+static int xl_nth, xl_seen, xl_exits, xl_waited;
+static UINT xl_at;
+static HWND xl_who;
+
+static LRESULT CALLBACK xl_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == XT_SLOW) { Sleep((DWORD)wp); return 6; }
+    if (m == XT_EXIT) ExitThread(9);
+    if (xl_at && w == xl_who && m == xl_at && --xl_nth == 0) {
+        if (xl_exits) ExitThread(9);
+        ReplyMessage(7);
+        xl_waited = WaitForSingleObject(xl_back, 500) == WAIT_OBJECT_0;
+    }
+    return DefWindowProcW(w, m, wp, lp);
+}
+
+static DWORD WINAPI xl_loops(void *unused)
+{
+    MSG m;
+    (void)unused;
+    xl_w[XL_BOX] = xt_window(WS_POPUP | (xl_seen ? WS_VISIBLE : 0), 10, 20, 120, 90, NULL);
+    xl_w[XL_BOX2] = xt_window(WS_POPUP, 60, 20, 120, 90, NULL);
+    xl_w[XL_DAD] = xt_window(WS_POPUP | WS_VISIBLE, 200, 200, 200, 150, NULL);
+    xl_w[XL_DARK] = xt_window(WS_POPUP, 200, 200, 200, 150, NULL);
+    xl_w[XL_KID] = xt_window(WS_CHILD | WS_VISIBLE, 5, 5, 60, 50, xl_w[XL_DAD]);
+    xl_w[XL_DARK_SEEN] = xt_window(WS_CHILD | WS_VISIBLE, 5, 5, 60, 50, xl_w[XL_DARK]);
+    xl_w[XL_DARK_HIDDEN] = xt_window(WS_CHILD, 5, 5, 60, 50, xl_w[XL_DARK]);
+    xl_w[XL_FRAME] = xt_window(WS_OVERLAPPEDWINDOW, 300, 20, 200, 150, NULL);
+    xl_w[XL_FRAME_SEEN] = xt_window(WS_OVERLAPPEDWINDOW, 300, 200, 200, 150, NULL);
+    SetWindowPos(xl_w[XL_FRAME_SEEN], NULL, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    xl_w[XL_TOPMOST] = CreateWindowExW(WS_EX_TOPMOST, L"probe threads", L"", WS_POPUP, 10, 20, 120, 90, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    for (unsigned i = 0; i < XL_COUNT; i++) SetWindowLongPtrW(xl_w[i], GWLP_WNDPROC, (LONG_PTR)xl_proc);
+    while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+    SetEvent(xl_ready);
+    while (GetMessageW(&m, NULL, 0, 0) > 0) DispatchMessageW(&m);
+    return 0;
+}
+
+static LONG_PTR xl_do(int what)
+{
+    const UINT stay = SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE, still = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+    HWND *w = xl_w;
+    HDWP d;
+    switch (what) {
+    case XL_PARENT: return (LONG_PTR)SetParent(w[XL_BOX], w[XL_DAD]);
+    case XL_UNPARENT: return (LONG_PTR)SetParent(w[XL_KID], NULL);
+    case XL_TO_DARK: return (LONG_PTR)SetParent(w[XL_KID], w[XL_DARK]);
+    case XL_FIRST: return ShowWindow(w[XL_FRAME], SW_SHOWNA);
+    case XL_FIRST_HIDE: return ShowWindow(w[XL_FRAME_SEEN], SW_HIDE);
+    case XL_LIGHT: return ShowWindow(w[XL_DARK_HIDDEN], SW_SHOW);
+    case XL_HIDE: return ShowWindow(w[xl_seen ? XL_BOX : XL_DARK_SEEN], SW_HIDE);
+    case XL_SHOW: return ShowWindow(w[XL_BOX], SW_SHOWNA);
+    case XL_TOP: return SetWindowPos(w[XL_TOPMOST], HWND_TOP, 0, 0, 0, 0, stay);
+    case XL_AGAIN: return SetWindowPos(w[XL_TOPMOST], HWND_TOPMOST, 0, 0, 0, 0, stay);
+    case XL_NOT_TOPMOST: return SetWindowPos(w[XL_BOX], HWND_NOTOPMOST, 0, 0, 0, 0, stay);
+    case XL_STILL: return MoveWindow(w[XL_FRAME], 300, 20, 200, 150, TRUE);
+    case XL_MOVES: return MoveWindow(w[XL_FRAME], 310, 20, 220, 150, TRUE);
+    case XL_STYLE: return SetWindowLongW(w[XL_BOX], GWL_STYLE, GetWindowLongW(w[XL_BOX], GWL_STYLE) ^ WS_CLIPCHILDREN);
+    case XL_POS: return SetWindowPos(w[XL_BOX], NULL, 40, 50, 0, 0, still);
+    }
+    d = BeginDeferWindowPos(2);
+    d = DeferWindowPos(d, w[XL_BOX], NULL, what == XL_BATCH_MOVES ? 30 : 10, 20, 0, 0, still);
+    d = DeferWindowPos(d, w[XL_BOX2], NULL, 60, 20, 0, 0, still);
+    SetLastError(0xBEEF);
+    return EndDeferWindowPos(d);
+}
+
+static const char *xl_name(LONG_PTR r)
+{
+    static char text[30];
+    if (r && (HWND)r == GetDesktopWindow()) return "desktop";
+    if (r && (HWND)r == xl_w[XL_DAD]) return "dad";
+    snprintf(text, sizeof(text), "%llx", (unsigned long long)r);
+    return text;
+}
+
+/* `exits`：不是先答，是结束自己的线程。left：对面还没从那条消息回来，发的人就走了 */
+static void xl_ask(const XL_CASE *c, int exits)
+{
+    HANDLE t;
+    DWORD id, error;
+    LONG_PTR r;
+    xl_seen = c->seen;
+    xl_at = 0;
+    t = CreateThread(NULL, 0, xl_loops, NULL, 0, &id);
+    WaitForSingleObject(xl_ready, 5000);
+    Sleep(20);
+    ResetEvent(xl_back);
+    xl_waited = -1;
+    xl_exits = exits;
+    xl_who = xl_w[c->who];
+    xl_nth = c->nth;
+    xl_at = c->at;
+    if (!c->at) {
+        SendNotifyMessageW(xl_w[XL_BOX2], XT_SLOW, 200, 0);
+        SendNotifyMessageW(xl_w[XL_BOX2], XT_EXIT, 0, 0);
+    }
+    SetLastError(0xBEEF);
+    r = xl_do(c->what);
+    error = GetLastError();
+    SetEvent(xl_back);
+    if (!exits) PostThreadMessageW(id, WM_QUIT, 0, 0);
+    if (WaitForSingleObject(t, 5000)) xt_note(&xt_line, " stuck");
+    CloseHandle(t);
+    xt_note(&xt_line, "answer=%s error=%lx", xl_name(r), error);
+    if (!exits) xt_note(&xt_line, " left=%d", xl_waited);
+    xt_print(c->name);
+}
+
+static void xt_last_ones(void)
+{
+    static const XL_CASE replies[] = {
+        {"last_parent_asked", XL_PARENT, XL_BOX, WM_WINDOWPOSCHANGING, 1, 0},
+        {"last_parent", XL_PARENT, XL_BOX, WM_WINDOWPOSCHANGED, 1, 0},
+        {"last_parent_hid", XL_PARENT, XL_BOX, WM_WINDOWPOSCHANGED, 1, 1},
+        {"last_parent_put", XL_PARENT, XL_BOX, WM_WINDOWPOSCHANGED, 2, 1},
+        {"last_parent_shown", XL_PARENT, XL_BOX, WM_WINDOWPOSCHANGED, 3, 1},
+        {"last_unparent", XL_UNPARENT, XL_KID, WM_WINDOWPOSCHANGED, 3, 0},
+        {"last_parent_dark", XL_TO_DARK, XL_KID, WM_SHOWWINDOW, 2, 0},
+        {"last_first_placed", XL_FIRST, XL_FRAME, WM_WINDOWPOSCHANGED, 1, 0},
+        {"last_first_size", XL_FIRST, XL_FRAME, WM_SIZE, 1, 0},
+        {"last_first_move", XL_FIRST, XL_FRAME, WM_MOVE, 1, 0},
+        {"last_first_hide", XL_FIRST_HIDE, XL_FRAME_SEEN, WM_WINDOWPOSCHANGED, 1, 0},
+        {"last_first_hide_move", XL_FIRST_HIDE, XL_FRAME_SEEN, WM_MOVE, 1, 0},
+        {"last_dark_show", XL_LIGHT, XL_DARK_HIDDEN, WM_SHOWWINDOW, 1, 0},
+        {"last_dark_hide", XL_HIDE, XL_DARK_SEEN, WM_SHOWWINDOW, 1, 0},
+        {"last_hide", XL_HIDE, XL_BOX, WM_WINDOWPOSCHANGED, 1, 1},
+        {"last_top_again", XL_TOP, XL_TOPMOST, WM_WINDOWPOSCHANGING, 1, 0},
+        {"last_topmost_again", XL_AGAIN, XL_TOPMOST, WM_WINDOWPOSCHANGING, 1, 0},
+        {"last_notopmost_again", XL_NOT_TOPMOST, XL_BOX, WM_WINDOWPOSCHANGING, 1, 0},
+        {"last_batch_first", XL_BATCH, XL_BOX, WM_WINDOWPOSCHANGING, 1, 0},
+        {"last_batch_second", XL_BATCH, XL_BOX2, WM_WINDOWPOSCHANGING, 1, 0},
+        {"last_batch_moves", XL_BATCH_MOVES, XL_BOX2, WM_WINDOWPOSCHANGING, 1, 0},
+        {"last_batch_moved", XL_BATCH_MOVES, XL_BOX, WM_WINDOWPOSCHANGED, 1, 0},
+        {"last_still_asked", XL_STILL, XL_FRAME, WM_WINDOWPOSCHANGING, 1, 0},
+        {"last_still_limits", XL_STILL, XL_FRAME, WM_GETMINMAXINFO, 1, 0},
+        {"last_moves_limits", XL_MOVES, XL_FRAME, WM_GETMINMAXINFO, 1, 0},
+        {"last_style", XL_STYLE, XL_BOX, WM_STYLECHANGED, 1, 0},
+    };
+    static const XL_CASE ends[] = {
+        {"ends_hide", XL_HIDE, XL_BOX, WM_SHOWWINDOW, 1, 1},
+        {"ends_hidden", XL_HIDE, XL_BOX, WM_WINDOWPOSCHANGED, 1, 1},
+        {"ends_hide_late", XL_HIDE, XL_BOX, 0, 0, 1},
+        {"ends_dark_hide", XL_HIDE, XL_DARK_SEEN, WM_SHOWWINDOW, 1, 0},
+        {"ends_show", XL_SHOW, XL_BOX, WM_SHOWWINDOW, 1, 0},
+        {"ends_shown", XL_SHOW, XL_BOX, WM_WINDOWPOSCHANGED, 1, 0},
+        {"ends_show_late", XL_SHOW, XL_BOX, 0, 0, 0},
+        {"ends_styling", XL_STYLE, XL_BOX, WM_STYLECHANGING, 1, 0},
+        {"ends_styled", XL_STYLE, XL_BOX, WM_STYLECHANGED, 1, 0},
+        {"ends_style_late", XL_STYLE, XL_BOX, 0, 0, 0},
+        {"ends_parent_asked", XL_PARENT, XL_BOX, WM_WINDOWPOSCHANGING, 1, 0},
+        {"ends_parent", XL_PARENT, XL_BOX, WM_WINDOWPOSCHANGED, 1, 0},
+        {"ends_parent_late", XL_PARENT, XL_BOX, 0, 0, 0},
+        {"ends_parent_hiding", XL_PARENT, XL_BOX, WM_SHOWWINDOW, 1, 1},
+        {"ends_parent_hid", XL_PARENT, XL_BOX, WM_WINDOWPOSCHANGED, 1, 1},
+        {"ends_parent_put", XL_PARENT, XL_BOX, WM_WINDOWPOSCHANGED, 2, 1},
+        {"ends_parent_showing", XL_PARENT, XL_BOX, WM_SHOWWINDOW, 2, 1},
+        {"ends_parent_shown", XL_PARENT, XL_BOX, WM_WINDOWPOSCHANGED, 3, 1},
+        {"ends_parent_shown_late", XL_PARENT, XL_BOX, 0, 0, 1},
+        {"ends_unparent", XL_UNPARENT, XL_KID, WM_WINDOWPOSCHANGED, 2, 0},
+        {"ends_pos_late", XL_POS, XL_BOX, 0, 0, 0},
+        {"ends_batch", XL_BATCH_MOVES, XL_BOX2, WM_WINDOWPOSCHANGING, 1, 0},
+    };
+    unsigned i;
+    xl_ready = CreateEventW(NULL, FALSE, FALSE, NULL);
+    xl_back = CreateEventW(NULL, TRUE, FALSE, NULL);
+    xt_pump(100);
+    for (i = 0; i < sizeof(replies) / sizeof(replies[0]); i++) xl_ask(&replies[i], 0);
+    for (i = 0; i < sizeof(ends) / sizeof(ends[0]); i++) xl_ask(&ends[i], 1);
+    CloseHandle(xl_ready);
+    CloseHandle(xl_back);
+}
+
+/* ---- 子窗口没了、藏了、挪了，露出来的谁画、什么时候画 ---- */
+
+enum { XU_LEFT, XU_DESTROY, XU_HIDE, XU_SHOW, XU_MOVE, XU_FRESH, XU_SHRINK, XU_GROW, XU_FRAME };
+enum { XU_MINE, XU_FAR, XU_SELF }; /* 盖着的是谁的、谁动它：都是自己；别的线程的、自己动；别的线程自己动 */
+
+typedef struct {
+    const char *name;
+    int how, who;
+    int below;                                 /* 盖着的后建：后建的子窗口在下面 */
+    DWORD top_style, cover_style, sib_style, kid_style;
+    int two;                                   /* 兄弟上面再有一个兄弟，和它交着 */
+    UINT redraw;                               /* 盖着的类的 CS_HREDRAW、CS_VREDRAW */
+} XU_CASE;
+
+static HWND xu_top, xu_sib, xu_kid, xu_two, xu_cover;
+static const XU_CASE *xu_now;
+static HANDLE xu_go;
+
+/* 盖着的那个自己画的不记 */
+static LRESULT CALLBACK xu_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (xt_on && w != xu_cover && (m == WM_NCPAINT || m == WM_ERASEBKGND || m == WM_PAINT))
+        xt_note(&xt_line, " %s:%x", w == xu_top ? "top" : w == xu_sib ? "sibling" : w == xu_kid ? "kid" : "two", m);
+    return DefWindowProcW(w, m, wp, lp);
+}
+
+static HWND xu_window(DWORD style, int x, int y, int cx, int cy, HWND parent)
+{
+    HWND w = xt_window(style, x, y, cx, cy, parent);
+    SetWindowLongPtrW(w, GWLP_WNDPROC, (LONG_PTR)xu_proc);
+    return w;
+}
+
+static HWND xu_covers(void)
+{
+    const DWORD style = WS_CHILD | xu_now->cover_style | (xu_now->how == XU_SHOW ? 0 : WS_VISIBLE);
+    WNDCLASSW c = {0};
+    if (!xu_now->redraw) return xu_window(style, 10, 20, 100, 80, xu_top);
+    c.style = xu_now->redraw;
+    c.lpfnWndProc = xu_proc;
+    c.hInstance = GetModuleHandleW(NULL);
+    c.lpszClassName = xu_now->redraw == CS_HREDRAW ? L"probe threads wide" : L"probe threads tall";
+    RegisterClassW(&c);
+    return CreateWindowExW(0, c.lpszClassName, L"", style, 10, 20, 100, 80, xu_top, NULL, c.hInstance, NULL);
+}
+
+static void xu_act(void)
+{
+    const UINT stay = SWP_NOZORDER | SWP_NOACTIVATE;
+    switch (xu_now->how) {
+    case XU_DESTROY: DestroyWindow(xu_cover); break;
+    case XU_HIDE: ShowWindow(xu_cover, SW_HIDE); break;
+    case XU_SHOW: ShowWindow(xu_cover, SW_SHOW); break;
+    case XU_MOVE: SetWindowPos(xu_cover, NULL, 30, 60, 0, 0, stay | SWP_NOSIZE); break;
+    case XU_FRESH: SetWindowPos(xu_cover, NULL, 30, 60, 0, 0, stay | SWP_NOSIZE | SWP_NOCOPYBITS); break;
+    case XU_SHRINK: SetWindowPos(xu_cover, NULL, 0, 0, 70, 80, stay | SWP_NOMOVE); break;
+    case XU_GROW: SetWindowPos(xu_cover, NULL, 0, 0, 120, 80, stay | SWP_NOMOVE); break;
+    case XU_FRAME: SetWindowPos(xu_cover, NULL, 0, 0, 0, 0, stay | SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED); break;
+    }
+}
+
+static DWORD WINAPI xu_loops(void *unused)
+{
+    (void)unused;
+    xu_cover = xu_covers();
+    SetEvent(xt_busy);
+    while (WaitForSingleObject(xu_go, 0) == WAIT_TIMEOUT) xt_pump(2);
+    if (xu_now->who == XU_SELF && xu_now->how != XU_LEFT) {
+        xu_act();
+        SetEvent(xt_done);
+        while (WaitForSingleObject(xu_go, 0) == WAIT_TIMEOUT) xt_pump(2);
+    }
+    return 0;
+}
+
+static void xu_dirty(const char *name, HWND w)
+{
+    HRGN rgn = CreateRectRgn(0, 0, 0, 0);
+    char room[1024];
+    RGNDATA *data = (RGNDATA *)room;
+    DWORD i;
+    if (!w) return;
+    xt_note(&xt_line, " %s=", name);
+    if (GetUpdateRgn(w, rgn, FALSE) <= NULLREGION || !GetRegionData(rgn, sizeof(room), data)) data->rdh.nCount = 0;
+    if (!data->rdh.nCount) xt_note(&xt_line, "0");
+    for (i = 0; i < data->rdh.nCount; i++) {
+        const RECT *r = (const RECT *)data->Buffer + i;
+        xt_note(&xt_line, "[%ld,%ld,%ld,%ld]", r->left, r->top, r->right, r->bottom);
+    }
+    DeleteObject(rgn);
+}
+
+/* 父窗口里有一个兄弟（60,50 起 100×90，自己左上角还有一个子窗口），盖着它的在 10,20，100×80。
+ * 一行三段：动手的那一下里收到的；这时谁哪里要画；取消息以后收到的 */
+static void xu_ask(const XU_CASE *c)
+{
+    HANDLE t = NULL;
+    MSG m;
+    int i;
+    xt_on = 0;
+    xu_now = c;
+    xu_two = xu_cover = NULL;
+    xu_top = xu_window(WS_POPUP | WS_VISIBLE | c->top_style, 10, 10, 200, 180, NULL);
+    for (i = 0; i < 2; i++) {
+        if (i != c->below) {
+            if (c->two) xu_two = xu_window(WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 40, 40, 60, 40, xu_top);
+            xu_sib = xu_window(WS_CHILD | WS_VISIBLE | c->sib_style, 60, 50, 100, 90, xu_top);
+            xu_kid = xu_window(WS_CHILD | WS_VISIBLE | c->kid_style, 5, 5, 60, 20, xu_sib);
+        } else if (c->who != XU_MINE) {
+            t = CreateThread(NULL, 0, xu_loops, NULL, 0, NULL);
+            while (WaitForSingleObject(xt_busy, 0) == WAIT_TIMEOUT) xt_pump(2);
+        } else {
+            xu_cover = xu_covers();
+        }
+    }
+    xt_pump(50);
+    xt_on = 1;
+    if (c->how == XU_LEFT) {
+        SetEvent(xu_go);
+        WaitForSingleObject(t, 5000);
+    } else if (c->who == XU_SELF) {
+        SetEvent(xu_go);
+        while (MsgWaitForMultipleObjects(1, &xt_done, FALSE, 5000, QS_SENDMESSAGE) == WAIT_OBJECT_0 + 1)
+            PeekMessageW(&m, NULL, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+    } else {
+        xu_act();
+    }
+    xt_note(&xt_line, " |");
+    xu_dirty("top", xu_top);
+    xu_dirty("two", xu_two);
+    xu_dirty("sibling", xu_sib);
+    xu_dirty("kid", xu_kid);
+    xt_note(&xt_line, " |");
+    xt_pump(50);
+    xt_on = 0;
+    if (t) {
+        if (c->how != XU_LEFT) SetEvent(xu_go);
+        while (WaitForSingleObject(t, 0) == WAIT_TIMEOUT) xt_pump(2);
+        CloseHandle(t);
+    }
+    DestroyWindow(xu_top);
+    xt_pump(20);
+    xt_print(c->name);
+}
+
+/* 盖着兄弟的，也盖着兄弟里头的：GetClipBox 答孙子窗口画得到哪里 */
+static void xu_clip(const char *name, DWORD sib_style)
+{
+    HDC dc;
+    RECT r = {0};
+    int kind;
+    xu_top = xt_window(WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN, 10, 10, 200, 180, NULL);
+    xu_cover = xt_window(WS_CHILD | WS_VISIBLE, 10, 20, 100, 80, xu_top);
+    xu_sib = xt_window(WS_CHILD | WS_VISIBLE | sib_style, 60, 50, 100, 90, xu_top);
+    xu_kid = xt_window(WS_CHILD | WS_VISIBLE, 5, 5, 60, 20, xu_sib);
+    dc = GetDC(xu_kid);
+    kind = GetClipBox(dc, &r);
+    ReleaseDC(xu_kid, dc);
+    xt_note(&xt_line, "%d %ld,%ld,%ld,%ld", kind, r.left, r.top, r.right, r.bottom);
+    DestroyWindow(xu_top);
+    xt_pump(20);
+    xt_print(name);
+}
+
+static void xt_uncovered(void)
+{
+    enum { S = WS_CLIPSIBLINGS, C = WS_CLIPCHILDREN };
+    static const XU_CASE cases[] = {
+        {"uncover_left", XU_LEFT, XU_SELF, 0, C, S, S, 0, 0, 0},
+        {"uncover_left_below", XU_LEFT, XU_SELF, 1, C, S, S, 0, 0, 0},
+        {"uncover_left_loose", XU_LEFT, XU_SELF, 1, C, 0, S, 0, 0, 0},
+        {"uncover_destroy", XU_DESTROY, XU_MINE, 0, C, S, S, 0, 0, 0},
+        {"uncover_hide", XU_HIDE, XU_MINE, 0, C, S, S, 0, 0, 0},
+        {"uncover_hide_below", XU_HIDE, XU_MINE, 1, C, S, S, 0, 0, 0},
+        {"uncover_hide_loose", XU_HIDE, XU_MINE, 1, C, 0, S, 0, 0, 0},
+        {"uncover_plain", XU_HIDE, XU_MINE, 0, C, S, 0, 0, 0, 0},
+        {"uncover_open", XU_HIDE, XU_MINE, 0, 0, S, S, 0, 0, 0},
+        {"uncover_two", XU_HIDE, XU_MINE, 0, C, S, S, 0, 1, 0},
+        {"uncover_two_open", XU_HIDE, XU_MINE, 0, 0, S, S, 0, 1, 0},
+        {"uncover_deep", XU_HIDE, XU_MINE, 0, C, S, S | C, S, 0, 0},
+        {"uncover_deep_open", XU_HIDE, XU_MINE, 0, 0, S, S | C, S, 0, 0},
+        {"uncover_far_hide", XU_HIDE, XU_FAR, 0, C, S, S, 0, 0, 0},
+        {"uncover_self_hide", XU_HIDE, XU_SELF, 0, C, S, S, 0, 0, 0},
+        {"uncover_shown", XU_SHOW, XU_MINE, 0, C, S, S, 0, 0, 0},
+        {"uncover_shown_loose", XU_SHOW, XU_MINE, 0, C, 0, S, 0, 0, 0},
+        {"uncover_shown_open", XU_SHOW, XU_MINE, 0, 0, S, S, 0, 0, 0},
+        {"uncover_shown_plain", XU_SHOW, XU_MINE, 0, 0, S, 0, 0, 0, 0},
+        {"uncover_move", XU_MOVE, XU_MINE, 0, C, S, S, 0, 0, 0},
+        {"uncover_move_open", XU_MOVE, XU_MINE, 0, 0, S, S, 0, 0, 0},
+        {"uncover_far_move", XU_MOVE, XU_FAR, 0, C, S, S, 0, 0, 0},
+        {"uncover_fresh", XU_FRESH, XU_MINE, 0, 0, S, S, 0, 0, 0},
+        {"uncover_shrink", XU_SHRINK, XU_MINE, 0, C, S, S, 0, 0, 0},
+        {"uncover_shrink_border", XU_SHRINK, XU_MINE, 0, 0, S | WS_BORDER, S, 0, 0, 0},
+        {"uncover_grow", XU_GROW, XU_MINE, 0, C, S, S, 0, 0, 0},
+        {"uncover_grow_open", XU_GROW, XU_MINE, 0, 0, S, S, 0, 0, 0},
+        {"uncover_frame", XU_FRAME, XU_MINE, 0, 0, S, S, 0, 0, 0},
+        {"uncover_frame_border", XU_FRAME, XU_MINE, 0, 0, S | WS_BORDER, S, 0, 0, 0},
+        {"uncover_grow_wide", XU_GROW, XU_MINE, 0, 0, S, S, 0, 0, CS_HREDRAW},
+        {"uncover_grow_tall", XU_GROW, XU_MINE, 0, 0, S, S, 0, 0, CS_VREDRAW},
+    };
+    unsigned i;
+    xu_go = CreateEventW(NULL, FALSE, FALSE, NULL);
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) xu_ask(&cases[i]);
+    xu_clip("uncover_clip", WS_CLIPSIBLINGS);
+    xu_clip("uncover_clip_plain", 0);
+    CloseHandle(xu_go);
+}
+
 static void probe_threads(void)
 {
     WNDCLASSW c = {0};
@@ -471,8 +868,10 @@ static void probe_threads(void)
     xt_batch("batch_all_gone", 1);
     xt_child_left("child_left", WS_CHILD | WS_VISIBLE);
     xt_child_left("child_left_hidden", WS_CHILD);
+    xt_uncovered();
     xt_hung_begin();
     xt_replies();
+    xt_last_ones();
     xt_waiting();
     xt_hung_end();
     UnregisterClassW(L"probe threads", NULL);

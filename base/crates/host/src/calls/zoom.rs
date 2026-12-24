@@ -42,7 +42,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let me = Self::thread_id();
         let comes = now == State::Minimized && !self.in_front(me) && !self.has_open(me);
         let activation = if comes { Activation::Come } else { Activation::Usual };
-        if !self.go_to_state(hwnd, now, step, info, activation, asker) {
+        // 摆完还有要发的：叫弹窗出来、补 WM_ACTIVATE、换活动窗口（下面三段）。这三段里哪条最后说不准，都不当最后一条
+        let active = self.input.of(me).active == hwnd;
+        let parked = |popup: &u32| self.windows.with(u64::from(*popup), |w| w.parked) == Some(true);
+        let more = now == State::Minimized && self.windows.owned(hwnd).iter().any(parked)
+            || step.reopen && (active || comes || asker.activates())
+            || step.next && active && (asker.inside() || self.input.foreground() == hwnd);
+        if !send::before_more(more, || self.go_to_state(hwnd, now, step, info, activation, asker)) {
             return;
         }
         if now == State::Minimized {
@@ -56,7 +62,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let _ = self.send(hwnd, WM_ACTIVATE, WA_ACTIVE.into(), 0);
         }
         if step.next && (asker.inside() || self.input.foreground() == hwnd) {
-            self.activate_next(hwnd, Gone::Minimized { by: Self::asked_by(asker) });
+            send::before_more(true, || self.activate_next(hwnd, Gone::Minimized { by: Self::asked_by(asker) }));
         }
     }
 
@@ -158,7 +164,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let to = State::of(style);
         let copy = match to {
             State::Normal => return,
-            State::Minimized => zoom::SWP_NOCOPYBITS,
+            State::Minimized => SWP_NOCOPYBITS,
             State::Maximized => 0,
         };
         let info = match to {
@@ -188,8 +194,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let now = self.windows.with(u64::from(hwnd), |w| (w.style & WS_VISIBLE != 0).then(|| State::of(w.style)));
             let Some(now) = now.flatten().filter(|&now| now != State::Minimized) else { return };
             self.tell_popups(hwnd, false);
-            self.activate_next(hwnd, Gone::Minimized { by: Self::asked_by(asker) });
-            let flags = SWP_STATECHANGED | SWP_FRAMECHANGED | SWP_NOACTIVATE | zoom::SWP_NOCOPYBITS;
+            send::before_more(true, || self.activate_next(hwnd, Gone::Minimized { by: Self::asked_by(asker) }));
+            let flags = SWP_STATECHANGED | SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOCOPYBITS;
             let step = Step { to: State::Minimized, flags, reopen: false, next: false, forget: false };
             self.go_to_state(hwnd, now, step, None, Activation::Usual, asker);
             return;
@@ -212,8 +218,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.activate_next(hwnd, Gone::Hidden);
     }
 
-    /// 文档「WM_GETMINMAXINFO」：填好默认的问窗口过程，答它带回来的 MINMAXINFO（10 个数，[`zoom::min_max_info`]）。窗口没了答 None
-    pub(super) fn ask_min_max(&self, hwnd: u32) -> Option<[i32; 10]> {
+    /// 发 WM_GETMINMAXINFO 以前填好的（[`zoom::min_max_info`]）。窗口没了答 None
+    pub(super) fn min_max(&self, hwnd: u32) -> Option<[i32; 10]> {
         let screen = self.screen.get_or_init(crate::display::screen);
         let (style, ex_style, parent) = self.windows.with(u64::from(hwnd), |w| (w.style, w.ex_style, w.parent))?;
         let size = |r: Rect| (r.width(), r.height());
@@ -221,7 +227,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             0 => size(screen.primary),
             parent => self.windows.with(u64::from(parent), |p| size(p.client)).unwrap_or_default(),
         };
-        let info = zoom::min_max_info(style, ex_style, room, screen);
+        Some(zoom::min_max_info(style, ex_style, room, screen))
+    }
+
+    /// 文档「WM_GETMINMAXINFO」：填好默认的问窗口过程，答它带回来的 MINMAXINFO（10 个数，[`zoom::min_max_info`]）。窗口没了答 None
+    pub(super) fn ask_min_max(&self, hwnd: u32) -> Option<[i32; 10]> {
+        let info = self.min_max(hwnd)?;
         let bytes: Vec<u8> = info.iter().flat_map(|v| v.to_le_bytes()).collect();
         let back = self.send_to_procedure(hwnd, WM_GETMINMAXINFO, 0, 0, &bytes).map(|(_, back)| back);
         self.windows.full(u64::from(hwnd))?;

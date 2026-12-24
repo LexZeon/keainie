@@ -416,7 +416,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 同 [`Self::system_region`]；`clip_children` 是 false 的不管 WS_CLIPCHILDREN（带着子窗口滚画面时）
     pub(super) fn visible_region(&self, dc: &Dc, clip_children: bool) -> Region {
-        use base_nt::window::{WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_TRANSPARENT, WS_VISIBLE};
         if dc.memory {
             let size = match self.object_of(dc.bitmap) {
                 Some((GdiObject::Bitmap { width, height, .. }, _)) => {
@@ -438,39 +437,42 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if dc.window == 0 {
             return region;
         }
-        let Some((style, parent)) = self.windows.with(u64::from(dc.window), |w| (w.style, w.parent)) else {
+        let Some(clips) = self.windows.with(u64::from(dc.window), |w| w.style & base_nt::window::WS_CLIPCHILDREN != 0)
+        else {
             let far = self.far_view(dc).map(|(_, view)| view.visible);
             return far.and_then(|visible| region.combine(&visible, RGN_AND)).unwrap_or_default();
         };
-        // 盖着的窗口记下来，一次去掉
+        self.uncovered_part(dc.window, region, clip_children && dc.clip_children.unwrap_or(clips))
+    }
+
+    /// `region`（屏幕坐标）里窗口 `hwnd` 画得到的：`clip_children` 的去掉看得见的子窗口；是子窗口的一层层往上，裁到父窗口的客户区里，
+    /// 带 WS_CLIPSIBLINGS 的那一层去掉 Z 序在上面的兄弟——盖着父窗口的，也盖着它里头的（真 Windows 2025 的 `Window/thr_uncover_clip`）
+    fn uncovered_part(&self, hwnd: u32, mut region: Region, clip_children: bool) -> Region {
+        use base_nt::window::{WS_CHILD, WS_CLIPSIBLINGS};
+        let look = |hwnd: u32| self.windows.with(u64::from(hwnd), |w| (w.style, w.parent, w.client));
+        // 盖着的窗口记下来，一次去掉。没碰着的不记：要画的那块可能是几百个小矩形。带 WS_EX_TRANSPARENT 的不去掉（文档
+        // 「Extended Window Styles」：底下的兄弟先画好它才画；真 Windows 的 `Window/seethru_*`，建的时候给的、后来改的都算，是子窗口也一样）
         let mut over: Vec<Rect> = Vec::new();
-        // 带 WS_EX_TRANSPARENT 的不去掉（文档「Extended Window Styles」：底下的兄弟先画好它才画；真 Windows 的 `Window/seethru_*`，
-        // 建的时候给的、后来改的都算，是子窗口也一样）
-        let mut minus = |hwnd: u32| {
-            let seen = |w: &base_nt::window::Window| w.style & WS_VISIBLE != 0 && w.ex_style & WS_EX_TRANSPARENT == 0;
-            if let Some((true, r)) = self.windows.with(u64::from(hwnd), |w| (seen(w), w.window)) {
-                over.push(r);
-            }
+        let mut minus = |region: &Region, parent: u32, above: Option<u32>| {
+            let near = self.windows.children_near(parent, &region.bounds(), above).into_iter();
+            let solid = near.filter(|child| !child.see_through).map(|child| child.window);
+            over.extend(solid.filter(|&window| region.touches(window)));
         };
-        if clip_children && dc.clip_children.unwrap_or(style & WS_CLIPCHILDREN != 0) {
-            self.windows.children(dc.window).into_iter().for_each(&mut minus);
+        let Some((mut style, mut parent, _)) = look(hwnd) else { return Region::empty() };
+        if clip_children {
+            minus(&region, hwnd, None);
         }
-        // 子窗口：裁到每层父窗口的客户区里；自己、哪一层父窗口带 WS_CLIPSIBLINGS 的，去掉那一层 Z 序在它上面的兄弟
-        // （真 Windows 的 `Window/seethru_solid_inside`）
-        let (mut at, mut style, mut parent) = (dc.window, style, parent);
+        let mut at = hwnd;
         for _ in 0..64 {
             if style & WS_CHILD == 0 || parent == 0 {
                 break;
             }
             if style & WS_CLIPSIBLINGS != 0 {
-                self.windows.children(parent).into_iter().take_while(|&s| s != at).for_each(&mut minus);
+                minus(&region, parent, Some(at));
             }
-            let Some((client, up, its)) = self.windows.with(u64::from(parent), |w| (w.client, w.parent, w.style))
-            else {
-                break;
-            };
+            let Some((up_style, up, client)) = look(parent) else { break };
             region = region.combine(&Region::rect(client), RGN_AND).unwrap_or(region);
-            (at, style, parent) = (parent, its, up);
+            (at, style, parent) = (parent, up_style, up);
         }
         region.without(&over)
     }

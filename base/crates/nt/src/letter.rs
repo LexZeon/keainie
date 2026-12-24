@@ -89,14 +89,18 @@ pub struct Letter {
     pub from: u64,
     /// 请对面做的事；没有的是消息
     pub act: Option<Act>,
-    /// 做一件事时最后发的那条消息：它答了，整件事也就答了这个（[`Letter::step`]）
-    pub last_of: Option<(Arc<Letter>, i64)>,
+    /// 做一件事时最后发的那条消息：它答了，整件事也就答了（[`Letter::step`]）
+    pub last_of: Option<Arc<Letter>>,
     /// 请它摆的一批窗口里已经没了的（[`Letter::forget_window`]）
     gone: Mutex<Vec<u32>>,
     /// 对面开始做过
     begun: AtomicBool,
     /// 对面不会再碰它了（[`Letter::is_over`]）
     over: AtomicBool,
+    /// 整件事答什么已经定了的（[`Letter::promise`]）
+    promised: Mutex<Option<i64>>,
+    /// 做的时候露出来的，请的那条线程自己画（[`Letter::leave_bare`]）
+    bare: Mutex<Vec<Vec<u32>>>,
     state: Mutex<State>,
 }
 
@@ -134,6 +138,8 @@ impl Letter {
             gone: Mutex::new(Vec::new()),
             begun: AtomicBool::new(false),
             over: AtomicBool::new(false),
+            promised: Mutex::new(None),
+            bare: Mutex::new(Vec::new()),
             state,
         }
     }
@@ -145,11 +151,32 @@ impl Letter {
 
     /// 做 `whole` 请的事时发给窗口过程的一条消息。真 Windows 上做这件事的是请的那条线程，消息是它一条条发过来的，
     /// ReplyMessage 只答眼前这一条，后面的照样发、照样做完才答请的人（`Window/thr_reply_moving`、`thr_reply_show`）；
-    /// 是最后一条（`last` 是整件事的答案）的，请的人这时就走（`thr_reply_moved`、`thr_reply_styled`）
-    pub fn step(whole: &Arc<Letter>, hwnd: u32, message: u32, last: Option<i64>) -> Letter {
+    /// 是最后一条（`last`）的，请的人这时就走，拿到的是说定了的（[`Letter::promise`]；`thr_reply_moved`、`thr_last_*`）
+    pub fn step(whole: &Arc<Letter>, hwnd: u32, message: u32, last: bool) -> Letter {
         let step = Letter::new(hwnd, message, 0, 0, &[], false, How::Wait, whole.from);
         step.start();
-        Letter { last_of: last.map(|answer| (whole.clone(), answer)), ..step }
+        Letter { last_of: last.then(|| whole.clone()), ..step }
+    }
+
+    /// 从这里起，这件事不管后面怎么样都答 `answer`：最后一条消息先答了、线程没了，发的人拿到的都是它。真 Windows 上做这件事的
+    /// 是请的那条线程，对面没了它照样有答案（`Window/thr_ends_*`）。None 是还没定
+    pub fn promise(&self, answer: Option<i64>) {
+        *self.promised.lock().unwrap_or_else(PoisonError::into_inner) = answer;
+    }
+
+    /// 替别的线程动了一个子窗口，父窗口、兄弟窗口露出来了（`list`）。真 Windows 上动手的是请的那条线程，当场画的是它自己的窗口
+    /// （`Window/thr_uncover_far_hide`），留给它画
+    pub fn leave_bare(&self, list: Vec<u32>) {
+        self.bare.lock().unwrap_or_else(PoisonError::into_inner).push(list);
+    }
+
+    /// 留下来要请的那条线程自己画的（[`Letter::leave_bare`]）
+    pub fn take_bare(&self) -> Vec<Vec<u32>> {
+        std::mem::take(&mut *self.bare.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn promised(&self) -> Option<Answer> {
+        self.promised.lock().unwrap_or_else(PoisonError::into_inner).map(|answer| (answer, Vec::new()))
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -182,15 +209,15 @@ impl Letter {
     /// 答了（窗口过程返回了，或者 ReplyMessage）。只有头一次算，答 true；已经答过、没人等的答 false
     pub fn answer(&self, answer: Answer) -> bool {
         let first = self.finish(State::Answered(answer));
-        if let (true, Some((whole, answer))) = (first, &self.last_of) {
-            whole.answer((*answer, Vec::new()));
+        if let (true, Some(whole)) = (first, &self.last_of) {
+            whole.answer(whole.promised().unwrap_or_default());
         }
         first
     }
 
-    /// 没人会答了
+    /// 没人会答了；答案已经说定的（[`Letter::promise`]）照它答
     pub fn lose(&self) -> bool {
-        self.finish(State::Lost)
+        self.finish(self.promised().map_or(State::Lost, State::Answered))
     }
 
     fn finish(&self, end: State) -> bool {
@@ -281,20 +308,37 @@ mod tests {
     }
 
     /// 做一件事发的几条消息各答各的（真 Windows 的 `Window/thr_reply_moving`、`thr_reply_moved`）：前面的答了整件事还没答，最后一条答了才答，
-    /// 答的是整件事的答案，不是 ReplyMessage 给的
+    /// 答的是整件事说定了的，不是 ReplyMessage 给的
     #[test]
     fn a_step_answers_the_whole_only_when_it_is_the_last() {
         let whole = Arc::new(Letter::asking(1, Act::Style(false, 5), 7));
         whole.start();
-        let step = Letter::step(&whole, 1, 0x7C, None);
+        whole.promise(Some(24));
+        let step = Letter::step(&whole, 1, 0x7C, false);
         assert_eq!((step.flags(), step.from), (ISMEX_SEND, 7));
         assert!(step.answer((9, Vec::new())));
         assert_eq!(step.flags(), ISMEX_SEND | ISMEX_REPLIED);
         assert_eq!((whole.outcome(), whole.flags()), (Outcome::Pending, ISMEX_SEND));
-        let step = Letter::step(&whole, 1, 0x7D, Some(24));
+        let step = Letter::step(&whole, 1, 0x7D, true);
         assert_eq!(whole.outcome(), Outcome::Pending);
         assert!(step.answer((9, Vec::new())) && !step.answer((8, Vec::new())));
         assert_eq!(whole.outcome(), Outcome::Answered((24, Vec::new())));
+    }
+
+    /// 线程没了（真 Windows 的 `Window/thr_ends_hide`、`thr_ends_parent_hid`、`thr_ends_parent_put`）：答案说定了的照它答，
+    /// 说定了又不算的（换父窗口，换以前就没了）没人答
+    #[test]
+    fn a_lost_act_answers_what_was_promised() {
+        let act = Letter::asking(1, Act::Show(0), 7);
+        act.promise(Some(24));
+        assert!(act.lose() && !act.lose());
+        assert_eq!(act.outcome(), Outcome::Answered((24, Vec::new())));
+        let act = Letter::asking(1, Act::Parent(2), 7);
+        act.start();
+        act.promise(Some(24));
+        act.promise(None);
+        assert!(act.lose());
+        assert_eq!(act.outcome(), Outcome::Lost);
     }
 
     /// 到时间不等了的：还没开始做的不做了，正在做的做完没人要

@@ -4697,6 +4697,39 @@ Window/thr_batch_first_gone	end=1 error=beef early=1 first=0 second=1:170,180
 Window/thr_batch_all_gone	end=1 error=beef early=1 first=0 second=0:0,0
 Window/thr_child_left	waited=0 update=1:10,20,170,140 window=0 f 14 after=ffffff
 Window/thr_child_left_hidden	waited=0 update=0:0,0,0,0 window=0 after=ffffff
+Window/thr_uncover_left	 | top=[10,20,110,50][10,50,60,100] sibling=[0,0,50,50] kid=[0,0,45,20] | top:f top:14 sibling:f sibling:85 sibling:14 kid:f kid:85 kid:14
+Window/thr_uncover_left_below	 | top=[10,20,110,50][10,50,60,100] sibling=0 kid=0 | top:f top:14
+Window/thr_uncover_left_loose	 | top=[10,20,110,50][10,50,60,100] sibling=[0,0,50,50] kid=[0,0,45,20] | top:f top:14 sibling:f sibling:85 sibling:14 kid:f kid:85 kid:14
+Window/thr_uncover_destroy	 top:14 sibling:85 sibling:14 | top=[10,20,110,50][10,50,60,100] sibling=[0,0,50,50] kid=[0,0,45,20] | top:f sibling:f kid:f kid:85 kid:14
+Window/thr_uncover_hide	 top:14 sibling:85 sibling:14 | top=[10,20,110,50][10,50,60,100] sibling=[0,0,50,50] kid=[0,0,45,20] | top:f sibling:f kid:f kid:85 kid:14
+Window/thr_uncover_hide_below	 top:14 | top=[10,20,110,50][10,50,60,100] sibling=0 kid=0 | top:f
+Window/thr_uncover_hide_loose	 top:14 sibling:85 sibling:14 | top=[10,20,110,50][10,50,60,100] sibling=[0,0,50,50] kid=[0,0,45,20] | top:f sibling:f kid:f kid:85 kid:14
+Window/thr_uncover_plain	 top:14 sibling:85 sibling:14 | top=[10,20,110,100] sibling=[0,0,50,50] kid=[0,0,45,20] | top:f sibling:f kid:f kid:85 kid:14
+Window/thr_uncover_open	 top:14 | top=[10,20,110,100] sibling=[0,0,50,50] kid=[0,0,45,20] | top:f sibling:f sibling:85 sibling:14 kid:f kid:85 kid:14
+Window/thr_uncover_two	 top:14 two:85 two:14 sibling:85 sibling:14 | top=[10,20,110,40][10,40,40,50][100,40,110,50][10,50,40,80][10,80,60,100] two=[0,0,60,40] sibling=[40,0,50,30][0,30,50,50] kid=[35,0,45,20] | top:f two:f sibling:f kid:f kid:85 kid:14
+Window/thr_uncover_two_open	 top:14 | top=[10,20,110,100] two=[0,0,60,40] sibling=[0,0,50,50] kid=[0,0,45,20] | top:f two:f two:85 two:14 sibling:f sibling:85 sibling:14 kid:f kid:85 kid:14
+Window/thr_uncover_deep	 top:14 sibling:85 sibling:14 kid:85 kid:14 | top=[10,20,110,50][10,50,60,100] sibling=[0,0,50,5][0,5,5,25][0,25,50,50] kid=[0,0,45,20] | top:f sibling:f kid:f
+Window/thr_uncover_deep_open	 top:14 | top=[10,20,110,100] sibling=[0,0,50,5][0,5,5,25][0,25,50,50] kid=[0,0,45,20] | top:f sibling:f sibling:85 sibling:14 kid:f kid:85 kid:14
+Window/thr_uncover_far_hide	 top:14 sibling:85 sibling:14 | top=[10,20,110,50][10,50,60,100] sibling=[0,0,50,50] kid=[0,0,45,20] | top:f sibling:f kid:f kid:85 kid:14
+Window/thr_uncover_self_hide	 | top=[10,20,110,50][10,50,60,100] sibling=[0,0,50,50] kid=[0,0,45,20] | top:f top:14 sibling:f sibling:85 sibling:14 kid:f kid:85 kid:14
+Window/thr_uncover_shown	 | top=0 sibling=0 kid=0 |
+Window/thr_uncover_shown_loose	 top:14 sibling:85 sibling:14 | top=[10,20,110,50][10,50,60,100] sibling=[0,0,50,50] kid=[0,0,45,20] | top:f sibling:f kid:f kid:85
+Window/thr_uncover_shown_open	 top:14 | top=[10,20,110,100] sibling=[0,0,50,50] kid=[0,0,45,20] | top:f sibling:f sibling:85 kid:f kid:85
+Window/thr_uncover_shown_plain	 top:14 | top=[10,20,110,100] sibling=[0,0,50,50] kid=[0,0,45,20] | top:f sibling:f sibling:85 sibling:14 kid:f kid:85 kid:14
+Window/thr_uncover_move	 top:14 sibling:85 sibling:14 | top=[10,20,110,50][10,50,60,60][10,60,30,100] sibling=[0,0,50,10] kid=[0,0,45,5] | top:f sibling:f kid:f kid:85 kid:14
+Window/thr_uncover_move_open	 top:14 | top=[10,20,110,60][10,60,30,100] sibling=[0,0,50,10] kid=[0,0,45,5] | top:f sibling:f sibling:85 sibling:14 kid:f kid:85 kid:14
+Window/thr_uncover_far_move	 top:14 sibling:85 sibling:14 | top=[10,20,110,50][10,50,60,60][10,60,30,100] sibling=[0,0,50,10] kid=[0,0,45,5] | top:f sibling:f kid:f kid:85 kid:14
+Window/thr_uncover_fresh	 top:14 | top=[10,20,110,60][10,60,130,100][30,100,130,140] sibling=[0,0,50,10][0,10,70,90] kid=[0,0,45,5][0,5,60,20] | top:f sibling:f sibling:85 sibling:14 kid:f kid:85 kid:14
+Window/thr_uncover_shrink	 top:14 sibling:85 sibling:14 | top=[80,20,110,50] sibling=[20,0,50,50] kid=[15,0,45,20] | top:f sibling:f kid:f kid:85 kid:14
+Window/thr_uncover_shrink_border	 top:14 | top=[10,20,110,21][10,21,11,99][79,21,110,99][10,99,110,100] sibling=[19,0,50,49][0,49,50,50] kid=[14,0,45,20] | top:f sibling:f sibling:85 sibling:14 kid:f kid:85 kid:14
+Window/thr_uncover_grow	 | top=0 sibling=0 kid=0 |
+Window/thr_uncover_grow_open	 top:14 | top=[110,20,130,100] sibling=[50,0,70,50] kid=[45,0,60,20] | top:f sibling:f sibling:85 kid:f kid:85
+Window/thr_uncover_frame	 | top=0 sibling=0 kid=0 |
+Window/thr_uncover_frame_border	 top:14 | top=[10,20,110,21][10,21,11,99][109,21,110,99][10,99,110,100] sibling=[49,0,50,49][0,49,50,50] kid=[44,0,45,20] | top:f sibling:f sibling:85 kid:f kid:85
+Window/thr_uncover_grow_wide	 top:14 | top=[10,20,130,100] sibling=[0,0,70,50] kid=[0,0,60,20] | top:f sibling:f sibling:85 kid:f kid:85
+Window/thr_uncover_grow_tall	 top:14 | top=[110,20,130,100] sibling=[50,0,70,50] kid=[45,0,60,20] | top:f sibling:f sibling:85 kid:f kid:85
+Window/thr_uncover_clip	2 45,0,60,20
+Window/thr_uncover_clip_plain	2 0,0,60,20
 Window/thr_reply_moving	 46/1{1,9,0} 47/1 3/1 answer=1 error=beef early=0 at=40,50 client=118,88 visible=0 style=0
 Window/thr_reply_nested	 46/1 83/1 47/1 3/1{1,9,0} 5/9 answer=1 error=beef early=1 at=10,20 client=128,108 visible=0 style=0
 Window/thr_reply_moved	 46/1 47/1{1,9,0} 3/9 answer=1 error=beef early=1 at=40,50 client=128,108 visible=0 style=0
@@ -4712,6 +4745,54 @@ Window/thr_reply_style_edits	 7c/1{1,9,0} 7d/1 answer=1 error=beef early=0 at=40
 Window/thr_exit_sent	 answer=0 error=beef window=0 posted=0 error=5a4
 Window/thr_exit_moving	 46/1 answer=1 error=beef window=0 posted=0 error=5a4
 Window/thr_exit_moved	 46/1 47/1 answer=1 error=beef window=0 posted=0 error=5a4
+Window/thr_last_parent_asked	answer=desktop error=beef left=0
+Window/thr_last_parent	answer=desktop error=beef left=1
+Window/thr_last_parent_hid	answer=desktop error=beef left=0
+Window/thr_last_parent_put	answer=desktop error=beef left=0
+Window/thr_last_parent_shown	answer=desktop error=beef left=1
+Window/thr_last_unparent	answer=dad error=beef left=1
+Window/thr_last_parent_dark	answer=dad error=beef left=1
+Window/thr_last_first_placed	answer=0 error=beef left=0
+Window/thr_last_first_size	answer=0 error=beef left=0
+Window/thr_last_first_move	answer=0 error=beef left=1
+Window/thr_last_first_hide	answer=18 error=beef left=0
+Window/thr_last_first_hide_move	answer=18 error=beef left=1
+Window/thr_last_dark_show	answer=0 error=beef left=1
+Window/thr_last_dark_hide	answer=18 error=beef left=1
+Window/thr_last_hide	answer=18 error=beef left=1
+Window/thr_last_top_again	answer=1 error=beef left=1
+Window/thr_last_topmost_again	answer=1 error=beef left=1
+Window/thr_last_notopmost_again	answer=1 error=beef left=1
+Window/thr_last_batch_first	answer=1 error=beef left=0
+Window/thr_last_batch_second	answer=1 error=beef left=1
+Window/thr_last_batch_moves	answer=1 error=beef left=0
+Window/thr_last_batch_moved	answer=1 error=beef left=1
+Window/thr_last_still_asked	answer=1 error=beef left=1
+Window/thr_last_still_limits	answer=1 error=beef left=1
+Window/thr_last_moves_limits	answer=1 error=beef left=0
+Window/thr_last_style	answer=ffffffff84000000 error=beef left=1
+Window/thr_ends_hide	answer=18 error=beef
+Window/thr_ends_hidden	answer=18 error=beef
+Window/thr_ends_hide_late	answer=18 error=beef
+Window/thr_ends_dark_hide	answer=18 error=beef
+Window/thr_ends_show	answer=0 error=beef
+Window/thr_ends_shown	answer=0 error=beef
+Window/thr_ends_show_late	answer=0 error=beef
+Window/thr_ends_styling	answer=ffffffff84000000 error=beef
+Window/thr_ends_styled	answer=ffffffff84000000 error=beef
+Window/thr_ends_style_late	answer=ffffffff84000000 error=beef
+Window/thr_ends_parent_asked	answer=desktop error=beef
+Window/thr_ends_parent	answer=desktop error=beef
+Window/thr_ends_parent_late	answer=desktop error=beef
+Window/thr_ends_parent_hiding	answer=0 error=57
+Window/thr_ends_parent_hid	answer=0 error=57
+Window/thr_ends_parent_put	answer=desktop error=beef
+Window/thr_ends_parent_showing	answer=desktop error=beef
+Window/thr_ends_parent_shown	answer=desktop error=beef
+Window/thr_ends_parent_shown_late	answer=0 error=57
+Window/thr_ends_unparent	answer=0 error=beef
+Window/thr_ends_pos_late	answer=1 error=beef
+Window/thr_ends_batch	answer=1 error=beef
 Window/thr_timeout_exit	 r=1 error=beef out=0 ms=0 window=0
 Window/thr_timeout_exit_error	 r=0 error=578 out=0 ms=0 window=0
 Window/thr_timeout_exit_before	 r=1 error=beef out=0 ms=500 window=0

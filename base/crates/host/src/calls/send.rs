@@ -39,8 +39,10 @@ enum Failure {
 /// 正在替别的线程做的事（[`Calls::act`]）
 struct Acting {
     whole: Arc<Letter>,
-    /// 下一条发给窗口过程的消息是不是最后一条、整件事答什么
-    last: Option<i64>,
+    /// 下一条发给窗口过程的消息是最后一条
+    last: bool,
+    /// 外面有几层说了「这一段做完还有要发的」（[`before_more`]）
+    more: u32,
 }
 
 thread_local! {
@@ -48,18 +50,41 @@ thread_local! {
     static ACTING: std::cell::RefCell<Option<Acting>> = const { std::cell::RefCell::new(None) };
 }
 
-/// 接下来那条发给窗口过程的消息是正替别的线程做的这件事的最后一条，做完答 `answer`。自己的事什么也不做
-pub(super) fn last_message(answer: i64) {
-    ACTING.with_borrow_mut(|acting| {
-        if let Some(acting) = acting {
-            acting.last = Some(answer);
-        }
-    });
+// 真 Windows 上做这件事的是请的那条线程，窗口过程用 ReplyMessage 答了最后一条，它就走了，不等窗口过程返回：窗口过程答完再等它，
+// 我们不放它走就两边卡死（`Window/thr_last_*`）。哪条是最后一条由摆、显示、换父窗口的代码一段段说：
+// 发一条以前说它在自己这一段里是不是最后（[`last_message`]），把一段套进一件更大的事里的说这一段后面还有没有（[`before_more`]）。
+
+/// 接下来要发给窗口过程的那条在这一段里是不是最后一条，由 `last` 答；只在替别的线程做、外面又没有要接着发的时候才问它
+pub(super) fn last_message(last: impl FnOnce() -> bool) {
+    if ACTING.with_borrow(|acting| acting.as_ref().is_some_and(|acting| acting.more == 0)) {
+        let last = last();
+        ACTING.with_borrow_mut(|acting| acting.iter_mut().for_each(|acting| acting.last = last));
+    }
 }
 
-/// 正替别的线程做的是哪一件；自己的事答 None
-pub(super) fn acting() -> Option<Arc<Letter>> {
-    ACTING.with_borrow(|acting| acting.as_ref().map(|acting| acting.whole.clone()))
+/// 做 `part` 这一段；`more`：做完还有要发的，它里面的都不是最后一条
+pub(super) fn before_more<T>(more: bool, part: impl FnOnce() -> T) -> T {
+    if !more {
+        return part();
+    }
+    ACTING.with_borrow_mut(|acting| acting.iter_mut().for_each(|acting| acting.more += 1));
+    let done = part();
+    ACTING.with_borrow_mut(|acting| acting.iter_mut().for_each(|acting| acting.more -= 1));
+    done
+}
+
+/// 正替别的线程做的这件事从这里起答什么（[`Letter::promise`]）。自己的事什么也不做
+pub(super) fn promise(answer: Option<i64>) {
+    ACTING.with_borrow(|acting| acting.iter().for_each(|acting| acting.whole.promise(answer)));
+}
+
+/// 动了一个子窗口，父窗口、兄弟露出来了（`list`）：正替别的线程动的留给它画（[`Letter::leave_bare`]），答 None；自己动的原样答回来，自己画
+pub(super) fn leave_bare(list: Vec<u32>) -> Option<Vec<u32>> {
+    ACTING.with_borrow(|acting| {
+        let Some(acting) = acting else { return Some(list) };
+        acting.whole.leave_bare(list);
+        None
+    })
 }
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
@@ -71,7 +96,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return self.call_procedure(hwnd, message, wparam, lparam, &[], ansi).map(|(result, _)| result);
         }
         let letter = Letter::new(hwnd, message, wparam, lparam, &[], ansi, How::Wait, me);
-        self.deliver(owner, letter, None).ok().map(|(result, _)| result)
+        self.deliver(owner, Arc::new(letter), None).ok().map(|(result, _)| result)
     }
 
     /// 让 `owner` 那条线程调它的窗口 `hwnd` 的窗口过程，等它答
@@ -85,22 +110,48 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         packed: &[u8],
     ) -> Option<Answer> {
         let letter = Letter::new(hwnd, message, wparam, lparam, packed, false, How::Wait, Self::thread_id());
-        self.deliver(owner, letter, None).ok()
+        self.deliver(owner, Arc::new(letter), None).ok()
     }
 
-    /// 窗口 `hwnd` 是别的线程的：请那条线程做 `act`（[`Act`]），答它答的（窗口没了答 0）。是自己线程的（自己做）、窗口不在的答 None。
+    /// 窗口 `hwnd` 是别的线程的：请那条线程做 `act`（[`Act`]），答它答的；它没做完线程、窗口就没了的答 [`Calls::foretold`]，
+    /// 没有的答 0。是自己线程的（自己做）、窗口不在的答 None。
     /// 前台从这条线程换过去了的（[`super::Asker::Front`]），回程序以前这边先失去激活（真 Windows 2025 的 `Window/out_front_places`、
     /// `seam_front_place`）
     pub(super) fn by_owner(&self, hwnd: u32, act: Act) -> Option<u32> {
         let owner = self.windows.with(u64::from(hwnd), |w| w.thread).filter(|&owner| owner != Self::thread_id())?;
         let me = Self::thread_id();
         let front = self.in_front(me);
-        let letter = Letter::asking(hwnd, act, me);
-        let done = self.deliver(owner, letter, None).map_or(0, |(result, _)| result as u32);
+        let foretold = self.foretold(hwnd, &act);
+        let letter = Arc::new(Letter::asking(hwnd, act, me));
+        letter.promise(foretold);
+        let answer = self.deliver(owner, letter.clone(), None).map_or(0, |(result, _)| result as u32);
+        for list in letter.take_bare() {
+            let _ = self.paint_bare(&list);
+        }
         if front && !self.in_front(me) {
             self.catch_up_activation(false);
         }
-        Some(done)
+        Some(answer)
+    }
+
+    /// 还没做就知道 `act` 答什么（真 Windows 的 `Window/thr_ends_*`）：ShowWindow 答原来看不看得见，SetWindowLong 答旧的样式，
+    /// SetParent 答旧的父窗口。看得见的换父窗口要先藏起来，换上以前都还说不准（没换成的答 0），答 None
+    fn foretold(&self, hwnd: u32, act: &Act) -> Option<i64> {
+        use base_nt::window::*;
+        let (style, ex_style, parent) = self.windows.with(u64::from(hwnd), |w| (w.style, w.ex_style, w.parent))?;
+        let seen = style & WS_VISIBLE != 0;
+        let answer = match act {
+            Act::Place(..) => 0,
+            Act::Show(_) if seen => WAS_VISIBLE,
+            Act::Show(_) => 0,
+            Act::Style(ex, _) => [style, ex_style][usize::from(*ex)],
+            Act::Parent(_) if seen => return None,
+            Act::Parent(_) if parent == 0 => DESKTOP,
+            Act::Parent(_) => parent,
+            // 早换好了，答什么都不看（[`Calls::set_parent`]）
+            Act::Parented(_) => 0,
+        };
+        Some(answer.into())
     }
 
     /// 不等答的一条，排进窗口那条线程的队列，自己的窗口也排着（InSendMessageEx 是 ISMEX_NOTIFY）
@@ -112,6 +163,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 替 `from` 那条线程动自己线程的窗口（[`Calls::by_owner`]），答要交回去的。`leaves` 见 [`Calls::handle`]
     fn act(&self, hwnd: u32, act: &Act, from: u64, leaves: bool) -> Option<Answer> {
+        promise(self.foretold(hwnd, act));
         let asker = if self.input.linked(from, Self::thread_id()) {
             Asker::Joined
         } else if self.in_front(from) {
@@ -133,7 +185,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Act::Parent(parent) => self.change_parent(hwnd, *parent, asker)?,
             Act::Parented(old) => {
                 self.move_in(hwnd, *old, asker);
-                1
+                0
             }
         };
         Some((answer.into(), Vec::new()))
@@ -228,13 +280,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     #[cold]
     #[inline(never)]
     fn one_step(&self, hwnd: u32, message: u32, wparam: u64, lparam: u64, packed: &[u8], ansi: bool) -> Option<Answer> {
-        let Acting { whole, last } = ACTING.take()?;
+        let Acting { whole, last, more } = ACTING.take()?;
         let step = Arc::new(Letter::step(&whole, hwnd, message, last));
         // TEB 里的标志这时是整件事的，和刚开始的这一步一样；答过了才要写回去
         self.with_queue_left(|queue| queue.begin(step.clone()));
         let answer = self.run_procedure(hwnd, message, wparam, lparam, packed, ansi);
         self.with_queue_left(|queue| queue.end());
-        ACTING.set(Some(Acting { whole, last: None }));
+        ACTING.set(Some(Acting { whole, last: false, more }));
         let Outcome::Answered((replied, _)) = step.outcome() else { return answer };
         self.show_receive_flags();
         answer.map(|_| (replied, packed.to_vec()))
@@ -403,7 +455,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         self.show_receive_flags();
         // 自己正替别人做到一半（等别的线程答），又来了一封：里面的不算那件事的
-        let acting = letter.act.is_some().then(|| Acting { whole: letter.clone(), last: None });
+        let acting = letter.act.is_some().then(|| Acting { whole: letter.clone(), last: false, more: 0 });
         let outer = ACTING.replace(acting);
         let answer = match &letter.act {
             Some(act) => self.act(letter.hwnd, act, letter.from, leaves),
@@ -492,7 +544,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return answer.map(|(result, _)| result).ok_or(Failure::Lost);
             }
             let letter = Letter::new(full, message, wparam, lparam, &[], ansi, How::Wait, me);
-            self.deliver(owner, letter, Some(patience)).map(|(result, _)| result)
+            self.deliver(owner, Arc::new(letter), Some(patience)).map(|(result, _)| result)
         };
         let owner_of = |hwnd: u64| self.windows.full(hwnd).zip(self.windows.with(hwnd, |w| w.thread));
         let answer = if hwnd == HWND_BROADCAST {

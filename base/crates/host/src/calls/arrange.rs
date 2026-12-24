@@ -137,20 +137,30 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 别的线程的窗口藏着的，父窗口当场就换好，不等那条线程（真 Windows 2025 的 `Window/out_parent_gone_hidden`：它忙着的时候新父窗口
         // 没了，这个窗口跟着没）；剩下的摆一下、发消息还是请它做
         let far = self.windows.with(u64::from(full), |w| w.thread != Self::thread_id() && w.style & WS_VISIBLE == 0);
-        if far == Some(true) {
-            if let Some(old) = self.windows.set_parent(u64::from(full), parent) {
-                self.join_input(full);
-                self.by_owner(full, base_nt::letter::Act::Parented(old));
-                return Status(if old == 0 { DESKTOP } else { old });
+        let changed = if far == Some(true) { self.windows.set_parent(u64::from(full), parent) } else { None };
+        let old = if let Some(old) = changed {
+            self.join_input(full);
+            self.by_owner(full, base_nt::letter::Act::Parented(old));
+            if old == 0 {
+                DESKTOP
+            } else {
+                old
             }
+        } else {
+            let done = self.by_owner(full, base_nt::letter::Act::Parent(parent));
+            done.or_else(|| self.change_parent(full, parent, Asker::Me)).unwrap_or(0)
+        };
+        match old {
+            // 没换上：轮到它换的时候新父窗口已经没了、成了它自己的子孙，窗口照旧；或者没换上窗口就没了（真 Windows 2025 的
+            // `Window/thr_ends_parent_hid`）
+            0 => {
+                self.set_last_error(ERROR_INVALID_PARAMETER);
+                Status(0)
+            }
+            // 换上了，旧的父窗口这时也没了（`thr_ends_unparent`）：答 0，错误码不动
+            old if old != DESKTOP && self.windows.full(old.into()).is_none() => Status(0),
+            old => Status(old),
         }
-        let done = self.by_owner(full, base_nt::letter::Act::Parent(parent));
-        let old = done.or_else(|| self.change_parent(full, parent, Asker::Me)).unwrap_or(0);
-        if old == 0 && self.windows.full(full.into()).is_some() {
-            // 轮到它换的时候新父窗口已经没了、成了它自己的子孙：真 Windows 2025 答 0、错误码 87，窗口照旧
-            self.set_last_error(ERROR_INVALID_PARAMETER);
-        }
-        Status(old)
     }
 
     /// [`Calls::set_parent`] 做的事，在窗口自己的线程上；答旧的父窗口，换不成答 0
@@ -160,7 +170,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (style, old_parent) = self.windows.with(hwnd, |w| (w.style, w.parent))?;
         let visible = style & WS_VISIBLE != 0;
         if visible {
-            self.show_here(full, style, SW_HIDE, asker);
+            send::before_more(true, || self.show_here(full, style, SW_HIDE, asker));
         }
         let changed = self.windows.set_parent(hwnd, parent).is_some();
         if !changed {
@@ -169,14 +179,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             return Some(0);
         }
+        let old = if old_parent == 0 { DESKTOP } else { old_parent };
+        send::promise(Some(old.into()));
         self.join_input(full);
-        self.move_in(full, old_parent, asker);
+        send::before_more(visible, || self.move_in(full, old_parent, asker));
         if visible {
             if let Some(style) = self.windows.with(hwnd, |w| w.style) {
                 self.show_here(full, style, SW_SHOW, asker);
             }
         }
-        Some(if old_parent == 0 { DESKTOP } else { old_parent })
+        Some(old)
     }
 
     /// 父窗口已经从 `old_parent` 换好了：照原来相对父窗口的位置摆进新父窗口，Mac 那一半跟着
