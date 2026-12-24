@@ -481,6 +481,8 @@ impl Thread {
             mutant.abandon(self.id);
         }
         crate::power::forget(self.id);
+        // 排给它的调用也在算结束以前清掉：等到它结束的醒过来时，装着调用的预留已经放开了
+        self.apcs.close();
         let watching = std::mem::take(&mut *self.watching.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         for key in watching.iter().filter_map(std::sync::Weak::upgrade) {
             key.abandoned(self.id);

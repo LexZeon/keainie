@@ -98,6 +98,21 @@ mod tests {
         assert!(reserve.claim(Kind::Packet).is_ok());
     }
 
+    /// 线程结束了、句柄还有人拿着（NtQueueApcThreadEx/reserve_thread_ended）：排着的不跑，预留放开；以后排给它的不收，也不占着预留
+    #[test]
+    fn a_thread_that_ended_lets_its_reserves_go() {
+        let reserve = Arc::new(Reserve::new(Kind::Apc));
+        let (thread, apc) = (crate::thread::Thread::new(0), Apc { function: 1, arguments: [2, 3, 4] });
+        thread.started();
+        assert!(thread.apcs().push_with(apc, Some(reserve.claim(Kind::Apc).unwrap())));
+        thread.exit(7);
+        assert!(thread.apcs().is_empty() && thread.apcs().pop().is_none());
+        // 看退出码以后、排进去以前刚好结束的
+        assert!(!thread.apcs().push_with(apc, Some(reserve.claim(Kind::Apc).unwrap())));
+        assert!(thread.apcs().is_empty());
+        assert!(reserve.claim(Kind::Apc).is_ok());
+    }
+
     #[test]
     fn a_reserve_holds_one_call_at_a_time() {
         let reserve = Arc::new(Reserve::new(Kind::Apc));

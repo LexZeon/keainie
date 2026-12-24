@@ -38,18 +38,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.queue_apc(a.handle(0), a.handle(1), Apc { function: a.get(3), arguments: [a.get(4), a.get(5), a.get(6)] })
     }
 
-    /// `reserve` 是装它的预留（[`base_nt::reserve`]），0 是没给（NtQueueApcThreadEx/reserve、/io_reserve、/bad_reserve）
+    /// `reserve` 是装它的预留（[`base_nt::reserve`]），0 是没给（NtQueueApcThreadEx/reserve、/io_reserve、/bad_reserve）。
+    /// 先看预留再看线程结束了没有（/busy_reserve_to_ended）
     fn queue_apc(&self, thread: Handle, reserve: Handle, apc: Apc) -> Status {
         let thread = match base_nt::thread::target(&self.handles, thread, THREAD_SET_CONTEXT) {
             Ok(thread) => thread,
             Err(status) => return status,
         };
-        if thread.exit_code().is_some() {
-            return Status::UNSUCCESSFUL;
-        }
-        if thread.process() != base_nt::process::this_id() {
-            return Status::NOT_IMPLEMENTED;
-        }
         let held = match reserve {
             0 => None,
             handle => match self.claim(handle, base_nt::reserve::Kind::Apc) {
@@ -57,8 +52,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Err(status) => return status,
             },
         };
-        thread.apcs().push_with(apc, held);
-        Status::SUCCESS
+        if thread.exit_code().is_some() {
+            return Status::UNSUCCESSFUL;
+        }
+        if thread.process() != base_nt::process::this_id() {
+            return Status::NOT_IMPLEMENTED;
+        }
+        // 刚看完就结束了的，队列自己不收
+        match thread.apcs().push_with(apc, held) {
+            true => Status::SUCCESS,
+            false => Status::UNSUCCESSFUL,
+        }
     }
 
     /// 没有参数：跑这条线程排着的，答 STATUS_SUCCESS（借来的 ntdll 从线程的入口、异常处理回去以前用）
