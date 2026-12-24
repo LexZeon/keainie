@@ -355,6 +355,35 @@ fn sending_to_nobody_succeeds_and_receiving_tells() {
     assert_eq!(call.end(), (Status::SUCCESS, 3));
 }
 
+/// 不阻塞的连接，对面接到了，这头不等 kqueue 说就能用（Connecting/peer、connect_again）
+#[test]
+fn a_connection_the_other_side_has_taken_is_usable_at_once() {
+    let listener = made(SOCK_STREAM);
+    let at = listener.bind(&LOCAL).unwrap();
+    listener.listen(5).unwrap();
+    for turn in 0..300 {
+        let (client, server) = (made(SOCK_STREAM), made(SOCK_STREAM));
+        let mut out = Box::new([0u8; 64]);
+        let (mut accept, mut connect) = (Call::new(0), Call::new(0));
+        let request = accept.request();
+        listener.accept_into(server.socket.clone(), (out.as_mut_ptr() as u64, 0, 32, 64), request);
+        client.set_nonblocking(true).unwrap();
+        let request = connect.request();
+        assert_eq!(connect_to(&client, at, request), status::WOULD_BLOCK);
+        let end = Instant::now() + Duration::from_secs(5);
+        while !accept.done.is_set() {
+            assert!(Instant::now() < end, "五秒还没接到");
+            std::hint::spin_loop();
+        }
+        if turn % 2 == 0 {
+            assert_eq!(client.peer(), Ok(at), "第 {turn} 遍");
+        } else {
+            let request = connect.request();
+            assert_eq!(connect_to(&client, at, request), status::CONNECTED, "第 {turn} 遍");
+        }
+    }
+}
+
 /// Net/udp_empty、udp_over_not_peer、udp_big
 #[test]
 fn datagrams_can_be_empty_and_go_to_someone_else_than_the_peer() {

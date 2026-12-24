@@ -242,10 +242,13 @@ impl Socket {
 
     /// 建好了的才行，不然答 C000000D
     fn made(&self) -> Result<(MutexGuard<'_, State>, Create), Status> {
-        let state = self.state();
+        let mut state = self.state();
         match state.create {
             _ if state.closed => Err(Status::INVALID_HANDLE),
-            Some(create) => Ok((state, create)),
+            Some(create) => {
+                self.see_connected(&mut state);
+                Ok((state, create))
+            }
             None => Err(Status::INVALID_PARAMETER),
         }
     }
@@ -470,6 +473,18 @@ impl Socket {
                 }
                 self.settle(&mut state);
                 status
+            }
+        }
+    }
+
+    /// 正连着的看一眼 Mac 那边成了没有。kqueue 说的在另一条线程上，会晚一点：对面一接到，这头就算连上了
+    /// （`tools/nt-answers/connecting.c`），所以程序每次来都先看
+    fn see_connected(&self, state: &mut State) {
+        if state.phase == Phase::Connecting {
+            match mac::connected(self.fd) {
+                Some(Ok(())) => self.connected(state),
+                Some(Err(status)) => self.refused(state, status),
+                None => {}
             }
         }
     }
@@ -1217,13 +1232,7 @@ impl Socket {
     /// 挂着的再试一遍，该说的说，还要等的让 kqueue 看着
     fn settle(self: &Arc<Self>, state: &mut State) {
         let Some(create) = state.create else { return };
-        if state.phase == Phase::Connecting {
-            match mac::connected(self.fd) {
-                Some(Ok(())) => self.connected(state),
-                Some(Err(status)) => self.refused(state, status),
-                None => {}
-            }
-        }
+        self.see_connected(state);
         while let Some(one) = state.accepts.pop_front() {
             match self.take_connection(state) {
                 Some(Ok(fd)) => {
@@ -1298,6 +1307,7 @@ impl Socket {
             return flag::CLOSE;
         }
         let Some(create) = state.create else { return 0 };
+        self.see_connected(state);
         let stream = create.kind == SOCK_STREAM;
         let found = match state.phase {
             Phase::Listening => {
