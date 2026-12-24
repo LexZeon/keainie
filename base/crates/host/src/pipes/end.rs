@@ -154,10 +154,10 @@ impl End {
         })
     }
 
-    /// 开程序时 Mac 给的管道（标准输入、标准输出接着别的 Mac 程序）：没有名字、字节流，样子照 CreatePipe 建出来的（Pipes/anon_read）
-    pub fn foreign(fd: RawFd) -> Arc<End> {
-        let shape = Shape { share: 3, most: 1, message: false, inbound: 4096, outbound: 4096 };
-        let end = End::new(fd, Arc::from([]), shape, Mode::default(), Server::Elsewhere(false));
+    /// 开程序时 Mac 给的管道（标准输入、标准输出接着别的 Mac 程序）：没有名字、字节流，样子照 CreatePipe 建出来的；
+    /// `reads` 是读的那一头，CreatePipe 建实例的就是它（chromium/pipeinfo.c 的 PI/anonymous_read、anonymous_write）
+    pub fn foreign(fd: RawFd, reads: bool) -> Arc<End> {
+        let end = End::new(fd, Arc::from([]), base_nt::pipe::ANONYMOUS, Mode::default(), Server::Elsewhere(reads));
         // 刚建出来，只有这里拿着
         let mut end = Arc::into_inner(end).expect("只有这里拿着");
         end.ours = false;
@@ -759,8 +759,10 @@ impl End {
 
     /// 实例在别的进程里、这边只拿着它那一头的：断开就是两个方向都关掉
     pub fn hang_up(&self) -> Status {
-        // 安全：fd 是打开的
-        unsafe { libc::shutdown(self.fd, libc::SHUT_RDWR) };
+        // Mac 给的，别的 Mac 程序也拿着，不替它们关。安全：fd 是打开的
+        if self.ours {
+            unsafe { libc::shutdown(self.fd, libc::SHUT_RDWR) };
+        }
         self.cut_off();
         Status::SUCCESS
     }

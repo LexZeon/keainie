@@ -3,9 +3,7 @@
 
 use crate::winmeta::Points;
 use base_nt::control::Peeked;
-use base_nt::file::{
-    Capacity, Dispose, File, Kind, Standard, Storage, Stream, FILE_APPEND_DATA, FILE_READ_DATA, FILE_WRITE_DATA,
-};
+use base_nt::file::{Capacity, Dispose, File, Kind, Standard, Storage, Stream, FILE_APPEND_DATA, FILE_WRITE_DATA};
 use base_nt::Status;
 use std::ffi::c_void;
 use std::io;
@@ -739,8 +737,8 @@ fn wrap_with(
         None => 0,
     };
     // 别的 Mac 程序给的管道（开程序时的标准输入、输出）也这样读写
-    let pipe =
-        pipe.or_else(|| (kind == Kind::Stream(Stream::Pipe)).then(|| crate::pipes::End::foreign(fd.as_raw_fd())));
+    let foreign = || crate::pipes::End::foreign(fd.as_raw_fd(), flags & libc::O_ACCMODE != libc::O_WRONLY);
+    let pipe = pipe.or_else(|| (kind == Kind::Stream(Stream::Pipe)).then(foreign));
     let owner = NEXT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     Ok(File::new(
         MacFile {
@@ -1718,12 +1716,15 @@ pub fn standard(fd: BorrowedFd) -> io::Result<Option<(File<MacFile>, u32)>> {
     let file = wrap(fd, true)?.with_mode(base_nt::file::FILE_SYNCHRONOUS_IO_NONALERT);
     // 终端是控制台：标准输入是它的输入端，输出、错误是输出端
     let file = if input { file.as_console_input() } else { file };
-    // 追加这一位对管道是别的意思（NtWriteFile/pipe_append_only），只给普通文件
-    let write = FILE_WRITE_DATA | if file.is_disk() { FILE_APPEND_DATA } else { 0 };
+    // 追加这一位对管道是别的意思（NtWriteFile/pipe_append_only），只给普通文件。能读写属性、能等：真 Windows 上父进程拿 CreatePipe、
+    // CreateFile 开来当标准句柄的都带着，程序（libuv 这些）照着查第 8、16、23、24 类
+    let write = base_nt::file::file_access(0x4000_0000);
+    let write = if file.is_disk() { write } else { write & !FILE_APPEND_DATA };
+    let read = base_nt::file::file_access(0x8000_0000);
     let access = match mode {
-        libc::O_RDONLY => FILE_READ_DATA,
+        libc::O_RDONLY => read,
         libc::O_WRONLY => write,
-        _ => FILE_READ_DATA | write,
+        _ => read | write,
     };
     Ok(Some((file, access)))
 }
@@ -2602,6 +2603,7 @@ impl AsRawFd for MacFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base_nt::file::FILE_READ_DATA;
 
     /// 交给子进程的文件也知道是经哪个名字开的，哪怕交之前、之后别处查过另一个名字；交过去以后改了名也跟着
     #[test]

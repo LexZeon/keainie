@@ -29,6 +29,10 @@ pub struct Shape {
     pub outbound: u32,
 }
 
+/// CreatePipe 建的那种（chromium/pipeinfo.c 的 PI/anonymous_read：字节流、两个方向、一个实例、两个配额都是 4096）
+pub const ANONYMOUS: Shape =
+    Shape { share: FILE_SHARE_READ | FILE_SHARE_WRITE, most: 1, message: false, inbound: 0x1000, outbound: 0x1000 };
+
 /// 管道现在怎样（[MS-FSCC]「FilePipeLocalInformation」的 NamedPipeState）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {

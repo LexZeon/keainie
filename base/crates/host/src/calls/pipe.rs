@@ -177,7 +177,8 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
             let Some(end) = file.storage().pipe() else {
                 let status = file.storage().not_a_pipe();
                 if status == Status::INVALID_PARAMETER {
-                    // 盘上的 IO_STATUS_BLOCK 也写（tools/nt-answers/chromium/pipeinfo.c 的 PI/disk、folder，对 nul）
+                    // 盘上的 IO_STATUS_BLOCK 也写（tools/nt-answers/chromium/pipeinfo.c 的 PI/disk、folder，对 nul）；
+                    // 题自己的 exe 那一个没写（pipemode.c 的 PM/disk），差在哪还不知道
                     self.memory.write(call.io_status_block, &[u64::from(status.0).to_ne_bytes(), [0; 8]].concat());
                 }
                 return Err(status);
