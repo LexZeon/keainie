@@ -402,6 +402,10 @@ fn set_drives(drives: &files::Drives, system: &Path, print: Option<&str>) -> Res
         drives.mount_read_only(b'C', r"windows\winsxs", winsxs);
     }
     crate::nls::keep_language_in(base.join("language.stamp"));
+    // 运行时的数据文件夹在 dll 文件夹往上三层（和 NLS 表一样，[`crate::nls::folder_next_to`]）
+    if let Some(root) = system.ancestors().nth(3) {
+        crate::fonts::bring_from(root.join("share").join("wine").join("fonts"));
+    }
     crate::fonts::place_links(&fonts, &base.join("fonts.stamp"));
     drives.guard_links(b'C', r"windows\Fonts", fonts);
     Ok(())

@@ -45,6 +45,14 @@ pub const FW_BOLD: i32 = 700;
 /// 文档「LOGFONTW」的 lfCharSet
 pub const ANSI_CHARSET: u8 = 0;
 pub const DEFAULT_CHARSET: u8 = 1;
+pub const MAC_CHARSET: u8 = 77;
+pub const SHIFTJIS_CHARSET: u8 = 128;
+pub const HANGUL_CHARSET: u8 = 129;
+pub const GB2312_CHARSET: u8 = 134;
+pub const CHINESEBIG5_CHARSET: u8 = 136;
+pub const THAI_CHARSET: u8 = 222;
+/// 文档「LOGFONTW」的 lfPitchAndFamily 低两位
+pub const FIXED_PITCH: u8 = 1;
 /// 文档「TEXTMETRICW」的 tmPitchAndFamily
 pub const TMPF_FIXED_PITCH: u8 = 1;
 pub const TMPF_VECTOR: u8 = 2;
@@ -54,6 +62,35 @@ pub const FF_SWISS: u8 = 0x20;
 pub const FF_MODERN: u8 = 0x30;
 pub const FF_SCRIPT: u8 = 0x40;
 pub const FF_DECORATIVE: u8 = 0x50;
+
+/// 程序要的字体没有，换成哪个（文档「LOGFONTW」：照字符集、宽窄、家族挑）。答案照真 Windows 的 `Window/nofont_*`。
+/// FF_SCRIPT、FF_DECORATIVE 在别的西文字符集里真 Windows 给 Segoe Script、Gabriola，Mac 没有像的，还给 Arial
+pub fn stand_in(char_set: u8, pitch_and_family: u8) -> &'static str {
+    let (pitch, family) = (pitch_and_family & 3, pitch_and_family & 0xf0);
+    let roman = family == FF_ROMAN;
+    // 说了 FF_MODERN 又说不等宽的，西文、中日韩当没说 FF_MODERN，别的字符集还是给等宽的
+    let common = matches!(
+        char_set,
+        ANSI_CHARSET | DEFAULT_CHARSET | SHIFTJIS_CHARSET | HANGUL_CHARSET | GB2312_CHARSET | CHINESEBIG5_CHARSET
+    );
+    let fixed = pitch == FIXED_PITCH || family == FF_MODERN && (pitch == 0 || !common);
+    match char_set {
+        SYMBOL_CHARSET if pitch == FIXED_PITCH && family != FF_MODERN => "Webdings",
+        SYMBOL_CHARSET if roman => "Symbol",
+        SYMBOL_CHARSET => "Wingdings",
+        SHIFTJIS_CHARSET | HANGUL_CHARSET | GB2312_CHARSET | CHINESEBIG5_CHARSET if roman && fixed => "NSimSun",
+        SHIFTJIS_CHARSET | HANGUL_CHARSET | GB2312_CHARSET | CHINESEBIG5_CHARSET if roman => "PMingLiU",
+        SHIFTJIS_CHARSET => ["MS PGothic", "MS Gothic"][usize::from(fixed)],
+        HANGUL_CHARSET => ["Gulim", "GulimChe"][usize::from(fixed)],
+        GB2312_CHARSET => ["SimSun", "NSimSun"][usize::from(fixed)],
+        CHINESEBIG5_CHARSET => ["PMingLiU", "MingLiU"][usize::from(fixed)],
+        THAI_CHARSET if fixed => "MingLiU",
+        THAI_CHARSET => ["Leelawadee UI", "PMingLiU"][usize::from(roman)],
+        _ if fixed => "Courier New",
+        _ if roman => "Times New Roman",
+        _ => "Arial",
+    }
+}
 
 /// 一个字体对象（文档「LOGFONTW」）：程序给什么存什么，GetObject 原样给回去（真 Windows 的 Window/text_create）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -360,6 +397,19 @@ impl Cmap {
         Cmap::default()
     }
 
+    /// Mac 的 Symbol 字体：没有 Windows 的符号表，那套编号在 Mac 平台的表里（平台 1 编码 0，格式 0，一个字节一个字形）。
+    /// 照真 Windows 摆到 0xF000 往后，字母也认（`Window/marlett_symbol_private_use`：'6' 和 0xF036 是同一个字形）
+    pub fn of_symbol(cmap: &[u8]) -> Option<Cmap> {
+        let count = usize::from(u16_at(cmap, 2)?);
+        let mac =
+            (0..count).map(|i| 4 + i * 8).find(|&at| u16_at(cmap, at) == Some(1) && u16_at(cmap, at + 2) == Some(0));
+        let table = cmap.get(u32_at(cmap, mac? + 4)? as usize..)?;
+        let glyphs = table.get(6..6 + 256).filter(|_| u16_at(table, 0) == Some(0))?;
+        let known = (0x20u32..0x100).map(|c| (0xF000 + c, u32::from(glyphs[c as usize])));
+        let groups = known.filter(|&(_, glyph)| glyph != 0).map(|(c, glyph)| (c, c, glyph)).collect();
+        Some(Cmap { groups, symbol: true, ..Cmap::default() })
+    }
+
     fn format4(t: &[u8]) -> Option<Cmap> {
         let length = usize::from(u16_at(t, 2)?).min(t.len());
         let t = &t[..length];
@@ -450,6 +500,8 @@ pub struct Face {
     pub break_char: u16,
     /// PANOSE 的家族、衬线、比例
     pub panose: [u8; 3],
+    /// 图形字体（ulCodePageRange1 的符号那一位）：Marlett、Wingdings、Symbol
+    pub symbol: bool,
     /// post 表说是等宽的
     pub fixed: bool,
     /// 有 glyf 表（TrueType 轮廓）
@@ -559,6 +611,8 @@ impl Face {
             default_char: if os_version >= 2 { o(90).unwrap_or(0) } else { 0 },
             break_char: if os_version >= 2 { o(92).unwrap_or(32) } else { 32 },
             panose: os2.as_deref().and_then(|b| b.get(32..36)).map(|p| [p[0], p[1], p[3]]).unwrap_or_default(),
+            symbol: os_version >= 1
+                && os2.as_deref().and_then(|b| u32_at(b, 78)).is_some_and(|pages| pages & CSB_SYMBOL != 0),
             fixed: post.as_deref().and_then(|p| u32_at(p, 12)).unwrap_or(0) != 0,
             truetype: table(b"glyf").is_some(),
             underline: post
@@ -649,7 +703,10 @@ impl Face {
             [2, 11..=13, _] => FF_SWISS,
             [2, _, _] => FF_ROMAN,
             [3, _, _] => FF_SCRIPT,
-            [4 | 5, _, _] => FF_DECORATIVE,
+            [4, _, _] => FF_DECORATIVE,
+            // 图形字体照衬线那一格：Wingdings 没填，答 0；Webdings、Symbol 填了有衬线的（真 Windows 的 `Window/marlett_*_listed`）
+            [5, 0 | 1, _] => 0,
+            [5, _, _] => FF_ROMAN,
             _ if self.fixed => FF_MODERN,
             _ => 0,
         };
@@ -674,7 +731,12 @@ impl Face {
                 | if self.fixed { 0 } else { TMPF_FIXED_PITCH }
                 | TMPF_VECTOR
                 | if self.truetype { TMPF_TRUETYPE } else { 0 },
-            char_set: if lf.char_set == DEFAULT_CHARSET { ANSI_CHARSET } else { lf.char_set },
+            char_set: match lf.char_set {
+                // 图形字体要哪个字符集都是它（`Window/marlett_*_cs*`）
+                _ if self.symbol => SYMBOL_CHARSET,
+                DEFAULT_CHARSET | MAC_CHARSET => ANSI_CHARSET,
+                asked => asked,
+            },
             first: self.first,
             last: self.last,
             default_char: if self.default_char != 0 { self.default_char } else { 0x1f },
@@ -1523,6 +1585,63 @@ mod tests {
         assert_ne!(arial.glyph('A' as u32), arial.glyph('B' as u32));
         assert_eq!(arial.glyph(0x4e2d), 0, "Arial 没有中文");
         assert_eq!(arial.glyph(0x10_ffff), 0);
+    }
+
+    /// 真 Windows 的 `Window/marlett_symbol_*`、`marlett_webdings_*`、`marlett_wingdings_*`：图形字体要哪个字符集都答 2；
+    /// PANOSE 是 5 的照衬线那一格答家族
+    #[test]
+    fn picture_fonts_are_symbols_whatever_was_asked() {
+        for (file, family) in [("Webdings.ttf", FF_ROMAN), ("Wingdings.ttf", 0)] {
+            let pictures = face(file);
+            assert!(pictures.symbol, "{file}");
+            for asked in [ANSI_CHARSET, DEFAULT_CHARSET, SYMBOL_CHARSET, SHIFTJIS_CHARSET] {
+                let sized = pictures.size(&LogFont { char_set: asked, ..font(-16, 400) });
+                assert_eq!((sized.char_set, sized.pitch_and_family & 0xf0), (SYMBOL_CHARSET, family), "{file} {asked}");
+            }
+        }
+        let arial = face("Arial.ttf");
+        assert!(!arial.symbol);
+        let set = |asked| arial.size(&LogFont { char_set: asked, ..font(-16, 400) }).char_set;
+        assert_eq!([set(DEFAULT_CHARSET), set(MAC_CHARSET), set(SHIFTJIS_CHARSET)], [0, 0, 128]);
+    }
+
+    /// Mac 的 Symbol 只有 Mac 平台的表：字母和 0xF000 往后的是同一个字形，没有的字答 0；写坏的表不认
+    #[test]
+    fn symbols_come_from_the_mac_table() {
+        let mut glyphs = [0u8; 256];
+        (glyphs[0x61], glyphs[0x36], glyphs[0x05]) = (9, 7, 3);
+        let mut cmap = vec![0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 12, 0, 0, 1, 6, 0, 0];
+        cmap.extend(glyphs);
+        let found = Cmap::of_symbol(&cmap).unwrap();
+        let at = |c: u32| found.glyph(c);
+        assert_eq!([at(0x61), at(0xf061), at(0x36), at(0xf036)], [9, 9, 7, 7]);
+        assert_eq!([at(0x62), at(0x05), at(0xf005), at(0x4e2d)], [0; 4]);
+        for cut in [0, 3, 11, 13, 200] {
+            assert!(Cmap::of_symbol(&cmap[..cut]).is_none(), "{cut}");
+        }
+        cmap[5] = 3;
+        assert!(Cmap::of_symbol(&cmap).is_none(), "没有 Mac 平台的表");
+    }
+
+    /// 真 Windows 的 `Window/nofont_missing_*`，每行的字符集次序照题
+    #[test]
+    fn a_missing_font_is_stood_in_for() {
+        let row = |pitch: u8| [0, 1, 2, 128, 129, 134, 136, 204, 222].map(|set| stand_in(set, pitch));
+        let plain =
+            ["Arial", "Arial", "Wingdings", "MS PGothic", "Gulim", "SimSun", "PMingLiU", "Arial", "Leelawadee UI"];
+        assert_eq!(row(0), plain);
+        assert_eq!(row(2 | FF_SWISS), plain);
+        let (mono, ming) = ("Courier New", "PMingLiU");
+        let fixed = [mono, mono, "Webdings", "MS Gothic", "GulimChe", "NSimSun", "MingLiU", mono, "MingLiU"];
+        assert_eq!(row(FIXED_PITCH), fixed);
+        assert_eq!(row(FF_MODERN), [mono, mono, "Wingdings", fixed[3], fixed[4], fixed[5], fixed[6], mono, fixed[8]]);
+        assert_eq!(row(FIXED_PITCH | FF_MODERN), row(FF_MODERN));
+        let times = "Times New Roman";
+        assert_eq!(row(FF_ROMAN), [times, times, "Symbol", ming, ming, ming, ming, times, ming]);
+        let nsim = "NSimSun";
+        assert_eq!(row(FIXED_PITCH | FF_ROMAN), [mono, mono, "Webdings", nsim, nsim, nsim, nsim, mono, "MingLiU"]);
+        assert_eq!(row(2 | FF_MODERN)[..7], plain[..7]);
+        assert_eq!(row(2 | FF_MODERN)[7..], [mono, "MingLiU"]);
     }
 
     /// 真 Windows 的 Window/fontlist_arial*、fontlist_symbol_*：照字符集一条条列，次序照它

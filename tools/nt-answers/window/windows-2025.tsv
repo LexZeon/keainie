@@ -3572,3 +3572,203 @@ Window/mk_c32_from4	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 0010
 Window/mk_c32_from8	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 00102030,00ff0000,000000ff | mask 1 00102030,00000000,00000000 | normal_bk 1 00008000,00ff0000,000000ff | transparent_bk 1 00102030,00ff0000,000000ff | mask_bk 1 00ffffff,00000000,00000000
 Window/mk_c32_from24	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 00102030,00ff0000,000000ff | mask 1 00102030,00000000,00000000 | normal_bk 1 00008000,00ff0000,000000ff | transparent_bk 1 00102030,00ff0000,000000ff | mask_bk 1 00ffffff,00000000,00000000
 Window/mk_c32_from32	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 00102030,00ff0000,000000ff | mask 1 00102030,00000000,00000000 | normal_bk 1 00008000,00ff0000,000000ff | transparent_bk 1 00102030,00ff0000,000000ff | mask_bk 1 00ffffff,00000000,00000000
+Window/be_hatch_0	get=16:2,000000,0 ................../.yyyyyyyyyyyyyyyy./.yyyyyyyyyyyyyyyy./.################./.yyyyyyyyyyyyyyyy./.yyyyyyyyyyyyyyyy./.yyyyyyyyyyyyyyyy./.yyyyyyyyyyyyyyyy./.yyyyyyyyyyyyyyyy./.yyyyyyyyyyyyyyyy./.................. trans=........./.yyyyyyyy/.yyyyyyyy/.########/.yyyyyyyy/.yyyyyyyy/.yyyyyyyy/.yyyyyyyy/.yyyyyyyy org=........./.yyyyyyyy/.yyyyyyyy/.yyyyyyyy/.yyyyyyyy/.########/.yyyyyyyy/.yyyyyyyy/.yyyyyyyyWindow/be_hatch_1	get=16:2,000000,1 ................../.yyy#yyyyyyy#yyyy./.yyy#yyyyyyy#yyyy./.yyy#yyyyyyy#yyyy./.yyy#yyyyyyy#yyyy./.yyy#yyyyyyy#yyyy./.yyy#yyyyyyy#yyyy./.yyy#yyyyyyy#yyyy./.yyy#yyyyyyy#yyyy./.yyy#yyyyyyy#yyyy./.................. trans=........./.yyy#yyyy/.yyy#yyyy/.yyy#yyyy/.yyy#yyyy/.yyy#yyyy/.yyy#yyyy/.yyy#yyyy/.yyy#yyyy org=........./.yyyyyy#y/.yyyyyy#y/.yyyyyy#y/.yyyyyy#y/.yyyyyy#y/.yyyyyy#y/.yyyyyy#y/.yyyyyy#yWindow/be_hatch_2	get=16:2,000000,2 ................../.#yyyyyyy#yyyyyyy./.y#yyyyyyy#yyyyyy./.yy#yyyyyyy#yyyyy./.yyy#yyyyyyy#yyyy./.yyyy#yyyyyyy#yyy./.yyyyy#yyyyyyy#yy./.yyyyyy#yyyyyyy#y./.yyyyyyy#yyyyyyy#./.#yyyyyyy#yyyyyyy./.................. trans=........./.#yyyyyyy/.y#yyyyyy/.yy#yyyyy/.yyy#yyyy/.yyyy#yyy/.yyyyy#yy/.yyyyyy#y/.yyyyyyy# org=........./.y#yyyyyy/.yy#yyyyy/.yyy#yyyy/.yyyy#yyy/.yyyyy#yy/.yyyyyy#y/.yyyyyyy#/.#yyyyyyyWindow/be_hatch_3	get=16:2,000000,3 ................../.yyyyy#yyyyyyy#yy./.yyyy#yyyyyyy#yyy./.yyy#yyyyyyy#yyyy./.yy#yyyyyyy#yyyyy./.y#yyyyyyy#yyyyyy./.#yyyyyyy#yyyyyyy./.yyyyyyy#yyyyyyy#./.yyyyyy#yyyyyyy#y./.yyyyy#yyyyyyy#yy./.................. trans=........./.yyyyy#yy/.yyyy#yyy/.yyy#yyyy/.yy#yyyyy/.y#yyyyyy/.#yyyyyyy/.yyyyyyy#/.yyyyyy#y org=........./.yy#yyyyy/.y#yyyyyy/.#yyyyyyy/.yyyyyyy#/.yyyyyy#y/.yyyyy#yy/.yyyy#yyy/.yyy#yyyyWindow/be_hatch_4	get=16:2,000000,4 ................../.yyy#yyyyyyy#yyyy./.yyy#yyyyyyy#yyyy./.################./.yyy#yyyyyyy#yyyy./.yyy#yyyyyyy#yyyy./.yyy#yyyyyyy#yyyy./.yyy#yyyyyyy#yyyy./.yyy#yyyyyyy#yyyy./.yyy#yyyyyyy#yyyy./.................. trans=........./.yyy#yyyy/.yyy#yyyy/.########/.yyy#yyyy/.yyy#yyyy/.yyy#yyyy/.yyy#yyyy/.yyy#yyyy org=........./.yyyyyy#y/.yyyyyy#y/.yyyyyy#y/.yyyyyy#y/.########/.yyyyyy#y/.yyyyyy#y/.yyyyyy#yWindow/be_hatch_5	get=16:2,000000,5 ................../.#yyyy#yy#yyyy#yy./.y#yy#yyyy#yy#yyy./.yy##yyyyyy##yyyy./.yy##yyyyyy##yyyy./.y#yy#yyyy#yy#yyy./.#yyyy#yy#yyyy#yy./.yyyyyy##yyyyyy##./.yyyyyy##yyyyyy##./.#yyyy#yy#yyyy#yy./.................. trans=........./.#yyyy#yy/.y#yy#yyy/.yy##yyyy/.yy##yyyy/.y#yy#yyy/.#yyyy#yy/.yyyyyy##/.yyyyyy## org=........./.y##yyyyy/.y##yyyyy/.#yy#yyyy/.yyyy#yy#/.yyyyy##y/.yyyyy##y/.yyyy#yy#/.#yy#yyyyWindow/be_hatch_bad	6:1,57005 7:1,57005 8:1,57005 9:1,57005 10:1,57005 11:1,57005 
+Window/be_dibpattern	mono=1,16:5,000000 .............../.rrrrbrbbrrrrb./.rrrbrrbbrrrbr./.rrbrrrbbrrbrr./.rrrrrbbbrrrrr./.rrrrbrbbrrrrb./.rrrbrrbbrrrbr./.rrbrrrbbrrbrr./.rrrrrbbbrrrrr./.rrrrbrbbrrrrb./.rrrbrrbbrrrbr./.rrbrrrbbrrbrr./............... c24=1 .............../.#####b#######./.####b#######b./.###b#######b#./.##b#######b##./.#b#######b###./.b#######b####./.ggggggg?ggggg./.######b######./.#####b#######./.####b#######b./.###b#######b#./...............[00FFFF] null=0,57005
+Window/be_polygon_star	ok=1 pos=7,9 alt=...................../..........r........../..........r........../.........rbr........./.........rbr........./.........rbr........./........rbbbr......../.rrrrrrrrrrrrrrrrrrr./..rrbbbbr...rbbbbrr../....rbbr.....rbbr..../.....rbr.....rbr...../......rr.....rr....../......rbr...rbr....../......rbbr.rbbr....../.....rbbbrrrbbbr...../.....rbbr...rbbr...../.....rbr.....rbr...../....rrr.......rrr..../....r...........r..../..................... wind=...................../..........r........../..........r........../.........rbr........./.........rbr........./.........rbr........./........rbbbr......../.rrrrrrrrrrrrrrrrrrr./..rrbbbbrbbbrbbbbrr../....rbbrbbbbbrbbr..../.....rbrbbbbbrbr...../......rrbbbbbrr....../......rbrbbbrbr....../......rbbrbrbbr....../.....rbbbrrrbbbr...../.....rbbr...rbbr...../.....rbr.....rbr...../....rrr.......rrr..../....r...........r..../.....................
+Window/be_polygon_tri	both=..................../..................../..rrr.............../..rbbrrrr.........../...rbbbbbrrrr......./...rbbbbbbbbbrrrr.../...rbbbbbbbbbbbbbrr./...rbbbbbbbbbbbbbr../....rbbbbbbbbbbbr.../....rbbbbbbbbbbr..../....rbbbbbbbbbr...../....rbbbbbbbrr....../.....rbbbbbr......../.....rbbbbr........./.....rbbbr........../.....rbbr.........../......rr............/......r............./.................... fill=..................../..................../..................../...bbb............../...bbbbbbb........../...bbbbbbbbbbb....../....bbbbbbbbbbbbbb../....bbbbbbbbbbbbb.../....bbbbbbbbbbbb..../....bbbbbbbbbbb...../.....bbbbbbbbb....../.....bbbbbbbb......./.....bbbbbbb......../.....bbbbbb........./......bbbb........../......bbb.........../......bb............/..................../.................... line=..................../..................../..rrr.............../..r..rrrr.........../...r.....rrrr......./...r.........rrrr.../...r.............rr./...r.............r../....r...........r.../....r..........r..../....r.........r...../....r.......rr....../.....r.....r......../.....r....r........./.....r...r........../.....r..r.........../......rr............/......r............./.................... dot=..................../..................../..rrr.............../..r..yyyr.........../...y.....rryy......./...y.........yrrr.../...y.............yy./...r.............y../....r...........r.../....r..........r..../....y.........r...../....y.......yy....../.....y.....y......../.....r....r........./.....r...r........../.....r..r.........../......yy............/......y............./....................
+Window/be_polygon_thick	....................../..rrr................./.rrrrrrrr............./.rrrrrrrrrrrr........./.rrrrrrrrrrrrrrrr...../..rrrbbbrrrrrrrrrrr.../..rrrbbbbbbbrrrrrrrr../..rrrbbbbbbbbbbrrrr.../..rrrrbbbbbbbbrrrr..../...rrrbbbbbbbrrrr...../...rrrbbbbbbrrrr....../...rrrrbbbbrrrr......./....rrrbbbrrrr......../....rrrbbrrrr........./....rrrbrrrr........../....rrrrrrr.........../.....rrrrr............/.....rrrr............./......rr............../....................../......................
+Window/be_polygon_few	two=1,57005 ............../............../............../...r........../....rr......../......rr....../........rr..../..........rr../............r./.............. one=0,87 zero=0,87 null=0
+Window/be_polypolygon	ok=1 ....................../.rrrrrrrrrrrrrrr....../..rbbbbbbbbbbbr......./..rbbrrrrrrrrrrrrrrrr./...rbr.......rbbbbbbr./....rr......rbbbbbbbr./....rr......rbbbbbbbr./.....r.....rbbbbbbbbr./.....r.....rbbbbbbbbr./.....rr...rbbbbbbbbbr./.....rbr.rbbbbbbbbbbr./.....rbr.rbbbbbbbbbbr./.....rbbrbbbbbbbbbbbr./.....rbbbbbbbbbbbbbbr./.....rbbbbbbbbbbbbbbr./.....rrrrrrrrrrrrrrrr./...................... bad=0,87 zero=0,57005
+Window/be_bezier	ok=1 pos=1,1 ................................................/................................................/................................................/................................................/................................................/................................................/..........#####................................./.........#.....#................................/........#.......#.............................../.......#.........#..........................#.../......#...........#........................#..../......#...........#........................#..../.....#.............#.......................#..../.....#.............#.......................#..../....#...............#.....................#...../....#...............#.....................#...../...#.................#....................#...../...#.................#....................#...../...#.................#...................#....../..#...................#..................#....../..#...................#.................#......./......................#.................#......./.......................#...............#......../.......................#...............#......../.......................#...............#......../........................#.............#........./........................#............#........../.........................#..........#.........../..........................#.........#.........../...........................#......##............/............................#....#............../.............................####.............../................................................/................................................/................................................/................................................ to=1 pos=16,1 ................../.#.............#../.#...........##.../.#.........##...../.#........#......./.#.......#......../..#.....#........./..#....#........../..#...#.........../...###............/................../................../................../................../................../................../................../................../................../................../.................. bad=0,0,0,0,87
+Window/be_gradient_h	ok=1 0000FF80,001FDF80,003FBF80,005F9F80,007F7F80,009F5F80,00BF3F80,00DF1F80,00FFFFFF FFFFFF,12569A,205191,2E4C88,3C477F,4A4276,583D6D,663764,74325B,822D52,902849,9E2340,AC1E37,BA192E,C81425,D60F1C,E40A13,F2050A,FFFFFF row3=FFFFFF,FFFFFF,FFFFFF,FFFFFF row8=FFFFFF,12569A,205191 row9=FFFFFF,FFFFFF,FFFFFF
+Window/be_gradient_v	ok=1 00FF80,FFFFFF 55AA80,FFFFFF AA5580,FFFFFF FFFFFF,FFFFFF FFFFFF,FFFFFF FFFFFF,12569A FFFFFF,4D4074 FFFFFF,892B4D FFFFFF,C41527 FFFFFF,FFFFFF
+Window/be_gradient_back	ok=1 00FF80,1FDF80,3FBF80,5F9F80,7F7F80,9F5F80,BF3F80,DF1F80,FFFFFF v=1 00FF80,55AA80,AA5580,FFFFFF over=0,57005 mode=0,87 none=0,87
+Window/be_gradient_tri	ok=1  - - 2-8:E10B11,8D6E02 2-16:D20626,0EEE02 2-15:C3013A,0CD819 3-14:A50C4C,0BC330 3-13:960760,0AAD47 3-12:870275,08975E 4-11:690E87,078275 4-10:5A089B,066C8C 4-9:4B03AF,0556A3 5-8:2D0FC1,0341BA 5-7:1E0AD6,022BD1 5-6:0F05EA,0115E8 - -
+Window/be_gradient_clip	ok=1 007F7F7F,008F8F8F,009F9F9F,00AFAFAF,00BFBFBF,00CFCFCF,00DFDFDF,00EFEFEF,00FFFFFF
+Window/be_alpha_const	ok=1 007F7F7F,FF1933CC,8019734C,203A4354,489098A0,40A09088,FF091A2B,01404040,00FFFFFF next=00FFFFFF,FF336699
+Window/be_alpha_const_0	ok=1 00FEFEFE,FF336699,80336698,00336698,10213141,7F412111,FF000000,00808080
+Window/be_alpha_const_51	ok=1 00CCCCCC,FF2952AD,80296B7A,0D36587E,264D5966,66664D40,FF040A11,00676767
+Window/be_alpha_const_102	ok=1 00999999,FF1F3DC2,801F705C,1A384A62,3D79838C,4D8C7970,FF071522,004D4D4D
+Window/be_alpha_const_153	ok=1 00666666,FF1429D6,8014763D,263B3C47,53A6ACB3,33B3A69F,FF0B1F34,01343434
+Window/be_alpha_const_204	ok=1 00333333,FF0A14EB,800A7B1F,333D2E2B,6AD2D6D9,1AD9D2CF,FF0E2A45,011A1A1A
+Window/be_alpha_const_255	ok=1 00010101,FF0000FF,80008001,40402011,80FEFEFE,01FEFEFE,FF123456,01010101
+Window/be_alpha_pixel	ok=1 00FFFFFF,FF0000FF,C019B34C,40666C83,8910181F,80402010,FF123456,01808080 both=1 00FFFFFF,FF1F3EC1,9929847B,19476990,3F7E8B97,80402010,FF071422,00808080
+Window/be_alpha_bad	past=0,87 before=0,87 negdst=0,87 negsrc=0,87 op=0,87 flag=1,57005 fmt=0,87 empty=1,57005 nosrc=0,57005
+Window/be_alpha_stretch	up=1 00FFFFFF,00000000,00000000,FF0000FF,FF0000FF,80008000,80008000,40402010,40402010,80FFFFFF,80FFFFFF,00FFFFFF,00FFFFFF,FF123456,FF123456,01010101,01010101,00FFFFFF half=1 FFFFFF,000000,0000FF,0000FF,008000,402010,402010,FFFFFF,FFFFFF,FFFFFF,123456,010101,010101,FFFFFF down=1 FFFFFF,0000FF,402010,FFFFFF,010101,FFFFFF
+Window/be_alpha_self	overlap=0,87 apart=1,57005
+Window/be_alpha_24	pixel=0,87 00FFFFFF,FF336699 const=1 8084898E,FF19334C to24=1 FFFFFF,FF0000,7FFF7F,CFDFFF,7E7F7F,FFFFFF,563412,FFFFFF
+Window/be_transparent	ok=1 00000000,000000FF,00008000,00402010,10203040,80402010,00123456,00010101,00FFFFFF up=1 00FFFFFF,FF336699,80336699,000000FF,000000FF,00008000,00008000,00402010,00402010,00FFFFFF,00FFFFFF,00FFFFFF,00FFFFFF,00123456,00123456,00010101,00010101,00FFFFFF past=0,87 00FFFFFF,FF336699,80336699,00336699,10203040,80402010,FF000000,00808080 neg=0,57005 empty=0,57005
+Window/be_transparent_down	ok=1 000000FF,00402010,80336699,00010101,10203040 halftone=1 000000FF,00402010,80336699,00010101,10203040
+Window/be_maskblt	ok=1 00000000,00000000,80008000,00000000,80FFFFFF,00000000,FF123456,00000000,00FFFFFF 00000000,FF0000FF,80008000,40402010,00000000,00000000,00000000,00000000,00FFFFFF and=1 00000000,00C0C0C0,80000000,00C0C0C0,00203040,00C0C0C0,FF000000,00C0C0C0 nomask=1 00000000,00000000,00000000,00000000,00000000,00000000,00000000,00000000 small=0,87 00FFFFFF,FF336699,80336699,00336699,10203040,80402010,FF000000,00808080 color=0,6
+Window/be_plgblt	same=1 FFFFFF,000000,0000FF,008000,402010,FFFFFF,FFFFFF,123456,010101,FFFFFF FFFFFF,FFFFFF,FFFFFF mask=1 FFFFFF,000000,FFFFFF,008000,FFFFFF,FFFFFF,FFFFFF,123456,FFFFFF,FFFFFF turn=1 FFFFFF 000000 0000FF 008000 402010 FFFFFF FFFFFF 123456 010101 FFFFFF flip=1 FFFFFF,FFFFFF,010101,123456,FFFFFF,FFFFFF,402010,008000,0000FF,000000,FFFFFF
+Window/be_plgblt_skew	ok=1 ............./............./..###......../..#######..../..########.../..########.../...#######.../...#######.../...########../...########../.......####../............. color=0,6 null=0,57005
+Window/be_flood	border=1 bbbbbbbbbbbbbbbbbb/bbbbbbbbbbbbbbbbbb/bb#####b######bbbb/bb#bbbbbbbbbb#bbbb/bb#bbbbbbbbbb#bbbb/bb#bb####bbbb#bbbb/bb#bb#..#bbbb#bbbb/bb#bb####bbbb#bbbb/bb#bbbbbbbbbb#bbbb/bb#bbbbbbbbbb#bbbb/bb############bbbb/bbbbbbbbbbbbbbbbbb/bbbbbbbbbbbbbbbbbb surface=1 bbbbbb/b####b/b#bb#b/b####b/bbbbbb again=0,57005 onborder=0,57005 outside=0,57005  hatch=1 bbbbrbbbbbbbrbbbbb/bbbbrbbbbbbbrbbbbb/bb#####b######bbbb/rr#rrrrrrrrrr#rrrr/bb#brbbbbbbbr#bbbb/bb#br####bbbr#bbbb/bb#br#bb#bbbr#bbbb/bb#br####bbbr#bbbb/bb#brbbbbbbbr#bbbb/bb#brbbbbbbbr#bbbb/bb############bbbb/rrrrrrrrrrrrrrrrrr/bbbbrbbbbbbbrbbbbb
+Window/mo_sbinfo_0	ok=1,dead bar=315,31,332,235 line=17 thumb=67,101 state=0,0,0,0,0,0
+Window/mo_sbinfo_1	ok=1,dead bar=8,235,315,252 line=17 thumb=17,34 state=0,0,8000,0,0,0
+Window/mo_sbinfo_2	ok=0,dead bar=0,0,0,0 line=0 thumb=0,0 state=0,0,0,0,0,0
+Window/mo_sbinfo_3	ok=0,87 bar=0,0,0,0 line=0 thumb=0,0 state=0,0,0,0,0,0
+Window/mo_sbinfo_bad	size=0,87 none=0,1400
+Window/mo_sbenable	up=1,dead again=0 both=1 enable=1 same=0 state=1,1,8001,0,1,1 msgs: -
+Window/mo_scroll_plain	ret=3,dead rect=0,100,120,180 rgn=0,100,120,120;0,120,15,180 upd=0 rrggbbyy/grrggbby/bggbbyyr/ybbyyrrg msgs: -
+Window/mo_scroll_clip	ret=2 rect=85,110,100,160 rgn=85,110,100,160 upd=1 at=85,110,100,160 rrggbbyy/gbbyyrrr/byyrrggg/yyrrggbb msgs: -
+Window/mo_scroll_erase	ret=2 upd=1 at=0,160,120,180 ggbbyyrr/bbyyrrgg/yyrrggbb/yyrrggbb msgs: -
+Window/mo_scroll_pending	ret=3 upd=3 given=0,100,15,120;0,120,15,140;30,120,65,140;0,140,15,180 rgn=0,100,15,120;0,120,15,140;30,120,65,140;0,140,15,180
+Window/mo_scroll_far	ret=2 rect=0,100,120,180 none=1 rect=0,0,0,0 bad=0,1400
+Window/mo_scrolldc	ret=1,dead rect=20,110,100,160 rgn=20,110,100,130;20,130,35,160 upd=0 rrggbbyy/ggbbyyrr/bbgbbyyg/yyrrggbb noscroll=1 rect=0,100,30,180 rrrrggbb/ggggbbyy/bbbbyyrr/yyyyrrgg
+Window/mo_scrolldc_mem	ret=1 rect=0,0,10,10 px=ffffff,ffffff,ffffff,000000
+Window/mo_scroll_children	ret=3 msgs: k1:0003(0,f0011) k2:0003(0,23002f) k1=17,15,77,55 k2=47,35,107,75
+Window/mo_scroll_window	ret=1 msgs: k1:0003(0,a000a) k2:0003(0,1e0028)
+Window/mo_rgn_none	get=0,dead box=0 at=-1,-1,-1,-1
+Window/mo_rgn_set	ret=1,0 msgs: t:0046(0,0,0x0,1001837) t:0083 t:0085 t:000d(100,33d07fe440) t:0014 t:0047(100,100,340x260,1001837) get=3 box=0,0,199,149 hit_out=0 hit_in=t
+Window/mo_rgn_clip	kind=3 box=0,0,191,118
+Window/mo_rgn_clear	ret=1 msgs: t:0046(100,100,340x260,0037) t:0083 t:0085 t:0014 t:0047(100,100,340x260,1837) t:0083 t:0085 t:007c(fffffffffffffff0,33d07fe060) t:007d(fffffffffffffff0,33d07fe060) t:007c(fffffffffffffff0,33d07fe060) t:007d(fffffffffffffff0,33d07fe060) t:007c(fffffffffffffff0,33d07fe060) t:007d(fffffffffffffff0,33d07fe060) t:0014 t:0046(0,0,0x0,0037) t:0083 t:0085 t:0014 t:0047(100,100,340x260,1837) t:0083 t:0085 t:0014 get=0 bad=0,1400 badrgn=0,dead
+Window/mo_layer_plain	set=0,87 get=0,87:123456,77,55
+Window/mo_layer_set	fresh=1,dead set=1,dead msgs: - get=1:030201,c8,3 alpha=1,1:030201,64,2 badflag=0,87 nulls=1
+Window/mo_layer_update	after_attr=0,87 plain=0,87 pop=1,dead msgs: - at=50,60,114,108 client=0,0,64,48 attr=1,dead get=1,dead
+Window/mo_layer_update_bad	big=1,dead at=10,10,110,110 empty=0,31 flag9=0,87 nosrcpt=1,dead move=1,dead at=50,60,114,124 size=1,dead
+Window/mo_caret_none	destroy=0,5 show=0,5 hide=0,5 set=0,5 get=1:0,0
+Window/mo_caret	create=1,dead at=1:0,0 set=1:30,40 gui=0,t rc=30,40,32,56 show=1 gui=1 twice=1 other=0,dead hide=1,1,0,dead bad=0,1400 kept=1:30,40 replace=1,dead:30,40 destroy=1,0,5 pos=30,40 zero=1,1,2,2
+Window/mo_caret_paint	now=000000,ffff00,ffffff moved=ffffff,000000 hidden=ffffff,ffffff
+Window/mo_track	query=1,dead:0,0,0 size=0,87 leave=1,dead posted=1,t bad=0,1400 flag=0,1004
+Window/mo_class	style=0,dead now=a brush=6 now=1 proc=1 now=1 window=1 cursor=1 now=0 icon=0 now=1
+Window/mo_class_extra	set=0,dead get=1122334455667788 long=11223344 get=9955667788 word=7788 get=7777 past=0,1413 getpast=0,1413 neg=0,1413 wndextra=0,dead,18 clsextra=0,87,10 bad=0,1400
+Window/mo_from_point	k1,k1,k1,k1 k1,k1,k1,k1 k2,t,t,k2 t,t,t,t 0,0,0,0 hidden=k1,t bad=0,1400
+Window/mo_active	was=p,0 now=t focus=t msgs: p:0086(0,120026) p:0006 p:0046(0,0,0x0,0013) t:0046(0,0,0x0,0003) t:0086(1,20208) t:0006 p:0008 p:0281(0,c000000f) t:0281(1,c000000f) p:0282(1,0) t:0282(2,0) t:0007
+Window/mo_active_more	same=t,dead kid=t,dead,t bad=0,1400 null=0,dead,t last_popup=t
+Window/mo_titlebar	ok=1,dead rc=30,8,332,31 state=100000,8000,0,0,8000,0 pop=1,100000,8000,8000,8000,8000,0 kid=1,108000 size=0,87
+Window/mo_owned	hide=1,dead,0 msgs: p:0018(0,1) p:0018(0,0) p:0046(0,0,0x0,0097) p:0047(300,300,200x120,1897) show=1,1 msgs: p:0018(1,3) p:0018(1,0) p:0046(0,0,0x0,0057) p:0085 p:0014 p:0047(300,300,200x120,10001857) bad=0,1400
+Window/mo_from_dc	kid=k1 window=t screen=desk mem=0 bad=0,1400
+Window/mo_lock	lock=1 second=0 unlock=1,dead bad=0,1400 input=1,dead,1 size=0,87
+Window/mo_hotkey	reg=1,dead dup=0,1409 same_id=1,dead ctrl=1 keys=t:0312(9,7a0002) t:0100(11,0) t:0101(7a,0) t:0101(11,0)  unreg=1 missing=0,1419 thread=1,dead,1 bad=0,1400
+Window/mo_event	hook=1,dead before=0 seen: k1:8000:0:0 k1:8002:0:0 k1:800c:0:0 k1:800b:0:0 k1:8005:-4:0 0:8005:-4:0 k1:800a:0:0 k1:800e:-4:3 gone: k1:8003:0:0 k1:8001:0:0 unhook=1,0,6 order=0,1426 nomod=0,1428 noproc=0,1427
+Window/mo_attach	alone=0 on=1,dead focus=t active=t off=1,dead again=0,87 self=0,87 bad=0,87
+Window/mo_props	ret=1 both=1,1 bad=-1 help=1,4321 affinity=1,0
+Window/mo_menu	set=1,dead get=1,8000000,77,5,300,0 help=1,9 from=1,-1 hilite=1,0,80 off=1,0 missing=1,dead
+Window/mo_desktop	enum=1 default=1 open=1,dead close=1 none=0,2 input=1,Default inuse=0,170 bad=0,6 create=1,dead,KeainieDesk set=0,170 same=0,170 close=1
+Window/mo_station	enum=1 winsta0=1 open=1,dead close=1 none=0,2 create=1,0,KeainieSta set=1,dead,1 close=1 unnamed=1,0 inuse=0,170
+Window/mo_misc	layout=1,dead badlayout=0,dead dir=1,0 color=1,030201,1 keys=1,ff80,1 beep=1 wait=1
+Window/mo_print	ret=1,dead msgs:001 bad=0,1400
+Window/memfont_before	 early=Arial:67,67,400 named=0 all=0
+Window/memfont_add	ok=1 n=1 err=0 named=0 all=0
+Window/memfont_use	 early=KQone:100,40,400 now=KQone:100,40,400 lower=KQone:100,40,400 bold=KQone:101,41,700
+Window/memfont_copied	 now=KQone:100,40,400
+Window/memfont_metrics	height=60 ascent=45 descent=15 internal=10 average=27 widest=45 first=20 last=42 default=1F pitch=7 charset=0 overhang=0
+Window/memfont_glyph	outline=44 box=80x70 at=10,70 inc=100 otm=1 em=1000 extent=265x120 glyphs=2,3,65535
+Window/memfont_data	head=16:5F0F3CF5 whole=728
+Window/memfont_draw	ok=1 ink=5600 full=5600 box=20,40,99,109
+Window/memfont_twice	ok=1 n=1 same=0 remove=1 still=KQone:100,40,400
+Window/memfont_remove	ok=1 err=0 early=Arial:67,67,400 held=Arial:67,67,400 now=Arial:67,67,400
+Window/memfont_after	 held=Arial:67,67,400 now=Arial:67,67,400 again=0,0 null=0,87 wrong=0,0
+Window/memfont_bad_zeros	ok=0 n=77 err=0 now=Arial:67,67,400
+Window/memfont_bad_text	ok=0 n=77 err=0 now=Arial:67,67,400
+Window/memfont_bad_cut_half	ok=0 n=77 err=0 now=Arial:67,67,400
+Window/memfont_bad_cut_tail	ok=0 n=77 err=0 now=Arial:67,67,400
+Window/memfont_bad_no_size	ok=0 n=77 err=87 now=Arial:67,67,400
+Window/memfont_bad_no_bytes	ok=0 n=77 err=87 now=Arial:67,67,400
+Window/memfont_bad_no_count	ok=0 n=77 err=87 now=Arial:67,67,400
+Window/memfont_ttc	ok=1 n=2 one=KQone:100,40,400 two=KQtwo:100,40,400 gone=Arial:67,67,400
+Window/memfont_arial	ok=1 n=1 regular=Arial:100,40,400 bold=Arial:69,72,700 unknown=Arial:67,67,400 named=34 all=9 back=Arial:67,67,400
+Window/memfont_file_0	n=1 err=0 named=1 all=1 use=KQtwo:100,40,400 twice=1 other=0,0 first=1 still=KQtwo:100,40,400 second=1 gone=Arial:67,67,400 third=0,0 delete=1
+Window/memfont_file_10	n=1 err=0 named=1 all=1 use=KQtwo:100,40,400 twice=1 other=0,0 first=1 still=KQtwo:100,40,400 second=1 gone=Arial:67,67,400 third=0,0 delete=1
+Window/memfont_file_20	n=1 err=0 named=0 all=0 use=KQtwo:100,40,400 twice=1 other=0,0 first=1 still=KQtwo:100,40,400 second=1 gone=Arial:67,67,400 third=0,0 delete=1
+Window/memfont_file_30	n=1 err=0 named=0 all=0 use=KQtwo:100,40,400 twice=1 other=0,0 first=1 still=KQtwo:100,40,400 second=1 gone=Arial:67,67,400 third=0,0 delete=1
+Window/memfont_file_busy	n=1 delete=1 remove=0
+Window/memfont_file_missing	n=0 err=2 notfont=0,0 flags=0,87
+Window/marlett_marlett_cs1	Marlett cs2
+Window/marlett_marlett_cs0	Arial cs0
+Window/marlett_marlett_cs2	Marlett cs2
+Window/marlett_marlett_cs128	MS PGothic cs128
+Window/marlett_marlett_listed	1 Marlett/Regular/Symbol cs2 t4 pf7
+Window/marlett_marlett_listed_symbol	1 Marlett/Regular/Symbol cs2 t4 pf7
+Window/marlett_wingdings_cs1	Wingdings cs2
+Window/marlett_wingdings_cs0	Arial cs0
+Window/marlett_wingdings_cs2	Wingdings cs2
+Window/marlett_wingdings_cs128	MS PGothic cs128
+Window/marlett_wingdings_listed	1 Wingdings/Regular/Symbol cs2 t4 pf7
+Window/marlett_wingdings_listed_symbol	1 Wingdings/Regular/Symbol cs2 t4 pf7
+Window/marlett_webdings_cs1	Webdings cs2
+Window/marlett_webdings_cs0	Arial cs0
+Window/marlett_webdings_cs2	Webdings cs2
+Window/marlett_webdings_cs128	MS PGothic cs128
+Window/marlett_webdings_listed	1 Webdings/Regular/Symbol cs2 t4 pf17
+Window/marlett_webdings_listed_symbol	1 Webdings/Regular/Symbol cs2 t4 pf17
+Window/marlett_symbol_cs1	Symbol cs2
+Window/marlett_symbol_cs0	Symbol cs2
+Window/marlett_symbol_cs2	Symbol cs2
+Window/marlett_symbol_cs128	Symbol cs2
+Window/marlett_symbol_listed	1 Symbol/Regular/Symbol cs2 t4 pf17
+Window/marlett_symbol_listed_symbol	1 Symbol/Regular/Symbol cs2 t4 pf17
+Window/marlett_missing_cs1	- cs0
+Window/marlett_missing_cs0	- cs0
+Window/marlett_missing_cs2	- cs2
+Window/marlett_missing_cs128	- cs128
+Window/marlett_missing_listed	0
+Window/marlett_missing_listed_symbol	0
+Window/marlett_marlett_private_use	same=1 missing=0 chinese=ffff wide=1
+Window/marlett_wingdings_private_use	same=1 missing=0 chinese=ffff wide=1
+Window/marlett_webdings_private_use	same=1 missing=0 chinese=ffff wide=1
+Window/marlett_symbol_private_use	same=1 missing=0 chinese=ffff wide=1
+Window/marlett_metrics_16	h16 a16 d0 i0 e0 ave15 max18
+Window/marlett_widths_16	16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,8
+Window/marlett_metrics_32	h32 a32 d0 i0 e0 ave31 max36
+Window/marlett_ink_0	4,24,20,28 n64
+Window/marlett_ink_1	2,6,26,28 n208
+Window/marlett_ink_2	2,6,26,28 n248
+Window/marlett_ink_3	8,5,18,24 n100
+Window/marlett_ink_4	12,5,22,24 n100
+Window/marlett_ink_5	6,10,25,20 n100
+Window/marlett_ink_6	6,12,25,22 n100
+Window/marlett_ink_7	6,8,25,24 n138
+Window/marlett_ink_8	12,7,20,22 n64
+Window/marlett_ink_9	10,12,21,18 n36
+Window/marlett_ink_a	8,9,23,24 n90
+Window/marlett_ink_b	8,7,23,22 n90
+Window/marlett_ink_c	0,0,30,30 n116
+Window/marlett_ink_d	0,0,32,32 n124
+Window/marlett_ink_e	2,2,28,28 n100
+Window/marlett_ink_f	2,2,30,30 n108
+Window/marlett_ink_g	4,4,28,28 n576
+Window/marlett_ink_h	11,11,21,21 n80
+Window/marlett_ink_i	10,10,22,22 n112
+Window/marlett_ink_j	2,2,26,26 n81
+Window/marlett_ink_k	6,6,30,30 n81
+Window/marlett_ink_l	4,4,25,25 n72
+Window/marlett_ink_m	7,7,28,28 n72
+Window/marlett_ink_n	4,4,28,28 n448
+Window/marlett_ink_o	7,7,32,32 n99
+Window/marlett_ink_p	9,9,32,32 n162
+Window/marlett_ink_q	10,14,20,16 n20
+Window/marlett_ink_r	6,5,27,26 n245
+Window/marlett_ink_s	7,2,25,29 n189
+Window/marlett_ink_t	6,10,25,20 n100
+Window/marlett_ink_u	6,12,25,22 n100
+Window/marlett_ink_v	6,4,25,28 n200
+Window/marlett_ink_w	12,7,20,22 n64
+Window/marlett_ink_x	0,7,25,32 n99
+Window/marlett_ink_y	0,9,23,32 n162
+Window/marlett_ink_z	0,11,13,32 n64
+Window/marlett_widths_32	32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,16
+Window/nofont_missing_any	0:Arial/0,1:Arial/0,2:Wingdings/2,128:MS PGothic/128,129:Gulim/129,134:SimSun/134,136:PMingLiU/136,161:Arial/161,162:Arial/162,177:Arial/177,178:Arial/178,186:Arial/186,204:Arial/204,222:Leelawadee UI/222,238:Arial/238,255:Arial/255,77:Arial/0
+Window/nofont_missing_fixed	0:Courier New/0,1:Courier New/0,2:Webdings/2,128:MS Gothic/128,129:GulimChe/129,134:NSimSun/134,136:MingLiU/136,161:Courier New/161,162:Courier New/162,177:Courier New/177,178:Courier New/178,186:Courier New/186,204:Courier New/204,222:MingLiU/222,238:Courier New/238,255:Courier New/255,77:Courier New/0
+Window/nofont_missing_modern	0:Courier New/0,1:Courier New/0,2:Wingdings/2,128:MS Gothic/128,129:GulimChe/129,134:NSimSun/134,136:MingLiU/136,161:Courier New/161,162:Courier New/162,177:Courier New/177,178:Courier New/178,186:Courier New/186,204:Courier New/204,222:MingLiU/222,238:Courier New/238,255:Courier New/255,77:Courier New/0
+Window/nofont_missing_fixed_modern	0:Courier New/0,1:Courier New/0,2:Wingdings/2,128:MS Gothic/128,129:GulimChe/129,134:NSimSun/134,136:MingLiU/136,161:Courier New/161,162:Courier New/162,177:Courier New/177,178:Courier New/178,186:Courier New/186,204:Courier New/204,222:MingLiU/222,238:Courier New/238,255:Courier New/255,77:Courier New/0
+Window/nofont_missing_roman	0:Times New Roman/0,1:Times New Roman/0,2:Symbol/2,128:PMingLiU/128,129:PMingLiU/129,134:PMingLiU/134,136:PMingLiU/136,161:Times New Roman/161,162:Times New Roman/162,177:Times New Roman/177,178:Times New Roman/178,186:Times New Roman/186,204:Times New Roman/204,222:PMingLiU/222,238:Times New Roman/238,255:Times New Roman/255,77:Times New Roman/0
+Window/nofont_missing_swiss	0:Arial/0,1:Arial/0,2:Wingdings/2,128:MS PGothic/128,129:Gulim/129,134:SimSun/134,136:PMingLiU/136,161:Arial/161,162:Arial/162,177:Arial/177,178:Arial/178,186:Arial/186,204:Arial/204,222:Leelawadee UI/222,238:Arial/238,255:Arial/255,77:Arial/0
+Window/nofont_missing_variable_roman	0:Times New Roman/0,1:Times New Roman/0,2:Symbol/2,128:PMingLiU/128,129:PMingLiU/129,134:PMingLiU/134,136:PMingLiU/136,161:Times New Roman/161,162:Times New Roman/162,177:Times New Roman/177,178:Times New Roman/178,186:Times New Roman/186,204:Times New Roman/204,222:PMingLiU/222,238:Times New Roman/238,255:Times New Roman/255,77:Times New Roman/0
+Window/nofont_missing_variable_swiss	0:Arial/0,1:Arial/0,2:Wingdings/2,128:MS PGothic/128,129:Gulim/129,134:SimSun/134,136:PMingLiU/136,161:Arial/161,162:Arial/162,177:Arial/177,178:Arial/178,186:Arial/186,204:Arial/204,222:Leelawadee UI/222,238:Arial/238,255:Arial/255,77:Arial/0
+Window/nofont_missing_script	0:Arial/0,1:Arial/0,2:Wingdings/2,128:MS PGothic/128,129:Gulim/129,134:SimSun/134,136:PMingLiU/136,161:Segoe Script/161,162:Segoe Script/162,177:Ebrima/177,178:Ebrima/178,186:Segoe Script/186,204:Segoe Script/204,222:Segoe UI Variable Small/222,238:Segoe Script/238,255:Script/255,77:Segoe Script/0
+Window/nofont_missing_decorative	0:Arial/0,1:Arial/0,2:Wingdings/2,128:MS PGothic/128,129:Gulim/129,134:SimSun/134,136:PMingLiU/136,161:Gabriola/161,162:Gabriola/162,177:Ebrima/177,178:Ebrima/178,186:Gabriola/186,204:Gabriola/204,222:Segoe UI Variable Small/222,238:Gabriola/238,255:Segoe UI Variable Small/255,77:Gabriola/0
+Window/nofont_missing_fixed_roman	0:Courier New/0,1:Courier New/0,2:Webdings/2,128:NSimSun/128,129:NSimSun/129,134:NSimSun/134,136:NSimSun/136,161:Courier New/161,162:Courier New/162,177:Courier New/177,178:Courier New/178,186:Courier New/186,204:Courier New/204,222:MingLiU/222,238:Courier New/238,255:Courier New/255,77:Courier New/0
+Window/nofont_missing_variable_modern	0:Arial/0,1:Arial/0,2:Wingdings/2,128:MS PGothic/128,129:Gulim/129,134:SimSun/134,136:PMingLiU/136,161:Courier New/161,162:Courier New/162,177:Courier New/177,178:Courier New/178,186:Courier New/186,204:Courier New/204,222:MingLiU/222,238:Courier New/238,255:Courier New/255,77:Courier New/0
+Window/nofont_empty_any	0:Arial/0,1:Arial/0,2:Wingdings/2,128:MS PGothic/128,129:Gulim/129,134:SimSun/134,136:PMingLiU/136,161:Arial/161,162:Arial/162,177:Arial/177,178:Arial/178,186:Arial/186,204:Arial/204,222:Leelawadee UI/222,238:Arial/238,255:Arial/255,77:Arial/0
+Window/nofont_empty_fixed	0:Courier New/0,1:Courier New/0,2:Webdings/2,128:MS Gothic/128,129:GulimChe/129,134:NSimSun/134,136:MingLiU/136,161:Courier New/161,162:Courier New/162,177:Courier New/177,178:Courier New/178,186:Courier New/186,204:Courier New/204,222:MingLiU/222,238:Courier New/238,255:Courier New/255,77:Courier New/0
+Window/nofont_empty_modern	0:Courier New/0,1:Courier New/0,2:Wingdings/2,128:MS Gothic/128,129:GulimChe/129,134:NSimSun/134,136:MingLiU/136,161:Courier New/161,162:Courier New/162,177:Courier New/177,178:Courier New/178,186:Courier New/186,204:Courier New/204,222:MingLiU/222,238:Courier New/238,255:Courier New/255,77:Courier New/0
+Window/nofont_empty_fixed_modern	0:Courier New/0,1:Courier New/0,2:Wingdings/2,128:MS Gothic/128,129:GulimChe/129,134:NSimSun/134,136:MingLiU/136,161:Courier New/161,162:Courier New/162,177:Courier New/177,178:Courier New/178,186:Courier New/186,204:Courier New/204,222:MingLiU/222,238:Courier New/238,255:Courier New/255,77:Courier New/0
+Window/nofont_empty_roman	0:Times New Roman/0,1:Times New Roman/0,2:Symbol/2,128:PMingLiU/128,129:PMingLiU/129,134:PMingLiU/134,136:PMingLiU/136,161:Times New Roman/161,162:Times New Roman/162,177:Times New Roman/177,178:Times New Roman/178,186:Times New Roman/186,204:Times New Roman/204,222:PMingLiU/222,238:Times New Roman/238,255:Times New Roman/255,77:Times New Roman/0
+Window/nofont_empty_swiss	0:Arial/0,1:Arial/0,2:Wingdings/2,128:MS PGothic/128,129:Gulim/129,134:SimSun/134,136:PMingLiU/136,161:Arial/161,162:Arial/162,177:Arial/177,178:Arial/178,186:Arial/186,204:Arial/204,222:Leelawadee UI/222,238:Arial/238,255:Arial/255,77:Arial/0
+Window/nofont_empty_variable_roman	0:Times New Roman/0,1:Times New Roman/0,2:Symbol/2,128:PMingLiU/128,129:PMingLiU/129,134:PMingLiU/134,136:PMingLiU/136,161:Times New Roman/161,162:Times New Roman/162,177:Times New Roman/177,178:Times New Roman/178,186:Times New Roman/186,204:Times New Roman/204,222:PMingLiU/222,238:Times New Roman/238,255:Times New Roman/255,77:Times New Roman/0
+Window/nofont_empty_variable_swiss	0:Arial/0,1:Arial/0,2:Wingdings/2,128:MS PGothic/128,129:Gulim/129,134:SimSun/134,136:PMingLiU/136,161:Arial/161,162:Arial/162,177:Arial/177,178:Arial/178,186:Arial/186,204:Arial/204,222:Leelawadee UI/222,238:Arial/238,255:Arial/255,77:Arial/0
+Window/nofont_empty_script	0:Arial/0,1:Arial/0,2:Wingdings/2,128:MS PGothic/128,129:Gulim/129,134:SimSun/134,136:PMingLiU/136,161:Segoe Script/161,162:Segoe Script/162,177:Ebrima/177,178:Ebrima/178,186:Segoe Script/186,204:Segoe Script/204,222:Segoe UI Variable Small/222,238:Segoe Script/238,255:Script/255,77:Segoe Script/0
+Window/nofont_empty_decorative	0:Arial/0,1:Arial/0,2:Wingdings/2,128:MS PGothic/128,129:Gulim/129,134:SimSun/134,136:PMingLiU/136,161:Gabriola/161,162:Gabriola/162,177:Ebrima/177,178:Ebrima/178,186:Gabriola/186,204:Gabriola/204,222:Segoe UI Variable Small/222,238:Gabriola/238,255:Segoe UI Variable Small/255,77:Gabriola/0
+Window/nofont_empty_fixed_roman	0:Courier New/0,1:Courier New/0,2:Webdings/2,128:NSimSun/128,129:NSimSun/129,134:NSimSun/134,136:NSimSun/136,161:Courier New/161,162:Courier New/162,177:Courier New/177,178:Courier New/178,186:Courier New/186,204:Courier New/204,222:MingLiU/222,238:Courier New/238,255:Courier New/255,77:Courier New/0
+Window/nofont_empty_variable_modern	0:Arial/0,1:Arial/0,2:Wingdings/2,128:MS PGothic/128,129:Gulim/129,134:SimSun/134,136:PMingLiU/136,161:Courier New/161,162:Courier New/162,177:Courier New/177,178:Courier New/178,186:Courier New/186,204:Courier New/204,222:MingLiU/222,238:Courier New/238,255:Courier New/255,77:Courier New/0
