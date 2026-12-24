@@ -91,7 +91,7 @@ impl Body {
                 let body = body.byte(link.is_some().into()).wide(link.unwrap_or(0));
                 let body = match facts {
                     None => body.byte(0),
-                    Some(f) => [f.kind, f.share, f.most, f.inbound, f.outbound, f.server.into()]
+                    Some(f) => [f.kind, f.read_mode, f.share, f.most, f.inbound, f.outbound, f.server.into()]
                         .iter()
                         .fold(body.byte(1), |body, &n| body.number(n)),
                 };
@@ -167,6 +167,7 @@ impl<'a> Fields<'a> {
                     0 => None,
                     _ => Some(base_nt::pipe::Facts {
                         kind: self.number()?,
+                        read_mode: self.number()?,
                         share: self.number()?,
                         most: self.number()?,
                         inbound: self.number()?,
@@ -212,7 +213,8 @@ mod tests {
                 link: None,
             }
         };
-        let facts = base_nt::pipe::Facts { kind: 1, share: 3, most: 4, inbound: 5, outbound: 6, server: true };
+        let facts =
+            base_nt::pipe::Facts { kind: 1, read_mode: 1, share: 3, most: 4, inbound: 5, outbound: 6, server: true };
         let socket = crate::net::Carried {
             create: base_nt::socket::Create { family: 23, kind: 1, protocol: 6 },
             listening: true,

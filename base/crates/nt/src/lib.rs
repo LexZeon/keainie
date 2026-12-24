@@ -250,6 +250,7 @@ impl Status {
     /// 管道的实例都有人连着了，不能再打开另一端
     pub const PIPE_NOT_AVAILABLE: Status = Status(0xC000_00AC);
     /// 管道还没人连上
+    pub const PIPE_EMPTY: Status = Status(0xC000_00D9);
     pub const PIPE_LISTENING: Status = Status(0xC000_00B3);
     /// 管道的另一端关了
     pub const PIPE_BROKEN: Status = Status(0xC000_014B);

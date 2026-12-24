@@ -31,6 +31,8 @@ pub struct MacFile {
     socket: Option<std::sync::Arc<crate::net::Socket>>,
     /// 命名管道的两头：建好以后不变的（第 5、24 类）。别的管道、套接字是 None
     facts: Option<base_nt::pipe::Facts>,
+    /// 命名管道现在的读法、等不等（第 23 类）
+    mode: std::sync::Mutex<Option<base_nt::pipe::Mode>>,
     /// 盘的根：列的时候没有 `.`、`..`（根上的 `..` 在 Mac 上是环境外面的文件夹）
     root: bool,
     /// 经只读挂着的文件夹、Fonts 里的链接开的（[`Found::read_only`]）：不能再给它起别的名字（[`link`]）
@@ -747,6 +749,7 @@ fn wrap_with(
             pipe,
             socket: None,
             facts,
+            mode: std::sync::Mutex::new(facts.map(|facts| facts.first_mode())),
             root,
             guarded,
             hides_links,
@@ -2046,6 +2049,27 @@ impl MacFile {
         Ok(entries)
     }
 
+    /// 不是命名管道的，第 23、24 类答什么：盘上的 C000000D，设备 C0000003；套接字、Mac 那边来的管道没问过
+    fn not_a_named_pipe(&self) -> Status {
+        match self.id {
+            Some(_) => Status::INVALID_PARAMETER,
+            None if self.socket.is_some() || self.is_mac_pipe() => Status::NOT_IMPLEMENTED,
+            None => Status::INVALID_INFO_CLASS,
+        }
+    }
+
+    /// 打开的那一端连的那次已经被断开了的答 C00000B0
+    fn still_connected(&self) -> Result<(), Status> {
+        match &self.pipe {
+            Some(crate::pipes::End::Client(instance, connection))
+                if instance.upgrade().is_some_and(|instance| instance.connection() != *connection) =>
+            {
+                Err(Status::PIPE_DISCONNECTED)
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// 是 Mac 的管道、套接字（不是终端、设备）
     fn is_mac_pipe(&self) -> bool {
         self.stat().is_ok_and(|stat| matches!(stat.st_mode & libc::S_IFMT, libc::S_IFIFO | libc::S_IFSOCK))
@@ -2186,12 +2210,7 @@ impl Storage for MacFile {
     /// 实例跟着建它的那一端走：打开的那一端看不到它了，就是在别的进程里（算一个），或者关了（0 个，anon_write_closed）
     fn pipe_local(&self) -> Result<[u32; 10], Status> {
         use base_nt::pipe::{Now, State};
-        let facts = self.facts.ok_or(match self.id {
-            Some(_) => Status::INVALID_PARAMETER,
-            // 套接字、Mac 那边来的管道没问过
-            None if self.socket.is_some() || self.is_mac_pipe() => Status::NOT_IMPLEMENTED,
-            None => Status::INVALID_INFO_CLASS,
-        })?;
+        let facts = self.facts.ok_or_else(|| self.not_a_named_pipe())?;
         let instance = match &self.pipe {
             Some(crate::pipes::End::Server(instance)) => Some((instance.clone(), None)),
             Some(crate::pipes::End::Client(instance, connection)) => {
@@ -2215,6 +2234,30 @@ impl Storage for MacFile {
             None => u32::from(facts.server || state == State::Connected),
         };
         Ok(facts.local(Now { instances, readable: peeked.available, unread: 0, state }))
+    }
+
+    /// 断开了的客户端那头 C00000B0（PM/disconnected）
+    fn pipe_mode(&self) -> Result<base_nt::pipe::Mode, Status> {
+        self.still_connected()?;
+        self.mode.lock().unwrap_or_else(std::sync::PoisonError::into_inner).ok_or_else(|| self.not_a_named_pipe())
+    }
+
+    fn set_pipe_mode(&self, asked: [u32; 2]) -> Result<(), Status> {
+        let Some(facts) = self.facts else {
+            return Err(match self.not_a_named_pipe() {
+                Status::INVALID_INFO_CLASS => Status::INVALID_DEVICE_REQUEST,
+                status => status,
+            });
+        };
+        self.still_connected()?;
+        let wanted = facts.mode(asked)?;
+        let mut mode = self.mode.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // 底座的管道是一串字节，不记一条消息到哪儿为止：换成按消息读还没做
+        if wanted.messages && !mode.is_some_and(|now| now.messages) {
+            return Err(Status::NOT_IMPLEMENTED);
+        }
+        *mode = Some(wanted);
+        Ok(())
     }
 
     /// 普通文件：分配量是 Mac 上真占的块（`man stat` 的 st_blocks，每块 512 字节；APFS 按 4 KB 分，8 字节的文件正好 0x1000，

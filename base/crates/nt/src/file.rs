@@ -269,6 +269,14 @@ pub trait Storage {
     fn pipe_local(&self) -> Result<[u32; 10], Status> {
         Err(Status::INVALID_INFO_CLASS)
     }
+    /// 命名管道的读法、等不等（第 23 类，[`crate::pipe::Mode`]）；别的东西答的和第 24 类一样（PM/disk、nul）
+    fn pipe_mode(&self) -> Result<crate::pipe::Mode, Status> {
+        Err(Status::INVALID_INFO_CLASS)
+    }
+    /// 换读法、等不等；NUL 这样的设备答 C0000010（PM/nul）
+    fn set_pipe_mode(&self, _asked: [u32; 2]) -> Result<(), Status> {
+        Err(Status::INVALID_DEVICE_REQUEST)
+    }
     /// 查文件的基本信息（第 4 类，文档「FILE_BASIC_INFORMATION」）：4 个时间、属性，再是 4 个字节的 0，一共 40 个字节。
     /// 管道、控制台这种还没问过，答「还没做」。
     fn basic(&self) -> Result<[u8; 40], Status> {
@@ -624,6 +632,10 @@ pub fn read_found<H: Host>(
     if file.storage().listening() {
         return Err(Status::PIPE_LISTENING);
     }
+    // 设成不等的管道空着、对面还在：C00000D9，读 0 个字节也是（PM/nowait_empty、nowait_zero）
+    if file.is_empty_pipe() && file.storage().pipe_mode().is_ok_and(|mode| mode.no_wait) {
+        return Err(Status::PIPE_EMPTY);
+    }
     let got = file.read(call.buffer, call.length, place)?;
     // 管道一个字节都没读到，是另一端关了、里面也空了：C000014B，IO_STATUS_BLOCK 不动（NtCreateNamedPipeFile/read_broken）。
     // 控制台、NUL 读到 0 个答什么还没问过，和文件一样
@@ -773,10 +785,17 @@ pub fn would_wait<S: Storage>(file: &File<S>) -> bool {
     file.kind == Kind::Stream(Stream::Pipe)
         && file.mode & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT) == 0
         && !file.storage.listening()
-        && file.storage.peek(0, 0).is_ok_and(|p| p.available == 0 && !p.other_end_closed)
+        && file.is_empty_pipe()
+        && !file.storage.pipe_mode().is_ok_and(|mode| mode.no_wait)
 }
 
 impl<S: Storage> File<S> {
+    /// 是管道、现在一个字节也没有、对面还在
+    fn is_empty_pipe(&self) -> bool {
+        self.kind == Kind::Stream(Stream::Pipe)
+            && self.storage.peek(0, 0).is_ok_and(|p| p.available == 0 && !p.other_end_closed)
+    }
+
     /// 管道、控制台从当前读，可能要等（挂着的读用，[`would_wait`]）
     pub fn read_now(&self, into: u64, len: u32) -> Result<u32, Status> {
         self.read(into, len, Place::Current)
@@ -996,6 +1015,8 @@ pub const FILE_ACCESS_INFORMATION: u32 = 8;
 pub const FILE_MODE_INFORMATION: u32 = 16;
 pub const FILE_ALIGNMENT_INFORMATION: u32 = 17;
 pub const FILE_ALL_INFORMATION: u32 = 18;
+/// 文档「FILE_PIPE_INFORMATION」（GetNamedPipeHandleState、SetNamedPipeHandleState 走它）：读法、等不等，各 4 个字节
+pub const FILE_PIPE_INFORMATION: u32 = 23;
 /// 文档「FILE_PIPE_LOCAL_INFORMATION」（GetNamedPipeInfo 走它）
 pub const FILE_PIPE_LOCAL_INFORMATION: u32 = 24;
 pub const FILE_NETWORK_OPEN_INFORMATION: u32 = 34;
@@ -1121,6 +1142,7 @@ fn size_of_class(class: u32) -> Option<u32> {
         FILE_ID_INFORMATION => 24,
         FILE_STAT_INFORMATION => 72,
         FILE_ALL_INFORMATION => ALL_SIZE,
+        FILE_PIPE_INFORMATION => 8,
         FILE_PIPE_LOCAL_INFORMATION => 40,
         _ => return None,
     })
@@ -1136,6 +1158,7 @@ fn needs_read_attributes(class: u32) -> bool {
             | FILE_ATTRIBUTE_TAG_INFORMATION
             | FILE_STAT_INFORMATION
             | FILE_ALL_INFORMATION
+            | FILE_PIPE_INFORMATION
             | FILE_PIPE_LOCAL_INFORMATION
     )
 }
@@ -1193,6 +1216,7 @@ fn answer<S: Storage>(file: &File<S>, class: u32, access: u32) -> Result<Vec<u8>
             put(&standard.links.to_le_bytes());
             put(&EFFECTIVE_ACCESS.to_le_bytes());
         }
+        FILE_PIPE_INFORMATION => put(&storage.pipe_mode()?.answer().map(u32::to_le_bytes).concat()),
         FILE_PIPE_LOCAL_INFORMATION => put(&storage.pipe_local()?.map(u32::to_le_bytes).concat()),
         // 前 96 个字节：基本、标准、内部号、扩展属性、权限、位置、打开方式、对齐，各和单查的一样（/all_fields）
         FILE_ALL_INFORMATION => {
@@ -1271,6 +1295,29 @@ pub fn set_position<H: Host>(
     let at = u64::try_from(at).map_err(|_| Status::INVALID_PARAMETER)?;
     file.storage().set_position(at);
     Ok(())
+}
+
+/// `NtSetInformationFile` 换管道的读法、等不等（第 23 类，tools/nt-answers/chromium/pipemode.c）：先看长度（不到 8 个字节
+/// C0000004，不管什么句柄，PM/disk 的 short），再看句柄，要写属性的权限（PM/server_100 行、别的一样都不行），最后看值。
+/// 不等的管道写不下时真 Windows 写 0 个字节、照样成功（Pipes/nowait_write_big），底座的管道不知道还放得下几个，
+/// 能写的句柄设成不等还没做
+pub fn set_pipe<H: Host>(
+    handles: &Handles<Object<H>>,
+    memory: &impl Memory,
+    call: FileInformation,
+) -> Result<(), Status> {
+    let size = |class| (class == FILE_PIPE_INFORMATION).then_some(8);
+    let file = information_file(handles, memory, call, size, |at, len| memory.can_read(at, len as usize))?;
+    let access = handles.get(call.file)?.access;
+    if access & FILE_WRITE_ATTRIBUTES == 0 {
+        return Err(Status::ACCESS_DENIED);
+    }
+    let value = memory.read_i64(call.buffer).ok_or(Status::ACCESS_VIOLATION)? as u64;
+    let asked = [value as u32, (value >> 32) as u32];
+    if asked[1] == 1 && access & FILE_WRITE_DATA != 0 {
+        return Err(Status::NOT_IMPLEMENTED);
+    }
+    file.storage().set_pipe_mode(asked)
 }
 
 /// `NtSetInformationFile` 改文件尾（第 20 类）、分配量（第 19 类）（真 Windows 的答案，q_eof.h，ADR 0243）：

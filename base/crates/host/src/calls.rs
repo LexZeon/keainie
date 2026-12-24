@@ -8489,6 +8489,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             // 设属性、时间（ADR 0251）：SetFileAttributesW、SetFileTime 走第 4 类
             file::FILE_BASIC_INFORMATION => file::set_basic(&self.handles, &self.memory, call),
+            file::FILE_PIPE_INFORMATION => file::set_pipe(&self.handles, &self.memory, call),
             // 关联 IO 完成端口、通知方式（v5-22）
             completion::FILE_COMPLETION_INFORMATION | completion::FILE_IO_COMPLETION_NOTIFICATION_INFORMATION => {
                 self.set_completion(call)
