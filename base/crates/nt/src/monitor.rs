@@ -144,6 +144,14 @@ const DM_DISPLAYFLAGS: u32 = 0x0020_0000;
 const DM_DISPLAYFREQUENCY: u32 = 0x0040_0000;
 const DM_DISPLAYFIXEDOUTPUT: u32 = 0x2000_0000;
 
+/// 名字（`\\.\DISPLAY1` 起，不分大小写）是第几个显示器；空的是第 0 个（文档「EnumDisplaySettingsW」的 lpszDeviceName）
+pub fn named(name: &str, count: usize) -> Option<usize> {
+    if name.is_empty() {
+        return Some(0);
+    }
+    (0..count).find(|n| name.eq_ignore_ascii_case(&format!("\\\\.\\DISPLAY{}", n + 1)))
+}
+
 /// EnumDisplaySettingsW 给第 `index` 个显示器的 `mode` 种填的 DEVMODEW（ADR 0291，真 Windows 的 `Window/dm_settings_*`）：
 /// dmSize 188、dmSpecVersion 0x401、32 位、整块的宽高、刷新率；现在的和注册表里的还有位置、方向、固定输出，现在的
 /// dmLogPixels 是 96；第 0 种（模式列表）没有位置、固定输出。底座的显示模式只有现在这一种，别的答 None

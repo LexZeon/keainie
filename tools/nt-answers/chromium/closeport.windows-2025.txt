@@ -1,0 +1,15 @@
+CP/watch_waiting	1 none e=258
+CP/watch_close	1 0 key=5 first e=0 st=10b
+CP/watch_close_more	none e=258
+CP/watch_two_close	1 0 key=5 first e=0 st=10b | 1 0 key=5 second e=0 st=10b
+CP/watch_close_one_of_two	none e=258
+CP/watch_close_last	1 0 key=5 first e=0 st=10b
+CP/watch_cancel	1 0 0 key=5 first e=995 st=c0000120
+CP/watch_cancel_close	none e=258
+CP/watch_skip_close	1 0 key=5 first e=0 st=10b
+CP/watch_low_bit_close	event=0 none e=258
+CP/watch_folder_gone	0 0 key=5 first e=5 st=c0000056
+CP/watch_folder_gone_close	none e=258
+CP/pipe_listen_close	0 0 key=6 first e=109 st=c000014b | none e=258
+CP/pipe_read_close	0 0 key=6 first e=109 st=c000014b | none e=258
+CP/client_read_close	0 0 key=7 first e=109 st=c000014b

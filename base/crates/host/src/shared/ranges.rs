@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! 窗口句柄的段（[`base_nt::window::Range`]），放在共用的表（[`super::Shared`]）最后两页。
+//! 窗口句柄的段（[`base_nt::window::Range`]），放在共用的表（[`super::Shared`]）最后三页。
 //!
 //! 真 Windows 上窗口句柄整个桌面一份，一个进程拿着另一个进程的窗口句柄照样能问（文档「IsWindow」「GetWindowThreadProcessId」，
 //! tools/nt-answers/firefox/xwin.c）。底座每个进程自己一张窗口表，所以句柄的低 16 位分成段，谁占了哪段记在这里：
 //! 拿到一个句柄就知道该去问哪个进程（[`crate::peer`]）。
 //!
-//! - 前面 [`BLOCKS`] 个字，一段一个：低 8 位是占着它的槽加一（0 是没人占），第 16 到 31 位是这个人的句柄高 16 位从几往后数；
+//! - 前面 [`BLOCKS`] 个字，一段一个：低 16 位是占着它的槽加一（0 是没人占），第 32 到 47 位是这个人的句柄高 16 位从几往后数；
 //! - 后面一个槽一个字：那个槽的 Mac 进程号；
 //! - 再一个字：线程号发到第几批了（[`base_nt::thread::ids_from`]，整个系统不重）。
 //!
@@ -15,11 +15,17 @@ use super::{Shared, SLOTS};
 use base_nt::window::{Range, BLOCKS};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
-/// 占两页
-pub(super) const ROOM: usize = 2 * 4096;
+/// 占三页
+pub(super) const ROOM: usize = 3 * 4096;
 const PROCESSES_AT: usize = super::RANGES_AT + BLOCKS.next_multiple_of(8) * 8;
 const THREADS_AT: usize = PROCESSES_AT + SLOTS * 8;
-const _: () = assert!(THREADS_AT + 8 <= super::RANGES_AT + ROOM && SLOTS < 0xff);
+const _: () = assert!(THREADS_AT + 8 <= super::RANGES_AT + ROOM && SLOTS < OWNER as usize);
+
+/// 一段的字里占着它的槽加一；放开了、以前有人占过的（[`FREED`]）；高 16 位从几往后数
+const OWNER: u64 = 0xffff;
+/// 放开了、以前有人占过的：不让它变回 0（0 是从来没人占过，高 16 位从头数）
+const FREED: u64 = 1 << 16;
+const USES_AT: u32 = 32;
 
 /// 线程号从这里起：进程号是 Mac 的进程号（不到十万）乘 4，都在它下面，不会重
 const FIRST_THREAD: u64 = 0x8_0000;
@@ -31,11 +37,16 @@ const STEP: u16 = 0x40;
 /// 高 16 位从几往后数最多到这里（最高位留着不用：句柄当 32 位有符号数扩展时不会变成负的）
 const HIGHEST: u16 = 0x3fff;
 
-/// 这个进程再占一段。共用的表打不开、槽满了的照没有别的进程那样从头一段接一段：窗口照样开得出来，只是别的进程问不到
+/// 这个进程再占一段。共用的表打不开的照没有别的进程那样从头一段接一段：窗口照样开得出来，只是别的进程问不到。
+/// 槽满了的答 None，窗口开不成：从头数会和别的进程的句柄撞上，问自己的窗口问到别人那里去
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 pub(crate) fn claim() -> Option<Range> {
+    claim_in(super::shared())
+}
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+pub(super) fn claim_in(shared: Option<&Shared>) -> Option<Range> {
     static ALONE: AtomicUsize = AtomicUsize::new(0);
-    match super::shared().filter(|shared| shared.slot().is_some()) {
+    match shared {
         Some(shared) => shared.claim_range(),
         None => {
             Some(ALONE.fetch_add(1, Ordering::Relaxed)).filter(|&b| b < BLOCKS).map(|block| Range { block, uses: 0 })
@@ -66,12 +77,12 @@ impl Shared {
             (0..BLOCKS).find_map(|block| {
                 let word = self.range(block);
                 let now = word.load(Ordering::Acquire);
-                if (now & 0xff).checked_sub(1).is_some_and(|owner| self.alive(owner as usize)) {
+                if (now & OWNER).checked_sub(1).is_some_and(|owner| self.alive(owner as usize)) {
                     return None;
                 }
-                let before = (now >> 16) as u16;
+                let before = (now >> USES_AT) as u16;
                 let uses = if now == 0 { 0 } else { (before + STEP) & HIGHEST };
-                word.store(u64::from(uses) << 16 | (slot as u64 + 1), Ordering::Release);
+                word.store(u64::from(uses) << USES_AT | (slot as u64 + 1), Ordering::Release);
                 Some(Range { block, uses })
             })
         })
@@ -83,7 +94,7 @@ impl Shared {
         if block >= BLOCKS {
             return None;
         }
-        let slot = (self.range(block).load(Ordering::Acquire) & 0xff).checked_sub(1)? as usize;
+        let slot = (self.range(block).load(Ordering::Acquire) & OWNER).checked_sub(1)? as usize;
         if slot >= SLOTS || self.slot.get().copied().flatten() == Some(slot) {
             return None;
         }
@@ -107,12 +118,9 @@ impl Shared {
         for block in 0..BLOCKS {
             let word = self.range(block);
             let now = word.load(Ordering::Acquire);
-            if now & 0xff == slot as u64 + 1 {
-                word.store(now & !0xff | FREED, Ordering::Release);
+            if now & OWNER == slot as u64 + 1 {
+                word.store(now & !OWNER | FREED, Ordering::Release);
             }
         }
     }
 }
-
-/// 放开了、以前有人占过的：不让它变回 0（0 是从来没人占过，高 16 位从头数）
-const FREED: u64 = 1 << 8;

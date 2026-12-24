@@ -2349,7 +2349,7 @@ mod tests {
     fn pages_committed_by_another_process_are_committed_here_too() {
         let source = FakeSource::default();
         let ours = Arc::new(Section::for_test(source.clone(), 0x2_0000, PAGE_READWRITE, true));
-        let theirs = Arc::new(Section::handed_over(source, ours.shape().unwrap()));
+        let theirs = Arc::new(Section::handed_over(source, ours.shape().unwrap(), None));
         let (here, there) = (space(PAGE), space(PAGE));
         let a = view(&ours, &here, 0, 0, PAGE_READWRITE).start;
         // 那边的视图从第 0x10000 字节开始

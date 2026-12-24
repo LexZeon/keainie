@@ -11,6 +11,12 @@
 答 DS/station_default 1
 答 DS/desktop_label 0
 答 DS/desktop_label_is 0 S:(ML;;NW;;;S-1-16-0)
+答 DS/share_desktop_there D:(A;;CCLORC;;;WD)
+答 DS/share_desktop_set 0
+答 DS/share_station_there D:(A;;CCRC;;;WD)
+答 DS/share_station_set 0
+答 DS/share_desktop_after D:(A;;CCDCLORCWD;;;WD)
+答 DS/share_station_after D:(A;;CCDCRCWD;;;WD)
 答 DS/title_a0 6 6 last=e9 u=e9 len=6 find=1
 答 DS/title_w0 6 6 last=e9 u=e9
 答 DS/title_a_on_w0 5 mixed

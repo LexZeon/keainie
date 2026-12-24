@@ -67,6 +67,9 @@ const NEITHER: u32 = 3;
 
 pub const BIND: u32 = code(1, 0x800, NEITHER);
 pub const LISTEN: u32 = code(1, 0x802, NEITHER);
+/// 收、收一份数据报：libuv 这样收 UDP（编号照它公开的源码 src/win/winsock.h，MIT）
+pub const DIRECT_RECEIVE: u32 = code(1, 0x805, NEITHER);
+pub const DIRECT_DATAGRAM: u32 = code(1, 0x806, NEITHER);
 pub const POLL: u32 = code(1, 0x809, 0);
 pub const GET_NAME: u32 = code(1, 0x80b, NEITHER);
 pub const EVENT_SELECT: u32 = code(1, 0x821, NEITHER);
@@ -99,9 +102,9 @@ pub const GET_INFO: u32 = wine(218);
 
 /// 这个码是不是套接字的
 pub fn is_socket_code(code: u32) -> bool {
-    matches!(code, BIND | LISTEN | POLL | GET_NAME | EVENT_SELECT | GET_EVENTS) || option_of(code).is_some() || {
-        (CREATE..=GET_INFO).contains(&code) && code & 3 == 0
-    }
+    matches!(code, BIND | LISTEN | DIRECT_RECEIVE | DIRECT_DATAGRAM | POLL | GET_NAME | EVENT_SELECT | GET_EVENTS)
+        || option_of(code).is_some()
+        || { (CREATE..=GET_INFO).contains(&code) && code & 3 == 0 }
 }
 
 /// 套接字选项（文档「SOL_SOCKET Socket Options」「IPPROTO_IP」「IPPROTO_IPV6」「IPPROTO_TCP」），一个选项一个取的码、一个设的码
@@ -518,9 +521,48 @@ pub struct Receive {
     pub overlapped: bool,
     pub count: u32,
     pub buffers: u64,
+    /// 直接用 Windows 自己的码收的（[`Receive::direct`]）
+    pub direct: bool,
 }
 
 impl Receive {
+    /// DIRECT_RECEIVE、DIRECT_DATAGRAM 给的（真 Windows 的 `Afd/*`，tools/nt-answers/afdrecv.c）：WSABUF 数组、几个、AFD 标志（2 是重叠的）、
+    /// TDI 标志；收数据报的还有地址、地址长度。答请求和 recv 的标志（MSG_*）。
+    ///
+    /// 短了、流套接字上收数据报都是 C000000D；普通、带外要正好说一样，不然流套接字答 C000000D（tcp_no_kind、tcp_both_kinds），
+    /// 数据报的答 C00000BB，只说带外的也是（udp_no_kind、udp_both_kinds、udp_urgent）
+    pub fn direct(code: u32, bytes: &[u8], stream: bool) -> Result<(Receive, u32), Status> {
+        const OVERLAPPED: u32 = 2;
+        const NORMAL: u32 = 0x20;
+        const EXPEDITED: u32 = 0x40;
+        const PEEK: u32 = 0x80;
+        const WAIT_ALL: u32 = 0x4000;
+        let bad = Status::INVALID_PARAMETER;
+        let datagram = code == DIRECT_DATAGRAM;
+        if bytes.len() < if datagram { 40 } else { 24 } || (datagram && stream) {
+            return Err(bad);
+        }
+        let read = || Some((wide(bytes, 0)?, word(bytes, 8)?, word(bytes, 12)?, word(bytes, 16)?));
+        let (buffers, count, how, kind) = read().ok_or(bad)?;
+        let urgent = match (stream, kind & (NORMAL | EXPEDITED)) {
+            (_, NORMAL) => false,
+            (true, EXPEDITED) => true,
+            (true, _) => return Err(bad),
+            (false, _) => return Err(Status::NOT_SUPPORTED),
+        };
+        let mut flags = 0;
+        for (on, flag) in [(urgent, MSG_OOB), (kind & PEEK != 0, MSG_PEEK), (kind & WAIT_ALL != 0, MSG_WAITALL)] {
+            flags |= if on { flag } else { 0 };
+        }
+        let (address, address_length) = match datagram {
+            true => wide(bytes, 24).zip(wide(bytes, 32)).ok_or(bad)?,
+            false => (0, 0),
+        };
+        let overlapped = how & OVERLAPPED != 0;
+        let call = Receive { address, address_length, overlapped, count, buffers, direct: true, ..Receive::default() };
+        Ok((call, flags))
+    }
+
     pub fn read(bytes: &[u8]) -> Option<Receive> {
         Some(Receive {
             control: wide(bytes, 0)?,
@@ -530,6 +572,7 @@ impl Receive {
             overlapped: word(bytes, 32)? != 0,
             count: word(bytes, 36)?,
             buffers: wide(bytes, 40)?,
+            direct: false,
         })
     }
 }
@@ -700,6 +743,45 @@ mod tests {
         assert_eq!((option_of(CREATE), option_of(wine(305)), option_of(wine(285) + 1)), (None, None, None));
         assert!(is_socket_code(POLL) && is_socket_code(GET_INFO) && is_socket_code(wine(304)));
         assert!(!is_socket_code(0x9_00a4) && !is_socket_code(wine(305)) && !is_socket_code(CREATE + 1));
+    }
+
+    /// 每行是真 Windows 的一个答案（tools/nt-answers/afdrecv，题目名在后面）
+    #[test]
+    fn receiving_with_the_codes_of_windows_itself() {
+        assert_eq!((DIRECT_RECEIVE, DIRECT_DATAGRAM), (0x12017, 0x1201b));
+        assert!(is_socket_code(DIRECT_RECEIVE) && is_socket_code(DIRECT_DATAGRAM));
+        let given = |how: u32, kind: u32| {
+            let mut bytes = 0x1000u64.to_le_bytes().to_vec();
+            for number in [1, how, kind, 0] {
+                bytes.extend_from_slice(&u32::to_le_bytes(number));
+            }
+            for number in [0x2000u64, 0x3000] {
+                bytes.extend_from_slice(&number.to_le_bytes());
+            }
+            bytes
+        };
+        let ask = |code, kind, stream| Receive::direct(code, &given(2, kind), stream).map(|(_, flags)| flags);
+        let (bad, unsupported) = (Err(Status::INVALID_PARAMETER), Err(Status::NOT_SUPPORTED));
+        assert_eq!(ask(DIRECT_DATAGRAM, 0x20, false), Ok(0)); // udp_ready
+        assert_eq!(ask(DIRECT_DATAGRAM, 0xa0, false), Ok(MSG_PEEK)); // udp_peek
+        assert_eq!(ask(DIRECT_RECEIVE, 0xa0, false), Ok(MSG_PEEK)); // udp_stream_zero_peek
+        for kind in [0, 0x40, 0x60] {
+            assert_eq!(ask(DIRECT_DATAGRAM, kind, false), unsupported); // udp_no_kind、udp_urgent、udp_both_kinds
+        }
+        assert_eq!(ask(DIRECT_RECEIVE, 0x40, true), Ok(MSG_OOB)); // tcp_urgent
+        assert_eq!(ask(DIRECT_RECEIVE, 0x8020, true), Ok(0)); // tcp_partial
+        assert_eq!(ask(DIRECT_RECEIVE, 0x4020, true), Ok(MSG_WAITALL)); // tcp_wait_all
+        assert_eq!((ask(DIRECT_RECEIVE, 0, true), ask(DIRECT_RECEIVE, 0x60, true)), (bad, bad)); // tcp_no_kind、tcp_both_kinds
+        assert_eq!(ask(DIRECT_DATAGRAM, 0x20, true), bad); // tcp_datagram
+        let short =
+            |code, length, stream| Receive::direct(code, &given(2, 0x20)[..length], stream).map(|(_, flags)| flags);
+        assert_eq!((short(DIRECT_DATAGRAM, 24, false), short(DIRECT_RECEIVE, 16, true)), (bad, bad)); // *_input_short
+        assert_eq!(short(DIRECT_RECEIVE, 24, true), Ok(0));
+        let (call, _) = Receive::direct(DIRECT_DATAGRAM, &given(0, 0x20), false).unwrap();
+        assert_eq!((call.buffers, call.count, call.overlapped), (0x1000, 1, false)); // udp_nonblocking_plain
+        assert_eq!((call.address, call.address_length, call.direct), (0x2000, 0x3000, true));
+        let (call, _) = Receive::direct(DIRECT_RECEIVE, &given(2, 0x20), false).unwrap();
+        assert_eq!((call.address, call.address_length, call.overlapped), (0, 0, true));
     }
 
     #[test]

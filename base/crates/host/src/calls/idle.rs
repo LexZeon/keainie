@@ -12,12 +12,16 @@ use base_nt::remote::Kind;
 use std::time::{Duration, Instant};
 
 pub(super) const NAME: &str = "NtUserWaitForInputIdle";
+/// 交到那边时参数是什么样（[`abroad::arrives`] 照它核对）
+pub(super) const SHAPE: &[Kind] = &[Kind::Value; 3];
 
 /// 文档「WaitForInputIdle」的返回值
 const DONE: Status = Status(0);
 const WAIT_TIMEOUT: Status = Status(258);
 const WAIT_FAILED: Status = Status(u32::MAX);
 const INFINITE: u32 = u32::MAX;
+/// 文档「PeekMessageW」：不让等着它闲下来的（WaitForInputIdle）往下走
+pub(super) const PM_NOYIELD: u32 = 0x2;
 /// 文档「System Error Codes」
 const ERROR_INVALID_HANDLE: u32 = 6;
 const ERROR_NOT_GUI_PROCESS: u32 = 1471;
@@ -37,8 +41,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         flags: u32,
         now: u64,
     ) {
-        /// 文档「PeekMessageW」：不让等着它闲下来的（WaitForInputIdle）往下走
-        const PM_NOYIELD: u32 = 0x2;
         // 闲过一次的不用再数
         if self.idle.is_reached() {
             return;
@@ -74,10 +76,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return WAIT_FAILED;
             }
         };
+        // 控制台程序问自己，闲过以后答 -1、错误码不动（selfidle.c 的 idled、gone）；闲以前和别人问一样
+        if id == process::this_id() && !self.idle.has_windows() && self.idle.is_reached() {
+            return WAIT_FAILED;
+        }
         let values = [base_nt::handles::CURRENT_PROCESS as u64, milliseconds.into(), 0];
         let patience = longest.map(|longest| (0, longest));
         // 程序看到的进程号是 Mac 的乘 4（[`process::this_id`]）
-        match self.do_abroad(id / 4, NAME, &[Kind::Value; 3], &values, patience) {
+        match self.do_abroad(id / 4, NAME, SHAPE, &values, patience) {
             Ok(outcome) => {
                 if let Some(code) = outcome.error {
                     self.set_last_error(code);

@@ -46,6 +46,19 @@ pub(super) struct Popup {
     pub items: Vec<Item>,
     pub rects: Vec<Rect>,
     pub selected: Option<usize>,
+    /// 选中的是鼠标选的（新样式画得不一样）
+    pub by_mouse: bool,
+    pub look: Look,
+}
+
+/// 弹出菜单怎么画：旧样式、字写在哪、快捷键写在哪（[`menu::Layout`]）
+#[derive(Clone, Default)]
+pub(super) struct Look {
+    classic: bool,
+    text_left: i32,
+    keys_left: Vec<i32>,
+    /// 不画记号和图（MNS_NOCHECK）
+    nocheck: bool,
 }
 
 /// 菜单开着时别的地方要知道的（[`Calls::menus`]）：每个线程开着的菜单、要不要关；弹出来的窗口；菜单栏上亮着的那项
@@ -193,6 +206,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let _ = self.send(hwnd, WM_ENTERMENULOOP, 0, 0);
         let _ = self.send(hwnd, WM_INITMENU, bar.menu, 0);
         // WM_INITMENU 里程序可能改了菜单：再量一次
+        self.measure_menu(hwnd, bar.menu);
         let Some(bar) = self.menu_bar(u64::from(hwnd)) else {
             let mut t = self.new_track(hwnd, true);
             t.done = true;
@@ -310,8 +324,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn finish_menu(&self, t: &mut Track) {
         self.close_popup(t, false);
         self.tell(t, WM_MENUSELECT, 0xFFFF_0000, 0);
-        if self.shown().hilite.remove(&t.hwnd).is_some() {
-            self.draw_menu_bar(t.hwnd);
+        let lit = self.shown().hilite.remove(&t.hwnd);
+        if let Some(i) = lit {
+            self.draw_menu_items(t.hwnd, Some(&[i]));
         }
         self.say(t, WM_EXITMENULOOP, u64::from(t.bar == 0), 0);
         {
@@ -351,8 +366,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         t.selected = Some(i);
         let Some(item) = t.items.get(i) else { return };
         self.tell(t, WM_MENUSELECT, menu::select_wparam(item, i, t.mouse), t.bar);
-        self.shown().hilite.insert(t.hwnd, i);
-        self.draw_menu_bar(t.hwnd);
+        let old = self.shown().hilite.insert(t.hwnd, i);
+        match old {
+            Some(old) if old == i => {}
+            Some(old) => self.draw_menu_items(t.hwnd, Some(&[old, i])),
+            None => self.draw_menu_items(t.hwnd, Some(&[i])),
+        }
     }
 
     /// 鼠标到了菜单栏第 `i` 项：换过去（开着的弹出菜单关上、选回原来那项再选新的，`menubar_move_across`），有子菜单的弹出来。
@@ -438,27 +457,54 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 建一层弹出菜单的窗口：量好多大，`place` 照宽高给出摆在哪（屏幕坐标），登记、显示（不激活）、画。答成没成
+    /// 建一层弹出菜单的窗口：自己画的项先问多大，量好，`place` 照宽高给出摆在哪（屏幕坐标），登记、显示（不激活）、画。
+    /// 一项都没有的不弹（真 Windows 的 `Window/poplook_empty`）。答成没成
     fn open_menu_window(&self, t: &mut Track, menu: u64, place: impl FnOnce((i32, i32)) -> Rect) -> bool {
-        let Some(items) = self.icons.with_menu(menu, |m| m.items.clone()) else { return false };
-        let Some((size, rects)) = self.popup_layout(&items) else { return false };
-        let at = place(size);
+        self.measure_menu(t.hwnd, menu);
+        let Some((items, style)) = self.icons.with_menu(menu, |m| (m.items.clone(), m.style)) else { return false };
+        if items.is_empty() {
+            return false;
+        }
+        let Some(cells) = self.popup_cells(&items) else { return false };
+        let menu::Layout { size, rects, classic, text_left, keys_left } = menu::popup_layout(&items, &cells, style);
+        // 最高是屏幕的高减 2、旧样式减 6，这时从屏幕顶上开始（真 Windows 的 `Window/poplook_tall`、`poplook_tall_own`）；自己画的项答多高都行，不截会照着要内存。
+        // 上下两头的箭头、滚动还没做，够不着的说一声
+        let all = self.screen.get_or_init(crate::display::screen).all;
+        let (height, most) = (size.1 + 2 * POPUP_EDGE, all.height() - if classic { 6 } else { 2 });
+        let mut at = place((size.0 + 2 * POPUP_EDGE, height.min(most)));
+        if height > most {
+            self.not_done("弹出菜单", 0, Some("比屏幕高的往下滚"));
+            (at.top, at.bottom) = (all.top, all.top + most);
+        }
         let Some(window) = self.make_popup_window(t.hwnd, at) else { return false };
+        let (x, y) = (at.left + POPUP_EDGE, at.top + POPUP_EDGE);
         let rects = rects
             .into_iter()
-            .map(|(l, tp, r, b)| Rect { left: at.left + l, top: at.top + tp, right: at.left + r, bottom: at.top + b })
+            .map(|(l, tp, r, b)| Rect { left: x + l, top: y + tp, right: x + r, bottom: y + b })
             .collect();
-        self.shown().popups.insert(window, Popup { menu, window, items, rects, selected: None });
+        let look = Look { classic, text_left, keys_left, nocheck: style & menu::MNS_NOCHECK != 0 };
+        let popup = Popup { menu, window, items, rects, selected: None, by_mouse: false, look };
+        self.shown().popups.insert(window, popup);
         t.popups.push(window);
         self.show(window, base_nt::window::WS_POPUP, base_nt::window::SW_SHOWNA);
-        self.draw_popup(window);
+        // 当场画了，不用再来一条 WM_PAINT
+        self.windows.with(u64::from(window), |w| w.update.clear());
+        self.sync_paint(window);
+        self.draw_popup(window, None);
         true
     }
 
     /// 只留下最外面 `keep` 层，上面的一层层关上（WM_UNINITMENUPOPUP、毁窗口），从最上面关起
     fn close_above(&self, t: &mut Track, keep: usize) {
         while t.popups.len() > keep {
-            let Some(window) = t.popups.pop() else { break };
+            let Some(&window) = t.popups.last() else { break };
+            // 自己画的项先告诉窗口不选了（`Window/ownmenu_popup_track`）
+            let own = |p: &mut Popup| p.selected.take().filter(|&k| p.items.get(k).is_some_and(Item::asks_size));
+            let left = self.shown().popups.get_mut(&window).and_then(own);
+            if let Some(k) = left {
+                self.draw_popup(window, Some(&[k]));
+            }
+            t.popups.pop();
             let popup = self.shown().popups.remove(&window);
             if let Some(popup) = popup {
                 self.say(t, WM_UNINITMENUPOPUP, popup.menu, 0);
@@ -488,14 +534,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 选的这项有子菜单、还没弹的，光标停一会儿再弹（[`Track::hover`]）
     fn popup_select(&self, t: &mut Track, level: usize, k: Option<usize>) {
         let Some(&window) = t.popups.get(level) else { return };
-        let picked = {
+        let (old, picked) = {
             let mut shown = self.shown();
             let Some(popup) = shown.popups.get_mut(&window) else { return };
             if popup.selected == k {
                 return;
             }
-            popup.selected = k;
-            k.and_then(|k| popup.items.get(k).cloned().map(|item| (item, k, popup.menu)))
+            let old = std::mem::replace(&mut popup.selected, k);
+            popup.by_mouse = t.mouse;
+            (old, k.and_then(|k| popup.items.get(k).cloned().map(|item| (item, k, popup.menu))))
         };
         if t.popups.len() > level + 1 {
             let deeper = self.shown().popups.get(&t.popups[level + 1]).map(|p| p.menu);
@@ -504,6 +551,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
         }
         t.hover = None;
+        // 先画，再告诉窗口选了哪项（`Window/ownmenu_popup_track`）
+        let changed: Vec<usize> = old.into_iter().chain(k).collect();
+        self.draw_popup(window, Some(&changed));
         if let Some((item, k, menu)) = picked {
             self.tell(t, WM_MENUSELECT, menu::select_wparam(&item, k, t.mouse), menu);
             if t.mouse
@@ -514,7 +564,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 t.hover = Some((level, k, std::time::Instant::now() + MENU_SHOW_DELAY));
             }
         }
-        self.draw_popup(window);
     }
 
     /// 最上面那层选中的那项
@@ -676,10 +725,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let key = (vk as u16) | if vk >= 0x41 { 0x20 } else { 0 };
                 match (top, popup_items) {
                     (Some(level), Some(items)) => {
-                        if let Some(k) = menu::item_with_key(&items, key) {
+                        let found = match menu::item_with_key(&items, key) {
+                            Some(k) => Some((k, true)),
+                            None => self.menu_char(t, key, menu::MF_POPUP, items.len()),
+                        };
+                        if let Some((k, run)) = found {
                             self.popup_select(t, level, Some(k));
                             let item = items[k].clone();
-                            self.choose(t, Some(level), k, &item, true);
+                            if run {
+                                self.choose(t, Some(level), k, &item, true);
+                            }
                         }
                     }
                     _ => {
@@ -693,6 +748,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             _ => {}
         }
+    }
+
+    /// 没有哪项的助记键是 `key`：问窗口 WM_MENUCHAR（文档；wParam 低 16 位是字，高 16 位是哪种菜单，lParam 是菜单，真 Windows 的
+    /// `Window/poplook_letter_none`）。答高 16 位：不管、关菜单（MNC_CLOSE）、跑第几项（MNC_EXECUTE）、选第几项（MNC_SELECT）。
+    /// 答第几项、跑不跑
+    fn menu_char(&self, t: &mut Track, key: u16, kind: u32, items: usize) -> Option<(usize, bool)> {
+        const WM_MENUCHAR: u32 = 0x0120;
+        const MNC_CLOSE: u32 = 1;
+        const MNC_EXECUTE: u32 = 2;
+        const MNC_SELECT: u32 = 3;
+        let menu = t.popups.last().and_then(|w| self.shown().popups.get(w).map(|p| p.menu))?;
+        let answer = self.send(t.hwnd, WM_MENUCHAR, u64::from(u32::from(key) | kind << 16), menu)? as u32;
+        let at = Some((answer & 0xffff) as usize).filter(|&k| k < items);
+        match answer >> 16 {
+            MNC_CLOSE => t.done = true,
+            MNC_EXECUTE => return at.map(|k| (k, true)),
+            MNC_SELECT => return at.map(|k| (k, false)),
+            _ => {}
+        }
+        None
     }
 
     /// 菜单开着时取下一条：这条线程队列里的，什么都取（输入不做命中测试，坐标用 `pt`）；队列空了先发一次
@@ -750,23 +825,32 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 弹出菜单多大、每项在哪（窗口坐标）：宽是最宽的字加快捷键的字，左边留出勾的地方，上下左右留 3 个像素；
-    /// 每项和菜单栏一样高（SM_CYMENU），分隔线高 9。真 Windows 没答过，照经典样式
-    fn popup_layout(&self, items: &[Item]) -> Option<Layout> {
+    /// 弹出菜单每项的字、快捷键多宽，自己画的多大（[`menu::popup_layout`] 用）
+    fn popup_cells(&self, items: &[Item]) -> Option<Vec<menu::Cell>> {
         let chosen = crate::fonts::choose(&base_nt::params::menu_font())?;
-        let measure = |text: &[u16]| -> i32 { chosen.layout(text, false).iter().map(|l| l.2).sum() };
-        let (mut text, mut keys) = (0, 0);
-        for item in items {
-            let (shown, _, accel) = menu::shown_text(item.text.as_deref().unwrap_or_default());
-            text = text.max(measure(&shown));
-            keys = keys.max(accel.as_deref().map_or(0, measure));
-        }
-        let width = POPUP_LEFT + text + if keys > 0 { POPUP_GAP + keys } else { 0 } + POPUP_RIGHT;
-        /// 文档「GetSystemMetrics」
-        const SM_CYMENU: i32 = 15;
-        let height = base_nt::metrics::system_metric(SM_CYMENU, &base_nt::metrics::Screen::FALLBACK);
-        let (rects, total) = menu::popup_items(items, width, height, POPUP_SEPARATOR, POPUP_EDGE);
-        Some(((width, total), rects))
+        let bold = crate::fonts::choose(&bold_menu_font())?;
+        let classic = items.iter().any(Item::asks_size);
+        let cell = |item: &Item| {
+            let chosen = if item.state & menu::MFS_DEFAULT != 0 { &bold } else { &chosen };
+            let measure = |text: &[u16]| -> i32 { chosen.layout(text, false).iter().map(|l| l.2).sum() };
+            let (shown, _, keys) = menu::shown_text(item.text.as_deref().unwrap_or_default());
+            let own = (item.kind & menu::MFT_OWNERDRAW != 0).then(|| item.measured.unwrap_or_default());
+            let picture = match item.bitmap {
+                0 => None,
+                menu::HBMMENU_CALLBACK => Some(item.measured.unwrap_or_default()),
+                // `Window/poplook_glyph_*`、`poplook_pic_close`（旧样式的大小是 `poplook_glyph_old_size`）
+                1..=menu::HBMMENU_POPUP_MINIMIZE if classic => Some((19, 19)),
+                1..=menu::HBMMENU_POPUP_MINIMIZE => Some((11, 16)),
+                bitmap => self.bitmap_size(bitmap as u32),
+            };
+            // 没有字的，图摆在字的地方（`Window/poplook_pic_alone`）
+            let (text, picture) = match picture {
+                Some((w, h)) if item.text.is_none() => (w, Some((16, h))),
+                _ => (measure(&shown), picture),
+            };
+            menu::Cell { text, keys: keys.as_deref().map(measure), own, picture }
+        };
+        Some(items.iter().map(cell).collect())
     }
 
     /// 底座自己登记一个弹出菜单的窗口（`#32768` 类，WS_POPUP、置顶、工具窗口，主人是菜单栏的窗口），还看不见。
@@ -782,7 +866,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             style: WS_POPUP | WS_CLIPSIBLINGS,
             ex_style: WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
             window: at,
-            client: at,
+            // 四边各 3（`Window/poplook_*` 的 client）
+            client: Rect {
+                left: at.left + POPUP_EDGE,
+                top: at.top + POPUP_EDGE,
+                right: at.right - POPUP_EDGE,
+                bottom: at.bottom - POPUP_EDGE,
+            },
             owner,
             thread: Self::thread_id(),
             desktop: self.desktop_id(),
@@ -806,7 +896,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             base_nt::window::WM_PAINT => {
                 self.windows.with(hwnd, |w| w.update.clear());
                 self.sync_paint(full);
-                self.draw_popup(full);
+                self.draw_popup(full, None);
                 0
             }
             base_nt::window::WM_ERASEBKGND => 1,
@@ -815,94 +905,202 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 画弹出的菜单：底 COLOR_MENU、一圈 COLOR_BTNSHADOW 的边；选中的那项底 COLOR_MENUHILIGHT、字 COLOR_HIGHLIGHTTEXT；
-    /// 变灰的字 COLOR_GRAYTEXT；分隔线是中间一条 COLOR_BTNSHADOW；勾上的左边画一个勾；快捷键的字靠右
-    fn draw_popup(&self, window: u32) {
+    /// 画弹出的菜单，`only` 是只画这几项（选中的换了）。照真 Windows 2025 的 `Window/poplook_*`：
+    /// - 新样式：颜色、记号、选中的样子见 [`menulook`]；
+    /// - 有自己画的项的是旧样式：底 COLOR_MENU、一圈 COLOR_BTNSHADOW；选中的那项底 COLOR_MENUHILIGHT、字 COLOR_HIGHLIGHTTEXT；
+    ///   变灰的字是 COLOR_BTNSHADOW，右下错一个点垫一层 COLOR_BTNHIGHLIGHT；分隔线是一深一浅两条；
+    /// - 自己画的项底也不涂（头一回涂过整块），交给窗口（[`Calls::draw_own_items`]）
+    fn draw_popup(&self, window: u32, only: Option<&[usize]>) {
+        use base_nt::menulook::{self, Mark};
         use base_nt::metrics::system_color;
         /// 文档「GetSysColor」
         const COLOR_MENU: i32 = 4;
         const COLOR_MENUTEXT: i32 = 7;
         const COLOR_HIGHLIGHTTEXT: i32 = 14;
         const COLOR_BTNSHADOW: i32 = 16;
-        const COLOR_GRAYTEXT: i32 = 17;
+        const COLOR_BTNHIGHLIGHT: i32 = 20;
         const COLOR_MENUHILIGHT: i32 = 29;
         let Some(popup) = self.shown().popups.get(&window).cloned() else { return };
-        let Some(at) = self.windows.with(u64::from(window), |w| w.window) else { return };
+        let Some((at, owner)) = self.windows.with(u64::from(window), |w| (w.window, w.owner)) else { return };
         let lf = base_nt::params::menu_font();
         let Some(chosen) = crate::fonts::choose(&lf) else { return };
         let height = chosen.sized().height();
-        let measure = |text: &[u16]| -> i32 { chosen.layout(text, false).iter().map(|l| l.2).sum() };
-        let (w, h) = (at.width(), at.height());
+        // 默认那项粗体的字和别的站在同一条线上：顶替 Segoe UI 的粗体上半截可能高一点（真 Windows 的 `Window/poplook_ink` 的 ink7）
+        let lift = crate::fonts::choose(&bold_menu_font()).map_or(0, |b| b.sized().ascent - chosen.sized().ascent);
+        let classic = popup.look.classic;
         let shadow = system_color(COLOR_BTNSHADOW);
-        let mut pieces = vec![
-            (Rect { left: 0, top: 0, right: w, bottom: h }, system_color(COLOR_MENU)),
-            (Rect { left: 0, top: 0, right: w, bottom: 1 }, shadow),
-            (Rect { left: 0, top: h - 1, right: w, bottom: h }, shadow),
-            (Rect { left: 0, top: 0, right: 1, bottom: h }, shadow),
-            (Rect { left: w - 1, top: 0, right: w, bottom: h }, shadow),
-        ];
+        let (back, edge) = if classic { (system_color(COLOR_MENU), shadow) } else { (menulook::BACK, menulook::EDGE) };
+        let mut pieces = Vec::new();
+        if only.is_none() {
+            let whole = Rect { left: 0, top: 0, right: at.width(), bottom: at.height() };
+            pieces.push((whole, edge));
+            pieces.push((Rect { left: 1, top: 1, right: whole.right - 1, bottom: whole.bottom - 1 }, back));
+        }
         let mut texts = Vec::new();
+        // 默认的那项是粗体（`Window/poplook_thick`、`poplook_own_thick`、`poplook_own_bold`）
+        let mut bold = Vec::new();
+        let mut drawn = Vec::new();
+        let mut pictures = Vec::new();
+        // 左边那一栏到哪儿为止：图和记号靠它的右边
+        let column = popup.look.text_left - if classic { 0 } else { 13 };
         for (k, (item, r)) in popup.items.iter().zip(&popup.rects).enumerate() {
+            if only.is_some_and(|only| !only.contains(&k)) {
+                continue;
+            }
             let r = Rect {
                 left: r.left - at.left,
                 top: r.top - at.top,
                 right: r.right - at.left,
                 bottom: r.bottom - at.top,
             };
-            if item.kind & menu::MFT_SEPARATOR != 0 {
-                let mid = (r.top + r.bottom) / 2;
-                pieces.push((Rect { left: r.left + 1, top: mid, right: r.right - 1, bottom: mid + 1 }, shadow));
+            let selected = popup.selected == Some(k);
+            // 给窗口的矩形是客户区坐标
+            let client = |l: i32, t: i32, r: i32, b: i32| Rect {
+                left: l - POPUP_EDGE,
+                top: t - POPUP_EDGE,
+                right: r - POPUP_EDGE,
+                bottom: b - POPUP_EDGE,
+            };
+            if item.kind & menu::MFT_OWNERDRAW != 0 {
+                let action = if only.is_some() { ownmenu::ODA_SELECT } else { ownmenu::ODA_DRAWENTIRE };
+                let rect = client(r.left, r.top, r.right, r.bottom);
+                drawn.push(ownmenu::Drawn { item: item.clone(), rect, selected, action });
                 continue;
             }
-            let selected = popup.selected == Some(k);
-            if selected {
-                pieces.push((r, system_color(COLOR_MENUHILIGHT)));
-            }
-            let color = if item.state & (menu::MF_GRAYED | menu::MF_DISABLED) != 0 {
-                COLOR_GRAYTEXT
-            } else if selected {
-                COLOR_HIGHLIGHTTEXT
-            } else {
-                COLOR_MENUTEXT
-            };
-            let color = system_color(color);
-            let (shown, _, accel) = menu::shown_text(item.text.as_deref().unwrap_or_default());
-            let top = r.top + (r.height() - height) / 2;
-            texts.push(((r.left + POPUP_LEFT - POPUP_EDGE, top), shown, None, color));
-            if let Some(accel) = accel {
-                let x = r.right - (POPUP_RIGHT - POPUP_EDGE) - measure(&accel);
-                texts.push(((x, top), accel, None, color));
-            }
-            if item.state & menu::MF_CHECKED != 0 && item.kind & menu::MFT_RADIOCHECK != 0 {
-                // 文档「MENUITEMINFOW」的 MFT_RADIOCHECK：不打勾，画圆点（6×6，四角各缺一个像素）
-                let (cx, cy) = (r.left + 7, r.top + r.height() / 2 - 3);
-                pieces.push((Rect { left: cx + 1, top: cy, right: cx + 5, bottom: cy + 6 }, color));
-                pieces.push((Rect { left: cx, top: cy + 1, right: cx + 6, bottom: cy + 5 }, color));
-            } else if item.state & menu::MF_CHECKED != 0 {
-                // 勾：左下一小撇、右上一长捺，一个像素一个像素填（7×5）
-                let (cx, cy) = (r.left + 6, r.top + r.height() / 2 - 2);
-                for (dx, dy) in [(0, 2), (1, 3), (2, 4), (3, 3), (4, 2), (5, 1), (6, 0)] {
-                    pieces.push((Rect { left: cx + dx, top: cy + dy, right: cx + dx + 1, bottom: cy + dy + 2 }, color));
+            if item.kind & menu::MFT_SEPARATOR != 0 {
+                let line = |y: i32, side: i32| Rect {
+                    left: r.left + side,
+                    top: r.top + y,
+                    right: r.right - side,
+                    bottom: r.top + y + 1,
+                };
+                if classic {
+                    pieces.push((line(3, 1), shadow));
+                    pieces.push((line(4, 1), system_color(COLOR_BTNHIGHLIGHT)));
+                } else {
+                    pieces.push((line(4, 6), menulook::LINE));
                 }
+                continue;
+            }
+            // 一块盖在底上的：项的左上角起，盖住多少
+            let on = |p: menulook::Patch, color: u32| {
+                let (left, top) = (r.left + p.0, r.top + p.1);
+                (Rect { left, top, right: left + p.2, bottom: top + p.3 }, color)
+            };
+            if only.is_some() {
+                pieces.push((r, back));
+            }
+            let gray = item.state & (menu::MF_GRAYED | menu::MF_DISABLED) != 0;
+            let mut under = back;
+            if selected && classic {
+                under = system_color(COLOR_MENUHILIGHT);
+                pieces.push((r, under));
+            } else if selected {
+                let color = if popup.by_mouse { menulook::HOT } else { system_color(COLOR_MENUTEXT) };
+                let shape = menulook::selected(r.width(), r.height(), !popup.by_mouse);
+                pieces.extend(shape.into_iter().map(|p| on(p, menulook::mix(back, color, p.4))));
+                if popup.by_mouse {
+                    under = menulook::HOT;
+                }
+            }
+            let color = match (classic, gray) {
+                (true, true) => shadow,
+                (false, true) => menulook::GRAY,
+                (true, false) if selected => system_color(COLOR_HIGHLIGHTTEXT),
+                _ => system_color(COLOR_MENUTEXT),
+            };
+            let (shown, _, keys) = menu::shown_text(item.text.as_deref().unwrap_or_default());
+            // 除不尽的偏下（高 19 的 `Window/poplook_pic_8_0_ink`）；旧样式的字比正中高一个点（`Window/poplook_ink_own`）
+            let top = r.top + (r.height() - height + 1) / 2 - i32::from(classic);
+            let keys = keys.map(|keys| (popup.look.keys_left.get(k).copied().unwrap_or(0), keys));
+            let (texts, top) =
+                if item.state & menu::MFS_DEFAULT != 0 { (&mut bold, top - lift) } else { (&mut texts, top) };
+            for (x, text) in std::iter::once((popup.look.text_left, shown)).chain(keys) {
+                if classic && gray && !selected {
+                    let at = (r.left + x + 1, top + 1);
+                    texts.push((at, text.clone(), None, system_color(COLOR_BTNHIGHLIGHT)));
+                }
+                texts.push(((r.left + x, top), text, None, color));
+            }
+            let ink = if classic || gray { color } else { menulook::INK };
+            let mut marks = Vec::new();
+            // 有图的不画勾（`Window/poplook_pic_*_2_ink`）
+            if item.bitmap != 0 && !popup.look.nocheck {
+                match item.bitmap {
+                    menu::HBMMENU_CALLBACK => {}
+                    menu::HBMMENU_POPUP_CLOSE => marks.push(Mark::Close),
+                    menu::HBMMENU_POPUP_RESTORE => marks.push(Mark::Restore),
+                    menu::HBMMENU_POPUP_MAXIMIZE => marks.push(Mark::Maximize),
+                    menu::HBMMENU_POPUP_MINIMIZE => marks.push(Mark::Minimize),
+                    1..menu::HBMMENU_POPUP_CLOSE => self.not_done("菜单项里系统的小图", item.bitmap as u32, None),
+                    bitmap => {
+                        if let Some((w, h)) = self.bitmap_size(bitmap as u32) {
+                            let x = if item.text.is_none() { popup.look.text_left } else { column - w };
+                            pictures.push(((r.left + x, r.top + (r.height() - h) / 2), bitmap as u32, gray));
+                        }
+                    }
+                }
+            } else if item.state & menu::MF_CHECKED != 0 && !popup.look.nocheck {
+                marks.push(match item.kind & menu::MFT_RADIOCHECK != 0 {
+                    true if classic => Mark::OldDot,
+                    true => Mark::Dot,
+                    false => Mark::Check,
+                });
             }
             if item.sub != 0 {
-                // 有子菜单：右边一个小三角
-                let (ax, ay) = (r.right - 10, r.top + r.height() / 2 - 3);
-                for d in 0..4 {
-                    pieces.push((Rect { left: ax + d, top: ay + d, right: ax + d + 1, bottom: ay + 7 - d }, color));
-                }
+                marks.push(if classic { Mark::OldArrow } else { Mark::Arrow });
+            }
+            for mark in marks {
+                // 记号照高 22（旧样式的 19）的项摆，别的高的挪到正中
+                let down = match mark {
+                    Mark::OldDot | Mark::OldArrow => (r.height() - 19) / 2,
+                    _ => (r.height() - 22) / 2,
+                };
+                let aside = match mark {
+                    Mark::Arrow | Mark::OldArrow | Mark::OldDot => 0,
+                    Mark::Check if classic => -4,
+                    // 旧样式的小图从 21 起
+                    _ if classic => popup.look.text_left - 23,
+                    // 左边那一栏宽了、窄了，跟着字挪（`Window/poplook_pic_24_3_ink` 的勾）
+                    Mark::Check | Mark::Dot => popup.look.text_left - 35,
+                    _ => popup.look.text_left - 30,
+                };
+                let shape = menulook::mark(mark, r.width());
+                pieces.extend(
+                    shape.into_iter().map(|(x, y, w, h, much)| {
+                        on((x + aside, y + down, w, h, much), menulook::mix(under, ink, much))
+                    }),
+                );
+            }
+            if item.bitmap == menu::HBMMENU_CALLBACK {
+                let (w, h) = item.measured.unwrap_or_default();
+                let (left, top) = (r.left + 19, r.top + 1);
+                let rect = client(left, top, left + w, top + h);
+                let action = ownmenu::ODA_DRAWENTIRE;
+                drawn.push(ownmenu::Drawn { item: item.clone(), rect, selected, action });
             }
         }
         self.draw_on_window(window, &pieces, &texts, &lf);
+        if !bold.is_empty() {
+            self.draw_on_window(window, &[], &bold, &bold_menu_font());
+        }
+        for (at, bitmap, gray) in pictures {
+            if gray {
+                self.lay_bitmap(window, at, bitmap, menulook::GRAY_PICTURE, menulook::gray_pixel);
+            } else {
+                self.lay_bitmap(window, at, bitmap, 255, |p| p);
+            }
+        }
+        self.draw_own_items(owner, popup.menu, window, false, &drawn);
     }
 }
 
-/// 弹出菜单的宽高、每项（窗口坐标的左、上、右、下）
-type Layout = ((i32, i32), Vec<(i32, i32, i32, i32)>);
+/// 菜单的字体，粗的
+fn bold_menu_font() -> base_nt::font::LogFont {
+    /// 文档「LOGFONT」
+    const FW_BOLD: i32 = 700;
+    base_nt::font::LogFont { weight: FW_BOLD, ..base_nt::params::menu_font() }
+}
 
-/// 弹出菜单：左边留出勾的地方（含边），右边留的，字和快捷键之间的空，上下左右的边，分隔线多高（经典样式，真 Windows 没答过）
-const POPUP_LEFT: i32 = 22;
-const POPUP_RIGHT: i32 = 22;
-const POPUP_GAP: i32 = 24;
+/// 弹出菜单的窗口四边各多宽（`Window/poplook_*` 的 client）
 const POPUP_EDGE: i32 = 3;
-const POPUP_SEPARATOR: i32 = 9;

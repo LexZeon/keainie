@@ -48,6 +48,7 @@ struct Queue {
 #[derive(Default)]
 pub struct Keyed {
     queue: Mutex<Queue>,
+    pub(crate) security: crate::security::Secured,
 }
 
 impl Keyed {

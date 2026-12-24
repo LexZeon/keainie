@@ -3,16 +3,25 @@
 //!
 //! 有一个有事就完，只答有事的；等够了答 STATUS_TIMEOUT，一个也没有（Net/afd_*）。
 
-use super::{engine, flag, next_number, status, Socket};
+use super::{flag, next_number, status, Socket};
+use crate::engine;
 use crate::memory::ProgramMemory;
 use crate::request::Request;
 use base_nt::socket::Poll as Asked;
 use base_nt::Status;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 /// 要看的一个：程序给的句柄、看哪些、是哪个套接字
 pub type Watched = (u64, u32, Arc<Socket>);
+
+/// 引擎只管到时候叫它；看着的是各个套接字自己
+impl engine::Watched for Poll {
+    fn changed(self: Arc<Self>, _side: usize) {}
+    fn timed_out(self: Arc<Self>, _number: u64) {
+        self.time_out();
+    }
+}
 
 #[derive(Debug)]
 pub struct Poll {
@@ -61,7 +70,8 @@ pub fn watch(from: &Arc<Socket>, asked: Asked, watched: Vec<Watched>, out: (u64,
     *poll.request.get_mut().unwrap_or_else(PoisonError::into_inner) = Some(request);
     let poll = Arc::new(poll);
     if let Some(after) = after {
-        let key = engine::at(Instant::now() + after, engine::Timer::Poll(Arc::downgrade(&poll)));
+        let weak: Weak<Poll> = Arc::downgrade(&poll);
+        let key = engine::at(Instant::now() + after, weak, poll.number);
         *poll.timer.lock().unwrap_or_else(PoisonError::into_inner) = Some(key);
     }
     {

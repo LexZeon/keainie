@@ -487,196 +487,6 @@ pub fn reach(width: i32) -> (i32, i32) {
     (w / 2, (w - 1) / 2)
 }
 
-/// 粗线一行里盖住的那段：画面像素中心 (x+0.5, y+0.5) 离线段不超过 `radius` 的 x，答 (最左, 最右)（都含）
-fn capsule_row(p: (f64, f64), q: (f64, f64), radius: f64, y: i32) -> Option<(i32, i32)> {
-    const E: f64 = 1e-9;
-    let yc = f64::from(y) + 0.5;
-    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-    let mut take = |a: f64, b: f64| {
-        if a <= b {
-            lo = lo.min(a);
-            hi = hi.max(b);
-        }
-    };
-    // 两头的圆
-    for c in [p, q] {
-        let h2 = radius * radius - (yc - c.1) * (yc - c.1);
-        if h2 >= -E {
-            let h = h2.max(0.0).sqrt();
-            take(c.0 - h, c.0 + h);
-        }
-    }
-    // 中间那条：0 ≤ t ≤ 1、离直线不超过 radius，对 x 都是一次的
-    let (dx, dy) = (q.0 - p.0, q.1 - p.1);
-    let len = (dx * dx + dy * dy).sqrt();
-    if len > E {
-        let (mut a, mut b) = (f64::NEG_INFINITY, f64::INFINITY);
-        let ry = yc - p.1;
-        // (x - px)·dx + ry·dy 在 [0, len²] 里
-        if dx.abs() > E {
-            let (u, v) = ((-ry * dy) / dx, (len * len - ry * dy) / dx);
-            a = a.max(u.min(v) + p.0);
-            b = b.min(u.max(v) + p.0);
-        } else if !(-E..=len * len + E).contains(&(ry * dy)) {
-            return finish(lo, hi);
-        }
-        // |(x - px)·dy - ry·dx| ≤ radius·len
-        if dy.abs() > E {
-            let (u, v) = ((ry * dx - radius * len) / dy, (ry * dx + radius * len) / dy);
-            a = a.max(u.min(v) + p.0);
-            b = b.min(u.max(v) + p.0);
-        } else if (ry * dx).abs() > radius * len + E {
-            return finish(lo, hi);
-        }
-        take(a, b);
-    }
-    fn finish(lo: f64, hi: f64) -> Option<(i32, i32)> {
-        let (l, r) = ((lo - 0.5 - 1e-9).ceil(), (hi - 0.5 + 1e-9).floor());
-        (l <= r).then_some((l as i32, r as i32))
-    }
-    finish(lo, hi)
-}
-
-/// 几何笔（ExtCreatePen 的 PS_GEOMETRIC）一条折线：两头平的（PS_ENDCAP_FLAT）、方的（PS_ENDCAP_SQUARE，两头各伸出半个笔宽）
-/// 每一段画成一个四边形，照多边形的规矩在整数点上取样（[`crate::region::Region::polygons`]，真 Windows 的 `Window/extpen_draw_flat`、
-/// `square`）；有虚线的每一截各画一个（两头的样子每截都有，`geometric_dash`）。两头圆的（默认）照 [`wide`]。
-/// 拐角先不接（每段各画各的），记在困难地图里
-pub fn geometric(plot: &mut Plot, points: &[(i32, i32)], pen: &Pen) {
-    let cap = pen.style & 0xf00;
-    if cap != PS_ENDCAP_FLAT && cap != PS_ENDCAP_SQUARE {
-        wide(plot, points, pen);
-        return;
-    }
-    let half = f64::from(pen.thickness()) / 2.0;
-    let dashes = pen.dashes();
-    let mut walked = 0.0f64;
-    for pair in points.windows(2) {
-        let (a, b) = ((f64::from(pair[0].0), f64::from(pair[0].1)), (f64::from(pair[1].0), f64::from(pair[1].1)));
-        let length = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
-        if length == 0.0 {
-            continue;
-        }
-        let along = |t: f64| (a.0 + (b.0 - a.0) * t / length, a.1 + (b.1 - a.1) * t / length);
-        let mut pieces: Vec<(f64, f64)> = Vec::new();
-        match &dashes {
-            None => pieces.push((0.0, length)),
-            Some(d) => {
-                let period: f64 = d.iter().map(|&v| f64::from(v)).sum();
-                let mut t = 0.0;
-                while t < length {
-                    // 节拍里走到哪了：从 walked + t 起这一截还剩多长、画不画
-                    let mut at = (walked + t) % period;
-                    let mut on = true;
-                    let mut left = 0.0;
-                    for (i, &v) in d.iter().enumerate() {
-                        if at < f64::from(v) {
-                            on = i % 2 == 0;
-                            left = f64::from(v) - at;
-                            break;
-                        }
-                        at -= f64::from(v);
-                    }
-                    let end = (t + left.max(1e-9)).min(length);
-                    if on {
-                        pieces.push((t, end));
-                    }
-                    t = end;
-                }
-            }
-        }
-        walked += length;
-        let (ux, uy) = ((b.0 - a.0) / length, (b.1 - a.1) / length);
-        let (nx, ny) = (-uy * half, ux * half);
-        for (t0, t1) in pieces {
-            let (mut p, mut q) = (along(t0), along(t1));
-            if cap == PS_ENDCAP_SQUARE {
-                p = (p.0 - ux * half, p.1 - uy * half);
-                q = (q.0 + ux * half, q.1 + uy * half);
-            }
-            let quad = [(p.0 + nx, p.1 + ny), (q.0 + nx, q.1 + ny), (q.0 - nx, q.1 - ny), (p.0 - nx, p.1 - ny)];
-            fill_convex(plot, &quad, pen.pixel);
-        }
-    }
-}
-
-/// 填一个凸多边形（小数坐标）：在整数点上取样，每行 [左, 右) 里的点，上边那行算、下边那行不算
-fn fill_convex(plot: &mut Plot, corners: &[(f64, f64)], pixel: u32) {
-    const E: f64 = 1e-9;
-    let top = corners.iter().map(|c| c.1).fold(f64::INFINITY, f64::min);
-    let bottom = corners.iter().map(|c| c.1).fold(f64::NEG_INFINITY, f64::max);
-    let clip = plot.clip_dc();
-    let first = ((top - E).ceil() as i64).max(i64::from(clip.top));
-    let last = ((bottom - E).ceil() as i64).min(i64::from(clip.bottom));
-    for y in first..last {
-        let yf = y as f64;
-        let mut xs: Vec<f64> = Vec::new();
-        for (i, &(x0, y0)) in corners.iter().enumerate() {
-            let (x1, y1) = corners[(i + 1) % corners.len()];
-            let (lo, hi) = if y0 < y1 { ((x0, y0), (x1, y1)) } else { ((x1, y1), (x0, y0)) };
-            if lo.1 == hi.1 || yf < lo.1 - E || yf >= hi.1 - E {
-                continue;
-            }
-            xs.push(lo.0 + (yf - lo.1) * (hi.0 - lo.0) / (hi.1 - lo.1));
-        }
-        if xs.len() < 2 {
-            continue;
-        }
-        let l = xs.iter().copied().fold(f64::INFINITY, f64::min);
-        let r = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        let (l, r) = ((l - E).ceil() as i32, (r - E).ceil() as i32);
-        if r > l {
-            plot.fill(Rect { left: l, top: y as i32, right: r, bottom: y as i32 + 1 }, pixel);
-        }
-    }
-}
-
-/// 粗线：一条折线 `points` 连着画（两头和拐角是圆的，盖住的点只画一次）。长度是零的一段不画；整条都是一点的画一个圆点
-pub fn wide(plot: &mut Plot, points: &[(i32, i32)], pen: &Pen) {
-    let width = pen.thickness();
-    let radius = f64::from(width) / 2.0 - 0.25;
-    let clip = plot.clip_dc();
-    let mut rows: std::collections::BTreeMap<i32, Vec<(i32, i32)>> = Default::default();
-    let dot = points.first().filter(|&&p| points.iter().all(|&q| q == p)).map(|&p| [p, p]);
-    let pairs: Vec<&[(i32, i32)]> = match &dot {
-        Some(dot) => vec![&dot[..]],
-        None => points.windows(2).filter(|pair| pair[0] != pair[1]).collect(),
-    };
-    for pair in pairs {
-        let (a, b) = (pair[0], pair[1]);
-        // 奇数宽的线在像素中心；偶数宽的往垂直方向的左、上挪半格（在像素的边上）
-        let x_major = (i64::from(b.0) - i64::from(a.0)).abs() >= (i64::from(b.1) - i64::from(a.1)).abs();
-        let (sx, sy) = match (width % 2 == 1, x_major) {
-            (true, _) => (0.5, 0.5),
-            (false, true) => (0.5, 0.0),
-            (false, false) => (0.0, 0.5),
-        };
-        let p = (f64::from(a.0) + sx, f64::from(a.1) + sy);
-        let q = (f64::from(b.0) + sx, f64::from(b.1) + sy);
-        let top = (p.1.min(q.1) - radius - 0.5).floor().max(f64::from(clip.top)) as i32;
-        let bottom = (p.1.max(q.1) + radius + 0.5).ceil().min(f64::from(clip.bottom)) as i32;
-        for y in top..bottom {
-            if let Some((l, r)) = capsule_row(p, q, radius, y) {
-                rows.entry(y).or_default().push((l.max(clip.left), r.min(clip.right - 1)));
-            }
-        }
-    }
-    for (y, mut spans) in rows {
-        spans.sort_unstable();
-        let mut merged: Vec<(i32, i32)> = Vec::new();
-        for (l, r) in spans {
-            match merged.last_mut() {
-                Some(last) if l <= last.1 + 1 => last.1 = last.1.max(r),
-                _ => merged.push((l, r)),
-            }
-        }
-        for (l, r) in merged {
-            if l <= r {
-                plot.fill(Rect { left: l, top: y, right: r + 1, bottom: y + 1 }, pen.pixel);
-            }
-        }
-    }
-}
-
 /// `Rectangle`（文档「Rectangle」；`r` 摆正过）里面用画刷填的那块：`pen` 是 None 或空笔时是 [左, 右-1)×[上, 下-1)，细笔的缩一圈，
 /// 粗笔的是一圈里面剩下的（可能是空的）
 pub fn rectangle_inside(r: Rect, pen: Option<&Pen>) -> Rect {
@@ -742,6 +552,28 @@ mod tests {
             plot.fill(inside, color);
         }
         rectangle(plot, r, pen, None);
+    }
+
+    /// 横条、字的点都切到区域里，次序不变；换成号码的也是两样都换
+    #[test]
+    fn a_plot_is_cut_to_a_region() {
+        use crate::region::{Region, RGN_DIFF};
+        let whole = Rect { left: 0, top: 0, right: 10, bottom: 4 };
+        let hole = Region::rect(Rect { left: 3, top: 1, right: 6, bottom: 3 });
+        let ring = Region::rect(whole).combine(&hole, RGN_DIFF).unwrap();
+        let mut plot = Plot::new(whole, (0, 0), 0xf0);
+        plot.fill(Rect { left: 2, top: 2, right: 9, bottom: 3 }, 7);
+        plot.fill(Rect { left: 3, top: 1, right: 5, bottom: 2 }, 8);
+        plot.fill(Rect { left: 0, top: 0, right: 4, bottom: 1 }, 9);
+        for x in 1..8 {
+            plot.cover(x, 1, 5, 200);
+        }
+        plot.cut(&ring);
+        plot.recolor(|p| p + 100);
+        let spans: Vec<_> = plot.spans().iter().map(|s| (s.y, s.left, s.right, s.pixel)).collect();
+        assert_eq!(spans, [(2, 2, 3, 107), (2, 6, 9, 107), (0, 0, 4, 109)], "洞里的不画，照记下的次序");
+        let soft: Vec<_> = plot.soft().iter().map(|(s, c)| (s.y, s.left, s.right, s.pixel, *c)).collect();
+        assert_eq!(soft, [(1, 1, 3, 105, 200), (1, 6, 8, 105, 200)]);
     }
 
     #[test]
@@ -880,39 +712,6 @@ mod tests {
         assert_eq!(rows(&s, 0, 4, 64, 1), "#########...###...###...#########...###...###...#########...###.");
         assert_eq!(rows(&s, 0, 6, 64, 1), "##################......##################......##..............");
         assert_eq!(s.dirty, Rect { left: 0, top: 2, right: 64, bottom: 7 });
-    }
-
-    #[test]
-    fn wide_lines_are_round() {
-        // 真 Windows：宽 3 横线、宽 5 竖线一点不差
-        let mut s = Surface::new(16, 16);
-        let mut plot = Plot::new(Rect { left: 0, top: 0, right: 16, bottom: 16 }, (0, 0), 0xf0);
-        wide(&mut plot, &[(4, 8), (11, 8)], &black(PS_SOLID, 3));
-        plot.apply(&mut s);
-        assert_eq!(rows(&s, 1, 6, 14, 5), "............../...########.../..##########../...########.../..............");
-        let mut s = Surface::new(16, 16);
-        let mut plot = Plot::new(Rect { left: 0, top: 0, right: 16, bottom: 16 }, (0, 0), 0xf0);
-        wide(&mut plot, &[(8, 5), (8, 10)], &black(PS_DASH, 5));
-        plot.apply(&mut s);
-        assert_eq!(
-            rows(&s, 4, 2, 9, 12),
-            "........./...###.../..#####../..#####../..#####../..#####../..#####../..#####../..#####../..#####../...###.../........."
-        );
-        // 长度是零的画一个圆点（真 Windows 的 line_wide_zero）
-        let mut s = Surface::new(16, 16);
-        let mut plot = Plot::new(Rect { left: 0, top: 0, right: 16, bottom: 16 }, (0, 0), 0xf0);
-        wide(&mut plot, &[(5, 5), (5, 5)], &black(PS_SOLID, 3));
-        plot.apply(&mut s);
-        assert_eq!(rows(&s, 4, 4, 3, 3), ".#./###/.#.");
-        // 折线拐角只画一次（取反画两次会变回白的）
-        let mut s = Surface::new(16, 16);
-        let mut plot = Plot::new(Rect { left: 0, top: 0, right: 16, bottom: 16 }, (0, 0), 0x55);
-        wide(&mut plot, &[(3, 3), (12, 3), (12, 12)], &black(PS_SOLID, 3));
-        plot.apply(&mut s);
-        assert_eq!(
-            rows(&s, 0, 2, 16, 12),
-            "...##########.../..############../...###########../...........###../...........###../...........###../...........###../...........###../...........###../...........###../...........###../............#..."
-        );
     }
 
     #[test]

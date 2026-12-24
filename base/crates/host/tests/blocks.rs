@@ -82,6 +82,7 @@ fn process_and_thread_blocks_are_where_windows_puts_them() {
         input: 4,
         output: 8,
         error: 12,
+        startup: &base_nt::start::Startup::default(),
     };
     // 有线程以前备，和真启动的顺序一样（拿着 TEB 时编译器不让改）
     process.set_start(&start, image_base, (0x10_0000, 0x1000)).unwrap();
@@ -149,6 +150,7 @@ fn start_is_set_once() {
         input: 0,
         output: 0,
         error: 0,
+        startup: &base_nt::start::Startup::default(),
     };
     process.set_start(&start, 0x1_4000_0000, (0x10_0000, 0x1000)).unwrap();
     assert!(process.set_start(&start, 0x1_4000_0000, (0x10_0000, 0x1000)).is_err());
@@ -176,6 +178,7 @@ fn main_stack_with(header: (u64, u64)) {
         input: 0,
         output: 0,
         error: 0,
+        startup: &base_nt::start::Startup::default(),
     };
     process.set_start(&start, 0x1_4000_0000, header).unwrap();
     let stack = process.stack().unwrap();

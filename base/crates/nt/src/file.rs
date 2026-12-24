@@ -4,8 +4,8 @@
 
 use crate::handles::{Handle, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
 use crate::info::Answer;
-use crate::{Host, Memory, Object, Status};
-use std::sync::{Mutex, PoisonError};
+use crate::{Event, Host, Memory, Object, Status};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// 文档「File Access Rights Constants」。
 pub const FILE_READ_DATA: u32 = 0x1;
@@ -50,7 +50,7 @@ pub fn reparse_tag(attributes: u32) -> u32 {
     }
 }
 /// 文档「Standard Access Rights」
-const DELETE: u32 = 0x1_0000;
+pub const DELETE: u32 = 0x1_0000;
 
 /// 文档「NtCreateFile」的 CreateDisposition：有的时候、没有的时候各怎么做。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -256,6 +256,18 @@ pub trait Storage {
     fn peek(&self, _into: u64, _len: u32) -> Result<crate::control::Peeked, Status> {
         Err(Status::NOT_IMPLEMENTED)
     }
+    /// 存在文件上的安全描述符（挨着放的样子）；没存过、这种没有的是 `None`
+    fn security(&self) -> Option<Vec<u8>> {
+        None
+    }
+    /// 存一份，下次打开、别的程序打开都看得见
+    fn set_security(&self, _descriptor: &[u8]) -> Result<(), Status> {
+        Err(Status::NOT_IMPLEMENTED)
+    }
+    /// Mac 这一边这个用户能不能写它（不是问这次打开给没给）
+    fn is_writable(&self) -> bool {
+        true
+    }
     /// 是不是盘的根（`C:\`）
     fn is_drive_root(&self) -> bool {
         false
@@ -263,19 +275,6 @@ pub trait Storage {
     /// 查文件的标准信息（第 5 类）。问过的只有普通文件、文件夹（第四十一批）；别的先答「还没做」。
     fn standard(&self) -> Result<Standard, Status> {
         Err(Status::NOT_IMPLEMENTED)
-    }
-    /// 命名管道的样子和现在的状态（第 24 类，[`crate::pipe::Facts::local`]）
-    /// 盘上的文件、文件夹答 C000000D，NUL 这样的设备没有这一类（PI/disk、folder、nul）
-    fn pipe_local(&self) -> Result<[u32; 10], Status> {
-        Err(Status::INVALID_INFO_CLASS)
-    }
-    /// 命名管道的读法、等不等（第 23 类，[`crate::pipe::Mode`]）；别的东西答的和第 24 类一样（PM/disk、nul）
-    fn pipe_mode(&self) -> Result<crate::pipe::Mode, Status> {
-        Err(Status::INVALID_INFO_CLASS)
-    }
-    /// 换读法、等不等；NUL 这样的设备答 C0000010（PM/nul）
-    fn set_pipe_mode(&self, _asked: [u32; 2]) -> Result<(), Status> {
-        Err(Status::INVALID_DEVICE_REQUEST)
     }
     /// 查文件的基本信息（第 4 类，文档「FILE_BASIC_INFORMATION」）：4 个时间、属性，再是 4 个字节的 0，一共 40 个字节。
     /// 管道、控制台这种还没问过，答「还没做」。
@@ -374,6 +373,8 @@ pub enum Stream {
     Console(crate::console::End),
     /// NUL 设备：写什么都收
     Null,
+    /// 设备 `\\.\Nsi`（[`crate::adapters`]）：只收控制码，读写不行
+    Network,
 }
 
 impl Kind {
@@ -388,6 +389,8 @@ impl Kind {
             Kind::Stream(Stream::Console(_)) => (0x50, 0x2_0000),
             // NtQueryVolumeInformationFile/device_null：0x15 是 NUL，特性 0x100（ADR 0157）
             Kind::Stream(Stream::Null) => (0x15, 0x100),
+            // 0x12 是 FILE_DEVICE_NETWORK（Adapters/device_numbers_*），GetFileType 答「不知道」（device_type_*）
+            Kind::Stream(Stream::Network) => (0x12, 0x100),
         }
     }
 }
@@ -406,6 +409,8 @@ pub struct File<S> {
     /// 文件对象自己触发了没有（文档「Synchronous and Asynchronous I/O」：没给事件的异步读写可以等文件的句柄）：
     /// 平时触发着，有读写挂着时不触发，做完又触发
     signal: std::sync::Arc<crate::Event>,
+    /// 管道、控制台的安全描述符，跟着这一个文件对象；盘上的存在文件上（[`Storage::security`]）
+    pub(crate) security: crate::security::Secured,
 }
 
 impl<S> File<S> {
@@ -418,6 +423,7 @@ impl<S> File<S> {
             mode: 0,
             completion: Default::default(),
             signal: std::sync::Arc::new(crate::Event::new(false, true)),
+            security: Default::default(),
         }
     }
     /// 有异步读写没做完（真）、做完了（假，等这个句柄的要自己叫醒，[`crate::wait::changed`]）
@@ -455,6 +461,10 @@ impl<S> File<S> {
     }
     pub fn is_disk(&self) -> bool {
         matches!(self.kind, Kind::Disk { .. })
+    }
+    /// 盘上的文件、文件夹（管道、控制台、NUL 不是）
+    pub fn is_on_disk(&self) -> bool {
+        !matches!(self.kind, Kind::Stream(_))
     }
     pub fn is_folder(&self) -> bool {
         matches!(self.kind, Kind::Folder)
@@ -502,7 +512,27 @@ pub fn write_found<H: Host>(
     call: Write,
 ) -> Result<u32, Status> {
     let Opened { object, access } = found?;
-    let (Object::File(file), access) = (object, *access) else { return Err(Status::OBJECT_TYPE_MISMATCH) };
+    let Object::File(file) = object else { return Err(Status::OBJECT_TYPE_MISMATCH) };
+    let (event, at) = check_write(handles, memory, file, *access, call)?;
+    // 管道还没人连上（NtCreateNamedPipeFile/write_listening）
+    if file.storage().listening() {
+        return Err(Status::PIPE_LISTENING);
+    }
+    file.write(memory, call.data, call.length, at)?;
+    if let Some(event) = event {
+        event.set();
+    }
+    Ok(call.length)
+}
+
+/// [`write`] 动手以前的检查：做完要触发的事件、写在哪。管道自己收发（底座的命名管道），也先过这里
+pub fn check_write<H: Host>(
+    handles: &Handles<Object<H>>,
+    memory: &impl Memory,
+    file: &File<H::File>,
+    access: u32,
+    call: Write,
+) -> Result<(Option<Arc<Event>>, Place), Status> {
     // 管道的 0x4 是「再开一个同名管道」，不是追加（NtWriteFile/pipe_append_only）
     let enough = match file.kind {
         Kind::Disk { .. } => FILE_WRITE_DATA | FILE_APPEND_DATA,
@@ -541,15 +571,7 @@ pub fn write_found<H: Host>(
         Some(END_OF_FILE) => Place::End,
         Some(at) => Place::At(u64::try_from(at).map_err(|_| Status::INVALID_PARAMETER)?),
     };
-    // 管道还没人连上（NtCreateNamedPipeFile/write_listening）
-    if file.storage().listening() {
-        return Err(Status::PIPE_LISTENING);
-    }
-    file.write(memory, call.data, call.length, at)?;
-    if let Some(event) = event {
-        event.set();
-    }
-    Ok(call.length)
+    Ok((event, at))
 }
 
 /// `NtReadFile` 的参数，和 [`Write`] 一样；`buffer` 是读进去的地方。
@@ -597,6 +619,40 @@ pub fn read_found<H: Host>(
     }
     let Opened { object, access } = found?;
     let Object::File(file) = object else { return Err(Status::OBJECT_TYPE_MISMATCH) };
+    let (event, place) = check_read(handles, memory, file, *access, call)?;
+    // 管道还没人连上（NtCreateNamedPipeFile/read_listening）
+    if file.storage().listening() {
+        return Err(Status::PIPE_LISTENING);
+    }
+    let got = file.read(call.buffer, call.length, place)?;
+    // 管道一个字节都没读到，是另一端关了、里面也空了：C000014B，IO_STATUS_BLOCK 不动（NtCreateNamedPipeFile/read_broken）。
+    // 控制台、NUL 读到 0 个答什么还没问过，和文件一样
+    if got == 0 && call.length != 0 && file.kind == Kind::Stream(Stream::Pipe) {
+        return Err(Status::PIPE_BROKEN);
+    }
+    // 一个字节都没读到就是到了末尾：照样写 IO_STATUS_BLOCK、触发事件，当前位置不动（/at_end、/at_end_event、/past_end_offset）。
+    // 读 0 个字节不算，在末尾也成功；什么都没读，给了位置也不动当前位置（/zero_at_end、/zero_at_start、/null_buffer_zero）
+    let status = if got == 0 && call.length != 0 { Status::END_OF_FILE } else { Status::SUCCESS };
+    if let Some(event) = event {
+        event.set();
+    }
+    // 异步打开的（没让系统记位置）读完了也答「还没做完」，结果已经写好（/no_position_at_offset）；读到末尾也是，
+    // 末尾的结果在 IO_STATUS_BLOCK 和完成端口的包里（IoCompletion/file_read_eof 答 997，包里是 C0000011）
+    let answer = match (status, file.kind) {
+        (Status::SUCCESS | Status::END_OF_FILE, Kind::Disk { keeps_position: false }) => Status::PENDING,
+        _ => status,
+    };
+    Ok(Done { status, got, answer })
+}
+
+/// [`read`] 动手以前的检查，同 [`check_write`]
+pub fn check_read<H: Host>(
+    handles: &Handles<Object<H>>,
+    memory: &impl Memory,
+    file: &File<H::File>,
+    access: u32,
+    call: Read,
+) -> Result<(Option<Arc<Event>>, Place), Status> {
     if access & FILE_READ_DATA == 0 {
         return Err(Status::ACCESS_DENIED);
     }
@@ -628,36 +684,12 @@ pub fn read_found<H: Host>(
         (Kind::Disk { .. }, None | Some(CURRENT_POSITION)) => Place::Current,
         (Kind::Disk { .. }, Some(at)) => Place::At(u64::try_from(at).map_err(|_| Status::INVALID_PARAMETER)?),
     };
-    // 管道还没人连上（NtCreateNamedPipeFile/read_listening）
-    if file.storage().listening() {
-        return Err(Status::PIPE_LISTENING);
-    }
-    // 设成不等的管道空着、对面还在：C00000D9，读 0 个字节也是（PM/nowait_empty、nowait_zero）
-    if file.is_empty_pipe() && file.storage().pipe_mode().is_ok_and(|mode| mode.no_wait) {
-        return Err(Status::PIPE_EMPTY);
-    }
-    let got = file.read(call.buffer, call.length, place)?;
-    // 管道一个字节都没读到，是另一端关了、里面也空了：C000014B，IO_STATUS_BLOCK 不动（NtCreateNamedPipeFile/read_broken）。
-    // 控制台、NUL 读到 0 个答什么还没问过，和文件一样
-    if got == 0 && call.length != 0 && file.kind == Kind::Stream(Stream::Pipe) {
-        return Err(Status::PIPE_BROKEN);
-    }
-    // 一个字节都没读到就是到了末尾：照样写 IO_STATUS_BLOCK、触发事件，当前位置不动（/at_end、/at_end_event、/past_end_offset）。
-    // 读 0 个字节不算，在末尾也成功；什么都没读，给了位置也不动当前位置（/zero_at_end、/zero_at_start、/null_buffer_zero）
-    let status = if got == 0 && call.length != 0 { Status::END_OF_FILE } else { Status::SUCCESS };
-    if let Some(event) = event {
-        event.set();
-    }
-    // 异步打开的（没让系统记位置）读完了也答「还没做完」，结果已经写好（/no_position_at_offset）；读到末尾也是，
-    // 末尾的结果在 IO_STATUS_BLOCK 和完成端口的包里（IoCompletion/file_read_eof 答 997，包里是 C0000011）
-    let answer = match (status, file.kind) {
-        (Status::SUCCESS | Status::END_OF_FILE, Kind::Disk { keeps_position: false }) => Status::PENDING,
-        _ => status,
-    };
-    Ok(Done { status, got, answer })
+    Ok((event, place))
 }
 
-enum Place {
+/// 读写在哪：当前位置、末尾、给的位置
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
     Current,
     End,
     At(u64),
@@ -780,27 +812,7 @@ pub fn unlock<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call:
     }
 }
 
-/// 异步打开的管道（没带 FILE_SYNCHRONOUS_IO_*）、有人连着、现在一个字节也没有：读的话要挂着（v5-22）
-pub fn would_wait<S: Storage>(file: &File<S>) -> bool {
-    file.kind == Kind::Stream(Stream::Pipe)
-        && file.mode & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT) == 0
-        && !file.storage.listening()
-        && file.is_empty_pipe()
-        && !file.storage.pipe_mode().is_ok_and(|mode| mode.no_wait)
-}
-
 impl<S: Storage> File<S> {
-    /// 是管道、现在一个字节也没有、对面还在
-    fn is_empty_pipe(&self) -> bool {
-        self.kind == Kind::Stream(Stream::Pipe)
-            && self.storage.peek(0, 0).is_ok_and(|p| p.available == 0 && !p.other_end_closed)
-    }
-
-    /// 管道、控制台从当前读，可能要等（挂着的读用，[`would_wait`]）
-    pub fn read_now(&self, into: u64, len: u32) -> Result<u32, Status> {
-        self.read(into, len, Place::Current)
-    }
-
     fn read(&self, into: u64, len: u32, place: Place) -> Result<u32, Status> {
         let turn = || self.turn.lock().unwrap_or_else(PoisonError::into_inner);
         match (self.kind, place) {
@@ -814,6 +826,8 @@ impl<S: Storage> File<S> {
                 Ok(got)
             }
             (Kind::Disk { .. }, Place::At(at)) => self.storage.read_at(into, len, at),
+            // Adapters/device_read_c0000000
+            (Kind::Stream(Stream::Network), _) => Err(Status::INVALID_DEVICE_REQUEST),
             // 管道、控制台：没有位置，读的时候可能要等，不占着「一次一个」，免得另一个线程往同一个句柄写也得等
             (Kind::Stream(_), _) => self.storage.read_here(into, len),
             _ => {
@@ -829,6 +843,8 @@ impl<S: Storage> File<S> {
         let readable = memory.can_read(data, len as usize);
         let turn = || self.turn.lock().unwrap_or_else(PoisonError::into_inner);
         match (self.kind, place) {
+            // Adapters/device_write_c0000000
+            (Kind::Stream(Stream::Network), _) => Err(Status::INVALID_DEVICE_REQUEST),
             // 位置不算数（NtWriteFile/pipe_offset、console_offset）。写 0 个字节也要走一趟：读的一端走了要报出来，
             // 而且排在坏地址前面（NtWriteFile/pipe_broken_zero、pipe_broken_null_buffer）
             (Kind::Stream(_), _) => {
@@ -1015,10 +1031,6 @@ pub const FILE_ACCESS_INFORMATION: u32 = 8;
 pub const FILE_MODE_INFORMATION: u32 = 16;
 pub const FILE_ALIGNMENT_INFORMATION: u32 = 17;
 pub const FILE_ALL_INFORMATION: u32 = 18;
-/// 文档「FILE_PIPE_INFORMATION」（GetNamedPipeHandleState、SetNamedPipeHandleState 走它）：读法、等不等，各 4 个字节
-pub const FILE_PIPE_INFORMATION: u32 = 23;
-/// 文档「FILE_PIPE_LOCAL_INFORMATION」（GetNamedPipeInfo 走它）
-pub const FILE_PIPE_LOCAL_INFORMATION: u32 = 24;
 pub const FILE_NETWORK_OPEN_INFORMATION: u32 = 34;
 pub const FILE_ATTRIBUTE_TAG_INFORMATION: u32 = 35;
 pub const FILE_ID_INFORMATION: u32 = 59;
@@ -1045,6 +1057,8 @@ const EFFECTIVE_ACCESS: u32 = FILE_ALL_ACCESS;
 
 /// 10 是改名（FileRenameInformation），只能设
 pub const FILE_RENAME_INFORMATION: u32 = 10;
+/// 65 是改名带 Flags（FileRenameInformationEx，文档「FILE_RENAME_INFORMATION」：Windows 10 1709 起）。Rust、Go 的标准库、git 先用它
+pub const FILE_RENAME_INFORMATION_EX: u32 = 65;
 /// 11 是建硬链接（FileLinkInformation，ADR 0254）：和改名一样的结构（文档「FILE_LINK_INFORMATION」），只能设
 pub const FILE_LINK_INFORMATION: u32 = 11;
 /// 72 是建硬链接带 Flags（FileLinkInformationEx，文档「FILE_LINK_INFORMATION」：Windows 10 1809 起，ADR 0256）
@@ -1075,7 +1089,7 @@ pub struct FileInformation {
 /// 查什么不对 C0000003（句柄不对、长度不够时也先说它）→ 长度不够 C0000004（句柄不对时也先说它）→
 /// 放结果（拿值）、IO_STATUS_BLOCK 的地方不能用 C0000005 → 句柄不对 C0000008、不是文件 C0000024。
 /// `size` 是这个调用做了的类要多少字节，没做的类答「还没做」（C0000002）。
-fn information_file<H: Host>(
+pub(crate) fn information_file<H: Host>(
     handles: &Handles<Object<H>>,
     memory: &impl Memory,
     call: FileInformation,
@@ -1142,14 +1156,12 @@ fn size_of_class(class: u32) -> Option<u32> {
         FILE_ID_INFORMATION => 24,
         FILE_STAT_INFORMATION => 72,
         FILE_ALL_INFORMATION => ALL_SIZE,
-        FILE_PIPE_INFORMATION => 8,
-        FILE_PIPE_LOCAL_INFORMATION => 40,
         _ => return None,
     })
 }
 
 /// 基本信息要读属性的权限（/basic_without_read_attributes），当前位置不要（/position_attributes_only）；
-/// 网络打开、属性标签、stat、全部、管道的样子也要（/network_sync_only、/tag_read_data_only、/stat_sync_only、/all_sync_only、PI/only_*）
+/// 网络打开、属性标签、stat、全部也要（/network_sync_only、/tag_read_data_only、/stat_sync_only、/all_sync_only）
 fn needs_read_attributes(class: u32) -> bool {
     matches!(
         class,
@@ -1158,8 +1170,6 @@ fn needs_read_attributes(class: u32) -> bool {
             | FILE_ATTRIBUTE_TAG_INFORMATION
             | FILE_STAT_INFORMATION
             | FILE_ALL_INFORMATION
-            | FILE_PIPE_INFORMATION
-            | FILE_PIPE_LOCAL_INFORMATION
     )
 }
 
@@ -1216,8 +1226,6 @@ fn answer<S: Storage>(file: &File<S>, class: u32, access: u32) -> Result<Vec<u8>
             put(&standard.links.to_le_bytes());
             put(&EFFECTIVE_ACCESS.to_le_bytes());
         }
-        FILE_PIPE_INFORMATION => put(&storage.pipe_mode()?.answer().map(u32::to_le_bytes).concat()),
-        FILE_PIPE_LOCAL_INFORMATION => put(&storage.pipe_local()?.map(u32::to_le_bytes).concat()),
         // 前 96 个字节：基本、标准、内部号、扩展属性、权限、位置、打开方式、对齐，各和单查的一样（/all_fields）
         FILE_ALL_INFORMATION => {
             for part in [
@@ -1295,29 +1303,6 @@ pub fn set_position<H: Host>(
     let at = u64::try_from(at).map_err(|_| Status::INVALID_PARAMETER)?;
     file.storage().set_position(at);
     Ok(())
-}
-
-/// `NtSetInformationFile` 换管道的读法、等不等（第 23 类，tools/nt-answers/chromium/pipemode.c）：先看长度（不到 8 个字节
-/// C0000004，不管什么句柄，PM/disk 的 short），再看句柄，要写属性的权限（PM/server_100 行、别的一样都不行），最后看值。
-/// 不等的管道写不下时真 Windows 写 0 个字节、照样成功（Pipes/nowait_write_big），底座的管道不知道还放得下几个，
-/// 能写的句柄设成不等还没做
-pub fn set_pipe<H: Host>(
-    handles: &Handles<Object<H>>,
-    memory: &impl Memory,
-    call: FileInformation,
-) -> Result<(), Status> {
-    let size = |class| (class == FILE_PIPE_INFORMATION).then_some(8);
-    let file = information_file(handles, memory, call, size, |at, len| memory.can_read(at, len as usize))?;
-    let access = handles.get(call.file)?.access;
-    if access & FILE_WRITE_ATTRIBUTES == 0 {
-        return Err(Status::ACCESS_DENIED);
-    }
-    let value = memory.read_i64(call.buffer).ok_or(Status::ACCESS_VIOLATION)? as u64;
-    let asked = [value as u32, (value >> 32) as u32];
-    if asked[1] == 1 && access & FILE_WRITE_DATA != 0 {
-        return Err(Status::NOT_IMPLEMENTED);
-    }
-    file.storage().set_pipe_mode(asked)
 }
 
 /// `NtSetInformationFile` 改文件尾（第 20 类）、分配量（第 19 类）（真 Windows 的答案，q_eof.h，ADR 0243）：
@@ -1448,14 +1433,14 @@ pub fn rename_from(bytes: &[u8]) -> Result<Rename, Status> {
     })
 }
 
-/// `NtSetInformationFile` 改名的前一半：先后照 [`information_file`]，再要句柄有删除的权限（C0000022），最后读名字。
+/// `NtSetInformationFile` 改名的前一半：先后照 [`information_file`]，再要句柄有删除的权限（C0000022），最后读名字和怎么替换。
 /// 真的改名（找目标、动 Mac 上的文件）在外面做。
 pub fn rename<H: Host>(
     handles: &Handles<Object<H>>,
     memory: &impl Memory,
     call: FileInformation,
-) -> Result<(OpenFile<H>, Rename), Status> {
-    let size = |class| (class == FILE_RENAME_INFORMATION).then_some(RENAME_SIZE);
+) -> Result<(OpenFile<H>, Rename, LinkHow), Status> {
+    let size = |class| matches!(class, FILE_RENAME_INFORMATION | FILE_RENAME_INFORMATION_EX).then_some(RENAME_SIZE);
     let file = information_file(handles, memory, call, size, |at, len| memory.can_read(at, len as usize))?;
     if handles.get(call.file)?.access & DELETE == 0 {
         return Err(Status::ACCESS_DENIED);
@@ -1464,10 +1449,13 @@ pub fn rename<H: Host>(
     if !memory.read(call.buffer, &mut bytes) {
         return Err(Status::ACCESS_VIOLATION);
     }
-    Ok((file, rename_from(&bytes)?))
+    let to = rename_from(&bytes)?;
+    let how = LinkHow::given(&bytes, &to, call.class == FILE_RENAME_INFORMATION_EX, RENAME_FLAGS);
+    Ok((file, to, how))
 }
 
-/// 建硬链接时怎么对待已经有的目标（第 72 类的 Flags，文档「FILE_LINK_INFORMATION」；第 11 类只有替换不替换）
+/// 改名、建硬链接时怎么对待已经有的目标（第 65、72 类的 Flags，文档「FILE_RENAME_INFORMATION」「FILE_LINK_INFORMATION」；
+/// 第 10、11 类只有替换不替换）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LinkHow {
     /// FILE_LINK_REPLACE_IF_EXISTS（1）：换掉已经有的
@@ -1483,14 +1471,25 @@ pub struct LinkHow {
 /// 文档列的 Flags：替换 1、POSIX 2、不继承存储保留区 8、存储保留区那几个 0x10、0x20、0x80、0x100（Mac 上没有存储保留区，不做什么）、
 /// 忽略只读 0x40。别的位 C00000BB，找到目标以后才说、IO_STATUS_BLOCK 也写（第五十六批 /link2_ex_unknown_flag）
 pub const LINK_FLAGS: u32 = 0x1 | 0x2 | 0x8 | 0x10 | 0x20 | 0x40 | 0x80 | 0x100;
+/// 改名的多一位：不跟着新文件夹的「留在本机」（4，网盘那种占位文件的），Mac 上没有。别的位一样答 C00000BB（Rename/bit_*）
+pub const RENAME_FLAGS: u32 = LINK_FLAGS | 0x4;
 
 impl LinkHow {
-    pub fn from_flags(flags: u32) -> LinkHow {
+    /// `known` 是文档给这一类列的位（[`LINK_FLAGS`]、[`RENAME_FLAGS`]）
+    pub fn from_flags(flags: u32, known: u32) -> LinkHow {
         LinkHow {
             replace: flags & 1 != 0,
             posix: flags & 2 != 0,
             ignore_read_only: flags & 0x40 != 0,
-            unknown: flags & !LINK_FLAGS != 0,
+            unknown: flags & !known != 0,
+        }
+    }
+
+    /// 程序给的那块（[`rename_from`] 读过，够长）里写的：`flags` 是带 Flags 的那一类，不然只有替换不替换
+    fn given(bytes: &[u8], to: &Rename, flags: bool, known: u32) -> LinkHow {
+        match bytes.first_chunk() {
+            Some(first) if flags => LinkHow::from_flags(u32::from_le_bytes(*first), known),
+            _ => LinkHow { replace: to.replace, ..LinkHow::default() },
         }
     }
 }
@@ -1509,11 +1508,7 @@ pub fn link<H: Host>(
         return Err(Status::ACCESS_VIOLATION);
     }
     let to = rename_from(&bytes)?;
-    let how = if call.class == FILE_LINK_INFORMATION_EX {
-        LinkHow::from_flags(u32::from_le_bytes(bytes[..4].try_into().unwrap()))
-    } else {
-        LinkHow { replace: to.replace, ..LinkHow::default() }
-    };
+    let how = LinkHow::given(&bytes, &to, call.class == FILE_LINK_INFORMATION_EX, LINK_FLAGS);
     Ok((file, to, how))
 }
 
@@ -1748,6 +1743,23 @@ mod tests {
         let mut bytes = rename_bytes(0, 0, "a", 4);
         bytes[1] = 1;
         assert!(!rename_from(&bytes).unwrap().replace);
+    }
+
+    /// 第 65 类看 4 个字节的 Flags，第 10 类只看头一个字节（Rename/old_2、old_100）；改名比建硬链接多认一位（bit_4、bit_200）
+    #[test]
+    fn rename_flags_are_read_only_from_the_ex_class() {
+        let how = |flags: u32, ex| {
+            let mut bytes = rename_bytes(0, 0, "x", 0);
+            bytes[..4].copy_from_slice(&flags.to_le_bytes());
+            LinkHow::given(&bytes, &rename_from(&bytes).unwrap(), ex, RENAME_FLAGS)
+        };
+        let replace = LinkHow { replace: true, ..LinkHow::default() };
+        assert_eq!((how(2, false), how(0x100, false), how(0x243, false)), (replace, LinkHow::default(), replace));
+        assert_eq!(how(3, true), LinkHow { posix: true, ..replace });
+        assert_eq!(how(0x43, true), LinkHow { posix: true, ignore_read_only: true, ..replace });
+        assert_eq!(how(0x1bc, true), LinkHow::default());
+        assert!(how(0x200, true).unknown && how(0x8000_0003, true).unknown);
+        assert!(LinkHow::from_flags(4, LINK_FLAGS).unknown);
     }
 
     #[test]

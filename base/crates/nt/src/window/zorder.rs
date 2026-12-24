@@ -136,23 +136,29 @@ impl Windows {
         Some(out)
     }
 
-    /// 前台不在它那条线程上的窗口摆到最上面，真 Windows 不让它盖住前台那条线程（`front`，输入和前台连着的几条）的窗口：从上往下，
-    /// 跳过那几条线程的、看不见的，落在头一个别的窗口上面；头一个就是它自己的不动（真 Windows 2025 的 `Window/out_back_*`，新建的也是）。
-    /// 答紧挨着的上面那个；上面没有的答 0，就是最上面。跟着它的弹窗当成它自己
+    /// 前台不在它那条线程上的窗口摆到最上面，只到它那条线程别的窗口上面：从上往下头一个看得见的就是它自己的不动；一个也没有的，
+    /// 到前台那条线程（`front`，输入和前台连着的几条）最下面一个的下面，一个也没有就是最上面。别的线程的窗口不管看得见看不见都不挡
+    /// （真 Windows 2025 的 `Window/seam_layer_*`、`out_back_*`，新建的也是）。答紧挨着的上面那个；上面没有的答 0，就是最上面。
+    /// 跟着它的弹窗当成它自己
     pub fn behind(&self, hwnd: u32, front: &[u64]) -> u32 {
         let topmost = self.is_topmost(hwnd);
+        let Some(me) = self.with(u64::from(hwnd), |w| w.thread) else { return HWND_TOP };
         let mine = self.popups(hwnd, 0);
-        let mut last = HWND_TOP;
-        for (other, _) in self.order(hwnd).into_iter().filter(|&(_, t)| t == topmost) {
-            let stop = self.with(u64::from(other), |w| w.style & WS_VISIBLE != 0 && !front.contains(&w.thread));
-            if stop == Some(true) {
-                break;
+        let (mut last, mut lowest) = (HWND_TOP, HWND_TOP);
+        for (other, _) in self.order(hwnd).into_iter().filter(|&(w, t)| t == topmost && !mine.contains(&w)) {
+            let (thread, visible) =
+                self.with(u64::from(other), |w| (w.thread, w.style & WS_VISIBLE != 0)).unwrap_or_default();
+            if visible && thread == me {
+                return last;
             }
-            if other != hwnd && !mine.contains(&other) {
+            if other != hwnd {
                 last = other;
+                if visible && front.contains(&thread) {
+                    lowest = other;
+                }
             }
         }
-        last
+        lowest
     }
 
     /// 主人是 `owner` 的弹窗从上往下，每个上面先是它自己的弹窗
@@ -300,32 +306,63 @@ mod tests {
         assert_eq!((m.as_str(), o.as_str()), (moves, order), "{question}");
     }
 
-    /// 前台不在它那条线程上的窗口摆到最上面，落在哪（`Window/out_back_*`）：a、b 是 1 号线程的，c、d 是 2 号的，次序 d c b a
+    /// 前台不在它那条线程上的窗口摆到最上面，落在哪（真 Windows 2025 的 `Window/seam_layer_*`）：1、3 是前台那条线程的，2、b 是动手的，
+    /// k 是第三条线程的，次序从上往下；h 是看不见的 b
     #[test]
-    fn a_background_window_goes_under_the_front_threads_windows() {
-        let windows = Windows::new();
-        let add = |thread| windows.add(Window { thread, style: WS_VISIBLE, ..plain() }).unwrap();
-        let [a, b, c, d] = [add(1), add(1), add(2), add(2)];
-        let order = || windows.order(a).into_iter().map(|(w, _)| w).collect::<Vec<_>>();
-        // 上面没有前台线程的窗口：它自己就在最上面，或者摆到最上面
-        assert_eq!((windows.behind(d, &[1]), windows.behind(c, &[1])), (HWND_TOP, HWND_TOP));
-        // 前台那条线程的 b、a 在最上面：摆到 a 下面
-        for w in [a, b] {
-            windows.bring_to_top(u64::from(w));
+    fn a_background_window_only_passes_its_own_threads_windows() {
+        for (order, new, answer) in [
+            ("132", false, "132"),
+            ("k12", false, "k12"),
+            ("1k2", false, "1k2"),
+            ("13b2", false, "132b"),
+            ("b132", false, "2b13"),
+            ("1kb2", false, "1k2b"),
+            ("kb12", false, "k2b1"),
+            ("1h2", false, "1h2"),
+            // 刚建的、刚要显示的还看不见
+            ("2", true, "2"),
+            ("213k", true, "132k"),
+            ("21k3", true, "1k32"),
+            ("2k1", true, "k12"),
+            ("213b", true, "132b"),
+            ("21kb", true, "1k2b"),
+            ("2b13", true, "2b13"),
+        ] {
+            let windows = Windows::new();
+            let mut names = Vec::new();
+            for name in order.chars().rev() {
+                let thread = match name {
+                    '1' | '3' => 1,
+                    'k' => 3,
+                    _ => 2,
+                };
+                let style = if name == 'h' || (new && name == '2') { 0 } else { WS_VISIBLE };
+                names.push((windows.add(Window { thread, style, ..plain() }).unwrap(), name));
+            }
+            let two = names.iter().find(|(_, name)| *name == '2').unwrap().0;
+            let after = windows.behind(two, &[1]);
+            if after == HWND_TOP {
+                windows.bring_to_top(u64::from(two));
+            } else {
+                windows.put(Move { hwnd: two, after, topmost: None, stay: false });
+            }
+            let now: String =
+                windows.order(two).iter().map(|(w, _)| names.iter().find(|(hwnd, _)| hwnd == w).unwrap().1).collect();
+            assert_eq!(now, answer, "{order}");
         }
-        assert_eq!(order(), [b, a, d, c]);
-        assert_eq!(windows.behind(c, &[1]), a);
-        // 已经紧挨着的不动
-        assert_eq!(windows.behind(d, &[1]), a);
-        // 前台线程看不见的跳过，它照样在那个的下面
-        windows.with(u64::from(a), |w| w.style = 0);
-        assert_eq!(windows.behind(c, &[1]), a);
-        // 头一个就是别的线程的，摆到最上面；输入和前台连着的也算前台那边的
-        assert_eq!((windows.behind(a, &[2]), windows.behind(c, &[3])), (HWND_TOP, HWND_TOP));
-        // 置顶的只看置顶那一层
-        windows.with(u64::from(b), |w| w.ex_style = WS_EX_TOPMOST);
-        windows.with(u64::from(c), |w| w.ex_style = WS_EX_TOPMOST);
-        assert_eq!(windows.behind(c, &[1]), b);
+    }
+
+    /// 置顶的只看置顶那一层；输入和前台连着的也算前台那边的
+    #[test]
+    fn a_background_window_stays_in_its_layer() {
+        let windows = Windows::new();
+        let add = |thread, ex_style| windows.add(Window { thread, ex_style, ..plain() }).unwrap();
+        let [low, new, front, new_top] = [add(2, 0), add(2, 0), add(1, WS_EX_TOPMOST), add(2, WS_EX_TOPMOST)];
+        for w in [low, front] {
+            windows.with(u64::from(w), |w| w.style = WS_VISIBLE);
+        }
+        assert_eq!((windows.behind(new, &[1]), windows.behind(new_top, &[1])), (HWND_TOP, front));
+        assert_eq!((windows.behind(new_top, &[3]), windows.behind(new_top, &[3, 1])), (HWND_TOP, front));
     }
 
     /// 弹窗跟着它：不当成挡路的，也不当成上面那个

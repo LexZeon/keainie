@@ -3,6 +3,7 @@
 //! `in`，多一行做一行，结果一行行写进 `out`。给自动试软件用：好几个程序能同时试，不抢屏幕、不抢键盘鼠标。命令：
 //! - `windows`：顶层窗口按 Z 序从上往下，一行一个：`window <句柄> <左> <上> <宽> <高> <看得见吗> <类名> <标题>`；`tree`：连子窗口一起，缩进
 //! - `shot <文件>`：看得见的顶层窗口照位置、照 Z 序叠成一张屏幕，存成 24 位 BMP；文件名里的 `%p` 换成进程号
+//! - `say <随便什么字>`：直接送字，和程序用 SendInput 的 KEYEVENTF_UNICODE 送的一样，中文、表情都行
 //! - `move <x> <y>`、`left|right|middle down|up <x> <y>`、`click|double|rclick <x> <y>`、`wheel <格>`（Windows 屏幕坐标）
 //! - `key <虚拟键，十六进制> [down|up]`（不给是按一下）；`text <可见的 ASCII 字>`；`wait <毫秒>`
 //! - `quit`：和在 Mac 上按 Cmd-Q 一样，照结束会话的规矩问程序
@@ -73,6 +74,12 @@ pub(crate) fn on() -> bool {
     *ON.get_or_init(|| crate::cocoa::headless() && std::env::var_os("KEAINIE_BASE_STAGE").is_some())
 }
 
+/// 把一行命令的答写出去。几个进程往同一个文件末尾接，所以拼成一整段、一次写完（open(2) 的 O_APPEND：挪到末尾和写是一步做的），
+/// 分几次写会和别的进程的答搅在一起
+fn give(out: &mut impl Write, line: &str, answer: &str) -> std::io::Result<()> {
+    out.write_all(format!("> {line}\n{answer}.\n").as_bytes())
+}
+
 /// 照环境变量开始盯，一行命令交给 `answer`（答 None 的不写进 `out`）；没给、开着窗口的什么也不做
 pub(crate) fn start(answer: impl Fn(&str) -> Option<String> + Send + 'static) {
     let Some(folder) = std::env::var_os("KEAINIE_BASE_STAGE").filter(|_| on()) else { return };
@@ -92,7 +99,7 @@ pub(crate) fn start(answer: impl Fn(&str) -> Option<String> + Send + 'static) {
                 let Some(answer) = answer(line) else { return };
                 let out = std::fs::OpenOptions::new().append(true).create(true).open(folder.join("out"));
                 if let Ok(mut out) = out {
-                    let _ = writeln!(out, "> {line}\n{answer}.");
+                    let _ = give(&mut out, line, &answer);
                 }
             },
         );
@@ -137,10 +144,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Some(match words.as_slice() {
             ["windows"] => self.windows.desktop_children(None).into_iter().map(|w| self.stage_window(w, 0)).collect(),
             ["tree"] => self.windows.desktop_children(None).into_iter().map(|w| self.stage_tree(w, 0)).collect(),
+            ["say", ..] => {
+                for c in line.trim_start().strip_prefix("say ").unwrap_or("").encode_utf16() {
+                    for up in [false, true] {
+                        deliver(MacInput::Unit { unit: c, up });
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                String::new()
+            }
             ["shot", path] => {
                 // 几个进程看同一个文件夹时各写各的
                 let path = path.replace("%p", &base_nt::process::this_id().to_string());
-                match std::fs::write(&path, self.stage_picture()) {
+                // 先写在旁边再换名字：看的人碰不到写了一半的图
+                let half = format!("{path}.part");
+                match std::fs::write(&half, self.stage_picture()).and_then(|()| std::fs::rename(&half, &path)) {
                     Ok(()) => format!("shot {path}\n"),
                     Err(e) => format!("没写成 {path}：{e}\n"),
                 }
@@ -255,5 +273,25 @@ mod tests {
         assert_eq!(look(Some(""), 3), 0, "清空了从头做");
         assert_eq!(did, ["a", "b", "cd"]);
         assert!(started.elapsed() >= 4 * LOOK_EVERY, "每看一次都歇，读不出来的也歇");
+    }
+
+    /// 记着分几次写的
+    #[derive(Default)]
+    struct Pieces(Vec<Vec<u8>>);
+    impl Write for Pieces {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.push(bytes.to_vec());
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn an_answer_goes_out_in_one_write() {
+        let mut out = Pieces::default();
+        give(&mut out, "windows", "window 1\nwindow 2\n").unwrap();
+        assert_eq!(out.0, [b"> windows\nwindow 1\nwindow 2\n.\n".to_vec()]);
     }
 }

@@ -69,6 +69,27 @@ pub trait Process {
     fn exit_code(&self) -> Option<u32> {
         None
     }
+    /// 它怎么跑（优先级类别、处理器掩码这些）：在跑的问它自己，结束了的、问不到的（正在结束）是最后知道的样子。
+    /// 这个进程自己的在 [`crate::tuning::PROCESS`]
+    fn look(&self) -> crate::tuning::Look {
+        crate::tuning::Look::NEW
+    }
+    /// 结束了的进程换了类别（[`crate::tuning::Look::with_class`]）：记在这个对象上
+    fn keep_look(&self, look: crate::tuning::Look) {
+        let _ = look;
+    }
+    /// 启动时的映像（Windows 的路径）。不知道的、这个进程自己的是 `None`，后者由调用方另外知道
+    fn image(&self) -> Option<String> {
+        None
+    }
+    /// 进程号是 `id` 的别的进程的映像（查系统的第 88 类）。没有这个进程的是 `None`
+    fn image_by_id(id: u32) -> Option<String>
+    where
+        Self: Sized,
+    {
+        let _ = id;
+        None
+    }
     /// 它的 PEB 在它那边的哪个地址（别的进程，ADR 0211）；这个进程自己的由调用方另外知道。
     fn peb(&self) -> u64 {
         0

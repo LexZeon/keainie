@@ -26,7 +26,9 @@ pub enum Kind {
     Look(u32),
     /// 指着第几个参数说的那么多字节，只读。那个参数是 ULONG：高 32 位是没清掉的旧东西，不看
     In(usize),
-    /// 同上，要写回
+    /// 同上，说多长的是 SIZE_T，64 位都算
+    InWide(usize),
+    /// 同 `In`，要写回
     Out(usize),
     /// 同上，说多长的是 SIZE_T，64 位都算
     OutWide(usize),
@@ -34,6 +36,8 @@ pub enum Kind {
     Extended(usize),
     /// 同 `Out`，说的是有几个 UTF-16 的字
     OutUnits(usize),
+    /// 同 `Out`，说的是有几格，一格 8 个字节
+    OutHandles(usize),
     /// 指着以 0 结尾的 UTF-16 的字，只读；比 0x10000 小的是原子，照原样交
     Text,
     /// 同上，一个字一个字节的
@@ -97,6 +101,16 @@ pub fn shape(name: &str) -> Option<&'static [Kind]> {
         _ => return None,
     })
 }
+
+/// 读、写别人的内存（[`Parcel::copy`]）的参数。`Memory` 的两个调用自己一块块搬，不走 [`shape`]
+pub const READ_SHAPE: &[Kind] = &[Kind::Process, Kind::Value, Kind::OutWide(3), Kind::Value, Kind::Both(8)];
+pub const WRITE_SHAPE: &[Kind] = &[Kind::Process, Kind::Value, Kind::InWide(3), Kind::Value, Kind::Both(8)];
+/// [`Parcel::listing`]、[`Parcel::named`] 的参数
+pub const LISTING_SHAPE: &[Kind] = &{
+    use Kind::*;
+    [Value, Value, Value, Value, Value, Value, OutHandles(5), Both(4)]
+};
+pub const NAMED_SHAPE: &[Kind] = &[Kind::Text16];
 
 /// 参数指着的一块。`points` 是里头哪几个 8 字节又指着别的哪块（扩展参数指着它的要求）
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -169,10 +183,12 @@ impl Parcel {
                 Kind::Both(size) => parcel.piece(value, size.into(), true, memory)?,
                 Kind::Look(size) => parcel.piece(value, size.into(), false, memory)?,
                 Kind::In(which) => parcel.piece(value, short(which), false, memory)?,
+                Kind::InWide(which) => parcel.piece(value, wide(which), false, memory)?,
                 Kind::Out(which) => parcel.piece(value, short(which), true, memory)?,
                 Kind::OutWide(which) => parcel.piece(value, wide(which), true, memory)?,
                 Kind::Extended(which) => parcel.extended(value, short(which), memory)?,
                 Kind::OutUnits(which) => parcel.piece(value, short(which) * 2, true, memory)?,
+                Kind::OutHandles(which) => parcel.piece(value, short(which) * 8, true, memory)?,
                 Kind::Text => parcel.text(value, 2, memory)?,
                 Kind::NarrowText => parcel.text(value, 1, memory)?,
                 Kind::Points(size) => parcel.pointing(value, 16, 0, true, memory, |_| size.into())?,
@@ -325,6 +341,24 @@ impl Parcel {
         self.arguments.iter().map(value).collect()
     }
 
+    /// 交过来的（摊开了的，[`Parcel::unfold`] 答的 `values`、每块放在 `at`）是不是 `kinds` 这样的调用打出来的：每一块正好是参数说的那么长、
+    /// 该写回的才写回，该指着一块的没有拿别的地址顶替。对不上的不能跑：处理函数照参数说的长度读写，会写到这一块外面去。
+    ///
+    /// 看的办法是拿交过来的这几块当内存，照 `kinds` 再打一遍包，要和它一样：该多长只有 [`Parcel::pack`] 一处说了算
+    pub fn fits(&self, kinds: &[Kind], values: &[u64], at: &[u64]) -> bool {
+        // 一个参数至多指着一块、那一块里再指着一块，扩展参数的多几块；多得没边的不用细看
+        if self.arguments.len() != kinds.len() || self.pieces.len() > kinds.len() * 2 + MOST_EXTENDED as usize {
+            return false;
+        }
+        let Ok(again) = Parcel::pack(kinds, values, &Arrived { pieces: &self.pieces, at }) else { return false };
+        let same = |(one, two): (&Piece, &Piece)| {
+            (one.bytes.len(), one.writes, &one.points) == (two.bytes.len(), two.writes, &two.points)
+        };
+        again.arguments == self.arguments
+            && again.pieces.len() == self.pieces.len()
+            && again.pieces.iter().zip(&self.pieces).all(same)
+    }
+
     /// 那边跑完了：`answers` 是要写回的每一块现在的内容（按 `pieces` 的次序，不写回的不在里头），`there` 是那块在那边的哪里。
     /// 写到程序给的地方。名字这类答案开头是一个 UNICODE_STRING，它的 Buffer 指着这一块里面（`mapped_name`、`image_name`
     /// 的 inside）：在那边是那边的地址，换成这边的
@@ -408,6 +442,43 @@ impl Parcel {
     }
 }
 
+/// 交过来的几块，当成内存看：每块在 `at` 的那个地址，别处都读不了（[`Parcel::fits`]）
+struct Arrived<'a> {
+    pieces: &'a [Piece],
+    at: &'a [u64],
+}
+
+impl Arrived<'_> {
+    fn find(&self, at: u64, length: usize) -> Option<(&Piece, std::ops::Range<usize>)> {
+        self.pieces.iter().zip(self.at).find_map(|(piece, &start)| {
+            let from = usize::try_from(at.checked_sub(start)?).ok()?;
+            let range = from..from.checked_add(length)?;
+            (range.end <= piece.bytes.len()).then_some((piece, range))
+        })
+    }
+}
+
+impl Memory for Arrived<'_> {
+    fn read_i64(&self, at: u64) -> Option<i64> {
+        let mut bytes = [0; 8];
+        self.read(at, &mut bytes).then(|| i64::from_le_bytes(bytes))
+    }
+    fn read(&self, at: u64, out: &mut [u8]) -> bool {
+        let found = self.find(at, out.len());
+        found.map(|(piece, range)| out.copy_from_slice(&piece.bytes[range])).is_some()
+    }
+    fn can_read(&self, at: u64, len: usize) -> bool {
+        self.find(at, len).is_some()
+    }
+    fn can_write(&self, at: u64, len: usize) -> bool {
+        // 该不该写回 [`Parcel::fits`] 自己比
+        self.can_read(at, len)
+    }
+    fn write(&self, _: u64, _: &[u8]) -> bool {
+        false
+    }
+}
+
 fn u16_at(bytes: &[u8], at: usize) -> u16 {
     bytes.get(at..).and_then(|rest| rest.first_chunk()).map_or(0, |units| u16::from_le_bytes(*units))
 }
@@ -478,10 +549,13 @@ mod tests {
 
     const BASE: u64 = 0x10_0000;
 
+    fn places_of(parcel: &Parcel) -> Vec<u64> {
+        (0..parcel.pieces.len() as u64).map(|which| 0x7000_0000 + which * 0x1000).collect()
+    }
     /// 那边：把一包摊开，每块放在自己的地方（地址从 0x7000_0000 起，隔 0x1000），答参数和各块的地址
     fn there(parcel: &Parcel) -> (Parcel, Vec<u64>, Vec<u64>) {
         let mut parcel = Parcel::decode(&parcel.encode()).unwrap();
-        let places: Vec<u64> = (0..parcel.pieces.len() as u64).map(|which| 0x7000_0000 + which * 0x1000).collect();
+        let places = places_of(&parcel);
         let values = parcel.unfold(&places, u64::MAX, 0x44).unwrap();
         (parcel, places, values)
     }
@@ -644,6 +718,91 @@ mod tests {
         );
         let (_, places, values) = there(&Parcel::point(0x1_0020, 0));
         assert_eq!(values, [0x1_0020, places[0], 0]);
+    }
+
+    /// 交过来的和参数说的对不上的都不收：每种打包的办法来一个好的，再一处处弄坏
+    #[test]
+    fn a_parcel_that_does_not_match_its_call_does_not_fit() {
+        let memory = Fake::new(BASE, 0x600);
+        let word = |at: u64, value: u64| memory.put(BASE + at, &value.to_le_bytes());
+        // 扩展参数：一项指着要求
+        word(0x40, 1);
+        word(0x48, BASE + 0x60);
+        // UNICODE_STRING：6 个字节，地方有 8 个
+        word(0x80, 0x0008_0006);
+        word(0x88, BASE + 0xa0);
+        memory.text(BASE + 0xa0, "abc");
+        memory.put(BASE + 0xb0, b"narrow\0");
+        // 头 8 个字节指着一块；COPYDATASTRUCT
+        word(0xc0, BASE + 0xe0);
+        for (at, value) in [(0x100, 7), (0x108, 6), (0x110, BASE + 0x120)] {
+            word(at, value);
+        }
+        let units: Vec<u16> = "Registered".encode_utf16().collect();
+        let pack = |kinds: &[Kind], values: &[u64]| (kinds.to_vec(), Parcel::pack(kinds, values, &memory).unwrap());
+        use Kind::*;
+        let (reads, writes) = (READ_SHAPE.to_vec(), WRITE_SHAPE.to_vec());
+        let all = [
+            pack(&[Process, Both(8), Section, Look(16), Value], &[1, BASE, 2, BASE + 0x20, 0x7fff_0000]),
+            pack(&[In(1), Value, Out(3), Value], &[BASE, 5, BASE + 0x20, 0xffff_ffff_0000_0007]),
+            pack(&[OutWide(1), Value, OutUnits(3), Value], &[BASE, 5, BASE + 0x20, 7]),
+            pack(&[Extended(1), Value], &[BASE + 0x40, 1]),
+            pack(&[Text, NarrowText, Text, Both(8)], &[BASE + 0xa0, BASE + 0xb0, 0xc123, 0]),
+            pack(&[Text16, Name, Points(16)], &[BASE + 0x80, BASE + 0x80, BASE + 0xc0]),
+            pack(&[CopyData], &[BASE + 0x100]),
+            (reads, Parcel::copy(0x5000, 0x10, None)),
+            (writes, Parcel::copy(0x5000, 3, Some(vec![1, 2, 3]))),
+            (LISTING_SHAPE.to_vec(), Parcel::listing([1, 2, 3, 4, 5], 6)),
+            (NAMED_SHAPE.to_vec(), Parcel::named(&units)),
+            (vec![Value, Both(8), Value], Parcel::point(0x1_0020, 0)),
+        ];
+        let fits = |kinds: &[Kind], parcel: &Parcel| {
+            let (mut parcel, places) = (parcel.clone(), places_of(parcel));
+            // 摊不开的也不跑
+            parcel.unfold(&places, u64::MAX, 0x44).is_some_and(|values| parcel.fits(kinds, &values, &places))
+        };
+        for (kinds, good) in &all {
+            assert!(fits(kinds, good), "{kinds:?}");
+            let refused = |what: &str, spoil: &dyn Fn(&mut Parcel)| {
+                let mut bad = good.clone();
+                spoil(&mut bad);
+                assert!(!fits(kinds, &bad), "{kinds:?} {what}");
+            };
+            refused("少一个参数", &|bad| bad.arguments.truncate(good.arguments.len() - 1));
+            refused("多一个参数", &|bad| bad.arguments.push(Argument::Value(0)));
+            refused("多一块", &|bad| bad.pieces.push(Piece::default()));
+            for which in 0..good.pieces.len() {
+                refused("短一个字节", &|bad| _ = bad.pieces[which].bytes.pop());
+                refused("长一个字节", &|bad| bad.pieces[which].bytes.push(0));
+                refused("写不写回反了", &|bad| bad.pieces[which].writes ^= true);
+                if !good.pieces[which].points.is_empty() {
+                    refused("里头的指针没换", &|bad| bad.pieces[which].points.clear());
+                }
+            }
+            for (which, argument) in good.arguments.iter().enumerate() {
+                match argument {
+                    Argument::Piece(_) => {
+                        refused("拿地址顶替", &|bad| bad.arguments[which] = Argument::Value(0x7fff_0000));
+                    }
+                    Argument::Process | Argument::Section => {
+                        refused("自己说句柄是几", &|bad| bad.arguments[which] = Argument::Value(0x44));
+                    }
+                    Argument::Value(_) => {}
+                }
+            }
+            for (which, kind) in kinds.iter().enumerate() {
+                let long = match *kind {
+                    In(size) | InWide(size) | Out(size) | OutWide(size) | OutUnits(size) | OutHandles(size) => size,
+                    Extended(size) => size,
+                    _ => continue,
+                };
+                let Argument::Value(said) = good.arguments[long] else { panic!("{which}") };
+                refused("说的长了", &|bad| bad.arguments[long] = Argument::Value(said + 1));
+                if matches!(kind, InWide(_) | OutWide(_)) {
+                    refused("高 32 位也算", &|bad| bad.arguments[long] = Argument::Value(said | 1 << 32));
+                }
+            }
+        }
     }
 
     /// 读写一块内存的那一包；乱的、截断的、多出来的都不认

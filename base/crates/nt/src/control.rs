@@ -16,6 +16,13 @@ pub const FSCTL_PIPE_LISTEN: u32 = 0x0011_0008;
 pub const FSCTL_PIPE_DISCONNECT: u32 = 0x0011_0004;
 /// [MS-FSCC]「FSCTL_PIPE_PEEK Request」
 pub const FSCTL_PIPE_PEEK: u32 = 0x0011_400C;
+/// [MS-FSCC]「FSCTL_PIPE_WAIT Request」：等有空的实例（WaitNamedPipe），在管道的根上问
+pub const FSCTL_PIPE_WAIT: u32 = 0x0011_0018;
+/// [MS-FSCC]「FSCTL_PIPE_TRANSCEIVE Request」：写一条、等一条回答（TransactNamedPipe）
+pub const FSCTL_PIPE_TRANSCEIVE: u32 = 0x0011_C017;
+/// 问对面、问自己是哪个进程（文档「GetNamedPipeClientProcessId」「GetNamedPipeServerProcessId」；码和参数照借来的 kernelbase 给的：
+/// 名字是一串 ASCII 字，答案是 4 个字节的进程号）
+pub const FSCTL_PIPE_GET_CONNECTION_ATTRIBUTE: u32 = 0x0011_0030;
 /// 文档「FSCTL_GET_REPARSE_POINT」
 pub const FSCTL_GET_REPARSE_POINT: u32 = 0x0009_00A8;
 /// [MS-FSCC]「FSCTL_PIPE_PEEK Reply」的 NamedPipeState：连着、对面关了但还有数据
@@ -43,6 +50,9 @@ pub struct Peeked {
     pub copied: u32,
     /// 对面关了没有
     pub other_end_closed: bool,
+    /// 几条消息、头一条还剩多长（空的也算一条，Pipes/raw_peek_empty）；字节流的管道都是 0
+    pub messages: u32,
+    pub length: u32,
 }
 
 /// 答案。真 Windows 有时写 IO_STATUS_BLOCK、有时不写，跟着题走
@@ -92,8 +102,8 @@ pub fn control<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call
                 _ => Written(Status::NOT_SUPPORTED, 0),
             }
         }
-        // 控制台、NUL 没问过
-        Kind::Stream(Stream::Console(_) | Stream::Null) => Untouched(Status::NOT_IMPLEMENTED),
+        // 控制台、NUL、网卡那个设备没问过
+        Kind::Stream(Stream::Console(_) | Stream::Null | Stream::Network) => Untouched(Status::NOT_IMPLEMENTED),
     }
 }
 
@@ -157,10 +167,16 @@ fn peek(storage: &impl Storage, listening: bool, memory: &impl Memory, call: Con
     let mut header = [0; HEADER as usize];
     header[..4].copy_from_slice(&state.to_le_bytes());
     header[4..8].copy_from_slice(&peeked.available.to_le_bytes());
-    // 消息数、第一条消息的长度：字节流的管道是 0（[MS-FSCC]）
+    header[8..12].copy_from_slice(&peeked.messages.to_le_bytes());
+    header[12..].copy_from_slice(&peeked.length.to_le_bytes());
     memory.write(call.output, &header);
-    // 有数据却一个字节也放不下才算放不下（/pipe_peek_header_only）；放得下一部分照样成功（/pipe_peek_one_byte）
-    let status = if peeked.available > 0 && room == 0 { Status::BUFFER_OVERFLOW } else { Status::SUCCESS };
+    // 有数据却一个字节也放不下才算放不下（/pipe_peek_header_only）；放得下一部分照样成功（/pipe_peek_one_byte）。
+    // 一条条的，头一条没放完也算（Pipes/raw_peek_part）
+    let status = if peeked.available > 0 && room == 0 || peeked.length > peeked.copied {
+        Status::BUFFER_OVERFLOW
+    } else {
+        Status::SUCCESS
+    };
     Written(status, u64::from(HEADER + peeked.copied))
 }
 

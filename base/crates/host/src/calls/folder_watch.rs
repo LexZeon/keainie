@@ -43,12 +43,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let room = if buffer == 0 { 0 } else { length as usize };
         let Some(watch) = file.storage().watch(filter, subtree, room) else {
             self.not_done("NtNotifyChangeDirectoryFile", filter, Some("Mac 不让盯这个文件夹"));
-            return Err(Status::NOT_IMPLEMENTED);
+            return Err(Status::INSUFFICIENT_RESOURCES);
         };
         // 同步打开的要等到变了才回来（Window/watch_sync）。借来的 kernelbase 的 FindFirstChangeNotificationW 是同步打开、不给地方、
         // 不给事件，指望马上答 PENDING 再等文件的句柄：这一种不等
         let synchronous = file.mode() & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT) != 0
             && !(room == 0 && event.is_none());
+        // 借来的 kernelbase 的 ReadDirectoryChangesW 把 IO_STATUS_BLOCK 填成 PENDING、给一个事件，只有答 PENDING 时才去等事件、
+        // 把读到几个字节写给程序（lpBytesReturned）。同步打开的照真 Windows 直接答结果，它就一个字也不写（Window/watch_got_sync）。
+        // 事先填成这样的：照样等到变了才回来，都写好、事件也触发了，再答 PENDING
+        let borrowed = synchronous && event.is_some() && {
+            let mut status = [0; 4];
+            self.memory.read(io_status_block, &mut status) && u32::from_ne_bytes(status) == Status::PENDING.0
+        };
         if let Some(event) = &event {
             event.reset();
         }
@@ -71,9 +78,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             event,
             apc,
             value: a.get(3),
+            completion: file.completion().clone(),
             file: Arc::downgrade(&file),
             thread: me.map_or(0, |thread| thread.id()),
             told: synchronous.then_some(told),
+            waiting: crate::request::Waiting::new(),
         };
         if let Err(status) = watch.ask(request) {
             file.set_busy(false);
@@ -81,7 +90,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         if synchronous {
             // 说的那头没了（不会：做完、取消、关掉都说）当取消
-            return Ok(wait.recv().unwrap_or(Status::CANCELLED));
+            let status = wait.recv().unwrap_or(Status::CANCELLED);
+            if borrowed {
+                // 放不下的，真 Windows 的 ReadDirectoryChangesW 答成了、0 个字节（Window/watch_got_too_small），它见了 0x10C 会答失败
+                if status == Status::NOTIFY_ENUM_DIR {
+                    self.memory.write(io_status_block, &Status::SUCCESS.0.to_ne_bytes());
+                }
+                return Ok(Status::PENDING);
+            }
+            return Ok(status);
         }
         Ok(Status::PENDING)
     }

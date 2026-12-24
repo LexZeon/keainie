@@ -33,6 +33,7 @@ const INSERT_MENU_ITEM: u32 = 1;
 const CHECK_MENU_RADIO_ITEM: u32 = 2;
 const GET_MENU_DEFAULT_ITEM: u32 = 3;
 const GET_MENU_ITEM_ID: u32 = 4;
+const GET_MENU_ITEM_INFO_A: u32 = 5;
 const GET_MENU_ITEM_INFO_W: u32 = 6;
 const GET_MENU_STATE: u32 = 7;
 const GET_SUB_MENU: u32 = 8;
@@ -149,6 +150,84 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(u32::from(self.memory.write(at, &info)))
     }
 
+    /// `NtUserThunkedMenuInfo(菜单, MENUINFO)`（文档「SetMenuInfo」）：照 fMask 改；MIM_APPLYTOSUBMENUS 的连子菜单一起
+    pub(super) fn set_menu_info(&self, a: &Arguments) -> Status {
+        const MIM_APPLYTOSUBMENUS: u32 = 0x8000_0000;
+        let mut info = [0u8; MENU_INFO_SIZE];
+        if !self.memory.read(a.get(1), &mut info) || u32_at(&info, 0) as usize != MENU_INFO_SIZE {
+            self.set_last_error(ERROR_INVALID_PARAMETER);
+            return Status(0);
+        }
+        let mask = u32_at(&info, 4);
+        let set = |m: &mut menu::Menu| {
+            if mask & MIM_STYLE != 0 {
+                m.style = u32_at(&info, 8);
+            }
+            if mask & MIM_MAXHEIGHT != 0 {
+                m.max_height = u32_at(&info, 12);
+            }
+            if mask & MIM_BACKGROUND != 0 {
+                m.background = u64_at(&info, 16);
+            }
+            if mask & MIM_HELPID != 0 {
+                m.help = u32_at(&info, 24);
+            }
+            if mask & MIM_MENUDATA != 0 {
+                m.menu_data = u64_at(&info, 32);
+            }
+            m.items.iter().map(|i| i.sub).filter(|&sub| sub != 0).collect::<Vec<_>>()
+        };
+        let Some(mut below) = self.icons.with_menu(a.get(0), set) else { return self.not_a_menu() };
+        // 子菜单可以自己套自己：一共改这么多张就停
+        let mut left = 1000;
+        while let Some(sub) = below.pop().filter(|_| mask & MIM_APPLYTOSUBMENUS != 0 && left > 0) {
+            below.extend(self.icons.with_menu(sub, set).unwrap_or_default());
+            left -= 1;
+        }
+        Status(1)
+    }
+
+    /// 文档「SetMenuContextHelpId」
+    pub(super) fn set_menu_help_id(&self, a: &Arguments) -> Status {
+        match self.icons.with_menu(a.get(0), |m| m.help = a.get(1) as u32) {
+            Some(()) => Status(1),
+            None => self.not_a_menu(),
+        }
+    }
+
+    /// `NtUserHiliteMenuItem(窗口, 菜单, 哪一项, 旗标)`（文档「HiliteMenuItem」）：菜单栏上那一项选中的样子。没有这一项的真 Windows
+    /// 也答 TRUE（`Window/mo_menu` 的 missing）
+    pub(super) fn hilite_menu_item(&self, a: &Arguments) -> Status {
+        if self.window_or_1400(a.get(0)).is_none() {
+            return Status(0);
+        }
+        if !self.icons.is_menu(a.get(1)) {
+            return self.not_a_menu();
+        }
+        let (which, flags) = (a.get(2) as u32, a.get(3) as u32);
+        if self.icons.hilite(a.get(1), which, flags) == Some(true) {
+            if let Some(full) = self.windows.full(a.get(0)) {
+                self.draw_menu_bar(full);
+            }
+            // 真 Windows 改了的把错误码清成 0（`Window/mo_menu` 的 hilite）
+            self.set_last_error(0);
+        }
+        Status(1)
+    }
+
+    /// `NtUserMenuItemFromPoint(窗口, 菜单, x, y)`（文档「MenuItemFromPoint」）：屏幕上的点落在第几项，不在哪一项上答 -1
+    pub(super) fn menu_item_from_point(&self, a: &Arguments) -> Status {
+        let (x, y) = (a.get(2) as u32 as i32, a.get(3) as u32 as i32);
+        let count = self.icons.count(a.get(1)).unwrap_or(0);
+        let bar = self.menu_bar(a.get(0)).filter(|bar| bar.menu == a.get(1)).map(|bar| bar.items);
+        let at = |i: usize| match &bar {
+            Some(items) => items.get(i).copied(),
+            None => self.popup_item_rect(a.get(1), i),
+        };
+        let inside = |r: Rect| (r.left..r.right).contains(&x) && (r.top..r.bottom).contains(&y);
+        Status((0..count).find(|&i| at(i).is_some_and(inside)).map_or(u32::MAX, |i| i as u32))
+    }
+
     /// 找不到那一项：菜单不对是 1401，菜单对、项没有是 ERROR_MENU_ITEM_NOT_FOUND（`menu_info_missing`）
     fn missing_item(&self, handle: u64) -> Status {
         if self.icons.is_menu(handle) {
@@ -187,9 +266,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         })
     }
 
-    /// GetMenuItemInfoW 填回去（文档「GetMenuItemInfoW」「MENUITEMINFOW」）：照 fMask 填；要字的，dwTypeData 没给只答 cch（字数），
-    /// 给了抄 cch−1 个字加 0、cch 改成字数；没有字的 cch 是 0（`menu_info_separator`）
-    fn write_item_info(&self, at: u64, item: &Item) -> bool {
+    /// GetMenuItemInfoW、GetMenuItemInfoA（`ansi`，字换成代码页的字节）填回去（文档「GetMenuItemInfoW」「MENUITEMINFOW」）：照 fMask 填。
+    /// 要字的，dwTypeData 没给或者 cch 是 0：只答 cch 是整个字多长，dwTypeData 改成 0；给了：抄 cch−1 个加 0，cch 改成抄了几个
+    /// （`menua_*`）。旧的 MIIM_TYPE 只在类型是字的时候要字（[`Item::old_type`]、`menua_line_type`、`menua_wide_drawn_type`）
+    fn write_item_info(&self, at: u64, item: &Item, ansi: bool) -> bool {
         let mut b = [0u8; ITEM_INFO_SIZE];
         if !self.memory.read(at, &mut b) {
             return false;
@@ -219,19 +299,41 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if mask & menu::MIIM_BITMAP != 0 {
             put(&mut b, 72, &item.bitmap.to_le_bytes());
         }
-        if mask & (menu::MIIM_STRING | menu::MIIM_TYPE) != 0 {
+        // 旧的 MIIM_TYPE：dwTypeData 不是字的时候是图的句柄、0，字数照答（[`Item::old_type`]）
+        let instead = if mask & menu::MIIM_TYPE != 0 {
+            let (kind, instead) = item.old_type();
+            put(&mut b, 8, &kind.to_le_bytes());
+            instead
+        } else {
+            None
+        };
+        if let Some(value) = instead {
+            let text = item.text.as_deref().unwrap_or(&[]);
+            let count = if ansi { self.ansi_bytes(text, usize::MAX).len() } else { text.len() };
+            put(&mut b, 56, &value.to_le_bytes());
+            put(&mut b, 64, &(count as u32).to_le_bytes());
+        } else if mask & (menu::MIIM_STRING | menu::MIIM_TYPE) != 0 {
             let room = u32_at(&b, 64) as usize;
             let to = u64_at(&b, 56);
             let text = item.text.as_deref().unwrap_or(&[]);
-            if to != 0 && room > 0 {
-                let n = text.len().min(room - 1);
-                let mut bytes: Vec<u8> = text[..n].iter().flat_map(|c| c.to_le_bytes()).collect();
-                bytes.extend([0, 0]);
+            let most = if to != 0 && room > 0 { room - 1 } else { usize::MAX };
+            let (mut bytes, count) = if ansi {
+                let bytes = self.ansi_bytes(text, most);
+                let count = bytes.len();
+                (bytes, count)
+            } else {
+                let count = text.len().min(most);
+                (text[..count].iter().flat_map(|c| c.to_le_bytes()).collect(), count)
+            };
+            if most == usize::MAX {
+                put(&mut b, 56, &[0; 8]);
+            } else {
+                bytes.extend_from_slice(if ansi { &[0] } else { &[0, 0] });
                 if !self.memory.write(to, &bytes) {
                     return false;
                 }
             }
-            put(&mut b, 64, &(text.len() as u32).to_le_bytes());
+            put(&mut b, 64, &(count as u32).to_le_bytes());
         }
         self.memory.write(at, &b)
     }
@@ -260,8 +362,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             // 带子菜单的、没有的都答 -1（`menu_build`、`menu_build_far`）
             GET_MENU_ITEM_ID => Status(self.icons.item_id(handle, which, flags).unwrap_or(u32::MAX)),
-            GET_MENU_ITEM_INFO_W => match self.icons.item(handle, which, flags) {
-                Some(item) => Status(u32::from(self.write_item_info(info, &item))),
+            // 不是菜单的设 87，别的调用设 1401（`menua_no_menu`、`menua_wide_no_menu`）
+            GET_MENU_ITEM_INFO_A | GET_MENU_ITEM_INFO_W => match self.icons.item(handle, which, flags) {
+                Some(item) => Status(u32::from(self.write_item_info(info, &item, method == GET_MENU_ITEM_INFO_A))),
+                None if !self.icons.is_menu(handle) => {
+                    self.set_last_error(ERROR_INVALID_PARAMETER);
+                    Status(0)
+                }
                 None => self.missing_item(handle),
             },
             // 借来的 user32 把 last 放在 cch（64）、check 放在 fMask（4）里带过来
@@ -333,23 +440,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// `NtUserGetSystemMenu(窗口, 还原)`（文档「GetSystemMenu」）：窗口自己的一份窗口菜单，头一回要时建，以后每回都是它；还原的把它
-    /// 毁掉、答 0。没有 WS_SYSMENU 的窗口答 0、错误码不动，窗口不在答 0、错误码 1400（Window/sysmenu_*）
+    /// 毁掉、答 0。没有 WS_SYSMENU 的窗口不建，答 0、错误码不动；建过以后样式去掉的照样答那一份（[`menu::system_menu`]：
+    /// 自己画标题栏的程序去掉样式以后，还拿「关闭」那一项灰没灰当作能不能关）。窗口不在答 0、错误码 1400（Window/sysmenu_*）
     pub(super) fn system_menu(&self, a: &Arguments) -> Status {
-        use base_nt::window::{WS_EX_MDICHILD, WS_SYSMENU};
+        use base_nt::window::WS_EX_MDICHILD;
+        use menu::SystemMenu;
         let found = self.windows.with(a.get(0), |w| (w.style, w.ex_style, w.system_menu, w.class, w.instance));
         let Some((style, ex_style, old, class, instance)) = found else {
             self.set_last_error(1400);
             return Status(0);
         };
-        if style & WS_SYSMENU == 0 {
-            return Status(0);
-        }
-        if a.get(1) as u32 != 0 {
-            drop_system_menu(&self.windows, &self.icons, a.get(0));
-            return Status(0);
-        }
-        if self.icons.is_menu(old) {
-            return wide(old);
+        match menu::system_menu(self.icons.is_menu(old), style, a.get(1) as u32 != 0) {
+            SystemMenu::None => return Status(0),
+            SystemMenu::Old => return wide(old),
+            SystemMenu::Destroy => {
+                drop_system_menu(&self.windows, &self.icons, a.get(0));
+                return Status(0);
+            }
+            SystemMenu::Make => {}
         }
         const CS_NOCLOSE: u32 = 0x200;
         let no_close = self.classes.by_atom(class, instance).is_some_and(|c| c.fields.style & CS_NOCLOSE != 0);
@@ -381,17 +489,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let bar = base_nt::window::menu_bar_rect(style, ex_style, window);
         let chosen = crate::fonts::choose(&base_nt::params::menu_font())?;
         let items = self.icons.with_menu(menu, |m| m.items.clone())?;
-        let widths: Vec<i32> = items
+        let mut widths = items
             .iter()
             .map(|item| {
                 let (text, _, _) = menu::shown_text(item.text.as_deref().unwrap_or_default());
                 chosen.layout(&text, false).iter().map(|l| l.2).sum()
             })
-            .collect();
+            .collect::<Vec<i32>>();
         // 两边各留字的平均宽：52 个大小写字母的总宽除以 26、加 1 再除以 2（微软知识库「How To Calculate Dialog Base Units with
         // Non-System-Based Font」的算法），不是 tmAveCharWidth
         let letters: Vec<u16> = (b'A'..=b'Z').chain(b'a'..=b'z').map(u16::from).collect();
         let pad = (chosen.layout(&letters, false).iter().map(|l| l.2).sum::<i32>() / 26 + 1) / 2;
+        // 自己画的宽是答的加 14，高不看（真 Windows 的 `Window/ownmenu_bar_rects`）
+        for (width, item) in widths.iter_mut().zip(&items).filter(|(_, i)| i.kind & menu::MFT_OWNERDRAW != 0) {
+            *width = item.measured.unwrap_or_default().0 + 14 - 2 * pad;
+        }
         let rects = menu::bar_items((bar.left, bar.top, bar.bottom), &widths, pad)
             .into_iter()
             .map(|(left, top, right, bottom)| Rect { left, top, right, bottom })
@@ -404,6 +516,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// （文档「Keyboard Accelerators」：按 Alt 以前不显示，SPI_GETKEYBOARDCUES 默认关）。菜单开着时选中的那项底是 COLOR_MENUHILIGHT、
     /// 字是 COLOR_HIGHLIGHTTEXT（平的菜单，文档「GetSysColor」的 COLOR_MENUHILIGHT）
     pub(super) fn draw_menu_bar(&self, hwnd: u32) {
+        self.draw_menu_items(hwnd, None);
+    }
+
+    /// 画菜单栏；`only` 是只画这几项（选中的换了），自己画的项告诉窗口是选中变了
+    pub(super) fn draw_menu_items(&self, hwnd: u32, only: Option<&[usize]>) {
         /// 文档「GetSysColor」
         const COLOR_MENUTEXT: i32 = 7;
         const COLOR_GRAYTEXT: i32 = 17;
@@ -424,14 +541,25 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         const COLOR_MENUHILIGHT: i32 = 29;
         let back = Rect { bottom: bar.bar.bottom + 1, ..bar.bar };
         let lit = self.bar_hilite(hwnd);
-        let mut pieces = vec![(to_window(&back), base_nt::metrics::system_color(COLOR_MENUBAR))];
-        if let Some(r) = lit.and_then(|i| bar.items.get(i)) {
+        let empty = base_nt::metrics::system_color(COLOR_MENUBAR);
+        let wanted = |i: usize| only.is_none_or(|only| only.contains(&i));
+        let own = |item: &Item| item.kind & menu::MFT_OWNERDRAW != 0;
+        let mut pieces = Vec::new();
+        match only {
+            None => pieces.push((to_window(&back), empty)),
+            Some(only) => {
+                let plain = only.iter().filter(|&&i| items.get(i).is_some_and(|item| !own(item)));
+                pieces.extend(plain.filter_map(|&i| bar.items.get(i)).map(|r| (to_window(r), empty)));
+            }
+        }
+        if let Some(r) = lit.filter(|&i| wanted(i) && !items.get(i).is_some_and(own)).and_then(|i| bar.items.get(i)) {
             pieces.push((to_window(r), base_nt::metrics::system_color(COLOR_MENUHILIGHT)));
         }
         let texts: Vec<_> = items
             .iter()
             .zip(&bar.items)
             .enumerate()
+            .filter(|(i, (item, _))| wanted(*i) && !own(item))
             .map(|(i, (item, r))| {
                 let (text, _, _) = menu::shown_text(item.text.as_deref().unwrap_or_default());
                 let r = to_window(r);
@@ -448,14 +576,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             })
             .collect();
         self.draw_on_window(hwnd, &pieces, &texts, &lf);
+        let drawn: Vec<_> = items
+            .iter()
+            .zip(&bar.items)
+            .enumerate()
+            .filter(|(i, (item, _))| wanted(*i) && own(item))
+            .map(|(i, (item, r))| ownmenu::Drawn {
+                item: item.clone(),
+                rect: to_window(r),
+                selected: lit == Some(i),
+                action: if only.is_some() { ownmenu::ODA_SELECT } else { ownmenu::ODA_DRAWENTIRE },
+            })
+            .collect();
+        self.draw_own_items(hwnd, bar.menu, hwnd, true, &drawn);
     }
 
     /// `NtUserDrawMenuBar(窗口)`（文档「DrawMenuBar」）：菜单改了以后重画菜单栏。窗口没挂菜单答 0
     pub(super) fn draw_menu_bar_call(&self, a: &Arguments) -> Status {
         let Some(full) = self.windows.full(a.get(0)) else { return Status(0) };
-        if self.window_menu(u64::from(full)).is_none() {
-            return Status(0);
-        }
+        let Some(menu) = self.window_menu(u64::from(full)) else { return Status(0) };
+        self.measure_menu(full, menu);
         self.draw_menu_bar(full);
         Status(1)
     }

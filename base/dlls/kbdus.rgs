@@ -1,0 +1,28 @@
+HKLM
+{
+    NoRemove SYSTEM
+    {
+        NoRemove CurrentControlSet
+        {
+            NoRemove Control
+            {
+                NoRemove 'Keyboard Layouts'
+                {
+                    00000409 { val 'Layout File' = s 'KBDUS.DLL' val 'Layout Text' = s 'US' }
+                    00000804 { val 'Layout File' = s 'KBDUS.DLL' val 'Layout Text' = s 'Chinese (Simplified) - US Keyboard' }
+                    00000404 { val 'Layout File' = s 'KBDUS.DLL' val 'Layout Text' = s 'Chinese (Traditional) - US Keyboard' }
+                    00000c04 { val 'Layout File' = s 'KBDUS.DLL' val 'Layout Text' = s 'Chinese (Traditional, Hong Kong S.A.R.) - US Keyboard' }
+                }
+            }
+        }
+    }
+}
+HKCU
+{
+    NoRemove 'Keyboard Layout'
+    {
+        NoRemove Preload { val 1 = s '00000409' }
+        NoRemove Substitutes
+        NoRemove Toggle
+    }
+}

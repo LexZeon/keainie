@@ -1,0 +1,323 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 要重画、不用重画传到哪几层子窗口（文档「RedrawWindow」「InvalidateRect」「ValidateRect」「UpdateWindow」）。
+//! 答案照真 Windows 2025 的 `Window/redraw_*`：
+//! - 哪几个窗口：RDW_ALLCHILDREN 连子孙全部，RDW_NOCHILDREN 只有自己，都不给的一路往下、到带 WS_CLIPCHILDREN 的为止；
+//!   InvalidateRect、InvalidateRgn、ValidateRect、ValidateRgn 是都不给；
+//! - 跟着标上的子窗口一律要擦背景、要画边框，不管自己那个窗口给没给 RDW_ERASE、RDW_FRAME；
+//! - RDW_UPDATENOW 都不给时也发给所有子孙，先父后子、Z 序从上往下；
+//! - RDW_ERASENOW 都不给时只穿过带 WS_CLIPCHILDREN 的（不带的，子窗口留到它自己的 WM_PAINT 里擦）；
+//! - 同时给了要画、不用画的，算要画；RDW_NOERASE、RDW_NOFRAME、RDW_NOINTERNALPAINT 只跟着 RDW_VALIDATE 管用。
+
+use base_nt::region::{Region, RGN_AND, RGN_DIFF};
+use base_nt::window::{Window, WM_NCPAINT, WM_PAINT, WS_CLIPCHILDREN, WS_VISIBLE};
+
+use super::*;
+
+/// 文档「RedrawWindow」的标志
+const RDW_INVALIDATE: u32 = 0x1;
+const RDW_INTERNALPAINT: u32 = 0x2;
+const RDW_ERASE: u32 = 0x4;
+const RDW_VALIDATE: u32 = 0x8;
+const RDW_NOINTERNALPAINT: u32 = 0x10;
+const RDW_NOERASE: u32 = 0x20;
+const RDW_NOCHILDREN: u32 = 0x40;
+const RDW_ALLCHILDREN: u32 = 0x80;
+const RDW_UPDATENOW: u32 = 0x100;
+const RDW_ERASENOW: u32 = 0x200;
+const RDW_FRAME: u32 = 0x400;
+const RDW_NOFRAME: u32 = 0x800;
+
+/// 对每个窗口做什么
+#[derive(Clone, Copy)]
+enum Mark {
+    /// 要画：擦不擦、边框画不画（子窗口的都是要）
+    Paint { erase: bool, frame: bool },
+    /// 不用画了：还擦不擦、边框还画不画
+    Done { erase: bool, frame: bool },
+    /// 要不要一条空的 WM_PAINT
+    Internal(bool),
+}
+
+/// 传到哪几层
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    Own,
+    /// 到带 WS_CLIPCHILDREN 的为止
+    Open,
+    All,
+}
+
+impl Reach {
+    fn of(flags: u32) -> Reach {
+        match flags {
+            f if f & RDW_ALLCHILDREN != 0 => Reach::All,
+            f if f & RDW_NOCHILDREN != 0 => Reach::Own,
+            _ => Reach::Open,
+        }
+    }
+}
+
+impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    /// 窗口 `hwnd` 和跟着的子窗口在 `region`（屏幕坐标）里的都照 `how` 标上
+    fn mark(&self, hwnd: u32, region: &Region, how: Mark, reach: Reach) {
+        self.mark_within(hwnd, region, None, how, reach);
+    }
+
+    /// 同 [`Calls::mark`]，窗口只有 `seen`（屏幕坐标）里的露在外面，别的被外面几层的客户区裁掉了；None 是没有外面几层
+    fn mark_within(&self, hwnd: u32, region: &Region, seen: Option<Rect>, how: Mark, reach: Reach) {
+        let look = |w: &mut Window| (w.style, w.window, w.client);
+        let Some((style, window, client)) = self.windows.with(u64::from(hwnd), look) else { return };
+        let Some(inside) = region.combine(&Region::rect(client), RGN_AND) else { return };
+        let own = inside.offset(-client.left, -client.top);
+        let (size, inset) = ((window.width(), window.height()), (client.left - window.left, client.top - window.top));
+        self.windows.with(u64::from(hwnd), |w| match how {
+            Mark::Paint { erase, frame } => {
+                w.update.invalidate_region(&own, erase);
+                if frame && region.touches(window) {
+                    // 露在外面的都盖住了就是整个边框，WM_NCPAINT 的 wParam 给 1（`Window/sk_part_in`：一半伸在父窗口外面）
+                    let shown = Region::rect(seen.map_or(window, |seen| intersect(&seen, &window)));
+                    let covered = shown.combine(region, RGN_DIFF).is_some_and(|left| left.is_empty());
+                    let part = if covered { Region::rect(window) } else { region.clone() };
+                    w.update.add_border(&part.offset(-window.left, -window.top), size);
+                }
+            }
+            Mark::Done { erase, frame } => {
+                w.update.drop_region(&own, size, inset);
+                w.update.erase &= erase;
+                if !frame {
+                    w.update.forgive_frame();
+                }
+            }
+            Mark::Internal(on) => w.update.internal = on,
+        });
+        self.sync_paint(hwnd);
+        if reach == Reach::Own || (reach == Reach::Open && style & WS_CLIPCHILDREN != 0) {
+            return;
+        }
+        let seen = seen.map_or(client, |seen| intersect(&seen, &client));
+        self.mark_children(hwnd, &inside, seen, how, reach);
+    }
+
+    /// 滚 `hwnd` 的画面露出来的 `exposed`（屏幕坐标，在它的客户区里）压到的子窗口也要画：客户区里压到的那块要画、要擦，边框也画，
+    /// 只压到边框的也算；里头一层层都算，不看它们自己的 WS_CLIPCHILDREN（真 Windows 2025 的 `Window/sk_*`、`sk_inner_clips_stay`）
+    pub(super) fn uncover_children(&self, hwnd: u32, exposed: &Region) {
+        if let Some(client) = self.windows.with(u64::from(hwnd), |w| w.client) {
+            self.mark_children(hwnd, exposed, client, Mark::Paint { erase: true, frame: true }, Reach::All);
+        }
+    }
+
+    /// [`Calls::mark_within`] 里子窗口那一半：`inside`（屏幕坐标，在 `seen` 里）压到的、看得见的
+    fn mark_children(&self, hwnd: u32, inside: &Region, seen: Rect, how: Mark, reach: Reach) {
+        let how = match how {
+            Mark::Paint { .. } => Mark::Paint { erase: true, frame: true },
+            other => other,
+        };
+        for child in self.windows.children(hwnd) {
+            let shown = |w: &mut Window| (w.style & WS_VISIBLE != 0).then_some(w.window);
+            let Some(at) = self.windows.with(u64::from(child), shown).flatten() else { continue };
+            // 去掉的不挨着也算去掉过：边框以后给的是区域，不是 1（`Window/redraw_free_validate_part` 的 D）
+            if !matches!(how, Mark::Paint { .. }) || inside.touches(at) {
+                self.mark_within(child, inside, Some(seen), how, reach);
+            }
+        }
+    }
+
+    /// 顶层窗口（窗口给的是 0：整个桌面，`Window/redraw_*_null*`）
+    fn every_top_level(&self) -> Vec<u32> {
+        let threads: std::collections::BTreeSet<u64> =
+            self.queues.lock().unwrap_or_else(PoisonError::into_inner).keys().copied().collect();
+        threads.into_iter().flat_map(|t| self.windows.top_levels(t)).collect()
+    }
+
+    /// 程序给的矩形、区域（客户区坐标，区域先算）换成屏幕坐标；都没给的是整个窗口，边框也在里面（真 Windows 2025 的
+    /// `Window/out_redraw_nothing`：带边框的窗口给 RDW_FRAME，WM_NCPAINT 的 wParam 是 1）；读不了、认不得答 None
+    fn given_region(&self, hwnd: u32, rect: u64, region: u32) -> Option<Region> {
+        let (window, client) = self.windows.with(u64::from(hwnd), |w| (w.window, w.client))?;
+        let given = match (region, rect) {
+            (0, 0) => return Some(Region::rect(window)),
+            (0, rect) => Region::rect(self.given_rect(rect, u64::from(hwnd))?),
+            (region, _) => self.region_of(region)?,
+        };
+        Some(given.offset(client.left, client.top))
+    }
+
+    /// 窗口不在答 None、错误码 1400
+    fn window_or_error(&self, hwnd: u64) -> Option<u32> {
+        let full = self.windows.full(hwnd);
+        if full.is_none() {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+        }
+        full
+    }
+
+    /// InvalidateRect、InvalidateRgn、ValidateRect、ValidateRgn：窗口、矩形或者区域（给一个），要画还是不用画了
+    fn mark_given(&self, hwnd: u64, rect: u64, region: u32, how: Mark) -> Status {
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let Some(full) = self.window_or_error(hwnd) else { return Status(0) };
+        let Some(region) = self.given_region(full, rect, region) else { return Status(0) };
+        if matches!(how, Mark::Done { .. }) || self.visible(hwnd) {
+            self.mark(full, &region, how, Reach::Open);
+        }
+        Status(1)
+    }
+
+    /// `NtUserInvalidateRect(窗口, RECT *, 擦不擦)`（文档「InvalidateRect」）：加上要画的（没给矩形是整个客户区）。
+    /// 窗口是 0 的，文档说是所有窗口，真 Windows 2025 对程序的窗口什么也不做，答 1（`Window/redraw_*_null_invalidate`）。
+    /// 窗口不在答 0、错误码 1400
+    pub(crate) fn invalidate_rect(&self, a: &Arguments) -> Status {
+        if a.get(0) == 0 {
+            return self.redraw_desktop(RDW_INVALIDATE);
+        }
+        self.mark_given(a.get(0), a.get(1), 0, Mark::Paint { erase: a.get(2) as u32 != 0, frame: false })
+    }
+
+    /// `NtUserValidateRect(窗口, RECT *)`（文档「ValidateRect」）：去掉要画的（没给矩形是全部）。窗口是 0 的所有窗口都要重画，
+    /// 边框、背景当场发（文档，`Window/redraw_*_null_validate`）。窗口不在答 0、错误码 1400
+    pub(crate) fn validate_rect(&self, a: &Arguments) -> Status {
+        if a.get(0) == 0 {
+            return self.redraw_desktop(RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_ERASENOW);
+        }
+        self.mark_given(a.get(0), a.get(1), 0, Mark::Done { erase: true, frame: true })
+    }
+
+    /// `NtUserInvalidateRgn(窗口, 区域, 擦不擦)`（文档「InvalidateRgn」）：加上要画的（区域是客户区坐标，0 是整个客户区），答 1。
+    /// 窗口不在答 0、错误码 1400
+    pub(crate) fn invalidate_rgn(&self, a: &Arguments) -> Status {
+        self.mark_given(a.get(0), 0, a.get(1) as u32, Mark::Paint { erase: a.get(2) as u32 != 0, frame: false })
+    }
+
+    /// `NtUserValidateRgn(窗口, 区域)`（文档「ValidateRgn」）：去掉要画的（0 是全部），答 1。窗口不在答 0、错误码 1400
+    pub(crate) fn validate_rgn(&self, a: &Arguments) -> Status {
+        self.mark_given(a.get(0), 0, a.get(1) as u32, Mark::Done { erase: true, frame: true })
+    }
+
+    /// `NtUserRedrawWindow(窗口, 矩形, 区域, 标志)`（文档「RedrawWindow」），规矩见模块开头。看不见的窗口什么也不做，照样答 1；
+    /// 窗口不在答 0、错误码 1400
+    pub(crate) fn redraw_window(&self, a: &Arguments) -> Status {
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let flags = a.get(3) as u32;
+        if a.get(0) == 0 {
+            return self.redraw_desktop(flags);
+        }
+        let Some(full) = self.window_or_error(a.get(0)) else { return Status(0) };
+        let Some(region) = self.given_region(full, a.get(1), a.get(2) as u32) else { return Status(0) };
+        self.redraw(full, &region, flags);
+        Status(1)
+    }
+
+    /// 窗口给 0 的是桌面：它带 WS_CLIPCHILDREN，没给 RDW_ALLCHILDREN 的到不了程序的窗口；给了的每个顶层窗口都算跟着标上的，
+    /// RDW_UPDATENOW 也不当场画（`Window/redraw_*_null*`）
+    fn redraw_desktop(&self, flags: u32) -> Status {
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        if flags & RDW_ALLCHILDREN != 0 {
+            for top in self.every_top_level() {
+                if let Some(window) = self.windows.with(u64::from(top), |w| w.window) {
+                    self.redraw(top, &Region::rect(window), (flags | RDW_ERASE | RDW_FRAME) & !RDW_UPDATENOW);
+                }
+            }
+        }
+        Status(1)
+    }
+
+    fn redraw(&self, hwnd: u32, region: &Region, flags: u32) {
+        let reach = Reach::of(flags);
+        let how = if flags & RDW_INVALIDATE != 0 {
+            Some(Mark::Paint { erase: flags & RDW_ERASE != 0, frame: flags & RDW_FRAME != 0 })
+        } else if flags & RDW_VALIDATE != 0 {
+            Some(Mark::Done { erase: flags & RDW_NOERASE == 0, frame: flags & RDW_NOFRAME == 0 })
+        } else {
+            None
+        };
+        let visible = self.visible(u64::from(hwnd));
+        if let Some(how) = how.filter(|how| visible || matches!(how, Mark::Done { .. })) {
+            self.mark(hwnd, region, how, reach);
+        }
+        if flags & RDW_INTERNALPAINT != 0 && visible {
+            self.mark(hwnd, region, Mark::Internal(true), reach);
+        } else if flags & RDW_NOINTERNALPAINT != 0 {
+            self.mark(hwnd, region, Mark::Internal(false), reach);
+        }
+        if flags & RDW_UPDATENOW != 0 {
+            self.paint_now(hwnd, reach != Reach::Own);
+        } else if flags & RDW_ERASENOW != 0 {
+            self.erase_now_tree(hwnd, reach);
+        }
+    }
+
+    /// 该来的 WM_PAINT 当场发：先自己，再子孙（Z 序从上往下）
+    fn paint_now(&self, hwnd: u32, below: bool) {
+        if !self.visible(u64::from(hwnd)) {
+            return;
+        }
+        let wants = |w: &mut Window| {
+            let wants = w.update.pending();
+            w.update.internal = false;
+            wants
+        };
+        if self.windows.with(u64::from(hwnd), wants) == Some(true) {
+            let _ = self.send(hwnd, WM_PAINT, 0, 0);
+            self.sync_paint(hwnd);
+        }
+        if below {
+            for child in self.windows.children(hwnd) {
+                self.paint_now(child, true);
+            }
+        }
+    }
+
+    /// 欠着的边框、背景当场画（[`Calls::pay_owed`]；别的线程的窗口留到它自己的 WM_PAINT 里）
+    fn erase_now_tree(&self, hwnd: u32, reach: Reach) {
+        if !self.visible(u64::from(hwnd)) || self.pay_owed(hwnd).is_none() {
+            return;
+        }
+        let through = self.windows.with(u64::from(hwnd), |w| w.style & WS_CLIPCHILDREN != 0).unwrap_or(false);
+        if reach == Reach::All || (reach == Reach::Open && through) {
+            for child in self.windows.children(hwnd) {
+                self.erase_now_tree(child, reach);
+            }
+        }
+    }
+
+    /// 发 WM_NCPAINT：整个窗口（None）的 wParam 是 1，不然是区域（屏幕坐标，发完删掉）；空的不发
+    pub(super) fn send_border(&self, hwnd: u32, border: Option<Region>) -> Option<()> {
+        let window = self.windows.with(u64::from(hwnd), |w| w.window)?;
+        let Some(border) = border else {
+            return self.send(hwnd, WM_NCPAINT, 1, 0).map(|_| ());
+        };
+        if border.is_empty() {
+            return Some(());
+        }
+        let handle = self.make_region(border.offset(window.left, window.top));
+        let answer = self.send(hwnd, WM_NCPAINT, handle.map_or(1, u64::from), 0);
+        if let Some(handle) = handle {
+            self.drop_region_object(handle);
+        }
+        answer.map(|_| ())
+    }
+
+    /// 窗口画自己以前（不带 WS_CLIPCHILDREN 的）：地方都不用画了、只剩边框记号的子窗口，在这里发 WM_NCPAINT
+    /// （真 Windows 的 `Window/redraw_free_valid`：C 的 BeginPaint 里 G 收到一条）
+    pub(super) fn leftover_child_borders(&self, hwnd: u32) {
+        if self.windows.with(u64::from(hwnd), |w| w.style & WS_CLIPCHILDREN != 0) != Some(false) {
+            return;
+        }
+        for child in self.windows.children(hwnd) {
+            let left = self.windows.with(u64::from(child), |w| {
+                let left = w.style & WS_VISIBLE != 0 && w.update.frame && !w.update.pending();
+                if left {
+                    w.update.forgive_frame();
+                }
+                left
+            });
+            if left == Some(true) && self.owns(child) {
+                let _ = self.send(child, WM_NCPAINT, 1, 0);
+            }
+        }
+    }
+}

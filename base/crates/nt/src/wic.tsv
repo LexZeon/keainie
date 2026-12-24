@@ -1,0 +1,124 @@
+# 从真 Windows Server 2025 的回答（tools/nt-answers/wic/windows-2025.tsv）用 tools/nt-answers/wic.py 做的，不手改
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc937}	112bpp6ChannelsAlpha	112bpp 6 Channels with Alpha	112	7	2	1	ffff000000000000000000000000,0000ffff00000000000000000000,00000000ffff0000000000000000,000000000000ffff000000000000,0000000000000000ffff00000000,00000000000000000000ffff0000,000000000000000000000000ffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc92a}	112bpp7Channels	112bpp 7 Channels	112	7	2	0	ffff000000000000000000000000,0000ffff00000000000000000000,00000000ffff0000000000000000,000000000000ffff000000000000,0000000000000000ffff00000000,00000000000000000000ffff0000,000000000000000000000000ffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc938}	128bpp7ChannelsAlpha	128bpp 7 Channels with Alpha	128	8	2	1	ffff0000000000000000000000000000,0000ffff000000000000000000000000,00000000ffff00000000000000000000,000000000000ffff0000000000000000,0000000000000000ffff000000000000,00000000000000000000ffff00000000,000000000000000000000000ffff0000,0000000000000000000000000000ffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc92b}	128bpp8Channels	128bpp 8 Channels	128	8	2	0	ffff0000000000000000000000000000,0000ffff000000000000000000000000,00000000ffff00000000000000000000,000000000000ffff0000000000000000,0000000000000000ffff000000000000,00000000000000000000ffff00000000,000000000000000000000000ffff0000,0000000000000000000000000000ffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc91a}	128bppPRGBAFloat	128bpp pRGBA float	128	4	5	1	ffffffff000000000000000000000000,00000000ffffffff0000000000000000,0000000000000000ffffffff00000000,000000000000000000000000ffffffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc91e}	128bppRGBAFixedPoint	128bpp RGBA fixed	128	4	4	1	ffffffff000000000000000000000000,00000000ffffffff0000000000000000,0000000000000000ffffffff00000000,000000000000000000000000ffffffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc919}	128bppRGBAFloat	128bpp RGBA float	128	4	5	1	ffffffff000000000000000000000000,00000000ffffffff0000000000000000,0000000000000000ffffffff00000000,000000000000000000000000ffffffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc941}	128bppRGBFixedPoint	128bpp RGB fixed	128	3	4	0	ffffffff000000000000000000000000,00000000ffffffff0000000000000000,0000000000000000ffffffff00000000
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc91b}	128bppRGBFloat	128bpp RGB float	128	3	5	0	ffffffff000000000000000000000000,00000000ffffffff0000000000000000,0000000000000000ffffffff00000000
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc939}	144bpp8ChannelsAlpha	144bpp 8 Channels with Alpha	144	9	2	1	ffff00000000000000000000000000000000,0000ffff0000000000000000000000000000,00000000ffff000000000000000000000000,000000000000ffff00000000000000000000,0000000000000000ffff0000000000000000,00000000000000000000ffff000000000000,000000000000000000000000ffff00000000,0000000000000000000000000000ffff0000,00000000000000000000000000000000ffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc909}	16bppBGR555	16bpp BGR555	16	3	2	0	1f00,e003,007c
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc90a}	16bppBGR565	16bpp BGR565	16	3	2	0	1f00,e007,00f8
+pixel	{05ec7c2b-f1e6-4961-ad46-e1cc810a87d2}	16bppBGRA5551	16bpp BGRA5551	16	4	2	1	1f00,e003,007c,0080
+pixel	{ff95ba6e-11e0-4263-bb45-01721f3460a4}	16bppCbCr	16bpp CbCr	16	2	2	0	ff00,00ff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc90b}	16bppGray	16bpp Gray	16	1	2	0	ffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc913}	16bppGrayFixedPoint	16bpp Gray fixed	16	1	4	0	ffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc93e}	16bppGrayHalf	16bpp Gray half	16	1	5	0	ffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc901}	1bppIndexed	1bpp Indexed	1	1	1	0	01
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc920}	24bpp3Channels	24bpp 3 Channels	24	3	2	0	ff0000,00ff00,0000ff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc90c}	24bppBGR	24bpp BGR	24	3	2	0	ff0000,00ff00,0000ff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc90d}	24bppRGB	24bpp RGB	24	3	2	0	ff0000,00ff00,0000ff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc906}	2bppGray	2bpp Gray	2	1	2	0	03
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc902}	2bppIndexed	2bpp Indexed	2	1	1	0	03
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc92e}	32bpp3ChannelsAlpha	32bpp 3 Channels with Alpha	32	4	2	1	ff000000,00ff0000,0000ff00,000000ff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc921}	32bpp4Channels	32bpp 4 Channels	32	4	2	0	ff000000,00ff0000,0000ff00,000000ff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc90e}	32bppBGR	32bpp BGR	32	3	2	0	ff000000,00ff0000,0000ff00
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc914}	32bppBGR101010	32bpp BGR101010	32	3	2	0	ff030000,00fc0f00,0000f03f
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc90f}	32bppBGRA	32bpp BGRA	32	4	2	1	ff000000,00ff0000,0000ff00,000000ff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc91c}	32bppCMYK	32bpp CMYK	32	4	2	0	ff000000,00ff0000,0000ff00,000000ff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc93f}	32bppGrayFixedPoint	32bpp Gray fixed	32	1	4	0	ffffffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc911}	32bppGrayFloat	32bpp Gray float	32	1	5	0	ffffffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc910}	32bppPBGRA	32bpp pBGRA	32	4	2	1	ff000000,00ff0000,0000ff00,000000ff
+pixel	{3cc4a650-a527-4d37-a916-3142c7ebedba}	32bppPRGBA	32bpp pRGBA	32	4	2	1	ff000000,00ff0000,0000ff00,000000ff
+pixel	{9c215c5d-1acc-4f0e-a4bc-70fb3ae8fd28}	32bppR10G10B10A2HDR10	32bpp HDR10	32	4	2	1	ffc00000,003ff000,00000ffc,00000003
+pixel	{d98c6b95-3efe-47d6-bb25-eb1748ab0cf1}	32bppRGB	32bpp RGB	32	3	2	0	ff000000,00ff0000,0000ff00
+pixel	{f5c7ad2d-6a8d-43dd-a7a8-a29935261ae9}	32bppRGBA	32bpp RGBA	32	4	2	1	ff000000,00ff0000,0000ff00,000000ff
+pixel	{25238d72-fcf9-4522-b514-5578e5ad55e0}	32bppRGBA1010102	32bpp RGBA1010102	32	4	2	1	ff030000,00fc0f00,0000f03f,000000c0
+pixel	{00de6b9a-c101-434b-b502-d0165ee1122c}	32bppRGBA1010102XR	32bpp RGBA1010102 Extended Range	32	4	4	1	ff030000,00fc0f00,0000f03f,000000c0
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc93d}	32bppRGBE	32bpp RGBE	32	3	2	0	ff0000ff,00ff00ff,0000ffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc92f}	40bpp4ChannelsAlpha	40bpp 4 Channels with Alpha	40	5	2	1	ff00000000,00ff000000,0000ff0000,000000ff00,00000000ff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc922}	40bpp5Channels	40bpp 5 Channels	40	5	2	0	ff00000000,00ff000000,0000ff0000,000000ff00,00000000ff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc92c}	40bppCMYKAlpha	40bpp CMYK with Alpha	40	5	2	1	ff00000000,00ff000000,0000ff0000,000000ff00,00000000ff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc926}	48bpp3Channels	48bpp 3 Channels	48	3	2	0	ffff00000000,0000ffff0000,00000000ffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc930}	48bpp5ChannelsAlpha	48bpp 5 Channels with Alpha	48	6	2	1	ff0000000000,00ff00000000,0000ff000000,000000ff0000,00000000ff00,0000000000ff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc923}	48bpp6Channels	48bpp 6 Channels	48	6	2	0	ff0000000000,00ff00000000,0000ff000000,000000ff0000,00000000ff00,0000000000ff
+pixel	{e605a384-b468-46ce-bb2e-36f180e64313}	48bppBGR	48bpp BGR	48	3	2	0	ffff00000000,0000ffff0000,00000000ffff
+pixel	{49ca140e-cab6-493b-9ddf-60187c37532a}	48bppBGRFixedPoint	48bpp BGR fixed	48	3	4	0	ffff00000000,0000ffff0000,00000000ffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc915}	48bppRGB	48bpp RGB	48	3	2	0	ffff00000000,0000ffff0000,00000000ffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc912}	48bppRGBFixedPoint	48bpp RGB fixed	48	3	4	0	ffff00000000,0000ffff0000,00000000ffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc93b}	48bppRGBHalf	48bpp RGB half	48	3	5	0	ffff00000000,0000ffff0000,00000000ffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc907}	4bppGray	4bpp Gray	4	1	2	0	0f
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc903}	4bppIndexed	4bpp Indexed	4	1	1	0	0f
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc931}	56bpp6ChannelsAlpha	56bpp 6 Channels with Alpha	56	7	2	1	ff000000000000,00ff0000000000,0000ff00000000,000000ff000000,00000000ff0000,0000000000ff00,000000000000ff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc924}	56bpp7Channels	56bpp 7 Channels	56	7	2	0	ff000000000000,00ff0000000000,0000ff00000000,000000ff000000,00000000ff0000,0000000000ff00,000000000000ff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc934}	64bpp3ChannelsAlpha	64bpp 3 Channels with Alpha	64	4	2	1	ffff000000000000,0000ffff00000000,00000000ffff0000,000000000000ffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc927}	64bpp4Channels	64bpp 4 Channels	64	4	2	0	ffff000000000000,0000ffff00000000,00000000ffff0000,000000000000ffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc932}	64bpp7ChannelsAlpha	64bpp 7 Channels with Alpha	64	8	2	1	ff00000000000000,00ff000000000000,0000ff0000000000,000000ff00000000,00000000ff000000,0000000000ff0000,000000000000ff00,00000000000000ff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc925}	64bpp8Channels	64bpp 8 Channels	64	8	2	0	ff00000000000000,00ff000000000000,0000ff0000000000,000000ff00000000,00000000ff000000,0000000000ff0000,000000000000ff00,00000000000000ff
+pixel	{1562ff7c-d352-46f9-979e-42976b792246}	64bppBGRA	64bpp BGRA	64	4	2	1	ffff000000000000,0000ffff00000000,00000000ffff0000,000000000000ffff
+pixel	{356de33c-54d2-4a23-bb04-9b7bf9b1d42d}	64bppBGRAFixedPoint	64bpp BGRA fixed	64	4	4	1	ffff000000000000,0000ffff00000000,00000000ffff0000,000000000000ffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc91f}	64bppCMYK	64bpp CMYK	64	4	2	0	ffff000000000000,0000ffff00000000,00000000ffff0000,000000000000ffff
+pixel	{8c518e8e-a4ec-468b-ae70-c9a35a9c5530}	64bppPBGRA	64bpp pBGRA	64	4	2	1	ffff000000000000,0000ffff00000000,00000000ffff0000,000000000000ffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc917}	64bppPRGBA	64bpp pRGBA	64	4	2	1	ffff000000000000,0000ffff00000000,00000000ffff0000,000000000000ffff
+pixel	{58ad26c2-c623-4d9d-b320-387e49f8c442}	64bppPRGBAHalf	64bpp pRGBA half	64	4	5	1	ffff000000000000,0000ffff00000000,00000000ffff0000,000000000000ffff
+pixel	{a1182111-186d-4d42-bc6a-9c8303a8dff9}	64bppRGB	64bpp RGB	64	3	2	0	ffff000000000000,0000ffff00000000,00000000ffff0000
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc916}	64bppRGBA	64bpp RGBA	64	4	2	1	ffff000000000000,0000ffff00000000,00000000ffff0000,000000000000ffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc91d}	64bppRGBAFixedPoint	64bpp RGBA fixed	64	4	4	1	ffff000000000000,0000ffff00000000,00000000ffff0000,000000000000ffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc93a}	64bppRGBAHalf	64bpp RGBA half	64	4	5	1	ffff000000000000,0000ffff00000000,00000000ffff0000,000000000000ffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc940}	64bppRGBFixedPoint	64bpp RGB fixed	64	3	4	0	ffff000000000000,0000ffff00000000,00000000ffff0000
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc942}	64bppRGBHalf	64bpp RGB half	64	3	5	0	ffff000000000000,0000ffff00000000,00000000ffff0000
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc933}	72bpp8ChannelsAlpha	72bpp 8 Channels with Alpha	72	9	2	1	ff0000000000000000,00ff00000000000000,0000ff000000000000,000000ff0000000000,00000000ff00000000,0000000000ff000000,000000000000ff0000,00000000000000ff00,0000000000000000ff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc935}	80bpp4ChannelsAlpha	80bpp 4 Channels with Alpha	80	5	2	1	ffff0000000000000000,0000ffff000000000000,00000000ffff00000000,000000000000ffff0000,0000000000000000ffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc928}	80bpp5Channels	80bpp 5 Channels	80	5	2	0	ffff0000000000000000,0000ffff000000000000,00000000ffff00000000,000000000000ffff0000,0000000000000000ffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc92d}	80bppCMYKAlpha	80bpp CMYK with Alpha	80	5	2	1	ffff0000000000000000,0000ffff000000000000,00000000ffff00000000,000000000000ffff0000,0000000000000000ffff
+pixel	{e6cd0116-eeba-4161-aa85-27dd9fb3a895}	8bppAlpha	8bpp Alpha	8	1	2	1	ff
+pixel	{1339f224-6bfe-4c3e-9302-e4f3a6d0ca2a}	8bppCb	8bpp Cb	8	1	2	0	ff
+pixel	{b8145053-2116-49f0-8835-ed844b205c51}	8bppCr	8bpp Cr	8	1	2	0	ff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc908}	8bppGray	8bpp Gray	8	1	2	0	ff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc904}	8bppIndexed	8bpp Indexed	8	1	1	0	ff
+pixel	{91b4db54-2df9-42f0-b449-2909bb3df88e}	8bppY	8bpp Y	8	1	2	0	ff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc936}	96bpp5ChannelsAlpha	96bpp 5 Channels with Alpha	96	6	2	1	ffff00000000000000000000,0000ffff0000000000000000,00000000ffff000000000000,000000000000ffff00000000,0000000000000000ffff0000,00000000000000000000ffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc929}	96bpp6Channels	96bpp 6 Channels	96	6	2	0	ffff00000000000000000000,0000ffff0000000000000000,00000000ffff000000000000,000000000000ffff00000000,0000000000000000ffff0000,00000000000000000000ffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc918}	96bppRGBFixedPoint	96bpp RGB fixed	96	3	4	0	ffffffff0000000000000000,00000000ffffffff00000000,0000000000000000ffffffff
+pixel	{e3fed78f-e8db-4acf-84c1-e97f6136b327}	96bppRGBFloat	96bpp RGB float	96	3	5	0	ffffffff0000000000000000,00000000ffffffff00000000,0000000000000000ffffffff
+pixel	{6fddc324-4e03-4bfe-b185-3d77768dc905}	BlackWhite	Black and White	1	1	2	0	01
+decoder	{6b462062-7cbf-400d-9fdb-813dd10f2778}	BMP Decoder	{0af1d87e-fcfe-4188-bdeb-a7906471cbe3}	.bmp,.dib,.rle	image/bmp	1bppIndexed,4bppIndexed,8bppIndexed,16bppBGR555,16bppBGR565,24bppBGR,32bppBGR,32bppBGRA,64bppRGBAFixedPoint	0:424d/ffff
+decoder	{381dda3c-9ce9-4834-a23e-1f98f8fc52be}	GIF Decoder	{1f8a5601-7d4d-4cbd-9c82-1bc8d4eeb9a5}	.gif	image/gif	8bppIndexed	0:474946383761/ffffffffffff,0:474946383961/ffffffffffff
+decoder	{c61bfcdf-2e0f-4aad-a8d7-e06bafebcdfe}	ICO Decoder	{a3a860c4-338f-4c17-919a-fba4b5628f21}	.ico,.icon	image/ico,image/x-icon	32bppBGRA	0:00000100/ffffffff
+decoder	{9456a480-e88b-43ea-9e73-0b2d9b71b1ca}	JPEG Decoder	{19e4a5aa-5662-4fc5-a0c0-1758028e1057}	.jpeg,.jpe,.jpg,.jfif,.exif	image/jpeg,image/jpe,image/jpg	8bppGray,24bppBGR,32bppCMYK	0:ffd8/ffff
+decoder	{389ea17b-5078-4cde-b6ef-25c15175c751}	PNG Decoder	{1b7cfaf4-713f-473c-bbcd-6137425faeaf}	.png	image/png	1bppIndexed,2bppIndexed,4bppIndexed,8bppIndexed,BlackWhite,2bppGray,4bppGray,8bppGray,16bppGray,24bppBGR,32bppBGRA,48bppRGB,64bppRGBA	0:89504e470d0a1a0a/ffffffffffffffff
+decoder	{b54e85d9-fe23-499f-8b88-6acea713752b}	TIFF Decoder	{163bcc30-e2e9-4f0b-961d-a3e9fdb788a3}	.tiff,.tif	image/tiff,image/tif	1bppIndexed,4bppIndexed,8bppIndexed,BlackWhite,4bppGray,8bppGray,16bppGray,32bppGrayFloat,24bppBGR,32bppBGRA,32bppPBGRA,48bppRGB,32bppCMYK,40bppCMYKAlpha,64bppRGBA,64bppPRGBA,64bppCMYK,80bppCMYKAlpha,96bppRGBFloat,128bppRGBAFloat,128bppPRGBAFloat	0:49492a00/ffffffff,0:4d4d002a/ffffffff
+decoder	{a26cec36-234c-4950-ae16-e34aace71d0d}	WMPhoto Decoder	{57a37caa-367a-4540-916b-f183c5093a4b}	.wdp,.jxr	image/vnd.ms-photo	BlackWhite,8bppGray,16bppBGR555,16bppGray,24bppBGR,24bppRGB,32bppBGR,32bppBGRA,48bppRGBFixedPoint,16bppGrayFixedPoint,32bppBGR101010,48bppRGB,64bppRGBA,96bppRGBFixedPoint,128bppRGBAFloat,128bppRGBFloat,32bppCMYK,64bppRGBAFixedPoint,128bppRGBAFixedPoint,64bppCMYK,24bpp3Channels,32bpp4Channels,40bpp5Channels,48bpp6Channels,56bpp7Channels,64bpp8Channels,48bpp3Channels,64bpp4Channels,80bpp5Channels,96bpp6Channels,112bpp7Channels,128bpp8Channels,40bppCMYKAlpha,80bppCMYKAlpha,32bpp3ChannelsAlpha,40bpp4ChannelsAlpha,48bpp5ChannelsAlpha,56bpp6ChannelsAlpha,64bpp7ChannelsAlpha,72bpp8ChannelsAlpha,64bpp3ChannelsAlpha,80bpp4ChannelsAlpha,96bpp5ChannelsAlpha,112bpp6ChannelsAlpha,128bpp7ChannelsAlpha,144bpp8ChannelsAlpha,64bppRGBAHalf,48bppRGBHalf,32bppRGBE,16bppGrayHalf,32bppGrayFixedPoint,64bppRGBFixedPoint,128bppRGBFixedPoint,64bppRGBHalf	0:4949bc00/ffffffff,0:4949bc01/ffffffff
+decoder	{9053699f-a341-429d-9e90-ee437cf80c73}	DDS Decoder	{9967cb95-2e85-4ac8-8ca2-83d7ccd425c9}	.dds	image/vnd.ms-dds	32bppBGRA	0:44445320/ffffffff
+encoder	{69be8bb4-d66d-47c8-865a-ed1589433782}	BMP Encoder	{0af1d87e-fcfe-4188-bdeb-a7906471cbe3}	.bmp,.dib,.rle	image/bmp	1bppIndexed,4bppIndexed,8bppIndexed,16bppBGR555,16bppBGR565,24bppBGR,32bppBGR,32bppBGRA,32bppPBGRA,64bppRGBAFixedPoint,64bppBGRAFixedPoint	
+encoder	{114f5598-0b22-40a0-86a1-c83ea495adbd}	GIF Encoder	{1f8a5601-7d4d-4cbd-9c82-1bc8d4eeb9a5}	.gif	image/gif	8bppIndexed	
+encoder	{1a34f5c1-4a5a-46dc-b644-1f4567e7a676}	JPEG Encoder	{19e4a5aa-5662-4fc5-a0c0-1758028e1057}	.jpeg,.jpe,.jpg,.jfif,.exif	image/jpeg,image/jpe,image/jpg	8bppGray,24bppBGR,32bppCMYK	
+encoder	{27949969-876a-41d7-9447-568f6a35a4dc}	PNG Encoder	{1b7cfaf4-713f-473c-bbcd-6137425faeaf}	.png	image/png	1bppIndexed,2bppIndexed,4bppIndexed,8bppIndexed,BlackWhite,2bppGray,4bppGray,8bppGray,16bppGray,24bppBGR,32bppBGRA,48bppRGB,48bppBGR,64bppRGBA,64bppBGRA	
+encoder	{0131be10-2001-4c5f-a9b0-cc88fab64ce8}	TIFF Encoder	{163bcc30-e2e9-4f0b-961d-a3e9fdb788a3}	.tiff,.tif	image/tiff,image/tif	1bppIndexed,4bppIndexed,8bppIndexed,BlackWhite,4bppGray,8bppGray,16bppGray,24bppBGR,32bppBGRA,32bppCMYK,48bppRGB,64bppRGBA	
+encoder	{a61dde94-66ce-4ac1-881b-71680588895e}	DDS Encoder	{9967cb95-2e85-4ac8-8ca2-83d7ccd425c9}	.dds	image/vnd.ms-dds	32bppBGRA	
+converter	{1a3f11dc-b514-4b17-8c5f-2154513852f1}	Default Format Converter	1bppIndexed,2bppIndexed,4bppIndexed,8bppIndexed,BlackWhite,2bppGray,4bppGray,8bppGray,8bppAlpha,16bppBGR555,16bppBGR565,16bppBGRA5551,16bppGray,24bppBGR,24bppRGB,32bppBGR,32bppRGB,32bppBGRA,32bppPBGRA,32bppRGBA,32bppPRGBA,32bppGrayFloat,32bppBGR101010,48bppRGB,48bppBGR,64bppRGB,64bppRGBA,64bppBGRA,64bppPRGBA,64bppPBGRA,96bppRGBFloat,128bppRGBAFloat,128bppPRGBAFloat,128bppRGBFloat
+reader	{699745c2-5066-4b82-a8e3-d40478dbec8c}	Unknown Reader	{a45e592f-9078-4a7c-adb5-4edc4fd61b1f}	001	
+reader	{dde33513-774e-4bcd-ae79-02f4adfe62fc}	App1 Reader	{8fd3dfc3-f951-492b-817f-69c2e6d9a5b0}	010	{19e4a5aa-5662-4fc5-a0c0-1758028e1057}=0:ffe10000457869660000/ffff0000ffffffffffff:4
+reader	{8f914656-9d0a-4eb2-9019-0bf96d8a9ee6}	Ifd Reader	{537396c6-2d8a-4bb6-9bf8-2f0a8e2a3adf}	110	{163bcc30-e2e9-4f0b-961d-a3e9fdb788a3}=0:00/00:-1
+reader	{d9403860-297f-4a49-bf9b-77898150a442}	Exif Reader	{1c3c4f9d-b84a-467d-9493-36cfbd59ea57}	110	{537396c6-2d8a-4bb6-9bf8-2f0a8e2a3adf}=0:6987040001000000/ffffffffffffffff:-1
+reader	{3697790b-223b-484e-9925-c4869218f17a}	Gps Reader	{7134ab8a-9351-44ad-af62-448db6b502ec}	110	{537396c6-2d8a-4bb6-9bf8-2f0a8e2a3adf}=0:2588040001000000/ffffffffffffffff:-1
+reader	{4b59afcc-b8c3-408a-b670-89e5fab6fda7}	Chunk tEXt Reader	{568d8936-c0a9-4923-905d-df2b38238fbc}	001	{1b7cfaf4-713f-473c-bbcd-6137425faeaf}=0:0000000074455874/00000000ffffffff:0
+reader	{41070793-59e4-479a-a1f7-954adc2ef5fc}	Logical Screen Descriptor Reader	{e256031e-6299-4929-b98d-5ac884afba92}	000	{1f8a5601-7d4d-4cbd-9c82-1bc8d4eeb9a5}=0:474946383961/ffffffffffff:0,0:474946383761/ffffffffffff:0
+reader	{b92e345d-f52d-41f3-b562-081bc772e3b9}	Graphic Control Extension Reader	{2a25cad8-deeb-4c69-a788-0ec2266dcafd}	000	{1f8a5601-7d4d-4cbd-9c82-1bc8d4eeb9a5}=0:21f904/ffffff:3
+reader	{7447a267-0015-42c8-a8f1-fb3b94c68361}	Image Descriptor Reader	{bd2bb086-4d52-48dd-9677-db483e85ae8f}	000	{1f8a5601-7d4d-4cbd-9c82-1bc8d4eeb9a5}=0:2c/ff:1
+reader	{1767b93a-b021-44ea-920f-863c11f4f768}	Application Extension Reader	{2e043dc2-c967-4e05-875e-618bf67e85c3}	000	{1f8a5601-7d4d-4cbd-9c82-1bc8d4eeb9a5}=0:21ff0b/ffffff:0
+reader	{32557d3b-69dc-4f95-836e-f5972b2f6159}	Comment Extension Reader	{c4b6e0e0-cfb4-4ad3-ab33-9aad2355a34a}	000	{1f8a5601-7d4d-4cbd-9c82-1bc8d4eeb9a5}=0:21fe/ffff:0
+reader	{3692ca39-e082-4350-9e1f-3704cb083cd5}	Chunk gAMA Reader	{f00935a5-1d5d-4cd1-81b2-9324d7eca781}	001	{1b7cfaf4-713f-473c-bbcd-6137425faeaf}=0:0000000067414d41/00000000ffffffff:0
+reader	{0ce7a4a6-03e8-4a60-9d15-282ef32ee7da}	Chunk bKGD Reader	{e14d3571-6b47-4dea-b60a-87ce0a78dfb7}	000	{1b7cfaf4-713f-473c-bbcd-6137425faeaf}=0:00000000624b4744/00000000ffffffff:0
+reader	{f90b5f36-367b-402a-9dd1-bc0fd59d8f62}	Chunk cHRM Reader	{9db3655b-2842-44b3-8067-12e9b375556a}	001	{1b7cfaf4-713f-473c-bbcd-6137425faeaf}=0:000000006348524d/00000000ffffffff:0
+reader	{877a0bb7-a313-4491-87b5-2e6d0594f520}	Chunk hIST Reader	{c59a82da-db74-48a4-bd6a-b69c4931ef95}	000	{1b7cfaf4-713f-473c-bbcd-6137425faeaf}=0:0000000068495354/00000000ffffffff:0
+reader	{d94edf02-efe5-4f0d-85c8-f5a68b3000b1}	Chunk tIME Reader	{6b00ae2d-e24b-460a-98b6-878bd03072fd}	001	{1b7cfaf4-713f-473c-bbcd-6137425faeaf}=0:0000000074494d45/00000000ffffffff:0
+writer	{a09cca86-27ba-4f39-9053-121fa4dc08fc}	Unknown Writer	{a45e592f-9078-4a7c-adb5-4edc4fd61b1f}	001	
+writer	{ee366069-1832-420f-b381-0479ad066f19}	App1 Writer	{8fd3dfc3-f951-492b-817f-69c2e6d9a5b0}	010	{19e4a5aa-5662-4fc5-a0c0-1758028e1057}=
+writer	{b1ebfc28-c9bd-47a2-8d33-b948769777a7}	Ifd Writer	{537396c6-2d8a-4bb6-9bf8-2f0a8e2a3adf}	110	{163bcc30-e2e9-4f0b-961d-a3e9fdb788a3}=
+writer	{c9a14cda-c339-460b-9078-d4debcfabe91}	Exif Writer	{1c3c4f9d-b84a-467d-9493-36cfbd59ea57}	110	{537396c6-2d8a-4bb6-9bf8-2f0a8e2a3adf}=
+writer	{cb8c13e4-62b5-4c96-a48b-6ba6ace39c76}	Gps Writer	{7134ab8a-9351-44ad-af62-448db6b502ec}	110	{537396c6-2d8a-4bb6-9bf8-2f0a8e2a3adf}=
+writer	{68e3f2fd-31ae-4441-bb6a-fd7047525f90}	Chunk bKGD Writer	{e14d3571-6b47-4dea-b60a-87ce0a78dfb7}	000	{1b7cfaf4-713f-473c-bbcd-6137425faeaf}=
+writer	{1ab78400-b5a3-4d91-8ace-33fcd1499be6}	Chunk tIME Writer	{6b00ae2d-e24b-460a-98b6-878bd03072fd}	001	{1b7cfaf4-713f-473c-bbcd-6137425faeaf}=

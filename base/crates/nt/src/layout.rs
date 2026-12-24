@@ -24,6 +24,17 @@ pub fn known(layout: u64) -> bool {
     layout == 0 || layout == US
 }
 
+/// 切到哪个布局（ActivateKeyboardLayout）：答切以前的那个，没有这个布局答 0。文档「ActivateKeyboardLayout」：0（HKL_PREV）、1（HKL_NEXT）
+/// 是前一个、后一个，只有一个布局时都是它自己（Kbdus/activate_prev、activate_next）；只给语言的（高字是 0）也找得到
+/// （Kbdus/activate_low_word）
+pub fn activate(layout: u64) -> u64 {
+    if matches!(layout, 0 | 1) || layout == US || layout == US & 0xFFFF {
+        US
+    } else {
+        0
+    }
+}
+
 /// 虚拟键换扫描码（MAPVK_VK_TO_VSC_EX，第 4 种）：扩展的高字节是 0xE0（暂停键是 0xE1），没有的答 0
 fn vk_scan(vk: u32) -> u32 {
     let Ok(vk) = u8::try_from(vk) else { return 0 };
@@ -507,6 +518,16 @@ mod tests {
     use super::*;
 
     /// 真 Windows 的 kb_map0、kb_map4 抽几个：字母、方向键答小键盘上那个、Win 键带 E0、暂停键 E11D（第 0 种答 0）
+    /// Kbdus/activate_*：答的都是切以前的，不认识的答 0
+    #[test]
+    fn activating_answers_the_layout_before() {
+        for layout in [US, 0, 1, 0x0409] {
+            assert_eq!(activate(layout), US, "{layout:x}");
+        }
+        assert_eq!(activate(0x1234_5678), 0);
+        assert_eq!(activate(0x0804), 0, "没装的语言");
+    }
+
     #[test]
     fn virtual_keys_to_scan_codes() {
         let both = |vk| (map_virtual_key(vk, 0), map_virtual_key(vk, 4));

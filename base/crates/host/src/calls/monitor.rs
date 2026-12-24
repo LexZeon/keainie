@@ -90,13 +90,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let monitors = crate::display::monitors();
         // user32 把 NULL 换成长度 0 的 UNICODE_STRING 交过来
         let name = if name_at == 0 { Some(Vec::new()) } else { self.unicode_string(name_at).ok() };
-        let index = name.and_then(|name| {
-            if name.is_empty() {
-                return Some(0);
-            }
-            let name = String::from_utf16_lossy(&name);
-            (1..=monitors.len()).find(|n| name.eq_ignore_ascii_case(&format!("\\\\.\\DISPLAY{n}"))).map(|n| n - 1)
-        });
+        let index = name.and_then(|name| base_nt::monitor::named(&String::from_utf16_lossy(&name), monitors.len()));
         let Some(index) = index else { return Status(0) };
         let hertz = crate::display::refresh_rates().get(index).copied().unwrap_or(60);
         match base_nt::monitor::devmode(&monitors[index], index, mode, hertz) {

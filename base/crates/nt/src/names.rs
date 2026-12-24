@@ -131,6 +131,10 @@ impl<H: Host> Directory<H> {
     fn new(open_to_programs: bool, shared: Option<u8>) -> Directory<H> {
         Directory { entries: Mutex::default(), open_to_programs, shared }
     }
+    /// 是不是会话的 BaseNamedObjects（里面的对象没说 DACL 时用另一份，[`Object::secure_by_name`]）
+    fn is_the_sessions(&self) -> bool {
+        self.shared == Some(IN_SESSION)
+    }
 }
 
 struct Entry<H: Host> {
@@ -282,6 +286,9 @@ impl<H: Host> Directory<H> {
 /// 真 Windows 上程序也不在会话 0（NtOpenSymbolicLinkObject/local 指的不是 `\BaseNamedObjects`）。PEB 里写的也是它。
 pub const SESSION: u32 = 1;
 
+/// 会话的 BaseNamedObjects 在共用的表里的号（[`Directory`] 的 `shared`）
+const IN_SESSION: u8 = 2;
+
 /// 盘的设备叫 `\Device\HarddiskVolume<几号>`（题 Window/drives_dos_c；号每台机器不一样）：A: 是 1 号，往后一个盘符加一
 pub const DEVICE_NUMBER_OF_A: u32 = 1;
 
@@ -319,7 +326,7 @@ impl<H: Host> Default for Names<H> {
             ("\\Sessions\\BNOLINKS".to_string(), false, None),
             ("\\Sessions\\0".to_string(), false, None),
             (format!("\\Sessions\\{SESSION}"), false, None),
-            (session.clone(), true, Some(2)),
+            (session.clone(), true, Some(IN_SESSION)),
             // 借来的 user32 建窗口站、桌面时先打开它当根目录；里面的东西另外记（[`crate::winstation`]）
             (format!("\\Sessions\\{SESSION}\\Windows"), false, None),
             (format!("\\Sessions\\{SESSION}\\Windows\\WindowStations"), false, None),
@@ -470,7 +477,7 @@ impl<H: Host> Names<H> {
     }
 
     /// `NtOpenDirectoryObject`、`NtOpenSection`、`NtOpenSymbolicLinkObject` 这一类：按名字找，类型要对，找到了放进句柄表。
-    /// `access` 是换算好的具体权限。
+    /// `access` 照程序给的：事件这几种带描述符的，通用权限、MAXIMUM_ALLOWED 在这里换（[`Object::open_with`]）；目录、链接是换算好的。
     pub fn open(&self, handles: &Handles<Object<H>>, name: &Name, kind: Kind, access: u32) -> Result<Handle, Status> {
         // 目录、链接不管给不给 OBJ_CASE_INSENSITIVE 都不分大小写（NtOpenDirectoryObject/other_case_sensitive、
         // NtOpenSymbolicLinkObject/local_lowercase）；section 给了才不分（NtOpenSection/named_other_case、/named_other_case_sensitive）
@@ -497,11 +504,8 @@ impl<H: Host> Names<H> {
             return Err(Status::ACCESS_DENIED);
         }
         // 系统放的只给允许的权限：C0000022（NtOpenSection/known_dll_all）
-        if access & !found.allowed != 0 {
-            return Err(Status::ACCESS_DENIED);
-        }
-        found.object.open_with(access)?;
-        Ok(handles.insert_with(found.object, access, HandleFlags::from_attributes(name.flags), found.hold))
+        let given = found.object.open_with(access, found.allowed)?;
+        Ok(handles.insert_with(found.object, given, HandleFlags::from_attributes(name.flags), found.hold))
     }
 
     /// 带名字建的对象放进去，再放进句柄表。返回句柄，和成功时的状态码。
@@ -526,20 +530,22 @@ impl<H: Host> Names<H> {
             return Err(Status::ACCESS_DENIED);
         }
         let flags = HandleFlags::from_attributes(name.flags);
+        object.secure_by_name(place.directory.is_the_sessions());
         if let Some(done) = self.insert_shared(handles, &place.directory, &last, name.flags, &object, access) {
             return done;
         }
         let hold = Arc::new(NameHold::default());
         let held = Held::temporary(&object, &hold).ok_or(Status::NOT_IMPLEMENTED)?;
         match place.directory.put(&last, held, ignore_case) {
-            Ok(()) => Ok((handles.insert_with(object, access, flags, Some(hold)), Status::SUCCESS)),
+            Ok(()) => {
+                let given = object.new_with(access)?;
+                Ok((handles.insert_with(object, given, flags, Some(hold)), Status::SUCCESS))
+            }
             Err(existing) if Kind::of(&existing.object) != Kind::of(&object) => Err(Status::OBJECT_TYPE_MISMATCH),
             Err(_) if name.flags & OBJ_OPENIF == 0 => Err(Status::OBJECT_NAME_COLLISION),
-            // 原来的是系统放的，权限不够：没问过
-            Err(existing) if access & !existing.allowed != 0 => Err(Status::ACCESS_DENIED),
             Err(existing) => {
-                existing.object.open_with(access)?;
-                Ok((handles.insert_with(existing.object, access, flags, existing.hold), Status::OBJECT_NAME_EXISTS))
+                let given = existing.object.open_with(access, existing.allowed)?;
+                Ok((handles.insert_with(existing.object, given, flags, existing.hold), Status::OBJECT_NAME_EXISTS))
             }
         }
     }
@@ -602,6 +608,7 @@ impl<H: Host> Names<H> {
             Object::Section(section) => section.fresh()?,
             _ => return None,
         };
+        let fresh = crate::shared::Fresh { security: object.handed_security(), ..fresh };
         let ignore_case = flags & OBJ_CASE_INSENSITIVE != 0;
         let handle_flags = HandleFlags::from_attributes(flags);
         let existing = match directory.find(last, ignore_case) {
@@ -618,11 +625,9 @@ impl<H: Host> Names<H> {
                             let _ = new.take();
                         }
                     }
-                    found.object.secure_like(object);
-                    return Some(Ok((
-                        handles.insert_with(found.object, access, handle_flags, found.hold),
-                        Status::SUCCESS,
-                    )));
+                    return Some(found.object.new_with(access).map(|given| {
+                        (handles.insert_with(found.object, given, handle_flags, found.hold), Status::SUCCESS)
+                    }));
                 }
             }
         };
@@ -630,12 +635,10 @@ impl<H: Host> Names<H> {
             Err(Status::OBJECT_TYPE_MISMATCH)
         } else if flags & OBJ_OPENIF == 0 {
             Err(Status::OBJECT_NAME_COLLISION)
-        } else if access & !existing.allowed != 0 {
-            Err(Status::ACCESS_DENIED)
         } else {
-            let opened = existing.object.open_with(access);
-            opened.map(|()| {
-                let handle = handles.insert_with(existing.object, access, handle_flags, existing.hold);
+            let opened = existing.object.open_with(access, existing.allowed);
+            opened.map(|given| {
+                let handle = handles.insert_with(existing.object, given, handle_flags, existing.hold);
                 (handle, Status::OBJECT_NAME_EXISTS)
             })
         })

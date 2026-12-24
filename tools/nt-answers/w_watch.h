@@ -77,6 +77,131 @@ static void watch_case(const char *id, DWORD filter, BOOL subtree, watch_act act
 
 static DWORD WINAPI watch_later(void *unused) { (void)unused; Sleep(400); watch_write(L"eight.txt", 0); return 0; }
 
+/* 盯着不放，一步一步做，每一步报的打成「[步] 号:名字 …」 */
+static HANDLE watch_h; static OVERLAPPED watch_o; static DWORD watch_b[2048], watch_f;
+static void watch_begin(const char *id, const WCHAR *folder, DWORD filter)
+{
+    watch_f = filter; memset(&watch_o, 0, sizeof(watch_o)); watch_o.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    watch_h = CreateFileW(watch_path(folder), FILE_LIST_DIRECTORY, 7, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, NULL);
+    printf("Window/watch_%s\tok=%d", id, ReadDirectoryChangesW(watch_h, watch_b, sizeof(watch_b), TRUE, filter, NULL, &watch_o, NULL));
+}
+static void watch_step(const char *step)
+{
+    char last[300] = ""; DWORD got; int round = 0;
+    printf(" [%s]", step);
+    while (round++ < 20 && WaitForSingleObject(watch_o.hEvent, 250) == WAIT_OBJECT_0) {
+        if (!GetOverlappedResult(watch_h, &watch_o, &got, FALSE)) { printf(" err=%lu", GetLastError()); break; }
+        watch_print((char *)watch_b, got, last, sizeof(last));
+        if (!ReadDirectoryChangesW(watch_h, watch_b, sizeof(watch_b), TRUE, watch_f, NULL, &watch_o, NULL)) { printf(" again=%lu", GetLastError()); break; }
+    }
+}
+static void watch_end(void) { printf("\n"); CloseHandle(watch_h); WaitForSingleObject(watch_o.hEvent, 500); CloseHandle(watch_o.hEvent); }
+
+/* 建的、改的时间都改早一天：解压出来的、从别处搬来的就是这样 */
+static void watch_age(const WCHAR *name)
+{
+    FILETIME t; HANDLE h = CreateFileW(watch_path(name), FILE_WRITE_ATTRIBUTES, 7, NULL, OPEN_EXISTING, 0, NULL);
+    GetSystemTimeAsFileTime(&t); t.dwHighDateTime -= 201; SetFileTime(h, &t, NULL, &t); CloseHandle(h);
+}
+static BOOL watch_set_name(const WCHAR *from, const WCHAR *to)
+{
+    char memory[1024] = {0}; FILE_RENAME_INFO *r = (FILE_RENAME_INFO *)memory; BOOL ok;
+    HANDLE h = CreateFileW(watch_path(from), DELETE | SYNCHRONIZE, 7, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    lstrcpyW(r->FileName, watch_path(to)); r->FileNameLength = lstrlenW(r->FileName) * 2;
+    ok = SetFileInformationByHandle(h, FileRenameInfo, r, sizeof(memory)); CloseHandle(h); return ok;
+}
+/* 存盘的样子：写一份新的，顶掉旧的 */
+static void watch_save(const WCHAR *part, const WCHAR *name) { watch_write(part, 9); MoveFileExW(watch_path(part), watch_path(name), MOVEFILE_REPLACE_EXISTING); }
+
+static DWORD WINAPI watch_soon(void *name) { Sleep(150); watch_write((const WCHAR *)name, 0); return 0; }
+
+#define WATCH_NAMES (FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME)
+#define WATCH_MANY 600
+static void probe_watch_more(void)
+{
+    HANDLE h, t, one; DWORD got, n, i, bad, told; BOOL ok; WCHAR name[40]; static HANDLE all[WATCH_MANY]; static OVERLAPPED each[WATCH_MANY]; static DWORD small[WATCH_MANY][32];
+    CreateDirectoryW(watch_root, NULL); CreateDirectoryW(watch_path(L"sub"), NULL); CreateDirectoryW(watch_path(L"d"), NULL);
+    watch_write(L"a1.txt", 3); watch_write(L"a2.txt", 3); watch_write(L"a3.txt", 3); watch_write(L"sub\\b.txt", 3); watch_write(L"sub\\old.txt", 3); watch_age(L"sub\\old.txt");
+    watch_write(L"src.txt", 9); watch_age(L"src.txt"); watch_write(L"log.txt", 3); Sleep(300);
+
+    /* 同步打开的 ReadDirectoryChangesW：读到几个字节写给程序（文档的 lpBytesReturned）；放不下的答成了、0 个字节 */
+    h = watch_open(FILE_LIST_DIRECTORY, 0); printf("Window/watch_got_sync\t");
+    for (i = 0; i < 3; i++) {
+        wsprintfW(name, L"sync%lu", i); t = CreateThread(NULL, 0, watch_soon, name, 0, NULL); got = 0xDEAD;
+        ok = ReadDirectoryChangesW(h, watch_b, sizeof(watch_b), FALSE, FILE_NOTIFY_CHANGE_FILE_NAME, &got, NULL, NULL); printf("ok=%d got=%lu action=%lu ", ok, got, watch_b[1]);
+        WaitForSingleObject(t, 2000); CloseHandle(t);
+    }
+    printf("\n"); CloseHandle(h);
+    h = watch_open(FILE_LIST_DIRECTORY, 0); t = CreateThread(NULL, 0, watch_soon, L"sync3", 0, NULL); got = 0xDEAD;
+    ok = ReadDirectoryChangesW(h, watch_b, 8, FALSE, FILE_NOTIFY_CHANGE_FILE_NAME, &got, NULL, NULL); printf("Window/watch_got_too_small\tok=%d got=%lu\n", ok, got);
+    WaitForSingleObject(t, 2000); CloseHandle(t); CloseHandle(h);
+
+    /* 只改大小写 */
+    watch_begin("case", L"", WATCH_ALL);
+    MoveFileW(watch_path(L"a1.txt"), watch_path(L"A1.TXT")); watch_step("move");
+    MoveFileExW(watch_path(L"a2.txt"), watch_path(L"A2.TXT"), MOVEFILE_REPLACE_EXISTING); watch_step("replace");
+    watch_set_name(L"a3.txt", L"A3.TXT"); watch_step("set_name");
+    MoveFileW(watch_path(L"d"), watch_path(L"D")); watch_step("folder");
+    DeleteFileW(watch_path(L"a1.txt")); watch_step("delete"); watch_end();
+    watch_begin("case_names", L"", FILE_NOTIFY_CHANGE_FILE_NAME);
+    MoveFileW(watch_path(L"A2.TXT"), watch_path(L"a2.txt")); watch_step("move");
+    MoveFileW(watch_path(L"sub\\b.txt"), watch_path(L"sub\\B.TXT")); watch_step("inside"); watch_end();
+
+    /* 开着的文件写了，刷盘、关掉时才报；没写过的刷盘不报 */
+    watch_begin("flush", L"", WATCH_ALL); one = CreateFileW(watch_path(L"log.txt"), GENERIC_WRITE, 7, NULL, OPEN_EXISTING, 0, NULL); SetFilePointer(one, 0, NULL, FILE_END);
+    FlushFileBuffers(one); watch_step("nothing"); WriteFile(one, "abc", 3, &n, NULL); watch_step("write"); FlushFileBuffers(one); watch_step("flush"); FlushFileBuffers(one); watch_step("again");
+    WriteFile(one, "abc", 3, &n, NULL); FlushFileBuffers(one); watch_step("write_flush"); WriteFile(one, "abc", 3, &n, NULL); watch_step("write"); CloseHandle(one); watch_step("close");
+    one = CreateFileW(watch_path(L"log.txt"), GENERIC_WRITE, 7, NULL, OPEN_EXISTING, 0, NULL); WriteFile(one, "abc", 3, &n, NULL); FlushFileBuffers(one); watch_step("same_size");
+    SetFilePointer(one, 2, NULL, FILE_BEGIN); SetEndOfFile(one); watch_step("cut"); CloseHandle(one); watch_step("close"); watch_end();
+
+    /* 子文件夹里：抄来的、解压出来的（时间是老的）是新的；老文件改了、删了；一开始盯就删刚建的 */
+    watch_begin("copy_tree", L"", FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_SIZE); CopyFileW(watch_path(L"src.txt"), watch_path(L"sub\\copy.txt"), FALSE); watch_step("copy");
+    watch_write(L"sub\\ex.txt", 5); watch_age(L"sub\\ex.txt"); watch_step("extract"); MoveFileW(watch_path(L"src.txt"), watch_path(L"sub\\in.txt")); watch_step("move_in"); watch_end();
+    watch_begin("write_tree", L"", FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_SIZE); watch_write(L"sub\\old.txt", 5); watch_step("write"); DeleteFileW(watch_path(L"sub\\old.txt")); watch_step("delete"); watch_end();
+    watch_write(L"sub\\young.txt", 5); Sleep(1200);
+    watch_begin("delete_tree", L"", WATCH_NAMES); DeleteFileW(watch_path(L"sub\\young.txt")); watch_step("young"); watch_write(L"sub\\young.txt", 5); DeleteFileW(watch_path(L"sub\\young.txt")); watch_step("made"); watch_end();
+
+    /* 开始盯以前刚做完的，不报 */
+    watch_write(L"doc.txt", 3); watch_write(L"sub\\doc.txt", 3); told = 0;
+    for (i = 0; i < 10; i++) {
+        watch_save(L"doc.tmp", L"doc.txt"); watch_save(L"sub\\doc.tmp", L"sub\\doc.txt"); watch_write(L"gone.txt", 1); DeleteFileW(watch_path(L"gone.txt"));
+        h = watch_open(FILE_LIST_DIRECTORY, FILE_FLAG_OVERLAPPED); memset(&watch_o, 0, sizeof(watch_o)); watch_o.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+        ReadDirectoryChangesW(h, watch_b, sizeof(watch_b), TRUE, WATCH_NAMES, NULL, &watch_o, NULL); told += WaitForSingleObject(watch_o.hEvent, 150) == WAIT_OBJECT_0;
+        CancelIo(h); WaitForSingleObject(watch_o.hEvent, 500); CloseHandle(h); CloseHandle(watch_o.hEvent);
+    }
+    printf("Window/watch_stale\ttold=%lu\n", told);
+
+    /* 盯着的文件夹改名、搬走：不报，接着报新地方的；上面一层里头有开着的，改不了名 */
+    CreateDirectoryW(watch_path(L"w"), NULL); CreateDirectoryW(watch_path(L"up"), NULL); Sleep(100);
+    watch_begin("moved", L"w", WATCH_ALL); ok = MoveFileW(watch_path(L"w"), watch_path(L"w2")); printf(" ok=%d", ok); watch_step("rename"); watch_write(L"w2\\x", 0); watch_step("inside");
+    ok = MoveFileW(watch_path(L"w2"), watch_path(L"up\\w3")); printf(" ok=%d", ok); watch_step("move"); watch_write(L"up\\w3\\y", 0); watch_step("inside");
+    DeleteFileW(watch_path(L"up\\w3\\x")); DeleteFileW(watch_path(L"up\\w3\\y")); watch_step("clean");
+    SetLastError(0); ok = MoveFileW(watch_path(L"up"), watch_path(L"up2")); printf(" up=%d err=%lu", ok, GetLastError()); watch_step("up");
+    ok = RemoveDirectoryW(watch_path(L"up\\w3")); printf(" ok=%d", ok); watch_step("gone"); watch_end();
+    /* 里头开着的是文件、在再下一层；关了就能改 */
+    CreateDirectoryW(watch_path(L"up\\in"), NULL); one = CreateFileW(watch_path(L"up\\in\\f"), GENERIC_WRITE, 7, NULL, CREATE_ALWAYS, 0, NULL);
+    SetLastError(0); ok = MoveFileW(watch_path(L"up"), watch_path(L"up2")); printf("Window/watch_rename_over_open\tok=%d err=%lu", ok, GetLastError());
+    SetLastError(0); ok = MoveFileW(watch_path(L"up\\in\\f"), watch_path(L"up\\in\\g")); printf(" file=%d err=%lu", ok, GetLastError());
+    CloseHandle(one); SetLastError(0); ok = MoveFileW(watch_path(L"up"), watch_path(L"up2")); printf(" closed=%d err=%lu\n", ok, GetLastError());
+    DeleteFileW(watch_path(L"up2\\in\\g")); RemoveDirectoryW(watch_path(L"up2\\in")); RemoveDirectoryW(watch_path(L"up2"));
+
+    /* 一个进程盯很多个文件夹 */
+    CreateDirectoryW(watch_path(L"many"), NULL); for (i = 0; i < WATCH_MANY; i++) { wsprintfW(name, L"many\\%lu", i); CreateDirectoryW(watch_path(name), NULL); }
+    for (i = bad = 0; i < WATCH_MANY; i++) {
+        wsprintfW(name, L"many\\%lu", i); all[i] = CreateFileW(watch_path(name), FILE_LIST_DIRECTORY, 7, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, NULL);
+        each[i].hEvent = CreateEventW(NULL, TRUE, FALSE, NULL); bad += !ReadDirectoryChangesW(all[i], small[i], sizeof(small[i]), FALSE, FILE_NOTIFY_CHANGE_FILE_NAME, NULL, &each[i], NULL);
+    }
+    for (i = 0; i < WATCH_MANY; i++) { wsprintfW(name, L"many\\%lu\\f", i); watch_write(name, 0); }
+    for (i = told = 0; i < WATCH_MANY; i++) told += WaitForSingleObject(each[i].hEvent, 1000) == WAIT_OBJECT_0;
+    printf("Window/watch_many\tfailed=%lu told=%lu\n", bad, told);
+    for (i = 0; i < WATCH_MANY; i++) {
+        CloseHandle(all[i]); CloseHandle(each[i].hEvent); wsprintfW(name, L"many\\%lu\\f", i); DeleteFileW(watch_path(name)); wsprintfW(name, L"many\\%lu", i); RemoveDirectoryW(watch_path(name));
+    }
+    { static const WCHAR *names[] = {L"sync0", L"sync1", L"sync2", L"sync3", L"a2.txt", L"a3.txt", L"log.txt", L"doc.txt", L"sub\\b.txt", L"sub\\copy.txt", L"sub\\ex.txt", L"sub\\in.txt", L"sub\\doc.txt"};
+      for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) DeleteFileW(watch_path(names[i])); }
+    RemoveDirectoryW(watch_path(L"many")); RemoveDirectoryW(watch_path(L"sub")); RemoveDirectoryW(watch_path(L"d")); RemoveDirectoryW(watch_root);
+}
+
 static void probe_watch(void)
 {
     HANDLE h, e, port; WATCH_IOSB io; LONG s; static DWORD buffer[1024]; DWORD got, w; OVERLAPPED o = {0}, *po; ULONG_PTR key; BOOL ok; char last[300] = ""; int i;
@@ -165,5 +290,5 @@ static void probe_watch(void)
     h = watch_open(FILE_LIST_DIRECTORY, FILE_FLAG_OVERLAPPED); ResetEvent(e); memset(&io, 0x55, sizeof(io)); s = watch_notify(h, e, NULL, NULL, &io, buffer, sizeof(buffer), WATCH_ALL, FALSE);
     ok = RemoveDirectoryW(watch_root); w = WaitForSingleObject(e, 1000); printf("Window/watch_root_gone\t%08lX removed=%d wait=%lu io=%08lX bytes=%lu", (unsigned long)s, ok, w, (unsigned long)io.u.Status, (unsigned long)io.Information);
     s = watch_notify(h, e, NULL, NULL, &io, buffer, sizeof(buffer), WATCH_ALL, FALSE); printf(" again=%08lX\n", (unsigned long)s); CloseHandle(h);
-    RemoveDirectoryW(watch_root); CloseHandle(e);
+    RemoveDirectoryW(watch_root); CloseHandle(e); probe_watch_more();
 }

@@ -1,0 +1,4 @@
+# 题目名 缘由
+Sysreg/SYSTEM\CurrentControlSet\Control\Session Manager\Environment/Path	那台机器装软件时用脚本改写过，成了 REG_SZ；装好时里面写的是 %SystemRoot%，要展开就得是 REG_EXPAND_SZ
+Sysreg/SYSTEM\CurrentControlSet\Control\Session Manager\Environment/PSModulePath	那台机器装软件时用脚本改写过，成了 REG_SZ；装好时里面写的是 %SystemRoot%，要展开就得是 REG_EXPAND_SZ
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/My Video	借来的 shell32 写回登记项时把值名写成 My Videos，路径里的 users 是小写；文件夹是同一个

@@ -5,7 +5,9 @@
 //! （经 Rosetta 跑，ADR 0119）。别的（文件、安全地碰程序给的地址）在 arm64 上也能用，方便测。
 #![cfg(target_os = "macos")]
 
+pub mod adapters;
 pub mod api_sets;
+pub mod battery;
 pub mod blocks;
 pub mod callback;
 pub mod calls;
@@ -16,6 +18,7 @@ pub mod cocoa;
 #[cfg(feature = "count")]
 pub mod count;
 pub mod display;
+mod engine;
 pub mod files;
 pub mod fonts;
 pub mod gdi;
@@ -88,6 +91,9 @@ pub mod low;
 #[cfg(target_arch = "x86_64")]
 mod module;
 #[cfg(target_arch = "x86_64")]
+mod peer;
+#[cfg(not(target_arch = "x86_64"))]
+#[path = "alone.rs"]
 mod peer;
 #[cfg(target_arch = "x86_64")]
 pub mod run;

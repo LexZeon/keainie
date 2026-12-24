@@ -30,6 +30,7 @@ use std::collections::BTreeMap;
 use crate::seed;
 
 pub const REG_SZ: u32 = 1;
+pub const REG_EXPAND_SZ: u32 = 2;
 pub const REG_BINARY: u32 = 3;
 pub const REG_DWORD: u32 = 4;
 
@@ -44,6 +45,8 @@ pub enum Root {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Data {
     Text(String),
+    /// 里面的 `%名字%` 由读的程序展开。注册脚本里没有这种，系统自带的登记项（[`crate::system_keys`]）用
+    Expand(String),
     Number(u32),
     Bytes(Vec<u8>),
 }
@@ -51,8 +54,10 @@ pub enum Data {
 impl Data {
     /// 写进注册表的类型和字节（字符串是 UTF-16，带结尾的 0）
     pub fn kind_and_bytes(&self) -> (u32, Vec<u8>) {
+        let text = |text: &str| text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
         match self {
-            Data::Text(t) => (REG_SZ, t.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()),
+            Data::Text(t) => (REG_SZ, text(t)),
+            Data::Expand(t) => (REG_EXPAND_SZ, text(t)),
             Data::Number(n) => (REG_DWORD, n.to_le_bytes().to_vec()),
             Data::Bytes(b) => (REG_BINARY, b.clone()),
         }

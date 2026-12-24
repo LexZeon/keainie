@@ -212,12 +212,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if text.contains(&BACKSLASH) {
                 return Err(ERROR_PATH_NOT_FOUND);
             }
-            let made = self.place.catalog.create(Kind::WindowStation, &[], &text);
+            let given = self.given_security(a.get(0));
+            let made = self.place.catalog.create(Kind::WindowStation, &[], &text, given.clone().unwrap_or_default());
             let (station, existed) = made.map_err(|_| ERROR_INVALID_HANDLE)?;
             if existed && name.flags & base_nt::names::OBJ_OPENIF == 0 {
                 return Err(ERROR_ALREADY_EXISTS);
             }
-            self.given_security(a.get(0), &station, existed)?;
+            // 已经有了的不看给的描述符；坏的，刚建的这个马上放掉，名字也没了
+            if !existed {
+                given?;
+            }
             // 成了也把错误码清成 0（`create_again`、`create_named`）
             self.set_last_error(0);
             Ok(self.user_handle(station, a.get(1) as u32, name.flags))
@@ -225,13 +229,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.handle_or_error(create())
     }
 
-    /// 新建的照程序给的描述符。借来的 user32 建窗口站时，交过来的描述符指针指着的是 SECURITY_ATTRIBUTES 本身（文档那个结构：
+    /// 程序给新建的那个的描述符，没给是 `None`。借来的 user32 建窗口站时，交过来的描述符指针指着的是 SECURITY_ATTRIBUTES 本身（文档那个结构：
     /// 头 4 个字节是大小 24，描述符的指针在 8）；描述符的头一个字节是版本 1，两种分得开
-    fn given_security(&self, attributes: u64, object: &Arc<UserObject>, existed: bool) -> Result<(), u32> {
+    fn given_security(&self, attributes: u64) -> Result<Option<base_nt::security::Given>, u32> {
         use base_nt::security::Given;
         const SECURITY_ATTRIBUTES_SIZE: u32 = 24;
-        if existed || attributes == 0 {
-            return Ok(());
+        if attributes == 0 {
+            return Ok(None);
         }
         let long = |at: u64| self.memory.read_i64(at).map(|value| value as u64);
         let given = match long(attributes.wrapping_add(0x20)).ok_or(998u32)? {
@@ -241,9 +245,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 _ => at,
             },
         };
-        let given = if given == 0 { None } else { Some(Given::read(&self.memory, given).map_err(|_| 87u32)?) };
-        object.secure(given);
-        Ok(())
+        if given == 0 {
+            return Ok(None);
+        }
+        Given::read(&self.memory, given).map(Some).map_err(|_| 87)
     }
 
     fn handle_or_error(&self, made: Result<Handle, u32>) -> Status {
@@ -276,9 +281,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return Err(ERROR_BAD_PATHNAME);
             }
             let station = self.place.state().station.object.clone();
-            let made = self.place.catalog.create(Kind::Desktop, station.name(), text);
+            let given = self.given_security(a.get(0));
+            let made =
+                self.place.catalog.create(Kind::Desktop, station.name(), text, given.clone().unwrap_or_default());
             let (desktop, existed) = made.map_err(|_| ERROR_INVALID_HANDLE)?;
-            self.given_security(a.get(0), &desktop, existed)?;
+            if !existed {
+                given?;
+            }
             Ok(self.user_handle(desktop, a.get(4) as u32, name.flags))
         };
         self.handle_or_error(create())
@@ -352,6 +361,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(1)
     }
 
+    /// 文档「SwitchDesktop」：显示哪个桌面。只有 Default 能显示，换到另外建的还没做
+    pub(super) fn switch_desktop(&self, a: &Arguments) -> Status {
+        let Some(desktop) = self.user_object(a.handle(0), Kind::Desktop) else {
+            self.set_last_error(ERROR_INVALID_HANDLE);
+            return Status(0);
+        };
+        if desktop.id() == INPUT_DESKTOP {
+            return Status(1);
+        }
+        self.not_done("NtUserSwitchDesktop", 0, Some("换到另外建的桌面"));
+        Status(0)
+    }
+
     /// `NtUserBuildNameList(窗口站, 多大, 放在哪, 实际多大)`：窗口站是 0 时列窗口站（`stations`、`desktops_null`），不是 0 列它里面的
     /// 桌面。放的是（接口照借来的 user32）：一共几个字节、几个名字、名字一个接一个各带末尾的 0。一个都没有时
     /// EnumDesktops 答 FALSE（`desktops_fresh`）
@@ -422,12 +444,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(error);
             Status(0)
         };
-        let handle = a.handle(0);
+        let (handle, index) = (a.handle(0), a.get(1) as u32);
         let Ok(Opened { object: Object::User(object), .. }) = self.handles.get(handle) else {
-            return fail(ERROR_INVALID_HANDLE);
+            // 文档的 UOI_TIMERPROC_EXCEPTION_SUPPRESSION 给的是进程的句柄：底座从来不吞计时器过程里的异常，记不记都一样
+            const UOI_TIMERPROC_EXCEPTION_SUPPRESSION: u32 = 7;
+            return if index == UOI_TIMERPROC_EXCEPTION_SUPPRESSION { Status(1) } else { fail(ERROR_INVALID_HANDLE) };
         };
         let mut bytes = [0u8; FLAGS_SIZE as usize];
-        let index = a.get(1) as u32;
         if index == winstation::UOI_FLAGS {
             if (a.get(3) & 0xffff_ffff) < FLAGS_SIZE {
                 return fail(ERROR_INSUFFICIENT_BUFFER);

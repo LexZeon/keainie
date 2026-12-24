@@ -28,6 +28,7 @@ pub(super) struct Own {
     pub glyphs: Arc<glyphs::Data>,
     listed: bool,
     pub face: OnceLock<Option<Arc<Face>>>,
+    pub hinter: OnceLock<Option<Arc<super::Hinter>>>,
     pub row: OnceLock<Option<Listed>>,
 }
 
@@ -78,7 +79,7 @@ impl Own {
     }
 }
 
-fn read(bytes: &[u8], at: u64, n: usize) -> Option<Vec<u8>> {
+pub(super) fn read(bytes: &[u8], at: u64, n: usize) -> Option<Vec<u8>> {
     let at = usize::try_from(at).ok()?;
     Some(bytes.get(at..at.checked_add(n)?)?.to_vec())
 }
@@ -95,7 +96,7 @@ fn parse(bytes: Vec<u8>, path: &Path, listed: bool) -> Vec<Own> {
         let Some(known) = known else { return Vec::new() };
         let postscript = known.naming.postscript.clone();
         let glyphs = Arc::new(glyphs::Data::new(bytes.clone(), which, postscript));
-        out.push(Own { known, glyphs, listed, face: OnceLock::new(), row: OnceLock::new() });
+        out.push(Own { known, glyphs, listed, face: OnceLock::new(), hinter: OnceLock::new(), row: OnceLock::new() });
     }
     out
 }
@@ -168,7 +169,7 @@ mod tests {
     use std::sync::Mutex;
 
     use base_nt::font::LogFont;
-    use base_nt::outline::Step;
+    use base_nt::outline::{Matrix, Step, GGO_NATIVE};
 
     use super::super::{choose, enumerate};
     use super::*;
@@ -196,6 +197,11 @@ mod tests {
         let c = choose(&LogFont { height: -100, weight, ..LogFont::default() }.with_face(name)).unwrap();
         let laid = c.layout(&[0x41, 0x42], false);
         (c.name.clone(), laid[0].2, laid[1].2)
+    }
+
+    /// A 的轮廓
+    fn square(c: &super::super::Chosen) -> Vec<Step> {
+        c.main.shape(c.main.face.glyph(0x41), &Matrix::SAME, GGO_NATIVE).unwrap().steps
     }
 
     fn rows(name: &str) -> usize {
@@ -230,9 +236,11 @@ mod tests {
         assert_eq!(asked("KQnon", 400), before, "没有的字体用装好的 Arial 顶");
         // 字形也是自己那份的，不是 Mac 装好的同名字体的：一整块方的
         let c = choose(&LogFont { height: -100, weight: 400, ..LogFont::default() }.with_face("Arial")).unwrap();
-        let steps = c.main.outline(c.main.face.glyph(0x41)).unwrap();
+        let steps = square(&c);
         let ends = |s: &Step| match *s {
-            Step::Move(p) | Step::Line(p) | Step::Quad(_, p) | Step::Cubic(_, _, p) => (p.x.round(), p.y.round()),
+            Step::Move(p) | Step::Line(p) | Step::Quad(_, p) | Step::Bend(_, p) | Step::Cubic(_, _, p) => {
+                (p.x.round(), p.y.round())
+            }
         };
         let (mut xs, mut ys): (Vec<f64>, Vec<f64>) = steps.iter().map(ends).unzip();
         xs.sort_by(f64::total_cmp);
@@ -264,7 +272,7 @@ mod tests {
         let (id, count) = add_memory(both).unwrap();
         assert_eq!((count, asked("KQone", 400).1, asked("KQtwo", 400).0), (2, 100, "KQtwo".into()));
         let c = choose(&LogFont { height: -100, weight: 400, ..LogFont::default() }.with_face("KQtwo")).unwrap();
-        assert!(!c.main.outline(c.main.face.glyph(0x41)).unwrap().is_empty());
+        assert!(!square(&c).is_empty());
         assert!(remove_memory(id));
         assert_eq!(asked("KQtwo", 400).0, "Arial");
     }

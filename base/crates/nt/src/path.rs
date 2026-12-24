@@ -14,8 +14,12 @@
 //! - 圆角矩形的角比给的宽高各少半个像素，半个像素以内的是直角；最多和外框一样大。
 //! - 弧（[`Path::arc`]）：两头的角度照整个矩形（右、下不减 1）算，四分之一整圈的照椭圆的控制点，零头的控制点用 4/3·tan(角/4)。
 //!   顺时针的也算上，54 种对上 41 种，别的差一两个点。
+//! - 记在 DC 里的（`tools/nt-answers/w_path.h`）：接着当前位置画的（LineTo、PolyBezierTo、ArcTo……）接在最后一个图形后面，形状和
+//!   Polyline、PolyBezier 自成一个图形、后面的另起一个（[`Path::append`]）；字形的每一圈末尾总有一条回到起点的直线（[`Path::glyph`]）。
 //! - 填：整数点上取样，左边、上边算进去，右边、下边不算（[`crate::region::Region::outline`]）。
 //! - 细线：[`crate::line::thin_fix`]。
+
+use crate::outline::{self, Step};
 
 /// 一个像素是多少
 pub const PIXEL: f64 = 16.0;
@@ -57,6 +61,15 @@ impl Figure {
     pub fn end(&self) -> Point {
         self.segments.last().map_or(self.start, Segment::end)
     }
+}
+
+/// 描边走的一段（见 [`Figure::edges`]）
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Edge {
+    pub from: Point,
+    pub to: Point,
+    pub start: Point,
+    pub end: Point,
 }
 
 /// 四个边在哪（28.4）
@@ -132,11 +145,83 @@ pub struct Path {
     pub figures: Vec<Figure>,
     /// 最后一个图形还能接着画（当前位置没挪开、没合上）
     open: bool,
+    /// 头一个图形是从 DC 的当前位置接着画的（见 [`Path::onward`]）
+    onward: bool,
 }
 
 impl Path {
+    /// 从 DC 的当前位置接着画的一条路：记进 DC 的路径时接在最后一个图形后面
+    pub fn onward() -> Path {
+        Path { onward: true, ..Path::default() }
+    }
+
+    /// 把刚画的 `more` 记在后面（文档「BeginPath」）：接着当前位置画的，最后一个图形还开着就接上去
+    pub fn append(&mut self, more: Path) {
+        let joined = more.onward && self.open;
+        let mut figures = more.figures.into_iter();
+        if joined {
+            if let (Some(last), Some(first)) = (self.figures.last_mut(), figures.next()) {
+                last.segments.extend(first.segments);
+                last.closed = first.closed;
+            }
+        }
+        self.figures.extend(figures);
+        self.open = more.open;
+    }
+
+    /// 一个字形（[`crate::outline`] 的轮廓，y 朝上），原点在 `at`（28.4）：每一圈一个图形，二次的弧换成三次的，
+    /// 末尾总有一条回到起点的直线（真 Windows 的 `Window/path_text`、`path_text_o`）
+    pub fn glyph(&mut self, steps: &[Step], at: Point) {
+        let place = |p: &outline::Point| (round(at.0 + p.x * PIXEL), round(at.1 - p.y * PIXEL));
+        let mut rings: Vec<(Point, Vec<Segment>)> = Vec::new();
+        for step in steps {
+            if let Step::Move(p) = step {
+                rings.push((place(p), Vec::new()));
+                continue;
+            }
+            let Some((start, segments)) = rings.last_mut() else { continue };
+            let from = segments.last().map_or(*start, Segment::end);
+            segments.push(match step {
+                Step::Move(p) | Step::Line(p) => Segment::Line(place(p)),
+                Step::Quad(c, p) | Step::Bend(c, p) => {
+                    let (c, to) = ((at.0 + c.x * PIXEL, at.1 - c.y * PIXEL), place(p));
+                    let near = |end: Point| {
+                        (round(end.0 + (c.0 - end.0) * 2.0 / 3.0), round(end.1 + (c.1 - end.1) * 2.0 / 3.0))
+                    };
+                    Segment::Curve(near(from), near(to), to)
+                }
+                Step::Cubic(a, b, p) => Segment::Curve(place(a), place(b), place(p)),
+            });
+        }
+        for (start, mut segments) in rings {
+            if segments.last() != Some(&Segment::Line(start)) {
+                segments.push(Segment::Line(start));
+            }
+            if segments.len() > 1 {
+                self.add(start, segments, true);
+            }
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.figures.is_empty()
+    }
+
+    /// 每一点（控制点也是）照 `f` 换过去：世界变换转过的形状，在逻辑坐标里算好再整条换到设备坐标
+    pub fn mapped(&self, f: impl Fn(Point) -> Point) -> Path {
+        let figures = self.figures.iter().map(|figure| Figure {
+            start: f(figure.start),
+            segments: figure
+                .segments
+                .iter()
+                .map(|segment| match *segment {
+                    Segment::Line(p) => Segment::Line(f(p)),
+                    Segment::Curve(a, b, p) => Segment::Curve(f(a), f(b), f(p)),
+                })
+                .collect(),
+            closed: figure.closed,
+        });
+        Path { figures: figures.collect(), ..*self }
     }
 
     /// 挪了当前位置：下一段另起一个图形
@@ -256,7 +341,8 @@ impl Path {
     }
 
     /// 以 `center` 为圆心的一段弧（文档「AngleArc」）：从 `start` 弧度起转 `sweep` 弧度（正的逆时针），从当前位置先连一条直线。
-    /// 一段最多四分之一圈，转满几个四分之一圈的后面还有一段零长的（真 Windows 的 `anglepath`：270 度是 4 段）。答终点
+    /// 在正上、正左、正下、正右的地方切开（`Window/path_angle`：10 度起转 100 度是 10～90、90～110 两段），正好停在那儿的
+    /// 后面还有一段零长的（真 Windows 的 `anglepath`：0 度起转 270 度是 4 段）。答终点
     pub fn angle_arc(&mut self, center: Point, radius: f64, start: f64, sweep: f64, current: Point) -> Point {
         use std::f64::consts::FRAC_PI_2;
         /// 转多少圈以上当成这么多圈：再多也看不出差别，免得一次要几个 GB
@@ -267,10 +353,14 @@ impl Path {
         let first = at(start);
         let figure = self.current(current);
         figure.segments.push(Segment::Line(first));
-        let whole = (sweep.abs() / FRAC_PI_2 + 1e-9).floor();
+        // 照转的方向数，在第几个四分之一圈（从 0 度算起）
+        let way = 1f64.copysign(sweep);
+        let (begin, end) = (start * way / FRAC_PI_2, (start + sweep) * way / FRAC_PI_2);
+        let first = (begin + 1e-9).floor() + 1.0;
+        let cuts = ((end + 1e-9).floor() - first + 1.0).max(0.0) as u32;
         let mut from = start;
-        for i in 0..=whole as u32 {
-            let to = if f64::from(i) < whole { from + FRAC_PI_2.copysign(sweep) } else { start + sweep };
+        for i in 0..=cuts {
+            let to = if i < cuts { (first + f64::from(i)) * FRAC_PI_2 * way } else { start + sweep };
             let f = 4.0 / 3.0 * ((to - from) / 4.0).tan() * radius;
             let (p, q) = (at(from), at(to));
             let a = (round(p.0 - f * from.sin()), round(p.1 - f * from.cos()));
@@ -313,7 +403,7 @@ impl Path {
                 }
             })
             .collect();
-        Path { figures, open: false }
+        Path { figures, ..Path::default() }
     }
 
     /// 每个图形压平了的点（填的时候用，没合上的也当合上）
@@ -337,6 +427,46 @@ impl Path {
 }
 
 impl Figure {
+    /// 描边走的一段段：（从哪, 到哪, 起头往哪走, 末尾往哪走）。曲线压平以后头一段起、末尾照曲线的切线
+    /// （真 Windows 加宽椭圆时就这样，`widen/answers.txt` 的 well），别的照这一段自己；长度是零的不要；合上的末尾回到起点
+    pub fn edges(&self) -> Vec<Edge> {
+        let way = |a: Point, b: Point| (b.0 - a.0, b.1 - a.1);
+        let mut out: Vec<Edge> = Vec::new();
+        let mut from = self.start;
+        for segment in &self.segments {
+            let first = out.len();
+            match *segment {
+                Segment::Line(to) => out.push(Edge { from, to, start: way(from, to), end: way(from, to) }),
+                Segment::Curve(a, b, to) => {
+                    let mut points = vec![from];
+                    flatten([from, a, b, to], &mut points);
+                    out.extend(points.windows(2).map(|p| {
+                        let d = way(p[0], p[1]);
+                        Edge { from: p[0], to: p[1], start: d, end: d }
+                    }));
+                    let tangent = |tries: [(Point, Point); 3]| {
+                        tries.iter().map(|(p, q)| way(*p, *q)).find(|d| *d != (0.0, 0.0)).unwrap_or_default()
+                    };
+                    let (start, end) =
+                        (tangent([(from, a), (from, b), (from, to)]), tangent([(b, to), (a, to), (from, to)]));
+                    let last = out.len();
+                    if let [only] = &mut out[first..last] {
+                        (only.start, only.end) = (start, end);
+                    } else if let [head, .., tail] = &mut out[first..last] {
+                        (head.start, head.end, tail.start, tail.end) = (start, start, end, end);
+                    }
+                }
+            }
+            from = segment.end();
+        }
+        if self.closed {
+            let d = way(from, self.start);
+            out.push(Edge { from, to: self.start, start: d, end: d });
+        }
+        out.retain(|e| e.from != e.to);
+        out
+    }
+
     /// 压平了的点，从起点起；合上的不重复起点
     pub fn flat(&self) -> Vec<Point> {
         let mut out = vec![self.start];
@@ -500,6 +630,109 @@ mod tests {
                 (n, parts.next().unwrap())
             })
             .collect()
+    }
+
+    /// GetPath 那样写出来：`x,y/种类`
+    fn listed(path: &Path) -> String {
+        let one = |&((x, y), kind): &(Point, u8)| format!("{},{}/{kind}", to_pixel(x), to_pixel(y));
+        path.points().iter().map(one).collect::<Vec<_>>().join(" ")
+    }
+
+    fn pixels(points: &[(i32, i32)]) -> Vec<Point> {
+        points.iter().map(|&(x, y)| (at(x), at(y))).collect()
+    }
+
+    /// LineTo、PolylineTo：从当前位置接着画
+    fn line_to(path: &mut Path, points: &[(i32, i32)]) {
+        let mut more = Path::onward();
+        pixels(points).windows(2).for_each(|p| more.line(p[0], p[1]));
+        path.append(more);
+    }
+
+    #[test]
+    fn what_goes_on_from_the_current_position_joins_the_last_figure() {
+        // Window/path_shape_between：形状自成一个图形，后面的从当前位置另起
+        let mut path = Path::default();
+        line_to(&mut path, &[(7, 9), (20, 9)]);
+        let mut shape = Path::default();
+        shape.rectangle(whole([1, 1, 5, 5]).stroked());
+        path.append(shape);
+        line_to(&mut path, &[(20, 9), (30, 30)]);
+        assert_eq!(listed(&path), "7,9/6 20,9/2 4,1/6 1,1/2 1,4/2 4,4/3 20,9/6 30,30/2");
+
+        // Window/path_close_twice：合上以后另起；没有开着的图形时再合一次不管
+        let mut path = Path::default();
+        line_to(&mut path, &[(7, 9), (20, 9)]);
+        line_to(&mut path, &[(20, 9), (20, 30)]);
+        path.close();
+        path.close();
+        line_to(&mut path, &[(20, 30), (5, 5)]);
+        path.close();
+        assert_eq!(listed(&path), "7,9/6 20,9/2 20,30/3 20,30/6 5,5/3");
+
+        // Window/path_lines：MoveToEx 挪到原地也另起；最后只挪了位置的不记
+        let mut path = Path::default();
+        line_to(&mut path, &[(7, 9), (20, 9), (20, 9), (30, 12)]);
+        path.lift();
+        line_to(&mut path, &[(30, 12), (40, 40)]);
+        path.lift();
+        assert_eq!(listed(&path), "7,9/6 20,9/2 20,9/2 30,12/2 30,12/6 40,40/2");
+
+        // Window/path_bezier_to、path_bezier：PolyBezierTo 接上去，PolyBezier 自己一个
+        let mut path = Path::default();
+        let curve = |mut more: Path, from: Point| {
+            more.curve(from, (at(10), at(5)), (at(20), at(25)), (at(30), at(1)));
+            more
+        };
+        path.append(curve(Path::onward(), (at(7), at(9))));
+        line_to(&mut path, &[(30, 1), (50, 50)]);
+        let mut own = curve(Path::default(), (at(1), at(1)));
+        own.lift();
+        path.append(own);
+        line_to(&mut path, &[(50, 50), (9, 9)]);
+        assert_eq!(listed(&path), "7,9/6 10,5/4 20,25/4 30,1/4 50,50/2 1,1/6 10,5/4 20,25/4 30,1/4 50,50/6 9,9/2");
+    }
+
+    /// 真 Windows 的 `Window/path_angle`：先一条直线到弧的开头，弧在每个四分之一圈的地方断开
+    #[test]
+    fn angle_arcs_are_cut_at_every_quarter() {
+        let arc = |start: f64, sweep: f64| {
+            let mut path = Path::onward();
+            path.angle_arc((at(30), at(30)), at(15), start.to_radians(), sweep.to_radians(), (at(7), at(9)));
+            path
+        };
+        assert_eq!(listed(&arc(10.0, 100.0)), "7,9/6 45,27/2 44,20/4 37,15/4 30,15/4 28,15/4 27,15/4 25,16/4");
+        // 倒着转回来也断在 90 度：一条直线、两段弧
+        assert_eq!(arc(110.0, -100.0).points().len(), 1 + 1 + 6);
+        assert_eq!(arc(0.0, 360.0).points().len(), 1 + 1 + 12 + 3, "整圈最后还有一段没有长度的");
+    }
+
+    #[test]
+    fn glyphs_end_with_a_line_back_to_where_they_started() {
+        use crate::outline::Point as P;
+        let p = |x: f64, y: f64| P { x, y };
+        // 照 Window/path_text 的 I：左下角起，朝上走一圈
+        let ring =
+            [Step::Move(p(2.0, 0.0)), Step::Line(p(2.0, 17.0)), Step::Line(p(4.0, 17.0)), Step::Line(p(4.0, 0.0))];
+        let mut path = Path::default();
+        path.glyph(&ring, (at(2), at(23)));
+        assert_eq!(listed(&path), "4,23/6 4,6/2 6,6/2 6,23/2 4,23/3");
+        // 自己已经走回起点的不多一条；几圈各是一个图形
+        let mut path = Path::default();
+        let back = [&ring[..], &[Step::Line(p(2.0, 0.0))], &ring[..]].concat();
+        path.glyph(&back, (at(2), at(23)));
+        assert_eq!(listed(&path), ["4,23/6 4,6/2 6,6/2 6,23/2 4,23/3"; 2].join(" "));
+        // 二次的弧换成三次的：两个控制点在三分之二的地方；弧回到了起点，末尾照样有一条直线（Window/path_text_o）
+        let mut path = Path::default();
+        path.glyph(
+            &[Step::Move(p(0.0, 0.0)), Step::Quad(p(0.0, 9.0), p(9.0, 9.0)), Step::Quad(p(9.0, 0.0), p(0.0, 0.0))],
+            (0.0, 0.0),
+        );
+        assert_eq!(listed(&path), "0,0/6 0,-6/4 3,-9/4 9,-9/4 9,-3/4 6,0/4 0,0/4 0,0/3");
+        // 只有一个点的不记
+        let mut path = Path::default();
+        path.glyph(&[Step::Line(p(1.0, 1.0)), Step::Move(p(3.0, 3.0))], (0.0, 0.0));
+        assert!(path.is_empty());
     }
 
     #[test]

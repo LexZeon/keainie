@@ -8,10 +8,10 @@
 //! 照下面「槽的锁没了就是进程没了」的办法当作没了。表的样子改了就换文件名，新旧两版互相看不到；
 //! `KEAINIE_HOME` 不一样的进程用的是两个底座，也互相看不到。
 //!
-//! - **进程槽**，128 个：进程第一次要往表里记东西时，在这个文件 1 TB 处往后的一个字节上用 OFD 锁占一个
+//! - **进程槽**，512 个（一个用户在这台 Mac 上开得了的进程差不多两千个）：进程第一次要往表里记东西时，在这个文件 1 TB 处往后的一个字节上用 OFD 锁占一个
 //!   （`man fcntl`：OFD 锁跟着打开的那个文件走；fd 不给子进程，进程没了 Mac 自己放）。槽的锁还在就是那个进程还在：
 //!   被 kill -9 的进程不用谁替它收尾，碰到它记的东西的人看它的锁没了就当它没了、清掉；下一个占这个槽的人也先清一遍，
-//!   只清这个槽记过东西的那几页（每个槽在头里有一张「写过哪几页」的位图），不用把 177 页都摸一遍。
+//!   只清这个槽记过东西的那几页（每个槽在头里有一张「写过哪几页」的位图），不用把 424 页都摸一遍。
 //!   不靠进程号：进程号会被重新用（顾问的意见；Codex T-278 比过几种办法）。
 //! - **锁的提示**，4096 个桶，每个进程一位：这个进程在某个文件上有锁，就在那个文件散列到的桶里点上自己的位。
 //!   读写时桶里有别人的位才问 Mac 那一段有没有别人的锁（F_OFD_GETLK），没有就只是两次原子读。
@@ -22,8 +22,9 @@
 //! - **有名字的对象**（ADR 0288，[`named`]）：两个 BaseNamedObjects 里的事件、互斥体、信号量的名字和状态，几个进程共用。
 //! - **窗口句柄的段**（[`ranges`]）：窗口句柄整个桌面一份，每个进程一段一段地占。
 //!
-//! 打不开、文件不对、槽满了：照以前那样只管这个进程自己的，`KEAINIE_BASE_VERBOSE` 时说一句。
-//! 一个用户同时开着的底座进程超过 128 个时，多出来的进程的锁、section 别人看不到（记在 ADR 0244）。
+//! 打不开、文件不对：照以前那样只管这个进程自己的，`KEAINIE_BASE_VERBOSE` 时说一句。
+//! 一个用户同时开着的底座进程超过 512 个、槽满了时，多出来的进程的锁、section 别人看不到（记在 ADR 0244），也开不了窗口
+//! （[`ranges::claim`]：句柄会和别的进程的撞上）。
 
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
@@ -37,35 +38,40 @@ pub(crate) use named::Named;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use ranges::{claim as claim_windows, thread_ids};
 
-const SLOTS: usize = 128;
+const SLOTS: usize = 512;
+const _: () = assert!(SLOTS <= base_nt::shared::MOST_SLOTS);
 /// 一个桶、一项的掩码有几个 64 位的字
 const WORDS: usize = SLOTS / 64;
 const BUCKETS: usize = 4096;
 const ENTRIES: usize = 16384;
-const MAGIC: u64 = u64::from_le_bytes(*b"KNBASE02");
+const MAGIC: u64 = u64::from_le_bytes(*b"KNBASE03");
 
-/// 文件里各部分从哪开始：头（魔数，每个槽写过哪几页）、桶、文件记录（设备号、inode、种类、掩码）
+/// 文件里各部分从哪开始：头（魔数，每个槽写过哪几页）、桶、文件记录的种类、文件记录别的（设备号、inode、掩码）。
+/// 种类挨在一起放：占槽时要把每一项看一遍（[`Shared::sweep`]），大多数项没用过，只看这 32 页就够
 const PAGES_AT: usize = 1024;
-const BUCKET_AT: usize = 4096;
-const ENTRY_AT: usize = BUCKET_AT + BUCKETS * WORDS * 8;
-const ENTRY_WORDS: usize = 3 + WORDS;
-/// 有名字的对象（[`named`]）：头一页，后面一项一项
+const BUCKET_AT: usize = 8 * 4096;
+const KIND_AT: usize = BUCKET_AT + BUCKETS * WORDS * 8;
+const ENTRY_AT: usize = KIND_AT + ENTRIES * 8;
+const ENTRY_WORDS: usize = MASK + WORDS;
+/// 一项的掩码从第几个字起
+const MASK: usize = 2;
+/// 有名字的对象（[`named`]）：头三页，后面一项一项
 const NAMED_AT: usize = ENTRY_AT + ENTRIES * ENTRY_WORDS * 8;
-/// 窗口句柄的段（[`ranges`]）：两页
+/// 窗口句柄的段（[`ranges`]）：三页
 const RANGES_AT: usize = NAMED_AT + named::HEADER + named::NAMED * named::RECORD_WORDS * 8;
 pub(crate) const SIZE: usize = RANGES_AT + ranges::ROOM;
 /// 每个槽「写过哪几页」用几个 64 位的字
-const PAGE_WORDS: usize = 3;
-// 桶和文件记录是整页（4096 + 4096 × 16 + 16384 × 40 = 724992 个字节，177 页），每个槽的页图放得下 177 页、放得进头里；
-// 有名字的对象接在后面（4096 + 1024 × 592，149 页），再后面是窗口句柄的段（2 页），都不记页图，新占到槽的人一项项看
+const PAGE_WORDS: usize = 7;
+// 头 8 页，桶和文件记录是整页（32768 + 4096 × 64 + 16384 × (8 + 80) = 1736704 个字节，424 页），每个槽的页图放得下 424 页、放得进头里；
+// 有名字的对象接在后面（12288 + 1024 × 1192，301 页），再后面是窗口句柄的段（3 页），都不记页图，新占到槽的人一项项看
 const _: () = assert!(
     NAMED_AT.is_multiple_of(4096)
-        && NAMED_AT == 724_992
+        && NAMED_AT == 1_736_704
         && NAMED_AT / 4096 <= PAGE_WORDS * 64
         && PAGES_AT + SLOTS * PAGE_WORDS * 8 <= BUCKET_AT
         && SIZE.is_multiple_of(4096)
-        && RANGES_AT == 1_335_296
-        && SIZE == 1_343_488
+        && RANGES_AT == 2_969_600
+        && SIZE == 2_981_888
 );
 
 /// OFD 锁用的字节，在文件尾以后（Mac 上文件尾以后照样能锁）：表锁一个，每个槽一个
@@ -100,6 +106,8 @@ impl Kind {
 
 pub(crate) struct Shared {
     file: OwnedFd,
+    /// 表在哪个文件夹里：表里放不下的（[`named`] 的长描述符）放在它旁边
+    folder: std::path::PathBuf,
     base: *mut u8,
     /// 进程里的那一半表锁（OFD 锁是跟着打开的文件走的，同一个进程的几个线程挡不住彼此）
     table: Mutex<()>,
@@ -126,9 +134,9 @@ pub(crate) fn shared() -> Option<&'static Shared> {
         .get_or_init(|| {
             let folder = crate::base_folder_from(|name| std::env::var_os(name))?;
             let _ = std::fs::create_dir_all(&folder);
-            // 表的样子改了就换文件名（第 2 版加了有名字的对象，ADR 0288）。名字里带上有几页：改了样子忘了换版本号、
+            // 表的样子改了就换文件名（第 2 版加了有名字的对象，ADR 0288；第 3 版槽从 128 个加到 512 个）。名字里带上有几页：改了样子忘了换版本号、
             // 长短又变了的，也不会去开长短不对的旧表、悄悄只管自己（ADR 0288 开发时踩过）
-            let path = folder.join(format!("shared-table-2-{}", SIZE / 4096));
+            let path = folder.join(format!("shared-table-3-{}", SIZE / 4096));
             Shared::open(&path)
                 .inspect_err(|error| {
                     if crate::verbose() {
@@ -219,6 +227,7 @@ impl Shared {
         let _ = ofd(file.as_raw_fd(), TABLE_BYTE, libc::F_UNLCK, false);
         Ok(Shared {
             file,
+            folder: path.parent().unwrap_or(path).to_path_buf(),
             base: prepared?,
             table: Mutex::new(()),
             slot: OnceLock::new(),
@@ -278,7 +287,11 @@ impl Shared {
     fn bucket(&self, bucket: usize, word: usize) -> &AtomicU64 {
         self.word(Self::bucket_at(bucket, word))
     }
-    /// 一项的第几个字：0 设备号、1 inode、2 种类（0 是没用过）、3 往后是掩码
+    /// 一项的种类，0 是没用过
+    fn kind(&self, entry: usize) -> &AtomicU64 {
+        self.word(KIND_AT + entry * 8)
+    }
+    /// 一项的第几个字：0 设备号、1 inode、[`MASK`] 往后是掩码
     fn field_at(entry: usize, field: usize) -> usize {
         ENTRY_AT + (entry * ENTRY_WORDS + field) * 8
     }
@@ -286,7 +299,7 @@ impl Shared {
         self.word(Self::field_at(entry, field))
     }
     fn used(&self, entry: usize) -> bool {
-        (0..WORDS).any(|w| self.field(entry, 3 + w).load(Ordering::Acquire) != 0)
+        (0..WORDS).any(|w| self.field(entry, MASK + w).load(Ordering::Acquire) != 0)
     }
 
     /// 拿着表锁做 `f`
@@ -311,7 +324,7 @@ impl Shared {
                 Some(slot)
             });
             if slot.is_none() && crate::verbose() {
-                eprintln!("几个进程共用的表：{SLOTS} 个槽都有人，这个进程的锁和 section 别的进程看不到");
+                eprintln!("几个进程共用的表：{SLOTS} 个槽都有人，这个进程的锁和 section 别的进程看不到，也开不了窗口");
             }
             slot
         })
@@ -326,10 +339,10 @@ impl Shared {
                 let page = w * 64 + pages.trailing_zeros() as usize;
                 pages &= pages - 1;
                 let (low, high) = (page * 4096, page * 4096 + 4096);
-                // 这一页里有字的桶、项（项 40 个字节，会跨页：两头各往外多算一个）
-                if high > BUCKET_AT && low < ENTRY_AT {
+                // 这一页里有字的桶、项（项 80 个字节，会跨页：两头各往外多算一个）
+                if high > BUCKET_AT && low < KIND_AT {
                     let first = (low.max(BUCKET_AT) - BUCKET_AT) / (WORDS * 8);
-                    let last = (high.min(ENTRY_AT) - BUCKET_AT).div_ceil(WORDS * 8).min(BUCKETS);
+                    let last = (high.min(KIND_AT) - BUCKET_AT).div_ceil(WORDS * 8).min(BUCKETS);
                     for b in first..last {
                         let at = self.bucket(b, word);
                         if at.load(Ordering::Relaxed) & bit != 0 {
@@ -341,7 +354,7 @@ impl Shared {
                     let first = (low.max(ENTRY_AT) - ENTRY_AT) / (ENTRY_WORDS * 8);
                     let last = ((high - ENTRY_AT) / (ENTRY_WORDS * 8) + 1).min(ENTRIES);
                     for e in first..last {
-                        let at = self.field(e, 3 + word);
+                        let at = self.field(e, MASK + word);
                         if at.load(Ordering::Relaxed) & bit != 0 {
                             at.fetch_and(!bit, Ordering::AcqRel);
                             self.tidy(e);
@@ -357,11 +370,11 @@ impl Shared {
     /// 在表锁里：用过又空了的项能改回没用过的都改回去。表在盘上、几个进程一直用着，[`Self::tidy`] 只收拾后面挨着没用过的项，
     /// 表一旦被空项占满（量到过：16384 项里 16376 项是空项、一项没用过的都没有），以后每次找都要把整张表走一遍。
     /// 在用的项不动，从它散列到的位置到它中间的项也留着（找它的人要走过它们），所以不拿表锁看表的人照样找得到自己的项。
-    /// 每个进程占到槽时扫一遍：16384 项，几十微秒
+    /// 每个进程占到槽时扫一遍：16384 项的种类挨在一起，几十微秒
     fn sweep(&self) {
         let mut keep = vec![false; ENTRIES];
         for e in 0..ENTRIES {
-            if self.field(e, 2).load(Ordering::Acquire) == 0 || !self.used(e) {
+            if self.kind(e).load(Ordering::Acquire) == 0 || !self.used(e) {
                 continue;
             }
             let id = (self.field(e, 0).load(Ordering::Acquire), self.field(e, 1).load(Ordering::Acquire));
@@ -373,8 +386,8 @@ impl Shared {
             keep[e] = true;
         }
         for (e, keep) in keep.into_iter().enumerate() {
-            if !keep && self.field(e, 2).load(Ordering::Acquire) != 0 {
-                self.field(e, 2).store(0, Ordering::Release);
+            if !keep && self.kind(e).load(Ordering::Acquire) != 0 {
+                self.kind(e).store(0, Ordering::Release);
             }
         }
     }
@@ -435,7 +448,7 @@ impl Shared {
         let mut free = None;
         for step in 0..ENTRIES {
             let e = (start + step) % ENTRIES;
-            let k = self.field(e, 2).load(Ordering::Acquire);
+            let k = self.kind(e).load(Ordering::Acquire);
             if k == 0 {
                 // 没用过的：再往后不会有这个文件了
                 return (None, free.or(Some(e)));
@@ -454,14 +467,14 @@ impl Shared {
 
     /// 在表锁里：`entry` 空了、后面一项没用过，就把它和前面挨着的空项都改回没用过，以后找的时候不用走那么远
     fn tidy(&self, entry: usize) {
-        if self.used(entry) || self.field((entry + 1) % ENTRIES, 2).load(Ordering::Acquire) != 0 {
+        if self.used(entry) || self.kind((entry + 1) % ENTRIES).load(Ordering::Acquire) != 0 {
             return;
         }
         let mut e = entry;
         loop {
-            self.field(e, 2).store(0, Ordering::Release);
+            self.kind(e).store(0, Ordering::Release);
             e = (e + ENTRIES - 1) % ENTRIES;
-            if e == entry || self.used(e) || self.field(e, 2).load(Ordering::Acquire) == 0 {
+            if e == entry || self.used(e) || self.kind(e).load(Ordering::Acquire) == 0 {
                 break;
             }
         }
@@ -485,10 +498,10 @@ impl Shared {
         if found.is_none() {
             self.field(e, 0).store(id.0, Ordering::Release);
             self.field(e, 1).store(id.1, Ordering::Release);
-            self.field(e, 2).store(kind as u64, Ordering::Release);
+            self.kind(e).store(kind as u64, Ordering::Release);
         }
-        self.mark(slot, Self::field_at(e, 3 + slot / 64));
-        self.field(e, 3 + slot / 64).fetch_or(1 << (slot % 64), Ordering::AcqRel);
+        self.mark(slot, Self::field_at(e, MASK + slot / 64));
+        self.field(e, MASK + slot / 64).fetch_or(1 << (slot % 64), Ordering::AcqRel);
     }
 
     /// 这个进程 `id` 这一种的东西都没了（最后一个）
@@ -496,7 +509,7 @@ impl Shared {
         let Some(&Some(slot)) = self.slot.get() else { return };
         self.locked(|| {
             if let (Some(e), _) = self.find(id, kind) {
-                self.field(e, 3 + slot / 64).fetch_and(!(1 << (slot % 64)), Ordering::AcqRel);
+                self.field(e, MASK + slot / 64).fetch_and(!(1 << (slot % 64)), Ordering::AcqRel);
                 self.tidy(e);
             }
         });
@@ -513,7 +526,7 @@ impl Shared {
     fn alive_others(&self, entry: usize, mine: Option<usize>) -> bool {
         let mut alive = false;
         for w in 0..WORDS {
-            let mut bits = self.field(entry, 3 + w).load(Ordering::Acquire);
+            let mut bits = self.field(entry, MASK + w).load(Ordering::Acquire);
             while bits != 0 {
                 let bit = bits.trailing_zeros() as usize;
                 bits &= bits - 1;
@@ -525,7 +538,7 @@ impl Shared {
                 if held_elsewhere(self.raw(), SLOT_BYTE + slot as i64, 1, libc::F_WRLCK).unwrap_or(true) {
                     alive = true;
                 } else {
-                    self.field(entry, 3 + w).fetch_and(!(1 << bit), Ordering::AcqRel);
+                    self.field(entry, MASK + w).fetch_and(!(1 << bit), Ordering::AcqRel);
                 }
             }
         }
@@ -546,7 +559,7 @@ impl Shared {
         let mine = self.slot.get().copied().flatten();
         let others_marked = |e: usize| {
             (0..WORDS).any(|w| {
-                let mut bits = self.field(e, 3 + w).load(Ordering::Acquire);
+                let mut bits = self.field(e, MASK + w).load(Ordering::Acquire);
                 if let Some(slot) = mine.filter(|s| s / 64 == w) {
                     bits &= !(1 << (slot % 64));
                 }
@@ -586,7 +599,7 @@ impl Shared {
         let mut emptied = [usize::MAX; 6];
         for (i, b) in removed.bits().enumerate() {
             if let (Some(e), _) = self.find(id, Kind::share(b)) {
-                self.field(e, 3 + slot / 64).fetch_and(!(1 << (slot % 64)), Ordering::AcqRel);
+                self.field(e, MASK + slot / 64).fetch_and(!(1 << (slot % 64)), Ordering::AcqRel);
                 if !self.used(e) && i < emptied.len() {
                     emptied[i] = e;
                 }
@@ -769,6 +782,58 @@ mod tests {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
+    /// 占住 `slots` 这些槽，装作有这么多个别的进程（锁是跟着打开走的，一次打开就占得住）
+    fn crowd(path: &std::path::Path, slots: std::ops::Range<usize>) -> Shared {
+        let others = Shared::open(path).unwrap();
+        for slot in slots {
+            ofd(others.raw(), SLOT_BYTE + slot as i64, libc::F_WRLCK, false).unwrap();
+        }
+        others
+    }
+
+    /// 同时开着三百个进程（PL/inherit_many、window_among_many）：后面的槽记的东西、窗口的段、互斥体的拥有者，别的进程都认得
+    #[test]
+    fn processes_beyond_the_first_hundreds_are_told_apart() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, first) = table("crowd");
+        assert_eq!(first.claim_range().map(|range| range.block), Some(0));
+        let (_some, _more) = (crowd(&path, 1..44), crowd(&path, 45..300));
+        // 第 44、300 个槽加一以后低 8 位都是 0x2d：不能当成一个
+        let (middle, late) = (Shared::open(&path).unwrap(), Shared::open(&path).unwrap());
+        assert_eq!(middle.claim_range().map(|range| range.block), Some(1));
+        late.record_add(FILE, Kind::Section);
+        late.hint_add(FILE);
+        assert_eq!((middle.slot(), late.slot()), (Some(44), Some(300)));
+        assert!(first.others_have(FILE, Kind::Section) && first.others_may_lock(FILE));
+        assert_eq!(late.claim_range().map(|range| range.block), Some(2));
+        let me = Some(std::process::id());
+        assert_eq!([0, 1, 2].map(|block| middle.range_owner(block)), [me, None, me]);
+        assert_eq!([0, 1, 2].map(|block| late.range_owner(block)), [me, me, None]);
+        // 它没了：东西都没了，段给下一个，句柄的高 16 位换了；第 44 个的还在
+        drop(late);
+        assert!(!first.others_have(FILE, Kind::Section));
+        let next = Shared::open(&path).unwrap();
+        next.record_add((9, 9), Kind::Section);
+        assert_eq!(next.slot(), Some(300));
+        assert!(!first.others_may_lock(FILE));
+        assert_eq!([1, 2].map(|block| first.range_owner(block)), [me, None]);
+        let again = next.claim_range().unwrap();
+        assert_eq!((again.block, again.uses != 0), (2, true));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// 槽真的满了：多出来的这个不占段，也不从头自己数（会和别的进程的窗口撞句柄），窗口开不成；表打不开的（没有别的进程看得到）才自己数
+    #[test]
+    fn a_process_without_a_slot_does_not_make_up_window_handles() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, late) = table("full");
+        let _others = crowd(&path, 0..SLOTS);
+        assert_eq!(ranges::claim_in(Some(&late)), None);
+        assert_eq!(late.slot(), None);
+        assert_eq!([0, 1].map(|_| ranges::claim_in(None).map(|range| range.block)), [Some(0), Some(1)]);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
     /// 盘上的表被用过又空了的项占满（量到过 16384 项里 16376 项，每次找都走完整张表，7-Zip 解压慢 1 秒多）：
     /// 新进程占到槽时扫一遍，空项改回没用过；在用的项和找它要走过的那几项留着，还找得到
     #[test]
@@ -787,19 +852,19 @@ mod tests {
         }
         // 别的每一项都弄成用过又空了的
         for e in 0..ENTRIES {
-            if a.field(e, 2).load(Ordering::Acquire) == 0 {
+            if a.kind(e).load(Ordering::Acquire) == 0 {
                 a.field(e, 0).store(5, Ordering::Release);
                 a.field(e, 1).store(e as u64, Ordering::Release);
-                a.field(e, 2).store(Kind::Section as u64, Ordering::Release);
+                a.kind(e).store(Kind::Section as u64, Ordering::Release);
             }
         }
         let b = Shared::open(&path).unwrap();
         b.record_add((6, 6), Kind::Section);
         assert!(b.others_have(FILE, Kind::Section), "a 的项还找得到");
-        let empty = (0..ENTRIES).filter(|&e| a.field(e, 2).load(Ordering::Acquire) == 0).count();
+        let empty = (0..ENTRIES).filter(|&e| a.kind(e).load(Ordering::Acquire) == 0).count();
         assert!(empty > ENTRIES - 8, "空项改回了没用过：{empty}");
         for step in 0..2 {
-            assert_ne!(a.field((start + step) % ENTRIES, 2).load(Ordering::Acquire), 0, "找 a 的项要走过的留着");
+            assert_ne!(a.kind((start + step) % ENTRIES).load(Ordering::Acquire), 0, "找 a 的项要走过的留着");
         }
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
@@ -815,7 +880,7 @@ mod tests {
             assert!(a.share_take((2, i), reader, reader.flags()));
             a.share_drop((2, i), reader.flags());
         }
-        let left = (0..ENTRIES).filter(|&e| a.field(e, 2).load(Ordering::Acquire) != 0).count();
+        let left = (0..ENTRIES).filter(|&e| a.kind(e).load(Ordering::Acquire) != 0).count();
         assert_eq!(left, 0);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
@@ -840,7 +905,7 @@ mod tests {
         a.record_remove(same[2], Kind::Section);
         a.record_remove(same[0], Kind::Section);
         for step in 0..3 {
-            assert_eq!(a.field((start + step) % ENTRIES, 2).load(Ordering::Acquire), 0);
+            assert_eq!(a.kind((start + step) % ENTRIES).load(Ordering::Acquire), 0);
         }
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }

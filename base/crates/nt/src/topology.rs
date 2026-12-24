@@ -257,18 +257,40 @@ impl Records {
     }
 }
 
+/// 底座跑不跑得了给这种处理器的程序（文档「IMAGE_FILE_MACHINE_*」）：现在只有 x64。说能跑哪几种（[`machines`]）和开程序时收不收
+/// （`NtCreateUserProcess`）都照这里，两边不会对不上。32 位 x86 要 WOW64，还没做；做了在这里加上
+pub fn runs(machine: u16) -> bool {
+    machine == base_pe::MACHINE_AMD64
+}
+
 /// 支持哪些处理器的程序：每种 4 个字节，低 16 位是文档「IMAGE_FILE_MACHINE_*」，往上依次是内核能跑、程序能跑、
 /// 是这台机器自己的、问的那个进程就是它，最后 4 个 0（tools/nt-answers/chromium/objtype.c 的 OT/machines_40：x64 是 F8664；
-/// 没说哪个进程的少最后那一位，machines_null_process）。真 Windows 还有一条 12014C（32 位程序，经 WOW64），我们跑不了 32 位的，
-/// 不说能跑
+/// 没说哪个进程的少最后那一位，machines_null_process）。真 Windows 还有一条 12014C（32 位程序，经 WOW64），跑得了
+/// （[`runs`]）才说：程序照它挑装 32 位还是 64 位的（文档「IsWow64GuestMachineSupported」）。
+///
+/// 所以 `NtQuerySystemInformationEx` 的 `/machines`、`/machines_no_process`、`/machines_2`、`/machines_short`、`/machines_empty`，
+/// 和 `OT/machines_*`，跟真 Windows 不一样：少一条，要的大小是 8 不是 c。故意的：说了能跑、真去开却开不了更糟（chromium/secname6.c）
 pub fn machines(of_a_process: bool) -> Vec<u8> {
     let amd64 = 0x7_8664 | if of_a_process { 1 << 19 } else { 0 };
-    [amd64, 0u32].iter().flat_map(|m| m.to_le_bytes()).collect()
+    let x86 = runs(base_pe::MACHINE_I386).then_some(0x12_014C);
+    [Some(amd64), x86, Some(0u32)].iter().flatten().flat_map(|m| m.to_le_bytes()).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 说能跑的，就是真开得起来的那几种；x64 那条和真 Windows 一样（`OT/machines_40`、`/machines_no_process`）
+    #[test]
+    fn only_programs_that_really_run_are_listed() {
+        let listed = |of_a_process| -> Vec<u32> {
+            machines(of_a_process).as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect()
+        };
+        assert_eq!((listed(true), listed(false)), (vec![0xF_8664, 0], vec![0x7_8664, 0]));
+        for machine in [base_pe::MACHINE_I386, base_pe::MACHINE_AMD64, base_pe::MACHINE_ARM64, 0x1C4] {
+            assert_eq!(listed(true).iter().any(|&m| m as u16 == machine), runs(machine), "{machine:x}");
+        }
+    }
 
     /// 两档：4 个慢核共用一块二级缓存，8 个快核每 4 个共用一块
     fn two_levels() -> Topology {

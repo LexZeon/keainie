@@ -16,7 +16,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// - 从最小化回来的叫弹窗出来（SW_PARENTOPENING），焦点还给它，再补一条 WM_ACTIVATE（`zn_owner_restore`、`zn_showmin_restore`）；
     /// - SW_MINIMIZE 换别的窗口当活动窗口（`zn_min`）
     ///
-    /// 别的线程请的（`outside`，[`Placing::outside`]）不换活动窗口
+    /// 输入没连着的线程请的：最小化的不拿走焦点，是前台窗口才换一个（真 Windows 2025 的 `Window/seam_third_min`、`seam_third_min_active`）。
+    /// 后台的线程的窗口从最小化还原，它没有别的窗口开着的，谁请的都到前台来，也不算用掉那一回（`seam_own_restore`、`seam_restore_*`）
     pub(super) fn change_state(&self, hwnd: u32, step: Step, asker: Asker) {
         let at = u64::from(hwnd);
         let Some(now) = self.windows.with(at, |w| State::of(w.style)) else { return };
@@ -33,11 +34,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if step.to == State::Minimized {
             self.tell_popups(hwnd, false);
             let focus = self.input.of(Self::thread_id()).focus;
-            if focus != 0 && (focus == hwnd || self.windows.descendants(hwnd, None).contains(&focus)) {
+            let inside = || focus == hwnd || self.windows.descendants(hwnd, None).contains(&focus);
+            if asker.inside() && focus != 0 && inside() {
                 self.change_focus(0);
             }
         }
-        if !self.go_to_state(hwnd, now, step, info, asker) {
+        let me = Self::thread_id();
+        let comes = now == State::Minimized && !self.in_front(me) && !self.has_open(me);
+        let activation = if comes { Activation::Come } else { Activation::Usual };
+        if !self.go_to_state(hwnd, now, step, info, activation, asker) {
             return;
         }
         if now == State::Minimized {
@@ -50,13 +55,30 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             let _ = self.send(hwnd, WM_ACTIVATE, WA_ACTIVE.into(), 0);
         }
-        if step.next && asker.activates() {
-            self.activate_next(hwnd, true, true);
+        if step.next && (asker.inside() || self.input.foreground() == hwnd) {
+            self.activate_next(hwnd, Gone::Minimized { by: Self::asked_by(asker) });
         }
     }
 
+    /// `thread` 有没有开着的顶层窗口（看得见、没最小化）
+    fn has_open(&self, thread: u64) -> bool {
+        let open = |w: &Window| w.style & (WS_VISIBLE | WS_MINIMIZE) == WS_VISIBLE;
+        self.windows
+            .top_levels(thread)
+            .into_iter()
+            .any(|hwnd| self.windows.with(hwnd.into(), |w| open(w)) == Some(true))
+    }
+
     /// 算出新的矩形、记下还原要的，摆过去。`info` 是最大化问回来的 MINMAXINFO。答窗口还在不在
-    fn go_to_state(&self, hwnd: u32, now: State, step: Step, info: Option<[i32; 10]>, asker: Asker) -> bool {
+    fn go_to_state(
+        &self,
+        hwnd: u32,
+        now: State,
+        step: Step,
+        info: Option<[i32; 10]>,
+        activation: Activation,
+        asker: Asker,
+    ) -> bool {
         let at = u64::from(hwnd);
         // 从平常的样子变走，记下现在的矩形
         let kept = self.windows.with(at, |w| {
@@ -126,7 +148,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             cy: rect.height(),
             flags: step.flags,
         };
-        self.place_as(&[pos], Some(step.to), true, asker);
+        self.place_as(&[pos], Some(step.to), activation, asker);
         self.windows.full(at).is_some()
     }
 
@@ -147,11 +169,31 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             _ => None,
         };
         let flags = SWP_STATECHANGED | SWP_FRAMECHANGED | SWP_NOACTIVATE | copy;
-        self.go_to_state(hwnd, to, Step { to, flags, reopen: false, next: false, forget: false }, info, Asker::Me);
+        let step = Step { to, flags, reopen: false, next: false, forget: false };
+        self.go_to_state(hwnd, to, step, info, Activation::Usual, Asker::Me);
     }
 
-    /// SW_FORCEMINIMIZE：不发 WM_SHOWWINDOW、WM_WINDOWPOSCHANGING，直接藏起来，换别的窗口当活动窗口（`zm_forcemin`）
+    /// 谁叫这条线程动窗口的
+    fn asked_by(asker: Asker) -> u64 {
+        match asker {
+            Asker::Other(from) => from,
+            _ => Self::thread_id(),
+        }
+    }
+
+    /// SW_FORCEMINIMIZE：不发 WM_SHOWWINDOW、WM_WINDOWPOSCHANGING，直接藏起来，换别的窗口当活动窗口（`zm_forcemin`）。
+    /// 别的线程请的不藏：先换别的窗口激活，再最小化（真 Windows 2025 的 `Window/seam_third_force_min`、`seam_joined_force_min`）
     pub(super) fn force_minimize(&self, hwnd: u32, asker: Asker) {
+        if asker != Asker::Me {
+            let now = self.windows.with(u64::from(hwnd), |w| (w.style & WS_VISIBLE != 0).then(|| State::of(w.style)));
+            let Some(now) = now.flatten().filter(|&now| now != State::Minimized) else { return };
+            self.tell_popups(hwnd, false);
+            self.activate_next(hwnd, Gone::Minimized { by: Self::asked_by(asker) });
+            let flags = SWP_STATECHANGED | SWP_FRAMECHANGED | SWP_NOACTIVATE | zoom::SWP_NOCOPYBITS;
+            let step = Step { to: State::Minimized, flags, reopen: false, next: false, forget: false };
+            self.go_to_state(hwnd, now, step, None, Activation::Usual, asker);
+            return;
+        }
         let gone = self.windows.with(u64::from(hwnd), |w| {
             let was = w.style & WS_VISIBLE != 0;
             w.style &= !WS_VISIBLE;
@@ -167,9 +209,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             mac.hide();
             self.check_covering();
         }
-        if asker.activates() {
-            self.activate_next(hwnd, true, true);
-        }
+        self.activate_next(hwnd, Gone::Hidden);
     }
 
     /// 文档「WM_GETMINMAXINFO」：填好默认的问窗口过程，答它带回来的 MINMAXINFO（10 个数，[`zoom::min_max_info`]）。窗口没了答 None

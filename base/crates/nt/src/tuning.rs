@@ -6,6 +6,7 @@
 //! 「SetThreadInformation」「SetProcessInformation」；没有公开文档的类，怎么答照真 Windows
 //! （tools/nt-answers/q_infoset.h、q_infoset2.h，注释里带 `/` 的是题名）。这里只记、只算，叫 Mac 照着排由宿主做。
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::Status;
@@ -254,9 +255,72 @@ impl Tuning {
     }
 }
 
+/// 一个进程怎么跑，别的进程也查得到的几样（查进程的第 0、18、21、22 类）。每个进程自己的，别的进程要问它；结束以后真 Windows
+/// 照样答最后的样子（chromium/secname3.c 的 `ended_all`、`killed_all`），所以跟着退出码一起交给等着的，记在他们的进程对象上
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Look {
+    pub foreground: bool,
+    /// 优先级类别
+    pub class: u8,
+    /// 基本优先级（类别的，或者直接设的）
+    pub base: u8,
+    /// 关了临时提升
+    pub no_boost: bool,
+    /// 0 是没设过：全部处理器
+    affinity: u64,
+}
+
+impl Look {
+    /// 刚开的
+    pub const NEW: Look = Look { foreground: false, class: CLASS_NORMAL, base: 8, no_boost: false, affinity: 0 };
+
+    pub fn affinity(&self, system: u64) -> u64 {
+        match self.affinity {
+            0 => system,
+            own => own,
+        }
+    }
+
+    /// 换类别，规矩同 [`ProcessTuning::set_class`]。真 Windows 上结束了的进程还换得了、读回来是新的，掩码、临时提升就不行了
+    /// （chromium/secname3.c 的 `over_set`、`over_after_set`）
+    pub fn with_class(self, class: u8) -> Result<Look, Status> {
+        let base = class_base(class).ok_or(Status::INVALID_PARAMETER)?;
+        let (class, base) = if class == CLASS_REALTIME { (CLASS_HIGH, 13) } else { (class, base) };
+        Ok(Look { class, base: base as u8, ..self })
+    }
+
+    /// 它开的子进程一开始的样子。文档「CreateProcessW」的 dwCreationFlags：没说类别的是普通，只有父进程是 IDLE、BELOW_NORMAL 时
+    /// 跟父进程；文档「SetProcessAffinityMask」：「Process affinity is inherited by any child process」。
+    /// 临时提升不跟（chromium/secname3.c 的 `from_idle` 这几行）
+    pub fn for_child(self) -> Look {
+        let class = if matches!(self.class, CLASS_IDLE | CLASS_BELOW_NORMAL) { self.class } else { CLASS_NORMAL };
+        Look { affinity: self.affinity, ..Look::NEW.with_class(class).unwrap_or(Look::NEW) }
+    }
+
+    /// 交给别的进程的样子：两个数
+    pub const fn to_words(self) -> [u64; 2] {
+        let bytes = [self.foreground as u8, self.class, self.base, self.no_boost as u8, 0, 0, 0, 0];
+        [u64::from_le_bytes(bytes), self.affinity]
+    }
+    pub fn from_words([first, affinity]: [u64; 2]) -> Look {
+        let [foreground, class, base, no_boost, ..] = first.to_le_bytes();
+        Look { foreground: foreground != 0, class, base, no_boost: no_boost != 0, affinity }
+    }
+}
+
+impl Default for Look {
+    fn default() -> Look {
+        Look::NEW
+    }
+}
+
 /// 这个进程的
 #[derive(Debug)]
-pub struct ProcessTuning(Mutex<ProcessState>);
+pub struct ProcessTuning {
+    state: Mutex<ProcessState>,
+    /// [`Look`] 的两个数，跟着 `state` 变：崩溃的信号处理里也要交出去，那里不能等锁
+    look: [AtomicU64; 2],
+}
 
 #[derive(Debug)]
 struct ProcessState {
@@ -290,7 +354,9 @@ const WORKING_SET_LEAST: u64 = 0x1_4000;
 
 impl ProcessTuning {
     pub const fn new() -> ProcessTuning {
-        ProcessTuning(Mutex::new(ProcessState {
+        let [first, second] = Look::NEW.to_words();
+        let look = [AtomicU64::new(first), AtomicU64::new(second)];
+        let state = Mutex::new(ProcessState {
             foreground: false,
             class: CLASS_NORMAL,
             base: None,
@@ -303,58 +369,68 @@ impl ProcessTuning {
             debug_flags: 1,
             working_set: WORKING_SET,
             mitigation: [None; MITIGATIONS],
-        }))
+        });
+        ProcessTuning { state, look }
     }
     fn state(&self) -> MutexGuard<'_, ProcessState> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
-    /// 第 18 类的两个字节：是不是前台、类别
-    pub fn class(&self) -> [u8; 2] {
-        let state = self.state();
-        [state.foreground.into(), state.class]
+    /// 改 [`Look`] 里有的几样都从这里走：改完照着更新
+    fn change(&self, change: impl FnOnce(&mut ProcessState)) {
+        let mut state = self.state();
+        change(&mut state);
+        let look = Look {
+            foreground: state.foreground,
+            class: state.class,
+            base: state.base.or_else(|| class_base(state.class)).unwrap_or(8) as u8,
+            no_boost: state.no_boost,
+            affinity: state.affinity,
+        };
+        for (place, word) in self.look.iter().zip(look.to_words()) {
+            place.store(word, Ordering::Release);
+        }
+    }
+    /// 现在的样子。不等锁，信号处理里也能问
+    pub fn look(&self) -> Look {
+        Look::from_words(self.look.each_ref().map(|word| word.load(Ordering::Acquire)))
+    }
+    /// 刚开的子进程：照父进程给的开始（[`Look::for_child`]）
+    pub fn start_as(&self, look: Look) {
+        self.change(|state| (state.class, state.affinity) = (look.class, look.affinity));
     }
     /// 换类别（`/priority_class_*`）。前台那一格读回来是 0（`/priority_class_foreground` 的 back=0002）。
     /// 实时的要特权：Nt 这一层真 Windows 答 C0000061、不变（`/user_class_realtime`），它的 kernelbase 这时改要「高」、答成功
     /// （`/user_win32_realtime`：ok=1、读回来 80）；借来的 kernelbase 原样传下来、答什么就是什么，所以照后一样做
     pub fn set_class(&self, class: u8) -> Result<(), Status> {
-        class_base(class).ok_or(Status::INVALID_PARAMETER)?;
-        let mut state = self.state();
-        state.class = if class == CLASS_REALTIME { CLASS_HIGH } else { class };
-        state.base = None;
+        let look = Look::NEW.with_class(class)?;
+        self.change(|state| (state.class, state.base) = (look.class, None));
         Ok(())
     }
     /// 直接设基本优先级（`/base_priority_*`、`/user_process_base_30`）
     pub fn set_base_priority(&self, value: i32) -> Result<(), Status> {
         match value {
-            1..REAL_TIME => self.state().base = Some(value),
+            1..REAL_TIME => self.change(|state| state.base = Some(value)),
             REAL_TIME..=HIGHEST => return Err(Status::PRIVILEGE_NOT_HELD),
             _ => return Err(Status::INVALID_PARAMETER),
         }
         Ok(())
     }
     pub fn base_priority(&self) -> i32 {
-        let state = self.state();
-        state.base.or_else(|| class_base(state.class)).unwrap_or(8)
+        self.look().base.into()
     }
     pub fn affinity(&self, system: u64) -> u64 {
-        match self.state().affinity {
-            0 => system,
-            own => own,
-        }
+        self.look().affinity(system)
     }
     /// 进程的掩码只收有的处理器（`/affinity_zero`、`_beyond`、`_all_ones` 都答 C000000D）
     pub fn set_affinity(&self, mask: u64, system: u64) -> Result<(), Status> {
         if mask == 0 || mask & !system != 0 {
             return Err(Status::INVALID_PARAMETER);
         }
-        self.state().affinity = mask;
+        self.change(|state| state.affinity = mask);
         Ok(())
     }
-    pub fn no_boost(&self) -> bool {
-        self.state().no_boost
-    }
     pub fn set_no_boost(&self, off: bool) {
-        self.state().no_boost = off;
+        self.change(|state| state.no_boost = off);
     }
     pub fn io(&self) -> u32 {
         self.state().io
@@ -426,21 +502,50 @@ impl ProcessTuning {
             Status::SUCCESS
         }
     }
-    /// 第 `policy` 项减灾现在的样子（真 Windows 的 `info_mitigation`）：没有的 C00000BB；没设过的，地址随机是 5
-    /// （文档「PROCESS_MITIGATION_ASLR_POLICY」：从下往上随机、64 位随机），用户影子栈是 0x100，别的 0
+    /// 第 `policy` 项减灾现在的样子（真 Windows 的 `info_mitigation`）：没有的 C00000BB
     pub fn mitigation(&self, policy: u32) -> Result<u32, Status> {
         let slot = mitigation_slot(policy)?;
-        Ok(self.state().mitigation[slot].unwrap_or(match policy {
-            1 => 5,
-            15 => 0x100,
-            _ => 0,
-        }))
+        Ok(self.state().mitigation[slot].unwrap_or(mitigation_at_first(policy)))
     }
-    /// 设一项减灾：文档「SetProcessMitigationPolicy」说设上的去不掉，所以只加不减
+    /// 设一项减灾（文档「SetProcessMitigationPolicy」「PROCESS_MITIGATION_*_POLICY」），怎么答照 tools/nt-answers/firefox/mitig.c 的
+    /// MG/bits*、MG/fresh*：设上的去不掉，只能往上加；不认识的位 C000000D，少了已经有的、不许再加的 C0000022
     pub fn set_mitigation(&self, policy: u32, flags: u32) -> Result<(), Status> {
         let slot = mitigation_slot(policy)?;
-        let now = self.mitigation(policy)?;
-        self.state().mitigation[slot] = Some(now | flags);
+        let known = match policy {
+            6 => 1,
+            3 | 9 | 16 => 3,
+            13 => 7,
+            1 | 2 | 4 => 0xf,
+            7 | 8 | 10 | 14 => 0x1f,
+            15 => 0x3ff,
+            // 查得到、设不了（MG/bits11、MG/bits12）
+            _ => return Err(Status::NOT_SUPPORTED),
+        };
+        if flags & !known != 0 {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let mut state = self.state();
+        let now = state.mitigation[slot].unwrap_or(mitigation_at_first(policy));
+        let (lost, new) = (now & !flags, flags & !now);
+        match policy {
+            // 64 位随机（4）少给了不算去掉，也去不掉（MG/aslr_*）
+            1 if lost & !4 == 0 => {}
+            // 流程保护要编的时候就带着，开着跑的改不了（MG/fresh7_*）
+            7 if flags & 0x18 != 0 => return Err(Status::NOT_SUPPORTED),
+            7 => return Err(Status::ACCESS_DENIED),
+            _ if lost != 0 => return Err(Status::ACCESS_DENIED),
+            // 「不许生成代码」「不许开子进程」的例外（线程可以退出、别的进程可以放开；安全进程可以开）：要和它一起设，设上以后不能再加
+            2 | 13 if new & 6 != 0 && flags & 1 == 0 => return Err(Status::INVALID_PARAMETER),
+            2 if now & 1 != 0 && new & 6 != 0 => return Err(Status::ACCESS_DENIED),
+            13 if now & 1 != 0 && new & 4 != 0 => return Err(Status::ACCESS_DENIED),
+            // 只装微软签的、只装应用商店签的，两样只能要一样；后一样普通程序要不到（MG/fresh8_*）
+            8 if flags & 3 == 3 => return Err(Status::INVALID_PARAMETER),
+            8 if new & 2 != 0 => return Err(Status::ACCESS_DENIED),
+            // 影子栈只有这两位能后来加（MG/bits15）
+            15 if new & !0x60 != 0 => return Err(Status::ACCESS_DENIED),
+            _ => {}
+        }
+        state.mitigation[slot] = Some(now | flags);
         Ok(())
     }
 }
@@ -448,6 +553,16 @@ impl ProcessTuning {
 impl Default for ProcessTuning {
     fn default() -> Self {
         ProcessTuning::new()
+    }
+}
+
+/// 没设过的减灾（真 Windows 的 `info_mitigation`）：地址随机是 5（文档「PROCESS_MITIGATION_ASLR_POLICY」：从下往上随机、64 位随机），
+/// 用户影子栈是 0x100，别的 0
+fn mitigation_at_first(policy: u32) -> u32 {
+    match policy {
+        1 => 5,
+        15 => 0x100,
+        _ => 0,
     }
 }
 
@@ -473,6 +588,51 @@ pub fn processor_within(actual: u32, mask: u64) -> u32 {
 mod tests {
     use super::*;
 
+    /// 别的进程看到的跟着每一次改变；交过去再读回来一样
+    #[test]
+    fn what_others_see_follows_every_change() {
+        let process = ProcessTuning::new();
+        assert_eq!(process.look(), Look::NEW);
+        process.set_class(CLASS_BELOW_NORMAL).unwrap();
+        process.set_affinity(2, 0xF).unwrap();
+        process.set_no_boost(true);
+        // 真 Windows（chromium/secname3.c 的 `runs_all`、`ended_all`）：第 18 类 0,5，第 0 类 mask=2 base=6，第 22 类 1
+        let look = process.look();
+        assert_eq!((look.foreground, look.class, look.base, look.no_boost), (false, 5, 6, true));
+        assert_eq!((look.affinity(0xF), Look::NEW.affinity(0xF)), (2, 0xF));
+        assert_eq!(Look::from_words(look.to_words()), look);
+        process.set_base_priority(9).unwrap();
+        assert_eq!((process.look().base, process.look().class), (9, 5));
+        process.set_class(CLASS_REALTIME).unwrap();
+        assert_eq!((process.look().base, process.look().class), (13, CLASS_HIGH), "直接设的没了");
+        // 结束以后再设类别：`over_after_set` 读回来是新的 0,3，base=d
+        let after = look.with_class(CLASS_HIGH).unwrap();
+        assert_eq!((after.class, after.base, after.no_boost, after.affinity), (3, 13, true, 2));
+        assert_eq!((look.with_class(CLASS_REALTIME), look.with_class(9)), (Ok(after), Err(Status::INVALID_PARAMETER)));
+    }
+
+    /// 真 Windows（chromium/secname3.c 的 `from_idle` 这几行）：IDLE、BELOW_NORMAL 跟下去，别的是普通；掩码跟，临时提升不跟
+    #[test]
+    fn a_child_starts_like_its_parent_only_when_the_parent_is_low() {
+        for (parent, child, base) in [
+            (CLASS_IDLE, CLASS_IDLE, 4),
+            (CLASS_BELOW_NORMAL, CLASS_BELOW_NORMAL, 6),
+            (CLASS_NORMAL, CLASS_NORMAL, 8),
+            (CLASS_ABOVE_NORMAL, CLASS_NORMAL, 8),
+            (CLASS_HIGH, CLASS_NORMAL, 8),
+        ] {
+            let process = ProcessTuning::new();
+            process.set_class(parent).unwrap();
+            process.set_affinity(1, 3).unwrap();
+            process.set_no_boost(true);
+            let started = ProcessTuning::new();
+            started.start_as(process.look().for_child());
+            let look = started.look();
+            assert_eq!((look.class, look.base, look.affinity, look.no_boost), (child, base, 1, false), "{parent}");
+        }
+        assert_eq!(Look::NEW.for_child(), Look::NEW, "没设过掩码的，子进程也算没设过");
+    }
+
     #[test]
     fn thread_priorities_follow_the_class_like_real_windows() {
         let process = ProcessTuning::new();
@@ -495,7 +655,87 @@ mod tests {
             assert_eq!(thread.set_increment(wrong, false), Err(Status::INVALID_PARAMETER));
         }
         assert_eq!(process.set_class(7), Err(Status::INVALID_PARAMETER));
-        assert_eq!(process.class(), [0, 3]);
+        assert_eq!(process.look().class, 3);
+    }
+
+    /// tools/nt-answers/firefox/mitig.c 的 MG/bits*、MG/nt_*：每一项认哪几位、去掉和不认识的怎么答
+    #[test]
+    fn mitigations_only_grow_and_only_by_known_bits() {
+        let denied = Err(Status::ACCESS_DENIED);
+        let wrong = Err(Status::INVALID_PARAMETER);
+        let none = Err(Status::NOT_SUPPORTED);
+        let process = ProcessTuning::new();
+        for (policy, had, can) in [
+            (1, 5, 0xa),
+            (2, 0, 9),
+            (3, 0, 3),
+            (4, 0, 0xf),
+            (6, 0, 1),
+            (8, 0, 0x1d),
+            (9, 0, 3),
+            (10, 0, 0x1f),
+            (13, 0, 3),
+            (14, 0, 0x1f),
+            (15, 0x100, 0x60),
+            (16, 0, 3),
+        ] {
+            assert_eq!(process.mitigation(policy), Ok(had), "{policy}");
+            assert_eq!(process.set_mitigation(policy, had), Ok(()), "{policy}：不改");
+            let mut now = had;
+            for bit in (0..32).map(|b| 1u32 << b).filter(|bit| had & bit == 0) {
+                let set = process.set_mitigation(policy, now | bit);
+                assert_eq!(set.is_ok(), can & bit != 0, "{policy} 加 {bit:x}");
+                now |= if set.is_ok() { bit } else { 0 };
+                assert_eq!(process.mitigation(policy), Ok(now), "{policy} 加 {bit:x} 以后");
+            }
+            assert_eq!(now, had | can, "{policy}");
+            assert_eq!(process.set_mitigation(policy, now | 0x8000_0000), wrong, "{policy}：不认识的位");
+            assert_eq!(process.set_mitigation(policy, 0), denied, "{policy}：去掉");
+            assert_eq!(process.mitigation(policy), Ok(now), "{policy}：去不掉");
+        }
+        // 程序是带着流程保护编的才有得设，我们答的是没有的样子：不改也拒绝
+        assert_eq!((process.set_mitigation(7, 0), process.set_mitigation(7, 1)), (denied, denied));
+        assert_eq!((process.set_mitigation(7, 0x8000_0000), process.mitigation(7)), (wrong, Ok(0)));
+        // 查得到、设不了的
+        for policy in [11, 12] {
+            assert_eq!((process.mitigation(policy), process.set_mitigation(policy, 1)), (Ok(0), none), "{policy}");
+        }
+        for policy in [0, 5, 17, 99, u32::MAX] {
+            assert_eq!((process.mitigation(policy), process.set_mitigation(policy, 1)), (none.map(|()| 0), none));
+        }
+        // 刚开的进程里头一回就设成这样（MG/fresh*）
+        for (policy, flags, want) in [
+            (1, 0, denied),
+            (1, 1, Ok(())),
+            (2, 2, wrong),
+            (2, 3, Ok(())),
+            (2, 4, wrong),
+            (2, 0xf, Ok(())),
+            (7, 8, none),
+            (7, 0x10, none),
+            (8, 2, denied),
+            (8, 3, wrong),
+            (8, 6, denied),
+            (8, 0x12, denied),
+            (13, 4, wrong),
+            (13, 5, Ok(())),
+            (15, 0, denied),
+            (15, 1, denied),
+            (15, 0x101, denied),
+            (15, 0x120, Ok(())),
+            // 认得、不许加的（MG/bits15 的 denied=29f），和不认得的分开
+            (15, 0x300, denied),
+            (15, 0x500, wrong),
+        ] {
+            assert_eq!(ProcessTuning::new().set_mitigation(policy, flags), want, "{policy} 设成 {flags:x}");
+        }
+        // 设上以后，例外不能再加（MG/bits2、MG/bits13）；64 位随机少给了也还在（MG/aslr_after）
+        let process = ProcessTuning::new();
+        process.set_mitigation(2, 1).unwrap();
+        process.set_mitigation(13, 1).unwrap();
+        process.set_mitigation(1, 1).unwrap();
+        assert_eq!([(2, 3), (2, 5), (13, 5)].map(|(p, f)| process.set_mitigation(p, f)), [denied; 3]);
+        assert_eq!((process.mitigation(1), process.set_mitigation(1, 4)), (Ok(5), denied));
     }
 
     #[test]
@@ -585,12 +825,7 @@ mod tests {
         assert_eq!(process.working_set(), (0x10_0000, 0x100_0000));
         assert_eq!(process.set_working_set(0x1000, 0x2000, false), Status::WORKING_SET_LIMIT_RANGE);
         assert_eq!(process.working_set(), (0x1_4000, 0x1_4000));
-        assert_eq!(process.mitigation(1), Ok(5));
-        assert_eq!(process.mitigation(99), Err(Status::NOT_SUPPORTED));
-        process.set_mitigation(10, 4).unwrap();
-        process.set_mitigation(10, 0).unwrap();
-        assert_eq!(process.mitigation(10), Ok(4), "设上的去不掉");
         process.set_class(CLASS_REALTIME).unwrap();
-        assert_eq!(process.class(), [0, CLASS_HIGH], "没有特权的只到「高」");
+        assert_eq!(process.look().class, CLASS_HIGH, "没有特权的只到「高」");
     }
 }

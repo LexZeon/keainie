@@ -10,7 +10,7 @@ use base_nt::metrics::Rect;
 use base_nt::paint::offset;
 use base_nt::scroll::*;
 
-mod bar;
+pub(super) mod bar;
 pub(super) use bar::{command, Live};
 
 /// 文档「System Error Codes」
@@ -32,8 +32,8 @@ fn style_bit(bar: usize) -> u32 {
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `NtUserSetScrollInfo(窗口, 哪条, SCROLLINFO *, 重画)`：答设完的位置（SetScrollPos 带 SIF_RETURNPREV 的答以前的）。
-    /// 窗口不在设 1400、条不对设 87、结构大小不对设 0，都答 0（`Window/scroll_bad_*`）。设完用得着的显示出来，用不着的藏起来
-    /// （带 SIF_DISABLENOSCROLL 的不藏）；显示着、要重画的当场画
+    /// 窗口不在设 1400、条不对设 87、结构大小不对设 0，都答 0（`Window/scroll_bad_*`）。设完显不显示、藏不藏照 [`after_set`]；
+    /// 显示着、要重画的当场画
     pub(super) fn set_scroll_info(&self, a: &Arguments) -> Status {
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
@@ -64,20 +64,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(0);
             return Status(0);
         }
-        let Some((answer, bars, style)) = self.windows.with(hwnd, |w| {
+        let Some((answer, before, after, style)) = self.windows.with(hwnd, |w| {
             let bars = w.scroll.get_or_insert_with(Default::default);
+            let before = bars[bar];
             let answer = set_and_enable(&mut bars[bar], &info);
-            (answer, *bars, w.style)
+            (answer, before, bars[bar], w.style)
         }) else {
             return Status(0);
         };
-        let shown = style & style_bit(bar) != 0;
-        if bars[bar].needed() && !shown {
-            self.show_bars(full, style_bit(bar), true);
-        } else if !bars[bar].needed() && shown && info.mask & SIF_DISABLENOSCROLL == 0 {
-            self.show_bars(full, style_bit(bar), false);
-        } else if shown && a.get(3) as u32 != 0 && self.visible(hwnd) {
-            self.draw_scroll_bars(full);
+        let bit = style_bit(bar);
+        let shown = style & bit != 0;
+        match after_set(&before, &after, &info, shown) {
+            AfterSet::Show => self.show_bars(full, bit, true),
+            AfterSet::Hide => self.show_bars(full, bit, false),
+            AfterSet::ShowLater => {
+                self.windows.with(hwnd, |w| w.style |= bit);
+            }
+            AfterSet::Keep if shown && a.get(3) as u32 != 0 && self.visible(hwnd) => self.draw_scroll_bars(full),
+            AfterSet::Keep => {}
         }
         Status(answer as u32)
     }

@@ -73,6 +73,22 @@ pub fn due<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Option<Inst
     }
 }
 
+/// 这样东西别的进程触发得了：几个进程共用的事件、信号量、互斥体，别的进程自己，作业。等它们的，就算这个进程里只剩一条线程，
+/// 也不是「没有谁能触发」（Python 的 multiprocessing 子进程就这样等父进程放信号量）
+pub fn from_elsewhere<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> bool {
+    handles.get(handle).is_ok_and(|opened| set_elsewhere(&opened.object))
+}
+
+fn set_elsewhere<H: Host>(object: &Object<H>) -> bool {
+    match object {
+        Object::Event(e) => e.is_shared(),
+        Object::Semaphore(s) => s.is_shared(),
+        Object::Mutant(m) => m.is_shared(),
+        Object::Process(_) | Object::Job(_) => true,
+        _ => false,
+    }
+}
+
 /// 等这个句柄时睡着等什么（[`wait_for_change_on`]）：变了会用 [`changed_at`] 说自己的那几种（事件、信号量、互斥体、计时器、
 /// 完成端口）是它自己；别的、句柄不对的是空的（什么变了都醒）
 pub fn key<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Vec<usize> {
@@ -269,6 +285,10 @@ impl<H: Host> Many<H> {
     /// 睡着时等什么（[`key`]）：有一个说不清的就是空的（什么变了都醒）
     pub fn keys(&self) -> Vec<usize> {
         self.objects.iter().map(object_key).collect::<Option<Vec<_>>>().unwrap_or_default()
+    }
+    /// 等的里面有没有别的进程触发得了的（[`from_elsewhere`]）
+    pub fn from_elsewhere(&self) -> bool {
+        self.objects.iter().any(set_elsewhere)
     }
     /// 等的几个里最早到点的计时器（[`due`]）：醒来再看
     pub fn due(&self) -> Option<Instant> {

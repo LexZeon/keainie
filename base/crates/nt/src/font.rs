@@ -15,6 +15,9 @@
 //!
 //! 字形怎么画（Mac 的 CoreText）在 host；这里只管数，所以在 arm64 上就能测。
 
+use crate::hint::{Look, Size};
+use crate::outline::{self, Fit, Matrix, Reach};
+
 /// LOGFONTW 多少字节（64 位、32 位程序一样）
 pub const LOGFONT_SIZE: usize = 92;
 /// TEXTMETRICW 多少字节：11 个 LONG、4 个 WCHAR、5 个 BYTE，对齐到 4
@@ -42,6 +45,14 @@ pub const FW_BOLD: i32 = 700;
 /// 文档「LOGFONTW」的 lfCharSet
 pub const ANSI_CHARSET: u8 = 0;
 pub const DEFAULT_CHARSET: u8 = 1;
+pub const MAC_CHARSET: u8 = 77;
+pub const SHIFTJIS_CHARSET: u8 = 128;
+pub const HANGUL_CHARSET: u8 = 129;
+pub const GB2312_CHARSET: u8 = 134;
+pub const CHINESEBIG5_CHARSET: u8 = 136;
+pub const THAI_CHARSET: u8 = 222;
+/// 文档「LOGFONTW」的 lfPitchAndFamily 低两位
+pub const FIXED_PITCH: u8 = 1;
 /// 文档「TEXTMETRICW」的 tmPitchAndFamily
 pub const TMPF_FIXED_PITCH: u8 = 1;
 pub const TMPF_VECTOR: u8 = 2;
@@ -51,6 +62,35 @@ pub const FF_SWISS: u8 = 0x20;
 pub const FF_MODERN: u8 = 0x30;
 pub const FF_SCRIPT: u8 = 0x40;
 pub const FF_DECORATIVE: u8 = 0x50;
+
+/// 程序要的字体没有，换成哪个（文档「LOGFONTW」：照字符集、宽窄、家族挑）。答案照真 Windows 的 `Window/nofont_*`。
+/// FF_SCRIPT、FF_DECORATIVE 在别的西文字符集里真 Windows 给 Segoe Script、Gabriola，Mac 没有像的，还给 Arial
+pub fn stand_in(char_set: u8, pitch_and_family: u8) -> &'static str {
+    let (pitch, family) = (pitch_and_family & 3, pitch_and_family & 0xf0);
+    let roman = family == FF_ROMAN;
+    // 说了 FF_MODERN 又说不等宽的，西文、中日韩当没说 FF_MODERN，别的字符集还是给等宽的
+    let common = matches!(
+        char_set,
+        ANSI_CHARSET | DEFAULT_CHARSET | SHIFTJIS_CHARSET | HANGUL_CHARSET | GB2312_CHARSET | CHINESEBIG5_CHARSET
+    );
+    let fixed = pitch == FIXED_PITCH || family == FF_MODERN && (pitch == 0 || !common);
+    match char_set {
+        SYMBOL_CHARSET if pitch == FIXED_PITCH && family != FF_MODERN => "Webdings",
+        SYMBOL_CHARSET if roman => "Symbol",
+        SYMBOL_CHARSET => "Wingdings",
+        SHIFTJIS_CHARSET | HANGUL_CHARSET | GB2312_CHARSET | CHINESEBIG5_CHARSET if roman && fixed => "NSimSun",
+        SHIFTJIS_CHARSET | HANGUL_CHARSET | GB2312_CHARSET | CHINESEBIG5_CHARSET if roman => "PMingLiU",
+        SHIFTJIS_CHARSET => ["MS PGothic", "MS Gothic"][usize::from(fixed)],
+        HANGUL_CHARSET => ["Gulim", "GulimChe"][usize::from(fixed)],
+        GB2312_CHARSET => ["SimSun", "NSimSun"][usize::from(fixed)],
+        CHINESEBIG5_CHARSET => ["PMingLiU", "MingLiU"][usize::from(fixed)],
+        THAI_CHARSET if fixed => "MingLiU",
+        THAI_CHARSET => ["Leelawadee UI", "PMingLiU"][usize::from(roman)],
+        _ if fixed => "Courier New",
+        _ if roman => "Times New Roman",
+        _ => "Arial",
+    }
+}
 
 /// 一个字体对象（文档「LOGFONTW」）：程序给什么存什么，GetObject 原样给回去（真 Windows 的 Window/text_create）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -357,6 +397,19 @@ impl Cmap {
         Cmap::default()
     }
 
+    /// Mac 的 Symbol 字体：没有 Windows 的符号表，那套编号在 Mac 平台的表里（平台 1 编码 0，格式 0，一个字节一个字形）。
+    /// 照真 Windows 摆到 0xF000 往后，字母也认（`Window/marlett_symbol_private_use`：'6' 和 0xF036 是同一个字形）
+    pub fn of_symbol(cmap: &[u8]) -> Option<Cmap> {
+        let count = usize::from(u16_at(cmap, 2)?);
+        let mac =
+            (0..count).map(|i| 4 + i * 8).find(|&at| u16_at(cmap, at) == Some(1) && u16_at(cmap, at + 2) == Some(0));
+        let table = cmap.get(u32_at(cmap, mac? + 4)? as usize..)?;
+        let glyphs = table.get(6..6 + 256).filter(|_| u16_at(table, 0) == Some(0))?;
+        let known = (0x20u32..0x100).map(|c| (0xF000 + c, u32::from(glyphs[c as usize])));
+        let groups = known.filter(|&(_, glyph)| glyph != 0).map(|(c, glyph)| (c, c, glyph)).collect();
+        Some(Cmap { groups, symbol: true, ..Cmap::default() })
+    }
+
     fn format4(t: &[u8]) -> Option<Cmap> {
         let length = usize::from(u16_at(t, 2)?).min(t.len());
         let t = &t[..length];
@@ -439,6 +492,8 @@ pub struct Face {
     pub average: i32,
     pub x_min: i32,
     pub x_max: i32,
+    pub y_min: i32,
+    pub y_max: i32,
     pub weight: i32,
     pub italic: bool,
     pub first: u16,
@@ -447,6 +502,8 @@ pub struct Face {
     pub break_char: u16,
     /// PANOSE 的家族、衬线、比例
     pub panose: [u8; 3],
+    /// 图形字体（ulCodePageRange1 的符号那一位）：Marlett、Wingdings、Symbol
+    pub symbol: bool,
     /// post 表说是等宽的
     pub fixed: bool,
     /// 有 glyf 表（TrueType 轮廓）
@@ -459,7 +516,11 @@ pub struct Face {
     /// hdmx：每个字号一条，从 `hdmx_data` 第几个字节起
     hdmx: Vec<(u8, usize)>,
     hdmx_data: Vec<u8>,
+    /// LTSH：每个字形从多大的字号起字宽就是照比例放大的
+    linear: Vec<u8>,
     advances: Vec<u16>,
+    /// `head` 的标志说字形的程序会改字宽（位 4）
+    moves_advance: bool,
     pub glyphs: u16,
     pub cmap: Cmap,
 }
@@ -541,6 +602,8 @@ impl Face {
             average: o(2).map(|v| i32::from(v as i16)).unwrap_or(units / 2),
             x_min: i32::from(i16_at(&head, 36)?),
             x_max: i32::from(i16_at(&head, 40)?),
+            y_min: i32::from(i16_at(&head, 38)?),
+            y_max: i32::from(i16_at(&head, 42)?),
             weight: match o(4).map(i32::from) {
                 Some(w @ 1..=9) => w * 100,
                 Some(w @ 1..) => w,
@@ -552,6 +615,8 @@ impl Face {
             default_char: if os_version >= 2 { o(90).unwrap_or(0) } else { 0 },
             break_char: if os_version >= 2 { o(92).unwrap_or(32) } else { 32 },
             panose: os2.as_deref().and_then(|b| b.get(32..36)).map(|p| [p[0], p[1], p[3]]).unwrap_or_default(),
+            symbol: os_version >= 1
+                && os2.as_deref().and_then(|b| u32_at(b, 78)).is_some_and(|pages| pages & CSB_SYMBOL != 0),
             fixed: post.as_deref().and_then(|p| u32_at(p, 12)).unwrap_or(0) != 0,
             truetype: table(b"glyf").is_some(),
             underline: post
@@ -563,11 +628,19 @@ impl Face {
                 o(28).map(|v| i32::from(v as i16)).unwrap_or(units / 4),
             ),
             advances,
+            moves_advance: u16_at(&head, 16)? & 1 << 4 != 0,
             glyphs,
             ..Face::default()
         };
         if let Some(v) = table(b"VDMX") {
             face.vdmx = vdmx(&v);
+        }
+        // 文档「LTSH」：版本、几个字形，后面一个字形一个字节；个数和 maxp 对不上的不用
+        if let Some(mut t) =
+            table(b"LTSH").filter(|t| u16_at(t, 2) == Some(glyphs) && t.len() >= 4 + usize::from(glyphs))
+        {
+            t.drain(..4);
+            face.linear = t;
         }
         if let Some(h) = table(b"hdmx") {
             let records = usize::from(u16_at(&h, 2).unwrap_or(0));
@@ -634,7 +707,10 @@ impl Face {
             [2, 11..=13, _] => FF_SWISS,
             [2, _, _] => FF_ROMAN,
             [3, _, _] => FF_SCRIPT,
-            [4 | 5, _, _] => FF_DECORATIVE,
+            [4, _, _] => FF_DECORATIVE,
+            // 图形字体照衬线那一格：Wingdings 没填，答 0；Webdings、Symbol 填了有衬线的（真 Windows 的 `Window/marlett_*_listed`）
+            [5, 0 | 1, _] => 0,
+            [5, _, _] => FF_ROMAN,
             _ if self.fixed => FF_MODERN,
             _ => 0,
         };
@@ -659,7 +735,12 @@ impl Face {
                 | if self.fixed { 0 } else { TMPF_FIXED_PITCH }
                 | TMPF_VECTOR
                 | if self.truetype { TMPF_TRUETYPE } else { 0 },
-            char_set: if lf.char_set == DEFAULT_CHARSET { ANSI_CHARSET } else { lf.char_set },
+            char_set: match lf.char_set {
+                // 图形字体要哪个字符集都是它（`Window/marlett_*_cs*`）
+                _ if self.symbol => SYMBOL_CHARSET,
+                DEFAULT_CHARSET | MAC_CHARSET => ANSI_CHARSET,
+                asked => asked,
+            },
             first: self.first,
             last: self.last,
             default_char: if self.default_char != 0 { self.default_char } else { 0x1f },
@@ -672,18 +753,130 @@ impl Face {
         self.cmap.glyph(c)
     }
 
-    /// 字形 `glyph` 在 `sized` 下多宽（像素）
+    /// `hdmx` 里这个字号的那一条从第几个字节起
+    fn recorded(&self, sized: &Sized) -> Option<usize> {
+        let ppem = u8::try_from(sized.ppem).ok().filter(|_| sized.width == 0)?;
+        self.hdmx.iter().find(|h| h.0 == ppem).map(|h| h.1)
+    }
+
+    /// 字宽要不要跑字形的微调程序才知道（[`crate::hint`]）：字体自己说程序会改字宽，`hdmx` 里又没记这个字号的。没说的，程序改了
+    /// 真 Windows 也不认，照 `hmtx` 的（自己造的字体，`head` 的标志各写一种问的）。lfWidth 给了的也照 `hmtx`
+    pub fn asks_program(&self, sized: &Sized) -> bool {
+        self.truetype && self.moves_advance && sized.width == 0 && self.recorded(sized).is_none()
+    }
+
+    /// 字形 `glyph` 到了这个字号就照比例放大（LTSH 表），微调过的宽不算：真 Windows 八个自带字体、30 个字号、94 个字，
+    /// 照不照它宽不一样的 2300 多个全照它。假的粗体照没加粗的字号查、照没变小的字号放大（Webdings 2048 像素的 g 答 2049）
+    pub fn is_linear(&self, sized: &Sized, glyph: u16) -> bool {
+        self.linear.get(usize::from(glyph)).is_some_and(|&from| sized.ppem >= i32::from(from))
+    }
+
+    /// 字形 `glyph` 的宽，字体单位
+    pub fn units_wide(&self, glyph: u16) -> u16 {
+        self.advances.get(usize::from(glyph)).or(self.advances.last()).copied().unwrap_or(0)
+    }
+
+    /// lfWidth 给了的时候一个字体单位横着多少像素：16.16 的定点（真 Windows：照这个舍入，两个字体、100 种 lfWidth 和字高的
+    /// 19200 个字宽一个不差；直接照 lfWidth ÷ 平均宽算有 124 个差 1）
+    fn across(&self, sized: &Sized) -> i64 {
+        let average = i64::from(self.average.max(1));
+        ((i64::from(sized.width) << 17) + average).div_euclid(average * 2)
+    }
+
+    /// 要的样子照什么微调、调完再怎么变：`matrix` 是程序给的，`format` 是 GetGlyphOutlineW 的（带着 GGO_UNHINTED）
+    pub fn fit(&self, sized: &Sized, matrix: &Matrix, format: u32) -> Fit {
+        /// 假的粗体每大这么多像素再加粗一个像素
+        const THICKER: f64 = 50.0;
+        let units = self.units.max(1);
+        let down = ((i64::from(sized.ppem) << 17) + i64::from(units)).div_euclid(i64::from(units) * 2);
+        let across = if sized.width > 0 { self.across(sized) } else { down };
+        // 一个字体单位多少像素，四个数都落在 16.16 的定点上（真 Windows：转 30 度的轮廓照没落过的算，点差 1/64）
+        let grid = |one: i64, by: f64| (one as f64 * by + 0.5).floor();
+        let (across, down) =
+            ([grid(across, matrix.a), grid(across, matrix.b)], [grid(down, matrix.c), grid(down, matrix.d)]);
+        let all = Matrix { a: across[0], b: across[1], c: down[0], d: down[1] };
+        let em = (f64::from(units) / 65536.0, f64::from(units) / 65536.0);
+        let (_, turn) = all.split(em);
+        // 假的斜体是在放大以前斜的：横着拉窄了的，斜得也少
+        let slant = if sized.slant { outline::SLANT } else { 0.0 };
+        let leaned = Matrix { c: slant, ..Matrix::SAME }.then(&all);
+        let ((x, y), rest) = leaned.split(em);
+        let whole = |v: f64| (v + 0.5).floor().clamp(1.0, 32767.0) as i32;
+        let stretched = x != y;
+        let format = format & !outline::GGO_GLYPH_INDEX;
+        // GGO_UNHINTED 真 Windows 只在要轮廓的时候管，要点阵、只要框的照样微调
+        let plain = matches!(format & !outline::GGO_UNHINTED, outline::GGO_NATIVE | outline::GGO_BEZIER);
+        let plain = plain && format & outline::GGO_UNHINTED != 0;
+        let look = match format & !outline::GGO_UNHINTED {
+            outline::GGO_GRAY2_BITMAP | outline::GGO_GRAY4_BITMAP | outline::GGO_GRAY8_BITMAP => Look::Gray,
+            _ => Look::Mono,
+        };
+        // 假的粗体往右、往上加粗几个像素照字多高（MAT2 斜的顺着斜的量），51 像素起每 50 多 1。变换的四个数各自少那么多个像素，照少过的
+        // 微调；斜出去的那个不到 51 像素就不少，所以又加粗又斜的斜得多一点点（真 Windows：一根 15 个 em 高的柱子，16 到 500 像素、
+        // 六种变换，点差不到 5/64；MAT2 斜的 51、500 像素，转 60 度的 250 像素差 1 个像素，没弄清）
+        let steps = |v: f64| ((v - 1.0) / THICKER).floor().max(0.0);
+        let more = if sized.bold { steps(whole(em.1 * all.c.hypot(all.d)).into()) } else { 0.0 };
+        // 竖着不到 51 像素的一个也不少，横着放大到 80 像素的也是（真 Windows）
+        let fewer = |v: f64| if more > 0.0 { steps(v) } else { 0.0 };
+        let least = |v: f64| v - fewer(whole(v).into());
+        let less = |v: f64, most: f64| match v.abs() {
+            // 大的那个就是字号
+            1.0 => v,
+            one => (one * most - fewer(one * most)).copysign(v) / least(most),
+        };
+        let row = |(a, b): (f64, f64), most: f64| (less(a, most), less(b, most));
+        let ((a, b), (c, d)) = (row((rest.a, rest.b), x), row((rest.c, rest.d), y));
+        let slant = slant * x / y;
+        let mut reach = self.reach(sized, matrix.c.abs().max(matrix.d.abs()), (x, y), slant, turn);
+        if sized.bold {
+            // 太低的点提到字体下线（真 Windows：mast.ttf，十种样子、18 个字号；换个程序问，偶尔
+            // 又不提，docs/adr/0284-text.md）。MAT2 斜的不提，转 45 度以内的照它，没问过
+            let down = reach.lines.1;
+            reach.floor = if turn.d == 0.0 {
+                (-down - y / 64.0).floor()
+            } else if turn.is_square() {
+                -(down + 0.5).floor()
+            } else if turn.c.abs() > turn.d.abs() {
+                (-f64::from(self.win_descent) * least(y) / f64::from(units)).floor()
+            } else {
+                f64::MIN
+            };
+        }
+        Fit {
+            size: Size { ppem: (whole(least(x)), whole(least(y))), stretched, rotated: !turn.is_square(), look },
+            plain,
+            rest: Matrix { a, b, c, d },
+            tuned_advance: !stretched && turn == Matrix::SAME,
+            across: (all.a / 65536.0, all.b / 65536.0),
+            bold: if sized.bold { (more as i32 + 1, more as i32) } else { (0, 0) },
+            reach,
+        }
+    }
+
+    /// 字形占的地方（[`Reach`]）；`times` 是程序又竖着放大了多少（[`crate::outline::Matrix::split`]），`em` 是每 em 横着、竖着多少像素
+    fn reach(&self, sized: &Sized, times: f64, em: (f64, f64), slant: f64, turn: Matrix) -> Reach {
+        let units = f64::from(self.units.max(1));
+        let exact = |v: i32| f64::from(v) * f64::from(sized.ppem) / units;
+        let (up, down) = (exact(self.win_ascent), exact(self.win_descent));
+        // VDMX 另说了的照它
+        let same = (up + 0.5).floor() as i32 == sized.ascent && (down + 0.5).floor() as i32 == sized.descent;
+        let (up, down) = if same { (up, down) } else { (sized.ascent.into(), sized.descent.into()) };
+        let span = |a: i32, b: i32, em: f64| (f64::from(a) * em / units, f64::from(b) * em / units);
+        // 左边不比右边小的，真 Windows 整个字体一个字形都不给（GDI_ERROR）；我们照画，不切
+        let around =
+            (self.x_min < self.x_max).then(|| [span(self.x_min, self.x_max, em.0), span(self.y_min, self.y_max, em.1)]);
+        Reach { lines: (up * times, down * times), around, em, slant, turn, floor: f64::MIN }
+    }
+
+    /// 字形 `glyph` 在 `sized` 下多宽（像素），不管微调程序（[`Self::asks_program`]）
     pub fn advance(&self, sized: &Sized, glyph: u16) -> i32 {
         let g = usize::from(glyph);
-        let units = self.advances.get(g).or(self.advances.last()).copied().unwrap_or(0);
+        let units = self.units_wide(glyph);
         if sized.width > 0 {
-            return scale(i32::from(units), sized.width, self.average) + i32::from(sized.bold);
+            let wide = (i64::from(units) * self.across(sized) + (1 << 15)) >> 16;
+            return i32::try_from(wide).unwrap_or(i32::MAX - 1) + i32::from(sized.bold);
         }
-        let from_table = u8::try_from(sized.ppem)
-            .ok()
-            .and_then(|p| self.hdmx.iter().find(|h| h.0 == p))
-            .and_then(|&(_, at)| self.hdmx_data.get(at + g))
-            .map(|&w| i32::from(w));
+        let from_table = self.recorded(sized).and_then(|at| self.hdmx_data.get(at + g)).map(|&w| i32::from(w));
         let width = from_table.unwrap_or_else(|| scale(i32::from(units), sized.ppem, self.units));
         width + i32::from(sized.bold)
     }
@@ -784,6 +977,23 @@ pub fn advance_position(align: u32, (x, y): (i32, i32), width: i32) -> (i32, i32
         TA_CENTER => (x, y),
         TA_RIGHT => (x - width, y),
         _ => (x + width, y),
+    }
+}
+
+/// 两端对齐（文档「SetTextJustification」）：多出来的 `extra` 分给 `count` 个空格，第 k 个空格以前一共多出 k · extra / count
+/// 四舍五入；一串里的空格比 `count` 多的接着照这么多，空格再窄也不窄过 0（真 Windows 的 `Window/sc_justify`）
+pub fn justify(units: &[u16], widths: &mut [i32], extra: i32, count: i32) {
+    if count == 0 {
+        return;
+    }
+    let to = |k: i64| {
+        let v = f64::from(extra) * k as f64 / f64::from(count);
+        v.round() as i64
+    };
+    let spaces = units.iter().zip(widths).filter(|(unit, _)| **unit == u16::from(b' '));
+    for (k, (_, width)) in (0i64..).zip(spaces) {
+        let more = to(k + 1) - to(k);
+        *width = (i64::from(*width) + more).clamp(0, i64::from(i32::MAX)) as i32;
     }
 }
 
@@ -1073,6 +1283,34 @@ pub fn font_data(data: &[u8], offset: u32, wanted: u32) -> Result<&[u8], u32> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn justification_spreads_like_windows() {
+        // Window/sc_justify：「a b c d」每个字到哪（a 9、空格 4、b 9、c 8、d 9 像素），最后一个是一共多宽
+        // （GetTextExtentPoint32；GetTextExtentExPoint 数组的最后一格在 10/3、11/3 时少 1，没跟）
+        let units: Vec<u16> = "a b c d".encode_utf16().collect();
+        for (extra, count, to) in [
+            (9, 3, [9, 16, 25, 32, 40, 47, 56]),
+            (10, 3, [9, 16, 25, 33, 41, 48, 57]),
+            (11, 3, [9, 17, 26, 33, 41, 49, 58]),
+            (10, 0, [9, 13, 22, 26, 34, 38, 47]),
+            (-7, 3, [9, 11, 20, 21, 29, 31, 40]),
+            (2, 5, [9, 13, 22, 27, 35, 39, 48]),
+            (100, 1, [9, 113, 122, 226, 234, 338, 347]),
+        ] {
+            let mut widths = [9, 4, 9, 4, 8, 4, 9];
+            justify(&units, &mut widths, extra, count);
+            let mut sum = 0;
+            let got = widths.map(|w| {
+                sum += w;
+                sum
+            });
+            assert_eq!(got, to, "{extra}/{count}");
+        }
+        let mut widths = [9, 4, 9, 4, 8, 4, 9];
+        justify(&units, &mut widths, 9, -1);
+        assert_eq!(widths.iter().sum::<i32>(), 35, "空格最窄是 0");
+    }
+
     /// FONTSIGNATURE 照 OS/2 表的位置取；版本 0 的没有代码页那两格
     #[test]
     fn a_font_signature_comes_from_os2() {
@@ -1151,15 +1389,19 @@ mod tests {
 
     const SUPPLEMENTAL: &str = "/System/Library/Fonts/Supplemental/";
 
-    /// 读 Mac 自带的字体文件（底座只在 Mac 上跑，测试也在 Mac 上跑）
-    fn face(file: &str) -> Face {
+    /// 读 Mac 自带的字体文件（底座只在 Mac 上跑，测试也在 Mac 上跑）：答取一张表的
+    fn tables(file: &str) -> impl Fn(&[u8; 4]) -> Option<Vec<u8>> + use<> {
         let data = std::fs::read(format!("{SUPPLEMENTAL}{file}")).expect("Mac 自带的字体");
         let mut read = |at: u64, n: usize| data.get(at as usize..at as usize + n).map(<[u8]>::to_vec);
         let directory = directories(&mut read).remove(0);
-        let mut table = |tag: &[u8; 4]| {
+        move |tag| {
             let (at, n) = directory.find(tag)?;
             data.get(at as usize..(at + n) as usize).map(<[u8]>::to_vec)
-        };
+        }
+    }
+
+    fn face(file: &str) -> Face {
+        let mut table = tables(file);
         let name = table(b"name").unwrap();
         let named = naming(&name, table(b"OS/2").as_deref(), table(b"head").as_deref()).unwrap();
         Face::parse(named.family, &mut table).unwrap()
@@ -1178,6 +1420,71 @@ mod tests {
     fn width(face: &Face, lf: &LogFont, text: &str) -> i32 {
         let s = face.size(lf);
         text.chars().map(|c| face.advance(&s, face.glyph(c as u32))).sum()
+    }
+
+    /// 每个字多宽，要跑微调程序的跑（host 的 `Picked::advance`）
+    fn tuned(file: &str, height: i32, weight: i32, text: &str) -> Vec<i32> {
+        let (face, mut table) = (face(file), tables(file));
+        let sized = face.size(&font(height, weight));
+        let program = crate::hint::Program::parse(&mut table).unwrap();
+        let strike = program.strike(face.fit(&sized, &Matrix::SAME, outline::GGO_METRICS).size).unwrap();
+        let glyf = table(b"glyf").unwrap();
+        let mut read = |at: u32, n: usize| glyf.get(at as usize..at as usize + n).map(<[u8]>::to_vec);
+        let mut one = |c: char| {
+            let g = face.glyph(c as u32);
+            if !face.asks_program(&sized) || face.is_linear(&sized, g) {
+                return face.advance(&sized, g);
+            }
+            program.glyph(&strike, g, &mut read).unwrap().pixels() + i32::from(sized.bold)
+        };
+        text.chars().map(&mut one).collect()
+    }
+
+    /// 字宽从三处来：`hdmx` 记着的（17）、LTSH 说到了这个字号就照比例的（45 的 C、D、H）、跑一遍微调程序的（26、45 的 b）。
+    /// 真 Windows 2025 的 GetCharWidth32W，照比例的数在注释里
+    #[test]
+    fn widths_come_from_three_places() {
+        assert_eq!(tuned("Arial.ttf", -17, 400, "GHMN"), [12, 11, 13, 11]); // 13 12 14 12
+        assert_eq!(tuned("Arial.ttf", -26, 400, "!IMWYb"), [8, 6, 21, 26, 16, 15]); // 7 7 22 25 17 14
+        assert_eq!(tuned("Arial.ttf", -45, 400, "CDHNRU"), [32; 6]); // 程序跑出来都是 33
+        assert_eq!(tuned("Times New Roman.ttf", -26, 400, "!\"':?A"), [8, 10, 4, 6, 11, 18]); // 9 11 5 7 12 19
+        assert_eq!(tuned("Times New Roman.ttf", -70, 400, "AVX"), [51; 3]); // 程序跑出来都是 50
+        assert_eq!(tuned("Tahoma.ttf", -26, 400, "hnu{}"), [15, 15, 15, 13, 13]); // 14 14 14 12 12
+                                                                                  // 9 像素（字高 12）的 Hello：Window/text_sizes_arial
+        assert_eq!(tuned("Arial.ttf", 12, 400, "Hello").iter().sum::<i32>(), 21); // 20
+                                                                                  // 假的粗体照没变小的字号放大：Window/outline_info_bold
+        assert_eq!(tuned("Webdings.ttf", -2048, 700, "\u{f067}"), [2049]);
+    }
+
+    /// 微调用多大的字号、调完再乘什么：假的粗体 51 像素起小 1；拉宽的、变了形的；GGO_UNHINTED 只在要轮廓的时候管
+    #[test]
+    fn sizes_to_tune_at() {
+        let face = face("Webdings.ttf");
+        let fit = |lf: &LogFont, m: &Matrix, format: u32| face.fit(&face.size(lf), m, format);
+        let plain = |ppem: (i32, i32)| Size { ppem, ..Size::default() };
+        let native = outline::GGO_NATIVE;
+        let f = fit(&font(-16, 400), &Matrix::SAME, native);
+        assert_eq!(
+            (f.size, f.rest, f.bold, f.tuned_advance, f.plain),
+            (plain((16, 16)), Matrix::SAME, (0, 0), true, false)
+        );
+        for (size, at, bold) in [(50, 50, (1, 0)), (51, 50, (2, 1)), (100, 99, (2, 1)), (101, 99, (3, 2))] {
+            let f = fit(&font(-size, 700), &Matrix::SAME, native);
+            assert_eq!((f.size.ppem, f.bold), ((at, at), bold), "{size} 像素");
+        }
+        let half = Matrix { a: 0.5, b: 0.0, c: 0.0, d: 0.5 };
+        let f = fit(&font(-16, 400), &half, outline::GGO_GRAY8_BITMAP);
+        assert_eq!((f.size, f.rest), (Size { look: Look::Gray, ..plain((8, 8)) }, Matrix::SAME));
+        let turn = Matrix { a: 0.8, b: 0.6, c: -0.6, d: 0.8 };
+        let f = fit(&font(-16, 400), &turn, native);
+        assert!(f.size.rotated && !f.tuned_advance && f.size.ppem == (13, 13));
+        // 拉窄的取整以后一样大，也记着不一样；假的斜体照拉窄的比例少斜
+        let narrow = LogFont { width: face.size(&font(-16, 400)).average - 1, italic: 1, ..font(-16, 400) };
+        let f = fit(&narrow, &Matrix::SAME, native);
+        assert!(f.size.stretched && !f.size.rotated && !f.tuned_advance);
+        assert!(f.size.ppem.0 < 16 && f.size.ppem.1 == 16 && f.rest.c < outline::SLANT && f.rest.c > 0.2);
+        let unhinted = |format: u32| fit(&font(-16, 400), &Matrix::SAME, format | outline::GGO_UNHINTED).plain;
+        assert_eq!([0, 1, 2, 3, 6, 0x82].map(unhinted), [false, false, true, true, false, true]);
     }
 
     #[test]
@@ -1287,7 +1594,7 @@ mod tests {
         assert_eq!(short(&font(0, 400)), [18, 15, 3, 2, 7, 43, 35]);
         assert_eq!(short(&font(-12, 400)), [15, 12, 3, 3, 5, 32, 29]);
         assert_eq!(short(&font(-24, 400)), [27, 21, 6, 3, 11, 64, 55]);
-        // 字号 9 hdmx 表里没有：真 Windows 的字宽是跑过 hinting 的（Hello 21），这里照比例是 20，只比度量
+        // 字号 9 hdmx 表里没有，字宽要跑微调程序（`widths_come_from_three_places`），这里只比度量
         assert_eq!(short(&font(12, 400))[..6], [12, 9, 3, 3, 4, 24]);
         assert_eq!(short(&font(24, 400)), [24, 19, 5, 3, 9, 56, 46]);
         assert_eq!(short(&font(72, 400)), [72, 58, 14, 8, 28, 171, 146]);
@@ -1316,6 +1623,63 @@ mod tests {
         assert_ne!(arial.glyph('A' as u32), arial.glyph('B' as u32));
         assert_eq!(arial.glyph(0x4e2d), 0, "Arial 没有中文");
         assert_eq!(arial.glyph(0x10_ffff), 0);
+    }
+
+    /// 真 Windows 的 `Window/marlett_symbol_*`、`marlett_webdings_*`、`marlett_wingdings_*`：图形字体要哪个字符集都答 2；
+    /// PANOSE 是 5 的照衬线那一格答家族
+    #[test]
+    fn picture_fonts_are_symbols_whatever_was_asked() {
+        for (file, family) in [("Webdings.ttf", FF_ROMAN), ("Wingdings.ttf", 0)] {
+            let pictures = face(file);
+            assert!(pictures.symbol, "{file}");
+            for asked in [ANSI_CHARSET, DEFAULT_CHARSET, SYMBOL_CHARSET, SHIFTJIS_CHARSET] {
+                let sized = pictures.size(&LogFont { char_set: asked, ..font(-16, 400) });
+                assert_eq!((sized.char_set, sized.pitch_and_family & 0xf0), (SYMBOL_CHARSET, family), "{file} {asked}");
+            }
+        }
+        let arial = face("Arial.ttf");
+        assert!(!arial.symbol);
+        let set = |asked| arial.size(&LogFont { char_set: asked, ..font(-16, 400) }).char_set;
+        assert_eq!([set(DEFAULT_CHARSET), set(MAC_CHARSET), set(SHIFTJIS_CHARSET)], [0, 0, 128]);
+    }
+
+    /// Mac 的 Symbol 只有 Mac 平台的表：字母和 0xF000 往后的是同一个字形，没有的字答 0；写坏的表不认
+    #[test]
+    fn symbols_come_from_the_mac_table() {
+        let mut glyphs = [0u8; 256];
+        (glyphs[0x61], glyphs[0x36], glyphs[0x05]) = (9, 7, 3);
+        let mut cmap = vec![0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 12, 0, 0, 1, 6, 0, 0];
+        cmap.extend(glyphs);
+        let found = Cmap::of_symbol(&cmap).unwrap();
+        let at = |c: u32| found.glyph(c);
+        assert_eq!([at(0x61), at(0xf061), at(0x36), at(0xf036)], [9, 9, 7, 7]);
+        assert_eq!([at(0x62), at(0x05), at(0xf005), at(0x4e2d)], [0; 4]);
+        for cut in [0, 3, 11, 13, 200] {
+            assert!(Cmap::of_symbol(&cmap[..cut]).is_none(), "{cut}");
+        }
+        cmap[5] = 3;
+        assert!(Cmap::of_symbol(&cmap).is_none(), "没有 Mac 平台的表");
+    }
+
+    /// 真 Windows 的 `Window/nofont_missing_*`，每行的字符集次序照题
+    #[test]
+    fn a_missing_font_is_stood_in_for() {
+        let row = |pitch: u8| [0, 1, 2, 128, 129, 134, 136, 204, 222].map(|set| stand_in(set, pitch));
+        let plain =
+            ["Arial", "Arial", "Wingdings", "MS PGothic", "Gulim", "SimSun", "PMingLiU", "Arial", "Leelawadee UI"];
+        assert_eq!(row(0), plain);
+        assert_eq!(row(2 | FF_SWISS), plain);
+        let (mono, ming) = ("Courier New", "PMingLiU");
+        let fixed = [mono, mono, "Webdings", "MS Gothic", "GulimChe", "NSimSun", "MingLiU", mono, "MingLiU"];
+        assert_eq!(row(FIXED_PITCH), fixed);
+        assert_eq!(row(FF_MODERN), [mono, mono, "Wingdings", fixed[3], fixed[4], fixed[5], fixed[6], mono, fixed[8]]);
+        assert_eq!(row(FIXED_PITCH | FF_MODERN), row(FF_MODERN));
+        let times = "Times New Roman";
+        assert_eq!(row(FF_ROMAN), [times, times, "Symbol", ming, ming, ming, ming, times, ming]);
+        let nsim = "NSimSun";
+        assert_eq!(row(FIXED_PITCH | FF_ROMAN), [mono, mono, "Webdings", nsim, nsim, nsim, nsim, mono, "MingLiU"]);
+        assert_eq!(row(2 | FF_MODERN)[..7], plain[..7]);
+        assert_eq!(row(2 | FF_MODERN)[7..], [mono, "MingLiU"]);
     }
 
     /// 真 Windows 的 Window/fontlist_arial*、fontlist_symbol_*：照字符集一条条列，次序照它

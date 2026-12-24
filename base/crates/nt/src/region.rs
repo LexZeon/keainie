@@ -4,7 +4,8 @@
 //! （`GetRegionData` 读回来的就是这些矩形，`Window/rgn_*` 的答案）。
 //!
 //! 合法都走同一条路：把两个区域所有的上下边排好，一段段看每段里两边各有哪几截横线，照合法算出这一段的横线，
-//! 再和上一段比，一样就接上去。矩形数小（窗口、按钮、裁剪），平方的做法够用，换来的是简单、和真 Windows 的排法一样。
+//! 再和上一段比，一样就接上去。转过的裁剪一行就是一条带，几万个矩形的也有，所以只看两边碰得到的那几行，一段里从排好的地方
+//! 二分找起，花的时间照条带数算。
 
 use crate::metrics::Rect;
 use crate::paint::{intersect, is_empty};
@@ -54,13 +55,21 @@ impl Region {
 
     /// 一堆随便摆的矩形合起来（ExtCreateRegion：重叠的、没排的都行，空的、反的不算）
     pub fn from_rects(list: &[Rect]) -> Region {
-        let mut out = Region::empty();
-        for r in list {
-            if !is_empty(r) {
-                out = out.sweep(&Region { rects: vec![*r] }, |a, b| a || b);
-            }
+        Self::union_all(list.iter().filter(|r| !is_empty(r)).map(|r| Region { rects: vec![*r] }).collect())
+    }
+
+    /// 一堆区域合起来：挨着的两个两个先合，一轮少一半，几万个也快
+    pub fn union_all(mut list: Vec<Region>) -> Region {
+        while list.len() > 1 {
+            list = list
+                .chunks_mut(2)
+                .map(|pair| match pair {
+                    [a, b] => a.sweep(b, |a, b| a || b),
+                    one => std::mem::take(&mut one[0]),
+                })
+                .collect();
         }
-        out
+        list.pop().unwrap_or_default()
     }
 
     /// 排好的矩形（GetRegionData 的顺序）
@@ -113,6 +122,12 @@ impl Region {
         &self.rects[self.rects.partition_point(|r| r.bottom <= y)..]
     }
 
+    /// 碰得到 [`rows`.0, `rows`.1) 那些行的矩形
+    fn in_rows(&self, rows: (i32, i32)) -> &[Rect] {
+        let from = self.below(rows.0);
+        &from[..from.partition_point(|r| r.top < rows.1)]
+    }
+
     /// `r` 在区域里的那几块，照排好的次序一块块交给 `f`
     pub fn each_in(&self, r: Rect, mut f: impl FnMut(Rect)) {
         for q in self.below(r.top).iter().take_while(|q| q.top < r.bottom) {
@@ -132,6 +147,7 @@ impl Region {
         }
         Self::merge(
             self.rects.iter().chain(&holes),
+            (whole.top, whole.bottom),
             |top, bottom| self.spans_in(top, bottom),
             |top, bottom| {
                 holes.iter().filter(|r| r.top <= top && r.bottom >= bottom).map(|r| (r.left, r.right)).collect()
@@ -160,8 +176,11 @@ impl Region {
         // 一边是一个矩形、把另一边整个盖住的：答案就是另一边（窗口裁到自己、父窗口的客户区里，多半是这样）
         if mode == RGN_AND {
             for (one, other) in [(self, other), (other, self)] {
+                let (Some(first), Some(last)) = (other.rects.first(), other.rects.last()) else { continue };
                 if let [r] = one.rects[..] {
-                    if intersect(&r, &other.bounds()) == other.bounds() {
+                    // 先看上下，盖不住的不用把几万个矩形的外框算一遍
+                    if r.top <= first.top && r.bottom >= last.bottom && intersect(&r, &other.bounds()) == other.bounds()
+                    {
                         return Some(other.clone());
                     }
                 }
@@ -172,22 +191,37 @@ impl Region {
 
     /// 合两个区域：一段段（上下边之间）算横线，和上一段一样就接上
     fn sweep(&self, other: &Region, keep: fn(bool, bool) -> bool) -> Region {
+        // 只有一边的地方不要的合法，那一边碰不到的行不用看（几万条带的裁剪和一个窗口取交集，只看窗口那几行）
+        let mut rows = (i32::MIN, i32::MAX);
+        for (one, needed) in [(self, !keep(false, true)), (other, !keep(true, false))] {
+            if needed {
+                rows = (
+                    rows.0.max(one.rects.first().map_or(0, |r| r.top)),
+                    rows.1.min(one.rects.last().map_or(0, |r| r.bottom)),
+                );
+            }
+        }
+        if rows.0 >= rows.1 {
+            return Region::empty();
+        }
         Self::merge(
-            self.rects.iter().chain(&other.rects),
+            self.in_rows(rows).iter().chain(other.in_rows(rows)),
+            rows,
             |top, bottom| self.spans_in(top, bottom),
             |top, bottom| other.spans_in(top, bottom),
             keep,
         )
     }
 
-    /// 扫一遍：`all` 是两边所有的矩形，`a`、`b` 答两边在一段（上边、下边）里有哪几截横线
+    /// 扫一遍 `rows` 那些行：`all` 是两边碰得到这些行的矩形，`a`、`b` 答两边在一段（上边、下边）里有哪几截横线
     fn merge<'a>(
         all: impl Iterator<Item = &'a Rect>,
+        rows: (i32, i32),
         a: impl Fn(i32, i32) -> Vec<Span>,
         b: impl Fn(i32, i32) -> Vec<Span>,
         keep: fn(bool, bool) -> bool,
     ) -> Region {
-        let mut ys: Vec<i32> = all.flat_map(|r| [r.top, r.bottom]).collect();
+        let mut ys: Vec<i32> = all.flat_map(|r| [r.top.max(rows.0), r.bottom.min(rows.1)]).collect();
         ys.sort_unstable();
         ys.dedup();
         let mut out = Region::empty();
@@ -227,10 +261,16 @@ impl Region {
     pub fn frame(&self, width: i32, height: i32) -> Region {
         let mut across = self.clone();
         for dx in 1..=width.max(0) {
+            if across.is_empty() {
+                break;
+            }
             across = across.sweep(&self.offset(dx, 0), |a, b| a && b).sweep(&self.offset(-dx, 0), |a, b| a && b);
         }
         let mut inner = across.clone();
         for dy in 1..=height.max(0) {
+            if inner.is_empty() {
+                break;
+            }
             inner = inner.sweep(&across.offset(0, dy), |a, b| a && b).sweep(&across.offset(0, -dy), |a, b| a && b);
         }
         self.sweep(&inner, |a, b| a && !b)
@@ -383,19 +423,23 @@ fn clamp(v: i64) -> i32 {
 
 /// 两组横线（`b` 可以重叠、不排）照合法合起来，挨着的并成一段
 fn combine_spans(a: &[Span], b: &[Span], keep: fn(bool, bool) -> bool) -> Vec<Span> {
-    let mut xs: Vec<i32> = a.iter().chain(b).flat_map(|&(l, r)| [l, r]).collect();
-    xs.sort_unstable();
-    xs.dedup();
-    let inside = |spans: &[Span], x: i32| spans.iter().any(|&(l, r)| x >= l && x < r);
+    // 每个端点：在哪、两边各进去（1）还是出来（-1）；从左往右走一遍，数着自己在两边里面没有
+    let ends = |spans: &[Span], one: (i32, i32)| -> Vec<(i32, i32, i32)> {
+        spans.iter().flat_map(|&(l, r)| [(l, one.0, one.1), (r, -one.0, -one.1)]).collect()
+    };
+    let mut ends = [ends(a, (1, 0)), ends(b, (0, 1))].concat();
+    ends.sort_unstable_by_key(|e| e.0);
     let mut out: Vec<Span> = Vec::new();
-    for pair in xs.windows(2) {
-        let (l, r) = (pair[0], pair[1]);
-        if !keep(inside(a, l), inside(b, l)) {
+    let mut inside = (0, 0);
+    for (i, &(x, da, db)) in ends.iter().enumerate() {
+        inside = (inside.0 + da, inside.1 + db);
+        let Some(&(next, ..)) = ends.get(i + 1) else { break };
+        if next == x || !keep(inside.0 > 0, inside.1 > 0) {
             continue;
         }
         match out.last_mut() {
-            Some(last) if last.1 == l => last.1 = r,
-            _ => out.push((l, r)),
+            Some(last) if last.1 == x => last.1 = next,
+            _ => out.push((x, next)),
         }
     }
     out
@@ -475,6 +519,7 @@ mod tests {
             let box_ = some(1, 40)[0];
             let mut pieces = Vec::new();
             fast.each_in(box_, |p| pieces.push(p));
+            assert!(!pieces.iter().any(is_empty), "空的小块不交出来：{pieces:?}");
             for y in -6..90 {
                 for x in -6..90 {
                     let on = |r: &Rect| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
@@ -489,6 +534,92 @@ mod tests {
                 let and = fast.combine(&Region::rect(cover), RGN_AND).unwrap();
                 assert_eq!(and, fast.sweep(&Region::rect(cover), |a, b| a && b));
                 assert_eq!(and, Region::rect(cover).combine(&fast, RGN_AND).unwrap());
+            }
+        }
+    }
+
+    /// 又多又碎的也快：转过 45 度、边长几万的裁剪有九万多条带（真 Windows 的 `Window/tn_clip_32768`；这里拿两万条试），合起来、裁到画面里、
+    /// 从一堆矩形排起，花的时间照条带数算。以前是平方、三次方的，这里要跑几个钟头
+    #[test]
+    fn a_hundred_thousand_bands_stay_quick() {
+        let began = std::time::Instant::now();
+        const N: i32 = 20_000;
+        let steps: Vec<Rect> = (0..N).map(|i| r(i % 7, i, i % 7 + 9, i + 1)).collect();
+        let tall = Region::from_rects(&steps);
+        assert_eq!(tall.rects(), steps);
+        // 右边再挨着、错开一行的一份
+        let beside = tall.offset(9, 1);
+        let both = tall.combine(&beside, RGN_OR).unwrap();
+        assert_eq!(both.bounds(), r(0, 0, 24, N + 1));
+        for y in [0, 1, 777, N - 1] {
+            for x in 0..24 {
+                assert_eq!(both.contains(x, y), tall.contains(x, y) || beside.contains(x, y), "({x}, {y})");
+            }
+        }
+        // 每画一笔都要裁到画面里：只看碰得到的那几行
+        for i in 0..900 {
+            let screen = Region::rect(r(0, i * 20, 9, i * 20 + 10));
+            let there = tall.combine(&screen, RGN_AND).unwrap();
+            assert_eq!(there, screen.combine(&tall, RGN_AND).unwrap());
+            assert_eq!(there.bounds().top, i * 20);
+        }
+        // 一条带里几万截
+        let row: Vec<Rect> = (0..N).rev().map(|i| r(i * 3, 0, i * 3 + 2, 5)).collect();
+        let row = Region::from_rects(&row);
+        assert_eq!(row.rects().len(), N as usize);
+        assert_eq!(row.combine(&row.offset(1, 0), RGN_AND).unwrap().rects().len(), N as usize);
+        assert!(began.elapsed().as_secs() < 30, "{:?}", began.elapsed());
+    }
+
+    /// 边框比区域还宽的：整个都是边，缩光了就停，不数到二十亿
+    #[test]
+    fn a_frame_wider_than_the_region_is_the_region() {
+        let a = Region::rect(r(0, 0, 40, 30));
+        assert_eq!(a.frame(i32::MAX, i32::MAX), a);
+        assert_eq!(a.frame(i32::MAX, 0), a);
+        assert_eq!(rects(&a.frame(1, 1)), [(0, 0, 40, 1), (0, 1, 1, 29), (39, 1, 40, 29), (0, 29, 40, 30)]);
+    }
+
+    /// 随便摆的一堆和一个个加进去的答案一样，四种合法和一个个点比也一样
+    #[test]
+    fn a_heap_of_rectangles_answers_the_same_as_one_by_one() {
+        let mut seed = 99u32;
+        let mut next = |most: i32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed % most as u32) as i32
+        };
+        for round in 0..300 {
+            let mut some = |count: i32| -> Vec<Rect> {
+                let one = |_| {
+                    let (x, y) = (next(30), next(30));
+                    r(x, y, x + next(12), y + next(12))
+                };
+                (0..count).map(one).collect()
+            };
+            let (list, others) = (some(round % 9), some(round % 5));
+            let one_by_one = |list: &[Rect]| {
+                list.iter().fold(Region::empty(), |all, r| all.combine(&Region::rect(*r), RGN_OR).unwrap())
+            };
+            let (a, b) = (Region::from_rects(&list), Region::from_rects(&others));
+            assert_eq!(a, one_by_one(&list), "{list:?}");
+            assert_eq!(b, one_by_one(&others), "{others:?}");
+            type Keep = fn(bool, bool) -> bool;
+            let modes: [(u32, Keep); 4] = [
+                (RGN_AND, |a, b| a && b),
+                (RGN_OR, |a, b| a || b),
+                (RGN_XOR, |a, b| a != b),
+                (RGN_DIFF, |a, b| a && !b),
+            ];
+            for (mode, keep) in modes {
+                let both = a.combine(&b, mode).unwrap();
+                for y in -1..43 {
+                    for x in -1..43 {
+                        assert_eq!(both.contains(x, y), keep(a.contains(x, y), b.contains(x, y)), "{mode} ({x}, {y})");
+                    }
+                }
+                assert_eq!(Region::from_rects(both.rects()), both, "排的样子只有一种");
             }
         }
     }

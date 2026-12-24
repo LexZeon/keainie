@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! 键盘布局的系统调用（ADR 0293）：NtUserGetKeyboardLayout、NtUserGetKeyboardLayoutList、NtUserGetKeyboardLayoutName、
-//! NtUserMapVirtualKeyEx、NtUserToUnicodeEx、NtUserGetKeyNameText、NtUserVkKeyScanEx。答什么在 [`base_nt::layout`]；
+//! NtUserActivateKeyboardLayout、NtUserMapVirtualKeyEx、NtUserToUnicodeEx、NtUserGetKeyNameText、NtUserVkKeyScanEx。答什么在 [`base_nt::layout`]；
 //! 参数照 Wine 的 ntuser.h（线索），行为照真 Windows 的答案（`tools/nt-answers/w_keyboard.h`）。
 
 use super::*;
@@ -32,6 +32,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn keyboard_layout_name(&self, a: &Arguments) -> Status {
         let text: Vec<u8> = layout::US_NAME.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
         Status(u32::from(self.memory.write(a.get(0), &text)))
+    }
+
+    /// 2 个参数：布局、标志（换到整个进程、排第一这些）。答切以前的布局，不认识的答 0，都不改上一次的错误。
+    /// 现在只有一个布局，切不切都是它，也就不发 WM_INPUTLANGCHANGE（Kbdus/told_same、told_next，Window/mo_misc）
+    pub(super) fn activate_keyboard_layout(&self, a: &Arguments) -> Status {
+        Status(layout::activate(a.get(0)) as u32)
     }
 
     /// 3 个参数：码、换法、布局。布局不认识的答 0

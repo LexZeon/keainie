@@ -5,8 +5,11 @@
 // arm64 上只有测试用
 #![cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 
+use crate::pipes::Handed;
 use base_nt::handles::HandleFlags;
+use base_nt::pipe::{Mode, Shape};
 use base_nt::shared::Shared;
+use base_nt::tuning::Look;
 
 /// 对象到了别的进程怎么重新做出来
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,14 +19,37 @@ pub(crate) enum What {
     Mutant(Shared),
     /// 要带一个 fd
     File(crate::files::Passed),
-    /// 要带一个 fd
-    Section(base_nt::section::Shape),
-    /// Mac 的进程号；已经结束的带着退出码
-    Process(u32, Option<u32>),
+    /// 要带一个 fd；有名字的说是共用的表里哪一项
+    Section(base_nt::section::Shape, Option<Shared>),
+    /// Mac 的进程号；已经结束的带着最后的样子
+    Process(u32, Option<Ended>),
+    /// 还没结束的：Mac 的进程号、它自己说的。要带一个 fd，是已经连好、等着它结束的那条连接：
+    /// 只交进程号的话，那边接的时候它可能已经没了（PL/inherit_ending、duplicate_ending）
+    Watched(u32, About),
+}
+
+/// 还没结束的进程说自己：PEB 在哪、谁开的它、怎么跑、映像的路径
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct About {
+    pub peb: u64,
+    pub parent: u32,
+    pub look: Look,
+    pub image: String,
+}
+
+/// 结束了的进程还答得出的：退出码、最后怎么跑、映像的路径
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ended {
+    pub exit: u32,
+    pub look: Look,
+    pub image: String,
+    /// 谁开的它
+    pub parent: u32,
 }
 
 /// 交过去的对象，带着它的安全描述符（挨着放的样子，没有是空的）：那边多要权限也照它看（SM/child_section_2）。
-/// 交过去以后再改描述符的，那边不知道
+/// 在共用的表里的（事件、信号量、互斥体，有名字的共享内存）描述符跟着那一项，这里是空的；没名字的共享内存抄一份，
+/// 交过去以后再改的，那边不知道
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Carried {
     pub(crate) what: What,
@@ -33,7 +59,7 @@ pub(crate) struct Carried {
 impl Carried {
     /// 要不要带一个 fd
     pub(crate) fn has_fd(&self) -> bool {
-        matches!(self.what, What::File(_) | What::Section(_))
+        matches!(self.what, What::File(_) | What::Section(..) | What::Watched(..))
     }
 }
 
@@ -71,39 +97,56 @@ impl Body {
         body.0.extend_from_slice(&carried.security);
         body
     }
+    /// 管道的样子
+    pub(crate) fn shape(self, shape: &Shape) -> Body {
+        self.number(shape.share)
+            .number(shape.most)
+            .byte(shape.message.into())
+            .number(shape.inbound)
+            .number(shape.outbound)
+    }
+    /// 管道的一端
+    pub(crate) fn pipe_end(self, end: &Handed) -> Body {
+        let body = self.byte(end.server.into()).shape(&end.shape).number(end.mode.pack()).number(end.other);
+        body.maybe(end.left.map(u64::from)).byte(end.cut.into()).text(&end.name)
+    }
+    /// 一串 UTF-16
+    pub(crate) fn text(self, text: &[u16]) -> Body {
+        let mut body = self.number(text.len() as u32);
+        body.0.extend(text.iter().flat_map(|unit| unit.to_le_bytes()));
+        body
+    }
     fn what(self, what: &What) -> Body {
         match what {
             What::Event(s) => self.byte(1).number(s.index).wide(s.serial),
             What::Semaphore(s) => self.byte(2).number(s.index).wide(s.serial),
             What::Mutant(s) => self.byte(3).number(s.index).wide(s.serial),
-            What::File(crate::files::Passed {
-                keeps_position,
-                root,
-                facts,
-                pipe,
-                socket,
-                guarded,
-                hides_links,
-                link,
-            }) => {
+            What::File(crate::files::Passed { keeps_position, root, pipe, socket, guarded, hides_links, link }) => {
                 let body = self.byte(4).byte((*keeps_position).into()).byte((*root).into());
                 let body = body.byte((*guarded).into()).byte((*hides_links).into());
                 let body = body.byte(link.is_some().into()).wide(link.unwrap_or(0));
-                let body = match facts {
-                    None => body.byte(0),
-                    Some(f) => [f.kind, f.read_mode, f.share, f.most, f.inbound, f.outbound, f.server.into()]
-                        .iter()
-                        .fold(body.byte(1), |body, &n| body.number(n)),
-                };
-                // 管道的名字：几个字加一（0 是不是管道），后面跟着名字
-                let units = pipe.as_deref().unwrap_or_default();
-                let mut body = body.number(pipe.as_ref().map_or(0, |name| name.len() as u32 + 1));
-                body.0.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
-                body.wide(socket.map_or(0, |socket| socket.pack()))
+                let body = body.wide(socket.map_or(0, |socket| socket.pack())).byte(pipe.is_some().into());
+                pipe.iter().fold(body, |body, pipe| body.pipe_end(pipe))
             }
-            What::Section(shape) => self.byte(5).number(shape.protect).number(shape.attributes).wide(shape.size),
-            What::Process(mac, exit) => self.byte(6).number(*mac).maybe(exit.map(u64::from)),
+            What::Section(shape, shared) => {
+                let body = self.byte(5).maybe(shared.map(|s| s.serial)).number(shared.map_or(0, |s| s.index));
+                body.number(shape.protect).number(shape.attributes).wide(shape.size)
+            }
+            What::Process(mac, None) => self.byte(6).number(*mac).byte(0),
+            What::Process(mac, Some(ended)) => self.byte(6).number(*mac).byte(1).ended(ended),
+            What::Watched(mac, about) => self.byte(7).number(*mac).about(about),
         }
+    }
+    pub(crate) fn look(self, look: Look) -> Body {
+        let [first, second] = look.to_words();
+        self.wide(first).wide(second)
+    }
+    pub(crate) fn about(self, about: &About) -> Body {
+        self.wide(about.peb).number(about.parent).look(about.look).piece(about.image.as_bytes())
+    }
+    /// 会变的（退出码、怎么跑）在前头，[`crate::peer::report_exit`] 在信号处理里也照这个样子拼
+    pub(crate) fn ended(self, ended: &Ended) -> Body {
+        self.number(ended.exit).look(ended.look).piece(ended.image.as_bytes()).number(ended.parent)
     }
 }
 
@@ -147,6 +190,32 @@ impl<'a> Fields<'a> {
         self.0 = rest;
         Some(Carried { what, security: security.to_vec() })
     }
+    pub(crate) fn shape(&mut self) -> Option<Shape> {
+        Some(Shape {
+            share: self.number()?,
+            most: self.number()?,
+            message: self.byte()? != 0,
+            inbound: self.number()?,
+            outbound: self.number()?,
+        })
+    }
+    pub(crate) fn pipe_end(&mut self) -> Option<Handed> {
+        Some(Handed {
+            server: self.byte()? != 0,
+            shape: self.shape()?,
+            mode: Mode::unpack(self.number()?),
+            other: self.number()?,
+            left: self.maybe()?.map(|left| left as u32),
+            cut: self.byte()? != 0,
+            name: self.text()?,
+        })
+    }
+    pub(crate) fn text(&mut self) -> Option<Vec<u16>> {
+        let length = (self.number()? as usize).checked_mul(2)?;
+        let (text, rest) = self.0.split_at_checked(length)?;
+        self.0 = rest;
+        Some(text.as_chunks::<2>().0.iter().map(|unit| u16::from_le_bytes(*unit)).collect())
+    }
     fn what(&mut self) -> Option<What> {
         Some(match self.byte()? {
             1 => What::Event(self.shared()?),
@@ -158,31 +227,31 @@ impl<'a> Fields<'a> {
                 guarded: self.byte()? != 0,
                 hides_links: self.byte()? != 0,
                 link: Some((self.byte()?, self.wide()?)).filter(|(has, _)| *has != 0).map(|(_, id)| id),
-                facts: match self.byte()? {
-                    0 => None,
-                    _ => Some(base_nt::pipe::Facts {
-                        kind: self.number()?,
-                        read_mode: self.number()?,
-                        share: self.number()?,
-                        most: self.number()?,
-                        inbound: self.number()?,
-                        outbound: self.number()?,
-                        server: self.number()? != 0,
-                    }),
-                },
-                pipe: match self.number()? {
-                    0 => None,
-                    count => Some((1..count).map(|_| self.bytes().map(u16::from_le_bytes)).collect::<Option<_>>()?),
-                },
                 socket: crate::net::Carried::unpack(self.wide()?),
+                pipe: if self.byte()? != 0 { Some(self.pipe_end()?) } else { None },
             }),
             5 => {
+                let (serial, index) = (self.maybe()?, self.number()?);
                 let (protect, attributes, size) = (self.number()?, self.number()?, self.wide()?);
-                What::Section(base_nt::section::Shape { protect, attributes, size })
+                let shape = base_nt::section::Shape { protect, attributes, size };
+                What::Section(shape, serial.map(|serial| Shared { index, serial }))
             }
-            6 => What::Process(self.number()?, self.maybe()?.map(|code| code as u32)),
+            6 => What::Process(self.number()?, if self.byte()? == 0 { None } else { Some(self.ended()?) }),
+            7 => What::Watched(self.number()?, self.about()?),
             _ => return None,
         })
+    }
+    pub(crate) fn look(&mut self) -> Option<Look> {
+        Some(Look::from_words([self.wide()?, self.wide()?]))
+    }
+    pub(crate) fn about(&mut self) -> Option<About> {
+        Some(About { peb: self.wide()?, parent: self.number()?, look: self.look()?, image: self.string()? })
+    }
+    pub(crate) fn ended(&mut self) -> Option<Ended> {
+        Some(Ended { exit: self.number()?, look: self.look()?, image: self.string()?, parent: self.number()? })
+    }
+    pub(crate) fn string(&mut self) -> Option<String> {
+        String::from_utf8(self.piece()?.to_vec()).ok()
     }
 }
 
@@ -193,21 +262,24 @@ mod tests {
     #[test]
     fn everything_carried_reads_back_the_same() {
         let shared = Shared { index: 7, serial: 0x1_2345_6789 };
-        let passed = |facts: Option<base_nt::pipe::Facts>| {
-            let pipe = facts.map(|_| "LOCAL\\雪".encode_utf16().collect());
-            crate::files::Passed {
-                keeps_position: true,
-                root: false,
-                facts,
-                pipe,
-                socket: None,
-                guarded: true,
-                hides_links: false,
-                link: None,
-            }
+        let passed = |pipe| crate::files::Passed {
+            keeps_position: true,
+            root: false,
+            pipe,
+            socket: None,
+            guarded: true,
+            hides_links: false,
+            link: None,
         };
-        let facts =
-            base_nt::pipe::Facts { kind: 1, read_mode: 1, share: 3, most: 4, inbound: 5, outbound: 6, server: true };
+        let handed = |left: Option<u32>| Handed {
+            server: left.is_some(),
+            name: "管道\\A".encode_utf16().collect(),
+            shape: Shape { share: 3, most: 255, message: true, inbound: 1, outbound: 2 },
+            mode: Mode { message: true, no_wait: left.is_none() },
+            left,
+            cut: left.is_some(),
+            other: 1234,
+        };
         let socket = crate::net::Carried {
             create: base_nt::socket::Create { family: 23, kind: 1, protocol: 6 },
             listening: true,
@@ -221,13 +293,32 @@ mod tests {
             What::Semaphore(shared),
             What::Mutant(shared),
             What::File(passed(None)),
-            What::File(passed(Some(facts))),
+            What::File(passed(Some(handed(None)))),
+            What::File(passed(Some(handed(Some(9))))),
             What::File(crate::files::Passed { socket: Some(socket), ..passed(None) }),
-            What::File(crate::files::Passed { pipe: Some(Vec::new()), ..passed(None) }),
+            What::File(passed(Some(Handed { name: Vec::new(), ..handed(None) }))),
             What::File(crate::files::Passed { guarded: false, hides_links: true, link: Some(7), ..passed(None) }),
-            What::Section(shape),
+            What::Section(shape.clone(), Some(shared)),
+            What::Section(shape, None),
             What::Process(123, None),
-            What::Process(123, Some(0xC000_0005)),
+            What::Process(
+                123,
+                Some(Ended {
+                    exit: 0xC000_0005,
+                    look: Look::NEW.with_class(3).unwrap(),
+                    image: "Z:\\雪.exe".into(),
+                    parent: 2004,
+                }),
+            ),
+            What::Watched(
+                123,
+                About {
+                    peb: 0x7FFF_1234_5000,
+                    parent: 2004,
+                    look: Look::NEW.with_class(3).unwrap(),
+                    image: "Z:\\雪.exe".into(),
+                },
+            ),
         ] {
             let what = Carried { security: if what == What::Event(shared) { vec![] } else { vec![1, 2, 3] }, what };
             let body = Body::default().carried(&what).byte(9).0;
@@ -240,7 +331,7 @@ mod tests {
         }
         assert_eq!(Fields(&[99]).carried(), None);
         // 说有四十亿段、后面却没有的：读不出来，也不先要那么多内存
-        let lie = Body::default().byte(5).number(4).number(0).wide(0).number(u32::MAX).0;
+        let lie = Body::default().byte(5).maybe(None).number(0).number(4).number(0).wide(0).number(u32::MAX).0;
         assert_eq!(Fields(&lie).carried(), None);
     }
 }

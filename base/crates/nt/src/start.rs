@@ -16,6 +16,14 @@ const CURRENT_DIRECTORY: usize = 0x38;
 const IMAGE_PATH: usize = 0x60;
 const COMMAND_LINE: usize = 0x70;
 const ENVIRONMENT: usize = 0x80;
+/// STARTUPINFO 里的九个数，次序和 STARTUPINFO 里一样（文档「STARTUPINFOW structure」；这几个的位置照 Wine 的 include/winternl.h，
+/// 真 Windows 的 `Startup/*_raw` 照这些位置读得到）
+pub const STARTUP_NUMBERS: usize = 0x88;
+/// 标题、桌面、lpReserved、C 运行库的那一段：四个 UNICODE_STRING 挨着
+pub const WINDOW_TITLE: usize = 0xb0;
+pub const DESKTOP: usize = 0xc0;
+pub const SHELL_INFO: usize = 0xd0;
+pub const RUNTIME_INFO: usize = 0xe0;
 const ENVIRONMENT_SIZE: usize = 0x3f0;
 /// 固定部分有多大。真 Windows 各版本在后面陆续加过东西；这里和借来的 ntdll.dll 一样大
 /// （Wine 公开源码 include/winternl.h 的 RTL_USER_PROCESS_PARAMETERS64）。
@@ -26,7 +34,7 @@ const NORMALIZED: u32 = 1;
 const DIRECTORY_ROOM: usize = 260 * 2;
 
 const PEB_IMAGE_BASE: usize = 0x10;
-const PEB_PARAMETERS: usize = 0x20;
+pub const PEB_PARAMETERS: usize = 0x20;
 /// 会话号（文档「PEB structure」有 SessionId；位置照 Wine 的 include/winternl.h，64 位，ADR 0185）。
 /// kernelbase 照它找会话的 BaseNamedObjects，ProcessIdToSessionId 问自己时也读它
 const PEB_SESSION: usize = 0x2c0;
@@ -44,6 +52,34 @@ pub enum Error {
     ZeroInside,
 }
 
+/// 开它的那一方在 STARTUPINFO 里填的，原样到程序手上（GetStartupInfo）：标志里没说用的数也带着，标志本身一位不少
+/// （真 Windows 的 `Startup/no_flags`、`odd_flags`）。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Startup {
+    /// dwX、dwY、dwXSize、dwYSize、dwXCountChars、dwYCountChars、dwFillAttribute、dwFlags、wShowWindow
+    pub numbers: [u32; 9],
+    /// 没填的是程序的路径，填了空的就是空的（`Startup/none`、`empty_title`）
+    pub title: String,
+    /// 没填的是开它的程序的那一串（`Startup/none`）
+    pub desktop: String,
+    pub shell: String,
+    /// 给 C 运行库的：msvcrt、libuv 在里面放文件描述符。多长都行，单数个字节也行（`Startup/blob_*`）
+    pub runtime: Vec<u8>,
+}
+
+impl Startup {
+    /// 没有别的 Windows 程序开它、底座自己开的第一个程序：和什么都没填一样（`Startup/none`）
+    pub fn of_the_first(image: &str) -> Startup {
+        Startup { title: image.to_string(), desktop: r"winsta0\default".to_string(), ..Startup::default() }
+    }
+
+    /// 标志里说了三个标准句柄照给的（STARTF_USESTDHANDLES，文档「STARTUPINFOW structure」）
+    pub fn told_standard_handles(&self) -> bool {
+        const STARTF_USESTDHANDLES: u32 = 0x100;
+        self.numbers[7] & STARTF_USESTDHANDLES != 0
+    }
+}
+
 /// 启动一个程序要告诉它的。路径都是 Windows 的写法。
 #[derive(Debug, Clone, Copy)]
 pub struct Start<'a> {
@@ -56,6 +92,7 @@ pub struct Start<'a> {
     pub input: Handle,
     pub output: Handle,
     pub error: Handle,
+    pub startup: &'a Startup,
 }
 
 impl Start<'_> {
@@ -66,10 +103,16 @@ impl Start<'_> {
         {
             put(&mut block, at, &handle.to_le_bytes());
         }
+        for (i, number) in self.startup.numbers.iter().enumerate() {
+            put(&mut block, STARTUP_NUMBERS + i * 4, &number.to_le_bytes());
+        }
         for (at, text, room) in [
             (CURRENT_DIRECTORY, self.directory, DIRECTORY_ROOM),
             (IMAGE_PATH, self.image, 0),
             (COMMAND_LINE, self.command_line, 0),
+            (WINDOW_TITLE, &self.startup.title, 0),
+            (DESKTOP, &self.startup.desktop, 0),
+            (SHELL_INFO, &self.startup.shell, 0),
         ] {
             let text = wide(text)?;
             // UNICODE_STRING：长度、能放多少（都是字节数，长度不算结尾的 0），再隔 4 个字节是地址
@@ -81,6 +124,17 @@ impl Start<'_> {
             put(&mut block, at + 8, &(base + start as u64).to_le_bytes());
             block.extend(&text);
             block.resize(start + usize::from(whole).next_multiple_of(8), 0);
+        }
+        // 这一段不是字：两个长度一样，没有的话三格都是 0（`Startup/blob_*_raw`、`none_raw`）
+        if !self.startup.runtime.is_empty() {
+            let runtime = &self.startup.runtime;
+            let length = u16::try_from(runtime.len()).map_err(|_| Error::TooLong)?;
+            let start = block.len();
+            put(&mut block, RUNTIME_INFO, &length.to_le_bytes());
+            put(&mut block, RUNTIME_INFO + 2, &length.to_le_bytes());
+            put(&mut block, RUNTIME_INFO + 8, &(base + start as u64).to_le_bytes());
+            block.extend(runtime);
+            block.resize(block.len().next_multiple_of(8), 0);
         }
         let start = block.len();
         for one in self.environment {
@@ -404,10 +458,73 @@ mod tests {
         }
     }
 
+    /// 位置和两个长度照真 Windows 的 `Startup/full_raw`、`none_raw`、`empty_title_raw`、`blob_3_raw`
+    #[test]
+    fn what_the_parent_filled_in_arrives_as_it_is() {
+        let empty = Startup::default();
+        let start = Start {
+            image: "",
+            directory: "",
+            command_line: "",
+            environment: &[],
+            input: 0,
+            output: 0,
+            error: 0,
+            startup: &empty,
+        };
+        let raw = |startup: &Startup| {
+            let block = Start { startup, ..start }.lay_out(0).unwrap();
+            let u16_at = |at: usize| u16::from_le_bytes([block[at], block[at + 1]]);
+            let pointer = |at: usize| u64::from_le_bytes(block[at + 8..at + 16].try_into().unwrap()) as usize;
+            let four = [WINDOW_TITLE, DESKTOP, SHELL_INFO, RUNTIME_INFO];
+            let shape = four.map(|at| (u16_at(at), u16_at(at + 2), pointer(at) != 0));
+            let bytes = four.map(|at| block[pointer(at)..][..usize::from(u16_at(at))].to_vec());
+            (block, shape, bytes)
+        };
+        let full = Startup {
+            numbers: [11, 22, 333, 444, 55, 66, 0x1e, 0x9f, 3],
+            title: "标题 abc".into(),
+            desktop: r"winsta0\default".into(),
+            shell: String::new(),
+            runtime: (0..=254).chain(0..45).collect(),
+        };
+        let (block, shape, bytes) = raw(&full);
+        assert_eq!(shape, [(12, 14, true), (30, 32, true), (0, 2, true), (300, 300, true)]);
+        assert_eq!(bytes[3], full.runtime);
+        assert_eq!(bytes[0], "标题 abc".encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>());
+        let numbers: Vec<u32> = block[STARTUP_NUMBERS..WINDOW_TITLE - 4]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|n| u32::from_le_bytes(*n))
+            .collect();
+        assert_eq!(numbers, full.numbers);
+        assert_eq!(raw(&empty).1, [(0, 2, true), (0, 2, true), (0, 2, true), (0, 0, false)]);
+        let three = Startup { runtime: vec![1, 2, 3], ..Startup::default() };
+        let (block, shape, bytes) = raw(&three);
+        assert_eq!((shape[3], bytes[3].as_slice()), ((3, 3, true), &[1u8, 2, 3][..]));
+        let environment = u64::from_le_bytes(block[ENVIRONMENT..ENVIRONMENT + 8].try_into().unwrap());
+        assert_eq!(environment % 8, 0, "后面的还是按 8 对齐");
+        let long = Startup { runtime: vec![0; 65534], ..Startup::default() };
+        assert_eq!(raw(&long).1[3], (65534, 65534, true));
+        let long = Startup { runtime: vec![0; 65536], ..Startup::default() };
+        assert_eq!(Start { startup: &long, ..start }.lay_out(0), Err(Error::TooLong));
+        let first = Startup::of_the_first(r"Z:\a.exe");
+        assert_eq!((first.title.as_str(), first.desktop.as_str()), (r"Z:\a.exe", r"winsta0\default"));
+    }
+
     #[test]
     fn what_does_not_fit_is_refused() {
-        let start =
-            Start { image: "", directory: "", command_line: "", environment: &[], input: 0, output: 0, error: 0 };
+        let start = Start {
+            image: "",
+            directory: "",
+            command_line: "",
+            environment: &[],
+            input: 0,
+            output: 0,
+            error: 0,
+            startup: &Startup::default(),
+        };
         let long = "x".repeat(32766);
         assert!(Start { command_line: &long, ..start }.lay_out(0).is_ok());
         let long = "x".repeat(32767);
@@ -553,6 +670,7 @@ mod tests {
             input: 0,
             output: 0,
             error: 0,
+            startup: &Startup::default(),
         };
         assert!(start.lay_out(0).is_ok());
         // 要先建好的文件夹里有 TEMP 和用户文件夹；游戏放存档的那几个也在（小游戏题的 folder_*，ADR 0257）

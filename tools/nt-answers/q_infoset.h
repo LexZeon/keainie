@@ -135,7 +135,8 @@ static void q_infoset_process(void)
 static void q_infoset_system(void)
 {
     NTS s; ULONG r; HANDLE h = CUR; SYSTEM_INFO si; GetSystemInfo(&si); ULONG cpus = si.dwNumberOfProcessors;
-    /* 第 181 类：进程能跑哪几种处理器的程序，每种 4 个字节，最后一个 0（IsWow64Process2 用它） */
+    /* 第 181 类：进程能跑哪几种处理器的程序，每种 4 个字节，最后一个 0（IsWow64Process2 用它）。底座跑不了 32 位程序，照实说，
+     * 所以 /machines、/machines_no_process、/machines_2、/machines_short、/machines_empty 故意和真 Windows 不一样（chromium/secname6.c） */
 #define IS_EX(name, c, in, inlen, n) do { memset(is_buf, 0xa5, 0x200); r = 0xa5; s = is_NtQuerySystemInformationEx(c, in, inlen, is_buf, n, &r); SAY("NtQuerySystemInformationEx/" name, "%08lX ret=%lx %s", CODE(s), (unsigned long)r, s ? "" : is_hex(is_buf, r < 64 ? (int)r : 64)); } while (0)
     IS_EX("machines", 181, &h, 8, 0x40); IS_EX("machines_short", 181, &h, 8, 8); IS_EX("machines_input_4", 181, &h, 4, 0x40); IS_EX("machines_input_16", 181, &h, 16, 0x40); IS_EX("machines_null_input", 181, NULL, 0, 0x40); IS_EX("machines_empty", 181, &h, 8, 0); h = (HANDLE)0x7ffc; IS_EX("machines_bad_handle", 181, &h, 8, 0x40); h = 0; IS_EX("machines_no_process", 181, &h, 8, 0x40); h = CURT; IS_EX("machines_thread", 181, &h, 8, 0x40); h = CUR; s = is_NtQuerySystemInformationEx(181, &h, 8, is_buf, 0x40, NULL); SAY("NtQuerySystemInformationEx/machines_null_return", "%08lX", CODE(s)); IS_EX("machines_2", 230, &h, 8, 0x40);
     IS_EX("unknown_255", 255, &h, 8, 0x40); IS_EX("basic", 0, &h, 8, 0x40); IS_EX("basic_no_input", 0, NULL, 0, 0x40);

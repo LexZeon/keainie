@@ -93,6 +93,26 @@ reads() {
     for word in "$@"; do case $seen in *"$word"*) hit=$((hit + 1)) ;; *) missed="$missed $word" ;; esac; done
     [ "$hit" -ge "$need" ]
 }
+# 偏好设置的六页，每页四个只有它才有的词。左下角的「显示设置」页页都有，没翻过去也认得出，不能用
+pages=("界面 菜单语言 原生样式 实例管理 继续播放" "音频 启用音频 输出模块 回放增益 可视化" "视频 启用视频 反交错 强制宽高比 视频截图"
+    "字幕 启用字幕 字幕语言 轮廓宽度 强制字幕位置" "输入 光盘驱动器 默认光盘设备 录制目录 x264" "热键 配置热键 鼠标滚轮 音量控制 退出全屏")
+# 截图 pref-$1 的 $2 那块是不是 $1 这一页：它的词认出两个，别的页的一个也没有；哪儿不对写进 missed
+on_page() {
+    local name=$1 seen one word hit=0 stray=
+    seen=$(text "pref-$name" "$2")
+    missed=
+    for one in "${pages[@]}"; do
+        for word in ${one#* }; do
+            if [ "${one%% *}" = "$name" ]; then
+                case $seen in *"$word"*) hit=$((hit + 1)) ;; *) missed="$missed $word" ;; esac
+            else
+                case $seen in *"$word"*) stray="$stray $word" ;; esac
+            fi
+        done
+    done
+    [ -z "$stray" ] || missed="${missed}，却有别的页的$stray"
+    [ "$hit" -ge 2 ] && [ -z "$stray" ]
+}
 # 隔 $1 毫秒截两张，画面那块有几个点不一样
 moved() {
     stage "shot $work/m1.bmp" "wait $1" "shot $work/m2.bmp" >/dev/null
@@ -245,19 +265,19 @@ if wait_place 0 '偏好设置' 8; then
     read -r px py pw ph <<<"$where"
     tabs=$("$work/screen" find "$work/pref.bmp" "$px" "$py" "$pw" 130 界面 音频 视频 字幕 输入 热键)
     wrong=
-    for one in "界面 语言 界面外观" "音频 启用音频 输出模块" "视频 启用视频 显示设置" "字幕 启用字幕 字幕语言" "输入 硬件加速 文件" "热键 全局 快捷键"; do
-        set -- $one
-        spot=$(spot_of "$1" "$tabs")
-        [ -n "$spot" ] || { wrong="$wrong 找不到「$1」这一页"; continue; }
+    for page in "${pages[@]}"; do
+        page=${page%% *}
+        spot=$(spot_of "$page" "$tabs")
+        [ -n "$spot" ] || { wrong="$wrong 找不到「${page}」这一页"; continue; }
         stage "click $spot" >/dev/null
         # 音频页头一次打开要列声音设备，一两秒才换过去
         there=
         for _ in 1 2 3 4 5 6; do
-            stage "wait 300" "shot $work/pref-$1.bmp" >/dev/null
-            reads "pref-$1" "$px $((py + 120)) $pw $((ph - 120))" 1 "$2" "$3" && there=1 && break
+            stage "wait 300" "shot $work/pref-$page.bmp" >/dev/null
+            on_page "$page" "$px $((py + 120)) $pw $((ph - 120))" && there=1 && break
         done
-        [ -n "$there" ] || wrong="$wrong $1 页没认出$missed"
-        keep "pref-$1" "$where"
+        [ -n "$there" ] || wrong="$wrong $page 页没认出$missed"
+        keep "pref-$page" "$where"
     done
     [ -z "$wrong" ] && ok "Ctrl+P：偏好设置六页都对" || bad "Ctrl+P：$wrong"
     stage "key 1B" >/dev/null

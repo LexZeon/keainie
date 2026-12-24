@@ -272,7 +272,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 屏幕上那一点在哪个窗口上（WindowFromPoint、鼠标消息）：透明的窗口在那一点上点不到的（[`Layer::takes`]，带
     /// WS_EX_TRANSPARENT 的全点不到），往底下找
     pub(in crate::calls) fn window_under(&self, x: i32, y: i32) -> Option<u32> {
-        let mut clear = Vec::new();
+        self.window_under_but(x, y, &[])
+    }
+
+    /// 同 [`Self::window_under`]，`skip` 这几个不算（它们答了「透过去」，[`Calls::pass_through`]）
+    pub(in crate::calls) fn window_under_but(&self, x: i32, y: i32, skip: &[u32]) -> Option<u32> {
+        let mut clear = skip.to_vec();
         loop {
             let found = self.windows.window_under(x, y, &clear)?;
             let top = self.windows.top_level(u64::from(found))?;

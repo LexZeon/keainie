@@ -131,6 +131,8 @@ const DISPLAY_SETTINGS: u32 = 0xcd;
 const SET_DPI_CONTEXT: u32 = 0xce;
 const PROCESS_DPI_CONTEXT: u32 = 0xcf;
 const DOUBLE_CLICK_TIME: u32 = 0xd0;
+const SCROLL_DC: u32 = 0xd1;
+const SCROLL_WINDOW: u32 = 0xd2;
 const NOT_IMPLEMENTED: u32 = 0xC000_0002;
 
 const WS_OVERLAPPEDWINDOW: u64 = 0x00CF_0000;
@@ -370,6 +372,8 @@ fn names() -> std::collections::BTreeMap<u32, String> {
         (MESSAGE, "NtUserMessageCall"),
         (HWND_PARAM, "NtUserCallHwndParam"),
         (HWND, "NtUserCallHwnd"),
+        (SCROLL_DC, "NtUserScrollDC"),
+        (SCROLL_WINDOW, "NtUserScrollWindowEx"),
         (SHOW, "NtUserShowWindow"),
         (REDRAW, "NtUserRedrawWindow"),
         (FOREGROUND, "NtUserGetForegroundWindow"),
@@ -813,6 +817,36 @@ fn a_child_window_sits_in_its_parent() {
     assert_eq!(point, [123, 147]);
 }
 
+/// 父窗口给的是桌面（GetDesktopWindow）：弹窗、普通窗口没有主人，子窗口是桌面的孩子，位置都从屏幕左上角算
+/// （真 Windows 的 tools/nt-answers/chromium/deskparent.c：popup、overlapped、child、child_popup、low_word）
+#[test]
+fn a_window_can_have_the_desktop_for_a_parent() {
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let desktop = u64::from(base_nt::window::DESKTOP);
+    const WS_POPUP: u64 = 0x8000_0000;
+    let style = |hwnd: u32| {
+        let (at, code) = (-16i64 as u64, u64::from(wine::CALL_HWND_PARAM_GET_WINDOW_LONG_W));
+        probe.ask(HWND_PARAM, &[u64::from(hwnd), at, code])
+    };
+    for (given, kept, parent) in [
+        (WS_POPUP, 0x8400_0000, 0),
+        (WS_OVERLAPPEDWINDOW, 0x04CF_0000, 0),
+        (WS_CHILD, 0x4000_0000, desktop as u32),
+        (WS_CHILD | WS_POPUP, 0xC400_0000, 0),
+    ] {
+        let hwnd = probe.create(given, [30, 40, 200, 100], desktop);
+        assert_ne!(hwnd, 0, "{given:x}：错误码 {}", probe.last_error());
+        assert_eq!(probe.rect(hwnd, wine::CALL_HWND_PARAM_GET_WINDOW_RECT), Some([30, 40, 230, 140]), "{given:x}");
+        assert_eq!(probe.hwnd(hwnd, wine::CALL_HWND_GET_PARENT), parent, "{given:x}");
+        assert_eq!(u64::from(probe.ask(ANCESTOR, &[u64::from(hwnd), 1])), desktop, "{given:x} 的 GA_PARENT");
+        assert_eq!(style(hwnd), kept, "{given:x}");
+    }
+    assert_eq!(probe.create(WS_POPUP, [30, 40, 200, 100], desktop & 0xFFFF), 0, "只给低 16 位的不算");
+    assert_eq!(probe.last_error(), 1400);
+}
+
 /// 没有这个类：答 0、错误码 1407，什么消息也不发
 #[test]
 fn an_unknown_class_makes_no_window() {
@@ -937,7 +971,8 @@ fn destroying_the_only_window() {
 
 /// 文档「ShowWindow」（ADR 0275）。真 Windows 2022、2025 的 `Window/hide_active`：两个顶层窗口 a、b，b 是活动窗口，SW_HIDE 隐藏 b：
 /// WM_SHOWWINDOW(0, 0)、0083 / 20001887（隐藏不动 Z 序，CHANGED 带上 SWP_NOZORDER），接着 a 照 SetForegroundWindow 的次序激活、
-/// 拿到焦点；答 24。a 不是活动窗口，SW_HIDE 带 SWP_NOACTIVATE（`hide_flags` 的 20001897），不换活动窗口
+/// 拿到焦点；答 24。a 显示以后一回也没画（这里没人取消息），提上来时边框、背景当场再画一遍（2025 的 `Window/seam_lift_next`）。
+/// a 不是活动窗口，SW_HIDE 带 SWP_NOACTIVATE（`hide_flags` 的 20001897），不换活动窗口
 #[test]
 fn hiding_the_active_window_activates_the_next() {
     use base_nt::window::*;
@@ -960,6 +995,8 @@ fn hiding_the_active_window_activates_the_next() {
             (WM_NCACTIVATE, 0, 0),
             (WM_ACTIVATE, 0, u64::from(a)),
             (WM_WINDOWPOSCHANGING, 0, 0x0003),
+            (WM_NCPAINT, 1, 0),
+            (WM_ERASEBKGND, 0, 0),
             (WM_WINDOWPOSCHANGED, 0, 0x1803),
             (WM_NCACTIVATE, 1, 0),
             (WM_GETICON, 2, 0),
@@ -1119,6 +1156,64 @@ fn painting_lands_in_the_window_picture() {
     assert_eq!(probe.calls.canvas_color(hwnd, 12, 22), Some(0), "要画的那块外面不动");
     assert_eq!(probe.ask(END_PAINT, &[u64::from(hwnd), ps.as_ptr() as u64]), 1);
     assert_eq!(probe.ask(PAT_BLT, &[u64::from(hdc), 0, 0, 1, 1, PATCOPY]), 0, "EndPaint 放掉了 DC");
+}
+
+/// 滚一块画面时画面不够大的：整窗 DC 伸到 Mac 画的边框上、窗口刚变大还没人画过，都不越界，拷得到的照拷（真 Windows 2025 的
+/// `Window/sk_window_dc`、`sk_grown`）；带着子窗口滚，从滚动矩形外面滚进来的那一半记给子窗口（`sk_rect_in`）
+#[test]
+fn scrolling_stays_inside_the_picture_and_uncovers_children() {
+    use base_nt::window::*;
+    const PATCOPY: u64 = 0x00F0_0021;
+    const DCX_WINDOW: u64 = 1;
+    const SW_SCROLLCHILDREN: u64 = 1;
+    const SW_INVALIDATE: u64 = 2;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    probe.calls.place_gdi().unwrap();
+    let hwnd = probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0);
+    assert_eq!(probe.call(probe.show_stub, [u64::from(hwnd), u64::from(SW_SHOWNORMAL), 0, 0]), 0);
+    let hwnd64 = u64::from(hwnd);
+    let up = -20i32 as u32 as u64;
+    let mut rect = [0i32; 4];
+    let at = rect.as_mut_ptr() as u64;
+
+    let hdc = u64::from(probe.ask(GET_DC, &[hwnd64, 0, 0]));
+    let black = wine::gdi_handle(wine::FIRST_GDI_HANDLE + 4, wine::gdi_unique(base_nt::gdi::OBJ_BRUSH, true).unwrap());
+    probe.ask(SELECT_BRUSH, &[hdc, u64::from(black)]);
+    assert_eq!(probe.ask(PAT_BLT, &[hdc, 10, 100, 5, 5, PATCOPY]), 1);
+    assert_eq!(probe.ask(VALIDATE, &[hwnd64, 0]), 1);
+
+    let whole = u64::from(probe.ask(GET_DC, &[hwnd64, 0, DCX_WINDOW]));
+    assert_eq!(probe.ask(SCROLL_DC, &[whole, 0, up, 0, 0, 0, at]), 1);
+    assert_eq!(rect, [0, 220, 320, 240], "整窗 DC 连边框一起算");
+    assert_eq!(probe.calls.canvas_color(hwnd, 12, 82), Some(0), "客户区里的拷过去了");
+
+    // 变大以后画面还是旧的大小
+    probe.set_pos(hwnd, 0, 0, 0, 420, 300, SWP_NOMOVE | SWP_NOZORDER);
+    assert_eq!(probe.ask(VALIDATE, &[hwnd64, 0]), 1);
+    assert_eq!(probe.ask(SCROLL_DC, &[hdc, 0, up, 0, 0, 0, at]), 1);
+    let client = probe.rect(hwnd, wine::CALL_HWND_PARAM_GET_CLIENT_RECT).unwrap();
+    assert_eq!(rect, [0, client[3] - 20, client[2], client[3]]);
+    assert_eq!(probe.calls.canvas_color(hwnd, 12, 62), Some(0));
+    probe.set_pos(hwnd, 0, 0, 0, 520, 360, SWP_NOMOVE | SWP_NOZORDER);
+    assert_eq!(probe.ask(VALIDATE, &[hwnd64, 0]), 1);
+    assert_eq!(probe.ask(SCROLL_WINDOW, &[hwnd64, 0, up, 0, 0, 0, at, SW_INVALIDATE]), 2);
+    assert_eq!(probe.calls.canvas_color(hwnd, 12, 42), Some(0));
+
+    let child = probe.create(u64::from(WS_CHILD | WS_VISIBLE), [10, 60, 50, 40], hwnd64);
+    let child64 = u64::from(child);
+    // 子窗口先画一遍，边框也不欠着
+    let begin = stubs(&[BEGIN_PAINT])[0];
+    let mut ps = [0u8; 72];
+    assert_ne!(probe.call(begin, [child64, ps.as_mut_ptr() as u64, 0, 0]), 0);
+    assert_eq!((probe.ask(END_PAINT, &[child64, ps.as_ptr() as u64]), probe.ask(VALIDATE, &[hwnd64, 0])), (1, 1));
+    let part = [0i32, 0, 200, 80];
+    let flags = SW_INVALIDATE | SW_SCROLLCHILDREN;
+    assert_eq!(probe.ask(SCROLL_WINDOW, &[hwnd64, 0, up, part.as_ptr() as u64, 0, 0, at, flags]), 2);
+    assert_eq!(rect, [0, 60, 200, 80]);
+    assert_eq!(probe.ask(UPDATE_RECT, &[child64, at, 0]), 1, "滚进来的那一半等着画");
+    assert_eq!(rect, [0, 20, 50, 40]);
 }
 
 /// 内存 DC、位图、BitBlt（ADR 0281，照真 Windows 2022、2025 的 `Window/memdc_*`）：新内存 DC 选着库存的 1×1 单色位图；

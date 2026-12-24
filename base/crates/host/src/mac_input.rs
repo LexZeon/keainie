@@ -19,6 +19,8 @@ use std::sync::OnceLock;
 pub enum MacInput {
     /// 一个键按下、松开：Mac 的键码
     Key { code: u16, up: bool },
+    /// 直接送一个字（UTF-16 的一格），和 SendInput 的 KEYEVENTF_UNICODE 一样。和按键排同一条队：先按的回车先到
+    Unit { unit: u16, up: bool },
     /// 光标挪到了 Windows 的屏幕坐标
     Move { x: i32, y: i32 },
     /// 光标离开了这个程序的窗口，到了别的程序上面

@@ -173,7 +173,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 把 `hdc` 的原点挪 (`dx`, `dy`)、裁到 `clip`（挪以前的逻辑坐标，不裁给 None），叫 `run`，再摆回去
     fn with_origin(&self, hdc: u64, (dx, dy): (i32, i32), clip: Option<Rect>, run: impl FnOnce()) {
         use crate::wine::dc_attr::VPORT_ORG;
-        use base_nt::region::{Region, RGN_AND};
+        use base_nt::region::RGN_AND;
         let Some(dc) = self.find_dc(hdc) else { return };
         let at = dc.attr + VPORT_ORG as u64;
         let mut before = [0u8; 8];
@@ -188,24 +188,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         now[4..].copy_from_slice(&y.wrapping_add(dy).to_le_bytes());
         self.memory.write(at, &now);
         if let Some(r) = clip {
-            let r = Region::rect(offset(&r, dc.shift.0, dc.shift.1));
+            let r = dc.device_region(r, self.clip_rows(&dc));
             let clip = match &old.clip {
                 Some(c) => c.combine(&r, RGN_AND).unwrap_or_default(),
                 None => r,
             };
             self.set_clipping(&dc, Some(clip), old.meta.clone());
         }
-        let place = |shift| {
-            if let Some(kept) = self.dcs().get_mut(&(dc.handle & 0xffff)) {
-                kept.shift = shift;
-            }
-        };
-        place((dc.shift.0.wrapping_add(dx), dc.shift.1.wrapping_add(dy)));
+        self.refresh_map(dc.handle);
         run();
         // 程序自己存着、没还原的不管：原点、裁剪照进来时的
         if self.find_dc(hdc).is_some() {
             self.memory.write(at, &before);
-            place(dc.shift);
+            self.refresh_map(dc.handle);
             self.set_clipping(&dc, old.clip, old.meta);
         }
     }

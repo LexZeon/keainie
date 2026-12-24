@@ -27,6 +27,11 @@ mod caret;
 mod clip;
 mod frame;
 mod layered;
+mod locked;
+mod map;
+mod redraw;
+mod scrolling;
+mod state;
 
 /// 程序内存里一次要多少放 DC 属性（一块放 341 个）
 const ATTR_BLOCK: u64 = 0x1_0000;
@@ -34,6 +39,9 @@ const ATTR_BLOCK: u64 = 0x1_0000;
 const PAINT_STRUCT_SIZE: usize = 72;
 /// 文档「GetDCEx」的标志
 const DCX_WINDOW: u32 = 0x1;
+const DCX_CLIPCHILDREN: u32 = 0x8;
+/// 照窗口样式（文档没写，Wine 的 ntuser.h 有这一位；GetDC 就是照样式的）
+const DCX_USESTYLE: u32 = 0x1_0000;
 /// 文档「GetObjectType」不认的句柄
 const ERROR_INVALID_HANDLE: u32 = 6;
 const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
@@ -62,8 +70,20 @@ struct Dc {
     memory: bool,
     /// 虚线走到第几点（接着画的下一段节拍接着走，重新选笔也接着走；MoveToEx 从头来，ADR 0283）
     dash: u64,
-    /// 逻辑坐标加多少是设备坐标（MM_TEXT：视口原点减窗口原点，ADR 0289）
+    /// 逻辑坐标加多少是设备坐标（MM_TEXT：视口原点减窗口原点，ADR 0289）；有 `map` 的是 (0, 0)、不看它
     shift: (i32, i32),
+    /// 不只是挪了整数个像素的：逻辑坐标怎么换成设备坐标（[`map`]）
+    map: Option<base_nt::xform::Xform>,
+    /// 世界变换（SetWorldTransform）；没有的是原样
+    world: Option<base_nt::xform::Xform>,
+    /// 从右往左的布局（SetLayout）
+    mirrored: bool,
+    /// SetTextJustification：多出来几个单位、分给几个空格
+    justify: (i32, i32),
+    /// 去不去掉子窗口：GetDCEx 不照窗口样式（没有 DCX_USESTYLE）的照它的标志，None 是照样式（WS_CLIPCHILDREN）
+    clip_children: Option<bool>,
+    /// 路径（BeginPath）到哪一步了；记下的在 [`State::paths`]
+    tracing: bitmap::path::Tracing,
 }
 
 /// 一个顶层窗口的画面和上屏用的缓冲
@@ -99,6 +119,18 @@ pub(super) struct State {
     tiles: std::sync::Mutex<HashMap<u32, (std::sync::Arc<Tile>, bool)>>,
     /// DC 表里第几项 → 它的裁剪和存起来的几份（[`clip::Clipping`]）
     clips: std::sync::Mutex<HashMap<u32, clip::Clipping>>,
+    /// DC 表里第几项 → 开着的、收了尾的路径（只有 [`Dc::tracing`] 说有的才有）
+    paths: std::sync::Mutex<HashMap<u32, bitmap::path::Traced>>,
+    /// 有 DC 叫过记画过的范围（没有的话画的路不用看下面那一格）
+    noting: std::sync::atomic::AtomicBool,
+    /// LockWindowUpdate 锁着哪个窗口
+    locked: locked::Locked,
+    /// DC 表里第几项 → 画过的范围（SetBoundsRect）
+    drawn: std::sync::Mutex<HashMap<u32, state::Drawn>>,
+    /// DC 表里第几项 → 程序设过的 COLORADJUSTMENT
+    adjustments: std::sync::Mutex<HashMap<u32, [u8; state::ADJUSTMENT_SIZE]>>,
+    /// 程序设过的伽马（SetDeviceGammaRamp）
+    gamma: std::sync::Mutex<Option<Vec<u8>>>,
 }
 
 /// 像素换成毫米（文档「GetDeviceCaps」的 HORZSIZE：一英寸 96 个像素、25.4 毫米，四舍五入）
@@ -199,7 +231,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 新建一个 DC：画在 `window`（0 是屏幕）上，答句柄。GDI 对象表还没放、表满了、程序内存不够答 None
-    fn new_dc(&self, window: u32, whole: bool, clip: Option<Rect>, painting: bool) -> Option<u32> {
+    pub(super) fn new_dc(&self, window: u32, whole: bool, clip: Option<Rect>, painting: bool) -> Option<u32> {
+        // 锁着的窗口什么也画不上（[`locked`]）
+        let clip = if self.is_locked(window) { Some(Rect::default()) } else { clip };
         self.make_dc(false, window, whole, clip, painting)
     }
 
@@ -252,6 +286,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             memory,
             dash: 0,
             shift: (0, 0),
+            map: None,
+            world: None,
+            mirrored: false,
+            justify: (0, 0),
+            clip_children: None,
+            tracing: Default::default(),
         };
         drop(gdi);
         let visible = if memory {
@@ -276,6 +316,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.deselect(&dc);
         }
         self.forget_clipping(&dc);
+        self.forget_drawn(&dc);
+        if dc.tracing != Default::default() {
+            self.set_path(&dc, Default::default(), None);
+        }
+        self.paint.adjustments.lock().unwrap_or_else(PoisonError::into_inner).remove(&(dc.handle & 0xffff));
         self.dcs().remove(&(dc.handle & 0xffff));
         let removed =
             self.gdi.lock().unwrap_or_else(PoisonError::into_inner).as_mut().and_then(|t| t.remove(dc.handle));
@@ -294,7 +339,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 在 DC 上画：`rect` 是 DC 坐标（MM_TEXT，一个逻辑单位一个像素），裁到 DC 能画的那块里（窗口的是顶层窗口的画面，
     /// 内存 DC 的是选着的位图）。窗口的不在 BeginPaint 里的画完马上上屏；屏幕 DC 还没有桌面的画面，画了看不见
     fn fill_on(&self, dc: &Dc, rect: Rect, fill: Fill) {
-        self.paint_on(dc, rect, |surface, r| surface.fill(r, fill));
+        let (dc, rect) = if dc.map.is_some() { (dc.flat(), dc.device_rect(rect)) } else { (*dc, rect) };
+        self.paint_on(&dc, rect, |surface, r| surface.fill(r, fill));
     }
 
     /// 在窗口 `hwnd` 整个窗口的 DC 上（窗口坐标）一块块填颜色（0x00BBGGRR），画完上屏（DefWindowProc 画滚动条用）
@@ -494,13 +540,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn pay_owed(&self, hwnd: u32) -> Option<()> {
         if self.owns(hwnd) {
             let handle = u64::from(hwnd);
-            if let Some(whole) = self.windows.with(handle, |w| w.update.take_frame())? {
+            if let Some(border) = self.windows.with(handle, |w| w.update.take_frame())? {
                 self.sync_paint(hwnd);
-                self.send_nc_paint(hwnd, whole)?;
+                // 没有边框的窗口去掉过要画的以后只剩个记号，什么也不欠
+                let owed = border.as_ref().is_none_or(|border| !border.is_empty());
+                self.send_border(hwnd, border)?;
                 // 要擦、可没有要画的地方：照样有 WM_ERASEBKGND，DC 什么也画不到（`Window/out_far_frame`）
                 let nothing =
                     self.windows.with(handle, |w| w.update.region.is_empty() && std::mem::take(&mut w.update.erase))?;
-                if nothing {
+                if owed && nothing {
                     self.send_erase_in(hwnd, Some(Rect::default()), None)?;
                 }
             }
@@ -573,6 +621,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 用画刷照光栅操作（不要来源的）涂 `rect`（DC 坐标），裁剪照算
     fn brush_on(&self, dc: &Dc, rect: Rect, brush: &Brush, rop: u8) {
+        if dc.map.is_some() {
+            return self.paint_rects(&dc.flat(), dc.device_region(rect, self.rows_of(dc)).rects(), brush, rop);
+        }
         self.paint_rects(dc, &[rect], brush, rop);
     }
 
@@ -614,15 +665,28 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         window
     }
 
-    /// `NtUserGetDCEx(窗口, 裁剪区域, 标志)`（文档「GetDCEx」）：窗口是 0 的是整个屏幕；DCX_WINDOW 的原点在窗口左上角。
+    /// `NtUserGetDCEx(窗口, 裁剪区域, 标志)`（文档「GetDCEx」）：窗口是 0 的是整个屏幕；DCX_WINDOW 的原点在窗口左上角；
+    /// 没有 DCX_USESTYLE 的，去不去掉子窗口看 DCX_CLIPCHILDREN，不看窗口样式（真 Windows 的 `Window/sx_kid_clipped`：读得到子窗口的点）。
     /// 裁剪区域还没做（当没给）。窗口不在答 0、错误码 1400
     pub(super) fn get_dc(&self, a: &Arguments) -> Status {
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
         }
         let Some(window) = self.window_for_dc(a.get(0)) else { return Status(0) };
-        let whole = a.get(2) as u32 & DCX_WINDOW != 0;
-        Status(self.new_dc(window, whole, None, false).unwrap_or(0))
+        let flags = a.get(2) as u32;
+        let whole = flags & DCX_WINDOW != 0;
+        let made = if Self::draws_when_locked(flags) {
+            self.make_dc(false, window, whole, None, false)
+        } else {
+            self.new_dc(window, whole, None, false)
+        };
+        let Some(handle) = made else { return Status(0) };
+        if flags & DCX_USESTYLE == 0 {
+            if let Some(dc) = self.dcs().get_mut(&(handle & 0xffff)) {
+                dc.clip_children = Some(flags & DCX_CLIPCHILDREN != 0);
+            }
+        }
+        Status(handle)
     }
 
     /// `NtUserGetDC(窗口)`（文档「GetDC」）：窗口是 0 的是整个屏幕，不然是客户区。窗口不在答 0、错误码 1400
@@ -687,32 +751,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
-        let Some(mut update) = self.windows.with(hwnd, |w| {
-            let update = w.update.clone();
-            w.update.clear();
-            // 画面是程序交来的窗口：WM_PAINT 照来，可是没有能画的地方，也不擦背景（真 Windows 的 `Window/layered_update_begin`）
-            if w.layer.is_updated() {
-                base_nt::paint::Update::default()
-            } else {
-                update
-            }
-        }) else {
-            return Status(0);
-        };
-        self.sync_paint(full);
-        self.caret_begin_paint(full);
-        let (paint, region) = (update.rect(), update.region.clone());
-        if update.take_frame().is_some_and(|whole| self.send_nc_paint(full, whole).is_none()) {
-            return Status(0);
-        }
-        if update.erases() && self.send_erase_in(full, Some(paint), Some(&region)).is_none() {
-            return Status(0);
-        }
-        let erase = self.windows.with(hwnd, |w| w.update.unerased).unwrap_or(false);
-        let Some(hdc) = self.new_dc(full, false, Some(paint), true) else { return Status(0) };
-        if region.rects().len() > 1 {
-            self.set_paint_region(hdc, region);
-        }
+        let Some((hdc, paint, erase)) = self.start_paint(full) else { return Status(0) };
         let mut ps = [0u8; PAINT_STRUCT_SIZE];
         ps[0..8].copy_from_slice(&u64::from(hdc).to_le_bytes());
         ps[8..12].copy_from_slice(&u32::from(erase).to_le_bytes());
@@ -722,6 +761,47 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(0);
         }
         Status(hdc)
+    }
+
+    /// 开始画：要画的清掉，欠着的边框、背景先发（WM_NCPAINT、WM_ERASEBKGND），答一个只画在要画的那块里的 DC、包住它的矩形
+    /// （客户区坐标）、还得程序自己擦吗。要画的地方整个被子窗口、兄弟窗口盖住的是空的，也不擦（`Window/redraw_clip_part`）；
+    /// 锁着不画的也是（[`locked`]）。窗口没了答 None
+    fn start_paint(&self, full: u32) -> Option<(u32, Rect, bool)> {
+        let hwnd = u64::from(full);
+        let mut update = self.windows.with(hwnd, |w| {
+            let update = w.update.clone();
+            w.update.clear();
+            // 画面是程序交来的窗口：WM_PAINT 照来，可是没有能画的地方，也不擦背景（真 Windows 的 `Window/layered_update_begin`）
+            if w.layer.is_updated() {
+                base_nt::paint::Update::default()
+            } else {
+                update
+            }
+        })?;
+        if self.is_locked(full) {
+            update.region = base_nt::region::Region::empty();
+            update.erase = false;
+        }
+        self.sync_paint(full);
+        self.caret_begin_paint(full);
+        let (asked, region) = (update.rect(), update.region.clone());
+        if let Some(border) = update.take_frame() {
+            self.send_border(full, border)?;
+        }
+        self.leftover_child_borders(full);
+        let hdc = self.new_dc(full, false, Some(asked), true)?;
+        if region.rects().len() > 1 {
+            self.set_paint_region(hdc, region.clone());
+        }
+        // 看得见的那块在屏幕上，答的是客户区坐标
+        let seen = self.find_dc(u64::from(hdc)).map(|dc| self.system_region(&dc).bounds()).unwrap_or_default();
+        if update.erases() && !is_empty(&seen) && self.send_erase_in(full, Some(asked), Some(&region)).is_none() {
+            self.free_dc(u64::from(hdc));
+            return None;
+        }
+        let (erase, client) = self.windows.with(hwnd, |w| (w.update.unerased, w.client))?;
+        let paint = if is_empty(&seen) { Rect::default() } else { offset(&seen, -client.left, -client.top) };
+        Some((hdc, paint, erase))
     }
 
     /// `NtUserEndPaint(窗口, PAINTSTRUCT *)`（文档「EndPaint」）：放掉 BeginPaint 给的 DC，画的交给 Mac。答 1
@@ -740,72 +820,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// DefWindowProc 的 WM_PAINT：BeginPaint、EndPaint，要画的就清掉了（`Window/paint_default`）
     pub(super) fn default_paint(&self, hwnd: u64) {
         let Some(full) = self.windows.full(hwnd) else { return };
-        let Some(mut update) = self.windows.with(hwnd, |w| {
-            let update = w.update.clone();
-            w.update.clear();
-            update
-        }) else {
-            return;
-        };
-        self.sync_paint(full);
-        if update.take_frame().is_some_and(|whole| self.send_nc_paint(full, whole).is_none()) {
-            return;
-        }
-        if update.erases() {
-            self.send_erase_in(full, Some(update.rect()), Some(&update.region));
-        }
+        let Some((hdc, ..)) = self.start_paint(full) else { return };
+        self.free_dc(u64::from(hdc));
+        self.caret_end_paint(hwnd);
         if let Some(top) = self.windows.top_level(hwnd) {
             self.present(top);
         }
     }
 
-    /// `NtUserInvalidateRect(窗口, RECT *, 擦不擦)`（文档「InvalidateRect」）：加上要画的（没给矩形是整个客户区）；
-    /// 窗口是 0 的是所有顶层窗口。窗口不在答 0、错误码 1400
-    pub(super) fn invalidate_rect(&self, a: &Arguments) -> Status {
-        if !self.wine_checked.load(Ordering::Relaxed) {
-            return Status::NOT_IMPLEMENTED;
-        }
-        let (hwnd, erase) = (a.get(0), a.get(2) as u32 != 0);
-        if hwnd == 0 {
-            let threads: std::collections::BTreeSet<u64> =
-                self.queues.lock().unwrap_or_else(PoisonError::into_inner).keys().copied().collect();
-            for top in threads.into_iter().flat_map(|t| self.windows.top_levels(t)) {
-                if let Some(whole) = self.client_size(u64::from(top)) {
-                    self.invalidate(u64::from(top), whole, erase);
-                }
-            }
-            return Status(1);
-        }
-        if self.windows.full(hwnd).is_none() {
-            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
-            return Status(0);
-        }
-        let Some(rect) = self.given_rect(a.get(1), hwnd) else { return Status(0) };
-        self.invalidate(hwnd, rect, erase);
-        Status(1)
-    }
-
-    /// `NtUserValidateRect(窗口, RECT *)`（文档「ValidateRect」）：去掉要画的（没给矩形是全部）。窗口不在答 0、错误码 1400
-    pub(super) fn validate_rect(&self, a: &Arguments) -> Status {
-        if !self.wine_checked.load(Ordering::Relaxed) {
-            return Status::NOT_IMPLEMENTED;
-        }
-        let hwnd = a.get(0);
-        if hwnd == 0 {
-            return Status(1);
-        }
-        let Some(full) = self.windows.full(hwnd) else {
-            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
-            return Status(0);
-        };
-        let Some(rect) = self.given_rect(a.get(1), hwnd) else { return Status(0) };
-        self.windows.with(hwnd, |w| w.update.validate(rect));
-        self.sync_paint(full);
-        Status(1)
-    }
-
     /// `NtUserGetUpdateRect(窗口, RECT *, 擦不擦)`（文档「GetUpdateRect」）：有要画的答 1，矩形写包住它的（客户区坐标），
-    /// 没有的写全 0；说要擦的，欠着的边框、背景先画（[`Calls::pay_owed`]，`Window/out_rect_erase`），不要擦的、又欠着边框的答整个客户区
+    /// 没有的写全 0；说要擦的，欠着的边框、背景先画（[`Calls::pay_owed`]，`Window/out_rect_erase`），不要擦的，欠着的边框也算
     /// （[`base_nt::paint::Update::asked`]）。窗口不在答 0、错误码 1400
     pub(super) fn get_update_rect(&self, a: &Arguments) -> Status {
         if !self.wine_checked.load(Ordering::Relaxed) {
@@ -816,15 +840,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
-        let Some(region) = self.asked_update(full, a.get(2) as u32 != 0) else { return Status(0) };
-        if a.get(1) != 0 && !self.memory.write(a.get(1), &rect_bytes(&region.bounds())) {
+        if a.get(2) as u32 != 0 && self.pay_owed(full).is_none() {
             return Status(0);
         }
-        Status(u32::from(!region.is_empty()))
+        let look = |w: &mut base_nt::window::Window| (w.update.asked(w.window, w.client), w.update.owes_border());
+        let Some((rect, border)) = self.windows.with(hwnd, look) else { return Status(0) };
+        if a.get(1) != 0 && !self.memory.write(a.get(1), &rect_bytes(&rect)) {
+            return Status(0);
+        }
+        // 只露出边框、一点也不在客户区里的：矩形是空的，也答有（`Window/sk_border_only`）
+        Status(u32::from(border || !is_empty(&rect)))
     }
 
     /// `NtUserGetUpdateRgn(窗口, 区域, 擦不擦)`（文档「GetUpdateRgn」）：要画的地方（客户区坐标）拷进区域，答它的种类；
-    /// 说要擦的，欠着的边框、背景先画（同 GetUpdateRect）。窗口不在答 ERROR、错误码 1400
+    /// 说要擦的，欠着的边框、背景先画（同 GetUpdateRect）；只欠着边框的答 NULLREGION（`Window/redraw_free_valid`）。
+    /// 窗口不在答 ERROR、错误码 1400
     pub(super) fn get_update_rgn(&self, a: &Arguments) -> Status {
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
@@ -834,21 +864,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
-        let Some(region) = self.asked_update(full, a.get(2) as u32 != 0) else { return Status(0) };
+        if a.get(2) as u32 != 0 && self.pay_owed(full).is_none() {
+            return Status(0);
+        }
+        let Some(region) = self.windows.with(hwnd, |w| w.update.region.clone()) else { return Status(0) };
         let kind = region.kind() as u32;
         if !self.replace_region(a.get(1) as u32, region) {
             return Status(0);
         }
         Status(kind)
-    }
-
-    /// GetUpdateRect、GetUpdateRgn 答的要画的地方；`erase` 的先把欠着的画了。窗口没了答 None
-    fn asked_update(&self, full: u32, erase: bool) -> Option<base_nt::region::Region> {
-        if erase {
-            self.pay_owed(full)?;
-        }
-        let client = self.client_size(u64::from(full))?;
-        self.windows.with(u64::from(full), |w| w.update.asked(client))
     }
 
     /// 投递的 WM_PAINT 窗口过程处理完了：没有 BeginPaint 的（只 ValidateRect 的常见），欠着的边框、背景现在画，不然 WM_PAINT 一直来
@@ -857,126 +881,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if self.windows.with(u64::from(full), |w| w.update.frame) == Some(true) {
             let _ = self.pay_owed(full);
         }
-    }
-
-    /// `NtUserInvalidateRgn(窗口, 区域, 擦不擦)`（文档「InvalidateRgn」）：加上要画的（区域是客户区坐标，0 是整个客户区），答 1。
-    /// 窗口不在答 0、错误码 1400
-    pub(super) fn invalidate_rgn(&self, a: &Arguments) -> Status {
-        if !self.wine_checked.load(Ordering::Relaxed) {
-            return Status::NOT_IMPLEMENTED;
-        }
-        let hwnd = a.get(0);
-        if self.windows.full(hwnd).is_none() {
-            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
-            return Status(0);
-        }
-        let Some(client) = self.client_size(hwnd) else { return Status(0) };
-        let whole = base_nt::region::Region::rect(client);
-        let region = if a.get(1) == 0 { Some(whole.clone()) } else { self.region_of(a.get(1) as u32) };
-        let Some(region) = region else { return Status(0) };
-        if !self.visible(hwnd) {
-            return Status(1);
-        }
-        let inside = region.combine(&whole, base_nt::region::RGN_AND).unwrap_or_default();
-        let erase = a.get(2) as u32 != 0;
-        self.windows.with(hwnd, |w| w.update.invalidate_region(&inside, erase));
-        self.sync_paint(hwnd as u32);
-        Status(1)
-    }
-
-    /// `NtUserValidateRgn(窗口, 区域)`（文档「ValidateRgn」）：去掉要画的（0 是全部），答 1。窗口不在答 0、错误码 1400
-    pub(super) fn validate_rgn(&self, a: &Arguments) -> Status {
-        if !self.wine_checked.load(Ordering::Relaxed) {
-            return Status::NOT_IMPLEMENTED;
-        }
-        let hwnd = a.get(0);
-        let Some(full) = self.windows.full(hwnd) else {
-            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
-            return Status(0);
-        };
-        let region = if a.get(1) == 0 {
-            self.client_size(hwnd).map(base_nt::region::Region::rect)
-        } else {
-            self.region_of(a.get(1) as u32)
-        };
-        let Some(region) = region else { return Status(0) };
-        self.windows.with(hwnd, |w| w.update.validate_region(&region));
-        self.sync_paint(full);
-        Status(1)
-    }
-
-    /// `NtGdiGetDeviceCaps(DC, 第几项)`（文档「GetDeviceCaps」）：屏幕的样子，没感知 DPI 的程序看到 96（真 Windows 的
-    /// `Window/screen_dc`、`paint_dpi`）。还没做的项每种说一次、答 0
-    pub(super) fn device_caps(&self, a: &Arguments) -> Status {
-        const TECHNOLOGY: u32 = 2;
-        const HORZSIZE: u32 = 4;
-        const VERTSIZE: u32 = 6;
-        const HORZRES: u32 = 8;
-        const VERTRES: u32 = 10;
-        const BITSPIXEL: u32 = 12;
-        const PLANES: u32 = 14;
-        const NUMCOLORS: u32 = 24;
-        const LOGPIXELSX: u32 = 88;
-        const LOGPIXELSY: u32 = 90;
-        const DESKTOPVERTRES: u32 = 117;
-        const DESKTOPHORZRES: u32 = 118;
-        /// 文档「GetDeviceCaps」：显示器
-        const DT_RASDISPLAY: u32 = 1;
-        if self.find_dc(a.get(0)).is_none() {
-            self.set_last_error(ERROR_INVALID_HANDLE);
-            return Status(0);
-        }
-        let screen = self.screen.get_or_init(crate::display::screen);
-        let (width, height) = (screen.primary.width(), screen.primary.height());
-        let cap = a.get(1) as u32;
-        let answer = match cap {
-            TECHNOLOGY => DT_RASDISPLAY as i32,
-            HORZSIZE => millimetres(width),
-            VERTSIZE => millimetres(height),
-            HORZRES | DESKTOPHORZRES => width,
-            VERTRES | DESKTOPVERTRES => height,
-            BITSPIXEL => 32,
-            PLANES => 1,
-            // 每个像素超过 8 位的答 -1
-            NUMCOLORS => -1,
-            LOGPIXELSX | LOGPIXELSY => 96,
-            _ => {
-                self.not_done("NtGdiGetDeviceCaps", cap, None);
-                0
-            }
-        };
-        Status(answer as u32)
-    }
-
-    /// `NtGdiGetAndSetDCDword(DC, 哪一项, 新值, 旧值放在哪)`（[`crate::wine::dc_dword`]）：DC 属性里那一格换成新值，旧值写给程序，
-    /// 答 1。文档「SetGraphicsMode」只认 GM_COMPATIBLE、GM_ADVANCED；「SetMapMode」现在只做 MM_TEXT（别的要改坐标换算，
-    /// 说一次、答 0）。认不得的 DC、哪一项答 0
-    pub(super) fn get_and_set_dc_dword(&self, a: &Arguments) -> Status {
-        use crate::wine::{dc_attr, dc_dword};
-        let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
-        let (method, value) = (a.get(1) as u32, a.get(2) as u32);
-        let at = match method {
-            dc_dword::SET_BK_COLOR => dc_attr::BACKGROUND_COLOR,
-            dc_dword::SET_TEXT_COLOR => dc_attr::TEXT_COLOR,
-            dc_dword::SET_DC_BRUSH_COLOR => dc_attr::BRUSH_COLOR,
-            dc_dword::SET_DC_PEN_COLOR => dc_attr::PEN_COLOR,
-            dc_dword::SET_GRAPHICS_MODE if matches!(value, 1 | 2) => dc_attr::GRAPHICS_MODE,
-            dc_dword::SET_MAP_MODE if value == 1 => dc_attr::MAP_MODE,
-            dc_dword::SET_GRAPHICS_MODE => return Status(0),
-            _ => {
-                self.not_done("NtGdiGetAndSetDCDword", method | value << 16, None);
-                return Status(0);
-            }
-        };
-        let mut old = [0u8; 4];
-        if !self.memory.read(dc.attr + at as u64, &mut old) {
-            return Status(0);
-        }
-        self.memory.write(dc.attr + at as u64, &value.to_le_bytes());
-        if a.get(3) != 0 {
-            self.memory.write(a.get(3), &old);
-        }
-        Status(1)
     }
 
     /// `NtGdiGetDCObject(DC, 哪一类)`（文档「GetCurrentObject」；类是 Wine 的 NTGDI_OBJ_*）：选着的那个；认不得的 DC、类答 0
@@ -1083,26 +987,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 发 WM_NCPAINT：`whole` 的 wParam 是 1（整个窗口），不然是一个窗口那么大的区域（屏幕坐标），发完删掉
     /// （真 Windows：刚显示的是 1，挪了、改了大小的是区域，`Window/show_detail`、`move_detail`）
-    pub(super) fn send_nc_paint(&self, hwnd: u32, whole: bool) -> Option<i64> {
+    pub(super) fn send_nc_paint(&self, hwnd: u32, whole: bool) -> Option<()> {
         if whole {
-            return self.send(hwnd, base_nt::window::WM_NCPAINT, 1, 0);
+            return self.send_border(hwnd, None);
         }
-        let rect = self.windows.with(u64::from(hwnd), |w| w.window)?;
-        let added = self
-            .gdi
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_mut()
-            .and_then(|t| t.add(GdiObject::Region { rect }, 0));
-        let Some((region, (at, entry))) = added else { return self.send(hwnd, base_nt::window::WM_NCPAINT, 1, 0) };
-        self.memory.write(at, &entry);
-        let answer = self.send(hwnd, base_nt::window::WM_NCPAINT, u64::from(region), 0);
-        if let Some((_, (at, blank))) =
-            self.gdi.lock().unwrap_or_else(PoisonError::into_inner).as_mut().and_then(|t| t.remove(region))
-        {
-            self.memory.write(at, &blank);
-        }
-        answer
+        let size = self.windows.with(u64::from(hwnd), |w| (w.window.width(), w.window.height()))?;
+        let all = Rect { left: 0, top: 0, right: size.0, bottom: size.1 };
+        self.send_border(hwnd, Some(base_nt::region::Region::rect(all)))
     }
 }
 

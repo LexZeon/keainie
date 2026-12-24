@@ -4,10 +4,13 @@
 //!
 //! 行为的依据写在每个函数旁边：微软公开文档，或者真 Windows 的答案（tools/nt-answers，题目名写成「调用/题」）。
 
+pub mod adapters;
 pub mod alert;
 pub mod apc;
 pub mod atom;
 pub mod attach;
+#[cfg(test)]
+mod bare;
 pub mod blend;
 pub mod caret;
 pub mod class;
@@ -24,15 +27,19 @@ pub mod directory;
 pub mod display;
 pub mod dos;
 pub mod duplicate;
+pub mod electric;
 pub mod exception;
 pub mod file;
 pub mod font;
 pub mod gdi;
 pub mod handles;
+pub mod hint;
 pub mod hook;
+pub mod hotkey;
 pub mod hover;
 pub mod idle;
 pub mod image;
+pub mod imc;
 pub mod info;
 pub mod input;
 pub mod job;
@@ -48,6 +55,7 @@ pub mod listing;
 pub mod lock;
 pub mod long;
 pub mod menu;
+pub mod menulook;
 pub mod metrics;
 pub mod monitor;
 pub mod mutant;
@@ -72,6 +80,7 @@ pub mod registry;
 pub mod remote;
 pub mod resolution;
 pub mod scroll;
+pub mod scroll_area;
 pub mod section;
 pub mod security;
 pub mod seed;
@@ -84,6 +93,7 @@ pub mod socket;
 pub mod space;
 pub mod start;
 pub mod stretch;
+pub mod system_keys;
 pub mod thread;
 pub mod timer;
 pub mod token;
@@ -92,8 +102,11 @@ pub mod tuning;
 pub mod uuids;
 pub mod view;
 pub mod wait;
+pub mod wic;
+pub mod widen;
 pub mod window;
 pub mod winstation;
+pub mod xform;
 pub mod zone;
 pub mod zoom;
 
@@ -211,6 +224,7 @@ impl Status {
     pub const FREE_VM_NOT_AT_BASE: Status = Status(0xC000_009F);
     pub const MEMORY_NOT_ALLOCATED: Status = Status(0xC000_00A0);
     pub const NOT_SUPPORTED: Status = Status(0xC000_00BB);
+    pub const DEBUGGER_INACTIVE: Status = Status(0xC000_0354);
     pub const INVALID_PARAMETER_1: Status = Status(0xC000_00EF);
     pub const INVALID_PARAMETER_4: Status = Status(0xC000_00F2);
     pub const INVALID_PARAMETER_6: Status = Status(0xC000_00F4);
@@ -221,6 +235,9 @@ impl Status {
     /// 资源不够（文档「NTSTATUS Values」）：开子进程时系统不给开进程、建通道
     pub const INSUFFICIENT_RESOURCES: Status = Status(0xC000_009A);
     pub const INVALID_IMAGE_FORMAT: Status = Status(0xC000_007B);
+    /// 文档「System Error Codes (0-499)」的 ERROR_EXE_MACHINE_TYPE_MISMATCH（216），照「NTSTATUS_FROM_WIN32」包起来，
+    /// 借来的 ntdll 换回错误码时原样拿出来：开别的处理器的程序时真 Windows 的错误码是它（chromium/secname3.c 的 `machine aa64`）
+    pub const EXE_MACHINE_TYPE_MISMATCH: Status = Status(0xC007_00D8);
     pub const INVALID_IMAGE_NOT_MZ: Status = Status(0xC000_012F);
     /// 找不到 dll（[MS-ERREF] 的 NTSTATUS 表 STATUS_DLL_NOT_FOUND）。Wine 的 1000 类在 dll 没有 unix 库时也这样答（ADR 0235）
     pub const DLL_NOT_FOUND: Status = Status(0xC000_0135);
@@ -236,6 +253,10 @@ impl Status {
     /// 访问控制表、SID 不对（STATUS_INVALID_ACL、STATUS_INVALID_SID，SM/bad_acl_*、bad_owner_revision）
     pub const INVALID_ACL: Status = Status(0xC000_0077);
     pub const INVALID_SID: Status = Status(0xC000_0078);
+    /// 令牌不是冒充用的、描述符缺所有者或者组、要的里面还有通用权限（[MS-ERREF] 2.3.1；`NtAccessCheck`）
+    pub const NO_IMPERSONATION_TOKEN: Status = Status(0xC000_005C);
+    pub const INVALID_SECURITY_DESCR: Status = Status(0xC000_0079);
+    pub const GENERIC_NOT_MAPPED: Status = Status(0xC000_00E6);
     /// 对象没有安全描述符，设不了（STATUS_NO_SECURITY_ON_OBJECT，SM/bad_none）
     pub const NO_SECURITY_ON_OBJECT: Status = Status(0xC000_00D7);
     pub const NO_TOKEN: Status = Status(0xC000_007C);
@@ -261,10 +282,15 @@ impl Status {
     /// 管道的实例都有人连着了，不能再打开另一端
     pub const PIPE_NOT_AVAILABLE: Status = Status(0xC000_00AC);
     /// 管道还没人连上
-    pub const PIPE_EMPTY: Status = Status(0xC000_00D9);
     pub const PIPE_LISTENING: Status = Status(0xC000_00B3);
     /// 管道的另一端关了
     pub const PIPE_BROKEN: Status = Status(0xC000_014B);
+    /// 不等的管道里没有东西可读（[MS-ERREF] 的 NTSTATUS 表 STATUS_PIPE_EMPTY，ReadFile 答 232，Pipes/nowait_read_empty）
+    pub const PIPE_EMPTY: Status = Status(0xC000_00D9);
+    /// 管道里还有没读走的，不能一写一读（[MS-ERREF] 的 STATUS_PIPE_BUSY，TransactNamedPipe 答 231，Pipes/transact_unread）
+    pub const PIPE_BUSY: Status = Status(0xC000_00AE);
+    /// 等够了（[MS-ERREF] 的 STATUS_IO_TIMEOUT，WaitNamedPipe 答 121，Pipes/wait_busy）
+    pub const IO_TIMEOUT: Status = Status(0xC000_00B5);
     /// 管道现在这个样子做不了（[MS-FSCC]「FSCTL_PIPE_PEEK Reply」）
     pub const INVALID_PIPE_STATE: Status = Status(0xC000_00AD);
     /// 不是重解析点（NtFsControlFile/not_a_reparse_point）
@@ -400,7 +426,7 @@ impl Event {
             link: Some(Link::of(record)),
             moved: Moved::default(),
             pulses: pulse::Pulse::default(),
-            security: Default::default(),
+            security: security::Secured::shared(record),
         }
     }
     /// 要交给别的进程：本来只在这个进程里的，搬到 `shelf` 里新的一项（状态照抄），以后两边看的是同一个。答是哪一项，表满了是 None。
@@ -410,7 +436,8 @@ impl Event {
         if let Some(link) = self.link.as_ref().or_else(|| self.moved.get()?.link.as_ref()) {
             return Some(link.into());
         }
-        let record = shelf.nameless(shared::Fresh { state: 0, ..self.fresh() })?;
+        let fresh = shared::Fresh { state: 0, ..self.fresh() };
+        let record = self.security.move_to(|security| shelf.nameless(shared::Fresh { security, ..fresh }))?;
         let was = self.set.fetch_or(MOVED, Ordering::AcqRel);
         record.state.store(was & SET, Ordering::Release);
         let there = Event::shared(&record);
@@ -418,23 +445,13 @@ impl Event {
         self.moved.set(Box::new(there));
         shared
     }
-    /// 建共用的那一项时的样子
+    /// 建共用的那一项时的样子，描述符另外放
     pub fn fresh(&self) -> shared::Fresh {
         let kind = if self.auto_reset { shared::SharedKind::AutoEvent } else { shared::SharedKind::Event };
-        shared::Fresh { kind, state: self.is_set().into(), extra: 0 }
+        shared::Fresh { kind, state: self.is_set().into(), extra: 0, security: Vec::new() }
     }
     pub fn auto_reset(&self) -> bool {
         self.auto_reset
-    }
-    /// 程序要的权限换成事件的权限：GENERIC_ALL 是全部（文档「Generic Access Rights」，NtCreateEvent/generic_all）。
-    /// 别的通用权限对到哪几样没问过，照原样留着
-    pub fn specific_access(access: u32) -> u32 {
-        const GENERIC_ALL: u32 = 0x1000_0000;
-        if access & GENERIC_ALL != 0 {
-            access & !GENERIC_ALL | EVENT_ALL_ACCESS
-        } else {
-            access
-        }
     }
     /// 触发，返回原来触发了没有（文档「ZwSetEvent」的 PreviousState）。自动重置的在锁里改：全都要的正在一起复原时等它复原完，
     /// 不然会看到第一个已经复原、最后一个还没有，触发的那一下还会被它接着复原掉。放开锁以后才叫醒等着的
@@ -478,9 +495,9 @@ impl Event {
     pub(crate) fn pulse_account(&self) -> &pulse::Pulse {
         &self.pulses
     }
-    /// 是不是几个进程共用的（ADR 0288）
+    /// 是不是几个进程共用的（ADR 0288），一开始就是的、后来交给过别的进程的都算
     pub fn is_shared(&self) -> bool {
-        self.link.is_some()
+        self.link.is_some() || self.moved.get().is_some()
     }
     pub fn is_set(&self) -> bool {
         match self.set.load(Ordering::Acquire) {
@@ -658,8 +675,12 @@ impl Semaphore {
             gate: Gate::shared(record),
             link: Some(Link::of(record)),
             moved: Moved::default(),
-            security: Default::default(),
+            security: security::Secured::shared(record),
         }
+    }
+    /// 是不是几个进程共用的（和 [`Event::is_shared`] 一样）
+    pub fn is_shared(&self) -> bool {
+        self.link.is_some() || self.moved.get().is_some()
     }
     /// 要交给别的进程：搬到共享内存里（和 [`Event::share`] 一样）
     pub fn share(&self, shelf: &'static dyn Shelf) -> Option<shared::Shared> {
@@ -667,7 +688,9 @@ impl Semaphore {
         if let Some(link) = self.link.as_ref().or_else(|| self.moved.get()?.link.as_ref()) {
             return Some(link.into());
         }
-        let there = Semaphore::shared(&shelf.nameless(self.fresh())?);
+        let fresh = self.fresh();
+        let record = self.security.move_to(|security| shelf.nameless(shared::Fresh { security, ..fresh }))?;
+        let there = Semaphore::shared(&record);
         let shared = there.link.as_ref().map(shared::Shared::from);
         self.moved.set(Box::new(there));
         shared
@@ -678,6 +701,7 @@ impl Semaphore {
             kind: shared::SharedKind::Semaphore,
             state: u64::from(self.now() as u32),
             extra: self.max as u64,
+            security: Vec::new(),
         }
     }
     /// 现在的计数（`NtQuerySemaphore`）。锁着 `gate` 读：全都要的正在一个个拿时，等它拿完再读（Codex T-248：
@@ -702,15 +726,6 @@ impl Semaphore {
     }
     pub fn max(&self) -> i32 {
         self.max
-    }
-    /// GENERIC_ALL 是全部（和事件一样）；别的通用权限没问过，照原样
-    pub fn specific_access(access: u32) -> u32 {
-        const GENERIC_ALL: u32 = 0x1000_0000;
-        if access & GENERIC_ALL != 0 {
-            access & !GENERIC_ALL | SEMAPHORE_ALL_ACCESS
-        } else {
-            access
-        }
     }
     /// 放 n 个，返回原来的计数。n 按有符号的 4 字节看，要大于 0：0 和 0xFFFFFFFF（-1）都是 C000000D（/zero、/minus_one_bits，
     /// 文档「ReleaseSemaphore」：lReleaseCount 要大于 0；Wine 放 0 个答成功，真 Windows 不是）。

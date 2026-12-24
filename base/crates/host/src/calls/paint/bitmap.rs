@@ -20,6 +20,7 @@ mod font_files;
 mod glyph;
 mod icon;
 mod line;
+pub(super) mod path;
 mod shape;
 mod stretch;
 mod table;
@@ -44,6 +45,8 @@ pub(super) const STANDARD_MASKS: [u8; 12] = [0, 0, 0xff, 0, 0, 0xff, 0, 0, 0xff,
 #[derive(Default)]
 pub(super) struct Held {
     surface: Option<Surface>,
+    /// SetBitmapDimensionEx 写着的多大（0.1 毫米，系统自己不用）
+    pub(super) dimension: (i32, i32),
     /// 选进了哪个 DC（表里第几项）
     selected: Option<u32>,
     /// 像素放在程序给的文件映射里的 DIB section：程序给的句柄、偏移，底座映射的视图从哪儿起
@@ -114,7 +117,7 @@ fn mono_pixel(p: u32) -> u32 {
 }
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
-    fn bitmaps(&self) -> std::sync::MutexGuard<'_, HashMap<u32, Held>> {
+    pub(super) fn bitmaps(&self) -> std::sync::MutexGuard<'_, HashMap<u32, Held>> {
         self.paint.bitmaps.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -235,13 +238,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Target::Canvas(top) => {
                 let canvases = self.paint.canvases.lock().unwrap_or_else(PoisonError::into_inner);
                 match canvases.get(&top).and_then(|c| c.surface.as_ref()) {
-                    Some(surface) => surface.read_into(r, out),
+                    // 窗口变大了还没画的那一截也是（[`Surface::resize`]）
+                    Some(surface) => surface.read_whole(r, pixel(0xff_ffff), out),
                     // 还没画过的窗口是白的（和 Mac 那边显示的一样）
                     None => blank(out, 0xff_ffff),
                 }
             }
             Target::Bitmap { slot, .. } => match self.bitmaps().get(&slot).and_then(|h| h.surface.as_ref()) {
-                Some(surface) => surface.read_into(r, out),
+                Some(surface) => surface.read_whole(r, 0, out),
                 // 还没画过的位图是黑的
                 None => blank(out, 0),
             },
@@ -376,6 +380,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if is_empty(&r) {
             return true;
         }
+        self.note_pixels(dc, r);
         self.edit_in(mask.as_ref(), target, r, f);
         if let Target::Canvas(top) = target {
             if !dc.painting {
@@ -721,6 +726,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let visible = Rect { left: 0, top: 0, right: width, bottom: height };
         self.memory.write(dc.attr + crate::wine::dc_attr::VIS_RECT as u64, &rect_bytes(&visible));
+        // 从右往左的，换了位图多宽跟着变
+        if dc.mirrored {
+            self.refresh_map(dc.handle);
+        }
         dc.bitmap
     }
 
@@ -758,7 +767,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(CLR_INVALID) };
         let pixels = if dc.window == 0 && !dc.memory { self.source_pixels_of(&dc) } else { self.pixels_of(&dc) };
         let Some((target, (x, y), bounds)) = pixels else { return Status(CLR_INVALID) };
-        let (px, py) = ((a.get(1) as u32 as i32).saturating_add(x), (a.get(2) as u32 as i32).saturating_add(y));
+        let (px, py) = match dc.map {
+            Some(_) => dc.device_pixel((a.get(1) as u32 as i32, a.get(2) as u32 as i32)),
+            None => (a.get(1) as u32 as i32, a.get(2) as u32 as i32),
+        };
+        let (px, py) = (px.saturating_add(x), py.saturating_add(y));
         let one = Rect { left: px, top: py, right: px.saturating_add(1), bottom: py.saturating_add(1) };
         // 在裁剪区外面的也是 CLR_INVALID（文档「GetPixel」，真 Windows 的 `Window/hidden_child_held`）
         if intersect(&one, &bounds) != one || self.clipped_out(&dc, a.get(1) as u32 as i32, a.get(2) as u32 as i32) {
@@ -772,6 +785,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(crate) fn set_pixel(&self, a: &Arguments) -> Status {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(CLR_INVALID) };
         let (x, y, want) = (a.get(1) as u32 as i32, a.get(2) as u32 as i32, a.get(3) as u32);
+        let (dc, (x, y)) = if dc.map.is_some() { (dc.flat(), dc.device_pixel((x, y))) } else { (dc, (x, y)) };
         let one = Rect { left: x, top: y, right: x.saturating_add(1), bottom: y.saturating_add(1) };
         let Some((target, (ox, oy), bounds)) = self.pixels_of(&dc) else { return Status(CLR_INVALID) };
         let at = offset(&one, ox, oy);
@@ -799,6 +813,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         } else {
             None
         };
+        if dst.map.is_some() || src.is_some_and(|s| s.map.is_some()) {
+            let from = src.map(|s| (s, [x_src, y_src, width, height]));
+            return self.stretch_mapped(&dst, [x, y, width, height], from, a.get(8) as u32);
+        }
         // 宽高是负的往左、往上算（两边一起挪）
         let (x, x_src, width) = if width < 0 { (x + width, x_src + width, -width) } else { (x, x_src, width) };
         let (y, y_src, height) = if height < 0 { (y + height, y_src + height, -height) } else { (y, y_src, height) };
@@ -812,7 +830,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// BitBlt 裁好、读好来源以后画：`r` 是目标那块（目标像素坐标），`source` 是接着用的缓冲
     #[allow(clippy::too_many_arguments)]
-    fn blt_with(
+    pub(super) fn blt_with(
         &self,
         dst: &Dc,
         target: Target,
@@ -843,6 +861,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
         }
         let (brush, from) = self.pattern_for(dst, rop, &r);
+        self.note_pixels(dst, r);
         self.draw_rop(dst, target, r, source, numbers, (&brush, from), rop);
         if let Target::Canvas(top) = target {
             if !dst.painting {

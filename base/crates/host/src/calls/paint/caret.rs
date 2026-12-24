@@ -170,6 +170,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(u32::from(self.memory.write(a.get(0), &b)))
     }
 
+    /// 滚画面以前：这个窗口上的插入符先藏起来，答它在哪（客户区坐标，之后 [`Self::caret_back`]）；没有答 None
+    pub(super) fn caret_away(&self, hwnd: u32) -> Option<Rect> {
+        let (flip, rect) = self.with_caret(|c| Some((c.hide(Some(hwnd)).ok()?, c.info()?.2)))?;
+        self.flip_all(flip);
+        Some(rect)
+    }
+
+    /// 滚完放回来，挪 (`dx`, `dy`)：带着子窗口滚、碰得到滚动矩形的才跟着挪（[`base_nt::scroll_area::caret_follows`]）
+    pub(super) fn caret_back(&self, hwnd: u32, (dx, dy): (i32, i32)) {
+        if (dx, dy) != (0, 0) {
+            let (x, y) = self.with_caret(|c| c.pos());
+            if let Ok(flips) = self.with_caret(|c| c.place(x + dx, y + dy, counter(), Self::blink_time())) {
+                self.flip_all(flips.into_iter().flatten());
+            }
+        }
+        if let Ok(flip) = self.with_caret(|c| c.show(Some(hwnd), counter(), Self::blink_time())) {
+            self.flip_all(flip);
+        }
+    }
+
     /// BeginPaint 之前：这个窗口上的插入符先藏起来（文档「BeginPaint」）
     pub(super) fn caret_begin_paint(&self, hwnd: u32) {
         let flip = self.with_caret(|c| c.begin_paint(hwnd));

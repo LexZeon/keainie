@@ -71,6 +71,9 @@ pub struct Axis {
     pub from: i32,
     pub to: i32,
     pub flip: bool,
+    /// 总是取中间那点：StretchDIBits、AlphaBlend、TransparentBlt 这些。StretchBlt 少一个点的时候丢的是最后一个
+    /// （`Window/stretch_tall` 的 4to3；`Window/sc_draw_half` 的 dibits、alpha 是 3 变 2，取第 0、2 点）
+    pub middle: bool,
 }
 
 impl Axis {
@@ -82,7 +85,7 @@ impl Axis {
     /// 不管翻不翻，目标第 `i` 点挑的是来源第几点
     fn straight(&self, i: i32) -> i32 {
         let (i, from, to) = (i64::from(i), i64::from(self.from), i64::from(self.to));
-        let s = if from - to == 1 { i * from / to } else { (2 * i + 1) * from / (2 * to) };
+        let s = if from - to == 1 && !self.middle { i * from / to } else { (2 * i + 1) * from / (2 * to) };
         (s as i32).min(self.from - 1)
     }
 
@@ -188,7 +191,7 @@ mod tests {
     use super::*;
 
     fn picks(from: i32, to: i32) -> Vec<i32> {
-        let a = Axis { from, to, flip: false };
+        let a = Axis { from, to, flip: false, middle: false };
         (0..to).map(|i| a.pick(i)).collect()
     }
 
@@ -223,7 +226,7 @@ mod tests {
         for (from, to, want) in shrinks {
             assert_eq!(picks(from, to), want, "{from}→{to}");
         }
-        let flipped = Axis { from: 8, to: 8, flip: true };
+        let flipped = Axis { from: 8, to: 8, flip: true, middle: false };
         assert_eq!((0..8).map(|i| flipped.pick(i)).collect::<Vec<_>>(), [7, 6, 5, 4, 3, 2, 1, 0]);
     }
 
@@ -239,7 +242,7 @@ mod tests {
         // 来源 1～8 出界一点（位图宽 8）：裁成 1～7，目标从右边裁掉一点，翻过来是 7、6……1
         let (d, src) = clip_source(s(0, 8), s(1, 8), 0, 8).unwrap();
         assert_eq!((d, src), (s(0, 7), s(1, 7)));
-        let a = Axis { from: src.len, to: d.len, flip: true };
+        let a = Axis { from: src.len, to: d.len, flip: true, middle: false };
         assert_eq!((0..7).map(|i| src.start + a.pick(i)).collect::<Vec<_>>(), [7, 6, 5, 4, 3, 2, 1]);
         // Window/stretch_rop 的 past：来源 6～9 放大两倍，只剩 6、7，目标前 4 点
         assert_eq!(clip_source(s(0, 8), s(6, 4), 0, 8), Some((s(0, 4), s(6, 2))));
@@ -249,7 +252,7 @@ mod tests {
     #[test]
     fn combining_takes_what_follows_the_last_pick() {
         let groups = |from, to| {
-            let a = Axis { from, to, flip: false };
+            let a = Axis { from, to, flip: false, middle: false };
             (0..to).map(|i| a.group(i)).collect::<Vec<_>>()
         };
         // Window/stretch_combine_1、_2：8→3 合 {0,1}、{2,3,4}、{5,6}，2→1 只有 {0}，3→1 是 {0,1}
@@ -258,9 +261,9 @@ mod tests {
         assert_eq!(groups(3, 1), [(0, 2)]);
         assert_eq!(groups(3, 2), [(0, 1), (1, 2)]);
         assert_eq!(groups(4, 8)[..3], [(0, 1), (0, 1), (1, 2)], "放大只有挑的那一点");
-        let flipped = Axis { from: 8, to: 3, flip: true };
+        let flipped = Axis { from: 8, to: 3, flip: true, middle: false };
         assert_eq!((0..3).map(|i| flipped.group(i)).collect::<Vec<_>>(), [(6, 8), (3, 6), (1, 3)]);
-        let a = Axis { from: 4, to: 3, flip: false };
+        let a = Axis { from: 4, to: 3, flip: false, middle: false };
         assert_eq!((0..3).map(|i| a.area(i)).collect::<Vec<_>>(), [(0, 2), (1, 3), (2, 4)]);
     }
 
@@ -269,8 +272,8 @@ mod tests {
         // Window/stretch_shrink：A、B、C、D 四点缩成两点
         let (a, b, c, d) = (0xfff0_0f55u32, 0xff3c_c3aa, 0xff80_8080, 0xff01_0203);
         let source = [a, b, c, d];
-        let x = Axis { from: 4, to: 2, flip: false };
-        let y = Axis { from: 1, to: 1, flip: false };
+        let x = Axis { from: 4, to: 2, flip: false, middle: false };
+        let y = Axis { from: 1, to: 1, flip: false, middle: false };
         let whole = Rect { left: 0, top: 0, right: 2, bottom: 1 };
         let mut out = Vec::new();
         stretch(&source, x, y, BLACKONWHITE, whole, &mut out);
@@ -280,21 +283,21 @@ mod tests {
         stretch(&source, x, y, COLORONCOLOR, whole, &mut out);
         assert_eq!(out, [b, d]);
         // 2→1 三种都只要第一点（Window/stretch_shrink 的 1、2、3）
-        let one = Axis { from: 2, to: 1, flip: false };
+        let one = Axis { from: 2, to: 1, flip: false, middle: false };
         for mode in [BLACKONWHITE, WHITEONBLACK, COLORONCOLOR] {
             stretch(&source[..2], one, y, mode, Rect { left: 0, top: 0, right: 1, bottom: 1 }, &mut out);
             assert_eq!(out, [a], "方式 {mode}");
         }
         // HALFTONE 4→1 是四点的平均（Window/stretch_halftone：60556B）
-        let four = Axis { from: 4, to: 1, flip: false };
+        let four = Axis { from: 4, to: 1, flip: false, middle: false };
         stretch(&source, four, y, HALFTONE, Rect { left: 0, top: 0, right: 1, bottom: 1 }, &mut out);
         assert_eq!(out, [0x006b_5560], "平均出来的最高字节是 0");
         // HALFTONE 两点合一点是平均、往下取整（Window/stretch_shrink 的 4）
-        let two = Axis { from: 2, to: 1, flip: false };
+        let two = Axis { from: 2, to: 1, flip: false, middle: false };
         stretch(&source[..2], two, y, HALFTONE, Rect { left: 0, top: 0, right: 1, bottom: 1 }, &mut out);
         assert_eq!(out, [0x0096_697f]);
         // 只要一部分：放大两倍以后的第 1～2 点
-        let up = Axis { from: 4, to: 8, flip: false };
+        let up = Axis { from: 4, to: 8, flip: false, middle: false };
         stretch(&source, up, y, COLORONCOLOR, Rect { left: 1, top: 0, right: 3, bottom: 1 }, &mut out);
         assert_eq!(out, [a, b]);
     }

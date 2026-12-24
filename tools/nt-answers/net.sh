@@ -13,13 +13,18 @@ KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_RT=$runtime timeout 120 "$base" --ntdll-sta
     "$runtime/lib/wine/x86_64-windows/ntdll.dll" "$work/net.exe" 2> "$work/err" | tr -d '\r' > "$work/ours" || { tail "$work/err"; exit 1; }
 # 借来的 ws2_32 换不出、自己答的：错误号 10042、10047，IPV6_V6ONLY 答几个字节，收不下的收了多少，WSAPoll 连不上时多说的两位，
 # 族是 0 时先挑 IPv4。Mac 做不到的：没定对面的 UDP 不知道端口没人收，几个数据报加起来多长。
-# 有意的：对面硬关以前发来的，Windows 丢掉，我们照样给程序
+# 有意的：对面硬关以前发来的，Windows 丢掉，我们照样给程序；没说过不发了、没发完就关了的，没关就结束了的，Windows 硬断，
+# 我们照样送完再正常收尾
 known='opt_SO_KEEPALIVE opt_SO_BROADCAST opt_SO_ACCEPTCONN opt_SO_OOBINLINE bind_other_family opt_IPV6_V6ONLY udp_too_long'
 known="$known recvmsg_cut refused_nonblock create_0_1_6 udp_unreachable udp_fionread reset_with_data"
-awk -F '\t' -v known="$known" '
+known="$known close_sending_many exit_sending_small exit_sending_big exit_sending_over"
+# Mac 的硬断碰上路上还有数据有时会丢，对面看到什么不一定
+sometimes=close_sending_hard
+awk -F '\t' -v known="$known" -v sometimes="Net/$sometimes" '
     BEGIN { n = split(known, k, " "); for (i = 1; i <= n; i++) skip["Net/" k[i]] = 1 }
     FNR == NR { want[$1] = $2; next }
     { seen[$1] = 1 }
+    $1 == sometimes { left++; next }
     want[$1] == $2 { same++; if ($1 in skip) print "现在一样了，从名单里拿掉：" $1; next }
     $1 in skip { left++; next }
     { print $1 "\n  真 " want[$1] "\n  我 " $2; bad++ }

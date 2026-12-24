@@ -24,6 +24,16 @@ static HWND make(const char *text)
     WNDCLASSA c = { 0, DefWindowProcA, 0, 0, GetModuleHandleA(0), 0, 0, 0, 0, "DsA" }; RegisterClassA(&c);
     return CreateWindowExA(0, "DsA", text, WS_POPUP, 0, 0, 10, 10, 0, 0, 0, 0);
 }
+/* 父进程建的桌面、窗口站，子进程按名字打开：看到的描述符是不是同一份，改了父进程看不看得到 */
+static int share(void)
+{
+    PSECURITY_DESCRIPTOR sd = NULL; PACL acl = acl_of("D:(A;;0x60083;;;WD)", &sd);
+    HDESK d = OpenDesktopA("KeainieShare", 0, FALSE, READ_CONTROL | WRITE_DAC); say("share_desktop_there", "%s", sd_of(d, SE_KERNEL_OBJECT));
+    say("share_desktop_set", "%lu", SetSecurityInfo(d, SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, acl, NULL));
+    HWINSTA s = OpenWindowStationA("KeainieShareSta", FALSE, READ_CONTROL | WRITE_DAC); say("share_station_there", "%s", sd_of(s, SE_KERNEL_OBJECT));
+    say("share_station_set", "%lu", SetSecurityInfo(s, SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, acl, NULL));
+    return 0;
+}
 /* 子进程在哪个桌面上，看得见哪些窗口：自己的、父进程在别的桌面上的 */
 static int child(const char *how)
 {
@@ -48,7 +58,7 @@ static DWORD WINAPI on_other(void *p)
 }
 int main(int argc, char **argv)
 {
-    if (argc > 2 && !strcmp(argv[1], "child")) return child(argv[2]);
+    if (argc > 2 && !strcmp(argv[1], "child")) return strcmp(argv[2], "share") ? child(argv[2]) : share();
     HWINSTA st = GetProcessWindowStation(); HDESK dk = GetThreadDesktop(GetCurrentThreadId());
     say("own", "station=%d desktop=%d", !strncmp(sd_of(st, SE_WINDOW_OBJECT), "D:", 2), !strncmp(sd_of(dk, SE_WINDOW_OBJECT), "D:", 2));
     PSECURITY_DESCRIPTOR sd = NULL, s2 = NULL; ConvertStringSecurityDescriptorToSecurityDescriptorA("D:(A;;GA;;;WD)(D;;0x2;;;RC)", 1, &sd, NULL);
@@ -63,6 +73,9 @@ int main(int argc, char **argv)
     PSECURITY_DESCRIPTOR low = NULL; PACL sacl = NULL; BOOL there, dflt; ConvertStringSecurityDescriptorToSecurityDescriptorA("S:(ML;;NW;;;S-1-16-0)", 1, &low, NULL); GetSecurityDescriptorSacl(low, &there, &sacl, &dflt);
     say("desktop_label", "%lu", SetSecurityInfo(x, SE_WINDOW_OBJECT, LABEL_SECURITY_INFORMATION, NULL, NULL, NULL, sacl));
     { PSECURITY_DESCRIPTOR got = NULL; char *s = NULL; DWORD e = GetSecurityInfo(x, SE_WINDOW_OBJECT, LABEL_SECURITY_INFORMATION, NULL, NULL, NULL, NULL, &got); if (!e) ConvertSecurityDescriptorToStringSecurityDescriptorA(got, 1, LABEL_SECURITY_INFORMATION, &s, NULL); say("desktop_label_is", "%lu %s", e, s ? s : ""); }
+    { HDESK d = CreateDesktopA("KeainieShare", 0, 0, 0, GENERIC_ALL, NULL); HWINSTA s = CreateWindowStationA("KeainieShareSta", 0, GENERIC_ALL, NULL);
+      SetSecurityInfo(d, SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, acl, NULL); SetSecurityInfo(s, SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, acl, NULL);
+      run("share", NULL); say("share_desktop_after", "%s", sd_of(d, SE_KERNEL_OBJECT)); say("share_station_after", "%s", sd_of(s, SE_KERNEL_OBJECT)); }
     /* 标题 */
     WNDCLASSA a = { 0, DefWindowProcA, 0, 0, GetModuleHandleA(0), 0, 0, 0, 0, "DsA" }; RegisterClassA(&a); WNDCLASSW w = { 0, DefWindowProcW, 0, 0, GetModuleHandleW(0), 0, 0, 0, 0, L"DsW" }; RegisterClassW(&w);
     const DWORD styles[] = { WS_POPUP, WS_OVERLAPPEDWINDOW };

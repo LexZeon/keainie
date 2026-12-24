@@ -59,6 +59,11 @@ pub fn set(thread: u64, flags: u32) -> Option<u32> {
     }))
 }
 
+/// 整个进程现在要的（NtPowerInformation 的 SystemExecutionState）
+pub fn wanted() -> u32 {
+    change(|states| states.values().fold(0, |a, b| a | b))
+}
+
 /// 线程 `thread` 结束了：它要的不算了
 pub fn forget(thread: u64) {
     change(|states| states.remove(&thread));

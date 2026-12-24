@@ -36,7 +36,13 @@ pub fn intersect(a: &Rect, b: &Rect) -> Rect {
 
 /// 挪 (`dx`, `dy`)
 pub fn offset(r: &Rect, dx: i32, dy: i32) -> Rect {
-    Rect { left: r.left + dx, top: r.top + dy, right: r.right + dx, bottom: r.bottom + dy }
+    // 程序给的坐标可能挨着 32 位的边
+    Rect {
+        left: r.left.saturating_add(dx),
+        top: r.top.saturating_add(dy),
+        right: r.right.saturating_add(dx),
+        bottom: r.bottom.saturating_add(dy),
+    }
 }
 
 /// 两个都包进去；有一个空的就答另一个
@@ -63,15 +69,24 @@ pub struct Update {
     /// 边框也要画（父窗口显示时跟着看得见的子窗口，ADR 0290）：BeginPaint 先发 WM_NCPAINT 再擦背景，发了清掉
     /// （真 Windows 的 `Window/enable_show_pump`：子窗口的 WM_NCPAINT、WM_ERASEBKGND 都在它自己的 WM_PAINT 里）
     pub frame: bool,
-    /// 欠的边框是挪了、改了大小、换了边框的：WM_NCPAINT 的 wParam 给区域，不是 1（真 Windows 2025 的 `Window/out_eat_size`、
-    /// `out_eat_show`：前一个是区域，刚显示的是 1）
-    pub frame_part: bool,
+    /// 边框要画的是哪块（窗口坐标，连客户区一起记，不裁）：None 是整个窗口，WM_NCPAINT 的 wParam 给 1；给区域的是挪了、改了大小、
+    /// 换了边框的（真 Windows 2025 的 `Window/out_eat_size`、`out_eat_show`：前一个是区域，刚显示的是 1），标的时候没盖住整个窗口、
+    /// 或者去掉过一块的（`Window/redraw_free_part`、`redraw_free_validate_part`）。`frame` 是 false 时也是 None
+    pub border: Option<crate::region::Region>,
+    /// 没有要画的地方也要一条 WM_PAINT（文档「RedrawWindow」的 RDW_INTERNALPAINT）
+    pub internal: bool,
 }
 
 impl Update {
-    /// 要不要画：有要画的地方，或者还欠着边框（都 ValidateRect 掉了也照样来 WM_PAINT，真 Windows 2025 的 `Window/out_valid_keeps_frame`）
+    /// 该不该来 WM_PAINT：有要画的地方，要一条空的，或者还欠着边框（客户区都 ValidateRect 掉了也照样来，真 Windows 2025 的
+    /// `Window/out_valid_keeps_frame`、`redraw_free_valid`；没有边框的窗口去掉以后什么也不剩，不来）
     pub fn pending(&self) -> bool {
-        self.frame || !self.region.is_empty()
+        !self.region.is_empty() || self.internal || self.owes_border()
+    }
+
+    /// 还欠着边框，也有要画的那块
+    pub fn owes_border(&self) -> bool {
+        self.frame && self.border.as_ref().is_none_or(|border| !border.is_empty())
     }
 
     /// 要擦、也有要擦的地方
@@ -79,13 +94,17 @@ impl Update {
         self.erase && !self.region.is_empty()
     }
 
-    /// GetUpdateRect、GetUpdateRgn 不要擦时答的：欠着边框的答整个客户区 `client`（`Window/out_valid_keeps_frame`、`out_far_frame_deferred`）
-    pub fn asked(&self, client: Rect) -> crate::region::Region {
-        if self.frame {
-            crate::region::Region::rect(client)
-        } else {
-            self.region.clone()
+    /// GetUpdateRect 不要擦时答的（客户区坐标）：欠着的边框也算，裁到客户区里，所以欠着一整圈的答整个客户区（`Window/out_valid_keeps_frame`、
+    /// `out_far_frame_deferred`、`redraw_free_valid`；GetUpdateRgn 不算边框，后一题答 NULLREGION）。`window`、`client` 是屏幕坐标
+    pub fn asked(&self, window: Rect, client: Rect) -> Rect {
+        if !self.frame {
+            return self.rect();
         }
+        let all = Rect { left: 0, top: 0, right: client.width(), bottom: client.height() };
+        let border = self.border.as_ref().map_or(all, |border| {
+            intersect(&offset(&border.bounds(), window.left - client.left, window.top - client.top), &all)
+        });
+        bound(&border, &self.rect())
     }
 
     /// 包住要画的地方的最小矩形（GetUpdateRect、rcPaint）；不用画是全 0
@@ -109,47 +128,60 @@ impl Update {
         self.erase |= erase;
     }
 
-    /// 去掉 `r`（ValidateRect）；都去掉了也不用擦了
-    pub fn validate(&mut self, r: Rect) {
-        self.validate_region(&crate::region::Region::rect(r));
+    /// 边框也要画 `region` 那块（窗口坐标），窗口 `size` 那么大（宽、高）
+    pub fn add_border(&mut self, region: &crate::region::Region, size: (i32, i32)) {
+        let covers = whole(size).combine(region, crate::region::RGN_DIFF).is_some_and(|left| left.is_empty());
+        self.border = match (self.frame, self.border.take()) {
+            (true, None) => None,
+            _ if covers => None,
+            (true, Some(old)) => Some(old.combine(region, crate::region::RGN_OR).unwrap_or(old)),
+            (false, _) => Some(region.clone()),
+        };
+        self.frame = true;
     }
 
-    /// 去掉一块区域（ValidateRgn）。欠着的边框还欠着，擦不擦也留着（真 Windows 2025 的 `Window/out_valid_keeps_frame`：以后的 BeginPaint
-    /// 照样发 WM_NCPAINT，再标的那块没说要擦也擦）；去掉过一块，WM_NCPAINT 的 wParam 就不是整个的 1 了（`Window/out_redraw_corner`）
-    pub fn validate_region(&mut self, region: &crate::region::Region) {
-        if let Some(left) = self.region.combine(region, crate::region::RGN_DIFF) {
-            self.frame_part |= self.frame && left != self.region;
+    /// 去掉 `region`（ValidateRect、ValidateRgn；客户区坐标，裁到客户区里的）。欠着的边框只去掉客户区里的那块，剩下的照样要画，
+    /// 擦不擦也留着（真 Windows 2025 的 `Window/out_valid_keeps_frame`：以后的 BeginPaint 照样发 WM_NCPAINT，再标的那块没说要擦也擦）；
+    /// 去掉过，WM_NCPAINT 的 wParam 就不是整个的 1 了（`Window/out_redraw_corner`），不挨着的也算（`redraw_free_validate_part` 的 D）。
+    /// 窗口 `size` 那么大，客户区在窗口里的 `inset`
+    pub fn drop_region(&mut self, region: &crate::region::Region, size: (i32, i32), inset: (i32, i32)) {
+        use crate::region::RGN_DIFF;
+        if let Some(left) = self.region.combine(region, RGN_DIFF) {
             self.region = left;
         }
         if self.region.is_empty() {
             self.erase &= self.frame;
         }
+        if self.frame {
+            let old = self.border.take().unwrap_or_else(|| whole(size));
+            self.border = Some(old.combine(&region.offset(inset.0, inset.1), RGN_DIFF).unwrap_or(old));
+        }
     }
 
     /// 只换了边框（SWP_FRAMECHANGED，客户区没变）：欠边框，客户区不用重画（真 Windows 2025 的 `Window/out_far_frame`：接着的 WM_ERASEBKGND
     /// 一点也画不到，也没有 WM_PAINT）
-    pub fn reframe(&mut self) {
-        self.owe_frame(false);
+    pub fn reframe(&mut self, size: (i32, i32)) {
+        self.owe_frame(false, size);
         self.erase = true;
     }
 
     /// 欠着的边框不画了（RedrawWindow 的 RDW_VALIDATE 带 RDW_NOFRAME）
     pub fn forgive_frame(&mut self) {
         self.frame = false;
-        self.frame_part = false;
+        self.border = None;
         self.erase &= !self.region.is_empty();
     }
 
-    /// 欠一次 WM_NCPAINT：`whole` 是刚显示的（整个边框）；已经欠着整个的还是整个
-    pub fn owe_frame(&mut self, whole: bool) {
-        self.frame_part = !whole && (self.frame_part || !self.frame);
+    /// 欠一次整个边框的 WM_NCPAINT，窗口 `size` 那么大：`shown` 是刚显示的（wParam 给 1），不然给区域；已经欠着整个的还是整个
+    pub fn owe_frame(&mut self, shown: bool, size: (i32, i32)) {
+        self.border = (!shown && (self.border.is_some() || !self.frame)).then(|| whole(size));
         self.frame = true;
     }
 
-    /// 欠着的边框现在画：答是不是整个的，不欠答 None
-    pub fn take_frame(&mut self) -> Option<bool> {
-        let whole = !std::mem::take(&mut self.frame_part);
-        std::mem::take(&mut self.frame).then_some(whole)
+    /// 欠着的边框现在画：答画哪块（同 [`Update::border`]），不欠答 None
+    pub fn take_frame(&mut self) -> Option<Option<crate::region::Region>> {
+        let border = self.border.take();
+        std::mem::take(&mut self.frame).then_some(border)
     }
 
     /// 都画了：不用画、不用擦（没擦的记号留着，[`Update::unerased`]）
@@ -157,8 +189,14 @@ impl Update {
         self.region = crate::region::Region::empty();
         self.erase = false;
         self.frame = false;
-        self.frame_part = false;
+        self.border = None;
+        self.internal = false;
     }
+}
+
+/// 整个窗口（窗口坐标），`size` 是宽、高
+fn whole((width, height): (i32, i32)) -> crate::region::Region {
+    crate::region::Region::rect(Rect { left: 0, top: 0, right: width, bottom: height })
 }
 
 /// 一种画法（文档「PatBlt」的光栅操作，只做了不用来源的这几种）
@@ -290,6 +328,22 @@ impl Surface {
         out.reserve(r.width().max(0) as usize * r.height().max(0) as usize);
         for row in r.top.max(0) as usize..r.bottom.max(0) as usize {
             out.extend_from_slice(&self.pixels[row * width + r.left as usize..row * width + r.right as usize]);
+        }
+    }
+
+    /// `r` 整块的像素，一行行从上往下，答的总是 `r` 那么多：画面外的（窗口刚变大、还没画第一笔，画面还是旧大小）是 `missing`
+    pub fn read_whole(&self, r: Rect, missing: u32, out: &mut Vec<u32>) {
+        if intersect(&r, &self.bounds()) == r {
+            return self.read_into(r, out);
+        }
+        out.clear();
+        out.resize(r.width().max(0) as usize * r.height().max(0) as usize, missing);
+        let have = intersect(&r, &self.bounds());
+        let (width, wide, w) = (self.width as usize, r.width().max(0) as usize, have.width().max(0) as usize);
+        for row in have.top..have.bottom {
+            let from = row as usize * width + have.left as usize;
+            let to = (row - r.top) as usize * wide + (have.left - r.left) as usize;
+            out[to..to + w].copy_from_slice(&self.pixels[from..from + w]);
         }
     }
 
@@ -529,9 +583,26 @@ impl Frames {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::region::Region;
 
     fn rect(left: i32, top: i32, right: i32, bottom: i32) -> Rect {
         Rect { left, top, right, bottom }
+    }
+
+    /// 窗口变大了、还没画第一笔：画面还是旧大小，要多少给多少，画面外的是补的
+    #[test]
+    fn reading_past_the_picture_fills_in() {
+        let mut s = Surface::new(3, 2);
+        s.pixels.copy_from_slice(&[1, 2, 3, 4, 5, 6]);
+        let mut out = vec![7; 99];
+        s.read_whole(rect(1, 0, 3, 2), 9, &mut out);
+        assert_eq!(out, [2, 3, 5, 6], "都在里面的照旧");
+        s.read_whole(rect(-1, 1, 4, 4), 9, &mut out);
+        assert_eq!(out, [9, 4, 5, 6, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9]);
+        s.read_whole(rect(5, 5, 7, 6), 9, &mut out);
+        assert_eq!(out, [9, 9]);
+        s.read_whole(rect(2, 2, 2, 5), 9, &mut out);
+        assert!(out.is_empty());
     }
 
     #[test]
@@ -592,38 +663,46 @@ mod tests {
 
     #[test]
     fn a_frame_is_owed_until_it_is_paid() {
+        const SIZE: (i32, i32) = (11, 11);
+        let (all, client) = (rect(0, 0, 11, 11), rect(1, 1, 10, 10));
+        let part = Some(Some(whole(SIZE)));
         let mut u = Update::default();
         assert_eq!(u.take_frame(), None);
-        u.owe_frame(false);
-        assert_eq!((u.frame, u.take_frame(), u.take_frame()), (true, Some(false), None));
+        u.owe_frame(false, SIZE);
+        assert_eq!((u.frame, u.take_frame(), u.take_frame()), (true, part.clone(), None));
         // 欠着整个的，再挪一下还是整个；挪了又显示的也是整个
-        u.owe_frame(true);
-        u.owe_frame(false);
-        assert_eq!(u.take_frame(), Some(true));
-        u.owe_frame(false);
-        u.owe_frame(true);
-        assert_eq!(u.take_frame(), Some(true));
+        u.owe_frame(true, SIZE);
+        u.owe_frame(false, SIZE);
+        assert_eq!(u.take_frame(), Some(None));
+        u.owe_frame(false, SIZE);
+        u.owe_frame(true, SIZE);
+        assert_eq!(u.take_frame(), Some(None));
+        // 改了大小又挪的，照新的大小
+        u.owe_frame(false, (5, 5));
+        u.owe_frame(false, SIZE);
+        assert_eq!(u.take_frame(), part);
         u.invalidate(rect(0, 0, 9, 9), true);
-        u.owe_frame(false);
-        u.validate(rect(0, 0, 9, 9));
+        u.owe_frame(false, SIZE);
+        u.drop_region(&Region::rect(rect(0, 0, 9, 9)), SIZE, (1, 1));
         assert_eq!((u.pending(), u.erases(), u.region.is_empty()), (true, false, true), "没有要画的了，边框还欠着");
-        assert_eq!(u.asked(rect(0, 0, 9, 9)).bounds(), rect(0, 0, 9, 9), "欠着的时候问，答整个客户区");
+        assert_eq!(u.asked(all, client), rect(0, 0, 9, 9), "欠着的时候问，答整个客户区");
         u.invalidate(rect(1, 2, 3, 4), false);
         assert!(u.erases(), "再标的那块没说要擦也擦");
-        assert_eq!((u.take_frame(), u.asked(rect(0, 0, 9, 9)).bounds()), (Some(false), rect(1, 2, 3, 4)));
+        assert_eq!(u.take_frame().unwrap().unwrap().rects().len(), 4, "一圈");
+        assert_eq!(u.asked(all, client), rect(1, 2, 3, 4));
         u.clear();
         assert_eq!(u, Update::default());
-        // 欠着整个的，去掉一角、都去掉，WM_NCPAINT 都给区域，不是 1；没去掉什么的还是 1
-        for (r, whole) in [(rect(0, 0, 9, 9), false), (rect(1, 1, 3, 3), false), (rect(20, 20, 30, 30), true)] {
+        // 欠着整个的，去掉一角、都去掉，WM_NCPAINT 都给区域，不是 1；去掉的不挨着也是（真 Windows 的 `Window/redraw_free_validate_part`）
+        for r in [rect(0, 0, 9, 9), rect(1, 1, 3, 3), rect(20, 20, 30, 30)] {
             let mut u = Update::default();
             u.invalidate(rect(0, 0, 9, 9), true);
-            u.owe_frame(true);
-            u.validate(r);
-            assert_eq!(u.take_frame(), Some(whole), "{r:?}");
+            u.owe_frame(true, SIZE);
+            u.drop_region(&Region::rect(r), SIZE, (1, 1));
+            assert!(u.take_frame().unwrap().is_some(), "{r:?}");
         }
         // 只换了边框：没有要画的地方；说了边框也不画的，什么也不欠
         let mut u = Update::default();
-        u.reframe();
+        u.reframe(SIZE);
         assert_eq!((u.pending(), u.erase, u.erases()), (true, true, false));
         u.forgive_frame();
         assert_eq!(u, Update::default());
@@ -635,7 +714,7 @@ mod tests {
         let after = |r: Rect| {
             let mut u = Update::default();
             u.invalidate(whole, true);
-            u.validate(r);
+            u.drop_region(&Region::rect(r), (200, 100), (0, 0));
             u
         };
         assert_eq!(after(rect(0, 0, 100, 100)).rect(), rect(100, 0, 200, 100), "左半");
@@ -648,9 +727,41 @@ mod tests {
         assert!(!all.erase, "都去掉了也不用擦");
         let mut kept = Update { unerased: true, ..Update::default() };
         kept.invalidate(whole, true);
-        kept.validate(whole);
+        kept.drop_region(&Region::rect(whole), (200, 100), (0, 0));
         assert!(kept.unerased, "没擦的记号 ValidateRect 不清");
         assert_eq!(after(rect(300, 300, 400, 400)).rect(), whole, "不挨着的不动");
+    }
+
+    /// 真 Windows 的 `Window/redraw_free_valid`、`redraw_free_validate_part`、`redraw_free_part`：边框那圈不跟着客户区去掉
+    #[test]
+    fn borders_outlive_the_client_area() {
+        let (size, inset) = ((80, 60), (1, 1));
+        let client = rect(0, 0, 78, 58);
+        let mut u = Update::default();
+        u.invalidate(client, true);
+        u.add_border(&Region::rect(rect(0, 0, 80, 60)), size);
+        assert_eq!((u.frame, &u.border), (true, &None), "整个窗口");
+        u.drop_region(&Region::rect(client), size, inset);
+        assert!(u.region.is_empty() && u.pending(), "只剩边框那圈");
+        assert_eq!(u.border.as_ref().unwrap().rects().len(), 4);
+        u.forgive_frame();
+        assert!(!u.pending(), "RDW_NOFRAME 去掉边框");
+        // 没有边框的窗口：去掉以后什么也不剩，记号还在
+        let mut u = Update::default();
+        u.add_border(&Region::rect(rect(0, 0, 30, 20)), (30, 20));
+        u.drop_region(&Region::rect(rect(0, 0, 30, 20)), (30, 20), (0, 0));
+        assert!(u.frame && !u.pending());
+        assert_eq!(u.asked(rect(5, 5, 35, 25), rect(5, 5, 35, 25)), EMPTY);
+        // 只盖住一块的给区域，两块拼满了也不变回整个
+        let mut u = Update::default();
+        u.add_border(&Region::rect(rect(5, 5, 35, 25)), size);
+        assert_eq!(u.border.as_ref().unwrap().bounds(), rect(5, 5, 35, 25));
+        u.add_border(&Region::rect(rect(-10, -10, 100, 100)), size);
+        assert_eq!(u.border, None);
+        let mut u = Update { internal: true, ..Update::default() };
+        assert!(u.pending() && u.region.is_empty());
+        u.clear();
+        assert!(!u.pending());
     }
 
     #[test]

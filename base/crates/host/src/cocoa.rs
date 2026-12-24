@@ -518,6 +518,22 @@ pub fn ask_attention() {
     });
 }
 
+/// 响一声（文档「MessageBeep」）：AppKit 公开的 `NSBeep`，照「系统设置」里选的提示音和音量。不开 Mac 窗口时不出声
+pub fn beep() {
+    if headless() {
+        return;
+    }
+    on_main(|_| {
+        // 安全：找到的是 AppKit 公开的 `void NSBeep(void)`，在主线程上叫
+        unsafe {
+            let found = libc::dlsym(libc::RTLD_DEFAULT, c"NSBeep".as_ptr());
+            if !found.is_null() {
+                std::mem::transmute::<*mut libc::c_void, extern "C" fn()>(found)();
+            }
+        }
+    });
+}
+
 /// 注销、重启、关机时程序不答应结束（ADR 0279，[`application_delegate`]）：告诉 AppKit 不退了
 pub fn reply_terminate(agree: bool) {
     on_main(move |runtime| {

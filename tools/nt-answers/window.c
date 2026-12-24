@@ -428,11 +428,32 @@ static void where(const char *name)
 #include "w_bits.h"
 #include "w_frame.h"
 #include "w_hidden.h"
+#include "w_ownmenu.h"
+#include "w_poplook.h"
+#include "w_poppic.h"
 #include "w_alpha.h"
 #include "w_under.h"
 #include "w_dibdraw.h"
 #include "w_while.h"
 #include "w_seams.h"
+#include "w_scrollwin.h"
+#include "w_redraw.h"
+#include "w_tables.h"
+#include "w_masked.h"
+#include "w_marlett.h"
+#include "w_nofont.h"
+#include "w_through.h"
+#include "w_menua.h"
+#include "w_ansiwin.h"
+#include "w_path.h"
+#include "w_ask.h"
+#include "w_dcs.h"
+#include "w_locked.h"
+#include "w_odds.h"
+#include "w_rops.h"
+#include "w_scale.h"
+#include "w_shapewin.h"
+#include "w_kept.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -608,6 +629,7 @@ int main(void)
     probe_send();
     probe_owner();
     probe_seams();
+    probe_kept();
     if (!rest) { printf("END\tok\n"); return 0; }
 second_half:
     probe_blend();
@@ -636,11 +658,33 @@ second_half:
     probe_defproc();
     probe_bits();
     probe_frame();
+    probe_marlett();
     probe_hidden();
+    probe_ownmenu();
+    probe_poplook();
+    probe_poppic();
     probe_alpha();
     probe_under();
     probe_dibdraw();
     probe_while();
+    probe_scrollwin();
+    probe_redraw();
+    probe_tables();
+    probe_masked();
+    probe_nofont();
+    probe_through();
+    probe_ansiwin();
+    probe_menua();
+    probe_path(); probe_path_more(); probe_path_left();
+    /* 问的时候都是单独一个程序跑的（真 Windows 2025），排在最后 */
+    probe_ask();
+    probe_dcs();
+    probe_locked();
+    probe_odds();
+    probe_rops();
+    probe_scale();
+    probe_shapewin();
+    probe_scrollkids();
     printf("%s\tok\n", first ? "END" : "END_rest");
     return 0;
 }

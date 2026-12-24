@@ -64,6 +64,8 @@ pub fn start(counters: Arc<Vec<Arc<Counter>>>) {
     };
     let start = origin();
     let spawned = std::thread::Builder::new().name("keainie-count".into()).spawn(move || {
+        // 开子进程的程序各写各的：文件名里的 %p 换成进程号
+        let path = std::path::PathBuf::from(path.to_string_lossy().replace("%p", &std::process::id().to_string()));
         let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) else {
             eprintln!("底座：记账的文件打不开：{}", path.to_string_lossy());
             return;

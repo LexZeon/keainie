@@ -12,10 +12,12 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use base_nt::font::{self, Directory, Face, Listed, LogFont, Naming, Sized};
-use base_nt::outline::{Matrix, Metrics, Step};
+use base_nt::hint::{Glyph, Program, Size, Strike};
+use base_nt::outline::{self, Gaps, Matrix, Shape, Step};
 
 use crate::glyphs;
 
@@ -29,6 +31,7 @@ const SONG: &[&str] = &["Songti SC", "STSong", "Hiragino Sans GB", "Heiti SC"];
 const HEI: &[&str] = &["PingFang SC", "Hiragino Sans GB", "Heiti SC", "STHeiti"];
 const GOTHIC: &[&str] = &["Hiragino Sans", "Hiragino Kaku Gothic ProN"];
 const KOREAN: &[&str] = &["Apple SD Gothic Neo"];
+const MING: &[&str] = &["Songti TC", "Songti SC", "PingFang TC"];
 
 /// 替换表里的名字在 Windows 上是什么
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +53,7 @@ const GB: u32 = 1 << 18 | 1;
 const YAHEI: u32 = 1 << 18 | 0b1_1111;
 const SHIFT_JIS: u32 = 1 << 17 | 0b1001_1111;
 const HANGUL: u32 = 1 << 19 | 1;
+const BIG5: u32 = 1 << 20 | 1;
 
 /// Windows 的字体名（第一个是答给程序的名字，比的时候不分大小写）→ Mac 上依次试的家族
 const SUBSTITUTES: &[(&[&str], &[&str], Kind)] = &[
@@ -83,12 +87,16 @@ const SUBSTITUTES: &[(&[&str], &[&str], Kind)] = &[
     (&["KaiTi", "楷体"], &["Kaiti SC", "STKaiti", "Songti SC"], Font(GB, false, 0)),
     (&["FangSong", "仿宋"], &["STFangsong", "Songti SC"], Font(GB, false, 0)),
     (&["MS Gothic", "ＭＳ ゴシック"], GOTHIC, Font(SHIFT_JIS, false, FIXED_GOTHIC)),
+    (&["MS PGothic", "ＭＳ Ｐゴシック"], GOTHIC, Font(SHIFT_JIS, false, 0)),
     (&["MS UI Gothic"], GOTHIC, Font(SHIFT_JIS, false, 0)),
     (&["Meiryo", "メイリオ"], GOTHIC, Font(SHIFT_JIS, true, 0)),
     (&["Yu Gothic", "游ゴシック"], GOTHIC, Font(SHIFT_JIS, true, 0)),
     (&["Malgun Gothic", "맑은 고딕"], KOREAN, Font(HANGUL, true, 0)),
     (&["Gulim", "굴림"], KOREAN, Font(HANGUL, false, 0)),
+    (&["GulimChe", "굴림체"], KOREAN, Font(HANGUL, false, 0)),
     (&["Dotum", "돋움"], KOREAN, Font(HANGUL, false, 0)),
+    (&["PMingLiU", "新細明體"], MING, Font(BIG5, false, 0)),
+    (&["MingLiU", "細明體"], MING, Font(BIG5, false, 0)),
 ];
 
 /// MS Gothic 是等宽的（TMPF_FIXED_PITCH 那一位是反的：有是不等宽）
@@ -211,17 +219,69 @@ impl Of {
 
     /// 算度量要的几样；`tables` 给每张表
     fn parse(&self, tables: &mut dyn FnMut(&[u8; 4]) -> Option<Vec<u8>>) -> Option<Face> {
-        Face::parse(self.naming.family.clone(), &mut |tag| match tag {
+        let mut face = Face::parse(self.naming.family.clone(), &mut |tag| match tag {
             // glyf 只看有没有，不读（中文字体的有几十 MB）
             b"glyf" => self.directory.find(tag).map(|_| Vec::new()),
             _ => tables(tag),
-        })
+        })?;
+        // Mac 的 Symbol 没写自己是图形字体，照真 Windows 的那份填：字符集、有衬线、'a' 是 α（`Window/marlett_symbol_*`）
+        if is_symbol(&self.naming.family) && !face.symbol {
+            (face.symbol, face.panose) = (true, [5, 5, 1]);
+            if let Some(cmap) = tables(b"cmap").and_then(|c| font::Cmap::of_symbol(&c)) {
+                face.cmap = cmap;
+            }
+        }
+        Some(face)
+    }
+
+    /// 图形字体，Symbol 除外
+    fn is_pictures(&self) -> bool {
+        let pages =
+            u32::from_le_bytes([self.signature[16], self.signature[17], self.signature[18], self.signature[19]]);
+        pages & font::CSB_SYMBOL != 0 && !is_symbol(&self.naming.family)
+    }
+
+    /// 从哪里画它的字形：Mac 装好的叫名字，运行时带的（[`BROUGHT`]）、程序自己带来的从文件的字节建
+    fn source(&self) -> glyphs::Source {
+        static MADE: Mutex<Vec<(PathBuf, Arc<glyphs::Data>)>> = Mutex::new(Vec::new());
+        let known = match self {
+            Of::Installed(known) => known,
+            Of::Own(own) => return glyphs::Source::Own(own.glyphs.clone()),
+        };
+        let postscript = known.naming.postscript.clone();
+        if BROUGHT_FROM.get().is_none_or(|from| known.path.parent() != Some(from)) {
+            return glyphs::Source::Installed(postscript);
+        }
+        let mut made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, data)) = made.iter().find(|(path, _)| *path == known.path) {
+            return glyphs::Source::Own(data.clone());
+        }
+        let Ok(bytes) = std::fs::read(&known.path) else { return glyphs::Source::Installed(postscript) };
+        let data = Arc::new(glyphs::Data::new(Arc::new(bytes), 0, postscript));
+        made.push((known.path.clone(), data.clone()));
+        glyphs::Source::Own(data)
     }
 }
 
 /// 第 `i` 个字体（[`known`] 里的，或者 [`own`] 的号）
 fn at(i: usize) -> Option<Of> {
     known().get(i).map(Of::Installed).or_else(|| own::at(i).map(Of::Own))
+}
+
+/// Windows 都有、Mac 没有、也没有像的能顶上来的字体，运行时的 `share/wine/fonts` 里带着：Marlett 是窗口上那些小图形（下拉箭头、
+/// 最大化、关闭、勾），程序写一个字母画一个图形，换成别的字体就真的画出字母来
+const BROUGHT: &[&str] = &["marlett.ttf"];
+static BROUGHT_FROM: OnceLock<PathBuf> = OnceLock::new();
+
+/// 运行时带的字体在哪个文件夹。头一回认字体以前说
+pub fn bring_from(folder: PathBuf) {
+    let _ = BROUGHT_FROM.set(folder);
+}
+
+/// 运行时带的那几个文件
+fn brought() -> Vec<PathBuf> {
+    let folder = BROUGHT_FROM.get().into_iter();
+    folder.flat_map(|folder| BROUGHT.iter().map(|name| folder.join(name))).filter(|path| path.is_file()).collect()
 }
 
 /// 认 `folders` 里的字体。同一个字体（PostScript 名、全名都一样）只算一个，先来的算：Mac 上几个文件夹里能有好几份，
@@ -238,9 +298,7 @@ fn scan(folders: &[&Path]) -> Vec<Known> {
             entries.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| is_font_file(p)).collect();
         paths.sort();
         for path in paths {
-            let Ok(file) = File::open(&path) else { continue };
-            for directory in font::directories(&mut |at, n| read_at(&file, at, n)) {
-                let Some(known) = Known::parse(&path, directory, &mut |at, n| read_at(&file, at, n)) else { continue };
+            for known in faces_in(&path) {
                 if seen.insert((known.naming.postscript.clone(), known.full.to_lowercase())) {
                     out.push(known);
                 }
@@ -253,7 +311,22 @@ fn scan(folders: &[&Path]) -> Vec<Known> {
 /// Mac 上认出来的字体（头一回调时认）
 pub fn known() -> &'static [Known] {
     static KNOWN: OnceLock<Vec<Known>> = OnceLock::new();
-    KNOWN.get_or_init(|| scan(&FOLDERS.map(Path::new)))
+    KNOWN.get_or_init(|| {
+        let mut all = scan(&FOLDERS.map(Path::new));
+        // Mac 上真装了的用装的
+        let brought = brought();
+        let brought = brought.iter().flat_map(|path| faces_in(path)).collect::<Vec<_>>();
+        all.extend(brought.into_iter().filter(|b| styles(&all, &b.naming.family).is_empty()).collect::<Vec<_>>());
+        all
+    })
+}
+
+/// 一个文件里的字体
+fn faces_in(path: &Path) -> Vec<Known> {
+    let Ok(file) = File::open(path) else { return Vec::new() };
+    let mut read = |at, n| read_at(&file, at, n);
+    let directories = font::directories(&mut read);
+    directories.into_iter().filter_map(|directory| Known::parse(path, directory, &mut read)).collect()
 }
 
 /// 第 `i` 个字体的表（读过的留着）
@@ -377,6 +450,114 @@ fn installed(find: impl Fn(&str) -> Option<usize>, raw: &str) -> Option<usize> {
     find(raw).or_else(|| find(raw.trim()))
 }
 
+type Read = Box<dyn Fn(u64, usize) -> Option<Vec<u8>> + Send + Sync>;
+
+/// 一个字体文件的微调程序（[`base_nt::hint`]）：几张表读一次，每个字号的 `prep` 跑一次，每个字形在每个字号下跑一次
+struct Hinter {
+    program: Program,
+    /// 读字体文件的 `(从哪, 几个字节)`：装好的读盘上的，程序自己带来的读内存里那份
+    read: Read,
+    /// `glyf` 表在文件里哪儿、多大：用到哪个字形读哪个（中文字体的有几十 MB）
+    glyf: (u32, u32),
+    /// 照什么调，还是一个程序也不跑
+    tuned: Mutex<HashMap<(Size, bool), Arc<Tuned>>>,
+}
+
+/// 一个字号：跑过的字形、问过的字宽留着
+struct Tuned {
+    strike: Strike,
+    glyphs: Mutex<HashMap<u16, Option<Arc<Glyph>>>>,
+    /// 256 个字形一页，用到才建；没问过的是 [`UNASKED`]
+    advances: Box<[OnceLock<Box<[AtomicI32; 256]>>]>,
+}
+
+const UNASKED: i32 = i32::MIN;
+
+/// 第 `i` 个字体（[`at`]）的微调程序。不是 TrueType 轮廓的、可变字体、`fpgm` 写坏了的没有：轮廓用 CoreText 的，字宽照表。
+/// 程序自己带来的跟着它自己留着，拿走了一起没
+fn hinter(i: usize) -> Option<Arc<Hinter>> {
+    static HINTERS: Mutex<Option<HashMap<usize, Option<Arc<Hinter>>>>> = Mutex::new(None);
+    let hinters = || HINTERS.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(found) = hinters().get_or_insert_default().get(&i) {
+        return found.clone();
+    }
+    match at(i)? {
+        Of::Installed(k) => {
+            let file = File::open(&k.path).ok();
+            let made = file.and_then(|file| Hinter::parse(k, Box::new(move |at, n| read_at(&file, at, n))));
+            hinters().get_or_insert_default().entry(i).or_insert(made).clone()
+        }
+        Of::Own(own) => {
+            let make = || {
+                let glyphs = own.glyphs.clone();
+                Hinter::parse(&own.known, Box::new(move |at, n| own::read(&glyphs.bytes, at, n)))
+            };
+            own.hinter.get_or_init(make).clone()
+        }
+    }
+}
+
+impl Hinter {
+    fn parse(known: &Known, read: Read) -> Option<Arc<Hinter>> {
+        let glyf = known.directory.find(b"glyf").filter(|_| known.directory.find(b"fvar").is_none())?;
+        let program = Program::parse(&mut |tag| table(&mut |at, n| read(at, n), &known.directory, tag))?;
+        Some(Arc::new(Hinter { program, read, glyf, tuned: Mutex::default() }))
+    }
+
+    /// `plain` 是一个程序也不跑；`prep` 写坏了的也不跑
+    fn tuned(&self, size: Size, plain: bool, glyphs: u16) -> Arc<Tuned> {
+        /// 最多留多少个字号
+        const MOST: usize = 64;
+        let kept = || self.tuned.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(found) = kept().get(&(size, plain)) {
+            return found.clone();
+        }
+        let strike = if plain { None } else { self.program.strike(size) };
+        let strike = strike.unwrap_or_else(|| self.program.plain(size.ppem));
+        let advances = std::iter::repeat_with(OnceLock::new).take(usize::from(glyphs).div_ceil(256)).collect();
+        let made = Arc::new(Tuned { strike, glyphs: Mutex::default(), advances });
+        let mut kept = kept();
+        if kept.len() >= MOST {
+            kept.clear();
+        }
+        kept.entry((size, plain)).or_insert(made).clone()
+    }
+
+    /// 字形 `glyph` 调好的样子；数据坏了答 None
+    fn glyph(&self, tuned: &Tuned, glyph: u16) -> Option<Arc<Glyph>> {
+        /// 一个字号最多留多少个字形
+        const MOST: usize = 1024;
+        let kept = || tuned.glyphs.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(found) = kept().get(&glyph) {
+            return found.clone();
+        }
+        let mut read = |at: u32, n: usize| {
+            let end = u64::from(at) + n as u64;
+            (end <= u64::from(self.glyf.1)).then(|| (self.read)(u64::from(self.glyf.0) + u64::from(at), n))?
+        };
+        let made = self.program.glyph(&tuned.strike, glyph, &mut read).map(Arc::new);
+        let mut kept = kept();
+        if kept.len() >= MOST {
+            kept.clear();
+        }
+        kept.entry(glyph).or_insert(made).clone()
+    }
+
+    /// 字形 `glyph` 跑过程序以后多宽（像素）；没有这个字形、数据坏了答 None
+    fn advance(&self, tuned: &Tuned, glyph: u16) -> Option<i32> {
+        let page = tuned.advances.get(usize::from(glyph) / 256)?;
+        let page = page.get_or_init(|| Box::new([const { AtomicI32::new(UNASKED) }; 256]));
+        let slot = &page[usize::from(glyph) % 256];
+        let known = slot.load(Ordering::Relaxed);
+        if known != UNASKED {
+            return Some(known);
+        }
+        let advance = self.glyph(tuned, glyph)?.pixels();
+        slot.store(advance, Ordering::Relaxed);
+        Some(advance)
+    }
+}
+
 /// 选中的一个字体文件和它在这个字号下的样子
 pub struct Picked {
     pub face: Arc<Face>,
@@ -384,44 +565,69 @@ pub struct Picked {
     pub sized: Sized,
     /// 第几个字体（[`at`]）
     index: usize,
+    /// 字宽要跑微调程序才知道的（[`Face::asks_program`]），头一回问字宽时挑好；None 是照表
+    asked: OnceLock<Option<(Arc<Hinter>, Arc<Tuned>)>>,
 }
 
 impl Picked {
-    /// 字形 `glyph` 在这个字号下的轮廓（[`base_nt::outline`]，像素，假的斜体斜过了）。字体单位的那份取过就留着：
-    /// 程序会先问大小再要，排字的一个字问好几遍
-    pub fn outline(&self, glyph: u16) -> Option<Vec<Step>> {
+    /// 字形 `glyph` 多宽（像素）
+    pub fn advance(&self, glyph: u16) -> i32 {
+        let asked = self.asked.get_or_init(|| {
+            let hinter = self.face.asks_program(&self.sized).then(|| hinter(self.index))??;
+            let fit = self.face.fit(&self.sized, &Matrix::SAME, outline::GGO_METRICS);
+            let tuned = hinter.tuned(fit.size, fit.plain, self.face.glyphs);
+            Some((hinter, tuned))
+        });
+        let own = asked.as_ref().filter(|_| !self.face.is_linear(&self.sized, glyph));
+        let own = own.and_then(|(hinter, tuned)| hinter.advance(tuned, glyph));
+        own.map_or_else(|| self.face.advance(&self.sized, glyph), |w| w + i32::from(self.sized.bold))
+    }
+
+    /// 字形 `glyph` 照程序给的 `matrix` 变过、照 `format`（GetGlyphOutlineW 的，带着 GGO_UNHINTED）调好的样子
+    pub fn shape(&self, glyph: u16, matrix: &Matrix, format: u32) -> Option<Shape> {
+        let fit = self.face.fit(&self.sized, matrix, format);
+        let units = self.face.units_wide(glyph);
+        let mut shape = match hinter(self.index) {
+            Some(h) => {
+                let tuned = h.tuned(fit.size, fit.plain, self.face.glyphs);
+                let g = h.glyph(&tuned, glyph)?;
+                fit.shape(g.steps(), g.gaps(&fit.size, &fit.rest), g.pixels(), units)
+            }
+            None => {
+                let em = f64::from(self.face.units.max(1));
+                let ppem = (f64::from(fit.size.ppem.0) / em, f64::from(fit.size.ppem.1) / em);
+                let steps = outline::scale(&self.drawn(glyph)?, ppem);
+                fit.shape(steps, Gaps::of(4), (f64::from(units) * fit.across.0 + 0.5).floor() as i32, units)
+            }
+        };
+        // 没变过的照 GetCharWidth32W 说的（hdmx、LTSH 也算）
+        let asks = self.face.asks_program(&self.sized) && !self.face.is_linear(&self.sized, glyph);
+        if *matrix == Matrix::SAME && !fit.plain && !asks {
+            shape.advance = (self.advance(glyph).into(), 0.0);
+        }
+        Some(shape)
+    }
+
+    /// CoreText 给的字形 `glyph` 的轮廓，坐标是字体单位（不是 TrueType 轮廓的字体用）。取过就留着：程序会先问大小再要，
+    /// 排字的一个字问好几遍
+    fn drawn(&self, glyph: u16) -> Option<Arc<Vec<Step>>> {
         type Kept = HashMap<(usize, u16), Arc<Vec<Step>>>;
         /// 最多留多少个
         const MOST: usize = 8192;
         static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
         let kept = || KEPT.lock().unwrap_or_else(PoisonError::into_inner);
-        let units = self.face.units;
         let key = (self.index, glyph);
-        let found = kept().get_or_insert_default().get(&key).cloned();
-        let steps = match found {
-            Some(steps) => steps,
-            None => {
-                let steps = Arc::new(glyphs::outline(&self.source, units, glyph)?);
-                let mut kept = kept();
-                let kept = kept.get_or_insert_default();
-                if kept.len() >= MOST {
-                    kept.clear();
-                }
-                kept.insert(key, steps.clone());
-                steps
-            }
-        };
-        let y = f64::from(self.sized.ppem) / f64::from(units.max(1));
-        Some(base_nt::outline::scale(&steps, (y * self.face.stretch(&self.sized), y), self.sized.slant))
-    }
-
-    /// 字形的框（GLYPHMETRICS）：`steps` 是 [`Self::outline`] 变换过 `matrix` 的。假的粗体宽一个像素（Window/outline_made）
-    pub fn metrics(&self, glyph: u16, steps: &[Step], matrix: &Matrix) -> Metrics {
-        let mut m = Metrics::of(steps, self.face.advance(&self.sized, glyph), matrix);
-        if self.sized.bold && !steps.is_empty() {
-            m.width += 1;
+        if let Some(steps) = kept().get_or_insert_default().get(&key) {
+            return Some(steps.clone());
         }
-        m
+        let steps = Arc::new(glyphs::outline(&self.source, self.face.units, glyph)?);
+        let mut kept = kept();
+        let kept = kept.get_or_insert_default();
+        if kept.len() >= MOST {
+            kept.clear();
+        }
+        kept.insert(key, steps.clone());
+        Some(steps)
     }
 
     /// 字体文件里的一张表（GetFontData）；`None` 是没有这张表
@@ -442,11 +648,8 @@ impl Picked {
 fn pick(i: usize, lf: &LogFont) -> Option<Picked> {
     let face = face_of(i)?;
     let sized = face.size(lf);
-    let source = match at(i)? {
-        Of::Installed(known) => glyphs::Source::Installed(known.naming.postscript.clone()),
-        Of::Own(own) => glyphs::Source::Own(own.glyphs.clone()),
-    };
-    Some(Picked { source, face, sized, index: i })
+    let source = at(i)?.source();
+    Some(Picked { source, face, sized, index: i, asked: OnceLock::new() })
 }
 
 /// 程序要的字体在 Mac 上是哪个
@@ -482,7 +685,7 @@ impl Chosen {
     pub fn layout(&self, units: &[u16], glyph_index: bool) -> Vec<(usize, u16, i32)> {
         let main = &self.main;
         if glyph_index {
-            return units.iter().map(|&g| (0, g, main.face.advance(&main.sized, g))).collect();
+            return units.iter().map(|&g| (0, g, main.advance(g))).collect();
         }
         let mut out = Vec::with_capacity(units.len());
         for c in char::decode_utf16(units.iter().copied()) {
@@ -502,7 +705,7 @@ impl Chosen {
                 }
             }
             let picked = self.picked(found.0);
-            out.push((found.0, found.1, picked.face.advance(&picked.sized, found.1)));
+            out.push((found.0, found.1, picked.advance(found.1)));
             if wide {
                 out.push((found.0, 0, 0));
             }
@@ -534,23 +737,29 @@ fn choose_now(lf: &LogFont) -> Option<Chosen> {
         None => ("", asked),
     };
     let (weight, italic) = (weight_of(lf), lf.italic != 0);
-    let real = || installed(|name| member(name, weight, italic), &raw);
+    // 图形字体只在没说字符集、明说要符号的时候给，要 ANSI、日文的当没有这个字体；Symbol 要什么都给
+    // （真 Windows 的 `Window/marlett_*_cs0`、`_cs128`）
+    let any_set = matches!(lf.char_set, font::DEFAULT_CHARSET | font::SYMBOL_CHARSET);
+    let fits = |&i: &usize| any_set || !at(i).is_some_and(|of| of.is_pictures());
     let family = |i: usize| at(i).map(|k| k.naming.family.clone()).unwrap_or_default();
-    let own = |i: usize| (format!("{vertical}{}", family(i)), Some(i));
-    let (name, i) = match substitute(asked) {
+    // 叫 `asked` 的：答给程序的名字、是哪个；`real` 是真装了的那个
+    let called = |asked: &str, real: Option<usize>| match substitute(asked) {
         // 真装了这个字体的用它自己
-        Some((_, _, Font(..))) if exists(asked) => own(real().unwrap_or_default()),
+        Some((_, _, Font(..))) if exists(asked) => real.map(|i| (family(i), i)),
         Some((names, families, _)) => {
-            (format!("{vertical}{}", names[0]), families.iter().find_map(|f| member(f, weight, italic)))
+            families.iter().find_map(|f| member(f, weight, italic)).map(|i| (names[0].to_string(), i))
         }
-        None => real().map_or((String::new(), None), own),
+        None => real.map(|i| (family(i), i)),
     };
-    let (name, i) = match i {
-        Some(i) => (name, i),
+    let real = installed(|name| member(name, weight, italic), &raw).filter(fits);
+    let (name, i) = match called(asked, real) {
+        Some((name, i)) => (format!("{vertical}{name}"), i),
         None => {
             // 程序自己带来的 Arial 不顶这个（Window/memfont_arial 的 unknown）
-            let i = installed_member("Arial", weight, italic).or_else(|| (!known().is_empty()).then_some(0))?;
-            (family(i), i)
+            let real = |name: &str| installed_member(name, weight, italic);
+            let instead = font::stand_in(lf.char_set, lf.pitch_and_family);
+            let arial = || real("Arial").or_else(|| (!known().is_empty()).then_some(0)).map(|i| (family(i), i));
+            called(instead, real(instead)).or_else(arial)?
         }
     };
     let system = name == "System";
@@ -623,9 +832,6 @@ fn row(k: &Of) -> Option<Listed> {
     // 真 Windows 列的字高是上下一起四舍五入，下面那半自己四舍五入，上面是剩下的（Window/fontlist_courier_new_numbers：
     // 26.6 加 9.6 是 26 加 10，fontlist_times_numbers：28.5 加 6.9 是 28 加 7）
     sized.ascent = (cell * LISTED_EM * 2 + face.units) / (face.units * 2) - sized.descent;
-    if is_symbol(&k.naming.family) {
-        sized.pitch_and_family = sized.pitch_and_family & 0x0f | font::FF_ROMAN;
-    }
     Some(Listed {
         family: k.naming.family.clone(),
         full: k.full.clone(),
@@ -888,7 +1094,9 @@ pub fn place_links(into: &Path, stamp: &Path) {
         mix(m.mtime());
         mix(m.mtime_nsec());
     }
-    let now = format!("{hash:016x}");
+    // 运行时带的：换了地方、换了文件也要重摆
+    let brought = brought();
+    let now = format!("{hash:016x} {}", brought.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join(" "));
     if std::fs::read_to_string(stamp).is_ok_and(|placed| placed == now) && into.is_dir() {
         return;
     }
@@ -898,9 +1106,14 @@ pub fn place_links(into: &Path, stamp: &Path) {
     }
 }
 
-/// 自己摆的链接：指着系统字体文件夹里的
+/// 自己摆的链接：指着系统字体文件夹里的、运行时带的
 fn is_ours(link: &Path) -> bool {
-    std::fs::read_link(link).is_ok_and(|to| to.parent().is_some_and(|p| FOLDERS.iter().any(|f| p == Path::new(f))))
+    let brought = |to: &Path| {
+        to.ends_with("share/wine/fonts") || BROUGHT_FROM.get().is_some_and(|from| to == from)
+        // 运行时换了地方的也收走
+    };
+    std::fs::read_link(link)
+        .is_ok_and(|to| to.parent().is_some_and(|p| FOLDERS.iter().any(|f| p == Path::new(f)) || brought(p)))
 }
 
 fn link_all(into: &Path) -> std::io::Result<()> {
@@ -917,6 +1130,10 @@ fn link_all(into: &Path) -> std::io::Result<()> {
             // 同名的先来的算
             let _ = std::os::unix::fs::symlink(&path, into.join(name));
         }
+    }
+    for path in brought() {
+        let Some(name) = path.file_name() else { continue };
+        let _ = std::os::unix::fs::symlink(&path, into.join(name));
     }
     for (windows, mac) in WINDOWS_FILES {
         if let Ok(target) = std::fs::read_link(into.join(mac)) {
@@ -1058,6 +1275,36 @@ mod tests {
         assert_eq!(name("No Such Font 123").as_deref(), Some("Arial"));
         assert_eq!(name("").as_deref(), Some("Arial"));
         assert_eq!(name("Courier New").as_deref(), Some("Courier New"));
+    }
+
+    /// 真 Windows 的 `Window/nofont_*`：没有的字体照字符集、宽窄换；答的字符集是程序要的那个
+    #[test]
+    fn missing_fonts_are_stood_in_for() {
+        let got = |char_set: u8, pitch_and_family: u8, face: &str| {
+            let chosen = choose(&LogFont { char_set, pitch_and_family, ..named(face, -16) }).unwrap();
+            (chosen.name.clone(), chosen.sized().char_set)
+        };
+        for face in ["KeainieNoSuchFont", ""] {
+            assert_eq!(got(0, font::FIXED_PITCH, face), ("Courier New".into(), 0));
+            assert_eq!(got(1, font::FF_ROMAN, face), ("Times New Roman".into(), 0));
+            assert_eq!(got(128, 0, face), ("MS PGothic".into(), 128));
+            assert_eq!(got(134, font::FF_MODERN, face), ("NSimSun".into(), 134));
+            assert_eq!(got(136, 0, face), ("PMingLiU".into(), 136));
+            assert_eq!(got(2, 0, face), ("Wingdings".into(), 2));
+        }
+    }
+
+    /// 真 Windows 的 `Window/marlett_wingdings_cs0`、`marlett_symbol_*`：图形字体要西文时当没有；Symbol 要什么都给，字母是希腊字母
+    #[test]
+    fn picture_fonts_answer_only_when_symbols_are_wanted() {
+        let got = |face: &str, char_set: u8| choose(&LogFont { char_set, ..named(face, -16) }).unwrap();
+        assert_eq!([got("Wingdings", 1).name.as_str(), got("Wingdings", 2).name.as_str()], ["Wingdings"; 2]);
+        assert_eq!([got("Wingdings", 0).name.as_str(), got("Webdings", 0).name.as_str()], ["Arial"; 2]);
+        let symbol = got("Symbol", 0);
+        assert_eq!((symbol.name.as_str(), symbol.sized().char_set), ("Symbol", 2));
+        let face = &symbol.main.face;
+        assert_ne!(face.glyph('a' as u32), 0);
+        assert_eq!(face.glyph('a' as u32), face.glyph(0xF061));
     }
 
     /// 粗体挑粗的文件；系统字体照真 Windows 的 Window/text_metrics_system

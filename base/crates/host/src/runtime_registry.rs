@@ -14,6 +14,8 @@
 //!   DllRegisterServer（[`base_nt::registrar::registers_itself`]），头一回跑时另开一个底座进程，用运行时的 regsvr32 真的叫一遍，它结束时
 //!   把整个注册表摆成种子交回来（[`registered_for_real`]，二十几个 dll 一起 0.3 秒左右）。没跑成就先只用脚本的，没登记全的都记着，
 //!   以后启动再试（[`worth_another`]）：不然头一回机器忙、卡过一次，这个环境里的 PNG 就一直打不开。
+//! - windowscodecs.dll 自己登记的像素格式比真 Windows 少几十种，有它的先照真 Windows 的登记一遍（[`base_nt::wic`]），
+//!   叫不成它登记自己的时候图片照样读写得了。
 //! - 32 位的（`Wow6432Node`）还没做。
 
 use std::path::{Path, PathBuf};
@@ -61,11 +63,37 @@ impl Drop for Mapped {
     }
 }
 
-/// `system` 文件夹（挂成 `C:\windows\system32` 的那个）里每个文件的注册脚本照「登记」跑成种子；
-/// `user` 是当前用户的 SID 写成的字。没跑成的那几段数在 `failed` 里（`verbose` 时每段说一句）
-pub fn build(system: &Path, user: &str, verbose: bool) -> (Vec<u8>, Count) {
+/// 种子里不从运行时来的：当前用户的 SID 写成的字，和系统自带的登记项（[`base_nt::system_keys`]）
+pub struct Own<'a> {
+    pub user: &'a str,
+    pub keys: &'a [registrar::Step],
+}
+
+impl Own<'_> {
+    /// 认缓存用的一行：用户，和登记项照 FNV-1a 算的数（底座换了版本、电脑名换了就不一样）
+    fn print(&self) -> String {
+        struct Fnv(u64);
+        impl std::fmt::Write for Fnv {
+            fn write_str(&mut self, text: &str) -> std::fmt::Result {
+                for b in text.bytes() {
+                    self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+                }
+                Ok(())
+            }
+        }
+        let mut hash = Fnv(0xcbf2_9ce4_8422_2325);
+        // 往 Fnv 里写不会出错
+        let _ = std::fmt::Write::write_fmt(&mut hash, format_args!("{:?}", self.keys));
+        format!("{} {:016x}", self.user, hash.0)
+    }
+}
+
+/// `system` 文件夹（挂成 `C:\windows\system32` 的那个）里每个文件的注册脚本照「登记」跑成种子，
+/// 先摆系统自带的（`own`）。没跑成的那几段数在 `failed` 里（`verbose` 时每段说一句）
+pub fn build(system: &Path, own: &Own, verbose: bool) -> (Vec<u8>, Count) {
     let mut count = Count::default();
-    let mut tree = registrar::Tree::new(user);
+    let mut tree = registrar::Tree::new(own.user);
+    tree.register(own.keys);
     let Ok(entries) = std::fs::read_dir(system) else { return (tree.to_bytes(), count) };
     let mut names: Vec<std::ffi::OsString> = entries
         .filter_map(Result::ok)
@@ -97,6 +125,12 @@ pub fn build(system: &Path, user: &str, verbose: bool) -> (Vec<u8>, Count) {
                     }
                 }
             }
+        }
+    }
+    if system.join("windowscodecs.dll").exists() {
+        match base_nt::wic::steps() {
+            Some(steps) => tree.register(&steps),
+            None => count.failed += 1,
         }
     }
     (tree.to_bytes(), count)
@@ -388,36 +422,37 @@ fn bulk(_folder: &Path) -> Option<Vec<FileStamp>> {
 
 /// 拿种子：`cache` 存的是这个运行时、这个用户的就直接用；不是（或者没有、坏了、没登记全该再试了）就跑一遍（[`build`]）再存。
 /// 第二个是跑了的话跑出来的数。存不下只是下次再跑，照样答种子
-pub fn seed(system: &Path, user: &str, cache: &Path, verbose: bool) -> (Arc<[u8]>, Option<Count>) {
-    seed_known(system, fingerprint(system).as_deref(), user, cache, verbose)
+pub fn seed(system: &Path, own: &Own, cache: &Path, verbose: bool) -> (Arc<[u8]>, Option<Count>) {
+    seed_known(system, fingerprint(system).as_deref(), own, cache, verbose)
 }
 
 /// 和 [`seed`] 一样，指纹（[`fingerprint`]）已经查过了
 pub fn seed_known(
     system: &Path,
     print: Option<&str>,
-    user: &str,
+    own: &Own,
     cache: &Path,
     verbose: bool,
 ) -> (Arc<[u8]>, Option<Count>) {
     let scratch: PathBuf = cache.with_extension(format!("{}.registered", std::process::id()));
-    seed_with(system, print, user, cache, verbose, || registered_for_real(system, &scratch))
+    seed_with(system, print, own, cache, verbose, || registered_for_real(system, &scratch))
 }
 
 /// [`seed_known`] 的本体：`register` 是真的登记一遍的办法
 fn seed_with(
     system: &Path,
     print: Option<&str>,
-    user: &str,
+    own: &Own,
     cache: &Path,
     verbose: bool,
     register: impl FnOnce() -> Registered,
 ) -> (Arc<[u8]>, Option<Count>) {
     if is_registering() {
-        let (bytes, count) = build(system, user, verbose);
+        let (bytes, count) = build(system, own, verbose);
         return (Arc::from(bytes), Some(count));
     }
-    let identity = print.map(|print| format!("{print}\n{user}"));
+    // 底座自己写的那一份（图像组件）换了也要重跑
+    let identity = print.map(|print| format!("{print}\n{}\n{:016x}", own.print(), base_nt::wic::fingerprint()));
     let kept = identity.as_deref().and_then(|identity| Kept::read(cache, identity));
     let age = || std::fs::metadata(cache).and_then(|m| m.modified()).ok()?.elapsed().ok();
     let kept = match kept {
@@ -429,7 +464,7 @@ fn seed_with(
         }
         kept => kept,
     };
-    let (scripts, count) = build(system, user, verbose);
+    let (scripts, count) = build(system, own, verbose);
     let done = register();
     let mut tries = 0;
     if !done.missing.is_empty() {
@@ -475,6 +510,10 @@ mod tests {
     use super::*;
     use base_nt::registry::Registry;
 
+    fn of(user: &str) -> Own<'_> {
+        Own { user, keys: &[] }
+    }
+
     fn folder(name: &str) -> std::path::PathBuf {
         let folder = std::env::temp_dir().join(format!("keainie-rt-reg-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
@@ -487,10 +526,10 @@ mod tests {
         let folder = folder("skip");
         std::fs::write(folder.join("a.dll"), b"MZ but not really").unwrap();
         std::fs::write(folder.join("empty.dll"), b"").unwrap();
-        let (bytes, count) = build(&folder, "S-1-5-21-1", false);
+        let (bytes, count) = build(&folder, &of("S-1-5-21-1"), false);
         assert_eq!(count, Count::default());
         assert!(Registry::new("S-1-5-21-1").attach_seed(bytes.into()), "空的种子也能接");
-        assert_eq!(build(&folder.join("missing"), "S-1-5-21-1", false).1, Count::default());
+        assert_eq!(build(&folder.join("missing"), &of("S-1-5-21-1"), false).1, Count::default());
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
@@ -519,15 +558,30 @@ mod tests {
         let system = folder.join("system32");
         std::fs::create_dir_all(&system).unwrap();
         let cache = folder.join("seed");
-        let (first, built) = seed(&system, "S-1-5-21-1", &cache, false);
+        let (first, built) = seed(&system, &of("S-1-5-21-1"), &cache, false);
         assert!(built.is_some(), "第一次要跑");
-        let (again, built) = seed(&system, "S-1-5-21-1", &cache, false);
+        let (again, built) = seed(&system, &of("S-1-5-21-1"), &cache, false);
         assert!(built.is_none(), "第二次直接读");
         assert_eq!(first, again);
-        assert!(seed(&system, "S-1-5-21-2", &cache, false).1.is_some(), "用户换了重跑");
+        assert!(seed(&system, &of("S-1-5-21-2"), &cache, false).1.is_some(), "用户换了重跑");
         std::fs::write(&cache, b"KNSEED05broken").unwrap();
-        assert!(seed(&system, "S-1-5-21-2", &cache, false).1.is_some(), "坏了重跑");
-        assert!(seed(&system, "S-1-5-21-2", &cache, false).1.is_none());
+        assert!(seed(&system, &of("S-1-5-21-2"), &cache, false).1.is_some(), "坏了重跑");
+        assert!(seed(&system, &of("S-1-5-21-2"), &cache, false).1.is_none());
+        // 系统自带的登记项变了（底座换了版本、电脑名换了）也重跑，摆进去的读得到
+        let keys = [registrar::Step::Value {
+            root: registrar::Root::LocalMachine,
+            path: vec!["SYSTEM".into()],
+            name: "ComputerName".into(),
+            data: registrar::Data::Text("DESKTOP-1".into()),
+        }];
+        let own = Own { user: "S-1-5-21-2", keys: &keys };
+        let (with, built) = seed(&system, &own, &cache, false);
+        assert!(built.is_some() && seed(&system, &own, &cache, false).1.is_none());
+        let registry = Registry::new("S-1-5-21-2");
+        assert!(registry.attach_seed(with));
+        let wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        let key = registry.open(None, &wide(r"\Registry\Machine\System"), 0).unwrap();
+        assert_eq!(key.text(&wide("computername")).as_deref(), Some("DESKTOP-1"));
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
@@ -559,7 +613,7 @@ mod tests {
         let user = "S-1-5-21-1";
         let print = fingerprint(&system);
         let start = |register: &dyn Fn() -> Registered| {
-            let (seed, built) = seed_with(&system, print.as_deref(), user, &cache, false, register);
+            let (seed, built) = seed_with(&system, print.as_deref(), &of(user), &cache, false, register);
             (seed.to_vec(), built.is_some())
         };
         let not_again = || -> Registered { panic!("不该再登记") };
@@ -568,7 +622,7 @@ mod tests {
             missing: missing.iter().map(ToString::to_string).collect(),
             refused: vec!["winevulkan.dll".into()],
         };
-        let scripts = build(&system, user, false).0;
+        let scripts = build(&system, &of(user), false).0;
         // 没跑成（被杀、卡住）：只有脚本的；只跑了一半：用那一半的；又没跑成：还用那一半的
         assert_eq!(start(&|| registered(b"", &["a.dll", "b.dll"])), (scripts, true));
         assert_eq!(start(&|| registered(b"half", &["b.dll"])), (b"half".to_vec(), true));
@@ -596,7 +650,7 @@ mod tests {
         std::fs::create_dir_all(&system).unwrap();
         let print = fingerprint(&system);
         let start = |register: &dyn Fn() -> Registered| {
-            seed_with(&system, print.as_deref(), "S-1-5-21-1", &cache, false, register).0.to_vec()
+            seed_with(&system, print.as_deref(), &of("S-1-5-21-1"), &cache, false, register).0.to_vec()
         };
         let whole = || Registered { seed: Some(b"whole".to_vec()), ..Registered::default() };
         let seed = start(&|| {
@@ -605,6 +659,21 @@ mod tests {
         });
         assert_eq!(seed, b"whole");
         assert_eq!(start(&|| panic!("不该再登记")), b"whole");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// 有 windowscodecs.dll 的才登记图像组件：PNG 解码器查得到
+    #[test]
+    fn image_components_come_with_windowscodecs() {
+        let folder = folder("wic");
+        assert_eq!(build(&folder, &of("S-1-5-21-1"), false).0, registrar::Tree::new("S-1-5-21-1").to_bytes());
+        std::fs::write(folder.join("windowscodecs.dll"), b"x").unwrap();
+        let (bytes, count) = build(&folder, &of("S-1-5-21-1"), false);
+        assert_eq!(count, Count::default());
+        let png: Vec<u8> = "{389EA17B-5078-4CDE-B6EF-25C15175C751}".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let text =
+            |b: &[u8]| b.windows(png.len()).any(|w| w == png) || String::from_utf8_lossy(b).contains("{389EA17B-");
+        assert!(text(&bytes));
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
@@ -617,18 +686,18 @@ mod tests {
         std::fs::write(system.join("a.dll"), b"one").unwrap();
         let cache = folder.join("seed");
         let user = "S-1-5-21-1";
-        assert!(seed(&system, user, &cache, false).1.is_some());
-        assert!(seed(&system, user, &cache, false).1.is_none());
+        assert!(seed(&system, &of(user), &cache, false).1.is_some());
+        assert!(seed(&system, &of(user), &cache, false).1.is_none());
         let before = std::fs::metadata(&system).unwrap().modified().unwrap();
         // 原地覆盖：同一个文件写别的内容
         std::fs::write(system.join("a.dll"), b"two, longer").unwrap();
         assert_eq!(std::fs::metadata(&system).unwrap().modified().unwrap(), before, "文件夹的修改时间没变");
-        assert!(seed(&system, user, &cache, false).1.is_some(), "原地覆盖要重跑");
-        assert!(seed(&system, user, &cache, false).1.is_none());
+        assert!(seed(&system, &of(user), &cache, false).1.is_some(), "原地覆盖要重跑");
+        assert!(seed(&system, &of(user), &cache, false).1.is_none());
         std::fs::write(system.join("b.dll"), b"new").unwrap();
-        assert!(seed(&system, user, &cache, false).1.is_some(), "加了文件要重跑");
+        assert!(seed(&system, &of(user), &cache, false).1.is_some(), "加了文件要重跑");
         std::fs::remove_file(system.join("b.dll")).unwrap();
-        assert!(seed(&system, user, &cache, false).1.is_some(), "删了文件要重跑");
+        assert!(seed(&system, &of(user), &cache, false).1.is_some(), "删了文件要重跑");
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
@@ -676,10 +745,10 @@ mod tests {
         const ENUMERATOR: &str = "{BCDE0395-E52F-467C-8E3D-C4579291692E}";
         const DIRECT_SOUND: &str = "{47D4D946-62E8-11CF-93BC-444553540000}";
         std::fs::copy(runtime.join("mmdevapi.dll"), system.join("mmdevapi.dll")).unwrap();
-        let (first, _) = seed(&system, user, &cache, false);
+        let (first, _) = seed(&system, &of(user), &cache, false);
         assert!(class(first.clone(), ENUMERATOR) && !class(first, DIRECT_SOUND));
         std::fs::write(system.join("mmdevapi.dll"), std::fs::read(runtime.join("dsound.dll")).unwrap()).unwrap();
-        let (second, built) = seed(&system, user, &cache, false);
+        let (second, built) = seed(&system, &of(user), &cache, false);
         assert!(built.is_some(), "换了内容要重跑");
         assert!(class(second.clone(), DIRECT_SOUND) && !class(second, ENUMERATOR));
         std::fs::remove_dir_all(&folder).unwrap();
@@ -691,7 +760,7 @@ mod tests {
     fn the_runtime_registers_its_classes() {
         let ntdll = std::path::PathBuf::from(std::env::var_os("KEAINIE_BASE_NTDLL").expect("KEAINIE_BASE_NTDLL"));
         let started = std::time::Instant::now();
-        let (bytes, count) = build(ntdll.parent().unwrap(), "S-1-5-21-1", true);
+        let (bytes, count) = build(ntdll.parent().unwrap(), &of("S-1-5-21-1"), true);
         eprintln!("{count:?}，{:?}，种子 {} 字节", started.elapsed(), bytes.len());
         assert!(count.files > 100, "{count:?}");
         assert_eq!(count.failed, 0, "{count:?}");

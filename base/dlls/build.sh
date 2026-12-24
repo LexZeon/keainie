@@ -11,7 +11,15 @@ mkdir -p "$out/x86_64-windows"
 flags=(-std=c11 -O2 -Wall -Wextra -Werror -shared -static -Wl,--strip-debug -Wl,--no-insert-timestamp -Wl,--disable-auto-image-base)
 for source in "$here"/*.c; do
     dll=$out/x86_64-windows/$(basename "$source" .c).dll
-    x86_64-w64-mingw32-gcc "${flags[@]}" -o "$dll" "$source"
+    # 带资源的（登记脚本）：<名字>.rc 先编成目标文件，一起链
+    parts=("$source")
+    if [ -f "${source%.c}.rc" ]; then
+        resource=$(mktemp -t keainie-dll)
+        x86_64-w64-mingw32-windres -I "$here" -O coff -o "$resource" "${source%.c}.rc"
+        parts+=("$resource")
+    fi
+    x86_64-w64-mingw32-gcc "${flags[@]}" -o "$dll" -x c "$source" -x none "${parts[@]:1}"
+    if [ -n "${resource:-}" ]; then rm "$resource"; resource=; fi
     python3 -I "$here/../d3d12/mark_builtin.py" "$dll"
     ls -l "$dll"
 done

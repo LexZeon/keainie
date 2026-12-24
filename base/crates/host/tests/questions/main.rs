@@ -1289,6 +1289,22 @@ const MEMORY_CALLS: [&str; 8] = [
 /// 第四十六批（q_sync.h）里名字算在 NtWaitForSingleObject 下的几道：要开线程、建互斥体信号量，single.c 那个什么都不导入的小 dll 问不了，
 /// 只在「整卷」里问（answers.yml 的 later 也跳过这几道），底座的答案由整卷和 tests/semaphores.rs 对照（ADR 0216）
 const SYNC_IN_THE_WHOLE_PROBE: &[&str] = &[
+    // q_token2.h：令牌的其余几十类，要 advapi32、要开线程，只在整卷问
+    "NtQueryInformationToken/mine_",
+    "NtQueryInformationToken/tu_",
+    "NtQueryInformationToken/class_",
+    "NtQueryInformationToken/groups_shape",
+    "NtQueryInformationToken/privileges_shape",
+    "NtQueryInformationToken/both_shape",
+    "NtQueryInformationToken/statistics_shape",
+    "NtQueryInformationToken/integrity_",
+    "NtQueryInformationToken/linked_8",
+    "NtQueryInformationToken/elevation_4",
+    "NtQueryInformationToken/source_needs_right",
+    "NtQueryInformationToken/thread_pseudo",
+    "NtQueryInformationToken/effective_pseudo",
+    "NtQueryInformationToken/process_pseudo",
+    "NtQueryInformationToken/dacl_",
     // q_procinfo.h（手册轮次账 v5-3）：看自己进程的状态、开线程，只在整卷里问；底座的答案由整卷对照（answers.yml 的 later 也跳过）
     "NtQueryInformationProcess/times",
     "NtQueryInformationProcess/debug_port",
@@ -1523,6 +1539,7 @@ fn start_data_looks_like_real_windows() {
         input: 0x1234,
         output: 0x1238,
         error: 0x123c,
+        startup: &base_nt::start::Startup::default(),
     };
     // 8 个字节一格，才会按 8 对齐
     let mut block = vec![0u64; start.lay_out(0).unwrap().len() / 8];

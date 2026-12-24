@@ -24,6 +24,26 @@ pub fn any_waiting() -> bool {
     WAITING.load(Ordering::Acquire) > 0
 }
 
+/// 挂着的一个，不走 [`Request`] 的也这样算（[`crate::watch`]）：建的时候加，丢掉就减
+#[derive(Debug)]
+pub struct Waiting(());
+
+impl Waiting {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Waiting {
+        WAITING.fetch_add(1, Ordering::AcqRel);
+        Waiting(())
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        WAITING.fetch_sub(1, Ordering::AcqRel);
+        // 只剩一条线程在等的，重新判断还有没有人能触发
+        base_nt::wait::changed();
+    }
+}
+
 /// 一次请求做完以后要告诉谁
 #[derive(Debug)]
 pub struct Request {
@@ -65,8 +85,14 @@ impl Request {
         self.waiting
     }
 
-    /// 做完了。答的就是这次系统调用该答的（还没答过 PENDING 的话）
-    pub fn finish(self, status: Status, information: u64) -> Status {
+    /// 做完了。答的就是这次系统调用该答的（还没答过 PENDING 的话）。当场答警告（80000005，消息没读完）而文件关联了完成端口的，
+    /// 真 Windows 当成后来才做完的：答 PENDING，包总来，设了「成功了不要包」也来（Pipes/port_more、port_skip_more、both_more）
+    pub fn finish(mut self, status: Status, information: u64) -> Status {
+        if !self.waiting && status.0 >> 30 == 2 && self.apc.is_none() && self.completion.has_port() {
+            let pending = self.wait();
+            self.finish(status, information);
+            return pending;
+        }
         // 当场答错误（最高两位是 11）：什么都不碰
         if !self.waiting && status.0 >> 30 == 3 {
             return status;
@@ -148,6 +174,18 @@ mod tests {
         s.completion.set_flags(FILE_SKIP_COMPLETION_PORT_ON_SUCCESS);
         s.request().finish(Status::SUCCESS, 3);
         assert!(s.port.is_empty());
+    }
+
+    /// Pipes/port_more、port_skip_more、no_port_more
+    #[test]
+    fn a_warning_with_a_port_answers_pending() {
+        let s = setup();
+        s.completion.set_flags(FILE_SKIP_COMPLETION_PORT_ON_SUCCESS);
+        assert_eq!(s.request().finish(Status::BUFFER_OVERFLOW, 3), Status::PENDING);
+        assert_eq!((s.iosb[0] as u32, s.iosb[1], s.port.take(9).len()), (Status::BUFFER_OVERFLOW.0, 3, 1));
+        let alone = Request::new(s.iosb.as_ptr() as u64, 9, Arc::new(Completion::default()), s.signal.clone());
+        assert_eq!(alone.finish(Status::BUFFER_OVERFLOW, 4), Status::BUFFER_OVERFLOW);
+        assert_eq!(s.iosb[1], 4);
     }
 
     /// 等过的：文件自己不算触发了，做完才算；错误也写、也来包，不管「成功了不要包」

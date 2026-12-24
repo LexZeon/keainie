@@ -839,8 +839,379 @@ static void probe_seams_plain(void)
     UnregisterClassW(L"KeainieSeams", NULL);
 }
 
+/* 活动窗口没了、最小化了，下一个是谁：和谁激活过、谁先激活、在哪一层都有关系。`order` 从上往下摆好（2、b、p 是第二条线程的，1、3 是主线程的），
+ * `acts` 是先激活过谁：主线程的用 SetForegroundWindow，第二条线程的在后台用 SetActiveWindow；`front` 最后在前台。`which` 是动哪个，
+ * `command` 是 ShowWindow 的命令，-2 是销毁，-3 是 SetActiveWindow；`by_main` 是主线程请的 */
+static const char *se_order;
+static int se_owned;
+static HWND se_target;
+
+static void se_make_ordered(void)
+{
+    int i;
+    for (i = 4; i > 0; i--) {
+        BOOL popup = se_owned && i == 1;
+        if (i == 3 || !strchr(se_order, se_names[i])) continue;
+        se_w[i] = se_make(popup ? WS_POPUP | WS_CAPTION : WS_OVERLAPPEDWINDOW, 280 + 40 * i, popup ? se_w[2] : NULL);
+        ShowWindow(se_w[i], SW_SHOWNOACTIVATE);
+    }
+}
+
+static void se_do(void)
+{
+    if (se_command == -2) DestroyWindow(se_target);
+    else if (se_command == -3) SetActiveWindow(se_target);
+    else ShowWindow(se_target, se_command);
+}
+
+static void se_two(char which, int command)
+{
+    se_target = se_w[strchr(se_names, which) - se_names];
+    se_command = command;
+    se_ask(&se_t2, se_do);
+}
+
+static void se_stage(const char *order, const char *acts, char front)
+{
+    HWND after = HWND_TOP;
+    se_begin(1);
+    se_order = order;
+    se_ask(&se_t2, se_make_ordered);
+    if (strchr(order, '3')) se_make3();
+    for (; *acts; acts++) {
+        se_settle();
+        if (*acts == '1' || *acts == '3') SetForegroundWindow(se_w[strchr(se_names, *acts) - se_names]);
+        else se_two(*acts, -3);
+    }
+    se_settle();
+    SetForegroundWindow(se_w[strchr(se_names, front) - se_names]);
+    se_settle();
+    for (; *order; order++) {
+        HWND w = se_w[strchr(se_names, *order) - se_names];
+        SetWindowPos(w, after, 0, 0, 0, 0, SE_STILL | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        after = w;
+    }
+}
+
+static void se_next(const char *name, const char *order, const char *acts, char front, char which, int command, int by_main)
+{
+    se_stage(order, acts, front);
+    se_watch(SE_ACTIVE);
+    if (by_main) {
+        se_target = se_w[strchr(se_names, which) - se_names];
+        se_command = command;
+        se_do();
+    } else {
+        se_two(which, command);
+    }
+    se_look(name, 0);
+    se_end();
+}
+
+/* 激活过的一个个没了 */
+static void se_next_twice(void)
+{
+    se_stage("2pb1", "bp", '2');
+    se_watch(0);
+    se_two('2', -2);
+    se_settle();
+    se_note(" first=%c", se_name(GetForegroundWindow()));
+    se_two('p', -2);
+    se_look("next_twice", 0);
+    se_end();
+}
+
+/* 后台的线程把最小化着的 2 还原，到不到前台来，看它还有没有别的窗口开着。`by` 是谁最小化的，1 主线程、2 它自己；`other` 是 b 先怎么样
+ * （-1 不动，SW_SHOWMINNOACTIVE 也最小化，SW_HIDE 藏起来）；`which` 是还原谁，`third` 是第三条线程来还原 */
+static void se_restored(const char *name, const char *order, int by, int other, char which, int command, int third)
+{
+    se_stage(order, "", '1');
+    if (third) se_begin_worker(&se_t3);
+    if (by == 1) ShowWindow(se_w[1], SW_SHOWMINNOACTIVE);
+    else se_two('2', SW_SHOWMINNOACTIVE);
+    if (other >= 0) se_two('b', other);
+    se_watch(SE_ACTIVE | SE_PAINT);
+    if (third) {
+        se_command = command;
+        se_ask(&se_t3, se_show2);
+    } else {
+        se_two(which, command);
+    }
+    se_look(name, 0);
+    if (!strcmp(name, "restore_alone")) {
+        /* 到前台来过，让主线程拿走，再激活：那一回还有没有 */
+        SetForegroundWindow(se_w[0]);
+        se_watch(SE_ACTIVE);
+        se_two('2', -3);
+        se_look("restore_alone_then", 0);
+    }
+    se_end();
+}
+
+/* 输入连着的线程请主线程的窗口：先画再激活，激活以后才 WM_WINDOWPOSCHANGED */
+static void se_attach(void) { AttachThreadInput(se_t2.id, se_main, TRUE); }
+static void se_detach(void) { AttachThreadInput(se_t2.id, se_main, FALSE); }
+static void se_place_far(void) { SetWindowPos(se_target, HWND_TOP, 330, 70, 240, 170, se_command); }
+
+static void se_joined(const char *name, char which, void (*job)(void), int command)
+{
+    se_begin(1);
+    se_make3();
+    if (command == SW_SHOW) ShowWindow(se_w[3], SW_HIDE);
+    se_ask(&se_t2, se_attach);
+    se_watch(SE_ALL | SE_PAINT);
+    se_target = se_w[which - '1' ? 3 : 0];
+    se_command = command;
+    se_ask(&se_t2, job);
+    se_look(name, 0);
+    se_ask(&se_t2, se_detach);
+    se_end();
+}
+
+/* 第二条线程只取别的线程发来的（`se_go` 是 0 的时候），这时主线程请它激活：先换前台，激活等它取别的时才做。`/` 以前是只取发来的时候收到的，
+ * front= 是主线程刚请完时的前台 */
+static volatile LONG se_go;
+
+static void se_only_sent(void)
+{
+    MSG m;
+    SetEvent(se_t2.done);
+    while (!se_go) {
+        PeekMessageW(&m, NULL, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+        Sleep(1);
+    }
+    se_got(se_w[1], " /");
+}
+
+/* 什么也不取 */
+static void se_deaf(void)
+{
+    SetEvent(se_t2.done);
+    while (!se_go) Sleep(1);
+    se_got(se_w[1], " / mine=%c", se_name(GetForegroundWindow()));
+}
+
+/* `command`：-1 是 SetWindowPos，-3 是 SetForegroundWindow（对面什么也不取），别的是 ShowWindow 的命令；`active` 是 2 先是第二条线程的活动窗口 */
+static void se_sent(const char *name, int hidden, int active, int command)
+{
+    DWORD start;
+    se_begin(1);
+    se_ask(&se_t2, hidden ? se_make2_hidden : se_make2);
+    if (active) se_ask(&se_t2, se_active2);
+    se_watch(SE_ALL | SE_PAINT);
+    se_go = 0;
+    se_ask(&se_t2, command == -3 ? se_deaf : se_only_sent);
+    if (command == -3) SetForegroundWindow(se_w[1]);
+    else if (command < 0) se_place2();
+    else ShowWindow(se_w[1], command);
+    se_note(" front=%c", se_name(GetForegroundWindow()));
+    for (start = GetTickCount(); GetTickCount() - start < 60;) se_pump(5);
+    se_go = 1;
+    WaitForSingleObject(se_t2.done, 4000);
+    se_look(name, 0);
+    se_end();
+}
+
+/* 2 是第二条线程的活动窗口，最小化着，自己还原。`by_main`：主线程最小化的 */
+static void se_restored_active(const char *name, int by_main)
+{
+    se_begin(1);
+    se_ask(&se_t2, se_make2);
+    se_two('2', -3);
+    if (by_main) ShowWindow(se_w[1], SW_SHOWMINNOACTIVE);
+    else se_two('2', SW_SHOWMINNOACTIVE);
+    se_watch(SE_ACTIVE | SE_PAINT);
+    se_two('2', SW_RESTORE);
+    se_look(name, 0);
+    se_end();
+}
+
+/* 后台的线程把 2 摆到最上面（不激活）、新建一个看得见的 2，落在哪：`order` 从上往下，1、3 是前台那条线程的，2、b 是动手的，k 是第三条线程的 */
+static void se_make_kind(void) { se_w[5] = se_make(WS_OVERLAPPEDWINDOW, 480, NULL); ShowWindow(se_w[5], SW_SHOWNOACTIVATE); }
+static void se_raise2(void) { SetWindowPos(se_w[1], HWND_TOP, 0, 0, 0, 0, SE_STILL | SWP_NOACTIVATE); }
+static void se_raise2_alone(void) { se_hide2b(); se_raise2(); }
+static void se_make2_shown(void) { se_w[1] = se_make(WS_OVERLAPPEDWINDOW | WS_VISIBLE, 320, NULL); }
+
+static void se_layer(const char *name, const char *order, void (*job)(void))
+{
+    HWND after = HWND_TOP, w;
+    char now[8];
+    int n = 0;
+    se_begin(2);
+    if (strchr(order, '2')) se_ask(&se_t2, se_make2);
+    if (strchr(order, 'b')) se_ask(&se_t2, se_make2b);
+    if (strchr(order, '3')) se_make3();
+    if (strchr(order, 'k')) se_ask(&se_t3, se_make_kind);
+    se_settle();
+    for (; *order; order++) {
+        w = se_w[strchr(se_names, *order) - se_names];
+        SetWindowPos(w, after, 0, 0, 0, 0, SE_STILL | SWP_NOACTIVATE);
+        after = w;
+    }
+    se_ask(&se_t2, job);
+    se_settle();
+    for (w = GetTopWindow(NULL); w && n < 6; w = GetWindow(w, GW_HWNDNEXT))
+        if (se_index(w) >= 0) now[n++] = se_name(w);
+    now[n] = 0;
+    printf("Window/seam_layer_%s\t%s\n", name, now);
+    se_end();
+}
+
+/* 有要画的窗口提到最上面，边框、背景当场画不画：第二条线程（后台）的 2，`with_b` 是上面还有 b，没有的次序不动；`which` 是 '3' 的，主线程把
+ * 前台从 1 换到 3。`activate` 是激活它，不然只提上来 */
+static int se_activate;
+
+static void se_dirty2(void)
+{
+    InvalidateRect(se_w[1], NULL, TRUE);
+    if (se_activate) SetActiveWindow(se_w[1]);
+    else se_raise2();
+}
+
+static void se_lifted(const char *name, char which, int with_b, int activate)
+{
+    se_begin(1);
+    if (which == '3') {
+        se_make3();
+        SetWindowPos(se_w[0], HWND_TOP, 0, 0, 0, 0, SE_STILL | SWP_NOACTIVATE);
+    } else {
+        se_ask(&se_t2, se_make2);
+        if (with_b) se_ask(&se_t2, se_make2b);
+    }
+    se_watch(SE_ALL | SE_PAINT);
+    se_activate = activate;
+    if (which == '3') {
+        InvalidateRect(se_w[3], NULL, TRUE);
+        SetForegroundWindow(se_w[3]);
+    } else {
+        se_ask(&se_t2, se_dirty2);
+    }
+    se_look(name, 0);
+    se_end();
+}
+
+/* 3 刚显示、还一回没画，藏掉盖着它的活动窗口 1，轮到它 */
+static void se_lifted_next(void)
+{
+    se_begin(0);
+    se_make3();
+    SetForegroundWindow(se_w[3]);
+    SetForegroundWindow(se_w[0]);
+    memset(se_seen, 0, sizeof se_seen);
+    se_kinds = SE_ALL | SE_PAINT;
+    ShowWindow(se_w[0], SW_HIDE);
+    se_look("lift_next", 0);
+    se_end();
+}
+
+/* 投递了一条、又有要画的，只看 `kinds`、消息号从 `first` 到 `last` 的一眼：别的种类还算不算新来的 */
+static void se_peeked(const char *name, UINT kinds, UINT first, UINT last)
+{
+    HWND w = se_make(WS_OVERLAPPEDWINDOW | WS_VISIBLE, 60, NULL);
+    MSG m;
+    int got, woken;
+    se_pump(20);
+    GetQueueStatus(QS_ALLINPUT);
+    PostMessageW(w, WM_APP + 1, 0, 0);
+    InvalidateRect(w, NULL, FALSE);
+    got = PeekMessageW(&m, NULL, first, last, PM_NOREMOVE | (kinds << 16));
+    woken = MsgWaitForMultipleObjects(0, NULL, FALSE, 0, QS_ALLINPUT) != WAIT_TIMEOUT;
+    printf("Window/seam_peek_%s\tgot=%x woken=%d new=%x\n", name, got ? m.message : 0, woken, LOWORD(GetQueueStatus(QS_POSTMESSAGE | QS_PAINT)));
+    DestroyWindow(w);
+    se_pump(0);
+}
+
+static void probe_seams_next(void)
+{
+    /* 后台的线程自己销毁：上一个活动窗口，没有的看紧挨着的下面那个是不是它的 */
+    se_next("next_back_before", "123b", "b2", '1', '2', -2, 0);
+    se_next("next_back_apart", "123b", "2", '1', '2', -2, 0);
+    se_next("next_back_under", "132pb", "2", '1', '2', -2, 0);
+    se_next("next_back_above", "13b2", "2", '1', '2', -2, 0);
+    se_owned = 1;
+    se_next("next_back_owner", "123b", "2", '1', '2', -2, 0);
+    se_owned = 0;
+    /* 前台的线程自己销毁、藏起来、最小化 */
+    se_next("next_kill_before", "2p1b", "b", '2', '2', -2, 0);
+    se_next("next_kill_new", "2b1", "", '2', '2', -2, 0);
+    se_next("next_kill_far", "231", "31", '2', '2', -2, 0);
+    se_next("next_hide_before", "2p1b", "b", '2', '2', SW_HIDE, 0);
+    se_next("next_hide_new", "b21", "", '2', '2', SW_HIDE, 0);
+    se_next("next_min_before", "2p1b", "b", '2', '2', SW_MINIMIZE, 0);
+    se_next("next_min_new", "b21", "", '2', '2', SW_MINIMIZE, 0);
+    se_next("next_min_under", "21b", "", '2', '2', SW_MINIMIZE, 0);
+    se_next("next_min_far", "231", "31", '2', '2', SW_MINIMIZE, 0);
+    se_next_twice();
+    /* 别的线程请它最小化 */
+    se_next("next_asked_before", "2b1", "b", '2', '2', SW_MINIMIZE, 1);
+    se_next("next_asked_force", "2b1", "", '2', '2', SW_FORCEMINIMIZE, 1);
+    se_next("next_asked_active", "13pb2", "b2", '1', '1', SW_MINIMIZE, 0);
+    se_next("next_asked_none", "13b2", "", '1', '1', SW_MINIMIZE, 0);
+    /* 还原 */
+    se_restored("restore_alone", "12", 2, -1, '2', SW_RESTORE, 0);
+    se_restored("restore_alone_max", "12", 1, -1, '2', SW_SHOWMAXIMIZED, 0);
+    se_restored("restore_open", "12b", 2, -1, '2', SW_RESTORE, 0);
+    se_restored("restore_open_max", "12b", 1, -1, '2', SW_SHOWMAXIMIZED, 0);
+    se_restored("restore_both", "12b", 2, SW_SHOWMINNOACTIVE, 'b', SW_RESTORE, 0);
+    se_restored("restore_hidden", "12b", 2, SW_HIDE, '2', SW_RESTORE, 0);
+    se_restored("restore_third", "12", 2, -1, '2', SW_RESTORE, 1);
+    /* 输入连着的线程请 */
+    se_joined("joined_place", '3', se_place_far, 0);
+    se_joined("joined_place_still", '3', se_place_far, SWP_NOACTIVATE);
+    se_joined("joined_show", '3', se_do, SW_SHOW);
+    se_joined("joined_min", '1', se_do, SW_MINIMIZE);
+    se_joined("joined_force_min", '1', se_do, SW_FORCEMINIMIZE);
+    /* 对面只取发来的 */
+    se_sent("sent_place", 0, 0, -1);
+    se_sent("sent_place_active", 0, 1, -1);
+    se_sent("sent_show", 1, 0, SW_SHOW);
+    se_sent("sent_show_active", 1, 1, SW_SHOW);
+    se_sent("deaf_front", 0, 0, -3);
+    se_sent("deaf_front_active", 0, 1, -3);
+    se_restored_active("restore_active", 0);
+    se_restored_active("restore_active_far", 1);
+    /* 落在哪一层 */
+    se_layer("132", "132", se_raise2);
+    se_layer("k12", "k12", se_raise2);
+    se_layer("1k2", "1k2", se_raise2);
+    se_layer("13b2", "13b2", se_raise2);
+    se_layer("b132", "b132", se_raise2);
+    se_layer("1kb2", "1kb2", se_raise2);
+    se_layer("1b2_hidden", "1b2", se_raise2_alone);
+    se_layer("new_13k", "13k", se_make2_shown);
+    se_layer("new_1k3", "1k3", se_make2_shown);
+    se_layer("new_k1", "k1", se_make2_shown);
+    se_layer("new_1kb", "1kb", se_make2_shown);
+    se_layer("new_b13", "b13", se_make2_shown);
+    /* 有要画的，次序动了没动 */
+    se_lifted("lift_top", '2', 1, 0);
+    se_lifted("lift_top_still", '2', 0, 0);
+    se_lifted("lift_active", '2', 1, 1);
+    se_lifted("lift_active_still", '2', 0, 1);
+    se_lifted("lift_front", '3', 0, 1);
+    se_lifted_next();
+    /* 只看几种 */
+    se_peeked("sent", QS_SENDMESSAGE, 0, 0);
+    se_peeked("posted", QS_POSTMESSAGE, 0, 0);
+    se_peeked("posted_none", QS_POSTMESSAGE, 0x7ff0, 0x7ff1);
+    se_peeked("paint", QS_PAINT, 0, 0);
+    se_peeked("paint_none", QS_PAINT, 0x7ff0, 0x7ff1);
+    se_peeked("all", 0, 0, 0);
+    se_peeked("all_none", 0, 0x7ff0, 0x7ff1);
+}
+
+static BOOL CALLBACK se_put_away(HWND w, LPARAM lp)
+{
+    (void)lp;
+    ShowWindow(w, SW_HIDE);
+    return TRUE;
+}
+
 static void probe_seams(void)
 {
+    /* 前面的题留在主线程上的窗口（w_focus.h 的两个）先藏起来：最小化以后轮到谁，看得见的都算（真 Windows 2025：主线程多一个看得见的，
+     * third_min 就轮到它），单问这一份和接在整卷后面问就不一样了 */
+    EnumThreadWindows(GetCurrentThreadId(), se_put_away, 0);
     se_register();
     /* 前台那条线程请：换前台 */
     se_front_asks("front_place", 0, 0, SE_ALL | SE_PAINT | SE_TOP, se_a_place, 0);
@@ -936,6 +1307,7 @@ static void probe_seams(void)
     /* 第三条线程的弹窗 */
     se_third_popup("popup_frame", se_popup_frame);
     se_third_popup("popup_size", se_popup_size);
+    probe_seams_next();
     se_embeds("aware");
     se_exit_while_far();
     UnregisterClassW(L"KeainieSeams", NULL);

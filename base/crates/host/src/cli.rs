@@ -4,7 +4,7 @@
 //! 可执行文件（src/main.rs）只占住低地址、打开 `libbase_host.dylib`、叫 [`keainie_base_main`]。底座的代码都在 dylib 里：
 //! 可执行文件里有占住前面 8 GB 的空段，Rosetta 不预先翻译它，里面的代码每走到一段新的都要现翻；dylib 是预先翻译的。
 
-use base_nt::start::{command_line, Start};
+use base_nt::start::{command_line, Start, Startup};
 
 /// 可执行文件叫的入口：照命令行跑。跑起程序以后不返回（程序结束时整个进程退出）；没能运行时说为什么，返回 126
 /// （和 shell 的习惯一样：找到了但不能执行），panic 时返回 101（和 Rust 程序 panic 的退出码一样，说明 panic 自己打过了）。
@@ -28,6 +28,7 @@ fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
             return Err("用法：keainie-base --child <ntdll.dll> <程序.exe>".into());
         };
         let (launch, fds) = crate::child::take_channel()?;
+        base_nt::tuning::PROCESS.start_as(launch.look);
         // 三个标准句柄是父进程给的号码，交过来了就照用（ADR 0211「后来」）
         let [input, output, error] = launch.standard.map(|handle| handle as i64);
         let start = Start {
@@ -38,6 +39,7 @@ fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
             input,
             output,
             error,
+            startup: &launch.startup,
         };
         base_nt::process::set_parent_id(launch.parent);
         let token = base_nt::token::Token::decode(&launch.token).ok_or("父进程交过来的令牌不对")?;
@@ -78,6 +80,7 @@ fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
         input: 0,
         output: 0,
         error: 0,
+        startup: &Startup::of_the_first(&image),
     };
     if in_ntdll {
         match crate::run::run_in_ntdll(ntdll.as_ref(), exe.as_ref(), start, Default::default())? {}

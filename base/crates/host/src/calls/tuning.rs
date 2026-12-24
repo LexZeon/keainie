@@ -287,6 +287,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 18 | 21 | 22 | 33 | 39 | 77 => PROCESS_SET_INFORMATION | PROCESS_SET_LIMITED_INFORMATION,
                 _ => PROCESS_SET_INFORMATION,
             };
+            // 结束了的进程还换得了类别、读回来是新的；别的答 C000010A（chromium/secname3.c 的 `over_set`）
+            if class == 18 {
+                use process::Process as _;
+                if let Some(ended) =
+                    process::which(&self.handles, a.handle(0), needs)?.filter(|p| p.exit_code().is_some())
+                {
+                    ended.keep_look(ended.look().with_class((number >> 8) as u8)?);
+                    return Ok(());
+                }
+            }
             process::check_is_this(&self.handles, a.handle(0), needs)?;
             let system = self.machine.affinity();
             match class {
@@ -342,6 +352,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 减灾（文档「SetProcessMitigationPolicy」）：记下、读得回来。底座里本来就没有要拦的东西的几项算数；别的说一声「没真拦」
     fn set_mitigation(&self, policy: u32, flags: u32) -> Result<(), Status> {
+        // 别的进程的改不了（MG/nt_other_set）
+        if super::abroad::is_for_another() {
+            return Err(Status::INVALID_PARAMETER);
+        }
         PROCESS.set_mitigation(policy, flags)?;
         // 6 是不许装老式输入法、AppInit_DLLs 这类外来的 dll（底座没有）；10 是不许从网络、低完整性的地方装 dll（底座没有这两样）
         if flags != 0 && !matches!(policy, 6 | 10) {
@@ -386,6 +400,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 30 | 31 | 34 | 36 => base_nt::process::PROCESS_QUERY_INFORMATION,
                 _ => base_nt::process::PROCESS_QUERY_INFORMATION | base_nt::process::PROCESS_QUERY_LIMITED_INFORMATION,
             };
+            // 临时提升：别的进程的、结束了的都答得出（chromium/secname3.c 的 `runs_all`、`ended_all`）
+            if class == 22 {
+                let off = self.process_facts(a.handle(0))?.look.no_boost;
+                return self.give(buffer, length, need_at, &info::Answer::bytes(&u32::from(off).to_le_bytes()));
+            }
             process::check_is_this(&self.handles, a.handle(0), needs)?;
             let long = |v: u32| v.to_le_bytes().to_vec();
             let words = |v: &[u64]| v.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
@@ -410,7 +429,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                         && (need_at == 0 || self.memory.write(need_at, &4u32.to_le_bytes()));
                     return if wrote { Ok(()) } else { Err(Status::ACCESS_VIOLATION) };
                 }
-                22 => long(PROCESS.no_boost().into()),
                 24 => long(self.session()),
                 // 盘符各会话分开、和别的进程一样没有调试器（`/luid_maps`、`/debug_flags`）
                 28 => long(1),
@@ -436,7 +454,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 52 => {
                     let [asked] = self.words::<1>(buffer, 8)?;
                     let policy = asked as u32;
-                    [long(policy), long(PROCESS.mitigation(policy)?)].concat()
+                    let answer = [long(policy), long(PROCESS.mitigation(policy)?)].concat();
+                    // 这一类不写实际多大（tools/nt-answers/firefox/mitig.c 的 MG/nt_see）
+                    return self.give(buffer, length, 0, &info::Answer::bytes(&answer));
                 }
                 77 => {
                     let [control, state] = PROCESS.throttle();
@@ -478,13 +498,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 映像的名字（27 是设备路径，43 是 Win32 的路径，文档「QueryFullProcessImageName」「GetProcessImageFileName」）、命令行（60）：
-    /// UNICODE_STRING 后面紧跟着字、以 0 结尾，最大长度比长度多 2；放不下答 C0000004、写要多大；先看句柄（`/image_name_bad_handle_short`）
+    /// UNICODE_STRING 后面紧跟着字、以 0 结尾，最大长度比长度多 2；放不下答 C0000004、写要多大；先看句柄（`/image_name_bad_handle_short`）。
+    ///
+    /// 映像的名字是启动时的，命令行是现读那个进程的 PEB，所以在跑的别的进程的交到那边去答（[`crate::calls::remote`]）。
+    /// 结束了的（chromium/secname3.c 的 `ended_all`、`killed_all`）：27 照样答得出，43 是 C0000001，60 是 C000010A
     fn query_process_text(&self, a: &Arguments) -> Result<(), Status> {
+        use process::Process as _;
         const COMMAND_LINE: u64 = 0x70;
-        info::check_process(&self.handles, a.handle(0))?;
+        let other = process::which(&self.handles, a.handle(0), info::QUERY_PROCESS)?;
+        let image = || match &other {
+            None => self.image_path(),
+            Some(other) => other.image().map(|image| image.encode_utf16().collect()).ok_or(Status::UNSUCCESSFUL),
+        };
         let text = match a.get(1) as u32 {
-            27 => device_path(&self.image_path()?),
-            43 => self.image_path()?,
+            27 => device_path(&image()?),
+            43 if other.as_ref().is_some_and(|other| other.exit_code().is_some()) => return Err(Status::UNSUCCESSFUL),
+            43 => image()?,
+            _ if other.is_some() => return Err(Status::NOT_IMPLEMENTED),
             _ => {
                 let parameters =
                     self.memory.read_i64(self.this_process().peb + 0x20).ok_or(Status::ACCESS_VIOLATION)? as u64;
@@ -596,16 +626,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 固件表（文档「GetSystemFirmwareTable」「EnumSystemFirmwareTables」，SYSTEM_FIRMWARE_TABLE_INFORMATION：谁的表、做什么、
     /// 哪一张、后面多长，再是内容）。只有 SMBIOS（'RSMB'，[`base_nt::smbios`]）一张；放不下 C0000023、写要多大（`/smbios_size`）；
-    /// 没有的提供者 C0000002、写 0（`/firmware_unknown`）
+    /// 没有的提供者 C0000002、写 0（`/firmware_unknown`）；长度和「表多长」那一格怎么算见 `tools/nt-answers/firmware.c`
     fn firmware(&self, a: &Arguments) -> Result<(), Status> {
         const HEAD: u64 = 16;
         const SMBIOS: u32 = u32::from_be_bytes(*b"RSMB");
         let (at, length, need_at) = (a.get(1), a.get(2) & 0xffff_ffff, a.get(3));
-        if length < HEAD {
-            return Err(Status::INFO_LENGTH_MISMATCH);
-        }
-        let [first, second] = self.words::<2>(at, HEAD)?;
-        let (provider, action, room) = (first as u32, (first >> 32) as u32, second >> 32);
         let need = |n: u32| {
             if need_at == 0 || self.memory.write(need_at, &n.to_le_bytes()) {
                 Ok(())
@@ -613,6 +638,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Err(Status::ACCESS_VIOLATION)
             }
         };
+        if length < HEAD {
+            need(HEAD as u32)?;
+            return Err(Status::INFO_LENGTH_MISMATCH);
+        }
+        // 程序在「表多长」那一格里填的是几都不算数，只看总长度
+        let [first, _] = self.words::<2>(at, HEAD)?;
+        let (provider, action) = (first as u32, (first >> 32) as u32);
         if provider != SMBIOS {
             need(0)?;
             // 别的几种（ACPI 的表、BIOS 的内存）真机上有，这里没有
@@ -624,21 +656,28 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             0 => vec![0; 4],
             1 => {
                 let topology = super::procinfo::mac_topology();
+                let (processor, mhz) = super::procinfo::processor();
                 base_nt::smbios::raw(&base_nt::smbios::Facts {
-                    processor: super::procinfo::sysctl_text(c"machdep.cpu.brand_string").unwrap_or_default(),
+                    processor,
+                    vendor: super::procinfo::vendor(),
+                    id: super::procinfo::processor_id(),
+                    mhz,
                     cores: topology.levels.iter().map(|l| l.cores).sum(),
                     threads: topology.processors(),
                     memory: self.machine.physical_pages * info::PAGE,
                 })
             }
-            _ => return Err(Status::INVALID_PARAMETER),
+            _ => {
+                need(length as u32)?;
+                return Err(Status::INVALID_PARAMETER_1);
+            }
         };
         let size = bytes.len() as u32;
         need(HEAD as u32 + size)?;
         if !self.memory.write(at + 12, &size.to_le_bytes()) {
             return Err(Status::ACCESS_VIOLATION);
         }
-        if room < u64::from(size) || length < HEAD + u64::from(size) {
+        if length < HEAD + u64::from(size) {
             return Err(Status::BUFFER_TOO_SMALL);
         }
         if self.memory.write(at + HEAD, &bytes) {
@@ -668,7 +707,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let text = match id {
             SYSTEM => Vec::new(),
             id if id == u64::from(process::this_id()) => device_path(&self.image_path()?),
-            _ => return Err(Status::INVALID_CID),
+            // 别的底座进程（chromium/secname3.c 的 s88）
+            id => {
+                let image = u32::try_from(id).ok().and_then(<H::Process as process::Process>::image_by_id);
+                device_path(&image.ok_or(Status::INVALID_CID)?.encode_utf16().collect::<Vec<u16>>())
+            }
         };
         let need = text.len() * 2 + 2;
         if a.get(3) != 0 && !self.memory.write(a.get(3), &(SIZE as u32).to_le_bytes()) {
@@ -695,9 +738,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (input, input_length) = (a.get(1), a.get(2) & 0xffff_ffff);
         let query = || {
             match class {
-                // 能跑哪几种处理器的程序（文档「IsWow64Process2」「GetProcessInformation」的 ProcessMachineTypeInfo），一种 4 个字节：
-                // 「IMAGE_FILE_MACHINE」的号，再是几位（真 Windows 的 `/machines`：内核、用户、本机的、这个进程的各一位，
-                // WoW64 里能跑的 0x10 加用户），最后一个全 0。没给进程就没有「这个进程的」（`/machines_no_process`）
+                // 能跑哪几种处理器的程序（文档「IsWow64Process2」「GetProcessInformation」的 ProcessMachineTypeInfo，
+                // [`topology::machines`]）。没给进程就没有「这个进程的」（`/machines_no_process`）
                 181 | 230 => {
                     if input == 0 || input_length != 8 {
                         return Err(Status::INVALID_PARAMETER);
@@ -706,10 +748,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     if process != 0 {
                         info::check_process(&self.handles, process as i64 as base_nt::handles::Handle)?;
                     }
-                    let own = if process == 0 { 7u32 } else { 0xf };
-                    let all = [0x8664 | own << 16, 0x014c | 0x12 << 16, 0];
-                    let bytes: Vec<u8> = all.iter().flat_map(|v| v.to_le_bytes()).collect();
-                    self.give_bytes(&rest, &bytes, true, Status::BUFFER_TOO_SMALL)
+                    self.give_bytes(&rest, &topology::machines(process != 0), true, Status::BUFFER_TOO_SMALL)
                 }
                 175 => {
                     let [process] = if input_length == 8 { self.words::<1>(input, 8)? } else { [0] };

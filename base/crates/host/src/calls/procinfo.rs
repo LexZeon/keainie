@@ -38,8 +38,6 @@ const THREAD_SET_LIMITED_INFORMATION: u32 = 0x400;
 /// 查系统信息 Ex 的第 107 类（文档「GetLogicalProcessorInformationEx」用它，编号参照 Wine 的
 /// SystemLogicalProcessorInformationEx）
 const SYSTEM_LOGICAL_PROCESSOR_AND_GROUP_INFORMATION: u32 = 107;
-/// NtQuerySystemInformationEx 的第 0xb5 类，编号参照 Wine 的 include/winternl.h（SystemSupportedProcessorArchitectures，只取接口）
-const SYSTEM_SUPPORTED_PROCESSOR_ARCHITECTURES: u32 = 0xb5;
 /// UNICODE_STRING 在 64 位里多大（长度、最大长度、4 字节空、指针）
 const UNICODE_STRING_SIZE: u64 = 16;
 /// 真 Windows 的类号到一百多为止；比这大的当真没有这一类答 C0000003（/unknown_class 问的 0x7777），
@@ -418,7 +416,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 文档没有 NtQuerySystemInformationEx 本身，6 个参数参照 Wine 的 ntdll：查什么、输入、输入多大、放在哪、多大、实际多大。
     /// 第 107 类的输入是关系（文档「LOGICAL_PROCESSOR_RELATIONSHIP」，4 字节，多给也行，/input_long；少给、不给 C000000D），
-    /// 第 0xb5 类是支持哪些处理器。不认的关系答 C0000001（/unknown_relationship）；放不下答 C0000004 并写要多大（/*_need、/group_short）；实际多大可以不要
+    /// 别的几类在 [`Calls::query_system_ex_more`]。不认的关系答 C0000001（/unknown_relationship）；放不下答 C0000004 并写要多大（/*_need、/group_short）；实际多大可以不要
     pub(super) fn query_system_ex(&self, a: &Arguments) -> Status {
         if let Some(status) = self.query_system_ex_more(a) {
             return status;
@@ -427,29 +425,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (input, input_length, buffer, length, need_at) =
             (a.get(1), a.get(2) & 0xffff_ffff, a.get(3), a.get(4) & 0xffff_ffff, a.get(5));
         let query = || {
-            // 支持哪些处理器（文档「IsWow64Process2」「GetMachineTypeAttributes」走它；tools/nt-answers/chromium/objtype.c 的
-            // OT/machines_*）。输入是进程句柄，0 是不说哪个进程；放不下答 C0000023、照样写要多大
-            if class == SYSTEM_SUPPORTED_PROCESSOR_ARCHITECTURES {
-                if input == 0 || input_length != 8 {
-                    return Err(Status::INVALID_PARAMETER);
-                }
-                let process = self.memory.read_i64(input).ok_or(Status::ACCESS_VIOLATION)?;
-                match process {
-                    0 | CURRENT_PROCESS => {}
-                    handle => match self.handles.get(handle)?.object {
-                        Object::Process(_) => {}
-                        _ => return Err(Status::OBJECT_TYPE_MISMATCH),
-                    },
-                }
-                let bytes = topology::machines(process != 0);
-                if need_at != 0 && !self.memory.write(need_at, &(bytes.len() as u32).to_le_bytes()) {
-                    return Err(Status::ACCESS_VIOLATION);
-                }
-                if length < bytes.len() as u64 {
-                    return Err(Status::BUFFER_TOO_SMALL);
-                }
-                return if self.memory.write(buffer, &bytes) { Ok(()) } else { Err(Status::ACCESS_VIOLATION) };
-            }
             if class != SYSTEM_LOGICAL_PROCESSOR_AND_GROUP_INFORMATION {
                 return Err(unknown_class(class));
             }
@@ -502,6 +477,49 @@ pub(super) fn sysctl_text(name: &std::ffi::CStr) -> Option<String> {
         unsafe { libc::sysctlbyname(name.as_ptr(), bytes.as_mut_ptr().cast(), &mut size, std::ptr::null_mut(), 0) };
     let text = std::ffi::CStr::from_bytes_until_nul(&bytes).ok()?;
     (ok == 0).then(|| text.to_string_lossy().into_owned())
+}
+
+/// 处理器多少 MHz：`hw.cpufrequency`（man sysctl，单位是赫兹）。Rosetta 里有，和 CPUID 说的是一回事；读不到的（arm 上）是 0
+pub(super) fn mhz() -> u32 {
+    let mut hertz = 0u64;
+    let mut size = size_of::<u64>();
+    // 安全：给的是自己栈上的 8 个字节
+    let ok = unsafe {
+        libc::sysctlbyname(c"hw.cpufrequency".as_ptr(), (&raw mut hertz).cast(), &mut size, std::ptr::null_mut(), 0)
+    };
+    if ok == 0 && size == size_of::<u64>() {
+        (hertz / 1_000_000) as u32
+    } else {
+        0
+    }
+}
+
+/// 处理器叫什么、多少 MHz：和 SMBIOS 表里写的是同一个名字
+pub(crate) fn processor() -> (String, u32) {
+    (sysctl_text(c"machdep.cpu.brand_string").unwrap_or_default(), mhz())
+}
+
+/// 处理器的厂商名：CPUID 第 0 叶，按 EBX、EDX、ECX 的次序（Intel 手册卷 2「CPUID」）
+pub(crate) fn vendor() -> String {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let leaf = std::arch::x86_64::__cpuid(0);
+        let bytes: Vec<u8> = [leaf.ebx, leaf.edx, leaf.ecx].iter().flat_map(|r| r.to_le_bytes()).collect();
+        String::from_utf8_lossy(&bytes).trim_end_matches('\0').to_string()
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    String::new()
+}
+
+/// SMBIOS 表里的处理器 ID（规格 7.5.3）：CPUID 第 1 叶的 EAX，高 4 字节是 EDX
+pub(super) fn processor_id() -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let leaf = std::arch::x86_64::__cpuid(1);
+        u64::from(leaf.edx) << 32 | u64::from(leaf.eax)
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    0
 }
 
 /// 这台 Mac 的处理器拓扑（man sysctl 的 hw.nperflevels、hw.perflevelN.*：perflevel0 是最快的那档）。

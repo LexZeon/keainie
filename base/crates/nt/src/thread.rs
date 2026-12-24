@@ -124,7 +124,36 @@ struct State {
     /// 线程数据块在哪
     teb: u64,
     /// 拥有的互斥体（拿到时记、放完时去掉），结束时一个个放弃（ADR 0216）
-    owned: Vec<std::sync::Weak<crate::Mutant>>,
+    owned: Vec<Owned>,
+}
+
+/// 线程拥有着的一个互斥体
+enum Owned {
+    /// 只在这个进程里的：句柄都关了就没人等得到它了，跟着没
+    Here(std::sync::Weak<crate::Mutant>),
+    /// 几个进程共用的：这边的句柄都关了，别的进程可能还在等，要拿着它到线程结束，才放弃得了（PL/mutex_named_other_process）
+    Shared(Arc<crate::Mutant>),
+}
+
+impl std::fmt::Debug for Owned {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Owned")
+    }
+}
+
+impl Owned {
+    fn get(&self) -> Option<Arc<crate::Mutant>> {
+        match self {
+            Owned::Here(mutant) => mutant.upgrade(),
+            Owned::Shared(mutant) => Some(Arc::clone(mutant)),
+        }
+    }
+    fn is(&self, mutant: &crate::Mutant) -> bool {
+        match self {
+            Owned::Here(here) => std::ptr::eq(here.as_ptr(), mutant),
+            Owned::Shared(shared) => std::ptr::eq(Arc::as_ptr(shared), mutant),
+        }
+    }
 }
 
 /// 以后线程号一批批地向 `more` 要：它答一批（[`IDS_AT_ONCE`] 个，隔 4）从哪开始。要在开头一条线程以前
@@ -448,7 +477,7 @@ impl Thread {
             }
             std::mem::take(&mut state.owned)
         };
-        for mutant in owned.iter().filter_map(std::sync::Weak::upgrade) {
+        for mutant in owned.iter().filter_map(Owned::get) {
             mutant.abandon(self.id);
         }
         crate::power::forget(self.id);
@@ -468,8 +497,16 @@ impl Thread {
         none_left
     }
     /// 拿到了一个互斥体（[`crate::Mutant`]）：记下来，结束时放弃它
-    pub(crate) fn owns(&self, mutant: std::sync::Weak<crate::Mutant>) {
-        self.state().owned.push(mutant);
+    pub(crate) fn owns(&self, mutant: &Arc<crate::Mutant>) {
+        let shared = mutant.link().is_some();
+        let owned = if shared { Owned::Shared(Arc::clone(mutant)) } else { Owned::Here(Arc::downgrade(mutant)) };
+        self.state().owned.push(owned);
+    }
+    /// 拥有着的 `mutant` 搬到几个进程共用的地方了，以后记 `there`。没记着它的答 false：这条线程正在结束，名单已经拿走了
+    pub(crate) fn moves(&self, mutant: &crate::Mutant, there: &Arc<crate::Mutant>) -> bool {
+        let mut state = self.state();
+        let found = state.owned.iter_mut().find(|owned| owned.is(mutant));
+        found.map(|owned| *owned = Owned::Shared(Arc::clone(there))).is_some()
     }
     /// 这条线程在键 `key` 上登记了监看（[`crate::registry::OpenKey::watch`] 的 `owner` 是它）：结束时还等着的要响
     /// （[`crate::registry::Key::abandoned`]）
@@ -482,7 +519,9 @@ impl Thread {
     }
     /// 放完了一个互斥体：不记了
     pub(crate) fn disowns(&self, mutant: &crate::Mutant) {
-        self.state().owned.retain(|owned| !std::ptr::eq(owned.as_ptr(), mutant));
+        // 拿出来的等放开了锁再丢：最后一个丢掉时要去改共用的表
+        let gone: Vec<Owned> = self.state().owned.extract_if(.., |owned| owned.is(mutant)).collect();
+        drop(gone);
     }
     /// 结束了没有，结束了的退出码
     pub fn exit_code(&self) -> Option<u32> {

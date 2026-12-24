@@ -1178,17 +1178,21 @@ pub fn spawn(process: &'static Process, init: u64, start: u64, new: crate::calls
             let _ = told.send(Ok(thread.teb() as u64));
             let _entered = new.object.enter();
             new.object.set_host(crate::times::this_mac_thread());
-            // 开跑以前就设过优先级，或者进程不是普通类别：叫 Mac 照着排；不用改的不多叫一次
-            let priority = new.object.tuning().priority(&base_nt::tuning::PROCESS);
-            if u64::try_from(priority) != Ok(base_nt::info::NORMAL_PRIORITY) {
-                crate::times::set_importance(new.object.host(), priority);
-            }
+            settle_priority(&new.object);
             crate::suspend::here(&new.object);
             new.object.wait_until_resumed();
             thread.run_until_exit(init, start, new.entry, new.argument);
         })
         .map_err(|_| Status::NO_MEMORY)?;
     teb.recv().unwrap_or(Err(Status::NO_MEMORY))
+}
+
+/// 线程刚在 Mac 上开起来：开跑以前就设过优先级，或者进程不是普通类别的，叫 Mac 照着排；不用改的不多叫一次
+pub(crate) fn settle_priority(thread: &base_nt::thread::Thread) {
+    let priority = thread.tuning().priority(&base_nt::tuning::PROCESS);
+    if u64::try_from(priority) != Ok(base_nt::info::NORMAL_PRIORITY) {
+        crate::times::set_importance(thread.host(), priority);
+    }
 }
 
 #[cfg(test)]

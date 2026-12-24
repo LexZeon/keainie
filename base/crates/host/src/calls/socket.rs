@@ -57,7 +57,7 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
         Ok(request)
     }
 
-    fn input(&self, (at, length): (u64, u32)) -> Result<Vec<u8>, Status> {
+    pub(super) fn input(&self, (at, length): (u64, u32)) -> Result<Vec<u8>, Status> {
         if length > MOST_INPUT {
             return Err(Status::INVALID_PARAMETER);
         }
@@ -186,6 +186,14 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
                 };
                 Ok(socket.receive(asked, buffers, u32::from_le_bytes(flags), request()?))
             }
+            socket::DIRECT_RECEIVE | socket::DIRECT_DATAGRAM => {
+                // 请求先做：答错误的，给的事件也已经设成没触发（Afd/udp_no_kind、udp_input_short）
+                let request = request()?;
+                let stream = socket.info()?.kind == socket::SOCK_STREAM;
+                let (asked, flags) = socket::Receive::direct(code, &input()?, stream)?;
+                let buffers = self.buffers(asked.buffers, asked.count, true)?;
+                Ok(socket.receive(asked, buffers, flags, request))
+            }
             socket::SEND => {
                 let asked = socket::Send::read(&input()?).ok_or(Status::INVALID_PARAMETER)?;
                 let to = match asked.address {
@@ -214,7 +222,7 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
                 if number(&input()?, 0)? == 0 && socket.carried().is_some_and(|c| c.nonblocking) {
                     return Err(status::WOULD_BLOCK);
                 }
-                Ok(socket.never(request()?))
+                socket.address_change(request()?)
             }
             socket::INTERFACES => {
                 socket.info()?;
@@ -380,7 +388,16 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.memory.can_write(iosb, 16) {
             return Status::ACCESS_VIOLATION;
         }
-        let mut count = file.storage().socket().map_or(0, |socket| socket.cancel(which, thread));
+        let mut count = match (file.storage().socket(), file.storage().pipe()) {
+            (Some(socket), _) => socket.cancel(which, thread),
+            (_, Some(end)) => end.cancel(which, thread),
+            _ => 0,
+        };
+        // 等着网卡、地址变的（Adapters/notify_cancel）
+        if let Some(changes) = file.storage().changes() {
+            count += changes
+                .cancel(|r| which.is_none_or(|at| r.iosb == at) && thread.is_none_or(|thread| r.thread == thread));
+        }
         // 盯着文件夹等变的（Window/watch_cancel）
         if let Some(watch) = file.storage().watching() {
             count += watch.cancel(|request| {

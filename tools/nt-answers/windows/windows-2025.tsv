@@ -3287,4 +3287,476 @@ NtGetWriteWatch/peek_pipe	ok=1 got=1800 all=1800 data=9,9
 NtGetWriteWatch/peek_pipe_pages	00000000 n=2 g=1000 pages= 8 9
 NtGetWriteWatch/recv_after_reset	got=1800 data=9,9
 NtGetWriteWatch/recv_after_reset_count	0
+NtQuerySecurityObject/named_event	C0000023 same_need=1 control=8004 owner=1 group=1 dacl=1 sacl=0 tight=1
+NtQuerySecurityObject/named_mutex	C0000023 same_need=1 control=8004 owner=1 group=1 dacl=1 sacl=0 tight=1
+NtQuerySecurityObject/named_section	C0000023 same_need=1 control=8004 owner=1 group=1 dacl=1 sacl=0 tight=1
+NtQuerySecurityObject/named_semaphore	C0000023 same_need=1 control=8004 owner=1 group=1 dacl=1 sacl=0 tight=1
+NtQuerySecurityObject/mutex	C0000023 same_need=1 control=8000 owner=0 group=0 dacl=0 sacl=0 tight=1
+NtQuerySecurityObject/semaphore	C0000023 same_need=1 control=8000 owner=0 group=0 dacl=0 sacl=0 tight=1
+NtQuerySecurityObject/timer	C0000023 same_need=1 control=8000 owner=0 group=0 dacl=0 sacl=0 tight=1
+NtQuerySecurityObject/completion	C0000023 same_need=1 control=8000 owner=0 group=0 dacl=0 sacl=0 tight=1
+NtQuerySecurityObject/nul	C0000023 same_need=1 control=8004 owner=1 group=1 dacl=1 sacl=0 tight=1
+NtQuerySecurityObject/machine_key	C0000023 same_need=1 control=9404 owner=1 group=1 dacl=1 sacl=0 tight=1
+NtQuerySecurityObject/event_all	C0000023 same_need=1 control=8000 owner=0 group=0 dacl=0 sacl=0 tight=1
+NtQuerySecurityObject/event_owner	C0000023 same_need=1 control=8000 owner=0 group=0 dacl=0 sacl=0 tight=1
+NtQuerySecurityObject/event_group	C0000023 same_need=1 control=8000 owner=0 group=0 dacl=0 sacl=0 tight=1
+NtQuerySecurityObject/event_dacl	C0000023 same_need=1 control=8000 owner=0 group=0 dacl=0 sacl=0 tight=1
+NtQuerySecurityObject/event_sacl	C0000022,a5 C0000022
+NtQuerySecurityObject/event_label	C0000023 same_need=1 control=8000 owner=0 group=0 dacl=0 sacl=0 tight=1
+NtQuerySecurityObject/event_none	C0000023 same_need=1 control=8000 owner=0 group=0 dacl=0 sacl=0 tight=1
+NtQuerySecurityObject/event_bad_bits	C0000023 same_need=1 control=8000 owner=0 group=0 dacl=0 sacl=0 tight=1
+NtQuerySecurityObject/process	C0000023 same_need=1 control=8004 owner=1 group=1 dacl=1 sacl=0 tight=1
+NtQuerySecurityObject/process_label	C0000023 same_need=1 control=8810 owner=0 group=0 dacl=0 sacl=1 tight=1
+NtQuerySecurityObject/thread	C0000023 same_need=1 control=8004 owner=1 group=1 dacl=1 sacl=0 tight=1
+NtQuerySecurityObject/token	C0000023 same_need=1 control=8004 owner=1 group=1 dacl=1 sacl=0 tight=1
+NtQuerySecurityObject/file	C0000023 same_need=1 control=8004 owner=1 group=1 dacl=1 sacl=0 tight=1
+NtQuerySecurityObject/file_label	C0000023 same_need=1 control=8800 owner=0 group=0 dacl=0 sacl=0 tight=1
+NtQuerySecurityObject/key	C0000023 same_need=1 control=9004 owner=1 group=1 dacl=1 sacl=0 tight=1
+NtQuerySecurityObject/section	C0000023 same_need=1 control=8000 owner=0 group=0 dacl=0 sacl=0 tight=1
+NtQuerySecurityObject/short	C0000023 more=1
+NtQuerySecurityObject/null_need	C0000005
+NtQuerySecurityObject/bad_handle	C0000008
+NtQuerySecurityObject/no_read_control	C0000022
+NtQuerySecurityObject/no_read_control_none	00000000
+NtSetSecurityObject/no_write_dac	C0000022
+NtSetSecurityObject/dacl	C00000D7
+NtQuerySecurityObject/event_after_dacl	C0000023 same_need=1 control=8000 owner=0 group=0 dacl=0 sacl=0 tight=1
+NtSetSecurityObject/read_back	
+NtSetSecurityObject/owner	C00000D7
+NtSetSecurityObject/group	C00000D7
+NtSetSecurityObject/null	C0000005
+NtSetSecurityObject/nothing	C00000D7
+NtSetSecurityObject/bad_handle	C0000008
+NtSetSecurityObject/absolute_without_dacl	C00000D7
+NtSetSecurityObject/read_back_no_dacl	control=8000 
+NtSetSecurityObject/null_dacl	C00000D7
+NtSetSecurityObject/read_back_null_dacl	control=8000 
+NtSetSecurityObject/bad_revision	C0000058
+NtSetSecurityObject/owner_missing	C0000079
+NtSetSecurityObject/process_dacl	00000000
+NtSetSecurityObject/file_dacl	00000000
+NtSetSecurityObject/file_read_back	D:(A;;0x1f0003;;;WD)(A;;CC;;;SY)
+NtQuerySecurityObject/given_at_create	00000000 D:(A;;CC;;;WD) access=1f0003
+NtQuerySecurityObject/file_given_at_create	00000000 D:P(A;;FA;;;WD)
+NtSetSecurityObject/file_reopened	00000000 00000000 D:P(A;;FA;;;WD)(A;;CC;;;SY)
+NtSetSecurityObject/other_handle	00000000 00000000 D:P(A;;0x1f0003;;;WD)(A;;CC;;;SY)
+NtSetSecurityObject/generic_event	GR=0,0,20001 GW=0,0,20002 GX=0,0,120000 GA=0,0,1f0003 0xffffff=0,0,1f0003
+NtSetSecurityObject/generic_semaphore	GR=0,0,20001 GW=0,0,20002 GX=0,0,120000 GA=0,0,1f0003 0xffffff=0,0,1f0003
+NtSetSecurityObject/generic_mutex	GR=0,0,20001 GW=0,0,20000 GX=0,0,120000 GA=0,0,1f0001 0xffffff=0,0,1f0001
+NtSetSecurityObject/generic_section	GR=0,0,20005 GW=0,0,20002 GX=0,0,20008 GA=0,0,f001f 0xffffff=0,0,f001f
+NtSetSecurityObject/generic_timer	GR=0,0,20001 GW=0,0,20002 GX=0,0,120000 GA=0,0,1f0003 0xffffff=0,0,1f0003
+NtSetSecurityObject/generic_thread	GR=0,0,20048 GW=0,0,20437 GX=0,0,121800 GA=0,0,1fffff 0xffffff=0,0,1fffff
+NtSetSecurityObject/generic_process	GR=0,0,20410 GW=0,0,20bea GX=0,0,121001 GA=0,0,1fffff 0xffffff=0,0,1fffff
+NtSetSecurityObject/generic_token	GR=0,0,2001a GW=0,0,201e0 GX=0,0,20005 GA=0,0,f01ff 0xffffff=0,0,f01ff
+NtSetSecurityObject/generic_file	GR=0,0,120089 GW=0,0,120116 GX=0,0,1200a0 GA=0,0,1f01ff 0xffffff=0,0,1f01ff
+NtSetSecurityObject/generic_key	GR=0,0,20019 GW=0,0,20006 GX=0,0,20039 GA=0,0,f003f 0xffffff=0,0,f003f
+NtQueryInformationToken/mine_1	00000000 need=2c short=C0000023,2c machine-user attr=0
+NtQueryInformationToken/mine_2	00000000 short=C0000023 same_need=1
+NtQueryInformationToken/mine_3	00000000 short=C0000023 same_need=1
+NtQueryInformationToken/mine_4	00000000 need=24 short=C0000023,24 machine-user at=8
+NtQueryInformationToken/mine_5	00000000 need=24 short=C0000023,24 machine-group513 at=8
+NtQueryInformationToken/mine_6	00000000 need=60 short=C0000023,60 at=8 rev=2 size=58 count=3 0:0:10000000:machine-user 0:0:10000000:S-1-5-32-544 0:0:10000000:S-1-5-18
+NtQueryInformationToken/mine_7	00000000 need=10 short=C0000023,10 User32  id=1
+NtQueryInformationToken/mine_8	00000000 need=4 short=C0000023,4 01000000
+NtQueryInformationToken/mine_9	C0000003 need=a5 short=C0000003,a5 
+NtQueryInformationToken/mine_10	00000000 short=C0000023 same_need=1
+NtQueryInformationToken/mine_11	00000000 need=8 short=C0000023,8 n=0
+NtQueryInformationToken/mine_12	00000000 need=4 short=C0000023,4 session=1
+NtQueryInformationToken/mine_13	00000000 short=C0000023 same_need=1
+NtQueryInformationToken/mine_14	C0000003 need=a5 short=C0000003,a5 
+NtQueryInformationToken/mine_15	00000000 need=4 short=C0000023,4 00000000
+NtQueryInformationToken/mine_16	C0000061 need=a5 short=C0000061,a5 
+NtQueryInformationToken/mine_17	00000000 need=8 short=C0000023,8 origin=3e7
+NtQueryInformationToken/mine_18	00000000 need=4 short=C0000023,4 01000000
+NtQueryInformationToken/mine_19	C0000004 need=8 short=C0000004,8 
+NtQueryInformationToken/mine_20	C0000004 short=C0000004 same_need=1
+NtQueryInformationToken/mine_21	00000000 need=1 short=C0000023,1 00
+NtQueryInformationToken/mine_23	00000000 need=4 short=C0000023,4 00000000
+NtQueryInformationToken/mine_24	00000000 need=4 short=C0000023,4 00000000
+NtQueryInformationToken/mine_25	00000000 short=C0000023 same_need=1
+NtQueryInformationToken/mine_26	00000000 need=4 short=C0000023,4 00000000
+NtQueryInformationToken/mine_27	00000000 need=4 short=C0000023,4 03000000
+NtQueryInformationToken/mine_28	00000000 need=2c short=C0000023,2c n=1 logon:c0000007 first_sid_at=18
+NtQueryInformationToken/mine_29	00000000 need=4 short=C0000023,4 00000000
+NtQueryInformationToken/mine_30	00000000 need=8 short=C0000023,8 n=0
+NtQueryInformationToken/mine_31	00000000 need=8 short=C0000023,8 null at=0
+NtQueryInformationToken/mine_32	00000000 need=4 short=C0000023,4 00000000
+NtQueryInformationToken/mine_33	00000000 need=10 short=C0000023,10 version=1 n=0
+NtQueryInformationToken/mine_34	00000000 need=10 short=C0000023,10 version=1 n=0
+NtQueryInformationToken/mine_35	C0000003 need=a5 short=C0000003,a5 
+NtQueryInformationToken/mine_36	C0000003 need=a5 short=C0000003,a5 
+NtQueryInformationToken/mine_37	00000000 need=18 short=C0000023,18 n=0
+NtQueryInformationToken/mine_38	C0000003 need=a5 short=C0000003,a5 
+NtQueryInformationToken/mine_40	00000000 need=4 short=C0000023,4 00000000
+NtQueryInformationToken/mine_41	00000000 need=8 short=C0000023,8 0000000000000000
+NtQueryInformationToken/mine_42	00000000 need=4 short=C0000023,4 00000000
+NtQueryInformationToken/mine_43	00000000 need=10 short=C0000023,10 01000000000000000000000000000000
+NtQueryInformationToken/mine_44	00000000 need=10 short=C0000023,10 000000000000000000a5a5a5a5a5a5a5
+NtQueryInformationToken/mine_45	C0000003 need=a5 short=C0000003,a5 
+NtQueryInformationToken/mine_46	C0000003 need=a5 short=C0000003,a5 
+NtQueryInformationToken/mine_47	00000000 need=4 short=C0000023,4 00000000
+NtQueryInformationToken/mine_48	00000000 need=4 short=C0000023,4 00000000
+NtQueryInformationToken/mine_49	C0000003 need=a5 short=C0000003,a5 
+NtQueryInformationToken/mine_50	C0000003 need=a5 short=C0000003,a5 
+NtQueryInformationToken/groups_shape	00000000 first=1 tight=1 world=7 label=60
+NtQueryInformationToken/privileges_shape	00000000 tight=1
+NtQueryInformationToken/both_shape	00000000 sids=1 privs=1 plen=1 rsids=0,0 tight=1 first_is_user=1
+NtQueryInformationToken/statistics_shape	00000000 ids=1,1,1 groups=1 privs=1 expire=7fffffffffffffff type=1 level=0 charged=1000
+NtQueryInformationToken/integrity_shape	00000000 need=1c at=10 attr=60 mandatory=1
+NtQueryInformationToken/linked_8	C000005F need=8 out=a5
+NtQueryInformationToken/elevation_4	00000000 need=4 zero_or_one=1
+NtQueryInformationToken/class_51	C0000003 need=a5
+NtQueryInformationToken/class_52	C0000003 need=a5
+NtQueryInformationToken/class_53	C0000003 need=a5
+NtQueryInformationToken/class_54	C0000003 need=a5
+NtQueryInformationToken/class_55	C0000003 need=a5
+NtQueryInformationToken/class_56	C0000003 need=a5
+NtQueryInformationToken/class_57	C0000003 need=a5
+NtQueryInformationToken/class_58	C0000003 need=a5
+NtQueryInformationToken/class_59	C0000003 need=a5
+NtQueryInformationToken/source_needs_right	C0000022
+NtQueryInformationToken/tu_1	00000000 need=2c short=C0000023,2c machine-user attr=0
+NtQueryInformationToken/tu_2	00000000 short=C0000023 same_need=1
+NtQueryInformationToken/tu_3	00000000 short=C0000023 same_need=1
+NtQueryInformationToken/tu_4	00000000 need=24 short=C0000023,24 machine-user at=8
+NtQueryInformationToken/tu_5	00000000 need=24 short=C0000023,24 machine-group513 at=8
+NtQueryInformationToken/tu_6	00000000 need=60 short=C0000023,60 at=8 rev=2 size=58 count=3 0:0:10000000:machine-user 0:0:10000000:S-1-5-32-544 0:0:10000000:S-1-5-18
+NtQueryInformationToken/tu_7	00000000 need=10 short=C0000023,10 User32  id=1
+NtQueryInformationToken/tu_8	00000000 need=4 short=C0000023,4 01000000
+NtQueryInformationToken/tu_9	C0000003 need=a5 short=C0000003,a5 
+NtQueryInformationToken/tu_10	00000000 short=C0000023 same_need=1
+NtQueryInformationToken/tu_11	00000000 need=8 short=C0000023,8 n=0
+NtQueryInformationToken/tu_12	00000000 need=4 short=C0000023,4 session=1
+NtQueryInformationToken/tu_13	00000000 short=C0000023 same_need=1
+NtQueryInformationToken/tu_14	C0000003 need=a5 short=C0000003,a5 
+NtQueryInformationToken/tu_15	00000000 need=4 short=C0000023,4 00000000
+NtQueryInformationToken/tu_16	C0000061 need=a5 short=C0000061,a5 
+NtQueryInformationToken/tu_17	00000000 need=8 short=C0000023,8 origin=3e7
+NtQueryInformationToken/tu_18	00000000 need=4 short=C0000023,4 01000000
+NtQueryInformationToken/tu_19	C0000004 need=8 short=C0000004,8 
+NtQueryInformationToken/tu_20	C0000004 short=C0000004 same_need=1
+NtQueryInformationToken/tu_21	00000000 need=1 short=C0000023,1 01
+NtQueryInformationToken/tu_23	00000000 need=4 short=C0000023,4 00000000
+NtQueryInformationToken/tu_24	00000000 need=4 short=C0000023,4 00000000
+NtQueryInformationToken/tu_25	00000000 short=C0000023 same_need=1
+NtQueryInformationToken/tu_26	00000000 need=4 short=C0000023,4 00000000
+NtQueryInformationToken/tu_27	00000000 need=4 short=C0000023,4 03000000
+NtQueryInformationToken/tu_28	00000000 need=2c short=C0000023,2c n=1 logon:c0000007 first_sid_at=18
+NtQueryInformationToken/tu_29	00000000 need=4 short=C0000023,4 00000000
+NtQueryInformationToken/tu_30	00000000 need=8 short=C0000023,8 n=0
+NtQueryInformationToken/tu_31	00000000 need=8 short=C0000023,8 null at=0
+NtQueryInformationToken/tu_32	00000000 need=4 short=C0000023,4 00000000
+NtQueryInformationToken/tu_33	00000000 need=10 short=C0000023,10 version=1 n=0
+NtQueryInformationToken/tu_34	00000000 need=10 short=C0000023,10 version=1 n=0
+NtQueryInformationToken/tu_35	C0000003 need=a5 short=C0000003,a5 
+NtQueryInformationToken/tu_36	C0000003 need=a5 short=C0000003,a5 
+NtQueryInformationToken/tu_37	00000000 need=18 short=C0000023,18 n=0
+NtQueryInformationToken/tu_38	C0000003 need=a5 short=C0000003,a5 
+NtQueryInformationToken/tu_40	00000000 need=4 short=C0000023,4 00000000
+NtQueryInformationToken/tu_41	00000000 need=8 short=C0000023,8 0000000000000000
+NtQueryInformationToken/tu_42	00000000 need=4 short=C0000023,4 00000000
+NtQueryInformationToken/tu_43	00000000 need=10 short=C0000023,10 01000000000000000000000000000000
+NtQueryInformationToken/tu_44	00000000 need=10 short=C0000023,10 000000000000000000a5a5a5a5a5a5a5
+NtQueryInformationToken/tu_45	C0000003 need=a5 short=C0000003,a5 
+NtQueryInformationToken/tu_46	C0000003 need=a5 short=C0000003,a5 
+NtQueryInformationToken/tu_47	00000000 need=4 short=C0000023,4 00000000
+NtQueryInformationToken/tu_48	00000000 need=4 short=C0000023,4 00000000
+NtQueryInformationToken/tu_49	C0000003 need=a5 short=C0000003,a5 
+NtQueryInformationToken/tu_50	C0000003 need=a5 short=C0000003,a5 
+NtDuplicateToken/primary_same_access	00000000 access=f01ff stat=00000000 type=1 level=0
+NtDuplicateToken/primary_max	00000000 access=f01ff stat=00000000 type=1 level=0
+NtDuplicateToken/primary_query	00000000 access=8 stat=00000000 type=1 level=0
+NtDuplicateToken/impersonation_no_qos	00000000 access=8 stat=00000000 type=2 level=0
+NtDuplicateToken/impersonation_0	00000000 access=f01ff stat=00000000 type=2 level=0
+NtDuplicateToken/impersonation_1	00000000 access=f01ff stat=00000000 type=2 level=1
+NtDuplicateToken/impersonation_2	00000000 access=f01ff stat=00000000 type=2 level=2
+NtDuplicateToken/impersonation_3	00000000 access=f01ff stat=00000000 type=2 level=3
+NtDuplicateToken/impersonation_4	C00000A5
+NtDuplicateToken/type_0	C000000D
+NtDuplicateToken/type_3	C000000D
+NtDuplicateToken/effective_only	00000000 access=8 stat=00000000 type=2 level=2
+NtDuplicateToken/bad_handle	C0000008
+NtDuplicateToken/process	C0000024
+NtDuplicateToken/pseudo	C0000008
+NtDuplicateToken/qos_short	C000000D
+NtDuplicateToken/null_out	C0000005
+NtDuplicateToken/raise_0_to_0	00000000 access=f01ff stat=00000000 type=2 level=0
+NtDuplicateToken/raise_0_to_1	C00000A5
+NtDuplicateToken/raise_0_to_2	C00000A5
+NtDuplicateToken/raise_0_to_3	C00000A5
+NtDuplicateToken/raise_1_to_0	00000000 access=f01ff stat=00000000 type=2 level=0
+NtDuplicateToken/raise_1_to_1	00000000 access=f01ff stat=00000000 type=2 level=1
+NtDuplicateToken/raise_1_to_2	C00000A5
+NtDuplicateToken/raise_1_to_3	C00000A5
+NtDuplicateToken/raise_2_to_0	00000000 access=f01ff stat=00000000 type=2 level=0
+NtDuplicateToken/raise_2_to_1	00000000 access=f01ff stat=00000000 type=2 level=1
+NtDuplicateToken/raise_2_to_2	00000000 access=f01ff stat=00000000 type=2 level=2
+NtDuplicateToken/raise_2_to_3	C00000A5
+NtDuplicateToken/raise_3_to_0	00000000 access=f01ff stat=00000000 type=2 level=0
+NtDuplicateToken/raise_3_to_1	00000000 access=f01ff stat=00000000 type=2 level=1
+NtDuplicateToken/raise_3_to_2	00000000 access=f01ff stat=00000000 type=2 level=2
+NtDuplicateToken/raise_3_to_3	00000000 access=f01ff stat=00000000 type=2 level=3
+NtDuplicateToken/impersonation_to_primary	00000000 access=f01ff stat=00000000 type=1 level=2
+NtDuplicateToken/identify_to_primary	C00000A5
+NtDuplicateToken/needs_duplicate	C0000022
+NtOpenThreadToken/none	C000007C
+NtOpenThreadToken/process_handle	C0000024
+NtOpenThreadToken/bad_handle	C0000008
+NtOpenThreadToken/none_no_access	C000007C
+NtOpenThreadToken/null_out	C0000005
+NtOpenThreadToken/none_out	C000007C out=a5
+NtSetInformationThread/impersonate_0	00000000 open=C00000A6 as_self_0=C00000A6 type=0 level=0
+NtSetInformationThread/impersonate_1	00000000 open=00000000 as_self_0=C00000A5 type=2 level=1
+NtSetInformationThread/impersonate_2	00000000 open=00000000 as_self_0=00000000 type=2 level=2
+NtSetInformationThread/impersonate_3	00000000 open=00000000 as_self_0=00000000 type=2 level=3
+NtOpenThreadToken/max	00000000 access=f01ff stat=00000000 type=2 level=2
+NtOpenThreadToken/zero_access	C0000022
+NtOpenThreadToken/ex_inherit	00000000 flags=1
+NtQueryInformationToken/thread_pseudo	00000000 level=2
+NtQueryInformationToken/effective_pseudo	00000000 type=2
+NtQueryInformationToken/process_pseudo	00000000 type=1
+NtSetInformationThread/impersonate_none	00000000
+NtOpenThreadToken/after_revert	C000007C
+NtSetInformationThread/impersonate_primary	C00000A8
+NtSetInformationThread/impersonate_bad	C0000008
+NtSetInformationThread/impersonate_process	C0000024
+NtSetInformationThread/impersonate_event	C0000024
+NtSetInformationThread/impersonate_short	C0000004
+NtSetInformationThread/impersonate_needs_right	C0000022
+NtOpenThreadToken/other_thread	00000000 access=8 stat=00000000 type=2 level=2
+NtSetInformationThread/impersonate_other	00000000
+NtOpenThreadToken/this_thread_not	C000007C
+NtSetInformationThread/impersonate_thread_right	C0000022
+NtSetInformationThread/impersonate_exited	00000000
+NtOpenThreadToken/impersonate_self	ok=1 open=1
+NtOpenThreadToken/revert_error	open=0 error=1008
+NtImpersonateAnonymousToken/this	00000000 open=00000000 who=S-1-5-7 type=2 level=2
+NtImpersonateAnonymousToken/bad	C0000008
+NtCompareTokens/self	00000000 1
+NtCompareTokens/duplicate	00000000 1
+NtCompareTokens/bad_first	C0000008 0
+NtCompareTokens/bad_second	C0000008 0
+NtCompareTokens/not_token	C0000024 0
+NtCompareTokens/null_out	C0000005
+NtCompareTokens/filtered	00000000 0
+NtPrivilegeCheck/enabled	00000000 ok=1 attr=80000000,0
+NtPrivilegeCheck/disabled	00000000 ok=0 attr=0,0
+NtPrivilegeCheck/not_held	00000000 ok=0 attr=0,0
+NtPrivilegeCheck/any_of_two	00000000 ok=1 attr=0,80000000
+NtPrivilegeCheck/all_of_two	00000000 ok=0 attr=0,80000000
+NtPrivilegeCheck/all_one	00000000 ok=1 attr=80000000,0
+NtPrivilegeCheck/none	00000000 ok=0 attr=0,0
+NtPrivilegeCheck/none_all	00000000 ok=1 attr=0,0
+NtPrivilegeCheck/identify	00000000 ok=1 attr=80000000,0
+NtPrivilegeCheck/anonymous	C00000A5 ok=a5 attr=0,0
+NtPrivilegeCheck/impersonate	00000000 ok=1 attr=80000000,0
+NtPrivilegeCheck/bad_handle	C0000008 ok=a5 attr=0,0
+NtPrivilegeCheck/null_set	C0000005
+NtPrivilegeCheck/null_out	C0000005
+NtAccessCheck/everyone_all	00000000 status=00000000 granted=1 used=100 privs=0
+NtAccessCheck/everyone_read_want_write	00000000 status=C0000022 granted=0 used=100 privs=0
+NtAccessCheck/everyone_read_max	00000000 status=00000000 granted=120089 used=100 privs=0
+NtAccessCheck/everyone_read_max_and_write	00000000 status=C0000022 granted=0 used=100 privs=0
+NtAccessCheck/deny_first	00000000 status=C0000022 granted=0 used=100 privs=0
+NtAccessCheck/deny_first_max	00000000 status=00000000 granted=1f01fd used=100 privs=0
+NtAccessCheck/allow_first	00000000 status=00000000 granted=3 used=100 privs=0
+NtAccessCheck/empty_dacl	00000000 status=C0000022 granted=0 used=100 privs=0
+NtAccessCheck/null_dacl	00000000 status=00000000 granted=1 used=100 privs=0
+NtAccessCheck/null_dacl_max	00000000 status=00000000 granted=1f01ff used=100 privs=0
+NtAccessCheck/want_none	00000000 status=C0000022 granted=0 used=100 privs=0
+NtAccessCheck/generic_wanted	C00000E6 status=A5A5A5A5 granted=a5a5a5a5 used=100 privs=0
+NtAccessCheck/inherit_only	00000000 status=C0000022 granted=0 used=100 privs=0
+NtAccessCheck/system_only	00000000 status=C0000022 granted=0 used=100 privs=0
+NtAccessCheck/two_halves	00000000 status=00000000 granted=3 used=100 privs=0
+NtAccessCheck/no_owner	C0000079 status=A5A5A5A5 granted=a5a5a5a5 used=100 privs=0
+NtAccessCheck/no_group	C0000079 status=A5A5A5A5 granted=a5a5a5a5 used=100 privs=0
+NtAccessCheck/primary	C000005C status=A5A5A5A5 granted=a5a5a5a5 used=100 privs=0
+NtAccessCheck/identify	00000000 status=00000000 granted=1 used=100 privs=0
+NtAccessCheck/anonymous	C00000A5 status=A5A5A5A5 granted=a5a5a5a5 used=100 privs=0
+NtAccessCheck/bad_token	C0000008 status=A5A5A5A5 granted=a5a5a5a5 used=100 privs=0
+NtAccessCheck/security_access	00000000 status=C0000061 granted=0 used=100 privs=0
+NtAccessCheck/take_owner	00000000 status=C0000022 granted=0 used=100 privs=0
+NtAccessCheck/owner_read_control	00000000 status=00000000 granted=20000 used=100 privs=0
+NtAccessCheck/owner_write_dac	00000000 status=00000000 granted=40000 used=100 privs=0
+NtAccessCheck/owner_max	00000000 status=00000000 granted=60000 used=100 privs=0
+NtAccessCheck/owner_delete	00000000 status=C0000022 granted=0 used=100 privs=0
+NtAccessCheck/by_user	00000000 status=00000000 granted=4 used=100 privs=0
+NtAccessCheck/privs_short	C0000023 used=14
+NtAccessCheck/privs_null	C0000023 used=14
+NtAccessCheck/null_sd	C0000079
+NtAccessCheck/null_mapping	C0000005
+NtAccessCheck/null_granted	C0000005
+NtAccessCheck/needs_query	C0000022
+NtFilterToken/nothing	00000000 restricted=0 only_23=0 no_23=0 world=7 rsids=0
+NtFilterToken/max_privilege	00000000 restricted=1 only_23=1 no_23=0 world=7 rsids=0
+NtFilterToken/delete_23	00000000 restricted=1 only_23=0 no_23=1 world=7 rsids=0
+NtFilterToken/world_deny_only	00000000 restricted=1 only_23=0 no_23=0 world=10 rsids=0
+NtFilterToken/restrict_world	00000000 restricted=1 only_23=0 no_23=0 world=7 rsids=1
+NtFilterToken/write_restricted	00000000 restricted=1 only_23=0 no_23=0 world=7 rsids=1
+NtFilterToken/bad_flags	00000000 restricted=0 only_23=0 no_23=0 world=7 rsids=0
+NtFilterToken/restrict_with_attributes	C000000D
+NtFilterToken/bad_handle	C0000008
+NtFilterToken/needs_duplicate	C0000022
+NtFilterToken/null_out	C0000005
+NtAccessCheck/restricted_not_named	00000000 status=C0000022 granted=0 used=100 privs=0
+NtAccessCheck/restricted_named	00000000 status=00000000 granted=1 used=100 privs=0
+NtAccessCheck/restricted_max	00000000 status=00000000 granted=1 used=100 privs=0
+NtAccessCheck/deny_only_allow	00000000 status=C0000022 granted=0 used=100 privs=0
+NtAccessCheck/deny_only_deny	00000000 status=C0000022 granted=0 used=100 privs=0
+NtAccessCheck/low_read	00000000 status=00000000 granted=1 used=100 privs=0
+NtAccessCheck/low_write	00000000 status=C0000022 granted=0 used=100 privs=0
+NtAccessCheck/low_max	00000000 status=00000000 granted=1200a9 used=100 privs=0
+NtAccessCheck/low_delete	00000000 status=C0000022 granted=0 used=100 privs=0
+NtAccessCheck/low_write_dac	00000000 status=C0000022 granted=0 used=100 privs=0
+NtAccessCheck/low_labelled_low	00000000 status=00000000 granted=1f01ff used=100 privs=0
+NtAccessCheck/low_no_read_up	00000000 status=00000000 granted=100020 used=100 privs=0
+NtAccessCheck/low_no_execute_up	00000000 status=00000000 granted=120089 used=100 privs=0
+NtAccessCheck/low_null_dacl	00000000 status=C0000022 granted=0 used=100 privs=0
+NtAdjustGroupsToken/mandatory_off	C000005D ret=0 n=99
+NtAdjustGroupsToken/keep_on	00000000 ret=8 n=0
+NtAdjustGroupsToken/not_held	00000106 ret=8
+NtAdjustGroupsToken/reset	00000000 ret=a5
+NtAdjustGroupsToken/null_new	C000000D
+NtAdjustGroupsToken/bad_handle	C0000008
+NtSetInformationToken/integrity_low	00000000
+NtQueryInformationToken/integrity_now	S-1-16-4096 attr=60
+NtSetInformationToken/integrity_back_up	C0000061
+NtSetInformationToken/integrity_system	C0000061
+NtSetInformationToken/integrity_short	C0000004
+NtSetInformationToken/owner_me	00000000
+NtSetInformationToken/owner_world	C000005A
+NtSetInformationToken/group_world	00000000
+NtSetInformationToken/group_not_held	C000005B
+NtSetInformationToken/dacl	00000000
+NtQueryInformationToken/dacl_now	count=1 size=100 ret=108
+NtSetInformationToken/dacl_null	00000000
+NtQueryInformationToken/dacl_null_now	00000000 null=1 ret=8
+NtSetInformationToken/session	C0000061
+NtSetInformationToken/user	C0000003
+NtSetInformationToken/groups	C0000003
+NtSetInformationToken/type	C0000003
+NtSetInformationToken/virtualization_allowed	C0000061
+NtSetInformationToken/virtualization_enabled	00000000
+NtSetInformationToken/ui_access	00000000
+NtSetInformationToken/mandatory_policy	C0000061
+NtSetInformationToken/origin	C0000061
+NtSetInformationToken/linked	C0000061
+NtSetInformationToken/class_0	C0000003
+NtSetInformationToken/class_60	C0000003
+NtSetInformationToken/bad_handle	C0000008
+NtSetInformationToken/needs_adjust_default	C0000022
+CreateProcess/as_user_copy	1 error=0
+CreateProcess/as_user_no_assign	0 error=5
+CreateProcess/as_user_no_duplicate	1 error=0
+CreateProcess/as_user_no_query	0 error=5
+CreateProcess/as_user_just_enough	1 error=0
+CreateProcess/as_user_impersonation	1 error=0
+CreateProcess/as_user_bad	0 error=6
+CreateProcess/as_user_narrowed	1 error=0
+NtFlushKey/key	00000000
+NtFlushKey/read_only	00000000
+NtFlushKey/zero	C0000008
+NtFlushKey/bad	C0000008
+NtFlushKey/event	C0000024
+NtFlushKey/no_access	00000000
+NtQueryMultipleValueKey/all	00000000 length=14 need=14 5,0,3 4,8,4 8,c,1 78797a7735000000443322116100620063000000a5a5a5a5
+NtQueryMultipleValueKey/short	80000005 length=5 need=14 5,0,3 0,0,0 0,0,0 78797a7735a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
+NtQueryMultipleValueKey/none	00000000 length=100 need=0 a5,a5,a5 a5,a5,a5 a5,a5,a5 a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
+NtQueryMultipleValueKey/exact	00000000 length=14 need=14 5,0,3 4,8,4 8,c,1 78797a7735000000443322116100620063000000a5a5a5a5
+NtQueryMultipleValueKey/no_need	00000000 length=14 need=a5 5,0,3 4,8,4 8,c,1 78797a7735000000443322116100620063000000a5a5a5a5
+NtQueryMultipleValueKey/short_no_need	80000005 length=5 need=a5 5,0,3 0,0,0 0,0,0 78797a7735a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
+NtQueryMultipleValueKey/zero_room	80000005 length=0 need=14 0,0,0 0,0,0 0,0,0 a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
+NtQueryMultipleValueKey/missing	C0000034 length=100 need=0
+NtQueryMultipleValueKey/bad	C0000008
+NtQueryMultipleValueKey/null_entries	C0000005
+NtQueryMultipleValueKey/null_length	C0000005
+NtQueryMultipleValueKey/no_access	C0000022
+NtSetInformationKey/class_0	00000000 short=C0000004 long=C0000004 read_only=C0000022
+NtSetInformationKey/class_1	00000000 short=C0000004 long=C0000004 read_only=C0000022
+NtSetInformationKey/class_2	00000000 short=C0000004 long=C0000004 read_only=C0000022
+NtSetInformationKey/class_3	00000000 short=C0000004 long=C0000004 read_only=C0000022
+NtSetInformationKey/class_4	00000000 short=C0000004 long=C0000004 read_only=C0000022
+NtSetInformationKey/class_5	00000000 short=C0000004 long=C0000004 read_only=00000000
+NtSetInformationKey/class_6	C0000003 short=C0000003 long=C0000003 read_only=C0000003
+NtSetInformationKey/class_7	C0000003 short=C0000003 long=C0000003 read_only=C0000003
+NtSetInformationKey/bad	C0000008
+NtSetInformationKey/null	C0000005
+NtSetInformationKey/time_now	00000000 1
+NtQueryDefaultUILanguage/query	00000000 same=1
+NtQueryDefaultUILanguage/null	C0000005
+NtSetDefaultUILanguage/bad	00000000
+NtGetTickCount/near	1
+NtQueryLicenseValue/missing	C0000034 type=a5 need=a5
+NtQueryLicenseValue/null_name	C000000D
+NtQueryLicenseValue/empty	C000000D
+NtQueryLicenseValue/null_need	C000000D
+NtPowerInformation/policy_ac	zero=C000000D small=C0000023 exact=00000000 large=00000000 in=C0000061 in_range=1
+NtPowerInformation/policy_dc	zero=C000000D small=C0000023 exact=00000000 large=00000000 in=C0000061 in_range=1
+NtPowerInformation/capabilities	zero=C000000D small=C0000023 exact=00000000 large=00000000 in=C0000061 in_range=1
+NtPowerInformation/battery	zero=C000000D small=C0000023 exact=00000000 large=00000000 in=C0000061 in_range=1
+NtPowerInformation/policy_now	zero=C000000D small=C0000023 exact=00000000 large=00000000 in=C0000061 in_range=1
+NtPowerInformation/administrator	zero=C000000D small=C0000023 exact=00000000 large=00000000 in=C0000061 in_range=1
+NtPowerInformation/information	zero=C000000D small=C0000023 exact=00000000 large=00000000 in=C0000061 in_range=1
+NtPowerInformation/last_wake	zero=C000000D small=C0000023 exact=00000000 large=00000000 in=C0000061 in_range=1
+NtPowerInformation/last_sleep	zero=C000000D small=C0000023 exact=00000000 large=00000000 in=C0000061 in_range=1
+NtPowerInformation/execution	zero=C000000D small=C0000023 exact=00000000 large=00000000 in=C0000061 in_range=1
+NtPowerInformation/processor_ac	zero=C0000002 small=C0000002 exact=C0000002 large=C0000002 in=C0000061 in_range=1
+NtPowerInformation/processor_dc	zero=C0000002 small=C0000002 exact=C0000002 large=C0000002 in=C0000061 in_range=1
+NtPowerInformation/processor_now	zero=C0000002 small=C0000002 exact=C0000002 large=C0000002 in=C0000061 in_range=1
+NtPowerInformation/processors	zero=C000000D small=C0000023 exact=00000000 large=00000000 in=C000000D in_range=1
+NtPowerInformation/execution_asked	1
+NtPowerInformation/level_far	C000000D
+NtPowerInformation/level_minus	C000000D
+NtPowerInformation/null_out	C000000D
+NtPowerInformation/bad_out	C0000005
+NtPowerInformation/null_in	00000000
+NtLoadKey/no_privilege	C0000061
+NtLoadKey/null	C0000061
+NtUnloadKey/no_privilege	C0000061
+NtUnloadKey/null	C0000061
+NtSaveKey/no_privilege	C0000061
+NtSaveKey/bad	C0000061
+NtRestoreKey/no_privilege	C0000061
+NtRestoreKey/bad	C0000061
+NtReplaceKey/no_privilege	C0000061
+NtReplaceKey/null	C0000061
+NtShutdownSystem/no_privilege	C0000061
+NtShutdownSystem/bad	C000000D
+NtInitiatePowerAction/no_privilege	C0000061
+NtInitiatePowerAction/bad	C0000061
+NtInitiatePowerAction/none	C0000061
+NtSetSystemTime/no_privilege	C0000061 old=0
+NtSetSystemTime/null_both	00000000
+NtSetSystemTime/bad_new	C0000061
+NtSetDebugFilterState/no_privilege	C0000022
+NtSetDebugFilterState/far	C0000022
+NtSetIntervalProfile/no_privilege	C0000061
+NtSetIntervalProfile/zero	C0000061
+NtSetIntervalProfile/source_far	C0000061
+NtSystemDebugControl/command_0	C0000354
+NtSystemDebugControl/command_1	C0000354
+NtSystemDebugControl/command_2	C0000354
+NtSystemDebugControl/command_7	C0000354
+NtSystemDebugControl/command_12	C0000354
+NtSystemDebugControl/command_17	C0000354
+NtSystemDebugControl/command_22	C0000354
+NtSystemDebugControl/command_27	C0000354
+NtSystemDebugControl/command_32	C0000354
+NtSystemDebugControl/command_37	C0000022
+NtLoadDriver/no_privilege	C0000061
+NtLoadDriver/null	C000000D
+NtUnloadDriver/no_privilege	C0000061
+NtUnloadDriver/null	C0000061
+NtCreatePagingFile/no_privilege	C0000061
+NtCreatePagingFile/null	C0000061
+NtDisplayString/no_privilege	C0000061
+NtDisplayString/null	C000000D
+NtQuerySystemEnvironmentValue/no_privilege	C0000061
+NtQuerySystemEnvironmentValueEx/no_privilege	C0000061 len=4
+NtQuerySystemEnvironmentValueEx/null	C0000061
+NtSetEventBoostPriority/event	00000000 set=0
+NtSetEventBoostPriority/bad	C0000008
+NtSetEventBoostPriority/no_access	C0000022 set=258
+NtSetEventBoostPriority/manual	C0000024 set=258
+NtRegisterThreadTerminatePort/bad	C0000008
 END	ok

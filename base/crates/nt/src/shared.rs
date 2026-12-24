@@ -78,15 +78,22 @@ pub trait Shelf: Send + Sync {
         let _ = (index, serial);
         None
     }
+    /// 第 `index` 项（拿着它的「在用」）上的安全描述符，挨着放的样子，没有是空的。写到一半的进程没了、读不出来的答 None：
+    /// 叫的人不能当没有。叫的人锁着这一项的门（[`Record::gate`]）
+    fn security(&self, index: u32) -> Option<Vec<u8>>;
+    /// 换掉它，也锁着门。放不下的答 false，原来的不变
+    fn set_security(&self, index: u32, bytes: &[u8]) -> bool;
 }
 
 /// 新建的一项一开始的样子
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fresh {
     pub kind: SharedKind,
     pub state: u64,
     /// 信号量的上限
     pub extra: u64,
+    /// 安全描述符（[`Shelf::security`]）：和这一项一起放好，别的进程找得到这一项时就已经有了
+    pub security: Vec<u8>,
 }
 
 /// 表里的一项。宿主保证：这个进程还拿着它的 `user` 时，这一项不会给别的对象用；拿着 `holder` 时，名字还找得到。
@@ -243,19 +250,21 @@ impl Gate {
     }
 }
 
-/// 互斥体的状态（[`crate::mutant`]）塞进一个字：低 40 位是拥有者（[`owner_id`]，0 是没人），第 40 位「被放弃了」，往上 23 位拿了几次
+/// 互斥体的状态（[`crate::mutant`]）塞进一个字：低 42 位是拥有者（[`owner_id`]，0 是没人），第 42 位「被放弃了」，往上 21 位拿了几次
 pub fn pack(owner: Option<u64>, depth: u32, abandoned: bool) -> u64 {
-    owner.unwrap_or(0) & OWNER_MASK | u64::from(abandoned) << 40 | u64::from(depth.min(MOST_SHARED)) << 41
+    owner.unwrap_or(0) & OWNER_MASK | u64::from(abandoned) << 42 | u64::from(depth.min(MOST_SHARED)) << 43
 }
 pub fn unpack(word: u64) -> (Option<u64>, u32, bool) {
     let owner = word & OWNER_MASK;
-    ((owner >> 32 != 0).then_some(owner), (word >> 41) as u32, word >> 40 & 1 != 0)
+    ((owner >> 32 != 0).then_some(owner), (word >> 43) as u32, word >> 42 & 1 != 0)
 }
-const OWNER_MASK: u64 = (1 << 40) - 1;
-/// 共用的互斥体最多拿这么多次（23 位）
-pub(crate) const MOST_SHARED: u32 = (1 << 23) - 1;
+const OWNER_MASK: u64 = (1 << 42) - 1;
+/// 共用的互斥体最多拿这么多次（21 位）
+pub(crate) const MOST_SHARED: u32 = (1 << 21) - 1;
+/// 宿主的表最多几个进程槽：加 1 以后要放得进 10 位（[`owner_id`]）
+pub const MOST_SLOTS: usize = (1 << 10) - 1;
 
-/// 共用的互斥体的拥有者：进程槽加 1 放在 32 到 40 位，线程号放在低 32 位（几个进程的线程号会重，加上槽就不重了）
+/// 共用的互斥体的拥有者：进程槽加 1 放在 32 到 41 位，线程号放在低 32 位（几个进程的线程号会重，加上槽就不重了）
 pub fn owner_id(slot: u32, thread: u64) -> u64 {
     (u64::from(slot) + 1) << 32 | (thread & 0xffff_ffff)
 }
@@ -283,6 +292,7 @@ pub(crate) mod tests {
         extra: u64,
         state: &'static AtomicU64,
         gate: &'static AtomicU64,
+        security: Mutex<Vec<u8>>,
         /// 哪几个槽有句柄、在用
         holders: Arc<Mutex<Vec<u32>>>,
         users: Arc<Mutex<Vec<u32>>>,
@@ -291,6 +301,13 @@ pub(crate) mod tests {
     pub(crate) struct FakeShelf {
         pub(crate) slot: u32,
         pub(crate) store: &'static Store,
+    }
+
+    impl Store {
+        /// 第 `index` 项的描述符换成 `bytes`，像写到一半的进程没了
+        pub(crate) fn break_security(&self, index: usize, bytes: Vec<u8>) {
+            *self.records.lock().unwrap()[index].security.lock().unwrap() = bytes;
+        }
     }
 
     /// 丢掉时把槽从名单上去掉
@@ -364,6 +381,7 @@ pub(crate) mod tests {
                 extra: fresh.extra,
                 state: Box::leak(Box::new(AtomicU64::new(fresh.state))),
                 gate: Box::leak(Box::new(AtomicU64::new(0))),
+                security: Mutex::new(fresh.security),
                 holders: Arc::default(),
                 users: Arc::default(),
             };
@@ -389,6 +407,18 @@ pub(crate) mod tests {
             let record = self.record(index as usize, records.get(index as usize)?);
             (record.serial == serial).then_some(record)
         }
+        fn security(&self, index: u32) -> Option<Vec<u8>> {
+            let records = self.store.records.lock().unwrap();
+            assert_ne!(records[index as usize].gate.load(Ordering::Relaxed), 0, "要锁着门");
+            let bytes = records[index as usize].security.lock().unwrap().clone();
+            (bytes != [0xff]).then_some(bytes)
+        }
+        fn set_security(&self, index: u32, bytes: &[u8]) -> bool {
+            let records = self.store.records.lock().unwrap();
+            assert_ne!(records[index as usize].gate.load(Ordering::Relaxed), 0, "要锁着门");
+            *records[index as usize].security.lock().unwrap() = bytes.to_vec();
+            true
+        }
     }
 
     #[test]
@@ -397,11 +427,11 @@ pub(crate) mod tests {
             (None, 0, false),
             (None, 0, true),
             (Some(owner_id(0, 0x104)), 1, false),
-            (Some(owner_id(127, 0xffff_fffc)), MOST_SHARED, true),
+            (Some(owner_id(MOST_SLOTS as u32 - 1, 0xffff_fffc)), MOST_SHARED, true),
         ] {
             assert_eq!(unpack(pack(owner, depth, abandoned)), (owner, depth, abandoned));
         }
-        assert_eq!(owner_slot(owner_id(5, 0x108)), 5);
+        assert_eq!((owner_slot(owner_id(5, 0x108)), owner_slot(owner_id(511, 0x108))), (5, 511));
         // 几个进程的线程号一样，槽不一样就不是同一个拥有者
         assert_ne!(owner_id(1, 0x104), owner_id(2, 0x104));
     }
@@ -507,6 +537,40 @@ pub(crate) mod tests {
         assert_eq!(theirs.take(), Some(false));
         store.dead.lock().unwrap().push(2);
         assert_eq!(mine.take(), Some(true));
+    }
+
+    // PL/mutex_moved_closed、mutex_named_closed：这边的句柄都关了，线程没放就结束，那边等得到，是被放弃的
+    #[test]
+    fn a_thread_abandons_shared_mutexes_whose_handles_are_closed() {
+        let store: &'static Store = Box::leak(Box::default());
+        let shelf = FakeShelf::leak(1, store);
+        let thread = Arc::new(crate::thread::Thread::new(0));
+        thread.register();
+        thread.started();
+        let entered = thread.enter();
+        // 拿着的时候交过去；交过去以后再拿；放过了的；还没交就正在结束的（线程的名单已经拿走了）
+        let given = |mutant: &crate::Mutant| crate::Mutant::shared(&hand_over(store, mutant.share(shelf).unwrap()));
+        let first = crate::Mutant::new(true);
+        let held = given(&first);
+        let second = crate::Mutant::new(false);
+        let taken = given(&second);
+        assert_eq!(second.take(), Some(false));
+        let third = crate::Mutant::new(true);
+        let freed = given(&third);
+        assert_eq!(third.release(), Ok(0));
+        let fourth = crate::Mutant::new(true);
+        thread.disowns(&fourth);
+        let ending = given(&fourth);
+        drop((first, second, third, fourth));
+        let users = |i: usize| store.records.lock().unwrap()[i].users.lock().unwrap().clone();
+        // 还拥有着的这边接着占着那一项；放了的不占
+        assert_eq!([users(0), users(1), users(2), users(3)], [vec![1, 2], vec![1, 2], vec![2], vec![2]]);
+        drop(entered);
+        assert!(!held.ready() && !taken.ready());
+        assert_eq!((freed.take(), ending.take()), (Some(false), Some(true)));
+        thread.exit(0);
+        assert_eq!((held.take(), taken.take()), (Some(true), Some(true)));
+        assert_eq!([users(0), users(1)], [vec![2], vec![2]]);
     }
 
     // 同时全都要：搬走了的几个，和没搬的一起拿

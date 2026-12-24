@@ -25,12 +25,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if !self.memory.can_write(a.get(0), 8) {
                 return Err(Status::ACCESS_VIOLATION);
             }
-            let timer = Object::Timer(Arc::new(Timer::new(auto_reset)));
-            let access = Timer::specific_access(a.get(1) as u32);
-            let (handle, status) = match name {
-                None => (self.handles.insert_with(timer, access, flags, None), Status::SUCCESS),
-                Some(name) => self.names.insert(&self.handles, &name, timer, access)?,
-            };
+            let security = base_nt::security::Given::of_attributes(&self.memory, a.get(2))?;
+            let timer = Object::Timer(Arc::new(Timer::new(auto_reset))).secure(security);
+            let done = self.insert_new(name, timer, a.get(1) as u32, flags);
+            let (handle, status) = done.inspect_err(|status| self.no_handle(a.get(0), *status))?;
             self.memory.write(a.get(0), &handle.to_ne_bytes());
             Ok(status)
         };
@@ -39,7 +37,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 文档「ZwOpenTimer」：句柄放在哪、权限、OBJECT_ATTRIBUTES，和打开事件一样
     pub(super) fn open_timer(&self, a: &Arguments) -> Status {
-        self.open_named(a, base_nt::names::Kind::Timer, Timer::specific_access(a.get(1) as u32))
+        self.open_named(a, base_nt::names::Kind::Timer, a.get(1) as u32)
     }
 
     /// 句柄指着的计时器，要 `need` 这些权限

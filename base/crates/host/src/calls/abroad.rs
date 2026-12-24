@@ -16,7 +16,7 @@ use super::*;
 use crate::wine::*;
 use base_nt::duplicate::Elsewhere;
 use base_nt::letter::{How, Letter, SMTO_BLOCK, SMTO_NOTIMEOUTIFNOTHUNG};
-use base_nt::remote::{carries_pointers, message_shape, Kind, Outcome, Parcel};
+use base_nt::remote::{carries_pointers, message_shape, Kind, Outcome, Parcel, LISTING_SHAPE, NAMED_SHAPE};
 use base_nt::window::DESKTOP;
 use std::sync::PoisonError;
 use std::time::{Duration, Instant};
@@ -159,6 +159,39 @@ pub(super) fn known(name: &str) -> bool {
     looks_abroad(name) || matches!(name, REGISTER | POST_THREAD | idle::NAME)
 }
 
+/// 投递，和给线程投递
+const POST_SHAPE: &[Kind] = &[Kind::Value; 4];
+
+/// 发消息的（[`Way::Send`]）交过去时参数是什么：消息说 wParam、lParam 指着什么；SendMessageTimeout 的第五个指着
+/// `{ UINT 标志; UINT 等多久; DWORD_PTR 成没成 }`，那边照着等、写成没成
+fn send_shape(a: &Arguments) -> [Kind; 7] {
+    let [first, second] = message_shape(a.get(1) as u32, a.get(6) as u32 != 0);
+    let result = if a.get(5) as u32 == MESSAGE_CALL_SEND_MESSAGE_TIMEOUT { Kind::Both(16) } else { Kind::Value };
+    [Kind::Value, Kind::Value, first, second, result, Kind::Value, Kind::Value]
+}
+
+/// 别的进程交过来的窗口调用，参数该是什么样。这边不会这样交的（不许做的、不等人却带着指针的消息）答 None
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+pub(super) fn arrives(name: &str, a: &Arguments) -> Option<Vec<Kind>> {
+    let shape = match name {
+        LIST => LISTING_SHAPE,
+        REGISTER => NAMED_SHAPE,
+        POST_THREAD => POST_SHAPE,
+        idle::NAME => idle::SHAPE,
+        _ => match way(name, a)? {
+            Way::Ask(kinds) | Way::Wait(kinds) => kinds,
+            Way::Post => POST_SHAPE,
+            Way::Refuse(_) => return None,
+            // 不等答案的，交过来的几块跑完就没了，指着它们的消息留不住
+            Way::Send if a.get(5) as u32 == MESSAGE_CALL_SEND_NOTIFY && carries_pointers(a.get(1) as u32) => {
+                return None;
+            }
+            Way::Send => return Some(send_shape(a).to_vec()),
+        },
+    };
+    Some(shape.to_vec())
+}
+
 /// 替这条线程跑一趟：在别的线程上把调用交过去，等到了答案放进 [`Back`]、答这封信（[`Calls::by_number`] 装上）
 pub(super) type Errand = Box<dyn Fn(u32, &str, Parcel, Arc<Letter>, Back) + Send + Sync>;
 /// 跑回来的答案放在哪
@@ -218,7 +251,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     return Some(Status(0));
                 }
                 let there = u64::from(self.message_abroad(process, message));
-                self.ask_abroad(process, name, &[Kind::Value; 4], &[hwnd, there, a.get(2), a.get(3)])
+                self.ask_abroad(process, name, POST_SHAPE, &[hwnd, there, a.get(2), a.get(3)])
             }
             Way::Send => return Some(self.send_abroad(process, a)),
         };
@@ -227,11 +260,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 发消息（文档「SendMessageW」「SendMessageTimeoutW」「SendNotifyMessageW」）
     fn send_abroad(&self, process: u32, a: &Arguments) -> Status {
-        let (message, wparam, how, narrow) = (a.get(1) as u32, a.get(2), a.get(5) as u32, a.get(6) as u32 != 0);
+        let (message, wparam, how) = (a.get(1) as u32, a.get(2), a.get(5) as u32);
         let there = u64::from(self.message_abroad(process, message));
-        let [first, second] = message_shape(message, narrow);
+        let kinds = send_shape(a);
         let mut values = [a.get(0), there, wparam, a.get(3), 0, u64::from(how), a.get(6)];
-        let mut kinds = [Kind::Value, Kind::Value, first, second, Kind::Value, Kind::Value, Kind::Value];
         let mut patience = None;
         match how {
             MESSAGE_CALL_SEND_NOTIFY => {
@@ -242,8 +274,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return self.answered_abroad(self.ask_abroad(process, MESSAGE_CALL, &kinds, &values));
             }
             MESSAGE_CALL_SEND_MESSAGE_TIMEOUT => {
-                // 指着 `{ UINT 标志; UINT 等多久; DWORD_PTR 成没成 }`，那边照着等、写成没成
-                (values[4], kinds[4]) = (a.get(4), Kind::Both(16));
+                values[4] = a.get(4);
                 let asked = self.memory.read_i64(a.get(4)).unwrap_or(0) as u64;
                 patience = Some((asked as u32, Duration::from_millis(asked >> 32)));
             }
@@ -354,7 +385,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(elsewhere) = self.abroad() else { return false };
         let posted = |process: u32| {
             let there = u64::from(self.message_abroad(process, a.get(1) as u32));
-            let done = self.ask_abroad(process, POST_THREAD, &[Kind::Value; 4], &[a.get(0), there, a.get(2), a.get(3)]);
+            let done = self.ask_abroad(process, POST_THREAD, POST_SHAPE, &[a.get(0), there, a.get(2), a.get(3)]);
             done.is_ok_and(|done| done.status.0 != 0)
         };
         elsewhere.with_windows().into_iter().any(posted)
@@ -401,5 +432,49 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (_, point) = outcome.answers.into_iter().next().filter(|_| outcome.status.0 != 0)?;
         let side = |at: usize| Some(i32::from_le_bytes(*point.get(at..)?.first_chunk()?));
         Some((side(0)?, side(4)?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 交过来的窗口调用参数该是什么样，和这边交过去时是同一份；这边不会这样交的不收
+    #[test]
+    fn only_calls_this_side_would_send_arrive() {
+        let arrives = |name: &str, given: &[u64]| {
+            let mut all = [0; 16];
+            all[..given.len()].copy_from_slice(given);
+            arrives(name, &Arguments::over(&all))
+        };
+        use Kind::*;
+        const WM_SETTEXT: u64 = 0xC;
+        const WM_GETTEXT: u64 = 0xD;
+        let send =
+            |message: u64, how: u32, narrow: u64| arrives(MESSAGE_CALL, &[9, message, 0, 0, 0, how.into(), narrow]);
+        let sent = |wide, result| Some(vec![Value, Value, Value, wide, result, Value, Value]);
+        assert_eq!(send(WM_SETTEXT, MESSAGE_CALL_SEND_MESSAGE, 0), sent(Text, Value));
+        assert_eq!(send(WM_SETTEXT, MESSAGE_CALL_SEND_MESSAGE, 1), sent(NarrowText, Value));
+        assert_eq!(send(WM_GETTEXT, MESSAGE_CALL_SEND_MESSAGE_TIMEOUT, 0), sent(OutUnits(2), Both(16)));
+        // 不等答案的：没有指针的才行
+        assert_eq!(send(0x8001, MESSAGE_CALL_SEND_NOTIFY, 0), sent(Value, Value));
+        assert_eq!(send(WM_SETTEXT, MESSAGE_CALL_SEND_NOTIFY, 0), None);
+        assert_eq!(arrives(LIST, &[]).as_deref(), Some(LISTING_SHAPE));
+        assert_eq!(arrives(REGISTER, &[]).as_deref(), Some(NAMED_SHAPE));
+        assert_eq!(
+            (arrives(POST, &[]).as_deref(), arrives(POST_THREAD, &[]).as_deref()),
+            (Some(POST_SHAPE), Some(POST_SHAPE))
+        );
+        assert_eq!(arrives(idle::NAME, &[]).as_deref(), Some(idle::SHAPE));
+        assert_eq!(arrives("NtUserGetClassName", &[]), Some(vec![Value, Value, Name]));
+        assert_eq!(
+            arrives(HWND_PARAM, &[9, 0, CALL_HWND_PARAM_GET_WINDOW_RECT.into()]),
+            Some(vec![Value, Points(16), Value])
+        );
+        // 真 Windows 不许的、这边不交的
+        assert_eq!(arrives("NtUserDestroyWindow", &[9]), None);
+        assert_eq!(arrives("NtUserSetWindowLongPtr", &[9, GWLP_WNDPROC as u32 as u64]), None);
+        assert_eq!(arrives("NtUserCallHwnd", &[9, 0xffff]), None);
+        assert_eq!(arrives("NtUserRedrawWindow", &[9, 0, 0x44]), None);
     }
 }

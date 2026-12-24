@@ -6,11 +6,13 @@
 //! - 父 → 子 [`START`]：程序的 Windows 路径、当前文件夹、命令行、环境变量；
 //! - 子 → 父 [`READY`]：装好了，主线程挂着，带进程号、主线程号；[`FAIL`]：没装成，带状态码；
 //! - 父 → 子 [`RUN`]（内容是主线程先冒充着的令牌，没有是空的）：主线程第一次恢复到 0（kernelbase 普通启动时自己调 `NtResumeThread`，Wine 的 dlls/kernelbase/process.c）；
-//! - 子 → 父 [`EXIT`]：进程结束的完整 32 位退出码。Mac 的退出码只有 8 位，0x12345600 会变成 1（ADR 0209 的 `return`）。
+//! - 子 → 父 [`EXIT`]：进程结束的完整 32 位退出码，和最后怎么跑（[`Look`]：真 Windows 上结束了还查得到）。Mac 的退出码只有 8 位，0x12345600 会变成 1（ADR 0209 的 `return`）。
 //!
 //! 父进程这边每个子进程一条收尾线程：读到 EXIT 或者断开，再等 Mac 进程真的结束，才把退出码记到进程和主线程上。
 
 use crate::carried::{Body, Carried, Fields};
+use base_nt::start::Startup;
+use base_nt::tuning::Look;
 use base_nt::Status;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
@@ -52,6 +54,8 @@ pub struct Launch {
     pub desktop: String,
     /// 算谁开的它（[`base_nt::process::parent_id`]）
     pub parent: u32,
+    /// 父进程在 STARTUPINFO 里填的，原样给
+    pub startup: Startup,
     /// 启动参数里的标准输入、输出、错误三个句柄号码（`RTL_USER_PROCESS_PARAMETERS` 的 hStdInput 这些）。
     /// 子进程里是继承来的句柄就用它，不是就照以前用 Mac 这边的标准输入输出（[`crate::run::run_in_ntdll`]）
     pub standard: [u64; 3],
@@ -59,6 +63,8 @@ pub struct Launch {
     pub token: Vec<u8>,
     /// 交给子进程的句柄，fd 按顺序放在子进程的 [`FIRST_INHERITED_FD`] 起
     pub handles: Vec<Inherited>,
+    /// 一开始怎么跑（[`Look::for_child`]）
+    pub look: Look,
 }
 
 /// 子进程里继承来的句柄的 fd 从这里起，一个挨一个（3 号是通道）
@@ -84,6 +90,13 @@ impl Launch {
         for entry in &self.environment {
             put(&mut out, entry.as_bytes());
         }
+        for text in [&self.startup.title, &self.startup.desktop, &self.startup.shell] {
+            put(&mut out, text.as_bytes());
+        }
+        put(&mut out, &self.startup.runtime);
+        for number in self.startup.numbers {
+            out.extend_from_slice(&number.to_le_bytes());
+        }
         for handle in self.standard {
             out.extend_from_slice(&handle.to_le_bytes());
         }
@@ -94,6 +107,9 @@ impl Launch {
             let body = Body::default().wide(inherited.handle).number(inherited.access);
             put(&mut out, &body.byte(inherited.protect.into()).carried(&inherited.what).0);
         }
+        for word in self.look.to_words() {
+            out.extend_from_slice(&word.to_le_bytes());
+        }
         out
     }
 
@@ -103,12 +119,30 @@ impl Launch {
         let desktop = from.text()?;
         let count = from.number()? as usize;
         let environment = (0..count).map(|_| from.text()).collect::<Option<Vec<String>>>()?;
+        let (title, station, shell) = (from.text()?, from.text()?, from.text()?);
+        let mut startup = Startup { numbers: [0; 9], title, desktop: station, shell, runtime: from.piece()?.to_vec() };
+        for number in &mut startup.numbers {
+            *number = from.number()?;
+        }
         let standard = [from.wide()?, from.wide()?, from.wide()?];
         let token = from.piece()?.to_vec();
         let parent = from.number()?;
         let count = from.number()? as usize;
         let handles = (0..count).map(|_| from.inherited()).collect::<Option<Vec<Inherited>>>()?;
-        let launch = Launch { image, directory, command_line, environment, desktop, parent, standard, token, handles };
+        let look = Look::from_words([from.wide()?, from.wide()?]);
+        let launch = Launch {
+            image,
+            directory,
+            command_line,
+            environment,
+            desktop,
+            parent,
+            startup,
+            standard,
+            token,
+            handles,
+            look,
+        };
         (from.at == bytes.len()).then_some(launch)
     }
 }
@@ -196,7 +230,12 @@ pub struct Child {
     mac: u32,
     /// 什么时候开始的（Windows 的系统时间）
     created: u64,
+    /// 映像的路径（Windows 的）。开的时候定下，它自己改 PEB 里的也不变（chromium/secname2.c 的 `kid seen`）
+    image: String,
     state: Mutex<State>,
+    /// 问它事的那条连接
+    #[cfg(target_arch = "x86_64")]
+    line: crate::peer::Line,
 }
 
 #[derive(Debug, Default)]
@@ -209,6 +248,8 @@ struct State {
     reported: Option<u32>,
     /// 结束以后：什么时候结束的、用了多少 CPU（收尾时记的，收了就问不到了）
     times: Option<base_nt::process::Times>,
+    /// 最后知道的怎么跑：开的时候给的、问到的、那边结束时交回的（[`EXIT`]）
+    look: Look,
 }
 
 impl State {
@@ -248,11 +289,39 @@ impl Child {
     pub fn mac(&self) -> u32 {
         self.mac
     }
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn line(&self) -> &crate::peer::Line {
+        &self.line
+    }
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
     pub fn exit_code(&self) -> Option<u32> {
         self.state().exit
+    }
+    pub fn image(&self) -> &str {
+        &self.image
+    }
+    /// 现在怎么跑：在跑的问它自己，问不到的、结束了的是最后知道的
+    pub fn look(&self) -> Look {
+        if self.exit_code().is_none() {
+            // 不拿着状态锁问：那边可能正要结束，收尾线程要这把锁
+            #[cfg(target_arch = "x86_64")]
+            let asked = crate::peer::ask_about(self.mac);
+            // 别的架构上没有套接字那一头，只有最后知道的
+            #[cfg(not(target_arch = "x86_64"))]
+            let asked: Option<(Look, String)> = None;
+            let mut state = self.state();
+            // 问的当口交回来了退出码的，那时一起交的才是最后的
+            if let (Some((look, _)), None, None) = (asked, state.exit, state.reported) {
+                state.look = look;
+            }
+        }
+        self.state().look
+    }
+    /// 结束了以后换的（[`base_nt::process::Process::keep_look`]）
+    pub fn keep_look(&self, look: Look) {
+        self.state().look = look;
     }
     /// 什么时候开始、结束的，用了多少 CPU
     pub fn times(&self) -> base_nt::process::Times {
@@ -267,6 +336,8 @@ impl Child {
     /// 拿着状态锁看、发信号：收尾在同一把锁里才真的收（[`reap`]），所以信号只会发给还是它的进程号。
     pub fn end(&self, code: u32) -> Result<(), Status> {
         let pid = self.mac as libc::pid_t;
+        // SIGKILL 以后它没机会交回最后的样子，先问一次
+        self.look();
         self.state().request_end(code, || {
             // 已经自己结束了、只等收尾：和交回了退出码一样，算已经结束
             if has_exited(pid) {
@@ -364,13 +435,17 @@ pub fn create(ntdll: &Path, exe: &Path, launch: &Launch, inherited: &[BorrowedFd
     let _ = parent.set_read_timeout(None);
     let created =
         crate::times::started(process.id()).unwrap_or_else(|| base_nt::info::system_time(std::time::SystemTime::now()));
+    let state = Mutex::new(State { look: launch.look, ..State::default() });
     let child = Arc::new(Child {
         id,
         peb,
         parent: launch.parent,
         mac: process.id(),
         created,
-        state: Mutex::new(State::default()),
+        image: launch.image.clone(),
+        state,
+        #[cfg(target_arch = "x86_64")]
+        line: Default::default(),
     });
     let gate = parent.try_clone().map_err(|_| Status::INSUFFICIENT_RESOURCES);
     let mut gate = match gate {
@@ -403,7 +478,11 @@ fn reap(mut channel: UnixStream, mut process: std::process::Child, child: &Child
     while let Ok(Some((kind, body))) = receive(&mut channel) {
         if kind == EXIT {
             if let Some(code) = u32_at(&body, 0) {
-                child.state().reported.get_or_insert(code);
+                let mut state = child.state();
+                state.reported.get_or_insert(code);
+                if let Some(look) = Fields(&body[4..]).look() {
+                    state.look = look;
+                }
             }
             break;
         }
@@ -422,6 +501,9 @@ fn reap(mut channel: UnixStream, mut process: std::process::Child, child: &Child
         }
         state.finish(mac)
     };
+    // 没人可问了：句柄还开着也不占着连接
+    #[cfg(target_arch = "x86_64")]
+    child.line.hang_up();
     // 先叫醒（`ended_elsewhere` 里有一次）再减「还有几个子进程」：一直等的看到一个也不剩时，世代一定已经变了，
     // 会再看一次自己等的东西（`NtWaitForSingleObject` 的 nobody_can_signal）。减完再叫一次，让还在等的重新判断
     // 作业先数清楚，再叫醒等这个进程的
@@ -551,18 +633,28 @@ pub fn report_exit(code: u32) {
         // 别的线程可能正拿着锁在写（很少）：拿不到就不等，父进程会按 Mac 的退出码收。
         // fail-fast 在信号处理里走到这里（ADR 0265）：消息在栈上拼好，不申请内存，和 send 拼的一样
         if let Ok(mut channel) = channel.try_lock() {
-            let _ = channel.write_all(&exit_message(code));
+            let _ = channel.write_all(&exit_message(code, base_nt::tuning::PROCESS.look()));
         }
     }
 }
 
-/// 交回退出码的那条消息：种类、长度 4、退出码（和 [`send`] 拼的一样）
-fn exit_message(code: u32) -> [u8; 9] {
-    let mut message = [0u8; 9];
+/// 交回退出码的那条消息：种类、长度 20、退出码、怎么跑（和 [`send`] 拼的一样）
+fn exit_message(code: u32, look: Look) -> [u8; 25] {
+    let mut message = [0u8; 25];
     message[0] = EXIT;
-    message[1..5].copy_from_slice(&4u32.to_le_bytes());
-    message[5..].copy_from_slice(&code.to_le_bytes());
+    message[1..5].copy_from_slice(&20u32.to_le_bytes());
+    message[5..].copy_from_slice(&last_words(code, look));
     message
+}
+
+/// 结束时说的：退出码、怎么跑。信号处理里也拼，不申请内存
+pub(crate) fn last_words(code: u32, look: Look) -> [u8; 20] {
+    let mut words = [0u8; 20];
+    let [first, second] = look.to_words();
+    words[..4].copy_from_slice(&code.to_le_bytes());
+    words[4..12].copy_from_slice(&first.to_le_bytes());
+    words[12..].copy_from_slice(&second.to_le_bytes());
+    words
 }
 
 #[cfg(test)]
@@ -582,10 +674,11 @@ mod tests {
     #[test]
     fn the_exit_message_is_what_send_would_write() {
         let mut sent = Vec::new();
-        send(&mut sent, EXIT, &0xC000_0409u32.to_le_bytes()).unwrap();
-        assert_eq!(exit_message(0xC000_0409).as_slice(), sent.as_slice());
+        let look = Look::NEW.with_class(base_nt::tuning::CLASS_IDLE).unwrap();
+        send(&mut sent, EXIT, &Body::default().number(0xC000_0409).look(look).0).unwrap();
+        assert_eq!(exit_message(0xC000_0409, look).as_slice(), sent.as_slice());
         let (kind, body) = receive(&mut sent.as_slice()).unwrap().unwrap();
-        assert_eq!((kind, body), (EXIT, 0xC000_0409u32.to_le_bytes().to_vec()));
+        assert_eq!((kind, u32_at(&body, 0), Fields(&body[4..]).look()), (EXIT, Some(0xC000_0409), Some(look)));
     }
 
     /// Codex T-224：那边交回了完整的退出码以后，迟到的结束请求不能把它盖掉
@@ -654,9 +747,17 @@ mod tests {
             command_line: "\"Z:\\tmp\\probe.exe\" spawn line \"two words\" 雪 \"\"".into(),
             environment: vec!["KEAINIE_SPAWN=雪".into(), "=C:=C:\\".into(), String::new()],
             desktop: r"WinSta0\另一个".into(),
+            startup: Startup {
+                numbers: [1, 2, 3, 4, 5, 6, 7, 8, u32::MAX],
+                title: "标题".into(),
+                desktop: "另一个".into(),
+                shell: "x".into(),
+                runtime: vec![0, 255, 1],
+            },
             standard: [0x1c, 0, 0xffff_ffff_ffff_fff4],
             token: base_nt::token::Token::this_process().encode(),
             parent: 2004,
+            look: Look::NEW.with_class(base_nt::tuning::CLASS_BELOW_NORMAL).unwrap(),
             handles: vec![
                 Inherited {
                     handle: 0x1c,
@@ -666,7 +767,6 @@ mod tests {
                         what: What::File(crate::files::Passed {
                             keeps_position: true,
                             root: false,
-                            facts: None,
                             pipe: None,
                             socket: None,
                             guarded: true,

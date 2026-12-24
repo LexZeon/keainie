@@ -219,8 +219,144 @@ fn a_reset_is_remembered_unless_the_end_was_read() {
     until(|| seen(&client, flag::HUP) != 0);
     assert_eq!(Call::new(8).receive(&client, true, 0), Status::SUCCESS);
     drop(server);
+    // 说过不发了再关，要了硬关也不硬断：还发得出去（Net/close_shut_hard）；对面收到了才断
+    std::thread::sleep(Duration::from_millis(20));
+    assert_eq!(sending(b"x").send(&client, None), Status::SUCCESS);
     until(|| mac::ready(client.fd, libc::POLLOUT) & libc::POLLHUP != 0);
     assert_eq!(Call::new(8).receive(&client, true, 0), Status::SUCCESS);
+}
+
+const BIG: usize = 4 << 20;
+
+/// 收到对面不发了、断了为止，答收了多少、怎么完的。里头不是 7 的不许有
+fn drain(from: &Made) -> (usize, Status) {
+    let mut all = 0;
+    loop {
+        let mut call = Call::new(1 << 20);
+        call.receive(from, true, 0);
+        let (status, got) = call.end();
+        assert!(call.data[..got as usize].iter().all(|b| *b == 7));
+        all += got as usize;
+        if status != Status::SUCCESS || got == 0 {
+            return (all, status);
+        }
+    }
+}
+
+/// Net/big_block、big_nonblock、big_no_buffer：多大的一块都当场收下，前面只有一块没送完的再收一块；收下以后程序的内存随它改。
+/// 不要系统替它攒的等到真送完
+#[test]
+fn big_sends_are_taken_whole() {
+    for nonblocking in [false, true] {
+        let (client, server) = pair();
+        client.set_nonblocking(nonblocking).unwrap();
+        for room in [flag::WRITE, 0] {
+            let mut call = sending(&vec![7; BIG]);
+            assert_eq!(call.send(&client, None), Status::SUCCESS);
+            assert_eq!(call.end(), (Status::SUCCESS, BIG as u64));
+            call.data.fill(9);
+            assert_eq!(seen(&client, flag::WRITE), room);
+        }
+        let mut third = sending(&vec![7; BIG]);
+        assert_eq!(third.send(&client, None), Status::PENDING, "重叠的等着");
+        let mut fourth = sending(&[7]);
+        let buffer = Buffer { at: fourth.data.as_ptr() as u64, length: 1 };
+        let request = fourth.request();
+        let blocking = client.send(vec![Segment::Program(buffer)], None, (0, false, false), request);
+        assert_eq!(blocking, if nonblocking { status::WOULD_BLOCK } else { Status::PENDING });
+        // 前面的送完了、它自己进去一部分，也就算收下了，不用等对面都收走
+        let mut all = 0;
+        while !third.done.is_set() {
+            let mut call = Call::new(1 << 16);
+            call.receive(&server, true, 0);
+            all += call.end().1 as usize;
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        assert!(all <= 2 * BIG, "收了 {all}");
+        assert_eq!(third.end(), (Status::SUCCESS, BIG as u64));
+        third.data.fill(9);
+        let mut shut = Call::new(0);
+        assert_eq!(client.shutdown(1, shut.request()), Status::SUCCESS);
+        assert_eq!(drain(&server), (3 * BIG - all + usize::from(!nonblocking), Status::SUCCESS));
+    }
+    let (client, server) = pair();
+    client.set_option(Opt::SendBuffer, &[0; 4]).unwrap();
+    let mut call = sending(&vec![7; BIG]);
+    assert_eq!((call.send(&client, None), seen(&client, flag::WRITE)), (Status::PENDING, 0));
+    client.shutdown(1, Call::new(0).request());
+    assert_eq!(drain(&server), (BIG, Status::SUCCESS));
+    assert_eq!(call.end(), (Status::SUCCESS, BIG as u64));
+}
+
+/// 替这个地址的套接字留着的还在不在
+fn left_behind(name: Address) -> bool {
+    engine::watched::<Socket>().iter().any(|s| s.state().leaving.is_some() && s.name() == Ok(name))
+}
+
+/// Net/close_sending_*：没发完的关了也送完；程序要了硬关又没说过不发了的不送
+#[test]
+fn closing_sends_the_rest() {
+    let hard = [1, 0, 0, 0];
+    for (sends, shut, linger, last, whole) in [
+        (1, None, [0; 4], Status::SUCCESS, true),
+        (3, None, [0; 4], status::LOCAL_DISCONNECT, true),
+        (3, Some(1), [0; 4], status::CANCELLED, true),
+        (3, None, hard, status::LOCAL_DISCONNECT, false),
+        (3, Some(1), hard, status::CANCELLED, true),
+        (3, Some(2), hard, status::CANCELLED, true),
+    ] {
+        let (client, server) = pair();
+        let name = client.name().unwrap();
+        client.set_option(Opt::Linger, &linger).unwrap();
+        let mut calls: Vec<Call> = (0..sends).map(|_| sending(&vec![7; BIG])).collect();
+        for call in &mut calls {
+            call.send(&client, None);
+        }
+        if let Some(how) = shut {
+            client.shutdown(how, Call::new(0).request());
+        }
+        drop(client);
+        assert_eq!(calls[sends - 1].end().0, last);
+        calls.iter_mut().for_each(|call| call.data.fill(9));
+        assert_eq!(left_behind(name), whole);
+        if whole {
+            assert_eq!(drain(&server), (sends * BIG, Status::SUCCESS), "{sends} {shut:?} {linger:?}");
+        }
+    }
+}
+
+/// 送完了、断了，替它留着的 fd 就关掉
+#[test]
+fn what_is_left_behind_goes_away() {
+    for read in [true, false] {
+        let (client, server) = pair();
+        let mut call = sending(&vec![7; BIG]);
+        call.send(&client, None);
+        let name = client.name().unwrap();
+        drop(client);
+        assert!(left_behind(name));
+        if read {
+            assert_eq!(drain(&server), (BIG, Status::SUCCESS));
+        }
+        drop(server);
+        until(|| !left_behind(name));
+    }
+    // 还交给了别的进程的：这边关了、送完了，那边照样能发
+    let (client, server) = pair();
+    let theirs = mac::duplicate(client.fd).unwrap();
+    let mut call = sending(&vec![7; BIG]);
+    call.send(&client, None);
+    let name = client.name().unwrap();
+    drop(client);
+    let mut all = 0;
+    while all < BIG {
+        let mut call = Call::new(BIG);
+        call.receive(&server, true, 0);
+        all += call.end().1 as usize;
+    }
+    until(|| !left_behind(name));
+    let one = VecDeque::from([Segment::Ours(vec![7])]);
+    assert_eq!(mac::send(theirs.as_raw_fd(), &one, 0, None, 0), Ok(Some(1)));
 }
 
 #[test]
@@ -355,6 +491,35 @@ fn sending_to_nobody_succeeds_and_receiving_tells() {
     assert_eq!(call.end(), (Status::SUCCESS, 3));
 }
 
+/// 不阻塞的连接，对面接到了，这头不等 kqueue 说就能用（Connecting/peer、connect_again）
+#[test]
+fn a_connection_the_other_side_has_taken_is_usable_at_once() {
+    let listener = made(SOCK_STREAM);
+    let at = listener.bind(&LOCAL).unwrap();
+    listener.listen(5).unwrap();
+    for turn in 0..300 {
+        let (client, server) = (made(SOCK_STREAM), made(SOCK_STREAM));
+        let mut out = Box::new([0u8; 64]);
+        let (mut accept, mut connect) = (Call::new(0), Call::new(0));
+        let request = accept.request();
+        listener.accept_into(server.socket.clone(), (out.as_mut_ptr() as u64, 0, 32, 64), request);
+        client.set_nonblocking(true).unwrap();
+        let request = connect.request();
+        assert_eq!(connect_to(&client, at, request), status::WOULD_BLOCK);
+        let end = Instant::now() + Duration::from_secs(5);
+        while !accept.done.is_set() {
+            assert!(Instant::now() < end, "五秒还没接到");
+            std::hint::spin_loop();
+        }
+        if turn % 2 == 0 {
+            assert_eq!(client.peer(), Ok(at), "第 {turn} 遍");
+        } else {
+            let request = connect.request();
+            assert_eq!(connect_to(&client, at, request), status::CONNECTED, "第 {turn} 遍");
+        }
+    }
+}
+
 /// Net/udp_empty、udp_over_not_peer、udp_big
 #[test]
 fn datagrams_can_be_empty_and_go_to_someone_else_than_the_peer() {
@@ -387,7 +552,7 @@ fn an_event_is_told_once_until_the_program_reads() {
     client.take_events(Some(&event)).unwrap();
     sending(b"e").send(&server, None);
     until(|| client.available() == Ok(5));
-    client.changed(0);
+    client.clone().changed(0);
     assert!(!event.is_set(), "没读过，不再说");
     assert_eq!(Call::new(2).receive(&client, true, 0), Status::SUCCESS);
     assert!(event.is_set(), "读了还有剩的，马上再说");
@@ -419,28 +584,26 @@ fn accepting_someone_already_gone_still_tells_who_it_was() {
     let listener = made(SOCK_STREAM);
     let at = listener.bind(&LOCAL).unwrap();
     listener.listen(5).unwrap();
+    let Address::V4 { port, .. } = at else { unreachable!() };
+    let port = u16::from_be_bytes(port);
     for (receive, later) in [(0, false), (32, false), (0, true), (32, true)] {
         let server = made(SOCK_STREAM);
         let mut out = Box::new([0x55u8; 96]);
         let mut accept = Call::new(0);
-        let request = accept.request();
         let into = (out.as_mut_ptr() as u64, receive, 32, receive + 64);
+        let request = accept.request();
         if later {
             assert_eq!(listener.accept_into(server.socket.clone(), into, request), Status::PENDING);
         }
-        let client = made(SOCK_STREAM);
-        let mut connect = Call::new(0);
-        let request = connect.request();
-        connect_to(&client, at, request);
-        assert_eq!(connect.end().0, Status::SUCCESS);
-        let name = client.name().unwrap();
-        client.set_option(Opt::Linger, &1u32.to_le_bytes()).unwrap();
-        if later && receive == 0 {
-            accept.end();
-        }
+        // 拿着锁，等接的那条线程到对面断了以后才接得到
+        let held = listener.state();
+        let client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let name = mac::name(client.as_raw_fd()).unwrap();
+        mac::reset_when_closed(client.as_raw_fd(), true);
         drop(client);
+        std::thread::sleep(Duration::from_millis(50));
+        drop(held);
         if !later {
-            std::thread::sleep(Duration::from_millis(50));
             let request = accept.request();
             assert_eq!(listener.accept_into(server.socket.clone(), into, request), Status::PENDING);
         }
@@ -596,4 +759,37 @@ fn control_data_is_put_the_windows_way() {
     assert_eq!((whole.bytes, whole.cut, whole.needed), (want, false, 24));
     let cut = mac::control(&mac, 8);
     assert_eq!((cut.bytes.len(), cut.cut, cut.needed), (0, true, 24));
+}
+
+/// 收 0 个字节的也要等到有一份才算完（Afd/udp_zero_peek_later）：libuv 这样等 UDP
+#[test]
+fn a_datagram_receive_without_room_waits_for_one() {
+    let (to, from) = (made(SOCK_DGRAM), made(SOCK_DGRAM));
+    let at = to.bind(&LOCAL).unwrap();
+    let mut call = Call::new(0);
+    assert_eq!(call.receive(&to, true, base_nt::socket::MSG_PEEK), Status::PENDING);
+    sending(b"later").send(&from, Some(at));
+    assert_eq!(call.end(), (Status::BUFFER_OVERFLOW, 0));
+    // 只看了一眼，还在
+    let mut call = Call::new(8);
+    assert_eq!(call.receive(&to, true, 0), Status::SUCCESS);
+    assert_eq!((call.end(), &call.data[..5]), ((Status::SUCCESS, 5), &b"later"[..]));
+}
+
+/// 等带外数据的不挡普通的，也不算连接坏了（Afd/tcp_urgent_none、tcp_left）
+#[test]
+fn waiting_for_urgent_data_does_not_hold_up_the_rest() {
+    let (near, far) = pair();
+    let mut urgent = Call::new(8);
+    assert_eq!(urgent.receive(&near, true, base_nt::socket::MSG_OOB), Status::PENDING);
+    let mut plain = Call::new(8);
+    assert_eq!(plain.receive(&near, true, 0), Status::PENDING);
+    sending(b"plain").send(&far, None);
+    assert_eq!(plain.end(), (Status::SUCCESS, 5));
+    assert!(!urgent.done.is_set());
+    let mut byte = sending(b"!");
+    let buffer = Buffer { at: byte.data.as_ptr() as u64, length: 1 };
+    let request = byte.request();
+    far.send(vec![Segment::Program(buffer)], None, (base_nt::socket::MSG_OOB, true, false), request);
+    assert_eq!((urgent.end(), urgent.data[0]), ((Status::SUCCESS, 1), b'!'));
 }

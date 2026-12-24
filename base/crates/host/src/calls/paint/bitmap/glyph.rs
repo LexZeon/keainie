@@ -58,6 +58,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             codes
                 .iter()
                 .map(|&c| self.widths(dc, &chosen.layout(&[c], indices)).first().copied().unwrap_or(0))
+                .map(|w| dc.logical_length(w, true))
                 .collect(),
         )
     }
@@ -82,13 +83,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let laid = chosen.layout(&[code], indices);
             let width = self.widths(&dc, &laid).first().copied().unwrap_or(0);
             let ink = laid.first().filter(|l| l.1 != 0 || l.2 != 0).and_then(|&(which, glyph, _)| {
-                let picked = chosen.picked(which);
-                let steps = picked.outline(glyph)?;
-                let m = picked.metrics(glyph, &steps, &Matrix::SAME);
-                Some((m.left, m.width))
+                Some(chosen.picked(which).shape(glyph, &Matrix::SAME, outline::GGO_METRICS)?.ink())
             });
             let (a, b) = ink.unwrap_or((0, width.max(0)));
-            for v in [a, b, width - a - b] {
+            for v in [a, b, width - a - b].map(|v| dc.logical_length(v, true)) {
                 out.extend_from_slice(&if flags & text::ABC_INT != 0 {
                     v.to_le_bytes()
                 } else {
@@ -123,32 +121,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if glyph >= picked.face.glyphs {
             return FAILED;
         }
-        let Some(steps) = picked.outline(glyph) else { return FAILED };
-        let steps = outline::transform(&steps, &matrix);
-        let metrics = picked.metrics(glyph, &steps, &matrix);
-        let needed = match format {
-            outline::GGO_METRICS => metrics.answer(),
-            _ => match outline::bytes_needed(&steps, &metrics, format).map(u32::try_from) {
-                Some(Ok(needed)) => needed,
-                _ => return FAILED,
-            },
-        };
+        let Some(shape) = picked.shape(glyph, &matrix, asked) else { return FAILED };
+        let full = shape.metrics(format);
+        let Some(needed) = shape.needed(format, &full) else { return FAILED };
         let (size, buffer) = (a.get(4) as u32, a.get(5));
-        if format != outline::GGO_METRICS && size != 0 && buffer != 0 && needed != 0 {
+        if format != outline::GGO_METRICS && size != 0 && buffer != 0 {
             if size < needed {
                 return FAILED;
             }
-            let data = match format {
-                outline::GGO_NATIVE | outline::GGO_BEZIER => {
-                    Some(outline::polygons(&steps, format == outline::GGO_BEZIER))
-                }
-                _ => outline::bitmap(&steps, &metrics, format, picked.sized.bold),
-            };
-            if !data.is_some_and(|d| self.memory.write(buffer, &d)) {
+            if !shape.data(format, &full).is_some_and(|d| d.is_empty() || self.memory.write(buffer, &d)) {
                 return FAILED;
             }
         }
-        if a.get(3) != 0 && !self.memory.write(a.get(3), &metrics.to_bytes()) {
+        if a.get(3) != 0 && !self.memory.write(a.get(3), &shape.shown(format, full).to_bytes()) {
             return FAILED;
         }
         Status(needed)
@@ -207,7 +192,40 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             post: post.as_deref(),
             names: [named(1), named(4), named(2), named(4)],
         };
-        let bytes = text::outline_text_metrics(chosen.sized(), main.face.units, &source);
+        let mut bytes = text::outline_text_metrics(chosen.sized(), main.face.units, &source);
+        if dc.map.is_some() {
+            Self::logical_metrics(&dc, &mut bytes[4..]);
+            // 文档「OUTLINETEXTMETRICW」：行距到最小字号前面、上下标、删除线、下划线；(从哪, 是不是横的)
+            const LENGTHS: [(usize, bool); 20] = [
+                (100, false),
+                (104, false),
+                (108, false),
+                (112, false),
+                (116, false),
+                (120, true),
+                (124, false),
+                (128, true),
+                (132, false),
+                (136, false),
+                (140, false),
+                (144, false),
+                (152, true),
+                (156, false),
+                (160, true),
+                (164, false),
+                (168, true),
+                (172, false),
+                (176, true),
+                (180, false),
+            ];
+            let more = [184, 188, 192, 196].map(|at| (at, false));
+            for (at, across) in LENGTHS.into_iter().chain(more) {
+                if let Some(b) = bytes.get_mut(at..at + 4) {
+                    let v = i32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+                    b.copy_from_slice(&dc.logical_length(v, across).to_le_bytes());
+                }
+            }
+        }
         let given = a.get(1) as u32 as usize;
         if a.get(2) == 0 || given == 0 {
             return Status(bytes.len() as u32);

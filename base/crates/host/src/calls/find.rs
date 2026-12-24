@@ -14,6 +14,10 @@ const HWND_MESSAGE: u64 = -3i64 as u64;
 const NO_PARAM_GET_DESKTOP_WINDOW: u32 = 0;
 const NO_PARAM_GET_DIALOG_BASE_UNITS: u32 = 1;
 const NO_PARAM_GET_LAST_INPUT_TIME: u32 = 2;
+// 桌面图标那层、外壳、任务栏的窗口（没写进文档的 GetProgmanWindow、文档「GetShellWindow」、没写进文档的 GetTaskmanWindow）
+const NO_PARAM_GET_PROGMAN_WINDOW: u32 = 3;
+const NO_PARAM_GET_SHELL_WINDOW: u32 = 4;
+const NO_PARAM_GET_TASKMAN_WINDOW: u32 = 5;
 const NO_PARAM_EXITING_THREAD: u32 = 7;
 const NO_PARAM_THREAD_DETACH: u32 = 8;
 
@@ -180,6 +184,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.thread_detach();
                 Status(0)
             }
+            NO_PARAM_GET_PROGMAN_WINDOW | NO_PARAM_GET_SHELL_WINDOW | NO_PARAM_GET_TASKMAN_WINDOW => {
+                self.no_shell_window(a)
+            }
             code => {
                 self.not_done("NtUserCallNoParam", code, None);
                 Status::NOT_IMPLEMENTED
@@ -327,6 +334,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let me = Self::thread_id();
         self.pointer.forget_thread(me);
         self.place.forget(me);
+        self.hotkeys.lock().unwrap_or_else(std::sync::PoisonError::into_inner).forget_thread(me);
+        self.contexts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).forget_thread(me);
         // 建在别的线程窗口里的子窗口也收：留着的话，再给它发消息的人等一条已经没了的线程
         for top in self.windows.of_thread(me) {
             for child in self.windows.descendants(top, None).into_iter().rev() {

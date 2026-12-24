@@ -8,10 +8,19 @@
 //! 读、写内存的一次搬一块（[`COPY_AT_ONCE`]），自己的、别的进程的走同一段。
 
 use super::*;
-use base_nt::remote::{Argument, Kind, Outcome, Parcel, COPY_AT_ONCE};
+use base_nt::remote::{Argument, Kind, Outcome, Parcel, COPY_AT_ONCE, READ_SHAPE, WRITE_SHAPE};
 
 const READ: &str = "NtReadVirtualMemory";
 const WRITE: &str = "NtWriteVirtualMemory";
+/// 交过来的这个调用，参数该是什么样。没有这样交的答 None
+fn arrives(name: &str, a: &Arguments) -> Option<Vec<Kind>> {
+    match name {
+        READ => Some(READ_SHAPE.to_vec()),
+        WRITE => Some(WRITE_SHAPE.to_vec()),
+        _ => base_nt::remote::shape(name).map(<[Kind]>::to_vec).or_else(|| abroad::arrives(name, a)),
+    }
+}
+
 /// 哪个调用的参数也没有这么多：处理函数多看几个也读得到 0
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 const MOST_ARGUMENTS: usize = 16;
@@ -58,13 +67,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         take_after_call();
         let values = parcel.unfold(&places, base_nt::handles::CURRENT_PROCESS as u64, handle.unwrap_or(0) as u64);
         let run = |mut values: Vec<u64>| {
-            values.resize(values.len().max(MOST_ARGUMENTS), 0);
+            let given = values.len();
+            values.resize(given.max(MOST_ARGUMENTS), 0);
+            // 安全：参数都在 `values` 里，活到调用结束
+            let arguments = unsafe { Arguments::new(values.as_ptr()) };
+            // 参数说的长度和带来的几块对不上的不跑：处理函数会写到那一块外面去
+            if !arrives(name, &arguments).is_some_and(|kinds| parcel.fits(&kinds, &values[..given], &places)) {
+                return Status::INVALID_PARAMETER;
+            }
             for (piece, &place) in parcel.pieces.iter().zip(&places) {
                 // 安全：每块自己有地方，至少这么长，`rooms` 活到这个函数结束
                 unsafe { (place as *mut u8).copy_from_nonoverlapping(piece.bytes.as_ptr(), piece.bytes.len()) };
             }
-            // 安全：参数都在 `values` 里，活到调用结束
-            let status = handler(self, &unsafe { Arguments::new(values.as_ptr()) });
+            let status = handler(self, &arguments);
             for (piece, &place) in parcel.pieces.iter().zip(&places).filter(|(piece, _)| piece.writes) {
                 // 安全：同上；处理函数已经写完了
                 let now = unsafe { std::slice::from_raw_parts(place as *const u8, piece.bytes.len()) };
@@ -72,7 +87,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             status
         };
-        let (status, error) = abroad::for_another(|| values.map_or(Status::UNSUCCESSFUL, run));
+        let (status, error) = abroad::for_another(|| values.map_or(Status::INVALID_PARAMETER, run));
         if let Some(handle) = handle {
             self.close_handle(handle);
         }

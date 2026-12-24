@@ -224,4 +224,68 @@ Net/handle	type=3 flags=1 wait=102
 Net/closed_twice	e10038
 Net/no_inherit	flags=0
 Net/bad_handle	send=e10038 recv=e10038 ioctl=e10038
+Net/waitall_nonblock	nothing=-10045 some=-10045 enough=-10045
+Net/waitall_nonblock_peek	-10045
+Net/waitall_nonblock_over	e10045
+Net/waitall_nonblock_left	10 abcdefghij
+Net/waitall_over	e997 part=102 all=0 n=10
+Net/waitall_peek	-10045
+Net/waitall_udp	-10045 nonblock=-10045 left=2
+Net/reset_options	nodelay=e0,1 keepalive=e0 peer=1
+Net/reset_options_told	e10054 keepalive=e0 peer=1
+Net/both_shut_options	linger=e0 ttl=e0 peer=1
+Net/both_closed_options	nodelay=e0 name=1 peer=1
+Net/accept_reset	e0 len=16 same_port=1 nodelay=e0 recv=e10054 peer=1
+Net/refused_options	e10061 nodelay=e0 peer=-10057 then=e0 nodelay=1 peer=1
+Net/udp_peer	-10057 then=1 none=e0,-10057
+Net/acceptex_reset_0_before	e997 ok=0,e64,n=0,key=1,st=c000020d local=16,1 remote=16,1 again=e10022 recv=e10054
+Net/acceptex_reset_32_before	e997 ok=0,e64,n=0,key=1,st=c000020d local=16,1 remote=16,1 again=e10022 recv=e10054
+Net/acceptex_reset_0_later	e997 ok=1,e0,n=0,key=1,st=0 local=16,1 remote=16,1 again=e10022 recv=e10054
+Net/acceptex_reset_32_later	e997 ok=0,e64,n=0,key=1,st=c000020d local=16,1 remote=16,1 again=e10022 recv=e10054
+Net/acceptex_cancel_one	1,e0 wait=0 st=c0000120 client=e10060 again=e10022
+Net/acceptex_cancel_all	1,e0 wait=0 st=c0000120 client=e10060 again=e10022
+Net/acceptex_cancel_thread	1,e0 wait=0 st=c0000120 client=e10060 again=e10022
+Net/acceptex_cancel_accepted	0,e1168 wait=102 st=103 client=e10060
+Net/acceptex_cancel_closed	0,e0 wait=102 st=103 client=e10060 data=0 st=0 n=2
+Net/connect_again	e10035:0,10,10061 e10035:0,10,10061 e10035:0,10,10061 
+Net/connect_again_not_taken	0 then=0,10,0
+Net/connect_again_message	10,e10061 10,e10061 10,e10061 
+Net/close_once	0,20,0 then=102,0,0
+Net/close_once_late	0,20,0 selected_again=102,0,0
+Net/close_once_hard	0,20,10053 selected_again=102,0,0
+Net/close_first	read=102,0,0 close=0,20,0
+Net/close_once_message	20,e0 
+Net/udp_shut_unbound	e0 recv=e10022
+Net/udp_shut_0_open	e0 look=2rw recv=-10058 again=-10058 over=e10058 look=2rw send=1
+Net/udp_shut_2_open	e0 look=2rw recv=-10058 again=-10058 over=e10058 look=2rw send=-10058
+Net/udp_shut_0_peer	e0 look=2rw recv=-10058 again=-10058 over=e10058 look=2rw send=1
+Net/udp_shut_2_peer	e0 look=2rw recv=-10058 again=-10058 over=e10058 look=2rw send=-10058
+Net/udp_shut_event	102,0,0
+Net/udp_shut_under	102 packet=0,2
+Net/udp_nobody	4 4 4 4 look=2rw
+Net/udp_nobody_recv	-10054
+Net/udp_nobody_then_someone	3 got=3
+Net/big_block	0 4194304
+Net/big_nonblock	4194304 1w 4194304 0 -10035
+Net/big_nonblock_read	1 1w 1 bad=0
+Net/big_no_buffer	102 read=1 then=0 4194304
+Net/big_own_pair	4194304 got=4194304 end=0
+Net/big_both_ways	own=0 both=0 1 1
+Net/close_sending_one	first=0 last=0 all=1 bad=0 end=0
+Net/close_sending_many	first=0 last=c000013b all=0 bad=0 end=-10054
+Net/close_sending_many_shut	first=0 last=c0000120 all=1 bad=0 end=0
+Net/close_sending_huge_shut	first=0 last=c0000120 all=1 bad=0 end=0
+Net/close_sending_hard	first=0 last=0 all=0 bad=0 end=-10054
+Net/close_sending_many_shut_hard	first=0 last=c0000120 all=1 bad=0 end=0
+Net/close_sending_many_both_hard	first=0 last=c0000120 all=1 bad=0 end=0
+Net/close_sending_one_both	first=0 last=0 all=1 bad=0 end=0
+Net/exit_sending_small	0 all=0 bad=0 end=-10054
+Net/exit_sending_big	0 all=0 bad=0 end=-10054
+Net/exit_sending_big_closed	0 all=1 bad=0 end=0
+Net/exit_sending_huge_closed	0 all=1 bad=0 end=0
+Net/exit_sending_huge_shut	0 all=1 bad=0 end=0
+Net/exit_sending_over	0 all=0 bad=0 end=-10054
+Net/exit_sending_over_shut	0 all=1 bad=0 end=0
+Net/exit_sending_over_shut_closed	0 all=1 bad=0 end=0
+Net/close_shut_hard	recv=3,0 send=1
 Net/cleanup	e0 again=e10093

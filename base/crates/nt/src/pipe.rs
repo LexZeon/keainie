@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! 命名管道的规矩（ADR 0173）：建一个实例行不行、打开另一端行不行。不碰 Mac，管道真的怎么连在 host 那边。
-//! 依据：文档「NtCreateNamedPipeFile function」（14 个参数）和真 Windows 的答案（tools/nt-answers/q_pipe.h，题号写在规则旁边）。
+//! 命名管道的规矩（ADR 0173）：建一个实例行不行、打开另一端行不行、管道的样子和方式怎么答怎么改。不碰 Mac，管道真的怎么连在 host 那边。
+//! 依据：文档「NtCreateNamedPipeFile function」（14 个参数）、[MS-FSCC]「FilePipeInformation」「FilePipeLocalInformation」，
+//! 和真 Windows 的答案（tools/nt-answers/q_pipe.h、pipes.c（写成 Pipes/题），题号写在规则旁边）。
 
-use crate::file::{self, Open, FILE_OPENED, FILE_READ_DATA, FILE_WRITE_DATA};
-use crate::Status;
+use crate::file::{self, File, FileInformation, Open, FILE_OPENED, FILE_READ_DATA, FILE_WRITE_DATA};
+use crate::handles::Handles;
+use crate::{Host, Memory, Object, Status};
+use std::sync::Arc;
 
 /// 文档「NtCreateFile」的 CreateDisposition：管道只认这三种
 const FILE_OPEN: u32 = 1;
@@ -16,11 +19,135 @@ const FILE_DIRECTORY_FILE: u32 = 1;
 /// 文档「NtCreateFile」：FILE_CREATED 2
 pub const FILE_CREATED: u64 = 2;
 
-/// 一个管道定下来就不变的：哪个方向许另一端用（共享方式）、最多几个实例。
+/// 一个管道定下来就不变的：哪个方向许另一端用（共享方式）、最多几个实例、是不是一条一条的消息；两个配额是每个实例自己的。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Shape {
     pub share: u32,
     pub most: u32,
+    pub message: bool,
+    pub inbound: u32,
+    pub outbound: u32,
+}
+
+/// CreatePipe 建的那种（chromium/pipeinfo.c 的 PI/anonymous_read：字节流、两个方向、一个实例、两个配额都是 4096）
+pub const ANONYMOUS: Shape =
+    Shape { share: FILE_SHARE_READ | FILE_SHARE_WRITE, most: 1, message: false, inbound: 0x1000, outbound: 0x1000 };
+
+/// 管道现在怎样（[MS-FSCC]「FilePipeLocalInformation」的 NamedPipeState）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Disconnected = 1,
+    Listening = 2,
+    Connected = 3,
+    /// 对面关了
+    Closing = 4,
+}
+
+/// 一端的方式（[MS-FSCC]「FilePipeInformation」）：读的时候一条一条地读，还是当字节流；做不了的时候等不等。
+/// 每一端自己的：建的那端照建的时候给的，打开的那端一开始是字节流、等（Pipes/msg_server、msg_client）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Mode {
+    pub message: bool,
+    pub no_wait: bool,
+}
+
+/// 第 23 类：方式，两个 ULONG，能查能设
+pub const FILE_PIPE_INFORMATION: u32 = 23;
+/// 第 24 类：样子，10 个 ULONG，只能查
+pub const FILE_PIPE_LOCAL_INFORMATION: u32 = 24;
+
+impl Mode {
+    /// 两个数只能是 0、1，字节流的管道不能一条一条地读，都是 C000000D（Pipes/set_23_bad、set_23_bad_wait、anon_set_message）
+    pub fn new(message_type: bool, read: u32, completion: u32) -> Result<Mode, Status> {
+        if read > 1 || completion > 1 || read == 1 && !message_type {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        Ok(Mode { message: read == 1, no_wait: completion == 1 })
+    }
+    pub fn bytes(self) -> [u8; 8] {
+        let mut out = [0; 8];
+        (out[0], out[4]) = (self.message.into(), self.no_wait.into());
+        out
+    }
+    pub fn pack(self) -> u32 {
+        u32::from(self.message) | u32::from(self.no_wait) << 1
+    }
+    pub fn unpack(bits: u32) -> Mode {
+        Mode { message: bits & 1 != 0, no_wait: bits & 2 != 0 }
+    }
+}
+
+impl Shape {
+    /// 第 24 类（[MS-FSCC]「FilePipeLocalInformation」）。方向按建的那端说：只许对面写是进来 0，只许对面读是出去 1，
+    /// 都许是 2；两个配额两端答得一样，能写多少是这一端往外写的那个（Pipes/msg_server、msg_client、listening）。
+    /// 对面还没读走的不从能写多少里减（真 Windows 减，Pipes/anon_write_3 答 4093）：Mac 的套接字问不到对面攒着多少
+    pub fn local(&self, server: bool, instances: u32, readable: u32, state: State) -> [u8; 40] {
+        let way = match self.share & (FILE_SHARE_READ | FILE_SHARE_WRITE) {
+            FILE_SHARE_WRITE => 0,
+            FILE_SHARE_READ => 1,
+            _ => 2,
+        };
+        let room = if server { self.outbound } else { self.inbound };
+        let numbers = [
+            self.message.into(),
+            way,
+            self.most,
+            instances,
+            self.inbound,
+            readable,
+            self.outbound,
+            room,
+            state as u32,
+            server.into(),
+        ];
+        let mut out = [0; 40];
+        for (place, number) in out.as_chunks_mut::<4>().0.iter_mut().zip(numbers) {
+            place.copy_from_slice(&number.to_le_bytes());
+        }
+        out
+    }
+    /// 两个配额之和：管道两头的第 5 类都拿它当分配量（[`standard`]）
+    pub fn quota(&self) -> u64 {
+        u64::from(self.inbound) + u64::from(self.outbound)
+    }
+}
+
+/// 句柄指着的那个文件
+type PipeFile<H> = Arc<File<<H as Host>::File>>;
+
+/// 查第 23、24 类的参数：长度不够 C0000004（Pipes/get_23_short、get_24_short），先后同 `NtQueryInformationFile` 别的类；
+/// 要读属性的权限（文档「GetNamedPipeHandleState」）。答是哪个文件
+pub fn query_target<H: Host>(
+    handles: &Handles<Object<H>>,
+    memory: &impl Memory,
+    call: FileInformation,
+) -> Result<PipeFile<H>, Status> {
+    let size = |class| match class {
+        FILE_PIPE_INFORMATION => Some(8),
+        FILE_PIPE_LOCAL_INFORMATION => Some(40),
+        _ => None,
+    };
+    let file = file::information_file(handles, memory, call, size, |at, len| memory.can_write(at, len as usize))?;
+    match handles.get(call.file)?.access & file::FILE_READ_ATTRIBUTES {
+        0 => Err(Status::ACCESS_DENIED),
+        _ => Ok(file),
+    }
+}
+
+/// 设第 23 类的参数：长度不够 C0000004（Pipes/set_23_short），要写属性的权限（文档「SetNamedPipeHandleState」）。
+/// 答是哪个文件、给的两个数
+pub fn set_target<H: Host>(
+    handles: &Handles<Object<H>>,
+    memory: &impl Memory,
+    call: FileInformation,
+) -> Result<(PipeFile<H>, [u32; 2]), Status> {
+    let size = |class| (class == FILE_PIPE_INFORMATION).then_some(8);
+    let file = file::information_file(handles, memory, call, size, |at, len| memory.can_read(at, len as usize))?;
+    if handles.get(call.file)?.access & file::FILE_WRITE_ATTRIBUTES == 0 {
+        return Err(Status::ACCESS_DENIED);
+    }
+    let given = memory.read_i64(call.buffer).ok_or(Status::ACCESS_VIOLATION)? as u64;
+    Ok((file, [given as u32, (given >> 32) as u32]))
 }
 
 /// `NtCreateNamedPipeFile` 除了名字、句柄、IO_STATUS_BLOCK 以外的参数。
@@ -32,112 +159,35 @@ pub struct Create {
     pub options: u32,
     pub pipe_type: u32,
     pub read_mode: u32,
+    /// 做不了的时候等不等（文档第 10 个参数，FILE_PIPE_COMPLETE_OPERATION）
+    pub completion: u32,
     pub most: u32,
     /// 进来、出去的配额（文档第 12、13 个参数）
     pub inbound: u32,
     pub outbound: u32,
     /// 给了默认超时没有
-    pub timeout: bool,
+    /// 100 纳秒一份，负的是从现在起（文档第 14 个参数 DefaultTimeout）
+    pub timeout: Option<i64>,
 }
 
 impl Create {
-    /// 建出来的管道一头的样子。方向、最多几个照名字头一回定下来的（`shape`）
-    pub fn facts(&self, shape: Shape, server: bool) -> Facts {
-        let Create { pipe_type: kind, read_mode, inbound, outbound, .. } = *self;
-        Facts { kind, read_mode, share: shape.share, most: shape.most, inbound, outbound, server }
-    }
-}
-
-/// 管道的一头带着的、建好以后不变的：查管道信息（第 24 类，[`local`]）、标准信息（[`standard`]）用。交给别的进程时跟着走
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Facts {
-    /// 按消息写的（1）还是字节流（0）
-    pub kind: u32,
-    /// 建它的时候给的读法：按消息读（1）还是按字节（0）。打开的那一端总是从按字节开始（PM/connected）
-    pub read_mode: u32,
-    /// 哪个方向许另一端用（[`Shape::share`]）
-    pub share: u32,
-    pub most: u32,
-    pub inbound: u32,
-    pub outbound: u32,
-    /// 建实例的那一端
-    pub server: bool,
-}
-
-/// 管道一头的读法和等不等（文档「FILE_PIPE_INFORMATION」，第 23 类；SetNamedPipeHandleState 走它）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Mode {
-    /// 按消息读
-    pub messages: bool,
-    /// 空着读马上答 C00000D9，不等（PM/nowait_empty 232）
-    pub no_wait: bool,
-}
-
-impl Mode {
-    pub fn answer(self) -> [u32; 2] {
-        [self.messages.into(), self.no_wait.into()]
-    }
-}
-
-/// 管道的一头现在怎么样
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Now {
-    pub instances: u32,
-    /// 这一头现在能读几个字节、写了对面还没读的几个
-    pub readable: u32,
-    pub unread: u32,
-    pub state: State,
-}
-
-/// 文档「FILE_PIPE_LOCAL_INFORMATION」的 NamedPipeState
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum State {
-    Disconnected = 1,
-    Listening = 2,
-    Connected = 3,
-    Closing = 4,
-}
-
-impl Facts {
-    /// 刚建好、刚打开时的读法：打开的那一端按字节，都等
-    pub fn first_mode(&self) -> Mode {
-        Mode { messages: self.server && self.read_mode & 1 != 0, no_wait: false }
-    }
-    /// 设成 `asked`（读法、等不等）行不行：不认识的值、字节流的管道按消息读都是 C000000D（PM/bad、message_on_bytes）
-    pub fn mode(&self, asked: [u32; 2]) -> Result<Mode, Status> {
-        match asked {
-            [1, _] if self.kind & 1 == 0 => Err(Status::INVALID_PARAMETER),
-            [messages @ 0..=1, no_wait @ 0..=1] => Ok(Mode { messages: messages != 0, no_wait: no_wait != 0 }),
-            _ => Err(Status::INVALID_PARAMETER),
+    pub fn shape(&self) -> Shape {
+        Shape {
+            share: self.share,
+            most: self.most,
+            message: self.pipe_type & 1 != 0,
+            inbound: self.inbound,
+            outbound: self.outbound,
         }
     }
-    /// 两个配额之和：管道两头的第 5 类都拿它当分配量（[`standard`]）
-    pub fn quota(&self) -> u64 {
-        u64::from(self.inbound) + u64::from(self.outbound)
+    /// 没说等多久的 WaitNamedPipe 等多久
+    pub fn timeout(&self) -> std::time::Duration {
+        let time = self.timeout.unwrap_or(0).unsigned_abs();
+        std::time::Duration::new(time / 10_000_000, (time % 10_000_000) as u32 * 100)
     }
-    /// 第 24 类（文档「FILE_PIPE_LOCAL_INFORMATION」，tools/nt-answers/pipes.c 的 anon_*、msg_*、listening、full_shape）：
-    /// 种类、方向（0 进、1 出、2 都行）、最多和现在几个实例、进来的配额、能读几个、出去的配额、还能写几个、状态、是哪一端。
-    /// 配额两头答的一样；还能写几个是这一头写出去的那个方向的配额减掉对面还没读的，对面关了就是整个配额
-    pub fn local(&self, now: Now) -> [u32; 10] {
-        let way = match self.share & (FILE_SHARE_READ | FILE_SHARE_WRITE) {
-            FILE_SHARE_WRITE => 0,
-            FILE_SHARE_READ => 1,
-            _ => 2,
-        };
-        let mine = if self.server { self.outbound } else { self.inbound };
-        let unread = if now.state == State::Connected { now.unread } else { 0 };
-        [
-            self.kind & 1,
-            way,
-            self.most,
-            now.instances,
-            self.inbound,
-            now.readable,
-            self.outbound,
-            mine.saturating_sub(unread),
-            now.state as u32,
-            self.server.into(),
-        ]
+    /// 建的这一端的方式。[`check`] 查过了
+    pub fn mode(&self) -> Mode {
+        Mode { message: self.read_mode & 1 != 0, no_wait: self.completion & 1 != 0 }
     }
 }
 
@@ -163,7 +213,7 @@ pub fn check(call: &Create) -> Result<Open, Status> {
         // 实例最多 0 个（/most_zero）、当文件夹建（/folder_option）、不给默认超时（/no_timeout，文档写的「可选」，真 Windows 不认）
         || call.most == 0
         || call.options & FILE_DIRECTORY_FILE != 0
-        || !call.timeout;
+        || call.timeout.is_none();
     if bad {
         return Err(Status::INVALID_PARAMETER);
     }
@@ -207,39 +257,6 @@ pub fn other_end_allowed(shape: Shape, access: u32) -> Result<(), Status> {
 mod tests {
     use super::*;
 
-    /// tools/nt-answers/pipes.c 的 msg_server、msg_client、anon_write_3、anon_read_closed、listening、full_shape
-    #[test]
-    fn local_information_tells_the_two_ends_apart() {
-        let server = Facts { kind: 1, read_mode: 1, share: 3, most: 4, inbound: 1024, outbound: 512, server: true };
-        let now = Now { instances: 1, readable: 0, unread: 0, state: State::Connected };
-        assert_eq!(server.local(now), [1, 2, 4, 1, 1024, 0, 512, 512, 3, 1]);
-        let client = Facts { server: false, ..server };
-        assert_eq!(client.local(now), [1, 2, 4, 1, 1024, 0, 512, 1024, 3, 0]);
-        assert_eq!(client.local(Now { unread: 3, ..now })[7], 1021);
-        assert_eq!(client.local(Now { unread: 9999, ..now })[7], 0);
-        let closing = Now { readable: 100, unread: 3, state: State::Closing, ..now };
-        assert_eq!(server.local(closing)[5..], [100, 512, 512, 4, 1]);
-        let inbound = Facts { share: FILE_SHARE_WRITE, most: u32::MAX, inbound: 0, outbound: 0, ..server };
-        assert_eq!(inbound.local(Now { state: State::Listening, ..now }), [1, 0, u32::MAX, 1, 0, 0, 0, 0, 2, 1]);
-        assert_eq!(Facts { share: FILE_SHARE_READ, ..server }.local(now)[1], 1);
-    }
-
-    /// tools/nt-answers/chromium/pipemode.c 的 connected、message_on_bytes、bad
-    #[test]
-    fn only_a_message_pipe_can_be_read_by_message() {
-        let messages = Facts { kind: 1, read_mode: 1, share: 3, most: 4, inbound: 0, outbound: 0, server: true };
-        assert_eq!(messages.first_mode().answer(), [1, 0]);
-        assert_eq!(Facts { server: false, ..messages }.first_mode().answer(), [0, 0]);
-        assert_eq!(messages.mode([1, 1]).map(Mode::answer), Ok([1, 1]));
-        let bytes = Facts { kind: 0, read_mode: 0, ..messages };
-        assert_eq!(bytes.first_mode().answer(), [0, 0]);
-        assert_eq!(bytes.mode([0, 1]).map(Mode::answer), Ok([0, 1]));
-        for bad in [[1, 0], [2, 0], [0, 2]] {
-            assert_eq!(bytes.mode(bad), Err(Status::INVALID_PARAMETER), "{bad:?}");
-        }
-        assert_eq!(messages.mode([2, 0]), Err(Status::INVALID_PARAMETER));
-    }
-
     const READ_END: u32 = 0x8000_0000 | 0x100 | 0x10_0000;
     fn like_create_pipe() -> Create {
         Create {
@@ -249,10 +266,11 @@ mod tests {
             options: 0x20,
             pipe_type: 0,
             read_mode: 0,
+            completion: 0,
             most: 1,
             inbound: 0x1000,
             outbound: 0x1000,
-            timeout: true,
+            timeout: Some(-500_000),
         }
     }
 
@@ -268,15 +286,45 @@ mod tests {
             delete_pending: true,
             directory: false,
         };
-        let quota = |call: Create| call.facts(Shape { share: 3, most: 1 }, true).quota();
-        assert_eq!(standard(quota(call), 0), at(0));
-        assert_eq!(standard(quota(call), 2), at(2));
-        assert_eq!(quota(Create { inbound: 0x3000, outbound: 0x1000, ..call }), 0x4000);
-        assert_eq!(quota(Create { inbound: 0x1000, outbound: 0x2000, ..call }), 0x3000);
+        assert_eq!(standard(call.shape().quota(), 0), at(0));
+        assert_eq!(standard(call.shape().quota(), 2), at(2));
+        assert_eq!(Create { inbound: 0x3000, outbound: 0x1000, ..call }.shape().quota(), 0x4000);
+        assert_eq!(Create { inbound: 0x1000, outbound: 0x2000, ..call }.shape().quota(), 0x3000);
         // CreatePipe 大小给 0（standard_pipe）：借来的 kernelbase 两个配额都给 4096，答 0x2000
-        assert_eq!(quota(like_create_pipe()), 0x2000);
+        assert_eq!(like_create_pipe().shape().quota(), 0x2000);
         // 配额是 ULONG，两个加起来不会溢出
-        assert_eq!(quota(Create { inbound: u32::MAX, outbound: u32::MAX, ..call }), 2 * u64::from(u32::MAX));
+        assert_eq!(Create { inbound: u32::MAX, outbound: u32::MAX, ..call }.shape().quota(), 2 * u64::from(u32::MAX));
+    }
+
+    fn shape(share: u32, most: u32) -> Shape {
+        Shape { share, most, ..like_create_pipe().shape() }
+    }
+
+    /// Pipes/anon_set_message、set_23_bad、set_23_bad_wait
+    #[test]
+    fn a_byte_pipe_cannot_read_messages() {
+        assert_eq!(Mode::new(false, 1, 0), Err(Status::INVALID_PARAMETER));
+        assert_eq!(Mode::new(true, 2, 0), Err(Status::INVALID_PARAMETER));
+        assert_eq!(Mode::new(true, 0, 2), Err(Status::INVALID_PARAMETER));
+        for (read, completion) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let mode = Mode::new(true, read, completion).unwrap();
+            assert_eq!(mode.bytes(), [read as u8, 0, 0, 0, completion as u8, 0, 0, 0]);
+            assert_eq!(Mode::unpack(mode.pack()), mode);
+        }
+    }
+
+    /// Pipes/msg_server、msg_client、listening、anon_write_closed
+    #[test]
+    fn both_ends_describe_the_same_pipe() {
+        let numbers =
+            |bytes: [u8; 40]| -> Vec<u32> { bytes.as_chunks::<4>().0.iter().map(|b| u32::from_le_bytes(*b)).collect() };
+        let duplex = Shape { share: 3, most: 4, message: true, inbound: 1024, outbound: 512 };
+        assert_eq!(numbers(duplex.local(true, 1, 0, State::Connected)), [1, 2, 4, 1, 1024, 0, 512, 512, 3, 1]);
+        assert_eq!(numbers(duplex.local(false, 1, 0, State::Connected)), [1, 2, 4, 1, 1024, 0, 512, 1024, 3, 0]);
+        let inbound = Shape { share: 2, most: u32::MAX, message: true, inbound: 0, outbound: 0 };
+        assert_eq!(numbers(inbound.local(true, 1, 0, State::Listening)), [1, 0, u32::MAX, 1, 0, 0, 0, 0, 2, 1]);
+        let outbound = Shape { share: 1, message: false, ..inbound };
+        assert_eq!(numbers(outbound.local(false, 0, 7, State::Closing))[..6], [0, 1, u32::MAX, 0, 0, 7]);
     }
 
     #[test]
@@ -284,7 +332,7 @@ mod tests {
         let call = like_create_pipe();
         assert!(check(&call).is_ok());
         assert_eq!(decide(None, &call), Ok(FILE_CREATED));
-        let shape = Shape { share: FILE_SHARE_WRITE, most: 1 };
+        let shape = shape(FILE_SHARE_WRITE, 1);
         assert_eq!(decide(Some((shape, 1)), &call), Err(Status::INSTANCE_NOT_AVAILABLE));
         let unlimited = Shape { most: u32::MAX, ..shape };
         assert_eq!(decide(Some((unlimited, 1)), &call), Ok(FILE_OPENED));
@@ -294,7 +342,7 @@ mod tests {
         );
         assert_eq!(decide(None, &Create { disposition: FILE_OPEN, ..call }), Err(Status::OBJECT_NAME_NOT_FOUND));
         assert_eq!(check(&Create { access: 0, options: 0, ..call }), Err(Status::ACCESS_DENIED));
-        assert_eq!(check(&Create { timeout: false, ..call }), Err(Status::INVALID_PARAMETER));
+        assert_eq!(check(&Create { timeout: None, ..call }), Err(Status::INVALID_PARAMETER));
         assert_eq!(other_end_allowed(shape, FILE_READ_DATA), Err(Status::ACCESS_DENIED));
         assert_eq!(other_end_allowed(shape, FILE_WRITE_DATA), Ok(()));
     }

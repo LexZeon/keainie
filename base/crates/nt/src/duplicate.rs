@@ -116,7 +116,9 @@ fn which<H: Host>(handles: &Handles<Object<H>>, process: Handle) -> Result<Optio
 /// 不然看给的句柄属性，OBJ_INHERIT 就能继承（/then_duplicate_inherit_attribute）。不认识的位不报错（/bad_attributes）。
 ///
 /// 源、目标是别的进程的，对象经 `elsewhere` 拿来、放过去，规矩一样。没给 `elsewhere` 的（测试）答没做。
-/// 连源句柄一起关的，放不过去也关（文档「DuplicateHandle」的 DUPLICATE_CLOSE_SOURCE：不管成不成都关）。
+/// 连源句柄一起关的，不成也关（文档「DuplicateHandle」的 DUPLICATE_CLOSE_SOURCE：「This occurs regardless of any error
+/// status returned」），真 Windows 上权限不够、目标不对、放不过去都关（chromium/secname.c 的 `dup …`）；保护着的不关，
+/// 源进程的句柄自己就不能用的也不关（`dup source_no_right`）。
 #[allow(clippy::too_many_arguments)]
 pub fn duplicate<H: Host>(
     handles: &Handles<Object<H>>,
@@ -153,10 +155,22 @@ pub fn duplicate<H: Host>(
         handles.close(source);
         return Ok(0);
     }
-    let to = which(handles, target_process)?;
+    let to = which(handles, target_process).inspect_err(|_| match (&from, elsewhere) {
+        _ if !close_source => {}
+        // 保护着的关不掉，留着；别的关不成的（那边结束了）没有别的办法，答的还是目标为什么不对
+        (None, _) => drop(handles.close(source)),
+        (Some(from), Some(elsewhere)) => drop(elsewhere.close(from, source)),
+        (Some(_), None) => {}
+    })?;
     if from.is_some() || to.is_some() {
         let elsewhere = elsewhere.ok_or(Status::NOT_IMPLEMENTED)?;
-        return across(handles, elsewhere, from, source, to, access, attributes, options);
+        let mine = from.is_none();
+        let done = across(handles, elsewhere, from, source, to, access, attributes, options);
+        // 源句柄在别的进程那边的，`take`、`within` 已经关过
+        if mine && close_source {
+            handles.close(source);
+        }
+        return done;
     }
     here(handles, source, access, attributes, options)
 }
@@ -226,7 +240,7 @@ fn across<H: Host>(
         }
     }
     let (opened, has) = match &from {
-        // 线程的伪句柄总是调用的这条线程，不管源进程是谁（XD/their_pseudo_thread_is_mine）
+        // 线程的伪句柄总是调用的这条线程，不管源进程是谁（XD/their_pseudo_thread_is_mine）。`take` 找到了就关，拿不成也关
         Some(from) if source != CURRENT_THREAD => elsewhere.take(from, source, close_source)?,
         _ => match pseudo(source)? {
             Some(opened) => (opened, HandleFlags::default()),
@@ -242,9 +256,116 @@ fn across<H: Host>(
     };
     let flags = if options & DUPLICATE_SAME_ATTRIBUTES != 0 { has } else { HandleFlags::from_attributes(attributes) };
     let Some(to) = to else { return Ok(handles.insert_with(opened.object, access, flags, None)) };
-    let done = elsewhere.put(&to, opened.object, access, flags);
-    if from.is_none() && close_source {
-        handles.close(source);
+    elsewhere.put(&to, opened.object, access, flags)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bare::Bare;
+    use crate::Event;
+
+    /// 别的进程：2 号是跑着的子进程，3 号结束了
+    struct Kid(u32);
+    impl Process for Kid {
+        fn is_this_process(&self) -> bool {
+            self.0 == 1
+        }
+        fn id(&self) -> u32 {
+            self.0
+        }
+        fn end(&self, _: u32) -> Result<(), Status> {
+            Err(Status::NOT_IMPLEMENTED)
+        }
     }
-    done
+    type Os = Bare<Kid>;
+    type Table = Handles<Object<Os>>;
+
+    /// 子进程那边的句柄表
+    #[derive(Default)]
+    struct There(Table);
+    impl There {
+        fn up(&self, kid: &Kid) -> Result<&Table, Status> {
+            if kid.0 == 3 {
+                Err(Status::PROCESS_IS_TERMINATING)
+            } else {
+                Ok(&self.0)
+            }
+        }
+    }
+    impl Elsewhere<Os> for There {
+        fn take(&self, from: &Kid, source: Handle, close: bool) -> Result<Taken<Os>, Status> {
+            let table = self.up(from)?;
+            let found = table.describe(source, |_, _| false)?;
+            if close {
+                table.close(source);
+            }
+            Ok((found.opened, found.flags))
+        }
+        fn put(&self, to: &Kid, object: Object<Os>, access: u32, flags: HandleFlags) -> Result<Handle, Status> {
+            Ok(self.up(to)?.insert_with(object, access, flags, None))
+        }
+        fn close(&self, from: &Kid, source: Handle) -> Result<(), Status> {
+            match self.up(from)?.close(source) {
+                Status::SUCCESS => Ok(()),
+                status => Err(status),
+            }
+        }
+        fn within(&self, kid: &Kid, source: Handle, access: u32, attrs: u32, options: u32) -> Result<Handle, Status> {
+            duplicate(self.up(kid)?, None, CURRENT_PROCESS, source, CURRENT_PROCESS, access, attrs, options)
+        }
+        fn run(&self, _: &Kid, _: &str, _: &Parcel, _: Option<&Opened<Object<Os>>>) -> Result<Outcome, Status> {
+            Err(Status::NOT_IMPLEMENTED)
+        }
+    }
+
+    /// 只能等的事件：要改它（2），描述符是空的，不给
+    fn low(table: &Table) -> Handle {
+        let empty = crate::security::Given::nobody();
+        table.insert(Object::Event(Arc::new(Event::new(false, false))).secure(Some(empty)), 0x10_0000)
+    }
+
+    /// 真 Windows（tools/nt-answers/chromium/secname.c 的 `dup …`，Server 2025）：带 DUPLICATE_CLOSE_SOURCE 的，
+    /// 复制不成也关源句柄；保护着的、没带的、源进程的句柄不能用的不关
+    #[test]
+    fn a_failed_duplicate_still_closes_the_source() {
+        const CLOSE: u32 = DUPLICATE_CLOSE_SOURCE;
+        const ALL: u32 = PROCESS_ALL_ACCESS;
+        let (here, there) = (Table::default(), There::default());
+        let process = |id, access| here.insert(Object::Process(Arc::new(Kid(id))), access);
+        let (me, kid, gone) = (CURRENT_PROCESS, process(2, ALL), process(3, ALL));
+        let (closed_to_me, event) = (process(2, 0x1000), low(&here));
+        let (denied, bad) = (Status::ACCESS_DENIED, Status::INVALID_HANDLE);
+        for (what, from, to, access, options, status, alive) in [
+            ("access", me, me, 2, CLOSE, denied, false),
+            ("access_not_close", me, me, 2, 0, denied, true),
+            ("bad_target", me, 0x7FFC, 0, CLOSE | 2, bad, false),
+            ("bad_target_not_close", me, 0x7FFC, 0, 2, bad, true),
+            ("target_not_a_process", me, event, 0, CLOSE | 2, Status::OBJECT_TYPE_MISMATCH, false),
+            ("target_no_right", me, closed_to_me, 0, CLOSE | 2, denied, false),
+            ("to_kid_access", me, kid, 2, CLOSE, denied, false),
+            ("to_kid_access_not_close", me, kid, 2, 0, denied, true),
+            ("to_gone", me, gone, 0, CLOSE | 2, Status::PROCESS_IS_TERMINATING, false),
+            ("from_kid_access", kid, me, 2, CLOSE, denied, false),
+            ("from_kid_bad_target", kid, 0x7FFC, 0, CLOSE | 2, bad, false),
+            ("from_kid_bad_target_not_close", kid, 0x7FFC, 0, 2, bad, true),
+            ("within_kid_access", kid, kid, 2, CLOSE, denied, false),
+            ("source_no_right", closed_to_me, me, 0, CLOSE | 2, denied, true),
+        ] {
+            let table = if from == kid { &there.0 } else { &here };
+            let source = low(table);
+            let done = duplicate(&here, Some(&there), from, source, to, access, 0, options);
+            assert_eq!((done, table.get(source).is_ok()), (Err(status), alive), "{what}");
+            // 保护着的，怎么都不关
+            let kept = low(table);
+            table.protect_from_close(kept, true).unwrap();
+            assert_eq!(duplicate(&here, Some(&there), from, kept, to, access, 0, options), Err(status), "{what}");
+            assert!(table.get(kept).is_ok(), "{what}：保护着的");
+        }
+        // 关掉的号码空出来了，只还一次：接着开的两个不会是同一个号码
+        let source = low(&here);
+        assert_eq!(duplicate(&here, Some(&there), me, source, me, 2, 0, CLOSE), Err(denied));
+        let (one, two) = (low(&here), low(&here));
+        assert_eq!((one, one != two), (source, true));
+    }
 }
