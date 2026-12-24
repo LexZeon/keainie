@@ -1214,6 +1214,695 @@ static void extensions(void)
     closesocket(s);
 }
 
+/* 带 MSG_WAITALL 的收：不阻塞的、数据报的都不行，一个字节不动 */
+static int got(int r) { return r == SOCKET_ERROR ? -WSAGetLastError() : r; }
+static void limit(SOCKET s, DWORD ms) { setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (char *)&ms, sizeof ms); }
+static void waitall(void)
+{
+    SOCKET c, d, u;
+    struct sockaddr_in a = loop4(0);
+    char b[16];
+    WSABUF w = {10, b};
+    OVERLAPPED ov;
+    DWORD flags = MSG_WAITALL, n;
+    int e, r;
+    pair(&c, &d);
+    nonblock(c, 1);
+    e = got(recv(c, b, 10, MSG_WAITALL));
+    send(d, "abcd", 4, 0);
+    Sleep(50);
+    r = got(recv(c, b, 10, MSG_WAITALL));
+    send(d, "efghij", 6, 0);
+    Sleep(50);
+    memset(b, 0, sizeof b);
+    ANS("waitall_nonblock", "nothing=%d some=%d enough=%d", e, r, got(recv(c, b, 10, MSG_WAITALL)));
+    ANS("waitall_nonblock_peek", "%d", got(recv(c, b, 10, MSG_WAITALL | MSG_PEEK)));
+    memset(&ov, 0, sizeof ov);
+    ov.hEvent = WSACreateEvent();
+    e = err(WSARecv(c, &w, 1, &n, &flags, &ov, NULL));
+    ANS("waitall_nonblock_over", "e%d", e);
+    e = got(recv(c, b, 16, 0));
+    ANS("waitall_nonblock_left", "%d %s", e, b);
+    closesocket(c);
+    closesocket(d);
+    /* 阻塞的：当场收、重叠的都等到收满 */
+    pair(&c, &d);
+    memset(&ov, 0, sizeof ov);
+    ov.hEvent = WSACreateEvent();
+    flags = MSG_WAITALL;
+    e = err(WSARecv(c, &w, 1, NULL, &flags, &ov, NULL));
+    send(d, "abcd", 4, 0);
+    r = WaitForSingleObject(ov.hEvent, 200);
+    send(d, "efghij", 6, 0);
+    n = WaitForSingleObject(ov.hEvent, 2000);
+    ANS("waitall_over", "e%d part=%x all=%lx n=%d", e, r, n, (int)ov.InternalHigh);
+    send(d, "abcd", 4, 0);
+    Sleep(50);
+    limit(c, 300);
+    ANS("waitall_peek", "%d", got(recv(c, b, 10, MSG_WAITALL | MSG_PEEK)));
+    closesocket(c);
+    closesocket(d);
+    u = udp();
+    bind(u, (struct sockaddr *)&a, sizeof a);
+    a = name_of(u);
+    sendto(u, "xy", 2, 0, (struct sockaddr *)&a, sizeof a);
+    Sleep(50);
+    limit(u, 300);
+    e = got(recv(u, b, 10, MSG_WAITALL));
+    nonblock(u, 1);
+    r = got(recv(u, b, 10, MSG_WAITALL));
+    ANS("waitall_udp", "%d nonblock=%d left=%d", e, r, got(recv(u, b, 10, 0)));
+    closesocket(u);
+}
+
+/* 断了的、两边都不收不发了的、没连上的：选项照样设，对面是谁照样答 */
+static int set_int(SOCKET s, int level, int name, int v) { return err(setsockopt(s, level, name, (char *)&v, sizeof v)); }
+static int get_int(SOCKET s, int level, int name)
+{
+    int v = 0, n = sizeof v;
+    return err(getsockopt(s, level, name, (char *)&v, &n)) ? -2 : v;
+}
+static int peer_port(SOCKET s)
+{
+    struct sockaddr_in a = {0};
+    int n = sizeof a;
+    return err(getpeername(s, (struct sockaddr *)&a, &n)) ? -WSAGetLastError() : a.sin_port;
+}
+static void ended_peers(void)
+{
+    SOCKET c, d, l;
+    struct sockaddr_in at, a, me;
+    LINGER lg = {0, 0};
+    char b[8];
+    int e, n, p, k;
+    pair(&c, &d);
+    p = name_of(c).sin_port;
+    hard_close(c);
+    Sleep(50);
+    e = set_int(d, IPPROTO_TCP, TCP_NODELAY, 1);
+    n = get_int(d, IPPROTO_TCP, TCP_NODELAY);
+    k = set_int(d, SOL_SOCKET, SO_KEEPALIVE, 1);
+    ANS("reset_options", "nodelay=e%d,%d keepalive=e%d peer=%d", e, n, k, peer_port(d) == p);
+    e = err(recv(d, b, 8, 0));
+    k = set_int(d, SOL_SOCKET, SO_KEEPALIVE, 1);
+    ANS("reset_options_told", "e%d keepalive=e%d peer=%d", e, k, peer_port(d) == p);
+    closesocket(d);
+    pair(&c, &d);
+    p = name_of(c).sin_port;
+    shutdown(d, SD_BOTH);
+    e = err(setsockopt(d, SOL_SOCKET, SO_LINGER, (char *)&lg, sizeof lg));
+    k = set_int(d, IPPROTO_IP, IP_TTL, 33);
+    ANS("both_shut_options", "linger=e%d ttl=e%d peer=%d", e, k, peer_port(d) == p);
+    closesocket(c);
+    closesocket(d);
+    pair(&c, &d);
+    p = name_of(c).sin_port;
+    shutdown(d, SD_SEND);
+    closesocket(c);
+    Sleep(50);
+    e = set_int(d, IPPROTO_TCP, TCP_NODELAY, 1);
+    n = name_of(d).sin_port != 0;
+    ANS("both_closed_options", "nodelay=e%d name=%d peer=%d", e, n, peer_port(d) == p);
+    closesocket(d);
+    /* 接以前就断了的 */
+    l = listening(&at);
+    c = tcp();
+    connect(c, (struct sockaddr *)&at, sizeof at);
+    me = name_of(c);
+    hard_close(c);
+    Sleep(50);
+    n = sizeof a;
+    memset(&a, 0, sizeof a);
+    d = accept(l, (struct sockaddr *)&a, &n);
+    e = d == INVALID_SOCKET ? WSAGetLastError() : 0;
+    k = set_int(d, IPPROTO_TCP, TCP_NODELAY, 1);
+    p = err(recv(d, b, 8, 0));
+    ANS("accept_reset", "e%d len=%d same_port=%d nodelay=e%d recv=e%d peer=%d", e, n, a.sin_port == me.sin_port, k, p, peer_port(d) == me.sin_port);
+    closesocket(d);
+    /* 没连上：设的选项再连上还在 */
+    a = nobody();
+    c = tcp();
+    e = err(connect(c, (struct sockaddr *)&a, sizeof a));
+    n = set_int(c, IPPROTO_TCP, TCP_NODELAY, 1);
+    p = peer_port(c);
+    printf("Net/refused_options\te%d nodelay=e%d peer=%d", e, n, p);
+    e = err(connect(c, (struct sockaddr *)&at, sizeof at));
+    n = get_int(c, IPPROTO_TCP, TCP_NODELAY);
+    printf(" then=e%d nodelay=%d peer=%d\n", e, n, peer_port(c) == at.sin_port);
+    closesocket(c);
+    closesocket(l);
+    /* 数据报：定了对面才有，连到全 0 就没了 */
+    c = udp();
+    a = loop4(0);
+    bind(c, (struct sockaddr *)&a, sizeof a);
+    at = name_of(c);
+    e = peer_port(c);
+    connect(c, (struct sockaddr *)&at, sizeof at);
+    n = peer_port(c) == at.sin_port;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    p = err(connect(c, (struct sockaddr *)&a, sizeof a));
+    ANS("udp_peer", "%d then=%d none=e%d,%d", e, n, p, peer_port(c));
+    closesocket(c);
+}
+
+/* AcceptEx 接到的连接已经断了 */
+static void accept_ended(void)
+{
+    static const struct { int receive, late; } one[] = {{0, 0}, {32, 0}, {0, 1}, {32, 1}};
+    size_t i;
+    for (i = 0; i < sizeof one / sizeof *one; i++) {
+        struct sockaddr_in at, *la = NULL, *ra = NULL;
+        SOCKET l = listening(&at), a = tcp(), c = tcp();
+        char out[256], b[8];
+        DWORD n = 0;
+        OVERLAPPED ov;
+        int e = -1, ln = 0, rn = 0, p;
+        const char *s;
+        memset(out, 0x55, sizeof out);
+        memset(&ov, 0, sizeof ov);
+        port = CreateIoCompletionPort((HANDLE)l, NULL, 1, 1);
+        if (one[i].late) e = accept_ex(l, a, out, one[i].receive, 48, 48, &n, &ov) ? 0 : WSAGetLastError();
+        connect(c, (struct sockaddr *)&at, sizeof at);
+        p = name_of(c).sin_port;
+        if (one[i].late) Sleep(50);
+        hard_close(c);
+        Sleep(50);
+        if (!one[i].late) e = accept_ex(l, a, out, one[i].receive, 48, 48, &n, &ov) ? 0 : WSAGetLastError();
+        s = packet(1000);
+        accept_addrs(out, one[i].receive, 48, 48, (struct sockaddr **)&la, &ln, (struct sockaddr **)&ra, &rn);
+        printf("Net/acceptex_reset_%d_%s\te%d %s local=%d,%d remote=%d,%d", one[i].receive, one[i].late ? "later" : "before", e, s, ln, ln == 16 && la->sin_port == at.sin_port, rn, rn == 16 && ra->sin_port == p);
+        memset(&ov, 0, sizeof ov);
+        setsockopt(a, SOL_SOCKET, SO_UPDATE_ACCEPT_CONTEXT, (char *)&l, sizeof l);
+        e = accept_ex(l, a, out, 0, 48, 48, &n, &ov) ? 0 : WSAGetLastError();
+        printf(" again=e%d recv=e%d\n", e, err(recv(a, b, 8, 0)));
+        fflush(stdout);
+        closesocket(a);
+        closesocket(l);
+        CloseHandle(port);
+    }
+}
+
+/* 接到了、等头一批数据的 AcceptEx 归听的那个句柄撤 */
+static void accept_cancel(void)
+{
+    static const char *const name[] = {"one", "all", "thread", "accepted", "closed"};
+    int how;
+    for (how = 0; how < 5; how++) {
+        struct sockaddr_in at;
+        SOCKET l = listening(&at), a = tcp(), c = tcp();
+        char out[256], b[8];
+        DWORD n = 0, wait;
+        OVERLAPPED ov;
+        int r = 0, e;
+        memset(&ov, 0, sizeof ov);
+        ov.hEvent = WSACreateEvent();
+        accept_ex(l, a, out, 64, 48, 48, &n, &ov);
+        connect(c, (struct sockaddr *)&at, sizeof at);
+        Sleep(100);
+        SetLastError(0);
+        if (how == 0) r = CancelIoEx((HANDLE)l, &ov);
+        if (how == 1) r = CancelIoEx((HANDLE)l, NULL);
+        if (how == 2) r = CancelIo((HANDLE)l);
+        if (how == 3) r = CancelIoEx((HANDLE)a, NULL);
+        if (how == 4) r = closesocket(l);
+        e = GetLastError();
+        wait = WaitForSingleObject(ov.hEvent, 300);
+        limit(c, 200);
+        printf("Net/acceptex_cancel_%s\t%d,e%d wait=%lx st=%lx client=e%d", name[how], r, r ? 0 : e, wait, (unsigned long)ov.Internal, err(recv(c, b, 8, 0)));
+        if (how < 3) {
+            memset(&ov, 0, sizeof ov);
+            printf(" again=e%d", accept_ex(l, a, out, 0, 48, 48, &n, &ov) ? 0 : WSAGetLastError());
+        }
+        if (how == 4) {
+            send(c, "hi", 2, 0);
+            wait = WaitForSingleObject(ov.hEvent, 1000);
+            printf(" data=%lx st=%lx n=%d", wait, (unsigned long)ov.Internal, (int)ov.InternalHigh);
+        }
+        printf("\n");
+        fflush(stdout);
+        closesocket(a);
+        closesocket(c);
+        if (how != 4) closesocket(l);
+    }
+}
+
+/* 投给窗口的 FD_CONNECT、FD_CLOSE 各几条、带什么错误 */
+static char told[96];
+static LRESULT CALLBACK heard(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    if (m != WM_USER) return DefWindowProcA(h, m, w, l);
+    sprintf(told + strlen(told), "%x,e%d ", WSAGETSELECTEVENT(l), WSAGETSELECTERROR(l));
+    return 0;
+}
+static void pump(DWORD ms)
+{
+    DWORD end = GetTickCount() + ms;
+    MSG m;
+    while ((int)(end - GetTickCount()) > 0) {
+        while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageA(&m);
+        Sleep(5);
+    }
+}
+static HWND listener_window(void)
+{
+    WNDCLASSA k = {0};
+    k.lpfnWndProc = heard;
+    k.lpszClassName = "net";
+    RegisterClassA(&k);
+    return CreateWindowA("net", "", 0, 0, 0, 0, 0, HWND_MESSAGE, 0, 0, 0);
+}
+static const char *noted(SOCKET s, HANDLE ev, int bit, DWORD ms)
+{
+    static char out[8][64];
+    static int at;
+    char *o = out[at = (at + 1) & 7];
+    WSANETWORKEVENTS ne;
+    DWORD w = WaitForSingleObject(ev, ms);
+    memset(&ne, 0, sizeof ne);
+    WSAEnumNetworkEvents(s, ev, &ne);
+    sprintf(o, "%lx,%lx,%d", w, ne.lNetworkEvents, ne.iErrorCode[bit]);
+    return o;
+}
+
+/* 同一个套接字连了又连：每回连不上都说 */
+static void connect_again(void)
+{
+    struct sockaddr_in at, no = nobody();
+    SOCKET l = listening(&at), c = tcp();
+    HANDLE ev = WSACreateEvent();
+    HWND h = listener_window();
+    int i;
+    WSAEventSelect(c, ev, FD_CONNECT);
+    printf("Net/connect_again\t");
+    for (i = 0; i < 3; i++) {
+        int e = err(connect(c, (struct sockaddr *)&no, sizeof no));
+        printf("e%d:%s ", e, noted(c, ev, FD_CONNECT_BIT, 4000));
+    }
+    printf("\n");
+    /* 上一次的没来拿就再连：先又没连上，再连上 */
+    connect(c, (struct sockaddr *)&no, sizeof no);
+    WaitForSingleObject(ev, 4000);
+    ResetEvent(ev);
+    connect(c, (struct sockaddr *)&no, sizeof no);
+    i = WaitForSingleObject(ev, 4000);
+    ResetEvent(ev);
+    connect(c, (struct sockaddr *)&at, sizeof at);
+    ANS("connect_again_not_taken", "%x then=%s", i, noted(c, ev, FD_CONNECT_BIT, 4000));
+    closesocket(c);
+    c = tcp();
+    WSAAsyncSelect(c, h, WM_USER, FD_CONNECT);
+    told[0] = 0;
+    for (i = 0; i < 3; i++) {
+        connect(c, (struct sockaddr *)&no, sizeof no);
+        pump(2600);
+    }
+    ANS("connect_again_message", "%s", told);
+    closesocket(c);
+    closesocket(l);
+    DestroyWindow(h);
+}
+
+/* 对面先不发、再硬关：FD_CLOSE 只说一次 */
+static void close_once(void)
+{
+    SOCKET c, d;
+    HANDLE ev = WSACreateEvent(), other = WSACreateEvent();
+    HWND h = listener_window();
+    const char *s;
+    pair(&c, &d);
+    WSAEventSelect(c, ev, FD_READ | FD_CLOSE);
+    shutdown(d, SD_SEND);
+    s = noted(c, ev, FD_CLOSE_BIT, 1000);
+    hard_close(d);
+    ANS("close_once", "%s then=%s", s, noted(c, ev, FD_CLOSE_BIT, 200));
+    closesocket(c);
+    pair(&c, &d);
+    WSAEventSelect(c, ev, FD_READ | FD_CLOSE);
+    shutdown(d, SD_SEND);
+    Sleep(50);
+    hard_close(d);
+    Sleep(50);
+    s = noted(c, ev, FD_CLOSE_BIT, 1000);
+    WSAEventSelect(c, other, FD_READ | FD_CLOSE);
+    ANS("close_once_late", "%s selected_again=%s", s, noted(c, other, FD_CLOSE_BIT, 200));
+    closesocket(c);
+    pair(&c, &d);
+    WSAEventSelect(c, ev, FD_CLOSE);
+    hard_close(d);
+    s = noted(c, ev, FD_CLOSE_BIT, 1000);
+    WSAEventSelect(c, ev, FD_READ | FD_CLOSE);
+    ANS("close_once_hard", "%s selected_again=%s", s, noted(c, ev, FD_CLOSE_BIT, 200));
+    closesocket(c);
+    /* 关了以后才要的：照样说 */
+    pair(&c, &d);
+    closesocket(d);
+    Sleep(50);
+    WSAEventSelect(c, ev, FD_READ);
+    s = noted(c, ev, FD_CLOSE_BIT, 100);
+    WSAEventSelect(c, ev, FD_CLOSE);
+    ANS("close_first", "read=%s close=%s", s, noted(c, ev, FD_CLOSE_BIT, 1000));
+    closesocket(c);
+    pair(&c, &d);
+    WSAAsyncSelect(c, h, WM_USER, FD_READ | FD_CLOSE);
+    told[0] = 0;
+    shutdown(d, SD_SEND);
+    pump(200);
+    hard_close(d);
+    pump(200);
+    ANS("close_once_message", "%s", told);
+    closesocket(c);
+    DestroyWindow(h);
+}
+
+/* 数据报说过不收了：排着的、后来的都不给了，收就是 10058；正卡在收里的不叫醒，来了包照样给 */
+static struct { SOCKET s; HANDLE done; int ret; } under;
+static DWORD CALLBACK receive_one(void *p)
+{
+    char b[8];
+    (void)p;
+    under.ret = got(recv(under.s, b, 8, 0));
+    SetEvent(under.done);
+    return 0;
+}
+static void udp_shut(void)
+{
+    int i;
+    char b[8];
+    WSABUF w = {8, b};
+    DWORD n, flags;
+    OVERLAPPED ov;
+    struct sockaddr_in at, a;
+    SOCKET s = udp(), t;
+    int e = err(shutdown(s, SD_RECEIVE));
+    ANS("udp_shut_unbound", "e%d recv=e%d", e, err(recv(s, b, 8, 0)));
+    closesocket(s);
+    for (i = 0; i < 4; i++) {
+        int how = i & 1 ? SD_BOTH : SD_RECEIVE, peer = i >> 1, r;
+        const char *seen;
+        s = udp();
+        t = udp();
+        a = loop4(0);
+        bind(s, (struct sockaddr *)&a, sizeof a);
+        bind(t, (struct sockaddr *)&a, sizeof a);
+        at = name_of(s);
+        a = name_of(t);
+        if (peer) connect(s, (struct sockaddr *)&a, sizeof a);
+        sendto(t, "old", 3, 0, (struct sockaddr *)&at, sizeof at);
+        Sleep(50);
+        e = err(shutdown(s, how));
+        seen = look(s, 0);
+        sendto(t, "newer", 5, 0, (struct sockaddr *)&at, sizeof at);
+        Sleep(50);
+        limit(s, 300);
+        r = got(recv(s, b, 8, 0));
+        memset(&ov, 0, sizeof ov);
+        flags = 0;
+        printf("Net/udp_shut_%d_%s\te%d look=%s recv=%d again=%d", how, peer ? "peer" : "open", e, seen, r, got(recv(s, b, 8, 0)));
+        e = err(WSARecv(s, &w, 1, &n, &flags, &ov, NULL));
+        seen = look(s, 0);
+        printf(" over=e%d look=%s send=%d\n", e, seen, got(sendto(s, "q", 1, 0, (struct sockaddr *)&a, sizeof a)));
+        fflush(stdout);
+        closesocket(s);
+        closesocket(t);
+    }
+    {
+        HANDLE ev = WSACreateEvent();
+        s = udp();
+        a = loop4(0);
+        bind(s, (struct sockaddr *)&a, sizeof a);
+        WSAEventSelect(s, ev, FD_READ);
+        shutdown(s, SD_RECEIVE);
+        ANS("udp_shut_event", "%s", noted(s, ev, FD_READ_BIT, 200));
+        closesocket(s);
+        WSACloseEvent(ev);
+    }
+    s = udp();
+    t = udp();
+    a = loop4(0);
+    bind(s, (struct sockaddr *)&a, sizeof a);
+    at = name_of(s);
+    under.s = s;
+    under.done = CreateEventW(NULL, TRUE, FALSE, NULL);
+    CloseHandle(CreateThread(NULL, 0, receive_one, NULL, 0, NULL));
+    Sleep(100);
+    shutdown(s, SD_BOTH);
+    n = WaitForSingleObject(under.done, 200);
+    sendto(t, "xy", 2, 0, (struct sockaddr *)&at, sizeof at);
+    flags = WaitForSingleObject(under.done, 1000);
+    ANS("udp_shut_under", "%lx packet=%lx,%d", n, flags, under.ret);
+    closesocket(s);
+    closesocket(t);
+}
+
+/* 定了对面、对面没人收：发照样成，收才答 10054 */
+static void udp_nobody(void)
+{
+    SOCKET s = udp(), t = udp();
+    struct sockaddr_in a = loop4(0);
+    char b[8];
+    int i, r[4];
+    bind(t, (struct sockaddr *)&a, sizeof a);
+    a = name_of(t);
+    closesocket(t);
+    connect(s, (struct sockaddr *)&a, sizeof a);
+    for (i = 0; i < 4; i++) {
+        r[i] = got(send(s, "1234", 4, 0));
+        Sleep(50);
+    }
+    nonblock(s, 1);
+    ANS("udp_nobody", "%d %d %d %d look=%s", r[0], r[1], r[2], r[3], look(s, 100));
+    ANS("udp_nobody_recv", "%d", got(recv(s, b, 8, 0)));
+    t = udp();
+    bind(t, (struct sockaddr *)&a, sizeof a);
+    limit(t, 500);
+    r[0] = got(send(s, "now", 3, 0));
+    ANS("udp_nobody_then_someone", "%d got=%d", r[0], got(recv(t, b, 8, 0)));
+    closesocket(s);
+    closesocket(t);
+}
+
+/* 一发一大块：当场整块收下，关了、进程没了也要送到 */
+#define BIG (4 << 20)
+static char *big;
+static struct { SOCKET s; int size, ret; HANDLE done; } sending;
+static DWORD CALLBACK send_big(void *p)
+{
+    (void)p;
+    sending.ret = got(send(sending.s, big, sending.size, 0));
+    SetEvent(sending.done);
+    return 0;
+}
+static DWORD send_in_thread(SOCKET s, int size, DWORD ms)
+{
+    sending.s = s;
+    sending.size = size;
+    sending.ret = 0;
+    sending.done = CreateEventW(NULL, TRUE, FALSE, NULL);
+    CloseHandle(CreateThread(NULL, 0, send_big, NULL, 0, NULL));
+    return WaitForSingleObject(sending.done, ms);
+}
+static int bad_bytes;
+/* 收到完，答收到多少；`end` 是最后一次 recv 的答案 */
+static long long drain(SOCKET s, long long most, int *end)
+{
+    static char b[65536];
+    long long all = 0;
+    int r = 1, i;
+    limit(s, 5000);
+    while (all < most && (r = recv(s, b, most - all < (long long)sizeof b ? (int)(most - all) : (int)sizeof b, 0)) > 0) {
+        for (i = 0; i < r; i++) bad_bytes += b[i] != 7;
+        all += r;
+    }
+    if (end) *end = all < most ? got(r) : 1;
+    return all;
+}
+static DWORD CALLBACK own_pair(void *p)
+{
+    SOCKET c, d;
+    int r, end;
+    long long all;
+    pair(&c, &d);
+    r = got(send(c, big, BIG, 0));
+    shutdown(c, SD_SEND);
+    all = drain(d, 1LL << 40, &end);
+    ANS("big_own_pair", "%d got=%lld end=%d", r, all, end);
+    closesocket(c);
+    closesocket(d);
+    SetEvent(p);
+    return 0;
+}
+static DWORD CALLBACK one_side(void *p)
+{
+    SOCKET s = (SOCKET)p;
+    char *b = malloc(65536);
+    int all = 0, r = got(send(s, big, BIG, 0)), n;
+    while (all < BIG && (n = recv(s, b, 65536, 0)) > 0) all += n;
+    free(b);
+    return r == BIG && all == BIG;
+}
+static void big_sends(void)
+{
+    SOCKET c, d;
+    DWORD w, zero = 0, x[2] = {9, 9};
+    HANDLE done, h[2];
+    const char *s1, *s2;
+    int r, q;
+    big = malloc(BIG);
+    memset(big, 7, BIG);
+    pair(&c, &d);
+    w = send_in_thread(c, BIG, 1500);
+    ANS("big_block", "%lx %d", w, w ? 0 : sending.ret);
+    closesocket(d);
+    WaitForSingleObject(sending.done, 2000);
+    closesocket(c);
+    pair(&c, &d);
+    nonblock(c, 1);
+    r = got(send(c, big, BIG, 0));
+    s1 = look(c, 0);
+    q = got(send(c, big, BIG, 0));
+    s2 = look(c, 0);
+    ANS("big_nonblock", "%d %s %d %s %d", r, s1, q, s2, got(send(c, big, BIG, 0)));
+    r = drain(d, (long long)r + (q > 0 ? q : 0), NULL) == 2LL * BIG;
+    s1 = look(c, 1000);
+    ANS("big_nonblock_read", "%d %s %d bad=%d", r, s1, got(send(c, big, 1, 0)), bad_bytes);
+    closesocket(c);
+    closesocket(d);
+    /* 不要系统替它攒：等到都送走 */
+    pair(&c, &d);
+    setsockopt(c, SOL_SOCKET, SO_SNDBUF, (char *)&zero, sizeof zero);
+    w = send_in_thread(c, BIG, 500);
+    r = drain(d, BIG, NULL) == BIG;
+    q = WaitForSingleObject(sending.done, 2000);
+    ANS("big_no_buffer", "%lx read=%d then=%x %d", w, r, q, sending.ret);
+    closesocket(c);
+    closesocket(d);
+    /* 一条线程往自己的一对里先写再读；两头都先写再读 */
+    done = CreateEventW(NULL, TRUE, FALSE, NULL);
+    CloseHandle(CreateThread(NULL, 0, own_pair, done, 0, NULL));
+    w = WaitForSingleObject(done, 5000);
+    pair(&c, &d);
+    h[0] = CreateThread(NULL, 0, one_side, (void *)c, 0, NULL);
+    h[1] = CreateThread(NULL, 0, one_side, (void *)d, 0, NULL);
+    r = WaitForMultipleObjects(2, h, TRUE, 5000);
+    GetExitCodeThread(h[0], &x[0]);
+    GetExitCodeThread(h[1], &x[1]);
+    ANS("big_both_ways", "own=%lx both=%x %lu %lu", w, r, x[0], x[1]);
+    closesocket(c);
+    closesocket(d);
+}
+
+static void one_close(const char *name, int parts, int each, int shut, LINGER *lg)
+{
+    SOCKET c, d;
+    OVERLAPPED *ov = calloc(parts, sizeof *ov);
+    char *m = malloc((size_t)parts * each);
+    int i, end, bad;
+    long long all;
+    memset(m, 7, (size_t)parts * each);
+    pair(&c, &d);
+    if (lg) setsockopt(d, SOL_SOCKET, SO_LINGER, (char *)lg, sizeof *lg);
+    for (i = 0; i < parts; i++) {
+        WSABUF w = {each, m + (size_t)i * each};
+        ov[i].hEvent = WSACreateEvent();
+        WSASend(d, &w, 1, NULL, 0, &ov[i], NULL);
+    }
+    if (shut) shutdown(d, shut);
+    closesocket(d);
+    WaitForSingleObject(ov[parts - 1].hEvent, 1000);
+    /* 关了以后程序的内存随它改，送到的还是原来的 */
+    memset(m, 9, (size_t)parts * each);
+    Sleep(200);
+    bad_bytes = 0;
+    all = drain(c, 1LL << 40, &end);
+    bad = bad_bytes;
+    printf("Net/close_sending_%s\tfirst=%lx last=%lx all=%d bad=%d end=%d\n", name, (unsigned long)ov[0].Internal, (unsigned long)ov[parts - 1].Internal, all == (long long)parts * each, bad, end);
+    fflush(stdout);
+    closesocket(c);
+    free(m);
+    free(ov);
+}
+static void close_sending(void)
+{
+    LINGER hard = {1, 0};
+    one_close("one", 1, BIG, 0, NULL);
+    one_close("many", 64, 65536, 0, NULL);
+    one_close("many_shut", 64, 65536, SD_SEND, NULL);
+    one_close("huge_shut", 16, 1 << 20, SD_SEND, NULL);
+    one_close("hard", 1, BIG, 0, &hard);
+    one_close("many_shut_hard", 64, 65536, SD_SEND, &hard);
+    one_close("many_both_hard", 64, 65536, SD_BOTH, &hard);
+    one_close("one_both", 1, BIG, SD_BOTH, NULL);
+    /* 都送到了、说过不发了，再硬关：对面还能不能发，看得出硬没硬断 */
+    {
+        SOCKET c, d;
+        char b[8];
+        int first, second;
+        pair(&c, &d);
+        setsockopt(d, SOL_SOCKET, SO_LINGER, (char *)&hard, sizeof hard);
+        send(d, "abc", 3, 0);
+        shutdown(d, SD_SEND);
+        first = got(recv(c, b, 8, 0));
+        second = got(recv(c, b, 8, 0));
+        closesocket(d);
+        Sleep(200);
+        ANS("close_shut_hard", "recv=%d,%d send=%d", first, second, got(send(c, "x", 1, 0)));
+        closesocket(c);
+    }
+}
+
+/* 子进程连过来、发完马上结束：net.exe child <端口> <第几种> */
+static const struct { const char *name; int size, over, shut, close; } leaving[] = {
+    {"small", 1000, 0, 0, 0}, {"big", BIG, 0, 0, 0}, {"big_closed", BIG, 0, 0, 1}, {"huge_closed", 24 << 20, 0, 0, 1}, {"huge_shut", 24 << 20, 0, 1, 0},
+    {"over", BIG, 1, 0, 0}, {"over_shut", BIG, 1, 1, 0}, {"over_shut_closed", BIG, 1, 1, 1},
+};
+static void child(int to, int how)
+{
+    struct sockaddr_in at = loop4((unsigned short)to);
+    static OVERLAPPED ov[64];
+    SOCKET s = tcp();
+    int size = leaving[how].size, i;
+    char *m = malloc(size);
+    memset(m, 7, size);
+    connect(s, (struct sockaddr *)&at, sizeof at);
+    if (!leaving[how].over) send(s, m, size, 0);
+    else for (i = 0; i < 64; i++) {
+        WSABUF w = {65536, m + i * 65536};
+        WSASend(s, &w, 1, NULL, 0, &ov[i], NULL);
+    }
+    if (leaving[how].shut) shutdown(s, SD_SEND);
+    if (leaving[how].close) closesocket(s);
+    ExitProcess(0);
+}
+static void exit_sending(void)
+{
+    int how;
+    for (how = 0; how < (int)(sizeof leaving / sizeof *leaving); how++) {
+        struct sockaddr_in at;
+        SOCKET l = listening(&at), d;
+        char me[MAX_PATH], line[MAX_PATH + 40];
+        STARTUPINFOA si = {sizeof si};
+        PROCESS_INFORMATION pi;
+        DWORD w;
+        long long all;
+        int end;
+        GetModuleFileNameA(NULL, me, sizeof me);
+        sprintf(line, "\"%s\" child %d %d", me, ntohs(at.sin_port), how);
+        if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) continue;
+        d = accept(l, NULL, NULL);
+        w = WaitForSingleObject(pi.hProcess, 5000);
+        Sleep(200);
+        bad_bytes = 0;
+        all = drain(d, 1LL << 40, &end);
+        printf("Net/exit_sending_%s\t%lx all=%d bad=%d end=%d\n", leaving[how].name, w, all == leaving[how].size, bad_bytes, end);
+        fflush(stdout);
+        closesocket(d);
+        closesocket(l);
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+    }
+}
+
 int main(int argc, char **argv)
 {
     WSADATA w;
@@ -1221,6 +1910,7 @@ int main(int argc, char **argv)
 #define RUN(f) if (!*only || !strcmp(only, #f)) f()
     ANS("before_startup", "e%d", tcp() == INVALID_SOCKET ? WSAGetLastError() : 0);
     WSAStartup(0x202, &w);
+    if (argc > 3 && !strcmp(only, "child")) child(atoi(argv[2]), atoi(argv[3]));
     extensions();
     RUN(raw_afd);
     RUN(as_files);
@@ -1236,6 +1926,17 @@ int main(int argc, char **argv)
     RUN(blocking);
     RUN(binding);
     RUN(creating);
+    RUN(waitall);
+    RUN(ended_peers);
+    RUN(accept_ended);
+    RUN(accept_cancel);
+    RUN(connect_again);
+    RUN(close_once);
+    RUN(udp_shut);
+    RUN(udp_nobody);
+    RUN(big_sends);
+    RUN(close_sending);
+    RUN(exit_sending);
     {
         int e = err(WSACleanup());
         ANS("cleanup", "e%d again=e%d", e, err(WSACleanup()));
