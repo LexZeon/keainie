@@ -465,6 +465,7 @@ mod tests {
         assert_eq!(line, [0x10, 0xB0]);
         // 一样近的给前面那个（`Window/dibpal_pixel_bits_8` 的 C0C0C0 是 8 不是 192）
         assert_eq!(nearest(&[0, 5, 5], 5), 1);
+        assert_eq!(nearest(&[9, 0, 4], 2), 1, "两边一样远");
         put_index(4, &mut line, 0, 0xffff_fff8);
         assert_eq!(line[0], 0x80, "高出来的位不要");
     }

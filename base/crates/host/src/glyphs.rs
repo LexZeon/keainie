@@ -3,14 +3,17 @@
 //!
 //! - 每个字摆在哪由底座照 Windows 的字宽算好（[`base_nt::font`]），CoreText 只管字形长什么样；
 //! - 字形号是从同一个字体文件读的，用 PostScript 名建 CTFont（`CTFontCreateWithName`），建出来的名字对不上就不画；
+//!   程序自己带来的字体（[`Data`]）从字节建：`CTFontManagerCreateFontDescriptorsFromData`、`CTFontCreateWithFontDescriptor`；
 //! - 只用 CoreFoundation、CoreGraphics、CoreText 文档里的函数：`CFStringCreateWithBytes`、`CFEqual`、`CFRelease`、
+//!   `CFDataCreate`、`CFArrayGetCount`、`CFArrayGetValueAtIndex`、
 //!   `CTFontCreateWithName`、`CTFontCopyPostScriptName`、`CTFontDrawGlyphs`、`CTFontCreatePathForGlyph`、`CGPathApply`、`CGBitmapContextCreate`（只有透明度，
 //!   `kCGImageAlphaOnly`）、`CGContextSetShouldAntialias`、`CGContextSetShouldSmoothFonts`、`CGContextRelease`；
 //!   这几样不用在 Mac 的主线程上调。
 
 use std::collections::HashMap;
 use std::ffi::{c_void, CStr};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use base_nt::metrics::Rect;
 use base_nt::outline::{Step, SLANT};
@@ -39,6 +42,11 @@ type StringCreate = unsafe extern "C" fn(Ref, *const u8, isize, u32, u8) -> Ref;
 type Equal = unsafe extern "C" fn(Ref, Ref) -> u8;
 type Release = unsafe extern "C" fn(Ref);
 type FontCreate = unsafe extern "C" fn(Ref, f64, *const Transform) -> Ref;
+type DescribeData = unsafe extern "C" fn(Ref) -> Ref;
+type FontDescribed = unsafe extern "C" fn(Ref, f64, *const Transform) -> Ref;
+type DataCreate = unsafe extern "C" fn(Ref, *const u8, isize) -> Ref;
+type ArrayCount = unsafe extern "C" fn(Ref) -> isize;
+type ArrayAt = unsafe extern "C" fn(Ref, isize) -> Ref;
 type FontName = unsafe extern "C" fn(Ref) -> Ref;
 type DrawGlyphs = unsafe extern "C" fn(Ref, *const u16, *const Point, usize, Ref);
 type ContextCreate = unsafe extern "C" fn(*mut c_void, usize, usize, usize, usize, Ref, u32) -> Ref;
@@ -58,6 +66,11 @@ struct Api {
     equal: Equal,
     release: Release,
     font_create: FontCreate,
+    describe_data: DescribeData,
+    font_described: FontDescribed,
+    data_create: DataCreate,
+    array_count: ArrayCount,
+    array_at: ArrayAt,
     font_name: FontName,
     draw_glyphs: DrawGlyphs,
     context_create: ContextCreate,
@@ -99,6 +112,15 @@ fn api() -> Option<&'static Api> {
                 equal: std::mem::transmute::<*mut c_void, Equal>(find(c"CFEqual")?),
                 release: std::mem::transmute::<*mut c_void, Release>(find(c"CFRelease")?),
                 font_create: std::mem::transmute::<*mut c_void, FontCreate>(find(c"CTFontCreateWithName")?),
+                describe_data: std::mem::transmute::<*mut c_void, DescribeData>(find(
+                    c"CTFontManagerCreateFontDescriptorsFromData",
+                )?),
+                font_described: std::mem::transmute::<*mut c_void, FontDescribed>(find(
+                    c"CTFontCreateWithFontDescriptor",
+                )?),
+                data_create: std::mem::transmute::<*mut c_void, DataCreate>(find(c"CFDataCreate")?),
+                array_count: std::mem::transmute::<*mut c_void, ArrayCount>(find(c"CFArrayGetCount")?),
+                array_at: std::mem::transmute::<*mut c_void, ArrayAt>(find(c"CFArrayGetValueAtIndex")?),
                 font_name: std::mem::transmute::<*mut c_void, FontName>(find(c"CTFontCopyPostScriptName")?),
                 draw_glyphs: std::mem::transmute::<*mut c_void, DrawGlyphs>(find(c"CTFontDrawGlyphs")?),
                 context_create: std::mem::transmute::<*mut c_void, ContextCreate>(find(c"CGBitmapContextCreate")?),
@@ -113,6 +135,73 @@ fn api() -> Option<&'static Api> {
     .as_ref()
 }
 
+/// 程序自己带来的一个字体：整份文件的字节、是里头第几个、PostScript 名
+pub struct Data {
+    id: u64,
+    pub bytes: Arc<Vec<u8>>,
+    which: usize,
+    postscript: String,
+    /// CoreText 从这些字节认出来的几个（CFArray），头一回要字形时认
+    described: OnceLock<Option<Owned>>,
+}
+
+impl Data {
+    pub fn new(bytes: Arc<Vec<u8>>, which: usize, postscript: String) -> Data {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Data { id: NEXT.fetch_add(1, Ordering::Relaxed), bytes, which, postscript, described: OnceLock::new() }
+    }
+
+    /// 这个字体的 CTFont：几个里挑 PostScript 名对得上的，都对不上就照文件里的次序
+    fn font(&self, api: &Api, size: f64, matrix: &Transform) -> Option<Owned> {
+        let described = self.described.get_or_init(|| {
+            // 安全：字节和长度对得上，CFDataCreate 抄一份；建出来的数组自己放
+            unsafe {
+                let data = (api.data_create)(std::ptr::null(), self.bytes.as_ptr(), self.bytes.len() as isize);
+                if data.is_null() {
+                    return None;
+                }
+                let found = (api.describe_data)(data);
+                (api.release)(data);
+                (!found.is_null()).then(|| Owned(found as usize))
+            }
+        });
+        let all = described.as_ref()?.0 as Ref;
+        // 安全：`all` 是活的 CFArray，下标在个数里头
+        let made = |k: isize| unsafe {
+            let font = (api.font_described)((api.array_at)(all, k), size, matrix);
+            (!font.is_null()).then(|| Owned(font as usize))
+        };
+        // 安全：同上
+        let count = unsafe { (api.array_count)(all) };
+        let named = |font: &Owned| is_named(api, font.0 as Ref, &self.postscript);
+        (0..count).filter_map(made).find(named).or_else(|| {
+            let which = if count == 1 { 0 } else { self.which as isize };
+            (which < count).then(|| made(which)).flatten()
+        })
+    }
+}
+
+/// 从哪建 CTFont
+#[derive(Clone)]
+pub enum Source {
+    /// Mac 装好的：PostScript 名
+    Installed(String),
+    /// 程序自己带来的
+    Own(Arc<Data>),
+}
+
+/// CTFont 的 PostScript 名是不是 `name`
+fn is_named(api: &Api, font: Ref, name: &str) -> bool {
+    // 安全：`font` 是活的；字节和长度对得上，建出来的自己放
+    unsafe {
+        let wanted = (api.string_create)(std::ptr::null(), name.as_ptr(), name.len() as isize, UTF8, 0);
+        let got = (api.font_name)(font);
+        let same = !wanted.is_null() && !got.is_null() && (api.equal)(wanted, got) != 0;
+        [wanted, got].into_iter().filter(|s| !s.is_null()).for_each(|s| (api.release)(s));
+        same
+    }
+}
+
 /// 我们建的 CTFont（地址当数存）：最后一个用它的放手才放掉
 struct Owned(usize);
 
@@ -125,38 +214,59 @@ impl Drop for Owned {
     }
 }
 
-/// 建过的 CTFont：（PostScript 名、字号、斜不斜、横着拉多少）→ 字体（None 是建不出）
+/// 建过的 CTFont：（哪个字体、字号、斜不斜、横着拉多少）→ 字体（None 是建不出）
 type Fonts = HashMap<(String, i32, bool, u64), Option<Arc<Owned>>>;
+static FONTS: Mutex<Option<Fonts>> = Mutex::new(None);
 
-/// PostScript 名 `name`、每 em `ppem` 像素（斜不斜）的 CTFont；建过的留着，太多了清掉（别的线程正用着的由它手里那份留着）。
+fn fonts() -> MutexGuard<'static, Option<Fonts>> {
+    FONTS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// [`Fonts`] 里的名字：PostScript 名里不会有空格，程序自己带来的用空格开头
+fn key_of(data: &Data) -> String {
+    format!(" {}", data.id)
+}
+
+/// 程序拿走了自己带来的字体：建过的 CTFont 放掉
+pub fn forget(data: &Data) {
+    let name = key_of(data);
+    if let Some(fonts) = fonts().as_mut() {
+        fonts.retain(|key, _| key.0 != name);
+    }
+}
+
+/// 字体 `source`、每 em `ppem` 像素（斜不斜）的 CTFont；建过的留着，太多了清掉（别的线程正用着的由它手里那份留着）。
 /// 名字对不上答 None
-fn font(api: &Api, name: &str, ppem: i32, slant: bool, stretch: f64) -> Option<Arc<Owned>> {
-    static FONTS: OnceLock<Mutex<Fonts>> = OnceLock::new();
-    let fonts = FONTS.get_or_init(Default::default);
-    let key = (name.to_string(), ppem, slant, stretch.to_bits());
-    if let Some(f) = fonts.lock().unwrap_or_else(PoisonError::into_inner).get(&key) {
+fn font(api: &Api, source: &Source, ppem: i32, slant: bool, stretch: f64) -> Option<Arc<Owned>> {
+    let name = match source {
+        Source::Installed(name) => name.clone(),
+        Source::Own(data) => key_of(data),
+    };
+    let key = (name, ppem, slant, stretch.to_bits());
+    if let Some(f) = fonts().get_or_insert_default().get(&key) {
         return f.clone();
     }
-    // 安全：字节和长度对得上；建出来的自己放
-    let made = unsafe {
-        let wanted = (api.string_create)(std::ptr::null(), name.as_ptr(), name.len() as isize, UTF8, 0);
-        if wanted.is_null() {
-            return None;
+    let matrix = Transform { a: stretch, b: 0.0, c: if slant { SLANT } else { 0.0 }, d: 1.0, tx: 0.0, ty: 0.0 };
+    let made = match source {
+        Source::Own(data) => data.font(api, f64::from(ppem), &matrix),
+        Source::Installed(name) => {
+            // 安全：字节和长度对得上；建出来的自己放
+            let font = unsafe {
+                let wanted = (api.string_create)(std::ptr::null(), name.as_ptr(), name.len() as isize, UTF8, 0);
+                if wanted.is_null() {
+                    return None;
+                }
+                let font = (api.font_create)(wanted, f64::from(ppem), &matrix);
+                (api.release)(wanted);
+                font
+            };
+            let made = (!font.is_null()).then(|| Owned(font as usize));
+            made.filter(|font| is_named(api, font.0 as Ref, name))
         }
-        let matrix = Transform { a: stretch, b: 0.0, c: if slant { SLANT } else { 0.0 }, d: 1.0, tx: 0.0, ty: 0.0 };
-        let font = (api.font_create)(wanted, f64::from(ppem), &matrix);
-        let got = if font.is_null() { std::ptr::null() } else { (api.font_name)(font) };
-        let same = !got.is_null() && (api.equal)(wanted, got) != 0;
-        if !got.is_null() {
-            (api.release)(got);
-        }
-        (api.release)(wanted);
-        if !same && !font.is_null() {
-            (api.release)(font);
-        }
-        same.then(|| Arc::new(Owned(font as usize)))
-    };
-    let mut kept = fonts.lock().unwrap_or_else(PoisonError::into_inner);
+    }
+    .map(Arc::new);
+    let mut kept = fonts();
+    let kept = kept.get_or_insert_default();
     if kept.len() >= 1024 {
         kept.clear();
     }
@@ -164,9 +274,9 @@ fn font(api: &Api, name: &str, ppem: i32, slant: bool, stretch: f64) -> Option<A
     kept.entry(key).or_insert(made).clone()
 }
 
-/// 字体 `postscript`（每 em `units` 单位）里字形 `glyph` 的轮廓，坐标是字体单位。CoreText 装不上、字体建不出答 None；
+/// 字体 `source`（每 em `units` 单位）里字形 `glyph` 的轮廓，坐标是字体单位。CoreText 装不上、字体建不出答 None；
 /// 没有这个字形、什么也不画的（空格）是空的
-pub fn outline(postscript: &str, units: i32, glyph: u16) -> Option<Vec<Step>> {
+pub fn outline(source: &Source, units: i32, glyph: u16) -> Option<Vec<Step>> {
     /// 每一小段来一次：`into` 是收的地方
     unsafe extern "C" fn each(into: *mut c_void, element: *const Element) {
         // 安全：`into` 是下面那个 Vec，CoreGraphics 只在 CGPathApply 里头同步地叫；几个点照种类定
@@ -186,7 +296,7 @@ pub fn outline(postscript: &str, units: i32, glyph: u16) -> Option<Vec<Step>> {
         }
     }
     let api = api()?;
-    let font = font(api, postscript, units, false, 1.0)?;
+    let font = font(api, source, units, false, 1.0)?;
     let mut steps: Vec<Step> = Vec::new();
     // 安全：字体是活的；路径用完放掉；`each` 不留着 `steps`
     unsafe {
@@ -201,7 +311,7 @@ pub fn outline(postscript: &str, units: i32, glyph: u16) -> Option<Vec<Step>> {
 
 /// 一段用同一个字体画的字形
 pub struct Run<'a> {
-    pub postscript: &'a str,
+    pub source: &'a Source,
     pub ppem: i32,
     /// 字体文件不斜、要斜的
     pub slant: bool,
@@ -249,7 +359,7 @@ pub fn draw(runs: &[Run], ascent: i32, area: &Rect, smooth: bool) -> Option<Mask
         // CoreGraphics 的 y 从下往上：缓冲第一行是最上面
         let baseline = f64::from(area.bottom) - f64::from(ascent);
         for run in runs {
-            let Some(font) = font(api, run.postscript, run.ppem, run.slant, run.stretch) else { continue };
+            let Some(font) = font(api, run.source, run.ppem, run.slant, run.stretch) else { continue };
             let glyphs: Vec<u16> = run.glyphs.iter().map(|g| g.0).collect();
             for shift in 0..=i32::from(run.bold) {
                 let points: Vec<Point> = run
@@ -278,7 +388,7 @@ mod tests {
         .unwrap();
         let laid = arial.layout(&[0x57], false);
         let run = Run {
-            postscript: &arial.main.postscript,
+            source: &arial.main.source,
             ppem: 16,
             slant: false,
             bold: false,

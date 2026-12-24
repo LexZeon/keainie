@@ -419,6 +419,9 @@ static void where(const char *name)
 #include "w_zoom2.h"
 #include "w_classver.h"
 #include "w_edges.h"
+#include "w_blend.h"
+#include "w_more.h"
+#include "w_memfont.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -602,6 +605,9 @@ int main(void)
     probe_zoom2();
     probe_class_version();
     probe_edges();
+    probe_blend();
+    probe_more();
+    probe_memfont();
     printf("END\tok\n");
     return 0;
 }
