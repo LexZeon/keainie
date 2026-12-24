@@ -5,6 +5,7 @@
 
 use crate::handles::{Handle, HandleFlags, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
 use crate::process::{Process, PROCESS_DUP_HANDLE};
+use crate::remote::{Answer, Parcel};
 use crate::thread::Thread;
 use crate::{Host, Object, Status};
 use std::sync::Arc;
@@ -37,6 +38,15 @@ pub trait Elsewhere<H: Host>: Send + Sync {
         attributes: u32,
         options: u32,
     ) -> Result<Handle, Status>;
+    /// 在 `process` 里跑一个调用（[`crate::remote`]），`section` 是跟着过去的共享内存和它的权限。
+    /// 答那边的状态，和要写回的每一块在那边的地址、现在的内容
+    fn run(
+        &self,
+        process: &H::Process,
+        name: &str,
+        parcel: &Parcel,
+        section: Option<&Opened<Object<H>>>,
+    ) -> Result<(Status, Vec<Answer>), Status>;
 }
 
 /// 从别的进程拿来的：对象和那边的权限，那边句柄的标志

@@ -13,8 +13,9 @@ use crate::files::{self, MacFile};
 use crate::load::{self, Error};
 use crate::pages::MacPages;
 use crate::thread::{Process, Thread};
-use base_nt::handles::{Handle, HandleFlags};
+use base_nt::handles::{Handle, HandleFlags, Opened};
 use base_nt::process::{self, mac_exit_code, ThisProcess};
+use base_nt::remote::{Answer, Parcel};
 use base_nt::start::Start;
 use base_nt::{Host, Object, Status};
 use base_pe::{Image, DIR_TLS, FILE_DLL};
@@ -112,6 +113,9 @@ impl crate::peer::Owner for Calls<Mac, Current> {
     }
     fn peb(&self) -> u64 {
         self.this_process().peb
+    }
+    fn run(&self, name: &str, parcel: Parcel, section: Option<Opened<Object<Mac>>>) -> (Status, Vec<Answer>) {
+        self.run_for_another(name, parcel, section)
     }
 }
 

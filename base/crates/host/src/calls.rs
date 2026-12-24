@@ -161,6 +161,7 @@ mod menu;
 mod procinfo;
 mod raw;
 mod relate;
+mod remote;
 mod scroll;
 mod send;
 mod session;
@@ -1149,7 +1150,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             trace(format_args!("进 {name} {:x?}", (0..8).map(|i| arguments.get(i)).collect::<Vec<_>>()));
             #[cfg(feature = "count")]
             let started = crate::count::enter();
-            let status = handler.map_or(Status::NOT_IMPLEMENTED, |handler| handler(&self, &arguments));
+            let mut status = handler.map_or(Status::NOT_IMPLEMENTED, |handler| handler(&self, &arguments));
+            // 处理函数只管这个进程自己的：句柄指着别的进程的答没做，交到那边去跑
+            if status == Status::NOT_IMPLEMENTED {
+                status = self.run_on_another(name, &arguments).unwrap_or(status);
+            }
             #[cfg(feature = "count")]
             crate::count::leave(&entry.counter, started);
             #[cfg(feature = "trace")]
@@ -2359,34 +2364,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 文档「ReadProcessMemory」（`NtReadVirtualMemory` 的 5 个参数：进程、从哪读、放在哪、多少、读了多少放在哪）。真 Windows（q_process.h）：
-    /// 读了多少失败时也写（0，`no_vm_read`）；有一点读不了答 8000000D、一个字节也不给（`partial first_copied=0`、`unmapped`）；
-    /// 读 0 个成功。别的进程的内存还没做
+    /// 读了多少失败时也写（0，`no_vm_read`）；有一点读不了答 8000000D、那一块一个字节也不给（`partial first_copied=0`、`unmapped`）；
+    /// 读 0 个成功。别的进程的也一样，几页一块地搬（[`Self::copy_between`]，tools/nt-answers/firefox/xpart.c）
     fn read_virtual_memory(&self, a: &Arguments) -> Status {
-        let read = || {
-            if process::which(&self.handles, a.handle(0), PROCESS_VM_READ)?.is_some() {
-                return Err(Status::NOT_IMPLEMENTED);
-            }
-            let (from, size) = (a.get(1), a.get(3) as usize);
-            if size == 0 {
-                return Ok(0);
-            }
-            if !self.space.windows_readable(from, size as u64) || !self.memory.can_read(from, size) {
-                return Err(Status::PARTIAL_COPY);
-            }
-            let mut data = vec![0; size];
-            if !self.memory.read(from, &mut data) || !self.memory.write(a.get(2), &data) {
-                return Err(Status::PARTIAL_COPY);
-            }
-            Ok(size)
+        let (done, result) = match process::which(&self.handles, a.handle(0), PROCESS_VM_READ) {
+            Ok(from) => self.copy_between((from.as_deref(), a.get(1)), (None, a.get(2)), a.get(3)),
+            Err(status) => (0, Err(status)),
         };
-        let (status, done) = match read() {
-            Ok(done) => (Status::SUCCESS, done),
-            Err(status) => (status, 0),
-        };
-        if a.get(4) != 0 && !self.memory.write(a.get(4), &(done as u64).to_le_bytes()) {
+        if a.get(4) != 0 && !self.memory.write(a.get(4), &done.to_le_bytes()) {
             return Status::ACCESS_VIOLATION;
         }
-        status
+        result.err().unwrap_or(Status::SUCCESS)
     }
 
     /// 异步打开的管道现在没有东西可读：真 Windows 马上答 PENDING，有了才读完、写 IO_STATUS_BLOCK、触发事件、放完成端口的包

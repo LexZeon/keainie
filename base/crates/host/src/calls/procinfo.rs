@@ -87,7 +87,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             need_when_wrong: false,
         };
         let give = || {
-            info::check_process(&self.handles, a.handle(0))?;
+            // 是不是 32 位的：都不是，别的进程、已经结束的也答得出（tools/nt-answers/firefox/xmem.c 的 `wow64`、`gone_wow64`）
+            if class == PROCESS_WOW64_INFORMATION {
+                process::which(&self.handles, a.handle(0), info::QUERY_PROCESS)?;
+            } else {
+                info::check_process(&self.handles, a.handle(0))?;
+            }
             self.give(a.get(2), a.get(3) & 0xffff_ffff, a.get(4), &answer)
         };
         Some(give().err().unwrap_or(Status::SUCCESS))

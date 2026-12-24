@@ -18,6 +18,7 @@ use crate::carried::{Body, Carried, Fields, What};
 use crate::run::{Mac, MacProcess};
 use base_nt::duplicate::{Elsewhere, PROCESS_ALL_ACCESS};
 use base_nt::handles::{Handle, HandleFlags, Handles, Opened, CURRENT_PROCESS};
+use base_nt::remote::{Answer, Parcel};
 use base_nt::shared::{Shared, SharedKind, Shelf};
 use base_nt::{Event, Mutant, Object, Semaphore, Status};
 use std::collections::HashMap;
@@ -44,13 +45,15 @@ const WITHIN: u8 = 5;
 const WATCH: u8 = 6;
 /// 结束它：退出码。不答
 const END: u8 = 7;
+/// 在它里面跑一个调用（[`base_nt::remote`]）：名字、跟着来的共享内存（有的话：权限、[`Carried`]、fd）、参数 → 状态、要写回的每一块
+const RUN: u8 = 8;
 
 /// 你进了我的第几个作业。答完以后这条连接留着：来一个字节说「我没了你要不要跟着结束」，断开就是我没了，或者你不在里面了
-const JOIN: u8 = 8;
+const JOIN: u8 = 9;
 /// 我开的子进程（Mac 进程号、说没说要出去）进不进你的第几个作业
-const ADMIT: u8 = 9;
+const ADMIT: u8 = 10;
 /// 你在不在作业里：答 1、0
-const IN_A_JOB: u8 = 10;
+const IN_A_JOB: u8 = 11;
 
 /// 一条消息最长多少（只有先预留的共享内存提交过哪些段是变长的）
 const MOST: usize = 1 << 20;
@@ -354,6 +357,8 @@ pub trait Owner: Send + Sync {
     fn handles(&self) -> &Handles<Object<Mac>>;
     fn close(&self, handle: Handle) -> Status;
     fn peb(&self) -> u64;
+    /// 别的进程要在这里跑的一个调用
+    fn run(&self, name: &str, parcel: Parcel, section: Option<Opened<Object<Mac>>>) -> (Status, Vec<Answer>);
 }
 
 /// 开始听（见本模块的说明）。要在告诉父进程「装好了」以前：它一放行就可能往这边放句柄
@@ -520,6 +525,27 @@ fn answer(line: &UnixStream, owner: &impl Owner, kind: u8, mut from: Fields, fd:
             reply(crate::jobs::admit(job, mac, breakaway).map(|()| 0))
         }
         IN_A_JOB => reply(Ok(crate::jobs::here().into())),
+        RUN => {
+            let mut read = || {
+                let name = from.piece()?;
+                let name = String::from_utf8(name.to_vec()).ok()?;
+                let section = match from.byte()? {
+                    0 => None,
+                    _ => Some((from.number()?, from.carried()?)),
+                };
+                Some((name, section, Parcel::decode(from.0)?))
+            };
+            let (name, section, parcel) = read().ok_or_else(garbled)?;
+            let section = match section.map(|(access, carried)| (access, unpack(carried, fd, shelf))) {
+                Some((_, Err(status))) => return reply(Err(status)),
+                Some((access, Ok(object))) => Some(Opened { object, access }),
+                None => None,
+            };
+            let (status, answers) = owner.run(&name, parcel, section);
+            let body = Body::default().number(0).number(status.0).number(answers.len() as u32);
+            let body = answers.iter().fold(body, |body, (at, bytes)| body.wide(*at).piece(bytes));
+            send(line, &body.0, None)
+        }
         _ => Err(garbled()),
     }
 }
@@ -595,6 +621,14 @@ impl Peers {
     }
 }
 
+/// 在别的进程里跑完一个调用的答案（[`RUN`]）
+fn answers_in(mut answer: Fields) -> Option<(Status, Vec<Answer>)> {
+    let status = Status(answer.number()?);
+    let count = answer.number()?;
+    let answers = (0..count).map(|_| Some((answer.wide()?, answer.piece()?.to_vec()))).collect::<Option<_>>()?;
+    Some((status, answers))
+}
+
 fn handle_in(mut answer: Fields) -> Result<Handle, Status> {
     answer.wide().map(|handle| handle as Handle).ok_or(Status::UNSUCCESSFUL)
 }
@@ -641,5 +675,25 @@ impl Elsewhere<Mac> for Peers {
     ) -> Result<Handle, Status> {
         let body = Body::default().byte(WITHIN).wide(source as u64).number(access).number(attributes).number(options);
         self.ask(process, &body.0, None, |_, answer, _| handle_in(answer))
+    }
+
+    fn run(
+        &self,
+        process: &MacProcess,
+        name: &str,
+        parcel: &Parcel,
+        section: Option<&Opened<Object<Mac>>>,
+    ) -> Result<(Status, Vec<Answer>), Status> {
+        let shelf = crate::shared::named().map(|shelf| shelf as &'static dyn Shelf);
+        let body = Body::default().byte(RUN).piece(name.as_bytes());
+        let (mut body, fd) = match section {
+            None => (body.byte(0), None),
+            Some(section) => {
+                let (carried, fd) = pack(&section.object, shelf)?;
+                (body.byte(1).number(section.access).carried(&carried), fd)
+            }
+        };
+        body.0.extend_from_slice(&parcel.encode());
+        self.ask(process, &body.0, fd, |_, answer, _| answers_in(answer).ok_or(Status::UNSUCCESSFUL))
     }
 }

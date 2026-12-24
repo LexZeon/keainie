@@ -18,7 +18,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 文档「WriteProcessMemory」：进程、写到哪、从哪拿、多少、写了多少放在哪（可以不要）。真 Windows：
     /// 超出程序能用的地址 C0000005、写了多少也不写（`kernel`）；写 0 个成功，句柄都不看（`zero_bad_handle`）；
     /// 从哪拿的有一点读不了，一个也不写（`half_source`）；写到哪的碰到第一页不能写的就停，前面的算数（`partial` 写了 0x100）；
-    /// 不能写的都答 8000000D（只读、只执行、不许碰、没提交），保护页照样去掉保护（`guard`）。别的进程的内存还没做
+    /// 不能写的都答 8000000D（只读、只执行、不许碰、没提交），保护页照样去掉保护（`guard`）。
+    /// 别的进程的也一样，几页一块地搬（[`Self::copy_between`]，tools/nt-answers/firefox/xpart.c）
     pub(super) fn write_virtual_memory(&self, a: &Arguments) -> Status {
         let (to, from, size, done_at) = (a.get(1), a.get(2), a.get(3), a.get(4));
         let inside = |at: u64| at.checked_add(size).is_some_and(|end| end <= base_nt::space::HIGHEST + 1);
@@ -34,26 +35,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if size == 0 {
                 return Ok(());
             }
-            if process::which(&self.handles, a.handle(0), PROCESS_VM_WRITE)?.is_some() {
-                return Err(Status::NOT_IMPLEMENTED);
-            }
-            if !self.space.windows_readable(from, size) || !self.memory.can_read(from, size as usize) {
-                return Err(Status::PARTIAL_COPY);
-            }
-            let mut page = vec![0; PAGE as usize];
-            while done < size {
-                let at = to + done;
-                let step = (PAGE - at % PAGE).min(size - done);
-                let part = &mut page[..step as usize];
-                if !self.memory.read(from + done, part)
-                    || !self.space.windows_writable(at)
-                    || !self.memory.write(at, part)
-                {
-                    return Err(Status::PARTIAL_COPY);
-                }
-                done += step;
-            }
-            Ok(())
+            let into = process::which(&self.handles, a.handle(0), PROCESS_VM_WRITE)?;
+            let result;
+            (done, result) = self.copy_between((None, from), (into.as_deref(), to), size);
+            result
         };
         let status = write().err().unwrap_or(Status::SUCCESS);
         if done_at != 0 {

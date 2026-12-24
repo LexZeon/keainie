@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 对别的进程的内存做事：交到那边去跑，再把答案写回来（[`base_nt::remote`]，真 Windows 的答案 tools/nt-answers/firefox/xmem.c、xpart.c）。
+//!
+//! 平常的处理函数只管这个进程自己的，句柄指着别的进程就答 [`Status::NOT_IMPLEMENTED`]；分派的地方（[`Calls::by_number`]）看到它，
+//! 再来问 [`Calls::run_on_another`]。所以新加的处理函数不用管别的进程，只要参数表在 [`base_nt::remote::shape`] 里就行。
+//! 权限、参数对不对处理函数先看过了，走到这里的都是可以做的。
+//!
+//! 读、写内存的一次搬一块（[`COPY_AT_ONCE`]），自己的、别的进程的走同一段。
+
+use super::*;
+use base_nt::remote::{Answer, Argument, Kind, Parcel, COPY_AT_ONCE};
+
+const READ: &str = "NtReadVirtualMemory";
+const WRITE: &str = "NtWriteVirtualMemory";
+/// 哪个调用的参数也没有这么多：处理函数多看几个也读得到 0
+const MOST_ARGUMENTS: usize = 16;
+
+impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    /// `name` 这个调用的句柄指着别的进程、又交得过去的，在那边跑完，答状态；不是这样的答 None
+    pub(super) fn run_on_another(&self, name: &str, a: &Arguments) -> Option<Status> {
+        let kinds = base_nt::remote::shape(name)?;
+        let values: Vec<u64> = (0..kinds.len()).map(|which| a.get(which)).collect();
+        let given = |kind| kinds.iter().position(|&k| k == kind).map(|which| values[which] as Handle);
+        // 权限处理函数看过了，这里有哪一样都行
+        let process = process::which(&self.handles, given(Kind::Process)?, u32::MAX).ok()??;
+        let elsewhere = self.elsewhere.get()?;
+        let run = || {
+            let section = given(Kind::Section).map(|handle| self.handles.get(handle)).transpose()?;
+            if section.as_ref().is_some_and(|opened| !matches!(opened.object, Object::Section(_))) {
+                return Err(Status::OBJECT_TYPE_MISMATCH);
+            }
+            let parcel = Parcel::pack(kinds, &values, &self.memory)?;
+            let (status, answers) = elsewhere.run(&process, name, &parcel, section.as_ref())?;
+            parcel.settle(&values, answers, &self.memory)?;
+            Ok(status)
+        };
+        Some(run().unwrap_or_else(|status| status))
+    }
+
+    /// 别的进程要在这里跑的一个调用（[`crate::peer`]）：用平常的处理函数，进程句柄是 -1。跟着来的共享内存临时放进句柄表，跑完就关
+    pub(crate) fn run_for_another(
+        &self,
+        name: &str,
+        mut parcel: Parcel,
+        section: Option<base_nt::handles::Opened<Object<H>>>,
+    ) -> (Status, Vec<Answer>) {
+        let known = base_nt::remote::shape(name).is_some() || matches!(name, READ | WRITE);
+        let Some(handler) = Self::named(name).filter(|_| known) else { return (Status::NOT_IMPLEMENTED, Vec::new()) };
+        // 8 个字节对齐：处理函数照真 Windows 的规矩，没对齐的不收
+        let mut rooms: Vec<Vec<u64>> =
+            parcel.pieces.iter().map(|piece| vec![0; piece.bytes.len().div_ceil(8).max(1)]).collect();
+        let places: Vec<u64> = rooms.iter_mut().map(|room| room.as_mut_ptr() as u64).collect();
+        let handle = section.map(|opened| self.handles.insert(opened.object, opened.access));
+        let mut answers = Vec::new();
+        let run = parcel.unfold(&places, base_nt::handles::CURRENT_PROCESS as u64, handle.unwrap_or(0) as u64);
+        let status = run.map_or(Status::UNSUCCESSFUL, |mut values| {
+            values.resize(values.len().max(MOST_ARGUMENTS), 0);
+            for (piece, &place) in parcel.pieces.iter().zip(&places) {
+                // 安全：每块自己有地方，至少这么长，`rooms` 活到这个函数结束
+                unsafe { (place as *mut u8).copy_from_nonoverlapping(piece.bytes.as_ptr(), piece.bytes.len()) };
+            }
+            // 安全：参数都在 `values` 里，活到调用结束
+            let status = handler(self, &unsafe { Arguments::new(values.as_ptr()) });
+            for (piece, &place) in parcel.pieces.iter().zip(&places).filter(|(piece, _)| piece.writes) {
+                // 安全：同上；处理函数已经写完了
+                let now = unsafe { std::slice::from_raw_parts(place as *const u8, piece.bytes.len()) };
+                answers.push((place, now.to_vec()));
+            }
+            status
+        });
+        if let Some(handle) = handle {
+            self.close_handle(handle);
+        }
+        (status, answers)
+    }
+
+    /// 在 `process` 里读、写一块：答状态、做了多少、读到的
+    fn copy_on(
+        &self,
+        process: &H::Process,
+        at: u64,
+        size: u64,
+        source: Option<Vec<u8>>,
+    ) -> Result<(Status, u64, Vec<u8>), Status> {
+        let name = if source.is_some() { WRITE } else { READ };
+        let parcel = Parcel::copy(at, size, source);
+        debug_assert_eq!(parcel.arguments[0], Argument::Process);
+        let elsewhere = self.elsewhere.get().ok_or(Status::NOT_IMPLEMENTED)?;
+        let (status, mut answers) = elsewhere.run(process, name, &parcel, None).map_err(|status| match status {
+            // 已经结束的（`gone_read`、`gone_write`）
+            Status::PROCESS_IS_TERMINATING => Status::PARTIAL_COPY,
+            status => status,
+        })?;
+        let done = answers.pop().and_then(|(_, bytes)| Some(u64::from_le_bytes(*bytes.first_chunk()?)));
+        let content = answers.pop().map(|(_, bytes)| bytes).unwrap_or_default();
+        Ok((status, done.ok_or(Status::UNSUCCESSFUL)?.min(size), content))
+    }
+
+    /// 从 `at` 读一块：有一点不能读就一个字节也没有
+    fn read_piece(&self, other: Option<&H::Process>, at: u64, size: u64) -> Result<Vec<u8>, Status> {
+        if let Some(process) = other {
+            let (status, _, content) = self.copy_on(process, at, size, None)?;
+            return if status == Status::SUCCESS { Ok(content) } else { Err(status) };
+        }
+        let mut piece = vec![0; size as usize];
+        if self.space.windows_readable(at, size) && self.memory.read(at, &mut piece) {
+            Ok(piece)
+        } else {
+            Err(Status::PARTIAL_COPY)
+        }
+    }
+
+    /// 往 `at` 写一块，一页一页写到头一个不能写的为止。答写了多少，写全了没有
+    fn write_piece(&self, other: Option<&H::Process>, at: u64, piece: Vec<u8>) -> (u64, Result<(), Status>) {
+        let size = piece.len() as u64;
+        if let Some(process) = other {
+            return match self.copy_on(process, at, size, Some(piece)) {
+                Ok((Status::SUCCESS, done, _)) => (done, Ok(())),
+                Ok((status, done, _)) => (done, Err(status)),
+                Err(status) => (0, Err(status)),
+            };
+        }
+        let mut done = 0;
+        while done < size {
+            let to = at.wrapping_add(done);
+            let step = (PAGE - to % PAGE).min(size - done);
+            let part = &piece[done as usize..(done + step) as usize];
+            if !self.space.windows_writable(to) || !self.memory.write(to, part) {
+                return (done, Err(Status::PARTIAL_COPY));
+            }
+            done += step;
+        }
+        (done, Ok(()))
+    }
+
+    /// 从一个进程的 `source` 搬 `size` 个字节到另一个进程的 `to`（None 是这个进程）：答搬了多少、搬全了没有。
+    /// 碰到不能读的那块、不能写的那页就停，前面的算数（xpart.c 的 `10000_of_18000`、`half_buffer`、`hole`）
+    pub(super) fn copy_between(
+        &self,
+        (from, source): (Option<&H::Process>, u64),
+        (into, to): (Option<&H::Process>, u64),
+        size: u64,
+    ) -> (u64, Result<(), Status>) {
+        let mut done = 0;
+        while done < size {
+            let step = COPY_AT_ONCE.min(size - done);
+            let piece = match self.read_piece(from, source.wrapping_add(done), step) {
+                Ok(piece) => piece,
+                Err(status) => return (done, Err(status)),
+            };
+            let (wrote, result) = self.write_piece(into, to.wrapping_add(done), piece);
+            done += wrote;
+            if result.is_err() {
+                return (done, result);
+            }
+        }
+        (done, Ok(()))
+    }
+}

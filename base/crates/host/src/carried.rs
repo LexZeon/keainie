@@ -54,6 +54,12 @@ impl Body {
         self.0.extend_from_slice(&value.to_le_bytes());
         self
     }
+    /// 一段：多长、内容
+    pub(crate) fn piece(self, bytes: &[u8]) -> Body {
+        let mut body = self.number(bytes.len() as u32);
+        body.0.extend_from_slice(bytes);
+        body
+    }
     pub(crate) fn maybe(self, value: Option<u64>) -> Body {
         self.byte(value.is_some().into()).wide(value.unwrap_or(0))
     }
@@ -91,7 +97,13 @@ impl Body {
 
 pub(crate) struct Fields<'a>(pub(crate) &'a [u8]);
 
-impl Fields<'_> {
+impl<'a> Fields<'a> {
+    pub(crate) fn piece(&mut self) -> Option<&'a [u8]> {
+        let length = self.number()? as usize;
+        let (piece, rest) = self.0.split_at_checked(length)?;
+        self.0 = rest;
+        Some(piece)
+    }
     pub(crate) fn bytes<const N: usize>(&mut self) -> Option<[u8; N]> {
         let (head, rest) = self.0.split_first_chunk::<N>()?;
         self.0 = rest;

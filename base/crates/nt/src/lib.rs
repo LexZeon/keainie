@@ -64,6 +64,7 @@ pub mod raw_input;
 pub mod region;
 pub mod registrar;
 pub mod registry;
+pub mod remote;
 pub mod resolution;
 pub mod scroll;
 pub mod section;
