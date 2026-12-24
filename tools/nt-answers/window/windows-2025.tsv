@@ -3487,3 +3487,88 @@ Window/redraw_clip_null_invalidate_plain	1 | |
 Window/redraw_clip_null_validate	1 P:nc1 P:erase(0,0,200,150) C:nc1 C:erase(0,0,78,58) G:nc1 G:erase(0,0,30,20) D:nc1 D:erase(0,0,80,60) | P=0,0,200,150:2 C=0,0,78,58:2 G=0,0,30,20:2 D=0,0,80,60:2 | P:paint( 0,0,0,200,150) C:paint( 0,0,0,78,58) G:paint( 0,0,0,30,20) D:paint( 0,0,0,80,60)
 Window/redraw_clip_off	1 | |
 Window/redraw_bad	0 error=1400
+Window/tables_stock_1_0	ret=1 err=0 size=16 4x4 used=0 n=2 first=00000000,00ffffff,77777777 sum=00ffffff
+Window/tables_stock_1_1	ret=1 err=0 size=16 4x4 used=0 n=2 first=00000000,00ffffff,77777777 sum=00ffffff
+Window/tables_stock_1_2	ret=1 err=0 size=16 4x4 used=0 n=2 first=00000000,00ffffff,77777777 sum=00ffffff
+Window/tables_stock_1_3	ret=1 err=0 size=16 4x4 used=0 n=1 first=00010000,77777777,77777777 sum=00010000
+Window/tables_stock_1_4	ret=0 err=87 size=0 0x0 used=0 n=0 first=77777777,77777777,77777777 sum=00000000
+Window/tables_stock_4_0	ret=1 err=0 size=16 4x4 used=0 n=16 first=00000000,00800000,00008000 sum=f9488f00
+Window/tables_stock_4_1	ret=1 err=0 size=16 4x4 used=0 n=16 first=00000000,00800000,00008000 sum=f9488f00
+Window/tables_stock_4_2	ret=1 err=0 size=16 4x4 used=0 n=16 first=00000000,00800000,00008000 sum=f9488f00
+Window/tables_stock_4_3	ret=1 err=0 size=16 4x4 used=0 n=8 first=00010000,00030002,00050004 sum=71803008
+Window/tables_stock_4_4	ret=0 err=87 size=0 0x0 used=0 n=0 first=77777777,77777777,77777777 sum=00000000
+Window/tables_stock_8_0	ret=1 err=0 size=16 4x4 used=0 n=256 first=00000000,00800000,00008000 sum=1a885064
+Window/tables_stock_8_1	ret=1 err=0 size=16 4x4 used=0 n=256 first=00000000,00800000,00008000 sum=1a885064
+Window/tables_stock_8_2	ret=1 err=0 size=16 4x4 used=0 n=256 first=00000000,00800000,00008000 sum=1a885064
+Window/tables_stock_8_3	ret=1 err=0 size=16 4x4 used=0 n=128 first=00010000,00030002,00050004 sum=133f0080
+Window/tables_stock_8_4	ret=0 err=87 size=0 0x0 used=0 n=0 first=77777777,77777777,77777777 sum=00000000
+Window/tables_screen_1_0	ret=1 err=0 size=16 4x4 used=0 n=2 first=00000000,00ffffff,77777777 sum=00ffffff
+Window/tables_screen_1_1	ret=1 err=0 size=16 4x4 used=0 n=2 first=00000000,00ffffff,77777777 sum=00ffffff
+Window/tables_screen_1_2	ret=1 err=0 size=16 4x4 used=0 n=2 first=00000000,00ffffff,77777777 sum=00ffffff
+Window/tables_screen_1_3	ret=1 err=0 size=16 4x4 used=0 n=1 first=00010000,77777777,77777777 sum=00010000
+Window/tables_screen_1_4	ret=0 err=87 size=0 0x0 used=0 n=0 first=77777777,77777777,77777777 sum=00000000
+Window/tables_screen_4_0	ret=1 err=0 size=16 4x4 used=0 n=16 first=00000000,00800000,00008000 sum=f9488f00
+Window/tables_screen_4_1	ret=1 err=0 size=16 4x4 used=0 n=16 first=00000000,00800000,00008000 sum=f9488f00
+Window/tables_screen_4_2	ret=1 err=0 size=16 4x4 used=0 n=16 first=00000000,00800000,00008000 sum=f9488f00
+Window/tables_screen_4_3	ret=1 err=0 size=16 4x4 used=0 n=8 first=00010000,00030002,00050004 sum=71803008
+Window/tables_screen_4_4	ret=0 err=87 size=0 0x0 used=0 n=0 first=77777777,77777777,77777777 sum=00000000
+Window/tables_screen_8_0	ret=1 err=0 size=16 4x4 used=0 n=256 first=00000000,00800000,00008000 sum=1a885064
+Window/tables_screen_8_1	ret=1 err=0 size=16 4x4 used=0 n=256 first=00000000,00800000,00008000 sum=1a885064
+Window/tables_screen_8_2	ret=1 err=0 size=16 4x4 used=0 n=256 first=00000000,00800000,00008000 sum=1a885064
+Window/tables_screen_8_3	ret=1 err=0 size=16 4x4 used=0 n=128 first=00010000,00030002,00050004 sum=133f0080
+Window/tables_screen_8_4	ret=0 err=87 size=0 0x0 used=0 n=0 first=77777777,77777777,77777777 sum=00000000
+Window/tables_dib8_1_0	ret=1 err=0 size=16 4x4 used=0 n=2 first=00000000,00ffffff,77777777 sum=00ffffff
+Window/tables_dib8_1_1	ret=1 err=0 size=16 4x4 used=0 n=2 first=00000000,00ffffff,77777777 sum=00ffffff
+Window/tables_dib8_1_2	ret=1 err=0 size=16 4x4 used=0 n=2 first=00000000,00ffffff,77777777 sum=00ffffff
+Window/tables_dib8_1_3	ret=1 err=0 size=16 4x4 used=0 n=1 first=00010000,77777777,77777777 sum=00010000
+Window/tables_dib8_1_4	ret=0 err=87 size=0 0x0 used=0 n=0 first=77777777,77777777,77777777 sum=00000000
+Window/tables_dib8_4_0	ret=1 err=0 size=16 4x4 used=0 n=16 first=00000000,00800000,00008000 sum=f9488f00
+Window/tables_dib8_4_1	ret=1 err=0 size=16 4x4 used=0 n=16 first=00000000,00800000,00008000 sum=f9488f00
+Window/tables_dib8_4_2	ret=1 err=0 size=16 4x4 used=0 n=16 first=00000000,00800000,00008000 sum=f9488f00
+Window/tables_dib8_4_3	ret=1 err=0 size=16 4x4 used=0 n=8 first=00010000,00030002,00050004 sum=71803008
+Window/tables_dib8_4_4	ret=0 err=87 size=0 0x0 used=0 n=0 first=77777777,77777777,77777777 sum=00000000
+Window/tables_dib8_8_0	ret=1 err=0 size=16 4x4 used=0 n=256 first=00000000,00010203,00020406 sum=4e7e0180
+Window/tables_dib8_8_1	ret=1 err=0 size=16 4x4 used=0 n=256 first=00000000,00010203,00020406 sum=4e7e0180
+Window/tables_dib8_8_2	ret=1 err=0 size=16 4x4 used=0 n=256 first=00000000,00010203,00020406 sum=4e7e0180
+Window/tables_dib8_8_3	ret=1 err=0 size=16 4x4 used=0 n=128 first=00010000,00030002,00050004 sum=133f0080
+Window/tables_dib8_8_4	ret=0 err=87 size=0 0x0 used=0 n=0 first=77777777,77777777,77777777 sum=00000000
+Window/tables_dib4_1_0	ret=1 err=0 size=16 4x4 used=0 n=2 first=00000000,00ffffff,77777777 sum=00ffffff
+Window/tables_dib4_1_1	ret=1 err=0 size=16 4x4 used=0 n=2 first=00000000,00ffffff,77777777 sum=00ffffff
+Window/tables_dib4_1_2	ret=1 err=0 size=16 4x4 used=0 n=2 first=00000000,00ffffff,77777777 sum=00ffffff
+Window/tables_dib4_1_3	ret=1 err=0 size=16 4x4 used=0 n=1 first=00010000,77777777,77777777 sum=00010000
+Window/tables_dib4_1_4	ret=0 err=87 size=0 0x0 used=0 n=0 first=77777777,77777777,77777777 sum=00000000
+Window/tables_dib4_4_0	ret=1 err=0 size=16 4x4 used=0 n=16 first=00000000,00010203,00020406 sum=8b7eef7a
+Window/tables_dib4_4_1	ret=1 err=0 size=16 4x4 used=0 n=16 first=00000000,00010203,00020406 sum=8b7eef7a
+Window/tables_dib4_4_2	ret=1 err=0 size=16 4x4 used=0 n=16 first=00000000,00010203,00020406 sum=8b7eef7a
+Window/tables_dib4_4_3	ret=1 err=0 size=16 4x4 used=0 n=8 first=00010000,00030002,00050004 sum=71803008
+Window/tables_dib4_4_4	ret=0 err=87 size=0 0x0 used=0 n=0 first=77777777,77777777,77777777 sum=00000000
+Window/tables_dib4_8_0	ret=1 err=0 size=16 4x4 used=0 n=256 first=00000000,00800000,00008000 sum=1a885064
+Window/tables_dib4_8_1	ret=1 err=0 size=16 4x4 used=0 n=256 first=00000000,00800000,00008000 sum=1a885064
+Window/tables_dib4_8_2	ret=1 err=0 size=16 4x4 used=0 n=256 first=00000000,00800000,00008000 sum=1a885064
+Window/tables_dib4_8_3	ret=1 err=0 size=16 4x4 used=0 n=128 first=00010000,00030002,00050004 sum=133f0080
+Window/tables_dib4_8_4	ret=0 err=87 size=0 0x0 used=0 n=0 first=77777777,77777777,77777777 sum=00000000
+Window/mk_ddb_from0	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 00102030,00ff0000,000000ff | mask 1 00102030,00000000,00000000 | normal_bk 1 00008000,00ff0000,000000ff | transparent_bk 1 00102030,00ff0000,000000ff | mask_bk 1 00ffffff,00000000,00000000
+Window/mk_ddb_from4	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 00102030,00ff0000,000000ff | mask 1 00102030,00000000,00000000 | normal_bk 1 00008000,00ff0000,000000ff | transparent_bk 1 00102030,00ff0000,000000ff | mask_bk 1 00ffffff,00000000,00000000
+Window/mk_ddb_from8	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 00102030,00ff0000,000000ff | mask 1 00102030,00000000,00000000 | normal_bk 1 00008000,00ff0000,000000ff | transparent_bk 1 00102030,00ff0000,000000ff | mask_bk 1 00ffffff,00000000,00000000
+Window/mk_ddb_from24	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 00102030,00ff0000,000000ff | mask 1 00102030,00000000,00000000 | normal_bk 1 00008000,00ff0000,000000ff | transparent_bk 1 00102030,00ff0000,000000ff | mask_bk 1 00ffffff,00000000,00000000
+Window/mk_ddb_from32	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 00102030,00ff0000,000000ff | mask 1 00102030,00000000,00000000 | normal_bk 1 00008000,00ff0000,000000ff | transparent_bk 1 00102030,00ff0000,000000ff | mask_bk 1 00ffffff,00000000,00000000
+Window/mk_c8_from0	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 00102030,00ff0000,000000ff | mask 1 00102030,00000000,00000000 | normal_bk 1 00008000,00ff0000,000000ff | transparent_bk 1 00102030,00ff0000,000000ff | mask_bk 1 00ffffff,00000000,00000000
+Window/mk_c8_from4	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 00102030,00ff0000,000000ff | mask 1 00102030,00000000,00000000 | normal_bk 1 00008000,00ff0000,000000ff | transparent_bk 1 00102030,00ff0000,000000ff | mask_bk 1 00ffffff,00000000,00000000
+Window/mk_c8_from8	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 00102030,00ff0000,000000ff | mask 1 00102030,00000000,00000000 | normal_bk 1 00008000,00ff0000,000000ff | transparent_bk 1 00102030,00ff0000,000000ff | mask_bk 1 00ffffff,00000000,00000000
+Window/mk_c8_from24	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 00102030,00ff0000,000000ff | mask 1 00102030,00000000,00000000 | normal_bk 1 00008000,00ff0000,000000ff | transparent_bk 1 00102030,00ff0000,000000ff | mask_bk 1 00ffffff,00000000,00000000
+Window/mk_c8_from32	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 00102030,00ff0000,000000ff | mask 1 00102030,00000000,00000000 | normal_bk 1 00008000,00ff0000,000000ff | transparent_bk 1 00102030,00ff0000,000000ff | mask_bk 1 00ffffff,00000000,00000000
+Window/mk_c16_from0	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 00102030,00ff0000,000000ff | mask 1 00102030,00000000,00000000 | normal_bk 1 00008000,00ff0000,000000ff | transparent_bk 1 00102030,00ff0000,000000ff | mask_bk 1 00ffffff,00000000,00000000
+Window/mk_c16_from4	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 00102030,00ff0000,000000ff | mask 1 00102030,00000000,00000000 | normal_bk 1 00008000,00ff0000,000000ff | transparent_bk 1 00102030,00ff0000,000000ff | mask_bk 1 00ffffff,00000000,00000000
+Window/mk_c16_from8	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 00102030,00ff0000,000000ff | mask 1 00102030,00000000,00000000 | normal_bk 1 00008000,00ff0000,000000ff | transparent_bk 1 00102030,00ff0000,000000ff | mask_bk 1 00ffffff,00000000,00000000
+Window/mk_c16_from24	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 00102030,00ff0000,000000ff | mask 1 00102030,00000000,00000000 | normal_bk 1 00008000,00ff0000,000000ff | transparent_bk 1 00102030,00ff0000,000000ff | mask_bk 1 00ffffff,00000000,00000000
+Window/mk_c16_from32	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 00102030,00ff0000,000000ff | mask 1 00102030,00000000,00000000 | normal_bk 1 00008000,00ff0000,000000ff | transparent_bk 1 00102030,00ff0000,000000ff | mask_bk 1 00ffffff,00000000,00000000
+Window/mk_c24_from0	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 00102030,00ff0000,000000ff | mask 1 00102030,00000000,00000000 | normal_bk 1 00008000,00ff0000,000000ff | transparent_bk 1 00102030,00ff0000,000000ff | mask_bk 1 00ffffff,00000000,00000000
+Window/mk_c24_from4	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 00102030,00ff0000,000000ff | mask 1 00102030,00000000,00000000 | normal_bk 1 00008000,00ff0000,000000ff | transparent_bk 1 00102030,00ff0000,000000ff | mask_bk 1 00ffffff,00000000,00000000
+Window/mk_c24_from8	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 00102030,00ff0000,000000ff | mask 1 00102030,00000000,00000000 | normal_bk 1 00008000,00ff0000,000000ff | transparent_bk 1 00102030,00ff0000,000000ff | mask_bk 1 00ffffff,00000000,00000000
+Window/mk_c24_from24	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 00102030,00ff0000,000000ff | mask 1 00102030,00000000,00000000 | normal_bk 1 00008000,00ff0000,000000ff | transparent_bk 1 00102030,00ff0000,000000ff | mask_bk 1 00ffffff,00000000,00000000
+Window/mk_c24_from32	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 00102030,00ff0000,000000ff | mask 1 00102030,00000000,00000000 | normal_bk 1 00008000,00ff0000,000000ff | transparent_bk 1 00102030,00ff0000,000000ff | mask_bk 1 00ffffff,00000000,00000000
+Window/mk_c32_from0	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 00102030,00ff0000,000000ff | mask 1 00102030,00000000,00000000 | normal_bk 1 00008000,00ff0000,000000ff | transparent_bk 1 00102030,00ff0000,000000ff | mask_bk 1 00ffffff,00000000,00000000
+Window/mk_c32_from4	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 00102030,00ff0000,000000ff | mask 1 00102030,00000000,00000000 | normal_bk 1 00008000,00ff0000,000000ff | transparent_bk 1 00102030,00ff0000,000000ff | mask_bk 1 00ffffff,00000000,00000000
+Window/mk_c32_from8	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 00102030,00ff0000,000000ff | mask 1 00102030,00000000,00000000 | normal_bk 1 00008000,00ff0000,000000ff | transparent_bk 1 00102030,00ff0000,000000ff | mask_bk 1 00ffffff,00000000,00000000
+Window/mk_c32_from24	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 00102030,00ff0000,000000ff | mask 1 00102030,00000000,00000000 | normal_bk 1 00008000,00ff0000,000000ff | transparent_bk 1 00102030,00ff0000,000000ff | mask_bk 1 00ffffff,00000000,00000000
+Window/mk_c32_from32	0 | normal 1 00102030,00ff0000,000000ff | transparent 1 00102030,00ff0000,000000ff | mask 1 00102030,00000000,00000000 | normal_bk 1 00008000,00ff0000,000000ff | transparent_bk 1 00102030,00ff0000,000000ff | mask_bk 1 00ffffff,00000000,00000000

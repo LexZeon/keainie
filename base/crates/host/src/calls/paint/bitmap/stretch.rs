@@ -497,7 +497,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// `NtGdiGetDIBitsInternal(DC, 位图, 起始扫描线, 几条, 像素, BITMAPINFO *, 颜色用法, 像素大小, 头大小)`（文档「GetDIBits」）：
     /// 每像素位数给 0 只问格式，照位图填头（32 位的设备相关位图答 BI_BITFIELDS，真 Windows 的 Window/getdibits_query），答 1；
-    /// 像素给 NULL 只填图多大，答 1；不然读那几条扫描线写成要的格式（BI_RGB；32 位不用的那个字节是 0；1、4、8 位的连颜色表一起写），
+    /// 像素给 NULL、要 0 条的只填图多大和颜色表，答 1；不然读那几条扫描线写成要的格式（BI_RGB；32 位不用的那个字节是 0；1、4、8 位的连颜色表一起写），
     /// 答读了几条
     pub(crate) fn get_dibits(&self, a: &Arguments) -> Status {
         const CALL: &str = "NtGdiGetDIBitsInternal";
@@ -534,25 +534,41 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let (out_w, out_h, compression) = (word(&header, 4) as i32, word(&header, 8) as i32, word(&header, 16));
         if out_w <= 0 || out_h == 0 || i64::from(out_w) * i64::from(out_h).abs() > MOST_PIXELS {
+            // `Window/tables_*_4`：宽高给 0
+            self.set_last_error(base_nt::class::ERROR_INVALID_PARAMETER);
             return Status(0);
         }
         let stride = dib::stride(out_w, want);
         let size = stride * out_h.unsigned_abs() as usize;
         self.memory.write(at + 20, &(size as u32).to_le_bytes());
-        if bits == 0 {
-            if compression == dib::BI_BITFIELDS && want == 32 {
-                self.memory.write(at + u64::from(dib::INFO_HEADER), &super::STANDARD_MASKS);
-            }
-            return Status(1);
-        }
         // 32 位 BI_BITFIELDS 的写标准掩码、像素和 BI_RGB 的一样（真 Windows 的 `Window/dm_masks_read`，ADR 0291）
-        if compression == dib::BI_BITFIELDS && want == 32 {
+        let masked = compression == dib::BI_BITFIELDS && want == 32;
+        if masked {
             self.memory.write(at + u64::from(dib::INFO_HEADER), &super::STANDARD_MASKS);
-        } else if compression != dib::BI_RGB || !matches!(want, 1 | 4 | 8 | 16 | 24 | 32) {
+        } else if bits != 0 && (compression != dib::BI_RGB || !matches!(want, 1 | 4 | 8 | 16 | 24 | 32)) {
             self.not_done(CALL, u32::from(want) | compression << 16, Some("这种格式"));
             return Status(0);
         }
-        let Some((target, _)) = self.bitmap_target(handle) else { return Status(0) };
+        let target = self.bitmap_target(handle).map(|(target, _)| target);
+        // 1、4、8 位的：位数一样的 DIB section 给它自己的颜色表和号码，别的给系统的表、找最近的（Window/dibpal_read_*_as_*）；
+        // 只要格式、不要像素的也填（`Window/tables_*`：图像列表这么拿系统的表去建 8 位的 DIB）
+        let table = (compression == dib::BI_RGB && matches!(want, 1 | 4 | 8)).then(|| {
+            let own = target.as_ref().filter(|_| bpp == want).and_then(|target| self.table_of(target));
+            let same = own.is_some();
+            (own.unwrap_or_else(|| std::sync::Arc::new(dib::system_table(want))), same)
+        });
+        if let Some((table, _)) = &table {
+            let raw: Vec<u8> = if a.get(6) as u32 == super::table::DIB_PAL_COLORS {
+                (0..table.len() as u16).flat_map(u16::to_le_bytes).collect()
+            } else {
+                table.iter().flat_map(|color| color.to_le_bytes()).collect()
+            };
+            self.memory.write(at + u64::from(word(&header, 0)), &raw);
+        }
+        if bits == 0 || lines == 0 {
+            return Status(1);
+        }
+        let Some(target) = target else { return Status(0) };
         let count = lines.min((height as u32).saturating_sub(start));
         if count == 0 {
             return Status(0);
@@ -565,25 +581,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut pixels = Vec::new();
         let part = Rect { left: 0, top: first, right: w as i32, bottom: end };
         let mut line = vec![0u8; stride];
-        // 1、4、8 位的：位数一样的 DIB section 给它自己的颜色表和号码，别的给系统的表、找最近的（Window/dibpal_read_*_as_*）
-        let table = (want <= 8).then(|| {
-            let own = self.table_of(&target).filter(|_| bpp == want);
-            let same = own.is_some();
-            (own.unwrap_or_else(|| std::sync::Arc::new(dib::system_table(want))), same)
-        });
         let same = matches!(table, Some((_, true)));
         self.read_pixels_into(if same { target.by_number() } else { target }, part, &mut pixels);
-        if let Some((table, same)) = &table {
-            if !same {
-                let mut matcher = dib::Matcher::new(table);
-                pixels.iter_mut().for_each(|p| *p = matcher.index(*p));
-            }
-            let raw: Vec<u8> = if a.get(6) as u32 == super::table::DIB_PAL_COLORS {
-                (0..table.len() as u16).flat_map(u16::to_le_bytes).collect()
-            } else {
-                table.iter().flat_map(|color| color.to_le_bytes()).collect()
-            };
-            self.memory.write(at + u64::from(word(&header, 0)), &raw);
+        if let Some((table, false)) = &table {
+            let mut matcher = dib::Matcher::new(table);
+            pixels.iter_mut().for_each(|p| *p = matcher.index(*p));
         }
         for k in 0..count as usize {
             let row = if top_down { k } else { count as usize - 1 - k };

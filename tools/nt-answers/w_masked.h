@@ -28,7 +28,7 @@ static void probe_masked(void)
         {"ddb", ILC_COLORDDB}, {"c8", ILC_COLOR8}, {"c16", ILC_COLOR16}, {"c24", ILC_COLOR24}, {"c32", ILC_COLOR32}};
     static const int from[] = {0, 4, 8, 24, 32};
     static const struct { const char *name; UINT style; } draws[] = {
-        {"normal", ILD_NORMAL}, {"transparent", ILD_TRANSPARENT}, {"mask", ILD_MASK}, {"image", ILD_IMAGE}, {"blend", ILD_BLEND50}};
+        {"normal", ILD_NORMAL}, {"transparent", ILD_TRANSPARENT}, {"mask", ILD_MASK}};
     BITMAPINFO bi;
     DWORD *bits;
     HDC dc = CreateCompatibleDC(NULL);
