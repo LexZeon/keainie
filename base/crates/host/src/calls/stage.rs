@@ -83,6 +83,8 @@ pub(crate) fn start(answer: impl Fn(&str) -> Option<String> + Send + 'static) {
     let mut done = before.map_or(0, |text| text.matches('\n').count());
     let _ = std::thread::Builder::new().name("keainie-stage".into()).spawn(move || {
         loop {
+            // 不歇的话这条线程占满一个核（合并时丢过一次，tools/milestones/M9-vlc.sh 的「处理器」那一项抓得到）
+            std::thread::sleep(Duration::from_millis(40));
             // 清空了重写的从头做
             let Some(text) = read(&folder) else { continue };
             // 最后一行没写完的（没有换行）等写完
