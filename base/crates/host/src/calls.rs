@@ -1263,7 +1263,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn query_security(&self, a: &Arguments) -> Status {
         // 伪句柄有全部权限
         let opened = match a.handle(0) {
-            CURRENT_PROCESS => <H::Process as process::Process>::this().map(|p| Object::Process(Arc::new(p))).ok_or(Status::NOT_IMPLEMENTED),
+            CURRENT_PROCESS => <H::Process as process::Process>::this()
+                .map(|p| Object::Process(Arc::new(p)))
+                .ok_or(Status::NOT_IMPLEMENTED),
             CURRENT_THREAD => base_nt::thread::Thread::current().map(Object::Thread).ok_or(Status::NOT_IMPLEMENTED),
             handle => return self.query_security_of(self.handles.get(handle).map(|o| (o.object, o.access)), a),
         };
@@ -2214,8 +2216,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             let flags =
                 given.as_ref().map_or_else(HandleFlags::default, |name| HandleFlags::from_attributes(name.flags));
-            let target =
-                other.or_else(<H::Process as process::Process>::this).ok_or(Status::NOT_IMPLEMENTED)?;
+            let target = other.or_else(<H::Process as process::Process>::this).ok_or(Status::NOT_IMPLEMENTED)?;
             let handle = self.handles.insert_with(Object::Process(Arc::new(target)), granted, flags, None);
             self.memory.write(a.get(0), &(handle as u64).to_le_bytes());
             Ok(())
@@ -7510,13 +7511,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// 第 9、18 类里的名字：盘上的文件是不带盘符的路径，命名管道的两头是管道的名字（Pipe/name_server、name_client、all）
+    fn file_name(&self, file: &crate::files::MacFile) -> Result<String, Status> {
+        if let Some(name) = file.pipe_name() {
+            return Ok(String::from_utf16_lossy(&name));
+        }
+        self.drives.windows_name(&file.mac_path()?).ok_or(Status::NOT_IMPLEMENTED)
+    }
+
     /// 查名字（第 9 类，ADR 0254）：经哪个名字开的答哪个（几个名字的见 [`crate::files::MacFile::mac_path`]），不带盘符
     fn query_name(&self, call: FileInformation) -> Status {
         let named = || -> Result<(Vec<u8>, Status), Status> {
             let file = file::name_query(&self.handles, &self.memory, call)?;
-            let mac = file.storage().mac_path()?;
-            let name = self.drives.windows_name(&mac).ok_or(Status::NOT_IMPLEMENTED)?;
-            Ok(file::name_bytes(&name, call.length))
+            let name = self.file_name(file.storage())?;
+            Ok(match file.storage().pipe_name() {
+                Some(_) => file::pipe_name_bytes(&name, call.length),
+                None => file::name_bytes(&name, call.length),
+            })
         };
         match named() {
             Ok((bytes, status)) => {
@@ -7541,9 +7552,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 &self.memory,
                 FileInformation { class: file::FILE_NAME_INFORMATION, ..call },
             )?;
-            let mac = opened.storage().mac_path()?;
-            let name = self.drives.windows_name(&mac).ok_or(Status::NOT_IMPLEMENTED)?;
-            Ok(file::all_bytes(fixed, &name, call.length))
+            Ok(file::all_bytes(fixed, &self.file_name(opened.storage())?, call.length))
         };
         match whole() {
             Ok((bytes, status)) => {

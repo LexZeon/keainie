@@ -194,7 +194,11 @@ fn connect_sockets(calls: &Arc<Calls<Mac, Current>>) {
 }
 
 /// 父进程交过来的句柄放到同样的号码上（ADR 0211「后来」）。要在开别的句柄以前放。返回放好的号码。
-fn place_inherited(calls: &Calls<Mac, Current>, inherited: Vec<Inherited>, fds: Vec<OwnedFd>) -> Result<Vec<Handle>, Error> {
+fn place_inherited(
+    calls: &Calls<Mac, Current>,
+    inherited: Vec<Inherited>,
+    fds: Vec<OwnedFd>,
+) -> Result<Vec<Handle>, Error> {
     let (mut placed, mut fds) = (Vec::new(), fds.into_iter());
     let shelf = crate::shared::named().map(|shelf| shelf as _);
     for Inherited { handle, access, protect, what } in inherited {
@@ -374,7 +378,7 @@ pub fn run_in_ntdll(
     });
     connect_sockets(&calls);
     let weak = Arc::downgrade(&calls);
-    crate::calls::stage::start(move |line| weak.upgrade().map_or_else(String::new, |calls| calls.stage_line(line)));
+    crate::calls::stage::start(move |line| weak.upgrade().and_then(|calls| calls.stage_answer(line)));
     let inherited = place_inherited(&calls, inherited, inherited_fds)?;
     calls.watch_faults();
     let system = system_folder(ntdll)?;

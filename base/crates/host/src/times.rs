@@ -28,9 +28,8 @@ pub fn started(mac: u32) -> Option<u64> {
     let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
     // 安全：给的是这个结构和它多大
     let got = unsafe { libc::proc_pidinfo(mac as i32, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
-    (got == size).then(|| {
-        base_nt::info::system_time_from_unix(info.pbi_start_tvsec as i64, info.pbi_start_tvusec as i64 * 1000)
-    })
+    (got == size)
+        .then(|| base_nt::info::system_time_from_unix(info.pbi_start_tvsec as i64, info.pbi_start_tvusec as i64 * 1000))
 }
 
 /// 同一个用户的另一个进程用了多少 CPU：内核、用户。结束了、还没收尾的也问得到，收了尾的问不到。
@@ -49,16 +48,14 @@ pub fn cpu_of(mac: u32) -> Option<(u64, u64)> {
         let (mut hertz, mut size) = (0u64, std::mem::size_of::<u64>());
         // 安全：给的是 8 个字节的地方和它多大
         let got = unsafe {
-            libc::sysctlbyname(
-                c"hw.tbfrequency".as_ptr(),
-                (&raw mut hertz).cast(),
-                &mut size,
-                std::ptr::null_mut(),
-                0,
-            )
+            libc::sysctlbyname(c"hw.tbfrequency".as_ptr(), (&raw mut hertz).cast(), &mut size, std::ptr::null_mut(), 0)
         };
         // 问不到：英特尔处理器上一格是一纳秒
-        if got == 0 && hertz != 0 { hertz } else { 1_000_000_000 }
+        if got == 0 && hertz != 0 {
+            hertz
+        } else {
+            1_000_000_000
+        }
     });
     let hundreds = |count: u64| (u128::from(count) * 10_000_000 / u128::from(frequency)) as u64;
     Some((hundreds(info.ri_system_time), hundreds(info.ri_user_time)))

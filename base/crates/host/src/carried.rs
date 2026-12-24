@@ -70,8 +70,12 @@ impl Body {
             What::Event(s) => self.byte(1).number(s.index).wide(s.serial),
             What::Semaphore(s) => self.byte(2).number(s.index).wide(s.serial),
             What::Mutant(s) => self.byte(3).number(s.index).wide(s.serial),
-            What::File(crate::files::Passed { keeps_position, root, quota, socket }) => {
+            What::File(crate::files::Passed { keeps_position, root, quota, pipe, socket }) => {
                 let body = self.byte(4).byte((*keeps_position).into()).byte((*root).into()).maybe(*quota);
+                // 管道的名字：几个字加一（0 是不是管道），后面跟着名字
+                let units = pipe.as_deref().unwrap_or_default();
+                let mut body = body.number(pipe.as_ref().map_or(0, |name| name.len() as u32 + 1));
+                body.0.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
                 body.wide(socket.map_or(0, |socket| socket.pack()))
             }
             What::Section(shape) => {
@@ -128,13 +132,16 @@ impl Fields<'_> {
                 keeps_position: self.byte()? != 0,
                 root: self.byte()? != 0,
                 quota: self.maybe()?,
+                pipe: match self.number()? {
+                    0 => None,
+                    count => Some((1..count).map(|_| self.bytes().map(u16::from_le_bytes)).collect::<Option<_>>()?),
+                },
                 socket: crate::net::Carried::unpack(self.wide()?),
             }),
             5 => {
                 let (protect, attributes, size) = (self.number()?, self.number()?, self.wide()?);
                 let count = self.number()? as usize;
-                let committed =
-                    (0..count).map(|_| Some(self.wide()?..self.wide()?)).collect::<Option<Vec<_>>>()?;
+                let committed = (0..count).map(|_| Some(self.wide()?..self.wide()?)).collect::<Option<Vec<_>>>()?;
                 What::Section(base_nt::section::Shape { protect, attributes, size, committed })
             }
             6 => What::Process(self.number()?, self.maybe()?.map(|code| code as u32)),
@@ -150,7 +157,10 @@ mod tests {
     #[test]
     fn everything_carried_reads_back_the_same() {
         let shared = Shared { index: 7, serial: 0x1_2345_6789 };
-        let passed = |quota| crate::files::Passed { keeps_position: true, root: false, quota, socket: None };
+        let passed = |quota: Option<u64>| {
+            let pipe = quota.map(|_| "LOCAL\\雪".encode_utf16().collect());
+            crate::files::Passed { keeps_position: true, root: false, quota, pipe, socket: None }
+        };
         let socket = crate::net::Carried {
             create: base_nt::socket::Create { family: 23, kind: 1, protocol: 6 },
             listening: true,
@@ -158,7 +168,8 @@ mod tests {
             bound: true,
             nonblocking: true,
         };
-        let shape = |committed| base_nt::section::Shape { protect: 4, attributes: 0x400_0000, size: 1 << 33, committed };
+        let shape =
+            |committed| base_nt::section::Shape { protect: 4, attributes: 0x400_0000, size: 1 << 33, committed };
         for what in [
             What::Event(shared),
             What::Semaphore(shared),
@@ -166,6 +177,7 @@ mod tests {
             What::File(passed(None)),
             What::File(passed(Some(0x2000))),
             What::File(crate::files::Passed { socket: Some(socket), ..passed(None) }),
+            What::File(crate::files::Passed { pipe: Some(Vec::new()), ..passed(None) }),
             What::Section(shape(vec![])),
             What::Section(shape(vec![0..0x1000, 0x3000..0x8000])),
             What::Process(123, None),

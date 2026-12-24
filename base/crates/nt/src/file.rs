@@ -1156,13 +1156,18 @@ pub fn name_query<H: Host>(
 }
 
 /// 第 9 类的答案：4 个字节的名字长度（字节数），再是名字（UTF-16，不带结尾的 0），给的地方有 `room` 个字节。
-/// 放不下时写放得下的、长度照全的写，答 80000005（文档「NtQueryInformationFile」的 STATUS_BUFFER_OVERFLOW；没问过）
+/// 放不下时写放得下的整个字（给 11 个字节写 10 个，/name_room_11）、长度照全的写，答 80000005
 pub fn name_bytes(name: &str, room: u32) -> (Vec<u8>, Status) {
+    pipe_name_bytes(name, room & !1)
+}
+
+/// 命名管道的第 9 类：同 [`name_bytes`]，只是放不下时单数个字节也写满（给 9 个写 9 个，Pipe/name_room_9）
+pub fn pipe_name_bytes(name: &str, room: u32) -> (Vec<u8>, Status) {
     let wide: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let mut out = (wide.len() as u32).to_le_bytes().to_vec();
     out.extend_from_slice(&wide);
     if out.len() > room as usize {
-        out.truncate(room as usize & !1);
+        out.truncate(room as usize);
         (out, Status::BUFFER_OVERFLOW)
     } else {
         (out, Status::SUCCESS)
@@ -1558,6 +1563,9 @@ mod tests {
         assert_eq!(whole.len(), 20);
         let (part, status) = name_bytes("\\d\\y.dat", 9);
         assert_eq!((status, part.len(), &part[..4]), (Status::BUFFER_OVERFLOW, 8, &16u32.to_le_bytes()[..]));
+        // 管道的单数个字节也写满（Pipe/name_room_9）
+        let (part, status) = pipe_name_bytes("\\d\\y.dat", 9);
+        assert_eq!((status, part.len(), &part[..4]), (Status::BUFFER_OVERFLOW, 9, &16u32.to_le_bytes()[..]));
     }
 
     #[test]

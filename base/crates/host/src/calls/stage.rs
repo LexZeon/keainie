@@ -6,6 +6,9 @@
 //! - `move <x> <y>`、`left|right|middle down|up <x> <y>`、`click|double|rclick <x> <y>`、`wheel <格>`（Windows 屏幕坐标）
 //! - `key <虚拟键，十六进制> [down|up]`（不给是按一下）；`text <可见的 ASCII 字>`；`wait <毫秒>`
 //!
+//! 子进程和它的父进程用同一个文件夹，一条命令几个进程都看得见：没有看得见的窗口的子进程不理也不答；
+//! 有的话，子进程的 `shot` 存成 `<文件>.<进程号>.bmp`，不盖掉父进程的。
+//!
 //! 键鼠走真的那条路（[`crate::mac_input::deliver`]）。只在不开窗口时管用：开着窗口的用 `KEAINIE_BASE_FAKE_INPUT`。
 //! 程序看到的是一台 1920×1080 的显示器
 
@@ -58,18 +61,20 @@ pub(crate) fn on() -> bool {
     *ON.get_or_init(|| crate::cocoa::headless() && std::env::var_os("KEAINIE_BASE_STAGE").is_some())
 }
 
-/// 照环境变量开始盯，一行命令交给 `answer`；没给、开着窗口的什么也不做
-pub(crate) fn start(answer: impl Fn(&str) -> String + Send + 'static) {
+/// 照环境变量开始盯，一行命令交给 `answer`（答 None 的不写进 `out`）；没给、开着窗口的什么也不做
+pub(crate) fn start(answer: impl Fn(&str) -> Option<String> + Send + 'static) {
     let Some(folder) = std::env::var_os("KEAINIE_BASE_STAGE").filter(|_| on()) else { return };
     let folder = std::path::PathBuf::from(folder);
+    let read = |folder: &std::path::Path| std::fs::read_to_string(folder.join("in")).unwrap_or_default();
+    // 子进程用的是同一个文件夹：它起来以前的命令不是给它的
+    let mut done = if crate::child::is_child() { read(&folder).matches('\n').count() } else { 0 };
     let _ = std::thread::Builder::new().name("keainie-stage".into()).spawn(move || {
-        let mut done = 0;
         loop {
-            let text = std::fs::read_to_string(folder.join("in")).unwrap_or_default();
+            let text = read(&folder);
             // 最后一行没写完的（没有换行）等写完
             let whole = &text[..text.rfind('\n').map_or(0, |at| at + 1)];
             for line in whole.lines().skip(done) {
-                let answer = answer(line);
+                let Some(answer) = answer(line) else { continue };
                 let out = std::fs::OpenOptions::new().append(true).create(true).open(folder.join("out"));
                 if let Ok(mut out) = out {
                     let _ = writeln!(out, "> {line}\n{answer}.");
@@ -82,8 +87,21 @@ pub(crate) fn start(answer: impl Fn(&str) -> String + Send + 'static) {
 }
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
-    /// 做一行命令，答写进 `out` 的
-    pub(crate) fn stage_line(&self, line: &str) -> String {
+    /// 一行命令：没有看得见的窗口的子进程不理，别的做了、答写进 `out` 的
+    pub(crate) fn stage_answer(&self, line: &str) -> Option<String> {
+        if !crate::child::is_child() {
+            return Some(self.stage_line(line));
+        }
+        if !self.windows.desktop_children(None).into_iter().any(|top| self.visible(u64::from(top))) {
+            return None;
+        }
+        Some(match line.trim_end().strip_prefix("shot ") {
+            Some(path) => self.stage_line(&format!("shot {path}.{}.bmp", std::process::id())),
+            None => self.stage_line(line),
+        })
+    }
+
+    fn stage_line(&self, line: &str) -> String {
         let words: Vec<&str> = line.split_whitespace().collect();
         let point = |x: &str, y: &str| (x.parse().unwrap_or(0), y.parse().unwrap_or(0));
         match words.as_slice() {

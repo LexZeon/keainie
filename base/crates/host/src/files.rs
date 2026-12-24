@@ -397,7 +397,8 @@ pub(crate) fn wrap_pipe_end(
     wrap_with(fd, keeps_position, None, Some(quota), Some(end), false, None)
 }
 
-/// 开子进程时交过去要的（ADR 0211「后来」）：fd，和子进程重新包成文件时要的三项（系统记不记位置、是不是盘的根、管道的配额）。
+/// 开子进程时交过去要的（ADR 0211「后来」）：fd，和子进程重新包成文件时要的四项（系统记不记位置、是不是盘的根、管道的配额、
+/// 命名管道的名字）。
 /// fd 交过去是同一个打开的文件（同一个当前位置、同样的追加），和 Windows 继承的句柄指着同一个文件对象一样。
 ///
 /// 「系统记位置」也就是同步打开的（带了 FILE_SYNCHRONOUS_IO_*）：管道、控制台的 kind 里不记这个，看打开方式。
@@ -408,16 +409,22 @@ pub fn to_inherit(file: &File<MacFile>) -> (BorrowedFd<'_>, Passed) {
     let keeps_position = matches!(file.kind(), Kind::Disk { keeps_position: true })
         || file.mode() & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT) != 0;
     let mac = file.storage();
-    (mac.fd.as_fd(), Passed {
-        keeps_position,
-        root: mac.root,
-        quota: mac.quota,
-        socket: mac.socket.as_ref().and_then(|socket| socket.carried()),
-    })
+    // 交过去的是不带开头那个反斜杠的
+    let pipe = mac.pipe.as_ref().map(|end| end.name().get(1..).unwrap_or_default().to_vec());
+    (
+        mac.fd.as_fd(),
+        Passed {
+            keeps_position,
+            root: mac.root,
+            quota: mac.quota,
+            pipe,
+            socket: mac.socket.as_ref().and_then(|socket| socket.carried()),
+        },
+    )
 }
 
 /// 文件交给别的进程时，fd 以外要说的
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Passed {
     /// 系统替程序记当前位置（打开时带了 FILE_SYNCHRONOUS_IO_*）
     pub keeps_position: bool,
@@ -425,6 +432,8 @@ pub struct Passed {
     pub root: bool,
     /// 命名管道的两头：两个配额之和
     pub quota: Option<u64>,
+    /// 命名管道的一头：管道的名字（不带开头的反斜杠；没有名字的是空的）。程序靠它在子进程里认出继承来的是哪条管道
+    pub pipe: Option<Vec<u16>>,
     /// 是套接字：那边照它接着用
     pub socket: Option<crate::net::Carried>,
 }
@@ -437,7 +446,8 @@ pub fn wrap_inherited(fd: OwnedFd, passed: Passed) -> io::Result<File<MacFile>> 
         let socket = crate::net::Socket::arrived(fd.as_raw_fd(), carried);
         return wrap_socket(fd, socket);
     }
-    let file = wrap_with(fd, passed.keeps_position, None, passed.quota, None, passed.root, None)?;
+    let end = passed.pipe.map(|name| crate::pipes::End::Inherited(name.as_slice().into()));
+    let file = wrap_with(fd, passed.keeps_position, None, passed.quota, end, passed.root, None)?;
     let mode = if passed.keeps_position { base_nt::file::FILE_SYNCHRONOUS_IO_NONALERT } else { 0 };
     Ok(file.with_mode(mode))
 }
@@ -1497,6 +1507,11 @@ impl MacFile {
             Some(crate::pipes::End::Server(instance)) => Some(instance),
             _ => None,
         }
+    }
+
+    /// 命名管道的一头叫什么（[`crate::pipes::End::name`]）；不是命名管道的答 None
+    pub(crate) fn pipe_name(&self) -> Option<Vec<u16>> {
+        self.pipe.as_ref().map(crate::pipes::End::name)
     }
 
     /// 断开命名管道（建实例的那一端，[`crate::pipes::Instance::disconnect`]）；别的答 None

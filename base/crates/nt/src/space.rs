@@ -475,14 +475,7 @@ impl<P: Pages> Space<P> {
     }
 
     /// [`Space::allocate`]、[`Space::allocate_ex`] 查过参数以后的事
-    fn allocate_at(
-        &self,
-        base: u64,
-        size: u64,
-        kind: u32,
-        protect: u32,
-        bounds: Bounds,
-    ) -> Result<Range<u64>, Status> {
+    fn allocate_at(&self, base: u64, size: u64, kind: u32, protect: u32, bounds: Bounds) -> Result<Range<u64>, Status> {
         // 给了地址就不看上限（/zero_bits_with_address）
         let last = if base == 0 { bounds.highest } else { HIGHEST };
         if size == 0 || base > last || size > last - base {
@@ -736,8 +729,10 @@ impl<P: Pages> Space<P> {
             return Err(Status::NO_MEMORY);
         }
         let view = View { section: Arc::clone(section), offset, copied: BTreeSet::new() };
-        regions
-            .insert(base, Region { held: Held::Filled, ..Region::new(&range, section.view_protect(protect), Some(view)) });
+        regions.insert(
+            base,
+            Region { held: Held::Filled, ..Region::new(&range, section.view_protect(protect), Some(view)) },
+        );
         match self.open_view(&mut regions, section, base, call, size) {
             Ok(status) => Ok((range, status)),
             Err(status) => {
@@ -1058,13 +1053,7 @@ impl<P: Pages> Space<P> {
     }
 
     /// 有上下限的：自己那段低地址里哪里空着看表就知道，先在那里找；下限在它以上的，照表从下限往上一处一处向 Mac 要。
-    fn find_low(
-        &self,
-        regions: &Regions<P::Source>,
-        size: u64,
-        bounds: Bounds,
-        top_down: bool,
-    ) -> Result<u64, Status> {
+    fn find_low(&self, regions: &Regions<P::Source>, size: u64, bounds: Bounds, top_down: bool) -> Result<u64, Status> {
         let Bounds { lowest, highest, align } = bounds;
         let own = self.pages.own();
         let floor = lowest.max(GRANULARITY);
@@ -1525,7 +1514,8 @@ fn coalesce<S>(regions: &mut Regions<S>, range: Range<u64>) -> Result<Range<u64>
 /// `base` 起正好 `size` 这么大的一段占位（文档「VirtualAlloc2」：地址和大小要和占位一样）。
 /// 不齐 4 KB 的、大小是 0 的是参数错（占位题 replace_unaligned、map_replace_zero_size），别的对不上都是 C0000018。
 fn placeholder_at<S>(regions: &Regions<S>, base: u64, size: u64) -> Result<Range<u64>, Status> {
-    if !base.is_multiple_of(PAGE) || !size.is_multiple_of(PAGE) || size == 0 || base > HIGHEST || size > HIGHEST - base {
+    if !base.is_multiple_of(PAGE) || !size.is_multiple_of(PAGE) || size == 0 || base > HIGHEST || size > HIGHEST - base
+    {
         return Err(Status::INVALID_PARAMETER);
     }
     let exact = regions.get(&base).is_some_and(|r| r.held == Held::Empty && r.end == base + size);
@@ -2462,7 +2452,8 @@ mod tests {
             assert_eq!(without_targets(bad), Ok(bad), "没带这一位的不管");
         }
         let space = space(0x1000);
-        let range = space.allocate(0, 0, 0x3000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE | PAGE_TARGETS).unwrap();
+        let range =
+            space.allocate(0, 0, 0x3000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE | PAGE_TARGETS).unwrap();
         assert_eq!(space.query(range.start).unwrap().protect, PAGE_EXECUTE_READWRITE);
         let (_, old) = space.protect(range.start, 0x1000, PAGE_EXECUTE_READ | PAGE_TARGETS).unwrap();
         assert_eq!((old, space.query(range.start).unwrap().protect), (PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_READ));

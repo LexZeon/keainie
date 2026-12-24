@@ -345,8 +345,8 @@ pub fn create(ntdll: &Path, exe: &Path, launch: &Launch, inherited: &[BorrowedFd
         _ => return fail(&mut process, Status::UNSUCCESSFUL),
     };
     let _ = parent.set_read_timeout(None);
-    let created = crate::times::started(process.id())
-        .unwrap_or_else(|| base_nt::info::system_time(std::time::SystemTime::now()));
+    let created =
+        crate::times::started(process.id()).unwrap_or_else(|| base_nt::info::system_time(std::time::SystemTime::now()));
     let child = Arc::new(Child { id, peb, mac: process.id(), created, state: Mutex::new(State::default()) });
     let gate = parent.try_clone().map_err(|_| Status::INSUFFICIENT_RESOURCES);
     let mut gate = match gate {
@@ -636,6 +636,7 @@ mod tests {
                             keeps_position: true,
                             root: false,
                             quota: None,
+                            pipe: None,
                             socket: None,
                         }),
                         security: Vec::new(),

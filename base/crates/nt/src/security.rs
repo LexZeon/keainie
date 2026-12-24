@@ -75,7 +75,9 @@ impl Class {
             Object::File(_) => FILE,
             Object::Key(_) => Class { never_more: true, ..class("Key", [0x2_0019, 0x2_0006, 0x2_0039, 0xF_003F]) },
             // 照文档「Desktop Security and Access Rights」「Window Station Security and Access Rights」
-            Object::User(user) if user.kind() == crate::winstation::Kind::Desktop => class("Desktop", [0x2_0041, 0x2_00BE, 0x2_0100, 0xF_01FF]),
+            Object::User(user) if user.kind() == crate::winstation::Kind::Desktop => {
+                class("Desktop", [0x2_0041, 0x2_00BE, 0x2_0100, 0xF_01FF])
+            }
             Object::User(_) => class("WindowStation", [0x2_0303, 0x2_001C, 0x2_0060, 0xF_037F]),
             // 这三种没问过：目录、链接照文档「ZwOpenDirectoryObject」「ZwOpenSymbolicLinkObject」的权限常数
             Object::Directory(_) => class("Directory", [0x2_0003, 0x2_000C, 0x2_0003, 0xF_000F]),
@@ -207,7 +209,11 @@ impl Given {
         }
         let read = |at: u64, len: usize| {
             let mut bytes = vec![0; len];
-            if memory.read(at, &mut bytes) { Ok(bytes) } else { Err(Status::ACCESS_VIOLATION) }
+            if memory.read(at, &mut bytes) {
+                Ok(bytes)
+            } else {
+                Err(Status::ACCESS_VIOLATION)
+            }
         };
         let head = read(at, 4)?;
         if head[0] != 1 {
@@ -285,7 +291,8 @@ impl Descriptor {
                 allow(0xA000_0000, &me.logon),
             ]))
         };
-        let labels = |acl: Acl| Acl { aces: acl.aces.into_iter().filter(|a| a.kind == MANDATORY_LABEL).collect(), ..acl };
+        let labels =
+            |acl: Acl| Acl { aces: acl.aces.into_iter().filter(|a| a.kind == MANDATORY_LABEL).collect(), ..acl };
         Descriptor {
             owner: given.owner.unwrap_or_else(|| me.user.clone()),
             group: given.group.unwrap_or_else(|| me.group.clone()),
@@ -318,7 +325,11 @@ impl Descriptor {
                 _ => {}
             }
         }
-        if left == 0 { Ok(()) } else { Err(Status::ACCESS_DENIED) }
+        if left == 0 {
+            Ok(())
+        } else {
+            Err(Status::ACCESS_DENIED)
+        }
     }
 
     /// 挨着放的样子（SECURITY_DESCRIPTOR_RELATIVE），只放 `what` 要的几样
@@ -498,7 +509,8 @@ pub fn query<H: Host>(
                 None => [1, 0, 0, 0x80].into_iter().chain([0; 16]).collect(),
             },
             (Object::Process(_) | Object::Thread(_) | Object::Token(_), None) => {
-                Descriptor { label: Some(medium()), ..Descriptor::new(Given::default(), Class::of(&object)) }.bytes(what)
+                Descriptor { label: Some(medium()), ..Descriptor::new(Given::default(), Class::of(&object)) }
+                    .bytes(what)
             }
             _ => return Err(Status::NOT_IMPLEMENTED),
         };
@@ -508,7 +520,11 @@ pub fn query<H: Host>(
         if (length as usize) < bytes.len() {
             return Err(Status::BUFFER_TOO_SMALL);
         }
-        if memory.write(at, &bytes) { Ok(()) } else { Err(Status::ACCESS_VIOLATION) }
+        if memory.write(at, &bytes) {
+            Ok(())
+        } else {
+            Err(Status::ACCESS_VIOLATION)
+        }
     };
     query().err().unwrap_or(Status::SUCCESS)
 }

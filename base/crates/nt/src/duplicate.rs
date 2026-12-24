@@ -115,7 +115,11 @@ pub fn duplicate<H: Host>(
         Some(Opened { object, access }) => (object, access),
         None => {
             let access = |object: &Object<H>, has| {
-                if same_access { Ok(has) } else { object.duplicated_access(has, access) }
+                if same_access {
+                    Ok(has)
+                } else {
+                    object.duplicated_access(has, access)
+                }
             };
             let flags = |has| if same_attributes { has } else { given };
             return handles.duplicate(source, access, flags, close_source);
@@ -173,8 +177,7 @@ fn across<H: Host>(
         0 => opened.object.duplicated_access(opened.access, access)?,
         _ => opened.access,
     };
-    let flags =
-        if options & DUPLICATE_SAME_ATTRIBUTES != 0 { has } else { HandleFlags::from_attributes(attributes) };
+    let flags = if options & DUPLICATE_SAME_ATTRIBUTES != 0 { has } else { HandleFlags::from_attributes(attributes) };
     let Some(to) = to else { return Ok(handles.insert_with(opened.object, access, flags, None)) };
     let done = elsewhere.put(&to, opened.object, access, flags);
     if from.is_none() && close_source {

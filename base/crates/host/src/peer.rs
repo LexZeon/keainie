@@ -14,10 +14,10 @@
 //!
 //! 死了的进程：连不上、连接断了就是没了。进程号会被系统再用，所以先看这边的句柄知不知道它已经结束，知道了就不去连。
 
+use crate::carried::{Body, Carried, Fields, What};
 use crate::run::{Mac, MacProcess};
 use base_nt::duplicate::{Elsewhere, PROCESS_ALL_ACCESS};
 use base_nt::handles::{Handle, HandleFlags, Handles, Opened, CURRENT_PROCESS};
-use crate::carried::{Body, Carried, Fields, What};
 use base_nt::shared::{Shared, SharedKind, Shelf};
 use base_nt::{Event, Mutant, Object, Semaphore, Status};
 use std::collections::HashMap;
@@ -58,9 +58,11 @@ fn socket_path(folder: &Path, mac: u32) -> PathBuf {
         return path;
     }
     use std::os::unix::ffi::OsStrExt;
-    let hash = folder.as_os_str().as_bytes().iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-    });
+    let hash = folder
+        .as_os_str()
+        .as_bytes()
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
     std::env::temp_dir().join(format!("keainie-p-{hash:016x}")).join(mac.to_string())
 }
 
@@ -184,7 +186,11 @@ pub(crate) fn pack<'a>(
 }
 
 /// 照交过来的样子做一个对象
-pub(crate) fn unpack(carried: Carried, fd: Option<OwnedFd>, shelf: Option<&'static dyn Shelf>) -> Result<Object<Mac>, Status> {
+pub(crate) fn unpack(
+    carried: Carried,
+    fd: Option<OwnedFd>,
+    shelf: Option<&'static dyn Shelf>,
+) -> Result<Object<Mac>, Status> {
     let adopt = |shared: Shared, kinds: &[SharedKind]| {
         let record = shelf.and_then(|shelf| shelf.adopt(shared.index, shared.serial));
         record.filter(|record| kinds.contains(&record.kind)).ok_or(Status::INVALID_HANDLE)
@@ -254,8 +260,7 @@ impl Other {
         send(&line, &Body::default().byte(WATCH).0, None).ok()?;
         let (body, _) = receive(&line).ok()??;
         let _ = line.set_read_timeout(None);
-        let times =
-            base_nt::process::Times { created: crate::times::started(mac).unwrap_or(0), ..Default::default() };
+        let times = base_nt::process::Times { created: crate::times::started(mac).unwrap_or(0), ..Default::default() };
         let other =
             Arc::new(Other { mac, peb: Fields(&body).wide()?, exit: Mutex::new(None), times: Mutex::new(times) });
         let watched = Arc::downgrade(&other);
@@ -369,8 +374,8 @@ fn sweep(folder: &Path) {
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let Some(mac) = entry.file_name().to_str().and_then(|name| name.parse::<libc::pid_t>().ok()) else { continue };
         // 安全：信号 0 只问在不在
-        let gone = unsafe { libc::kill(mac, 0) } == -1
-            && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        let gone =
+            unsafe { libc::kill(mac, 0) } == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
         if gone {
             let _ = std::fs::remove_file(entry.path());
         }

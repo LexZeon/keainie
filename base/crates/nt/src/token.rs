@@ -97,16 +97,9 @@ pub fn identity() -> &'static Identity {
         *parts.last_mut().expect("用户的 SID 有好几段") = 513;
         let (group, logon) = (Sid::new(5, &parts), Sid::new(5, &[5, 0, 1]));
         let mut groups = vec![group.clone(), logon.clone()];
-        for (authority, parts) in [
-            (1, &[0][..]),
-            (5, &[113]),
-            (5, &[32, 545]),
-            (5, &[4]),
-            (2, &[1]),
-            (5, &[11]),
-            (5, &[15]),
-            (2, &[0]),
-        ] {
+        for (authority, parts) in
+            [(1, &[0][..]), (5, &[113]), (5, &[32, 545]), (5, &[4]), (2, &[1]), (5, &[11]), (5, &[15]), (2, &[0])]
+        {
             groups.push(Sid::new(authority, parts));
         }
         Identity { user, group, logon, groups }
