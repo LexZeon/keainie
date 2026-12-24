@@ -244,6 +244,14 @@ const END_SESSION_GRACE: std::time::Duration = std::time::Duration::from_secs(30
 /// 5 秒是我们定的（Windows 关机时那屏「仍要关闭」没有对应的时间）
 const FORCE_AFTER_REFUSAL: u64 = 5 * 10_000_000;
 
+/// 顶层窗口在 Mac 上用什么样式（[`crate::cocoa::style_mask`]）。标题栏程序自己画的（[`base_nt::window::own_caption`]），
+/// Mac 的标题栏和三个按钮都不要：程序的画面占满整个窗口，按钮也是它自己的；能不能拖大小照旧
+fn mac_style(w: &base_nt::window::Window) -> u64 {
+    use base_nt::window::{own_caption, WS_CAPTION};
+    let own = own_caption(w.style, w.ex_style, w.window, w.client);
+    crate::cocoa::style_mask(if own { w.style & !WS_CAPTION } else { w.style })
+}
+
 /// 一个 Windows 进程的系统调用要用到的全部状态。
 pub struct Calls<H: Host, P> {
     pub handles: Handles<Object<H>>,
@@ -5345,7 +5353,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 .with(u64::from(hwnd), |w| {
                     let r = w.window;
                     w.style & WS_VISIBLE != 0
-                        && crate::cocoa::style_mask(w.style) & crate::cocoa::TITLED == 0
+                        && mac_style(w) & crate::cocoa::TITLED == 0
                         && monitors.iter().any(|m| {
                             r.left <= m.area.left
                                 && r.top <= m.area.top
@@ -5393,20 +5401,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if let Some(window) = cocoa.get(&hwnd) {
             return Some(window.clone());
         }
-        let (style, text) = self.windows.with(u64::from(hwnd), |w| (w.style, w.text.clone()))?;
+        let (style, mask, text) = self.windows.with(u64::from(hwnd), |w| (w.style, mac_style(w), w.text.clone()))?;
         if style & WS_CHILD != 0 {
             return None;
         }
         let (area, client) = self.mac_area(hwnd)?;
-        let window = crate::cocoa::Window::create(
-            area.left,
-            area.top,
-            area.width(),
-            area.height(),
-            client,
-            &text,
-            crate::cocoa::style_mask(style),
-        )?;
+        let window =
+            crate::cocoa::Window::create(area.left, area.top, area.width(), area.height(), client, &text, mask)?;
         if style & WS_VISIBLE != 0 {
             window.show(self.input.foreground() == hwnd);
         }
@@ -5698,8 +5699,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 if reframed || resized {
                     // 边框照现在的样式重算了（SWP_FRAMECHANGED，或者改了大小：真 Windows 的 `Window/restyle_resize`，SDL 切无边框全屏
                     // 只改大小不带它），Mac 窗口的样式跟着换（ADR 0280），客户区照新的重摆
-                    if let Some(style) = self.windows.with(u64::from(hwnd), |w| w.style) {
-                        mac.restyle(crate::cocoa::style_mask(style));
+                    if let Some(mask) = self.windows.with(u64::from(hwnd), |w| mac_style(w)) {
+                        mac.restyle(mask);
                     }
                 }
                 if let Some(on) = topmost_changed {

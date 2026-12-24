@@ -957,6 +957,29 @@ pub fn inner_rect(style: u32, ex_style: u32, window: Rect) -> Rect {
     Rect { left, top, right: (window.right - x).max(left), bottom: (window.bottom - y).max(top) }
 }
 
+/// 顶层窗口的画面盖住哪一块：平常是 [`inner_rect`]。程序答 WM_NCCALCSIZE 时把客户区留到了边框、标题栏里
+/// （文档「Custom Window Frame Using DWM」：标题栏自己画的窗口，浏览器、编辑器都是），连那些地方一起盖住：
+/// 客户区里画的都看得见（真 Windows 的 nccalc 题：顶上一行就是程序画的颜色）。客户区伸到窗口外面的不管
+pub fn canvas_rect(style: u32, ex_style: u32, window: Rect, client: Rect) -> Rect {
+    let inner = inner_rect(style, ex_style, window);
+    if client.left >= client.right || client.top >= client.bottom {
+        return inner;
+    }
+    Rect {
+        left: inner.left.min(client.left.max(window.left)),
+        top: inner.top.min(client.top.max(window.top)),
+        right: inner.right.max(client.right.min(window.right)),
+        bottom: inner.bottom.max(client.bottom.min(window.bottom)),
+    }
+}
+
+/// 有标题栏样式的窗口，标题栏是不是程序自己画的：客户区伸进了标题栏里。这种窗口的标题栏、按钮都不用系统的
+pub fn own_caption(style: u32, ex_style: u32, window: Rect, client: Rect) -> bool {
+    style & WS_CAPTION == WS_CAPTION
+        && client.top < client.bottom
+        && client.top < inner_rect(style, ex_style, window).top
+}
+
 /// 菜单栏（文档「GetMenuBarInfo」的 rcBar）：在 [`inner_rect`] 的最上面，高 SM_CYMENU 少一行，那一行空着、客户区从下面开始
 /// （真 Windows 的 `Window/menubar_bar`：400×240 的重叠窗口在窗口里 (8, 31)、384×19，SM_CYMENU 20，客户区在它下面 1 个像素）
 pub fn menu_bar_rect(style: u32, ex_style: u32, window: Rect) -> Rect {
@@ -1206,6 +1229,31 @@ mod tests {
         let inner = inner_rect(overlapped, 0, window);
         assert_eq!((inner.top, inner.bottom), (bar.top, window.bottom - 8));
         assert_eq!(inner_rect(WS_POPUP, 0, window), window, "没边框没标题栏的就是整个窗口");
+    }
+
+    /// 标题栏自己画的窗口：画面连客户区伸进去的那块一起盖住；平常的、最小化时客户区空了的照旧
+    #[test]
+    fn a_client_area_in_the_caption_is_part_of_the_picture() {
+        let overlapped = 0x00CF_0000;
+        let window = Rect { left: 100, top: 100, right: 500, bottom: 400 };
+        let inner = inner_rect(overlapped, 0, window);
+        let usual = client_rect(overlapped, 0, false, window);
+        assert_eq!(canvas_rect(overlapped, 0, window, usual), inner);
+        assert!(!own_caption(overlapped, 0, window, usual));
+        // 顶上不留，左右下照旧（nccalc 题的 mode1）
+        let own = Rect { top: 100, ..usual };
+        assert_eq!(canvas_rect(overlapped, 0, window, own), Rect { top: 100, ..inner });
+        assert!(own_caption(overlapped, 0, window, own));
+        // 四边都不留；伸到窗口外面的不管
+        assert_eq!(canvas_rect(overlapped, 0, window, window), window);
+        let outside = Rect { left: 90, top: 80, right: 520, bottom: 410 };
+        assert_eq!(canvas_rect(overlapped, 0, window, outside), window);
+        // 客户区空的（最小化）：不当成自己画的
+        let empty = Rect { left: 100, top: 100, right: 100, bottom: 100 };
+        assert_eq!(canvas_rect(overlapped, 0, window, empty), inner);
+        assert!(!own_caption(overlapped, 0, window, empty));
+        // 本来就没有标题栏的
+        assert!(!own_caption(WS_POPUP, 0, window, window));
     }
 
     #[test]

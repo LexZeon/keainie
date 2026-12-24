@@ -1032,9 +1032,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 顶层窗口的画面盖住哪一块（屏幕坐标）：窗口去掉边框、标题栏剩下的（[`base_nt::window::inner_rect`]：菜单栏、滚动条、
-    /// 客户区），Mac 窗口露出来的也是这一块；边框、标题栏 Mac 那一半自己画
+    /// 客户区），Mac 窗口露出来的也是这一块；边框、标题栏 Mac 那一半自己画。客户区伸进了标题栏的（程序自己画标题栏）连那里一起
+    /// （[`base_nt::window::canvas_rect`]）
     pub(crate) fn canvas_area(&self, top: u32) -> Option<Rect> {
-        self.windows.with(u64::from(top), |w| base_nt::window::inner_rect(w.style, w.ex_style, w.window))
+        self.windows.with(u64::from(top), |w| base_nt::window::canvas_rect(w.style, w.ex_style, w.window, w.client))
     }
 
     /// 发 WM_NCPAINT：`whole` 的 wParam 是 1（整个窗口），不然是一个窗口那么大的区域（屏幕坐标），发完删掉

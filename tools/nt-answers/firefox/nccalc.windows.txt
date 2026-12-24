@@ -1,0 +1,8 @@
+答 mode0_rects 窗=400,300 客户=384x261 在=8,31
+答 mode0_dc0 上=1ec80a 四行=1ec80a 三十=1ec80a 中=1ec80a
+答 mode0_dc1 上=1ec80a 四行=1ec80a 三十=1ec80a 中=1ec80a
+答 mode0_after 上=1ec80a 四行=1ec80a 三十=1ec80a
+答 mode1_rects 窗=400,300 客户=384x292 在=8,0
+答 mode1_dc0 上=1ec80a 四行=1ec80a 三十=1ec80a 中=1ec80a
+答 mode1_dc1 上=1ec80a 四行=1ec80a 三十=1ec80a 中=1ec80a
+答 mode1_after 上=1ec80a 四行=1ec80a 三十=1ec80a
