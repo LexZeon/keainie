@@ -3660,12 +3660,12 @@ NtFlushKey/bad	C0000008
 NtFlushKey/event	C0000024
 NtFlushKey/no_access	00000000
 NtQueryMultipleValueKey/all	00000000 length=14 need=14 5,0,3 4,8,4 8,c,1 78797a7735000000443322116100620063000000a5a5a5a5
-NtQueryMultipleValueKey/short	80000005 length=5 need=14 5,0,3 0,0,0 0,0,0 78797a7735a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
+NtQueryMultipleValueKey/short	80000005 length=5 need=14 5,0,3 - - 78797a7735a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
 NtQueryMultipleValueKey/none	00000000 length=100 need=0 a5,a5,a5 a5,a5,a5 a5,a5,a5 a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
 NtQueryMultipleValueKey/exact	00000000 length=14 need=14 5,0,3 4,8,4 8,c,1 78797a7735000000443322116100620063000000a5a5a5a5
 NtQueryMultipleValueKey/no_need	00000000 length=14 need=a5 5,0,3 4,8,4 8,c,1 78797a7735000000443322116100620063000000a5a5a5a5
-NtQueryMultipleValueKey/short_no_need	80000005 length=5 need=a5 5,0,3 0,0,0 0,0,0 78797a7735a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
-NtQueryMultipleValueKey/zero_room	80000005 length=0 need=14 0,0,0 0,0,0 0,0,0 a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
+NtQueryMultipleValueKey/short_no_need	80000005 length=5 need=a5 5,0,3 - - 78797a7735a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
+NtQueryMultipleValueKey/zero_room	80000005 length=0 need=14 - - - a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
 NtQueryMultipleValueKey/missing	C0000034 length=100 need=0
 NtQueryMultipleValueKey/bad	C0000008
 NtQueryMultipleValueKey/null_entries	C0000005
