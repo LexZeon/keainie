@@ -2795,6 +2795,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 文档「NtOpenFile」的 6 个参数：句柄放在哪、权限、OBJECT_ATTRIBUTES、IOSB、共享方式、选项（ADR 0158）。
+    /// 选项里有 FILE_OPEN_REPARSE_POINT 的，路径最后是符号链接时开的是链接自己（[`crate::files::locate_itself`]）。
+    /// 选项和 `NtCreateFile` 的一样（文档「NtOpenFile」），带 FILE_DELETE_ON_CLOSE 的关掉时也删。
     /// 成功时 IOSB 是 {0, FILE_OPENED}（文档「NtCreateFile」，/file）；不成的时候句柄和 IOSB 都不动（64 位，/missing_leaves 这些）。
     fn open_file(&self, a: &Arguments) -> Status {
         const FILE_OPENED: u64 = 1;
@@ -2803,7 +2805,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if !self.memory.can_write(a.get(0), 8) || !self.memory.can_write(a.get(3), 16) {
                 return Err(Status::ACCESS_VIOLATION);
             }
-            let how = file::open_options(a.get(1) as u32, a.get(4) as u32, a.get(5) as u32)?;
+            const FILE_OPEN: u32 = 1;
+            let options = a.get(5) as u32;
+            let file::Create { open: how, delete_on_close, .. } =
+                file::create_options(a.get(1) as u32, a.get(4) as u32, options, FILE_OPEN)?;
             let name = Name::read(&self.memory, a.get(2))?;
             let file = match base_nt::dos::parse(&name)? {
                 base_nt::dos::Target::Nul => crate::files::open_nul(how)?,
@@ -2811,7 +2816,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 // 打开管道的另一端（NtCreateNamedPipeFile/open_other_end，ADR 0173）
                 base_nt::dos::Target::Pipe(name) => self.pipes.open(&name, how)?,
                 base_nt::dos::Target::File(path) => {
-                    crate::files::open_found(&crate::files::find(&self.drives, &path)?, how)?
+                    let itself = options & file::FILE_OPEN_REPARSE_POINT != 0;
+                    let found = crate::files::find_to_open(&self.drives, &path, how, itself)?;
+                    crate::files::open_existing(&found, how, false, delete_on_close)?
                 }
             };
             let flags = HandleFlags::from_attributes(name.flags);
@@ -2837,7 +2844,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if !self.memory.can_write(a.get(0), 8) || !self.memory.can_write(a.get(3), 16) {
                 return Err(Status::ACCESS_VIOLATION);
             }
-            let how = file::create_options(a.get(1) as u32, a.get(6) as u32, a.get(8) as u32, a.get(7) as u32)?;
+            let options = a.get(8) as u32;
+            let how = file::create_options(a.get(1) as u32, a.get(6) as u32, options, a.get(7) as u32)?;
+            let itself = options & file::FILE_OPEN_REPARSE_POINT != 0;
+            let locate = if itself { crate::files::locate_itself } else { crate::files::locate };
             let name = Name::read(&self.memory, a.get(2))?;
             let (file, information) = match base_nt::dos::parse(&name)? {
                 // NUL 设备只当它总在：除了打开的几种都没问过
@@ -2845,14 +2855,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 base_nt::dos::Target::Socket => (crate::files::open_socket()?, file::FILE_OPENED),
                 // 管道的另一端：和 NtOpenFile 一样。怎么建（disposition）对管道有什么用还没问过，都当打开
                 base_nt::dos::Target::Pipe(name) => (self.pipes.open(&name, how.open)?, file::FILE_OPENED),
-                base_nt::dos::Target::File(path) => match crate::files::locate(&self.drives, &path)? {
-                    Place::Found(found) => match file::decide(how.disposition, Some(found.metadata.is_dir()))? {
+                base_nt::dos::Target::File(path) => match locate(&self.drives, &path)? {
+                    Place::Found(found) => match file::decide(how.disposition, Some(found.folder))? {
                         (Action::Open { empty }, information) => {
                             (crate::files::open_existing(&found, how.open, empty, how.delete_on_close)?, information)
                         }
                         (Action::Make, _) => unreachable!("有的不会再建"),
                     },
-                    Place::Missing { folder, name, read_only } => {
+                    Place::Missing { folder, name, read_only, dangling } => {
+                        if dangling {
+                            file::dangling(how.open.want, how.disposition)?;
+                        }
                         let (_, information) = file::decide(how.disposition, None)?;
                         let attributes = a.get(5) as u32;
                         (
@@ -2931,7 +2944,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.attributes_by_name(a, |found| crate::files::network_open_information(found).to_vec())
     }
 
-    /// 按名字查属性的两个调用：参数是 OBJECT_ATTRIBUTES 和放答案的地方
+    /// 按名字查属性的两个调用：参数是 OBJECT_ATTRIBUTES 和放答案的地方。路径最后是符号链接的，答的是链接自己的，断了的也有
+    /// （文档「GetFileAttributesW」的 Symbolic link behavior；真 Windows Server 2025）
     fn attributes_by_name(&self, a: &Arguments, answer: impl Fn(&crate::files::Found) -> Vec<u8>) -> Status {
         let query = || {
             let found = match base_nt::dos::parse(&Name::read(&self.memory, a.get(0))?)? {
@@ -2939,7 +2953,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 base_nt::dos::Target::Nul => return Err(Status::INVALID_INFO_CLASS),
                 // 管道答什么还没问过
                 base_nt::dos::Target::Pipe(_) | base_nt::dos::Target::Socket => return Err(Status::NOT_IMPLEMENTED),
-                base_nt::dos::Target::File(path) => crate::files::find(&self.drives, &path)?,
+                base_nt::dos::Target::File(path) => match crate::files::find_itself(&self.drives, &path) {
+                    // 中间转着圈的，打开答 C0000280，这两个调用答 C0000034（真 Windows Server 2025）
+                    Err(Status::REPARSE_POINT_NOT_RESOLVED) => return Err(Status::OBJECT_NAME_NOT_FOUND),
+                    found => found?,
+                },
             };
             // 放在哪是空的：C0000005（/null_buffer）
             if !self.memory.write(a.get(1), &answer(&found)) {
@@ -7606,6 +7624,36 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         status
     }
 
+    /// FSCTL_GET_REPARSE_POINT 问一个开着的符号链接自己：它指着哪（[`control::symlink_data`]）。参数同 [`Calls::fs_control`]，
+    /// 什么权限的句柄都能问（真 Windows Server 2025）。不是链接的返回 None，照普通文件答。
+    /// Mac 的绝对路径换成 Windows 的（带盘符）；相对的把 `/` 换成 `\`，从链接在的文件夹算起，两边一样
+    fn symlink_data(&self, a: &Arguments) -> Option<Status> {
+        let Object::File(file) = self.handles.get(a.handle(0)).ok()?.object else { return None };
+        let target = file.storage().symlink_target()?;
+        let wide = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+        let whole = if target.is_absolute() {
+            // Z: 是 Mac 的根，总换得出来
+            let Some(path) = self.drives.windows_path(&target) else { return Some(Status::NOT_IMPLEMENTED) };
+            control::symlink_data(&wide(&format!(r"\??\{path}")), &wide(&path), false)
+        } else {
+            let path = wide(&target.to_string_lossy().replace('/', r"\"));
+            control::symlink_data(&path, &path, true)
+        };
+        let (output, room) = (a.get(8), a.get(9) as u32);
+        let (fits, status) = match control::reparse_fits(&whole, room) {
+            Ok(fits) => fits,
+            Err(status) => return Some(status),
+        };
+        if !self.memory.can_write(a.get(4), 16) || !self.memory.write(output, &whole[..fits]) {
+            return Some(Status::ACCESS_VIOLATION);
+        }
+        let mut result = [0; 16];
+        result[..4].copy_from_slice(&status.0.to_le_bytes());
+        result[8..].copy_from_slice(&(fits as u64).to_le_bytes());
+        self.memory.write(a.get(4), &result);
+        Some(status)
+    }
+
     /// 文档「NtFsControlFile」的 10 个参数：文件、事件、APC、APC 的参数、IO_STATUS_BLOCK、控制码、给的东西和长度、放回答的地方和长度
     /// （ADR 0180）。只做了看一眼管道里的数据；事件、APC 还没做。
     fn fs_control(&self, a: &Arguments) -> Status {
@@ -7621,6 +7669,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         if a.get(1) != 0 || a.get(2) != 0 {
             return Status::NOT_IMPLEMENTED;
+        }
+        if a.get(5) as u32 == control::FSCTL_GET_REPARSE_POINT {
+            if let Some(status) = self.symlink_data(a) {
+                return status;
+            }
         }
         let call = Control {
             file: a.handle(0),
@@ -8533,7 +8586,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             base_nt::dos::Target::File(path) => path,
             _ => return Err(Status::ACCESS_DENIED),
         };
-        match crate::files::locate(&self.drives, &path) {
+        match crate::files::locate_itself(&self.drives, &path) {
             Err(status) if status == Status::DELETE_PENDING && !to.replace => Err(Status::OBJECT_NAME_COLLISION),
             other => other,
         }
@@ -8555,7 +8608,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         let last = path.parts.last().cloned().unwrap_or_default();
         // 目标正在删：按名字找答 C0000056，不替换时照「已经有了」答 C0000035（第五十三批 /dispose2_target_full）
-        let place = match crate::files::locate(&self.drives, &path) {
+        let place = match crate::files::locate_itself(&self.drives, &path) {
             Err(status) if status == Status::DELETE_PENDING && !to.replace => Err(Status::OBJECT_NAME_COLLISION),
             other => other,
         }?;

@@ -123,7 +123,9 @@ impl section::Source for MacSource {
     }
 
     fn size(&self) -> Result<u64, Status> {
-        Ok(self.stat()?.st_size as u64)
+        let stat = self.stat()?;
+        // 开着符号链接自己的：Mac 的大小是里头那条路径有多长，Windows 看是空的，映射不了（真 Windows Server 2025：1006）
+        Ok(if stat.st_mode & libc::S_IFMT == libc::S_IFLNK { 0 } else { stat.st_size as u64 })
     }
 
     /// 问 macOS 这个 fd 是哪个文件（`man fcntl` 的 F_GETPATH）。临时文件夹里删了名字的共享内存问不出来

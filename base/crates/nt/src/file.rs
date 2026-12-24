@@ -32,6 +32,23 @@ pub const FILE_SYNCHRONOUS_IO_ALERT: u32 = 0x10;
 pub const FILE_SYNCHRONOUS_IO_NONALERT: u32 = 0x20;
 pub const FILE_NON_DIRECTORY_FILE: u32 = 0x40;
 pub const FILE_DELETE_ON_CLOSE: u32 = 0x1000;
+/// 路径最后一段是重解析点（盘上的符号链接）的，开的是它自己，不跟到那头去（文档「NtCreateFile」；CreateFile 的
+/// FILE_FLAG_OPEN_REPARSE_POINT）。DeleteFile、RemoveDirectory、MoveFileEx、CreateHardLink、SetFileAttributes 都这样开，
+/// 所以动的是链接，不是那头（文档「Symbolic Link Effects on File Systems Functions」，真 Windows Server 2025 上一样一样问过）
+pub const FILE_OPEN_REPARSE_POINT: u32 = 0x20_0000;
+/// 文档「File Attribute Constants」：是重解析点。链接自己的属性里有这一位，那头的没有
+pub const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+/// 文档「Reparse Point Tags」：符号链接
+pub const IO_REPARSE_TAG_SYMLINK: u32 = 0xA000_000C;
+
+/// 重解析标记：盘上的重解析点只有符号链接一种，看属性就知道；不是的是 0（真 Windows 的第 35、68 类、列文件夹都这样）
+pub fn reparse_tag(attributes: u32) -> u32 {
+    if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        IO_REPARSE_TAG_SYMLINK
+    } else {
+        0
+    }
+}
 /// 文档「Standard Access Rights」
 const DELETE: u32 = 0x1_0000;
 
@@ -124,6 +141,17 @@ pub fn decide(disposition: Disposition, existing: Option<bool>) -> Result<(Actio
         (None, Create | OpenIf | OverwriteIf | Supersede) => Ok((Action::Make, FILE_CREATED)),
     }
 }
+
+/// 路径最后是一个指着文件、那头还没有的链接，要的又是文件夹：建新的答 C0000035，别的 C0000103（真 Windows Server 2025：
+/// 链接自己是文件，先比的是它）。不要文件夹的照没有办（[`decide`]），建就建在链接那头
+pub fn dangling(want: Want, disposition: Disposition) -> Result<(), Status> {
+    match (want, disposition) {
+        (Want::Folder, Disposition::Create) => Err(Status::OBJECT_NAME_COLLISION),
+        (Want::Folder, _) => Err(Status::NOT_A_DIRECTORY),
+        _ => Ok(()),
+    }
+}
+
 /// 文档列到的选项都在低 24 位，再往上的不认识
 const KNOWN_OPTIONS: u32 = 0x00FF_FFFF;
 /// 文档「NtCreateFile」的共享方式：FILE_SHARE_READ、FILE_SHARE_WRITE、FILE_SHARE_DELETE
@@ -1119,10 +1147,11 @@ fn answer<S: Storage>(file: &File<S>, class: u32, access: u32) -> Result<Vec<u8>
             put(&basic[32..36]);
             put(&[0; 4]);
         }
-        // 属性，再是重解析标签（盘上的普通文件、文件夹是 0，/tag_file、/tag_folder）
+        // 属性，再是重解析标签（盘上的普通文件、文件夹是 0，/tag_file、/tag_folder；链接自己是 [`IO_REPARSE_TAG_SYMLINK`]）
         FILE_ATTRIBUTE_TAG_INFORMATION => {
-            put(&storage.basic()?[32..36]);
-            put(&0u32.to_le_bytes());
+            let basic = storage.basic()?;
+            put(&basic[32..36]);
+            put(&tag_of(&basic).to_le_bytes());
         }
         // 64 位的卷序列号，再是 16 个字节的文件号：低 8 个字节是内部号、高 8 个是 0（/id_file）
         FILE_ID_INFORMATION => {
@@ -1140,7 +1169,7 @@ fn answer<S: Storage>(file: &File<S>, class: u32, access: u32) -> Result<Vec<u8>
             put(&standard.allocation.to_le_bytes());
             put(&standard.end_of_file.to_le_bytes());
             put(&basic[32..36]);
-            put(&0u32.to_le_bytes());
+            put(&tag_of(&basic).to_le_bytes());
             put(&standard.links.to_le_bytes());
             put(&EFFECTIVE_ACCESS.to_le_bytes());
         }
@@ -1163,6 +1192,11 @@ fn answer<S: Storage>(file: &File<S>, class: u32, access: u32) -> Result<Vec<u8>
         _ => return Err(Status::NOT_IMPLEMENTED),
     }
     Ok(out)
+}
+
+/// 基本信息的 40 个字节里那个属性对的重解析标记
+fn tag_of(basic: &[u8; 40]) -> u32 {
+    reparse_tag(u32::from_le_bytes([basic[32], basic[33], basic[34], basic[35]]))
 }
 
 /// 第 18 类：前 96 个字节（[`query`]）接上名字（第 9 类的样子，[`name_bytes`]），给的地方有 `room` 个字节。
@@ -1514,6 +1548,24 @@ mod tests {
         // 没问过的：别的负数、能设以外的位
         assert_eq!(basic_from(&bytes([-2, 0, 0, 0], 0)), Err(Status::NOT_IMPLEMENTED));
         assert_eq!(basic_from(&bytes([0; 4], 0x40)), Err(Status::NOT_IMPLEMENTED));
+    }
+
+    /// 真 Windows Server 2025：指着文件的链接自己 0x420、文件夹的 0x410，标记都是 A000000C；断了的链接、要的是文件夹时先答链接自己是文件
+    #[test]
+    fn symbolic_links_carry_their_tag_and_a_broken_one_is_a_file() {
+        assert_eq!([0x420, 0x410, 0x401].map(reparse_tag), [IO_REPARSE_TAG_SYMLINK; 3]);
+        assert_eq!([0x20, 0x10, 0x16, 0x80, 0].map(reparse_tag), [0; 5]);
+        let mut basic = [0u8; 40];
+        basic[32..36].copy_from_slice(&0x410u32.to_le_bytes());
+        assert_eq!(tag_of(&basic), 0xA000_000C);
+        use Disposition::*;
+        assert_eq!(dangling(Want::Folder, Create), Err(Status::OBJECT_NAME_COLLISION));
+        for disposition in [Supersede, Open, OpenIf, Overwrite, OverwriteIf] {
+            assert_eq!(dangling(Want::Folder, disposition), Err(Status::NOT_A_DIRECTORY), "{disposition:?}");
+            for want in [Want::File, Want::Either] {
+                assert_eq!(dangling(want, disposition), Ok(()));
+            }
+        }
     }
 
     /// 文档「FILE_FS_SIZE_INFORMATION」「FILE_FS_FULL_SIZE_INFORMATION」的摆法：第 3 类的扇区在 16、20，第 7 类的在 24、28

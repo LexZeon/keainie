@@ -76,8 +76,9 @@ impl Body {
             What::Event(s) => self.byte(1).number(s.index).wide(s.serial),
             What::Semaphore(s) => self.byte(2).number(s.index).wide(s.serial),
             What::Mutant(s) => self.byte(3).number(s.index).wide(s.serial),
-            What::File(crate::files::Passed { keeps_position, root, facts, pipe, socket }) => {
+            What::File(crate::files::Passed { keeps_position, root, facts, pipe, socket, guarded, hides_links }) => {
                 let body = self.byte(4).byte((*keeps_position).into()).byte((*root).into());
+                let body = body.byte((*guarded).into()).byte((*hides_links).into());
                 let body = match facts {
                     None => body.byte(0),
                     Some(f) => [f.kind, f.share, f.most, f.inbound, f.outbound, f.server.into()]
@@ -149,6 +150,8 @@ impl<'a> Fields<'a> {
             4 => What::File(crate::files::Passed {
                 keeps_position: self.byte()? != 0,
                 root: self.byte()? != 0,
+                guarded: self.byte()? != 0,
+                hides_links: self.byte()? != 0,
                 facts: match self.byte()? {
                     0 => None,
                     _ => Some(base_nt::pipe::Facts {
@@ -187,7 +190,15 @@ mod tests {
         let shared = Shared { index: 7, serial: 0x1_2345_6789 };
         let passed = |facts: Option<base_nt::pipe::Facts>| {
             let pipe = facts.map(|_| "LOCAL\\雪".encode_utf16().collect());
-            crate::files::Passed { keeps_position: true, root: false, facts, pipe, socket: None }
+            crate::files::Passed {
+                keeps_position: true,
+                root: false,
+                facts,
+                pipe,
+                socket: None,
+                guarded: true,
+                hides_links: false,
+            }
         };
         let facts = base_nt::pipe::Facts { kind: 1, share: 3, most: 4, inbound: 5, outbound: 6, server: true };
         let socket = crate::net::Carried {
@@ -207,6 +218,7 @@ mod tests {
             What::File(passed(Some(facts))),
             What::File(crate::files::Passed { socket: Some(socket), ..passed(None) }),
             What::File(crate::files::Passed { pipe: Some(Vec::new()), ..passed(None) }),
+            What::File(crate::files::Passed { guarded: false, hides_links: true, ..passed(None) }),
             What::Section(shape(vec![])),
             What::Section(shape(vec![0..0x1000, 0x3000..0x8000])),
             What::Process(123, None),

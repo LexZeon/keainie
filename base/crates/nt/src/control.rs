@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! 给文件系统下命令（NtFsControlFile，ADR 0180）。现在只做了看一眼管道里的数据（FSCTL_PIPE_PEEK）。
+//! 给文件系统下命令（NtFsControlFile，ADR 0180）。现在做了看一眼管道里的数据（FSCTL_PIPE_PEEK）、问符号链接指着哪
+//! （FSCTL_GET_REPARSE_POINT）。
 //!
 //! 依据：文档「NtFsControlFile function (ntifs.h)」：10 个参数；文档「Defining I/O Control Codes」：控制码的第 14、15 位是要的权限
 //! （1 要读、2 要写）；[MS-FSCC]「FSCTL_PIPE_PEEK Request」「FSCTL_PIPE_PEEK Reply」：回答的头是 4 个 ULONG（管道的状态、能读的字节数、
@@ -75,7 +76,7 @@ pub fn control<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call
         return Untouched(Status::ACCESS_DENIED);
     }
     match file.kind() {
-        // 普通文件：不是重解析点、不认得的、管道的命令，IO_STATUS_BLOCK 都不动（/not_a_reparse_point、/file_unknown_code、/pipe_peek_on_file）
+        // 普通文件：不是重解析点（是符号链接的，宿主先答了，见 [`symlink_data`]）、不认得的、管道的命令，IO_STATUS_BLOCK 都不动（/not_a_reparse_point、/file_unknown_code、/pipe_peek_on_file）
         Kind::Disk { .. } | Kind::Folder => match call.code {
             FSCTL_GET_REPARSE_POINT => Untouched(Status::NOT_A_REPARSE_POINT),
             _ => Untouched(Status::INVALID_DEVICE_REQUEST),
@@ -94,6 +95,39 @@ pub fn control<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call
         // 控制台、NUL 没问过
         Kind::Stream(Stream::Console(_) | Stream::Null) => Untouched(Status::NOT_IMPLEMENTED),
     }
+}
+
+/// 符号链接里记的（[MS-FSCC] 2.1.2.4「Symbolic Link Reparse Data Buffer」）：标记、数据多长、补 2 个字节，再是两个名字各自的
+/// 位置和长度（字节，从名字区算起）、标志（1 是相对的），后面是名字区。`substitute` 是系统跟着走的写法（绝对的带 `\??\`），
+/// `print` 是给人看的。真 Windows Server 2025 自己建的链接给人看的放前面
+pub fn symlink_data(substitute: &[u16], print: &[u16], relative: bool) -> Vec<u8> {
+    let bytes = |text: &[u16]| text.iter().flat_map(|c| c.to_le_bytes()).collect::<Vec<u8>>();
+    let (substitute, print) = (bytes(substitute), bytes(print));
+    let mut out = crate::file::IO_REPARSE_TAG_SYMLINK.to_le_bytes().to_vec();
+    let short = |n: usize| (n as u16).to_le_bytes();
+    out.extend_from_slice(&short(12 + print.len() + substitute.len()));
+    out.extend_from_slice(&[0; 2]);
+    for (at, len) in [(print.len(), substitute.len()), (0, print.len())] {
+        out.extend_from_slice(&short(at));
+        out.extend_from_slice(&short(len));
+    }
+    out.extend_from_slice(&u32::from(relative).to_le_bytes());
+    out.extend_from_slice(&print);
+    out.extend_from_slice(&substitute);
+    out
+}
+
+/// FSCTL_GET_REPARSE_POINT 至少要这么大的地方：文档说的 REPARSE_GUID_DATA_BUFFER 的头。真 Windows Server 2025：7、22、23 个字节
+/// 答 C0000023、IO_STATUS_BLOCK 不动；38 个字节放不下 40 个的答 80000005，放得下的已经放了
+const REPARSE_HEADER: u32 = 24;
+
+/// 把 `whole`（[`symlink_data`]）放进 `room` 个字节的地方：放多少个字节、答什么
+pub fn reparse_fits(whole: &[u8], room: u32) -> Result<(usize, Status), Status> {
+    if room < REPARSE_HEADER {
+        return Err(Status::BUFFER_TOO_SMALL);
+    }
+    let fits = whole.len().min(room as usize);
+    Ok((fits, if fits < whole.len() { Status::BUFFER_OVERFLOW } else { Status::SUCCESS }))
 }
 
 fn peek(storage: &impl Storage, listening: bool, memory: &impl Memory, call: Control) -> Answer {
@@ -128,4 +162,34 @@ fn peek(storage: &impl Storage, listening: bool, memory: &impl Memory, call: Con
     // 有数据却一个字节也放不下才算放不下（/pipe_peek_header_only）；放得下一部分照样成功（/pipe_peek_one_byte）
     let status = if peeked.available > 0 && room == 0 { Status::BUFFER_OVERFLOW } else { Status::SUCCESS };
     Written(status, u64::from(HEADER + peeked.copied))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 照 [MS-FSCC] 2.1.2.4 一个字节一个字节摆出来的；长度和放不下时的答案是真 Windows Server 2025 的（相对的 `f.txt`：
+    /// 一共 40 个字节，给 7、22、23 个答 C0000023，给 38 个答 80000005、写 38 个）
+    #[test]
+    fn a_symbolic_link_says_where_it_points() {
+        let wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        let relative = symlink_data(&wide("f.txt"), &wide("f.txt"), true);
+        let mut expected = vec![0x0c, 0, 0, 0xa0, 32, 0, 0, 0, 10, 0, 10, 0, 0, 0, 10, 0, 1, 0, 0, 0];
+        for _ in 0..2 {
+            expected.extend_from_slice(b"f\0.\0t\0x\0t\0");
+        }
+        assert_eq!(relative, expected);
+        let absolute = symlink_data(&wide(r"\??\Z:\d"), &wide(r"Z:\d"), false);
+        assert_eq!(absolute.len(), 20 + 8 + 16);
+        assert_eq!(&absolute[4..20], &[36, 0, 0, 0, 8, 0, 16, 0, 0, 0, 8, 0, 0, 0, 0, 0]);
+        assert_eq!(&absolute[20..24], b"Z\0:\0", "给人看的在前面");
+        assert_eq!(&absolute[28..32], b"\\\0?\0");
+
+        for room in [0, 7, 22, 23] {
+            assert_eq!(reparse_fits(&relative, room), Err(Status::BUFFER_TOO_SMALL), "{room}");
+        }
+        assert_eq!(reparse_fits(&relative, 38), Ok((38, Status::BUFFER_OVERFLOW)));
+        assert_eq!(reparse_fits(&relative, 40), Ok((40, Status::SUCCESS)));
+        assert_eq!(reparse_fits(&relative, 4096), Ok((40, Status::SUCCESS)));
+    }
 }

@@ -256,6 +256,8 @@ impl Status {
     pub const INVALID_PIPE_STATE: Status = Status(0xC000_00AD);
     /// 不是重解析点（NtFsControlFile/not_a_reparse_point）
     pub const NOT_A_REPARSE_POINT: Status = Status(0xC000_0275);
+    /// 符号链接转着圈，跟不到头（[MS-ERREF] 的 NTSTATUS 表 STATUS_REPARSE_POINT_NOT_RESOLVED，kernel32 答 1921）
+    pub const REPARSE_POINT_NOT_RESOLVED: Status = Status(0xC000_0280);
     /// 放回答的地方不够，放得下的已经放了。是警告，不是错误码（文档「NTSTATUS Values」）
     /// 进程不在、在作业里（[MS-ERREF] 2.3.1 STATUS_PROCESS_NOT_IN_JOB、STATUS_PROCESS_IN_JOB，JB/before_assign、after_assign）。
     /// 都是成功码

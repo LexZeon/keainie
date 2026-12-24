@@ -1,0 +1,54 @@
+From: Keainie contributors
+Subject: [PATCH] shell32, cmd: Don't delete what a link to a directory points to.
+
+SHFileOperation(FO_DELETE), which "rd /s" uses too, and "del /s" went through links to directories like
+through ordinary directories. Deleting a tree with such a link in it, or just the link, deleted the files
+in the directory it points to, which can be anywhere: on a Mac, the user's own folders.
+
+The documentation of DeleteFile and RemoveDirectory says that they remove the link and not its target.
+Measured on Windows Server 2025 with links to files and directories, relative and absolute ones: deleting
+the tree that contains them, or a link to a directory itself, with SHFileOperation, "rd /s /q" and
+"del /s /q" leaves the targets alone. "del /s" also leaves the link to a directory in place.
+
+Such a directory is told by FILE_ATTRIBUTE_REPARSE_POINT, which FindFirstFile and GetFileAttributes give.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/shell32/shlfileop.c
++++ b/dlls/shell32/shlfileop.c
+@@ -348,7 +348,8 @@
+  * SHELL_DeleteDirectory()  [internal]
+  *
+  * Asks for confirmation when bShowUI is true and deletes the directory and
+- * all its subdirectories and files if necessary.
++ * all its subdirectories and files if necessary. A symbolic link or a mount
++ * point is removed itself, what it points to is left alone.
+  */
+ static DWORD SHELL_DeleteDirectoryW(HWND hwnd, LPCWSTR pszDir, BOOL bShowUI)
+ {
+@@ -356,6 +357,13 @@
+     HANDLE  hFind;
+     WIN32_FIND_DATAW wfd;
+     WCHAR   szTemp[MAX_PATH];
++    DWORD   attributes = GetFileAttributesW(pszDir);
++
++    if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_REPARSE_POINT))
++    {
++        if (bShowUI && !SHELL_ConfirmDialogW(hwnd, ASK_DELETE_FOLDER, pszDir, NULL)) return ERROR_SUCCESS;
++        return SHNotifyRemoveDirectoryW(pszDir);
++    }
+ 
+     PathCombineW(szTemp, pszDir, L"*");
+     hFind = FindFirstFileW(szTemp, &wfd);
+--- a/programs/cmd/builtins.c
++++ b/programs/cmd/builtins.c
+@@ -1494,7 +1494,9 @@
+         DIRECTORY_STACK *lastEntry = NULL;
+ 
+         do {
++          /* what a link to a directory points to isn't part of the tree */
+           if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
++              !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+               (lstrcmpW(fd.cFileName, L"..") != 0) && (lstrcmpW(fd.cFileName, L".") != 0)) {
+ 
+             DIRECTORY_STACK *nextDir;
