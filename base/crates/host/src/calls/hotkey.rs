@@ -22,6 +22,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let new = Hotkey { window, thread: me, id: a.get(1) as u32, modifiers: a.get(2) as u32, vk: a.get(3) as u32 };
         let done = self.hotkeys.lock().unwrap_or_else(std::sync::PoisonError::into_inner).register(new);
+        if done.is_ok() {
+            self.not_done(
+                "NtUserRegisterHotKey",
+                0,
+                Some("程序在后台时按的快捷键（收不到）、别的程序登记过的同一组键（真的答 1409）"),
+            );
+        }
         self.yes_or(done)
     }
 
