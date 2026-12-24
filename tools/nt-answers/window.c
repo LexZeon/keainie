@@ -400,6 +400,7 @@ static void where(const char *name)
 #include "w_outline.h"
 #include "w_again.h"
 #include "w_send.h"
+#include "w_owner.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -564,6 +565,7 @@ int main(void)
     probe_outline();
     probe_again();
     probe_send();
+    probe_owner();
     printf("END\tok\n");
     return 0;
 }

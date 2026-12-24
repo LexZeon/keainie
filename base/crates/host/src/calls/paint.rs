@@ -43,7 +43,7 @@ struct Dc {
     window: u32,
     /// 整个窗口（GetWindowDC、DCX_WINDOW）：原点在窗口左上角；不然在客户区左上角
     whole: bool,
-    /// BeginPaint 给的：只画在要画的那块里（屏幕坐标）
+    /// BeginPaint 给的：只画在要画的那块里（从 DC 的原点算：画到一半窗口被挪走，这块跟着走）
     clip: Option<Rect>,
     /// DC 属性在程序内存里的地址
     attr: u64,
@@ -173,7 +173,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let r = if dc.whole { window } else { client };
             ((r.left, r.top), r)
         };
-        Some((origin, dc.clip.map_or(bounds, |clip| intersect(&bounds, &clip))))
+        Some((origin, dc.clip.map_or(bounds, |clip| intersect(&bounds, &offset(&clip, origin.0, origin.1)))))
     }
 
     /// 新建一个 DC：画在 `window`（0 是屏幕）上，答句柄。GDI 对象表还没放、表满了、程序内存不够答 None
@@ -185,7 +185,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 窗口上，只画在 `screen`（屏幕坐标，那个显示器和程序的 DC 交出来的那块）里。用完 [`Calls::drop_monitor_dc`]
     pub(crate) fn monitor_dc(&self, hdc: u64, screen: Rect) -> Option<u32> {
         let dc = self.find_dc(hdc)?;
-        self.new_dc(dc.window, dc.whole, Some(screen), false)
+        let ((left, top), _) = self.dc_place(&dc)?;
+        self.new_dc(dc.window, dc.whole, Some(offset(&screen, -left, -top)), false)
     }
 
     pub(crate) fn drop_monitor_dc(&self, handle: u32) {
@@ -362,22 +363,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 窗口要不要画告诉它那条线程的队列：看得见、有要画的地方才要（[`base_nt::queue::Queue::set_paint`]）
     pub(super) fn sync_paint(&self, hwnd: u32) {
         let Some(full) = self.windows.full(u64::from(hwnd)) else { return };
-        let Some((thread, pending)) = self.windows.with(u64::from(hwnd), |w| (w.thread, w.update.pending())) else {
-            return;
-        };
-        let need = pending && self.visible(u64::from(hwnd));
-        // 父窗口先画（[`base_nt::queue::Queue::paint_before`]）；没有子窗口的不用排
-        let below = if need && !self.windows.children(full).is_empty() {
-            self.windows.descendants(full, None)
-        } else {
-            Vec::new()
-        };
-        {
+        let need = {
+            // 要不要画在队列的锁里看：别的线程同时标了要画、画完了，最后写进队列的总是当时的样子。次序是先队列、再窗口表，
+            // 窗口表的锁里头不拿队列的
             let mut queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
-            let queue = queues.entry(thread).or_default();
+            let Some((thread, pending)) = self.windows.with(u64::from(hwnd), |w| (w.thread, w.update.pending())) else {
+                return;
+            };
+            let need = pending && self.visible(u64::from(hwnd));
+            // 父窗口先画（[`base_nt::queue::Queue::paint_before`]）；没有子窗口的不用排
+            let below = if need && !self.windows.children(full).is_empty() {
+                self.windows.descendants(full, None)
+            } else {
+                Vec::new()
+            };
+            // 建窗口时就有了队列；没有的是线程已经没了，不替它再建一个
+            let Some(queue) = queues.get_mut(&thread) else { return };
             queue.set_paint(full, need);
             queue.paint_before(full, &below);
-        }
+            need
+        };
         if need {
             self.notify_queues();
         }
@@ -433,7 +438,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.sync_paint(hwnd as u32);
     }
 
-    /// 发 WM_ERASEBKGND（wParam 是一个画在客户区上的 DC，`clip` 是屏幕坐标里只画哪块），答窗口过程答的；窗口没了答 None。
+    /// 发 WM_ERASEBKGND（wParam 是一个画在客户区上的 DC，`clip` 是客户区里只画哪块），答窗口过程答的；窗口没了答 None。
     /// 答 0（没擦）的记下来，以后的 BeginPaint 报 fErase 直到擦成了（`Window/paint_erase_later`）
     pub(super) fn send_erase(&self, hwnd: u32, clip: Option<Rect>) -> Option<i64> {
         self.send_erase_in(hwnd, clip, None)
@@ -445,16 +450,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.owns(hwnd) {
             return self.windows.with(u64::from(hwnd), |_| ());
         }
-        let (update, client) = self.windows.with(u64::from(hwnd), |w| (w.update.clone(), w.client))?;
+        let update = self.windows.with(u64::from(hwnd), |w| w.update.clone())?;
         if update.erase && update.pending() {
             self.windows.with(u64::from(hwnd), |w| w.update.erase = false);
-            let region = update.region.offset(client.left, client.top);
-            self.send_erase_in(hwnd, Some(offset(&update.rect(), client.left, client.top)), Some(&region))?;
+            self.send_erase_in(hwnd, Some(update.rect()), Some(&update.region))?;
         }
         Some(())
     }
 
-    /// 同 [`Self::send_erase`]，DC 只画在 `region`（屏幕坐标）里
+    /// 同 [`Self::send_erase`]，DC 只画在 `region`（客户区坐标）里
     fn send_erase_in(&self, hwnd: u32, clip: Option<Rect>, region: Option<&base_nt::region::Region>) -> Option<i64> {
         let hdc = self.new_dc(hwnd, false, clip, true);
         if let (Some(hdc), Some(region)) = (hdc, region) {
@@ -653,25 +657,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
-        let Some((update, client)) = self.windows.with(hwnd, |w| {
+        let Some(update) = self.windows.with(hwnd, |w| {
             let update = w.update.clone();
             w.update.clear();
-            (update, w.client)
+            update
         }) else {
             return Status(0);
         };
         self.sync_paint(full);
-        let paint = update.rect();
-        let clip = offset(&paint, client.left, client.top);
-        let region = update.region.offset(client.left, client.top);
+        let (paint, region) = (update.rect(), update.region.clone());
         if update.frame && self.send_nc_paint(full, true).is_none() {
             return Status(0);
         }
-        if update.erase && update.pending() && self.send_erase_in(full, Some(clip), Some(&region)).is_none() {
+        if update.erase && update.pending() && self.send_erase_in(full, Some(paint), Some(&region)).is_none() {
             return Status(0);
         }
         let erase = self.windows.with(hwnd, |w| w.update.unerased).unwrap_or(false);
-        let Some(hdc) = self.new_dc(full, false, Some(clip), true) else { return Status(0) };
+        let Some(hdc) = self.new_dc(full, false, Some(paint), true) else { return Status(0) };
         if region.rects().len() > 1 {
             self.set_paint_region(hdc, region);
         }
@@ -713,9 +715,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return;
         }
         if update.erase && update.pending() {
-            let client = self.windows.with(hwnd, |w| w.client).unwrap_or_default();
-            let region = update.region.offset(client.left, client.top);
-            self.send_erase_in(full, Some(offset(&update.rect(), client.left, client.top)), Some(&region));
+            self.send_erase_in(full, Some(update.rect()), Some(&update.region));
         }
         if let Some(top) = self.windows.top_level(hwnd) {
             self.present(top);
@@ -803,7 +803,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
-        let Some((update, client)) = self.windows.with(hwnd, |w| (w.update.clone(), w.client)) else {
+        let Some(update) = self.windows.with(hwnd, |w| w.update.clone()) else {
             return Status(0);
         };
         if !self.replace_region(a.get(1) as u32, update.region.clone()) {
@@ -811,8 +811,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         if a.get(2) as u32 != 0 && update.erase && update.pending() {
             self.windows.with(hwnd, |w| w.update.erase = false);
-            let region = update.region.offset(client.left, client.top);
-            self.send_erase_in(full, Some(offset(&update.rect(), client.left, client.top)), Some(&region));
+            self.send_erase_in(full, Some(update.rect()), Some(&update.region));
         }
         Status(update.region.kind() as u32)
     }

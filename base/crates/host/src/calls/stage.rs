@@ -6,6 +6,8 @@
 //! - `move <x> <y>`、`left|right|middle down|up <x> <y>`、`click|double|rclick <x> <y>`、`wheel <格>`（Windows 屏幕坐标）
 //! - `key <虚拟键，十六进制> [down|up]`（不给是按一下）；`text <可见的 ASCII 字>`；`wait <毫秒>`
 //!
+//! 解析不了的行答「不认识」，什么也不做。程序再开的子进程用自己的文件夹 `<文件夹>/<进程号>`，里面一样有 `in`、`out`。
+//!
 //! 键鼠走真的那条路（[`crate::mac_input::deliver`]）。只在不开窗口时管用：开着窗口的用 `KEAINIE_BASE_FAKE_INPUT`。
 //! 程序看到的是一台 1920×1080 的显示器
 
@@ -18,8 +20,14 @@ use base_nt::input::Button;
 use base_nt::metrics::Rect;
 use base_nt::window::WS_VISIBLE;
 
-/// 虚拟键对应的 Mac 键码
+/// 虚拟键对应的 Mac 键码；VK_SHIFT、VK_CONTROL、VK_MENU 不分左右的按左边那个
 fn code_of(vk: u8) -> Option<u16> {
+    let vk = match vk {
+        0x10 => 0xA0,
+        0x11 => 0xA2,
+        0x12 => 0xA4,
+        vk => vk,
+    };
     (0..0x80).find(|&code| key_of_code(code).is_some_and(|(found, ..)| found == vk))
 }
 
@@ -38,10 +46,10 @@ fn typed(c: char) -> Option<(u8, bool)> {
     }
 }
 
-fn press(vk: u8, up: bool) {
-    if let Some(code) = code_of(vk) {
-        deliver(MacInput::Key { code, up });
-    }
+/// 键盘上没有这个键答 None
+fn press(vk: u8, up: bool) -> Option<()> {
+    deliver(MacInput::Key { code: code_of(vk)?, up });
+    Some(())
 }
 
 fn click(button: Button, x: i32, y: i32) {
@@ -61,11 +69,19 @@ pub(crate) fn on() -> bool {
 /// 照环境变量开始盯，一行命令交给 `answer`；没给、开着窗口的什么也不做
 pub(crate) fn start(answer: impl Fn(&str) -> String + Send + 'static) {
     let Some(folder) = std::env::var_os("KEAINIE_BASE_STAGE").filter(|_| on()) else { return };
-    let folder = std::path::PathBuf::from(folder);
+    let mut folder = std::path::PathBuf::from(folder);
+    // 子进程（[`crate::child`]）连同环境变量一起接过来：和父进程盯同一个 `in` 的话，命令做两遍
+    if std::env::args_os().nth(1).is_some_and(|first| first == "--child") {
+        folder.push(std::process::id().to_string());
+        let _ = std::fs::create_dir_all(&folder);
+    }
     let _ = std::thread::Builder::new().name("keainie-stage".into()).spawn(move || {
         let mut done = 0;
         loop {
-            let text = std::fs::read_to_string(folder.join("in")).unwrap_or_default();
+            std::thread::sleep(Duration::from_millis(40));
+            // 读不出来的这一轮不算（当成空的话，下一轮从头再做一遍）；清空了重写的从头做
+            let Ok(bytes) = std::fs::read(folder.join("in")) else { continue };
+            let text = String::from_utf8_lossy(&bytes);
             // 最后一行没写完的（没有换行）等写完
             let whole = &text[..text.rfind('\n').map_or(0, |at| at + 1)];
             for line in whole.lines().skip(done) {
@@ -76,7 +92,6 @@ pub(crate) fn start(answer: impl Fn(&str) -> String + Send + 'static) {
                 }
             }
             done = whole.lines().count();
-            std::thread::sleep(Duration::from_millis(40));
         }
     });
 }
@@ -84,9 +99,14 @@ pub(crate) fn start(answer: impl Fn(&str) -> String + Send + 'static) {
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 做一行命令，答写进 `out` 的
     pub(crate) fn stage_line(&self, line: &str) -> String {
+        self.stage_words(line).unwrap_or_else(|| "不认识\n".into())
+    }
+
+    /// 不认识的答 None，什么也不做
+    fn stage_words(&self, line: &str) -> Option<String> {
         let words: Vec<&str> = line.split_whitespace().collect();
-        let point = |x: &str, y: &str| (x.parse().unwrap_or(0), y.parse().unwrap_or(0));
-        match words.as_slice() {
+        let point = |x: &str, y: &str| Some((x.parse().ok()?, y.parse().ok()?));
+        Some(match words.as_slice() {
             ["windows"] => self.windows.desktop_children(None).into_iter().map(|w| self.stage_window(w, 0)).collect(),
             ["tree"] => self.windows.desktop_children(None).into_iter().map(|w| self.stage_tree(w, 0)).collect(),
             ["shot", path] => match std::fs::write(path, self.stage_picture()) {
@@ -94,12 +114,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Err(e) => format!("没写成 {path}：{e}\n"),
             },
             ["move", x, y] => {
-                let (x, y) = point(x, y);
+                let (x, y) = point(x, y)?;
                 deliver(MacInput::Move { x, y });
                 String::new()
             }
             [which @ ("left" | "right" | "middle"), state @ ("down" | "up"), x, y] => {
-                let (x, y) = point(x, y);
+                let (x, y) = point(x, y)?;
                 let button = match *which {
                     "left" => Button::Left,
                     "right" => Button::Right,
@@ -109,7 +129,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 String::new()
             }
             [how @ ("click" | "double" | "rclick"), x, y] => {
-                let (x, y) = point(x, y);
+                let (x, y) = point(x, y)?;
                 click(if *how == "rclick" { Button::Right } else { Button::Left }, x, y);
                 if *how == "double" {
                     click(Button::Left, x, y);
@@ -117,39 +137,42 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 String::new()
             }
             ["wheel", n] => {
-                deliver(MacInput::Wheel { delta: n.parse::<i32>().unwrap_or(0) * 120 });
+                deliver(MacInput::Wheel { delta: n.parse::<i32>().ok()?.checked_mul(120)? });
                 String::new()
             }
             ["key", vk, how @ ..] => {
-                let vk = u8::from_str_radix(vk, 16).unwrap_or(0);
+                let vk = u8::from_str_radix(vk, 16).ok()?;
                 match how {
-                    ["down"] => press(vk, false),
-                    ["up"] => press(vk, true),
-                    _ => [false, true].into_iter().for_each(|up| press(vk, up)),
+                    ["down"] => press(vk, false)?,
+                    ["up"] => press(vk, true)?,
+                    [] => press(vk, false).and_then(|()| press(vk, true))?,
+                    _ => return None,
                 }
                 String::new()
             }
             ["text", ..] => {
-                for (vk, shift) in line.trim_start().strip_prefix("text ").unwrap_or("").chars().filter_map(typed) {
+                let text = line.trim_start().strip_prefix("text ")?;
+                let keys: Vec<(u8, bool)> = text.chars().map(typed).collect::<Option<_>>()?;
+                for (vk, shift) in keys {
                     if shift {
-                        press(0xA0, false);
+                        press(0xA0, false)?;
                     }
-                    press(vk, false);
-                    press(vk, true);
+                    press(vk, false)?;
+                    press(vk, true)?;
                     if shift {
-                        press(0xA0, true);
+                        press(0xA0, true)?;
                     }
                     std::thread::sleep(Duration::from_millis(5));
                 }
                 String::new()
             }
             ["wait", ms] => {
-                std::thread::sleep(Duration::from_millis(ms.parse().unwrap_or(0)));
+                std::thread::sleep(Duration::from_millis(ms.parse().ok()?));
                 String::new()
             }
             [] => String::new(),
-            _ => "不认识\n".into(),
-        }
+            _ => return None,
+        })
     }
 
     fn stage_window(&self, hwnd: u32, depth: usize) -> String {

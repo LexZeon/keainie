@@ -130,6 +130,8 @@ pub const WM_SETTEXT: u32 = 0x000C;
 pub const WM_GETTEXT: u32 = 0x000D;
 pub const WM_GETTEXTLENGTH: u32 = 0x000E;
 pub const WM_ERASEBKGND: u32 = 0x0014;
+/// 别的线程挪了、显示了这个窗口，边框和背景由窗口自己的线程画（文档「WM_SYNCPAINT」）
+pub const WM_SYNCPAINT: u32 = 0x0088;
 pub const WM_SHOWWINDOW: u32 = 0x0018;
 /// 文档「WM_CHILDACTIVATE」：SetWindowPos 摆子窗口、没带 SWP_NOACTIVATE 时发给它
 pub const WM_CHILDACTIVATE: u32 = 0x0022;
@@ -558,6 +560,11 @@ impl Windows {
     /// 桌面上的顶层窗口（消息窗口不算），按 Z 序从上往下；给了线程只要它的（EnumWindows、EnumThreadWindows，ADR 0286）
     pub fn desktop_children(&self, thread: Option<u64>) -> Vec<u32> {
         self.listed(|w| w.parent == 0 && !w.message && thread.is_none_or(|t| w.thread == t))
+    }
+
+    /// 这条线程建的所有窗口（顶层的、消息窗口、别的线程窗口里的子窗口都算）
+    pub fn of_thread(&self, thread: u64) -> Vec<u32> {
+        self.listed(|w| w.thread == thread)
     }
 
     /// 消息窗口，按 Z 序从上往下（FindWindowEx(HWND_MESSAGE, ...)）

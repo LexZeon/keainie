@@ -261,6 +261,12 @@ pub(crate) fn in_callback() -> bool {
     CALL.get().is_some_and(|(thread, _)| unsafe { !(*thread.cast::<Thread>()).callback.get().is_null() })
 }
 
+/// 见 [`crate::callback::ending`]
+pub(crate) fn ending() -> bool {
+    // 安全：同 call_back
+    CALL.get().is_some_and(|(thread, _)| unsafe { (*thread.cast::<Thread>()).exiting.get().is_some() })
+}
+
 /// 这台机器上真在用的段寄存器（Wine 的 unix 侧也照这样填 CONTEXT）
 fn segments() -> Segments {
     let (cs, ds, es, fs, gs, ss): (u16, u16, u16, u16, u16, u16);

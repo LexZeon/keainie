@@ -347,11 +347,14 @@ impl Queue {
     /// 接下来该做的是第几件：别的线程发来的最先（[`Event::sent`]）；别的要等照 `filter` 没有投递的可取了。
     /// `filter` 是 None 时是在等别的线程答（SendMessage）：只做发来的，回调（SendMessageCallback）也要等到取消息时
     fn due(&self, filter: Option<&Filter>) -> Option<usize> {
+        if self.events.is_empty() {
+            return None;
+        }
         let sent = |e: &Event| e.sent() && (filter.is_some() || !matches!(e, Event::Replied { .. }));
         self.events.iter().position(sent).or_else(|| {
             let filter = filter?;
             let posted = filter.wants(QS_POSTMESSAGE) && self.posted.iter().any(|m| filter.takes(m));
-            (!posted && !self.events.is_empty()).then_some(0)
+            (!posted).then_some(0)
         })
     }
 
@@ -434,7 +437,9 @@ impl Queue {
 
     /// 和 [`Queue::take`] 一样，再答是不是从输入队列里取的（键盘鼠标；程序自己投递的鼠标消息不算，取的时候不做命中测试，ADR 0276）
     pub fn take_marked(&mut self, filter: Filter, remove: bool) -> Option<(Message, bool)> {
-        self.changed = 0;
+        // 别的线程发来的还没做的，记号留着：取消息的人看过没有、放了锁再来取，中间刚到的这一封要是抹掉了，接着的
+        // MsgWaitForMultipleObjects 不会醒，发的人一直等
+        self.changed &= QS_SENDMESSAGE;
         if filter.wants(QS_POSTMESSAGE) {
             if let Some(at) = self.posted.iter().position(|m| filter.takes(m)) {
                 let found = if remove { self.posted.remove(at) } else { self.posted.get(at).copied() };
@@ -572,6 +577,18 @@ mod tests {
         assert!(!q.wakes(QS_SENDMESSAGE, false) && q.wakes(QS_SENDMESSAGE, true));
     }
 
+    /// 取消息的人看过没有该做的、放了锁，再回来取，中间刚来了一封：这一趟取空了也不能把记号抹掉，不然接着的
+    /// MsgWaitForMultipleObjects 不醒，发的人一直等
+    #[test]
+    fn taking_nothing_does_not_hide_a_letter() {
+        for event in [Event::Sent(letter(W)), Event::EndSession { ending: Some(false), flags: 0 }] {
+            let mut q = Queue::default();
+            q.push_event(event);
+            assert_eq!(q.take(only(0, 0), true), None);
+            assert!(q.wakes(QS_SENDMESSAGE, false));
+        }
+    }
+
     /// 窗口没了、线程没了：没做的、做到一半的都没人答了，发的人不能一直等
     #[test]
     fn letters_are_lost_with_the_window_or_thread() {
@@ -582,7 +599,9 @@ mod tests {
             q.push_event(Event::Sent(l.clone()));
         }
         q.push_event(Event::Show { hwnd: W, command: 5 });
+        q.push_event(Event::Place(WindowPos { hwnd: W.into(), after: 0, x: 0, y: 0, cx: 0, cy: 0, flags: 0 }));
         assert!(q.forget_window(W) && !q.forget_window(W));
+        assert_eq!(q.events.len(), 1);
         assert_eq!((gone.outcome(), kept.outcome()), (Outcome::Lost, Outcome::Pending));
         assert!(handling.start());
         q.begin(handling.clone());

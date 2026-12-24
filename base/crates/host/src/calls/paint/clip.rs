@@ -32,7 +32,7 @@ pub(super) struct Clipping {
     clip: Option<Region>,
     meta: Option<Region>,
     saved: Vec<Saved>,
-    /// BeginPaint、WM_ERASEBKGND 给的 DC 只画在要画的那块里（屏幕坐标；系统区域的一部分，真 Windows 的 `Window/clip_beginpaint`）
+    /// BeginPaint、WM_ERASEBKGND 给的 DC 只画在要画的那块里（从 DC 的原点算；系统区域的一部分，真 Windows 的 `Window/clip_beginpaint`）
     paint: Option<Region>,
 }
 
@@ -95,7 +95,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.regions().remove(&(handle & 0xffff));
     }
 
-    /// BeginPaint 给的 DC 只画在 `region`（屏幕坐标）里
+    /// BeginPaint 给的 DC 只画在 `region`（从 DC 的原点算）里
     pub(super) fn set_paint_region(&self, hdc: u32, region: Region) {
         self.clips().entry(hdc & 0xffff).or_default().paint = Some(region);
     }
@@ -371,10 +371,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             };
             return Region::rect(size);
         }
-        let Some((_, bounds)) = self.dc_place(dc) else { return Region::empty() };
+        let Some(((left, top), bounds)) = self.dc_place(dc) else { return Region::empty() };
         let mut region = Region::rect(bounds);
         if let Some(paint) = self.clips().get(&(dc.handle & 0xffff)).and_then(|c| c.paint.clone()) {
-            region = region.combine(&paint, RGN_AND).unwrap_or(region);
+            region = region.combine(&paint.offset(left, top), RGN_AND).unwrap_or(region);
         }
         if dc.window == 0 {
             return region;

@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# 拿一个 C 程序去问真 Windows：推到出题分支 dxc-probe（强推，不进 main），在 CI 的 Windows Server 2025 上编好、照每个参数串跑一遍，
-# 把它打的话原样取回来，一行一个「答 …」。约 1 分半。和 tools/d3d12-probe/ask.sh 用同一条分支，别同时跑。
+# 拿一个 C 程序去问真 Windows：推到出题分支 ask-1 到 ask-6 里空着的一条（强推，不进 main），在 CI 的 Windows Server 2025 上编好、
+# 照每个参数串跑一遍，把它打的话原样取回来，一行一个「答 …」。约 1 分半。这台机器上最多六份一起问，多的排队。
 #   tools/ask-windows/ask.sh <程序.c> "<链接的库，-l…>" "<参数串 1>" "<参数串 2>" …
 # 程序带一份兼容声明（Windows 10），没有它，分层的子窗口这类 Windows 8 以后的东西会建不出来。CI 上没有显卡（WARP）、没接显示器。
 # 要 gh 登录过、能推这个仓库。
@@ -15,7 +15,23 @@ for word in "$libs" "$@"; do
     case $word in *[!A-Za-z0-9_,.\ -]*) echo "参数里只能有字母、数字、空格和 _ , . -：$word" >&2; exit 1 ;; esac
 done
 work=$(mktemp -d)
-trap 'rm -rf "${work:?}"' EXIT
+slot=
+trap 'rm -rf "${work:?}"; [ -z "$slot" ] || rm -rf "${slot:?}"' EXIT
+trap 'exit 130' INT TERM
+# 占一条分支：一个文件夹一条，里头记着是谁占的；占的人已经没了的收回来
+while [ -z "$slot" ]; do
+    for n in 1 2 3 4 5 6; do
+        lock=/tmp/keainie-ask-$UID-$n
+        if mkdir "$lock" 2>/dev/null; then
+            echo $$ > "$lock/pid"
+            slot=$lock branch=ask-$n
+            break
+        fi
+        owner=$(cat "$lock/pid" 2>/dev/null || true)
+        if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then rm -rf "${lock:?}"; fi
+    done
+    [ -n "$slot" ] || sleep 2
+done
 cat > "$work/answers.yml" <<YML
 name: answers
 on:
@@ -49,13 +65,13 @@ for item in "$file:one.c" "$work/one.exe.manifest:one.exe.manifest" "$work/answe
 done
 commit=$(echo "探针出题（只为用 CI 上的真 Windows）" | git commit-tree "$(git write-tree)" -p HEAD)
 unset GIT_INDEX_FILE
-git push -q -f origin "$commit:refs/heads/dxc-probe"
+git push -q -f origin "$commit:refs/heads/$branch" 2> "$work/push" || { cat "$work/push" >&2; exit 1; }
 sleep 5
-gh workflow run answers.yml --ref dxc-probe > /dev/null
+gh workflow run answers.yml --ref "$branch" > /dev/null
 run=
 for _ in 1 2 3 4 5 6 7 8 9 10; do
     sleep 5
-    run=$(gh run list --workflow answers.yml --limit 5 --json databaseId,headSha --jq ".[] | select(.headSha==\"$commit\") | .databaseId" | sed -n 1p)
+    run=$(gh run list --workflow answers.yml --branch "$branch" --limit 5 --json databaseId,headSha --jq ".[] | select(.headSha==\"$commit\") | .databaseId" | sed -n 1p)
     [ -n "$run" ] && break
 done
 [ -n "$run" ] || { echo "CI 没起来" >&2; exit 1; }

@@ -296,14 +296,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn thread_detach(&self) {
         let me = Self::thread_id();
         self.pointer.forget_thread(me);
-        let mut gone = self.windows.desktop_children(Some(me));
-        gone.extend(
-            self.windows
-                .message_windows()
-                .into_iter()
-                .filter(|&h| self.windows.with(u64::from(h), |w| w.thread) == Some(me)),
-        );
-        for top in gone {
+        // 建在别的线程窗口里的子窗口也收：留着的话，再给它发消息的人等一条已经没了的线程
+        for top in self.windows.of_thread(me) {
             for child in self.windows.descendants(top, None).into_iter().rev() {
                 self.forget_window(child);
             }

@@ -700,7 +700,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut idle = false;
         loop {
             self.run_events(Some(&filter));
-            if self.shown().tracking.get(&me) != Some(&false) {
+            if crate::callback::ending() || self.shown().tracking.get(&me) != Some(&false) {
                 return None;
             }
             if let Some((level, k, due)) = t.hover {

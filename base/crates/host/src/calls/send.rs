@@ -8,8 +8,9 @@
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
-use base_nt::letter::{self, Answer, How, Letter, Outcome};
+use base_nt::letter::{self, Act, Answer, How, Letter, Outcome};
 use base_nt::queue::Event;
+use base_nt::window::WindowPos;
 
 use super::*;
 
@@ -58,6 +59,31 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.deliver(owner, letter, None).ok()
     }
 
+    /// 窗口 `hwnd` 是别的线程的：请那条线程做 `act`（[`Act`]），答它答的（窗口没了答 0）。是自己线程的（自己做）、窗口不在的答 None
+    pub(super) fn by_owner(&self, hwnd: u32, act: Act) -> Option<u32> {
+        let owner = self.windows.with(u64::from(hwnd), |w| w.thread).filter(|&owner| owner != Self::thread_id())?;
+        let letter = Letter::asking(hwnd, act, Self::thread_id());
+        Some(self.deliver(owner, letter, None).map_or(0, |(result, _)| result as u32))
+    }
+
+    /// 替发的人动自己线程的窗口（[`Calls::by_owner`]），答要交回去的。别的线程请的从不换活动窗口（[`SWP_FROM_OUTSIDE`]）
+    fn act(&self, hwnd: u32, act: &Act) -> Option<Answer> {
+        let answer = match act {
+            Act::Place(list) => {
+                let list: Vec<_> = list.iter().map(|p| WindowPos { flags: p.flags | SWP_FROM_OUTSIDE, ..*p }).collect();
+                self.place_all(&list);
+                0
+            }
+            Act::Show(command) => {
+                let style = self.windows.with(u64::from(hwnd), |w| w.style)?;
+                self.show_with(hwnd, style, *command, SWP_FROM_OUTSIDE)
+            }
+            Act::Style(ex, new) => self.change_style(hwnd, *ex, *new)?,
+            Act::Parent(parent) => self.change_parent(hwnd, *parent, true)?,
+        };
+        Some((answer.into(), Vec::new()))
+    }
+
     /// 放进 `owner` 的队列；它没有队列（线程没了）答 false
     fn drop_off(&self, owner: u64, letter: &Arc<Letter>) -> bool {
         let mut queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
@@ -76,12 +102,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let me = Self::thread_id();
         let flags = patience.map_or(0, |p| p.flags);
-        let started = Instant::now();
+        let (started, sent_at) = (Instant::now(), counter());
         loop {
+            // 等的时候做别的线程发来的，窗口过程把自己这条线程结束了
+            if crate::callback::ending() {
+                letter.give_up();
+                return Err(Failure::Lost);
+            }
             let queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
             match letter.outcome() {
                 Outcome::Answered(answer) => return Ok(answer),
-                Outcome::Lost => return Err(Failure::Lost),
+                Outcome::Lost => {
+                    // 对面做到一半线程没了：错误码清成 0；还没做就没了的不动
+                    if letter.begun() {
+                        self.set_last_error(0);
+                    }
+                    return Err(Failure::Lost);
+                }
                 Outcome::Pending => {}
             }
             // 等的时候别的线程发来的照样做；SMTO_BLOCK 说好了不做
@@ -94,11 +131,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 drop(self.queue_changed.wait(queues).unwrap_or_else(PoisonError::into_inner));
                 continue;
             };
-            // 对面多久没取消息了：SMTO_ABORTIFHUNG 等到它算没响应为止，SMTO_NOTIMEOUTIFNOTHUNG 只要它还有响应就一直等
-            let quiet = queues.get(&owner).map_or(0, |queue| counter().saturating_sub(queue.seen()));
+            // 对面多久没取消息了：SMTO_ABORTIFHUNG 等到它算没响应为止，SMTO_NOTIMEOUTIFNOTHUNG 只要它还有响应就一直等。
+            // 最早从放进去那一刻算起：在这以前它可能一直闲着睡在 GetMessage 里（文档「IsHungAppWindow」：在等输入的不算）
+            let quiet = queues.get(&owner).map_or(0, |queue| counter().saturating_sub(queue.seen().max(sent_at)));
             let hung_in = Duration::from_nanos(base_nt::session::HUNG_AFTER.saturating_sub(quiet) * 100);
             let mut left = patience.timeout.saturating_sub(started.elapsed());
             if flags & letter::SMTO_NOTIMEOUTIFNOTHUNG != 0 && left.is_zero() {
+                // 到时间了、对面还有响应，接着等：真 Windows 这时已经记下超时，后来答了也留着（`Window/xowner_idle_is_not_hung`）
+                self.set_last_error(ERROR_TIMEOUT);
                 left = hung_in;
             }
             if flags & letter::SMTO_ABORTIFHUNG != 0 {
@@ -110,6 +150,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             drop(self.queue_changed.wait_timeout(queues, left).unwrap_or_else(PoisonError::into_inner));
         }
+    }
+
+    /// 别的线程摆了、显示了自己的窗口：发一条不等答的 WM_SYNCPAINT（真 Windows 的 `Window/xact_show_active`，InSendMessageEx 是 ISMEX_NOTIFY），
+    /// DefWindowProc 收到了画边框、擦背景。窗口没了答 None
+    pub(super) fn sync_paint_message(&self, hwnd: u32) -> Option<i64> {
+        let from = Self::thread_id();
+        let letter = Letter::new(hwnd, base_nt::window::WM_SYNCPAINT, 0, 0, &[], false, How::Notify, from);
+        self.handle(Arc::new(letter));
+        self.windows.with(u64::from(hwnd), |_| 0)
     }
 
     /// 在自己的线程上做一封别的线程发来的（取消息时，[`Calls::run_events`]）
@@ -124,8 +173,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             queues.entry(me).or_default().begin(letter.clone());
         }
         self.show_receive_flags();
-        let answer =
-            self.call_procedure(letter.hwnd, letter.message, letter.wparam, letter.lparam, &letter.packed, letter.ansi);
+        let answer = match &letter.act {
+            Some(act) => self.act(letter.hwnd, act),
+            None => {
+                let (message, wparam, lparam) = (letter.message, letter.wparam, letter.lparam);
+                self.call_procedure(letter.hwnd, message, wparam, lparam, &letter.packed, letter.ansi)
+            }
+        };
         if let Some(queue) = self.queues.lock().unwrap_or_else(PoisonError::into_inner).get_mut(&me) {
             queue.end();
         }
@@ -246,6 +300,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (hwnd, message, wparam, lparam) = (a.get(0), a.get(1) as u32, a.get(2), a.get(3));
         let ansi = a.get(6) as u32 != 0;
         let me = Self::thread_id();
+        // 答案回来放进自己的队列（[`Calls::reply`]）：没有就建好
+        self.queues.lock().unwrap_or_else(PoisonError::into_inner).entry(me).or_default();
         let one = |full: u32| -> bool {
             let Some(owner) = self.windows.with(u64::from(full), |w| w.thread) else { return false };
             if owner != me {

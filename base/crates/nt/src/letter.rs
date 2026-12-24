@@ -5,6 +5,8 @@
 //! 窗口过程只能在建窗口的那条线程上调，所以发的人把消息放进对面的队列（[`crate::queue::Event::Sent`]），对面取消息时先做它、
 //! 答了发的人才接着走。这里是一封信自己的规矩：谁发的、怎么发的、到哪一步了；排队、等、叫醒在宿主。
 
+use crate::window::WindowPos;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// `InSendMessageEx` 答的（文档「InSendMessageEx」）
@@ -54,6 +56,20 @@ pub enum Outcome {
     Lost,
 }
 
+/// 不是发消息，是请窗口自己的线程动它的窗口。窗口只在自己的线程上动：两条线程一起摆一个窗口、摆到一半那边已经在画，都不会有；
+/// 真 Windows 上动别的线程的窗口也要等那条线程（SetWindowPos 的消息要它答，文档「SetWindowPos」的 SWP_ASYNCWINDOWPOS）
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Act {
+    /// 摆一批（SetWindowPos、EndDeferWindowPos）
+    Place(Vec<WindowPos>),
+    /// ShowWindow 的命令
+    Show(u32),
+    /// 改样式、扩展样式：（是不是扩展样式，新的）
+    Style(bool, u32),
+    /// 换父窗口（0 是桌面）
+    Parent(u32),
+}
+
 /// 一封信
 #[derive(Debug)]
 pub struct Letter {
@@ -68,6 +84,10 @@ pub struct Letter {
     pub how: How,
     /// 发的那条线程
     pub from: u64,
+    /// 请对面做的事；没有的是消息
+    pub act: Option<Act>,
+    /// 对面开始做过
+    begun: AtomicBool,
     state: Mutex<State>,
 }
 
@@ -91,7 +111,24 @@ impl Letter {
         from: u64,
     ) -> Letter {
         let state = Mutex::new(State::Waiting);
-        Letter { hwnd, message, wparam, lparam, packed: packed.to_vec(), ansi, how, from, state }
+        Letter {
+            hwnd,
+            message,
+            wparam,
+            lparam,
+            packed: packed.to_vec(),
+            ansi,
+            how,
+            from,
+            act: None,
+            begun: AtomicBool::new(false),
+            state,
+        }
+    }
+
+    /// 请 `hwnd` 的线程做 `act`，等它做完
+    pub fn asking(hwnd: u32, act: Act, from: u64) -> Letter {
+        Letter { act: Some(act), ..Letter::new(hwnd, 0, 0, 0, &[], false, How::Wait, from) }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -104,8 +141,14 @@ impl Letter {
         let fresh = *state == State::Waiting;
         if fresh {
             *state = State::Handling;
+            self.begun.store(true, Ordering::Relaxed);
         }
         fresh
+    }
+
+    /// 对面开始做过没有（没人答的时候，发的人看到的错误码跟着变，真 Windows 的 `Window/xowner_exit_in_proc`、`xsend_thread_gone`）
+    pub fn begun(&self) -> bool {
+        self.begun.load(Ordering::Relaxed)
     }
 
     /// 答了（窗口过程返回了，或者 ReplyMessage）。只有头一次算，答 true；已经答过、没人等的答 false
@@ -188,5 +231,6 @@ mod tests {
         let l = letter(How::Notify);
         assert!(l.lose() && !l.start());
         assert_eq!(l.outcome(), Outcome::Lost);
+        assert!(!l.begun());
     }
 }

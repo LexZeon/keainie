@@ -117,14 +117,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
             },
         };
-        let hwnd = u64::from(full);
         if parent == full || (parent != 0 && self.windows.descendants(full, None).contains(&parent)) {
             self.set_last_error(ERROR_INVALID_PARAMETER);
             return Status(0);
         }
-        let Some((style, old_parent, window)) = self.windows.with(hwnd, |w| (w.style, w.parent, w.window)) else {
-            return Status(0);
-        };
+        Status(
+            self.by_owner(full, base_nt::letter::Act::Parent(parent))
+                .or_else(|| self.change_parent(full, parent, false))
+                .unwrap_or(0),
+        )
+    }
+
+    /// [`Calls::set_parent`] 做的事，在窗口自己的线程上；答旧的父窗口。`from_outside`：是别的线程请它换的
+    pub(super) fn change_parent(&self, full: u32, parent: u32, from_outside: bool) -> Option<u32> {
+        use base_nt::window::*;
+        let hwnd = u64::from(full);
+        let (style, old_parent, window) = self.windows.with(hwnd, |w| (w.style, w.parent, w.window))?;
         let visible = style & WS_VISIBLE != 0;
         if visible {
             self.show(full, style, SW_HIDE);
@@ -135,22 +143,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         let (x, y) =
             origin(old_parent).map_or((window.left, window.top), |(ox, oy)| (window.left - ox, window.top - oy));
-        if self.windows.set_parent(hwnd, parent).is_none() {
-            return Status(0);
-        }
+        self.windows.set_parent(hwnd, parent)?;
         // 顶层的换成子窗口：Mac 那一半拿掉；换到桌面上的看得见时 [`Calls::place`] 再建
         if parent != 0 {
             let mac = self.cocoa.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&full);
             drop(mac);
         }
         // 照原来相对父窗口的位置摆进新父窗口（x、y 从新父窗口的客户区算），边框重算（真 Windows 的 `Window/layout_parent`：
-        // WM_WINDOWPOSCHANGING 的标志是 0025）
-        self.place(full, 0, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+        // WM_WINDOWPOSCHANGING 的标志是 0025；别的线程来换的是 0005，`xact_set_parent`）
+        let more = if from_outside { SWP_FROM_OUTSIDE } else { SWP_FRAMECHANGED };
+        self.place(full, 0, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | more);
         if visible {
             if let Some(style) = self.windows.with(hwnd, |w| w.style) {
                 self.show(full, style, SW_SHOW);
             }
         }
-        Status(if old_parent == 0 { DESKTOP } else { old_parent })
+        Some(if old_parent == 0 { DESKTOP } else { old_parent })
     }
 }
