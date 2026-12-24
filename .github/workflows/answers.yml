@@ -124,7 +124,7 @@ jobs:
               ./window.exe $half | tr -d '\r' > $pass-$half.out || code=${PIPESTATUS[0]}
               echo "$code" > $pass-$half.code
             done
-            tools/nt-answers/halves.sh $pass > $pass.tsv 2> short.txt || sed "s/^/::warning::【窗口题没跑完】$pass：/" short.txt
+            tools/nt-answers/halves.sh $pass > $pass.tsv 2> short.txt || sed "s/^/::warning::【窗口题没跑完】${pass}：/" short.txt
           done
           echo "==== 答案 window ${{ matrix.os }} ===="
           cat window.tsv

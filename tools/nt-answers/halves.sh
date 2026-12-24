@@ -23,7 +23,7 @@ half() { # <哪一半> <跑完了会打的记号>
         last=${last%%$'\t'*}
     fi
     if ! grep -q "^$2"$'\t' "$out" 2> /dev/null; then
-        echo "$1 没跑完$code，${last:+停在 }${last:-一道都没答}" >&2
+        echo "$1 没跑完${code}，${last:+停在 }${last:-一道都没答}" >&2
         status=1
     elif [ "${code:-（退出码 0）}" != "（退出码 0）" ]; then
         echo "$1 答完了，可没好好退出$code" >&2
