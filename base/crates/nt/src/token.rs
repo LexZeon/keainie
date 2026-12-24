@@ -11,11 +11,9 @@ use crate::{Host, Object, Status};
 pub const TOKEN_QUERY: u32 = 0x8;
 pub const TOKEN_QUERY_SOURCE: u32 = 0x10;
 pub const TOKEN_ALL_ACCESS: u32 = 0xF_01FF;
-/// 通用权限对到的（同一篇文档）：TOKEN_READ 是 STANDARD_RIGHTS_READ 加 TOKEN_QUERY；TOKEN_WRITE 是 STANDARD_RIGHTS_WRITE 加
-/// 改特权、改组、改默认的三样；TOKEN_EXECUTE 是 STANDARD_RIGHTS_EXECUTE
-const TOKEN_READ: u32 = 0x2_0008;
-const TOKEN_WRITE: u32 = 0x2_00E0;
-const TOKEN_EXECUTE: u32 = 0x2_0000;
+/// GENERIC_READ、WRITE、EXECUTE、ALL 对到的（SM/token_80000000 这些）：读比文档「Access Rights for Access-Token Objects」的
+/// TOKEN_READ 多复制和查来源，写多调会话，执行多冒充和当主令牌
+pub(crate) const GENERIC: [u32; 4] = [0x2_001A, 0x2_01E0, 0x2_0005, TOKEN_ALL_ACCESS];
 const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
 /// 查什么：文档「TOKEN_INFORMATION_CLASS」，1 是 TokenUser。
 pub const TOKEN_USER: u32 = 1;
@@ -32,6 +30,24 @@ pub struct Sid {
 }
 
 impl Sid {
+    pub fn new(authority: u64, parts: &[u32]) -> Sid {
+        Sid { authority, parts: parts.to_vec() }
+    }
+    /// 从 `bytes` 开头读：版本不是 1、多于 15 段（文档「SID」的 SID_MAX_SUB_AUTHORITIES）、装不下的是 None
+    pub fn parse(bytes: &[u8]) -> Option<Sid> {
+        let (&[revision, count, authority @ ..], rest) = bytes.split_first_chunk::<8>()?;
+        if revision != 1 || count > 15 {
+            return None;
+        }
+        let parts = rest.get(..4 * usize::from(count))?.as_chunks::<4>().0.iter().map(|&p| u32::from_le_bytes(p));
+        let authority = authority.iter().fold(0, |all, &b| all << 8 | u64::from(b));
+        Some(Sid { authority, parts: parts.collect() })
+    }
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut out = self.head().to_le_bytes().to_vec();
+        out.extend(self.parts.iter().flat_map(|part| part.to_le_bytes()));
+        out
+    }
     /// 前 8 个字节：版本、几段、颁发机构
     fn head(&self) -> u64 {
         let mut head = [0u8; 8];
@@ -52,6 +68,49 @@ impl std::fmt::Display for Sid {
         write!(f, "S-1-{}", self.authority)?;
         self.parts.iter().try_for_each(|part| write!(f, "-{part}"))
     }
+}
+
+/// 这个进程是谁：查对象的描述符时拿它比（[`crate::security`]）
+pub struct Identity {
+    pub user: Sid,
+    /// 主要组
+    pub group: Sid,
+    /// 这次登录的
+    pub logon: Sid,
+    groups: Vec<Sid>,
+}
+
+impl Identity {
+    /// 用户自己，或者在的组
+    pub fn is(&self, sid: &Sid) -> bool {
+        *sid == self.user || self.groups.contains(sid)
+    }
+}
+
+/// 坐在电脑前登录的本机普通用户在哪些组里，照文档「Well-known SIDs」：每个人、本机账号、Users、坐在电脑前的（两种）、
+/// 验证过的用户、这个组织、本地，再加主要组（没有域的是「无」，513）和这次登录的
+pub fn identity() -> &'static Identity {
+    static WHO: std::sync::OnceLock<Identity> = std::sync::OnceLock::new();
+    WHO.get_or_init(|| {
+        let user = Token::this_process().user;
+        let mut parts = user.parts.clone();
+        *parts.last_mut().expect("用户的 SID 有好几段") = 513;
+        let (group, logon) = (Sid::new(5, &parts), Sid::new(5, &[5, 0, 1]));
+        let mut groups = vec![group.clone(), logon.clone()];
+        for (authority, parts) in [
+            (1, &[0][..]),
+            (5, &[113]),
+            (5, &[32, 545]),
+            (5, &[4]),
+            (2, &[1]),
+            (5, &[11]),
+            (5, &[15]),
+            (2, &[0]),
+        ] {
+            groups.push(Sid::new(authority, parts));
+        }
+        Identity { user, group, logon, groups }
+    })
 }
 
 /// 一个令牌。
@@ -139,13 +198,8 @@ impl Token {
 /// （普通用户、没提权也一样，ADR 0195）。
 pub fn token_access(access: u32) -> u32 {
     let mut rights = access & !(0xF000_0000 | MAXIMUM_ALLOWED);
-    for (generic, token) in [
-        (0x8000_0000, TOKEN_READ),
-        (0x4000_0000, TOKEN_WRITE),
-        (0x2000_0000, TOKEN_EXECUTE),
-        (0x1000_0000, TOKEN_ALL_ACCESS),
-    ] {
-        if access & generic != 0 {
+    for (i, token) in GENERIC.into_iter().enumerate() {
+        if access & (0x8000_0000 >> i) != 0 {
             rights |= token;
         }
     }
@@ -264,7 +318,7 @@ mod tests {
     #[test]
     fn generic_rights_become_token_rights() {
         assert_eq!(token_access(TOKEN_QUERY), TOKEN_QUERY);
-        assert_eq!(token_access(0x8000_0000), TOKEN_READ);
+        assert_eq!(token_access(0x8000_0000), 0x2_001A);
         assert_eq!(token_access(0x8000_0000) & TOKEN_QUERY, TOKEN_QUERY, "GENERIC_READ 能查");
         assert_eq!(token_access(MAXIMUM_ALLOWED), TOKEN_ALL_ACCESS);
         assert_eq!(token_access(0x1000_0000 | TOKEN_QUERY_SOURCE), TOKEN_ALL_ACCESS);

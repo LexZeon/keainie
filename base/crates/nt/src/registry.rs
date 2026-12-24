@@ -29,7 +29,7 @@ pub const KEY_WRITE: u32 = READ_CONTROL | KEY_SET_VALUE | KEY_CREATE_SUB_KEY;
 pub const KEY_ALL_ACCESS: u32 = 0xF_003F;
 const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
 /// 要 64 位、32 位哪一边的两位（文档「Accessing an Alternate Registry View」）：只管 Wow6432Node 怎么走，不是句柄的权限
-const KEY_WOW64_VIEWS: u32 = 0x300;
+pub(crate) const KEY_WOW64_VIEWS: u32 = 0x300;
 
 /// 文档「ZwCreateKey」的 CreateOptions、「ZwOpenKeyEx」的 OpenOptions
 pub const REG_OPTION_VOLATILE: u32 = 1;

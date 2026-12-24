@@ -5,7 +5,7 @@ use crate::memory::{self, ProgramMemory};
 use base_nt::completion::{self, Packet, Port};
 use base_nt::control::{self, Answer, Control};
 use base_nt::file::{self, FileInformation, Read, Storage, Write};
-use base_nt::handles::{Handle, HandleFlags, Handles, Opened};
+use base_nt::handles::{Handle, HandleFlags, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
 use base_nt::image::{self, Images};
 use base_nt::info::{self, Machine, ProcessFacts};
 use base_nt::names::{Kind, Name, Names};
@@ -16,6 +16,7 @@ use base_nt::process::{
 };
 use base_nt::registry::{self, Key, Registry};
 use base_nt::section::{self, Rights, SECTION_QUERY};
+use base_nt::security;
 use base_nt::space::{
     self, Information, MapView, Space, MEM_COMMIT, MEM_RESERVE, PAGE, PAGE_EXECUTE_READ, PAGE_EXECUTE_WRITECOPY,
     PAGE_READONLY, PAGE_READWRITE,
@@ -698,6 +699,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtAdjustPrivilegesToken" => Self::adjust_privileges,
             "NtAreMappedFilesTheSame" => Self::mapped_files_same,
             "NtQuerySystemInformationEx" => Self::query_system_ex,
+            "NtQuerySecurityObject" => Self::query_security,
+            "NtSetSecurityObject" => Self::set_security,
             "NtQueryInformationToken" => Self::query_token,
             "NtQueryVolumeInformationFile" => Self::query_volume,
             "NtQueryAttributesFile" => Self::query_attributes,
@@ -1206,7 +1209,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 文档「NtCreateSection」的 7 个参数：句柄放在哪、要的权限、名字这些、大小放在哪、保护、种类、文件。
     fn create_section(&self, a: &Arguments) -> Status {
         let create = || {
-            // OBJECT_ATTRIBUTES 里的名字（ADR 0147）、句柄属性（ADR 0183）。安全描述符还没用到
+            // OBJECT_ATTRIBUTES 里的名字（ADR 0147）、句柄属性（ADR 0183）、安全描述符
             let given = match a.get(2) {
                 0 => None,
                 at => Some(Name::read(&self.memory, at)?),
@@ -1223,9 +1226,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             let [access, protect, attributes] = [1, 4, 5].map(|which| a.get(which) as u32);
             let call = section::Create { access, size, protect, attributes, file: a.handle(6) };
+            let security = security::Given::of_attributes(&self.memory, a.get(2))?;
             let (handle, status) = match name {
                 None => {
-                    let section = Object::Section(section::build(&self.handles, &self.images, call)?);
+                    let section = Object::Section(section::build(&self.handles, &self.images, call)?).secure(security);
                     (self.handles.insert_with(section, section::specific_access(access), flags, None), Status::SUCCESS)
                 }
                 Some(name) => {
@@ -1233,7 +1237,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     self.names.insert(
                         &self.handles,
                         &name,
-                        Object::Section(section),
+                        Object::Section(section).secure(security),
                         section::specific_access(access),
                     )?
                 }
@@ -1242,6 +1246,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Ok(status)
         };
         create().unwrap_or_else(|status| status)
+    }
+
+    /// 文档「NtQuerySecurityObject」的 5 个参数：句柄、要哪几样、放在哪、多大、实际多大放在哪（规矩在 [`security::query`]）
+    fn query_security(&self, a: &Arguments) -> Status {
+        // 伪句柄有全部权限
+        let opened = match a.handle(0) {
+            CURRENT_PROCESS => <H::Process as process::Process>::this().map(|p| Object::Process(Arc::new(p))).ok_or(Status::NOT_IMPLEMENTED),
+            CURRENT_THREAD => base_nt::thread::Thread::current().map(Object::Thread).ok_or(Status::NOT_IMPLEMENTED),
+            handle => return self.query_security_of(self.handles.get(handle).map(|o| (o.object, o.access)), a),
+        };
+        self.query_security_of(opened.map(|object| (object, u32::MAX)), a)
+    }
+
+    fn query_security_of(&self, opened: Result<(Object<H>, u32), Status>, a: &Arguments) -> Status {
+        security::query(&self.memory, opened, a.get(1) as u32, a.get(2), a.get(3) as u32, a.get(4))
+    }
+
+    /// 文档「ZwSetSecurityObject」的 3 个参数：句柄、改哪几样、新的描述符在哪（规矩在 [`security::set`]）
+    fn set_security(&self, a: &Arguments) -> Status {
+        security::set(&self.handles, &self.memory, a.handle(0), a.get(1) as u32, a.get(2))
     }
 
     /// 文档「ZwCreateEvent」的 5 个参数：句柄放在哪、权限、OBJECT_ATTRIBUTES、类型、开始时触发没有（ADR 0169）。
@@ -1267,7 +1291,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if !self.memory.can_write(a.get(0), 8) {
                 return Err(Status::ACCESS_VIOLATION);
             }
-            let event = Object::Event(Arc::new(base_nt::Event::new(auto_reset, a.get(4) as u8 != 0)));
+            let security = security::Given::of_attributes(&self.memory, a.get(2))?;
+            let event = Object::Event(Arc::new(base_nt::Event::new(auto_reset, a.get(4) as u8 != 0))).secure(security);
             let access = base_nt::Event::specific_access(a.get(1) as u32);
             let (handle, status) = match name {
                 None => (self.handles.insert_with(event, access, flags, None), Status::SUCCESS),
@@ -1299,7 +1324,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if !self.memory.can_write(a.get(0), 8) {
                 return Err(Status::ACCESS_VIOLATION);
             }
-            let semaphore = Object::Semaphore(Arc::new(semaphore));
+            let security = security::Given::of_attributes(&self.memory, a.get(2))?;
+            let semaphore = Object::Semaphore(Arc::new(semaphore)).secure(security);
             let access = base_nt::Semaphore::specific_access(a.get(1) as u32);
             let (handle, status) = match name {
                 None => (self.handles.insert_with(semaphore, access, flags, None), Status::SUCCESS),
@@ -1326,7 +1352,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if !self.memory.can_write(a.get(0), 8) {
                 return Err(Status::ACCESS_VIOLATION);
             }
-            let mutant = Object::Mutant(base_nt::Mutant::new(a.get(3) as u8 != 0));
+            let security = security::Given::of_attributes(&self.memory, a.get(2))?;
+            let mutant = Object::Mutant(base_nt::Mutant::new(a.get(3) as u8 != 0)).secure(security);
             let access = base_nt::Mutant::specific_access(a.get(1) as u32);
             let (handle, status) = match name {
                 None => (self.handles.insert_with(mutant, access, flags, None), Status::SUCCESS),

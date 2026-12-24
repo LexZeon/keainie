@@ -17,7 +17,7 @@
 use crate::run::{Mac, MacProcess};
 use base_nt::duplicate::{Elsewhere, PROCESS_ALL_ACCESS};
 use base_nt::handles::{Handle, HandleFlags, Handles, Opened, CURRENT_PROCESS};
-use crate::carried::{Body, Carried, Fields};
+use crate::carried::{Body, Carried, Fields, What};
 use base_nt::shared::{Shared, SharedKind, Shelf};
 use base_nt::{Event, Mutant, Object, Semaphore, Status};
 use std::collections::HashMap;
@@ -157,18 +157,18 @@ pub(crate) fn pack<'a>(
     // 没有共用的表：没有别的进程看得到的地方放状态；表满了也一样
     let full = Status::INSUFFICIENT_RESOURCES;
     let shelf = || shelf.ok_or(full);
-    Ok(match object {
-        Object::Event(event) => (Carried::Event(event.share(shelf()?).ok_or(full)?), None),
-        Object::Semaphore(semaphore) => (Carried::Semaphore(semaphore.share(shelf()?).ok_or(full)?), None),
-        Object::Mutant(mutant) => (Carried::Mutant(mutant.share(shelf()?).ok_or(full)?), None),
+    let (what, fd) = match object {
+        Object::Event(event) => (What::Event(event.share(shelf()?).ok_or(full)?), None),
+        Object::Semaphore(semaphore) => (What::Semaphore(semaphore.share(shelf()?).ok_or(full)?), None),
+        Object::Mutant(mutant) => (What::Mutant(mutant.share(shelf()?).ok_or(full)?), None),
         Object::File(file) => {
             let (fd, passed) = crate::files::to_inherit(file);
-            (Carried::File(passed), Some(fd))
+            (What::File(passed), Some(fd))
         }
         // 映像的还没做：没见谁把它交给别的进程
         Object::Section(section) => {
             let shape = section.shape().ok_or(Status::NOT_IMPLEMENTED)?;
-            (Carried::Section(shape), Some(section.source().as_fd()))
+            (What::Section(shape), Some(section.source().as_fd()))
         }
         Object::Process(process) => {
             let mac = match &**process {
@@ -176,37 +176,39 @@ pub(crate) fn pack<'a>(
                 MacProcess::Child(child) => child.mac(),
                 MacProcess::Other(other) => other.mac,
             };
-            (Carried::Process(mac, process.exit_code()), None)
+            (What::Process(mac, process.exit_code()), None)
         }
         _ => return Err(Status::NOT_IMPLEMENTED),
-    })
+    };
+    Ok((Carried { what, security: object.handed_security() }, fd))
 }
 
 /// 照交过来的样子做一个对象
-pub(crate) fn unpack(what: Carried, fd: Option<OwnedFd>, shelf: Option<&'static dyn Shelf>) -> Result<Object<Mac>, Status> {
+pub(crate) fn unpack(carried: Carried, fd: Option<OwnedFd>, shelf: Option<&'static dyn Shelf>) -> Result<Object<Mac>, Status> {
     let adopt = |shared: Shared, kinds: &[SharedKind]| {
         let record = shelf.and_then(|shelf| shelf.adopt(shared.index, shared.serial));
         record.filter(|record| kinds.contains(&record.kind)).ok_or(Status::INVALID_HANDLE)
     };
     let fd = || fd.ok_or(Status::INVALID_HANDLE);
-    Ok(match what {
-        Carried::Event(shared) => {
+    let object = match carried.what {
+        What::Event(shared) => {
             Object::Event(Arc::new(Event::shared(&adopt(shared, &[SharedKind::Event, SharedKind::AutoEvent])?)))
         }
-        Carried::Semaphore(shared) => {
+        What::Semaphore(shared) => {
             Object::Semaphore(Arc::new(Semaphore::shared(&adopt(shared, &[SharedKind::Semaphore])?)))
         }
-        Carried::Mutant(shared) => Object::Mutant(Mutant::shared(&adopt(shared, &[SharedKind::Mutant])?)),
-        Carried::File(passed) => {
+        What::Mutant(shared) => Object::Mutant(Mutant::shared(&adopt(shared, &[SharedKind::Mutant])?)),
+        What::File(passed) => {
             let file = crate::files::wrap_inherited(fd()?, passed).map_err(|e| crate::files::status_of(&e))?;
             Object::File(Arc::new(file))
         }
-        Carried::Section(shape) => {
+        What::Section(shape) => {
             let source = crate::pages::MacSource::handed_over(fd()?, shape.has_file())?;
             Object::Section(Arc::new(base_nt::section::Section::handed_over(source, shape)))
         }
-        Carried::Process(mac, exit) => Object::Process(Arc::new(process(mac, exit).ok_or(Status::INVALID_CID)?)),
-    })
+        What::Process(mac, exit) => Object::Process(Arc::new(process(mac, exit).ok_or(Status::INVALID_CID)?)),
+    };
+    object.with_handed_security(&carried.security)
 }
 
 /// Mac 进程号是 `mac` 的那个 Windows 进程：自己、自己开的，或者连上去等它的。`exit` 是交过来的人知道的退出码。

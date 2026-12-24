@@ -6,7 +6,7 @@
 use crate::handles::{Handle, HandleFlags, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
 use crate::process::{Process, PROCESS_DUP_HANDLE};
 use crate::thread::Thread;
-use crate::{Event, Host, Mutant, Object, Semaphore, Status};
+use crate::{Host, Object, Status};
 use std::sync::Arc;
 
 /// 文档「DuplicateHandle」的选项。别的位不管（/bad_options 照样成功）。
@@ -59,23 +59,12 @@ fn which<H: Host>(handles: &Handles<Object<H>>, process: Handle) -> Result<Optio
     }
 }
 
-/// 程序要的权限换成这类对象的：现在只有事件认 GENERIC_ALL（[`Event::specific_access`]），别的照原样。
-fn specific_access<H: Host>(object: &Object<H>, access: u32) -> u32 {
-    match object {
-        Object::Event(_) => Event::specific_access(access),
-        Object::Semaphore(_) => Semaphore::specific_access(access),
-        Object::Mutant(_) => Mutant::specific_access(access),
-        Object::Key(_) => crate::registry::specific_access(access),
-        Object::Timer(_) => crate::timer::Timer::specific_access(access),
-        _ => access,
-    }
-}
-
 /// 复制。成功时给新句柄，0 是没建（目标进程是 NULL、只关源句柄时）。
 ///
 /// 先查源进程，再查目标进程：目标进程是 NULL 时只能关源句柄（「关别的进程里的句柄」的用法），这时成功、新句柄是 0
 /// （/null_target_process_close_source）；不关就是 C000000D（/null_target_process）。
-/// 权限：照原样，或者照要的给，比源句柄多也行（/more_access_than_source），0 就是什么都不准（/no_access 等不了）。
+/// 权限：照原样，或者照要的给，比源句柄多的看对象的描述符（[`Object::duplicated_access`]，没有描述符的都给，
+/// /more_access_than_source），0 就是什么都不准（/no_access 等不了）。
 /// 新句柄的两个标志：给了 DUPLICATE_SAME_ATTRIBUTES 照搬源句柄的（NtSetInformationObject/then_duplicate_same_attributes），
 /// 不然看给的句柄属性，OBJ_INHERIT 就能继承（/then_duplicate_inherit_attribute）。不认识的位不报错（/bad_attributes）。
 ///
@@ -125,14 +114,17 @@ pub fn duplicate<H: Host>(
     let (object, all) = match pseudo(source)? {
         Some(Opened { object, access }) => (object, access),
         None => {
-            let access = |object: &Object<H>, has| if same_access { has } else { specific_access(object, access) };
+            let access = |object: &Object<H>, has| {
+                if same_access { Ok(has) } else { object.duplicated_access(has, access) }
+            };
             let flags = |has| if same_attributes { has } else { given };
             return handles.duplicate(source, access, flags, close_source);
         }
     };
     // 伪句柄没有标志，照搬就是什么都没有
     let flags = if same_attributes { HandleFlags::default() } else { given };
-    Ok(handles.insert_with(object, if same_access { all } else { access }, flags, None))
+    let access = if same_access { all } else { object.duplicated_access(all, access)? };
+    Ok(handles.insert_with(object, access, flags, None))
 }
 
 /// 伪句柄指着的：这个进程、调用的线程，全部权限。不是伪句柄的是 `None`
@@ -177,8 +169,10 @@ fn across<H: Host>(
             }
         },
     };
-    let access =
-        if options & DUPLICATE_SAME_ACCESS != 0 { opened.access } else { specific_access(&opened.object, access) };
+    let access = match options & DUPLICATE_SAME_ACCESS {
+        0 => opened.object.duplicated_access(opened.access, access)?,
+        _ => opened.access,
+    };
     let flags =
         if options & DUPLICATE_SAME_ATTRIBUTES != 0 { has } else { HandleFlags::from_attributes(attributes) };
     let Some(to) = to else { return Ok(handles.insert_with(opened.object, access, flags, None)) };

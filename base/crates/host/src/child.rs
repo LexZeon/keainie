@@ -540,6 +540,7 @@ fn exit_message(code: u32) -> [u8; 9] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::carried::What;
 
     /// 在栈上拼的退出消息和 send 拼的一字不差，receive 读得回来
     #[test]
@@ -630,13 +631,19 @@ mod tests {
                     handle: 0x1c,
                     access: 0x12_0089,
                     protect: false,
-                    what: Carried::File(crate::files::Passed { keeps_position: true, root: false, quota: None }),
+                    what: Carried {
+                        what: What::File(crate::files::Passed { keeps_position: true, root: false, quota: None }),
+                        security: Vec::new(),
+                    },
                 },
                 Inherited {
                     handle: 0x40,
                     access: 0x1F_0003,
                     protect: true,
-                    what: Carried::Event(base_nt::shared::Shared { index: 3, serial: 4 }),
+                    what: Carried {
+                        what: What::Event(base_nt::shared::Shared { index: 3, serial: 4 }),
+                        security: vec![1, 0, 0, 0x80],
+                    },
                 },
             ],
         };

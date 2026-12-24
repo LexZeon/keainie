@@ -28,6 +28,7 @@ pub struct Mutant {
     link: Option<Link>,
     /// 交给过别的进程的：以后都看它（[`Mutant::share`]）
     moved: Moved<Arc<Mutant>>,
+    pub(crate) security: crate::security::Secured,
 }
 
 /// 状态放在哪：这个进程里，或者共享内存的一个字里
@@ -77,6 +78,7 @@ impl Mutant {
             state: Cell::Local(Mutex::default()),
             link: None,
             moved: Moved::default(),
+            security: Default::default(),
         });
         if owned {
             let _gate = mutant.gate();
@@ -91,6 +93,7 @@ impl Mutant {
             state: Cell::Shared { word: record.state, shelf: record.shelf },
             link: Some(Link::of(record)),
             moved: Moved::default(),
+            security: Default::default(),
         })
     }
     /// 要交给别的进程：搬到共享内存里（和 [`crate::Event::share`] 一样）。这个进程的线程拥有着的，还是它拥有

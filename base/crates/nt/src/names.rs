@@ -427,6 +427,7 @@ impl<H: Host> Names<H> {
         if access & !found.allowed != 0 {
             return Err(Status::ACCESS_DENIED);
         }
+        found.object.open_with(access)?;
         Ok(handles.insert_with(found.object, access, HandleFlags::from_attributes(name.flags), found.hold))
     }
 
@@ -464,6 +465,7 @@ impl<H: Host> Names<H> {
             // 原来的是系统放的，权限不够：没问过
             Err(existing) if access & !existing.allowed != 0 => Err(Status::ACCESS_DENIED),
             Err(existing) => {
+                existing.object.open_with(access)?;
                 Ok((handles.insert_with(existing.object, access, flags, existing.hold), Status::OBJECT_NAME_EXISTS))
             }
         }
@@ -541,6 +543,7 @@ impl<H: Host> Names<H> {
                             let _ = new.take();
                         }
                     }
+                    found.object.secure_like(object);
                     return Some(Ok((
                         handles.insert_with(found.object, access, handle_flags, found.hold),
                         Status::SUCCESS,
@@ -555,7 +558,11 @@ impl<H: Host> Names<H> {
         } else if access & !existing.allowed != 0 {
             Err(Status::ACCESS_DENIED)
         } else {
-            Ok((handles.insert_with(existing.object, access, handle_flags, existing.hold), Status::OBJECT_NAME_EXISTS))
+            let opened = existing.object.open_with(access);
+            opened.map(|()| {
+                let handle = handles.insert_with(existing.object, access, handle_flags, existing.hold);
+                (handle, Status::OBJECT_NAME_EXISTS)
+            })
         })
     }
 

@@ -189,6 +189,15 @@ impl Records {
     }
 }
 
+/// 支持哪些处理器的程序：每种 4 个字节，低 16 位是文档「IMAGE_FILE_MACHINE_*」，往上依次是内核能跑、程序能跑、
+/// 是这台机器自己的、问的那个进程就是它，最后 4 个 0（tools/nt-answers/chromium/objtype.c 的 OT/machines_40：x64 是 F8664；
+/// 没说哪个进程的少最后那一位，machines_null_process）。真 Windows 还有一条 12014C（32 位程序，经 WOW64），我们跑不了 32 位的，
+/// 不说能跑
+pub fn machines(of_a_process: bool) -> Vec<u8> {
+    let amd64 = 0x7_8664 | if of_a_process { 1 << 19 } else { 0 };
+    [amd64, 0u32].iter().flat_map(|m| m.to_le_bytes()).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -111,6 +111,7 @@ pub struct Section<S> {
     committed: Option<Mutex<BTreeMap<u64, u64>>>,
     /// 几个进程共用的（ADR 0288）：拿着表里那一项。提交过哪些只记在这个进程里
     _link: Option<crate::shared::Link>,
+    pub(crate) security: crate::security::Secured,
 }
 
 impl<S: Source> Section<S> {
@@ -121,7 +122,7 @@ impl<S: Source> Section<S> {
         let source = S::shared(record.serial, size, create)?;
         let committed = (attributes == SEC_RESERVE).then(Mutex::default);
         let link = Some(crate::shared::Link::of(record));
-        Some(Section { content: Content::Plain(source), protect, attributes, size, committed, _link: link })
+        Some(Section { content: Content::Plain(source), protect, attributes, size, committed, _link: link, security: Default::default() })
     }
 }
 
@@ -154,12 +155,12 @@ impl<S> Section<S> {
         let Shape { protect, attributes, size, committed } = shape;
         let committed = (attributes & SEC_RESERVE != 0)
             .then(|| Mutex::new(committed.into_iter().map(|piece| (piece.start, piece.end)).collect()));
-        Section { content: Content::Plain(source), protect, attributes, size, committed, _link: None }
+        Section { content: Content::Plain(source), protect, attributes, size, committed, _link: None, security: Default::default() }
     }
     #[cfg(test)]
     pub(crate) fn for_test(source: S, size: u64, protect: u32, reserved: bool) -> Section<S> {
         let (attributes, committed) = if reserved { (SEC_RESERVE, Some(Mutex::default())) } else { (SEC_COMMIT, None) };
-        Section { content: Content::Plain(source), protect, attributes, size, committed, _link: None }
+        Section { content: Content::Plain(source), protect, attributes, size, committed, _link: None, security: Default::default() }
     }
     /// 几个进程共用的样子：没有文件、不是映像的才能共用（[`Source::shared`]）；保护和种类放在状态字里，大小放在 extra 里
     pub fn fresh(&self) -> Option<crate::shared::Fresh> {
@@ -332,7 +333,7 @@ pub fn build<H: Host>(
         let size = wanted.next_multiple_of(PAGE);
         let source = <H::Pages as Pages>::Source::memory(size).ok_or(Status::NO_MEMORY)?;
         let committed = (kind == SEC_RESERVE).then(Mutex::default);
-        Section { content: Content::Plain(source), protect, attributes: kind, size, committed, _link: None }
+        Section { content: Content::Plain(source), protect, attributes: kind, size, committed, _link: None, security: Default::default() }
     } else {
         let Opened { object, access } = handles.get(call.file)?;
         let Object::File(file) = object else { return Err(Status::OBJECT_TYPE_MISMATCH) };
@@ -357,6 +358,7 @@ pub fn build<H: Host>(
                 size,
                 committed: None,
                 _link: None,
+                security: Default::default(),
             }));
         }
         let size = source.size()?;
@@ -372,7 +374,7 @@ pub fn build<H: Host>(
             return Err(Status::MAPPED_FILE_SIZE_ZERO);
         }
         // 文档：SEC_RESERVE 对文件不起作用
-        Section { content: Content::Plain(source), protect, attributes: SEC_FILE, size, committed: None, _link: None }
+        Section { content: Content::Plain(source), protect, attributes: SEC_FILE, size, committed: None, _link: None, security: Default::default() }
     };
     Ok(Arc::new(section))
 }

@@ -61,6 +61,7 @@ pub mod registry;
 pub mod resolution;
 pub mod scroll;
 pub mod section;
+pub mod security;
 pub mod seed;
 pub mod session;
 pub mod share;
@@ -199,6 +200,15 @@ impl Status {
     /// 文件有映射着的 section，不能截短（[MS-ERREF] STATUS_USER_MAPPED_FILE，ADR 0243）
     pub const USER_MAPPED_FILE: Status = Status(0xC000_0243);
     pub const BUFFER_TOO_SMALL: Status = Status(0xC000_0023);
+    /// 安全描述符的版本不是 1（[MS-ERREF] 2.3.1 STATUS_UNKNOWN_REVISION，SM/bad_revision）
+    pub const UNKNOWN_REVISION: Status = Status(0xC000_0058);
+    /// 要的特权没有（STATUS_PRIVILEGE_NOT_HELD，SD/section_empty_01000000）
+    pub const PRIVILEGE_NOT_HELD: Status = Status(0xC000_0061);
+    /// 访问控制表、SID 不对（STATUS_INVALID_ACL、STATUS_INVALID_SID，SM/bad_acl_*、bad_owner_revision）
+    pub const INVALID_ACL: Status = Status(0xC000_0077);
+    pub const INVALID_SID: Status = Status(0xC000_0078);
+    /// 对象没有安全描述符，设不了（STATUS_NO_SECURITY_ON_OBJECT，SM/bad_none）
+    pub const NO_SECURITY_ON_OBJECT: Status = Status(0xC000_00D7);
     pub const NO_TOKEN: Status = Status(0xC000_007C);
     pub const NOT_A_DIRECTORY: Status = Status(0xC000_0103);
     pub const INVALID_DEVICE_REQUEST: Status = Status(0xC000_0010);
@@ -284,6 +294,7 @@ pub struct Event {
     moved: Moved<Box<Event>>,
     /// 脉冲过几次、放行谁（[`pulse`]）
     pulses: pulse::Pulse,
+    pub(crate) security: security::Secured,
 }
 
 /// [`Event`] 状态字里的两位。搬走是单独一位：手动重置的触发、复原不锁门，一次原子操作里就知道自己改的还算不算数
@@ -314,6 +325,7 @@ impl Event {
             link: None,
             moved: Moved::default(),
             pulses: pulse::Pulse::default(),
+            security: Default::default(),
         }
     }
     /// 几个进程共用的（ADR 0288）：状态在 `record` 里
@@ -325,6 +337,7 @@ impl Event {
             link: Some(Link::of(record)),
             moved: Moved::default(),
             pulses: pulse::Pulse::default(),
+            security: Default::default(),
         }
     }
     /// 要交给别的进程：本来只在这个进程里的，搬到 `shelf` 里新的一项（状态照抄），以后两边看的是同一个。答是哪一项，表满了是 None。
@@ -551,6 +564,7 @@ pub struct Semaphore {
     link: Option<Link>,
     /// 交给过别的进程的：以后都看它（[`Semaphore::share`]）
     moved: Moved<Box<Semaphore>>,
+    pub(crate) security: security::Secured,
 }
 
 /// 文档「Synchronization Object Security and Access Rights」：SEMAPHORE_ALL_ACCESS、查（SEMAPHORE_QUERY_STATE）、放（SEMAPHORE_MODIFY_STATE）
@@ -570,6 +584,7 @@ impl Semaphore {
             gate: Gate::local(),
             link: None,
             moved: Moved::default(),
+            security: Default::default(),
         })
     }
     /// 几个进程共用的（ADR 0288）
@@ -580,6 +595,7 @@ impl Semaphore {
             gate: Gate::shared(record),
             link: Some(Link::of(record)),
             moved: Moved::default(),
+            security: Default::default(),
         }
     }
     /// 要交给别的进程：搬到共享内存里（和 [`Event::share`] 一样）

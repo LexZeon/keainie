@@ -35,6 +35,8 @@ const THREAD_SET_LIMITED_INFORMATION: u32 = 0x400;
 /// 查系统信息 Ex 的第 107 类（文档「GetLogicalProcessorInformationEx」用它，编号参照 Wine 的
 /// SystemLogicalProcessorInformationEx）
 const SYSTEM_LOGICAL_PROCESSOR_AND_GROUP_INFORMATION: u32 = 107;
+/// NtQuerySystemInformationEx 的第 0xb5 类，编号参照 Wine 的 include/winternl.h（SystemSupportedProcessorArchitectures，只取接口）
+const SYSTEM_SUPPORTED_PROCESSOR_ARCHITECTURES: u32 = 0xb5;
 /// UNICODE_STRING 在 64 位里多大（长度、最大长度、4 字节空、指针）
 const UNICODE_STRING_SIZE: u64 = 16;
 /// 真 Windows 的类号到一百多为止；比这大的当真没有这一类答 C0000003（/unknown_class 问的 0x7777），
@@ -389,12 +391,35 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 文档没有 NtQuerySystemInformationEx 本身，6 个参数参照 Wine 的 ntdll：查什么、输入、输入多大、放在哪、多大、实际多大。
     /// 第 107 类的输入是关系（文档「LOGICAL_PROCESSOR_RELATIONSHIP」，4 字节，多给也行，/input_long；少给、不给 C000000D），
-    /// 不认的关系答 C0000001（/unknown_relationship）；放不下答 C0000004 并写要多大（/*_need、/group_short）；实际多大可以不要
+    /// 第 0xb5 类是支持哪些处理器。不认的关系答 C0000001（/unknown_relationship）；放不下答 C0000004 并写要多大（/*_need、/group_short）；实际多大可以不要
     pub(super) fn query_system_ex(&self, a: &Arguments) -> Status {
         let class = a.get(0) as u32;
         let (input, input_length, buffer, length, need_at) =
             (a.get(1), a.get(2) & 0xffff_ffff, a.get(3), a.get(4) & 0xffff_ffff, a.get(5));
         let query = || {
+            // 支持哪些处理器（文档「IsWow64Process2」「GetMachineTypeAttributes」走它；tools/nt-answers/chromium/objtype.c 的
+            // OT/machines_*）。输入是进程句柄，0 是不说哪个进程；放不下答 C0000023、照样写要多大
+            if class == SYSTEM_SUPPORTED_PROCESSOR_ARCHITECTURES {
+                if input == 0 || input_length != 8 {
+                    return Err(Status::INVALID_PARAMETER);
+                }
+                let process = self.memory.read_i64(input).ok_or(Status::ACCESS_VIOLATION)?;
+                match process {
+                    0 | CURRENT_PROCESS => {}
+                    handle => match self.handles.get(handle)?.object {
+                        Object::Process(_) => {}
+                        _ => return Err(Status::OBJECT_TYPE_MISMATCH),
+                    },
+                }
+                let bytes = topology::machines(process != 0);
+                if need_at != 0 && !self.memory.write(need_at, &(bytes.len() as u32).to_le_bytes()) {
+                    return Err(Status::ACCESS_VIOLATION);
+                }
+                if length < bytes.len() as u64 {
+                    return Err(Status::BUFFER_TOO_SMALL);
+                }
+                return if self.memory.write(buffer, &bytes) { Ok(()) } else { Err(Status::ACCESS_VIOLATION) };
+            }
             if class != SYSTEM_LOGICAL_PROCESSOR_AND_GROUP_INFORMATION {
                 return Err(unknown_class(class));
             }

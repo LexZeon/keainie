@@ -10,7 +10,7 @@ use base_nt::shared::Shared;
 
 /// 对象到了别的进程怎么重新做出来
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Carried {
+pub(crate) enum What {
     Event(Shared),
     Semaphore(Shared),
     Mutant(Shared),
@@ -22,10 +22,18 @@ pub(crate) enum Carried {
     Process(u32, Option<u32>),
 }
 
+/// 交过去的对象，带着它的安全描述符（挨着放的样子，没有是空的）：那边多要权限也照它看（SM/child_section_2）。
+/// 交过去以后再改描述符的，那边不知道
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Carried {
+    pub(crate) what: What,
+    pub(crate) security: Vec<u8>,
+}
+
 impl Carried {
     /// 要不要带一个 fd
     pub(crate) fn has_fd(&self) -> bool {
-        matches!(self, Carried::File(_) | Carried::Section(_))
+        matches!(self.what, What::File(_) | What::Section(_))
     }
 }
 
@@ -52,21 +60,26 @@ impl Body {
     pub(crate) fn flags(self, flags: HandleFlags) -> Body {
         self.byte(u8::from(flags.inherit) | u8::from(flags.protect) << 1)
     }
-    pub(crate) fn carried(self, what: &Carried) -> Body {
+    pub(crate) fn carried(self, carried: &Carried) -> Body {
+        let mut body = self.what(&carried.what).number(carried.security.len() as u32);
+        body.0.extend_from_slice(&carried.security);
+        body
+    }
+    fn what(self, what: &What) -> Body {
         match what {
-            Carried::Event(s) => self.byte(1).number(s.index).wide(s.serial),
-            Carried::Semaphore(s) => self.byte(2).number(s.index).wide(s.serial),
-            Carried::Mutant(s) => self.byte(3).number(s.index).wide(s.serial),
-            Carried::File(crate::files::Passed { keeps_position, root, quota }) => {
+            What::Event(s) => self.byte(1).number(s.index).wide(s.serial),
+            What::Semaphore(s) => self.byte(2).number(s.index).wide(s.serial),
+            What::Mutant(s) => self.byte(3).number(s.index).wide(s.serial),
+            What::File(crate::files::Passed { keeps_position, root, quota }) => {
                 self.byte(4).byte((*keeps_position).into()).byte((*root).into()).maybe(*quota)
             }
-            Carried::Section(shape) => {
+            What::Section(shape) => {
                 let body = self.byte(5).number(shape.protect).number(shape.attributes).wide(shape.size);
                 shape.committed.iter().fold(body.number(shape.committed.len() as u32), |body, piece| {
                     body.wide(piece.start).wide(piece.end)
                 })
             }
-            Carried::Process(mac, exit) => self.byte(6).number(*mac).maybe(exit.map(u64::from)),
+            What::Process(mac, exit) => self.byte(6).number(*mac).maybe(exit.map(u64::from)),
         }
     }
 }
@@ -100,11 +113,17 @@ impl Fields<'_> {
         Some(Shared { index: self.number()?, serial: self.wide()? })
     }
     pub(crate) fn carried(&mut self) -> Option<Carried> {
+        let what = self.what()?;
+        let (security, rest) = self.number().and_then(|length| self.0.split_at_checked(length as usize))?;
+        self.0 = rest;
+        Some(Carried { what, security: security.to_vec() })
+    }
+    fn what(&mut self) -> Option<What> {
         Some(match self.byte()? {
-            1 => Carried::Event(self.shared()?),
-            2 => Carried::Semaphore(self.shared()?),
-            3 => Carried::Mutant(self.shared()?),
-            4 => Carried::File(crate::files::Passed {
+            1 => What::Event(self.shared()?),
+            2 => What::Semaphore(self.shared()?),
+            3 => What::Mutant(self.shared()?),
+            4 => What::File(crate::files::Passed {
                 keeps_position: self.byte()? != 0,
                 root: self.byte()? != 0,
                 quota: self.maybe()?,
@@ -114,9 +133,9 @@ impl Fields<'_> {
                 let count = self.number()? as usize;
                 let committed =
                     (0..count).map(|_| Some(self.wide()?..self.wide()?)).collect::<Option<Vec<_>>>()?;
-                Carried::Section(base_nt::section::Shape { protect, attributes, size, committed })
+                What::Section(base_nt::section::Shape { protect, attributes, size, committed })
             }
-            6 => Carried::Process(self.number()?, self.maybe()?.map(|code| code as u32)),
+            6 => What::Process(self.number()?, self.maybe()?.map(|code| code as u32)),
             _ => return None,
         })
     }
@@ -132,16 +151,17 @@ mod tests {
         let passed = |quota| crate::files::Passed { keeps_position: true, root: false, quota };
         let shape = |committed| base_nt::section::Shape { protect: 4, attributes: 0x400_0000, size: 1 << 33, committed };
         for what in [
-            Carried::Event(shared),
-            Carried::Semaphore(shared),
-            Carried::Mutant(shared),
-            Carried::File(passed(None)),
-            Carried::File(passed(Some(0x2000))),
-            Carried::Section(shape(vec![])),
-            Carried::Section(shape(vec![0..0x1000, 0x3000..0x8000])),
-            Carried::Process(123, None),
-            Carried::Process(123, Some(0xC000_0005)),
+            What::Event(shared),
+            What::Semaphore(shared),
+            What::Mutant(shared),
+            What::File(passed(None)),
+            What::File(passed(Some(0x2000))),
+            What::Section(shape(vec![])),
+            What::Section(shape(vec![0..0x1000, 0x3000..0x8000])),
+            What::Process(123, None),
+            What::Process(123, Some(0xC000_0005)),
         ] {
+            let what = Carried { security: if what == What::Event(shared) { vec![] } else { vec![1, 2, 3] }, what };
             let body = Body::default().carried(&what).byte(9).0;
             let mut fields = Fields(&body);
             assert_eq!(fields.carried().as_ref(), Some(&what));
