@@ -2068,3 +2068,611 @@ Window/clip_child_text_messages	 one:destroy(0,0) two:update(5,0,sent=0)
 Window/clip_child_serve	 ready=1 n=8 [ 1 8 Keainie Probe Format 16 7 13 2 17 ]e0 text=6:6c6174657200 unicode=12:6c0061007400650072000000 exit=7
 Window/clip_child_late	 ready=1 exit=0 n=4 [ Keainie Probe Format 16 2 17 ]e0 text=0: ours=1:03
 Window/clip_child_hold	 ready=1 open=0,e5 empty=0,e1418 has=1 exit=0 after=1,e48879
+Window/zo_create	ok=1 c b a | msgs -
+Window/zo_create_owned	ok=1 o c b a | msgs -
+Window/zo_lift_owner_noowner	ok=1 a b o c | msgs -
+Window/zo_top	ok=1 a c b | msgs a:46[b 13] a:47[top 181b]
+Window/zo_top_already	ok=1 c b a | msgs c:46[top 13]
+Window/zo_bottom	ok=1 b a c | msgs c:46[bottom 13] c:47[bottom 181b]
+Window/zo_bottom_already	ok=1 c b a | msgs a:46[b 13] a:47[b 181b]
+Window/zo_after	ok=1 b c a | msgs c:46[b 13] c:47[b 181b]
+Window/zo_after_up	ok=1 c a b | msgs a:46[b 13] a:47[c 181b]
+Window/zo_after_already	ok=1 c b a | msgs b:46[c 13]
+Window/zo_after_self	ok=1 c b a | msgs -
+Window/zo_nozorder	ok=1 c b a | msgs a:46[top 17]
+Window/zo_after_gone	ok=0 error=1400 c a | msgs -
+Window/zo_bring	ok=1 a c b | msgs a:46[b 3] a:46[top 3] a:47[top 180b]
+Window/zo_top_under_topmost	ok=1 bT a c | msgs a:46[c 13] a:47[b 181b]
+Window/zo_after_topmost	ok=1 bT aT c | msgs a:46[b 13] a:47[b 181b]
+Window/zo_topmost_bottom	ok=1 c a b | msgs b:46[bottom 13] b:47[bottom 181b]
+Window/zo_topmost_after_plain	ok=1 c b a | msgs b:46[c 13] b:47[c 181b]
+Window/zo_topmost_after_topmost	ok=1 cT bT aT | msgs a:46[b 13] a:47[b 181b]
+Window/zo_owner_top	ok=1 o a b c | msgs o:46[top 13] a:46[c 13] o:47[top 181b] a:47[o 181b]
+Window/zo_owner_top_noowner	ok=1 a b o c | msgs a:46[top 213] a:47[top 1a1b]
+Window/zo_owner_bottom	ok=1 c b o a | msgs o:46[a 13] a:46[b 13] o:47[b 181b] a:47[o 181b]
+Window/zo_owner_bottom_far	ok=1 b a o c | msgs o:46[a 13] c:46[o 13] o:47[a 181b] c:47[o 181b]
+Window/zo_owner_after_a	ok=1 b a o c | msgs o:46[a 13] c:46[o 13] o:47[a 181b] c:47[o 181b]
+Window/zo_owned_bottom	ok=1 b a o c | msgs o:46[bottom 13] c:46[o 13] o:47[bottom 181b] c:47[o 181b]
+Window/zo_owned_bottom_noowner	ok=1 c b a o | msgs o:46[bottom 213] o:47[bottom 1a1b]
+Window/zo_owned_after_owner	ok=1 c o b a | msgs o:46[c 13] o:47[c 181b]
+Window/zo_owned_after_b	ok=1 b o c a | msgs o:46[b 13] c:46[o 13] o:47[b 181b] c:47[o 181b]
+Window/zo_owned_top	ok=1 o a b c | msgs o:46[top 13] a:46[c 13] o:47[top 181b] a:47[o 181b]
+Window/zo_owned_top_noowner	ok=1 o b c a | msgs o:46[top 213] o:47[top 1a1b]
+Window/zo_two_owned_top	ok=1 p o a b c | msgs p:46[top 13] o:46[p 13] a:46[c 13] p:47[top 181b] o:47[p 181b] a:47[o 181b]
+Window/zo_two_owned_one_top	ok=1 o p a b c | msgs o:46[top 13] p:46[o 13] a:46[c 13] o:47[top 181b] p:47[o 181b] a:47[p 181b]
+Window/zo_nested_top	ok=1 p o a b c | msgs p:46[top 13] o:46[p 13] a:46[c 13] p:47[top 181b] o:47[p 181b] a:47[o 181b]
+Window/zo_nested_middle_top	ok=1 p o a b c | msgs p:46[top 13] o:46[p 13] a:46[c 13] p:47[top 181b] o:47[p 181b] a:47[o 181b]
+Window/zo_nested_last_top	ok=1 p o a b c | msgs p:46[top 13] o:46[p 13] a:46[c 13] p:47[top 181b] o:47[p 181b] a:47[o 181b]
+Window/zo_owner_bring	ok=1 o a b c | msgs o:46[top 13] a:46[c 3] o:46[top 13] a:46[o 3] o:47[top 181b] a:47[top 180b]
+Window/zo_owner_topmost	ok=1 oT aT b c | msgs o:46[top 13] a:46[top 13] o:47[top 181b] a:47[o 181b]
+Window/zo_owner_topmost_noowner	ok=1 aT b o c | msgs a:46[top 213] a:47[top 1a1b]
+Window/zo_owned_topmost	ok=1 oT a b c | msgs o:46[top 13] a:46[c 13] o:47[top 181b] a:47[o 181b]
+Window/zo_owner_notopmost	ok=1 o a b c | msgs o:46[a 13] a:46[o 13] o:47[top 181b] a:47[o 181b]
+Window/zo_owned_notopmost	ok=1 o a b c | msgs o:46[a 13] a:46[o 13] o:47[top 181b] a:47[o 181b]
+Window/zo_create_owned_by_topmost	ok=1 oT aT c b | msgs -
+Window/zo_set_owner	ok=1 b c a | msgs -
+Window/zo_set_owner_then_top	ok=1 a c b | msgs a:46[c 13] c:46[a 13] a:47[top 181b] c:47[a 181b]
+Window/zo_set_owner_then_topmost	ok=1 cT aT b | msgs -
+Window/zo_show_owned_na	ok=1 o a b c | msgs o:46[top 53] a:46[c 13] o:47[top 10001853] a:47[o 181b]
+Window/zo_show_owner_na	ok=1 o a b c | msgs o:46[top 13] a:46[c 53] o:47[top 181b] a:47[o 10001853]
+Window/zo_show_owned_noactivate	ok=1 b o c a | msgs o:46[top 57] o:47[top 10001857]
+Window/zo_show_owner_noactivate	ok=1 b o c a | msgs a:46[top 57] a:47[top 10001857]
+Window/zo_show_owned_show	ok=1 o a b c | msgs o:46[top 43] a:46[c 13] o:46[top 3] a:46[o 13] o:47[top 10001843] a:47[top 181b]
+Window/zo_show_owner_show	ok=1 o a b c | msgs o:46[top 13] a:46[c 43] o:46[top 13] a:46[o 3] o:47[top 181b] a:47[top 10001843]
+Window/zo_show_owned_normal	ok=1 o a b c | msgs o:46[top 43] a:46[c 13] o:46[top 3] a:46[o 13] o:47[top 10001843] a:47[top 181b]
+Window/zo_show_owner_normal	ok=1 o a b c | msgs o:46[top 13] a:46[c 43] o:46[top 13] a:46[o 3] o:47[top 181b] a:47[top 10001843]
+Window/zo_activate_owner	ok=1 o a b c | msgs o:46[top 13] a:46[o 3] o:47[top 1813] a:47[o 1803]
+Window/zo_activate_owned	ok=1 o a b c | msgs o:46[top 3] a:46[o 13] o:47[top 1803] a:47[o 1813]
+Window/zo_setactive_owner	ok=1 o a b c | msgs o:46[top 13] a:46[o 3] o:47[top 1813] a:47[o 1803]
+Window/zo_create_owned_visible	ok=1 o a b c | msgs -
+Window/zo_child_create	ok=1 k1 k2 k3 | msgs -
+Window/zo_child_top	ok=1 k3 k1 k2 | msgs k3:46[top 13] k3:47[top 181b]
+Window/zo_child_bottom	ok=1 k1 k2 k3 | msgs k3:46[bottom 13] k3:47[bottom 181b]
+Window/zo_child_after	ok=1 k2 k1 k3 | msgs k1:46[k2 13] k1:47[k2 181b]
+Window/zo_child_after_last	ok=1 k1 k3 k2 | msgs k2:46[k3 13] k2:47[k3 181b]
+Window/zo_child_topmost	ok=1 k1 k3 k2 | msgs -
+Window/zo_child_notopmost	ok=1 k1 k3 k2 | msgs -
+Window/zo_child_after_other	ok=1 k1 k3 k2 | msgs -
+Window/zo_child_after_parent	ok=1 k1 k3 k2 | msgs -
+Window/zo_child_bring	ok=1 k3 k1 k2 | msgs k3:46[top 3] k3:47[top 180b]
+Window/zo_child_defer	ok=1 k1 k2 k3 | msgs k1:46[top 13] k2:46[k1 13] k1:47[top 181b] k2:47[k1 181b]
+Window/zo_child_repaint	a=0 k1=0 k2=0 k3=0 rect=0,0,0,0
+Window/zo_self_move	ok=1 c b a | msgs -
+Window/zo_self_move_rect	50,50,136x90
+Window/zo_gone_move	ok=0 error=1400 c a | msgs -
+Window/zo_gone_move_rect	40,40,136x90
+Window/zo_notopmost_plain	ok=1 c b a | msgs a:46[b 10] a:47[b 18]
+Window/zo_notopmost_plain_rect	70,75,136x95
+Window/zo_notopmost_keep	ok=1 c b a | msgs a:46[b 13]
+Window/zo_notopmost_keep_rect	40,40,136x90
+Window/zo_sibling_after	ok=1 o p c b a | msgs p:46[o 13] p:47[o 181b]
+Window/zo_sibling_after_rect	80,80,136x90
+Window/zo_owner_after_owned	ok=1 o a c b | msgs o:46[top 13] a:46[b 13] a:47[o 181b]
+Window/zo_owner_after_owned_rect	40,40,136x90
+Window/zo_two_owned_topmost	ok=1 oT p a c b | msgs o:46[top 13] p:46[top 13] a:46[b 13] o:47[top 181b] a:47[p 181b]
+Window/zo_two_owned_topmost_rect	70,70,136x90
+Window/zo_owned_topmost_bottom	ok=1 c b o a | msgs o:46[a 13] a:46[o 13] o:47[b 181b] a:47[o 181b]
+Window/zo_owned_topmost_bottom_rect	70,70,136x90
+Window/zo_child_topmost_move	ok=1 k1 k2 k3 | msgs -
+Window/zo_child_topmost_move_rect	100,100,120x90
+Window/zo_child_notopmost_move	ok=1 k1 k2 k3 | msgs -
+Window/zo_child_notopmost_move_rect	100,100,120x90
+Window/zo_child_other_move	ok=1 k1 k2 k3 | msgs -
+Window/zo_child_other_move_rect	100,100,120x90
+Window/zo_child_parent_move	ok=1 k1 k2 k3 | msgs -
+Window/zo_child_parent_move_rect	100,100,120x90
+Window/zo_child_self_move	ok=1 k1 k2 k3 | msgs -
+Window/zo_child_self_move_rect	100,100,120x90
+Window/zo_repaint_top_0	a=0 k1=0 k2=0 k3=0 rect=0,0,0,0
+Window/zo_repaint_bottom_0	a=0 k1=0 k2=0 k3=0 k1=0,0,0,0 k2=0,0,0,0
+Window/zo_repaint_top_1	a=1 k1=1 k2=1 k3=1 rect=0,0,70,60
+Window/zo_repaint_bottom_1	a=1 k1=1 k2=1 k3=1 k1=60,40,100,80 k2=30,20,100,80
+Window/zo_back_restore	zoomed=1 iconic=0 show=3 flags=2
+Window/zo_back_normal	zoomed=0 iconic=0 show=1 flags=2
+Window/zo_back_noactivate	zoomed=1 iconic=0 show=3 flags=2
+Window/zo_back_show	zoomed=0 iconic=1 show=2 flags=2
+Window/zo_back_default	zoomed=0 iconic=0 show=1 flags=2
+Window/zo_back_max	zoomed=1 iconic=0 show=3 flags=2
+Window/zo_popups_min	o=0 p=0
+Window/zo_popups_restore	o=1 p=0
+Window/zo_nested_min	o=0 p=1
+Window/zo_nested_restore	o=1 p=1
+Window/zo_state_max_hidden	24[ 136] 46[X 136] 24[X 136] 83[X 136] 46[VX 1040] 86[VX 1040] 47[VX 1040] 05[VX 1040]
+Window/zo_state_restore	46[V 1040] 24[V 1040] 83[V 1040] 47[V 136] 05[V 136]
+Window/zo_state_max	24[V 136] 46[VX 136] 24[VX 136] 83[VX 136] 47[VX 1040] 05[VX 1040]
+Window/zo_state_min	08[VX 1040] 46[VN 1040] 24[VN 1040] 83[VN 1040] 47[VN 160] 05[VN 160]
+Window/zo_state_min_restore	24[VN 160] 13[VN 160] 86[VX 160] 46[VX 160] 47[VX 160] 46[VX 160] 24[VX 160] 83[VX 160] 47[VX 1040] 05[VX 1040]
+Window/zo_state_max_normal	46[V 1040] 24[V 1040] 83[V 1040] 47[V 136] 05[V 136]
+Window/zo_state_showmin	08[V 136] 46[VN 136] 24[VN 136] 83[VN 136] 47[VN 160] 05[VN 160]
+Window/zo_state_showmin_restore	13[VN 160] 46[V 160] 24[V 160] 83[V 160] 47[V 136] 05[V 136]
+Window/zo_state_hide	18[V 136] 46[V 136] 47[ 136] 05[ 136] 86[ 136] 08[ 136]
+Window/zo_state_show	18[ 136] 46[ 136] 46[V 136] 86[V 136] 47[V 136]
+Window/zo_popup_topmost_owner_top	ok=1 oT a c b | msgs o:46[top 13] a:46[b 13] o:47[top 181b] a:47[o 181b]
+Window/zo_popup_topmost_owner_bottom	ok=1 c b o a | msgs o:46[a 13] a:46[b 13] o:47[b 181b] a:47[o 181b]
+Window/zo_popup_topmost_owner_after	ok=1 oT a c b | msgs o:46[c 13] a:46[b 13] o:47[top 181b] a:47[o 181b]
+Window/zo_popup_topmost_owner_notopmost	ok=1 o a c b | msgs o:46[top 13] a:46[b 13] o:47[top 181b] a:47[o 181b]
+Window/zo_popup_topmost_sibling_top	ok=1 oT p a c b | msgs o:46[top 13] p:46[o 13] a:46[b 13] o:47[top 181b] a:47[p 181b]
+Window/zo_popup_topmost_again	ok=1 oT a c b | msgs o:46[top 13] a:46[b 13] a:47[o 181b]
+Window/zo_popup_topmost_top	ok=1 oT a c b | msgs o:46[top 13] a:46[b 13] a:47[o 181b]
+Window/zo_popup_after_other_popup	ok=1 p o a c b | msgs o:46[p 13] a:46[b 13] a:47[o 181b]
+Window/zo_popup_topmost_owner_activate	ok=1 oT a b c | msgs o:46[top 13] a:46[o 3] o:47[top 1813] a:47[o 1803]
+Window/zo_change_same	a c b
+Window/zo_change_bottom	c b a
+Window/zo_change_topmost	aT c b
+Window/zo_change_notopmost	c b a
+Window/zo_change_nozorder	c b a
+Window/zo_change_after	c a b
+Window/zm_metrics	full_drag=0 work_at=0,0 bar=1
+Window/zm_start	ret=0 rect=60,50,300x200 client=284x161 V zoomed=0 iconic=0 | show=1 flags=0 normal=60,50,360,250 min=-1,-1 max=-1,-1 | msgs -
+Window/zm_max	ret=1 rect=W-8-8+8+8 client=W0x-23 VX zoomed=1 iconic=0 | show=3 flags=2 normal=60,50,360,250 min=-1,-1 max=-1,-1 | msgs 24 46[W-8-8+8+56 8020] 24 83(1) 85 14 47[W-8-8+8+8 8024] 03 05(2)
+Window/zm_max_again	ret=1 rect=W-8-8+8+8 client=W0x-23 VX zoomed=1 iconic=0 | show=3 flags=2 normal=60,50,360,250 min=-1,-1 max=-1,-1 | msgs -
+Window/zm_restore	ret=1 rect=60,50,300x200 client=284x161 V zoomed=0 iconic=0 | show=1 flags=0 normal=60,50,360,250 min=-1,-1 max=-1,-1 | msgs 46[60,50,300x200 8020] 24 83(1) 85 14 47[60,50,300x200 8024] 03 05(0)
+Window/zm_restore_again	ret=1 rect=60,50,300x200 client=284x161 V zoomed=0 iconic=0 | show=1 flags=0 normal=60,50,360,250 min=-1,-1 max=-1,-1 | msgs -
+Window/zm_min	ret=1 rect=-32000,-32000,160x28 client=0x0 VN zoomed=0 iconic=1 | show=2 flags=0 normal=60,50,360,250 min=-32000,-32000 max=-1,-1 | msgs 08 46[-32000,-32000,160x28 8170] 24 83(1) 47[-32000,-32000,160x28 8130] 03 05(1) 86(0) 06(0)
+Window/zm_min_again	ret=1 rect=-32000,-32000,160x28 client=0x0 VN zoomed=0 iconic=1 | show=2 flags=0 normal=60,50,360,250 min=-32000,-32000 max=-1,-1 | msgs -
+Window/zm_min_restore	ret=1 rect=60,50,300x200 client=284x161 V zoomed=0 iconic=0 | show=1 flags=0 normal=60,50,360,250 min=-32000,-32000 max=-1,-1 | msgs 13(0) 46[60,50,300x200 8120] 24 83(1) 46[0,0,0x0 3] 86(1) 06(1) 07 85 14 47[60,50,300x200 8120] 03 05(0) 06(1)
+Window/zm_max2	ret=1 rect=W-8-8+8+8 client=W0x-23 VX zoomed=1 iconic=0 | show=3 flags=2 normal=60,50,360,250 min=-32000,-32000 max=-1,-1 | msgs 24 46[W-8-8+8+56 8020] 24 83(1) 85 14 47[W-8-8+8+8 8024] 03 05(2)
+Window/zm_max_min	ret=1 rect=-32000,-32000,160x28 client=0x0 VN zoomed=0 iconic=1 | show=2 flags=2 normal=60,50,360,250 min=-32000,-32000 max=-1,-1 | msgs 08 46[-32000,-32000,160x28 8170] 24 83(1) 47[-32000,-32000,160x28 8130] 03 05(1) 86(0) 06(0)
+Window/zm_max_min_restore	ret=1 rect=W-8-8+8+8 client=W0x-23 VX zoomed=1 iconic=0 | show=3 flags=2 normal=60,50,360,250 min=-32000,-32000 max=-1,-1 | msgs 24 13(0) 46[W-8-8+8+56 8120] 24 83(1) 46[0,0,0x0 3] 86(1) 06(1) 07 85 14 47[W-8-8+8+8 8120] 03 05(2) 06(1)
+Window/zm_max_normal	ret=1 rect=60,50,300x200 client=284x161 V zoomed=0 iconic=0 | show=1 flags=2 normal=60,50,360,250 min=-32000,-32000 max=-1,-1 | msgs 46[60,50,300x200 8020] 24 83(1) 85 14 47[60,50,300x200 8024] 03 05(0)
+Window/zm_showmin	ret=1 rect=-32000,-32000,160x28 client=0x0 VN zoomed=0 iconic=1 | show=2 flags=0 normal=60,50,360,250 min=-32000,-32000 max=-1,-1 | msgs 08 46[-32000,-32000,160x28 8160] 24 83(1) 47[-32000,-32000,160x28 8124] 03 05(1)
+Window/zm_showmin_max	ret=1 rect=W-8-8+8+8 client=W0x-23 VX zoomed=1 iconic=0 | show=3 flags=2 normal=60,50,360,250 min=-32000,-32000 max=-1,-1 | msgs 24 13(0) 46[W-8-8+8+56 8120] 24 83(1) 85 14 47[W-8-8+8+8 8124] 03 05(2) 07 06(1)
+Window/zm_then_restore	ret=1 rect=60,50,300x200 client=284x161 V zoomed=0 iconic=0 | show=1 flags=0 normal=60,50,360,250 min=-32000,-32000 max=-1,-1 | msgs 46[60,50,300x200 8020] 24 83(1) 85 14 47[60,50,300x200 8024] 03 05(0)
+Window/zm_minnoactive	ret=1 rect=-32000,-32000,160x28 client=0x0 VN zoomed=0 iconic=1 | show=2 flags=0 normal=60,50,360,250 min=-32000,-32000 max=-1,-1 | msgs 08 46[-32000,-32000,160x28 8170] 24 83(1) 47[-32000,-32000,160x28 8130] 03 05(1)
+Window/zm_min_noactivate	ret=1 rect=60,50,300x200 client=284x161 V zoomed=0 iconic=0 | show=1 flags=0 normal=60,50,360,250 min=-32000,-32000 max=-1,-1 | msgs 13(0) 46[60,50,300x200 8130] 24 83(1) 85 14 47[60,50,300x200 8130] 03 05(0)
+Window/zm_min3	ret=1 rect=-32000,-32000,160x28 client=0x0 VN zoomed=0 iconic=1 | show=2 flags=0 normal=60,50,360,250 min=-32000,-32000 max=-1,-1 | msgs 46[-32000,-32000,160x28 8170] 24 83(1) 47[-32000,-32000,160x28 8130] 03 05(1) 86(0) 06(0)
+Window/zm_min_show	ret=1 rect=-32000,-32000,160x28 client=0x0 VN zoomed=0 iconic=1 | show=2 flags=0 normal=60,50,360,250 min=-32000,-32000 max=-1,-1 | msgs -
+Window/zm_min_showna	ret=1 rect=-32000,-32000,160x28 client=0x0 VN zoomed=0 iconic=1 | show=2 flags=0 normal=60,50,360,250 min=-32000,-32000 max=-1,-1 | msgs 18(1) 46[0,0,0x0 53] 47[-32000,-32000,160x28 1813]
+Window/zm_min_hide	ret=1 rect=-32000,-32000,160x28 client=0x0 N zoomed=0 iconic=1 | show=2 flags=0 normal=60,50,360,250 min=-32000,-32000 max=-1,-1 | msgs 18(0) 46[0,0,0x0 97] 47[-32000,-32000,160x28 20001897]
+Window/zm_min_hidden_restore	ret=0 rect=60,50,300x200 client=284x161 V zoomed=0 iconic=0 | show=1 flags=0 normal=60,50,360,250 min=-32000,-32000 max=-1,-1 | msgs 13(0) 46[60,50,300x200 8160] 24 83(1) 46[0,0,0x0 3] 86(1) 06(1) 07 85 14 47[60,50,300x200 10008164] 03 05(0) 06(1)
+Window/zm_forcemin	ret=1 rect=60,50,300x200 client=284x161  zoomed=0 iconic=0 | show=1 flags=0 normal=60,50,360,250 min=-32000,-32000 max=-1,-1 | msgs 86(0) 06(0) 08
+Window/zm_hidden_max	ret=0 rect=W-8-8+8+8 client=W0x-23 VX zoomed=1 iconic=0 | show=3 flags=2 normal=60,50,360,250 min=-1,-1 max=-1,-1 | msgs 24 46[W-8-8+8+56 8060] 24 83(1) 46[0,0,0x0 3] 86(1) 06(1) 07 85 14 47[W-8-8+8+8 10008064] 03 05(2)
+Window/zm_max_hide	ret=1 rect=W-8-8+8+8 client=W0x-23 X zoomed=1 iconic=0 | show=3 flags=2 normal=60,50,360,250 min=-1,-1 max=-1,-1 | msgs 18(0) 46[0,0,0x0 83] 47[W-8-8+8+8 20001887] 05(2) 03 86(0) 06(0) 08
+Window/zm_max_hidden_show	ret=0 rect=W-8-8+8+8 client=W0x-23 VX zoomed=1 iconic=0 | show=3 flags=2 normal=60,50,360,250 min=-1,-1 max=-1,-1 | msgs 18(1) 46[0,0,0x0 43] 46[0,0,0x0 3] 86(1) 06(1) 07 85 14 47[W-8-8+8+8 10001843]
+Window/zm_max_hide2	ret=1 rect=W-8-8+8+8 client=W0x-23 X zoomed=1 iconic=0 | show=3 flags=2 normal=60,50,360,250 min=-1,-1 max=-1,-1 | msgs 18(0) 46[0,0,0x0 83] 47[W-8-8+8+8 20001887] 86(0) 06(0) 08
+Window/zm_max_hidden_normal	ret=0 rect=60,50,300x200 client=284x161 V zoomed=0 iconic=0 | show=1 flags=0 normal=60,50,360,250 min=-1,-1 max=-1,-1 | msgs 46[60,50,300x200 8060] 24 83(1) 46[0,0,0x0 3] 86(1) 06(1) 07 85 14 47[60,50,300x200 10008060] 03 05(0)
+Window/zm_hidden_min	ret=0 rect=-32000,-32000,160x28 client=0x0 VN zoomed=0 iconic=1 | show=2 flags=0 normal=60,50,360,250 min=-32000,-32000 max=-1,-1 | msgs 46[-32000,-32000,160x28 8160] 24 83(1) 46[0,0,0x0 3] 86(1) 06(1) 47[-32000,-32000,160x28 10008164] 03 05(1)
+Window/zm_hidden_restore	ret=0 rect=60,50,300x200 client=284x161 V zoomed=0 iconic=0 | show=1 flags=0 normal=60,50,360,250 min=-1,-1 max=-1,-1 | msgs 18(1) 46[0,0,0x0 43] 46[0,0,0x0 3] 86(1) 06(1) 07 85 14 47[60,50,300x200 10001847] 05(0) 03
+Window/zm_create_max	ret=0 rect=W-8-8+8+8 client=W0x-23 VX zoomed=1 iconic=0 | show=3 flags=2 normal=60,50,360,250 min=-1,-1 max=-1,-1 | msgs 18(1) 46[0,0,0x0 43] 46[0,0,0x0 3] 86(1) 06(1) 07 85 14 47[60,50,300x200 10001847] 05(0) 03
+Window/zm_create_max_restore	ret=1 rect=60,50,300x200 client=284x161 V zoomed=0 iconic=0 | show=1 flags=0 normal=60,50,360,250 min=-1,-1 max=-1,-1 | msgs 46[60,50,300x200 8020] 24 83(1) 85 14 47[60,50,300x200 8024] 03 05(0)
+Window/zm_create_max_hidden	ret=0 rect=W-8-8+8+8 client=W0x-23 X zoomed=1 iconic=0 | show=3 flags=2 normal=60,50,360,250 min=-1,-1 max=-1,-1 | msgs 46[60,50,300x200 8020] 24 83(1) 85 14 47[60,50,300x200 8024] 03 05(0)
+Window/zm_create_max_hidden_show	ret=0 rect=W-8-8+8+8 client=W0x-23 VX zoomed=1 iconic=0 | show=3 flags=2 normal=60,50,360,250 min=-1,-1 max=-1,-1 | msgs 18(1) 46[0,0,0x0 43] 46[0,0,0x0 3] 86(1) 06(1) 07 85 14 47[W-8-8+8+8 10001847] 05(2) 03
+Window/zm_create_min	ret=0 rect=-32000,-32000,160x28 client=0x0 VN zoomed=0 iconic=1 | show=2 flags=0 normal=60,50,360,250 min=-32000,-32000 max=-1,-1 | msgs 18(1) 46[0,0,0x0 43] 46[0,0,0x0 3] 86(1) 06(1) 07 85 14 47[W-8-8+8+8 10001847] 05(2) 03
+Window/zm_create_min_restore	ret=1 rect=60,50,300x200 client=284x161 V zoomed=0 iconic=0 | show=1 flags=0 normal=60,50,360,250 min=-32000,-32000 max=-1,-1 | msgs 13(0) 46[60,50,300x200 8120] 24 83(1) 85 14 47[60,50,300x200 8124] 03 05(0) 07 06(1)
+Window/zm_popup_max	ret=1 rect=S client=W0x48 VX zoomed=1 iconic=0 | show=3 flags=2 normal=60,50,360,250 min=-1,-1 max=-1,-1 | msgs 24 46[S 8020] 83(1) 85 14 47[S 8024] 03 05(2)
+Window/zm_popup_restore	ret=1 rect=60,50,300x200 client=300x200 V zoomed=0 iconic=0 | show=1 flags=0 normal=60,50,360,250 min=-1,-1 max=-1,-1 | msgs 46[60,50,300x200 8020] 83(1) 47[60,50,300x200 8024] 03 05(0)
+Window/zm_popup_box_max	ret=1 rect=S client=W0x48 VX zoomed=1 iconic=0 | show=3 flags=2 normal=60,50,360,250 min=-1,-1 max=-1,-1 | msgs 24 46[S 8020] 83(1) 85 14 47[S 8024] 03 05(2)
+Window/zm_popup_thick_max	ret=1 rect=W-7-7+7+55 client=W0x48 VX zoomed=1 iconic=0 | show=3 flags=2 normal=60,50,360,250 min=-1,-1 max=-1,-1 | msgs 24 46[W-7-7+7+55 8020] 24 83(1) 85 14 47[W-7-7+7+55 8024] 03 05(2)
+Window/zm_caption_max	ret=1 rect=W-3-3+3+51 client=W0x25 VX zoomed=1 iconic=0 | show=3 flags=2 normal=60,50,360,250 min=-1,-1 max=-1,-1 | msgs 24 46[W-3-3+3+51 8020] 24 83(1) 85 14 47[W-3-3+3+51 8024] 03 05(2)
+Window/zm_tool_max	ret=1 rect=W-8-8+8+56 client=W0x25 VX zoomed=1 iconic=0 | show=3 flags=2 normal=60,50,360,250 min=-1,-1 max=-1,-1 | msgs 24 46[W-8-8+8+56 8020] 24 83(1) 85 14 47[W-8-8+8+56 8024] 03 05(2)
+Window/zm_tool_min	ret=1 rect=0,692,160x28 client=0x0 VN zoomed=0 iconic=1 | show=2 flags=2 normal=60,50,360,250 min=0,692 max=-1,-1 | msgs 08 46[0,692,160x28 8170] 24 83(1) 85 47[0,692,160x28 8130] 03 05(1) 86(0) 06(0)
+Window/zm_limit_max	ret=1 rect=11,22,333x244 client=317x205 VX zoomed=1 iconic=0 | show=3 flags=2 normal=60,50,360,250 min=-1,-1 max=11,22 | msgs 46[11,22,333x244 8020] 83(1) 85 14 47[11,22,333x244 8024] 03 05(2)
+Window/zm_limit_restore	ret=1 rect=60,50,300x200 client=284x161 V zoomed=0 iconic=0 | show=1 flags=0 normal=60,50,360,250 min=-1,-1 max=11,22 | msgs 46[60,50,300x200 8020] 83(1) 85 14 47[60,50,300x200 8024] 03 05(0)
+Window/zm_limit_track_max	ret=1 rect=11,22,300x200 client=284x161 VX zoomed=1 iconic=0 | show=3 flags=2 normal=60,50,360,250 min=-1,-1 max=11,22 | msgs 46[11,22,333x244 8020] 83(1) 85 14 47[11,22,300x200 8825] 03 05(2)
+Window/zm_max_place	ret=0 rect=70,80,260x180 client=244x141 VX zoomed=1 iconic=0 | show=3 flags=2 normal=60,50,360,250 min=-1,-1 max=70,80 | msgs 46[70,80,260x180 14] 24 83(1) 85 14 47[70,80,260x180 14] 03 05(2)
+Window/zm_max_place_restore	ret=1 rect=60,50,300x200 client=284x161 V zoomed=0 iconic=0 | show=1 flags=0 normal=60,50,360,250 min=-1,-1 max=-1,-1 | msgs 46[60,50,300x200 8020] 24 83(1) 85 14 47[60,50,300x200 8024] 03 05(0)
+Window/zm_placement_max	ret=0 rect=W-8-8+8+8 client=W0x-23 VX zoomed=1 iconic=0 | show=3 flags=2 normal=90,95,390,295 min=-1,-1 max=-1,-1 | msgs 46[90,95,300x200 14] 24 47[90,95,300x200 815] 03 24 46[W-8-8+8+56 8020] 24 83(1) 85 14 47[W-8-8+8+8 8024] 03 05(2)
+Window/zm_placement_normal	ret=0 rect=80,85,300x200 client=284x161 V zoomed=0 iconic=0 | show=1 flags=0 normal=80,85,380,285 min=-1,-1 max=-1,-1 | msgs 46[80,85,300x200 8020] 24 83(1) 85 14 47[80,85,300x200 8024] 03 05(0)
+Window/zm_placement_min_to_max	ret=0 rect=-32000,-32000,160x28 client=0x0 VN zoomed=0 iconic=1 | show=2 flags=2 normal=80,85,380,285 min=-32000,-32000 max=-1,-1 | msgs 46[80,85,300x200 14] 24 08 46[-32000,-32000,160x28 8160] 24 83(1) 47[-32000,-32000,160x28 8124] 03 05(1)
+Window/zm_placement_min_to_max_restore	ret=1 rect=W-8-8+8+8 client=W0x-23 VX zoomed=1 iconic=0 | show=3 flags=2 normal=80,85,380,285 min=-32000,-32000 max=-1,-1 | msgs 24 13(0) 46[W-8-8+8+56 8120] 24 83(1) 85 14 47[W-8-8+8+8 8124] 03 05(2) 07 06(1)
+Window/zm_sc_max	ret=0 rect=W-8-8+8+8 client=W0x-23 VX zoomed=1 iconic=0 | show=3 flags=2 normal=60,50,360,250 min=-1,-1 max=-1,-1 | msgs 112(f030,0) 24 46[W-8-8+8+56 8020] 24 83(1) 85 14 47[W-8-8+8+8 8024] 03 05(2)
+Window/zm_sc_restore	ret=0 rect=60,50,300x200 client=284x161 V zoomed=0 iconic=0 | show=1 flags=0 normal=60,50,360,250 min=-1,-1 max=-1,-1 | msgs 112(f120,0) 46[60,50,300x200 8020] 24 83(1) 85 14 47[60,50,300x200 8024] 03 05(0)
+Window/zm_sc_min	ret=0 rect=-32000,-32000,160x28 client=0x0 VN zoomed=0 iconic=1 | show=2 flags=0 normal=60,50,360,250 min=-32000,-32000 max=-1,-1 | msgs 112(f020,0) 08 46[-32000,-32000,160x28 8170] 24 83(1) 47[-32000,-32000,160x28 8130] 03 05(1) 86(0) 06(0)
+Window/zm_sc_min_restore	ret=0 rect=60,50,300x200 client=284x161 V zoomed=0 iconic=0 | show=1 flags=0 normal=60,50,360,250 min=-32000,-32000 max=-1,-1 | msgs 112(f120,0) 13(0) 46[60,50,300x200 8120] 24 83(1) 46[0,0,0x0 3] 86(1) 06(1) 07 85 14 47[60,50,300x200 8120] 03 05(0) 06(1)
+Window/zm_dbl_caption	ret=0 rect=W-8-8+8+8 client=W0x-23 VX zoomed=1 iconic=0 | show=3 flags=2 normal=60,50,360,250 min=-32000,-32000 max=-1,-1 | msgs a3(2) 112(f032,1) 24 46[W-8-8+8+56 8020] 24 83(1) 85 14 47[W-8-8+8+8 8024] 03 05(2)
+Window/zm_dbl_caption_max	ret=0 rect=60,50,300x200 client=284x161 V zoomed=0 iconic=0 | show=1 flags=0 normal=60,50,360,250 min=-32000,-32000 max=-1,-1 | msgs a3(2) 112(f122,1) 46[60,50,300x200 8020] 24 83(1) 85 14 47[60,50,300x200 8024] 03 05(0)
+Window/zm_dbl_sysmenu	ret=0 rect=60,50,300x200 client=284x161 V zoomed=0 iconic=0 | show=1 flags=0 normal=60,50,360,250 min=-32000,-32000 max=-1,-1 | msgs a3(3) 112(f063,1) 10
+Window/zm_dbl_top	ret=0 rect=60,0,300x727 client=284x688 V zoomed=0 iconic=0 | show=1 flags=0 normal=60,50,360,250 min=-32000,-32000 max=-1,-1 | msgs a3(c) 24 46[60,0,300x727 180040] 24 83(1) 85 14 47[60,0,300x727 180004] 03 05(0)
+Window/zm_dbl_nobox	ret=0 rect=60,50,300x200 client=294x171 V zoomed=0 iconic=0 | show=1 flags=0 normal=60,50,360,250 min=-1,-1 max=-1,-1 | msgs a3(2)
+Window/zm_sc_max_nobox	ret=0 rect=W-3-3+3+51 client=W0x25 VX zoomed=1 iconic=0 | show=3 flags=2 normal=60,50,360,250 min=-1,-1 max=-1,-1 | msgs 112(f030,0) 24 46[W-3-3+3+51 8020] 24 83(1) 85 14 47[W-3-3+3+51 8024] 03 05(2)
+Window/zm_child_max	ret=1 rect=60,73,300x177 client=284x138 VX zoomed=1 iconic=0 | show=3 flags=2 normal=10,10,146,70 min=-1,-1 max=-8,-8 | msgs 24 46[-8,-8,300x177 8020] 24 83(1) 47[-8,-8,300x177 8024] 03 05(2) 83(1)
+Window/zm_child_restore	ret=1 rect=78,91,136x60 client=120x21 V zoomed=0 iconic=0 | show=1 flags=0 normal=10,10,146,70 min=-1,-1 max=-8,-8 | msgs 46[10,10,136x60 8020] 24 83(1) 47[10,10,136x60 8024] 03 05(0) 83(1)
+Window/zm_child_min	ret=1 rect=68,214,160x28 client=0x0 VN zoomed=0 iconic=1 | show=2 flags=0 normal=10,10,146,70 min=0,133 max=-8,-8 | msgs 46[0,133,160x28 8174] 24 83(1) 47[0,133,160x28 8134] 03 05(1) 83(1)
+Window/zm_drag_caption	ret=0 rect=100,80,300x200 client=284x161 V zoomed=0 iconic=0 | show=1 flags=0 normal=100,80,400,280 min=-1,-1 max=-1,-1 | msgs a1(2) 112(f012,1) 215 231 216 215 47 03 232
+Window/zm_drag_corner	ret=0 rect=60,50,340x230 client=324x191 V zoomed=0 iconic=0 | show=1 flags=0 normal=60,50,400,280 min=-1,-1 max=-1,-1 | msgs a1(11) 112(f008,1) 231 214(8) 215 83(1) 47 05(0) 232
+Window/zm_drag_escape	ret=0 rect=60,50,300x200 client=284x161 V zoomed=0 iconic=0 | show=1 flags=0 normal=60,50,360,250 min=-1,-1 max=-1,-1 | msgs a1(11) 112(f008,1) 231 214(8) 215 232
+Window/zn_info_overlapped	size=S+16+16 pos=-8,-8 min=136,39 max=S+20+20 rect=W-8-8+8+8
+Window/zn_info_popup	size=S+0+0 pos=0,0 min=2,2 max=S+20+20 rect=S
+Window/zn_info_popup_thick	size=S+14+14 pos=-7,-7 min=14,14 max=S+20+20 rect=W-7-7+7+55
+Window/zn_info_popup_border	size=S+2+2 pos=-1,-1 min=136,39 max=S+20+20 rect=W-1-1+1+49
+Window/zn_info_popup_caption_box	size=S+6+6 pos=-3,-3 min=136,39 max=S+20+20 rect=W-3-3+3+3
+Window/zn_info_dialog	size=S+6+6 pos=-3,-3 min=136,39 max=S+20+20 rect=W-3-3+3+51
+Window/zn_info_tool	size=S+16+16 pos=-8,-8 min=16,16 max=S+20+20 rect=W-8-8+8+56
+Window/zn_info_child	size=S-824-641 pos=-8,-8 min=136,39 max=S+20+20
+Window/zn_create_max	order=w o active=w focus=w fore=w pop=-1 | msgs 24 81 83(0) 01 24 46[W-8-8+8+56 8030 top] 24 83(1) 47[W-8-8+8+8 803c top] 03 05(2) 18(1,0) 46[0,0,0x0 43 top] 86(0) 06(0) 46[0,0,0x0 3 top] 86(1) 06(1) 08 07 85 14 47[W-8-8+8+8 10001847 top] 05(2) 03
+Window/zn_create_max_hidden	order=w o active=o focus=o fore=o pop=-1 | msgs 24 81 83(0) 01 24 46[W-8-8+8+56 8030 top] 24 83(1) 47[W-8-8+8+8 803c top] 03 05(2)
+Window/zn_create_min	order=w o active=w focus=p fore=w pop=-1 | msgs 24 81 83(0) 01 46[-32000,-32000,160x28 8130 other] 24 83(1) 47[-32000,-32000,160x28 8938 other] 03 05(1) 18(1,0) 46[0,0,0x0 43 top] 86(0) 06(0) 46[0,0,0x0 3 top] 86(1) 06(1) 08 47[-32000,-32000,160x28 10001843 top] 05(1) 03
+Window/zn_create_min_hidden	order=o w active=o focus=o fore=o pop=-1 | msgs 24 81 83(0) 01 46[-32000,-32000,160x28 8130 other] 24 83(1) 47[-32000,-32000,160x28 8938 other] 03 05(1)
+Window/zn_create_max_popup	order=w o active=w focus=w fore=w pop=-1 | msgs 81 83(0) 01 05(0) 03 24 46[S 8030 top] 83(1) 47[S 803c top] 03 05(2) 18(1,0) 46[0,0,0x0 43 top] 86(0) 06(0) 46[0,0,0x0 3 top] 86(1) 06(1) 08 07 85 14 47[S 10001847 top]
+Window/zn_top_show	order=w o active=w focus=w fore=w pop=-1 | msgs -
+Window/zn_top_showna	order=w o active=w focus=w fore=w pop=-1 | msgs 18(1,0) 46[0,0,0x0 53 top]
+Window/zn_top_noactivate	order=w o active=w focus=w fore=w pop=-1 | msgs -
+Window/zn_top_normal	order=w o active=w focus=w fore=w pop=-1 | msgs -
+Window/zn_under_show	order=o w active=o focus=o fore=o pop=-1 | msgs -
+Window/zn_under_normal	order=o w active=o focus=o fore=o pop=-1 | msgs -
+Window/zn_under_restore	order=o w active=o focus=o fore=o pop=-1 | msgs -
+Window/zn_under_showna	order=w o active=o focus=o fore=o pop=-1 | msgs 18(1,0) 46[0,0,0x0 53 top] 47[60,50,300x200 1813 top]
+Window/zn_under_noactivate	order=w o active=o focus=o fore=o pop=-1 | msgs -
+Window/zn_under_max	order=w o active=w focus=w fore=w pop=-1 | msgs 24 46[W-8-8+8+56 8020 top] 24 83(1) 86(0) 06(0) 46[0,0,0x0 3 top] 86(1) 06(1) 08 07 85 14 47[W-8-8+8+8 8024 top] 03 05(2)
+Window/zn_min	order=o w active=o focus=o fore=o pop=-1 | msgs 08 46[-32000,-32000,160x28 8170 top] 24 83(1) 47[-32000,-32000,160x28 8130 other] 03 05(1) 86(0) 06(0) 46[0,0,0x0 3 top] 86(1) 06(1) 07
+Window/zn_min_restore	order=w o active=w focus=w fore=w pop=-1 | msgs 13(0) 46[60,50,300x200 8120 top] 24 83(1) 86(0) 06(0) 46[0,0,0x0 3 top] 86(1) 06(1) 08 07 85 14 47[60,50,300x200 8120 top] 03 05(0) 06(1)
+Window/zn_showmin	order=w o active=w focus=p fore=w pop=-1 | msgs 08 46[-32000,-32000,160x28 8160 top] 24 83(1) 47[-32000,-32000,160x28 8124 top] 03 05(1)
+Window/zn_showmin_restore	order=w o active=w focus=w fore=w pop=-1 | msgs 13(0) 46[60,50,300x200 8120 top] 24 83(1) 85 14 47[60,50,300x200 8124 top] 03 05(0) 07 06(1)
+Window/zn_minnoactive	order=o w active=w focus=p fore=w pop=-1 | msgs 08 46[-32000,-32000,160x28 8170 top] 24 83(1) 47[-32000,-32000,160x28 8130 other] 03 05(1)
+Window/zn_minnoactive_restore	order=w o active=w focus=w fore=w pop=-1 | msgs 13(0) 46[60,50,300x200 8120 other] 24 83(1) 85 14 47[60,50,300x200 8120 top] 03 05(0) 07 06(1)
+Window/zn_under_min	order=o w active=o focus=o fore=o pop=-1 | msgs 46[-32000,-32000,160x28 8170 other] 24 83(1) 47[-32000,-32000,160x28 8130 other] 03 05(1)
+Window/zn_under_min_restore	order=w o active=w focus=w fore=w pop=-1 | msgs 13(0) 46[60,50,300x200 8120 top] 24 83(1) 86(0) 06(0) 46[0,0,0x0 3 top] 86(1) 06(1) 08 07 85 14 47[60,50,300x200 8120 top] 03 05(0) 06(1)
+Window/zn_closewindow	order=w o active=w focus=p fore=w pop=-1 | msgs 08 46[-32000,-32000,160x28 8160 top] 24 83(1) 47[-32000,-32000,160x28 8124 top] 03 05(1)
+Window/zn_openicon	order=w o active=w focus=w fore=w pop=-1 | msgs 13(0) 46[60,50,300x200 8120 top] 24 83(1) 85 14 47[60,50,300x200 8124 top] 03 05(0) 07 06(1)
+Window/zn_min_foreground	order=w o active=w focus=p fore=w pop=-1 | msgs 86(0) 06(0) 46[0,0,0x0 3 top] 47[-32000,-32000,160x28 1803 top] 86(1) 06(1) 08
+Window/zn_min_place	order=w o active=w focus=p fore=w pop=-1 | msgs 46[77,88,210x190 14 top] 24 47[-32000,-32000,160x28 815 top] 03
+Window/zn_min_place_rect	-32000,-32000,160x28 show=2 min=-32000,-32000 normal=60,50,360,250
+Window/zn_alone_min	order=o w active=p focus=p fore=? pop=-1 | msgs 08 46[-32000,-32000,160x28 8170 top] 24 83(1) 47[-32000,-32000,160x28 8130 other] 03 05(1) 86(0) 06(0) 1c(0) 1c(0)
+Window/zn_alone_restore	order=w o active=w focus=w fore=w pop=-1 | msgs 13(0) 46[60,50,300x200 8120 other] 24 83(1) 46[0,0,0x0 3 top] 1c(1) 1c(1) 86(1) 06(1) 07 85 14 47[60,50,300x200 8120 top] 03 05(0) 06(1)
+Window/zn_owner_min	order=o p w active=o focus=o fore=o pop=0 | msgs p:18(0,1) p:18(0,0) p:46[0,0,0x0 97 top] p:47[90,90,100x80 1897 top] 08 p:46[0,0,0x0 13 top] 46[-32000,-32000,160x28 8170 pop] 24 83(1) p:47[90,90,100x80 181b other] 47[-32000,-32000,160x28 8130 pop] 03 05(1) 86(0) 06(0) 46[0,0,0x0 3 top] 86(1) 06(1) 07
+Window/zn_owner_restore	order=p w o active=w focus=w fore=w pop=1 | msgs 13(0) p:46[0,0,0x0 13 top] 46[60,50,300x200 8120 pop] 24 83(1) 86(0) 06(0) p:46[0,0,0x0 13 top] 46[0,0,0x0 3 pop] 86(1) 06(1) 08 07 85 14 p:47[90,90,100x80 181b top] 47[60,50,300x200 8120 pop] 03 05(0) p:18(1,3) p:18(1,0) p:46[0,0,0x0 57 top] p:85 p:14 p:47[90,90,100x80 10001857 top] 06(1)
+Window/zn_owner_max	order=p w o active=w focus=w fore=w pop=1 | msgs 24 p:46[0,0,0x0 13 top] 46[W-8-8+8+56 8020 pop] 24 83(1) 85 14 47[W-8-8+8+8 8024 pop] 03 05(2)
+Window/zn_owner_max_restore	order=p w o active=w focus=w fore=w pop=1 | msgs p:46[0,0,0x0 13 top] 46[60,50,300x200 8020 pop] 24 83(1) 85 14 47[60,50,300x200 8024 pop] 03 05(0)
+Window/zn_owner_hide	order=o p w active=o focus=o fore=o pop=1 | msgs 18(0,0) p:46[0,0,0x0 13 top] 46[0,0,0x0 83 pop] 47[60,50,300x200 20001887 pop] 86(0) 06(0) 46[0,0,0x0 3 top] 47[400,50,200x150 1803 top] 86(1) 06(1) 08 07
+Window/zn_owner_show	order=p w o active=w focus=w fore=w pop=1 | msgs 18(1,0) p:46[0,0,0x0 13 top] 46[0,0,0x0 43 pop] 86(0) 06(0) p:46[0,0,0x0 13 top] 46[0,0,0x0 3 pop] 86(1) 06(1) 08 07 85 14 p:47[90,90,100x80 1813 top] 47[60,50,300x200 10001843 pop]
+Window/zn_owned_min	order=o p w active=o focus=o fore=o pop=1 | msgs p:46[0,692,160x28 8174 top] p:83(1) p:85 p:47[0,692,160x28 8134 top] p:03 p:05(1) 86(0) 06(0) 46[0,0,0x0 3 top] 47[400,50,200x150 1803 top] 86(1) 06(1) 08 07
+Window/zn_owned_min_rect	0,692,160x28
+Window/zn_tools	0,692,160x28 160,692,160x28
+Window/zn_grip	rect=60,50,340x230 msgs 201 112(f008,0) 24 231 214(8) .. 215 46 204 .. 83(1) 47 05(0) 232
+Window/zn_grip_full	rect=60,50,340x230 msgs 201 112(f008,0) 24 231 214(8) 46 80214 .. 83(1) 47 81216 05(0) .. 215 .. 204 .. 232
+Window/zn_grip_topleft_full	rect=100,80,260x170 msgs 201 112(f004,0) 24 231 214(4) 46 80214 .. 83(1) 47 .. 03 05(0) .. 215 .. 204 .. 232
+Window/zn_own_caption	rect=100,80,300x200 msgs 201 a1 112(f012,0) 215 24 231 216(9) .. 215 46 204 .. 47 a05 03 232
+Window/zn_own_caption_full	rect=100,80,300x200 msgs 201 a1 112(f012,0) 215 24 231 216(9) 46 80214 .. 47 80a15 03 .. 215 .. 205 232
+Window/zn_own_syscommand_full	rect=100,80,300x200 msgs 201 112(f012,0) 215 24 231 216(9) 46 80214 .. 47 80a15 03 .. 215 .. 205 232
+Window/cv_context	made=1 real=1
+Window/cv_made_button	plain=1 with=1
+Window/cv_name_button	name=Button len=6 real=Button len=6 small=But len=3 atom=1
+Window/cv_name_button_with	name=Button len=6 real=Button len=6 small=But len=3 atom=1
+Window/cv_atom_button	same_atom=1 same_proc=0
+Window/cv_find_button	outside n=2 first=plain inside n=2 first=plain atom n=2
+Window/cv_info_button	ok=3 plain=1 with=1
+Window/cv_made_tree	plain=1 with=1
+Window/cv_name_tree	name=SysTreeView32 len=13 real=SysTreeView32 len=13 small=Sys len=3 atom=1
+Window/cv_name_tree_with	name=SysTreeView32 len=13 real=SysTreeView32 len=13 small=Sys len=3 atom=1
+Window/cv_atom_tree	same_atom=1 same_proc=0
+Window/cv_find_tree	outside n=2 first=plain inside n=2 first=plain atom n=2
+Window/cv_info_tree	ok=3 plain=1 with=1
+Window/cv_made_list	plain=1 with=1
+Window/cv_name_list	name=SysListView32 len=13 real=SysListView32 len=13 small=Sys len=3 atom=1
+Window/cv_name_list_with	name=SysListView32 len=13 real=SysListView32 len=13 small=Sys len=3 atom=1
+Window/cv_atom_list	same_atom=1 same_proc=0
+Window/cv_find_list	outside n=2 first=plain inside n=2 first=plain atom n=2
+Window/cv_info_list	ok=3 plain=1 with=1
+Window/he_full_y-1	0x304 
+Window/he_full_y0	0x2 13x19 12x263 14x18 0x2 
+Window/he_full_y3	0x2 13x19 12x263 14x18 0x2 
+Window/he_full_y7	0x2 13x19 12x263 14x18 0x2 
+Window/he_full_y8	0x2 13x8 3x19 12x162 8x33 12x2 9x33 20x35 14x8 0x2 
+Window/he_full_y12	0x2 10x8 3x19 2x162 8x33 2x2 9x33 20x35 11x8 0x2 
+Window/he_full_y20	0x2 10x8 3x19 2x162 8x33 2x2 9x33 20x35 11x8 0x2 
+Window/he_full_y29	0x2 10x8 3x19 2x162 8x33 2x2 9x33 20x35 11x8 0x2 
+Window/he_full_y30	0x2 10x19 2x263 11x18 0x2 
+Window/he_full_y31	0x2 10x8 1x284 11x8 0x2 
+Window/he_full_y100	0x2 10x8 1x284 11x8 0x2 
+Window/he_full_y185	0x2 10x8 1x284 11x8 0x2 
+Window/he_full_y191	0x2 10x8 1x284 11x8 0x2 
+Window/he_full_y192	0x2 10x9 16x9 15x265 17x9 11x8 0x2 
+Window/he_full_y199	0x2 16x18 15x265 17x17 0x2 
+Window/he_full_y200	0x304 
+Window/he_full_x-1	0x204 
+Window/he_full_x0	0x2 13x9 10x184 16x7 0x2 
+Window/he_full_x5	0x2 13x9 10x184 16x7 0x2 
+Window/he_full_x7	0x2 13x9 10x184 16x7 0x2 
+Window/he_full_x8	0x2 13x8 3x22 10x1 1x161 10x1 16x7 0x2 
+Window/he_full_x20	0x2 12x8 3x22 2x1 1x161 15x8 0x2 
+Window/he_full_x150	0x2 12x9 2x22 1x161 15x8 0x2 
+Window/he_full_x290	0x2 14x8 20x22 11x1 1x161 17x8 0x2 
+Window/he_full_x292	0x2 14x9 11x184 17x7 0x2 
+Window/he_full_x299	0x2 14x9 11x184 17x7 0x2 
+Window/he_full_x300	0x204 
+Window/he_nomax_y-1	0x304 
+Window/he_nomax_y0	0x2 13x19 12x263 14x18 0x2 
+Window/he_nomax_y3	0x2 13x19 12x263 14x18 0x2 
+Window/he_nomax_y7	0x2 13x19 12x263 14x18 0x2 
+Window/he_nomax_y8	0x2 13x8 3x19 12x162 8x33 12x2 9x33 20x35 14x8 0x2 
+Window/he_nomax_y12	0x2 10x8 3x19 2x162 8x33 2x2 9x33 20x35 11x8 0x2 
+Window/he_nomax_y20	0x2 10x8 3x19 2x162 8x33 2x2 9x33 20x35 11x8 0x2 
+Window/he_nomax_y29	0x2 10x8 3x19 2x162 8x33 2x2 9x33 20x35 11x8 0x2 
+Window/he_nomax_y30	0x2 10x19 2x263 11x18 0x2 
+Window/he_nomax_y31	0x2 10x8 1x284 11x8 0x2 
+Window/he_nomax_y100	0x2 10x8 1x284 11x8 0x2 
+Window/he_nomax_y185	0x2 10x8 1x284 11x8 0x2 
+Window/he_nomax_y191	0x2 10x8 1x284 11x8 0x2 
+Window/he_nomax_y192	0x2 10x9 16x9 15x265 17x9 11x8 0x2 
+Window/he_nomax_y199	0x2 16x18 15x265 17x17 0x2 
+Window/he_nomax_y200	0x304 
+Window/he_nomax_x-1	0x204 
+Window/he_nomax_x0	0x2 13x9 10x184 16x7 0x2 
+Window/he_nomax_x5	0x2 13x9 10x184 16x7 0x2 
+Window/he_nomax_x7	0x2 13x9 10x184 16x7 0x2 
+Window/he_nomax_x8	0x2 13x8 3x22 10x1 1x161 10x1 16x7 0x2 
+Window/he_nomax_x20	0x2 12x8 3x22 2x1 1x161 15x8 0x2 
+Window/he_nomax_x150	0x2 12x9 2x22 1x161 15x8 0x2 
+Window/he_nomax_x290	0x2 14x8 20x22 11x1 1x161 17x8 0x2 
+Window/he_nomax_x292	0x2 14x9 11x184 17x7 0x2 
+Window/he_nomax_x299	0x2 14x9 11x184 17x7 0x2 
+Window/he_nomax_x300	0x204 
+Window/he_noboxes_y-1	0x304 
+Window/he_noboxes_y0	0x2 13x19 12x263 14x18 0x2 
+Window/he_noboxes_y3	0x2 13x19 12x263 14x18 0x2 
+Window/he_noboxes_y7	0x2 13x19 12x263 14x18 0x2 
+Window/he_noboxes_y8	0x2 13x8 3x19 12x230 20x35 14x8 0x2 
+Window/he_noboxes_y12	0x2 10x8 3x19 2x230 20x35 11x8 0x2 
+Window/he_noboxes_y20	0x2 10x8 3x19 2x230 20x35 11x8 0x2 
+Window/he_noboxes_y29	0x2 10x8 3x19 2x230 20x35 11x8 0x2 
+Window/he_noboxes_y30	0x2 10x19 2x263 11x18 0x2 
+Window/he_noboxes_y31	0x2 10x8 1x284 11x8 0x2 
+Window/he_noboxes_y100	0x2 10x8 1x284 11x8 0x2 
+Window/he_noboxes_y185	0x2 10x8 1x284 11x8 0x2 
+Window/he_noboxes_y191	0x2 10x8 1x284 11x8 0x2 
+Window/he_noboxes_y192	0x2 10x9 16x9 15x265 17x9 11x8 0x2 
+Window/he_noboxes_y199	0x2 16x18 15x265 17x17 0x2 
+Window/he_noboxes_y200	0x304 
+Window/he_noboxes_x-1	0x204 
+Window/he_noboxes_x0	0x2 13x9 10x184 16x7 0x2 
+Window/he_noboxes_x5	0x2 13x9 10x184 16x7 0x2 
+Window/he_noboxes_x7	0x2 13x9 10x184 16x7 0x2 
+Window/he_noboxes_x8	0x2 13x8 3x22 10x1 1x161 10x1 16x7 0x2 
+Window/he_noboxes_x20	0x2 12x8 3x22 2x1 1x161 15x8 0x2 
+Window/he_noboxes_x150	0x2 12x9 2x22 1x161 15x8 0x2 
+Window/he_noboxes_x290	0x2 14x8 20x22 11x1 1x161 17x8 0x2 
+Window/he_noboxes_x292	0x2 14x9 11x184 17x7 0x2 
+Window/he_noboxes_x299	0x2 14x9 11x184 17x7 0x2 
+Window/he_noboxes_x300	0x204 
+Window/he_fixed_y-1	0x304 
+Window/he_fixed_y0	0x2 2x300 0x2 
+Window/he_fixed_y3	0x2 2x3 3x19 2x172 8x33 2x2 9x33 20x35 2x3 0x2 
+Window/he_fixed_y7	0x2 2x3 3x19 2x172 8x33 2x2 9x33 20x35 2x3 0x2 
+Window/he_fixed_y8	0x2 2x3 3x19 2x172 8x33 2x2 9x33 20x35 2x3 0x2 
+Window/he_fixed_y12	0x2 2x3 3x19 2x172 8x33 2x2 9x33 20x35 2x3 0x2 
+Window/he_fixed_y20	0x2 2x3 3x19 2x172 8x33 2x2 9x33 20x35 2x3 0x2 
+Window/he_fixed_y29	0x2 18x3 1x294 18x3 0x2 
+Window/he_fixed_y30	0x2 18x3 1x294 18x3 0x2 
+Window/he_fixed_y31	0x2 18x3 1x294 18x3 0x2 
+Window/he_fixed_y100	0x2 18x3 1x294 18x3 0x2 
+Window/he_fixed_y185	0x2 18x3 1x294 18x3 0x2 
+Window/he_fixed_y191	0x2 18x3 1x294 18x3 0x2 
+Window/he_fixed_y192	0x2 18x3 1x294 18x3 0x2 
+Window/he_fixed_y199	0x2 18x300 0x2 
+Window/he_fixed_y200	0x304 
+Window/he_fixed_x-1	0x204 
+Window/he_fixed_x0	0x2 2x26 18x174 0x2 
+Window/he_fixed_x5	0x2 2x3 3x22 2x1 1x172 18x2 0x2 
+Window/he_fixed_x7	0x2 2x3 3x22 2x1 1x172 18x2 0x2 
+Window/he_fixed_x8	0x2 2x3 3x22 2x1 1x172 18x2 0x2 
+Window/he_fixed_x20	0x2 2x3 3x22 2x1 1x172 18x2 0x2 
+Window/he_fixed_x150	0x2 2x26 1x172 18x2 0x2 
+Window/he_fixed_x290	0x2 2x3 20x22 2x1 1x172 18x2 0x2 
+Window/he_fixed_x292	0x2 2x3 20x22 2x1 1x172 18x2 0x2 
+Window/he_fixed_x299	0x2 2x26 18x174 0x2 
+Window/he_fixed_x300	0x204 
+Window/he_caption_y-1	0x304 
+Window/he_caption_y0	0x2 2x300 0x2 
+Window/he_caption_y3	0x2 2x300 0x2 
+Window/he_caption_y7	0x2 2x300 0x2 
+Window/he_caption_y8	0x2 2x300 0x2 
+Window/he_caption_y12	0x2 2x300 0x2 
+Window/he_caption_y20	0x2 2x300 0x2 
+Window/he_caption_y29	0x2 18x3 1x294 18x3 0x2 
+Window/he_caption_y30	0x2 18x3 1x294 18x3 0x2 
+Window/he_caption_y31	0x2 18x3 1x294 18x3 0x2 
+Window/he_caption_y100	0x2 18x3 1x294 18x3 0x2 
+Window/he_caption_y185	0x2 18x3 1x294 18x3 0x2 
+Window/he_caption_y191	0x2 18x3 1x294 18x3 0x2 
+Window/he_caption_y192	0x2 18x3 1x294 18x3 0x2 
+Window/he_caption_y199	0x2 18x300 0x2 
+Window/he_caption_y200	0x304 
+Window/he_caption_x-1	0x204 
+Window/he_caption_x0	0x2 2x26 18x174 0x2 
+Window/he_caption_x5	0x2 2x26 1x172 18x2 0x2 
+Window/he_caption_x7	0x2 2x26 1x172 18x2 0x2 
+Window/he_caption_x8	0x2 2x26 1x172 18x2 0x2 
+Window/he_caption_x20	0x2 2x26 1x172 18x2 0x2 
+Window/he_caption_x150	0x2 2x26 1x172 18x2 0x2 
+Window/he_caption_x290	0x2 2x26 1x172 18x2 0x2 
+Window/he_caption_x292	0x2 2x26 1x172 18x2 0x2 
+Window/he_caption_x299	0x2 2x26 18x174 0x2 
+Window/he_caption_x300	0x204 
+Window/he_tool_y-1	0x304 
+Window/he_tool_y0	0x2 13x15 12x271 14x14 0x2 
+Window/he_tool_y3	0x2 13x5 2x290 14x5 0x2 
+Window/he_tool_y7	0x2 13x3 2x294 14x3 0x2 
+Window/he_tool_y8	0x2 13x3 2x268 20x21 2x5 14x3 0x2 
+Window/he_tool_y12	0x2 13x3 2x268 20x21 2x5 14x3 0x2 
+Window/he_tool_y20	0x2 10x3 2x268 20x21 2x5 11x3 0x2 
+Window/he_tool_y29	0x2 10x3 2x268 20x21 2x5 11x3 0x2 
+Window/he_tool_y30	0x2 10x3 2x294 11x3 0x2 
+Window/he_tool_y31	0x2 10x8 1x284 11x8 0x2 
+Window/he_tool_y100	0x2 10x8 1x284 11x8 0x2 
+Window/he_tool_y185	0x2 10x8 1x284 11x8 0x2 
+Window/he_tool_y191	0x2 10x8 1x284 11x8 0x2 
+Window/he_tool_y192	0x2 10x9 16x9 15x265 17x9 11x8 0x2 
+Window/he_tool_y199	0x2 16x18 15x265 17x17 0x2 
+Window/he_tool_y200	0x304 
+Window/he_tool_x-1	0x204 
+Window/he_tool_x0	0x2 13x17 10x176 16x7 0x2 
+Window/he_tool_x5	0x2 13x3 2x28 10x162 16x7 0x2 
+Window/he_tool_x7	0x2 13x3 2x28 10x162 16x7 0x2 
+Window/he_tool_x8	0x2 13x3 2x28 1x161 10x1 16x7 0x2 
+Window/he_tool_x20	0x2 12x3 2x28 1x161 15x8 0x2 
+Window/he_tool_x150	0x2 12x3 2x28 1x161 15x8 0x2 
+Window/he_tool_x290	0x2 14x3 2x5 20x22 2x1 1x161 17x8 0x2 
+Window/he_tool_x292	0x2 14x3 2x28 11x162 17x7 0x2 
+Window/he_tool_x299	0x2 14x17 11x176 17x7 0x2 
+Window/he_tool_x300	0x204 
+Window/he_dialog_y-1	0x304 
+Window/he_dialog_y0	0x2 2x300 0x2 
+Window/he_dialog_y3	0x2 2x3 3x19 2x240 20x35 2x3 0x2 
+Window/he_dialog_y7	0x2 2x3 3x19 2x240 20x35 2x3 0x2 
+Window/he_dialog_y8	0x2 2x3 3x19 2x240 20x35 2x3 0x2 
+Window/he_dialog_y12	0x2 2x3 3x19 2x240 20x35 2x3 0x2 
+Window/he_dialog_y20	0x2 2x3 3x19 2x240 20x35 2x3 0x2 
+Window/he_dialog_y29	0x2 18x3 1x294 18x3 0x2 
+Window/he_dialog_y30	0x2 18x3 1x294 18x3 0x2 
+Window/he_dialog_y31	0x2 18x3 1x294 18x3 0x2 
+Window/he_dialog_y100	0x2 18x3 1x294 18x3 0x2 
+Window/he_dialog_y185	0x2 18x3 1x294 18x3 0x2 
+Window/he_dialog_y191	0x2 18x3 1x294 18x3 0x2 
+Window/he_dialog_y192	0x2 18x3 1x294 18x3 0x2 
+Window/he_dialog_y199	0x2 18x300 0x2 
+Window/he_dialog_y200	0x304 
+Window/he_dialog_x-1	0x204 
+Window/he_dialog_x0	0x2 2x26 18x174 0x2 
+Window/he_dialog_x5	0x2 2x3 3x22 2x1 1x172 18x2 0x2 
+Window/he_dialog_x7	0x2 2x3 3x22 2x1 1x172 18x2 0x2 
+Window/he_dialog_x8	0x2 2x3 3x22 2x1 1x172 18x2 0x2 
+Window/he_dialog_x20	0x2 2x3 3x22 2x1 1x172 18x2 0x2 
+Window/he_dialog_x150	0x2 2x26 1x172 18x2 0x2 
+Window/he_dialog_x290	0x2 2x3 20x22 2x1 1x172 18x2 0x2 
+Window/he_dialog_x292	0x2 2x3 20x22 2x1 1x172 18x2 0x2 
+Window/he_dialog_x299	0x2 2x26 18x174 0x2 
+Window/he_dialog_x300	0x204 
+Window/he_thick_y-1	0x304 
+Window/he_thick_y0	0x2 13x29 12x242 14x29 0x2 
+Window/he_thick_y3	0x2 13x29 12x242 14x29 0x2 
+Window/he_thick_y7	0x2 13x7 1x286 14x7 0x2 
+Window/he_thick_y8	0x2 13x7 1x286 14x7 0x2 
+Window/he_thick_y12	0x2 13x7 1x286 14x7 0x2 
+Window/he_thick_y20	0x2 13x7 1x286 14x7 0x2 
+Window/he_thick_y29	0x2 10x7 1x286 11x7 0x2 
+Window/he_thick_y30	0x2 10x7 1x286 11x7 0x2 
+Window/he_thick_y31	0x2 10x7 1x286 11x7 0x2 
+Window/he_thick_y100	0x2 10x7 1x286 11x7 0x2 
+Window/he_thick_y185	0x2 16x7 1x286 17x7 0x2 
+Window/he_thick_y191	0x2 16x7 1x286 17x7 0x2 
+Window/he_thick_y192	0x2 16x7 1x286 17x7 0x2 
+Window/he_thick_y199	0x2 16x29 15x242 17x29 0x2 
+Window/he_thick_y200	0x304 
+Window/he_thick_x-1	0x204 
+Window/he_thick_x0	0x2 13x29 10x142 16x29 0x2 
+Window/he_thick_x5	0x2 13x29 10x142 16x29 0x2 
+Window/he_thick_x7	0x2 13x7 1x186 16x7 0x2 
+Window/he_thick_x8	0x2 13x7 1x186 16x7 0x2 
+Window/he_thick_x20	0x2 13x7 1x186 16x7 0x2 
+Window/he_thick_x150	0x2 12x7 1x186 15x7 0x2 
+Window/he_thick_x290	0x2 14x7 1x186 17x7 0x2 
+Window/he_thick_x292	0x2 14x7 1x186 17x7 0x2 
+Window/he_thick_x299	0x2 14x29 11x142 17x29 0x2 
+Window/he_thick_x300	0x204 
+Window/he_border_y-1	0x304 
+Window/he_border_y0	0x2 18x300 0x2 
+Window/he_border_y3	0x2 18x1 1x298 18x1 0x2 
+Window/he_border_y7	0x2 18x1 1x298 18x1 0x2 
+Window/he_border_y8	0x2 18x1 1x298 18x1 0x2 
+Window/he_border_y12	0x2 18x1 1x298 18x1 0x2 
+Window/he_border_y20	0x2 18x1 1x298 18x1 0x2 
+Window/he_border_y29	0x2 18x1 1x298 18x1 0x2 
+Window/he_border_y30	0x2 18x1 1x298 18x1 0x2 
+Window/he_border_y31	0x2 18x1 1x298 18x1 0x2 
+Window/he_border_y100	0x2 18x1 1x298 18x1 0x2 
+Window/he_border_y185	0x2 18x1 1x298 18x1 0x2 
+Window/he_border_y191	0x2 18x1 1x298 18x1 0x2 
+Window/he_border_y192	0x2 18x1 1x298 18x1 0x2 
+Window/he_border_y199	0x2 18x300 0x2 
+Window/he_border_y200	0x304 
+Window/he_border_x-1	0x204 
+Window/he_border_x0	0x2 18x200 0x2 
+Window/he_border_x5	0x2 18x1 1x198 18x1 0x2 
+Window/he_border_x7	0x2 18x1 1x198 18x1 0x2 
+Window/he_border_x8	0x2 18x1 1x198 18x1 0x2 
+Window/he_border_x20	0x2 18x1 1x198 18x1 0x2 
+Window/he_border_x150	0x2 18x1 1x198 18x1 0x2 
+Window/he_border_x290	0x2 18x1 1x198 18x1 0x2 
+Window/he_border_x292	0x2 18x1 1x198 18x1 0x2 
+Window/he_border_x299	0x2 18x200 0x2 
+Window/he_border_x300	0x204 
+Window/he_popup_y-1	0x304 
+Window/he_popup_y0	0x2 1x300 0x2 
+Window/he_popup_y3	0x2 1x300 0x2 
+Window/he_popup_y7	0x2 1x300 0x2 
+Window/he_popup_y8	0x2 1x300 0x2 
+Window/he_popup_y12	0x2 1x300 0x2 
+Window/he_popup_y20	0x2 1x300 0x2 
+Window/he_popup_y29	0x2 1x300 0x2 
+Window/he_popup_y30	0x2 1x300 0x2 
+Window/he_popup_y31	0x2 1x300 0x2 
+Window/he_popup_y100	0x2 1x300 0x2 
+Window/he_popup_y185	0x2 1x300 0x2 
+Window/he_popup_y191	0x2 1x300 0x2 
+Window/he_popup_y192	0x2 1x300 0x2 
+Window/he_popup_y199	0x2 1x300 0x2 
+Window/he_popup_y200	0x304 
+Window/he_popup_x-1	0x204 
+Window/he_popup_x0	0x2 1x200 0x2 
+Window/he_popup_x5	0x2 1x200 0x2 
+Window/he_popup_x7	0x2 1x200 0x2 
+Window/he_popup_x8	0x2 1x200 0x2 
+Window/he_popup_x20	0x2 1x200 0x2 
+Window/he_popup_x150	0x2 1x200 0x2 
+Window/he_popup_x290	0x2 1x200 0x2 
+Window/he_popup_x292	0x2 1x200 0x2 
+Window/he_popup_x299	0x2 1x200 0x2 
+Window/he_popup_x300	0x204 
+Window/he_scroll_y-1	0x304 
+Window/he_scroll_y0	0x2 13x19 12x263 14x18 0x2 
+Window/he_scroll_y3	0x2 13x19 12x263 14x18 0x2 
+Window/he_scroll_y7	0x2 13x19 12x263 14x18 0x2 
+Window/he_scroll_y8	0x2 13x8 3x19 12x162 8x33 12x2 9x33 20x35 14x8 0x2 
+Window/he_scroll_y12	0x2 10x8 3x19 2x162 8x33 2x2 9x33 20x35 11x8 0x2 
+Window/he_scroll_y20	0x2 10x8 3x19 2x162 8x33 2x2 9x33 20x35 11x8 0x2 
+Window/he_scroll_y29	0x2 10x8 3x19 2x162 8x33 2x2 9x33 20x35 11x8 0x2 
+Window/he_scroll_y30	0x2 10x19 2x263 11x18 0x2 
+Window/he_scroll_y31	0x2 10x8 1x267 7x17 11x8 0x2 
+Window/he_scroll_y100	0x2 10x8 1x267 7x17 11x8 0x2 
+Window/he_scroll_y185	0x2 10x8 6x267 17x17 11x8 0x2 
+Window/he_scroll_y191	0x2 10x8 6x267 17x17 11x8 0x2 
+Window/he_scroll_y192	0x2 10x9 16x9 15x265 17x9 11x8 0x2 
+Window/he_scroll_y199	0x2 16x18 15x265 17x17 0x2 
+Window/he_scroll_y200	0x304 
+Window/he_scroll_x-1	0x204 
+Window/he_scroll_x0	0x2 13x9 10x184 16x7 0x2 
+Window/he_scroll_x5	0x2 13x9 10x184 16x7 0x2 
+Window/he_scroll_x7	0x2 13x9 10x184 16x7 0x2 
+Window/he_scroll_x8	0x2 13x8 3x22 10x1 1x144 6x17 10x1 16x7 0x2 
+Window/he_scroll_x20	0x2 12x8 3x22 2x1 1x144 6x17 15x8 0x2 
+Window/he_scroll_x150	0x2 12x9 2x22 1x144 6x17 15x8 0x2 
+Window/he_scroll_x290	0x2 14x8 20x22 11x1 7x144 17x25 0x2 
+Window/he_scroll_x292	0x2 14x9 11x184 17x7 0x2 
+Window/he_scroll_x299	0x2 14x9 11x184 17x7 0x2 
+Window/he_scroll_x300	0x204 
+Window/he_edge_y-1	0x304 
+Window/he_edge_y0	0x2 18x300 0x2 
+Window/he_edge_y3	0x2 18x2 1x296 18x2 0x2 
+Window/he_edge_y7	0x2 18x2 1x296 18x2 0x2 
+Window/he_edge_y8	0x2 18x2 1x296 18x2 0x2 
+Window/he_edge_y12	0x2 18x2 1x296 18x2 0x2 
+Window/he_edge_y20	0x2 18x2 1x296 18x2 0x2 
+Window/he_edge_y29	0x2 18x2 1x296 18x2 0x2 
+Window/he_edge_y30	0x2 18x2 1x296 18x2 0x2 
+Window/he_edge_y31	0x2 18x2 1x296 18x2 0x2 
+Window/he_edge_y100	0x2 18x2 1x296 18x2 0x2 
+Window/he_edge_y185	0x2 18x2 1x296 18x2 0x2 
+Window/he_edge_y191	0x2 18x2 1x296 18x2 0x2 
+Window/he_edge_y192	0x2 18x2 1x296 18x2 0x2 
+Window/he_edge_y199	0x2 18x300 0x2 
+Window/he_edge_y200	0x304 
+Window/he_edge_x-1	0x204 
+Window/he_edge_x0	0x2 18x200 0x2 
+Window/he_edge_x5	0x2 18x2 1x196 18x2 0x2 
+Window/he_edge_x7	0x2 18x2 1x196 18x2 0x2 
+Window/he_edge_x8	0x2 18x2 1x196 18x2 0x2 
+Window/he_edge_x20	0x2 18x2 1x196 18x2 0x2 
+Window/he_edge_x150	0x2 18x2 1x196 18x2 0x2 
+Window/he_edge_x290	0x2 18x2 1x196 18x2 0x2 
+Window/he_edge_x292	0x2 18x2 1x196 18x2 0x2 
+Window/he_edge_x299	0x2 18x200 0x2 
+Window/he_edge_x300	0x204 
+Window/he_max_y0	2x200 
+Window/he_max_y12	2x8 3x19 2x173 
+Window/he_max_x5	2x31 10x169 
+Window/he_max_x100	2x31 1x169 
+Window/he_activate_max	1
+Window/he_activate_min	0
+Window/he_activate_restore	1
+Window/he_activate_iconic	200001
+Window/he_deactivate_iconic	200000
