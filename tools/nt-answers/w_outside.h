@@ -567,6 +567,11 @@ static LONG_PTR ow_j_front_late(void) { ow_j_front_1(); ow_ask(ow_j_late); retur
 
 static void ow_background(void)
 {
+    /* 另一条线程先到前台来过一回，再把前台拿走：以后它激活自己的窗口就不到前台了（ow_first 问那一回） */
+    ow_front('1');
+    ow_ask(ow_j_make_x);
+    ow_front('1');
+    ow_ask(ow_j_kill_x);
     ow_front('1');
     /* 前面到没到过前台，1、2 谁在上面不一样：摆成 1 在上面 */
     SetWindowPos(ow_at('1'), HWND_TOP, 0, 0, 0, 0, OW_SAME);

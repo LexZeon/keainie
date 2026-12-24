@@ -816,6 +816,9 @@ Window/enable_ctlcolor_137	brush=-1 text=4 back=5 mode=1
 Window/enable_ctlcolor_138	brush=15 text=1 back=4 mode=1
 Window/enable_show_now	sp:18 top:06(0) sp:06(1) top:08(sp) sp:07(top) sp:85 sp:14 | before sp=0 sc1=0 after sp=1 sc1=1 sc1_rect=0,0,80,40
 Window/enable_show_pump	sp:0f sc1:0f sc1:85 sc1:14 sc2:0f sc2:85 sc2:14 | later sp=0 sc1=0 sc2=0
+Window/out_reparent_plain	main c:46(5) c:22 c:47(80d) c:3 ; other ; ret=1 error=0 main=220 other=000 front=2 order=21
+Window/out_reparent_plain_popup	main p:46(5) p:46(3) p:47(80d) p:3 ; other ; ret=1 error=0 main=pp0 other=000 front=p order=12
+Window/out_reparent_plain_far	main p:46(5) p:47(80d) p:3 ; other ; ret=1 error=0 main=pp0 other=000 front=p order=p12
 Window/dm_enum_all	ret=1 error=57005 primary=1 hdc_same=1 lparam_same=1 rect=0,0,cx,cy
 Window/dm_enum_stop	ret=0 error=57005 primary=1 hdc_same=1 lparam_same=1 rect=0,0,cx,cy
 Window/dm_enum_clip	ret=1 error=57005 primary=1 hdc_same=1 lparam_same=1 rect=10,20,30,40
@@ -1748,6 +1751,110 @@ Window/out_back_top_na	main ; other ; ret=1 error=0 main=110 other=xx0 front=1 o
 Window/out_back_hide	main ; other x:8=0 ; ret=24 error=0 main=110 other=x00 front=1 order=12xy
 Window/out_back_show	main ; other ; ret=1 error=0 main=110 other=x00 front=1 order=12xy
 Window/out_back_front	main 1:86=0 1:6=0,0 1:1c=0,other 2:1c=0,other 1:8=0 ; other ; x:86=1 ret=1 error=0 main=000 other=x00 front=x order=x12y
+Window/out_front_capture	main 1:1c=1,other 2:1c=1,other 1:86=1 1:6=1,0 1:7=0 ; other ; x:215 x:86=0 x:6=0,0 x:1c=0,main y:1c=0,main ret=1 error=0 main=110 other=000 front=1 order=1x2y
+Window/out_back_active_again	main ; other x:1c=1,0 y:1c=1,0 x:86=0 x:6=1,0 x:7=0 ; ret=48 error=0 main=110 other=xx0 front=1 order=1x2y
+Window/out_front_places	main 1:86=0 1:6=0,0 1:1c=0,other 2:1c=0,other 1:8=0 ; other ; x:86=1 ret=1 error=0 main=000 other=xx0 front=x order=x12y
+Window/out_front_late	main 1:1c=1,other 2:1c=1,other 1:86=1 1:6=1,0 1:7=0 ; other active=x woken=never ; x:86=0 x:6=0,0 x:1c=0,main y:1c=0,main x:8=0 ret=1 error=0 main=110 other=000 front=1 order=1x2y
+Window/out_back_kill	main ; other ; ret=1 error=0 main=110 other=000 front=1 order=12y
+Window/out_link_bad	self=0,57 nobody=0,57 not_linked=0,57
+Window/out_link_none_active	main ; other ; ret=48 error=0 main=110 other=000 front=1 order=12
+Window/out_link_none_focus	main ; other ; ret=48 error=0 main=110 other=000 front=1 order=12
+Window/out_link_owner	main ; other ; ret=1 error=0 main=110 other=110 front=1 order=m12
+Window/out_link_top	main 1:86=0 1:6=0,2 2:86=1 2:6=1,1 1:8=2 2:7=1 ; other ; ret=1 error=0 main=220 other=220 front=2 order=2m1
+Window/out_link_focus	main 2:86=0 2:6=0,1 1:86=1 1:6=1,2 2:8=1 1:7=2 1:8=1 1:7=1 ; other ; ret=49 error=0 main=110 other=110 front=1 order=m12
+Window/out_link_active	main 1:86=0 1:6=0,2 2:86=1 2:6=1,1 1:8=2 2:7=1 ; other ; ret=49 error=0 main=220 other=220 front=2 order=2m1
+Window/out_link_hide	main 2:86=0 2:6=0,1 1:86=1 1:6=1,2 2:8=1 1:7=2 ; other ; ret=24 error=0 main=110 other=110 front=1 order=m12
+Window/out_link_show	main 1:86=0 1:6=0,2 2:86=1 2:6=1,1 1:8=2 2:7=1 ; other ; ret=1 error=0 main=220 other=220 front=2 order=2m1
+Window/out_link_gone	main ; other ; ret=1 error=0 main=220 other=000 front=2 order=21
+Window/out_link_gone_active	main ; other ; ret=48 error=0 main=220 other=000 front=2 order=21
+Window/out_link_attach	main ; other ; ret=1 error=0 main=110 other=110 front=1 order=12
+Window/out_link_capture	main ; other ; ret=1 error=0 main=111 other=111 front=1 order=12
+Window/out_link_twice	main ; other ; ret=1 error=0 main=111 other=111 front=1 order=12
+Window/out_link_once_off	main ; other ; ret=1 error=0 main=111 other=111 front=1 order=12
+Window/out_link_swapped	main ; other ; ret=1 error=0 main=111 other=000 front=1 order=12
+Window/out_link_too_many	main ; other ; ret=0 error=57 main=111 other=000 front=1 order=12
+Window/out_link_both	main 1:86=0 1:6=0,0 1:1c=0,main 2:1c=0,main 1:8=0 other ret=1 error=0 main=xx0 other=xx0 front=x order=12x
+Window/out_link_both_off	main ; other ; ret=1 error=0 main=000 other=xx0 front=x order=12x
+Window/out_link_behind	main ; other ; ret=1 error=0 main=xx0 other=xx0 front=x order=x12
+Window/out_link_behind_off	main ; other ; ret=1 error=0 main=000 other=xx0 front=x order=x12
+Window/out_first_make	main ; 1:86=0 1:6=0,0 1:1c=0,other 2:1c=0,other 1:8=0 other x:83 x:18=1 x:46(43) x:46(3) x:1c=1,main x:86=1 x:6=1,0 x:7=0 x:47(10001843) x:5 x:3 ; ret=1 error=0 main=000 other=xx0 front=x order=x12
+Window/out_first_used	main ; other x:46(3) x:1c=1,0 x:86=0 x:6=1,0 x:7=0 ; ret=48 error=0 main=110 other=xx0 front=1 order=1x2
+Window/out_first_make_na	main ; other x:83 x:18=1 x:46(53) x:47(10001853) x:5 x:3 ; ret=1 error=0 main=110 other=000 front=1 order=x12
+Window/out_first_top_na	main ; other x:46(13) x:47(1813) ; ret=1 error=0 main=110 other=000 front=1 order=x12
+Window/out_first_next	main ; other ; ret=1 error=0 main=110 other=000 front=1 order=1x2
+Window/out_first_after_front	main ; 1:86=0 1:6=0,0 1:1c=0,other 2:1c=0,other 1:8=0 other x:46(3) x:47(1803) x:1c=1,main x:86=1 x:6=1,0 x:7=0 ; ret=48 error=0 main=000 other=xx0 front=x order=x12
+Window/out_first_hide	main ; 1:46(3) 1:47(1803) 1:1c=1,other 2:1c=1,other 1:86=1 1:6=1,0 1:7=0 other x:18=0 x:46(83) x:47(20001887) x:86=0 x:6=0,0 x:1c=0,main x:8=0 ; ret=24 error=0 main=110 other=000 front=1 order=1x2
+Window/out_first_show	main ; 1:86=0 1:6=0,0 1:1c=0,other 2:1c=0,other 1:8=0 other x:18=1 x:46(43) x:46(3) x:1c=1,main x:86=1 x:6=1,0 x:7=0 x:47(10001843) ; ret=1 error=0 main=000 other=xx0 front=x order=x12
+Window/out_first_least	main ; 1:46(3) 1:1c=1,other 2:1c=1,other 1:86=1 1:6=1,0 1:7=0 other x:8=0 x:46(8170) x:83 x:47(8130) x:3 x:5 x:86=0 x:6=200000,0 x:1c=0,main ; ret=24 error=0 main=110 other=000 front=1 order=12x
+Window/out_first_restore	main ; 1:86=0 1:6=0,0 1:1c=0,other 2:1c=0,other 1:8=0 other x:46(8120) x:83 x:46(3) x:1c=1,0 x:86=1 x:6=1,0 x:7=0 x:47(8120) x:3 x:5 x:6=1,0 ; ret=24 error=0 main=000 other=xx0 front=x order=x12
+Window/out_first_gone	main ; other x:46(3) x:1c=1,0 x:86=0 x:6=1,0 x:7=0 ; ret=48 error=0 main=110 other=xx0 front=1 order=1x2
+Window/out_first_own_front	main ; other x:1c=1,0 x:86=0 x:6=1,0 x:7=0 ; ret=48 error=0 main=110 other=xx0 front=1 order=1x2
+Window/out_first_again	main ; other x:1c=1,0 x:86=0 x:6=1,0 x:7=0 ; ret=48 error=0 main=110 other=xx0 front=1 order=1x2
+Window/out_far_size	main 2:46(16) 2:83 2:88=4,0/2 2:85=r 2:14=0,0,214,181 2:47(1016) 2:5 ; 2:f[0:0,0,214,181] other ; ret=1 error=0 main=110 other=000 front=1 order=12
+Window/out_eat_size	main 2:88=4,0/2 ; 2:f 2:85=r 2:14=0,0,214,181[0:0,0,214,181] other ; ret=1 error=0 main=110 other=000 front=1 order=12
+Window/out_eat_show	main 2:88=4,0/2 ; 2:f 2:85=1 2:14=0,0,214,181[0:0,0,214,181] other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_valid_keeps_frame	main 2:88=4,0/2 owed=1:0,0,214,181 valid=1:0,0,214,181 2:f 2:85=r[0:0,0,0,0] ; other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_valid_part	main 2:88=4,0/2 owed=1:0,0,214,181 part=1:0,0,214,181 2:f 2:85=r 2:14=1,2,9,12[0:1,2,9,12] ; other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_redraw_corner	main owed=1:0,0,214,181 2:f 2:85=r 2:14=0,0,214,181[0:0,0,214,181] ; other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_paint_only_valid	main 2:88=4,0/2 ; 2:f 2:85=r 2:14=0,0,0,0 other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_redraw_only_valid	main ; 2:f 2:85=r 2:14=0,0,0,0 other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_paint_nothing	main 2:88=4,0/2 ; 2:f 2:85=r 2:14=0,0,214,181 2:f 2:f 2:f 2:f 2:f[0:0,0,214,181] other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_redraw_nothing	main ; 2:f 2:85=1 2:14=0,0,214,181 2:f 2:f 2:f 2:f 2:f[0:0,0,214,181] other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_paint_no_frame	main 2:88=4,0/2 ; 2:f other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_redraw_no_frame	main ; 2:f other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_far_deferred	main 2:46(2016) 2:83 2:47(3016) 2:5 ; 2:f 2:85=r 2:14=0,0,224,191[0:0,0,224,191] other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_far_frame	main 2:46(37) 2:83 2:88=4,0/2 2:85=r 2:14=0,0,0,0 2:47(1837) ; other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_here_frame	main 2:46(37) 2:83 2:85=r 2:14=0,0,0,0 2:47(1837) ; other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_far_frame_deferred	main 2:46(2037) 2:83 2:47(3837) ; 2:f 2:85=r[0:0,0,0,0] other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_exposed_strips	main 2:85=r 2:14=0,0,214,181/3 ; 2:f[0:0,0,214,181] other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_here_deferred	main 2:46(2016) 2:83 2:47(3016) 2:5 ; 2:f 2:85=r 2:14=0,0,224,191[0:0,0,224,191] other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_size_noredraw	main 2:46(1e) 2:83 2:47(101e) 2:5 ; other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_size_noredraw_here	main 2:46(1e) 2:83 2:47(101e) 2:5 ; other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_sync_clean	main 2:88=4,0/0 ; other ; ret=0 error=beef main=110 other=000 front=1 order=21
+Window/out_sync_part	main 2:88=4,0/0 2:14=5,5,25,25 ; 2:f[0:5,5,25,25] other ; ret=0 error=beef main=110 other=000 front=1 order=21
+Window/out_rect_erase	main 2:14=10,5,50,45 got=10,5,50,45 ; 2:f[0:10,5,50,45] other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_erasenow	main 2:14=10,5,50,45 ; 2:f[0:10,5,50,45] other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_far_child	main c:46(0) c:83 c:22 c:47(4) c:3 c:5 ; 2:f 2:14=5,5,67,33[0:5,5,67,33] c:f c:85=r c:14=0,0,60,25[0:0,0,60,25] other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_far_child_deferred	main c:46(2000) c:83 c:22 c:47(2004) c:3 c:5 ; 2:f 2:14=3,4,83,44[0:3,4,83,44] c:f c:85=r c:14=0,0,80,40[0:0,0,80,40] other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_child_again	main c:46(3) c:22 ; other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_child_again_far	main c:46(3) c:22 ; other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_topmost	main 2:46(3) 2:47(1803) ; other ; ret=1 error=0 main=110 other=000 front=1 order=2^1
+Window/out_notopmost	main 2:46(3) 2:47(1803) ; other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_topmost_na	main 2:46(13) 2:47(1813) ; other ; ret=1 error=0 main=110 other=000 front=1 order=2^1
+Window/out_notopmost_na	main 2:46(13) 2:47(1813) ; other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_bottom	main 2:46(13) 2:47(1813) ; other ; ret=1 error=0 main=110 other=000 front=1 order=12
+Window/out_top	main 2:46(13) 2:47(1813) ; other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_after	main 2:46(13) 2:47(1813) ; other ; ret=1 error=0 main=110 other=000 front=1 order=12
+Window/out_top_active	main ; other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_top_active_again	main ; other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_top_move	main 2:46(1) 2:47(805) 2:3 ; other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_async_move	main ; 2:46(4015) 2:47(4815) 2:3 other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_show_noactivate	main 2:18=1 2:46(57) 2:47(10001857) ; other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_hide	main 2:18=0 2:46(97) 2:47(20001897) ; other ; ret=24 error=0 main=110 other=000 front=1 order=21
+Window/out_show_na	main ; other ; ret=1 error=0 main=110 other=000 front=1 order=21
+Window/out_bottom_active	main 1:86=0 1:6=0,2 2:86=1 2:6=1,1 1:8=2 2:7=1 ; other ; ret=1 error=0 main=220 other=000 front=2 order=21
+Window/out_hide_active	main 1:86=0 1:6=0,2 2:86=1 2:6=1,1 1:8=2 2:7=1 ; other ; ret=1 error=0 main=220 other=000 front=2 order=21
+Window/out_popup_in	main p:18=0 p:46(97) p:47(20001897) p:46(25) p:83 p:47(82d) p:3 p:18=1 p:46(43) p:47(40001847) ; other ; ret=1 error=0 main=pp0 other=000 front=p order=21
+Window/out_popup_out	main ; other ; ret=1 error=0 main=pp0 other=000 front=p order=p21
+Window/out_popup_in_here	main 2:86=0 2:6=0,p p:86=1 p:6=1,2 2:8=p p:7=2 ; other ; ret=1 error=0 main=pp0 other=000 front=p order=21
+Window/out_popup_in_active	main 2:86=0 2:6=0,p p:86=1 p:6=1,2 2:8=p p:7=2 p:8=p p:7=p ; other ; ret=1 error=0 main=pp0 other=000 front=p order=21
+Window/out_popup_bottom	main ; other ; ret=1 error=0 main=110 other=000 front=1 order=1rp2
+Window/out_popup_top	main ; other ; ret=1 error=0 main=110 other=000 front=1 order=rp21
+Window/out_bits	 10:1/57 11:3ec/3ec 12:3ec/3ec 13:1/57 14:1/57 15:3ec/3ec 16:1/1 17:1/57 18:3ec/3ec 19:3ec/3ec 20:3ec/3ec 21:3ec/3ec 22:3ec/3ec 23:3ec/3ec 24:3ec/3ec 25:3ec/3ec 26:3ec/3ec 27:3ec/3ec 28:3ec/3ec 29:3ec/3ec 30:3ec/3ec 31:3ec/3ec gone=0,578
+Window/out_after_gone_nozorder	ret=0 error=578 zorder=0,578
+Window/out_nosend_top	 same=returns,1 active=returns,1 rect=returns,1 moved=waits,1 sized=waits,1 shown=returns,1 frame=waits,1 notopmost=returns,1 top=waits,1
+Window/out_nosend_other	 hidden=returns,1 show=waits,1 hide=waits,1 child=returns,1 child_moved=waits,1 child_active=waits,1
+Window/out_parent_gone	old=0 error=57 alive=1 visible=1 desktop=1
+Window/out_parent_gone_hidden	old=1 error=0 alive=0 visible=0 desktop=0
+Window/out_back_make	main ; other x:1c=1,0 x:86=0 x:6=1,0 x:7=0 ; ret=1 error=0 main=110 other=xx0 front=1 order=21x
+Window/out_back_make_two	main ; other x:86=0 x:6=0,y y:86=0 y:6=1,x x:8=y y:7=x ; ret=1 error=0 main=110 other=yy0 front=1 order=21yx
+Window/out_back_active	main ; other y:86=0 y:6=0,x x:86=0 x:6=1,y y:8=x x:7=y ; ret=121 error=0 main=110 other=xx0 front=1 order=21xy
+Window/out_back_active_back	main ; other x:86=0 x:6=0,y y:86=0 y:6=1,x x:8=y y:7=x ; ret=120 error=0 main=110 other=yy0 front=1 order=21yx
+Window/out_back_focus	main ; other y:86=0 y:6=0,x x:86=0 x:6=1,y y:8=x x:7=y x:8=x x:7=x ; ret=120 error=0 main=110 other=xx0 front=1 order=21xy
+Window/out_back_top_na	main ; other ; ret=1 error=0 main=110 other=xx0 front=1 order=21xy
+Window/out_back_hide	main ; other x:8=0 ; ret=24 error=0 main=110 other=x00 front=1 order=21xy
+Window/out_back_show	main ; other ; ret=1 error=0 main=110 other=x00 front=1 order=21xy
+Window/out_back_front	main 1:86=0 1:6=0,0 2:1c=0,other 1:1c=0,other 1:8=0 ; other ; x:86=1 ret=1 error=0 main=000 other=x00 front=x order=x21y
 Window/out_front_capture	main 1:1c=1,other 2:1c=1,other 1:86=1 1:6=1,0 1:7=0 ; other ; x:215 x:86=0 x:6=0,0 x:1c=0,main y:1c=0,main ret=1 error=0 main=110 other=000 front=1 order=1x2y
 Window/out_back_active_again	main ; other x:1c=1,0 y:1c=1,0 x:86=0 x:6=1,0 x:7=0 ; ret=48 error=0 main=110 other=xx0 front=1 order=1x2y
 Window/out_front_places	main 1:86=0 1:6=0,0 1:1c=0,other 2:1c=0,other 1:8=0 ; other ; x:86=1 ret=1 error=0 main=000 other=xx0 front=x order=x12y

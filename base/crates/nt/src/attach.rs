@@ -128,7 +128,8 @@ impl Input {
     }
 
     /// 前台到这个程序来（`came`）、离开这个程序的时候，`threads` 是碰过窗口、消息的线程：来以前就碰过的没有到前台来的那一回，
-    /// 在的时候才碰的有。定过的不再改（真 Windows 2025 的 `Window/out_back_make`）
+    /// 在的时候才碰的有。定过的不再改（单独问的真 Windows 2025：线程先开、主窗口后建，线程的头一个窗口到不了前台；次序反过来就到得了。
+    /// 整卷里前面的题留没留下前台窗口说不准，没有放进去）
     pub fn settle(&self, threads: impl IntoIterator<Item = u64>, came: bool) {
         let mut state = self.lock();
         for thread in threads {
