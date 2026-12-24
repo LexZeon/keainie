@@ -2497,10 +2497,11 @@ mod tests {
                 let lowest = [0, 0, 0x20_0000, 0x3f_0000][random(4) as usize];
                 let top_down = random(3) == 0;
                 let within = up(lowest.max(GRANULARITY), align)..highest + 1;
-                let want = if size > highest + 1 - lowest.max(GRANULARITY) {
-                    Err(Status::INVALID_PARAMETER)
+                let bounds = Bounds { lowest, highest, align };
+                let want = if bounds.holds(size) {
+                    slow_low(&s, size, within, align, top_down).ok_or(bounds.full(size))
                 } else {
-                    slow_low(&s, size, within, align, top_down).ok_or(Status::NO_MEMORY)
+                    Err(Status::INVALID_PARAMETER)
                 };
                 let kind = MEM_RESERVE | if top_down { MEM_TOP_DOWN } else { 0 };
                 let got = s.allocate_ex(0, size, kind, PAGE_READWRITE, Place { lowest, highest, align });
@@ -3360,12 +3361,12 @@ mod tests {
         // 别处：Mac 占着的绕过去，两个方向都是
         let taken = 0x3000_0000_0000;
         s.pages.reserve(Some(taken), 0x5_0000).unwrap();
-        assert_eq!(ask(taken, taken + 0xfff_ffff, 0, 0x2_0000, 0), Ok(taken + 0x6_0000));
+        assert_eq!(ask(taken, taken + 0xfff_ffff, 0, 0x2_0000, 0), Ok(taken + 0x5_0000));
         assert_eq!(ask(taken, taken + 0x4_ffff, 0, 0x2_0000, 0), Err(Status::NO_MEMORY));
         assert_eq!(ask(taken, taken + 0x4_ffff, 0, 0x2_0000, MEM_TOP_DOWN), Err(Status::NO_MEMORY));
         assert_eq!(ask(taken, taken + 0xf_ffff, 0, 0x2_0000, MEM_TOP_DOWN), Ok(taken + 0xe_0000));
         assert_eq!(ask(taken, taken + 0xf_ffff, 0, 0x4000, MEM_TOP_DOWN), Ok(taken + 0xd_0000));
-        assert_eq!(ask(taken, taken + 0x4_ffff + 0x1_0000, 0, PAGE, MEM_TOP_DOWN), Ok(taken + 0x5_0000));
+        assert_eq!(ask(taken, taken + 0x4_ffff + 0x3_0000, 0, PAGE, MEM_TOP_DOWN), Ok(taken + 0x7_0000));
         assert_eq!(ask(0x3300_0000_0000, 0x3300_ffff_ffff, 0x100_0000, 0x3000, 0), Ok(0x3300_0000_0000));
         s.pages.release(taken, 0x5_0000);
         // 只要对齐
