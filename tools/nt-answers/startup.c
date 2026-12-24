@@ -42,7 +42,7 @@ static int child(const char *what)
     if (!strcmp(what, "all")) {
         printf("cb=%lu flags=%lx x=%ld y=%ld w=%ld h=%ld cw=%ld ch=%ld fill=%lx show=%u title=%s desktop=%s reserved=%s", si.cb, si.dwFlags,
                si.dwX, si.dwY, si.dwXSize, si.dwYSize, si.dwXCountChars, si.dwYCountChars, si.dwFillAttribute, si.wShowWindow,
-               text(si.lpTitle), text(si.lpDesktop), text(si.lpReserved));
+               text(si.lpTitle), text(si.lpDesktop), si.lpReserved ? text(si.lpReserved) : ""); /* 真的没填时是空串，借来的 kernelbase 答没有；程序都当一样用 */
         for (i = 0; i < si.cbReserved2; i++) sum = sum * 31 + si.lpReserved2[i];
         printf(" n=%u sum=%x null=%d", si.cbReserved2, sum, !si.lpReserved2);
     } else if (!strcmp(what, "std")) {

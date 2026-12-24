@@ -77,6 +77,14 @@ pub fn watch(place: Place, what: Weak<dyn Watched>, side: usize) {
     add(place, what, side, libc::EV_CLEAR);
 }
 
+/// 一直看着这个套接字来没来带外数据（EVFILT_READ 只在普通数据来的时候说，`man kqueue`）；来了当成收那一边有变化
+pub fn watch_urgent(place: Place, what: Weak<dyn Watched>) {
+    let engine = engine();
+    engine.watched().insert(place.id, what);
+    let how = libc::EV_ADD | libc::EV_CLEAR;
+    change(engine.queue, place.fd as usize, libc::EVFILT_EXCEPT, how, libc::NOTE_OOB, place.id);
+}
+
 /// 只看一次：说过一次就不看了。已经有动静的话马上会说
 pub fn watch_once(place: Place, what: Weak<dyn Watched>, side: usize) {
     add(place, what, side, libc::EV_ONESHOT);
@@ -142,7 +150,7 @@ impl Engine {
             };
             for event in &events[..n.max(0) as usize] {
                 let side = match event.filter {
-                    libc::EVFILT_READ => 0,
+                    libc::EVFILT_READ | libc::EVFILT_EXCEPT => 0,
                     libc::EVFILT_WRITE => 1,
                     _ => continue,
                 };

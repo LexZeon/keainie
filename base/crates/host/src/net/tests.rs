@@ -597,3 +597,36 @@ fn control_data_is_put_the_windows_way() {
     let cut = mac::control(&mac, 8);
     assert_eq!((cut.bytes.len(), cut.cut, cut.needed), (0, true, 24));
 }
+
+/// 收 0 个字节的也要等到有一份才算完（Afd/udp_zero_peek_later）：libuv 这样等 UDP
+#[test]
+fn a_datagram_receive_without_room_waits_for_one() {
+    let (to, from) = (made(SOCK_DGRAM), made(SOCK_DGRAM));
+    let at = to.bind(&LOCAL).unwrap();
+    let mut call = Call::new(0);
+    assert_eq!(call.receive(&to, true, base_nt::socket::MSG_PEEK), Status::PENDING);
+    sending(b"later").send(&from, Some(at));
+    assert_eq!(call.end(), (Status::BUFFER_OVERFLOW, 0));
+    // 只看了一眼，还在
+    let mut call = Call::new(8);
+    assert_eq!(call.receive(&to, true, 0), Status::SUCCESS);
+    assert_eq!((call.end(), &call.data[..5]), ((Status::SUCCESS, 5), &b"later"[..]));
+}
+
+/// 等带外数据的不挡普通的，也不算连接坏了（Afd/tcp_urgent_none、tcp_left）
+#[test]
+fn waiting_for_urgent_data_does_not_hold_up_the_rest() {
+    let (near, far) = pair();
+    let mut urgent = Call::new(8);
+    assert_eq!(urgent.receive(&near, true, base_nt::socket::MSG_OOB), Status::PENDING);
+    let mut plain = Call::new(8);
+    assert_eq!(plain.receive(&near, true, 0), Status::PENDING);
+    sending(b"plain").send(&far, None);
+    assert_eq!(plain.end(), (Status::SUCCESS, 5));
+    assert!(!urgent.done.is_set());
+    let mut byte = sending(b"!");
+    let buffer = Buffer { at: byte.data.as_ptr() as u64, length: 1 };
+    let request = byte.request();
+    far.send(vec![Segment::Program(buffer)], None, (base_nt::socket::MSG_OOB, true, false), request);
+    assert_eq!((urgent.end(), urgent.data[0]), ((Status::SUCCESS, 1), b'!'));
+}

@@ -1,0 +1,5 @@
+# 题目名 缘由
+Startup/reserved 借来的 kernelbase 没往下传 lpReserved
+Startup/reserved_raw 同上
+Startup/blob_no_pointer 有长度没地址：借来的 kernelbase 照着空地址去读，父进程自己先崩了
+Startup/fd_short 借来的 msvcrt 的 _setmode 不看描述符开没开着

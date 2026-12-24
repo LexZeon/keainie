@@ -186,6 +186,14 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
                 };
                 Ok(socket.receive(asked, buffers, u32::from_le_bytes(flags), request()?))
             }
+            socket::DIRECT_RECEIVE | socket::DIRECT_DATAGRAM => {
+                // 请求先做：答错误的，给的事件也已经设成没触发（Afd/udp_no_kind、udp_input_short）
+                let request = request()?;
+                let stream = socket.info()?.kind == socket::SOCK_STREAM;
+                let (asked, flags) = socket::Receive::direct(code, &input()?, stream)?;
+                let buffers = self.buffers(asked.buffers, asked.count, true)?;
+                Ok(socket.receive(asked, buffers, flags, request))
+            }
             socket::SEND => {
                 let asked = socket::Send::read(&input()?).ok_or(Status::INVALID_PARAMETER)?;
                 let to = match asked.address {

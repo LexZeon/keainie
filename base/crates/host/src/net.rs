@@ -164,6 +164,8 @@ struct State {
     messages: Option<Messages>,
     /// kqueue 里登记了收、发
     armed: [bool; 2],
+    /// 看着带外数据没有。看上了就一直看着：来一次说一次，很少
+    armed_urgent: bool,
     options: BTreeMap<Opt, Vec<u8>>,
 }
 
@@ -228,6 +230,7 @@ impl Socket {
                 event: None,
                 messages: None,
                 armed: [false; 2],
+                armed_urgent: false,
                 options: BTreeMap::new(),
             }),
         })
@@ -273,6 +276,7 @@ impl Socket {
         // 安全：刚换好的 fd
         unsafe { libc::fcntl(self.fd, libc::F_SETFD, libc::FD_CLOEXEC) };
         state.armed = [false; 2];
+        state.armed_urgent = false;
         Ok(())
     }
 
@@ -745,17 +749,24 @@ impl Socket {
             return status;
         }
         // 只有阻塞的流能要收满：不阻塞的（重叠的收也是）、数据报的、一起要 MSG_PEEK 的答 10045，一个字节不动
-        //（文档「recv function」的 WSAEOPNOTSUPP，Net/waitall_*）
-        if flags & socket::MSG_WAITALL != 0
+        //（文档「recv function」的 WSAEOPNOTSUPP，Net/waitall_*）。
+        // 直接用 Windows 自己的码收的，流的重叠着也收满（Afd/tcp_wait_all）
+        if !call.direct
+            && flags & socket::MSG_WAITALL != 0
             && (create.kind != SOCK_STREAM || state.nonblocking || flags & socket::MSG_PEEK != 0)
         {
             return Status::NOT_SUPPORTED;
         }
         let nonblocking = state.nonblocking && !call.overlapped;
         let mut reading = Reading { number: next_number(), request, call, buffers, flags, got: 0, accepted: false };
-        if state.reads.is_empty() || flags & socket::MSG_OOB != 0 {
+        let urgent = flags & socket::MSG_OOB;
+        if !state.reads.iter().any(|before| before.flags & socket::MSG_OOB == urgent) {
             if let Some((status, got)) = self.receive_now(&mut state, create, &mut reading) {
+                // 直接用 Windows 自己的码收的，没放下当成后来才做完的（Afd/udp_cut：先答 103，再是 80000005）
+                let pending =
+                    (reading.call.direct && status == Status::BUFFER_OVERFLOW).then(|| reading.request.wait());
                 let status = reading.request.finish(status, got);
+                let status = pending.unwrap_or(status);
                 self.after_receive(&mut state);
                 return status;
             }
@@ -806,11 +817,17 @@ impl Socket {
                 Err(status) => Some((state.break_with(status), 0)),
             };
         }
-        let whole = reading.flags & socket::MSG_WAITALL != 0;
+        // 数据报收 0 个字节也要等到有一份（Afd/udp_zero_peek_later）；Mac 的 recvmsg 没有地方放时马上答 0
+        if !stream && total == 0 && matches!(mac::peek(self.fd), Ok(None)) {
+            return None;
+        }
+        let whole = stream && reading.flags & (socket::MSG_WAITALL | socket::MSG_PEEK) == socket::MSG_WAITALL;
         loop {
             let got = match mac::receive(self.fd, &reading.buffers, reading.got, reading.flags) {
                 Ok(Some(got)) => got,
                 Ok(None) => return None,
+                // 没有带外数据 Mac 答 EINVAL，Windows 等着（Afd/tcp_urgent_none）
+                Err(Status::INVALID_PARAMETER) if stream && reading.flags & socket::MSG_OOB != 0 => return None,
                 Err(status) if stream => return Some((state.break_with(status), reading.got)),
                 // 定了对面、那个端口没人收：Mac 答 ECONNREFUSED，Windows 是 10054（Net/udp_unreachable；
                 // 没定对面的 Mac 不告诉，也就不答）
@@ -823,19 +840,25 @@ impl Socket {
             } else if whole && reading.got < total {
                 continue;
             }
-            self.write_received(create, reading, &got);
+            if !self.write_received(create, reading, &got) {
+                return Some((Status::BUFFER_TOO_SMALL, 0));
+            }
             let status = if got.cut && !stream { Status::BUFFER_OVERFLOW } else { Status::SUCCESS };
             return Some((status, reading.got));
         }
     }
 
-    /// 收到的数据以外要写给程序的：谁发的、标志、控制数据
-    fn write_received(&self, create: Create, reading: &Reading, got: &mac::Received) {
+    /// 收到的数据以外要写给程序的：谁发的、标志、控制数据。直接用 Windows 自己的码收的，地址放不下时什么也不写、答 false
+    /// （Afd/udp_short_address：C0000023，那一份也没了）
+    fn write_received(&self, create: Create, reading: &Reading, got: &mac::Received) -> bool {
         let (memory, call) = (ProgramMemory::new(), &reading.call);
         if let Some(from) = got.from.as_ref().filter(|_| create.kind != SOCK_STREAM && call.address != 0) {
             let mut room = [0; 4];
             if call.address_length != 0 && memory.read(call.address_length, &mut room) {
                 let bytes = from.to_windows();
+                if call.direct && (u32::from_ne_bytes(room) as usize) < bytes.len() {
+                    return false;
+                }
                 let fits = bytes.len().min(u32::from_ne_bytes(room) as usize);
                 memory.write(call.address, &bytes[..fits]);
                 memory.write(call.address_length, &(bytes.len() as u32).to_ne_bytes());
@@ -857,6 +880,7 @@ impl Socket {
         if call.flags != 0 && !(call.overlapped && reading.request.is_waiting()) {
             memory.write(call.flags, &flags.to_ne_bytes());
         }
+        true
     }
 
     /// SEND、TRANSMIT
@@ -1231,14 +1255,18 @@ impl Socket {
                 }
             }
         }
-        while let Some(mut reading) = state.reads.pop_front() {
-            match self.receive_now(state, create, &mut reading) {
+        // 普通的一个等着，后面普通的也等着；带外的另算，谁也不挡谁
+        let mut stuck = [false; 2];
+        for mut reading in std::mem::take(&mut state.reads) {
+            let line = usize::from(reading.flags & socket::MSG_OOB != 0);
+            let done = if stuck[line] { None } else { self.receive_now(state, create, &mut reading) };
+            match done {
                 Some((status, got)) => {
                     reading.request.finish(status, got);
                 }
                 None => {
-                    state.reads.push_front(reading);
-                    break;
+                    stuck[line] = true;
+                    state.reads.push_back(reading);
                 }
             }
         }
@@ -1257,6 +1285,10 @@ impl Socket {
                 state.armed[side] = true;
                 engine::watch(engine::Place { id: self.id, fd: self.fd }, self.watched(), side);
             }
+        }
+        if stream && !state.armed_urgent && state.wants_urgent() {
+            state.armed_urgent = true;
+            engine::watch_urgent(engine::Place { id: self.id, fd: self.fd }, self.watched());
         }
     }
 
@@ -1360,6 +1392,12 @@ impl State {
         let value = self.options.get(&option)?.get(..4)?;
         let ms = u32::from_le_bytes(value.try_into().ok()?);
         (ms != 0).then(|| Duration::from_millis(ms.into()))
+    }
+
+    /// 有没有人等带外数据
+    fn wants_urgent(&self) -> bool {
+        let eyes = self.polls.iter().fold(self.record.mask(), |all, poll| all | poll.interest());
+        eyes & flag::OOB != 0 || self.reads.iter().any(|one| one.flags & socket::MSG_OOB != 0)
     }
 
     /// 收、发两边各要不要 kqueue 看着
