@@ -1,0 +1,83 @@
+PH/reserve 00000000 [0+40000 a=0 ap=1 st=2000 p=0 t=20000]
+PH/reserve_readwrite C000000D
+PH/reserve_commit C000000D
+PH/placeholder_only C000000D
+PH/replace_null C0000018
+PH/reserve_unaligned_size 00000000 [0+2000 a=0 ap=1 st=2000 p=0 t=20000] [2000+3e000 free]
+PH/split_middle 00000000 [0+10000 a=0 ap=1 st=2000 p=0 t=20000] [10000+10000 a=10000 ap=1 st=2000 p=0 t=20000] [20000+20000 a=20000 ap=1 st=2000 p=0 t=20000]
+PH/split_same_again C0000018 [0+10000 a=0 ap=1 st=2000 p=0 t=20000] [10000+10000 a=10000 ap=1 st=2000 p=0 t=20000] [20000+20000 a=20000 ap=1 st=2000 p=0 t=20000]
+PH/split_across_two C000001A [0+10000 a=0 ap=1 st=2000 p=0 t=20000] [10000+10000 a=10000 ap=1 st=2000 p=0 t=20000] [20000+20000 a=20000 ap=1 st=2000 p=0 t=20000]
+PH/split_4k 00000000 [0+10000 a=0 ap=1 st=2000 p=0 t=20000] [10000+10000 a=10000 ap=1 st=2000 p=0 t=20000] [20000+1000 a=20000 ap=1 st=2000 p=0 t=20000] [21000+1000 a=21000 ap=1 st=2000 p=0 t=20000] [22000+1e000 a=22000 ap=1 st=2000 p=0 t=20000]
+PH/coalesce_all 00000000 [0+40000 a=0 ap=1 st=2000 p=0 t=20000]
+PH/coalesce_one C0000018 [0+40000 a=0 ap=1 st=2000 p=0 t=20000]
+PH/split_zero C00000F1 [0+40000 a=0 ap=1 st=2000 p=0 t=20000]
+PH/split_left 00000000 [0+10000 a=0 ap=1 st=2000 p=0 t=20000] [10000+30000 a=10000 ap=1 st=2000 p=0 t=20000]
+PH/coalesce_partly C0000018 [0+10000 a=0 ap=1 st=2000 p=0 t=20000] [10000+30000 a=10000 ap=1 st=2000 p=0 t=20000]
+PH/coalesce_too_much C0000018 [0+10000 a=0 ap=1 st=2000 p=0 t=20000] [10000+30000 a=10000 ap=1 st=2000 p=0 t=20000]
+PH/both_flags C000000D [0+10000 a=0 ap=1 st=2000 p=0 t=20000] [10000+30000 a=10000 ap=1 st=2000 p=0 t=20000]
+PH/preserve_without_release C00000F2 [0+10000 a=0 ap=1 st=2000 p=0 t=20000] [10000+30000 a=10000 ap=1 st=2000 p=0 t=20000]
+PH/coalesce_without_release C00000F2 [0+10000 a=0 ap=1 st=2000 p=0 t=20000] [10000+30000 a=10000 ap=1 st=2000 p=0 t=20000]
+PH/decommit_preserve C00000F2 [0+10000 a=0 ap=1 st=2000 p=0 t=20000] [10000+30000 a=10000 ap=1 st=2000 p=0 t=20000]
+PH/release_zero 00000000 [0+10000 free] [10000+30000 a=10000 ap=1 st=2000 p=0 t=20000]
+PH/release_middle 00000000 [0+10000 a=0 ap=1 st=2000 p=0 t=20000] [10000+10000 free] [20000+20000 a=20000 ap=1 st=2000 p=0 t=20000]
+PH/commit_in_placeholder C0000018 [0+40000 a=0 ap=1 st=2000 p=0 t=20000]
+PH/reserve_in_placeholder C0000018 [0+40000 a=0 ap=1 st=2000 p=0 t=20000]
+PH/decommit_placeholder C00000A0 [0+40000 a=0 ap=1 st=2000 p=0 t=20000]
+PH/protect_placeholder C000002D
+PH/replace_part C0000018 [0+40000 a=0 ap=1 st=2000 p=0 t=20000]
+PH/replace_exact 00000000 [0+10000 a=0 ap=1 st=2000 p=0 t=20000] [10000+10000 a=10000 ap=4 st=1000 p=4 t=20000] [20000+20000 a=20000 ap=1 st=2000 p=0 t=20000]
+PH/replace_again C0000018 [0+10000 a=0 ap=1 st=2000 p=0 t=20000] [10000+10000 a=10000 ap=4 st=1000 p=4 t=20000] [20000+20000 a=20000 ap=1 st=2000 p=0 t=20000]
+PH/replace_reserve_only 00000000 [0+10000 a=0 ap=1 st=2000 p=0 t=20000] [10000+10000 a=10000 ap=4 st=1000 p=4 t=20000] [20000+20000 a=20000 ap=4 st=2000 p=0 t=20000]
+PH/commit_after_replace 00000000 [0+10000 a=0 ap=1 st=2000 p=0 t=20000] [10000+10000 a=10000 ap=4 st=1000 p=4 t=20000] [20000+1000 a=20000 ap=4 st=2000 p=0 t=20000] [21000+1000 a=20000 ap=4 st=1000 p=2 t=20000] [22000+1e000 a=20000 ap=4 st=2000 p=0 t=20000]
+PH/replace_without_reserve C000000D [0+10000 a=0 ap=1 st=2000 p=0 t=20000] [10000+10000 a=10000 ap=4 st=1000 p=4 t=20000] [20000+1000 a=20000 ap=4 st=2000 p=0 t=20000] [21000+1000 a=20000 ap=4 st=1000 p=2 t=20000] [22000+1e000 a=20000 ap=4 st=2000 p=0 t=20000]
+PH/coalesce_over_real C0000018 [0+10000 a=0 ap=1 st=2000 p=0 t=20000] [10000+10000 a=10000 ap=4 st=1000 p=4 t=20000] [20000+1000 a=20000 ap=4 st=2000 p=0 t=20000] [21000+1000 a=20000 ap=4 st=1000 p=2 t=20000] [22000+1e000 a=20000 ap=4 st=2000 p=0 t=20000]
+PH/real_part_to_placeholder 00000000 [0+10000 a=0 ap=1 st=2000 p=0 t=20000] [10000+1000 a=10000 ap=4 st=1000 p=4 t=20000] [11000+1000 a=11000 ap=1 st=2000 p=0 t=20000] [12000+e000 a=12000 ap=4 st=1000 p=4 t=20000] [20000+1000 a=20000 ap=4 st=2000 p=0 t=20000] [21000+1000 a=20000 ap=4 st=1000 p=2 t=20000] [22000+1e000 a=20000 ap=4 st=2000 p=0 t=20000]
+PH/real_to_placeholder 00000000 [0+10000 a=0 ap=1 st=2000 p=0 t=20000] [10000+1000 a=10000 ap=4 st=1000 p=4 t=20000] [11000+1000 a=11000 ap=1 st=2000 p=0 t=20000] [12000+e000 a=12000 ap=4 st=1000 p=4 t=20000] [20000+20000 a=20000 ap=1 st=2000 p=0 t=20000]
+PH/replace_after_back 00000000
+PH/zeroed 0
+PH/plain_to_placeholder C0000018 [0+40000 a=0 ap=4 st=1000 p=4 t=20000]
+PH/plain_part_to_placeholder C0000018 [0+40000 a=0 ap=4 st=1000 p=4 t=20000]
+PH/replace_plain C0000018 [0+40000 a=0 ap=4 st=1000 p=4 t=20000]
+PH/replace_4k 00000000 [0+3000 a=0 ap=1 st=2000 p=0 t=20000] [3000+2000 a=3000 ap=4 st=1000 p=4 t=20000] [5000+3b000 a=5000 ap=1 st=2000 p=0 t=20000]
+PH/replace_unaligned C000000D
+PH/section 00000000
+PH/map_replace 00000000 [0+10000 a=0 ap=4 st=1000 p=4 t=40000] [10000+10000 a=10000 ap=1 st=2000 p=0 t=20000] [20000+20000 a=20000 ap=1 st=2000 p=0 t=20000]
+PH/map_without_replace C0000018 [0+10000 a=0 ap=4 st=1000 p=4 t=40000] [10000+10000 a=10000 ap=1 st=2000 p=0 t=20000] [20000+20000 a=20000 ap=1 st=2000 p=0 t=20000]
+PH/map_replace_part C0000018 [0+10000 a=0 ap=4 st=1000 p=4 t=40000] [10000+10000 a=10000 ap=1 st=2000 p=0 t=20000] [20000+20000 a=20000 ap=1 st=2000 p=0 t=20000]
+PH/unmap_preserve 00000000 [0+10000 a=0 ap=1 st=2000 p=0 t=20000] [10000+10000 a=10000 ap=1 st=2000 p=0 t=20000] [20000+20000 a=20000 ap=1 st=2000 p=0 t=20000]
+PH/unmap_preserve_twice C0000019 [0+10000 a=0 ap=1 st=2000 p=0 t=20000] [10000+10000 a=10000 ap=1 st=2000 p=0 t=20000] [20000+20000 a=20000 ap=1 st=2000 p=0 t=20000]
+PH/map_replace_4k 00000000 [0+3000 a=0 ap=1 st=2000 p=0 t=20000] [3000+2000 a=3000 ap=4 st=1000 p=4 t=40000] [5000+b000 a=5000 ap=1 st=2000 p=0 t=20000] [10000+10000 a=10000 ap=1 st=2000 p=0 t=20000] [20000+20000 a=20000 ap=1 st=2000 p=0 t=20000]
+PH/map_replace_zero_size C000000D [0+3000 a=0 ap=1 st=2000 p=0 t=20000] [3000+2000 a=3000 ap=4 st=1000 p=4 t=40000] [5000+b000 a=5000 ap=1 st=2000 p=0 t=20000] [10000+10000 a=10000 ap=1 st=2000 p=0 t=20000] [20000+20000 a=20000 ap=1 st=2000 p=0 t=20000]
+PH/unmap_plain 00000000 [0+3000 a=0 ap=1 st=2000 p=0 t=20000] [3000+2000 free] [5000+b000 a=5000 ap=1 st=2000 p=0 t=20000] [10000+10000 a=10000 ap=1 st=2000 p=0 t=20000] [20000+20000 a=20000 ap=1 st=2000 p=0 t=20000]
+PH/map_ex_plain 00000000 [0+40000 a=0 ap=4 st=1000 p=4 t=40000]
+PH/unmap_plain_preserve C0000018 [0+40000 a=0 ap=4 st=1000 p=4 t=40000]
+PH/unmap_bad_flags C00000F1
+PH/unmap_placeholder C0000019 [0+40000 a=0 ap=1 st=2000 p=0 t=20000]
+PH/req_align_1m 00000000 in=1 aligned=1
+PH/req_align_4g 00000000 in=1 aligned=1
+PH/req_align_64k 00000000 in=1 aligned=1
+PH/req_align_4k C000000D
+PH/req_align_not_power C000000D
+PH/req_align_zero 00000000 in=1 aligned=1
+PH/req_below_4g 00000000 in=1 aligned=1
+PH/req_below_4g_64k_end 00000000 in=1 aligned=1
+PH/req_high_not_end C000000D
+PH/req_low_only 00000000 in=1 aligned=1
+PH/req_low_unaligned C000000D
+PH/req_both 00000000 in=1 aligned=1
+PH/req_too_narrow C000000D
+PH/req_low_above_high C000000D
+PH/req_high_too_high C000000D
+PH/req_with_base C000000D
+PH/req_all_zero_with_base 00000000 in=1 aligned=1
+PH/ext_type_0 C000000D
+PH/ext_numa_0 00000000
+PH/ext_numa_77 C000000D
+PH/ext_attributes_0 00000000
+PH/ext_attributes_ec C000000D
+PH/ext_type_99 C000000D
+PH/ext_null_one C000000D
+PH/ext_pointer_zero C000000D
+PH/ext_twice C000000D
+PH/map_req_align C000000D aligned=1
+PH/reserve_1t 00000000

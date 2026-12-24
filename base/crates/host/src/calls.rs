@@ -129,6 +129,7 @@ mod enable;
 mod find;
 mod hook;
 mod layout;
+mod memory_ex;
 mod menu;
 mod procinfo;
 mod raw;
@@ -601,6 +602,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub fn named(name: &str) -> Option<Handler<H, P>> {
         Some(match name {
             "NtAllocateVirtualMemory" => Self::allocate_memory,
+            "NtAllocateVirtualMemoryEx" => Self::allocate_memory_ex,
+            "NtMapViewOfSectionEx" => Self::map_view_ex,
+            "NtUnmapViewOfSectionEx" => Self::unmap_view_ex,
             "NtClose" => Self::close,
             "NtCreateEvent" => Self::create_event,
             "NtCreateTimer" => Self::create_timer,
@@ -2776,6 +2780,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Status(self.monitor_from(rect, a.get(1) as u32))
             }
             crate::wine::TWO_PARAM_GET_MONITOR_INFO => self.monitor_info(a.get(0), a.get(1)),
+            crate::wine::TWO_PARAM_GET_SYSTEM_METRICS_FOR_DPI => {
+                let screen = self.screen.get_or_init(crate::display::screen);
+                Status(base_nt::metrics::system_metric(a.get(0) as i32, screen) as u32)
+            }
             crate::wine::TWO_PARAM_GET_MENU_INFO => self.menu_info(a.get(0), a.get(1)),
             _ => {
                 self.not_done("NtUserCallTwoParam", code, crate::wine::two_param(code));
@@ -6782,9 +6790,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Err(status) => return status,
         };
         let inherited = if process_flags & INHERIT_HANDLES != 0 { self.to_inherit(list) } else { Vec::new() };
+        if crate::verbose() {
+            eprintln!("底座：开子进程 {}（继承 {} 个句柄）", launch.command_line, inherited.len());
+        }
         let (process, thread) = match spawn(exe, launch, inherited) {
             Ok(created) => created,
-            Err(status) => return status,
+            Err(status) => {
+                if crate::verbose() {
+                    eprintln!("底座：子进程没开成，{:08X}", status.0);
+                }
+                return status;
+            }
         };
         let ids = {
             use process::Process as _;

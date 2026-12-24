@@ -427,7 +427,12 @@ fn trap(signal: c_int, info: &libc::siginfo_t, machine: &mut libc::__darwin_mcon
         (libc::SIGILL, _) if privileged() => (Status::PRIVILEGED_INSTRUCTION, &[], 0),
         (libc::SIGILL, _) => (Status::ILLEGAL_INSTRUCTION, &[], 0),
         // 断点带一个参数 0（答案 params=1 info0=0）
-        (libc::SIGTRAP, BREAKPOINT) => (Status::BREAKPOINT, &[0], 1),
+        (libc::SIGTRAP, BREAKPOINT) => {
+            if crate::verbose_if_known() {
+                say_stack(rip, machine.__ss.__rsp);
+            }
+            (Status::BREAKPOINT, &[0], 1)
+        }
         (libc::SIGSEGV, GENERAL_PROTECTION) if machine.__es.__err == 0 && privileged() => {
             (Status::PRIVILEGED_INSTRUCTION, &[], 0)
         }
@@ -495,6 +500,38 @@ fn say_trap(at: u64, signal: c_int) {
 fn say_where(at: u64, address: u64, write: bool, then: &str) {
     let what = if write { "写" } else { "读或执行" };
     say(format_args!("底座：程序在 {at:#x} {what} {address:#x} 时出错，{then}\n"));
+}
+
+/// 程序停在断点（多半是它自己查出不对、要停下），verbose 时说在哪，再把栈上看着像返回地址的（落在程序的 dll 会放的那段地址里、
+/// 前面一条看着像 call 的）打出来：没有符号也能知道是从哪一路走来的。
+#[cfg(target_arch = "x86_64")]
+fn say_stack(rip: u64, rsp: u64) {
+    say(format_args!("底座：程序停在断点 {rip:#x}\n"));
+    const WORDS: u64 = 1024;
+    let (mut told, own) = (0, crate::low::LOW.start as u64..crate::low::LOW.end as u64);
+    crate::thread::on_mac_side(|_| {
+        let memory = ProgramMemory::new();
+        for i in 0..WORDS {
+            let mut word = [0u8; 8];
+            if !memory.read(rsp + i * 8, &mut word) {
+                break;
+            }
+            let at = u64::from_le_bytes(word);
+            // 5 字节的 call rel32（E8），或者 2～7 字节的 call r/m（FF /2，Intel 手册卷 2「CALL」）
+            let mut before = [0u8; 7];
+            if !own.contains(&at) || !memory.read(at.wrapping_sub(7), &mut before) {
+                continue;
+            }
+            let indirect = (0..=5).any(|i| before[i] == 0xff && before[i + 1] >> 3 & 7 == 2);
+            if before[2] == 0xe8 || indirect {
+                say(format_args!("  {at:#x}\n"));
+                told += 1;
+                if told == 48 {
+                    break;
+                }
+            }
+        }
+    });
 }
 
 /// 在信号里往终端写一行：不申请内存，排在自己栈上直接 `write` 到 2 号

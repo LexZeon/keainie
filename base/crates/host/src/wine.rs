@@ -73,6 +73,8 @@ pub const MESSAGE_CALL_SPY_GET_MSG_NAME: u32 = 0x3002;
 /// `NtUserCallTwoParam` 的 AdjustWindowRect：第一个参数是 RECT 的地址（客户区进、窗口矩形出），第二个指着
 /// `struct adjust_window_rect_params`（0 样式、4 扩展样式、8 有没有菜单、0xc DPI，各 4 字节），答 BOOL
 pub const TWO_PARAM_ADJUST_WINDOW_RECT: u32 = 7;
+/// `NtUserCallTwoParam(SM_ 的号, DPI, 3)`：GetSystemMetricsForDpi，答的是值本身
+pub const TWO_PARAM_GET_SYSTEM_METRICS_FOR_DPI: u32 = 3;
 /// `NtUserCallTwoParam(显示器, MONITORINFO 在哪, 2)`：GetMonitorInfo（ADR 0280）
 pub const TWO_PARAM_GET_MONITOR_INFO: u32 = 2;
 /// `NtUserCallTwoParam(RECT 在哪, MONITOR_DEFAULTTO*, 4)`：MonitorFromRect，user32 的 MonitorFromPoint 也走它（1×1 的矩形，ADR 0280）
