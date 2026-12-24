@@ -291,16 +291,19 @@ pub fn default_environment() -> Result<Vec<String>, Error> {
     let folder = base_folder()?;
     std::fs::create_dir_all(&folder).map_err(|e| Error::File(folder.clone(), e))?;
     let computer = computer_name_in(&folder).map_err(|e| Error::File(folder.join("computer-name"), e))?;
+    Ok(base_nt::start::default_environment(&crate::calls::machine(), &vendor(), &computer))
+}
+
+/// 处理器的厂商名：CPUID 第 0 叶，按 EBX、EDX、ECX 的次序（Intel 手册卷 2「CPUID」）
+pub(crate) fn vendor() -> String {
     #[cfg(target_arch = "x86_64")]
-    let vendor = {
-        // CPUID 第 0 叶：厂商名按 EBX、EDX、ECX 的次序（Intel 手册卷 2「CPUID」）
+    {
         let leaf = std::arch::x86_64::__cpuid(0);
         let bytes: Vec<u8> = [leaf.ebx, leaf.edx, leaf.ecx].iter().flat_map(|r| r.to_le_bytes()).collect();
         String::from_utf8_lossy(&bytes).trim_end_matches('\0').to_string()
-    };
+    }
     #[cfg(not(target_arch = "x86_64"))]
-    let vendor = String::new();
-    Ok(base_nt::start::default_environment(&crate::calls::machine(), &vendor, &computer))
+    String::new()
 }
 
 /// 底座自己的文件夹（电脑名、C: 盘放在这里）：Keainie 的根目录（`KEAINIE_HOME`，没有就是 `~/.keainie`）下面的 `base`。
@@ -320,19 +323,36 @@ pub fn windows_name(path: &Path) -> Option<String> {
 
 use crate::base_folder_from;
 
-/// 这个环境的电脑名（ADR 0215「后来」）：`folder/computer-name` 里存着能用的就用它；没有或者坏了，用随机数生成一个再存下来。
-/// 先写进临时文件再一下子放到位：两个底座同时第一次起时，后到的用先存好的那个。
+/// 这个环境的电脑名（ADR 0215「后来」），见 [`kept_in`]
 fn computer_name_in(folder: &Path) -> std::io::Result<String> {
+    use base_nt::start::{computer_name, valid_computer_name};
+    kept_in(folder, "computer-name", valid_computer_name, computer_name)
+}
+
+/// 这个环境的机器号（[`base_nt::system_keys::machine_guid`]），见 [`kept_in`]
+fn machine_guid_in(folder: &Path) -> std::io::Result<String> {
+    use base_nt::system_keys::{machine_guid, valid_machine_guid};
+    kept_in(folder, "machine-guid", valid_machine_guid, machine_guid)
+}
+
+/// 每个环境只生成一次的名字：`folder/file` 里存着能用的就用它；没有或者坏了，用随机数生成一个再存下来。
+/// 先写进临时文件再一下子放到位：两个底座同时第一次起时，后到的用先存好的那个。
+fn kept_in<const N: usize>(
+    folder: &Path,
+    file: &str,
+    valid: fn(&str) -> bool,
+    make: fn([u8; N]) -> String,
+) -> std::io::Result<String> {
     use std::io::{Read, Write};
-    let path = folder.join("computer-name");
+    let path = folder.join(file);
     let stored = std::fs::read_to_string(&path).ok();
-    if let Some(name) = stored.as_deref().map(str::trim_end).filter(|n| base_nt::start::valid_computer_name(n)) {
+    if let Some(name) = stored.as_deref().map(str::trim_end).filter(|n| valid(n)) {
         return Ok(name.to_string());
     }
-    let mut random = [0u8; 7];
+    let mut random = [0u8; N];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut random)?;
-    let name = base_nt::start::computer_name(random);
-    let temporary = folder.join(format!("computer-name.{}", std::process::id()));
+    let name = make(random);
+    let temporary = folder.join(format!("{file}.{}", std::process::id()));
     std::fs::File::create(&temporary)?.write_all(format!("{name}\n").as_bytes())?;
     // 原来没有：建链接（已经有了就失败，不盖掉别人刚存的）；原来是坏的：直接换掉
     let placed =
@@ -340,9 +360,23 @@ fn computer_name_in(folder: &Path) -> std::io::Result<String> {
     let _ = std::fs::remove_file(&temporary);
     match placed {
         Ok(()) => Ok(name),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => computer_name_in(folder),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => kept_in(folder, file, valid, make),
         Err(e) => Err(e),
     }
+}
+
+/// 系统自带的登记项（[`base_nt::system_keys`]），照这台机器、这个环境填好
+fn system_keys(folder: &Path, computer: &str) -> Result<Vec<base_nt::registrar::Step>, Error> {
+    let guid = machine_guid_in(folder).map_err(|e| Error::File(folder.join("machine-guid"), e))?;
+    let (processor, mhz) = crate::calls::processor();
+    Ok(base_nt::system_keys::steps(&base_nt::system_keys::Facts {
+        machine: &crate::calls::machine(),
+        vendor: &vendor(),
+        processor: &processor,
+        mhz,
+        computer,
+        guid: &guid,
+    }))
 }
 
 /// 系统调用的编号：ntdll.dll 的，加上同一个文件夹里 win32u.dll 的窗口调用（有的话，ADR 0214「后来」）。
@@ -382,6 +416,15 @@ fn system_folder(ntdll: &Path) -> Result<std::path::PathBuf, Error> {
     Ok(path.parent().ok_or(Error::Unsupported("ntdll.dll 不在文件夹里"))?.to_path_buf())
 }
 
+/// 在 `c`（C: 盘的根）下面建好 `folders`（反斜杠分段的）
+fn make_folders(c: &Path, folders: &[String]) -> Result<(), Error> {
+    for folder in folders {
+        let path = folder.split('\\').fold(c.to_path_buf(), |at, part| at.join(part));
+        std::fs::create_dir_all(&path).map_err(|e| Error::File(path, e))?;
+    }
+    Ok(())
+}
+
 /// ntdll.dll 自己找 dll 时要的盘（ADR 0164）。
 /// - Z: 对 Mac 的 `/`：程序路径、当前文件夹不在 C 盘里的都写成 `Z:\…`（[`windows_name`]，和 Wine 一样）。
 /// - C: 对底座自己的文件夹（[`base_folder`] 里的 `drive_c`，里面先建好 `windows`），
@@ -394,10 +437,7 @@ fn set_drives(drives: &files::Drives, system: &Path, print: Option<&str>) -> Res
     let c = base_folder()?.join("drive_c");
     std::fs::create_dir_all(c.join("windows")).map_err(|e| Error::File(c.clone(), e))?;
     // 起始环境里提到的文件夹（TEMP、用户文件夹这些，ADR 0215）先建好
-    for folder in base_nt::start::default_folders() {
-        let path = folder.split('\\').fold(c.clone(), |at, part| at.join(part));
-        std::fs::create_dir_all(&path).map_err(|e| Error::File(path, e))?;
-    }
+    make_folders(&c, &base_nt::start::default_folders())?;
     let fonts = c.join("windows").join("Fonts");
     drives.set(b'Z', "/".into());
     drives.set(b'C', c);
@@ -468,8 +508,17 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     }
     // 运行时 dll 自己带的注册脚本（COM 类、时区这些，ADR 0262）：每个环境跑一次存成种子，接在注册表上
     let user = calls.token.user().to_string();
-    let cache = base_folder()?.join("runtime-registry.seed");
-    let (seed, built) = crate::runtime_registry::seed_known(&system, print.as_deref(), &user, &cache, crate::verbose());
+    let folder = base_folder()?;
+    let cache = folder.join("runtime-registry.seed");
+    let computer = computer_name_in(&folder).map_err(|e| Error::File(folder.join("computer-name"), e))?;
+    calls.set_host_name(&computer);
+    let keys = system_keys(&folder, &computer)?;
+    let own = crate::runtime_registry::Own { user: &user, keys: &keys };
+    let (seed, built) = crate::runtime_registry::seed_known(&system, print.as_deref(), &own, &cache, crate::verbose());
+    // 登记着的那些文件夹和种子一起，一个环境建一次：程序删掉的不替它再建
+    if built.is_some() {
+        make_folders(&folder.join("drive_c"), &base_nt::system_keys::folders(&keys))?;
+    }
     calls.registry.attach_seed(seed);
     // 登记时开的子进程有它自己的注册表，不存（也带着那个环境变量，所以不会再开一个去登记）
     if crate::runtime_registry::is_registering() && !crate::child::is_child() {
@@ -677,6 +726,11 @@ mod tests {
         std::fs::write(folder.join("computer-name"), "not a name\n").unwrap();
         let again = super::computer_name_in(&folder).unwrap();
         assert!(base_nt::start::valid_computer_name(&again), "{again}");
+        assert_eq!(super::computer_name_in(&folder).unwrap(), again);
+        // 机器号也是这样，两样各存各的
+        let guid = super::machine_guid_in(&folder).unwrap();
+        assert!(base_nt::system_keys::valid_machine_guid(&guid), "{guid}");
+        assert_eq!(super::machine_guid_in(&folder).unwrap(), guid);
         assert_eq!(super::computer_name_in(&folder).unwrap(), again);
     }
 }

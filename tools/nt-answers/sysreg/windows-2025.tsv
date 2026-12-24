@@ -1,0 +1,160 @@
+Sysreg/SOFTWARE\Microsoft\Windows NT\CurrentVersion/CurrentBuild	1 一样 (长度对)
+Sysreg/SOFTWARE\Microsoft\Windows NT\CurrentVersion/CurrentBuildNumber	1 一样 (长度对)
+Sysreg/SOFTWARE\Microsoft\Windows NT\CurrentVersion/CurrentMajorVersionNumber	4 一样 (长度对)
+Sysreg/SOFTWARE\Microsoft\Windows NT\CurrentVersion/CurrentMinorVersionNumber	4 一样 (长度对)
+Sysreg/SOFTWARE\Microsoft\Windows NT\CurrentVersion/SystemRoot	1 C:\Windows (22)
+Sysreg/SOFTWARE\Microsoft\Windows NT\CurrentVersion/PathName	1 C:\Windows (22)
+Sysreg/SOFTWARE\Microsoft\Windows NT\CurrentVersion/CurrentVersion	1 6.3 (8)
+Sysreg/SOFTWARE\Microsoft\Windows NT\CurrentVersion/CurrentType	1 Multiprocessor Free (40)
+Sysreg/SOFTWARE\Microsoft\Windows NT\CurrentVersion/ReleaseId	1 2009 (10)
+Sysreg/SOFTWARE\Microsoft\Windows NT\CurrentVersion/SoftwareType	1 System (14)
+Sysreg/SOFTWARE\Microsoft\Windows NT\CurrentVersion/UBR	4 有字
+Sysreg/SOFTWARE\Microsoft\Windows NT\CurrentVersion/DisplayVersion	1 有字
+Sysreg/SOFTWARE\Microsoft\Windows NT\CurrentVersion/ProductName	1 有字
+Sysreg/SOFTWARE\Microsoft\Windows NT\CurrentVersion/EditionID	1 有字
+Sysreg/SOFTWARE\Microsoft\Windows NT\CurrentVersion/InstallationType	1 有字
+Sysreg/SYSTEM\CurrentControlSet\Control\ProductOptions/ProductType	1 有字
+Sysreg/SOFTWARE\Microsoft\Windows NT\CurrentVersion\AeDebug/Debugger	1 - (4)
+Sysreg/SOFTWARE\Microsoft\Windows NT\CurrentVersion\AeDebug/Auto	e2
+Sysreg/SOFTWARE\Microsoft\Windows NT\CurrentVersion\AeDebug/UserDebuggerHotKey	4 0 (4)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion/ProgramFilesDir	1 C:\Program Files (34)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion/CommonFilesDir	1 C:\Program Files\Common Files (60)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion/ProgramFilesDir (x86)	1 C:\Program Files (x86) (46)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion/CommonFilesDir (x86)	1 C:\Program Files (x86)\Common Files (72)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion/CommonW6432Dir	1 C:\Program Files\Common Files (60)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion/ProgramW6432Dir	1 C:\Program Files (34)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion/ProgramFilesPath	2 %ProgramFiles% (30)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion/DevicePath	2 %SystemRoot%\inf (34)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion/MediaPathUnexpanded	2 %SystemRoot%\Media (38)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/AppData	1 一样 (长度对)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/Cache	1 一样 (长度对)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/Cookies	1 一样 (长度对)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/Desktop	1 一样 (长度对)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/Favorites	1 一样 (长度对)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/History	1 一样 (长度对)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/Local AppData	1 一样 (长度对)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/My Music	1 一样 (长度对)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/My Pictures	1 一样 (长度对)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/My Video	1 一样 (长度对)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/NetHood	1 一样 (长度对)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/Personal	1 一样 (长度对)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/PrintHood	1 一样 (长度对)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/Programs	1 一样 (长度对)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/Recent	1 一样 (长度对)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/SendTo	1 一样 (长度对)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/Start Menu	1 一样 (长度对)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/Startup	1 一样 (长度对)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/Templates	1 一样 (长度对)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/AppData	2 %USERPROFILE%\AppData\Roaming (60)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/Cache	2 %USERPROFILE%\AppData\Local\Microsoft\Windows\INetCache (112)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/Cookies	2 %USERPROFILE%\AppData\Local\Microsoft\Windows\INetCookies (116)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/Desktop	2 %USERPROFILE%\Desktop (44)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/Favorites	2 %USERPROFILE%\Favorites (48)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/History	2 %USERPROFILE%\AppData\Local\Microsoft\Windows\History (108)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/Local AppData	2 %USERPROFILE%\AppData\Local (56)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/My Music	2 %USERPROFILE%\Music (40)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/My Pictures	2 %USERPROFILE%\Pictures (46)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/My Video	2 %USERPROFILE%\Videos (42)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/NetHood	2 %USERPROFILE%\AppData\Roaming\Microsoft\Windows\Network Shortcuts (132)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/Personal	2 %USERPROFILE%\Documents (48)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/PrintHood	2 %USERPROFILE%\AppData\Roaming\Microsoft\Windows\Printer Shortcuts (132)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/Programs	2 %USERPROFILE%\AppData\Roaming\Microsoft\Windows\Start Menu\Programs (136)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/Recent	2 %USERPROFILE%\AppData\Roaming\Microsoft\Windows\Recent (110)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/SendTo	2 %USERPROFILE%\AppData\Roaming\Microsoft\Windows\SendTo (110)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/Start Menu	2 %USERPROFILE%\AppData\Roaming\Microsoft\Windows\Start Menu (118)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/Startup	2 %USERPROFILE%\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup (152)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/Templates	2 %USERPROFILE%\AppData\Roaming\Microsoft\Windows\Templates (116)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/{374DE290-123F-4565-9164-39C4925E467B}	2 %USERPROFILE%\Downloads (48)
+Sysreg/HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/!Do not use this registry key	1 Use the SHGetFolderPath or SHGetKnownFolderPath function instead (130)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/Common AppData	1 一样 (长度对)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/Common AppData	2 %ProgramData% (28)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/Common Desktop	1 一样 (长度对)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/Common Desktop	2 %PUBLIC%\Desktop (34)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/Common Documents	1 一样 (长度对)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/Common Documents	2 %PUBLIC%\Documents (38)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/Common Programs	1 一样 (长度对)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/Common Programs	2 %ProgramData%\Microsoft\Windows\Start Menu\Programs (104)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/Common Start Menu	1 一样 (长度对)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/Common Start Menu	2 %ProgramData%\Microsoft\Windows\Start Menu (86)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/Common Startup	1 一样 (长度对)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/Common Startup	2 %ProgramData%\Microsoft\Windows\Start Menu\Programs\Startup (120)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/Common Templates	1 一样 (长度对)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/Common Templates	2 %ProgramData%\Microsoft\Windows\Templates (84)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/CommonMusic	1 一样 (长度对)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/CommonMusic	2 %PUBLIC%\Music (30)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/CommonPictures	1 一样 (长度对)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/CommonPictures	2 %PUBLIC%\Pictures (36)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders/CommonVideo	1 一样 (长度对)
+Sysreg/SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders/CommonVideo	2 %PUBLIC%\Videos (32)
+Sysreg/SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName/ComputerName	1 一样 (长度对)
+Sysreg/SYSTEM\CurrentControlSet\Control\ComputerName\ActiveComputerName/ComputerName	1 一样 (长度对)
+Sysreg/gethostname	0
+Sysreg/SYSTEM\CurrentControlSet\Services\Tcpip\Parameters/Hostname	1 一样 (长度对)
+Sysreg/SYSTEM\CurrentControlSet\Services\Tcpip\Parameters/NV Hostname	1 一样 (长度对)
+Sysreg/SYSTEM\CurrentControlSet\Services\Tcpip\Parameters/DataBasePath	2 %SystemRoot%\System32\drivers\etc (68)
+Sysreg/SYSTEM\CurrentControlSet\Services\Tcpip\Parameters/Domain	1  (2)
+Sysreg/SYSTEM\CurrentControlSet\Services\Tcpip\Parameters/ForwardBroadcasts	4 0 (4)
+Sysreg/SYSTEM\CurrentControlSet\Services\Tcpip\Parameters/ICSDomain	1 mshome.net (22)
+Sysreg/SYSTEM\CurrentControlSet\Services\Tcpip\Parameters/IPEnableRouter	4 0 (4)
+Sysreg/SYSTEM\CurrentControlSet\Services\Tcpip\Parameters/NameServer	1  (2)
+Sysreg/SYSTEM\CurrentControlSet\Services\Tcpip\Parameters/SyncDomainWithMembership	4 1 (4)
+Sysreg/SYSTEM\CurrentControlSet\Control\Windows/ComponentizedBuild	4 1 (4)
+Sysreg/SYSTEM\CurrentControlSet\Control\Windows/CSDReleaseType	4 0 (4)
+Sysreg/SYSTEM\CurrentControlSet\Control\Windows/CSDVersion	4 0 (4)
+Sysreg/SYSTEM\CurrentControlSet\Control\Windows/Directory	2 %SystemRoot% (26)
+Sysreg/SYSTEM\CurrentControlSet\Control\Windows/ErrorMode	4 0 (4)
+Sysreg/SYSTEM\CurrentControlSet\Control\Windows/NoInteractiveServices	4 1 (4)
+Sysreg/SYSTEM\CurrentControlSet\Control\Windows/ShellErrorMode	4 1 (4)
+Sysreg/SYSTEM\CurrentControlSet\Control\Windows/SystemDirectory	2 %SystemRoot%\system32 (44)
+Sysreg/SYSTEM\CurrentControlSet\Control\FileSystem/LongPathsEnabled	4 1 (4)
+Sysreg/SYSTEM\CurrentControlSet\Control\Session Manager/CriticalSectionTimeout	4 278d00 (4)
+Sysreg/SYSTEM\CurrentControlSet\Control\Session Manager/GlobalFlag	4 0 (4)
+Sysreg/SYSTEM\CurrentControlSet\Control\Session Manager/ProtectionMode	4 1 (4)
+Sysreg/SYSTEM\CurrentControlSet\Control\Session Manager\Environment/ComSpec	2 %SystemRoot%\system32\cmd.exe (60)
+Sysreg/SYSTEM\CurrentControlSet\Control\Session Manager\Environment/DriverData	1 C:\Windows\System32\Drivers\DriverData (78)
+Sysreg/SYSTEM\CurrentControlSet\Control\Session Manager\Environment/OS	1 Windows_NT (22)
+Sysreg/SYSTEM\CurrentControlSet\Control\Session Manager\Environment/PATHEXT	1 .COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC (108)
+Sysreg/SYSTEM\CurrentControlSet\Control\Session Manager\Environment/PROCESSOR_ARCHITECTURE	1 AMD64 (12)
+Sysreg/SYSTEM\CurrentControlSet\Control\Session Manager\Environment/TEMP	2 %SystemRoot%\TEMP (36)
+Sysreg/SYSTEM\CurrentControlSet\Control\Session Manager\Environment/TMP	2 %SystemRoot%\TEMP (36)
+Sysreg/SYSTEM\CurrentControlSet\Control\Session Manager\Environment/USERNAME	1 SYSTEM (14)
+Sysreg/SYSTEM\CurrentControlSet\Control\Session Manager\Environment/windir	2 %SystemRoot% (26)
+Sysreg/SYSTEM\CurrentControlSet\Control\Session Manager\Environment/NUMBER_OF_PROCESSORS	1 一样
+Sysreg/SYSTEM\CurrentControlSet\Control\Session Manager\Environment/PROCESSOR_IDENTIFIER	1 一样
+Sysreg/SYSTEM\CurrentControlSet\Control\Session Manager\Environment/PROCESSOR_LEVEL	1 一样
+Sysreg/SYSTEM\CurrentControlSet\Control\Session Manager\Environment/PROCESSOR_REVISION	1 一样
+Sysreg/SYSTEM\CurrentControlSet\Control\Session Manager\Environment/Path	1 有字
+Sysreg/SYSTEM\CurrentControlSet\Control\Session Manager\Environment/PSModulePath	1 有字
+Sysreg/HKCU\Environment/TEMP	2 %USERPROFILE%\AppData\Local\Temp (66)
+Sysreg/HKCU\Environment/TMP	2 %USERPROFILE%\AppData\Local\Temp (66)
+Sysreg/HKCU\Volatile Environment/APPDATA	1 一样
+Sysreg/HKCU\Volatile Environment/HOMEDRIVE	1 一样
+Sysreg/HKCU\Volatile Environment/HOMEPATH	1 一样
+Sysreg/HKCU\Volatile Environment/LOCALAPPDATA	1 一样
+Sysreg/HKCU\Volatile Environment/USERDOMAIN	1 一样
+Sysreg/HKCU\Volatile Environment/USERDOMAIN_ROAMINGPROFILE	1 一样
+Sysreg/HKCU\Volatile Environment/USERNAME	1 一样
+Sysreg/HKCU\Volatile Environment/USERPROFILE	1 一样
+Sysreg/HKCU\Volatile Environment/LOGONSERVER	1 一样 (长度对)
+Sysreg/SOFTWARE\Microsoft\Cryptography/MachineGuid	1 有字
+Sysreg/guid_shape	hhhhhhhh-hhhh-hhhh-hhhh-hhhhhhhhhhhh
+Sysreg/HARDWARE\DESCRIPTION\System/Identifier	1 AT/AT COMPATIBLE (34)
+Sysreg/HARDWARE\DESCRIPTION\System\BIOS/BIOSVendor	1 有字
+Sysreg/HARDWARE\DESCRIPTION\System\BIOS/BIOSVersion	1 有字
+Sysreg/HARDWARE\DESCRIPTION\System\BIOS/SystemManufacturer	1 有字
+Sysreg/HARDWARE\DESCRIPTION\System\BIOS/SystemProductName	1 有字
+Sysreg/HARDWARE\DESCRIPTION\System\BIOS/SystemVersion	1 有字
+Sysreg/HARDWARE\DESCRIPTION\System\CentralProcessor\0/Component Information	3 00000000000000000000000000000000 (16)
+Sysreg/HARDWARE\DESCRIPTION\System\CentralProcessor\0/ProcessorNameString	1 有字
+Sysreg/HARDWARE\DESCRIPTION\System\CentralProcessor\0/~MHz	4 有字
+Sysreg/cpu_identifier	一样
+Sysreg/cpu_count	一样
+Sysreg/crash_none	0 5 8 秒以内
+Sysreg/crash_quiet	0 c0000005 8 秒以内
+Sysreg/crash_filter	0 4d 8 秒以内
+Sysreg/crash_read	0 c0000005 8 秒以内
+Sysreg/crash_divide	0 c0000094 8 秒以内
+Sysreg/crash_raise	0 e0001234 8 秒以内
+Sysreg/crash_raise_final	0 e0001234 8 秒以内
+Sysreg/crash_break	0 80000003 8 秒以内
+Sysreg/crash_illegal	0 c000001d 8 秒以内

@@ -46,6 +46,16 @@ impl Rule {
         Rule { month, week, weekday, hour, minute }
     }
 
+    /// 注册表 `TimeZoneInformation` 里的写法：年、月、第几个、时、分、秒、毫秒、星期几，各 2 字节
+    /// （真 Windows 2025：柏林的 DaylightStart 是 `0000 0300 0500 0200 …`，和 SYSTEMTIME 的次序不一样）
+    pub(crate) fn registry_bytes(&self) -> [u8; 16] {
+        let mut b = [0u8; 16];
+        for (i, v) in [0, self.month, self.week, self.hour, self.minute, 0, 0, self.weekday].iter().enumerate() {
+            b[i * 2..i * 2 + 2].copy_from_slice(&v.to_le_bytes());
+        }
+        b
+    }
+
     /// 文档「SYSTEMTIME」：年、月、星期几、日、时、分、秒、毫秒，各 2 字节
     fn bytes(&self) -> [u8; 16] {
         let mut b = [0u8; 16];

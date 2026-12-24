@@ -48,6 +48,29 @@ include!("../unix/ntdll_calls.rs");
 /// 表里一项：Wine 的 `unixlib_entry_t`
 type Entry = extern "C" fn(*mut c_void) -> u32;
 
+/// ws2_32 的 `enum ws_unix_funcs` 里 gethostname 是第几个（Wine 的 dlls/ws2_32/ws2_32_private.h）
+const HOST_NAME: u32 = 3;
+
+/// 照 ws2_32 的 `gethostname_params`（放在哪、有多大）写电脑名。放不下答 WSAEFAULT（文档「gethostname」）
+///
+/// # Safety
+/// `args` 指着这样一个参数块
+unsafe fn put_host_name(args: u64, name: &str) -> u32 {
+    const WSAEFAULT: u32 = 10014;
+    #[repr(C)]
+    struct Params {
+        name: *mut u8,
+        size: u32,
+    }
+    let params = (args as *const Params).read_unaligned();
+    if name.len() >= params.size as usize {
+        return WSAEFAULT;
+    }
+    std::ptr::copy_nonoverlapping(name.as_ptr(), params.name, name.len());
+    params.name.add(name.len()).write(0);
+    0
+}
+
 /// 这个进程装上的 unix 库。
 #[derive(Default)]
 pub struct Libraries {
@@ -55,6 +78,9 @@ pub struct Libraries {
     asked: Mutex<HashMap<PathBuf, Result<u64, Status>>>,
     /// 给出去的表和它有几项。unix 调用每次都要查，先查这里
     tables: RwLock<Vec<(u64, usize)>>,
+    /// 这个环境的电脑名（[`Libraries::set_host_name`]），和运行时的 ws2_32 那张表
+    host_name: OnceLock<String>,
+    sockets: OnceLock<u64>,
     /// 运行时自己的 unix 库在哪个文件夹：不装
     runtime: OnceLock<PathBuf>,
 }
@@ -67,6 +93,12 @@ impl Libraries {
         if let Some(unix) = beside(&system.join("x")).and_then(|so| so.parent().map(real)) {
             let _ = self.runtime.set(unix);
         }
+    }
+
+    /// `gethostname` 答什么：运行时的 ws2_32.so 问的是 Mac 的名字，程序看到的电脑名（环境变量、登记项）是每个环境自己的，
+    /// 两边不一样，而且 Mac 的名字里常有用户的名字，不给程序看。只记第一次给的
+    pub fn set_host_name(&self, name: &str) {
+        let _ = self.host_name.set(name.to_string());
     }
 
     /// 1000 类：映像的文件在 Mac 上的 `image`，答它的 unix 库的表在哪。
@@ -118,6 +150,10 @@ impl Libraries {
             return Err(Status::ENTRYPOINT_NOT_FOUND);
         }
         let table = table as u64;
+        let of_runtime = self.runtime.get().is_some_and(|runtime| so.parent() == Some(runtime.as_path()));
+        if of_runtime && file_name == "ws2_32.so" {
+            let _ = self.sockets.set(table);
+        }
         self.tables.write().unwrap_or_else(PoisonError::into_inner).push((table, length(table)));
         Ok(table)
     }
@@ -129,6 +165,12 @@ impl Libraries {
         drop(tables);
         if code as usize >= length {
             return Some(Status::NOT_IMPLEMENTED.0);
+        }
+        if code == HOST_NAME && self.sockets.get() == Some(&handle) {
+            if let Some(name) = self.host_name.get() {
+                // 安全：ws2_32 自己的参数块，照它的 ws2_32_private.h：放在哪、有多大
+                return Some(unsafe { put_host_name(args, name) });
+            }
         }
         // 安全：表在库的数据段里，这一项数过，是空的或者指向库自己的代码。`Option` 包着的函数指针空的就是 0
         let entry: Option<Entry> = unsafe { (handle as *const Option<Entry>).add(code as usize).read() };
@@ -447,6 +489,16 @@ mod strings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_host_name_is_the_environments_own() {
+        let mut room = [0xffu8; 12];
+        let mut params = (room.as_mut_ptr(), 12u32);
+        let ask = |params: &mut (*mut u8, u32), name| unsafe { put_host_name(params as *mut _ as u64, name) };
+        assert_eq!(ask(&mut params, "DESKTOP-ABC"), 0);
+        assert_eq!(&room, b"DESKTOP-ABC\0");
+        assert_eq!(ask(&mut params, "DESKTOP-ABCD"), 10014, "放不下结尾的 0");
+    }
 
     #[test]
     fn unix_libraries_are_beside_the_dll_folder() {

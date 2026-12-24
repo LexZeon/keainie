@@ -617,8 +617,21 @@ impl Key {
 
     /// 是不是登记字体文件的那把键（[`FONTS_KEY`]）。先比自己的名字：每打开一把键都要问
     pub fn is_fonts(&self) -> bool {
-        let last = wide(FONTS_KEY).rsplit(|&unit| unit == BACKSLASH).next().is_some_and(|l| same_name(l, &self.name()));
-        last && same_name(&self.path(), &wide(FONTS_KEY))
+        self.is_at(FONTS_KEY)
+    }
+
+    /// 是不是 `path`（从 `\REGISTRY` 写起）那把键
+    pub fn is_at(&self, path: &str) -> bool {
+        let (name, last) = (self.name(), path.rsplit('\\').next().unwrap_or(path));
+        name.len() == last.len() && same_name(&wide(last), &name) && same_name(&self.path(), &wide(path))
+    }
+
+    /// 一个写着字的值（REG_SZ、REG_EXPAND_SZ，不展开）；没有、不是字的是 None
+    pub fn text(&self, name: &[u16]) -> Option<String> {
+        let me = lock(self);
+        let value = me.values.iter().find(|v| same_name(&v.name, name) && matches!(v.kind, 1 | 2))?;
+        let units: Vec<u16> = value.data.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes(*b)).collect();
+        Some(String::from_utf16_lossy(units.split(|&unit| unit == 0).next()?))
     }
 
     /// 是不是借来的 dwrite 读的那张换名单（[`REPLACEMENTS_KEY`]），在哪个用户下面都算

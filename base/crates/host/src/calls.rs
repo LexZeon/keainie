@@ -170,6 +170,7 @@ mod memory_ex;
 mod menu;
 mod odds;
 mod procinfo;
+pub(crate) use procinfo::processor;
 mod raw;
 mod relate;
 mod remote;
@@ -1971,6 +1972,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             let key = self.registry.open(name.start.as_ref(), &name.text, name.flags)?;
             self.fill_fonts(&key);
+            self.fill_zone(&key);
             self.put_key(a.get(0), key, a.get(1) as u32, name.flags);
             Ok(())
         };
@@ -1994,6 +1996,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let (key, disposition) =
                 self.registry.create(name.start.as_ref(), &name.text, &class, name.flags, a.get(5) as u32)?;
             self.fill_fonts(&key);
+            self.fill_zone(&key);
             self.put_key(a.get(0), key, a.get(1) as u32, name.flags);
             if disposition_at != 0 {
                 self.memory.write(disposition_at, &disposition.to_le_bytes());
@@ -2023,6 +2026,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let values = crate::fonts::replacements().into_iter();
                 key.fill(values.map(|(name, families)| (wide(&name), REG_MULTI_SZ, list(&families))).collect());
             });
+        }
+    }
+    /// 有程序打开时区那把键：照现在的时区填好（[`base_nt::system_keys::zone`]）。程序改过的不管：Mac 的时区不让程序改
+    fn fill_zone(&self, key: &Key) {
+        if !key.is_at(base_nt::system_keys::ZONE) {
+            return;
+        }
+        let zone = self.zone(now());
+        let wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        // 两个名字：`Time Zones` 下面那把键里的，没有就写键名
+        let known = format!(r"\Registry\Machine\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\{}", zone.key);
+        let known = self.registry.open(None, &wide(&known), 0).ok();
+        let name = |value: &str| {
+            let text = known.as_ref().and_then(|key| key.text(&wide(value)));
+            text.unwrap_or_else(|| zone.key.to_string())
+        };
+        for (name, kind, data) in base_nt::system_keys::zone(&zone, (&name("MUI_Std"), &name("MUI_Dlt"))) {
+            let _ = key.set_value(&wide(name), kind, &data);
         }
     }
     /// 键的 OBJECT_ATTRIBUTES：整个是空的 C0000005（NtOpenKeyEx/null_attributes，和打开目录的 C000000D 不一样）；

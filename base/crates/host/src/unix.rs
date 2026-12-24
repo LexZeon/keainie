@@ -107,6 +107,10 @@ where
     pub fn set_runtime_folder(&self, system: &std::path::Path) {
         self.unix_libraries.set_runtime_folder(system);
     }
+    /// 这个环境的电脑名，`gethostname` 答它
+    pub fn set_host_name(&self, name: &str) {
+        self.unix_libraries.set_host_name(name);
+    }
 
     /// unix 库经替身问 Windows 路径在 Mac 上是哪儿（ADR 0270，Wine 的 `ntdll_get_unix_file_name`）：`dos` 是以 0 结尾的 UTF-16，
     /// 给出名字时 malloc 一份以 0 结尾的放进 `unix_name`，调的库用完 free。答什么见 [`crate::files::unix_file_name`]

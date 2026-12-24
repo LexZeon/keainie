@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # 一份题（<题>.c）在底座上跑一遍，逐行和真 Windows 的答案（<题>/windows-2025.tsv，tools/ask-windows/ask.sh 问的）对。
-# 要的库写在 <题>.c 开头的注释里「库：-l…」；知道不一样的一行一个写在 <题>/known（题目名、空白、缘由），别的不一样就算错，退出 1。
+# 要的库写在 <题>.c 开头的注释里「库：-l…」；知道不一样的一行一个写在 <题>/known（题目名、空格、缘由；题目名里有空格的用制表符隔），别的不一样就算错，退出 1。
 #   tools/nt-answers/one.sh <底座的程序> <运行时文件夹> <题>…
 set -euo pipefail
 base=${1:?底座的程序} runtime=${2:?运行时文件夹}
@@ -19,7 +19,7 @@ for one in "$@"; do
     [ -e "$one/known" ] && cp "$one/known" "$work/known" || : > "$work/known"
     echo "$one："
     awk -F '\t' '
-        FILENAME ~ /known$/ { split($0, k, /[ \t]/); if (k[1] !~ /^#/) skip[k[1]] = 1; next }
+        FILENAME ~ /known$/ { split($0, k, index($0, "\t") ? "\t" : " "); if (k[1] !~ /^#/) skip[k[1]] = 1; next }
         !($1 ~ "/") { next }
         FILENAME ~ /tsv$/ { want[$1] = $2; next }
         { seen[$1] = 1 }

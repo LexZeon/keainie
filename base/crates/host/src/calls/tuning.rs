@@ -624,8 +624,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             0 => vec![0; 4],
             1 => {
                 let topology = super::procinfo::mac_topology();
+                let (processor, mhz) = super::procinfo::processor();
                 base_nt::smbios::raw(&base_nt::smbios::Facts {
-                    processor: super::procinfo::sysctl_text(c"machdep.cpu.brand_string").unwrap_or_default(),
+                    processor,
+                    vendor: crate::run::vendor(),
+                    id: super::procinfo::processor_id(),
+                    mhz,
                     cores: topology.levels.iter().map(|l| l.cores).sum(),
                     threads: topology.processors(),
                     memory: self.machine.physical_pages * info::PAGE,

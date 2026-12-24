@@ -504,6 +504,29 @@ pub(super) fn sysctl_text(name: &std::ffi::CStr) -> Option<String> {
     (ok == 0).then(|| text.to_string_lossy().into_owned())
 }
 
+/// 处理器叫什么、多少 MHz：和 SMBIOS 表里写的是同一个名字；频率是 `hw.cpufrequency`（Rosetta 里有，读不到的是 0）
+pub(crate) fn processor() -> (String, u32) {
+    let mut hertz = 0u64;
+    let mut size = size_of::<u64>();
+    // 安全：给的是自己栈上的 8 个字节
+    let ok = unsafe {
+        libc::sysctlbyname(c"hw.cpufrequency".as_ptr(), (&raw mut hertz).cast(), &mut size, std::ptr::null_mut(), 0)
+    };
+    let mhz = if ok == 0 && size == size_of::<u64>() { (hertz / 1_000_000) as u32 } else { 0 };
+    (sysctl_text(c"machdep.cpu.brand_string").unwrap_or_default(), mhz)
+}
+
+/// SMBIOS 表里的处理器 ID（规格 7.5.3）：CPUID 第 1 叶的 EAX，高 4 字节是 EDX
+pub(super) fn processor_id() -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let leaf = std::arch::x86_64::__cpuid(1);
+        u64::from(leaf.edx) << 32 | u64::from(leaf.eax)
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    0
+}
+
 /// 这台 Mac 的处理器拓扑（man sysctl 的 hw.nperflevels、hw.perflevelN.*：perflevel0 是最快的那档）。
 /// 处理器个数要和别处答的一样（std 的 available_parallelism，查系统基本信息用它）；对不上、读不到就当一档、每核一个
 pub(super) fn mac_topology() -> &'static Topology {
