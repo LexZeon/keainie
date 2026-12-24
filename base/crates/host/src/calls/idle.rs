@@ -12,6 +12,8 @@ use base_nt::remote::Kind;
 use std::time::{Duration, Instant};
 
 pub(super) const NAME: &str = "NtUserWaitForInputIdle";
+/// 交到那边时参数是什么样（[`abroad::arrives`] 照它核对）
+pub(super) const SHAPE: &[Kind] = &[Kind::Value; 3];
 
 /// 文档「WaitForInputIdle」的返回值
 const DONE: Status = Status(0);
@@ -81,7 +83,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let values = [base_nt::handles::CURRENT_PROCESS as u64, milliseconds.into(), 0];
         let patience = longest.map(|longest| (0, longest));
         // 程序看到的进程号是 Mac 的乘 4（[`process::this_id`]）
-        match self.do_abroad(id / 4, NAME, &[Kind::Value; 3], &values, patience) {
+        match self.do_abroad(id / 4, NAME, SHAPE, &values, patience) {
             Ok(outcome) => {
                 if let Some(code) = outcome.error {
                     self.set_last_error(code);

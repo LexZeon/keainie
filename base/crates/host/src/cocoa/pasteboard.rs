@@ -196,12 +196,22 @@ pub fn contents() -> Option<(i64, Vec<String>)> {
     })
 }
 
-/// 读一种的内容；没有、用户不让读的答 None
+/// 读一种的内容；没有、用户不让读的答 None。
+///
+/// 只有一件带着这一种的直接问那一件。问整块板的话，板上有好几件时 AppKit 要把带格式的字解开再拼，得用字体；这时别的线程头一回用
+/// CoreText，AppKit 会抛异常，整个程序就没了（macOS 15 上见过一次）。好几件都带的才让它拼，不丢字
 pub fn data(kind: &str) -> Option<Vec<u8>> {
     let kind = kind.to_string();
     with_board(move |runtime, board| {
-        // 安全：dataForType: 答 NSData 或者空
-        unsafe { bytes_of(runtime, with_object(runtime, board, c"dataForType:", string(runtime, &kind))) }
+        // 安全：方法照 `NSPasteboard.h`、`NSPasteboardItem.h`；dataForType: 答 NSData 或者空
+        unsafe {
+            let kind = string(runtime, &kind);
+            let has = send::<extern "C" fn(Id, Id, Id) -> u8>(runtime);
+            let mut with = each(runtime, object(runtime, board, c"pasteboardItems"));
+            with.retain(|&item| has(object(runtime, item, c"types"), sel(runtime, c"containsObject:"), kind) != 0);
+            let whom = if let [only] = with[..] { only } else { board };
+            bytes_of(runtime, with_object(runtime, whom, c"dataForType:", kind))
+        }
     })?
 }
 

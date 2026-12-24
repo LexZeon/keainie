@@ -177,6 +177,7 @@ pub(super) fn arrives(name: &str, a: &Arguments) -> Option<Vec<Kind>> {
         LIST => LISTING_SHAPE,
         REGISTER => NAMED_SHAPE,
         POST_THREAD => POST_SHAPE,
+        idle::NAME => idle::SHAPE,
         _ => match way(name, a)? {
             Way::Ask(kinds) | Way::Wait(kinds) => kinds,
             Way::Post => POST_SHAPE,
@@ -464,6 +465,7 @@ mod tests {
             (arrives(POST, &[]).as_deref(), arrives(POST_THREAD, &[]).as_deref()),
             (Some(POST_SHAPE), Some(POST_SHAPE))
         );
+        assert_eq!(arrives(idle::NAME, &[]).as_deref(), Some(idle::SHAPE));
         assert_eq!(arrives("NtUserGetClassName", &[]), Some(vec![Value, Value, Name]));
         assert_eq!(
             arrives(HWND_PARAM, &[9, 0, CALL_HWND_PARAM_GET_WINDOW_RECT.into()]),
