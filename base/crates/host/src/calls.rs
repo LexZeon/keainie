@@ -5181,10 +5181,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 0
             }
             WM_ERASEBKGND => self.erase_background(hwnd, wparam),
+            // 只画欠着的（真 Windows 2025 的 `Window/out_sync_clean`、`out_sync_part`：没有欠的什么也不发）
             WM_SYNCPAINT => {
-                if self.send_nc_paint(full, true).is_some() {
-                    self.send_erase(full, None);
-                }
+                self.pay_owed(full);
                 0
             }
             // 有标题栏的顶层窗口边框是 Mac 那一半画；别的边框（[`Calls::draw_frame`]）、窗口自己的滚动条、菜单栏在这里画（[`Calls::draw_scroll_bars`]、[`Calls::draw_menu_bar`]）
@@ -6438,14 +6437,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if visible && changed {
                 self.windows.with(u64::from(hwnd), |w| {
                     w.update.invalidate(whole, true);
-                    w.update.frame = true;
+                    w.update.owe_frame(shown);
                 });
                 self.sync_paint(hwnd);
                 if shown {
                     self.invalidate_children(hwnd);
                 }
             }
-            if self.erase_now(p.parent).is_none() {
+            // 别的线程请的、带 SWP_DEFERERASE 的，父窗口也留到它自己的 WM_PAINT 里擦（真 Windows 2025 的 `Window/out_far_child`）
+            if !p.outside && p.pos.flags & SWP_DEFERERASE == 0 && self.erase_now(p.parent).is_none() {
                 return;
             }
         } else if visible
@@ -6454,26 +6454,28 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 还没说怎么透明的、画面是程序交来的：不画边框、不擦背景、没有要画的（真 Windows 的 `Window/layered_untouched_seen`）
             && self.windows.with(u64::from(hwnd), |w| w.parent != 0 || w.layer.draws()) == Some(true)
         {
-            // 整个客户区都要画（ADR 0277）：看得见了才记得上（[`Calls::invalidate`]）
-            self.invalidate(u64::from(hwnd), whole, !redraw);
-            if (shown || p.to.is_some()) && redraw {
-                self.invalidate_children(hwnd);
-            }
+            // 整个客户区都要画（ADR 0277），边框、背景先记成欠着的。带 SWP_NOREDRAW 的什么也不记（文档「SetWindowPos」：
+            // 不重画，要程序自己标，`Window/out_size_noredraw`）
             if redraw {
-                // 边框、背景当场画：刚显示的 WM_NCPAINT 是 1（整个窗口），挪了、改了大小的是一个区域（文档「WM_NCPAINT」，
-                // `Window/show_detail`、`move_detail`）；背景用一个画在客户区上的 DC 擦（[`Calls::send_erase`]），客户区等 WM_PAINT
-                // 主人、弹窗跟着动、可它在别的线程上的，不能站在这儿等它画（它可能正等着这条线程放锁），留到它自己的 WM_PAINT 里画
-                let painted = if p.outside {
+                self.windows.with(u64::from(hwnd), |w| {
+                    w.update.invalidate(whole, true);
+                    w.update.owe_frame(shown);
+                });
+                self.sync_paint(hwnd);
+                if shown || p.to.is_some() {
+                    self.invalidate_children(hwnd);
+                }
+                // 当场画：刚显示的 WM_NCPAINT 是 1（整个窗口），挪了、改了大小的是一个区域（文档「WM_NCPAINT」，
+                // `Window/show_detail`、`move_detail`），客户区等 WM_PAINT。别的线程请的由窗口过程收到 WM_SYNCPAINT 时画，
+                // 它自己吃掉的留到 BeginPaint（`Window/out_eat_size`）。
+                // 不当场画、留到 WM_PAINT 的：带 SWP_DEFERERASE 的（文档「SetWindowPos」：不产生 WM_SYNCPAINT，`Window/out_far_deferred`、
+                // `out_here_deferred`）；主人、弹窗跟着动、可它在别的线程上的，不能站在这儿等它画（它可能正等着这条线程放锁）
+                let painted = if p.pos.flags & SWP_DEFERERASE != 0 || !self.owns(hwnd) {
+                    Some(())
+                } else if p.outside {
                     self.sync_paint_message(hwnd)
-                } else if self.owns(hwnd) {
-                    self.send_nc_paint(hwnd, shown).and_then(|_| self.send_erase(hwnd, None))
                 } else {
-                    self.sync_paint(hwnd);
-                    self.windows.with(u64::from(hwnd), |w| {
-                        w.update.invalidate(whole, true);
-                        w.update.frame = true;
-                        0
-                    })
+                    self.pay_owed(hwnd)
                 };
                 if painted.is_none() {
                     return;
@@ -7356,8 +7358,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(answer)
     }
 
-    /// `NtUserRedrawWindow(窗口, 矩形, 区域, 标志)`（文档「RedrawWindow」）：RDW_INVALIDATE 加上要画的（RDW_ERASE 的也要擦），
-    /// RDW_VALIDATE 去掉，矩形没给的照区域，都没给是整个客户区；RDW_UPDATENOW 时有要画的发 WM_PAINT（UpdateWindow 就是这个，
+    /// `NtUserRedrawWindow(窗口, 矩形, 区域, 标志)`（文档「RedrawWindow」）：RDW_INVALIDATE 加上要画的（RDW_ERASE 的也要擦，
+    /// RDW_FRAME 的边框也要画），RDW_VALIDATE 去掉，矩形没给的照区域，都没给是整个客户区；RDW_ERASENOW 时欠着的边框、背景当场画
+    /// （真 Windows 2025 的 `Window/out_erasenow`）；RDW_UPDATENOW 时有要画的发 WM_PAINT（UpdateWindow 就是这个，
     /// 真 Windows 的 `Window/update`）。看不见的窗口不画。窗口不在答 0、错误码 1400
     fn redraw_window(&self, a: &Arguments) -> Status {
         use base_nt::metrics::Rect;
@@ -7365,6 +7368,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
         /// 文档「RedrawWindow」
         const RDW_ERASE: u32 = 0x4;
+        const RDW_ERASENOW: u32 = 0x200;
+        const RDW_FRAME: u32 = 0x400;
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
         }
@@ -7391,12 +7396,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let inside =
                 region.combine(&base_nt::region::Region::rect(whole.unwrap_or_default()), base_nt::region::RGN_AND);
             let erase = flags & RDW_ERASE != 0;
-            self.windows.with(hwnd, |w| w.update.invalidate_region(&inside.unwrap_or_default(), erase));
+            self.windows.with(hwnd, |w| {
+                w.update.invalidate_region(&inside.unwrap_or_default(), erase);
+                if flags & RDW_FRAME != 0 {
+                    w.update.owe_frame(true);
+                }
+            });
             self.sync_paint(full);
         }
         if flags & RDW_VALIDATE != 0 {
             self.windows.with(hwnd, |w| w.update.validate_region(&region));
             self.sync_paint(full);
+        }
+        if flags & RDW_ERASENOW != 0 && self.visible(hwnd) && self.pay_owed(full).is_none() {
+            return Status(1);
         }
         let paint = self.windows.with(hwnd, |w| w.update.pending()) == Some(true);
         if flags & RDW_UPDATENOW != 0 && paint && self.visible(hwnd) {

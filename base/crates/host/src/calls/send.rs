@@ -192,13 +192,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 别的线程摆了、显示了自己的窗口：发一条不等答的 WM_SYNCPAINT（真 Windows 的 `Window/xact_show_active`，InSendMessageEx 是 ISMEX_NOTIFY），
-    /// DefWindowProc 收到了画边框、擦背景。窗口没了答 None
-    pub(super) fn sync_paint_message(&self, hwnd: u32) -> Option<i64> {
+    /// 别的线程摆了、显示了自己的窗口：发一条不等答的 WM_SYNCPAINT（真 Windows 的 `Window/xact_show_active`，InSendMessageEx 是
+    /// ISMEX_NOTIFY；wParam 是 4、lParam 是 0，`Window/out_far_size`），DefWindowProc 收到了画欠着的边框、背景。窗口没了答 None
+    pub(super) fn sync_paint_message(&self, hwnd: u32) -> Option<()> {
+        const FROM_WINDOWS: u64 = 4;
         let from = Self::thread_id();
-        let letter = Letter::new(hwnd, base_nt::window::WM_SYNCPAINT, 0, 0, &[], false, How::Notify, from);
+        let letter = Letter::new(hwnd, base_nt::window::WM_SYNCPAINT, FROM_WINDOWS, 0, &[], false, How::Notify, from);
         self.handle(Arc::new(letter));
-        self.windows.with(u64::from(hwnd), |_| 0)
+        self.windows.with(u64::from(hwnd), |_| ())
     }
 
     /// 等 `letter` 有人答，或者到 `until`。`serve`：别的线程发来的照样做

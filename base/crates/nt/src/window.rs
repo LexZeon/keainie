@@ -199,6 +199,8 @@ pub const SWP_SHOWWINDOW: u32 = 0x0040;
 pub const SWP_HIDEWINDOW: u32 = 0x0080;
 pub const SWP_NOOWNERZORDER: u32 = 0x0200;
 pub const SWP_NOSENDCHANGING: u32 = 0x0400;
+/// 不产生 WM_SYNCPAINT（文档「SetWindowPos」）
+pub const SWP_DEFERERASE: u32 = 0x2000;
 /// 「WINDOWPOS」里列着、SetWindowPos 不收的：客户区大小没变、位置没变，状态变了
 pub const SWP_NOCLIENTSIZE: u32 = 0x0800;
 pub const SWP_NOCLIENTMOVE: u32 = 0x1000;

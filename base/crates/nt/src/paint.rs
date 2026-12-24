@@ -63,6 +63,9 @@ pub struct Update {
     /// 边框也要画（父窗口显示时跟着看得见的子窗口，ADR 0290）：BeginPaint 先发 WM_NCPAINT 再擦背景，发了清掉
     /// （真 Windows 的 `Window/enable_show_pump`：子窗口的 WM_NCPAINT、WM_ERASEBKGND 都在它自己的 WM_PAINT 里）
     pub frame: bool,
+    /// 欠的边框是挪了、改了大小、换了边框的：WM_NCPAINT 的 wParam 给区域，不是 1（真 Windows 2025 的 `Window/out_eat_size`、
+    /// `out_eat_show`：前一个是区域，刚显示的是 1）
+    pub frame_part: bool,
 }
 
 impl Update {
@@ -97,14 +100,26 @@ impl Update {
         self.validate_region(&crate::region::Region::rect(r));
     }
 
-    /// 去掉一块区域（ValidateRgn）
+    /// 去掉一块区域（ValidateRgn）。欠着的边框还欠着（真 Windows 2025 的 `Window/out_valid_keeps_frame`：以后的 BeginPaint 照样发 WM_NCPAINT）
     pub fn validate_region(&mut self, region: &crate::region::Region) {
         if let Some(left) = self.region.combine(region, crate::region::RGN_DIFF) {
             self.region = left;
         }
         if self.region.is_empty() {
-            self.clear();
+            self.erase = false;
         }
+    }
+
+    /// 欠一次 WM_NCPAINT：`whole` 是刚显示的（整个边框）；已经欠着整个的还是整个
+    pub fn owe_frame(&mut self, whole: bool) {
+        self.frame_part = !whole && (self.frame_part || !self.frame);
+        self.frame = true;
+    }
+
+    /// 欠着的边框现在画：答是不是整个的，不欠答 None
+    pub fn take_frame(&mut self) -> Option<bool> {
+        let whole = !std::mem::take(&mut self.frame_part);
+        std::mem::take(&mut self.frame).then_some(whole)
     }
 
     /// 都画了：不用画、不用擦（没擦的记号留着，[`Update::unerased`]）
@@ -112,6 +127,7 @@ impl Update {
         self.region = crate::region::Region::empty();
         self.erase = false;
         self.frame = false;
+        self.frame_part = false;
     }
 }
 
@@ -520,6 +536,27 @@ mod tests {
         assert!(u.erase);
         u.invalidate(rect(5, 5, 5, 50), false);
         assert_eq!(u.rect(), rect(10, 10, 120, 80), "空的不算");
+    }
+
+    #[test]
+    fn a_frame_is_owed_until_it_is_paid() {
+        let mut u = Update::default();
+        assert_eq!(u.take_frame(), None);
+        u.owe_frame(false);
+        assert_eq!((u.frame, u.take_frame(), u.take_frame()), (true, Some(false), None));
+        // 欠着整个的，再挪一下还是整个；挪了又显示的也是整个
+        u.owe_frame(true);
+        u.owe_frame(false);
+        assert_eq!(u.take_frame(), Some(true));
+        u.owe_frame(false);
+        u.owe_frame(true);
+        assert_eq!(u.take_frame(), Some(true));
+        u.invalidate(rect(0, 0, 9, 9), true);
+        u.owe_frame(false);
+        u.validate(rect(0, 0, 9, 9));
+        assert_eq!((u.pending(), u.erase, u.frame), (false, false, true), "不用画了，边框还欠着");
+        u.clear();
+        assert_eq!(u, Update::default());
     }
 
     #[test]
