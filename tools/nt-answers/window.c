@@ -432,6 +432,7 @@ static void where(const char *name)
 #include "w_under.h"
 #include "w_dibdraw.h"
 #include "w_while.h"
+#include "w_seams.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -452,6 +453,7 @@ int main(void)
     if (wcsstr(GetCommandLineW(), L"--cursor-child")) return cursor_child(); /* w_cursor.h 开的子进程 */
     if (wcsstr(GetCommandLineW(), L"--clip-child")) return clip_child(); /* w_clipboard.h 开的子进程 */
     if (wcsstr(GetCommandLineW(), L"--while-child")) return while_child(); /* w_while.h 开的子进程 */
+    if (wcsstr(GetCommandLineW(), L"--seams-child")) return seams_child(); /* w_seams.h 开的子进程 */
     CloseHandle(CreateThread(NULL, 0, watchdog, NULL, 0, NULL));
     if (!first) goto second_half;
 
@@ -579,6 +581,7 @@ int main(void)
     probe_enable();
     /* 换父窗口带不带 SWP_FRAMECHANGED 看 DPI 感知，声明以前问一遍（w_outside.h） */
     probe_outside_plain();
+    probe_seams_plain();
     probe_monitor();
     probe_keyboard();
     probe_display();
@@ -604,6 +607,7 @@ int main(void)
     probe_again();
     probe_send();
     probe_owner();
+    probe_seams();
     if (!rest) { printf("END\tok\n"); return 0; }
 second_half:
     probe_blend();
