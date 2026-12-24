@@ -412,6 +412,29 @@ fn options_know_their_kind_of_socket() {
     assert_eq!(other.bind(&at), Err(Status::ACCESS_DENIED));
 }
 
+/// Net/reset_options、both_shut_options 的 peer，Net/udp_peer：断了以后照样知道对面是谁，没连上的、不要对面了的没有
+#[test]
+fn the_peer_is_known_after_the_end() {
+    let (client, server) = pair();
+    let at = (client.name(), server.name());
+    client.set_option(Opt::Linger, &1u32.to_le_bytes()).unwrap();
+    client.shutdown(2, Call::new(0).request());
+    assert_eq!(client.peer(), at.1);
+    drop(client);
+    until(|| seen(&server, flag::RESET | flag::HUP) != 0);
+    server.shutdown(2, Call::new(0).request());
+    assert_eq!(server.peer(), at.0);
+    let (client, _server) = pair();
+    assert_eq!(Socket::arrived(client.fd, client.carried().unwrap()).peer(), client.peer());
+    let datagram = made(SOCK_DGRAM);
+    let to = made(SOCK_DGRAM).bind(&LOCAL).unwrap();
+    assert_eq!(datagram.peer(), Err(status::NOT_CONNECTED));
+    connect_to(&datagram, to, Call::new(0).request());
+    assert_eq!(datagram.peer(), Ok(to));
+    connect_to(&datagram, Address::any(AF_INET), Call::new(0).request());
+    assert_eq!(datagram.peer(), Err(status::NOT_CONNECTED));
+}
+
 /// Net/reset_options、both_shut_options、both_closed_options、refused_options：断了、不收不发了、没连上以后照样设得了
 #[test]
 fn options_can_be_set_after_the_end() {

@@ -140,6 +140,8 @@ struct State {
     bound: bool,
     read_shut: bool,
     write_shut: bool,
+    /// 对面是谁。断了以后照样答（Net/reset_options、both_shut_options 的 peer），Mac 那时不答了
+    peer: Option<Address>,
     /// 对面不再发了（读到过末尾）
     ended: bool,
     /// 连接断了：以后收、发都答它
@@ -199,6 +201,7 @@ impl Socket {
                 bound: connected,
                 read_shut: false,
                 write_shut: false,
+                peer: None,
                 ended: false,
                 broken: None,
                 unreachable: false,
@@ -276,6 +279,7 @@ impl Socket {
             let _ = mac::bind(self.fd, &address);
         }
         state.phase = Phase::Fresh;
+        state.peer = None;
         state.broken = None;
         state.ended = false;
         Ok(())
@@ -298,7 +302,7 @@ impl Socket {
         if state.phase != Phase::Connected {
             return Err(status::NOT_CONNECTED);
         }
-        mac::peer(self.fd).ok_or(status::NOT_CONNECTED)
+        state.peer.ok_or(status::NOT_CONNECTED)
     }
 
     /// 族、种类、协议
@@ -402,10 +406,12 @@ impl Socket {
             let done = if call.address.is_any() && call.address.no_port() {
                 mac::disconnect(self.fd);
                 state.phase = Phase::Fresh;
+                state.peer = None;
                 Ok(true)
             } else {
                 mac::connect(self.fd, &call.address).inspect(|_| {
                     state.phase = Phase::Connected;
+                    state.peer = Some(call.address);
                     state.bound = true;
                 })
             };
@@ -421,6 +427,7 @@ impl Socket {
         // 又连一次：这次的结果、以后的断开都重新说（Net/connect_again、connect_again_message）
         state.record.enable(flag::CONNECT | flag::CONNECT_ERROR | flag::HUP | flag::RESET);
         let tried = mac::connect(self.fd, &call.address);
+        state.peer = Some(call.address);
         state.bound = true;
         let nonblocking = call.synchronous && state.nonblocking;
         if nonblocking {
@@ -576,6 +583,7 @@ impl Socket {
                 {
                     // 文档「accept function」：新套接字和听的那个性质一样，选的事件也算
                     let mut new = socket.state();
+                    new.peer = mac::peer(socket.fd);
                     new.nonblocking = state.nonblocking;
                     new.record = state.record.inherited();
                     new.event = state.event.clone();
@@ -605,6 +613,7 @@ impl Socket {
                 }
                 drop(fd);
                 theirs.phase = Phase::Connected;
+                theirs.peer = mac::peer(given.fd);
                 theirs.bound = true;
                 theirs.connected_at = Some(Instant::now());
                 if receive == 0 {
@@ -1414,6 +1423,7 @@ impl Socket {
         let socket = Socket::with(fd, Some(from.create), phase);
         {
             let mut state = socket.state();
+            state.peer = if from.connected { mac::peer(fd) } else { None };
             state.bound = from.bound;
             state.nonblocking = from.nonblocking;
         }
