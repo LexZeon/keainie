@@ -419,8 +419,6 @@ static void where(const char *name)
 #include "w_zoom2.h"
 #include "w_classver.h"
 #include "w_edges.h"
-#include "w_blend.h"
-#include "w_more.h"
 #include "w_memfont.h"
 #include "w_shapes.h"
 #include "w_lowmem.h"
@@ -429,6 +427,8 @@ static void where(const char *name)
 #include "w_bits.h"
 #include "w_frame.h"
 #include "w_hidden.h"
+#include "w_alpha.h"
+#include "w_under.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -612,8 +612,6 @@ int main(void)
     probe_zoom2();
     probe_class_version();
     probe_edges();
-    probe_blend();
-    probe_more();
     probe_lowmem();
     probe_memfont();
     probe_shapes();
@@ -622,6 +620,8 @@ int main(void)
     probe_bits();
     probe_frame();
     probe_hidden();
+    probe_alpha();
+    probe_under();
     printf("END\tok\n");
     return 0;
 }

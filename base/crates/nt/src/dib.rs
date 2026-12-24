@@ -110,7 +110,8 @@ pub struct Decoder {
     masks: [u32; 3],
     /// 颜色表（1、4、8 位），已经是底座的像素
     palette: Vec<u32>,
-    /// 32 位 BI_RGB 的最高字节（alpha）原样留着（ADR 0287）；别的格式没有这个字节，是 0
+    /// 32 位、红绿蓝在平常位置上的，最高字节（alpha）原样留着（ADR 0287）：BI_BITFIELDS 的、V4 头里没说有 alpha 的也留
+    /// （真 Windows 的 `Window/al_setdi_*`、`al_stretchdi_*`）；别的格式没有这个字节，是 0
     alpha: bool,
 }
 
@@ -135,7 +136,7 @@ impl Decoder {
         if palette.len() < info.colors as usize {
             return None;
         }
-        Some(Decoder { bpp: info.bpp, masks, palette, alpha: info.bpp == 32 && info.compression == BI_RGB })
+        Some(Decoder { bpp: info.bpp, masks, palette, alpha: info.bpp == 32 && masks == STANDARD })
     }
 
     /// 一行（`line` 是内存里的那一行）从第 `left` 个像素起的 `count` 个，接在 `out` 后面

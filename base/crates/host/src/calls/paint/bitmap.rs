@@ -830,7 +830,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 来源和目标一个单色一个彩色时换颜色（文档「BitBlt」）：单色来源画到彩色上，黑的成目标 DC 的文字颜色、白的成背景颜色；
-    /// 彩色来源画到单色上，和来源 DC 背景颜色一样的成白、别的成黑
+    /// 彩色来源画到单色上，和来源 DC 背景颜色一样的成白、别的成黑；32 位的最高字节也要一样（颜色的是 0，真 Windows 的 `Window/al_to_mono`）
     fn convert_source(&self, dst: &Dc, src: &Dc, from: &Target, target: &Target, source: &mut [u32]) {
         match (Self::is_mono(from), Self::is_mono(target)) {
             (true, false) => {
@@ -839,8 +839,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 source.iter_mut().for_each(|p| *p = if *p & 0x00ff_ffff == 0 { text } else { back });
             }
             (false, true) => {
-                let back = pixel(self.attr_color(src, crate::wine::dc_attr::BACKGROUND_COLOR)) & 0x00ff_ffff;
-                source.iter_mut().for_each(|p| *p = if *p & 0x00ff_ffff == back { 0x00ff_ffff } else { 0 });
+                let back = pixel(self.attr_color(src, crate::wine::dc_attr::BACKGROUND_COLOR));
+                source.iter_mut().for_each(|p| *p = if *p == back { 0x00ff_ffff } else { 0 });
             }
             _ => {}
         }

@@ -22,28 +22,44 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Some((hwnd, inside || self.input.of(thread).capture == hwnd))
     }
 
-    /// 光标挪了、抓着鼠标的换了：有窗口盯着鼠标的看看是不是离开了，离开了投一条
-    pub(super) fn hover_moved(&self) {
+    /// 光标挪了、抓着鼠标的换了、窗口动了：有窗口盯着鼠标的看看是不是离开了，离开了投一条。`told` 那条线程刚放了一条 WM_MOUSEMOVE，
+    /// 等它取走那一条时再看（[`Calls::hover_taken`]）：真 Windows 里先是新窗口的 WM_MOUSEMOVE、后是原来那个的 WM_MOUSELEAVE（`Window/un_*`）
+    pub(super) fn hover_moved(&self, told: Option<u64>) {
         {
             let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if queues.values().all(|q| q.hover == Hover::default()) {
                 return;
             }
         }
-        self.hover_now(self.hover_under());
+        self.hover_now(self.hover_under(), |thread| Some(thread) != told);
+    }
+
+    /// 这条线程取走了一条鼠标消息：它盯着的看看是不是离开了
+    pub(super) fn hover_taken(&self) {
+        let me = Self::thread_id();
+        let idle = {
+            let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            queues.get(&me).is_none_or(|q| q.hover == Hover::default())
+        };
+        if !idle {
+            self.hover_now(self.hover_under(), |thread| thread == me);
+        }
     }
 
     /// 光标离开了这个程序的 Mac 窗口（到了别的程序上面）：盯着的都算离开；按着键拖出去的不算
     pub(super) fn hover_gone(&self) {
         if !self.buttons_held() {
-            self.hover_now(None);
+            self.hover_now(None, |_| true);
         }
     }
 
-    fn hover_now(&self, under: Under) {
+    /// `whose` 的那几条线程盯着的，鼠标此刻给 `under`
+    fn hover_now(&self, under: Under, whose: impl Fn(u64) -> bool) {
         let now = self.queue_now();
         let mut said = false;
-        for queue in self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values_mut() {
+        for (_, queue) in
+            self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter_mut().filter(|(&t, _)| whose(t))
+        {
             if let Some((hwnd, message)) = queue.hover.moved(under, now.pt, now.at) {
                 queue.post(base_nt::queue::Message { hwnd, message, wparam: 0, lparam: 0, time: now.tick, pt: now.pt });
                 said = true;

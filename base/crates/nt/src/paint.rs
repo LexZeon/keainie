@@ -485,6 +485,10 @@ mod tests {
         assert_eq!(ternary(0x66, 0, 0xff00_00ff, 0x4033_6699), 0xbf33_6666);
         assert_eq!(ternary(0xfb, 0x0012_3456, 0x0010_2030, 0xff33_6699), 0xffff_ffdf);
         assert_eq!(ternary(0xe2, 0x0012_3456, 0x8000_ff80, 0x0f0f_0f0f), 0x0f0f_340f);
+        // 别的操作那个字节也一样算（真 Windows 的 `Window/al_dib_and`、`al_mono_notsrcand`、`al_dstinvert`）
+        assert_eq!(ternary(0x88, 0, 0xc011_2233, 0x8010_2030), 0x8010_2030);
+        assert_eq!(ternary(0x22, 0, 0x00ff_ffff, 0x01a0_b0c0), 0x0100_0000);
+        assert_eq!(ternary(0x55, 0, 0, 0x8010_2030), 0x7fef_dfcf);
         assert!(uses_source(0xcc) && uses_source(0x66) && !uses_source(0xf0) && !uses_source(0x55) && !uses_source(0));
         assert!(uses_pattern(0xf0) && uses_pattern(0x5a) && !uses_pattern(0xcc) && !uses_pattern(0x55));
     }

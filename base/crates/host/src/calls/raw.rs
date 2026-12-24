@@ -36,7 +36,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn mouse_moved(&self, x: i32, y: i32, moved: (i32, i32)) {
         if moved != (0, 0) && self.raw_mouse(Mouse { x: moved.0, y: moved.1, ..Mouse::default() }, MAC_MOUSE) {
             *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = self.pointer.clamp((x, y));
-            self.hover_moved();
+            self.pointer_out.store(false, Ordering::Relaxed);
+            self.hover_moved(None);
         } else {
             self.move_cursor(x, y);
         }

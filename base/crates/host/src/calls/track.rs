@@ -71,6 +71,9 @@ struct Track {
     selected: Option<usize>,
     /// 最后一下是鼠标（WM_MENUSELECT 带 MF_MOUSESELECT）
     mouse: bool,
+    /// 光标上回在哪：菜单弹出来、收掉时光标没动也有一条 WM_MOUSEMOVE（[`Calls::pointer_again`]），菜单不当鼠标动了
+    /// （真 Windows 的 `Window/popup_mnemonic`、`popup_click_outside`：弹在光标底下的那项不亮）
+    at: (i32, i32),
     /// 弹出来的一层层菜单的窗口：头一个是最外面那层，最后一个在最上面
     popups: Vec<u32>,
     command: Option<u32>,
@@ -170,6 +173,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             rects: Vec::new(),
             selected: None,
             mouse: false,
+            at: *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
             popups: Vec::new(),
             command: None,
             done: false,
@@ -543,6 +547,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         match m.message {
             // WM_MOUSEMOVE、WM_NCMOUSEMOVE
             0x0200 | 0x00A0 => {
+                if std::mem::replace(&mut t.at, m.pt) == m.pt {
+                    return;
+                }
                 t.mouse = true;
                 match self.hit(t, m.pt.0, m.pt.1) {
                     Hit::Bar(i) => self.bar_pick(t, i, false),

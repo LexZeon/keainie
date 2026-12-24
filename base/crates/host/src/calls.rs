@@ -394,6 +394,8 @@ pub struct Calls<H: Host, P> {
     keyboard: std::sync::Mutex<base_nt::input::Keyboard>,
     /// 光标在屏幕上的位置（ADR 0271）：GetCursorPos 答它，SetCursorPos、SendInput 挪它；Mac 的光标还没接
     cursor: std::sync::Mutex<(i32, i32)>,
+    /// 光标在别的 Mac 程序上面（[`Calls::pointer_again`]）
+    pointer_out: std::sync::atomic::AtomicBool,
     /// 光标和图标（ADR 0287）
     icons: base_nt::cursor::Icons,
     /// 自带的类的系统光标装过了（[`Calls::load_builtin_cursors`]）
@@ -633,6 +635,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             deferred: std::sync::Mutex::new(base_nt::window::Deferred::default()),
             keyboard: std::sync::Mutex::new(base_nt::input::Keyboard::default()),
             cursor: std::sync::Mutex::new((0, 0)),
+            pointer_out: std::sync::atomic::AtomicBool::new(false),
             icons: base_nt::cursor::Icons::new(),
             builtin_cursors: std::sync::atomic::AtomicBool::new(false),
             pointer: base_nt::cursor::Pointer::new(),
@@ -4168,6 +4171,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             MacInput::Gone { x, y } => {
                 self.move_cursor(x, y);
+                self.pointer_out.store(true, Ordering::Relaxed);
                 self.hover_gone();
             }
             MacInput::Inactive => {
@@ -4499,8 +4503,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if old != 0 {
             let _ = self.send(old, WM_CAPTURECHANGED, 0, u64::from(full));
         }
-        if old != 0 || full != 0 {
-            self.hover_moved();
+        if old != 0 && full == 0 {
+            // 放开了：光标下面的窗口马上收到一条（真 Windows 的 `Window/un_release`、`nf_bar`；换一个抓、没抓着时放开都没有，
+            // `un_capture_other`、`un_release_none`）
+            self.pointer_again();
         }
         old
     }
@@ -4514,25 +4520,34 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 光标挪到 (`x`, `y`)，关住了的夹到那块里（[`base_nt::cursor::clamp`]）；真挪了的话，光标下面的窗口收到 WM_MOUSEMOVE
     /// （真 Windows：SetCursorPos 以后有，`Window/input_cursor_moves`）
     fn move_cursor(&self, x: i32, y: i32) {
+        self.pointer_out.store(false, Ordering::Relaxed);
         let (x, y) = self.pointer.clamp((x, y));
         let before =
             std::mem::replace(&mut *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner), (x, y));
         if before == (x, y) {
             return;
         }
-        self.mouse_move_here();
-        self.hover_moved();
+        self.pointer_again();
     }
 
-    /// 光标此刻在哪，就给那里的窗口放一条 WM_MOUSEMOVE
-    fn mouse_move_here(&self) {
-        // 禁用的窗口收不到用户的鼠标输入（文档「Window Features」的 Disabled Windows）
-        if let Some((hwnd, cx, cy)) =
-            self.under_cursor(self.buttons_held()).filter(|&(hwnd, _, _)| self.takes_mouse(hwnd))
-        {
-            let flags = self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys.mouse_flags();
-            self.post_input(hwnd, base_nt::input::WM_MOUSEMOVE, flags, base_nt::input::point_lparam(cx, cy), 0);
+    /// 光标没动，底下的窗口可能不一样了：光标此刻在哪，就给那里的窗口放一条 WM_MOUSEMOVE，盯着鼠标的看看是不是离开了。
+    /// 真 Windows 的 `Window/un_*`：窗口显示、藏起来、挪、改大小、换前后、换父窗口、没了，放开抓着的鼠标，都有这一条，
+    /// 动的是别处的、看不见的窗口也有；什么都没变的 SetWindowPos、改标题、改样式、重画没有。
+    /// 光标在别的 Mac 程序上面的不算
+    fn pointer_again(&self) {
+        if !self.pointer_out.load(Ordering::Relaxed) {
+            let told = self.mouse_move_here();
+            self.hover_moved(told);
         }
+    }
+
+    /// 光标此刻在哪，就给那里的窗口放一条 WM_MOUSEMOVE；答放给了哪条线程
+    fn mouse_move_here(&self) -> Option<u64> {
+        // 禁用的窗口收不到用户的鼠标输入（文档「Window Features」的 Disabled Windows）
+        let (hwnd, cx, cy) = self.under_cursor(self.buttons_held()).filter(|&(hwnd, _, _)| self.takes_mouse(hwnd))?;
+        let flags = self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys.mouse_flags();
+        self.post_input(hwnd, base_nt::input::WM_MOUSEMOVE, flags, base_nt::input::point_lparam(cx, cy), 0);
+        self.windows.with(u64::from(hwnd), |w| w.thread)
     }
 
     /// 线程从输入队列取走一条鼠标消息，交给程序之前（文档「WM_NCHITTEST」「WM_MOUSEACTIVATE」「WM_SETCURSOR」，ADR 0276）。
@@ -4554,6 +4569,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return true;
         }
         let hwnd = m.hwnd;
+        self.hover_taken();
         let Some(hit) = self.send(hwnd, WM_NCHITTEST, 0, low_high(m.pt.0, m.pt.1)) else { return true };
         let code = low_high(hit as i32, m.message as i32);
         let mut given = m.message;
@@ -6236,6 +6252,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         for (p, done) in &settled {
             self.paint_placed(p, done);
             self.mac_placed(p, done);
+        }
+        if !settled.is_empty() {
+            self.pointer_again();
         }
         for (p, done) in settled {
             self.tell_placed(p, &done);
