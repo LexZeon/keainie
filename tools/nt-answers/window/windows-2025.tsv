@@ -3211,3 +3211,36 @@ Window/dibdraw_tile_4_patblt	........................ ..12312312312312312312.. .
 Window/dibdraw_round_32	0:73C890F3 1:FD296DB9 2:AAB9DBB9 3:62B1A811 4:05AB3F41 5:DCA49F4D 6:83D3713B 7:71B3C223 8:3F621337 9:33BCE47F
 Window/dibdraw_round_8	0:520C1863 1:F027C9B9 2:038282F9 3:A2452551 4:F9BC0777 5:F9FD30C6 6:37D01C00 7:7DFC9CC5 8:D03E3F33 9:0C48F123
 Window/dibdraw_round_ddb	0:73C890F3 1:FD296DB9 2:AAB9DBB9 3:62B1A811 4:05AB3F41 5:DCA49F4D 6:83D3713B 7:71B3C223 8:3F621337 9:33BCE47F
+Window/wh_grab_hide	t:changing(t) t:pos(t) t:cancel(t) t:changed() |none
+Window/wh_grab_hide_child_holds	t:changing(c) t:pos(c) c:cancel(c) c:changed() |none
+Window/wh_grab_pos_hide	t:changing(t) t:pos(t) |t
+Window/wh_grab_child_hide	c:changing(c) c:pos(c) |c
+Window/wh_grab_child_hide_top_holds	c:changing(t) c:pos(t) |t
+Window/wh_grab_destroy	t:changing(t) t:pos(t) t:cancel(t) t:changed() t:destroy() c:destroy() c:gone() t:gone() |none
+Window/wh_grab_destroy_child_holds	t:changing(c) t:pos(c) c:cancel(c) c:changed() t:destroy() c:destroy() c:gone() t:gone() |none
+Window/wh_grab_child_destroy	c:changing(c) c:pos(c) c:destroy(c) c:gone(c) |none
+Window/wh_grab_child_destroy_top_holds	c:changing(t) c:pos(t) c:destroy(t) c:gone(t) |t
+Window/wh_grab_minimize	t:changing(t) t:pos(t) t:cancel(t) t:changed() |none
+Window/wh_grab_disable_child_holds	t:cancel(c) |c
+Window/wh_bar_plain	v5:0c didc changed(self)c |main v5:12c v5:24c |main changed(0) v4:24 v8:0 back |up,none |none far=2
+Window/wh_bar_disable	v5:0c cancelc changed(0) did |main v5:12c v5:24c |main changed(0) v4:24 v8:0 back |up,none |none far=2
+Window/wh_bar_release	v5:0c changed(0) did |main v5:12c v5:24c |main changed(0) v4:24 v8:0 back |up,none |none far=2
+Window/wh_bar_hide	v5:0c cancelc changed(0) did |main v5:12c v5:24c |main changed(0) v4:24 v8:0 back |up,none |none far=2
+Window/wh_bar_destroy	v5:0c cancelc changed(0) destroy did back |none |none |up,none |none far=2
+Window/wh_bar_box	v5:0c cancelc changed(0) |none |none |up,none did changed(0) v4:0 v8:0 back |closed,none |none far=2
+Window/wh_bar_held_box	v5:0c cancelc changed(0) |none |none did v5:24c v5:35c |main changed(0) v4:35 v8:0 back |up,none |none far=2
+Window/wh_bar_disable2	v5:0c changed(self)c |main v5:12c cancelc changed(0) did back |none |up,none |none far=2
+Window/wh_bar_release2	v5:0c changed(self)c |main v5:12c changed(0) did back |none 00a2 |up,none |none far=2
+Window/wh_bar_box2	v5:0c changed(self)c |main v5:12c cancelc changed(0) |none |up,none did back |closed,none |none far=2
+Window/wh_bar_line_disable	v1:0c cancelc changed(0) did back |none |up,none |none far=2
+Window/wh_bar_line_release	v1:0c changed(0) did back |none 00a2 |up,none |none far=2
+Window/wh_bar_line_destroy	v1:0c cancelc changed(0) destroy did back |none |up,none |none far=2
+Window/wh_hover_client	move,0,2 move,2,2 /caption nc leave nc nc /rest /client move,0,2 /caption nc leave /away
+Window/wh_hover_both	move,0,2 move,2,2 /caption nc,0,13 leave nc,13,13 nc,13,13 /rest nc_hover(2) /client move,0,2 nc_leave /caption nc,0,13 leave /away nc_leave
+Window/wh_drag_timers	callback=1 no_window=1 plain=1 callback_to_procedure=0
+Window/wh_clip_top_gone	top:all(visible=0) top:destroy(owner=0) child:destroy(owner=0) grand:destroy(owner=0) owner=0 n=4 text
+Window/wh_clip_child_gone	top:destroy(owner=1) child:all(visible=0) child:destroy(owner=0) grand:destroy(owner=0) owner=0 n=4 text
+Window/wh_clip_grand_gone	top:destroy(owner=1) child:destroy(owner=1) grand:all(visible=0) grand:destroy(owner=0) owner=0 n=4 text
+Window/wh_clip_slow	given=1 waited=7 read=1 asked=1
+Window/wh_clip_slow_thread	given=1 waited=11 read=1 asked=1
+Window/wh_clip_busy	given=1 read=1 asked=1

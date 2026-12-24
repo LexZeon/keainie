@@ -431,6 +431,7 @@ static void where(const char *name)
 #include "w_alpha.h"
 #include "w_under.h"
 #include "w_dibdraw.h"
+#include "w_while.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -450,6 +451,7 @@ int main(void)
     if (wcsstr(GetCommandLineW(), L"--msgbox-child")) return msgbox_child(); /* w_msgbox.h 开的子进程 */
     if (wcsstr(GetCommandLineW(), L"--cursor-child")) return cursor_child(); /* w_cursor.h 开的子进程 */
     if (wcsstr(GetCommandLineW(), L"--clip-child")) return clip_child(); /* w_clipboard.h 开的子进程 */
+    if (wcsstr(GetCommandLineW(), L"--while-child")) return while_child(); /* w_while.h 开的子进程 */
     CloseHandle(CreateThread(NULL, 0, watchdog, NULL, 0, NULL));
     if (!first) goto second_half;
 
@@ -634,6 +636,7 @@ second_half:
     probe_alpha();
     probe_under();
     probe_dibdraw();
+    probe_while();
     printf("%s\tok\n", first ? "END" : "END_rest");
     return 0;
 }
