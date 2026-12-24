@@ -536,6 +536,26 @@ impl Key {
         Ok(value.answer(class))
     }
 
+    /// 一个值的种类和数据（`NtQueryMultipleValueKey`）
+    pub fn value(&self, name: &[u16]) -> Result<(u32, Vec<u8>), Status> {
+        let me = lock(self);
+        if me.deleted {
+            return Err(Status::KEY_DELETED);
+        }
+        let value = me.values.iter().find(|v| same_name(&v.name, name)).ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
+        Ok((value.kind, value.data.clone()))
+    }
+
+    /// 改最后写的时间（`NtSetInformationKey/time_now`）
+    pub fn set_written(&self, time: u64) -> Result<(), Status> {
+        let mut me = lock(self);
+        if me.deleted {
+            return Err(Status::KEY_DELETED);
+        }
+        me.written = time;
+        Ok(())
+    }
+
     /// `NtEnumerateValueKey`：第 `index` 个值，摆法和读值一样（ADR 0200）。
     pub fn enumerate_value(&self, index: usize, class: u32) -> Result<ValueAnswer, Status> {
         if class > KEY_VALUE_PARTIAL_INFORMATION {

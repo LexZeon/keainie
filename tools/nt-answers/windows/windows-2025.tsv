@@ -3653,4 +3653,110 @@ CreateProcess/as_user_just_enough	1 error=0
 CreateProcess/as_user_impersonation	1 error=0
 CreateProcess/as_user_bad	0 error=6
 CreateProcess/as_user_narrowed	1 error=0
+NtFlushKey/key	00000000
+NtFlushKey/read_only	00000000
+NtFlushKey/zero	C0000008
+NtFlushKey/bad	C0000008
+NtFlushKey/event	C0000024
+NtFlushKey/no_access	00000000
+NtQueryMultipleValueKey/all	00000000 length=14 need=14 5,0,3 4,8,4 8,c,1 78797a7735000000443322116100620063000000a5a5a5a5
+NtQueryMultipleValueKey/short	80000005 length=5 need=14 5,0,3 0,0,0 0,0,0 78797a7735a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
+NtQueryMultipleValueKey/none	00000000 length=100 need=0 a5,a5,a5 a5,a5,a5 a5,a5,a5 a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
+NtQueryMultipleValueKey/exact	00000000 length=14 need=14 5,0,3 4,8,4 8,c,1 78797a7735000000443322116100620063000000a5a5a5a5
+NtQueryMultipleValueKey/no_need	00000000 length=14 need=a5 5,0,3 4,8,4 8,c,1 78797a7735000000443322116100620063000000a5a5a5a5
+NtQueryMultipleValueKey/short_no_need	80000005 length=5 need=a5 5,0,3 0,0,0 0,0,0 78797a7735a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
+NtQueryMultipleValueKey/zero_room	80000005 length=0 need=14 0,0,0 0,0,0 0,0,0 a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
+NtQueryMultipleValueKey/missing	C0000034 length=100 need=0
+NtQueryMultipleValueKey/bad	C0000008
+NtQueryMultipleValueKey/null_entries	C0000005
+NtQueryMultipleValueKey/null_length	C0000005
+NtQueryMultipleValueKey/no_access	C0000022
+NtSetInformationKey/class_0	00000000 short=C0000004 long=C0000004 read_only=C0000022
+NtSetInformationKey/class_1	00000000 short=C0000004 long=C0000004 read_only=C0000022
+NtSetInformationKey/class_2	00000000 short=C0000004 long=C0000004 read_only=C0000022
+NtSetInformationKey/class_3	00000000 short=C0000004 long=C0000004 read_only=C0000022
+NtSetInformationKey/class_4	00000000 short=C0000004 long=C0000004 read_only=C0000022
+NtSetInformationKey/class_5	00000000 short=C0000004 long=C0000004 read_only=00000000
+NtSetInformationKey/class_6	C0000003 short=C0000003 long=C0000003 read_only=C0000003
+NtSetInformationKey/class_7	C0000003 short=C0000003 long=C0000003 read_only=C0000003
+NtSetInformationKey/bad	C0000008
+NtSetInformationKey/null	C0000005
+NtSetInformationKey/time_now	00000000 1
+NtQueryDefaultUILanguage/query	00000000 same=1
+NtQueryDefaultUILanguage/null	C0000005
+NtSetDefaultUILanguage/bad	00000000
+NtGetTickCount/near	1
+NtQueryLicenseValue/missing	C0000034 type=a5 need=a5
+NtQueryLicenseValue/null_name	C000000D
+NtQueryLicenseValue/empty	C000000D
+NtQueryLicenseValue/null_need	C000000D
+NtPowerInformation/policy_ac	zero=C000000D small=C0000023 exact=00000000 large=00000000 in=C0000061 in_range=1
+NtPowerInformation/policy_dc	zero=C000000D small=C0000023 exact=00000000 large=00000000 in=C0000061 in_range=1
+NtPowerInformation/capabilities	zero=C000000D small=C0000023 exact=00000000 large=00000000 in=C0000061 in_range=1
+NtPowerInformation/battery	zero=C000000D small=C0000023 exact=00000000 large=00000000 in=C0000061 in_range=1
+NtPowerInformation/policy_now	zero=C000000D small=C0000023 exact=00000000 large=00000000 in=C0000061 in_range=1
+NtPowerInformation/administrator	zero=C000000D small=C0000023 exact=00000000 large=00000000 in=C0000061 in_range=1
+NtPowerInformation/information	zero=C000000D small=C0000023 exact=00000000 large=00000000 in=C0000061 in_range=1
+NtPowerInformation/last_wake	zero=C000000D small=C0000023 exact=00000000 large=00000000 in=C0000061 in_range=1
+NtPowerInformation/last_sleep	zero=C000000D small=C0000023 exact=00000000 large=00000000 in=C0000061 in_range=1
+NtPowerInformation/execution	zero=C000000D small=C0000023 exact=00000000 large=00000000 in=C0000061 in_range=1
+NtPowerInformation/processor_ac	zero=C0000002 small=C0000002 exact=C0000002 large=C0000002 in=C0000061 in_range=1
+NtPowerInformation/processor_dc	zero=C0000002 small=C0000002 exact=C0000002 large=C0000002 in=C0000061 in_range=1
+NtPowerInformation/processor_now	zero=C0000002 small=C0000002 exact=C0000002 large=C0000002 in=C0000061 in_range=1
+NtPowerInformation/processors	zero=C000000D small=C0000023 exact=00000000 large=00000000 in=C000000D in_range=1
+NtPowerInformation/execution_asked	1
+NtPowerInformation/level_far	C000000D
+NtPowerInformation/level_minus	C000000D
+NtPowerInformation/null_out	C000000D
+NtPowerInformation/bad_out	C0000005
+NtPowerInformation/null_in	00000000
+NtLoadKey/no_privilege	C0000061
+NtLoadKey/null	C0000061
+NtUnloadKey/no_privilege	C0000061
+NtUnloadKey/null	C0000061
+NtSaveKey/no_privilege	C0000061
+NtSaveKey/bad	C0000061
+NtRestoreKey/no_privilege	C0000061
+NtRestoreKey/bad	C0000061
+NtReplaceKey/no_privilege	C0000061
+NtReplaceKey/null	C0000061
+NtShutdownSystem/no_privilege	C0000061
+NtShutdownSystem/bad	C000000D
+NtInitiatePowerAction/no_privilege	C0000061
+NtInitiatePowerAction/bad	C0000061
+NtInitiatePowerAction/none	C0000061
+NtSetSystemTime/no_privilege	C0000061 old=0
+NtSetSystemTime/null_both	00000000
+NtSetSystemTime/bad_new	C0000061
+NtSetDebugFilterState/no_privilege	C0000022
+NtSetDebugFilterState/far	C0000022
+NtSetIntervalProfile/no_privilege	C0000061
+NtSetIntervalProfile/zero	C0000061
+NtSetIntervalProfile/source_far	C0000061
+NtSystemDebugControl/command_0	C0000354
+NtSystemDebugControl/command_1	C0000354
+NtSystemDebugControl/command_2	C0000354
+NtSystemDebugControl/command_7	C0000354
+NtSystemDebugControl/command_12	C0000354
+NtSystemDebugControl/command_17	C0000354
+NtSystemDebugControl/command_22	C0000354
+NtSystemDebugControl/command_27	C0000354
+NtSystemDebugControl/command_32	C0000354
+NtSystemDebugControl/command_37	C0000022
+NtLoadDriver/no_privilege	C0000061
+NtLoadDriver/null	C000000D
+NtUnloadDriver/no_privilege	C0000061
+NtUnloadDriver/null	C0000061
+NtCreatePagingFile/no_privilege	C0000061
+NtCreatePagingFile/null	C0000061
+NtDisplayString/no_privilege	C0000061
+NtDisplayString/null	C000000D
+NtQuerySystemEnvironmentValue/no_privilege	C0000061
+NtQuerySystemEnvironmentValueEx/no_privilege	C0000061 len=4
+NtQuerySystemEnvironmentValueEx/null	C0000061
+NtSetEventBoostPriority/event	00000000 set=0
+NtSetEventBoostPriority/bad	C0000008
+NtSetEventBoostPriority/no_access	C0000022 set=258
+NtSetEventBoostPriority/manual	C0000024 set=258
+NtRegisterThreadTerminatePort/bad	C0000008
 END	ok

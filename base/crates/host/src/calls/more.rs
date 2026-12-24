@@ -24,6 +24,33 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUnlockVirtualMemory" => Self::unlock_memory,
             "NtGetWriteWatch" => Self::get_write_watch,
             "NtResetWriteWatch" => Self::reset_write_watch,
+            "NtFlushKey" => Self::flush_key,
+            "NtQueryMultipleValueKey" => Self::query_multiple_values,
+            "NtSetInformationKey" => Self::set_key_information,
+            "NtPowerInformation" => Self::power_information,
+            "NtShutdownSystem" => Self::shut_down,
+            "NtInitiatePowerAction" => Self::power_action,
+            "NtLoadKey"
+            | "NtLoadKey2"
+            | "NtLoadKeyEx"
+            | "NtSaveKey"
+            | "NtRestoreKey"
+            | "NtReplaceKey"
+            | "NtUnloadKey"
+            | "NtUnloadDriver"
+            | "NtCreatePagingFile"
+            | "NtSetIntervalProfile"
+            | "NtQuerySystemEnvironmentValue"
+            | "NtQuerySystemEnvironmentValueEx" => Self::needs_privilege,
+            "NtLoadDriver" | "NtDisplayString" => Self::needs_name_then_privilege,
+            "NtSetSystemTime" => Self::set_system_time,
+            "NtSetDebugFilterState" => Self::set_debug_filter,
+            "NtSystemDebugControl" => Self::system_debug_control,
+            "NtQueryLicenseValue" => Self::query_license_value,
+            "NtConvertBetweenAuxiliaryCounterAndPerformanceCounter" => Self::convert_auxiliary_counter,
+            "NtSetDefaultUILanguage" => Self::set_default_ui_language,
+            "NtRegisterThreadTerminatePort" => Self::register_terminate_port,
+            "NtSetEventBoostPriority" => Self::set_event_boost,
             _ => return None,
         })
     }

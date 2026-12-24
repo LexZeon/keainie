@@ -195,6 +195,7 @@ mod ownmenu;
 mod paint;
 mod params;
 mod pipe;
+mod system;
 mod timer;
 mod tokens;
 mod vmem;

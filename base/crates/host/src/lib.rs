@@ -7,6 +7,7 @@
 
 pub mod adapters;
 pub mod api_sets;
+pub mod battery;
 pub mod blocks;
 pub mod callback;
 pub mod calls;

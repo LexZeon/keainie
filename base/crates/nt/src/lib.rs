@@ -27,6 +27,7 @@ pub mod directory;
 pub mod display;
 pub mod dos;
 pub mod duplicate;
+pub mod electric;
 pub mod exception;
 pub mod file;
 pub mod font;
@@ -223,6 +224,7 @@ impl Status {
     pub const FREE_VM_NOT_AT_BASE: Status = Status(0xC000_009F);
     pub const MEMORY_NOT_ALLOCATED: Status = Status(0xC000_00A0);
     pub const NOT_SUPPORTED: Status = Status(0xC000_00BB);
+    pub const DEBUGGER_INACTIVE: Status = Status(0xC000_0354);
     pub const INVALID_PARAMETER_1: Status = Status(0xC000_00EF);
     pub const INVALID_PARAMETER_4: Status = Status(0xC000_00F2);
     pub const INVALID_PARAMETER_6: Status = Status(0xC000_00F4);
