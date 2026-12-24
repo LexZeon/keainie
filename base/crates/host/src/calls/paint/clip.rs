@@ -400,6 +400,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 看得见的那块（系统区域），屏幕坐标
     pub(super) fn system_region(&self, dc: &Dc) -> Region {
+        self.visible_region(dc, true)
+    }
+
+    /// 同 [`Self::system_region`]；`clip_children` 是 false 的不管 WS_CLIPCHILDREN（带着子窗口滚画面时）
+    pub(super) fn visible_region(&self, dc: &Dc, clip_children: bool) -> Region {
         use base_nt::window::{WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_VISIBLE};
         if dc.memory {
             let size = match self.object_of(dc.bitmap) {
@@ -433,7 +438,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 over.push(r);
             }
         };
-        if style & WS_CLIPCHILDREN != 0 {
+        if clip_children && dc.clip_children.unwrap_or(style & WS_CLIPCHILDREN != 0) {
             self.windows.children(dc.window).into_iter().for_each(&mut minus);
         }
         // 子窗口：裁到每层父窗口的客户区里；WS_CLIPSIBLINGS 去掉 Z 序在上面的兄弟
@@ -499,7 +504,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return !view.is_whole();
         }
         self.windows.with(u64::from(dc.window), |w| w.style & (WS_CHILD | WS_VISIBLE) != WS_VISIBLE).unwrap_or(false)
-            || (self.windows.with(u64::from(dc.window), |w| w.style & WS_CLIPCHILDREN != 0).unwrap_or(false)
+            || (dc
+                .clip_children
+                .or_else(|| self.windows.with(u64::from(dc.window), |w| w.style & WS_CLIPCHILDREN != 0))
+                .unwrap_or(false)
                 && !self.windows.children(dc.window).is_empty())
     }
 

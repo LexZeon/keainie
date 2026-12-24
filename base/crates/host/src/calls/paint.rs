@@ -29,6 +29,7 @@ mod frame;
 mod layered;
 mod locked;
 mod map;
+mod scrolling;
 mod state;
 
 /// 程序内存里一次要多少放 DC 属性（一块放 341 个）
@@ -37,6 +38,9 @@ const ATTR_BLOCK: u64 = 0x1_0000;
 const PAINT_STRUCT_SIZE: usize = 72;
 /// 文档「GetDCEx」的标志
 const DCX_WINDOW: u32 = 0x1;
+const DCX_CLIPCHILDREN: u32 = 0x8;
+/// 照窗口样式（文档没写，Wine 的 ntuser.h 有这一位；GetDC 就是照样式的）
+const DCX_USESTYLE: u32 = 0x1_0000;
 /// 文档「GetObjectType」不认的句柄
 const ERROR_INVALID_HANDLE: u32 = 6;
 const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
@@ -75,6 +79,8 @@ struct Dc {
     mirrored: bool,
     /// SetTextJustification：多出来几个单位、分给几个空格
     justify: (i32, i32),
+    /// 去不去掉子窗口：GetDCEx 不照窗口样式（没有 DCX_USESTYLE）的照它的标志，None 是照样式（WS_CLIPCHILDREN）
+    clip_children: Option<bool>,
 }
 
 /// 一个顶层窗口的画面和上屏用的缓冲
@@ -279,6 +285,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             world: None,
             mirrored: false,
             justify: (0, 0),
+            clip_children: None,
         };
         drop(gdi);
         let visible = if memory {
@@ -647,7 +654,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         window
     }
 
-    /// `NtUserGetDCEx(窗口, 裁剪区域, 标志)`（文档「GetDCEx」）：窗口是 0 的是整个屏幕；DCX_WINDOW 的原点在窗口左上角。
+    /// `NtUserGetDCEx(窗口, 裁剪区域, 标志)`（文档「GetDCEx」）：窗口是 0 的是整个屏幕；DCX_WINDOW 的原点在窗口左上角；
+    /// 没有 DCX_USESTYLE 的，去不去掉子窗口看 DCX_CLIPCHILDREN，不看窗口样式（真 Windows 的 `Window/sx_kid_clipped`：读得到子窗口的点）。
     /// 裁剪区域还没做（当没给）。窗口不在答 0、错误码 1400
     pub(super) fn get_dc(&self, a: &Arguments) -> Status {
         if !self.wine_checked.load(Ordering::Relaxed) {
@@ -656,10 +664,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(window) = self.window_for_dc(a.get(0)) else { return Status(0) };
         let flags = a.get(2) as u32;
         let whole = flags & DCX_WINDOW != 0;
-        if Self::draws_when_locked(flags) {
-            return Status(self.make_dc(false, window, whole, None, false).unwrap_or(0));
+        let made = if Self::draws_when_locked(flags) {
+            self.make_dc(false, window, whole, None, false)
+        } else {
+            self.new_dc(window, whole, None, false)
+        };
+        let Some(handle) = made else { return Status(0) };
+        if flags & DCX_USESTYLE == 0 {
+            if let Some(dc) = self.dcs().get_mut(&(handle & 0xffff)) {
+                dc.clip_children = Some(flags & DCX_CLIPCHILDREN != 0);
+            }
         }
-        Status(self.new_dc(window, whole, None, false).unwrap_or(0))
+        Status(handle)
     }
 
     /// `NtUserGetDC(窗口)`（文档「GetDC」）：窗口是 0 的是整个屏幕，不然是客户区。窗口不在答 0、错误码 1400

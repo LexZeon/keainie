@@ -170,6 +170,28 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(u32::from(self.memory.write(a.get(0), &b)))
     }
 
+    /// 滚画面以前：这个窗口上的插入符先藏起来，藏了答 true（之后 [`Self::caret_back`]）
+    pub(super) fn caret_away(&self, hwnd: u32) -> bool {
+        let answer = self.with_caret(|c| c.hide(Some(hwnd)));
+        if let Ok(flip) = &answer {
+            self.flip_all(flip.clone());
+        }
+        answer.is_ok()
+    }
+
+    /// 滚完放回来；带着子窗口滚的，插入符跟着挪（真 Windows 的 `Window/sx_caret`：不带的不挪）
+    pub(super) fn caret_back(&self, hwnd: u32, (dx, dy): (i32, i32)) {
+        if (dx, dy) != (0, 0) {
+            let (x, y) = self.with_caret(|c| c.pos());
+            if let Ok(flips) = self.with_caret(|c| c.place(x + dx, y + dy, counter(), Self::blink_time())) {
+                self.flip_all(flips.into_iter().flatten());
+            }
+        }
+        if let Ok(flip) = self.with_caret(|c| c.show(Some(hwnd), counter(), Self::blink_time())) {
+            self.flip_all(flip);
+        }
+    }
+
     /// BeginPaint 之前：这个窗口上的插入符先藏起来（文档「BeginPaint」）
     pub(super) fn caret_begin_paint(&self, hwnd: u32) {
         let flip = self.with_caret(|c| c.begin_paint(hwnd));

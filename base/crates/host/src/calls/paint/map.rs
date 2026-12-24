@@ -501,6 +501,7 @@ mod tests {
             window: 0,
             whole: false,
             clip: None,
+            clip_children: None,
             attr: 0,
             brush: 0,
             pen: 0,

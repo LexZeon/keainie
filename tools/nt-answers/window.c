@@ -433,6 +433,7 @@ static void where(const char *name)
 #include "w_dibdraw.h"
 #include "w_while.h"
 #include "w_seams.h"
+#include "w_scrollwin.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -641,6 +642,7 @@ second_half:
     probe_under();
     probe_dibdraw();
     probe_while();
+    probe_scrollwin();
     printf("%s\tok\n", first ? "END" : "END_rest");
     return 0;
 }

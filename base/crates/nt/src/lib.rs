@@ -74,6 +74,7 @@ pub mod registry;
 pub mod remote;
 pub mod resolution;
 pub mod scroll;
+pub mod scroll_area;
 pub mod section;
 pub mod security;
 pub mod seed;
