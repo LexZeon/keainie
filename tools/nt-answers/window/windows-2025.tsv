@@ -2127,6 +2127,18 @@ Window/watch_find_missing	ok=0 err=2
 Window/watch_port	ok=1 got=1 key=77 mine=1 some=1
 Window/watch_sync	00000000 waited=1 event=0 io=00000000
 Window/watch_root_gone	00000103 removed=1 wait=0 io=C0000056 bytes=0 again=C0000056
+Window/watch_got_sync	ok=1 got=22 action=1 ok=1 got=22 action=1 ok=1 got=22 action=1 
+Window/watch_got_too_small	ok=1 got=0
+Window/watch_case	ok=1 [move] 2:a1.txt 4:a1.txt 5:A1.TXT [replace] 2:a2.txt 4:a2.txt 5:A2.TXT [set_name] 2:a3.txt 4:a3.txt 5:A3.TXT [folder] 2:d 4:d 5:D [delete] 2:A1.TXT
+Window/watch_case_names	ok=1 [move] 2:A2.TXT 4:A2.TXT 5:a2.txt [inside] 2:sub\b.txt 4:sub\b.txt 5:sub\B.TXT
+Window/watch_flush	ok=1 [nothing] [write] [flush] 3:log.txt [again] [write_flush] 3:log.txt [write] [close] 3:log.txt [same_size] 3:log.txt [cut] 3:log.txt [close]
+Window/watch_copy_tree	ok=1 [copy] 1:sub\copy.txt 3:sub\copy.txt [extract] 1:sub\ex.txt 3:sub\ex.txt [move_in] 2:src.txt 1:sub\in.txt
+Window/watch_write_tree	ok=1 [write] 3:sub\old.txt [delete] 2:sub\old.txt
+Window/watch_delete_tree	ok=1 [young] 2:sub\young.txt [made] 1:sub\young.txt 2:sub\young.txt
+Window/watch_stale	told=0
+Window/watch_moved	ok=1 ok=1 [rename] [inside] 1:x ok=1 [move] [inside] 1:y [clean] 2:x 2:y up=0 err=5 [up] ok=1 [gone] err=5
+Window/watch_rename_over_open	ok=0 err=5 file=1 err=0 closed=1 err=0
+Window/watch_many	failed=0 told=600
 Window/clip_closed	 empty=0,e1418 close=0,e1418 set=0,e1418 get=0,e1418 enum=0,e1418 bad_window=0,e1400 holder=0,e48879
 Window/clip_open	 holder=1 again=1,e48879 two=0,e5 none=0,e5 thread=0,e5 holder=1 close=0,e1418 set=1,e0 get=0,e1418 empty=1,e48879 seq=1 owner=1 n=0 [ ]e0 close=1,e48879 seq=0 owner=1 holder=0
 Window/clip_open_messages	
