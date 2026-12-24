@@ -170,9 +170,11 @@ pub struct AfterCall {
     pub exit: Option<u32>,
     /// 答的值的高 32 位（[`wide`]，ADR 0280）：win32u 有的调用答的是 64 位的（窗口过程、GWLP_USERDATA 这些）
     pub high: u32,
+    /// 回程序以前先跑排给这条线程的调用（[`apc`]：能被叫醒的等待、NtTestAlert、NtContinue 说的，确实有排着的）
+    pub apcs: bool,
 }
 
-const NOTHING_AFTER: AfterCall = AfterCall { exit: None, high: 0 };
+const NOTHING_AFTER: AfterCall = AfterCall { exit: None, high: 0, apcs: false };
 
 thread_local! {
     static AFTER_CALL: std::cell::Cell<AfterCall> = const { std::cell::Cell::new(NOTHING_AFTER) };
@@ -1769,9 +1771,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.map_read_only(file)
     }
 
-    /// 没有公开文档（ADR 0167）。2 个参数：CONTEXT 的地址、要不要先跑排给这条线程的调用。
+    /// 没有公开文档（ADR 0167）。2 个参数：CONTEXT 的地址、要不要先跑排给这条线程的调用（跑完再照这一份接着执行）。
     /// 照它接着执行，不回来：这里只查、记下；回到 Windows 那一侧以后由线程换寄存器、跳过去（`resume`）。
-    /// 是从排队的调用回去的：回到开它的那次系统调用，剩下的由那里接着跑（[`crate::callback::finish_apc`]）
+    /// 排队的调用跑完也从这里回去，和别的一样办
     fn continue_from(&self, a: &Arguments) -> Status {
         self.continue_at(a.get(0), a.get(1) as u8 != 0)
     }
@@ -1795,18 +1797,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     fn continue_at(&self, at: u64, alert: bool) -> Status {
-        if crate::callback::finish_apc(at) {
-            return Status::SUCCESS;
-        }
         let mut context = Box::new(crate::resume::Context([0; base_nt::context::SIZE]));
         if !self.memory.read(at, &mut context.0) {
             return Status::ACCESS_VIOLATION;
         }
-        if alert {
-            Self::run_apcs();
-        }
         if let Err(status) = base_nt::context::prepare_to_continue(&mut context.0) {
             return status;
+        }
+        if alert {
+            Self::run_apcs();
         }
         crate::resume::request(context);
         Status::SUCCESS

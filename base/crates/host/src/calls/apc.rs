@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! 给线程排队的调用（文档「QueueUserAPC」「Asynchronous Procedure Calls」）：NtQueueApcThread、NtTestAlert，
-//! 和能被叫醒的等待怎么跑排着的。队列、摆在栈上的样子在 [`base_nt::apc`]，跑一个在 [`crate::callback::run_apc`]。
-//! 答什么照真 Windows 的答案（`tools/nt-answers/w_async.h`）。
+//! 和能被叫醒的等待怎么跑排着的。队列、摆在栈上的样子在 [`base_nt::apc`]。答什么照真 Windows 的答案（`tools/nt-answers/w_async.h`）。
+//!
+//! 这里一个也不跑，只记下「回程序以前先跑」（[`AfterCall::apcs`]）：等这次系统调用答完、手里什么也没拿着了，线程才去跑（x86_64 的
+//! `Thread`）。文档「Asynchronous Procedure Calls」：排着的在线程自己身上执行；函数里抛异常、`longjmp` 跳出去就再也不回来，
+//! 要是在等待里头跑，等待手里的东西就永远放不掉。
+//!
+//! 还差一样：函数跳出去时后面还排着别的，真 Windows（2025 上问过）在回到接住的人以前就把它们跑了；借来的 ntdll 展开时不说，
+//! 这里要到下一次能被叫醒的等待才跑。
 
 use super::*;
 use base_nt::apc::Apc;
@@ -52,25 +58,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status::SUCCESS
     }
 
-    /// 把排给这条线程的一个个跑完（跑的时候又排进来的也跑），答跑了没有。不能拿着锁叫
+    /// 有排给这条线程的，这次系统调用答完、回程序以前把它们一个个跑完（跑的时候又排进来的也跑）；答有没有
     pub(super) fn run_apcs() -> bool {
-        let Some(me) = Thread::current() else { return false };
-        let mut ran = false;
-        while let Some(apc) = me.apcs().pop() {
-            ran = true;
-            // 跑不了（栈放不下、线程在里面结束了）：别的也不跑了，照常从这次系统调用回去
-            if let Err(status) = crate::callback::run_apc(&apc) {
-                if status != Status::THREAD_IS_TERMINATING {
-                    eprintln!("底座：排给线程的调用没跑成，答 {:08X}", status.0);
-                }
-                break;
-            }
+        let waiting = Thread::current().is_some_and(|me| !me.apcs().is_empty());
+        if waiting {
+            AFTER_CALL.set(AfterCall { apcs: true, ..AFTER_CALL.get() });
         }
-        ran
+        waiting
     }
 
-    /// 能被叫醒的等待（`alertable` 是系统调用给的 BOOLEAN）每回先看一眼：有排着的就跑完，答 STATUS_USER_APC，等的东西好没好
-    /// 都不看、超时是 0 也先跑（真 Windows 的 Window/apc_ready、apc_auto、apc_zero）
+    /// 能被叫醒的等待（`alertable` 是系统调用给的 BOOLEAN）每回先看一眼：有排着的就不等了，答 STATUS_USER_APC，回去以前跑它们。
+    /// 等的东西好没好都不看、超时是 0 也先跑（真 Windows 的 Window/apc_ready、apc_auto、apc_zero）
     pub(super) fn alerted(alertable: u64) -> Option<Status> {
         (alertable as u8 != 0 && Self::run_apcs()).then_some(Status::USER_APC)
     }
