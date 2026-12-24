@@ -1,7 +1,7 @@
 Handed/make	error=0
 Handed/serve_child_0	listen=fine read=0 one
-Handed/serve_first	open=0 read=0 back:one
 Handed/serve_child_0_cut	disconnect=1 again=0
+Handed/serve_first	open=0 read=0 back:one
 Handed/serve_child_1	listen=fine read=0 two
 Handed/serve_child_1_cut	disconnect=1 again=0
 Handed/serve_second	open=0 read=0 back:two
@@ -17,4 +17,5 @@ Handed/idle_open	error=0
 Handed/idle_wait_busy	wait=121
 Handed/idle_read_after	error=109
 Handed/idle_gone	wait=2
+Handed/second_while_moving	bad=0
 Handed/end	1

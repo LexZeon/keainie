@@ -30,7 +30,7 @@ use end::{Blocked, Wake};
 use std::collections::HashMap;
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -113,6 +113,8 @@ struct Entry {
 #[derive(Debug, Default)]
 struct Board {
     entries: Mutex<HashMap<Vec<u16>, Entry>>,
+    /// 从别的进程搬过来过几个实例（[`Pipes::adopt`]），拿着 `entries` 时改
+    moved: AtomicU64,
 }
 
 impl Board {
@@ -431,13 +433,18 @@ impl Pipes {
     pub fn create(&self, name: &[u16], call: &pipe::Create, open: Open) -> Result<(File<MacFile>, u64), Status> {
         let key = key(name);
         let table = names::Table::shared();
-        let far = table.map_or(Vec::new(), |table| table.owners(&key, std::process::id()));
-        self.board.sweep(&key);
-        let far = far
-            .into_iter()
-            .filter_map(|mac| crate::peer::pipe_look(mac, &key))
-            .reduce(|(shape, a), (_, b)| (shape, a + b));
-        let mut entries = lock(&self.board.entries);
+        // 先问别的进程有几个，再数自己的。中间有实例从那边搬过来的话，同一个数了两遍，重来（Handed/second_while_moving）
+        let (far, mut entries) = loop {
+            let moved = self.board.moved.load(Ordering::Acquire);
+            let far = table.map_or(Vec::new(), |table| table.owners(&key, std::process::id()));
+            let far = far.into_iter().filter_map(|mac| crate::peer::pipe_look(mac, &key));
+            let far = far.reduce(|(shape, a), (_, b)| (shape, a + b));
+            self.board.sweep(&key);
+            let entries = lock(&self.board.entries);
+            if self.board.moved.load(Ordering::Acquire) == moved {
+                break (far, entries);
+            }
+        };
         let near = entries.get(&key).map(|entry| (entry.group.shape, entry.instances.len() as u32));
         let near = near.or_else(|| guest(&key).map(|shape| (shape, 0)));
         let existing = match (near, far) {
@@ -503,14 +510,11 @@ impl Pipes {
         let name = end.given_name();
         let key = key(&name);
         self.board.sweep(&key);
-        let (instance, _) = self.enlist(
-            &mut lock(&self.board.entries),
-            key,
-            name,
-            *end.shape(),
-            DEFAULT_WAIT,
-            Phase::Disconnected(other),
-        );
+        let mut entries = lock(&self.board.entries);
+        self.board.moved.fetch_add(1, Ordering::AcqRel);
+        let (instance, _) =
+            self.enlist(&mut entries, key, name, *end.shape(), DEFAULT_WAIT, Phase::Disconnected(other));
+        drop(entries);
         end.settle(instance, mine.as_raw_fd())
     }
 
