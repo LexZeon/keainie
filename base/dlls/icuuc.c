@@ -392,8 +392,8 @@ static Found decode(Converter *c, const uint8_t *b, int n)
         if (b[0] == 0x8F && of->kind == EUC_JP) {
             if (b[1] == 0xA0 || b[1] == 0xFF) return fault(2, ILLEGAL);
             if (n < 3) return MORE;
-            if (b[2] < 0xA0) return fault(2, ILLEGAL);
-            return b[2] == 0xA0 || b[2] == 0xFF ? fault(3, ILLEGAL) : found_in(3, t->in2[b[1] - 0x80][b[2] & 0x7F]);
+            /* 第三个不对的只吃 8F，后面两个重新看（`Icu/three_*`） */
+            return b[2] < 0xA1 || b[2] == 0xFF ? fault(1, ILLEGAL) : found_in(3, t->in2[b[1] - 0x80][b[2] & 0x7F]);
         }
         if (b[1] == 0xA0 || b[1] == 0xFF) return fault(2, ILLEGAL);
     } else if (of->kind == GB18030 && b[1] >= 0x30 && b[1] <= 0x39) {
