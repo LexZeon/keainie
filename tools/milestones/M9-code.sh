@@ -25,12 +25,13 @@ say() { printf '%s\n' "$*"; }
 ok() { say "  过  $*"; good=$((good + 1)) all=$((all + 1)); }
 bad() { say "  没过 $*"; all=$((all + 1)); }
 
-work=$(cd "$(mktemp -d)" && pwd -P) || exit 1
-pid= family=
+work=$(mktemp -d) && work=$(cd "$work" && pwd -P) || exit 1
+pid='' family=''
 # 主进程和它的子孙，此刻活着的
 tree_of() {
     ps -axo pid=,ppid= | awk -v root="$1" '{ up[$1] = $2 } END { for (p in up) { q = p; while (q in up && q != root) q = up[q]; if (q == root) print p } }'
 }
+# shellcheck disable=SC2046 # 就是要按空白拆开
 remember() { [ -n "$pid" ] && family=$(printf '%s\n' $family $(tree_of "$pid") | sort -un); }
 # 收尾只停自己开的这一家
 finish() {
@@ -180,7 +181,7 @@ stage "text total = 1 + 2" "key 0D" "say # 你好，世界 😀" >/dev/null
 if wait_reads 5 typed "$edit" 2 "total" "1 + 2" 你好 世界 && cmp -s "$work/project/hello.py" "$work/before"; then
     ok "打的字、中文都在画面上，还没存盘"
 else
-    bad "打字：没认出$missed，或者没存就写了盘"
+    bad "打字：没认出${missed}，或者没存就写了盘"
 fi
 keep typed
 # 四、Ctrl+S 存盘，逐字节比

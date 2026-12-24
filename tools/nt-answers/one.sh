@@ -17,7 +17,7 @@ for one in "$@"; do
         "$runtime/lib/wine/x86_64-windows/ntdll.dll" "$work/$one.exe" 2> "$work/err" < /dev/null > "$work/raw" || tail "$work/err"
     tr -d '\r' < "$work/raw" > "$work/ours"
     [ -e "$one/known" ] && cp "$one/known" "$work/known" || : > "$work/known"
-    echo "$one："
+    echo "${one}："
     awk -F '\t' '
         FILENAME ~ /known$/ { split($0, k, index($0, "\t") ? "\t" : " "); if (k[1] !~ /^#/) skip[k[1]] = 1; next }
         !($1 ~ "/") { next }

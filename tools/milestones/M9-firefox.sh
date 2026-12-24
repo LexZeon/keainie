@@ -152,7 +152,7 @@ reads() {
     shift 2
     missed=
     text=$("$work/screen" text "$work/$name.bmp" $where)
-    for word in "$@"; do case $text in *"$word"*) ;; *) missed="$missed「$word」" ;; esac; done
+    for word in "$@"; do case $text in *"$word"*) ;; *) missed="${missed}「${word}」" ;; esac; done
     [ -z "$missed" ]
 }
 # 截图 $1 上横 $2 竖 $3 那个点：红 绿 蓝。舞台存的是 24 位、从下往上的 BMP，一行补齐到 4 的倍数
@@ -221,7 +221,7 @@ if [ "$r1" -gt $((g1 * 3)) ] && [ "$r1" -gt $((b1 * 3)) ] && [ "$g2" -gt $((r2 *
     [ "$colors" -ge 20 ]; then
     ok "网页的颜色对，渐变有 $colors 种"
 else
-    bad "网页的颜色：红块 $r1 $g1 $b1，绿块 $r2 $g2 $b2，渐变 $colors 种"
+    bad "网页的颜色：红块 $r1 $g1 ${b1}，绿块 $r2 $g2 ${b2}，渐变 $colors 种"
 fi
 reads terms "$left $top 350 560" "Hello Keainie 12345" "网页里的中文字" "Script 9 and 16" && ok "网页的字、脚本写的字都对" || bad "网页上没认出$missed"
 
