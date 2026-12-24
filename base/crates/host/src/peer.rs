@@ -34,7 +34,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError, Weak};
 use std::time::{Duration, Instant};
 
 /// 拿：句柄、关不关源句柄 → 权限、标志、[`Carried`]、fd。拿的那边接好了再回一个 [`TAKEN`]，这边才放手
@@ -358,7 +358,9 @@ pub struct Other {
     mac: u32,
     peb: u64,
     /// 等它结束的那条连接（[`WATCH`]），另一份在等着的线程手里
-    line: Option<Arc<UnixStream>>,
+    watched: Mutex<Option<Arc<UnixStream>>>,
+    /// 问它事的那条连接
+    line: Line,
     parent: u32,
     /// 映像的路径，那边启动时记下的
     image: String,
@@ -372,7 +374,7 @@ pub struct Other {
 /// 句柄都关了，不等了：断开连接。等着的线程一直堵在读上，不断开它不走，那边也不知道没人等了
 impl Drop for Other {
     fn drop(&mut self) {
-        if let Some(line) = &self.line {
+        if let Some(line) = lock(&self.watched).take() {
             let _ = line.shutdown(std::net::Shutdown::Both);
         }
     }
@@ -389,7 +391,8 @@ impl Other {
     fn ended(open: &mut Vec<Weak<Other>>, mac: u32, ended: Ended) -> Arc<Other> {
         let Ended { exit, look, image, parent } = ended;
         let (exit, look, times) = (Mutex::new(Some(exit)), Mutex::new(look), Mutex::default());
-        let other = Arc::new(Other { mac, peb: 0, line: None, parent, image, exit, look, times });
+        let (watched, line) = (Mutex::default(), Line::default());
+        let other = Arc::new(Other { mac, peb: 0, watched, line, parent, image, exit, look, times });
         open.push(Arc::downgrade(&other));
         other
     }
@@ -410,20 +413,24 @@ impl Other {
         };
         let times = base_nt::process::Times { created: crate::times::started(mac).unwrap_or(0), ..Default::default() };
         let (exit, look, times) = (Mutex::new(None), Mutex::new(look), Mutex::new(times));
-        let other = Arc::new(Other { mac, peb, line: Some(Arc::clone(&line)), parent, image, exit, look, times });
-        let watched = Arc::downgrade(&other);
+        let watched = Mutex::new(Some(Arc::clone(&line)));
+        let other = Arc::new(Other { mac, peb, watched, line: Line::default(), parent, image, exit, look, times });
+        let mine = Arc::downgrade(&other);
         let wait = move || {
             // 正常结束的交回退出码；被强行结束的只看得到断开，退出码记 1（那边给的是多少，这里问不到了）
             let told = receive(&line).ok().flatten().and_then(|(body, _)| Told::read(&body));
             let last = if let Some(Told::Over(ended)) = told { Some((ended.exit, ended.look)) } else { None };
             let code = last.map_or(1, |(code, _)| code);
-            if let Some(other) = watched.upgrade() {
+            if let Some(other) = mine.upgrade() {
                 other.times();
                 if let Some((_, look)) = last {
                     *lock(&other.look) = look;
                 }
                 lock(&other.times).exited = base_nt::info::system_time(std::time::SystemTime::now());
                 *lock(&other.exit) = Some(code);
+                // 句柄还开着也不占着连接
+                other.line.hang_up();
+                lock(&other.watched).take();
                 crate::jobs::settle();
                 base_nt::wait::changed();
             }
@@ -1076,13 +1083,64 @@ fn connect(mac: u32) -> io::Result<UnixStream> {
     Ok(line)
 }
 
-/// 和每个进程的一条连接，用的时候锁着：一问一答不会串
-type Line = Arc<Mutex<Option<UnixStream>>>;
+/// 问一个进程事的连接，用的时候锁着：一问一答不会串。头一回问才连。跟着记它的走：对象没了、那边结束了就断开，
+/// 那边答的线程也跟着走，打过交道的进程再多也不留
+#[derive(Debug, Default)]
+pub(crate) struct Line(Mutex<Option<UnixStream>>);
+
+impl Line {
+    /// 问 `mac` 一件事，`then` 看答案（状态后面的部分）
+    fn ask<T>(
+        &self,
+        mac: u32,
+        body: &[u8],
+        fd: Option<BorrowedFd>,
+        then: impl FnOnce(&UnixStream, Fields, Option<OwnedFd>) -> Result<T, Status>,
+    ) -> Result<T, Status> {
+        let mut line = lock(&self.0);
+        if line.is_none() {
+            *line = Some(connect(mac).map_err(|_| GONE)?);
+        }
+        let on = line.as_ref().ok_or(GONE)?;
+        let answer = send(on, body, fd).and_then(|()| receive(on));
+        let Ok(Some((body, fd))) = answer else {
+            // 断了、乱了：这条不要了，下次重连
+            *line = None;
+            return Err(GONE);
+        };
+        let mut fields = Fields(&body);
+        match fields.number() {
+            Some(0) => then(on, fields, fd),
+            Some(status) => Err(Status(status)),
+            None => Err(Status::UNSUCCESSFUL),
+        }
+    }
+    pub(crate) fn hang_up(&self) {
+        lock(&self.0).take();
+    }
+    /// 没连着，或者那边已经断开了。正在问的不算
+    fn idle_and_dead(&self) -> bool {
+        let line = match self.0.try_lock() {
+            Ok(line) => line,
+            Err(TryLockError::Poisoned(line)) => line.into_inner(),
+            Err(TryLockError::WouldBlock) => return false,
+        };
+        let Some(line) = &*line else { return true };
+        let mut byte = 0u8;
+        // 安全：看一眼有没有东西，不拿走、不等；byte 是自己的
+        let seen =
+            unsafe { libc::recv(line.as_raw_fd(), (&raw mut byte).cast(), 1, libc::MSG_PEEK | libc::MSG_DONTWAIT) };
+        // 没人在问的时候那边不会说话：读得到东西的也是乱了
+        seen >= 0
+            || !matches!(io::Error::last_os_error().kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted)
+    }
+}
 
 /// 往别的进程的句柄表里放、从里面拿
 #[derive(Default)]
 pub struct Peers {
-    lines: Mutex<HashMap<u32, Line>>,
+    /// 只知道 Mac 的进程号的（窗口的主人）和谁连着。有句柄的，连接跟着对象走（[`Line`]）
+    lines: Mutex<HashMap<u32, Arc<Line>>>,
     /// 读写别人的画面用的那块共享内存，一次一个人用
     sheet: Mutex<Option<Sheet>>,
 }
@@ -1101,18 +1159,18 @@ impl Peers {
         then: impl FnOnce(&UnixStream, Fields, Option<OwnedFd>) -> Result<T, Status>,
     ) -> Result<T, Status> {
         use base_nt::process::Process;
-        let mac = match process {
+        let (mac, line) = match process {
             MacProcess::This => return Err(Status::UNSUCCESSFUL),
-            MacProcess::Child(child) => child.mac(),
-            MacProcess::Other(other) => other.mac,
+            MacProcess::Child(child) => (child.mac(), child.line()),
+            MacProcess::Other(other) => (other.mac, &other.line),
         };
         if process.exit_code().is_some() {
             return Err(GONE);
         }
-        self.ask_mac(mac, body, fd, then)
+        line.ask(mac, body, fd, then)
     }
 
-    /// 同 [`Peers::ask`]，进程给的是 Mac 的进程号
+    /// 同 [`Peers::ask`]，进程给的是 Mac 的进程号。进程号会给别的进程再用：连着的那个没了就重连
     fn ask_mac<T>(
         &self,
         mac: u32,
@@ -1120,24 +1178,22 @@ impl Peers {
         fd: Option<BorrowedFd>,
         then: impl FnOnce(&UnixStream, Fields, Option<OwnedFd>) -> Result<T, Status>,
     ) -> Result<T, Status> {
-        let line = lock(&self.lines).entry(mac).or_default().clone();
-        let mut line = lock(&line);
-        if line.is_none() {
-            *line = Some(connect(mac).map_err(|_| GONE)?);
-        }
-        let on = line.as_ref().ok_or(GONE)?;
-        let answer = send(on, body, fd).and_then(|()| receive(on));
-        let Ok(Some((body, fd))) = answer else {
-            // 断了、乱了：这条不要了，下次重连
-            *line = None;
-            return Err(GONE);
+        let line = {
+            let mut lines = lock(&self.lines);
+            if lines.get(&mac).is_none_or(|line| line.idle_and_dead()) {
+                // 要新连一条了：顺手把没了的都去掉
+                lines.retain(|_, line| !line.idle_and_dead());
+            }
+            Arc::clone(lines.entry(mac).or_default())
         };
-        let mut fields = Fields(&body);
-        match fields.number() {
-            Some(0) => then(on, fields, fd),
-            Some(status) => Err(Status(status)),
-            None => Err(Status::UNSUCCESSFUL),
+        let done = line.ask(mac, body, fd, then);
+        if done.is_err() && line.idle_and_dead() {
+            let mut lines = lock(&self.lines);
+            if lines.get(&mac).is_some_and(|now| Arc::ptr_eq(now, &line)) {
+                lines.remove(&mac);
+            }
         }
+        done
     }
 }
 
@@ -1301,6 +1357,14 @@ mod tests {
         if std::env::var_os("KEAINIE_PEER_TEST").is_some() {
             // 安全：六十秒还没完的，系统来结束它（SIGALRM），算没过，不让整套测试一直等
             unsafe { libc::alarm(60) };
+            if std::env::var("KEAINIE_PEER_TEST").as_deref() == Ok("other") {
+                // [`another`] 开的：听着，直到叫它结束
+                let _owner = listening();
+                println!("\n好了");
+                let _ = io::stdin().read(&mut [0]);
+                report_exit(0x1234_5600);
+                std::process::exit(0);
+            }
             return true;
         }
         let home = std::env::temp_dir().join(format!("kn-peer-{}-{name}", std::process::id()));
@@ -1313,6 +1377,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
         assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
         false
+    }
+
+    /// 另一个 Mac 进程，已经听着了。`name` 是正在跑的这一道。[`finish`] 叫它结束，退出码 12345600
+    fn another(name: &str) -> std::process::Child {
+        let mut process = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("peer::tests::{name}"), "--nocapture", "--test-threads=1"])
+            .env("KEAINIE_PEER_TEST", "other")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut said = io::BufRead::lines(io::BufReader::new(process.stdout.as_mut().unwrap()));
+        assert!(said.any(|line| line.unwrap() == "好了"));
+        process
+    }
+    fn finish(mut process: std::process::Child) {
+        drop(process.stdin.take());
+        process.wait().unwrap();
     }
 
     /// 句柄表是空的一个主人
@@ -1439,30 +1521,14 @@ mod tests {
         if !on_its_own(NAME) {
             return;
         }
-        if std::env::var("KEAINIE_PEER_TEST").as_deref() == Ok("other") {
-            let _owner = listening();
-            println!("\n好了");
-            let _ = io::stdin().read(&mut [0]);
-            report_exit(0x1234_5600);
-            std::process::exit(0);
-        }
-        // 另一个 Mac 进程，听着，直到叫它结束
-        let mut process = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &format!("peer::tests::{NAME}"), "--nocapture", "--test-threads=1"])
-            .env("KEAINIE_PEER_TEST", "other")
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut said = io::BufRead::lines(io::BufReader::new(process.stdout.take().unwrap()));
-        assert!(said.any(|line| line.unwrap() == "好了"));
-        let object = Object::Process(Arc::new(MacProcess::Other(Other::open(process.id()).unwrap())));
+        let process = another(NAME);
+        let mac = process.id();
+        let object = Object::Process(Arc::new(MacProcess::Other(Other::open(mac).unwrap())));
         let (carried, along) = pack(&object, None).unwrap();
         assert!(carried.has_fd() && matches!(carried.what, What::Watched(_, About { peb: 0x1234_5678_9000, .. })));
         let Some(Along::Fresh(fd)) = along else { panic!("要带着连接") };
         drop(object);
-        drop(process.stdin.take());
-        process.wait().unwrap();
+        finish(process);
         let Object::Process(handed) = unpack(carried, Some(fd), None, PROCESS_ALL_ACCESS).unwrap() else {
             panic!("是进程")
         };
@@ -1474,7 +1540,51 @@ mod tests {
         let asked = std::cell::Cell::new(0);
         let over = Ended { exit: 7, look: Look::NEW, image: "Z:\\a.exe".into(), parent: 8 };
         let later = || (asked.replace(asked.get() + 1) == 3).then(|| over.clone());
-        assert!(matches!(pack_other(process.id(), later), Ok((What::Process(_, Some(ended)), None)) if ended == over));
+        assert!(matches!(pack_other(mac, later), Ok((What::Process(_, Some(ended)), None)) if ended == over));
+    }
+
+    /// 问过事的进程不留连接：有句柄的跟着对象走，结束了就断；只知道进程号的，没了的在连新的时候去掉
+    #[test]
+    fn lines_to_processes_go_when_they_do() {
+        const NAME: &str = "lines_to_processes_go_when_they_do";
+        if !on_its_own(NAME) {
+            return;
+        }
+        let peers = Peers::default();
+        let fds = || threads_and_fds().1;
+        let (process, start) = (another(NAME), fds());
+        let ask = |to: &MacProcess| peers.ask(to, &[IN_A_JOB], None, |_, answer, _| handle_in(answer));
+        // 等它结束的一条，问事的一条；对象没了都没了
+        let other = MacProcess::Other(Other::open(process.id()).unwrap());
+        assert_eq!((ask(&other), ask(&other), fds()), (Ok(0), Ok(0), start + 2));
+        drop(other);
+        assert!(soon(|| fds() == start), "{} 比 {start}", fds());
+        // 句柄还开着，它结束了
+        let other = MacProcess::Other(Other::open(process.id()).unwrap());
+        assert_eq!(ask(&other), Ok(0));
+        let held = fds();
+        finish(process);
+        assert!(soon(|| base_nt::process::Process::exit_code(&other).is_some()));
+        // 问事的、等它结束的两条，还有开它时的两根管子
+        assert!(soon(|| fds() == held - 4), "{} 比 {held}", fds());
+        assert_eq!(ask(&other), Err(GONE));
+        // 只知道进程号的
+        let by_number = |mac: u32| peers.ask_mac(mac, &[IN_A_JOB], None, |_, answer, _| handle_in(answer));
+        let count = || lock(&peers.lines).len();
+        let old: Vec<_> = (0..3).map(|_| another(NAME)).collect();
+        let macs: Vec<u32> = old.iter().map(std::process::Child::id).collect();
+        assert!(macs.iter().all(|&mac| by_number(mac) == Ok(0) && by_number(mac) == Ok(0)));
+        assert_eq!(count(), 3);
+        old.into_iter().for_each(finish);
+        let fresh = another(NAME);
+        assert_eq!((by_number(fresh.id()), count()), (Ok(0), 1));
+        // 没了的再问：不留一项
+        assert_eq!((by_number(macs[0]), count()), (Err(GONE), 1));
+        // 进程号给了别的进程（这里照样子做一条那边已经断开的）：重连，问得到
+        let (dead, _) = UnixStream::pair().unwrap();
+        *lock(&lock(&peers.lines)[&fresh.id()].0) = Some(dead);
+        assert_eq!(by_number(fresh.id()), Ok(0));
+        finish(fresh);
     }
 
     /// 进作业的那一下就知道要不要跟着结束：建作业的还没来得及再说什么就没了，也照办（PL/job_owner_exits）

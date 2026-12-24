@@ -233,6 +233,9 @@ pub struct Child {
     /// 映像的路径（Windows 的）。开的时候定下，它自己改 PEB 里的也不变（chromium/secname2.c 的 `kid seen`）
     image: String,
     state: Mutex<State>,
+    /// 问它事的那条连接
+    #[cfg(target_arch = "x86_64")]
+    line: crate::peer::Line,
 }
 
 #[derive(Debug, Default)]
@@ -285,6 +288,10 @@ pub fn known(mac: u32) -> Option<Arc<Child>> {
 impl Child {
     pub fn mac(&self) -> u32 {
         self.mac
+    }
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn line(&self) -> &crate::peer::Line {
+        &self.line
     }
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
@@ -437,6 +444,8 @@ pub fn create(ntdll: &Path, exe: &Path, launch: &Launch, inherited: &[BorrowedFd
         created,
         image: launch.image.clone(),
         state,
+        #[cfg(target_arch = "x86_64")]
+        line: Default::default(),
     });
     let gate = parent.try_clone().map_err(|_| Status::INSUFFICIENT_RESOURCES);
     let mut gate = match gate {
@@ -492,6 +501,9 @@ fn reap(mut channel: UnixStream, mut process: std::process::Child, child: &Child
         }
         state.finish(mac)
     };
+    // 没人可问了：句柄还开着也不占着连接
+    #[cfg(target_arch = "x86_64")]
+    child.line.hang_up();
     // 先叫醒（`ended_elsewhere` 里有一次）再减「还有几个子进程」：一直等的看到一个也不剩时，世代一定已经变了，
     // 会再看一次自己等的东西（`NtWaitForSingleObject` 的 nobody_can_signal）。减完再叫一次，让还在等的重新判断
     // 作业先数清楚，再叫醒等这个进程的
