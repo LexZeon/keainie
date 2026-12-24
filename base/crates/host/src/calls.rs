@@ -4529,6 +4529,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     self.press(base_nt::input::Key { vk, scan, extended, up, packet: None }, 0, raw::MAC_KEYBOARD);
                 }
             }
+            MacInput::Unit { unit, up } => self.press(base_nt::input::Key::packet(unit, up), 0, 0),
             MacInput::Move { x, y } => {
                 // 原始输入给鼠标本身挪了多少：Mac 这边给的是光标的新位置，差就是挪的
                 let (from_x, from_y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

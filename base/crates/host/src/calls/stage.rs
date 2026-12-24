@@ -141,7 +141,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             ["say", ..] => {
                 for c in line.trim_start().strip_prefix("say ").unwrap_or("").encode_utf16() {
                     for up in [false, true] {
-                        self.press(base_nt::input::Key::packet(c, up), 0, 0);
+                        deliver(MacInput::Unit { unit: c, up });
                     }
                     std::thread::sleep(Duration::from_millis(5));
                 }
