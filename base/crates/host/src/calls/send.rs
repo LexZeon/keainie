@@ -267,6 +267,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn hold_on(&self, letter: &Letter, serve: bool, until: Option<Instant>) {
         let me = Self::thread_id();
         loop {
+            // 同 [`Calls::deliver`]：等的时候做的那一件把自己这条线程结束了，马上走（真 Windows 的 `Window/seam_exit_while_far`）
+            if crate::callback::ending() {
+                return letter.give_up();
+            }
             let queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
             if letter.outcome() != Outcome::Pending {
                 return;
