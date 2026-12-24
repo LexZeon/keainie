@@ -101,7 +101,7 @@ static void probe_odds(void)
                 got = OD2_ERR(GetRawInputDeviceInfoW(list[i].hDevice, RIDI_DEVICEINFO, &di, &size));
                 printf(" info=%d,%s,%u cb=%lu type=%lu", (int)got, od2_err(), size, di.cbSize, di.dwType);
                 if (k) printf(" kb=%d,%lu,%lu,%lu,%lu", di.keyboard.dwType != 0, di.keyboard.dwKeyboardMode, di.keyboard.dwNumberOfFunctionKeys, di.keyboard.dwNumberOfIndicators, di.keyboard.dwNumberOfKeysTotal);
-                else printf(" ms=%d,%d,%d", di.mouse.dwNumberOfButtons >= 2, di.mouse.dwSampleRate < 1000, di.mouse.fHasHorizontalWheel);
+                else printf(" ms=%d,%d", di.mouse.dwNumberOfButtons >= 2, di.mouse.dwSampleRate < 1000);
                 size = 0;
                 got = OD2_ERR(GetRawInputDeviceInfoW(list[i].hDevice, RIDI_DEVICEINFO, NULL, &size));
                 printf(" infoask=%d,%u", (int)got, size);
@@ -195,6 +195,25 @@ static void probe_odds(void)
                 DispatchMessageW(&m);
             }
             printf("\n");
+            /* 地方不够全放下的 */
+            od2_key('E', 0x12, 0);
+            od2_key('E', 0x12, KEYEVENTF_KEYUP);
+            od2_key('D', 0x20, 0);
+            od2_key('D', 0x20, KEYEVENTF_KEYUP);
+            Sleep(20);
+            printf("Window/od_rawbuffer_fit\t");
+            {
+                static const UINT rooms[] = {39, 60, 88, 1024, 1024};
+                for (i = 0; i < 5; i++) {
+                    memset(buf, 0, sizeof buf);
+                    size = rooms[i];
+                    n = OD2_ERR(GetRawInputBuffer((RAWINPUT *)buf, &size, sizeof(RAWINPUTHEADER)));
+                    printf("%s%u=%d,%s,%u:%x,%x", i ? " " : "", rooms[i], (int)n, od2_err(), size, ((RAWINPUT *)buf)->data.keyboard.VKey, ((RAWINPUT *)buf)->data.keyboard.Flags);
+                }
+            }
+            n = OD2_ERR(GetRawInputBuffer(NULL, &size, sizeof(RAWINPUTHEADER)));
+            printf(" ask=%d,%s,%u\n", (int)n, od2_err(), size);
+            while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
         }
         rd.dwFlags = RIDEV_REMOVE;
         rd.hwndTarget = NULL;
@@ -214,6 +233,10 @@ static void probe_odds(void)
             if (m.message == WM_KEYDOWN) {
                 get(&src);
                 printf(" key=%x,%x", src.deviceType, src.originId);
+                TranslateMessage(&m);
+            } else if (m.message == WM_CHAR) {
+                get(&src);
+                printf(" char=%x,%x", src.deviceType, src.originId);
             }
             DispatchMessageW(&m);
         }
@@ -266,6 +289,34 @@ static void probe_odds(void)
         printf(" many=%d,%s", a, od2_err());
         a = OD2_ERR(GetMouseMovePointsEx(sizeof in, &in, out, 3, 9));
         printf(" how=%d,%s\n", a, od2_err());
+        /* 走过的点，分辨率给 0、9、细的 */
+        {
+            static const DWORD hows[] = {0, 9, GMMP_USE_HIGH_RESOLUTION_POINTS};
+            GetCursorPos(&p);
+            printf("Window/od_points_how\t");
+            for (i = 0; i < 3; i++) {
+                memset(&in, 0, sizeof in);
+                memset(out, 0, sizeof out);
+                in.x = i == 2 ? (p.x * 65536 + GetSystemMetrics(SM_CXVIRTUALSCREEN) - 1) / GetSystemMetrics(SM_CXVIRTUALSCREEN) : p.x;
+                in.y = i == 2 ? (p.y * 65536 + GetSystemMetrics(SM_CYVIRTUALSCREEN) - 1) / GetSystemMetrics(SM_CYVIRTUALSCREEN) : p.y;
+                a = OD2_ERR(GetMouseMovePointsEx(sizeof in, &in, out, 2, hows[i]));
+                printf("%s%lu=%d,%s", i ? " " : "", hows[i], a > 0 ? 1 : a, od2_err());
+            }
+            a = OD2_ERR(GetMouseMovePointsEx(sizeof in, NULL, out, 2, GMMP_USE_DISPLAY_POINTS));
+            printf(" nofrom=%d,%s", a, od2_err());
+            in.x = p.x;
+            in.y = p.y;
+            in.time = 0;
+            a = OD2_ERR(GetMouseMovePointsEx(sizeof in, &in, NULL, 2, GMMP_USE_DISPLAY_POINTS));
+            printf(" noroom=%d,%s", a, od2_err());
+            a = OD2_ERR(GetMouseMovePointsEx(sizeof in, &in, out, 0, GMMP_USE_DISPLAY_POINTS));
+            printf(" zero=%d,%s", a, od2_err());
+            a = OD2_ERR(GetMouseMovePointsEx(sizeof in, &in, out, -1, GMMP_USE_DISPLAY_POINTS));
+            printf(" neg=%d,%s", a, od2_err());
+            in.time = 1;
+            a = OD2_ERR(GetMouseMovePointsEx(sizeof in, &in, out, 2, GMMP_USE_DISPLAY_POINTS));
+            printf(" badtime=%d,%s\n", a, od2_err());
+        }
         while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
     }
 
