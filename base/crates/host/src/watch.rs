@@ -433,6 +433,7 @@ fn look(path: &Path, name: Vec<u16>, flags: u32) -> Happened {
             id: m.ino(),
             size: m.size(),
             written: time(m.mtime(), m.mtime_nsec()),
+            accessed: time(m.atime(), m.atime_nsec()),
             created: created(&m),
             changed: time(m.ctime(), m.ctime_nsec()),
             mode: m.mode(),
@@ -644,6 +645,39 @@ mod tests {
             ["1:a.txt", "4:a.txt", "5:b.txt", "2:b.txt", "1:inner\\c.txt"]
         );
         drop((watch, deep));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 只盯建立时间、只盯看过的时间（tools/nt-answers/firefox/watchtime.c）：真的设一回，要那一种的听得到，要另一种的听不到
+    #[test]
+    fn a_real_folder_tells_which_time_was_set() {
+        let root = std::env::temp_dir().join(format!("keainie-watch-times-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        std::fs::write(root.join("a.txt"), "x").unwrap();
+        let start = |id, filter| Watch::start(root.clone(), (1, id), filter, false, 1 << 16).unwrap();
+        let (creation, access) = (start(1, base_nt::notify::CREATION), start(2, base_nt::notify::LAST_ACCESS));
+        std::thread::sleep(LATE);
+        let file = std::fs::File::options().write(true).open(root.join("a.txt")).unwrap();
+        // 照底座设的时间设：光改看过的时间 Mac 不出声（量过），底座记的那一份在扩展属性里，改它才出声
+        let set = |created: Option<i64>, accessed: Option<i64>| {
+            let how = base_nt::file::SetBasic { times: [created, accessed, None, None], ..Default::default() };
+            crate::winmeta::set(std::os::fd::AsRawFd::as_raw_fd(&file), &how, &mut [None; 4]).unwrap();
+        };
+        const DAY: i64 = 864_000_000_000;
+        // 头一回见到，不知道改了哪一样：两边都说
+        set(None, Some(150_000 * DAY));
+        assert_eq!(
+            (until(&creation, &["3"]), until(&access, &["3"])),
+            (vec!["3:a.txt".into()], vec!["3:a.txt".into()])
+        );
+        set(None, Some(150_001 * DAY));
+        assert_eq!(until(&access, &["3"]), ["3:a.txt"]);
+        set(Some(150_002 * DAY), None);
+        assert_eq!(until(&creation, &["3"]), ["3:a.txt"]);
+        assert!(!access.shared.lock().watcher.is_ready() && !creation.shared.lock().watcher.is_ready());
+        drop((creation, access));
         std::fs::remove_dir_all(&root).unwrap();
     }
 

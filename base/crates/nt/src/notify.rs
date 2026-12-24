@@ -21,6 +21,8 @@ pub const DIR_NAME: u32 = 0x2;
 pub const ATTRIBUTES: u32 = 0x4;
 pub const SIZE: u32 = 0x8;
 pub const LAST_WRITE: u32 = 0x10;
+pub const LAST_ACCESS: u32 = 0x20;
+pub const CREATION: u32 = 0x40;
 pub const SECURITY: u32 = 0x100;
 /// 文档「ZwNotifyChangeDirectoryFile」的 CompletionFilter 一共这几位（FILE_NOTIFY_VALID_MASK）
 pub const VALID: u32 = 0xFFF;
@@ -50,6 +52,7 @@ pub struct Now {
     pub id: u64,
     pub size: u64,
     pub written: i128,
+    pub accessed: i128,
     pub created: i128,
     /// 状态（名字、权限、内容）最近一次改动
     pub changed: i128,
@@ -337,7 +340,7 @@ impl Watcher {
                 // 底座刷盘以后照原样再设一次改的时间（host 的 `MacFile::flush`），Mac 只说属性改过
                 None => (one.written || one.described && !one.folder && now.written >= self.since, one.described),
             };
-            if contents && written || description && described {
+            if contents && written || description && described || self.retimed(one, now, before) {
                 self.push(Action::Modified, &one.name);
             }
             return known(Some(now), before.is_none_or(|before| before.unsure));
@@ -352,12 +355,27 @@ impl Watcher {
         // 搬来的只说来了（Window/watch_move_in），写过东西的再说一声改了（Window/watch_create_full）。
         // 不听名字的，属性改过也说：Mac 把刚才的改名和这回的改属性合成一件说（Window/watch_attributes_tree）
         let written = contents && one.written && !one.folder && now.size > 0;
-        if written || !names && description && one.described {
+        // 刚建的，建立时间却比开始盯还早，是建好以后设的；搬来的带着自己的，不算
+        let dated = self.filter & CREATION != 0 && one.described && !one.renamed && now.created < self.since;
+        if written || !names && description && one.described || dated {
             self.push(Action::Modified, &one.name);
         }
         // 已经有内容了，Mac 还没说写过（写的那边开着没关，或者下一件才说）：算没看过，等它说写过、刷过盘再报
         let writing = !one.written && !one.renamed && !one.folder && now.size > 0;
         known((!writing).then_some(now), false)
+    }
+
+    /// 本来就在的，建立时间、看过的时间改过没有，程序又要听（tools/nt-answers/firefox/watchtime.c 的 `creation_*`、`access_*`：
+    /// 别的时间、内容、属性改了不算）。没看过以前的样子的不知道改了哪一样，同属性一样信 Mac 说的，宁可多报
+    fn retimed(&self, one: &Happened, now: Now, before: Option<Known>) -> bool {
+        let (created, accessed) = match before.and_then(|before| before.looked) {
+            Some(was) => (was.created != now.created, was.accessed != now.accessed),
+            None => {
+                let told = one.described && now.changed >= self.since;
+                (told, told)
+            }
+        };
+        self.filter & CREATION != 0 && created || self.filter & LAST_ACCESS != 0 && accessed
     }
 
     /// 有没有能给程序的
@@ -401,7 +419,7 @@ mod tests {
     const START: i128 = 1000;
 
     fn now(id: u64, size: u64, created: i128, changed: i128) -> Now {
-        Now { id, size, written: changed, created, changed, mode: 0o644 }
+        Now { id, size, written: changed, accessed: created, created, changed, mode: 0o644 }
     }
 
     fn file(name: &str, id: u64) -> Listed {
@@ -673,6 +691,54 @@ mod tests {
         assert!(!Watcher::new(ALL, false, START, 1).covers(&deep));
         assert!(Watcher::new(ALL, true, START, 1).covers(&deep));
         assert!(!Watcher::new(ALL, true, START, 1).covers(&[]), "盯着的文件夹自己");
+    }
+
+    /// 只要建立时间、只要看过的时间的（tools/nt-answers/firefox/watchtime.c）：设了自己要的那个才说，设别的、写内容、改属性、
+    /// 新来的、改名都不说
+    #[test]
+    fn times_are_told_apart() {
+        let told = |filter: u32, change: fn(&mut Now), before: bool| {
+            let mut watcher = Watcher::new(filter, false, START, 4096);
+            watcher.has([("a".encode_utf16().collect(), 7)]);
+            let first = now(7, 5, 900, 1001);
+            if before {
+                watcher.saw(&[Happened { written: true, ..event("a", Some(first)) }]);
+                assert_eq!(read(&mut watcher), Vec::<String>::new());
+            }
+            let mut after = Now { changed: 1002, ..first };
+            change(&mut after);
+            watcher.saw(&[Happened { described: true, written: true, ..event("a", Some(after)) }]);
+            read(&mut watcher)
+        };
+        let nothing = Vec::<String>::new();
+        let created = |now: &mut Now| now.created = 10;
+        let accessed = |now: &mut Now| now.accessed = 20;
+        assert_eq!(
+            (told(CREATION, created, true), told(CREATION, accessed, true)),
+            (vec!["3:a".into()], nothing.clone())
+        );
+        assert_eq!(
+            (told(LAST_ACCESS, accessed, true), told(LAST_ACCESS, created, true)),
+            (vec!["3:a".into()], nothing.clone())
+        );
+        for change in [|now: &mut Now| (now.size, now.written) = (8, 1002), |now: &mut Now| now.mode = 0o444] {
+            assert_eq!(told(CREATION | LAST_ACCESS, change, true), nothing);
+        }
+        // 头一回见到的：不知道改了哪一样，Mac 说属性改过就说；没要这两种的不说
+        assert_eq!(
+            (told(CREATION, created, false), told(FILE_NAME, created, false)),
+            (vec!["3:a".into()], nothing.clone())
+        );
+        // 新来的不说，建好以后设成早先的才说；搬来的带着自己的，不说
+        let arrives = |created: i128, renamed: bool| {
+            let mut watcher = Watcher::new(CREATION, false, START, 4096);
+            watcher.has([]);
+            let came = Happened { created: true, described: true, written: true, renamed, ..event("b", None) };
+            watcher.saw(&[Happened { now: Some(now(8, 3, created, 1001)), ..came }]);
+            read(&mut watcher)
+        };
+        assert_eq!((arrives(1001, false), arrives(10, true)), (nothing.clone(), nothing));
+        assert_eq!(arrives(10, false), ["3:b"]);
     }
 
     #[test]
