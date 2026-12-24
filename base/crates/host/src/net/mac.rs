@@ -576,7 +576,7 @@ pub fn set(fd: RawFd, create: Create, option: Opt, value: &[u8]) -> Result<(), S
 const IP_MULTICAST_IFINDEX: i32 = 66;
 
 /// 流、数据报各有各的选项，用错了答 C000000D（Net/opt_*：真的 SOL_SOCKET 那几个是 10042、别的是 10022，借来的 ws2_32 换不出 10042）
-fn fits(option: Opt, stream: bool) -> Result<(), Status> {
+pub fn fits(option: Opt, stream: bool) -> Result<(), Status> {
     let right = match option {
         Opt::KeepAlive | Opt::Linger | Opt::OobInline | Opt::NoDelay => stream,
         Opt::KeepAliveIdle | Opt::KeepAliveInterval | Opt::KeepAliveCount | Opt::AcceptConn => stream,

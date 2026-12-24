@@ -1055,7 +1055,12 @@ impl Socket {
         if number != 0 && other.as_ref().is_some_and(on) {
             return Err(Status::INVALID_PARAMETER);
         }
-        mac::set(self.fd, create, option, value)?;
+        let over = state.broken.is_some() || state.phase == Phase::Failed || state.read_shut && state.write_shut;
+        match mac::set(self.fd, create, option, value) {
+            // 断了以后 Mac 还是不肯的（不是我们开的 fd，没要过 SONPX_SETOPTSHUT）：照样记着，Windows 答成功
+            Err(Status::INVALID_PARAMETER) if over && mac::fits(option, create.kind == SOCK_STREAM).is_ok() => {}
+            done => done?,
+        }
         if !matches!(option, Opt::AddMembership | Opt::DropMembership | Opt::JoinGroup6 | Opt::LeaveGroup6) {
             let kept = if value.len() < 4 { number.to_le_bytes().to_vec() } else { value.to_vec() };
             state.options.insert(option, kept);

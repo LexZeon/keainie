@@ -553,6 +553,17 @@ fn options_can_be_set_after_the_end() {
         call.end();
     }
     set(&client);
+    // 不是我们开的 fd，Mac 断了以后不肯设
+    let theirs = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let other = std::net::TcpStream::connect(theirs.local_addr().unwrap()).unwrap();
+    let create = client.info().unwrap();
+    let socket = Socket::with(other.as_raw_fd(), Some(create), Phase::Connected);
+    socket.shutdown(2, Call::new(0).request());
+    drop(theirs);
+    until(|| mac::set(socket.fd, create, Opt::KeepAlive, &one).is_err());
+    assert_eq!(socket.set_option(Opt::KeepAlive, &one), Ok(()));
+    assert_eq!(socket.option(Opt::KeepAlive), Ok(one.to_vec()));
+    assert_eq!(socket.set_option(Opt::Broadcast, &one), Err(Status::INVALID_PARAMETER));
 }
 
 #[test]
