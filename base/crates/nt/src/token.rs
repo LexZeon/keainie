@@ -312,6 +312,9 @@ impl Token {
     }
     /// 现在的样子另做一份：号是新的，别的照抄
     fn copy(&self) -> Token {
+        // 一把放了再拿另一把：写在一个结构体里的话两把会一起拿着，和先 `state` 后 `privileges` 的（查、交给子进程）互相等死
+        let privileges = self.privileges().clone();
+        let state = self.state().clone();
         Token {
             id: next_id(),
             session: self.session,
@@ -323,8 +326,8 @@ impl Token {
             limited: self.limited,
             only_write: self.only_write,
             narrowed: self.narrowed,
-            privileges: Mutex::new(self.privileges().clone()),
-            state: Mutex::new(self.state().clone()),
+            privileges: Mutex::new(privileges),
+            state: Mutex::new(state),
             security: Secured::default(),
         }
     }
@@ -1214,6 +1217,31 @@ mod tests {
         assert_eq!(place, groups.len());
         // 管理员不在里面
         assert!(!token.is(&Sid::new(5, &[32, 544]), true) && token.is(&Sid::new(5, &[32, 545]), false));
+    }
+
+    /// 一条线程收窄进程的令牌，另一条正在查它：查的拿着 `state` 等 `privileges`，复制的要是拿着 `privileges` 等 `state` 就都醒不来。
+    /// 占住 `state`，等复制的停在它上面，这时 `privileges` 要是空着的
+    #[test]
+    fn a_copy_waits_for_one_lock_without_holding_the_other() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+        let (token, started) = (Token::this_process(), AtomicBool::new(false));
+        let state = token.state();
+        std::thread::scope(|scope| {
+            let copying = scope.spawn(|| {
+                started.store(true, Ordering::Release);
+                token.copy()
+            });
+            while !started.load(Ordering::Acquire) {
+                std::thread::yield_now();
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            let free = token.privileges.try_lock().is_ok();
+            // 先放手再说对错：不然错的时候那条线程也醒不来
+            drop(state);
+            assert_eq!(copying.join().unwrap().privileges().len(), token.privileges().len());
+            assert!(free, "复制的拿着 privileges 等 state");
+        });
     }
 
     #[test]
