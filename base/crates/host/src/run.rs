@@ -268,11 +268,13 @@ fn place_inherited(
     Ok(placed)
 }
 
-/// `start` 里的三个句柄。父进程交过来的（`inherited` 里有的号码）照用，
+/// `start` 里的三个句柄。父进程交过来的（`inherited` 里有的号码）照用，说了 STARTF_USESTDHANDLES 又给 0 的就是没有
+/// （真 Windows 的 `Startup/std`：子进程看到的也是 0）；
 /// 别的用这个 Mac 进程自己的标准输入、输出、错误（以前都这样，没问过真 Windows 给了不能继承的句柄会怎样）。
 fn standard_handles(calls: &Calls<Mac, Current>, start: &mut Start, inherited: &[Handle]) -> Result<(), Error> {
+    let told = start.startup.told_standard_handles();
     for (fd, handle) in [(0, &mut start.input), (1, &mut start.output), (2, &mut start.error)] {
-        if inherited.contains(handle) {
+        if inherited.contains(handle) || (told && *handle == 0) {
             continue;
         }
         // 安全：只是去问系统这个 fd 开没开着；没开的返回 None

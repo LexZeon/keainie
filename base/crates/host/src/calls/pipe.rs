@@ -174,7 +174,14 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn query_pipe(&self, call: FileInformation) -> Status {
         let query = || {
             let file = pipe::query_target(&self.handles, &self.memory, call)?;
-            let end = file.storage().pipe().ok_or_else(|| file.storage().not_a_pipe())?;
+            let Some(end) = file.storage().pipe() else {
+                let status = file.storage().not_a_pipe();
+                if status == Status::INVALID_PARAMETER {
+                    // 盘上的 IO_STATUS_BLOCK 也写（tools/nt-answers/chromium/pipeinfo.c 的 PI/disk、folder，对 nul）
+                    self.memory.write(call.io_status_block, &[u64::from(status.0).to_ne_bytes(), [0; 8]].concat());
+                }
+                return Err(status);
+            };
             if !end.is_server() {
                 end.connected()?;
             }

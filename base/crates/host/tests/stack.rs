@@ -57,6 +57,7 @@ fn the_stack_grows_when_windows_code_touches_its_guard_page() {
         input: 0,
         output: 0,
         error: 0,
+        startup: &base_nt::start::Startup::default(),
     };
     // 和出题的 exe 一样：预留 2 MB，提交一页
     process.set_start(&start, 0x1_4000_0000 as *const u8, (0x20_0000, 0x1000)).unwrap();

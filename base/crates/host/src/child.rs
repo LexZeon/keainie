@@ -11,6 +11,7 @@
 //! 父进程这边每个子进程一条收尾线程：读到 EXIT 或者断开，再等 Mac 进程真的结束，才把退出码记到进程和主线程上。
 
 use crate::carried::{Body, Carried, Fields};
+use base_nt::start::Startup;
 use base_nt::Status;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
@@ -52,6 +53,8 @@ pub struct Launch {
     pub desktop: String,
     /// 算谁开的它（[`base_nt::process::parent_id`]）
     pub parent: u32,
+    /// 父进程在 STARTUPINFO 里填的，原样给
+    pub startup: Startup,
     /// 启动参数里的标准输入、输出、错误三个句柄号码（`RTL_USER_PROCESS_PARAMETERS` 的 hStdInput 这些）。
     /// 子进程里是继承来的句柄就用它，不是就照以前用 Mac 这边的标准输入输出（[`crate::run::run_in_ntdll`]）
     pub standard: [u64; 3],
@@ -84,6 +87,13 @@ impl Launch {
         for entry in &self.environment {
             put(&mut out, entry.as_bytes());
         }
+        for text in [&self.startup.title, &self.startup.desktop, &self.startup.shell] {
+            put(&mut out, text.as_bytes());
+        }
+        put(&mut out, &self.startup.runtime);
+        for number in self.startup.numbers {
+            out.extend_from_slice(&number.to_le_bytes());
+        }
         for handle in self.standard {
             out.extend_from_slice(&handle.to_le_bytes());
         }
@@ -103,12 +113,18 @@ impl Launch {
         let desktop = from.text()?;
         let count = from.number()? as usize;
         let environment = (0..count).map(|_| from.text()).collect::<Option<Vec<String>>>()?;
+        let (title, station, shell) = (from.text()?, from.text()?, from.text()?);
+        let mut startup = Startup { numbers: [0; 9], title, desktop: station, shell, runtime: from.piece()?.to_vec() };
+        for number in &mut startup.numbers {
+            *number = from.number()?;
+        }
         let standard = [from.wide()?, from.wide()?, from.wide()?];
         let token = from.piece()?.to_vec();
         let parent = from.number()?;
         let count = from.number()? as usize;
         let handles = (0..count).map(|_| from.inherited()).collect::<Option<Vec<Inherited>>>()?;
-        let launch = Launch { image, directory, command_line, environment, desktop, parent, standard, token, handles };
+        let launch =
+            Launch { image, directory, command_line, environment, desktop, parent, startup, standard, token, handles };
         (from.at == bytes.len()).then_some(launch)
     }
 }
@@ -654,6 +670,13 @@ mod tests {
             command_line: "\"Z:\\tmp\\probe.exe\" spawn line \"two words\" 雪 \"\"".into(),
             environment: vec!["KEAINIE_SPAWN=雪".into(), "=C:=C:\\".into(), String::new()],
             desktop: r"WinSta0\另一个".into(),
+            startup: Startup {
+                numbers: [1, 2, 3, 4, 5, 6, 7, 8, u32::MAX],
+                title: "标题".into(),
+                desktop: "另一个".into(),
+                shell: "x".into(),
+                runtime: vec![0, 255, 1],
+            },
             standard: [0x1c, 0, 0xffff_ffff_ffff_fff4],
             token: base_nt::token::Token::this_process().encode(),
             parent: 2004,

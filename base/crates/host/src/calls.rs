@@ -207,8 +207,12 @@ mod parameters {
     pub const IMAGE_PATH: u64 = 0x60;
     pub const COMMAND_LINE: u64 = 0x70;
     pub const ENVIRONMENT: u64 = 0x80;
+    pub const STARTUP_NUMBERS: u64 = base_nt::start::STARTUP_NUMBERS as u64;
+    pub const WINDOW_TITLE: u64 = base_nt::start::WINDOW_TITLE as u64;
     /// 窗口站和桌面（文档「STARTUPINFOW」的 lpDesktop）
-    pub const DESKTOP: u64 = 0xc0;
+    pub const DESKTOP: u64 = base_nt::start::DESKTOP as u64;
+    pub const SHELL_INFO: u64 = base_nt::start::SHELL_INFO as u64;
+    pub const RUNTIME_INFO: u64 = base_nt::start::RUNTIME_INFO as u64;
     pub const ENVIRONMENT_SIZE: u64 = 0x3f0;
     /// FLAGS 的最低位：里面的字符串指针已经是真地址；没有这一位时是从启动参数开头算的偏移（start/flags）
     pub const NORMALIZED: u32 = 1;
@@ -8477,17 +8481,49 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             directory.push('\\');
         }
         let environment = self.read_environment(u64_at(ENVIRONMENT), u64_at(ENVIRONMENT_SIZE))?;
+        let mut startup = base_nt::start::Startup {
+            title: text(WINDOW_TITLE)?,
+            desktop: text(DESKTOP)?,
+            shell: text(SHELL_INFO)?,
+            ..Default::default()
+        };
+        if u64_at(DESKTOP + 8) == 0 {
+            // 没填 lpDesktop 的，看到的是父进程自己的那一串（`Startup/none`、`full_grand`）
+            startup.desktop = self.own_desktop_text();
+        }
+        let numbers = fixed[STARTUP_NUMBERS as usize..].as_chunks::<4>().0;
+        for (number, bytes) in startup.numbers.iter_mut().zip(numbers) {
+            *number = u32::from_le_bytes(*bytes);
+        }
+        let (size, pointer) = (u64_at(RUNTIME_INFO) & 0xffff, u64_at(RUNTIME_INFO + 8));
+        if size != 0 && pointer != 0 {
+            startup.runtime = vec![0; size as usize];
+            if !self.memory.read(base + pointer, &mut startup.runtime) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+        }
         Ok(crate::child::Launch {
             image: text(IMAGE_PATH)?,
             directory,
             command_line: text(COMMAND_LINE)?,
             environment,
             desktop: self.place.for_child(Self::thread_id(), &text(DESKTOP)?),
+            startup,
             standard: [u64_at(STANDARD_INPUT), u64_at(STANDARD_OUTPUT), u64_at(STANDARD_ERROR)],
             token: Vec::new(),
             parent: 0,
             handles: Vec::new(),
         })
+    }
+
+    /// 这个进程自己启动参数里的桌面那一串
+    fn own_desktop_text(&self) -> String {
+        let at = |place: u64| self.memory.read_i64(place).map(|n| n as u64);
+        let text = || {
+            let desktop = at(self.this_process().peb + base_nt::start::PEB_PARAMETERS as u64)? + parameters::DESKTOP;
+            self.read_utf16(at(desktop + 8)?, at(desktop)? & 0xffff)
+        };
+        String::from_utf16_lossy(&text().unwrap_or_default())
     }
 
     /// 环境变量块：一条一条「名字=值」，各以 0 结尾，最后再一个 0（文档「CreateProcessW」的 lpEnvironment）。

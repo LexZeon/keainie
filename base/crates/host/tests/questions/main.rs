@@ -1523,6 +1523,7 @@ fn start_data_looks_like_real_windows() {
         input: 0x1234,
         output: 0x1238,
         error: 0x123c,
+        startup: &base_nt::start::Startup::default(),
     };
     // 8 个字节一格，才会按 8 对齐
     let mut block = vec![0u64; start.lay_out(0).unwrap().len() / 8];
