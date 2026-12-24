@@ -103,6 +103,10 @@ pub fn duplicate<H: Host>(
     attributes: u32,
     options: u32,
 ) -> Result<Handle, Status> {
+    // 平常都是自己复制给自己：不去认进程
+    if source_process == CURRENT_PROCESS && target_process == CURRENT_PROCESS {
+        return here(handles, source, access, attributes, options);
+    }
     let from = which(handles, source_process)?;
     let close_source = options & DUPLICATE_CLOSE_SOURCE != 0;
     if target_process == 0 {
@@ -129,6 +133,18 @@ pub fn duplicate<H: Host>(
         let elsewhere = elsewhere.ok_or(Status::NOT_IMPLEMENTED)?;
         return across(handles, elsewhere, from, source, to, access, attributes, options);
     }
+    here(handles, source, access, attributes, options)
+}
+
+/// 源和目标都是这个进程自己
+fn here<H: Host>(
+    handles: &Handles<Object<H>>,
+    source: Handle,
+    access: u32,
+    attributes: u32,
+    options: u32,
+) -> Result<Handle, Status> {
+    let close_source = options & DUPLICATE_CLOSE_SOURCE != 0;
     let same_access = options & DUPLICATE_SAME_ACCESS != 0;
     let same_attributes = options & DUPLICATE_SAME_ATTRIBUTES != 0;
     let given = HandleFlags::from_attributes(attributes);
