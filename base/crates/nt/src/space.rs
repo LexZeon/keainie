@@ -98,6 +98,8 @@ pub trait Pages {
     fn own(&self) -> Range<u64>;
     /// 占一段别人没用的地址，不许碰。`at` 是 None 就自己挑一个 64 KB 的整数倍；给了就只能是那里。占不到返回 None。
     fn reserve(&self, at: Option<u64>, size: u64) -> Option<u64>;
+    /// `range` 占不到时问：里面头一段被 macOS 用着的到哪里为止。只是问，什么也不占；问不出来答 None
+    fn taken_until(&self, range: &Range<u64>) -> Option<u64>;
     /// 把地址还给系统
     fn release(&self, at: u64, size: u64);
     /// 内容不要了，内存还给系统，地址留着：不许碰，以后再许碰时读到的是 0
@@ -871,7 +873,8 @@ impl<P: Pages> Space<P> {
         drop(self.kept());
         let mac_size = up(size, self.pages.page_size());
         // 映像自己占着的地方直接盖上去
-        // 别的指定地址的先整段占下来（底座留着的地方直接拿，缺的向 Mac 要，ADR 0219）再盖；不指定地址的先从留着的地方挑
+        // 别的指定地址的先整段占下来（底座留着的地方直接拿，缺的向 Mac 要，ADR 0219）再盖；不指定地址的先从留着的地方挑。
+        // 照上下限挑好的已经占着了（[`Space::find_low`]），不走这里
         let map = |at: Option<u64>| match at {
             Some(at) if self.use_kept(&(at..at + mac_size)) || self.hold(&(at..at + mac_size)) => {
                 self.pages.map_over(at, mac_size, section.source(), offset)
@@ -1015,7 +1018,7 @@ impl<P: Pages> Space<P> {
         Ok(status)
     }
 
-    /// 只能放在低地址的，挑一处；放在哪里都行的是 None。
+    /// 只能放在低地址的，挑一处（占好了的，见 [`Space::find_low`]）；放在哪里都行的是 None。
     fn low_for(
         &self,
         regions: &Regions<P::Source>,
@@ -1038,15 +1041,17 @@ impl<P: Pages> Space<P> {
     /// 现在空着、放得下这个映像的一处。只在 [`Image::settle`] 里调：映像还没定，躲开文件里写的地址（[`Image::not_at`]）。
     fn empty_place(&self, regions: &mut Regions<P::Source>, image: &Arc<Image<P::Source>>) -> Option<u64> {
         let held = self.keep_off(regions, Some(image.preferred()), image.size());
-        let at = self.low_for(regions, Some(image), image.size(), HIGHEST, false).ok().flatten().or_else(|| {
-            // 占着不还：问完「放在哪」再映射，中间别人（同一个进程里任何向 macOS 要内存的）拿不走
-            let size = up(image.size(), self.pages.page_size());
-            let usual = image.usual().map(|at| at..at + size);
-            let usual = usual.filter(|range| check_free(regions, range).is_ok() && self.hold(range));
-            let at = usual.map(|range| range.start).or_else(|| self.pages.reserve(None, size))?;
+        let size = up(image.size(), self.pages.page_size());
+        let low = self.low_for(regions, Some(image), image.size(), HIGHEST, false).ok().flatten();
+        let usual = || {
+            let range = image.usual().map(|at| at..at + size);
+            range.filter(|range| check_free(regions, range).is_ok() && self.hold(range)).map(|range| range.start)
+        };
+        let at = low.or_else(usual).or_else(|| self.pages.reserve(None, size));
+        // 占着不还：问完「放在哪」再映射，中间别人（同一个进程里任何向 macOS 要内存的）拿不走
+        if let Some(at) = at.filter(|at| !self.pages.own().contains(at)) {
             self.kept().push((at..at + size, Arc::downgrade(image)));
-            Some(at)
-        });
+        }
         self.let_go(regions, held);
         at
     }
@@ -1341,35 +1346,35 @@ impl<P: Pages> Space<P> {
         found.ok_or(Status::NO_MEMORY)
     }
 
-    /// 照表躲开占着的，在 `bounds` 里从低往高（`top_down` 从高往低）一处一处占，占到的头一处就是它。
-    /// Mac 自己用着的地方表里没有，要不到就挪一格再试
+    /// 照表躲开占着的，在 `bounds` 里从低往高（`top_down` 从高往低）一处一处占，占到的头一处就是它。Mac 自己用着的地方表里没有，
+    /// 从低往高的要不到再问到哪里为止，跨过去：Mac 进程里 63 GB 到 448 GB 一直占着，按要的大小一格格挪，小的永远跨不过去；
+    /// 从高往低的上面都是空的，挪一格再试
     fn reserve_in(&self, regions: &Regions<P::Source>, size: u64, bounds: Bounds, top_down: bool) -> Option<u64> {
-        /// 最多试几处
+        /// 最多让 Mac 挡几回
         const TRIES: usize = 4096;
         let Bounds { lowest, highest, align } = bounds;
         let mac_size = up(size, self.pages.page_size());
         let step = up(mac_size, align);
         let (first, last) = (up(lowest, align), down((highest + 1).checked_sub(mac_size)?, align));
         let mut at = if top_down { last } else { first };
-        for _ in 0..TRIES {
+        let mut tries = 0;
+        while tries < TRIES {
             if at < first || at > last {
                 return None;
             }
             let range = at..at + mac_size;
-            at = match regions.range(..range.end).next_back().filter(|(_, r)| r.end > at) {
-                Some((start, _)) if top_down => down(start.checked_sub(mac_size)?, align),
-                Some((_, taken)) => up(taken.end, align),
-                None => {
-                    self.give_up_kept(&range);
-                    if self.hold(&range) {
-                        return Some(at);
-                    }
-                    if top_down {
-                        at.checked_sub(step)?
-                    } else {
-                        at.checked_add(step)?
-                    }
-                }
+            if let Some((start, taken)) = regions.range(..range.end).next_back().filter(|(_, r)| r.end > at) {
+                at = if top_down { down(start.checked_sub(mac_size)?, align) } else { up(taken.end, align) };
+                continue;
+            }
+            self.give_up_kept(&range);
+            let Err(gap) = self.hold_or_gap(&range) else { return Some(at) };
+            tries += 1;
+            // 从挡着的那段中间起的都碰得到它。问不出来（刚好又空了，或者 Mac 上再往上没有地方了）就挪一格
+            at = match self.pages.taken_until(&gap) {
+                _ if top_down => at.checked_sub(step)?,
+                Some(end) => up(end.clamp(at + 1, HIGHEST + 1), align),
+                None => at.checked_add(step)?,
             };
         }
         None
@@ -1650,9 +1655,14 @@ impl<P: Pages> Space<P> {
     /// 以前只有一部分留着时，先把留着的还给 Mac 再整段要，中间那一下 Mac 那边别的线程能拿走刚还的（ADR 0219「后来」，顾问审 e2072b3）。
     /// 缺的哪一段要不到，这次要到的都还回去、留着的不动，答 false。整段在自己那段低地址里的本来就占着
     fn hold(&self, range: &Range<u64>) -> bool {
+        self.hold_or_gap(range).is_ok()
+    }
+
+    /// 和 [`Space::hold`] 一样，占不到时答是哪一段要不到
+    fn hold_or_gap(&self, range: &Range<u64>) -> Result<(), Range<u64>> {
         let own = self.pages.own();
         if own.start <= range.start && range.end <= own.end {
-            return true;
+            return Ok(());
         }
         let mut spare = self.spare();
         let pieces: Vec<Range<u64>> = spare
@@ -1673,13 +1683,13 @@ impl<P: Pages> Space<P> {
                 for got in &gaps[..i] {
                     self.pages.release(got.start, got.end - got.start);
                 }
-                return false;
+                return Err(gap.clone());
             }
         }
         for piece in &pieces {
             cut_spare(&mut spare, piece);
         }
-        true
+        Ok(())
     }
 
     /// 留着的地方里挑一块放得下 `size` 的，按 64 KB 对齐，拿出来：从低往高第一个放得下的；
@@ -1907,6 +1917,10 @@ mod tests {
         /// 设了的话，还给 Mac 的地方马上被 Mac 那边别的线程拿走（ADR 0219「后来」）
         grab: Cell<bool>,
         outsiders: RefCell<std::collections::BTreeSet<u64>>,
+        /// Mac 自己占着的几大段
+        mac: RefCell<Vec<Range<u64>>>,
+        /// 设了的话，视图盖不上（[`Pages::map_over`] 答 None）
+        refuse_views: Cell<bool>,
         /// 写回过的几段
         flushed: RefCell<Vec<(u64, u64)>>,
     }
@@ -1972,6 +1986,9 @@ mod tests {
         fn reserve(&self, at: Option<u64>, size: u64) -> Option<u64> {
             let start = at.unwrap_or(self.next.get());
             assert!(!self.own.contains(&start));
+            if self.mac.borrow().iter().any(|m| m.start < start + size && start < m.end) {
+                return None;
+            }
             if self
                 .each(start, size)
                 .any(|p| self.pages.borrow().contains_key(&p) || self.outsiders.borrow().contains(&p))
@@ -1983,6 +2000,14 @@ mod tests {
             }
             self.pages.borrow_mut().extend(self.each(start, size).map(|p| (p, Access::default())));
             Some(start)
+        }
+        fn taken_until(&self, range: &Range<u64>) -> Option<u64> {
+            let page = |p: &u64| *p..*p + self.page;
+            let (pages, outsiders, mac) = (self.pages.borrow(), self.outsiders.borrow(), self.mac.borrow());
+            let first = pages.range(range.clone()).map(|(p, _)| page(p)).next();
+            let taken = first.into_iter().chain(outsiders.range(range.clone()).map(page).next());
+            let mac = mac.iter().filter(|m| m.start < range.end && range.start < m.end).cloned();
+            taken.chain(mac).min_by_key(|r| r.start).map(|r| r.end)
         }
         fn release(&self, at: u64, size: u64) {
             assert!(!self.own.contains(&at));
@@ -2026,6 +2051,12 @@ mod tests {
         fn map_over(&self, at: u64, size: u64, source: &FakeSource, offset: u64) -> Option<u64> {
             let taken = |page: &u64| self.own.contains(page) || self.pages.borrow().contains_key(page);
             assert!(self.each(at, size).all(|page| taken(&page)), "没占就盖 {at:#x}");
+            if self.refuse_views.get() {
+                if !self.own.contains(&at) {
+                    self.release(at, size);
+                }
+                return None;
+            }
             self.clear(at, size);
             let pages = (0..size).step_by(PAGE as usize).map(|page| (at + page, (source.clone(), offset + page)));
             self.shared.borrow_mut().extend(pages);
@@ -2067,6 +2098,8 @@ mod tests {
             shared: RefCell::default(),
             grab: Cell::new(false),
             outsiders: RefCell::default(),
+            mac: RefCell::default(),
+            refuse_views: Cell::new(false),
             flushed: RefCell::default(),
         })
     }
@@ -2347,6 +2380,74 @@ mod tests {
         assert_eq!(here.origin_at(a + 0x1234), Ok(Origin::PageFile));
         let private = here.allocate(0, 0, 0x1000, MEM_RESERVE, PAGE_READWRITE).unwrap().start;
         assert_eq!(here.origin_at(private), Err(Status::INVALID_ADDRESS));
+    }
+
+    /// 视图带 8 GB 以上的下限（真 Windows 的 PH/map_req_low_*）：正好从下限起，再要就挨着往上；低处满了、上限又在 8 GB 以上的
+    /// （PH/full_low_map_zero_bits）也放得下。以前挑好的地方又占了一遍，一定失败，每失败一次漏掉一段
+    #[test]
+    fn views_can_ask_for_addresses_above_our_own_range() {
+        for mac in [0x1000, 0x4000] {
+            let s = space(mac);
+            let shared = section(0x10_0000, PAGE_READWRITE, false);
+            let call =
+                MapView { base: 0, zero_bits: 0, commit_size: 0, offset: 0, size: 0, top_down: false, protect: 4 };
+            let above = |lowest| MapViewMore { replace: false, place: Place { lowest, ..Place::default() } };
+            const LOWEST: u64 = 0x1000_0000_0000;
+            let view = |lowest| s.map_view_ex(&shared, call, above(lowest)).map(|(range, _)| range);
+            assert_eq!(view(LOWEST), Ok(LOWEST..LOWEST + 0x10_0000));
+            assert_eq!(view(LOWEST), Ok(LOWEST + 0x10_0000..LOWEST + 0x20_0000));
+            s.consistent();
+            // 盖不上：什么也不留下，那一段以后还要得到
+            s.pages.refuse_views.set(true);
+            for _ in 0..3 {
+                assert_eq!(view(LOWEST), Err(Status::NO_MEMORY));
+            }
+            s.consistent();
+            s.pages.refuse_views.set(false);
+            let next = LOWEST + 0x20_0000;
+            assert_eq!(s.allocate(next, 0, 0x10_0000, MEM_RESERVE, PAGE_READWRITE), Ok(next..next + 0x10_0000));
+            // 低处满了，只有上限的
+            while s.allocate(0, 0xf_ffff, 0x1_0000, MEM_RESERVE, PAGE_READWRITE).is_ok() {}
+            let bits = MapView { zero_bits: 0x3ff_ffff, ..call };
+            let (range, _) = s.map_view(&shared, bits).unwrap();
+            assert!(range.start >= OWN.end && range.end <= 0x400_0000, "{range:x?}");
+            s.consistent();
+        }
+    }
+
+    /// 带下限的（真 Windows 的 PH/req_low_*）：Mac 自己占着一大片的，跨过去，答不低于下限的头一处；程序自己在那里占了几千块也一样。
+    /// 以前要不到就只往上挪「这次的大小」，最多 4096 次
+    #[test]
+    fn a_lower_limit_steps_over_what_the_mac_uses() {
+        const MAC: Range<u64> = 0x10_0000_0000..0x70_0000_0000;
+        let s = space(PAGE);
+        // 两大段挨着，下面还有一小段，中间空着 128 KB
+        const SMALL: u64 = MAC.start - 0x3_0000;
+        s.pages.mac.borrow_mut().extend([SMALL..SMALL + PAGE, MAC.start..0x20_0000_0000, 0x20_0000_0000..MAC.end]);
+        let ask = |lowest, highest, size| {
+            let place = Place { lowest, highest, align: 0 };
+            s.allocate_ex(0, size, MEM_RESERVE, PAGE_READWRITE, place).map(|range| range.start)
+        };
+        let mut next = MAC.end;
+        for size in [0x1_0000, 0x10_0000, 0x400_0000] {
+            for lowest in [MAC.start, 0x20_0000_0000, 0x60_0000_0000] {
+                assert_eq!(ask(lowest, 0, size), Ok(next), "{lowest:#x} {size:#x}");
+                next += size;
+            }
+        }
+        // 中间的小空地不能跳过去
+        assert_eq!(ask(SMALL, 0, 0x3_0000), Ok(next));
+        assert_eq!(ask(SMALL, 0, 0x2_0000), Ok(SMALL + 0x1_0000));
+        // 上限以内没有空地的，真的放不了
+        assert_eq!(ask(MAC.start, MAC.end - 1, 0x1_0000), Err(Status::NO_MEMORY));
+        s.consistent();
+        // 程序自己的几千块不算 Mac 挡着的次数
+        let s = space(PAGE);
+        for n in 0..5000 {
+            let place = Place { lowest: 0x2_0000_0000, ..Place::default() };
+            let got = s.allocate_ex(0, 0x1_0000, MEM_RESERVE, PAGE_READWRITE, place).map(|range| range.start);
+            assert_eq!(got, Ok(0x2_0000_0000 + n * 0x1_0000), "第 {n} 块");
+        }
     }
 
     /// 笨办法：从低往高（`top_down` 从高往低）把一块块看过去，挑头一处放得下的

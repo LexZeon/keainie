@@ -273,7 +273,20 @@ extern "C" {
         most: *mut libc::c_int,
         inherit: libc::c_uint,
     ) -> libc::c_int;
+    /// <mach/mach_vm.h>：`at` 所在的、没有就是它后面头一段有人用着的，从哪里起、多大
+    fn mach_vm_region(
+        target: Port,
+        at: *mut u64,
+        size: *mut u64,
+        flavor: libc::c_int,
+        info: *mut libc::c_int,
+        count: *mut libc::c_uint,
+        object: *mut Port,
+    ) -> libc::c_int;
 }
+/// <mach/vm_region.h>：最省事的那一种，和它写回来几个 int
+const VM_REGION_BASIC_INFO_64: libc::c_int = 9;
+const VM_REGION_BASIC_INFO_COUNT_64: usize = 9;
 /// <mach/vm_statistics.h>、<mach/vm_inherit.h>
 const VM_FLAGS_OVERWRITE: libc::c_int = 0x4000;
 const VM_INHERIT_NONE: libc::c_uint = 2;
@@ -318,6 +331,18 @@ impl Pages for MacPages {
             }
         }
         Some(start)
+    }
+
+    fn taken_until(&self, range: &Range<u64>) -> Option<u64> {
+        let (mut at, mut size, mut object) = (range.start, 0, 0);
+        let mut info = [0; VM_REGION_BASIC_INFO_COUNT_64];
+        let mut count = info.len() as libc::c_uint;
+        // 安全：只问自己这个进程，写回来的都是这里的地方，info 有 count 个 int
+        let failed = unsafe {
+            let (me, info) = (mach_task_self_, info.as_mut_ptr());
+            mach_vm_region(me, &mut at, &mut size, VM_REGION_BASIC_INFO_64, info, &mut count, &mut object)
+        };
+        (failed == 0 && at < range.end).then(|| at.saturating_add(size))
     }
 
     fn release(&self, at: u64, size: u64) {
@@ -453,6 +478,26 @@ mod tests {
             error
         };
         assert!(error.is_none(), "{error:?}");
+    }
+
+    /// 带下限的（真 Windows 的 PH/req_low_64g）：Mac 进程里 63 GB 到 448 GB 一直占着，小的也要跨得过去；上限也在里面的真放不了
+    #[test]
+    fn a_lower_limit_steps_over_what_the_mac_keeps() {
+        let space = Space::new(MacPages::without_low());
+        for lowest in [0xf_c000_0000, 0x10_0000_0000, 0x20_0000_0000, 0x60_0000_0000] {
+            for size in [GRANULARITY, 0x10_0000, 0x400_0000] {
+                let place = Place { lowest, ..Place::default() };
+                let range = space.allocate_ex(0, size, MEM_RESERVE, PAGE_READWRITE, place).unwrap();
+                assert!(
+                    range.start >= lowest && range.start.is_multiple_of(GRANULARITY),
+                    "{lowest:#x} {size:#x} {range:x?}"
+                );
+                space.free(range.start, 0, MEM_RELEASE).unwrap();
+            }
+        }
+        let place = Place { lowest: 0x20_0000_0000, highest: 0x2f_ffff_ffff, align: 0 };
+        let got = space.allocate_ex(0, GRANULARITY, MEM_RESERVE, PAGE_READWRITE, place);
+        assert_eq!(got, Err(Status::NO_MEMORY));
     }
 
     /// Mac 自己用着的地方不能给程序：盖掉就坏了。
