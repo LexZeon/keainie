@@ -106,6 +106,10 @@ impl Completion {
     pub fn flags(&self) -> u32 {
         self.flags.load(Ordering::Relaxed)
     }
+    /// 关联了端口没有
+    pub fn has_port(&self) -> bool {
+        self.port.lock().unwrap_or_else(PoisonError::into_inner).is_some()
+    }
     /// 一次读写做完了：`value` 是程序给的 APC 参数（kernel32 的 OVERLAPPED），`synchronous` 是当场答了成功（不是 PENDING）
     pub fn done(&self, value: u64, status: Status, information: u64, synchronous: bool) {
         if value == 0 || synchronous && self.flags() & FILE_SKIP_COMPLETION_PORT_ON_SUCCESS != 0 {

@@ -2,7 +2,7 @@
 //! 套接字在 Mac 上怎么做。规矩（控制码、参数、地址、哪些事该记）在 [`base_nt::socket`]，这里管真的收发和等。
 //!
 //! 一个 Windows 套接字是一个 Mac 套接字，一律开成不阻塞的：先当场试一次，做不了（EAGAIN）又该等的，记在套接字上挂着。
-//! 整个进程一条「看着」的线程（[`engine`]，第一次有东西挂着才开），用 kqueue 看所有挂着东西的套接字（`man kqueue`，
+//! 整个进程一条「看着」的线程（[`crate::engine`]，第一次有东西挂着才开），用 kqueue 看所有挂着东西的套接字（`man kqueue`，
 //! EV_CLEAR：有新变化才说一次），有变化就把挂着的再试一遍，做完了照 [`Request::finish`] 告诉程序。
 //! 到时候的（poll 的超时、SO_RCVTIMEO）也归它。
 //!
@@ -11,19 +11,18 @@
 //!
 //! 答什么照真 Windows 的答案（`tools/nt-answers/net.c`，题目写成 Net/题）和公开文档「Windows Sockets 2」各函数。
 
-mod engine;
 mod mac;
 mod poll;
 
 pub use poll::watch;
 
+use crate::engine::{self, next_number, Watched};
 use crate::memory::ProgramMemory;
 use crate::request::Request;
 use base_nt::socket::{self, flag, status, Address, Buffer, Create, Messages, Opt, Record, SOCK_STREAM};
 use base_nt::{Event, Memory, Status};
 use std::collections::{BTreeMap, VecDeque};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -39,11 +38,6 @@ static HOOKS: OnceLock<Hooks> = OnceLock::new();
 /// 只认第一次给的
 pub fn set_hooks(hooks: Hooks) {
     let _ = HOOKS.set(hooks);
-}
-
-static NEXT: AtomicU64 = AtomicU64::new(1);
-fn next_number() -> u64 {
-    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 /// 连接到了哪一步
@@ -186,6 +180,15 @@ type Incoming = (OwnedFd, Option<Address>);
 
 /// 试了一次
 type Tried = Option<(Status, u64)>;
+
+impl Watched for Socket {
+    fn changed(self: Arc<Self>, side: usize) {
+        self.look_again(side);
+    }
+    fn timed_out(self: Arc<Self>, number: u64) {
+        self.give_up(number);
+    }
+}
 
 impl Socket {
     /// 打开了 `\Device\Afd`、还没建的
@@ -765,7 +768,7 @@ impl Socket {
         let status = request.wait();
         if !call.overlapped {
             if let Some(after) = state.timeout(Opt::ReceiveTimeout) {
-                engine::at(Instant::now() + after, engine::Timer::Request(Arc::downgrade(self), reading.number));
+                engine::at(Instant::now() + after, self.watched(), reading.number);
             }
         }
         state.reads.push_back(Reading { request, ..reading });
@@ -902,7 +905,7 @@ impl Socket {
                 if news {
                     // 正等着收的、看着的马上知道
                     drop(state);
-                    self.changed(0);
+                    self.look_again(0);
                 }
                 return status;
             }
@@ -916,7 +919,7 @@ impl Socket {
         let status = request.wait();
         if !overlapped {
             if let Some(after) = state.timeout(Opt::SendTimeout) {
-                engine::at(Instant::now() + after, engine::Timer::Request(Arc::downgrade(self), writing.number));
+                engine::at(Instant::now() + after, self.watched(), writing.number);
             }
         }
         state.writes.push_back(Writing { request, ..writing });
@@ -1153,8 +1156,14 @@ impl Socket {
         }
     }
 
+    /// 给引擎的
+    fn watched(self: &Arc<Self>) -> Weak<dyn Watched> {
+        let weak: Weak<Self> = Arc::downgrade(self);
+        weak
+    }
+
     /// 到时候了：还挂着的收、发答超时
-    fn timed_out(&self, number: u64) {
+    fn give_up(&self, number: u64) {
         let mut state = self.state();
         let reading = state.reads.iter().position(|r| r.number == number).and_then(|i| state.reads.remove(i));
         let writing = state.writes.iter().position(|w| w.number == number).and_then(|i| state.writes.remove(i));
@@ -1164,7 +1173,7 @@ impl Socket {
     }
 
     /// kqueue 说有变化（`side`：0 收、1 发）。没人在等这一边的话就不再看
-    fn changed(self: &Arc<Self>, side: usize) {
+    fn look_again(self: &Arc<Self>, side: usize) {
         let mut state = self.state();
         if state.closed {
             return;
@@ -1246,7 +1255,7 @@ impl Socket {
         for (side, wanted) in state.wanted().into_iter().enumerate() {
             if wanted && !state.armed[side] {
                 state.armed[side] = true;
-                engine::watch(self, side);
+                engine::watch(engine::Place { id: self.id, fd: self.fd }, self.watched(), side);
             }
         }
     }

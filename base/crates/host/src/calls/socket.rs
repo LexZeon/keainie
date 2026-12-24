@@ -380,7 +380,11 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.memory.can_write(iosb, 16) {
             return Status::ACCESS_VIOLATION;
         }
-        let mut count = file.storage().socket().map_or(0, |socket| socket.cancel(which, thread));
+        let mut count = match (file.storage().socket(), file.storage().pipe()) {
+            (Some(socket), _) => socket.cancel(which, thread),
+            (_, Some(end)) => end.cancel(which, thread),
+            _ => 0,
+        };
         // 盯着文件夹等变的（Window/watch_cancel）
         if let Some(watch) = file.storage().watching() {
             count += watch.cancel(|request| {

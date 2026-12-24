@@ -25,14 +25,12 @@ pub struct MacFile {
     remove: Option<std::path::PathBuf>,
     /// 普通文件：一次读不满只会是到了末尾
     regular: bool,
-    /// 命名管道建实例的那一端：实例跟着它走（ADR 0173）
-    pipe: Option<crate::pipes::End>,
+    /// 管道的一端：读写都归它（[`crate::pipes::End`]，ADR 0173）
+    pipe: Option<std::sync::Arc<crate::pipes::End>>,
+    /// 管道的根（`\??\pipe\`）：只能在上面等有空的实例
+    pipe_root: bool,
     /// 套接字（`\Device\Afd`）：收发都归它
     socket: Option<std::sync::Arc<crate::net::Socket>>,
-    /// 命名管道的两头：建好以后不变的（第 5、24 类）。别的管道、套接字是 None
-    facts: Option<base_nt::pipe::Facts>,
-    /// 命名管道现在的读法、等不等（第 23 类）
-    mode: std::sync::Mutex<Option<base_nt::pipe::Mode>>,
     /// 盘的根：列的时候没有 `.`、`..`（根上的 `..` 在 Mac 上是环境外面的文件夹）
     root: bool,
     /// 经只读挂着的文件夹、Fonts 里的链接开的（[`Found::read_only`]）：不能再给它起别的名字（[`link`]）
@@ -404,6 +402,9 @@ impl Drop for MacFile {
         if let Some(socket) = &self.socket {
             socket.close();
         }
+        if let Some(end) = &self.pipe {
+            end.close();
+        }
         if let Some(id) = self.id {
             // 最后一个句柄关了：这个文件对象的锁都放掉（NtLockFile/other_handle_after_owner_closed）。Mac 上的 OFD 锁跟着 fd 关掉放
             if LOCKED_FILES.load(std::sync::atomic::Ordering::Acquire) != 0 {
@@ -473,14 +474,13 @@ fn stat_of(fd: &OwnedFd) -> io::Result<libc::stat> {
     }
 }
 
-/// 命名管道的一端（ADR 0173）。`end` 是建实例的那一端带着的实例，或者打开的那一端记着的。
+/// 命名管道的一端（ADR 0173）：`end` 用的就是 `fd`
 pub(crate) fn wrap_pipe_end(
     fd: OwnedFd,
     keeps_position: bool,
-    facts: base_nt::pipe::Facts,
-    end: crate::pipes::End,
+    end: std::sync::Arc<crate::pipes::End>,
 ) -> io::Result<File<MacFile>> {
-    wrap_with(fd, keeps_position, None, Some(facts), Some(end), false, None)
+    wrap_with(fd, keeps_position, None, Some(end), false, None)
 }
 
 /// 开子进程时交过去要的（ADR 0211「后来」）：fd，和子进程重新包成文件时要的几项（[`Passed`]）。
@@ -494,8 +494,6 @@ pub fn to_inherit(file: &File<MacFile>) -> (BorrowedFd<'_>, Passed) {
     let keeps_position = matches!(file.kind(), Kind::Disk { keeps_position: true })
         || file.mode() & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT) != 0;
     let mac = file.storage();
-    // 交过去的是不带开头那个反斜杠的
-    let pipe = mac.pipe.as_ref().map(|end| end.name().get(1..).unwrap_or_default().to_vec());
     let socket = mac.socket.as_ref().and_then(|socket| socket.carried());
     let link = || match keep(mac.own_name()?, &mac.stat().ok()?, true).anchor? {
         Anchor::Link(id) => Some(id),
@@ -504,8 +502,7 @@ pub fn to_inherit(file: &File<MacFile>) -> (BorrowedFd<'_>, Passed) {
     let passed = Passed {
         keeps_position,
         root: mac.root,
-        facts: mac.facts,
-        pipe,
+        pipe: mac.pipe.as_ref().and_then(|end| end.handed()),
         socket,
         guarded: mac.guarded,
         link: link(),
@@ -521,10 +518,8 @@ pub struct Passed {
     pub keeps_position: bool,
     /// 是盘的根
     pub root: bool,
-    /// 命名管道的两头
-    pub facts: Option<base_nt::pipe::Facts>,
-    /// 命名管道的一头：管道的名字（不带开头的反斜杠；没有名字的是空的）。程序靠它在子进程里认出继承来的管道
-    pub pipe: Option<Vec<u16>>,
+    /// 底座自己的管道的一端
+    pub pipe: Option<crate::pipes::Handed>,
     /// 是套接字：那边照它接着用
     pub socket: Option<crate::net::Carried>,
     /// 经只读的地方开的（`MacFile::guarded`）：那边也不能拿它建硬链接
@@ -557,8 +552,8 @@ pub fn wrap_inherited(fd: OwnedFd, passed: Passed, access: u32) -> io::Result<Fi
         hides_links: passed.hides_links,
         hung: Vec::new(),
     };
-    let end = passed.pipe.map(|name| crate::pipes::End::Inherited(name.as_slice().into()));
-    let file = wrap_with(fd, passed.keeps_position, None, passed.facts, end, passed.root, Some(known))?;
+    let end = passed.pipe.map(|handed| crate::pipes::End::arrived(fd.as_raw_fd(), handed));
+    let file = wrap_with(fd, passed.keeps_position, None, end, passed.root, Some(known))?;
     let mode = if passed.keeps_position { base_nt::file::FILE_SYNCHRONOUS_IO_NONALERT } else { 0 };
     Ok(file.with_mode(mode))
 }
@@ -587,7 +582,7 @@ fn wrap_removing(
     root: bool,
     known: Option<Known>,
 ) -> io::Result<File<MacFile>> {
-    wrap_with(fd, keeps_position, remove, None, None, root, known)
+    wrap_with(fd, keeps_position, remove, None, root, known)
 }
 
 /// 记上一个打开：文件开着的数加一，找到经这个名字开的那一条（没有就加一条），返回第几条（ADR 0254）。
@@ -691,8 +686,7 @@ fn wrap_with(
     fd: OwnedFd,
     keeps_position: bool,
     remove: Option<std::path::PathBuf>,
-    facts: Option<base_nt::pipe::Facts>,
-    pipe: Option<crate::pipes::End>,
+    pipe: Option<std::sync::Arc<crate::pipes::End>>,
     root: bool,
     known: Option<Known>,
 ) -> io::Result<File<MacFile>> {
@@ -744,6 +738,9 @@ fn wrap_with(
         }
         None => 0,
     };
+    // 别的 Mac 程序给的管道（开程序时的标准输入、输出）也这样读写
+    let pipe =
+        pipe.or_else(|| (kind == Kind::Stream(Stream::Pipe)).then(|| crate::pipes::End::foreign(fd.as_raw_fd())));
     let owner = NEXT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     Ok(File::new(
         MacFile {
@@ -752,9 +749,8 @@ fn wrap_with(
             remove,
             regular,
             pipe,
+            pipe_root: false,
             socket: None,
-            facts,
-            mode: std::sync::Mutex::new(facts.map(|facts| facts.first_mode())),
             root,
             guarded,
             hides_links,
@@ -1449,10 +1445,18 @@ pub fn open_socket() -> Result<File<MacFile>, Status> {
 pub fn wrap_socket(fd: OwnedFd, socket: std::sync::Arc<crate::net::Socket>) -> io::Result<File<MacFile>> {
     let mut mac = wrap(fd, false)?.into_storage();
     mac.socket = Some(socket);
+    mac.pipe = None;
     let file = File::new(mac, Kind::Stream(Stream::Pipe));
     // 还没收发过的套接字，等它的句柄等不到（Net/handle）
     file.signal().reset();
     Ok(file)
+}
+
+/// 管道的根（`\??\pipe\`）：WaitNamedPipe 打开它，在上面等
+pub fn open_pipe_root(how: base_nt::file::Open) -> Result<File<MacFile>, Status> {
+    let mut mac = open_nul(how)?.into_storage();
+    mac.pipe_root = true;
+    Ok(File::new(mac, Kind::Stream(Stream::Null)))
 }
 
 /// Mac 打不开：没权限是 C0000022，刚被删了是 C0000034，别的没问过
@@ -1965,7 +1969,7 @@ impl MacFile {
                     Some(libc::EINTR) => {}
                     // 终端和管道可能被别的程序设成「满了不等」。Windows 这边没有这回事，替它等
                     Some(libc::EAGAIN) => self.wait_for_room(),
-                    _ => return Err(self.pipe_error(status_of(&error))),
+                    _ => return Err(status_of(&error)),
                 }
                 continue;
             }
@@ -2096,62 +2100,23 @@ impl MacFile {
         Ok(entries)
     }
 
-    /// 不是命名管道的，第 23、24 类答什么：盘上的 C000000D，设备 C0000003；套接字、Mac 那边来的管道没问过
-    fn not_a_named_pipe(&self) -> Status {
+    /// 不是管道的，第 23、24 类答什么：盘上的 C000000D，设备 C0000003（PI/disk、folder、nul）；套接字没问过
+    pub(crate) fn not_a_pipe(&self) -> Status {
         match self.id {
             Some(_) => Status::INVALID_PARAMETER,
-            None if self.socket.is_some() || self.is_mac_pipe() => Status::NOT_IMPLEMENTED,
+            None if self.socket.is_some() => Status::NOT_IMPLEMENTED,
             None => Status::INVALID_INFO_CLASS,
         }
     }
 
-    /// 打开的那一端连的那次已经被断开了的答 C00000B0
-    fn still_connected(&self) -> Result<(), Status> {
-        match &self.pipe {
-            Some(crate::pipes::End::Client(instance, connection))
-                if instance.upgrade().is_some_and(|instance| instance.connection() != *connection) =>
-            {
-                Err(Status::PIPE_DISCONNECTED)
-            }
-            _ => Ok(()),
-        }
+    /// 是管道的话，它的这一端
+    pub(crate) fn pipe(&self) -> Option<&Arc<crate::pipes::End>> {
+        self.pipe.as_ref()
     }
 
-    /// 是 Mac 的管道、套接字（不是终端、设备）
-    fn is_mac_pipe(&self) -> bool {
-        self.stat().is_ok_and(|stat| matches!(stat.st_mode & libc::S_IFMT, libc::S_IFIFO | libc::S_IFSOCK))
-    }
-
-    /// 命名管道建实例的那一端带着的实例；别的是 None
-    pub(crate) fn instance(&self) -> Option<&Arc<crate::pipes::Instance>> {
-        match &self.pipe {
-            Some(crate::pipes::End::Server(instance)) => Some(instance),
-            _ => None,
-        }
-    }
-
-    /// 命名管道的一头叫什么（[`crate::pipes::End::name`]）；不是命名管道的答 None
-    pub(crate) fn pipe_name(&self) -> Option<Vec<u16>> {
-        self.pipe.as_ref().map(crate::pipes::End::name)
-    }
-
-    /// 断开命名管道（建实例的那一端，[`crate::pipes::Instance::disconnect`]）；别的答 None
-    pub(crate) fn disconnect_pipe(&self) -> Option<Result<(), Status>> {
-        self.instance().map(|instance| instance.disconnect(self.raw()))
-    }
-
-    /// 写的时候对面没了（`status` 是 C00000B1）：打开的那一端连的那次已经被断开了（实例还在、号变了），答 C00000B0
-    /// （PipeListen/client_after_disconnect 233），不然照原样
-    fn pipe_error(&self, status: Status) -> Status {
-        match &self.pipe {
-            Some(crate::pipes::End::Client(instance, connection))
-                if status == Status::PIPE_CLOSING
-                    && instance.upgrade().is_some_and(|instance| instance.connection() != *connection) =>
-            {
-                Status::PIPE_DISCONNECTED
-            }
-            _ => status,
-        }
+    /// 是不是管道的根
+    pub(crate) fn is_pipe_root(&self) -> bool {
+        self.pipe_root
     }
 }
 
@@ -2160,6 +2125,9 @@ impl Storage for MacFile {
         self.root
     }
     fn write_here(&self, data: u64, len: u32) -> Result<(), Status> {
+        if let Some(end) = &self.pipe {
+            return end.now(1, data, len).map(drop);
+        }
         self.check_locks(|| self.position(), len, true)?;
         self.write_all(data, len, |from, part, _| unsafe { libc::write(self.raw(), from, part) })?;
         self.after_write()
@@ -2199,10 +2167,16 @@ impl Storage for MacFile {
     }
 
     fn listening(&self) -> bool {
-        self.instance().is_some_and(|instance| instance.listening())
+        self.pipe.as_ref().is_some_and(|end| end.connected() == Err(Status::PIPE_LISTENING))
     }
 
     fn read_here(&self, into: u64, len: u32) -> Result<u32, Status> {
+        if let Some(end) = &self.pipe {
+            // 对面关了的答读到 0（[`base_nt::file::read`] 按种类换成答什么）
+            return end
+                .now(0, into, len)
+                .or_else(|status| if status == Status::PIPE_BROKEN { Ok(0) } else { Err(status) });
+        }
         self.check_locks(|| self.position(), len, false)?;
         self.read_some(into, len, |to, part, _| unsafe { libc::read(self.raw(), to, part) })
     }
@@ -2214,106 +2188,18 @@ impl Storage for MacFile {
         })
     }
 
-    /// 能读多少问 FIONREAD；对面关了没有看 poll 报不报 POLLHUP（一对套接字对面关了就报，数据还在也报）；
-    /// 抄数据用套接字的 MSG_PEEK（`man recv`），不取走。底座的管道都是套接字（ADR 0173）；
-    /// 从终端接过来的 Mac 管道看不了数据，只要能读多少（PeekNamedPipe 不要数据时就是这样）照样答，要数据的答还没做。
     fn peek(&self, into: u64, len: u32) -> Result<Peeked, Status> {
-        let mut available: libc::c_int = 0;
-        if unsafe { libc::ioctl(self.raw(), libc::FIONREAD, &mut available) } != 0 {
-            return Err(status_of(&io::Error::last_os_error()));
-        }
-        let available = available.max(0) as u32;
-        let mut poll = libc::pollfd { fd: self.raw(), events: libc::POLLIN, revents: 0 };
-        // 安全：只有一个自己的 pollfd，不等
-        unsafe { libc::poll(&mut poll, 1, 0) };
-        let other_end_closed = poll.revents & libc::POLLHUP != 0;
-        let want = len.min(available);
-        // 有写监视时先放进自己的一块（为什么见 [`base_nt::space::watching`]）
-        let mut own = vec![0u8; if base_nt::space::watching() { want as usize } else { 0 }];
-        let to = if own.is_empty() { into as *mut c_void } else { own.as_mut_ptr().cast() };
-        let copied = match want {
-            0 => 0,
-            want => loop {
-                let got = unsafe { libc::recv(self.raw(), to, want as usize, libc::MSG_PEEK | libc::MSG_DONTWAIT) };
-                if got >= 0 {
-                    break got as u32;
-                }
-                let error = io::Error::last_os_error();
-                match error.raw_os_error() {
-                    Some(libc::EINTR) => continue,
-                    Some(libc::ENOTSOCK) => return Err(Status::NOT_IMPLEMENTED),
-                    _ => return Err(status_of(&error)),
-                }
-            },
-        };
-        let own = &own[..own.len().min(copied as usize)];
-        if !own.is_empty() && !crate::memory::ProgramMemory::new().write(into, own) {
-            return Err(Status::INVALID_USER_BUFFER);
-        }
-        Ok(Peeked { available, copied, other_end_closed })
-    }
-
-    /// 写出去对面还没读的几个字节，Mac 的套接字不说（`man getsockopt` 的 SO_NWRITE 只数自己这边还没送过去的），当都读了。
-    /// 实例跟着建它的那一端走：打开的那一端看不到它了，就是在别的进程里（算一个），或者关了（0 个，anon_write_closed）
-    fn pipe_local(&self) -> Result<[u32; 10], Status> {
-        use base_nt::pipe::{Now, State};
-        let facts = self.facts.ok_or_else(|| self.not_a_named_pipe())?;
-        let instance = match &self.pipe {
-            Some(crate::pipes::End::Server(instance)) => Some((instance.clone(), None)),
-            Some(crate::pipes::End::Client(instance, connection)) => {
-                instance.upgrade().map(|instance| (instance, Some(*connection)))
-            }
-            Some(crate::pipes::End::Inherited(_)) | None => None,
-        };
-        let peeked = self.peek(0, 0)?;
-        let state = match &instance {
-            // 断开了：客户端那头答 C00000B0（disconnected_client）
-            Some((instance, Some(connection))) if instance.connection() != *connection => {
-                return Err(Status::PIPE_DISCONNECTED);
-            }
-            Some((instance, _)) if instance.listening() => State::Listening,
-            Some((instance, None)) if instance.disconnected() => State::Disconnected,
-            _ if peeked.other_end_closed => State::Closing,
-            _ => State::Connected,
-        };
-        let instances = match &instance {
-            Some((instance, _)) => instance.siblings(),
-            None => u32::from(facts.server || state == State::Connected),
-        };
-        Ok(facts.local(Now { instances, readable: peeked.available, unread: 0, state }))
-    }
-
-    /// 断开了的客户端那头 C00000B0（PM/disconnected）
-    fn pipe_mode(&self) -> Result<base_nt::pipe::Mode, Status> {
-        self.still_connected()?;
-        self.mode.lock().unwrap_or_else(std::sync::PoisonError::into_inner).ok_or_else(|| self.not_a_named_pipe())
-    }
-
-    fn set_pipe_mode(&self, asked: [u32; 2]) -> Result<(), Status> {
-        let Some(facts) = self.facts else {
-            return Err(match self.not_a_named_pipe() {
-                Status::INVALID_INFO_CLASS => Status::INVALID_DEVICE_REQUEST,
-                status => status,
-            });
-        };
-        self.still_connected()?;
-        let wanted = facts.mode(asked)?;
-        let mut mode = self.mode.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        // 底座的管道是一串字节，不记一条消息到哪儿为止：换成按消息读还没做
-        if wanted.messages && !mode.is_some_and(|now| now.messages) {
-            return Err(Status::NOT_IMPLEMENTED);
-        }
-        *mode = Some(wanted);
-        Ok(())
+        self.pipe.as_ref().ok_or(Status::NOT_IMPLEMENTED)?.peek(into, len)
     }
 
     /// 普通文件：分配量是 Mac 上真占的块（`man stat` 的 st_blocks，每块 512 字节；APFS 按 4 KB 分，8 字节的文件正好 0x1000，
     /// 和真 Windows 一样），链接数照实。文件夹：分配量、文件尾都是 0，1 个链接（Mac 上文件夹的链接数是另一回事）。
-    /// 待删：设成了关掉时删除、还开着的是真的（ADR 0249）。命名管道的两头照 [`base_nt::pipe::standard`]：文件尾是这一头
-    /// 现在能读的字节数（`man ioctl` 的 FIONREAD，套接字收着还没读的）。别的管道、控制台还没问，答还没做。
+    /// 待删：设成了关掉时删除、还开着的是真的（ADR 0249）。管道的两头照 [`base_nt::pipe::standard`]：文件尾是这一头
+    /// 现在能读的字节数。控制台还没问，答还没做。
     fn standard(&self) -> Result<Standard, Status> {
-        if let Some(facts) = self.facts {
-            return Ok(base_nt::pipe::standard(facts.quota(), self.peek(0, 0)?.available.into()));
+        if let Some(end) = &self.pipe {
+            let readable = end.peek(0, 0).map_or(0, |seen| seen.available);
+            return Ok(base_nt::pipe::standard(end.shape().quota(), readable.into()));
         }
         let stat = self.stat()?;
         let (allocation, end_of_file, links, directory) = match stat.st_mode & libc::S_IFMT {
@@ -2547,6 +2433,9 @@ impl Storage for MacFile {
         if self.symlink == Some(Points::File) {
             return Ok(());
         }
+        if let Some(end) = &self.pipe {
+            return end.flush();
+        }
         if !self.regular {
             return Err(Status::NOT_IMPLEMENTED);
         }
@@ -2754,14 +2643,13 @@ mod tests {
         assert!(passed.keeps_position);
         let child = wrap_inherited(fd.try_clone_to_owned().unwrap(), passed, 0).unwrap();
         assert_ne!(child.mode() & base_nt::file::FILE_SYNCHRONOUS_IO_NONALERT, 0);
-        assert!(!base_nt::file::would_wait(&child));
         // 异步打开的照旧异步，没数据时挂着读
         let (reader, _writer) = socket_pair().unwrap();
         let parent = wrap(reader, false).unwrap();
         let (fd, passed) = to_inherit(&parent);
         assert!(!passed.keeps_position);
         let child = wrap_inherited(fd.try_clone_to_owned().unwrap(), passed, 0).unwrap();
-        assert!(base_nt::file::would_wait(&child));
+        assert_eq!(child.mode() & base_nt::file::FILE_SYNCHRONOUS_IO_NONALERT, 0);
     }
 
     /// 第四十一批 NtQueryInformationFile/standard_file、standard_dir（四份真 Windows 一样）：

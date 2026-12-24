@@ -269,10 +269,15 @@ impl Status {
     /// 管道的实例都有人连着了，不能再打开另一端
     pub const PIPE_NOT_AVAILABLE: Status = Status(0xC000_00AC);
     /// 管道还没人连上
-    pub const PIPE_EMPTY: Status = Status(0xC000_00D9);
     pub const PIPE_LISTENING: Status = Status(0xC000_00B3);
     /// 管道的另一端关了
     pub const PIPE_BROKEN: Status = Status(0xC000_014B);
+    /// 不等的管道里没有东西可读（[MS-ERREF] 的 NTSTATUS 表 STATUS_PIPE_EMPTY，ReadFile 答 232，Pipes/nowait_read_empty）
+    pub const PIPE_EMPTY: Status = Status(0xC000_00D9);
+    /// 管道里还有没读走的，不能一写一读（[MS-ERREF] 的 STATUS_PIPE_BUSY，TransactNamedPipe 答 231，Pipes/transact_unread）
+    pub const PIPE_BUSY: Status = Status(0xC000_00AE);
+    /// 等够了（[MS-ERREF] 的 STATUS_IO_TIMEOUT，WaitNamedPipe 答 121，Pipes/wait_busy）
+    pub const IO_TIMEOUT: Status = Status(0xC000_00B5);
     /// 管道现在这个样子做不了（[MS-FSCC]「FSCTL_PIPE_PEEK Reply」）
     pub const INVALID_PIPE_STATE: Status = Status(0xC000_00AD);
     /// 不是重解析点（NtFsControlFile/not_a_reparse_point）

@@ -1,27 +1,37 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! 看着所有挂着东西的套接字的那条线程：kqueue（`man kqueue`）加一张到时候的表。
+//! 看着所有挂着东西的套接字、管道的那条线程：kqueue（`man kqueue`）加一张到时候的表。
 //!
-//! 每个套接字收、发两边各登记一次，都带 EV_CLEAR：有新变化才说一次，数据还在那里不会一直说。挂着的都是先试过、
-//! 做不了才挂的，而试和处理变化拿的是同一把锁，所以不会漏：变化在试以前来的，试就成了；在试以后来的，会再试一遍。
+//! 套接字收、发两边各登记一次，都带 EV_CLEAR：有新变化才说一次，数据还在那里不会一直说。管道每挂一次登记一次
+//! （EV_ONESHOT）：不挂着的时候，读写再多也不来吵这条线程。挂着的都是先试过、做不了才挂的，而试和处理变化拿的是同一把锁，
+//! 所以不会漏：变化在试以前来的，试就成了；在试以后来的，会再试一遍。
 
-use super::{poll, Socket};
 use std::collections::{BTreeMap, HashMap};
 use std::os::fd::RawFd;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Instant;
 
-/// 到时候要做的
-pub enum Timer {
-    /// poll 等够了
-    Poll(Weak<poll::Poll>),
-    /// SO_RCVTIMEO、SO_SNDTIMEO：套接字上第几号请求
-    Request(Weak<Socket>, u64),
+/// 引擎看着的：一个套接字、管道的一头、一次 poll
+pub trait Watched: Send + Sync {
+    /// 收（0）、发（1）那一边有变化
+    fn changed(self: Arc<Self>, side: usize);
+    /// 登记的时候到了。`number` 是哪一号请求
+    fn timed_out(self: Arc<Self>, number: u64);
 }
+
+/// 到时候要叫谁、第几号
+type Timer = (Weak<dyn Watched>, u64);
 
 struct Engine {
     queue: RawFd,
-    sockets: Mutex<HashMap<u64, Weak<Socket>>>,
+    watched: Mutex<HashMap<u64, Weak<dyn Watched>>>,
     timers: Mutex<BTreeMap<(Instant, u64), Timer>>,
+}
+
+/// 整个进程里不重样的号码
+pub fn next_number() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 /// 叫醒那条线程用的（EVFILT_USER 的号）
@@ -37,7 +47,7 @@ fn engine() -> &'static Engine {
         unsafe { libc::fcntl(queue, libc::F_SETFD, libc::FD_CLOEXEC) };
         change(queue, WAKE, libc::EVFILT_USER, libc::EV_ADD | libc::EV_CLEAR, 0, 0);
         std::thread::spawn(|| engine().run());
-        Engine { queue, sockets: Mutex::default(), timers: Mutex::default() }
+        Engine { queue, watched: Mutex::default(), timers: Mutex::default() }
     })
 }
 
@@ -55,11 +65,27 @@ fn filter(side: usize) -> i16 {
     }
 }
 
-/// 看着这个套接字的一边。已经有动静的话马上会说一次
-pub fn watch(socket: &Arc<Socket>, side: usize) {
+/// 看着的一样东西：几号、哪个 fd
+#[derive(Clone, Copy)]
+pub struct Place {
+    pub id: u64,
+    pub fd: RawFd,
+}
+
+/// 一直看着这一边，有新变化就说。已经有动静的话马上会说一次
+pub fn watch(place: Place, what: Weak<dyn Watched>, side: usize) {
+    add(place, what, side, libc::EV_CLEAR);
+}
+
+/// 只看一次：说过一次就不看了。已经有动静的话马上会说
+pub fn watch_once(place: Place, what: Weak<dyn Watched>, side: usize) {
+    add(place, what, side, libc::EV_ONESHOT);
+}
+
+fn add(place: Place, what: Weak<dyn Watched>, side: usize, how: u16) {
     let engine = engine();
-    engine.sockets().insert(socket.id, Arc::downgrade(socket));
-    change(engine.queue, socket.fd as usize, filter(side), libc::EV_ADD | libc::EV_CLEAR, 0, socket.id);
+    engine.watched().insert(place.id, what);
+    change(engine.queue, place.fd as usize, filter(side), libc::EV_ADD | how, 0, place.id);
 }
 
 /// 不看了
@@ -67,19 +93,19 @@ pub fn unwatch(fd: RawFd, side: usize) {
     change(engine().queue, fd as usize, filter(side), libc::EV_DELETE, 0, 0);
 }
 
-/// 套接字关了（登记的跟着 fd 没了）
+/// 关了（登记的跟着 fd 没了）
 pub fn forget(id: u64) {
     if let Some(engine) = ENGINE.get() {
-        engine.sockets().remove(&id);
+        engine.watched().remove(&id);
     }
 }
 
-/// 到 `at` 时做 `timer`。答的号码拿来取消（[`cancel`]）
-pub fn at(at: Instant, timer: Timer) -> (Instant, u64) {
+/// 到 `at` 时叫 `what`（[`Watched::timed_out`]）。答的号码拿来取消（[`cancel`]）
+pub fn at(at: Instant, what: Weak<dyn Watched>, number: u64) -> (Instant, u64) {
     let engine = engine();
-    let key = (at, super::next_number());
+    let key = (at, next_number());
     let mut timers = engine.timers();
-    timers.insert(key, timer);
+    timers.insert(key, (what, number));
     let first = timers.keys().next() == Some(&key);
     drop(timers);
     if first {
@@ -93,8 +119,8 @@ pub fn cancel(key: (Instant, u64)) {
 }
 
 impl Engine {
-    fn sockets(&self) -> MutexGuard<'_, HashMap<u64, Weak<Socket>>> {
-        self.sockets.lock().unwrap_or_else(PoisonError::into_inner)
+    fn watched(&self) -> MutexGuard<'_, HashMap<u64, Weak<dyn Watched>>> {
+        self.watched.lock().unwrap_or_else(PoisonError::into_inner)
     }
     fn timers(&self) -> MutexGuard<'_, BTreeMap<(Instant, u64), Timer>> {
         self.timers.lock().unwrap_or_else(PoisonError::into_inner)
@@ -120,10 +146,10 @@ impl Engine {
                     libc::EVFILT_WRITE => 1,
                     _ => continue,
                 };
-                // 号码对不上的（套接字关了、fd 又给了别人）找不到，不管
-                let socket = self.sockets().get(&(event.udata as usize as u64)).and_then(Weak::upgrade);
-                if let Some(socket) = socket {
-                    socket.changed(side);
+                // 号码对不上的（关了、fd 又给了别人）找不到，不管
+                let what = self.watched().get(&(event.udata as usize as u64)).and_then(Weak::upgrade);
+                if let Some(what) = what {
+                    what.changed(side);
                 }
             }
             self.ring();
@@ -141,17 +167,8 @@ impl Engine {
                     _ => return,
                 }
             };
-            match first {
-                Timer::Poll(poll) => {
-                    if let Some(poll) = poll.upgrade() {
-                        poll.time_out();
-                    }
-                }
-                Timer::Request(socket, number) => {
-                    if let Some(socket) = socket.upgrade() {
-                        socket.timed_out(number);
-                    }
-                }
+            if let (Some(what), number) = (first.0.upgrade(), first.1) {
+                what.timed_out(number);
             }
         }
     }

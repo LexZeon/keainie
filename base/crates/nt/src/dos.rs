@@ -19,6 +19,8 @@ pub enum Target {
     Socket,
     /// `\??\pipe\名字`：命名管道（ADR 0173）。名字照程序写的，大小写由管道那边不分
     Pipe(Vec<u16>),
+    /// `\??\pipe\` 自己：等有空的实例（WaitNamedPipe）在它上面问
+    PipeRoot,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,9 +116,7 @@ fn on_a_drive(text: &[u16], hops: u32) -> Result<Root<'_>, Status> {
         None => (rest, None),
     };
     if let (true, Some(name)) = (same_letters(device, "pipe"), below) {
-        // `\??\pipe\` 后面没有名字：C0000033（NtCreateNamedPipeFile/pipe_folder_itself）
-        let named = if name.is_empty() { Err(Status::OBJECT_NAME_INVALID) } else { Ok(Target::Pipe(name.to_vec())) };
-        return named.map(Root::Other);
+        return Ok(Root::Other(if name.is_empty() { Target::PipeRoot } else { Target::Pipe(name.to_vec()) }));
     }
     match rest {
         [letter, colon, after @ ..] if *colon == u16::from(b':') && is_letter(*letter) => {
@@ -188,7 +188,7 @@ mod tests {
         assert_eq!(parse_str(r"\??\C:\a\b.txt."), file(b'C', &["a", "b.txt."], false));
         assert_eq!(parse_str(r"\??\nul"), Ok(Target::Nul));
         assert_eq!(parse_str(r"\??\PIPE\a\b"), Ok(Target::Pipe("a\\b".encode_utf16().collect())));
-        assert_eq!(parse_str(r"\??\pipe\"), Err(Status::OBJECT_NAME_INVALID));
+        assert_eq!(parse_str(r"\??\pipe\"), Ok(Target::PipeRoot));
         assert_eq!(parse_str(r"\??\missing\pipe"), Err(Status::OBJECT_PATH_NOT_FOUND));
         assert_eq!(parse_str(r"\??\missing"), Err(Status::OBJECT_NAME_NOT_FOUND));
         assert_eq!(parse_str(r"\??\C:"), Err(Status::INVALID_PARAMETER));

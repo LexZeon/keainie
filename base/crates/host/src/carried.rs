@@ -5,7 +5,9 @@
 // arm64 上只有测试用
 #![cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 
+use crate::pipes::Handed;
 use base_nt::handles::HandleFlags;
+use base_nt::pipe::{Mode, Shape};
 use base_nt::shared::Shared;
 
 /// 对象到了别的进程怎么重新做出来
@@ -71,35 +73,36 @@ impl Body {
         body.0.extend_from_slice(&carried.security);
         body
     }
+    /// 管道的样子
+    pub(crate) fn shape(self, shape: &Shape) -> Body {
+        self.number(shape.share)
+            .number(shape.most)
+            .byte(shape.message.into())
+            .number(shape.inbound)
+            .number(shape.outbound)
+    }
+    /// 管道的一端
+    pub(crate) fn pipe_end(self, end: &Handed) -> Body {
+        let body = self.byte(end.server.into()).shape(&end.shape).number(end.mode.pack()).number(end.other);
+        body.maybe(end.left.map(u64::from)).text(&end.name)
+    }
+    /// 一串 UTF-16
+    pub(crate) fn text(self, text: &[u16]) -> Body {
+        let mut body = self.number(text.len() as u32);
+        body.0.extend(text.iter().flat_map(|unit| unit.to_le_bytes()));
+        body
+    }
     fn what(self, what: &What) -> Body {
         match what {
             What::Event(s) => self.byte(1).number(s.index).wide(s.serial),
             What::Semaphore(s) => self.byte(2).number(s.index).wide(s.serial),
             What::Mutant(s) => self.byte(3).number(s.index).wide(s.serial),
-            What::File(crate::files::Passed {
-                keeps_position,
-                root,
-                facts,
-                pipe,
-                socket,
-                guarded,
-                hides_links,
-                link,
-            }) => {
+            What::File(crate::files::Passed { keeps_position, root, pipe, socket, guarded, hides_links, link }) => {
                 let body = self.byte(4).byte((*keeps_position).into()).byte((*root).into());
                 let body = body.byte((*guarded).into()).byte((*hides_links).into());
                 let body = body.byte(link.is_some().into()).wide(link.unwrap_or(0));
-                let body = match facts {
-                    None => body.byte(0),
-                    Some(f) => [f.kind, f.read_mode, f.share, f.most, f.inbound, f.outbound, f.server.into()]
-                        .iter()
-                        .fold(body.byte(1), |body, &n| body.number(n)),
-                };
-                // 管道的名字：几个字加一（0 是不是管道），后面跟着名字
-                let units = pipe.as_deref().unwrap_or_default();
-                let mut body = body.number(pipe.as_ref().map_or(0, |name| name.len() as u32 + 1));
-                body.0.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
-                body.wide(socket.map_or(0, |socket| socket.pack()))
+                let body = body.wide(socket.map_or(0, |socket| socket.pack())).byte(pipe.is_some().into());
+                pipe.iter().fold(body, |body, pipe| body.pipe_end(pipe))
             }
             What::Section(shape) => self.byte(5).number(shape.protect).number(shape.attributes).wide(shape.size),
             What::Process(mac, exit) => self.byte(6).number(*mac).maybe(exit.map(u64::from)),
@@ -147,6 +150,31 @@ impl<'a> Fields<'a> {
         self.0 = rest;
         Some(Carried { what, security: security.to_vec() })
     }
+    pub(crate) fn shape(&mut self) -> Option<Shape> {
+        Some(Shape {
+            share: self.number()?,
+            most: self.number()?,
+            message: self.byte()? != 0,
+            inbound: self.number()?,
+            outbound: self.number()?,
+        })
+    }
+    pub(crate) fn pipe_end(&mut self) -> Option<Handed> {
+        Some(Handed {
+            server: self.byte()? != 0,
+            shape: self.shape()?,
+            mode: Mode::unpack(self.number()?),
+            other: self.number()?,
+            left: self.maybe()?.map(|left| left as u32),
+            name: self.text()?,
+        })
+    }
+    pub(crate) fn text(&mut self) -> Option<Vec<u16>> {
+        let length = (self.number()? as usize).checked_mul(2)?;
+        let (text, rest) = self.0.split_at_checked(length)?;
+        self.0 = rest;
+        Some(text.chunks_exact(2).map(|unit| u16::from_le_bytes([unit[0], unit[1]])).collect())
+    }
     fn what(&mut self) -> Option<What> {
         Some(match self.byte()? {
             1 => What::Event(self.shared()?),
@@ -158,23 +186,8 @@ impl<'a> Fields<'a> {
                 guarded: self.byte()? != 0,
                 hides_links: self.byte()? != 0,
                 link: Some((self.byte()?, self.wide()?)).filter(|(has, _)| *has != 0).map(|(_, id)| id),
-                facts: match self.byte()? {
-                    0 => None,
-                    _ => Some(base_nt::pipe::Facts {
-                        kind: self.number()?,
-                        read_mode: self.number()?,
-                        share: self.number()?,
-                        most: self.number()?,
-                        inbound: self.number()?,
-                        outbound: self.number()?,
-                        server: self.number()? != 0,
-                    }),
-                },
-                pipe: match self.number()? {
-                    0 => None,
-                    count => Some((1..count).map(|_| self.bytes().map(u16::from_le_bytes)).collect::<Option<_>>()?),
-                },
                 socket: crate::net::Carried::unpack(self.wide()?),
+                pipe: if self.byte()? != 0 { Some(self.pipe_end()?) } else { None },
             }),
             5 => {
                 let (protect, attributes, size) = (self.number()?, self.number()?, self.wide()?);
@@ -193,21 +206,23 @@ mod tests {
     #[test]
     fn everything_carried_reads_back_the_same() {
         let shared = Shared { index: 7, serial: 0x1_2345_6789 };
-        let passed = |facts: Option<base_nt::pipe::Facts>| {
-            let pipe = facts.map(|_| "LOCAL\\雪".encode_utf16().collect());
-            crate::files::Passed {
-                keeps_position: true,
-                root: false,
-                facts,
-                pipe,
-                socket: None,
-                guarded: true,
-                hides_links: false,
-                link: None,
-            }
+        let passed = |pipe| crate::files::Passed {
+            keeps_position: true,
+            root: false,
+            pipe,
+            socket: None,
+            guarded: true,
+            hides_links: false,
+            link: None,
         };
-        let facts =
-            base_nt::pipe::Facts { kind: 1, read_mode: 1, share: 3, most: 4, inbound: 5, outbound: 6, server: true };
+        let handed = |left: Option<u32>| Handed {
+            server: left.is_some(),
+            name: "管道\\A".encode_utf16().collect(),
+            shape: Shape { share: 3, most: 255, message: true, inbound: 1, outbound: 2 },
+            mode: Mode { message: true, no_wait: left.is_none() },
+            left,
+            other: 1234,
+        };
         let socket = crate::net::Carried {
             create: base_nt::socket::Create { family: 23, kind: 1, protocol: 6 },
             listening: true,
@@ -221,9 +236,10 @@ mod tests {
             What::Semaphore(shared),
             What::Mutant(shared),
             What::File(passed(None)),
-            What::File(passed(Some(facts))),
+            What::File(passed(Some(handed(None)))),
+            What::File(passed(Some(handed(Some(9))))),
             What::File(crate::files::Passed { socket: Some(socket), ..passed(None) }),
-            What::File(crate::files::Passed { pipe: Some(Vec::new()), ..passed(None) }),
+            What::File(passed(Some(Handed { name: Vec::new(), ..handed(None) }))),
             What::File(crate::files::Passed { guarded: false, hides_links: true, link: Some(7), ..passed(None) }),
             What::Section(shape),
             What::Process(123, None),

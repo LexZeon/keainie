@@ -152,6 +152,9 @@ impl crate::peer::Owner for Calls<Mac, Current> {
     fn write_picture(&self, top: u32, r: base_nt::metrics::Rect, parts: &[base_nt::metrics::Rect], pixels: &[u32]) {
         self.take_strokes(top, r, parts, pixels);
     }
+    fn pipes(&self) -> &crate::pipes::Pipes {
+        &self.pipes
+    }
 }
 
 impl ThisProcess for Current {

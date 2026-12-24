@@ -16,6 +16,7 @@ pub mod cocoa;
 #[cfg(feature = "count")]
 pub mod count;
 pub mod display;
+mod engine;
 pub mod files;
 pub mod fonts;
 pub mod gdi;

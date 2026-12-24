@@ -387,7 +387,7 @@ fn an_event_is_told_once_until_the_program_reads() {
     client.take_events(Some(&event)).unwrap();
     sending(b"e").send(&server, None);
     until(|| client.available() == Ok(5));
-    client.changed(0);
+    client.clone().changed(0);
     assert!(!event.is_set(), "没读过，不再说");
     assert_eq!(Call::new(2).receive(&client, true, 0), Status::SUCCESS);
     assert!(event.is_set(), "读了还有剩的，马上再说");

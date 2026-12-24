@@ -192,6 +192,7 @@ mod more;
 mod ownmenu;
 mod paint;
 mod params;
+mod pipe;
 mod timer;
 mod tokens;
 mod vmem;
@@ -842,6 +843,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtFsControlFile" => Self::fs_control,
             "NtCancelIoFile" => Self::cancel_io,
             "NtCancelIoFileEx" => Self::cancel_io_ex,
+            "NtCancelSynchronousIoFile" => Self::cancel_synchronous_io,
             "NtDeviceIoControlFile" => Self::device_control,
             "NtDelayExecution" => Self::delay_execution,
             "NtQueryTimerResolution" => Self::query_timer_resolution,
@@ -2620,52 +2622,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         result.err().unwrap_or(Status::SUCCESS)
     }
 
-    /// 异步打开的管道现在没有东西可读：真 Windows 马上答 PENDING，有了才读完、写 IO_STATUS_BLOCK、触发事件、放完成端口的包
-    /// （IoCompletion/pipe_read、pipe_read_nothing_yet、pipe_read_packet、pipe_read_result，v5-22）。
-    /// 另起一条 Mac 线程去等着读：Mac 的 read 直接写进程序给的地方。别的情况答 `None`，照常当场读
-    fn read_later(
-        &self,
-        file: &Arc<file::File<crate::files::MacFile>>,
-        access: u32,
-        call: &Read,
-        value: u64,
-    ) -> Option<Status> {
-        if access & file::FILE_READ_DATA == 0
-            || !file::would_wait(file)
-            || !self.memory.can_write(call.io_status_block, 16)
-        {
-            return None;
-        }
-        let event = match call.event {
-            0 => None,
-            handle => match self.handles.get(handle) {
-                Ok(Opened { object: Object::Event(event), .. }) => Some(event),
-                _ => return None,
-            },
-        };
-        if let Some(event) = &event {
-            event.reset();
-        }
-        let (file, buffer, length, io_status_block) = (file.clone(), call.buffer, call.length, call.io_status_block);
-        std::thread::spawn(move || {
-            let (status, got) = match file.read_now(buffer, length) {
-                Ok(0) if length != 0 => (Status::PIPE_BROKEN, 0),
-                Ok(got) => (Status::SUCCESS, got),
-                Err(status) => (status, 0),
-            };
-            let mut result = [0; 16];
-            result[..4].copy_from_slice(&status.0.to_ne_bytes());
-            result[8..].copy_from_slice(&u64::from(got).to_ne_bytes());
-            ProgramMemory::new().write(io_status_block, &result);
-            if let Some(event) = event {
-                event.set();
-            }
-            file.completion().done(value, status, got.into(), false);
-            wait::changed();
-        });
-        Some(Status::PENDING)
-    }
-
     /// 一次读写做完了，文件关联了 IO 完成端口的放一个包（[`completion::Completion::done`]）。`value` 是 APC 参数
     fn completed(file: &Found<H>, value: u64, status: Status, information: u64, synchronous: bool) {
         if value == 0 {
@@ -2991,6 +2947,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 base_nt::dos::Target::Socket => crate::files::open_socket()?,
                 // 打开管道的另一端（NtCreateNamedPipeFile/open_other_end，ADR 0173）
                 base_nt::dos::Target::Pipe(name) => self.pipes.open(&name, how)?,
+                base_nt::dos::Target::PipeRoot => crate::files::open_pipe_root(how)?,
                 base_nt::dos::Target::File(path) => {
                     let itself = options & file::FILE_OPEN_REPARSE_POINT != 0;
                     let found = crate::files::find_to_open(&self.drives, &path, how, itself)?;
@@ -3031,6 +2988,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 base_nt::dos::Target::Socket => (crate::files::open_socket()?, file::FILE_OPENED),
                 // 管道的另一端：和 NtOpenFile 一样。怎么建（disposition）对管道有什么用还没问过，都当打开
                 base_nt::dos::Target::Pipe(name) => (self.pipes.open(&name, how.open)?, file::FILE_OPENED),
+                base_nt::dos::Target::PipeRoot => (crate::files::open_pipe_root(how.open)?, file::FILE_OPENED),
                 base_nt::dos::Target::File(path) => match locate(&self.drives, &path)? {
                     Place::Found(found) => match file::decide(how.disposition, Some(found.folder))? {
                         (Action::Open { empty }, information) => {
@@ -3069,7 +3027,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 文档「NtCreateNamedPipeFile function」的 14 个参数：句柄放在哪、权限、OBJECT_ATTRIBUTES、IOSB、共享方式、怎么建、选项、
     /// 管道类型、读的方式、完成的方式、最多几个实例、进来和出去的配额、默认超时（ADR 0173）。
-    /// 完成的方式、配额、超时的长短还没管：读写走 Mac 的套接字，有多少给多少。
+    /// 配额只记着答，写多少才等看 Mac 的套接字（见 [`crate::pipes`]）。
     /// 先查的和 `NtOpenFile` 一样（/null_handle、/null_iosb）；成功时 IOSB 是 {0, FILE_CREATED 或 FILE_OPENED}，不成的时候都不动。
     fn create_named_pipe(&self, a: &Arguments) -> Status {
         let create = || {
@@ -3083,15 +3041,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 options: a.get(6) as u32,
                 pipe_type: a.get(7) as u32,
                 read_mode: a.get(8) as u32,
+                completion: a.get(9) as u32,
                 most: a.get(10) as u32,
                 inbound: a.get(11) as u32,
                 outbound: a.get(12) as u32,
-                timeout: a.get(13) != 0,
+                timeout: match a.get(13) {
+                    0 => None,
+                    at => Some(self.memory.read_i64(at).ok_or(Status::ACCESS_VIOLATION)?),
+                },
             };
             let name = Name::read(&self.memory, a.get(2))?;
             let how = base_nt::pipe::check(&call)?;
             let (file, information) = match base_nt::dos::parse(&name)? {
                 base_nt::dos::Target::Pipe(name) => self.pipes.create(&name, &call, how)?,
+                // `\??\pipe\` 后面没有名字：C0000033（NtCreateNamedPipeFile/pipe_folder_itself）
+                base_nt::dos::Target::PipeRoot => return Err(Status::OBJECT_NAME_INVALID),
                 // 在别处建管道还没问过
                 base_nt::dos::Target::Nul | base_nt::dos::Target::Socket | base_nt::dos::Target::File(_) => {
                     return Err(Status::NOT_IMPLEMENTED)
@@ -3128,7 +3092,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 // NUL 设备不答这个（/nul）
                 base_nt::dos::Target::Nul => return Err(Status::INVALID_INFO_CLASS),
                 // 管道答什么还没问过
-                base_nt::dos::Target::Pipe(_) | base_nt::dos::Target::Socket => return Err(Status::NOT_IMPLEMENTED),
+                base_nt::dos::Target::Pipe(_) | base_nt::dos::Target::PipeRoot | base_nt::dos::Target::Socket => {
+                    return Err(Status::NOT_IMPLEMENTED)
+                }
                 base_nt::dos::Target::File(path) => match crate::files::find_itself(&self.drives, &path) {
                     // 中间转着圈的，打开答 C0000280，这两个调用答 C0000034（真 Windows Server 2025）
                     Err(Status::REPARSE_POINT_NOT_RESOLVED) => return Err(Status::OBJECT_NAME_NOT_FOUND),
@@ -8188,16 +8154,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 文档「NtFsControlFile」的 10 个参数：文件、事件、APC、APC 的参数、IO_STATUS_BLOCK、控制码、给的东西和长度、放回答的地方和长度
-    /// （ADR 0180）。只做了看一眼管道里的数据；事件、APC 还没做。
+    /// （ADR 0180）。管道的见 [`Calls::pipe_control`]；别的事件、APC 还没做。
     fn fs_control(&self, a: &Arguments) -> Status {
-        if a.get(5) as u32 == control::FSCTL_PIPE_LISTEN {
-            if let Some(status) = self.listen(a) {
+        if let Ok(Opened { object: Object::File(file), access }) = self.handles.get(a.handle(0)) {
+            if let Some(status) = file.storage().pipe().and_then(|end| self.pipe_control(&file, end, access, a)) {
                 return status;
             }
-        }
-        if a.get(5) as u32 == control::FSCTL_PIPE_DISCONNECT {
-            if let Some(status) = self.disconnect_pipe(a) {
-                return status;
+            if file.storage().is_pipe_root() && a.get(5) as u32 == control::FSCTL_PIPE_WAIT {
+                return self.wait_pipe(a);
             }
         }
         if a.get(1) != 0 || a.get(2) != 0 {
@@ -8231,77 +8195,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 status
             }
         }
-    }
-
-    /// 有名字的管道建实例的那一端等人来连（ConnectNamedPipe，v5-23）。参数同 [`Calls::fs_control`]。
-    /// 对面已经连上答 C00000B2（535），连上又走了答 C00000B1（232），IO_STATUS_BLOCK 不动（PipeListen/sync_already、
-    /// sync_closed_before）。还没人连：同步打开的就等着，连上了答成功；异步打开的马上答 PENDING，另起一条 Mac 线程等，
-    /// 连上了写 IO_STATUS_BLOCK（成功、0 字节）、触发事件、放完成端口的包（PipeListen/async_*、port_*）。
-    /// 断开过的这时才又让人连（PipeListen/async_already）；等的时候被断开了，以 C00000B0 收场（233，disconnect_while_waiting）。
-    /// 不是建实例的那一端，交给 [`control::control`] 照旧答
-    fn listen(&self, a: &Arguments) -> Option<Status> {
-        use base_nt::file::{FILE_SYNCHRONOUS_IO_ALERT, FILE_SYNCHRONOUS_IO_NONALERT};
-        let Ok(Opened { object: Object::File(file), .. }) = self.handles.get(a.handle(0)) else { return None };
-        let instance = file.storage().instance()?.clone();
-        let (event, value, io_status_block) = (a.handle(1), a.get(3), a.get(4));
-        if !self.memory.can_write(io_status_block, 16) {
-            return Some(Status::ACCESS_VIOLATION);
-        }
-        let event = match event {
-            0 => None,
-            handle => match self.handles.get(handle) {
-                Ok(Opened { object: Object::Event(event), .. }) => Some(event),
-                Ok(_) => return Some(Status::OBJECT_TYPE_MISMATCH),
-                Err(status) => return Some(status),
-            },
-        };
-        let connection = match instance.listen(|| file.storage().peek(0, 0).is_ok_and(|p| p.other_end_closed)) {
-            crate::pipes::Listen::Connected => return Some(Status::PIPE_CONNECTED),
-            crate::pipes::Listen::Closing => return Some(Status::PIPE_CLOSING),
-            crate::pipes::Listen::Wait(connection) => connection,
-        };
-        if let Some(event) = &event {
-            if file.mode() & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT) == 0 {
-                event.reset();
-            }
-        }
-        let done = move |memory: &crate::memory::ProgramMemory, status: Status| {
-            let mut result = [0u8; 16];
-            result[..4].copy_from_slice(&status.0.to_ne_bytes());
-            memory.write(io_status_block, &result);
-            if let Some(event) = &event {
-                event.set();
-            }
-        };
-        if file.mode() & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT) != 0 {
-            let status = instance.wait_connected(connection).err().unwrap_or(Status::SUCCESS);
-            done(&self.memory, status);
-            return Some(status);
-        }
-        std::thread::spawn(move || {
-            let status = instance.wait_connected(connection).err().unwrap_or(Status::SUCCESS);
-            done(&crate::memory::ProgramMemory::new(), status);
-            file.completion().done(value, status, 0, false);
-            wait::changed();
-        });
-        Some(Status::PENDING)
-    }
-
-    /// 建实例的那一端断开（DisconnectNamedPipe，v5-23）：连着的对面、等着的连接都收场，实例回到「断开、等再等连接」
-    /// （PipeListen/disconnect、disconnect_while_waiting）。写 IO_STATUS_BLOCK（成功、0 字节）。不是建实例的那一端交给
-    /// [`control::control`] 照旧答
-    fn disconnect_pipe(&self, a: &Arguments) -> Option<Status> {
-        let Ok(Opened { object: Object::File(file), .. }) = self.handles.get(a.handle(0)) else { return None };
-        let io_status_block = a.get(4);
-        if !self.memory.can_write(io_status_block, 16) {
-            return Some(Status::ACCESS_VIOLATION);
-        }
-        let status = file.storage().disconnect_pipe()?.err().unwrap_or(Status::SUCCESS);
-        let mut result = [0u8; 16];
-        result[..4].copy_from_slice(&status.0.to_ne_bytes());
-        self.memory.write(io_status_block, &result);
-        wait::changed();
-        Some(status)
     }
 
     fn terminate_process(&self, a: &Arguments) -> Status {
@@ -8814,9 +8707,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 文档「NtWriteFile」的 9 个参数：文件、事件、APC、APC 的参数、IO_STATUS_BLOCK、数据、长度、位置、锁的钥匙。
     /// APC 还没做；锁的钥匙只和文件锁有关，也还没做。
     fn write_file(&self, a: &Arguments) -> Status {
-        // 最常走的路：句柄只查这一遍
+        // 最常走的路：句柄只查这一遍，管道、套接字也用它
         let found = self.handles.get(a.handle(0));
-        if let Ok(Opened { object: Object::File(file), .. }) = &found {
+        if let Ok(Opened { object: Object::File(file), access }) = &found {
+            if let Some(end) = file.storage().pipe() {
+                return self.pipe_file(file, end, *access, a, true);
+            }
             if let Some(socket) = file.storage().socket() {
                 return self.socket_file(file, socket, a, true);
             }
@@ -8899,9 +8795,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 文档「NtReadFile」的 9 个参数，和 NtWriteFile 一样（数据换成读进去的地方）。APC、锁的钥匙还没做。
     fn read_file(&self, a: &Arguments) -> Status {
-        // 最常走的路：句柄只查这一遍
+        // 最常走的路：句柄只查这一遍，管道、套接字也用它
         let found = self.handles.get(a.handle(0));
-        if let Ok(Opened { object: Object::File(file), .. }) = &found {
+        if let Ok(Opened { object: Object::File(file), access }) = &found {
+            if let Some(end) = file.storage().pipe() {
+                return self.pipe_file(file, end, *access, a, false);
+            }
             if let Some(socket) = file.storage().socket() {
                 return self.socket_file(file, socket, a, false);
             }
@@ -8917,11 +8816,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             length: a.get(6) as u32,
             byte_offset: a.get(7),
         };
-        if let Ok(Opened { object: Object::File(file), access }) = &found {
-            if let Some(status) = self.read_later(file, *access, &call, a.get(3)) {
-                return status;
-            }
-        }
         match file::read_found(found.as_ref().map_err(|e| *e), &self.handles, &self.memory, call) {
             Ok(done) => {
                 let mut result = [0; 16];
@@ -9027,6 +8921,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if call.class == file::FILE_ALL_INFORMATION {
             return self.query_all(call);
         }
+        if matches!(call.class, base_nt::pipe::FILE_PIPE_INFORMATION | base_nt::pipe::FILE_PIPE_LOCAL_INFORMATION) {
+            return self.query_pipe(call);
+        }
         match file::query(&self.handles, &self.memory, call) {
             Ok(bytes) => {
                 self.memory.write(call.buffer, &bytes);
@@ -9051,11 +8948,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             // 设属性、时间（ADR 0251）：SetFileAttributesW、SetFileTime 走第 4 类
             file::FILE_BASIC_INFORMATION => file::set_basic(&self.handles, &self.memory, call),
-            file::FILE_PIPE_INFORMATION => file::set_pipe(&self.handles, &self.memory, call),
             // 关联 IO 完成端口、通知方式（v5-22）
             completion::FILE_COMPLETION_INFORMATION | completion::FILE_IO_COMPLETION_NOTIFICATION_INFORMATION => {
                 self.set_completion(call)
             }
+            base_nt::pipe::FILE_PIPE_INFORMATION => self.set_pipe(call),
             _ => file::set_position(&self.handles, &self.memory, call),
         };
         match done {
@@ -9094,8 +8991,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 第 9、18 类里的名字：盘上的文件是不带盘符的路径，命名管道的两头是管道的名字（Pipe/name_server、name_client、all）
     fn file_name(&self, file: &crate::files::MacFile) -> Result<String, Status> {
-        if let Some(name) = file.pipe_name() {
-            return Ok(String::from_utf16_lossy(&name));
+        if let Some(end) = file.pipe() {
+            return Ok(String::from_utf16_lossy(&end.name()));
         }
         self.drives.windows_name(&file.mac_path()?).ok_or(Status::NOT_IMPLEMENTED)
     }
@@ -9105,7 +9002,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let named = || -> Result<(Vec<u8>, Status), Status> {
             let file = file::name_query(&self.handles, &self.memory, call)?;
             let name = self.file_name(file.storage())?;
-            Ok(match file.storage().pipe_name() {
+            Ok(match file.storage().pipe() {
                 Some(_) => file::pipe_name_bytes(&name, call.length),
                 None => file::name_bytes(&name, call.length),
             })

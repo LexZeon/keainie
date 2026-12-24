@@ -15,24 +15,26 @@
 //! 死了的进程：连不上、连接断了就是没了。进程号会被系统再用，所以先看这边的句柄知不知道它已经结束，知道了就不去连。
 
 use crate::carried::{Body, Carried, Fields, What};
+use crate::pipes::Handed;
 use crate::run::{Mac, MacProcess};
 use crate::sheet::Sheet;
 use base_nt::duplicate::{Elsewhere, PROCESS_ALL_ACCESS};
 use base_nt::handles::{Handle, HandleFlags, Handles, Opened, CURRENT_PROCESS};
 use base_nt::metrics::Rect;
+use base_nt::pipe::Shape;
 use base_nt::remote::{Outcome, Parcel};
 use base_nt::shared::{Shared, SharedKind, Shelf};
 use base_nt::view::View;
 use base_nt::{Event, Mutant, Object, Semaphore, Status};
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
-use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// 拿：句柄、关不关源句柄 → 权限、标志、[`Carried`]、fd。拿的那边接好了再回一个 [`TAKEN`]，这边才放手
 /// （先放的话，表里那一项、共享内存在没人拿着的那一下就没了）
@@ -66,6 +68,14 @@ const LOOK: u8 = 12;
 const READ_PICTURE: u8 = 13;
 /// 往你那张画面里写：顶层窗口、`r`、`r` 里的哪几块、像素在的 fd → 写好了，已经上屏
 const WRITE_PICTURE: u8 = 14;
+/// 有没有这个名字的管道：名字 → 样子、几个实例
+const PIPE_LOOK: u8 = 30;
+/// 按名字连它的管道：权限、我是哪个进程、名字 → 那一端（[`crate::pipes::Handed`]）、fd
+const PIPE_OPEN: u8 = 31;
+/// 等它的管道有空的实例：最多等多久（微秒，不给是用建管道时说的那个）、名字 → 建管道时说的等多久。一次最多等 [`SLICE`]，要再等再问：
+/// 问的那边没了，这边的线程不会一直等着
+const PIPE_WAIT: u8 = 32;
+const SLICE: Duration = Duration::from_millis(500);
 
 /// 进程单子里你那一条（[`Owner::listed`]）
 const LISTED: u8 = 20;
@@ -492,6 +502,7 @@ pub trait Owner: Send + Sync {
     fn listed(&self) -> base_nt::process::Listed;
     /// 这个进程的令牌（[`base_nt::token::Token::encode`]）
     fn token(&self) -> Vec<u8>;
+    fn pipes(&self) -> &crate::pipes::Pipes;
     /// 别的进程要在这里跑的一个调用
     fn run(&self, name: &str, parcel: Parcel, section: Option<Opened<Object<Mac>>>) -> Outcome;
     /// 窗口的 DC 从别的进程看是什么样；不是这个进程的、没了的答 None
@@ -758,6 +769,29 @@ fn answer(line: &UnixStream, owner: &impl Owner, kind: u8, mut from: Fields, fd:
             }
             reply(Ok(0))
         }
+        PIPE_LOOK => {
+            let name = from.text().ok_or_else(garbled)?;
+            match owner.pipes().look(&name) {
+                Some((shape, count)) => send(line, &Body::default().number(0).shape(&shape).number(count).0, None),
+                None => reply(Err(Status::OBJECT_NAME_NOT_FOUND)),
+            }
+        }
+        PIPE_OPEN => {
+            let mut read = || Some((from.number()?, from.number()?, from.text()?));
+            let (access, by, name) = read().ok_or_else(garbled)?;
+            match owner.pipes().open_for(&name, access, by) {
+                Ok((handed, fd)) => send(line, &Body::default().number(0).pipe_end(&handed).0, Some(fd.as_fd())),
+                Err(status) => reply(Err(status)),
+            }
+        }
+        PIPE_WAIT => {
+            let mut read = || Some((from.maybe()?, from.text()?));
+            let (time, name) = read().ok_or_else(garbled)?;
+            let default = owner.pipes().default_timeout(&name).unwrap_or_default();
+            let time = time.map_or(default, Duration::from_micros).min(SLICE);
+            let status = owner.pipes().wait_here(&name, Some(time));
+            send(line, &Body::default().number(status.0).wide(default.as_micros() as u64).0, None)
+        }
         _ => Err(garbled()),
     }
 }
@@ -773,6 +807,59 @@ fn rects_in(from: &mut Fields, within: &Rect) -> Option<Vec<Rect>> {
         parts.push(part);
     }
     Some(parts)
+}
+
+/// 问进程 `mac` 一件管道的事，用完就断：建、连管道不常有，用不着留着连接。没了的、答乱了的当没有这个名字
+fn ask_pipe(mac: u32, body: Body) -> Result<(Vec<u8>, Option<OwnedFd>), Status> {
+    const NONE: Status = Status::OBJECT_NAME_NOT_FOUND;
+    let line = connect(mac).map_err(|_| NONE)?;
+    send(&line, &body.0, None).map_err(|_| NONE)?;
+    receive(&line).ok().flatten().ok_or(NONE)
+}
+
+/// 答案的状态；成功的话 `from` 后面是答案
+fn status_first(from: &mut Fields) -> Result<(), Status> {
+    match from.number() {
+        Some(0) => Ok(()),
+        Some(status) => Err(Status(status)),
+        None => Err(Status::OBJECT_NAME_NOT_FOUND),
+    }
+}
+
+/// 进程 `mac` 有没有叫 `name`（大写）的管道：样子、几个实例
+pub(crate) fn pipe_look(mac: u32, name: &[u16]) -> Option<(Shape, u32)> {
+    let (body, _) = ask_pipe(mac, Body::default().byte(PIPE_LOOK).text(name)).ok()?;
+    let mut from = Fields(&body);
+    status_first(&mut from).ok()?;
+    Some((from.shape()?, from.number()?))
+}
+
+/// 连进程 `mac` 的管道 `name`（大写）
+pub(crate) fn pipe_open(mac: u32, name: &[u16], access: u32) -> Result<(Handed, OwnedFd), Status> {
+    let me = base_nt::process::id_from_mac(std::process::id());
+    let (body, fd) = ask_pipe(mac, Body::default().byte(PIPE_OPEN).number(access).number(me).text(name))?;
+    let mut from = Fields(&body);
+    status_first(&mut from)?;
+    from.pipe_end().zip(fd).ok_or(Status::OBJECT_NAME_NOT_FOUND)
+}
+
+/// 等进程 `mac` 的管道 `name`（大写）有空的实例，规矩见 [`crate::pipes::Pipes::wait`]
+pub(crate) fn pipe_wait(mac: u32, name: &[u16], timeout: Option<Duration>) -> Status {
+    let start = Instant::now();
+    loop {
+        let left = timeout.map(|time| time.saturating_sub(start.elapsed()));
+        let micros = left.map(|left| left.as_micros().min(u64::MAX.into()) as u64);
+        let (body, _) = match ask_pipe(mac, Body::default().byte(PIPE_WAIT).maybe(micros).text(name)) {
+            Ok(answer) => answer,
+            Err(status) => return status,
+        };
+        let mut from = Fields(&body);
+        let status = status_first(&mut from).err().unwrap_or(Status::SUCCESS);
+        let whole = timeout.unwrap_or(Duration::from_micros(from.wide().unwrap_or(0)));
+        if status != Status::IO_TIMEOUT || start.elapsed() >= whole {
+            return status;
+        }
+    }
 }
 
 /// 别的进程要的句柄：-1 是这个进程自己（XD/their_pseudo_process）
@@ -1036,7 +1123,8 @@ mod tests {
     }
 
     /// 句柄表是空的一个主人
-    struct Nobody(Handles<Object<Mac>>);
+    #[derive(Default)]
+    struct Nobody(Handles<Object<Mac>>, crate::pipes::Pipes);
     impl Owner for Nobody {
         fn handles(&self) -> &Handles<Object<Mac>> {
             &self.0
@@ -1053,6 +1141,9 @@ mod tests {
         fn listed(&self) -> base_nt::process::Listed {
             base_nt::process::Listed { id: 0, parent: 0, name: Vec::new(), threads: Vec::new() }
         }
+        fn pipes(&self) -> &crate::pipes::Pipes {
+            &self.1
+        }
         fn run(&self, _: &str, _: Parcel, _: Option<Opened<Object<Mac>>>) -> Outcome {
             Status::NOT_IMPLEMENTED.into()
         }
@@ -1064,7 +1155,7 @@ mod tests {
     }
     /// 这个进程开始听
     fn listening() -> Arc<Nobody> {
-        let owner = Arc::new(Nobody(Handles::default()));
+        let owner = Arc::new(Nobody::default());
         serve(&crate::base_folder_from(|name| std::env::var_os(name)).unwrap(), Arc::downgrade(&owner)).unwrap();
         owner
     }
