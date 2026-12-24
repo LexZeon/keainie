@@ -125,7 +125,37 @@ impl<S: Source> Section<S> {
     }
 }
 
+/// 交给别的进程时，除了那块内存（文件）本身还要说的：保护、种类、多大、先预留的提交过哪些。
+/// 交过去以后再提交的，两边互相不知道（只在这个进程里记，[`Section::shared`] 也是这样）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shape {
+    pub protect: u32,
+    pub attributes: u32,
+    pub size: u64,
+    pub committed: Vec<Range<u64>>,
+}
+
+impl Shape {
+    /// 是从文件来的，不是一块共享内存
+    pub fn has_file(&self) -> bool {
+        self.attributes & SEC_FILE != 0
+    }
+}
+
 impl<S> Section<S> {
+    /// 交给别的进程时说的（[`Shape`]）。映像的是 None
+    pub fn shape(&self) -> Option<Shape> {
+        let Content::Plain(_) = self.content else { return None };
+        let committed = if self.committed.is_some() { self.committed_in(0..u64::MAX) } else { Vec::new() };
+        Some(Shape { protect: self.protect, attributes: self.attributes, size: self.size, committed })
+    }
+    /// 别的进程交过来的：`source` 是同一块内存（同一个文件）
+    pub fn handed_over(source: S, shape: Shape) -> Section<S> {
+        let Shape { protect, attributes, size, committed } = shape;
+        let committed = (attributes & SEC_RESERVE != 0)
+            .then(|| Mutex::new(committed.into_iter().map(|piece| (piece.start, piece.end)).collect()));
+        Section { content: Content::Plain(source), protect, attributes, size, committed, _link: None }
+    }
     #[cfg(test)]
     pub(crate) fn for_test(source: S, size: u64, protect: u32, reserved: bool) -> Section<S> {
         let (attributes, committed) = if reserved { (SEC_RESERVE, Some(Mutex::default())) } else { (SEC_COMMIT, None) };

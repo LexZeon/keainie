@@ -188,6 +188,20 @@ impl section::Source for MacSource {
 }
 
 impl MacSource {
+    /// 别的进程交过来的共享内存、文件（[`crate::peer`]）。是文件的（`file`）照样记着它有映射（[`crate::files::mapped_begin`]）
+    pub fn handed_over(fd: OwnedFd, file: bool) -> Result<MacSource, Status> {
+        let mut source = MacSource(fd, None);
+        if file {
+            let stat = source.stat()?;
+            let id = (stat.st_dev as u64, stat.st_ino);
+            crate::files::mapped_begin(id);
+            source.1 = Some(id);
+        }
+        Ok(source)
+    }
+    pub fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        std::os::fd::AsFd::as_fd(&self.0)
+    }
     fn stat(&self) -> Result<libc::stat, Status> {
         // 安全：stat 是自己的内存
         unsafe {

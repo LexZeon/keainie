@@ -244,7 +244,20 @@ impl State {
     }
 }
 
+/// 这个进程开的、还有人拿着的子进程
+static CHILDREN: Mutex<Vec<std::sync::Weak<Child>>> = Mutex::new(Vec::new());
+
+/// Mac 进程号是 `mac` 的子进程（这个进程开的）。已经收完尾的也算：句柄还开着，退出码查得到
+pub fn known(mac: u32) -> Option<Arc<Child>> {
+    let children = CHILDREN.lock().unwrap_or_else(PoisonError::into_inner);
+    // 后开的在后面：系统把进程号再用了，找到的是新的那个
+    children.iter().rev().filter_map(std::sync::Weak::upgrade).find(|child| child.mac == mac)
+}
+
 impl Child {
+    pub fn mac(&self) -> u32 {
+        self.mac
+    }
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -360,6 +373,11 @@ pub fn create(ntdll: &Path, exe: &Path, launch: &Launch, inherited: &[BorrowedFd
             let _ = send(&mut gate, RUN, &[]);
         }),
     ));
+    {
+        let mut children = CHILDREN.lock().unwrap_or_else(PoisonError::into_inner);
+        children.retain(|child| child.strong_count() > 0);
+        children.push(Arc::downgrade(&child));
+    }
     LIVE.fetch_add(1, Ordering::AcqRel);
     let (reaped, main) = (Arc::clone(&child), Arc::clone(&thread));
     std::thread::spawn(move || reap(parent, process, &reaped, &main));

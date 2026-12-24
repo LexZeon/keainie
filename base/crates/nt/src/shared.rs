@@ -16,7 +16,7 @@
 use std::any::Any;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 /// 表里一项是哪一种。名字一样、种类不一样的，建和打开都是 C0000024（Named/wrong_type）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +57,17 @@ pub trait Shelf: Send + Sync {
     /// 建：名字已经有了，答原来的那一项和 true（种类不一样也答，调用的人比）；没有就照 `fresh` 建一项。
     /// 放不下（表满了、名字太长）答 None：这时只在这个进程里建，别的进程看不到
     fn create(&'static self, directory: u8, name: &[u16], ignore_case: bool, fresh: Fresh) -> Option<(Record, bool)>;
+    /// 照 `fresh` 建一项没有名字的：没名字的对象要交给别的进程时，状态搬到这里（[`crate::Event::share`] 这些）。按名字找不到它。
+    /// 做不了、放不下的答 None
+    fn nameless(&'static self, fresh: Fresh) -> Option<Record> {
+        let _ = fresh;
+        None
+    }
+    /// 别的进程交过来的一项：第几项、建它时的号（[`Record::index`]、[`Record::serial`]）。那一项已经不是它了的答 None
+    fn adopt(&'static self, index: u32, serial: u64) -> Option<Record> {
+        let _ = (index, serial);
+        None
+    }
 }
 
 /// 新建的一项一开始的样子
@@ -88,13 +99,60 @@ pub struct Record {
 /// 对象记着的共用的那一项：叫醒别的进程、排门的次序、拿着「在用」
 pub(crate) struct Link {
     pub(crate) index: u32,
+    pub(crate) serial: u64,
     pub(crate) shelf: &'static dyn Shelf,
     _user: Arc<dyn Any + Send + Sync>,
 }
 
 impl Link {
     pub(crate) fn of(record: &Record) -> Link {
-        Link { index: record.index, shelf: record.shelf, _user: record.user.clone() }
+        Link { index: record.index, serial: record.serial, shelf: record.shelf, _user: record.user.clone() }
+    }
+}
+
+/// 交给别的进程的是哪一项：第几项和它的号，那边拿去 [`Shelf::adopt`]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shared {
+    pub index: u32,
+    pub serial: u64,
+}
+
+impl From<&Link> for Shared {
+    fn from(link: &Link) -> Shared {
+        Shared { index: link.index, serial: link.serial }
+    }
+}
+
+/// 没名字的对象搬到共享内存以后，新的那一个在哪。还没搬的是空的。
+///
+/// 对象本来只在这个进程里（状态在自己的内存里，快）；程序把它的句柄复制给别的进程时才搬：状态照抄到表里新的一项，
+/// 以后对原来那个做的事都转给新的。搬都在对象自己的门里，所以锁着门看过没搬，就一直到放开都没搬。
+pub(crate) struct Moved<T>(OnceLock<T>);
+
+impl<T> Default for Moved<T> {
+    fn default() -> Self {
+        Moved(OnceLock::new())
+    }
+}
+
+impl<T> Moved<T> {
+    #[inline(always)]
+    pub(crate) fn get(&self) -> Option<&T> {
+        self.0.get()
+    }
+    /// 锁着门、还没搬过时才调
+    pub(crate) fn set(&self, there: T) {
+        let _ = self.0.set(there);
+    }
+    /// 已经说了搬走、新的那个马上就放好（中间只有几条指令）：等它
+    #[cold]
+    pub(crate) fn wait(&self) -> &T {
+        loop {
+            if let Some(there) = self.0.get() {
+                return there;
+            }
+            std::hint::spin_loop();
+        }
     }
 }
 
@@ -303,6 +361,16 @@ pub(crate) mod tests {
             let i = records.len() - 1;
             Some((self.record(i, &records[i]), false))
         }
+        fn nameless(&'static self, fresh: Fresh) -> Option<Record> {
+            // 目录号 0xff 没有人找；名字每次不一样，不会找到以前的
+            let name = [self.store.records.lock().unwrap().len() as u16];
+            self.create(0xff, &name, false, fresh).map(|(record, _)| record)
+        }
+        fn adopt(&'static self, index: u32, serial: u64) -> Option<Record> {
+            let records = self.store.records.lock().unwrap();
+            let record = self.record(index as usize, records.get(index as usize)?);
+            (record.serial == serial).then_some(record)
+        }
     }
 
     #[test]
@@ -333,5 +401,122 @@ pub(crate) mod tests {
         store.dead.lock().unwrap().push(1);
         drop(second.lock());
         assert_eq!(word.load(Ordering::Relaxed), 0);
+    }
+
+    /// 两个「进程」：一个的对象搬到共享的表里，另一个接过去。返回接过去的那一项
+    fn hand_over(store: &'static Store, shared: Shared) -> Record {
+        FakeShelf::leak(2, store).adopt(shared.index, shared.serial).expect("刚建的那一项")
+    }
+
+    // XD/event_put 这几题：没名字的事件放进别的进程，两边是同一个
+    #[test]
+    fn a_shared_event_is_one_event_in_both_processes() {
+        let store: &'static Store = Box::leak(Box::default());
+        for (auto, set) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mine = crate::Event::new(auto, set);
+            let shared = mine.share(FakeShelf::leak(1, store)).unwrap();
+            // 再交一次还是同一项
+            assert_eq!(mine.share(FakeShelf::leak(1, store)), Some(shared));
+            let theirs = crate::Event::shared(&hand_over(store, shared));
+            assert_eq!(theirs.auto_reset(), auto);
+            assert_eq!((mine.is_set(), theirs.is_set()), (set, set));
+            assert_eq!(theirs.set(), set);
+            assert!(mine.is_set());
+            // 自动重置的一边等到了，另一边就等不到；手动重置的两边都等得到
+            assert!(mine.take());
+            assert_eq!(theirs.take(), !auto);
+            assert_eq!(mine.reset(), !auto);
+            assert!(!theirs.is_set() && !mine.take());
+            assert!(!mine.set());
+            assert!(theirs.is_set());
+            assert!(theirs.reset() && !mine.is_set());
+        }
+    }
+
+    // XD/event_waiting_before：一边搬一边有人触发、有人等，触发的不会丢，自动重置的一次只有一个等得到
+    #[test]
+    fn setting_an_event_while_it_moves_is_not_lost() {
+        let store: &'static Store = Box::leak(Box::default());
+        let shelf = FakeShelf::leak(1, store);
+        for round in 0..200 {
+            let event = crate::Event::new(round % 2 == 0, false);
+            let taken = std::thread::scope(|threads| {
+                let taker = threads.spawn(|| {
+                    while !event.take() {
+                        std::thread::yield_now();
+                    }
+                });
+                threads.spawn(|| event.set());
+                threads.spawn(|| event.share(shelf).unwrap());
+                taker.join().is_ok()
+            });
+            assert!(taken);
+            assert_eq!(event.is_set(), round % 2 != 0);
+        }
+    }
+
+    // XD/semaphore
+    #[test]
+    fn a_shared_semaphore_counts_in_both_processes() {
+        let store: &'static Store = Box::leak(Box::default());
+        let mine = crate::Semaphore::new(1, 3).unwrap();
+        let theirs = crate::Semaphore::shared(&hand_over(store, mine.share(FakeShelf::leak(1, store)).unwrap()));
+        assert_eq!((theirs.count(), theirs.max()), (1, 3));
+        assert_eq!(theirs.release(1), Ok(1));
+        assert_eq!(mine.count(), 2);
+        assert!(theirs.take() && mine.take() && !mine.available() && !theirs.take());
+        assert_eq!(mine.release(4), Err(crate::Status::SEMAPHORE_LIMIT_EXCEEDED));
+        assert_eq!(mine.release(3), Ok(0));
+        assert!(theirs.available());
+    }
+
+    // XD/mutex：建的线程拥有着交过去，那边等不到、也放不了；这边放了那边才等得到
+    #[test]
+    fn a_shared_mutex_keeps_its_owner() {
+        let store: &'static Store = Box::leak(Box::default());
+        let mine = crate::Mutant::new(true);
+        let theirs = crate::Mutant::shared(&hand_over(store, mine.share(FakeShelf::leak(1, store)).unwrap()));
+        assert!(mine.owned_by_me() && mine.ready());
+        assert!(!theirs.ready() && theirs.take().is_none());
+        assert_eq!(theirs.release(), Err(crate::Status::MUTANT_NOT_OWNED));
+        assert_eq!(mine.take(), Some(false));
+        assert_eq!(mine.basic().count, -1);
+        assert_eq!((mine.release(), mine.release()), (Ok(-1), Ok(0)));
+        assert_eq!(theirs.take(), Some(false));
+        assert!(!mine.ready());
+        assert_eq!(theirs.release(), Ok(0));
+        // 拿着的那个进程没了：另一边等到的是被放弃的
+        assert_eq!(theirs.take(), Some(false));
+        store.dead.lock().unwrap().push(2);
+        assert_eq!(mine.take(), Some(true));
+    }
+
+    // 同时全都要：搬走了的几个，和没搬的一起拿
+    #[test]
+    fn waiting_for_all_sees_moved_objects() {
+        use crate::{take_together, Taken};
+        let store: &'static Store = Box::leak(Box::default());
+        let shelf = FakeShelf::leak(1, store);
+        let (event, semaphore, mutant) =
+            (crate::Event::new(true, false), crate::Semaphore::new(1, 1).unwrap(), crate::Mutant::new(false));
+        let theirs = crate::Event::shared(&hand_over(store, event.share(shelf).unwrap()));
+        semaphore.share(shelf).unwrap();
+        mutant.share(shelf).unwrap();
+        let all = [Taken::Event(&event), Taken::Semaphore(&semaphore), Taken::Mutant(&mutant)];
+        let ready = || event.is_set() && semaphore.available() && mutant.ready();
+        assert_eq!(take_together(&all, ready), None);
+        assert_eq!(semaphore.count(), 1);
+        theirs.set();
+        assert_eq!(take_together(&all, ready), Some(false));
+        assert!(!theirs.is_set() && semaphore.count() == 0 && mutant.owned_by_me());
+    }
+
+    #[test]
+    fn a_reused_record_is_not_adopted() {
+        let store: &'static Store = Box::leak(Box::default());
+        let shared = crate::Event::new(false, false).share(FakeShelf::leak(1, store)).unwrap();
+        let other = FakeShelf::leak(2, store);
+        assert!(other.adopt(shared.index, shared.serial + 1).is_none());
+        assert!(other.adopt(shared.index + 1, shared.serial).is_none());
     }
 }

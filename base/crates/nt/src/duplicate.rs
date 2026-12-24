@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! 复制句柄：`NtDuplicateObject`（文档「ZwDuplicateObject」「DuplicateHandle」，ADR 0171）。现在只在这个进程自己里面复制。
-//! 行为照真 Windows 的答案（tools/nt-answers/q_dup.h，「NtDuplicateObject/…」）。
+//! 复制句柄：`NtDuplicateObject`（文档「ZwDuplicateObject」「DuplicateHandle」，ADR 0171）。
+//! 行为照真 Windows 的答案（tools/nt-answers/q_dup.h，「NtDuplicateObject/…」）；源、目标是别的进程的
+//! 见 tools/nt-answers/chromium/xdup.c（「XD/…」），那边的句柄表由宿主去说（[`Elsewhere`]）。
 
 use crate::handles::{Handle, HandleFlags, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
 use crate::process::{Process, PROCESS_DUP_HANDLE};
@@ -18,19 +19,41 @@ pub const DUPLICATE_SAME_ATTRIBUTES: u32 = 4;
 pub const PROCESS_ALL_ACCESS: u32 = 0x1F_FFFF;
 pub const THREAD_ALL_ACCESS: u32 = 0x1F_FFFF;
 
-/// 句柄是不是指着这个进程，能不能从它复制（文档「DuplicateHandle」：真句柄要 PROCESS_DUP_HANDLE）。
-/// NULL 是 C0000008（/null_source_process），线程的伪句柄是 C0000024（/thread_as_target_process）。
-fn this_process<H: Host>(handles: &Handles<Object<H>>, process: Handle) -> Result<(), Status> {
+/// 别的进程的句柄表，由宿主去说。结束了的进程都答 C000010A（XD/put_after_exit、take_after_exit、close_after_exit）。
+pub trait Elsewhere<H: Host>: Send + Sync {
+    /// 从 `from` 拿 `source` 指着的对象，带着它的权限和标志。`close` 时一起关掉那边的：关不掉的（保护着的）留着，照样拿得到
+    /// （XD/take_protected）。`source` 是 -1 时是那个进程自己（XD/their_pseudo_process）
+    fn take(&self, from: &H::Process, source: Handle, close: bool) -> Result<Taken<H>, Status>;
+    /// 放进 `to`，答那边的新句柄
+    fn put(&self, to: &H::Process, object: Object<H>, access: u32, flags: HandleFlags) -> Result<Handle, Status>;
+    /// 关掉 `from` 的 `source`
+    fn close(&self, from: &H::Process, source: Handle) -> Result<(), Status>;
+    /// 在 `process` 自己里面复制，答那边的新句柄
+    fn within(
+        &self,
+        process: &H::Process,
+        source: Handle,
+        access: u32,
+        attributes: u32,
+        options: u32,
+    ) -> Result<Handle, Status>;
+}
+
+/// 从别的进程拿来的：对象和那边的权限，那边句柄的标志
+pub type Taken<H> = (Opened<Object<H>>, HandleFlags);
+
+/// 句柄指着哪个进程，能不能从它复制、复制给它（文档「DuplicateHandle」：真句柄要 PROCESS_DUP_HANDLE，XD/no_dup_right_*）。
+/// 这个进程自己是 `None`。NULL 是 C0000008（/null_source_process），线程的伪句柄是 C0000024（/thread_as_target_process）。
+fn which<H: Host>(handles: &Handles<Object<H>>, process: Handle) -> Result<Option<Arc<H::Process>>, Status> {
     match process {
-        CURRENT_PROCESS => Ok(()),
+        CURRENT_PROCESS => Ok(None),
         CURRENT_THREAD => Err(Status::OBJECT_TYPE_MISMATCH),
         handle => match handles.get(handle)? {
             Opened { object: Object::Process(_), access } if access & PROCESS_DUP_HANDLE == 0 => {
                 Err(Status::ACCESS_DENIED)
             }
-            Opened { object: Object::Process(p), .. } if p.is_this_process() => Ok(()),
-            // 别的进程的句柄表还没有
-            Opened { object: Object::Process(_), .. } => Err(Status::NOT_IMPLEMENTED),
+            Opened { object: Object::Process(p), .. } if p.is_this_process() => Ok(None),
+            Opened { object: Object::Process(p), .. } => Ok(Some(p)),
             _ => Err(Status::OBJECT_TYPE_MISMATCH),
         },
     }
@@ -55,9 +78,13 @@ fn specific_access<H: Host>(object: &Object<H>, access: u32) -> u32 {
 /// 权限：照原样，或者照要的给，比源句柄多也行（/more_access_than_source），0 就是什么都不准（/no_access 等不了）。
 /// 新句柄的两个标志：给了 DUPLICATE_SAME_ATTRIBUTES 照搬源句柄的（NtSetInformationObject/then_duplicate_same_attributes），
 /// 不然看给的句柄属性，OBJ_INHERIT 就能继承（/then_duplicate_inherit_attribute）。不认识的位不报错（/bad_attributes）。
+///
+/// 源、目标是别的进程的，对象经 `elsewhere` 拿来、放过去，规矩一样。没给 `elsewhere` 的（测试）答没做。
+/// 连源句柄一起关的，放不过去也关（文档「DuplicateHandle」的 DUPLICATE_CLOSE_SOURCE：不管成不成都关）。
 #[allow(clippy::too_many_arguments)]
 pub fn duplicate<H: Host>(
     handles: &Handles<Object<H>>,
+    elsewhere: Option<&dyn Elsewhere<H>>,
     source_process: Handle,
     source: Handle,
     target_process: Handle,
@@ -65,9 +92,20 @@ pub fn duplicate<H: Host>(
     attributes: u32,
     options: u32,
 ) -> Result<Handle, Status> {
-    this_process(handles, source_process)?;
+    let from = which(handles, source_process)?;
     let close_source = options & DUPLICATE_CLOSE_SOURCE != 0;
     if target_process == 0 {
+        if let Some(from) = from {
+            let elsewhere = elsewhere.ok_or(Status::NOT_IMPLEMENTED)?;
+            // 那边没有这个句柄的先答 C0000008（XD/null_target）；关不掉的也算成功（XD/close_protected_there）
+            if !close_source {
+                return elsewhere.take(&from, source, false).and(Err(Status::INVALID_PARAMETER));
+            }
+            return match elsewhere.close(&from, source) {
+                Ok(()) | Err(Status::HANDLE_NOT_CLOSABLE) => Ok(0),
+                Err(status) => Err(status),
+            };
+        }
         if !close_source {
             return Err(Status::INVALID_PARAMETER);
         }
@@ -75,17 +113,18 @@ pub fn duplicate<H: Host>(
         handles.close(source);
         return Ok(0);
     }
-    this_process(handles, target_process)?;
+    let to = which(handles, target_process)?;
+    if from.is_some() || to.is_some() {
+        let elsewhere = elsewhere.ok_or(Status::NOT_IMPLEMENTED)?;
+        return across(handles, elsewhere, from, source, to, access, attributes, options);
+    }
     let same_access = options & DUPLICATE_SAME_ACCESS != 0;
     let same_attributes = options & DUPLICATE_SAME_ATTRIBUTES != 0;
     let given = HandleFlags::from_attributes(attributes);
     // 伪句柄复制出真句柄；伪句柄本身关不掉，一起关源句柄时什么都不做（/current_process_close_source）
-    let (object, all) = match source {
-        CURRENT_PROCESS => {
-            (Object::Process(Arc::new(H::Process::this().ok_or(Status::NOT_IMPLEMENTED)?)), PROCESS_ALL_ACCESS)
-        }
-        CURRENT_THREAD => (Object::Thread(Thread::current().ok_or(Status::NOT_IMPLEMENTED)?), THREAD_ALL_ACCESS),
-        source => {
+    let (object, all) = match pseudo(source)? {
+        Some(Opened { object, access }) => (object, access),
+        None => {
             let access = |object: &Object<H>, has| if same_access { has } else { specific_access(object, access) };
             let flags = |has| if same_attributes { has } else { given };
             return handles.duplicate(source, access, flags, close_source);
@@ -94,4 +133,58 @@ pub fn duplicate<H: Host>(
     // 伪句柄没有标志，照搬就是什么都没有
     let flags = if same_attributes { HandleFlags::default() } else { given };
     Ok(handles.insert_with(object, if same_access { all } else { access }, flags, None))
+}
+
+/// 伪句柄指着的：这个进程、调用的线程，全部权限。不是伪句柄的是 `None`
+fn pseudo<H: Host>(source: Handle) -> Result<Option<Opened<Object<H>>>, Status> {
+    let (object, access) = match source {
+        CURRENT_PROCESS => {
+            (Object::Process(Arc::new(H::Process::this().ok_or(Status::NOT_IMPLEMENTED)?)), PROCESS_ALL_ACCESS)
+        }
+        CURRENT_THREAD => (Object::Thread(Thread::current().ok_or(Status::NOT_IMPLEMENTED)?), THREAD_ALL_ACCESS),
+        _ => return Ok(None),
+    };
+    Ok(Some(Opened { object, access }))
+}
+
+/// 源、目标里有别的进程（`None` 是这个进程自己）。源和目标是同一个别的进程时，整件事交给它自己做，
+/// 新句柄落在哪个号码、保护着的关不关，和在自己进程里复制一样。
+#[allow(clippy::too_many_arguments)]
+fn across<H: Host>(
+    handles: &Handles<Object<H>>,
+    elsewhere: &dyn Elsewhere<H>,
+    from: Option<Arc<H::Process>>,
+    source: Handle,
+    to: Option<Arc<H::Process>>,
+    access: u32,
+    attributes: u32,
+    options: u32,
+) -> Result<Handle, Status> {
+    let close_source = options & DUPLICATE_CLOSE_SOURCE != 0;
+    if let (Some(from), Some(to)) = (&from, &to) {
+        if from.id() == to.id() && source != CURRENT_THREAD {
+            return elsewhere.within(from, source, access, attributes, options);
+        }
+    }
+    let (opened, has) = match &from {
+        // 线程的伪句柄总是调用的这条线程，不管源进程是谁（XD/their_pseudo_thread_is_mine）
+        Some(from) if source != CURRENT_THREAD => elsewhere.take(from, source, close_source)?,
+        _ => match pseudo(source)? {
+            Some(opened) => (opened, HandleFlags::default()),
+            None => {
+                let found = handles.describe(source, |_, _| false)?;
+                (found.opened, found.flags)
+            }
+        },
+    };
+    let access =
+        if options & DUPLICATE_SAME_ACCESS != 0 { opened.access } else { specific_access(&opened.object, access) };
+    let flags =
+        if options & DUPLICATE_SAME_ATTRIBUTES != 0 { has } else { HandleFlags::from_attributes(attributes) };
+    let Some(to) = to else { return Ok(handles.insert_with(opened.object, access, flags, None)) };
+    let done = elsewhere.put(&to, opened.object, access, flags);
+    if from.is_none() && close_source {
+        handles.close(source);
+    }
+    done
 }

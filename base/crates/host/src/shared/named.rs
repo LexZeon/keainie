@@ -40,6 +40,9 @@ pub(super) const RECORD_WORDS: usize = NAME + NAME_UNITS / 4;
 /// 表头那一页
 pub(super) const HEADER: usize = 4096;
 
+/// 没名字的（[`Shelf::nameless`]）记的目录号：没有哪个目录用它，按名字找不到
+const NAMELESS: u8 = 0xff;
+
 /// 拥有互斥体的进程被杀了，等着的最晚多久发现
 const OWNER_CHECK: Duration = Duration::from_millis(100);
 
@@ -227,6 +230,22 @@ impl Named {
         }
     }
 
+    /// 在表锁里：空着的第 `r` 项填上新的一个，种类最后填（填了才算有）
+    fn fill(&self, r: usize, directory: u8, name: &[u16], hash: u64, fresh: Fresh) {
+        for (i, chunk) in name.chunks(4).enumerate() {
+            let packed = chunk.iter().enumerate().fold(0u64, |word, (j, &unit)| word | u64::from(unit) << (16 * j));
+            self.shared.named(r, NAME + i).store(packed, Ordering::Release);
+        }
+        self.shared.named(r, HASH).store(hash, Ordering::Release);
+        self.shared.named(r, STATE).store(fresh.state, Ordering::Release);
+        self.shared.named(r, EXTRA).store(fresh.extra, Ordering::Release);
+        let serial = self.shared.serials().fetch_add(1, Ordering::AcqRel) + 1;
+        self.shared.named(r, SERIAL).store(serial, Ordering::Release);
+        self.shared.named(r, GATE).store(0, Ordering::Release);
+        let head = fresh.kind as u64 | u64::from(directory) << 8 | (name.len() as u64) << 16;
+        self.shared.named(r, HEAD).store(head, Ordering::Release);
+    }
+
     /// 映射一直在，给出去的字可以当 'static 用
     fn word(&'static self, record: usize, field: usize) -> &'static AtomicU64 {
         self.shared.named(record, field)
@@ -333,24 +352,33 @@ impl Shelf for Named {
                 }
             }
             let r = free?;
-            for (i, chunk) in name.chunks(4).enumerate() {
-                let packed = chunk.iter().enumerate().fold(0u64, |word, (j, &unit)| word | u64::from(unit) << (16 * j));
-                self.shared.named(r, NAME + i).store(packed, Ordering::Release);
-            }
-            self.shared.named(r, HASH).store(hash, Ordering::Release);
-            self.shared.named(r, STATE).store(fresh.state, Ordering::Release);
-            self.shared.named(r, EXTRA).store(fresh.extra, Ordering::Release);
-            let serial = self.shared.serials().fetch_add(1, Ordering::AcqRel) + 1;
-            self.shared.named(r, SERIAL).store(serial, Ordering::Release);
-            self.shared.named(r, GATE).store(0, Ordering::Release);
-            let head = fresh.kind as u64 | u64::from(directory) << 8 | (name.len() as u64) << 16;
-            self.shared.named(r, HEAD).store(head, Ordering::Release);
+            self.fill(r, directory, name, hash, fresh);
             Some((self.hand_out(r, slot), false))
         });
         if found.is_none() && crate::verbose() {
             eprintln!("几个进程共用的有名字的对象：{NAMED} 项都满了，这个对象只在这个进程里");
         }
         found
+    }
+    fn nameless(&'static self, fresh: Fresh) -> Option<Record> {
+        // 名字是空的、目录号没人用；空名字在 `create` 里会找到上一个没名字的，所以自己占一项
+        let slot = self.shared.slot()?;
+        self.shared.locked(|| {
+            let r = (0..NAMED).find(|&r| self.shared.tidy_named(r))?;
+            self.fill(r, NAMELESS, &[], 0, fresh);
+            Some(self.hand_out(r, slot))
+        })
+    }
+    fn adopt(&'static self, index: u32, serial: u64) -> Option<Record> {
+        let (record, slot) = (index as usize, self.shared.slot()?);
+        if record >= NAMED {
+            return None;
+        }
+        self.shared.locked(|| {
+            let same = self.shared.named(record, HEAD).load(Ordering::Acquire) != 0
+                && self.shared.named(record, SERIAL).load(Ordering::Acquire) == serial;
+            same.then(|| self.hand_out(record, slot))
+        })
     }
 }
 

@@ -80,7 +80,7 @@ pub use mutant::Mutant;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use shared::{Gate, GateGuard, Link, Word};
+use shared::{Gate, GateGuard, Link, Moved, Shelf, Word};
 
 /// 系统调用的返回值（NTSTATUS）。数值见公开文档 [MS-ERREF] 2.3.1。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -267,7 +267,7 @@ pub trait Memory {
 /// 事件（文档「ZwCreateEvent」「EVENT_TYPE」）。记有没有触发、是不是自动重置；等到了就复原（[`Event::take`]），触发时叫醒等着的线程（[`wait::changed`]）。
 /// `default()` 是手动重置、没触发的。有名字、几个进程共用的（ADR 0288）状态和门在共享内存里（[`shared`]）。
 pub struct Event {
-    /// 0 没触发，1 触发了
+    /// [`SET`]：触发了；[`MOVED`]：搬到共享内存里去了，看 `moved`
     set: Word,
     /// SynchronizationEvent：等到一次就复原
     auto_reset: bool,
@@ -276,7 +276,13 @@ pub struct Event {
     gate: Gate,
     /// 几个进程共用的：表里那一项
     link: Option<Link>,
+    /// 交给过别的进程的：以后都看它（[`Event::share`]）
+    moved: Moved<Box<Event>>,
 }
+
+/// [`Event`] 状态字里的两位。搬走是单独一位：手动重置的触发、复原不锁门，一次原子操作里就知道自己改的还算不算数
+const SET: u64 = 1;
+const MOVED: u64 = 2;
 
 impl Default for Event {
     fn default() -> Event {
@@ -295,7 +301,13 @@ pub const EVENT_ALL_ACCESS: u32 = 0x1F_0003;
 
 impl Event {
     pub fn new(auto_reset: bool, set: bool) -> Event {
-        Event { set: Word::Local(AtomicU64::new(set.into())), auto_reset, gate: Gate::local(), link: None }
+        Event {
+            set: Word::Local(AtomicU64::new(set.into())),
+            auto_reset,
+            gate: Gate::local(),
+            link: None,
+            moved: Moved::default(),
+        }
     }
     /// 几个进程共用的（ADR 0288）：状态在 `record` 里
     pub fn shared(record: &shared::Record) -> Event {
@@ -304,7 +316,23 @@ impl Event {
             auto_reset: record.kind == shared::SharedKind::AutoEvent,
             gate: Gate::shared(record),
             link: Some(Link::of(record)),
+            moved: Moved::default(),
         }
+    }
+    /// 要交给别的进程：本来只在这个进程里的，搬到 `shelf` 里新的一项（状态照抄），以后两边看的是同一个。答是哪一项，表满了是 None。
+    /// 已经在等它的线程不用动：它们再看一眼时看的就是新的那个，别的进程触发时看守线程会把它们都叫醒
+    pub fn share(&self, shelf: &'static dyn Shelf) -> Option<shared::Shared> {
+        let _gate = self.gate();
+        if let Some(link) = self.link.as_ref().or_else(|| self.moved.get()?.link.as_ref()) {
+            return Some(link.into());
+        }
+        let record = shelf.nameless(shared::Fresh { state: 0, ..self.fresh() })?;
+        let was = self.set.fetch_or(MOVED, Ordering::AcqRel);
+        record.state.store(was & SET, Ordering::Release);
+        let there = Event::shared(&record);
+        let shared = there.link.as_ref().map(shared::Shared::from);
+        self.moved.set(Box::new(there));
+        shared
     }
     /// 建共用的那一项时的样子
     pub fn fresh(&self) -> shared::Fresh {
@@ -327,32 +355,49 @@ impl Event {
     /// 触发，返回原来触发了没有（文档「ZwSetEvent」的 PreviousState）。自动重置的在锁里改：全都要的正在一起复原时等它复原完，
     /// 不然会看到第一个已经复原、最后一个还没有，触发的那一下还会被它接着复原掉。放开锁以后才叫醒等着的
     pub fn set(&self) -> bool {
-        let was = if self.auto_reset {
+        let mut was = if self.auto_reset {
             let _gate = self.gate();
-            self.set.swap(1, Ordering::AcqRel)
+            self.set.fetch_or(SET, Ordering::AcqRel)
         } else {
-            self.set.swap(1, Ordering::AcqRel)
+            self.set.fetch_or(SET, Ordering::AcqRel)
         };
+        if was & MOVED != 0 {
+            was = self.moved.wait().set().into();
+        }
         changed(crate::wait::key_of(self), self.link.as_ref());
-        was != 0
+        was & SET != 0
     }
     /// 复原，返回原来触发了没有（`NtResetEvent`、`NtClearEvent`，ADR 0247）。自动重置的也在锁里改，和 [`Event::set`] 一样
     pub fn reset(&self) -> bool {
-        if self.auto_reset {
+        let was = if self.auto_reset {
             let _gate = self.gate();
-            self.set.swap(0, Ordering::AcqRel) != 0
+            self.set.fetch_and(!SET, Ordering::AcqRel)
         } else {
-            self.set.swap(0, Ordering::AcqRel) != 0
+            self.set.fetch_and(!SET, Ordering::AcqRel)
+        };
+        if was & MOVED != 0 {
+            return self.moved.wait().reset();
         }
+        was & SET != 0
     }
     pub fn is_set(&self) -> bool {
-        self.set.load(Ordering::Acquire) != 0
+        match self.set.load(Ordering::Acquire) {
+            word if word & MOVED != 0 => self.moved.wait().is_set(),
+            word => word & SET != 0,
+        }
     }
     /// 等它：触发了就是等到了，自动重置的顺手复原，两条线程同时等只有一条等得到
     pub fn take(&self) -> bool {
         if self.auto_reset {
-            let _gate = self.gate();
-            self.set.compare_exchange(1, 0, Ordering::AcqRel, Ordering::Acquire).is_ok()
+            {
+                let _gate = self.gate();
+                match self.set.compare_exchange(SET, 0, Ordering::AcqRel, Ordering::Acquire) {
+                    Ok(_) => return true,
+                    Err(word) if word & MOVED == 0 => return false,
+                    Err(_) => {}
+                }
+            }
+            self.moved.wait().take()
         } else {
             self.is_set()
         }
@@ -386,7 +431,24 @@ pub enum Taken<'a> {
     Timer(&'a timer::Timer),
 }
 
-impl Taken<'_> {
+impl<'a> Taken<'a> {
+    /// 搬到共享内存里去了的（[`Event::share`] 这些），换成新的那一个
+    fn here(self) -> Taken<'a> {
+        match self {
+            Taken::Event(event) => event.moved.get().map_or(self, |there| Taken::Event(there)),
+            Taken::Semaphore(semaphore) => semaphore.moved.get().map_or(self, |there| Taken::Semaphore(there)),
+            Taken::Mutant(mutant) => mutant.there().map_or(self, Taken::Mutant),
+            Taken::Timer(_) => self,
+        }
+    }
+    fn moved(&self) -> bool {
+        match self {
+            Taken::Event(event) => event.moved.get().is_some(),
+            Taken::Semaphore(semaphore) => semaphore.moved.get().is_some(),
+            Taken::Mutant(mutant) => mutant.there().is_some(),
+            Taken::Timer(_) => false,
+        }
+    }
     /// 锁门的次序：这个进程自己的按地址；几个进程共用的按表里第几项（几个进程里都一样，同时全都要的不会互相等），
     /// 两个对象指着同一项也只锁一次
     fn order(&self) -> u64 {
@@ -405,7 +467,7 @@ impl Taken<'_> {
             Taken::Semaphore(_) | Taken::Mutant(_) => true,
         }
     }
-    fn gate(&self) -> GateGuard<'_> {
+    fn gate(&self) -> GateGuard<'a> {
         match self {
             Taken::Event(event) => event.gate(),
             Taken::Semaphore(semaphore) => semaphore.gate(),
@@ -432,10 +494,16 @@ impl Taken<'_> {
 /// （[`Semaphore::count`]、[`Mutant::basic`] 要锁，在 `ready` 里调会自己等自己）。
 /// 拿到了答其中有没有被放弃的互斥体（全都要的这时答 0x80，/all_abandoned_second），没拿是 `None`。
 pub fn take_together(items: &[Taken], ready: impl FnOnce() -> bool) -> Option<bool> {
-    let mut taking: Vec<Taken> = items.iter().copied().filter(Taken::consumes).collect();
-    taking.sort_by_key(Taken::order);
-    taking.dedup_by_key(|t| t.order());
-    let _gates: Vec<_> = taking.iter().map(Taken::gate).collect();
+    let (taking, _gates) = loop {
+        let mut taking: Vec<Taken> = items.iter().map(|item| item.here()).filter(Taken::consumes).collect();
+        taking.sort_by_key(Taken::order);
+        taking.dedup_by_key(|t| t.order());
+        let gates: Vec<_> = taking.iter().map(Taken::gate).collect();
+        // 搬都在门里：都锁上以后还没搬的，放开以前就不会搬。锁上以前正好搬走的，换成新的重来
+        if !taking.iter().any(Taken::moved) {
+            break (taking, gates);
+        }
+    };
     if !ready() {
         return None;
     }
@@ -455,6 +523,8 @@ pub struct Semaphore {
     gate: Gate,
     /// 几个进程共用的（ADR 0288）：表里那一项，上限在它的 `extra` 里
     link: Option<Link>,
+    /// 交给过别的进程的：以后都看它（[`Semaphore::share`]）
+    moved: Moved<Box<Semaphore>>,
 }
 
 /// 文档「Synchronization Object Security and Access Rights」：SEMAPHORE_ALL_ACCESS、查（SEMAPHORE_QUERY_STATE）、放（SEMAPHORE_MODIFY_STATE）
@@ -473,6 +543,7 @@ impl Semaphore {
             max,
             gate: Gate::local(),
             link: None,
+            moved: Moved::default(),
         })
     }
     /// 几个进程共用的（ADR 0288）
@@ -482,7 +553,19 @@ impl Semaphore {
             max: record.extra as i32,
             gate: Gate::shared(record),
             link: Some(Link::of(record)),
+            moved: Moved::default(),
         }
+    }
+    /// 要交给别的进程：搬到共享内存里（和 [`Event::share`] 一样）
+    pub fn share(&self, shelf: &'static dyn Shelf) -> Option<shared::Shared> {
+        let _gate = self.gate();
+        if let Some(link) = self.link.as_ref().or_else(|| self.moved.get()?.link.as_ref()) {
+            return Some(link.into());
+        }
+        let there = Semaphore::shared(&shelf.nameless(self.fresh())?);
+        let shared = there.link.as_ref().map(shared::Shared::from);
+        self.moved.set(Box::new(there));
+        shared
     }
     /// 建共用的那一项时的样子
     pub fn fresh(&self) -> shared::Fresh {
@@ -495,12 +578,16 @@ impl Semaphore {
     /// 现在的计数（`NtQuerySemaphore`）。锁着 `gate` 读：全都要的正在一个个拿时，等它拿完再读（Codex T-248：
     /// 不锁时依次查最先拿、最后拿的两个能看到 0、1，真 Windows 只可能 11、10、00）。`gate` 已经锁着的地方用 [`Semaphore::available`]
     pub fn count(&self) -> i32 {
-        let _gate = self.gate();
+        let gate = self.gate();
+        if let Some(there) = self.moved.get() {
+            drop(gate);
+            return there.count();
+        }
         self.now()
     }
     /// 能不能拿（计数大于 0），不锁：全都要的 `ready` 里、单个等之前先看一眼用（[`take_together`]）
     pub fn available(&self) -> bool {
-        self.now() > 0
+        self.moved.get().map_or(self, |there| there).now() > 0
     }
     fn now(&self) -> i32 {
         self.count.load(Ordering::Acquire) as u32 as i32
@@ -529,21 +616,30 @@ impl Semaphore {
             return Err(Status::INVALID_PARAMETER);
         }
         let was = {
-            let _gate = self.gate();
-            let was = self.now();
-            let now = i64::from(was) + i64::from(n);
-            if now > i64::from(self.max) {
-                return Err(Status::SEMAPHORE_LIMIT_EXCEEDED);
+            let gate = self.gate();
+            if let Some(there) = self.moved.get() {
+                drop(gate);
+                there.release(n as u32)?
+            } else {
+                let was = self.now();
+                let now = i64::from(was) + i64::from(n);
+                if now > i64::from(self.max) {
+                    return Err(Status::SEMAPHORE_LIMIT_EXCEEDED);
+                }
+                self.put(now as i32);
+                was
             }
-            self.put(now as i32);
-            was
         };
         changed(crate::wait::key_of(self), self.link.as_ref());
         Ok(was)
     }
     /// 等它：计数大于 0 就等到，减 1
     pub fn take(&self) -> bool {
-        let _gate = self.gate();
+        let gate = self.gate();
+        if let Some(there) = self.moved.get() {
+            drop(gate);
+            return there.take();
+        }
         let count = self.now();
         if count > 0 {
             self.put(count - 1);

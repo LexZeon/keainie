@@ -34,10 +34,12 @@ impl Host for Mac {
     type Pages = MacPages;
 }
 
-/// 进程句柄能指的：这个进程自己（复制当前进程的伪句柄得来的，ADR 0171），和它开的子进程（ADR 0211）
+/// 进程句柄能指的：这个进程自己（复制当前进程的伪句柄得来的，ADR 0171），它开的子进程（ADR 0211），
+/// 和别的底座进程（按进程号打开的、别的进程交过来的，[`crate::peer`]）
 pub enum MacProcess {
     This,
     Child(Arc<crate::child::Child>),
+    Other(Arc<crate::peer::Other>),
 }
 
 impl process::Process for MacProcess {
@@ -48,18 +50,21 @@ impl process::Process for MacProcess {
         match self {
             MacProcess::This => process::this_id(),
             MacProcess::Child(child) => child.id,
+            MacProcess::Other(other) => other.id(),
         }
     }
     fn exit_code(&self) -> Option<u32> {
         match self {
             MacProcess::This => None,
             MacProcess::Child(child) => child.exit_code(),
+            MacProcess::Other(other) => other.exit_code(),
         }
     }
     fn peb(&self) -> u64 {
         match self {
             MacProcess::This => 0,
             MacProcess::Child(child) => child.peb,
+            MacProcess::Other(other) => other.peb(),
         }
     }
     fn end(&self, code: u32) -> Result<(), Status> {
@@ -67,7 +72,12 @@ impl process::Process for MacProcess {
             // 结束这个进程自己由 `terminate` 先认出来、自己退出，走不到这里
             MacProcess::This => unreachable!("这个进程自己的句柄"),
             MacProcess::Child(child) => child.end(code),
+            MacProcess::Other(other) => other.end(code),
         }
+    }
+    fn by_id(id: u32) -> Option<Self> {
+        // 程序看到的进程号是 Mac 的乘 4（[`process::this_id`]）
+        id.is_multiple_of(4).then(|| crate::peer::process(id / 4, None)).flatten()
     }
     fn this() -> Option<Self> {
         Some(MacProcess::This)
@@ -75,6 +85,19 @@ impl process::Process for MacProcess {
 }
 
 struct Current;
+
+/// 别的进程往这个进程的句柄表里放、从里面拿
+impl crate::peer::Owner for Calls<Mac, Current> {
+    fn handles(&self) -> &base_nt::handles::Handles<Object<Mac>> {
+        &self.handles
+    }
+    fn close(&self, handle: Handle) -> Status {
+        self.close_handle(handle)
+    }
+    fn peb(&self) -> u64 {
+        self.this_process().peb
+    }
+}
 
 impl ThisProcess for Current {
     /// 结束别的线程还没做（ADR 0194）：它们接着跑，到进程退出时和进程一起结束
@@ -90,6 +113,7 @@ impl ThisProcess for Current {
 pub fn exit_now(code: u32) -> ! {
     // 是别的底座开的子进程：先把完整的退出码交回去（ADR 0211）
     crate::child::report_exit(code);
+    crate::peer::report_exit(code);
     // 安全：不再回来
     unsafe { libc::_exit(mac_exit_code(code).into()) }
 }
@@ -394,6 +418,7 @@ pub fn run_in_ntdll(
     // 别的线程也要用，跟进程一样长（进程结束时整个 Mac 进程退出）
     let process: &'static Process = Box::leak(Box::new(process));
     calls.set_spawn(Box::new(move |new| crate::thread::spawn(process, init, thread_start, new)));
+    calls.set_elsewhere(Box::new(crate::peer::Peers::default()));
     // 子进程用同一个 ntdll.dll（ADR 0211）
     calls.set_process_spawn(Box::new(move |exe, mut launch, inheritable| {
         // 有 fd 的（文件、管道）才交得过去；事件这些要等跨进程的命名对象（ADR 0211「后来」）
@@ -421,6 +446,13 @@ pub fn run_in_ntdll(
         let _main = main.enter();
         main.set_host(crate::times::this_mac_thread());
         crate::suspend::here(&main);
+        // 别的进程从现在起能往这里放句柄。开不了：说一句，接着跑，只是别的进程打不开它
+        if let Err(e) = base_folder().map_err(|e| e.to_string()).and_then(|folder| {
+            let owner = Arc::downgrade(&calls);
+            crate::peer::serve(&folder, owner).map_err(|e| e.to_string())
+        }) {
+            eprintln!("底座：别的进程往这个进程放不了句柄：{e}");
+        }
         // 是别的底座开的子进程：说装好了，等那边放行再跑（ADR 0211）
         crate::child::ready_and_wait(base_nt::process::this_id(), main.id(), process.peb() as u64);
         thread.start_in_ntdll(init, thread_start, entry, process.peb() as u64)

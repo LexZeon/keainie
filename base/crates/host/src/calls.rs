@@ -271,6 +271,8 @@ pub struct Calls<H: Host, P> {
     spawn: std::sync::OnceLock<Spawn>,
     /// 怎么开子进程（ADR 0211），由启动程序装上（[`Calls::set_process_spawn`]）
     processes: std::sync::OnceLock<ProcessSpawn<H>>,
+    /// 怎么和别的进程的句柄表打交道，由启动程序装上（[`Calls::set_elsewhere`]）
+    elsewhere: std::sync::OnceLock<Box<dyn base_nt::duplicate::Elsewhere<H>>>,
     /// user32 交过来的回调表（窗口层，ADR 0214「后来」；[`Calls::client_procedures`]）
     client: std::sync::Mutex<Option<[u64; 4]>>,
     /// 进程的窗口站、线程的桌面的句柄：第一次问时放进句柄表，之后一直是这个（ADR 0214「后来」）
@@ -526,6 +528,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             nls: std::sync::OnceLock::new(),
             spawn: std::sync::OnceLock::new(),
             processes: std::sync::OnceLock::new(),
+            elsewhere: std::sync::OnceLock::new(),
             client: std::sync::Mutex::new(None),
             station: std::sync::OnceLock::new(),
             desktop: std::sync::OnceLock::new(),
@@ -573,6 +576,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 以后 `NtCreateUserProcess` 用这个开子进程（ADR 0211）。只能设一次。
     pub fn set_process_spawn(&self, spawn: ProcessSpawn<H>) {
         let _ = self.processes.set(spawn);
+    }
+
+    /// 以后 `NtDuplicateObject` 的源、目标是别的进程时经它。只能设一次。
+    pub fn set_elsewhere(&self, elsewhere: Box<dyn base_nt::duplicate::Elsewhere<H>>) {
+        let _ = self.elsewhere.set(elsewhere);
     }
 
     /// 以后 `NtCreateThreadEx` 用这个开线程（ADR 0194）。只能设一次。
@@ -1053,7 +1061,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     fn close(&self, a: &Arguments) -> Status {
-        let handle = a.handle(0);
+        self.close_handle(a.handle(0))
+    }
+
+    /// 关一个句柄：程序自己关（`NtClose`），或者别的进程来关（[`crate::peer`]）
+    pub(crate) fn close_handle(&self, handle: Handle) -> Status {
         // 键的句柄关了，从它等的通知要响（文档「RegNotifyChangeKeyValue」）
         let key = registry::key_of(&self.handles, handle, 0).ok();
         let status = self.handles.close(handle);
@@ -1442,6 +1454,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             .flatten();
         let done = base_nt::duplicate::duplicate(
             &self.handles,
+            self.elsewhere.get().map(|e| &**e as _),
             a.handle(0),
             a.handle(1),
             a.handle(2),
@@ -2107,17 +2120,32 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             };
             let this = process::this_id();
             let named = given.as_ref().is_some_and(|name| name.text.is_some());
-            process::open_target(client, named, this, |id| {
-                base_nt::thread::Thread::all().iter().any(|t| t.id() == id && t.process() == this)
-            })?;
+            // 别的底座进程（XD/open_kid、kid_opens_me）：自己开的，或者按进程号找得到的
+            let other = match client {
+                Some((id, thread)) if !named && id != u64::from(this) => {
+                    let found = u32::try_from(id).ok().and_then(<H::Process as process::Process>::by_id);
+                    // 连线程号一起给的：那边有没有这条线程这里不知道
+                    if found.is_some() && thread != 0 {
+                        return Err(Status::NOT_IMPLEMENTED);
+                    }
+                    found
+                }
+                _ => None,
+            };
+            if other.is_none() {
+                process::open_target(client, named, this, |id| {
+                    base_nt::thread::Thread::all().iter().any(|t| t.id() == id && t.process() == this)
+                })?;
+            }
             let granted = process::open_access(a.get(1) as u32)?;
             if !self.memory.can_write(a.get(0), 8) {
                 return Err(Status::ACCESS_VIOLATION);
             }
             let flags =
                 given.as_ref().map_or_else(HandleFlags::default, |name| HandleFlags::from_attributes(name.flags));
-            let this = <H::Process as process::Process>::this().ok_or(Status::NOT_IMPLEMENTED)?;
-            let handle = self.handles.insert_with(Object::Process(Arc::new(this)), granted, flags, None);
+            let target =
+                other.or_else(<H::Process as process::Process>::this).ok_or(Status::NOT_IMPLEMENTED)?;
+            let handle = self.handles.insert_with(Object::Process(Arc::new(target)), granted, flags, None);
             self.memory.write(a.get(0), &(handle as u64).to_le_bytes());
             Ok(())
         };

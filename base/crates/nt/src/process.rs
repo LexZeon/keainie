@@ -21,7 +21,8 @@ pub const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 pub fn this_id() -> u32 {
     id_from_mac(std::process::id())
 }
-fn id_from_mac(mac: u32) -> u32 {
+/// Mac 进程号是 `mac` 的底座进程，程序看到的进程号
+pub fn id_from_mac(mac: u32) -> u32 {
     match mac.wrapping_mul(4) {
         0 => 4,
         id => id,
@@ -48,6 +49,14 @@ pub trait Process {
     where
         Self: Sized,
     {
+        None
+    }
+    /// 进程号是 `id` 的别的进程（`NtOpenProcess`）。没有这个进程、打不开别的进程的（测试）是 `None`
+    fn by_id(id: u32) -> Option<Self>
+    where
+        Self: Sized,
+    {
+        let _ = id;
         None
     }
     /// 结束别的进程，退出码是 `code`。已经结束的返回 [`Status::PROCESS_IS_TERMINATING`]，退出码不变。
@@ -140,7 +149,7 @@ pub fn which<H: Host>(
 /// - 两样都不给、两样都给都答 C0000030（`no_cid_no_name`、`cid_and_name`）；只给名字的还没做；
 /// - 进程号不存在、是 0（空闲进程，打不开）答 C000000B（`no_such_pid`、`pid_zero`）；
 /// - 进程号对、线程号不是这个进程的线程也答 C000000B（`self_wrong_thread`），线程号是 0 不看；
-/// - 现在只打得开这个进程自己；`thread_here` 问这个线程号是不是这个进程的。
+/// - 这里只管这个进程自己（别的进程由调用方先按进程号找，[`Process::by_id`]，找不到才来这里答 C000000B）；`thread_here` 问这个线程号是不是这个进程的。
 pub fn open_target(
     client: Option<(u64, u64)>,
     named: bool,
