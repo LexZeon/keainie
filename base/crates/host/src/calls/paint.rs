@@ -24,6 +24,7 @@ use super::*;
 mod bitmap;
 mod caret;
 mod clip;
+mod frame;
 mod layered;
 
 /// 程序内存里一次要多少放 DC 属性（一块放 341 个）
@@ -437,6 +438,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// 窗口和它下面看得见的子窗口还没画的都不画了
+    pub(super) fn forget_updates(&self, hwnd: u32) {
+        self.windows.with(u64::from(hwnd), |w| w.update.clear());
+        for child in self.windows.children(hwnd) {
+            self.forget_updates(child);
+        }
+    }
+
     /// 客户区在客户区坐标里（0, 0 起）
     fn client_size(&self, hwnd: u64) -> Option<Rect> {
         self.windows.with(hwnd, |w| Rect { left: 0, top: 0, right: w.client.width(), bottom: w.client.height() })
@@ -533,10 +542,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             color.or_else(|| self.tiled(background as u32, &dc, false))
         };
         if let Some(brush) = brush {
-            // 客户区在这个 DC 里的位置（整个窗口的 DC 要挪一下）
-            if let (Some(((x, y), _)), Some(client)) = (self.dc_place(&dc), self.windows.with(hwnd, |w| w.client)) {
-                self.brush_on(&dc, offset(&client, -x, -y), &brush, 0xf0);
-            }
+            let Some(client) = self.windows.with(hwnd, |w| w.client) else { return 1 };
+            // 自己窗口的 DC：客户区在这个 DC 里的位置（整个窗口的 DC 要挪一下）；内存 DC、别的窗口的 DC（文档「WM_PRINT」，
+            // 控件叫父窗口替它擦底）从 DC 现在的原点起，客户区那么大（真 Windows 的 `Window/defproc_print_where`）
+            let own = !dc.memory && dc.window != 0 && self.windows.full(hwnd) == Some(dc.window);
+            let (x, y) = match self.dc_place(&dc) {
+                Some((origin, _)) if own => origin,
+                Some(_) => (client.left, client.top),
+                None => return 1,
+            };
+            self.brush_on(&dc, offset(&client, -x, -y), &brush, 0xf0);
         }
         1
     }

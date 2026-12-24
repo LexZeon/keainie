@@ -729,7 +729,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some((target, (x, y), bounds)) = pixels else { return Status(CLR_INVALID) };
         let (px, py) = ((a.get(1) as u32 as i32).saturating_add(x), (a.get(2) as u32 as i32).saturating_add(y));
         let one = Rect { left: px, top: py, right: px.saturating_add(1), bottom: py.saturating_add(1) };
-        if intersect(&one, &bounds) != one {
+        // 在裁剪区外面的也是 CLR_INVALID（文档「GetPixel」，真 Windows 的 `Window/hidden_child_held`）
+        if intersect(&one, &bounds) != one || self.clipped_out(&dc, a.get(1) as u32 as i32, a.get(2) as u32 as i32) {
             return Status(CLR_INVALID);
         }
         Status(self.read_pixels(target, one).first().map_or(CLR_INVALID, |&p| color(p)))

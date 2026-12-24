@@ -114,6 +114,7 @@ pub const WS_EX_LAYERED: u32 = 0x0008_0000;
 pub const WS_EX_DLGMODALFRAME: u32 = 0x0000_0001;
 pub const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
 pub const WS_EX_CLIENTEDGE: u32 = 0x0000_0200;
+pub const WS_EX_STATICEDGE: u32 = 0x0002_0000;
 /// 文档「Extended Window Styles」：可见时一定在任务栏上有按钮
 pub const WS_EX_APPWINDOW: u32 = 0x0004_0000;
 
@@ -226,6 +227,22 @@ pub struct WindowPos {
 }
 
 pub const WINDOW_POS_SIZE: usize = 40;
+
+/// DefWindowProc 替窗口记着的几样
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Kept {
+    /// WM_SETICON 给的大、小图标
+    pub icon_big: u64,
+    pub icon_small: u64,
+    /// WM_SETHOTKEY 给的
+    pub hotkey: u32,
+    /// 焦点框、加速键下划线藏没藏（WM_QUERYUISTATE 答的）
+    pub ui_state: u16,
+    /// 是主人最小化时跟着藏起来的（WM_SHOWWINDOW 的 SW_PARENTCLOSING）
+    pub hidden_with_owner: bool,
+    /// 标题栏画成活动的（WM_NCACTIVATE 说的）
+    pub caption_active: bool,
+}
 
 impl WindowPos {
     pub fn to_bytes(&self) -> [u8; WINDOW_POS_SIZE] {
@@ -398,6 +415,8 @@ pub struct Window {
     pub mdi_client: u64,
     /// 主人那一串最上面的窗口上：这一串里最后激活的是谁（文档「GetLastActivePopup」）；0 是还没有
     pub last_popup: u32,
+    /// DefWindowProc 替它记着的（[`crate::defproc`]）
+    pub kept: Kept,
     /// 自带控件的种类（借来的 user32 用 NtUserSetWindowFNID 记，高 8 位是它的字节从哪起、低 8 位几个），0 是还没记
     pub fnid: u16,
     /// 窗口的属性（SetProp、GetProp、RemoveProp，ADR 0286）：原子、值、是不是用名字加的（拿掉时要把全局原子减一次）
@@ -945,7 +964,15 @@ fn frame(style: u32, ex_style: u32) -> (i32, i32, i32) {
 fn frame_for(style: u32, ex_style: u32, new: bool, dpi: u32) -> (i32, i32, i32) {
     let metric = |index| metric_for_dpi(index, &Screen::FALLBACK, dpi);
     let sizing = |frame, border| metric(frame) + metric(92) - if style & WS_BORDER == 0 { metric(border) } else { 0 };
-    let (mut x, mut y) = if style & WS_THICKFRAME != 0 || (new && style & WS_CAPTION == WS_CAPTION) {
+    let (mut x, mut y) = if static_edge(style, ex_style) {
+        // 浅的一圈，里面没有凸起的两圈：能拖大小的少那两圈，对话框边框的只剩一圈（`Window/frame_static_*`）
+        let inside = |frame, border, raised| match style {
+            s if s & WS_THICKFRAME != 0 => sizing(frame, border) - raised,
+            s if s & (WS_BORDER | WS_DLGFRAME) != 0 => metric(border),
+            _ => 0,
+        };
+        (metric(5) + inside(32, 5, metric(45)), metric(6) + inside(33, 6, metric(46)))
+    } else if style & WS_THICKFRAME != 0 || (new && style & WS_CAPTION == WS_CAPTION) {
         (sizing(32, 5), sizing(33, 6))
     } else if style & WS_DLGFRAME != 0 || ex_style & WS_EX_DLGMODALFRAME != 0 {
         (metric(7), metric(8))
@@ -970,6 +997,17 @@ fn frame_for(style: u32, ex_style: u32, new: bool, dpi: u32) -> (i32, i32, i32) 
 pub fn border(style: u32, ex_style: u32) -> (i32, i32) {
     let (x, y, _) = frame(style, ex_style & !WS_EX_CLIENTEDGE);
     (x, y)
+}
+
+/// 浅的一圈（WS_EX_STATICEDGE）算不算：没有标题栏、不是对话框的凸边（WS_EX_DLGMODALFRAME）时才算
+/// （真 Windows 的 `Window/frame_static_modal`；带标题栏的没问过，照不算）
+pub fn static_edge(style: u32, ex_style: u32) -> bool {
+    ex_style & (WS_EX_STATICEDGE | WS_EX_DLGMODALFRAME) == WS_EX_STATICEDGE && style & WS_CAPTION != WS_CAPTION
+}
+
+/// 边框是不是窗口自己画（子窗口的，没标题栏也不能拖大小的弹出窗口的）；别的顶层窗口 Mac 那一半画
+pub fn has_own_frame(style: u32) -> bool {
+    style & WS_CHILD != 0 || (style & WS_CAPTION != WS_CAPTION && style & WS_THICKFRAME == 0)
 }
 
 /// 建窗口、改大小时问不问最大最小（文档「WM_GETMINMAXINFO」）：能拖大小的、重叠窗口（不是弹出、不是子窗口）问
@@ -1011,6 +1049,10 @@ pub fn inner_rect(style: u32, ex_style: u32, window: Rect) -> Rect {
 /// （文档「Custom Window Frame Using DWM」：标题栏自己画的窗口，浏览器、编辑器都是），连那些地方一起盖住：
 /// 客户区里画的都看得见（真 Windows 的 nccalc 题：顶上一行就是程序画的颜色）。客户区伸到窗口外面的不管
 pub fn canvas_rect(style: u32, ex_style: u32, window: Rect, client: Rect) -> Rect {
+    // 边框自己画的弹出窗口（提示、下拉的列表）：连边框一起
+    if has_own_frame(style) {
+        return window;
+    }
     let inner = inner_rect(style, ex_style, window);
     if client.left >= client.right || client.top >= client.bottom {
         return inner;
@@ -1115,6 +1157,7 @@ mod tests {
             dialog: 0,
             mdi_client: 0,
             last_popup: 0,
+            kept: Kept::default(),
             fnid: 0,
             props: Vec::new(),
             help_id: 0,

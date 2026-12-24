@@ -149,6 +149,7 @@ mod class_long;
 pub(crate) mod clipboard;
 mod console;
 mod cursor;
+mod defwnd;
 mod display_config;
 mod drag;
 mod enable;
@@ -3727,6 +3728,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             dialog: 0,
             mdi_client: 0,
             last_popup: 0,
+            kept: Default::default(),
             fnid: 0,
             props: Vec::new(),
             help_id: 0,
@@ -4883,7 +4885,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         match a.get(5) as u32 {
             crate::wine::MESSAGE_CALL_DEF_WINDOW_PROC => {
-                Status(self.def_window_proc(a.get(0), a.get(1) as u32, a.get(2), a.get(3), a.get(6) as u32 != 0) as u32)
+                wide(self.def_window_proc(a.get(0), a.get(1) as u32, a.get(2), a.get(3), a.get(6) as u32 != 0) as u64)
             }
             crate::wine::MESSAGE_CALL_GET_DISPATCH_PARAMS => self.dispatch_params(a),
             crate::wine::MESSAGE_CALL_POPUP_MENU => {
@@ -5023,6 +5025,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 看不见的不画标题栏，不问图标（真 Windows 的 `Window/destroy_detail`：销毁时先隐藏，接着的 WM_NCACTIVATE(0) 后面没有 WM_GETICON）
             WM_NCACTIVATE if self.windows.with(hwnd, |w| w.style & WS_VISIBLE == 0) == Some(true) => 1,
             WM_NCACTIVATE => {
+                // 标题栏自己画的（MDI 的文档窗口）换颜色
+                if self.windows.with(hwnd, |w| std::mem::replace(&mut w.kept.caption_active, wparam as u32 != 0))
+                    == Some(wparam as u32 == 0)
+                {
+                    self.draw_frame(full);
+                }
                 for icon in [ICON_SMALL2, ICON_SMALL, ICON_BIG] {
                     if self.send(full, WM_GETICON, icon, 0).is_none() {
                         break;
@@ -5066,8 +5074,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 0
             }
-            // 边框还是 Mac 那一半画；窗口自己的滚动条、菜单栏在这里画（[`Calls::draw_scroll_bars`]、[`Calls::draw_menu_bar`]）
+            // 有标题栏的顶层窗口边框是 Mac 那一半画；别的边框（[`Calls::draw_frame`]）、窗口自己的滚动条、菜单栏在这里画（[`Calls::draw_scroll_bars`]、[`Calls::draw_menu_bar`]）
             WM_NCPAINT => {
+                self.draw_frame(full);
                 self.draw_scroll_bars(full);
                 self.draw_menu_bar(full);
                 0
@@ -5271,12 +5280,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             // 文档「WM_SYSKEYUP」「WM_SYSCHAR」：单按一下 Alt（松开 Alt 时还是系统键，[`base_nt::input`] 的 alt_alone）、F10 进菜单栏，
             // Alt+字带那个字（`menubar_alt_tap`：`sys:f100:0`；`menubar_alt_f_enter`：`sys:f100:102`）
-            base_nt::keyboard::WM_SYSKEYUP if wparam == 0x12 || wparam == 0x79 => {
-                let _ = self.send(full, WM_SYSCOMMAND, u64::from(SC_KEYMENU), 0);
+            // 焦点在子窗口里的交给顶层窗口（真 Windows 的 `Window/frame_typed_f10`、`frame_typed_alt_space`）
+            // 只认真从键盘来的，程序自己拿消息叫 DefWindowProc 的不进菜单（`defproc_syskey_alt_up_only`）
+            base_nt::keyboard::WM_SYSKEYUP
+                if (wparam == 0x12 || wparam == 0x79) && self.typed(message, wparam as u8) =>
+            {
+                let top = self.windows.top_level(hwnd).unwrap_or(full);
+                let _ = self.send(top, WM_SYSCOMMAND, u64::from(SC_KEYMENU), 0);
                 0
             }
-            base_nt::keyboard::WM_SYSCHAR if wparam != 0x0D => {
-                let _ = self.send(full, WM_SYSCOMMAND, u64::from(SC_KEYMENU), wparam & 0xFFFF);
+            // 不按着 Alt 的不算（lParam 第 29 位，`defproc_zero_0106`）；Alt+回车也交出去（`defproc_syschar_enter`），没有字对得上的菜单就算了
+            base_nt::keyboard::WM_SYSCHAR if lparam & 1 << 29 != 0 => {
+                let top = self.windows.top_level(hwnd).unwrap_or(full);
+                let _ = self.send(top, WM_SYSCOMMAND, u64::from(SC_KEYMENU), wparam & 0xFFFF);
                 0
             }
             // 文档「WM_CLOSE」：DefWindowProc 销毁窗口（真 Windows 的 `Window/close_message`：接着的次序和 DestroyWindow 一样）。
@@ -5287,7 +5303,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             // 文档「WM_QUERYENDSESSION」：DefWindowProc 答 TRUE（结束会话可以，ADR 0279）；WM_ENDSESSION 答 0
             base_nt::session::WM_QUERYENDSESSION => 1,
-            _ => 0,
+            _ => self.default_small(full, message, wparam, lparam),
         }
     }
 

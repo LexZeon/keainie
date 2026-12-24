@@ -424,10 +424,15 @@ static void where(const char *name)
 #include "w_memfont.h"
 #include "w_shapes.h"
 #include "w_lowmem.h"
+#include "w_cbt.h"
+#include "w_defproc.h"
+#include "w_bits.h"
+#include "w_frame.h"
+#include "w_hidden.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
-    (void)p; Sleep(150000);
+    (void)p; Sleep(240000);
     printf("Window/watchdog\tgave_up\n"); fflush(stdout);
     ExitProcess(0xEE);
 }
@@ -612,6 +617,11 @@ int main(void)
     probe_lowmem();
     probe_memfont();
     probe_shapes();
+    probe_cbt();
+    probe_defproc();
+    probe_bits();
+    probe_frame();
+    probe_hidden();
     printf("END\tok\n");
     return 0;
 }

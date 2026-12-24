@@ -17,6 +17,7 @@ pub mod console;
 pub mod context;
 pub mod control;
 pub mod cursor;
+pub mod defproc;
 pub mod dib;
 pub mod directory;
 pub mod display;

@@ -2800,3 +2800,257 @@ Window/lowmem_fixed_0	ran=1 exit=0 small=2G,2G up=1 mb=2G down=more heap=2G larg
 Window/lowmem_fixed_1	ran=1 exit=0 small=2G,2G up=1 mb=2G down=more heap=2G large=2G own=2G view=2G stack=2G thread=2G dll=more exe=more ntdll=more teb=2G gb=2G,2G,4G,4G,more,more then=2G
 Window/lowmem_small_0	ran=1 exit=0 small=2G,2G up=1 mb=2G down=2G heap=2G large=2G own=2G view=2G stack=2G thread=2G dll=2G exe=2G ntdll=more teb=2G gb=2G,none,none,none,none,none then=2G
 Window/lowmem_small_1	ran=1 exit=0 small=2G,2G up=1 mb=2G down=2G heap=2G large=2G own=2G view=2G stack=2G thread=2G dll=2G exe=2G ntdll=more teb=2G gb=2G,none,none,none,none,none then=2G
+Window/bits_metric_96	 32=4 33=4 92=4 screen=1 error=0
+Window/bits_metric_120	 2=21 3=21 4=29 5=1 6=1 7=3 8=3 9=21 10=21 11=40 12=40 13=32 14=32 15=25 20=21 21=21 30=46 31=28 32=4 33=4 34=166 35=47 36=4 37=4 38=94 39=94 45=2 46=2 47=160 48=28 49=20 50=20 51=29 52=28 53=28 54=24 55=24 56=8 57=160 71=19 72=19 92=5 screen=1 error=0
+Window/bits_metric_144	 2=26 3=26 4=34 5=1 6=1 7=3 8=3 9=26 10=26 11=48 12=48 13=48 14=48 15=30 20=26 21=26 30=54 31=33 32=5 33=5 34=198 35=56 36=4 37=4 38=113 39=113 45=2 46=2 47=160 48=28 49=24 50=24 51=34 52=33 53=33 54=29 55=29 56=8 57=160 71=25 72=25 92=6 screen=1 error=0
+Window/bits_metric_168	 2=30 3=30 4=40 5=1 6=1 7=3 8=3 9=30 10=30 11=56 12=56 13=48 14=48 15=34 20=30 21=30 30=64 31=39 32=5 33=5 34=232 35=64 36=4 37=4 38=131 39=131 45=2 46=2 47=160 48=28 49=28 50=28 51=40 52=39 53=39 54=33 55=33 56=8 57=160 71=29 72=29 92=7 screen=1 error=0
+Window/bits_metric_192	 2=34 3=34 4=45 5=1 6=1 7=3 8=3 9=34 10=34 11=64 12=64 13=64 14=64 15=39 20=34 21=34 30=72 31=44 32=5 33=5 34=258 35=71 36=4 37=4 38=150 39=150 45=2 46=2 47=160 48=28 49=32 50=32 51=45 52=44 53=44 54=38 55=38 56=8 57=160 71=31 72=31 92=8 screen=1 error=0
+Window/bits_metric_240	 2=43 3=43 4=56 5=1 6=1 7=3 8=3 9=43 10=43 11=80 12=80 13=64 14=64 15=49 20=43 21=43 30=91 31=55 32=6 33=6 34=324 35=88 36=4 37=4 38=188 39=188 45=2 46=2 47=160 48=28 49=40 50=40 51=56 52=55 53=55 54=48 55=48 56=8 57=160 71=41 72=41 92=10 screen=1 error=0
+Window/bits_metric_288	 2=51 3=51 4=67 5=1 6=1 7=3 8=3 9=51 10=51 11=96 12=96 13=96 14=96 15=58 20=51 21=51 30=109 31=66 32=6 33=6 34=384 35=103 36=4 37=4 38=225 39=225 45=2 46=2 47=160 48=28 49=48 50=48 51=67 52=66 53=66 54=57 55=57 56=8 57=160 71=47 72=47 92=12 screen=1 error=0
+Window/bits_metric_0	 2=0 3=0 4=0 5=0 6=0 7=0 8=0 9=0 10=0 11=0 12=0 13=0 14=0 15=0 20=0 21=0 30=0 31=0 32=0 33=0 34=0 35=0 36=0 37=0 38=0 39=0 45=0 46=0 47=0 48=0 49=0 50=0 51=0 52=0 53=0 54=0 55=0 56=0 57=0 71=0 72=0 92=0 screen=0 error=87
+Window/bits_metric_97	 2=17 3=17 4=23 5=1 6=1 7=3 8=3 9=17 10=17 11=32 12=32 13=32 14=32 15=20 20=17 21=17 30=36 31=22 32=4 33=4 34=136 35=39 36=4 37=4 38=76 39=76 45=2 46=2 47=160 48=28 49=16 50=16 51=23 52=22 53=22 54=19 55=19 56=8 57=160 71=15 72=15 92=4 screen=1 error=0
+Window/bits_adjust_96	 1:92,69,208,208 1:92,49,208,208 1:90,67,210,210 1:90,47,210,210 1:97,74,203,203 1:97,54,203,203 1:95,72,205,205 1:95,52,205,205 1:99,99,201,201 1:99,79,201,201 1:97,97,203,203 1:97,77,203,203 1:97,97,203,203 1:97,77,203,203 1:95,95,205,205 1:95,75,205,205 1:93,93,207,207 1:93,73,207,207 1:91,91,209,209 1:91,71,209,209 1:100,100,200,200 1:100,100,200,200 1:98,98,202,202 1:98,98,202,202 1:100,100,200,200 1:100,80,200,200 1:98,98,202,202 1:98,78,202,202
+Window/bits_adjust_120	 1:91,62,209,209 1:91,37,209,209 1:89,60,211,211 1:89,35,211,211 1:97,68,203,203 1:97,43,203,203 1:95,66,205,205 1:95,41,205,205 1:99,99,201,201 1:99,74,201,201 1:97,97,203,203 1:97,72,203,203 1:97,97,203,203 1:97,72,203,203 1:95,95,205,205 1:95,70,205,205 1:92,92,208,208 1:92,67,208,208 1:90,90,210,210 1:90,65,210,210 1:100,100,200,200 1:100,100,200,200 1:98,98,202,202 1:98,98,202,202 1:100,100,200,200 1:100,75,200,200 1:98,98,202,202 1:98,73,202,202
+Window/bits_adjust_144	 1:89,55,211,211 1:89,25,211,211 1:87,53,213,213 1:87,23,213,213 1:97,63,203,203 1:97,33,203,203 1:95,61,205,205 1:95,31,205,205 1:99,99,201,201 1:99,69,201,201 1:97,97,203,203 1:97,67,203,203 1:97,97,203,203 1:97,67,203,203 1:95,95,205,205 1:95,65,205,205 1:90,90,210,210 1:90,60,210,210 1:88,88,212,212 1:88,58,212,212 1:100,100,200,200 1:100,100,200,200 1:98,98,202,202 1:98,98,202,202 1:100,100,200,200 1:100,70,200,200 1:98,98,202,202 1:98,68,202,202
+Window/bits_adjust_168	 1:88,48,212,212 1:88,14,212,212 1:86,46,214,214 1:86,12,214,214 1:97,57,203,203 1:97,23,203,203 1:95,55,205,205 1:95,21,205,205 1:99,99,201,201 1:99,65,201,201 1:97,97,203,203 1:97,63,203,203 1:97,97,203,203 1:97,63,203,203 1:95,95,205,205 1:95,61,205,205 1:89,89,211,211 1:89,55,211,211 1:87,87,213,213 1:87,53,213,213 1:100,100,200,200 1:100,100,200,200 1:98,98,202,202 1:98,98,202,202 1:100,100,200,200 1:100,66,200,200 1:98,98,202,202 1:98,64,202,202
+Window/bits_adjust_192	 1:87,42,213,213 1:87,3,213,213 1:85,40,215,215 1:85,1,215,215 1:97,52,203,203 1:97,13,203,203 1:95,50,205,205 1:95,11,205,205 1:99,99,201,201 1:99,60,201,201 1:97,97,203,203 1:97,58,203,203 1:97,97,203,203 1:97,58,203,203 1:95,95,205,205 1:95,56,205,205 1:88,88,212,212 1:88,49,212,212 1:86,86,214,214 1:86,47,214,214 1:100,100,200,200 1:100,100,200,200 1:98,98,202,202 1:98,98,202,202 1:100,100,200,200 1:100,61,200,200 1:98,98,202,202 1:98,59,202,202
+Window/bits_adjust_0	0:100,100,200,200 error=87
+Window/bits_spi_96	1 border=1 scroll=17,17 caption=36,22 small=22,22 menu=19,19 fonts=-12,-12,-12,-12,-12 pad=4 icon=1:-12:Segoe UI metrics=1:75,75
+Window/bits_spi_120	1 border=1 scroll=21,21 caption=46,28 small=28,28 menu=24,24 fonts=-15,-15,-15,-15,-15 pad=5 icon=1:-15:Segoe UI metrics=1:94,94
+Window/bits_spi_144	1 border=2 scroll=26,26 caption=54,33 small=33,33 menu=29,29 fonts=-18,-18,-18,-18,-18 pad=6 icon=1:-18:Segoe UI metrics=1:113,113
+Window/bits_spi_168	1 border=2 scroll=30,30 caption=64,39 small=39,39 menu=33,33 fonts=-21,-21,-21,-21,-21 pad=7 icon=1:-21:Segoe UI metrics=1:131,131
+Window/bits_spi_192	1 border=2 scroll=34,34 caption=72,44 small=44,44 menu=38,38 fonts=-24,-24,-24,-24,-24 pad=8 icon=1:-24:Segoe UI metrics=1:150,150
+Window/bits_popup	none=O child=1 made=O shown=O active=1 back=O nested=2,1,2 hidden=1,1 now=1 gone=1,1 all=O bad=0,1400
+Window/bits_radio_command	1 error=57005 0/0 200/8 0/0 0/0 800/3 0/1 0/8 0/0 | 0/0 0/0 then 200/8 200/0 0/0 0/0 800/3 0/1 0/8 0/0
+Window/bits_radio_command_move	1 error=57005 0/0 0/0 0/0 200/8 800/3 0/1 0/8 0/0 | 0/0 0/0
+Window/bits_radio_position	1 error=57005 0/0 200/8 0/0 0/0 800/3 0/1 0/8 0/0 | 0/0 0/0
+Window/bits_radio_position_part	1 error=57005 0/0 0/0 200/8 0/0 800/3 0/1 0/8 0/0 | 0/0 0/0
+Window/bits_radio_outside	0 error=57005 0/0 0/0 0/0 0/0 800/3 0/1 0/8 0/0 | 0/0 0/0
+Window/bits_radio_missing	0 error=1456 0/0 0/0 0/8 0/0 800/3 0/1 0/8 0/0 | 0/0 0/0
+Window/bits_radio_backwards	0 error=1456 0/0 0/0 0/8 0/0 800/3 0/1 0/8 0/0 | 0/0 0/0
+Window/bits_radio_past_end	1 error=57005 0/0 200/8 0/0 0/0 800/3 0/1 0/0 0/0 | 0/0 0/0
+Window/bits_radio_with_separator	0 error=57005 0/0 0/0 0/0 0/0 800/3 0/1 0/0 0/0 | 0/0 0/0
+Window/bits_radio_submenu	1 error=57005 0/0 0/0 0/0 0/0 800/3 0/1 0/0 200/8 | 0/0 0/0
+Window/bits_radio_inside_submenu	1 error=57005 0/0 0/0 0/8 0/0 800/3 0/1 0/8 0/0 | 0/0 200/8
+Window/bits_radio_mixed	1 0/0 0/0 0/8 0/0 200/8 then 0 0/0 0/0 0/8 0/0 200/0 then 1 error=57005 0/0 0/0 0/0 200/8 200/0
+Window/bits_radio_bad	0 error=1401
+Window/bits_app_id	none=80004005,0 set=0 get=0,Keainie.Probe.One 126=0,126 127=0,127 128=80070057,127 129=80070057,127 130=80070057,127 empty=0,80004005,-1 space=0 null=80070057,80004005
+Window/cbt_install	1
+Window/cbt_create_top	 h:create cs=50,60,300,200,cf0000,100 parent=0 menu=0 inst=1 name=top class=KeainieCbt after=0 win=1 style=cf0000 ex=100 rect=0,0,0,0 parent=0 owner=0 vis=0 proc=1 text=0 aN:24 aN:81 aN:83 aN:1
+Window/cbt_destroy_top	 h:destroy:N aN:2 aN:82
+Window/cbt_create_child	 h:create cs=50,60,300,200,40000000,0 parent=A menu=0 inst=1 name=kid class=KeainieCbt after=0 win=1 style=40000000 ex=0 rect=0,0,0,0 parent=x owner=0 vis=0 proc=1 text=0 aN:81 aN:83 aN:1 aN:5
+Window/cbt_destroy_child	 h:destroy:x ax:2 aN:2 aN:82 ax:82
+Window/cbt_create_owned	 h:create cs=50,60,300,200,80000000,0 parent=A menu=0 inst=1 name=owned class=KeainieCbt after=0 win=1 style=80000000 ex=0 rect=0,0,0,0 parent=0 owner=0 vis=0 proc=1 text=0 aN:81 aN:83 aN:1 aN:5
+Window/cbt_create_message_only	 h:create cs=50,60,300,200,0,0 parent=x menu=0 inst=1 name=msg class=KeainieCbt after=0 win=1 style=0 ex=0 rect=0,0,0,0 parent=0 owner=0 vis=0 proc=1 text=0 aN:24 aN:81 aN:83 aN:1
+Window/cbt_swap	 h:create bN:24 aN:24 bN:81 aN:81 bN:83 aN:83 bN:1 aN:1
+Window/cbt_changed	61,72,374,286 style=4cf0000
+Window/cbt_create_block	0 error=57005 alive=0 h:create aN:82
+Window/cbt_create_fails	 h:create aN:24 aN:81 aN:83 aN:1 h:destroy:N aN:2 aN:82
+Window/cbt_show_a	 aA:18 aA:46 h:activate:A:mouse=0:from=A aA:46 aA:86 aA:6 h:focus:A:from=0 h:create aA:7 aA:5
+Window/cbt_create_visible_b	 h:create aN:24 aN:81 aN:83 aN:1 aN:18 aN:46 h:activate:N:mouse=0:from=N aA:86 aA:6 aN:46 aN:86 aN:6 h:focus:N:from=A aA:8 aN:7 aN:5
+Window/cbt_active_a	 h:activate:A:mouse=0:from=A aB:86 aB:6 aA:46 aA:86 aA:6 h:focus:A:from=B aB:8 aA:7
+Window/cbt_foreground_b	 h:activate:B:mouse=0:from=B aA:86 aA:6 aB:46 aB:86 aB:6 h:focus:B:from=A aA:8 aB:7
+Window/cbt_focus_child	 h:focus:N:from=B aB:8 aN:7
+Window/cbt_focus_again	
+Window/cbt_focus_null	 h:focus:0:from=N aN:8
+Window/cbt_focus_a	 h:focus:A:from=0 h:activate:A:mouse=0:from=A aB:86 aB:6 aA:46 aA:86 aA:6 h:focus:A:from=0 aA:7 aA:8 aA:7
+Window/cbt_focus_block	0 error=5 now=A active=A h:focus:N:from=A
+Window/cbt_active_block	A error=57005 now=A focus=A h:activate:B:mouse=0:from=B
+Window/cbt_foreground_block	0 error=57005 now=A front=A h:activate:B:mouse=0:from=B
+Window/cbt_maximize	 h:minmax:B:3 aB:24 aB:46 aB:24 aB:83 aB:5
+Window/cbt_maximize_again	 h:minmax:B:3
+Window/cbt_restore	 h:minmax:B:9 aB:46 aB:24 aB:83 aB:5
+Window/cbt_normal_again	
+Window/cbt_minimize	 h:minmax:B:6 h:focus:0:from=B aB:8 aB:46 aB:24 aB:83 aB:5 h:activate:A:mouse=0:from=A aB:86 aB:6 aA:46 aA:86 aA:6 h:focus:A:from=0 aA:7
+Window/cbt_restore_quiet	 h:minmax:B:4 aB:46 aB:24 aB:83 aB:5
+Window/cbt_hide	 aB:18 aB:46
+Window/cbt_show	 aB:18 aB:46 h:activate:B:mouse=0:from=B aA:86 aA:6 aB:46 aB:86 aB:6 h:focus:B:from=A aA:8 aB:7
+Window/cbt_minmax_block	24 zoomed=0 h:minmax:B:3
+Window/cbt_setpos	 aB:46 aB:24 aB:83 aB:5
+Window/cbt_movewindow	 aB:46 aB:24 aB:83 aB:5
+Window/cbt_placement	 aB:46 aB:24 aB:83 aB:5
+Window/cbt_sys_maximize	 aB:112 h:syscommand:f030:12345 h:minmax:B:3 aB:24 aB:46 aB:24 aB:83 aB:5
+Window/cbt_sys_restore	 aB:112 h:syscommand:f120:0 h:minmax:B:9 aB:46 aB:24 aB:83 aB:5
+Window/cbt_sys_block	alive=1 aB:112 h:syscommand:f060:0
+Window/cbt_destroy_block	0 error=0 alive=1 h:destroy:B
+Window/cbt_destroy_active	 h:destroy:B aB:46 h:activate:A:mouse=0:from=A aB:86 aB:6 aA:46 aA:86 aA:6 h:focus:A:from=B aB:8 aA:7 aB:2 aN:2 aN:82 aB:82
+Window/cbt_before_dialog	
+Window/cbt_dialog	 h:focus:0:from=A aA:8 h:create d:init h:focus:N:from=0 h:activate:N:mouse=0:from=N aA:86 aA:6 aA:46 d:end h:activate:A:mouse=0:from=A aA:46 aA:86 aA:6 h:focus:A:from=N aA:7 h:destroy:N got=3
+Window/cbt_ansi	 ha:create name=ansi class=KeainieCbt ax:24 ax:81 ax:83 ax:1 width=305
+Window/cbt_chain	 h:create ha:create name=two class=KeainieCbt aN:24 aN:81 aN:83 aN:1 width=305
+Window/defproc_zero_0011	1
+Window/defproc_zero_0013	1
+Window/defproc_zero_0021	1 P:21:0:0
+Window/defproc_zero_002e	ffffffffffffffff
+Window/defproc_zero_002f	ffffffffffffffff
+Window/defproc_zero_0050	0 P:50:0:0
+Window/defproc_zero_007b	0 P:7b:C:0
+Window/defproc_zero_0088	0 C:14:dc:0
+Window/defproc_zero_0132	1
+Window/defproc_zero_0133	1
+Window/defproc_zero_0134	1
+Window/defproc_zero_0135	1
+Window/defproc_zero_0136	1
+Window/defproc_zero_0137	1
+Window/defproc_zero_0138	1
+Window/defproc_zero_0205	0 C:7b:C:65003a P:7b:C:65003a
+Window/defproc_zero_020a	0 P:20a:0:0
+Window/defproc_zero_020e	0 P:20e:0:0
+Window/defproc_zero_0218	1
+Window/defproc_zero_0219	1
+Window/defproc_zero_0317	1
+Window/defproc_zero_0319	0 P:319:0:0
+Window/defproc_zero_count	174
+Window/defproc_print_client	1 P:318:DC:4
+Window/defproc_print_erase	1
+Window/defproc_print_client_erase	1 P:14:DC:0 P:318:DC:c
+Window/defproc_print_children	1
+Window/defproc_print_client_children	1 P:318:DC:14 C:317:DC:1e C:14:DC:0 C:318:DC:1e
+Window/defproc_print_client_erase_children	1 P:14:DC:0 P:318:DC:1c C:317:DC:1e C:14:DC:0 C:318:DC:1e
+Window/defproc_print_nonclient	1
+Window/defproc_print_child	1 C:14:DC:0 C:318:DC:c
+Window/defproc_print_owned	1 P:318:DC:24
+Window/defproc_print_hidden	1 C:318:DC:4
+Window/defproc_print_hidden_check	0
+Window/defproc_print_hidden_children	1 P:318:DC:14
+Window/defproc_printclient	0
+Window/defproc_print_shown_check	1 C:318:DC:5
+Window/defproc_print_where	0 ffffff 0 org=5,6
+Window/defproc_print_all	ffffff ffffff
+Window/defproc_print_border	 own=0,0,53,43 own_frame=3,3,56,46 from_parent=141,74,194,117 from_parent_frame=141,74,194,117 from_parent_noerase=141,74,194,117 grandchild=25,60,54,79 clipped=98,121,117,130 clipped_kid=80,70,139,119
+Window/defproc_rbuttonup	0 C:7b:C:69003d P:7b:C:69003d
+Window/defproc_rbuttonup_top	0 P:7b:P:550033
+Window/defproc_rbuttonup_outside	0 C:7b:C:690037 P:7b:C:690037
+Window/defproc_ncrbuttonup	0
+Window/defproc_ncrbuttonup_kid	0
+Window/defproc_contextmenu_kid	0 P:7b:C:dc012c
+Window/defproc_contextmenu_top	0
+Window/defproc_wheel_kid	0 P:20a:780000:640046
+Window/defproc_wheel_top	0
+Window/defproc_hwheel_kid	0 P:20e:780000:640046
+Window/defproc_xbuttonup_kid	0 C:319:C:80010000 P:319:C:80010000
+Window/defproc_xbuttonup2_top	0 P:319:P:80020008
+Window/defproc_appcommand_kid	0 P:319:C:10000
+Window/defproc_ncxbuttonup_top	0 P:319:P:80010000
+Window/defproc_key_f1_down	0
+Window/defproc_key_f1_up	0
+Window/defproc_key_f10_kid	0
+Window/defproc_syskey_f10_kid	0
+Window/defproc_syskey_shift_f10_plain	0
+Window/defproc_syskey_apps_up	0
+Window/defproc_syskey_a_down	0
+Window/defproc_syskey_alt_up_only	0
+Window/defproc_syschar_enter	0 P:112:f100:d P:211:0:0 P:116:1010f:0 P:120:2000000d:1010f P:215:0:0 P:11f:ffff0000:0 P:212:0:0
+Window/defproc_setredraw	visible=0 style=0 update=0 then=1 update=0
+Window/defproc_setredraw_hidden	style=1
+Window/defproc_icon_big	1 1 1 1 1 none=1
+Window/defproc_icon_small	old=1 got=1 small2=1 big=0 bad=1
+Window/defproc_icon_from_big	small=0 small2=1 same=0
+Window/defproc_hotkey	0 1 64b 1
+Window/defproc_ui_query	0
+Window/defproc_ui_set_focus	0 P:127:10001:0 P:128:10001:0 C:128:10001:0
+Window/defproc_ui_query_set	1
+Window/defproc_ui_set_top	0 P:128:30001:0 C:128:30001:0
+Window/defproc_ui_query_top	3
+Window/defproc_ui_set_again	0
+Window/defproc_ui_update_clear	0 C:128:20002:0
+Window/defproc_ui_query_kid	1
+Window/defproc_ui_init	0 P:128:30001:0 C:128:30001:0
+Window/defproc_ui_query_end	3
+Window/defproc_ui_clear	0 P:128:70002:0 C:128:70002:0
+Window/defproc_ui_query_clear	0
+Window/defproc_notifyformat	2
+Window/defproc_notifyformat_requery	0
+Window/defproc_sys_maximize	0 P:14:dc:0 P:3:0:170000 P:5:2:big
+Window/defproc_sys_maximized	1
+Window/defproc_sys_restore	0 P:14:dc:0 P:3:0:510030 P:5:0:c90130
+Window/defproc_sys_minimize	0 P:8:0:0 P:3:0:83008300 P:5:1:0 P:86:0:0 P:6:200000:0 P:1c:0:thread
+Window/defproc_sys_minimized	1
+Window/defproc_queryopen	1
+Window/defproc_sys_restore2	0 P:13:0:0 P:1c:1:0 P:86:1:0 P:6:1:0 P:7:0:0 P:14:dc:0 P:3:0:510030 P:5:0:c90130 P:6:1:0
+Window/defproc_sys_maximize_low	0 P:14:dc:0 P:3:0:170000 P:5:2:big
+Window/defproc_sys_restore_low	0 P:14:dc:0 P:3:0:510030 P:5:0:c90130
+Window/defproc_nc_dblclk_caption	0 P:112:f032:3c0064 P:14:dc:0 P:3:0:170000 P:5:2:big
+Window/defproc_nc_dblclk	1
+Window/defproc_nc_dblclk_caption_back	0 P:112:f122:60064 P:14:dc:0 P:3:0:510030 P:5:0:c90130
+Window/defproc_owner_closing	0 1 0
+Window/desktop_dc	there=1,1,1 type=3 window=1,1 clip=2 whole=1 caps=32 release=1,1,1
+Window/screen_dc_window	desktop
+Window/defproc_alt_f4	0
+Window/defproc_alt_f4_alive	0 0
+Window/frame_plain	client=160x90 across=ffffff*160 down=ffffff*90
+Window/frame_print_plain	 across=ffffff*160 down=ffffff*90
+Window/frame_border	client=158x88 across=646464*1,ffffff*158,646464*1 down=646464*1,ffffff*88,646464*1
+Window/frame_print_border	 across=646464*1,ffffff*158,646464*1 down=646464*1,ffffff*88,646464*1
+Window/frame_clientedge	client=156x86 across=a0a0a0*1,696969*1,ffffff*156,e3e3e3*1,ffffff*1 down=a0a0a0*1,696969*1,ffffff*86,e3e3e3*1,ffffff*1
+Window/frame_print_clientedge	 across=a0a0a0*1,696969*1,ffffff*156,e3e3e3*1,ffffff*1 down=a0a0a0*1,696969*1,ffffff*86,e3e3e3*1,ffffff*1
+Window/frame_border_clientedge	client=154x84 across=f0f0f0*1,a0a0a0*1,696969*1,ffffff*154,e3e3e3*1,ffffff*1,f0f0f0*1 down=f0f0f0*1,a0a0a0*1,696969*1,ffffff*84,e3e3e3*1,ffffff*1,f0f0f0*1
+Window/frame_print_border_clientedge	 across=f0f0f0*1,a0a0a0*1,696969*1,ffffff*154,e3e3e3*1,ffffff*1,f0f0f0*1 down=f0f0f0*1,a0a0a0*1,696969*1,ffffff*84,e3e3e3*1,ffffff*1,f0f0f0*1
+Window/frame_staticedge	client=158x88 across=a0a0a0*1,ffffff*159 down=a0a0a0*1,ffffff*89
+Window/frame_print_staticedge	 across=a0a0a0*1,ffffff*159 down=a0a0a0*1,ffffff*89
+Window/frame_dlgframe	client=154x84 across=e3e3e3*1,ffffff*1,f0f0f0*1,ffffff*154,f0f0f0*1,a0a0a0*1,696969*1 down=e3e3e3*1,ffffff*1,f0f0f0*1,ffffff*84,f0f0f0*1,a0a0a0*1,696969*1
+Window/frame_print_dlgframe	 across=e3e3e3*1,ffffff*1,f0f0f0*1,ffffff*154,f0f0f0*1,a0a0a0*1,696969*1 down=e3e3e3*1,ffffff*1,f0f0f0*1,ffffff*84,f0f0f0*1,a0a0a0*1,696969*1
+Window/frame_dlgmodalframe	client=154x84 across=e3e3e3*1,ffffff*1,f0f0f0*1,ffffff*154,f0f0f0*1,a0a0a0*1,696969*1 down=e3e3e3*1,ffffff*1,f0f0f0*1,ffffff*84,f0f0f0*1,a0a0a0*1,696969*1
+Window/frame_print_dlgmodalframe	 across=e3e3e3*1,ffffff*1,f0f0f0*1,ffffff*154,f0f0f0*1,a0a0a0*1,696969*1 down=e3e3e3*1,ffffff*1,f0f0f0*1,ffffff*84,f0f0f0*1,a0a0a0*1,696969*1
+Window/frame_windowedge	client=154x84 across=e3e3e3*1,ffffff*1,f0f0f0*1,ffffff*154,f0f0f0*1,a0a0a0*1,696969*1 down=e3e3e3*1,ffffff*1,f0f0f0*1,ffffff*84,f0f0f0*1,a0a0a0*1,696969*1
+Window/frame_print_windowedge	 across=e3e3e3*1,ffffff*1,f0f0f0*1,ffffff*154,f0f0f0*1,a0a0a0*1,696969*1 down=e3e3e3*1,ffffff*1,f0f0f0*1,ffffff*84,f0f0f0*1,a0a0a0*1,696969*1
+Window/frame_thickframe	client=146x76 across=e3e3e3*1,ffffff*1,fcf7f4*5,ffffff*146,fcf7f4*5,a0a0a0*1,696969*1 down=e3e3e3*1,ffffff*1,fcf7f4*5,ffffff*76,fcf7f4*5,a0a0a0*1,696969*1
+Window/frame_print_thickframe	 across=e3e3e3*1,ffffff*1,fcf7f4*5,ffffff*146,fcf7f4*5,a0a0a0*1,696969*1 down=e3e3e3*1,ffffff*1,fcf7f4*5,ffffff*76,fcf7f4*5,a0a0a0*1,696969*1
+Window/frame_thickframe_clientedge	client=142x72 across=e3e3e3*1,ffffff*1,fcf7f4*5,a0a0a0*1,696969*1,ffffff*142,e3e3e3*1,ffffff*1,fcf7f4*5,a0a0a0*1,696969*1 down=e3e3e3*1,ffffff*1,fcf7f4*5,a0a0a0*1,696969*1,ffffff*72,e3e3e3*1,ffffff*1,fcf7f4*5,a0a0a0*1,696969*1
+Window/frame_print_thickframe_clientedge	 across=e3e3e3*1,ffffff*1,fcf7f4*5,a0a0a0*1,696969*1,ffffff*142,e3e3e3*1,ffffff*1,fcf7f4*5,a0a0a0*1,696969*1 down=e3e3e3*1,ffffff*1,fcf7f4*5,a0a0a0*1,696969*1,ffffff*72,e3e3e3*1,ffffff*1,fcf7f4*5,a0a0a0*1,696969*1
+Window/frame_caption	client=154x61
+Window/frame_mdi	client=144x51
+Window/frame_tool_caption	client=154x61
+Window/frame_disabled_border	client=158x88 across=646464*1,ffffff*158,646464*1 down=646464*1,ffffff*88,646464*1
+Window/frame_print_disabled_border	 across=646464*1,ffffff*158,646464*1 down=646464*1,ffffff*88,646464*1
+Window/frame_static_client	client=154x84 across=a0a0a0*2,696969*1,ffffff*154,e3e3e3*1,ffffff*2 down=a0a0a0*2,696969*1,ffffff*84,e3e3e3*1,ffffff*2
+Window/frame_print_static_client	 across=a0a0a0*2,696969*1,ffffff*154,e3e3e3*1,ffffff*2 down=a0a0a0*2,696969*1,ffffff*84,e3e3e3*1,ffffff*2
+Window/frame_static_border	client=156x86 across=a0a0a0*1,646464*1,ffffff*156,646464*1,ffffff*1 down=a0a0a0*1,646464*1,ffffff*86,646464*1,ffffff*1
+Window/frame_print_static_border	 across=a0a0a0*1,646464*1,ffffff*156,646464*1,ffffff*1 down=a0a0a0*1,646464*1,ffffff*86,646464*1,ffffff*1
+Window/frame_static_modal	client=154x84 across=e3e3e3*1,ffffff*1,f0f0f0*1,ffffff*154,f0f0f0*1,a0a0a0*1,696969*1 down=e3e3e3*1,ffffff*1,f0f0f0*1,ffffff*84,f0f0f0*1,a0a0a0*1,696969*1
+Window/frame_print_static_modal	 across=e3e3e3*1,ffffff*1,f0f0f0*1,ffffff*154,f0f0f0*1,a0a0a0*1,696969*1 down=e3e3e3*1,ffffff*1,f0f0f0*1,ffffff*84,f0f0f0*1,a0a0a0*1,696969*1
+Window/frame_static_thick	client=148x78 across=a0a0a0*1,fcf7f4*5,ffffff*148,fcf7f4*5,ffffff*1 down=a0a0a0*1,fcf7f4*5,ffffff*78,fcf7f4*5,ffffff*1
+Window/frame_print_static_thick	 across=a0a0a0*1,fcf7f4*5,ffffff*148,fcf7f4*5,ffffff*1 down=a0a0a0*1,fcf7f4*5,ffffff*78,fcf7f4*5,ffffff*1
+Window/frame_static_dlgframe	client=156x86 across=a0a0a0*1,646464*1,ffffff*156,646464*1,ffffff*1 down=a0a0a0*1,646464*1,ffffff*86,646464*1,ffffff*1
+Window/frame_print_static_dlgframe	 across=a0a0a0*1,646464*1,ffffff*156,646464*1,ffffff*1 down=a0a0a0*1,646464*1,ffffff*86,646464*1,ffffff*1
+Window/frame_modal_border	client=154x84 across=e3e3e3*1,ffffff*1,f0f0f0*1,ffffff*154,f0f0f0*1,a0a0a0*1,696969*1 down=e3e3e3*1,ffffff*1,f0f0f0*1,ffffff*84,f0f0f0*1,a0a0a0*1,696969*1
+Window/frame_print_modal_border	 across=e3e3e3*1,ffffff*1,f0f0f0*1,ffffff*154,f0f0f0*1,a0a0a0*1,696969*1 down=e3e3e3*1,ffffff*1,f0f0f0*1,ffffff*84,f0f0f0*1,a0a0a0*1,696969*1
+Window/frame_modal_client	client=150x80 across=e3e3e3*1,ffffff*1,f0f0f0*1,a0a0a0*1,696969*1,ffffff*150,e3e3e3*1,ffffff*1,f0f0f0*1,a0a0a0*1,696969*1 down=e3e3e3*1,ffffff*1,f0f0f0*1,a0a0a0*1,696969*1,ffffff*80,e3e3e3*1,ffffff*1,f0f0f0*1,a0a0a0*1,696969*1
+Window/frame_print_modal_client	 across=e3e3e3*1,ffffff*1,f0f0f0*1,a0a0a0*1,696969*1,ffffff*150,e3e3e3*1,ffffff*1,f0f0f0*1,a0a0a0*1,696969*1 down=e3e3e3*1,ffffff*1,f0f0f0*1,a0a0a0*1,696969*1,ffffff*80,e3e3e3*1,ffffff*1,f0f0f0*1,a0a0a0*1,696969*1
+Window/frame_windowedge_only	client=160x90 across=ffffff*160 down=ffffff*90
+Window/frame_print_windowedge_only	 across=ffffff*160 down=ffffff*90
+Window/frame_popup_border	client=158x88 across=646464*1,ffffff*158,646464*1 down=646464*1,ffffff*88,646464*1
+Window/frame_print_popup_border	 across=646464*1,ffffff*158,646464*1 down=646464*1,ffffff*88,646464*1
+Window/frame_popup_dlgframe	client=154x84 across=e3e3e3*1,ffffff*1,f0f0f0*1,ffffff*154,f0f0f0*1,a0a0a0*1,696969*1 down=e3e3e3*1,ffffff*1,f0f0f0*1,ffffff*84,f0f0f0*1,a0a0a0*1,696969*1
+Window/frame_print_popup_dlgframe	 across=e3e3e3*1,ffffff*1,f0f0f0*1,ffffff*154,f0f0f0*1,a0a0a0*1,696969*1 down=e3e3e3*1,ffffff*1,f0f0f0*1,ffffff*84,f0f0f0*1,a0a0a0*1,696969*1
+Window/frame_popup_clientedge	client=156x86 across=a0a0a0*1,696969*1,ffffff*156,e3e3e3*1,ffffff*1 down=a0a0a0*1,696969*1,ffffff*86,e3e3e3*1,ffffff*1
+Window/frame_print_popup_clientedge	 across=a0a0a0*1,696969*1,ffffff*156,e3e3e3*1,ffffff*1 down=a0a0a0*1,696969*1,ffffff*86,e3e3e3*1,ffffff*1
+Window/frame_popup_staticedge	client=158x88 across=ffffff*160 down=ffffff*90
+Window/frame_print_popup_staticedge	 across=a0a0a0*1,ffffff*159 down=a0a0a0*1,ffffff*89
+Window/frame_print_order	top=C P:318 C:317 C:318 D:317 D:318
+Window/frame_print_order_swapped	top=D P:318 D:317 D:318 C:317 C:318
+Window/frame_typed_ready	1 1
+Window/frame_typed_apps	 C:100:5d C:101:5d C:7b:C:ffffffffffffffff P:7b:C:ffffffffffffffff
+Window/frame_typed_shift_f10	 C:100:10 C:104:79 C:7b:C:ffffffffffffffff P:7b:C:ffffffffffffffff C:105:79 P:112:f100:0 C:101:10
+Window/frame_typed_alt_f4	 C:104:12 C:104:73 P:112:f060:0 C:105:73 C:101:12
+Window/frame_typed_f10	 C:104:79 C:105:79 P:112:f100:0
+Window/frame_typed_f1	 C:100:70 C:53 P:53 C:101:70
+Window/frame_typed_alt_space	 C:104:12 C:104:20 P:112:f100:20 C:105:20 C:101:12
+Window/frame_direct_f1_away_none	
+Window/frame_direct_f1_away_scan	
+Window/frame_direct_f1_focus_none	
+Window/frame_direct_f1_focus_scan	
+Window/frame_direct_apps_away_none	
+Window/frame_direct_apps_away_scan	
+Window/frame_direct_apps_focus_none	
+Window/frame_direct_apps_focus_scan	
+Window/frame_direct_shift_f10_away_none	
+Window/frame_direct_shift_f10_away_scan	
+Window/frame_direct_shift_f10_focus_none	
+Window/frame_direct_shift_f10_focus_scan	
+Window/hidden_child_dc	 client=1:0,0:sys1,1:0,0:vis0 pixel=ffffffff set=0 window=1:0,0:sys1,1:0,0:vis0 under=ffffff,ffffff
+Window/hidden_child_dcx	 cache=1:0,0:sys1,1:0,0:vis0 parentclip=1:0,0:sys1,1:0,0:vis0
+Window/hidden_child_ncpaint	under=ffffff
+Window/hidden_child_held	 before=1:0,0:sys1,1:0,0:vis0 shown=2:58,58:sys1,2:58,58:vis1 under=ffffffff hidden=1:0,0:sys1,1:0,0:vis0
+Window/hidden_parent_dc	 child=1:0,0:sys1,1:0,0:vis0 top=1:0,0:sys1,1:0,0:vis0 pixel=ffffffff topwindow=1:0,0:sys1,1:0,0:vis0
+Window/hidden_noredraw_dc	 child=1:0,0:sys1,1:0,0:vis0 under=000000

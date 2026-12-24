@@ -219,6 +219,8 @@ pub struct Queue {
     input: VecDeque<(Message, u8)>,
     /// 这条线程看到的键（GetKeyState、GetKeyboardState）：取走按键、鼠标按键消息时更新
     keys: Keys,
+    /// 最近取走的一条是真从键盘来的：哪种消息、哪个键（DefWindowProc 靠它认菜单键、F1，[`crate::defproc`]）
+    typed: Option<(u32, u8)>,
     /// PostQuitMessage 记的退出码，取走以前一直在
     quit: Option<i32>,
     /// 上次 GetQueueStatus、PeekMessage、GetMessage 以后新来的种类（GetQueueStatus 答的低 16 位）
@@ -373,6 +375,11 @@ impl Queue {
     }
 
     /// 这条线程看到的键
+    /// 最近取走的一条消息要是真从键盘来的，是哪种消息、哪个键
+    pub fn typed(&self) -> Option<(u32, u8)> {
+        self.typed
+    }
+
     pub fn keys(&self) -> &Keys {
         &self.keys
     }
@@ -451,6 +458,9 @@ impl Queue {
         self.changed &= QS_SENDMESSAGE;
         if filter.wants(QS_POSTMESSAGE) {
             if let Some(at) = self.posted.iter().position(|m| filter.takes(m)) {
+                if remove {
+                    self.typed = None;
+                }
                 let found = if remove { self.posted.remove(at) } else { self.posted.get(at).copied() };
                 return found.map(|m| (m, false));
             }
@@ -463,6 +473,8 @@ impl Queue {
             }
             let (taken, key) = self.input.remove(at)?;
             crate::input::take(&mut self.keys, taken.message, key);
+            self.typed = (crate::input::kind(taken.message) == crate::input::QS_KEY)
+                .then_some((taken.message, taken.wparam as u8));
             return Some((taken, true));
         }
         if filter.wants(QS_POSTMESSAGE) {

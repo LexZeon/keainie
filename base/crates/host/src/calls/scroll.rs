@@ -249,12 +249,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 画显示着的滚动条（DefWindowProc 的 WM_NCPAINT、SetScrollInfo 要重画时）：槽、两头的箭头按钮、滑块、两条都有时的右下角
     pub(super) fn draw_scroll_bars(&self, hwnd: u32) {
-        let Some(rects) = self.scroll_bar_rects(u64::from(hwnd)) else { return };
-        if rects.iter().all(Option::is_none) {
-            return;
+        let pieces = self.scroll_pieces(hwnd);
+        if !pieces.is_empty() {
+            self.fill_window(hwnd, &pieces);
         }
-        let Some(bars) = self.windows.with(u64::from(hwnd), |w| w.scroll.unwrap_or_default()) else { return };
+    }
+
+    /// 显示着的滚动条画成一块块颜色（窗口坐标）
+    pub(super) fn scroll_pieces(&self, hwnd: u32) -> Vec<(Rect, u32)> {
         let mut pieces = Vec::new();
+        let Some(rects) = self.scroll_bar_rects(u64::from(hwnd)) else { return pieces };
+        if rects.iter().all(Option::is_none) {
+            return pieces;
+        }
+        let Some(bars) = self.windows.with(u64::from(hwnd), |w| w.scroll.unwrap_or_default()) else { return pieces };
         for (index, rect) in rects.iter().enumerate() {
             let Some(r) = *rect else { continue };
             pieces.push((r, bar::TRACK));
@@ -263,7 +271,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 pieces.extend(bar::pieces(&bars[index], r, index == 1, held.as_ref()));
             }
         }
-        self.fill_window(hwnd, &pieces);
+        pieces
     }
 }
 

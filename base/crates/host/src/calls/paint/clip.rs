@@ -29,8 +29,8 @@ const ERROR_INVALID_PARAMETER: u32 = 87;
 /// 一个 DC 的裁剪（设备坐标）和存起来的几份
 #[derive(Clone, Default)]
 pub(super) struct Clipping {
-    clip: Option<Region>,
-    meta: Option<Region>,
+    pub(super) clip: Option<Region>,
+    pub(super) meta: Option<Region>,
     saved: Vec<Saved>,
     /// BeginPaint、WM_ERASEBKGND 给的 DC 只画在要画的那块里（从 DC 的原点算；系统区域的一部分，真 Windows 的 `Window/clip_beginpaint`）
     paint: Option<Region>,
@@ -105,11 +105,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.clips().remove(&(dc.handle & 0xffff));
     }
 
-    fn clipping(&self, dc: &Dc) -> Clipping {
+    pub(super) fn clipping(&self, dc: &Dc) -> Clipping {
         self.clips().get(&(dc.handle & 0xffff)).cloned().unwrap_or_default()
     }
 
-    fn set_clipping(&self, dc: &Dc, clip: Option<Region>, meta: Option<Region>) {
+    pub(super) fn set_clipping(&self, dc: &Dc, clip: Option<Region>, meta: Option<Region>) {
         let mut clips = self.clips();
         let entry = clips.entry(dc.handle & 0xffff).or_default();
         entry.clip = clip;
@@ -379,6 +379,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             };
             return Region::rect(size);
         }
+        // 藏着的窗口（自己藏着，或者哪一层父窗口藏着）什么也画不上去，读也读不到（真 Windows 的 `Window/hidden_*`）
+        if dc.window != 0 && !self.visible(u64::from(dc.window)) {
+            return Region::empty();
+        }
         let Some(((left, top), bounds)) = self.dc_place(dc) else { return Region::empty() };
         let mut region = Region::rect(bounds);
         if let Some(paint) = self.clips().get(&(dc.handle & 0xffff)).and_then(|c| c.paint.clone()) {
@@ -445,9 +449,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 画的时候要不要按区域裁：有程序的裁剪、元区域，或者是要去掉子窗口、兄弟窗口、父窗口外面的窗口 DC
+    /// 逻辑坐标的这一点在不在真能画的那块外面
+    pub(super) fn clipped_out(&self, dc: &Dc, x: i32, y: i32) -> bool {
+        self.needs_region(dc)
+            && !self.effective_region(dc).contains(x.saturating_add(dc.shift.0), y.saturating_add(dc.shift.1))
+    }
+
+    /// 画的时候要不要按区域裁：有程序的裁剪、元区域，或者是要去掉子窗口、兄弟窗口、父窗口外面的窗口 DC，或者窗口藏着
     fn needs_region(&self, dc: &Dc) -> bool {
-        use base_nt::window::{WS_CHILD, WS_CLIPCHILDREN};
+        use base_nt::window::{WS_CHILD, WS_CLIPCHILDREN, WS_VISIBLE};
         if self.clips().get(&(dc.handle & 0xffff)).is_some_and(|c| {
             c.clip.is_some() || c.meta.is_some() || c.paint.as_ref().is_some_and(|p| p.rects().len() > 1)
         }) {
@@ -456,7 +466,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if dc.memory || dc.window == 0 {
             return false;
         }
-        self.windows.with(u64::from(dc.window), |w| w.style & WS_CHILD != 0).unwrap_or(false)
+        self.windows.with(u64::from(dc.window), |w| w.style & (WS_CHILD | WS_VISIBLE) != WS_VISIBLE).unwrap_or(false)
             || (self.windows.with(u64::from(dc.window), |w| w.style & WS_CLIPCHILDREN != 0).unwrap_or(false)
                 && !self.windows.children(dc.window).is_empty())
     }

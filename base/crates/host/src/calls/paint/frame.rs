@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 窗口的边框和标题栏里 Mac 那一半不管的（子窗口的、没标题栏也不能拖大小的弹出窗口的），还有 DefWindowProc 的 WM_PRINT。
+//! 颜色、一圈一圈怎么摆照真 Windows 2025 的 `Window/frame_*`（[`base_nt::defproc::border_rings`]）；
+//! WM_PRINT 发什么、画在哪照 `Window/defproc_print_*`、`frame_print_order`。
+
+use base_nt::defproc::*;
+
+use super::*;
+
+/// 文档「GetSysColor」
+const COLOR_ACTIVECAPTION: i32 = 2;
+const COLOR_INACTIVECAPTION: i32 = 3;
+const COLOR_CAPTIONTEXT: i32 = 9;
+const COLOR_GRADIENTACTIVECAPTION: i32 = 27;
+const COLOR_GRADIENTINACTIVECAPTION: i32 = 28;
+
+/// 画在窗口上的一层：一块块颜色、一串字、一个图标（窗口坐标）
+#[derive(Default)]
+struct Frame {
+    pieces: Vec<(Rect, u32)>,
+    title: Option<((i32, i32), Vec<u16>, u32)>,
+    icon: Option<(u64, i32, i32)>,
+}
+
+fn rect(left: i32, top: i32, right: i32, bottom: i32) -> Rect {
+    Rect { left, top, right, bottom }
+}
+
+/// 只有一圈的方框
+fn outline(pieces: &mut Vec<(Rect, u32)>, r: Rect, color: u32) {
+    pieces.push((Rect { bottom: r.top + 1, ..r }, color));
+    pieces.push((Rect { top: r.bottom - 1, ..r }, color));
+    pieces.push((Rect { right: r.left + 1, ..r }, color));
+    pieces.push((Rect { left: r.right - 1, ..r }, color));
+}
+
+/// 两个颜色（0x00BBGGRR）之间第 `i` 格（一共 `n` 格）
+fn between(from: u32, to: u32, i: i32, n: i32) -> u32 {
+    let part = |shift: u32| {
+        let (a, b) = ((from >> shift & 0xff) as i32, (to >> shift & 0xff) as i32);
+        ((a + (b - a) * i / n.max(1)) as u32 & 0xff) << shift
+    };
+    part(0) | part(8) | part(16)
+}
+
+impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    /// 窗口的边框、标题栏要画的；Mac 那一半画的（[`base_nt::window::has_own_frame`] 答 false）是空的
+    fn frame_of(&self, hwnd: u32) -> Frame {
+        use base_nt::window::*;
+        let mut out = Frame::default();
+        let Some((style, ex_style, window, active)) =
+            self.windows.with(u64::from(hwnd), |w| (w.style, w.ex_style, w.window, w.kept.caption_active))
+        else {
+            return out;
+        };
+        if !has_own_frame(style) {
+            return out;
+        }
+        let (width, height) = (window.width(), window.height());
+        let color = base_nt::metrics::system_color;
+        if !has_caption(style) {
+            let rings = border_rings(style, ex_style);
+            out.pieces = ring_pieces(&rings, width, height).into_iter().map(|(r, index)| (r, color(index))).collect();
+            return out;
+        }
+        // 带标题栏的子窗口（MDI 的文档窗口）：最外面一圈深的、里面一圈浅的（真 Windows 主题里的颜色，`frame_caption`、`frame_mdi`），
+        // 标题栏从上到下由 COLOR_ACTIVECAPTION 变到 COLOR_GRADIENTACTIVECAPTION（不活动的是另一对），边框和下面的一样
+        let inner = inner_rect(style, ex_style, window);
+        let (left, top) = (inner.left - window.left, inner.top - window.top);
+        let (dark, light, from, to) = if active {
+            (0x34_3434, 0xff_ffff, color(COLOR_ACTIVECAPTION), color(COLOR_GRADIENTACTIVECAPTION))
+        } else {
+            (0x4d_4d4d, 0xf3_ece9, color(COLOR_INACTIVECAPTION), color(COLOR_GRADIENTINACTIVECAPTION))
+        };
+        for y in 2..top.min(height) {
+            out.pieces.push((rect(0, y, width, y + 1), between(from, to, y - 2, top - 3)));
+        }
+        out.pieces.push((rect(0, top, left, height), to));
+        out.pieces.push((rect(width - left, top, width, height), to));
+        out.pieces.push((rect(0, height - (window.bottom - inner.bottom), width, height), to));
+        outline(&mut out.pieces, rect(1, 1, width - 1, height - 1), light);
+        outline(&mut out.pieces, rect(0, 0, width, height), dark);
+
+        let small = ex_style & WS_EX_TOOLWINDOW != 0;
+        let mut room = width - left.max(4);
+        if style & WS_SYSMENU != 0 {
+            let edge = if active { 0x8a_7160 } else { 0xa9_8f84 };
+            let mark = 0x53_4a42;
+            let (w, h, up) = if small { (16, 16, 6) } else { (32, 18, 10) };
+            let boxes = if small { 1 } else { 3 };
+            let shown = [true, style & WS_MAXIMIZEBOX != 0, style & WS_MINIMIZEBOX != 0];
+            // 只有关闭的一个，不然三个都在（没有的那个是灰的，文档「WS_MAXIMIZEBOX」）
+            let boxes = if shown[1] || shown[2] { boxes } else { 1 };
+            let mut right = width - left.max(4) - 2;
+            for which in 0..boxes {
+                let r = rect(right - w, up, right, up + h);
+                if which == 0 && active && !small {
+                    out.pieces.push((r, 0x3c_4cc9));
+                }
+                outline(&mut out.pieces, r, edge);
+                let (cx, cy) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+                let ink = if which == 0 && active && !small { 0xff_ffff } else { mark };
+                match which {
+                    // 关闭：两条斜线，每行两个像素宽
+                    0 => {
+                        for d in 0..7 {
+                            out.pieces.push((rect(cx - 4 + d, cy - 3 + d, cx - 2 + d, cy - 2 + d), ink));
+                            out.pieces.push((rect(cx + 2 - d, cy - 3 + d, cx + 4 - d, cy - 2 + d), ink));
+                        }
+                    }
+                    1 if shown[1] => outline(&mut out.pieces, rect(cx - 5, cy - 4, cx + 5, cy + 4), ink),
+                    2 if shown[2] => out.pieces.push((rect(cx - 5, cy + 1, cx + 5, cy + 4), ink)),
+                    _ => {}
+                }
+                right -= w + 2;
+            }
+            room = right;
+        }
+        let mut x = left.max(3) + 2;
+        if style & WS_SYSMENU != 0 && !small {
+            if let Some(icon) = self.small_icon(hwnd) {
+                out.icon = Some((icon, x, 2 + (top - 2 - 16) / 2 + 2));
+                x += 20;
+            }
+        }
+        let text = self.windows.with(u64::from(hwnd), |w| w.text.clone()).unwrap_or_default();
+        let lf = base_nt::params::menu_font();
+        if let Some(chosen) = crate::fonts::choose(&lf).filter(|_| !text.is_empty()) {
+            let (text, _) = fit(&text, room - x, |t| chosen.layout(t, false).iter().map(|l| l.2).sum());
+            let ink = if active { color(COLOR_CAPTIONTEXT) } else { 0x99_9999 };
+            out.title = Some(((x, (top + 2 - chosen.sized().height()) / 2 + 2), text, ink));
+        }
+        out
+    }
+
+    /// 标题栏上的小图标：WM_SETICON 给的小的、大的，类的小的、大的，头一个有的（文档「WM_GETICON」「WNDCLASSEXW」的 hIconSm）
+    fn small_icon(&self, hwnd: u32) -> Option<u64> {
+        let (kept, class, instance) =
+            self.windows.with(u64::from(hwnd), |w| ((w.kept.icon_small, w.kept.icon_big), w.class, w.instance))?;
+        let class = self.classes.by_atom(class, instance).map_or((0, 0), |c| (c.fields.small_icon, c.fields.icon));
+        [kept.0, kept.1, class.0, class.1].into_iter().find(|&icon| icon != 0)
+    }
+
+    /// 把边框画在 `dc` 上，窗口左上角在 DC 的 (0, 0)
+    fn draw_frame_on(&self, dc: &Dc, frame: &Frame) {
+        for &(rect, color) in &frame.pieces {
+            self.fill_on(dc, rect, Fill::Color(color));
+        }
+        if let Some((icon, x, y)) = frame.icon {
+            const DI_NORMAL: u64 = 3;
+            let given = [u64::from(dc.handle), x as u64, y as u64, icon, 16, 16, 0, 0, DI_NORMAL];
+            // 安全：DrawIconEx 的九个参数都在
+            self.draw_icon_ex(&unsafe { Arguments::new(given.as_ptr()) });
+        }
+        if let Some((at, text, color)) = &frame.title {
+            self.plain_text(dc, *at, text, &base_nt::params::menu_font(), *color, None);
+        }
+    }
+
+    /// DefWindowProc 的 WM_NCPAINT：窗口自己的边框、标题栏
+    pub(in crate::calls) fn draw_frame(&self, hwnd: u32) {
+        let frame = self.frame_of(hwnd);
+        if frame.pieces.is_empty() {
+            return;
+        }
+        let Some(hdc) = self.new_dc(hwnd, true, None, false) else { return };
+        if let Some(dc) = self.find_dc(u64::from(hdc)) {
+            self.draw_frame_on(&dc, &frame);
+        }
+        self.free_dc(u64::from(hdc));
+    }
+
+    /// 把 `hdc` 的原点挪 (`dx`, `dy`)、裁到 `clip`（挪以前的逻辑坐标，不裁给 None），叫 `run`，再摆回去
+    fn with_origin(&self, hdc: u64, (dx, dy): (i32, i32), clip: Option<Rect>, run: impl FnOnce()) {
+        use crate::wine::dc_attr::VPORT_ORG;
+        use base_nt::region::{Region, RGN_AND};
+        let Some(dc) = self.find_dc(hdc) else { return };
+        let at = dc.attr + VPORT_ORG as u64;
+        let mut before = [0u8; 8];
+        if !self.memory.read(at, &mut before) {
+            return;
+        }
+        let old = self.clipping(&dc);
+        let (x, y) =
+            (i32::from_le_bytes(before[..4].try_into().unwrap()), i32::from_le_bytes(before[4..].try_into().unwrap()));
+        let mut now = [0u8; 8];
+        now[..4].copy_from_slice(&x.wrapping_add(dx).to_le_bytes());
+        now[4..].copy_from_slice(&y.wrapping_add(dy).to_le_bytes());
+        self.memory.write(at, &now);
+        if let Some(r) = clip {
+            let r = Region::rect(offset(&r, dc.shift.0, dc.shift.1));
+            let clip = match &old.clip {
+                Some(c) => c.combine(&r, RGN_AND).unwrap_or_default(),
+                None => r,
+            };
+            self.set_clipping(&dc, Some(clip), old.meta.clone());
+        }
+        let place = |shift| {
+            if let Some(kept) = self.dcs().get_mut(&(dc.handle & 0xffff)) {
+                kept.shift = shift;
+            }
+        };
+        place((dc.shift.0.wrapping_add(dx), dc.shift.1.wrapping_add(dy)));
+        run();
+        // 程序自己存着、没还原的不管：原点、裁剪照进来时的
+        if self.find_dc(hdc).is_some() {
+            self.memory.write(at, &before);
+            place(dc.shift);
+            self.set_clipping(&dc, old.clip, old.meta);
+        }
+    }
+
+    /// DefWindowProc 的 WM_PRINT（文档「WM_PRINT」「WM_PRINTCLIENT」，真 Windows 的 `Window/defproc_print_*`）：
+    /// - PRF_CHECKVISIBLE 而且看不见：答 0，什么也不画；
+    /// - PRF_NONCLIENT：边框画在原点，客户区挪到边框里面；没给的客户区就在原点（`print_border`）；
+    /// - PRF_CLIENT：给了 PRF_ERASEBKGND 的先 WM_ERASEBKGND，再 WM_PRINTCLIENT（标志原样带着）；
+    /// - PRF_CHILDREN（要和 PRF_CLIENT 一起）：看得见的子窗口从 Z 序最上面的起（`frame_print_order`）各发 WM_PRINT，
+    ///   标志加上 PRF_ERASEBKGND 和 PRF_NONCLIENT。子窗口摆在它离父窗口（连边框）左上角多远的地方，不管给没给 PRF_NONCLIENT
+    ///   （`print_border` 的 from_parent），裁到子窗口那么大（clipped）。
+    ///
+    /// PRF_OWNED 没有动静（`print_owned`）。答 1
+    pub(in crate::calls) fn default_print(&self, hwnd: u32, hdc: u64, flags: u64) -> i64 {
+        use base_nt::window::*;
+        let full = u64::from(hwnd);
+        if flags & PRF_CHECKVISIBLE != 0 && !self.visible(full) {
+            return 0;
+        }
+        let Some((window, client)) = self.windows.with(full, |w| (w.window, w.client)) else { return 0 };
+        let mut inset = (0, 0);
+        if flags & PRF_NONCLIENT != 0 {
+            if let Some(dc) = self.find_dc(hdc) {
+                self.draw_frame_on(&dc, &self.frame_of(hwnd));
+                self.scroll_pieces(hwnd).iter().for_each(|&(r, color)| self.fill_on(&dc, r, Fill::Color(color)));
+            }
+            inset = (client.left - window.left, client.top - window.top);
+        }
+        if flags & PRF_CLIENT == 0 {
+            return 1;
+        }
+        self.with_origin(hdc, inset, None, || {
+            if flags & PRF_ERASEBKGND != 0 && self.send(hwnd, WM_ERASEBKGND, hdc, 0).is_none() {
+                return;
+            }
+            let _ = self.send(hwnd, WM_PRINTCLIENT, hdc, flags);
+        });
+        if flags & PRF_CHILDREN == 0 {
+            return 1;
+        }
+        for child in self.windows.children(hwnd) {
+            let shown = |w: &Window| (w.style & WS_VISIBLE != 0).then_some(w.window);
+            let Some(at) = self.windows.with(u64::from(child), |w| shown(w)).flatten() else { continue };
+            let place = offset(&at, -window.left, -window.top);
+            self.with_origin(hdc, (place.left, place.top), Some(place), || {
+                let _ = self.send(child, WM_PRINT, hdc, flags | PRF_ERASEBKGND | PRF_NONCLIENT);
+            });
+        }
+        1
+    }
+}
+
+/// 放得下 `room` 宽的字：放不下的截断、末尾加省略号（文档「DrawText」的 DT_END_ELLIPSIS）。答字和多宽
+fn fit(text: &[u16], room: i32, measure: impl Fn(&[u16]) -> i32) -> (Vec<u16>, i32) {
+    let whole = measure(text);
+    if whole <= room {
+        return (text.to_vec(), whole);
+    }
+    for keep in (0..text.len()).rev() {
+        let cut: Vec<u16> = text[..keep].iter().copied().chain([u16::from(b'.'); 3]).collect();
+        let width = measure(&cut);
+        if width <= room {
+            return (cut, width);
+        }
+    }
+    (Vec::new(), 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titles_are_cut_to_the_room() {
+        let measure = |t: &[u16]| t.len() as i32 * 6;
+        let text: Vec<u16> = "Second.txt".encode_utf16().collect();
+        assert_eq!(fit(&text, 60, measure).0, text);
+        assert_eq!(String::from_utf16_lossy(&fit(&text, 59, measure).0), "Second...");
+        assert_eq!(String::from_utf16_lossy(&fit(&text, 20, measure).0), "...");
+        assert!(fit(&text, 10, measure).0.is_empty());
+        // 标题栏的渐变：两头就是系统的两个颜色（真 Windows 的 look 题：d1b499 → ead1b9）
+        assert_eq!((between(0xd1b499, 0xead1b9, 0, 28), between(0xd1b499, 0xead1b9, 28, 28)), (0xd1b499, 0xead1b9));
+    }
+}
