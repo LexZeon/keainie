@@ -8,9 +8,9 @@
 //! - 断开：各自留下自己线程的窗口。
 //!
 //! 前台在别的线程上时，激活自己的窗口能不能到前台：每条线程有一回，新线程的头一个窗口靠它到前台来；自己激活过就用掉了，
-//! 以后只换自己线程里的活动窗口，直到自己把前台让出去（藏掉、最小化、销毁前台窗口）又有一回；别的线程把它换到前台、拿走前台都不算。
-//! 前台还不在这个程序的时候就碰过窗口、消息的线程没有这一回（[`Input::settle`]）
-//! （真 Windows 2025 的 `Window/out_first_*`、`out_back_*`；文档「SetForegroundWindow」的 Remarks 只说进程之间的限制）
+//! 以后只换自己线程里的活动窗口，直到自己把前台让给别的线程（藏掉、销毁前台窗口，最小化不算）又有一回；别的线程把它换到前台、
+//! 拿走前台都不算。前台还不在这个程序的时候就碰过窗口、消息的线程没有这一回（[`Input::settle`]）
+//! （真 Windows 2025 的 `Window/out_first_*`、`out_back_*`、`seam_spent_*`；文档「SetForegroundWindow」的 Remarks 只说进程之间的限制）
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -36,6 +36,8 @@ impl Focus {
 struct Share {
     threads: Vec<u64>,
     focus: Focus,
+    /// 上一个活动窗口（[`Input::previous`]）
+    previous: u32,
 }
 
 #[derive(Default)]
@@ -59,7 +61,7 @@ impl State {
     /// `thread` 那一份在第几个，没有就建
     fn entry(&mut self, thread: u64) -> usize {
         self.at(thread).unwrap_or_else(|| {
-            self.shares.push(Share { threads: vec![thread], focus: Focus::default() });
+            self.shares.push(Share { threads: vec![thread], ..Share::default() });
             self.shares.len() - 1
         })
     }
@@ -79,8 +81,10 @@ impl State {
                 part.extend::<Vec<u64>>(near);
                 next += 1;
             }
-            let focus = share.focus.only(|hwnd| owner(hwnd).is_some_and(|t| part.contains(&t)));
-            parts.push(Share { threads: part, focus });
+            let its = |hwnd: u32| owner(hwnd).is_some_and(|t| part.contains(&t));
+            let focus = share.focus.only(its);
+            let previous = if its(share.previous) { share.previous } else { 0 };
+            parts.push(Share { threads: part, focus, previous });
         }
         self.shares.splice(at..at, parts);
     }
@@ -153,7 +157,21 @@ impl Input {
 
     /// 换 `thread` 的活动窗口，答原来的
     pub fn set_active(&self, thread: u64, hwnd: u32) -> u32 {
-        self.change(thread, |f| &mut f.active, hwnd)
+        let mut state = self.lock();
+        let at = state.entry(thread);
+        let share = &mut state.shares[at];
+        let old = std::mem::replace(&mut share.focus.active, hwnd);
+        if old != hwnd {
+            share.previous = old;
+        }
+        old
+    }
+
+    /// `thread` 的上一个活动窗口：换成现在这个以前的那一个；失去激活以后是失去的那个，再激活时就没有上一个了
+    /// （真 Windows 2025 的 `Window/seam_next_back_before`、`seam_next_asked_before`、`out_back_kill`）。没有是 0
+    pub fn previous(&self, thread: u64) -> u32 {
+        let state = self.lock();
+        state.at(thread).map_or(0, |at| state.shares[at].previous)
     }
 
     /// 换 `thread` 的焦点，答原来的
@@ -235,7 +253,7 @@ impl Input {
         }
     }
 
-    /// 窗口没了：前台、活动、焦点里是它的都清掉
+    /// 窗口没了：前台、活动（上一个也是）、焦点里是它的都清掉
     pub fn forget(&self, hwnd: u32) {
         let mut state = self.lock();
         if state.foreground == hwnd {
@@ -243,6 +261,9 @@ impl Input {
         }
         for share in &mut state.shares {
             share.focus = share.focus.only(|h| h != hwnd);
+            if share.previous == hwnd {
+                share.previous = 0;
+            }
         }
     }
 }
@@ -273,6 +294,31 @@ mod tests {
         assert_eq!(input.of(3), Focus::default());
         input.forget(0x20);
         assert_eq!((input.foreground(), input.of(1)), (0, focus(0, 0x22, 0)));
+    }
+
+    /// 上一个活动窗口（真 Windows 2025 的 `Window/seam_next_*_before`、`out_back_kill`）：换了才记，失去激活再激活的没有上一个，
+    /// 窗口没了、断开了归别的线程的也没有了
+    #[test]
+    fn the_previous_active_window_is_kept() {
+        let input = Input::new();
+        assert_eq!(input.previous(1), 0);
+        input.set_active(1, 0x101);
+        input.set_active(1, 0x102);
+        input.set_active(1, 0x102);
+        assert_eq!((input.previous(1), input.previous(2)), (0x101, 0));
+        input.set_active(1, 0);
+        assert_eq!(input.previous(1), 0x102);
+        input.set_active(1, 0x102);
+        assert_eq!(input.previous(1), 0);
+        input.set_active(1, 0x103);
+        input.forget(0x102);
+        assert_eq!(input.previous(1), 0);
+        input.link(1, 2);
+        input.set_active(2, 0x201);
+        input.set_active(2, 0x104);
+        assert_eq!(input.previous(1), 0x201);
+        input.unlink(1, 2, &owner);
+        assert_eq!((input.previous(1), input.previous(2)), (0, 0x201));
     }
 
     /// 到前台来的那一回：新线程有，用掉就没了，让出去又有；线程没了，号给了新线程的从头算

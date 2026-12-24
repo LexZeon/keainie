@@ -16,6 +16,7 @@
 
 use crate::metrics::{metric_for_dpi, new_program, system_metric, Rect, Screen};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 mod edges;
@@ -448,8 +449,8 @@ pub struct Window {
     pub last_popup: u32,
     /// DefWindowProc 替它记着的（[`crate::defproc`]）
     pub kept: Kept,
-    /// 激活过（[`Windows::note_activated`]，[`Windows::next_active`] 要）
-    pub activated: bool,
+    /// 第几回激活的（[`Windows::note_activated`]，[`Windows::next_active`] 要），越大越近；0 是没激活过
+    pub activated: u64,
     /// 自带控件的种类（借来的 user32 用 NtUserSetWindowFNID 记，高 8 位是它的字节从哪起、低 8 位几个），0 是还没记
     pub fnid: u16,
     /// 窗口的属性（SetProp、GetProp、RemoveProp，ADR 0286）：原子、值、是不是用名字加的（拿掉时要把全局原子减一次）
@@ -516,10 +517,23 @@ pub struct Range {
 /// 再占一段：答 None 是满了
 pub type Claim = Box<dyn Fn() -> Option<Range> + Send + Sync>;
 
+/// 没有主人、也没有上一个活动窗口可给时，下一个激活谁（[`Windows::next_active`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fallback {
+    /// 最近激活过的（前台就是从它那儿来的），都没激活过的给最上面的
+    Recent,
+    /// Z 序最上面的，激活没激活过都行
+    Top,
+    /// Z 序紧挨在它下面的
+    Under,
+}
+
 /// 窗口表
 #[derive(Default)]
 pub struct Windows {
     slots: Mutex<Vec<Slot>>,
+    /// 激活过几回
+    activations: AtomicU64,
     /// 向谁要段；没有的（测试）就是整个桌面只有这一张表，一段接一段
     claim: std::sync::OnceLock<Claim>,
 }
@@ -715,9 +729,9 @@ impl Windows {
     }
 
     /// 活动窗口 `gone` 隐藏、最小化、销毁以后该激活谁（ADR 0275）：看得见、没最小化、没禁用、不是 WS_EX_NOACTIVATE 的顶层窗口，
-    /// 不是它自己、也不是它拥有的；它的主人合适就先给主人（对话框关了回到主窗口），不然给 Z 序最上面的。从来没激活过的排在后面，
-    /// 哪怕在上面（真 Windows 2025 的 `Window/out_first_next`：给原来的前台窗口）。一个也没有答 None
-    pub fn next_active(&self, gone: u32) -> Option<u32> {
+    /// 不是它自己、也不是它拥有的。它的主人合适就先给主人（对话框关了回到主窗口），再给 `previous`（动手的线程的上一个活动窗口，
+    /// [`crate::attach::Input::previous`]，真 Windows 2025 的 `Window/seam_next_*_before`），都不行的看 `fallback`。一个也没有答 None
+    pub fn next_active(&self, gone: u32, previous: u32, fallback: Fallback) -> Option<u32> {
         let owner = self.with(u64::from(gone), |w| w.owner).unwrap_or(0);
         let fits = |w: &Window| {
             w.parent == 0
@@ -725,16 +739,19 @@ impl Windows {
                 && w.ex_style & WS_EX_NOACTIVATE == 0
                 && w.owner != gone
         };
-        let found = self.listed(fits);
-        found
-            .iter()
-            .copied()
-            .find(|&hwnd| hwnd == owner && owner != 0)
-            .or_else(|| {
-                let known = |hwnd| self.with(u64::from(hwnd), |w| w.activated) == Some(true);
-                found.iter().copied().find(|&hwnd| hwnd != gone && known(hwnd))
-            })
-            .or_else(|| found.into_iter().find(|&hwnd| hwnd != gone))
+        let mut found = self.listed(fits);
+        found.retain(|&hwnd| hwnd != gone);
+        let first = [owner, previous].into_iter().find(|hwnd| found.contains(hwnd));
+        first.or_else(|| match fallback {
+            // 一样近的（都没激活过）取前头的
+            Fallback::Recent => {
+                found.into_iter().rev().max_by_key(|&hwnd| self.with(u64::from(hwnd), |w| w.activated).unwrap_or(0))
+            }
+            Fallback::Top => found.first().copied(),
+            Fallback::Under => {
+                self.listed(|w| w.parent == 0).into_iter().skip_while(|&hwnd| hwnd != gone).find(|w| found.contains(w))
+            }
+        })
     }
 
     /// 往上找到顶层窗口（父窗口是 0 的那个）；不在答 None
@@ -751,7 +768,8 @@ impl Windows {
 
     /// `hwnd` 激活了：记在它主人那一串最上面的窗口上（孙辈的弹出窗口也算到最上面的主人，真 Windows 的 `Window/bits_popup`）
     pub fn note_activated(&self, hwnd: u32) {
-        self.with(u64::from(hwnd), |w| w.activated = true);
+        let times = self.activations.fetch_add(1, Ordering::Relaxed) + 1;
+        self.with(u64::from(hwnd), |w| w.activated = times);
         let mut top = hwnd;
         for _ in 0..MOST {
             match self.with(u64::from(top), |w| w.owner) {
@@ -1147,7 +1165,7 @@ mod tests {
             mdi_client: 0,
             last_popup: 0,
             kept: Kept::default(),
-            activated: false,
+            activated: 0,
             joined: 0,
             fnid: 0,
             props: Vec::new(),
@@ -1615,27 +1633,50 @@ mod tests {
         assert_eq!(windows.children(0), Vec::<u32>::new());
         assert_eq!(windows.owned(p), vec![o]);
         assert_eq!(windows.owned(0), Vec::<u32>::new());
+        let next = |gone: u32| windows.next_active(gone, 0, Fallback::Recent);
         // p 没了：o 是它拥有的不算，quiet 不激活，给 q
-        assert_eq!(windows.next_active(p), Some(q));
+        assert_eq!(next(p), Some(q));
         // o 没了：先给主人 p，哪怕 q 在上面
         assert!(windows.bring_to_top(u64::from(q)));
-        assert_eq!(windows.next_active(o), Some(p));
+        assert_eq!(next(o), Some(p));
         // 主人看不见了就给 Z 序最上面的
         windows.with(u64::from(p), |w| w.style &= !WS_VISIBLE);
-        assert_eq!(windows.next_active(o), Some(q));
+        assert_eq!(next(o), Some(q));
         // 最小化着的不算
         windows.with(u64::from(q), |w| w.style |= WS_MINIMIZE);
-        assert_eq!(windows.next_active(o), None);
+        assert_eq!(next(o), None);
         windows.with(u64::from(q), |w| w.style &= !WS_MINIMIZE);
         // 禁用的也不算；一个也没有答 None
         windows.with(u64::from(q), |w| w.style |= WS_DISABLED);
-        assert_eq!(windows.next_active(o), None);
-        assert_eq!(windows.next_active(quiet), Some(o));
-        // 激活过的先，哪怕没激活过的在上面；只有没激活过的也给它
-        windows.with(u64::from(q), |w| w.style &= !WS_DISABLED);
-        assert!(windows.bring_to_top(u64::from(o)));
-        assert_eq!(windows.next_active(quiet), Some(o));
-        windows.note_activated(q);
-        assert_eq!(windows.next_active(quiet), Some(q));
+        assert_eq!(next(o), None);
+        assert_eq!(next(quiet), Some(o));
+    }
+
+    /// 真 Windows 2025 的 `Window/seam_next_*`：主人、上一个活动窗口先；藏了、销毁了的给最近激活过的，最小化的给最上面的，
+    /// 后台销毁的给紧挨在下面的
+    #[test]
+    fn the_next_active_window_depends_on_how_the_last_one_went() {
+        let windows = Windows::new();
+        let new = |owner| windows.add(Window { style: WS_VISIBLE, owner, ..plain() }).unwrap();
+        let [d, c, b, a] = [new(0), new(0), new(0), new(0)]; // 从上往下 a b c d
+        let next = |gone, previous, fallback| windows.next_active(gone, previous, fallback);
+        use Fallback::*;
+        // 都没激活过：Recent 也从最上面找
+        assert_eq!([Recent, Top, Under].map(|f| next(b, 0, f)), [Some(a), Some(a), Some(c)]);
+        assert_eq!(next(d, 0, Under), None, "它下面没有了");
+        windows.note_activated(c);
+        windows.note_activated(d);
+        assert_eq!([Recent, Top, Under].map(|f| next(b, 0, f)), [Some(d), Some(a), Some(c)]);
+        windows.note_activated(c);
+        assert_eq!(next(b, 0, Recent), Some(c), "最近的先");
+        assert_eq!([Recent, Top, Under].map(|f| next(b, d, f)), [Some(d); 3], "上一个活动窗口先");
+        let popup = new(a);
+        assert_eq!([Recent, Top, Under].map(|f| next(popup, d, f)), [Some(a); 3], "主人最先");
+        // 它自己、看不见的上一个不算；藏起来了的照它原来的地方往下找
+        assert_eq!(next(b, b, Top), Some(popup));
+        windows.with(u64::from(d), |w| w.style &= !WS_VISIBLE);
+        assert_eq!(next(b, d, Recent), Some(c));
+        windows.with(u64::from(b), |w| w.style &= !WS_VISIBLE);
+        assert_eq!(next(b, 0, Under), Some(c));
     }
 }

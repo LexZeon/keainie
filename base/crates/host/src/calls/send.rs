@@ -77,17 +77,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 窗口 `hwnd` 是别的线程的：请那条线程做 `act`（[`Act`]），答它答的（窗口没了答 0）。是自己线程的（自己做）、窗口不在的答 None。
-    /// 那条线程不激活、要激活的带回来（[`super::WANTED`]）：前台在这条线程这边的，前台换给它（真 Windows 2025 的 `Window/out_front_places`），
-    /// 不在的算了
+    /// 前台从这条线程换过去了的（[`super::Asker::Front`]），回程序以前这边先失去激活（真 Windows 2025 的 `Window/out_front_places`、
+    /// `seam_front_place`）
     pub(super) fn by_owner(&self, hwnd: u32, act: Act) -> Option<u32> {
         let owner = self.windows.with(u64::from(hwnd), |w| w.thread).filter(|&owner| owner != Self::thread_id())?;
-        let letter = Letter::asking(hwnd, act, Self::thread_id());
-        let (result, wanted) = self.deliver(owner, letter, None).unwrap_or_default();
-        let wanted = wanted.try_into().map_or(0, u32::from_le_bytes);
-        if wanted != 0 && self.input.foreground() != wanted && self.in_front(Self::thread_id()) {
-            self.set_foreground(wanted);
+        let me = Self::thread_id();
+        let front = self.in_front(me);
+        let letter = Letter::asking(hwnd, act, me);
+        let done = self.deliver(owner, letter, None).map_or(0, |(result, _)| result as u32);
+        if front && !self.in_front(me) {
+            self.catch_up_activation(false);
         }
-        Some(result as u32)
+        Some(done)
     }
 
     /// 不等答的一条，排进窗口那条线程的队列，自己的窗口也排着（InSendMessageEx 是 ISMEX_NOTIFY）
@@ -97,17 +98,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.drop_off(owner, &Arc::new(letter));
     }
 
-    /// 替 `from` 那条线程动自己线程的窗口（[`Calls::by_owner`]），答要交回去的；没激活、要激活的窗口跟在后面
+    /// 替 `from` 那条线程动自己线程的窗口（[`Calls::by_owner`]），答要交回去的
     fn act(&self, hwnd: u32, act: &Act, from: u64) -> Option<Answer> {
-        let asker = if self.input.linked(from, Self::thread_id()) { Asker::Joined } else { Asker::Other };
-        let kept = WANTED.replace(0);
-        let answer = self.act_as(hwnd, act, asker);
-        let wanted = WANTED.replace(kept);
-        Some((answer?.into(), wanted.to_le_bytes().to_vec()))
-    }
-
-    fn act_as(&self, hwnd: u32, act: &Act, asker: Asker) -> Option<u32> {
-        Some(match act {
+        let asker = if self.input.linked(from, Self::thread_id()) {
+            Asker::Joined
+        } else if self.in_front(from) {
+            Asker::Front
+        } else {
+            Asker::Other(from)
+        };
+        let answer = match act {
             Act::Place(list, activate) => {
                 self.place_as(list, None, *activate, asker);
                 0
@@ -122,7 +122,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.move_in(hwnd, *old, asker);
                 1
             }
-        })
+        };
+        Some((answer.into(), Vec::new()))
     }
 
     /// 同 [`Calls::send_as`]，别的线程的最多等 `most`
