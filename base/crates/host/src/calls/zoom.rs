@@ -40,10 +40,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
         }
         let me = Self::thread_id();
-        let activates = step.flags & SWP_NOACTIVATE == 0;
-        let comes = now == State::Minimized && activates && !self.in_front(me) && !self.has_open(me);
-        let asker = if comes { Asker::Front } else { asker };
-        if !self.go_to_state(hwnd, now, step, info, asker) {
+        let comes = now == State::Minimized && !self.in_front(me) && !self.has_open(me);
+        let activation = if comes { Activation::Come } else { Activation::Usual };
+        if !self.go_to_state(hwnd, now, step, info, activation, asker) {
             return;
         }
         if now == State::Minimized {
@@ -71,7 +70,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 算出新的矩形、记下还原要的，摆过去。`info` 是最大化问回来的 MINMAXINFO。答窗口还在不在
-    fn go_to_state(&self, hwnd: u32, now: State, step: Step, info: Option<[i32; 10]>, asker: Asker) -> bool {
+    fn go_to_state(
+        &self,
+        hwnd: u32,
+        now: State,
+        step: Step,
+        info: Option<[i32; 10]>,
+        activation: Activation,
+        asker: Asker,
+    ) -> bool {
         let at = u64::from(hwnd);
         // 从平常的样子变走，记下现在的矩形
         let kept = self.windows.with(at, |w| {
@@ -141,7 +148,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             cy: rect.height(),
             flags: step.flags,
         };
-        self.place_as(&[pos], Some(step.to), true, asker);
+        self.place_as(&[pos], Some(step.to), activation, asker);
         self.windows.full(at).is_some()
     }
 
@@ -162,7 +169,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             _ => None,
         };
         let flags = SWP_STATECHANGED | SWP_FRAMECHANGED | SWP_NOACTIVATE | copy;
-        self.go_to_state(hwnd, to, Step { to, flags, reopen: false, next: false, forget: false }, info, Asker::Me);
+        let step = Step { to, flags, reopen: false, next: false, forget: false };
+        self.go_to_state(hwnd, to, step, info, Activation::Usual, Asker::Me);
     }
 
     /// 谁叫这条线程动窗口的
@@ -183,7 +191,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.activate_next(hwnd, Gone::Minimized { by: Self::asked_by(asker) });
             let flags = SWP_STATECHANGED | SWP_FRAMECHANGED | SWP_NOACTIVATE | zoom::SWP_NOCOPYBITS;
             let step = Step { to: State::Minimized, flags, reopen: false, next: false, forget: false };
-            self.go_to_state(hwnd, now, step, None, asker);
+            self.go_to_state(hwnd, now, step, None, Activation::Usual, asker);
             return;
         }
         let gone = self.windows.with(u64::from(hwnd), |w| {

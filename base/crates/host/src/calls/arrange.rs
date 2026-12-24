@@ -203,6 +203,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // （[`base_nt::monitor::scales_frames`]，谁来换的都一样：真 Windows 的 `Window/layout_parent`、`xact_set_parent`、`out_reparent_plain`）
         let framed = base_nt::monitor::scales_frames(self.dpi_context.load(Ordering::Relaxed));
         let flags = SWP_NOSIZE | SWP_NOZORDER | if framed { SWP_FRAMECHANGED } else { 0 };
-        self.place_as(&[WindowPos { hwnd, after: 0, x, y, cx: 0, cy: 0, flags }], None, true, asker);
+        self.place_as(&[WindowPos { hwnd, after: 0, x, y, cx: 0, cy: 0, flags }], None, Activation::Usual, asker);
     }
 }

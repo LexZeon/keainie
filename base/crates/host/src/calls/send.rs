@@ -98,18 +98,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.drop_off(owner, &Arc::new(letter));
     }
 
-    /// 替 `from` 那条线程动自己线程的窗口（[`Calls::by_owner`]），答要交回去的
-    fn act(&self, hwnd: u32, act: &Act, from: u64) -> Option<Answer> {
+    /// 替 `from` 那条线程动自己线程的窗口（[`Calls::by_owner`]），答要交回去的。`leaves` 见 [`Calls::handle`]
+    fn act(&self, hwnd: u32, act: &Act, from: u64, leaves: bool) -> Option<Answer> {
         let asker = if self.input.linked(from, Self::thread_id()) {
             Asker::Joined
         } else if self.in_front(from) {
-            Asker::Front
+            Asker::Front { leaves }
         } else {
             Asker::Other(from)
         };
         let answer = match act {
             Act::Place(list, activate) => {
-                self.place_as(list, None, *activate, asker);
+                let activation = if *activate { super::Activation::Usual } else { super::Activation::No };
+                self.place_as(list, None, activation, asker);
                 0
             }
             Act::Show(command) => {
@@ -275,7 +276,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let letter = Letter::new(hwnd, base_nt::window::WM_SYNCPAINT, FROM_WINDOWS, 0, &[], false, How::Notify, from);
         let letter = Arc::new(letter);
         if owner == from {
-            self.handle(letter);
+            self.handle(letter, false);
         } else {
             self.drop_off(owner, &letter);
         }
@@ -316,8 +317,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let _ = self.reply(letter, Some((0, Vec::new())));
     }
 
-    /// 在自己的线程上做一封别的线程发来的（取消息时，[`Calls::run_events`]）
-    pub(super) fn handle(&self, letter: Arc<Letter>) {
+    /// 在自己的线程上做一封别的线程发来的（取消息时，[`Calls::run_events`]）。`leaves`：这回取消息，换前台的事留着不做
+    pub(super) fn handle(&self, letter: Arc<Letter>, leaves: bool) {
         let me = Self::thread_id();
         {
             let mut queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
@@ -331,7 +332,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let outer = SAID.replace(if letter.act.is_some() { Said::Between } else { Said::Idle });
         self.show_receive_flags();
         let answer = match &letter.act {
-            Some(act) => self.act(letter.hwnd, act, letter.from),
+            Some(act) => self.act(letter.hwnd, act, letter.from, leaves),
             None => {
                 let (message, wparam, lparam) = (letter.message, letter.wparam, letter.lparam);
                 self.call_procedure(letter.hwnd, message, wparam, lparam, &letter.packed, letter.ansi)

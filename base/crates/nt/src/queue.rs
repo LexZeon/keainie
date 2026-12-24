@@ -217,6 +217,24 @@ impl Filter {
         window && range
     }
 
+    /// 换前台的事留着不做：只看发来的、只看投递的（PM_QS_SENDMESSAGE、PM_QS_POSTMESSAGE；真 Windows 2025：这样取，GetActiveWindow
+    /// 还是原来的，`Window/out_front_late`）
+    pub fn leaves_front(&self) -> bool {
+        matches!(self.kinds, QS_SENDMESSAGE | QS_POSTMESSAGE)
+    }
+
+    /// 照这样取过一回，哪几种不再算新来的：要的那几种，没取到也是；消息号的范围里没有 WM_PAINT 的，要画的照旧
+    /// （真 Windows 2025 的 `Window/seam_peek_*`）
+    fn looks_at(&self) -> u32 {
+        let kinds = if self.kinds == 0 { !0 } else { self.kinds };
+        let paint = (self.first == 0 && self.last == 0) || (self.first..=self.last).contains(&WM_PAINT);
+        if paint {
+            kinds
+        } else {
+            kinds & !QS_PAINT
+        }
+    }
+
     /// 这一种要不要：投递的看 QS_POSTMESSAGE，输入的看它自己那一位
     fn wants(&self, kind: u32) -> bool {
         self.kinds == 0 || self.kinds & kind != 0
@@ -387,9 +405,7 @@ impl Queue {
         self.events.iter().position(sent).or_else(|| {
             let filter = filter?;
             let posted = filter.wants(QS_POSTMESSAGE) && self.posted.iter().any(|m| filter.takes(m));
-            // 只看发来的、只看投递的（PM_QS_SENDMESSAGE、PM_QS_POSTMESSAGE），换前台的留着（真 Windows 2025：这样取，GetActiveWindow
-            // 还是原来的，`Window/out_front_late`）
-            let leaves = matches!(filter.kinds, QS_SENDMESSAGE | QS_POSTMESSAGE);
+            let leaves = filter.leaves_front();
             self.events.iter().position(|e| !(leaves && e.is_front())).filter(|_| !posted)
         })
     }
@@ -524,7 +540,7 @@ impl Queue {
     }
 
     /// 照过滤条件取一条；`remove` 是 PM_REMOVE。先投递的、再输入的，都没有才是 WM_QUIT。没有可取的答 None。
-    /// 取过以后「新来的」清零（文档「GetQueueStatus」）
+    /// 看过的那几种「新来的」清零（文档「GetQueueStatus」，[`Filter::looks_at`]）
     pub fn take(&mut self, filter: Filter, remove: bool) -> Option<Message> {
         self.take_marked(filter, remove).map(|(message, _)| message)
     }
@@ -553,7 +569,7 @@ impl Queue {
     pub fn take_marked(&mut self, filter: Filter, remove: bool) -> Option<(Message, bool)> {
         // 别的线程发来的还没做的，记号留着：取消息的人看过没有、放了锁再来取，中间刚到的这一封要是抹掉了，接着的
         // MsgWaitForMultipleObjects 不会醒，发的人一直等
-        self.changed &= QS_SENDMESSAGE;
+        self.changed &= QS_SENDMESSAGE | !filter.looks_at();
         if filter.wants(QS_POSTMESSAGE) {
             if let Some(at) = self.posted.iter().position(|m| filter.takes(m)) {
                 if remove {
@@ -778,6 +794,27 @@ mod tests {
         q.push_event(Event::EndSession { ending: None, flags: 0 });
         assert!(q.pop_event(Some(&look(QS_SENDMESSAGE))).is_some());
         assert_eq!(q.pop_event(Some(&look(0))), Some(front));
+    }
+
+    /// 只看几种的，别的种类照样算新来的（真 Windows 2025 的 `Window/seam_peek_*`：投递了一条、又有要画的，看一眼再问 GetQueueStatus）
+    #[test]
+    fn a_look_only_clears_what_it_looked_at() {
+        let all = QS_POSTMESSAGE | QS_PAINT;
+        for (kinds, range, left) in [
+            (QS_SENDMESSAGE, 0, all),
+            (QS_POSTMESSAGE, 0, QS_PAINT),
+            (QS_POSTMESSAGE, 0x7FF0, QS_PAINT),
+            (QS_PAINT, 0, QS_POSTMESSAGE),
+            (QS_PAINT, 0x7FF0, all),
+            (0, 0, 0),
+            (0, 0x7FF0, QS_PAINT),
+        ] {
+            let mut q = Queue::default();
+            q.post(message(W, 0x8001));
+            q.set_paint(W, true);
+            q.take(Filter { kinds, ..only(range, range) }, false);
+            assert_eq!(q.status(all), all << 16 | left, "{kinds:x} {range:x}");
+        }
     }
 
     /// 取消息的人看过没有该做的、放了锁，再回来取，中间刚来了一封：这一趟取空了也不能把记号抹掉，不然接着的
