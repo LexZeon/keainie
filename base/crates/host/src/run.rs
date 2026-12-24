@@ -61,6 +61,13 @@ impl process::Process for MacProcess {
             MacProcess::Other(other) => other.exit_code(),
         }
     }
+    fn parent(&self) -> u32 {
+        match self {
+            MacProcess::This => process::parent_id(),
+            MacProcess::Child(child) => child.parent,
+            MacProcess::Other(other) => other.parent(),
+        }
+    }
     fn peb(&self) -> u64 {
         match self {
             MacProcess::This => 0,
@@ -126,6 +133,9 @@ impl crate::peer::Owner for Calls<Mac, Current> {
     }
     fn peb(&self) -> u64 {
         self.this_process().peb
+    }
+    fn listed(&self) -> process::Listed {
+        Calls::listed(self)
     }
     fn token(&self) -> Vec<u8> {
         self.token.encode()

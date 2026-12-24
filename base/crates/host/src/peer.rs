@@ -67,6 +67,9 @@ const READ_PICTURE: u8 = 13;
 /// 往你那张画面里写：顶层窗口、`r`、`r` 里的哪几块、像素在的 fd → 写好了，已经上屏
 const WRITE_PICTURE: u8 = 14;
 
+/// 进程单子里你那一条（[`Owner::listed`]）
+const LISTED: u8 = 20;
+
 /// 一条消息最长多少（只有先预留的共享内存提交过哪些段是变长的）
 const MOST: usize = 1 << 20;
 /// 那边多久不答就不等了
@@ -285,6 +288,7 @@ pub fn process(mac: u32, exit: Option<u32>) -> Option<MacProcess> {
             mac,
             peb: 0,
             line: None,
+            parent: 0,
             exit: Mutex::new(exit),
             times: Mutex::default(),
         })));
@@ -299,6 +303,7 @@ pub struct Other {
     peb: u64,
     /// 等它结束的那条连接（[`WATCH`]），另一份在等着的线程手里
     line: Option<Arc<UnixStream>>,
+    parent: u32,
     exit: Mutex<Option<u32>>,
     /// 最近问到的四个时间：结束以后问不到了，留着最后一次的
     times: Mutex<base_nt::process::Times>,
@@ -325,11 +330,11 @@ impl Other {
         if known.is_some() {
             return known;
         }
-        let (line, peb) = ask_to_watch(mac).ok()?;
+        let (line, peb, parent) = ask_to_watch(mac).ok()?;
         let line = Arc::new(line);
         let times = base_nt::process::Times { created: crate::times::started(mac).unwrap_or(0), ..Default::default() };
         let (exit, times) = (Mutex::new(None), Mutex::new(times));
-        let other = Arc::new(Other { mac, peb, line: Some(Arc::clone(&line)), exit, times });
+        let other = Arc::new(Other { mac, peb, parent, line: Some(Arc::clone(&line)), exit, times });
         let watched = Arc::downgrade(&other);
         let wait = move || {
             // 正常结束的交回退出码；被强行结束的只看得到断开，退出码记 1（那边给的是多少，这里问不到了）
@@ -353,6 +358,9 @@ impl Other {
     pub fn peb(&self) -> u64 {
         self.peb
     }
+    pub fn parent(&self) -> u32 {
+        self.parent
+    }
     pub fn exit_code(&self) -> Option<u32> {
         *lock(&self.exit)
     }
@@ -374,13 +382,17 @@ impl Other {
     }
 }
 
-/// 连上 `mac`，说要等它结束（[`WATCH`]）。答这条连接和它的 PEB 在哪
-fn ask_to_watch(mac: u32) -> io::Result<(UnixStream, u64)> {
+/// 连上 `mac`，说要等它结束（[`WATCH`]）。答这条连接、它的 PEB 在哪、谁开的它
+fn ask_to_watch(mac: u32) -> io::Result<(UnixStream, u64, u32)> {
     let line = connect(mac)?;
     send(&line, &Body::default().byte(WATCH).0, None)?;
-    let peb = receive(&line)?.and_then(|(body, _)| Fields(&body).wide()).ok_or(io::ErrorKind::UnexpectedEof)?;
+    let told = receive(&line)?.and_then(|(body, _)| {
+        let mut told = Fields(&body);
+        told.wide().zip(told.number())
+    });
+    let (peb, parent) = told.ok_or(io::ErrorKind::UnexpectedEof)?;
     let _ = line.set_read_timeout(None);
-    Ok((line, peb))
+    Ok((line, peb, parent))
 }
 
 /// 等着这个进程结束的连接（[`WATCH`]）：一格放 fd 加一，0 是空的；满了再接一块。退出时在信号处理里也要看，所以不用锁；
@@ -476,6 +488,8 @@ pub trait Owner: Send + Sync {
     fn handles(&self) -> &Handles<Object<Mac>>;
     fn close(&self, handle: Handle) -> Status;
     fn peb(&self) -> u64;
+    /// 进程单子里这个进程那一条
+    fn listed(&self) -> base_nt::process::Listed;
     /// 这个进程的令牌（[`base_nt::token::Token::encode`]）
     fn token(&self) -> Vec<u8>;
     /// 别的进程要在这里跑的一个调用
@@ -552,7 +566,8 @@ fn answer_all(line: UnixStream, owner: &Weak<impl Owner>) {
         let mut from = Fields(&body);
         match from.byte() {
             Some(WATCH) => {
-                let sent = send(&line, &Body::default().wide(owner.peb()).0, None);
+                let sent =
+                    send(&line, &Body::default().wide(owner.peb()).number(base_nt::process::parent_id()).0, None);
                 drop(owner);
                 if sent.is_ok() {
                     watch(line);
@@ -709,6 +724,13 @@ fn answer(line: &UnixStream, owner: &impl Owner, kind: u8, mut from: Fields, fd:
             let body = answers.iter().fold(body, |body, (at, bytes)| body.wide(*at).piece(bytes));
             send(line, &body.0, None)
         }
+        LISTED => {
+            let one = owner.listed();
+            let name: Vec<u8> = one.name.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+            let body = Body::default().number(0).number(one.id).number(one.parent).piece(&name);
+            let body = one.threads.iter().fold(body.number(one.threads.len() as u32), |body, &id| body.wide(id));
+            send(line, &body.0, None)
+        }
         TOKEN => send(line, &Body::default().number(0).piece(&owner.token()).0, None),
         LOOK => {
             let (window, whole) = from.number().zip(from.byte()).ok_or_else(garbled)?;
@@ -834,6 +856,18 @@ impl Peers {
     }
 }
 
+/// 进程单子里的一条（[`LISTED`]）
+fn listed_in(mut answer: Fields) -> Result<base_nt::process::Listed, Status> {
+    let mut read = || {
+        let (id, parent) = (answer.number()?, answer.number()?);
+        let name = answer.piece()?.as_chunks::<2>().0.iter().map(|unit| u16::from_le_bytes(*unit)).collect();
+        let count = answer.number()?;
+        let threads = (0..count).map(|_| answer.wide()).collect::<Option<_>>()?;
+        Some(base_nt::process::Listed { id, parent, name, threads })
+    };
+    read().ok_or(Status::UNSUCCESSFUL)
+}
+
 /// 在别的进程里跑完一个调用的答案（[`RUN`]）
 fn outcome_in(mut answer: Fields) -> Option<Outcome> {
     let (status, high) = (Status(answer.number()?), answer.number()?);
@@ -909,6 +943,19 @@ impl Elsewhere<Mac> for Peers {
         };
         body.0.extend_from_slice(&parcel.encode());
         self.ask(process, &body.0, fd, |_, answer, _| outcome_in(answer).ok_or(Status::UNSUCCESSFUL))
+    }
+
+    fn everyone(&self) -> Vec<base_nt::process::Listed> {
+        let Some(folder) = OWN_PATH.get().and_then(|path| Path::new(path.to_str().ok()?).parent()) else {
+            return Vec::new();
+        };
+        let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+        let named = entries.filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok());
+        // 没了的、问不到的不列
+        named
+            .filter(|&mac| mac != std::process::id())
+            .filter_map(|mac| self.ask_mac(mac, &[LISTED], None, |_, answer, _| listed_in(answer)).ok())
+            .collect()
     }
 
     fn window_owner(&self, window: u64) -> Option<u32> {
@@ -1002,6 +1049,9 @@ mod tests {
         }
         fn token(&self) -> Vec<u8> {
             Vec::new()
+        }
+        fn listed(&self) -> base_nt::process::Listed {
+            base_nt::process::Listed { id: 0, parent: 0, name: Vec::new(), threads: Vec::new() }
         }
         fn run(&self, _: &str, _: Parcel, _: Option<Opened<Object<Mac>>>) -> Outcome {
             Status::NOT_IMPLEMENTED.into()

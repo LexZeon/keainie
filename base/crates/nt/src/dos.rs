@@ -46,29 +46,14 @@ pub fn parse(name: &Name) -> Result<Target, Status> {
             return Ok(Target::Socket);
         }
     }
-    // 别的根（`\Device\…` 这些）：没问过，找不到
-    let Some(rest) = strip(text, r"\??\") else { return Err(Status::OBJECT_PATH_NOT_FOUND) };
-    if same_letters(rest, "NUL") {
-        return Ok(Target::Nul);
-    }
-    let (device, below) = match rest.iter().position(|c| *c == BACKSLASH) {
-        Some(at) => (&rest[..at], Some(&rest[at + 1..])),
-        None => (rest, None),
+    let (drive, below, after) = match on_a_drive(text, 0)? {
+        Root::Other(target) => return Ok(target),
+        Root::Drive { drive, below, after } => (drive, below, after),
     };
-    if let (true, Some(name)) = (same_letters(device, "pipe"), below) {
-        // `\??\pipe\` 后面没有名字：C0000033（NtCreateNamedPipeFile/pipe_folder_itself）
-        return if name.is_empty() { Err(Status::OBJECT_NAME_INVALID) } else { Ok(Target::Pipe(name.to_vec())) };
-    }
-    let drive = match rest {
-        [letter, colon, ..] if *colon == u16::from(b':') && is_letter(*letter) => (*letter as u8).to_ascii_uppercase(),
-        // `\??\` 下面没有的东西，后面还有一段：C000003A（NtCreateNamedPipeFile/missing_device）
-        _ if below.is_some() => return Err(Status::OBJECT_PATH_NOT_FOUND),
-        // 后面没有了：没问过，找不到
-        _ => return Err(Status::OBJECT_NAME_NOT_FOUND),
-    };
-    let mut tail = match &rest[2..] {
+    let mut tail = match after {
         // 只有盘符：C000000D（/drive_only）
-        [] => return Err(Status::INVALID_PARAMETER),
+        [] if below.is_none() => return Err(Status::INVALID_PARAMETER),
+        [] => after,
         [first, tail @ ..] if *first == BACKSLASH => tail,
         // `\??\C:a`：没问过，找不到
         _ => return Err(Status::OBJECT_NAME_NOT_FOUND),
@@ -80,12 +65,83 @@ pub fn parse(name: &Name) -> Result<Target, Status> {
             tail = rest;
         }
     }
-    let parts: Vec<Vec<u16>> =
-        if tail.is_empty() { Vec::new() } else { tail.split(|c| *c == BACKSLASH).map(<[u16]>::to_vec).collect() };
+    let mut parts: Vec<Vec<u16>> = below.map(|folder| folder.encode_utf16().collect()).into_iter().collect();
+    if !tail.is_empty() {
+        parts.extend(tail.split(|c| *c == BACKSLASH).map(<[u16]>::to_vec));
+    }
     if parts.iter().any(|part| !legal(part)) {
         return Err(Status::OBJECT_NAME_INVALID);
     }
     Ok(Target::File(FilePath { drive, parts, must_be_folder }))
+}
+
+/// 名字从哪儿写起
+enum Root<'a> {
+    /// 盘上的：盘符、从盘里哪个文件夹起、后面还有什么（反斜杠开头）
+    Drive {
+        drive: u8,
+        below: Option<&'static str>,
+        after: &'a [u16],
+    },
+    Other(Target),
+}
+
+/// 几种写法指着同一个盘（devpath.c）：`\??\C:`、`\DosDevices\C:`、`\GLOBAL??\C:`；盘的设备 `\Device\HarddiskVolume3`
+/// （文档「QueryDosDevice」答的，几号是哪个盘符见 [`crate::names::DEVICE_NUMBER_OF_A`]）；`\SystemRoot`；
+/// 前面再加 `\??\GLOBALROOT` 的（`globalroot`、`globalroot_dos`）
+fn on_a_drive(text: &[u16], hops: u32) -> Result<Root<'_>, Status> {
+    // 上面没有的设备：后面还有一段是 C000003A，没有了是 C0000034（`no_device`、`no_device_alone`、`volume_99_alone`）
+    let missing = |more: bool| if more { Status::OBJECT_PATH_NOT_FOUND } else { Status::OBJECT_NAME_NOT_FOUND };
+    if let Some(rest) = strip(text, r"\Device\") {
+        let end = rest.iter().position(|c| *c == BACKSLASH).unwrap_or(rest.len());
+        let (device, after) = rest.split_at(end);
+        let drive = volume(device).ok_or(missing(!after.is_empty()))?;
+        return Ok(Root::Drive { drive, below: None, after });
+    }
+    if let Some(after) = strip(text, r"\SystemRoot") {
+        if after.is_empty() || after[0] == BACKSLASH {
+            return Ok(Root::Drive { drive: b'C', below: Some("windows"), after });
+        }
+    }
+    let rest = [r"\??\", r"\DosDevices\", r"\GLOBAL??\"].iter().find_map(|root| strip(text, root));
+    // 别的根：没问过，找不到
+    let Some(rest) = rest else { return Err(Status::OBJECT_PATH_NOT_FOUND) };
+    if same_letters(rest, "NUL") {
+        return Ok(Root::Other(Target::Nul));
+    }
+    let (device, below) = match rest.iter().position(|c| *c == BACKSLASH) {
+        Some(at) => (&rest[..at], Some(&rest[at + 1..])),
+        None => (rest, None),
+    };
+    if let (true, Some(name)) = (same_letters(device, "pipe"), below) {
+        // `\??\pipe\` 后面没有名字：C0000033（NtCreateNamedPipeFile/pipe_folder_itself）
+        let named = if name.is_empty() { Err(Status::OBJECT_NAME_INVALID) } else { Ok(Target::Pipe(name.to_vec())) };
+        return named.map(Root::Other);
+    }
+    match rest {
+        [letter, colon, after @ ..] if *colon == u16::from(b':') && is_letter(*letter) => {
+            Ok(Root::Drive { drive: (*letter as u8).to_ascii_uppercase(), below: None, after })
+        }
+        // 指回最上面，从头再看一遍。一遍遍写它的：没问过，八遍算找不到
+        _ if below.is_some() && same_letters(device, "GLOBALROOT") && hops < 8 => {
+            on_a_drive(&rest[device.len()..], hops + 1)
+        }
+        // `\??\` 下面没有的东西，后面还有一段：C000003A（NtCreateNamedPipeFile/missing_device）；后面没有了：没问过，找不到
+        _ => Err(missing(below.is_some())),
+    }
+}
+
+/// `HarddiskVolume3` 是哪个盘符。号前面不能有 0，后面不能有别的字（`volume_zero_first`、`volume_number_x`、`volume_no_number`）
+fn volume(device: &[u16]) -> Option<u8> {
+    let digits = strip(device, "HarddiskVolume")?;
+    let digit = |c: &u16| char::from_u32((*c).into()).and_then(|c| c.to_digit(10));
+    let number = match digits {
+        [one] => digit(one).filter(|&n| n > 0)?,
+        [ten, one] => digit(ten).filter(|&n| n > 0)? * 10 + digit(one)?,
+        _ => return None,
+    };
+    let letter = u8::try_from(number.checked_sub(crate::names::DEVICE_NUMBER_OF_A)?).ok()?.checked_add(b'A')?;
+    letter.is_ascii_uppercase().then_some(letter)
 }
 
 /// 一段名字合不合法：空的（多一个反斜杠，/double_backslash）、`.`、`..`（/dot、/dot_dot）、带不合法的字符（/forward_slash、/star）都不行。
@@ -142,5 +198,41 @@ mod tests {
         assert_eq!(parse_str("a.txt"), Err(Status::OBJECT_PATH_SYNTAX_BAD));
         assert_eq!(parse_str(""), Err(Status::OBJECT_PATH_SYNTAX_BAD));
         assert_eq!(parse(&Name { root: 0, text: None, flags: 0 }), Err(Status::OBJECT_PATH_SYNTAX_BAD));
+    }
+
+    /// 不从 `\??\` 写起的（真 Windows：devpath.c）
+    #[test]
+    fn other_roots_lead_to_the_same_drives() {
+        let want = file(b'C', &["Windows", "a.dll"], false);
+        for same in [
+            r"\Device\HarddiskVolume3\Windows\a.dll",
+            r"\device\harddiskvolume3\Windows\a.dll",
+            r"\DosDevices\C:\Windows\a.dll",
+            r"\GLOBAL??\c:\Windows\a.dll",
+            r"\??\GLOBALROOT\Device\HarddiskVolume3\Windows\a.dll",
+            r"\??\GLOBALROOT\??\C:\Windows\a.dll",
+        ] {
+            assert_eq!(parse_str(same), want, "{same}");
+        }
+        assert_eq!(parse_str(r"\Device\HarddiskVolume26\a"), file(b'Z', &["a"], false));
+        assert_eq!(parse_str(r"\Device\HarddiskVolume3\"), file(b'C', &[], true));
+        assert_eq!(parse_str(r"\Device\HarddiskVolume3"), Err(Status::INVALID_PARAMETER), "盘本身，和 `C:` 一样");
+        assert_eq!(parse_str(r"\Device\HarddiskVolume3\a\..\a"), Err(Status::OBJECT_NAME_INVALID));
+        assert_eq!(parse_str(r"\SystemRoot\System32\a.dll"), file(b'C', &["windows", "System32", "a.dll"], false));
+        assert_eq!(parse_str(r"\SystemRooted\a.dll"), Err(Status::OBJECT_PATH_NOT_FOUND));
+        for missing in [
+            "HarddiskVolume999",
+            "HarddiskVolume27",
+            "HarddiskVolume0",
+            "HarddiskVolume03",
+            "HarddiskVolume3x",
+            "HarddiskVolume",
+            "NoSuch",
+        ] {
+            assert_eq!(parse_str(&format!(r"\Device\{missing}\a")), Err(Status::OBJECT_PATH_NOT_FOUND), "{missing}");
+            assert_eq!(parse_str(&format!(r"\Device\{missing}")), Err(Status::OBJECT_NAME_NOT_FOUND), "{missing}");
+        }
+        let around = format!(r"\??{}\C:\a", r"\GLOBALROOT\??".repeat(100));
+        assert_eq!(parse_str(&around), Err(Status::OBJECT_PATH_NOT_FOUND));
     }
 }

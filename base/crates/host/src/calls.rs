@@ -135,6 +135,8 @@ const ATTRIBUTE_IMAGE_NAME: u64 = 0x2_0005;
 const ATTRIBUTE_HANDLE_LIST: u64 = 0x2_000b;
 /// 开好就放进这几个作业（PROC_THREAD_ATTRIBUTE_JOB_LIST，号照 Wine 的 winternl.h 的 PS_ATTRIBUTE_JOB_LIST）
 const ATTRIBUTE_JOB_LIST: u64 = 0x2_0013;
+/// 子进程算哪个进程开的（文档「UpdateProcThreadAttribute」的 PROC_THREAD_ATTRIBUTE_PARENT_PROCESS；号照 Wine 的 winternl.h）
+const ATTRIBUTE_PARENT_PROCESS: u64 = 0x6_0000;
 /// 子进程用哪个令牌（文档「CreateProcessAsUserW」的 hToken；号照 Wine 的 winternl.h 的 PS_ATTRIBUTE_TOKEN）
 const ATTRIBUTE_TOKEN: u64 = 0x6_0002;
 /// 文档「Process Creation Flags」的 CREATE_BREAKAWAY_FROM_JOB，在进程的标志里是这一位（Wine 的 winternl.h）
@@ -2303,7 +2305,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 这个进程的 PEB 和进程号。进程号是 Mac 的乘 4（ADR 0196）：线程数据块里也写这个，GetCurrentProcessId 读的是那里
     pub fn this_process(&self) -> ProcessFacts {
-        ProcessFacts { peb: self.peb.load(Ordering::Relaxed), id: base_nt::process::this_id(), exit: None }
+        let (id, parent) = (base_nt::process::this_id(), base_nt::process::parent_id());
+        ProcessFacts { peb: self.peb.load(Ordering::Relaxed), id, parent, exit: None }
     }
 
     /// 写查到的东西，和实际多大。长度不对、写不了的照真 Windows（q_info.h）
@@ -2421,8 +2424,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 列进程时有的：空闲进程（进程号 0、每个处理器一个线程、没有名字，真 Windows 的 process_first）、System（4），和这个进程自己
-    /// （名字是启动参数里 ImagePathName 的最后一段，process_own name_is_image_file）。子进程、Mac 上别的底座程序还不列
+    /// 和别的底座进程（名字是启动参数里 ImagePathName 的最后一段，process_own name_is_image_file）
     fn listed_processes(&self) -> Vec<process::Listed> {
+        let idle = vec![0; self.machine.processors.max(1) as usize];
+        let mut all = vec![
+            process::Listed { id: 0, parent: 0, name: Vec::new(), threads: idle },
+            process::Listed { id: 4, parent: 0, name: "System".encode_utf16().collect(), threads: Vec::new() },
+        ];
+        let mut ours = self.elsewhere.get().map_or_else(Vec::new, |elsewhere| elsewhere.everyone());
+        ours.push(self.listed());
+        ours.sort_by_key(|one| one.id);
+        all.extend(ours);
+        all
+    }
+
+    /// 进程单子里这个进程自己那一条，别的进程来问也答这个
+    pub fn listed(&self) -> process::Listed {
         let this = process::this_id();
         let image = self.image_path().unwrap_or_default();
         let name = match image.iter().rposition(|&c| c == u16::from(b'\\')) {
@@ -2430,11 +2447,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             None => image,
         };
         let threads = base_nt::thread::Thread::all().iter().filter(|t| t.process() == this).map(|t| t.id()).collect();
-        vec![
-            process::Listed { id: 0, name: Vec::new(), threads: vec![0; self.machine.processors.max(1) as usize] },
-            process::Listed { id: 4, name: "System".encode_utf16().collect(), threads: Vec::new() },
-            process::Listed { id: this, name, threads },
-        ]
+        process::Listed { id: this, parent: process::parent_id(), name, threads }
     }
 
     /// 启动参数里的 ImagePathName（文档「PEB」的 ProcessParameters 在第 0x20 字节，「RTL_USER_PROCESS_PARAMETERS」的 ImagePathName 在第 0x60 字节）
@@ -8219,7 +8232,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             None => self.this_process(),
             Some(other) => {
                 use process::Process as _;
-                ProcessFacts { peb: other.peb(), id: other.id(), exit: other.exit_code() }
+                ProcessFacts { peb: other.peb(), id: other.id(), parent: other.parent(), exit: other.exit_code() }
             }
         })
     }
@@ -8252,6 +8265,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.not_done("NtCreateUserProcess", ATTRIBUTE_TOKEN as u32, Some("收窄的令牌：只记着，不真的拦"));
         }
         launch.token = token.encode();
+        launch.parent = match self.parent_for_child(list) {
+            Ok(parent) => parent,
+            Err(status) => return status,
+        };
         let exe = match self.find_image(list) {
             Ok(exe) => exe,
             Err(status) => return status,
@@ -8298,6 +8315,27 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             thread.resume();
         }
         Status::SUCCESS
+    }
+
+    /// 子进程算谁开的：属性表指定了别的进程就是它（parent.c 的 `given_parent`，文档「UpdateProcThreadAttribute」的
+    /// PROC_THREAD_ATTRIBUTE_PARENT_PROCESS）。文档说句柄、令牌、作业这些也从它那里继承，这几样还没做，照旧从这边给
+    fn parent_for_child(&self, list: u64) -> Result<u32, Status> {
+        use process::Process as _;
+        let Some([_, _, given, _]) = self.attributes(list).into_iter().find(|item| item[0] == ATTRIBUTE_PARENT_PROCESS)
+        else {
+            return Ok(process::this_id());
+        };
+        Ok(match process::which(&self.handles, given as Handle, process::PROCESS_CREATE_PROCESS)? {
+            None => process::this_id(),
+            Some(other) => {
+                self.not_done(
+                    "NtCreateUserProcess",
+                    ATTRIBUTE_PARENT_PROCESS as u32,
+                    Some("指定父进程：只记它的号，句柄、令牌、作业不从它那里继承"),
+                );
+                other.id()
+            }
+        })
     }
 
     /// 交给子进程的句柄：标了继承的（文档「Handle Inheritance」）；属性表给了 HANDLE_LIST 的，只要其中的
@@ -8382,6 +8420,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             desktop: self.place.for_child(Self::thread_id(), &text(DESKTOP)?),
             standard: [u64_at(STANDARD_INPUT), u64_at(STANDARD_OUTPUT), u64_at(STANDARD_ERROR)],
             token: Vec::new(),
+            parent: 0,
             handles: Vec::new(),
         })
     }

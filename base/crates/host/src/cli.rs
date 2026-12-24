@@ -39,6 +39,7 @@ fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
             output,
             error,
         };
+        base_nt::process::set_parent_id(launch.parent);
         let token = base_nt::token::Token::decode(&launch.token).ok_or("父进程交过来的令牌不对")?;
         let parent = crate::run::FromParent {
             inherited: launch.handles.clone(),

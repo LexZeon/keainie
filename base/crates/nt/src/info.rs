@@ -116,6 +116,8 @@ impl Machine {
 pub struct ProcessFacts {
     pub peb: u64,
     pub id: u32,
+    /// 谁开的它（[`crate::process::parent_id`]）
+    pub parent: u32,
     /// 结束了的退出码（别的进程，ADR 0211）；还在跑是 `None`
     pub exit: Option<u32>,
 }
@@ -210,8 +212,8 @@ pub fn process_basic_information(this: ProcessFacts, machine: Machine) -> Answer
         (0x10, tuning.affinity(machine.affinity()), 8),
         (0x18, tuning.base_priority() as u64, 4),
         (0x20, this.id.into(), 8),
-        // 最后一格没问过
-        (0x28, 0, 8),
+        // InheritedFromUniqueProcessId：谁开的它（parent.c 的 `kid`、`suspended`）
+        (0x28, this.parent.into(), 8),
     ];
     Answer { size: 6 * 8, fields, need_when_wrong: false }
 }

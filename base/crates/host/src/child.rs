@@ -50,6 +50,8 @@ pub struct Launch {
     pub environment: Vec<String>,
     /// 在哪个窗口站的哪个桌面上（`窗口站\桌面`）
     pub desktop: String,
+    /// 算谁开的它（[`base_nt::process::parent_id`]）
+    pub parent: u32,
     /// 启动参数里的标准输入、输出、错误三个句柄号码（`RTL_USER_PROCESS_PARAMETERS` 的 hStdInput 这些）。
     /// 子进程里是继承来的句柄就用它，不是就照以前用 Mac 这边的标准输入输出（[`crate::run::run_in_ntdll`]）
     pub standard: [u64; 3],
@@ -86,6 +88,7 @@ impl Launch {
             out.extend_from_slice(&handle.to_le_bytes());
         }
         put(&mut out, &self.token);
+        out.extend_from_slice(&self.parent.to_le_bytes());
         out.extend_from_slice(&(self.handles.len() as u32).to_le_bytes());
         for inherited in &self.handles {
             let body = Body::default().wide(inherited.handle).number(inherited.access);
@@ -102,9 +105,10 @@ impl Launch {
         let environment = (0..count).map(|_| from.text()).collect::<Option<Vec<String>>>()?;
         let standard = [from.wide()?, from.wide()?, from.wide()?];
         let token = from.piece()?.to_vec();
+        let parent = from.number()?;
         let count = from.number()? as usize;
         let handles = (0..count).map(|_| from.inherited()).collect::<Option<Vec<Inherited>>>()?;
-        let launch = Launch { image, directory, command_line, environment, desktop, standard, token, handles };
+        let launch = Launch { image, directory, command_line, environment, desktop, parent, standard, token, handles };
         (from.at == bytes.len()).then_some(launch)
     }
 }
@@ -187,6 +191,8 @@ pub struct Child {
     pub id: u32,
     /// 它的 PEB 在它那边的哪里（子进程自己报的）
     pub peb: u64,
+    /// 算谁开的它
+    pub parent: u32,
     mac: u32,
     /// 什么时候开始的（Windows 的系统时间）
     created: u64,
@@ -358,7 +364,14 @@ pub fn create(ntdll: &Path, exe: &Path, launch: &Launch, inherited: &[BorrowedFd
     let _ = parent.set_read_timeout(None);
     let created =
         crate::times::started(process.id()).unwrap_or_else(|| base_nt::info::system_time(std::time::SystemTime::now()));
-    let child = Arc::new(Child { id, peb, mac: process.id(), created, state: Mutex::new(State::default()) });
+    let child = Arc::new(Child {
+        id,
+        peb,
+        parent: launch.parent,
+        mac: process.id(),
+        created,
+        state: Mutex::new(State::default()),
+    });
     let gate = parent.try_clone().map_err(|_| Status::INSUFFICIENT_RESOURCES);
     let mut gate = match gate {
         Ok(gate) => gate,
@@ -643,6 +656,7 @@ mod tests {
             desktop: r"WinSta0\另一个".into(),
             standard: [0x1c, 0, 0xffff_ffff_ffff_fff4],
             token: base_nt::token::Token::this_process().encode(),
+            parent: 2004,
             handles: vec![
                 Inherited {
                     handle: 0x1c,

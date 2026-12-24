@@ -1,0 +1,10 @@
+答 PA/suspended 1 listed=1
+答 PA/kid 1 listed=1
+答 PA/kid_name 1
+答 PA/kid_opens 1 0
+答 PA/kid_names 1 1 1 device=1 same_native=1 same_dos=1 len=1
+答 PA/kid_file 00000000 same=1
+答 PA/ended 1
+答 PA/orphan_done 答 PA/orphan 1 gone=1
+答 PA/given_parent 1 0 other=1
+答 PA/end ok

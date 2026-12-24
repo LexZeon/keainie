@@ -3,7 +3,7 @@
 
 use crate::handles::{Handle, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
 use crate::{Host, Object, Status};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 /// 文档「Process Security and Access Rights」。
 pub const PROCESS_TERMINATE: u32 = 0x1;
@@ -29,6 +29,22 @@ pub fn id_from_mac(mac: u32) -> u32 {
     }
 }
 
+/// 开进程要的权限（文档「Process Security and Access Rights」），指定父进程时查它（文档「UpdateProcThreadAttribute」的
+/// PROC_THREAD_ATTRIBUTE_PARENT_PROCESS）
+pub const PROCESS_CREATE_PROCESS: u32 = 0x80;
+
+static PARENT: OnceLock<u32> = OnceLock::new();
+
+/// 谁开的这个进程（文档「PROCESS_BASIC_INFORMATION」的 InheritedFromUniqueProcessId）。父进程没了以后还是它的号
+/// （真 Windows：parent.c 的 `orphan`）。不是底座进程开的，是 Mac 上开它的那个：打开它答没有这个进程，和父进程已经没了一样
+pub fn parent_id() -> u32 {
+    *PARENT.get_or_init(|| id_from_mac(std::os::unix::process::parent_id()))
+}
+/// 底座进程开的：开它的那边说是谁。要在程序跑起来以前说
+pub fn set_parent_id(id: u32) {
+    let _ = PARENT.set(id);
+}
+
 /// 一个进程的四个时间，Windows 的系统时间、100 纳秒为单位
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Times {
@@ -44,6 +60,10 @@ pub trait Process {
     /// 进程号（程序看到的，[`this_id`] 的那种）。
     fn id(&self) -> u32 {
         this_id()
+    }
+    /// 谁开的它（[`parent_id`]）
+    fn parent(&self) -> u32 {
+        parent_id()
     }
     /// 结束了的退出码；还在跑、或者不知道的是 `None`（ADR 0211：子进程结束时由那边交回完整的 32 位）。
     fn exit_code(&self) -> Option<u32> {
@@ -215,8 +235,11 @@ pub fn open_access(access: u32) -> Result<u32, Status> {
 }
 
 /// 列进程时的一个进程。
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listed {
     pub id: u32,
+    /// 谁开的它（文档「PROCESSENTRY32」的 th32ParentProcessID）
+    pub parent: u32,
     /// 文件名（不带文件夹），UTF-16；空闲进程是空的
     pub name: Vec<u16>,
     /// 它的线程号
@@ -256,6 +279,8 @@ pub fn process_list(at: u64, processes: &[Listed]) -> Vec<u8> {
             }
         }
         entry[0x50..0x58].copy_from_slice(&u64::from(p.id).to_le_bytes());
+        // 文档里紧跟在进程号后面的 Reserved2；kernel32 拿它填 th32ParentProcessID（parent.c 的 `listed=1`）
+        entry[0x58..0x60].copy_from_slice(&u64::from(p.parent).to_le_bytes());
         for (i, &thread) in p.threads.iter().enumerate() {
             let o = ENTRY + THREAD * i + 0x28;
             entry[o..o + 8].copy_from_slice(&u64::from(p.id).to_le_bytes());
@@ -311,8 +336,13 @@ mod tests {
     fn process_list_entries_follow_each_other() {
         let at = 0x10_0000;
         let all = [
-            super::Listed { id: 0, name: vec![], threads: vec![0, 0] },
-            super::Listed { id: 400, name: "a.exe".encode_utf16().collect(), threads: vec![404, 408, 412] },
+            super::Listed { id: 0, parent: 0, name: vec![], threads: vec![0, 0] },
+            super::Listed {
+                id: 400,
+                parent: 396,
+                name: "a.exe".encode_utf16().collect(),
+                threads: vec![404, 408, 412],
+            },
         ];
         let out = super::process_list(at, &all);
         let u32_at = |o: usize| u32::from_le_bytes(out[o..o + 4].try_into().unwrap());

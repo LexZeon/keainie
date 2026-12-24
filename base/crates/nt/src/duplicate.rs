@@ -53,6 +53,10 @@ pub trait Elsewhere<H: Host>: Send + Sync {
     fn window_owner(&self, _window: u64) -> Option<u32> {
         None
     }
+    /// 别的正在跑的进程，每个一条（`NtQuerySystemInformation` 第 5 类）
+    fn everyone(&self) -> Vec<crate::process::Listed> {
+        Vec::new()
+    }
     /// 开着窗口的别的进程（Mac 的进程号）
     fn with_windows(&self) -> Vec<u32> {
         Vec::new()
