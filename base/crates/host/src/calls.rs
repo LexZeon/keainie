@@ -6437,8 +6437,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut keys = None;
         loop {
             let seen = wait::generation();
-            // 排着的先跑，等的东西好没好都不看、也不拿走（Window/apc_ready、apc_auto）；句柄不对的先答不对（没问过）
-            if self.handles.get(object).is_ok() || object < 0 {
+            // 排着的先跑，等的东西好没好都不看、也不拿走（Window/apc_ready、apc_auto）；句柄不对的先答不对（没问过）。
+            // 不能被叫醒的不去查这一遍句柄：多 16 纳秒，等一个已经好了的一共才 76
+            if alertable as u8 != 0 && (object < 0 || self.handles.get(object).is_ok()) {
                 if let Some(status) = Self::alerted(alertable) {
                     return status;
                 }
