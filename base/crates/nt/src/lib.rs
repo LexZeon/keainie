@@ -68,6 +68,7 @@ pub mod session;
 pub mod share;
 pub mod shared;
 pub mod side_by_side;
+pub mod smbios;
 pub mod socket;
 pub mod space;
 pub mod start;
@@ -76,6 +77,7 @@ pub mod thread;
 pub mod timer;
 pub mod token;
 pub mod topology;
+pub mod tuning;
 pub mod uuids;
 pub mod wait;
 pub mod window;
@@ -113,6 +115,14 @@ impl Status {
     pub const USER_APC: Status = Status(0x0000_00C0);
     /// 线程号、进程号不对（[MS-ERREF] 2.3.1 STATUS_INVALID_CID）
     pub const INVALID_CID: Status = Status(0xC000_000B);
+    /// 工作集的上下限不对：下限比上限大（[MS-ERREF] 2.3.1 STATUS_BAD_WORKING_SET_LIMIT）
+    pub const BAD_WORKING_SET_LIMIT: Status = Status(0xC000_004C);
+    /// 给的工作集上下限太小，抬到了最少那么多；算成功（[MS-ERREF] 2.3.1 STATUS_WORKING_SET_LIMIT_RANGE）
+    pub const WORKING_SET_LIMIT_RANGE: Status = Status(0x4000_0002);
+    /// 没有这个端口：没人调试这个进程时问调试对象就答它（[MS-ERREF] 2.3.1 STATUS_PORT_NOT_SET）
+    pub const PORT_NOT_SET: Status = Status(0xC000_0353);
+    /// 要的特权没有（[MS-ERREF] 2.3.1 STATUS_PRIVILEGE_NOT_HELD）
+    pub const PRIVILEGE_NOT_HELD: Status = Status(0xC000_0061);
     /// 只做了一部分（[MS-ERREF] 2.3.1 STATUS_PARTIAL_COPY）：读进程的内存时有读不了的（NtReadVirtualMemory/unmapped、partial）
     pub const PARTIAL_COPY: Status = Status(0x8000_000D);
     /// 撤时钟精度时这个进程没设过（[MS-ERREF] 2.3.1 STATUS_TIMER_RESOLUTION_NOT_SET）：TimerResolution/unset_never_set（ADR 0269）

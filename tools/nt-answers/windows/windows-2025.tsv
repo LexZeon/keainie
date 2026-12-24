@@ -2651,4 +2651,331 @@ NtAllocateLocallyUniqueId/above_well_known	1
 NtAllocateLocallyUniqueId/null	C0000005
 NtAllocateUuids/two	00000000 00000000 range_positive=1 seq_same=1 advances=1
 NtAllocateUuids/time	near_now=1
+NtSetInformationThread/base_priority_0	00000000 win32=0 basic=8,0
+NtSetInformationThread/base_priority_1	00000000 win32=1 basic=9,1
+NtSetInformationThread/base_priority_2	00000000 win32=2 basic=10,2
+NtSetInformationThread/base_priority_3	C000000D win32=2 basic=10,2
+NtSetInformationThread/base_priority_m1	00000000 win32=-1 basic=7,-1
+NtSetInformationThread/base_priority_m2	00000000 win32=-2 basic=6,-2
+NtSetInformationThread/base_priority_m3	C000000D win32=-2 basic=6,-2
+NtSetInformationThread/base_priority_m14	C000000D win32=-2 basic=6,-2
+NtSetInformationThread/base_priority_16	00000000 basic=15,16
+NtSetInformationThread/base_priority_14	C000000D basic=15,16
+NtSetInformationThread/base_priority_m16	00000000 basic=1,-16
+NtSetInformationThread/base_priority_back_0	00000000 win32=0 basic=8,0
+NtSetInformationThread/base_priority_short	C0000004
+NtSetInformationThread/base_priority_long	C0000004
+NtSetInformationThread/base_priority_null	C0000005
+NtSetInformationThread/base_priority_bad_handle	C0000008
+NtSetInformationThread/base_priority_bad_handle_short	C0000004
+NtSetInformationThread/bad_handle_bad_class	C0000003
+NtSetInformationThread/base_priority_process_handle	C0000024
+NtSetInformationThread/base_priority_set_limited	00000000
+NtSetInformationThread/base_priority_query_only	C0000022
+NtSetInformationThread/priority_8	00000000
+NtSetInformationThread/priority_0	C000000D
+NtSetInformationThread/priority_32	C000000D
+NtSetInformationThread/priority_minus	C000000D
+NtSetInformationThread/priority_9	00000000 basic=9,0
+NtSetInformationThread/affinity_one	00000000 back_same=1
+NtSetInformationThread/affinity_zero	C000000D
+NtSetInformationThread/affinity_all_ones	00000000 back_is_all=1
+NtSetInformationThread/affinity_beyond	00000000
+NtSetInformationThread/affinity_only_beyond	C000000D
+NtSetInformationThread/affinity_short	C0000004
+NtSetInformationThread/group_affinity	00000000 back=00000000 same=1 rest=0
+NtSetInformationThread/group_affinity_group_1	C000000D
+NtSetInformationThread/group_affinity_reserved	C000000D
+NtSetInformationThread/group_affinity_zero	00000000
+NtSetInformationThread/group_affinity_short	C0000004
+NtSetInformationThread/ideal_0_twice	a_processor 00000000
+NtSetInformationThread/ideal_64_asks	00000001
+NtSetInformationThread/ideal_65	C000000D
+NtSetInformationThread/ideal_63	00000001
+NtSetInformationThread/ideal_short	C0000004
+NtSetInformationThread/ideal_ex_1	00000000 back=00000000,00010000 in_after=00000000
+NtSetInformationThread/ideal_ex_63	C000000D
+NtSetInformationThread/ideal_ex_group_1	C000000D
+NtSetInformationThread/ideal_ex_reserved	C000000D
+NtSetInformationThread/boost_1	00000000 back=00000000,01000000
+NtSetInformationThread/boost_2	00000000 back=00000000,01000000
+NtSetInformationThread/boost_0	00000000 back=00000000,00000000
+NtSetInformationThread/boost_short	C0000004
+NtSetInformationThread/hide_with_length	C0000004
+NtQueryInformationThread/hide_before	00000000 00
+NtSetInformationThread/hide	00000000 back=00000000,01
+NtSetInformationThread/io_priority_0	00000000 back=00000000,00000000
+NtSetInformationThread/io_priority_1	00000000 back=00000000,01000000
+NtSetInformationThread/io_priority_2	00000000 back=00000000,02000000
+NtSetInformationThread/io_priority_3	C0000061 back=00000000,02000000
+NtSetInformationThread/io_priority_4	C000000D back=00000000,02000000
+NtSetInformationThread/io_priority_5	C000000D back=00000000,02000000
+NtSetInformationThread/io_priority_back	00000000 back=00000000,02000000
+NtSetInformationThread/page_priority_0	C000000D back=00000000,05000000
+NtSetInformationThread/page_priority_1	00000000 back=00000000,01000000
+NtSetInformationThread/page_priority_2	00000000 back=00000000,02000000
+NtSetInformationThread/page_priority_3	00000000 back=00000000,03000000
+NtSetInformationThread/page_priority_4	00000000 back=00000000,04000000
+NtSetInformationThread/page_priority_5	00000000 back=00000000,05000000
+NtSetInformationThread/page_priority_6	C000000D back=00000000,05000000
+NtSetInformationThread/page_priority_7	C000000D back=00000000,05000000
+NtSetInformationThread/page_priority_back	00000000 back=00000000,05000000
+NtSetInformationThread/page_priority_long	C0000004
+NtSetInformationThread/throttle_on	00000000
+NtSetInformationThread/throttle_off	00000000
+NtSetInformationThread/throttle_default	00000000
+NtSetInformationThread/throttle_state_without_control	C000000D
+NtSetInformationThread/throttle_control_2	C000000D
+NtSetInformationThread/throttle_version_2	C000000D
+NtSetInformationThread/throttle_short	C0000004
+NtQueryInformationThread/throttle	00000000 ret=c 010000000000000000000000
+NtSetInformationThread/dynamic_code_0	C000000D back=00000000,00000000
+NtSetInformationThread/dynamic_code_1	C000000D back=00000000,00000000
+NtSetInformationThread/start_address	C000000D changed=0
+NtSetInformationThread/times	C0000003
+NtSetInformationThread/basic	C0000003
+NtSetInformationThread/unknown_60	C0000003
+NtSetInformationThread/class_8	C0000003
+NtSetInformationThread/class_16	C0000003
+NtSetInformationThread/class_35	C0000003
+NtQueryInformationThread/boost	00000000 ret=4 00000000
+NtQueryInformationThread/break_on_termination	00000000 ret=4 00000000
+NtQueryInformationThread/is_terminated	00000000 ret=4 00000000
+NtQueryInformationThread/io_priority	00000000 ret=4 02000000
+NtQueryInformationThread/page_priority	00000000 ret=4 05000000
+NtQueryInformationThread/base_priority	00000000 ret=4 08000000
+NtQueryInformationThread/suspend_count	00000000 ret=4 00000000
+NtQueryInformationThread/dynamic_code	00000000 ret=4 00000000
+NtQueryInformationThread/subsystem	00000000 ret=4 00000000
+NtQueryInformationThread/cpu_sets	00000000 ret=8 0000000000000000
+NtQueryInformationThread/cpu_sets_short	C0000004 ret=a5 
+NtQueryInformationThread/heterogeneous	00000000 ret=4 05000000
+NtQueryInformationThread/case_sensitivity	00000000 ret=4 00000000
+NtQueryInformationThread/counter_profiling	00000000 ret=1 00
+NtQueryInformationThread/cpu_accounting	00000000 ret=1 00
+NtQueryInformationThread/suspend_count_1	00000000 ret=4 01000000
+NtQueryInformationThread/cycles	00000000 ret=10 grows=1 above_million=1 second=1
+NtQueryInformationThread/performance_count	00000000 zero=1
+NtQueryInformationThread/teb_part	00000000 pid=1 tid=1
+NtQueryInformationThread/with_limited	14:0 17:c0000022 18:c0000022 20:0 22:0 23:0 24:0 25:0 30:0 33:0 35:0 39:0 42:0
+NtSetInformationThread/with_limited	4:0 13:c0000022 14:0 22:c0000022 24:c0000022 30:c0000022 33:c0000022 42:c000000d 49:c0000022
+NtSetInformationThread/base_priority_exited	00000000
+NtQueryInformationThread/is_terminated_exited	00000000 ret=4 01000000
+NtSetInformationProcess/priority_class_0	00000000 back=0000 base=8 thread=0
+NtSetInformationProcess/priority_class_1	00000000 back=0001 base=4 thread=0
+NtSetInformationProcess/priority_class_2	00000000 back=0002 base=8 thread=0
+NtSetInformationProcess/priority_class_3	00000000 back=0003 base=13 thread=0
+NtSetInformationProcess/priority_class_4	skipped
+NtSetInformationProcess/priority_class_5	00000000 back=0005 base=6 thread=0
+NtSetInformationProcess/priority_class_6	00000000 back=0006 base=10 thread=0
+NtSetInformationProcess/priority_class_7	C000000D back=0006 base=10 thread=0
+NtSetInformationProcess/priority_class_8	C000000D back=0006 base=10 thread=0
+NtSetInformationProcess/priority_class_foreground	00000000 back=0002 base=8
+NtSetInformationProcess/priority_class_short	C0000004
+NtSetInformationProcess/priority_class_long	C0000004
+NtSetInformationProcess/base_priority_8	00000000
+NtSetInformationProcess/base_priority_0	C000000D
+NtSetInformationProcess/affinity_one	00000000 back_same=1 thread_follows=1
+NtSetInformationProcess/affinity_zero	C000000D
+NtSetInformationProcess/affinity_beyond	C000000D
+NtSetInformationProcess/affinity_all_ones	C000000D
+NtSetInformationProcess/affinity_back	00000000
+NtSetInformationProcess/affinity_short	C0000004
+NtSetInformationProcess/boost_1	00000000 back=00000000,01000000
+NtSetInformationProcess/boost_2	00000000 back=00000000,01000000
+NtSetInformationProcess/boost_0	00000000 back=00000000,00000000
+NtSetInformationProcess/boost_short	C0000004
+NtQueryInformationProcess/execute_flags	00000000 ret=4 0d000000
+NtSetInformationProcess/execute_flags_1	C000000D back=00000000,0d000000
+NtSetInformationProcess/execute_flags_2	C000000D back=00000000,0d000000
+NtSetInformationProcess/execute_flags_9	C000000D back=00000000,0d000000
+NtSetInformationProcess/execute_flags_d	C000000D back=00000000,0d000000
+NtSetInformationProcess/execute_flags_4d	C000000D back=00000000,0d000000
+NtSetInformationProcess/execute_flags_0	C000000D back=00000000,0d000000
+NtSetInformationProcess/execute_flags_short	C0000004
+NtSetInformationProcess/execute_flags_long	C0000004
+NtSetInformationProcess/execute_flags_null	C0000005
+NtQueryInformationProcess/quota	00000000 ret=30 32000 159000
+NtQueryInformationProcess/image_name_header	C0000004 more=1
+NtQueryInformationProcess/luid_maps	00000000 ret=4 01000000
+NtQueryInformationProcess/break_on_termination	00000000 ret=4 00000000
+NtQueryInformationProcess/debug_object	C0000353 ret=8 
+NtQueryInformationProcess/debug_object_short	C0000004 ret=a5 
+NtQueryInformationProcess/debug_flags	00000000 ret=4 01000000
+NtQueryInformationProcess/io_priority	00000000 ret=4 02000000
+NtQueryInformationProcess/page_priority	00000000 ret=4 05000000
+NtQueryInformationProcess/affinity_mode	00000000 ret=4 00000000
+NtQueryInformationProcess/allocation_mode	00000000 ret=4 00000000
+NtQueryInformationProcess/group	00000000 ret=2 0000
+NtQueryInformationProcess/group_long	00000000 ret=2 0000a5a5a5a5a5a5
+NtQueryInformationProcess/group_zero	C0000023 ret=2 
+NtQueryInformationProcess/protection	00000000 ret=1 00
+NtQueryInformationProcess/default_cpu_sets	00000000 ret=8 0000000000000000
+NtQueryInformationProcess/allowed_cpu_sets	00000000 ret=8 0000000000000000
+NtQueryInformationProcess/child_process	00000000 ret=3 000000
+NtQueryInformationProcess/subsystem	00000000 ret=4 00000000
+NtQueryInformationProcess/leap_second	00000000 ret=8 0000000000000000
+NtQueryInformationProcess/debug_port_null	00000000 ret=8 0000000000000000
+NtQueryInformationProcess/session	00000000 ret=4 same_as_win32=1
+NtQueryInformationProcess/handle_count	00000000 ret=4 one_more=1
+NtQueryInformationProcess/handle_count_8	00000000 ret=4 same=1 second_at_least=1
+NtQueryInformationProcess/io_counters	00000000 ret=30 reads=1 read_bytes=64 writes=0
+NtQueryInformationProcess/cycles	00000000 ret=10 grows=1
+NtQueryInformationProcess/cookie	00000000 nonzero=1 same=1
+NtQueryInformationProcess/image_name	00000000 ret_is_whole=1 max_is_len_plus_2=1 after_header=1 device=1 self=0 cmdline=0 ends_exe=1 one_short=C0000004,1
+NtQueryInformationProcess/image_name_win32	00000000 ret_is_whole=1 max_is_len_plus_2=1 after_header=1 device=0 self=1 cmdline=0 ends_exe=1 one_short=C0000004,1
+NtQueryInformationProcess/command_line	00000000 ret_is_whole=1 max_is_len_plus_2=1 after_header=1 device=0 self=0 cmdline=1 ends_exe=0 one_short=C0000004,1
+NtQueryInformationProcess/mitigation_dep	C00000BB 0
+NtQueryInformationProcess/mitigation_99	C00000BB
+NtSetInformationProcess/mitigation_dynamic_code_0	00000000
+NtSetInformationProcess/mitigation_extension_points	00000000 back=1
+NtSetInformationProcess/mitigation_image_load	00000000 back=4
+NtSetInformationProcess/io_priority_0	00000000 back=00000000,00000000
+NtSetInformationProcess/io_priority_1	00000000 back=00000000,01000000
+NtSetInformationProcess/io_priority_2	00000000 back=00000000,02000000
+NtSetInformationProcess/io_priority_3	C0000061 back=00000000,02000000
+NtSetInformationProcess/io_priority_4	C000000D back=00000000,02000000
+NtSetInformationProcess/io_priority_back	00000000 back=00000000,02000000
+NtSetInformationProcess/page_priority_0	C000000D back=00000000,05000000
+NtSetInformationProcess/page_priority_1	00000000 back=00000000,01000000
+NtSetInformationProcess/page_priority_2	00000000 back=00000000,02000000
+NtSetInformationProcess/page_priority_3	00000000 back=00000000,03000000
+NtSetInformationProcess/page_priority_4	00000000 back=00000000,04000000
+NtSetInformationProcess/page_priority_5	00000000 back=00000000,05000000
+NtSetInformationProcess/page_priority_6	C000000D back=00000000,05000000
+NtSetInformationProcess/page_priority_back	00000000 back=00000000,05000000
+NtSetInformationProcess/throttle_on	00000000 back=00000000,010000000100000001000000
+NtSetInformationProcess/throttle_timer	00000000
+NtSetInformationProcess/throttle_control_2	00000000
+NtSetInformationProcess/throttle_state_without_control	C000000D
+NtSetInformationProcess/throttle_default	00000000
+NtQueryInformationProcess/throttle_version_0	00000000
+NtSetInformationProcess/leap_second_1	00000000 back=1,0
+NtSetInformationProcess/leap_second_2	C000000D
+NtSetInformationProcess/quota_minus_1	C0000004
+NtSetInformationProcess/session_id	C0000061
+NtSetInformationProcess/debug_flags_1	00000000 back=00000000,01000000
+NtSetInformationProcess/debug_flags_2	C000000D back=00000000,01000000
+NtSetInformationProcess/luid_maps_1	C0000003
+NtSetInformationProcess/class_0	C0000003
+NtSetInformationProcess/class_4	C0000003
+NtSetInformationProcess/class_118	C0000003
+NtSetInformationProcess/affinity_mode_0	00000000 back=00000000,00000000
+NtSetInformationProcess/allocation_mode_0	00000000 back=00000000,00000000
+NtQueryInformationProcess/with_limited	1:0 2:0 18:0 20:0 22:0 24:0 27:0 30:c0000022 31:c0000022 33:0 34:c0000022 36:c0000022 38:0 39:0 43:0 52:c00000bb 60:0 61:0 75:0 77:0
+NtQueryInformationProcess/image_name_bad_handle_short	C0000008
+NtQueryInformationProcess/class_118_bad_handle	C0000003
+NtQuerySystemInformationEx/machines	00000000 ret=c 64860f004c01120000000000
+NtQuerySystemInformationEx/machines_short	C0000023 ret=c 
+NtQuerySystemInformationEx/machines_input_4	C000000D ret=a5 
+NtQuerySystemInformationEx/machines_input_16	C000000D ret=a5 
+NtQuerySystemInformationEx/machines_null_input	C000000D ret=a5 
+NtQuerySystemInformationEx/machines_empty	C0000023 ret=c 
+NtQuerySystemInformationEx/machines_bad_handle	C0000008 ret=a5 
+NtQuerySystemInformationEx/machines_no_process	00000000 ret=c 648607004c01120000000000
+NtQuerySystemInformationEx/machines_thread	C0000024 ret=a5 
+NtQuerySystemInformationEx/machines_null_return	00000000
+NtQuerySystemInformationEx/machines_2	00000000 ret=c 64860f004c01120000000000
+NtQuerySystemInformationEx/unknown_255	C0000003 ret=a5 
+NtQuerySystemInformationEx/basic	C0000003 ret=a5 
+NtQuerySystemInformationEx/basic_no_input	C000000D ret=a5 
+NtQuerySystemInformationEx/cpu_sets	00000000 per_cpu=20 size=20 type=0 id0=100 id1=101 group=0 logical=0,1 rest=0000000000000000000000000000000000
+NtQuerySystemInformationEx/cpu_sets_short	C0000023 right=1
+NtQuerySystemInformationEx/cpu_sets_no_process	00000000 right=1
+NtQuerySystemInformationEx/idle_cycles	00000000 right=1
+NtQuerySystemInformationEx/idle_cycles_group_1	C000000D
+NtQuerySystemInformationEx/processor_times	C0000004 right=1
+NtQuerySystemInformationEx/processors_old	00000000 multiple=1
+NtQuerySystemInformation/processor_times	00000000 right=1 idle_within_kernel=1 wall_ok=1
+NtQuerySystemInformation/processor_times_one	00000000 ret=30
+NtQuerySystemInformation/processor_times_40	C0000004 right=1
+NtQuerySystemInformation/processor_times_more	00000000 right=1
+NtQuerySystemInformation/processors	00000000 multiple=1 mask_right=1 cores=1 caches=1 numa=1 package=1 first_relation=0
+NtQuerySystemInformation/processors_short	C0000004 multiple=1
+NtQuerySystemInformation/kernel_debugger	00000000 ret=2 0001
+NtQuerySystemInformation/kernel_debugger_ex	00000000 ret=3 000000
+NtQuerySystemInformation/kernel_debugger_flags	00000000 ret=1 00
+NtQuerySystemInformation/exceptions_length	C0000004 ret=10 
+NtQuerySystemInformation/flags	00000000 ret=4 00000000
+NtQuerySystemInformation/com_plus	00000000 ret=4 01000000
+NtQuerySystemInformation/secure_boot_length	C0000004 ret=2 
+NtQuerySystemInformation/numa_map	00000000 ret=18 highest=0 mask_right=1 group=0
+NtQuerySystemInformation/shared_data_alignment	00000000 ret=4 40000000
+NtQuerySystemInformation/path	C0000002 ret=a5 
+NtQuerySystemInformation/unknown_255	C0000003 ret=a5 
+NtQuerySystemInformation/unknown_20	C0000003 ret=a5 
+NtQuerySystemInformation/leap_second	00000000 ret=8 enabled=1 flags=0
+NtQuerySystemInformation/registry_quota	00000000 ret=10 used_below_allowed=1
+NtQuerySystemInformation/idle_cycles	00000000 right=1
+NtQuerySystemInformation/image_by_pid	00000000 ret=18 device=1 length_ok=1 max=1
+NtQuerySystemInformation/image_by_pid_short	C0000004 max_grew=1
+NtQuerySystemInformation/image_by_pid_none	C000000B
+NtQuerySystemInformation/image_by_pid_system	00000000
+NtQuerySystemInformation/smbios_size	C0000023 need_ok=1 length_ok=1
+NtQuerySystemInformation/firmware_unknown	C0000002 ret=0
+NtSetInformationThread/admin_priority_14	00000000 basic=14,0
+NtSetInformationThread/admin_priority_15	00000000 basic=15,0
+NtSetInformationThread/admin_priority_16	C0000061 basic=15,0
+NtSetInformationThread/admin_priority_31	C0000061 basic=15,0
+NtSetInformationThread/admin_io_high	C0000061
+NtSetInformationThread/admin_process_base_30	C0000061
+NtSetInformationThread/admin_process_io_high	C0000061
+NtSetInformationThread/admin_process_quota	00000000
+NtSetInformationThread/admin_process_quota_ws	C0000061
+NtSetInformationThread/admin_process_quota_ws_now	min=32000 max=159000
+NtSetInformationThread/user_priority_14	00000000 basic=14,0
+NtSetInformationThread/user_priority_15	00000000 basic=15,0
+NtSetInformationThread/user_priority_16	C0000061 basic=15,0
+NtSetInformationThread/user_priority_31	C0000061 basic=15,0
+NtSetInformationThread/user_io_high	C0000061
+NtSetInformationThread/user_break_on_termination	C0000061
+NtSetInformationThread/user_process_base_30	C0000061
+NtSetInformationThread/user_process_io_high	C0000061
+NtSetInformationThread/user_process_quota	00000000
+NtSetInformationThread/user_process_quota_ws	C0000061
+NtSetInformationThread/user_process_quota_ws_now	min=32000 max=159000
+NtSetInformationThread/user_process_break	C0000061
+NtSetInformationThread/background_before	00000000 ok=0 error=0 win32=0 base=0 io=2 page=5
+NtSetInformationThread/background_begin	00000000 ok=1 error=0 win32=-4 base=-4 io=0 page=1
+NtSetInformationThread/background_twice	00000000 ok=0 error=400 win32=-4 base=-4 io=0 page=1
+NtSetInformationThread/background_and_above	00000000 ok=1 error=0 win32=1 base=1 io=0 page=1
+NtSetInformationThread/background_end	00000000 ok=1 error=0 win32=0 base=0 io=2 page=5
+NtSetInformationThread/background_end_twice	00000000 ok=0 error=401 win32=0 base=0 io=2 page=5
+NtSetInformationThread/background_other_thread	00000000 ok=0 error=87 win32=0 base=0 io=2 page=5
+NtSetInformationProcess/class_moves_threads	1:5,1 5:7,1 2:9,1 6:11,1 3:14,1
+NtSetInformationProcess/class_and_saturated	1:15,16/1,-16 5:15,16/1,-16 2:15,16/1,-16 6:15,16/1,-16 3:15,16/1,-16
+NtSetInformationProcess/class_after_absolute	13,0
+NtSetInformationProcess/class_after_absolute_back	8,0
+NtQueryInformationThread/base_priority_plus_1	00000000 9
+NtQueryInformationThread/base_priority_16	00000000 15
+NtSetInformationThread/ideal_after_63	00000001 then 00000001
+NtSetInformationThread/group_affinity_zero_then	same_as_process=1
+NtQueryInformationThread/ideal_ex_after_13	00010000
+NtSetInformationThread/affinity_wider_than_process	C000000D now=1
+NtSetInformationThread/affinity_outside_process	C000000D
+NtSetInformationProcess/affinity_back_threads	same_as_process=1
+NtGetCurrentProcessorNumber/follows_affinity	1
+NtQueryInformationThread/new_thread	priority=0 boost=0 io=2 page=5
+NtSetInformationProcess/boost_reaches_threads	1
+NtSetInformationProcess/page_reaches_threads	3
+NtSetInformationProcess/io_reaches_threads	1
+NtSetInformationProcess/working_set	C0000061 min=32000 max=159000 flags=a
+NtSetInformationProcess/working_set_empty	00000000 min=32000 max=159000 flags=a
+NtSetInformationProcess/working_set_backwards	C000004C min=32000 max=159000 flags=a
+NtSetInformationProcess/working_set_tiny	40000002 min=14000 max=14000 flags=a
+NtSetInformationProcess/working_set_zero	00000000 min=14000 max=14000 flags=a
+NtSetInformationProcess/working_set_one_zero	00000000 min=14000 max=14000 flags=a
+NtSetInformationProcess/working_set_one_minus	C000004C min=14000 max=14000 flags=a
+NtSetInformationProcess/working_set_hard_min	C0000061 min=14000 max=14000 flags=a
+NtSetInformationProcess/working_set_hard_max	C0000061 min=14000 max=14000 flags=a
+NtSetInformationProcess/working_set_soft	C0000061 min=14000 max=14000 flags=a
+NtSetInformationProcess/working_set_both	C000000D min=14000 max=14000 flags=a
+NtSetInformationProcess/working_set_flag_10	C0000061 min=14000 max=14000 flags=a
+NtSetInformationProcess/working_set_flag_20	C000000D min=14000 max=14000 flags=a
+NtSetInformationProcess/working_set_flag_40	C000000D min=14000 max=14000 flags=a
+NtSetInformationProcess/quota_lengths	18:c0000004 20:c0000004 28:c0000004 30:0 38:c0000004 58:0
+NtQueryInformationProcess/quota_lengths	18:c0000004,a5 20:c0000004,a5 28:c0000004,a5 30:0,30 38:c0000004,a5 58:0,58
+NtQueryInformationProcess/win32_cycles	1 1
+NtQuerySystemInformation/win32_times	1
+NtQuerySystemInformation/win32_processors	1
 END	ok

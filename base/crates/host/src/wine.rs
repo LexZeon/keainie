@@ -79,8 +79,6 @@ pub const TWO_PARAM_GET_SYSTEM_METRICS_FOR_DPI: u32 = 3;
 pub const TWO_PARAM_GET_MONITOR_INFO: u32 = 2;
 /// `NtUserCallTwoParam(RECT 在哪, MONITOR_DEFAULTTO*, 4)`：MonitorFromRect，user32 的 MonitorFromPoint 也走它（1×1 的矩形，ADR 0280）
 pub const TWO_PARAM_MONITOR_FROM_RECT: u32 = 4;
-/// 几号、DPI：答那个 DPI 下的系统指标（GetSystemMetricsForDpi）
-pub const TWO_PARAM_GET_SYSTEM_METRICS_FOR_DPI: u32 = 3;
 
 /// `NtUserCallOneParam(是不是图标, 0)`：CreateCursorIcon，要一个空的光标句柄（ADR 0287）
 pub const ONE_PARAM_CREATE_CURSOR_ICON: u32 = 0;

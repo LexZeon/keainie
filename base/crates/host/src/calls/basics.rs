@@ -83,9 +83,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status::SUCCESS
     }
 
-    /// 文档「GetCurrentProcessorNumber」：这条线程这时在第几个处理器上
+    /// 文档「GetCurrentProcessorNumber」：这条线程这时在第几个处理器上；程序设过掩码的，总在掩码里
     pub(super) fn current_processor_number(&self, _: &Arguments) -> Status {
-        Status(current_processor() % self.machine.processors.max(1))
+        Status(super::tuning::within_affinity(current_processor(), self.machine.affinity()))
     }
 
     /// 文档「PulseEvent」：事件、放原来触发了没有的地方（LONG，可以是空的）。放行谁见 [`base_nt::pulse`]

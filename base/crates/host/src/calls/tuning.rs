@@ -1,0 +1,769 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 设、查进程和线程怎么跑（优先级、处理器、临时提升、读写和内存的优先级、省电），查系统的几类（各处理器的时间、有哪些处理器、
+//! 能跑哪几种处理器的程序）。规矩在 [`base_nt::tuning`]，答什么照真 Windows（tools/nt-answers/q_infoset.h、q_infoset2.h，64 位）。
+//! 类的编号没有公开文档的，参照 Wine 的 include/winternl.h（只取接口）。
+
+use super::*;
+use crate::times;
+use base_nt::handles::CURRENT_THREAD;
+use base_nt::thread::{Thread, THREAD_QUERY_INFORMATION, THREAD_QUERY_LIMITED_INFORMATION};
+use base_nt::topology;
+use base_nt::tuning::{self, PROCESS};
+use std::sync::atomic::AtomicU32;
+
+/// 文档「Thread Security and Access Rights」「Process Security and Access Rights」
+const THREAD_SET_INFORMATION: u32 = 0x20;
+const THREAD_SET_LIMITED_INFORMATION: u32 = 0x400;
+const PROCESS_SET_INFORMATION: u32 = 0x200;
+const PROCESS_SET_LIMITED_INFORMATION: u32 = 0x2000;
+const PROCESS_SET_QUOTA: u32 = 0x100;
+
+/// 读写了几次、多少字节（文档「IO_COUNTERS」：读、写、别的的次数，再是读、写、别的的字节数），查进程第 2 类
+static IO: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+
+/// 问句柄数时见过的最多一次（第 20 类的后一半）
+static MOST_HANDLES: AtomicU32 = AtomicU32::new(0);
+
+/// 设线程的一类收几个字节；没有这一类（真 Windows 答 C0000003 的）是 `Err(INVALID_INFO_CLASS)`
+fn set_thread_length(class: u32) -> Result<u64, Status> {
+    Ok(match class {
+        2 | 3 | 13 | 14 | 18 | 22 | 24 | 33 | 42 => 4,
+        4 | 9 => 8,
+        17 => 0,
+        30 => 16,
+        49 => 12,
+        // 查得了、设不了的，和根本没有的（`/class_8`、`/class_16`、`/class_35`、`/times`、`/basic`、`/unknown_60`）
+        0 | 1 | 6..=8 | 11 | 12 | 16 | 19..=21 | 23 | 25..=29 | 31 | 32 | 34..=37 | 40 | 41 | 60.. => {
+            return Err(Status::INVALID_INFO_CLASS)
+        }
+        _ => return Err(Status::NOT_IMPLEMENTED),
+    })
+}
+
+impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    /// 从 `at` 读 `length` 个字节，拼成几个 8 字节的数
+    fn words<const N: usize>(&self, at: u64, length: u64) -> Result<[u64; N], Status> {
+        let mut bytes = vec![0u8; N * 8];
+        if length != 0 && !self.memory.read(at, &mut bytes[..length as usize]) {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        Ok(std::array::from_fn(|i| u64::from_le_bytes(bytes[i * 8..i * 8 + 8].try_into().unwrap())))
+    }
+
+    /// 线程的优先级变了：叫 Mac 照着排（[`times::set_importance`]）。还没开始跑的，开始时自己再设
+    fn follow_priority(thread: &Thread) {
+        if thread.exit_code().is_none() {
+            times::set_importance(thread.host(), thread.tuning().priority(&PROCESS));
+        }
+    }
+
+    /// 文档「NtSetInformationThread」的 4 个参数。次序照真 Windows：先看有没有这一类（句柄不对也先答 C0000003，`/bad_handle_bad_class`），
+    /// 再看多大（`/base_priority_bad_handle_short`），再看句柄。不归这里的答 None
+    pub(super) fn tune_thread(&self, a: &Arguments) -> Option<Status> {
+        let class = a.get(1) as u32;
+        // 冒充、清 TLS 槽、名字另有地方做
+        if matches!(class, 5 | 10 | 38) {
+            return None;
+        }
+        let set = || -> Result<(), Status> {
+            let length = a.get(3) & 0xffff_ffff;
+            if length != set_thread_length(class)? {
+                return Err(Status::INFO_LENGTH_MISMATCH);
+            }
+            let [value, second] = self.words::<2>(a.get(2), length)?;
+            let number = value as u32;
+            // 只有优先级、掩码、临时提升有限的权限也行（`/with_limited`）
+            let needs = match class {
+                2 | 3 | 4 | 14 | 42 => THREAD_SET_INFORMATION | THREAD_SET_LIMITED_INFORMATION,
+                _ => THREAD_SET_INFORMATION,
+            };
+            let thread = base_nt::thread::target(&self.handles, a.handle(0), needs)?;
+            let tuning = thread.tuning();
+            let own = Thread::current().is_some_and(|me| me.id() == thread.id());
+            let system = self.machine.affinity();
+            let process = PROCESS.affinity(system);
+            match class {
+                2 => {
+                    tuning.set_absolute(number as i32)?;
+                    Self::follow_priority(&thread);
+                }
+                3 => {
+                    tuning.set_increment(number as i32, own)?;
+                    Self::follow_priority(&thread);
+                }
+                4 => tuning.set_affinity(value, process, system)?,
+                14 => tuning.set_no_boost(number != 0),
+                17 => tuning.hide(),
+                // 「结束它系统就停」要特权（`/user_break_on_termination`）
+                18 => return Err(Status::PRIVILEGE_NOT_HELD),
+                22 => tuning.set_io(number)?,
+                24 => tuning.set_page(number)?,
+                // GROUP_AFFINITY：掩码、组号、保留的 3 个 WORD，只有第 0 组；空的掩码是跟着进程（`/group_affinity_*`）
+                30 => match (value, second) {
+                    (_, 1..) => return Err(Status::INVALID_PARAMETER),
+                    (0, _) => tuning.follow_process(),
+                    (mask, _) => tuning.set_affinity(mask, process, system)?,
+                },
+                // PROCESSOR_NUMBER：组、第几个、保留。以前的写回给的地方（`/ideal_ex_1` 的 in_after）
+                33 => {
+                    let processor = number >> 16;
+                    if number & 0xff00_ffff != 0 || processor >= self.machine.processors {
+                        return Err(Status::INVALID_PARAMETER);
+                    }
+                    let before = tuning.ideal(self.given_processor(&thread)) << 16;
+                    tuning.set_ideal(processor);
+                    self.memory.write(a.get(2), &before.to_le_bytes());
+                }
+                49 => tuning.set_throttle([value as u32, (value >> 32) as u32, second as u32])?,
+                // 起始地址只能在它跑起来以前设、动态代码没开减灾时不能设：真 Windows 对在跑的线程都是 C000000D
+                // （`/start_address`、`/dynamic_code_*`）
+                _ => return Err(Status::INVALID_PARAMETER),
+            }
+            Ok(())
+        };
+        if class == 13 {
+            return Some(self.set_ideal(a).unwrap_or_else(|status| status));
+        }
+        Some(set().err().unwrap_or(Status::SUCCESS))
+    }
+
+    /// 没设过理想处理器的线程算哪个：照线程号轮着派
+    fn given_processor(&self, thread: &Thread) -> u32 {
+        (thread.id() / 4 % u64::from(self.machine.processors.max(1))) as u32
+    }
+
+    /// 理想处理器（文档「SetThreadIdealProcessor」）：答的状态就是以前那个（`/ideal_0_twice`）；64（MAXIMUM_PROCESSORS）只问不改
+    /// （`/ideal_64_asks`）；这台没有的、不到 64 的也只答以前的、不改（`/ideal_63`、`/ideal_after_63`）；再大 C000000D
+    fn set_ideal(&self, a: &Arguments) -> Result<Status, Status> {
+        const MAXIMUM_PROCESSORS: u32 = 64;
+        if a.get(3) & 0xffff_ffff != 4 {
+            return Err(Status::INFO_LENGTH_MISMATCH);
+        }
+        let [value] = self.words::<1>(a.get(2), 4)?;
+        let thread = base_nt::thread::target(&self.handles, a.handle(0), THREAD_SET_INFORMATION)?;
+        let processor = value as u32;
+        if processor > MAXIMUM_PROCESSORS {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let before = thread.tuning().ideal(self.given_processor(&thread));
+        if processor < self.machine.processors {
+            thread.tuning().set_ideal(processor);
+        }
+        Ok(Status(before))
+    }
+
+    /// 查线程的这些类。长度要正好（第 39 类是 8 的倍数、0 也行），不对答 C0000004、不写实际多大
+    pub(super) fn query_thread_tuning(&self, a: &Arguments) -> Option<Status> {
+        let class = a.get(1) as u32;
+        let size = match class {
+            14 | 18 | 20 | 22 | 24 | 25 | 33 | 35 | 36 | 42 | 43 | 45 => 4,
+            17 | 32 | 34 => 1,
+            11 | 39 => 8,
+            23 | 26 | 30 => 16,
+            49 => 12,
+            // 真 Windows 有、还没做的
+            21 | 29 | 37 | 40 | 41 | 44 | 54 | 55 | 57 | 58 => return Some(Status::NOT_IMPLEMENTED),
+            _ => return None,
+        };
+        let query = || {
+            let (buffer, length, need_at) = (a.get(2), a.get(3) & 0xffff_ffff, a.get(4));
+            let fits = match class {
+                39 => length.is_multiple_of(8),
+                34 => length != 0,
+                _ => length == size,
+            };
+            if !fits {
+                return Err(Status::INFO_LENGTH_MISMATCH);
+            }
+            // 藏没藏、是不是关键线程、收不收 TEB 要完整的查询权限（`/with_limited`）
+            let needs = match class {
+                17 | 18 | 26 => THREAD_QUERY_INFORMATION,
+                _ => THREAD_QUERY_INFORMATION | THREAD_QUERY_LIMITED_INFORMATION,
+            };
+            let thread = base_nt::thread::target(&self.handles, a.handle(0), needs)?;
+            let tuning = thread.tuning();
+            if class == 26 {
+                return self.read_teb(&thread, buffer, need_at);
+            }
+            let bytes = match class {
+                14 => u32::from(tuning.no_boost()).to_le_bytes().to_vec(),
+                17 => vec![tuning.hidden().into()],
+                20 => u32::from(thread.exit_code().is_some()).to_le_bytes().to_vec(),
+                22 => tuning.io(&PROCESS).to_le_bytes().to_vec(),
+                23 => {
+                    let spent = times::cycles(times::thread_nanoseconds(match a.handle(0) {
+                        CURRENT_THREAD => times::this_mac_thread(),
+                        _ => thread.host(),
+                    }));
+                    [spent.to_le_bytes(), spent.to_le_bytes()].concat()
+                }
+                24 => tuning.page(&PROCESS).to_le_bytes().to_vec(),
+                25 => tuning.priority(&PROCESS).to_le_bytes().to_vec(),
+                30 => {
+                    let mask = tuning.affinity(PROCESS.affinity(self.machine.affinity()));
+                    [mask.to_le_bytes(), [0; 8]].concat()
+                }
+                33 => (tuning.ideal(self.given_processor(&thread)) << 16).to_le_bytes().to_vec(),
+                35 => thread.suspend_count().to_le_bytes().to_vec(),
+                // 混合架构上怎么排：没设过的真 Windows 答 5（`/heterogeneous`）
+                36 => 5u32.to_le_bytes().to_vec(),
+                49 => {
+                    let [control, state] = tuning.throttle();
+                    [1u32, control, state].iter().flat_map(|v| v.to_le_bytes()).collect()
+                }
+                // 第 11 类：程序没开硬件计数是 0；18 不是关键线程；32、34 没在数；39 没指定处理器组合；
+                // 42 没有禁动态代码的减灾；43 没有另设大小写；45 是普通的 Win32
+                _ => vec![0; size as usize],
+            };
+            let answer = info::Answer::bytes(&bytes);
+            // 第 39 类给多了只写 8 个，给 0 个只写要多大
+            if class == 39 && length == 0 {
+                return if need_at == 0 || self.memory.write(need_at, &8u32.to_le_bytes()) {
+                    Ok(())
+                } else {
+                    Err(Status::ACCESS_VIOLATION)
+                };
+            }
+            self.give(buffer, bytes.len() as u64, need_at, &answer)
+        };
+        Some(query().err().unwrap_or(Status::SUCCESS))
+    }
+
+    /// 第 26 类：给的是「放在哪、从 TEB 的第几个字节起、几个字节」，把那条线程的 TEB 抄出来（`/teb_part`）
+    fn read_teb(&self, thread: &Thread, request: u64, need_at: u64) -> Result<(), Status> {
+        /// 文档「TEB structure」里的一整块，64 位连后面的不到两页
+        const TEB: u64 = 0x2000;
+        let [to, range] = self.words::<2>(request, 16)?;
+        let (from, count) = (range & 0xffff_ffff, range >> 32);
+        if thread.teb() == 0 || from + count > TEB {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let mut bytes = vec![0; count as usize];
+        if !self.memory.read(thread.teb() + from, &mut bytes)
+            || !self.memory.write(to, &bytes)
+            || (need_at != 0 && !self.memory.write(need_at, &(count as u32).to_le_bytes()))
+        {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        Ok(())
+    }
+
+    /// 换了进程的类别、基本优先级：每条线程跟着变（`/class_moves_threads`）
+    fn follow_process_priority() {
+        for thread in Thread::all() {
+            thread.tuning().class_changed();
+            Self::follow_priority(&thread);
+        }
+    }
+
+    /// 文档「ZwSetInformationProcess」的 4 个参数，次序同 [`Self::tune_thread`]。不归这里的答 None
+    pub(super) fn tune_process(&self, a: &Arguments) -> Option<Status> {
+        let class = a.get(1) as u32;
+        let length = a.get(3) & 0xffff_ffff;
+        let size = match class {
+            5 | 22 | 24 | 29 | 31 | 33 | 34 | 39 => 4,
+            18 => 2,
+            21 | 52 | 97 => 8,
+            77 => 12,
+            // QUOTA_LIMITS、QUOTA_LIMITS_EX（`/quota_lengths`）
+            1 if length == 0x58 => 0x58,
+            1 => 0x30,
+            // 掩码跟不跟着组走、内存怎么分：只有 0（不改）的（`/affinity_mode_0`、`/allocation_mode_0`）
+            45 | 46 => 4,
+            // 查得了、设不了的，和没有的（`/class_0`、`/class_4`、`/luid_maps_1`、`/class_118`）
+            0 | 2..=4 | 7 | 14 | 20 | 26..=28 | 30 | 36..=38 | 43 | 118 => return Some(Status::INVALID_INFO_CLASS),
+            _ => return None,
+        };
+        let set = || {
+            if length != size {
+                return Err(Status::INFO_LENGTH_MISMATCH);
+            }
+            let value = self.words::<11>(a.get(2), length)?;
+            let number = value[0] as u32;
+            let needs = match class {
+                1 => PROCESS_SET_QUOTA,
+                18 | 21 | 22 | 33 | 39 | 77 => PROCESS_SET_INFORMATION | PROCESS_SET_LIMITED_INFORMATION,
+                _ => PROCESS_SET_INFORMATION,
+            };
+            process::check_is_this(&self.handles, a.handle(0), needs)?;
+            let system = self.machine.affinity();
+            match class {
+                1 => return Err(self.set_quota(&value, length == 0x58)),
+                5 => {
+                    PROCESS.set_base_priority(number as i32)?;
+                    Self::follow_process_priority();
+                }
+                18 => {
+                    PROCESS.set_class((number >> 8) as u8)?;
+                    Self::follow_process_priority();
+                }
+                // 线程的掩码都换成进程的（`/affinity_one` 的 thread_follows）
+                21 => {
+                    PROCESS.set_affinity(value[0], system)?;
+                    Thread::all().iter().for_each(|thread| thread.tuning().follow_process());
+                }
+                22 => {
+                    PROCESS.set_no_boost(number != 0);
+                    Thread::all().iter().for_each(|thread| thread.tuning().set_no_boost(number != 0));
+                }
+                // 换会话、「结束它系统就停」都要特权（`/session_id`、`/user_process_break`）
+                24 | 29 => return Err(Status::PRIVILEGE_NOT_HELD),
+                31 => PROCESS.set_debug_flags(number)?,
+                33 => PROCESS.set_io(number)?,
+                39 => PROCESS.set_page(number)?,
+                52 => return self.set_mitigation(number, (value[0] >> 32) as u32),
+                77 => PROCESS.set_throttle([number, (value[0] >> 32) as u32, value[1] as u32])?,
+                97 => PROCESS.set_leap(number)?,
+                45 | 46 if number == 0 => {}
+                45 | 46 => return Err(Status::NOT_IMPLEMENTED),
+                // 第 34 类（数据能不能执行）：64 位程序总是开着、改不了，给什么都是 C000000D（`/execute_flags_*`）
+                _ => return Err(Status::INVALID_PARAMETER),
+            }
+            Ok(())
+        };
+        Some(set().err().unwrap_or(Status::SUCCESS))
+    }
+
+    /// 工作集的上下限（文档「SetProcessWorkingSetSizeEx」「QUOTA_LIMITS_EX」：第三、四格是下限、上限，长的第 0x50 字节是标志），
+    /// 规矩在 [`tuning::ProcessTuning::set_working_set`]。Mac 不按程序说的留内存，只记着给它读回来
+    fn set_quota(&self, value: &[u64; 11], long: bool) -> Status {
+        /// 文档「Privilege Constants」的 SeIncreaseWorkingSetPrivilege
+        const INCREASE_WORKING_SET: u64 = 33;
+        // QUOTA_LIMITS_HARDWS_MIN_ENABLE、_MIN_DISABLE、_MAX_ENABLE、_MAX_DISABLE、USE_DEFAULT_LIMITS；
+        // 同一头不能又开又关（文档同上，`/working_set_both`、`_flag_10`、`_flag_20`）
+        let flags = value[10] as u32;
+        if long && (flags & !0x1f != 0 || flags & 3 == 3 || flags & 0xc == 0xc) {
+            return Status::INVALID_PARAMETER;
+        }
+        PROCESS.set_working_set(value[2], value[3], self.token.enabled(INCREASE_WORKING_SET))
+    }
+
+    /// 减灾（文档「SetProcessMitigationPolicy」）：记下、读得回来。底座里本来就没有要拦的东西的几项算数；别的说一声「没真拦」
+    fn set_mitigation(&self, policy: u32, flags: u32) -> Result<(), Status> {
+        PROCESS.set_mitigation(policy, flags)?;
+        // 6 是不许装老式输入法、AppInit_DLLs 这类外来的 dll（底座没有）；10 是不许从网络、低完整性的地方装 dll（底座没有这两样）
+        if flags != 0 && !matches!(policy, 6 | 10) {
+            self.not_done("NtSetInformationProcess", 0x3400 + policy, Some("减灾（第 52 类）：记下了，没有真拦"));
+        }
+        Ok(())
+    }
+
+    /// 查进程的这些类。长度不对答 C0000004、不写实际多大
+    pub(super) fn query_process_tuning(&self, a: &Arguments) -> Option<Status> {
+        let class = a.get(1) as u32;
+        let (buffer, length, need_at) = (a.get(2), a.get(3) & 0xffff_ffff, a.get(4));
+        let size = match class {
+            22 | 24 | 28 | 29 | 31 | 33 | 34 | 36 | 39 | 45 | 46 | 75 => 4,
+            1 if length == 0x58 => 0x58,
+            1 | 2 => 0x30,
+            20 if length == 8 => 8,
+            20 => 4,
+            30 | 52 | 66 | 67 | 97 => 8,
+            38 => 16,
+            47 => 2,
+            61 => 1,
+            73 => 3,
+            77 => 12,
+            27 | 43 | 60 => return Some(self.query_process_text(a).err().unwrap_or(Status::SUCCESS)),
+            // 没有的（`/class_118_bad_handle`）；别的先由原来的几类看
+            118 => return Some(Status::INVALID_INFO_CLASS),
+            _ => return None,
+        };
+        let query = || {
+            // 第几个处理器组：放得下 2 个字节就行，放不下说要多大（`/group_*`）
+            if class == 47 {
+                info::check_process(&self.handles, a.handle(0))?;
+                return self.give_at_least(buffer, length, need_at, &info::Answer::bytes(&[0; 2]));
+            }
+            if length != size {
+                return Err(Status::INFO_LENGTH_MISMATCH);
+            }
+            // 调试对象、调试标志、数据能不能执行、口令要完整的查询权限（`/with_limited`）
+            let needs = match class {
+                30 | 31 | 34 | 36 => base_nt::process::PROCESS_QUERY_INFORMATION,
+                _ => base_nt::process::PROCESS_QUERY_INFORMATION | base_nt::process::PROCESS_QUERY_LIMITED_INFORMATION,
+            };
+            process::check_is_this(&self.handles, a.handle(0), needs)?;
+            let long = |v: u32| v.to_le_bytes().to_vec();
+            let words = |v: &[u64]| v.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
+            let bytes = match class {
+                // QUOTA_LIMITS：两个内存池的上限、工作集的下限上限、页面文件和时间的上限（没有上限是全 1）；
+                // 长的后面还有标志（文档「SetProcessWorkingSetSizeEx」：默认上下限都不硬管，2 加 8，`/working_set` 的 flags=a）
+                1 => {
+                    let (least, most) = PROCESS.working_set();
+                    let mut all = words(&[u64::MAX, u64::MAX, least, most, u64::MAX, u64::MAX]);
+                    if size == 0x58 {
+                        all.extend(words(&[0, 0, 0, 0, 0xa]));
+                    }
+                    all
+                }
+                2 => words(&IO.each_ref().map(|v| v.load(Ordering::Relaxed))),
+                // 现在几个句柄；给 8 个字节的再写见过的最多几个，实际多大总说 4（`/handle_count_8`）
+                20 => {
+                    let now = self.handles.count(|_| true);
+                    let most = now.max(MOST_HANDLES.fetch_max(now, Ordering::Relaxed));
+                    let both = [long(now), long(most)].concat();
+                    let wrote = self.memory.write(buffer, &both[..size as usize])
+                        && (need_at == 0 || self.memory.write(need_at, &4u32.to_le_bytes()));
+                    return if wrote { Ok(()) } else { Err(Status::ACCESS_VIOLATION) };
+                }
+                22 => long(PROCESS.no_boost().into()),
+                24 => long(self.session()),
+                // 盘符各会话分开、和别的进程一样没有调试器（`/luid_maps`、`/debug_flags`）
+                28 => long(1),
+                29 => long(0),
+                // 没人调试它：答 C0000353，要多大照样写（`/debug_object`）
+                30 => {
+                    if need_at != 0 && !self.memory.write(need_at, &8u32.to_le_bytes()) {
+                        return Err(Status::ACCESS_VIOLATION);
+                    }
+                    return Err(Status::PORT_NOT_SET);
+                }
+                31 => long(PROCESS.debug_flags()),
+                33 => long(PROCESS.io()),
+                // 64 位程序的数据执行保护：开着、改不了（`/execute_flags` 答 0d）
+                34 => long(0xd),
+                36 => long(process_cookie()),
+                38 => {
+                    let spent = times::cycles(times::process_nanoseconds());
+                    words(&[spent, spent])
+                }
+                39 => long(PROCESS.page()),
+                // 前 4 个字节是问哪一项，答在后 4 个
+                52 => {
+                    let [asked] = self.words::<1>(buffer, 8)?;
+                    let policy = asked as u32;
+                    [long(policy), long(PROCESS.mitigation(policy)?)].concat()
+                }
+                77 => {
+                    let [control, state] = PROCESS.throttle();
+                    [long(1), long(control), long(state)].concat()
+                }
+                97 => [long(PROCESS.leap()), long(0)].concat(),
+                // 45、46 没设过；66、67 没指定处理器组合；61 不是受保护的进程；73 没有不许开子进程；75 是普通的 Win32
+                _ => vec![0; size as usize],
+            };
+            self.give(buffer, length, need_at, &info::Answer::bytes(&bytes))
+        };
+        Some(query().err().unwrap_or(Status::SUCCESS))
+    }
+
+    /// 这个进程的会话号（启动时放在 PEB 里，文档「PEB structure」的 SessionId）
+    fn session(&self) -> u32 {
+        let mut session = [0; 4];
+        self.memory.read(self.this_process().peb + 0x2c0, &mut session);
+        u32::from_le_bytes(session)
+    }
+
+    /// 映像的名字（27 是设备路径，43 是 Win32 的路径，文档「QueryFullProcessImageName」「GetProcessImageFileName」）、命令行（60）：
+    /// UNICODE_STRING 后面紧跟着字、以 0 结尾，最大长度比长度多 2；放不下答 C0000004、写要多大；先看句柄（`/image_name_bad_handle_short`）
+    fn query_process_text(&self, a: &Arguments) -> Result<(), Status> {
+        const COMMAND_LINE: u64 = 0x70;
+        info::check_process(&self.handles, a.handle(0))?;
+        let text = match a.get(1) as u32 {
+            27 => device_path(&self.image_path()?),
+            43 => self.image_path()?,
+            _ => {
+                let parameters =
+                    self.memory.read_i64(self.this_process().peb + 0x20).ok_or(Status::ACCESS_VIOLATION)? as u64;
+                self.unicode_string(parameters + COMMAND_LINE)?
+            }
+        };
+        self.give_text(a.get(2), a.get(3) & 0xffff_ffff, a.get(4), &text)
+    }
+
+    /// 写一个 UNICODE_STRING 和跟着它的字（以 0 结尾）
+    fn give_text(&self, buffer: u64, length: u64, need_at: u64, text: &[u16]) -> Result<(), Status> {
+        let bytes = text.len() * 2;
+        let need = 16 + bytes + 2;
+        if need_at != 0 && !self.memory.write(need_at, &(need as u32).to_le_bytes()) {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        if length < need as u64 {
+            return Err(Status::INFO_LENGTH_MISMATCH);
+        }
+        let mut out = Vec::with_capacity(need);
+        out.extend_from_slice(&(bytes as u16).to_le_bytes());
+        out.extend_from_slice(&((bytes + 2) as u16).to_le_bytes());
+        out.extend_from_slice(&[0; 4]);
+        out.extend_from_slice(&(buffer + 16).to_le_bytes());
+        out.extend(text.iter().chain(&[0]).flat_map(|unit| unit.to_le_bytes()));
+        if self.memory.write(buffer, &out) {
+            Ok(())
+        } else {
+            Err(Status::ACCESS_VIOLATION)
+        }
+    }
+
+    /// 写一整段：`at_least` 时给多了也行。给少了答 `short`；实际多大总写
+    fn give_bytes(&self, a: &Arguments, bytes: &[u8], at_least: bool, short: Status) -> Result<(), Status> {
+        let (buffer, length, need_at) = (a.get(1), a.get(2) & 0xffff_ffff, a.get(3));
+        if need_at != 0 && !self.memory.write(need_at, &(bytes.len() as u32).to_le_bytes()) {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        if length < bytes.len() as u64 || (!at_least && length != bytes.len() as u64) {
+            return Err(short);
+        }
+        if self.memory.write(buffer, bytes) {
+            Ok(())
+        } else {
+            Err(Status::ACCESS_VIOLATION)
+        }
+    }
+
+    /// 查系统信息的这几类（`query_system` 不认的都到这里）。
+    pub(super) fn query_system_more(&self, a: &Arguments) -> Result<(), Status> {
+        let length = a.get(2) & 0xffff_ffff;
+        let words = |v: &[u64]| v.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
+        const MISMATCH: Status = Status::INFO_LENGTH_MISMATCH;
+        match a.get(0) as u32 {
+            // 每个处理器 0x30 字节：空着、内核（连空着的）、用户，延迟过程、中断各多久，中断几次（文档「GetSystemTimes」
+            // 「SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION」）。只要前几个处理器的也行（`/processor_times_one`），给多了行
+            // （`_more`），不是整数个的 C0000004、写全部要多大（`_40`、`NtQuerySystemInformationEx/processor_times`）
+            8 => {
+                const ONE: usize = 0x30;
+                let all: Vec<u8> = self
+                    .processor_times()
+                    .iter()
+                    .flat_map(|&(idle, kernel, user)| words(&[idle, idle + kernel, user, 0, 0, 0]))
+                    .collect();
+                let room = length as usize;
+                if room == 0 || !room.is_multiple_of(ONE) {
+                    self.give_bytes(a, &all, true, MISMATCH)?;
+                    return Err(MISMATCH);
+                }
+                self.give_bytes(a, &all[..room.min(all.len())], true, MISMATCH)
+            }
+            // 这台没有的调试器：头一格是「开了没有」，第二格是「不在」（`/kernel_debugger`）
+            35 => self.give_bytes(a, &[0, 1], false, MISMATCH),
+            // 全局标志：一个都没开；.NET 的包在不在；高速缓存一行多大（给共用的数据留多宽）
+            9 => self.give_bytes(a, &[0; 4], false, MISMATCH),
+            59 => self.give_bytes(a, &1u32.to_le_bytes(), false, MISMATCH),
+            58 => {
+                let line = u32::from(super::procinfo::mac_topology().line);
+                self.give_bytes(a, &line.to_le_bytes(), false, MISMATCH)
+            }
+            // 处理异常时修了几次、派了几次（`/exceptions_length`）：没在数
+            33 => self.give_bytes(a, &[0; 16], false, MISMATCH),
+            // 安全启动：没开、这台「电脑」也没有（文档「Confirm-SecureBootUEFI」的两种答法，`/secure_boot_length`）
+            145 => self.give_bytes(a, &[0; 2], false, MISMATCH),
+            // 闰秒：开着、没有标志（`/leap_second`；中间 3 个字节真 Windows 不写，这里写 0）
+            206 => self.give_bytes(a, &1u64.to_le_bytes(), false, MISMATCH),
+            // 每个节点的处理器（文档「GetNumaNodeProcessorMask」「GetNumaHighestNodeNumber」）：最大的节点号、空 4 个字节、
+            // 一个节点一格 GROUP_AFFINITY；只有第 0 个节点。放得下就行（`/numa_map`）
+            55 => self.give_bytes(a, &words(&[0, self.machine.affinity(), 0]), true, MISMATCH),
+            149 => self.give_bytes(a, &[0; 3], false, MISMATCH),
+            163 => self.give_bytes(a, &[0], false, MISMATCH),
+            // 注册表的配额：最多、现在用了多少（文档「GetSystemRegistryQuota」），再是分页内存池（`/registry_quota`）
+            37 => self.give_bytes(a, &words(&[0x7fff_ffff | 0x100_0000 << 32, u64::MAX]), false, MISMATCH),
+            73 => self.give_bytes(a, &topology::old_records(super::procinfo::mac_topology()), true, MISMATCH),
+            76 => self.firmware(a),
+            // 各处理器空着用掉的周期
+            83 => {
+                let all: Vec<u64> = self.processor_times().iter().map(|p| times::cycles(p.0 * 100)).collect();
+                self.give_bytes(a, &words(&all), true, MISMATCH)
+            }
+            88 => self.image_by_process(a),
+            // 老早就没有了的、本来就没有的（`/path`、`/unknown_20`、`/unknown_255`）
+            4 => Err(Status::NOT_IMPLEMENTED),
+            20 | 255 => Err(Status::INVALID_INFO_CLASS),
+            class if class >= 0x200 => Err(Status::INVALID_INFO_CLASS),
+            _ => Err(Status::NOT_IMPLEMENTED),
+        }
+    }
+
+    /// 固件表（文档「GetSystemFirmwareTable」「EnumSystemFirmwareTables」，SYSTEM_FIRMWARE_TABLE_INFORMATION：谁的表、做什么、
+    /// 哪一张、后面多长，再是内容）。只有 SMBIOS（'RSMB'，[`base_nt::smbios`]）一张；放不下 C0000023、写要多大（`/smbios_size`）；
+    /// 没有的提供者 C0000002、写 0（`/firmware_unknown`）
+    fn firmware(&self, a: &Arguments) -> Result<(), Status> {
+        const HEAD: u64 = 16;
+        const SMBIOS: u32 = u32::from_be_bytes(*b"RSMB");
+        let (at, length, need_at) = (a.get(1), a.get(2) & 0xffff_ffff, a.get(3));
+        if length < HEAD {
+            return Err(Status::INFO_LENGTH_MISMATCH);
+        }
+        let [first, second] = self.words::<2>(at, HEAD)?;
+        let (provider, action, room) = (first as u32, (first >> 32) as u32, second >> 32);
+        let need = |n: u32| {
+            if need_at == 0 || self.memory.write(need_at, &n.to_le_bytes()) {
+                Ok(())
+            } else {
+                Err(Status::ACCESS_VIOLATION)
+            }
+        };
+        if provider != SMBIOS {
+            need(0)?;
+            // 别的几种（ACPI 的表、BIOS 的内存）真机上有，这里没有
+            self.not_done("NtQuerySystemInformation", 76, Some("SMBIOS 以外的固件表"));
+            return Err(Status::NOT_IMPLEMENTED);
+        }
+        let bytes = match action {
+            // 列有哪几张：SMBIOS 只有第 0 张
+            0 => vec![0; 4],
+            1 => {
+                let topology = super::procinfo::mac_topology();
+                base_nt::smbios::raw(&base_nt::smbios::Facts {
+                    processor: super::procinfo::sysctl_text(c"machdep.cpu.brand_string").unwrap_or_default(),
+                    cores: topology.levels.iter().map(|l| l.cores).sum(),
+                    threads: topology.processors(),
+                    memory: self.machine.physical_pages * info::PAGE,
+                })
+            }
+            _ => return Err(Status::INVALID_PARAMETER),
+        };
+        let size = bytes.len() as u32;
+        need(HEAD as u32 + size)?;
+        if !self.memory.write(at + 12, &size.to_le_bytes()) {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        if room < u64::from(size) || length < HEAD + u64::from(size) {
+            return Err(Status::BUFFER_TOO_SMALL);
+        }
+        if self.memory.write(at + HEAD, &bytes) {
+            Ok(())
+        } else {
+            Err(Status::ACCESS_VIOLATION)
+        }
+    }
+
+    /// 每个处理器空着、内核、用户用了多少；个数总是程序看到的处理器个数
+    fn processor_times(&self) -> Vec<(u64, u64, u64)> {
+        let mut all = times::processors();
+        all.resize(self.machine.processors as usize, (0, 0, 0));
+        all
+    }
+
+    /// 第 88 类：按进程号问映像的名字（设备路径）。给的是进程号和一个 UNICODE_STRING；放不下答 C0000004、把最大长度改成要的
+    /// （`/image_by_pid_short`）；没有这个进程 C000000B。只知道自己的
+    fn image_by_process(&self, a: &Arguments) -> Result<(), Status> {
+        const SIZE: u64 = 24;
+        const SYSTEM: u64 = 4;
+        if a.get(2) & 0xffff_ffff != SIZE {
+            return Err(Status::INFO_LENGTH_MISMATCH);
+        }
+        let at = a.get(1);
+        let [id, lengths, to] = self.words::<3>(at, SIZE)?;
+        let text = match id {
+            SYSTEM => Vec::new(),
+            id if id == u64::from(process::this_id()) => device_path(&self.image_path()?),
+            _ => return Err(Status::INVALID_CID),
+        };
+        let need = text.len() * 2 + 2;
+        if a.get(3) != 0 && !self.memory.write(a.get(3), &(SIZE as u32).to_le_bytes()) {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        if ((lengths >> 16) as u16 as usize) < need {
+            self.memory.write(at + 10, &(need as u16).to_le_bytes());
+            return Err(Status::INFO_LENGTH_MISMATCH);
+        }
+        let bytes: Vec<u8> = text.iter().chain(&[0]).flat_map(|unit| unit.to_le_bytes()).collect();
+        let head = (need as u32 - 2) | (need as u32) << 16;
+        if !self.memory.write(to, &bytes) || !self.memory.write(at + 8, &head.to_le_bytes()) {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        Ok(())
+    }
+
+    /// 查系统信息 Ex 的另几类：输入、输入多大、放在哪、多大、实际多大在第 1 到 5 个参数。不归这里的答 None
+    pub(super) fn query_system_ex_more(&self, a: &Arguments) -> Option<Status> {
+        let class = a.get(0) as u32;
+        // 后 4 个参数和 NtQuerySystemInformation 的一样排
+        let rest = [u64::from(class), a.get(3), a.get(4), a.get(5)];
+        let rest = Arguments::over(&rest);
+        let (input, input_length) = (a.get(1), a.get(2) & 0xffff_ffff);
+        let query = || {
+            match class {
+                // 能跑哪几种处理器的程序（文档「IsWow64Process2」「GetProcessInformation」的 ProcessMachineTypeInfo），一种 4 个字节：
+                // 「IMAGE_FILE_MACHINE」的号，再是几位（真 Windows 的 `/machines`：内核、用户、本机的、这个进程的各一位，
+                // WoW64 里能跑的 0x10 加用户），最后一个全 0。没给进程就没有「这个进程的」（`/machines_no_process`）
+                181 | 230 => {
+                    if input == 0 || input_length != 8 {
+                        return Err(Status::INVALID_PARAMETER);
+                    }
+                    let [process] = self.words::<1>(input, 8)?;
+                    if process != 0 {
+                        info::check_process(&self.handles, process as i64 as base_nt::handles::Handle)?;
+                    }
+                    let own = if process == 0 { 7u32 } else { 0xf };
+                    let all = [0x8664 | own << 16, 0x014c | 0x12 << 16, 0];
+                    let bytes: Vec<u8> = all.iter().flat_map(|v| v.to_le_bytes()).collect();
+                    self.give_bytes(&rest, &bytes, true, Status::BUFFER_TOO_SMALL)
+                }
+                175 => {
+                    let [process] = if input_length == 8 { self.words::<1>(input, 8)? } else { [0] };
+                    if process != 0 {
+                        info::check_process(&self.handles, process as i64 as base_nt::handles::Handle)?;
+                    }
+                    let bytes = topology::cpu_sets(super::procinfo::mac_topology());
+                    self.give_bytes(&rest, &bytes, true, Status::BUFFER_TOO_SMALL)
+                }
+                // 这几类多说一个处理器组，只有第 0 组（`/idle_cycles_group_1`）
+                8 | 73 | 83 => {
+                    if input == 0 || input_length < 2 {
+                        return Err(Status::INVALID_PARAMETER);
+                    }
+                    let [group] = self.words::<1>(input, 2)?;
+                    if group != 0 {
+                        return Err(Status::INVALID_PARAMETER);
+                    }
+                    self.query_system_more(&rest)
+                }
+                // 有的类只有 NtQuerySystemInformation 能问（`/basic`、`/basic_no_input`）；没有的（`/unknown_255`）
+                _ if input == 0 => Err(Status::INVALID_PARAMETER),
+                0 | 255 => Err(Status::INVALID_INFO_CLASS),
+                _ => Err(Status::NOT_IMPLEMENTED),
+            }
+        };
+        match class {
+            107 => None,
+            0x200.. => Some(Status::INVALID_INFO_CLASS),
+            _ => Some(query().err().unwrap_or(Status::SUCCESS)),
+        }
+    }
+
+    /// NtReadFile、NtWriteFile 成了就记一笔（查进程第 2 类，文档「GetProcessIoCounters」）
+    pub(super) fn read_file_counted(&self, a: &Arguments) -> Status {
+        self.count_io(a, self.read_file(a), 0)
+    }
+    pub(super) fn write_file_counted(&self, a: &Arguments) -> Status {
+        self.count_io(a, self.write_file(a), 1)
+    }
+    fn count_io(&self, a: &Arguments, status: Status, kind: usize) -> Status {
+        IO[kind].fetch_add(1, Ordering::Relaxed);
+        if status == Status::SUCCESS {
+            if let Some(done) = self.memory.read_i64(a.get(4) + 8) {
+                IO[kind + 3].fetch_add(done as u64, Ordering::Relaxed);
+            }
+        }
+        status
+    }
+}
+
+/// 进程的口令（第 36 类，文档「EncodePointer」用的那种「每个进程不一样的数」）：头一回问时定下
+fn process_cookie() -> u32 {
+    static COOKIE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *COOKIE.get_or_init(|| random() as u32 | 1)
+}
+
+/// `X:\…` 写成设备路径（文档「QueryDosDevice」「GetProcessImageFileName」：盘符指着 `\Device\HarddiskVolume几`）。
+/// 几用盘符在字母表里第几个，C 是 3；不是盘符开头的照原样
+fn device_path(path: &[u16]) -> Vec<u16> {
+    match path {
+        [letter, colon, rest @ ..] if *colon == u16::from(b':') => {
+            let letter = (*letter as u8).to_ascii_uppercase();
+            if !letter.is_ascii_uppercase() {
+                return path.to_vec();
+            }
+            let head = format!("\\Device\\HarddiskVolume{}", letter - b'A' + 1);
+            head.encode_utf16().chain(rest.iter().copied()).collect()
+        }
+        _ => path.to_vec(),
+    }
+}
+
+/// 现在在哪个处理器上，照这条线程的掩码说（[`tuning::processor_within`]）
+pub(super) fn within_affinity(actual: u32, system: u64) -> u32 {
+    let process = PROCESS.affinity(system);
+    let mask = Thread::current().map_or(process, |thread| thread.tuning().affinity(process));
+    tuning::processor_within(actual, mask)
+}

@@ -66,6 +66,8 @@ pub struct Thread {
     created: u64,
     /// 线程名（第 38 类，文档「SetThreadDescription」）
     name: Mutex<Vec<u16>>,
+    /// 优先级、处理器掩码这些（[`crate::tuning`]）
+    tuning: crate::tuning::Tuning,
     /// 宿主记下的、跑它的那条 Mac 线程（取 CPU 时间用；0 是不知道）
     host: AtomicU64,
     /// 挂起着（挂起次数不是 0）：系统调用回去以前看一眼，不用拿锁
@@ -137,6 +139,7 @@ impl Thread {
             watching: Mutex::default(),
             created: crate::info::system_time(std::time::SystemTime::now()),
             name: Mutex::default(),
+            tuning: crate::tuning::Tuning::default(),
             host: AtomicU64::new(0),
             pending: AtomicBool::new(times > 0),
             call_at: AtomicU64::new(0),
@@ -159,6 +162,7 @@ impl Thread {
             watching: Mutex::default(),
             created: crate::info::system_time(std::time::SystemTime::now()),
             name: Mutex::default(),
+            tuning: crate::tuning::Tuning::default(),
             host: AtomicU64::new(0),
             pending: AtomicBool::new(true),
             call_at: AtomicU64::new(0),
@@ -206,6 +210,14 @@ impl Thread {
     }
     pub fn set_name(&self, name: Vec<u16>) {
         *self.name.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = name;
+    }
+    /// 优先级、处理器掩码这些
+    pub fn tuning(&self) -> &crate::tuning::Tuning {
+        &self.tuning
+    }
+    /// 挂起了几次（查线程第 35 类）
+    pub fn suspend_count(&self) -> u32 {
+        self.state().suspended
     }
     /// 宿主记下跑它的 Mac 线程（开始跑时记一次）
     pub fn set_host(&self, host: u64) {
@@ -562,19 +574,21 @@ pub fn open_access(access: u32) -> Result<u32, Status> {
 }
 
 /// `THREAD_BASIC_INFORMATION`（Wine 的 include/winternl.h）：退出码、TEB、进程号和线程号、处理器掩码、优先级、基本优先级。
-/// 进程号是它在的那个进程的（ADR 0196；子进程的主线程，ADR 0211）。处理器掩码和两个优先级还没有题：掩码给全部处理器；优先级照借来的 kernelbase 的用法给 0
-/// （Wine 的 GetThreadPriority 直接返回 Priority，0 是 THREAD_PRIORITY_NORMAL）。
+/// 进程号是它在的那个进程的（ADR 0196；子进程的主线程，ADR 0211）。处理器掩码、优先级见 [`crate::tuning`]。
 fn basic(thread: &Thread) -> Vec<(usize, u64, usize)> {
     let processors = std::thread::available_parallelism().map_or(1, |n| n.get()).min(64);
-    let mask = if processors == 64 { u64::MAX } else { (1u64 << processors) - 1 };
+    let system = if processors == 64 { u64::MAX } else { (1u64 << processors) - 1 };
+    let process = &crate::tuning::PROCESS;
+    let mask = thread.tuning.affinity(process.affinity(system));
     vec![
         (0, u64::from(thread.exit_code().unwrap_or(STILL_ACTIVE)), 8),
         (0x08, thread.teb(), 8),
         (0x10, thread.process.into(), 8),
         (0x18, thread.id(), 8),
         (0x20, mask, 8),
-        (0x28, 0, 4),
-        (0x2c, 0, 4),
+        // 绝对优先级、相对类别的加减（tools/nt-answers/q_infoset.h 的 NtSetInformationThread/base_priority_*）
+        (0x28, thread.tuning.priority(process) as u32 as u64, 4),
+        (0x2c, thread.tuning.increment() as u32 as u64, 4),
     ]
 }
 

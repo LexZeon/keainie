@@ -47,7 +47,7 @@ const NO_SUCH_CLASS_FROM: u32 = 0x200;
 /// 底座的父进程是 Mac，从 0 起。存什么读回什么（/hard_error_mode_all 存 ffffffff 读回 ffffffff）
 static HARD_ERROR_MODE: AtomicU32 = AtomicU32::new(0);
 
-fn unknown_class(class: u32) -> Status {
+pub(super) fn unknown_class(class: u32) -> Status {
     if class >= NO_SUCH_CLASS_FROM {
         Status::INVALID_INFO_CLASS
     } else {
@@ -109,6 +109,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if class == PROCESS_THREAD_STACK_ALLOCATION {
             return self.reserve_stack(a).err().unwrap_or(Status::SUCCESS);
         }
+        if let Some(status) = self.tune_process(a) {
+            return status;
+        }
         let set = || {
             if class != PROCESS_DEFAULT_HARD_ERROR_MODE {
                 return Err(unknown_class(class));
@@ -149,6 +152,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 查线程的这两类（`query_thread` 先问这里，不是这两类答 None）
     pub(super) fn query_thread_more(&self, a: &Arguments) -> Option<Status> {
+        if let Some(status) = self.query_thread_tuning(a) {
+            return Some(status);
+        }
         let class = a.get(1) as u32;
         let (buffer, length, need_at) = (a.get(2), a.get(3) & 0xffff_ffff, a.get(4));
         let query = || -> Result<(), Status> {
@@ -210,6 +216,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let class = a.get(1) as u32;
         if class == THREAD_ZERO_TLS_CELL {
             return self.zero_tls_cell(a);
+        }
+        if let Some(status) = self.tune_thread(a) {
+            return status;
         }
         let set = || {
             if class != THREAD_NAME_INFORMATION {
@@ -393,6 +402,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 第 107 类的输入是关系（文档「LOGICAL_PROCESSOR_RELATIONSHIP」，4 字节，多给也行，/input_long；少给、不给 C000000D），
     /// 第 0xb5 类是支持哪些处理器。不认的关系答 C0000001（/unknown_relationship）；放不下答 C0000004 并写要多大（/*_need、/group_short）；实际多大可以不要
     pub(super) fn query_system_ex(&self, a: &Arguments) -> Status {
+        if let Some(status) = self.query_system_ex_more(a) {
+            return status;
+        }
         let class = a.get(0) as u32;
         let (input, input_length, buffer, length, need_at) =
             (a.get(1), a.get(2) & 0xffff_ffff, a.get(3), a.get(4) & 0xffff_ffff, a.get(5));
@@ -463,9 +475,20 @@ fn sysctl(name: &std::ffi::CStr) -> Option<u64> {
     (ok == 0).then_some(value)
 }
 
+/// 一个 sysctl 字（man sysctl）；没有答 None
+pub(super) fn sysctl_text(name: &std::ffi::CStr) -> Option<String> {
+    let mut bytes = [0u8; 256];
+    let mut size = bytes.len();
+    // 安全：给的是自己栈上的一段和它多大
+    let ok =
+        unsafe { libc::sysctlbyname(name.as_ptr(), bytes.as_mut_ptr().cast(), &mut size, std::ptr::null_mut(), 0) };
+    let text = std::ffi::CStr::from_bytes_until_nul(&bytes).ok()?;
+    (ok == 0).then(|| text.to_string_lossy().into_owned())
+}
+
 /// 这台 Mac 的处理器拓扑（man sysctl 的 hw.nperflevels、hw.perflevelN.*：perflevel0 是最快的那档）。
 /// 处理器个数要和别处答的一样（std 的 available_parallelism，查系统基本信息用它）；对不上、读不到就当一档、每核一个
-fn mac_topology() -> &'static Topology {
+pub(super) fn mac_topology() -> &'static Topology {
     static TOPOLOGY: std::sync::OnceLock<Topology> = std::sync::OnceLock::new();
     TOPOLOGY.get_or_init(|| {
         let processors = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);

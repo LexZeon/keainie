@@ -45,6 +45,10 @@ impl Arguments {
         // 安全：见 new
         unsafe { self.0.add(which).read() }
     }
+    /// 换一套参数再叫别的调用（参数排法一样、位置不同的）；`all` 要够那个调用用
+    fn over(all: &[u64]) -> Arguments {
+        Arguments(all.as_ptr())
+    }
     fn handle(&self, which: usize) -> Handle {
         self.get(which) as Handle
     }
@@ -145,6 +149,7 @@ mod session;
 mod socket;
 pub(crate) mod stage;
 mod track;
+mod tuning;
 
 /// NtQueryObject 的第 1 类（文档「NtQueryObject」的 ObjectNameInformation）
 const OBJECT_NAME_INFORMATION: u32 = 1;
@@ -761,7 +766,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtRaiseException" => Self::raise_exception,
             "NtUnmapViewOfSection" => Self::unmap_view,
             "NtFlushVirtualMemory" => Self::flush_memory,
-            "NtWriteFile" => Self::write_file,
+            "NtWriteFile" => Self::write_file_counted,
             "NtOpenKey" => Self::open_key,
             "NtOpenKeyEx" => Self::open_key_ex,
             "NtCreateKey" => Self::create_key,
@@ -776,7 +781,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtEnumerateKey" => Self::enumerate_key,
             "NtEnumerateValueKey" => Self::enumerate_value_key,
             "NtQueryKey" => Self::query_key,
-            "NtReadFile" => Self::read_file,
+            "NtReadFile" => Self::read_file_counted,
             "NtLockFile" => Self::lock_file,
             "NtUnlockFile" => Self::unlock_file,
             "NtFlushBuffersFile" => Self::flush_file,
@@ -2076,7 +2081,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 文档「NtQueryInformationProcess」的 5 个参数：进程、查什么、放在哪、多大、实际要多大放在哪。
     fn query_process(&self, a: &Arguments) -> Status {
-        if let Some(status) = self.query_process_more(a) {
+        if let Some(status) = self.query_process_more(a).or_else(|| self.query_process_tuning(a)) {
             return status;
         }
         let length = a.get(3) & 0xffff_ffff;
@@ -2094,7 +2099,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     process::check_is_this(&self.handles, a.handle(0), info::QUERY_PROCESS)?;
                     info::process_vm_counters(self.usage(), length)
                 }
-                _ => return Err(Status::INVALID_INFO_CLASS),
+                class => return Err(procinfo::unknown_class(class)),
             };
             self.give(a.get(2), length, a.get(4), &answer)
         };
@@ -2162,7 +2167,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 Ok(())
             }
-            _ => Err(Status::INVALID_INFO_CLASS),
+            _ => self.query_system_more(a),
         };
         query().err().unwrap_or(Status::SUCCESS)
     }

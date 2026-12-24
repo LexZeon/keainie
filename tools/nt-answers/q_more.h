@@ -3,9 +3,13 @@
  * （优先级、减灾、令牌），分开跑谁也不影响谁；一组崩了，别的组照样有答案。
  * 只问一组：probe.exe only <组>。 */
 #include "q_calls.h"
+#include "q_infoset.h"
+#include "q_infoset2.h"
 
 static const struct { const WCHAR *name; void (*run)(void); } more_parts[] = {
     { L"Calls", q_calls },
+    { L"Infoset", q_infoset },
+    { L"Infoset2", q_infoset2 },
 };
 static int more_part(const WCHAR *name)
 {

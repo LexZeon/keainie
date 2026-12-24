@@ -182,6 +182,11 @@ impl Token {
         }
         Adjusted { previous, all_assigned }
     }
+    /// 有没有这个特权，而且开着
+    pub fn enabled(&self, luid: u64) -> bool {
+        let privileges = self.privileges.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        privileges.iter().any(|&(l, a)| l == luid && a & SE_PRIVILEGE_ENABLED != 0)
+    }
     pub fn user(&self) -> &Sid {
         &self.user
     }
