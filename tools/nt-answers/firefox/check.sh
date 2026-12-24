@@ -14,7 +14,7 @@ set -u
 base=${1:?底座在哪} ntdll=${2:?ntdll.dll 在哪}; shift 2
 here=$(cd "$(dirname "$0")" && pwd); work=$(mktemp -d) || exit 1; trap 'rm -rf "${work:?}"' EXIT
 libs() { case $1 in nccalc | xwin) echo -lgdi32 -luser32 ;; idle | selfidle) echo -luser32 ;; xsta | desksd) echo -luser32 -ladvapi32 ;; devpath | parent) echo -lntdll ;; order) echo -luser32 -lntdll -fno-stack-protector ;; imgbase) echo -lntdll -Wl,--dynamicbase,--high-entropy-va ;; stk) echo -Xlinker --stack -Xlinker 0x10000,0x1000 ;; esac; }
-[ $# -gt 0 ] || set -- thr stk leaf nccalc xmem xpart xwin xsta desksd xcommit order parent devpath imgbase idle selfidle
+[ $# -gt 0 ] || set -- thr stk leaf nccalc xmem xpart xwin xsta desksd xcommit order parent devpath imgbase idle selfidle mitig
 bad=0
 for name; do
     # shellcheck disable=SC2046

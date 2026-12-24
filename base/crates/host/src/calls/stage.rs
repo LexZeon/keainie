@@ -74,6 +74,12 @@ pub(crate) fn on() -> bool {
     *ON.get_or_init(|| crate::cocoa::headless() && std::env::var_os("KEAINIE_BASE_STAGE").is_some())
 }
 
+/// 把一行命令的答写出去。几个进程往同一个文件末尾接，所以拼成一整段、一次写完（open(2) 的 O_APPEND：挪到末尾和写是一步做的），
+/// 分几次写会和别的进程的答搅在一起
+fn give(out: &mut impl Write, line: &str, answer: &str) -> std::io::Result<()> {
+    out.write_all(format!("> {line}\n{answer}.\n").as_bytes())
+}
+
 /// 照环境变量开始盯，一行命令交给 `answer`（答 None 的不写进 `out`）；没给、开着窗口的什么也不做
 pub(crate) fn start(answer: impl Fn(&str) -> Option<String> + Send + 'static) {
     let Some(folder) = std::env::var_os("KEAINIE_BASE_STAGE").filter(|_| on()) else { return };
@@ -93,7 +99,7 @@ pub(crate) fn start(answer: impl Fn(&str) -> Option<String> + Send + 'static) {
                 let Some(answer) = answer(line) else { return };
                 let out = std::fs::OpenOptions::new().append(true).create(true).open(folder.join("out"));
                 if let Ok(mut out) = out {
-                    let _ = writeln!(out, "> {line}\n{answer}.");
+                    let _ = give(&mut out, line, &answer);
                 }
             },
         );
@@ -267,5 +273,25 @@ mod tests {
         assert_eq!(look(Some(""), 3), 0, "清空了从头做");
         assert_eq!(did, ["a", "b", "cd"]);
         assert!(started.elapsed() >= 4 * LOOK_EVERY, "每看一次都歇，读不出来的也歇");
+    }
+
+    /// 记着分几次写的
+    #[derive(Default)]
+    struct Pieces(Vec<Vec<u8>>);
+    impl Write for Pieces {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.push(bytes.to_vec());
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn an_answer_goes_out_in_one_write() {
+        let mut out = Pieces::default();
+        give(&mut out, "windows", "window 1\nwindow 2\n").unwrap();
+        assert_eq!(out.0, [b"> windows\nwindow 1\nwindow 2\n.\n".to_vec()]);
     }
 }
