@@ -36,9 +36,12 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
             Ok((event, _)) => event,
             Err(status) => return status,
         };
-        // 数据读不了的一个字节都不写（NtWriteFile/half_readable）
+        // 数据读不了的一个字节都不写（NtWriteFile/half_readable）；对面已经关了的先说关了（NtWriteFile/pipe_broken_null_buffer）
         if write && !self.memory.can_read(at, length as usize) {
-            return Status::ACCESS_VIOLATION;
+            return match end.state() {
+                pipe::State::Closing => Status::PIPE_CLOSING,
+                _ => Status::ACCESS_VIOLATION,
+            };
         }
         let mut request = Request::new(iosb, a.get(3), file.completion().clone(), file.signal().clone());
         if let Some(event) = event {
