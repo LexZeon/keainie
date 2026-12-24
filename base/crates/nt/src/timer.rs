@@ -28,6 +28,7 @@ pub struct Timer {
     auto_reset: bool,
     state: Mutex<State>,
     pub(crate) gate: Gate,
+    pub(crate) security: crate::security::Secured,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -61,19 +62,10 @@ impl std::fmt::Debug for Timer {
 
 impl Timer {
     pub fn new(auto_reset: bool) -> Timer {
-        Timer { auto_reset, state: Mutex::default(), gate: Gate::local() }
+        Timer { auto_reset, state: Mutex::default(), gate: Gate::local(), security: Default::default() }
     }
     pub fn auto_reset(&self) -> bool {
         self.auto_reset
-    }
-    /// 程序要的权限换成计时器的权限：GENERIC_ALL 是全部（和事件一样，文档「Generic Access Rights」）
-    pub fn specific_access(access: u32) -> u32 {
-        const GENERIC_ALL: u32 = 0x1000_0000;
-        if access & GENERIC_ALL != 0 {
-            access & !GENERIC_ALL | TIMER_ALL_ACCESS
-        } else {
-            access
-        }
     }
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
@@ -197,11 +189,5 @@ mod tests {
         assert!(!timer.take(t0 + 86 * MS));
         assert_eq!(timer.due(), Some(t0 + 90 * MS));
         assert_eq!(timer.basic(t0 + 86 * MS), (Some(t0 + 90 * MS), false));
-    }
-
-    #[test]
-    fn generic_all_is_everything() {
-        assert_eq!(Timer::specific_access(0x1000_0000), TIMER_ALL_ACCESS);
-        assert_eq!(Timer::specific_access(TIMER_QUERY_STATE), TIMER_QUERY_STATE);
     }
 }

@@ -4,7 +4,7 @@
 use super::*;
 use base_nt::job::{self, Held, Job};
 use base_nt::process::Process as _;
-use base_nt::security::{Class, Given};
+use base_nt::security::Given;
 
 /// 文档「AssignProcessToJobObject」：进程的句柄要 PROCESS_SET_QUOTA 和 PROCESS_TERMINATE
 const PROCESS_SET_QUOTA: u32 = 0x100;
@@ -25,11 +25,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             let security = Given::of_attributes(&self.memory, a.get(2))?;
             let job = Object::Job(Arc::new(Held::new())).secure(security);
-            let access = Class::of(&job).specific(a.get(1) as u32);
-            let (handle, status) = match name {
-                None => (self.handles.insert_with(job, access, flags, None), Status::SUCCESS),
-                Some(name) => self.names.insert(&self.handles, &name, job, access)?,
-            };
+            let (handle, status) = self.insert_new(name, job, a.get(1) as u32, flags)?;
             self.memory.write(a.get(0), &handle.to_ne_bytes());
             Ok(status)
         };
@@ -38,7 +34,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 句柄放在哪、权限、OBJECT_ATTRIBUTES，和打开事件一样（JB/named_open、named_missing）
     pub(super) fn open_job(&self, a: &Arguments) -> Status {
-        self.open_named(a, Kind::Job, base_nt::security::job_access(a.get(1) as u32))
+        self.open_named(a, Kind::Job, a.get(1) as u32)
     }
 
     /// 要有 `need` 那种权限的作业（JB/no_right_*、wrong_type、bad_job）

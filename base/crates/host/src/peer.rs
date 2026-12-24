@@ -236,7 +236,7 @@ pub(crate) fn pack<'a>(
         // 映像的还没做：没见谁把它交给别的进程
         Object::Section(section) => {
             let shape = section.shape().ok_or(Status::NOT_IMPLEMENTED)?;
-            (What::Section(shape), Some(section.source().as_fd()))
+            (What::Section(shape, section.in_table()), Some(section.source().as_fd()))
         }
         Object::Process(process) => {
             let mac = match &**process {
@@ -275,9 +275,10 @@ pub(crate) fn unpack(
             let file = crate::files::wrap_inherited(fd()?, passed, access).map_err(|e| crate::files::status_of(&e))?;
             Object::File(Arc::new(file))
         }
-        What::Section(shape) => {
+        What::Section(shape, shared) => {
             let source = crate::pages::MacSource::handed_over(fd()?, shape.has_file())?;
-            Object::Section(Arc::new(base_nt::section::Section::handed_over(source, shape)))
+            let record = shared.map(|shared| adopt(shared, &[SharedKind::Section])).transpose()?;
+            Object::Section(Arc::new(base_nt::section::Section::handed_over(source, shape, record.as_ref())))
         }
         What::Process(mac, exit) => Object::Process(Arc::new(process(mac, exit).ok_or(Status::INVALID_CID)?)),
     };

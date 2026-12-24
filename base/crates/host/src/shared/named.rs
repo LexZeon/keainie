@@ -6,7 +6,10 @@
 //! - 表头第 1 个字是「建过几项」，新建的一项拿它加一当号（[`Record::serial`]）：没有文件的 section 的内存是底座文件夹里
 //!   `named-sections/<号>` 这个文件（[`crate::pages::MacSource`] 的 `shared`），别的进程按号打开同一个文件映射；这一项空出来时删掉它。
 //! - 后面 [`NAMED`] 项，每项 [`RECORD_WORDS`] 个字：种类、哪个目录、名字多长；名字的散列；有句柄的槽、在用的槽（各 128 位）；门；状态；
-//!   上限（section 是大小）；号；名字（最多 [`NAME_UNITS`] 个字，再长的只在这个进程里）。种类是 0 的是空的。
+//!   上限（section 是大小）；号；名字（最多 [`NAME_UNITS`] 个字，再长的只在这个进程里）；安全描述符多长、内容。种类是 0 的是空的。
+//! - 安全描述符最多 [`SECURITY_BYTES`] 个字节放在项里，再长的放在底座文件夹的 `named-security/<号>` 里，这一项空出来时一起删。
+//!   新建的在表锁里和别的几样一起放好，以后改、读都锁着那一项的门。写之前先记成 [`BROKEN`]，写完再记多长：写到一半的进程没了，
+//!   别人看到的是坏的，不会当「没有」。
 //! - 查、建、放都拿表锁。还有活着的槽有句柄的才找得到；有句柄的、在用的都没了，这一项就空出来。槽的锁没了的位当它没了、擦掉。
 //! - 新占到一个槽的进程（[`super::Shared::forget`]）先替以前的人擦掉它的位、放开它拿着的门、放弃它拥有的互斥体：
 //!   不然线程号一样的新线程会被当成拥有者。
@@ -36,7 +39,13 @@ const STATE: usize = GATE + 1;
 const EXTRA: usize = STATE + 1;
 const SERIAL: usize = EXTRA + 1;
 const NAME: usize = SERIAL + 1;
-pub(super) const RECORD_WORDS: usize = NAME + NAME_UNITS / 4;
+const SECURITY_LENGTH: usize = NAME + NAME_UNITS / 4;
+const SECURITY: usize = SECURITY_LENGTH + 1;
+/// 描述符放在项里的最多几个字节：默认的一份一百多个字节，程序给的多半也只有几条
+const SECURITY_BYTES: usize = 504;
+pub(super) const RECORD_WORDS: usize = SECURITY + SECURITY_BYTES / 8;
+/// 描述符写到一半
+const BROKEN: u64 = u64::MAX;
 /// 表头那一页
 pub(super) const HEADER: usize = 4096;
 
@@ -134,6 +143,7 @@ impl Shared {
             return false;
         }
         let head = self.named(record, HEAD).swap(0, Ordering::AcqRel);
+        self.forget_security(record);
         if SharedKind::from_number(head & 0xff) == Some(SharedKind::Section) {
             if let Some(path) = crate::pages::shared_section_path(self.named(record, SERIAL).load(Ordering::Acquire)) {
                 let _ = std::fs::remove_file(path);
@@ -186,6 +196,71 @@ impl Shared {
         }
     }
 
+    /// 项里放不下的描述符在哪个文件里
+    fn security_path(&self, record: usize) -> std::path::PathBuf {
+        let serial = self.named(record, SERIAL).load(Ordering::Acquire);
+        self.folder.join("named-security").join(format!("{serial:016x}"))
+    }
+
+    /// 第 `record` 项的描述符没有了；放在文件里的删掉
+    fn forget_security(&self, record: usize) {
+        let length = self.named(record, SECURITY_LENGTH).swap(0, Ordering::AcqRel);
+        if length > SECURITY_BYTES as u64 {
+            let _ = std::fs::remove_file(self.security_path(record));
+        }
+    }
+
+    /// 第 `record` 项的描述符，锁着它的门（新建的在表锁里）。坏的、读不出来的是 None
+    fn security_of(&self, record: usize) -> Option<Vec<u8>> {
+        let length = self.named(record, SECURITY_LENGTH).load(Ordering::Acquire);
+        let bytes = match usize::try_from(length).ok().filter(|_| length != BROKEN) {
+            Some(length) if length <= SECURITY_BYTES => {
+                let words = (0..length.div_ceil(8)).map(|i| self.named(record, SECURITY + i).load(Ordering::Acquire));
+                let mut bytes: Vec<u8> = words.flat_map(u64::to_le_bytes).collect();
+                bytes.truncate(length);
+                Some(bytes)
+            }
+            Some(length) => std::fs::read(self.security_path(record)).ok().filter(|bytes| bytes.len() == length),
+            None => None,
+        };
+        if bytes.is_none() {
+            eprintln!("底座：共用的对象（第 {record} 项）的安全描述符坏了，按名字打开它的都拒绝");
+        }
+        bytes
+    }
+
+    /// 换掉它，锁着门（新建的在表锁里）。写不下的答 false，原来的不变
+    fn put_security(&self, record: usize, bytes: &[u8]) -> bool {
+        let length = self.named(record, SECURITY_LENGTH);
+        let path = self.security_path(record);
+        if bytes.len() > SECURITY_BYTES {
+            // 先写在旁边，写全了才换过去：写不下的，原来的还在
+            let new = path.with_extension("new");
+            let folder = path.parent().is_some_and(|folder| std::fs::create_dir_all(folder).is_ok());
+            if !folder || std::fs::write(&new, bytes).is_err() {
+                let _ = std::fs::remove_file(&new);
+                return false;
+            }
+            let was = length.swap(BROKEN, Ordering::AcqRel);
+            if std::fs::rename(&new, &path).is_err() {
+                length.store(was, Ordering::Release);
+                return false;
+            }
+        } else {
+            let was = length.swap(BROKEN, Ordering::AcqRel);
+            for (i, chunk) in bytes.chunks(8).enumerate() {
+                let mut word = [0; 8];
+                word[..chunk.len()].copy_from_slice(chunk);
+                self.named(record, SECURITY + i).store(u64::from_le_bytes(word), Ordering::Release);
+            }
+            if was > SECURITY_BYTES as u64 {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+        length.store(bytes.len() as u64, Ordering::Release);
+        true
+    }
+
     fn name_of(&self, record: usize, units: usize) -> Vec<u16> {
         (0..units)
             .map(|i| (self.named(record, NAME + i / 4).load(Ordering::Acquire) >> (16 * (i % 4))) as u16)
@@ -230,8 +305,8 @@ impl Named {
         }
     }
 
-    /// 在表锁里：空着的第 `r` 项填上新的一个，种类最后填（填了才算有）
-    fn fill(&self, r: usize, directory: u8, name: &[u16], hash: u64, fresh: Fresh) {
+    /// 在表锁里：空着的第 `r` 项填上新的一个，种类最后填（填了才算有）。描述符放不下的答 None，这一项还是空的
+    fn fill(&self, r: usize, directory: u8, name: &[u16], hash: u64, fresh: &Fresh) -> Option<()> {
         for (i, chunk) in name.chunks(4).enumerate() {
             let packed = chunk.iter().enumerate().fold(0u64, |word, (j, &unit)| word | u64::from(unit) << (16 * j));
             self.shared.named(r, NAME + i).store(packed, Ordering::Release);
@@ -242,8 +317,15 @@ impl Named {
         let serial = self.shared.serials().fetch_add(1, Ordering::AcqRel) + 1;
         self.shared.named(r, SERIAL).store(serial, Ordering::Release);
         self.shared.named(r, GATE).store(0, Ordering::Release);
+        self.shared.named(r, SECURITY_LENGTH).store(0, Ordering::Release);
+        if !self.shared.put_security(r, &fresh.security) {
+            self.shared.named(r, SECURITY_LENGTH).store(0, Ordering::Release);
+            eprintln!("底座：共用的对象的安全描述符（{} 个字节）写不下，这个对象只在这个进程里", fresh.security.len());
+            return None;
+        }
         let head = fresh.kind as u64 | u64::from(directory) << 8 | (name.len() as u64) << 16;
         self.shared.named(r, HEAD).store(head, Ordering::Release);
+        Some(())
     }
 
     /// 映射一直在，给出去的字可以当 'static 用
@@ -352,7 +434,7 @@ impl Shelf for Named {
                 }
             }
             let r = free?;
-            self.fill(r, directory, name, hash, fresh);
+            self.fill(r, directory, name, hash, &fresh)?;
             Some((self.hand_out(r, slot), false))
         });
         if found.is_none() && crate::verbose() {
@@ -375,7 +457,7 @@ impl Shelf for Named {
         let slot = self.shared.slot()?;
         self.shared.locked(|| {
             let r = (0..NAMED).find(|&r| self.shared.tidy_named(r))?;
-            self.fill(r, NAMELESS, &[], 0, fresh);
+            self.fill(r, NAMELESS, &[], 0, &fresh)?;
             Some(self.hand_out(r, slot))
         })
     }
@@ -389,6 +471,12 @@ impl Shelf for Named {
                 && self.shared.named(record, SERIAL).load(Ordering::Acquire) == serial;
             same.then(|| self.hand_out(record, slot))
         })
+    }
+    fn security(&self, index: u32) -> Option<Vec<u8>> {
+        self.shared.security_of(index as usize)
+    }
+    fn set_security(&self, index: u32, bytes: &[u8]) -> bool {
+        self.shared.put_security(index as usize, bytes)
     }
 }
 
@@ -462,7 +550,7 @@ mod tests {
     fn units(text: &str) -> Vec<u16> {
         text.encode_utf16().collect()
     }
-    const EVENT: Fresh = Fresh { kind: SharedKind::Event, state: 0, extra: 0 };
+    const EVENT: Fresh = Fresh { kind: SharedKind::Event, state: 0, extra: 0, security: Vec::new() };
 
     #[test]
     fn two_processes_find_each_others_names_until_the_last_handle_goes() {
@@ -498,11 +586,11 @@ mod tests {
         let a = Box::leak(Box::new(Named::new(a_shared)));
         let b = shelf(Shared::open(&path).unwrap());
         let (left, _) = a.create(1, &units("left"), false, EVENT).unwrap();
-        let mutex = Fresh { kind: SharedKind::Mutant, state: 0, extra: 0 };
-        let (owned, _) = a.create(1, &units("owned"), false, mutex).unwrap();
+        let mutex = || Fresh { kind: SharedKind::Mutant, ..EVENT };
+        let (owned, _) = a.create(1, &units("owned"), false, mutex()).unwrap();
         let owner = base_nt::shared::owner_id(a.me(), 0x104);
         owned.state.store(base_nt::shared::pack(Some(owner), 1, false), Ordering::Release);
-        let (kept, _) = b.create(1, &units("owned"), false, mutex).unwrap();
+        let (kept, _) = b.create(1, &units("owned"), false, mutex()).unwrap();
         assert!(b.alive(a.me()));
         std::mem::forget((left, owned));
         a_shared.die();
@@ -516,6 +604,44 @@ mod tests {
         assert_eq!(c.me(), a.me());
         let (owner, depth, abandoned) = base_nt::shared::unpack(kept.state.load(Ordering::Acquire));
         assert_eq!((owner, depth, abandoned), (None, 0, true));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// 描述符跟着那一项：短的、长的（放在旁边的文件里）两边看到的都一样，改了马上看到；写到一半的是坏的；
+    /// 那一项空出来，文件也没了，下一个用这一项的看不到以前的
+    #[test]
+    fn a_descriptor_lives_and_dies_with_its_record() {
+        let _one = super::super::tests::ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, a) = table("named-security");
+        let (a, b) = (shelf(a), shelf(Shared::open(&path).unwrap()));
+        let folder = path.parent().unwrap().join("named-security");
+        let files = || std::fs::read_dir(&folder).map_or(0, |files| files.count());
+        let some = |length: usize| (0..length).map(|i| i as u8).collect::<Vec<u8>>();
+        for (length, beside) in [(0, 0), (1, 0), (8, 0), (504, 0), (505, 1), (5000, 1)] {
+            let fresh = Fresh { security: some(length), ..EVENT };
+            let (made, _) = a.create(2, &units("with"), false, fresh).unwrap();
+            let seen = b.find(2, &units("with"), false).unwrap();
+            assert_eq!((b.security(seen.index), files()), (Some(some(length)), beside), "{length}");
+            for changed in [700, 3, 600, 0, 900] {
+                assert!(b.set_security(seen.index, &some(changed)));
+                assert_eq!((a.security(made.index), files()), (Some(some(changed)), usize::from(changed > 504)));
+            }
+            a.shared.named(made.index as usize, SECURITY_LENGTH).store(BROKEN, Ordering::Release);
+            assert_eq!(b.security(seen.index), None);
+            assert!(b.set_security(seen.index, &some(800)));
+            drop((made, seen));
+            assert_eq!(files(), 0);
+        }
+        let plain = a.nameless(EVENT).unwrap();
+        assert_eq!(b.security(plain.index), Some(vec![]));
+        // 旁边放不下的：建不成，别的进程也看不到；已经有的改不成，还是原来的
+        std::fs::remove_dir_all(&folder).unwrap();
+        std::fs::write(&folder, "占着").unwrap();
+        assert!(a.create(2, &units("full"), false, Fresh { security: some(505), ..EVENT }).is_none());
+        assert!(b.find(2, &units("full"), false).is_none());
+        assert!(!a.set_security(plain.index, &some(505)));
+        assert_eq!(b.security(plain.index), Some(vec![]));
+        drop(plain);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

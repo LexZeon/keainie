@@ -1576,21 +1576,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let [access, protect, attributes] = [1, 4, 5].map(|which| a.get(which) as u32);
             let call = section::Create { access, size, protect, attributes, file: a.handle(6) };
             let security = security::Given::of_attributes(&self.memory, a.get(2))?;
-            let (handle, status) = match name {
-                None => {
-                    let section = Object::Section(section::build(&self.handles, &self.images, call)?).secure(security);
-                    (self.handles.insert_with(section, section::specific_access(access), flags, None), Status::SUCCESS)
-                }
-                Some(name) => {
-                    let section = section::build(&self.handles, &self.images, call)?;
-                    self.names.insert(
-                        &self.handles,
-                        &name,
-                        Object::Section(section).secure(security),
-                        section::specific_access(access),
-                    )?
-                }
-            };
+            let done = section::build(&self.handles, &self.images, call)
+                .and_then(|section| self.insert_new(name, Object::Section(section).secure(security), access, flags));
+            let (handle, status) = done.inspect_err(|status| self.no_handle(a.get(0), *status))?;
             self.memory.write(a.get(0), &handle.to_ne_bytes());
             Ok(status)
         };
@@ -1644,15 +1632,36 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             let security = security::Given::of_attributes(&self.memory, a.get(2))?;
             let event = Object::Event(Arc::new(base_nt::Event::new(auto_reset, a.get(4) as u8 != 0))).secure(security);
-            let access = base_nt::Event::specific_access(a.get(1) as u32);
-            let (handle, status) = match name {
-                None => (self.handles.insert_with(event, access, flags, None), Status::SUCCESS),
-                Some(name) => self.names.insert(&self.handles, &name, event, access)?,
-            };
+            let (handle, status) = self.insert_new(name, event, a.get(1) as u32, flags)?;
             self.memory.write(a.get(0), &handle.to_ne_bytes());
             Ok(status)
         };
         create().unwrap_or_else(|status| status)
+    }
+
+    /// 新建的对象放进句柄表，有名字的也放进名字树。`access` 照程序给的，在这里、名字树里换（[`security::Class::specific`]、[`Names::insert`]）
+    fn insert_new(
+        &self,
+        name: Option<Name>,
+        object: Object<H>,
+        access: u32,
+        flags: HandleFlags,
+    ) -> Result<(Handle, Status), Status> {
+        let Some(name) = name else {
+            let access = security::Class::of(&object).specific(access);
+            return Ok((self.handles.insert_with(object, access, flags, None), Status::SUCCESS));
+        };
+        self.names.insert(&self.handles, &name, object, access)
+    }
+
+    /// 没建成 section、计时器：句柄那一格清成 0。真 Windows 的这两个系统调用失败时不动它，可是借来的 kernelbase 的
+    /// CreateFileMappingW、CreateWaitableTimerExW 不先清零、不看成没成就把那一格答给程序（Wine 的 dlls/kernelbase/sync.c），
+    /// 程序会拿一个乱的数当句柄；文档「CreateFileMappingW」「CreateWaitableTimerExW」：失败答 NULL。
+    /// 重名、没给 OBJ_OPENIF 的只有直接叫系统调用的才碰得到，照真 Windows 不动（NtCreateTimer/named_again）
+    fn no_handle(&self, at: u64, status: Status) {
+        if status != Status::OBJECT_NAME_COLLISION {
+            self.memory.write(at, &0u64.to_le_bytes());
+        }
     }
 
     /// 事件、信号量、互斥体有没有名字：没给、长度是 0 的都没有（ADR 0288，事件问过，另两个同一个名字空间照它）
@@ -1677,11 +1686,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             let security = security::Given::of_attributes(&self.memory, a.get(2))?;
             let semaphore = Object::Semaphore(Arc::new(semaphore)).secure(security);
-            let access = base_nt::Semaphore::specific_access(a.get(1) as u32);
-            let (handle, status) = match name {
-                None => (self.handles.insert_with(semaphore, access, flags, None), Status::SUCCESS),
-                Some(name) => self.names.insert(&self.handles, &name, semaphore, access)?,
-            };
+            let (handle, status) = self.insert_new(name, semaphore, a.get(1) as u32, flags)?;
             self.memory.write(a.get(0), &handle.to_ne_bytes());
             Ok(status)
         };
@@ -1705,11 +1710,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             let security = security::Given::of_attributes(&self.memory, a.get(2))?;
             let mutant = Object::Mutant(base_nt::Mutant::new(a.get(3) as u8 != 0)).secure(security);
-            let access = base_nt::Mutant::specific_access(a.get(1) as u32);
-            let (handle, status) = match name {
-                None => (self.handles.insert_with(mutant, access, flags, None), Status::SUCCESS),
-                Some(name) => self.names.insert(&self.handles, &name, mutant, access)?,
-            };
+            let (handle, status) = self.insert_new(name, mutant, a.get(1) as u32, flags)?;
             self.memory.write(a.get(0), &handle.to_ne_bytes());
             Ok(status)
         };
@@ -1888,20 +1889,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.open_named(a, Kind::Directory, a.get(1) as u32)
     }
     fn open_section(&self, a: &Arguments) -> Status {
-        self.open_named(a, Kind::Section, section::specific_access(a.get(1) as u32))
+        self.open_named(a, Kind::Section, a.get(1) as u32)
     }
     /// 文档「ZwOpenEvent」：句柄放在哪、权限、OBJECT_ATTRIBUTES，和打开 section 一样（ADR 0288）。
     /// Win32 的 OpenEventW 不给 OBJ_CASE_INSENSITIVE，名字分大小写（Named/open_other_case）；名字是别的类型 C0000024（/wrong_type）
     fn open_event(&self, a: &Arguments) -> Status {
-        self.open_named(a, Kind::Event, base_nt::Event::specific_access(a.get(1) as u32))
+        self.open_named(a, Kind::Event, a.get(1) as u32)
     }
     /// 文档「ZwOpenMutant」没有公开，参数照 NtOpenEvent 的样子：句柄放在哪、权限、OBJECT_ATTRIBUTES（OpenMutexW 走它，ADR 0288）
     fn open_mutant(&self, a: &Arguments) -> Status {
-        self.open_named(a, Kind::Mutant, base_nt::Mutant::specific_access(a.get(1) as u32))
+        self.open_named(a, Kind::Mutant, a.get(1) as u32)
     }
     /// 和 [`Self::open_mutant`] 一样（OpenSemaphoreW 走它，ADR 0288）
     fn open_semaphore(&self, a: &Arguments) -> Status {
-        self.open_named(a, Kind::Semaphore, base_nt::Semaphore::specific_access(a.get(1) as u32))
+        self.open_named(a, Kind::Semaphore, a.get(1) as u32)
     }
     /// 文档「ZwOpenSymbolicLinkObject」：句柄放在哪、权限、OBJECT_ATTRIBUTES，和打开目录一样（ADR 0185）
     fn open_symbolic_link(&self, a: &Arguments) -> Status {
@@ -2168,7 +2169,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 把一个 section 放进 `\KnownDlls`，一直在（ADR 0147）。系统启动时放，装 dll 时按名字找。
     /// 程序打开它能要查询和三种映射，别的不给（NtOpenSection/known_dll_query、/known_dll_write、/known_dll_all）
     pub fn keep_known_dll(&self, name: &str, section: Handle) -> Result<(), Status> {
-        const ALLOWED: u32 = section::SECTION_QUERY
+        // 真 Windows 要 MAXIMUM_ALLOWED 给的是 2000F
+        const ALLOWED: u32 = security::READ_CONTROL
+            | section::SECTION_QUERY
             | section::SECTION_MAP_WRITE
             | section::SECTION_MAP_READ
             | section::SECTION_MAP_EXECUTE;

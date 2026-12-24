@@ -18,14 +18,15 @@ pub(crate) enum What {
     Mutant(Shared),
     /// 要带一个 fd
     File(crate::files::Passed),
-    /// 要带一个 fd
-    Section(base_nt::section::Shape),
+    /// 要带一个 fd；有名字的说是共用的表里哪一项
+    Section(base_nt::section::Shape, Option<Shared>),
     /// Mac 的进程号；已经结束的带着退出码
     Process(u32, Option<u32>),
 }
 
 /// 交过去的对象，带着它的安全描述符（挨着放的样子，没有是空的）：那边多要权限也照它看（SM/child_section_2）。
-/// 交过去以后再改描述符的，那边不知道
+/// 在共用的表里的（事件、信号量、互斥体，有名字的共享内存）描述符跟着那一项，这里是空的；没名字的共享内存抄一份，
+/// 交过去以后再改的，那边不知道
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Carried {
     pub(crate) what: What,
@@ -35,7 +36,7 @@ pub(crate) struct Carried {
 impl Carried {
     /// 要不要带一个 fd
     pub(crate) fn has_fd(&self) -> bool {
-        matches!(self.what, What::File(_) | What::Section(_))
+        matches!(self.what, What::File(_) | What::Section(..))
     }
 }
 
@@ -104,7 +105,10 @@ impl Body {
                 let body = body.wide(socket.map_or(0, |socket| socket.pack())).byte(pipe.is_some().into());
                 pipe.iter().fold(body, |body, pipe| body.pipe_end(pipe))
             }
-            What::Section(shape) => self.byte(5).number(shape.protect).number(shape.attributes).wide(shape.size),
+            What::Section(shape, shared) => {
+                let body = self.byte(5).maybe(shared.map(|s| s.serial)).number(shared.map_or(0, |s| s.index));
+                body.number(shape.protect).number(shape.attributes).wide(shape.size)
+            }
             What::Process(mac, exit) => self.byte(6).number(*mac).maybe(exit.map(u64::from)),
         }
     }
@@ -191,8 +195,10 @@ impl<'a> Fields<'a> {
                 pipe: if self.byte()? != 0 { Some(self.pipe_end()?) } else { None },
             }),
             5 => {
+                let (serial, index) = (self.maybe()?, self.number()?);
                 let (protect, attributes, size) = (self.number()?, self.number()?, self.wide()?);
-                What::Section(base_nt::section::Shape { protect, attributes, size })
+                let shape = base_nt::section::Shape { protect, attributes, size };
+                What::Section(shape, serial.map(|serial| Shared { index, serial }))
             }
             6 => What::Process(self.number()?, self.maybe()?.map(|code| code as u32)),
             _ => return None,
@@ -243,7 +249,8 @@ mod tests {
             What::File(crate::files::Passed { socket: Some(socket), ..passed(None) }),
             What::File(passed(Some(Handed { name: Vec::new(), ..handed(None) }))),
             What::File(crate::files::Passed { guarded: false, hides_links: true, link: Some(7), ..passed(None) }),
-            What::Section(shape),
+            What::Section(shape.clone(), Some(shared)),
+            What::Section(shape, None),
             What::Process(123, None),
             What::Process(123, Some(0xC000_0005)),
         ] {
@@ -258,7 +265,7 @@ mod tests {
         }
         assert_eq!(Fields(&[99]).carried(), None);
         // 说有四十亿段、后面却没有的：读不出来，也不先要那么多内存
-        let lie = Body::default().byte(5).number(4).number(0).wide(0).number(u32::MAX).0;
+        let lie = Body::default().byte(5).maybe(None).number(0).number(4).number(0).wide(0).number(u32::MAX).0;
         assert_eq!(Fields(&lie).carried(), None);
     }
 }

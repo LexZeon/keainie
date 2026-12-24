@@ -179,7 +179,7 @@ pub struct Section<S> {
     /// 先预留的 section：哪些页提交过了。别的种类全都提交了，是 None
     committed: Option<Committed>,
     /// 几个进程共用的（ADR 0288）：拿着表里那一项
-    _link: Option<crate::shared::Link>,
+    link: Option<crate::shared::Link>,
     pub(crate) security: crate::security::Secured,
 }
 
@@ -197,8 +197,8 @@ impl<S: Source> Section<S> {
             attributes,
             size,
             committed,
-            _link: link,
-            security: Default::default(),
+            link,
+            security: crate::security::Secured::shared(record),
         })
     }
 }
@@ -224,8 +224,12 @@ impl<S> Section<S> {
         let Content::Plain(_) = self.content else { return None };
         Some(Shape { protect: self.protect, attributes: self.attributes, size: self.size })
     }
-    /// 别的进程交过来的：`source` 是同一块内存（同一个文件）
-    pub fn handed_over(source: S, shape: Shape) -> Section<S>
+    /// 在几个进程共用的表里的（有名字的），是哪一项
+    pub fn in_table(&self) -> Option<crate::shared::Shared> {
+        self.link.as_ref().map(crate::shared::Shared::from)
+    }
+    /// 别的进程交过来的：`source` 是同一块内存（同一个文件）；在共用的表里的，`record` 是那一项，描述符看它的
+    pub fn handed_over(source: S, shape: Shape, record: Option<&crate::shared::Record>) -> Section<S>
     where
         S: Source,
     {
@@ -237,8 +241,8 @@ impl<S> Section<S> {
             attributes,
             size,
             committed,
-            _link: None,
-            security: Default::default(),
+            link: record.map(crate::shared::Link::of),
+            security: record.map_or_else(Default::default, crate::security::Secured::shared),
         }
     }
     #[cfg(test)]
@@ -254,7 +258,7 @@ impl<S> Section<S> {
             attributes,
             size,
             committed,
-            _link: None,
+            link: None,
             security: Default::default(),
         }
     }
@@ -265,6 +269,7 @@ impl<S> Section<S> {
             kind: crate::shared::SharedKind::Section,
             state: u64::from(self.protect) | u64::from(self.attributes) << 32,
             extra: self.size,
+            security: Vec::new(),
         })
     }
     pub fn source(&self) -> &S {
@@ -350,21 +355,9 @@ pub struct Create {
     pub file: Handle,
 }
 
-/// 通用权限对应哪些（NtMapViewOfSection/generic_*、NtQuerySection/generic_rights）。
+/// 新建的句柄有哪些权限：通用权限对应哪些见 [`crate::security::Class`]（NtMapViewOfSection/generic_*、NtQuerySection/generic_rights）。
 pub fn specific_access(access: u32) -> u32 {
-    let mut specific = access & 0x00ff_ffff;
-    for (generic, rights) in [
-        (0x8000_0000, SECTION_QUERY | SECTION_MAP_READ),
-        (0x4000_0000, SECTION_MAP_WRITE),
-        (0x2000_0000, SECTION_MAP_EXECUTE),
-        (0x1000_0000, SECTION_ALL_ACCESS),
-        (0x0200_0000, SECTION_ALL_ACCESS),
-    ] {
-        if access & generic != 0 {
-            specific |= rights;
-        }
-    }
-    specific
+    crate::security::SECTION.specific(access)
 }
 
 /// `NtCreateSection`，没有名字的。返回新的句柄。
@@ -426,7 +419,7 @@ pub fn build<H: Host>(
             attributes: kind,
             size,
             committed,
-            _link: None,
+            link: None,
             security: Default::default(),
         }
     } else {
@@ -452,7 +445,7 @@ pub fn build<H: Host>(
                 attributes: SEC_IMAGE | SEC_FILE,
                 size,
                 committed: None,
-                _link: None,
+                link: None,
                 security: Default::default(),
             }));
         }
@@ -475,7 +468,7 @@ pub fn build<H: Host>(
             attributes: SEC_FILE,
             size,
             committed: None,
-            _link: None,
+            link: None,
             security: Default::default(),
         }
     };

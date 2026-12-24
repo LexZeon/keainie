@@ -415,7 +415,7 @@ impl Event {
             link: Some(Link::of(record)),
             moved: Moved::default(),
             pulses: pulse::Pulse::default(),
-            security: Default::default(),
+            security: security::Secured::shared(record),
         }
     }
     /// 要交给别的进程：本来只在这个进程里的，搬到 `shelf` 里新的一项（状态照抄），以后两边看的是同一个。答是哪一项，表满了是 None。
@@ -425,7 +425,8 @@ impl Event {
         if let Some(link) = self.link.as_ref().or_else(|| self.moved.get()?.link.as_ref()) {
             return Some(link.into());
         }
-        let record = shelf.nameless(shared::Fresh { state: 0, ..self.fresh() })?;
+        let fresh = shared::Fresh { state: 0, ..self.fresh() };
+        let record = self.security.move_to(|security| shelf.nameless(shared::Fresh { security, ..fresh }))?;
         let was = self.set.fetch_or(MOVED, Ordering::AcqRel);
         record.state.store(was & SET, Ordering::Release);
         let there = Event::shared(&record);
@@ -433,23 +434,13 @@ impl Event {
         self.moved.set(Box::new(there));
         shared
     }
-    /// 建共用的那一项时的样子
+    /// 建共用的那一项时的样子，描述符另外放
     pub fn fresh(&self) -> shared::Fresh {
         let kind = if self.auto_reset { shared::SharedKind::AutoEvent } else { shared::SharedKind::Event };
-        shared::Fresh { kind, state: self.is_set().into(), extra: 0 }
+        shared::Fresh { kind, state: self.is_set().into(), extra: 0, security: Vec::new() }
     }
     pub fn auto_reset(&self) -> bool {
         self.auto_reset
-    }
-    /// 程序要的权限换成事件的权限：GENERIC_ALL 是全部（文档「Generic Access Rights」，NtCreateEvent/generic_all）。
-    /// 别的通用权限对到哪几样没问过，照原样留着
-    pub fn specific_access(access: u32) -> u32 {
-        const GENERIC_ALL: u32 = 0x1000_0000;
-        if access & GENERIC_ALL != 0 {
-            access & !GENERIC_ALL | EVENT_ALL_ACCESS
-        } else {
-            access
-        }
     }
     /// 触发，返回原来触发了没有（文档「ZwSetEvent」的 PreviousState）。自动重置的在锁里改：全都要的正在一起复原时等它复原完，
     /// 不然会看到第一个已经复原、最后一个还没有，触发的那一下还会被它接着复原掉。放开锁以后才叫醒等着的
@@ -673,7 +664,7 @@ impl Semaphore {
             gate: Gate::shared(record),
             link: Some(Link::of(record)),
             moved: Moved::default(),
-            security: Default::default(),
+            security: security::Secured::shared(record),
         }
     }
     /// 是不是几个进程共用的（和 [`Event::is_shared`] 一样）
@@ -686,7 +677,9 @@ impl Semaphore {
         if let Some(link) = self.link.as_ref().or_else(|| self.moved.get()?.link.as_ref()) {
             return Some(link.into());
         }
-        let there = Semaphore::shared(&shelf.nameless(self.fresh())?);
+        let fresh = self.fresh();
+        let record = self.security.move_to(|security| shelf.nameless(shared::Fresh { security, ..fresh }))?;
+        let there = Semaphore::shared(&record);
         let shared = there.link.as_ref().map(shared::Shared::from);
         self.moved.set(Box::new(there));
         shared
@@ -697,6 +690,7 @@ impl Semaphore {
             kind: shared::SharedKind::Semaphore,
             state: u64::from(self.now() as u32),
             extra: self.max as u64,
+            security: Vec::new(),
         }
     }
     /// 现在的计数（`NtQuerySemaphore`）。锁着 `gate` 读：全都要的正在一个个拿时，等它拿完再读（Codex T-248：
@@ -721,15 +715,6 @@ impl Semaphore {
     }
     pub fn max(&self) -> i32 {
         self.max
-    }
-    /// GENERIC_ALL 是全部（和事件一样）；别的通用权限没问过，照原样
-    pub fn specific_access(access: u32) -> u32 {
-        const GENERIC_ALL: u32 = 0x1000_0000;
-        if access & GENERIC_ALL != 0 {
-            access & !GENERIC_ALL | SEMAPHORE_ALL_ACCESS
-        } else {
-            access
-        }
     }
     /// 放 n 个，返回原来的计数。n 按有符号的 4 字节看，要大于 0：0 和 0xFFFFFFFF（-1）都是 C000000D（/zero、/minus_one_bits，
     /// 文档「ReleaseSemaphore」：lReleaseCount 要大于 0；Wine 放 0 个答成功，真 Windows 不是）。

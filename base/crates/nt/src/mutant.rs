@@ -98,7 +98,7 @@ impl Mutant {
             state: Cell::Shared { word: record.state, shelf: record.shelf },
             link: Some(Link::of(record)),
             moved: Moved::default(),
-            security: Default::default(),
+            security: crate::security::Secured::shared(record),
         })
     }
     /// 要交给别的进程：搬到共享内存里（和 [`crate::Event::share`] 一样）。这个进程的线程拥有着的，还是它拥有
@@ -107,7 +107,7 @@ impl Mutant {
         if let Some(link) = self.link.as_ref().or_else(|| self.moved.get()?.link.as_ref()) {
             return Some(link.into());
         }
-        let record = shelf.nameless(Self::fresh())?;
+        let record = self.security.move_to(|security| shelf.nameless(shared::Fresh { security, ..Self::fresh() }))?;
         let State { owner, depth, abandoned } = self.view();
         // 拥有者换成带进程槽的；测试自己的 Mac 线程那种号只留低 32 位，和 `me` 算出来的一样
         let owner = owner.map(|id| shared::owner_id(shelf.me(), id));
@@ -123,7 +123,7 @@ impl Mutant {
     }
     /// 建共用的那一项时的样子：没人拥有。一开始就拥有的，建好以后再拿（[`Mutant::take`]）
     pub fn fresh() -> shared::Fresh {
-        shared::Fresh { kind: shared::SharedKind::Mutant, state: 0, extra: 0 }
+        shared::Fresh { kind: shared::SharedKind::Mutant, state: 0, extra: 0, security: Vec::new() }
     }
     /// 一开始就是调用的线程拥有的（NtCreateMutant 的 InitialOwner）
     pub fn owned_by_me(&self) -> bool {
@@ -304,16 +304,6 @@ impl Mutant {
             count: 1 - state.depth as i32,
             mine: state.owner.is_some_and(|owner| owner == self.me().0),
             abandoned: state.abandoned,
-        }
-    }
-
-    /// GENERIC_ALL 是全部（和事件一样）；别的通用权限没问过，照原样
-    pub fn specific_access(access: u32) -> u32 {
-        const GENERIC_ALL: u32 = 0x1000_0000;
-        if access & GENERIC_ALL != 0 {
-            access & !GENERIC_ALL | MUTANT_ALL_ACCESS
-        } else {
-            access
         }
     }
 }

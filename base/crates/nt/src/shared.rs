@@ -78,15 +78,22 @@ pub trait Shelf: Send + Sync {
         let _ = (index, serial);
         None
     }
+    /// 第 `index` 项（拿着它的「在用」）上的安全描述符，挨着放的样子，没有是空的。写到一半的进程没了、读不出来的答 None：
+    /// 叫的人不能当没有。叫的人锁着这一项的门（[`Record::gate`]）
+    fn security(&self, index: u32) -> Option<Vec<u8>>;
+    /// 换掉它，也锁着门。放不下的答 false，原来的不变
+    fn set_security(&self, index: u32, bytes: &[u8]) -> bool;
 }
 
 /// 新建的一项一开始的样子
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fresh {
     pub kind: SharedKind,
     pub state: u64,
     /// 信号量的上限
     pub extra: u64,
+    /// 安全描述符（[`Shelf::security`]）：和这一项一起放好，别的进程找得到这一项时就已经有了
+    pub security: Vec<u8>,
 }
 
 /// 表里的一项。宿主保证：这个进程还拿着它的 `user` 时，这一项不会给别的对象用；拿着 `holder` 时，名字还找得到。
@@ -283,6 +290,7 @@ pub(crate) mod tests {
         extra: u64,
         state: &'static AtomicU64,
         gate: &'static AtomicU64,
+        security: Mutex<Vec<u8>>,
         /// 哪几个槽有句柄、在用
         holders: Arc<Mutex<Vec<u32>>>,
         users: Arc<Mutex<Vec<u32>>>,
@@ -291,6 +299,13 @@ pub(crate) mod tests {
     pub(crate) struct FakeShelf {
         pub(crate) slot: u32,
         pub(crate) store: &'static Store,
+    }
+
+    impl Store {
+        /// 第 `index` 项的描述符换成 `bytes`，像写到一半的进程没了
+        pub(crate) fn break_security(&self, index: usize, bytes: Vec<u8>) {
+            *self.records.lock().unwrap()[index].security.lock().unwrap() = bytes;
+        }
     }
 
     /// 丢掉时把槽从名单上去掉
@@ -364,6 +379,7 @@ pub(crate) mod tests {
                 extra: fresh.extra,
                 state: Box::leak(Box::new(AtomicU64::new(fresh.state))),
                 gate: Box::leak(Box::new(AtomicU64::new(0))),
+                security: Mutex::new(fresh.security),
                 holders: Arc::default(),
                 users: Arc::default(),
             };
@@ -388,6 +404,18 @@ pub(crate) mod tests {
             let records = self.store.records.lock().unwrap();
             let record = self.record(index as usize, records.get(index as usize)?);
             (record.serial == serial).then_some(record)
+        }
+        fn security(&self, index: u32) -> Option<Vec<u8>> {
+            let records = self.store.records.lock().unwrap();
+            assert_ne!(records[index as usize].gate.load(Ordering::Relaxed), 0, "要锁着门");
+            let bytes = records[index as usize].security.lock().unwrap().clone();
+            (bytes != [0xff]).then_some(bytes)
+        }
+        fn set_security(&self, index: u32, bytes: &[u8]) -> bool {
+            let records = self.store.records.lock().unwrap();
+            assert_ne!(records[index as usize].gate.load(Ordering::Relaxed), 0, "要锁着门");
+            *records[index as usize].security.lock().unwrap() = bytes.to_vec();
+            true
         }
     }
 

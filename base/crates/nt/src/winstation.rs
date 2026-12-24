@@ -5,10 +5,11 @@
 //! 只有它能显示、能收到输入。真 Windows 的回答在 `tools/nt-answers/firefox/xsta.c`（题目名写在规则旁边）。
 //!
 //! 名字几个进程看到的一样：建出来的放在共用的表里（[`crate::shared::Shelf`]），最后一个句柄关了就没了（`desktop_gone`、`station_gone`）。
-//! 描述符、放不放别的账号的钩子只记在这个进程里。WinSta0 和它的两个桌面一直在，不进表。
+//! 描述符跟着表里那一项（[`Secured`]），几个进程看的是同一份；放不放别的账号的钩子只记在这个进程里。
+//! WinSta0 和它的两个桌面一直在，不进表，描述符也只在这个进程里。
 
 use crate::names::key;
-use crate::security::Secured;
+use crate::security::{Given, Secured};
 use crate::shared::{Fresh, Record, SharedKind, Shelf};
 use crate::Status;
 use std::any::Any;
@@ -89,11 +90,17 @@ fn same(a: &[u16], b: &str) -> bool {
 }
 
 impl UserObject {
-    fn new(kind: Kind, station: Vec<u16>, name: Vec<u16>, id: u64, shared: Option<&Record>) -> Arc<UserObject> {
+    /// `shared` 是共用的表里那一项，描述符也在那里；不在表里的，描述符是 `given`，没给的照默认的（`sd_station`、`sd_desktop`）
+    fn new(
+        kind: Kind,
+        station: Vec<u16>,
+        name: Vec<u16>,
+        id: u64,
+        shared: Option<&Record>,
+        given: Option<Given>,
+    ) -> Arc<UserObject> {
+        let security = shared.map_or_else(|| Secured::of_user(kind, given), Secured::shared);
         let shared = shared.map(|record| [record.user.clone(), record.holder.clone()]);
-        // 查得到描述符（`sd_station`、`sd_desktop`）：建的时候没给的照默认的
-        let security = Secured::default();
-        security.assign_user(kind, None);
         Arc::new(UserObject { kind, name, station, id, hooks: AtomicBool::new(false), security, _shared: shared })
     }
     pub fn kind(&self) -> Kind {
@@ -147,11 +154,6 @@ impl UserObject {
         }
     }
 
-    /// 新建的：程序给了描述符的照它的，没给的照默认的
-    pub fn secure(&self, given: Option<crate::security::Given>) {
-        self.security.assign_user(self.kind, given);
-    }
-
     /// 文档「SetUserObjectInformationW」的 UOI_FLAGS：放不放别的账号的钩子（只有桌面有；`set_flags_hook`）。别的类 87（`set_name`）
     pub fn set_flags(&self, index: u32, flags: u32) -> Result<(), u32> {
         if index != UOI_FLAGS {
@@ -191,8 +193,10 @@ impl Catalog {
     }
 
     fn built_in(&self, kind: Kind, station: &[u16], name: &str, id: u64) -> Arc<UserObject> {
-        self.once(kind, station, &units(name), || Some(UserObject::new(kind, station.to_vec(), units(name), id, None)))
-            .expect("一直在的那几个")
+        self.once(kind, station, &units(name), || {
+            Some(UserObject::new(kind, station.to_vec(), units(name), id, None, None))
+        })
+        .expect("一直在的那几个")
     }
 
     /// 这个进程里还拿着的那一个；没有就用 `make` 做的
@@ -241,8 +245,14 @@ impl Catalog {
         })
     }
 
-    /// 建，名字已经有了就是原来的那一个；答是不是已经有了（`create_again`、`desktop_again`）
-    pub fn create(&self, kind: Kind, station: &[u16], name: &[u16]) -> Result<(Arc<UserObject>, bool), Status> {
+    /// 建，名字已经有了就是原来的那一个；答是不是已经有了（`create_again`、`desktop_again`）。`given` 是新建的用的描述符，没给的照默认的
+    pub fn create(
+        &self,
+        kind: Kind,
+        station: &[u16],
+        name: &[u16],
+        given: Option<Given>,
+    ) -> Result<(Arc<UserObject>, bool), Status> {
         if name.is_empty() {
             return Err(Status::OBJECT_NAME_INVALID);
         }
@@ -252,7 +262,8 @@ impl Catalog {
         let wanted = shared_kind(kind);
         let mut existed = false;
         let object = self.once(kind, station, name, || {
-            let fresh = Fresh { kind: wanted, state: 0, extra: 0 };
+            let security = Secured::of_user(kind, given.clone()).handed();
+            let fresh = Fresh { kind: wanted, state: 0, extra: 0, security };
             let shared = self
                 .shelf
                 .get()
@@ -265,7 +276,7 @@ impl Catalog {
                 // 表里放不下：只在这个进程里。号从高处编，和表里的不重
                 None => {
                     let id = 1 << 63 | self.spare.fetch_add(1, Ordering::Relaxed);
-                    Some(UserObject::new(kind, station.to_vec(), name.to_vec(), id, None))
+                    Some(UserObject::new(kind, station.to_vec(), name.to_vec(), id, None, given))
                 }
             }
         });
@@ -281,7 +292,7 @@ impl Catalog {
         let spelled = record.shelf.names(directory(kind)).into_iter().find(|there| key(there) == key(&mine));
         let spelled = spelled.unwrap_or(mine);
         let name = &spelled[spelled.len() - name.len()..];
-        Some(UserObject::new(kind, station.to_vec(), name.to_vec(), record.serial + 1, Some(record)))
+        Some(UserObject::new(kind, station.to_vec(), name.to_vec(), record.serial + 1, Some(record), None))
     }
 
     /// 别的进程交过来的、`path` 说的（`窗口站\桌面`）那个桌面和它的窗口站。只有桌面名字的在 `station` 里找（`child_named`、`child_full`）
@@ -391,29 +402,29 @@ mod tests {
     #[test]
     fn a_new_station_is_empty_and_never_visible() {
         let (one, _) = two();
-        let (station, existed) = one.create(Kind::WindowStation, &[], &w("KeainieSta")).unwrap();
+        let (station, existed) = one.create(Kind::WindowStation, &[], &w("KeainieSta"), None).unwrap();
         assert!(!existed);
         assert_eq!(station.information(UOI_FLAGS, false).unwrap(), [0; 12]);
         assert_eq!(station.information(UOI_USER_SID, false), Ok(Vec::new()));
         assert!(names(&one, Some(&station)).is_empty());
-        let (again, existed) = one.create(Kind::WindowStation, &[], &w("keainieSTA")).unwrap();
+        let (again, existed) = one.create(Kind::WindowStation, &[], &w("keainieSTA"), None).unwrap();
         assert!(existed && Arc::ptr_eq(&again, &station), "同一个对象，描述符才是一份");
         assert_eq!(names(&one, None), ["WinSta0", "KeainieSta"]);
-        assert_eq!(one.create(Kind::Desktop, station.name(), &[]).unwrap_err(), Status::OBJECT_NAME_INVALID);
+        assert_eq!(one.create(Kind::Desktop, station.name(), &[], None).unwrap_err(), Status::OBJECT_NAME_INVALID);
     }
 
     /// `desktop_not_here`、`desktops_now`、`desktop_in_fresh_about`：桌面在哪个窗口站里算哪个的
     #[test]
     fn a_desktop_lives_in_its_station() {
         let (one, _) = two();
-        let (station, _) = one.create(Kind::WindowStation, &[], &w("Sta")).unwrap();
-        let (inside, _) = one.create(Kind::Desktop, station.name(), &w("Desk")).unwrap();
+        let (station, _) = one.create(Kind::WindowStation, &[], &w("Sta"), None).unwrap();
+        let (inside, _) = one.create(Kind::Desktop, station.name(), &w("Desk"), None).unwrap();
         assert!(one.find(Kind::Desktop, &w("WinSta0"), &w("Desk")).is_none());
         assert_eq!(names(&one, Some(&station)), ["Desk"]);
         assert_eq!(names(&one, Some(&one.interactive())), ["Default", "Winlogon"]);
         assert_eq!(inside.information(UOI_HEAPSIZE, false).unwrap(), 768u32.to_le_bytes());
         assert_eq!(inside.information(UOI_IO, false).unwrap(), [0; 4]);
-        let (outside, _) = one.create(Kind::Desktop, &w("WinSta0"), &w("Desk")).unwrap();
+        let (outside, _) = one.create(Kind::Desktop, &w("WinSta0"), &w("Desk"), None).unwrap();
         let ids = [inside.id(), outside.id(), one.input().id()];
         assert!(ids[0] != ids[1] && ids[0] != ids[2] && ids[1] != ids[2], "{ids:?}");
     }
@@ -422,8 +433,8 @@ mod tests {
     #[test]
     fn another_process_finds_the_same_desktop_by_path() {
         let (one, other) = two();
-        let (station, _) = one.create(Kind::WindowStation, &[], &w("Sta")).unwrap();
-        let (desktop, _) = one.create(Kind::Desktop, station.name(), &w("Desk")).unwrap();
+        let (station, _) = one.create(Kind::WindowStation, &[], &w("Sta"), None).unwrap();
+        let (desktop, _) = one.create(Kind::Desktop, station.name(), &w("Desk"), None).unwrap();
         let [there, seen] = other.open_path(&[], &desktop.path()).expect("那边找得到");
         assert_eq!((there.id(), seen.id()), (station.id(), desktop.id()));
         assert_eq!(String::from_utf16_lossy(&seen.path()), r"Sta\Desk");
@@ -439,12 +450,44 @@ mod tests {
         assert_eq!(names(&other, None), ["WinSta0"]);
     }
 
+    /// 描述符跟着共用的表里那一项：建的时候给的、没给照默认的，别的进程看到的都是同一份（firefox/desksd.c
+    /// 的 `share_desktop_there`、`share_desktop_after`）；一个进程关了又开，还是它
+    #[test]
+    fn another_process_sees_the_descriptor_of_a_desktop() {
+        let (one, other) = two();
+        let nobody = Secured::of_user(Kind::Desktop, Some(Given::nobody()));
+        let usual = Secured::of_user(Kind::Desktop, None);
+        for (name, given, wanted) in [("Closed", Some(Given::nobody()), nobody), ("Plain", None, usual)] {
+            let (desktop, _) = one.create(Kind::Desktop, &w("WinSta0"), &w(name), given).unwrap();
+            let there = other.find(Kind::Desktop, &w("WinSta0"), &w(name)).unwrap();
+            for object in [&desktop, &there] {
+                assert_eq!(object.security.read(), wanted.read(), "{name}");
+            }
+            // 已经有了的，再建时给的不看
+            let (again, existed) = other.create(Kind::Desktop, &w("WinSta0"), &w(name), Some(Given::nobody())).unwrap();
+            assert!(existed && again.security.read() == wanted.read());
+            drop((again, there));
+            let there = other.find(Kind::Desktop, &w("WinSta0"), &w(name)).unwrap();
+            assert_eq!(there.security.read(), wanted.read(), "{name}");
+        }
+    }
+
+    /// firefox/desksd.c 的 `share_station_there`、`share_desktop_there`：窗口站没有的位（80）不留在描述符里
+    #[test]
+    fn a_station_keeps_only_the_rights_it_has() {
+        for (kind, kept) in [(Kind::WindowStation, 0x2_0001), (Kind::Desktop, 0x2_0081)] {
+            let place = |mask| Secured::of_user(kind, Some(Given::everyone(mask)));
+            assert_eq!(place(0x2_0081).read(), place(kept).read(), "{kind:?}");
+            assert_ne!(place(0x2_0081).read(), place(0x2_0000).read(), "{kind:?}");
+        }
+    }
+
     /// `set_flags_hook`、`set_name`；没有共用的表（测试、单个进程）时也建得了、号不重
     #[test]
     fn flags_and_ids_without_a_shared_table() {
         let catalog = Catalog::default();
-        let (one, _) = catalog.create(Kind::Desktop, &w("WinSta0"), &w("One")).unwrap();
-        let (two, _) = catalog.create(Kind::Desktop, &w("WinSta0"), &w("Two")).unwrap();
+        let (one, _) = catalog.create(Kind::Desktop, &w("WinSta0"), &w("One"), None).unwrap();
+        let (two, _) = catalog.create(Kind::Desktop, &w("WinSta0"), &w("Two"), None).unwrap();
         assert!(one.id() != two.id() && one.id() != INPUT_DESKTOP && one.id() != WINLOGON_ID);
         assert_eq!(one.set_flags(UOI_NAME, 1), Err(87));
         assert_eq!(one.set_flags(UOI_FLAGS, 1), Ok(()));

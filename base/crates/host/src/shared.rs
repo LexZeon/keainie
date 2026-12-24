@@ -57,15 +57,15 @@ pub(crate) const SIZE: usize = RANGES_AT + ranges::ROOM;
 /// 每个槽「写过哪几页」用几个 64 位的字
 const PAGE_WORDS: usize = 3;
 // 桶和文件记录是整页（4096 + 4096 × 16 + 16384 × 40 = 724992 个字节，177 页），每个槽的页图放得下 177 页、放得进头里；
-// 有名字的对象接在后面（4096 + 1024 × 592，149 页），再后面是窗口句柄的段（2 页），都不记页图，新占到槽的人一项项看
+// 有名字的对象接在后面（4096 + 1024 × 1104，277 页），再后面是窗口句柄的段（2 页），都不记页图，新占到槽的人一项项看
 const _: () = assert!(
     NAMED_AT.is_multiple_of(4096)
         && NAMED_AT == 724_992
         && NAMED_AT / 4096 <= PAGE_WORDS * 64
         && PAGES_AT + SLOTS * PAGE_WORDS * 8 <= BUCKET_AT
         && SIZE.is_multiple_of(4096)
-        && RANGES_AT == 1_335_296
-        && SIZE == 1_343_488
+        && RANGES_AT == 1_859_584
+        && SIZE == 1_867_776
 );
 
 /// OFD 锁用的字节，在文件尾以后（Mac 上文件尾以后照样能锁）：表锁一个，每个槽一个
@@ -100,6 +100,8 @@ impl Kind {
 
 pub(crate) struct Shared {
     file: OwnedFd,
+    /// 表在哪个文件夹里：表里放不下的（[`named`] 的长描述符）放在它旁边
+    folder: std::path::PathBuf,
     base: *mut u8,
     /// 进程里的那一半表锁（OFD 锁是跟着打开的文件走的，同一个进程的几个线程挡不住彼此）
     table: Mutex<()>,
@@ -219,6 +221,7 @@ impl Shared {
         let _ = ofd(file.as_raw_fd(), TABLE_BYTE, libc::F_UNLCK, false);
         Ok(Shared {
             file,
+            folder: path.parent().unwrap_or(path).to_path_buf(),
             base: prepared?,
             table: Mutex::new(()),
             slot: OnceLock::new(),
