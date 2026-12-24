@@ -16,8 +16,6 @@ KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_RT=$runtime timeout 120 "$base" --ntdll-sta
 # 借来的 kernelbase 的 GetFileType 把网络设备当磁盘。这台 Mac 走无线，问的那台是有线的（main_entry2_medium）
 known='main_flags main_state main_unicast_v4 main_dhcp_server loop loop_state loop_metric loop_luid loop_unicast_v6 loop_unicast_v4'
 known="$known if_table_loop addr_table_main notify_interface notify_address device_type_0 device_type_c0000000 main_entry2_medium"
-# 电脑名的登记项还没有（GetNetworkParams 的主机名是空的）
-known="$known params"
 awk -F '\t' -v known="$known" '
     BEGIN { n = split(known, k, " "); for (i = 1; i <= n; i++) skip["Adapters/" k[i]] = 1 }
     FNR == NR { want[$1] = $2; next }
