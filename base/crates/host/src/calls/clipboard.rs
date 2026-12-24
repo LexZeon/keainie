@@ -37,7 +37,8 @@ const LOOK_EVERY: Duration = Duration::from_millis(250);
 
 /// 看见新的一回以后这么久里，再看都重新数一遍有哪几种（[`Seen`]）
 const SETTLE: Duration = Duration::from_millis(500);
-/// 隔一会儿看一眼的那条线程看见变了，先等一等再读，免得盯着的窗口收两次
+/// 看见变了，等 Mac 的程序放完最多多久：隔一会儿看一眼的那条线程先等这么久再读，免得盯着的窗口收两次；
+/// 程序打开时看见的是空的，等到有了或者过了这么久
 const LET_THEM_FINISH: Duration = Duration::from_millis(20);
 /// 主人走了、替它收拾 Mac 的剪贴板时，别的底座程序正打开着的最多等多久
 const TURN: Duration = Duration::from_secs(1);
@@ -322,7 +323,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !opening && crate::shared::shared().is_some_and(|shared| shared.clipboard_open_elsewhere()) {
             return;
         }
-        let Some((count, kinds)) = pasteboard::contents() else { return };
+        let Some((mut count, mut kinds)) = pasteboard::contents() else { return };
+        // Mac 的程序刚清空、还没放（它不认我们的「打开着」）：这时就给程序看，它会当剪贴板是空的。
+        // 真清空了的只头一回看见时等
+        let started = Instant::now();
+        let is_new = |count: i64| self.clipboard.board().seen.count != Some(count);
+        while opening && kinds.is_empty() && is_new(count) && started.elapsed() < LET_THEM_FINISH {
+            std::thread::sleep(Duration::from_millis(1));
+            let Some(again) = pasteboard::contents() else { return };
+            (count, kinds) = again;
+        }
         let (formats, whole) = formats_of(&kinds);
         let sources: Vec<(u32, ReadAs)> =
             formats.into_iter().filter_map(|(format, from)| Some((self.format_number(format)?, from))).collect();
