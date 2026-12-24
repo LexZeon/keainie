@@ -200,7 +200,9 @@ static void q_calls_thread(void)
     { ULARGE_INTEGER t1, t2; ULONG r1 = 0xa5, r2 = 0xa5, q1 = 0xa5, q2 = 0xa5; UCHAR seed[8]; memset(seed, 0xa5, 8); FILETIME now; ULARGE_INTEGER n;
       s = qc_NtAllocateUuids(&t1, &r1, &q1, seed); NTS s2 = qc_NtAllocateUuids(&t2, &r2, &q2, seed); GetSystemTimeAsFileTime(&now); n.LowPart = now.dwLowDateTime; n.HighPart = now.dwHighDateTime;
       LONGLONG gap = (LONGLONG)(n.QuadPart - t1.QuadPart);
-      SAY("NtAllocateUuids/two", "%08lX %08lX range_positive=%d seq_same=%d advances=%d", CODE(s), CODE(s2), r1 > 0 && r1 != 0xa5, q1 == q2, t2.QuadPart > t1.QuadPart);
+      /* 答成了，还是「只在本机唯一」（40020056，没有真网卡地址的机器），跟着机器走，同一版的 CI 机器两种都答过 */
+      SAY("info_uuids", "%08lX %08lX", CODE(s), CODE(s2));
+      SAY("NtAllocateUuids/two", "ok=%d same=%d range_positive=%d seq_same=%d advances=%d", s == 0 || CODE(s) == 0x40020056, s == s2, r1 > 0 && r1 != 0xa5, q1 == q2, t2.QuadPart > t1.QuadPart);
       SAY("NtAllocateUuids/time", "near_now=%d", gap > -100000000 && gap < 100000000);
       printf("info_uuids\tgap=%lld r=%lx,%lx q=%lx seed=%02x%02x%02x%02x%02x%02x%02x%02x\n", (long long)gap, (unsigned long)r1, (unsigned long)r2, (unsigned long)q1, seed[0] & 1, 0, 0, 0, 0, 0, seed[6], seed[7]); }
 }
