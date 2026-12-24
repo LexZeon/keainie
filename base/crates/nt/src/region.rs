@@ -182,36 +182,74 @@ impl Region {
     /// 每一行 y 看边和 y 的交点，`winding` 是 WINDING（绕的圈数不是 0 的在里面），不然是 ALTERNATE（隔一段算一段）；
     /// 一段 [左, 右) 里的整数点算进去，上边那一行算、下边那一行不算（真 Windows 的 `Window/rgn_polygon_*`）
     pub fn polygons(polys: &[&[(i32, i32)]], winding: bool) -> Region {
+        Self::scan(
+            polys.iter().map(|p| p.iter().map(|&(x, y)| (i64::from(x), i64::from(y)))),
+            1,
+            winding,
+            (i32::MIN, i32::MAX),
+        )
+    }
+
+    /// 28.4 定点的多边形（[`crate::path`] 压平了的）：取样的规矩和 [`Region::polygons`] 一样，只算 [`rows`.0, `rows`.1) 那些行
+    pub fn outline(polys: &[Vec<crate::path::Point>], winding: bool, rows: (i32, i32)) -> Region {
+        // 点可能在半格上：乘 2 就都是整数
+        const TWICE: f64 = 2.0;
+        let whole = |v: f64| (v * TWICE).round().clamp(-1e12, 1e12) as i64;
+        Self::scan(
+            polys.iter().map(|p| p.iter().map(|&(x, y)| (whole(x), whole(y)))),
+            (crate::path::PIXEL * TWICE) as i64,
+            winding,
+            rows,
+        )
+    }
+
+    /// 几个多边形（一个像素是 `unit`）在整数点上取样
+    fn scan<P: ExactSizeIterator<Item = (i64, i64)> + Clone>(
+        polys: impl Iterator<Item = P>,
+        unit: i64,
+        winding: bool,
+        rows: (i32, i32),
+    ) -> Region {
         // 每条边：上面的点、下面的点、往下走是 1 往上走是 -1；横的不要
         let mut edges: Vec<Edge> = Vec::new();
         for poly in polys {
-            for (i, &(x0, y0)) in poly.iter().enumerate() {
-                let (x1, y1) = poly[(i + 1) % poly.len()];
-                let (a, b) = ((i64::from(x0), i64::from(y0)), (i64::from(x1), i64::from(y1)));
-                match y0.cmp(&y1) {
+            for (a, b) in poly.clone().zip(poly.clone().cycle().skip(1)) {
+                match a.1.cmp(&b.1) {
                     std::cmp::Ordering::Less => edges.push((a, b, 1)),
                     std::cmp::Ordering::Greater => edges.push((b, a, -1)),
                     std::cmp::Ordering::Equal => {}
                 }
             }
         }
-        let Some(top) = edges.iter().map(|e| e.0 .1).min() else { return Region::empty() };
-        let bottom = edges.iter().map(|e| e.1 .1).max().unwrap_or(top);
+        // 从上往下排好，每一行只看碰得到的
+        edges.sort_unstable_by_key(|e| e.0 .1);
+        let up = |v: i64| -((-v).div_euclid(unit));
+        let Some(top) = edges.first().map(|e| up(e.0 .1).max(i64::from(rows.0))) else { return Region::empty() };
+        let bottom = edges.iter().map(|e| up(e.1 .1)).max().unwrap_or(top).min(i64::from(rows.1));
+        let (mut next, mut live): (usize, Vec<Edge>) = (0, Vec::new());
         let mut rects: Vec<Rect> = Vec::new();
         let mut last: (i64, Vec<Span>) = (i64::MIN, Vec::new());
         let mut band_start = 0usize;
-        for y in top..bottom {
+        for row in top..bottom {
+            let y = row * unit;
+            while let Some(edge) = edges.get(next).filter(|e| e.0 .1 <= y) {
+                live.push(*edge);
+                next += 1;
+            }
+            live.retain(|e| y < e.1 .1);
             // 交点 x = (分子 / 分母)，分母是正的
-            let mut cross: Vec<(i64, i64, i32)> = edges
+            let mut cross: Vec<(i128, i128, i32)> = live
                 .iter()
-                .filter(|((_, y0), (_, y1), _)| *y0 <= y && y < *y1)
-                .map(|&((x0, y0), (x1, y1), dir)| (x0 * (y1 - y0) + (y - y0) * (x1 - x0), y1 - y0, dir))
+                .map(|&((x0, y0), (x1, y1), dir)| {
+                    let [x0, y0, x1, y1, y] = [x0, y0, x1, y1, y].map(i128::from);
+                    (x0 * (y1 - y0) + (y - y0) * (x1 - x0), (y1 - y0) * i128::from(unit), dir)
+                })
                 .collect();
-            cross.sort_by(|a, b| (i128::from(a.0) * i128::from(b.1)).cmp(&(i128::from(b.0) * i128::from(a.1))));
-            let ceil = |(n, d, _): (i64, i64, i32)| -((-n).div_euclid(d));
+            cross.sort_by(|a, b| (a.0 * b.1).cmp(&(b.0 * a.1)));
+            let ceil = |(n, d, _): (i128, i128, i32)| -((-n).div_euclid(d));
             let mut spans: Vec<Span> = Vec::new();
-            let mut push = |l: i64, r: i64| {
-                let (l, r) = (clamp(l), clamp(r));
+            let mut push = |l: i128, r: i128| {
+                let [l, r] = [l, r].map(|v| v.clamp(i128::from(i32::MIN), i128::from(i32::MAX)) as i32);
                 if r <= l {
                     return;
                 }
@@ -237,82 +275,42 @@ impl Region {
                     push(ceil(*from), ceil(*to));
                 }
             }
-            let y = clamp(y) as i64;
+            let y = clamp(row);
             // 和上一行一样的接上去，不一样的另起一条带
-            if spans == last.1 && last.0 == y - 1 && !spans.is_empty() {
+            if spans == last.1 && last.0 == row - 1 && !spans.is_empty() {
                 for r in &mut rects[band_start..] {
-                    r.bottom = y as i32 + 1;
+                    r.bottom = y + 1;
                 }
             } else {
                 band_start = rects.len();
-                rects.extend(spans.iter().map(|&(l, r)| Rect {
-                    left: l,
-                    top: y as i32,
-                    right: r,
-                    bottom: y as i32 + 1,
-                }));
+                rects.extend(spans.iter().map(|&(l, r)| Rect { left: l, top: y, right: r, bottom: y + 1 }));
             }
-            last = (y, spans);
+            last = (row, spans);
         }
         Region { rects }
     }
 
-    /// 圆角矩形（文档「CreateRoundRectRgn」；「CreateEllipticRgn」就是角和整个一样大）：外框右、下各少 1，
-    /// 角的宽高取绝对值、夹到外框那么大，小于 2 的就是矩形（真 Windows 的 `Window/rgn_roundrect_*`、`rgn_ellipse_*`）。
-    /// 真 Windows 的角不是真的椭圆（比同样大的椭圆削得多、有的行左右差一格），还没拟合出来；这里用两个量调过的椭圆，
-    /// 在像素中心取样：半轴是宽高的一半少 0.8、四个角的圆心往里挪 0.4，43 种对得上 31 种，别的差一格（困难地图）
+    /// 圆角矩形区域（文档「CreateRoundRectRgn」）：和空笔画的圆角矩形一样（[`crate::path::Path::round_rectangle`]），角太小的就是
+    /// 矩形，右、下各少 1（真 Windows 的 `Window/rgn_roundrect_*`）
     pub fn round_rect(r: Rect, ellipse_width: i32, ellipse_height: i32) -> Region {
-        let (left, right) = (r.left.min(r.right), r.left.max(r.right));
-        let (top, bottom) = (r.top.min(r.bottom), r.top.max(r.bottom));
-        let (box_right, box_bottom) = (right.saturating_sub(1), bottom.saturating_sub(1));
-        if box_right <= left || box_bottom <= top {
-            return Region::empty();
-        }
-        let ew = i64::from(ellipse_width).abs().min(i64::from(right) - i64::from(left));
-        let eh = i64::from(ellipse_height).abs().min(i64::from(bottom) - i64::from(top));
-        if ew < 2 || eh < 2 {
-            return Region::rect(Rect { left, top, right: box_right, bottom: box_bottom });
-        }
-        const SHRINK: f64 = 0.8;
-        const INWARD: f64 = 0.4;
-        let (ew, eh) = (ew as f64, eh as f64);
-        let (a, b) = (ew / 2.0 - SHRINK, eh / 2.0 - SHRINK);
-        let left_center = f64::from(left) + ew / 2.0 - INWARD;
-        let right_center = f64::from(box_right) - ew / 2.0 + INWARD;
-        let top_center = f64::from(top) + eh / 2.0 - INWARD;
-        let bottom_center = f64::from(box_bottom) - eh / 2.0 + INWARD;
-        let mut rects: Vec<Rect> = Vec::new();
-        let mut band_start = 0;
-        let mut last: Option<(i32, i32, i32)> = None;
-        for y in top..box_bottom {
-            let middle = f64::from(y) + 0.5;
-            let dy = if middle < top_center {
-                top_center - middle
-            } else if middle > bottom_center {
-                middle - bottom_center
-            } else {
-                0.0
-            };
-            if b <= 0.0 || dy >= b {
-                continue;
-            }
-            let half = a * (1.0 - (dy / b) * (dy / b)).max(0.0).sqrt();
-            // 像素中心落在 [左, 右) 里的算进去
-            let l = ((left_center - half - 0.5 - 1e-9).ceil() as i64).max(i64::from(left)) as i32;
-            let rr = ((right_center + half - 0.5 - 1e-9).ceil() as i64).min(i64::from(box_right)) as i32;
-            if rr <= l {
-                continue;
-            }
-            match last {
-                Some((ll, lr, ly)) if ll == l && lr == rr && ly == y - 1 => rects[band_start].bottom = y + 1,
-                _ => {
-                    band_start = rects.len();
-                    rects.push(Rect { left: l, top: y, right: rr, bottom: y + 1 });
-                }
-            }
-            last = Some((l, rr, y));
-        }
-        Region { rects }
+        use crate::path::{Path, PIXEL};
+        let mut path = Path::default();
+        let b = Self::outside(r);
+        path.round_rectangle(b, f64::from(ellipse_width) * PIXEL, f64::from(ellipse_height) * PIXEL);
+        Self::outline(&path.polygons(), false, (i32::MIN, i32::MAX))
+    }
+
+    /// 椭圆区域（文档「CreateEllipticRgn」）：和空笔画的椭圆一样（真 Windows 的 `Window/rgn_ellipse_*`）
+    pub fn ellipse(r: Rect) -> Region {
+        let mut path = crate::path::Path::default();
+        path.ellipse(Self::outside(r));
+        Self::outline(&path.polygons(), false, (i32::MIN, i32::MAX))
+    }
+
+    /// 只填不描的外框（28.4）
+    fn outside(r: Rect) -> crate::path::Bounds {
+        let [left, top, right, bottom] = [r.left, r.top, r.right, r.bottom].map(|v| f64::from(v) * crate::path::PIXEL);
+        crate::path::Bounds::of(left, top, right, bottom).filled()
     }
 }
 
@@ -435,7 +433,7 @@ mod tests {
     }
 
     #[test]
-    fn round_rects_follow_windows_where_fitted() {
+    fn round_rects_follow_windows() {
         let text = |g: &Region| {
             g.rects()
                 .iter()
@@ -443,21 +441,43 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join(";")
         };
-        let ellipse = |l, t, rr, b| text(&Region::round_rect(r(l, t, rr, b), rr - l, b - t));
-        // 真 Windows 2022、2025 的 Window/rgn_ellipse_*、rgn_roundrect_*（对得上的那些）
+        let ellipse = |l, t, rr, b| text(&Region::ellipse(r(l, t, rr, b)));
+        // 真 Windows 2022、2025 的 Window/rgn_ellipse_*、rgn_roundrect_*
         assert_eq!(ellipse(0, 0, 10, 8), "4,0,5,1;1,1,8,3;0,3,9,4;1,4,8,6;4,6,5,7");
         assert_eq!(ellipse(0, 0, 7, 7), "2,0,4,1;1,1,5,2;0,2,6,4;1,4,5,5;2,5,4,6");
         assert_eq!(ellipse(0, 0, 24, 18), "10,0,13,1;6,1,17,2;4,2,19,3;3,3,20,4;2,4,21,5;1,5,22,8;0,8,23,9;1,9,22,12;2,12,21,13;3,13,20,14;4,14,19,15;6,15,17,16;10,16,13,17");
         assert_eq!(ellipse(-3, -2, 5, 6), "0,-2,1,-1;-2,-1,3,1;-3,1,4,2;-2,2,3,4;0,4,1,5");
-        assert_eq!(text(&Region::round_rect(r(10, 8, 0, 0), 10, 8)), ellipse(0, 0, 10, 8), "反着给的摆正");
+        assert_eq!(text(&Region::ellipse(r(10, 8, 0, 0))), ellipse(0, 0, 10, 8), "反着给的摆正");
         assert_eq!(ellipse(0, 0, 2, 2), "0,0,1,1");
-        assert!(Region::round_rect(r(0, 0, 3, 3), 3, 3).is_empty(), "2×2 的椭圆是空的");
-        assert!(Region::round_rect(r(0, 0, 1, 1), 1, 1).is_empty());
+        assert!(Region::ellipse(r(0, 0, 3, 3)).is_empty(), "2×2 的椭圆是空的");
+        assert!(Region::ellipse(r(0, 0, 1, 1)).is_empty());
         let round = |l, t, rr, b, w, h| text(&Region::round_rect(r(l, t, rr, b), w, h));
         assert_eq!(round(0, 0, 20, 12, 6, 6), "2,0,17,1;1,1,18,2;0,2,19,9;1,9,18,10;2,10,17,11");
         assert_eq!(round(0, 0, 10, 10, 0, 0), "0,0,9,9", "角小于 2 是矩形");
         assert_eq!(round(0, 0, 10, 10, -4, -4), "1,0,8,1;0,1,9,8;1,8,8,9", "角取绝对值");
         assert_eq!(round(0, 0, 16, 10, 8, 2), "1,0,14,1;0,1,15,8;1,8,14,9");
+        // 真 Windows 的整张 Window/rgn_roundrect_*，只差 10×10 里角 9×9 的那一道（角正好和框一样大，真的比整个椭圆平一点，还没弄明白）
+        let all: [([i32; 6], &str); 16] = [
+            ([0, 0, 20, 12, 6, 6], "2,0,17,1;1,1,18,2;0,2,19,9;1,9,18,10;2,10,17,11"),
+            ([0, 0, 10, 10, 0, 0], "0,0,9,9"),
+            ([0, 0, 10, 10, 20, 20], "4,0,5,1;1,1,7,2;1,2,8,4;0,4,9,5;1,5,8,7;1,7,7,8;4,8,5,9"),
+            ([0, 0, 12, 8, 4, 2], "1,0,10,1;0,1,11,6;1,6,10,7"),
+            ([0, 0, 9, 9, 3, 3], "1,0,7,1;0,1,8,7;1,7,7,8"),
+            ([0, 0, 10, 10, 10, 10], "4,0,5,1;1,1,7,2;1,2,8,4;0,4,9,5;1,5,8,7;1,7,7,8;4,8,5,9"),
+            ([0, 0, 10, 10, 4, 4], "1,0,8,1;0,1,9,8;1,8,8,9"),
+            ([0, 0, 10, 10, 5, 5], "2,0,7,1;1,1,8,2;0,2,9,7;1,7,8,8;2,8,7,9"),
+            ([0, 0, 12, 8, 3, 3], "1,0,10,1;0,1,11,6;1,6,10,7"),
+            ([0, 0, 20, 12, 7, 5], "3,0,16,1;1,1,18,2;0,2,19,9;1,9,18,10;3,10,16,11"),
+            ([0, 0, 16, 10, 8, 2], "1,0,14,1;0,1,15,8;1,8,14,9"),
+            ([0, 0, 10, 10, 1, 1], "0,0,9,9"),
+            ([0, 0, 10, 10, 2, 2], "1,0,8,1;0,1,9,8;1,8,8,9"),
+            ([0, 0, 10, 10, -4, -4], "1,0,8,1;0,1,9,8;1,8,8,9"),
+            ([12, 8, 0, 0, 4, 4], "1,0,10,1;0,1,11,6;1,6,10,7"),
+            ([0, 0, 30, 20, 12, 8], "5,0,24,1;2,1,27,2;1,2,28,4;0,4,29,15;1,15,28,17;2,17,27,18;5,18,24,19"),
+        ];
+        for ([l, t, rr, b, w, h], want) in all {
+            assert_eq!(round(l, t, rr, b, w, h), want, "{l},{t},{rr},{b} 角 {w}×{h}");
+        }
     }
 
     #[test]

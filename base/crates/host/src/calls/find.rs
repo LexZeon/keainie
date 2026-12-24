@@ -13,6 +13,7 @@ const HWND_MESSAGE: u64 = -3i64 as u64;
 /// NtUserCallNoParam 的子号（接口照 Wine 的 ntuser.h）
 const NO_PARAM_GET_DESKTOP_WINDOW: u32 = 0;
 const NO_PARAM_GET_DIALOG_BASE_UNITS: u32 = 1;
+const NO_PARAM_GET_LAST_INPUT_TIME: u32 = 2;
 const NO_PARAM_EXITING_THREAD: u32 = 7;
 const NO_PARAM_THREAD_DETACH: u32 = 8;
 
@@ -24,12 +25,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 最后一格放 HWND_BOTTOM；放不下答 STATUS_BUFFER_TOO_SMALL，告诉它要几格
     pub(super) fn build_hwnd_list(&self, a: &Arguments) -> Status {
         let (hwnd, children, thread) = (a.get(1), a.get(2) as u32 != 0, a.get(4) as u32);
+        if let Some(process) = self.owner_abroad(hwnd).filter(|_| a.get(0) == 0) {
+            return self.give_list(a, &self.list_abroad(a, Some(process)));
+        }
         let thread = (thread != 0).then_some(u64::from(thread));
         let list = if a.get(0) != 0 || hwnd == 0 {
             if children {
                 Vec::new()
             } else {
-                self.windows.desktop_children(thread)
+                // 整个桌面的：别的进程的接在后面（`enum`、`enum_thread`）。还没做：几个进程的窗口谁在上面
+                let mut all = self.windows.desktop_children(thread);
+                if thread.is_none() || all.is_empty() {
+                    all.extend(self.list_abroad(a, None));
+                }
+                all
             }
         } else if hwnd as u32 == DESKTOP {
             if children {
@@ -60,6 +69,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     .collect()
             }
         };
+        self.give_list(a, &list)
+    }
+
+    /// 把列出来的写到 `NtUserBuildHwndList` 的参数说的地方
+    fn give_list(&self, a: &Arguments, list: &[u32]) -> Status {
         let need = list.len() as u64 + 1;
         if a.get(7) != 0 && !self.memory.write(a.get(7), &(need as u32).to_le_bytes()) {
             return Status::ACCESS_VIOLATION;
@@ -117,10 +131,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     Some(buffer as u16)
                 } else {
                     let Ok(name) = self.unicode_string(at) else { return Status(0) };
-                    match self.user_atoms.find(&name) {
-                        Ok(atom) if !name.is_empty() => Some(atom),
-                        _ => return Status(0),
-                    }
+                    // 这个进程没注册过的类：这边没有（没有哪个窗口的类是 0），别的进程里还要找
+                    Some(self.user_atoms.find(&name).ok().filter(|_| !name.is_empty()).unwrap_or(0))
                 }
             }
         };
@@ -132,11 +144,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             },
         };
         let found = list[start.min(list.len())..].iter().copied().find(|&h| {
+            // 类名不看版本（真 Windows 的 `Window/cv_find_*`）
             self.windows.with(u64::from(h), |w| {
-                class.is_none_or(|c| c == w.class) && title.as_ref().is_none_or(|t| *t == fold(&w.text))
+                class.is_none_or(|c| c == w.class || c == self.classes.base(w.class))
+                    && title.as_ref().is_none_or(|t| *t == fold(&w.text))
             }) == Some(true)
         });
-        Status(found.unwrap_or(0))
+        // 这边没有的，别的进程里找（`find`、`find_message`）
+        let everywhere = after == 0 && (parent == 0 || parent == HWND_MESSAGE || parent as u32 == DESKTOP);
+        Status(found.unwrap_or_else(|| if everywhere { self.find_abroad(a) } else { 0 }))
     }
 
     /// NtUserCallNoParam(子号)：桌面窗口、对话框基本单位；别的每种说一次、答「还没做」
@@ -145,6 +161,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             NO_PARAM_GET_DESKTOP_WINDOW => Status(DESKTOP),
             // 文档「GetDialogBaseUnits」：低 16 位横、高 16 位竖（真 Windows 的 `Window/desktop_window` 的 units）
             NO_PARAM_GET_DIALOG_BASE_UNITS => Status(16 << 16 | 8),
+            // 文档「GetLastInputInfo」：最后一次有输入时的 GetTickCount（`Window/mo_lock` 的 input）；整个 Mac 的，和真的一样不分程序
+            NO_PARAM_GET_LAST_INPUT_TIME => {
+                Status(Self::tick_count().wrapping_sub(crate::display::idle_milliseconds()))
+            }
             // 线程要走了：先说一声（借来的 user32 接着调 ThreadDetach）
             NO_PARAM_EXITING_THREAD => Status(0),
             NO_PARAM_THREAD_DETACH => {
@@ -214,7 +234,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 窗口的类名：整数原子的是「#号」（自带的对话框类是 #32770，真 Windows 的 `Window/builtin_n32770`）
     fn class_name_of(&self, hwnd: u64) -> Option<Vec<u16>> {
-        let atom = if hwnd as u32 == DESKTOP { 32769 } else { self.windows.with(hwnd, |w| w.class)? };
+        let atom =
+            if hwnd as u32 == DESKTOP { 32769 } else { self.classes.base(self.windows.with(hwnd, |w| w.class)?) };
         if atom < 0xC000 {
             return Some(format!("#{atom}").encode_utf16().collect());
         }
@@ -296,14 +317,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn thread_detach(&self) {
         let me = Self::thread_id();
         self.pointer.forget_thread(me);
-        let mut gone = self.windows.desktop_children(Some(me));
-        gone.extend(
-            self.windows
-                .message_windows()
-                .into_iter()
-                .filter(|&h| self.windows.with(u64::from(h), |w| w.thread) == Some(me)),
-        );
-        for top in gone {
+        // 建在别的线程窗口里的子窗口也收：留着的话，再给它发消息的人等一条已经没了的线程
+        for top in self.windows.of_thread(me) {
             for child in self.windows.descendants(top, None).into_iter().rev() {
                 self.forget_window(child);
             }
@@ -312,6 +327,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             self.forget_window(top);
         }
+        self.clipboard_thread_gone(me);
+        // 别的线程发来、没做的和做到一半的没人答了，叫醒等着的
+        let queue = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&me);
+        if let Some(mut queue) = queue {
+            let _queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            queue.close();
+        }
+        self.notify_queues();
     }
 }
 
@@ -360,7 +383,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// NtUserGetGUIThreadInfo(线程号, GUITHREADINFO *)（文档「GetGUIThreadInfo」）：线程号是 0 的是前台窗口的线程。
-    /// 有活动窗口和焦点；鼠标捕获、菜单、拖动、光标插入点还没有，都是 0。cbSize 不对答 FALSE、错误码 87
+    /// 有活动窗口、焦点、鼠标捕获和插入符（在哪个窗口、那块矩形，显示着的标志带 GUI_CARETBLINKING，真 Windows 2025 的
+    /// `Window/mo_caret`）；菜单、拖动还没有，都是 0。cbSize 不对答 FALSE、错误码 87
     pub(super) fn gui_thread_info(&self, a: &Arguments) -> Status {
         const SIZE: usize = 72;
         let at = a.get(1);
@@ -382,6 +406,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         info[8..16].copy_from_slice(&u64::from(focus.active).to_le_bytes());
         info[16..24].copy_from_slice(&u64::from(focus.focus).to_le_bytes());
         info[24..32].copy_from_slice(&u64::from(focus.capture).to_le_bytes());
+        let caret = {
+            let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            queues.get(&thread).and_then(|q| q.caret.info())
+        };
+        if let Some((window, shown, rect)) = caret {
+            info[4..8].copy_from_slice(&u32::from(shown).to_le_bytes());
+            info[48..56].copy_from_slice(&u64::from(window).to_le_bytes());
+            info[56..72].copy_from_slice(&rect_bytes(rect));
+        }
         Status(u32::from(self.memory.write(at, &info)))
     }
 }

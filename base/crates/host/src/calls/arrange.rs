@@ -12,16 +12,17 @@ const ERROR_INVALID_DWP_HANDLE: u32 = 1405;
 const ERROR_INVALID_PARAMETER: u32 = 87;
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
-    /// 窗口在、是这条线程的：答完整的句柄。不在的设 1400 答 Err(Status(0))；别的线程的还没做
-    pub(super) fn own_window(&self, handle: u64) -> Result<u32, Status> {
-        let Some((full, thread)) = self.windows.full(handle).zip(self.windows.with(handle, |w| w.thread)) else {
+    /// 窗口在：答完整的句柄。不在的设 1400 答 Err(Status(0))。别的线程的窗口一样摆，消息由 [`Calls::ask`] 送过去
+    pub(super) fn real_window(&self, handle: u64) -> Result<u32, Status> {
+        self.windows.full(handle).ok_or_else(|| {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
-            return Err(Status(0));
-        };
-        if thread != Self::thread_id() {
-            return Err(Status::NOT_IMPLEMENTED);
-        }
-        Ok(full)
+            Status(0)
+        })
+    }
+
+    /// 是这条线程的窗口
+    pub(super) fn owns(&self, hwnd: u32) -> bool {
+        self.windows.with(u64::from(hwnd), |w| w.thread) == Some(Self::thread_id())
     }
 
     /// `NtUserMoveWindow(窗口, x, y, 宽, 高, 重画)`（文档「MoveWindow」）：照 SetWindowPos 不改 Z 序、不激活那样摆，
@@ -31,7 +32,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
         }
-        let full = match self.own_window(a.get(0)) {
+        let full = match self.real_window(a.get(0)) {
             Ok(full) => full,
             Err(status) => return status,
         };
@@ -55,7 +56,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 句柄不对设 1405 答 0；窗口不在设 1400 答 0，攒下的那一份留着，照样能 End（真 Windows 的 `Window/layout_defer_bad_window`）
     pub(super) fn defer_window_pos(&self, a: &Arguments) -> Status {
         let handle = a.get(0) as u32;
-        let full = match self.own_window(a.get(1)) {
+        let full = match self.real_window(a.get(1)) {
             Ok(full) => full,
             Err(status) => return status,
         };
@@ -102,7 +103,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
         }
-        let full = match self.own_window(a.get(0)) {
+        let full = match self.real_window(a.get(0)) {
             Ok(full) => full,
             Err(status) => return status,
         };
@@ -116,17 +117,28 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
             },
         };
-        let hwnd = u64::from(full);
         if parent == full || (parent != 0 && self.windows.descendants(full, None).contains(&parent)) {
             self.set_last_error(ERROR_INVALID_PARAMETER);
             return Status(0);
         }
-        let Some((style, old_parent, window)) = self.windows.with(hwnd, |w| (w.style, w.parent, w.window)) else {
-            return Status(0);
-        };
+        let done = self.by_owner(full, base_nt::letter::Act::Parent(parent));
+        let old = done.or_else(|| self.change_parent(full, parent, false)).unwrap_or(0);
+        if old == 0 && self.windows.full(full.into()).is_some() {
+            // 轮到它换的时候新父窗口已经没了、成了它自己的子孙：真 Windows 2025 答 0、错误码 87，窗口照旧
+            self.set_last_error(ERROR_INVALID_PARAMETER);
+        }
+        Status(old)
+    }
+
+    /// [`Calls::set_parent`] 做的事，在窗口自己的线程上；答旧的父窗口，换不成答 0。`outside`：是别的线程请它换的
+    /// （[`Placing::outside`]）
+    pub(super) fn change_parent(&self, full: u32, parent: u32, outside: bool) -> Option<u32> {
+        use base_nt::window::*;
+        let hwnd = u64::from(full);
+        let (style, old_parent, window) = self.windows.with(hwnd, |w| (w.style, w.parent, w.window))?;
         let visible = style & WS_VISIBLE != 0;
         if visible {
-            self.show(full, style, SW_HIDE);
+            self.show_here(full, style, SW_HIDE, outside);
         }
         let origin = |p: u32| match p {
             0 => Some((0, 0)),
@@ -134,8 +146,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         let (x, y) =
             origin(old_parent).map_or((window.left, window.top), |(ox, oy)| (window.left - ox, window.top - oy));
-        if self.windows.set_parent(hwnd, parent).is_none() {
-            return Status(0);
+        let changed = self.windows.set_parent(hwnd, parent).is_some();
+        if !changed {
+            if visible {
+                self.show_here(full, self.windows.with(hwnd, |w| w.style)?, SW_SHOW, outside);
+            }
+            return Some(0);
         }
         // 顶层的换成子窗口：Mac 那一半拿掉；换到桌面上的看得见时 [`Calls::place`] 再建
         if parent != 0 {
@@ -143,13 +159,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             drop(mac);
         }
         // 照原来相对父窗口的位置摆进新父窗口（x、y 从新父窗口的客户区算），边框重算（真 Windows 的 `Window/layout_parent`：
-        // WM_WINDOWPOSCHANGING 的标志是 0025）
-        self.place(full, 0, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+        // WM_WINDOWPOSCHANGING 的标志是 0025；别的线程来换的是 0005，`xact_set_parent`）
+        let flags = SWP_NOSIZE | SWP_NOZORDER | if outside { 0 } else { SWP_FRAMECHANGED };
+        self.place_as(&[WindowPos { hwnd, after: 0, x, y, cx: 0, cy: 0, flags }], None, !outside, outside);
         if visible {
             if let Some(style) = self.windows.with(hwnd, |w| w.style) {
-                self.show(full, style, SW_SHOW);
+                self.show_here(full, style, SW_SHOW, outside);
             }
         }
-        Status(if old_parent == 0 { DESKTOP } else { old_parent })
+        Some(if old_parent == 0 { DESKTOP } else { old_parent })
     }
 }

@@ -39,6 +39,15 @@ pub fn active() -> bool {
     false
 }
 
+/// 这条线程在回调里结束了自己（ExitThread），正一层层往回走（ADR 0232）：最外面那次系统调用回答完才真的结束，
+/// 所以等消息的不能再等下去，做到哪里都马上回去
+pub fn ending() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return crate::thread::ending();
+    #[cfg(not(target_arch = "x86_64"))]
+    false
+}
+
 /// `NtCallbackReturn`：这次系统调用回去时，带着 `status`、`data` 回到最里面那一层开回调的地方。
 /// 没有开着的回调答 `STATUS_NO_CALLBACK_ACTIVE`，照常回去。
 pub fn callback_return(status: u32, data: Vec<u8>) -> Status {

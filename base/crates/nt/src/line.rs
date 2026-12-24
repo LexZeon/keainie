@@ -109,6 +109,11 @@ impl Pen {
         self.style & crate::gdi::PS_TYPE_MASK == crate::gdi::PS_GEOMETRIC
     }
 
+    /// 整条一起画的：粗笔，和两头不是圆的几何笔
+    pub fn is_wide(&self) -> bool {
+        self.thickness() > 1 || self.geometric() && self.style & 0xf00 != PS_ENDCAP_ROUND
+    }
+
     /// 什么也不画的笔
     pub fn is_null(&self) -> bool {
         self.style & 0xf == PS_NULL
@@ -382,6 +387,81 @@ pub fn thin(plot: &mut Plot, from: (i32, i32), to: (i32, i32), pen: &Pen, back: 
     }
 }
 
+/// 细线，两头是 28.4 定点（[`crate::path`]；从 `from` 到 `to`，不含终点）。照文档「Cosmetic Lines」的菱形：主方向上每一格取离线最近的那点
+/// （正好一半的取左、上），线在 (起点, 终点] 之间走出那一点的菱形才画。两头是整数的和 [`walk`] 一样（单元测试）。答一共几点（不管裁剪）
+pub fn walk_fixed(
+    from: crate::path::Point,
+    to: crate::path::Point,
+    clip: Rect,
+    mut f: impl FnMut(u64, i32, i32),
+) -> u64 {
+    /// 控制点可能在半格上：一个像素分 32 份就都是整数
+    const PIXEL: i128 = 32;
+    const HALF: i128 = PIXEL / 2;
+    let whole = |v: f64| (v * (PIXEL as f64 / crate::path::PIXEL)).round().clamp(-1e12, 1e12) as i128;
+    let (from, to) = ((whole(from.0), whole(from.1)), (whole(to.0), whole(to.1)));
+    if from == to {
+        return 0;
+    }
+    let across = (to.0 - from.0).abs() >= (to.1 - from.1).abs();
+    // 主方向 a、次方向 b
+    let turn = |p: (i128, i128)| if across { p } else { (p.1, p.0) };
+    let ((a0, b0), (a1, b1)) = (turn(from), turn(to));
+    let (length, sign, drop) = ((a1 - a0).abs(), (a1 - a0).signum(), b1 - b0);
+    // 主方向第 a 格画在次方向第几格；不画的答 None
+    let cell = |a: i128| {
+        // 线在这一格的次坐标、离最近的那点多远，都乘了 length
+        let at = b0 * length + (a * PIXEL - a0) * sign * drop;
+        let b = -(-(at - HALF * length)).div_euclid(PIXEL * length);
+        let off = at - b * PIXEL * length;
+        // 从这一格的中心往前走多少出菱形：分子、分母
+        let (n, d) = if off + HALF * drop >= 0 && length + drop > 0 {
+            (HALF * length - off, length + drop)
+        } else {
+            (HALF * length + off, length - drop)
+        };
+        let out = (a * PIXEL - a0) * sign * d + n;
+        (out > 0 && out <= length * d).then_some(b)
+    };
+    // 画的格子是连着的一段，头尾离端点不到两格
+    const NEAR: i128 = 3;
+    let (head, tail) = (a0.div_euclid(PIXEL), a1.div_euclid(PIXEL));
+    let Some(first) = (-NEAR..=NEAR).map(|i| head + i * sign).find(|&a| cell(a).is_some()) else { return 0 };
+    let Some(last) = (-NEAR..=NEAR).map(|i| tail - i * sign).find(|&a| cell(a).is_some()) else { return 0 };
+    let (low, high) = if across { (clip.left, clip.right) } else { (clip.top, clip.bottom) };
+    let (low, high) = (i128::from(low), i128::from(high) - 1);
+    let (enter, leave) = if sign > 0 { (first.max(low), last.min(high)) } else { (first.min(high), last.max(low)) };
+    let mut a = enter;
+    while low <= high && (leave - a) * sign >= 0 {
+        if let Some(b) = cell(a) {
+            let (x, y) = if across { (a, b) } else { (b, a) };
+            let fit = |v: i128| v.clamp(i128::from(i32::MIN), i128::from(i32::MAX)) as i32;
+            f(((a - first) * sign) as u64, fit(x), fit(y));
+        }
+        a += sign;
+    }
+    ((last - first) * sign + 1).max(0) as u64
+}
+
+/// 画一条 28.4 定点的细路（压平了的点，见 [`walk_fixed`]）：虚线的节拍从 `dash` 接着走
+pub fn thin_fixed(plot: &mut Plot, points: &[crate::path::Point], pen: &Pen, back: Option<u32>, dash: &mut u64) {
+    let dashes = pen.dashes();
+    for pair in points.windows(2) {
+        let at = *dash;
+        let count = walk_fixed(pair[0], pair[1], plot.clip_dc(), |k, x, y| match &dashes {
+            Some(d) if !dash_on(d, at + k) => {
+                if let Some(b) = back {
+                    plot.point(x, y, b);
+                }
+            }
+            _ => plot.point(x, y, pen.pixel),
+        });
+        if dashes.is_some() {
+            *dash = dash.wrapping_add(count);
+        }
+    }
+}
+
 /// 宽 `width` 的线在 `c` 上盖住 [c - a, c + b]：(a, b) = (宽/2, (宽-1)/2)。偶数宽的往左、往上多半格
 pub fn reach(width: i32) -> (i32, i32) {
     let w = width.max(1);
@@ -578,22 +658,36 @@ pub fn wide(plot: &mut Plot, points: &[(i32, i32)], pen: &Pen) {
     }
 }
 
-/// `Rectangle`（文档「Rectangle」；`r` 摆正过）：`pen` 是 None 或空笔时只填 [左, 右-1)×[上, 下-1)；
-/// 细笔先填 [左+1, 右-1)×[上+1, 下-1) 再从右上角起往左、逆时针画四段线（虚线从头来）；粗笔填中间，再画方角的一圈，
-/// PS_INSIDEFRAME 的整个缩在 `r` 里面。`brush` 是 None 的不填
-pub fn rectangle(plot: &mut Plot, r: Rect, pen: Option<&Pen>, brush: Option<u32>, back: Option<u32>) {
-    let pen = pen.filter(|p| !p.is_null());
-    let Some(pen) = pen else {
-        if let Some(b) = brush {
-            plot.fill(Rect { left: r.left, top: r.top, right: r.right - 1, bottom: r.bottom - 1 }, b);
+/// `Rectangle`（文档「Rectangle」；`r` 摆正过）里面用画刷填的那块：`pen` 是 None 或空笔时是 [左, 右-1)×[上, 下-1)，细笔的缩一圈，
+/// 粗笔的是一圈里面剩下的（可能是空的）
+pub fn rectangle_inside(r: Rect, pen: Option<&Pen>) -> Rect {
+    match pen.filter(|p| !p.is_null()) {
+        None => Rect { left: r.left, top: r.top, right: r.right - 1, bottom: r.bottom - 1 },
+        Some(pen) if pen.thickness() == 1 => {
+            Rect { left: r.left + 1, top: r.top + 1, right: r.right - 1, bottom: r.bottom - 1 }
         }
-        return;
+        Some(pen) => thick_ring(r, pen).1,
+    }
+}
+
+/// 粗笔描的矩形：一圈的外边、里边。中线在 [左, 右-1]×[上, 下-1]；PS_INSIDEFRAME 先缩到外边正好是 `r`
+fn thick_ring(r: Rect, pen: &Pen) -> (Rect, Rect) {
+    let (a, b) = reach(pen.thickness());
+    let inside = pen.style & 0xf == PS_INSIDEFRAME;
+    let (l, t, rr, bb) = if inside {
+        (r.left + a, r.top + a, r.right - 1 - b, r.bottom - 1 - b)
+    } else {
+        (r.left, r.top, r.right - 1, r.bottom - 1)
     };
-    let width = pen.thickness();
-    if width == 1 {
-        if let Some(b) = brush {
-            plot.fill(Rect { left: r.left + 1, top: r.top + 1, right: r.right - 1, bottom: r.bottom - 1 }, b);
-        }
+    let outer = if inside { r } else { Rect { left: l - a, top: t - a, right: rr + b + 1, bottom: bb + b + 1 } };
+    (outer, Rect { left: l + b + 1, top: t + b + 1, right: rr - a, bottom: bb - a })
+}
+
+/// `Rectangle` 的边框（里面先用画刷填 [`rectangle_inside`]）：细笔从右上角起往左、逆时针画四段线（虚线从头来），
+/// 粗笔画方角的一圈，PS_INSIDEFRAME 的整个缩在 `r` 里面；空笔不画
+pub fn rectangle(plot: &mut Plot, r: Rect, pen: Option<&Pen>, back: Option<u32>) {
+    let Some(pen) = pen.filter(|p| !p.is_null()) else { return };
+    if pen.thickness() == 1 {
         let (l, t, rr, bb) = (r.left, r.top, r.right - 1, r.bottom - 1);
         let corners = [(rr, t), (l, t), (l, bb), (rr, bb), (rr, t)];
         let mut beat = 0;
@@ -602,28 +696,13 @@ pub fn rectangle(plot: &mut Plot, r: Rect, pen: Option<&Pen>, brush: Option<u32>
         }
         return;
     }
-    let (a, b) = reach(width);
-    // 一圈的中线在 [左, 右-1]×[上, 下-1]；PS_INSIDEFRAME 先缩到外边正好是 r
-    let (l, t, rr, bb) = if pen.style & 0xf == PS_INSIDEFRAME {
-        (r.left + a, r.top + a, r.right - 1 - b, r.bottom - 1 - b)
-    } else {
-        (r.left, r.top, r.right - 1, r.bottom - 1)
-    };
-    let outer = if pen.style & 0xf == PS_INSIDEFRAME {
-        r
-    } else {
-        Rect { left: l - a, top: t - a, right: rr + b + 1, bottom: bb + b + 1 }
-    };
+    let (outer, inner) = thick_ring(r, pen);
     if is_empty(&outer) {
         return;
     }
-    let inner = Rect { left: l + b + 1, top: t + b + 1, right: rr - a, bottom: bb - a };
     if is_empty(&inner) {
         plot.fill(outer, pen.pixel);
         return;
-    }
-    if let Some(color) = brush {
-        plot.fill(inner, color);
     }
     // 一圈：上、下两条整行，左右两块
     plot.fill(Rect { left: outer.left, top: outer.top, right: outer.right, bottom: inner.top }, pen.pixel);
@@ -636,6 +715,37 @@ pub fn rectangle(plot: &mut Plot, r: Rect, pen: Option<&Pen>, brush: Option<u32>
 mod tests {
     use super::*;
     use crate::paint::{pixel, ternary};
+
+    /// 先填里面再描边，和宿主画的次序一样
+    fn boxed(plot: &mut Plot, r: Rect, pen: Option<&Pen>, brush: Option<u32>) {
+        let inside = rectangle_inside(r, pen);
+        if let Some(color) = brush.filter(|_| !is_empty(&inside)) {
+            plot.fill(inside, color);
+        }
+        rectangle(plot, r, pen, None);
+    }
+
+    #[test]
+    fn fixed_lines_with_whole_ends_are_the_same_lines() {
+        let clip = Rect { left: -30, top: -30, right: 30, bottom: 30 };
+        for to in (-9..=9).flat_map(|x| (-9..=9).map(move |y| (x, y))) {
+            let from = (2, -1);
+            let (mut a, mut b) = (Vec::new(), Vec::new());
+            walk(from, to, clip, |k, x, y| a.push((k, x, y)));
+            let fixed = |p: (i32, i32)| (f64::from(p.0) * 16.0, f64::from(p.1) * 16.0);
+            let count = walk_fixed(fixed(from), fixed(to), clip, |k, x, y| b.push((k, x, y)));
+            assert_eq!(a, b, "{to:?}");
+            assert_eq!(count, steps(from, to), "{to:?}");
+        }
+        // 裁掉的不走，第几点不变
+        let narrow = Rect { left: 5, top: -9, right: 7, bottom: 9 };
+        let mut some = Vec::new();
+        assert_eq!(walk_fixed((0.0, 0.0), (160.0, 32.0), narrow, |k, x, y| some.push((k, x, y))), 10);
+        assert_eq!(some, [(5, 5, 1), (6, 6, 1)]);
+        some.clear();
+        assert_eq!(walk_fixed((160.0, 32.0), (0.0, 0.0), narrow, |k, x, y| some.push((k, x, y))), 10);
+        assert_eq!(some, [(4, 6, 1), (5, 5, 1)]);
+    }
 
     #[test]
     fn binary_raster_operations_follow_the_table() {
@@ -793,11 +903,11 @@ mod tests {
         let mut plot = Plot::new(Rect { left: 0, top: 0, right: 52, bottom: 9 }, (0, 0), 0xf0);
         let pen = black(PS_SOLID, 1);
         let r = |l, t, rr, b| Rect { left: l, top: t, right: rr, bottom: b };
-        rectangle(&mut plot, r(2, 2, 9, 7), Some(&pen), red, None);
-        rectangle(&mut plot, r(24, 2, 25, 3), Some(&pen), red, None);
-        rectangle(&mut plot, r(27, 2, 29, 4), Some(&pen), red, None);
-        rectangle(&mut plot, r(32, 2, 39, 7), Some(&pen), None, None);
-        rectangle(&mut plot, r(42, 2, 49, 7), Some(&black(PS_NULL, 1)), red, None);
+        boxed(&mut plot, r(2, 2, 9, 7), Some(&pen), red);
+        boxed(&mut plot, r(24, 2, 25, 3), Some(&pen), red);
+        boxed(&mut plot, r(27, 2, 29, 4), Some(&pen), red);
+        boxed(&mut plot, r(32, 2, 39, 7), Some(&pen), None);
+        boxed(&mut plot, r(42, 2, 49, 7), Some(&black(PS_NULL, 1)), red);
         plot.apply(&mut s);
         // 真 Windows 的 line_rectangle 去掉反着给的那个
         assert_eq!(
@@ -807,7 +917,7 @@ mod tests {
         // 虚线边框从右上角起往左、逆时针，节拍从头来（真 Windows 的 line_dash_restart）
         let mut s = Surface::new(22, 10);
         let mut plot = Plot::new(Rect { left: 0, top: 0, right: 22, bottom: 10 }, (0, 0), 0xf0);
-        rectangle(&mut plot, r(1, 1, 21, 9), Some(&black(PS_DASHDOT, 1)), None, None);
+        boxed(&mut plot, r(1, 1, 21, 9), Some(&black(PS_DASHDOT, 1)), None);
         plot.apply(&mut s);
         assert_eq!(
             rows(&s, 0, 0, 22, 10),
@@ -816,10 +926,10 @@ mod tests {
         // 宽 3、PS_INSIDEFRAME 宽 3、比笔还窄的
         let mut s = Surface::new(40, 13);
         let mut plot = Plot::new(Rect { left: 0, top: 0, right: 40, bottom: 13 }, (0, 0), 0xf0);
-        rectangle(&mut plot, r(3, 3, 12, 10), Some(&black(PS_SOLID, 3)), red, None);
-        rectangle(&mut plot, r(18, 3, 27, 10), Some(&black(PS_INSIDEFRAME, 3)), red, None);
-        rectangle(&mut plot, r(32, 3, 32, 10), Some(&black(PS_INSIDEFRAME, 3)), red, None);
-        rectangle(&mut plot, r(36, 3, 37, 10), Some(&black(PS_INSIDEFRAME, 3)), red, None);
+        boxed(&mut plot, r(3, 3, 12, 10), Some(&black(PS_SOLID, 3)), red);
+        boxed(&mut plot, r(18, 3, 27, 10), Some(&black(PS_INSIDEFRAME, 3)), red);
+        boxed(&mut plot, r(32, 3, 32, 10), Some(&black(PS_INSIDEFRAME, 3)), red);
+        boxed(&mut plot, r(36, 3, 37, 10), Some(&black(PS_INSIDEFRAME, 3)), red);
         plot.apply(&mut s);
         assert_eq!(
             rows(&s, 0, 2, 40, 8),

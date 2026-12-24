@@ -1196,8 +1196,12 @@ fn ask_with(call: &str, run: impl Fn(&CStr) -> c_int) {
                 || SYNC_IN_THE_WHOLE_PROBE.iter().any(|start| question.starts_with(start))
         });
     }
+    let more = more_memory_questions();
     let skip = |question: &str| {
         ONLY_IN_THE_WHOLE_PROBE.contains(&question)
+            // 内存后来补的两组（q_vmx.h、q_vmx2.h）：要 kernel32、要开线程，只在整卷里问
+            || more.contains(&format!("\"{question}\""))
+            || MORE_MEMORY_BUILT_NAMES.iter().any(|start| question.starts_with(start))
             // 在名字空间那组里问（q_names.h）
             || question.starts_with(NAMED_SECTIONS)
             // 启动时系统备好的内存，要在主线程上问，只在整卷里有：PEB、TEB、启动参数由 tests/blocks.rs 对照（ADR 0140），栈还没做
@@ -1211,6 +1215,12 @@ fn ask_with(call: &str, run: impl Fn(&CStr) -> c_int) {
     };
     answers::check_calls(&MEMORY_CALLS, &got, skip);
 }
+
+/// 内存后来补的两组题的源文件，题名原样写在里面；拼出来的那几道的开头在 [`MORE_MEMORY_BUILT_NAMES`]
+fn more_memory_questions() -> String {
+    ["q_vmx.h", "q_vmx2.h"].map(|file| std::fs::read_to_string(answers::questions_dir().join(file)).unwrap()).concat()
+}
+const MORE_MEMORY_BUILT_NAMES: [&str; 2] = ["NtQueryVirtualMemory/mapped_name", "NtQueryVirtualMemory/region_"];
 
 /// 名字空间的两种调用一起答（q_names.h）：会话的目录（NtOpenDirectoryObject/session）在 NtOpenSection 那组里问
 const NAMES: &str = "NtOpenDirectoryObject";
@@ -1285,6 +1295,97 @@ const SYNC_IN_THE_WHOLE_PROBE: &[&str] = &[
     "NtQueryInformationProcess/wow64",
     "NtQueryInformationProcess/hard_error_mode",
     "NtQueryInformationProcess/image",
+    // q_infoset.h：进程信息的其余几类，只在整卷问
+    "NtQueryInformationThread/base_priority",
+    "NtQueryInformationThread/base_priority_16",
+    "NtQueryInformationThread/base_priority_plus_1",
+    "NtQueryInformationThread/boost",
+    "NtQueryInformationThread/break_on_termination",
+    "NtQueryInformationThread/case_sensitivity",
+    "NtQueryInformationThread/counter_profiling",
+    "NtQueryInformationThread/cpu_accounting",
+    "NtQueryInformationThread/cpu_sets",
+    "NtQueryInformationThread/cpu_sets_short",
+    "NtQueryInformationThread/cycles",
+    "NtQueryInformationThread/dynamic_code",
+    "NtQueryInformationThread/heterogeneous",
+    "NtQueryInformationThread/hide_before",
+    "NtQueryInformationThread/ideal_ex_after_13",
+    "NtQueryInformationThread/io_priority",
+    "NtQueryInformationThread/is_terminated",
+    "NtQueryInformationThread/is_terminated_exited",
+    "NtQueryInformationThread/new_thread",
+    "NtQueryInformationThread/page_priority",
+    "NtQueryInformationThread/performance_count",
+    "NtQueryInformationThread/subsystem",
+    "NtQueryInformationThread/suspend_count",
+    "NtQueryInformationThread/suspend_count_1",
+    "NtQueryInformationThread/teb_part",
+    "NtQueryInformationThread/throttle",
+    "NtQueryInformationThread/with_limited",
+    "NtQuerySystemInformation/com_plus",
+    "NtQuerySystemInformation/exceptions_length",
+    "NtQuerySystemInformation/firmware_unknown",
+    "NtQuerySystemInformation/flags",
+    "NtQuerySystemInformation/idle_cycles",
+    "NtQuerySystemInformation/image_by_pid",
+    "NtQuerySystemInformation/image_by_pid_none",
+    "NtQuerySystemInformation/image_by_pid_short",
+    "NtQuerySystemInformation/image_by_pid_system",
+    "NtQuerySystemInformation/kernel_debugger",
+    "NtQuerySystemInformation/kernel_debugger_ex",
+    "NtQuerySystemInformation/kernel_debugger_flags",
+    "NtQuerySystemInformation/leap_second",
+    "NtQuerySystemInformation/numa_map",
+    "NtQuerySystemInformation/path",
+    "NtQuerySystemInformation/processor_times",
+    "NtQuerySystemInformation/processor_times_40",
+    "NtQuerySystemInformation/processor_times_more",
+    "NtQuerySystemInformation/processor_times_one",
+    "NtQuerySystemInformation/processors",
+    "NtQuerySystemInformation/processors_short",
+    "NtQuerySystemInformation/registry_quota",
+    "NtQuerySystemInformation/secure_boot_length",
+    "NtQuerySystemInformation/shared_data_alignment",
+    "NtQuerySystemInformation/smbios_size",
+    "NtQuerySystemInformation/unknown_20",
+    "NtQuerySystemInformation/unknown_255",
+    "NtQuerySystemInformation/win32_processors",
+    "NtQuerySystemInformation/win32_times",
+    "NtQueryInformationProcess/affinity_mode",
+    "NtQueryInformationProcess/allocation_mode",
+    "NtQueryInformationProcess/allowed_cpu_sets",
+    "NtQueryInformationProcess/break_on_termination",
+    "NtQueryInformationProcess/child_process",
+    "NtQueryInformationProcess/class_118_bad_handle",
+    "NtQueryInformationProcess/command_line",
+    "NtQueryInformationProcess/cookie",
+    "NtQueryInformationProcess/cycles",
+    "NtQueryInformationProcess/debug_flags",
+    "NtQueryInformationProcess/debug_object",
+    "NtQueryInformationProcess/debug_object_short",
+    "NtQueryInformationProcess/default_cpu_sets",
+    "NtQueryInformationProcess/execute_flags",
+    "NtQueryInformationProcess/group",
+    "NtQueryInformationProcess/group_long",
+    "NtQueryInformationProcess/group_zero",
+    "NtQueryInformationProcess/handle_count",
+    "NtQueryInformationProcess/handle_count_8",
+    "NtQueryInformationProcess/io_counters",
+    "NtQueryInformationProcess/io_priority",
+    "NtQueryInformationProcess/leap_second",
+    "NtQueryInformationProcess/luid_maps",
+    "NtQueryInformationProcess/mitigation_99",
+    "NtQueryInformationProcess/mitigation_dep",
+    "NtQueryInformationProcess/page_priority",
+    "NtQueryInformationProcess/protection",
+    "NtQueryInformationProcess/quota",
+    "NtQueryInformationProcess/quota_lengths",
+    "NtQueryInformationProcess/session",
+    "NtQueryInformationProcess/subsystem",
+    "NtQueryInformationProcess/throttle_version_0",
+    "NtQueryInformationProcess/win32_cycles",
+    "NtQueryInformationProcess/with_limited",
     "NtQueryInformationThread/times",
     "NtQueryInformationThread/name",
     "NtWaitForSingleObject/mutant_",

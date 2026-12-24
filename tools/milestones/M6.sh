@@ -27,7 +27,7 @@ say() { printf '%s\n' "$*"; }
 ok() { say "  过  $*"; }
 bad() { say "  没过 $*"; fail=1; }
 
-work=$(mktemp -d)
+work=$(mktemp -d) || exit 1
 pid=
 sync=
 # KEAINIE_M6_KEEP=1 留下临时文件夹（osu! 的日志、C: 盘）查哪一步没走到

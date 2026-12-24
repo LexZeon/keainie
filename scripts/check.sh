@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# 提交前的一键检查（B65，ADR 0113）：和 CI 跑的一样，再加 shellcheck、actionlint。哪一步失败就停在哪一步。
+# 提交前的一键检查（B65，ADR 0113）：和 CI 跑的一样，再加 shellcheck、actionlint 和开发工具的自测。哪一步失败就停在哪一步。
 # 没装的工具（shellcheck、actionlint、cargo-deny、swiftc）会说怎么装并跳过；CI 里 cargo-deny 和 Swift 测试照样跑。
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -17,19 +17,29 @@ skip() {
     printf '\n== %s. 跳过：%s\n' "$step" "$1"
 }
 
-# zsh 写的构建脚本 shellcheck 不认，不查
+# 名单跟着 git 走：以前写 tools/*/*.sh，再深一层的文件夹就漏了。zsh 写的构建脚本 shellcheck 不认，不查
 shell_scripts=()
-for f in scripts/*.sh tools/*/*.sh; do
+while IFS= read -r f; do
     grep -q zsh < <(head -1 "$f") || shell_scripts+=("$f")
-done
+done < <(git ls-files '*.sh')
 
 ascii_check() {
     # macOS 自带的 bash 3.2 在 ASCII 环境下会把紧跟在变量后面的中文当成变量名的一部分
-    perl -ne 'if (/\$[A-Za-z_]\w*[^\x00-\x7f]/) { print "$ARGV:$.: $_"; $bad = 1 } close ARGV if eof; END { exit($bad ? 1 : 0) }' \
-        scripts/*.sh tools/*/*.sh .github/workflows/*.yml
+    git ls-files -z '*.sh' '.github/workflows/*.yml' |
+        xargs -0 perl -ne 'if (/\$[A-Za-z_]\w*[^\x00-\x7f]/) { print "$ARGV:$.: $_"; $bad = 1 } close ARGV if eof; END { exit($bad ? 1 : 0) }'
+}
+
+# 临时文件夹建不出来（磁盘满了）还往下走，路径就是空的：cd "" 在 bash 3.2 里算成功、留在原地，末尾收拾的就成了当前文件夹
+mktemp_check() {
+    local f bad=0
+    for f in "${shell_scripts[@]}"; do
+        awk '/^set -[a-z]*e/ { exit } /^[^#]*mktemp -d/ && !/\|\|/ && !/&& trap/ { print FILENAME ":" FNR ": " $0; bad = 1 } END { exit bad }' "$f" || bad=1
+    done
+    return "$bad"
 }
 
 run "脚本里变量后面不能直接跟中文" ascii_check
+run "临时文件夹建不出来就停" mktemp_check
 
 adr_dates() {
     # ADR 的日期写本机的日子（date +%F）。答案机日志里的时间是 UTC，照着写过，四条 ADR 写成了第二天（ADR 0264 那一轮改正）
@@ -61,6 +71,9 @@ fi
 run "bench.sh 的去隐私自测" scripts/bench.sh --self-test
 run "人流统计脚本的自测" tools/nt-traffic/traffic.sh --self-test
 run "对标准答案脚本的自测" tools/nt-answers/answers.sh --self-test
+run "底座逐题比、接答案的自测" tools/base-round/test.sh
+run "数译文里局部数组的自测" tools/shader-corpus/test.sh
+run "开真游戏那一套的自测（假游戏、假键鼠，不开窗口）" tools/game-drive/test.sh
 run "一句话安装脚本的自测" scripts/test-install.sh
 run "装 Keainie.app 的自测" scripts/test-install-app.sh
 run "打包 Keainie.app 的自测" scripts/test-package-app.sh

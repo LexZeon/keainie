@@ -297,9 +297,54 @@ fn stack_sizes_are_rounded_like_the_documentation_says() {
     assert_eq!(stack_sizes(0x10_0000, 0x10_0000).unwrap(), (0x10_0000, 0xf_f000));
     assert_eq!(stack_sizes(0x10_0000, 0x18_0000).unwrap(), (0x20_0000, 0x18_0000));
     assert_eq!(stack_sizes(0x11_0000, 0x11_0000).unwrap(), (0x20_0000, 0x11_0000));
+    // 预留的比提交的一页还小（一样大也算）：1 MB；刚够 64 KB 的就是 64 KB（线程题 reserve_4k、reserve_64k）
+    assert_eq!(stack_sizes(0x1000, 0x1000).unwrap(), (0x10_0000, 0x1000));
+    assert_eq!(stack_sizes(0x1_0000, 0x1000).unwrap(), (0x1_0000, 0x1000));
     // 文件头写 0 的：至少提交一页，预留 1 MB
     assert_eq!(stack_sizes(0, 0).unwrap(), (0x10_0000, 0x1000));
     // 大到放不下的不回绕
     assert!(stack_sizes(u64::MAX, 0x1000).is_err());
     assert!(stack_sizes(0x10_0000, u64::MAX).is_err());
+}
+
+/// 预留 64 KB 的栈：整块提交，再摆回去。摆回去以后和一开始一样长（提交的、保护页、只预留的），往下长到底照样算用完
+#[test]
+fn a_small_stack_opens_whole_and_settles_back() {
+    let calls = Arc::new(Calls::<TestHost, Alone>::new(Alone, pages()));
+    let process = ProcessBlocks::new(Arc::clone(&calls) as _, TEB_SIZE).unwrap();
+    let stack = process.stack_sized(0x1_0000, 0x1000).unwrap();
+    let (bottom, top, limit) = (stack.bottom() as u64, stack.top() as u64, stack.limit() as u64);
+    assert_eq!(top - bottom, 0x1_0000);
+    let committed = |at: u64| {
+        let i = calls.space.query(at).unwrap();
+        (i.state == base_nt::space::MEM_COMMIT, i.protect)
+    };
+    assert!(stack.open());
+    for page in 0..16 {
+        assert_eq!(committed(bottom + page * 0x1000), (true, 4), "第 {page} 页");
+    }
+    // 起始那几层用着上面三页：从那里往下摆
+    let limit = limit - 0x2000;
+    assert!(stack.settle(limit));
+    assert_eq!(committed(limit), (true, 4));
+    assert_eq!(committed(limit - 0x1000), (true, 0x104), "保护页");
+    assert!(!committed(limit - 0x2000).0);
+    assert!(!committed(bottom).0);
+    // 一页一页长，碰到离底 3 页的地方算用完
+    let mut at = limit - 0x1000;
+    loop {
+        assert_eq!(calls.space.fault(at, true), Fault::Guard, "{:x}", at - bottom);
+        match stack.grow(at, 0).unwrap() {
+            Growth::Grew(new) => assert_eq!(new, at),
+            Growth::Overflow(new) => {
+                assert_eq!((at - bottom, new - bottom), (0x3000, 0x1000));
+                break;
+            }
+        }
+        at -= 0x1000;
+    }
+    // 离底太近、放不下保护页和保底的不摆，什么也不动
+    assert!(stack.open());
+    assert!(!stack.settle(bottom + 0x4000));
+    assert_eq!(committed(bottom), (true, 4));
 }

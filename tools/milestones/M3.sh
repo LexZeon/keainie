@@ -46,7 +46,7 @@ print(sum(a[ata + y * row: ata + y * row + w * 3] != b[atb + y * row: atb + y * 
 }
 key() { printf 'key %s down %s\nkey %s up %s\n' "$1" "${2:-0}" "$1" "${2:-0}"; }
 
-work=$(mktemp -d)
+work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$shots"
 cd "$work" || exit 2

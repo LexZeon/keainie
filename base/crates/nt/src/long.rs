@@ -66,9 +66,7 @@ pub fn write_extra(extra: &mut [u8], at: usize, size: usize, value: u64) -> u64 
 
 /// sizeof(WINDOWPLACEMENT)：length、flags、showCmd、ptMinPosition、ptMaxPosition、rcNormalPosition
 pub const PLACEMENT_SIZE: usize = 44;
-/// 文档「ShowWindow」的 SW_SHOWMINIMIZED、SW_SHOWMAXIMIZED（SW_SHOWNORMAL 在 [`crate::window`]）
-pub const SW_SHOWMINIMIZED: u32 = 2;
-pub const SW_SHOWMAXIMIZED: u32 = 3;
+pub use crate::zoom::{SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED};
 
 /// 文档「WINDOWPLACEMENT」
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

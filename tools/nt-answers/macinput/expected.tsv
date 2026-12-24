@@ -44,38 +44,40 @@ MacInput/picture	115,15=123456
 MacInput/39	key 0100:7a:00570001
 MacInput/40	full on 1
 MacInput/41	key 0101:7a:c0570001
+MacInput/42	mouse 0200:0:168,176
 MacInput/frame	mask=0 covers=1 level=0 options=a
-MacInput/42	key 0100:7a:00570001
-MacInput/43	full off 100,100 400x300
-MacInput/44	key 0101:7a:c0570001
+MacInput/43	key 0100:7a:00570001
+MacInput/44	full off 100,100 400x300
+MacInput/45	key 0101:7a:c0570001
+MacInput/46	mouse 0200:0:60,45
 MacInput/frame	mask=f covers=0 level=0 options=0
-MacInput/45	key 0100:46:00210001
-MacInput/46	clip 1 hide=-1
-MacInput/47	char 0102:66
-MacInput/48	key 0101:46:c0210001
-MacInput/49	mouse 0200:0:109,45
-MacInput/50	mouse 0200:0:10,10
-MacInput/51	mouse 0200:0:13,12
-MacInput/52	key 0100:47:00220001
-MacInput/53	clipped 13,12 in 10,10,110,60
-MacInput/54	unclip 1 show=0
-MacInput/55	char 0102:67
-MacInput/56	key 0101:47:c0220001
-MacInput/57	key 0100:4d:00320001
-MacInput/58	char 0102:6d
-MacInput/59	key 0101:4d:c0320001
+MacInput/47	key 0100:46:00210001
+MacInput/48	clip 1 hide=-1
+MacInput/49	char 0102:66
+MacInput/50	key 0101:46:c0210001
+MacInput/51	mouse 0200:0:109,45
+MacInput/52	mouse 0200:0:10,10
+MacInput/53	mouse 0200:0:13,12
+MacInput/54	key 0100:47:00220001
+MacInput/55	clipped 13,12 in 10,10,110,60
+MacInput/56	unclip 1 show=0
+MacInput/57	char 0102:67
+MacInput/58	key 0101:47:c0220001
+MacInput/59	key 0100:4d:00320001
+MacInput/60	char 0102:6d
+MacInput/61	key 0101:4d:c0320001
 MacInput/boxbutton	found
 MacInput/dialog	title=Keainie box text=1
-MacInput/60	msgbox 1
-MacInput/61	mouse 0200:0:13,12
-MacInput/62	command f060
-MacInput/63	close ok
+MacInput/62	msgbox 1
+MacInput/63	mouse 0200:0:13,12
+MacInput/64	command f060
+MacInput/65	close ok
 MacInput/state	shift=0000 menu=0001 a=0001 cursor=13,12
-MacInput/64	query 00000001
-MacInput/65	endsession 0:00000001
 MacInput/66	query 00000001
-MacInput/67	endsession 1:00000001
-MacInput/68	close ok
-MacInput/69	destroy ok
+MacInput/67	endsession 0:00000001
+MacInput/68	query 00000001
+MacInput/69	endsession 1:00000001
+MacInput/70	close ok
+MacInput/71	destroy ok
 END	ok
 EXIT	0

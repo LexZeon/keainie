@@ -10,12 +10,15 @@ use base_nt::line::{self as pen_line, Pen, Plot};
 use super::*;
 
 /// Wine 的 NtGdiPolyPolyDraw 第五个参数（ntgdi.h 的枚举，从 1 起）
+const POLY_POLYGON: u32 = 1;
 const POLY_POLYLINE: u32 = 2;
+const POLY_BEZIER: u32 = 3;
+const POLY_BEZIER_TO: u32 = 4;
 const POLYLINE_TO: u32 = 5;
 /// 建区域（CreatePolygonRgn、CreatePolyPolygonRgn）：第一个参数不是 DC，是 ALTERNATE（1）、WINDING（2）
 const POLY_POLYGON_RGN: u32 = 6;
 /// 一次最多画多少点、多少条（再多答失败，免得一次要几个 GB）
-const MOST_POINTS: u64 = 1 << 24;
+pub(super) const MOST_POINTS: u64 = 1 << 24;
 
 /// 一个 POINT（x、y 各 4 个字节）
 fn point(b: &[u8; 8]) -> (i32, i32) {
@@ -25,7 +28,7 @@ fn point(b: &[u8; 8]) -> (i32, i32) {
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// DC 选着的笔；DC 笔（库存 19 号）的颜色在 DC 属性里（SetDCPenColor）。认不得的答 None
-    fn pen_of(&self, dc: &Dc) -> Option<Pen> {
+    pub(super) fn pen_of(&self, dc: &Dc) -> Option<Pen> {
         const DC_PEN: u32 = 19;
         let gdi = self.gdi.lock().unwrap_or_else(PoisonError::into_inner);
         let table = gdi.as_ref()?;
@@ -91,7 +94,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 在 DC 上画线：`bounds` 是会画到的那块（DC 坐标），裁到能画的那块里，`f` 在 [`Plot`] 上记下要画的横条
     /// （二元光栅操作照 DC 的），再画上去：程序内存的 DIB 只读写那几段。一点也看不见、画不了的 DC 也调 `f`（虚线的节拍照样要走）
-    fn stroke(&self, dc: &Dc, bounds: Rect, f: impl FnOnce(&mut Plot)) {
+    pub(super) fn stroke(&self, dc: &Dc, bounds: Rect, f: impl FnOnce(&mut Plot)) {
         let rop = pen_line::ternary_of(self.attr_word(dc, crate::wine::dc_attr::ROP_MODE)).unwrap_or(0xf0);
         self.plot_on(dc, bounds, rop, f);
     }
@@ -157,7 +160,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 一条路（折线）会画到的那块（DC 坐标）：包住每一点，再往外放笔宽
-    fn reach_of(points: &[(i32, i32)], width: i32) -> Rect {
+    pub(super) fn reach_of(points: &[(i32, i32)], width: i32) -> Rect {
         let mut r = Rect { left: i32::MAX, top: i32::MAX, right: i32::MIN, bottom: i32::MIN };
         for &(x, y) in points {
             r.left = r.left.min(x);
@@ -174,18 +177,25 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// 粗笔、两头不是圆的几何笔画一条折线：整条一起画，拐角只画一次
+    pub(super) fn draw_wide(&self, dc: &Dc, points: &[(i32, i32)], pen: &Pen) {
+        self.stroke(dc, Self::reach_of(points, pen.thickness()), |plot| {
+            if pen.geometric() {
+                pen_line::geometric(plot, points, pen);
+            } else {
+                pen_line::wide(plot, points, pen);
+            }
+        });
+    }
+
     /// 照 DC 的笔画一条路 `points`（细笔一段段画、虚线接着走；粗笔整条一起画，拐角只画一次），虚线节拍记回 DC
     fn draw_path(&self, dc: &Dc, points: &[(i32, i32)]) {
         let Some(pen) = self.pen_of(dc) else { return };
         if pen.is_null() || points.len() < 2 {
             return;
         }
-        if pen.geometric() && (pen.thickness() > 1 || pen.style & 0xf00 != pen_line::PS_ENDCAP_ROUND) {
-            self.stroke(dc, Self::reach_of(points, pen.thickness()), |plot| pen_line::geometric(plot, points, &pen));
-            return;
-        }
-        if pen.thickness() > 1 {
-            self.stroke(dc, Self::reach_of(points, pen.thickness()), |plot| pen_line::wide(plot, points, &pen));
+        if pen.is_wide() {
+            self.draw_wide(dc, points, &pen);
             return;
         }
         let back = self.back_of(dc);
@@ -261,7 +271,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 程序内存里 `count` 个 POINT
-    fn read_points(&self, at: u64, count: u64) -> Option<Vec<(i32, i32)>> {
+    pub(super) fn read_points(&self, at: u64, count: u64) -> Option<Vec<(i32, i32)>> {
         let mut b = vec![0u8; usize::try_from(count).ok()?.checked_mul(8)?];
         if !self.memory.read(at, &mut b) {
             return None;
@@ -271,15 +281,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// `NtGdiPolyPolyDraw(DC, 点, 每条几点, 几条, 画什么)`（文档「PolyPolyline」「Polyline」「PolylineTo」）：
     /// 折线每条至少 2 点、不动当前位置；PolylineTo 从当前位置起、当前位置挪到最后一点，0 点答 1。
-    /// 多边形、贝塞尔还没做；认不得的 DC、读不到的答 0
+    /// 多边形、贝塞尔见 [`Self::poly_polygon`]、[`Self::poly_bezier`]；认不得的 DC、读不到的答 0
     pub(crate) fn poly_poly_draw(&self, a: &Arguments) -> Status {
         let (function, polys) = (a.get(4) as u32, a.get(3));
         if function == POLY_POLYGON_RGN {
             return self.polygon_region(a);
         }
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
-        if function != POLY_POLYLINE && function != POLYLINE_TO {
-            self.not_done("NtGdiPolyPolyDraw", function, Some("多边形、贝塞尔"));
+        if !(POLY_POLYGON..=POLYLINE_TO).contains(&function) {
+            self.not_done("NtGdiPolyPolyDraw", function, None);
             return Status(0);
         }
         if polys == 0 || polys > MOST_POINTS {
@@ -303,10 +313,47 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_position(&dc, last);
             return Status(1);
         }
+        if function == POLY_BEZIER {
+            // 3n + 1 个点（`Window/be_bezier` 的 few、five）
+            if total < 4 || total % 3 != 1 {
+                self.set_last_error(base_nt::class::ERROR_INVALID_PARAMETER);
+                return Status(0);
+            }
+            self.poly_bezier(&dc, &points);
+            return Status(1);
+        }
+        if function == POLY_BEZIER_TO {
+            if total == 0 || !total.is_multiple_of(3) {
+                self.set_last_error(base_nt::class::ERROR_INVALID_PARAMETER);
+                return Status(0);
+            }
+            let mut path = vec![self.position(&dc)];
+            path.extend_from_slice(&points);
+            self.poly_bezier(&dc, &path);
+            self.set_position(&dc, points[points.len() - 1]);
+            return Status(1);
+        }
+        // 折线、多边形
+        debug_assert!(matches!(function, POLY_POLYLINE | POLY_POLYGON));
         if counts.iter().any(|&c| c < 2) {
+            if function == POLY_POLYGON {
+                self.set_last_error(base_nt::class::ERROR_INVALID_PARAMETER);
+            }
             return Status(0);
         }
         let mut at = 0usize;
+        if function == POLY_POLYGON {
+            let shapes: Vec<&[(i32, i32)]> = counts
+                .iter()
+                .map(|&c| {
+                    let shape = &points[at..at + c as usize];
+                    at += c as usize;
+                    shape
+                })
+                .collect();
+            self.poly_polygon(&dc, &shapes);
+            return Status(1);
+        }
         for &c in &counts {
             let dc = self.find_dc(a.get(0)).unwrap_or(dc);
             self.draw_path(&dc, &points[at..at + c as usize]);
@@ -357,11 +404,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(1);
         }
         let pen = self.pen_of(&dc);
-        let brush = self.brush_color(dc.brush, Some(&dc)).map(pixel);
-        if brush.is_none() && self.tiled(dc.brush, &dc).is_some() {
-            self.not_done("NtGdiRectangle", 1, Some("图案画刷填里面，只画了边框"));
-        }
         let back = self.back_of(&dc);
+        let inside = pen_line::rectangle_inside(r, pen.as_ref());
+        if let Some(brush) = self.inside_of(dc.brush, &dc).filter(|_| !is_empty(&inside)) {
+            let rop = pen_line::ternary_of(self.attr_word(&dc, crate::wine::dc_attr::ROP_MODE)).unwrap_or(0xf0);
+            self.paint_region(&dc, &base_nt::region::Region::rect(inside), &brush, rop);
+        }
         let width = pen.map_or(1, |p| p.thickness());
         let bounds = Rect {
             left: r.left.saturating_sub(width),
@@ -369,7 +417,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             right: r.right.saturating_add(width),
             bottom: r.bottom.saturating_add(width),
         };
-        self.stroke(&dc, bounds, |plot| pen_line::rectangle(plot, r, pen.as_ref(), brush, back));
+        self.stroke(&dc, bounds, |plot| pen_line::rectangle(plot, r, pen.as_ref(), back));
         Status(1)
     }
 }

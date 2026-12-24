@@ -33,6 +33,8 @@ const SCN_EXECUTE: u32 = 0x2000_0000;
 const SCN_READ: u32 = 0x4000_0000;
 const SCN_WRITE: u32 = 0x8000_0000;
 const FILE_RELOCS_STRIPPED: u16 = 1;
+const FILE_LARGE_ADDRESS_AWARE: u16 = 0x20;
+const DLL_HIGH_ENTROPY_VA: u16 = 0x20;
 const FILE_EXECUTABLE: u16 = 2;
 /// `Image::characteristics` 里的一位：是 dll，不是 exe
 pub const FILE_DLL: u16 = 0x2000;
@@ -394,6 +396,16 @@ impl<'a> Image<'a> {
     /// 链接时有没有说可以换地方放。没说的，系统不替它改重定位（ADR 0125）。
     pub fn may_move(&self) -> bool {
         self.dll_characteristics & DLL_DYNAMIC_BASE != 0
+    }
+
+    /// 能不能放在 2 GB 以上（文档「PE Format」的 IMAGE_FILE_LARGE_ADDRESS_AWARE）
+    pub fn large_address_aware(&self) -> bool {
+        self.characteristics & FILE_LARGE_ADDRESS_AWARE != 0
+    }
+
+    /// 自下而上挑的地址能不能放到很高处（文档「PE Format」的 IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA）
+    pub fn high_entropy(&self) -> bool {
+        self.dll_characteristics & DLL_HIGH_ENTROPY_VA != 0
     }
 
     /// 摆成第一次映射到 `base` 以后的样子，写进 `out`（长度正好是 `size_of_image`，内容要先清零）。

@@ -1,0 +1,333 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 透明的窗口（文档「SetLayeredWindowAttributes」「GetLayeredWindowAttributes」「UpdateLayeredWindow」，规矩在 [`base_nt::layered`]）：
+//! 记在窗口上（[`base_nt::window::Window::layer`]），上屏、截图、点选时照它算。程序整张交来的画面就放在窗口的画面缓冲里，
+//! 像素是乘过透明度的，盖住整个窗口（边框、标题栏那里也是它的）。参数的摆法照 Wine 的 ntuser.h（线索）。
+//!
+//! 没做的：子窗口的透明（Windows 8 起有；我们一个顶层窗口才有一份画面），照不透明的画，说一次。
+//! 不一样的：ULW_COLORKEY 和 ULW_ALPHA 一起给时，当透明的颜色真 Windows 看不见可是点得到（`Window/layered_update_key_alpha`），我们点到底下去。
+
+use super::bitmap::Target;
+use super::*;
+use base_nt::layered::{over, Layer, Update};
+use base_nt::window::{WS_EX_LAYERED, WS_EX_TRANSPARENT, WS_VISIBLE};
+
+/// 桌面：不是这个程序的窗口的地方，截图里涂成这样
+const DESKTOP: u32 = 0x3a_6e_a5;
+/// 窗口的标题栏、边框底座不画（Mac 自己画），截图里涂成这样
+const FRAME: u32 = 0x80_80_80;
+/// 坐标夹在正负这么多里
+const FAR: i32 = 0x0800_0000;
+/// 画面最多这么多个像素（1 GB）：再大的不去要内存（Mac 的窗口也摆不下）
+const MOST_PIXELS: i64 = 1 << 28;
+const ERROR_NOT_ENOUGH_MEMORY: u32 = 8;
+
+impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    fn layer_of(&self, hwnd: u32) -> Layer {
+        self.windows.with(u64::from(hwnd), |w| w.layer).unwrap_or_default()
+    }
+
+    /// `NtUserSetLayeredWindowAttributes(窗口, 颜色, 透明度, 标志)`：成了答 1；错的答 0 和错误码
+    pub(in crate::calls) fn set_layered(&self, a: &Arguments) -> Status {
+        let Some((hwnd, old)) = self.windows.full(a.get(0)).map(|h| (h, self.layer_of(h))) else {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+            return Status(0);
+        };
+        match old.set(a.get(1) as u32, a.get(2) as u8, a.get(3) as u32) {
+            Ok(new) => self.relayer(hwnd, new),
+            Err(code) => {
+                self.set_last_error(code);
+                return Status(0);
+            }
+        }
+        Status(1)
+    }
+
+    /// `NtUserGetLayeredWindowAttributes(窗口, 颜色 *, 透明度 *, 标志 *)`：指针都可以不给
+    pub(in crate::calls) fn get_layered(&self, a: &Arguments) -> Status {
+        let answer = self.windows.with(a.get(0), |w| w.layer.attributes()).unwrap_or(Err(ERROR_INVALID_WINDOW_HANDLE));
+        match answer {
+            Ok(now) => {
+                let give = |i: usize, bytes: &[u8]| a.get(i) == 0 || self.memory.write(a.get(i), bytes);
+                let done =
+                    give(1, &now.key.to_le_bytes()) && give(2, &[now.alpha]) && give(3, &now.flags.to_le_bytes());
+                Status(u32::from(done))
+            }
+            // 还没说过怎么透明的答不成，错误码不动（`Window/layered_untouched`）
+            Err(0) => Status(0),
+            Err(code) => {
+                self.set_last_error(code);
+                Status(0)
+            }
+        }
+    }
+
+    /// `NtUserUpdateLayeredWindow(窗口, 目标 DC, 摆到哪 *, 多大 *, 来源 DC, 从来源哪里 *, 颜色, BLENDFUNCTION *, 标志, 变过的地方 *)`：
+    /// 挪、改大小、换画面一次做完，窗口什么消息也收不到（`Window/layered_move`、`layered_resize`）；客户区的边照旧。
+    /// 来源盖不满的地方是透明的；给了变过的地方的只换那里
+    pub(in crate::calls) fn update_layered(&self, a: &Arguments) -> Status {
+        let fail = |code| {
+            self.set_last_error(code);
+            Status(0)
+        };
+        let Some((hwnd, (old, window, client))) = self
+            .windows
+            .full(a.get(0))
+            .and_then(|h| self.windows.with(u64::from(h), |w| (h, (w.layer, w.window, w.client))))
+        else {
+            return fail(ERROR_INVALID_WINDOW_HANDLE);
+        };
+        let pair = |i: usize| {
+            let mut b = [0u8; 8];
+            // 离谱的坐标夹住：后面加减不会溢出，反正都在屏幕外面
+            let one = |b: &[u8]| i32::from_le_bytes([b[0], b[1], b[2], b[3]]).clamp(-FAR, FAR);
+            (a.get(i) != 0 && self.memory.read(a.get(i), &mut b)).then(|| (one(&b[..4]), one(&b[4..])))
+        };
+        // 文档「BLENDFUNCTION」：BlendOp、BlendFlags、SourceConstantAlpha、AlphaFormat 各一个字节
+        let mut blend = [0u8; 4];
+        let blend = (a.get(7) != 0 && self.memory.read(a.get(7), &mut blend)).then_some((blend[2], blend[3]));
+        let update = Update {
+            flags: a.get(8) as u32,
+            now: (window.width(), window.height()),
+            size: pair(3),
+            source: a.get(4) != 0,
+            blend,
+            key: a.get(6) as u32,
+        };
+        let layer = match old.update(&update) {
+            Ok(layer) => layer,
+            Err(code) => return fail(code),
+        };
+        let source = match update.source {
+            true => match self.find_dc(a.get(4)).and_then(|dc| self.source_pixels_of(&dc)) {
+                Some(source) => Some(source),
+                None => return fail(ERROR_INVALID_HANDLE),
+            },
+            false => None,
+        };
+        let (left, top) = pair(2).unwrap_or((window.left, window.top));
+        let (width, height) = update.size.unwrap_or(update.now);
+        if i64::from(width) * i64::from(height) > MOST_PIXELS {
+            return fail(ERROR_NOT_ENOUGH_MEMORY);
+        }
+        let (dx, dy) = (left.saturating_sub(window.left), top.saturating_sub(window.top));
+        let place = Rect { left, top, right: left.saturating_add(width), bottom: top.saturating_add(height) };
+        let (wider, taller) = (width - window.width(), height - window.height());
+        self.windows.with(u64::from(hwnd), |w| {
+            w.window = place;
+            w.client = offset(&client, dx, dy);
+            w.client.right = w.client.right.saturating_add(wider).max(w.client.left);
+            w.client.bottom = w.client.bottom.saturating_add(taller).max(w.client.top);
+        });
+        self.windows.shift_descendants(hwnd, dx, dy);
+        if layer.is_updated() != old.is_updated() {
+            self.relayer(hwnd, layer);
+        } else {
+            self.windows.with(u64::from(hwnd), |w| w.layer = layer);
+        }
+        if let Some((target, (ox, oy), bounds)) = source {
+            let (sx, sy) = pair(5).unwrap_or((0, 0));
+            let whole = Rect { left: 0, top: 0, right: width, bottom: height };
+            let mut dirty = [0u8; 16];
+            let dirty = match a.get(9) != 0 && self.memory.read(a.get(9), &mut dirty) {
+                true => intersect(&rect_from(&dirty), &whole),
+                false => whole,
+            };
+            self.take_picture(hwnd, &update, (width, height), dirty, target, (ox + sx, oy + sy), bounds);
+        } else {
+            self.resize_picture(hwnd);
+        }
+        if place != window || layer.is_updated() != old.is_updated() {
+            self.dress(hwnd);
+            self.check_covering();
+        }
+        self.present(hwnd);
+        Status(1)
+    }
+
+    /// 来源里从 (`x`, `y`) 起的画面换进窗口画面的 `dirty`
+    #[allow(clippy::too_many_arguments)]
+    fn take_picture(
+        &self,
+        hwnd: u32,
+        update: &Update,
+        (width, height): (i32, i32),
+        dirty: Rect,
+        target: Target,
+        (x, y): (i32, i32),
+        bounds: Rect,
+    ) {
+        // 来源里真有的那块；别处是透明的
+        let from = intersect(&offset(&dirty, x, y), &bounds);
+        let there = if is_empty(&from) { from } else { offset(&from, -x, -y) };
+        let pixels = if is_empty(&from) { Vec::new() } else { self.pixels_in(target, from) };
+        let mut canvases = self.paint.canvases.lock().unwrap_or_else(PoisonError::into_inner);
+        let canvas = canvases.entry(hwnd).or_default();
+        canvas.whole = None;
+        let surface = canvas.surface.get_or_insert_with(|| Surface::blank(width, height, 0));
+        surface.resize_with(width, height, 0);
+        for row in dirty.top.max(0)..dirty.bottom {
+            let at = (row * width) as usize;
+            surface.pixels[at + dirty.left as usize..at + dirty.right as usize].fill(0);
+            if row < there.top || row >= there.bottom || is_empty(&there) {
+                continue;
+            }
+            let count = there.width() as usize;
+            let line = &pixels[(row - there.top) as usize * count..][..count];
+            let into = &mut surface.pixels[at + there.left as usize..at + there.right as usize];
+            if update.is_plain_copy() {
+                into.copy_from_slice(line);
+            } else {
+                into.iter_mut().zip(line).for_each(|(d, s)| *d = update.pixel(*s));
+            }
+        }
+        surface.touch(dirty);
+    }
+
+    /// 画面是程序交来的窗口改了大小：露出来的是透明的，改小了再改大，原来那块还在（`Window/layered_shrunk`、`layered_back_again`）
+    pub(in crate::calls) fn resize_picture(&self, hwnd: u32) {
+        let Some((true, window)) = self.windows.with(u64::from(hwnd), |w| (w.layer.is_updated(), w.window)) else {
+            return;
+        };
+        let mut canvases = self.paint.canvases.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(canvas) = canvases.get_mut(&hwnd) else { return };
+        let Some(surface) = canvas.surface.as_mut() else { return };
+        let (width, height) = (window.width().max(0), window.height().max(0));
+        if (width, height) == (surface.width, surface.height) {
+            return;
+        }
+        let whole = canvas.whole.get_or_insert_with(|| surface.clone());
+        *surface = whole.clone();
+        surface.resize_with(width, height, 0);
+    }
+
+    /// 窗口透明的样子换成 `new`：记下，Mac 那一半跟着换；从程序自己交画面换过来、换过去的画面从头来；
+    /// 窗口上画的从看不见变成看得见的，整个重画（真 Windows 的 `Window/layered_switch_seen`：WM_PAINT 里带边框、背景）
+    fn relayer(&self, hwnd: u32, new: Layer) {
+        let Some((old, visible, child, client)) = self.windows.with(u64::from(hwnd), |w| {
+            (std::mem::replace(&mut w.layer, new), w.style & WS_VISIBLE != 0, w.parent != 0, w.client)
+        }) else {
+            return;
+        };
+        if old == new {
+            return;
+        }
+        if child {
+            self.not_done("NtUserSetLayeredWindowAttributes", 0, Some("子窗口的透明（照不透明的画）"));
+            return;
+        }
+        if old.is_updated() != new.is_updated() {
+            self.forget_canvas(hwnd);
+        }
+        if new.draws() && !old.draws() && visible {
+            let whole = Rect { left: 0, top: 0, right: client.width(), bottom: client.height() };
+            self.windows.with(u64::from(hwnd), |w| {
+                w.update.invalidate(whole, true);
+                w.update.frame = true;
+            });
+            self.sync_paint(hwnd);
+            self.invalidate_children(hwnd);
+        }
+        self.dress(hwnd);
+        self.present_all(hwnd);
+    }
+
+    /// 样式里的 WS_EX_LAYERED、WS_EX_TRANSPARENT 从 `old` 变成 `new` 了
+    pub(in crate::calls) fn layer_restyled(&self, hwnd: u32, old: u32, new: u32) {
+        if (old ^ new) & WS_EX_LAYERED != 0 {
+            let visible = self.windows.with(u64::from(hwnd), |w| w.style & WS_VISIBLE != 0).unwrap_or(false);
+            self.relayer(hwnd, self.layer_of(hwnd).restyled(new & WS_EX_LAYERED != 0, visible));
+        } else if (old ^ new) & WS_EX_TRANSPARENT != 0 && new & WS_EX_LAYERED != 0 {
+            self.dress(hwnd);
+        }
+    }
+
+    /// Mac 的窗口该怎么透明；平常的窗口答 None
+    pub(in crate::calls) fn clear_of(&self, hwnd: u32) -> Option<crate::cocoa::Clear> {
+        let (layer, ex_style) = self.windows.with(u64::from(hwnd), |w| (w.layer, w.ex_style))?;
+        (!layer.is_plain()).then(|| crate::cocoa::Clear {
+            pixels: layer.has_clear_pixels(),
+            alpha: f64::from(layer.whole_alpha()) / 255.0,
+            passes: ex_style & WS_EX_TRANSPARENT != 0 || layer.whole_alpha() == 0,
+        })
+    }
+
+    /// Mac 那一半照窗口透明的样子摆：整扇的透明度、像素带不带透明度、点不点得到、边框（画面是程序交来的没有 Mac 的边框）、位置
+    pub(in crate::calls) fn dress(&self, hwnd: u32) {
+        let Some(mac) = self.cocoa.lock().unwrap_or_else(PoisonError::into_inner).get(&hwnd).cloned() else { return };
+        if let Some(mask) = self.windows.with(u64::from(hwnd), |w| crate::calls::mac_style(w)) {
+            mac.restyle(mask);
+        }
+        mac.set_clear(self.clear_of(hwnd).unwrap_or_default());
+        if let Some((area, client)) = self.mac_area(hwnd) {
+            mac.place(area.left, area.top, area.width(), area.height(), client);
+        }
+    }
+
+    /// 屏幕上那一点在哪个窗口上（WindowFromPoint、鼠标消息）：透明的窗口在那一点上点不到的（[`Layer::takes`]，带
+    /// WS_EX_TRANSPARENT 的全点不到），往底下找
+    pub(in crate::calls) fn window_under(&self, x: i32, y: i32) -> Option<u32> {
+        let mut clear = Vec::new();
+        loop {
+            let found = self.windows.window_under(x, y, &clear)?;
+            let top = self.windows.top_level(u64::from(found))?;
+            let (layer, ex_style) = self.windows.with(u64::from(top), |w| (w.layer, w.ex_style))?;
+            if layer.is_plain() {
+                return Some(found);
+            }
+            let area = self.canvas_area(top)?;
+            let mut pixel = None;
+            self.with_canvas(top, |s| {
+                let (x, y) = (x - area.left, y - area.top);
+                if x >= 0 && y >= 0 && x < s.width && y < s.height {
+                    pixel = s.pixels.get((y * s.width + x) as usize).copied();
+                }
+            });
+            if ex_style & WS_EX_TRANSPARENT == 0 && layer.takes(pixel) {
+                return Some(found);
+            }
+            clear.push(top);
+        }
+    }
+
+    /// 屏幕上 `area` 那块看着是什么（0x00RRGGBB，一行行从上往下）：这个程序看得见的顶层窗口从下往上叠；透明的照混出来的。
+    /// 别的程序的窗口、桌面底座看不到，涂成 [`DESKTOP`]；标题栏、边框是 Mac 画的，涂成 [`FRAME`]
+    pub(in crate::calls) fn screen_pixels(&self, area: Rect) -> Vec<u32> {
+        let width = area.width().max(0) as usize;
+        let mut out = vec![DESKTOP; width * area.height().max(0) as usize];
+        for top in self.windows.desktop_children(None).into_iter().rev() {
+            if !self.visible(u64::from(top)) {
+                continue;
+            }
+            let (Some(canvas), Some((window, layer))) =
+                (self.canvas_area(top), self.windows.with(u64::from(top), |w| (w.window, w.layer)))
+            else {
+                continue;
+            };
+            let mut put = |rect: Rect, color: &dyn Fn(i32, i32) -> Option<u32>| {
+                let seen = intersect(&rect, &area);
+                for y in seen.top..seen.bottom {
+                    for x in seen.left..seen.right {
+                        if let Some(color) = color(x - rect.left, y - rect.top) {
+                            let at = &mut out[(y - area.top) as usize * width + (x - area.left) as usize];
+                            *at = if layer.is_plain() { color & 0x00ff_ffff } else { over(layer.shown(color), *at) };
+                        }
+                    }
+                }
+            };
+            // 边框和画面不重叠：半透明的叠两遍就不对了
+            if !layer.is_updated() {
+                put(window, &|x, y| {
+                    let (x, y) = (x + window.left, y + window.top);
+                    let inside = x >= canvas.left && x < canvas.right && y >= canvas.top && y < canvas.bottom;
+                    (!inside).then_some(FRAME)
+                });
+            }
+            self.with_canvas(top, |surface| {
+                put(canvas, &|x, y| {
+                    surface.pixels.get((y * surface.width + x) as usize).filter(|_| x < surface.width).copied()
+                });
+            });
+        }
+        out
+    }
+}

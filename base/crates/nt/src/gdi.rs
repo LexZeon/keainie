@@ -10,6 +10,10 @@ use crate::metrics::system_color;
 pub const OBJ_PEN: u32 = 1;
 pub const OBJ_BRUSH: u32 = 2;
 pub const OBJ_DC: u32 = 3;
+/// 图元文件：录旧式图元文件的 DC、录好的旧式图元文件、增强型图元文件
+pub const OBJ_METADC: u32 = 4;
+pub const OBJ_METAFILE: u32 = 9;
+pub const OBJ_ENHMETAFILE: u32 = 13;
 pub const OBJ_PAL: u32 = 5;
 pub const OBJ_FONT: u32 = 6;
 pub const OBJ_BITMAP: u32 = 7;
@@ -23,17 +27,40 @@ pub const BS_SOLID: u32 = 0;
 pub const BS_NULL: u32 = 1;
 /// 文档「LOGBRUSH」：位图做的图案画刷
 pub const BS_PATTERN: u32 = 3;
+/// 文档「LOGBRUSH」：DIB 做的图案画刷
+pub const BS_DIBPATTERN: u32 = 5;
 /// 文档「LOGPEN」：实线、空的画笔
 pub const PS_SOLID: u32 = 0;
 pub const PS_NULL: u32 = 5;
+
+/// CreateHatchBrush 收到哪一种为止：文档说的是 HS_HORIZONTAL 0 到 HS_DIAGCROSS 5，6 到 11 真 Windows 也收（`Window/be_hatch_bad`）
+pub const HATCHES: u32 = 12;
+
+/// 阴影线画刷（文档「CreateHatchBrush」）8×8 的图案里 (`x`, `y`) 那点是线（不是线的是背景颜色）；真 Windows 的 `Window/be_hatch_*`。
+/// 文档没说的那几种（6 到 11）当整块都是线
+pub fn hatch_dot(style: u32, x: u32, y: u32) -> bool {
+    let (x, y) = (x % 8, y % 8);
+    let (across, down) = (y == 3, x == 4);
+    let (falls, rises) = (x == y, x + y == 7);
+    match style {
+        0 => across,
+        1 => down,
+        2 => falls,
+        3 => rises,
+        4 => across || down,
+        5 => falls || rises,
+        _ => true,
+    }
+}
 
 /// 一个 GDI 对象里程序看得见的东西
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Object {
     /// LOGBRUSH 的样式、颜色（COLORREF）
     Brush { style: u32, color: u32 },
-    /// 图案画刷：建它的位图的句柄（图案建的时候就抄走了，宿主另外存）
-    Pattern { bitmap: u32 },
+    /// 图案画刷、DIB 做的图案画刷、阴影线画刷：LOGBRUSH 的样式、颜色、lbHatch（建它的位图的句柄，或者哪种阴影线）；
+    /// 图案建的时候就抄走了，宿主另外存，阴影线照 [`hatch_dot`] 现画
+    Pattern { style: u32, color: u32, hatch: u64 },
     /// LOGPEN 的样式、宽、颜色
     Pen { style: u32, width: i32, color: u32 },
     /// 调色板：GetObject 答的是有几项（一个 WORD）
@@ -51,6 +78,8 @@ pub enum Object {
     Region { rect: crate::metrics::Rect },
     /// ExtCreatePen 建的笔（文档「EXTLOGPEN」，ADR 0289）：样式、宽、画刷的样式、颜色、阴影线，PS_USERSTYLE 的几段长度
     ExtPen(ExtPen),
+    /// 图元文件和录它的 DC（文档「Metafiles」）：录下的内容都在程序那一侧，这里只占一个句柄。值是 GetObjectType 答的类型
+    Metafile(u32),
 }
 
 /// 文档「EXTLOGPEN」里程序看得见的
@@ -119,6 +148,7 @@ impl Object {
             Object::MemoryDc => OBJ_MEMDC,
             Object::Region { .. } => OBJ_REGION,
             Object::ExtPen(_) => OBJ_EXTPEN,
+            Object::Metafile(kind) => *kind,
         }
     }
 
@@ -129,14 +159,14 @@ impl Object {
             Object::Palette { .. } => 2,
             Object::Font(_) => crate::font::LOGFONT_SIZE as u32,
             Object::Bitmap { .. } => BITMAP_SIZE,
-            // GetObject 不认 DC、区域，答 0
-            Object::Dc | Object::MemoryDc | Object::Region { .. } => 0,
+            // GetObject 不认 DC、区域、图元文件（文档「GetObject」列的几类里没有），答 0
+            Object::Dc | Object::MemoryDc | Object::Region { .. } | Object::Metafile(_) => 0,
             // EXTLOGPEN 在 64 位程序里：到 elpStyleEntry 是 28 个字节，再每段 4 个（`Window/extpen_*` 的 need）
             Object::ExtPen(p) => 28 + 4 * p.count,
         }
     }
 
-    /// GetObject 放进来的字节；GetObject 不认的（DC、区域）是 None
+    /// GetObject 放进来的字节；GetObject 不认的（DC、区域、图元文件）是 None
     pub fn bytes(&self) -> Option<Vec<u8>> {
         let mut out = Vec::with_capacity(16);
         match *self {
@@ -146,11 +176,12 @@ impl Object {
                 out.extend(color.to_le_bytes());
                 out.extend(0u64.to_le_bytes());
             }
-            // 图案画刷：样式 BS_PATTERN、颜色 0，lbHatch 是建它的位图（Window/pattern_object）
-            Object::Pattern { bitmap } => {
-                out.extend(BS_PATTERN.to_le_bytes());
-                out.extend(0u32.to_le_bytes());
-                out.extend(u64::from(bitmap).to_le_bytes());
+            // 图案画刷：样式 BS_PATTERN、颜色 0，lbHatch 是建它的位图（Window/pattern_object）；阴影线的是 BS_HATCHED、颜色、
+            // 哪种（Window/be_hatch_*），DIB 的是 BS_DIBPATTERN（Window/be_dibpattern）
+            Object::Pattern { style, color, hatch } => {
+                out.extend(style.to_le_bytes());
+                out.extend(color.to_le_bytes());
+                out.extend(hatch.to_le_bytes());
             }
             // LOGPEN：样式，宽是一个 POINT（只用 x），颜色
             Object::Pen { style, width, color } => {
@@ -172,7 +203,7 @@ impl Object {
                 out.extend(bits.to_le_bytes());
             }
             Object::Font(lf) => out.extend(lf.to_bytes()),
-            Object::Dc | Object::MemoryDc | Object::Region { .. } => return None,
+            Object::Dc | Object::MemoryDc | Object::Region { .. } | Object::Metafile(_) => return None,
             Object::ExtPen(p) => {
                 for v in [p.style, p.width, p.brush_style, p.color] {
                     out.extend(v.to_le_bytes());
@@ -223,7 +254,10 @@ impl Object {
         let compression = if masks == [0; 3] { 0u32 } else { crate::dib::BI_BITFIELDS };
         out.extend(compression.to_le_bytes());
         out.extend((self.row_bytes().saturating_mul(height) as u32).to_le_bytes());
-        out.resize(72, 0);
+        out.resize(64, 0);
+        // 颜色表几项、几项要紧：给少了也答整张（Window/dibpal_make_*、dibpal_used）
+        let colors = if bpp <= 8 { 1u32 << bpp } else { 0 };
+        out.extend([colors.to_le_bytes(); 2].concat());
         out.extend(masks.iter().flat_map(|m| m.to_le_bytes()));
         out.resize(88, 0);
         out.extend(section.to_le_bytes());

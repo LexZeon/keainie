@@ -71,6 +71,9 @@ struct Track {
     selected: Option<usize>,
     /// 最后一下是鼠标（WM_MENUSELECT 带 MF_MOUSESELECT）
     mouse: bool,
+    /// 光标上回在哪：菜单弹出来、收掉时光标没动也有一条 WM_MOUSEMOVE（[`Calls::pointer_again`]），菜单不当鼠标动了
+    /// （真 Windows 的 `Window/popup_mnemonic`、`popup_click_outside`：弹在光标底下的那项不亮）
+    at: (i32, i32),
     /// 弹出来的一层层菜单的窗口：头一个是最外面那层，最后一个在最上面
     popups: Vec<u32>,
     command: Option<u32>,
@@ -170,6 +173,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             rects: Vec::new(),
             selected: None,
             mouse: false,
+            at: *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
             popups: Vec::new(),
             command: None,
             done: false,
@@ -446,7 +450,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             .collect();
         self.shown().popups.insert(window, Popup { menu, window, items, rects, selected: None });
         t.popups.push(window);
-        self.show_with(window, base_nt::window::WS_POPUP, base_nt::window::SW_SHOWNA, 0);
+        self.show(window, base_nt::window::WS_POPUP, base_nt::window::SW_SHOWNA);
         self.draw_popup(window);
         true
     }
@@ -543,6 +547,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         match m.message {
             // WM_MOUSEMOVE、WM_NCMOUSEMOVE
             0x0200 | 0x00A0 => {
+                if std::mem::replace(&mut t.at, m.pt) == m.pt {
+                    return;
+                }
                 t.mouse = true;
                 match self.hit(t, m.pt.0, m.pt.1) {
                     Hit::Bar(i) => self.bar_pick(t, i, false),
@@ -607,10 +614,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     .or_default()
                     .post_quit(m.wparam as u32 as i32);
             }
-            _ if m.hwnd != 0 => {
-                let _ = self.send(m.hwnd, m.message, m.wparam, m.lparam);
-            }
-            _ => {}
+            _ => self.dispatch_here(m),
         }
     }
 
@@ -699,8 +703,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let filter = Filter { window: Window::Any, first: 0, last: 0, kinds: 0 };
         let mut idle = false;
         loop {
-            self.run_events();
-            if self.shown().tracking.get(&me) != Some(&false) {
+            self.run_events(Some(&filter));
+            if crate::callback::ending() || self.shown().tracking.get(&me) != Some(&false) {
                 return None;
             }
             if let Some((level, k, due)) = t.hover {
@@ -720,6 +724,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             queue.looked(now.at);
             if let Some((found, _)) = queue.take_marked(filter, true) {
                 return Some(found);
+            }
+            // 上面做完以后又来的：睡下去就没人叫了
+            if queue.has_due(Some(&filter)) {
+                continue;
             }
             if !idle {
                 drop(queues);
@@ -775,27 +783,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             ex_style: WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
             window: at,
             client: at,
-            parent: 0,
             owner,
-            instance: 0,
-            menu: 0,
             thread: Self::thread_id(),
-            text: Vec::new(),
-            update: base_nt::paint::Update::default(),
             background: class.fields.background,
-            need_size: false,
-            user_data: 0,
             extra: vec![0; class.fields.window_extra.clamp(0, base_nt::long::MOST_EXTRA as i32) as usize],
+            normal: at,
             min_position: (-1, -1),
             max_position: (-1, -1),
-            message: false,
-            dialog: 0,
-            fnid: 0,
-            props: Vec::new(),
-            help_id: 0,
-            scroll: None,
-            system_menu: 0,
-            flashing: false,
+            ..Window::default()
         };
         self.windows.add(window)
     }
@@ -877,7 +872,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let x = r.right - (POPUP_RIGHT - POPUP_EDGE) - measure(&accel);
                 texts.push(((x, top), accel, None, color));
             }
-            if item.state & menu::MF_CHECKED != 0 {
+            if item.state & menu::MF_CHECKED != 0 && item.kind & menu::MFT_RADIOCHECK != 0 {
+                // 文档「MENUITEMINFOW」的 MFT_RADIOCHECK：不打勾，画圆点（6×6，四角各缺一个像素）
+                let (cx, cy) = (r.left + 7, r.top + r.height() / 2 - 3);
+                pieces.push((Rect { left: cx + 1, top: cy, right: cx + 5, bottom: cy + 6 }, color));
+                pieces.push((Rect { left: cx, top: cy + 1, right: cx + 6, bottom: cy + 5 }, color));
+            } else if item.state & menu::MF_CHECKED != 0 {
                 // 勾：左下一小撇、右上一长捺，一个像素一个像素填（7×5）
                 let (cx, cy) = (r.left + 6, r.top + r.height() / 2 - 2);
                 for (dx, dy) in [(0, 2), (1, 3), (2, 4), (3, 3), (4, 2), (5, 1), (6, 0)] {

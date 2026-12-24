@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use crate::handles::{Handle, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
 use crate::mutant::{Basic, MUTANT_QUERY_STATE};
 use crate::process::Process;
+use crate::pulse::Watch;
 use crate::thread::Thread;
 use crate::{Host, Memory, Mutant, Object, Semaphore, Status, Taken, SEMAPHORE_MODIFY_STATE, SEMAPHORE_QUERY_STATE};
 
@@ -85,8 +86,17 @@ fn object_key<H: Host>(object: &Object<H>) -> Option<usize> {
         Object::Mutant(m) => Some(key_of(&**m)),
         Object::Timer(t) => Some(key_of(&**t)),
         Object::Completion(c) => Some(key_of(&**c)),
+        Object::File(f) => Some(key_of(&**f.signal())),
         _ => None,
     }
+}
+
+/// 等的是事件：睡下以前登记，脉冲才放行得了它（[`crate::pulse`]）。别的东西是空的
+pub fn watch<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Watch {
+    Watch::new(match handles.get(handle) {
+        Ok(Opened { object: Object::Event(event), .. }) => Some((0, event)).into_iter(),
+        _ => None.into_iter(),
+    })
 }
 
 /// 两个醒来的时刻里早的那个，`None` 是没有
@@ -154,14 +164,16 @@ fn ready<H: Host>(object: &Object<H>, take: bool) -> Result<Got, Status> {
         Object::Timer(timer) => Ok(timer_ready(timer, take).into()),
         // IO 完成端口有包时算触发，等到了也不拿走包（IoCompletion/wait_on_port_full、wait_on_port_empty）
         Object::Completion(port) => Ok((!port.is_empty()).into()),
-        // 同步、异步打开的，读过没读过，管道的两端，都是马上等到（/file_*、/pipe_*）
-        Object::File(_) => Ok(Got::Yes),
+        // 同步、异步打开的，读过没读过，管道的两端，都是马上等到（/file_*、/pipe_*）；有读写挂着时不算（Net/over_handle）
+        Object::File(file) => Ok(file.signal().is_set().into()),
         Object::Process(process) if process.is_this_process() => Ok(Got::No),
         Object::Thread(thread) if Thread::current().is_some_and(|me| Arc::ptr_eq(&me, thread)) => Ok(Got::No),
         // 线程结束了就算触发，一直是（文档「WaitForSingleObject」，ADR 0194）
         Object::Thread(thread) => Ok(thread.exit_code().is_some().into()),
         // 别的进程结束了就算触发，一直是（文档「WaitForSingleObject」；子进程，ADR 0211）
         Object::Process(process) => Ok(process.exit_code().is_some().into()),
+        // 作业能等，超了时间上限才触发（文档「Job Objects」），那个限额没做：总是没有（JB/job_wait_running、job_wait_empty）
+        Object::Job(_) => Ok(Got::No),
         // 不能等的（/section、/directory、/directory_synchronize）；链接没问过
         // 窗口站、桌面能不能等没问过，先和这些一样
         Object::Section(_)
@@ -283,9 +295,13 @@ impl<H: Host> Many<H> {
                 _ => None,
             });
         }
-        let taking: Vec<Taken> = self
-            .objects
-            .iter()
+        self.take_all(None)
+    }
+
+    /// 全都要的：全都触发了才一起拿。`pulsed` 是刚被脉冲放行的那一个，当它触发了、也不用拿
+    fn take_all(&self, pulsed: Option<usize>) -> Option<u32> {
+        let objects = || self.objects.iter().enumerate().filter(|(i, _)| Some(*i) != pulsed).map(|(_, o)| o);
+        let taking: Vec<Taken> = objects()
             .filter_map(|object| match object {
                 Object::Event(event) => Some(Taken::Event(event)),
                 Object::Semaphore(semaphore) => Some(Taken::Semaphore(semaphore)),
@@ -294,9 +310,26 @@ impl<H: Host> Many<H> {
                 _ => None,
             })
             .collect();
-        let all_ready =
-            || self.objects.iter().all(|object| matches!(ready(object, false), Ok(Got::Yes | Got::Abandoned)));
+        let all_ready = || objects().all(|object| matches!(ready(object, false), Ok(Got::Yes | Got::Abandoned)));
         crate::take_together(&taking, all_ready).map(|abandoned| if abandoned { Status::ABANDONED.0 } else { 0 })
+    }
+
+    /// 睡下以前登记等的事件，脉冲才放行得了它（[`crate::pulse`]）
+    pub fn watch(&self) -> Watch {
+        Watch::new(self.objects.iter().enumerate().filter_map(|(i, object)| match object {
+            Object::Event(event) => Some((i, Arc::clone(event))),
+            _ => None,
+        }))
+    }
+    /// 登记以后有没有被脉冲放行，放行了答什么和 [`Many::check`] 一样；全都要的，脉冲那一下别的也都触发着才行
+    pub fn check_pulse(&self, watch: &mut Watch) -> Option<u32> {
+        let mut answer = 0;
+        let released = watch.released(|index| {
+            let got = if self.all { self.take_all(Some(index)) } else { Some(index as u32) };
+            answer = got.unwrap_or(0);
+            got.is_some()
+        });
+        released.map(|_| answer)
     }
 }
 
@@ -311,6 +344,12 @@ pub fn set_event<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Resul
 /// [`set_event`] 一样（第五十批，ADR 0247）
 pub fn reset_event<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Result<bool, Status> {
     change_event(handles, handle, crate::Event::reset)
+}
+
+/// `NtPulseEvent`：触发一下马上复原，返回原来触发了没有。权限、句柄不对时和 [`set_event`] 一样
+/// （NtPulseEvent/no_modify_access、bad_handle、process_handle）
+pub fn pulse_event<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Result<bool, Status> {
+    change_event(handles, handle, crate::Event::pulse)
 }
 
 fn change_event<H: Host>(

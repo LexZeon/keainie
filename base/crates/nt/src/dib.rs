@@ -110,7 +110,8 @@ pub struct Decoder {
     masks: [u32; 3],
     /// 颜色表（1、4、8 位），已经是底座的像素
     palette: Vec<u32>,
-    /// 32 位 BI_RGB 的最高字节（alpha）原样留着（ADR 0287）；别的格式没有这个字节，是 0
+    /// 32 位、红绿蓝在平常位置上的，最高字节（alpha）原样留着（ADR 0287）：BI_BITFIELDS 的、V4 头里没说有 alpha 的也留
+    /// （真 Windows 的 `Window/al_setdi_*`、`al_stretchdi_*`）；别的格式没有这个字节，是 0
     alpha: bool,
 }
 
@@ -135,7 +136,7 @@ impl Decoder {
         if palette.len() < info.colors as usize {
             return None;
         }
-        Some(Decoder { bpp: info.bpp, masks, palette, alpha: info.bpp == 32 && info.compression == BI_RGB })
+        Some(Decoder { bpp: info.bpp, masks, palette, alpha: info.bpp == 32 && masks == STANDARD })
     }
 
     /// 一行（`line` 是内存里的那一行）从第 `left` 个像素起的 `count` 个，接在 `out` 后面
@@ -170,14 +171,7 @@ impl Decoder {
                 }));
             }
             8 => out.extend(line[left..left + count].iter().map(|&b| entry(usize::from(b)))),
-            bpp => {
-                let per = 8 / usize::from(bpp);
-                let mask = (1u8 << bpp) - 1;
-                out.extend((left..left + count).map(|x| {
-                    let shift = (per - 1 - x % per) * usize::from(bpp);
-                    entry(usize::from(line[x / per] >> shift & mask))
-                }));
-            }
+            bpp => out.extend((left..left + count).map(|x| entry(index_at(bpp, line, x) as usize))),
         }
     }
 }
@@ -219,6 +213,96 @@ fn channel(v: u32, mask: u32) -> u32 {
         }
         out & 0xff
     }
+}
+
+/// `bpp`（1、4、8）位的 DIB 系统给的颜色表（0x00RRGGBB），照真 Windows 的 `Window/dibpal_read_wide_as_*`：1 位黑白；4 位是老 VGA 的 16 色；
+/// 8 位前后各十个是默认调色板的 20 色（[`crate::gdi::DEFAULT_PALETTE`]），中间的红、绿各三位、蓝两位，一档差 0x20、0x20、0x40
+pub fn system_table(bpp: u16) -> Vec<u32> {
+    let system = |i: usize| swap(crate::gdi::DEFAULT_PALETTE[i]);
+    match bpp {
+        1 => vec![0, 0x00ff_ffff],
+        4 => [0, 1, 2, 3, 4, 5, 6, 12, 7, 13, 14, 15, 16, 17, 18, 19].map(system).to_vec(),
+        8 => (0..256)
+            .map(|i: usize| match i {
+                0..10 => system(i),
+                246.. => system(i - 236),
+                _ => {
+                    let i = i as u32;
+                    ((i & 7) << 21) | ((i >> 3 & 7) << 13) | ((i >> 6) << 6)
+                }
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// COLORREF（0x00BBGGRR）和颜色表里的 0x00RRGGBB 互换
+pub fn swap(color: u32) -> u32 {
+    color >> 16 & 0xff | color & 0xff00 | (color & 0xff) << 16
+}
+
+/// 颜色表里离 `p` 最近的是几号：红、绿、蓝各差多少的平方加起来，一样近的给前面那个（真 Windows 的 `Window/dibpal_pixel_bits_*`）
+pub fn nearest(table: &[u32], p: u32) -> u32 {
+    let mut best = (u32::MAX, 0);
+    for (i, &color) in table.iter().enumerate() {
+        let part = |shift: u32| (p >> shift & 0xff).abs_diff(color >> shift & 0xff).pow(2);
+        let far = part(0) + part(8) + part(16);
+        if far < best.0 {
+            best = (far, i as u32);
+            if far == 0 {
+                break;
+            }
+        }
+    }
+    best.1
+}
+
+/// 一串像素换成号码：一样的颜色只找一次
+#[derive(Debug)]
+pub struct Matcher<'a> {
+    table: &'a [u32],
+    known: std::collections::HashMap<u32, u32>,
+    last: Option<(u32, u32)>,
+}
+
+impl<'a> Matcher<'a> {
+    pub fn new(table: &'a [u32]) -> Matcher<'a> {
+        Matcher { table, known: std::collections::HashMap::new(), last: None }
+    }
+
+    pub fn index(&mut self, p: u32) -> u32 {
+        let p = p & 0x00ff_ffff;
+        if let Some((color, index)) = self.last {
+            if color == p {
+                return index;
+            }
+        }
+        let index = *self.known.entry(p).or_insert_with(|| nearest(self.table, p));
+        self.last = Some((p, index));
+        index
+    }
+}
+
+/// 1、4、8 位的一行里第 `x` 个像素是几号（一个字节里左边的在高位）
+pub fn index_at(bpp: u16, line: &[u8], x: usize) -> u32 {
+    let (byte, shift) = place(bpp, x);
+    u32::from(line.get(byte).copied().unwrap_or(0) >> shift) & ((1 << bpp) - 1)
+}
+
+/// 改成第 `index` 号；高出来的位不要
+pub fn put_index(bpp: u16, line: &mut [u8], x: usize, index: u32) {
+    let (byte, shift) = place(bpp, x);
+    let mask = ((1u32 << bpp) - 1) as u8;
+    if let Some(byte) = line.get_mut(byte) {
+        *byte = *byte & !(mask << shift) | (index as u8 & mask) << shift;
+    }
+}
+
+/// 第 `x` 个像素在一行的第几个字节、往右移几位
+fn place(bpp: u16, x: usize) -> (usize, usize) {
+    let bpp = usize::from(bpp);
+    let per = 8 / bpp;
+    (x / per, (per - 1 - x % per) * bpp)
 }
 
 /// 底座的像素写成一行 16（5-5-5）、24、32 位 BI_RGB（32 位不用的那个字节是 0：真 Windows 的 Window/getdibits_read）。
@@ -335,6 +419,56 @@ mod tests {
             Decoder::new(&Info::parse(&header(2, 1, 8, BI_RGB, 3)).unwrap(), &[], &table[..8]).is_none(),
             "颜色表不够"
         );
+    }
+
+    #[test]
+    fn system_tables_are_like_the_real_ones() {
+        // `Window/dibpal_read_wide_as_1`、`_4`、`_8` 里的 table
+        assert_eq!(system_table(1), [0, 0xff_ffff]);
+        assert_eq!(
+            system_table(4),
+            [
+                0x000000, 0x800000, 0x008000, 0x808000, 0x000080, 0x800080, 0x008080, 0x808080, 0xC0C0C0, 0xFF0000,
+                0x00FF00, 0xFFFF00, 0x0000FF, 0xFF00FF, 0x00FFFF, 0xFFFFFF
+            ]
+        );
+        let eight = system_table(8);
+        assert_eq!(eight.len(), 256);
+        assert_eq!(eight[7..12], [0xC0C0C0, 0xC0DCC0, 0xA6CAF0, 0x402000, 0x602000]);
+        assert_eq!((eight[63], eight[64], eight[202]), (0xE0E000, 0x000040, 0x4020C0));
+        assert_eq!(eight[245..249], [0xA0C0C0, 0xFFFBF0, 0xA0A0A4, 0x808080]);
+        assert_eq!(eight[255], 0xFFFFFF);
+    }
+
+    #[test]
+    fn colors_go_to_the_nearest_number() {
+        let few = [
+            0x000000, 0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF, 0x808080, 0xFFFF00, 0x123456, 0xC0C0C0, 0x800000,
+            0x008000, 0x000080, 0x808000, 0x800080, 0x008080, 0xFF00FF,
+        ];
+        let marks = [
+            0xFF0000, 0xFA0A05, 0x000000, 0xFFFFFF, 0x123456, 0x646464, 0x010203, 0x00C800, 0xC0C0C0, 0x7F7F7F,
+            0x808080, 0xFF00FF, 0x111111, 0x3C3C3C, 0xC86432, 0x0000FF,
+        ];
+        let mut line = [0u8; 8];
+        let mut matcher = Matcher::new(&few);
+        for (x, p) in marks.into_iter().enumerate() {
+            put_index(4, &mut line, x, matcher.index(p));
+            assert_eq!(index_at(4, &line, x), nearest(&few, p));
+        }
+        // `Window/dibpal_pixel_bits_4`
+        assert_eq!(line, [0x22, 0x01, 0x75, 0x03, 0x85, 0x5F, 0x07, 0xC4]);
+        // `Window/dibpal_pixel_bits_1`
+        let mut line = [0u8; 2];
+        for (x, p) in marks.into_iter().enumerate() {
+            put_index(1, &mut line, x, nearest(&system_table(1), p));
+        }
+        assert_eq!(line, [0x10, 0xB0]);
+        // 一样近的给前面那个（`Window/dibpal_pixel_bits_8` 的 C0C0C0 是 8 不是 192）
+        assert_eq!(nearest(&[0, 5, 5], 5), 1);
+        assert_eq!(nearest(&[9, 0, 4], 2), 1, "两边一样远");
+        put_index(4, &mut line, 0, 0xffff_fff8);
+        assert_eq!(line[0], 0x80, "高出来的位不要");
     }
 
     #[test]

@@ -66,7 +66,8 @@ pt=$(run_base Python314/python.exe -c "import time; [i*i for i in range(10**6)];
 if [ "$pt" = True ]; then ok "time.process_time() 有数"; else bad "time.process_time()：$pt"; fi
 
 say "③ 这两个程序没做的调用清零（missing.py）"
-list=$(mktemp -d)/m1.tsv
+lists=$(mktemp -d) || exit 1
+list=$lists/m1.tsv
 printf '7z-a\t%s\t30\t../app/7z.exe a -mx1 m1.7z ../app\n7z-x\t%s\t30\t../app/7z.exe x out.7z -om1 -y\nPython\t%s\t30\tPython314/python.exe t/bench.py\n' "$z/w" "$z/w" "$py" > "$list"
 missing=$(python3 -I "$here/tools/base-round/missing.py" "$base" "$ntdll" "$list" "$(dirname "$list")/logs" 2>&1)
 rm -rf "$z/w/m1.7z" "$z/w/m1"

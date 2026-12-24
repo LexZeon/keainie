@@ -4,7 +4,7 @@
 //! 文档写着「保留」的格子，装什么照真 Windows 上量出来的填（tools/nt-answers/q_info.h 的 `*_fields`、`*_layout`）。
 
 use crate::handles::{Handle, Handles};
-use crate::process::{check_is_this, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION};
+use crate::process::{which, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION};
 use crate::{Host, Object, Status};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -158,24 +158,27 @@ pub const PROCESS_BASIC_INFORMATION: u32 = 0;
 /// `NtQuerySystemInformation` 的 SystemBasicInformation（文档「NtQuerySystemInformation」）。
 pub const SYSTEM_BASIC_INFORMATION: u32 = 0;
 
-/// 句柄指着的进程能不能查（文档：要 PROCESS_QUERY_INFORMATION 或 PROCESS_QUERY_LIMITED_INFORMATION）。
+/// 查进程要的权限，有一个就行（文档「Process Security and Access Rights」）
+pub const QUERY_PROCESS: u32 = PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION;
+
+/// 句柄指着的进程能不能查。答的东西每个底座进程都一样的（优先级类别、处理器掩码这些）才能只看这个
 pub fn check_process<H: Host>(handles: &Handles<Object<H>>, process: Handle) -> Result<(), Status> {
-    check_is_this(handles, process, PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION)
+    which(handles, process, QUERY_PROCESS).map(drop)
 }
 
-/// 普通优先级类别的基本优先级（文档「Scheduling Priorities」）。底座还没有别的优先级类别
+/// 普通优先级类别的基本优先级（文档「Scheduling Priorities」）；别的类别见 [`crate::tuning`]
 pub const NORMAL_PRIORITY: u64 = 8;
 
 /// `NtQueryInformationProcess` 的第 18 类（优先级类别）和第 21 类（处理器掩码），ADR 0196：kernel32 的 GetPriorityClass、
 /// GetProcessAffinityMask 用它们。文档「NtQueryInformationProcess」没写这两类，编号和结构照 Wine 的 include/winternl.h。
 pub const PROCESS_PRIORITY_CLASS: u32 = 18;
 pub const PROCESS_AFFINITY_MASK: u32 = 21;
-/// Wine 的 PROCESS_PRIOCLASS_NORMAL。和 [`NORMAL_PRIORITY`] 配：第 0 类的基本优先级是 8（文档「Scheduling Priorities」）
-pub const PRIORITY_CLASS_NORMAL: u64 = 2;
 
-/// 优先级类别：两个字节，是不是前台（0）、类别。长度要正好是 2，不对答 C0000004（`priority_class_short`、`_long`）
+/// 优先级类别：两个字节，是不是前台、类别（[`crate::tuning::ProcessTuning::class`]）。长度要正好是 2，不对答 C0000004
+/// （`priority_class_short`、`_long`）
 pub fn process_priority_class() -> Answer {
-    Answer { size: 2, fields: vec![(0, 0, 1), (1, PRIORITY_CLASS_NORMAL, 1)], need_when_wrong: false }
+    let [foreground, class] = crate::tuning::PROCESS.class();
+    Answer { size: 2, fields: vec![(0, foreground.into(), 1), (1, class.into(), 1)], need_when_wrong: false }
 }
 
 /// 处理器掩码，和第 0 类第三格一样（`affinity_mask` 的 right=1）。真 Windows 64 位认两种长度，别的答 C0000004、不写实际多大：
@@ -185,7 +188,7 @@ pub fn process_priority_class() -> Answer {
 ///
 /// 实际多大写给的长度。32 位程序查这一类答 C0000003（`windows32/`），底座还不跑 32 位程序。
 pub fn process_affinity_mask(machine: Machine, length: u64) -> Answer {
-    let mut fields = vec![(0, machine.affinity(), 8)];
+    let mut fields = vec![(0, crate::tuning::PROCESS.affinity(machine.affinity()), 8)];
     if length == 16 {
         fields.push((8, 0, 2));
         return Answer { size: 16, fields, need_when_wrong: false };
@@ -195,14 +198,17 @@ pub fn process_affinity_mask(machine: Machine, length: u64) -> Answer {
 
 /// ProcessBasicInformation。长度不对时不写实际要多大（NtQueryInformationProcess/basic_short_need）
 pub fn process_basic_information(this: ProcessFacts, machine: Machine) -> Answer {
+    // 别的进程（子进程）设过什么不知道，照刚开的答
+    let fresh = crate::tuning::ProcessTuning::new();
+    let tuning = if this.id == crate::process::this_id() { &crate::tuning::PROCESS } else { &fresh };
     let fields = vec![
         // 第一格：还在跑的进程是 103（STATUS_PENDING），结束了是退出码（CreateProcess/after_exit）；
         // 只写 4 个字节，后面 4 个不动（NtQueryInformationProcess/basic_fields 的 untouched=4,1c）
         (0, this.exit.unwrap_or(0x103).into(), 4),
         (8, this.peb, 8),
         // 第三格是处理器掩码，第四格是优先级类别的基本优先级，也只写 4 个字节（同上）
-        (0x10, machine.affinity(), 8),
-        (0x18, NORMAL_PRIORITY, 4),
+        (0x10, tuning.affinity(machine.affinity()), 8),
+        (0x18, tuning.base_priority() as u64, 4),
         (0x20, this.id.into(), 8),
         // 最后一格没问过
         (0x28, 0, 8),

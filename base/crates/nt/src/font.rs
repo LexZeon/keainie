@@ -191,6 +191,11 @@ impl Directory {
     pub fn find(&self, tag: &[u8; 4]) -> Option<(u32, u32)> {
         self.tables.iter().find(|t| &t.0 == tag).map(|t| (t.1, t.2))
     }
+
+    /// 每张表都在 `length` 个字节的文件里：真 Windows 不收少了一截的（Window/memfont_bad_cut_tail）
+    pub fn fits(&self, length: u64) -> bool {
+        self.tables.iter().all(|t| u64::from(t.1) + u64::from(t.2) <= length)
+    }
 }
 
 /// 一个字体文件里每个字体的表目录：字体集（开头是 `ttcf`）有几个答几个，单个字体答一个。`read(从哪, 几个字节)` 读文件；

@@ -1,0 +1,596 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 进程、线程的各种「怎么跑」：优先级、处理器掩码、理想处理器、临时提升、读写和内存的优先级、省电
+//! （`NtSetInformationThread`、`NtSetInformationProcess` 和对应的查）。
+//!
+//! 依据：文档「Scheduling Priorities」「SetThreadPriority」「SetPriorityClass」「SetThreadAffinityMask」「SetProcessAffinityMask」
+//! 「SetThreadInformation」「SetProcessInformation」；没有公开文档的类，怎么答照真 Windows
+//! （tools/nt-answers/q_infoset.h、q_infoset2.h，注释里带 `/` 的是题名）。这里只记、只算，叫 Mac 照着排由宿主做。
+
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use crate::Status;
+
+/// 优先级类别（文档「Scheduling Priorities」的那张表；号照真 Windows `/priority_class_*` 的 win32 一格对出来）
+pub const CLASS_IDLE: u8 = 1;
+pub const CLASS_NORMAL: u8 = 2;
+pub const CLASS_HIGH: u8 = 3;
+pub const CLASS_REALTIME: u8 = 4;
+pub const CLASS_BELOW_NORMAL: u8 = 5;
+pub const CLASS_ABOVE_NORMAL: u8 = 6;
+
+/// 类别的基本优先级（文档「Scheduling Priorities」；0 当普通，`/priority_class_0` 的 base=8）
+fn class_base(class: u8) -> Option<i32> {
+    Some(match class {
+        0 | CLASS_NORMAL => 8,
+        CLASS_IDLE => 4,
+        CLASS_HIGH => 13,
+        CLASS_REALTIME => 24,
+        CLASS_BELOW_NORMAL => 6,
+        CLASS_ABOVE_NORMAL => 10,
+        _ => return None,
+    })
+}
+
+/// 绝对优先级从 16 起是实时的，要 SeIncreaseBasePriorityPrivilege（`/user_priority_16`、`/admin_priority_16` 都答 C0000061：
+/// 管理员也没打开它）；底座的令牌是普通用户
+const REAL_TIME: i32 = 16;
+/// 最高的优先级（文档「Scheduling Priorities」：0 到 31）
+const HIGHEST: i32 = 31;
+
+/// 「饱和」：不管类别，直接到最高（15）、最低（1）（文档「SetThreadPriority」的 THREAD_PRIORITY_TIME_CRITICAL、_IDLE）。
+/// Nt 这一层真 Windows 收 16、-16（`/base_priority_16`、`_m16`），不收 15、-15：那是它的 kernelbase 换过来的。
+/// 借来的 kernelbase 把 SetThreadPriority 的 15、-15 原样传下来、GetThreadPriority 原样交回去，所以这里也收，存什么读回什么
+const SATURATED: [i32; 4] = [16, -16, 15, -15];
+/// 文档「SetThreadPriority」的 THREAD_MODE_BACKGROUND_BEGIN、_END。真 Windows 的 Nt 这一层不收（`/base_priority_10000`），
+/// 由它的 kernelbase 换成别的做；借来的 kernelbase 原样传下来，所以在这里做，效果照 `/background_*`
+pub const BACKGROUND_BEGIN: i32 = 0x10000;
+pub const BACKGROUND_END: i32 = 0x20000;
+/// 后台时线程优先级、读写优先级、内存优先级（`/background_begin`：win32=-4 io=0 page=1）
+const BACKGROUND: (i32, u32, u32) = (-4, 0, 1);
+
+/// 文档「Winerror.h」里的 ERROR_THREAD_MODE_ALREADY_BACKGROUND（400）、ERROR_THREAD_MODE_NOT_BACKGROUND（401），
+/// 照文档「NTSTATUS_FROM_WIN32」（设施 7）包成 NTSTATUS，借来的 ntdll 换回错误码时原样拿出来（`/background_twice`、`_end_twice`）
+const ALREADY_BACKGROUND: Status = Status(0xC007_0190);
+const NOT_BACKGROUND: Status = Status(0xC007_0191);
+
+/// 读写优先级默认是普通（文档「FILE_INFO_BY_HANDLE_CLASS」的 IoPriorityHintNormal 是 2），内存优先级默认 5
+/// （文档「MEMORY_PRIORITY_INFORMATION」的 MEMORY_PRIORITY_NORMAL）
+const IO_NORMAL: u32 = 2;
+const PAGE_NORMAL: u32 = 5;
+
+/// 读写优先级收 0、1、2；3（高）要特权，更大的不认（`/io_priority_*`、`/user_io_high`）
+pub fn check_io(value: u32) -> Result<(), Status> {
+    match value {
+        0..=2 => Ok(()),
+        3 => Err(Status::PRIVILEGE_NOT_HELD),
+        _ => Err(Status::INVALID_PARAMETER),
+    }
+}
+
+/// 内存优先级收 1 到 5（`/page_priority_*`）
+pub fn check_page(value: u32) -> Result<(), Status> {
+    if (1..=5).contains(&value) {
+        Ok(())
+    } else {
+        Err(Status::INVALID_PARAMETER)
+    }
+}
+
+/// 省电的三个数（文档「THREAD_POWER_THROTTLING_STATE」「PROCESS_POWER_THROTTLING_STATE」）：版本 1、管哪几样、要哪几样。
+/// `known` 是认得的几样。管的不认得、要的没管都是 C000000D（`/throttle_*`）；真 Windows 2025 的进程那边多认两样
+/// （`throttle_control_2`、`throttle_timer` 都成功）
+pub fn check_throttle([version, control, state]: [u32; 3], known: u32) -> Result<(), Status> {
+    if version == 1 && control & !known == 0 && state & !control == 0 {
+        Ok(())
+    } else {
+        Err(Status::INVALID_PARAMETER)
+    }
+}
+pub const THREAD_THROTTLES: u32 = 1;
+pub const PROCESS_THROTTLES: u32 = 7;
+
+/// 一条线程的
+#[derive(Debug)]
+pub struct Tuning(Mutex<State>);
+
+#[derive(Debug)]
+struct State {
+    /// 相对类别的加减（-2 到 2，或者饱和）
+    increment: i32,
+    /// 直接设的绝对优先级（查线程第 2 类设的）；换类别、再设加减就没了（`/class_after_absolute`）
+    absolute: Option<i32>,
+    /// 0 是没设过：跟着进程的
+    affinity: u64,
+    ideal: Option<u32>,
+    no_boost: bool,
+    hidden: bool,
+    io: Option<u32>,
+    page: Option<u32>,
+    throttle: [u32; 2],
+    /// 在后台模式里：进去以前的读写、内存优先级
+    background: Option<(Option<u32>, Option<u32>)>,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Tuning(Mutex::new(State {
+            increment: 0,
+            absolute: None,
+            affinity: 0,
+            ideal: None,
+            no_boost: false,
+            hidden: false,
+            io: None,
+            page: None,
+            throttle: [0, 0],
+            background: None,
+        }))
+    }
+}
+
+impl Tuning {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    pub fn increment(&self) -> i32 {
+        self.state().increment
+    }
+    /// 设加减。`own` 是设的是不是当前线程自己：后台模式只能给自己设（`/background_other_thread` 答错误码 87）
+    pub fn set_increment(&self, value: i32, own: bool) -> Result<(), Status> {
+        let mut state = self.state();
+        match value {
+            BACKGROUND_BEGIN | BACKGROUND_END if !own => return Err(Status::INVALID_PARAMETER),
+            BACKGROUND_BEGIN => {
+                if state.background.is_some() {
+                    return Err(ALREADY_BACKGROUND);
+                }
+                state.background = Some((state.io, state.page));
+                let (increment, io, page) = BACKGROUND;
+                (state.increment, state.io, state.page) = (increment, Some(io), Some(page));
+            }
+            // 出来以后优先级是 0，读写、内存优先级回到以前的（`/background_end`）
+            BACKGROUND_END => {
+                let (io, page) = state.background.take().ok_or(NOT_BACKGROUND)?;
+                (state.increment, state.io, state.page) = (0, io, page);
+            }
+            _ if (-2..=2).contains(&value) || SATURATED.contains(&value) => state.increment = value,
+            _ => return Err(Status::INVALID_PARAMETER),
+        }
+        state.absolute = None;
+        Ok(())
+    }
+    /// 直接设绝对优先级（`/priority_*`）：1 到 15；实时的要特权；0、32 起不认
+    pub fn set_absolute(&self, value: i32) -> Result<(), Status> {
+        match value {
+            1..REAL_TIME => self.state().absolute = Some(value),
+            REAL_TIME..=HIGHEST => return Err(Status::PRIVILEGE_NOT_HELD),
+            _ => return Err(Status::INVALID_PARAMETER),
+        }
+        Ok(())
+    }
+    /// 进程换了类别：直接设的绝对优先级没了（`/class_after_absolute`、`_back`）
+    pub fn class_changed(&self) {
+        self.state().absolute = None;
+    }
+    /// 现在的绝对优先级（查线程基本信息的第 0x28 字节、第 25 类）：类别的基本优先级加上加减，在 1 到 15 之间；
+    /// 饱和的是 15、1（`/class_and_saturated`）
+    pub fn priority(&self, process: &ProcessTuning) -> i32 {
+        let state = self.state();
+        if let Some(absolute) = state.absolute {
+            return absolute;
+        }
+        match state.increment {
+            15 | 16 => REAL_TIME - 1,
+            -16 | -15 => 1,
+            increment => (process.base_priority() + increment).clamp(1, REAL_TIME - 1),
+        }
+    }
+    /// 线程的处理器掩码：设过的，不然是进程的
+    pub fn affinity(&self, process: u64) -> u64 {
+        match self.state().affinity {
+            0 => process,
+            own => own,
+        }
+    }
+    /// 设掩码。`process` 是进程现在的，`system` 是整台机器的。全 1 当进程的全部（`/affinity_all_ones`）；没有的处理器不看
+    /// （`/affinity_beyond`）；一个有的都没有（`/affinity_zero`、`/affinity_only_beyond`）、超出进程的
+    /// （`/affinity_wider_than_process`、`_outside_process`）都是 C000000D
+    pub fn set_affinity(&self, mask: u64, process: u64, system: u64) -> Result<(), Status> {
+        let mask = if mask == u64::MAX { process } else { mask & system };
+        if mask == 0 || mask & !process != 0 {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        self.state().affinity = mask;
+        Ok(())
+    }
+    /// 不再自己设：跟着进程（换进程的掩码、给一个空的组掩码都这样，`/affinity_back_threads`、`/group_affinity_zero_then`）
+    pub fn follow_process(&self) {
+        self.state().affinity = 0;
+    }
+    /// 理想处理器；没设过的用 `given`（真 Windows 给每条新线程轮着派一个）
+    pub fn ideal(&self, given: u32) -> u32 {
+        self.state().ideal.unwrap_or(given)
+    }
+    pub fn set_ideal(&self, processor: u32) {
+        self.state().ideal = Some(processor);
+    }
+    /// 关了临时提升没有：自己设过的，或者进程关了（`/boost_reaches_threads`：设进程的，线程都跟着变，所以设进程时写到每条线程上）
+    pub fn no_boost(&self) -> bool {
+        self.state().no_boost
+    }
+    pub fn set_no_boost(&self, off: bool) {
+        self.state().no_boost = off;
+    }
+    /// 不让调试器看见（文档「NtSetInformationThread」的 ThreadHideFromDebugger）：设了就去不掉
+    pub fn hidden(&self) -> bool {
+        self.state().hidden
+    }
+    pub fn hide(&self) {
+        self.state().hidden = true;
+    }
+    pub fn io(&self, process: &ProcessTuning) -> u32 {
+        self.state().io.unwrap_or_else(|| process.io())
+    }
+    pub fn set_io(&self, value: u32) -> Result<(), Status> {
+        check_io(value)?;
+        self.state().io = Some(value);
+        Ok(())
+    }
+    pub fn page(&self, process: &ProcessTuning) -> u32 {
+        self.state().page.unwrap_or_else(|| process.page())
+    }
+    pub fn set_page(&self, value: u32) -> Result<(), Status> {
+        check_page(value)?;
+        self.state().page = Some(value);
+        Ok(())
+    }
+    pub fn throttle(&self) -> [u32; 2] {
+        self.state().throttle
+    }
+    pub fn set_throttle(&self, value: [u32; 3]) -> Result<(), Status> {
+        check_throttle(value, THREAD_THROTTLES)?;
+        self.state().throttle = [value[1], value[2]];
+        Ok(())
+    }
+}
+
+/// 这个进程的
+#[derive(Debug)]
+pub struct ProcessTuning(Mutex<ProcessState>);
+
+#[derive(Debug)]
+struct ProcessState {
+    /// 是不是前台、类别（查进程第 18 类的两个字节）
+    foreground: bool,
+    class: u8,
+    /// 直接设的基本优先级（设进程第 5 类）
+    base: Option<i32>,
+    /// 0 是没设过：全部处理器
+    affinity: u64,
+    no_boost: bool,
+    io: u32,
+    page: u32,
+    throttle: [u32; 2],
+    leap: u32,
+    debug_flags: u32,
+    /// 工作集的下限、上限（文档「SetProcessWorkingSetSize」）
+    working_set: (u64, u64),
+    /// 各项减灾设的（文档「PROCESS_MITIGATION_POLICY」）
+    mitigation: [Option<u32>; MITIGATIONS],
+}
+
+/// 这个进程的（一个底座只跑一个进程）
+pub static PROCESS: ProcessTuning = ProcessTuning::new();
+
+/// 有几项减灾（真 Windows 2025 的 `info_mitigation`：0、5、17 起都答 C00000BB）
+const MITIGATIONS: usize = 17;
+/// 工作集默认的下限、上限（`/user_process_quota_ws_now`：min=32000 max=159000）；最少 0x14000（`/working_set_tiny`）
+const WORKING_SET: (u64, u64) = (0x3_2000, 0x15_9000);
+const WORKING_SET_LEAST: u64 = 0x1_4000;
+
+impl ProcessTuning {
+    pub const fn new() -> ProcessTuning {
+        ProcessTuning(Mutex::new(ProcessState {
+            foreground: false,
+            class: CLASS_NORMAL,
+            base: None,
+            affinity: 0,
+            no_boost: false,
+            io: IO_NORMAL,
+            page: PAGE_NORMAL,
+            throttle: [0, 0],
+            leap: 0,
+            debug_flags: 1,
+            working_set: WORKING_SET,
+            mitigation: [None; MITIGATIONS],
+        }))
+    }
+    fn state(&self) -> MutexGuard<'_, ProcessState> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    /// 第 18 类的两个字节：是不是前台、类别
+    pub fn class(&self) -> [u8; 2] {
+        let state = self.state();
+        [state.foreground.into(), state.class]
+    }
+    /// 换类别（`/priority_class_*`）。前台那一格读回来是 0（`/priority_class_foreground` 的 back=0002）。
+    /// 实时的要特权：Nt 这一层真 Windows 答 C0000061、不变（`/user_class_realtime`），它的 kernelbase 这时改要「高」、答成功
+    /// （`/user_win32_realtime`：ok=1、读回来 80）；借来的 kernelbase 原样传下来、答什么就是什么，所以照后一样做
+    pub fn set_class(&self, class: u8) -> Result<(), Status> {
+        class_base(class).ok_or(Status::INVALID_PARAMETER)?;
+        let mut state = self.state();
+        state.class = if class == CLASS_REALTIME { CLASS_HIGH } else { class };
+        state.base = None;
+        Ok(())
+    }
+    /// 直接设基本优先级（`/base_priority_*`、`/user_process_base_30`）
+    pub fn set_base_priority(&self, value: i32) -> Result<(), Status> {
+        match value {
+            1..REAL_TIME => self.state().base = Some(value),
+            REAL_TIME..=HIGHEST => return Err(Status::PRIVILEGE_NOT_HELD),
+            _ => return Err(Status::INVALID_PARAMETER),
+        }
+        Ok(())
+    }
+    pub fn base_priority(&self) -> i32 {
+        let state = self.state();
+        state.base.or_else(|| class_base(state.class)).unwrap_or(8)
+    }
+    pub fn affinity(&self, system: u64) -> u64 {
+        match self.state().affinity {
+            0 => system,
+            own => own,
+        }
+    }
+    /// 进程的掩码只收有的处理器（`/affinity_zero`、`_beyond`、`_all_ones` 都答 C000000D）
+    pub fn set_affinity(&self, mask: u64, system: u64) -> Result<(), Status> {
+        if mask == 0 || mask & !system != 0 {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        self.state().affinity = mask;
+        Ok(())
+    }
+    pub fn no_boost(&self) -> bool {
+        self.state().no_boost
+    }
+    pub fn set_no_boost(&self, off: bool) {
+        self.state().no_boost = off;
+    }
+    pub fn io(&self) -> u32 {
+        self.state().io
+    }
+    pub fn set_io(&self, value: u32) -> Result<(), Status> {
+        check_io(value)?;
+        self.state().io = value;
+        Ok(())
+    }
+    pub fn page(&self) -> u32 {
+        self.state().page
+    }
+    pub fn set_page(&self, value: u32) -> Result<(), Status> {
+        check_page(value)?;
+        self.state().page = value;
+        Ok(())
+    }
+    pub fn throttle(&self) -> [u32; 2] {
+        self.state().throttle
+    }
+    pub fn set_throttle(&self, value: [u32; 3]) -> Result<(), Status> {
+        check_throttle(value, PROCESS_THROTTLES)?;
+        self.state().throttle = [value[1], value[2]];
+        Ok(())
+    }
+    /// 闰秒（文档「PROCESS_LEAP_SECOND_INFO」）：只有第 0 位（`/leap_second_1`、`_2`）
+    pub fn leap(&self) -> u32 {
+        self.state().leap
+    }
+    pub fn set_leap(&self, value: u32) -> Result<(), Status> {
+        if value > 1 {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        self.state().leap = value;
+        Ok(())
+    }
+    /// 调试标志：只有第 0 位（`/debug_flags_1`、`_2`）
+    pub fn debug_flags(&self) -> u32 {
+        self.state().debug_flags
+    }
+    pub fn set_debug_flags(&self, value: u32) -> Result<(), Status> {
+        if value > 1 {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        self.state().debug_flags = value;
+        Ok(())
+    }
+    pub fn working_set(&self) -> (u64, u64) {
+        self.state().working_set
+    }
+    /// 工作集的上下限（文档「SetProcessWorkingSetSize」，`/working_set*`）。两个都是 -1 是把工作集清掉，上下限不变；
+    /// 有一个是 0 的答成功、不变；下限比上限大 C000004C；上限比现在的大，要「加大工作集」的特权（`may_raise`），没有 C0000061；
+    /// 太小的抬到最少那么多，答 40000002
+    pub fn set_working_set(&self, least: u64, most: u64, may_raise: bool) -> Status {
+        if (least, most) == (u64::MAX, u64::MAX) || least == 0 || most == 0 {
+            return Status::SUCCESS;
+        }
+        if least > most {
+            return Status::BAD_WORKING_SET_LIMIT;
+        }
+        let mut state = self.state();
+        if most > state.working_set.1 && !may_raise {
+            return Status::PRIVILEGE_NOT_HELD;
+        }
+        state.working_set = (least.max(WORKING_SET_LEAST), most.max(WORKING_SET_LEAST));
+        if least < WORKING_SET_LEAST || most < WORKING_SET_LEAST {
+            Status::WORKING_SET_LIMIT_RANGE
+        } else {
+            Status::SUCCESS
+        }
+    }
+    /// 第 `policy` 项减灾现在的样子（真 Windows 的 `info_mitigation`）：没有的 C00000BB；没设过的，地址随机是 5
+    /// （文档「PROCESS_MITIGATION_ASLR_POLICY」：从下往上随机、64 位随机），用户影子栈是 0x100，别的 0
+    pub fn mitigation(&self, policy: u32) -> Result<u32, Status> {
+        let slot = mitigation_slot(policy)?;
+        Ok(self.state().mitigation[slot].unwrap_or(match policy {
+            1 => 5,
+            15 => 0x100,
+            _ => 0,
+        }))
+    }
+    /// 设一项减灾：文档「SetProcessMitigationPolicy」说设上的去不掉，所以只加不减
+    pub fn set_mitigation(&self, policy: u32, flags: u32) -> Result<(), Status> {
+        let slot = mitigation_slot(policy)?;
+        let now = self.mitigation(policy)?;
+        self.state().mitigation[slot] = Some(now | flags);
+        Ok(())
+    }
+}
+
+impl Default for ProcessTuning {
+    fn default() -> Self {
+        ProcessTuning::new()
+    }
+}
+
+fn mitigation_slot(policy: u32) -> Result<usize, Status> {
+    match policy {
+        0 | 5 => Err(Status::NOT_SUPPORTED),
+        _ if (policy as usize) < MITIGATIONS => Ok(policy as usize),
+        _ => Err(Status::NOT_SUPPORTED),
+    }
+}
+
+/// 掩码里挑一个处理器给「现在在哪个处理器上」（文档「GetCurrentProcessorNumber」）：Mac 不能把线程钉在一个核上，
+/// 正在的核不在掩码里时，从掩码里按正在的核挑一个——程序钉到第 n 个再问，要答 n（`NtGetCurrentProcessorNumber/follows_affinity`）
+pub fn processor_within(actual: u32, mask: u64) -> u32 {
+    if mask == 0 || (actual < 64 && mask >> actual & 1 != 0) {
+        return actual;
+    }
+    let nth = actual % mask.count_ones();
+    (0..64).filter(|bit| mask >> bit & 1 != 0).nth(nth as usize).unwrap_or(actual)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thread_priorities_follow_the_class_like_real_windows() {
+        let process = ProcessTuning::new();
+        let thread = Tuning::default();
+        // /class_moves_threads：加减是 1
+        thread.set_increment(1, false).unwrap();
+        for (class, priority) in [(1, 5), (5, 7), (2, 9), (6, 11), (3, 14)] {
+            process.set_class(class).unwrap();
+            assert_eq!((thread.priority(&process), thread.increment()), (priority, 1), "{class}");
+        }
+        // /class_and_saturated
+        for class in [1, 5, 2, 6, 3] {
+            process.set_class(class).unwrap();
+            thread.set_increment(16, false).unwrap();
+            assert_eq!(thread.priority(&process), 15);
+            thread.set_increment(-16, false).unwrap();
+            assert_eq!(thread.priority(&process), 1);
+        }
+        for wrong in [3, -3, 14, -14, 17, 100] {
+            assert_eq!(thread.set_increment(wrong, false), Err(Status::INVALID_PARAMETER));
+        }
+        assert_eq!(process.set_class(7), Err(Status::INVALID_PARAMETER));
+        assert_eq!(process.class(), [0, 3]);
+    }
+
+    #[test]
+    fn an_absolute_priority_lasts_until_the_class_changes() {
+        let process = ProcessTuning::new();
+        let thread = Tuning::default();
+        thread.set_absolute(11).unwrap();
+        assert_eq!((thread.priority(&process), thread.increment()), (11, 0));
+        process.set_class(CLASS_HIGH).unwrap();
+        thread.class_changed();
+        assert_eq!(thread.priority(&process), 13, "/class_after_absolute");
+        assert_eq!(thread.set_absolute(0), Err(Status::INVALID_PARAMETER));
+        assert_eq!(thread.set_absolute(15), Ok(()));
+        assert_eq!(thread.set_absolute(16), Err(Status::PRIVILEGE_NOT_HELD));
+        assert_eq!(thread.set_absolute(32), Err(Status::INVALID_PARAMETER));
+    }
+
+    #[test]
+    fn background_mode_is_for_the_own_thread_and_restores() {
+        let process = ProcessTuning::new();
+        let thread = Tuning::default();
+        assert_eq!(thread.set_increment(BACKGROUND_BEGIN, false), Err(Status::INVALID_PARAMETER));
+        assert_eq!(thread.set_increment(BACKGROUND_END, true), Err(NOT_BACKGROUND));
+        thread.set_increment(BACKGROUND_BEGIN, true).unwrap();
+        assert_eq!((thread.increment(), thread.io(&process), thread.page(&process)), (-4, 0, 1));
+        assert_eq!(thread.set_increment(BACKGROUND_BEGIN, true), Err(ALREADY_BACKGROUND));
+        thread.set_increment(1, true).unwrap();
+        assert_eq!(
+            (thread.increment(), thread.io(&process), thread.page(&process)),
+            (1, 0, 1),
+            "/background_and_above"
+        );
+        thread.set_increment(BACKGROUND_END, true).unwrap();
+        assert_eq!((thread.increment(), thread.io(&process), thread.page(&process)), (0, 2, 5));
+    }
+
+    #[test]
+    fn affinity_masks_are_checked_like_real_windows() {
+        let (system, process) = (0xf, ProcessTuning::new());
+        let thread = Tuning::default();
+        assert_eq!(thread.set_affinity(0, system, system), Err(Status::INVALID_PARAMETER));
+        assert_eq!(thread.set_affinity(1 << 63, system, system), Err(Status::INVALID_PARAMETER));
+        thread.set_affinity(1 << 63 | 3, system, system).unwrap();
+        assert_eq!(thread.affinity(system), 3);
+        thread.set_affinity(u64::MAX, system, system).unwrap();
+        assert_eq!(thread.affinity(system), 0xf);
+        assert_eq!(process.set_affinity(u64::MAX, system), Err(Status::INVALID_PARAMETER));
+        assert_eq!(process.set_affinity(0, system), Err(Status::INVALID_PARAMETER));
+        process.set_affinity(1, system).unwrap();
+        thread.follow_process();
+        assert_eq!(thread.affinity(process.affinity(system)), 1);
+        assert_eq!(thread.set_affinity(3, process.affinity(system), system), Err(Status::INVALID_PARAMETER));
+        assert_eq!(thread.set_affinity(2, process.affinity(system), system), Err(Status::INVALID_PARAMETER));
+    }
+
+    #[test]
+    fn the_reported_processor_stays_within_the_mask() {
+        assert_eq!(processor_within(3, 0b1010), 3);
+        assert_eq!(processor_within(2, 0b1010), 1);
+        assert_eq!(processor_within(5, 0b1010), 3);
+        assert_eq!(processor_within(7, 0b10), 1);
+        assert_eq!(processor_within(7, 0), 7);
+    }
+
+    #[test]
+    fn hints_and_limits_take_only_what_windows_takes() {
+        assert_eq!([0, 1, 2, 3, 4].map(|v| check_io(v).is_ok()), [true, true, true, false, false]);
+        assert_eq!(check_io(3), Err(Status::PRIVILEGE_NOT_HELD));
+        assert_eq!([0, 1, 5, 6].map(|v| check_page(v).is_ok()), [false, true, true, false]);
+        assert_eq!(check_throttle([1, 1, 1], 1), Ok(()));
+        assert_eq!(check_throttle([1, 0, 1], 1), Err(Status::INVALID_PARAMETER));
+        assert_eq!(check_throttle([2, 1, 0], 1), Err(Status::INVALID_PARAMETER));
+        assert_eq!(check_throttle([1, 2, 0], 1), Err(Status::INVALID_PARAMETER));
+        let process = ProcessTuning::new();
+        for (least, most, want) in [
+            (0x20_0000, 0x10_0000, Status::BAD_WORKING_SET_LIMIT),
+            (u64::MAX, 0x100_0000, Status::BAD_WORKING_SET_LIMIT),
+            (0x10_0000, 0x100_0000, Status::PRIVILEGE_NOT_HELD),
+            (u64::MAX, u64::MAX, Status::SUCCESS),
+            (0, 0, Status::SUCCESS),
+            (0, 0x100_0000, Status::SUCCESS),
+        ] {
+            assert_eq!(process.set_working_set(least, most, false), want, "{least:x} {most:x}");
+            assert_eq!(process.working_set(), (0x3_2000, 0x15_9000));
+        }
+        assert_eq!(process.set_working_set(0x10_0000, 0x100_0000, true), Status::SUCCESS);
+        assert_eq!(process.working_set(), (0x10_0000, 0x100_0000));
+        assert_eq!(process.set_working_set(0x1000, 0x2000, false), Status::WORKING_SET_LIMIT_RANGE);
+        assert_eq!(process.working_set(), (0x1_4000, 0x1_4000));
+        assert_eq!(process.mitigation(1), Ok(5));
+        assert_eq!(process.mitigation(99), Err(Status::NOT_SUPPORTED));
+        process.set_mitigation(10, 4).unwrap();
+        process.set_mitigation(10, 0).unwrap();
+        assert_eq!(process.mitigation(10), Ok(4), "设上的去不掉");
+        process.set_class(CLASS_REALTIME).unwrap();
+        assert_eq!(process.class(), [0, CLASS_HIGH], "没有特权的只到「高」");
+    }
+}

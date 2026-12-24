@@ -202,7 +202,8 @@ fn layout(class: u32, entry: &Entry) -> Vec<u8> {
     let mut out = match class {
         // 文档「FILE_NAMES_INFORMATION」：下一条、索引、名字长度、名字
         FILE_NAMES_INFORMATION => vec![0u8; NAMES_FIXED],
-        // 别的见 [`Shape`]。索引是 0（/c63_wide 的 index=0），没有短名、EA、重解析标记
+        // 别的见 [`Shape`]。索引是 0（/c63_wide 的 index=0），没有短名、EA。符号链接的重解析标记：有单独一格的（60、63）放那一格，
+        // 别的放在 EA 长度那一格（[MS-FSCC] 2.4.8 这些：有 FILE_ATTRIBUTE_REPARSE_POINT 时 EaSize 是标记；真 Windows Server 2025 一样）
         _ => {
             let shape = Shape::of(class).expect("fixed_size 先查过");
             let mut fixed = vec![0u8; shape.fixed];
@@ -212,6 +213,14 @@ fn layout(class: u32, entry: &Entry) -> Vec<u8> {
             fixed[40..48].copy_from_slice(&entry.end_of_file.to_le_bytes());
             fixed[48..56].copy_from_slice(&entry.allocation.to_le_bytes());
             fixed[56..60].copy_from_slice(&entry.attributes.to_le_bytes());
+            let tag_at = match class {
+                FILE_DIRECTORY_INFORMATION => None,
+                FILE_ID_EXTD_DIRECTORY_INFORMATION | FILE_ID_EXTD_BOTH_DIRECTORY_INFORMATION => Some(68),
+                _ => Some(64),
+            };
+            if let Some(at) = tag_at {
+                fixed[at..at + 4].copy_from_slice(&crate::file::reparse_tag(entry.attributes).to_le_bytes());
+            }
             if let Some((at, size)) = shape.id {
                 fixed[at..at + size].copy_from_slice(&entry.id.to_le_bytes()[..size]);
             }
@@ -361,6 +370,32 @@ mod tests {
             assert_eq!(&got.bytes[0..8], &[0; 8], "下一条、索引都是 0");
             let then = cursor.ask(&ask(63, 4096, true, None, false), |_| unreachable!()).unwrap();
             assert_eq!((then.status, then.information), (Status::NO_MORE_FILES, 0));
+        }
+    }
+
+    /// 真 Windows Server 2025 列一个指着文件夹的链接：标记在第 2、3、37、38 类放 EA 长度那一格（64），第 60、63 类有自己的一格（68），
+    /// EA 长度是 0；第 1 类没有地方放。不是链接的都是 0
+    #[test]
+    fn a_symbolic_link_shows_its_tag() {
+        let word = |bytes: &[u8], at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        for (class, ea, tag) in [
+            (2, 0xA000_000C, None),
+            (3, 0xA000_000C, None),
+            (37, 0xA000_000C, None),
+            (38, 0xA000_000C, None),
+            (60, 0, Some(0xA000_000C)),
+            (63, 0, Some(0xA000_000C)),
+        ] {
+            for (attributes, there) in [(0x410, true), (0x10, false)] {
+                let entry = Entry { attributes, ..file("ld", 0) };
+                let got = Cursor::default().ask(&ask(class, 4096, true, None, false), |_| Ok(vec![entry.clone()]));
+                let bytes = got.unwrap().bytes;
+                assert_eq!(word(&bytes, 56), attributes, "第 {class} 类");
+                assert_eq!(word(&bytes, 64), if there { ea } else { 0 }, "第 {class} 类的 EA 长度");
+                if let Some(tag) = tag {
+                    assert_eq!(word(&bytes, 68), if there { tag } else { 0 }, "第 {class} 类的标记");
+                }
+            }
         }
     }
 

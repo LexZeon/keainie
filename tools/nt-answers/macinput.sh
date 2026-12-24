@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Mac 真输入题（macinput.c，ADR 0272）在底座上跑一次：底座照 macinput/script.txt 往 AppKit 的事件队列放造好的键盘、鼠标、滚轮事件
 # （KEAINIE_BASE_FAKE_INPUT），和真的键盘鼠标走同一条路；程序打出的和 macinput/expected.tsv 逐行比。
-# 期望的照 ADR 0271 里真 Windows 答过的规矩写；会开一个真的 Mac 窗口几秒（跑的时候别碰键盘鼠标）；两次 F11 切无边框全屏再切回来，
+# 期望的照 ADR 0271 里真 Windows 答过的规矩写（切全屏、切回来以后各多一条鼠标移动：窗口在鼠标下面动了，`Window/un_move_within`）；会开一个真的 Mac 窗口几秒（跑的时候别碰键盘鼠标）；两次 F11 切无边框全屏再切回来，
 # 菜单栏和 Dock 会藏起来一下（ADR 0280）；最后两次 Cmd-Q，第二次程序答应，底座结束进程，也比退出码（ADR 0279）。
 # 用法：tools/nt-answers/macinput.sh <keainie-base> <运行时的 ntdll.dll> <工作文件夹>
 set -euo pipefail

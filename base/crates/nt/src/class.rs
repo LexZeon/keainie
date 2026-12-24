@@ -90,6 +90,8 @@ pub struct Registration<T> {
     pub ansi: bool,
     /// 系统里的类（按钮这些）
     pub system: bool,
+    /// 名字开头有几个字是版本（清单点名第 6 版公共控件的程序，它的树是 `6.0.2600.2982!SysTreeView32`，和不点名的不是一个类）
+    pub version: usize,
     pub kept: T,
 }
 
@@ -97,6 +99,9 @@ pub struct Registration<T> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Class<T> {
     pub atom: u16,
+    /// 不带版本的名字的原子：程序问类名、照类名找窗口的时候是这个（文档「Enabling Visual Styles」：程序照样用原来的类名；
+    /// Window/cv_name_*、cv_find_*）。没有版本的和 `atom` 一样
+    pub base: u16,
     pub fields: Fields,
     /// 用 A 版注册的（窗口过程收 ANSI 的消息）
     pub ansi: bool,
@@ -104,6 +109,8 @@ pub struct Class<T> {
     pub global: bool,
     /// 调用的那一边要留着的东西（借来的 user32 的菜单名），注销时还回去
     pub kept: T,
+    /// 类多出来的字节（cbClsExtra，注册时全是 0；文档「Extra Class Memory」）
+    pub extra: Vec<u8>,
 }
 
 /// 一个进程的窗口类
@@ -138,7 +145,7 @@ impl<T: Clone> Classes<T> {
 
     /// 注册：答原子，失败答系统错误码
     pub fn register(&self, atoms: &Atoms, name: &[u16], registration: Registration<T>) -> Result<u16, u32> {
-        let Registration { size, fields, ansi, system, kept } = registration;
+        let Registration { size, fields, ansi, system, version, kept } = registration;
         if size != SIZE || fields.class_extra < 0 || fields.window_extra < 0 {
             return Err(ERROR_INVALID_PARAMETER);
         }
@@ -151,7 +158,15 @@ impl<T: Clone> Classes<T> {
             }
         }
         let atom = atoms.add(name).map_err(atom_error)?;
-        list.push(Class { atom, fields, ansi, global, kept });
+        let base = match name.get(version..) {
+            Some(rest) if version != 0 && !rest.is_empty() => atoms.add(rest).map_err(|status| {
+                let _ = atoms.delete(atom);
+                atom_error(status)
+            })?,
+            _ => atom,
+        };
+        let extra = vec![0; fields.class_extra.min(crate::long::MOST_EXTRA as i32) as usize];
+        list.push(Class { atom, base, fields, ansi, global, kept, extra });
         Ok(atom)
     }
 
@@ -184,6 +199,17 @@ impl<T: Clone> Classes<T> {
             .cloned()
     }
 
+    /// 对窗口的类做 `f`（SetClassLongPtr）；怎么找同 [`Self::by_atom`]。`f` 里不要再碰类的表
+    pub fn with<R>(&self, atom: u16, instance: u64, f: impl FnOnce(&mut Class<T>) -> R) -> Option<R> {
+        let mut list = self.lock();
+        let at = list
+            .iter()
+            .position(|c| c.atom == atom && c.fields.instance == instance)
+            .or_else(|| list.iter().position(|c| c.atom == atom && c.global))
+            .or_else(|| list.iter().position(|c| c.atom == atom))?;
+        list.get_mut(at).map(f)
+    }
+
     /// 全局的类里光标还是系统光标的号（IDC_*，0x10000 以下、不是 0）的那几个号，不重复（ADR 0287）：
     /// 自带的类注册时记号，等能回调 user32 的 LoadImage 时再换成句柄（[`Self::set_system_cursor`]）
     pub fn system_cursor_ids(&self) -> Vec<u32> {
@@ -211,7 +237,15 @@ impl<T: Clone> Classes<T> {
         let at = Self::position(&list, atoms, name, instance, false).ok_or(ERROR_CLASS_DOES_NOT_EXIST)?;
         let class = list.remove(at);
         let _ = atoms.delete(class.atom);
+        if class.base != class.atom {
+            let _ = atoms.delete(class.base);
+        }
         Ok(class.kept)
+    }
+
+    /// 类的原子 → 不带版本的名字的原子（[`Class::base`]）；已经注销的、没有的答它自己
+    pub fn base(&self, atom: u16) -> u16 {
+        self.lock().iter().find(|c| c.atom == atom).map_or(atom, |c| c.base)
     }
 }
 
@@ -237,6 +271,7 @@ mod tests {
         let atoms = Atoms::new();
         let classes: Classes<()> = Classes::new();
         let system = |cursor| Registration {
+            version: 0,
             size: SIZE,
             fields: Fields { cursor, ..Fields::default() },
             ansi: false,
@@ -248,6 +283,7 @@ mod tests {
         classes.register(&atoms, &wide("Static"), system(u64::from(IDC_ARROW))).unwrap();
         classes.register(&atoms, &wide("#32768"), system(0)).unwrap();
         let own = Registration {
+            version: 0,
             size: SIZE,
             fields: Fields { cursor: 0x1234, instance: 7, ..Fields::default() },
             ansi: false,
@@ -271,7 +307,7 @@ mod tests {
 
     fn plain(instance: u64) -> Registration<()> {
         let fields = Fields { instance, procedure: 0x1000, ..Fields::default() };
-        Registration { size: SIZE, fields, ansi: false, system: false, kept: () }
+        Registration { size: SIZE, fields, ansi: false, system: false, version: 0, kept: () }
     }
 
     /// 失败的注册不留原子的引用：注销以后原子就没了，再注册别的名字用回这个号
@@ -313,5 +349,26 @@ mod tests {
         let (atoms, classes) = (Atoms::new(), Classes::<()>::new());
         classes.register(&atoms, &wide("Button"), Registration { system: true, ..plain(7) }).unwrap();
         assert!(classes.find(&atoms, &wide("BUTTON"), 9).is_some_and(|c| c.global));
+    }
+
+    /// 清单点名第 6 版的类和没点名的是两个，名字答一样的（Window/cv_name_tree、cv_name_tree_with、cv_atom_tree）
+    #[test]
+    fn a_versioned_class_answers_its_plain_name() {
+        let (classes, atoms) = (Classes::default(), Atoms::new());
+        let system = |procedure| {
+            let fields = Fields { procedure, ..Fields::default() };
+            Registration { size: SIZE, fields, ansi: false, system: true, version: 0, kept: () }
+        };
+        let plain = classes.register(&atoms, &wide("Tree"), system(1)).unwrap();
+        let six = classes.register(&atoms, &wide("6.0!Tree"), Registration { version: 4, ..system(2) }).unwrap();
+        assert_ne!(plain, six);
+        assert_eq!((classes.base(plain), classes.base(six), classes.base(0xC999)), (plain, plain, 0xC999));
+        assert_eq!(classes.find(&atoms, &wide("Tree"), 0).unwrap().fields.procedure, 1);
+        assert_eq!(classes.find(&atoms, &wide("6.0!Tree"), 0).unwrap().fields.procedure, 2);
+        // 原子的引用跟着还：两个类都注销以后名字不在了
+        classes.unregister(&atoms, &wide("Tree"), 0).unwrap();
+        assert_eq!(atoms.find(&wide("Tree")), Ok(plain));
+        classes.unregister(&atoms, &wide("6.0!Tree"), 0).unwrap();
+        assert!(atoms.find(&wide("Tree")).is_err());
     }
 }

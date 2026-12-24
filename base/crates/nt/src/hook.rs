@@ -13,6 +13,7 @@ pub const WH_MSGFILTER: i32 = -1;
 pub const WH_KEYBOARD: i32 = 2;
 pub const WH_GETMESSAGE: i32 = 3;
 pub const WH_CALLWNDPROC: i32 = 4;
+pub const WH_CBT: i32 = 5;
 pub const WH_MOUSE: i32 = 7;
 pub const WH_CALLWNDPROCRET: i32 = 12;
 pub const WH_KEYBOARD_LL: i32 = 13;
@@ -21,6 +22,13 @@ pub const WH_MOUSE_LL: i32 = 14;
 /// 钩子过程的 code（文档「KeyboardProc」）：HC_ACTION 是取走了，HC_NOREMOVE 是只看没取（`hook_keyboard_noremove` 是 3）
 pub const HC_ACTION: i32 = 0;
 pub const HC_NOREMOVE: i32 = 3;
+
+/// WH_CBT 的 code（文档「CBTProc」）
+pub const HCBT_CREATEWND: i32 = 3;
+pub const HCBT_DESTROYWND: i32 = 4;
+pub const HCBT_ACTIVATE: i32 = 5;
+pub const HCBT_SYSCOMMAND: i32 = 8;
+pub const HCBT_SETFOCUS: i32 = 9;
 
 pub const ERROR_INVALID_PARAMETER: u32 = 87;
 pub const ERROR_INVALID_HOOK_HANDLE: u32 = 1404;
@@ -196,9 +204,26 @@ pub fn mouse(pt: (i32, i32), hwnd: u64, hit: u32, extra: u64) -> [u8; 32] {
     b
 }
 
+/// CBTACTIVATESTRUCT（64 位 16 字节，文档「CBTACTIVATESTRUCT」）：fMouse（后面空 4 字节）、hWndActive
+pub fn cbt_activate(mouse: bool, active: u64) -> [u8; 16] {
+    let mut b = [0u8; 16];
+    b[0..4].copy_from_slice(&u32::from(mouse).to_le_bytes());
+    b[8..16].copy_from_slice(&active.to_le_bytes());
+    b
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 文档「CBTACTIVATESTRUCT」：BOOL、HWND，64 位上句柄在第 8 字节
+    #[test]
+    fn the_activate_struct_has_the_window_at_eight() {
+        let b = cbt_activate(true, 0x1122_3344_5566_7788);
+        assert_eq!(b[..8], [1, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(b[8..], 0x1122_3344_5566_7788u64.to_le_bytes());
+        assert_eq!(cbt_activate(false, 0), [0; 16]);
+    }
 
     fn ask(id: i32, procedure: u64, module: bool, thread: u64) -> Install {
         Install { id, procedure, module, thread, ansi: false }

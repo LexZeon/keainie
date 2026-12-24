@@ -9,6 +9,7 @@ pub mod api_sets;
 pub mod blocks;
 pub mod callback;
 pub mod calls;
+mod carried;
 pub mod child;
 pub mod clock;
 pub mod cocoa;
@@ -20,18 +21,22 @@ pub mod fonts;
 pub mod gdi;
 pub mod glyphs;
 pub mod gpu;
+#[cfg(target_arch = "x86_64")]
+mod jobs;
 pub mod limits;
 pub mod load;
 pub mod mac_input;
 pub mod macdrv;
 pub mod main_thread;
 pub mod memory;
+pub mod net;
 pub mod nls;
 pub mod pages;
 pub mod pipes;
 pub mod power;
 #[cfg(feature = "count")]
 pub mod profile;
+pub mod request;
 pub mod resume;
 pub mod runtime_registry;
 mod shared;
@@ -43,6 +48,7 @@ pub mod times;
 pub mod unix;
 pub mod unix_libraries;
 pub mod usage;
+pub mod watch;
 pub mod wine;
 mod winmeta;
 pub mod zone;
@@ -78,6 +84,8 @@ mod entry;
 pub mod low;
 #[cfg(target_arch = "x86_64")]
 mod module;
+#[cfg(target_arch = "x86_64")]
+mod peer;
 #[cfg(target_arch = "x86_64")]
 pub mod run;
 #[cfg(target_arch = "x86_64")]

@@ -2,12 +2,16 @@
 //! 窗口自己的滚动条（里程碑 M2）：`NtUserSetScrollInfo`（SetScrollInfo、SetScrollPos、SetScrollRange）、`NtUserShowScrollBar`、
 //! `NtUserCallHwndParam` 的 GetScrollInfo（GetScrollInfo、GetScrollPos、GetScrollRange），DefWindowProc 的 WM_NCPAINT 画滚动条、
 //! WM_NCHITTEST 认滚动条。记什么、怎么夹在 [`base_nt::scroll`]；答什么、发哪些消息照真 Windows 的 `Window/scroll_*`
-//! （`tools/nt-answers/w_scroll.h`）；参数的摆法照 Wine 的 ntuser.h（线索）。滚动条控件（SB_CTL）还没做。
+//! （`tools/nt-answers/w_scroll.h`）；参数的摆法照 Wine 的 ntuser.h（线索）。
+//! 滚动条的信息（GetScrollBarInfo、EnableScrollBar）、滚动条控件、用鼠标键盘操作在 [`bar`]。
 
 use super::*;
 use base_nt::metrics::Rect;
 use base_nt::paint::offset;
 use base_nt::scroll::*;
+
+mod bar;
+pub(super) use bar::{command, Live};
 
 /// 文档「System Error Codes」
 const ERROR_INVALID_PARAMETER: u32 = 87;
@@ -42,9 +46,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let bar = match a.get(1) as u32 {
             SB_HORZ => 0,
             SB_VERT => 1,
+            // 控件的：交给它自己（文档「SetScrollInfo」的 SB_CTL）
             SB_CTL => {
-                self.not_done("NtUserSetScrollInfo", SB_CTL, Some("滚动条控件"));
-                return Status::NOT_IMPLEMENTED;
+                return Status(self.send(full, SBM_SETSCROLLINFO, a.get(3) as u32 as u64, a.get(2)).unwrap_or(0) as u32);
             }
             _ => {
                 self.set_last_error(ERROR_INVALID_PARAMETER);
@@ -62,7 +66,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let Some((answer, bars, style)) = self.windows.with(hwnd, |w| {
             let bars = w.scroll.get_or_insert_with(Default::default);
-            let answer = bars[bar].set(&info);
+            let answer = set_and_enable(&mut bars[bar], &info);
             (answer, *bars, w.style)
         }) else {
             return Status(0);
@@ -94,9 +98,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             SB_HORZ => WS_HSCROLL,
             SB_VERT => WS_VSCROLL,
             SB_BOTH => WS_HSCROLL | WS_VSCROLL,
+            // 控件的：显示、藏起那个窗口（`Window/ba_ctl_noneed` 的 show）
             SB_CTL => {
-                self.not_done("NtUserShowScrollBar", SB_CTL, Some("滚动条控件"));
-                return Status::NOT_IMPLEMENTED;
+                let command = if a.get(2) as u32 != 0 { SW_SHOW } else { SW_HIDE };
+                if let Some(style) = self.windows.with(hwnd, |w| w.style) {
+                    self.show(full, style, command);
+                }
+                return Status(1);
             }
             _ => {
                 self.set_last_error(ERROR_INVALID_PARAMETER);
@@ -140,9 +148,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let bar = match u32::from_le_bytes(head[..4].try_into().unwrap()) {
             SB_HORZ => 0,
             SB_VERT => 1,
+            // 控件的：问它自己；不是控件的什么也不填、照样答 TRUE（`Window/ba_ctl_fresh` 的 top）
             SB_CTL => {
-                self.not_done("NtUserCallHwndParam", 7, Some("GetScrollInfo 的滚动条控件"));
-                return Status::NOT_IMPLEMENTED;
+                let Some(full) = self.windows.full(hwnd) else {
+                    self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+                    return Status(0);
+                };
+                let _ = self.send(full, SBM_GETSCROLLINFO, 0, u64::from_le_bytes(head[8..16].try_into().unwrap()));
+                return Status(1);
             }
             _ => {
                 self.set_last_error(ERROR_INVALID_PARAMETER);
@@ -150,15 +163,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
         };
         let at = u64::from_le_bytes(head[8..16].try_into().unwrap());
-        let mut bytes = [0u8; SCROLL_INFO_SIZE];
-        if !self.memory.read(at, &mut bytes[..SCROLL_INFO_SIZE - 4]) {
-            return Status(0);
-        }
-        let (size, mut info) = Info::from_bytes(&bytes);
-        if size as usize == SCROLL_INFO_SIZE {
-            self.memory.read(at, &mut bytes);
-            info = Info::from_bytes(&bytes).1;
-        }
         let Some(bars) = self.windows.with(hwnd, |w| w.scroll) else {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
@@ -167,10 +171,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_NO_SCROLLBARS);
             return Status(0);
         };
-        if info.mask & (SIF_RANGE | SIF_PAGE | SIF_POS | SIF_TRACKPOS) == 0 {
-            return Status(0);
+        Status(u32::from(self.fill_scroll_info(&bars[bar], at)))
+    }
+
+    /// 照程序给的 SCROLLINFO（在 `at`）的 fMask 填 `bar` 的，答填了没有；fMask 是 0 的不填
+    fn fill_scroll_info(&self, bar: &Bar, at: u64) -> bool {
+        let mut bytes = [0u8; SCROLL_INFO_SIZE];
+        if !self.memory.read(at, &mut bytes[..SCROLL_INFO_SIZE - 4]) {
+            return false;
         }
-        bars[bar].fill(info.mask, &mut info);
+        let (size, mut info) = Info::from_bytes(&bytes);
+        if size as usize == SCROLL_INFO_SIZE {
+            self.memory.read(at, &mut bytes);
+            info = Info::from_bytes(&bytes).1;
+        }
+        if info.mask & (SIF_RANGE | SIF_PAGE | SIF_POS | SIF_TRACKPOS) == 0 {
+            return false;
+        }
+        bar.fill(info.mask, &mut info);
         let mut out = Vec::with_capacity(20);
         for v in [info.min as u32, info.max as u32, info.page, info.pos as u32] {
             out.extend_from_slice(&v.to_le_bytes());
@@ -178,10 +196,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if size as usize == SCROLL_INFO_SIZE {
             out.extend_from_slice(&(info.track as u32).to_le_bytes());
         }
-        if !self.memory.write(at + 8, &out) {
-            return Status(0);
-        }
-        Status(1)
+        self.memory.write(at + 8, &out)
     }
 
     /// 显示着的滚动条在窗口矩形里（窗口坐标）摆在哪：竖的在客户区右边、横的在下边，两条都有时右下角空一块。
@@ -213,9 +228,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Some([horizontal, vertical, corner])
     }
 
-    /// WM_NCHITTEST 点在显示着的滚动条上答 HTVSCROLL、HTHSCROLL（文档「WM_NCHITTEST」）；不在答 None
+    /// WM_NCHITTEST 点在显示着的滚动条上答 HTVSCROLL、HTHSCROLL（文档「WM_NCHITTEST」）；两条中间空着的那个角，
+    /// 能拖大小的窗口答 HTBOTTOMRIGHT（真 Windows 的 `Window/he_scroll_*`）；不在答 None
     pub(super) fn scroll_hit(&self, hwnd: u64, x: i32, y: i32) -> Option<i64> {
-        let window = self.windows.with(hwnd, |w| w.window)?;
+        const HTBOTTOMRIGHT: i64 = 17;
+        let (window, style) = self.windows.with(hwnd, |w| (w.window, w.style))?;
         let (x, y) = (x - window.left, y - window.top);
         let rects = self.scroll_bar_rects(hwnd)?;
         let inside = |r: &Option<Rect>| r.is_some_and(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom);
@@ -223,64 +240,61 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Some(HTVSCROLL)
         } else if inside(&rects[0]) {
             Some(HTHSCROLL)
+        } else if inside(&rects[2]) && style & base_nt::window::WS_THICKFRAME != 0 {
+            Some(HTBOTTOMRIGHT)
         } else {
             None
         }
     }
 
-    /// 画显示着的滚动条（DefWindowProc 的 WM_NCPAINT、SetScrollInfo 要重画时）：槽、两头的箭头按钮、滑块、两条都有时的右下角。
-    /// 样子照现在 Windows 的平的那种：浅灰的槽、灰的滑块、深灰的箭头
+    /// 画显示着的滚动条（DefWindowProc 的 WM_NCPAINT、SetScrollInfo 要重画时）：槽、两头的箭头按钮、滑块、两条都有时的右下角
     pub(super) fn draw_scroll_bars(&self, hwnd: u32) {
-        const TRACK: u32 = 0x00f0_f0f0;
-        const THUMB: u32 = 0x00cd_cdcd;
-        const ARROW: u32 = 0x0060_6060;
-        let Some(rects) = self.scroll_bar_rects(u64::from(hwnd)) else { return };
-        if rects.iter().all(Option::is_none) {
-            return;
+        let pieces = self.scroll_pieces(hwnd);
+        if !pieces.is_empty() {
+            self.fill_window(hwnd, &pieces);
         }
-        let Some(bars) = self.windows.with(u64::from(hwnd), |w| w.scroll.unwrap_or_default()) else { return };
+    }
+
+    /// 显示着的滚动条画成一块块颜色（窗口坐标）
+    pub(super) fn scroll_pieces(&self, hwnd: u32) -> Vec<(Rect, u32)> {
         let mut pieces = Vec::new();
+        let Some(rects) = self.scroll_bar_rects(u64::from(hwnd)) else { return pieces };
+        if rects.iter().all(Option::is_none) {
+            return pieces;
+        }
+        let Some(bars) = self.windows.with(u64::from(hwnd), |w| w.scroll.unwrap_or_default()) else { return pieces };
         for (index, rect) in rects.iter().enumerate() {
             let Some(r) = *rect else { continue };
-            pieces.push((r, TRACK));
-            if index == 2 {
-                continue;
+            pieces.push((r, bar::TRACK));
+            if index < 2 {
+                let held = self.scroll_held(hwnd, index == 1);
+                pieces.extend(bar::pieces(&bars[index], r, index == 1, held.as_ref()));
             }
-            pieces.extend(bar_pieces(&bars[index], r, index == 1, THUMB, ARROW));
         }
-        self.fill_window(hwnd, &pieces);
+        pieces
     }
 }
 
-/// 一条滚动条上的滑块、两头的小三角（宽 7、高 4，一行行，摆在按钮中间）：答一块块的矩形和颜色
-fn bar_pieces(bar: &Bar, r: Rect, vertical: bool, thumb_color: u32, arrow_color: u32) -> Vec<(Rect, u32)> {
-    let mut pieces = Vec::new();
-    let (length, across) = if vertical { (r.height(), r.width()) } else { (r.width(), r.height()) };
-    let arrow = across.min(length / 2);
-    if let Some((start, end)) = bar.thumb(length, arrow, 8) {
-        let inset = 2;
-        let thumb = if vertical {
-            Rect { left: r.left + inset, top: r.top + start, right: r.right - inset, bottom: r.top + end }
-        } else {
-            Rect { left: r.left + start, top: r.top + inset, right: r.left + end, bottom: r.bottom - inset }
-        };
-        pieces.push((thumb, thumb_color));
+/// SetScrollInfo 设一条：带 SIF_DISABLENOSCROLL、用不着的两头都禁用；用不着的又用得着了就不禁用了，本来就用得着的
+/// 不动程序自己禁用的（真 Windows 的 `Window/ba_noscroll`、`ba_enable_kept`）
+fn set_and_enable(bar: &mut Bar, info: &Info) -> i32 {
+    let before = bar.needed();
+    let answer = bar.set(info);
+    if !bar.needed() && info.mask & SIF_DISABLENOSCROLL != 0 {
+        bar.disabled = ESB_DISABLE_BOTH;
+    } else if bar.needed() && !before {
+        bar.disabled = 0;
     }
-    for (end, toward_start) in [(0, true), (length - arrow, false)] {
-        let (cx, cy) = if vertical {
-            (r.left + across / 2, r.top + end + arrow / 2)
-        } else {
-            (r.left + end + arrow / 2, r.top + across / 2)
-        };
-        for row in 0..4 {
-            let half = if toward_start { row } else { 3 - row };
-            let piece = if vertical {
-                Rect { left: cx - half, top: cy - 2 + row, right: cx + half + 1, bottom: cy - 1 + row }
-            } else {
-                Rect { left: cx - 2 + row, top: cy - half, right: cx - 1 + row, bottom: cy + half + 1 }
-            };
-            pieces.push((piece, arrow_color));
-        }
-    }
-    pieces
+    answer
 }
+
+/// 滚动条控件的消息（文档「Scroll Bar」的 SBM_*）
+const SBM_SETPOS: u32 = 0x00E0;
+const SBM_GETPOS: u32 = 0x00E1;
+const SBM_SETRANGE: u32 = 0x00E2;
+const SBM_GETRANGE: u32 = 0x00E3;
+const SBM_ENABLE_ARROWS: u32 = 0x00E4;
+const SBM_SETRANGEREDRAW: u32 = 0x00E6;
+const SBM_SETSCROLLINFO: u32 = 0x00E9;
+const SBM_GETSCROLLINFO: u32 = 0x00EA;
+const SBM_GETSCROLLBARINFO: u32 = 0x00EB;

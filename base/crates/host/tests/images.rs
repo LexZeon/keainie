@@ -33,6 +33,7 @@ impl process::Process for NoOther {
 fn images_are_placed_like_real_windows() {
     a_movable_image_is_not_placed_at_its_own_address();
     the_place_told_stays_taken_until_the_image_is_mapped_there();
+    the_last_image_is_kept_until_another_comes();
     #[cfg(target_arch = "x86_64")]
     a_movable_32_bit_image_is_not_placed_at_its_own_low_address();
     #[cfg(target_arch = "aarch64")]
@@ -46,6 +47,51 @@ fn image_section(images: &Images<MacSource>, path: &std::path::Path) -> Arc<Sect
     let file = handles.insert(Object::File(Arc::new(files::wrap(file.into(), true).unwrap())), 0x0012_00a9);
     let call = Create { access: section::SECTION_ALL_ACCESS, size: None, protect: 0x20, attributes: 0x100_0000, file };
     section::find(&handles, section::create(&handles, images, call).unwrap(), 0).unwrap()
+}
+
+/// 程序常把同一个 dll 装了又放、放了又装：最近一份没人用了也留着，下一次不用重摆。别的来了就扔；
+/// 文件改过的、太大的、有共用的节的都不留
+fn the_last_image_is_kept_until_another_comes() {
+    let folder = std::env::temp_dir().join(format!("keainie-last-image-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let write = |name: &str, bytes: &[u8]| {
+        let path = folder.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    };
+    let small = small_64_bit_dll(0x1_8000_0000);
+    let images = Images::default();
+    // 用一下就放掉，只看那一份还在不在
+    let used = |path: &std::path::Path| Arc::downgrade(image_section(&images, path).image().unwrap());
+    let (a, b) = (write("a.dll", &small), write("b.dll", &small));
+
+    let first = used(&a);
+    assert!(first.upgrade().is_some(), "放掉以后还留着");
+    assert!(std::ptr::eq(first.as_ptr(), used(&a).as_ptr()), "再要，还是那一份");
+    let other = used(&b);
+    assert!(first.upgrade().is_none() && other.upgrade().is_some(), "只留最近一份");
+
+    // 改过内容：重摆，看到的是新的
+    let mut changed = small.clone();
+    changed[0x208] = 0x5a;
+    write("b.dll", &changed);
+    let again = image_section(&images, &b);
+    use base_nt::section::Source;
+    let mut byte = [0];
+    again.image().unwrap().source().read(0x1008, &mut byte).unwrap();
+    assert_eq!(byte, [0x5a], "文件改过，不能拿旧的那份");
+    drop(again);
+
+    // SizeOfImage 在可选头的 56，第二节的标志在节表第二项的 36
+    let (opt, table) = (0x98, 0x98 + 0xf0);
+    let mut large = small.clone();
+    large[opt + 56..opt + 60].copy_from_slice(&0x0050_0000u32.to_le_bytes());
+    large[table + 40 + 8..table + 40 + 12].copy_from_slice(&0x004f_e000u32.to_le_bytes());
+    assert!(used(&write("large.dll", &large)).upgrade().is_none(), "太大的不留");
+    let mut shared = small;
+    shared[table + 40 + 36..table + 40 + 40].copy_from_slice(&0xd000_0040u32.to_le_bytes());
+    assert!(used(&write("shared.dll", &shared)).upgrade().is_none(), "有共用的节的不留");
+    std::fs::remove_dir_all(&folder).unwrap();
 }
 
 /// 一个 32 位的小 dll，放在 `base`：一节代码，开头放着指向自己的地址，有一项重定位改它。照文档「PE Format」拼。

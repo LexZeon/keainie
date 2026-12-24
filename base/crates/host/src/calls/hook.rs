@@ -162,6 +162,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return true;
         }
         let message = base_nt::queue::Message::from_bytes(&bytes);
+        // 浏览器键、媒体键按下：先给一条 WM_APPCOMMAND（文档「WM_APPCOMMAND」；真 Windows 的 `Window/sd_back_key`：在 WM_KEYDOWN 前面，
+        // lParam 的高 16 位是命令，低 16 位是按着的键）
+        if input && remove && message.message == base_nt::keyboard::WM_KEYDOWN {
+            if let Some(command) = base_nt::input::app_command_key(message.wparam) {
+                const WM_APPCOMMAND: u32 = 0x0319;
+                let _ = self.send(message.hwnd, WM_APPCOMMAND, u64::from(message.hwnd), u64::from(command) << 16);
+            }
+        }
         if input && (0x0100..=0x0109).contains(&message.message) {
             let code = if remove { hook::HC_ACTION } else { hook::HC_NOREMOVE };
             let answer = self.run_hooks(hook::WH_KEYBOARD, code, message.wparam, message.lparam, &[]);
@@ -188,5 +196,65 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let data = hook::mouse(pt, u64::from(hwnd), hit, 0);
         let answer = self.run_hooks(hook::WH_MOUSE, hook::HC_ACTION, u64::from(message), 0, &data);
         !answer.is_some_and(|(result, _)| result != 0)
+    }
+
+    /// WH_CBT（文档「CBTProc」）：系统要做一件事以前问它，答非 0 是不让做。没装的答 false
+    pub(super) fn cbt_refuses(&self, code: i32, wparam: u64, lparam: u64, data: &[u8]) -> bool {
+        self.run_hooks(hook::WH_CBT, code, wparam, lparam, data).is_some_and(|(result, _)| result != 0)
+    }
+
+    /// HCBT_CREATEWND：窗口已经在表里，头一条消息还没发。钩子在这里换窗口过程（MFC 写的程序全靠这一下，`Window/cbt_swap`：
+    /// WM_GETMINMAXINFO 起就到新的过程）、改 CREATESTRUCT 的位置大小（`cbt_changed`），`cs` 换成改过的。答 false 是钩子不让建。
+    /// 这时候窗口还没有父窗口、主人和位置，样式是程序给的（`cbt_create_top`、`cbt_create_child`、`cbt_create_owned`）。
+    /// 数据和 WM_CREATE 摆得一样；CBT_CREATEWND 的 hwndInsertAfter 是借来的 user32 自己填的（总是 0），改了带不回来
+    pub(super) fn cbt_create(
+        &self,
+        hwnd: u32,
+        cs: &mut base_nt::window::CreateStruct,
+        title: Option<&[u16]>,
+        class: Option<&[u16]>,
+    ) -> bool {
+        use base_nt::window::{CreateStruct, WS_VISIBLE};
+        if self.hooked(hook::WH_CBT).is_none() {
+            return true;
+        }
+        let bare = self.windows.with(u64::from(hwnd), |w| {
+            let kept = (w.parent, w.owner, w.style, w.window, w.client);
+            (w.parent, w.owner, w.style) = (0, 0, cs.style & !WS_VISIBLE);
+            (w.window, w.client) = Default::default();
+            kept
+        });
+        let packed = crate::wine::pack_create_struct(cs, title, class);
+        let answer = self.run_hooks(hook::WH_CBT, hook::HCBT_CREATEWND, u64::from(hwnd), 0, &packed);
+        if let Some(kept) = bare {
+            self.windows.with(u64::from(hwnd), |w| (w.parent, w.owner, w.style, w.window, w.client) = kept);
+        }
+        let Some((result, back)) = answer else { return true };
+        if let Some(changed) = CreateStruct::from_bytes(&back) {
+            *cs = CreateStruct { name: cs.name, class: cs.class, ..changed };
+        }
+        result == 0
+    }
+
+    /// HCBT_DESTROYWND：DestroyWindow 的那个窗口、它拥有的窗口各问一次，子窗口不问（`Window/cbt_destroy_child`）
+    pub(super) fn cbt_destroy(&self, hwnd: u32) -> bool {
+        !self.cbt_refuses(hook::HCBT_DESTROYWND, u64::from(hwnd), 0, &[])
+    }
+
+    /// HCBT_ACTIVATE：换活动窗口以前，头一条 WM_NCACTIVATE 还没发（`Window/cbt_active_a`）。
+    /// CBTACTIVATESTRUCT 的 hWndActive 真 Windows 给的就是要激活的那个，不是原来的（`cbt_show_a` 起每一题都是）。
+    /// 已经是活动窗口的不问。答 false 是不让
+    pub(super) fn cbt_activate(&self, hwnd: u32, how: u32) -> bool {
+        if self.input.of(Self::thread_id()).active == hwnd {
+            return true;
+        }
+        let data = hook::cbt_activate(how == base_nt::window::WA_CLICKACTIVE, u64::from(hwnd));
+        !self.cbt_refuses(hook::HCBT_ACTIVATE, u64::from(hwnd), 0, &data)
+    }
+
+    /// HCBT_SETFOCUS：换焦点以前（`hwnd` 是 0 是拿走），lParam 是原来的；焦点没变的不问（`Window/cbt_focus_again`）
+    pub(super) fn cbt_focus(&self, hwnd: u32) -> bool {
+        let old = self.input.of(Self::thread_id()).focus;
+        old == hwnd || !self.cbt_refuses(hook::HCBT_SETFOCUS, u64::from(hwnd), u64::from(old), &[])
     }
 }

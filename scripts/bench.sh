@@ -59,7 +59,7 @@ leaks() {
 }
 
 if [ "${1:-}" = "--self-test" ]; then
-    tmp=$(mktemp -d)
+    tmp=$(mktemp -d) || exit 1
     trap 'rm -rf "${tmp:?}"' EXIT
     user=${USER:-$(id -un)}
     {
@@ -103,7 +103,7 @@ for a in "$@"; do [ "$a" = "--quick" ] && quick=1; done
 root=$(cd "$(dirname "$0")/.." && pwd)
 t="$root/target"
 env_name="bench-$$"
-raw=$(mktemp -d)
+raw=$(mktemp -d) || exit 1
 cleanup() {
     "$k" env delete "$env_name" --json >/dev/null 2>&1 || true
     rm -rf "${raw:?}"

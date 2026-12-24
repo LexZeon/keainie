@@ -30,6 +30,7 @@ pub(super) struct MenuBar {
 /// `NtUserThunkedMenuItemInfo` 的第四个参数（Wine 的 `include/ntuser.h`，0 起）
 const SET_MENU_ITEM_INFO: u32 = 0;
 const INSERT_MENU_ITEM: u32 = 1;
+const CHECK_MENU_RADIO_ITEM: u32 = 2;
 const GET_MENU_DEFAULT_ITEM: u32 = 3;
 const GET_MENU_ITEM_ID: u32 = 4;
 const GET_MENU_ITEM_INFO_W: u32 = 6;
@@ -263,6 +264,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Some(item) => Status(u32::from(self.write_item_info(info, &item))),
                 None => self.missing_item(handle),
             },
+            // 借来的 user32 把 last 放在 cch（64）、check 放在 fMask（4）里带过来
+            CHECK_MENU_RADIO_ITEM => {
+                let mut b = [0u8; ITEM_INFO_SIZE];
+                if !self.memory.read(info, &mut b) {
+                    return Status(0);
+                }
+                match self.icons.check_radio(handle, which, u32_at(&b, 64), u32_at(&b, 4), flags) {
+                    Some(done) => Status(u32::from(done)),
+                    None => self.missing_item(handle),
+                }
+            }
             // 第二个参数是答位置还是答 ID
             GET_MENU_DEFAULT_ITEM => Status(self.icons.default_item(handle, which != 0, flags).unwrap_or(u32::MAX)),
             GET_MENU_STATE => Status(self.icons.state(handle, which, flags).unwrap_or(u32::MAX)),
@@ -609,32 +621,12 @@ mod tests {
         let window = Window {
             class: 0xC000,
             procedure: 0x1000,
-            ansi: false,
             style: base_nt::window::WS_SYSMENU,
-            ex_style: 0,
-            window: Rect::default(),
-            client: Rect::default(),
-            parent: 0,
-            owner: 0,
-            instance: 0,
-            menu: 0,
             thread: 1,
-            text: Vec::new(),
-            update: base_nt::paint::Update::default(),
-            background: 0,
             need_size: true,
-            user_data: 0,
-            extra: Vec::new(),
             min_position: (-1, -1),
             max_position: (-1, -1),
-            message: false,
-            dialog: 0,
-            fnid: 0,
-            props: Vec::new(),
-            help_id: 0,
-            scroll: None,
-            system_menu: 0,
-            flashing: false,
+            ..Window::default()
         };
         let hwnd = u64::from(windows.add(window).unwrap());
         (windows, Icons::new(), hwnd)

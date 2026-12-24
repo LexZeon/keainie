@@ -131,6 +131,42 @@ pub fn metric_for(index: i32, screen: &Screen, new: bool) -> i32 {
     }
 }
 
+/// 第 `index` 号系统指标在 `dpi` 下是多少（文档「GetSystemMetricsForDpi」）。规则照真 Windows 的 `Window/bits_metric_*`
+/// （96、97、120、144、168、192、240、288 都对得上，72 是老缩放，不算）：
+/// - 滚动条、标题栏、菜单、图标、小图标、边框里加宽的那一圈照 dpi / 96 四舍五入；标题栏、菜单再加 1；
+/// - 鼠标光标、最小的窗口宽、菜单勾按几档，不按比例；一个像素的边框、3D 边、双击范围、拖动范围、最小化的窗口不变；
+/// - 边框的数不分新老程序，都答新的那套（不带 DPI 的 [`metric_for`] 分）。屏幕多大不跟着变
+///
+/// `dpi` 是 0 的由调用的人答 0、错误码 87
+pub fn metric_for_dpi(index: i32, screen: &Screen, dpi: u32) -> i32 {
+    /// 不按比例、按档的：从哪个 DPI 起是多少
+    fn step(table: &[(u32, i32)], dpi: u32) -> i32 {
+        table.iter().rev().find(|(from, _)| dpi >= *from).unwrap_or(&table[0]).1
+    }
+    let scale = |v: i32| ((i64::from(v) * i64::from(dpi) + 48) / 96) as i32;
+    let own = |index| metric_for_dpi(index, screen, dpi);
+    match index {
+        2 | 3 | 9 | 10 | 20 | 21 => scale(17),
+        4 | 51 => scale(22) + 1,
+        31 | 52 | 53 => scale(22),
+        // 标题栏按钮：高的 28 / 17
+        30 => (own(31) * 28 + 8) / 17,
+        15 => scale(19) + 1,
+        54 | 55 => scale(19),
+        11 | 12 => scale(32),
+        13 | 14 => step(&[(0, 32), (144, 48), (192, 64), (288, 96)], dpi),
+        49 | 50 => scale(16),
+        32 | 33 => 3 + scale(1),
+        92 => scale(PADDED),
+        28 | 34 => step(&[(0, 136), (120, 166), (144, 198), (168, 232), (192, 258), (240, 324), (288, 384)], dpi),
+        // 只剩标题栏和两条边框
+        29 | 35 => own(4) + 2 * (own(33) + own(92)),
+        38 | 39 => scale(75),
+        71 | 72 => step(&[(0, 15), (120, 19), (144, 25), (168, 29), (192, 31), (240, 41), (288, 47)], dpi),
+        _ => metric_for(index, screen, true),
+    }
+}
+
 /// 0～30 号系统颜色（文档「GetSysColor」，COLORREF：0x00BBGGRR）：真 Windows 2022、2025 默认主题下答的（ADR 0220）。
 /// 两版只有 13 号（COLOR_HIGHLIGHT）、29 号（COLOR_MENUHILIGHT）不一样，是两版默认的强调色（RGB 0078D7、0078D4），照新的那版。
 /// 1 号（桌面）是 GitHub 上那台的黑色；25 号文档里没有，两版都答 0
@@ -145,4 +181,69 @@ const COLORS: [u32; 31] = [
 /// 第 `index` 号系统颜色（文档「GetSysColor」）。超出 0～30 的答 0（文档：没有这个号时答 0）
 pub fn system_color(index: i32) -> u32 {
     usize::try_from(index).ok().and_then(|i| COLORS.get(i)).copied().unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 真 Windows Server 2025 的答案（`tools/nt-answers/chromium/smd.windows-2025.txt`）：跟着点数变的每一号都对。
+    #[test]
+    fn metrics_for_a_dpi_like_windows() {
+        let answers = include_str!("../../../../tools/nt-answers/chromium/smd.windows-2025.txt");
+        let screen = Screen::FALLBACK;
+        let mut checked = 0;
+        for line in answers.lines() {
+            let mut words = line.trim_start_matches("SMD/").split(' ');
+            let Some(Ok(index)) = words.next().map(str::parse::<i32>) else { continue };
+            let pairs: Vec<(u32, i32)> = words
+                .skip(1)
+                .filter_map(|word| word.split_once(':'))
+                .map(|(dpi, value)| (dpi.parse().unwrap(), value.parse().unwrap()))
+                .collect();
+            // 不跟着变的那些看的是那台机器（屏幕多大这些），另有题
+            if pairs.iter().filter(|(dpi, _)| *dpi != 0).all(|(_, value)| *value == pairs[0].1) {
+                continue;
+            }
+            // 0 点的都答 0，由调用的人答
+            for (dpi, value) in pairs.into_iter().filter(|(dpi, _)| *dpi != 0) {
+                assert_eq!(metric_for_dpi(index, &screen, dpi), value, "第 {index} 号，{dpi} 点");
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 32 * 7);
+    }
+
+    /// 真 Windows 的 `Window/bits_metric_*`（GetSystemMetricsForDpi）
+    #[test]
+    fn metrics_scale_with_the_dpi() {
+        const WHICH: [i32; 42] = [
+            2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 20, 21, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 45, 46, 47,
+            48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 71, 72, 92,
+        ];
+        #[rustfmt::skip]
+        let real: [(u32, [i32; 42]); 7] = [
+            (97, [17, 17, 23, 1, 1, 3, 3, 17, 17, 32, 32, 32, 32, 20, 17, 17, 36, 22, 4, 4, 136, 39, 4, 4, 76, 76, 2, 2, 160, 28, 16, 16, 23, 22, 22, 19, 19, 8, 160, 15, 15, 4]),
+            (120, [21, 21, 29, 1, 1, 3, 3, 21, 21, 40, 40, 32, 32, 25, 21, 21, 46, 28, 4, 4, 166, 47, 4, 4, 94, 94, 2, 2, 160, 28, 20, 20, 29, 28, 28, 24, 24, 8, 160, 19, 19, 5]),
+            (144, [26, 26, 34, 1, 1, 3, 3, 26, 26, 48, 48, 48, 48, 30, 26, 26, 54, 33, 5, 5, 198, 56, 4, 4, 113, 113, 2, 2, 160, 28, 24, 24, 34, 33, 33, 29, 29, 8, 160, 25, 25, 6]),
+            (168, [30, 30, 40, 1, 1, 3, 3, 30, 30, 56, 56, 48, 48, 34, 30, 30, 64, 39, 5, 5, 232, 64, 4, 4, 131, 131, 2, 2, 160, 28, 28, 28, 40, 39, 39, 33, 33, 8, 160, 29, 29, 7]),
+            (192, [34, 34, 45, 1, 1, 3, 3, 34, 34, 64, 64, 64, 64, 39, 34, 34, 72, 44, 5, 5, 258, 71, 4, 4, 150, 150, 2, 2, 160, 28, 32, 32, 45, 44, 44, 38, 38, 8, 160, 31, 31, 8]),
+            (240, [43, 43, 56, 1, 1, 3, 3, 43, 43, 80, 80, 64, 64, 49, 43, 43, 91, 55, 6, 6, 324, 88, 4, 4, 188, 188, 2, 2, 160, 28, 40, 40, 56, 55, 55, 48, 48, 8, 160, 41, 41, 10]),
+            (288, [51, 51, 67, 1, 1, 3, 3, 51, 51, 96, 96, 96, 96, 58, 51, 51, 109, 66, 6, 6, 384, 103, 4, 4, 225, 225, 2, 2, 160, 28, 48, 48, 67, 66, 66, 57, 57, 8, 160, 47, 47, 12]),
+        ];
+        for (dpi, values) in real {
+            for (index, value) in WHICH.into_iter().zip(values) {
+                assert_eq!(metric_for_dpi(index, &Screen::FALLBACK, dpi), value, "{index} 号，{dpi} DPI");
+            }
+        }
+        // 100% 的和不带 DPI 的一样（新程序那套），屏幕多大不跟着 DPI 变
+        for index in 0..100 {
+            assert_eq!(
+                metric_for_dpi(index, &Screen::FALLBACK, 96),
+                metric_for(index, &Screen::FALLBACK, true),
+                "{index} 号"
+            );
+        }
+        assert_eq!(metric_for_dpi(0, &Screen::FALLBACK, 192), 1024);
+    }
 }

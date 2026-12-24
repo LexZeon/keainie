@@ -163,6 +163,22 @@ mod tests {
         assert_eq!(writes[0].0, 0x1_0000 + 32 * 24);
     }
 
+    /// 图元文件的三类：句柄里是借来的 gdi32 认的那几个数（NTGDI_OBJ_METAFILE 0x26、ENHMETAFILE 0x46、METADC 0x66）
+    #[test]
+    fn metafiles_take_a_handle_of_their_own_kind() {
+        let (mut table, _) = Table::new(0x1_0000);
+        for (kind, ext) in [(gdi::OBJ_METAFILE, 0x26), (gdi::OBJ_ENHMETAFILE, 0x46), (gdi::OBJ_METADC, 0x66)] {
+            let (handle, (_, entry)) = table.add(Object::Metafile(kind), 0).unwrap();
+            assert_eq!(handle >> 16 & 0xff, ext);
+            assert_ne!(entry[14], 0, "Type 是 0 的算空着");
+            assert_eq!(
+                table.find(handle).map(|object| (object.kind(), object.size(), object.bytes())),
+                Some((kind, 0, None))
+            );
+            assert!(table.remove(handle).is_some() && table.find(handle).is_none());
+        }
+    }
+
     #[test]
     fn added_objects_come_back_with_a_new_generation() {
         let (mut table, _) = Table::new(0x1_0000);

@@ -58,7 +58,7 @@ impl<'a> Ink<'a> {
             .map(|(which, g)| {
                 let p = self.chosen.picked(*which);
                 glyphs::Run {
-                    postscript: &p.postscript,
+                    source: &p.source,
                     ppem: p.sized.ppem,
                     slant: p.sized.slant,
                     bold: p.sized.bold,

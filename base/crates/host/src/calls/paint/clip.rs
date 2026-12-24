@@ -29,10 +29,10 @@ const ERROR_INVALID_PARAMETER: u32 = 87;
 /// 一个 DC 的裁剪（设备坐标）和存起来的几份
 #[derive(Clone, Default)]
 pub(super) struct Clipping {
-    clip: Option<Region>,
-    meta: Option<Region>,
+    pub(super) clip: Option<Region>,
+    pub(super) meta: Option<Region>,
     saved: Vec<Saved>,
-    /// BeginPaint、WM_ERASEBKGND 给的 DC 只画在要画的那块里（屏幕坐标；系统区域的一部分，真 Windows 的 `Window/clip_beginpaint`）
+    /// BeginPaint、WM_ERASEBKGND 给的 DC 只画在要画的那块里（从 DC 的原点算；系统区域的一部分，真 Windows 的 `Window/clip_beginpaint`）
     paint: Option<Region>,
 }
 
@@ -95,7 +95,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.regions().remove(&(handle & 0xffff));
     }
 
-    /// BeginPaint 给的 DC 只画在 `region`（屏幕坐标）里
+    /// BeginPaint 给的 DC 只画在 `region`（从 DC 的原点算）里
     pub(super) fn set_paint_region(&self, hdc: u32, region: Region) {
         self.clips().entry(hdc & 0xffff).or_default().paint = Some(region);
     }
@@ -105,11 +105,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.clips().remove(&(dc.handle & 0xffff));
     }
 
-    fn clipping(&self, dc: &Dc) -> Clipping {
+    pub(super) fn clipping(&self, dc: &Dc) -> Clipping {
         self.clips().get(&(dc.handle & 0xffff)).cloned().unwrap_or_default()
     }
 
-    fn set_clipping(&self, dc: &Dc, clip: Option<Region>, meta: Option<Region>) {
+    pub(super) fn set_clipping(&self, dc: &Dc, clip: Option<Region>, meta: Option<Region>) {
         let mut clips = self.clips();
         let entry = clips.entry(dc.handle & 0xffff).or_default();
         entry.clip = clip;
@@ -144,7 +144,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(self.new_region(Region::rect(r)).unwrap_or(0))
     }
 
-    /// `NtGdiCreateEllipticRgn(左, 上, 右, 下)`（文档「CreateEllipticRgn」）：角和整个一样大的圆角矩形
+    /// `NtGdiCreateEllipticRgn(左, 上, 右, 下)`（文档「CreateEllipticRgn」）
     pub(crate) fn create_elliptic_rgn(&self, a: &Arguments) -> Status {
         let r = Rect {
             left: Self::arg_i32(a, 0),
@@ -152,8 +152,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             right: Self::arg_i32(a, 2),
             bottom: Self::arg_i32(a, 3),
         };
-        let (w, h) = (r.right.wrapping_sub(r.left), r.bottom.wrapping_sub(r.top));
-        Status(self.new_region(Region::round_rect(r, w, h)).unwrap_or(0))
+        Status(self.new_region(Region::ellipse(r)).unwrap_or(0))
     }
 
     /// `NtGdiCreateRoundRectRgn(左, 上, 右, 下, 角宽, 角高)`（文档「CreateRoundRectRgn」）
@@ -310,9 +309,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     // ---------- 区域画出来 ----------
 
     /// 在 DC 上把区域（逻辑坐标）每个矩形照光栅操作涂一遍；裁剪照算
-    fn paint_region(&self, dc: &Dc, region: &Region, brush: &Brush, rop: u8) {
-        for r in region.rects() {
-            self.brush_on(dc, *r, brush, rop);
+    pub(super) fn paint_region(&self, dc: &Dc, region: &Region, brush: &Brush, rop: u8) {
+        self.paint_rects(dc, region.rects(), brush, rop);
+    }
+
+    /// 几个矩形（逻辑坐标）各涂一遍，画完一起上屏
+    pub(super) fn paint_rects(&self, dc: &Dc, rects: &[Rect], brush: &Brush, rop: u8) {
+        let quiet = Dc { painting: true, ..*dc };
+        for r in rects {
+            self.brush_on(&quiet, *r, brush, rop);
+        }
+        if let Some((Target::Canvas(top), ..)) = self.pixels_of(dc).filter(|_| !dc.painting) {
+            self.present(top);
         }
     }
 
@@ -320,7 +328,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(crate) fn fill_rgn(&self, a: &Arguments) -> Status {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
         let Some(region) = self.region_of(a.get(1) as u32) else { return Status(0) };
-        let Some(brush) = self.brush_of(a.get(2) as u32, &dc) else {
+        let Some(brush) = self.inside_of(a.get(2) as u32, &dc) else {
             self.not_done("NtGdiFillRgn", 1, Some("空画刷或者没做的画刷"));
             return Status(0);
         };
@@ -332,7 +340,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(crate) fn frame_rgn(&self, a: &Arguments) -> Status {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
         let Some(region) = self.region_of(a.get(1) as u32) else { return Status(0) };
-        let Some(brush) = self.brush_of(a.get(2) as u32, &dc) else {
+        let Some(brush) = self.inside_of(a.get(2) as u32, &dc) else {
             self.not_done("NtGdiFrameRgn", 1, Some("空画刷或者没做的画刷"));
             return Status(0);
         };
@@ -371,10 +379,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             };
             return Region::rect(size);
         }
-        let Some((_, bounds)) = self.dc_place(dc) else { return Region::empty() };
+        // 藏着的窗口（自己藏着，或者哪一层父窗口藏着）什么也画不上去，读也读不到（真 Windows 的 `Window/hidden_*`）
+        if dc.window != 0 && !self.visible(u64::from(dc.window)) {
+            return Region::empty();
+        }
+        let Some(((left, top), bounds)) = self.dc_place(dc) else { return Region::empty() };
         let mut region = Region::rect(bounds);
         if let Some(paint) = self.clips().get(&(dc.handle & 0xffff)).and_then(|c| c.paint.clone()) {
-            region = region.combine(&paint, RGN_AND).unwrap_or(region);
+            region = region.combine(&paint.offset(left, top), RGN_AND).unwrap_or(region);
         }
         if dc.window == 0 {
             return region;
@@ -437,9 +449,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 画的时候要不要按区域裁：有程序的裁剪、元区域，或者是要去掉子窗口、兄弟窗口、父窗口外面的窗口 DC
+    /// 逻辑坐标的这一点在不在真能画的那块外面
+    pub(super) fn clipped_out(&self, dc: &Dc, x: i32, y: i32) -> bool {
+        self.needs_region(dc)
+            && !self.effective_region(dc).contains(x.saturating_add(dc.shift.0), y.saturating_add(dc.shift.1))
+    }
+
+    /// 画的时候要不要按区域裁：有程序的裁剪、元区域，或者是要去掉子窗口、兄弟窗口、父窗口外面的窗口 DC，或者窗口藏着
     fn needs_region(&self, dc: &Dc) -> bool {
-        use base_nt::window::{WS_CHILD, WS_CLIPCHILDREN};
+        use base_nt::window::{WS_CHILD, WS_CLIPCHILDREN, WS_VISIBLE};
         if self.clips().get(&(dc.handle & 0xffff)).is_some_and(|c| {
             c.clip.is_some() || c.meta.is_some() || c.paint.as_ref().is_some_and(|p| p.rects().len() > 1)
         }) {
@@ -448,7 +466,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if dc.memory || dc.window == 0 {
             return false;
         }
-        self.windows.with(u64::from(dc.window), |w| w.style & WS_CHILD != 0).unwrap_or(false)
+        self.windows.with(u64::from(dc.window), |w| w.style & (WS_CHILD | WS_VISIBLE) != WS_VISIBLE).unwrap_or(false)
             || (self.windows.with(u64::from(dc.window), |w| w.style & WS_CLIPCHILDREN != 0).unwrap_or(false)
                 && !self.windows.children(dc.window).is_empty())
     }

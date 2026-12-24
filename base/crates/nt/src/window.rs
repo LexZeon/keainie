@@ -15,9 +15,14 @@
 //! 输入的状态（ADR 0233，文档「Keyboard Input」的 Keyboard Focus and Activation、「Foreground and Background Windows」）：
 //! 整个桌面一个前台窗口；每条线程各有自己的活动窗口和键盘焦点（[`Input`]）。
 
-use crate::metrics::{metric_for, new_program, system_metric, Rect, Screen};
+use crate::metrics::{metric_for_dpi, new_program, system_metric, Rect, Screen};
 use std::collections::HashMap;
 use std::sync::Mutex;
+
+mod edges;
+mod zorder;
+pub use edges::hit_edges;
+pub use zorder::{shift, Move, Order, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST};
 
 pub const WS_VISIBLE: u32 = 0x1000_0000;
 pub const WS_CHILD: u32 = 0x4000_0000;
@@ -35,6 +40,8 @@ pub const WS_EX_MDICHILD: u32 = 0x40;
 pub const WS_MINIMIZEBOX: u32 = 0x0002_0000;
 pub const WS_MAXIMIZEBOX: u32 = 0x0001_0000;
 pub const WS_DISABLED: u32 = 0x0800_0000;
+/// 文档「Extended Window Styles」：下面的兄弟先画
+pub const WS_EX_TRANSPARENT: u32 = 0x0000_0020;
 /// 文档「Extended Window Styles」：点它也不激活，系统也不拿它当下一个活动窗口
 pub const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
 pub const WS_CLIPSIBLINGS: u32 = 0x0400_0000;
@@ -103,9 +110,11 @@ pub fn stored_style(ex: bool, _child: bool, current: u32, new: u32) -> u32 {
 
 /// 置顶（文档「Extended Window Styles」）：顶层窗口里置顶的一层总在不置顶的上面，SetWindowPos 的 HWND_TOPMOST、HWND_NOTOPMOST 改它（ADR 0280）
 pub const WS_EX_TOPMOST: u32 = 0x0000_0008;
+pub const WS_EX_LAYERED: u32 = 0x0008_0000;
 pub const WS_EX_DLGMODALFRAME: u32 = 0x0000_0001;
 pub const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
 pub const WS_EX_CLIENTEDGE: u32 = 0x0000_0200;
+pub const WS_EX_STATICEDGE: u32 = 0x0002_0000;
 /// 文档「Extended Window Styles」：可见时一定在任务栏上有按钮
 pub const WS_EX_APPWINDOW: u32 = 0x0004_0000;
 
@@ -130,6 +139,8 @@ pub const WM_SETTEXT: u32 = 0x000C;
 pub const WM_GETTEXT: u32 = 0x000D;
 pub const WM_GETTEXTLENGTH: u32 = 0x000E;
 pub const WM_ERASEBKGND: u32 = 0x0014;
+/// 别的线程挪了、显示了这个窗口，边框和背景由窗口自己的线程画（文档「WM_SYNCPAINT」）
+pub const WM_SYNCPAINT: u32 = 0x0088;
 pub const WM_SHOWWINDOW: u32 = 0x0018;
 /// 文档「WM_CHILDACTIVATE」：SetWindowPos 摆子窗口、没带 SWP_NOACTIVATE 时发给它
 pub const WM_CHILDACTIVATE: u32 = 0x0022;
@@ -193,7 +204,7 @@ pub const SWP_NOCLIENTSIZE: u32 = 0x0800;
 pub const SWP_NOCLIENTMOVE: u32 = 0x1000;
 pub const SWP_STATECHANGED: u32 = 0x8000;
 /// 放到最上面（文档「SetWindowPos」的 hWndInsertAfter）
-pub const HWND_TOP: u64 = 0;
+pub const HWND_TOP: u32 = 0;
 
 /// RedrawWindow 的标志（文档「RedrawWindow」）
 pub const RDW_INVALIDATE: u32 = 0x0001;
@@ -216,6 +227,22 @@ pub struct WindowPos {
 }
 
 pub const WINDOW_POS_SIZE: usize = 40;
+
+/// DefWindowProc 替窗口记着的几样
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Kept {
+    /// WM_SETICON 给的大、小图标
+    pub icon_big: u64,
+    pub icon_small: u64,
+    /// WM_SETHOTKEY 给的
+    pub hotkey: u32,
+    /// 焦点框、加速键下划线藏没藏（WM_QUERYUISTATE 答的）
+    pub ui_state: u16,
+    /// 是主人最小化时跟着藏起来的（WM_SHOWWINDOW 的 SW_PARENTCLOSING）
+    pub hidden_with_owner: bool,
+    /// 标题栏画成活动的（WM_NCACTIVATE 说的）
+    pub caption_active: bool,
+}
 
 impl WindowPos {
     pub fn to_bytes(&self) -> [u8; WINDOW_POS_SIZE] {
@@ -307,26 +334,6 @@ impl CreateStruct {
     }
 }
 
-/// 发 WM_GETMINMAXINFO 以前填好的 MINMAXINFO（文档「MINMAXINFO」，5 个 POINT）：保留的一个、最大化时多大（SM_CXMAXIMIZED、
-/// SM_CYMAXIMIZED，61、62 号）、最大化时在哪（工作区左上角往外一个边框：最大化的窗口边框在工作区外面，所以比工作区大两个边框）、
-/// 最小能拖到多小（SM_CXMINTRACK、SM_CYMINTRACK，34、35 号）、最大能拖到多大（SM_CXMAXTRACK、SM_CYMAXTRACK，59、60 号）
-pub fn min_max_info(screen: &Screen) -> [i32; 10] {
-    let metric = |index| system_metric(index, screen);
-    let frame = metric(32);
-    [
-        0,
-        0,
-        metric(61),
-        metric(62),
-        screen.work.left - frame,
-        screen.work.top - frame,
-        metric(34),
-        metric(35),
-        metric(59),
-        metric(60),
-    ]
-}
-
 /// 刚显示时 WM_WINDOWPOSCHANGED 的标志里真 Windows 多给的一位、刚隐藏时多给的一位（文档没写；
 /// 真 Windows 2022、2025 的 `Window/show_detail` 10001843、`destroy_detail` 20001897、`hide_flags`）
 pub const SWP_SHOWN_EXTRA: u32 = 0x1000_0000;
@@ -352,7 +359,7 @@ pub fn show_hide_extra(shown: bool, hidden: bool, owner: u32, ex_style: u32) -> 
 const MOST: usize = (0x1_0000 - 0x20) / 2;
 
 /// 一个窗口。矩形都是屏幕坐标
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Window {
     /// 类的原子
     pub class: u16,
@@ -389,6 +396,13 @@ pub struct Window {
     pub user_data: u64,
     /// 多出来的字节（类的 cbWndExtra，建窗口时全是 0，ADR 0280）
     pub extra: Vec<u8>,
+    /// 平常（没最小化、没最大化）时的位置：最小化、最大化以前记下（顶层窗口是屏幕坐标，子窗口从父窗口客户区算），
+    /// 平常的时候以 `window` 为准
+    pub normal: Rect,
+    /// 最小化以前是最大化着的，还原时回到最大化（WPF_RESTORETOMAXIMIZED）
+    pub restore_max: bool,
+    /// 弹窗：主人最小化时跟着藏起来的（[`crate::zoom::SW_PARENTCLOSING`]），主人还原时再出来
+    pub parked: bool,
     /// 最小化、最大化时摆在哪（WINDOWPLACEMENT 的 ptMinPosition、ptMaxPosition，SetWindowPlacement 给的；还没给过是 -1,-1）
     pub min_position: (i32, i32),
     pub max_position: (i32, i32),
@@ -397,6 +411,12 @@ pub struct Window {
     pub message: bool,
     /// 对话框的信息（借来的 user32 放的 DIALOGINFO 指针，SetDialogInfo、GetDialogInfo，ADR 0286），不是对话框的是 0
     pub dialog: u64,
+    /// MDI 客户区窗口的信息（借来的 user32 放的指针，SetMDIClientInfo、GetMDIClientInfo），不是的是 0
+    pub mdi_client: u64,
+    /// 主人那一串最上面的窗口上：这一串里最后激活的是谁（文档「GetLastActivePopup」）；0 是还没有
+    pub last_popup: u32,
+    /// DefWindowProc 替它记着的（[`crate::defproc`]）
+    pub kept: Kept,
     /// 自带控件的种类（借来的 user32 用 NtUserSetWindowFNID 记，高 8 位是它的字节从哪起、低 8 位几个），0 是还没记
     pub fnid: u16,
     /// 窗口的属性（SetProp、GetProp、RemoveProp，ADR 0286）：原子、值、是不是用名字加的（拿掉时要把全局原子减一次）
@@ -405,9 +425,13 @@ pub struct Window {
     pub help_id: u32,
     /// 窗口自己的两条滚动条（横的、竖的，[`crate::scroll`]）：带滚动条样式建的、设过的才有
     pub scroll: Option<[crate::scroll::Bar; 2]>,
+    /// 透明的样子（WS_EX_LAYERED）
+    pub layer: crate::layered::Layer,
 }
 
 struct Slot {
+    /// 整个桌面里的第几格（句柄的低 16 位）
+    index: usize,
     /// 这一格用到第几次了（句柄的高 16 位）
     uses: u16,
     window: Option<Window>,
@@ -416,6 +440,9 @@ struct Slot {
 }
 
 impl Slot {
+    fn handle(&self) -> u32 {
+        u32::from(self.uses) << 16 | (0x20 + 2 * self.index) as u32
+    }
     /// 排 Z 序用：置顶的顶层窗口一层，在不置顶的上面（ADR 0280），同一层里看 z
     fn rank(&self) -> (bool, u64) {
         (self.window.as_ref().is_some_and(|w| w.parent == 0 && w.ex_style & WS_EX_TOPMOST != 0), self.z)
@@ -438,10 +465,30 @@ pub const GW_OWNER: u32 = 4;
 pub const GW_CHILD: u32 = 5;
 pub const GW_ENABLEDPOPUP: u32 = 6;
 
+/// 窗口句柄整个桌面一份（tools/nt-answers/firefox/xwin.c 的 `handle_differs`：别的进程的窗口，低 16 位也不和自己的一样），
+/// 所以每个进程要多少窗口就一段一段地占：一段 [`BLOCK`] 个，谁占了哪段记在几个进程共用的表里（[`Range::owner`]）
+pub const BLOCK: usize = 64;
+/// 一共几段（末尾不满一段的 48 个不用）
+pub const BLOCKS: usize = MOST / BLOCK;
+
+/// 占到的一段
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Range {
+    /// 第几段
+    pub block: usize,
+    /// 句柄的高 16 位从几往后数：以前占过这段的进程没了，它的旧句柄不会又指着新窗口
+    pub uses: u16,
+}
+
+/// 再占一段：答 None 是满了
+pub type Claim = Box<dyn Fn() -> Option<Range> + Send + Sync>;
+
 /// 窗口表
 #[derive(Default)]
 pub struct Windows {
     slots: Mutex<Vec<Slot>>,
+    /// 向谁要段；没有的（测试）就是整个桌面只有这一张表，一段接一段
+    claim: std::sync::OnceLock<Claim>,
 }
 
 fn index_of(handle: u64) -> Option<usize> {
@@ -449,13 +496,33 @@ fn index_of(handle: u64) -> Option<usize> {
     (low >= 0x20 && low.is_multiple_of(2)).then(|| (low - 0x20) / 2)
 }
 
-fn handle_of(index: usize, uses: u16) -> u32 {
-    u32::from(uses) << 16 | (0x20 + 2 * index) as u32
+/// 这个句柄在第几段里（不看那里有没有窗口）
+pub fn block_of(handle: u64) -> Option<usize> {
+    index_of(handle).map(|index| index / BLOCK)
 }
 
 impl Windows {
     pub fn new() -> Windows {
         Windows::default()
+    }
+
+    /// 以后句柄的段向 `claim` 要。只能设一次，要在放进第一个窗口以前
+    pub fn claim_from(&self, claim: Claim) {
+        let _ = self.claim.set(claim);
+    }
+
+    /// 要一段新的，接在 `slots` 后面
+    fn grow(&self, slots: &mut Vec<Slot>) -> Option<()> {
+        let range = match self.claim.get() {
+            Some(claim) => claim()?,
+            None => Range { block: slots.len() / BLOCK, uses: 0 },
+        };
+        if range.block >= BLOCKS {
+            return None;
+        }
+        let first = range.block * BLOCK;
+        slots.extend((first..first + BLOCK).map(|index| Slot { index, uses: range.uses, window: None, z: 0 }));
+        Some(())
     }
 
     /// 放进一个窗口，答它的句柄。满了答 None。新的顶层窗口在 Z 序的最上面（文档「Window Features」的 Z-Order）；
@@ -475,18 +542,14 @@ impl Windows {
             let sibling = |slot: &&Slot| slot.window.as_ref().is_some_and(|w| w.parent == window.parent);
             slots.iter().filter(sibling).map(|slot| slot.z).min().unwrap_or(CHILD_Z) - 1
         };
-        if let Some(index) = slots.iter().position(|slot| slot.window.is_none()) {
-            let slot = &mut slots[index];
-            slot.uses = slot.uses.wrapping_add(1).max(1);
-            slot.window = Some(window);
-            slot.z = z;
-            return Some(handle_of(index, slot.uses));
+        if slots.iter().all(|slot| slot.window.is_some()) {
+            self.grow(&mut slots)?;
         }
-        if slots.len() >= MOST {
-            return None;
-        }
-        slots.push(Slot { uses: 1, window: Some(window), z });
-        Some(handle_of(slots.len() - 1, 1))
+        let slot = slots.iter_mut().find(|slot| slot.window.is_none())?;
+        slot.uses = slot.uses.wrapping_add(1).max(1);
+        slot.window = Some(window);
+        slot.z = z;
+        Some(slot.handle())
     }
 
     /// 顶层窗口里最上面的 Z 值，一个也没有答 0
@@ -499,57 +562,6 @@ impl Windows {
             .unwrap_or(0)
     }
 
-    /// 顶层窗口挪到它那一层（置顶的、不置顶的，ADR 0280）的最上面（激活时，ADR 0273）：答挪了没有，
-    /// 本来就在那一层最上面的答 false（真 Windows 这时不发 WM_WINDOWPOSCHANGED）
-    pub fn bring_to_top(&self, handle: u64) -> bool {
-        let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(index) = Windows::find(&slots, handle) else { return false };
-        let band = slots[index].rank().0;
-        let same_band = |slot: &Slot| slot.window.as_ref().is_some_and(|w| w.parent == 0) && slot.rank().0 == band;
-        let highest = slots.iter().filter(|slot| same_band(slot)).map(|slot| slot.z).max().unwrap_or(0);
-        let alone = slots.iter().filter(|slot| same_band(slot) && slot.z == highest).count() == 1;
-        if slots[index].z == highest && alone {
-            return false;
-        }
-        slots[index].z = Windows::highest(&slots) + 1;
-        true
-    }
-
-    /// 置顶、取消置顶（SetWindowPos 的 HWND_TOPMOST、HWND_NOTOPMOST，ADR 0280）：改 WS_EX_TOPMOST，挪到新的那一层最上面。
-    /// 答 Z 序变了没有；不是顶层窗口的不管（答 false）
-    pub fn set_topmost(&self, handle: u64, on: bool) -> bool {
-        let changed = {
-            let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let Some(index) = Windows::find(&slots, handle) else { return false };
-            let Some(w) = slots[index].window.as_mut().filter(|w| w.parent == 0) else { return false };
-            let was = w.ex_style & WS_EX_TOPMOST != 0;
-            if on {
-                w.ex_style |= WS_EX_TOPMOST;
-            } else {
-                w.ex_style &= !WS_EX_TOPMOST;
-            }
-            was != on
-        };
-        // 取消置顶的、本来就不置顶的：文档「SetWindowPos」说 HWND_NOTOPMOST 对不置顶的窗口没有作用
-        if !on && !changed {
-            return false;
-        }
-        self.bring_to_top(handle) || changed
-    }
-
-    /// 置顶的顶层窗口里最下面那个（`handle` 自己不算），没有答 0。SetWindowPos 的 HWND_TOP、HWND_NOTOPMOST 把不置顶的窗口
-    /// 摆到它下面，WINDOWPOS 的 hwndInsertAfter 就是它（真 Windows 2022、2025 的 `Window/notopmost_alone`、`full_cover`：
-    /// 那里是任务栏的窗口，底座里只有这个程序自己的置顶窗口，ADR 0280）
-    pub fn lowest_topmost(&self, handle: u64) -> u32 {
-        let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        slots
-            .iter()
-            .enumerate()
-            .filter(|(index, slot)| slot.rank().0 && u64::from(handle_of(*index, slot.uses)) != handle)
-            .min_by_key(|(_, slot)| slot.z)
-            .map_or(0, |(index, slot)| handle_of(index, slot.uses))
-    }
-
     /// `thread` 这条线程的顶层窗口，按 Z 序从上往下（WM_ACTIVATEAPP 发给它们，ADR 0273）；消息窗口不算
     pub fn top_levels(&self, thread: u64) -> Vec<u32> {
         self.listed(|w| w.parent == 0 && !w.message && w.thread == thread)
@@ -558,6 +570,11 @@ impl Windows {
     /// 桌面上的顶层窗口（消息窗口不算），按 Z 序从上往下；给了线程只要它的（EnumWindows、EnumThreadWindows，ADR 0286）
     pub fn desktop_children(&self, thread: Option<u64>) -> Vec<u32> {
         self.listed(|w| w.parent == 0 && !w.message && thread.is_none_or(|t| w.thread == t))
+    }
+
+    /// 这条线程建的所有窗口（顶层的、消息窗口、别的线程窗口里的子窗口都算）
+    pub fn of_thread(&self, thread: u64) -> Vec<u32> {
+        self.listed(|w| w.thread == thread)
     }
 
     /// 消息窗口，按 Z 序从上往下（FindWindowEx(HWND_MESSAGE, ...)）
@@ -634,10 +651,9 @@ impl Windows {
         let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut found: Vec<((bool, u64), u32)> = slots
             .iter()
-            .enumerate()
-            .filter_map(|(index, slot)| {
+            .filter_map(|slot| {
                 let w = slot.window.as_ref()?;
-                keep(w).then(|| (slot.rank(), handle_of(index, slot.uses)))
+                keep(w).then(|| (slot.rank(), slot.handle()))
             })
             .collect();
         found.sort_by_key(|&(rank, _)| std::cmp::Reverse(rank));
@@ -654,13 +670,13 @@ impl Windows {
         self.listed(|w| w.parent == 0 && w.owner == owner && owner != 0)
     }
 
-    /// 活动窗口 `gone` 隐藏、销毁以后该激活谁（ADR 0275）：看得见、没禁用、不是 WS_EX_NOACTIVATE 的顶层窗口，
+    /// 活动窗口 `gone` 隐藏、最小化、销毁以后该激活谁（ADR 0275）：看得见、没最小化、没禁用、不是 WS_EX_NOACTIVATE 的顶层窗口，
     /// 不是它自己、也不是它拥有的；它的主人合适就先给主人（对话框关了回到主窗口），不然给 Z 序最上面的。一个也没有答 None
     pub fn next_active(&self, gone: u32) -> Option<u32> {
         let owner = self.with(u64::from(gone), |w| w.owner).unwrap_or(0);
         let fits = |w: &Window| {
             w.parent == 0
-                && w.style & (WS_VISIBLE | WS_DISABLED) == WS_VISIBLE
+                && w.style & (WS_VISIBLE | WS_DISABLED | WS_MINIMIZE) == WS_VISIBLE
                 && w.ex_style & WS_EX_NOACTIVATE == 0
                 && w.owner != gone
         };
@@ -684,11 +700,38 @@ impl Windows {
         None
     }
 
+    /// `hwnd` 激活了：记在它主人那一串最上面的窗口上（孙辈的弹出窗口也算到最上面的主人，真 Windows 的 `Window/bits_popup`）
+    pub fn note_activated(&self, hwnd: u32) {
+        let mut top = hwnd;
+        for _ in 0..MOST {
+            match self.with(u64::from(top), |w| w.owner) {
+                Some(owner) if owner != 0 && self.full(u64::from(owner)).is_some() => top = owner,
+                _ => break,
+            }
+        }
+        self.with(u64::from(top), |w| w.last_popup = hwnd);
+    }
+
+    /// 文档「GetLastActivePopup」：自己，或者它这一串里最后激活的弹出窗口（没了就又是自己）。
+    /// 有主人的、子窗口都答自己（`Window/bits_popup`）；窗口不在答 None
+    pub fn last_active_popup(&self, handle: u64) -> Option<u32> {
+        let me = self.full(handle)?;
+        let last = self.with(handle, |w| w.last_popup)?;
+        Some(self.full(u64::from(last)).unwrap_or(me))
+    }
+
     /// 句柄对得上的那个窗口的格子号；只看低 32 位
     fn find(slots: &[Slot], handle: u64) -> Option<usize> {
         let index = index_of(handle)?;
-        let slot = slots.get(index)?;
-        (slot.window.is_some() && handle as u32 == handle_of(index, slot.uses)).then_some(index)
+        // 只有这一个进程开窗口的时候，段是从头一段接一段的，在表里的位置就是它；不是的话找是哪一段
+        let at = if slots.get(index).is_some_and(|slot| slot.index == index) {
+            index
+        } else {
+            let block = slots.chunks(BLOCK).position(|range| range[0].index / BLOCK == index / BLOCK)?;
+            block * BLOCK + index % BLOCK
+        };
+        let slot = slots.get(at)?;
+        (slot.window.is_some() && handle as u32 == slot.handle()).then_some(at)
     }
 
     /// 有没有这个窗口，有的话答它完整的句柄
@@ -703,32 +746,43 @@ impl Windows {
         slots[index].window.as_mut().map(f)
     }
 
+    /// 每个窗口做一遍 `f`（换类的背景画刷：同一类的窗口都跟着换）。`f` 里不要再碰窗口表
+    pub fn each(&self, mut f: impl FnMut(&mut Window)) {
+        let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        slots.iter_mut().filter_map(|slot| slot.window.as_mut()).for_each(&mut f);
+    }
+
     /// 鼠标消息给谁（ADR 0271、0276）：光标下面看得见的顶层窗口里 Z 序最上面的，再往下找盖住那一点、看得见的子窗口，
     /// 一层层找到最里面的（真 Windows 的 `Window/activate_child`：点在子窗口上，消息给子窗口）。答窗口和它的客户区；
     /// 只看客户区，边框、标题栏还没算（Mac 那一半自己有边框）
     pub fn client_at(&self, x: i32, y: i32) -> Option<(u32, Rect)> {
-        self.point_in(x, y, |w| w.client)
+        self.point_in(x, y, &[], |w| w.client)
     }
 
     /// 那一点在哪个窗口上（文档「WindowFromPoint」，ADR 0290）：和 [`Windows::client_at`] 一样找，只是看整个窗口矩形（边框、标题栏也算）
     pub fn window_at(&self, x: i32, y: i32) -> Option<u32> {
-        self.point_in(x, y, |w| w.window).map(|(hwnd, _)| hwnd)
+        self.window_under(x, y, &[])
+    }
+
+    /// 同 [`Windows::window_at`]，顶层窗口里 `clear` 这几个不算（那一点是透明的，点到底下去，[`crate::layered::Layer::takes`]）
+    pub fn window_under(&self, x: i32, y: i32, clear: &[u32]) -> Option<u32> {
+        self.point_in(x, y, clear, |w| w.window).map(|(hwnd, _)| hwnd)
     }
 
     /// 顶层窗口按 Z 序找 `area` 含这一点、看得见的（禁用的也算，真 Windows 的 `Window/enable_click_top`：WindowFromPoint 答它），
     /// 再一层层往里找看得见、没禁用的子窗口（禁用的子窗口不算，落在父窗口上，`Window/enable_click_child`）
-    fn point_in(&self, x: i32, y: i32, area: impl Fn(&Window) -> Rect) -> Option<(u32, Rect)> {
+    fn point_in(&self, x: i32, y: i32, clear: &[u32], area: impl Fn(&Window) -> Rect) -> Option<(u32, Rect)> {
         let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let inside = |c: &Rect| x >= c.left && x < c.right && y >= c.top && y < c.bottom;
         let top_most = |parent: u32| {
             slots
                 .iter()
-                .enumerate()
-                .filter_map(|(index, slot)| {
+                .filter_map(|slot| {
                     let w = slot.window.as_ref()?;
                     let usable = parent == 0 || w.style & WS_DISABLED == 0;
                     let hit = w.parent == parent && w.style & WS_VISIBLE != 0 && usable && inside(&area(w));
-                    hit.then(|| (slot.rank(), handle_of(index, slot.uses), area(w)))
+                    let hwnd = slot.handle();
+                    (hit && !clear.contains(&hwnd)).then(|| (slot.rank(), hwnd, area(w)))
                 })
                 .max_by_key(|&(rank, _, _)| rank)
                 .map(|(_, hwnd, rect)| (hwnd, rect))
@@ -757,7 +811,7 @@ impl Windows {
         }
     }
 
-    /// 换父窗口（文档「SetParent」），0 是桌面：答旧的父窗口（不是子窗口的答 0）。窗口不在、换给自己或自己的子孙答 None。
+    /// 换父窗口（文档「SetParent」），0 是桌面：答旧的父窗口（不是子窗口的答 0）。窗口不在、新父窗口不在、换给自己或自己的子孙答 None。
     /// 换过去在新的兄弟里最上面（Z 值照建窗口的两种算）；矩形不动，由调的人摆
     pub fn set_parent(&self, handle: u64, parent: u32) -> Option<u32> {
         let me = self.full(handle)?;
@@ -766,6 +820,9 @@ impl Windows {
         }
         let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let index = Windows::find(&slots, handle)?;
+        if parent != 0 {
+            Windows::find(&slots, parent.into())?;
+        }
         let z = if parent == 0 {
             Windows::highest(&slots) + 1
         } else {
@@ -896,16 +953,26 @@ impl Input {
 
 /// 非客户区有多宽（见模块说明）：左右各几、上下各几、标题栏多高
 fn frame(style: u32, ex_style: u32) -> (i32, i32, i32) {
-    frame_for(style, ex_style, new_program())
+    frame_for(style, ex_style, new_program(), 96)
 }
 
 /// 同 [`frame`]，新老程序由 `new` 给（ADR 0285，真 Windows 的 Window/spi_subsystem、spi_subsystem6）：
 /// - 能拖大小的边框是 SM_CXFRAME 加 SM_CXPADDEDBORDER（新老都是 8），没有 WS_BORDER 的少一个 SM_CXBORDER（7）；
 /// - 新程序里带标题栏的窗口不能拖大小也是这么宽（老程序是对话框的 3）；不带标题栏的新老一样
-fn frame_for(style: u32, ex_style: u32, new: bool) -> (i32, i32, i32) {
-    let metric = |index| metric_for(index, &Screen::FALLBACK, new);
+///
+/// `dpi` 不是 96 的，每个数都换成那个 DPI 的（文档「AdjustWindowRectExForDpi」，真 Windows 的 `Window/bits_adjust_*`）
+fn frame_for(style: u32, ex_style: u32, new: bool, dpi: u32) -> (i32, i32, i32) {
+    let metric = |index| metric_for_dpi(index, &Screen::FALLBACK, dpi);
     let sizing = |frame, border| metric(frame) + metric(92) - if style & WS_BORDER == 0 { metric(border) } else { 0 };
-    let (mut x, mut y) = if style & WS_THICKFRAME != 0 || (new && style & WS_CAPTION == WS_CAPTION) {
+    let (mut x, mut y) = if static_edge(style, ex_style) {
+        // 浅的一圈，里面没有凸起的两圈：能拖大小的少那两圈，对话框边框的只剩一圈（`Window/frame_static_*`）
+        let inside = |frame, border, raised| match style {
+            s if s & WS_THICKFRAME != 0 => sizing(frame, border) - raised,
+            s if s & (WS_BORDER | WS_DLGFRAME) != 0 => metric(border),
+            _ => 0,
+        };
+        (metric(5) + inside(32, 5, metric(45)), metric(6) + inside(33, 6, metric(46)))
+    } else if style & WS_THICKFRAME != 0 || (new && style & WS_CAPTION == WS_CAPTION) {
         (sizing(32, 5), sizing(33, 6))
     } else if style & WS_DLGFRAME != 0 || ex_style & WS_EX_DLGMODALFRAME != 0 {
         (metric(7), metric(8))
@@ -926,6 +993,23 @@ fn frame_for(style: u32, ex_style: u32, new: bool) -> (i32, i32, i32) {
     (x, y, caption)
 }
 
+/// 边框左右、上下各多宽（不算客户区边框）：最大化的窗口四边各露出去这么多（真 Windows 的 `Window/zn_info_*`）
+pub fn border(style: u32, ex_style: u32) -> (i32, i32) {
+    let (x, y, _) = frame(style, ex_style & !WS_EX_CLIENTEDGE);
+    (x, y)
+}
+
+/// 浅的一圈（WS_EX_STATICEDGE）算不算：没有标题栏、不是对话框的凸边（WS_EX_DLGMODALFRAME）时才算
+/// （真 Windows 的 `Window/frame_static_modal`；带标题栏的没问过，照不算）
+pub fn static_edge(style: u32, ex_style: u32) -> bool {
+    ex_style & (WS_EX_STATICEDGE | WS_EX_DLGMODALFRAME) == WS_EX_STATICEDGE && style & WS_CAPTION != WS_CAPTION
+}
+
+/// 边框是不是窗口自己画（子窗口的，没标题栏也不能拖大小的弹出窗口的）；别的顶层窗口 Mac 那一半画
+pub fn has_own_frame(style: u32) -> bool {
+    style & WS_CHILD != 0 || (style & WS_CAPTION != WS_CAPTION && style & WS_THICKFRAME == 0)
+}
+
 /// 建窗口、改大小时问不问最大最小（文档「WM_GETMINMAXINFO」）：能拖大小的、重叠窗口（不是弹出、不是子窗口）问
 pub fn asks_min_max(style: u32) -> bool {
     style & WS_THICKFRAME != 0 || style & (WS_POPUP | WS_CHILD) == 0
@@ -934,6 +1018,10 @@ pub fn asks_min_max(style: u32) -> bool {
 /// 默认的非客户区处理：窗口矩形 `window` 换成客户区（见模块说明）。边框比窗口还大时客户区是空的。
 /// 显示着的滚动条右边、下边各让出 SM_CXVSCROLL、SM_CYHSCROLL（真 Windows 的 `Window/scroll_fresh`：200 宽的让成 183）
 pub fn client_rect(style: u32, ex_style: u32, menu: bool, window: Rect) -> Rect {
+    // 最小化的没有客户区（真 Windows 的 `Window/zm_min`：客户区 0×0，左上角就是窗口的）
+    if style & WS_MINIMIZE != 0 {
+        return Rect { right: window.left, bottom: window.top, ..window };
+    }
     let (x, y, caption) = frame(style, ex_style);
     let bar = if menu { system_metric(15, &Screen::FALLBACK) } else { 0 };
     let vertical = if style & WS_VSCROLL != 0 { system_metric(2, &Screen::FALLBACK) } else { 0 };
@@ -957,6 +1045,33 @@ pub fn inner_rect(style: u32, ex_style: u32, window: Rect) -> Rect {
     Rect { left, top, right: (window.right - x).max(left), bottom: (window.bottom - y).max(top) }
 }
 
+/// 顶层窗口的画面盖住哪一块：平常是 [`inner_rect`]。程序答 WM_NCCALCSIZE 时把客户区留到了边框、标题栏里
+/// （文档「Custom Window Frame Using DWM」：标题栏自己画的窗口，浏览器、编辑器都是），连那些地方一起盖住：
+/// 客户区里画的都看得见（真 Windows 的 nccalc 题：顶上一行就是程序画的颜色）。客户区伸到窗口外面的不管
+pub fn canvas_rect(style: u32, ex_style: u32, window: Rect, client: Rect) -> Rect {
+    // 边框自己画的弹出窗口（提示、下拉的列表）：连边框一起
+    if has_own_frame(style) {
+        return window;
+    }
+    let inner = inner_rect(style, ex_style, window);
+    if client.left >= client.right || client.top >= client.bottom {
+        return inner;
+    }
+    Rect {
+        left: inner.left.min(client.left.max(window.left)),
+        top: inner.top.min(client.top.max(window.top)),
+        right: inner.right.max(client.right.min(window.right)),
+        bottom: inner.bottom.max(client.bottom.min(window.bottom)),
+    }
+}
+
+/// 有标题栏样式的窗口，标题栏是不是程序自己画的：客户区伸进了标题栏里。这种窗口的标题栏、按钮都不用系统的
+pub fn own_caption(style: u32, ex_style: u32, window: Rect, client: Rect) -> bool {
+    style & WS_CAPTION == WS_CAPTION
+        && client.top < client.bottom
+        && client.top < inner_rect(style, ex_style, window).top
+}
+
 /// 菜单栏（文档「GetMenuBarInfo」的 rcBar）：在 [`inner_rect`] 的最上面，高 SM_CYMENU 少一行，那一行空着、客户区从下面开始
 /// （真 Windows 的 `Window/menubar_bar`：400×240 的重叠窗口在窗口里 (8, 31)、384×19，SM_CYMENU 20，客户区在它下面 1 个像素）
 pub fn menu_bar_rect(style: u32, ex_style: u32, window: Rect) -> Rect {
@@ -966,10 +1081,14 @@ pub fn menu_bar_rect(style: u32, ex_style: u32, window: Rect) -> Rect {
 }
 
 /// 文档「AdjustWindowRectEx」（ADR 0259）：想要客户区 `client`，窗口矩形要多大，和 [`client_rect`] 正好反过来；
-/// 有菜单（`menu`）的上边再加一行菜单（SM_CYMENU，文档说不算菜单折行）
-pub fn window_rect(style: u32, ex_style: u32, menu: bool, client: Rect) -> Rect {
-    let (x, y, caption) = frame(style, ex_style);
-    let bar = if menu { system_metric(15, &Screen::FALLBACK) } else { 0 };
+/// 有菜单（`menu`）的上边再加一行菜单（SM_CYMENU，文档说不算菜单折行）；照哪个 DPI 算由 `dpi` 给（文档「AdjustWindowRectExForDpi」）
+pub fn window_rect(style: u32, ex_style: u32, menu: bool, client: Rect, dpi: u32) -> Rect {
+    window_rect_for(style, ex_style, menu, client, new_program(), dpi)
+}
+
+fn window_rect_for(style: u32, ex_style: u32, menu: bool, client: Rect, new: bool, dpi: u32) -> Rect {
+    let (x, y, caption) = frame_for(style, ex_style, new, dpi);
+    let bar = if menu { metric_for_dpi(15, &Screen::FALLBACK, dpi) } else { 0 };
     Rect {
         left: client.left - x,
         top: client.top - y - caption - bar,
@@ -981,6 +1100,7 @@ pub fn window_rect(style: u32, ex_style: u32, menu: bool, client: Rect) -> Rect 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::metrics::metric_for;
 
     /// `Window/default_*`（ADR 0307，2022 那台第一遍，工作区 1024×728）：弹出窗口、子窗口给 CW_USEDEFAULT 当 0；
     /// 重叠窗口大小是工作区宽的 3/4、高的 3/4 少 21（768×525），位置在第几格就离工作区左上角几个 26；
@@ -1008,7 +1128,7 @@ mod tests {
 
     const WS_OVERLAPPEDWINDOW: u32 = 0x00CF_0000;
 
-    fn plain() -> Window {
+    pub(super) fn plain() -> Window {
         Window {
             class: 0xC000,
             procedure: 0x1000,
@@ -1028,48 +1148,24 @@ mod tests {
             need_size: true,
             user_data: 0,
             extra: Vec::new(),
+            normal: Rect::default(),
+            restore_max: false,
+            parked: false,
             min_position: (-1, -1),
             max_position: (-1, -1),
             message: false,
             dialog: 0,
+            mdi_client: 0,
+            last_popup: 0,
+            kept: Kept::default(),
             fnid: 0,
             props: Vec::new(),
             help_id: 0,
+            layer: Default::default(),
             scroll: None,
             system_menu: 0,
             flashing: false,
         }
-    }
-
-    /// 置顶的一层（ADR 0280，文档「SetWindowPos」的 HWND_TOPMOST、HWND_NOTOPMOST）：置顶的总在不置顶的上面，
-    /// 不置顶的挪到最上面也只到它那一层的最上面；取消置顶的到不置顶那一层最上面；对不置顶的取消没有作用
-    #[test]
-    fn topmost_windows_stay_above() {
-        let windows = Windows::new();
-        let a = windows.add(plain()).unwrap();
-        let b = windows.add(plain()).unwrap();
-        assert!(windows.set_topmost(u64::from(a), true));
-        assert_eq!(windows.listed(|w| w.parent == 0), [a, b]);
-        let c = windows.add(plain()).unwrap();
-        assert_eq!(windows.listed(|w| w.parent == 0), [a, c, b]);
-        // b 挪到最上面：只到不置顶那一层最上面
-        assert!(windows.bring_to_top(u64::from(b)));
-        assert_eq!(windows.listed(|w| w.parent == 0), [a, b, c]);
-        assert!(!windows.bring_to_top(u64::from(b)));
-        assert!(!windows.bring_to_top(u64::from(a)));
-        assert!(!windows.set_topmost(u64::from(c), false));
-        assert!(windows.set_topmost(u64::from(a), false));
-        assert_eq!(windows.listed(|w| w.parent == 0), [a, b, c]);
-        assert_eq!(windows.with(u64::from(a), |w| w.ex_style & WS_EX_TOPMOST), Some(0));
-        assert!(windows.set_topmost(u64::from(c), true));
-        assert_eq!(windows.listed(|w| w.parent == 0), [c, a, b]);
-        // 不置顶的摆到最下面那个置顶窗口下面：没有别的置顶窗口时是 0
-        assert_eq!(windows.lowest_topmost(u64::from(a)), c);
-        assert_eq!(windows.lowest_topmost(u64::from(c)), 0);
-        assert!(windows.set_topmost(u64::from(b), true));
-        assert_eq!(windows.listed(|w| w.parent == 0), [b, c, a]);
-        assert_eq!(windows.lowest_topmost(u64::from(a)), c);
-        assert_eq!(windows.lowest_topmost(u64::from(c)), b);
     }
 
     /// 鼠标消息给谁（ADR 0271、0276）：看得见的顶层窗口的客户区里 Z 序最上面的，再往里找子窗口；看不见的、客户区外的不算，
@@ -1208,11 +1304,36 @@ mod tests {
         assert_eq!(inner_rect(WS_POPUP, 0, window), window, "没边框没标题栏的就是整个窗口");
     }
 
+    /// 标题栏自己画的窗口：画面连客户区伸进去的那块一起盖住；平常的、最小化时客户区空了的照旧
+    #[test]
+    fn a_client_area_in_the_caption_is_part_of_the_picture() {
+        let overlapped = 0x00CF_0000;
+        let window = Rect { left: 100, top: 100, right: 500, bottom: 400 };
+        let inner = inner_rect(overlapped, 0, window);
+        let usual = client_rect(overlapped, 0, false, window);
+        assert_eq!(canvas_rect(overlapped, 0, window, usual), inner);
+        assert!(!own_caption(overlapped, 0, window, usual));
+        // 顶上不留，左右下照旧（nccalc 题的 mode1）
+        let own = Rect { top: 100, ..usual };
+        assert_eq!(canvas_rect(overlapped, 0, window, own), Rect { top: 100, ..inner });
+        assert!(own_caption(overlapped, 0, window, own));
+        // 四边都不留；伸到窗口外面的不管
+        assert_eq!(canvas_rect(overlapped, 0, window, window), window);
+        let outside = Rect { left: 90, top: 80, right: 520, bottom: 410 };
+        assert_eq!(canvas_rect(overlapped, 0, window, outside), window);
+        // 客户区空的（最小化）：不当成自己画的
+        let empty = Rect { left: 100, top: 100, right: 100, bottom: 100 };
+        assert_eq!(canvas_rect(overlapped, 0, window, empty), inner);
+        assert!(!own_caption(overlapped, 0, window, empty));
+        // 本来就没有标题栏的
+        assert!(!own_caption(WS_POPUP, 0, window, window));
+    }
+
     #[test]
     fn window_rect_is_the_inverse_of_client_rect() {
         let client = Rect { left: 0, top: 0, right: 320, bottom: 240 };
         assert_eq!(
-            window_rect(WS_OVERLAPPEDWINDOW, 0, false, client),
+            window_rect(WS_OVERLAPPEDWINDOW, 0, false, client, 96),
             Rect { left: -8, top: -31, right: 328, bottom: 248 }
         );
         for (style, ex_style) in [
@@ -1223,12 +1344,12 @@ mod tests {
             (WS_BORDER, WS_EX_CLIENTEDGE),
             (WS_CAPTION, WS_EX_TOOLWINDOW | WS_EX_DLGMODALFRAME),
         ] {
-            let window = window_rect(style, ex_style, false, client);
+            let window = window_rect(style, ex_style, false, client, 96);
             assert_eq!(client_rect(style, ex_style, false, window), client, "{style:#x} {ex_style:#x}");
         }
         // 有菜单的上边再加一行菜单（SM_CYMENU）；客户区照样让出这一行（`Window/menu_window`，ADR 0310）
-        let with_menu = window_rect(WS_OVERLAPPEDWINDOW, 0, true, client);
-        let without = window_rect(WS_OVERLAPPEDWINDOW, 0, false, client);
+        let with_menu = window_rect(WS_OVERLAPPEDWINDOW, 0, true, client, 96);
+        let without = window_rect(WS_OVERLAPPEDWINDOW, 0, false, client, 96);
         assert_eq!(without.top - with_menu.top, system_metric(15, &Screen::FALLBACK));
         assert_eq!((with_menu.left, with_menu.right, with_menu.bottom), (without.left, without.right, without.bottom));
         assert_eq!(client_rect(WS_OVERLAPPEDWINDOW, 0, true, with_menu), client);
@@ -1259,7 +1380,7 @@ mod tests {
         ];
         for (style, ex_style, menu, old, new) in cases {
             for (is_new, want) in [(false, old), (true, new)] {
-                let (x, y, caption) = frame_for(style, ex_style, is_new);
+                let (x, y, caption) = frame_for(style, ex_style, is_new, 96);
                 let bar = if menu { system_metric(15, &Screen::FALLBACK) } else { 0 };
                 assert_eq!((-x, -y - caption - bar), want, "{style:#x} {ex_style:#x} 新程序 {is_new}");
             }
@@ -1285,6 +1406,49 @@ mod tests {
         assert_eq!(windows.top_level(u64::from(child)), Some(b));
         assert_eq!(windows.top_level(u64::from(a)), Some(a));
         assert_eq!(windows.top_level(0x1234), None);
+    }
+
+    /// 真 Windows 的 `Window/bits_popup`（GetLastActivePopup）
+    #[test]
+    fn the_last_active_popup_is_kept_on_the_root_owner() {
+        let windows = Windows::new();
+        let owner = windows.add(plain()).unwrap();
+        let one = windows.add(Window { owner, ..plain() }).unwrap();
+        let two = windows.add(Window { owner: one, ..plain() }).unwrap();
+        let last = |w: u32| windows.last_active_popup(u64::from(w));
+        assert_eq!(last(owner), Some(owner), "还没激活过谁");
+        windows.note_activated(one);
+        assert_eq!((last(owner), last(one)), (Some(one), Some(one)));
+        windows.note_activated(two);
+        assert_eq!(
+            (last(owner), last(one), last(two)),
+            (Some(two), Some(one), Some(two)),
+            "孙辈的也记在最上面的主人上"
+        );
+        windows.note_activated(owner);
+        assert_eq!(last(owner), Some(owner));
+        windows.note_activated(two);
+        windows.remove(u64::from(two));
+        assert_eq!(last(owner), Some(owner), "没了的不答");
+        assert_eq!(windows.last_active_popup(0x7ffe_1234), None);
+    }
+
+    /// 真 Windows 的 `Window/bits_adjust_*`（AdjustWindowRectExForDpi，老程序）：100×100 的客户区从 (100, 100) 起
+    #[test]
+    fn frames_scale_with_the_dpi() {
+        let client = Rect { left: 100, top: 100, right: 200, bottom: 200 };
+        #[rustfmt::skip]
+        let cases = [
+            (WS_OVERLAPPEDWINDOW, 0, false, 120, (91, 62, 209)), (WS_OVERLAPPEDWINDOW, 0, true, 120, (91, 37, 209)),
+            (WS_OVERLAPPEDWINDOW, 0, true, 144, (89, 25, 211)), (WS_OVERLAPPEDWINDOW, 0, true, 168, (88, 14, 212)),
+            (WS_OVERLAPPEDWINDOW, 0, true, 192, (87, 3, 213)), (WS_CAPTION, 0, false, 192, (97, 52, 203)),
+            (WS_BORDER, 0, true, 144, (99, 69, 201)), (WS_THICKFRAME, 0, false, 144, (90, 90, 210)),
+            (WS_OVERLAPPEDWINDOW, WS_EX_CLIENTEDGE | WS_EX_TOOLWINDOW, true, 192, (85, 1, 215)),
+        ];
+        for (style, ex_style, menu, dpi, want) in cases {
+            let r = window_rect_for(style, ex_style, menu, client, false, dpi);
+            assert_eq!((r.left, r.top, r.right), want, "{style:#x} {ex_style:#x} {menu} {dpi}");
+        }
     }
 
     /// 真 Windows 的 `Window/hide_flags`：五种窗口各显示、隐藏一次，WM_WINDOWPOSCHANGED 里多给的那一位
@@ -1345,7 +1509,7 @@ mod tests {
         assert_eq!((both.width(), both.height()), (183, 63));
         let vertical = client_rect(WS_CHILD | WS_VSCROLL, 0, false, window);
         assert_eq!((vertical.width(), vertical.height()), (183, 80));
-        assert_eq!(window_rect(WS_CHILD | WS_VSCROLL, 0, false, window), window);
+        assert_eq!(window_rect(WS_CHILD | WS_VSCROLL, 0, false, window, 96), window);
     }
 
     /// 父窗口挪了：子孙的矩形（屏幕坐标）跟着挪，别的窗口不动（文档「Window Features」：子窗口的位置从父窗口客户区的左上角算）
@@ -1434,6 +1598,10 @@ mod tests {
         // 主人看不见了就给 Z 序最上面的
         windows.with(u64::from(p), |w| w.style &= !WS_VISIBLE);
         assert_eq!(windows.next_active(o), Some(q));
+        // 最小化着的不算
+        windows.with(u64::from(q), |w| w.style |= WS_MINIMIZE);
+        assert_eq!(windows.next_active(o), None);
+        windows.with(u64::from(q), |w| w.style &= !WS_MINIMIZE);
         // 禁用的也不算；一个也没有答 None
         windows.with(u64::from(q), |w| w.style |= WS_DISABLED);
         assert_eq!(windows.next_active(o), None);

@@ -142,6 +142,111 @@ pub fn folder_next_to(ntdll: &Path) -> Option<PathBuf> {
     folder.is_dir().then_some(folder)
 }
 
+/// 一张代码页表（`c_936.nls` 这些）：把 ANSI、OEM 代码页的字节换成字，和程序自己叫 MultiByteToWideChar 用的是同一份，
+/// 128 到 255 单个字节的和真 Windows 2025 一个个比过，23 种代码页都一样。
+///
+/// 文件里都是 16 位的数，什么放在哪照 Wine 的 `dlls/ntdll/locale_private.h`（LGPL，只为格式）：第 0 个说头有几个数，第 4 个是换不了的
+/// 写成哪个字；头后面隔一个数是单个字节的 256 个字；下一个数不是 0 的，再有 256 个画图用的（不看）；再下一个数不是 0 的有两个字节的字：
+/// 256 个头字节各自的那张表从哪起（0 是它不当头字节），从这 256 个的开头数起
+pub struct CodePage {
+    words: Vec<u16>,
+    single: usize,
+    pairs: Option<usize>,
+}
+
+impl CodePage {
+    pub fn parse(file: &[u8]) -> Option<CodePage> {
+        let words: Vec<u16> = file.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+        let single = usize::from(*words.first()?) + 1;
+        let mut at = single + 256;
+        at += if *words.get(at)? != 0 { 257 } else { 1 };
+        let pairs = (*words.get(at)? != 0).then_some(at + 1);
+        words.get(pairs.unwrap_or(single)..)?.get(..256)?;
+        Some(CodePage { words, single, pairs })
+    }
+
+    /// 换不了的写成表里说的那个字，不整段不要（文档「MultiByteToWideChar」没给 MB_ERR_INVALID_CHARS 的；
+    /// 切在半个汉字上的、欧元号，`Window/clip_broken_text`）
+    pub fn decode(&self, bytes: &[u8]) -> String {
+        let word = |at: usize| self.words.get(at).copied().unwrap_or(self.words[4]);
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut at = 0;
+        while let Some(&first) = bytes.get(at) {
+            let first = usize::from(first);
+            // 头字节的那张表从哪起；不是头字节的 None
+            let table = self.pairs.map(|pairs| (pairs, word(pairs + first))).filter(|&(_, from)| from != 0);
+            let second = bytes.get(at + 1).copied().filter(|&b| b != 0);
+            at += 1;
+            out.push(match (table, second) {
+                (None, _) => word(self.single + first),
+                (Some((pairs, from)), Some(second)) => {
+                    at += 1;
+                    word(pairs + usize::from(from) + usize::from(second))
+                }
+                (Some(_), None) => self.words[4],
+            });
+        }
+        String::from_utf16_lossy(&out)
+    }
+}
+
+#[cfg(test)]
+mod code_page_tests {
+    use super::*;
+
+    /// 造一张：单个字节的换成 0x100 加它自己；`pairs` 的 0x81 是头字节，后面跟 b'a' 的是「中」，别的是换不了
+    fn table(pairs: bool, glyphs: bool) -> Vec<u16> {
+        let mut words = vec![13u16, 936, 2, 0x3f, u16::from(b'?'), 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        words.extend((0..256).map(|b| if b < 128 { b } else { 0x100 + b }));
+        words.push(glyphs.into());
+        words.extend(if glyphs { vec![0xdead; 256] } else { Vec::new() });
+        words.push(pairs.into());
+        if pairs {
+            words.extend((0..256).map(|b| if b == 0x81 { 256 } else { 0 }));
+            words.extend((0..256).map(|b| if b == u16::from(b'a') { 0x4e2d } else { u16::from(b'?') }));
+        }
+        words
+    }
+
+    fn bytes(words: &[u16]) -> Vec<u8> {
+        words.iter().flat_map(|w| w.to_le_bytes()).collect()
+    }
+
+    /// `Window/clip_broken_text`：半个字、单个的坏字节只坏它自己
+    #[test]
+    fn a_broken_byte_does_not_lose_the_rest() {
+        for glyphs in [false, true] {
+            let page = CodePage::parse(&bytes(&table(true, glyphs))).unwrap();
+            assert_eq!(page.decode(b"x\x81ay"), "x中y");
+            assert_eq!(page.decode(b"ab\x81"), "ab?");
+            assert_eq!(page.decode(b"a\x81 \x81a"), "a?中", "后一个字节跟着没了");
+            assert_eq!(page.decode(b"\x81\0b"), "?\0b", "0 不算后一个字节");
+            assert_eq!(page.decode(b"a\x80b"), "a\u{180}b");
+            assert_eq!(page.decode(b""), "");
+            let single = CodePage::parse(&bytes(&table(false, glyphs))).unwrap();
+            assert_eq!(single.decode(b"\x81a"), "\u{181}a");
+        }
+    }
+
+    #[test]
+    fn a_broken_table_is_refused_or_answers_something() {
+        let good = bytes(&table(true, false));
+        for length in 0..good.len() {
+            if let Some(page) = CodePage::parse(&good[..length]) {
+                page.decode(b"a\x81a\x81\xff\x81");
+            }
+        }
+        assert!(CodePage::parse(&good[..1000]).is_none());
+        // 头说自己有 65535 个数、头字节的表指到外面去
+        let mut wild = table(true, false);
+        wild[0] = u16::MAX;
+        assert!(CodePage::parse(&bytes(&wild)).is_none());
+        let mut wild = table(true, false);
+        wild[14 + 256 + 2 + 0x81] = u16::MAX;
+        assert_eq!(CodePage::parse(&bytes(&wild)).unwrap().decode(b"\x81a"), "?");
+    }
+}
+
 #[cfg(test)]
 mod locale_tests {
     use super::*;

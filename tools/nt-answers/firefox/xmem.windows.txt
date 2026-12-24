@@ -1,0 +1,79 @@
+答 XM/alloc 00000000 size=3000 got=1
+答 XM/write 00000000 n=10
+答 XM/read 00000000 n=20 from the parent tail=0
+答 XM/query 0 got=48 state=commit protect=4 type=20000 size=3000 from_alloc=0
+答 XM/query_second 0 got=48 state=commit protect=4 type=20000 size=2000 from_alloc=1000
+答 XM/query_after 0 got=48 state=free protect=1 type=0 size=0 from_alloc=0
+答 XM/not_here 0
+答 XM/protect 00000000 at=1000 size=1000 old=4
+答 XM/query_split 0 got=48 state=commit protect=4 type=20000 size=1000 from_alloc=0
+答 XM/query_readonly 0 got=48 state=commit protect=2 type=20000 size=1000 from_alloc=1000
+答 XM/write_readonly_nt 8000000d n=0
+答 XM/write_readonly_w32 0 e=998 n=a5
+答 XM/read_past 8000000d n=1000 first=0 after=7
+答 XM/read_free 8000000d n=0
+答 XM/write_past 8000000d n=1000
+答 XM/read_past_w32 0 e=299 n=1000
+答 XM/read_bad_buffer 8000000d n=0
+答 XM/write_bad_buffer 8000000d n=0
+答 XM/alloc_null c0000005
+答 XM/read_nothing 00000000
+答 XM/alloc_big 00000000
+答 XM/write_big 00000000 n=500000
+答 XM/read_big 00000000 n=500000 same=1
+答 XM/free_big 00000000 size=500000
+答 XM/free_again c00000a0
+答 XM/protect_code 00000000 old=4
+答 XM/flush_code 00000000
+答 XM/map 00000000 size=20000
+答 XM/query_map 0 got=48 state=commit protect=4 type=40000 size=20000 from_alloc=0
+答 XM/map_part 00000000 size=1000
+答 XM/query_map_part 0 got=48 state=commit protect=2 type=40000 size=1000 from_alloc=0
+答 XM/flush_map c0000088 size=0
+答 XM/unmap_part 00000000
+答 XM/unmap_again c0000019
+答 XM/map_no_right c0000022
+答 XM/alloc2_low 1 e=0
+答 XM/query_low 0 got=48 state=commit protect=4 type=20000 size=2000 from_alloc=0
+答 XM/map3_low 1 e=0
+答 XM/query_map3 0 got=48 state=commit protect=2 type=40000 size=20000 from_alloc=0
+答 XM/peb_image 00000000 n=8
+答 XM/image_header 5a4d same_base=1
+答 XM/tell 00000000
+答 XM/query_image 0 got=48 state=commit protect=2 type=1000000 size=1000 from_alloc=0
+答 XM/mapped_name 00000000 inside=1 exe=1
+答 XM/image_name 00000000 inside=1 exe=1
+答 XM/full_name 1 exe=1
+答 XM/wow64 00000000 0 8
+答 XM/session 00000000
+答 XM/class_unknown c0000003
+答 XM/dep 1 3 1 e=0
+答 XM/limited_read c0000022
+答 XM/vmread_read 00000000
+答 XM/vmwrite_write 00000000
+答 XM/vmoperation_write c0000022
+答 XM/vmwrite_write_w32 0 e=5
+答 XM/vmwrite_alloc c0000022
+答 XM/vmoperation_alloc 00000000
+答 XM/limited_query 0 got=48 state=commit protect=4 type=20000 size=1000 from_alloc=0
+答 XM/vmread_query c0000022
+答 XM/limited_flush_code 00000000
+答 XM/vmwrite_flush_code 00000000
+答 XM/vmwrite_map c0000022
+答 XM/vmwrite_unmap c0000022
+答 XM/up 0
+答 XM/shared_back 88
+答 XM/read_running 00000000 From the parent
+答 XM/many bad=0
+答 XM/child 100
+答 XM/gone_alloc c000010a
+答 XM/gone_read 8000000d n=0
+答 XM/gone_write 8000000d n=0
+答 XM/gone_query c000010a
+答 XM/gone_protect c000010a
+答 XM/gone_free c000010a
+答 XM/gone_map c000010a
+答 XM/gone_unmap c000010a
+答 XM/gone_flush_code 00000000
+答 XM/gone_wow64 00000000 0
+答 XM/gone_image_name 00000000

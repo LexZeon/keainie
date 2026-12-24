@@ -18,7 +18,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (from, bounds) = self.bitmap_target(handle as u32)?;
         let pixels = self.read_pixels(from, bounds);
         let new = if bits != 0 {
-            self.new_dib(width, if top_down { -height } else { height }, bpp, masks)?
+            let new = self.new_dib(width, if top_down { -height } else { height }, bpp, masks)?;
+            self.copy_table(handle as u32, new);
+            new
         } else {
             self.new_bitmap(width, height, bpp)?
         };

@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 窗口句柄的段（[`base_nt::window::Range`]），放在共用的表（[`super::Shared`]）最后两页。
+//!
+//! 真 Windows 上窗口句柄整个桌面一份，一个进程拿着另一个进程的窗口句柄照样能问（文档「IsWindow」「GetWindowThreadProcessId」，
+//! tools/nt-answers/firefox/xwin.c）。底座每个进程自己一张窗口表，所以句柄的低 16 位分成段，谁占了哪段记在这里：
+//! 拿到一个句柄就知道该去问哪个进程（[`crate::peer`]）。
+//!
+//! - 前面 [`BLOCKS`] 个字，一段一个：低 8 位是占着它的槽加一（0 是没人占），第 16 到 31 位是这个人的句柄高 16 位从几往后数；
+//! - 后面一个槽一个字：那个槽的 Mac 进程号；
+//! - 再一个字：线程号发到第几批了（[`base_nt::thread::ids_from`]，整个系统不重）。
+//!
+//! 占段拿表锁，看是谁的不拿。占着的人没了（槽的锁没了），段就能给别人，高 16 位往后挪一截，旧句柄不会指着新窗口。
+
+use super::{Shared, SLOTS};
+use base_nt::window::{Range, BLOCKS};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+/// 占两页
+pub(super) const ROOM: usize = 2 * 4096;
+const PROCESSES_AT: usize = super::RANGES_AT + BLOCKS.next_multiple_of(8) * 8;
+const THREADS_AT: usize = PROCESSES_AT + SLOTS * 8;
+const _: () = assert!(THREADS_AT + 8 <= super::RANGES_AT + ROOM && SLOTS < 0xff);
+
+/// 线程号从这里起：进程号是 Mac 的进程号（不到十万）乘 4，都在它下面，不会重
+const FIRST_THREAD: u64 = 0x8_0000;
+/// 发多少批以后从头来：转了一圈还活着的线程才可能重
+const THREAD_BATCHES: u64 = 1 << 16;
+
+/// 段换人时高 16 位往后挪多少：一格平常用不到这么多次
+const STEP: u16 = 0x40;
+/// 高 16 位从几往后数最多到这里（最高位留着不用：句柄当 32 位有符号数扩展时不会变成负的）
+const HIGHEST: u16 = 0x3fff;
+
+/// 这个进程再占一段。共用的表打不开、槽满了的照没有别的进程那样从头一段接一段：窗口照样开得出来，只是别的进程问不到
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+pub(crate) fn claim() -> Option<Range> {
+    static ALONE: AtomicUsize = AtomicUsize::new(0);
+    match super::shared().filter(|shared| shared.slot().is_some()) {
+        Some(shared) => shared.claim_range(),
+        None => {
+            Some(ALONE.fetch_add(1, Ordering::Relaxed)).filter(|&b| b < BLOCKS).map(|block| Range { block, uses: 0 })
+        }
+    }
+}
+
+/// 一批线程号从哪开始；共用的表打不开的答 None
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+pub(crate) fn thread_ids() -> Option<u64> {
+    let batch = super::shared()?.word(THREADS_AT).fetch_add(1, Ordering::Relaxed);
+    Some(FIRST_THREAD + batch % THREAD_BATCHES * 4 * base_nt::thread::IDS_AT_ONCE)
+}
+
+impl Shared {
+    fn range(&self, block: usize) -> &AtomicU64 {
+        self.word(super::RANGES_AT + block * 8)
+    }
+    fn process(&self, slot: usize) -> &AtomicU64 {
+        self.word(PROCESSES_AT + slot * 8)
+    }
+
+    /// 这个进程再占一段，从头一段没人占的开始。都占着的答 None
+    pub(crate) fn claim_range(&self) -> Option<Range> {
+        let slot = self.slot()?;
+        self.process(slot).store(std::process::id().into(), Ordering::Release);
+        self.locked(|| {
+            (0..BLOCKS).find_map(|block| {
+                let word = self.range(block);
+                let now = word.load(Ordering::Acquire);
+                if (now & 0xff).checked_sub(1).is_some_and(|owner| self.alive(owner as usize)) {
+                    return None;
+                }
+                let before = (now >> 16) as u16;
+                let uses = if now == 0 { 0 } else { (before + STEP) & HIGHEST };
+                word.store(u64::from(uses) << 16 | (slot as u64 + 1), Ordering::Release);
+                Some(Range { block, uses })
+            })
+        })
+    }
+
+    /// 第 `block` 段是哪个进程占着（Mac 的进程号）。这个进程自己的、没人占的答 None；占着的人刚没了也可能答它，连过去就知道
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    pub(crate) fn range_owner(&self, block: usize) -> Option<u32> {
+        if block >= BLOCKS {
+            return None;
+        }
+        let slot = (self.range(block).load(Ordering::Acquire) & 0xff).checked_sub(1)? as usize;
+        if slot >= SLOTS || self.slot.get().copied().flatten() == Some(slot) {
+            return None;
+        }
+        u32::try_from(self.process(slot).load(Ordering::Acquire)).ok().filter(|&mac| mac != 0)
+    }
+
+    /// 占着段的别的进程，按段的次序，一个只说一次
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    pub(crate) fn range_owners(&self) -> Vec<u32> {
+        let mut owners = Vec::new();
+        for mac in (0..BLOCKS).filter_map(|block| self.range_owner(block)) {
+            if !owners.contains(&mac) {
+                owners.push(mac);
+            }
+        }
+        owners
+    }
+
+    /// 在表锁里：槽 `slot` 以前的人占着的段都放开，用到第几次留着
+    pub(super) fn forget_ranges(&self, slot: usize) {
+        for block in 0..BLOCKS {
+            let word = self.range(block);
+            let now = word.load(Ordering::Acquire);
+            if now & 0xff == slot as u64 + 1 {
+                word.store(now & !0xff | FREED, Ordering::Release);
+            }
+        }
+    }
+}
+
+/// 放开了、以前有人占过的：不让它变回 0（0 是从来没人占过，高 16 位从头数）
+const FREED: u64 = 1 << 8;

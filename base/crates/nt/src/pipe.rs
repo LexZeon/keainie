@@ -41,9 +41,74 @@ pub struct Create {
 }
 
 impl Create {
+    /// 建出来的管道一头的样子。方向、最多几个照名字头一回定下来的（`shape`）
+    pub fn facts(&self, shape: Shape, server: bool) -> Facts {
+        let Create { pipe_type: kind, inbound, outbound, .. } = *self;
+        Facts { kind, share: shape.share, most: shape.most, inbound, outbound, server }
+    }
+}
+
+/// 管道的一头带着的、建好以后不变的：查管道信息（第 24 类，[`local`]）、标准信息（[`standard`]）用。交给别的进程时跟着走
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Facts {
+    /// 按消息写的（1）还是字节流（0）
+    pub kind: u32,
+    /// 哪个方向许另一端用（[`Shape::share`]）
+    pub share: u32,
+    pub most: u32,
+    pub inbound: u32,
+    pub outbound: u32,
+    /// 建实例的那一端
+    pub server: bool,
+}
+
+/// 管道的一头现在怎么样
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Now {
+    pub instances: u32,
+    /// 这一头现在能读几个字节、写了对面还没读的几个
+    pub readable: u32,
+    pub unread: u32,
+    pub state: State,
+}
+
+/// 文档「FILE_PIPE_LOCAL_INFORMATION」的 NamedPipeState
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Disconnected = 1,
+    Listening = 2,
+    Connected = 3,
+    Closing = 4,
+}
+
+impl Facts {
     /// 两个配额之和：管道两头的第 5 类都拿它当分配量（[`standard`]）
     pub fn quota(&self) -> u64 {
         u64::from(self.inbound) + u64::from(self.outbound)
+    }
+    /// 第 24 类（文档「FILE_PIPE_LOCAL_INFORMATION」，tools/nt-answers/pipes.c 的 anon_*、msg_*、listening、full_shape）：
+    /// 种类、方向（0 进、1 出、2 都行）、最多和现在几个实例、进来的配额、能读几个、出去的配额、还能写几个、状态、是哪一端。
+    /// 配额两头答的一样；还能写几个是这一头写出去的那个方向的配额减掉对面还没读的，对面关了就是整个配额
+    pub fn local(&self, now: Now) -> [u32; 10] {
+        let way = match self.share & (FILE_SHARE_READ | FILE_SHARE_WRITE) {
+            FILE_SHARE_WRITE => 0,
+            FILE_SHARE_READ => 1,
+            _ => 2,
+        };
+        let mine = if self.server { self.outbound } else { self.inbound };
+        let unread = if now.state == State::Connected { now.unread } else { 0 };
+        [
+            self.kind & 1,
+            way,
+            self.most,
+            now.instances,
+            self.inbound,
+            now.readable,
+            self.outbound,
+            mine.saturating_sub(unread),
+            now.state as u32,
+            self.server.into(),
+        ]
     }
 }
 
@@ -113,6 +178,23 @@ pub fn other_end_allowed(shape: Shape, access: u32) -> Result<(), Status> {
 mod tests {
     use super::*;
 
+    /// tools/nt-answers/pipes.c 的 msg_server、msg_client、anon_write_3、anon_read_closed、listening、full_shape
+    #[test]
+    fn local_information_tells_the_two_ends_apart() {
+        let server = Facts { kind: 1, share: 3, most: 4, inbound: 1024, outbound: 512, server: true };
+        let now = Now { instances: 1, readable: 0, unread: 0, state: State::Connected };
+        assert_eq!(server.local(now), [1, 2, 4, 1, 1024, 0, 512, 512, 3, 1]);
+        let client = Facts { server: false, ..server };
+        assert_eq!(client.local(now), [1, 2, 4, 1, 1024, 0, 512, 1024, 3, 0]);
+        assert_eq!(client.local(Now { unread: 3, ..now })[7], 1021);
+        assert_eq!(client.local(Now { unread: 9999, ..now })[7], 0);
+        let closing = Now { readable: 100, unread: 3, state: State::Closing, ..now };
+        assert_eq!(server.local(closing)[5..], [100, 512, 512, 4, 1]);
+        let inbound = Facts { share: FILE_SHARE_WRITE, most: u32::MAX, inbound: 0, outbound: 0, ..server };
+        assert_eq!(inbound.local(Now { state: State::Listening, ..now }), [1, 0, u32::MAX, 1, 0, 0, 0, 0, 2, 1]);
+        assert_eq!(Facts { share: FILE_SHARE_READ, ..server }.local(now)[1], 1);
+    }
+
     const READ_END: u32 = 0x8000_0000 | 0x100 | 0x10_0000;
     fn like_create_pipe() -> Create {
         Create {
@@ -141,14 +223,15 @@ mod tests {
             delete_pending: true,
             directory: false,
         };
-        assert_eq!(standard(call.quota(), 0), at(0));
-        assert_eq!(standard(call.quota(), 2), at(2));
-        assert_eq!(Create { inbound: 0x3000, outbound: 0x1000, ..call }.quota(), 0x4000);
-        assert_eq!(Create { inbound: 0x1000, outbound: 0x2000, ..call }.quota(), 0x3000);
+        let quota = |call: Create| call.facts(Shape { share: 3, most: 1 }, true).quota();
+        assert_eq!(standard(quota(call), 0), at(0));
+        assert_eq!(standard(quota(call), 2), at(2));
+        assert_eq!(quota(Create { inbound: 0x3000, outbound: 0x1000, ..call }), 0x4000);
+        assert_eq!(quota(Create { inbound: 0x1000, outbound: 0x2000, ..call }), 0x3000);
         // CreatePipe 大小给 0（standard_pipe）：借来的 kernelbase 两个配额都给 4096，答 0x2000
-        assert_eq!(like_create_pipe().quota(), 0x2000);
+        assert_eq!(quota(like_create_pipe()), 0x2000);
         // 配额是 ULONG，两个加起来不会溢出
-        assert_eq!(Create { inbound: u32::MAX, outbound: u32::MAX, ..call }.quota(), 2 * u64::from(u32::MAX));
+        assert_eq!(quota(Create { inbound: u32::MAX, outbound: u32::MAX, ..call }), 2 * u64::from(u32::MAX));
     }
 
     #[test]

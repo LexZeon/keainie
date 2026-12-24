@@ -67,11 +67,33 @@ pub(crate) struct Facts {
     pub access: MacTime,
     pub write: MacTime,
     pub change: MacTime,
+    /// 是符号链接自己（没跟过去）：那头是文件还是文件夹
+    pub symlink: Option<Points>,
+}
+
+/// 符号链接指着什么。Windows 的链接建的时候就分是文件的还是文件夹的（文档「CreateSymbolicLinkW」），Mac 的不分，看那头现在是什么；
+/// 断了的看不出来，算文件的
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Points {
+    File,
+    Folder,
+}
+
+impl Points {
+    /// 跟过去看到的（`folder`：那头在、是文件夹）
+    pub(crate) fn to(folder: bool) -> Points {
+        if folder {
+            Points::Folder
+        } else {
+            Points::File
+        }
+    }
 }
 
 impl Facts {
     pub(crate) fn of_stat(stat: &libc::stat) -> Facts {
         Facts {
+            symlink: None,
             mode: u32::from(stat.st_mode),
             flags: stat.st_flags,
             size: stat.st_size as u64,
@@ -86,6 +108,7 @@ impl Facts {
     pub(crate) fn of_metadata(m: &std::fs::Metadata) -> Facts {
         use std::os::macos::fs::MetadataExt;
         Facts {
+            symlink: None,
             mode: m.st_mode(),
             flags: m.st_flags(),
             size: m.st_size(),
@@ -97,8 +120,13 @@ impl Facts {
         }
     }
 
+    /// 问到的是符号链接自己的，`symlink` 是它指着什么
+    pub(crate) fn pointing(self, symlink: Option<Points>) -> Facts {
+        Facts { symlink, ..self }
+    }
+
     fn folder(&self) -> bool {
-        self.mode & u32::from(libc::S_IFMT) == u32::from(libc::S_IFDIR)
+        self.symlink == Some(Points::Folder) || self.mode & u32::from(libc::S_IFMT) == u32::from(libc::S_IFDIR)
     }
 }
 
@@ -186,11 +214,13 @@ impl Record {
     }
 }
 
-/// 从哪儿读记录：开着的文件，或者 Mac 上的路径（跟着链接走，和 `std::fs::metadata` 一样）
+/// 从哪儿读记录：开着的文件，或者 Mac 上的路径（跟着链接走，和 `std::fs::metadata` 一样）、符号链接自己（不跟，`man getxattr` 的
+/// XATTR_NOFOLLOW）
 #[derive(Clone, Copy)]
 pub(crate) enum Where<'a> {
     Fd(RawFd),
     Path(&'a std::path::Path),
+    Link(&'a std::path::Path),
 }
 
 /// 读开着的文件上记的
@@ -204,8 +234,9 @@ fn load(at: Where) -> (Option<Record>, bool) {
     use std::os::unix::ffi::OsStrExt;
     #[cfg(test)]
     tests::LOADS.with(|n| n.set(n.get() + 1));
+    let options = if matches!(at, Where::Link(_)) { libc::XATTR_NOFOLLOW } else { 0 };
     let path = match at {
-        Where::Path(path) => match std::ffi::CString::new(path.as_os_str().as_bytes()) {
+        Where::Path(path) | Where::Link(path) => match std::ffi::CString::new(path.as_os_str().as_bytes()) {
             Ok(path) => Some(path),
             Err(_) => return (None, false),
         },
@@ -216,7 +247,7 @@ fn load(at: Where) -> (Option<Record>, bool) {
     let listed = unsafe {
         match (&at, &path) {
             (Where::Fd(fd), _) => libc::flistxattr(*fd, names.as_mut_ptr().cast(), names.len(), 0),
-            (_, Some(path)) => libc::listxattr(path.as_ptr(), names.as_mut_ptr().cast(), names.len(), 0),
+            (_, Some(path)) => libc::listxattr(path.as_ptr(), names.as_mut_ptr().cast(), names.len(), options),
             _ => return (None, false),
         }
     };
@@ -229,7 +260,9 @@ fn load(at: Where) -> (Option<Record>, bool) {
     let got = unsafe {
         match (&at, &path) {
             (Where::Fd(fd), _) => libc::fgetxattr(*fd, NAME.as_ptr(), bytes.as_mut_ptr().cast(), SIZE, 0, 0),
-            (_, Some(path)) => libc::getxattr(path.as_ptr(), NAME.as_ptr(), bytes.as_mut_ptr().cast(), SIZE, 0, 0),
+            (_, Some(path)) => {
+                libc::getxattr(path.as_ptr(), NAME.as_ptr(), bytes.as_mut_ptr().cast(), SIZE, 0, options)
+            }
             _ => return (None, children),
         }
     };
@@ -327,6 +360,8 @@ fn on_apfs(at: Where) -> bool {
     // 安全：fd 是打开的，或者路径以 0 结尾；fs 是自己的内存
     let ok = match at {
         Where::Fd(fd) => unsafe { libc::fstatfs(fd, &mut fs) == 0 },
+        // `statfs` 跟着链接走：链接自己所在的盘看它在的文件夹
+        Where::Link(path) => return path.parent().is_some_and(|folder| on_apfs(Where::Path(folder))),
         Where::Path(path) => match std::ffi::CString::new(path.as_os_str().as_bytes()) {
             Ok(path) => unsafe { libc::statfs(path.as_ptr(), &mut fs) == 0 },
             Err(_) => false,
@@ -365,16 +400,10 @@ pub(crate) fn before_moving(fd: RawFd, to: &std::path::Path) -> Result<(), Statu
     }
 }
 
-/// 经 fd 找到它在的文件夹（`fcntl` 的 F_GETPATH），打上记号
+/// 经 fd 找到它在的文件夹（[`crate::files::any_name`]），打上记号。一个名字都没有了的不用打：谁也列不到它，
+/// 属性、时间照样设得上（真 Windows Server 2025）
 fn mark_parent_of(fd: RawFd) -> Result<(), Status> {
-    use std::os::unix::ffi::OsStrExt;
-    let mut buf = [0u8; libc::PATH_MAX as usize];
-    // 安全：fd 是打开的，buf 有 MAXPATHLEN 那么长（fcntl(2) 的 F_GETPATH）
-    if unsafe { libc::fcntl(fd, libc::F_GETPATH, buf.as_mut_ptr()) } != 0 {
-        return Err(last_error());
-    }
-    let path = std::ffi::CStr::from_bytes_until_nul(&buf).map_err(|_| Status::OBJECT_NAME_INVALID)?;
-    match std::path::Path::new(std::ffi::OsStr::from_bytes(path.to_bytes())).parent() {
+    match crate::files::any_name(fd).as_deref().and_then(std::path::Path::parent) {
         Some(dir) => mark_folder(dir),
         None => Ok(()),
     }
@@ -389,7 +418,9 @@ pub(crate) fn answer(f: &Facts, record: Option<&Record>, root: bool) -> ([i64; 4
     (times, if root { 0x16 } else { attributes(f, record.and_then(|r| r.extra)) })
 }
 
-/// 属性：文件夹位、只读（文件看 Mac 的写权限，文件夹看记的）、隐藏（`UF_HIDDEN`），别的照记的；一位都没有是 NORMAL
+/// 属性：文件夹位、只读（文件看 Mac 的写权限，文件夹看记的）、隐藏（`UF_HIDDEN`），别的照记的；一位都没有是 NORMAL。
+/// 符号链接自己的多一位 0x400（FILE_ATTRIBUTE_REPARSE_POINT），文件夹位、只读这些是它自己的，不是那头的（真 Windows Server 2025：
+/// 指着文件的 0x420、文件夹的 0x410；SetFileAttributes 给链接设只读，链接 0x401，那头还是 0x20）
 fn attributes(f: &Facts, extra: Option<u32>) -> u32 {
     let folder = f.folder();
     let mut a = extra.unwrap_or(if folder { 0 } else { ARCHIVE }) & SETTABLE & !HIDDEN;
@@ -403,6 +434,9 @@ fn attributes(f: &Facts, extra: Option<u32>) -> u32 {
     }
     if f.flags & libc::UF_HIDDEN != 0 {
         a |= HIDDEN;
+    }
+    if f.symlink.is_some() {
+        a |= base_nt::file::FILE_ATTRIBUTE_REPARSE_POINT;
     }
     if a == 0 {
         NORMAL
@@ -504,14 +538,18 @@ pub(crate) type Frozen = [Option<i64>; 4];
 ///   设了创建、访问、写入、属性里的任何一样，没设变更的，变更就是现在（/basic_creation 这些的 same=6、5、3）。
 /// - 属性：整个换掉，见 [`attributes`]。
 /// - 只给了 0、-1 的什么都不改（/basic_zero、/basic_*_minus）；冻住访问、变更的记下现在的值，读写都不会改它们。
-pub(crate) fn set(fd: RawFd, how: &SetBasic, frozen: &mut Frozen) -> Result<(), Status> {
-    let before = Facts::of_stat(&stat(fd)?);
+///
+/// `symlink`：fd 开的是符号链接自己（`man open` 的 O_SYMLINK），指着什么。上面这些 Mac 都能对链接自己做，那头不动
+pub(crate) fn set(fd: RawFd, how: &SetBasic, frozen: &mut Frozen, symlink: Option<Points>) -> Result<(), Status> {
+    let before = Facts::of_stat(&stat(fd)?).pointing(symlink);
     let old = read_fd(fd);
     let (times, _) = answer(&before, old.as_ref(), false);
     let still = old.filter(|r| r.matches(&before));
     for (i, slot) in frozen.iter_mut().enumerate() {
         if how.frozen[i] {
             *slot = Some(times[i]);
+        } else if how.resumed[i] {
+            *slot = None;
         }
     }
     let [creation, access, write, change] = how.times;
@@ -540,7 +578,7 @@ pub(crate) fn set(fd: RawFd, how: &SetBasic, frozen: &mut Frozen) -> Result<(), 
     if let Some(wanted) = how.attributes {
         extra = set_attributes(fd, &before, wanted)?;
     }
-    let after = Facts::of_stat(&stat(fd)?);
+    let after = Facts::of_stat(&stat(fd)?).pointing(symlink);
     let record = Record {
         extra,
         // 访问：给了的；没给的留着以前记的（还对得上指纹的）
@@ -581,10 +619,10 @@ fn set_attributes(fd: RawFd, before: &Facts, wanted: u32) -> Result<Option<u32>,
 }
 
 /// 刚建的文件、文件夹带上程序给的属性（`NtCreateFile` 的第 6 个参数，/basic_new_readonly、/basic_new_hidden）：
-/// 文件总还有存档（0x21、0x22）；NORMAL、能设以外的位不算
+/// 文件总还有存档（0x21、0x22）；NORMAL、留不下的（[`base_nt::file::CREATE_ATTRIBUTES`]）不算
 pub(crate) fn set_new(fd: RawFd, given: u32) -> Result<(), Status> {
     let before = Facts::of_stat(&stat(fd)?);
-    let wanted = given & SETTABLE | if before.folder() { 0 } else { ARCHIVE };
+    let wanted = given & base_nt::file::CREATE_ATTRIBUTES | if before.folder() { 0 } else { ARCHIVE };
     if wanted == if before.folder() { 0 } else { ARCHIVE } {
         return Ok(());
     }
@@ -685,6 +723,7 @@ mod tests {
     #[test]
     fn records_round_trip() {
         let facts = Facts {
+            symlink: None,
             mode: 0o100644,
             flags: libc::UF_HIDDEN | 0x2_0000,
             size: 1,
@@ -707,6 +746,7 @@ mod tests {
     #[test]
     fn attributes_come_from_the_mac_and_the_record() {
         let file = Facts {
+            symlink: None,
             mode: 0o100644,
             flags: 0,
             size: 0,
@@ -754,12 +794,8 @@ mod tests {
         let fd = file.as_raw_fd();
         let (before, _) = answer(&Facts::of_stat(&stat(fd).unwrap()), read_fd(fd).as_ref(), false);
         let year_2000 = 125_911_584_000_000_000;
-        let how = base_nt::file::SetBasic {
-            times: [None, None, Some(year_2000), None],
-            frozen: [false; 4],
-            attributes: None,
-        };
-        set(fd, &how, &mut [None; 4]).unwrap();
+        let how = base_nt::file::SetBasic { times: [None, None, Some(year_2000), None], ..Default::default() };
+        set(fd, &how, &mut [None; 4], None).unwrap();
         let (after, _) = answer(&Facts::of_stat(&stat(fd).unwrap()), read_fd(fd).as_ref(), false);
         drop(file);
         std::fs::remove_dir_all(&dir).unwrap();

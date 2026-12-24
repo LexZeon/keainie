@@ -13,19 +13,23 @@
 
 use crate::files::{self, MacFile};
 use base_nt::file::{File, Open};
-use base_nt::pipe::{self, Shape};
+use base_nt::pipe::{self, Facts, Shape};
 use base_nt::Status;
 use std::collections::HashMap;
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 
-/// 一个实例。`quota` 是建它时两个配额之和，两头的第 5 类都答它。
+/// 一个实例。`facts` 是建它的那一端的样子，两头的第 5、24 类照它答。
 #[derive(Debug)]
 pub struct Instance {
     state: Mutex<State>,
     /// 有人连上了、断开了：等连接的醒过来看
     changed: Condvar,
-    quota: u64,
+    facts: Facts,
+    /// 管道的名字，头一个实例建的时候写的样子（后来的实例、来连的换大小写写也还是它，Pipe/name_second_instance）
+    name: Arc<[u16]>,
+    /// 同名的一共几个还在（每个实例拿着一份，拿着的就是还在的）
+    siblings: Arc<()>,
 }
 
 #[derive(Debug)]
@@ -43,6 +47,29 @@ struct State {
 pub enum End {
     Server(Arc<Instance>),
     Client(Weak<Instance>, u64),
+    /// 父进程交过来的一头：实例在父进程那边，这里只知道名字
+    Inherited(Arc<[u16]>),
+}
+
+impl End {
+    /// 查名字（`NtQueryInformationFile` 第 9 类）答的：反斜杠加名字；建实例的那一端关了以后，另一端答空的
+    /// （Pipe/name_after_server_left）。没有名字的管道（文档「CreatePipe」）也答空的（Pipe/name_anonymous_0）：
+    /// 借来的 kernelbase 给它起的名字以 `Win32.Pipes.` 开头，不答出来
+    pub fn name(&self) -> Vec<u16> {
+        let name = match self {
+            End::Server(instance) => instance.name.clone(),
+            End::Client(instance, _) => match instance.upgrade() {
+                Some(instance) => instance.name.clone(),
+                None => return Vec::new(),
+            },
+            End::Inherited(name) => name.clone(),
+        };
+        const NAMELESS: &str = "Win32.Pipes.";
+        if name.is_empty() || name.iter().copied().take(NAMELESS.len()).eq(NAMELESS.encode_utf16()) {
+            return Vec::new();
+        }
+        std::iter::once(u16::from(b'\\')).chain(name.iter().copied()).collect()
+    }
 }
 
 /// 等连接的结果
@@ -65,6 +92,18 @@ impl Instance {
     pub fn listening(&self) -> bool {
         let state = self.state();
         state.other_end.is_some() && state.open
+    }
+
+    /// 断开了，还没再等连接（disconnected_server）
+    pub fn disconnected(&self) -> bool {
+        let state = self.state();
+        state.other_end.is_some() && !state.open
+    }
+
+    /// 同名的实例现在有几个（two_instances）
+    pub fn siblings(&self) -> u32 {
+        // 表里自己还有一份
+        Arc::strong_count(&self.siblings).saturating_sub(1).max(1) as u32
     }
 
     /// 现在是第几次连接
@@ -118,7 +157,9 @@ impl Instance {
 
 struct Pipe {
     shape: Shape,
+    name: Arc<[u16]>,
     instances: Vec<Weak<Instance>>,
+    siblings: Arc<()>,
 }
 
 impl Pipe {
@@ -152,20 +193,28 @@ impl Pipes {
         };
         let information = pipe::decide(existing, call)?;
         let (mine, other) = files::socket_pair().map_err(|_| Status::NO_MEMORY)?;
+        let shape = Shape { share: call.share, most: call.most };
+        let pipe = all.entry(key).or_insert_with(|| Pipe {
+            shape,
+            name: name.into(),
+            instances: Vec::new(),
+            siblings: Arc::default(),
+        });
+        if existing.is_none() {
+            // 原来的实例都没了：这个名字照新的这个定下来
+            pipe.shape = shape;
+            pipe.name = name.into();
+        }
+        let facts = call.facts(pipe.shape, true);
         let instance = Arc::new(Instance {
             state: Mutex::new(State { other_end: Some(other), open: true, connection: 0 }),
             changed: Condvar::new(),
-            quota: call.quota(),
+            facts,
+            name: pipe.name.clone(),
+            siblings: pipe.siblings.clone(),
         });
-        let file = files::wrap_pipe_end(mine, open.keeps_position, call.quota(), End::Server(instance.clone()))
+        let file = files::wrap_pipe_end(mine, open.keeps_position, facts, End::Server(instance.clone()))
             .map_err(|_| Status::NO_MEMORY)?;
-        let pipe = all
-            .entry(key)
-            .or_insert_with(|| Pipe { shape: Shape { share: call.share, most: call.most }, instances: Vec::new() });
-        if existing.is_none() {
-            // 原来的实例都没了：这个名字照新的这个定下来
-            pipe.shape = Shape { share: call.share, most: call.most };
-        }
         pipe.instances.push(Arc::downgrade(&instance));
         Ok((file, information))
     }
@@ -189,12 +238,13 @@ impl Pipes {
             }
             let fd = state.other_end.take();
             instance.changed.notify_all();
-            fd.map(|fd| (fd, instance.quota, Arc::downgrade(&instance), state.connection))
+            fd.map(|fd| (fd, instance.facts, Arc::downgrade(&instance), state.connection))
         });
         // 实例都有人连着了，连过又走了的也算（/open_other_end_again、/open_after_writer_left）；断开了还没再等的也连不上
-        let (fd, quota, instance, connection) = waiting.ok_or(Status::PIPE_NOT_AVAILABLE)?;
+        let (fd, facts, instance, connection) = waiting.ok_or(Status::PIPE_NOT_AVAILABLE)?;
         // 另一端只记着实例（弱引用）：实例只跟着建它的那一端走
-        files::wrap_pipe_end(fd, open.keeps_position, quota, End::Client(instance, connection))
+        let facts = Facts { server: false, ..facts };
+        files::wrap_pipe_end(fd, open.keeps_position, facts, End::Client(instance, connection))
             .map_err(|_| Status::NO_MEMORY)
     }
 }
@@ -315,5 +365,22 @@ mod tests {
         drop(server);
         drop(instance);
         assert_eq!(again.storage().write_here(b"x".as_ptr() as u64, 1), Err(Status::PIPE_CLOSING));
+    }
+
+    /// 名字是头一个实例建的时候写的样子，两头都答它；建实例的那一端关了，另一端答空的；借来的 kernelbase 给没有名字的管道
+    /// 起的名字不答；交给子进程的那一头还认得（tools/nt-answers/q_pipename.c）
+    #[test]
+    fn both_ends_know_the_name_of_the_pipe() {
+        let text = |file: &File<MacFile>| String::from_utf16(&file.storage().pipe_name().unwrap()).unwrap();
+        let (pipes, _, server, open) = listening_pipe("Keainie.A\\b");
+        let client = pipes.open(&"KEAINIE.a\\B".encode_utf16().collect::<Vec<_>>(), open).unwrap();
+        assert_eq!((text(&server), text(&client)), ("\\Keainie.A\\b".into(), "\\Keainie.A\\b".into()));
+        let (fd, passed) = files::to_inherit(&server);
+        let child = files::wrap_inherited(fd.try_clone_to_owned().unwrap(), passed, 0).unwrap();
+        assert_eq!(text(&child), "\\Keainie.A\\b");
+        drop(server);
+        assert_eq!(text(&client), "");
+        let (_, _, nameless, _) = listening_pipe("Win32.Pipes.00000104.00000001");
+        assert_eq!(text(&nameless), "");
     }
 }

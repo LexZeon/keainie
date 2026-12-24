@@ -28,6 +28,7 @@ const NAMES: [&str; 9] = [
     "system_time_precise",
     "pe_module_loaded",
 ];
+const UNWIND_BUILTIN_DLL: u32 = 1;
 const DBG_WRITE: u32 = 2;
 const SYSTEM_TIME_PRECISE: u32 = 7;
 const PE_MODULE_LOADED: u32 = 8;
@@ -60,6 +61,10 @@ impl<H: Host, P> Calls<H, P> {
                     Status::ACCESS_VIOLATION
                 }
             }
+            // 展开时碰到没有展开信息、又不在哪个 dll 里的代码（程序自己生成的、跳到了坏地址），ntdll 先问是不是 unix 那一侧的函数。
+            // 底座的函数从来不夹在程序的栈帧中间，所以总是「不是」：它就照 x64 的规矩当叶函数，返回地址在栈顶
+            // （文档「x64 exception handling」：没有函数表项的是叶函数）
+            UNWIND_BUILTIN_DLL => return Status::UNSUCCESSFUL.0,
             // Wine 在这里告诉 Rosetta 这一段是 x86_64 的代码。底座整个进程都是 x86_64 的，不用说
             PE_MODULE_LOADED => Status::SUCCESS,
             _ => Status::NOT_IMPLEMENTED,

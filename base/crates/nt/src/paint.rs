@@ -130,11 +130,13 @@ pub enum Fill {
 /// `rop` 的第 i 位是 P、S、D 那一位分别是 i 的第 2、1、0 位时答的（PATCOPY 0xF0、SRCCOPY 0xCC、DSTINVERT 0x55 就是这么来的）；
 /// 每一位单独算，所以对整个像素一起算就行。
 ///
-/// 最高那个字节（32 位位图里 Windows 叫它保留的、带 alpha 的图标拿它放 alpha）照真 Windows（ADR 0287，`Window/draw_*`）：
-/// SRCCOPY 原样拷过去，别的操作写 0
+/// 最高那个字节（32 位位图里 Windows 叫它保留的、带 alpha 的图标拿它放 alpha）也跟着一位位算，不清掉（`Window/ro_*`：
+/// 反色把 40 变成 BF、WHITENESS 写成 FF）；画刷的颜色那个字节是 0，所以 PATCOPY 写的是 0
 pub fn ternary(rop: u8, p: u32, s: u32, d: u32) -> u32 {
-    if rop == 0xcc {
-        return s;
+    match rop {
+        0xcc => return s,
+        0xaa => return d,
+        _ => {}
     }
     let mut out = 0u32;
     for i in 0..8u8 {
@@ -143,7 +145,7 @@ pub fn ternary(rop: u8, p: u32, s: u32, d: u32) -> u32 {
             out |= pick(4, p) & pick(2, s) & pick(1, d);
         }
     }
-    out & 0x00ff_ffff
+    out
 }
 
 /// 光栅操作要不要来源：S 那一位换一下答的有没有变（BitBlt 不给来源 DC 时，要来源的做不了）
@@ -169,9 +171,14 @@ pub struct Tile {
     pub width: i32,
     pub height: i32,
     pub pixels: Vec<u32>,
+    /// 值是 [`Tile::HOLE`] 的像素不画（背景透明时的阴影线画刷，`Window/sh_hatch`）
+    pub holes: bool,
 }
 
 impl Tile {
+    /// 不画的那几点
+    pub const HOLE: u32 = u32::MAX;
+
     /// 从图案坐标 (`x`, `y`) 起往右 `count` 个像素放进 `out`（先清空）：横竖都一直重复。起点是负的照真 Windows 当没有符号的 32 位数
     /// 取余（Window/pattern_moved：3 宽的图案，原点挪到 1 以后第 0 列还是图案的第 0 列）
     fn row(&self, x: i32, y: usize, count: usize, out: &mut Vec<u32>) {
@@ -296,6 +303,9 @@ impl Surface {
             tile.row(left, top + n, w, &mut pattern);
             let line = &mut self.pixels[row * width + r.left as usize..row * width + r.right as usize];
             for (i, d) in line.iter_mut().enumerate() {
+                if tile.holes && pattern[i] == Tile::HOLE {
+                    continue;
+                }
                 *d = ternary(rop, pattern[i], if need { source[n * w + i] } else { 0 }, *d);
             }
         }
@@ -305,10 +315,15 @@ impl Surface {
 
     /// 改大小：重叠的那块留着，新出来的是白的，整个算画过
     pub fn resize(&mut self, width: i32, height: i32) {
+        self.resize_with(width, height, 0x00ff_ffff);
+    }
+
+    /// 同 [`Surface::resize`]，新出来的是 `blank` 这个颜色（COLORREF）
+    pub fn resize_with(&mut self, width: i32, height: i32, blank: u32) {
         if (width, height) == (self.width, self.height) {
             return;
         }
-        let mut next = Surface::new(width, height);
+        let mut next = Surface::blank(width, height, blank);
         let (w, h) = (self.width.min(next.width) as usize, self.height.min(next.height) as usize);
         for row in 0..h {
             let from = row * self.width as usize;
@@ -335,10 +350,10 @@ impl Surface {
             let line = &mut self.pixels[row * width + r.left as usize..row * width + r.right as usize];
             match fill {
                 Fill::Color(color) => line.fill(pixel(color)),
-                Fill::Invert => line.iter_mut().for_each(|p| *p = !*p & 0x00ff_ffff),
+                Fill::Invert => line.iter_mut().for_each(|p| *p = !*p),
                 Fill::Xor(color) => {
                     let x = pixel(color);
-                    line.iter_mut().for_each(|p| *p = (*p ^ x) & 0x00ff_ffff);
+                    line.iter_mut().for_each(|p| *p ^= x);
                 }
             }
         }
@@ -454,22 +469,26 @@ mod tests {
     #[test]
     fn raster_operations_follow_their_truth_table() {
         let (p, s, d) = (0xff12_3456, 0xff0f_f0aa, 0xff55_00cc);
-        let low = |v: u32| v & 0x00ff_ffff;
-        assert_eq!(low(ternary(0xcc, p, s, d)), low(s), "SRCCOPY");
-        assert_eq!(low(ternary(0xf0, p, s, d)), low(p), "PATCOPY");
-        assert_eq!(low(ternary(0x55, p, s, d)), low(!d), "DSTINVERT");
-        assert_eq!(low(ternary(0x66, p, s, d)), low(s ^ d), "SRCINVERT");
-        assert_eq!(low(ternary(0x88, p, s, d)), low(s & d), "SRCAND");
-        assert_eq!(low(ternary(0xee, p, s, d)), low(s | d), "SRCPAINT");
-        assert_eq!(low(ternary(0x33, p, s, d)), low(!s), "NOTSRCCOPY");
-        assert_eq!(low(ternary(0x5a, p, s, d)), low(p ^ d), "PATINVERT");
-        assert_eq!(low(ternary(0xc0, p, s, d)), low(p & s), "MERGECOPY");
-        assert_eq!(low(ternary(0xbb, p, s, d)), low(!s | d), "MERGEPAINT");
+        assert_eq!(ternary(0xcc, p, s, d), s, "SRCCOPY");
+        assert_eq!(ternary(0xf0, p, s, d), p, "PATCOPY");
+        assert_eq!(ternary(0x55, p, s, d), !d, "DSTINVERT");
+        assert_eq!(ternary(0x66, p, s, d), s ^ d, "SRCINVERT");
+        assert_eq!(ternary(0x88, p, s, d), s & d, "SRCAND");
+        assert_eq!(ternary(0xee, p, s, d), s | d, "SRCPAINT");
+        assert_eq!(ternary(0x33, p, s, d), !s, "NOTSRCCOPY");
+        assert_eq!(ternary(0x5a, p, s, d), p ^ d, "PATINVERT");
+        assert_eq!(ternary(0xc0, p, s, d), p & s, "MERGECOPY");
+        assert_eq!(ternary(0xbb, p, s, d), !s | d, "MERGEPAINT");
         assert_eq!(ternary(0x00, p, s, d), 0, "BLACKNESS");
-        assert_eq!(ternary(0xff, p, s, d), 0x00ff_ffff, "WHITENESS");
-        // 最高字节：SRCCOPY 原样拷，别的写 0（Window/draw_alpha_image、draw_normal）
-        assert_eq!(ternary(0xcc, p, 0x8011_2233, d), 0x8011_2233);
-        assert_eq!(ternary(0x66, p, 0x8011_2233, 0x4000_0000) >> 24, 0);
+        assert_eq!(ternary(0xff, p, s, d), 0xffff_ffff, "WHITENESS");
+        // 最高字节也算（真 Windows 的 Window/ro_66、ro_fb、ro_e2 的头几点；图案那个字节是 0）
+        assert_eq!(ternary(0x66, 0, 0xff00_00ff, 0x4033_6699), 0xbf33_6666);
+        assert_eq!(ternary(0xfb, 0x0012_3456, 0x0010_2030, 0xff33_6699), 0xffff_ffdf);
+        assert_eq!(ternary(0xe2, 0x0012_3456, 0x8000_ff80, 0x0f0f_0f0f), 0x0f0f_340f);
+        // 别的操作那个字节也一样算（真 Windows 的 `Window/al_dib_and`、`al_mono_notsrcand`、`al_dstinvert`）
+        assert_eq!(ternary(0x88, 0, 0xc011_2233, 0x8010_2030), 0x8010_2030);
+        assert_eq!(ternary(0x22, 0, 0x00ff_ffff, 0x01a0_b0c0), 0x0100_0000);
+        assert_eq!(ternary(0x55, 0, 0, 0x8010_2030), 0x7fef_dfcf);
         assert!(uses_source(0xcc) && uses_source(0x66) && !uses_source(0xf0) && !uses_source(0x55) && !uses_source(0));
         assert!(uses_pattern(0xf0) && uses_pattern(0x5a) && !uses_pattern(0xcc) && !uses_pattern(0x55));
     }
@@ -594,7 +613,7 @@ mod tests {
     #[test]
     fn tiles_repeat_like_windows() {
         let (r, g, b, w) = (0xff_0000, 0xff00, 0xff, 0xff_ffff);
-        let tile = Arc::new(Tile { width: 3, height: 2, pixels: vec![r, g, b, w, 0, w] });
+        let tile = Arc::new(Tile { width: 3, height: 2, pixels: vec![r, g, b, w, 0, w], holes: false });
         let whole = Rect { left: 0, top: 0, right: 7, bottom: 3 };
         let mut s = Surface::blank(7, 3, 0);
         assert!(s.brush(whole, &[], &Brush::Tiled(tile.clone(), 0, 0), (0, 0), 0xf0));
@@ -609,7 +628,7 @@ mod tests {
         s.brush(whole, &[], &Brush::Tiled(tile.clone(), 1, 1), (0, 0), 0xf0);
         assert_eq!(s.pixels[..7], [w, 0, w, w, 0, w, w]);
         // 三行高的，原点在第二行：过了原点接得上，不重一行也不跳一行
-        let tall = Arc::new(Tile { width: 1, height: 3, pixels: vec![r, g, b] });
+        let tall = Arc::new(Tile { width: 1, height: 3, pixels: vec![r, g, b], holes: false });
         let mut s = Surface::blank(1, 6, 0);
         s.brush(Rect { left: 0, top: 0, right: 1, bottom: 6 }, &[], &Brush::Tiled(tall, 0, 1), (0, 0), 0xf0);
         assert_eq!(s.pixels, [r, g, b, r, g, b]);
@@ -618,7 +637,7 @@ mod tests {
         s.brush(whole, &[], &Brush::Tiled(tile.clone(), 0, 0), (0, 0), 0x5a);
         assert_eq!(s.pixels[7..10], [0, w, 0]);
         assert!(!s.brush(Rect { right: 8, ..whole }, &[], &Brush::Tiled(tile, 0, 0), (0, 0), 0xf0), "出了画面");
-        let empty = Arc::new(Tile { width: 0, height: 0, pixels: Vec::new() });
+        let empty = Arc::new(Tile { width: 0, height: 0, pixels: Vec::new(), holes: false });
         assert!(s.brush(whole, &[], &Brush::Tiled(empty, 0, 0), (0, 0), 0xf0));
     }
 }

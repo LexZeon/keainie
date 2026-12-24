@@ -14,6 +14,7 @@ const PROCESS_DEBUG_PORT: u32 = 7;
 const PROCESS_DEFAULT_HARD_ERROR_MODE: u32 = 12;
 const PROCESS_WOW64_INFORMATION: u32 = 26;
 const PROCESS_IMAGE_INFORMATION: u32 = 37;
+const PROCESS_CYCLE_TIME: u32 = 38;
 /// 给线程、纤程的栈留地址（编号和摆法参照 Wine 的 ProcessThreadStackAllocation、PROCESS_STACK_ALLOCATION_INFORMATION：
 /// 留多大、高位要几个 0、写回留在哪，各 8 字节）。借来的 ntdll 的 RtlCreateUserStack 用它，CreateFiber 就靠这个
 const PROCESS_THREAD_STACK_ALLOCATION: u32 = 41;
@@ -35,6 +36,8 @@ const THREAD_SET_LIMITED_INFORMATION: u32 = 0x400;
 /// 查系统信息 Ex 的第 107 类（文档「GetLogicalProcessorInformationEx」用它，编号参照 Wine 的
 /// SystemLogicalProcessorInformationEx）
 const SYSTEM_LOGICAL_PROCESSOR_AND_GROUP_INFORMATION: u32 = 107;
+/// NtQuerySystemInformationEx 的第 0xb5 类，编号参照 Wine 的 include/winternl.h（SystemSupportedProcessorArchitectures，只取接口）
+const SYSTEM_SUPPORTED_PROCESSOR_ARCHITECTURES: u32 = 0xb5;
 /// UNICODE_STRING 在 64 位里多大（长度、最大长度、4 字节空、指针）
 const UNICODE_STRING_SIZE: u64 = 16;
 /// 真 Windows 的类号到一百多为止；比这大的当真没有这一类答 C0000003（/unknown_class 问的 0x7777），
@@ -45,7 +48,7 @@ const NO_SUCH_CLASS_FROM: u32 = 0x200;
 /// 底座的父进程是 Mac，从 0 起。存什么读回什么（/hard_error_mode_all 存 ffffffff 读回 ffffffff）
 static HARD_ERROR_MODE: AtomicU32 = AtomicU32::new(0);
 
-fn unknown_class(class: u32) -> Status {
+pub(super) fn unknown_class(class: u32) -> Status {
     if class >= NO_SUCH_CLASS_FROM {
         Status::INVALID_INFO_CLASS
     } else {
@@ -58,7 +61,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// （/times_short、/times_long、/debug_port_short、/wow64_long、/image_short）；实际多大可以不要（/times_null_return）。
     pub(super) fn query_process_more(&self, a: &Arguments) -> Option<Status> {
         let class = a.get(1) as u32;
+        // 别的进程（PT/…，tools/nt-answers/chromium/ptimes.c）；句柄不对的下面 `give` 里答
+        let other = process::which(&self.handles, a.handle(0), info::QUERY_PROCESS).ok().flatten();
         let bytes: Vec<u8> = match class {
+            PROCESS_TIMES if other.is_some() => {
+                use base_nt::process::Process as _;
+                let Some(t) = other.and_then(|other| other.times()) else { return Some(Status::NOT_IMPLEMENTED) };
+                times::bytes(t.created, t.exited, (t.kernel, t.user)).to_vec()
+            }
+            // 周期数（文档「QueryProcessCycleTime」）照处理器时间算：已经结束的，进程对象还在就照样查得到（PG/gone_cycles）
+            PROCESS_CYCLE_TIME if other.is_some() => {
+                use base_nt::process::Process as _;
+                let Some(t) = other.and_then(|other| other.times()) else { return Some(Status::NOT_IMPLEMENTED) };
+                let spent = times::cycles((t.kernel + t.user) * 100).to_le_bytes();
+                [spent, spent].concat()
+            }
+            PROCESS_DEFAULT_HARD_ERROR_MODE | PROCESS_IMAGE_INFORMATION if other.is_some() => {
+                return Some(Status::NOT_IMPLEMENTED)
+            }
             PROCESS_TIMES => times::bytes(times::process_started(), 0, times::process_cpu()).to_vec(),
             // 没有 Windows 的调试器（/debug_port 答 0）；底座只跑 64 位程序，不在 WOW64 里（/wow64 答 0）
             PROCESS_DEBUG_PORT | PROCESS_WOW64_INFORMATION => 0u64.to_le_bytes().to_vec(),
@@ -75,7 +95,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             need_when_wrong: false,
         };
         let give = || {
-            info::check_process(&self.handles, a.handle(0))?;
+            // 是不是 32 位的：都不是，别的进程、已经结束的也答得出（tools/nt-answers/firefox/xmem.c 的 `wow64`、`gone_wow64`）
+            if class == PROCESS_WOW64_INFORMATION {
+                process::which(&self.handles, a.handle(0), info::QUERY_PROCESS)?;
+            } else {
+                info::check_process(&self.handles, a.handle(0))?;
+            }
             self.give(a.get(2), a.get(3) & 0xffff_ffff, a.get(4), &answer)
         };
         Some(give().err().unwrap_or(Status::SUCCESS))
@@ -96,6 +121,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let class = a.get(1) as u32;
         if class == PROCESS_THREAD_STACK_ALLOCATION {
             return self.reserve_stack(a).err().unwrap_or(Status::SUCCESS);
+        }
+        if let Some(status) = self.tune_process(a) {
+            return status;
         }
         let set = || {
             if class != PROCESS_DEFAULT_HARD_ERROR_MODE {
@@ -137,6 +165,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 查线程的这两类（`query_thread` 先问这里，不是这两类答 None）
     pub(super) fn query_thread_more(&self, a: &Arguments) -> Option<Status> {
+        if let Some(status) = self.query_thread_tuning(a) {
+            return Some(status);
+        }
         let class = a.get(1) as u32;
         let (buffer, length, need_at) = (a.get(2), a.get(3) & 0xffff_ffff, a.get(4));
         let query = || -> Result<(), Status> {
@@ -198,6 +229,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let class = a.get(1) as u32;
         if class == THREAD_ZERO_TLS_CELL {
             return self.zero_tls_cell(a);
+        }
+        if let Some(status) = self.tune_thread(a) {
+            return status;
         }
         let set = || {
             if class != THREAD_NAME_INFORMATION {
@@ -379,12 +413,38 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 文档没有 NtQuerySystemInformationEx 本身，6 个参数参照 Wine 的 ntdll：查什么、输入、输入多大、放在哪、多大、实际多大。
     /// 第 107 类的输入是关系（文档「LOGICAL_PROCESSOR_RELATIONSHIP」，4 字节，多给也行，/input_long；少给、不给 C000000D），
-    /// 不认的关系答 C0000001（/unknown_relationship）；放不下答 C0000004 并写要多大（/*_need、/group_short）；实际多大可以不要
+    /// 第 0xb5 类是支持哪些处理器。不认的关系答 C0000001（/unknown_relationship）；放不下答 C0000004 并写要多大（/*_need、/group_short）；实际多大可以不要
     pub(super) fn query_system_ex(&self, a: &Arguments) -> Status {
+        if let Some(status) = self.query_system_ex_more(a) {
+            return status;
+        }
         let class = a.get(0) as u32;
         let (input, input_length, buffer, length, need_at) =
             (a.get(1), a.get(2) & 0xffff_ffff, a.get(3), a.get(4) & 0xffff_ffff, a.get(5));
         let query = || {
+            // 支持哪些处理器（文档「IsWow64Process2」「GetMachineTypeAttributes」走它；tools/nt-answers/chromium/objtype.c 的
+            // OT/machines_*）。输入是进程句柄，0 是不说哪个进程；放不下答 C0000023、照样写要多大
+            if class == SYSTEM_SUPPORTED_PROCESSOR_ARCHITECTURES {
+                if input == 0 || input_length != 8 {
+                    return Err(Status::INVALID_PARAMETER);
+                }
+                let process = self.memory.read_i64(input).ok_or(Status::ACCESS_VIOLATION)?;
+                match process {
+                    0 | CURRENT_PROCESS => {}
+                    handle => match self.handles.get(handle)?.object {
+                        Object::Process(_) => {}
+                        _ => return Err(Status::OBJECT_TYPE_MISMATCH),
+                    },
+                }
+                let bytes = topology::machines(process != 0);
+                if need_at != 0 && !self.memory.write(need_at, &(bytes.len() as u32).to_le_bytes()) {
+                    return Err(Status::ACCESS_VIOLATION);
+                }
+                if length < bytes.len() as u64 {
+                    return Err(Status::BUFFER_TOO_SMALL);
+                }
+                return if self.memory.write(buffer, &bytes) { Ok(()) } else { Err(Status::ACCESS_VIOLATION) };
+            }
             if class != SYSTEM_LOGICAL_PROCESSOR_AND_GROUP_INFORMATION {
                 return Err(unknown_class(class));
             }
@@ -428,9 +488,20 @@ fn sysctl(name: &std::ffi::CStr) -> Option<u64> {
     (ok == 0).then_some(value)
 }
 
+/// 一个 sysctl 字（man sysctl）；没有答 None
+pub(super) fn sysctl_text(name: &std::ffi::CStr) -> Option<String> {
+    let mut bytes = [0u8; 256];
+    let mut size = bytes.len();
+    // 安全：给的是自己栈上的一段和它多大
+    let ok =
+        unsafe { libc::sysctlbyname(name.as_ptr(), bytes.as_mut_ptr().cast(), &mut size, std::ptr::null_mut(), 0) };
+    let text = std::ffi::CStr::from_bytes_until_nul(&bytes).ok()?;
+    (ok == 0).then(|| text.to_string_lossy().into_owned())
+}
+
 /// 这台 Mac 的处理器拓扑（man sysctl 的 hw.nperflevels、hw.perflevelN.*：perflevel0 是最快的那档）。
 /// 处理器个数要和别处答的一样（std 的 available_parallelism，查系统基本信息用它）；对不上、读不到就当一档、每核一个
-fn mac_topology() -> &'static Topology {
+pub(super) fn mac_topology() -> &'static Topology {
     static TOPOLOGY: std::sync::OnceLock<Topology> = std::sync::OnceLock::new();
     TOPOLOGY.get_or_init(|| {
         let processors = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);

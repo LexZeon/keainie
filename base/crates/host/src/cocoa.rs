@@ -543,6 +543,8 @@ pub struct Window {
     client: usize,
     /// 客户区最底下铺满的视图，自己托管一个 CALayer，程序画的画面放在它的 contents 上（ADR 0277）；Metal 视图在它上面
     picture: usize,
+    /// 鼠标正点到底下去（[`Clear::passes`]）
+    passes: std::sync::atomic::AtomicBool,
     /// 还没交给主线程摆上去的最新一张（[`Window::present`]）
     next: std::sync::Mutex<Option<Picture>>,
     /// 已经叫主线程来摆、它还没来拿
@@ -585,7 +587,26 @@ pub struct Picture {
     pub width: i32,
     pub height: i32,
     pub pixels: Vec<u32>,
+    /// 第四个字节是透明度，颜色已经乘过它（透明的窗口，[`Clear::pixels`]）
+    pub clear: bool,
     pub done: Box<dyn FnOnce(Vec<u32>) + Send>,
+}
+
+/// 窗口怎么透明（[`Window::set_clear`]）
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Clear {
+    /// 画面的像素自己带透明度（[`Picture::clear`]）
+    pub pixels: bool,
+    /// 整扇窗口的透明度，1 是不透明
+    pub alpha: f64,
+    /// 鼠标点到底下的窗口去
+    pub passes: bool,
+}
+
+impl Default for Clear {
+    fn default() -> Clear {
+        Clear { pixels: false, alpha: 1.0, passes: false }
+    }
 }
 
 impl Picture {
@@ -665,6 +686,48 @@ unsafe extern "C" fn picture_released(info: *mut c_void, _: *const c_void, _: us
     picture.give_back();
 }
 
+/// 光标离开窗口的内容区也要知道（TrackMouseEvent 的 WM_MOUSELEAVE，[`base_nt::hover`]）：挂一块 `NSTrackingArea`，
+/// 离开时 AppKit 放一个 NSEventTypeMouseExited，[`take_event`] 收
+///
+/// 安全：在主线程上，`content` 是窗口的内容视图；类、方法、常量照 `NSTrackingArea.h`、`NSView.h` 的声明
+unsafe fn watch_leaving(runtime: &Runtime, content: Id) {
+    // NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect（跟着视图改大小，矩形不看）
+    const OPTIONS: u64 = 0x01 | 0x80 | 0x200;
+    let area = object(runtime, class(runtime, c"NSTrackingArea"), c"alloc");
+    let init = send::<extern "C" fn(Id, Id, Rect, u64, Id, Id) -> Id>(runtime);
+    let area = init(
+        area,
+        sel(runtime, c"initWithRect:options:owner:userInfo:"),
+        Rect::default(),
+        OPTIONS,
+        content,
+        std::ptr::null_mut(),
+    );
+    if !area.is_null() {
+        with_object(runtime, content, c"addTrackingArea:", area);
+        object(runtime, area, c"release");
+    }
+}
+
+/// 屏幕上 `at`（Mac 的屏幕坐标）最上面的窗口是不是这个程序的
+///
+/// 安全：在主线程上；方法照 `NSWindow.h`、`NSApplication.h` 的声明
+unsafe fn ours_at(runtime: &Runtime, at: Point) -> bool {
+    let number = send::<extern "C" fn(Id, Id, Point, i64) -> i64>(runtime)(
+        class(runtime, c"NSWindow"),
+        sel(runtime, c"windowNumberAtPoint:belowWindowWithWindowNumber:"),
+        at,
+        0,
+    );
+    let application = object(runtime, class(runtime, c"NSApplication"), c"sharedApplication");
+    let window = send::<extern "C" fn(Id, Id, i64) -> Id>(runtime)(
+        application,
+        sel(runtime, c"windowWithWindowNumber:"),
+        number,
+    );
+    !window.is_null()
+}
+
 impl Window {
     /// 建一个还看不见的窗口：内容区（Windows 窗口去掉边框、标题栏的那块，菜单栏、客户区都在里面）在 Windows 的屏幕坐标
     /// (`left`, `top`)，宽 `width` 高 `height`（像素当点），客户区在里面的 `client`。
@@ -726,6 +789,7 @@ impl Window {
                 with_object(runtime, window, c"setTitle:", text);
                 object(runtime, text, c"release");
                 let content = object(runtime, window, c"contentView");
+                watch_leaving(runtime, content);
                 let client_view = object(runtime, class(runtime, c"NSView"), c"alloc");
                 let init = send::<extern "C" fn(Id, Id, Rect) -> Id>(runtime);
                 let bounds = Rect { width, height, ..Rect::default() };
@@ -755,6 +819,7 @@ impl Window {
                 window,
                 client,
                 picture,
+                passes: std::sync::atomic::AtomicBool::new(false),
                 next: std::sync::Mutex::new(None),
                 posted: std::sync::atomic::AtomicBool::new(false),
             })
@@ -807,6 +872,54 @@ impl Window {
         });
     }
 
+    /// 收进程序坞（`on`）、从程序坞放出来（ShowWindow 的 SW_MINIMIZE、SW_RESTORE；AppKit 文档「NSWindow」的 `miniaturize:`、
+    /// `deminiaturize:`）。已经是那样的不动。没边框的窗口（Borderless）AppKit 不收，直接拿下来，放出来时摆回最前
+    pub fn minimize(&self, on: bool) {
+        let window = self.window;
+        on_main(move |runtime| {
+            // 安全：在主线程上；窗口我们持有
+            unsafe {
+                let mask = send::<extern "C" fn(Id, Id) -> u64>(runtime)(window as Id, sel(runtime, c"styleMask"));
+                let inside = answer_bool(runtime, window as Id, c"isMiniaturized");
+                let nil = std::ptr::null_mut();
+                match (on, mask & TITLED != 0) {
+                    (true, true) if !inside => with_object(runtime, window as Id, c"miniaturize:", nil),
+                    (true, false) => with_object(runtime, window as Id, c"orderOut:", nil),
+                    (false, _) if inside => with_object(runtime, window as Id, c"deminiaturize:", nil),
+                    (false, false) => with_object(runtime, window as Id, c"orderFront:", nil),
+                    _ => return,
+                };
+            }
+        });
+    }
+
+    /// 摆到 `above` 后面，没给就摆到这个程序的窗口最前（Z 序变了，AppKit 文档「NSWindow」的 `orderWindow:relativeTo:`）。
+    /// 不在屏幕上的不动：它会把窗口摆出来
+    pub fn order_below(&self, above: Option<&Window>) {
+        const NS_WINDOW_ABOVE: i64 = 1;
+        const NS_WINDOW_BELOW: i64 = -1;
+        let window = self.window;
+        let above = above.map(|w| w.window);
+        on_main(move |runtime| {
+            // 安全：在主线程上；窗口我们持有，`above` 是它的窗口号（关掉了的号 AppKit 不认得，当没给）
+            unsafe {
+                if !answer_bool(runtime, window as Id, c"isVisible") {
+                    return;
+                }
+                let number = above.map_or(0, |above| {
+                    send::<extern "C" fn(Id, Id) -> i64>(runtime)(above as Id, sel(runtime, c"windowNumber"))
+                });
+                let place = if number > 0 { NS_WINDOW_BELOW } else { NS_WINDOW_ABOVE };
+                send::<extern "C" fn(Id, Id, i64, i64)>(runtime)(
+                    window as Id,
+                    sel(runtime, c"orderWindow:relativeTo:"),
+                    place,
+                    number.max(0),
+                );
+            }
+        });
+    }
+
     /// 换样式（SetWindowLong 改了样式以后 SetWindowPos 带 SWP_FRAMECHANGED，ADR 0280）：`mask` 是 `NSWindowStyleMask`
     /// （[`style_mask`]）。AppKit 文档「styleMask」：换了以后窗口矩形不变、内容区跟着变，接着 [`Window::place`] 照客户区重摆
     pub fn restyle(&self, mask: u64) {
@@ -817,6 +930,32 @@ impl Window {
                 let now = send::<extern "C" fn(Id, Id) -> u64>(runtime)(window as Id, sel(runtime, c"styleMask"));
                 if now != mask {
                     with_integer(runtime, window as Id, c"setStyleMask:", mask);
+                }
+            }
+        });
+    }
+
+    /// 换透明的样子（分层窗口，[`base_nt::layered`]）。AppKit 文档「NSWindow」的 isOpaque、backgroundColor、alphaValue、hasShadow、
+    /// ignoresMouseEvents：不透明的窗口要说自己不是不透明的、背景是透明色，底下才看得见；Windows 的透明窗口没有影子。
+    /// 全透明的像素 AppKit 自己让点到底下去，可是 `setIgnoresMouseEvents:` 叫过以后就不让了，所以只在真要全点不到时才叫
+    pub fn set_clear(&self, clear: Clear) {
+        use std::sync::atomic::Ordering;
+        let (window, picture) = (self.window, self.picture);
+        let passed = self.passes.swap(clear.passes, Ordering::AcqRel);
+        on_main(move |runtime| {
+            // 安全：在主线程上；窗口、画面视图我们持有，方法照 AppKit、QuartzCore 的头文件
+            unsafe {
+                let window = window as Id;
+                with_bool(runtime, window, c"setOpaque:", !clear.pixels);
+                let color = if clear.pixels { c"clearColor" } else { c"windowBackgroundColor" };
+                let color = object(runtime, class(runtime, c"NSColor"), color);
+                with_object(runtime, window, c"setBackgroundColor:", color);
+                with_bool(runtime, window, c"setHasShadow:", !clear.pixels);
+                let layer = object(runtime, picture as Id, c"layer");
+                with_bool(runtime, layer, c"setOpaque:", !clear.pixels);
+                send::<extern "C" fn(Id, Id, f64)>(runtime)(window, sel(runtime, c"setAlphaValue:"), clear.alpha);
+                if clear.passes != passed {
+                    with_bool(runtime, window, c"setIgnoresMouseEvents:", clear.passes);
                 }
             }
         });
@@ -963,12 +1102,12 @@ impl Window {
         if width == 0 || height == 0 || picture.pixels.len() < width * height {
             return picture.give_back();
         }
-        let layer_of = self.picture;
+        let (layer_of, clear) = (self.picture, picture.clear);
         let data = picture.pixels.as_ptr().cast::<c_void>();
         let info = Box::into_raw(Box::new(picture)).cast::<c_void>();
         // 安全：在主线程上（show_picture 只经 main_thread::later 来）；像素在 info 里，交还以前不动；
         // 参数照 CoreGraphics 的头文件：每个分量 8 位、每个像素 32 位、小端、最高字节不用（kCGImageAlphaNoneSkipFirst |
-        // kCGBitmapByteOrder32Little）；provider 建不成时自己交还
+        // kCGBitmapByteOrder32Little），带透明度的是 kCGImageAlphaPremultipliedFirst；provider 建不成时自己交还
         unsafe {
             let pool = object(runtime, class(runtime, c"NSAutoreleasePool"), c"new");
             let provider = (graphics.provider)(info, data, width * height * 4, Some(picture_released));
@@ -976,6 +1115,7 @@ impl Window {
                 picture_released(info, data, 0);
             } else {
                 const SKIP_FIRST_LITTLE: u32 = 6 | 2 << 12;
+                const PREMULTIPLIED_FIRST_LITTLE: u32 = 2 | 2 << 12;
                 let image = (graphics.image)(
                     width,
                     height,
@@ -983,7 +1123,7 @@ impl Window {
                     32,
                     width * 4,
                     graphics.space as Id,
-                    SKIP_FIRST_LITTLE,
+                    if clear { PREMULTIPLIED_FIRST_LITTLE } else { SKIP_FIRST_LITTLE },
                     provider,
                     std::ptr::null(),
                     false,
@@ -1162,6 +1302,7 @@ struct Point {
 const QUIT_KEY: u16 = 0x0C;
 
 pub mod cursor;
+pub mod pasteboard;
 
 /// `NSEvent.h` 的 NSEventType
 mod event_type {
@@ -1169,6 +1310,7 @@ mod event_type {
     pub const LEFT_UP: u64 = 2;
     pub const RIGHT_DOWN: u64 = 3;
     pub const RIGHT_UP: u64 = 4;
+    pub const MOUSE_EXITED: u64 = 9;
     pub const KEY_DOWN: u64 = 10;
     pub const KEY_UP: u64 = 11;
     pub const FLAGS_CHANGED: u64 = 12;
@@ -1258,7 +1400,7 @@ unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
     use std::sync::Mutex;
     // 只有主线程碰
     static MODIFIERS: Mutex<Option<Modifiers>> = Mutex::new(None);
-    static WHEEL: Mutex<Option<Wheel>> = Mutex::new(None);
+    static WHEEL: Mutex<[Option<Wheel>; 2]> = Mutex::new([None, None]);
     let unsigned = |name: &CStr| send::<extern "C" fn(Id, Id) -> u64>(runtime)(event, sel(runtime, name));
     let key_code = || send::<extern "C" fn(Id, Id) -> u16>(runtime)(event, sel(runtime, c"keyCode"));
     let kind = unsigned(c"type");
@@ -1294,8 +1436,13 @@ unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
             let button = match kind {
                 LEFT_DOWN | LEFT_UP => Some(Button::Left),
                 RIGHT_DOWN | RIGHT_UP => Some(Button::Right),
-                // buttonNumber：0 左、1 右、2 中（`NSEvent.h`）；侧键以后做
-                OTHER_DOWN | OTHER_UP if unsigned(c"buttonNumber") == 2 => Some(Button::Middle),
+                // buttonNumber：0 左、1 右、2 中（`NSEvent.h`），再往上是侧键，照编号后退、前进
+                OTHER_DOWN | OTHER_UP => match unsigned(c"buttonNumber") {
+                    2 => Some(Button::Middle),
+                    3 => Some(Button::X1),
+                    4 => Some(Button::X2),
+                    _ => None,
+                },
                 _ => None,
             };
             match (kind, button) {
@@ -1316,15 +1463,29 @@ unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
             cursor::apply_here(runtime);
             true
         }
+        // 离开了一个窗口的内容区：到了自己别的窗口、标题栏上的当挪；到了别的程序上面的，盯着的窗口都要知道离开了
+        MOUSE_EXITED => {
+            if !cursor::locked() {
+                let (x, y) = screen_point(runtime, event);
+                let at = send::<extern "C" fn(Id, Id) -> Point>(runtime)(
+                    class(runtime, c"NSEvent"),
+                    sel(runtime, c"mouseLocation"),
+                );
+                let ours = ours_at(runtime, at);
+                deliver(if ours { MacInput::Move { x, y } } else { MacInput::Gone { x, y } });
+            }
+            true
+        }
         SCROLL_WHEEL => {
-            let lines = send::<extern "C" fn(Id, Id) -> f64>(runtime)(event, sel(runtime, c"deltaY"));
-            let delta = WHEEL
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get_or_insert_with(Wheel::default)
-                .turn(lines);
-            if delta != 0 {
-                deliver(MacInput::Wheel { delta });
+            // 横着的：Mac 的 deltaX 往左是正，Windows 往右是正（文档「WM_MOUSEHWHEEL」）
+            for (across, name, sign) in [(false, c"deltaY", 1.0), (true, c"deltaX", -1.0)] {
+                let lines = send::<extern "C" fn(Id, Id) -> f64>(runtime)(event, sel(runtime, name)) * sign;
+                let delta = WHEEL.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[usize::from(across)]
+                    .get_or_insert_with(Wheel::default)
+                    .turn(lines);
+                if delta != 0 {
+                    deliver(MacInput::Wheel { delta, across });
+                }
             }
             true
         }
@@ -1332,10 +1493,27 @@ unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
     }
 }
 
+/// 程序正拖着窗口走（[`crate::calls`] 的拖动循环）
+static FOLLOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// 拖动开始、结束：这时鼠标事件的位置看光标此刻在屏幕哪（[`screen_point`]）
+pub fn follow_cursor(on: bool) {
+    FOLLOW.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// 鼠标事件在 Windows 屏幕坐标的哪一点：`locationInWindow` 在窗口里（没有窗口时就是屏幕上的），换到屏幕上，再上下翻过来
+///
+/// 窗口正跟着光标走时（[`follow_cursor`]），事件里的位置是照窗口挪以前算的、换算用的却是挪以后的，两头对不上会来回抖，
+/// 看光标此刻在哪（`NSEvent.mouseLocation`，屏幕坐标）
 ///
 /// 安全：在主线程上，`event` 是鼠标事件
 unsafe fn screen_point(runtime: &Runtime, event: Id) -> (i32, i32) {
+    if FOLLOW.load(std::sync::atomic::Ordering::Relaxed) {
+        let at =
+            send::<extern "C" fn(Id, Id) -> Point>(runtime)(class(runtime, c"NSEvent"), sel(runtime, c"mouseLocation"));
+        let (x, y) = windows_point(runtime, at);
+        return (x.floor() as i32, y.floor() as i32);
+    }
     let at = send::<extern "C" fn(Id, Id) -> Point>(runtime)(event, sel(runtime, c"locationInWindow"));
     let window = object(runtime, event, c"window");
     let at = if window.is_null() {
@@ -1594,7 +1772,7 @@ fn play_fake_input(script: std::path::PathBuf) {
 
 /// 一张从上往下、0xRRGGBB 的画面换成 24 位 BMP 文件（BITMAPFILEHEADER、BITMAPINFOHEADER，文档「Bitmap Storage」：
 /// 一行行从下往上存，每行 BGR、补齐到 4 字节）
-fn bmp(width: usize, height: usize, pixels: &[u32]) -> Vec<u8> {
+pub(crate) fn bmp(width: usize, height: usize, pixels: &[u32]) -> Vec<u8> {
     let row = (width * 3).div_ceil(4) * 4;
     let image = row * height;
     let mut out = Vec::with_capacity(54 + image);

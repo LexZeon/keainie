@@ -17,18 +17,48 @@ pub fn this_mac_thread() -> u64 {
 pub fn process_started() -> u64 {
     static STARTED: OnceLock<u64> = OnceLock::new();
     *STARTED.get_or_init(|| {
-        // 安全：全是整数的结构
-        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-        let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
-        // 安全：给的是这个结构和它多大
-        let got =
-            unsafe { libc::proc_pidinfo(libc::getpid(), libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
-        if got == size {
-            base_nt::info::system_time_from_unix(info.pbi_start_tvsec as i64, info.pbi_start_tvusec as i64 * 1000)
-        } else {
-            base_nt::info::system_time(std::time::SystemTime::now())
-        }
+        started(std::process::id()).unwrap_or_else(|| base_nt::info::system_time(std::time::SystemTime::now()))
     })
+}
+
+/// Mac 进程号是 `mac` 的进程什么时候开始的（Windows 的系统时间）。已经结束的问不到
+pub fn started(mac: u32) -> Option<u64> {
+    // 安全：全是整数的结构
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
+    // 安全：给的是这个结构和它多大
+    let got = unsafe { libc::proc_pidinfo(mac as i32, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+    (got == size)
+        .then(|| base_nt::info::system_time_from_unix(info.pbi_start_tvsec as i64, info.pbi_start_tvusec as i64 * 1000))
+}
+
+/// 同一个用户的另一个进程用了多少 CPU：内核、用户。结束了、还没收尾的也问得到，收了尾的问不到。
+///
+/// `proc_pid_rusage`（libproc.h、sys/resource.h）数的是处理器的时钟走了几格，一秒几格看 `hw.tbfrequency`：
+/// Rosetta 里 `mach_timebase_info` 说一格是一纳秒，这几个数却没换算（在 M 系列上量过：1.214 秒答 29135983 格）
+pub fn cpu_of(mac: u32) -> Option<(u64, u64)> {
+    // 安全：全是整数的结构
+    let mut info: libc::rusage_info_v0 = unsafe { std::mem::zeroed() };
+    // 安全：给的是第 0 版的结构
+    if unsafe { libc::proc_pid_rusage(mac as i32, libc::RUSAGE_INFO_V0, (&raw mut info).cast()) } != 0 {
+        return None;
+    }
+    static FREQUENCY: OnceLock<u64> = OnceLock::new();
+    let frequency = *FREQUENCY.get_or_init(|| {
+        let (mut hertz, mut size) = (0u64, std::mem::size_of::<u64>());
+        // 安全：给的是 8 个字节的地方和它多大
+        let got = unsafe {
+            libc::sysctlbyname(c"hw.tbfrequency".as_ptr(), (&raw mut hertz).cast(), &mut size, std::ptr::null_mut(), 0)
+        };
+        // 问不到：英特尔处理器上一格是一纳秒
+        if got == 0 && hertz != 0 {
+            hertz
+        } else {
+            1_000_000_000
+        }
+    });
+    let hundreds = |count: u64| (u128::from(count) * 10_000_000 / u128::from(frequency)) as u64;
+    Some((hundreds(info.ri_system_time), hundreds(info.ri_user_time)))
 }
 
 /// 100 纳秒为单位
@@ -75,6 +105,146 @@ pub fn thread_cpu(thread: u64) -> (u64, u64) {
     (t(info.system_time), t(info.user_time))
 }
 
+/// 一条 Mac 线程到现在用了多少纳秒 CPU（`thread_info` 的 THREAD_EXTENDED_INFO，mach/thread_info.h：用户、内核时间，纳秒）；
+/// 比 [`thread_cpu`] 细（那个是微秒），问不到答 0
+pub fn thread_nanoseconds(thread: u64) -> u64 {
+    if thread == 0 {
+        return 0;
+    }
+    // 安全：全是整数的结构
+    let mut info: libc::thread_extended_info = unsafe { std::mem::zeroed() };
+    let mut count = libc::THREAD_EXTENDED_INFO_COUNT;
+    // 安全：给的是这个结构和它有几个 integer_t 大
+    #[allow(deprecated)] // libc 建议换 mach2，这里只用这一个
+    let ok = unsafe {
+        libc::thread_info(
+            thread as libc::mach_port_t,
+            libc::THREAD_EXTENDED_INFO as u32,
+            (&raw mut info).cast(),
+            &mut count,
+        )
+    };
+    if ok != libc::KERN_SUCCESS {
+        return 0;
+    }
+    info.pth_user_time.wrapping_add(info.pth_system_time)
+}
+
+/// 整个进程到现在用了多少纳秒 CPU（man clock_gettime 的 CLOCK_PROCESS_CPUTIME_ID）
+pub fn process_nanoseconds() -> u64 {
+    // 安全：全是整数的结构
+    let mut time: libc::timespec = unsafe { std::mem::zeroed() };
+    // 安全：给的是一个 timespec
+    if unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &mut time) } != 0 {
+        return 0;
+    }
+    time.tv_sec as u64 * 1_000_000_000 + time.tv_nsec as u64
+}
+
+/// CPU 时间换成周期（文档「QueryThreadCycleTime」「QueryProcessCycleTime」：说明数是处理器周期，别拿它换算时间）。
+/// 一纳秒几个周期看这个进程到头一回问为止用掉的（`proc_pid_rusage` 的 ri_cycles，libproc.h、sys/resource.h），问不到当 3；
+/// 只算一回，以后一直用它：两次相减不会倒着走，线程加起来和进程对得上
+pub fn cycles(nanoseconds: u64) -> u64 {
+    /// 每 1024 纳秒几个周期
+    static RATE: OnceLock<u64> = OnceLock::new();
+    let rate = *RATE.get_or_init(|| {
+        // 安全：全是整数的结构
+        let mut usage: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
+        // 安全：要第 4 版，给的就是第 4 版的结构
+        let ok = unsafe { libc::proc_pid_rusage(libc::getpid(), libc::RUSAGE_INFO_V4, (&raw mut usage).cast()) };
+        let spent = process_nanoseconds();
+        if ok != 0 || spent < 1_000_000 {
+            return 3 << 10;
+        }
+        ((u128::from(usage.ri_cycles) << 10) / u128::from(spent)).clamp(1 << 9, 8 << 10) as u64
+    });
+    ((u128::from(nanoseconds) * u128::from(rate)) >> 10) as u64
+}
+
+/// 让 Mac 照 Windows 的绝对优先级排这条线程：`thread_policy_set` 的 THREAD_PRECEDENCE_POLICY（mach/thread_policy.h，公开接口）——
+/// 同一个进程里的线程谁先谁后，普通（8）是 0，高的加、低的减。量过（12 核、24 条抢着算的线程）：高 2 级的那条拿到整个核
+/// （别的只有三成多），低 7 级的比别的少四成；没人抢时快慢一样。不动 QoS：调低不等于赶到慢核上去，
+/// Windows 上没别的活时低优先级的线程照样跑满（文档「Scheduling Priorities」）。答成没成
+pub fn set_importance(thread: u64, priority: i32) -> bool {
+    const NORMAL: i32 = 8;
+    let importance = priority - NORMAL;
+    match importance_of(thread) {
+        None => return false,
+        // 设一回这条线程就不归 QoS 管了：本来就是这么排的不动它
+        Some(now) if now == importance => return true,
+        Some(_) => {}
+    }
+    let mut policy = libc::thread_precedence_policy { importance };
+    // 安全：交自己栈上的一个结构，个数是它的
+    let status = unsafe {
+        libc::thread_policy_set(
+            thread as libc::mach_port_t,
+            libc::THREAD_PRECEDENCE_POLICY as _,
+            (&raw mut policy).cast(),
+            libc::THREAD_PRECEDENCE_POLICY_COUNT,
+        )
+    };
+    status == libc::KERN_SUCCESS
+}
+
+/// 现在设成多少（没设过是 0）；问不到答 None
+fn importance_of(thread: u64) -> Option<i32> {
+    if thread == 0 {
+        return None;
+    }
+    let mut policy = libc::thread_precedence_policy { importance: 0 };
+    let mut count = libc::THREAD_PRECEDENCE_POLICY_COUNT;
+    let mut default = 0;
+    // 安全：给的都是自己栈上的，个数是这个结构的
+    let status = unsafe {
+        libc::thread_policy_get(
+            thread as libc::mach_port_t,
+            libc::THREAD_PRECEDENCE_POLICY as _,
+            (&raw mut policy).cast(),
+            &mut count,
+            &mut default,
+        )
+    };
+    (status == libc::KERN_SUCCESS).then_some(policy.importance)
+}
+
+/// 每个处理器从开机到现在空着、内核、用户用了多少（100 纳秒）：`host_processor_info` 的 PROCESSOR_CPU_LOAD_INFO（mach/processor_info.h），
+/// 一格是一个时钟滴答（man sysconf 的 _SC_CLK_TCK，一秒 100 个）。让位的（nice）算用户的。问不到答空的
+pub fn processors() -> Vec<(u64, u64, u64)> {
+    let mut count = 0;
+    let mut info: libc::processor_info_array_t = std::ptr::null_mut();
+    let mut words = 0;
+    // 安全：三个地方都是自己栈上的；拿到的数组照文档用完还掉
+    unsafe {
+        #[allow(deprecated)] // libc 建议换 mach2，这里只用这几个
+        let host = libc::mach_host_self();
+        if libc::host_processor_info(host, libc::PROCESSOR_CPU_LOAD_INFO, &mut count, &mut info, &mut words)
+            != libc::KERN_SUCCESS
+            || info.is_null()
+        {
+            return Vec::new();
+        }
+        let all = std::slice::from_raw_parts(info.cast::<u32>(), words as usize);
+        let unit = 10_000_000 / libc::sysconf(libc::_SC_CLK_TCK).max(1) as u64;
+        let out = all
+            .as_chunks::<{ libc::CPU_STATE_MAX as usize }>()
+            .0
+            .iter()
+            .map(|c| {
+                let at = |state: i32| u64::from(c[state as usize]) * unit;
+                (
+                    at(libc::CPU_STATE_IDLE),
+                    at(libc::CPU_STATE_SYSTEM),
+                    at(libc::CPU_STATE_USER) + at(libc::CPU_STATE_NICE),
+                )
+            })
+            .collect();
+        #[allow(deprecated)]
+        libc::vm_deallocate(libc::mach_task_self(), info as libc::vm_address_t, words as usize * 4);
+        out
+    }
+}
+
 /// KERNEL_USER_TIMES 的四格：建的时刻、退出的时刻（还在跑是 0，真 Windows 的 /times 的 exit=0）、内核、用户
 pub fn bytes(created: u64, exited: u64, (kernel, user): (u64, u64)) -> [u8; 32] {
     let mut out = [0; 32];
@@ -104,6 +274,57 @@ mod tests {
         assert!(k + u > 0, "这条线程刚算过");
         assert!(k + u <= kernel + user + 10_000, "一条线程不比整个进程多");
         assert_eq!(thread_cpu(0), (0, 0));
+    }
+
+    /// 按进程号问自己，和 getrusage 说的差不多（换算错了会差几十倍）
+    #[test]
+    fn another_process_is_measured_in_the_same_units() {
+        let mut x = 0u64;
+        for i in 0..60_000_000u64 {
+            x = x.wrapping_add(std::hint::black_box(i) * i);
+        }
+        std::hint::black_box(x);
+        let me = std::process::id();
+        let (asked, own) = (cpu_of(me).unwrap(), process_cpu());
+        let (asked, own) = (asked.0 + asked.1, own.0 + own.1);
+        assert!(asked.abs_diff(own) < own / 4 + 200_000, "{asked} 和 {own}");
+        assert_eq!(started(me), Some(process_started()));
+        // 这个号上没有进程
+        assert_eq!((started(0x3fff_ffff), cpu_of(0x3fff_ffff)), (None, None));
+    }
+
+    #[test]
+    fn cycles_and_processor_times_move_forward() {
+        let me = this_mac_thread();
+        let (a, whole) = (thread_nanoseconds(me), process_nanoseconds());
+        let mut x = 1u64;
+        for i in 0..5_000_000u64 {
+            x = std::hint::black_box(x.wrapping_mul(i | 1));
+        }
+        let b = thread_nanoseconds(me);
+        assert!(b > a, "{a} {b}");
+        assert!(process_nanoseconds() >= whole + (b - a) / 2);
+        assert!(cycles(b) > cycles(a) && cycles(b - a) >= (b - a) / 2, "{} 纳秒算成 {} 个周期", b - a, cycles(b - a));
+        assert_eq!(thread_nanoseconds(0), 0);
+        let all = processors();
+        assert!(!all.is_empty());
+        assert!(all.iter().any(|p| p.0 > 0) && all.iter().any(|p| p.2 > 0));
+    }
+
+    /// 调高、调低以后 Mac 那边记的真的变了；不用变的不去动
+    #[test]
+    fn importance_reaches_the_mac_scheduler() {
+        std::thread::spawn(|| {
+            let me = this_mac_thread();
+            assert_eq!(importance_of(me), Some(0));
+            for (priority, want) in [(8, 0), (15, 7), (1, -7), (8, 0)] {
+                assert!(set_importance(me, priority));
+                assert_eq!(importance_of(me), Some(want), "优先级 {priority}");
+            }
+            assert!(!set_importance(0, 8));
+        })
+        .join()
+        .unwrap();
     }
 
     #[test]

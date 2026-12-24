@@ -47,7 +47,7 @@ jobs:
       matrix:
         os: [windows-2022, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     defaults:
       run:
         shell: bash
@@ -98,12 +98,10 @@ jobs:
           tools/nt-answers/answers.sh build-single single.dll
           ./answers.exe single single.dll | tr -d '\r' > single.tsv
           test -s single.tsv
-          # 拿探针自己这个 exe 当样本的几道，要在主线程上问的启动时的内存（start_），要接异常的保护页（guard_touch_），
-          # 要开线程、建互斥体信号量的（第四十六批 q_sync.h：mutant_、kernel32_abandoned、semaphore_），
-          # 进程、线程、令牌、系统信息一批（q_procinfo.h，手册轮次账 v5-3：看自己进程的状态、开线程），
-          # 要用 kernel32 建文件、文件夹的真程序文件题（q_fileinfo.h：basic_、rename，ADR 0241；q_eof.h：eof_、alloc_，ADR 0243；q_shm.h、q_xproc.h：shm_、killed_child，ADR 0244；q_share.h：share_、other_process_share、while_share，ADR 0245），只有「整卷」有
-          later='^((NtCreateSection/image|NtMapViewOfSection/(running_image|image_(first|second)_view(_header|_pointer)?|image_tail_after_virtual_size))[[:space:]]|NtQueryVirtualMemory/start_|NtProtectVirtualMemory/guard_touch_|NtWaitForSingleObject/(mutant_|kernel32_abandoned|semaphore_)|NtQueryInformationFile/basic_|NtSetInformationFile/(rename|eof_|alloc_|shm_|killed_child|share_|dispose_)|NtCreateFile/(killed_child|share_|other_process_share)|NtOpenFile/share_|NtQueryVolumeInformationFile/cap|NtQueryAttributesFile/while_share|NtReadFile/shm_|(NtCreateSection|NtMapViewOfSection)/shm_|(NtSetInformationFile|NtCreateFile|NtOpenFile)/basic_|NtSetInformationFile/(dispose2_|link_)|NtSetInformationFile/link2_|NtQueryInformationFile/name_|NtQueryInformationFile/(internal|ea|access|mode|alignment|network|tag|id|stat|statlx|all|case)_|NtQueryVolumeInformationFile/(volume|attribute)_|fastfail/|TimerResolution/|Named/|NtQueryInformationProcess/(times|debug_port|wow64|hard_error_mode|image)|NtQueryInformationThread/(times|name)|NtSetInformation(Process|Thread)/)'
-          diff <(sort single.tsv) <(grep -F -f <(cut -d/ -f1 single.tsv | sort -u | sed 's|$|/|') first.tsv | grep -vE "$later" | sort)
+          # 单题答出来的每一行，都要和整卷里同名的那一行一样。只在整卷里问的（要主线程、要开子进程、要 kernel32 的）单题里本来就没有，
+          # 不用列名单。单题少答了也要看得出来：道数不许比记着的少
+          diff <(sort single.tsv) <(awk -F'\t' 'NR == FNR { asked[$1]; next } $1 in asked' single.tsv first.tsv | sort)
+          [ "$(wc -l < single.tsv)" -ge 1352 ] || { echo "::error::单题只答了 $(wc -l < single.tsv) 道，少于 1352"; exit 1; }
           echo "单题 $(wc -l < single.tsv) 道，和整卷一样"
       - name: 启动时拿到的东西（start.h，不算分）
         run: |
@@ -116,11 +114,18 @@ jobs:
       - name: 开窗口（window.c，探路，不算分，ADR 0214）
         # 运行器能不能开窗口、窗口过程收到哪些消息；跑两遍看次序稳不稳。程序自己 20 秒没完就退出，这一步不拦后面的
         continue-on-error: true
-        timeout-minutes: 7  # 探路的一步卡住只丢这一步（ADR 0279：结束会话第一版卡了 15 分钟，整个任务被杀）；两遍各最多 150 秒（看门狗），弹出菜单题加了以后一遍约 100 秒
+        timeout-minutes: 15  # 探路的一步卡住只丢这一步（ADR 0279：结束会话第一版卡了 15 分钟，整个任务被杀）；两遍、每遍两半，一半最多 200 秒（看门狗）
         run: |
           CC=gcc tools/nt-answers/answers.sh build-window window.exe
-          ./window.exe | tr -d '\r' > window.tsv || true
-          ./window.exe | tr -d '\r' > window2.tsv || true
+          # 整卷分两半（window.c 的 first、rest），一半一个进程；接起来、看哪一半没跑完用 halves.sh
+          for pass in window window2; do
+            for half in first rest; do
+              code=0
+              ./window.exe $half | tr -d '\r' > $pass-$half.out || code=${PIPESTATUS[0]}
+              echo "$code" > $pass-$half.code
+            done
+            tools/nt-answers/halves.sh $pass > $pass.tsv 2> short.txt || sed "s/^/::warning::【窗口题没跑完】${pass}：/" short.txt
+          done
           echo "==== 答案 window ${{ matrix.os }} ===="
           cat window.tsv
           echo "==== 答案结束 ===="

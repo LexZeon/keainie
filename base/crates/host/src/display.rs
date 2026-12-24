@@ -125,6 +125,34 @@ pub fn refresh_rates() -> Vec<u32> {
     rates
 }
 
+type SecondsSince = unsafe extern "C" fn(i32, u32) -> f64;
+
+/// 整个 Mac 多少毫秒没有键盘鼠标的输入了（GetLastInputInfo）：苹果公开的 `CGEventSourceSecondsSinceLastEventType`，
+/// 这个登录会话的（kCGEventSourceStateCombinedSessionState 是 0）、随便哪种输入（kCGAnyInputEventType 是全 1）。
+/// 只问过了多久，不要权限；问不到的当 0（刚有过）
+pub fn idle_milliseconds() -> u32 {
+    static FOUND: OnceLock<Option<usize>> = OnceLock::new();
+    let found = FOUND.get_or_init(|| {
+        // 安全：路径、名字是 0 结尾的字符串；打开的框架一直不关
+        let address = unsafe {
+            let library = libc::dlopen(FRAMEWORK.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL);
+            if library.is_null() {
+                return None;
+            }
+            libc::dlsym(library, c"CGEventSourceSecondsSinceLastEventType".as_ptr())
+        };
+        (!address.is_null()).then_some(address as usize)
+    });
+    let Some(address) = *found else { return 0 };
+    // 安全：这个地址是 CoreGraphics 导出的同名函数，签名照苹果的文档
+    let seconds = unsafe { std::mem::transmute::<*mut c_void, SecondsSince>(address as *mut c_void)(0, u32::MAX) };
+    if seconds.is_finite() && seconds > 0.0 {
+        (seconds * 1000.0) as u32
+    } else {
+        0
+    }
+}
+
 /// 显示器的编号，主显示器在最前面（和 [`ask`] 的次序一样）
 fn ordered_ids() -> Option<Vec<u32>> {
     let (list, _, main) = functions()?;
@@ -196,6 +224,11 @@ fn show_on() -> bool {
 
 /// 屏幕和一个个显示器（主显示器在最前面）
 fn ask() -> Option<(Screen, Vec<Rect>)> {
+    // 不开窗口、画面自己存着看的时候（[`crate::calls::stage`]）：一台 1920×1080 的，和这台 Mac 接着什么无关
+    if crate::calls::stage::on() {
+        let primary = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
+        return Some((Screen { primary, work: primary, all: primary, monitors: 1 }, vec![primary]));
+    }
     let (screen, rects) = ask_all()?;
     if one_display() {
         // 挪到别的屏上时，程序看到的那台就是那块屏那么大，左上角在 (0, 0)

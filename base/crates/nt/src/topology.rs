@@ -117,6 +117,74 @@ pub fn records(topology: &Topology, relationship: u32, wide: bool) -> Option<Vec
     Some(out.bytes)
 }
 
+/// 查系统信息第 73 类（文档「GetLogicalProcessorInformation」「SYSTEM_LOGICAL_PROCESSOR_INFORMATION」），64 位一条 32 字节：
+/// 掩码、关系、空 4 个字节、16 字节的内容（核是 Flags，节点是号，缓存是 CACHE_DESCRIPTOR：级、几路、行多大、多大、种类）。
+/// 只有核、节点、缓存、封装四种关系；头一条是核（真 Windows 的 NtQuerySystemInformation/processors 的 first_relation=0）
+pub fn old_records(topology: &Topology) -> Vec<u8> {
+    let mut out = Vec::new();
+    for relationship in [RELATION_PROCESSOR_CORE, RELATION_CACHE, RELATION_NUMA_NODE, RELATION_PROCESSOR_PACKAGE] {
+        let all = records(topology, relationship, true).unwrap_or_default();
+        let mut rest = &all[..];
+        // 从新格式的记录里拿：开头是关系、整条多大，内容的末尾是 GROUP_AFFINITY（掩码在倒数第 16 字节）
+        while let Some((head, _)) = rest.split_first_chunk::<8>() {
+            let size = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
+            if size < 24 || size > rest.len() {
+                break;
+            }
+            let (record, after) = rest.split_at(size);
+            rest = after;
+            out.extend_from_slice(&record[size - 16..size - 8]);
+            out.extend_from_slice(&relationship.to_le_bytes());
+            out.extend_from_slice(&[0; 4]);
+            let mut body = [0u8; 16];
+            match relationship {
+                RELATION_PROCESSOR_CORE => body[0] = record[8],
+                RELATION_CACHE => body[..12].copy_from_slice(&record[8..20]),
+                _ => {}
+            }
+            out.extend_from_slice(&body);
+        }
+    }
+    out
+}
+
+/// 查系统信息 Ex 第 175 类（文档「GetSystemCpuSetInformation」「SYSTEM_CPU_SET_INFORMATION」），一个处理器 32 字节：多大、种类 0、
+/// 号（从 0x100 起，真 Windows 的 NtQuerySystemInformationEx/cpu_sets：id0=100 id1=101）、组、在组里第几个、在哪个核、和谁共用最外层缓存
+/// （都用那一伙里头一个处理器的号）、节点、多快的一档（越大越快）、几个标志（没有）、保留、标签
+pub fn cpu_sets(topology: &Topology) -> Vec<u8> {
+    const FIRST_ID: u32 = 0x100;
+    let (mut out, mut first) = (Vec::new(), 0);
+    for (class, level) in topology.levels.iter().enumerate() {
+        let per = level.threads_per_core.max(1);
+        let share = level.cores_per_l2.clamp(1, level.cores.max(1)) * per;
+        for i in 0..level.cores * per {
+            let processor = first + i;
+            if processor >= 64 {
+                return out;
+            }
+            let cache = if topology.l3 != 0 { 0 } else { first + i / share * share };
+            for word in [0x20u32, 0, FIRST_ID + processor] {
+                out.extend_from_slice(&word.to_le_bytes());
+            }
+            out.extend_from_slice(&[
+                0,
+                0,
+                processor as u8,
+                (first + i / per * per) as u8,
+                cache as u8,
+                0,
+                class as u8,
+                0,
+            ]);
+            // 调度的档（文档：同一伙里越大越先用）和快慢的档一样
+            out.extend_from_slice(&u32::from(class as u8).to_le_bytes());
+            out.extend_from_slice(&[0; 8]);
+        }
+        first += level.cores * per;
+    }
+    out
+}
+
 /// 从 `first` 起连着 `n` 个处理器的掩码
 fn mask(first: u32, n: u32) -> u64 {
     let ones = if n >= 64 { u64::MAX } else { (1u64 << n) - 1 };
@@ -187,6 +255,15 @@ impl Records {
         body.extend(self.affinity(mask));
         self.push(RELATION_GROUP, &body);
     }
+}
+
+/// 支持哪些处理器的程序：每种 4 个字节，低 16 位是文档「IMAGE_FILE_MACHINE_*」，往上依次是内核能跑、程序能跑、
+/// 是这台机器自己的、问的那个进程就是它，最后 4 个 0（tools/nt-answers/chromium/objtype.c 的 OT/machines_40：x64 是 F8664；
+/// 没说哪个进程的少最后那一位，machines_null_process）。真 Windows 还有一条 12014C（32 位程序，经 WOW64），我们跑不了 32 位的，
+/// 不说能跑
+pub fn machines(of_a_process: bool) -> Vec<u8> {
+    let amd64 = 0x7_8664 | if of_a_process { 1 << 19 } else { 0 };
+    [amd64, 0u32].iter().flat_map(|m| m.to_le_bytes()).collect()
 }
 
 #[cfg(test)]
@@ -261,6 +338,28 @@ mod tests {
         assert_eq!(l2, vec![0xf, 0xf0, 0xf00]);
         assert_eq!(u32::from_le_bytes(c[0].2[4..8].try_into().unwrap()), 64 << 10, "头一块是慢核的一级数据");
         assert_eq!(u32::from_le_bytes(c[0].2[8..12].try_into().unwrap()), CACHE_DATA);
+    }
+
+    #[test]
+    fn the_old_records_and_the_cpu_sets_cover_every_processor() {
+        let t = two_levels();
+        let old = old_records(&t);
+        assert_eq!(old.len(), 32 * (12 + 27 + 1 + 1));
+        let field = |i: usize, at: usize| u64::from_le_bytes(old[i * 32 + at..i * 32 + at + 8].try_into().unwrap());
+        assert_eq!((field(0, 0), field(0, 8)), (1, 0), "头一条是第 0 个核");
+        assert_eq!(field(12, 8), u64::from(RELATION_CACHE));
+        assert_eq!(
+            old[12 * 32 + 16..12 * 32 + 28],
+            [1, ASSOCIATIVITY, 64, 0, 0, 0, 1, 0, 2, 0, 0, 0],
+            "慢核的一级数据 64 KB"
+        );
+        assert_eq!((field(39, 0), field(39, 8)), (0xfff, u64::from(RELATION_NUMA_NODE)));
+        assert_eq!((field(40, 0), field(40, 8)), (0xfff, u64::from(RELATION_PROCESSOR_PACKAGE)));
+        let sets = cpu_sets(&t);
+        assert_eq!(sets.len(), 12 * 32);
+        assert_eq!(sets[..16], [0x20, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
+        // 第 9 个：第二伙快核里的（从 8 起共用二级缓存），快的那一档
+        assert_eq!(sets[9 * 32 + 8..9 * 32 + 20], [9, 1, 0, 0, 0, 0, 9, 9, 8, 0, 1, 0]);
     }
 
     #[test]

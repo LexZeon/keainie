@@ -1,0 +1,288 @@
+SD/section_none_low 00000000 4 full=F0007
+SD/section_none_00000001 00000000 1
+SD/section_none_00000002 00000000 2
+SD/section_none_00000004 00000000 4
+SD/section_none_00000006 00000000 6
+SD/section_none_00000007 00000000 7
+SD/section_none_000F001F 00000000 F001F
+SD/section_none_00020000 00000000 20000
+SD/section_none_00040000 00000000 40000
+SD/section_none_00080000 00000000 80000
+SD/section_none_00010000 00000000 10000
+SD/section_none_00060000 00000000 60000
+SD/section_none_00020002 00000000 20002
+SD/section_none_80000000 00000000 20005
+SD/section_none_40000000 00000000 20002
+SD/section_none_10000000 00000000 F001F
+SD/section_none_02000000 00000000 0
+SD/section_none_00100000 00000000 100000
+SD/section_none_01000000 00000000 1000000
+SD/section_none_00000000 00000000 0
+SD/query_section_none_7 00000000 control=8000 owner=0 group=0 dacl=0
+SD/query_section_none_4 00000000 control=8000 owner=0 group=0 dacl=0
+SD/query_section_none_1 00000000 control=8000 owner=0 group=0 dacl=0
+SD/query_section_none_10 00000000 control=8000 owner=0 group=0 dacl=0
+SD/event_none_low 00000000 100000 full=1F0003
+SD/event_none_00000001 00000000 1
+SD/event_none_00000002 00000000 2
+SD/event_none_00000003 00000000 3
+SD/event_none_00100000 00000000 100000
+SD/event_none_00100002 00000000 100002
+SD/event_none_001F0003 00000000 1F0003
+SD/event_none_00020000 00000000 20000
+SD/event_none_00040000 00000000 40000
+SD/event_none_00080000 00000000 80000
+SD/event_none_80000000 00000000 20001
+SD/event_none_40000000 00000000 20002
+SD/event_none_10000000 00000000 1F0003
+SD/event_none_02000000 00000000 0
+SD/event_none_00000000 00000000 0
+SD/query_event_none_7 00000000 control=8000 owner=0 group=0 dacl=0
+SD/query_event_none_4 00000000 control=8000 owner=0 group=0 dacl=0
+SD/section_no_dacl_low 00000000 4 full=F0007
+SD/section_no_dacl_00000001 00000000 1
+SD/section_no_dacl_00000002 00000000 2
+SD/section_no_dacl_00000004 00000000 4
+SD/section_no_dacl_00000006 00000000 6
+SD/section_no_dacl_00000007 00000000 7
+SD/section_no_dacl_000F001F 00000000 F001F
+SD/section_no_dacl_00020000 00000000 20000
+SD/section_no_dacl_00040000 00000000 40000
+SD/section_no_dacl_00080000 00000000 80000
+SD/section_no_dacl_00010000 00000000 10000
+SD/section_no_dacl_00060000 00000000 60000
+SD/section_no_dacl_00020002 00000000 20002
+SD/section_no_dacl_80000000 00000000 20005
+SD/section_no_dacl_40000000 00000000 20002
+SD/section_no_dacl_10000000 00000000 F001F
+SD/section_no_dacl_02000000 00000000 0
+SD/section_no_dacl_00100000 C0000022 0
+SD/section_no_dacl_01000000 C0000061 0
+SD/section_no_dacl_00000000 00000000 0
+SD/query_section_no_dacl_7 00000000 control=8004 owner=1 group=1 dacl=1 aces=3 size_right=1
+SD/section_null_dacl_low 00000000 4 full=F0007
+SD/section_null_dacl_00000001 00000000 1
+SD/section_null_dacl_00000002 00000000 2
+SD/section_null_dacl_00000004 00000000 4
+SD/section_null_dacl_00000006 00000000 6
+SD/section_null_dacl_00000007 00000000 7
+SD/section_null_dacl_000F001F 00000000 F001F
+SD/section_null_dacl_00020000 00000000 20000
+SD/section_null_dacl_00040000 00000000 40000
+SD/section_null_dacl_00080000 00000000 80000
+SD/section_null_dacl_00010000 00000000 10000
+SD/section_null_dacl_00060000 00000000 60000
+SD/section_null_dacl_00020002 00000000 20002
+SD/section_null_dacl_80000000 00000000 20005
+SD/section_null_dacl_40000000 00000000 20002
+SD/section_null_dacl_10000000 00000000 F001F
+SD/section_null_dacl_02000000 00000000 0
+SD/section_null_dacl_00100000 00000000 100000
+SD/section_null_dacl_01000000 C0000061 0
+SD/section_null_dacl_00000000 00000000 0
+SD/query_section_null_dacl_7 00000000 control=8004 owner=1 group=1 dacl=0
+SD/section_empty_low 00000000 4 full=F0007
+SD/section_empty_00000001 C0000022 0
+SD/section_empty_00000002 C0000022 0
+SD/section_empty_00000004 00000000 4
+SD/section_empty_00000006 C0000022 0
+SD/section_empty_00000007 C0000022 0
+SD/section_empty_000F001F C0000022 0
+SD/section_empty_00020000 00000000 20000
+SD/section_empty_00040000 00000000 40000
+SD/section_empty_00080000 C0000022 0
+SD/section_empty_00010000 C0000022 0
+SD/section_empty_00060000 00000000 60000
+SD/section_empty_00020002 C0000022 0
+SD/section_empty_80000000 C0000022 0
+SD/section_empty_40000000 C0000022 0
+SD/section_empty_10000000 C0000022 0
+SD/section_empty_02000000 00000000 0
+SD/section_empty_00100000 C0000022 0
+SD/section_empty_01000000 C0000061 0
+SD/section_empty_00000000 00000000 0
+SD/section_empty_from_full_00000006 00000000 6
+SD/section_empty_from_full_000F001F C0000022 0
+SD/query_section_empty_7 00000000 control=8004 owner=1 group=1 dacl=1 aces=0 size_right=1
+SD/event_empty_low 00000000 100000 full=1F0003
+SD/event_empty_00000001 C0000022 0
+SD/event_empty_00000002 C0000022 0
+SD/event_empty_00000003 C0000022 0
+SD/event_empty_00100000 00000000 100000
+SD/event_empty_00100002 C0000022 0
+SD/event_empty_001F0003 C0000022 0
+SD/event_empty_00020000 00000000 20000
+SD/event_empty_00040000 00000000 40000
+SD/event_empty_00080000 C0000022 0
+SD/event_empty_80000000 C0000022 0
+SD/event_empty_40000000 C0000022 0
+SD/event_empty_10000000 C0000022 0
+SD/event_empty_02000000 00000000 0
+SD/event_empty_00000000 00000000 0
+SD/query_event_empty_7 00000000 control=8004 owner=1 group=1 dacl=1 aces=0 size_right=1
+SD/section_user_read_low 00000000 1 full=F0007
+SD/section_user_read_00000001 00000000 1
+SD/section_user_read_00000002 C0000022 0
+SD/section_user_read_00000004 00000000 4
+SD/section_user_read_00000006 C0000022 0
+SD/section_user_read_00000007 C0000022 0
+SD/section_user_read_000F001F C0000022 0
+SD/section_user_read_00020000 00000000 20000
+SD/section_user_read_00040000 00000000 40000
+SD/section_user_read_00080000 C0000022 0
+SD/section_user_read_00010000 C0000022 0
+SD/section_user_read_00060000 00000000 60000
+SD/section_user_read_00020002 C0000022 0
+SD/section_user_read_80000000 C0000022 0
+SD/section_user_read_40000000 C0000022 0
+SD/section_user_read_10000000 C0000022 0
+SD/section_user_read_02000000 00000000 0
+SD/section_user_read_00100000 C0000022 0
+SD/section_user_read_01000000 C0000061 0
+SD/section_user_read_00000000 00000000 0
+SD/query_section_user_read_7 00000000 control=8004 owner=1 group=1 dacl=1 aces=1 size_right=1
+SD/section_deny_write_low 00000000 1 full=F0007
+SD/section_deny_write_00000001 00000000 1
+SD/section_deny_write_00000002 C0000022 0
+SD/section_deny_write_00000004 00000000 4
+SD/section_deny_write_00000006 C0000022 0
+SD/section_deny_write_00000007 C0000022 0
+SD/section_deny_write_000F001F C0000022 0
+SD/section_deny_write_00020000 00000000 20000
+SD/section_deny_write_00040000 00000000 40000
+SD/section_deny_write_00080000 00000000 80000
+SD/section_deny_write_00010000 00000000 10000
+SD/section_deny_write_00060000 00000000 60000
+SD/section_deny_write_00020002 C0000022 0
+SD/section_deny_write_80000000 00000000 20005
+SD/section_deny_write_40000000 C0000022 0
+SD/section_deny_write_10000000 C0000022 0
+SD/section_deny_write_02000000 00000000 0
+SD/section_deny_write_00100000 C0000022 0
+SD/section_deny_write_01000000 C0000061 0
+SD/section_deny_write_00000000 00000000 0
+SD/section_allow_first_low 00000000 1 full=F0007
+SD/section_allow_first_00000001 00000000 1
+SD/section_allow_first_00000002 00000000 2
+SD/section_allow_first_00000004 00000000 4
+SD/section_allow_first_00000006 00000000 6
+SD/section_allow_first_00000007 00000000 7
+SD/section_allow_first_000F001F 00000000 F001F
+SD/section_allow_first_00020000 00000000 20000
+SD/section_allow_first_00040000 00000000 40000
+SD/section_allow_first_00080000 00000000 80000
+SD/section_allow_first_00010000 00000000 10000
+SD/section_allow_first_00060000 00000000 60000
+SD/section_allow_first_00020002 00000000 20002
+SD/section_allow_first_80000000 00000000 20005
+SD/section_allow_first_40000000 00000000 20002
+SD/section_allow_first_10000000 00000000 F001F
+SD/section_allow_first_02000000 00000000 0
+SD/section_allow_first_00100000 C0000022 0
+SD/section_allow_first_01000000 C0000061 0
+SD/section_allow_first_00000000 00000000 0
+SD/section_guests_low 00000000 1 full=F0007
+SD/section_guests_00000001 00000000 1
+SD/section_guests_00000002 C0000022 0
+SD/section_guests_00000004 C0000022 0
+SD/section_guests_00000006 C0000022 0
+SD/section_guests_00000007 C0000022 0
+SD/section_guests_000F001F C0000022 0
+SD/section_guests_00020000 00000000 20000
+SD/section_guests_00040000 00000000 40000
+SD/section_guests_00080000 C0000022 0
+SD/section_guests_00010000 C0000022 0
+SD/section_guests_00060000 00000000 60000
+SD/section_guests_00020002 C0000022 0
+SD/section_guests_80000000 C0000022 0
+SD/section_guests_40000000 C0000022 0
+SD/section_guests_10000000 C0000022 0
+SD/section_guests_02000000 00000000 0
+SD/section_guests_00100000 C0000022 0
+SD/section_guests_01000000 C0000061 0
+SD/section_guests_00000000 00000000 0
+SD/section_generic_read_low 00000000 2 full=F0007
+SD/section_generic_read_00000001 00000000 1
+SD/section_generic_read_00000002 00000000 2
+SD/section_generic_read_00000004 00000000 4
+SD/section_generic_read_00000006 C0000022 0
+SD/section_generic_read_00000007 C0000022 0
+SD/section_generic_read_000F001F C0000022 0
+SD/section_generic_read_00020000 00000000 20000
+SD/section_generic_read_00040000 00000000 40000
+SD/section_generic_read_00080000 C0000022 0
+SD/section_generic_read_00010000 C0000022 0
+SD/section_generic_read_00060000 00000000 60000
+SD/section_generic_read_00020002 C0000022 0
+SD/section_generic_read_80000000 00000000 20005
+SD/section_generic_read_40000000 C0000022 0
+SD/section_generic_read_10000000 C0000022 0
+SD/section_generic_read_02000000 00000000 0
+SD/section_generic_read_00100000 C0000022 0
+SD/section_generic_read_01000000 C0000061 0
+SD/section_generic_read_00000000 00000000 0
+SD/query_section_generic_read_7 00000000 control=8004 owner=1 group=1 dacl=1 aces=1 size_right=1
+SD/event_user_sync_low 00000000 100000 full=1F0003
+SD/event_user_sync_00000001 C0000022 0
+SD/event_user_sync_00000002 C0000022 0
+SD/event_user_sync_00000003 C0000022 0
+SD/event_user_sync_00100000 00000000 100000
+SD/event_user_sync_00100002 C0000022 0
+SD/event_user_sync_001F0003 C0000022 0
+SD/event_user_sync_00020000 00000000 20000
+SD/event_user_sync_00040000 00000000 40000
+SD/event_user_sync_00080000 C0000022 0
+SD/event_user_sync_80000000 C0000022 0
+SD/event_user_sync_40000000 C0000022 0
+SD/event_user_sync_10000000 C0000022 0
+SD/event_user_sync_02000000 00000000 0
+SD/event_user_sync_00000000 00000000 0
+SD/named_created 1 access=1F0003
+SD/named_open_sync 1 0
+SD/named_open_modify 0 5
+SD/named_create_again 0 5
+SD/set_empty 00000000
+SD/query_after_set_4 00000000 control=8004 owner=0 group=0 dacl=1 aces=0 size_right=1
+SD/after_set_full_00000002 00000000 2
+SD/after_set_low 00000000 100000 full=1F0003
+SD/after_set_00000001 C0000022 0
+SD/after_set_00000002 C0000022 0
+SD/after_set_00000003 C0000022 0
+SD/after_set_00100000 00000000 100000
+SD/after_set_00100002 C0000022 0
+SD/after_set_001F0003 C0000022 0
+SD/after_set_00020000 00000000 20000
+SD/after_set_00040000 00000000 40000
+SD/after_set_00080000 C0000022 0
+SD/after_set_80000000 C0000022 0
+SD/after_set_40000000 C0000022 0
+SD/after_set_10000000 C0000022 0
+SD/after_set_02000000 00000000 0
+SD/after_set_00000000 00000000 0
+SD/set_null 00000000
+SD/after_null_low 00000000 100000 full=1F0003
+SD/after_null_00000001 00000000 1
+SD/after_null_00000002 00000000 2
+SD/after_null_00000003 00000000 3
+SD/after_null_00100000 00000000 100000
+SD/after_null_00100002 00000000 100002
+SD/after_null_001F0003 00000000 1F0003
+SD/after_null_00020000 00000000 20000
+SD/after_null_00040000 00000000 40000
+SD/after_null_00080000 00000000 80000
+SD/after_null_80000000 00000000 20001
+SD/after_null_40000000 00000000 20002
+SD/after_null_10000000 00000000 1F0003
+SD/after_null_02000000 00000000 0
+SD/after_null_00000000 00000000 0
+SD/set_no_right C0000022
+SD/query_no_right_4 C0000022 need=21845
+SD/query_size C0000023 20
+SD/query_short C0000023 20
+SD/query_null_need C0000005
+SD/query_bad C0000008
+SD/query_process_10 00000000 control=8810 owner=0 group=0 dacl=0
+SD/query_process_4 00000000 control=8004 owner=0 group=0 dacl=1 aces=4 size_right=1
+SD/query_process_7 00000000 control=8004 owner=1 group=1 dacl=1 aces=4 size_right=1
+SD/query_token_10 00000000 control=8810 owner=0 group=0 dacl=0
+SD/query_token_7 00000000 control=8004 owner=1 group=1 dacl=1 aces=3 size_right=1

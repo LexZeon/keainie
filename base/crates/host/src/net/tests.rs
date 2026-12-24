@@ -1,0 +1,331 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+use super::*;
+use base_nt::completion::Completion;
+use base_nt::socket::{Connect, Receive, Watch, AF_INET, MSG_PEEK, SOCK_DGRAM};
+
+/// 一个套接字和占着的 fd
+struct Made {
+    socket: Arc<Socket>,
+    _fd: OwnedFd,
+}
+
+impl std::ops::Deref for Made {
+    type Target = Arc<Socket>;
+    fn deref(&self) -> &Arc<Socket> {
+        &self.socket
+    }
+}
+
+impl Drop for Made {
+    fn drop(&mut self) {
+        self.socket.close();
+    }
+}
+
+fn made(kind: i32) -> Made {
+    let fd = placeholder().unwrap();
+    let socket = Socket::new(fd.as_raw_fd());
+    socket.create(Create { family: AF_INET, kind, protocol: if kind == SOCK_STREAM { 6 } else { 17 } }).unwrap();
+    Made { socket, _fd: fd }
+}
+
+const LOCAL: Address = Address::V4 { port: [0; 2], ip: [127, 0, 0, 1] };
+
+/// 一次请求要写的地方：IO_STATUS_BLOCK、数据、标志
+struct Call {
+    iosb: Box<[u64; 2]>,
+    data: Vec<u8>,
+    flags: Box<u32>,
+    done: Arc<Event>,
+}
+
+impl Call {
+    fn new(size: usize) -> Call {
+        Call { iosb: Box::new([0x55; 2]), data: vec![0; size], flags: Box::new(0x77), done: Arc::default() }
+    }
+    fn request(&mut self) -> Request {
+        let at = self.iosb.as_mut_ptr() as u64;
+        Request::new(at, 0, Arc::new(Completion::default()), self.done.clone())
+    }
+    fn receive(&mut self, from: &Made, overlapped: bool, flags: u32) -> Status {
+        let buffer = Buffer { at: self.data.as_mut_ptr() as u64, length: self.data.len() as u32 };
+        let call = Receive { flags: &raw mut *self.flags as u64, overlapped, ..Default::default() };
+        let request = self.request();
+        from.receive(call, vec![buffer], flags, request)
+    }
+    fn send(&mut self, from: &Made, to: Option<Address>) -> Status {
+        let buffer = Buffer { at: self.data.as_ptr() as u64, length: self.data.len() as u32 };
+        let request = self.request();
+        from.send(vec![Segment::Program(buffer)], to, (0, true, false), request)
+    }
+    /// 等它做完，答状态和字节数
+    fn end(&self) -> (Status, u64) {
+        let until = Instant::now() + Duration::from_secs(5);
+        while !self.done.is_set() {
+            assert!(Instant::now() < until, "五秒还没做完");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        (Status(self.iosb[0] as u32), self.iosb[1])
+    }
+}
+
+fn sending(bytes: &[u8]) -> Call {
+    Call { data: bytes.to_vec(), ..Call::new(0) }
+}
+
+/// 听着的，和连着的两头（接的那头用 AcceptEx 的路，不用句柄表）
+fn pair() -> (Made, Made) {
+    let (listener, client, server) = (made(SOCK_STREAM), made(SOCK_STREAM), made(SOCK_STREAM));
+    let at = listener.bind(&LOCAL).unwrap();
+    listener.listen(5).unwrap();
+    let mut out = Box::new([0u8; 64]);
+    let (mut accept, mut connect) = (Call::new(0), Call::new(0));
+    let request = accept.request();
+    let into = (out.as_mut_ptr() as u64, 0, 32, 64);
+    assert_eq!(listener.accept_into(server.socket.clone(), into, request), Status::PENDING);
+    let request = connect.request();
+    connect_to(&client, at, request);
+    assert_eq!((accept.end(), connect.end().0), ((Status::SUCCESS, 0), Status::SUCCESS));
+    assert_eq!(client.peer(), Ok(at));
+    assert_eq!(server.peer(), client.name());
+    (client, server)
+}
+
+fn connect_to(socket: &Made, to: Address, request: Request) -> Status {
+    socket.connect(Connect { synchronous: true, address: to, data: Vec::new() }, request)
+}
+
+/// 回环在 Mac 上是另一条线程送的：等到看得见
+fn until(what: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(5);
+    while !what() {
+        assert!(Instant::now() < end, "五秒还没等到");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn seen(socket: &Made, want: u32) -> u32 {
+    socket.look(&mut socket.state(), want)
+}
+
+#[test]
+fn a_waiting_receive_ends_when_data_comes_and_an_early_one_at_once() {
+    let (client, server) = pair();
+    let mut call = Call::new(8);
+    assert_eq!(call.receive(&client, true, 0), Status::PENDING);
+    assert!(!call.done.is_set(), "挂着时文件不算触发");
+    assert_eq!(sending(b"hello").send(&server, None), Status::SUCCESS);
+    assert_eq!((call.end(), &call.data[..5]), ((Status::SUCCESS, 5), &b"hello"[..]));
+    assert_eq!(*call.flags, 0x77, "后来才收到的不写标志");
+    sending(b"xyz").send(&server, None);
+    until(|| seen(&client, flag::READ) != 0);
+    let mut call = Call::new(2);
+    assert_eq!((call.receive(&client, true, MSG_PEEK), call.end().1), (Status::SUCCESS, 2));
+    assert_eq!((call.receive(&client, false, 0), *call.flags, &call.data[..]), (Status::SUCCESS, 0, &b"xy"[..]));
+    assert_eq!(client.available(), Ok(1));
+}
+
+/// Net/over_own_close、close_under_recvfrom、udp_over_close
+#[test]
+fn closing_ends_what_was_waiting() {
+    let (client, _server) = pair();
+    let mut call = Call::new(8);
+    call.receive(&client, true, 0);
+    client.close();
+    assert_eq!(call.end(), (status::ABORTED, 0));
+    for (overlapped, status) in [(true, status::CANCELLED), (false, status::REQUEST_ABORTED)] {
+        let socket = made(SOCK_DGRAM);
+        socket.bind(&LOCAL).unwrap();
+        let mut call = Call::new(8);
+        assert_eq!(call.receive(&socket, overlapped, 0), Status::PENDING);
+        socket.close();
+        assert_eq!(call.end(), (status, 0));
+    }
+}
+
+/// Net/cancel、cancel_nothing、cancel_io
+#[test]
+fn cancelling_takes_only_the_one_asked_for() {
+    let (client, server) = pair();
+    let (mut one, mut two) = (Call::new(8), Call::new(8));
+    one.receive(&client, true, 0);
+    two.receive(&client, true, 0);
+    assert_eq!(client.cancel(Some(1), None), 0);
+    assert_eq!(client.cancel(None, Some(99)), 0, "不是那条线程提的");
+    assert_eq!(client.cancel(Some(one.iosb.as_ptr() as u64), None), 1);
+    assert_eq!(one.end(), (status::CANCELLED, 0));
+    sending(b"ok").send(&server, None);
+    assert_eq!(two.end(), (Status::SUCCESS, 2));
+}
+
+/// Net/afd_data_then_hup：还有没读的，也说对面不发了；还能写（Mac 一起问时不说）
+#[test]
+fn the_end_is_seen_while_data_is_left() {
+    let (client, server) = pair();
+    sending(b"a").send(&server, None);
+    let mut shut = Call::new(0);
+    let request = shut.request();
+    server.shutdown(1, request);
+    until(|| seen(&client, flag::HUP) != 0);
+    assert_eq!(seen(&client, 0x1ff), flag::READ | flag::HUP | flag::WRITE | flag::CONNECT);
+    let mut call = Call::new(8);
+    assert_eq!((call.receive(&client, true, 0), call.end().1), (Status::SUCCESS, 1));
+    assert_eq!((call.receive(&client, true, 0), call.end().1), (Status::SUCCESS, 0));
+    assert_eq!(sending(b"b").send(&server, None), status::SHUT_DOWN);
+}
+
+/// Net/afd_reset、reset_recv、reset_so_error、over_after_reset
+#[test]
+fn a_reset_is_remembered_unless_the_end_was_read() {
+    let hard = [1, 0, 0, 0];
+    let (client, server) = pair();
+    server.set_option(Opt::Linger, &hard).unwrap();
+    drop(server);
+    until(|| seen(&client, flag::RESET) != 0);
+    assert_eq!(seen(&client, 0x1ff), flag::RESET | flag::WRITE | flag::CONNECT);
+    for _ in 0..2 {
+        assert_eq!(Call::new(8).receive(&client, true, 0), status::RESET);
+    }
+    assert_eq!(client.option(Opt::Error), Ok(vec![0; 4]));
+    // 读到过末尾的，后来对面硬关也还是末尾
+    let (client, server) = pair();
+    server.set_option(Opt::Linger, &hard).unwrap();
+    let mut shut = Call::new(0);
+    let request = shut.request();
+    server.shutdown(1, request);
+    until(|| seen(&client, flag::HUP) != 0);
+    assert_eq!(Call::new(8).receive(&client, true, 0), Status::SUCCESS);
+    drop(server);
+    until(|| mac::ready(client.fd, libc::POLLOUT) & libc::POLLHUP != 0);
+    assert_eq!(Call::new(8).receive(&client, true, 0), Status::SUCCESS);
+}
+
+#[test]
+fn a_poll_waits_for_the_first_thing_and_times_out() {
+    let (client, server) = pair();
+    let watch = |flags: u32, timeout: i64, call: &mut Call| {
+        let asked = socket::Poll { timeout, exclusive: false, watches: vec![Watch { socket: 0x44, flags }] };
+        let out = (call.data.as_mut_ptr() as u64, call.data.len() as u32);
+        let request = call.request();
+        super::watch(&client, asked, vec![(0x44, flags, client.socket.clone())], out, request)
+    };
+    let mut call = Call::new(32);
+    assert_eq!(watch(flag::READ, i64::MAX, &mut call), Status::PENDING);
+    sending(b"a").send(&server, None);
+    assert_eq!(call.end(), (Status::SUCCESS, 32));
+    assert_eq!((call.data[8], call.data[16], call.data[24]), (1, 0x44, 1));
+    let mut call = Call::new(32);
+    assert_eq!(watch(flag::OOB, -100_000, &mut call), Status::PENDING);
+    assert_eq!((call.end(), call.data[8]), ((Status::TIMEOUT, 16), 0));
+    assert!(client.state().polls.is_empty(), "完了的不留着");
+}
+
+#[test]
+fn nobody_listening_is_told_and_can_be_tried_again() {
+    // 绑了没听的，Mac 不答（要等重传），所以先关掉
+    let at = made(SOCK_STREAM).bind(&LOCAL).unwrap();
+    let (listener, client) = (made(SOCK_STREAM), made(SOCK_STREAM));
+    let mut call = Call::new(0);
+    let request = call.request();
+    let status = match connect_to(&client, at, request) {
+        Status::PENDING => call.end().0,
+        status => status,
+    };
+    assert_eq!(status, status::REFUSED);
+    assert_eq!(client.option(Opt::Error), Ok(10061u32.to_le_bytes().to_vec()));
+    listener.bind(&at).unwrap();
+    listener.listen(1).unwrap();
+    let mut call = Call::new(0);
+    let request = call.request();
+    assert_eq!(connect_to(&client, at, request), Status::PENDING);
+    assert_eq!(call.end().0, Status::SUCCESS);
+}
+
+/// Net/udp_empty、udp_over_not_peer、udp_big
+#[test]
+fn datagrams_can_be_empty_and_go_to_someone_else_than_the_peer() {
+    let (a, b, c) = (made(SOCK_DGRAM), made(SOCK_DGRAM), made(SOCK_DGRAM));
+    let (at_a, at_c) = (a.bind(&LOCAL).unwrap(), c.bind(&LOCAL).unwrap());
+    let mut call = Call::new(0);
+    let request = call.request();
+    assert_eq!(connect_to(&b, at_a, request), Status::SUCCESS);
+    let mut got = Call::new(70000);
+    for (to, at) in [(None, &a), (Some(at_a), &a), (Some(at_c), &c)] {
+        for size in [0usize, 5, 65507] {
+            assert_eq!(sending(&vec![7; size]).send(&b, to), Status::SUCCESS);
+            got.done.reset();
+            got.receive(at, true, 0);
+            assert_eq!(got.end(), (Status::SUCCESS, size as u64));
+        }
+    }
+    assert_eq!(b.peer(), Ok(at_a), "对面没换");
+}
+
+/// Net/event_read 那一串：读过才再说一次
+#[test]
+fn an_event_is_told_once_until_the_program_reads() {
+    let (client, server) = pair();
+    let event = Arc::new(Event::new(true, false));
+    client.event_select(Some(event.clone()), flag::READ | flag::HUP).unwrap();
+    assert!(!event.is_set());
+    sending(b"abcd").send(&server, None);
+    until(|| event.is_set());
+    client.take_events(Some(&event)).unwrap();
+    sending(b"e").send(&server, None);
+    until(|| client.available() == Ok(5));
+    client.changed(0);
+    assert!(!event.is_set(), "没读过，不再说");
+    assert_eq!(Call::new(2).receive(&client, true, 0), Status::SUCCESS);
+    assert!(event.is_set(), "读了还有剩的，马上再说");
+    assert_eq!(client.set_nonblocking(false), Err(Status::INVALID_PARAMETER));
+}
+
+/// Net/opt_*、reuse_then_exclusive、reuse_over_plain
+#[test]
+fn options_know_their_kind_of_socket() {
+    let (stream, datagram) = (made(SOCK_STREAM), made(SOCK_DGRAM));
+    let one = 1u32.to_le_bytes();
+    assert_eq!(datagram.set_option(Opt::NoDelay, &one), Err(Status::INVALID_PARAMETER));
+    assert_eq!(stream.option(Opt::Broadcast), Err(Status::INVALID_PARAMETER));
+    assert_eq!(stream.option(Opt::ReceiveBuffer), Ok(0x20000u32.to_le_bytes().to_vec()));
+    stream.set_option(Opt::NoDelay, &[1]).unwrap();
+    assert_eq!(stream.option(Opt::NoDelay), Ok(one.to_vec()));
+    let at = stream.bind(&LOCAL).unwrap();
+    let other = made(SOCK_STREAM);
+    assert_eq!(other.bind(&at), Err(status::IN_USE));
+    other.set_option(Opt::ReuseAddress, &one).unwrap();
+    assert_eq!(other.set_option(Opt::ExclusiveAddress, &one), Err(Status::INVALID_PARAMETER));
+    assert_eq!(other.bind(&at), Err(Status::ACCESS_DENIED));
+}
+
+#[test]
+fn what_a_child_gets_survives_packing() {
+    let one = Carried {
+        create: Create { family: 23, kind: 2, protocol: 17 },
+        listening: false,
+        connected: true,
+        bound: true,
+        nonblocking: false,
+    };
+    assert_eq!(Carried::unpack(one.pack()), Some(one));
+    assert_eq!(Carried::unpack(0), None);
+    let listener = made(SOCK_STREAM);
+    listener.bind(&LOCAL).unwrap();
+    listener.listen(1).unwrap();
+    let there = Socket::arrived(listener.fd, listener.carried().unwrap());
+    assert_eq!(there.option(Opt::AcceptConn), Ok(1u32.to_le_bytes().to_vec()));
+    assert_eq!(there.name(), listener.name());
+}
+
+/// Net/recvmsg_control、recvmsg_cut
+#[test]
+fn control_data_is_put_the_windows_way() {
+    // Mac 的一条：长度 24、级别 IPPROTO_IP、IP_PKTINFO，网卡 1、本地地址、目的地址
+    let mut mac = [24u32, 0, 26, 1].map(u32::to_ne_bytes).concat();
+    mac.extend_from_slice(&[10, 0, 0, 9, 127, 0, 0, 1]);
+    let whole = mac::control(&mac, 128);
+    let want = [&24u64.to_le_bytes()[..], &[0; 4], &19u32.to_le_bytes(), &[127, 0, 0, 1], &[1, 0, 0, 0]].concat();
+    assert_eq!((whole.bytes, whole.cut, whole.needed), (want, false, 24));
+    let cut = mac::control(&mac, 8);
+    assert_eq!((cut.bytes.len(), cut.cut, cut.needed), (0, true, 24));
+}

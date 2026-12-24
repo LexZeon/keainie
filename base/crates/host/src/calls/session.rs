@@ -35,6 +35,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         })
     }
 
+    /// 插入符多久闪一下（毫秒）
+    pub(super) fn blink_time() -> u32 {
+        CARET_BLINK.load(Ordering::Relaxed)
+    }
+
     /// `NtUserGetCaretBlinkTime()`
     pub(super) fn caret_blink_time(&self, _: &Arguments) -> Status {
         Status(CARET_BLINK.load(Ordering::Relaxed))

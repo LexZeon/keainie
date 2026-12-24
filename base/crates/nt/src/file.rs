@@ -26,10 +26,29 @@ pub const FILE_ALL_ACCESS: u32 = 0x1F_01FF;
 
 /// 文档「NtCreateFile」的选项。
 pub const FILE_DIRECTORY_FILE: u32 = 0x1;
+/// 文件夹句柄的「列里面有什么」（文档「File Access Rights Constants」；和文件的 [`FILE_READ_DATA`] 是同一位）
+pub const FILE_LIST_DIRECTORY: u32 = 1;
 pub const FILE_SYNCHRONOUS_IO_ALERT: u32 = 0x10;
 pub const FILE_SYNCHRONOUS_IO_NONALERT: u32 = 0x20;
 pub const FILE_NON_DIRECTORY_FILE: u32 = 0x40;
 pub const FILE_DELETE_ON_CLOSE: u32 = 0x1000;
+/// 路径最后一段是重解析点（盘上的符号链接）的，开的是它自己，不跟到那头去（文档「NtCreateFile」；CreateFile 的
+/// FILE_FLAG_OPEN_REPARSE_POINT）。DeleteFile、RemoveDirectory、MoveFileEx、CreateHardLink、SetFileAttributes 都这样开，
+/// 所以动的是链接，不是那头（文档「Symbolic Link Effects on File Systems Functions」，真 Windows Server 2025 上一样一样问过）
+pub const FILE_OPEN_REPARSE_POINT: u32 = 0x20_0000;
+/// 文档「File Attribute Constants」：是重解析点。链接自己的属性里有这一位，那头的没有
+pub const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+/// 文档「Reparse Point Tags」：符号链接
+pub const IO_REPARSE_TAG_SYMLINK: u32 = 0xA000_000C;
+
+/// 重解析标记：盘上的重解析点只有符号链接一种，看属性就知道；不是的是 0（真 Windows 的第 35、68 类、列文件夹都这样）
+pub fn reparse_tag(attributes: u32) -> u32 {
+    if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        IO_REPARSE_TAG_SYMLINK
+    } else {
+        0
+    }
+}
 /// 文档「Standard Access Rights」
 const DELETE: u32 = 0x1_0000;
 
@@ -122,6 +141,17 @@ pub fn decide(disposition: Disposition, existing: Option<bool>) -> Result<(Actio
         (None, Create | OpenIf | OverwriteIf | Supersede) => Ok((Action::Make, FILE_CREATED)),
     }
 }
+
+/// 路径最后是一个指着文件、那头还没有的链接，要的又是文件夹：建新的答 C0000035，别的 C0000103（真 Windows Server 2025：
+/// 链接自己是文件，先比的是它）。不要文件夹的照没有办（[`decide`]），建就建在链接那头
+pub fn dangling(want: Want, disposition: Disposition) -> Result<(), Status> {
+    match (want, disposition) {
+        (Want::Folder, Disposition::Create) => Err(Status::OBJECT_NAME_COLLISION),
+        (Want::Folder, _) => Err(Status::NOT_A_DIRECTORY),
+        _ => Ok(()),
+    }
+}
+
 /// 文档列到的选项都在低 24 位，再往上的不认识
 const KNOWN_OPTIONS: u32 = 0x00FF_FFFF;
 /// 文档「NtCreateFile」的共享方式：FILE_SHARE_READ、FILE_SHARE_WRITE、FILE_SHARE_DELETE
@@ -226,9 +256,18 @@ pub trait Storage {
     fn peek(&self, _into: u64, _len: u32) -> Result<crate::control::Peeked, Status> {
         Err(Status::NOT_IMPLEMENTED)
     }
+    /// 是不是盘的根（`C:\`）
+    fn is_drive_root(&self) -> bool {
+        false
+    }
     /// 查文件的标准信息（第 5 类）。问过的只有普通文件、文件夹（第四十一批）；别的先答「还没做」。
     fn standard(&self) -> Result<Standard, Status> {
         Err(Status::NOT_IMPLEMENTED)
+    }
+    /// 命名管道的样子和现在的状态（第 24 类，[`crate::pipe::Facts::local`]）
+    /// 盘上的文件、文件夹答 C000000D，NUL 这样的设备没有这一类（PI/disk、folder、nul）
+    fn pipe_local(&self) -> Result<[u32; 10], Status> {
+        Err(Status::INVALID_INFO_CLASS)
     }
     /// 查文件的基本信息（第 4 类，文档「FILE_BASIC_INFORMATION」）：4 个时间、属性，再是 4 个字节的 0，一共 40 个字节。
     /// 管道、控制台这种还没问过，答「还没做」。
@@ -354,8 +393,11 @@ pub struct File<S> {
     listing: Mutex<crate::listing::Cursor>,
     /// 打开时给的 [`MODE_BITS`] 那几位（第 16 类，ADR 0294）。复制的句柄是同一个文件对象，答的一样
     mode: u32,
-    /// 关联的 IO 完成端口、通知方式（v5-22）
-    completion: crate::completion::Completion,
+    /// 关联的 IO 完成端口、通知方式（v5-22）。挂着的读写拿着它，不拿着文件：最后一个句柄关了文件照样关
+    completion: std::sync::Arc<crate::completion::Completion>,
+    /// 文件对象自己触发了没有（文档「Synchronous and Asynchronous I/O」：没给事件的异步读写可以等文件的句柄）：
+    /// 平时触发着，有读写挂着时不触发，做完又触发
+    signal: std::sync::Arc<crate::Event>,
 }
 
 impl<S> File<S> {
@@ -367,6 +409,15 @@ impl<S> File<S> {
             listing: Mutex::default(),
             mode: 0,
             completion: Default::default(),
+            signal: std::sync::Arc::new(crate::Event::new(false, true)),
+        }
+    }
+    /// 有异步读写没做完（真）、做完了（假，等这个句柄的要自己叫醒，[`crate::wait::changed`]）
+    pub fn set_busy(&self, busy: bool) {
+        if busy {
+            self.signal.reset();
+        } else {
+            self.signal.set();
         }
     }
     /// 控制台的话当输入端（标准输入，[`crate::console`]）；别的不变
@@ -384,8 +435,12 @@ impl<S> File<S> {
         self
     }
     /// 关联的 IO 完成端口（v5-22）
-    pub fn completion(&self) -> &crate::completion::Completion {
+    pub fn completion(&self) -> &std::sync::Arc<crate::completion::Completion> {
         &self.completion
+    }
+    /// 文件对象自己的触发状态
+    pub fn signal(&self) -> &std::sync::Arc<crate::Event> {
+        &self.signal
     }
     pub fn mode(&self) -> u32 {
         self.mode
@@ -402,6 +457,10 @@ impl<S> File<S> {
     }
     pub fn storage(&self) -> &S {
         &self.storage
+    }
+    /// 拿走里头的，重新包
+    pub fn into_storage(self) -> S {
+        self.storage
     }
     pub fn kind(&self) -> Kind {
         self.kind
@@ -424,8 +483,18 @@ pub struct Write {
 /// 成功时返回写了多少字节，由调用的人写进 IO_STATUS_BLOCK；出错时那里一个字节都不动
 /// （NtWriteFile/closed_leaves_iosb、null_buffer_leaves_iosb；后一题一台 Windows 11 桌面机会写，这里照服务器版）。异步的、带 APC 的还没做。
 pub fn write<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call: Write) -> Result<u32, Status> {
-    let Opened { object, access } = handles.get(call.file)?;
-    let Object::File(file) = object else { return Err(Status::OBJECT_TYPE_MISMATCH) };
+    write_found(handles.get(call.file).as_ref().map_err(|e| *e), handles, memory, call)
+}
+
+/// 同 [`write`]，句柄已经查过了（`found`）：查一次要拿锁、加减一次计数，读写是最常走的路，一次调用只查一遍
+pub fn write_found<H: Host>(
+    found: Result<&Opened<Object<H>>, Status>,
+    handles: &Handles<Object<H>>,
+    memory: &impl Memory,
+    call: Write,
+) -> Result<u32, Status> {
+    let Opened { object, access } = found?;
+    let (Object::File(file), access) = (object, *access) else { return Err(Status::OBJECT_TYPE_MISMATCH) };
     // 管道的 0x4 是「再开一个同名管道」，不是追加（NtWriteFile/pipe_append_only）
     let enough = match file.kind {
         Kind::Disk { .. } => FILE_WRITE_DATA | FILE_APPEND_DATA,
@@ -503,12 +572,22 @@ pub struct Done {
 ///
 /// 出错时 IO_STATUS_BLOCK 一个字节都不动，见 [`Done`]。管道、控制台、文件夹还没问过。
 pub fn read<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call: Read) -> Result<Done, Status> {
+    read_found(handles.get(call.file).as_ref().map_err(|e| *e), handles, memory, call)
+}
+
+/// 同 [`read`]，句柄已经查过了（`found`），见 [`write_found`]
+pub fn read_found<H: Host>(
+    found: Result<&Opened<Object<H>>, Status>,
+    handles: &Handles<Object<H>>,
+    memory: &impl Memory,
+    call: Read,
+) -> Result<Done, Status> {
     // 进程的伪句柄不是文件（/current_process_as_file）；线程的没问过，照同一个道理。
     // 写文件不一样，答「句柄不对」（NtWriteFile/current_process_as_file）
     if matches!(call.file, CURRENT_PROCESS | CURRENT_THREAD) {
         return Err(Status::OBJECT_TYPE_MISMATCH);
     }
-    let Opened { object, access } = handles.get(call.file)?;
+    let Opened { object, access } = found?;
     let Object::File(file) = object else { return Err(Status::OBJECT_TYPE_MISMATCH) };
     if access & FILE_READ_DATA == 0 {
         return Err(Status::ACCESS_DENIED);
@@ -850,7 +929,13 @@ pub fn query_volume<H: Host>(
     let room = u32::try_from(length).unwrap_or(u32::MAX);
     Ok(match class {
         FILE_FS_DEVICE_INFORMATION => {
-            let (device, characteristics) = file.kind.device();
+            let (device, characteristics) = match file.kind.device() {
+                // 真 Windows 盘的根也是 7（文档「Specifying Device Types」的 FILE_DEVICE_DISK）。借来的 kernelbase 的 GetDriveTypeW
+                // 只问盘的根，只把 8（FILE_DEVICE_DISK_FILE_SYSTEM）当成固定的盘，照 7 答程序就看到「不知道是什么盘」；
+                // 为了程序看到的和真 Windows 一样（Window/drives_mask 的 type=3），盘的根答 8
+                (0x7, characteristics) if file.storage().is_drive_root() => (0x8, characteristics),
+                device => device,
+            };
             fixed(Answer {
                 size: 8,
                 fields: vec![(0, device.into(), 4), (4, characteristics.into(), 4)],
@@ -911,6 +996,8 @@ pub const FILE_ACCESS_INFORMATION: u32 = 8;
 pub const FILE_MODE_INFORMATION: u32 = 16;
 pub const FILE_ALIGNMENT_INFORMATION: u32 = 17;
 pub const FILE_ALL_INFORMATION: u32 = 18;
+/// 文档「FILE_PIPE_LOCAL_INFORMATION」（GetNamedPipeInfo 走它）
+pub const FILE_PIPE_LOCAL_INFORMATION: u32 = 24;
 pub const FILE_NETWORK_OPEN_INFORMATION: u32 = 34;
 pub const FILE_ATTRIBUTE_TAG_INFORMATION: u32 = 35;
 pub const FILE_ID_INFORMATION: u32 = 59;
@@ -1034,12 +1121,13 @@ fn size_of_class(class: u32) -> Option<u32> {
         FILE_ID_INFORMATION => 24,
         FILE_STAT_INFORMATION => 72,
         FILE_ALL_INFORMATION => ALL_SIZE,
+        FILE_PIPE_LOCAL_INFORMATION => 40,
         _ => return None,
     })
 }
 
 /// 基本信息要读属性的权限（/basic_without_read_attributes），当前位置不要（/position_attributes_only）；
-/// 网络打开、属性标签、stat、全部也要（/network_sync_only、/tag_read_data_only、/stat_sync_only、/all_sync_only）
+/// 网络打开、属性标签、stat、全部、管道的样子也要（/network_sync_only、/tag_read_data_only、/stat_sync_only、/all_sync_only、PI/only_*）
 fn needs_read_attributes(class: u32) -> bool {
     matches!(
         class,
@@ -1048,6 +1136,7 @@ fn needs_read_attributes(class: u32) -> bool {
             | FILE_ATTRIBUTE_TAG_INFORMATION
             | FILE_STAT_INFORMATION
             | FILE_ALL_INFORMATION
+            | FILE_PIPE_LOCAL_INFORMATION
     )
 }
 
@@ -1078,10 +1167,11 @@ fn answer<S: Storage>(file: &File<S>, class: u32, access: u32) -> Result<Vec<u8>
             put(&basic[32..36]);
             put(&[0; 4]);
         }
-        // 属性，再是重解析标签（盘上的普通文件、文件夹是 0，/tag_file、/tag_folder）
+        // 属性，再是重解析标签（盘上的普通文件、文件夹是 0，/tag_file、/tag_folder；链接自己是 [`IO_REPARSE_TAG_SYMLINK`]）
         FILE_ATTRIBUTE_TAG_INFORMATION => {
-            put(&storage.basic()?[32..36]);
-            put(&0u32.to_le_bytes());
+            let basic = storage.basic()?;
+            put(&basic[32..36]);
+            put(&tag_of(&basic).to_le_bytes());
         }
         // 64 位的卷序列号，再是 16 个字节的文件号：低 8 个字节是内部号、高 8 个是 0（/id_file）
         FILE_ID_INFORMATION => {
@@ -1099,10 +1189,11 @@ fn answer<S: Storage>(file: &File<S>, class: u32, access: u32) -> Result<Vec<u8>
             put(&standard.allocation.to_le_bytes());
             put(&standard.end_of_file.to_le_bytes());
             put(&basic[32..36]);
-            put(&0u32.to_le_bytes());
+            put(&tag_of(&basic).to_le_bytes());
             put(&standard.links.to_le_bytes());
             put(&EFFECTIVE_ACCESS.to_le_bytes());
         }
+        FILE_PIPE_LOCAL_INFORMATION => put(&storage.pipe_local()?.map(u32::to_le_bytes).concat()),
         // 前 96 个字节：基本、标准、内部号、扩展属性、权限、位置、打开方式、对齐，各和单查的一样（/all_fields）
         FILE_ALL_INFORMATION => {
             for part in [
@@ -1121,6 +1212,11 @@ fn answer<S: Storage>(file: &File<S>, class: u32, access: u32) -> Result<Vec<u8>
         _ => return Err(Status::NOT_IMPLEMENTED),
     }
     Ok(out)
+}
+
+/// 基本信息的 40 个字节里那个属性对的重解析标记
+fn tag_of(basic: &[u8; 40]) -> u32 {
+    reparse_tag(u32::from_le_bytes([basic[32], basic[33], basic[34], basic[35]]))
 }
 
 /// 第 18 类：前 96 个字节（[`query`]）接上名字（第 9 类的样子，[`name_bytes`]），给的地方有 `room` 个字节。
@@ -1144,13 +1240,18 @@ pub fn name_query<H: Host>(
 }
 
 /// 第 9 类的答案：4 个字节的名字长度（字节数），再是名字（UTF-16，不带结尾的 0），给的地方有 `room` 个字节。
-/// 放不下时写放得下的、长度照全的写，答 80000005（文档「NtQueryInformationFile」的 STATUS_BUFFER_OVERFLOW；没问过）
+/// 放不下时写放得下的整个字（给 11 个字节写 10 个，/name_room_11）、长度照全的写，答 80000005
 pub fn name_bytes(name: &str, room: u32) -> (Vec<u8>, Status) {
+    pipe_name_bytes(name, room & !1)
+}
+
+/// 命名管道的第 9 类：同 [`name_bytes`]，只是放不下时单数个字节也写满（给 9 个写 9 个，Pipe/name_room_9）
+pub fn pipe_name_bytes(name: &str, room: u32) -> (Vec<u8>, Status) {
     let wide: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let mut out = (wide.len() as u32).to_le_bytes().to_vec();
     out.extend_from_slice(&wide);
     if out.len() > room as usize {
-        out.truncate(room as usize & !1);
+        out.truncate(room as usize);
         (out, Status::BUFFER_OVERFLOW)
     } else {
         (out, Status::SUCCESS)
@@ -1198,11 +1299,15 @@ pub fn set_end<H: Host>(
     }
 }
 
-/// 文档「SetFileAttributes」「File Attribute Constants」说能设的：只读、隐藏、系统、存档、临时、脱机、不建索引
-pub const SETTABLE_ATTRIBUTES: u32 = 0x1 | 0x2 | 0x4 | 0x20 | 0x100 | 0x1000 | 0x2000;
-/// FILE_ATTRIBUTE_DIRECTORY、FILE_ATTRIBUTE_NORMAL
+/// 设基本信息时留得下的（真 Windows Server 2025，一位一位问的；名字见文档「File Attribute Constants」）：只读、隐藏、系统、存档、临时、
+/// 脱机、不建索引，再加上不擦洗 0x20000、总在本地 0x80000、可以不在本地 0x100000。别的位（重解析点 0x400、压缩、稀疏、加密……）
+/// 给了不算，照样成功，所以读出来改一位再设回去总是成的
+pub const SETTABLE_ATTRIBUTES: u32 = 0x1 | 0x2 | 0x4 | 0x20 | 0x100 | 0x1000 | 0x2000 | 0x2_0000 | 0x8_0000 | 0x10_0000;
+/// 建的时候给的留得下的少几样（真 Windows Server 2025，NtCreateFile 一位一位问的）
+pub const CREATE_ATTRIBUTES: u32 = 0x1 | 0x2 | 0x4 | 0x20 | 0x100 | 0x1000;
+/// FILE_ATTRIBUTE_DIRECTORY、FILE_ATTRIBUTE_TEMPORARY
 const DIRECTORY: u32 = 0x10;
-const NORMAL: u32 = 0x80;
+const TEMPORARY: u32 = 0x100;
 
 /// 设基本信息时程序给的（文档「FILE_BASIC_INFORMATION」：创建、访问、写入、元数据变更 4 个时间，再是属性）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1211,27 +1316,27 @@ pub struct SetBasic {
     pub times: [Option<i64>; 4],
     /// 给了 -1 的：这次不改，以后经这个打开的读写也不再更新它（文档；/basic_*_minus、/basic_nomtime_then_write）
     pub frozen: [bool; 4],
-    /// 要设成的属性，去掉了 NORMAL、文件夹位；None 是 0，不改（/basic_keep_attrs）。
+    /// 给了 -2 的：这次不改，前面用 -1 停了的重新开始更新（文档「FILE_BASIC_INFORMATION」；真 Windows Server 2025 答成功、时间不动）
+    pub resumed: [bool; 4],
+    /// 要设成的属性，去掉了设不了的（[`SETTABLE_ATTRIBUTES`]）；None 是 0，不改（/basic_keep_attrs）。
     /// 整个换掉原来的（/basic_readonly：原来的存档也没了）；只有 NORMAL 是什么都不留（/basic_normal），和别的一起时不算（/basic_hidden_normal）
     pub attributes: Option<u32>,
 }
 
-/// 读程序给的 40 个字节（[`SetBasic`]）。别的负数时间（文档后来的 -2）、能设以外的属性位没问过，答「还没做」；
-/// 文件夹位只看是不是给了文件（[`set_basic`]）
+/// 读程序给的 40 个字节（[`SetBasic`]）。比 -2 还小的时间 C000000D（真 Windows Server 2025）；
+/// 文件夹位、临时这一位给错了东西的在 [`set_basic`] 里答
 pub fn basic_from(bytes: &[u8; 40]) -> Result<SetBasic, Status> {
     let mut how = SetBasic::default();
     for i in 0..4 {
         match i64::from_le_bytes(bytes[i * 8..i * 8 + 8].try_into().unwrap_or_default()) {
             0 => {}
             -1 => how.frozen[i] = true,
-            time if time < 0 => return Err(Status::NOT_IMPLEMENTED),
+            -2 => how.resumed[i] = true,
+            time if time < 0 => return Err(Status::INVALID_PARAMETER),
             time => how.times[i] = Some(time),
         }
     }
     let attributes = u32::from_le_bytes(bytes[32..36].try_into().unwrap_or_default());
-    if attributes & !(SETTABLE_ATTRIBUTES | DIRECTORY | NORMAL) != 0 {
-        return Err(Status::NOT_IMPLEMENTED);
-    }
     how.attributes = (attributes != 0).then_some(attributes & SETTABLE_ATTRIBUTES);
     Ok(how)
 }
@@ -1239,7 +1344,8 @@ pub fn basic_from(bytes: &[u8; 40]) -> Result<SetBasic, Status> {
 /// 设基本信息（第 4 类，第五十二批 q_basic.h，2022、2025，64、32 位四份一字不差）：
 /// 先看长度，40 个字节，少一个 C0000004、什么都不动（/basic_short），多给的不看（/basic_long）；
 /// 再看权限，要写属性，只有读属性、只有同步的都是 C0000022（/basic_ra_only、/basic_sync_only），只有写属性的异步句柄也行（/basic_wa_only）；
-/// 给文件设文件夹位 C000000D、什么都不改（/basic_dir_on_file），给文件夹设不算数（/basic_dir_on_dir）。
+/// 给文件设文件夹位 C000000D、什么都不改（/basic_dir_on_file），给文件夹设不算数（/basic_dir_on_dir）；
+/// 给文件夹设临时这一位也是 C000000D、什么都不改（真 Windows Server 2025）。
 /// 成功时 Information 是 0
 pub fn set_basic<H: Host>(
     handles: &Handles<Object<H>>,
@@ -1256,7 +1362,8 @@ pub fn set_basic<H: Host>(
         return Err(Status::ACCESS_VIOLATION);
     }
     let how = basic_from(&bytes)?;
-    if u32::from_le_bytes([bytes[32], bytes[33], bytes[34], bytes[35]]) & DIRECTORY != 0 && !file.is_folder() {
+    let wrong = if file.is_folder() { TEMPORARY } else { DIRECTORY };
+    if u32::from_le_bytes([bytes[32], bytes[33], bytes[34], bytes[35]]) & wrong != 0 {
         return Err(Status::INVALID_PARAMETER);
     }
     file.storage().set_basic(how)
@@ -1444,7 +1551,7 @@ pub fn dispose<H: Host>(
 mod tests {
     use super::*;
 
-    /// 设基本信息给的 40 个字节（第五十二批）：0 不改，-1 冻住，属性去掉 NORMAL、文件夹位，0 是不改属性
+    /// 设基本信息给的 40 个字节（第五十二批）：0 不改，-1 冻住，-2 不再冻住，属性去掉设不了的位，0 是不改属性
     #[test]
     fn basic_settings_read_like_the_answers() {
         let bytes = |times: [i64; 4], attributes: u32| {
@@ -1459,14 +1566,47 @@ mod tests {
         let mark = 132_537_600_000_000_000;
         let how = basic_from(&bytes([mark, -1, 0, mark + 1], 0)).unwrap();
         assert_eq!((how.times, how.frozen), ([Some(mark), None, None, Some(mark + 1)], [false, true, false, false]));
-        for (given, kept) in
-            [(1, 1), (2, 2), (0x20, 0x20), (0x80, 0), (0x82, 2), (0x10, 0), (0x12, 2), (0x2125, 0x2125)]
-        {
+        for (given, kept) in [
+            (1, 1),
+            (2, 2),
+            (0x20, 0x20),
+            (0x80, 0),
+            (0x82, 2),
+            (0x10, 0),
+            (0x12, 2),
+            (0x2125, 0x2125),
+            // 链接读出来的加一位设回去；别的设不了的（真 Windows Server 2025）
+            (0x422, 0x22),
+            (0x400, 0),
+            (0x40, 0),
+            (0xffff_ffef, 0x1a_3127),
+        ] {
             assert_eq!(basic_from(&bytes([0; 4], given)).unwrap().attributes, Some(kept), "属性 {given:#x}");
         }
-        // 没问过的：别的负数、能设以外的位
-        assert_eq!(basic_from(&bytes([-2, 0, 0, 0], 0)), Err(Status::NOT_IMPLEMENTED));
-        assert_eq!(basic_from(&bytes([0; 4], 0x40)), Err(Status::NOT_IMPLEMENTED));
+        let how = basic_from(&bytes([-2, 0, -1, -2], 0)).unwrap();
+        assert_eq!((how.times, how.frozen), ([None; 4], [false, false, true, false]));
+        assert_eq!(how.resumed, [true, false, false, true]);
+        for time in [-3, -1000, i64::MIN] {
+            assert_eq!(basic_from(&bytes([0, 0, time, 0], 0)), Err(Status::INVALID_PARAMETER), "{time}");
+        }
+    }
+
+    /// 真 Windows Server 2025：指着文件的链接自己 0x420、文件夹的 0x410，标记都是 A000000C；断了的链接、要的是文件夹时先答链接自己是文件
+    #[test]
+    fn symbolic_links_carry_their_tag_and_a_broken_one_is_a_file() {
+        assert_eq!([0x420, 0x410, 0x401].map(reparse_tag), [IO_REPARSE_TAG_SYMLINK; 3]);
+        assert_eq!([0x20, 0x10, 0x16, 0x80, 0].map(reparse_tag), [0; 5]);
+        let mut basic = [0u8; 40];
+        basic[32..36].copy_from_slice(&0x410u32.to_le_bytes());
+        assert_eq!(tag_of(&basic), 0xA000_000C);
+        use Disposition::*;
+        assert_eq!(dangling(Want::Folder, Create), Err(Status::OBJECT_NAME_COLLISION));
+        for disposition in [Supersede, Open, OpenIf, Overwrite, OverwriteIf] {
+            assert_eq!(dangling(Want::Folder, disposition), Err(Status::NOT_A_DIRECTORY), "{disposition:?}");
+            for want in [Want::File, Want::Either] {
+                assert_eq!(dangling(want, disposition), Ok(()));
+            }
+        }
     }
 
     /// 文档「FILE_FS_SIZE_INFORMATION」「FILE_FS_FULL_SIZE_INFORMATION」的摆法：第 3 类的扇区在 16、20，第 7 类的在 24、28
@@ -1546,6 +1686,9 @@ mod tests {
         assert_eq!(whole.len(), 20);
         let (part, status) = name_bytes("\\d\\y.dat", 9);
         assert_eq!((status, part.len(), &part[..4]), (Status::BUFFER_OVERFLOW, 8, &16u32.to_le_bytes()[..]));
+        // 管道的单数个字节也写满（Pipe/name_room_9）
+        let (part, status) = pipe_name_bytes("\\d\\y.dat", 9);
+        assert_eq!((status, part.len(), &part[..4]), (Status::BUFFER_OVERFLOW, 9, &16u32.to_le_bytes()[..]));
     }
 
     #[test]
