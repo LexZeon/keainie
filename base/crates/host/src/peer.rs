@@ -1299,6 +1299,8 @@ mod tests {
     /// 答的是不是那边（那边做完就回，过没过看它的退出码）
     fn on_its_own(name: &str) -> bool {
         if std::env::var_os("KEAINIE_PEER_TEST").is_some() {
+            // 安全：六十秒还没完的，系统来结束它（SIGALRM），算没过，不让整套测试一直等
+            unsafe { libc::alarm(60) };
             return true;
         }
         let home = std::env::temp_dir().join(format!("kn-peer-{}-{name}", std::process::id()));
