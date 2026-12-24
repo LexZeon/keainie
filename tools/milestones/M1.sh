@@ -10,6 +10,8 @@
 # 给了就比「不慢于默认运行时」，没给用记分牌上的 2.06、0.91。两边都比墙上时间（从敲命令到退出，用户等的就是这个）。
 # 不碰用户的环境：解出来、压出来的东西都放在 7-Zip 文件夹的 w/ 下面，跑完删掉。
 set -u
+# 截图里的字按英语核对：底座的界面语言平时跟着 Mac 走
+export KEAINIE_BASE_LANG=${KEAINIE_BASE_LANG:-en-US}
 base=$1 ntdll=$2 z=$3 py=$4 default=${5:-}
 here=$(cd "$(dirname "$0")/../.." && pwd)
 fail=0

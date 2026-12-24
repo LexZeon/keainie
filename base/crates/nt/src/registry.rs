@@ -21,11 +21,11 @@ pub const KEY_QUERY_VALUE: u32 = 0x1;
 pub const KEY_SET_VALUE: u32 = 0x2;
 const KEY_CREATE_SUB_KEY: u32 = 0x4;
 pub const KEY_ENUMERATE_SUB_KEYS: u32 = 0x8;
-const KEY_NOTIFY: u32 = 0x10;
+pub const KEY_NOTIFY: u32 = 0x10;
 pub const DELETE: u32 = 0x1_0000;
 const READ_CONTROL: u32 = 0x2_0000;
 pub const KEY_READ: u32 = READ_CONTROL | KEY_QUERY_VALUE | KEY_ENUMERATE_SUB_KEYS | KEY_NOTIFY;
-const KEY_WRITE: u32 = READ_CONTROL | KEY_SET_VALUE | KEY_CREATE_SUB_KEY;
+pub const KEY_WRITE: u32 = READ_CONTROL | KEY_SET_VALUE | KEY_CREATE_SUB_KEY;
 pub const KEY_ALL_ACCESS: u32 = 0xF_003F;
 const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
 /// 要 64 位、32 位哪一边的两位（文档「Accessing an Alternate Registry View」）：只管 Wow6432Node 怎么走，不是句柄的权限
@@ -77,12 +77,11 @@ pub fn specific_access(access: u32) -> u32 {
     specific
 }
 
-/// 一把键。名字建好就不变，放在锁外面：找子键时只锁父键，不会两把锁一起拿。
+/// 一把键。找子键时只锁父键（子键换成大写的名字记在父键那里，[`Child`]），不会两把锁一起拿。
 #[derive(Debug)]
 pub struct Key {
-    name: Vec<u16>,
-    /// 名字换成大写的样子（[`fold`]）：父键的子键按它排好，找子键用二分（ADR 0262）
-    folded: Vec<u16>,
+    /// 名字，只有改名（[`Key::rename`]）会改。单独一把锁，拿着它时不拿别的
+    name: Mutex<Vec<u16>>,
     /// 自己：从种子展开子键时，子键的父键指它
     this: Weak<Key>,
     /// 类名（文档「ZwCreateKey」的 Class），建的时候给，以后不变
@@ -90,11 +89,19 @@ pub struct Key {
     state: Mutex<State>,
 }
 
+/// 父键手里的一把子键
+#[derive(Debug, Clone)]
+struct Child {
+    /// 名字换成大写的样子（[`fold`]）
+    folded: Vec<u16>,
+    key: Arc<Key>,
+}
+
 #[derive(Debug)]
 struct State {
     parent: Weak<Key>,
-    /// 按 [`Key::folded`] 排好（列子键的次序，NtEnumerateKey 照它）
-    children: Vec<Arc<Key>>,
+    /// 按 [`Child::folded`] 排好（列子键的次序，NtEnumerateKey 照它；找子键用二分，ADR 0262）
+    children: Vec<Child>,
     values: Vec<Value>,
     /// 存盘时只存不是易失的（文档「ZwCreateKey」的 REG_OPTION_VOLATILE）；查键第 5 类也写它（ADR 0200）
     volatile: bool,
@@ -102,8 +109,43 @@ struct State {
     deleted: bool,
     /// 最后写的时间（文档「KEY_BASIC_INFORMATION」的 LastWriteTime，从 1601 年起的 100 纳秒数）：建的时候、写值、建子键时改
     written: u64,
+    /// 谁在等它变（NtNotifyChangeKey）
+    watches: Vec<Watch>,
     /// 种子里对应的那把键，还没展开（ADR 0262，[`lock`]）
     seed: Option<Seed>,
+}
+
+/// 等什么变（文档「RegNotifyChangeKeyValue」的 dwNotifyFilter）
+pub const REG_NOTIFY_CHANGE_NAME: u32 = 0x1;
+pub const REG_NOTIFY_CHANGE_ATTRIBUTES: u32 = 0x2;
+pub const REG_NOTIFY_CHANGE_LAST_SET: u32 = 0x4;
+pub const REG_NOTIFY_CHANGE_SECURITY: u32 = 0x8;
+/// 这条线程结束了也接着等（Windows 8 起）
+pub const REG_NOTIFY_THREAD_AGNOSTIC: u32 = 0x1000_0000;
+const NOTIFY_FILTERS: u32 =
+    REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_ATTRIBUTES | REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_CHANGE_SECURITY;
+
+/// 从一个句柄监看这把键（文档「RegNotifyChangeKeyValue」）。等什么、下面的算不算照这个句柄头一回要的，后来再要的改不了；
+/// 每回等响一次就没了，没人等着时变的记着，下一回一要就响（真 Windows 的 Window/notify_name、notify_value、notify_tree、notify_close）
+#[derive(Debug)]
+struct Watch {
+    /// 从哪个句柄等的：那个句柄关了，等着的都响（[`Key::closed`]）
+    handle: Handle,
+    filter: u32,
+    /// 下面的键变了也算
+    tree: bool,
+    /// 等着的
+    events: Vec<Arc<crate::Event>>,
+    /// 没人等着时变过
+    changed: bool,
+}
+
+impl Watch {
+    /// 变了：等着的拿出来（放开锁再触发），没人等着就记下
+    fn fire(&mut self) -> Vec<Arc<crate::Event>> {
+        self.changed = self.events.is_empty();
+        std::mem::take(&mut self.events)
+    }
 }
 
 /// 种子（[`crate::seed`]）里的一把键：整串字节和它在里面的位置
@@ -216,7 +258,7 @@ fn grow(key: &Key, state: &mut State, seed: &Seed) {
         let folded = fold(&name);
         match state.children.binary_search_by(|c| c.folded.cmp(&folded)) {
             Ok(found) => {
-                let mut child = raw_lock(&state.children[found]);
+                let mut child = raw_lock(&state.children[found].key);
                 if child.seed.is_none() && !child.deleted {
                     child.seed = Some(child_seed);
                 }
@@ -224,7 +266,7 @@ fn grow(key: &Key, state: &mut State, seed: &Seed) {
             Err(at) => {
                 let child = Key::new(&name, &[], key.this.clone(), false, false);
                 raw_lock(&child).seed = Some(child_seed);
-                state.children.insert(at, child);
+                state.children.insert(at, Child { folded, key: child });
             }
         }
     }
@@ -232,6 +274,18 @@ fn grow(key: &Key, state: &mut State, seed: &Seed) {
 
 fn same_name(a: &[u16], b: &[u16]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(&x, &y)| x == y || fold(&[x]) == fold(&[y]))
+}
+
+/// 挑出要响的响了，答父键。触发事件时拿着这把键的锁：触发只叫醒等着的线程，不碰别的键
+fn fire(key: &mut State, which: impl Fn(&Watch) -> bool) -> Option<Arc<Key>> {
+    key.watches.iter_mut().filter(|watch| which(watch)).for_each(|watch| ring(&watch.fire()));
+    key.parent.upgrade()
+}
+
+fn ring(events: &[Arc<crate::Event>]) {
+    for event in events {
+        event.set();
+    }
 }
 
 impl Key {
@@ -244,15 +298,51 @@ impl Key {
             link,
             deleted: false,
             written: now(),
+            watches: Vec::new(),
             seed: None,
         };
         Arc::new_cyclic(|this| Key {
-            name: name.to_vec(),
-            folded: fold(name),
+            name: Mutex::new(name.to_vec()),
             this: this.clone(),
             class: class.to_vec(),
             state: Mutex::new(state),
         })
+    }
+
+    fn name(&self) -> Vec<u16> {
+        self.name.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// `NtRenameKey`（文档「RegRenameKey」）：名字换成 `name`，子键、值、开着的句柄都还是它。父键下已经有叫这个的
+    /// （不是它自己）C0000022，`name` 是空的、里面有 `\` 的 C000000D；键删了 C000017C
+    pub fn rename(self: &Arc<Self>, name: &[u16]) -> Result<(), Status> {
+        if name.is_empty() || name.contains(&BACKSLASH) {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let parent = {
+            let me = lock(self);
+            if me.deleted {
+                return Err(Status::KEY_DELETED);
+            }
+            // 根没有父键，改不了
+            me.parent.upgrade().ok_or(Status::ACCESS_DENIED)?
+        };
+        {
+            let mut at = lock(&parent);
+            let folded = fold(name);
+            if at.children.iter().any(|c| c.folded == folded && !Arc::ptr_eq(&c.key, self)) {
+                return Err(Status::ACCESS_DENIED);
+            }
+            // 同时在删的：删完了就不在父键下了
+            let old = at.children.iter().position(|c| Arc::ptr_eq(&c.key, self)).ok_or(Status::KEY_DELETED)?;
+            at.children.remove(old);
+            let place = at.children.partition_point(|c| c.folded < folded);
+            at.children.insert(place, Child { folded, key: Arc::clone(self) });
+            *self.name.lock().unwrap_or_else(PoisonError::into_inner) = name.to_vec();
+            at.written = now();
+        }
+        parent.changed(REG_NOTIFY_CHANGE_NAME);
+        Ok(())
     }
 
     /// 叫这个名字的子键（不分大小写，NtOpenKey/other_case）。这把键删了：C000017C（没问过，照写值的）。
@@ -262,7 +352,7 @@ impl Key {
             return Err(Status::KEY_DELETED);
         }
         let folded = fold(name);
-        Ok(me.children.binary_search_by(|c| c.folded.cmp(&folded)).ok().map(|at| Arc::clone(&me.children[at])))
+        Ok(me.children.binary_search_by(|c| c.folded.cmp(&folded)).ok().map(|at| Arc::clone(&me.children[at].key)))
     }
 
     /// 是链接、又没说打开链接本身：要跟过去。指向别处的链接还没做（链接的目标是一个值，以后再做），跟不过去，答找不到：
@@ -276,20 +366,103 @@ impl Key {
         Ok(())
     }
 
+    /// 等这把键变（`NtNotifyChangeKey`，[`Watch`]）：`filter` 是等什么，`tree` 是下面的键也算，变了就触发 `event`。
+    /// 事件先复原：手动重置的反复拿来等，不会一登记就响（Window/notify_manual）。有不认识的位：C000000D；一样也没等的收下（Window/notify_bad）。键删了：C000017C（没问过）
+    pub fn watch(&self, handle: Handle, filter: u32, tree: bool, event: Arc<crate::Event>) -> Result<(), Status> {
+        let filter = filter & !REG_NOTIFY_THREAD_AGNOSTIC;
+        if filter & !NOTIFY_FILTERS != 0 {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let now = {
+            let mut me = lock(self);
+            if me.deleted {
+                return Err(Status::KEY_DELETED);
+            }
+            let at = me.watches.iter().position(|watch| watch.handle == handle).unwrap_or_else(|| {
+                me.watches.push(Watch { handle, filter, tree, events: Vec::new(), changed: false });
+                me.watches.len() - 1
+            });
+            let watch = &mut me.watches[at];
+            event.reset();
+            watch.events.push(event);
+            if watch.changed {
+                watch.fire()
+            } else {
+                Vec::new()
+            }
+        };
+        ring(&now);
+        Ok(())
+    }
+
+    /// 句柄 `handle` 关了：从它等着的都响，不再监看
+    pub fn closed(&self, handle: Handle) {
+        let gone: Vec<Watch> = lock(self).watches.extract_if(.., |watch| watch.handle == handle).collect();
+        gone.iter().for_each(|watch| ring(&watch.events));
+    }
+
+    /// 登记 `event` 的线程结束了：还等着的响
+    pub fn abandoned(&self, event: &Arc<crate::Event>) {
+        let mut waiting = false;
+        for watch in &mut lock(self).watches {
+            watch.events.retain(|e| {
+                let it = Arc::ptr_eq(e, event);
+                waiting |= it;
+                !it
+            });
+        }
+        if waiting {
+            event.set();
+        }
+    }
+
+    /// 这把键的 `what` 变了：等它的响，等它上面哪把键、连下面一起等的也响。不能拿着哪把键的锁叫：一次只锁一把
+    fn changed(&self, what: u32) {
+        let mut at = fire(&mut lock(self), |watch| watch.filter & what != 0);
+        while let Some(key) = at {
+            at = fire(&mut lock(&key), |watch| watch.tree && watch.filter & what != 0);
+        }
+    }
+
+    /// `NtDeleteValueKey`：没有这个值 C0000034
+    pub fn delete_value(&self, name: &[u16]) -> Result<(), Status> {
+        {
+            let mut me = lock(self);
+            if me.deleted {
+                return Err(Status::KEY_DELETED);
+            }
+            let at = me.values.iter().position(|v| same_name(&v.name, name)).ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
+            me.values.remove(at);
+            me.written = now();
+        }
+        self.changed(REG_NOTIFY_CHANGE_LAST_SET);
+        Ok(())
+    }
+
     /// `NtSetValueKey`：有这个名字的值（不分大小写）就换掉，没有就加上。键删了：C000017C（NtSetValueKey/deleted_key）。
-    /// 数据可以是空的（NtSetValueKey/empty）。
+    /// 数据可以是空的（NtSetValueKey/empty）。写的和原来一模一样（类型、数据）不算变：监看的不响、修改时间不动、名字的大小写
+    /// 也不换（真 Windows 2025：Window/notify_manual 的 changed，tools/ask-windows 问过一遍）
     pub fn set_value(&self, name: &[u16], kind: u32, data: &[u8]) -> Result<(), Status> {
+        if self.put_value(name, kind, data)? {
+            self.changed(REG_NOTIFY_CHANGE_LAST_SET);
+        }
+        Ok(())
+    }
+
+    /// 写进去，答变没变
+    fn put_value(&self, name: &[u16], kind: u32, data: &[u8]) -> Result<bool, Status> {
         let mut me = lock(self);
         if me.deleted {
             return Err(Status::KEY_DELETED);
         }
         let value = Value { name: name.to_vec(), kind, data: data.to_vec() };
         match me.values.iter_mut().find(|v| same_name(&v.name, name)) {
+            Some(old) if old.kind == kind && old.data == data => return Ok(false),
             Some(old) => *old = value,
             None => me.values.push(value),
         }
         me.written = now();
-        Ok(())
+        Ok(true)
     }
 
     /// `NtQueryValueKey`：先看查什么（不认识的 C000000D，NtQueryValueKey/bad_class），再找值（没有 C0000034，/missing）。
@@ -328,16 +501,16 @@ impl Key {
             if me.deleted {
                 return Err(Status::KEY_DELETED);
             }
-            Arc::clone(me.children.get(index).ok_or(Status::NO_MORE_ENTRIES)?)
+            Arc::clone(&me.children.get(index).ok_or(Status::NO_MORE_ENTRIES)?.key)
         };
-        child.information(class, &child.name)
+        child.information(class, &child.name())
     }
 
     /// `NtQueryKey`：这把键自己（ADR 0200）。第 3 类是从根起的整条路径（NtQueryKey/name：`\REGISTRY\USER\S-1-5-…`，
     /// 实际要多长是 4 加名字多长）。第 4～8 类见 [`Key::other_information`]；9 往上 C000000D（/other_classes）。
     pub fn query_key(self: &Arc<Self>, class: u32) -> Result<ValueAnswer, Status> {
         match class {
-            KEY_BASIC_INFORMATION..=KEY_FULL_INFORMATION => self.information(class, &self.name),
+            KEY_BASIC_INFORMATION..=KEY_FULL_INFORMATION => self.information(class, &self.name()),
             KEY_CACHED_INFORMATION..=KEY_LAST_CLASS => self.other_information(class),
             KEY_NAME_INFORMATION => {
                 if lock(self).deleted {
@@ -370,11 +543,11 @@ impl Key {
                 put((me.written >> 32) as usize);
                 put(0);
                 put(me.children.len());
-                put(me.children.iter().map(|c| c.name.len()).max().unwrap_or(0) * 2);
+                put(me.children.iter().map(|c| c.key.name().len()).max().unwrap_or(0) * 2);
                 put(me.values.len());
                 put(me.values.iter().map(|v| v.name.len()).max().unwrap_or(0) * 2);
                 put(me.values.iter().map(|v| v.data.len()).max().unwrap_or(0));
-                put(self.name.len() * 2);
+                put(self.name().len() * 2);
                 put(0);
             }
             5 => {
@@ -388,12 +561,18 @@ impl Key {
         Ok(ValueAnswer { bytes: out, fixed })
     }
 
+    /// 是不是登记字体文件的那把键（[`FONTS_KEY`]）。先比自己的名字：每打开一把键都要问
+    pub fn is_fonts(&self) -> bool {
+        let last = wide(FONTS_KEY).rsplit(|&unit| unit == BACKSLASH).next().is_some_and(|l| same_name(l, &self.name()));
+        last && same_name(&self.path(), &wide(FONTS_KEY))
+    }
+
     /// 从根起的整条路径：`\REGISTRY\USER\…`
     fn path(&self) -> Vec<u16> {
-        let mut parts = vec![self.name.clone()];
+        let mut parts = vec![self.name()];
         let mut parent = lock(self).parent.upgrade();
         while let Some(key) = parent {
-            parts.push(key.name.clone());
+            parts.push(key.name());
             parent = lock(&key).parent.upgrade();
         }
         parts.iter().rev().flat_map(|part| std::iter::once(BACKSLASH).chain(part.iter().copied())).collect()
@@ -436,11 +615,11 @@ impl Key {
             }
             _ => {
                 let longest = |lengths: &mut dyn Iterator<Item = usize>| lengths.max().unwrap_or(0) * 2;
-                let children: Vec<Arc<Key>> = me.children.clone();
+                let children: Vec<Arc<Key>> = me.children.iter().map(|c| Arc::clone(&c.key)).collect();
                 put(if class_name.is_empty() { NO_CLASS } else { 44 });
                 put(class_name.len());
                 put(children.len());
-                put(longest(&mut children.iter().map(|c| c.name.len())));
+                put(longest(&mut children.iter().map(|c| c.name().len())));
                 put(longest(&mut children.iter().map(|c| c.class.len())));
                 put(me.values.len());
                 put(longest(&mut me.values.iter().map(|v| v.name.len())));
@@ -454,9 +633,9 @@ impl Key {
 
     /// 连子键一起删（文档「RegDeleteTree」）：先删子键，再删自己；注册脚本的 ForceRemove、Delete 用（ADR 0262）
     pub fn delete_tree(self: &Arc<Self>) -> Result<(), Status> {
-        let children: Vec<Arc<Key>> = lock(self).children.clone();
+        let children = lock(self).children.clone();
         for child in children {
-            child.delete_tree()?;
+            child.key.delete_tree()?;
         }
         self.delete()
     }
@@ -476,11 +655,19 @@ impl Key {
             me.parent.upgrade()
         };
         if let Some(parent) = parent {
-            lock(&parent).children.retain(|c| !Arc::ptr_eq(c, self));
+            {
+                let mut parent = lock(&parent);
+                parent.children.retain(|c| !Arc::ptr_eq(&c.key, self));
+                parent.written = now();
+            }
+            parent.changed(REG_NOTIFY_CHANGE_NAME);
         }
         Ok(())
     }
 }
+
+/// 登记字体文件的键（文档「Font Installation and Deletion」）：值的名字是字体的全名，内容是文件名
+pub const FONTS_KEY: &str = r"\REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts";
 
 /// 整个注册表：根是 `\Registry`。
 #[derive(Debug)]
@@ -508,11 +695,17 @@ impl Registry {
     /// 接上种子（[`crate::seed`]，ADR 0262）：根键连着种子的根，之后用到哪把键才展开哪把。种子的根要叫 `REGISTRY`，
     /// 读不出来答 false、什么也不接。要在程序碰注册表以前接
     pub fn attach_seed(&self, bytes: Arc<[u8]>) -> bool {
-        let fits = crate::seed::read(&bytes, 0).is_some_and(|root| same_name(&root.name, &self.root.name));
+        let fits = crate::seed::read(&bytes, 0).is_some_and(|root| same_name(&root.name, &self.root.name()));
         if fits {
             raw_lock(&self.root).seed = Some(Seed { bytes, at: 0 });
         }
         fits
+    }
+
+    /// 先摆一把空的字体键（[`Key::is_fonts`]）：里面的几百条等程序真打开它才填，可是列上一层的子键、一层层打开的都要有它。
+    /// 上几层没有（种子没接上）就不建
+    pub fn create_fonts_key(&self) {
+        let _ = self.create(None, &wide(FONTS_KEY), &[], 0, 0);
     }
 
     /// 名字拆成一段段，从哪把键找起：
@@ -533,7 +726,7 @@ impl Registry {
                     Some(at) => (&rest[..at], &rest[at + 1..]),
                     None => (rest, &[][..]),
                 };
-                if !same_name(first, &self.root.name) {
+                if !same_name(first, &self.root.name()) {
                     return Err(Status::OBJECT_NAME_NOT_FOUND);
                 }
                 (Arc::clone(&self.root), rest)
@@ -587,13 +780,15 @@ impl Registry {
             }
             let folded = fold(last);
             match parent.children.binary_search_by(|c| c.folded.cmp(&folded)) {
-                Ok(at) => (Arc::clone(&parent.children[at]), REG_OPENED_EXISTING_KEY),
+                Ok(at) => (Arc::clone(&parent.children[at].key), REG_OPENED_EXISTING_KEY),
                 Err(at) => {
                     let volatile = options & REG_OPTION_VOLATILE != 0;
                     let link = options & REG_OPTION_CREATE_LINK != 0;
                     let child = Key::new(last, class, Arc::downgrade(&key), volatile, link);
-                    parent.children.insert(at, Arc::clone(&child));
+                    parent.children.insert(at, Child { folded, key: Arc::clone(&child) });
                     parent.written = now();
+                    drop(parent);
+                    key.changed(REG_NOTIFY_CHANGE_NAME);
                     return Ok((child, REG_CREATED_NEW_KEY));
                 }
             }
@@ -811,5 +1006,62 @@ mod tests {
         assert_eq!(specific_access(MAXIMUM_ALLOWED), KEY_ALL_ACCESS);
         // 要 32 位视图的那一位不算权限
         assert_eq!(specific_access(KEY_ALL_ACCESS | 0x200), KEY_ALL_ACCESS);
+    }
+
+    /// 真 Windows 的 Window/notify_*：条件照这个句柄头一回的，没人等的时候变的记着、下一次等马上响，句柄关了等着的响
+    #[test]
+    fn watches_follow_windows() {
+        let r = Registry::new(USER);
+        let software = open(&r, None, &format!("\\Registry\\User\\{USER}\\Software")).unwrap();
+        let make =
+            |under: &Arc<Key>, name: &str| r.create(Some(under), &wide(name), &[], 0, REG_OPTION_VOLATILE).unwrap().0;
+        let k = make(&software, "KeainieWatch");
+        let sub = make(&k, "sub");
+        let wait = |handle: Handle, filter: u32, tree: bool| {
+            let event = Arc::new(crate::Event::new(false, false));
+            k.watch(handle, filter, tree, event.clone()).unwrap();
+            event
+        };
+        // 只等名字：改值不响，多一把键响；响过一次就完了
+        let e = wait(4, REG_NOTIFY_CHANGE_NAME, false);
+        k.set_value(&wide("v"), 4, &[0; 4]).unwrap();
+        assert!(!e.is_set());
+        make(&k, "another");
+        assert!(e.is_set());
+        // 写的和原来一模一样的不算变：不响，也不换名字的大小写
+        let e = wait(20, REG_NOTIFY_CHANGE_LAST_SET, false);
+        k.set_value(&wide("V"), 4, &[0; 4]).unwrap();
+        assert!(!e.is_set() && lock(&k).values[0].name == wide("v"));
+        k.set_value(&wide("v"), 3, &[0; 4]).unwrap();
+        assert!(e.is_set());
+        // 没人等着时又变了：下一次等马上响，再等就不响了；条件还是头一回的，这回给的不算
+        make(&k, "third");
+        assert!(wait(4, REG_NOTIFY_CHANGE_NAME, false).is_set());
+        let e = wait(4, REG_NOTIFY_CHANGE_LAST_SET, false);
+        k.set_value(&wide("v"), 4, &[1; 4]).unwrap();
+        assert!(!e.is_set());
+        // 别的句柄自己一份；下面的键变了，只有连下面一起等的响
+        let (flat, tree) = (wait(8, REG_NOTIFY_CHANGE_LAST_SET, false), wait(12, REG_NOTIFY_CHANGE_LAST_SET, true));
+        sub.set_value(&wide("v"), 4, &[2; 4]).unwrap();
+        assert_eq!((flat.is_set(), tree.is_set()), (false, true));
+        k.closed(8);
+        assert!(flat.is_set() && !e.is_set());
+        // 给的事件先复原，再看有没有记着的
+        let manual = Arc::new(crate::Event::new(true, true));
+        k.watch(28, REG_NOTIFY_CHANGE_NAME, false, manual.clone()).unwrap();
+        assert!(!manual.is_set());
+        // 登记的线程结束了：还等着的响，响过的不再响
+        k.abandoned(&manual);
+        assert!(manual.is_set());
+        manual.reset();
+        k.abandoned(&manual);
+        make(&k, "fourth");
+        assert!(!manual.is_set());
+        // 一样也不等的收下，不认识的不收
+        assert!(!wait(16, 0, false).is_set());
+        let event = || Arc::new(crate::Event::new(false, false));
+        assert_eq!(k.watch(20, 0x100, false, event()), Err(Status::INVALID_PARAMETER));
+        k.delete_tree().unwrap();
+        assert_eq!(k.watch(24, REG_NOTIFY_CHANGE_NAME, false, event()), Err(Status::KEY_DELETED));
     }
 }

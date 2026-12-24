@@ -794,6 +794,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             props: Vec::new(),
             help_id: 0,
             scroll: None,
+            system_menu: 0,
+            flashing: false,
         };
         self.windows.add(window)
     }

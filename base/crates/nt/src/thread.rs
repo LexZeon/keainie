@@ -58,6 +58,10 @@ pub struct Thread {
     elsewhere: Mutex<Option<Gate>>,
     /// 按线程号的提醒（NtAlertThreadByThreadId，ADR 0293）
     alert: crate::alert::Alert,
+    /// 排给这条线程的调用（NtQueueApcThread）
+    apcs: crate::apc::Queue,
+    /// 这条线程登记的、等注册表的键变的事件（[`Thread::watches`]）
+    watching: Mutex<Vec<(std::sync::Weak<crate::registry::Key>, std::sync::Weak<crate::Event>)>>,
     /// 什么时候建的（Windows 的系统时间，查线程第 1 类，文档「GetThreadTimes」）
     created: u64,
     /// 线程名（第 38 类，文档「SetThreadDescription」）
@@ -129,6 +133,8 @@ impl Thread {
             resumed: Condvar::new(),
             elsewhere: Mutex::new(None),
             alert: crate::alert::Alert::default(),
+            apcs: crate::apc::Queue::default(),
+            watching: Mutex::default(),
             created: crate::info::system_time(std::time::SystemTime::now()),
             name: Mutex::default(),
             host: AtomicU64::new(0),
@@ -149,6 +155,8 @@ impl Thread {
             resumed: Condvar::new(),
             elsewhere: Mutex::new(Some(Gate(run))),
             alert: crate::alert::Alert::default(),
+            apcs: crate::apc::Queue::default(),
+            watching: Mutex::default(),
             created: crate::info::system_time(std::time::SystemTime::now()),
             name: Mutex::default(),
             host: AtomicU64::new(0),
@@ -185,6 +193,11 @@ impl Thread {
     pub fn alert(&self) -> &crate::alert::Alert {
         &self.alert
     }
+    /// 排给这条线程的调用
+    pub fn apcs(&self) -> &crate::apc::Queue {
+        &self.apcs
+    }
+    /// 什么时候建的（Windows 的系统时间）
     pub fn created(&self) -> u64 {
         self.created
     }
@@ -372,6 +385,11 @@ impl Thread {
         for mutant in owned.iter().filter_map(std::sync::Weak::upgrade) {
             mutant.abandon(self.id);
         }
+        crate::power::forget(self.id);
+        let watching = std::mem::take(&mut *self.watching.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        for (key, event) in watching.iter().filter_map(|(k, e)| k.upgrade().zip(e.upgrade())) {
+            key.abandoned(&event);
+        }
         {
             let mut state = self.state();
             if state.exit.is_some() {
@@ -386,6 +404,15 @@ impl Thread {
     /// 拿到了一个互斥体（[`crate::Mutant`]）：记下来，结束时放弃它
     pub(crate) fn owns(&self, mutant: std::sync::Weak<crate::Mutant>) {
         self.state().owned.push(mutant);
+    }
+    /// 等着键 `key` 变的 `event` 是这条线程登记的：结束时要响（[`crate::registry::Key::abandoned`]）
+    pub fn watches(&self, key: &Arc<crate::registry::Key>, event: &Arc<crate::Event>) {
+        let mut watching = self.watching.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let new = (Arc::downgrade(key), Arc::downgrade(event));
+        // 同一个事件反复登记的只记一回；没了的顺手扔掉
+        watching
+            .retain(|(k, e)| k.strong_count() != 0 && e.strong_count() != 0 && !(k.ptr_eq(&new.0) && e.ptr_eq(&new.1)));
+        watching.push(new);
     }
     /// 放完了一个互斥体：不记了
     pub(crate) fn disowns(&self, mutant: &crate::Mutant) {

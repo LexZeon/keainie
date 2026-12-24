@@ -28,6 +28,7 @@ pub(super) struct MenuBar {
 /// `NtUserThunkedMenuItemInfo` 的第四个参数（Wine 的 `include/ntuser.h`，0 起）
 const SET_MENU_ITEM_INFO: u32 = 0;
 const INSERT_MENU_ITEM: u32 = 1;
+const GET_MENU_DEFAULT_ITEM: u32 = 3;
 const GET_MENU_ITEM_ID: u32 = 4;
 const GET_MENU_ITEM_INFO_W: u32 = 6;
 const GET_MENU_STATE: u32 = 7;
@@ -228,12 +229,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Some(item) => Status(u32::from(self.write_item_info(info, &item))),
                 None => self.missing_item(handle),
             },
+            // 第二个参数是答位置还是答 ID
+            GET_MENU_DEFAULT_ITEM => Status(self.icons.default_item(handle, which != 0, flags).unwrap_or(u32::MAX)),
             GET_MENU_STATE => Status(self.icons.state(handle, which, flags).unwrap_or(u32::MAX)),
             GET_SUB_MENU => Status(self.icons.sub_menu(handle, which) as u32),
             _ => {
                 self.not_done("NtUserThunkedMenuItemInfo", method, None);
                 Status(0)
             }
+        }
+    }
+
+    /// `NtUserSetMenuDefaultItem(菜单, 哪一项, 是不是位置)`
+    pub(super) fn set_menu_default_item(&self, a: &Arguments) -> Status {
+        if self.icons.set_default_item(a.get(0), a.get(1) as u32, a.get(2) as u32 != 0) {
+            Status(1)
+        } else {
+            self.missing_item(a.get(0))
         }
     }
 
@@ -272,6 +284,46 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.windows.with(u64::from(full), |w| w.menu = menu);
         self.place(full, 0, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
         Status(1)
+    }
+
+    /// `NtUserGetSystemMenu(窗口, 还原)`（文档「GetSystemMenu」）：窗口自己的一份窗口菜单，头一回要时建，以后每回都是它；还原的把它
+    /// 毁掉、答 0。没有 WS_SYSMENU 的窗口答 0、错误码不动，窗口不在答 0、错误码 1400（Window/sysmenu_*）
+    pub(super) fn system_menu(&self, a: &Arguments) -> Status {
+        use base_nt::window::{WS_EX_MDICHILD, WS_SYSMENU};
+        let found = self.windows.with(a.get(0), |w| (w.style, w.ex_style, w.system_menu, w.class, w.instance));
+        let Some((style, ex_style, old, class, instance)) = found else {
+            self.set_last_error(1400);
+            return Status(0);
+        };
+        if style & WS_SYSMENU == 0 {
+            return Status(0);
+        }
+        if a.get(1) as u32 != 0 {
+            self.windows.with(a.get(0), |w| w.system_menu = 0);
+            self.icons.destroy_menu(old);
+            return Status(0);
+        }
+        if self.icons.is_menu(old) {
+            return wide(old);
+        }
+        const CS_NOCLOSE: u32 = 0x200;
+        let no_close = self.classes.by_atom(class, instance).is_some_and(|c| c.fields.style & CS_NOCLOSE != 0);
+        let mdi = ex_style & WS_EX_MDICHILD != 0;
+        // user32 的资源里有各种语言的，回调它装一份
+        let loaded = crate::callback::user_callback(crate::wine::CALLBACK_LOAD_SYS_MENU, &u32::from(mdi).to_le_bytes());
+        let menu = match loaded {
+            Ok((0, data)) if data.len() >= 8 => u64_at(&data, 0),
+            _ => 0,
+        };
+        if self.icons.with_menu(menu, |m| menu::as_system_menu(m, mdi, no_close)).is_none() {
+            return Status(0);
+        }
+        if self.windows.with(a.get(0), |w| w.system_menu = menu).is_none() {
+            // 回调的时候窗口没了
+            self.icons.destroy_menu(menu);
+            return Status(0);
+        }
+        wide(menu)
     }
 
     /// 顶层窗口挂着的菜单（毁窗口时一起毁，`menu_window_destroyed`；算客户区时让出一行）：子窗口那一格是 ID，不算

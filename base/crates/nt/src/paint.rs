@@ -163,6 +163,37 @@ pub fn pixel(color: u32) -> u32 {
     r << 16 | g << 8 | b
 }
 
+/// 图案画刷铺的那一块（文档「CreatePatternBrush」）：一行行从上往下的像素
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tile {
+    pub width: i32,
+    pub height: i32,
+    pub pixels: Vec<u32>,
+}
+
+impl Tile {
+    /// 从图案坐标 (`x`, `y`) 起往右 `count` 个像素放进 `out`（先清空）：横竖都一直重复。起点是负的照真 Windows 当没有符号的 32 位数
+    /// 取余（Window/pattern_moved：3 宽的图案，原点挪到 1 以后第 0 列还是图案的第 0 列）
+    fn row(&self, x: i32, y: usize, count: usize, out: &mut Vec<u32>) {
+        out.clear();
+        if self.width <= 0 || self.height <= 0 {
+            out.resize(count, 0);
+            return;
+        }
+        let width = self.width as usize;
+        let from = y % self.height as usize * width;
+        let line = &self.pixels[from..from + width];
+        out.extend(line.iter().cycle().skip((x as u32 % self.width as u32) as usize).take(count));
+    }
+}
+
+/// 画刷涂的是什么：一个颜色的像素，或者平铺的图案（图案的左上角落在设备坐标的哪一点）
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Brush {
+    Color(u32),
+    Tiled(Arc<Tile>, i32, i32),
+}
+
 /// 顶层窗口客户区的画面
 #[derive(Clone, Debug)]
 pub struct Surface {
@@ -235,6 +266,37 @@ impl Surface {
                         *d = ternary(rop, pattern, if need { from[i] } else { 0 }, *d);
                     }
                 }
+            }
+        }
+        self.dirty = bound(&self.dirty, &r);
+        true
+    }
+
+    /// 同 [`Surface::blt`]，图案是画刷 `brush`：`from` 是 `r` 左上角的设备坐标，图案照它对齐，分几块画出来的接得上
+    pub fn brush(&mut self, r: Rect, source: &[u32], brush: &Brush, from: (i32, i32), rop: u8) -> bool {
+        let (tile, left, top) = match brush {
+            Brush::Color(p) => return self.blt(r, source, *p, rop),
+            Brush::Tiled(tile, x, y) => (tile, from.0.wrapping_sub(*x), from.1.wrapping_sub(*y)),
+        };
+        if is_empty(&r) {
+            return true;
+        }
+        if intersect(&r, &self.bounds()) != r {
+            return false;
+        }
+        let (w, width) = (r.width() as usize, self.width as usize);
+        let need = uses_source(rop);
+        if need && source.len() < w * r.height() as usize {
+            return false;
+        }
+        // 只在起点照没有符号的数取余，往下接着数：一行行都取余的话，图案高不是 2 的幂时过了原点会接不上（横着的也只取一回，见 row）
+        let top = if tile.height > 0 { (top as u32 % tile.height as u32) as usize } else { 0 };
+        let mut pattern = Vec::with_capacity(w);
+        for (n, row) in (r.top as usize..r.bottom as usize).enumerate() {
+            tile.row(left, top + n, w, &mut pattern);
+            let line = &mut self.pixels[row * width + r.left as usize..row * width + r.right as usize];
+            for (i, d) in line.iter_mut().enumerate() {
+                *d = ternary(rop, pattern[i], if need { source[n * w + i] } else { 0 }, *d);
             }
         }
         self.dirty = bound(&self.dirty, &r);
@@ -526,5 +588,37 @@ mod tests {
         assert_eq!(s.color_at(0, 0), Some(0));
         assert_eq!(s.color_at(2, 0), Some(0xff_ffff));
         assert_eq!(s.take_dirty(), Some(rect(0, 0, 3, 1)));
+    }
+
+    /// 图案画刷：真 Windows 的 Window/pattern_whole、pattern_part、pattern_moved、pattern_invert
+    #[test]
+    fn tiles_repeat_like_windows() {
+        let (r, g, b, w) = (0xff_0000, 0xff00, 0xff, 0xff_ffff);
+        let tile = Arc::new(Tile { width: 3, height: 2, pixels: vec![r, g, b, w, 0, w] });
+        let whole = Rect { left: 0, top: 0, right: 7, bottom: 3 };
+        let mut s = Surface::blank(7, 3, 0);
+        assert!(s.brush(whole, &[], &Brush::Tiled(tile.clone(), 0, 0), (0, 0), 0xf0));
+        assert_eq!(s.pixels, [r, g, b, r, g, b, r, w, 0, w, w, 0, w, w, r, g, b, r, g, b, r]);
+        // 只涂中间一块：图案不从那一块的左上角起
+        let mut s = Surface::blank(7, 3, 0);
+        let part = Rect { left: 2, top: 1, right: 4, bottom: 3 };
+        s.brush(part, &[], &Brush::Tiled(tile.clone(), 0, 0), (2, 1), 0xf0);
+        assert_eq!(s.pixels, [0, 0, 0, 0, 0, 0, 0, 0, 0, w, w, 0, 0, 0, 0, 0, b, r, 0, 0, 0]);
+        // 原点挪了
+        let mut s = Surface::blank(7, 3, 0);
+        s.brush(whole, &[], &Brush::Tiled(tile.clone(), 1, 1), (0, 0), 0xf0);
+        assert_eq!(s.pixels[..7], [w, 0, w, w, 0, w, w]);
+        // 三行高的，原点在第二行：过了原点接得上，不重一行也不跳一行
+        let tall = Arc::new(Tile { width: 1, height: 3, pixels: vec![r, g, b] });
+        let mut s = Surface::blank(1, 6, 0);
+        s.brush(Rect { left: 0, top: 0, right: 1, bottom: 6 }, &[], &Brush::Tiled(tall, 0, 1), (0, 0), 0xf0);
+        assert_eq!(s.pixels, [r, g, b, r, g, b]);
+        // 和底下的异或
+        let mut s = Surface::blank(7, 3, 0xff_ffff);
+        s.brush(whole, &[], &Brush::Tiled(tile.clone(), 0, 0), (0, 0), 0x5a);
+        assert_eq!(s.pixels[7..10], [0, w, 0]);
+        assert!(!s.brush(Rect { right: 8, ..whole }, &[], &Brush::Tiled(tile, 0, 0), (0, 0), 0xf0), "出了画面");
+        let empty = Arc::new(Tile { width: 0, height: 0, pixels: Vec::new() });
+        assert!(s.brush(whole, &[], &Brush::Tiled(empty, 0, 0), (0, 0), 0xf0));
     }
 }

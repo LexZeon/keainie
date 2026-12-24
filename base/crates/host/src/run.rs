@@ -275,6 +275,8 @@ fn system_folder(ntdll: &Path) -> Result<std::path::PathBuf, Error> {
 /// - C: 对底座自己的文件夹（[`base_folder`] 里的 `drive_c`，里面先建好 `windows`），
 ///   `C:\windows\system32` 只读地挂 ntdll.dll 所在的文件夹：Wine 的 ntdll 照「程序所在文件夹、当前文件夹、
 ///   `C:\windows\system32`、`C:\windows\system`、`C:\windows`」找 kernel32.dll 这些（文档「Dynamic-link library search order」）。
+/// - `C:\windows\Fonts` 里摆好指着 Mac 字体文件的链接（[`crate::fonts::place_links`]）。安装程序能往里放字体；
+///   链接那头是 Mac 的文件，只读。
 /// - `C:\windows\winsxs` 只读地挂运行时 dll 带的程序集清单摆成的文件夹（[`crate::side_by_side`]，`print` 是运行时的指纹）。
 fn set_drives(drives: &files::Drives, system: &Path, print: Option<&str>) -> Result<(), Error> {
     let c = base_folder()?.join("drive_c");
@@ -284,6 +286,7 @@ fn set_drives(drives: &files::Drives, system: &Path, print: Option<&str>) -> Res
         let path = folder.split('\\').fold(c.clone(), |at, part| at.join(part));
         std::fs::create_dir_all(&path).map_err(|e| Error::File(path, e))?;
     }
+    let fonts = c.join("windows").join("Fonts");
     drives.set(b'Z', "/".into());
     drives.set(b'C', c);
     drives.mount_read_only(b'C', r"windows\system32", system.to_path_buf());
@@ -291,6 +294,8 @@ fn set_drives(drives: &files::Drives, system: &Path, print: Option<&str>) -> Res
     if let Some(winsxs) = print.and_then(|print| crate::side_by_side::folder(system, print, &base, crate::verbose())) {
         drives.mount_read_only(b'C', r"windows\winsxs", winsxs);
     }
+    crate::fonts::place_links(&fonts, &base.join("fonts.stamp"));
+    drives.guard_links(b'C', r"windows\Fonts", fonts);
     Ok(())
 }
 
@@ -331,6 +336,7 @@ pub fn run_in_ntdll(
     let cache = base_folder()?.join("runtime-registry.seed");
     let (seed, built) = crate::runtime_registry::seed_known(&system, print.as_deref(), &user, &cache, crate::verbose());
     calls.registry.attach_seed(seed);
+    calls.registry.create_fonts_key();
     if let Some(count) = built.filter(|c| c.failed != 0) {
         eprintln!("底座：运行时的注册脚本有 {} 段没跑成（KEAINIE_BASE_VERBOSE=1 看是哪几段）", count.failed);
     }
@@ -367,6 +373,8 @@ pub fn run_in_ntdll(
     process.set_exception_dispatcher(export("KiUserExceptionDispatcher")?);
     // 回答窗口调用时开的用户态回调从这里进（ADR 0229）
     process.set_callback_dispatcher(export("KiUserCallbackDispatcher")?);
+    // 排给线程的调用从这里进
+    process.set_apc_dispatcher(export("KiUserApcDispatcher")?);
     calls.set_peb(process.peb() as u64);
     // 新老程序（ADR 0285）：系统度量、窗口框、SystemParametersInfo 跟着变
     base_nt::metrics::set_subsystem_version(image.subsystem_version.0);

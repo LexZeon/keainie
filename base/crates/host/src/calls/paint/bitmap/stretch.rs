@@ -13,7 +13,7 @@
 
 use base_nt::dib::{self, Decoder, Info};
 use base_nt::gdi::Object as GdiObject;
-use base_nt::paint::{pixel, uses_pattern, uses_source};
+use base_nt::paint::uses_source;
 use base_nt::stretch::{self as fit, Axis, Span};
 
 use super::*;
@@ -169,7 +169,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return;
         }
         let part = offset(&visible, -place.left, -place.top);
-        let pattern = if uses_pattern(rop) { self.brush_color(dst.brush, Some(dst)).map_or(0, pixel) } else { 0 };
+        let (brush, from) = self.pattern_for(dst, rop, &visible);
         let same = x.from == x.to && y.from == y.to && !x.flip && !y.flip && visible == place;
         STRETCHED.with_borrow_mut(|out| {
             let pixels: &[u32] = if !uses_source(rop) || same {
@@ -179,7 +179,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 out
             };
             self.edit_clipped(dst, target, visible, |s, at| {
-                s.blt(at, pixels, pattern, rop);
+                s.brush(at, pixels, &brush, from, rop);
             });
         });
         if let Target::Canvas(top) = target {

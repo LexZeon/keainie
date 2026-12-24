@@ -29,6 +29,7 @@ pub mod memory;
 pub mod nls;
 pub mod pages;
 pub mod pipes;
+pub mod power;
 #[cfg(feature = "count")]
 pub mod profile;
 pub mod resume;

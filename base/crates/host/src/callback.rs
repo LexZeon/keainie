@@ -31,6 +31,30 @@ pub fn user_callback(id: u32, arguments: &[u8]) -> Result<(u32, Vec<u8>), Status
     }
 }
 
+/// 在回答系统调用的时候跑一个排给这条线程的调用（[`base_nt::apc`]）：从 ntdll.dll 的 `KiUserApcDispatcher` 开始执行，
+/// 等它跑完。答不了的和 [`user_callback`] 一样。叫这个以前也要放掉所有的锁。
+pub fn run_apc(apc: &base_nt::apc::Apc) -> Result<(), Status> {
+    #[cfg(target_arch = "x86_64")]
+    return crate::thread::run_apc(apc);
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let _ = apc;
+        Err(Status::NOT_IMPLEMENTED)
+    }
+}
+
+/// `NtContinue` 给的寄存器从 `at` 起：正是跑排队的调用时摆给程序的那一份，就是跑完了——这次系统调用回去时，
+/// 回到开它的那一层（[`run_apc`]），答 true。不是的（异常处理完了回去、`longjmp`）答 false，照常办
+pub fn finish_apc(at: u64) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    if crate::thread::in_apc_at(at) {
+        RETURNING.set(Some((0, Vec::new())));
+        return true;
+    }
+    let _ = at;
+    false
+}
+
 /// 这条线程现在有没有开着的回调。
 pub fn active() -> bool {
     #[cfg(target_arch = "x86_64")]

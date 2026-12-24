@@ -229,6 +229,8 @@ pub fn directories(read: &mut dyn FnMut(u64, usize) -> Option<Vec<u8>>) -> Vec<D
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Naming {
     pub families: Vec<String>,
+    /// 把粗细写进家族名的字体（冬青黑体的「Hiragino Sans GB W3」）合起来的家族名（name 表第 16 项），没有的是空的
+    pub typographic: Vec<String>,
     pub family: String,
     pub postscript: String,
     pub weight: i32,
@@ -278,12 +280,16 @@ pub fn naming(name: &[u8], os2: Option<&[u8]>, head: Option<&[u8]>) -> Option<Na
             .map(|n| n.3.clone())
     };
     let family = pick(1)?;
-    let mut families: Vec<String> = Vec::new();
-    for n in all.iter().filter(|n| n.2 == 1) {
-        if !families.iter().any(|f| f == &n.3) {
-            families.push(n.3.clone());
+    let every = |id: u16| {
+        let mut found: Vec<String> = Vec::new();
+        for n in all.iter().filter(|n| n.2 == id) {
+            if !found.iter().any(|f| f == &n.3) {
+                found.push(n.3.clone());
+            }
         }
-    }
+        found
+    };
+    let (families, typographic) = (every(1), every(16));
     let weight = match os2.and_then(|o| u16_at(o, 4)).map(i32::from) {
         // 有的字体照 1～9 写
         Some(w @ 1..=9) => w * 100,
@@ -293,7 +299,7 @@ pub fn naming(name: &[u8], os2: Option<&[u8]>, head: Option<&[u8]>) -> Option<Na
     };
     let italic = os2.and_then(|o| u16_at(o, 62)).map(|s| s & 1 != 0).unwrap_or(false)
         || head.and_then(|h| u16_at(h, 44)).unwrap_or(0) & 2 != 0;
-    Some(Naming { families, family, postscript: pick(6).unwrap_or_default(), weight, italic })
+    Some(Naming { families, typographic, family, postscript: pick(6).unwrap_or_default(), weight, italic })
 }
 
 /// cmap 表里挑出来的一张：字（Unicode）→ 字形号
@@ -494,8 +500,8 @@ fn scale(v: i32, ppem: i32, units: i32) -> i32 {
     (f64::from(v) * f64::from(ppem) / f64::from(units) + 0.5).floor() as i32
 }
 
-/// 字号最大多少（再大的画出来也没意义，蒙版太大）
-const MAX_PPEM: i32 = 2048;
+/// 字号最大多少：量字、取轮廓的会给到每 em 单位数那么大（再大的只为不溢出）
+const MAX_PPEM: i32 = 16384;
 
 impl Face {
     /// 从表读：`table(标签)` 给整张表。少了 head、hhea、maxp、hmtx 答 None
@@ -902,6 +908,151 @@ pub fn font_signature(os2: Option<&[u8]>) -> [u8; 24] {
     out
 }
 
+/// 列字体时的一种字符集：LOGFONTW 的 lfCharSet、OS/2 表 ulCodePageRange1 里的哪一位（借来的 gdi32 也照这个号换成「Western」
+/// 这样的名字，它的 `resource.h`；OEM 是 32）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Script {
+    pub char_set: u8,
+    pub bit: u16,
+}
+
+const fn script(char_set: u8, bit: u16) -> Script {
+    Script { char_set, bit }
+}
+
+pub const SYMBOL_CHARSET: u8 = 2;
+pub const OEM_CHARSET: u8 = 255;
+
+/// 次序是真 Windows 列的次序（Window/fontlist_arial、fontlist_cjk_MS_Gothic）。韩文 Johab、繁体、泰文没问到，放在同类的旁边
+const SCRIPTS: [Script; 15] = [
+    script(0, 0),
+    script(128, 17),
+    script(129, 19),
+    script(130, 21),
+    script(134, 18),
+    script(136, 20),
+    script(177, 5),
+    script(178, 6),
+    script(161, 3),
+    script(162, 4),
+    script(186, 7),
+    script(238, 1),
+    script(204, 2),
+    script(222, 16),
+    script(163, 8),
+];
+
+/// ulCodePageRange1 里的「符号」、中日韩那几位
+pub const CSB_SYMBOL: u32 = 1 << 31;
+pub const CSB_ASIAN: u32 = 0b1_1111 << 17;
+
+/// 一个字体（`code_pages` 是 ulCodePageRange1）照程序要的字符集 `wanted` 列哪几条（文档「EnumFontFamiliesExW」）：
+/// DEFAULT_CHARSET 有几种列几条，OEM_CHARSET 明着要才有，别的只列那一种、没有就不列；符号字体只有一条，要 ANSI 也给
+/// （Window/fontlist_arial_cs*、fontlist_symbol_*）。一位也没填的字体当西文
+pub fn scripts(code_pages: u32, wanted: u8) -> Vec<Script> {
+    if code_pages & CSB_SYMBOL != 0 {
+        let fits = matches!(wanted, DEFAULT_CHARSET | ANSI_CHARSET | SYMBOL_CHARSET);
+        return if fits { vec![script(SYMBOL_CHARSET, 31)] } else { Vec::new() };
+    }
+    if wanted == OEM_CHARSET {
+        return vec![script(OEM_CHARSET, 32)];
+    }
+    let known = SCRIPTS.iter().fold(0, |bits, s| bits | 1 << s.bit);
+    let bits = if code_pages & known == 0 { 1 } else { code_pages };
+    SCRIPTS
+        .into_iter()
+        .filter(|s| bits >> s.bit & 1 == 1 && (wanted == DEFAULT_CHARSET || s.char_set == wanted))
+        .collect()
+}
+
+/// 列字体给程序的一条里字体的那一半
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Listed {
+    /// 家族名、全名、样式名
+    pub family: String,
+    pub full: String,
+    pub style: String,
+    /// 点阵字体（RASTER_FONTTYPE），不然是 TrueType
+    pub raster: bool,
+    pub sized: Sized,
+    pub units: i32,
+    /// usWinAscent 加 usWinDescent、xAvgCharWidth（字体单位）
+    pub cell: i32,
+    pub average: i32,
+    pub signature: [u8; 24],
+    /// 文件里有数字签名（`DSIG` 表）
+    pub signed: bool,
+}
+
+/// `NtGdiEnumFonts` 给 gdi32 的一条多大（Wine 的 `include/ntgdi.h` 的 `font_enum_entry`）：类型 4、ENUMLOGFONTEXW 348、
+/// NEWTEXTMETRICEXW 100
+pub const ENUM_ENTRY_SIZE: usize = 4 + 348 + 100;
+
+impl Listed {
+    /// ulCodePageRange1
+    pub fn code_pages(&self) -> u32 {
+        u32::from_le_bytes([self.signature[16], self.signature[17], self.signature[18], self.signature[19]])
+    }
+
+    /// 一条的字节：里头的数是真 Windows 的 Window/fontlist_arial_regular 那几行的写法
+    pub fn entry(&self, script: Script) -> Vec<u8> {
+        const RASTER_FONTTYPE: u32 = 1;
+        const TRUETYPE_FONTTYPE: u32 = 4;
+        const NTM_ITALIC: u32 = 0x1;
+        const NTM_BOLD: u32 = 0x20;
+        const NTM_REGULAR: u32 = 0x40;
+        // TrueType 轮廓的、PostScript（CFF）轮廓的 OpenType 分两位（文档「NEWTEXTMETRICW」）
+        const NTM_TT_OPENTYPE: u32 = 0x4_0000;
+        const NTM_PS_OPENTYPE: u32 = 0x2_0000;
+        const NTM_DSIG: u32 = 0x20_0000;
+        let sized = Sized { char_set: script.char_set, ..self.sized };
+        let pitch = if sized.pitch_and_family & TMPF_FIXED_PITCH != 0 { 2 } else { 1 };
+        let lf = LogFont {
+            height: sized.height(),
+            width: sized.average,
+            weight: sized.weight,
+            italic: if sized.italic { 0xff } else { 0 },
+            char_set: script.char_set,
+            // OUT_STROKE_PRECIS（点阵的 OUT_STRING_PRECIS）、CLIP_STROKE_PRECIS、DRAFT_QUALITY
+            out_precision: if self.raster { 1 } else { 3 },
+            clip_precision: 2,
+            quality: 1,
+            pitch_and_family: sized.pitch_and_family & 0xf0 | pitch,
+            ..LogFont::default()
+        }
+        .with_face(&self.family);
+        let mut out = Vec::with_capacity(ENUM_ENTRY_SIZE);
+        out.extend(if self.raster { RASTER_FONTTYPE } else { TRUETYPE_FONTTYPE }.to_le_bytes());
+        out.extend(lf.to_bytes());
+        for (text, room) in [(&self.full, 64), (&self.style, 32)] {
+            let mut units: Vec<u16> = text.encode_utf16().take(room - 1).collect();
+            units.resize(room, 0);
+            out.extend(units.iter().flat_map(|u| u.to_le_bytes()));
+        }
+        out.extend(script.bit.to_le_bytes());
+        out.resize(4 + 348, 0);
+        out.extend(text_metrics(&sized));
+        if self.raster {
+            out.resize(ENUM_ENTRY_SIZE, 0);
+            return out;
+        }
+        let bold = sized.weight >= FW_SEMIBOLD;
+        let flags = if sized.italic { NTM_ITALIC } else { 0 }
+            | if bold { NTM_BOLD } else { 0 }
+            | if !bold && !sized.italic { NTM_REGULAR } else { 0 }
+            | match (self.signed, sized.pitch_and_family & TMPF_TRUETYPE != 0) {
+                (false, _) => 0,
+                (true, true) => NTM_DSIG | NTM_TT_OPENTYPE,
+                (true, false) => NTM_DSIG | NTM_PS_OPENTYPE,
+            };
+        for v in [flags, self.units as u32, self.cell as u32, self.average as u32] {
+            out.extend(v.to_le_bytes());
+        }
+        out.extend(self.signature);
+        out
+    }
+}
+
 /// GetFontData 从一张表（或整个文件）`data` 第 `offset` 个字节起取 `wanted` 个：`wanted` 是 0（或不给地方）答还剩多少、不拷；
 /// 给了答拷了几个（剩的不够就拷剩的）。起点在末尾以后答 GDI_ERROR（真 Windows 的 `Window/glyph_font_data`）
 pub fn font_data(data: &[u8], offset: u32, wanted: u32) -> Result<&[u8], u32> {
@@ -1160,5 +1311,68 @@ mod tests {
         assert_ne!(arial.glyph('A' as u32), arial.glyph('B' as u32));
         assert_eq!(arial.glyph(0x4e2d), 0, "Arial 没有中文");
         assert_eq!(arial.glyph(0x10_ffff), 0);
+    }
+
+    /// 真 Windows 的 Window/fontlist_arial*、fontlist_symbol_*：照字符集一条条列，次序照它
+    #[test]
+    fn scripts_follow_windows() {
+        let sets = |bits: u32, wanted: u8| scripts(bits, wanted).iter().map(|s| s.char_set).collect::<Vec<_>>();
+        assert_eq!(sets(0x4000_01ff, DEFAULT_CHARSET), [0, 177, 178, 161, 162, 186, 238, 204, 163]);
+        assert_eq!(sets(0x4002_009f, DEFAULT_CHARSET), [0, 128, 161, 162, 186, 238, 204]);
+        assert_eq!(sets(0x4004_0001, DEFAULT_CHARSET), [0, 134]);
+        assert_eq!(sets(0x4000_01ff, 204), [204]);
+        assert_eq!(sets(0x4000_01ff, 134), [0u8; 0]);
+        assert_eq!(sets(0x4000_01ff, 77), [0u8; 0]);
+        assert_eq!(sets(0x4000_01ff, OEM_CHARSET), [255]);
+        for wanted in [DEFAULT_CHARSET, ANSI_CHARSET, SYMBOL_CHARSET] {
+            assert_eq!(sets(CSB_SYMBOL, wanted), [2]);
+        }
+        assert_eq!(sets(CSB_SYMBOL, 204), [0u8; 0]);
+        assert_eq!(sets(0, DEFAULT_CHARSET), [0], "一位也没填的当西文");
+    }
+
+    /// 真 Windows 的 Window/fontlist_arial_bold：每一格在第几个字节、斜体是 255、等不等宽 LOGFONT 和 TEXTMETRIC 两种写法
+    #[test]
+    fn an_entry_is_laid_out_like_the_headers() {
+        let sized = Sized {
+            ppem: 32,
+            ascent: 29,
+            descent: 7,
+            average: 15,
+            weight: 700,
+            italic: true,
+            pitch_and_family: 0x27,
+            ..Sized::default()
+        };
+        let mut signature = [0u8; 24];
+        signature[16..20].copy_from_slice(&0x4000_01ffu32.to_le_bytes());
+        let listed = Listed {
+            family: "Arial".into(),
+            full: "Arial Bold Italic".into(),
+            style: "Bold Italic".into(),
+            sized,
+            units: 2048,
+            cell: 2288,
+            average: 980,
+            signature,
+            signed: true,
+            ..Listed::default()
+        };
+        assert_eq!(listed.code_pages(), 0x4000_01ff);
+        let b = listed.entry(script(204, 2));
+        assert_eq!(b.len(), ENUM_ENTRY_SIZE);
+        let long = |at: usize| i32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+        assert_eq!((long(0), long(4), long(8), long(20)), (4, 36, 15, 700));
+        assert_eq!(&b[24..32], &[255, 0, 0, 204, 3, 2, 1, 0x22]);
+        let text = |at: usize| {
+            let units: Vec<u16> = b[at..].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            String::from_utf16_lossy(&units[..units.iter().position(|&u| u == 0).unwrap()])
+        };
+        assert_eq!((text(32), text(96), text(224)), ("Arial".into(), "Arial Bold Italic".into(), "Bold Italic".into()));
+        assert_eq!(u16::from_le_bytes([b[288], b[289]]), 2, "哪种文字");
+        assert_eq!((long(352), long(352 + 4), b[352 + 55], b[352 + 56]), (36, 29, 0x27, 204));
+        assert_eq!((long(412), long(416), long(420), long(424)), (0x24_0021, 2048, 2288, 980));
+        assert_eq!(long(428 + 16), 0x4000_01ff);
+        assert_eq!(Listed { raster: true, ..listed }.entry(script(0, 0))[..4], [1, 0, 0, 0]);
     }
 }

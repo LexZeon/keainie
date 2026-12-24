@@ -316,7 +316,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// DC 属性里的一个颜色（文字颜色、背景颜色，gdi32 自己写）
-    fn attr_color(&self, dc: &Dc, at: usize) -> u32 {
+    pub(super) fn attr_color(&self, dc: &Dc, at: usize) -> u32 {
         let mut b = [0u8; 4];
         if self.memory.read(dc.attr + at as u64, &mut b) {
             u32::from_le_bytes(b)
@@ -334,6 +334,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(crate) fn create_solid_brush(&self, a: &Arguments) -> Status {
         let brush = GdiObject::Brush { style: base_nt::gdi::BS_SOLID, color: a.get(0) as u32 };
         Status(self.add_object(brush).unwrap_or(0))
+    }
+
+    /// `NtGdiCreatePatternBrushInternal(位图, 给画笔用, 是不是 8×8)`（文档「CreatePatternBrush」）：当场把位图的像素抄下来，
+    /// 以后改了、删了位图都不管它（Window/pattern_copied）；不是位图答 0（Window/pattern_bad）。后两个参数用不上
+    pub(crate) fn create_pattern_brush(&self, a: &Arguments) -> Status {
+        let bitmap = a.get(0) as u32;
+        let Some((target, whole)) = self.bitmap_target(bitmap) else { return Status(0) };
+        let tile = Tile { width: whole.width(), height: whole.height(), pixels: self.read_pixels(target, whole) };
+        if is_empty(&whole) || tile.pixels.len() != tile.width as usize * tile.height as usize {
+            return Status(0);
+        }
+        let Some(handle) = self.add_object(GdiObject::Pattern { bitmap }) else { return Status(0) };
+        let mut tiles = self.paint.tiles.lock().unwrap_or_else(PoisonError::into_inner);
+        tiles.insert(handle & 0xffff, (std::sync::Arc::new(tile), Self::is_mono(&target)));
+        Status(handle)
+    }
+
+    /// 删掉的图案画刷：图案的像素也放掉
+    pub(crate) fn forget_tile(&self, handle: u32) {
+        self.paint.tiles.lock().unwrap_or_else(PoisonError::into_inner).remove(&(handle & 0xffff));
     }
 
     /// `NtGdiCreateCompatibleDC(DC)`（文档「CreateCompatibleDC」）：给 0 是跟屏幕一样的；给的 DC 认不得答 0
@@ -715,14 +735,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return;
             }
         }
-        let pattern = if uses_pattern(rop) { self.brush_color(dst.brush, Some(dst)).map_or(0, pixel) } else { 0 };
+        let (brush, from) = self.pattern_for(dst, rop, &r);
         self.edit_clipped(dst, target, r, |s, at| {
-            s.blt(at, source, pattern, rop);
+            s.brush(at, source, &brush, from, rop);
         });
         if let Target::Canvas(top) = target {
             if !dst.painting {
                 self.present(top);
             }
+        }
+    }
+
+    /// 光栅操作 `rop` 要的图案（DC 选着的画刷；不要图案的、空画刷是黑的）和 `r`（目标像素坐标）左上角的设备坐标
+    fn pattern_for(&self, dst: &Dc, rop: u8, r: &Rect) -> (Brush, (i32, i32)) {
+        let brush = if uses_pattern(rop) { self.brush_of(dst.brush, dst) } else { None };
+        match (brush, self.pixels_of(dst)) {
+            (Some(brush @ Brush::Tiled(..)), Some((_, to, _))) => (brush, Self::device_of(dst, to, r)),
+            (brush, _) => (brush.unwrap_or(Brush::Color(0)), (0, 0)),
         }
     }
 

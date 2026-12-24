@@ -596,11 +596,21 @@ struct DriveTable {
     mounts: Vec<Mount>,
 }
 
-/// 挂在盘下面某一处的只读文件夹
+/// 挂在盘下面某一处的文件夹
 struct Mount {
     drive: u8,
     parts: Vec<Vec<u16>>,
     folder: std::path::PathBuf,
+    guard: Guard,
+}
+
+/// 一处文件夹里什么是只读的
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Guard {
+    Nothing,
+    Everything,
+    /// 只有符号链接：里面的真文件是程序的，链接那头是 Mac 的
+    Links,
 }
 
 impl Drives {
@@ -648,14 +658,21 @@ impl Drives {
     }
     /// 把 `folder` 只读地挂在盘 `letter` 的 `under`（用反斜杠分段，比如 `windows\system32`）
     pub fn mount_read_only(&self, letter: u8, under: &str, folder: std::path::PathBuf) {
+        self.mount(letter, under, folder, Guard::Everything);
+    }
+    /// 盘 `letter` 的 `under` 就是 `folder`，能写；直接放在里面的符号链接不能，免得程序顺着改到 Mac 的文件
+    pub fn guard_links(&self, letter: u8, under: &str, folder: std::path::PathBuf) {
+        self.mount(letter, under, folder, Guard::Links);
+    }
+    fn mount(&self, letter: u8, under: &str, folder: std::path::PathBuf, guard: Guard) {
         let parts = under.split('\\').filter(|p| !p.is_empty()).map(|p| p.encode_utf16().collect()).collect();
-        self.table().mounts.push(Mount { drive: letter.to_ascii_uppercase(), parts, folder });
+        self.table().mounts.push(Mount { drive: letter.to_ascii_uppercase(), parts, folder, guard });
     }
     fn table(&self) -> std::sync::MutexGuard<'_, DriveTable> {
         self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
-    /// `path` 从哪个 Mac 文件夹开始找、跳过前面几段、是不是只读：挂上的文件夹里最深的那个，没有就是盘自己的
-    fn start(&self, path: &base_nt::dos::FilePath) -> Option<(std::path::PathBuf, usize, bool)> {
+    /// `path` 从哪个 Mac 文件夹开始找、跳过前面几段、什么是只读的：挂上的文件夹里最深的那个，没有就是盘自己的
+    fn start(&self, path: &base_nt::dos::FilePath) -> Option<(std::path::PathBuf, usize, Guard)> {
         let table = self.table();
         let under = |m: &&Mount| {
             m.drive == path.drive
@@ -663,9 +680,9 @@ impl Drives {
                 && m.parts.iter().zip(&path.parts).all(|(a, b)| same_part(a, b))
         };
         if let Some(m) = table.mounts.iter().filter(under).max_by_key(|m| m.parts.len()) {
-            return Some((m.folder.clone(), m.parts.len(), true));
+            return Some((m.folder.clone(), m.parts.len(), m.guard));
         }
-        table.folders.get(&path.drive).map(|f| (f.clone(), 0, false))
+        table.folders.get(&path.drive).map(|f| (f.clone(), 0, Guard::Nothing))
     }
 }
 
@@ -706,7 +723,9 @@ pub enum Place {
 /// 同 [`find`]，只是最后一段没有时说在哪个文件夹里、叫什么。
 pub fn locate(drives: &Drives, path: &base_nt::dos::FilePath) -> Result<Place, Status> {
     let before = GONE.load(std::sync::atomic::Ordering::Acquire);
-    let (mut at, skip, read_only) = drives.start(path).ok_or(Status::OBJECT_PATH_NOT_FOUND)?;
+    let (mut at, skip, guard) = drives.start(path).ok_or(Status::OBJECT_PATH_NOT_FOUND)?;
+    let read_only = guard == Guard::Everything
+        || guard == Guard::Links && path.parts.get(skip).is_some_and(|name| is_link(&at, name));
     if let Some(place) = locate_at_once(&at, &path.parts[skip.min(path.parts.len())..], read_only) {
         return match place {
             Place::Found(found) if path.must_be_folder && !found.metadata.is_dir() => Err(Status::NOT_A_DIRECTORY),
@@ -804,6 +823,12 @@ fn locate_at_once(start: &std::path::Path, parts: &[Vec<u16>], read_only: bool) 
         }
         Err(_) => None,
     }
+}
+
+/// `folder` 里叫 `name` 的是不是符号链接
+fn is_link(folder: &std::path::Path, name: &[u16]) -> bool {
+    let found = plain_part(name).and_then(|name| entry(folder, &name));
+    found.and_then(|at| at.symlink_metadata().ok()).is_some_and(|m| m.is_symlink())
 }
 
 /// 能原样当 Mac 名字一段用的：成对的 UTF-16、不空、没有 `/` 和 0、不是 `.`、`..`
@@ -2636,6 +2661,20 @@ mod tests {
             );
         }
         assert!(open_found(&ini, open(FILE_WRITE_DATA)).is_ok());
+
+        // 只护链接的文件夹：能新建，真文件能写；链接（不管什么大小写）只能读，那头的文件改不了
+        let fonts = c.join("windows").join("Fonts");
+        std::fs::create_dir_all(&fonts).unwrap();
+        std::fs::write(fonts.join("mine.ttf"), b"1").unwrap();
+        std::os::unix::fs::symlink(system.join("kernel32.dll"), fonts.join("Arial.ttf")).unwrap();
+        drives.guard_links(b'C', r"windows\Fonts", fonts);
+        let place = |name| locate(&drives, &path(&["windows", "fonts", name], false)).unwrap();
+        assert!(matches!(place("new.ttf"), Place::Missing { read_only: false, .. }));
+        assert!(matches!(place("mine.ttf"), Place::Found(Found { read_only: false, .. })));
+        assert!(matches!(place("ARIAL.TTF"), Place::Found(Found { read_only: true, .. })));
+        let link = find(&drives, &path(&["windows", "Fonts", "Arial.ttf"], false)).unwrap();
+        assert!(open_found(&link, open(FILE_READ_DATA)).is_ok());
+        assert_eq!(open_found(&link, open(FILE_WRITE_DATA)).err().map(|e| e.0), Some(Status::ACCESS_DENIED.0));
         assert_eq!(std::fs::read(system.join("kernel32.dll")).unwrap(), b"MZ");
         std::fs::remove_dir_all(&root).unwrap();
     }

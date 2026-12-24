@@ -25,7 +25,7 @@ case "$src" in
     *) echo "要 .c 或 .exe：$src" >&2 && exit 2 ;;
 esac
 status=0
-(cd "$work" && KEAINIE_HOME="$work/home" timeout 120 "$base" --ntdll-start "$RT/lib/wine/x86_64-windows/ntdll.dll" "$exe" "$@" 2> "$work/err.txt") | tr -d '\r' || status=$?
+(cd "$work" && KEAINIE_BASE_LANG="${KEAINIE_BASE_LANG:-en-US}" KEAINIE_HOME="$work/home" timeout 120 "$base" --ntdll-start "$RT/lib/wine/x86_64-windows/ntdll.dll" "$exe" "$@" 2> "$work/err.txt") | tr -d '\r' || status=$?
 missing=$(grep -oE '还没做这个系统调用：[A-Za-z0-9]*|还没做这种 NtUserMessageCall：0x[0-9a-f]*' "$work/err.txt" |
     sed -e 's/.*系统调用：//' -e 's/.*NtUserMessageCall：/NtUserMessageCall:/' | sort -u | tr '\n' ' ' || true)
 echo "---- 退出 ${status}；底座还没做的：${missing:-（没有）}" >&2

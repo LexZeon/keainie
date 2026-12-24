@@ -49,7 +49,7 @@ build-start)
     "${CC:-x86_64-w64-mingw32-gcc}" -O2 -Wall -Wextra -municode -o "$2" "$here/start.c"
     ;;
 build-window)
-    "${CC:-x86_64-w64-mingw32-gcc}" -O2 -Wall -Wextra -o "$2" "$here/window.c" -luser32 -lgdi32
+    "${CC:-x86_64-w64-mingw32-gcc}" -O2 -Wall -Wextra -o "$2" "$here/window.c" -luser32 -lgdi32 -ladvapi32
     ;;
 build-console)
     "${CC:-x86_64-w64-mingw32-gcc}" -O2 -Wall -Wextra -o "$2" "$here/console.c"

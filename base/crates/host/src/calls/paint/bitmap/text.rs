@@ -51,7 +51,8 @@ pub(super) fn text_mask(
             let p = chosen.picked(*which);
             glyphs::Run {
                 postscript: &p.postscript,
-                ppem: p.sized.ppem,
+                // 再大的蒙版放不下，画出来也没意义
+                ppem: p.sized.ppem.min(2048),
                 slant: p.sized.slant,
                 bold: p.sized.bold,
                 stretch: p.face.stretch(&p.sized),
@@ -168,6 +169,35 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
         let Some(chosen) = self.font_of(&dc) else { return Status(0) };
         Status(u32::from(self.memory.write(a.get(1), &text::text_metrics(chosen.sized()))))
+    }
+
+    /// `NtGdiEnumFonts(DC, 类型, 兼容, 名字几个字, 名字, 字符集, 给了多少字节, 放在哪)`（文档「EnumFontFamiliesExW」，gdi32 的几个列字体的
+    /// 函数都走它）：把 [`crate::fonts::enumerate`] 的一条条放进去，要多少字节写回第 7 个参数；放不下答 0，gdi32 照要的再来一回。
+    /// 一条也没有也答 1。认不得的 DC 答 0、错误码 ERROR_INVALID_HANDLE（Window/fontlist_dc）
+    pub(crate) fn enum_fonts(&self, a: &Arguments) -> Status {
+        const ERROR_INVALID_HANDLE: u32 = 6;
+        if self.find_dc(a.get(0)).is_none() {
+            self.set_last_error(ERROR_INVALID_HANDLE);
+            return Status(0);
+        }
+        let mut given = [0u8; 4];
+        if !self.memory.read(a.get(6), &mut given) {
+            return Status(0);
+        }
+        let name = match a.get(4) {
+            0 => String::new(),
+            at => {
+                let count = (a.get(3) as u32 as usize).min(text::FACE_LENGTH);
+                let Some(units) = self.units(at, count) else { return Status(0) };
+                String::from_utf16_lossy(&units)
+            }
+        };
+        let entries = crate::fonts::enumerate(&name, a.get(5) as u8);
+        let fits = entries.len() <= u32::from_le_bytes(given) as usize;
+        let done = self.memory.write(a.get(6), &(entries.len() as u32).to_le_bytes())
+            && fits
+            && (entries.is_empty() || self.memory.write(a.get(7), &entries));
+        Status(done.into())
     }
 
     /// `NtGdiGetTextFaceW(DC, 放几个, 放在哪, 要不要别名)`（文档「GetTextFaceW」）：答写了几个 WCHAR（含结尾的 0）；

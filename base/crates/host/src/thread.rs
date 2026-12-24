@@ -221,6 +221,8 @@ struct Opened {
     thread: *const c_void,
     frame: u64,
     dispatcher: u64,
+    /// 是在跑排给这条线程的调用（不是用户态回调）
+    apc: bool,
     result: Option<(u32, Vec<u8>)>,
 }
 
@@ -233,6 +235,24 @@ pub(crate) fn call_back(id: u32, arguments: &[u8]) -> Result<(u32, Vec<u8>), Sta
     // 回调里的系统调用回答完都换回去了；从回调跳回来的那一次没有，这里补上
     CALL.set(Some(call));
     back
+}
+
+/// 见 [`crate::callback::run_apc`]
+pub(crate) fn run_apc(apc: &base_nt::apc::Apc) -> Result<(), Status> {
+    let Some(call) = CALL.get() else { return Err(Status::NOT_IMPLEMENTED) };
+    // 安全：同 call_back
+    let thread = unsafe { &*call.0.cast::<Thread>() };
+    let ran = thread.run_apc(call.1, apc);
+    CALL.set(Some(call));
+    ran
+}
+
+/// 最里面开着的那一层是不是在跑排队的调用、摆给它的那一块从 `at` 起（[`crate::callback::finish_apc`]）
+pub(crate) fn in_apc_at(at: u64) -> bool {
+    // 安全：同 call_back；开着的那一层在这条线程的 Mac 栈上
+    CALL.get().is_some_and(|(thread, _)| unsafe {
+        (*thread.cast::<Thread>()).callback.get().as_ref().is_some_and(|opened| opened.apc && opened.frame == at)
+    })
 }
 
 /// 见 [`crate::callback::active`]
@@ -306,6 +326,8 @@ pub struct Process {
     on_unix_call: Option<UnixCall>,
     /// 把异常交给程序时从这里接着执行（ntdll.dll 的 `KiUserExceptionDispatcher`，ADR 0175）。0 是不交
     exception_dispatcher: u64,
+    /// 排给线程的调用从这里开始执行（ntdll.dll 的 `KiUserApcDispatcher`）。0 是跑不了
+    apc_dispatcher: u64,
     /// 在 Rosetta 里：信号现场里的 MXCSR 不对，要用信号处理里读到的（见 [`deliver_exception`]）
     translated: bool,
     /// 开用户态回调时从这里开始执行（ntdll.dll 的 `KiUserCallbackDispatcher`，ADR 0229）。0 是开不了
@@ -335,6 +357,7 @@ impl Process {
             on_call: Box::new(on_call),
             on_unix_call: None,
             exception_dispatcher: 0,
+            apc_dispatcher: 0,
             translated: false,
             callback_dispatcher: 0,
         })
@@ -365,6 +388,11 @@ impl Process {
     /// 不设就开不了。`&mut`：还没有线程的时候才能设。
     pub fn set_callback_dispatcher(&mut self, dispatcher: u64) {
         self.callback_dispatcher = dispatcher;
+    }
+
+    /// 排给线程的调用从 `dispatcher` 开始执行（ntdll.dll 的 `KiUserApcDispatcher`）。不设就跑不了。`&mut`：还没有线程的时候才能设。
+    pub fn set_apc_dispatcher(&mut self, dispatcher: u64) {
+        self.apc_dispatcher = dispatcher;
     }
 }
 
@@ -670,7 +698,13 @@ impl<'p> Thread<'p> {
     /// （真 Windows 摆记录时碰到保护页也是这样长，ADR 0141）。长不出来（到底了、不是照规矩摆的栈）答不能放。
     fn room_on_stack(&self, at: u64, rsp: u64) -> bool {
         let (bottom, top) = (self.stack.bottom() as u64, self.stack.top() as u64);
-        if !(bottom..top).contains(&rsp) || at < bottom {
+        if !(bottom..top).contains(&rsp) {
+            // 换到别的栈上了（纤程）：换的时候 TEB 里栈的两头跟着换，提交到 StackLimit
+            // 安全：自己的 TEB，按 8 字节对齐
+            let teb = |field: usize| unsafe { self.teb.base().add(field).cast::<u64>().read() };
+            return (teb(STACK_LIMIT)..teb(STACK_BASE)).contains(&rsp) && at >= teb(STACK_LIMIT);
+        }
+        if at < bottom {
             return false;
         }
         loop {
@@ -767,6 +801,41 @@ impl<'p> Thread<'p> {
             std::ptr::copy_nonoverlapping(head.as_ptr(), frame as *mut u8, CALLBACK_HEAD);
             std::ptr::copy_nonoverlapping(arguments.as_ptr(), (frame as *mut u8).add(CALLBACK_HEAD), arguments.len());
         }
+        self.run_in_windows(frame, dispatcher, false)
+    }
+
+    /// 跑一个排给这条线程的调用：`at` 同 [`Thread::call_back`]。摆好 [`base_nt::apc::frame`]，从 `KiUserApcDispatcher` 开始执行；
+    /// 它调完函数用 `NtContinue` 照摆的那份寄存器回去，那时跳回这里（[`crate::callback::finish_apc`]），由这次系统调用照常回答：
+    /// 该留着的寄存器都在 Mac 这一侧的栈上，不用从那份寄存器里还原
+    fn run_apc(&self, at: u64, apc: &base_nt::apc::Apc) -> Result<(), Status> {
+        use base_nt::apc::{frame, FRAME_SIZE};
+        let dispatcher = self.process.apc_dispatcher;
+        if dispatcher == 0 {
+            return Err(Status::NOT_IMPLEMENTED);
+        }
+        if self.exiting.get().is_some() {
+            return Err(Status::THREAD_IS_TERMINATING);
+        }
+        // 安全：at 是这次系统调用的参数，前面是入口压的返回地址和进来时的 rbp，在程序的栈上
+        let (rip, rbp) = unsafe { (((at - 0x10) as *const u64).read(), ((at - 0x18) as *const u64).read()) };
+        let rsp = at - 8;
+        let used = self.windows_stack.get().min(rsp);
+        // CONTEXT 要 16 字节对齐
+        let place = used.checked_sub(FRAME_SIZE as u64).ok_or(Status::STACK_OVERFLOW)? & !15;
+        if !self.room_on_stack(place, used) {
+            return Err(Status::STACK_OVERFLOW);
+        }
+        // 安全：入口（entry.rs）在 rbp 下面留的 7 个，从 at - 0x20 起往下
+        let kept = std::array::from_fn(|i| unsafe { ((at - 0x20 - 8 * i as u64) as *const u64).read() });
+        let bytes = frame(apc, rip, rsp, rbp, kept, segments());
+        // 安全：room_on_stack 查过，这一段在这条线程自己的栈里、已经提交了，在程序正用着的地方下面
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), place as *mut u8, FRAME_SIZE) };
+        self.run_in_windows(place, dispatcher, true).map(|_| ())
+    }
+
+    /// 在程序那一侧从 `dispatcher` 开始执行，栈顶是 `frame`，等 [`Thread::close_callback`] 跳回来。答带回来的；
+    /// 没带结果回来的是线程在里面结束了
+    fn run_in_windows(&self, frame: u64, dispatcher: u64, apc: bool) -> Result<(u32, Vec<u8>), Status> {
         extern "C" fn open(opened: *mut c_void) {
             // 安全：下面传进来的就是它，在 keainie_base_run_thread 回来以前一直在
             let opened = unsafe { &*opened.cast::<Opened>() };
@@ -774,7 +843,7 @@ impl<'p> Thread<'p> {
             let thread = unsafe { &*opened.thread.cast::<Thread>() };
             thread.mac_stack.set(opened.point);
             thread.enter();
-            // 安全：头摆好了；dispatcher 是 ntdll.dll 里的入口，这时 gs 已经换成 Windows 的
+            // 安全：摆好了；dispatcher 是 ntdll.dll 里的入口，这时 gs 已经换成 Windows 的
             unsafe { keainie_base_call_back(opened.frame, opened.dispatcher) }
         }
         let mut opened = Opened {
@@ -783,6 +852,7 @@ impl<'p> Thread<'p> {
             thread: (self as *const Thread).cast(),
             frame,
             dispatcher,
+            apc,
             result: None,
         };
         let (mac, windows) = (self.mac_stack.get(), self.windows_stack.get());

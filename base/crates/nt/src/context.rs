@@ -84,7 +84,7 @@ pub fn answered_flags(asked: u32, at: Where) -> u32 {
 pub const AT_EXCEPTION: u32 = 0x10_001f;
 
 /// Rax 在这里，后面依次是 Rcx、Rdx、Rbx、Rsp、Rbp、Rsi、Rdi、R8～R15，每个 8 字节，再后面是 Rip
-const RAX: usize = 0x78;
+pub(crate) const RAX: usize = 0x78;
 
 /// `NtContinue` 照这一份接着执行以前先查、先改（ADR 0167）：
 /// - 控制（Rip、Rsp、标志）和整数两组都要有。只给了一部分的，没给的寄存器该是什么还没弄清，答 C0000002（还没做）；

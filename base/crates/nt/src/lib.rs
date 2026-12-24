@@ -5,6 +5,7 @@
 //! 行为的依据写在每个函数旁边：微软公开文档，或者真 Windows 的答案（tools/nt-answers，题目名写成「调用/题」）。
 
 pub mod alert;
+pub mod apc;
 pub mod atom;
 pub mod class;
 pub mod completion;
@@ -27,6 +28,7 @@ pub mod info;
 pub mod input;
 pub mod keyboard;
 pub mod keyed;
+pub mod language;
 pub mod layout;
 pub mod line;
 pub mod link;
@@ -40,9 +42,11 @@ pub mod mutant;
 pub mod names;
 pub mod numbers;
 pub mod object;
+pub mod outline;
 pub mod paint;
 pub mod params;
 pub mod pipe;
+pub mod power;
 pub mod process;
 pub mod processor;
 pub mod queue;
@@ -97,6 +101,8 @@ impl Status {
     pub const TIMEOUT: Status = Status(0x0000_0102);
     /// 被提醒了（[MS-ERREF] 2.3.1 STATUS_ALERTED）：NtWaitForAlertByThreadId 等到了提醒（ADR 0293）
     pub const ALERTED: Status = Status(0x0000_0101);
+    /// 等的时候跑了排给这条线程的调用（[MS-ERREF] 2.3.1 STATUS_USER_APC，Win32 叫 WAIT_IO_COMPLETION）
+    pub const USER_APC: Status = Status(0x0000_00C0);
     /// 线程号、进程号不对（[MS-ERREF] 2.3.1 STATUS_INVALID_CID）
     pub const INVALID_CID: Status = Status(0xC000_000B);
     /// 只做了一部分（[MS-ERREF] 2.3.1 STATUS_PARTIAL_COPY）：读进程的内存时有读不了的（NtReadVirtualMemory/unmapped、partial）

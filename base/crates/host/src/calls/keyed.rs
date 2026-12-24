@@ -37,7 +37,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         create().err().unwrap_or(Status::SUCCESS)
     }
 
-    /// 等：句柄、键、能不能被提醒（APC 还没做，不管）、放超时的地方（0 是一直等）
+    /// 等：句柄、键、能不能被提醒（排着的调用 [`super::apc`] 在这里不跑：用它的锁、条件变量都不给）、放超时的地方（0 是一直等）
     pub(super) fn wait_for_keyed_event(&self, a: &Arguments) -> Status {
         self.meet(a, Side::Wait, KEYEDEVENT_WAIT)
     }

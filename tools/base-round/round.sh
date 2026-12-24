@@ -43,6 +43,8 @@ skip() { [[ "$SKIP" == *" $1 "* ]]; }
 SHOW_ON=1
 [ -n "${ROUND_MAIN_SCREEN:-}" ] && SHOW_ON=
 
+# 真 Windows 的答案是英语的机器给的：底座的界面语言跟着 Mac 走，分数不能跟着变（KEAINIE_BASE_LANG，见 host/src/nls.rs）
+export KEAINIE_BASE_LANG=${KEAINIE_BASE_LANG:-en-US}
 started=$(date +%s)
 
 # ---- 第一段：编 ----

@@ -85,7 +85,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             color: color.as_deref(),
             alpha: alpha.as_deref(),
         };
-        let brush = (a.get(7) != 0).then(|| self.brush_color(a.get(7) as u32, Some(&dc))).flatten().map(pixel);
+        let brush = (a.get(7) != 0).then(|| self.brush_of(a.get(7) as u32, &dc)).flatten();
         let Some((target, (dx, dy), bounds)) = self.pixels_of(&dc) else { return Status(1) };
         let (x, y) = (at(1).saturating_add(dx), at(2).saturating_add(dy));
         let place = Rect { left: x, top: y, right: x.saturating_add(w), bottom: y.saturating_add(h) };
@@ -93,11 +93,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if is_empty(&r) {
             return Status(1);
         }
+        let from = Self::device_of(&dc, (dx, dy), &r);
         self.edit_clipped(&dc, target, r, |s, local| {
-            let mut dst = s.read(local);
-            if let Some(b) = brush {
-                dst.fill(b);
+            if let Some(brush) = &brush {
+                s.brush(local, &[], brush, from, 0xf0);
             }
+            let mut dst = s.read(local);
             draw_icon(&icon, flags, &offset(&place, local.left - r.left, local.top - r.top), &local, &mut dst);
             s.blt(local, &dst, 0, SRCCOPY);
         });

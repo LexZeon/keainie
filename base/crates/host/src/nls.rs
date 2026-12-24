@@ -8,8 +8,50 @@
 use base_nt::Status;
 use std::path::{Path, PathBuf};
 
-/// 先用 en-US（文档「Language Identifier Constants and Strings」：0x0409）。跟着 Mac 的语言走以后再做
-pub const DEFAULT_LCID: u32 = 0x0409;
+/// 程序看到的系统语言：照 Mac 的首选语言（系统设置「语言与地区」排第一的那个，[`base_nt::language`]），认不得的是英语。
+/// 环境变量 `KEAINIE_BASE_LANG`（「en-US」这样的）给了照它：和真 Windows 对答案时用，那几台是英语的
+pub fn own_language() -> u16 {
+    static OWN: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+    *OWN.get_or_init(|| {
+        let asked = std::env::var("KEAINIE_BASE_LANG").ok().filter(|l| !l.is_empty());
+        asked
+            .or_else(mac_language)
+            .and_then(|l| base_nt::language::language_id(&l))
+            .unwrap_or(base_nt::language::ENGLISH)
+    })
+}
+
+/// Mac 的首选语言排第一的那个（文档「CFLocaleCopyPreferredLanguages」），像「zh-Hans-CN」
+fn mac_language() -> Option<String> {
+    use std::ffi::{c_void, CStr};
+    type Ref = *const c_void;
+    const UTF8: u32 = 0x0800_0100;
+    let framework = c"/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
+    // 安全：路径、名字以 0 结尾；装进来的一直不关；每个函数照苹果头文件里的样子取，Copy 来的数组用完放一次
+    unsafe {
+        if libc::dlopen(framework.as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL).is_null() {
+            return None;
+        }
+        let find = |name: &CStr| {
+            let f = libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr());
+            (!f.is_null()).then_some(f)
+        };
+        let copy: extern "C" fn() -> Ref = std::mem::transmute(find(c"CFLocaleCopyPreferredLanguages")?);
+        let count: extern "C" fn(Ref) -> isize = std::mem::transmute(find(c"CFArrayGetCount")?);
+        let at: extern "C" fn(Ref, isize) -> Ref = std::mem::transmute(find(c"CFArrayGetValueAtIndex")?);
+        let text: extern "C" fn(Ref, *mut libc::c_char, isize, u32) -> u8 =
+            std::mem::transmute(find(c"CFStringGetCString")?);
+        let release: extern "C" fn(Ref) = std::mem::transmute(find(c"CFRelease")?);
+        let languages = copy();
+        if languages.is_null() {
+            return None;
+        }
+        let mut b = [0 as libc::c_char; 64];
+        let got = count(languages) > 0 && text(at(languages, 0), b.as_mut_ptr(), b.len() as isize, UTF8) != 0;
+        release(languages);
+        got.then(|| CStr::from_ptr(b.as_ptr()).to_string_lossy().into_owned())
+    }
+}
 
 /// 这个进程的默认区域：用户的、系统的（NtSetDefaultLocale 设，NtQueryDefaultLocale 问；0 是没设过）
 static USER_LOCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -23,10 +65,10 @@ fn locale_slot(user: bool) -> &'static std::sync::atomic::AtomicU32 {
     }
 }
 
-/// 默认区域：设过的，没设过（或设的是 0）答 [`DEFAULT_LCID`]
+/// 默认区域：设过的，没设过（或设的是 0）答 [`own_language`]
 pub fn default_locale(user: bool) -> u32 {
     match locale_slot(user).load(std::sync::atomic::Ordering::Relaxed) {
-        0 => DEFAULT_LCID,
+        0 => own_language().into(),
         lcid => lcid,
     }
 }
@@ -70,14 +112,15 @@ pub fn folder_next_to(ntdll: &Path) -> Option<PathBuf> {
 mod locale_tests {
     use super::*;
 
-    /// 没设过答 en-US；用户的、系统的各记各的；设成 0 当没设过
+    /// 没设过答系统语言；用户的、系统的各记各的；设成 0 当没设过
     #[test]
-    fn default_locales_start_at_en_us_and_keep_what_was_set() {
-        assert_eq!(default_locale(true), DEFAULT_LCID);
-        set_default_locale(true, 0x0804);
-        assert_eq!(default_locale(true), 0x0804);
-        assert_eq!(default_locale(false), DEFAULT_LCID, "系统的没动");
+    fn default_locales_start_at_the_system_language_and_keep_what_was_set() {
+        let own = u32::from(own_language());
+        assert_eq!(default_locale(true), own);
+        set_default_locale(true, 0x0416);
+        assert_eq!(default_locale(true), 0x0416);
+        assert_eq!(default_locale(false), own, "系统的没动");
         set_default_locale(true, 0);
-        assert_eq!(default_locale(true), DEFAULT_LCID);
+        assert_eq!(default_locale(true), own);
     }
 }

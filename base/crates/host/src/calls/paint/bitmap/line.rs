@@ -358,6 +358,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let pen = self.pen_of(&dc);
         let brush = self.brush_color(dc.brush, Some(&dc)).map(pixel);
+        if brush.is_none() && self.tiled(dc.brush, &dc).is_some() {
+            self.not_done("NtGdiRectangle", 1, Some("图案画刷填里面，只画了边框"));
+        }
         let back = self.back_of(&dc);
         let width = pen.map_or(1, |p| p.thickness());
         let bounds = Rect {

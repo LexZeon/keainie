@@ -4,13 +4,15 @@
 //! - 每个字摆在哪由底座照 Windows 的字宽算好（[`base_nt::font`]），CoreText 只管字形长什么样；
 //! - 字形号是从同一个字体文件读的，用 PostScript 名建 CTFont（`CTFontCreateWithName`），建出来的名字对不上就不画；
 //! - 只用 CoreFoundation、CoreGraphics、CoreText 文档里的函数：`CFStringCreateWithBytes`、`CFEqual`、`CFRelease`、
-//!   `CTFontCreateWithName`、`CTFontCopyPostScriptName`、`CTFontDrawGlyphs`、`CGBitmapContextCreate`（只有透明度，
+//!   `CTFontCreateWithName`、`CTFontCopyPostScriptName`、`CTFontDrawGlyphs`、`CTFontCreatePathForGlyph`、`CGPathApply`、`CGBitmapContextCreate`（只有透明度，
 //!   `kCGImageAlphaOnly`）、`CGContextSetShouldAntialias`、`CGContextSetShouldSmoothFonts`、`CGContextRelease`；
 //!   这几样不用在 Mac 的主线程上调。
 
 use std::collections::HashMap;
 use std::ffi::{c_void, CStr};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+
+use base_nt::outline::{Step, SLANT};
 
 type Ref = *const c_void;
 
@@ -40,6 +42,15 @@ type FontName = unsafe extern "C" fn(Ref) -> Ref;
 type DrawGlyphs = unsafe extern "C" fn(Ref, *const u16, *const Point, usize, Ref);
 type ContextCreate = unsafe extern "C" fn(*mut c_void, usize, usize, usize, usize, Ref, u32) -> Ref;
 type Switch = unsafe extern "C" fn(Ref, bool);
+type PathCreate = unsafe extern "C" fn(Ref, u16, *const Transform) -> Ref;
+type PathApply = unsafe extern "C" fn(Ref, *mut c_void, unsafe extern "C" fn(*mut c_void, *const Element));
+
+/// `CGPathElement`：哪一种、几个点（起、直线 1，二次 2，三次 3，合上 0）
+#[repr(C)]
+struct Element {
+    kind: i32,
+    points: *const Point,
+}
 
 struct Api {
     string_create: StringCreate,
@@ -52,6 +63,8 @@ struct Api {
     context_release: Release,
     antialias: Switch,
     smooth: Switch,
+    path_create: PathCreate,
+    path_apply: PathApply,
 }
 
 // 安全：只放函数的地址
@@ -62,8 +75,6 @@ unsafe impl Sync for Api {}
 const UTF8: u32 = 0x0800_0100;
 /// `kCGImageAlphaOnly`
 const ALPHA_ONLY: u32 = 7;
-/// 斜体是假的（字体文件不斜）时往右斜多少：tan 12°
-const SLANT: f64 = 0.2126;
 /// 一张图最多多少个点
 const LARGEST_MASK: usize = 1 << 26;
 
@@ -93,22 +104,37 @@ fn api() -> Option<&'static Api> {
                 context_release: std::mem::transmute::<*mut c_void, Release>(find(c"CGContextRelease")?),
                 antialias: std::mem::transmute::<*mut c_void, Switch>(find(c"CGContextSetShouldAntialias")?),
                 smooth: std::mem::transmute::<*mut c_void, Switch>(find(c"CGContextSetShouldSmoothFonts")?),
+                path_create: std::mem::transmute::<*mut c_void, PathCreate>(find(c"CTFontCreatePathForGlyph")?),
+                path_apply: std::mem::transmute::<*mut c_void, PathApply>(find(c"CGPathApply")?),
             })
         }
     })
     .as_ref()
 }
 
-/// 建过的 CTFont：（PostScript 名、字号、斜不斜、横着拉多少）→ 地址（0 是建不出）
-type Fonts = HashMap<(String, i32, bool, u64), usize>;
+/// 我们建的 CTFont（地址当数存）：最后一个用它的放手才放掉
+struct Owned(usize);
 
-/// PostScript 名 `name`、每 em `ppem` 像素（斜不斜）的 CTFont；建过的留着（地址当数存）。名字对不上答 None
-fn font(api: &Api, name: &str, ppem: i32, slant: bool, stretch: f64) -> Option<Ref> {
+impl Drop for Owned {
+    fn drop(&mut self) {
+        if let Some(api) = api() {
+            // 安全：是 [`font`] 建的，只有这里放
+            unsafe { (api.release)(self.0 as Ref) };
+        }
+    }
+}
+
+/// 建过的 CTFont：（PostScript 名、字号、斜不斜、横着拉多少）→ 字体（None 是建不出）
+type Fonts = HashMap<(String, i32, bool, u64), Option<Arc<Owned>>>;
+
+/// PostScript 名 `name`、每 em `ppem` 像素（斜不斜）的 CTFont；建过的留着，太多了清掉（别的线程正用着的由它手里那份留着）。
+/// 名字对不上答 None
+fn font(api: &Api, name: &str, ppem: i32, slant: bool, stretch: f64) -> Option<Arc<Owned>> {
     static FONTS: OnceLock<Mutex<Fonts>> = OnceLock::new();
     let fonts = FONTS.get_or_init(Default::default);
     let key = (name.to_string(), ppem, slant, stretch.to_bits());
-    if let Some(&f) = fonts.lock().unwrap_or_else(PoisonError::into_inner).get(&key) {
-        return (f != 0).then_some(f as Ref);
+    if let Some(f) = fonts.lock().unwrap_or_else(PoisonError::into_inner).get(&key) {
+        return f.clone();
     }
     // 安全：字节和长度对得上；建出来的自己放
     let made = unsafe {
@@ -127,25 +153,49 @@ fn font(api: &Api, name: &str, ppem: i32, slant: bool, stretch: f64) -> Option<R
         if !same && !font.is_null() {
             (api.release)(font);
         }
-        if same {
-            font as usize
-        } else {
-            0
-        }
+        same.then(|| Arc::new(Owned(font as usize)))
     };
     let mut kept = fonts.lock().unwrap_or_else(PoisonError::into_inner);
     if kept.len() >= 1024 {
-        // 太多了：放掉重来
-        for &f in kept.values() {
-            if f != 0 {
-                // 安全：是上面建的，还没放过
-                unsafe { (api.release)(f as Ref) };
-            }
-        }
         kept.clear();
     }
-    kept.insert(key, made);
-    (made != 0).then_some(made as Ref)
+    // 别的线程刚建了同一个：用它的，自己这份放掉
+    kept.entry(key).or_insert(made).clone()
+}
+
+/// 字体 `postscript`（每 em `units` 单位）里字形 `glyph` 的轮廓，坐标是字体单位。CoreText 装不上、字体建不出答 None；
+/// 没有这个字形、什么也不画的（空格）是空的
+pub fn outline(postscript: &str, units: i32, glyph: u16) -> Option<Vec<Step>> {
+    /// 每一小段来一次：`into` 是收的地方
+    unsafe extern "C" fn each(into: *mut c_void, element: *const Element) {
+        // 安全：`into` 是下面那个 Vec，CoreGraphics 只在 CGPathApply 里头同步地叫；几个点照种类定
+        unsafe {
+            let (steps, element) = (&mut *into.cast::<Vec<Step>>(), &*element);
+            let point = |i: usize| {
+                let p = *element.points.add(i);
+                base_nt::outline::Point { x: p.x, y: p.y }
+            };
+            match element.kind {
+                0 => steps.push(Step::Move(point(0))),
+                1 => steps.push(Step::Line(point(0))),
+                2 => steps.push(Step::Quad(point(0), point(1))),
+                3 => steps.push(Step::Cubic(point(0), point(1), point(2))),
+                _ => {}
+            }
+        }
+    }
+    let api = api()?;
+    let font = font(api, postscript, units, false, 1.0)?;
+    let mut steps: Vec<Step> = Vec::new();
+    // 安全：字体是活的；路径用完放掉；`each` 不留着 `steps`
+    unsafe {
+        let path = (api.path_create)(font.0 as Ref, glyph, std::ptr::null());
+        if !path.is_null() {
+            (api.path_apply)(path, (&raw mut steps).cast(), each);
+            (api.release)(path);
+        }
+    }
+    Some(steps)
 }
 
 /// 一段用同一个字体画的字形
@@ -199,7 +249,7 @@ pub fn draw(runs: &[Run], ascent: i32, width: i32, height: i32, smooth: bool) ->
             for shift in 0..=i32::from(run.bold) {
                 let points: Vec<Point> =
                     run.glyphs.iter().map(|g| Point { x: f64::from(pad + g.1 + shift), y: baseline }).collect();
-                (api.draw_glyphs)(font, glyphs.as_ptr(), points.as_ptr(), glyphs.len(), context);
+                (api.draw_glyphs)(font.0 as Ref, glyphs.as_ptr(), points.as_ptr(), glyphs.len(), context);
             }
         }
         (api.context_release)(context);

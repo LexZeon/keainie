@@ -15,6 +15,8 @@
 # 窗口放副屏（KEAINIE_BASE_SHOW_ON=1，没有副屏放主屏）；合成输入不碰真的鼠标键盘。跑完把外壳开出来的进程都停掉。
 # 截图：外壳画的那层用合成输入的 shot；各程序的窗口用 `screencapture -l <窗口号>`（DOOM 画在 Metal 上 shot 读不到），只截程序窗口。
 set -u
+# 截图里的字按英语核对：底座的界面语言平时跟着 Mac 走
+export KEAINIE_BASE_LANG=${KEAINIE_BASE_LANG:-en-US}
 base=$1 ntdll=$2 shell=$3 z=$4 sumatra=$5 game=$6 npp=$7 everything=$8
 shots=${9:-$(pwd)/m7-shots}
 here=$(cd "$(dirname "$0")" && pwd)

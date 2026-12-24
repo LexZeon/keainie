@@ -318,6 +318,11 @@ fn change_event<H: Host>(
     handle: Handle,
     change: impl FnOnce(&crate::Event) -> bool,
 ) -> Result<bool, Status> {
+    event_to_set(handles, handle).map(|event| change(&event))
+}
+
+/// 句柄指着的事件，要能触发它（EVENT_MODIFY_STATE）
+pub fn event_to_set<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Result<Arc<crate::Event>, Status> {
     use crate::file::EVENT_MODIFY_STATE;
     match handle {
         CURRENT_PROCESS | CURRENT_THREAD => Err(Status::OBJECT_TYPE_MISMATCH),
@@ -325,7 +330,7 @@ fn change_event<H: Host>(
             Opened { object: Object::Event(_), access } if access & EVENT_MODIFY_STATE == 0 => {
                 Err(Status::ACCESS_DENIED)
             }
-            Opened { object: Object::Event(event), .. } => Ok(change(&event)),
+            Opened { object: Object::Event(event), .. } => Ok(event),
             _ => Err(Status::OBJECT_TYPE_MISMATCH),
         },
     }
@@ -554,9 +559,14 @@ pub enum Delay {
 /// 2. 读不了：C0000005（/top_page_interval）；
 /// 3. 0：40000024（没让出去，/zero）；很短的、早就过了的时刻：0。
 ///
-/// 底座只有一条 Windows 线程，没有谁能来叫醒它，能被叫醒的和不能的一样（/zero_alertable、/one_millisecond_alertable）。
+/// 地址是 0 的一直睡：借来的 kernelbase 把 INFINITE 换成空指针（Window/apc_infinite）。能被叫醒的由宿主叫醒。
 /// `now` 和 [`wait_for_single`] 的一样，只有睡到哪个时刻时才读（ADR 0205）。
 pub fn delay(memory: &impl Memory, interval_at: u64, now: impl FnOnce() -> u64) -> Result<Delay, Status> {
+    if interval_at == 0 {
+        /// 一直：够长、换算成纳秒又不溢出的
+        const FOREVER: Duration = Duration::from_secs(100 * 365 * 86_400);
+        return Ok(Delay::Sleep(FOREVER));
+    }
     if !interval_at.is_multiple_of(4) {
         return Err(Status::DATATYPE_MISALIGNMENT);
     }

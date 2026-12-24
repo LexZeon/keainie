@@ -498,6 +498,26 @@ unsafe fn quit_reason(runtime: &Runtime) -> u32 {
     send::<extern "C" fn(Id, Id) -> u32>(runtime)(reason, sel(runtime, c"enumCodeValue"))
 }
 
+/// 让人注意这个程序（FlashWindowEx）：程序坞的图标跳一下（`requestUserAttention:`，程序在前台时系统自己不跳）
+pub fn ask_attention() {
+    /// `NSInformationalRequest`
+    const INFORMATIONAL: usize = 10;
+    if headless() {
+        return;
+    }
+    on_main(|runtime| {
+        // 安全：在主线程上；方法照 `NSApplication.h`
+        unsafe {
+            let application = object(runtime, class(runtime, c"NSApplication"), c"sharedApplication");
+            send::<extern "C" fn(Id, Id, usize) -> i64>(runtime)(
+                application,
+                sel(runtime, c"requestUserAttention:"),
+                INFORMATIONAL,
+            );
+        }
+    });
+}
+
 /// 注销、重启、关机时程序不答应结束（ADR 0279，[`application_delegate`]）：告诉 AppKit 不退了
 pub fn reply_terminate(agree: bool) {
     on_main(move |runtime| {
