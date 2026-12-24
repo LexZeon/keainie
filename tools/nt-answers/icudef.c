@@ -67,6 +67,25 @@ static void one(const char *name)
     ucnv_close(c); ucnv_close(d);
 }
 
+/* EUC-JP：每次给 split 个字节，不给回调换出什么，给回调的每次收到哪几个字节、什么缘由 */
+static char three_text[300];
+static void __cdecl three_note(const void *c, Args *a, const char *u, int32_t n, int r, int *e)
+{
+    size_t at = strlen(three_text); int i; (void)c; (void)a; if (r > 2 || at + 40 > sizeof three_text) return;
+    at += sprintf(three_text + at, " [%d e%d ", r, *e); for (i = 0; i < n; i++) at += sprintf(three_text + at, "%02X", (unsigned char)u[i]); sprintf(three_text + at, "]"); *e = 0;
+}
+static void three(const char *id, const char *b, int n, int split)
+{
+    int e = 0, at, i, k; UConverter *c = ucnv_open("euc-jp", &e); printf("Icu/three_%s%s\t", id, split < n ? "_split" : ""); three_text[0] = 0;
+    for (k = 0; k < 2; k++) {
+        WCHAR out[32], *t = out; const char *s = b; if (k) { ucnv_setToUCallBack(c, three_note, NULL, NULL, NULL, &e); }
+        for (at = 0; at < n; at += split) { int32_t offsets[32]; e = 0; ucnv_toUnicode(c, &t, out + 32, &s, b + (at + split < n ? at + split : n), offsets, (int8_t)(at + split >= n), &e); }
+        for (i = 0; i < t - out; i++) { printf("%s%04X", i ? "." : "", out[i]); }
+        printf("/e%d ", e);
+    }
+    printf("%s\n", three_text); ucnv_close(c);
+}
+
 int main(void)
 {
     static const char *const list[] = {"gbk", "shift_jis", "big5", "euc-kr", "windows-949", "gb2312", "euc-jp", "gb18030", "windows-874", "windows-1250", "windows-1252", "windows-1253", "windows-1255", "windows-1257", "iso-8859-1", "iso-8859-3", "iso-8859-6", "iso-8859-7", "iso-8859-8", "us-ascii", "koi8-r", "macintosh", "ibm437", "ibm852", "ibm869", "ibm037", "utf-8"};
@@ -76,6 +95,13 @@ int main(void)
 #define G(n) if (!(*(FARPROC *)&n = GetProcAddress(m, #n))) printf("Icu/missing\t%s\n", #n)
     G(ucnv_open); G(ucnv_close); G(ucnv_reset); G(ucnv_setToUCallBack); G(ucnv_setFromUCallBack); G(ucnv_toUnicode); G(ucnv_fromUnicode);
     for (i = 0; i < sizeof list / sizeof list[0]; i++) one(list[i]);
+    /* EUC-JP 三个字节的：8F B0 后面各种第三个字节，8F 后面各种第二个字节；一次给完、一个一个给（一个一个给时真 Windows 的 offsets 是没准的数，不打） */
+    { static const unsigned char last[] = {0x00, 0x20, 0x21, 0x41, 0x7F, 0x80, 0x8E, 0x8F, 0x9F, 0xA0, 0xA1, 0xA2, 0xFE, 0xFF}; char id[40];
+      for (i = 0; i < 3 * sizeof last; i++) {
+          unsigned char x = last[i % sizeof last]; char b[6] = {(char)0x8F, (char)(i < sizeof last ? 0xB0 : x), (char)(i < sizeof last ? x : i < 2 * sizeof last ? 'y' : 0xFE), (char)0xA4, (char)0xA2, 'z'};
+          sprintf(id, "%02X%02X", (unsigned char)b[1], (unsigned char)b[2]); three(id, b, 6, 6); three(id, b, 6, 1);
+      }
+      three("cut2", "a\x8F\xB0", 3, 3); three("cut2", "a\x8F\xB0", 3, 1); three("cut1", "a\x8F", 2, 2); three("again", "\x8F\x8F\xB0\xA1z", 5, 5); three("again", "\x8F\x8F\xB0\xA1z", 5, 1); three("twice", "\x8F\xB0\x8F\xB0\xA1z", 6, 6); three("twice", "\x8F\xB0\x8F\xB0\xA1z", 6, 1); three("kana", "\x8F\xB0\x8E\xB1z", 5, 5); three("kana", "\x8F\xB0\x8E\xB1z", 5, 1); }
     c = ucnv_open("gbk", &e); ucnv_setToUCallBack(c, to_note, NULL, NULL, NULL, &e); ucnv_setFromUCallBack(c, from_note, NULL, NULL, NULL, &e); printf("Icu/life_set\t%s\n", life); life[0] = 0;
     ucnv_reset(c); printf("Icu/life_reset\t%s\n", life); life[0] = 0; ucnv_close(c); printf("Icu/life_close\t%s\n", life);
     printf("END\n"); return 0;

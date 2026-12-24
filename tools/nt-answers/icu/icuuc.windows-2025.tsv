@@ -312,9 +312,545 @@ Icu/open_ucs-2	open=1 e=0 name=UTF-16,0 mime=UTF-16,0 iana=UTF-16,0
 Icu/open_iso-10646-ucs-2	open=1 e=0 name=UTF-16,0 mime=UTF-16,0 iana=UTF-16,0
 Icu/open_gb_2312-80	open=1 e=0 name=ibm-5478_P100-1995,0 mime=-,0 iana=GB_2312-80,0
 Icu/open_GB2312.1980-0	open=1 e=0 name=ibm-5478_P100-1995,0 mime=-,0 iana=GB_2312-80,0
+Icu/open_cp874	open=1 e=0 name=ibm-874_P100-1995,0 mime=-,0 iana=TIS-620,0
+Icu/open_cp943	open=1 e=0 name=ibm-943_P130-1999,0 mime=-,0 iana=-,0
+Icu/open_ibm-1252	open=1 e=0 name=ibm-1252_P100-2000,0 mime=-,0 iana=-,0
+Icu/open_ibm-1255	open=1 e=0 name=ibm-1255_P100-1995,0 mime=-,0 iana=-,0
+Icu/open_ibm-1386	open=1 e=0 name=ibm-1386_P100-2001,0 mime=-,0 iana=-,0
+Icu/open_cp1363	open=1 e=0 name=ibm-1363_P11B-1998,0 mime=cp1363,0 iana=KS_C_5601-1987,0
+Icu/open_gb2312-1980	open=1 e=0 name=ibm-5478_P100-1995,0 mime=-,0 iana=GB_2312-80,0
+Icu/open_UTF-16,version=1	open=1 e=0 name=UTF-16,version=1,0 mime=-,0 iana=-,0
 Icu/open_null	open=1 e=0 name=ibm-5348_P100-1997
 Icu/open_already_failed	open=0 e=7
 Icu/standard_bad	1 e=0
+Icu/alias_UTF-8	e=0 name=UTF-8 mime=UTF-8,0 iana=UTF-8,0
+Icu/alias_ibm-1208	e=0 name=UTF-8 mime=UTF-8,0 iana=UTF-8,0
+Icu/alias_ibm-1209	e=0 name=UTF-8 mime=UTF-8,0 iana=UTF-8,0
+Icu/alias_ibm-5304	e=0 name=UTF-8 mime=UTF-8,0 iana=UTF-8,0
+Icu/alias_ibm-5305	e=0 name=UTF-8 mime=UTF-8,0 iana=UTF-8,0
+Icu/alias_ibm-13496	e=0 name=UTF-8 mime=UTF-8,0 iana=UTF-8,0
+Icu/alias_ibm-13497	e=0 name=UTF-8 mime=UTF-8,0 iana=UTF-8,0
+Icu/alias_ibm-17592	e=0 name=UTF-8 mime=UTF-8,0 iana=UTF-8,0
+Icu/alias_ibm-17593	e=0 name=UTF-8 mime=UTF-8,0 iana=UTF-8,0
+Icu/alias_windows-65001	e=0 name=UTF-8 mime=UTF-8,0 iana=UTF-8,0
+Icu/alias_cp1208	e=0 name=UTF-8 mime=UTF-8,0 iana=UTF-8,0
+Icu/alias_x-UTF_8J	e=0 name=UTF-8 mime=UTF-8,0 iana=UTF-8,0
+Icu/alias_unicode-1-1-utf-8	e=0 name=UTF-8 mime=UTF-8,0 iana=UTF-8,0
+Icu/alias_unicode-2-0-utf-8	e=0 name=UTF-8 mime=UTF-8,0 iana=UTF-8,0
+Icu/alias_UTF-16	e=0 name=UTF-16 mime=UTF-16,0 iana=UTF-16,0
+Icu/alias_ISO-10646-UCS-2	e=0 name=UTF-16 mime=UTF-16,0 iana=UTF-16,0
+Icu/alias_ibm-1204	e=0 name=UTF-16 mime=UTF-16,0 iana=UTF-16,0
+Icu/alias_ibm-1205	e=0 name=UTF-16 mime=UTF-16,0 iana=UTF-16,0
+Icu/alias_unicode	e=0 name=UTF-16 mime=UTF-16,0 iana=UTF-16,0
+Icu/alias_csUnicode	e=0 name=UTF-16 mime=UTF-16,0 iana=UTF-16,0
+Icu/alias_ucs-2	e=0 name=UTF-16 mime=UTF-16,0 iana=UTF-16,0
+Icu/alias_UTF-16BE	e=0 name=UTF-16BE mime=UTF-16BE,0 iana=UTF-16BE,0
+Icu/alias_x-utf-16be	e=0 name=UTF-16BE mime=UTF-16BE,0 iana=UTF-16BE,0
+Icu/alias_UnicodeBigUnmarked	e=0 name=UTF-16BE mime=UTF-16BE,0 iana=UTF-16BE,0
+Icu/alias_ibm-1200	e=0 name=UTF-16BE mime=UTF-16BE,0 iana=UTF-16BE,0
+Icu/alias_ibm-1201	e=0 name=UTF-16BE mime=UTF-16BE,0 iana=UTF-16BE,0
+Icu/alias_ibm-13488	e=0 name=UTF-16BE mime=UTF-16BE,0 iana=UTF-16BE,0
+Icu/alias_ibm-13489	e=0 name=UTF-16BE mime=UTF-16BE,0 iana=UTF-16BE,0
+Icu/alias_ibm-17584	e=0 name=UTF-16BE mime=UTF-16BE,0 iana=UTF-16BE,0
+Icu/alias_ibm-17585	e=0 name=UTF-16BE mime=UTF-16BE,0 iana=UTF-16BE,0
+Icu/alias_ibm-21680	e=0 name=UTF-16BE mime=UTF-16BE,0 iana=UTF-16BE,0
+Icu/alias_ibm-21681	e=0 name=UTF-16BE mime=UTF-16BE,0 iana=UTF-16BE,0
+Icu/alias_ibm-25776	e=0 name=UTF-16BE mime=UTF-16BE,0 iana=UTF-16BE,0
+Icu/alias_ibm-25777	e=0 name=UTF-16BE mime=UTF-16BE,0 iana=UTF-16BE,0
+Icu/alias_ibm-29872	e=0 name=UTF-16BE mime=UTF-16BE,0 iana=UTF-16BE,0
+Icu/alias_ibm-29873	e=0 name=UTF-16BE mime=UTF-16BE,0 iana=UTF-16BE,0
+Icu/alias_ibm-61955	e=0 name=UTF-16BE mime=UTF-16BE,0 iana=UTF-16BE,0
+Icu/alias_ibm-61956	e=0 name=UTF-16BE mime=UTF-16BE,0 iana=UTF-16BE,0
+Icu/alias_windows-1201	e=0 name=UTF-16BE mime=UTF-16BE,0 iana=UTF-16BE,0
+Icu/alias_cp1200	e=0 name=UTF-16BE mime=UTF-16BE,0 iana=UTF-16BE,0
+Icu/alias_cp1201	e=0 name=UTF-16BE mime=UTF-16BE,0 iana=UTF-16BE,0
+Icu/alias_UTF16_BigEndian	e=0 name=UTF-16BE mime=UTF-16BE,0 iana=UTF-16BE,0
+Icu/alias_UTF-16LE	e=0 name=UTF-16LE mime=UTF-16LE,0 iana=UTF-16LE,0
+Icu/alias_x-utf-16le	e=0 name=UTF-16LE mime=UTF-16LE,0 iana=UTF-16LE,0
+Icu/alias_UnicodeLittleUnmarked	e=0 name=UTF-16LE mime=UTF-16LE,0 iana=UTF-16LE,0
+Icu/alias_ibm-1202	e=0 name=UTF-16LE mime=UTF-16LE,0 iana=UTF-16LE,0
+Icu/alias_ibm-1203	e=0 name=UTF-16LE mime=UTF-16LE,0 iana=UTF-16LE,0
+Icu/alias_ibm-13490	e=0 name=UTF-16LE mime=UTF-16LE,0 iana=UTF-16LE,0
+Icu/alias_ibm-13491	e=0 name=UTF-16LE mime=UTF-16LE,0 iana=UTF-16LE,0
+Icu/alias_ibm-17586	e=0 name=UTF-16LE mime=UTF-16LE,0 iana=UTF-16LE,0
+Icu/alias_ibm-17587	e=0 name=UTF-16LE mime=UTF-16LE,0 iana=UTF-16LE,0
+Icu/alias_ibm-21682	e=0 name=UTF-16LE mime=UTF-16LE,0 iana=UTF-16LE,0
+Icu/alias_ibm-21683	e=0 name=UTF-16LE mime=UTF-16LE,0 iana=UTF-16LE,0
+Icu/alias_ibm-25778	e=0 name=UTF-16LE mime=UTF-16LE,0 iana=UTF-16LE,0
+Icu/alias_ibm-25779	e=0 name=UTF-16LE mime=UTF-16LE,0 iana=UTF-16LE,0
+Icu/alias_ibm-29874	e=0 name=UTF-16LE mime=UTF-16LE,0 iana=UTF-16LE,0
+Icu/alias_ibm-29875	e=0 name=UTF-16LE mime=UTF-16LE,0 iana=UTF-16LE,0
+Icu/alias_UTF16_LittleEndian	e=0 name=UTF-16LE mime=UTF-16LE,0 iana=UTF-16LE,0
+Icu/alias_windows-1200	e=0 name=UTF-16LE mime=UTF-16LE,0 iana=UTF-16LE,0
+Icu/alias_ISO-8859-1	e=0 name=ISO-8859-1 mime=ISO-8859-1,0 iana=ISO_8859-1:1987,0
+Icu/alias_ibm-819	e=0 name=ISO-8859-1 mime=ISO-8859-1,0 iana=ISO_8859-1:1987,0
+Icu/alias_IBM819	e=0 name=ISO-8859-1 mime=ISO-8859-1,0 iana=ISO_8859-1:1987,0
+Icu/alias_cp819	e=0 name=ISO-8859-1 mime=ISO-8859-1,0 iana=ISO_8859-1:1987,0
+Icu/alias_latin1	e=0 name=ISO-8859-1 mime=ISO-8859-1,0 iana=ISO_8859-1:1987,0
+Icu/alias_8859_1	e=0 name=ISO-8859-1 mime=ISO-8859-1,0 iana=ISO_8859-1:1987,0
+Icu/alias_csISOLatin1	e=0 name=ISO-8859-1 mime=ISO-8859-1,0 iana=ISO_8859-1:1987,0
+Icu/alias_iso-ir-100	e=0 name=ISO-8859-1 mime=ISO-8859-1,0 iana=ISO_8859-1:1987,0
+Icu/alias_ISO_8859-1:1987	e=0 name=ISO-8859-1 mime=ISO-8859-1,0 iana=ISO_8859-1:1987,0
+Icu/alias_l1	e=0 name=ISO-8859-1 mime=ISO-8859-1,0 iana=ISO_8859-1:1987,0
+Icu/alias_819	e=0 name=ISO-8859-1 mime=ISO-8859-1,0 iana=ISO_8859-1:1987,0
+Icu/alias_US-ASCII	e=0 name=US-ASCII mime=US-ASCII,0 iana=ANSI_X3.4-1968,0
+Icu/alias_ASCII	e=0 name=US-ASCII mime=US-ASCII,0 iana=ANSI_X3.4-1968,0
+Icu/alias_ANSI_X3.4-1968	e=0 name=US-ASCII mime=US-ASCII,0 iana=ANSI_X3.4-1968,0
+Icu/alias_ANSI_X3.4-1986	e=0 name=US-ASCII mime=US-ASCII,0 iana=ANSI_X3.4-1968,0
+Icu/alias_ISO_646.irv:1991	e=0 name=US-ASCII mime=US-ASCII,0 iana=ANSI_X3.4-1968,0
+Icu/alias_iso_646.irv:1983	e=0 name=US-ASCII mime=US-ASCII,0 iana=ANSI_X3.4-1968,0
+Icu/alias_ISO646-US	e=0 name=US-ASCII mime=US-ASCII,0 iana=ANSI_X3.4-1968,0
+Icu/alias_us	e=0 name=US-ASCII mime=US-ASCII,0 iana=ANSI_X3.4-1968,0
+Icu/alias_csASCII	e=0 name=US-ASCII mime=US-ASCII,0 iana=ANSI_X3.4-1968,0
+Icu/alias_iso-ir-6	e=0 name=US-ASCII mime=US-ASCII,0 iana=ANSI_X3.4-1968,0
+Icu/alias_cp367	e=0 name=US-ASCII mime=US-ASCII,0 iana=ANSI_X3.4-1968,0
+Icu/alias_ascii7	e=0 name=US-ASCII mime=US-ASCII,0 iana=ANSI_X3.4-1968,0
+Icu/alias_646	e=0 name=US-ASCII mime=US-ASCII,0 iana=ANSI_X3.4-1968,0
+Icu/alias_windows-20127	e=0 name=US-ASCII mime=US-ASCII,0 iana=ANSI_X3.4-1968,0
+Icu/alias_ibm-367	e=0 name=US-ASCII mime=US-ASCII,0 iana=ANSI_X3.4-1968,0
+Icu/alias_IBM367	e=0 name=US-ASCII mime=US-ASCII,0 iana=ANSI_X3.4-1968,0
+Icu/alias_gb18030	e=0 name=gb18030 mime=GB18030,0 iana=gb18030,0
+Icu/alias_ibm-1392	e=0 name=gb18030 mime=GB18030,0 iana=gb18030,0
+Icu/alias_windows-54936	e=0 name=gb18030 mime=GB18030,0 iana=gb18030,0
+Icu/alias_GB18030	e=0 name=gb18030 mime=GB18030,0 iana=gb18030,0
+Icu/alias_ibm-912_P100-1995	e=0 name=ibm-912_P100-1995 mime=ISO-8859-2,0 iana=ISO_8859-2:1987,0
+Icu/alias_ibm-912	e=0 name=ibm-912_P100-1995 mime=ISO-8859-2,0 iana=ISO_8859-2:1987,0
+Icu/alias_ISO-8859-2	e=0 name=ibm-912_P100-1995 mime=ISO-8859-2,0 iana=ISO_8859-2:1987,0
+Icu/alias_ISO_8859-2:1987	e=0 name=ibm-912_P100-1995 mime=ISO-8859-2,0 iana=ISO_8859-2:1987,0
+Icu/alias_latin2	e=0 name=ibm-912_P100-1995 mime=ISO-8859-2,0 iana=ISO_8859-2:1987,0
+Icu/alias_csISOLatin2	e=0 name=ibm-912_P100-1995 mime=ISO-8859-2,0 iana=ISO_8859-2:1987,0
+Icu/alias_iso-ir-101	e=0 name=ibm-912_P100-1995 mime=ISO-8859-2,0 iana=ISO_8859-2:1987,0
+Icu/alias_l2	e=0 name=ibm-912_P100-1995 mime=ISO-8859-2,0 iana=ISO_8859-2:1987,0
+Icu/alias_8859_2	e=0 name=ibm-912_P100-1995 mime=ISO-8859-2,0 iana=ISO_8859-2:1987,0
+Icu/alias_cp912	e=0 name=ibm-912_P100-1995 mime=ISO-8859-2,0 iana=ISO_8859-2:1987,0
+Icu/alias_912	e=0 name=ibm-912_P100-1995 mime=ISO-8859-2,0 iana=ISO_8859-2:1987,0
+Icu/alias_windows-28592	e=0 name=ibm-912_P100-1995 mime=ISO-8859-2,0 iana=ISO_8859-2:1987,0
+Icu/alias_ibm-913_P100-2000	e=0 name=ibm-913_P100-2000 mime=ISO-8859-3,0 iana=ISO_8859-3:1988,0
+Icu/alias_ibm-913	e=0 name=ibm-913_P100-2000 mime=ISO-8859-3,0 iana=ISO_8859-3:1988,0
+Icu/alias_ISO-8859-3	e=0 name=ibm-913_P100-2000 mime=ISO-8859-3,0 iana=ISO_8859-3:1988,0
+Icu/alias_ISO_8859-3:1988	e=0 name=ibm-913_P100-2000 mime=ISO-8859-3,0 iana=ISO_8859-3:1988,0
+Icu/alias_latin3	e=0 name=ibm-913_P100-2000 mime=ISO-8859-3,0 iana=ISO_8859-3:1988,0
+Icu/alias_csISOLatin3	e=0 name=ibm-913_P100-2000 mime=ISO-8859-3,0 iana=ISO_8859-3:1988,0
+Icu/alias_iso-ir-109	e=0 name=ibm-913_P100-2000 mime=ISO-8859-3,0 iana=ISO_8859-3:1988,0
+Icu/alias_l3	e=0 name=ibm-913_P100-2000 mime=ISO-8859-3,0 iana=ISO_8859-3:1988,0
+Icu/alias_8859_3	e=0 name=ibm-913_P100-2000 mime=ISO-8859-3,0 iana=ISO_8859-3:1988,0
+Icu/alias_cp913	e=0 name=ibm-913_P100-2000 mime=ISO-8859-3,0 iana=ISO_8859-3:1988,0
+Icu/alias_913	e=0 name=ibm-913_P100-2000 mime=ISO-8859-3,0 iana=ISO_8859-3:1988,0
+Icu/alias_windows-28593	e=0 name=ibm-913_P100-2000 mime=ISO-8859-3,0 iana=ISO_8859-3:1988,0
+Icu/alias_ibm-914_P100-1995	e=0 name=ibm-914_P100-1995 mime=ISO-8859-4,0 iana=ISO_8859-4:1988,0
+Icu/alias_ibm-914	e=0 name=ibm-914_P100-1995 mime=ISO-8859-4,0 iana=ISO_8859-4:1988,0
+Icu/alias_ISO-8859-4	e=0 name=ibm-914_P100-1995 mime=ISO-8859-4,0 iana=ISO_8859-4:1988,0
+Icu/alias_latin4	e=0 name=ibm-914_P100-1995 mime=ISO-8859-4,0 iana=ISO_8859-4:1988,0
+Icu/alias_csISOLatin4	e=0 name=ibm-914_P100-1995 mime=ISO-8859-4,0 iana=ISO_8859-4:1988,0
+Icu/alias_iso-ir-110	e=0 name=ibm-914_P100-1995 mime=ISO-8859-4,0 iana=ISO_8859-4:1988,0
+Icu/alias_ISO_8859-4:1988	e=0 name=ibm-914_P100-1995 mime=ISO-8859-4,0 iana=ISO_8859-4:1988,0
+Icu/alias_l4	e=0 name=ibm-914_P100-1995 mime=ISO-8859-4,0 iana=ISO_8859-4:1988,0
+Icu/alias_8859_4	e=0 name=ibm-914_P100-1995 mime=ISO-8859-4,0 iana=ISO_8859-4:1988,0
+Icu/alias_cp914	e=0 name=ibm-914_P100-1995 mime=ISO-8859-4,0 iana=ISO_8859-4:1988,0
+Icu/alias_914	e=0 name=ibm-914_P100-1995 mime=ISO-8859-4,0 iana=ISO_8859-4:1988,0
+Icu/alias_windows-28594	e=0 name=ibm-914_P100-1995 mime=ISO-8859-4,0 iana=ISO_8859-4:1988,0
+Icu/alias_ibm-915_P100-1995	e=0 name=ibm-915_P100-1995 mime=ISO-8859-5,0 iana=ISO_8859-5:1988,0
+Icu/alias_ibm-915	e=0 name=ibm-915_P100-1995 mime=ISO-8859-5,0 iana=ISO_8859-5:1988,0
+Icu/alias_ISO-8859-5	e=0 name=ibm-915_P100-1995 mime=ISO-8859-5,0 iana=ISO_8859-5:1988,0
+Icu/alias_cyrillic	e=0 name=ibm-915_P100-1995 mime=ISO-8859-5,0 iana=ISO_8859-5:1988,0
+Icu/alias_csISOLatinCyrillic	e=0 name=ibm-915_P100-1995 mime=ISO-8859-5,0 iana=ISO_8859-5:1988,0
+Icu/alias_iso-ir-144	e=0 name=ibm-915_P100-1995 mime=ISO-8859-5,0 iana=ISO_8859-5:1988,0
+Icu/alias_ISO_8859-5:1988	e=0 name=ibm-915_P100-1995 mime=ISO-8859-5,0 iana=ISO_8859-5:1988,0
+Icu/alias_8859_5	e=0 name=ibm-915_P100-1995 mime=ISO-8859-5,0 iana=ISO_8859-5:1988,0
+Icu/alias_cp915	e=0 name=ibm-915_P100-1995 mime=ISO-8859-5,0 iana=ISO_8859-5:1988,0
+Icu/alias_915	e=0 name=ibm-915_P100-1995 mime=ISO-8859-5,0 iana=ISO_8859-5:1988,0
+Icu/alias_windows-28595	e=0 name=ibm-915_P100-1995 mime=ISO-8859-5,0 iana=ISO_8859-5:1988,0
+Icu/alias_ibm-1089_P100-1995	e=0 name=ibm-1089_P100-1995 mime=ISO-8859-6,0 iana=ISO_8859-6:1987,0
+Icu/alias_ibm-1089	e=0 name=ibm-1089_P100-1995 mime=ISO-8859-6,0 iana=ISO_8859-6:1987,0
+Icu/alias_ISO-8859-6	e=0 name=ibm-1089_P100-1995 mime=ISO-8859-6,0 iana=ISO_8859-6:1987,0
+Icu/alias_arabic	e=0 name=ibm-1089_P100-1995 mime=ISO-8859-6,0 iana=ISO_8859-6:1987,0
+Icu/alias_csISOLatinArabic	e=0 name=ibm-1089_P100-1995 mime=ISO-8859-6,0 iana=ISO_8859-6:1987,0
+Icu/alias_iso-ir-127	e=0 name=ibm-1089_P100-1995 mime=ISO-8859-6,0 iana=ISO_8859-6:1987,0
+Icu/alias_ISO_8859-6:1987	e=0 name=ibm-1089_P100-1995 mime=ISO-8859-6,0 iana=ISO_8859-6:1987,0
+Icu/alias_ECMA-114	e=0 name=ibm-1089_P100-1995 mime=ISO-8859-6,0 iana=ISO_8859-6:1987,0
+Icu/alias_ASMO-708	e=0 name=ibm-1089_P100-1995 mime=ISO-8859-6,0 iana=ISO_8859-6:1987,0
+Icu/alias_8859_6	e=0 name=ibm-1089_P100-1995 mime=ISO-8859-6,0 iana=ISO_8859-6:1987,0
+Icu/alias_cp1089	e=0 name=ibm-1089_P100-1995 mime=ISO-8859-6,0 iana=ISO_8859-6:1987,0
+Icu/alias_1089	e=0 name=ibm-1089_P100-1995 mime=ISO-8859-6,0 iana=ISO_8859-6:1987,0
+Icu/alias_windows-28596	e=0 name=ibm-1089_P100-1995 mime=ISO-8859-6,0 iana=ISO_8859-6:1987,0
+Icu/alias_ISO-8859-6-I	e=0 name=ibm-1089_P100-1995 mime=ISO-8859-6,0 iana=ISO_8859-6:1987,0
+Icu/alias_ISO-8859-6-E	e=0 name=ibm-1089_P100-1995 mime=ISO-8859-6,0 iana=ISO_8859-6:1987,0
+Icu/alias_x-ISO-8859-6S	e=0 name=ibm-1089_P100-1995 mime=ISO-8859-6,0 iana=ISO_8859-6:1987,0
+Icu/alias_ibm-9005_X110-2007	e=0 name=ibm-9005_X110-2007 mime=ISO-8859-7,0 iana=ISO_8859-7:1987,0
+Icu/alias_ibm-9005	e=0 name=ibm-9005_X110-2007 mime=ISO-8859-7,0 iana=ISO_8859-7:1987,0
+Icu/alias_ISO-8859-7	e=0 name=ibm-9005_X110-2007 mime=ISO-8859-7,0 iana=ISO_8859-7:1987,0
+Icu/alias_8859_7	e=0 name=ibm-9005_X110-2007 mime=ISO-8859-7,0 iana=ISO_8859-7:1987,0
+Icu/alias_greek	e=0 name=ibm-9005_X110-2007 mime=ISO-8859-7,0 iana=ISO_8859-7:1987,0
+Icu/alias_greek8	e=0 name=ibm-9005_X110-2007 mime=ISO-8859-7,0 iana=ISO_8859-7:1987,0
+Icu/alias_ELOT_928	e=0 name=ibm-9005_X110-2007 mime=ISO-8859-7,0 iana=ISO_8859-7:1987,0
+Icu/alias_ECMA-118	e=0 name=ibm-9005_X110-2007 mime=ISO-8859-7,0 iana=ISO_8859-7:1987,0
+Icu/alias_csISOLatinGreek	e=0 name=ibm-9005_X110-2007 mime=ISO-8859-7,0 iana=ISO_8859-7:1987,0
+Icu/alias_iso-ir-126	e=0 name=ibm-9005_X110-2007 mime=ISO-8859-7,0 iana=ISO_8859-7:1987,0
+Icu/alias_ISO_8859-7:1987	e=0 name=ibm-9005_X110-2007 mime=ISO-8859-7,0 iana=ISO_8859-7:1987,0
+Icu/alias_windows-28597	e=0 name=ibm-9005_X110-2007 mime=ISO-8859-7,0 iana=ISO_8859-7:1987,0
+Icu/alias_sun_eu_greek	e=0 name=ibm-9005_X110-2007 mime=ISO-8859-7,0 iana=ISO_8859-7:1987,0
+Icu/alias_ibm-5012_P100-1999	e=0 name=ibm-5012_P100-1999 mime=ISO-8859-8,0 iana=ISO_8859-8:1988,0
+Icu/alias_ibm-5012	e=0 name=ibm-5012_P100-1999 mime=ISO-8859-8,0 iana=ISO_8859-8:1988,0
+Icu/alias_ISO-8859-8	e=0 name=ibm-5012_P100-1999 mime=ISO-8859-8,0 iana=ISO_8859-8:1988,0
+Icu/alias_hebrew	e=0 name=ibm-5012_P100-1999 mime=ISO-8859-8,0 iana=ISO_8859-8:1988,0
+Icu/alias_csISOLatinHebrew	e=0 name=ibm-5012_P100-1999 mime=ISO-8859-8,0 iana=ISO_8859-8:1988,0
+Icu/alias_iso-ir-138	e=0 name=ibm-5012_P100-1999 mime=ISO-8859-8,0 iana=ISO_8859-8:1988,0
+Icu/alias_ISO_8859-8:1988	e=0 name=ibm-5012_P100-1999 mime=ISO-8859-8,0 iana=ISO_8859-8:1988,0
+Icu/alias_ISO-8859-8-I	e=0 name=ibm-5012_P100-1999 mime=ISO-8859-8,0 iana=ISO_8859-8:1988,0
+Icu/alias_ISO-8859-8-E	e=0 name=ibm-5012_P100-1999 mime=ISO-8859-8,0 iana=ISO_8859-8:1988,0
+Icu/alias_8859_8	e=0 name=ibm-5012_P100-1999 mime=ISO-8859-8,0 iana=ISO_8859-8:1988,0
+Icu/alias_windows-28598	e=0 name=ibm-5012_P100-1999 mime=ISO-8859-8,0 iana=ISO_8859-8:1988,0
+Icu/alias_hebrew8	e=0 name=ibm-5012_P100-1999 mime=ISO-8859-8,0 iana=ISO_8859-8:1988,0
+Icu/alias_ibm-920_P100-1995	e=0 name=ibm-920_P100-1995 mime=ISO-8859-9,0 iana=ISO_8859-9:1989,0
+Icu/alias_ibm-920	e=0 name=ibm-920_P100-1995 mime=ISO-8859-9,0 iana=ISO_8859-9:1989,0
+Icu/alias_ISO-8859-9	e=0 name=ibm-920_P100-1995 mime=ISO-8859-9,0 iana=ISO_8859-9:1989,0
+Icu/alias_latin5	e=0 name=ibm-920_P100-1995 mime=ISO-8859-9,0 iana=ISO_8859-9:1989,0
+Icu/alias_csISOLatin5	e=0 name=ibm-920_P100-1995 mime=ISO-8859-9,0 iana=ISO_8859-9:1989,0
+Icu/alias_iso-ir-148	e=0 name=ibm-920_P100-1995 mime=ISO-8859-9,0 iana=ISO_8859-9:1989,0
+Icu/alias_ISO_8859-9:1989	e=0 name=ibm-920_P100-1995 mime=ISO-8859-9,0 iana=ISO_8859-9:1989,0
+Icu/alias_l5	e=0 name=ibm-920_P100-1995 mime=ISO-8859-9,0 iana=ISO_8859-9:1989,0
+Icu/alias_8859_9	e=0 name=ibm-920_P100-1995 mime=ISO-8859-9,0 iana=ISO_8859-9:1989,0
+Icu/alias_cp920	e=0 name=ibm-920_P100-1995 mime=ISO-8859-9,0 iana=ISO_8859-9:1989,0
+Icu/alias_920	e=0 name=ibm-920_P100-1995 mime=ISO-8859-9,0 iana=ISO_8859-9:1989,0
+Icu/alias_windows-28599	e=0 name=ibm-920_P100-1995 mime=ISO-8859-9,0 iana=ISO_8859-9:1989,0
+Icu/alias_ECMA-128	e=0 name=ibm-920_P100-1995 mime=ISO-8859-9,0 iana=ISO_8859-9:1989,0
+Icu/alias_turkish8	e=0 name=ibm-920_P100-1995 mime=ISO-8859-9,0 iana=ISO_8859-9:1989,0
+Icu/alias_turkish	e=0 name=ibm-920_P100-1995 mime=ISO-8859-9,0 iana=ISO_8859-9:1989,0
+Icu/alias_ibm-921_P100-1995	e=0 name=ibm-921_P100-1995 mime=ISO-8859-13,0 iana=ISO-8859-13,0
+Icu/alias_ibm-921	e=0 name=ibm-921_P100-1995 mime=ISO-8859-13,0 iana=ISO-8859-13,0
+Icu/alias_ISO-8859-13	e=0 name=ibm-921_P100-1995 mime=ISO-8859-13,0 iana=ISO-8859-13,0
+Icu/alias_8859_13	e=0 name=ibm-921_P100-1995 mime=ISO-8859-13,0 iana=ISO-8859-13,0
+Icu/alias_windows-28603	e=0 name=ibm-921_P100-1995 mime=ISO-8859-13,0 iana=ISO-8859-13,0
+Icu/alias_cp921	e=0 name=ibm-921_P100-1995 mime=ISO-8859-13,0 iana=ISO-8859-13,0
+Icu/alias_921	e=0 name=ibm-921_P100-1995 mime=ISO-8859-13,0 iana=ISO-8859-13,0
+Icu/alias_x-IBM921	e=0 name=ibm-921_P100-1995 mime=ISO-8859-13,0 iana=ISO-8859-13,0
+Icu/alias_ibm-923_P100-1998	e=0 name=ibm-923_P100-1998 mime=ISO-8859-15,0 iana=ISO-8859-15,0
+Icu/alias_ibm-923	e=0 name=ibm-923_P100-1998 mime=ISO-8859-15,0 iana=ISO-8859-15,0
+Icu/alias_ISO-8859-15	e=0 name=ibm-923_P100-1998 mime=ISO-8859-15,0 iana=ISO-8859-15,0
+Icu/alias_Latin-9	e=0 name=ibm-923_P100-1998 mime=ISO-8859-15,0 iana=ISO-8859-15,0
+Icu/alias_l9	e=0 name=ibm-923_P100-1998 mime=ISO-8859-15,0 iana=ISO-8859-15,0
+Icu/alias_8859_15	e=0 name=ibm-923_P100-1998 mime=ISO-8859-15,0 iana=ISO-8859-15,0
+Icu/alias_latin0	e=0 name=ibm-923_P100-1998 mime=ISO-8859-15,0 iana=ISO-8859-15,0
+Icu/alias_csisolatin0	e=0 name=ibm-923_P100-1998 mime=ISO-8859-15,0 iana=ISO-8859-15,0
+Icu/alias_csisolatin9	e=0 name=ibm-923_P100-1998 mime=ISO-8859-15,0 iana=ISO-8859-15,0
+Icu/alias_iso8859_15_fdis	e=0 name=ibm-923_P100-1998 mime=ISO-8859-15,0 iana=ISO-8859-15,0
+Icu/alias_cp923	e=0 name=ibm-923_P100-1998 mime=ISO-8859-15,0 iana=ISO-8859-15,0
+Icu/alias_923	e=0 name=ibm-923_P100-1998 mime=ISO-8859-15,0 iana=ISO-8859-15,0
+Icu/alias_windows-28605	e=0 name=ibm-923_P100-1998 mime=ISO-8859-15,0 iana=ISO-8859-15,0
+Icu/alias_ibm-943_P15A-2003	e=0 name=ibm-943_P15A-2003 mime=Shift_JIS,0 iana=Shift_JIS,0
+Icu/alias_ibm-943	e=-122 name=ibm-943_P130-1999 mime=Shift_JIS,-122 iana=Shift_JIS,-122
+Icu/alias_Shift_JIS	e=-122 name=ibm-943_P15A-2003 mime=Shift_JIS,-122 iana=Shift_JIS,-122
+Icu/alias_MS_Kanji	e=0 name=ibm-943_P15A-2003 mime=Shift_JIS,0 iana=Shift_JIS,0
+Icu/alias_csShiftJIS	e=0 name=ibm-943_P15A-2003 mime=Shift_JIS,0 iana=Shift_JIS,0
+Icu/alias_windows-31j	e=0 name=ibm-943_P15A-2003 mime=Shift_JIS,0 iana=Shift_JIS,0
+Icu/alias_csWindows31J	e=0 name=ibm-943_P15A-2003 mime=Shift_JIS,0 iana=Shift_JIS,0
+Icu/alias_x-sjis	e=0 name=ibm-943_P15A-2003 mime=Shift_JIS,0 iana=Shift_JIS,0
+Icu/alias_x-ms-cp932	e=0 name=ibm-943_P15A-2003 mime=Shift_JIS,0 iana=Shift_JIS,0
+Icu/alias_cp932	e=-122 name=ibm-943_P15A-2003 mime=Shift_JIS,-122 iana=Shift_JIS,-122
+Icu/alias_windows-932	e=0 name=ibm-943_P15A-2003 mime=Shift_JIS,0 iana=Shift_JIS,0
+Icu/alias_cp943c	e=0 name=ibm-943_P15A-2003 mime=Shift_JIS,0 iana=Shift_JIS,0
+Icu/alias_IBM-943C	e=0 name=ibm-943_P15A-2003 mime=Shift_JIS,0 iana=Shift_JIS,0
+Icu/alias_ms932	e=0 name=ibm-943_P15A-2003 mime=Shift_JIS,0 iana=Shift_JIS,0
+Icu/alias_pck	e=0 name=ibm-943_P15A-2003 mime=Shift_JIS,0 iana=Shift_JIS,0
+Icu/alias_sjis	e=0 name=ibm-943_P15A-2003 mime=Shift_JIS,0 iana=Shift_JIS,0
+Icu/alias_ibm-943_VSUB_VPUA	e=0 name=ibm-943_P15A-2003 mime=Shift_JIS,0 iana=Shift_JIS,0
+Icu/alias_x-MS932_0213	e=0 name=ibm-943_P15A-2003 mime=Shift_JIS,0 iana=Shift_JIS,0
+Icu/alias_x-JISAutoDetect	e=0 name=ibm-943_P15A-2003 mime=Shift_JIS,0 iana=Shift_JIS,0
+Icu/alias_euc-jp-2007	e=0 name=euc-jp-2007 mime=EUC-JP,0 iana=Extended_UNIX_Code_Packed_Format_for_Japanese,0
+Icu/alias_EUC-JP	e=0 name=euc-jp-2007 mime=EUC-JP,0 iana=Extended_UNIX_Code_Packed_Format_for_Japanese,0
+Icu/alias_Extended_UNIX_Code_Packed_Format_for_Japanese	e=0 name=euc-jp-2007 mime=EUC-JP,0 iana=Extended_UNIX_Code_Packed_Format_for_Japanese,0
+Icu/alias_csEUCPkdFmtJapanese	e=0 name=euc-jp-2007 mime=EUC-JP,0 iana=Extended_UNIX_Code_Packed_Format_for_Japanese,0
+Icu/alias_X-EUC-JP	e=0 name=euc-jp-2007 mime=EUC-JP,0 iana=Extended_UNIX_Code_Packed_Format_for_Japanese,0
+Icu/alias_eucjis	e=0 name=euc-jp-2007 mime=EUC-JP,0 iana=Extended_UNIX_Code_Packed_Format_for_Japanese,0
+Icu/alias_ujis	e=0 name=euc-jp-2007 mime=EUC-JP,0 iana=Extended_UNIX_Code_Packed_Format_for_Japanese,0
+Icu/alias_windows-950-2000	e=0 name=windows-950-2000 mime=Big5,0 iana=Big5,0
+Icu/alias_Big5	e=0 name=windows-950-2000 mime=Big5,0 iana=Big5,0
+Icu/alias_csBig5	e=0 name=windows-950-2000 mime=Big5,0 iana=Big5,0
+Icu/alias_windows-950	e=-122 name=windows-950-2000 mime=Big5,-122 iana=Big5,-122
+Icu/alias_x-windows-950	e=0 name=windows-950-2000 mime=Big5,0 iana=Big5,0
+Icu/alias_x-big5	e=0 name=windows-950-2000 mime=Big5,0 iana=Big5,0
+Icu/alias_ms950	e=0 name=windows-950-2000 mime=Big5,0 iana=Big5,0
+Icu/alias_windows-936-2000	e=0 name=windows-936-2000 mime=-,0 iana=GBK,0
+Icu/alias_GBK	e=0 name=windows-936-2000 mime=-,0 iana=GBK,0
+Icu/alias_CP936	e=0 name=windows-936-2000 mime=-,0 iana=GBK,0
+Icu/alias_MS936	e=0 name=windows-936-2000 mime=-,0 iana=GBK,0
+Icu/alias_windows-936	e=-122 name=windows-936-2000 mime=-,-122 iana=GBK,-122
+Icu/alias_ibm-1383_P110-1999	e=0 name=ibm-1383_P110-1999 mime=GB2312,0 iana=GB2312,0
+Icu/alias_ibm-1383	e=0 name=ibm-1383_P110-1999 mime=GB2312,0 iana=GB2312,0
+Icu/alias_GB2312	e=0 name=ibm-1383_P110-1999 mime=GB2312,0 iana=GB2312,0
+Icu/alias_csGB2312	e=0 name=ibm-1383_P110-1999 mime=GB2312,0 iana=GB2312,0
+Icu/alias_cp1383	e=0 name=ibm-1383_P110-1999 mime=GB2312,0 iana=GB2312,0
+Icu/alias_1383	e=0 name=ibm-1383_P110-1999 mime=GB2312,0 iana=GB2312,0
+Icu/alias_EUC-CN	e=0 name=ibm-1383_P110-1999 mime=GB2312,0 iana=GB2312,0
+Icu/alias_ibm-eucCN	e=0 name=ibm-1383_P110-1999 mime=GB2312,0 iana=GB2312,0
+Icu/alias_hp15CN	e=0 name=ibm-1383_P110-1999 mime=GB2312,0 iana=GB2312,0
+Icu/alias_ibm-1383_VPUA	e=0 name=ibm-1383_P110-1999 mime=GB2312,0 iana=GB2312,0
+Icu/alias_ibm-970_P110_P110-2006_U2	e=0 name=ibm-970_P110_P110-2006_U2 mime=EUC-KR,0 iana=EUC-KR,0
+Icu/alias_ibm-970	e=0 name=ibm-970_P110_P110-2006_U2 mime=EUC-KR,0 iana=EUC-KR,0
+Icu/alias_EUC-KR	e=0 name=ibm-970_P110_P110-2006_U2 mime=EUC-KR,0 iana=EUC-KR,0
+Icu/alias_KS_C_5601-1987	e=-122 name=windows-949-2000 mime=KSC_5601,-122 iana=EUC-KR,-122
+Icu/alias_windows-51949	e=0 name=ibm-970_P110_P110-2006_U2 mime=EUC-KR,0 iana=EUC-KR,0
+Icu/alias_csEUCKR	e=0 name=ibm-970_P110_P110-2006_U2 mime=EUC-KR,0 iana=EUC-KR,0
+Icu/alias_ibm-eucKR	e=0 name=ibm-970_P110_P110-2006_U2 mime=EUC-KR,0 iana=EUC-KR,0
+Icu/alias_KSC_5601	e=-122 name=windows-949-2000 mime=KSC_5601,-122 iana=EUC-KR,-122
+Icu/alias_5601	e=-122 name=ibm-970_P110_P110-2006_U2 mime=EUC-KR,-122 iana=EUC-KR,-122
+Icu/alias_cp970	e=0 name=ibm-970_P110_P110-2006_U2 mime=EUC-KR,0 iana=EUC-KR,0
+Icu/alias_970	e=0 name=ibm-970_P110_P110-2006_U2 mime=EUC-KR,0 iana=EUC-KR,0
+Icu/alias_ibm-970_VPUA	e=0 name=ibm-970_P110_P110-2006_U2 mime=EUC-KR,0 iana=EUC-KR,0
+Icu/alias_x-IBM970	e=0 name=ibm-970_P110_P110-2006_U2 mime=EUC-KR,0 iana=EUC-KR,0
+Icu/alias_windows-949-2000	e=0 name=windows-949-2000 mime=KSC_5601,0 iana=-,0
+Icu/alias_windows-949	e=-122 name=windows-949-2000 mime=KSC_5601,-122 iana=KS_C_5601-1987,-122
+Icu/alias_KS_C_5601-1989	e=-122 name=windows-949-2000 mime=KSC_5601,-122 iana=KS_C_5601-1987,-122
+Icu/alias_csKSC56011987	e=-122 name=windows-949-2000 mime=KSC_5601,-122 iana=KS_C_5601-1987,-122
+Icu/alias_korean	e=-122 name=windows-949-2000 mime=KSC_5601,-122 iana=KS_C_5601-1987,-122
+Icu/alias_iso-ir-149	e=-122 name=windows-949-2000 mime=KSC_5601,-122 iana=KS_C_5601-1987,-122
+Icu/alias_ms949	e=0 name=windows-949-2000 mime=KSC_5601,0 iana=-,0
+Icu/alias_x-KSC5601	e=0 name=windows-949-2000 mime=KSC_5601,0 iana=-,0
+Icu/alias_windows-874-2000	e=0 name=windows-874-2000 mime=-,0 iana=-,0
+Icu/alias_TIS-620	e=-122 name=windows-874-2000 mime=-,-122 iana=TIS-620,-122
+Icu/alias_windows-874	e=0 name=windows-874-2000 mime=-,0 iana=-,0
+Icu/alias_MS874	e=0 name=windows-874-2000 mime=-,0 iana=-,0
+Icu/alias_x-windows-874	e=0 name=windows-874-2000 mime=-,0 iana=-,0
+Icu/alias_ibm-437_P100-1995	e=0 name=ibm-437_P100-1995 mime=-,0 iana=IBM437,0
+Icu/alias_ibm-437	e=0 name=ibm-437_P100-1995 mime=-,0 iana=IBM437,0
+Icu/alias_IBM437	e=0 name=ibm-437_P100-1995 mime=-,0 iana=IBM437,0
+Icu/alias_cp437	e=0 name=ibm-437_P100-1995 mime=-,0 iana=IBM437,0
+Icu/alias_437	e=0 name=ibm-437_P100-1995 mime=-,0 iana=IBM437,0
+Icu/alias_csPC8CodePage437	e=0 name=ibm-437_P100-1995 mime=-,0 iana=IBM437,0
+Icu/alias_windows-437	e=0 name=ibm-437_P100-1995 mime=-,0 iana=IBM437,0
+Icu/alias_ibm-737_P100-1997	e=0 name=ibm-737_P100-1997 mime=-,0 iana=-,0
+Icu/alias_ibm-737	e=0 name=ibm-737_P100-1997 mime=-,0 iana=-,0
+Icu/alias_IBM737	e=0 name=ibm-737_P100-1997 mime=-,0 iana=-,0
+Icu/alias_cp737	e=0 name=ibm-737_P100-1997 mime=-,0 iana=-,0
+Icu/alias_windows-737	e=0 name=ibm-737_P100-1997 mime=-,0 iana=-,0
+Icu/alias_737	e=0 name=ibm-737_P100-1997 mime=-,0 iana=-,0
+Icu/alias_x-IBM737	e=0 name=ibm-737_P100-1997 mime=-,0 iana=-,0
+Icu/alias_ibm-775_P100-1996	e=0 name=ibm-775_P100-1996 mime=-,0 iana=IBM775,0
+Icu/alias_ibm-775	e=0 name=ibm-775_P100-1996 mime=-,0 iana=IBM775,0
+Icu/alias_IBM775	e=0 name=ibm-775_P100-1996 mime=-,0 iana=IBM775,0
+Icu/alias_cp775	e=0 name=ibm-775_P100-1996 mime=-,0 iana=IBM775,0
+Icu/alias_csPC775Baltic	e=0 name=ibm-775_P100-1996 mime=-,0 iana=IBM775,0
+Icu/alias_windows-775	e=0 name=ibm-775_P100-1996 mime=-,0 iana=IBM775,0
+Icu/alias_775	e=0 name=ibm-775_P100-1996 mime=-,0 iana=IBM775,0
+Icu/alias_ibm-850_P100-1995	e=0 name=ibm-850_P100-1995 mime=IBM850,0 iana=IBM850,0
+Icu/alias_ibm-850	e=0 name=ibm-850_P100-1995 mime=IBM850,0 iana=IBM850,0
+Icu/alias_IBM850	e=0 name=ibm-850_P100-1995 mime=IBM850,0 iana=IBM850,0
+Icu/alias_cp850	e=0 name=ibm-850_P100-1995 mime=IBM850,0 iana=IBM850,0
+Icu/alias_850	e=0 name=ibm-850_P100-1995 mime=IBM850,0 iana=IBM850,0
+Icu/alias_csPC850Multilingual	e=0 name=ibm-850_P100-1995 mime=IBM850,0 iana=IBM850,0
+Icu/alias_windows-850	e=0 name=ibm-850_P100-1995 mime=IBM850,0 iana=IBM850,0
+Icu/alias_ibm-852_P100-1995	e=0 name=ibm-852_P100-1995 mime=-,0 iana=IBM852,0
+Icu/alias_ibm-852	e=0 name=ibm-852_P100-1995 mime=-,0 iana=IBM852,0
+Icu/alias_IBM852	e=0 name=ibm-852_P100-1995 mime=-,0 iana=IBM852,0
+Icu/alias_cp852	e=0 name=ibm-852_P100-1995 mime=-,0 iana=IBM852,0
+Icu/alias_852	e=0 name=ibm-852_P100-1995 mime=-,0 iana=IBM852,0
+Icu/alias_csPCp852	e=0 name=ibm-852_P100-1995 mime=-,0 iana=IBM852,0
+Icu/alias_windows-852	e=0 name=ibm-852_P100-1995 mime=-,0 iana=IBM852,0
+Icu/alias_ibm-855_P100-1995	e=0 name=ibm-855_P100-1995 mime=-,0 iana=IBM855,0
+Icu/alias_ibm-855	e=0 name=ibm-855_P100-1995 mime=-,0 iana=IBM855,0
+Icu/alias_IBM855	e=0 name=ibm-855_P100-1995 mime=-,0 iana=IBM855,0
+Icu/alias_cp855	e=0 name=ibm-855_P100-1995 mime=-,0 iana=IBM855,0
+Icu/alias_855	e=0 name=ibm-855_P100-1995 mime=-,0 iana=IBM855,0
+Icu/alias_csIBM855	e=0 name=ibm-855_P100-1995 mime=-,0 iana=IBM855,0
+Icu/alias_csPCp855	e=0 name=ibm-855_P100-1995 mime=-,0 iana=IBM855,0
+Icu/alias_windows-855	e=0 name=ibm-855_P100-1995 mime=-,0 iana=IBM855,0
+Icu/alias_ibm-857_P100-1995	e=0 name=ibm-857_P100-1995 mime=IBM857,0 iana=IBM857,0
+Icu/alias_ibm-857	e=0 name=ibm-857_P100-1995 mime=IBM857,0 iana=IBM857,0
+Icu/alias_IBM857	e=0 name=ibm-857_P100-1995 mime=IBM857,0 iana=IBM857,0
+Icu/alias_cp857	e=0 name=ibm-857_P100-1995 mime=IBM857,0 iana=IBM857,0
+Icu/alias_857	e=0 name=ibm-857_P100-1995 mime=IBM857,0 iana=IBM857,0
+Icu/alias_csIBM857	e=0 name=ibm-857_P100-1995 mime=IBM857,0 iana=IBM857,0
+Icu/alias_windows-857	e=0 name=ibm-857_P100-1995 mime=IBM857,0 iana=IBM857,0
+Icu/alias_ibm-860_P100-1995	e=0 name=ibm-860_P100-1995 mime=IBM860,0 iana=IBM860,0
+Icu/alias_ibm-860	e=0 name=ibm-860_P100-1995 mime=IBM860,0 iana=IBM860,0
+Icu/alias_IBM860	e=0 name=ibm-860_P100-1995 mime=IBM860,0 iana=IBM860,0
+Icu/alias_cp860	e=0 name=ibm-860_P100-1995 mime=IBM860,0 iana=IBM860,0
+Icu/alias_860	e=0 name=ibm-860_P100-1995 mime=IBM860,0 iana=IBM860,0
+Icu/alias_csIBM860	e=0 name=ibm-860_P100-1995 mime=IBM860,0 iana=IBM860,0
+Icu/alias_ibm-861_P100-1995	e=0 name=ibm-861_P100-1995 mime=IBM861,0 iana=IBM861,0
+Icu/alias_ibm-861	e=0 name=ibm-861_P100-1995 mime=IBM861,0 iana=IBM861,0
+Icu/alias_IBM861	e=0 name=ibm-861_P100-1995 mime=IBM861,0 iana=IBM861,0
+Icu/alias_cp861	e=0 name=ibm-861_P100-1995 mime=IBM861,0 iana=IBM861,0
+Icu/alias_861	e=0 name=ibm-861_P100-1995 mime=IBM861,0 iana=IBM861,0
+Icu/alias_cp-is	e=0 name=ibm-861_P100-1995 mime=IBM861,0 iana=IBM861,0
+Icu/alias_csIBM861	e=0 name=ibm-861_P100-1995 mime=IBM861,0 iana=IBM861,0
+Icu/alias_windows-861	e=0 name=ibm-861_P100-1995 mime=IBM861,0 iana=IBM861,0
+Icu/alias_ibm-862_P100-1995	e=0 name=ibm-862_P100-1995 mime=IBM862,0 iana=IBM862,0
+Icu/alias_ibm-862	e=0 name=ibm-862_P100-1995 mime=IBM862,0 iana=IBM862,0
+Icu/alias_IBM862	e=0 name=ibm-862_P100-1995 mime=IBM862,0 iana=IBM862,0
+Icu/alias_cp862	e=0 name=ibm-862_P100-1995 mime=IBM862,0 iana=IBM862,0
+Icu/alias_862	e=0 name=ibm-862_P100-1995 mime=IBM862,0 iana=IBM862,0
+Icu/alias_csPC862LatinHebrew	e=0 name=ibm-862_P100-1995 mime=IBM862,0 iana=IBM862,0
+Icu/alias_DOS-862	e=0 name=ibm-862_P100-1995 mime=IBM862,0 iana=IBM862,0
+Icu/alias_windows-862	e=0 name=ibm-862_P100-1995 mime=IBM862,0 iana=IBM862,0
+Icu/alias_ibm-863_P100-1995	e=0 name=ibm-863_P100-1995 mime=IBM863,0 iana=IBM863,0
+Icu/alias_ibm-863	e=0 name=ibm-863_P100-1995 mime=IBM863,0 iana=IBM863,0
+Icu/alias_IBM863	e=0 name=ibm-863_P100-1995 mime=IBM863,0 iana=IBM863,0
+Icu/alias_cp863	e=0 name=ibm-863_P100-1995 mime=IBM863,0 iana=IBM863,0
+Icu/alias_863	e=0 name=ibm-863_P100-1995 mime=IBM863,0 iana=IBM863,0
+Icu/alias_csIBM863	e=0 name=ibm-863_P100-1995 mime=IBM863,0 iana=IBM863,0
+Icu/alias_ibm-865_P100-1995	e=0 name=ibm-865_P100-1995 mime=IBM865,0 iana=IBM865,0
+Icu/alias_ibm-865	e=0 name=ibm-865_P100-1995 mime=IBM865,0 iana=IBM865,0
+Icu/alias_IBM865	e=0 name=ibm-865_P100-1995 mime=IBM865,0 iana=IBM865,0
+Icu/alias_cp865	e=0 name=ibm-865_P100-1995 mime=IBM865,0 iana=IBM865,0
+Icu/alias_865	e=0 name=ibm-865_P100-1995 mime=IBM865,0 iana=IBM865,0
+Icu/alias_csIBM865	e=0 name=ibm-865_P100-1995 mime=IBM865,0 iana=IBM865,0
+Icu/alias_ibm-866_P100-1995	e=0 name=ibm-866_P100-1995 mime=IBM866,0 iana=IBM866,0
+Icu/alias_ibm-866	e=0 name=ibm-866_P100-1995 mime=IBM866,0 iana=IBM866,0
+Icu/alias_IBM866	e=0 name=ibm-866_P100-1995 mime=IBM866,0 iana=IBM866,0
+Icu/alias_cp866	e=0 name=ibm-866_P100-1995 mime=IBM866,0 iana=IBM866,0
+Icu/alias_866	e=0 name=ibm-866_P100-1995 mime=IBM866,0 iana=IBM866,0
+Icu/alias_csIBM866	e=0 name=ibm-866_P100-1995 mime=IBM866,0 iana=IBM866,0
+Icu/alias_windows-866	e=0 name=ibm-866_P100-1995 mime=IBM866,0 iana=IBM866,0
+Icu/alias_ibm-869_P100-1995	e=0 name=ibm-869_P100-1995 mime=IBM869,0 iana=IBM869,0
+Icu/alias_ibm-869	e=0 name=ibm-869_P100-1995 mime=IBM869,0 iana=IBM869,0
+Icu/alias_IBM869	e=0 name=ibm-869_P100-1995 mime=IBM869,0 iana=IBM869,0
+Icu/alias_cp869	e=0 name=ibm-869_P100-1995 mime=IBM869,0 iana=IBM869,0
+Icu/alias_869	e=0 name=ibm-869_P100-1995 mime=IBM869,0 iana=IBM869,0
+Icu/alias_cp-gr	e=0 name=ibm-869_P100-1995 mime=IBM869,0 iana=IBM869,0
+Icu/alias_csIBM869	e=0 name=ibm-869_P100-1995 mime=IBM869,0 iana=IBM869,0
+Icu/alias_windows-869	e=0 name=ibm-869_P100-1995 mime=IBM869,0 iana=IBM869,0
+Icu/alias_ibm-878_P100-1996	e=0 name=ibm-878_P100-1996 mime=KOI8-R,0 iana=KOI8-R,0
+Icu/alias_ibm-878	e=0 name=ibm-878_P100-1996 mime=KOI8-R,0 iana=KOI8-R,0
+Icu/alias_KOI8-R	e=0 name=ibm-878_P100-1996 mime=KOI8-R,0 iana=KOI8-R,0
+Icu/alias_koi8	e=0 name=ibm-878_P100-1996 mime=KOI8-R,0 iana=KOI8-R,0
+Icu/alias_csKOI8R	e=0 name=ibm-878_P100-1996 mime=KOI8-R,0 iana=KOI8-R,0
+Icu/alias_windows-20866	e=0 name=ibm-878_P100-1996 mime=KOI8-R,0 iana=KOI8-R,0
+Icu/alias_cp878	e=0 name=ibm-878_P100-1996 mime=KOI8-R,0 iana=KOI8-R,0
+Icu/alias_ibm-1168_P100-2002	e=0 name=ibm-1168_P100-2002 mime=-,0 iana=KOI8-U,0
+Icu/alias_ibm-1168	e=0 name=ibm-1168_P100-2002 mime=-,0 iana=KOI8-U,0
+Icu/alias_KOI8-U	e=0 name=ibm-1168_P100-2002 mime=-,0 iana=KOI8-U,0
+Icu/alias_windows-21866	e=0 name=ibm-1168_P100-2002 mime=-,0 iana=KOI8-U,0
+Icu/alias_ibm-5346_P100-1998	e=0 name=ibm-5346_P100-1998 mime=-,0 iana=windows-1250,0
+Icu/alias_ibm-5346	e=0 name=ibm-5346_P100-1998 mime=-,0 iana=windows-1250,0
+Icu/alias_windows-1250	e=-122 name=ibm-5346_P100-1998 mime=-,-122 iana=windows-1250,-122
+Icu/alias_cp1250	e=0 name=ibm-5346_P100-1998 mime=-,0 iana=windows-1250,0
+Icu/alias_ibm-5347_P100-1998	e=0 name=ibm-5347_P100-1998 mime=-,0 iana=windows-1251,0
+Icu/alias_ibm-5347	e=0 name=ibm-5347_P100-1998 mime=-,0 iana=windows-1251,0
+Icu/alias_windows-1251	e=-122 name=ibm-5347_P100-1998 mime=-,-122 iana=windows-1251,-122
+Icu/alias_cp1251	e=0 name=ibm-5347_P100-1998 mime=-,0 iana=windows-1251,0
+Icu/alias_ANSI1251	e=0 name=ibm-5347_P100-1998 mime=-,0 iana=windows-1251,0
+Icu/alias_ibm-5348_P100-1997	e=0 name=ibm-5348_P100-1997 mime=-,0 iana=windows-1252,0
+Icu/alias_ibm-5348	e=0 name=ibm-5348_P100-1997 mime=-,0 iana=windows-1252,0
+Icu/alias_windows-1252	e=-122 name=ibm-5348_P100-1997 mime=-,-122 iana=windows-1252,-122
+Icu/alias_cp1252	e=0 name=ibm-5348_P100-1997 mime=-,0 iana=windows-1252,0
+Icu/alias_ibm-5349_P100-1998	e=0 name=ibm-5349_P100-1998 mime=-,0 iana=windows-1253,0
+Icu/alias_ibm-5349	e=0 name=ibm-5349_P100-1998 mime=-,0 iana=windows-1253,0
+Icu/alias_windows-1253	e=-122 name=ibm-5349_P100-1998 mime=-,-122 iana=windows-1253,-122
+Icu/alias_cp1253	e=0 name=ibm-5349_P100-1998 mime=-,0 iana=windows-1253,0
+Icu/alias_ibm-5350_P100-1998	e=0 name=ibm-5350_P100-1998 mime=-,0 iana=windows-1254,0
+Icu/alias_ibm-5350	e=0 name=ibm-5350_P100-1998 mime=-,0 iana=windows-1254,0
+Icu/alias_windows-1254	e=-122 name=ibm-5350_P100-1998 mime=-,-122 iana=windows-1254,-122
+Icu/alias_cp1254	e=0 name=ibm-5350_P100-1998 mime=-,0 iana=windows-1254,0
+Icu/alias_ibm-9447_P100-2002	e=0 name=ibm-9447_P100-2002 mime=-,0 iana=windows-1255,0
+Icu/alias_ibm-9447	e=0 name=ibm-9447_P100-2002 mime=-,0 iana=windows-1255,0
+Icu/alias_windows-1255	e=-122 name=ibm-9447_P100-2002 mime=-,-122 iana=windows-1255,-122
+Icu/alias_cp1255	e=0 name=ibm-9447_P100-2002 mime=-,0 iana=windows-1255,0
+Icu/alias_ibm-9448_X100-2005	e=0 name=ibm-9448_X100-2005 mime=-,0 iana=windows-1256,0
+Icu/alias_ibm-9448	e=0 name=ibm-9448_X100-2005 mime=-,0 iana=windows-1256,0
+Icu/alias_windows-1256	e=-122 name=ibm-9448_X100-2005 mime=-,-122 iana=windows-1256,-122
+Icu/alias_cp1256	e=0 name=ibm-9448_X100-2005 mime=-,0 iana=windows-1256,0
+Icu/alias_x-windows-1256S	e=0 name=ibm-9448_X100-2005 mime=-,0 iana=windows-1256,0
+Icu/alias_ibm-9449_P100-2002	e=0 name=ibm-9449_P100-2002 mime=-,0 iana=windows-1257,0
+Icu/alias_ibm-9449	e=0 name=ibm-9449_P100-2002 mime=-,0 iana=windows-1257,0
+Icu/alias_windows-1257	e=-122 name=ibm-9449_P100-2002 mime=-,-122 iana=windows-1257,-122
+Icu/alias_cp1257	e=0 name=ibm-9449_P100-2002 mime=-,0 iana=windows-1257,0
+Icu/alias_ibm-5354_P100-1998	e=0 name=ibm-5354_P100-1998 mime=-,0 iana=windows-1258,0
+Icu/alias_ibm-5354	e=0 name=ibm-5354_P100-1998 mime=-,0 iana=windows-1258,0
+Icu/alias_windows-1258	e=-122 name=ibm-5354_P100-1998 mime=-,-122 iana=windows-1258,-122
+Icu/alias_cp1258	e=0 name=ibm-5354_P100-1998 mime=-,0 iana=windows-1258,0
+Icu/alias_macos-0_2-10.2	e=0 name=macos-0_2-10.2 mime=macintosh,0 iana=macintosh,0
+Icu/alias_macintosh	e=0 name=macos-0_2-10.2 mime=macintosh,0 iana=macintosh,0
+Icu/alias_mac	e=0 name=macos-0_2-10.2 mime=macintosh,0 iana=macintosh,0
+Icu/alias_csMacintosh	e=0 name=macos-0_2-10.2 mime=macintosh,0 iana=macintosh,0
+Icu/alias_windows-10000	e=0 name=macos-0_2-10.2 mime=macintosh,0 iana=macintosh,0
+Icu/alias_macroman	e=0 name=macos-0_2-10.2 mime=macintosh,0 iana=macintosh,0
+Icu/alias_x-macroman	e=0 name=macos-0_2-10.2 mime=macintosh,0 iana=macintosh,0
+Icu/alias_ibm-37_P100-1995	e=0 name=ibm-37_P100-1995 mime=-,0 iana=IBM037,0
+Icu/alias_ibm-37	e=0 name=ibm-37_P100-1995 mime=-,0 iana=IBM037,0
+Icu/alias_IBM037	e=0 name=ibm-37_P100-1995 mime=-,0 iana=IBM037,0
+Icu/alias_ibm-037	e=0 name=ibm-37_P100-1995 mime=-,0 iana=IBM037,0
+Icu/alias_ebcdic-cp-us	e=0 name=ibm-37_P100-1995 mime=-,0 iana=IBM037,0
+Icu/alias_ebcdic-cp-ca	e=0 name=ibm-37_P100-1995 mime=-,0 iana=IBM037,0
+Icu/alias_ebcdic-cp-wt	e=0 name=ibm-37_P100-1995 mime=-,0 iana=IBM037,0
+Icu/alias_ebcdic-cp-nl	e=0 name=ibm-37_P100-1995 mime=-,0 iana=IBM037,0
+Icu/alias_csIBM037	e=0 name=ibm-37_P100-1995 mime=-,0 iana=IBM037,0
+Icu/alias_cp037	e=0 name=ibm-37_P100-1995 mime=-,0 iana=IBM037,0
+Icu/alias_037	e=0 name=ibm-37_P100-1995 mime=-,0 iana=IBM037,0
+Icu/alias_cpibm37	e=0 name=ibm-37_P100-1995 mime=-,0 iana=IBM037,0
+Icu/alias_cp37	e=0 name=ibm-37_P100-1995 mime=-,0 iana=IBM037,0
+Icu/default_acp_1252	e=0 name=ibm-5348_P100-1997 0152.0063.00B0.00A1
+Icu/library	1
+Icu/default_acp_949	e=0 name=ibm-5348_P100-1997 0152.0063.00B0.00A1
+Icu/library	1
+Icu/default_acp_932	e=0 name=ibm-5348_P100-1997 0152.0063.00B0.00A1
+Icu/library	1
+Icu/default_acp_936	e=0 name=ibm-5348_P100-1997 0152.0063.00B0.00A1
+Icu/library	1
+Icu/default_acp_950	e=0 name=ibm-5348_P100-1997 0152.0063.00B0.00A1
+Icu/library	1
+Icu/default_acp_874	e=0 name=ibm-5348_P100-1997 0152.0063.00B0.00A1
+Icu/library	1
+Icu/default_acp_1251	e=0 name=ibm-5348_P100-1997 0152.0063.00B0.00A1
+Icu/library	1
+Icu/default_acp_1250	e=0 name=ibm-5348_P100-1997 0152.0063.00B0.00A1
+Icu/library	1
+Icu/default_acp_1253	e=0 name=ibm-5348_P100-1997 0152.0063.00B0.00A1
+Icu/library	1
+Icu/default_acp_1254	e=0 name=ibm-5348_P100-1997 0152.0063.00B0.00A1
+Icu/library	1
+Icu/default_acp_1255	e=0 name=ibm-5348_P100-1997 0152.0063.00B0.00A1
+Icu/library	1
+Icu/default_acp_1256	e=0 name=ibm-5348_P100-1997 0152.0063.00B0.00A1
+Icu/library	1
+Icu/default_acp_1257	e=0 name=ibm-5348_P100-1997 0152.0063.00B0.00A1
+Icu/library	1
+Icu/default_acp_1258	e=0 name=ibm-5348_P100-1997 0152.0063.00B0.00A1
+Icu/library	1
+Icu/default_acp_65001	e=0 name=ibm-5348_P100-1997 0152.0063.00B0.00A1
+Icu/u16_be	0041.4F60/e0/read4/pending0 calls=0
+Icu/u16_be_split	/e0/read1/pending1 0041/e0/read2/pending0 /e0/read3/pending1 4F60/e0/read4/pending0 calls=0
+Icu/u16_le	4100.604F/e0/read4/pending0 calls=0
+Icu/u16_le_split	/e0/read1/pending1 4100/e0/read2/pending0 /e0/read3/pending1 604F/e0/read4/pending0 calls=0
+Icu/u16_pair	D83D.DE00.0061/e0/read6/pending0 calls=0
+Icu/u16_pair_split	/e0/read1/pending1 /e0/read2/pending2 /e0/read3/pending3 D83D.DE00/e0/read4/pending0 /e0/read5/pending1 0061/e0/read6/pending0 calls=0
+Icu/u16_fe00	FE00.0061/e0/read4/pending0 calls=0
+Icu/u16_fe00_split	/e0/read1/pending1 FE00/e0/read2/pending0 /e0/read3/pending1 0061/e0/read4/pending0 calls=0
+Icu/u16_ff00	FF00.0061/e0/read4/pending0 calls=0
+Icu/u16_ff00_split	/e0/read1/pending1 FF00/e0/read2/pending0 /e0/read3/pending1 0061/e0/read4/pending0 calls=0
+Icu/u16_ffff	FFFF.0061/e0/read4/pending0 calls=0
+Icu/u16_ffff_split	/e0/read1/pending1 FFFF/e0/read2/pending0 /e0/read3/pending1 0061/e0/read4/pending0 calls=0
+Icu/u16_bom_later	0061.FFFE.0062.FEFF.0063/e0/read10/pending0 calls=0
+Icu/u16_bom_later_split	/e0/read1/pending1 0061/e0/read2/pending0 /e0/read3/pending1 FFFE/e0/read4/pending0 /e0/read5/pending1 0062/e0/read6/pending0 /e0/read7/pending1 FEFF/e0/read8/pending0 /e0/read9/pending1 0063/e0/read10/pending0 calls=0
+Icu/u16_fe	FFFD/e0/read1/pending0 calls=1 [1 size=56 flush=1 units=FE left=0 room=100 e=11]
+Icu/u16_fe_split	FFFD/e0/read1/pending0 calls=1 [1 size=56 flush=1 units=FE left=0 room=100 e=11]
+Icu/u16_three	0061.FFFD/e0/read3/pending0 calls=1 [1 size=56 flush=1 units=00 left=0 room=99 e=11]
+Icu/u16_three_split	/e0/read1/pending1 0061/e0/read2/pending0 FFFD/e0/read3/pending0 calls=1 [1 size=56 flush=1 units=00 left=0 room=100 e=11]
+Icu/u16_dc00	FFFD.0061/e0/read4/pending0 calls=1 [1 size=56 flush=1 units=DC00 left=2 room=100 e=12]
+Icu/u16_dc00_split	/e0/read1/pending1 FFFD/e0/read2/pending0 /e0/read3/pending1 0061/e0/read4/pending0 calls=1 [1 size=56 flush=0 units=DC00 left=0 room=100 e=12]
+Icu/u16_bom_be	0061/e0/read4/pending0 calls=0
+Icu/u16_bom_be_split	/e0/read1/pending1 /e0/read2/pending0 /e0/read3/pending1 0061/e0/read4/pending0 calls=0
+Icu/u16_again	0041/e0 0042.0043/e0 4400/e0 0041/e0 0044/e0 0042.0043/e0
+Icu/null_to_0110	/e0/pending0 null=1 calls=0
+Icu/null_from_0110	/e0/pending0 null=1
+Icu/null_to_0111	/e0/pending0 null=1 calls=0
+Icu/null_from_0111	/e0/pending0 null=1
+Icu/null_to_1110	/e0/pending1 null=1 calls=0
+Icu/null_from_1110	/e0/pending1 null=1
+Icu/null_to_1111	FFFD/e0/pending0 null=1 calls=1 [1 size=56 flush=1 units=C4 left=0 room=8 e=11]
+Icu/null_from_1111	EFBFBD/e0/pending0 null=1
+Icu/null_to_0100	-/e0/pending0 null=1 calls=0
+Icu/null_from_0100	-/e0/pending0 null=1
+Icu/null_to_0101	-/e0/pending0 null=1 calls=0
+Icu/null_from_0101	-/e0/pending0 null=1
+Icu/null_to_0011	/e1/pending0 null=0 calls=0
+Icu/null_from_0011	/e1/pending0 null=0
+Icu/null_to_0211	/e1/pending0 null=1 calls=0
+Icu/null_from_0211	/e1/pending0 null=1
+Icu/null_to_0311	/e1/pending0 null=0 calls=0
+Icu/null_from_0311	/e1/pending0 null=0
+Icu/null_to_0411	/e1/pending0 null=0 calls=0
+Icu/null_from_0411	/e1/pending0 null=0
 Icu/default_callbacks	to=0 from=0 contexts=1,1
 Icu/to_gbk	4F60.597D.0021/e0/read5/pending0 calls=0
 Icu/to_gbk_split	/e0/read1/pending1 4F60/e0/read2/pending0 /e0/read3/pending1 597D/e0/read4/pending0 0021/e0/read5/pending0 calls=0
