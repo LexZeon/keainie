@@ -1549,6 +1549,31 @@ pub fn beside(file: &File<MacFile>, name: &str) -> Result<Place, Status> {
     }
 }
 
+/// 这个进程开着的有没有在 `folder` 里头的（不算它自己，子文件夹里的也算）：有的话文件夹改不了名
+/// （[MS-FSA] 2.1.5.15 的 FileRenameInformation 和 2.1.4.2；Window/watch_rename_over_open）。
+/// 2.1.4.2 看的是经里头哪个名字开的（Open.Link）：文件在外头还有名字、经外头那个开的不算，名字已经删了的也不算。
+/// 名字现在在哪照号去问 Mac（[`path_by_id`]）；问不了的盘当没有。别的底座进程开着的看不到
+fn anything_open_in(file: &File<MacFile>, folder: &std::path::Path) -> bool {
+    let Some((disk, own)) = file.storage().id else { return false };
+    let mut open = Vec::new();
+    for (&(_, id), opens) in open_files().range((disk, 0)..=(disk, u64::MAX)).filter(|((_, id), _)| *id != own) {
+        open.extend(
+            opens.links.iter().filter(|link| link.count != 0 && !link.gone).map(|link| (id, link.kept.clone())),
+        );
+    }
+    let fd = file.storage().raw();
+    let within = |path: &std::path::Path| path.starts_with(folder);
+    open.into_iter().any(|(id, kept)| match kept.anchor {
+        Some(Anchor::Link(link)) => path_by_id(fd, link).is_ok_and(|path| within(&path)),
+        // 记着名字、那上面还是它的：上层文件夹里可能有链接，解开了再比
+        _ if !kept.name.as_os_str().is_empty() && identity_at(&kept.name) == Some((disk, id)) => {
+            kept.name.parent().and_then(|parent| parent.canonicalize().ok()).is_some_and(|parent| within(&parent))
+        }
+        // 开的时候只有一个名字
+        _ => path_by_id(fd, id).is_ok_and(|path| within(&path)),
+    })
+}
+
 /// 改名（NtSetInformationFile 第 10 类，ADR 0241）：`file` 改成 `to`，`last` 是程序给的最后一段（只改大小写时要用它）。
 /// 目标已经有了：是这个文件自己（只改大小写）照改；不替换的答 C0000035；是文件夹、开着的答 C0000022
 /// （/rename_exists、/rename_over_folder、/rename_replace_open），只读的也是（真 Windows Server 2025，MoveFileEx 答 5；
@@ -1580,6 +1605,9 @@ pub fn rename(drives: &Drives, file: &File<MacFile>, to: Place, last: &[u16], ho
     }
     let from = file.storage().own_name().ok_or(Status::ACCESS_DENIED)?;
     let here = file.storage().stat()?;
+    if file.is_folder() && anything_open_in(file, &from) {
+        return Err(Status::ACCESS_DENIED);
+    }
     // 照 POSIX 换掉的目标：改完名才放
     let mut _deleting = None;
     let (target, exclusive) = match to {
@@ -3704,6 +3732,45 @@ mod tests {
             assert_eq!(std::fs::read(&at).unwrap(), if link { b"other".as_slice() } else { b"new" });
             std::fs::remove_file(&at).unwrap();
         }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 里头（隔几层都算）有开着的，文件夹改不了名，关了就能改；它自己、旁边的、里头的文件改名不受影响
+    /// （Window/watch_rename_over_open、watch_moved 的 up）
+    #[test]
+    fn a_folder_with_something_open_inside_keeps_its_name() {
+        const DELETE_ACCESS: u32 = 0x1_0000 | 0x10_0000;
+        let (root, drives) = fonts_drive("rename-open");
+        std::fs::create_dir_all(root.join("c/up/in")).unwrap();
+        std::fs::create_dir_all(root.join("c/up2")).unwrap();
+        std::fs::write(root.join("c/up/in/f"), b"x").unwrap();
+        let open = |name: &str| open_place(&drives, name, DELETE_ACCESS).unwrap();
+        let rename_to = |file: &File<MacFile>, to: &str| {
+            let last: Vec<u16> = to.rsplit('\\').next().unwrap().encode_utf16().collect();
+            rename(&drives, file, place_of(&drives, to), &last, LinkHow::default())
+        };
+        let (up, inside, beside) = (open("up"), open(r"up\in"), open("up2"));
+        assert_eq!(rename_to(&up, "up3"), Err(Status::ACCESS_DENIED), "里头的文件夹开着");
+        assert_eq!(rename_to(&inside, r"up\in2"), Ok(()));
+        drop(inside);
+        let file = open(r"up\in2\f");
+        assert_eq!(rename_to(&up, "up3"), Err(Status::ACCESS_DENIED), "再下一层的文件开着");
+        assert_eq!(rename_to(&file, r"up\in2\g"), Ok(()), "文件自己照改");
+        assert_eq!(rename_to(&beside, "up20"), Ok(()), "只是名字开头一样的");
+        drop(file);
+        // 有两个名字的：经里头那个开的才算（[MS-FSA] 2.1.4.2 的 Open.Link），要没要 DELETE 都一样
+        std::fs::hard_link(root.join("c/up/in2/g"), root.join("c/out")).unwrap();
+        for access in [1, DELETE_ACCESS] {
+            let outside = open_place(&drives, "out", access).unwrap();
+            assert_eq!(rename_to(&up, "up4"), Ok(()), "经外头的名字开的 {access:x}");
+            let inside = open_place(&drives, r"up4\in2\g", access).unwrap();
+            assert_eq!(rename_to(&up, "up"), Err(Status::ACCESS_DENIED), "经里头的名字开的 {access:x}");
+            drop((outside, inside));
+            assert_eq!(rename_to(&up, "up"), Ok(()));
+        }
+        assert_eq!(rename_to(&up, "up3"), Ok(()));
+        drop((up, beside));
+        assert!(root.join("c/up3/in2/g").exists());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
