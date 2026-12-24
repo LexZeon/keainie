@@ -483,8 +483,18 @@ pub struct Write {
 /// 成功时返回写了多少字节，由调用的人写进 IO_STATUS_BLOCK；出错时那里一个字节都不动
 /// （NtWriteFile/closed_leaves_iosb、null_buffer_leaves_iosb；后一题一台 Windows 11 桌面机会写，这里照服务器版）。异步的、带 APC 的还没做。
 pub fn write<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call: Write) -> Result<u32, Status> {
-    let Opened { object, access } = handles.get(call.file)?;
-    let Object::File(file) = object else { return Err(Status::OBJECT_TYPE_MISMATCH) };
+    write_found(handles.get(call.file).as_ref().map_err(|e| *e), handles, memory, call)
+}
+
+/// 同 [`write`]，句柄已经查过了（`found`）：查一次要拿锁、加减一次计数，读写是最常走的路，一次调用只查一遍
+pub fn write_found<H: Host>(
+    found: Result<&Opened<Object<H>>, Status>,
+    handles: &Handles<Object<H>>,
+    memory: &impl Memory,
+    call: Write,
+) -> Result<u32, Status> {
+    let Opened { object, access } = found?;
+    let (Object::File(file), access) = (object, *access) else { return Err(Status::OBJECT_TYPE_MISMATCH) };
     // 管道的 0x4 是「再开一个同名管道」，不是追加（NtWriteFile/pipe_append_only）
     let enough = match file.kind {
         Kind::Disk { .. } => FILE_WRITE_DATA | FILE_APPEND_DATA,
@@ -562,12 +572,22 @@ pub struct Done {
 ///
 /// 出错时 IO_STATUS_BLOCK 一个字节都不动，见 [`Done`]。管道、控制台、文件夹还没问过。
 pub fn read<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call: Read) -> Result<Done, Status> {
+    read_found(handles.get(call.file).as_ref().map_err(|e| *e), handles, memory, call)
+}
+
+/// 同 [`read`]，句柄已经查过了（`found`），见 [`write_found`]
+pub fn read_found<H: Host>(
+    found: Result<&Opened<Object<H>>, Status>,
+    handles: &Handles<Object<H>>,
+    memory: &impl Memory,
+    call: Read,
+) -> Result<Done, Status> {
     // 进程的伪句柄不是文件（/current_process_as_file）；线程的没问过，照同一个道理。
     // 写文件不一样，答「句柄不对」（NtWriteFile/current_process_as_file）
     if matches!(call.file, CURRENT_PROCESS | CURRENT_THREAD) {
         return Err(Status::OBJECT_TYPE_MISMATCH);
     }
-    let Opened { object, access } = handles.get(call.file)?;
+    let Opened { object, access } = found?;
     let Object::File(file) = object else { return Err(Status::OBJECT_TYPE_MISMATCH) };
     if access & FILE_READ_DATA == 0 {
         return Err(Status::ACCESS_DENIED);

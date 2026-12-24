@@ -426,6 +426,9 @@ pub(crate) fn trace(what: std::fmt::Arguments) {
 
 type Handler<H, P> = fn(&Calls<H, P>, &Arguments) -> Status;
 
+/// 查一个句柄查到的
+type Found<H> = Result<Opened<Object<H>>, Status>;
+
 /// 打开、新建键时读到的名字：名字、OBJECT_ATTRIBUTES 的标志、从哪把键找起（没给根键是 None）
 struct KeyName {
     text: Vec<u16>,
@@ -2465,10 +2468,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 异步打开的管道现在没有东西可读：真 Windows 马上答 PENDING，有了才读完、写 IO_STATUS_BLOCK、触发事件、放完成端口的包
     /// （IoCompletion/pipe_read、pipe_read_nothing_yet、pipe_read_packet、pipe_read_result，v5-22）。
     /// 另起一条 Mac 线程去等着读：Mac 的 read 直接写进程序给的地方。别的情况答 `None`，照常当场读
-    fn read_later(&self, call: &Read, value: u64) -> Option<Status> {
-        let Ok(Opened { object: Object::File(file), access }) = self.handles.get(call.file) else { return None };
+    fn read_later(
+        &self,
+        file: &Arc<file::File<crate::files::MacFile>>,
+        access: u32,
+        call: &Read,
+        value: u64,
+    ) -> Option<Status> {
         if access & file::FILE_READ_DATA == 0
-            || !file::would_wait(&file)
+            || !file::would_wait(file)
             || !self.memory.can_write(call.io_status_block, 16)
         {
             return None;
@@ -2483,7 +2491,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if let Some(event) = &event {
             event.reset();
         }
-        let (buffer, length, io_status_block) = (call.buffer, call.length, call.io_status_block);
+        let (file, buffer, length, io_status_block) = (file.clone(), call.buffer, call.length, call.io_status_block);
         std::thread::spawn(move || {
             let (status, got) = match file.read_now(buffer, length) {
                 Ok(0) if length != 0 => (Status::PIPE_BROKEN, 0),
@@ -2504,11 +2512,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 一次读写做完了，文件关联了 IO 完成端口的放一个包（[`completion::Completion::done`]）。`value` 是 APC 参数
-    fn completed(&self, handle: Handle, value: u64, status: Status, information: u64, synchronous: bool) {
+    fn completed(file: &Found<H>, value: u64, status: Status, information: u64, synchronous: bool) {
         if value == 0 {
             return;
         }
-        if let Ok(Opened { object: Object::File(file), .. }) = self.handles.get(handle) {
+        if let Ok(Opened { object: Object::File(file), .. }) = file {
             file.completion().done(value, status, information, synchronous);
         }
     }
@@ -8244,9 +8252,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 文档「NtWriteFile」的 9 个参数：文件、事件、APC、APC 的参数、IO_STATUS_BLOCK、数据、长度、位置、锁的钥匙。
     /// APC 还没做；锁的钥匙只和文件锁有关，也还没做。
     fn write_file(&self, a: &Arguments) -> Status {
-        if let Ok(Opened { object: Object::File(file), .. }) = self.handles.get(a.handle(0)) {
+        // 最常走的路：句柄只查这一遍
+        let found = self.handles.get(a.handle(0));
+        if let Ok(Opened { object: Object::File(file), .. }) = &found {
             if let Some(socket) = file.storage().socket() {
-                return self.socket_file(&file, socket, a, true);
+                return self.socket_file(file, socket, a, true);
             }
         }
         if a.get(2) != 0 {
@@ -8260,14 +8270,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             length: a.get(6) as u32,
             byte_offset: a.get(7),
         };
-        match file::write(&self.handles, &self.memory, call) {
+        match file::write_found(found.as_ref().map_err(|e| *e), &self.handles, &self.memory, call) {
             Ok(written) => {
                 let mut result = [0; 16];
                 result[8..].copy_from_slice(&u64::from(written).to_ne_bytes());
                 // 写之前查过这里能写。万一别的线程刚把它收走，数据已经写出去了，还是算成功
                 self.memory.write(call.io_status_block, &result);
                 // 关联了 IO 完成端口的，同步写完也来一个包（IoCompletion/file_write_packet）
-                self.completed(call.file, a.get(3), Status::SUCCESS, written.into(), true);
+                Self::completed(&found, a.get(3), Status::SUCCESS, written.into(), true);
                 Status::SUCCESS
             }
             Err(status) => status,
@@ -8327,9 +8337,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 文档「NtReadFile」的 9 个参数，和 NtWriteFile 一样（数据换成读进去的地方）。APC、锁的钥匙还没做。
     fn read_file(&self, a: &Arguments) -> Status {
-        if let Ok(Opened { object: Object::File(file), .. }) = self.handles.get(a.handle(0)) {
+        // 最常走的路：句柄只查这一遍
+        let found = self.handles.get(a.handle(0));
+        if let Ok(Opened { object: Object::File(file), .. }) = &found {
             if let Some(socket) = file.storage().socket() {
-                return self.socket_file(&file, socket, a, false);
+                return self.socket_file(file, socket, a, false);
             }
         }
         if a.get(2) != 0 {
@@ -8343,17 +8355,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             length: a.get(6) as u32,
             byte_offset: a.get(7),
         };
-        if let Some(status) = self.read_later(&call, a.get(3)) {
-            return status;
+        if let Ok(Opened { object: Object::File(file), access }) = &found {
+            if let Some(status) = self.read_later(file, *access, &call, a.get(3)) {
+                return status;
+            }
         }
-        match file::read(&self.handles, &self.memory, call) {
+        match file::read_found(found.as_ref().map_err(|e| *e), &self.handles, &self.memory, call) {
             Ok(done) => {
                 let mut result = [0; 16];
                 result[..4].copy_from_slice(&done.status.0.to_ne_bytes());
                 result[8..].copy_from_slice(&u64::from(done.got).to_ne_bytes());
                 // 读之前查过这里能写，同 NtWriteFile
                 self.memory.write(call.io_status_block, &result);
-                self.completed(call.file, a.get(3), done.status, done.got.into(), done.answer != Status::PENDING);
+                Self::completed(&found, a.get(3), done.status, done.got.into(), done.answer != Status::PENDING);
                 done.answer
             }
             Err(status) => status,
