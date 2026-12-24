@@ -1427,6 +1427,29 @@ Window/menumark_default_gray	 211 116 117 draw(0):t1 c0 i1 a1 s12e m=sub r=0,0,5
 Window/menumark_default_callback	 211 116 117 measure(0):t1 c0 i1 w0 h16 d1 draw(0):t1 c0 i1 a1 s120 m=sub r=19,1,60,24 d1 o=0,0 dc=x draw(0):t1 c0 i2 a1 s100 m=sub r=0,25,95,48 d1 o=0,0 dc=x draw(0):t1 c0 i3 a1 s100 m=sub r=0,48,95,71 d1 o=0,0 dc=x | key 1b 125 select:ffff0000 212
 Window/menumark_sub_id	 211 116 117 measure(0):t1 c0 i77 w0 h16 d1 measure(0):t1 c0 i78 w0 h16 d1 draw(0):t1 c0 i77 a1 s100 m=x r=0,0,55,23 d1 o=0,0 dc=x draw(0):t1 c0 i78 a1 s100 m=x r=0,23,55,46 d1 o=0,0 dc=x | key 1b 125 select:ffff0000 212
 Window/menumark_sub_id_bar	 measure(0):t1 c0 i79 w0 h16 d1 draw(0):t1 c0 i79 a1 s100 m=bar r=8,31,63,50 d1 o=0,0 dc=w draw(0):t1 c0 i7 a1 s120 m=bar r=63,31,77,50 d1 o=0,0 dc=w
+Window/seethru_solid	2 0,0,50,80 pieces=1
+Window/seethru_solid_inside	2 0,0,50,80 pieces=1
+Window/seethru_late	2 0,0,100,80 pieces=1
+Window/seethru_late_inside	2 0,0,100,80 pieces=1
+Window/seethru_sibling	2 0,0,100,80 pieces=1
+Window/seethru_sibling_inside	2 0,0,100,80 pieces=1
+Window/seethru_transparent_below	2 50,0,100,80 pieces=1
+Window/seethru_parent_solid	3 0,0,384,261 pieces=4
+Window/seethru_parent_transparent	2 0,0,384,261 pieces=1
+Window/hugepath_rect_7530	region=1,2,-30000,-30000,29999,29999 error=0 clip=1 error=0 box=2,0,0,100,100 in=1 slow=0
+Window/hugepath_rect_2000000	region=1,2,-33554432,-33554432,33554431,33554431 error=0 clip=1 error=0 box=2,0,0,100,100 in=1 slow=0
+Window/hugepath_rect_3333333	region=1,2,-53687091,-53687091,53687090,53687090 error=0 clip=1 error=0 box=2,0,0,100,100 in=1 slow=0
+Window/hugepath_rect_3333334	region=0,0,0,0,0,0 error=57005 clip=0 error=57005 box=2,0,0,100,100 in=1 slow=0
+Window/hugepath_rect_3fffffe	region=0,0,0,0,0,0 error=57005 clip=0 error=57005 box=2,0,0,100,100 in=1 slow=0
+Window/hugepath_rect_7ffffff	region=0,0,0,0,0,0 error=57005 clip=0 error=57005 box=2,0,0,100,100 in=1 slow=0
+Window/hugepath_rect_8000000	region=0,0,0,0,0,0 error=57005 clip=0 error=57005 box=2,0,0,100,100 in=1 slow=0
+Window/hugepath_triangle_7530	region=1,0,-30000,-29999,30000,30000 error=0 clip=1 error=0 box=2,0,0,100,100 in=1 slow=0
+Window/hugepath_ellipse_7530	region=1,0,-29999,-29999,29999,29999 error=0 clip=1 error=0 box=2,0,0,100,100 in=1 slow=0
+Window/hugepath_ellipse_1000000	region=0,0,0,0,0,0 error=57005 clip=0 error=57005 box=2,0,0,100,100 in=1 slow=0
+Window/hugescroll_0	3 pixels=1 20,10 20,80
+Window/hugescroll_1	3 pixels=1 20,10 20,80
+Window/hugescroll_2	1 pixels=0 20,10 20,80
+Window/hugescroll_3	1 pixels=0 20,30 20,100
 Window/menutall_fits	 below left h=-1 items sel=0 exit
 Window/menutall_fits_hold	 below left h=-1 items open exit
 Window/menutall_neither	 left screen_bottom h=-1 items sel=0 exit

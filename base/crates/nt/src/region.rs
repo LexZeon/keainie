@@ -327,26 +327,35 @@ impl Region {
         let bottom = edges.iter().map(|e| up(e.1 .1)).max().unwrap_or(top).min(i64::from(rows.1));
         let (mut next, mut live): (usize, Vec<Edge>) = (0, Vec::new());
         let mut rects: Vec<Rect> = Vec::new();
+        // 上一条带到哪一行为止、横线
         let mut last: (i64, Vec<Span>) = (i64::MIN, Vec::new());
         let mut band_start = 0usize;
-        for row in top..bottom {
+        let mut cross: Vec<(i128, i128, i32)> = Vec::new();
+        let mut spans: Vec<Span> = Vec::new();
+        let mut row = top;
+        while row < bottom {
             let y = row * unit;
             while let Some(edge) = edges.get(next).filter(|e| e.0 .1 <= y) {
                 live.push(*edge);
                 next += 1;
             }
             live.retain(|e| y < e.1 .1);
+            // 碰得到的边全是竖的，到下一个顶点以前每行都一样，一次走完（很大的矩形当「不裁」用的，`Window/hugepath_rect_*`）
+            let below = if live.iter().all(|e| e.0 .0 == e.1 .0) {
+                let ends = live.iter().map(|e| up(e.1 .1));
+                ends.chain(edges.get(next).map(|e| up(e.0 .1))).min().unwrap_or(bottom).clamp(row + 1, bottom)
+            } else {
+                row + 1
+            };
             // 交点 x = (分子 / 分母)，分母是正的
-            let mut cross: Vec<(i128, i128, i32)> = live
-                .iter()
-                .map(|&((x0, y0), (x1, y1), dir)| {
-                    let [x0, y0, x1, y1, y] = [x0, y0, x1, y1, y].map(i128::from);
-                    (x0 * (y1 - y0) + (y - y0) * (x1 - x0), (y1 - y0) * i128::from(unit), dir)
-                })
-                .collect();
+            cross.clear();
+            cross.extend(live.iter().map(|&((x0, y0), (x1, y1), dir)| {
+                let [x0, y0, x1, y1, y] = [x0, y0, x1, y1, y].map(i128::from);
+                (x0 * (y1 - y0) + (y - y0) * (x1 - x0), (y1 - y0) * i128::from(unit), dir)
+            }));
             cross.sort_by(|a, b| (a.0 * b.1).cmp(&(b.0 * a.1)));
             let ceil = |(n, d, _): (i128, i128, i32)| -((-n).div_euclid(d));
-            let mut spans: Vec<Span> = Vec::new();
+            spans.clear();
             let mut push = |l: i128, r: i128| {
                 let [l, r] = [l, r].map(|v| v.clamp(i128::from(i32::MIN), i128::from(i32::MAX)) as i32);
                 if r <= l {
@@ -374,17 +383,19 @@ impl Region {
                     push(ceil(*from), ceil(*to));
                 }
             }
-            let y = clamp(row);
+            let (top, bottom) = (clamp(row), clamp(below));
             // 和上一行一样的接上去，不一样的另起一条带
-            if spans == last.1 && last.0 == row - 1 && !spans.is_empty() {
+            if spans == last.1 && last.0 == row && !spans.is_empty() {
                 for r in &mut rects[band_start..] {
-                    r.bottom = y + 1;
+                    r.bottom = bottom;
                 }
             } else {
                 band_start = rects.len();
-                rects.extend(spans.iter().map(|&(l, r)| Rect { left: l, top: y, right: r, bottom: y + 1 }));
+                rects.extend(spans.iter().map(|&(left, right)| Rect { left, top, right, bottom }));
             }
-            last = (row, spans);
+            last.0 = below;
+            std::mem::swap(&mut last.1, &mut spans);
+            row = below;
         }
         Region { rects }
     }
@@ -665,6 +676,13 @@ mod tests {
         assert_eq!(text(&part), "5,3,6,4;0,4,10,5;2,5,9,6;3,6,8,7", "只要中间几行的，那几行和整个的一样");
         // 顶点很远的（`Window/dibdraw_triangle_10000000`）：几行就几条带，不是两千万条
         const FAR: i32 = 10_000_000;
+        // 很大的矩形不一行行走；中间隔着一个的，两头接不起来
+        const HUGE: i32 = 1 << 26;
+        let huge = Region::polygons(&[&[(-HUGE, -HUGE), (HUGE, -HUGE), (HUGE, HUGE), (-HUGE, HUGE)]], false);
+        assert_eq!(huge, Region::rect(r(-HUGE, -HUGE, HUGE, HUGE)));
+        let square = |y: i32| [(0, y), (5, y), (5, y + 10), (0, y + 10)];
+        let two = Region::polygons(&[&square(0), &square(20), &square(30)], false);
+        assert_eq!(two.rects(), [r(0, 0, 5, 10), r(0, 20, 5, 40)]);
         let far = Region::polygons_in(&[&[(-FAR, -FAR), (FAR, -FAR), (0, FAR)]], false, (0, 50));
         assert_eq!(far.bounds(), r(-FAR / 2, 0, FAR / 2, 50));
         assert_eq!(far.rects().len(), 50);

@@ -34,7 +34,7 @@ pub fn intersect(a: &Rect, b: &Rect) -> Rect {
     }
 }
 
-/// 挪 (`dx`, `dy`)
+/// 挪 (`dx`, `dy`)。坐标是程序给的，加过头的停在 i32 的边上
 pub fn offset(r: &Rect, dx: i32, dy: i32) -> Rect {
     // 程序给的坐标可能挨着 32 位的边
     Rect {
@@ -603,6 +603,14 @@ mod tests {
         assert_eq!(out, [9, 9]);
         s.read_whole(rect(2, 2, 2, 5), 9, &mut out);
         assert!(out.is_empty());
+    }
+
+    /// 程序拿 INT_MAX 当「到底」的，挪了还是到底
+    #[test]
+    fn far_edges_stay_far() {
+        let far = rect(0, 0, i32::MAX, i32::MAX);
+        assert_eq!(offset(&far, 100, 100), rect(100, 100, i32::MAX, i32::MAX));
+        assert_eq!(offset(&rect(i32::MIN, 5, 9, 9), -3, -5), rect(i32::MIN, 0, 6, 4));
     }
 
     #[test]
