@@ -8,13 +8,13 @@
 //! 交过去的是对象怎么重新做出来（[`Carried`]，开子进程时继承的也是这样交，[`crate::child::Inherited`]）：
 //! - 文件、管道、共享内存：fd 用 SCM_RIGHTS 交过去（`man 2 sendmsg`），是同一个打开的文件，当前位置、内容两边一样；
 //! - 事件、信号量、互斥体：状态先搬到几个进程共用的表里（[`base_nt::Event::share`]），交过去的是第几项；
-//! - 进程：Mac 的进程号。那边另开一条连接等它结束（[`WATCH`]）。
+//! - 进程：Mac 的进程号，和一条已经连好、等它结束的连接（[`WATCH`]）；已经结束的是最后的样子（[`Ended`]）。
 //!
 //! 别的种类（线程、令牌、注册表键、计时器、完成端口）还没做，答 [`Status::NOT_IMPLEMENTED`]。
 //!
 //! 死了的进程：连不上、连接断了就是没了。进程号会被系统再用，所以先看这边的句柄知不知道它已经结束，知道了就不去连。
 
-use crate::carried::{Body, Carried, Ended, Fields, What};
+use crate::carried::{About, Body, Carried, Ended, Fields, What};
 use crate::pipes::Handed;
 use crate::run::{Mac, MacProcess};
 use crate::sheet::Sheet;
@@ -29,11 +29,11 @@ use base_nt::view::View;
 use base_nt::{Event, Mutant, Object, Semaphore, Status};
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -47,7 +47,8 @@ const PUT: u8 = 3;
 const CLOSE: u8 = 4;
 /// 在它自己里面复制：句柄、权限、属性、选项 → 新句柄
 const WITHIN: u8 = 5;
-/// 等它结束：答 PEB 在哪、谁开的它、怎么跑、映像的路径（[`Told`]）；以后这条连接上只会再来一次 [`crate::child::last_words`]，断开就是没了
+/// 等它结束：答它自己说的（[`Told::Running`]）；以后这条连接上只会再来一次 [`Told::Over`]，断开就是没了。
+/// 正好在结束的，先来的可能就是后一种
 const WATCH: u8 = 6;
 /// 结束它：退出码。不答
 const END: u8 = 7;
@@ -91,7 +92,7 @@ const WITHIN_TIME: Duration = Duration::from_secs(20);
 const ABOUT_WITHIN: Duration = Duration::from_secs(2);
 
 /// 套接字放在哪个文件夹。消息的样子改了就换名字：两版底座同时开着时互相不认，不会读错
-const FOLDER: &str = "p-4";
+const FOLDER: &str = "p-5";
 
 /// 进程 `mac` 的套接字放在哪。套接字的路径最长 103 个字节（`man 4 unix`），底座文件夹太深的放系统给这个用户的临时文件夹里，
 /// 名字带上底座文件夹的散列，两个环境不会撞
@@ -221,12 +222,25 @@ fn receive(from: &UnixStream) -> io::Result<Option<(Vec<u8>, Option<OwnedFd>)>> 
     Ok(Some((body, fds.pop())))
 }
 
+/// 跟着对象交过去的 fd：对象自己的，或者专门为这一次连好的（[`What::Watched`]），交完就关
+pub(crate) enum Along<'a> {
+    Its(BorrowedFd<'a>),
+    Fresh(OwnedFd),
+}
+impl AsFd for Along<'_> {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        match self {
+            Along::Its(fd) => *fd,
+            Along::Fresh(fd) => fd.as_fd(),
+        }
+    }
+}
+
 /// 这个对象交过去是什么样，要带哪个 fd。还没做的种类答 [`Status::NOT_IMPLEMENTED`]
 pub(crate) fn pack<'a>(
     object: &'a Object<Mac>,
     shelf: Option<&'static dyn Shelf>,
-) -> Result<(Carried, Option<BorrowedFd<'a>>), Status> {
-    use base_nt::process::Process;
+) -> Result<(Carried, Option<Along<'a>>), Status> {
     // 没有共用的表：没有别的进程看得到的地方放状态；表满了也一样
     let full = Status::INSUFFICIENT_RESOURCES;
     let shelf = || shelf.ok_or(full);
@@ -236,30 +250,47 @@ pub(crate) fn pack<'a>(
         Object::Mutant(mutant) => (What::Mutant(mutant.share(shelf()?).ok_or(full)?), None),
         Object::File(file) => {
             let (fd, passed) = crate::files::to_inherit(file);
-            (What::File(passed), Some(fd))
+            (What::File(passed), Some(Along::Its(fd)))
         }
         // 映像的还没做：没见谁把它交给别的进程
         Object::Section(section) => {
             let shape = section.shape().ok_or(Status::NOT_IMPLEMENTED)?;
-            (What::Section(shape, section.in_table()), Some(section.source().as_fd()))
+            (What::Section(shape, section.in_table()), Some(Along::Its(section.source().as_fd())))
         }
-        Object::Process(process) => {
-            let mac = match &**process {
-                MacProcess::This => std::process::id(),
-                MacProcess::Child(child) => child.mac(),
-                MacProcess::Other(other) => other.mac,
-            };
-            let ended = process.exit_code().map(|exit| Ended {
-                exit,
-                look: process.look(),
-                image: process.image().unwrap_or_default(),
-                parent: process.parent(),
-            });
-            (What::Process(mac, ended), None)
-        }
+        Object::Process(process) => match &**process {
+            MacProcess::This => (What::Process(std::process::id(), None), None),
+            MacProcess::Child(child) => pack_other(child.mac(), || ended(process))?,
+            MacProcess::Other(other) => pack_other(other.mac, || ended(process))?,
+        },
         _ => return Err(Status::NOT_IMPLEMENTED),
     };
     Ok((Carried { what, security: object.handed_security() }, fd))
+}
+
+/// 结束了的，最后是什么样；还在跑的是 None
+fn ended(process: &MacProcess) -> Option<Ended> {
+    use base_nt::process::Process;
+    let exit = process.exit_code()?;
+    let image = process.image().unwrap_or_default();
+    Some(Ended { exit, look: process.look(), image, parent: process.parent() })
+}
+
+/// 别的进程交过去是什么样：没结束的先替那边连上去，那边接的时候它走没走都一样。它正在结束、连不上了的，等退出码到了交最后的样子
+fn pack_other(mac: u32, ended: impl Fn() -> Option<Ended>) -> Result<(What, Option<Along<'static>>), Status> {
+    let since = Instant::now();
+    loop {
+        if let Some(ended) = ended() {
+            return Ok((What::Process(mac, Some(ended)), None));
+        }
+        match ask_to_watch(mac) {
+            Ok((line, Told::Running(about))) => {
+                return Ok((What::Watched(mac, about), Some(Along::Fresh(line.into()))));
+            }
+            Ok((_, Told::Over(ended))) => return Ok((What::Process(mac, Some(ended)), None)),
+            Err(_) if since.elapsed() > Duration::from_secs(2) => return Err(GONE),
+            Err(_) => std::thread::sleep(Duration::from_millis(5)),
+        }
+    }
 }
 
 /// 照交过来的样子做一个对象。`access` 是那个句柄的权限
@@ -273,7 +304,7 @@ pub(crate) fn unpack(
         let record = shelf.and_then(|shelf| shelf.adopt(shared.index, shared.serial));
         record.filter(|record| kinds.contains(&record.kind)).ok_or(Status::INVALID_HANDLE)
     };
-    let fd = || fd.ok_or(Status::INVALID_HANDLE);
+    let (fd, full) = (|| fd.ok_or(Status::INVALID_HANDLE), Status::INSUFFICIENT_RESOURCES);
     let object = match carried.what {
         What::Event(shared) => {
             Object::Event(Arc::new(Event::shared(&adopt(shared, &[SharedKind::Event, SharedKind::AutoEvent])?)))
@@ -292,6 +323,14 @@ pub(crate) fn unpack(
             Object::Section(Arc::new(base_nt::section::Section::handed_over(source, shape, record.as_ref())))
         }
         What::Process(mac, ended) => Object::Process(Arc::new(process(mac, ended).ok_or(Status::INVALID_CID)?)),
+        What::Watched(mac, about) => {
+            let line = UnixStream::from(fd()?);
+            let process = match ours(mac) {
+                Some(process) => process,
+                None => MacProcess::Other(Other::find_or(mac, || Some((line, Told::Running(about)))).ok_or(full)?),
+            };
+            Object::Process(Arc::new(process))
+        }
     };
     object.with_handed_security(&carried.security)
 }
@@ -299,19 +338,18 @@ pub(crate) fn unpack(
 /// Mac 进程号是 `mac` 的那个 Windows 进程：自己、自己开的，或者连上去等它的。`ended` 是交过来的人知道的：它结束了、最后的样子。
 /// 不是底座的进程、已经没了又不知道退出码的答 None
 pub fn process(mac: u32, ended: Option<Ended>) -> Option<MacProcess> {
+    ours(mac).or_else(|| match ended {
+        Some(ended) => Some(MacProcess::Other(Other::ended(&mut lock(&OPEN), mac, ended))),
+        None => Other::open(mac).map(MacProcess::Other),
+    })
+}
+
+/// 是自己，或者自己开的
+fn ours(mac: u32) -> Option<MacProcess> {
     if mac == std::process::id() {
         return Some(MacProcess::This);
     }
-    if let Some(child) = crate::child::known(mac) {
-        return Some(MacProcess::Child(child));
-    }
-    if let Some(Ended { exit, look, image, parent }) = ended {
-        let (exit, look, times) = (Mutex::new(Some(exit)), Mutex::new(look), Mutex::default());
-        let other = Arc::new(Other { mac, peb: 0, line: None, parent, image, exit, look, times });
-        lock(&OPEN).push(Arc::downgrade(&other));
-        return Some(MacProcess::Other(other));
-    }
-    Other::open(mac).map(MacProcess::Other)
+    crate::child::known(mac).map(MacProcess::Child)
 }
 
 /// 不是这个进程开的、自己也不是的另一个底座进程
@@ -347,24 +385,37 @@ impl Other {
     pub fn mac(&self) -> u32 {
         self.mac
     }
+    /// 已经结束了的，也记进 `open`（[`OPEN`]）
+    fn ended(open: &mut Vec<Weak<Other>>, mac: u32, ended: Ended) -> Arc<Other> {
+        let Ended { exit, look, image, parent } = ended;
+        let (exit, look, times) = (Mutex::new(Some(exit)), Mutex::new(look), Mutex::default());
+        let other = Arc::new(Other { mac, peb: 0, line: None, parent, image, exit, look, times });
+        open.push(Arc::downgrade(&other));
+        other
+    }
     fn open(mac: u32) -> Option<Arc<Other>> {
+        Other::find_or(mac, || ask_to_watch(mac).ok())
+    }
+    /// 开着的里有就用它，没有才要一条等它结束的连接
+    fn find_or(mac: u32, watch: impl FnOnce() -> Option<(UnixStream, Told)>) -> Option<Arc<Other>> {
         let mut open = lock(&OPEN);
         open.retain(|other| other.strong_count() > 0);
         let known = open.iter().filter_map(Weak::upgrade).find(|other| other.mac == mac && other.exit_code().is_none());
         if known.is_some() {
             return known;
         }
-        let (line, Told { peb, parent, look, image }) = ask_to_watch(mac).ok()?;
-        let line = Arc::new(line);
+        let (line, About { peb, parent, look, image }) = match watch()? {
+            (line, Told::Running(about)) => (Arc::new(line), about),
+            (_, Told::Over(ended)) => return Some(Other::ended(&mut open, mac, ended)),
+        };
         let times = base_nt::process::Times { created: crate::times::started(mac).unwrap_or(0), ..Default::default() };
         let (exit, look, times) = (Mutex::new(None), Mutex::new(look), Mutex::new(times));
         let other = Arc::new(Other { mac, peb, line: Some(Arc::clone(&line)), parent, image, exit, look, times });
         let watched = Arc::downgrade(&other);
         let wait = move || {
             // 正常结束的交回退出码；被强行结束的只看得到断开，退出码记 1（那边给的是多少，这里问不到了）
-            let mut words = [0u8; 20];
-            let words = (&*line).read_exact(&mut words).ok().map(|()| Fields(&words));
-            let last = words.and_then(|mut words| Some((words.number()?, words.look()?)));
+            let told = receive(&line).ok().flatten().and_then(|(body, _)| Told::read(&body));
+            let last = if let Some(Told::Over(ended)) = told { Some((ended.exit, ended.look)) } else { None };
             let code = last.map_or(1, |(code, _)| code);
             if let Some(other) = watched.upgrade() {
                 other.times();
@@ -431,23 +482,36 @@ impl Other {
     }
 }
 
-/// 说要等它结束时它答的（[`WATCH`]）：PEB 在哪、谁开的它、怎么跑、映像的路径
-struct Told {
-    peb: u64,
-    parent: u32,
-    look: Look,
-    image: String,
+/// 等着的连接上（[`WATCH`]）来的话，头一个字节说是哪一种
+const RUNNING: u8 = 0;
+const OVER: u8 = 1;
+#[derive(Debug, PartialEq, Eq)]
+enum Told {
+    Running(About),
+    Over(Ended),
+}
+impl Told {
+    fn body(&self) -> Body {
+        match self {
+            Told::Running(about) => Body::default().byte(RUNNING).about(about),
+            Told::Over(ended) => Body::default().byte(OVER).ended(ended),
+        }
+    }
+    fn read(body: &[u8]) -> Option<Told> {
+        let mut told = Fields(body);
+        match told.byte()? {
+            RUNNING => told.about().map(Told::Running),
+            OVER => told.ended().map(Told::Over),
+            _ => None,
+        }
+    }
 }
 
-/// 连上 `mac`，说要等它结束（[`WATCH`]）。答这条连接，和它说的
+/// 连上 `mac`，说要等它结束（[`WATCH`]）。答这条连接和它说的
 fn ask_to_watch(mac: u32) -> io::Result<(UnixStream, Told)> {
     let line = connect(mac)?;
     send(&line, &Body::default().byte(WATCH).0, None)?;
-    let told = receive(&line)?.and_then(|(body, _)| {
-        let mut told = Fields(&body);
-        Some(Told { peb: told.wide()?, parent: told.number()?, look: told.look()?, image: told.string()? })
-    });
-    let told = told.ok_or(io::ErrorKind::UnexpectedEof)?;
+    let told = receive(&line)?.and_then(|(body, _)| Told::read(&body)).ok_or(io::ErrorKind::UnexpectedEof)?;
     let _ = line.set_read_timeout(None);
     Ok((line, told))
 }
@@ -521,6 +585,26 @@ impl Watchers {
     }
 }
 
+/// 退出码加一（64 位，放得下），0 是还没结束。先置它再看格子；等着的先进格子再看它，总有一边看得到另一边，退出码不会漏
+static EXIT: AtomicU64 = AtomicU64::new(0);
+
+/// 结束了的样子里不会变的后一半（映像的路径、谁开的它），开始听时拼好：信号处理里不能申请内存
+static REST: OnceLock<Vec<u8>> = OnceLock::new();
+
+/// 往等着的连接上说结束了，和 [`send`] 送 [`Told::Over`] 一字不差。信号处理里也能调：前一半在栈上拼，后一半是 [`REST`]
+fn say_over(fd: RawFd, code: u32, look: Look) {
+    let rest = REST.get().map_or(&[][..], Vec::as_slice);
+    let words = crate::child::last_words(code, look);
+    let mut head = [0u8; 25];
+    head[..4].copy_from_slice(&((1 + words.len() + rest.len()) as u32).to_le_bytes());
+    head[4] = OVER;
+    head[5..].copy_from_slice(&words);
+    let part = |bytes: &[u8]| libc::iovec { iov_base: bytes.as_ptr().cast_mut().cast(), iov_len: bytes.len() };
+    let parts = [part(&head), part(rest)];
+    // 安全：两段都是还在的内存，writev 只读它们；写不进去（那边没了）不管
+    unsafe { libc::writev(fd, parts.as_ptr(), parts.len() as i32) };
+}
+
 /// 这个进程的套接字文件，退出时删掉
 static OWN_PATH: OnceLock<std::ffi::CString> = OnceLock::new();
 
@@ -534,7 +618,8 @@ pub(crate) fn leaving() -> bool {
 
 /// 这个进程要结束了：退出码、最后怎么跑交给等着的，套接字文件删掉。信号处理里也能调
 pub fn report_exit(code: u32) {
-    let words = crate::child::last_words(code, base_nt::tuning::PROCESS.look());
+    EXIT.store(u64::from(code) + 1, Ordering::SeqCst);
+    let look = base_nt::tuning::PROCESS.look();
     LEAVING.store(true, Ordering::SeqCst);
     let mut block = Some(&WATCHERS);
     while let Some(watchers) = block {
@@ -542,7 +627,7 @@ pub fn report_exit(code: u32) {
             let fd = watcher.load(Ordering::SeqCst) - 1;
             if fd >= 0 {
                 // 安全：看到它还在格子里，就没人会关（[`LEAVING`]）；写不进去（那边没了）不管
-                unsafe { libc::write(fd, words.as_ptr().cast(), words.len()) };
+                say_over(fd, code, look);
             }
         }
         block = watchers.next();
@@ -553,11 +638,19 @@ pub fn report_exit(code: u32) {
     }
 }
 
-/// 记下等着的连接，直到那边断开（句柄都关了、它自己没了），或者这个进程结束
-fn watch(line: UnixStream) {
+/// 答一个要等的：先记下再答它是什么样，答完到记下中间就结束的话退出码会漏。
+/// 记到那边断开（句柄都关了、它自己没了），或者这个进程结束
+fn watch(line: UnixStream, about: About) {
     let slot = WATCHERS.add(line.as_raw_fd());
+    let sent = match EXIT.load(Ordering::SeqCst) {
+        0 => send(&line, &Told::Running(about).body().0, None).is_ok(),
+        code => {
+            say_over(line.as_raw_fd(), (code - 1) as u32, base_nt::tuning::PROCESS.look());
+            true
+        }
+    };
     // 那边不会再说话，读得回来就是断开了
-    while (&line).read(&mut [0]).is_err_and(|e| e.kind() == io::ErrorKind::Interrupted) {}
+    while sent && (&line).read(&mut [0]).is_err_and(|e| e.kind() == io::ErrorKind::Interrupted) {}
     slot.store(0, Ordering::SeqCst);
     if LEAVING.load(Ordering::SeqCst) {
         std::mem::forget(line);
@@ -614,6 +707,10 @@ pub fn serve(folder: &Path, owner: Weak<impl Owner + 'static>) -> io::Result<()>
         std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
         sweep(parent);
     }
+    if let Some(owner) = owner.upgrade() {
+        let rest = Body::default().piece(owner.image().as_bytes()).number(base_nt::process::parent_id());
+        let _ = REST.set(rest.0);
+    }
     // 同一个进程号的旧进程被强行结束时，来不及删掉
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path)?;
@@ -662,14 +759,14 @@ fn answer_all(line: UnixStream, owner: &Weak<impl Owner>) {
         let mut from = Fields(&body);
         match from.byte() {
             Some(WATCH) => {
-                let about = Body::default().wide(owner.peb()).number(base_nt::process::parent_id());
-                let about = about.look(base_nt::tuning::PROCESS.look()).piece(owner.image().as_bytes());
-                let sent = send(&line, &about.0, None);
+                let about = About {
+                    peb: owner.peb(),
+                    parent: base_nt::process::parent_id(),
+                    look: base_nt::tuning::PROCESS.look(),
+                    image: owner.image(),
+                };
                 drop(owner);
-                if sent.is_ok() {
-                    watch(line);
-                }
-                return;
+                return watch(line, about);
             }
             Some(ABOUT) => {
                 let about = Body::default().look(base_nt::tuning::PROCESS.look()).piece(owner.image().as_bytes());
@@ -773,7 +870,7 @@ fn answer(line: &UnixStream, owner: &impl Owner, kind: u8, mut from: Fields, fd:
             match (&found, packed) {
                 (Ok((opened, flags)), Ok((carried, fd))) => {
                     let body = Body::default().number(0).number(opened.access).flags(*flags).carried(&carried);
-                    send(line, &body.0, fd)?;
+                    send(line, &body.0, fd.as_ref().map(AsFd::as_fd))?;
                     receive(line)?.filter(|(body, _)| body == &[TAKEN]).map(drop).ok_or_else(garbled)
                 }
                 (_, packed) => reply(Err(packed.err().unwrap_or(Status::UNSUCCESSFUL))),
@@ -1093,7 +1190,7 @@ impl Elsewhere<Mac> for Peers {
         let shelf = crate::shared::named().map(|shelf| shelf as &'static dyn Shelf);
         let (carried, fd) = pack(&object, shelf)?;
         let body = Body::default().byte(PUT).number(access).flags(flags).carried(&carried);
-        self.ask(to, &body.0, fd, |_, answer, _| handle_in(answer))
+        self.ask(to, &body.0, fd.as_ref().map(AsFd::as_fd), |_, answer, _| handle_in(answer))
     }
 
     fn close(&self, from: &MacProcess, source: Handle) -> Result<(), Status> {
@@ -1130,6 +1227,7 @@ impl Elsewhere<Mac> for Peers {
             }
         };
         body.0.extend_from_slice(&parcel.encode());
+        let fd = fd.as_ref().map(AsFd::as_fd);
         self.ask(process, &body.0, fd, |_, answer, _| outcome_in(answer).ok_or(Status::UNSUCCESSFUL))
     }
 
@@ -1196,7 +1294,6 @@ impl Elsewhere<Mac> for Peers {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::fd::RawFd;
 
     /// 有自己的底座文件夹、自己一个 Mac 进程的题：再跑一遍这个测试程序，只跑 `name` 这一道，那边照 `KEAINIE_PEER_TEST` 知道该做事。
     /// 答的是不是那边（那边做完就回，过没过看它的退出码）
@@ -1239,7 +1336,7 @@ mod tests {
             &self.1
         }
         fn image(&self) -> String {
-            String::new()
+            "Z:\\雪.exe".into()
         }
         fn run(&self, _: &str, _: Parcel, _: Option<Opened<Object<Mac>>>) -> Outcome {
             Status::NOT_IMPLEMENTED.into()
@@ -1306,7 +1403,7 @@ mod tests {
         if !on_its_own("every_watcher_hears_the_exit_code") {
             return;
         }
-        let _owner = listening();
+        let owner = listening();
         let me = std::process::id();
         let mut lines: Vec<UnixStream> = (0..300).map(|_| ask_to_watch(me).unwrap().0).collect();
         lines.drain(..150);
@@ -1317,14 +1414,65 @@ mod tests {
         assert!(soon(|| watched() == 150), "{}", watched());
         let other = Other::open(me).unwrap();
         assert!(soon(|| watched() == 151));
+        let late = connect(me).unwrap();
         report_exit(0x1234_5600);
-        for mut line in lines {
-            let mut code = [0; 4];
-            line.read_exact(&mut code).unwrap();
-            assert_eq!(u32::from_le_bytes(code), 0x1234_5600);
+        // 退出码已经交过一遍了才来等的，也拿得到
+        send(&late, &[WATCH], None).unwrap();
+        for line in lines.iter().chain([&late]) {
+            let (body, _) = receive(line).unwrap().unwrap();
+            let Some(Told::Over(ended)) = Told::read(&body) else { panic!("{body:?}") };
+            // 在信号处理里拼的，和 send 送的一字不差：映像、谁开的它也在
+            assert_eq!((ended.exit, &*ended.image), (0x1234_5600, &*owner.image()));
+            assert_eq!((ended.parent, ended.look), (base_nt::process::parent_id(), base_nt::tuning::PROCESS.look()));
+            assert_eq!(Told::Over(ended).body().0, body);
         }
         assert!(soon(|| other.exit_code().is_some()));
         assert_eq!(other.exit_code(), Some(0x1234_5600));
+    }
+
+    /// 交一个进程过去，那边接以前它就结束了：照样接得到，退出码也是真的（PL/inherit_ending、duplicate_ending）
+    #[test]
+    fn a_process_handed_over_keeps_its_exit_code() {
+        const NAME: &str = "a_process_handed_over_keeps_its_exit_code";
+        if !on_its_own(NAME) {
+            return;
+        }
+        if std::env::var("KEAINIE_PEER_TEST").as_deref() == Ok("other") {
+            let _owner = listening();
+            println!("\n好了");
+            let _ = io::stdin().read(&mut [0]);
+            report_exit(0x1234_5600);
+            std::process::exit(0);
+        }
+        // 另一个 Mac 进程，听着，直到叫它结束
+        let mut process = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("peer::tests::{NAME}"), "--nocapture", "--test-threads=1"])
+            .env("KEAINIE_PEER_TEST", "other")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut said = io::BufRead::lines(io::BufReader::new(process.stdout.take().unwrap()));
+        assert!(said.any(|line| line.unwrap() == "好了"));
+        let object = Object::Process(Arc::new(MacProcess::Other(Other::open(process.id()).unwrap())));
+        let (carried, along) = pack(&object, None).unwrap();
+        assert!(carried.has_fd() && matches!(carried.what, What::Watched(_, About { peb: 0x1234_5678_9000, .. })));
+        let Some(Along::Fresh(fd)) = along else { panic!("要带着连接") };
+        drop(object);
+        drop(process.stdin.take());
+        process.wait().unwrap();
+        let Object::Process(handed) = unpack(carried, Some(fd), None, PROCESS_ALL_ACCESS).unwrap() else {
+            panic!("是进程")
+        };
+        let exit_code = || base_nt::process::Process::exit_code(&*handed);
+        assert!(soon(|| exit_code().is_some()));
+        assert_eq!(exit_code(), Some(0x1234_5600));
+        assert_eq!(base_nt::process::Process::image(&*handed).as_deref(), Some("Z:\\雪.exe"));
+        // 交的时候已经连不上、退出码还没到手的：等到了再交
+        let asked = std::cell::Cell::new(0);
+        let over = Ended { exit: 7, look: Look::NEW, image: "Z:\\a.exe".into(), parent: 8 };
+        let later = || (asked.replace(asked.get() + 1) == 3).then(|| over.clone());
+        assert!(matches!(pack_other(process.id(), later), Ok((What::Process(_, Some(ended)), None)) if ended == over));
     }
 
     /// 进作业的那一下就知道要不要跟着结束：建作业的还没来得及再说什么就没了，也照办（PL/job_owner_exits）

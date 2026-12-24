@@ -23,6 +23,18 @@ pub(crate) enum What {
     Section(base_nt::section::Shape, Option<Shared>),
     /// Mac 的进程号；已经结束的带着最后的样子
     Process(u32, Option<Ended>),
+    /// 还没结束的：Mac 的进程号、它自己说的。要带一个 fd，是已经连好、等着它结束的那条连接：
+    /// 只交进程号的话，那边接的时候它可能已经没了（PL/inherit_ending、duplicate_ending）
+    Watched(u32, About),
+}
+
+/// 还没结束的进程说自己：PEB 在哪、谁开的它、怎么跑、映像的路径
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct About {
+    pub peb: u64,
+    pub parent: u32,
+    pub look: Look,
+    pub image: String,
 }
 
 /// 结束了的进程还答得出的：退出码、最后怎么跑、映像的路径
@@ -47,7 +59,7 @@ pub(crate) struct Carried {
 impl Carried {
     /// 要不要带一个 fd
     pub(crate) fn has_fd(&self) -> bool {
-        matches!(self.what, What::File(_) | What::Section(..))
+        matches!(self.what, What::File(_) | What::Section(..) | What::Watched(..))
     }
 }
 
@@ -121,14 +133,20 @@ impl Body {
                 body.number(shape.protect).number(shape.attributes).wide(shape.size)
             }
             What::Process(mac, None) => self.byte(6).number(*mac).byte(0),
-            What::Process(mac, Some(Ended { exit, look, image, parent })) => {
-                self.byte(6).number(*mac).byte(1).number(*exit).look(*look).piece(image.as_bytes()).number(*parent)
-            }
+            What::Process(mac, Some(ended)) => self.byte(6).number(*mac).byte(1).ended(ended),
+            What::Watched(mac, about) => self.byte(7).number(*mac).about(about),
         }
     }
     pub(crate) fn look(self, look: Look) -> Body {
         let [first, second] = look.to_words();
         self.wide(first).wide(second)
+    }
+    pub(crate) fn about(self, about: &About) -> Body {
+        self.wide(about.peb).number(about.parent).look(about.look).piece(about.image.as_bytes())
+    }
+    /// 会变的（退出码、怎么跑）在前头，[`crate::peer::report_exit`] 在信号处理里也照这个样子拼
+    pub(crate) fn ended(self, ended: &Ended) -> Body {
+        self.number(ended.exit).look(ended.look).piece(ended.image.as_bytes()).number(ended.parent)
     }
 }
 
@@ -218,23 +236,19 @@ impl<'a> Fields<'a> {
                 let shape = base_nt::section::Shape { protect, attributes, size };
                 What::Section(shape, serial.map(|serial| Shared { index, serial }))
             }
-            6 => What::Process(
-                self.number()?,
-                match self.byte()? {
-                    0 => None,
-                    _ => Some(Ended {
-                        exit: self.number()?,
-                        look: self.look()?,
-                        image: self.string()?,
-                        parent: self.number()?,
-                    }),
-                },
-            ),
+            6 => What::Process(self.number()?, if self.byte()? == 0 { None } else { Some(self.ended()?) }),
+            7 => What::Watched(self.number()?, self.about()?),
             _ => return None,
         })
     }
     pub(crate) fn look(&mut self) -> Option<Look> {
         Some(Look::from_words([self.wide()?, self.wide()?]))
+    }
+    pub(crate) fn about(&mut self) -> Option<About> {
+        Some(About { peb: self.wide()?, parent: self.number()?, look: self.look()?, image: self.string()? })
+    }
+    pub(crate) fn ended(&mut self) -> Option<Ended> {
+        Some(Ended { exit: self.number()?, look: self.look()?, image: self.string()?, parent: self.number()? })
     }
     pub(crate) fn string(&mut self) -> Option<String> {
         String::from_utf8(self.piece()?.to_vec()).ok()
@@ -295,6 +309,15 @@ mod tests {
                     image: "Z:\\雪.exe".into(),
                     parent: 2004,
                 }),
+            ),
+            What::Watched(
+                123,
+                About {
+                    peb: 0x7FFF_1234_5000,
+                    parent: 2004,
+                    look: Look::NEW.with_class(3).unwrap(),
+                    image: "Z:\\雪.exe".into(),
+                },
             ),
         ] {
             let what = Carried { security: if what == What::Event(shared) { vec![] } else { vec![1, 2, 3] }, what };

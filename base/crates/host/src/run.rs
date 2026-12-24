@@ -22,7 +22,7 @@ use base_pe::{Image, DIR_TLS, FILE_DLL};
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::ffi::c_void;
-use std::os::fd::{BorrowedFd, OwnedFd};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -277,7 +277,7 @@ fn connect_sockets(calls: &Arc<Calls<Mac, Current>>) {
     });
 }
 
-/// 父进程交过来的句柄放到同样的号码上（ADR 0211「后来」）。要在开别的句柄以前放。返回放好的号码。
+/// 父进程交过来的句柄放到同样的号码上（ADR 0211「后来」）。要在开别的句柄以前放。返回放好的号码，接不了的没有。
 fn place_inherited(
     calls: &Calls<Mac, Current>,
     inherited: Vec<Inherited>,
@@ -287,7 +287,14 @@ fn place_inherited(
     let shelf = crate::shared::named().map(|shelf| shelf as _);
     for Inherited { handle, access, protect, what } in inherited {
         let fd = if what.has_fd() { fds.next() } else { None };
-        let object = crate::peer::unpack(what, fd, shelf, access).map_err(Error::Status)?;
+        let object = match crate::peer::unpack(what, fd, shelf, access) {
+            Ok(object) => object,
+            // 接不了的说一句、跳过：为一个句柄整个进程开不成，比少一个句柄糟
+            Err(status) => {
+                eprintln!("底座：父进程交过来的句柄 {handle:#x} 接不了（{:08X}），这里没有它", status.0);
+                continue;
+            }
+        };
         let flags = HandleFlags { inherit: true, protect };
         calls.handles.insert_at(handle as Handle, object, access, flags).map_err(Error::Status)?;
         placed.push(handle as Handle);
@@ -622,6 +629,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
             launch.handles.push(Inherited { handle, access, protect, what });
             fds.extend(fd);
         }
+        let fds: Vec<BorrowedFd> = fds.iter().map(|fd| fd.as_fd()).collect();
         let created = crate::child::create(&ntdll_path, &exe, &launch, &fds)?;
         let process = Arc::new(MacProcess::Child(created.process));
         // 主线程还挂着，程序的代码一句都没跑：进不了作业的，当没开过
