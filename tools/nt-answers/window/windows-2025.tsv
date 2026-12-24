@@ -3494,6 +3494,7 @@ Window/seam_lift_top_still	front=1 main=1/1 two=0/0 | 2 46(13) 14
 Window/seam_lift_active	front=1 main=1/1 two=2/2 | 2 85 14 1c=1 86=0 6=1 7 | b 1c=1
 Window/seam_lift_active_still	front=1 main=1/1 two=2/2 | 2 1c=1 86=0 6=1 7 14
 Window/seam_lift_front	front=3 main=3/3 two=0/0 | 1 86=0 6=0 8 | 3 85 14 86=1 6=1 7
+Window/seam_lift_next	front=3 main=3/3 | 1 18=0 46(83) 47(20001883) 86=0 6=0 8 | 3 85 14 86=1 6=1 7
 Window/seam_peek_sent	got=0 woken=1 new=28
 Window/seam_peek_posted	got=8001 woken=1 new=20
 Window/seam_peek_posted_none	got=0 woken=1 new=20

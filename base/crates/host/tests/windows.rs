@@ -967,7 +967,8 @@ fn destroying_the_only_window() {
 
 /// 文档「ShowWindow」（ADR 0275）。真 Windows 2022、2025 的 `Window/hide_active`：两个顶层窗口 a、b，b 是活动窗口，SW_HIDE 隐藏 b：
 /// WM_SHOWWINDOW(0, 0)、0083 / 20001887（隐藏不动 Z 序，CHANGED 带上 SWP_NOZORDER），接着 a 照 SetForegroundWindow 的次序激活、
-/// 拿到焦点；答 24。a 不是活动窗口，SW_HIDE 带 SWP_NOACTIVATE（`hide_flags` 的 20001897），不换活动窗口
+/// 拿到焦点；答 24。a 显示以后一回也没画（这里没人取消息），提上来时边框、背景当场再画一遍（2025 的 `Window/seam_lift_next`）。
+/// a 不是活动窗口，SW_HIDE 带 SWP_NOACTIVATE（`hide_flags` 的 20001897），不换活动窗口
 #[test]
 fn hiding_the_active_window_activates_the_next() {
     use base_nt::window::*;
@@ -990,6 +991,8 @@ fn hiding_the_active_window_activates_the_next() {
             (WM_NCACTIVATE, 0, 0),
             (WM_ACTIVATE, 0, u64::from(a)),
             (WM_WINDOWPOSCHANGING, 0, 0x0003),
+            (WM_NCPAINT, 1, 0),
+            (WM_ERASEBKGND, 0, 0),
             (WM_WINDOWPOSCHANGED, 0, 0x1803),
             (WM_NCACTIVATE, 1, 0),
             (WM_GETICON, 2, 0),

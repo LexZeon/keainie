@@ -1090,6 +1090,20 @@ static void se_lifted(const char *name, char which, int with_b, int activate)
     se_end();
 }
 
+/* 3 刚显示、还一回没画，藏掉盖着它的活动窗口 1，轮到它 */
+static void se_lifted_next(void)
+{
+    se_begin(0);
+    se_make3();
+    SetForegroundWindow(se_w[3]);
+    SetForegroundWindow(se_w[0]);
+    memset(se_seen, 0, sizeof se_seen);
+    se_kinds = SE_ALL | SE_PAINT;
+    ShowWindow(se_w[0], SW_HIDE);
+    se_look("lift_next", 0);
+    se_end();
+}
+
 /* 投递了一条、又有要画的，只看 `kinds`、消息号从 `first` 到 `last` 的一眼：别的种类还算不算新来的 */
 static void se_peeked(const char *name, UINT kinds, UINT first, UINT last)
 {
@@ -1175,6 +1189,7 @@ static void probe_seams_next(void)
     se_lifted("lift_active", '2', 1, 1);
     se_lifted("lift_active_still", '2', 0, 1);
     se_lifted("lift_front", '3', 0, 1);
+    se_lifted_next();
     /* 只看几种 */
     se_peeked("sent", QS_SENDMESSAGE, 0, 0);
     se_peeked("posted", QS_POSTMESSAGE, 0, 0);
