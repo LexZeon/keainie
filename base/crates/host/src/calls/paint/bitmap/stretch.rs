@@ -450,10 +450,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(count)
     }
 
-    /// 设备相关位图的像素：(位图画在哪, 宽, 高, 每像素位数, 一行几个字节)；还不会的位数说一次、答 None
+    /// 设备相关位图的像素：(位图画在哪, 宽, 高, 每像素位数, 一行几个字节)；还不会的位数说一次、答 None。
+    /// DIB section 拷的是它自己的字节，什么位数都行
     fn ddb_of(&self, call: &'static str, handle: u32) -> Option<(Target, i32, i32, u16, usize)> {
-        let (GdiObject::Bitmap { width, height, bpp, .. }, _) = self.object_of(handle)? else { return None };
-        if !matches!(bpp, 1 | 16 | 24 | 32) {
+        let (GdiObject::Bitmap { width, height, bpp, bits, .. }, _) = self.object_of(handle)? else { return None };
+        if bits == 0 && !matches!(bpp, 1 | 16 | 24 | 32) {
             self.not_done(call, u32::from(bpp), Some("这种位数"));
             return None;
         }
@@ -462,11 +463,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Some((self.bitmap_target(handle)?.0, width, height, bpp, row))
     }
 
-    /// 位图前 `rows` 行写成设备相关位图的样子
+    /// 位图前 `rows` 行写成设备相关位图的样子。DIB section 的照图从上往下一行行原样拷：不换颜色，一行末尾对齐的那个字节也在
+    /// （真 Windows 的 `Window/dibdraw_bits_*`）
     fn ddb_bytes(&self, target: Target, width: i32, rows: usize, bpp: u16, row: usize) -> Vec<u8> {
+        let mut data = vec![0u8; rows * row];
+        if let Target::Dib(dib) = target {
+            for (y, line) in data.chunks_exact_mut(row).enumerate() {
+                if !self.memory.read(Self::dib_at(&dib, y as i32, 0), line) {
+                    line.fill(0);
+                }
+            }
+            return data;
+        }
         let mut pixels = Vec::new();
         self.read_pixels_into(target, Rect { left: 0, top: 0, right: width, bottom: rows as i32 }, &mut pixels);
-        let mut data = vec![0u8; rows * row];
         let w = width as usize;
         for (y, line) in data.chunks_exact_mut(row).enumerate() {
             encode_ddb(bpp, &pixels[y * w..y * w + w], line);
@@ -494,7 +504,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(count as u32)
     }
 
-    /// `NtGdiSetBitmapBits(位图, 几个字节, 像素)`（文档「SetBitmapBits」）：同 GetBitmapBits 的样子写进位图，答写了几个字节
+    /// `NtGdiSetBitmapBits(位图, 几个字节, 像素)`（文档「SetBitmapBits」）：同 GetBitmapBits 的样子写进位图，答写了几个字节；
+    /// DIB section 的也是原样写，最后一行只给了一部分的只写那几个字节
     pub(crate) fn set_bitmap_bits(&self, a: &Arguments) -> Status {
         let Some((target, width, height, bpp, row)) = self.ddb_of("NtGdiSetBitmapBits", a.get(0) as u32) else {
             return Status(0);
@@ -502,6 +513,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let count = ((a.get(1) as u32 as i32).max(0) as usize).min(row * height as usize);
         if count == 0 || a.get(2) == 0 {
             return Status(0);
+        }
+        if let Target::Dib(dib) = target {
+            let mut data = vec![0u8; count];
+            if !self.memory.read(a.get(2), &mut data) {
+                return Status(0);
+            }
+            for (y, line) in data.chunks(row).enumerate() {
+                self.memory.write(Self::dib_at(&dib, y as i32, 0), line);
+            }
+            return Status(count as u32);
         }
         let rows = count.div_ceil(row);
         // 最后一行只给了一部分：没给的那部分照原来的
