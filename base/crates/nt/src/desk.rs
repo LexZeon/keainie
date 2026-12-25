@@ -42,8 +42,9 @@ const GONE_DESKTOP: usize = 13;
 const GONE_PLACE: usize = 14;
 /// 前台锁的时间改成了多少毫秒，加一；0 是没改过（[`Desk::lock_timeout`]）
 const LOCK_TIME: usize = 15;
-/// 锁着前台的进程自己销毁了的前台窗口：它再开窗口以前，前台还算在那个进程那里（[`Desk::keep_front`]）
+/// 锁着前台的进程自己销毁了的前台窗口：它再开窗口以前，前台还算在那个进程那里（[`Desk::keep_front`]）；谁也不给的加上 [`FOR_NOBODY`]
 const KEPT: usize = 16;
+const FOR_NOBODY: u64 = 1 << 32;
 // 17 到 30 是按着哪些键（[`held`]），31 空着
 const HEAD: usize = 32;
 /// 每一段的牌写过几回，一段一个字（[`Desk::times`]）
@@ -333,7 +334,16 @@ impl Desk {
     }
     /// 前台窗口 `front` 是 [`Desk::keep_front`] 留下的
     pub fn is_kept(&self, front: u32) -> bool {
-        front != 0 && self.head(KEPT).load(Ordering::Acquire) == u64::from(front)
+        front != 0 && self.head(KEPT).load(Ordering::Acquire) as u32 == front
+    }
+    /// 留下的 `front` 本该轮到的那条线程以前当过前台（[`crate::attach::Input::was_in_front`]）：GetForegroundWindow 答 0，那个进程走了也不给它，
+    /// 等谁自己来要（真 Windows 2025 的 two/fore.c 的 `lock9`、`lock10`、`lock14` 到 `lock16`；没当过的见 [`Desk::keep_front`]）
+    pub fn keep_for_nobody(&self, front: u32) {
+        let front = u64::from(front);
+        let _ = self.head(KEPT).compare_exchange(front, front | FOR_NOBODY, Ordering::AcqRel, Ordering::Relaxed);
+    }
+    pub fn is_for_nobody(&self, front: u32) -> bool {
+        front != 0 && self.head(KEPT).load(Ordering::Acquire) == u64::from(front) | FOR_NOBODY
     }
 
     /// 头一个进来的进程叫，别的一个也不在：上一回剩下的不算数了。前台、锁、许了谁、按着的键都跟着没了的进程走，Z 值
@@ -496,6 +506,24 @@ pub(crate) mod tests {
     /// 几张窗口表合用的一块
     pub(crate) fn shared() -> &'static [AtomicU64] {
         Box::leak((0..WORDS).map(|_| AtomicU64::new(0)).collect())
+    }
+
+    /// 锁着前台的进程销毁了前台窗口：前台还算它的；轮到的当过前台的，谁也不给。换了一扇以后不算了
+    #[test]
+    fn a_kept_front_may_be_for_nobody() {
+        let desk = Desk::default();
+        let says = |front| (desk.is_kept(front), desk.is_for_nobody(front));
+        assert_eq!(says(0), (false, false));
+        desk.keep_for_nobody(0x10021);
+        assert_eq!(says(0x10021), (false, false), "没留下的");
+        desk.keep_front(0x10021);
+        assert_eq!((says(0x10021), says(0x20021)), ((true, false), (false, false)));
+        desk.keep_for_nobody(0x20021);
+        assert_eq!(says(0x10021), (true, false));
+        desk.keep_for_nobody(0x10021);
+        assert_eq!((says(0x10021), says(0x20021)), ((true, true), (false, false)));
+        desk.keep_front(0x20021);
+        assert_eq!((says(0x10021), says(0x20021)), ((false, false), (true, false)));
     }
 
     /// 只换程序自己放的一格：两份都换、别的都不动，看的人知道又写过了

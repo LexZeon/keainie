@@ -96,6 +96,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 前台还是没了的 `gone` 的，交给下一个
     fn pass_front(&self, gone: Left) {
+        if self.input.desk().is_for_nobody(gone.hwnd) {
+            self.input.desk().change_front(gone.hwnd, 0);
+            return;
+        }
         self.input.desk().keep_front(0);
         if self.input.forget(gone.hwnd) {
             self.front_left(&gone, 0);
@@ -154,7 +158,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(thread) = self.windows.with(hwnd.into(), |w| w.thread) else { return Status(0) };
         if a.get(0) == STAYS {
             self.push_event(thread, Event::Activate { hwnd, from: 0 });
-            return Status(1);
+            return Status(if self.input.was_in_front(thread) { 2 } else { 1 });
         }
         // 前台到这个程序来、离开这个程序（[`Calls::change_front`]）
         self.settle_front(comes);
@@ -164,6 +168,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let known = other != 0 || self.input.of(thread).active != hwnd;
             Event::Activate { hwnd, from: if known { other } else { u64::MAX } }
         } else {
+            self.input.leaves_front(thread);
             // 那边自己拿过去的
             if let Some(process) = self.home_of(self.input.foreground()) {
                 self.yield_mac(process);
@@ -244,11 +249,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(0)
     }
 
-    /// 别的进程的窗口 `top` 没换到前台来：在它自己的线程里激活
-    pub(super) fn stay_behind(&self, top: u32) {
-        if let Some((process, elsewhere)) = self.home_of(top).zip(self.elsewhere.get()) {
-            let _ = elsewhere.tell(process, NAME, &parcel([STAYS, top.into(), 0, 0, 0]));
-        }
+    /// 别的进程的窗口 `top` 没换到前台来：在它自己的线程里激活。答那条线程以前当没当过前台
+    pub(super) fn stay_behind(&self, top: u32) -> bool {
+        let Some((process, elsewhere)) = self.home_of(top).zip(self.elsewhere.get()) else { return false };
+        let told = elsewhere.tell(process, NAME, &parcel([STAYS, top.into(), 0, 0, 0]));
+        matches!(told, Ok(Some(told)) if told.status == Status(2))
     }
 
     /// AllowSetForegroundWindow(进程)（文档；`allow` 的几行）：没有这个进程的答 FALSE、错误码 87，自己这时也不许换前台的答 FALSE、错误码 5

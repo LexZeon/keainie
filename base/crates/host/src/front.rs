@@ -42,7 +42,8 @@ pub(crate) fn process_gone(mac: u32) {
 /// 前台窗口的进程没了的（[`Desk::gone`]），交给下一个
 fn pass_on(shared: &'static Shared, desk: Desk) {
     let front = desk.front();
-    let Some(gone) = desk.gone(front).filter(|_| desk.change_front(front, 0)) else { return };
+    let for_nobody = desk.is_for_nobody(front);
+    let Some(gone) = desk.gone(front).filter(|_| desk.change_front(front, 0) && !for_nobody) else { return };
     let (desk, windows) = (Arc::new(desk), Windows::new());
     windows.share(desk.clone(), Box::new(crate::shared::Everyone(shared)));
     // 挑好的那个可能正好也没了

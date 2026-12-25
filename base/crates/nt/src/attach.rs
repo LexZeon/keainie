@@ -98,6 +98,8 @@ struct State {
     pressed: u64,
     /// 有没有那一回已经定了的线程（[`Input::settle`]）
     settled: BTreeSet<u64>,
+    /// 当过前台、又离开了的线程（[`Input::was_in_front`]）
+    left_front: BTreeSet<u64>,
 }
 
 impl State {
@@ -235,6 +237,16 @@ impl Input {
         }
     }
 
+    /// 前台离开了 `thread` 这条线程
+    pub fn leaves_front(&self, thread: u64) {
+        self.lock().left_front.insert(thread);
+    }
+
+    /// `thread` 以前当过前台：锁着前台的进程自己没有窗口了，轮到它的也不给（[`Desk::keep_for_nobody`]）
+    pub fn was_in_front(&self, thread: u64) -> bool {
+        self.lock().left_front.contains(&thread)
+    }
+
     /// 前台到这个程序来（`came`）、离开这个程序的时候，`threads` 是碰过窗口、消息的线程：来以前就碰过的没有到前台来的那一回，
     /// 在的时候才碰的有。定过的不再改（单独问的真 Windows 2025：线程先开、主窗口后建，线程的头一个窗口到不了前台；次序反过来就到得了。
     /// 整卷里前面的题留没留下前台窗口说不准，没有放进去）
@@ -360,6 +372,7 @@ impl Input {
         let mut state = self.lock();
         state.spent.remove(&thread);
         state.settled.remove(&thread);
+        state.left_front.remove(&thread);
         if state.came_from == thread {
             state.came_from = 0;
         }
@@ -598,6 +611,16 @@ mod tests {
         assert_eq!(input.focus_changes(1), before + 4);
         assert!(input.unlink(1, 2, &owner));
         assert!(input.focus_changes(1) >= before + 4 && input.focus_changes(2) >= before + 4);
+    }
+
+    /// 前台离开过的线程才算当过，线程没了号又给了别人的不算
+    #[test]
+    fn a_thread_the_foreground_left_was_in_front() {
+        let input = Input::new();
+        input.leaves_front(1);
+        assert_eq!([1, 2].map(|thread| input.was_in_front(thread)), [true, false]);
+        input.forget_thread(1, &owner);
+        assert!(!input.was_in_front(1));
     }
 
     /// 两边都有活动窗口的：留后来那条线程的，不管谁在前台（`Window/out_link_both`、`out_link_behind`）

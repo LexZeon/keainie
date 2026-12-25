@@ -6861,7 +6861,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 _ => {}
             }
-            return self.stay_behind(next);
+            if self.stay_behind(next) {
+                self.input.desk().keep_for_nobody(gone);
+            }
+            return;
         }
         // 前台能换给别的进程的窗口，它那条线程收到的和这个进程的线程一样（two/fore.c 的 `hide`）
         let gives = matches!(how, Gone::Hidden | Gone::Destroyed { seen: true });
@@ -8237,6 +8240,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn change_front(&self, hwnd: u32) -> u32 {
         let before = self.input.set_foreground(hwnd);
         if before != hwnd {
+            if let Some(thread) = self.windows.with(before.into(), |w| w.thread) {
+                self.input.leaves_front(thread);
+            }
             let ours = |hwnd: u32| hwnd != 0 && self.home_of(hwnd).is_none();
             let comes = ours(hwnd);
             if ours(before) != comes {
@@ -8799,6 +8805,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mine = self.windows.with(foreground.into(), |w| (w.desktop, w.thread));
         let (desktop, active) = match mine {
             Some((desktop, thread)) => (desktop, self.input.of(thread).active),
+            None if self.input.desk().is_for_nobody(foreground) => return Status(0),
             // 锁着前台的进程销毁了它：还答它（`lock5`），桌面上一扇能激活的窗口也没有了的答 0（`lock13`）
             None if self.input.desk().is_kept(foreground) => {
                 let left =
