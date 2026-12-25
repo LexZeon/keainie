@@ -1,0 +1,417 @@
+From: Keainie contributors
+Subject: [PATCH] msi: Install shortcuts for all users, and repair by product code.
+
+A package with ALLUSERS=1 put its shortcuts into the start menu and on the
+desktop of the user who installed it. The six shell folders now follow
+ALLUSERS once the command line has been read, as MSDN describes them.
+
+msiexec /f with a product code, which is what "Repair" in the list of
+installed programs runs, did nothing and failed; with a package file it
+called MsiReinstallProduct, which only takes product codes.
+REINSTALLMODE has the letter e, not w, for "older or the same version".
+
+Also like Windows: EstimatedSize is the size of the installed files instead
+of 0, AssignmentType is 1 for a per-machine product, the value is called
+Readme, and deferred executables start in the system directory. Removing
+a product takes the folders that are left empty along (parents of folders
+from the CreateFolder table, folders of shortcuts; never shell folders),
+and an .ini file with its last key.
+
+Checked against Windows Server 2025 (tools/milestones/install/look.c).
+---
+--- a/dlls/msi/action.c
++++ b/dlls/msi/action.c
+@@ -766,10 +766,14 @@
+ 
+     rc = MSI_DatabaseOpenViewW( package->db, L"SELECT * FROM `CreateFolder`", &view );
+     if (rc != ERROR_SUCCESS)
++    {
++        msi_remove_empty_folders( package );
+         return ERROR_SUCCESS;
++    }
+ 
+     rc = MSI_IterateRecords( view, NULL, ITERATE_RemoveFolders, package );
+     msiobj_release( &view->hdr );
++    msi_remove_empty_folders( package );
+     return rc;
+ }
+ 
+@@ -4056,7 +4060,7 @@
+         free(buffer);
+     }
+ 
+-    msi_reg_set_val_dword(hkey, L"Assignment", 0);
++    msi_reg_set_val_dword(hkey, L"Assignment", package->Context == MSIINSTALLCONTEXT_MACHINE);
+     msi_reg_set_val_dword(hkey, L"AdvertiseFlags", 0x184);
+     msi_reg_set_val_dword(hkey, INSTALLPROPERTY_INSTANCETYPEW, 0);
+     msi_reg_set_val_multi_str(hkey, L"Clients", L":\0");
+@@ -4443,7 +4447,26 @@
+     msiobj_release(&view->hdr);
+     return rc;
+ }
++
++/* Windows removes the file along with the last key in it */
++static void remove_empty_ini_file( const WCHAR *filename )
++{
++    static const DWORD size = 32768;
++    WCHAR *names, *p, key[4];
++    BOOL empty = TRUE;
+ 
++    if (GetFileAttributesW( filename ) == INVALID_FILE_ATTRIBUTES) return;
++    if (!(names = malloc( size * sizeof(WCHAR) ))) return;
++    if (GetPrivateProfileSectionNamesW( names, size, filename ) >= size - 2) empty = FALSE;
++    for (p = names; empty && *p; p += lstrlenW( p ) + 1)
++        if (GetPrivateProfileSectionW( p, key, ARRAY_SIZE(key), filename )) empty = FALSE;
++    free( names );
++    if (!empty) return;
++    WritePrivateProfileStringW( NULL, NULL, NULL, filename ); /* flush the cache */
++    TRACE( "removing %s\n", debugstr_w(filename) );
++    if (!DeleteFileW( filename )) WARN( "failed to remove %s: %lu\n", debugstr_w(filename), GetLastError() );
++}
++
+ static UINT ITERATE_RemoveIniValuesOnUninstall( MSIRECORD *row, LPVOID param )
+ {
+     MSIPACKAGE *package = param;
+@@ -4486,6 +4509,7 @@
+         {
+             WARN( "unable to remove key %lu\n", GetLastError() );
+         }
++        else remove_empty_ini_file( filename );
+         free( filename );
+     }
+     else
+@@ -4892,13 +4916,15 @@
+         L"ARPINSTALLLOCATION",     L"InstallLocation",
+         L"SourceDir",              L"InstallSource",
+         L"Manufacturer",           L"Publisher",
+-        L"ARPREADME",              L"ReadMe",
++        L"ARPREADME",              L"Readme",
+         L"ARPSIZE",                L"Size",
+         L"ARPURLINFOABOUT",        L"URLInfoAbout",
+         L"ARPURLUPDATEINFO",       L"URLUpdateInfo",
+         NULL
+     };
+     const WCHAR **p = propval;
++    DWORD kilobytes = 0;
++    MSIFILE *file;
+     SYSTEMTIME systime;
+     DWORD size, langid;
+     WCHAR date[9], *val, *buffer;
+@@ -4942,8 +4968,10 @@
+         free(buffer);
+     }
+ 
+-    /* FIXME: Write real Estimated Size when we have it */
+-    msi_reg_set_val_dword(hkey, L"EstimatedSize", 0);
++    /* in kilobytes, what the list of installed programs shows as the size */
++    LIST_FOR_EACH_ENTRY( file, &package->files, MSIFILE, entry )
++        if (file->Component && file->Component->Action == INSTALLSTATE_LOCAL) kilobytes += (file->FileSize + 1023) / 1024;
++    msi_reg_set_val_dword(hkey, L"EstimatedSize", kilobytes);
+ 
+     GetLocalTime(&systime);
+     swprintf(date, ARRAY_SIZE(date), L"%d%02d%02d", systime.wYear, systime.wMonth, systime.wDay);
+@@ -7979,6 +8007,7 @@
+     msi_set_original_database_property( package->db, szPackagePath );
+     msi_parse_command_line( package, szCommandLine, FALSE );
+     msi_adjust_privilege_properties( package );
++    msi_set_shell_folder_properties( package );
+     msi_set_context( package );
+ 
+     productcode = msi_dup_property( package->db, L"ProductCode" );
+--- a/dlls/msi/custom.c
++++ b/dlls/msi/custom.c
+@@ -914,6 +914,12 @@
+     return info.hProcess;
+ }
+ 
++/* deferred actions are run by the installer service, which stays in the system directory */
++static const WCHAR *get_exe_directory( INT type )
++{
++    return type & msidbCustomActionTypeInScript ? sysdir : L"C:\\";
++}
++
+ static UINT HANDLE_CustomType2( MSIPACKAGE *package, const WCHAR *source, const WCHAR *target,
+                                 INT type, const WCHAR *action )
+ {
+@@ -927,7 +933,7 @@
+     deformat_string( package, target, &arg );
+     TRACE("exe %s arg %s\n", debugstr_w(binary->tmpfile), debugstr_w(arg));
+ 
+-    handle = execute_command( binary->tmpfile, arg, L"C:\\" );
++    handle = execute_command( binary->tmpfile, arg, get_exe_directory( type ) );
+     free( arg );
+     if (handle == INVALID_HANDLE_VALUE) return ERROR_SUCCESS;
+     return wait_process_handle( package, type, handle, action );
+@@ -965,7 +971,7 @@
+     deformat_string( package, target, &arg );
+     TRACE("exe %s arg %s\n", debugstr_w(file->TargetPath), debugstr_w(arg));
+ 
+-    handle = execute_command( file->TargetPath, arg, L"C:\\" );
++    handle = execute_command( file->TargetPath, arg, get_exe_directory( type ) );
+     free( arg );
+     if (handle == INVALID_HANDLE_VALUE) return ERROR_SUCCESS;
+     return wait_process_handle( package, type, handle, action );
+@@ -1117,7 +1123,7 @@
+ 
+     TRACE("installing %s concurrently\n", debugstr_w(source));
+ 
+-    handle = execute_command( L"msiexec", args, L"C:\\" );
++    handle = execute_command( L"msiexec", args, get_exe_directory( type ) );
+     free( args );
+     if (handle == INVALID_HANDLE_VALUE) return ERROR_SUCCESS;
+     return wait_process_handle( package, type, handle, action );
+@@ -1139,7 +1145,7 @@
+     deformat_string( package, target, &arg );
+     TRACE("exe %s arg %s\n", debugstr_w(exe), debugstr_w(arg));
+ 
+-    handle = execute_command( exe, arg, L"C:\\" );
++    handle = execute_command( exe, arg, get_exe_directory( type ) );
+     free( exe );
+     free( arg );
+     if (handle == INVALID_HANDLE_VALUE) return ERROR_SUCCESS;
+--- a/dlls/msi/files.c
++++ b/dlls/msi/files.c
+@@ -1525,15 +1525,44 @@
+     return ret;
+ }
+ 
+-static void remove_folder( MSIFOLDER *folder )
++/* folders that belong to Windows or to the user stay, even when nothing is left in them */
++static BOOL is_shell_folder( const MSIPACKAGE *package, const MSIFOLDER *folder )
+ {
++    static const WCHAR * const names[] =
++    {
++        L"AdminToolsFolder", L"AppDataFolder", L"CommonAppDataFolder", L"CommonFiles64Folder", L"CommonFilesFolder",
++        L"DesktopFolder", L"FavoritesFolder", L"FontsFolder", L"LocalAppDataFolder", L"MyPicturesFolder", L"PersonalFolder",
++        L"ProgramFiles64Folder", L"ProgramFilesFolder", L"ProgramMenuFolder", L"SendToFolder", L"StartMenuFolder",
++        L"StartupFolder", L"System16Folder", L"System64Folder", L"SystemFolder", L"TempFolder", L"TemplateFolder",
++        L"WindowsFolder", L"WindowsVolume",
++    };
++    WCHAR *path;
++    size_t i, len = lstrlenW( folder->ResolvedTarget );
++    BOOL ret = FALSE;
++
++    while (len && folder->ResolvedTarget[len - 1] == '\\') len--;
++    for (i = 0; i < ARRAY_SIZE(names) && !ret; i++)
++    {
++        size_t len2;
++        if (!(path = msi_dup_property( package->db, names[i] ))) continue;
++        len2 = lstrlenW( path );
++        while (len2 && path[len2 - 1] == '\\') len2--;
++        ret = len == len2 && !wcsnicmp( path, folder->ResolvedTarget, len );
++        free( path );
++    }
++    return ret;
++}
++
++static void remove_folder( MSIPACKAGE *package, MSIFOLDER *folder )
++{
+     FolderList *fl;
+ 
+     LIST_FOR_EACH_ENTRY( fl, &folder->children, FolderList, entry )
+     {
+-        remove_folder( fl->folder );
++        remove_folder( package, fl->folder );
+     }
+-    if (!folder->persistent && folder->State != FOLDER_STATE_REMOVED)
++    if (!folder->persistent && folder->State != FOLDER_STATE_REMOVED && folder->ResolvedTarget &&
++        !is_shell_folder( package, folder ))
+     {
+         if (RemoveDirectoryW( folder->ResolvedTarget )) folder->State = FOLDER_STATE_REMOVED;
+     }
+@@ -1625,8 +1654,42 @@
+         else
+         {
+             MSIFOLDER *folder = msi_get_loaded_folder( package, comp->Directory );
+-            if (folder) remove_folder( folder );
++            if (folder) remove_folder( package, folder );
+         }
+     }
+     return ERROR_SUCCESS;
+ }
++
++static UINT ITERATE_remove_shortcut_folder( MSIRECORD *row, LPVOID param )
++{
++    MSIPACKAGE *package = param;
++    MSICOMPONENT *comp = msi_get_loaded_component( package, MSI_RecordGetString( row, 4 ) );
++    MSIFOLDER *folder;
++
++    if (!comp || comp->Attributes & msidbComponentAttributesPermanent) return ERROR_SUCCESS;
++    if (msi_get_component_action( package, comp ) != INSTALLSTATE_ABSENT) return ERROR_SUCCESS;
++    if ((folder = msi_get_loaded_folder( package, MSI_RecordGetString( row, 2 ) ))) remove_folder( package, folder );
++    return ERROR_SUCCESS;
++}
++
++/* RemoveFiles leaves a folder that still holds one from the CreateFolder table; those are gone after RemoveFolders.
++ * The folders of shortcuts go as well when nothing is left in them. */
++void msi_remove_empty_folders( MSIPACKAGE *package )
++{
++    MSICOMPONENT *comp;
++    MSIQUERY *view;
++
++    LIST_FOR_EACH_ENTRY( comp, &package->components, MSICOMPONENT, entry )
++    {
++        MSIFOLDER *folder;
++
++        if (comp->Attributes & msidbComponentAttributesPermanent || comp->assembly) continue;
++        if (msi_get_component_action( package, comp ) != INSTALLSTATE_ABSENT) continue;
++        if ((folder = msi_get_loaded_folder( package, comp->Directory ))) remove_folder( package, folder );
++    }
++    if (!MSI_DatabaseOpenViewW( package->db, L"SELECT * FROM `Shortcut`", &view ))
++    {
++        MSI_IterateRecords( view, NULL, ITERATE_remove_shortcut_folder, package );
++        msiobj_release( &view->hdr );
++    }
++}
+--- a/dlls/msi/msi.c
++++ b/dlls/msi/msi.c
+@@ -3949,7 +3949,7 @@
+     if (dwReinstallMode & REINSTALLMODE_FILEOLDERVERSION)
+         *ptr++ = 'o';
+     if (dwReinstallMode & REINSTALLMODE_FILEEQUALVERSION)
+-        *ptr++ = 'w';
++        *ptr++ = 'e';
+     if (dwReinstallMode & REINSTALLMODE_FILEEXACT)
+         *ptr++ = 'd';
+     if (dwReinstallMode & REINSTALLMODE_FILEVERIFY)
+--- a/dlls/msi/msipriv.h
++++ b/dlls/msi/msipriv.h
+@@ -913,6 +913,8 @@
+ extern UINT msi_clone_properties(MSIDATABASE *);
+ extern UINT msi_set_context(MSIPACKAGE *);
+ extern void msi_adjust_privilege_properties(MSIPACKAGE *);
++extern void msi_set_shell_folder_properties(MSIPACKAGE *);
++extern void msi_remove_empty_folders(MSIPACKAGE *);
+ extern UINT MSI_GetFeatureCost(MSIPACKAGE *, MSIFEATURE *, MSICOSTTREE, INSTALLSTATE, LPINT);
+ 
+ /* for deformating */
+--- a/dlls/msi/package.c
++++ b/dlls/msi/package.c
+@@ -618,6 +618,36 @@
+     free(version);
+ }
+ 
++/* MSDN: these are the folders of all users in a per-machine installation (ALLUSERS=1), and
++ * the user's own otherwise. The command line and the dialogs can still change ALLUSERS. */
++void msi_set_shell_folder_properties( MSIPACKAGE *package )
++{
++    static const struct
++    {
++        const WCHAR *property;
++        int user, machine;
++    }
++    folders[] =
++    {
++        { L"StartMenuFolder",   CSIDL_STARTMENU,        CSIDL_COMMON_STARTMENU },
++        { L"StartupFolder",     CSIDL_STARTUP,          CSIDL_COMMON_STARTUP },
++        { L"TemplateFolder",    CSIDL_TEMPLATES,        CSIDL_COMMON_TEMPLATES },
++        { L"DesktopFolder",     CSIDL_DESKTOPDIRECTORY, CSIDL_COMMON_DESKTOPDIRECTORY },
++        { L"ProgramMenuFolder", CSIDL_PROGRAMS,         CSIDL_COMMON_PROGRAMS },
++        { L"AdminToolsFolder",  CSIDL_ADMINTOOLS,       CSIDL_COMMON_ADMINTOOLS },
++    };
++    BOOL machine = msi_get_property_int( package->db, L"ALLUSERS", 0 ) == 1;
++    WCHAR path[MAX_PATH];
++    unsigned int i;
++
++    for (i = 0; i < ARRAY_SIZE(folders); i++)
++    {
++        if (SHGetFolderPathW( NULL, machine ? folders[i].machine : folders[i].user, NULL, 0, path )) continue;
++        PathAddBackslashW( path );
++        msi_set_property( package->db, folders[i].property, path, -1 );
++    }
++}
++
+ static VOID set_installer_properties(MSIPACKAGE *package)
+ {
+     WCHAR *ptr;
+@@ -654,30 +684,7 @@
+     lstrcatW(pth, L"\\");
+     msi_set_property( package->db, L"SendToFolder", pth, -1 );
+ 
+-    SHGetFolderPathW(NULL, CSIDL_STARTMENU, NULL, 0, pth);
+-    lstrcatW(pth, L"\\");
+-    msi_set_property( package->db, L"StartMenuFolder", pth, -1 );
+-
+-    SHGetFolderPathW(NULL, CSIDL_STARTUP, NULL, 0, pth);
+-    lstrcatW(pth, L"\\");
+-    msi_set_property( package->db, L"StartupFolder", pth, -1 );
+-
+-    SHGetFolderPathW(NULL, CSIDL_TEMPLATES, NULL, 0, pth);
+-    lstrcatW(pth, L"\\");
+-    msi_set_property( package->db, L"TemplateFolder", pth, -1 );
+-
+-    SHGetFolderPathW(NULL, CSIDL_DESKTOP, NULL, 0, pth);
+-    lstrcatW(pth, L"\\");
+-    msi_set_property( package->db, L"DesktopFolder", pth, -1 );
+-
+-    /* FIXME: set to AllUsers profile path if ALLUSERS is set */
+-    SHGetFolderPathW(NULL, CSIDL_PROGRAMS, NULL, 0, pth);
+-    lstrcatW(pth, L"\\");
+-    msi_set_property( package->db, L"ProgramMenuFolder", pth, -1 );
+-
+-    SHGetFolderPathW(NULL, CSIDL_ADMINTOOLS, NULL, 0, pth);
+-    lstrcatW(pth, L"\\");
+-    msi_set_property( package->db, L"AdminToolsFolder", pth, -1 );
++    msi_set_shell_folder_properties( package );
+ 
+     SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, pth);
+     lstrcatW(pth, L"\\");
+--- a/programs/msiexec/msiexec.c
++++ b/programs/msiexec/msiexec.c
+@@ -102,6 +102,34 @@
+     ExitProcess(ExitCode);
+ }
+ 
++/* what MsiReinstallProduct does for a product code, for a package that is given by its file */
++static WCHAR *build_repair_properties( DWORD mode, const WCHAR *properties )
++{
++	static const struct { DWORD flag; WCHAR letter; } letters[] =
++	{
++		{ REINSTALLMODE_FILEMISSING, 'p' }, { REINSTALLMODE_FILEOLDERVERSION, 'o' },
++		{ REINSTALLMODE_FILEEQUALVERSION, 'e' }, { REINSTALLMODE_FILEEXACT, 'd' },
++		{ REINSTALLMODE_FILEVERIFY, 'c' }, { REINSTALLMODE_FILEREPLACE, 'a' },
++		{ REINSTALLMODE_USERDATA, 'u' }, { REINSTALLMODE_MACHINEDATA, 'm' },
++		{ REINSTALLMODE_SHORTCUT, 's' }, { REINSTALLMODE_PACKAGE, 'v' },
++	};
++	static const WCHAR prefix[] = L"REINSTALL=ALL REINSTALLMODE=";
++	WCHAR *ret;
++	unsigned int i, len = lstrlenW(prefix);
++
++	if (!(ret = malloc( (len + ARRAY_SIZE(letters) + (properties ? lstrlenW(properties) : 0) + 2) * sizeof(WCHAR) )))
++		return NULL;
++	lstrcpyW( ret, prefix );
++	for (i = 0; i < ARRAY_SIZE(letters); i++) if (mode & letters[i].flag) ret[len++] = letters[i].letter;
++	ret[len] = 0;
++	if (properties)
++	{
++		lstrcatW( ret, L" " );
++		lstrcatW( ret, properties );
++	}
++	return ret;
++}
++
+ static BOOL IsProductCode(LPWSTR str)
+ {
+ 	GUID ProductCode;
+@@ -1116,15 +1144,18 @@
+ 	else if(FunctionRepair)
+ 	{
+ 		if(IsProductCode(package_unquoted))
+-			WINE_FIXME("Product code treatment not implemented yet\n");
++			ReturnCode = MsiReinstallProductW(package_unquoted, RepairMode);
+ 		else
+ 		{
+-			if ((ReturnCode = MsiReinstallProductW(package_unquoted, RepairMode)) == ERROR_FILE_NOT_FOUND
++			WCHAR *repair = build_repair_properties( RepairMode, Properties );
++
++			if ((ReturnCode = MsiInstallProductW(package_unquoted, repair)) == ERROR_FILE_NOT_FOUND
+ 					&& (path = get_path_with_extension(package_unquoted)))
+ 			{
+-				ReturnCode = MsiReinstallProductW(path, RepairMode);
++				ReturnCode = MsiInstallProductW(path, repair);
+ 				free(path);
+ 			}
++			free(repair);
+ 		}
+ 	}
+ 	else if(FunctionAdvertise)
