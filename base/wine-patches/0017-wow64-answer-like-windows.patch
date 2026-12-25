@@ -10,7 +10,8 @@ name of a rename has to end inside the buffer.
 Queries and settings of tokens, processes, threads, jobs, objects, sections
 and the system: what looks the same on both sides goes straight through,
 what holds pointers is converted, and what is not converted yet is refused
-by the native side, which says so. Tokens can be made for app containers and
+by the native side, which says so. Without a place for the length, tokens and
+object types are refused like Windows refuses them. Tokens can be made for app containers and
 their groups can be adjusted. The rest is refused like Windows refuses it.
 
 Object attributes with a wrong length are refused before the handle is
@@ -886,12 +887,51 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      *handle_ptr = 0;
      status = NtDuplicateToken( token, access, objattr_32to64( &attr, attr32 ), effective_only, type, &handle );
      put_handle( handle_ptr, handle );
-@@ -423,22 +493,36 @@
+@@ -411,6 +481,36 @@
+ }
+ 
+ 
++/* Most classes are refused without a place for the size, these don't mind. */
++static BOOL token_class_needs_size( TOKEN_INFORMATION_CLASS class )
++{
++    switch (class)
++    {
++    case TokenUser:
++    case TokenOwner:
++    case TokenPrimaryGroup:
++    case TokenDefaultDacl:
++    case TokenStatistics:
++    case TokenGroupsAndPrivileges:
++    case TokenLinkedToken:
++    case TokenIntegrityLevel:
++    case TokenAppContainerSid:
++    case TokenProcessTrustLevel:
++    /* and these are refused anyway */
++    case TokenSessionReference:
++    case TokenRestrictedUserClaimAttributes:
++    case TokenRestrictedDeviceClaimAttributes:
++    case TokenRestrictedDeviceGroups:
++    case TokenIsRestricted:
++    case TokenChildProcessFlags:
++    case TokenLoggingInformation:
++        return FALSE;
++    default:
++        return class >= TokenUser && class < TokenLearningMode;
++    }
++}
++
++
+ /**********************************************************************
+  *           wow64_NtQueryInformationToken
+  */
+@@ -423,22 +523,38 @@
      ULONG *retlen = get_ptr( &args );
  
      NTSTATUS status;
 -    ULONG ret_size, sid_len;
 +    ULONG ret_size = 0, sid_len;
++
++    if (!retlen && token_class_needs_size( class )) return STATUS_ACCESS_VIOLATION;
  
      switch (class)
      {
@@ -925,7 +965,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
      case TokenUser:  /* TOKEN_USER + SID */
      case TokenIntegrityLevel:  /* TOKEN_MANDATORY_LABEL + SID */
-@@ -466,6 +550,7 @@
+@@ -466,6 +582,7 @@
      case TokenOwner:  /* TOKEN_OWNER + SID  */
      case TokenPrimaryGroup:  /* TOKEN_PRIMARY_GROUP + SID */
      case TokenAppContainerSid:  /* TOKEN_APPCONTAINER_INFORMATION + SID */
@@ -933,7 +973,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      {
          ULONG_PTR buffer[(sizeof(TOKEN_OWNER) + SECURITY_MAX_SID_SIZE) / sizeof(ULONG_PTR)];
          TOKEN_OWNER *owner = (TOKEN_OWNER *)buffer;
-@@ -475,10 +560,10 @@
+@@ -475,10 +592,10 @@
          status = NtQueryInformationToken( handle, class, &buffer, sizeof(buffer), &ret_size );
          if (status) return status;
          sid = owner->Owner;
@@ -946,7 +986,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
              memcpy( owner32 + 1, sid, sid_len );
          }
          else status = STATUS_BUFFER_TOO_SMALL;
-@@ -487,67 +572,148 @@
+@@ -487,67 +604,148 @@
      }
  
      case TokenGroups:  /* TOKEN_GROUPS */
@@ -1130,7 +1170,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          return STATUS_INVALID_INFO_CLASS;
      }
  }
-@@ -593,7 +759,37 @@
+@@ -593,7 +791,37 @@
          }
          else return STATUS_INFO_LENGTH_MISMATCH;
  
@@ -1168,7 +1208,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          return NtSetInformationToken( handle, class, ptr, len );
  
      case TokenDefaultDacl:   /* TOKEN_DEFAULT_DACL */
-@@ -607,9 +803,10 @@
+@@ -607,9 +835,10 @@
          else return STATUS_INFO_LENGTH_MISMATCH;
  
      default:
@@ -1532,7 +1572,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -            if (retlen) *retlen = sizeof(*info32) + info->TypeName.Length + sizeof(WCHAR);
 +                ret_size = sizeof(*info32) + info->TypeName.Length + sizeof(WCHAR);
 +            }
-+            else status = STATUS_INFO_LENGTH_MISMATCH;
++            else status = retlen ? STATUS_INFO_LENGTH_MISMATCH : STATUS_ACCESS_VIOLATION;
 +            if (retlen) *retlen = ret_size;
          }
 +        else if (retlen) *retlen -= sizeof(*info) - sizeof(*info32);
