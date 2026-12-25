@@ -98,8 +98,8 @@ pub trait Pages {
     fn own(&self) -> Range<u64>;
     /// 占一段别人没用的地址，不许碰。`at` 是 None 就自己挑一个 64 KB 的整数倍；给了就只能是那里。占不到返回 None。
     fn reserve(&self, at: Option<u64>, size: u64) -> Option<u64>;
-    /// `range` 占不到时问：里面头一段被 macOS 用着的到哪里为止。只是问，什么也不占；问不出来答 None
-    fn taken_until(&self, range: &Range<u64>) -> Option<u64>;
+    /// `range` 里头一段有人用着的（底座占着的也算），从哪到哪，两头可以伸到外面。只是问，什么也不占；没有、问不出来答 None
+    fn taken(&self, range: &Range<u64>) -> Option<Range<u64>>;
     /// 把地址还给系统
     fn release(&self, at: u64, size: u64);
     /// 内容不要了，内存还给系统，地址留着：不许碰，以后再许碰时读到的是 0
@@ -1366,9 +1366,9 @@ impl<P: Pages> Space<P> {
             let Err(gap) = self.hold_or_gap(&range) else { return Some(at) };
             tries += 1;
             // 从挡着的那段中间起的都碰得到它。问不出来（刚好又空了，或者 Mac 上再往上没有地方了）就挪一格
-            at = match self.pages.taken_until(&gap) {
+            at = match self.pages.taken(&gap) {
                 _ if top_down => at.checked_sub(step)?,
-                Some(end) => up(end.clamp(at + 1, HIGHEST + 1), align),
+                Some(mac) => up(mac.end.clamp(at + 1, HIGHEST + 1), align),
                 None => at.checked_add(step)?,
             };
         }
@@ -1543,7 +1543,7 @@ impl<P: Pages> Space<P> {
         self.catch_up(&mut regions, base);
         let Some((start, region)) = region_at(&regions, base) else {
             let end = regions.range(base..).next().map_or(HIGHEST + 1, |(next, _)| *next);
-            return Ok(Information {
+            let free = Information {
                 base,
                 allocation_base: 0,
                 allocation_protect: 0,
@@ -1551,6 +1551,24 @@ impl<P: Pages> Space<P> {
                 state: MEM_FREE,
                 protect: PAGE_NOACCESS,
                 kind: 0,
+            };
+            // Mac 的一页比 4 KB 大时，前后那块的头尾和空地同在一页里，那一页是它占的，不是 Mac 自己的
+            let mac = self.pages.page_size();
+            let shared = regions.range(..base).next_back().is_some_and(|(_, region)| region.end > down(base, mac));
+            let from = if shared { up(base, mac) } else { base };
+            let to = if end > HIGHEST { end } else { down(end, mac) };
+            return Ok(match self.mac_keeps(&(from..to.max(from))) {
+                Some(mac) if mac.start > base => Information { size: mac.start - base, ..free },
+                Some(mac) => Information {
+                    allocation_base: base,
+                    allocation_protect: PAGE_NOACCESS,
+                    size: mac.end - base,
+                    state: MEM_RESERVE,
+                    protect: RESERVED,
+                    kind: Kind::Private as u32,
+                    ..free
+                },
+                None => free,
             });
         };
         let protect = region.protect_at(base);
@@ -1563,6 +1581,54 @@ impl<P: Pages> Space<P> {
             protect,
             kind: region.kind as u32,
         })
+    }
+
+    /// 程序那边空着的 `range` 里，头一段 Mac 自己用着、给不了程序的（底座的库、Mac 的堆），齐到 4 KB、不出 `range`。
+    /// 答成「空着」的话，先查再要的程序（找离代码近的地方装钩子的、自己挑地方的分配器）查到了却要不到（PH/map_req_low_*_free_but_refused）。
+    /// 底座留着的（[`Space::spare`]、[`Space::kept`]）程序要就给，算空着
+    fn mac_keeps(&self, range: &Range<u64>) -> Option<Range<u64>> {
+        /// 紧挨着的最多连起来多少段；再多的下一回查时接着答
+        const MOST: usize = 256;
+        let own = self.pages.own();
+        let kept = self.kept();
+        let spare = self.spare();
+        // `at` 在自己留着的里头的，那一段到哪
+        let mine = |at: u64| {
+            let others =
+                kept.iter().map(|(kept, _)| kept).chain([&own]).find(|one| one.contains(&at)).map(|one| one.end);
+            others.or_else(|| spare.range(..=at).next_back().map(|(_, &end)| end).filter(|&end| end > at))
+        };
+        // `at` 以后头一段自己留着的从哪起
+        let next_mine = |at: u64| {
+            let others = kept.iter().map(|(kept, _)| kept.start).chain([own.start]).filter(|start| *start > at);
+            others.chain(spare.range(at + 1..).next().map(|(&start, _)| start)).min().unwrap_or(u64::MAX)
+        };
+        let mut found: Option<Range<u64>> = None;
+        let mut at = range.start;
+        for _ in 0..MOST {
+            let Some(taken) = self.pages.taken(&(at..range.end)) else { break };
+            let start = taken.start.max(at);
+            // 从自己留着的里头起的跨过去；留着的从中间起的，到它为止
+            if let Some(end) = mine(start) {
+                if found.is_some() || end >= range.end {
+                    break;
+                }
+                at = end;
+                continue;
+            }
+            let end = taken.end.min(next_mine(start));
+            let (start, end) = (down(start, PAGE), up(end, PAGE).min(range.end));
+            match &mut found {
+                Some(found) if start > found.end => break,
+                Some(found) => found.end = end,
+                None => found = Some(start.max(range.start)..end),
+            }
+            at = end;
+            if at >= range.end {
+                break;
+            }
+        }
+        found
     }
 
     /// 动真的内存。`regions` 还是改之前的样子。只有提交会失败，失败时什么都没变。
@@ -1996,13 +2062,13 @@ mod tests {
             self.pages.borrow_mut().extend(self.each(start, size).map(|p| (p, Access::default())));
             Some(start)
         }
-        fn taken_until(&self, range: &Range<u64>) -> Option<u64> {
+        fn taken(&self, range: &Range<u64>) -> Option<Range<u64>> {
             let page = |p: &u64| *p..*p + self.page;
             let (pages, outsiders, mac) = (self.pages.borrow(), self.outsiders.borrow(), self.mac.borrow());
             let first = pages.range(range.clone()).map(|(p, _)| page(p)).next();
             let taken = first.into_iter().chain(outsiders.range(range.clone()).map(page).next());
             let mac = mac.iter().filter(|m| m.start < range.end && range.start < m.end).cloned();
-            taken.chain(mac).min_by_key(|r| r.start).map(|r| r.end)
+            taken.chain(mac).min_by_key(|r| r.start)
         }
         fn release(&self, at: u64, size: u64) {
             assert!(!self.own.contains(&at));
@@ -2408,6 +2474,37 @@ mod tests {
             assert!(range.start >= OWN.end && range.end <= 0x400_0000, "{range:x?}");
             s.consistent();
         }
+    }
+
+    /// 查着是空的就要得到（真 Windows 的 PH/map_req_low_*_free_but_refused）：Mac 自己占着的答占着，挨着的几段算一段，
+    /// 到它为止才空着；底座留着的（放掉的那块）、总归程序用的低处照旧算空着
+    #[test]
+    fn what_the_mac_uses_is_not_free() {
+        const MAC: u64 = 0x10_0000_0000;
+        let s = space(PAGE);
+        s.pages.mac.borrow_mut().extend([
+            MAC..MAC + 0x3000,
+            MAC + 0x3000..MAC + 0x5_1000,
+            MAC + 0x8_0000..MAC + 0x9_0000,
+        ]);
+        let seen = |at: u64| {
+            let info = s.query(at).unwrap();
+            (info.state, info.size, info.allocation_base)
+        };
+        assert_eq!(seen(MAC - 0x10_0000), (MEM_FREE, 0x10_0000, 0));
+        assert_eq!(seen(MAC + 0x1000), (MEM_RESERVE, 0x5_0000, MAC + 0x1000));
+        assert_eq!(seen(MAC + 0x5_1000), (MEM_FREE, 0x2_f000, 0));
+        // 在空地里要一块再放掉：那一段又是空的，要得到
+        let at = MAC + 0x6_0000;
+        for _ in 0..2 {
+            s.allocate(at, 0, 0x1_0000, MEM_RESERVE, PAGE_READWRITE).unwrap();
+            assert_eq!(seen(at), (MEM_RESERVE, 0x1_0000, at));
+            s.free(at, 0, MEM_RELEASE).unwrap();
+            assert_eq!(seen(at), (MEM_FREE, 0x2_0000, 0));
+        }
+        // 低处一直到上面 Mac 的那段以前都空着
+        assert_eq!(seen(OWN.start), (MEM_FREE, MAC - OWN.start, 0));
+        s.consistent();
     }
 
     /// 带下限的（真 Windows 的 PH/req_low_*）：Mac 自己占着一大片的，跨过去，答不低于下限的头一处；程序自己在那里占了几千块也一样。

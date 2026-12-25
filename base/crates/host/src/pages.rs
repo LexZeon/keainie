@@ -337,7 +337,7 @@ impl Pages for MacPages {
         Some(start)
     }
 
-    fn taken_until(&self, range: &Range<u64>) -> Option<u64> {
+    fn taken(&self, range: &Range<u64>) -> Option<Range<u64>> {
         let (mut at, mut size, mut object) = (range.start, 0, 0);
         let mut info = [0; VM_REGION_BASIC_INFO_COUNT_64];
         let mut count = info.len() as libc::c_uint;
@@ -346,7 +346,7 @@ impl Pages for MacPages {
             let (me, info) = (mach_task_self_, info.as_mut_ptr());
             mach_vm_region(me, &mut at, &mut size, VM_REGION_BASIC_INFO_64, info, &mut count, &mut object)
         };
-        (failed == 0 && at < range.end).then(|| at.saturating_add(size))
+        (failed == 0 && at < range.end).then(|| at..at.saturating_add(size))
     }
 
     fn release(&self, at: u64, size: u64) {
@@ -515,6 +515,9 @@ mod tests {
             Err(Status::CONFLICTING_ADDRESSES)
         );
         assert!(mine.iter().all(|b| *b == 7));
+        // 查着也不是空的
+        let info = space.query(at).unwrap();
+        assert_eq!((info.state, info.size >= GRANULARITY), (base_nt::space::MEM_RESERVE, true));
     }
 
     /// 共享内存：几处看到的是同一份，关掉来源以后也还在；换成自己的一份以后互不相干。

@@ -84,7 +84,7 @@ impl crate::space::Pages for NoPages {
     fn reserve(&self, _: Option<u64>, _: u64) -> Option<u64> {
         match *self {}
     }
-    fn taken_until(&self, _: &std::ops::Range<u64>) -> Option<u64> {
+    fn taken(&self, _: &std::ops::Range<u64>) -> Option<std::ops::Range<u64>> {
         match *self {}
     }
     fn release(&self, _: u64, _: u64) {
