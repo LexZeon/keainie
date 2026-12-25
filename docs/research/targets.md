@@ -67,6 +67,7 @@ CrossOver 或者公开的 Windows 实测数字（写明出处）。
 | GIMP | 图像 | 打开一张图、裁剪、导出 | Mac 原生版 | 3 | 0 |
 | VLC | 媒体 | 放一段本地视频，有声音 | Mac 原生版 | 3 | 3 |
 | Python（官方安装包） | 开发 | 装好，跑一个脚本 | Mac 原生版 | 3 | 4 |
+| 开源的 32 位程序二十二个（下面「2026-12-24 夜里」） | 工具、编辑、网络、媒体、小游戏 | 各开一遍、做一两件它的本行 | 无 | 没量 | 3（十九个） |
 | Blender（Steam） | 3D | 打开默认场景、渲染一帧 | Mac 原生版 | 0 | 0 |
 | Wallpaper Engine（Steam） | 应用 | 能开、能预览一个壁纸（B99） | 无 | 0 | 0 |
 
@@ -287,3 +288,17 @@ CrossOver 或者公开的 Windows 实测数字（写明出处）。
 | Node.js | 26.15.1 | 自己写的 23 项过 22 项 | 列网卡那一项的底子（`\\.\Nsi`）这一批补了，没重跑 |
 | Git for Windows（MinGit） | 2.56.1 | 建库、提交、分支、看差异、整理，Mac 的 git 核对仓库没报错 | 本机 clone 不成（它带的 sh.exe 起不来） |
 | ffmpeg | 9.1 的每日构建 | 转码，和 Mac 版解出来的画面一样 | 走 Media Foundation 的编码器没有 |
+
+### 2026-12-24 夜里：二十二个开源的 32 位程序在底座上（手册轮次账 v5-99，里程碑 M10）
+
+都从官方来的，对过摘要，测完删了；没有要点头同意许可的。底座只开 32 位的那一份，同名的 64 位只在出毛病时拿来对照。
+
+- **能用的十九个**：ripgrep 16.0.0、jq 1.8.2、busybox（FRP-6354）、Python 3.14.11（sqlite、ssl、ctypes、子进程、asyncio）、
+  Node 22.24.0（即时编译、wasm、Worker、fetch）、PuTTY 0.85（连本机、中文、打字）、Tera Term 5.7.2（连本机、收发）、WinDirStat 2.9.3、SumatraPDF 3.6.1、
+  SciTE 5.7.0、WinMerge 2.16.60、Double Commander 1.2.12、PeaZip 11.5.0、JPEGView 1.3.46、VLC 3.0.24、DB Browser for SQLite 3.13.1、
+  WinSCP 6.7.2（没连服务器）、GTKWave 3.3.100、Chocolate Doom 3.1.0＋FreeDM（只看了自动演示）。
+- **开不了的三个**：Code::Blocks 25.03（一开栈就满）、OpenTTD 15.3（要调色板）、Far Manager 3.0（要控制台窗口）。前两个的真 Windows 答案已经问到。
+- 能用但看得见的毛病：Tera Term 的 MS Gothic 换成了不等宽的字；填不存在的主机后进程没了；WinDirStat 32 位的菜单条字只剩一截、几个图标是色块；
+  SumatraPDF 刚开时要点一下才理键盘；SciTE 默认的画法正文是空的（64 位也一样）；PeaZip 自带的 Arc.exe 卡住。
+- 试出来修好的一类：32 位程序开第二条线程以后隔一阵乱跳崩掉（Node 的 Worker、fetch 每次都崩）。借来的 wow64cpu.dll 靠处理器的品牌字串认 Rosetta，
+  我们答的不是 CPUID 那 48 个字节；照真 Windows 答了就好。
