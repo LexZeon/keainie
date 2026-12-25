@@ -265,9 +265,10 @@ impl Windows {
                 match (above(first), z(last + 1)) {
                     // 上面都是自己的，提上去就是
                     (None, _) => (first..=at).rev().filter_map(mine).map(|index| (index, desk.rise())).collect(),
-                    (Some(high), low) => {
-                        let many = (last - first + 2) as u64;
-                        let step = low.map_or((high / many).min(Z_STEP), |low| high.saturating_sub(low) / many);
+                    // 下面都是自己的，一个个沉下去：不照别的数往下排，不然以后沉到最下面的停在它们中间
+                    (Some(_), None) => (first..=last).filter_map(mine).map(|index| (index, desk.sink())).collect(),
+                    (Some(high), Some(low)) => {
+                        let step = high.saturating_sub(low) / (last - first + 2) as u64;
                         if step == 0 {
                             // 别的进程的两个挨得一点空也没有：宁可在下面那个的下面，不到上面那个的上面去
                             let mut order = order.clone();

@@ -2104,6 +2104,36 @@ mod tests {
         }
     }
 
+    /// 别的进程的一扇下面自己好些扇一扇跟一扇，中间放不下重新排过以后，送到最下面的还是真在最下面，再摆到它下面的也是（真 Windows 2025 的
+    /// two/order.c 的 `crowd`）
+    #[test]
+    fn the_bottom_is_below_a_crowd_that_was_spread_again() {
+        for many in [4, 11, 12, 13, 14, 24, 60] {
+            let pair = Pair::new();
+            let [a, b] = &pair.tables;
+            let front = pair.open(0, 0);
+            let crowd: Vec<u32> = (0..many).map(|_| pair.open(1, 0)).collect();
+            let put = |hwnd, after| b.put(Move { hwnd, after, topmost: None, stay: false });
+            put(crowd[many - 1], front);
+            let mut want = vec![front, crowd[many - 1]];
+            for (i, &hwnd) in crowd[..many - 1].iter().enumerate() {
+                put(hwnd, want[i]);
+                want.insert(i + 1, hwnd);
+                assert_eq!(a.everywhere_on(0)[many - 2 - i..], want, "{many} 扇，第 {i} 扇");
+            }
+            for after in [crate::window::zorder::HWND_BOTTOM, 0] {
+                let new = pair.open(1, 0);
+                put(new, if after == 0 { want[many + 1] } else { after });
+                want.push(new);
+                assert_eq!((a.everywhere_on(0), b.everywhere_on(0)), (want.clone(), want.clone()), "{many} 扇");
+            }
+            put(crowd[0], crate::window::zorder::HWND_BOTTOM);
+            want.remove(1);
+            want.push(crowd[0]);
+            assert_eq!(a.everywhere_on(0), want);
+        }
+    }
+
     /// 别的进程的两扇一点空也没留：落在下面那扇的下面，不到上面那扇的上面去
     #[test]
     fn no_room_at_all_falls_below() {

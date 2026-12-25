@@ -2,6 +2,7 @@
  * 两个进程的窗口在一张桌面上（文档「SetWindowPos」「Window Features」的 Z-Order、「IsWindow」「TerminateProcess」）：
  *   rise   后台的进程轮流把自己的两扇提到最上面六十回：盖不盖得过前台那扇
  *   msg    有一扇置顶的消息窗口、别的桌面上的置顶窗口：不置顶的照样提得到最上面
+ *   crowd  后台的进程好些扇在别的进程最下面那扇下面一扇跟一扇，再送一扇到最下面、摆一扇到它下面、把头一扇送到最下面：从上往下是谁
  *   after  摆到别的进程的窗口下面、别的进程的摆到自己的下面；没了的句柄
  *   dead   进程强行结束、等到它没了，马上问它的窗口
  *   busy   那边不停改自己的窗口，这边不停问：一回也不该说没有
@@ -12,7 +13,7 @@
 #include <stdio.h>
 #include <string.h>
 
-typedef struct { volatile LONG op, answer, stop; HWND w[8]; INT64 a[4], r; DWORD e; } SHARED;
+typedef struct { volatile LONG op, answer, stop; HWND w[32]; INT64 a[4], r; DWORD e; } SHARED;
 static SHARED *s; static HANDLE go, done, process; static HINSTANCE inst;
 enum { NEW, FRONT, LIFT, POS, OTHER, SPIN, NUDGE, CHURN, LEAVE };
 
@@ -106,6 +107,26 @@ static void msg(int kind)
     printf(", notopmost %d %d b %s a\n", x, y, place(b, a)); fflush(stdout);
     close_child(); DestroyWindow(a); DestroyWindow(b); if (m) DestroyWindow(m);
 }
+static void walk(const char *what, int n, HWND p)
+{
+    printf("ORD/crowd %d %s:", n, what);
+    for (HWND w = GetTopWindow(NULL); w; w = GetWindow(w, GW_HWNDNEXT)) { if (w == p) printf(" theirs"); for (int i = 0; i < n + 2; i++) if (w == s->w[i]) printf(" %d", i); }
+    printf("\n"); fflush(stdout);
+}
+static void crowd(int n)
+{
+    HWND p = make(0, NULL, SW_SHOW); UINT f = SWP_NOACTIVATE; memset(s->w, 0, sizeof(s->w)); open_child();
+    /* 那扇先从上面送到最下面：别的都在它下面排 */
+    HWND q = make(0, NULL, SW_SHOWNA); SetWindowPos(p, HWND_TOP, 0, 0, 0, 0, f | SWP_NOMOVE | SWP_NOSIZE); SetWindowPos(p, HWND_BOTTOM, 0, 0, 0, 0, f | SWP_NOMOVE | SWP_NOSIZE); DestroyWindow(q);
+    for (int i = 0; i < n; i++) ask(NEW, i, 0, 0, SW_SHOWNA);
+    /* 末一扇先到那扇下面，别的一扇跟一扇插在中间 */
+    ask(POS, (INT_PTR)s->w[n - 1], (INT_PTR)p, f, 0); for (int i = 0; i < n - 1; i++) ask(POS, (INT_PTR)s->w[i], (INT_PTR)(i ? s->w[i - 1] : p), f, 0);
+    walk("after", n, p);
+    ask(NEW, n, 0, 0, SW_SHOWNA); ask(POS, (INT_PTR)s->w[n], (INT_PTR)HWND_BOTTOM, f, 0); walk("bottom", n, p);
+    ask(NEW, n + 1, 0, 0, SW_SHOWNA); ask(POS, (INT_PTR)s->w[n + 1], (INT_PTR)s->w[n], f, 0); walk("under it", n, p);
+    ask(POS, (INT_PTR)s->w[0], (INT_PTR)HWND_BOTTOM, f, 0); walk("first to bottom", n, p);
+    close_child(); DestroyWindow(p);
+}
 static void show_after(const char *what, INT64 r, DWORD e, HWND moved, HWND under)
 {
     RECT q = { 0 }; GetWindowRect(moved, &q);
@@ -175,6 +196,7 @@ int main(int argc, char **argv)
 #define IS(n) (!*w || !strcmp(w, n))
     if (IS("rise")) for (int how = 0; how < 2; how++) for (int came = 1; came >= 0; came--) rise(how, came);
     if (IS("msg")) for (int k = 0; k < 5; k++) msg(k);
+    if (IS("crowd")) { crowd(4); crowd(12); crowd(14); crowd(24); }
     if (IS("after")) after();
     if (IS("dead")) dead();
     if (IS("busy")) { busy(SPIN); busy(NUDGE); }
