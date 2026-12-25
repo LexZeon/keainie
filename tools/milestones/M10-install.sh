@@ -55,6 +55,7 @@ finish() {
     for p in $(mine); do kill "$p" 2>/dev/null; done
     sleep 0.3
     for p in $(mine); do kill -9 "$p" 2>/dev/null; done
+    for p in "$work"/keep*/volume; do [ -d "$p" ] && hdiutil detach "$p" -quiet -force 2>/dev/null; done
     rm -rf "${work:?}"
 }
 trap finish EXIT
@@ -295,12 +296,20 @@ nsis_part() {
 keeps() {
     local bits=$1 cc=$2 real=$parts/keep.windows-2025.txt
     # 知道的不同有两样，两边都换成一个写法再比。还原 ini 时整份文件放回去，用户原来的次序不变，真 Windows 是删了键再写回，次序会变；
-    # 有文件被别的程序开着、装到一半又不成时，真 Windows 在夹里多留两样，我们不留
+    # 有文件被别的程序开着、装到一半又不成时，真 Windows 在夹里多留两样，我们不留。
+    # 要另一个卷的那段给它一个小映像；底座建不了链接（CreateSymbolicLinkW），要链接的那段先在 Mac 上摆好
     same_order() {
         tr -d '\r' <"$1" | sed -e 's#Other=user//K=user//#K=user//Other=user//#' -e '/^十三.*不成$/,/^十五/s/一共 [0-9]* 样/一共若干样/'
     }
     "$cc" -O1 -static -o "$make/keep$bits.exe" "$parts/keep.c" -lmsi -ladvapi32 2>/dev/null
-    (cd "$make" && run 200 "keep$bits.exe") >"$work/keep$bits.txt" 2>"$work/keep$bits.err"
+    local things=$work/keep$bits x
+    for x in 成 不成; do
+        mkdir -p "$things/links/$x" "$things/links/${x}的"
+        ln -sf "../${x}的/solo.ini" "$things/links/$x/solo.ini"
+    done
+    hdiutil create -size 40m -fs APFS -volname "nienie-keep$bits" -quiet "$things/volume.dmg" && hdiutil attach "$things/volume.dmg" -nobrowse -quiet -mountpoint "$things/volume"
+    (cd "$make" && run 300 "keep$bits.exe" "volume=$(windows_path "$things/volume")" "links=$(windows_path "$things/links")") >"$work/keep$bits.txt" 2>"$work/keep$bits.err"
+    hdiutil detach "$things/volume" -quiet -force
     if diff <(same_order "$real") <(same_order "$work/keep$bits.txt") >"$work/keep$bits.diff"; then
         ok "MSI 半路取消、不成、换新版、修、卸，$bits 位的 msi.dll：盘上和登记项 $(wc -l <"$real" | tr -d ' ') 行和真 Windows 一样"
     else

@@ -824,5 +824,34 @@
   Software\NieNieKeep\Deep\Deeper 的 Fresh：没有，错误 2
   Software\NieNieKeep 的 User：没有，错误 2
   没有值的键 Software\NieNieKeep\Empty：没有
+十七、装到另一个卷，那里先有用户的 a.txt
+  MoveFileEx 平常的：答 1，错误 0
+  原来那边：没有
+  挪过来的：「move me」
+  MoveFileEx 只读的：答 1，错误 0
+  原来那边：没有
+  挪过来的：「move me」 只读
+  --- 平常的，装得上
+装：答 0
+  a.txt：「package 1」
+  收着旧文件 0 份
+卸：答 0
+  a.txt：没有
+  收着旧文件 0 份
+  --- 平常的，装到一半不成
+装：答 1603
+  a.txt：「user a」
+  收着旧文件 0 份
+  --- 只读的，装得上
+装：答 0
+  a.txt：「package 1」
+  收着旧文件 0 份
+卸：答 0
+  a.txt：没有
+  收着旧文件 0 份
+  --- 只读的，装到一半不成
+装：答 1603
+  a.txt：「user a」 只读
+  收着旧文件 0 份
 收拾
 答完

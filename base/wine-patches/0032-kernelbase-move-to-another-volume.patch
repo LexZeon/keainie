@@ -1,0 +1,32 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase: Move a read-only file to another volume.
+
+"If the file is successfully copied to a different volume and the original file
+is unable to be deleted, the function succeeds leaving the source file intact"
+(MoveFileWithProgressW). It failed, so the caller thought that nothing had
+happened while the copy was there. A read-only file could never be moved to
+another volume; on Windows it can, and it stays read-only.
+
+Checked against Windows Server 2025 (tools/milestones/install/keep.c).
+---
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -2680,7 +2680,17 @@
+         if (!CopyFileExW( source, dest, progress, param, NULL,
+                           flag & MOVEFILE_REPLACE_EXISTING ? 0 : COPY_FILE_FAIL_IF_EXISTS ))
+             return FALSE;
+-        return DeleteFileW( source );
++        /* "If the file is successfully copied to a different volume and the original file is unable to be deleted, the
++         * function succeeds leaving the source file intact." A read-only one can be, Windows does. */
++        if (!DeleteFileW( source ))
++        {
++            DWORD attributes = GetFileAttributesW( source );
++
++            if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_READONLY)
++                && SetFileAttributesW( source, attributes & ~FILE_ATTRIBUTE_READONLY ) && !DeleteFileW( source ))
++                SetFileAttributesW( source, attributes );
++        }
++        return TRUE;
+     }
+ 
+     NtClose( source_handle );

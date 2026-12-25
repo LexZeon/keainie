@@ -69,6 +69,9 @@ installed and whose key path is there; it wrote every file and value again,
 over what the user had changed. REINSTALL=ALL does, but not over a file without
 a version that was modified after it was created ("Default File Versioning").
 
+A file that cannot be moved to \Config.Msi is copied there once. It was tried
+a thousand times, and each try left a copy.
+
 Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 ---
 --- a/dlls/msi/Makefile.in
@@ -2454,7 +2457,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      case MSIRUNMODE_ROLLBACK:
 --- a/dlls/msi/journal.c
 +++ b/dlls/msi/journal.c
-@@ -0,0 +1,741 @@
+@@ -0,0 +1,751 @@
 +/*
 + * What an installation has changed, to put it back when it fails or is cancelled
 + *
@@ -2622,6 +2625,15 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +    return backup_folder;
 +}
 +
++static BOOL delete_file( const WCHAR *path )
++{
++    DWORD attrs = GetFileAttributesW( path );
++
++    if (attrs == INVALID_FILE_ATTRIBUTES) return TRUE;
++    if (attrs & FILE_ATTRIBUTE_READONLY) SetFileAttributesW( path, FILE_ATTRIBUTE_NORMAL );
++    return DeleteFileW( path );
++}
++
 +/* Something is about to write to a file, or remove it. With copy the contents stay, to be changed. Without, the
 + * file is gone afterwards; if it is in use and cannot be moved it stays, too. */
 +BOOL msi_journal_file( MSIPACKAGE *package, const WCHAR *path, BOOL copy )
@@ -2632,8 +2644,8 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +    static LONG number;
 +    struct note *note;
 +    unsigned int i;
-+    DWORD attrs;
-+    BOOL ret = FALSE;
++    DWORD attrs, error;
++    BOOL ret = FALSE, tried = FALSE;
 +
 +    if (!journal) return TRUE;
 +    if ((attrs = GetFileAttributesW( path )) == INVALID_FILE_ATTRIBUTES)
@@ -2655,9 +2667,19 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +    {
 +        swprintf( backup, ARRAY_SIZE(backup), L"%s\\%x.rbf", folder, InterlockedIncrement( &number ) );
 +        if (GetFileAttributesW( backup ) != INVALID_FILE_ATTRIBUTES) continue;
-+        if (!copy) ret = MoveFileExW( path, backup, MOVEFILE_COPY_ALLOWED );
-+        if (!ret) ret = CopyFileW( path, backup, TRUE );
-+        if (!ret && GetLastError() != ERROR_FILE_EXISTS && GetLastError() != ERROR_ALREADY_EXISTS) break;
++        if (!copy && !tried)
++        {
++            tried = TRUE;
++            if ((ret = MoveFileExW( path, backup, MOVEFILE_COPY_ALLOWED ))) break;
++            /* what it may have left on the way to another volume is ours, not a name that is taken */
++            if (GetFileAttributesW( path ) != INVALID_FILE_ATTRIBUTES) delete_file( backup );
++        }
++        if ((ret = CopyFileW( path, backup, TRUE ))) break;
++        error = GetLastError();
++        if (error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS) continue;
++        delete_file( backup );
++        SetLastError( error );
++        break;
 +    }
 +    if (!ret)
 +    {
@@ -3019,15 +3041,6 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +}
 +
 +/* ---- going back ---- */
-+
-+static BOOL delete_file( const WCHAR *path )
-+{
-+    DWORD attrs = GetFileAttributesW( path );
-+
-+    if (attrs == INVALID_FILE_ATTRIBUTES) return TRUE;
-+    if (attrs & FILE_ATTRIBUTE_READONLY) SetFileAttributesW( path, FILE_ATTRIBUTE_NORMAL );
-+    return DeleteFileW( path );
-+}
 +
 +static BOOL bring_back( const WCHAR *from, const WCHAR *to )
 +{

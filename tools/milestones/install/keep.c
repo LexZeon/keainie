@@ -760,6 +760,43 @@ int main(int argc, char **argv)
         uninstall(L"卸", 1, L"", NEVER);
         state(L"卸完");
     }
+    if (wanted(17)) {
+        wchar_t folder[MAX_PATH], path[MAX_PATH], properties[MAX_PATH + 100];
+        begin(L"十七、装到另一个卷，那里先有用户的 a.txt", FALSE);
+        const wchar_t *volume = other_volume();
+        swprintf(folder, MAX_PATH, L"%ls\\捏捏留底", volume);
+        swprintf(path, MAX_PATH, L"%ls\\a.txt", folder);
+        for (int locked = 0; locked < 2; locked++) {
+            // 文档「MoveFileExW」的 MOVEFILE_COPY_ALLOWED：抄过去就算成了，原件删不删得掉不管
+            CreateDirectoryW(folder, NULL);
+            put(path, "move me");
+            if (locked) SetFileAttributesW(path, FILE_ATTRIBUTE_READONLY);
+            SetLastError(0);
+            BOOL moved = MoveFileExW(path, ROOT L"\\moved.txt", MOVEFILE_COPY_ALLOWED);
+            line(L"  MoveFileEx %ls：答 %d，错误 %lu", locked ? L"只读的" : L"平常的", moved, moved ? 0 : GetLastError());
+            look(L"原来那边", path);
+            look(L"挪过来的", ROOT L"\\moved.txt");
+            SetFileAttributesW(ROOT L"\\moved.txt", FILE_ATTRIBUTE_NORMAL);
+            DeleteFileW(ROOT L"\\moved.txt");
+        }
+        for (int locked = 0; locked < 2; locked++) for (int fails = 0; fails < 2; fails++) {
+            line(L"  --- %ls，%ls", locked ? L"只读的" : L"平常的", fails ? L"装到一半不成" : L"装得上");
+            CreateDirectoryW(folder, NULL);
+            put(path, "user a");
+            if (locked) SetFileAttributesW(path, FILE_ATTRIBUTE_READONLY);
+            swprintf(properties, MAX_PATH + 100, L"INSTALLDIR=\"%ls\"%ls", folder, fails ? L" FAIL=1" : L"");
+            install(L"装", 1, properties, NEVER);
+            look(L"a.txt", path);
+            line(L"  收着旧文件 %d 份", kept(L"C:") + kept(volume));
+            if (!fails) {
+                uninstall(L"卸", 1, L"", NEVER);
+                look(L"a.txt", path);
+                line(L"  收着旧文件 %d 份", kept(L"C:") + kept(volume));
+            }
+            SetFileAttributesW(path, FILE_ATTRIBUTE_NORMAL);
+            remove_tree(folder);
+        }
+    }
     begin(L"收拾", FALSE);
     remove_tree(ROOT);
     line(L"答完");
