@@ -1123,9 +1123,10 @@ fn a_request_on_the_move_can_still_be_ended() {
 /// 第二条连接随后也断了，断开着的不会又变成在等
 #[test]
 fn disconnecting_ends_the_ones_not_moved_yet() {
+    // 请求比管道活得长：没过的时候也好好地停
+    let calls = [Call::new(), Call::new()];
     let pair = listening_pipe("half moved", &duplex());
     let (there, theirs, name) = (hand_over(&pair), Pipes::default(), pair.name.clone());
-    let calls = [Call::new(), Call::new()];
     let [one, two] = calls.each_ref().map(|call| entrusted(&theirs, end(&there), call));
     drop(one);
     until(|| end(&there).connected() == Err(Status::PIPE_LISTENING));
@@ -1140,9 +1141,9 @@ fn disconnecting_ends_the_ones_not_moved_yet() {
 /// 有人连上两个都等到；已经有人连上了的答 C00000B2
 #[test]
 fn a_late_request_follows_the_one_that_moved() {
+    let calls = [Call::new(), Call::new(), Call::new(), Call::new()];
     let pair = listening_pipe("late", &duplex());
     let (there, theirs, name) = (hand_over(&pair), Pipes::default(), pair.name.clone());
-    let calls = [Call::new(), Call::new(), Call::new()];
     drop(entrusted(&theirs, end(&there), &calls[0]));
     until(|| end(&there).connected() == Err(Status::PIPE_LISTENING));
     let entrust = |call: &Call| {
@@ -1153,11 +1154,10 @@ fn a_late_request_follows_the_one_that_moved() {
     assert_eq!(entrust(&calls[1]), Ok(()));
     assert_eq!(end(&there).cancel(Some(calls[1].iosb()), None), 1);
     assert_eq!(calls[1].wait().0, CANCELLED);
-    let again = Call::new();
-    assert_eq!(entrust(&again), Ok(()));
+    assert_eq!(entrust(&calls[2]), Ok(()));
     let _client = theirs.open(&name, OPEN).unwrap();
-    assert_eq!([calls[0].wait().0, again.wait().0], [Status::SUCCESS; 2]);
-    assert_eq!(entrust(&calls[2]), Err(Status::PIPE_CONNECTED));
+    assert_eq!([calls[0].wait().0, calls[2].wait().0], [Status::SUCCESS; 2]);
+    assert_eq!(entrust(&calls[3]), Err(Status::PIPE_CONNECTED));
 }
 
 /// 收了场的不再搬：关了以后引擎才轮到的，不建新的一对、不换 fd。去问那边的时候这一端断开了的，不再托出去等，
