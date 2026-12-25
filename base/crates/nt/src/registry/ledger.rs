@@ -8,12 +8,16 @@
 //! 开着的句柄跟着自己那把键走，不跟着名字走（`renamed_*`、`gone_*`）。
 //!
 //! 易失的键也记在同一本上（文档「RegCreateKeyExW」的 REG_OPTION_VOLATILE：别的进程看得到，系统关了就没了）：环境里一个进程
-//! 都没有了、下一个头一个开的把账压短（[`Registry::digest`]）时丢掉。
+//! 都没有了、下一个头一个开的丢掉它们。
+//!
+//! 账长了压成一棵改动树（[`super::tree`]），接在账上当一笔（[`tree_entry`]）：开着的进程跳过它，新开的从它起、只照做它后面的。
 
 use super::*;
 
 /// 账本：放在哪、怎么锁由底座那边做（文件和共用内存）
 pub trait Ledger: Send + Sync + std::fmt::Debug {
+    /// 接上时先盖上的改动树（[`super::tree`]），从第几个字节起。[`Ledger::read`] 从它后面那一笔起
+    fn tree(&self) -> Option<(tree::Held, usize)>;
     /// 有没有没照做过的。每个读注册表的调用都问，要快
     fn behind(&self) -> bool;
     /// 拿着锁（几个进程里只有一个拿得到）：先把没照做过的一笔笔交给 `apply`，再叫 `change`，它答的那几笔记上。答记上没有
@@ -63,9 +67,14 @@ pub enum What {
 /// 一笔的开头：整笔多长、校验，各 4 个字节
 const HEAD: usize = 8;
 
-/// 半笔、坏了的认得出来就行（机器忽然没电），不防人
+/// 半笔、坏了的认得出来就行（机器忽然没电），不防人。八个字节一算：改动树几 MB 也要核对
 fn sum(bytes: &[u8]) -> u32 {
-    bytes.iter().fold(0x811c_9dc5, |sum: u32, &byte| (sum ^ u32::from(byte)).wrapping_mul(0x0100_0193))
+    const TIMES: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mix = |sum: u64, word: u64| (sum ^ word).wrapping_mul(TIMES).rotate_left(29);
+    let (words, rest) = bytes.as_chunks::<8>();
+    let sum = words.iter().fold(bytes.len() as u64, |sum, word| mix(sum, u64::from_le_bytes(*word)));
+    let sum = mix(rest.iter().fold(sum, |sum, &byte| mix(sum, u64::from(byte))), 0);
+    (sum ^ sum >> 32) as u32
 }
 
 /// 把整串账一笔笔拆开，交给 `each`；答好的到哪为止（后面的是半笔、坏的）
@@ -85,6 +94,38 @@ pub fn has_volatile(bytes: &[u8]) -> bool {
         found |= matches!(Entry::read(entry), Some(Entry { what: What::Create { volatile: true, .. }, .. }));
     });
     found
+}
+
+/// 改动树在自己那一笔里从第几个字节起：开头、时间、空的路径、种类
+const TREE_AT: usize = HEAD + 8 + 4 + 1;
+const TREE: u8 = 8;
+
+/// 把一棵改动树包成一笔
+pub fn tree_entry(tree: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(TREE_AT + tree.len());
+    out.resize(TREE_AT - 1, 0);
+    out.push(TREE);
+    out.extend_from_slice(tree);
+    seal(&mut out, 0);
+    out
+}
+
+/// `entry` 是包着改动树的一笔：树从第几个字节起
+pub fn tree_in(entry: &[u8]) -> Option<usize> {
+    (*entry.get(TREE_AT - 1)? == TREE).then_some(TREE_AT)
+}
+
+/// 开头写着这一笔多长：不核对，只用来跳过
+pub fn length(entry: &[u8]) -> Option<usize> {
+    Some(u32::from_le_bytes(entry.get(..4)?.try_into().ok()?) as usize)
+}
+
+/// 从 `start` 起是一笔，把开头的长度、校验填上
+fn seal(out: &mut [u8], start: usize) {
+    let length = (out.len() - start) as u32;
+    let check = sum(&out[start + HEAD..]);
+    out[start..start + 4].copy_from_slice(&length.to_le_bytes());
+    out[start + 4..start + HEAD].copy_from_slice(&check.to_le_bytes());
 }
 
 /// 开头那一笔，连着头
@@ -135,10 +176,7 @@ impl Entry {
                 data(out, descriptor);
             }
         }
-        let length = (out.len() - start) as u32;
-        let check = sum(&out[start + HEAD..]);
-        out[start..start + 4].copy_from_slice(&length.to_le_bytes());
-        out[start + 4..start + HEAD].copy_from_slice(&check.to_le_bytes());
+        seal(out, start);
     }
 
     /// [`split`] 交来的一笔。认不出来的（以后的底座写的）是 None
@@ -195,6 +233,9 @@ fn path_of(key: &Key) -> Vec<u16> {
 impl Registry {
     /// 接上账本，把上面记着的照做一遍。要在种子接好以后、程序碰注册表以前
     pub fn attach(&self, ledger: Box<dyn Ledger>) {
+        if let Some((tree, at)) = ledger.tree() {
+            self.lay_tree(tree, at);
+        }
         if self.ledger.set(ledger).is_ok() {
             self.fresh();
         }
@@ -413,80 +454,6 @@ impl Registry {
         }
         Ok(())
     }
-
-    /// 把账压短：和 `plain`（只接了种子、没照过账的一份）比，差在哪几处就记哪几笔，照做一遍还是现在的样子。易失的不要。
-    /// 只在没有别的进程时用：别的进程照的是旧的那一串
-    pub fn digest(&self, plain: &Registry) -> Vec<u8> {
-        let mut out = Vec::new();
-        differ(&self.root, Some(&plain.root), &mut Vec::new(), &mut out);
-        out
-    }
-}
-
-/// `key` 和种子里的 `plain`（没有的是 None）差在哪，记进 `out`。`path` 是它的路径
-fn differ(key: &Arc<Key>, plain: Option<&Arc<Key>>, path: &mut Vec<u16>, out: &mut Vec<u8>) {
-    let (written, children, whole) = {
-        let me = lock(key);
-        (me.written, me.children.clone(), me.touched || plain.is_none())
-    };
-    let old_children = plain.map_or(Vec::new(), |plain| lock(plain).children.clone());
-    let mut say = |path: &[u16], what: What| Entry { path: path.to_vec(), time: written, what }.write(out);
-    if whole {
-        let (me, old) = (lock(key), plain.map(|plain| lock(plain)));
-        if old.is_none() {
-            say(path, What::Create { class: key.class.clone(), volatile: false, link: me.link });
-        }
-        let before = old.as_ref().map_or(&[][..], |old| &old.values);
-        let named = |all: &[Value], name: &[u16]| all.iter().any(|value| same_name(&value.name, name));
-        // 列出来照先后次序（regshare.c 的 order_values）：种子里还在的照原来的次序，从头一个对不上的起都去掉再写一遍
-        let (gone, kept): (Vec<&Value>, Vec<&Value>) = before.iter().partition(|old| !named(&me.values, &old.name));
-        let in_order = kept.iter().zip(&me.values).take_while(|(old, new)| same_name(&old.name, &new.name)).count();
-        for value in gone.iter().chain(&kept[in_order..]) {
-            say(path, What::Unset(value.name.clone()));
-        }
-        for (i, value) in me.values.iter().enumerate() {
-            let same = i < in_order && kept[i].kind == value.kind && kept[i].data == value.data;
-            if !same {
-                say(path, What::Set { name: value.name.clone(), kind: value.kind, data: value.data.clone() });
-            }
-        }
-        let descriptor = key.security.handed();
-        if !descriptor.is_empty() {
-            say(path, What::Security(descriptor));
-        }
-    }
-    // 名字的大小写、类名改不了：不一样的是删了、改名走了以后另建的，整把重来
-    let find = |child: &Child, children: &[Child]| {
-        let at = children.binary_search_by(|c| c.folded.cmp(&child.folded)).ok()?;
-        let found = &children[at].key;
-        (found.class == child.key.class && found.name() == child.key.name()).then(|| Arc::clone(found))
-    };
-    let length = path.len();
-    let step = |path: &mut Vec<u16>, name: &[u16]| {
-        if length != 0 {
-            path.push(BACKSLASH);
-        }
-        path.extend_from_slice(name);
-    };
-    for gone in old_children.iter().filter(|gone| find(gone, &children).is_none()) {
-        step(path, &gone.key.name());
-        say(path, What::Delete);
-        path.truncate(length);
-    }
-    for child in &children {
-        let plain = find(child, &old_children);
-        let changed = {
-            let state = raw_lock(&child.key);
-            !state.volatile && (state.touched || state.below || plain.is_none())
-        };
-        if changed {
-            step(path, &child.key.name());
-            differ(&child.key, plain.as_ref(), path, out);
-            path.truncate(length);
-        }
-    }
-    // 最后才写时间：上面写值、建子键、删子键都动它
-    Entry { path: path.clone(), time: written, what: What::Written }.write(out);
 }
 
 #[cfg(test)]
@@ -509,6 +476,9 @@ mod tests {
         }
     }
     impl Ledger for Reader {
+        fn tree(&self) -> Option<(tree::Held, usize)> {
+            None
+        }
         fn behind(&self) -> bool {
             self.0 .0.lock().unwrap().len() != self.1.load(Ordering::Relaxed)
         }
@@ -543,11 +513,18 @@ mod tests {
         }
         let registry = Registry::new(USER);
         assert!(registry.attach_seed(first.to_seed().into(), 77));
+        registry.create_font_replacements_key(USER, 77);
         registry
     }
     fn process(book: &Book) -> Registry {
         let registry = plain();
         registry.attach(Box::new(Reader(book.clone(), AtomicUsize::new(0))));
+        registry
+    }
+    /// 接着一棵改动树的
+    fn from_tree(tree: Vec<u8>) -> Registry {
+        let registry = plain();
+        registry.lay_tree(Arc::new(tree), 0);
         registry
     }
     fn open(registry: &Registry, path: &str) -> Result<Arc<Key>, Status> {
@@ -667,7 +644,7 @@ mod tests {
         }
     }
 
-    /// 易失的：别的进程看得到；下面只能建易失的（regshare.c 的 volatile_）；压短时丢掉，不易失的留着
+    /// 易失的：别的进程看得到；下面只能建易失的（regshare.c 的 passing_）；还有别的进程时压短的也有它，都关了才丢掉
     #[test]
     fn volatile_keys_are_shared_but_not_kept() {
         let book = Book::default();
@@ -677,14 +654,37 @@ mod tests {
         assert_eq!(make(&b, r"\Gone\Stays", 0).unwrap_err(), Status::CHILD_MUST_BE_VOLATILE);
         make(&b, r"\Gone\Too", REG_OPTION_VOLATILE).unwrap();
         make(&b, r"\Stays", 0).unwrap();
-        let kept = b.digest(&plain());
-        let after = process(&Book(Arc::new(Mutex::new(kept))));
-        assert_eq!(vendor(&after, true), vendor(&b, false));
-        assert_eq!(open(&after, r"\Gone").unwrap_err(), Status::OBJECT_NAME_NOT_FOUND);
-        open(&after, r"\Stays").unwrap();
+        let whole = b.tree(&plain(), true);
+        assert!(tree::has_volatile(&whole));
+        let after = from_tree(whole);
+        assert_eq!(vendor(&after, true), vendor(&b, true));
+        // 没展开过的一整段里也要挑出来
+        a.fresh();
+        for from in [b, after, from_tree(a.tree(&plain(), true))] {
+            let kept = from.tree(&plain(), false);
+            assert!(!tree::has_volatile(&kept));
+            let after = from_tree(kept);
+            assert_eq!(vendor(&after, true), vendor(&from, false));
+            assert_eq!(open(&after, r"\Gone").unwrap_err(), Status::OBJECT_NAME_NOT_FOUND);
+            open(&after, r"\Stays").unwrap();
+        }
     }
 
-    /// 乱改一通：两个进程轮流来，几棵树一直一样；压短的账照做一遍，和一直开着的一样（连次序、时间），再压一次不变
+    /// 种子里的键删了、同名另建一把易失的：都关了以后是删了，不是种子里那把又回来
+    #[test]
+    fn a_volatile_key_in_place_of_a_seeded_one() {
+        let a = process(&Book::default());
+        a.delete(&open(&a, r"\Two").unwrap()).unwrap();
+        let path = wide(&format!(r"{HOME}\Two"));
+        a.create(None, &path, &[], 0, REG_OPTION_VOLATILE).unwrap();
+        for keep in [true, false] {
+            let after = from_tree(a.tree(&plain(), keep));
+            assert_eq!(vendor(&after, true), vendor(&a, keep));
+            assert_eq!(open(&after, r"\Two").is_ok(), keep);
+        }
+    }
+
+    /// 乱改一通：两个进程轮流来，几棵树一直一样；压成改动树、接上它的，和一直开着的一样（连次序、时间），再压一次不变
     #[test]
     fn short_and_long_ledgers_end_the_same() {
         let mut seed = 0x1234_5678_9abc_def1u64;
@@ -721,10 +721,17 @@ mod tests {
             let all = |r: &Registry, volatile| tell(&open(r, "").unwrap(), volatile, true);
             assert_eq!(all(&two[0], true), all(&two[1], true));
             assert_eq!(all(&process(&book), true), all(&two[0], true));
-            let short = Book(Arc::new(Mutex::new(two[0].digest(&plain()))));
-            let after = process(&short);
-            assert_eq!(all(&after, true), all(&two[0], false));
-            assert_eq!(after.digest(&plain()), *short.0.lock().unwrap());
+            for keep in [true, false] {
+                let short = two[0].tree(&plain(), keep);
+                assert_eq!(from_tree(short.clone()).tree(&plain(), keep), short, "没展开过的原样抄");
+                // 只展开几把，再压：展开过的重写、没展开过的抄，合起来还是那一棵
+                let some = from_tree(short.clone());
+                let _ =
+                    open(&some, ["", r"\One", r"\Two", r"\New\One"][roll(4) as usize]).map(|key| lock(&key).written);
+                assert_eq!(some.tree(&plain(), keep), short);
+                assert_eq!(all(&some, true), all(&two[0], keep));
+                assert_eq!(some.tree(&plain(), keep), short);
+            }
         }
         assert!(kinds.iter().all(|&n| n > 50), "每一种都要真的做成过：{kinds:?}");
     }
@@ -737,10 +744,15 @@ mod tests {
         a.set_value(&open(&a, r"\One\Deep").unwrap(), &wide("mine"), 1, &[9]).unwrap();
         make(&a, r"\One\Deep\Mine", 0).unwrap();
         a.delete(&open(&a, r"\Two").unwrap()).unwrap();
-        let fresh = Registry::new(USER);
-        fresh.attach(Box::new(Reader(book, AtomicUsize::new(0))));
-        assert_eq!(open(&fresh, r"\One\Deep").unwrap().value(&wide("mine")), Ok((1, vec![9])));
-        open(&fresh, r"\One\Deep\Mine").unwrap();
+        let [by_ledger, by_tree] = [(), ()].map(|()| Registry::new(USER));
+        by_ledger.attach(Box::new(Reader(book, AtomicUsize::new(0))));
+        by_tree.lay_tree(Arc::new(a.tree(&plain(), false)), 0);
+        for fresh in [by_ledger, by_tree] {
+            assert_eq!(open(&fresh, r"\One\Deep").unwrap().value(&wide("mine")), Ok((1, vec![9])));
+            open(&fresh, r"\One\Deep\Mine").unwrap();
+            // 新种子里有、程序没动过的看得到
+            assert_eq!(open(&fresh, r"\One\Deep").unwrap().value(&wide("y")).is_ok(), false);
+        }
     }
 
     /// 半笔、坏了的停在它前面，前面的都在；以后的底座多写的一种跳过去
@@ -767,5 +779,27 @@ mod tests {
             assert_eq!(split(&bad, |_| {}), first, "第 {at} 个字节坏了");
         }
         assert_eq!(split(&[0; 64], |_| {}), 0);
+        // 改动树那一笔：照着账做的跳过去；树坏在哪里都不崩
+        let a = process(&Book::default());
+        make(&a, r"\New", 0).unwrap();
+        a.set_value(&open(&a, r"\New").unwrap(), &wide("v"), 1, &[1; 40]).unwrap();
+        let (tree, whole) = (a.tree(&plain(), true), vendor(&a, true));
+        let entry = tree_entry(&tree);
+        assert_eq!((split(&entry, |_| {}), length(&entry)), (entry.len(), Some(entry.len())));
+        assert_eq!(entry[tree_in(&entry).unwrap()..], tree);
+        assert!(Entry::read(&entry).is_none() && tree_in(&bytes).is_none());
+        let after = plain();
+        after.lay_tree(Arc::new(entry), TREE_AT);
+        assert_eq!(vendor(&after, true), whole);
+        for at in 0..tree.len() {
+            let _ = from_tree(tree[..at].to_vec()).tree(&plain(), false);
+            for bit in [1, 0x80] {
+                let mut bad = tree.clone();
+                bad[at] ^= bit;
+                let bad = from_tree(bad);
+                tell(&bad.root, true, true);
+                bad.tree(&plain(), false);
+            }
+        }
     }
 }

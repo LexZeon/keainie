@@ -53,3 +53,4 @@ names.c	names/windows-2025.tsv	509	-lntdll
 chromium/appc.c	chromium/appc.windows-2025.txt	297	-ladvapi32
 glass.c	glass/windows-2025.tsv	61	-ldwmapi -lgdi32 -luser32
 chromium/loadlock.c	chromium/loadlock.windows-2025.txt	124	-
+regshare.c	regshare/windows-2025.tsv	43	-municode -ladvapi32

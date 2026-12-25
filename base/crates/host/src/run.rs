@@ -557,8 +557,8 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         crate::runtime_registry::save_when_done(seed);
     }
     let own_keys = |registry: &Registry| {
-        registry.create_fonts_key();
-        registry.create_font_replacements_key(&user);
+        registry.create_fonts_key(made);
+        registry.create_font_replacements_key(&user, made);
     };
     own_keys(&calls.registry);
     // 程序写的几个进程共用、留到下一次（ADR 0319）；登记时的不要，存进种子

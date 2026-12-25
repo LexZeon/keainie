@@ -19,6 +19,7 @@ use crate::names::key as fold;
 use crate::{Host, Object, Status};
 
 pub mod ledger;
+pub mod tree;
 
 /// 文档「Registry Key Security and Access Rights」
 pub const KEY_QUERY_VALUE: u32 = 0x1;
@@ -119,7 +120,7 @@ struct State {
     watches: Vec<Watch>,
     /// 种子里对应的那把键，还没展开（ADR 0262，[`lock`]）
     seed: Option<Seed>,
-    /// 账上动过它自己、动过它下面的（[`ledger`]）：压短账时只看这些
+    /// 程序动过它自己、动过它下面的（[`ledger`]）：摆改动树（[`tree`]）时只看这些
     touched: bool,
     below: bool,
 }
@@ -176,11 +177,13 @@ impl State {
     }
 }
 
-/// 种子（[`crate::seed`]）里的一把键：整串字节和它在里面的位置
-#[derive(Debug, Clone)]
+/// 还没展开的一把键
+#[derive(Debug)]
 struct Seed {
-    bytes: Arc<[u8]>,
-    at: usize,
+    /// 种子（[`crate::seed`]）里的：整串字节和它在里面的位置。程序自己建的没有
+    base: Option<(Arc<[u8]>, usize)>,
+    /// 程序改过的（[`tree`]），盖在种子上面
+    over: Option<tree::Over>,
     /// 什么时候建的：展开出来的键都说是那时写的，几个进程答的一样
     time: u64,
 }
@@ -275,28 +278,37 @@ fn raw_lock(key: &Key) -> MutexGuard<'_, State> {
 }
 
 fn grow(key: &Key, state: &mut State, seed: &Seed) {
+    if let Some((bytes, at)) = &seed.base {
+        grow_base(key, state, bytes, *at, seed.time);
+    }
+    if let Some(over) = &seed.over {
+        tree::lay(key, state, over);
+    }
+}
+
+fn grow_base(key: &Key, state: &mut State, seed: &Arc<[u8]>, at: usize, time: u64) {
     // 坏的种子读不出来：当它没有
-    let Some(node) = crate::seed::read(&seed.bytes, seed.at) else { return };
+    let Some(node) = crate::seed::read(seed, at) else { return };
     for (name, kind, data) in node.values {
         if !state.values.iter().any(|v| same_name(&v.name, &name)) {
             state.values.push(Value { name, kind, data: data.to_vec() });
         }
     }
     for at in node.children {
-        let Some(name) = crate::seed::name(&seed.bytes, at) else { continue };
-        let child_seed = Seed { bytes: Arc::clone(&seed.bytes), at, time: seed.time };
+        let Some(name) = crate::seed::name(seed, at) else { continue };
+        let child_seed = Seed { base: Some((Arc::clone(seed), at)), over: None, time };
         let folded = fold(&name);
         match state.children.binary_search_by(|c| c.folded.cmp(&folded)) {
             Ok(found) => {
                 let mut child = raw_lock(&state.children[found].key);
                 if child.seed.is_none() && !child.deleted {
-                    (child.written, child.seed) = (seed.time, Some(child_seed));
+                    (child.written, child.seed) = (time, Some(child_seed));
                 }
             }
             Err(at) => {
                 let child = Key::new(&name, &[], key.this.clone(), false, false);
                 let mut new = raw_lock(&child);
-                (new.written, new.seed) = (seed.time, Some(child_seed));
+                (new.written, new.seed) = (time, Some(child_seed));
                 drop(new);
                 state.children.insert(at, Child { folded, key: child });
             }
@@ -865,7 +877,8 @@ impl Registry {
     pub fn attach_seed(&self, bytes: Arc<[u8]>, time: u64) -> bool {
         let fits = crate::seed::read(&bytes, 0).is_some_and(|root| same_name(&root.name, &self.root.name()));
         if fits {
-            raw_lock(&self.root).seed = Some(Seed { bytes, at: 0, time });
+            let mut root = raw_lock(&self.root);
+            (root.written, root.seed) = (time, Some(Seed { base: Some((bytes, 0)), over: None, time }));
         }
         fits
     }
@@ -898,17 +911,17 @@ impl Registry {
     }
 
     /// 先摆一把空的字体键（[`Key::is_fonts`]）：里面的几百条等程序真打开它才填，可是列上一层的子键、一层层打开的都要有它。
-    /// 上几层没有（种子没接上）就不建
-    pub fn create_fonts_key(&self) {
-        let _ = self.create(None, &wide(FONTS_KEY), &[], 0, 0);
+    /// 上几层没有（种子没接上）就不建。每个进程自己摆，不算程序写的，都说是 `time` 建的
+    pub fn create_fonts_key(&self, time: u64) {
+        let _ = self.create_here(None, &wide(FONTS_KEY), &[], 0, 0, time);
     }
 
     /// 也先摆一把空的换名单（[`Key::is_font_replacements`]），`user` 是这个用户的 SID。上面几层没有就一层层建
-    pub fn create_font_replacements_key(&self, user: &str) {
+    pub fn create_font_replacements_key(&self, user: &str, time: u64) {
         let mut path = format!("\\REGISTRY\\USER\\{user}");
         for part in REPLACEMENTS_KEY.split('\\').skip(1) {
             path = format!("{path}\\{part}");
-            let _ = self.create(None, &wide(&path), &[], 0, 0);
+            let _ = self.create_here(None, &wide(&path), &[], 0, 0, time);
         }
     }
 
@@ -1054,7 +1067,7 @@ mod tests {
     #[test]
     fn the_font_replacements_key_is_known() {
         let r = Registry::new(USER);
-        r.create_font_replacements_key(USER);
+        r.create_font_replacements_key(USER, 0);
         let user = open(&r, None, &format!("\\Registry\\User\\{USER}")).unwrap();
         let key = open(&r, Some(&user), "Software\\Wine\\Fonts\\Replacements").unwrap();
         assert!(key.is_font_replacements() && !key.is_fonts());
@@ -1077,7 +1090,7 @@ mod tests {
         }
         make(r"\REGISTRY\MACHINE\SOFTWARE\Classes\CLSID\{one}", 0).set_value(&wide("名字"), 3, &[1, 2, 3]).unwrap();
         make(r"\REGISTRY\MACHINE\SOFTWARE\Classes\gone", REG_OPTION_VOLATILE);
-        r.create_font_replacements_key(USER);
+        r.create_font_replacements_key(USER, 0);
         assert!(again.attach_seed(r.to_seed().into(), 0));
         let one = open(&again, None, r"\Registry\Machine\Software\Classes\CLSID\{ONE}").unwrap();
         let answer = one.query_value(&wide("名字"), KEY_VALUE_PARTIAL_INFORMATION).unwrap();
@@ -1407,7 +1420,7 @@ mod tests {
     #[test]
     fn filling_is_not_a_change() {
         let r = Registry::new(USER);
-        r.create_fonts_key();
+        r.create_fonts_key(0);
         assert!(open(&r, None, FONTS_KEY).is_err(), "上几层没有就不建");
         let (above, _) = r.create(None, &wide("\\Registry\\Machine\\Software\\K"), &[], 0, 0).unwrap();
         let (k, _) = r.create(Some(&above), &wide("Fonts"), &[], 0, 0).unwrap();
