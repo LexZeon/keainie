@@ -461,6 +461,9 @@ pub struct Space<P: Pages> {
     /// 程序再要同一个地址照样要得到；程序看来是空的（查不到它，[`Space::query`] 只看 `regions`）。
     /// 不指定地址的再要先从这里挑（[`Space::spare_room`]），占着的才不会越攒越多。只在拿着 `regions` 的锁时动。
     spare: Mutex<BTreeMap<u64, u64>>,
+    /// 底座挑的一块用不满最后一格时剩下的尾巴，开头（就是那块的结尾）→ 结尾（[`Space::keep_tail`]）。那块放掉时接回 `spare`；
+    /// 不混在 `spare` 里：一块一条，挑地方时要一条条看过去，块多了越来越慢。两把锁都要时先 `spare`
+    tails: Mutex<BTreeMap<u64, u64>>,
     /// 不给地址的从低处挑起（[`Space::follow_exe`]）
     low_first: AtomicBool,
     /// 不给地址时最高到哪里（[`Space::follow_exe`]）
@@ -548,6 +551,7 @@ impl<P: Pages> Space<P> {
             pages,
             kept: Mutex::default(),
             spare: Mutex::default(),
+            tails: Mutex::default(),
             low_first: AtomicBool::new(false),
             ceiling: AtomicU64::new(HIGHEST),
             locked: extra::Locked::default(),
@@ -904,7 +908,7 @@ impl<P: Pages> Space<P> {
             Some(_) => None,
             None => {
                 let at = self.anywhere(mac_size, call.top_down)?;
-                self.pages.map_over(at, mac_size, section.source(), offset)
+                self.map_picked(at, mac_size, section.source(), offset)
             }
         };
         // 最后一个 Mac 页不能和别的块合用：那里要么是映射来的，要么不是
@@ -934,7 +938,7 @@ impl<P: Pages> Space<P> {
                     let start = low.and_then(|low| {
                         let start = match low {
                             // 挑好的已经占着了（[`Space::find_low`]），直接盖上去
-                            Some(at) => self.pages.map_over(at, mac_size, section.source(), offset),
+                            Some(at) => self.map_picked(at, mac_size, section.source(), offset),
                             None => map(None),
                         };
                         start.ok_or(Status::NO_MEMORY)
@@ -1365,8 +1369,24 @@ impl<P: Pages> Space<P> {
     fn keep_tail(&self, at: u64, size: u64) {
         let tail = at + size..up(at + size, GRANULARITY);
         if !tail.is_empty() {
-            self.keep_spare(&tail);
+            self.tails().insert(tail.start, tail.end);
         }
+    }
+
+    fn tails(&self) -> MutexGuard<'_, BTreeMap<u64, u64>> {
+        self.tails.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// 盖到自己挑好的地方上。盖不上的那块已经还给 Mac 了，尾巴没有主人，算放掉的
+    fn map_picked(&self, at: u64, size: u64, source: &P::Source, offset: u64) -> Option<u64> {
+        let got = self.pages.map_over(at, size, source, offset);
+        if got.is_none() {
+            let tail = self.tails().remove(&(at + size));
+            if let Some(end) = tail {
+                self.keep_spare(&(at + size..end));
+            }
+        }
+        got
     }
 
     /// 向 Mac 多要一些，从里面挑对齐的一段，两头留着给以后用（[`Space::keep_spare`]）
@@ -1684,16 +1704,20 @@ impl<P: Pages> Space<P> {
         let own = self.pages.own();
         let kept = self.kept();
         let spare = self.spare();
+        let tails = self.tails();
         // `at` 在自己留着的里头的，那一段到哪
         let mine = |at: u64| {
             let others =
                 kept.iter().map(|(kept, _)| kept).chain([&own]).find(|one| one.contains(&at)).map(|one| one.end);
-            others.or_else(|| spare.range(..=at).next_back().map(|(_, &end)| end).filter(|&end| end > at))
+            let holds =
+                |held: &BTreeMap<u64, u64>| held.range(..=at).next_back().map(|(_, &end)| end).filter(|&end| end > at);
+            others.or_else(|| holds(&spare)).or_else(|| holds(&tails))
         };
         // `at` 以后头一段自己留着的从哪起
         let next_mine = |at: u64| {
             let others = kept.iter().map(|(kept, _)| kept.start).chain([own.start]).filter(|start| *start > at);
-            others.chain(spare.range(at + 1..).next().map(|(&start, _)| start)).min().unwrap_or(u64::MAX)
+            let first = |held: &BTreeMap<u64, u64>| held.range(at + 1..).next().map(|(&start, _)| start);
+            others.chain(first(&spare)).chain(first(&tails)).min().unwrap_or(u64::MAX)
         };
         let mut found: Option<Range<u64>> = None;
         let mut at = range.start;
@@ -1799,6 +1823,9 @@ impl<P: Pages> Space<P> {
                 spare.remove(&before);
                 start = before;
             }
+        }
+        if let Some(tail_end) = self.tails().remove(&end) {
+            end = tail_end;
         }
         if let Some(after_end) = spare.remove(&end) {
             end = after_end;
@@ -2328,8 +2355,16 @@ mod tests {
             let regions = self.lock();
             let real = self.pages.pages.borrow();
             let spare = self.spare();
-            let in_spare = |at: u64| spare.range(..=at).next_back().is_some_and(|(_, end)| at < *end);
-            for (start, end) in spare.iter() {
+            let tails = self.tails();
+            let within =
+                |held: &BTreeMap<u64, u64>, at| held.range(..=at).next_back().is_some_and(|(_, end)| at < *end);
+            let in_spare = |at: u64| within(&spare, at) || within(&tails, at);
+            // 尾巴紧跟着一块还在的（Mac 的页大时隔着不满一页），到格子的边为止
+            for (start, end) in tails.iter() {
+                let owner = regions.range(..*start).next_back().map(|(_, r)| up(r.end, self.pages.page));
+                assert_eq!((owner, up(*start, GRANULARITY)), (Some(*start), *end), "没有主人的尾巴 {start:#x}");
+            }
+            for (start, end) in spare.iter().chain(tails.iter()) {
                 assert!(check_free(&regions, &(*start..*end)).is_ok(), "留着的 {start:#x} 程序在用");
                 for page in (down(*start, self.pages.page)..*end).step_by(self.pages.page as usize) {
                     assert!(real.contains_key(&page), "留着的 {page:#x} Mac 那边没占着");
@@ -2725,6 +2760,8 @@ mod tests {
             assert_eq!(s.pages.reserve(Some(up(view.end, page)), page), None);
             s.unmap_view(view.start).unwrap();
             empty(&s, view.start);
+            s.pages.refuse_views.set(true);
+            assert_eq!(s.map_view(&section(0x1_2000, PAGE_READWRITE, false), call), Err(Status::NO_MEMORY));
             s.consistent();
         }
     }
