@@ -38,6 +38,16 @@ mono_wide_2	gdi=1 indices=1 dwrite=1
 mono_wide_3	gdi=1 indices=1 dwrite=1
 mono_wide_4	gdi=1 indices=1 dwrite=1
 mono_wide_5	gdi=1 indices=1 dwrite=1
+mono_symbol_0	wingdings=59.0 webdings=48.0
+mono_symbol_1	wingdings=16.0 webdings=16.0
+mono_symbol_2	wingdings=16.0 webdings=16.0
+mono_symbol_3	wingdings=65.0 webdings=64.0
+mono_symbol_4	wingdings=145.3 webdings=112.0
+mono_symbol_5	wingdings=132.0 webdings=112.0
+mono_hidden_0	same=1
+mono_hidden_1	same=1
+mono_hidden_2	same=1
+mono_hidden_3	same=1
 mono_turned_0_0	flat=1 leaning=1 world=1
 mono_turned_0_1	flat=1 leaning=1 world=1
 mono_turned_0_2	flat=1 leaning=1 world=1

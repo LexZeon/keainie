@@ -163,6 +163,20 @@ int main(void)
         printf("info_mono_wide_%d\tgdi=%.0f,%.0f indices=%.0f dwrite=%.1f,%.1f\n", i, here, there, index, layout, other);
     }
 
+    // DirectWrite：符号字体里没有的字不到别的字体里找，画它自己的「没有这个字」；看不见的字（FE0F、ZWJ）没有字形也不占地方
+    for (i = 0; i < 6; ++i)
+    {
+        static const WCHAR *const odd[] = {L"1\xfe0f\x20e3", L"\x2764\xfe0f", L"\x2764", L"a\xfe0f\x200d" L"b", L"1 2 \x4e2d", L"5 \xd83d\xde00 7"};
+        printf("mono_symbol_%d\twingdings=%.1f webdings=%.1f\n", i, wide_dwrite(L"Wingdings", odd[i]), wide_dwrite(L"Webdings", odd[i]));
+    }
+    for (i = 0; i < 4; ++i)
+    {
+        static const WCHAR *const hidden[] = {L"a\xfe0f\x200d" L"b", L"a\xfe00" L"b", L"a\x2060" L"b", L"\x200e" L"ab"};
+        float seen = wide_dwrite(L"Segoe UI", hidden[i]), letters = wide_dwrite(L"Segoe UI", L"ab");
+        printf("mono_hidden_%d\tsame=%d\n", i, near_enough(seen, letters));
+        printf("info_mono_hidden_%d\t%.1f %.1f\n", i, seen, letters);
+    }
+
     for (f = 0; f < 3; ++f)
         for (i = 0; i < (int)(sizeof marks / sizeof *marks); ++i)
         {

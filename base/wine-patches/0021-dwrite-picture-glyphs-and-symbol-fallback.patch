@@ -24,13 +24,20 @@ the symbols. The ranges are what Windows Server 2025 answers from
 IDWriteFontFallback::MapCharacters(). Only the first family of an entry
 was ever tried with the right length, that is fixed too.
 
+Text in Segoe UI Emoji takes its letters, digits and spaces from Segoe
+UI: they are as wide as pictures in the font of macOS, or not there. The
+icons of Segoe UI Symbol end at U+E2FE. A symbol font is not replaced by
+another one for characters it does not have, and characters that are not
+supposed to be seen (variation selectors, joiners) take no space and are
+not a box when the font does not have them.
+
 Direct2D gave up on a run when DirectWrite answered DWRITE_E_NOCOLOR,
 which is what the old interface answers for a font of pictures. It draws
 the run without colours now. Drawing the pictures with Direct2D is still
 missing.
 
-tools/nt-answers/glyphs/sbix.c, families.c, seen.c and mono.c have the
-questions and what Windows Server 2025 answers.
+tools/nt-answers/glyphs/sbix.c, families.c, seen.c, mono.c and
+broken.c have the questions and what Windows Server 2025 answers.
 
 Goes on top of 0010. Not applied by scripts/build-wine.sh yet, like the
 other patches here. dwrite.dll, dwrite.so and d2d1.dll change.
@@ -218,11 +225,19 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  static HRESULT WINAPI fontfallback_MapCharacters(IDWriteFontFallback1 *iface, IDWriteTextAnalysisSource *source,
          UINT32 position, UINT32 length, IDWriteFontCollection *basecollection, const WCHAR *basefamily,
          DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STYLE style, DWRITE_FONT_STRETCH stretch, UINT32 *mapped_length,
-@@ -2637,6 +2727,19 @@
+@@ -2637,6 +2727,27 @@
          if (SUCCEEDED(create_matching_font(basecollection, basefamily, weight, style, stretch,
                  &IID_IDWriteFont, (void **)&font)))
          {
 +            IDWriteFont3 *letters;
++
++            /* Nothing else is used for characters that a symbol font does not have. */
++            if (IDWriteFont3_IsSymbolFont(font) && IDWriteFont3_HasCharacter(font, 0xf031))
++            {
++                *mapped_length = length;
++                *ret_font = (IDWriteFont *)font;
++                return S_OK;
++            }
 +
 +            /* ASCII characters of Segoe UI Emoji are as wide as the ones of Segoe UI. What stands in for it when it's
 +               not installed has no letters, and its digits and spaces are as wide as pictures. */
@@ -238,7 +253,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
              if ((*mapped_length = fallback_font_get_supported_length(font, source, position, length)))
              {
                  *ret_font = (IDWriteFont *)font;
-@@ -2645,6 +2748,19 @@
+@@ -2645,6 +2756,19 @@
              }
              IDWriteFont3_Release(font);
          }
@@ -258,7 +273,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      }
  
      return fallback_map_characters(fallback, source, position, length, weight, style, stretch, ret_font, mapped_length, scale);
-@@ -3086,8 +3202,8 @@
+@@ -3086,8 +3210,8 @@
      IDWriteFontFallbackBuilder *builder_iface;
      unsigned int range_count, families_count;
      IDWriteFactory7 *factory = param;
@@ -1803,7 +1818,20 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          mc.match_func = opentype_match_coverage_func;
          mc.backtrack_offset = subtable_offset;
          mc.lookahead_offset = subtable_offset;
-@@ -6142,6 +6359,7 @@
+@@ -6102,6 +6319,12 @@
+         }
+         if (opentype_is_zero_width(codepoint))
+             context->u.buffer.glyph_props[g].isZeroWidthSpace = 1;
++        /* Characters that are not supposed to be seen don't show up as a missing glyph. */
++        if ((context->glyph_infos[g].props & GLYPH_PROP_IGNORABLE) && !context->u.buffer.glyphs[g])
++        {
++            context->u.buffer.glyphs[g] = font->get_glyph(context->cache->context, ' ');
++            context->u.buffer.glyph_props[g].isZeroWidthSpace = 1;
++        }
+ 
+         context->u.buffer.glyph_props[g].components = 1;
+         context->glyph_count++;
+@@ -6142,6 +6365,7 @@
      BOOL ret;
  
      context->nesting_level_left = SHAPE_MAX_NESTING_LEVEL;
@@ -1811,7 +1839,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      context->u.buffer.apply_context_lookup = opentype_layout_apply_gsub_context_lookup;
      opentype_layout_collect_lookups(context, script_index, language_index, features, context->table, &lookups);
  
-@@ -6301,7 +6519,7 @@
+@@ -6301,7 +6525,7 @@
  
          format = table_read_be_word(gsub, subtable_offset);
  
@@ -1820,7 +1848,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
              break;
  
          coverage = table_read_be_word(gsub, subtable_offset + 2);
-@@ -6366,7 +6584,7 @@
+@@ -6366,7 +6590,7 @@
  
          format = table_read_be_word(gpos, subtable_offset);
  
@@ -1829,7 +1857,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
              break;
  
          coverage = table_read_be_word(gpos, subtable_offset + 2);
-@@ -6439,7 +6657,7 @@
+@@ -6439,7 +6663,7 @@
          {
              if (lookup_is_glyph_match(context, j, lookup->flags))
              {
@@ -1838,7 +1866,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
                      ++applies;
                  feature_applies[j] |= is_covered;
              }
-@@ -6675,21 +6893,15 @@
+@@ -6675,21 +6899,15 @@
  
              if (subtable->version == 0 && GET_BE_WORD(subtable->coverage) & 1)
              {
