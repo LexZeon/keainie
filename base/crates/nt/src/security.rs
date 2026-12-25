@@ -231,6 +231,10 @@ impl Acl {
     pub(crate) fn allowing(entries: &[(u32, &Sid)]) -> Acl {
         Acl::new(entries.iter().map(|&(mask, sid)| Ace::new(ALLOWED, mask, sid)).collect())
     }
+    /// 最后多一条准 `sid` 的
+    pub(crate) fn allow(&mut self, mask: u32, sid: &Sid) {
+        self.aces.push(Ace::new(ALLOWED, mask, sid));
+    }
     /// 从程序的内存里读
     pub fn read(memory: &impl Memory, at: u64) -> Result<Acl, Status> {
         let read = |len: usize| {

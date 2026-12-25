@@ -833,6 +833,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtCompareTokens" => Self::compare_tokens,
             "NtDuplicateToken" => Self::duplicate_token,
             "NtFilterToken" => Self::filter_token,
+            "NtCreateLowBoxToken" => Self::box_token,
             "NtImpersonateAnonymousToken" => Self::impersonate_anonymous,
             "NtOpenThreadToken" => Self::open_thread_token,
             "NtOpenThreadTokenEx" => Self::open_thread_token_ex,

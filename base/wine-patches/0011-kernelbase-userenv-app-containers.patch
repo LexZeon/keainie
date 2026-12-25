@@ -1,0 +1,806 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase, userenv, advapi32: Run processes in app containers.
+
+The functions to make, find and delete an app container profile, and
+the ones that turn its name into a SID, did not exist. A program that
+delay-loads them gets an exception nobody expects: Firefox asks for a
+container when it starts the process that decodes protected media, for
+any mp4 with sound, and the whole browser was gone.
+
+userenv gets CreateAppContainerProfile(), DeleteAppContainerProfile(),
+DeriveAppContainerSidFromAppContainerName() and
+GetAppContainerFolderPath(); kernelbase gets the SID functions behind
+them, DeriveCapabilitySidsFromName() and
+GetAppContainerNamedObjectPath(). CreateProcess() understands
+PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES and
+PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY: the new process
+gets a token from NtCreateLowBoxToken() and LOCALAPPDATA, TEMP and TMP
+below AppData\Local\Packages, like on Windows. A container's SID is
+the SHA-256 of the lower case name; the numbers, the errors and the
+environment are what Windows Server 2025 answers
+(tools/nt-answers/chromium/appc.c).
+
+SetNamedSecurityInfo() and SetSecurityInfo() pass a mandatory label on
+instead of dropping it, the folders of a container are marked with one.
+
+Wine's own ntdll and server do not know NtCreateLowBoxToken(): with
+them CreateProcess() fails for a container. Like the other patches
+here it is only for the base.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/include/userenv.h
++++ b/include/userenv.h
+@@ -79,12 +79,16 @@
+ extern "C" {
+ #endif
+ 
++USERENVAPI HRESULT WINAPI CreateAppContainerProfile(PCWSTR,PCWSTR,PCWSTR,PSID_AND_ATTRIBUTES,DWORD,PSID*);
+ USERENVAPI BOOL WINAPI CreateEnvironmentBlock(LPVOID*,HANDLE,BOOL);
++USERENVAPI HRESULT WINAPI DeleteAppContainerProfile(PCWSTR);
++USERENVAPI HRESULT WINAPI DeriveAppContainerSidFromAppContainerName(PCWSTR,PSID*);
+ USERENVAPI BOOL WINAPI DestroyEnvironmentBlock(LPVOID);
+ USERENVAPI HANDLE WINAPI EnterCriticalPolicySection(BOOL);
+ USERENVAPI BOOL WINAPI ExpandEnvironmentStringsForUserA(HANDLE,LPCSTR,LPSTR,DWORD);
+ USERENVAPI BOOL WINAPI ExpandEnvironmentStringsForUserW(HANDLE,LPCWSTR,LPWSTR,DWORD);
+ #define                ExpandEnvironmentStringsForUser WINELIB_NAME_AW(ExpandEnvironmentStringsForUser)
++USERENVAPI HRESULT WINAPI GetAppContainerFolderPath(PCWSTR,PWSTR*);
+ USERENVAPI DWORD WINAPI GetAppliedGPOListW(DWORD,LPCWSTR,PSID,GUID*,PGROUP_POLICY_OBJECTW*);
+ USERENVAPI DWORD WINAPI GetAppliedGPOListA(DWORD,LPCSTR,PSID,GUID*,PGROUP_POLICY_OBJECTA*);
+ #define                 GetAppliedGPOList WINELIB_NAME_AW(GetAppliedGPOList)
+--- a/include/winnt.h
++++ b/include/winnt.h
+@@ -5089,6 +5089,13 @@
+   DWORD Policy;
+ } TOKEN_MANDATORY_POLICY, *PTOKEN_MANDATORY_POLICY;
+ 
++typedef struct _SECURITY_CAPABILITIES {
++  PSID                AppContainerSid;
++  PSID_AND_ATTRIBUTES Capabilities;
++  DWORD               CapabilityCount;
++  DWORD               Reserved;
++} SECURITY_CAPABILITIES, *PSECURITY_CAPABILITIES, *LPSECURITY_CAPABILITIES;
++
+ typedef struct _TOKEN_APPCONTAINER_INFORMATION {
+   PSID TokenAppContainer;
+ } TOKEN_APPCONTAINER_INFORMATION, * PTOKEN_APPCONTAINER_INFORMATION;
+--- a/dlls/kernelbase/Makefile.in
++++ b/dlls/kernelbase/Makefile.in
+@@ -1,7 +1,8 @@
+ EXTRADEFS = -DWINBASEAPI= -DWINADVAPI= -DWINUSERAPI= -DWINSHLWAPI=
+ MODULE    = kernelbase.dll
+ IMPORTLIB = kernelbase
+-IMPORTS   = uuid ntdll
++IMPORTS   = $(TOMCRYPT_PE_LIBS) uuid ntdll
++EXTRAINCL = $(TOMCRYPT_PE_CFLAGS)
+ 
+ EXTRADLLFLAGS = -nodefaultlibs -nostartfiles
+ i386_EXTRADLLFLAGS = -Wl,--image-base,0x7b000000
+--- a/dlls/kernelbase/kernelbase.h
++++ b/dlls/kernelbase/kernelbase.h
+@@ -38,6 +38,9 @@
+ extern void init_locale( HMODULE module );
+ extern void init_console(void);
+ extern BOOL is_console_handle( HANDLE );
++extern HRESULT WINAPI AppContainerLookupMoniker( PSID sid, WCHAR **moniker );
++extern void WINAPI AppContainerFreeMemory( void *ptr );
++extern BOOL WINAPI CreateAppContainerToken( HANDLE token, SECURITY_CAPABILITIES *caps, HANDLE *ret );
+ 
+ extern const WCHAR windows_dir[];
+ extern const WCHAR system_dir[];
+--- a/dlls/kernelbase/kernelbase.spec
++++ b/dlls/kernelbase/kernelbase.spec
+@@ -36,12 +36,12 @@
+ @ stdcall AllocateLocallyUniqueId(ptr)
+ @ stdcall AllocateUserPhysicalPages(long ptr ptr)
+ @ stdcall AllocateUserPhysicalPagesNuma(long ptr ptr long)
+-# @ stub AppContainerDeriveSidFromMoniker
+-# @ stub AppContainerFreeMemory
++@ stdcall AppContainerDeriveSidFromMoniker(wstr ptr)
++@ stdcall AppContainerFreeMemory(ptr)
+ # @ stub AppContainerLookupDisplayNameMrtReference
+-# @ stub AppContainerLookupMoniker
+-# @ stub AppContainerRegisterSid
+-# @ stub AppContainerUnregisterSid
++@ stdcall AppContainerLookupMoniker(ptr ptr)
++@ stdcall AppContainerRegisterSid(ptr wstr wstr)
++@ stdcall AppContainerUnregisterSid(ptr)
+ # @ stub AppPolicyGetClrCompat
+ # @ stub AppPolicyGetCreateFileAccess
+ # @ stub AppPolicyGetLifecycleManagement
+@@ -177,7 +177,7 @@
+ @ stdcall CopySid(long ptr ptr)
+ # @ stub CouldMultiUserAppsBehaviorBePossibleForPackage
+ @ stdcall CreateActCtxW(ptr)
+-# @ stub CreateAppContainerToken
++@ stdcall CreateAppContainerToken(ptr ptr ptr)
+ @ stdcall CreateBoundaryDescriptorW(wstr long)
+ @ stdcall CreateConsoleScreenBuffer(long long ptr long ptr)
+ @ stdcall CreateDirectoryA(str ptr)
+@@ -420,7 +420,7 @@
+ # @ stub GetAdjustObjectAttributesForPrivateNamespaceRoutine
+ # @ stub GetAlternatePackageRoots
+ # @ stub GetAppContainerAce
+-# @ stub GetAppContainerNamedObjectPath
++@ stdcall GetAppContainerNamedObjectPath(ptr ptr long ptr ptr)
+ # @ stub GetAppDataFolder
+ # @ stub GetAppModelVersion
+ # @ stub GetApplicationRecoveryCallback
+--- a/dlls/kernelbase/process.c
++++ b/dlls/kernelbase/process.c
+@@ -582,8 +582,83 @@
+     memcpy( ret + pos + ARRAY_SIZE(extra) - 1, end, (len - pos + 1) * sizeof(WCHAR) );
+     TRACE( "added --in-process-gpu for %s\n", debugstr_w(base) );
+     return ret;
++}
++
++/**********************************************************************
++ *           create_container_env
++ *
++ * A process in an app container gets the folders of the container in LOCALAPPDATA, TEMP and TMP.
++ */
++static NTSTATUS create_container_env( PSID sid, const void *env, DWORD flags, WCHAR **ret )
++{
++    static const WCHAR * const names[] = { L"TEMP", L"TMP", L"LOCALAPPDATA" };
++    UNICODE_STRING name, value;
++    WCHAR *moniker, *block, *path;
++    SIZE_T len, i;
++    NTSTATUS status;
++    HRESULT hr;
++
++    if ((hr = AppContainerLookupMoniker( sid, &moniker )))
++        return hr == E_OUTOFMEMORY ? STATUS_NO_MEMORY : STATUS_OBJECT_NAME_NOT_FOUND;
++
++    if (!env) status = RtlCreateEnvironment( TRUE, &block );
++    else if (flags & CREATE_UNICODE_ENVIRONMENT)
++    {
++        const WCHAR *p = env;
++        while (*p) p += lstrlenW( p ) + 1;
++        len = p + 1 - (const WCHAR *)env;
++        block = RtlAllocateHeap( GetProcessHeap(), 0, len * sizeof(WCHAR) );
++        if (block) memcpy( block, env, len * sizeof(WCHAR) );
++        status = block ? STATUS_SUCCESS : STATUS_NO_MEMORY;
++    }
++    else
++    {
++        const char *p = env;
++        while (*p) p += strlen( p ) + 1;
++        len = MultiByteToWideChar( CP_ACP, 0, env, p + 1 - (const char *)env, NULL, 0 );
++        block = RtlAllocateHeap( GetProcessHeap(), 0, len * sizeof(WCHAR) );
++        if (block) MultiByteToWideChar( CP_ACP, 0, env, p + 1 - (const char *)env, block, len );
++        status = block ? STATUS_SUCCESS : STATUS_NO_MEMORY;
++    }
++
++    len = 32768 + lstrlenW( moniker ) + 64;
++    path = RtlAllocateHeap( GetProcessHeap(), HEAP_ZERO_MEMORY, len * sizeof(WCHAR) );
++    if (!path && !status)
++    {
++        RtlDestroyEnvironment( block );
++        status = STATUS_NO_MEMORY;
++    }
++    if (!status)
++    {
++        /* below the folder that the new process would have had without a container */
++        RtlInitUnicodeString( &name, L"LOCALAPPDATA" );
++        value.Buffer = path;
++        value.Length = 0;
++        value.MaximumLength = 32767 * sizeof(WCHAR);
++        if (RtlQueryEnvironmentVariable_U( block, &name, &value ))
++        {
++            GetEnvironmentVariableW( L"USERPROFILE", path, 32767 );
++            lstrcatW( path, L"\\AppData\\Local" );
++        }
++        lstrcatW( path, L"\\Packages\\" );
++        lstrcatW( path, moniker );
++        lstrcatW( path, L"\\AC\\Temp" );
++        for (i = 0; i < ARRAY_SIZE(names) && !status; i++)
++        {
++            if (i == 2) *wcsrchr( path, '\\' ) = 0;
++            RtlInitUnicodeString( &name, names[i] );
++            RtlInitUnicodeString( &value, path );
++            status = RtlSetEnvironmentVariable( &block, &name, &value );
++        }
++        if (status) RtlDestroyEnvironment( block );
++        else *ret = block;
++    }
++    RtlFreeHeap( GetProcessHeap(), 0, path );
++    AppContainerFreeMemory( moniker );
++    return status;
+ }
+ 
++
+ /**********************************************************************
+  *           CreateProcessInternalW   (kernelbase.@)
+  */
+@@ -595,6 +670,9 @@
+                                                       PROCESS_INFORMATION *info, HANDLE *new_token )
+ {
+     const struct proc_thread_attr *handle_list = NULL, *job_list = NULL;
++    SECURITY_CAPABILITIES *container = NULL;
++    HANDLE container_token = 0;
++    WCHAR *container_env = NULL;
+     WCHAR name[MAX_PATH];
+     WCHAR *p, *tidy_cmdline = cmd_line;
+     RTL_USER_PROCESS_PARAMETERS *params = NULL;
+@@ -680,6 +758,29 @@
+     info->hThread = info->hProcess = 0;
+     info->dwProcessId = info->dwThreadId = 0;
+ 
++    if (flags & EXTENDED_STARTUPINFO_PRESENT)
++    {
++        struct _PROC_THREAD_ATTRIBUTE_LIST *attrs =
++                (struct _PROC_THREAD_ATTRIBUTE_LIST *)((STARTUPINFOEXW *)startup_info)->lpAttributeList;
++        unsigned int i;
++
++        for (i = 0; attrs && i < attrs->count; i++)
++            if (attrs->attrs[i].attr == PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES)
++                container = attrs->attrs[i].value;
++    }
++    if (container)
++    {
++        if (!CreateAppContainerToken( token, container, &container_token ))
++        {
++            if (tidy_cmdline != cmd_line) HeapFree( GetProcessHeap(), 0, tidy_cmdline );
++            return FALSE;
++        }
++        token = container_token;
++        if ((status = create_container_env( container->AppContainerSid, env, flags, &container_env ))) goto done;
++        env = container_env;
++        flags |= CREATE_UNICODE_ENVIRONMENT;
++    }
++
+     if (!(params = create_process_params( app_name, tidy_cmdline, cur_dir, env, flags, startup_info )))
+     {
+         status = STATUS_NO_MEMORY;
+@@ -747,6 +848,13 @@
+                     case PROC_THREAD_ATTRIBUTE_MACHINE_TYPE:
+                         machine = *(USHORT *)attrs->attrs[i].value;
+                         TRACE( "PROC_THREAD_ATTRIBUTE_MACHINE %x.\n", machine );
++                        break;
++                    case PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES:
++                        break; /* already looked at above */
++                    case PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY:
++                        /* what the container may open is not checked, so neither is this */
++                        TRACE( "PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY %lx.\n",
++                               *(DWORD *)attrs->attrs[i].value );
+                         break;
+                     default:
+                         FIXME("Unsupported attribute %#Ix.\n", attrs->attrs[i].attr);
+@@ -806,6 +914,8 @@
+     /* CW Hack 24938 */
+     if (epic_launcher_hack) startup_info->lpDesktop = orig_lpDesktop;
+ 
++    if (container_token) NtClose( container_token );
++    if (container_env) RtlDestroyEnvironment( container_env );
+     RtlDestroyProcessParameters( params );
+     if (tidy_cmdline != cmd_line) HeapFree( GetProcessHeap(), 0, tidy_cmdline );
+     return set_ntstatus( status );
+@@ -2046,6 +2156,12 @@
+     case PROC_THREAD_ATTRIBUTE_MACHINE_TYPE:
+         if (size != sizeof(USHORT)) return ERROR_BAD_LENGTH;
+         break;
++    case PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES:
++        if (size != sizeof(SECURITY_CAPABILITIES)) return ERROR_INVALID_PARAMETER;
++        break;
++    case PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY:
++        if (size != sizeof(DWORD)) return ERROR_BAD_LENGTH;
++        break;
+     case PROC_THREAD_ATTRIBUTE_GROUP_AFFINITY:
+         if (size != sizeof(GROUP_AFFINITY)) return ERROR_BAD_LENGTH;
+         break;
+--- a/dlls/kernelbase/security.c
++++ b/dlls/kernelbase/security.c
+@@ -29,8 +29,12 @@
+ #include "winerror.h"
+ #include "winternl.h"
+ #include "winioctl.h"
++#include "winreg.h"
+ #include "ddk/ntddk.h"
+ 
++#include "tomcrypt.h"
++#undef min
++#undef max
+ #include "kernelbase.h"
+ #include "wine/debug.h"
+ 
+@@ -1607,4 +1611,229 @@
+         RtlFreeHeap( GetProcessHeap(), 0, *cap_sids );
+     }
+     return set_ntstatus( status );
++}
++
++
++/******************************************************************************
++ * App containers
++ *
++ * CreateAppContainerProfile() and friends are documented in userenv.h. The functions below are what they
++ * are built on. Microsoft documents only GetAppContainerNamedObjectPath(); the others are declared as in
++ * the sources of Chromium (sandbox/win/src/app_container_base.cc), which calls them directly, and answer
++ * as Windows Server 2025 does.
++ ******************************************************************************/
++
++static BOOL is_app_container_sid( const SID *sid )
++{
++    static const SID_IDENTIFIER_AUTHORITY authority = { SECURITY_APP_PACKAGE_AUTHORITY };
++
++    return !memcmp( &sid->IdentifierAuthority, &authority, sizeof(authority) ) &&
++           sid->SubAuthorityCount >= SECURITY_APP_PACKAGE_RID_COUNT &&
++           sid->SubAuthority[0] == SECURITY_APP_PACKAGE_BASE_RID;
++}
++
++/* the key where the name that goes with the SID is kept */
++static LSTATUS get_container_key( PSID sid, WCHAR *path, DWORD count )
++{
++    static const WCHAR prefixW[] = L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows"
++                                   L"\\CurrentVersion\\AppContainer\\Mappings\\";
++    const DWORD len = ARRAY_SIZE(prefixW) - 1;
++    UNICODE_STRING str;
++
++    memset( path, 0, count * sizeof(WCHAR) );
++    memcpy( path, prefixW, sizeof(prefixW) );
++    str.Buffer        = path + len;
++    str.Length        = 0;
++    str.MaximumLength = (count - len) * sizeof(WCHAR);
++    return RtlNtStatusToDosError( RtlConvertSidToUnicodeString( &str, sid, FALSE ));
++}
++
++
++/******************************************************************************
++ * AppContainerDeriveSidFromMoniker    (kernelbase.@)
++ *
++ * The SID of a container follows from its name: the first seven words of the SHA-256 of the lower-case name.
++ */
++HRESULT WINAPI AppContainerDeriveSidFromMoniker( const WCHAR *moniker, PSID *ret )
++{
++    static SID_IDENTIFIER_AUTHORITY authority = { SECURITY_APP_PACKAGE_AUTHORITY };
++    UNICODE_STRING name, lower;
++    hash_state state;
++    ULONG hash[8], i;
++    SID *sid;
++
++    TRACE( "%s %p\n", debugstr_w(moniker), ret );
++
++    if (!moniker || !ret) return E_INVALIDARG;
++    RtlInitUnicodeString( &name, moniker );
++    if (RtlDowncaseUnicodeString( &lower, &name, TRUE )) return E_OUTOFMEMORY;
++    sha256_init( &state );
++    sha256_process( &state, (const unsigned char *)lower.Buffer, lower.Length );
++    sha256_done( &state, (unsigned char *)hash );
++    RtlFreeUnicodeString( &lower );
++
++    if (!(sid = RtlAllocateHeap( GetProcessHeap(), 0, RtlLengthRequiredSid( SECURITY_APP_PACKAGE_RID_COUNT ))))
++        return E_OUTOFMEMORY;
++    RtlInitializeSid( sid, &authority, SECURITY_APP_PACKAGE_RID_COUNT );
++    sid->SubAuthority[0] = SECURITY_APP_PACKAGE_BASE_RID;
++    for (i = 1; i < SECURITY_APP_PACKAGE_RID_COUNT; i++) sid->SubAuthority[i] = hash[i - 1];
++    *ret = sid;
++    return S_OK;
+ }
++
++
++/******************************************************************************
++ * AppContainerFreeMemory    (kernelbase.@)
++ */
++void WINAPI AppContainerFreeMemory( void *ptr )
++{
++    HeapFree( GetProcessHeap(), 0, ptr );
++}
++
++
++/******************************************************************************
++ * AppContainerLookupMoniker    (kernelbase.@)
++ */
++HRESULT WINAPI AppContainerLookupMoniker( PSID sid, WCHAR **moniker )
++{
++    WCHAR path[400], *name;
++    DWORD size = 0;
++    LSTATUS ret;
++
++    TRACE( "%p %p\n", sid, moniker );
++
++    if (!sid || !moniker) return E_INVALIDARG;
++    if ((ret = get_container_key( sid, path, ARRAY_SIZE(path) ))) return HRESULT_FROM_WIN32( ret );
++    ret = RegGetValueW( HKEY_CURRENT_USER, path, L"Moniker", RRF_RT_REG_SZ, NULL, NULL, &size );
++    if (ret) return HRESULT_FROM_WIN32( ret );
++    if (!(name = HeapAlloc( GetProcessHeap(), 0, size ))) return E_OUTOFMEMORY;
++    if ((ret = RegGetValueW( HKEY_CURRENT_USER, path, L"Moniker", RRF_RT_REG_SZ, NULL, name, &size )))
++    {
++        HeapFree( GetProcessHeap(), 0, name );
++        return HRESULT_FROM_WIN32( ret );
++    }
++    *moniker = name;
++    return S_OK;
++}
++
++
++/******************************************************************************
++ * AppContainerRegisterSid    (kernelbase.@)
++ */
++HRESULT WINAPI AppContainerRegisterSid( PSID sid, const WCHAR *moniker, const WCHAR *display_name )
++{
++    WCHAR path[400];
++    DWORD disposition;
++    LSTATUS ret;
++    HKEY key;
++
++    TRACE( "%p %s %s\n", sid, debugstr_w(moniker), debugstr_w(display_name) );
++
++    if (!sid || !moniker || !display_name) return E_INVALIDARG;
++    if ((ret = get_container_key( sid, path, ARRAY_SIZE(path) ))) return HRESULT_FROM_WIN32( ret );
++    if ((ret = RegCreateKeyExW( HKEY_CURRENT_USER, path, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, &disposition )))
++        return HRESULT_FROM_WIN32( ret );
++    if (disposition == REG_OPENED_EXISTING_KEY) ret = ERROR_ALREADY_EXISTS;
++    if (!ret) ret = RegSetValueExW( key, L"DisplayName", 0, REG_SZ, (const BYTE *)display_name,
++                                    (lstrlenW( display_name ) + 1) * sizeof(WCHAR) );
++    if (!ret) ret = RegSetValueExW( key, L"Moniker", 0, REG_SZ, (const BYTE *)moniker,
++                                    (lstrlenW( moniker ) + 1) * sizeof(WCHAR) );
++    RegCloseKey( key );
++    return HRESULT_FROM_WIN32( ret );
++}
++
++
++/******************************************************************************
++ * AppContainerUnregisterSid    (kernelbase.@)
++ */
++HRESULT WINAPI AppContainerUnregisterSid( PSID sid )
++{
++    WCHAR path[400];
++    LSTATUS ret;
++
++    TRACE( "%p\n", sid );
++
++    if (!sid) return E_INVALIDARG;
++    if (!(ret = get_container_key( sid, path, ARRAY_SIZE(path) )))
++        ret = RegDeleteTreeW( HKEY_CURRENT_USER, path );
++    return HRESULT_FROM_WIN32( ret );
++}
++
++
++/******************************************************************************
++ * CreateAppContainerToken    (kernelbase.@)
++ *
++ * The token given, or the one of the process, put into the container.
++ */
++BOOL WINAPI CreateAppContainerToken( HANDLE token, SECURITY_CAPABILITIES *caps, HANDLE *ret )
++{
++    OBJECT_ATTRIBUTES attr;
++    HANDLE own = 0;
++    NTSTATUS status;
++
++    TRACE( "%p %p %p\n", token, caps, ret );
++
++    if (!caps || !ret || !caps->AppContainerSid)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    if (!is_app_container_sid( caps->AppContainerSid ))
++    {
++        SetLastError( ERROR_NOT_APPCONTAINER );
++        return FALSE;
++    }
++    if (!token)
++    {
++        if ((status = NtOpenProcessToken( GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY,
++                                          &own ))) return set_ntstatus( status );
++        token = own;
++    }
++    InitializeObjectAttributes( &attr, NULL, 0, 0, NULL );
++    status = NtCreateLowBoxToken( ret, token, TOKEN_ALL_ACCESS, &attr, caps->AppContainerSid,
++                                  caps->CapabilityCount, caps->Capabilities, 0, NULL );
++    if (own) NtClose( own );
++    return set_ntstatus( status );
++}
++
++
++/******************************************************************************
++ * GetAppContainerNamedObjectPath    (kernelbase.@)
++ */
++BOOL WINAPI GetAppContainerNamedObjectPath( HANDLE token, PSID sid, ULONG len, WCHAR *path, ULONG *ret_len )
++{
++    static const WCHAR prefixW[] = L"AppContainerNamedObjects\\";
++    union { TOKEN_APPCONTAINER_INFORMATION info; char buffer[sizeof(TOKEN_APPCONTAINER_INFORMATION) + SECURITY_MAX_SID_SIZE]; } own;
++    WCHAR name[ARRAY_SIZE(prefixW) + 192] = { 0 };
++    UNICODE_STRING str;
++    NTSTATUS status;
++    ULONG size;
++
++    TRACE( "%p %p %lu %p %p\n", token, sid, len, path, ret_len );
++
++    if (!sid)
++    {
++        if ((status = NtQueryInformationToken( token ? token : GetCurrentThreadEffectiveToken(), TokenAppContainerSid,
++                                               &own, sizeof(own), &size ))) return set_ntstatus( status );
++        sid = own.info.TokenAppContainer;
++    }
++    if (!sid || !is_app_container_sid( sid ))
++    {
++        SetLastError( ERROR_NOT_APPCONTAINER );
++        return FALSE;
++    }
++    lstrcpyW( name, prefixW );
++    str.Buffer        = name + ARRAY_SIZE(prefixW) - 1;
++    str.Length        = 0;
++    str.MaximumLength = sizeof(name) - sizeof(prefixW);
++    if ((status = RtlConvertSidToUnicodeString( &str, sid, FALSE ))) return set_ntstatus( status );
++    size = lstrlenW( name ) + 1;
++    if (ret_len) *ret_len = size;
++    if (size > len || !path)
++    {
++        SetLastError( ERROR_INSUFFICIENT_BUFFER );
++        return FALSE;
++    }
++    lstrcpyW( path, name );
++    return TRUE;
++}
+--- a/dlls/userenv/Makefile.in
++++ b/dlls/userenv/Makefile.in
+@@ -1,6 +1,6 @@
+ EXTRADEFS = -D_USERENV_
+ MODULE    = userenv.dll
+-IMPORTS   = advapi32
++IMPORTS   = advapi32 user32 ole32 kernelbase
+ IMPORTLIB = userenv
+ 
+ EXTRADLLFLAGS = -Wb,--prefer-native
+--- a/dlls/userenv/userenv.spec
++++ b/dlls/userenv/userenv.spec
+@@ -2,12 +2,15 @@
+ 
+ @ stdcall CreateAppContainerProfile(wstr wstr wstr ptr long ptr)
+ @ stdcall CreateEnvironmentBlock(ptr ptr long)
++@ stdcall DeleteAppContainerProfile(wstr)
++@ stdcall DeriveAppContainerSidFromAppContainerName(wstr ptr)
+ @ stdcall DestroyEnvironmentBlock(ptr)
+ @ stdcall EnterCriticalPolicySection(long)
+ @ stdcall ExpandEnvironmentStringsForUserA(ptr str ptr long)
+ @ stdcall ExpandEnvironmentStringsForUserW(ptr wstr ptr long)
+ @ stdcall GetAllUsersProfileDirectoryA(ptr ptr)
+ @ stdcall GetAllUsersProfileDirectoryW(ptr ptr)
++@ stdcall GetAppContainerFolderPath(wstr ptr)
+ @ stdcall GetAppliedGPOListW(long wstr ptr ptr ptr)
+ @ stdcall GetDefaultUserProfileDirectoryA(ptr ptr)
+ @ stdcall GetDefaultUserProfileDirectoryW(ptr ptr)
+--- a/dlls/userenv/userenv_main.c
++++ b/dlls/userenv/userenv_main.c
+@@ -28,6 +28,7 @@
+ #include "winternl.h"
+ #include "winnls.h"
+ #include "sddl.h"
++#include "aclapi.h"
+ #include "objbase.h"
+ #include "userenv.h"
+ 
+@@ -688,12 +689,207 @@
+     return FALSE;
+ }
+ 
+-HRESULT WINAPI CreateAppContainerProfile(PCWSTR container_name, PCWSTR display_name, PCWSTR description,
+-                                         SID_AND_ATTRIBUTES *capabilities, DWORD capability_count,
+-                                         SID **container_sid)
++/***********************************************************************
++ * App containers
++ *
++ * A container is a name, the SID made from it, the name kept in the registry (kernelbase does these) and
++ * a folder of its own under the local application data. Results checked on Windows Server 2025.
++ ***********************************************************************/
++
++extern HRESULT WINAPI AppContainerDeriveSidFromMoniker(const WCHAR *moniker, PSID *sid);
++extern void WINAPI AppContainerFreeMemory(void *ptr);
++extern HRESULT WINAPI AppContainerLookupMoniker(PSID sid, WCHAR **moniker);
++extern HRESULT WINAPI AppContainerRegisterSid(PSID sid, const WCHAR *moniker, const WCHAR *display_name);
++extern HRESULT WINAPI AppContainerUnregisterSid(PSID sid);
++
++#define MAX_CONTAINER_NAME 64
++
++/* <local application data>\Packages\<name><more>, to be freed with CoTaskMemFree(). Not from LOCALAPPDATA:
++ * inside of a container that is the folder of the container already. */
++static WCHAR *container_path(const WCHAR *name, const WCHAR *more)
+ {
+-    FIXME("(%s, %s, %s, %p, %ld, %p): stub\n", debugstr_w(container_name), debugstr_w(display_name),
++    static const WCHAR packagesW[] = L"\\AppData\\Local\\Packages\\";
++    DWORD profile = GetEnvironmentVariableW(L"USERPROFILE", NULL, 0);
++    SIZE_T len = profile + ARRAY_SIZE(packagesW) + lstrlenW(name) + lstrlenW(more) + 1;
++    WCHAR *path = CoTaskMemAlloc(len * sizeof(WCHAR));
++
++    if (!path) return NULL;
++    path[0] = 0;
++    GetEnvironmentVariableW(L"USERPROFILE", path, profile);
++    lstrcatW(path, packagesW);
++    lstrcatW(path, name);
++    lstrcatW(path, more);
++    return path;
++}
++
++static DWORD create_container_folder(const WCHAR *name, const WCHAR *more)
++{
++    WCHAR *path = container_path(name, more);
++    DWORD ret = 0;
++
++    if (!path) return ERROR_OUTOFMEMORY;
++    if (!CreateDirectoryW(path, NULL) && (ret = GetLastError()) == ERROR_ALREADY_EXISTS) ret = 0;
++    CoTaskMemFree(path);
++    return ret;
++}
++
++/* what runs in the container has low integrity and may do anything in its own folder */
++static DWORD let_container_in(const WCHAR *name, PSID sid)
++{
++    WCHAR *path = container_path(name, L"\\AC");
++    PSECURITY_DESCRIPTOR old = NULL, label = NULL;
++    PACL dacl = NULL, sacl = NULL, new_dacl = NULL;
++    BOOL present, defaulted;
++    EXPLICIT_ACCESSW access;
++    DWORD ret;
++
++    if (!path) return ERROR_OUTOFMEMORY;
++    memset(&access, 0, sizeof(access));
++    access.grfAccessPermissions = FILE_ALL_ACCESS;
++    access.grfAccessMode = GRANT_ACCESS;
++    access.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
++    BuildTrusteeWithSidW(&access.Trustee, sid);
++
++    ret = GetNamedSecurityInfoW(path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, &dacl, NULL, &old);
++    if (!ret) ret = SetEntriesInAclW(1, &access, dacl, &new_dacl);
++    if (!ret && !(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"S:(ML;OICI;NW;;;LW)", SDDL_REVISION_1,
++                                                                       &label, NULL) &&
++                  GetSecurityDescriptorSacl(label, &present, &sacl, &defaulted)))
++        ret = GetLastError();
++    if (!ret) ret = SetNamedSecurityInfoW(path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION,
++                                          NULL, NULL, new_dacl, sacl);
++    LocalFree(label);
++    LocalFree(new_dacl);
++    LocalFree(old);
++    CoTaskMemFree(path);
++    return ret;
++}
++
++static void delete_folder(const WCHAR *path)
++{
++    WIN32_FIND_DATAW data;
++    WCHAR *each;
++    HANDLE find;
++    SIZE_T len = lstrlenW(path);
++
++    if (!(each = CoTaskMemAlloc((len + MAX_PATH + 2) * sizeof(WCHAR)))) return;
++    lstrcpyW(each, path);
++    lstrcpyW(each + len, L"\\*");
++    if ((find = FindFirstFileW(each, &data)) != INVALID_HANDLE_VALUE)
++    {
++        do
++        {
++            if (!lstrcmpW(data.cFileName, L".") || !lstrcmpW(data.cFileName, L"..")) continue;
++            lstrcpyW(each + len + 1, data.cFileName);
++            if (!(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) DeleteFileW(each);
++            else if (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) RemoveDirectoryW(each);
++            else delete_folder(each);
++        } while (FindNextFileW(find, &data));
++        FindClose(find);
++    }
++    CoTaskMemFree(each);
++    RemoveDirectoryW(path);
++}
++
++static void delete_container_folder(const WCHAR *name)
++{
++    WCHAR *path;
++
++    /* a name is one folder, never something above it */
++    if (wcspbrk(name, L"\\/:") || !lstrcmpW(name, L".") || !lstrcmpW(name, L"..")) return;
++    if (!(path = container_path(name, L""))) return;
++    delete_folder(path);
++    CoTaskMemFree(path);
++}
++
++/***********************************************************************
++ *		DeriveAppContainerSidFromAppContainerName (USERENV.@)
++ */
++HRESULT WINAPI DeriveAppContainerSidFromAppContainerName(PCWSTR name, PSID *sid)
++{
++    TRACE("(%s, %p)\n", debugstr_w(name), sid);
++
++    if (!name || !name[0] || lstrlenW(name) > MAX_CONTAINER_NAME || !sid) return E_INVALIDARG;
++    return AppContainerDeriveSidFromMoniker(name, sid);
++}
++
++/***********************************************************************
++ *		CreateAppContainerProfile (USERENV.@)
++ */
++HRESULT WINAPI CreateAppContainerProfile(PCWSTR container_name, PCWSTR display_name, PCWSTR description,
++                                         SID_AND_ATTRIBUTES *capabilities, DWORD capability_count,
++                                         PSID *container_sid)
++{
++    static const WCHAR * const folders[] =
++        { L"", L"\\AC", L"\\AC\\INetCache", L"\\AC\\INetCookies", L"\\AC\\INetHistory", L"\\AC\\Temp" };
++    WCHAR name[MAX_CONTAINER_NAME + 1];
++    HRESULT hr;
++    DWORD ret, i;
++    PSID sid;
++
++    TRACE("(%s, %s, %s, %p, %ld, %p)\n", debugstr_w(container_name), debugstr_w(display_name),
+           debugstr_w(description), capabilities, capability_count, container_sid);
+ 
+-    return E_NOTIMPL;
++    if (!display_name || !display_name[0] || !description || !description[0] || !container_sid) return E_INVALIDARG;
++    if ((hr = DeriveAppContainerSidFromAppContainerName(container_name, &sid))) return hr;
++    lstrcpyW(name, container_name);
++    CharLowerW(name);
++
++    if ((hr = AppContainerRegisterSid(sid, name, display_name)))
++    {
++        FreeSid(sid);
++        return hr;
++    }
++    ret = create_container_folder(L"", L"");
++    for (i = 0; i < ARRAY_SIZE(folders) && !ret; i++)
++    {
++        ret = create_container_folder(name, folders[i]);
++        if (i == 1 && !ret) ret = let_container_in(name, sid);
++    }
++    if (ret)
++    {
++        AppContainerUnregisterSid(sid);
++        FreeSid(sid);
++        return HRESULT_FROM_WIN32(ret);
++    }
++    *container_sid = sid;
++    return S_OK;
+ }
++
++/***********************************************************************
++ *		DeleteAppContainerProfile (USERENV.@)
++ */
++HRESULT WINAPI DeleteAppContainerProfile(PCWSTR container_name)
++{
++    HRESULT hr;
++    PSID sid;
++
++    TRACE("(%s)\n", debugstr_w(container_name));
++
++    if ((hr = DeriveAppContainerSidFromAppContainerName(container_name, &sid))) return hr;
++    delete_container_folder(container_name);
++    hr = AppContainerUnregisterSid(sid);
++    FreeSid(sid);
++    return hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ? S_OK : hr;
++}
++
++/***********************************************************************
++ *		GetAppContainerFolderPath (USERENV.@)
++ */
++HRESULT WINAPI GetAppContainerFolderPath(PCWSTR container_sid, PWSTR *path)
++{
++    WCHAR *name;
++    HRESULT hr;
++    PSID sid;
++
++    TRACE("(%s, %p)\n", debugstr_w(container_sid), path);
++
++    if (!container_sid || !path) return E_INVALIDARG;
++    if (!ConvertStringSidToSidW(container_sid, &sid)) return HRESULT_FROM_WIN32(GetLastError());
++    hr = AppContainerLookupMoniker(sid, &name);
++    LocalFree(sid);
++    if (hr) return hr;
++    if (!(*path = container_path(name, L"\\AC"))) hr = E_OUTOFMEMORY;
++    AppContainerFreeMemory(name);
++    return hr;
++}
+--- a/dlls/advapi32/security.c
++++ b/dlls/advapi32/security.c
+@@ -2413,7 +2413,7 @@
+ 
+     if (!pObjectName) return ERROR_INVALID_PARAMETER;
+ 
+-    if (SecurityInfo & (OWNER_SECURITY_INFORMATION|GROUP_SECURITY_INFORMATION))
++    if (SecurityInfo & (OWNER_SECURITY_INFORMATION|GROUP_SECURITY_INFORMATION|LABEL_SECURITY_INFORMATION))
+         access |= WRITE_OWNER;
+     if (SecurityInfo & DACL_SECURITY_INFORMATION)
+         access |= WRITE_DAC;
+@@ -3263,7 +3263,7 @@
+ 
+         SetSecurityDescriptorDacl(&sd, TRUE, dacl, FALSE);
+     }
+-    if (SecurityInfo & SACL_SECURITY_INFORMATION)
++    if (SecurityInfo & (SACL_SECURITY_INFORMATION|LABEL_SECURITY_INFORMATION))
+         SetSecurityDescriptorSacl(&sd, TRUE, pSacl, FALSE);
+ 
+     switch (ObjectType)

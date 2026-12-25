@@ -81,6 +81,10 @@ impl Sid {
         head[2..].copy_from_slice(&self.authority.to_be_bytes()[2..]);
         u64::from_le_bytes(head)
     }
+    /// 是应用容器的：S-1-15-2-…（文档「Well-known SIDs」的 SECURITY_APP_PACKAGE_AUTHORITY、SECURITY_APP_PACKAGE_BASE_RID）
+    fn is_package(&self) -> bool {
+        self.authority == 15 && self.parts.first() == Some(&2)
+    }
     /// 一共几个字节
     fn size(&self) -> usize {
         8 + 4 * self.parts.len()
@@ -148,6 +152,14 @@ impl Level {
     }
 }
 
+/// 应用容器（文档「AppContainer Isolation」「SECURITY_CAPABILITIES」）：哪一个、准它做的几样、号
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Package {
+    sid: Sid,
+    capabilities: Vec<(Sid, u32)>,
+    number: u32,
+}
+
 /// 一个令牌。
 #[derive(Debug)]
 pub struct Token {
@@ -167,6 +179,8 @@ pub struct Token {
     only_write: bool,
     /// 收窄过没有（TokenHasRestrictions）
     narrowed: bool,
+    /// 应用容器里的（[`Token::boxed`]），不是的 None
+    package: Option<Package>,
     /// 有的特权和它们的状态（特权号、SE_PRIVILEGE_* 的位）
     privileges: Mutex<Vec<(u64, u32)>>,
     state: Mutex<State>,
@@ -205,6 +219,9 @@ fn is_powerful(sid: &Sid) -> bool {
 }
 /// 收窄成普通用户时留下的特权（`tu_3`），正好也是普通用户本来有的
 const LUA_PRIVILEGES: [u64; 5] = [19, 23, 25, 33, 34];
+
+/// 放进应用容器以后留下的特权：跳过遍历检查、加大工作集（`AC/box_privileges`）
+const BOXED_PRIVILEGES: [u64; 2] = [23, 33];
 
 /// 这次登录的号：登录号的 SID、令牌的 AuthenticationId 都从它来。真 Windows 每登录一次换一个，同一次登录里每个进程都一样，
 /// 程序拿它给「这次登录里只有一份」的东西起名字；底座的进程之间没有商量的地方，就固定一个
@@ -283,6 +300,7 @@ impl Token {
             limited: false,
             only_write: false,
             narrowed: false,
+            package: None,
             privileges: Mutex::new(privileges),
             state: Mutex::new(state),
             security: Secured::default(),
@@ -326,13 +344,14 @@ impl Token {
             limited: self.limited,
             only_write: self.only_write,
             narrowed: self.narrowed,
+            package: self.package.clone(),
             privileges: Mutex::new(privileges),
             state: Mutex::new(state),
             security: Secured::default(),
         }
     }
 
-    /// 比底座自己的用户少了什么没有：收窄过、完整性低于中等。底座不替它拦（文件头），开这样的进程时要说一声
+    /// 比底座自己的用户少了什么没有：收窄过、完整性低于中等（应用容器里的都是低）。底座不替它拦（文件头），开这样的进程时要说一声
     pub fn is_limited(&self) -> bool {
         self.narrowed || self.state().integrity < MEDIUM
     }
@@ -362,6 +381,11 @@ impl Token {
         piece(
             &held.iter().flat_map(|(luid, s)| [&luid.to_le_bytes()[..], &s.to_le_bytes()].concat()).collect::<Vec<_>>(),
         );
+        let package = self.package.as_ref().map_or_else(Vec::new, |package| {
+            let each = package.capabilities.iter().flat_map(|(sid, s)| [&s.to_le_bytes()[..], &sid.bytes()].concat());
+            [&package.number.to_le_bytes()[..], &package.sid.bytes()].concat().into_iter().chain(each).collect()
+        });
+        piece(&package);
         out
     }
 
@@ -387,19 +411,33 @@ impl Token {
             left = &left[sid.size()..];
             restricted.push(sid);
         }
-        let (mut left, mut groups) = (piece()?, Vec::new());
-        while !left.is_empty() {
-            let (state, after) = left.split_first_chunk::<4>()?;
-            let sid = Sid::parse(after)?;
-            left = &after[sid.size()..];
-            groups.push((sid, u32::from_le_bytes(*state)));
-        }
+        // 一项是状态、SID，挨着放
+        let list = |mut left: &[u8]| {
+            let mut all = Vec::new();
+            while !left.is_empty() {
+                let (state, after) = left.split_first_chunk::<4>()?;
+                let sid = Sid::parse(after)?;
+                left = &after[sid.size()..];
+                all.push((sid, u32::from_le_bytes(*state)));
+            }
+            Some(all)
+        };
+        let groups = list(piece()?)?;
         let (held, over) = piece()?.as_chunks::<12>();
         let privileges = held.iter().map(|entry| {
             let (luid, state) = entry.split_first_chunk::<8>()?;
             Some((u64::from_le_bytes(*luid), u32::from_le_bytes(state.try_into().ok()?)))
         });
         let privileges = privileges.collect::<Option<Vec<_>>>()?;
+        let package = match piece()? {
+            [] => None,
+            bytes => {
+                let (number, after) = bytes.split_first_chunk::<4>()?;
+                let sid = Sid::parse(after)?;
+                let capabilities = list(&after[sid.size()..])?;
+                Some(Package { sid, capabilities, number: u32::from_le_bytes(*number) })
+            }
+        };
         if !rest.is_empty() || !over.is_empty() {
             return None;
         }
@@ -415,6 +453,7 @@ impl Token {
             limited: on(2),
             only_write: on(3),
             narrowed: on(4),
+            package,
             ..Token::made(user, u64::from_le_bytes(*session), privileges, state)
         })
     }
@@ -473,6 +512,33 @@ impl Token {
         Ok(new)
     }
 
+    /// `NtCreateLowBoxToken`（文档「SECURITY_CAPABILITIES」「Launch an AppContainer」）：放进应用容器 `sid` 里的，准它做 `capabilities` 这几样。
+    /// 用户、组照旧；特权只留 23、33 两个，完整性是低（`AC/box_*`）。已经在里面的再放一次也行，换成新的那个（`AC/token_twice`）；
+    /// 拿冒充用的来造，造出来的也是主令牌（`AC/worn_type`）；`sid` 不是应用容器的（S-1-15-2-…）C000000D（`AC/lowbox_user_sid`）
+    pub fn boxed(&self, sid: Sid, capabilities: Vec<(Sid, u32)>) -> Result<Token, Status> {
+        static LAST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+        if !sid.is_package() {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let mut new = self.copy();
+        (new.impersonation, new.level) = (false, Level::Anonymous);
+        new.privileges().retain(|(luid, _)| BOXED_PRIVILEGES.contains(luid));
+        if new.integrity() > LOW {
+            new.set_integrity(LOW)?;
+        }
+        {
+            let mut state = new.state();
+            state.modified = next_id();
+            // 默认的 DACL 最后多一条：容器全部都行（`AC/box_dacl`）
+            if let Some(dacl) = &mut state.dacl {
+                dacl.allow(GENERIC_ALL, &sid);
+            }
+        }
+        let number = LAST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        new.package = Some(Package { sid, capabilities, number });
+        Ok(new)
+    }
+
     /// `NtAdjustGroupsToken`（文档「AdjustTokenGroups」）：不许关的关不掉（C000005D，一个都不改，`/mandatory_off`）；
     /// 不在里面的算没做全（`/not_held`）；`reset` 是全都回到默认的样子。答改之前的（只有真变了的）、是不是都做了
     pub fn adjust_groups(&self, reset: bool, change: &[(Sid, u32)]) -> Result<(Vec<(Sid, u32)>, bool), Status> {
@@ -518,6 +584,7 @@ impl Token {
                 token.restricted.clone(),
                 token.only_write,
                 token.privileges().clone(),
+                token.package.as_ref().map(|package| (package.sid.clone(), package.capabilities.clone())),
             )
         };
         of(self) == of(other)
@@ -668,9 +735,10 @@ impl Token {
     }
 }
 
+const GENERIC_ALL: u32 = 0x1000_0000;
+
 /// 建对象没给安全描述时用的：这个用户、管理员、SYSTEM 全部都行（`mine_6`、`TK/dacl`）
 fn default_dacl(user: &Sid) -> Acl {
-    const GENERIC_ALL: u32 = 0x1000_0000;
     let (admins, system) = (Sid::new(5, &[32, 544]), Sid::new(5, &[18]));
     Acl::allowing(&[(GENERIC_ALL, user), (GENERIC_ALL, &admins), (GENERIC_ALL, &system)])
 }
@@ -877,6 +945,9 @@ impl Token {
             21 => Ok(vec![self.narrowed.into()]),
             // 文件、登记项的虚拟化没准许（23），设了也还是关着（24，`TK/set_virtualization_on`）
             23 | 24 | 29 | 32 | 40 | 42 | 47 | 48 => word(match class {
+                // 在不在应用容器里，里面的号不是 0（`AC/box_29`、`AC/box_32`）
+                29 => self.package.is_some().into(),
+                32 => self.package.as_ref().map_or(0, |package| package.number),
                 40 => self.limited.into(),
                 // 没公开写是什么；冒充用的答 1（`TK/impersonation_47`）
                 47 => self.impersonation.into(),
@@ -890,8 +961,11 @@ impl Token {
             // 不准写比自己高的、新进程照两个里低的（`mine_27`）
             27 => word(3),
             28 => groups(&state.groups.iter().filter(|(_, s)| s & LOGON == LOGON).cloned().collect::<Vec<_>>()),
-            // 商店程序的（能力、容器的 SID）、信任等级：都没有
-            30 | 31 | 41 => Ok(vec![0; 8]),
+            // 应用容器准它做的几样、容器的 SID（文档「TOKEN_APPCONTAINER_INFORMATION」）：不在里面的都没有
+            30 => groups(self.package.as_ref().map_or(&[], |package| &package.capabilities)),
+            31 => pointed(self.package.as_ref().map(|package| package.sid.bytes()).as_deref()),
+            // 信任等级：没有
+            41 => Ok(vec![0; 8]),
             // 声明：版本 1、0 条
             33 | 34 | 43 => Ok([&1u64.to_le_bytes()[..], &[0; 8]].concat()),
             37 => Ok(vec![0; 0x18]),
@@ -1101,6 +1175,44 @@ mod tests {
     }
 
     /// 交过去再做出来，除了自己的号都一样
+    /// 真 Windows 2025 的 `AC/plain_*`、`AC/box_*`、`AC/token_*`（tools/nt-answers/chromium/appc.c）
+    #[test]
+    fn a_token_in_a_container_says_so() {
+        let word =
+            |token: &Token, class| u32::from_le_bytes(token.information(class, 0).unwrap()[..4].try_into().unwrap());
+        let plain = Token::this_process();
+        assert_eq!((word(&plain, 29), word(&plain, 32)), (0, 0));
+        assert_eq!(plain.information(31, 0x1000).unwrap(), [0; 8], "没有容器：指针是 0");
+        let (sid, able) = (Sid::new(15, &[2, 1, 2, 3, 4, 5, 6, 7]), (Sid::new(15, &[3, 1]), GROUP_ENABLED));
+        let boxed = plain.boxed(sid.clone(), vec![able.clone()]).unwrap();
+        assert_eq!((word(&boxed, 29), word(&boxed, 40)), (1, 0));
+        assert_ne!(word(&boxed, 32), 0);
+        assert_eq!(boxed.information(31, 0x1000).unwrap()[8..], sid.bytes());
+        assert_eq!(word(&boxed, 30), 1, "能力有一样");
+        assert_eq!(boxed.integrity(), LOW);
+        let held: Vec<u64> = boxed.privileges().iter().map(|(luid, _)| *luid).collect();
+        assert_eq!(held, BOXED_PRIVILEGES);
+        assert_eq!(boxed.information(2, 0x1000).unwrap().len(), plain.information(2, 0x1000).unwrap().len(), "组照旧");
+        // 默认的 DACL 最后多一条给容器的
+        let mut want = default_dacl(&plain.user);
+        want.allow(GENERIC_ALL, &sid);
+        assert_eq!(boxed.information(6, 0).unwrap()[8..], want.bytes());
+        assert_eq!(plain.information(6, 0).unwrap()[8..], default_dacl(&plain.user).bytes());
+        // 拿冒充用的造，造出来的还是主令牌；不是容器的 SID 不收
+        let from_worn =
+            plain.duplicate(Some(Level::Impersonation), false).unwrap().boxed(sid.clone(), Vec::new()).unwrap();
+        assert_eq!((word(&from_worn, 8), from_worn.information(9, 0).is_err()), (1, true), "worn_8、worn_9");
+        for other in [plain.user.clone(), able.0.clone(), Sid::new(5, &[2]), Sid::new(15, &[])] {
+            assert_eq!(plain.boxed(other, Vec::new()).err(), Some(Status::INVALID_PARAMETER));
+        }
+        // 再放一次行，换成新的；原来的不动
+        let other = Sid::new(15, &[2, 9]);
+        let twice = boxed.boxed(other.clone(), Vec::new()).unwrap();
+        assert_eq!((word(&twice, 30), &twice.information(31, 0).unwrap()[8..]), (0, &other.bytes()[..]));
+        assert_ne!(word(&twice, 32), word(&boxed, 32));
+        assert!(!twice.same_rights(&boxed) && !boxed.same_rights(&plain));
+    }
+
     #[test]
     fn a_token_survives_the_trip_to_another_process() {
         let world = Sid::new(1, &[0]);
@@ -1112,12 +1224,15 @@ mod tests {
         let no_dacl = token.duplicate(None, false).unwrap();
         no_dacl.set_dacl(None);
         no_dacl.privileges().clear();
-        for token in [token, narrow, worn, no_dacl, Token::anonymous()] {
+        let able = |n| (Sid::new(15, &[3, n]), GROUP_ENABLED);
+        let boxed = token.boxed(Sid::new(15, &[2, 1, 2, 3, 4, 5, 6, 7]), vec![able(1), able(9)]).unwrap();
+        let bare = narrow.boxed(Sid::new(15, &[2, 9]), Vec::new()).unwrap();
+        for token in [token, narrow, worn, no_dacl, boxed, bare, Token::anonymous()] {
             let bytes = token.encode();
             let there = Token::decode(&bytes).unwrap();
             assert_eq!(there.encode(), bytes);
             assert!(there.same_rights(&token) && there.id != token.id);
-            for class in [2, 3, 6, 8, 9, 11, 13, 15, 21, 25, 26, 40] {
+            for class in [2, 3, 6, 8, 9, 11, 13, 15, 21, 25, 26, 29, 30, 31, 32, 40] {
                 assert_eq!(there.information(class, 0x1000), token.information(class, 0x1000), "第 {class} 类");
             }
             for cut in 0..bytes.len() {
