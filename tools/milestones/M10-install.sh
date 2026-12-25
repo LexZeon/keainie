@@ -12,7 +12,7 @@
 # - lzma-sdk-26.06/：7-Zip 的 LZMA SDK，公有领域，bin/7zr.exe、bin/7zSD.sfx 是 32 位程序（https://www.7-zip.org/sdk.html）；
 # - DittoSetup_3_25_113_0.exe：开源的剪贴板工具 Ditto（GPL-3.0），Inno Setup 6.4 做的、没有许可页的安装包。只装、卸，不开它。
 #
-# 装的东西都是自己的（install/：装下去的小程序 app.c、做内容的 payload.py、安装脚本 setup.nsi、自己写的许可页文字），不牵涉别人的许可。
+# 装的东西都是自己的（install/：装下去的小程序 app.c、写成 dll 的自定义动作 step.c、做内容的 payload.py、安装脚本 setup.nsi、自己写的许可页文字），不牵涉别人的许可。
 # 不开 Mac 窗口、不碰真的鼠标键盘（KEAINIE_BASE_HEADLESS，键鼠和截图走 KEAINIE_BASE_STAGE）。
 # C: 盘、登记项都在临时文件夹里，跑完就删。平常三分钟。
 # 裁判：装下的文件在 Mac 这边逐字节比；页上的字是控件自己的字，头一页的画面另由 Mac 认一遍（screen.m）；

@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use crate::handles::{Handle, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
 use crate::info::Answer;
@@ -67,8 +67,8 @@ pub struct Thread {
     state: Mutex<State>,
     /// 挂起的线程在这里等恢复
     resumed: Condvar,
-    /// 别的进程里的线程（子进程的主线程，ADR 0211）：恢复到 0 时叫一次，让它那边开始跑
-    elsewhere: Mutex<Option<Gate>>,
+    /// 别的进程里的线程：还没放它跑的怎么放，跑着的靠什么等它结束。两样放一处：这个对象一变大，GetKeyState 就慢 12%
+    elsewhere: Mutex<Option<Elsewhere>>,
     /// 按线程号的提醒（NtAlertThreadByThreadId，ADR 0293）
     alert: crate::alert::Alert,
     /// 排给这条线程的调用（NtQueueApcThread）
@@ -97,16 +97,6 @@ pub struct Thread {
     stopped: Condvar,
     /// 别的进程等着它结束（[`Thread::watched_from_elsewhere`]）
     watched: AtomicBool,
-    /// 别的进程里的线程：等它结束用的东西（宿主的连接），对象没了跟着放掉
-    _tie: Option<Tie>,
-}
-
-struct Tie(#[allow(dead_code)] Box<dyn Send + Sync>);
-
-impl std::fmt::Debug for Tie {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Tie")
-    }
 }
 
 /// 别的进程在等的线程结束了，去说一声：线程号、退出码
@@ -155,15 +145,25 @@ impl Stop {
     }
 }
 
-/// 别的进程里的线程恢复到 0 时要做的事。
-pub struct Gate(Run);
+enum Elsewhere {
+    /// 子进程的主线程（ADR 0211）：恢复到 0 时叫一次，让它那边开始跑
+    Gate(Run),
+    /// 交过来的（[`Thread::handed_over`]）：等它结束用的东西（宿主的连接），对象没了跟着放掉
+    Tie(#[allow(dead_code)] Box<dyn Send>),
+}
 
 /// 放行时做的事；给它的是这条线程这时冒充着的令牌，那边一开始就穿着（`TK/child_thread_token`）
 pub type Run = Box<dyn FnOnce(Option<Arc<crate::token::Token>>) + Send>;
 
-impl std::fmt::Debug for Gate {
+impl Elsewhere {
+    fn is_gate(&self) -> bool {
+        matches!(self, Elsewhere::Gate(_))
+    }
+}
+
+impl std::fmt::Debug for Elsewhere {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Gate")
+        f.write_str(if self.is_gate() { "Gate" } else { "Tie" })
     }
 }
 
@@ -254,9 +254,9 @@ impl Thread {
     pub fn suspended(start: u64, times: u32) -> Thread {
         let created = crate::info::system_time(std::time::SystemTime::now());
         let about = About { process: crate::process::this_id(), id: next_id(), start, teb: 0, created, over: None };
-        Thread::made(about, times, None, None)
+        Thread::made(about, times, None)
     }
-    fn made(about: About, times: u32, gate: Option<Gate>, tie: Option<Tie>) -> Thread {
+    fn made(about: About, times: u32, elsewhere: Option<Elsewhere>) -> Thread {
         let About { process, id, start, teb, created, over } = about;
         Thread {
             start,
@@ -264,7 +264,7 @@ impl Thread {
             process,
             state: Mutex::new(State { suspended: times, teb, exit: over, ..State::default() }),
             resumed: Condvar::new(),
-            elsewhere: Mutex::new(gate),
+            elsewhere: Mutex::new(elsewhere),
             alert: crate::alert::Alert::default(),
             apcs: crate::apc::Queue::default(),
             watching: Mutex::default(),
@@ -279,7 +279,6 @@ impl Thread {
             call_x87: Default::default(),
             stopped: Condvar::new(),
             watched: AtomicBool::new(false),
-            _tie: tie,
         }
     }
     /// 别的进程里的线程（子进程的主线程，ADR 0211）：进程号、线程号是那边给的，挂起一次；恢复到 0 时叫 `run`（只叫一次）。
@@ -287,12 +286,12 @@ impl Thread {
     pub fn elsewhere(process: u32, id: u64, run: Run) -> Thread {
         let created = crate::info::system_time(std::time::SystemTime::now());
         let about = About { process, id, start: 0, teb: 0, created, over: None };
-        Thread::made(about, 1, Some(Gate(run)), None)
+        Thread::made(about, 1, Some(Elsewhere::Gate(run)))
     }
     /// 别的进程里开着的线程，它的句柄交过来了（文档「DuplicateHandle」）。等得到它结束，问得到号和退出码；
     /// 结束了由 [`Thread::ended_elsewhere`] 记，`tie` 是等着它的东西，对象没了跟着放掉
-    pub fn handed_over(about: About, tie: Box<dyn Send + Sync>) -> Thread {
-        Thread::made(about, 0, None, Some(Tie(tie)))
+    pub fn handed_over(about: About, tie: Box<dyn Send>) -> Thread {
+        Thread::made(about, 0, Some(Elsewhere::Tie(tie)))
     }
     /// 交给别的进程时说的
     pub fn about(&self) -> About {
@@ -313,8 +312,10 @@ impl Thread {
     }
     /// 在别的进程里跑着：这边叫不停它，也没法替它做事。还没放它跑的（[`Thread::elsewhere`]）不算
     pub fn is_out_of_reach(&self) -> bool {
-        self.process != crate::process::this_id()
-            && self.elsewhere.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_none()
+        self.process != crate::process::this_id() && !self.gated().as_ref().is_some_and(Elsewhere::is_gate)
+    }
+    fn gated(&self) -> MutexGuard<'_, Option<Elsewhere>> {
+        self.elsewhere.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
     /// 冒充着的令牌；没冒充的 None
     pub fn impersonating(&self) -> Option<Arc<crate::token::Token>> {
@@ -322,8 +323,7 @@ impl Thread {
     }
     /// 冒充 `token`，None 是不冒充了。别的进程里的线程只有还没放它跑的行（放行时一起交过去），跑着的答没做
     pub fn impersonate(&self, token: Option<Arc<crate::token::Token>>) -> Result<(), Status> {
-        let waiting = self.elsewhere.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if self.process != crate::process::this_id() && waiting.is_none() && self.exit_code().is_none() {
+        if self.runs_abroad() {
             return Err(Status::NOT_IMPLEMENTED);
         }
         *self.token.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = token;
@@ -339,7 +339,7 @@ impl Thread {
             }
             state.exit = Some(code);
         }
-        drop(self.elsewhere.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take());
+        drop(self.gated().take_if(|e| e.is_gate()));
         crate::wait::changed();
     }
     pub fn start(&self) -> u64 {
@@ -455,8 +455,8 @@ impl Thread {
         };
         // 别的进程里的线程：第一次减到 0 时放它跑。不拿着锁叫（那边可能要等通道）
         if before == 1 {
-            let gate = self.elsewhere.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
-            if let Some(Gate(run)) = gate {
+            let gate = self.gated().take_if(|e| e.is_gate());
+            if let Some(Elsewhere::Gate(run)) = gate {
                 run(self.impersonating());
             }
         }
@@ -1056,6 +1056,30 @@ mod tests {
         assert_eq!(Arc::strong_count(&held), 1, "结束时放行的东西就放掉了");
         thread.resume();
         assert_eq!(runs.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn a_thread_handed_over_is_only_watched() {
+        let about = About { process: 0x1000, id: 0x204, start: 0x40_1000, teb: 0x7000, created: 5, over: None };
+        let tie = Arc::new(());
+        let thread = Thread::handed_over(about, Box::new(Arc::clone(&tie)));
+        // 真 Windows 2025 的 `XT/take`：号、进程号都是那边的，等不到、还没有退出码
+        assert_eq!((thread.about(), basic(&thread)[2].1, thread.exit_code()), (about, 0x1000, None));
+        // 那边在跑：这边恢复它什么都不放，冒充也交不过去
+        assert!(thread.is_out_of_reach());
+        assert!(thread.runs_abroad(), "交过来的一直在那边跑着，不是还没放它跑的");
+        assert_eq!(thread.resume(), 0);
+        assert_eq!(thread.impersonate(None), Err(Status::NOT_IMPLEMENTED));
+        // 那边结束了，连接留到对象没了才放
+        thread.ended_elsewhere(7);
+        assert_eq!((thread.exit_code(), thread.about().over, Arc::strong_count(&tie)), (Some(7), Some(7), 2));
+        drop(thread);
+        assert_eq!(Arc::strong_count(&tie), 1);
+        // 再往下交的：已经结束了的直接答
+        assert_eq!(
+            Thread::handed_over(About { over: Some(7), ..about }, Box::new(())).watched_from_elsewhere(),
+            Some(7)
+        );
     }
 
     #[test]
