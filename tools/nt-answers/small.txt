@@ -4,6 +4,7 @@ layered.c	layered/windows-2025.tsv	87	-luser32 -lgdi32
 afdrecv.c	afdrecv/windows-2025.tsv	85	-lws2_32 -lntdll
 connecting.c	connecting/windows-2025.tsv	9	-lws2_32
 firmware.c	firmware/windows-2025.tsv	27	-
+brand.c	brand/windows-2025.txt	6	-
 net.c	net/windows-2025.tsv	274	-lws2_32 -liphlpapi -lntdll
 pipes.c	pipes/windows-2025.tsv	200	-
 rename.c	rename/windows-2025.tsv	95	-lntdll
@@ -62,6 +63,7 @@ layered.c	small32/layered.windows-2025.txt	0	-m32 -luser32 -lgdi32
 afdrecv.c	small32/afdrecv.windows-2025.txt	0	-m32 -lws2_32 -lntdll
 connecting.c	small32/connecting.windows-2025.txt	0	-m32 -lws2_32
 firmware.c	small32/firmware.windows-2025.txt	0	-m32
+brand.c	small32/brand.windows-2025.txt	6	-m32
 net.c	small32/net.windows-2025.txt	0	-m32 -lws2_32 -liphlpapi -lntdll
 pipes.c	small32/pipes.windows-2025.txt	0	-m32
 rename.c	small32/rename.windows-2025.txt	0	-m32 -lntdll

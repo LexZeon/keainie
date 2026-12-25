@@ -633,12 +633,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             // 真的那一份：和第 0 类一样
             114 => self.give(a.get(1), length, a.get(3), &info::system_basic_information(self.machine)),
-            // 处理器叫什么，以 0 结尾（借来的 wow64cpu.dll 从这里认出 Rosetta）
-            105 => {
-                let mut name = super::procinfo::processor().0.into_bytes();
-                name.push(0);
-                self.give_bytes(a, &name, true, MISMATCH)
-            }
+            // 处理器的品牌字串：CPUID 那 48 个字节原样，后面一个 0，一共总是 49（`brand.c`：两串一样、49、给少了 C0000004）。
+            // 不是给人看的那个名字：借来的 wow64cpu.dll 从这里认 Rosetta，认不出就用远跳回 64 位，Rosetta 里隔一阵有一次
+            // 跳过去还在按 32 位跑（Node 的 32 位版一开第二条线程就崩），认出来用的远调、远回没有这个毛病
+            105 => self.give_bytes(a, &super::procinfo::brand(), true, MISMATCH),
             // 老早就没有了的、本来就没有的（`/path`、`/unknown_20`、`/unknown_255`）
             4 => Err(Status::NOT_IMPLEMENTED),
             20 | 255 => Err(Status::INVALID_INFO_CLASS),

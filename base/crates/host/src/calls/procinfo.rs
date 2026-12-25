@@ -635,6 +635,20 @@ pub(crate) fn processor() -> (String, u32) {
     (sysctl_text(c"machdep.cpu.brand_string").unwrap_or_default(), mhz())
 }
 
+/// 处理器的品牌字串：CPUID 第 80000002～80000004 叶那 48 个字节（Intel 手册卷 2「CPUID」），后面一个 0
+pub(super) fn brand() -> [u8; 49] {
+    #[allow(unused_mut)]
+    let mut text = [0; 49];
+    #[cfg(target_arch = "x86_64")]
+    for (leaf, part) in (0x8000_0002..=0x8000_0004).zip(text.as_chunks_mut::<16>().0) {
+        let leaf = std::arch::x86_64::__cpuid(leaf);
+        for (register, bytes) in [leaf.eax, leaf.ebx, leaf.ecx, leaf.edx].iter().zip(part.as_chunks_mut::<4>().0) {
+            bytes.copy_from_slice(&register.to_le_bytes());
+        }
+    }
+    text
+}
+
 /// 处理器的厂商名：CPUID 第 0 叶，按 EBX、EDX、ECX 的次序（Intel 手册卷 2「CPUID」）
 pub(crate) fn vendor() -> String {
     #[cfg(target_arch = "x86_64")]

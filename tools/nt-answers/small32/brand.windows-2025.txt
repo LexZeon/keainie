@@ -1,0 +1,10 @@
+info_ntsi=AMD EPYC 7763 64-Core Processor                
+info_cpuid=AMD EPYC 7763 64-Core Processor                
+info_length=49,47
+whole status=0 same=1 need_is_text_and_zero=0 need49=1 tail=cc
+given0 status=c0000004 need_is_text_and_zero=0 first=0
+given1 status=c0000004 need_is_text_and_zero=0 first=0
+given48 status=c0000004 need_is_text_and_zero=0 first=0
+given49 status=0 need_is_text_and_zero=0 first=1
+given64 status=0 need_is_text_and_zero=0 first=1
+info_registry=AMD EPYC 7763 64-Core Processor                 same=1
