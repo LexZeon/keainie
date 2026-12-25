@@ -28,7 +28,8 @@
 //! 2. 名字的表（[`Board`] 的 `entries`）；
 //! 3. 一个实例的 `state`；
 //! 4. 一端的读队、写队（[`end`] 的 `Line`）：同时只拿一把，换 fd 时两把都拿，先读后写；断开时拿着实例的，先后拿两端的；
-//! 5. 最里层的：收尾（[`Request::finish`]）碰的、等着的线程（[`sleep`]）、[`FREED`]、[`GUESTS`]、引擎的表、一端托出去的（`far`）。
+//! 5. 最里层的：收尾（[`Request::finish`]）碰的、等着的线程（[`sleep`]）、[`FREED`]、[`GUESTS`]、收掉的连着谁（`parted`）、引擎的表、
+//!    一端托出去的（`far`）。
 //!
 //! 拿着哪一把都只做当场做得完的事，**不等人**。要等的先排进队里、放开所有的锁再睡；断开、撤、关的人把它从队里拿出来、
 //! 给它结果、叫一声就走，不等它醒。谁从队里拿出来谁收尾，所以每个只收一次。[`Board`] 的锁里不能放掉最后一个 `Arc<Instance>`，
@@ -51,7 +52,7 @@ use base_nt::socket::status::CANCELLED;
 use base_nt::Status;
 use end::Moving;
 use sleep::{Sleeping, Who};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
@@ -160,9 +161,22 @@ impl Entry {
 #[derive(Debug, Default)]
 struct Board {
     entries: Mutex<HashMap<Vec<u16>, Entry>>,
-    /// 从别的进程搬过来过几个实例（[`Pipes::adopt`]），拿着 `entries` 时改
+    /// 从别的进程搬过来过几个实例（[`Board::adopt`]），拿着 `entries` 时改
     moved: AtomicU64,
+    /// 收掉的里面，有人连上了、建它的那一端别的进程还拿着的（[`Instance::part`]）
+    parted: Mutex<VecDeque<Parted>>,
 }
+
+/// 实例收了，拿着建它的那一端的进程还会来问连着的是谁：第几个实例、断开过几次、是哪个进程（Windows 的进程号）
+#[derive(Debug)]
+struct Parted {
+    number: u64,
+    turn: u64,
+    client: u32,
+}
+
+/// 只记最近这么多个：那边还问不问、还在不在，这边不知道
+const PARTED: usize = 512;
 
 impl Board {
     /// 收掉 `key` 名下留着、别的进程也不拿着了的实例。看这个名字以前都先扫一遍；没有人再看的，另一头没了的时候引擎来说
@@ -175,7 +189,13 @@ impl Board {
             entry.left = held;
             gone
         };
-        gone.iter().for_each(|instance| instance.retire());
+        gone.iter().for_each(|instance| instance.part());
+    }
+
+    /// 收掉了的那一个连着哪个进程（[`Parted`]），不记得的是 None
+    fn parted(&self, home: Home) -> Option<u32> {
+        let parted = lock(&self.parted);
+        parted.iter().find(|one| (one.number, one.turn) == (home.number, home.turn)).map(|one| one.client)
     }
 }
 
@@ -589,8 +609,23 @@ impl Instance {
             true
         });
         if !kept {
-            self.retire();
+            self.part();
         }
+    }
+
+    /// 这个进程用不着它了，建它的那一端别的进程还拿着：收掉，有人连着的记下是谁（Lent/third_never_left、third_gone_late）
+    fn part(&self) {
+        {
+            let state = self.state();
+            if let Some(board) = self.board.upgrade().filter(|_| state.client_id != 0) {
+                let mut parted = lock(&board.parted);
+                if parted.len() == PARTED {
+                    parted.pop_front();
+                }
+                parted.push_back(Parted { number: self.number, turn: state.turn, client: state.client_id });
+            }
+        }
+        self.retire();
     }
 
     /// 连着留下来的实例的客户端关了：没有谁还用得着它的话就收
@@ -823,6 +858,7 @@ impl Pipes {
         if let Some(instance) = self.at_home(key, home) {
             instance.taken_away(home.turn);
         }
+        lock(&self.board.parted).retain(|one| one.number != home.number);
     }
 
     /// 建实例的那一端等人来连（ConnectNamedPipe）。实例在这个进程里的见 [`Instance::listen`]；在别的进程里的去那边等：
@@ -908,14 +944,17 @@ impl Pipes {
 
     /// 别的进程问（[`crate::peer`]）：第 `home` 个实例连着哪个进程，没有就是 0
     pub fn client_for(&self, key: &[u16], home: Home) -> u32 {
-        self.at_home(key, home).map_or(0, |instance| {
-            let state = instance.state();
-            if state.turn == home.turn {
-                state.client_id
-            } else {
-                0
+        match self.at_home(key, home) {
+            Some(instance) => {
+                let state = instance.state();
+                if state.turn == home.turn {
+                    state.client_id
+                } else {
+                    0
+                }
             }
-        })
+            None => self.board.parted(home).unwrap_or(0),
+        }
     }
 
     /// 别的进程要在这里的第 `home` 个实例上等人来连（[`crate::peer`]），隔着 `line`：先答一声等着（PENDING）还是不用等、为什么；
@@ -936,8 +975,21 @@ impl Pipes {
                 Ok(ForFar { instance: Arc::downgrade(instance), line: line.clone() })
             }),
         };
-        let client = |status| instance.filter(|_| status == Status::PIPE_CONNECTED).map_or(0, |one| one.client_id());
-        asked.map_err(|status| sleep::tell(line, status, client(status))).ok()
+        let client = |status| match status {
+            Status::PIPE_CONNECTED => (status, instance.map_or(0, |one| one.client_id())),
+            // 收了；说断开了的，是刚才那一下收的（断开过的号对不上，走不到这里）
+            Status::OBJECT_NAME_NOT_FOUND | Status::PIPE_DISCONNECTED => match self.board.parted(home) {
+                Some(client) => (Status::PIPE_CONNECTED, client),
+                None => (Status::OBJECT_NAME_NOT_FOUND, 0),
+            },
+            _ => (status, 0),
+        };
+        asked
+            .map_err(|status| {
+                let (status, client) = client(status);
+                sleep::tell(line, status, client);
+            })
+            .ok()
     }
 
     /// 打开另一端（`NtOpenFile`、`NtCreateFile` 用管道的名字）：拿走一个还没人连的实例等着的那一头。

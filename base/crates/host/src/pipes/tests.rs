@@ -1283,3 +1283,48 @@ fn an_instance_cut_by_the_other_process_can_be_used_again() {
         home = pair.end().instance().unwrap().home();
     }
 }
+
+/// Lent/third_*_left、_late：建管道的进程关了自己那份，第三个进程连上了，实例在这边就收了；拿着建实例那一端的进程这时才来问，
+/// 照样知道连着的是谁（连上又走了的也算连过）。那边断开了的不算了
+#[test]
+fn the_maker_remembers_who_came_after_letting_go() {
+    for late in [false, true] {
+        let pair = listening_pipe("third", &duplex());
+        let (there, key) = (hand_over(&pair), key(&pair.name));
+        let home = end(&there).home().unwrap();
+        let Pair { pipes, server, .. } = pair;
+        let mut server = Some(server);
+        if !late {
+            server = None;
+        }
+        let (_, client) = pipes.open_for(&key, OPEN.access, 77).unwrap();
+        drop(server);
+        assert!(lock(&pipes.board.entries).is_empty(), "{late}");
+        let ask = |home| {
+            let (ours, theirs) = UnixStream::pair().unwrap();
+            assert!(pipes.listen_for(&key, home, false, &Arc::new(theirs)).is_none());
+            told(&ours)
+        };
+        for _ in 0..2 {
+            assert_eq!((pipes.client_for(&key, home), ask(home)), (77, Some((Status::PIPE_CONNECTED, 77))), "{late}");
+        }
+        let other = Home { turn: home.turn + 1, ..home };
+        assert_eq!((pipes.client_for(&key, other), ask(other)), (0, Some((Status::OBJECT_NAME_NOT_FOUND, 0))));
+        drop(client);
+        pipes.cut_for(&key, home);
+        assert_eq!((pipes.client_for(&key, home), ask(home)), (0, Some((Status::OBJECT_NAME_NOT_FOUND, 0))));
+    }
+    // 只记得最近的：一直开着的程序不会越攒越多
+    let pipes = Pipes::default();
+    let homes: Vec<Home> = (0..PARTED as u32 + 2)
+        .map(|number| {
+            let name = wide(&format!("many {number}"));
+            let (server, _) = pipes.create(&name, &duplex(), pipe::check(&duplex()).unwrap()).unwrap();
+            let home = end(&server).handed().unwrap().home.unwrap();
+            let _client = pipes.open_for(&key(&name), OPEN.access, number + 1).unwrap();
+            home
+        })
+        .collect();
+    let known: Vec<u32> = homes.iter().map(|&home| pipes.client_for(&[], home)).collect();
+    assert_eq!((&known[..3], known.last()), (&[0, 0, 3][..], Some(&(PARTED as u32 + 2))));
+}

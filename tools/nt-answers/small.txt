@@ -48,8 +48,8 @@ chromium/zeroread.c	chromium/zeroread.windows-2025.txt	39	-
 pipewait.c	pipewait/windows-2025.tsv	36	-ladvapi32
 urgent.c	urgent/windows-2025.tsv	24	-lws2_32
 q_handed_pipe.c	handed_pipe/windows-2025.tsv	88	-ladvapi32
+q_lent_pipe.c	lent_pipe/windows-2025.tsv	55	-
 names.c	names/windows-2025.tsv	509	-lntdll
 chromium/appc.c	chromium/appc.windows-2025.txt	297	-ladvapi32
 glass.c	glass/windows-2025.tsv	61	-ldwmapi -lgdi32 -luser32
 chromium/loadlock.c	chromium/loadlock.windows-2025.txt	124	-
-q_lent_pipe.c	lent_pipe/windows-2025.tsv	49	-
