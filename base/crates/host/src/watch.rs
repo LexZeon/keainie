@@ -631,19 +631,20 @@ mod tests {
         let all = 0x1f;
         let watch = Watch::start(root.clone(), (0, 1), all, false, 1 << 16).unwrap();
         let deep = Watch::start(root.clone(), (0, 2), 0x3, true, 1 << 16).unwrap();
+        // 每一步两个都等到再做下一步：晚看见的，改了名又删掉的 Mac 只说得出「没了」
         std::fs::write(root.join("a.txt"), "").unwrap();
         assert_eq!(until(&watch, &["1:a.txt"]), ["1:a.txt"]);
+        assert_eq!(until(&deep, &["1"]), ["1:a.txt"]);
         std::fs::write(root.join("a.txt"), "hello").unwrap();
         assert_eq!(until(&watch, &["3:a.txt"]), ["3:a.txt"]);
         std::fs::rename(root.join("a.txt"), root.join("b.txt")).unwrap();
         assert_eq!(until(&watch, &["4", "5"]), ["4:a.txt", "5:b.txt"]);
+        assert_eq!(until(&deep, &["4", "5"]), ["4:a.txt", "5:b.txt"]);
         std::fs::remove_file(root.join("b.txt")).unwrap();
         assert_eq!(until(&watch, &["2"]), ["2:b.txt"]);
+        assert_eq!(until(&deep, &["2"]), ["2:b.txt"]);
         std::fs::write(root.join("inner/c.txt"), "").unwrap();
-        assert_eq!(
-            until(&deep, &["1", "4", "5", "2", "1"]),
-            ["1:a.txt", "4:a.txt", "5:b.txt", "2:b.txt", "1:inner\\c.txt"]
-        );
+        assert_eq!(until(&deep, &["1"]), ["1:inner\\c.txt"]);
         drop((watch, deep));
         std::fs::remove_dir_all(&root).unwrap();
     }
