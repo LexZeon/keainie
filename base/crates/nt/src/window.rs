@@ -757,10 +757,74 @@ pub enum Fallback {
     Under,
 }
 
+/// 表里的格子，和哪些格子上有窗口：格子一段 [`BLOCK`] 个地要来，平常大半空着，从头到尾看一遍（排 Z 序、找弹窗，
+/// 换一次前台要看好几遍）只看有窗口的
+#[derive(Default)]
+struct Slots {
+    all: Vec<Slot>,
+    /// 第几格上有窗口，一位一格
+    live: Vec<u64>,
+}
+
+impl Slots {
+    /// 第 `at` 格放进窗口了、空出来了
+    fn mark(&mut self, at: usize, live: bool) {
+        if self.live.len() <= at / 64 {
+            self.live.resize(self.all.len().div_ceil(64), 0);
+        }
+        let bit = 1 << (at % 64);
+        if live {
+            self.live[at / 64] |= bit;
+        } else {
+            self.live[at / 64] &= !bit;
+        }
+    }
+
+    /// 有窗口的格子，从头起
+    #[inline]
+    fn live(&self) -> impl Iterator<Item = (&Slot, &Window)> {
+        self.live
+            .iter()
+            .enumerate()
+            .flat_map(move |(i, &word)| {
+                let mut left = word;
+                std::iter::from_fn(move || {
+                    let at = left.trailing_zeros() as usize;
+                    left &= left.wrapping_sub(1);
+                    (at < 64).then_some(i * 64 + at)
+                })
+            })
+            .filter_map(|at| {
+                let slot = self.all.get(at)?;
+                Some((slot, slot.window.as_ref()?))
+            })
+    }
+
+    /// 头一个空着的格子
+    fn free(&self) -> Option<usize> {
+        let full = self.live.iter().take_while(|&&word| word == u64::MAX).count();
+        let at = full * 64 + self.live.get(full).map_or(0, |word| word.trailing_ones() as usize);
+        (at < self.all.len()).then_some(at)
+    }
+}
+
+impl std::ops::Deref for Slots {
+    type Target = [Slot];
+    fn deref(&self) -> &[Slot] {
+        &self.all
+    }
+}
+
+impl std::ops::DerefMut for Slots {
+    fn deref_mut(&mut self) -> &mut [Slot] {
+        &mut self.all
+    }
+}
+
 /// 窗口表
 #[derive(Default)]
 pub struct Windows {
-    slots: Mutex<Vec<Slot>>,
+    slots: Mutex<Slots>,
     /// 激活过几回
     activations: AtomicU64,
     /// 向谁要段；没有的（测试）就是整个桌面只有这一张表，一段接一段
@@ -972,7 +1036,7 @@ impl Windows {
     #[inline]
     fn places(&self, keep: impl Fn(&Card) -> bool, mut f: impl FnMut(Place)) {
         let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        for slot in slots.iter().filter(|slot| slot.window.is_some()) {
+        for (slot, _) in slots.live() {
             let card = slot.card();
             if keep(&card) {
                 f((card.rank(), std::cmp::Reverse(card.hwnd)));
@@ -1050,7 +1114,7 @@ impl Windows {
     }
 
     /// 要一段新的，接在 `slots` 后面
-    fn grow(&self, slots: &mut Vec<Slot>) -> Option<()> {
+    fn grow(&self, slots: &mut Slots) -> Option<()> {
         if slots.len() >= BLOCKS_EACH * BLOCK {
             return None;
         }
@@ -1065,7 +1129,7 @@ impl Windows {
         let desk = self.desk();
         desk.clear_block(block);
         let first = block * BLOCK;
-        slots.extend((first..first + BLOCK).map(|index| Slot {
+        slots.all.extend((first..first + BLOCK).map(|index| Slot {
             index,
             uses: desk.used(index),
             window: None,
@@ -1083,13 +1147,16 @@ impl Windows {
         let z = if window.parent == 0 {
             self.desk().rise()
         } else {
-            let sibling = |slot: &&Slot| slot.window.as_ref().is_some_and(|w| w.parent == window.parent);
-            slots.iter().filter(sibling).map(|slot| slot.z).min().unwrap_or(CHILD_Z) - 1
+            slots.live().filter(|(_, w)| w.parent == window.parent).map(|(slot, _)| slot.z).min().unwrap_or(CHILD_Z) - 1
         };
-        if slots.iter().all(|slot| slot.window.is_some()) {
-            self.grow(&mut slots)?;
-        }
-        let at = slots.iter().position(|slot| slot.window.is_none())?;
+        let at = match slots.free() {
+            Some(at) => at,
+            None => {
+                self.grow(&mut slots)?;
+                slots.free()?
+            }
+        };
+        slots.mark(at, true);
         let parent = window.parent;
         let slot = &mut slots[at];
         slot.uses = slot.uses % USES + 1;
@@ -1266,13 +1333,8 @@ impl Windows {
     /// 同 [`Windows::listed`]，连它们在 Z 序里的地方
     fn ranked(&self, keep: impl Fn(&Window) -> bool) -> Vec<(Rank, u32)> {
         let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut found: Vec<(Rank, u32)> = slots
-            .iter()
-            .filter_map(|slot| {
-                let w = slot.window.as_ref()?;
-                keep(w).then(|| (slot.rank(), slot.handle()))
-            })
-            .collect();
+        let mut found: Vec<(Rank, u32)> =
+            slots.live().filter(|(_, w)| keep(w)).map(|(slot, _)| (slot.rank(), slot.handle())).collect();
         found.sort_by_key(|&(rank, _)| std::cmp::Reverse(rank));
         found
     }
@@ -1415,11 +1477,8 @@ impl Windows {
                 && w.desktop == crate::winstation::INPUT_DESKTOP
                 && w.ex_style & WS_EX_NOACTIVATE == 0
         };
-        let mut all: Vec<(&Slot, &Window)> = slots
-            .iter()
-            .filter_map(|slot| Some((slot, slot.window.as_ref()?)))
-            .filter(|(_, w)| on_top(w) && state(w) & (WS_VISIBLE | WS_MINIMIZE) == WS_VISIBLE)
-            .collect();
+        let mut all: Vec<(&Slot, &Window)> =
+            slots.live().filter(|(_, w)| on_top(w) && state(w) & (WS_VISIBLE | WS_MINIMIZE) == WS_VISIBLE).collect();
         all.sort_by_key(|(slot, w)| std::cmp::Reverse((w.activated, slot.rank())));
         all.iter().find_map(|(slot, w)| {
             let popup = || {
@@ -1531,7 +1590,7 @@ impl Windows {
     pub fn each(&self, mut f: impl FnMut(&mut Window)) {
         let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         slots.iter_mut().filter_map(|slot| slot.window.as_mut()).for_each(&mut f);
-        slots.iter().filter(|slot| slot.window.is_some()).for_each(|slot| self.show(slot));
+        slots.live().for_each(|(slot, _)| self.show(slot));
     }
 
     /// 鼠标消息给谁（ADR 0271、0276）：光标下面看得见的顶层窗口里 Z 序最上面的，再往下找盖住那一点、看得见的子窗口，
@@ -1559,9 +1618,8 @@ impl Windows {
         let inside = |c: &Rect| x >= c.left && x < c.right && y >= c.top && y < c.bottom;
         let top_most = |parent: u32| {
             slots
-                .iter()
-                .filter_map(|slot| {
-                    let w = slot.window.as_ref()?;
+                .live()
+                .filter_map(|(slot, w)| {
                     let usable = parent == 0 || w.style & WS_DISABLED == 0;
                     let there = w.parent == parent && w.style & WS_VISIBLE != 0 && usable;
                     let hit = there && inside(&area(w)) && w.shape_has(x, y);
@@ -1612,8 +1670,12 @@ impl Windows {
         let z = if parent == 0 {
             self.desk().rise()
         } else {
-            let sibling = |slot: &&Slot| slot.window.as_ref().is_some_and(|w| w.parent == parent);
-            slots.iter().filter(sibling).map(|slot| slot.z).max().map_or(CHILD_Z - 1, |z| z + 1)
+            slots
+                .live()
+                .filter(|(_, w)| w.parent == parent)
+                .map(|(slot, _)| slot.z)
+                .max()
+                .map_or(CHILD_Z - 1, |z| z + 1)
         };
         let w = slots[index].window.as_mut()?;
         let old = std::mem::replace(&mut w.parent, parent);
@@ -1629,6 +1691,7 @@ impl Windows {
         let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let index = Windows::find(&slots, handle)?;
         let gone = slots[index].window.take()?;
+        slots.mark(index, false);
         self.show(&slots[index]);
         Windows::unlink(&mut slots, gone.parent, index);
         Some(gone)
@@ -2187,8 +2250,10 @@ mod tests {
             while slots.len() < BLOCKS_EACH * BLOCK {
                 windows.grow(&mut slots).unwrap();
             }
-            for slot in slots.iter_mut().skip(1) {
+            for at in 1..slots.len() {
+                let slot = &mut slots[at];
                 (slot.uses, slot.z, slot.window) = (1, CHILD_Z - slot.index as u64, Some(kid(top)));
+                slots.mark(at, true);
             }
         }
         assert_eq!(windows.add(plain()), None);
@@ -2210,6 +2275,33 @@ mod tests {
         assert!(Window { style: WS_POPUP | WS_BORDER, ..top() }.paints_outside());
         assert!(Window { style: WS_CHILD | WS_BORDER, menu: 5, ..top() }.paints_outside());
         assert!(Window { shape: Some(Default::default()), ..top() }.paints_outside());
+    }
+
+    /// 只看有窗口的格子：放进去、拿走、段满了再要一段，和从头到尾看一遍的一样，新的总放在头一个空格子里
+    #[test]
+    fn the_marks_say_which_slots_hold_a_window() {
+        let windows = Windows::new();
+        let same = || {
+            let slots = windows.slots.lock().unwrap();
+            let marked: Vec<usize> = slots.live().map(|(slot, _)| slot.index).collect();
+            let there: Vec<usize> = slots.iter().filter(|slot| slot.window.is_some()).map(|slot| slot.index).collect();
+            assert_eq!(marked, there);
+            assert_eq!(slots.free(), slots.iter().position(|slot| slot.window.is_none()));
+        };
+        same();
+        let all: Vec<u32> = (0..2 * BLOCK + 3).map(|_| windows.add(plain()).unwrap()).inspect(|_| same()).collect();
+        // 一段的头一个、末一个，中间的，下一段的头一个
+        let gone = [0, 5, BLOCK - 1, BLOCK, 2 * BLOCK];
+        for at in gone {
+            assert!(windows.remove(all[at].into()).is_some());
+            same();
+        }
+        for at in gone {
+            let again = windows.add(plain()).unwrap();
+            assert_eq!(block_of(again.into()).zip(index_of(again.into())), Some((at / BLOCK, at)));
+            same();
+        }
+        assert_eq!(windows.everywhere(|_| true).len(), all.len());
     }
 
     /// 对面看得见这边窗口的样子，改了马上就是新的；销毁了就没有了。主人、子窗口、弹窗隔着进程也问得到（`popup`）
