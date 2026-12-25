@@ -151,6 +151,11 @@ pub fn dark_pixel(p: u32) -> bool {
     p >> 24 != 0 && (p >> 16 & 0xff) + (p >> 8 & 0xff) + (p & 0xff) < 3 * 0x80
 }
 
+/// 旧样式里变灰的、没有 alpha 的图：不是白的点都画成一个颜色（`Window/poplook_ddb_old_gray_*`）
+pub fn is_not_white(p: u32) -> bool {
+    p & 0xff_ffff != 0xff_ffff
+}
+
 /// 变灰的图盖多浓（255 是全盖住）
 pub const GRAY_PICTURE: u8 = 102;
 
@@ -211,6 +216,7 @@ mod tests {
         let marks =
             [0xff00_0000, 0xff40_4040, 0xff80_8080, 0xffff_ffff, 0xffff_0000, 0xff00_ff00, 0xffff_ff00, 0x8000_0000];
         assert_eq!(marks.map(dark_pixel), [true, true, false, false, true, true, false, true]);
+        assert_eq!([0xff, 0x80_8080, 0xffff_ff00, 0xffff_ffff].map(is_not_white), [true, true, true, false]);
         // 每个点和真 Windows 差得不多
         let rows: [(i32, i32, &[i32]); 5] = [
             (10, 11, &[0x37, 0xde, 0xf9, 0xf9, 0x8a, 0x44, 0xeb]),

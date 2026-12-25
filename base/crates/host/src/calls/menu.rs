@@ -678,7 +678,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 bitmap => {
                     let high = self.bitmap_size(bitmap as u32).map_or(0, |size| size.1);
                     let at = (r.left + menubar::SIDE, middle(high));
-                    pictures.push(track::Picture { at, bitmap: bitmap as u32, gray: gray(item), old_mark: false });
+                    let (bitmap, gray) = (bitmap as u32, gray(item));
+                    pictures.push(track::Picture { at, bitmap, gray, classic: false, old_mark: false });
                 }
             }
         }

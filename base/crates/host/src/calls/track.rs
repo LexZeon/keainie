@@ -95,11 +95,12 @@ pub(super) struct Look {
     either: bool,
 }
 
-/// 菜单里要画的一张位图：左上角在窗口的哪、哪张、灰不灰、是不是旧样式的勾选图
+/// 菜单里要画的一张位图：左上角在窗口的哪、哪张、灰不灰、是不是旧样式的弹出菜单、是不是旧样式的勾选图
 pub(super) struct Picture {
     pub at: (i32, i32),
     pub bitmap: u32,
     pub gray: bool,
+    pub classic: bool,
     pub old_mark: bool,
 }
 /// 旧样式的勾选图画多大：小一点的不画，大的截掉（真 Windows 的 `Window/poplook_mark_*_old`：14 的不画，15 的正好）
@@ -1305,10 +1306,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if let Some((bitmap, (w, h))) = own_mark {
                 if !classic {
                     let at = (r.left + popup.look.mark_right - w, r.top + (r.height() - h) / 2);
-                    pictures.push(Picture { at, bitmap, gray, old_mark: false });
+                    pictures.push(Picture { at, bitmap, gray, classic, old_mark: false });
                 } else if w >= OLD_MARK && h >= OLD_MARK {
                     let at = (r.left + OLD_MARK_LEFT, r.top + (r.height() - OLD_MARK) / 2);
-                    pictures.push(Picture { at, bitmap, gray, old_mark: true });
+                    pictures.push(Picture { at, bitmap, gray, classic, old_mark: true });
                 }
             }
             // 有图的、有勾选图的不画勾（`Window/poplook_pic_*_2_ink`）
@@ -1324,7 +1325,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                         if let Some((w, h)) = self.bitmap_size(bitmap as u32) {
                             let x = if item.text.is_none() { popup.look.text_left } else { column - w };
                             let at = (r.left + x, r.top + (r.height() - h) / 2);
-                            pictures.push(Picture { at, bitmap: bitmap as u32, gray, old_mark: false });
+                            pictures.push(Picture { at, bitmap: bitmap as u32, gray, classic, old_mark: false });
                         }
                     }
                 }
@@ -1390,38 +1391,34 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         const COLOR_BTNHIGHLIGHT: i32 = 20;
         // COLORREF 是红在低位，画面的点是蓝在低位
         let pixel = |index: i32| system_color(index).swap_bytes() >> 8 | 0xff00_0000;
-        for &Picture { at, bitmap, gray, old_mark } in pictures {
+        for &Picture { at, bitmap, gray, classic, old_mark } in pictures {
             let mono = self.is_mono_bitmap(bitmap);
+            let blended = self.is_blended_in_menus(bitmap);
             let (all, most) = (i32::MAX, if old_mark { OLD_MARK } else { i32::MAX });
             let two = |dark: u32, light: u32| move |p: u32| if p & 0xff_ffff == 0 { dark } else { light };
+            // 右下错一个点垫一层亮的，上面一层暗的
+            let carve = |at: (i32, i32), inks: fn(u32) -> bool| {
+                for (by, color) in [(1, COLOR_BTNHIGHLIGHT), (0, COLOR_BTNSHADOW)] {
+                    let (ink, at) = (pixel(color), (at.0 + by, at.1 + by));
+                    self.lay_bitmap(window, at, bitmap, most, 255, |p| if inks(p) { ink } else { 0 });
+                }
+            };
             match (gray, old_mark) {
-                (true, false) => self.lay_bitmap(window, at, bitmap, all, menulook::GRAY_PICTURE, menulook::gray_pixel),
                 (true, true) if mono => {
                     self.lay_bitmap(window, at, bitmap, most, 255, two(pixel(COLOR_BTNSHADOW), pixel(COLOR_MENU)));
                 }
-                // 从项的左边画起，右下错一个点垫一层亮的（`Window/poplook_mark_old_gray_at_*`）
-                (true, true) => {
-                    for (by, color) in [(1, COLOR_BTNHIGHLIGHT), (0, COLOR_BTNSHADOW)] {
-                        let ink = pixel(color);
-                        let at = (at.0 - OLD_MARK_LEFT + by, at.1 + by);
-                        self.lay_bitmap(
-                            window,
-                            at,
-                            bitmap,
-                            most,
-                            255,
-                            |p| {
-                                if menulook::dark_pixel(p) {
-                                    ink
-                                } else {
-                                    0
-                                }
-                            },
-                        );
-                    }
-                }
+                // 旧样式里没有 alpha 的：不是白的都刻出来（`Window/poplook_ddb_old_gray_*`、`poplook_ddb_*_checked_old_gray`）
+                (true, _) if classic && !blended => carve(at, menulook::is_not_white),
+                (true, false) => self.lay_bitmap(window, at, bitmap, all, menulook::GRAY_PICTURE, menulook::gray_pixel),
+                // 从项的左边画起（`Window/poplook_mark_old_gray_at_*`）
+                (true, true) => carve((at.0 - OLD_MARK_LEFT, at.1), menulook::dark_pixel),
                 (false, _) if mono => {
                     self.lay_bitmap(window, at, bitmap, most, 255, two(pixel(COLOR_MENUTEXT), pixel(COLOR_MENU)));
+                }
+                // 旧样式里没有 alpha 的勾选图和底色与起来：白的看不见（`Window/poplook_ddb_*_checked_old`）
+                (false, true) if !blended => {
+                    let back = pixel(COLOR_MENU);
+                    self.lay_bitmap(window, at, bitmap, most, 255, |p| p & back);
                 }
                 (false, _) => self.lay_bitmap(window, at, bitmap, most, 255, |p| p),
             }
