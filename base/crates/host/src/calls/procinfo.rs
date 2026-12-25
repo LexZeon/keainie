@@ -18,8 +18,7 @@ const PROCESS_CYCLE_TIME: u32 = 38;
 /// 给线程、纤程的栈留地址（编号和摆法参照 Wine 的 ProcessThreadStackAllocation、PROCESS_STACK_ALLOCATION_INFORMATION：
 /// 留多大、高位要几个 0、写回留在哪，各 8 字节）。借来的 ntdll 的 RtlCreateUserStack 用它，CreateFiber 就靠这个
 const PROCESS_THREAD_STACK_ALLOCATION: u32 = 41;
-/// 进程换一个令牌（编号和摆法参照 Wine 的 ProcessAccessToken、PROCESS_ACCESS_TOKEN：令牌、主线程两个句柄）。借来的 ntdll 开门时
-/// 看清单里要管理员（文档「Application manifests」的 requestedExecutionLevel），拿连着的那个令牌来换
+/// 进程换一个令牌（编号和摆法参照 Wine 的 ProcessAccessToken、PROCESS_ACCESS_TOKEN：令牌、主线程两个句柄）
 const PROCESS_ACCESS_TOKEN: u32 = 9;
 /// 查、设线程的两类（文档「GetThreadTimes」「SetThreadDescription」；编号参照 Wine 的 ThreadTimes、ThreadNameInformation）
 const THREAD_TIMES: u32 = 1;
@@ -161,7 +160,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         set().err().unwrap_or(Status::SUCCESS)
     }
 
-    /// 进程换令牌（[`base_nt::token::Token::become_full`]）
+    /// 进程换令牌：换的人要有 SeAssignPrimaryTokenPrivilege（文档「Privilege Constants」），底座的用户没有，都答 C0000061。
+    /// 清单里要管理员的在开门以前就换好了（`run_in_ntdll`）
     fn change_token(&self, a: &Arguments) -> Result<(), Status> {
         use base_nt::token;
         if a.get(3) & 0xffff_ffff != 16 {
@@ -169,8 +169,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let given = self.memory.read_i64(a.get(2)).ok_or(Status::ACCESS_VIOLATION)?;
         base_nt::process::check_is_this(&self.handles, a.handle(0), PROCESS_SET_INFORMATION)?;
-        let (new, _) = token::find_real(&self.handles, &self.token, given, token::TOKEN_ASSIGN_PRIMARY)?;
-        self.token.become_full(&new)
+        token::find_real(&self.handles, &self.token, given, token::TOKEN_ASSIGN_PRIMARY)?;
+        Err(Status::PRIVILEGE_NOT_HELD)
     }
 
     /// 只留地址，提交哪几页由调的人自己来。长度不对 C0000004、读写不了 C0000005

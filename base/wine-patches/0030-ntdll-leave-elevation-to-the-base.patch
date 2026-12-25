@@ -1,0 +1,74 @@
+From: Keainie contributors
+Subject: [PATCH] ntdll: Leave elevation to the base.
+
+A program whose manifest asks for an administrator ("Application manifests",
+requestedExecutionLevel) was given its linked token here, when its own code
+was already running. Any other program could do the same: with
+NtSetInformationProcess( ProcessAccessToken ), one at low integrity made
+itself an administrator. Windows wants SeAssignPrimaryTokenPrivilege for
+that, and does the elevation in a service before the program starts.
+
+The base reads the manifest before anything of the program runs, and starts
+it as an administrator (run_in_ntdll() and nt/src/installer.rs). This was
+also wrong in 64-bit programs: NtQueryInformationToken() without a length
+pointer is STATUS_ACCESS_VIOLATION on Windows, the result was not looked at,
+and uninitialized handles were duplicated and closed.
+
+License: LGPL-2.1-or-later, the same as the file it changes.
+---
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -5030,43 +5030,7 @@
+         NtClose( hkey );
+     }
+ }
+-
+-static BOOL needs_elevation(void)
+-{
+-    ACTIVATION_CONTEXT_RUN_LEVEL_INFORMATION run_level;
+ 
+-    if (!RtlQueryInformationActivationContext( 0, NULL, NULL, RunlevelInformationInActivationContext,
+-                                               &run_level, sizeof(run_level), NULL ))
+-    {
+-        TRACE( "image requested run level %#x\n", run_level.RunLevel );
+-        if (run_level.RunLevel == ACTCTX_RUN_LEVEL_HIGHEST_AVAILABLE
+-                || run_level.RunLevel == ACTCTX_RUN_LEVEL_REQUIRE_ADMIN)
+-            return TRUE;
+-    }
+-    return FALSE;
+-}
+-
+-static void elevate_token(void)
+-{
+-    PROCESS_ACCESS_TOKEN token;
+-    TOKEN_ELEVATION_TYPE type;
+-    TOKEN_LINKED_TOKEN linked;
+-
+-    NtQueryInformationToken( GetCurrentThreadEffectiveToken(),
+-                             TokenElevationType, &type, sizeof(type), NULL );
+-
+-    if (type == TokenElevationTypeFull) return;
+-
+-    NtQueryInformationToken( GetCurrentThreadEffectiveToken(),
+-                             TokenLinkedToken, &linked, sizeof(linked), NULL );
+-    NtDuplicateToken( linked.LinkedToken, 0, NULL, FALSE, TokenPrimary, &token.Token );
+-
+-    token.Thread = NULL;
+-    NtSetInformationProcess( GetCurrentProcess(), ProcessAccessToken, &token, sizeof(token) );
+-    NtClose( token.Token );
+-    NtClose( linked.LinkedToken );
+-}
+-
+ static void open_known_dll_ntdir(void)
+ {
+     UNICODE_STRING dir = RTL_CONSTANT_STRING( L"\\KnownDlls" );
+@@ -5364,8 +5328,7 @@
+ 
+         actctx_init();
+         locale_init();
+-        if (needs_elevation())
+-            elevate_token();
++        /* Keainie: a program that asks for an administrator in its manifest already is one, see run_in_ntdll() */
+         get_env_var( L"WINESYSTEMDLLPATH", 0, &system_dll_path );
+         if (wm->ldr.Flags & LDR_COR_ILONLY)
+             status = fixup_imports_ilonly( wm, NULL, entry );

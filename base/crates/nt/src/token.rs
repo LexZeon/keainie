@@ -325,8 +325,8 @@ impl Token {
 
     /// 同一次登录的另一个（文档「TOKEN_LINKED_TOKEN」）：没提权的答提了权的，提了权的答没提权的，不分两个的没有（C000005F，`/linked_8`）。
     /// 提了权的照真 Windows 上管理员的样子：组 `TK/groups`、特权 `TK/privileges`、完整性是高。
-    /// 真 Windows 只给没有 SeTcbPrivilege 的程序一个只能识别的（同一篇文档），提权由系统的服务办；底座没有那个服务，
-    /// 借来的 ntdll、shell32 拿它直接当子进程、自己的令牌，所以给的是主令牌
+    /// 真 Windows 只给没有 SeTcbPrivilege 的程序一个只能识别的（微软的文档没写，出处是 James Forshaw 讲令牌的公开演讲稿；
+    /// 答题的机器关着 UAC，问不到），提权由系统的服务办；底座没有那个服务，借来的 shell32 拿它直接当子进程的令牌，所以给的是主令牌
     pub fn linked(&self) -> Result<Token, Status> {
         match self.state().elevation {
             LIMITED_ONE => {
@@ -353,22 +353,22 @@ impl Token {
         (state.integrity, state.elevation, state.modified) = (HIGH, FULL_ONE, next_id());
     }
 
-    /// 这个进程换成 `new`（设进程第 9 类 ProcessAccessToken）。只有一种用法：借来的 ntdll 开门时看清单要管理员，拿同一次登录里
-    /// 提了权的那个来换；别的真 Windows 要 SeAssignPrimaryTokenPrivilege（文档「Privilege Constants」），答 C0000061
-    pub fn become_full(&self, new: &Token) -> Result<(), Status> {
-        let plain = !new.impersonation && !new.limited && !new.narrowed && new.package.is_none();
-        if !plain || new.user != self.user || new.state().elevation != FULL_ONE || self.state().elevation != LIMITED_ONE
-        {
-            return Err(Status::PRIVILEGE_NOT_HELD);
+    /// 这个进程从没提权的变成提了权的，换了答 true。只在开门的时候、说自己要管理员的程序用（宿主的 `run_in_ntdll`）；
+    /// 真 Windows 上这一步是系统的服务替它开的，程序自己换不了
+    pub fn become_full(&self) -> bool {
+        let can = self.is_plain_user();
+        if can {
+            self.raise();
+            self.is_mine();
         }
-        self.raise();
-        self.is_mine();
-        Ok(())
+        can
     }
 
-    /// 分两个令牌的管理员，平常那个没提权的
-    pub fn is_plain_user(&self) -> bool {
-        self.state().elevation == LIMITED_ONE
+    /// 分两个令牌的管理员，平常那个没提权的。收窄过的、应用容器里的、完整性调低了的不是：那是别人有意关起来的
+    fn is_plain_user(&self) -> bool {
+        let state = self.state();
+        let closed = self.impersonation || self.limited || self.narrowed || self.package.is_some();
+        !closed && state.integrity >= MEDIUM && state.elevation == LIMITED_ONE
     }
 
     /// 这个令牌是这个进程的：查对象的描述符时照它（[`Identity::is`]）
@@ -1217,17 +1217,29 @@ mod tests {
         assert_eq!(kinds(&full.filter(4, &[], &[], &[]).unwrap()), [3, 0]);
     }
 
-    /// 换成提了权的只有一条路：同一个用户、没收窄过的那个；自己已经是了、拿没提权的来换、拿冒充用的来换都不行
+    /// 没提权的那个换得成提了权的；自己已经是了的不用换。别人关起来的（收窄过、应用容器、完整性低）换不成，一样都不多
     #[test]
-    fn a_process_becomes_elevated_only_with_the_linked_token() {
+    fn only_the_plain_token_becomes_elevated() {
         let mine = Token::this_process();
-        let full = mine.linked().unwrap();
-        let no = Err(Status::PRIVILEGE_NOT_HELD);
-        assert_eq!(mine.become_full(&Token::this_process()), no);
-        assert_eq!(mine.become_full(&full.duplicate(Some(Level::Impersonation), false).unwrap()), no);
-        assert_eq!(mine.become_full(&full.filter(1, &[], &[], &[]).unwrap()), no);
-        assert_eq!(mine.become_full(&full), Ok(()));
-        assert!(mine.same_rights(&full) && mine.become_full(&full) == no);
+        let low = Token::this_process();
+        low.set_integrity(LOW).unwrap();
+        let package = Sid::new(15, &[2, 1, 2, 3, 4, 5, 6, 7]);
+        let closed = [
+            low,
+            mine.filter(1, &[], &[], &[]).unwrap(),
+            mine.filter(0, &[23], &[], &[]).unwrap(),
+            mine.filter(8, &[], &[], &[]).unwrap(),
+            mine.filter(4, &[], &[], &[]).unwrap(),
+            mine.boxed(package, Vec::new()).unwrap(),
+            mine.duplicate(Some(Level::Impersonation), false).unwrap(),
+        ];
+        for token in &closed {
+            let before = token.encode();
+            assert!(!token.become_full(), "{token:?}");
+            assert_eq!(token.encode(), before);
+        }
+        assert!(mine.become_full());
+        assert!(mine.same_rights(&mine.linked().unwrap().linked().unwrap()) && !mine.become_full());
         let who = identity();
         let admins = Sid::new(5, &[32, 544]);
         assert!(who.is(&admins, false) && who.is(&who.user, false), "给管理员的对象也开得了");

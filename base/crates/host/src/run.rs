@@ -536,8 +536,8 @@ pub struct FromParent {
     pub token: Option<base_nt::token::Token>,
 }
 
-/// 是不是没说自己要管理员的老安装包（[`base_nt::installer`]）。清单放在程序旁边的也看
-fn is_installer(exe: &Path) -> bool {
+/// 是不是开起来就要是管理员的（[`base_nt::installer`]）。程序里没有清单的看旁边的 `<程序>.manifest`
+fn wants_administrator(exe: &Path, narrow: bool) -> bool {
     const RT_VERSION: u16 = 16;
     const RT_MANIFEST: u16 = 24;
     let Some(file) = std::fs::File::open(exe).ok().and_then(|f| crate::runtime_registry::Mapped::new(&f)) else {
@@ -545,11 +545,12 @@ fn is_installer(exe: &Path) -> bool {
     };
     let Ok(image) = Image::parse(file.bytes()) else { return false };
     let mut manifests = image.numbered_resources(RT_MANIFEST).unwrap_or_default();
-    let versions = image.numbered_resources(RT_VERSION).unwrap_or_default();
+    // 版本资源只有 32 位的老安装包要看
+    let versions = if narrow { image.numbered_resources(RT_VERSION).unwrap_or_default() } else { Vec::new() };
     let name = exe.file_name().unwrap_or_default().to_string_lossy();
     let beside = std::fs::read(exe.with_file_name(format!("{name}.manifest"))).unwrap_or_default();
     manifests.push(&beside);
-    base_nt::installer::detected(&name, &manifests, &versions)
+    base_nt::installer::wants_administrator(&name, &manifests, &versions, narrow)
 }
 
 /// 和 [`run`] 一样执行 `exe`，但走 ntdll.dll 自己的启动流程（ADR 0162）：只放 exe 和 ntdll.dll，往 ntdll.dll 里填 unix 调用的入口，
@@ -570,9 +571,9 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     if let Some(token) = parent.token {
         calls.token = Arc::new(token);
     }
-    if narrow && calls.token.is_plain_user() && is_installer(exe) {
-        // 换不成就照没提权的开
-        let _ = calls.token.linked().and_then(|full| calls.token.become_full(&full));
+    // 提权只在这里：清单里要管理员的、老的安装包。换不成（被人收窄了、装进应用容器）就照原来的身份开
+    if wants_administrator(exe, narrow) {
+        calls.token.become_full();
     }
     let calls = Arc::new(calls);
     // 两个 BaseNamedObjects 里的事件、互斥体、信号量几个进程共用（ADR 0288）

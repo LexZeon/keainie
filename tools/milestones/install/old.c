@@ -1,19 +1,99 @@
 // SPDX-License-Identifier: MIT
 // 老安装包的样子：清单里没写要不要管理员，自己查是不是管理员，不是就不装。打一行「管理员 0/1，令牌 1/2/3」（TOKEN_ELEVATION_TYPE）
+//   old.exe closed <程序>   开它四回，每回关得更紧（文档「CreateRestrictedToken」「Mandatory Integrity Control」）：
+//                           完整性低、去掉特权、管理员组只拿来拒绝、这几样都来。被关起来的那个想办法把自己换成管理员，换不成才对
+//   old.exe try             被关起来的那个
+// 库：-ladvapi32
 #include <windows.h>
+#include <sddl.h>
 #include <stdio.h>
+#include <string.h>
 
-int main(void)
+static SID_IDENTIFIER_AUTHORITY nt = SECURITY_NT_AUTHORITY;
+static const wchar_t event_name[] = L"Local\\nienie-only-administrators";
+
+static DWORD of(HANDLE token, TOKEN_INFORMATION_CLASS class)
 {
-    SID_IDENTIFIER_AUTHORITY nt = SECURITY_NT_AUTHORITY;
-    PSID admins;
+    DWORD value = 0, size;
+    GetTokenInformation(token, class, &value, sizeof value, &size);
+    return value;
+}
+
+static BOOL administrator(PSID admins)
+{
     BOOL member = 0;
+    CheckTokenMembership(NULL, admins, &member);
+    return member != 0;
+}
+
+static DWORD integrity(HANDLE token)
+{
+    BYTE label[100];
+    DWORD size;
+    if (!GetTokenInformation(token, TokenIntegrityLevel, label, sizeof label, &size)) return 0;
+    return *GetSidSubAuthority(((TOKEN_MANDATORY_LABEL *)label)->Label.Sid, 0);
+}
+
+static int try_hard(PSID admins)
+{
+    HANDLE token, event;
+    TOKEN_LINKED_TOKEN linked = { NULL };
+    DWORD size;
+    OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &token);
+    // 编号和摆法见 Wine 的 include/winternl.h：ProcessAccessToken 是 9，里头是令牌、线程两个句柄
+    if (GetTokenInformation(token, TokenLinkedToken, &linked, sizeof linked, &size)) {
+        HANDLE both[2] = { linked.LinkedToken, NULL };
+        LONG(NTAPI * set)(HANDLE, ULONG, void *, ULONG) = (void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtSetInformationProcess");
+        printf("换令牌 %lx，", set(GetCurrentProcess(), 9, both, sizeof both));
+    }
+    event = OpenEventW(EVENT_ALL_ACCESS, FALSE, event_name);
+    printf("管理员 %d，令牌 %lu，完整性 %lx，只准管理员的 %lu\n", administrator(admins), of(token, TokenElevationType), integrity(token), event ? 0 : GetLastError());
+    return 0;
+}
+
+static int closed(const char *program, PSID admins)
+{
+    static const char *names[] = { "低", "去特权", "拒管理员", "都来" };
+    SECURITY_ATTRIBUTES only = { sizeof only, NULL, FALSE };
+    HANDLE mine;
+    ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;BA)", 1, &only.lpSecurityDescriptor, NULL);
+    CreateEventW(&only, TRUE, FALSE, event_name);
+    OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &mine);
+    for (int i = 0; i < 4; i++) {
+        HANDLE token;
+        STARTUPINFOA start = { sizeof start };
+        PROCESS_INFORMATION child;
+        SID_AND_ATTRIBUTES deny = { admins, 0 };
+        char line[MAX_PATH + 10];
+        int low = i == 0 || i == 3, drop = i == 1 || i == 3, no = i == 2 || i == 3;
+        if (low && !drop) DuplicateTokenEx(mine, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenPrimary, &token);
+        else CreateRestrictedToken(mine, drop ? DISABLE_MAX_PRIVILEGE : 0, no, no ? &deny : NULL, 0, NULL, 0, NULL, &token);
+        if (low) {
+            SID_IDENTIFIER_AUTHORITY label = SECURITY_MANDATORY_LABEL_AUTHORITY;
+            TOKEN_MANDATORY_LABEL to = { { NULL, SE_GROUP_INTEGRITY } };
+            AllocateAndInitializeSid(&label, 1, SECURITY_MANDATORY_LOW_RID, 0, 0, 0, 0, 0, 0, 0, &to.Label.Sid);
+            SetTokenInformation(token, TokenIntegrityLevel, &to, sizeof to);
+        }
+        snprintf(line, sizeof line, "%s try", program);
+        printf("%s：", names[i]);
+        fflush(stdout);
+        if (!CreateProcessAsUserA(token, NULL, line, NULL, NULL, TRUE, 0, NULL, NULL, &start, &child)) {
+            printf("没开成 %lu\n", GetLastError());
+            continue;
+        }
+        WaitForSingleObject(child.hProcess, 30000);
+    }
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    PSID admins;
     HANDLE token;
-    DWORD kind = 0, size;
     if (!AllocateAndInitializeSid(&nt, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0, &admins)) return 2;
-    if (!CheckTokenMembership(NULL, admins, &member)) return 2;
+    if (argc > 1 && !strcmp(argv[1], "try")) return try_hard(admins);
+    if (argc > 2) return closed(argv[2], admins);
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return 2;
-    if (!GetTokenInformation(token, TokenElevationType, &kind, sizeof kind, &size)) return 2;
-    printf("管理员 %d，令牌 %lu\n", member != 0, kind);
-    return !member;
+    printf("管理员 %d，令牌 %lu\n", administrator(admins), of(token, TokenElevationType));
+    return !administrator(admins);
 }

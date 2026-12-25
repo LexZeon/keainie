@@ -410,17 +410,26 @@ inno_part() {
 
 }
 
-# 五、老安装包：清单里没写要不要管理员的，名字像安装包的 32 位程序照要管理员的开，别的不动。
-# 裁判是文档（「User Account Control architecture」的 Installer detection technology）：答题的机器关着 UAC，问不到
+# 五、开起来就要是管理员的：清单里写了的照它说的，两种位数一样；没写要不要管理员的老安装包，名字像安装包的 32 位程序照要管理员的开，别的不动。
+# 被人有意关起来的（完整性低、收窄过）谁也换不成。
+# 裁判是文档（「Application manifests」的 requestedExecutionLevel、「User Account Control architecture」的 Installer detection technology）：
+# 答题的机器关着 UAC，问不到
 old_part() {
     make=$work/old
     mkdir -p "$make"
     local bits got want_line name
-    for bits in i686 x86_64; do "$bits-w64-mingw32-gcc" -Os -s -o "$make/$bits.exe" "$parts/old.c" || return; done
+    for bits in i686 x86_64; do
+        "$bits-w64-mingw32-gcc" -Os -s -o "$make/$bits.exe" "$parts/old.c" -ladvapi32 || return
+        for name in requireAdministrator highestAvailable; do # 注释里的那一句不算
+            printf '%s' "<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\"><trustInfo xmlns=\"urn:schemas-microsoft-com:asm.v3\"><security><requestedPrivileges><!-- <requestedExecutionLevel level=\"asInvoker\"/> --><requestedExecutionLevel level=\"$name\" uiAccess=\"false\"/></requestedPrivileges></security></trustInfo></assembly>" >"$make/$name.xml"
+            printf '1 24 "%s"\n' "$make/$name.xml" >"$make/$name.rc"
+            "$bits-w64-mingw32-windres" "$make/$name.rc" -o "$make/$name.o" && "$bits-w64-mingw32-gcc" -Os -s -o "$make/$name-$bits.exe" "$parts/old.c" "$make/$name.o" -ladvapi32 || return
+        done
+    done
     printf '%s' '<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security></trustInfo></assembly>' >"$make/level.xml"
     printf '1 24 "%s"\n' "$make/level.xml" >"$make/level.rc"
     printf '1 VERSIONINFO\nBEGIN BLOCK "StringFileInfo" BEGIN BLOCK "040904b0" BEGIN VALUE "FileDescription", "Paint Setup" END END END\n' >"$make/version.rc"
-    for name in level version; do i686-w64-mingw32-windres "$make/$name.rc" -o "$make/$name.o" && i686-w64-mingw32-gcc -Os -s -o "$make/$name.exe" "$parts/old.c" "$make/$name.o" || return; done
+    for name in level version; do i686-w64-mingw32-windres "$make/$name.rc" -o "$make/$name.o" && i686-w64-mingw32-gcc -Os -s -o "$make/$name.exe" "$parts/old.c" "$make/$name.o" -ladvapi32 || return; done
     cp "$make/i686.exe" "$make/old-setup.exe" && cp "$make/i686.exe" "$make/paint.exe" && cp "$make/x86_64.exe" "$make/old-setup64.exe" && cp "$make/level.exe" "$make/new-setup.exe" && mv "$make/version.exe" "$make/named.exe"
     got=$(for name in old-setup paint old-setup64 new-setup named; do printf '%s：%s\n' "$name" "$(run 30 "./$name.exe" 2>/dev/null | tr -d '\r')"; done
         printf '别的程序开的 old-setup：%s\n' "$(run 30 "$system/cmd.exe" /c old-setup.exe 2>/dev/null | tr -d '\r')")
@@ -431,6 +440,11 @@ new-setup：管理员 0，令牌 3
 named：管理员 1，令牌 2
 别的程序开的 old-setup：管理员 1，令牌 2"
     [ "$got" = "$want_line" ] && ok "没写要不要管理员的老安装包照管理员开，64 位的、写明了的、不像安装包的不动" || bad "老安装包：$(diff <(printf '%s\n' "$want_line") <(printf '%s\n' "$got") | grep '^>' | tr '\n' ' ')"
+    got=$(for name in requireAdministrator highestAvailable; do for bits in i686 x86_64; do printf '%s-%s：%s\n' $name $bits "$(run 30 "./$name-$bits.exe" 2>/dev/null | tr -d '\r')"; done; done)
+    [ "$(printf '%s\n' "$got" | grep -c '：管理员 1，令牌 2$')" = 4 ] && ok "清单里写了要管理员的，两种位数开起来都是" || bad "清单里写了要管理员的：$(printf '%s\n' "$got" | tr '\n' ' ')"
+    # 换令牌：给的是长度对的 64 位那种摆法，32 位的由 wow64 转
+    got=$(for bits in i686 x86_64; do for name in old-setup requireAdministrator-x86_64; do run 60 "./$bits.exe" closed $name.exe 2>/dev/null | tr -d '\r'; done; done)
+    [ "$(printf '%s\n' "$got" | grep -c '：换令牌 c0000061，管理员 0，令牌 3，完整性 [12]000，只准管理员的 5$')" = 16 ] && ok "关起来的程序（完整性低、收窄过）怎么换都不是管理员" || bad "关起来的程序：$(printf '%s\n' "$got" | tr '\n' ' ')"
 }
 
 for part in nsis msi sfx inno old; do want $part && ${part}_part; done
