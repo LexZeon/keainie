@@ -268,6 +268,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let which = Which { hwnd: full, vertical: style & SBS_VERT != 0 && !sizing, control: true };
         match message {
             WM_CREATE => {
+                // 类上写着的字节是它自己的，程序读写不到（[`Window::program_bytes`]）
+                self.windows.with(hwnd, |w| w.note_kind(FNID_SCROLL_BAR << 8));
                 self.live().controls.insert(full, Bar::CONTROL);
                 self.align_control(full, style);
                 return 0;

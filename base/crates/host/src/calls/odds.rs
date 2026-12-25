@@ -170,9 +170,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(0);
         }
         let word = self.windows.with(hwnd, |w| match field(offset, 2, w.extra.len()) {
-            Ok(Field::Extra(at)) => Some(match new {
-                Some(value) => write_extra(&mut w.extra, at, 2, u64::from(value)),
-                None => read_extra(&w.extra, at, 2),
+            // 自带控件自己的不给（`CtlBytes/*`）
+            Ok(Field::Extra(at)) => w.program_bytes(at, 2, new.is_some()).map(|own| match new {
+                Some(value) => write_extra(own, at, 2, u64::from(value)),
+                None => read_extra(own, at, 2),
             }),
             _ => None,
         });

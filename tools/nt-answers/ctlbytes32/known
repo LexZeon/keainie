@@ -1,0 +1,9 @@
+# 知道不一样的，各属哪一类：
+# 1. 组合框的列表头几回：真 Windows 有时让读写它的那个指针（同一个进程里后来再建的又不让，super_ComboList），底座一直不让
+# 2. MDI 客户区位置 0，64 位的真 Windows 让写 4 个字节，底座只让写 2 个
+CtlBytes/ComboList_ptr 1
+CtlBytes/ComboList_long 1
+CtlBytes/ComboList_word 1
+CtlBytes/ComboLBox_ptr 1
+CtlBytes/ComboLBox_long 1
+CtlBytes/ComboLBox_word 1

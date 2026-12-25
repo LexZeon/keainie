@@ -3533,7 +3533,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Field::Style => u64::from(w.style),
                 Field::ExStyle => u64::from(w.ex_style),
                 Field::User => w.user_data,
-                Field::Extra(at) => read_extra(&w.extra, at, size),
+                // 自带控件自己的不给（`CtlBytes/*`）
+                Field::Extra(at) => read_extra(w.program_bytes(at, size, false).ok_or(ERROR_INVALID_INDEX)?, at, size),
             })
         }) else {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
@@ -6242,7 +6243,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // MDI 客户区窗口的信息：借来的 user32 建 MDICLIENT 时放
             CALL_HWND_PARAM_SET_MDI_CLIENT_INFO => {
                 let info = a.get(1);
-                return Status(u32::from(self.windows.with(a.get(0), |w| w.mdi_client = info).is_some()));
+                let note = |w: &mut base_nt::window::Window| {
+                    w.mdi_client = info;
+                    w.note_kind(base_nt::window::FNID_MDI_CLIENT << 8);
+                };
+                return Status(u32::from(self.windows.with(a.get(0), note).is_some()));
             }
             CALL_HWND_PARAM_GET_CLASS_LONG_A | CALL_HWND_PARAM_GET_CLASS_LONG_W => {
                 return self.class_long(a.get(0), a.get(1) as i32, 4, code == CALL_HWND_PARAM_GET_CLASS_LONG_A);
@@ -7702,6 +7707,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     None => return Status(0),
                 }
             }
+            // 自带控件自己的不给写（`CtlBytes/*`）
+            Field::Extra(at) => {
+                let write = |w: &mut base_nt::window::Window| {
+                    w.program_bytes(at, size, true).map(|own| write_extra(own, at, size, value))
+                };
+                match self.windows.with(hwnd, write) {
+                    Some(None) => {
+                        self.set_last_error(ERROR_INVALID_INDEX);
+                        return Status(0);
+                    }
+                    old => old.flatten().unwrap_or(0),
+                }
+            }
             _ => self
                 .windows
                 .with(hwnd, |w| match field {
@@ -7711,8 +7729,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     Field::Parent => u64::from(std::mem::replace(&mut w.owner, value as u32)),
                     Field::Id => std::mem::replace(&mut w.menu, value),
                     Field::User => std::mem::replace(&mut w.user_data, value),
-                    Field::Extra(at) => write_extra(&mut w.extra, at, size, value),
-                    Field::Style | Field::ExStyle => 0,
+                    Field::Style | Field::ExStyle | Field::Extra(_) => 0,
                 })
                 .unwrap_or(0),
         };

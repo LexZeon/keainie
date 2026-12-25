@@ -490,7 +490,8 @@ pub struct Window {
     pub kept: Kept,
     /// 第几回激活的（[`Windows::note_activated`]，[`Windows::next_active`] 要），越大越近；0 是没激活过
     pub activated: u64,
-    /// 自带控件的种类（借来的 user32 用 NtUserSetWindowFNID 记，高 8 位是它的字节从哪起、低 8 位几个），0 是还没记
+    /// 自带控件的种类，0 是还没记：借来的 user32 用 NtUserSetWindowFNID 记（补丁 0031），滚动条、MDI 客户区底座自己记。
+    /// 高 8 位是哪一种（[`FNID_CLOSED`] 起的几个），低 8 位是要几个字节
     pub fnid: u16,
     /// 自带控件记自己东西的地方，记种类时照它要的大小备好（[`Window::own_bytes`]）
     pub private: Vec<u8>,
@@ -513,6 +514,17 @@ pub struct Window {
     pub affinity: u32,
 }
 
+/// [`Window::fnid`] 的高 8 位，前三个和补丁 0031 里的一样。列表框、组合框、静态
+pub const FNID_CLOSED: u16 = 0;
+/// 编辑框
+pub const FNID_EDIT: u16 = 1;
+/// 按钮
+pub const FNID_BUTTON: u16 = 2;
+/// 滚动条
+pub const FNID_SCROLL_BAR: u16 = 3;
+/// MDI 客户区
+pub const FNID_MDI_CLIENT: u16 = 4;
+
 /// SetWindowDisplayAffinity 收哪些值（文档只写了 0、1、0x11）：真 Windows 2025 的 `Affinity/*` 收 0、1、0x10、0x11、0x80000001，
 /// 不收 2；别的没问过，照低四位是 0、1 的收
 pub fn affinity_ok(value: u32) -> bool {
@@ -528,6 +540,28 @@ impl Window {
             &mut self.extra
         } else {
             &mut self.private
+        }
+    }
+
+    /// 程序要读写（`write`）窗口多出来的字节里从 `at` 起的 `size` 个（[`crate::long::field`] 认过、放得下的）：在哪一份里；不给的答 None，
+    /// 错误码是 ERROR_INVALID_INDEX。自带控件类上写着的那几个是控件自己的，读、写都不给，不然写坏了控件下一条消息就崩
+    /// （真 Windows 2025 的 `CtlBytes/*`）；编辑框读得到位置 0，按钮位置 0 的 16 位（按着没按着）能读能写，MDI 客户区位置 0
+    /// 能读、能写 16 位。照它再做的类多要的字节在后面，随便用
+    pub fn program_bytes(&mut self, at: usize, size: usize, write: bool) -> Option<&mut Vec<u8>> {
+        let kind = self.fnid >> 8;
+        let own = match kind {
+            FNID_SCROLL_BAR => 80,
+            FNID_MDI_CLIENT => 16,
+            _ => 8,
+        };
+        if self.fnid == 0 || at >= own {
+            return Some(&mut self.extra);
+        }
+        match (kind, at) {
+            (FNID_EDIT, 0) if !write && size >= 4 && size <= self.private.len() => Some(&mut self.private),
+            (FNID_BUTTON, 0) if size == 2 && size <= self.private.len() => Some(&mut self.private),
+            (FNID_MDI_CLIENT, 0) if size == 2 || !write => Some(&mut self.extra),
+            _ => None,
         }
     }
 
@@ -2017,6 +2051,40 @@ mod tests {
         crate::long::write_extra(w.own_bytes(), 8, 8, 0x10025);
         assert_eq!(crate::long::read_extra(w.own_bytes(), 8, 8), 0x10025);
         assert_eq!(crate::long::read_extra(&w.extra, 8, 8), 0x5566_7788_1122_3344, "程序放的没动");
+    }
+
+    /// 自带控件自己的字节，程序写不进（真 Windows 的 `CtlBytes/*`）；照它再做的类多要的随便用
+    #[test]
+    fn a_program_cannot_reach_a_controls_own_bytes() {
+        let control = |fnid: u16, extra: usize| {
+            let mut w = Window { extra: vec![0; extra], ..plain() };
+            assert!(w.note_kind(fnid));
+            w
+        };
+        let reach = |w: &mut Window, at, size| [false, true].map(|write| w.program_bytes(at, size, write).is_some());
+        let mut list = control(FNID_CLOSED << 8 | 8, 24);
+        for (at, size) in [(0, 8), (0, 4), (0, 2), (4, 4), (6, 2), (6, 4)] {
+            assert_eq!(reach(&mut list, at, size), [false, false], "{at} {size}");
+        }
+        assert_eq!(reach(&mut list, 8, 8), [true, true], "再做的类自己的");
+        let mut edit = control(FNID_EDIT << 8 | 8, 8);
+        crate::long::write_extra(edit.own_bytes(), 0, 8, 0x1_0000_0002);
+        assert_eq!((reach(&mut edit, 0, 8), reach(&mut edit, 0, 4)), ([true, false], [true, false]));
+        assert_eq!(crate::long::read_extra(edit.program_bytes(0, 8, false).unwrap(), 0, 8), 0x1_0000_0002);
+        assert_eq!((reach(&mut edit, 0, 2), reach(&mut edit, 4, 4)), ([false, false], [false, false]));
+        // 32 位的那一个指针 4 个字节；借给 8 个字节的读会读过头
+        assert_eq!(reach(&mut control(FNID_EDIT << 8 | 4, 8), 0, 8), [false, false]);
+        assert_eq!(reach(&mut control(FNID_EDIT << 8, 8), 0, 4), [false, false], "说要 0 个字节的");
+        assert_eq!(reach(&mut control(FNID_BUTTON << 8, 8), 0, 2), [false, false]);
+        let mut button = control(FNID_BUTTON << 8 | 20, 8);
+        assert_eq!((reach(&mut button, 0, 2), reach(&mut button, 0, 4)), ([true, true], [false, false]));
+        let mut bar = control(FNID_SCROLL_BAR << 8, 88);
+        assert_eq!((reach(&mut bar, 72, 8), reach(&mut bar, 80, 8)), ([false, false], [true, true]));
+        let mut mdi = control(FNID_MDI_CLIENT << 8, 16);
+        assert_eq!((reach(&mut mdi, 0, 8), reach(&mut mdi, 0, 2)), ([true, false], [true, true]));
+        assert_eq!(reach(&mut mdi, 8, 8), [false, false]);
+        let mut own = Window { extra: vec![0; 8], ..plain() };
+        assert_eq!(reach(&mut own, 0, 8), [true, true], "程序自己的类");
     }
 
     /// 放不下的边框、滚动条不让（真 Windows 的 `ClientSmall/*`）：样式、扩展样式、窗口宽高、客户区（左、上、宽、高）
