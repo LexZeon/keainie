@@ -1,0 +1,232 @@
+Wow/LM/SOFTWARE	apart 2 2 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\KeainieProbe
+Wow/LM/SOFTWARE.Classes	same
+Wow/LM/SOFTWARE.Classes.Appid	same
+Wow/LM/SOFTWARE.Classes.CLSID	apart 2 2 \REGISTRY\MACHINE\SOFTWARE\Classes\WOW6432Node\CLSID\KeainieProbe
+Wow/LM/SOFTWARE.Classes.DirectShow	apart 2 2 \REGISTRY\MACHINE\SOFTWARE\Classes\WOW6432Node\DirectShow\KeainieProbe
+Wow/LM/SOFTWARE.Classes.HCP	same
+Wow/LM/SOFTWARE.Classes.Interface	apart 2 2 \REGISTRY\MACHINE\SOFTWARE\Classes\WOW6432Node\Interface\KeainieProbe
+Wow/LM/SOFTWARE.Classes.Media_Type	apart 2 2 \REGISTRY\MACHINE\SOFTWARE\Classes\WOW6432Node\Media Type\KeainieProbe
+Wow/LM/SOFTWARE.Classes.MediaFoundation	apart 2 2 \REGISTRY\MACHINE\SOFTWARE\Classes\WOW6432Node\MediaFoundation\KeainieProbe
+Wow/LM/SOFTWARE.Classes.TypeLib	same
+Wow/LM/SOFTWARE.Classes.KeainieProg	same
+Wow/LM/SOFTWARE.Classes.Installer	same
+Wow/LM/SOFTWARE.Clients	same
+Wow/LM/SOFTWARE.Microsoft	apart 2 2 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\KeainieProbe
+Wow/LM/SOFTWARE.Microsoft.COM3	same
+Wow/LM/SOFTWARE.Microsoft.Cryptography.Calais.Current	same
+Wow/LM/SOFTWARE.Microsoft.Cryptography.Calais.Readers	same
+Wow/LM/SOFTWARE.Microsoft.Cryptography.Services	same
+Wow/LM/SOFTWARE.Microsoft.Cryptography	apart 2 2 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Cryptography\KeainieProbe
+Wow/LM/SOFTWARE.Microsoft.CTF.SystemShared	same
+Wow/LM/SOFTWARE.Microsoft.CTF.TIP	same
+Wow/LM/SOFTWARE.Microsoft.DFS	same
+Wow/LM/SOFTWARE.Microsoft.Driver_Signing	same
+Wow/LM/SOFTWARE.Microsoft.EnterpriseCertificates	same
+Wow/LM/SOFTWARE.Microsoft.EventSystem	same
+Wow/LM/SOFTWARE.Microsoft.MSMQ	same
+Wow/LM/SOFTWARE.Microsoft.Non-Driver_Signing	same
+Wow/LM/SOFTWARE.Microsoft.Notepad.DefaultFonts	same
+Wow/LM/SOFTWARE.Microsoft.OLE	same
+Wow/LM/SOFTWARE.Microsoft.RAS	same
+Wow/LM/SOFTWARE.Microsoft.RPC	same
+Wow/LM/SOFTWARE.Microsoft.Shared_Tools.MSInfo	apart 2 2 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Shared Tools\Msinfo\KeainieProbe
+Wow/LM/SOFTWARE.Microsoft.SystemCertificates	same
+Wow/LM/SOFTWARE.Microsoft.TermServLicensing	same
+Wow/LM/SOFTWARE.Microsoft.TransactionServer	apart 2 2 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\TransactionServer\KeainieProbe
+Wow/LM/SOFTWARE.Microsoft.Windows.CurrentVersion	apart 2 2 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion\KeainieProbe
+Wow/LM/SOFTWARE.Microsoft.Windows.CurrentVersion.App_Paths	same
+Wow/LM/SOFTWARE.Microsoft.Windows.CurrentVersion.Uninstall	apart 2 2 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion\Uninstall\KeainieProbe
+Wow/LM/SOFTWARE.Microsoft.Windows.CurrentVersion.Run	apart 2 2 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion\Run\KeainieProbe
+Wow/LM/SOFTWARE.Microsoft.Windows.CurrentVersion.SharedDLLs	apart 2 2 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion\SharedDlls\KeainieProbe
+Wow/LM/SOFTWARE.Microsoft.Windows.CurrentVersion.Installer	apart 2 2 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion\Installer\KeainieProbe
+Wow/LM/SOFTWARE.Microsoft.Windows.CurrentVersion.Control_Panel.Cursors.Schemes	same
+Wow/LM/SOFTWARE.Microsoft.Windows.CurrentVersion.Explorer	apart 2 2 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion\Explorer\KeainieProbe
+Wow/LM/SOFTWARE.Microsoft.Windows.CurrentVersion.Explorer.AutoplayHandlers	same
+Wow/LM/SOFTWARE.Microsoft.Windows.CurrentVersion.Explorer.DriveIcons	same
+Wow/LM/SOFTWARE.Microsoft.Windows.CurrentVersion.Explorer.KindMap	same
+Wow/LM/SOFTWARE.Microsoft.Windows.CurrentVersion.Group_Policy	same
+Wow/LM/SOFTWARE.Microsoft.Windows.CurrentVersion.Policies	same
+Wow/LM/SOFTWARE.Microsoft.Windows.CurrentVersion.PreviewHandlers	same
+Wow/LM/SOFTWARE.Microsoft.Windows.CurrentVersion.Setup	same
+Wow/LM/SOFTWARE.Microsoft.Windows.CurrentVersion.Telephony.Locations	same
+Wow/LM/SOFTWARE.Microsoft.Windows_NT.CurrentVersion	apart 2 2 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Windows NT\CurrentVersion\KeainieProbe
+Wow/LM/SOFTWARE.Microsoft.Windows_NT.CurrentVersion.Console	same
+Wow/LM/SOFTWARE.Microsoft.Windows_NT.CurrentVersion.FontDpi	same
+Wow/LM/SOFTWARE.Microsoft.Windows_NT.CurrentVersion.FontLink	same
+Wow/LM/SOFTWARE.Microsoft.Windows_NT.CurrentVersion.FontMapper	same
+Wow/LM/SOFTWARE.Microsoft.Windows_NT.CurrentVersion.Fonts	same
+Wow/LM/SOFTWARE.Microsoft.Windows_NT.CurrentVersion.FontSubstitutes	same
+Wow/LM/SOFTWARE.Microsoft.Windows_NT.CurrentVersion.Gre_Initialize	same
+Wow/LM/SOFTWARE.Microsoft.Windows_NT.CurrentVersion.Image_File_Execution_Options	same
+Wow/LM/SOFTWARE.Microsoft.Windows_NT.CurrentVersion.Language_Pack	apart 2 2 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Windows NT\CurrentVersion\Language Pack\KeainieProbe
+Wow/LM/SOFTWARE.Microsoft.Windows_NT.CurrentVersion.NetworkCards	same
+Wow/LM/SOFTWARE.Microsoft.Windows_NT.CurrentVersion.Perflib	same
+Wow/LM/SOFTWARE.Microsoft.Windows_NT.CurrentVersion.Ports	same
+Wow/LM/SOFTWARE.Microsoft.Windows_NT.CurrentVersion.Print	same
+Wow/LM/SOFTWARE.Microsoft.Windows_NT.CurrentVersion.ProfileList	same
+Wow/LM/SOFTWARE.Microsoft.Windows_NT.CurrentVersion.Time_Zones	same
+Wow/LM/SOFTWARE.Microsoft.Windows_NT.CurrentVersion.AeDebug	apart 2 2 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Windows NT\CurrentVersion\AeDebug\KeainieProbe
+Wow/LM/SOFTWARE.Microsoft.Windows_NT.CurrentVersion.Drivers32	apart 2 2 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Windows NT\CurrentVersion\Drivers32\KeainieProbe
+Wow/LM/SOFTWARE.Policies	same
+Wow/LM/SOFTWARE.RegisteredApplications	same
+Wow/LM/SOFTWARE.Khronos	apart 2 2 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Khronos\KeainieProbe
+Wow/LM/SYSTEM.CurrentControlSet.Control	same
+Wow/CU/Software	same
+Wow/CU/Software.Classes	same
+Wow/CU/Software.Classes.Appid	same
+Wow/CU/Software.Classes.CLSID	apart 2 2 \REGISTRY\USER\*_Classes\WOW6432Node\CLSID\KeainieProbe
+Wow/CU/Software.Classes.DirectShow	apart 2 2 \REGISTRY\USER\*_Classes\WOW6432Node\DirectShow\KeainieProbe
+Wow/CU/Software.Classes.Interface	apart 2 2 \REGISTRY\USER\*_Classes\WOW6432Node\Interface\KeainieProbe
+Wow/CU/Software.Classes.Media_Type	apart 2 2 \REGISTRY\USER\*_Classes\WOW6432Node\Media Type\KeainieProbe
+Wow/CU/Software.Classes.MediaFoundation	apart 2 2 \REGISTRY\USER\*_Classes\WOW6432Node\MediaFoundation\KeainieProbe
+Wow/CU/Software.Classes.KeainieProg	same
+Wow/software_0	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft
+Wow/software_1	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Wow/software_2	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft
+Wow/software_3	87 -
+Wow/node_0	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Wow/node_1	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Wow/node_2	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Wow/node_3	87 -
+Wow/node_lower_0	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node
+Wow/node_lower_1	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node
+Wow/node_lower_2	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node
+Wow/node_lower_3	87 -
+Wow/classes_0	0 \REGISTRY\MACHINE\SOFTWARE\Classes\CLSID
+Wow/classes_1	0 \REGISTRY\MACHINE\SOFTWARE\Classes\WOW6432Node\CLSID
+Wow/classes_2	0 \REGISTRY\MACHINE\SOFTWARE\Classes\CLSID
+Wow/classes_3	87 -
+Wow/classes_node_0	0 \REGISTRY\MACHINE\SOFTWARE\Classes\WOW6432Node\CLSID
+Wow/classes_node_1	0 \REGISTRY\MACHINE\SOFTWARE\Classes\WOW6432Node\CLSID
+Wow/classes_node_2	0 \REGISTRY\MACHINE\SOFTWARE\Classes\WOW6432Node\CLSID
+Wow/classes_node_3	87 -
+Wow/node_classes_0	0 \REGISTRY\MACHINE\SOFTWARE\Classes\WOW6432Node\CLSID
+Wow/node_classes_1	0 \REGISTRY\MACHINE\SOFTWARE\Classes\WOW6432Node\CLSID
+Wow/node_classes_2	0 \REGISTRY\MACHINE\SOFTWARE\Classes\WOW6432Node\CLSID
+Wow/node_classes_3	87 -
+Wow/node_classes_prog_0	2 -
+Wow/node_classes_prog_1	0 \REGISTRY\MACHINE\SOFTWARE\Classes\.txt
+Wow/node_classes_prog_2	2 -
+Wow/node_classes_prog_3	87 -
+Wow/root_clsid_0	0 \REGISTRY\USER\*_Classes\CLSID
+Wow/root_clsid_1	0 \REGISTRY\USER\*_Classes\WOW6432Node\CLSID
+Wow/root_clsid_2	0 \REGISTRY\USER\*_Classes\CLSID
+Wow/root_clsid_3	87 -
+Wow/root_txt_0	0 \REGISTRY\MACHINE\SOFTWARE\Classes\.txt
+Wow/root_txt_1	0 \REGISTRY\MACHINE\SOFTWARE\Classes\.txt
+Wow/root_txt_2	0 \REGISTRY\MACHINE\SOFTWARE\Classes\.txt
+Wow/root_txt_3	87 -
+Wow/root_node_0	0 \REGISTRY\USER\*_Classes\WOW6432Node\CLSID
+Wow/root_node_1	0 \REGISTRY\USER\*_Classes\WOW6432Node\CLSID
+Wow/root_node_2	0 \REGISTRY\USER\*_Classes\WOW6432Node\CLSID
+Wow/root_node_3	87 -
+Wow/user_0	0 \REGISTRY\USER\*\SOFTWARE\Microsoft
+Wow/user_1	0 \REGISTRY\USER\*\SOFTWARE\Microsoft
+Wow/user_2	0 \REGISTRY\USER\*\SOFTWARE\Microsoft
+Wow/user_3	87 -
+Wow/node_fonts_0	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts
+Wow/node_fonts_1	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts
+Wow/node_fonts_2	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts
+Wow/node_fonts_3	87 -
+Wow/list_software_0	1
+Wow/list_software_1	0
+Wow/list_software_2	1
+Wow/list_software_3	0
+Wow/list_classes_0	1
+Wow/list_classes_1	1
+Wow/list_classes_2	1
+Wow/list_classes_3	0
+Wow/native_0	00000000 \REGISTRY\MACHINE\SOFTWARE\Microsoft
+Wow/native_1	00000000 \REGISTRY\MACHINE\SOFTWARE\Microsoft
+Wow/native_2	00000000 \REGISTRY\MACHINE\SOFTWARE\Microsoft
+Wow/native_3	00000000 \REGISTRY\MACHINE\SOFTWARE\Microsoft
+Wow/native_node_0	00000000 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Wow/native_node_1	00000000 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Wow/native_node_2	00000000 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Wow/native_node_3	00000000 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Wow/native_software_0	00000000 \REGISTRY\MACHINE\SOFTWARE
+Wow/native_software_1	00000000 \REGISTRY\MACHINE\SOFTWARE
+Wow/native_software_2	00000000 \REGISTRY\MACHINE\SOFTWARE
+Wow/native_software_3	00000000 \REGISTRY\MACHINE\SOFTWARE
+Wow/native_user_0	00000000 \REGISTRY\USER\.DEFAULT\Software
+Wow/native_user_1	00000000 \REGISTRY\USER\.DEFAULT\Software
+Wow/native_user_2	00000000 \REGISTRY\USER\.DEFAULT\Software
+Wow/native_user_3	00000000 \REGISTRY\USER\.DEFAULT\Software
+Wow/from_low_0	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Wow/from_low_1	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Wow/from_low_2	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Wow/from_low_3	87 -
+Wow/from_high_0	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft
+Wow/from_high_1	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Wow/from_high_2	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft
+Wow/from_high_3	87 -
+Wow/from_low_classes_0	0 \REGISTRY\MACHINE\SOFTWARE\Classes\WOW6432Node\CLSID
+Wow/from_low_classes_1	0 \REGISTRY\MACHINE\SOFTWARE\Classes\WOW6432Node\CLSID
+Wow/from_low_classes_2	0 \REGISTRY\MACHINE\SOFTWARE\Classes\WOW6432Node\CLSID
+Wow/from_low_classes_3	87 -
+Wow/from_high_node_0	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Wow/from_high_node_1	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Wow/from_high_node_2	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Wow/from_high_node_3	87 -
+Wow/from_low_deep_0	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion
+Wow/from_low_deep_1	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion
+Wow/from_low_deep_2	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion
+Wow/from_low_deep_3	87 -
+Wow/from_high_deep_0	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion
+Wow/from_high_deep_1	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion
+Wow/from_high_deep_2	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion
+Wow/from_high_deep_3	87 -
+Wow/from_low_same_0	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts
+Wow/from_low_same_1	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts
+Wow/from_low_same_2	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts
+Wow/from_low_same_3	87 -
+Wow/from_low_self_0	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Wow/from_low_self_1	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Wow/from_low_self_2	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Wow/from_low_self_3	87 -
+Wow/from_high_self_0	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft
+Wow/from_high_self_1	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Wow/from_high_self_2	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft
+Wow/from_high_self_3	87 -
+Wow/wrote_machine_0	0 \REGISTRY\MACHINE\SOFTWARE\KeainieProbe
+Wow/wrote_machine_1	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\KeainieProbe
+Wow/wrote_machine_2	0 \REGISTRY\MACHINE\SOFTWARE\KeainieProbe
+Wow/wrote_user_0	0 \REGISTRY\USER\*\SOFTWARE\KeainieProbe
+Wow/wrote_user_1	0 \REGISTRY\USER\*\SOFTWARE\KeainieProbe
+Wow/wrote_user_2	0 \REGISTRY\USER\*\SOFTWARE\KeainieProbe
+Wow/wrote_clsid_0	0 \REGISTRY\MACHINE\SOFTWARE\Classes\CLSID\KeainieProbe
+Wow/wrote_clsid_1	0 \REGISTRY\MACHINE\SOFTWARE\Classes\WOW6432Node\CLSID\KeainieProbe
+Wow/wrote_clsid_2	0 \REGISTRY\MACHINE\SOFTWARE\Classes\CLSID\KeainieProbe
+Wow/wrote_prog_0	0 \REGISTRY\MACHINE\SOFTWARE\Classes\KeainieProbe
+Wow/wrote_prog_1	0 \REGISTRY\MACHINE\SOFTWARE\Classes\KeainieProbe
+Wow/wrote_prog_2	0 \REGISTRY\MACHINE\SOFTWARE\Classes\KeainieProbe
+Wow/deleted_low	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\KeainieProbe
+Wow/deleted_high	2 -
+Wow/deleted	0 0 2
+Wow/create_both	87 -
+Wow/dir_0_low	0 1 C:\Program Files (x86)
+Wow/dir_0_high	0 1 C:\Program Files
+Wow/dir_1_low	0 1 C:\Program Files (x86)
+Wow/dir_1_high	0 1 C:\Program Files (x86)
+Wow/dir_2_low	0 1 C:\Program Files
+Wow/dir_2_high	0 1 C:\Program Files
+Wow/dir_3_low	0 2 %ProgramFiles%
+Wow/dir_3_high	0 2 %ProgramFiles%
+Wow/dir_4_low	0 1 C:\Program Files (x86)\Common Files
+Wow/dir_4_high	0 1 C:\Program Files\Common Files
+Wow/dir_5_low	0 1 C:\Program Files (x86)\Common Files
+Wow/dir_5_high	0 1 C:\Program Files (x86)\Common Files
+Wow/dir_6_low	0 1 C:\Program Files\Common Files
+Wow/dir_6_high	0 1 C:\Program Files\Common Files
+Wow/root_low	0 1 C:\Windows
+Wow/link_low	0 1 C:\Windows\SysWOW64\windows.storage.dll
+Wow/link_high	0 1 C:\Windows\System32\windows.storage.dll
+Wow/env_ProgramFiles	C:\Program Files
+Wow/env_ProgramFiles(x86)	C:\Program Files (x86)
+Wow/env_ProgramW6432	C:\Program Files
+Wow/env_CommonProgramFiles	C:\Program Files\Common Files
+Wow/env_CommonProgramFiles(x86)	C:\Program Files (x86)\Common Files
+Wow/env_CommonProgramW6432	C:\Program Files\Common Files
+Wow/env_PROCESSOR_ARCHITECTURE	AMD64
+Wow/env_PROCESSOR_ARCHITEW6432	-
+Wow/END	ok

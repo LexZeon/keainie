@@ -4,6 +4,7 @@
 # 照每个参数串跑一遍，把它打的话原样取回来，一行一个「答 …」。约 1 分半。这台机器上最多六份一起问，多的排队。
 #   tools/ask-windows/ask.sh <程序.c> "<链接的库，-l…>" "<参数串 1>" "<参数串 2>" …
 # 程序带一份兼容声明（Windows 10），没有它，分层的子窗口这类 Windows 8 以后的东西会建不出来。CI 上没有显卡（WARP）、没接显示器。
+# ASK_BITS=32 时问的是 32 位程序：CI 上的 gcc 编不出 32 位的，在这台机器上编好（i686-w64-mingw32-gcc）一起推过去。
 # 要 gh 登录过、能推这个仓库。
 set -euo pipefail
 file=${1:?哪个 .c} libs=${2?链接哪些库，没有就写空的 \"\"}
@@ -14,10 +15,16 @@ cd "$(dirname "$0")/../.."
 for word in "$libs" "$@"; do
     case $word in *[!A-Za-z0-9_,.\ -]*) echo "参数里只能有字母、数字、空格和 _ , . -：$word" >&2; exit 1 ;; esac
 done
+build="gcc -O1 -static -o one.exe one.c $libs"
 work=$(mktemp -d)
 slot=
 trap 'rm -rf "${work:?}"; [ -z "$slot" ] || rm -rf "${slot:?}"' EXIT
 trap 'exit 130' INT TERM
+if [ "${ASK_BITS:-64}" = 32 ]; then
+    build='chmod +x one.exe'
+    read -ra words <<< "$libs"
+    i686-w64-mingw32-gcc -O1 -static -o "$work/one.exe" "$file" ${words[@]+"${words[@]}"}
+fi
 # 占一条分支：一个文件夹一条，里头记着是谁占的；占的人已经没了的收回来
 while [ -z "$slot" ]; do
     for n in 1 2 3 4 5 6; do
@@ -51,7 +58,7 @@ jobs:
           persist-credentials: false
       - name: 跑
         run: |
-          gcc -O1 -static -o one.exe one.c $libs
+          $build
 YML
 cat > "$work/one.exe.manifest" <<'XML'
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -60,6 +67,9 @@ XML
 for args in "$@"; do echo "          echo \"答 == $args\"; { timeout 60 ./one.exe $args 2>&1 || echo \"!! 退出码 \$?\"; } | sed 's/^/答 /'" >> "$work/answers.yml"; done
 export GIT_INDEX_FILE=$work/index
 git read-tree HEAD
+if [ "${ASK_BITS:-64}" = 32 ]; then
+    git update-index --add --cacheinfo "100644,$(git hash-object -w "$work/one.exe"),one.exe"
+fi
 for item in "$file:one.c" "$work/one.exe.manifest:one.exe.manifest" "$work/answers.yml:.github/workflows/answers.yml"; do
     git update-index --add --cacheinfo "100644,$(git hash-object -w "${item%:*}"),${item##*:}"
 done
