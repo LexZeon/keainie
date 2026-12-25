@@ -4700,21 +4700,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             MacInput::Wheel { delta, across } => self.mouse_wheeled(delta, across),
             MacInput::Close { window } => {
-                // 点了关闭按钮（ADR 0276）：投一条 WM_SYSCOMMAND(SC_CLOSE) 给窗口的线程，由程序的 DefWindowProc 变成 WM_CLOSE，
-                // 程序可以不让关。投递不等程序，程序卡住时 Mac 这边照样能点
                 let hwnd = {
                     let cocoa = self.cocoa.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     cocoa.iter().find(|(_, w)| w.is(window)).map(|(&hwnd, _)| hwnd)
                 };
                 if let Some(hwnd) = hwnd {
-                    use base_nt::window::{SC_CLOSE, WM_SYSCOMMAND};
-                    if self.takes_mouse(hwnd) {
-                        self.post(u64::from(hwnd), WM_SYSCOMMAND, u64::from(SC_CLOSE), 0);
-                    } else {
-                        // 禁用的窗口收不到用户的输入（文档「Window Features」的 Disabled Windows，ADR 0290）：出错框开着时点主窗口的关闭按钮
-                        // 不关，把它开着的那个能用的窗口（出错框）摆到最前，用户一眼看到要先答哪个
-                        self.bring_enabled_popup(hwnd);
-                    }
+                    self.close_clicked(hwnd);
                 }
             }
             MacInput::Quit { reason } => {
@@ -4822,6 +4813,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 .session_changed
                 .wait_timeout(session, std::time::Duration::from_millis(100))
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
+
+    /// 点了窗口的关闭按钮（ADR 0276）：投一条 WM_SYSCOMMAND(SC_CLOSE) 给窗口的线程，由程序的 DefWindowProc 变成 WM_CLOSE，
+    /// 程序可以不让关。投递不等程序，程序卡住时 Mac 这边照样能点
+    pub(crate) fn close_clicked(&self, hwnd: u32) {
+        use base_nt::window::{SC_CLOSE, WM_SYSCOMMAND};
+        if self.takes_mouse(hwnd) {
+            self.post(u64::from(hwnd), WM_SYSCOMMAND, u64::from(SC_CLOSE), 0);
+        } else {
+            // 禁用的窗口收不到用户的输入（文档「Window Features」的 Disabled Windows，ADR 0290）：出错框开着时点主窗口的关闭按钮
+            // 不关，把它开着的那个能用的窗口（出错框）摆到最前，用户一眼看到要先答哪个
+            self.bring_enabled_popup(hwnd);
         }
     }
 
