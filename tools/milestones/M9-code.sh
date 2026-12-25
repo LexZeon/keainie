@@ -185,7 +185,8 @@ keep file
 stage "click $(spot file "$edit" return)" >/dev/null
 hold 23
 stage "text total = 1 + 2" "key 0D" "say # 你好，世界 😀" >/dev/null
-if wait_reads 5 typed "$edit" 2 "total" "1 + 2" 你好 世界 && cmp -s "$work/project/hello.py" "$work/before"; then
+# 英文、中文各要认出一个：只数一共几个，中文没画出来也凑得够
+if wait_reads 5 typed "$edit" 1 "total" "1 + 2" && wait_reads 5 typed "$edit" 1 你好 世界 && cmp -s "$work/project/hello.py" "$work/before"; then
     ok "打的字、中文都在画面上，还没存盘"
 else
     bad "打字：没认出${missed}，或者没存就写了盘"
