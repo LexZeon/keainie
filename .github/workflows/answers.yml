@@ -1,0 +1,46 @@
+name: answers
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ask:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, name: server }
+          - { os: windows-11-arm, name: client }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 是哪一种 Windows、有没有媒体基础
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').InstallationType
+          Test-Path C:\Windows\System32\mfplat.dll, C:\Windows\System32\MSAudDecMFT.dll, C:\Windows\SysWOW64\MSAudDecMFT.dll
+          if ('${{ matrix.name }}' -eq 'server') { Install-WindowsFeature Server-Media-Foundation | Format-List }
+          Test-Path C:\Windows\System32\mfplat.dll, C:\Windows\System32\MSAudDecMFT.dll, C:\Windows\SysWOW64\MSAudDecMFT.dll
+      - name: 答
+        continue-on-error: true
+        timeout-minutes: 12
+        run: |
+          for bits in "" 32; do
+            mkdir -p "${{ matrix.name }}$bits-pcm"
+            ./aac$bits.exe --keep "${{ matrix.name }}$bits-pcm" | tr -d '\r' > "${{ matrix.name }}$bits.tsv" || true
+          done
+          wc -l *.tsv
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: said-${{ matrix.name }}
+          path: |
+            *.tsv
+            *-pcm
+          retention-days: 1
