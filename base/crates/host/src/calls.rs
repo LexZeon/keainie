@@ -4172,6 +4172,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             activated: 0,
             joined: 0,
             fnid: 0,
+            private: Vec::new(),
             props: Vec::new(),
             help_id: 0,
             layer: base_nt::layered::Layer::created(kept_ex_style & WS_EX_LAYERED != 0),
@@ -6190,7 +6191,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 return Status(u32::from(dx as u16) | u32::from(dy as u16) << 16);
             }
-            // 自带控件的那几个字节（ADR 0286）：就是窗口多出来的字节，答原来的值
+            // 自带控件的那几个字节（ADR 0286，[`base_nt::window::Window::own_bytes`]），答原来的值
             CALL_HWND_PARAM_GET_PRIVATE_DATA | CALL_HWND_PARAM_SET_PRIVATE_DATA => {
                 let mut params = [0u8; 16];
                 let size = if code == CALL_HWND_PARAM_SET_PRIVATE_DATA { 16 } else { 8 };
@@ -6200,13 +6201,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let word = |i: usize| u32::from_le_bytes(params[i..i + 4].try_into().unwrap()) as usize;
                 let (at, bytes, value) = (word(0), word(4), u64::from_le_bytes(params[8..16].try_into().unwrap()));
                 let answer = self.windows.with(a.get(0), |w| {
-                    if !matches!(bytes, 1 | 2 | 4 | 8) || at + bytes > w.extra.len() {
+                    let own = w.own_bytes();
+                    if !matches!(bytes, 1 | 2 | 4 | 8) || at + bytes > own.len() {
                         return None;
                     }
                     Some(if code == CALL_HWND_PARAM_SET_PRIVATE_DATA {
-                        base_nt::long::write_extra(&mut w.extra, at, bytes, value)
+                        base_nt::long::write_extra(own, at, bytes, value)
                     } else {
-                        base_nt::long::read_extra(&w.extra, at, bytes)
+                        base_nt::long::read_extra(own, at, bytes)
                     })
                 });
                 return match answer {

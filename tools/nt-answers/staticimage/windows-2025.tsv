@@ -1,0 +1,8 @@
+StaticImage/icon	0 a a b b 0 font=0 icon=a 32x32 drawn=1
+StaticImage/bitmap	0 a a 20x10
+StaticImage/superclass	extra=8 mine=11223344,55667788 icon=a font=0
+StaticImage/box_30	icon=1 size=32x32 drawn=1
+StaticImage/box_10	icon=1 size=32x32 drawn=1
+StaticImage/box_40	icon=1 size=32x32 drawn=1
+StaticImage/box_20	icon=1 size=32x32 drawn=1
+StaticImage/END	ok

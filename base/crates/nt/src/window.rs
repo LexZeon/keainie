@@ -492,6 +492,8 @@ pub struct Window {
     pub activated: u64,
     /// 自带控件的种类（借来的 user32 用 NtUserSetWindowFNID 记，高 8 位是它的字节从哪起、低 8 位几个），0 是还没记
     pub fnid: u16,
+    /// 自带控件记自己东西的地方，记种类时照它要的大小备好（[`Window::own_bytes`]）
+    pub private: Vec<u8>,
     /// 窗口的属性（SetProp、GetProp、RemoveProp，ADR 0286）：原子、值、是不是用名字加的（拿掉时要把全局原子减一次）
     pub props: Vec<(u16, u64, bool)>,
     /// SetWindowContextHelpId 记的号
@@ -518,6 +520,26 @@ pub fn affinity_ok(value: u32) -> bool {
 }
 
 impl Window {
+    /// 自带控件记自己东西（字体、图标的句柄）的字节。说过要几个的（[`Window::fnid`]）另放一处，不和窗口多出来的字节合用：
+    /// 类上写着的只有 8 个，64 位的 Static 要 16 个；程序照它再做一个类、多要几个字节的，自己放的不能被盖掉
+    /// （真 Windows 2025 的 `StaticImage/icon`、`superclass`）。没说过的还是窗口多出来的字节
+    pub fn own_bytes(&mut self) -> &mut Vec<u8> {
+        if self.fnid == 0 {
+            &mut self.extra
+        } else {
+            &mut self.private
+        }
+    }
+
+    /// 自带控件头一回说自己是哪一种、要几个字节；说过的不改。答和记着的一不一样
+    pub fn note_kind(&mut self, fnid: u16) -> bool {
+        if self.fnid == 0 {
+            self.fnid = fnid;
+            self.private = vec![0; usize::from(fnid & 0xff)];
+        }
+        self.fnid == fnid
+    }
+
     /// 上屏时看着是什么
     pub fn look(&self) -> crate::layered::Look {
         let shape = self.shape.clone().filter(|_| self.parent == 0);
@@ -1489,6 +1511,7 @@ mod tests {
             activated: 0,
             joined: 0,
             fnid: 0,
+            private: Vec::new(),
             props: Vec::new(),
             help_id: 0,
             layer: Default::default(),
@@ -1858,6 +1881,21 @@ mod tests {
         let vertical = client_rect(WS_CHILD | WS_VSCROLL, 0, false, window);
         assert_eq!((vertical.width(), vertical.height()), (183, 80));
         assert_eq!(window_rect(WS_CHILD | WS_VSCROLL, 0, false, window, 96), window);
+    }
+
+    /// 自带控件的字节和程序自己多要的分开放（真 Windows 的 `StaticImage/*`：类上写着 8 个，图标、字体各记一个句柄，
+    /// 再做一个类多要 8 个的，自己放的还在）
+    #[test]
+    fn a_control_keeps_its_own_bytes_apart_from_the_programs() {
+        let mut w = Window { extra: vec![0; 16], ..plain() };
+        crate::long::write_extra(w.own_bytes(), 0, 8, 7);
+        assert_eq!(crate::long::read_extra(&w.extra, 0, 8), 7, "没说要几个的：就是窗口多出来的字节");
+        crate::long::write_extra(&mut w.extra, 8, 8, 0x5566_7788_1122_3344);
+        assert!(w.note_kind(16) && w.note_kind(16) && !w.note_kind(8), "只记头一回的");
+        assert_eq!(w.own_bytes().len(), 16);
+        crate::long::write_extra(w.own_bytes(), 8, 8, 0x10025);
+        assert_eq!(crate::long::read_extra(w.own_bytes(), 8, 8), 0x10025);
+        assert_eq!(crate::long::read_extra(&w.extra, 8, 8), 0x5566_7788_1122_3344, "程序放的没动");
     }
 
     /// 放不下的边框、滚动条不让（真 Windows 的 `ClientSmall/*`）：样式、扩展样式、窗口宽高、客户区（左、上、宽、高）

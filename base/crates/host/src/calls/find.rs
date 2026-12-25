@@ -210,12 +210,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(5);
             return Status(0);
         }
-        match self.windows.with(hwnd, |w| {
-            if w.fnid == 0 {
-                w.fnid = fnid;
-            }
-            w.fnid == fnid
-        }) {
+        match self.windows.with(hwnd, |w| w.note_kind(fnid)) {
             Some(true) => Status(1),
             Some(false) => {
                 self.set_last_error(87);
