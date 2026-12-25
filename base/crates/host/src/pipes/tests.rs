@@ -1236,3 +1236,50 @@ fn instances_left_behind_go_away_by_themselves() {
         std::thread::sleep(Duration::from_millis(1));
     }
 }
+
+/// Lent/both_*、count_*、takeover_*：拿着建实例那一端的别的进程断开了它，这边的那一份也断开了：等着的收场、连着的断掉、
+/// 不再让人连、不算一个实例。这边再等连接，又能伺候人。那边说的是以前那一回的，不理
+#[test]
+fn an_instance_cut_by_the_other_process_can_be_used_again() {
+    let pair = listening_pipe("cut there", &pipe::Create { most: 2, ..duplex() });
+    let (there, key) = (hand_over(&pair), key(&pair.name));
+    let old = end(&there).home().unwrap();
+    let vacancy = || pair.pipes.wait_here(&key, Some(Duration::ZERO)).unwrap().free;
+    let count = || pair.pipes.look(&key).unwrap().1;
+    let mut home = old;
+    for served in [false, true] {
+        assert_eq!((vacancy(), count()), (true, 1), "{served}");
+        let call = Call::new();
+        assert_eq!(pair.pipes.listen(pair.end(), call.request(), false), Status::PENDING);
+        let client = served.then(|| pair.open().unwrap());
+        pair.pipes.cut_for(&key, home);
+        assert_eq!(call.wait().0, if served { Status::SUCCESS } else { Status::PIPE_DISCONNECTED });
+        if let Some(client) = client {
+            assert_eq!(read(end(&client), 1).0, Status::PIPE_DISCONNECTED);
+        }
+        assert_eq!((vacancy(), count(), pair.end().other()), (false, 0, 0), "{served}");
+        assert_eq!(pair.open().err(), Some(Status::PIPE_NOT_AVAILABLE));
+        assert_eq!(read(pair.end(), 1).0, Status::PIPE_DISCONNECTED);
+        assert_eq!(pair.pipes.disconnect(pair.end()), Status::PIPE_DISCONNECTED);
+        // 那边还要建一个的话，没有满
+        let two = pipe::Create { most: 2, ..duplex() };
+        let one_more = || pair.pipes.create(&pair.name, &two, pipe::check(&two).unwrap());
+        let (first, second) = (one_more().unwrap(), one_more().unwrap());
+        assert_eq!(one_more().err(), Some(Status::INSTANCE_NOT_AVAILABLE));
+        drop((first, second));
+        // 这边接着用
+        let call = Call::new();
+        assert_eq!(pair.pipes.listen(pair.end(), call.request(), false), Status::PENDING);
+        pair.pipes.cut_for(&key, old);
+        let client = pair.open().unwrap();
+        assert_eq!(call.wait().0, Status::SUCCESS);
+        assert_eq!(write(end(&client), b"one"), Status::SUCCESS);
+        assert_eq!(read(pair.end(), 9), (Status::SUCCESS, b"one".to_vec()));
+        assert_eq!(pair.pipes.disconnect(pair.end()), Status::SUCCESS);
+        // 又在等人了，这回那边断开的是有人连着的
+        let call = Call::new();
+        assert_eq!(pair.pipes.listen(pair.end(), call.request(), false), Status::PENDING);
+        assert_eq!((pair.end().cancel(None, None), call.wait().0), (1, CANCELLED));
+        home = pair.end().instance().unwrap().home();
+    }
+}

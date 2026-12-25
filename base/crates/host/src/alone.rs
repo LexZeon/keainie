@@ -23,6 +23,7 @@ pub(crate) fn pipe_wait(_: u32, _: &[u16], _: Option<Duration>) -> Option<Vacanc
 pub(crate) fn pipe_listen(_: Home, _: &[u16], _: bool) -> Option<((Status, u32), UnixStream)> {
     None
 }
+pub(crate) fn pipe_cut(_: Home, _: &[u16]) {}
 pub(crate) fn pipe_client(_: Home, _: &[u16]) -> u32 {
     0
 }

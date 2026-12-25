@@ -84,6 +84,8 @@ const PIPE_WAIT: u8 = 32;
 const PIPE_LISTEN: u8 = 33;
 /// 同上，只问连着的是哪个进程：哪个实例、名字 → Windows 的进程号，没有是 0
 const PIPE_CLIENT: u8 = 34;
+/// 同上，我断开了它，以后归我了：哪个实例、名字 → 知道了
+const PIPE_CUT: u8 = 35;
 
 /// 进程单子里你那一条（[`Owner::listed`]）
 const LISTED: u8 = 20;
@@ -1014,6 +1016,11 @@ fn answer(line: &UnixStream, owner: &impl Owner, kind: u8, mut from: Fields, fd:
             let (home, name) = from.home().zip(from.text()).ok_or_else(garbled)?;
             send(line, &Body::default().number(0).number(owner.pipes().client_for(&name, home)).0, None)
         }
+        PIPE_CUT => {
+            let (home, name) = from.home().zip(from.text()).ok_or_else(garbled)?;
+            owner.pipes().cut_for(&name, home);
+            reply(Ok(0))
+        }
         PIPE_WAIT => {
             let mut read = || Some((from.maybe()?, from.text()?));
             let (time, name) = read().ok_or_else(garbled)?;
@@ -1096,6 +1103,11 @@ pub(crate) fn pipe_client(home: Home, name: &[u16]) -> u32 {
         let mut from = Fields(&body);
         status_first(&mut from).ok().and_then(|()| from.number()).unwrap_or(0)
     })
+}
+
+/// 断开了那边的实例，以后归这边了（[`crate::pipes::Pipes::cut_for`]）。那个进程没了的不用说
+pub(crate) fn pipe_cut(home: Home, name: &[u16]) {
+    let _ = ask_pipe(home.mac, Body::default().byte(PIPE_CUT).home(&home).text(name));
 }
 
 /// 进程 `mac` 的管道 `name`（大写）有没有空的实例，没有的在那边等一小会儿，见 [`crate::pipes::Pipes::wait_here`]
@@ -1656,6 +1668,51 @@ mod tests {
         assert_eq!(crate::jobs::place_new(&new, &into), Ok(()));
         leave();
         assert_eq!(crate::jobs::place_new(&new, &into), Err(GONE));
+    }
+
+    type PipeEnd = base_nt::file::File<crate::files::MacFile>;
+
+    /// 听着的那个进程建一个管道，把建实例的那一端交出去，自己也留着。`theirs` 当拿着它的进程，答那一端
+    fn lent(owner: &Nobody, name: &[u16]) -> (PipeEnd, PipeEnd) {
+        let call = base_nt::pipe::Create {
+            access: 0xC000_0000 | 0x100 | 0x10_0000,
+            share: 3,
+            disposition: 3,
+            options: 0x20,
+            pipe_type: 0,
+            read_mode: 0,
+            completion: 0,
+            most: 1,
+            inbound: 512,
+            outbound: 512,
+            timeout: Some(-500_000),
+        };
+        let open = base_nt::pipe::check(&call).unwrap();
+        let (server, _) = owner.1.create(name, &call, open).unwrap();
+        let (fd, passed) = crate::files::to_inherit(&server);
+        let there = crate::files::wrap_inherited(fd.try_clone_to_owned().unwrap(), passed, 0).unwrap();
+        (server, there)
+    }
+
+    /// Lent/cut_wait_keep、cut_never_keep：拿着建实例那一端的进程断开了它，建管道的进程自己那份还开着，
+    /// 也不再让人连上断开了的那一个
+    #[test]
+    fn a_pipe_disconnected_there_is_not_offered_here() {
+        if !on_its_own("a_pipe_disconnected_there_is_not_offered_here") {
+            return;
+        }
+        let (owner, theirs) = (listening(), crate::pipes::Pipes::default());
+        let name: Vec<u16> = "LENT".encode_utf16().collect();
+        let (_server, there) = lent(&owner, &name);
+        assert_eq!(theirs.disconnect(there.storage().pipe().unwrap()), Status::SUCCESS);
+        let open = base_nt::file::Open {
+            access: 0xC000_0000 | 0x100 | 0x10_0000,
+            keeps_position: true,
+            want: base_nt::file::Want::File,
+            share: 3,
+            mode: 0x20,
+        };
+        assert_eq!(owner.1.open(&name, open).err(), Some(Status::PIPE_NOT_AVAILABLE));
     }
 
     /// 一条连接的两头

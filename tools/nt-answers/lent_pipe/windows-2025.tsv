@@ -1,0 +1,55 @@
+Lent/cut_wait_keep_child	listen=997 wait=258 cancel=1 cut=0 again=997
+Lent/cut_wait_keep_free	wait=0 now
+Lent/cut_wait_keep_heard	came=0 read=0 hello
+Lent/cut_wait_keep_talk	open=0 write=0 read=0 ok
+Lent/cut_never_keep_child	cut=0 again=997
+Lent/cut_never_keep_free	wait=0 now
+Lent/cut_never_keep_heard	came=0 read=0 hello
+Lent/cut_never_keep_talk	open=0 write=0 read=0 ok
+Lent/cut_not_keep_child	listen=997 wait=258 cancel=1 again=997
+Lent/cut_not_keep_free	wait=0 now
+Lent/cut_not_keep_heard	came=0 read=0 hello
+Lent/cut_not_keep_talk	open=0 write=0 read=0 ok
+Lent/cut_only_keep_child	listen=997 wait=258 cancel=1 cut=0
+Lent/cut_only_keep_free	wait=121 now
+Lent/cut_only_keep_talk	open=231
+Lent/cut_wait_left_child	listen=997 wait=258 cancel=1 cut=0 again=997
+Lent/cut_wait_left_free	wait=0 now
+Lent/cut_wait_left_heard	came=0 read=0 hello
+Lent/cut_wait_left_talk	open=0 write=0 read=0 ok
+Lent/cut_never_left_child	cut=0 again=997
+Lent/cut_never_left_free	wait=0 now
+Lent/cut_never_left_heard	came=0 read=0 hello
+Lent/cut_never_left_talk	open=0 write=0 read=0 ok
+Lent/cut_not_left_child	listen=997 wait=258 cancel=1 again=997
+Lent/cut_not_left_free	wait=0 now
+Lent/cut_not_left_heard	came=0 read=0 hello
+Lent/cut_not_left_talk	open=0 write=0 read=0 ok
+Lent/cut_only_left_child	listen=997 wait=258 cancel=1 cut=0
+Lent/cut_only_left_free	wait=121 now
+Lent/cut_only_left_talk	open=231
+Lent/count_cut_second	error=0
+Lent/count_cut_third	error=231
+Lent/count_served_talk	open=0 write=0 read=0 ok
+Lent/count_served_second	error=0
+Lent/count_served_third	error=231
+Lent/both_parent	listen=997 wait=0 result=0 e233
+Lent/both_read	error=233
+Lent/both_again	error=997
+Lent/both_open	open=0 came=0 hello
+Lent/takeover_talk	open=0 write=0 read=0 ok
+Lent/takeover_read	error=233
+Lent/takeover_again	error=997
+Lent/takeover_open	open=0 came=0 hello
+Lent/pair_cut	listen=997,997 wait=0,0 result=233,233
+Lent/pair_open	listen=997,997 wait=0,0 result=0,0
+Lent/third_never_keep	error=0 client=right read=0
+Lent/third_after_keep	listen=535 error=0 client=right read=0
+Lent/third_gone_keep	listen=232 came=0
+Lent/third_never_left	error=0 client=right read=0
+Lent/third_after_left	listen=535 error=0 client=right read=0
+Lent/third_gone_left	listen=232 came=0
+Lent/third_never_late	error=0 client=right read=0
+Lent/third_after_late	listen=535 error=0 client=right read=0
+Lent/third_gone_late	listen=232 came=0
+Lent/end	1
