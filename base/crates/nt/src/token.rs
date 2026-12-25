@@ -1089,10 +1089,12 @@ mod tests {
                 token.copy()
             });
             starts.recv().unwrap();
-            // 复制的那条要停在等状态的地方；这一会儿里特权一直拿得到
-            let until = std::time::Instant::now() + std::time::Duration::from_millis(100);
-            let mut free = true;
-            while free && std::time::Instant::now() < until {
+            // 复制的那条要停在等状态的地方。抄特权的那一下它是拿着的，抄完就放；拿着去等的，等多久都要不到
+            let soon = std::time::Duration::from_millis(100);
+            std::thread::sleep(soon);
+            let until = std::time::Instant::now() + soon * 20;
+            let mut free = false;
+            while !free && std::time::Instant::now() < until {
                 free = token.privileges.try_lock().is_ok();
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
