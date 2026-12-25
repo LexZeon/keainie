@@ -66,6 +66,19 @@ int main(void) {
     memset(memory, 0x11, 4096); make(&c, 21, 16, 8, 64, dc, 0); RECT all = {0, 0, 4, 1}; HBRUSH red = CreateSolidBrush(RGB(1, 2, 3)); FillRect(c.hDc, &all, red); BitBlt(c.hDc, 4, 0, 4, 1, c.hDc, 8, 3, SRCCOPY); GdiFlush();
     printf("alpha\tfill=%02x%02x%02x%02x copy=%02x%02x%02x%02x\n", memory[0], memory[1], memory[2], memory[3], memory[16], memory[17], memory[18], memory[19]); gone(&c); DeleteObject(red);
     HDC gone_dc = CreateCompatibleDC(0); HBITMAP gone_bitmap = CreateBitmap(4, 4, 1, 32, 0); DeleteDC(gone_dc); DeleteObject(gone_bitmap); t1 = GetObjectType(gone_dc); t2 = GetObjectType(gone_bitmap); printf("ordinary_deleted\tdc=%lu bitmap=%lu\n", t1, t2);
+    // GetBitmapBits、SetBitmapBits、照它的 DC 建一张：最后一格是普通的 DIB section，当对照
+    static const UINT kinds[] = {20, 21, 22, 23, 24, 41, 0};
+    for (int i = 0; i < (int)(sizeof kinds / sizeof *kinds); i++) {
+        HDC on = 0; HBITMAP it = 0; unsigned char *at = memory; static unsigned char buffer[4096];
+        if (kinds[i]) { make(&c, kinds[i], 16, 8, 72, dc, table); on = c.hDc; it = c.hBitmap; }
+        else { BITMAPINFO bi = {{sizeof bi.bmiHeader, 16, -8, 1, 32}}; it = CreateDIBSection(0, &bi, 0, (void **)&at, 0, 0); on = CreateCompatibleDC(0); SelectObject(on, it); }
+        memset(at, 0x11, 512); memset(buffer, 0x22, sizeof buffer); GdiFlush();
+        LONG all_of = GetBitmapBits(it, 0, 0), got = GetBitmapBits(it, 512, buffer); int touched = buffer[0] != 0x22; memset(buffer, 0x33, sizeof buffer);
+        LONG put = SetBitmapBits(it, 512, buffer); GdiFlush(); int changed = at[0] != 0x11;
+        HBITMAP like = CreateCompatibleBitmap(on, 5, 3); DIBSECTION d; memset(&d, 0, sizeof d); int n = GetObjectA(like, sizeof d, &d);
+        printf("bits_%u\tsize=%ld get=%ld touched=%d set=%ld changed=%d like=%s bpp=%u w=%ld h=%ld\n", kinds[i], all_of, got, touched, put, changed, n == sizeof d ? "dib" : n == sizeof(BITMAP) ? "ddb" : "none", d.dsBm.bmBitsPixel, d.dsBm.bmWidth, d.dsBm.bmHeight);
+        DeleteObject(like); if (kinds[i]) gone(&c); else { DeleteDC(on); DeleteObject(it); }
+    }
     Destroy z = {0, 0}; printf("destroy_zero\tstatus=%08lx\n", destroy(&z));
     return 0;
 }

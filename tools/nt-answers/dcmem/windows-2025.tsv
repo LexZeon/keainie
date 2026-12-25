@@ -61,4 +61,11 @@ bad_device_dc	status=c000000d
 screen_dc	status=00000000
 alpha	fill=03020100 copy=11111111
 ordinary_deleted	dc=3 bitmap=7
+bits_20	size=0 get=0 touched=0 set=0 changed=0 like=ddb bpp=24 w=5 h=3
+bits_21	size=0 get=0 touched=0 set=0 changed=0 like=ddb bpp=32 w=5 h=3
+bits_22	size=0 get=0 touched=0 set=0 changed=0 like=ddb bpp=32 w=5 h=3
+bits_23	size=0 get=0 touched=0 set=0 changed=0 like=ddb bpp=16 w=5 h=3
+bits_24	size=0 get=0 touched=0 set=0 changed=0 like=ddb bpp=16 w=5 h=3
+bits_41	size=0 get=0 touched=0 set=0 changed=0 like=ddb bpp=8 w=5 h=3
+bits_0	size=512 get=512 touched=1 set=512 changed=1 like=dib bpp=32 w=5 h=3
 destroy_zero	status=c000000d

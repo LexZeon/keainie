@@ -658,6 +658,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `NtGdiGetBitmapBits(位图, 几个字节, 像素)`（文档「GetBitmapBits」）：像素给 NULL 答整张图几个字节；不然从上往下
     /// 一行接一行（一行对齐到 2 个字节）拷前那么多个字节，答拷了几个（真 Windows 的 Window/bitmap_bits）
     pub(crate) fn get_bitmap_bits(&self, a: &Arguments) -> Status {
+        // 拿程序内存建的那种不给读、不给写，答 0（真 Windows 2025，dcmem.c 的 bits_*）
+        if self.is_lent(a.get(0) as u32) {
+            return Status(0);
+        }
         let Some((target, width, height, bpp, row)) = self.ddb_of("NtGdiGetBitmapBits", a.get(0) as u32) else {
             return Status(0);
         };
@@ -678,6 +682,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `NtGdiSetBitmapBits(位图, 几个字节, 像素)`（文档「SetBitmapBits」）：同 GetBitmapBits 的样子写进位图，答写了几个字节；
     /// DIB section 的也是原样写，最后一行只给了一部分的只写那几个字节
     pub(crate) fn set_bitmap_bits(&self, a: &Arguments) -> Status {
+        if self.is_lent(a.get(0) as u32) {
+            return Status(0);
+        }
         let Some((target, width, height, bpp, row)) = self.ddb_of("NtGdiSetBitmapBits", a.get(0) as u32) else {
             return Status(0);
         };

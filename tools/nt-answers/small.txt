@@ -176,8 +176,8 @@ manywin.c	manywin/windows-2025.tsv	15	-luser32
 manywin.c	manywin/windows-2025.tsv	15	-m32 -luser32
 kmt.c	kmt/windows-2025.tsv	51	-lgdi32
 kmt.c	small32/kmt.windows-2025.txt	51	-m32 -lgdi32
-dcmem.c	dcmem/windows-2025.tsv	58	-lgdi32 -luser32
-dcmem.c	small32/dcmem.windows-2025.txt	58	-m32 -lgdi32 -luser32
+dcmem.c	dcmem/windows-2025.tsv	65	-lgdi32 -luser32
+dcmem.c	small32/dcmem.windows-2025.txt	65	-m32 -lgdi32 -luser32
 chromium/req.c	chromium/req.windows-2025.txt	29	-
 chromium/req.c	small32/req.windows-2025.txt	29	-m32
 nesting.c	nesting/windows-2025.tsv	20	-luser32

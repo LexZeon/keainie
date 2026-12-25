@@ -532,6 +532,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let selected = if dc.memory { self.object_of(dc.bitmap).map(|(o, _)| o) } else { None };
         let handle = match selected {
+            // 拿内存建的 DC：给普通的位图，位数跟着它的（真 Windows 2025，dcmem.c 的 bits_*）
+            Some(GdiObject::Bitmap { bpp, pitch, .. }) if pitch != 0 => self.new_bitmap(width, height, bpp),
             Some(GdiObject::Bitmap { bpp, bits, top_down, masks, .. }) if bits != 0 => {
                 let made = self.new_dib(width, if top_down { -height } else { height }, bpp, masks);
                 if let Some(made) = made {
