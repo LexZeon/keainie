@@ -480,6 +480,7 @@ impl Drop for MacFile {
 
 /// 进程要结束了（[`crate::run::exit_now`]）：还开着的句柄这时都算关了（文档「Terminating a Process」），关掉时要删的名字在这里删
 /// （真 Windows 的 xgone.c 的 quit、killed）。别的线程还在跑，拿不到锁的等一小会儿就算了，不能让结束卡住
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 pub(crate) fn finish() {
     finish_those(|_| true);
 }
