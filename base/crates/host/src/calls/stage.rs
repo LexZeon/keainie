@@ -8,7 +8,8 @@
 //! - `move <x> <y>`、`left|right|middle down|up <x> <y>`、`click|double|rclick <x> <y>`、`wheel <格>`（Windows 屏幕坐标）
 //! - `key <虚拟键，十六进制> [down|up]`（不给是按一下）；`text <可见的 ASCII 字>`；`wait <毫秒>`
 //! - `close <句柄>`：点那个窗口标题栏上的关闭按钮（Mac 画的，不在图里），和真的点它走同一条路
-//! - `switch <句柄>`：和用户在 Mac 上切换到有这个窗口的那个程序一样（点它的程序坞图标）；`attention <句柄>`：那个程序请人注意过几回
+//! - `switch <句柄> [按着的修饰键、鼠标键，十六进制的虚拟键…]`：和用户在 Mac 上切换到有这个窗口的那个程序一样（点它的程序坞图标），
+//!   不说按着什么的照现在的，`0` 是什么也没按着；`attention <句柄>`：那个程序请人注意过几回
 //!   （程序坞的图标跳几下），别的程序不理
 //! - `quit`：和在 Mac 上按 Cmd-Q 一样，照结束会话的规矩问程序
 //!
@@ -338,12 +339,28 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 std::thread::sleep(Duration::from_millis(ms.parse().ok()?));
                 String::new()
             }
-            [what @ ("switch" | "attention"), hwnd] => {
+            ["attention", hwnd] => {
                 self.windows.full(u64::from(u32::from_str_radix(hwnd, 16).ok()?))?;
-                if *what == "attention" {
-                    return Some(format!("attention {}\n", crate::cocoa::ASKED_ATTENTION.load(Ordering::Relaxed)));
-                }
-                deliver(MacInput::Active);
+                format!("attention {}\n", crate::cocoa::ASKED_ATTENTION.load(Ordering::Relaxed))
+            }
+            ["switch", hwnd, held @ ..] => {
+                self.windows.full(u64::from(u32::from_str_radix(hwnd, 16).ok()?))?;
+                let now = self.desk().held();
+                let held: Vec<u8> = match held {
+                    [] => (1..=6).chain(0xA0..=0xA5).filter(|&vk| now.down(vk)).collect(),
+                    held => held.iter().filter_map(|vk| u8::from_str_radix(vk, 16).ok()).collect(),
+                };
+                let buttons = [1, 2, 4, 5, 6].iter().enumerate();
+                let held = crate::mac_input::Held {
+                    down: held
+                        .iter()
+                        .filter(|&&vk| vk > 6)
+                        .filter_map(|&vk| code_of(vk))
+                        .fold(0, |all, code| all | 1 << code),
+                    buttons: buttons.filter(|(_, vk)| held.contains(vk)).fold(0, |all, (which, _)| all | 1 << which),
+                    caps: now.state(0x14) & 1 != 0,
+                };
+                deliver(MacInput::Active { held });
                 String::new()
             }
             ["close", hwnd] => {

@@ -18,7 +18,9 @@ const WITHIN: Duration = Duration::from_millis(500);
 pub(crate) fn leave() {
     let Some(shared) = crate::shared::already_open() else { return };
     let desk = shared.desk();
-    desk.unlock_for(base_nt::process::this_id());
+    let me = base_nt::process::this_id();
+    desk.unlock_for(me);
+    desk.keyboard_leaves(me, true);
     shared.my_blocks().into_iter().for_each(|block| desk.bury(block));
     pass_on(shared, desk);
 }
@@ -30,6 +32,7 @@ pub(crate) fn leave() {
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 pub(crate) fn process_gone(mac: u32) {
     if let Some(shared) = crate::shared::already_open() {
+        shared.desk().keyboard_leaves(base_nt::process::id_from_mac(mac), true);
         if shared.bury(mac) {
             pass_on(shared, shared.desk());
         }

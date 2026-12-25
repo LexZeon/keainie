@@ -168,7 +168,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (wparam, lparam) = if message == WM_MOUSEHOVER {
             let client = self.windows.with(u64::from(hwnd), |w| w.client).unwrap_or_default();
-            let keys = self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys.mouse_flags();
+            let keys = self.desk().mouse_flags();
             (keys, base_nt::input::point_lparam(x - client.left, y - client.top))
         } else {
             let at = low_high(x, y);

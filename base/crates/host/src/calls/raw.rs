@@ -288,7 +288,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 按下、松开一个键：先给原始输入，再照常（不要老消息的只记下按着没有）
     pub(super) fn mouse_pressed(&self, button: base_nt::input::Button, up: bool, came: Came) {
         if self.raw_mouse(Mouse::button(button, up), MAC_MOUSE) {
-            self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys.set(button.vk(), !up);
+            self.button_changed(button, up, came);
+            self.swallowed(button.vk(), !up);
         } else {
             self.mouse_button(button, up, came);
         }

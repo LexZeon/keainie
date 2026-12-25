@@ -541,7 +541,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         use base_nt::queue::{Filter, Window};
         const VK_LBUTTON: u8 = 1;
         const WM_LBUTTONUP: u32 = 0x0202;
-        if self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys.async_state(VK_LBUTTON) != 0 {
+        if self.desk().is_held(VK_LBUTTON) {
             return true;
         }
         let up = Filter { window: Window::Any, first: WM_LBUTTONUP, last: WM_LBUTTONUP, kinds: 0 };

@@ -181,6 +181,7 @@ mod folder_watch;
 mod front;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use front::{comes as front_comes, NAME as FRONT_EVENT};
+mod held;
 mod hook;
 mod hotkey;
 mod hover;
@@ -4454,6 +4455,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let queue = Self::own_queue(&mut queues);
         // 按着的键看这条线程看到的（ADR 0272）
+        queue.catch_up(self.desk());
         let (answer, posted) = base_nt::keyboard::translate(&message, queue.keys(), queue.packet());
         if let Some(message) = posted {
             queue.post(message);
@@ -4688,10 +4690,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 一次按键（分左右的虚拟键）：此刻的键先变，换成消息给键盘焦点。SendInput、Mac 的键盘都走这里；`device` 是原始输入里的设备句柄
     /// （SendInput 的是 0），`extra` 是 SendInput 给的 dwExtraInfo
     fn press(&self, key: base_nt::input::Key, extra: u64, device: u64) {
-        let (message, wparam, lparam) =
-            self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).key(key);
+        // 键先变、消息后到，两步之间别的线程先不照它补（[`base_nt::desk::Desk::changing_keys`]）
+        let _changing = self.desk().changing_keys();
+        let (message, wparam, lparam) = self.key_changed(key, device == raw::MAC_KEYBOARD);
         // lParam 第 30 位：本来就按着
         if !key.up && self.hot_key(wparam as u8, lparam & 1 << 30 != 0) {
+            self.swallowed(key.vk, true);
             return;
         }
         let record = base_nt::raw_input::Keyboard {
@@ -4703,6 +4707,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             extra: extra as u32,
         };
         if self.raw_key(record, device) {
+            self.swallowed(key.vk, !key.up);
             return;
         }
         self.key_typed(message, wparam, lparam, key.vk);
@@ -4733,7 +4738,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     {
         use crate::mac_input::MacInput;
         match input {
-            MacInput::Active => self.shown_by_mac(),
+            MacInput::Active { held } => {
+                self.keyboard_here(held);
+                self.shown_by_mac();
+            }
             MacInput::Key { code, up } => {
                 self.shown_by_mac();
                 if let Some((vk, scan, extended)) = crate::mac_input::key(code) {
@@ -4761,6 +4769,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.hover_gone();
             }
             MacInput::Inactive => {
+                self.desk().keyboard_leaves(base_nt::process::this_id(), false);
                 self.release_clip();
                 self.clipboard_give_files();
             }
@@ -5010,7 +5019,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 continue;
             }
             if quiet {
-                self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys.set(button.vk(), !up);
+                self.button_changed(button, up, came);
+                self.swallowed(button.vk(), !up);
             } else {
                 self.mouse_button(button, up, came);
             }
@@ -5047,6 +5057,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 没有队列的是线程已经没了
         let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(queue) = queues.get_mut(&thread) {
+            queue.catch_up_before(self.desk(), message.message, key);
             queue.post_input_from(message, key, came.origin);
         }
         drop(queues);
@@ -5101,7 +5112,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 鼠标键有没有按着（MK_LBUTTON、MK_RBUTTON、MK_MBUTTON）
     fn buttons_held(&self) -> bool {
-        self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys.mouse_flags() & 0x13 != 0
+        self.desk().mouse_flags() & 0x13 != 0
     }
 
     /// `NtUserSetCapture(窗口)`（文档「SetCapture」）：这条线程抓着鼠标的换成它，答原来的；原来有的收到 WM_CAPTURECHANGED
@@ -5176,7 +5187,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 光标此刻在哪，就给那里的窗口放一条 WM_MOUSEMOVE；答放给了哪条线程
     fn mouse_move_here(&self, came: Came) -> Option<u64> {
         let (hwnd, cx, cy) = self.mouse_target(self.buttons_held())?;
-        let flags = self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys.mouse_flags();
+        let flags = self.desk().mouse_flags();
         let at = base_nt::input::point_lparam(cx, cy);
         self.post_input_from(hwnd, base_nt::input::WM_MOUSEMOVE, (flags, at), 0, came);
         self.windows.with(u64::from(hwnd), |w| w.thread)
@@ -5334,11 +5345,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.pressed_in.store(0, Ordering::Relaxed);
         }
         let held = before || !up;
-        let flags = {
-            let mut keyboard = self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            keyboard.keys.set(button.vk(), !up);
-            keyboard.keys.mouse_flags()
-        };
+        let _changing = self.desk().changing_keys();
+        self.button_changed(button, up, came);
+        let flags = self.desk().mouse_flags();
         if let Some((hwnd, cx, cy)) = self.mouse_target(held) {
             if !up {
                 let thread = self.windows.with(u64::from(hwnd), |w| w.thread).unwrap_or(0);
@@ -5399,32 +5408,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if target == 0 {
             return;
         }
-        let flags = self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys.mouse_flags();
+        let flags = self.desk().mouse_flags();
         let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let wparam = u64::from(delta as i16 as u16) << 16 | flags;
         self.post_input(target, message, wparam, base_nt::input::point_lparam(x, y), 0);
-    }
-
-    /// 文档「GetKeyState」：这条线程看到的（取到按键消息才变）
-    fn key_state(&self, a: &Arguments) -> Status {
-        let vk = a.get(0) as u8;
-        let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        Status(u32::from(queues.get(&Self::thread_id()).map_or(0, |q| q.keys().state(vk))))
-    }
-
-    /// 文档「GetAsyncKeyState」：此刻按没按着
-    fn async_key_state(&self, a: &Arguments) -> Status {
-        let vk = a.get(0) as u8;
-        Status(u32::from(self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys.async_state(vk)))
-    }
-
-    /// 文档「GetKeyboardState」：这条线程看到的 256 个键写进给的地方；写不进去答 0
-    fn keyboard_state(&self, a: &Arguments) -> Status {
-        let keys = {
-            let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            queues.get(&Self::thread_id()).map(|q| q.keys().0).unwrap_or([0; 256])
-        };
-        Status(u32::from(self.memory.write(a.get(0), &keys)))
     }
 
     /// 文档「GetCursorPos」：写不进去答 0

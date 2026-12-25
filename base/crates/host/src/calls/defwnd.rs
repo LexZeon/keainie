@@ -153,10 +153,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn default_key(&self, hwnd: u32, message: u32, key: u8, lparam: u64) {
         const CS_NOCLOSE: u32 = 0x200;
         let full = u64::from(hwnd);
-        let shift = {
-            let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            queues.get(&Self::thread_id()).is_some_and(|q| q.keys().down(VK_SHIFT))
-        };
+        let [shift] = self.down_here([VK_SHIFT]);
         match (message, key) {
             (WM_SYSKEYDOWN, VK_F4) if lparam & 1 << 29 != 0 => {
                 let Some(top) = self.windows.top_level(full) else { return };

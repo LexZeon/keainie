@@ -36,6 +36,7 @@ pub const VK_XBUTTON2: u8 = 0x06;
 pub const VK_SHIFT: u8 = 0x10;
 pub const VK_CONTROL: u8 = 0x11;
 pub const VK_MENU: u8 = 0x12;
+pub const VK_CAPITAL: u8 = 0x14;
 pub const VK_F10: u8 = 0x79;
 pub const VK_LSHIFT: u8 = 0xA0;
 pub const VK_RSHIFT: u8 = 0xA1;
@@ -103,17 +104,19 @@ impl Keys {
     pub fn state(&self, vk: u8) -> u16 {
         self.0[usize::from(vk)] as i8 as i16 as u16
     }
+}
 
+impl crate::desk::Desk {
     /// 文档「GetAsyncKeyState」：按着最高位是 1（「上次问过以后按过」那一位文档说别靠它，不给）
     pub fn async_state(&self, vk: u8) -> u16 {
-        if self.down(vk) {
+        if self.is_held(vk) {
             0x8000
         } else {
             0
         }
     }
 
-    /// 鼠标消息的 wParam：按着的鼠标键、Shift、Ctrl
+    /// 鼠标消息的 wParam：此刻按着的鼠标键、Shift、Ctrl
     pub fn mouse_flags(&self) -> u64 {
         [
             (VK_LBUTTON, MK_LBUTTON),
@@ -125,13 +128,13 @@ impl Keys {
             (VK_XBUTTON2, MK_XBUTTON2),
         ]
         .iter()
-        .filter(|(vk, _)| self.down(*vk))
+        .filter(|(vk, _)| self.is_held(*vk))
         .fold(0, |flags, (_, mk)| flags | mk)
     }
 }
 
 /// 分左右的键：(不分左右的、左、右)
-fn sides(vk: u8) -> Option<(u8, u8, u8)> {
+pub(crate) fn sides(vk: u8) -> Option<(u8, u8, u8)> {
     match vk {
         VK_LSHIFT | VK_RSHIFT => Some((VK_SHIFT, VK_LSHIFT, VK_RSHIFT)),
         VK_LCONTROL | VK_RCONTROL => Some((VK_CONTROL, VK_LCONTROL, VK_RCONTROL)),
@@ -290,9 +293,10 @@ pub fn key_lparam(key: &Key, alt: bool, was_down: bool) -> u64 {
     lparam
 }
 
-/// 此刻的键盘（全系统一份，GetAsyncKeyState 看的）：按键先经过它，换成消息
+/// 键盘：按键先经过它，换成消息
 #[derive(Default, Debug)]
 pub struct Keyboard {
+    /// 这一下以前按着的（几个进程合用的一份，[`crate::desk::Desk::held`]），这一下以后跟着变
     pub keys: Keys,
     /// 按下 Alt 以后还没来过别的键的系统键消息：这时松开 Alt 是 WM_SYSKEYUP，来过了是 WM_KEYUP
     alt_alone: bool,
@@ -337,18 +341,25 @@ impl Keyboard {
 /// 线程取到一条按键或鼠标按键消息时，更新它自己看到的键（GetKeyState，文档：跟着线程从队列里读到的按键消息变）；
 /// `key` 是按键消息分左右的那个键（[`crate::queue::Queue::post_input`] 带着的）
 pub fn take(keys: &mut Keys, message: u32, key: u8) {
-    use crate::keyboard::{WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP};
-    match message {
-        WM_KEYDOWN | WM_SYSKEYDOWN => keys.set(key, true),
-        WM_KEYUP | WM_SYSKEYUP => keys.set(key, false),
-        WM_LBUTTONDOWN => keys.set(VK_LBUTTON, true),
-        WM_LBUTTONUP => keys.set(VK_LBUTTON, false),
-        WM_RBUTTONDOWN => keys.set(VK_RBUTTON, true),
-        WM_RBUTTONUP => keys.set(VK_RBUTTON, false),
-        WM_MBUTTONDOWN => keys.set(VK_MBUTTON, true),
-        WM_MBUTTONUP => keys.set(VK_MBUTTON, false),
-        _ => {}
+    if let Some((vk, down)) = moves(message, key) {
+        keys.set(vk, down);
     }
+}
+
+/// 这条消息说的是哪个键按下（true）、松开；不是按键、鼠标按键的答 None
+pub(crate) fn moves(message: u32, key: u8) -> Option<(u8, bool)> {
+    use crate::keyboard::{WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP};
+    Some(match message {
+        WM_KEYDOWN | WM_SYSKEYDOWN => (key, true),
+        WM_KEYUP | WM_SYSKEYUP => (key, false),
+        WM_LBUTTONDOWN => (VK_LBUTTON, true),
+        WM_LBUTTONUP => (VK_LBUTTON, false),
+        WM_RBUTTONDOWN => (VK_RBUTTON, true),
+        WM_RBUTTONUP => (VK_RBUTTON, false),
+        WM_MBUTTONDOWN => (VK_MBUTTON, true),
+        WM_MBUTTONUP => (VK_MBUTTON, false),
+        _ => return None,
+    })
 }
 
 /// 输入消息属于哪一种（GetQueueStatus 的 QS_ 位）；不是输入答 0
@@ -715,10 +726,11 @@ mod tests {
 
     #[test]
     fn mouse_flags_and_points() {
-        let mut keys = Keys::default();
-        keys.set(VK_LBUTTON, true);
-        keys.set(VK_LSHIFT, true);
-        assert_eq!(keys.mouse_flags(), MK_LBUTTON | MK_SHIFT);
+        let desk = crate::desk::Desk::default();
+        desk.hold(VK_LBUTTON, true, false);
+        desk.hold(VK_LSHIFT, true, false);
+        assert_eq!(desk.mouse_flags(), MK_LBUTTON | MK_SHIFT);
+        assert_eq!([VK_LSHIFT, VK_RSHIFT].map(|vk| desk.async_state(vk)), [0x8000, 0]);
         assert_eq!(point_lparam(40, 30), 0x001E_0028);
         assert_eq!(point_lparam(-1, -2), 0xFFFE_FFFF);
         assert_eq!(kind(WM_KEYDOWN), QS_KEY);

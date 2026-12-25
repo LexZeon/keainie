@@ -27,8 +27,8 @@ pub enum MacInput {
     Gone { x: i32, y: i32 },
     /// 光标关住时（ClipCursor，ADR 0287）鼠标挪了多少
     Delta { dx: i32, dy: i32 },
-    /// 这个程序到前面来了（Cmd-Tab、点程序坞）
-    Active,
+    /// 这个程序到前面来了（Cmd-Tab、点程序坞），这时按着的键
+    Active { held: Held },
     /// 这个程序离开前台（Cmd-Tab 这些）：关住的光标放开
     Inactive,
     /// 鼠标键按下、松开，那一刻光标在 Windows 的屏幕坐标
@@ -39,6 +39,23 @@ pub enum MacInput {
     Close { window: usize },
     /// 要退出（ADR 0279）：Cmd-Q、Dock 的「退出」、注销、重启、关机，照 Windows 结束会话的规矩先问程序
     Quit { reason: base_nt::session::Reason },
+}
+
+/// 此刻真按着的（NSEvent 的 `modifierFlags`、`pressedMouseButtons` 说得出来的），大写锁定亮没亮
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Held {
+    /// 修饰键：第几位是哪个键码
+    pub down: u64,
+    /// 鼠标键：第 0 位左、1 右、2 中，再往上是侧键
+    pub buttons: u64,
+    pub caps: bool,
+}
+
+impl Held {
+    /// 按着的修饰键，分左右的虚拟键
+    pub fn modifiers(self) -> impl Iterator<Item = u8> {
+        (0..64).filter(move |code| self.down & 1 << code != 0).filter_map(|code| Some(key(code)?.0))
+    }
 }
 
 /// Mac 的键码（`kVK_*`）换成分左右的虚拟键、扫描码、是不是扩展键；不交给程序的键（Command、Fn、音量、JIS 的几个）答 None
@@ -87,6 +104,10 @@ const CAPS_LOCK: u16 = 0x39;
 /// 左右两个修饰键的键码和它们共用的那一位：Shift、Control、Option、Command
 const MODIFIERS: [(u16, u16, u64); 4] =
     [(0x38, 0x3C, SHIFT), (0x3B, 0x3E, CONTROL), (0x3A, 0x3D, OPTION), (0x37, 0x36, COMMAND)];
+/// 同一次序，左、右各自的位（苹果 SDK 公开的 `IOKit/hidsystem/IOLLEvent.h` 的 NX_DEVICELSHIFTKEYMASK 这几个）
+const SIDES: [(u64, u64); 4] = [(0x02, 0x04), (0x01, 0x2000), (0x20, 0x40), (0x08, 0x10)];
+/// NSEventModifierFlagCapsLock：灯亮着
+const CAPS: u64 = 1 << 16;
 
 /// 修饰键：AppKit 只给 flagsChanged（哪个键变了、变了以后的修饰键位），不说按下还是松开，这里记着每个键按没按着来分
 #[derive(Default, Debug)]
@@ -120,6 +141,20 @@ impl Modifiers {
             changes.push((code, was));
         }
         changes
+    }
+
+    /// 程序到前面来了，此刻的修饰键是 `flags`、鼠标键是 `buttons`：在别的程序里按下、松开的没来过这里，照此刻的重记，不然下一次
+    /// flagsChanged 会把按下当成松开。说不出左右的，原来记着哪边就是哪边，都没记着的算左边
+    pub fn align(&mut self, flags: u64, buttons: u64) -> Held {
+        let was = std::mem::take(&mut self.down);
+        for ((left, right, bit), (left_bit, right_bit)) in MODIFIERS.into_iter().zip(SIDES) {
+            if flags & bit != 0 {
+                let both = 1 << left | 1 << right;
+                let told = u64::from(flags & left_bit != 0) << left | u64::from(flags & right_bit != 0) << right;
+                self.down |= [told, was & both, 1 << left].into_iter().find(|&down| down != 0).unwrap_or(0);
+            }
+        }
+        Held { down: self.down, buttons, caps: flags & CAPS != 0 }
     }
 
     /// Command 按着：这时的按键留给 Mac
@@ -245,6 +280,25 @@ mod tests {
         // 不是修饰键：什么都不变
         assert!(m.changed(0x00, SHIFT).is_empty());
         assert!(Modifiers::command(COMMAND | SHIFT) && !Modifiers::command(SHIFT));
+    }
+
+    /// 按着 Shift 走了，在别处松开再回来：不按着，下一次 Shift 是按下不是松开。没见过按下、先来松开的：对过以后按着，松开就是松开
+    #[test]
+    fn modifiers_changed_elsewhere_are_told_on_coming_back() {
+        let mut m = Modifiers::default();
+        m.changed(0x38, SHIFT);
+        assert_eq!(m.align(0, 0), Held::default());
+        assert_eq!(m.changed(0x38, SHIFT), [(0x38, false)]);
+        assert_eq!(m.changed(0x38, 0), [(0x38, true)]);
+        let held = m.align(CONTROL | 0x2000 | SHIFT | 0x06 | CAPS | COMMAND, 0b101);
+        assert_eq!(held.modifiers().collect::<Vec<_>>(), [VK_LSHIFT, VK_RSHIFT, VK_RCONTROL]);
+        assert_eq!((held.buttons, held.caps), (0b101, true));
+        assert_eq!(m.changed(0x3E, SHIFT), [(0x3E, true)]);
+        assert_eq!(m.changed(0x38, SHIFT), [(0x38, true)]);
+        assert_eq!(m.changed(0x3C, 0), [(0x3C, true)]);
+        // 说不出左右的：记着右边的还是右边，没记着的算左边
+        m.changed(0x3D, OPTION);
+        assert_eq!(m.align(OPTION | CONTROL, 0).down, 1 << 0x3D | 1 << 0x3B);
     }
 
     #[test]

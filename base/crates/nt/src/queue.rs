@@ -26,6 +26,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+use crate::desk::Desk;
 use crate::input::{Keys, Origin, QS_KEY, QS_MOUSEBUTTON, QS_MOUSEMOVE, VK_PACKET};
 use crate::letter::Letter;
 use crate::window::WindowPos;
@@ -327,6 +328,10 @@ pub struct Queue {
     source: (u32, u32),
     /// 这条线程看到的键（GetKeyState、GetKeyboardState）：取走按键、鼠标按键消息时更新
     keys: Keys,
+    /// 照合用的那一份（[`Desk::held`]）对到哪了：此后别处按下、松开的才照它改，SetKeyboardState 改的不动（[`Queue::catch_up`]）
+    known: Keys,
+    /// 那时它变过几回
+    caught_up: u64,
     /// 最近取走的一条是真从键盘来的：哪种消息、哪个键（DefWindowProc 靠它认菜单键、F1，[`crate::defproc`]）
     typed: Option<(u32, u8)>,
     /// 这条线程最近看见（只看不取也算）的 VK_PACKET 送来的字，TranslateMessage 用（[`crate::keyboard::translate`]）
@@ -540,6 +545,63 @@ impl Queue {
         &self.keys
     }
 
+    /// 别处（给别的线程、别的进程的）按下、松开的键，这条线程问以前补上：真 Windows 2025 上没有还没取的键盘鼠标输入时才补
+    /// （two/fore.c 的 `mod5`；`Window/input_*`：没取走，看到的不变）
+    #[inline]
+    pub fn catch_up(&mut self, desk: &Desk) {
+        if let Some(changes) = desk.key_changes().filter(|&changes| changes != self.caught_up) {
+            self.catch_up_to(desk, changes);
+        }
+    }
+
+    #[cold]
+    fn catch_up_to(&mut self, desk: &Desk, changes: u64) {
+        if self.waits_for_input() {
+            return;
+        }
+        let held = desk.held();
+        // 看的当口又变了的，下回再说：那一下的消息可能正往这条队列里来
+        if desk.key_changes() == Some(changes) {
+            self.learn(held);
+            self.caught_up = changes;
+        }
+    }
+
+    /// 一次按键、鼠标键正要放进来，键已经变了（[`Desk::hold`]）：先把别处变了的补上，取到它的时候看到的才对（`mod1`：按着 Shift 换到
+    /// 这条线程，再按 A）；它自己动的那个等取到才变
+    pub fn catch_up_before(&mut self, desk: &Desk, message: u32, key: u8) {
+        let Some((vk, _)) = crate::input::moves(message, key) else { return };
+        if self.waits_for_input() {
+            return;
+        }
+        let mut held = desk.held();
+        for vk in [vk, crate::input::generic(vk)].map(usize::from) {
+            held.0[vk] = self.known.0[vk];
+        }
+        self.learn(held);
+    }
+
+    /// 键变了、消息不来（按到了登记的快捷键，原始输入说了不要老消息）：前台那条线程看到的不变，以后也不当成别处变的补上（文档
+    /// 「GetKeyState」：取到按键消息才变；真 Windows 的 `Window/hk_match`、`od_rawkey_nolegacy`）
+    pub fn swallow(&mut self, vk: u8, down: bool) {
+        self.known.set(vk, down);
+    }
+
+    /// 有没有还没取的按键、鼠标键
+    fn waits_for_input(&self) -> bool {
+        self.input.iter().any(|(m, ..)| crate::input::kind(m.message) & (QS_KEY | QS_MOUSEBUTTON) != 0)
+    }
+
+    /// 合用的那一份现在是 `held`：和上回知道的不一样的，照它改
+    fn learn(&mut self, held: Keys) {
+        for ((mine, known), now) in self.keys.0.iter_mut().zip(&self.known.0).zip(&held.0) {
+            if known != now {
+                *mine = *now;
+            }
+        }
+        self.known = held;
+    }
+
     /// SetKeyboardState 换这条线程看到的键
     pub fn set_keys(&mut self, keys: Keys) {
         self.keys = keys;
@@ -741,6 +803,7 @@ impl Queue {
                 return Some((taken, true));
             }
             crate::input::take(&mut self.keys, taken.message, key);
+            crate::input::take(&mut self.known, taken.message, key);
             self.typed = (crate::input::kind(taken.message) == crate::input::QS_KEY)
                 .then_some((taken.message, taken.wparam as u8));
             return Some((taken, true));
@@ -1493,6 +1556,81 @@ mod tests {
         q.retarget_keys(0);
         assert_eq!(q.take(any, true).map(|m| (m.hwnd, m.message)), Some((W, WM_CHAR)));
         assert_eq!(q.take(any, true).map(|m| (m.hwnd, m.message)), Some((OTHER, WM_KEYDOWN)));
+    }
+
+    /// 按着 Shift 时前台走了，在别处松开（two/fore.c 的 `mod1`）：没有还没取的输入就看得到；还有的等取完（`mod5`）；SetKeyboardState 改的，
+    /// 别处没动那个键就不改回去
+    #[test]
+    fn keys_let_go_elsewhere_show_once_the_queue_is_empty() {
+        use crate::input::{VK_LSHIFT, VK_SHIFT};
+        use crate::keyboard::WM_KEYDOWN;
+        let (desk, any) = (Desk::default(), only(0, 0));
+        let press = |vk, down, to: Option<&mut Queue>| {
+            let _changing = desk.changing_keys();
+            desk.hold(vk, down, false);
+            if let Some(q) = to {
+                let what = if down { WM_KEYDOWN } else { WM_KEYDOWN + 1 };
+                q.catch_up_before(&desk, what, vk);
+                q.post_input(message(W, what), vk);
+            }
+        };
+        let (mut here, mut there) = (Queue::default(), Queue::default());
+        press(VK_LSHIFT, true, Some(&mut here));
+        [&mut here, &mut there].into_iter().for_each(|q| q.catch_up(&desk));
+        assert_eq!([here.keys().down(VK_SHIFT), there.keys().down(VK_SHIFT)], [false, true]);
+        press(VK_LSHIFT, false, Some(&mut there));
+        [&mut here, &mut there].into_iter().for_each(|q| q.catch_up(&desk));
+        assert_eq!([here.keys().down(VK_SHIFT), there.keys().down(VK_SHIFT)], [false, true]);
+        assert!(here.take(any, true).is_some() && here.keys().down(VK_SHIFT));
+        [&mut here, &mut there].into_iter().for_each(|q| q.catch_up(&desk));
+        assert_eq!([here.keys().down(VK_SHIFT), there.keys().down(VK_SHIFT)], [false, true]);
+        assert!(there.take(any, true).is_some() && !there.keys().down(VK_SHIFT));
+        // 没人问过，跟着就来了按键：取到它时 Shift 按着，它自己取到才算
+        press(VK_LSHIFT, true, None);
+        press(b'B', true, Some(&mut there));
+        press(b'B', false, Some(&mut there));
+        assert!(there.keys().down(VK_SHIFT) && !there.keys().down(b'B'));
+        assert!(there.take(any, true).is_some() && there.keys().down(VK_SHIFT) && there.keys().down(b'B'));
+        press(VK_LSHIFT, false, None);
+        there.catch_up(&desk);
+        assert!(there.keys().down(VK_SHIFT), "还有没取的");
+        assert!(there.take(any, true).is_some());
+        there.catch_up(&desk);
+        assert_eq!(*there.keys(), desk.held());
+        let mut set = Keys::default();
+        set.set(b'Q', true);
+        here.set_keys(set);
+        press(b'A', true, None);
+        here.catch_up(&desk);
+        assert!(here.keys().down(b'Q') && here.keys().down(b'A'));
+        // 键先变了、消息还没进来：先不看
+        let changing = desk.changing_keys();
+        desk.hold(b'A', false, false);
+        here.catch_up(&desk);
+        assert!(here.keys().down(b'A'));
+        drop(changing);
+        here.catch_up(&desk);
+        assert!(!here.keys().down(b'A'));
+        // 按过两回、翻转位回到了原样，都取到了，再在别处松开：一样看得到
+        for down in [true, false, true] {
+            press(b'C', down, Some(&mut here));
+        }
+        while here.take(any, true).is_some() {}
+        assert!(here.keys().down(b'C'));
+        press(b'C', false, None);
+        here.catch_up(&desk);
+        assert_eq!(here.keys().state(b'C'), 0);
+        // 按到了快捷键，没有消息：这边一直没看到按下，别处的看得到；松开的消息照常来
+        let changing = desk.changing_keys();
+        desk.hold(b'G', true, false);
+        here.swallow(b'G', true);
+        drop(changing);
+        [&mut here, &mut there].into_iter().for_each(|q| q.catch_up(&desk));
+        assert_eq!([here.keys().down(b'G'), there.keys().down(b'G')], [false, true]);
+        press(b'G', false, Some(&mut here));
+        assert!(here.take(any, true).is_some());
+        here.catch_up(&desk);
+        assert!(!here.keys().down(b'G') && !here.waits_for_input());
     }
 
     /// 直接送的字跟着消息排队，各是各的，程序看到的 lParam 里没有（真 Windows 2025 的 `PK/three`）；只看不取也算看见（`PK/peeked`），

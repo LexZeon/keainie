@@ -436,7 +436,22 @@ extern "C" fn became_active(_delegate: Id, _selector: Id, _notification: Id) {
         // 安全：AppKit 在主线程上叫
         unsafe { apply_levels(runtime, true) }
     }
-    crate::mac_input::deliver(crate::mac_input::MacInput::Active);
+    let Some(runtime) = runtime() else { return };
+    // 键盘只给前面那个程序：这个程序在后面时按下、松开的，问 AppKit 此刻的（文档「modifierFlags」「pressedMouseButtons」：不看事件）
+    // 安全：NSEvent 的两个类属性，都是 NSUInteger
+    let now = |name: &CStr| unsafe {
+        send::<extern "C" fn(Id, Id) -> u64>(runtime)(class(runtime, c"NSEvent"), sel(runtime, name))
+    };
+    let held = with_modifiers(|modifiers| modifiers.align(now(c"modifierFlags"), now(c"pressedMouseButtons")));
+    crate::mac_input::deliver(crate::mac_input::MacInput::Active { held });
+}
+
+/// 这个程序里修饰键按没按着；只有主线程碰
+fn with_modifiers<R>(f: impl FnOnce(&mut crate::mac_input::Modifiers) -> R) -> R {
+    use crate::mac_input::Modifiers;
+    static MODIFIERS: std::sync::Mutex<Option<Modifiers>> = std::sync::Mutex::new(None);
+    let mut modifiers = MODIFIERS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    f(modifiers.get_or_insert_with(Modifiers::default))
 }
 
 /// `applicationDidResignActive:`（[`application_delegate`]）
@@ -1470,7 +1485,6 @@ unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
     use event_type::*;
     use std::sync::Mutex;
     // 只有主线程碰
-    static MODIFIERS: Mutex<Option<Modifiers>> = Mutex::new(None);
     static WHEEL: Mutex<[Option<Wheel>; 2]> = Mutex::new([None, None]);
     let unsigned = |name: &CStr| send::<extern "C" fn(Id, Id) -> u64>(runtime)(event, sel(runtime, name));
     let key_code = || send::<extern "C" fn(Id, Id) -> u16>(runtime)(event, sel(runtime, c"keyCode"));
@@ -1491,11 +1505,7 @@ unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
             false
         }
         FLAGS_CHANGED => {
-            let changes = MODIFIERS
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get_or_insert_with(Modifiers::default)
-                .changed(key_code(), unsigned(c"modifierFlags"));
+            let changes = with_modifiers(|modifiers| modifiers.changed(key_code(), unsigned(c"modifierFlags")));
             for (code, up) in changes {
                 deliver(MacInput::Key { code, up });
             }

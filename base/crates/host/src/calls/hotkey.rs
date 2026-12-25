@@ -71,8 +71,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let hit = {
             let hotkeys = self.hotkeys.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let keyboard = self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            match hotkeys.press(vk, &keyboard.keys, held) {
+            match hotkeys.press(vk, |key| self.desk().is_held(key), held) {
                 Hit::None => return false,
                 Hit::Quiet => return true,
                 Hit::Fire(hit) => hit,

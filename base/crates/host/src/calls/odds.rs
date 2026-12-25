@@ -61,7 +61,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_INVALID_PARAMETER);
             return Status(0);
         }
-        self.with_own_queue(|queue| queue.set_keys(base_nt::input::Keys(keys)));
+        self.with_own_queue(|queue| {
+            queue.catch_up(self.desk());
+            queue.set_keys(base_nt::input::Keys(keys));
+        });
         Status(1)
     }
 
@@ -296,10 +299,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(window) = self.window_or_1400(a.get(0)) else { return Status(0) };
         let (x, y) = (a.get(1) as u32 as i32, a.get(2) as u32 as i32);
         let me = Self::thread_id();
-        let held = {
-            let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            queues.get(&me).is_some_and(|q| q.keys().down(base_nt::input::VK_LBUTTON))
-        };
+        let [held] = self.down_here([base_nt::input::VK_LBUTTON]);
         if !held {
             return Status(0);
         }

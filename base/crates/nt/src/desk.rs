@@ -16,6 +16,8 @@ use crate::window::{block_of, index_of, Left, BLOCK, BLOCKS};
 use crate::winstation::INPUT_DESKTOP;
 use std::sync::atomic::{fence, AtomicU64, Ordering};
 
+mod held;
+
 const FRONT: usize = 0;
 const ACTIVE: usize = 1;
 /// 前台什么时候换到现在这个窗口的（毫秒）
@@ -42,6 +44,7 @@ const GONE_PLACE: usize = 14;
 const LOCK_TIME: usize = 15;
 /// 锁着前台的进程自己销毁了的前台窗口：它再开窗口以前，前台还算在那个进程那里（[`Desk::keep_front`]）
 const KEPT: usize = 16;
+// 17 到 30 是按着哪些键（[`held`]），31 空着
 const HEAD: usize = 32;
 /// 每一段的牌写过几回，一段一个字（[`Desk::times`]）
 const TIMES: usize = HEAD;
@@ -333,12 +336,13 @@ impl Desk {
         front != 0 && self.head(KEPT).load(Ordering::Acquire) == u64::from(front)
     }
 
-    /// 头一个进来的进程叫，别的一个也不在：上一回剩下的不算数了。前台、锁、许了谁都跟着没了的进程走，Z 值
+    /// 头一个进来的进程叫，别的一个也不在：上一回剩下的不算数了。前台、锁、许了谁、按着的键都跟着没了的进程走，Z 值
     /// 从头发；最后一次输入是什么时候、按过几回留着
     pub fn start_over(&self) {
         for at in [FRONT, ACTIVE, LOCKED, ALLOWED, PRESSED_TO, PRESSED_BY, GONE, LOCK_TIME, KEPT, RISEN, SUNK] {
             self.head(at).store(0, Ordering::Release);
         }
+        self.forget_keys();
     }
 
     /// 占着第 `block` 段的进程没了，牌都收掉。前台窗口是它的，先记下它生前在哪：谁先看见前台没了，谁照这个交给下一个
