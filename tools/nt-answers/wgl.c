@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // OpenGL 的窗口这一头（wgl）：单缓冲的什么时候看得见、窗口没了以后答什么、两个上下文画一扇窗口、换的不是这条线程在画的窗口、
-// 带着当前上下文退出的线程、整个屏幕的 DC、比一张贴图还宽的窗口。看得见没有拿 GetPixel(GetDC(0)) 数屏幕上的点。
+// 带着当前上下文退出的线程、整个屏幕的 DC、比一张贴图还宽的窗口、从没有过上下文的线程（会崩的单独开一个进程）、上下文删掉以后画面还在不在。看得见没有拿 GetPixel(GetDC(0)) 数屏幕上的点。
 //   x86_64-w64-mingw32-gcc -O1 -static -o wgl.exe wgl.c -lopengl32 -lgdi32 -luser32        （32 位换 i686-w64-mingw32-gcc）
 #include <windows.h>
 #include <GL/gl.h>
@@ -182,11 +182,97 @@ static void wide(void) {
     wglMakeCurrent(0, 0); wglDeleteContext(c); DestroyWindow(w); pump();
 }
 
-int main(void) {
+// 上下文放下、删掉以后，已经换上来的画面还在，背面也还在：再换照样成功；GDI 照样画得上去，画在它上面的看得见、没画到的还是那张
+static void deleted(void) {
+    for (int twice = 0; twice < 2; twice++) {
+        const char *kind = twice ? "单缓冲" : "双缓冲";
+        HWND w = open_at(100, 100, 120, 80); HDC dc = GetDC(w); format(dc, twice ? 0 : PFD_DOUBLEBUFFER);
+        HGLRC c = wglCreateContext(dc); wglMakeCurrent(dc, c); paint(0xc01020); int r = SwapBuffers(dc);
+        printf("deleted %s：换 %d %s", kind, r, seen(150, 140, 0xc01020));
+        wglMakeCurrent(0, 0); printf(" 放下 %s", seen(150, 140, 0xc01020));
+        r = wglDeleteContext(c); Sleep(300); pump(); printf(" 删掉 %d %s", r, seen(150, 140, 0xc01020));
+        SetLastError(0); r = SwapBuffers(dc); DWORD error = GetLastError(); printf(" 再换 %d 错误码 %lu %s\n", r, error, seen(150, 140, 0xc01020));
+        HBRUSH b = CreateSolidBrush(RGB(0x10, 0x20, 0x30)); RECT left = {0, 0, 60, 80}; FillRect(dc, &left, b); DeleteObject(b); GdiFlush();
+        printf("deleted %s：GDI 画了左半边 %s", kind, seen(130, 140, 0x102030)); printf(" 右半边还是 %s\n", seen(200, 140, 0xc01020));
+        c = wglCreateContext(dc); wglMakeCurrent(dc, c); paint(0x30a040); SwapBuffers(dc); printf("deleted %s：新的上下文 %s", kind, seen(150, 140, 0x30a040));
+        wglDeleteContext(c); Sleep(100); pump(); printf(" 当着当前就删 %s\n", seen(150, 140, 0x30a040));
+        DestroyWindow(w); pump();
+    }
+    HWND w = open_at(100, 100, 120, 80); HDC dc = GetDC(w); format(dc, PFD_DOUBLEBUFFER);
+    HGLRC c = wglCreateContext(dc); wglMakeCurrent(dc, c); paint(0x204080); SwapBuffers(dc); printf("deleted 换过一张 %s", seen(150, 140, 0x204080));
+    paint(0x8040c0); glFinish(); wglMakeCurrent(0, 0); wglDeleteContext(c); Sleep(100); pump(); printf(" 又画了没换就删 %s", seen(150, 140, 0x204080));
+    int r = SwapBuffers(dc); printf(" 再换 %d %s\n", r, seen(150, 140, 0x8040c0));
+    DestroyWindow(w); pump();
+}
+
+// 上下文一直在画图线程手里，另一条线程替它换
+static HANDLE go, ready; static int commanded, single_one;
+static DWORD WINAPI artist(void *window) {
+    HDC dc = GetDC(window); HGLRC c = wglCreateContext(dc); wglMakeCurrent(dc, c);
+    for (;;) {
+        WaitForSingleObject(go, 10000);
+        if (commanded < 0) break;
+        paint(commanded); if (single_one) glFlush(); else glFinish();
+        SetEvent(ready);
+    }
+    wglMakeCurrent(0, 0); wglDeleteContext(c); SetEvent(ready);
+    return 0;
+}
+static void tell(int what) { commanded = what; SetEvent(go); WaitForSingleObject(ready, 10000); }
+static void held(void) {
+    go = CreateEventA(0, 0, 0, 0); ready = CreateEventA(0, 0, 0, 0);
+    for (single_one = 0; single_one < 2; single_one++) {
+        const char *kind = single_one ? "单缓冲" : "双缓冲"; static const int colors[] = {0xff0000, 0x00ff00, 0x3050f0};
+        HWND w = open_at(100, 100, 120, 80); HDC dc = GetDC(w); format(dc, single_one ? 0 : PFD_DOUBLEBUFFER);
+        HANDLE t = CreateThread(0, 0, artist, w, 0, 0); printf("held %s：", kind);
+        for (int i = 0; i < 3; i++) {
+            tell(colors[i]); SetLastError(0); int r = SwapBuffers(dc); DWORD error = GetLastError();
+            printf("换 %d 错误码 %lu %s，", r, error, seen(150, 140, colors[i]));
+        }
+        SetWindowPos(w, 0, 0, 0, 200, 120, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE); pump(); tell(0xe0e010); int r = SwapBuffers(dc);
+        printf("变大以后 %d %s", r, seen(150, 140, 0xe0e010)); printf(" 新的那一块 %s，", seen(290, 210, 0xe0e010));
+        tell(-1); WaitForSingleObject(t, 5000); r = SwapBuffers(dc); printf("线程放下、删掉以后 %d %s\n", r, seen(150, 140, 0xe0e010));
+        DestroyWindow(w); pump();
+    }
+}
+
+static DWORD WINAPI once(void *window) {
+    HDC dc = GetDC(window); HGLRC c = wglCreateContext(dc); wglMakeCurrent(dc, c); paint(0x20c0a0); glFinish(); wglMakeCurrent(0, 0); wglDeleteContext(c);
+    return 0;
+}
+// 每一种单独一个进程，主线程从来没有过上下文
+static const char *const never[] = {"没设过格式", "设了格式没有上下文", "别的线程画完、窗口关了", "内存 DC", "不是 DC 的数", "别的线程画完删了上下文"};
+static int nocontext(int which) {
+    HWND w = open_at(100, 100, 120, 80); HDC dc = GetDC(w); unsigned want = 0;
+    if (which != 0) format(dc, PFD_DOUBLEBUFFER);
+    if (which == 2 || which == 5) { HANDLE t = CreateThread(0, 0, once, w, 0, 0); WaitForSingleObject(t, 10000); }
+    if (which == 2) DestroyWindow(w);
+    if (which == 3) dc = CreateCompatibleDC(0);
+    if (which == 4) dc = (HDC)0x12345678;
+    if (which == 5) want = 0x20c0a0;
+    SetLastError(0); int r = SwapBuffers(dc); DWORD error = GetLastError();
+    printf("nocontext %s：%d 错误码 %lu%s%s\n", never[which], r, error, want ? " " : "", want ? seen(150, 140, want) : "");
+    return 7;
+}
+static void alone(void) {
+    char me[MAX_PATH], line[MAX_PATH + 16]; GetModuleFileNameA(0, me, sizeof me);
+    for (int i = 0; i < 6; i++) {
+        STARTUPINFOA s = {sizeof s}; PROCESS_INFORMATION p; DWORD code = 0;
+        sprintf(line, "\"%s\" %d", me, i);
+        if (!CreateProcessA(0, line, 0, 0, TRUE, 0, 0, 0, &s, &p)) { printf("nocontext 开不了 %lu\n", GetLastError()); continue; }
+        if (WaitForSingleObject(p.hProcess, 20000)) TerminateProcess(p.hProcess, 99);
+        GetExitCodeProcess(p.hProcess, &code);
+        if (code != 7) printf("nocontext %s：退出码 %lx\n", never[i], code);
+        CloseHandle(p.hProcess); CloseHandle(p.hThread);
+    }
+}
+
+int main(int argc, char **argv) {
     setvbuf(stdout, 0, _IONBF, 0);
     WNDCLASSA k = {CS_OWNDC, DefWindowProcA, 0, 0, GetModuleHandleA(0), 0, LoadCursorA(0, IDC_ARROW), 0, 0, "keainie-gl"};
     RegisterClassA(&k);
-    single(); gone(); two(); elsewhere(); leaving(); whole(); wide();
+    if (argc > 1 && argv[1][0] >= '0' && argv[1][0] <= '5') return nocontext(argv[1][0] - '0');
+    single(); gone(); two(); elsewhere(); leaving(); whole(); wide(); deleted(); held(); alone();
     puts("done");
     return 0;
 }

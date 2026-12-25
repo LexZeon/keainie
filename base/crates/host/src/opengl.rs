@@ -172,6 +172,7 @@ crate::late::late! { FRAMEWORK;
     fn glIsEnabled(what: u32) -> u8;
     fn glEnable(what: u32);
     fn glDisable(what: u32);
+    fn glFinish();
     fn glFlush();
     fn glDrawBuffer(buffer: u32);
     fn glReadBuffer(buffer: u32);
@@ -843,8 +844,13 @@ unsafe extern "C" fn context_flush(context: *mut Context, flush: Option<unsafe e
     1
 }
 
+/// 内存 DC 答 1、什么也不做；不是 DC 的、窗口没了的、没设过像素格式的答 0、ERROR_INVALID_HANDLE（真 Windows 2025，wgl.c 的 nocontext）
 unsafe extern "C" fn swap_buffers(hdc: u64) -> i32 {
-    let Some((hwnd, _)) = target(hdc) else { return 0 };
+    let hwnd = match ask(|w| w.window_of(hdc)).flatten() {
+        Some(None) => return 1,
+        Some(Some(hwnd)) if state().formats.contains_key(&hwnd) => hwnd,
+        _ => return fail(ERROR_INVALID_HANDLE),
+    };
     let context = CURRENT.get();
     let draw = if context.is_null() { std::ptr::null_mut() } else { (*context).draw };
     if draw.is_null() || (*draw).hwnd() != hwnd {
@@ -1004,6 +1010,19 @@ unsafe extern "C" fn get_proc_address(name: *const c_char) -> *mut c_void {
     libc::dlsym(framework(), name)
 }
 
+/// 表里的 glFlush、glFinish：没有当前的上下文就什么也不做（真 Windows 2025，wgl.c 的 nocontext：答 0，程序好好的）
+unsafe extern "C" fn flush() {
+    if !CGLGetCurrentContext().is_null() {
+        glFlush();
+    }
+}
+
+unsafe extern "C" fn finish() {
+    if !CGLGetCurrentContext().is_null() {
+        glFinish();
+    }
+}
+
 fn framework() -> *mut c_void {
     static OPENED: OnceLock<usize> = OnceLock::new();
     // 安全：路径以 0 结尾；装进来的一直不关
@@ -1072,6 +1091,13 @@ pub fn driver(version: u32) -> *const c_void {
             let name = std::ffi::CString::new(*name).unwrap_or_default();
             // 安全：名字以 0 结尾
             put(FIRST_CORE + i, unsafe { get_proc_address(name.as_ptr()) } as usize);
+        }
+        // 从没有过上下文的线程叫 SwapBuffers、这边又答 0 时，opengl32.so 不看有没有上下文就调这张表里的 glFlush，
+        // 而 OpenGL.framework 的没有当前上下文时跳到 0 去，整个进程就没了
+        for (name, ours) in [("glFlush", flush as *const () as usize), ("glFinish", finish as *const () as usize)] {
+            if let Ok(i) = CORE.binary_search(&name) {
+                put(FIRST_CORE + i, ours);
+            }
         }
         for (i, name) in EXPECTED {
             // 安全：同上

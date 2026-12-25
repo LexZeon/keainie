@@ -635,6 +635,36 @@ fn frames_of_closed_windows_are_given_back() {
     sizes(|all| all.remove(&0x113));
 }
 
+/// 从没有过上下文的线程：opengl32.so 见 SwapBuffers 答 0 就自己调表里的 glFlush，那时没有当前的上下文，不能崩。
+/// 答什么照真 Windows 2025（wgl.c 的 nocontext）
+#[test]
+fn a_thread_without_a_context_can_flush() {
+    let Some(_one) = turn() else { return };
+    sizes(|all| all.insert(0x114, (8, 8)));
+    // 安全：p_wglSwapBuffers；glFlush、glFinish 在 1.1 那一段的第 89、90 个（从 0 数）（表从第 180 项起）
+    let (swap, finish, flush) = unsafe {
+        (
+            std::mem::transmute::<usize, extern "C" fn(u64) -> i32>(entry(10)),
+            std::mem::transmute::<usize, unsafe extern "C" fn()>(entry(180 + 89)),
+            std::mem::transmute::<usize, unsafe extern "C" fn()>(entry(180 + 90)),
+        )
+    };
+    let answers = std::thread::spawn(move || {
+        [0x114, MEMORY_DC, 0x7778].map(|hdc| {
+            ERROR.store(0, Ordering::Relaxed);
+            let answer = swap(hdc);
+            // 安全：没有当前的上下文，正要看它们挡不挡得住
+            unsafe {
+                flush();
+                finish();
+            }
+            (answer, ERROR.swap(0, Ordering::Relaxed))
+        })
+    });
+    assert_eq!(answers.join().unwrap(), [(0, 6), (1, 0), (0, 6)]);
+    sizes(|all| all.remove(&0x114));
+}
+
 /// 显卡是哪家的、显存多少照 Metal 说的答，没做的几样答「问不到」（WGL_WINE_query_renderer）
 #[test]
 fn the_renderer_is_the_real_one() {
