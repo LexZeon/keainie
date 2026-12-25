@@ -128,12 +128,13 @@ stage() {
 }
 # 看得见的窗口里头一个对得上 $1（正则）的：左 上 宽 高
 place() { stage windows | awk -v want="$1" '/^ *window/ && $7 == 1 && $0 ~ want { print $3, $4, $5, $6; exit }'; }
-# 等到有这样的窗口，最多 $2 秒
+# 等到有这样的窗口，最多 $2 秒；它在哪留在 window 里（再问一遍的话，机器忙时可能没答上来，拿到空的）
 wait_place() {
     for _ in $(seq $(($2 * 5))); do
         note
         kill -0 "$pid" 2>/dev/null || return 1
-        [ -n "$(place "$1")" ] && answering=2 && return 0
+        window=$(place "$1")
+        [ -n "$window" ] && answering=2 && return 0
         sleep 0.2
     done
     return 1
@@ -202,7 +203,6 @@ else
     say "火狐 $good / $all"
     exit 1
 fi
-window=$(place "$main")
 read -r x y _ <<<"$window"
 wait_terms 60 || say "  条款页一直没画出来"
 keep terms "$window"
@@ -282,7 +282,7 @@ stage "key A4 down" "key 73" "key A4 up" >/dev/null
 leaves
 [ "$code" = 0 ] && [ -z "$left" ] && ok "Alt+F4：退出码 0，没留下进程" || bad "Alt+F4：退出码 ${code}，留下的进程：${left:-没有}"
 open_firefox 2
-if wait_place "$main" 90 && window=$(place "$main") && wait_terms 60; then
+if wait_place "$main" 90 && wait_terms 60; then
     ok "再开一次：还停在条款页"
     stage "key A4 down" "key 73" "key A4 up" >/dev/null
     leaves
