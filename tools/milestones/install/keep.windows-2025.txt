@@ -863,5 +863,19 @@
   solo.ini：「[S]//Other=user//K=user//」 链接
   真的那份：「[S]//Other=user//K=user//」
   收着旧文件 0 份
+十九、同一版又装一回，关键的是登记项的部件
+装：答 0
+  写着的大小 有
+又装一回：答 0
+  Software\NieNieKeep\ByValue 的 Fresh：「package 1」
+  Software\NieNieKeep\ByValue 的 Mine：「user」
+  写着的大小 没变
+关键的那个值删了，再装一回：答 0
+  Software\NieNieKeep\ByValue 的 Fresh：「package 1」
+  Software\NieNieKeep\ByValue 的 Mine：「package 1」
+全部重装，方式带 a：答 0
+  a.txt 「package 1」
+卸：答 0
+  Software\NieNieKeep\ByValue 的 Fresh：没有，错误 2
 收拾
 答完

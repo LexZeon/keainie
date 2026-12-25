@@ -180,6 +180,11 @@ static void package(int version)
     run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Value`, `Component_`) VALUES ('r4', 2, '" KEY L"', 'package %d', 'A')", version); // 默认值
     // 一把没有值的键：文档「Registry Table」，名字写「*」、没有值的，装的时候建、卸的时候删
     run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Name`, `Component_`) VALUES ('r5', 2, '" KEY L"\\Empty', '*', 'A')");
+    // 关键的不是文件，是一个登记项的值（Attributes 带 4）
+    run(db, L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `KeyPath`) VALUES ('K', '{4E1E4E1E-0000-4D53-8000-000000000048}', 'INSTALLDIR', 260, 'k1')");
+    run(db, L"INSERT INTO `FeatureComponents` (`Feature_`, `Component_`) VALUES ('Main', 'K')");
+    run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Name`, `Value`, `Component_`) VALUES ('k1', 2, '" KEY L"\\ByValue', 'Fresh', 'package %d', 'K')", version);
+    run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Name`, `Value`, `Component_`) VALUES ('k2', 2, '" KEY L"\\ByValue', 'Mine', 'package %d', 'K')", version);
     // Root 写 0 的，和文件类型、COM 类那几张表：都写进 Software\\Classes，给所有人装时是 HKLM 的，给自己装时是 HKCU 的（文档「Registry Table」）
     run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Value`, `Component_`) VALUES ('c1', 0, 'nieniekeep.key', 'package %d', 'A')", version);
     run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Value`, `Component_`) VALUES ('c2', 0, 'nieniekeep.key\\deep', 'package %d', 'A')", version);
@@ -476,13 +481,23 @@ static void remove_tree(const wchar_t *folder)
     RemoveDirectoryW(folder);
 }
 
-static void set_value(const wchar_t *name, const wchar_t *text)
+/// 「已装的程序」里写着多大
+static DWORD size_told(void)
+{
+    DWORD size = 0, length = sizeof size;
+    RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" PRODUCT_1, L"EstimatedSize", RRF_RT_REG_DWORD | RRF_SUBKEY_WOW6464KEY, NULL, &size, &length);
+    return size;
+}
+
+static void set_value_in(const wchar_t *path, const wchar_t *name, const wchar_t *text)
 {
     HKEY key;
-    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, KEY, 0, NULL, 0, KEY_SET_VALUE | KEY_WOW64_64KEY, NULL, &key, NULL)) return;
-    RegSetValueExW(key, name, 0, REG_SZ, (const BYTE *)text, (wcslen(text) + 1) * 2);
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, path, 0, NULL, 0, KEY_SET_VALUE | KEY_WOW64_64KEY, NULL, &key, NULL)) return;
+    if (text) RegSetValueExW(key, name, 0, REG_SZ, (const BYTE *)text, (wcslen(text) + 1) * 2);
+    else RegDeleteValueW(key, name);
     RegCloseKey(key);
 }
+static void set_value(const wchar_t *name, const wchar_t *text) { set_value_in(KEY, name, text); }
 
 /// 另开一个自己，开着用户的 a.txt（只让别人读），开好了才回来
 static PROCESS_INFORMATION hold(void)
@@ -815,6 +830,30 @@ int main(int argc, char **argv)
         look(L"solo.ini", path);
         look(L"真的那份", real);
         line(L"  收着旧文件 %d 份", kept(L"C:"));
+    }
+    if (wanted(19)) {
+        wchar_t text[300];
+        begin(L"十九、同一版又装一回，关键的是登记项的部件", FALSE);
+        install(L"装", 1, L"", NEVER);
+        DWORD size = size_told();
+        line(L"  写着的大小 %ls", size ? L"有" : L"没有");
+        set_value_in(KEY L"\\ByValue", L"Mine", L"user");
+        install(L"又装一回", 1, L"", NEVER);
+        value_of(KEY L"\\ByValue", L"Fresh");
+        value_of(KEY L"\\ByValue", L"Mine");
+        line(L"  写着的大小 %ls", size_told() == size ? L"没变" : L"变了");
+        set_value_in(KEY L"\\ByValue", L"Fresh", NULL);
+        install(L"关键的那个值删了，再装一回", 1, L"", NEVER);
+        value_of(KEY L"\\ByValue", L"Fresh");
+        value_of(KEY L"\\ByValue", L"Mine");
+        // 方式里带 a 的，用户改过的文件也写（文档「REINSTALLMODE Property」）
+        put(APP L"\\a.txt", "user a");
+        later(APP L"\\a.txt");
+        install(L"全部重装，方式带 a", 1, L"REINSTALL=ALL REINSTALLMODE=amus", NEVER);
+        text_of(APP L"\\a.txt", text);
+        line(L"  a.txt %ls", text);
+        uninstall(L"卸", 1, L"", NEVER);
+        value_of(KEY L"\\ByValue", L"Fresh");
     }
     begin(L"收拾", FALSE);
     remove_tree(ROOT);
