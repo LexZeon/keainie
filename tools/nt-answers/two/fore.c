@@ -7,7 +7,7 @@
  *   fore <幕>       只这一幕
  * 谁许把前台拿走是整台机器记着的：有人调过 AllowSetForegroundWindow、按过键以后不一样。答案是在新机器上这样一串串接着问的：first 到 owned、
  * right1 到 grand、back1 到 back8、use1 到 use6、use7、key1 到 key7、key8 key9、late1 到 late4、
- * gone1 到 gone4、lock1、lock2 到 lock4、time1；没分开的，前面几幕没人调过、没按过键。
+ * gone1 到 gone4、lock1、lock2 到 lock4、lock5 到 lock13、mod1 到 mod7、time1；没分开的，前面几幕没人调过、没按过键。
  * 不许到前台、只在自己线程里激活过的窗口后来到了前台，真机有时来两条一样的 WM_NCACTIVATE(1)、有时一条（同一步问七回是 1、2、2、1、2、1、1），
  * 只记一条；答案文件里六处两条的也照这样改成了一条 */
 #define _WIN32_WINNT 0x0A00
@@ -16,7 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { NEW, SHOW, FRONT, KILL, ALLOW, LOCK, ACTIVE, FOCUS, TOP, POS, LOOK, DEAF, LEAVE, ATTACH, ASYNC, SWITCH, GUI, CAPTURE, HUNG, SEND, PLACE, CLOSE, NOTHING, POPUP, ENABLE, WHERE, LONE, KEY, SETCURSOR, THREAD, END, HELP, UNHELP, TYPE, TIMEOUT };
+enum { NEW, SHOW, FRONT, KILL, ALLOW, LOCK, ACTIVE, FOCUS, TOP, POS, LOOK, DEAF, LEAVE, ATTACH, ASYNC, SWITCH, GUI, CAPTURE, HUNG, SEND, PLACE, CLOSE, NOTHING, POPUP, ENABLE, WHERE, LONE, KEY, SETCURSOR, THREAD, END, HELP, UNHELP, TYPE, TIMEOUT, HOLD, STATE };
 typedef struct {
     volatile LONG quiet[3];
     int op; UINT64 a[5]; INT64 r; DWORD e;
@@ -54,7 +54,8 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
     case WM_DESTROY: note(" %s:destroy", n); break;
     case WM_SHOWWINDOW: note(" %s:show%d,%d", n, (int)w, (int)l); break;
     case WM_APP + 1: return 7;
-    case WM_KEYDOWN: if (w >= 'A' && w <= 'Z') note(" %s:key%c", n, (int)w); break;
+    /* 字母键：取到它的时候看到 Shift、Ctrl 按着的带上 +S、+C */
+    case WM_KEYDOWN: if (w >= 'A' && w <= 'Z') note(" %s:key%c%s%s", n, (int)w, GetKeyState(VK_SHIFT) < 0 ? "+S" : "", GetKeyState(VK_CONTROL) < 0 ? "+C" : ""); break;
     }
     return DefWindowProcW(h, m, w, l);
 }
@@ -132,6 +133,9 @@ static INT64 act(void)
     case UNHELP: PostThreadMessageW(s->tid[2], WM_QUIT, 0, 0); return WaitForSingleObject(helper, 5000) == WAIT_OBJECT_0;
     /* 按一下字母键 */
     case TYPE: { INPUT k[2]; memset(k, 0, sizeof(k)); k[0].type = k[1].type = INPUT_KEYBOARD; k[0].ki.wVk = k[1].ki.wVk = (WORD)a[0]; k[1].ki.dwFlags = KEYEVENTF_KEYUP; return SendInput(2, k, sizeof(*k)); }
+    /* 按下（a[1] 是 0）、抬起键 a[0]；这条线程看它按着没有：GetKeyState、GetAsyncKeyState，大写锁定的连亮没亮 */
+    case HOLD: { INPUT k; memset(&k, 0, sizeof(k)); k.type = INPUT_KEYBOARD; k.ki.wVk = (WORD)a[0]; k.ki.dwFlags = a[1] ? KEYEVENTF_KEYUP : 0; return SendInput(1, &k, sizeof(k)); }
+    case STATE: snprintf(s->text, sizeof(s->text), "key=%d async=%d%s", GetKeyState((int)a[0]) < 0, GetAsyncKeyState((int)a[0]) < 0, a[0] != VK_CAPITAL ? "" : GetKeyState(VK_CAPITAL) & 1 ? " on" : " off"); return 1;
     /* 前台锁的时间（SPI_SETFOREGROUNDLOCKTIMEOUT）：a[1] 是 1 的设成 a[0]；都答设以后读回来的 */
     case TIMEOUT: { DWORD now = 0; BOOL b = a[1] ? SystemParametersInfoW(SPI_SETFOREGROUNDLOCKTIMEOUT, 0, (void *)(ULONG_PTR)a[0], 0) : TRUE; DWORD e = GetLastError();
         SystemParametersInfoW(SPI_GETFOREGROUNDLOCKTIMEOUT, 0, &now, 0); snprintf(s->text, sizeof(s->text), "now=%lu", now); SetLastError(e); return b; }
@@ -468,6 +472,42 @@ static void s_lock4(void)
     C("new c1", NEW, N("c1"), WS_OVERLAPPEDWINDOW, 0, 0); P("lock", LOCK, 1, 0, 0, 0); P("show c1", SHOW, N("c1"), SW_SHOW, 0, 0); P("top c1", TOP, N("c1"), 0, 0, 0); P("pos c1", POS, N("c1"), N("0"), 0, 0);
     P("switch c1", SWITCH, N("c1"), TRUE, 0, 0); P("async c1", ASYNC, N("c1"), SW_SHOW, 0, 0); P("unlock", LOCK, 2, 0, 0, 0); P("top c1", TOP, N("c1"), 0, 0, 0);
 }
+/* 锁着前台的进程自己没有别的窗口了：毁掉、最小化、藏起自己的前台窗口，再开、再还原、再显示；那时别的进程开窗口、关窗口、要前台；它走了、
+   被强行结束；是跟着线程没的；还没再开就放开锁 */
+#define T(k) P("type " k, TYPE, k[0], 0, 0, 0)
+#define LOCK_ALONE(how) HIDDEN_C1; P("lock", LOCK, 1, 0, 0, 0); how("p2"); how("p1")
+#define KILLS(w) P("kill " w, KILL, N(w), 0, 0, 0)
+static void s_lock5(void) { LOCK_ALONE(KILLS); P("new p3", NEW, N("p3"), TOPW, 0, 0); T("A"); PF("p3"); T("B"); P("unlock", LOCK, 2, 0, 0, 0); PF("p3"); T("D"); }
+static void s_lock6(void) { HIDDEN_C1; P("lock", LOCK, 1, 0, 0, 0); P("hide p2", SHOW, N("p2"), SW_HIDE, 0, 0); P("min p1", SHOW, N("p1"), SW_MINIMIZE, 0, 0); T("A"); P("restore p1", SHOW, N("p1"), SW_RESTORE, 0, 0); T("B"); PF("p1"); T("D"); }
+static void s_lock7(void) { HIDDEN_C1; P("lock", LOCK, 1, 0, 0, 0); P("hide p2", SHOW, N("p2"), SW_HIDE, 0, 0); P("hide p1", SHOW, N("p1"), SW_HIDE, 0, 0); P("show p1", SHOW, N("p1"), SW_SHOW, 0, 0); T("B"); C("lock", LOCK, 1, 0, 0, 0); C("unlock", LOCK, 2, 0, 0, 0); PF("p1"); T("D"); }
+static void s_lock8(void) { LOCK_ALONE(KILLS); CF("c1"); C("new c2", NEW, N("c2"), TOPW, 0, 0); T("A"); C("lock", LOCK, 1, 0, 0, 0); C("kill c1", KILL, N("c1"), 0, 0, 0); C("kill c2", KILL, N("c2"), 0, 0, 0); P("new p3", NEW, N("p3"), TOPW, 0, 0); T("B"); P("unlock", LOCK, 2, 0, 0, 0); }
+static void s_lock9(void) { HIDDEN_C1; CF("c1"); C("lock", LOCK, 1, 0, 0, 0); C("kill c1", KILL, N("c1"), 0, 0, 0); PF("p1"); T("A"); C("leave", LEAVE, 0, 0, 0, 0); T("B"); PF("p2"); }
+static void s_lock10(void) { HIDDEN_C1; CF("c1"); C("lock", LOCK, 1, 0, 0, 0); C("kill c1", KILL, N("c1"), 0, 0, 0); C("killed", LEAVE, 1, 0, 0, 0); T("B"); PF("p2"); }
+static void s_lock11(void)
+{
+    HIDDEN_C1; P("thread p3", THREAD, N("p3"), 0, 0, 0); ask(0, KILL, N("p2"), 0, 0, 0); ask(0, KILL, N("p1"), 0, 0, 0); P("lock", LOCK, 1, 0, 0, 0); pump(1500);
+    P("nothing", NOTHING, 0, 0, 0, 0); T("A"); P("new p4", NEW, N("p4"), TOPW, 0, 0); T("B"); P("unlock", LOCK, 2, 0, 0, 0);
+}
+static void s_lock12(void) { LOCK_ALONE(KILLS); P("unlock", LOCK, 2, 0, 0, 0); T("A"); CF("c1"); T("B"); P("new p3", NEW, N("p3"), TOPW, 0, 0); }
+static void s_lock13(void) { LOCK_ALONE(KILLS); C("kill c1", KILL, N("c1"), 0, 0, 0); C("new c2", NEW, N("c2"), TOPW, 0, 0); T("A"); P("new p3", NEW, N("p3"), TOPW, 0, 0); T("B"); }
+
+/* 按着 Shift、Ctrl 的时候换前台，在那边松开，再换回来（文档「GetKeyState」「GetAsyncKeyState」）：mod1 自己按、自己松；mod2 那边松，那边关掉窗口
+   回来；mod3 自己松，那边关掉窗口回来；mod4 是同一个进程的两条线程；mod5 那边不取消息；mod6 从来没到过前台的；mod7 大写锁定 */
+#define DOWN(k) P("down", HOLD, k, 0, 0, 0)
+#define UP(k) P("up", HOLD, k, 1, 0, 0)
+#define PS(k) P("state", STATE, k, 0, 0, 0)
+#define CS(k) C("state", STATE, k, 0, 0, 0)
+#define KILL_C1 C("kill c1", KILL, N("c1"), 0, 0, 0)
+static void s_mod1(void) { HIDDEN_C1; DOWN(VK_SHIFT); PF("c1"); T("A"); PS(VK_SHIFT); CS(VK_SHIFT); UP(VK_SHIFT); PS(VK_SHIFT); CS(VK_SHIFT); T("A"); PF("p1"); T("A"); PS(VK_SHIFT); }
+static void s_mod2(void) { HIDDEN_C1; DOWN(VK_CONTROL); PF("c1"); CS(VK_CONTROL); C("type A", TYPE, 'A', 0, 0, 0); C("up", HOLD, VK_CONTROL, 1, 0, 0); PS(VK_CONTROL); CS(VK_CONTROL); PF("p1"); T("A"); KILL_C1; T("A"); PS(VK_CONTROL); }
+static void s_mod3(void) { HIDDEN_C1; DOWN(VK_CONTROL); PF("c1"); T("A"); UP(VK_CONTROL); KILL_C1; T("A"); PS(VK_CONTROL); DOWN(VK_CONTROL); T("A"); UP(VK_CONTROL); T("A"); }
+static void s_mod4(void) { DOWN(VK_CONTROL); P("thread p3", THREAD, N("p3"), 0, 0, 0); T("A"); UP(VK_CONTROL); PS(VK_CONTROL); pump(1500); P("nothing", NOTHING, 0, 0, 0, 0); T("A"); PS(VK_CONTROL); }
+static void s_mod5(void)
+{
+    HIDDEN_C1; PF("c1"); C("deaf", DEAF, 1, 0, 0, 0); DOWN(VK_SHIFT); T("A"); CS(VK_SHIFT); PF("p1"); PS(VK_SHIFT); UP(VK_SHIFT); T("A"); PS(VK_SHIFT); CS(VK_SHIFT); C("hears", DEAF, 0, 0, 0, 0); CS(VK_SHIFT); PF("c1"); T("A");
+}
+static void s_mod6(void) { HIDDEN_C1; CS(VK_SHIFT); DOWN(VK_SHIFT); CS(VK_SHIFT); T("A"); CS(VK_SHIFT); UP(VK_SHIFT); CS(VK_SHIFT); DOWN(VK_CONTROL); PF("c1"); CS(VK_CONTROL); PF("p1"); UP(VK_CONTROL); CS(VK_CONTROL); PS(VK_CONTROL); }
+static void s_mod7(void) { HIDDEN_C1; PS(VK_CAPITAL); P("caps", TYPE, VK_CAPITAL, 0, 0, 0); PS(VK_CAPITAL); CS(VK_CAPITAL); PF("c1"); CS(VK_CAPITAL); P("caps", TYPE, VK_CAPITAL, 0, 0, 0); CS(VK_CAPITAL); PS(VK_CAPITAL); PF("p1"); PS(VK_CAPITAL); T("A"); PS(VK_CAPITAL); }
 /* 前台锁的时间（文档「SystemParametersInfoW」的 SPI_SETFOREGROUNDLOCKTIMEOUT）：谁设得了，设成 0 以后 */
 static void s_time1(void)
 {
@@ -482,7 +522,9 @@ static const struct { const char *name; void (*run)(void); } scenes[] = {
     { "back1", s_back1 }, { "back2", s_back2 }, { "back3", s_back3 }, { "back4", s_back4 }, { "back5", s_back5 }, { "back6", s_back6 }, { "back7", s_back7 }, { "back8", s_back8 },
     { "use1", s_use1 }, { "use2", s_use2 }, { "use3", s_use3 }, { "use4", s_use4 }, { "use5", s_use5 }, { "use6", s_use6 }, { "use7", s_use7 }, { "late1", s_late1 }, { "late2", s_late2 }, { "late3", s_late3 }, { "late4", s_late4 }, { "key1", s_key1 }, { "key2", s_key2 }, { "key3", s_key3 },
     { "key4", s_key4 }, { "key5", s_key5 }, { "key6", s_key6 }, { "key7", s_key7 }, { "key8", s_key8 }, { "key9", s_key9 }, { "gone1", s_gone1 }, { "gone2", s_gone2 }, { "gone3", s_gone3 }, { "gone4", s_gone4 },
-    { "lock1", s_lock1 }, { "lock2", s_lock2 }, { "lock3", s_lock3 }, { "lock4", s_lock4 }, { "time1", s_time1 } };
+    { "lock1", s_lock1 }, { "lock2", s_lock2 }, { "lock3", s_lock3 }, { "lock4", s_lock4 }, { "lock5", s_lock5 }, { "lock6", s_lock6 }, { "lock7", s_lock7 }, { "lock8", s_lock8 },
+    { "lock9", s_lock9 }, { "lock10", s_lock10 }, { "lock11", s_lock11 }, { "lock12", s_lock12 }, { "lock13", s_lock13 }, { "mod1", s_mod1 }, { "mod2", s_mod2 }, { "mod3", s_mod3 }, { "mod4", s_mod4 },
+    { "mod5", s_mod5 }, { "mod6", s_mod6 }, { "mod7", s_mod7 }, { "time1", s_time1 } };
 
 int main(int argc, char **argv)
 {
