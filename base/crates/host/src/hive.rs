@@ -693,7 +693,7 @@ mod tests {
         let tree = |r: &Registry| r.tree(&plain(), true);
         for round in 0..6u32 {
             for i in 0..400u32 {
-                set(&a, r"\Vendor", &format!("{round}-{i}"), &vec![round as u8; 200]);
+                set(&a, r"\Vendor", &format!("{round}-{i}"), &[round as u8; 200]);
             }
             let before = size();
             let b = process(&folder);

@@ -555,6 +555,13 @@ mod tests {
         }
         out
     }
+    /// 一份安全描述符：谁都行，权限是 `mask`（文档「SECURITY_DESCRIPTOR_RELATIVE」「ACL」「ACCESS_ALLOWED_ACE」的摆法）
+    fn descriptor(mask: u8) -> Vec<u8> {
+        let everyone = [1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
+        let head = [1, 0, 4, 0x80, 20, 0, 0, 0, 32, 0, 0, 0, 0, 0, 0, 0, 44, 0, 0, 0];
+        let list = [2, 0, 28, 0, 1, 0, 0, 0, 0, 0, 20, 0, mask, 0, 0, 0];
+        [&head[..], &everyone, &everyone, &list, &everyone].concat()
+    }
     fn vendor(registry: &Registry, volatile: bool) -> Vec<String> {
         tell(&open(registry, "").unwrap(), volatile, false)
     }
@@ -767,6 +774,59 @@ mod tests {
         assert!(kinds.iter().all(|&n| n > 50), "每一种都要真的做成过：{kinds:?}");
     }
 
+    /// 接着改动树的接着改，再压、再接、再改：和从头到尾一棵树的一直一样。没展开过的下层跟着改名、删了重建都在里面
+    #[test]
+    fn a_tree_can_be_changed_and_made_again() {
+        let mut seed = 0x9876_5432_1234_5679u64;
+        let mut roll = move |most: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % most as u64) as usize
+        };
+        let parts = ["One", "Two", "deep", "New", "ONE"];
+        for _ in 0..150 {
+            let whole = plain();
+            let mut again = plain();
+            for _ in 0..4 {
+                for _ in 0..6 {
+                    let path: String = (0..roll(3)).map(|_| format!("\\{}", parts[roll(5)])).collect();
+                    let (kind, name, data) = (roll(7), wide(["a", "x", "y", ""][roll(4)]), [roll(3) as u8]);
+                    let to = wide(parts[roll(5)]);
+                    let act = |r: &Registry| -> Result<(), Status> {
+                        let key = match open(r, &path) {
+                            Ok(key) => key,
+                            Err(_) => return make(r, &path, 0).map(|_| ()),
+                        };
+                        match kind {
+                            0 | 1 => r.set_value(&key, &name, 3, &data),
+                            2 => r.delete_value(&key, &name),
+                            3 if !path.is_empty() => r.delete(&key),
+                            4 if !path.is_empty() => r.rename(&key, &to),
+                            5 => {
+                                let change = || {
+                                    key.security.take_over(&descriptor(data[0] + 1));
+                                    Status::SUCCESS
+                                };
+                                assert_eq!(r.secure(&key, change), Status::SUCCESS);
+                                assert!(!key.security.handed().is_empty());
+                                Ok(())
+                            }
+                            _ => r.set_written(&key, 1 + u64::from(data[0])),
+                        }
+                    };
+                    assert_eq!(act(&whole), act(&again));
+                }
+                // 有时先看一遍（都展开了），有时一把没碰就压
+                if roll(2) == 0 {
+                    assert_eq!(vendor(&whole, true), vendor(&again, true));
+                }
+                again = from_tree(again.tree(&plain(), true));
+            }
+            assert_eq!(vendor(&whole, true), vendor(&again, true));
+        }
+    }
+
     /// 种子换过了（换了运行时）：程序写的还在，原来那几层没有了也补上
     #[test]
     fn what_programs_wrote_survives_a_new_seed() {
@@ -781,8 +841,8 @@ mod tests {
         for fresh in [by_ledger, by_tree] {
             assert_eq!(open(&fresh, r"\One\Deep").unwrap().value(&wide("mine")), Ok((1, vec![9])));
             open(&fresh, r"\One\Deep\Mine").unwrap();
-            // 新种子里有、程序没动过的看得到
-            assert_eq!(open(&fresh, r"\One\Deep").unwrap().value(&wide("y")).is_ok(), false);
+            // 种子里原来有、程序没动过的不算程序写的
+            assert!(open(&fresh, r"\One\Deep").unwrap().value(&wide("y")).is_err());
         }
     }
 
