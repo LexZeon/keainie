@@ -3657,7 +3657,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 窗口调用失败时的错误码写进这条线程 TEB 的 LastErrorValue（[`crate::wine::TEB_LAST_ERROR`]，ADR 0228）：
     /// Wine 的 win32u 失败时自己写，借来的 user32 大多不再设。32 位程序的写进它看的那一份。不是底座开的线程（没有 TEB）不写
-    fn set_last_error(&self, code: u32) {
+    pub(crate) fn set_last_error(&self, code: u32) {
         if let Some(teb) = base_nt::thread::Thread::current().map(|t| t.teb()).filter(|&teb| teb != 0) {
             let at = if base_nt::wow::is_on() {
                 teb + base_nt::wow::TEB_AFTER + base_nt::wow::teb32::LAST_ERROR

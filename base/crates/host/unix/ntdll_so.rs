@@ -320,3 +320,22 @@ pub unsafe extern "C" fn ntdll_wcsnicmp(a: *const u16, b: *const u16, most: i32)
     // 安全：见上
     strings::compare_ignoring_case(|i| unsafe { *a.add(i) }, |i| unsafe { *b.add(i) }, Some(most.max(0) as usize))
 }
+
+/// 一个 UTF-16 单位的小写（winternl.h）：和 [`strings::upper`] 一样，只认小写以后还是一个单位的
+#[no_mangle]
+pub extern "C" fn RtlDowncaseUnicodeChar(unit: u16) -> u16 {
+    let mut lower = char::from_u32(u32::from(unit)).into_iter().flat_map(char::to_lowercase);
+    match (lower.next(), lower.next()) {
+        (Some(one), None) if (one as u32) <= 0xffff => one as u16,
+        _ => unit,
+    }
+}
+
+/// 从 Mac 那一侧叫程序的函数（include/ntuser.h）。opengl32.so 只在 OpenGL 出调试消息时用它：苹果的 OpenGL 没有那个扩展，
+/// 走不到。答 STATUS_NOT_IMPLEMENTED，说一次
+#[no_mangle]
+pub extern "C" fn KeUserModeCallback(id: u32, _: u64, _: u32, _: u64, _: u64) -> u32 {
+    static TOLD: std::sync::Once = std::sync::Once::new();
+    TOLD.call_once(|| eprintln!("底座还没做：unix 库叫程序的函数（KeUserModeCallback，{id} 号）"));
+    0xC000_0002
+}

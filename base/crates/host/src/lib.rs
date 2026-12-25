@@ -95,6 +95,7 @@ mod entry;
 pub mod low;
 #[cfg(target_arch = "x86_64")]
 mod module;
+pub mod opengl;
 #[cfg(target_arch = "x86_64")]
 mod peer;
 #[cfg(not(target_arch = "x86_64"))]

@@ -12,7 +12,7 @@
 //!   和 Wine 装自己的 dll 时找的地方一样；
 //! - 运行时里底座顶替了的那几个（[`REPLACED`]：Wine 的内核、窗口、Mac 驱动 unix 那一半）不装也不试：
 //!   以前每个开窗口的程序都试一次 `win32u.so`，装到一半缺函数失败，白花 20 毫秒。运行时里别的（声音驱动这些）和别人的一样装（ADR 0263）；
-//! - 装以前先看它要装哪些库：只许系统的（`/usr/lib/`、`/System/Library/`）和底座的替身（`@rpath/ntdll.so`、`@rpath/winemac.so`）。
+//! - 装以前先看它要装哪些库：只许系统的（`/usr/lib/`、`/System/Library/`）和底座的替身（[`STAND_INS`]）。
 //!   Wine 的 unix 库要的别的东西底座还没有，硬装会把 Wine 自己 unix 那一半的库带进来；
 //! - 再看它从替身拿哪些函数（符号表里的导入），替身都有才装：一次说出缺的全部，不用装到一半才发现（ADR 0263）；
 //! - 替身在第一次装 unix 库以前装上（build.rs 编的，源码在 `unix/`）：unix 库里写着要的是这两个名字，macOS 看到同名的已经在了就用它；
@@ -31,7 +31,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError, RwLock};
 
 /// 底座的替身，install name 和 Wine 的一样
-const STAND_INS: [(&str, &str); 2] = [("winemac.so", "@rpath/winemac.so"), ("ntdll.so", "@rpath/ntdll.so")];
+const STAND_INS: [(&str, &str); 3] =
+    [("winemac.so", "@rpath/winemac.so"), ("ntdll.so", "@rpath/ntdll.so"), ("win32u.so", "@rpath/win32u.so")];
 
 /// 运行时里底座顶替了的 unix 库：Wine 的内核、窗口、Mac 驱动在 Mac 那一侧的那一半。装进来就是两套并存
 pub const REPLACED: [&str; 3] = ["ntdll.so", "win32u.so", "winemac.so"];
@@ -44,6 +45,15 @@ macro_rules! ntdll_calls {
 }
 
 include!("../unix/ntdll_calls.rs");
+
+macro_rules! win32u_calls {
+    ($($name:ident($($argument:ident: $kind:ty),*) -> $answer:ty;)*) => {
+        /// 替身 win32u.so 转给底座的函数，编号接在 [`STAND_IN_CALLS`] 后面（名单在 `unix/win32u_calls.rs`）
+        pub const WINDOW_CALLS: &[&str] = &[$(stringify!($name)),*];
+    };
+}
+
+include!("../unix/win32u_calls.rs");
 
 /// 表里一项：Wine 的 `unixlib_entry_t`
 type Entry = extern "C" fn(*mut c_void) -> u32;
@@ -369,15 +379,18 @@ fn stand_ins() -> Result<&'static [(&'static str, usize)], &'static String> {
             }
             opened.push((id, library as usize));
         }
-        let ntdll = opened.iter().find(|(id, _)| *id == "@rpath/ntdll.so").map_or(0, |(_, h)| *h);
-        // 安全：名字以 0 结尾，替身开着
-        let slot = unsafe { libc::dlsym(ntdll as *mut c_void, c"KEAINIE_BASE_CALL".as_ptr()) };
-        if slot.is_null() {
-            return Err("替身 ntdll.so 里没有 KEAINIE_BASE_CALL".into());
+        for (of, entry) in [("@rpath/ntdll.so", call_from_mac as *mut ()), ("@rpath/win32u.so", window_call as *mut ())]
+        {
+            let library = opened.iter().find(|(id, _)| *id == of).map_or(0, |(_, h)| *h);
+            // 安全：名字以 0 结尾，替身开着
+            let slot = unsafe { libc::dlsym(library as *mut c_void, c"KEAINIE_BASE_CALL".as_ptr()) };
+            if slot.is_null() {
+                return Err(format!("替身 {of} 里没有 KEAINIE_BASE_CALL"));
+            }
+            // 安全：替身里这个就是一个 AtomicPtr<()>
+            let slot = unsafe { &*slot.cast::<std::sync::atomic::AtomicPtr<()>>() };
+            slot.store(entry, std::sync::atomic::Ordering::Release);
         }
-        // 安全：替身里这个就是一个 AtomicPtr<()>
-        let slot = unsafe { &*slot.cast::<std::sync::atomic::AtomicPtr<()>>() };
-        slot.store(call_from_mac as *mut (), std::sync::atomic::Ordering::Release);
         Ok(opened)
     })
     .as_deref()
@@ -392,7 +405,7 @@ fn stand_in_path(file: &str, beside: Option<&Path>) -> PathBuf {
         .unwrap_or_else(|| Path::new(env!("OUT_DIR")).join(file))
 }
 
-/// 替身调回来时找谁：[`serve`] 装上的。参数是 [`STAND_IN_CALLS`] 里的编号、排成一列的参数
+/// 替身调回来时找谁：[`serve`] 装上的。参数是 [`STAND_IN_CALLS`] 接着 [`WINDOW_CALLS`] 里的编号、排成一列的参数
 pub type MacSide = Box<dyn Fn(usize, *const u64) -> u64 + Send + Sync>;
 static MAC_SIDE: RwLock<Option<MacSide>> = RwLock::new(None);
 
@@ -405,6 +418,11 @@ pub fn serve(side: MacSide) {
 extern "C" fn call_from_mac(index: u32, arguments: *const u64) -> u64 {
     let side = MAC_SIDE.read().unwrap_or_else(PoisonError::into_inner);
     side.as_ref().map_or(u64::from(Status::NOT_IMPLEMENTED.0), |side| side(index as usize, arguments))
+}
+
+/// 替身 win32u.so 的函数都调到这里
+extern "C" fn window_call(index: u32, arguments: *const u64) -> u64 {
+    call_from_mac(STAND_IN_CALLS.len() as u32 + index, arguments)
 }
 
 /// `dlerror` 说的

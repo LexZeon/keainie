@@ -171,6 +171,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             dc_word::ROP2 => self.attr_word(&dc, dc_attr::ROP_MODE),
             dc_word::TEXT_COLOR => self.attr_color(&dc, dc_attr::TEXT_COLOR),
             dc_word::IS_MEMORY => u32::from(dc.memory),
+            // 窗口的 DC 都画得了 OpenGL（[`crate::opengl`]）；内存 DC 也答有：选得了像素格式，画的时候才说还没做
+            dc_word::HAS_OPENGL => 1,
             other => {
                 self.not_done("NtGdiGetDCDword", other, None);
                 return Status(0);

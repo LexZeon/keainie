@@ -152,17 +152,33 @@ where
     /// 启动程序建好以后装上。
     pub fn serve_mac_side(self: &std::sync::Arc<Self>) {
         use std::sync::atomic::{AtomicBool, Ordering};
-        let names = crate::unix_libraries::STAND_IN_CALLS;
+        let names = [crate::unix_libraries::STAND_IN_CALLS, crate::unix_libraries::WINDOW_CALLS].concat();
         let handlers: Vec<_> = names.iter().map(|name| Self::named(name)).collect();
         let told: Vec<AtomicBool> = names.iter().map(|_| AtomicBool::new(false)).collect();
         let current_teb = names.iter().position(|name| *name == "NtCurrentTeb");
         let unix_file_name = names.iter().position(|name| *name == "ntdll_get_unix_file_name");
+        let last_error = names.iter().position(|name| *name == "RtlSetLastWin32Error");
+        let opengl = names.iter().position(|name| *name == "__wine_get_opengl_driver");
+        // Vulkan 还没有：答空的，winevulkan、opengl32 都认得
+        let vulkan = names.iter().position(|name| *name == "__wine_get_vulkan_driver");
         let calls = std::sync::Arc::downgrade(self);
         crate::unix_libraries::serve(Box::new(move |index, arguments| {
             if Some(index) == current_teb {
                 return base_nt::thread::Thread::current().map_or(0, |thread| thread.teb());
             }
+            if Some(index) == opengl {
+                // 安全：替身把版本号排在 arguments 里
+                return crate::opengl::driver(unsafe { *arguments } as u32) as u64;
+            }
+            if Some(index) == vulkan {
+                return 0;
+            }
             let Some(calls) = calls.upgrade() else { return u64::from(Status::INVALID_HANDLE.0) };
+            if Some(index) == last_error {
+                // 安全：同上
+                calls.set_last_error(unsafe { *arguments } as u32);
+                return 0;
+            }
             if Some(index) == unix_file_name {
                 // 安全：替身把这 3 个参数排在 arguments 里
                 let [dos, unix_name, disposition] = unsafe { *arguments.cast::<[u64; 3]>() };
@@ -181,5 +197,28 @@ where
         // DXMT 借窗口记录时找窗口在 Mac 上的那一半（ADR 0238）
         let calls = std::sync::Arc::downgrade(self);
         crate::macdrv::serve(Box::new(move |hwnd| calls.upgrade()?.cocoa_window(hwnd)));
+        crate::opengl::serve(Box::new(OpenGl(std::sync::Arc::downgrade(self))));
+    }
+}
+
+/// 底座的 OpenGL（[`crate::opengl`]）问窗口的事
+struct OpenGl<H: Host, P: base_nt::process::ThisProcess>(std::sync::Weak<Calls<H, P>>);
+
+impl<H: Host<File = crate::files::MacFile> + 'static, P: base_nt::process::ThisProcess + 'static> crate::opengl::Windows
+    for OpenGl<H, P>
+where
+    Calls<H, P>: Send + Sync,
+{
+    fn window_of(&self, hdc: u64) -> Option<Option<u32>> {
+        self.0.upgrade()?.dc_window(hdc)
+    }
+    fn client_size(&self, hwnd: u32) -> Option<(u32, u32)> {
+        let rect = self.0.upgrade()?.client_size(hwnd.into())?;
+        Some((rect.width().max(0) as u32, rect.height().max(0) as u32))
+    }
+    fn set_last_error(&self, code: u32) {
+        if let Some(calls) = self.0.upgrade() {
+            calls.set_last_error(code);
+        }
     }
 }

@@ -179,7 +179,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// DC 是哪个窗口的（WindowFromDC）：不是 DC 答 None，内存 DC 答 Some(None)，屏幕的是 0
-    pub(super) fn dc_window(&self, hdc: u64) -> Option<Option<u32>> {
+    pub(crate) fn dc_window(&self, hdc: u64) -> Option<Option<u32>> {
         self.find_dc(hdc).map(|dc| (!dc.memory).then_some(dc.window))
     }
 
@@ -503,7 +503,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 客户区在客户区坐标里（0, 0 起）
-    fn client_size(&self, hwnd: u64) -> Option<Rect> {
+    pub(crate) fn client_size(&self, hwnd: u64) -> Option<Rect> {
         self.windows.with(hwnd, |w| Rect { left: 0, top: 0, right: w.client.width(), bottom: w.client.height() })
     }
 

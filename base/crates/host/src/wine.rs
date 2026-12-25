@@ -562,6 +562,7 @@ pub mod dc_word {
     pub const ROP2: u32 = 8;
     pub const TEXT_COLOR: u32 = 9;
     pub const IS_MEMORY: u32 = 10;
+    pub const HAS_OPENGL: u32 = 11;
 }
 
 /// `NtGdiGetDCPoint(DC, 哪一项, 放在哪)` 的哪一项（`include/ntgdi.h`，Wine 自己的号）

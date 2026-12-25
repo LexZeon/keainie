@@ -143,3 +143,21 @@ extern "C" fn release_metal_view(view: cocoa::Id) {
     }
     cocoa::release_metal_view(view);
 }
+
+/// 给底座自己的 OpenGL（[`crate::opengl`]）在窗口的客户区上建图层，和给 DXMT 的是同一条路。答（视图，图层），视图用
+/// [`remove_layer`] 拆。窗口在 Mac 上没有那一半的（子窗口）答 None
+pub fn layer_on(hwnd: u32, device: cocoa::Id) -> Option<(cocoa::Id, cocoa::Id)> {
+    let record = get_win_data(hwnd.into());
+    // 安全：刚借的记录，下面才还
+    let view = create_metal_view(unsafe { (*record).client }, device);
+    release_win_data(record);
+    if view.is_null() {
+        return None;
+    }
+    Some((view, get_metal_layer(view)))
+}
+
+/// 拆掉 [`layer_on`] 建的
+pub fn remove_layer(view: cocoa::Id) {
+    release_metal_view(view);
+}

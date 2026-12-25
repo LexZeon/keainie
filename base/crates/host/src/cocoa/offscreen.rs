@@ -24,7 +24,7 @@ fn layers() -> std::sync::MutexGuard<'static, Vec<Layer>> {
 }
 
 /// 包在一个 autorelease pool 里做：来叫的可能是 Windows 程序自己的线程，没有人替它们开
-fn pooled<R>(runtime: &'static Runtime, f: impl FnOnce() -> R) -> R {
+pub(super) fn pooled<R>(runtime: &'static Runtime, f: impl FnOnce() -> R) -> R {
     // 安全：NSAutoreleasePool 是 Foundation 公开的类，new 和 drain 配对，都在这条线程上
     unsafe {
         let pool = object(runtime, class(runtime, c"NSAutoreleasePool"), c"new");

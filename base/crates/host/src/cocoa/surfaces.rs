@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! OpenGL 画好的一帧怎么放上屏幕：OpenGL 画进一块 IOSurface（[`Surface`]），Metal 从同一块内存拷进窗口的图层（[`Screen`]）。
+//!
+//! 苹果的办法（示例「Mixing Metal and OpenGL Rendering in a View」）：一块 IOSurface 两边各开一个贴图，OpenGL 画完 `glFlush`，
+//! Metal 就读得到。图层和给 DXMT 的是同一条路（[`crate::macdrv`]）：有窗口的挂在客户区视图下面，不开窗口的是
+//! [`super::offscreen`] 的，台子的 `shot` 一样读得到。
+
+use super::*;
+
+#[link(name = "IOSurface", kind = "framework")]
+unsafe extern "C" {
+    static kIOSurfaceWidth: Id;
+    static kIOSurfaceHeight: Id;
+    static kIOSurfaceBytesPerElement: Id;
+    static kIOSurfacePixelFormat: Id;
+    fn IOSurfaceCreate(properties: Id) -> Id;
+}
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFRelease(object: Id);
+}
+#[link(name = "Metal", kind = "framework")]
+unsafe extern "C" {
+    fn MTLCreateSystemDefaultDevice() -> Id;
+}
+
+/// `MTLPixelFormatBGRA8Unorm`，和 IOSurface 的 'BGRA'（CoreVideo 的 kCVPixelFormatType_32BGRA）是同一种摆法
+const BGRA8: u64 = 80;
+const BGRA: u64 = 0x4247_5241;
+
+/// Metal 的设备和命令队列，一个进程一份
+fn metal() -> Option<(Id, Id)> {
+    static METAL: OnceLock<Option<(usize, usize)>> = OnceLock::new();
+    let (device, queue) = (*METAL.get_or_init(|| {
+        let runtime = runtime()?;
+        // 安全：Metal 公开的函数；newCommandQueue 答一个我们持有的
+        unsafe {
+            let device = MTLCreateSystemDefaultDevice();
+            if device.is_null() {
+                return None;
+            }
+            let queue = object(runtime, device, c"newCommandQueue");
+            (!queue.is_null()).then_some((device as usize, queue as usize))
+        }
+    }))?;
+    Some((device as Id, queue as Id))
+}
+
+/// 一块两边都看得见的画面，BGRA 各 8 位。放掉时两份引用都还
+pub struct Surface {
+    surface: usize,
+    texture: usize,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Surface {
+    pub fn new(width: u32, height: u32) -> Option<Self> {
+        let runtime = runtime()?;
+        let (device, _) = metal()?;
+        offscreen::pooled(runtime, || {
+            // 安全：字典、数、IOSurface 都照头文件；贴图的说明是 autorelease 的，池子里用完
+            unsafe {
+                let dictionary = object(runtime, class(runtime, c"NSMutableDictionary"), c"dictionary");
+                let number = send::<extern "C" fn(Id, Id, u64) -> Id>(runtime);
+                let put = send::<extern "C" fn(Id, Id, Id, Id)>(runtime);
+                for (key, value) in [
+                    (kIOSurfaceWidth, u64::from(width)),
+                    (kIOSurfaceHeight, u64::from(height)),
+                    (kIOSurfaceBytesPerElement, 4),
+                    (kIOSurfacePixelFormat, BGRA),
+                ] {
+                    let of = class(runtime, c"NSNumber");
+                    let value = number(of, sel(runtime, c"numberWithUnsignedLongLong:"), value);
+                    put(dictionary, sel(runtime, c"setObject:forKey:"), value, key);
+                }
+                let surface = IOSurfaceCreate(dictionary);
+                if surface.is_null() {
+                    return None;
+                }
+                let describe = send::<extern "C" fn(Id, Id, u64, u64, u64, bool) -> Id>(runtime);
+                let description = describe(
+                    class(runtime, c"MTLTextureDescriptor"),
+                    sel(runtime, c"texture2DDescriptorWithPixelFormat:width:height:mipmapped:"),
+                    BGRA8,
+                    width.into(),
+                    height.into(),
+                    false,
+                );
+                let make = send::<extern "C" fn(Id, Id, Id, Id, u64) -> Id>(runtime);
+                let texture =
+                    make(device, sel(runtime, c"newTextureWithDescriptor:iosurface:plane:"), description, surface, 0);
+                if texture.is_null() {
+                    CFRelease(surface);
+                    return None;
+                }
+                Some(Self { surface: surface as usize, texture: texture as usize, width, height })
+            }
+        })
+    }
+
+    /// 给 `CGLTexImageIOSurface2D` 的
+    pub fn io_surface(&self) -> *mut c_void {
+        self.surface as *mut c_void
+    }
+}
+
+impl Drop for Surface {
+    fn drop(&mut self) {
+        let Some(runtime) = runtime() else { return };
+        // 安全：建的时候拿的两份引用
+        unsafe {
+            object(runtime, self.texture as Id, c"release");
+            CFRelease(self.surface as Id);
+        }
+    }
+}
+
+/// 一扇窗口客户区上的 Metal 图层
+pub struct Screen {
+    view: usize,
+    layer: usize,
+    size: (u32, u32),
+    sync: Option<bool>,
+}
+
+impl Screen {
+    /// 窗口在 Mac 上没有那一半的（子窗口）答 None
+    pub fn new(hwnd: u32) -> Option<Self> {
+        let runtime = runtime()?;
+        let (device, _) = metal()?;
+        let (view, layer) = crate::macdrv::layer_on(hwnd, device)?;
+        // 安全：图层刚建的，还没有别人用；属性照 QuartzCore 文档「CAMetalLayer」。拷进去的画面不能是 framebufferOnly
+        unsafe {
+            with_integer(runtime, layer, c"setPixelFormat:", BGRA8);
+            with_bool(runtime, layer, c"setFramebufferOnly:", false);
+        }
+        Some(Self { view: view as usize, layer: layer as usize, size: (0, 0), sync: None })
+    }
+
+    /// 把一帧拷上去。`sync`：等屏幕刷新（交换间隔不是 0）。要不到画面（窗口全挡着）的这一帧不画
+    pub fn present(&mut self, frame: &Surface, sync: bool) {
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct Size(f64, f64);
+        let (Some(runtime), Some((_, queue))) = (runtime(), metal()) else { return };
+        let layer = self.layer as Id;
+        offscreen::pooled(runtime, || {
+            // 安全：图层、贴图、队列都是我们持有的；两张贴图一样大、一样的格式
+            unsafe {
+                if self.size != (frame.width, frame.height) {
+                    self.size = (frame.width, frame.height);
+                    let size = Size(frame.width.into(), frame.height.into());
+                    send::<extern "C" fn(Id, Id, Size)>(runtime)(layer, sel(runtime, c"setDrawableSize:"), size);
+                }
+                if self.sync != Some(sync) {
+                    self.sync = Some(sync);
+                    with_bool(runtime, layer, c"setDisplaySyncEnabled:", sync);
+                }
+                let drawable = object(runtime, layer, c"nextDrawable");
+                if drawable.is_null() {
+                    return;
+                }
+                let commands = object(runtime, queue, c"commandBuffer");
+                let blit = object(runtime, commands, c"blitCommandEncoder");
+                let copy = send::<extern "C" fn(Id, Id, Id, Id)>(runtime);
+                let to = object(runtime, drawable, c"texture");
+                copy(blit, sel(runtime, c"copyFromTexture:toTexture:"), frame.texture as Id, to);
+                object(runtime, blit, c"endEncoding");
+                with_object(runtime, commands, c"presentDrawable:", drawable);
+                object(runtime, commands, c"commit");
+            }
+        });
+    }
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        crate::macdrv::remove_layer(self.view as Id);
+    }
+}

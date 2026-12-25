@@ -1,0 +1,912 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 底座的 OpenGL 驱动：借来的 opengl32.so（程序调的每个 gl、wgl 函数都到它那里，32 位的指针、映射的缓冲也是它换的）经替身
+//! win32u.so 的 `__wine_get_opengl_driver` 要一张函数表，这里给它。wined3d（D3D1～9）画在 OpenGL 上，走的也是这一条。
+//!
+//! 表的布局、`wgl_context`、`opengl_drawable` 照 CrossOver 26.3.0 的 include/wine/opengl_driver.h（LGPL，只当接口）；
+//! 版本号 [`VERSION`] 对不上就不给。wgl 函数答什么照微软文档「WGL Functions」和 Khronos 的 WGL_ARB_create_context、
+//! WGL_ARB_create_context_profile、WGL_EXT_swap_control。
+//!
+//! 在 Mac 上怎么画：
+//! - 上下文是 CGL 的（OpenGL.framework，公开、已弃用）：要 2.1 以下的给 2.1，要 3.1～4.1 的给核心版（苹果只有这两种）；
+//! - CGL 上下文不挂窗口。窗口的「默认帧缓冲」是一个帧缓冲对象（正面、背面两张颜色，一张深度模板），opengl32.so 本来就认得这种
+//!   （程序绑 0 时它换成 `draw_fbo`，GL_BACK 换成 `buffer_map` 里的）；
+//! - SwapBuffers 把背面倒过来（OpenGL 的第一行在下面）拷进一块 IOSurface，Metal 再放上窗口（[`crate::cocoa::surfaces`]）。
+//!   背面自己不动，和 PFD_SWAP_COPY 说的一样。
+//!
+//! 还没做的：多重采样的像素格式、pbuffer、往位图上画（PFD_DRAW_TO_BITMAP）、两个上下文画同一扇窗口时共用一份背面。
+
+mod names;
+
+use crate::cocoa::surfaces::{Screen, Surface};
+use names::CORE;
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::ffi::{c_char, c_void, CStr};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
+
+/// `WINE_OPENGL_DRIVER_VERSION`
+pub const VERSION: u32 = 37;
+
+/// 窗口的事问底座：装上底座时给（[`serve`]）
+pub trait Windows: Send + Sync {
+    /// DC 是哪个窗口的：不是 DC 答 None，内存 DC 答 Some(None)
+    fn window_of(&self, hdc: u64) -> Option<Option<u32>>;
+    /// 客户区多大；没有这扇窗口答 None
+    fn client_size(&self, hwnd: u32) -> Option<(u32, u32)>;
+    fn set_last_error(&self, code: u32);
+}
+static WINDOWS: RwLock<Option<Box<dyn Windows>>> = RwLock::new(None);
+
+pub fn serve(windows: Box<dyn Windows>) {
+    *WINDOWS.write().unwrap_or_else(PoisonError::into_inner) = Some(windows);
+}
+
+fn ask<R>(f: impl FnOnce(&dyn Windows) -> R) -> Option<R> {
+    WINDOWS.read().unwrap_or_else(PoisonError::into_inner).as_deref().map(f)
+}
+
+const ERROR_INVALID_HANDLE: u32 = 6;
+const ERROR_INVALID_PIXEL_FORMAT: u32 = 2000;
+const ERROR_INVALID_VERSION_ARB: u32 = 0x2095;
+const ERROR_INVALID_PROFILE_ARB: u32 = 0x2096;
+
+fn fail(code: u32) -> i32 {
+    ask(|w| w.set_last_error(code));
+    0
+}
+
+/// 没做的用法说一次
+fn not_done(told: &'static std::sync::Once, what: &str) {
+    told.call_once(|| eprintln!("底座的 OpenGL 还没做：{what}"));
+}
+
+// ---------------------------------------------------------------- 像素格式
+
+/// 一种像素格式：都是 RGBA 各 8 位、有显卡加速、能画到窗口上
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Format {
+    alpha: u8,
+    depth: u8,
+    stencil: u8,
+    double: bool,
+}
+
+/// 从 1 数。常用的排前面：选不出区别时取前面的（文档「ChoosePixelFormat」只说取最接近的）
+const FORMATS: [Format; 16] = {
+    let mut all = [Format { alpha: 8, depth: 24, stencil: 8, double: true }; 16];
+    let depths = [(24, 8), (24, 0), (16, 0), (0, 0)];
+    let mut i = 0;
+    while i < 16 {
+        let (depth, stencil) = depths[i % 4];
+        all[i] = Format { alpha: if i / 4 % 2 == 0 { 8 } else { 0 }, depth, stencil, double: i < 8 };
+        i += 1;
+    }
+    all
+};
+
+fn format(number: i32) -> Option<Format> {
+    FORMATS.get(usize::try_from(number).ok()?.checked_sub(1)?).copied()
+}
+
+/// `struct wgl_pixel_format`：PIXELFORMATDESCRIPTOR（40 个字节，文档「PIXELFORMATDESCRIPTOR」）后面 25 个 int
+const DESCRIPTION: usize = 40 + 25 * 4;
+
+fn describe(f: Format) -> [u8; DESCRIPTION] {
+    // wingdi.h：PFD_DRAW_TO_WINDOW、PFD_SUPPORT_OPENGL、PFD_SWAP_COPY、PFD_SUPPORT_COMPOSITION、PFD_DOUBLEBUFFER
+    let flags = 0x4u32 | 0x20 | 0x8000 | if f.double { 0x1 | 0x400 } else { 0 };
+    let mut out = [0u8; DESCRIPTION];
+    out[0..2].copy_from_slice(&40u16.to_le_bytes());
+    out[2..4].copy_from_slice(&1u16.to_le_bytes());
+    out[4..8].copy_from_slice(&flags.to_le_bytes());
+    // iPixelType 是 0（PFD_TYPE_RGBA）；cColorBits，红绿蓝各几位、从第几位起，透明度的
+    out[9..18].copy_from_slice(&[32, 8, 16, 8, 8, 8, 0, f.alpha, if f.alpha > 0 { 24 } else { 0 }]);
+    out[23] = f.depth;
+    out[24] = f.stencil;
+    // 后面的 int：swap_method（WGL_SWAP_COPY_ARB、WGL_SWAP_UNDEFINED_ARB）、transparent、pixel_type（WGL_TYPE_RGBA_ARB）
+    let swap = if f.double { 0x2029u32 } else { 0x202A };
+    out[40..44].copy_from_slice(&swap.to_le_bytes());
+    out[48..52].copy_from_slice(&0x202Bu32.to_le_bytes());
+    out
+}
+
+// ---------------------------------------------------------------- 上下文是哪一版
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Profile {
+    /// 2.1，带老的固定功能
+    Legacy,
+    /// 核心版：苹果给这台机器上最高的（4.1）
+    Core,
+}
+
+/// 照 WGL_ARB_create_context：名字、值成对，0 结尾。没有的版本、没有的种类答规格里的错误码。
+/// 3.0 带着固定功能，苹果没有；程序说了只要向前兼容的部分就给核心版
+fn profile(attributes: &[i32]) -> Result<Profile, u32> {
+    let (mut major, mut minor, mut flags, mut mask) = (1, 0, 0, 1);
+    for pair in attributes.as_chunks::<2>().0 {
+        match pair[0] {
+            0x2091 => major = pair[1],
+            0x2092 => minor = pair[1],
+            0x2094 => flags = pair[1],
+            0x9126 => mask = pair[1],
+            _ => {}
+        }
+    }
+    let forward = flags & 2 != 0;
+    match (major, minor) {
+        (1, 0..=5) | (2, 0..=1) => Ok(Profile::Legacy),
+        (3, 0) if !forward => Err(ERROR_INVALID_VERSION_ARB),
+        (3, 0..=1) => Ok(Profile::Core),
+        (3, 2..=3) | (4, 0..=1) if mask & 1 != 0 => Ok(Profile::Core),
+        (3, 2..=3) | (4, 0..=1) => Err(ERROR_INVALID_PROFILE_ARB),
+        _ => Err(ERROR_INVALID_VERSION_ARB),
+    }
+}
+
+// ---------------------------------------------------------------- CGL 和自己要用的 OpenGL 函数
+
+type Cgl = *mut c_void;
+#[link(name = "OpenGL", kind = "framework")]
+unsafe extern "C" {
+    fn CGLChoosePixelFormat(attributes: *const i32, format: *mut Cgl, count: *mut i32) -> i32;
+    fn CGLDestroyPixelFormat(format: Cgl) -> i32;
+    fn CGLCreateContext(format: Cgl, share: Cgl, context: *mut Cgl) -> i32;
+    fn CGLDestroyContext(context: Cgl) -> i32;
+    fn CGLSetCurrentContext(context: Cgl) -> i32;
+    fn CGLGetCurrentContext() -> Cgl;
+    fn CGLTexImageIOSurface2D(
+        context: Cgl,
+        target: u32,
+        inside: u32,
+        width: i32,
+        height: i32,
+        format: u32,
+        kind: u32,
+        surface: *mut c_void,
+        plane: u32,
+    ) -> i32;
+    fn glGetIntegerv(name: u32, value: *mut i32);
+    fn glIsEnabled(what: u32) -> u8;
+    fn glEnable(what: u32);
+    fn glDisable(what: u32);
+    fn glFlush();
+    fn glDrawBuffer(buffer: u32);
+    fn glReadBuffer(buffer: u32);
+    fn glGenTextures(count: i32, names: *mut u32);
+    fn glDeleteTextures(count: i32, names: *const u32);
+    fn glBindTexture(target: u32, name: u32);
+    fn glGenFramebuffers(count: i32, names: *mut u32);
+    fn glDeleteFramebuffers(count: i32, names: *const u32);
+    fn glBindFramebuffer(target: u32, name: u32);
+    fn glGenRenderbuffers(count: i32, names: *mut u32);
+    fn glDeleteRenderbuffers(count: i32, names: *const u32);
+    fn glBindRenderbuffer(target: u32, name: u32);
+    fn glRenderbufferStorage(target: u32, inside: u32, width: i32, height: i32);
+    fn glFramebufferRenderbuffer(target: u32, place: u32, kind: u32, name: u32);
+    fn glFramebufferTexture2D(target: u32, place: u32, kind: u32, name: u32, level: i32);
+    fn glCheckFramebufferStatus(target: u32) -> u32;
+    fn glBlitFramebuffer(
+        x0: i32,
+        y0: i32,
+        x1: i32,
+        y1: i32,
+        a0: i32,
+        b0: i32,
+        a1: i32,
+        b1: i32,
+        mask: u32,
+        filter: u32,
+    );
+}
+
+// <OpenGL/gl.h>、<OpenGL/gl3.h>
+const SCISSOR_TEST: u32 = 0x0C11;
+const COLOR_BUFFER_BIT: u32 = 0x4000;
+const NEAREST: u32 = 0x2600;
+const RGBA8: u32 = 0x8058;
+const BGRA: u32 = 0x80E1;
+const UNSIGNED_INT_8_8_8_8_REV: u32 = 0x8367;
+const TEXTURE_RECTANGLE: u32 = 0x84F5;
+const TEXTURE_BINDING_RECTANGLE: u32 = 0x84F6;
+const DEPTH24_STENCIL8: u32 = 0x88F0;
+const READ_FRAMEBUFFER: u32 = 0x8CA8;
+const DRAW_FRAMEBUFFER: u32 = 0x8CA9;
+const DRAW_FRAMEBUFFER_BINDING: u32 = 0x8CA6;
+const RENDERBUFFER_BINDING: u32 = 0x8CA7;
+const READ_FRAMEBUFFER_BINDING: u32 = 0x8CAA;
+const FRAMEBUFFER_COMPLETE: u32 = 0x8CD5;
+const COLOR_ATTACHMENT0: u32 = 0x8CE0;
+const COLOR_ATTACHMENT1: u32 = 0x8CE1;
+const DEPTH_STENCIL_ATTACHMENT: u32 = 0x821A;
+const RENDERBUFFER: u32 = 0x8D41;
+const FRAMEBUFFER_SRGB: u32 = 0x8DB9;
+
+/// 程序正用着的绑定。底座在程序的上下文里做自己的事，做完放回去
+struct Kept {
+    draw: i32,
+    read: i32,
+    buffer: i32,
+    texture: i32,
+}
+
+impl Kept {
+    /// 安全：有当前的上下文
+    unsafe fn now() -> Self {
+        let get = |name| {
+            let mut value = 0;
+            glGetIntegerv(name, &mut value);
+            value
+        };
+        Self {
+            draw: get(DRAW_FRAMEBUFFER_BINDING),
+            read: get(READ_FRAMEBUFFER_BINDING),
+            buffer: get(RENDERBUFFER_BINDING),
+            texture: get(TEXTURE_BINDING_RECTANGLE),
+        }
+    }
+    /// 安全：同上，还是那个上下文
+    unsafe fn back(&self) {
+        glBindFramebuffer(DRAW_FRAMEBUFFER, self.draw as u32);
+        glBindFramebuffer(READ_FRAMEBUFFER, self.read as u32);
+        glBindRenderbuffer(RENDERBUFFER, self.buffer as u32);
+        glBindTexture(TEXTURE_RECTANGLE, self.texture as u32);
+    }
+}
+
+// ---------------------------------------------------------------- 窗口的默认帧缓冲
+
+/// `struct wgl_context`：opengl32.so 分配的，放在它自己的上下文开头
+#[repr(C)]
+pub struct Context {
+    /// CGL 上下文
+    private: Cgl,
+    internal: *mut c_void,
+    format: i32,
+    draw: *mut Drawable,
+    read: *mut Drawable,
+    error: u32,
+}
+
+/// `struct client_surface`：opengl32.so 只从里面读窗口句柄
+#[repr(C)]
+struct Client {
+    funcs: *const c_void,
+    entry: [usize; 2],
+    references: i32,
+    hwnd: u64,
+    updated: i32,
+    offscreen: i32,
+}
+
+/// `struct opengl_drawable`，后面接着底座自己的。一扇窗口在一个上下文里一份（帧缓冲对象不能跨上下文用）
+#[repr(C)]
+struct Drawable {
+    funcs: *const c_void,
+    references: i32,
+    entry: [usize; 2],
+    client: *const Client,
+    format: i32,
+    interval: i32,
+    double: i32,
+    stereo: i32,
+    surface: usize,
+    read_fbo: u32,
+    draw_fbo: u32,
+    /// GL_FRONT_LEFT 到 GL_AUX3 各是帧缓冲对象的哪一张
+    buffer_map: [u32; 13],
+    own: Own,
+}
+
+struct Own {
+    client: Box<Client>,
+    format: Format,
+    size: (u32, u32),
+    /// 颜色（正面、背面）、深度模板
+    buffers: [u32; 3],
+    /// 只挂着要上屏的那一张颜色的帧缓冲对象：拷的时候读它，不动程序在默认帧缓冲上设的 glReadBuffer
+    sources: [u32; 2],
+    /// 轮着上屏的几张
+    frames: Vec<Frame>,
+    next: usize,
+    screen: Option<Screen>,
+    /// 建过图层、没建成：不每一帧再试
+    no_screen: bool,
+}
+
+struct Frame {
+    surface: Surface,
+    texture: u32,
+    fbo: u32,
+}
+
+const FRAMES: usize = 3;
+
+fn buffer_map(double: bool) -> [u32; 13] {
+    let (front, back) = (COLOR_ATTACHMENT0, if double { COLOR_ATTACHMENT1 } else { 0 });
+    // FRONT_LEFT、FRONT_RIGHT、BACK_LEFT、BACK_RIGHT、FRONT、BACK、LEFT、RIGHT、FRONT_AND_BACK、AUX0～3
+    [front, 0, back, 0, front, back, front, 0, front, 0, 0, 0, 0]
+}
+
+impl Drawable {
+    /// 安全：上下文是当前的
+    unsafe fn new(hwnd: u32, number: i32, format: Format) -> Box<Self> {
+        let client = Box::new(Client {
+            funcs: std::ptr::null(),
+            entry: [0; 2],
+            references: 1,
+            hwnd: hwnd.into(),
+            updated: 0,
+            offscreen: 0,
+        });
+        let kept = Kept::now();
+        let (mut fbos, mut buffers) = ([0u32; 3], [0u32; 3]);
+        glGenFramebuffers(3, fbos.as_mut_ptr());
+        glGenRenderbuffers(3, buffers.as_mut_ptr());
+        glBindFramebuffer(DRAW_FRAMEBUFFER, fbos[0]);
+        glBindFramebuffer(READ_FRAMEBUFFER, fbos[0]);
+        let place = if format.double { COLOR_ATTACHMENT1 } else { COLOR_ATTACHMENT0 };
+        glDrawBuffer(place);
+        glReadBuffer(place);
+        kept.back();
+        Box::new(Self {
+            funcs: std::ptr::null(),
+            references: 1,
+            entry: [0; 2],
+            client: &raw const *client,
+            format: number,
+            interval: 1,
+            double: format.double.into(),
+            stereo: 0,
+            surface: 0,
+            read_fbo: fbos[0],
+            draw_fbo: fbos[0],
+            buffer_map: buffer_map(format.double),
+            own: Own {
+                client,
+                format,
+                size: (0, 0),
+                buffers,
+                sources: [fbos[1], fbos[2]],
+                frames: Vec::new(),
+                next: 0,
+                screen: None,
+                no_screen: false,
+            },
+        })
+    }
+
+    fn hwnd(&self) -> u32 {
+        self.own.client.hwnd as u32
+    }
+
+    /// 客户区变了大小就换成一样大的。里面原来画的不留（文档没说改大小以后留着什么）
+    ///
+    /// 安全：上下文是当前的
+    unsafe fn fit(&mut self) {
+        let Some((width, height)) = ask(|w| w.client_size(self.hwnd())).flatten() else { return };
+        // 最小化的窗口客户区是 0：帧缓冲对象至少要 1 个像素才算齐
+        let size = (width.max(1), height.max(1));
+        if size == self.own.size {
+            return;
+        }
+        self.own.size = size;
+        let kept = Kept::now();
+        self.drop_frames();
+        let [front, back, depth] = self.own.buffers;
+        for (name, inside) in [(front, RGBA8), (back, RGBA8), (depth, DEPTH24_STENCIL8)] {
+            glBindRenderbuffer(RENDERBUFFER, name);
+            glRenderbufferStorage(RENDERBUFFER, inside, size.0 as i32, size.1 as i32);
+        }
+        let attach = |fbo: u32, place: u32, name: u32| {
+            glBindFramebuffer(DRAW_FRAMEBUFFER, fbo);
+            glFramebufferRenderbuffer(DRAW_FRAMEBUFFER, place, RENDERBUFFER, name);
+        };
+        attach(self.draw_fbo, COLOR_ATTACHMENT0, front);
+        if self.own.format.double {
+            attach(self.draw_fbo, COLOR_ATTACHMENT1, back);
+        }
+        if self.own.format.depth > 0 {
+            attach(self.draw_fbo, DEPTH_STENCIL_ATTACHMENT, depth);
+        }
+        let status = glCheckFramebufferStatus(DRAW_FRAMEBUFFER);
+        if status != FRAMEBUFFER_COMPLETE {
+            eprintln!("底座的 OpenGL：窗口的帧缓冲（{}x{}）没拼成：{status:#x}", size.0, size.1);
+        }
+        attach(self.own.sources[0], COLOR_ATTACHMENT0, front);
+        attach(self.own.sources[1], COLOR_ATTACHMENT0, back);
+        kept.back();
+    }
+
+    /// 安全：上下文是当前的
+    unsafe fn drop_frames(&mut self) {
+        for frame in self.own.frames.drain(..) {
+            glDeleteFramebuffers(1, &frame.fbo);
+            glDeleteTextures(1, &frame.texture);
+        }
+        self.own.next = 0;
+    }
+
+    /// 安全：上下文是当前的，绑定由来叫的存着
+    unsafe fn new_frame(&self) -> Option<Frame> {
+        let (width, height) = self.own.size;
+        let surface = Surface::new(width, height)?;
+        let (mut texture, mut fbo) = (0, 0);
+        glGenTextures(1, &mut texture);
+        glGenFramebuffers(1, &mut fbo);
+        glBindTexture(TEXTURE_RECTANGLE, texture);
+        let status = CGLTexImageIOSurface2D(
+            CGLGetCurrentContext(),
+            TEXTURE_RECTANGLE,
+            RGBA8,
+            width as i32,
+            height as i32,
+            BGRA,
+            UNSIGNED_INT_8_8_8_8_REV,
+            surface.io_surface(),
+            0,
+        );
+        glBindFramebuffer(DRAW_FRAMEBUFFER, fbo);
+        glFramebufferTexture2D(DRAW_FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_RECTANGLE, texture, 0);
+        if status != 0 || glCheckFramebufferStatus(DRAW_FRAMEBUFFER) != FRAMEBUFFER_COMPLETE {
+            eprintln!("底座的 OpenGL：上屏用的画面（{width}x{height}）建不了：{status}");
+            glDeleteFramebuffers(1, &fbo);
+            glDeleteTextures(1, &texture);
+            return None;
+        }
+        Some(Frame { surface, texture, fbo })
+    }
+
+    /// 正面（`back` 假）或者背面放上屏幕
+    ///
+    /// 安全：上下文是当前的
+    unsafe fn present(&mut self, back: bool, sync: bool) {
+        if self.own.screen.is_none() && !self.own.no_screen {
+            self.own.screen = Screen::new(self.hwnd());
+            self.own.no_screen = self.own.screen.is_none();
+            if self.own.no_screen {
+                static TOLD: std::sync::Once = std::sync::Once::new();
+                not_done(&TOLD, "画在子窗口上（没有自己的 Mac 视图），画面看不见");
+            }
+        }
+        let kept = Kept::now();
+        while self.own.frames.len() < FRAMES {
+            let Some(frame) = self.new_frame() else { break };
+            self.own.frames.push(frame);
+        }
+        let count = self.own.frames.len();
+        if count > 0 {
+            let at = self.own.next % count;
+            self.own.next = at + 1;
+            let (width, height) = (self.own.size.0 as i32, self.own.size.1 as i32);
+            let on = [SCISSOR_TEST, FRAMEBUFFER_SRGB].map(|what| (what, glIsEnabled(what) != 0));
+            for (what, _) in on.iter().filter(|(_, on)| *on) {
+                glDisable(*what);
+            }
+            glBindFramebuffer(READ_FRAMEBUFFER, self.own.sources[usize::from(back)]);
+            glBindFramebuffer(DRAW_FRAMEBUFFER, self.own.frames[at].fbo);
+            glBlitFramebuffer(0, 0, width, height, 0, height, width, 0, COLOR_BUFFER_BIT, NEAREST);
+            for (what, _) in on.iter().filter(|(_, on)| *on) {
+                glEnable(*what);
+            }
+        }
+        kept.back();
+        glFlush();
+        if let (Some(screen), true) = (self.own.screen.as_mut(), count > 0) {
+            screen.present(&self.own.frames[self.own.next - 1].surface, sync);
+        }
+    }
+
+    /// 安全：上下文是当前的
+    unsafe fn delete(mut self: Box<Self>) {
+        self.drop_frames();
+        glDeleteFramebuffers(1, &self.draw_fbo);
+        glDeleteFramebuffers(2, self.own.sources.as_ptr());
+        glDeleteRenderbuffers(3, self.own.buffers.as_ptr());
+    }
+}
+
+// ---------------------------------------------------------------- 记着的
+
+#[derive(Default)]
+struct State {
+    /// 窗口设了哪种像素格式（文档「SetPixelFormat」：一扇窗口只能设一次）
+    formats: HashMap<u32, i32>,
+    /// 窗口的交换间隔（WGL_EXT_swap_control：默认 1）
+    intervals: HashMap<u32, i32>,
+    /// （窗口，CGL 上下文）→ 默认帧缓冲（Box 拆成的指针）。只有上下文在用的那条线程碰里面
+    drawables: HashMap<(u32, usize), usize>,
+}
+
+fn state() -> MutexGuard<'static, State> {
+    static STATE: OnceLock<Mutex<State>> = OnceLock::new();
+    STATE.get_or_init(Default::default).lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+thread_local! {
+    /// 这条线程当前的上下文
+    static CURRENT: Cell<*mut Context> = const { Cell::new(std::ptr::null_mut()) };
+}
+
+/// DC 的窗口和它的像素格式。内存 DC、不是 DC 的写好错误码答 None
+fn target(hdc: u64) -> Option<(u32, i32)> {
+    let Some(Some(hwnd)) = ask(|w| w.window_of(hdc)).flatten() else {
+        fail(ERROR_INVALID_HANDLE);
+        return None;
+    };
+    let number = state().formats.get(&hwnd).copied();
+    if number.is_none() {
+        fail(ERROR_INVALID_PIXEL_FORMAT);
+    }
+    Some((hwnd, number?))
+}
+
+/// 窗口在这个上下文里的默认帧缓冲，没有就建，大小跟上客户区
+///
+/// 安全：`cgl` 是当前的
+unsafe fn drawable(hwnd: u32, number: i32, cgl: Cgl) -> Option<*mut Drawable> {
+    let key = (hwnd, cgl as usize);
+    let found = state().drawables.get(&key).copied();
+    let at = match found {
+        Some(at) => at as *mut Drawable,
+        None => {
+            // 窗口没了的顺手收掉
+            let of_this: Vec<_> = state().drawables.keys().filter(|(_, c)| *c == cgl as usize).copied().collect();
+            for old in of_this {
+                if ask(|w| w.client_size(old.0)).flatten().is_none() {
+                    let gone = state().drawables.remove(&old);
+                    gone.into_iter().for_each(|at| Box::from_raw(at as *mut Drawable).delete());
+                    let mut state = state();
+                    state.formats.remove(&old.0);
+                    state.intervals.remove(&old.0);
+                }
+            }
+            let new = Box::into_raw(Drawable::new(hwnd, number, format(number)?));
+            state().drawables.insert(key, new as usize);
+            new
+        }
+    };
+    (*at).fit();
+    Some(at)
+}
+
+// ---------------------------------------------------------------- 给 opengl32.so 的函数
+
+/// 建（`hdc` 不是 0）、重建、拆（`hdc` 是 0）上下文
+unsafe extern "C" fn context_reset(
+    context: *mut Context,
+    hdc: u64,
+    share: *mut Context,
+    attributes: *const i32,
+) -> i32 {
+    let context = &mut *context;
+    if !context.private.is_null() {
+        let cgl = std::mem::replace(&mut context.private, std::ptr::null_mut());
+        let own: Vec<usize> = {
+            let mut state = state();
+            let keys: Vec<_> = state.drawables.keys().filter(|(_, c)| *c == cgl as usize).copied().collect();
+            keys.iter().filter_map(|key| state.drawables.remove(key)).collect()
+        };
+        let before = CGLGetCurrentContext();
+        CGLSetCurrentContext(cgl);
+        for at in own {
+            Box::from_raw(at as *mut Drawable).delete();
+        }
+        CGLSetCurrentContext(if before == cgl { std::ptr::null_mut() } else { before });
+        CGLDestroyContext(cgl);
+        (context.draw, context.read) = (std::ptr::null_mut(), std::ptr::null_mut());
+    }
+    if hdc == 0 {
+        return 1;
+    }
+    let Some((_, number)) = target(hdc) else { return 0 };
+    let mut length = 0;
+    // 安全：以 0 结尾（WGL_ARB_create_context）；最多数 64 个，坏的不一直读下去
+    while !attributes.is_null() && length < 64 && *attributes.add(length) != 0 {
+        length += 2;
+    }
+    let attributes = if length == 0 { &[][..] } else { std::slice::from_raw_parts(attributes, length) };
+    let profile = match profile(attributes) {
+        Ok(profile) => profile,
+        Err(code) => return fail(code),
+    };
+    // <OpenGL/CGLTypes.h>：kCGLPFAOpenGLProfile（99）、kCGLOGLPVersion_Legacy、kCGLOGLPVersion_GL4_Core、
+    // kCGLPFAAccelerated（73）、kCGLPFANoRecovery（72）
+    let version = if profile == Profile::Legacy { 0x1000 } else { 0x4100 };
+    let (mut format, mut count, mut cgl) = (std::ptr::null_mut(), 0, std::ptr::null_mut());
+    let mut status = CGLChoosePixelFormat([99, version, 73, 72, 0].as_ptr(), &mut format, &mut count);
+    if status == 0 && !format.is_null() {
+        let share = if share.is_null() { std::ptr::null_mut() } else { (*share).private };
+        status = CGLCreateContext(format, share, &mut cgl);
+        CGLDestroyPixelFormat(format);
+    }
+    if cgl.is_null() {
+        eprintln!("底座的 OpenGL：建不了 {profile:?} 的上下文：CGL 错误 {status}");
+        return fail(ERROR_INVALID_VERSION_ARB);
+    }
+    context.private = cgl;
+    context.format = number;
+    1
+}
+
+unsafe extern "C" fn make_context_current(draw: u64, read: u64, context: *mut Context) -> i32 {
+    let before = CURRENT.get();
+    if context.is_null() {
+        if !before.is_null() {
+            glFlush();
+            CGLSetCurrentContext(std::ptr::null_mut());
+            ((*before).draw, (*before).read) = (std::ptr::null_mut(), std::ptr::null_mut());
+            CURRENT.set(std::ptr::null_mut());
+        }
+        return 1;
+    }
+    let Some((hwnd, number)) = target(draw) else { return 0 };
+    if number != (*context).format {
+        return fail(ERROR_INVALID_PIXEL_FORMAT);
+    }
+    let from = if read == draw { Some((hwnd, number)) } else { target(read) };
+    let Some((from, from_number)) = from else { return 0 };
+    let cgl = (*context).private;
+    if before != context {
+        // 换走以前要冲出去（文档「wglMakeCurrent」）
+        if !before.is_null() {
+            glFlush();
+        }
+        if CGLSetCurrentContext(cgl) != 0 {
+            return fail(ERROR_INVALID_HANDLE);
+        }
+        if !before.is_null() {
+            ((*before).draw, (*before).read) = (std::ptr::null_mut(), std::ptr::null_mut());
+        }
+        CURRENT.set(context);
+    }
+    let Some(draw) = drawable(hwnd, number, cgl) else { return fail(ERROR_INVALID_PIXEL_FORMAT) };
+    let read = if from == hwnd { draw } else { drawable(from, from_number, cgl).unwrap_or(draw) };
+    ((*context).draw, (*context).read) = (draw, read);
+    1
+}
+
+unsafe extern "C" fn make_current(hdc: u64, context: *mut Context) -> i32 {
+    make_context_current(hdc, hdc, context)
+}
+
+/// 程序调 glFlush、glFinish、glClear、glViewport 这些以前：大小跟上窗口；直接画在正面上的，冲的时候上屏
+unsafe extern "C" fn context_flush(context: *mut Context, flush: Option<unsafe extern "C" fn()>, flags: u32) -> i32 {
+    const PRESENT: u32 = 8;
+    let draw = (*context).draw;
+    if draw.is_null() || CURRENT.get() != context {
+        return 0;
+    }
+    (*draw).fit();
+    if let Some(flush) = flush {
+        flush();
+    }
+    if flags & PRESENT != 0 {
+        (*draw).present(false, false);
+    }
+    1
+}
+
+unsafe extern "C" fn swap_buffers(hdc: u64) -> i32 {
+    static TOLD: std::sync::Once = std::sync::Once::new();
+    let Some((hwnd, _)) = target(hdc) else { return 0 };
+    let context = CURRENT.get();
+    let draw = if context.is_null() { std::ptr::null_mut() } else { (*context).draw };
+    if draw.is_null() || (*draw).hwnd() != hwnd {
+        not_done(&TOLD, "SwapBuffers 一扇这条线程没有在画的窗口");
+        return 1;
+    }
+    if (*draw).double == 0 {
+        // 文档「SwapBuffers」：没有背面的什么也不做
+        return 1;
+    }
+    let interval = state().intervals.get(&hwnd).copied().unwrap_or(1);
+    (*draw).present(true, interval != 0);
+    (*draw).fit();
+    1
+}
+
+extern "C" fn get_pixel_format(hdc: u64) -> i32 {
+    match ask(|w| w.window_of(hdc)).flatten() {
+        Some(Some(hwnd)) => state().formats.get(&hwnd).copied().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// 文档「SetPixelFormat」：设过的窗口再设一样的答成功，换一种失败。`again`：wined3d 自己用的那个，准换
+fn set(hdc: u64, number: i32, again: bool) -> i32 {
+    if format(number).is_none() {
+        return fail(ERROR_INVALID_PIXEL_FORMAT);
+    }
+    let hwnd = match ask(|w| w.window_of(hdc)).flatten() {
+        Some(Some(hwnd)) => hwnd,
+        Some(None) => {
+            static TOLD: std::sync::Once = std::sync::Once::new();
+            not_done(&TOLD, "往位图上画（内存 DC 的 SetPixelFormat）");
+            return fail(ERROR_INVALID_PIXEL_FORMAT);
+        }
+        None => return fail(ERROR_INVALID_HANDLE),
+    };
+    let mut state = state();
+    match state.formats.get(&hwnd) {
+        Some(old) if *old != number && !again => {
+            drop(state);
+            fail(ERROR_INVALID_PIXEL_FORMAT)
+        }
+        _ => {
+            state.formats.insert(hwnd, number);
+            1
+        }
+    }
+}
+
+extern "C" fn set_pixel_format(hdc: u64, number: i32, _: *const c_void) -> i32 {
+    set(hdc, number, false)
+}
+
+extern "C" fn set_pixel_format_again(hdc: u64, number: i32) -> i32 {
+    set(hdc, number, true)
+}
+
+unsafe extern "C" fn get_pixel_formats(to: *mut [u8; DESCRIPTION], room: u32, count: *mut u32, onscreen: *mut u32) {
+    if !to.is_null() {
+        for (i, f) in FORMATS.iter().enumerate().take(room as usize) {
+            to.add(i).write(describe(*f));
+        }
+    }
+    count.write(FORMATS.len() as u32);
+    onscreen.write(FORMATS.len() as u32);
+}
+
+/// 当前上下文画的那扇窗口的交换间隔
+fn current_window() -> Option<u32> {
+    let context = CURRENT.get();
+    // 安全：当前的上下文、它的帧缓冲都还在
+    unsafe { (!context.is_null() && !(*context).draw.is_null()).then(|| (*(*context).draw).hwnd()) }
+}
+
+extern "C" fn swap_interval(interval: i32) -> i32 {
+    // WGL_EXT_swap_control：没有当前的上下文答失败，负数是 ERROR_INVALID_DATA（13）
+    let Some(hwnd) = current_window() else { return fail(ERROR_INVALID_HANDLE) };
+    if interval < 0 {
+        return fail(13);
+    }
+    state().intervals.insert(hwnd, interval);
+    1
+}
+
+extern "C" fn get_swap_interval() -> i32 {
+    current_window().map_or(0, |hwnd| state().intervals.get(&hwnd).copied().unwrap_or(1))
+}
+
+const EXTENSIONS: &CStr = c"WGL_ARB_create_context WGL_ARB_create_context_profile WGL_ARB_extensions_string \
+WGL_ARB_make_current_read WGL_ARB_pixel_format WGL_EXT_extensions_string WGL_EXT_swap_control \
+WGL_WINE_pixel_format_passthrough";
+
+extern "C" fn extensions(_: u64) -> *const c_char {
+    EXTENSIONS.as_ptr()
+}
+
+extern "C" fn extensions_ext() -> *const c_char {
+    EXTENSIONS.as_ptr()
+}
+
+/// OpenGL.framework 里有的。opengl32.so 自己先看上下文报没报这个扩展
+unsafe extern "C" fn get_proc_address(name: *const c_char) -> *mut c_void {
+    libc::dlsym(framework(), name)
+}
+
+fn framework() -> *mut c_void {
+    static OPENED: OnceLock<usize> = OnceLock::new();
+    let path = c"/System/Library/Frameworks/OpenGL.framework/OpenGL";
+    // 安全：路径以 0 结尾；底座链接着它，这里只是拿句柄
+    *OPENED.get_or_init(|| unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW) } as usize) as *mut c_void
+}
+
+// ---------------------------------------------------------------- 那张表
+
+/// wgl 的 37 项、EGL 的 44 + 99 项（Mac 上没有，空着）、OpenGL 1.1 的 336 项、扩展的 2729 项、EGL 的库句柄
+const FIRST_CORE: usize = 37 + 44 + 99;
+const FIRST_EXTENSION: usize = FIRST_CORE + CORE.len();
+const ENTRIES: usize = FIRST_EXTENSION + 2729 + 1;
+
+/// 扩展函数 opengl32.so 头一回用时自己问 [`get_proc_address`]、填进表里；它不问就用的这几个先填上
+const EXPECTED: [(usize, &CStr); 14] = [
+    (42, c"glBindBuffer"),
+    (58, c"glBindFramebuffer"),
+    (126, c"glBlitFramebuffer"),
+    (133, c"glBufferData"),
+    (182, c"glClientWaitSync"),
+    (359, c"glDeleteBuffers"),
+    (389, c"glDeleteSync"),
+    (431, c"glDrawBuffers"),
+    (507, c"glFenceSync"),
+    (514, c"glFlushMappedBufferRange"),
+    (645, c"glGetBufferParameteriv"),
+    (909, c"glGetStringi"),
+    (1191, c"glMapBuffer"),
+    (2290, c"glUnmapBuffer"),
+];
+
+/// `struct opengl_funcs`。opengl32.so 会往里填，所以是能写的
+static TABLE: [AtomicUsize; ENTRIES] = [const { AtomicUsize::new(0) }; ENTRIES];
+
+/// `__wine_get_opengl_driver(版本)`
+pub fn driver(version: u32) -> *const c_void {
+    if version != VERSION {
+        eprintln!("底座的 OpenGL：opengl32.so 要第 {version} 版的表，底座照第 {VERSION} 版做的，不给");
+        return std::ptr::null();
+    }
+    static FILLED: std::sync::Once = std::sync::Once::new();
+    FILLED.call_once(|| {
+        let put = |at: usize, function: usize| TABLE[at].store(function, Ordering::Release);
+        put(0, context_reset as *const () as usize);
+        put(1, context_flush as *const () as usize);
+        put(5, get_pixel_format as *const () as usize);
+        put(6, get_proc_address as *const () as usize);
+        put(7, make_current as *const () as usize);
+        put(8, set_pixel_format as *const () as usize);
+        put(10, swap_buffers as *const () as usize);
+        put(11, get_pixel_formats as *const () as usize);
+        put(20, extensions as *const () as usize);
+        put(21, extensions_ext as *const () as usize);
+        put(25, get_swap_interval as *const () as usize);
+        put(26, make_context_current as *const () as usize);
+        put(35, set_pixel_format_again as *const () as usize);
+        put(36, swap_interval as *const () as usize);
+        // opengl32.so 自己做的，不调过来，只看有没有：CopyContext、CreateContext、DeleteContext、ShareLists、ChoosePixelFormatARB、
+        // CreateContextAttribsARB、GetCurrentReadDCARB、GetPixelFormatAttribfvARB、GetPixelFormatAttribivARB
+        for at in [2, 3, 4, 9, 14, 15, 19, 23, 24] {
+            put(at, 1);
+        }
+        for (i, name) in CORE.iter().enumerate() {
+            let name = std::ffi::CString::new(*name).unwrap_or_default();
+            // 安全：名字以 0 结尾
+            put(FIRST_CORE + i, unsafe { get_proc_address(name.as_ptr()) } as usize);
+        }
+        for (i, name) in EXPECTED {
+            // 安全：同上
+            put(FIRST_EXTENSION + i, unsafe { get_proc_address(name.as_ptr()) } as usize);
+        }
+    });
+    TABLE.as_ptr().cast()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_macos_has_not_are_refused_with_the_codes_of_the_extension() {
+        assert_eq!(profile(&[]), Ok(Profile::Legacy));
+        assert_eq!(profile(&[0x2091, 2, 0x2092, 1]), Ok(Profile::Legacy));
+        assert_eq!(profile(&[0x2091, 4, 0x2092, 4]), Err(ERROR_INVALID_VERSION_ARB));
+        assert_eq!(profile(&[0x2091, 3, 0x2092, 0]), Err(ERROR_INVALID_VERSION_ARB));
+        assert_eq!(profile(&[0x2091, 3, 0x2092, 0, 0x2094, 2]), Ok(Profile::Core));
+        assert_eq!(profile(&[0x2091, 4, 0x2092, 1]), Ok(Profile::Core));
+        assert_eq!(profile(&[0x2091, 3, 0x2092, 2, 0x9126, 2]), Err(ERROR_INVALID_PROFILE_ARB));
+        assert_eq!(profile(&[0x2091, 9, 0x2092, 9]), Err(ERROR_INVALID_VERSION_ARB));
+    }
+
+    #[test]
+    fn pixel_formats_describe_themselves_the_way_windows_lays_them_out() {
+        assert_eq!(FORMATS[0], Format { alpha: 8, depth: 24, stencil: 8, double: true });
+        assert_eq!(FORMATS[15], Format { alpha: 0, depth: 0, stencil: 0, double: false });
+        assert!((1..FORMATS.len()).all(|i| !FORMATS[..i].contains(&FORMATS[i])));
+        let d = describe(FORMATS[0]);
+        assert_eq!((d[0], d[2], d[8], d[9], d[16], d[17], d[23], d[24]), (40, 1, 0, 32, 8, 24, 24, 8));
+        assert_eq!(u32::from_le_bytes([d[4], d[5], d[6], d[7]]) & 0x25, 0x25);
+        assert_eq!((format(0), format(17), format(-1)), (None, None, None));
+    }
+
+    #[test]
+    fn structures_are_laid_out_as_opengl32_reads_them() {
+        use std::mem::offset_of;
+        assert_eq!((offset_of!(Context, format), offset_of!(Context, draw), offset_of!(Context, error)), (16, 24, 40));
+        assert_eq!(offset_of!(Client, hwnd), 32);
+        assert_eq!((offset_of!(Drawable, client), offset_of!(Drawable, format)), (32, 40));
+        assert_eq!((offset_of!(Drawable, read_fbo), offset_of!(Drawable, buffer_map)), (64, 72));
+        assert_eq!((FIRST_CORE, FIRST_EXTENSION, ENTRIES), (180, 516, 3246));
+        assert!(CORE.is_sorted());
+    }
+}
