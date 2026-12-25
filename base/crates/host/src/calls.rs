@@ -7741,17 +7741,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let back = self.send_to_procedure(hwnd, WM_STYLECHANGING, wparam, 0, &pack(old, new)).map(|(_, back)| back);
         let new =
             back.as_deref().filter(|b| b.len() >= 8).map_or(new, |b| u32::from_le_bytes(b[4..8].try_into().unwrap()));
-        let (new, seen_other) = self.windows.with(u64::from(hwnd), |w| {
+        let (new, seen_other, was, now) = self.windows.with(u64::from(hwnd), |w| {
             let (top, current) = (w.parent == 0 && !w.message, if ex { w.ex_style } else { w.style });
             let new = base_nt::window::stored_style(ex, top, current, new);
-            let look = w.look();
+            let (look, was) = (w.look(), w.canvas());
             if ex {
                 w.ex_style = new;
             } else {
                 w.style = new;
             }
-            (new, w.look() != look && !w.look().is_plain())
+            (new, w.look() != look && !w.look().is_plain(), was, w.canvas())
         })?;
+        // 顶层窗口的画面盖住哪一块照样式算（边框、标题栏归 Mac 画的不在里头）：样式换了，画好的留在屏幕上原来的地方，不跟着错位
+        // （`Restyle/*`，tools/nt-answers/repaint.c）
+        self.move_canvas(hwnd, was, now);
         if ex {
             self.layer_restyled(hwnd, old, new);
         } else if seen_other {

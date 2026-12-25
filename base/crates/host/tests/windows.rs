@@ -1330,6 +1330,53 @@ fn a_moved_window_keeps_its_picture() {
     assert_eq!(owed(top), client());
 }
 
+/// 显示着的顶层窗口改了样式（无边框全屏就是这样切的）：Mac 画的边框、标题栏那几圈归了客户区，画好的内容留在客户区原来的地方，不跟着
+/// 错位（真 Windows 2025 的 `Restyle/*`，tools/nt-answers/repaint.c）；改完先画一笔再摆的也是
+#[test]
+fn a_restyled_window_keeps_its_picture() {
+    use base_nt::window::*;
+    const PATCOPY: u64 = 0x00F0_0021;
+    const STILL: u32 = SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+    const BLACK: Option<u32> = Some(0);
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    probe.calls.place_gdi().unwrap();
+    let [set_long] = stubs(&[SET_LONG])[..] else { unreachable!() };
+    let black = wine::gdi_handle(wine::FIRST_GDI_HANDLE + 4, wine::gdi_unique(base_nt::gdi::OBJ_BRUSH, true).unwrap());
+    let framed = WS_OVERLAPPEDWINDOW as u32;
+    for (style, late) in [
+        (WS_POPUP, false),
+        (WS_POPUP, true),
+        (framed & !WS_CAPTION, false),
+        (framed & !WS_THICKFRAME, false),
+        (framed & !WS_THICKFRAME, true),
+    ] {
+        let top = probe.create(u64::from(framed), [100, 100, 420, 340], 0);
+        probe.call(probe.show_stub, [u64::from(top), u64::from(SW_SHOWNORMAL), 0, 0]);
+        let dot = |x: u64, y: u64| {
+            let hdc = u64::from(probe.ask(GET_DC, &[u64::from(top), 0, 0]));
+            probe.ask(SELECT_BRUSH, &[hdc, u64::from(black)]);
+            assert_eq!(probe.ask(PAT_BLT, &[hdc, x, y, 10, 10, PATCOPY]), 1);
+            probe.ask(RELEASE_DC, &[u64::from(top), hdc]);
+        };
+        let color = |x: i32, y: i32| probe.calls.canvas_color(top, x, y);
+        dot(200, 100);
+        probe.ask(VALIDATE, &[u64::from(top), 0]);
+        let style = u64::from(style | WS_VISIBLE);
+        probe.call(set_long, [u64::from(top), base_nt::long::GWL_STYLE as u32 as u64, style, 0]);
+        assert_eq!((color(200, 100), color(209, 109)), (BLACK, BLACK), "{style:x}：改完还没摆");
+        if late {
+            dot(50, 50);
+        }
+        assert_eq!(probe.set_pos(top, 0, 0, 0, 700, 600, STILL), 1);
+        assert_eq!((color(200, 100), color(209, 109)), (BLACK, BLACK), "{style:x}：摆成全屏");
+        assert_ne!((color(199, 99), color(210, 110)), (BLACK, BLACK));
+        assert!(!late || (color(50, 50), color(59, 59)) == (BLACK, BLACK));
+        probe.call(probe.destroy_stub, [u64::from(top), 0, 0, 0]);
+    }
+}
+
 /// 伸在父窗口外面的子窗口：问要画哪里只答露在里面的，记着的还是整个，挪进来都要画；只要画外面那一块的不记
 /// （真 Windows 2025 的 `UpdateClip/cut_again`、`cut_moved_in`、`part_outside`、`part_moved_in`，tools/nt-answers/updateclip.c）
 #[test]

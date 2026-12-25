@@ -1,0 +1,25 @@
+# 知道不一样的，各属哪一类：
+# 1. 只换次序、不挪的（Order/bottom_only、top_only）：真 Windows 有时把换了的、父窗口也整个再画一遍，底座只画露出来的；画出来的一样
+# 2. 随便摆的（Mix）：兄弟没带 WS_CLIPSIBLINGS、互相盖着，画出来的看谁先画，两边次序不一样；欠不欠的差在画出来一样的那几扇
+# 3. 去掉标题栏、留着粗边框，没带 SWP_FRAMECHANGED 的：底座过后自己照新样式重算一次边框，真 Windows 不算
+Restyle/nocaption_pump 3
+Restyle/nocaption_shift 3
+Order/bottom_only 1
+Order/top_only 1
+Order/bottom_only_clip 1
+Mix/15 2
+Mix/62 2
+Mix/78 2
+Mix/94 2
+Mix/106 2
+Mix/149 2
+Mix/150 2
+Mix/154 2
+Mix/161 2
+Mix/171 2
+Mix/174 2
+Mix/175 2
+Mix/186 2
+Mix/187 2
+Mix/203 2
+Mix/230 2

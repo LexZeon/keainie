@@ -1,0 +1,450 @@
+Restyle/popup_full	404x291 wrong 108 0 ; 1000x700 wrong 108 0 ; 108 0
+Restyle/nocaption_full	404x291 wrong 108 0 ; 986x686 wrong 108 0 ; 108 0
+Restyle/nothick_full	404x291 wrong 108 0 ; 994x671 wrong 108 0 ; 108 0
+Restyle/framed_full	420x330 wrong 108 0 ; 984x661 wrong 108 0 ; 108 0
+Restyle/tool_full	404x291 wrong 108 0 ; 984x661 wrong 108 0 ; 108 0
+Restyle/client_edge_full	404x291 wrong 108 0 ; 980x657 wrong 108 0 ; 108 0
+Restyle/popup_move	404x291 wrong 108 0 ; 1000x700 wrong 108 0 ; 108 0
+Restyle/nocaption_move	404x291 wrong 108 0 ; 986x686 wrong 108 0 ; 108 0
+Restyle/nothick_move	404x291 wrong 108 0 ; 994x671 wrong 108 0 ; 108 0
+Restyle/framed_move	420x330 wrong 108 0 ; 984x661 wrong 108 0 ; 108 0
+Restyle/tool_move	404x291 wrong 108 0 ; 984x661 wrong 108 0 ; 108 0
+Restyle/client_edge_move	404x291 wrong 108 0 ; 980x657 wrong 108 0 ; 108 0
+Restyle/popup_frame	404x291 wrong 108 0 ; 420x330 wrong 108 0 ; 108 0
+Restyle/nocaption_frame	404x291 wrong 108 0 ; 406x316 wrong 108 0 ; 108 0
+Restyle/nothick_frame	404x291 wrong 108 0 ; 414x301 wrong 108 0 ; 108 0
+Restyle/framed_frame	420x330 wrong 108 0 ; 404x291 wrong 108 0 ; 108 0
+Restyle/tool_frame	404x291 wrong 108 0 ; 404x291 wrong 108 0 ; 108 0
+Restyle/client_edge_frame	404x291 wrong 108 0 ; 400x287 wrong 108 0 ; 108 0
+Restyle/popup_pump	404x291 wrong 108 0 ; 420x330 wrong 108 0 ; 108 0
+Restyle/nocaption_pump	404x291 wrong 108 0 ; 404x291 wrong 108 0 ; 108 0
+Restyle/nothick_pump	404x291 wrong 108 0 ; 404x291 wrong 108 0 ; 108 0
+Restyle/framed_pump	420x330 wrong 108 0 ; 420x330 wrong 108 0 ; 108 0
+Restyle/tool_pump	404x291 wrong 108 0 ; 404x291 wrong 108 0 ; 108 0
+Restyle/client_edge_pump	404x291 wrong 108 0 ; 404x291 wrong 108 0 ; 108 0
+Restyle/popup_draw	404x291 wrong 108 0 ; 420x330 wrong 108 0 ; 108 0
+Restyle/nocaption_draw	404x291 wrong 108 0 ; 406x316 wrong 108 0 ; 108 0
+Restyle/nothick_draw	404x291 wrong 108 0 ; 414x301 wrong 108 0 ; 108 0
+Restyle/framed_draw	420x330 wrong 108 0 ; 404x291 wrong 108 0 ; 108 0
+Restyle/tool_draw	404x291 wrong 108 0 ; 404x291 wrong 108 0 ; 108 0
+Restyle/client_edge_draw	404x291 wrong 108 0 ; 400x287 wrong 108 0 ; 108 0
+Restyle/popup_nocopy	404x291 wrong 108 0 ; 420x330 wrong 108 0 ; 108 0
+Restyle/nocaption_nocopy	404x291 wrong 108 0 ; 406x316 wrong 108 0 ; 108 0
+Restyle/nothick_nocopy	404x291 wrong 108 0 ; 414x301 wrong 108 0 ; 108 0
+Restyle/framed_nocopy	420x330 wrong 108 0 ; 404x291 wrong 108 0 ; 108 0
+Restyle/tool_nocopy	404x291 wrong 108 0 ; 404x291 wrong 108 0 ; 108 0
+Restyle/client_edge_nocopy	404x291 wrong 108 0 ; 400x287 wrong 108 0 ; 108 0
+Restyle/popup_shift	404x291 wrong 108 0 ; 420x330 wrong 108 0 ; 108 0
+Restyle/nocaption_shift	404x291 wrong 108 0 ; 404x291 wrong 108 0 ; 108 0
+Restyle/nothick_shift	404x291 wrong 108 0 ; 404x291 wrong 108 0 ; 108 0
+Restyle/framed_shift	420x330 wrong 108 0 ; 420x330 wrong 108 0 ; 108 0
+Restyle/tool_shift	404x291 wrong 108 0 ; 404x291 wrong 108 0 ; 108 0
+Restyle/client_edge_shift	404x291 wrong 108 0 ; 404x291 wrong 108 0 ; 108 0
+Whole/redraw_grow	 [0,0,240,180] [0,0,70,60] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/redraw_shrink	 [0,0,180,130] [0,0,40,60] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/redraw_defer	 [0,0,240,180] [0,0,70,60] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/nocopy_grow	 [0,0,240,180] [0,0,70,60] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/nocopy_frame	 [0,0,200,160] [0,0,60,60] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/grow	 [200,0,240,20][210,20,240,80][200,80,240,160][0,160,240,180] [60,0,70,60] 0 0 ; wrong 0
+Whole/grow_defer	 [200,0,240,20][210,20,240,80][200,80,240,160][0,160,240,180] [60,0,70,60] 0 0 ; wrong 0
+Whole/shrink	 0 0 0 0 ; wrong 0
+Whole/redraw_grow_kid	 [0,0,240,180] [0,0,70,60] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/redraw_shrink_kid	 [0,0,180,130] [0,0,40,60] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/redraw_defer_kid	 [0,0,240,180] [0,0,70,60] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/nocopy_grow_kid	 [0,0,240,180] [0,0,70,60] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/nocopy_frame_kid	 [0,0,200,160] [0,0,60,60] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/grow_kid	 [200,0,240,20][210,20,240,80][200,80,240,160][0,160,240,180] [60,0,70,60] 0 0 ; wrong 0
+Whole/grow_defer_kid	 [200,0,240,20][210,20,240,80][200,80,240,160][0,160,240,180] [60,0,70,60] 0 0 ; wrong 0
+Whole/shrink_kid	 0 0 0 0 ; wrong 0
+Whole/redraw_grow_open	 [0,0,240,180] [0,0,70,60] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/redraw_shrink_open	 [0,0,180,130] [0,0,40,60] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/redraw_defer_open	 [0,0,240,180] [0,0,70,60] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/nocopy_grow_open	 [0,0,240,180] [0,0,70,60] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/nocopy_frame_open	 [0,0,200,160] [0,0,60,60] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/grow_open	 [200,0,240,160][0,160,240,180] [60,0,70,60] 0 0 ; wrong 0
+Whole/grow_defer_open	 [200,0,240,160][0,160,240,180] [60,0,70,60] 0 0 ; wrong 0
+Whole/shrink_open	 0 0 0 0 ; wrong 0
+Whole/redraw_grow_moves	 [0,0,240,180] [0,0,70,60] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/redraw_shrink_moves	 [0,0,180,130] [0,0,70,40] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/redraw_defer_moves	 [0,0,240,180] [0,0,70,60] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/nocopy_grow_moves	 [0,0,240,180] [0,0,70,60] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/nocopy_frame_moves	 [0,0,200,160] [0,0,60,60] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/grow_moves	 [200,0,240,20][210,20,240,80][200,80,240,160][0,160,240,180] [60,0,70,60] 0 0 ; wrong 1950
+Whole/grow_defer_moves	 [200,0,240,20][210,20,240,80][200,80,240,160][0,160,240,180] [60,0,70,60] 0 0 ; wrong 1950
+Whole/shrink_moves	 0 0 0 0 ; wrong 1300
+Whole/redraw_grow_kid_moves	 [0,0,240,180] [0,0,70,60] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/redraw_shrink_kid_moves	 [0,0,180,130] [0,0,70,40] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/redraw_defer_kid_moves	 [0,0,240,180] [0,0,70,60] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/nocopy_grow_kid_moves	 [0,0,240,180] [0,0,70,60] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/nocopy_frame_kid_moves	 [0,0,200,160] [0,0,60,60] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/grow_kid_moves	 [200,0,240,20][210,20,240,80][200,80,240,160][0,160,240,180] [60,0,70,60] 0 0 ; wrong 1950
+Whole/grow_defer_kid_moves	 [200,0,240,20][210,20,240,80][200,80,240,160][0,160,240,180] [60,0,70,60] 0 0 ; wrong 1950
+Whole/shrink_kid_moves	 0 0 0 0 ; wrong 1300
+Whole/redraw_grow_open_moves	 [0,0,240,180] [0,0,70,60] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/redraw_shrink_open_moves	 [0,0,180,130] [0,0,70,40] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/redraw_defer_open_moves	 [0,0,240,180] [0,0,70,60] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/nocopy_grow_open_moves	 [0,0,240,180] [0,0,70,60] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/nocopy_frame_open_moves	 [0,0,200,160] [0,0,60,60] [0,0,60,60] [0,0,30,20] ; wrong 0
+Whole/grow_open_moves	 [200,0,240,160][0,160,240,180] [60,0,70,60] 0 0 ; wrong 1800
+Whole/grow_defer_open_moves	 [200,0,240,160][0,160,240,180] [60,0,70,60] 0 0 ; wrong 1800
+Whole/shrink_open_moves	 0 0 0 0 ; wrong 1300
+Order/bottom_move	 [40,40,160,130][80,130,160,140] [60,0,120,10] [0,0,80,80] [0,0,40,60] ; wrong 0
+Order/bottom_near	 [40,40,160,50][40,50,50,60][40,60,50,140][80,60,160,140] [30,10,110,90] [0,0,80,80] [0,0,40,60] ; wrong 0
+Order/bottom_size	 [110,40,160,60][80,60,160,130][40,130,160,140] [40,20,70,90] [0,0,80,80] [0,0,40,60] ; wrong 0
+Order/bottom_grow	 [160,40,240,60][80,60,160,80][200,60,240,80][80,80,160,140][40,140,80,160][40,160,120,180][40,180,240,190] [120,0,200,20][40,20,120,40][160,20,200,40][40,40,120,100][0,100,40,120][0,120,80,140][0,140,200,150] [0,0,80,80] [0,0,40,60] ; wrong 0
+Order/mid_bottom	 [160,60,200,140][80,140,200,150][80,150,200,160][240,150,280,160][240,160,280,180][200,180,280,230] 0 [40,0,80,30][0,30,80,80] [40,0,80,60][0,60,80,80] ; wrong 0
+Order/mid_top	 [160,60,200,90][60,90,140,160][180,90,200,160][60,160,140,170] [20,50,100,100] [0,0,80,80] [40,0,80,10][0,10,20,80][60,10,80,80][0,80,20,90] ; wrong 0
+Order/top_away	 [200,80,240,160][120,160,240,170][120,170,240,180][250,170,330,180][250,180,330,250] 0 0 [0,0,80,80] ; wrong 0
+Order/top_near	 [90,60,170,80][90,80,170,140][210,80,240,140][210,140,240,160][120,160,240,180] [50,20,120,100] [10,0,90,80] [0,0,80,80] ; wrong 0
+Order/bottom_nocopy	 [40,40,160,130][20,130,160,140][20,140,80,160][20,160,120,180][20,180,140,230] [0,0,120,100] [0,0,80,80] [0,0,40,60] ; wrong 0
+Order/under_mid	 [40,40,160,70][40,70,70,140][80,70,160,140] [10,0,90,70] [0,0,80,80] [0,0,40,60] ; wrong 0
+Order/bottom_only	 [80,60,160,140] [40,20,120,100] [0,0,80,80] [0,0,40,60] ; wrong 0
+Order/top_only	 [120,80,200,160] [80,40,120,100] [40,20,120,100] [0,0,80,80] ; wrong 0
+Order/bottom_hide	 [40,40,160,140] 0 [0,0,80,80] [0,0,40,60] ; wrong 0
+Order/bottom_frame	 [80,60,160,140] [40,20,120,100] [0,0,80,80] [0,0,40,60] ; wrong 0
+Order/move_only	 [40,40,160,90][40,90,70,140] 0 [0,0,80,30] [0,0,40,10] ; wrong 0
+Order/bottom_move_clip	 [40,40,160,60][40,60,80,130] 0 [0,0,80,80] 0 ; wrong 0
+Order/bottom_near_clip	 [40,40,160,50][40,50,50,140] 0 [0,0,80,80] 0 ; wrong 0
+Order/bottom_size_clip	 [110,40,160,60][40,130,80,140] 0 [0,0,80,80] 0 ; wrong 0
+Order/bottom_grow_clip	 0 [120,0,200,20][160,20,200,40][0,100,40,120][0,120,80,140][0,140,200,150] [0,0,80,80] 0 ; wrong 0
+Order/mid_bottom_clip	 [160,60,200,80][80,140,120,160] 0 [40,0,80,30][0,30,80,80] [40,0,80,60][0,60,80,80] ; wrong 0
+Order/mid_top_clip	 [160,60,200,80] 0 [0,0,80,80] [40,0,80,10][60,10,80,80] ; wrong 0
+Order/top_away_clip	 [200,80,240,160][120,160,240,180] 0 0 [0,0,80,80] ; wrong 0
+Order/top_near_clip	 [210,80,240,160][120,160,240,180] 0 0 [0,0,80,80] ; wrong 0
+Order/bottom_nocopy_clip	 [40,40,160,60][40,60,80,130] [0,0,120,100] [0,0,80,80] 0 ; wrong 0
+Order/under_mid_clip	 [40,40,160,60][40,60,80,70][40,70,70,140] 0 [0,0,80,80] 0 ; wrong 0
+Order/bottom_only_clip	 0 0 [0,0,80,80] 0 ; wrong 0
+Order/top_only_clip	 0 0 0 [0,0,80,80] ; wrong 0
+Order/bottom_hide_clip	 [40,40,160,60][40,60,80,140] 0 [0,0,80,80] 0 ; wrong 0
+Order/bottom_frame_clip	 0 0 [0,0,80,80] 0 ; wrong 0
+Order/move_only_clip	 [40,40,160,60][40,60,80,90][40,90,70,140] 0 [0,0,80,30] 0 ; wrong 0
+Order/bottom_move_open	 [40,40,160,130][140,130,160,140] 0 [0,0,80,70][60,70,80,80] [0,0,40,50][20,50,40,60] ; wrong 3150
+Order/bottom_near_open	 [40,40,160,50][40,50,50,140] 0 0 0 ; wrong 1750
+Order/bottom_size_open	 [110,40,160,130][40,130,160,140] 0 [30,0,80,70][0,70,80,80] [0,0,40,60] ; wrong 1600
+Order/bottom_grow_open	 [160,40,240,140][40,140,240,190] [120,0,200,100][0,100,200,150] [80,0,120,80][0,80,120,100] [40,0,120,60][0,60,120,100] ; wrong 3400
+Order/mid_bottom_open	 [80,60,200,160] [40,20,120,100] 0 [0,0,80,80] ; wrong 2500
+Order/mid_top_open	 [80,60,200,90][180,90,200,160] [40,20,120,50] 0 [0,0,80,10][60,10,80,80] ; wrong 1700
+Order/top_away_open	 [120,80,240,180] [80,40,120,100] [40,20,120,100] 0 ; wrong 1600
+Order/top_near_open	 [210,80,240,160][120,160,240,180] 0 0 0 ; wrong 200
+Order/bottom_nocopy_open	 [40,40,160,130][20,130,160,140][20,140,140,230] [0,0,120,100] [0,0,80,80][0,80,60,100] [0,0,40,60][0,60,20,100] ; wrong 2000
+Order/under_mid_open	 [40,40,160,70][40,70,70,140] 0 [0,0,80,10] 0 ; wrong 1975
+Order/bottom_only_open	 0 0 0 0 ; wrong 1600
+Order/top_only_open	 0 0 0 0 ; wrong 1000
+Order/bottom_hide_open	 [40,40,160,140] 0 [0,0,80,80] [0,0,40,60] ; wrong 1600
+Order/bottom_frame_open	 0 0 0 0 ; wrong 1600
+Order/move_only_open	 [40,40,160,90][40,90,70,140] 0 [0,0,80,30] [0,0,40,10] ; wrong 1975
+Edge/border	0 of 716 bare ; wrong 0
+Edge/thick	0 of 4844 bare ; wrong 0
+Edge/thick_bottom	0 of 4844 bare ; wrong 0
+Edge/vertical	0 of 2720 bare ; wrong 0
+Edge/both	0 of 6479 bare ; wrong 0
+Edge/left	0 of 716 bare ; wrong 0
+Edge/inside	0 of 3402 bare ; wrong 0
+Edge/border_open	0 of 716 bare ; wrong 0
+Edge/thick_open	0 of 4844 bare ; wrong 0
+Edge/thick_bottom_open	0 of 4844 bare ; wrong 0
+Edge/vertical_open	0 of 2720 bare ; wrong 0
+Edge/both_open	0 of 6479 bare ; wrong 0
+Edge/left_open	0 of 716 bare ; wrong 0
+Edge/inside_open	0 of 3402 bare ; wrong 0
+Mix/0	owe 42 wrong 0
+Mix/1	owe 31 wrong 18
+Mix/2	owe 11 wrong 306
+Mix/3	owe 11 wrong 0
+Mix/4	owe 02 wrong 0
+Mix/5	owe 00 wrong 0
+Mix/6	owe 00 wrong 69
+Mix/7	owe 01 wrong 1470
+Mix/8	owe 39 wrong 0
+Mix/9	owe 11 wrong 0
+Mix/10	owe ff wrong 1105
+Mix/11	owe 00 wrong 588
+Mix/12	owe 0b wrong 140
+Mix/13	owe 03 wrong 0
+Mix/14	owe 00 wrong 0
+Mix/15	owe 1b wrong 1534
+Mix/16	owe d5 wrong 0
+Mix/17	owe 15 wrong 0
+Mix/18	owe ff wrong 1038
+Mix/19	owe 00 wrong 0
+Mix/20	owe 11 wrong 1980
+Mix/21	owe 29 wrong 0
+Mix/22	owe 05 wrong 0
+Mix/23	owe 39 wrong 0
+Mix/24	owe 3f wrong 1807
+Mix/25	owe 00 wrong 1444
+Mix/26	owe bd wrong 0
+Mix/27	owe 19 wrong 0
+Mix/28	owe 00 wrong 0
+Mix/29	owe 00 wrong 0
+Mix/30	owe 23 wrong 320
+Mix/31	owe ff wrong 0
+Mix/32	owe 00 wrong 54
+Mix/33	owe 04 wrong 0
+Mix/34	owe 00 wrong 3715
+Mix/35	owe 00 wrong 120
+Mix/36	owe 00 wrong 0
+Mix/37	owe 01 wrong 0
+Mix/38	owe 00 wrong 0
+Mix/39	owe 02 wrong 1197
+Mix/40	owe 00 wrong 195
+Mix/41	owe 00 wrong 0
+Mix/42	owe 3d wrong 0
+Mix/43	owe 42 wrong 0
+Mix/44	owe c7 wrong 0
+Mix/45	owe 2d wrong 666
+Mix/46	owe 3d wrong 0
+Mix/47	owe 00 wrong 130
+Mix/48	owe 39 wrong 0
+Mix/49	owe 3d wrong 0
+Mix/50	owe 00 wrong 529
+Mix/51	owe 00 wrong 0
+Mix/52	owe 3f wrong 0
+Mix/53	owe 00 wrong 0
+Mix/54	owe e7 wrong 0
+Mix/55	owe 3f wrong 114
+Mix/56	owe b7 wrong 1154
+Mix/57	owe 03 wrong 0
+Mix/58	owe 39 wrong 38
+Mix/59	owe 00 wrong 0
+Mix/60	owe 00 wrong 0
+Mix/61	owe 2b wrong 0
+Mix/62	owe ff wrong 528
+Mix/63	owe 00 wrong 0
+Mix/64	owe 23 wrong 0
+Mix/65	owe 00 wrong 0
+Mix/66	owe 1d wrong 966
+Mix/67	owe 1d wrong 0
+Mix/68	owe 73 wrong 0
+Mix/69	owe 00 wrong 0
+Mix/70	owe 11 wrong 0
+Mix/71	owe 00 wrong 173
+Mix/72	owe 00 wrong 0
+Mix/73	owe 00 wrong 2812
+Mix/74	owe 00 wrong 0
+Mix/75	owe 00 wrong 0
+Mix/76	owe 00 wrong 0
+Mix/77	owe 31 wrong 0
+Mix/78	owe 7b wrong 3464
+Mix/79	owe 23 wrong 0
+Mix/80	owe 84 wrong 0
+Mix/81	owe 7f wrong 0
+Mix/82	owe 05 wrong 0
+Mix/83	owe 00 wrong 4722
+Mix/84	owe b5 wrong 324
+Mix/85	owe 11 wrong 1227
+Mix/86	owe 23 wrong 780
+Mix/87	owe 31 wrong 0
+Mix/88	owe 00 wrong 0
+Mix/89	owe 21 wrong 0
+Mix/90	owe 01 wrong 0
+Mix/91	owe 9d wrong 0
+Mix/92	owe 01 wrong 0
+Mix/93	owe 02 wrong 2093
+Mix/94	owe 00 wrong 476
+Mix/95	owe 2f wrong 0
+Mix/96	owe 3b wrong 726
+Mix/97	owe 01 wrong 0
+Mix/98	owe 01 wrong 567
+Mix/99	owe 00 wrong 0
+Mix/100	owe e7 wrong 0
+Mix/101	owe 03 wrong 508
+Mix/102	owe 9f wrong 358
+Mix/103	owe 00 wrong 0
+Mix/104	owe 86 wrong 0
+Mix/105	owe 00 wrong 0
+Mix/106	owe 85 wrong 0
+Mix/107	owe 21 wrong 1590
+Mix/108	owe 00 wrong 210
+Mix/109	owe 00 wrong 520
+Mix/110	owe 00 wrong 0
+Mix/111	owe 00 wrong 0
+Mix/112	owe 09 wrong 0
+Mix/113	owe 9f wrong 270
+Mix/114	owe 00 wrong 756
+Mix/115	owe b5 wrong 1766
+Mix/116	owe 00 wrong 657
+Mix/117	owe 13 wrong 0
+Mix/118	owe 00 wrong 0
+Mix/119	owe 8d wrong 953
+Mix/120	owe 0b wrong 0
+Mix/121	owe 11 wrong 195
+Mix/122	owe 01 wrong 0
+Mix/123	owe 00 wrong 0
+Mix/124	owe 25 wrong 0
+Mix/125	owe 77 wrong 0
+Mix/126	owe 00 wrong 0
+Mix/127	owe 00 wrong 0
+Mix/128	owe 01 wrong 0
+Mix/129	owe 00 wrong 3206
+Mix/130	owe 23 wrong 0
+Mix/131	owe 0d wrong 1005
+Mix/132	owe 00 wrong 234
+Mix/133	owe 00 wrong 0
+Mix/134	owe 85 wrong 0
+Mix/135	owe 39 wrong 0
+Mix/136	owe 00 wrong 1437
+Mix/137	owe 39 wrong 0
+Mix/138	owe 00 wrong 0
+Mix/139	owe ff wrong 106
+Mix/140	owe 00 wrong 0
+Mix/141	owe ad wrong 0
+Mix/142	owe 01 wrong 0
+Mix/143	owe 00 wrong 38
+Mix/144	owe 0f wrong 0
+Mix/145	owe 00 wrong 0
+Mix/146	owe 21 wrong 2335
+Mix/147	owe 00 wrong 0
+Mix/148	owe 23 wrong 0
+Mix/149	owe 00 wrong 750
+Mix/150	owe 2b wrong 854
+Mix/151	owe 00 wrong 0
+Mix/152	owe 01 wrong 0
+Mix/153	owe 95 wrong 0
+Mix/154	owe 11 wrong 480
+Mix/155	owe ff wrong 98
+Mix/156	owe ff wrong 0
+Mix/157	owe 00 wrong 0
+Mix/158	owe ad wrong 0
+Mix/159	owe 25 wrong 0
+Mix/160	owe 05 wrong 536
+Mix/161	owe 7b wrong 0
+Mix/162	owe 03 wrong 867
+Mix/163	owe 00 wrong 1884
+Mix/164	owe 00 wrong 0
+Mix/165	owe 15 wrong 0
+Mix/166	owe 00 wrong 0
+Mix/167	owe bf wrong 2203
+Mix/168	owe 02 wrong 0
+Mix/169	owe 00 wrong 1656
+Mix/170	owe 00 wrong 267
+Mix/171	owe 3f wrong 0
+Mix/172	owe 15 wrong 428
+Mix/173	owe 00 wrong 0
+Mix/174	owe ad wrong 575
+Mix/175	owe 6b wrong 0
+Mix/176	owe 00 wrong 49
+Mix/177	owe 11 wrong 640
+Mix/178	owe 25 wrong 606
+Mix/179	owe 01 wrong 400
+Mix/180	owe af wrong 0
+Mix/181	owe 00 wrong 0
+Mix/182	owe 11 wrong 81
+Mix/183	owe 00 wrong 0
+Mix/184	owe d7 wrong 324
+Mix/185	owe 00 wrong 0
+Mix/186	owe 00 wrong 1816
+Mix/187	owe 00 wrong 1724
+Mix/188	owe 00 wrong 0
+Mix/189	owe b7 wrong 408
+Mix/190	owe 0f wrong 0
+Mix/191	owe 02 wrong 0
+Mix/192	owe f7 wrong 0
+Mix/193	owe 01 wrong 1363
+Mix/194	owe 09 wrong 0
+Mix/195	owe 00 wrong 165
+Mix/196	owe 00 wrong 549
+Mix/197	owe 00 wrong 0
+Mix/198	owe 09 wrong 0
+Mix/199	owe 11 wrong 0
+Mix/200	owe 00 wrong 0
+Mix/201	owe ad wrong 0
+Mix/202	owe 31 wrong 0
+Mix/203	owe 02 wrong 160
+Mix/204	owe 15 wrong 0
+Mix/205	owe 00 wrong 0
+Mix/206	owe 21 wrong 0
+Mix/207	owe 29 wrong 0
+Mix/208	owe 19 wrong 16
+Mix/209	owe 27 wrong 0
+Mix/210	owe 00 wrong 0
+Mix/211	owe 00 wrong 0
+Mix/212	owe 04 wrong 0
+Mix/213	owe 05 wrong 2020
+Mix/214	owe 01 wrong 0
+Mix/215	owe 00 wrong 98
+Mix/216	owe 84 wrong 490
+Mix/217	owe 3b wrong 1316
+Mix/218	owe 47 wrong 0
+Mix/219	owe 05 wrong 0
+Mix/220	owe 00 wrong 465
+Mix/221	owe 00 wrong 0
+Mix/222	owe b5 wrong 0
+Mix/223	owe 21 wrong 724
+Mix/224	owe 00 wrong 69
+Mix/225	owe 67 wrong 442
+Mix/226	owe 00 wrong 0
+Mix/227	owe 39 wrong 96
+Mix/228	owe 42 wrong 0
+Mix/229	owe 6f wrong 0
+Mix/230	owe 00 wrong 912
+Mix/231	owe 01 wrong 0
+Mix/232	owe 00 wrong 0
+Mix/233	owe 00 wrong 0
+Mix/234	owe bd wrong 0
+Mix/235	owe 15 wrong 145
+Mix/236	owe 00 wrong 0
+Mix/237	owe 00 wrong 864
+Mix/238	owe 00 wrong 480
+Mix/239	owe 05 wrong 132
+Mix/240	owe 25 wrong 0
+Mix/241	owe 31 wrong 0
+Mix/242	owe 10 wrong 0
+Mix/243	owe 39 wrong 0
+Mix/244	owe 19 wrong 0
+Mix/245	owe 87 wrong 0
+Mix/246	owe 13 wrong 0
+Mix/247	owe 00 wrong 0
+Mix/248	owe 9f wrong 1660
+Mix/249	owe 00 wrong 42
+Mix/250	owe bf wrong 483
+Mix/251	owe 01 wrong 42
+Mix/252	owe 00 wrong 0
+Mix/253	owe 6b wrong 0
+Mix/254	owe 01 wrong 80
+Mix/255	owe 01 wrong 0
+Mix/256	owe 01 wrong 0
+Mix/257	owe 00 wrong 0
+Mix/258	owe 39 wrong 0
+Mix/259	owe a5 wrong 0
+Mix/260	owe 84 wrong 0
+Mix/261	owe 57 wrong 429
+Mix/262	owe 00 wrong 0
+Mix/263	owe 02 wrong 918
+Mix/264	owe 0d wrong 555
+Mix/265	owe 2b wrong 0
+Mix/266	owe 21 wrong 0
+Mix/267	owe a5 wrong 0
+Mix/268	owe 47 wrong 0
+Mix/269	owe 53 wrong 57
+Mix/270	owe 0a wrong 1296
+Mix/271	owe a5 wrong 0
+Mix/272	owe 00 wrong 0
+Mix/273	owe 33 wrong 714
+Mix/274	owe 00 wrong 0
+Mix/275	owe 29 wrong 0
+Mix/276	owe 00 wrong 0
+Mix/277	owe 00 wrong 0
+Mix/278	owe 00 wrong 3191
+Mix/279	owe 04 wrong 0
+Mix/280	owe 01 wrong 0
+Mix/281	owe 2f wrong 300
+Mix/282	owe 3f wrong 0
+Mix/283	owe 01 wrong 3068
+Mix/284	owe 00 wrong 648
+Mix/285	owe 0f wrong 0
+Mix/286	owe 00 wrong 0
+Mix/287	owe 87 wrong 0
+Mix/288	owe 01 wrong 0
+Mix/289	owe 05 wrong 0
+Mix/290	owe 25 wrong 420
+Mix/291	owe 00 wrong 0
+Mix/292	owe 11 wrong 0
+Mix/293	owe 01 wrong 0
+Mix/294	owe 31 wrong 0
+Mix/295	owe 11 wrong 0
+Mix/296	owe 00 wrong 112
+Mix/297	owe 29 wrong 0
+Mix/298	owe 05 wrong 0
+Mix/299	owe 57 wrong 0
+Repaint/END	ok
