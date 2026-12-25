@@ -10,14 +10,15 @@
 
 static BYTE room[0x4000] __attribute__((aligned(16)));
 
-// 这个进程自己要的内存一共几个 64 KB
+// 这个进程自己要了几块内存（一次要的算一块）
 static LRESULT held(void)
 {
-    ULONGLONG all = 0;
+    LRESULT all = 0;
+    void *last = NULL;
     MEMORY_BASIC_INFORMATION m;
     for (char *at = NULL; VirtualQuery(at, &m, sizeof m) == sizeof m && (char *)m.BaseAddress + m.RegionSize > at; at = (char *)m.BaseAddress + m.RegionSize)
-        if (m.State != MEM_FREE && m.Type == MEM_PRIVATE) all += m.RegionSize;
-    return (LRESULT)(all >> 16);
+        if (m.State != MEM_FREE && m.Type == MEM_PRIVATE && m.AllocationBase != last) all++, last = m.AllocationBase;
+    return all;
 }
 
 static WPARAM came[0x400];
@@ -180,8 +181,8 @@ int main(int argc, char **argv)
         WaitForSingleObject(ready, 30000);
         HWND h = FindWindowW(L"KeainieWparams", L"KeainieWparamsProcess");
         sweep("process", h);
-        // 别的进程发来的带着东西，收的那头用完要还：发三千条，那边的内存不跟着涨（一次要的最少占 64 KB，漏了就多三千个；
-        // 底座上 Mac 自己的分配器会多占一两块，不算）
+        // 别的进程发来的带着东西，收的那头用完要还：发三千条，那边要的内存不跟着多（漏了就多三千块；底座上 Mac 自己的
+        // 分配器会多占一两块，不算）
         WCHAR text[2000];
         for (int i = 0; i < 1999; i++) text[i] = L'x';
         text[1999] = 0;
