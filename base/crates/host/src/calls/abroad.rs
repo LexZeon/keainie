@@ -526,6 +526,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.abroad()?.with_windows().into_iter().find_map(ask)
     }
 
+    /// 开着窗口的别的进程里有没有这条线程
+    pub(super) fn has_thread_abroad(&self, thread: u32) -> bool {
+        let mut info = [0u32; 18];
+        info[0] = 72;
+        let values = [thread.into(), info.as_mut_ptr() as u64];
+        self.abroad().is_some_and(|elsewhere| {
+            let ask = |process| self.ask_abroad(process, GUI_THREAD, GUI_THREAD_SHAPE, &values);
+            elsewhere.with_windows().into_iter().any(|process| ask(process).is_ok_and(|found| found.status.0 != 0))
+        })
+    }
+
     /// 别的进程的 `NtUserBuildHwndList` 列出来的，一个进程接着一个。`of` 是只问哪个进程
     pub(super) fn list_abroad(&self, a: &Arguments, of: Option<u32>, desktop: u64) -> Vec<u32> {
         let Some(elsewhere) = self.abroad() else { return Vec::new() };

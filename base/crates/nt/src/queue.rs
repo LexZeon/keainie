@@ -809,7 +809,7 @@ impl Queue {
         let now =
             self.input.iter().fold(posted | timer | paint | sent, |now, (m, ..)| now | crate::input::kind(m.message));
         // 系统自己的事不记「新来过」：程序看不见它们，等 QS_SENDMESSAGE 的照样叫醒去做
-        let own = self.events.iter().any(|e| !e.sent() && !e.is_happened() && !(self.front_seen && !available && e.is_front()));
+        let own = self.events.iter().any(|e| !e.sent() && !(self.front_seen && !available && e.is_front()));
         (self.changed & now & mask) != 0 || (available && now & mask != 0) || (mask & QS_SENDMESSAGE != 0 && own)
     }
 
@@ -1065,6 +1065,40 @@ mod tests {
         q.close();
         assert_eq!((kept.outcome(), handling.outcome()), (Outcome::Lost, Outcome::Lost));
         assert!(!q.has_due(Some(&only(0, 0))) && q.current().is_none());
+    }
+
+    /// 窗口事件（真 Windows 2025 的 `Events/when`）：等 QS_SENDMESSAGE 的叫得醒，等答的时候、投递的没取完、只看按键的时候不做；
+    /// 不取消息的线程不会一直攒
+    #[test]
+    fn window_events_wait_for_an_empty_look() {
+        let mut q = Queue::default();
+        let happened = || {
+            let what = crate::win_event::Happened {
+                event: 0x800c,
+                hwnd: W,
+                object: 0,
+                child: 0,
+                process: 1,
+                thread: 1,
+                time: 0,
+            };
+            Event::Happened { hook: 3, what }
+        };
+        q.push_event(happened());
+        q.post(message(W, MID));
+        let any = only(0, 0);
+        assert!(q.wakes(QS_SENDMESSAGE, false));
+        assert_eq!(q.status(QS_SENDMESSAGE), QS_SENDMESSAGE << 16 | QS_SENDMESSAGE);
+        // 问过了、还没送的，照样叫醒（`when` 的 wait=0）
+        assert!(q.wakes(QS_SENDMESSAGE, false) && !q.wakes(QS_PAINT, false));
+        assert!(!q.has_due(None) && !q.has_due(Some(&any)));
+        assert!(q.take(any, true).is_some());
+        assert!(!q.has_due(Some(&Filter { kinds: QS_PAINT, ..any })));
+        assert_eq!(q.pop_event(Some(&any)), Some(happened()));
+        for _ in 0..MOST_HAPPENED + 5 {
+            q.push_event(happened());
+        }
+        assert_eq!(q.events.len(), MOST_HAPPENED);
     }
 
     /// 真 Windows 2025：发来的先做，投递的取完了才轮到不等的挪窗口、换前台；过滤条件里没有投递的可取也轮到

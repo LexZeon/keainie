@@ -6420,11 +6420,27 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         // 一直最大化着、还没照一般的样子显示过的，这时才补头一次的 WM_SIZE（`Window/zm_max_hide`）
         let next = asker.inside() && self.input.of(Self::thread_id()).active == hwnd;
-        send::before_more(next, || self.place_first(hwnd, flags, asker));
+        let up = asker.inside() && self.input.of(Self::thread_id()).focus == hwnd;
+        send::before_more(next || up, || self.place_first(hwnd, flags, asker));
         if asker.inside() {
+            send::before_more(true, || self.focus_up(hwnd));
             send::before_more(true, || self.activate_next(hwnd, Gone::Hidden));
         }
         WAS_VISIBLE
+    }
+
+    /// 键盘焦点正好在子窗口 `hwnd` 上，它藏了、要没了：焦点给父窗口，父窗口禁用着的不给（真 Windows 2025 的 `Focus/*`，
+    /// tools/nt-answers/focusgone.c）。用 SetWindowPos 藏的、藏的是它的父窗口的，焦点都不动，不走这里
+    fn focus_up(&self, hwnd: u32) {
+        use base_nt::window::*;
+        if self.input.of(Self::thread_id()).focus != hwnd {
+            return;
+        }
+        let up = |w: &mut Window| if w.style & WS_CHILD != 0 { w.parent } else { 0 };
+        let parent = self.windows.with(u64::from(hwnd), up).unwrap_or(0);
+        if parent != 0 && self.windows.with(u64::from(parent), |w| w.style & WS_DISABLED == 0) == Some(true) {
+            self.focus(parent);
+        }
     }
 
     /// `NtUserDestroyWindow(窗口)`（文档「DestroyWindow」，ADR 0275）：照 [`Calls::destroy`] 销毁，答 TRUE。
@@ -6486,9 +6502,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let _ = self.send(hwnd, DESTROY_NOTICE, 0, 0);
         // 开着的菜单是它的：先关，菜单循环回到自己手上就回去（`Window/ended_timer`）
         self.shut_menu_here(Some(hwnd));
+        if style & (WS_VISIBLE | WS_CHILD) == WS_VISIBLE | WS_CHILD {
+            // 子窗口还有一条 WM_SHOWWINDOW（真 Windows 2025 的 `Focus/destroy`），顶层窗口没有（`top_destroy`）
+            let _ = self.send(hwnd, WM_SHOWWINDOW, 0, 0);
+        }
         if style & WS_VISIBLE != 0 && self.windows.full(u64::from(hwnd)).is_some() {
             self.place(hwnd, 0, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE);
         }
+        self.focus_up(hwnd);
         for owned in self.windows.owned(hwnd) {
             self.destroy(owned);
         }
@@ -6526,12 +6547,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.clipboard_owner_leaves(hwnd);
         let _ = self.send(hwnd, base_nt::window::WM_DESTROY, 0, 0);
         for child in self.windows.children(hwnd) {
+            self.focus_up(child);
             self.send_destroy(child);
         }
     }
 
     /// WM_NCDESTROY：先子窗口，再它；发完拿掉（答的见 [`Calls::forget_window`]）
     fn send_nc_destroy(&self, hwnd: u32) -> bool {
+        // 子窗口的 WM_DESTROY 以前交上来的焦点再往上交（`Focus/destroy_parent`）
+        self.focus_up(hwnd);
         for child in self.windows.children(hwnd) {
             self.send_nc_destroy(child);
         }

@@ -35,8 +35,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             home: base_nt::process::this_id(),
             owner: Self::thread_id(),
         };
-        let alive = |thread: u32| base_nt::thread::Thread::by_id(thread.into()).is_some();
-        let installed = self.event_hooks().install(hook, a.get(2) != 0, alive);
+        // 别的进程的线程也装得上（`Events/abroad` 的 thread）；先问好，问的时候不拿锁
+        let thread = hook.thread;
+        let alive = thread == 0
+            || base_nt::thread::Thread::by_id(thread.into()).is_some()
+            || self.has_thread_abroad(thread);
+        let installed = self.event_hooks().install(hook, a.get(2) != 0, |_| alive);
         match installed {
             Ok(handle) => {
                 self.with_own_queue(|_| ());
