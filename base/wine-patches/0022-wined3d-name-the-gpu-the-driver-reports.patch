@@ -1,0 +1,64 @@
+From: Keainie contributors
+Subject: [PATCH] wined3d: Give the name of the GPU that the driver reports.
+
+wined3d looks up the PCI IDs of the GPU in a table and guesses a card of
+2006 if it is not there. The GPU of a Mac has no PCI ID, so every program
+was told NVIDIA GeForce 8800 GTX with 768 MB.
+
+If the driver answers WGL_WINE_query_renderer, take what it says: its vendor
+and device, its amount of video memory, and GL_RENDERER as the name. The
+base answers the same IDs as the dxgi of DXMT, so Direct3D 9 and 11 agree.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/wined3d/adapter_gl.c
++++ b/dlls/wined3d/adapter_gl.c
+@@ -1001,8 +1001,28 @@
+     gl_info->quirks |= WINED3D_CX_QUIRK_BROKEN_MULTITHREAD_GL;
+ }
+ 
++/* The driver knows which GPU it is, but the GPU is not in our table: use the name that OpenGL gives instead of
++ * guessing a card that is not there. */
++static const struct wined3d_gpu_description *describe_unlisted_gpu(enum wined3d_pci_vendor vendor,
++        enum wined3d_pci_device device, const char *gl_renderer, UINT64 vram_bytes)
++{
++    static struct wined3d_gpu_description description;
++    static char name[128];
++
++    if (vendor == PCI_VENDOR_NONE || !gl_renderer || !*gl_renderer || !vram_bytes)
++        return NULL;
++
++    lstrcpynA(name, gl_renderer, ARRAY_SIZE(name));
++    description.vendor = vendor;
++    description.device = device;
++    description.description = name;
++    description.driver = DRIVER_WINE;
++    description.vidmem = min(vram_bytes / (1024 * 1024), UINT_MAX);
++    return &description;
++}
++
+ static const struct wined3d_gpu_description *query_gpu_description(const struct wined3d_gl_info *gl_info,
+-        UINT64 *vram_bytes)
++        const char *gl_renderer, UINT64 *vram_bytes)
+ {
+     const struct wined3d_gpu_description *gpu_description = NULL, *gpu_description_override;
+     enum wined3d_pci_vendor vendor = PCI_VENDOR_NONE;
+@@ -1021,7 +1041,8 @@
+         TRACE("Card reports vendor PCI ID 0x%04x, device PCI ID 0x%04x, 0x%s bytes of video memory.\n",
+                 vendor, device, wine_dbgstr_longlong(*vram_bytes));
+ 
+-        gpu_description = wined3d_get_gpu_description(vendor, device);
++        if (!(gpu_description = wined3d_get_gpu_description(vendor, device)))
++            gpu_description = describe_unlisted_gpu(vendor, device, gl_renderer, *vram_bytes);
+     }
+ 
+     if ((gpu_description_override = wined3d_get_user_override_gpu_description(vendor, device)))
+@@ -3803,7 +3824,7 @@
+     gl_vendor = wined3d_guess_gl_vendor(gl_info, gl_vendor_str, gl_renderer_str, gl_version_str);
+     TRACE("Guessed GL vendor %#x.\n", gl_vendor);
+ 
+-    if (!(caps_gl_ctx->gpu_description = query_gpu_description(gl_info, &caps_gl_ctx->vram_bytes)))
++    if (!(caps_gl_ctx->gpu_description = query_gpu_description(gl_info, gl_renderer_str, &caps_gl_ctx->vram_bytes)))
+     {
+         enum wined3d_feature_level feature_level;
+         struct fragment_caps fragment_caps;

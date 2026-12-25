@@ -16,14 +16,22 @@ pub struct Gpu {
     pub name: String,
     /// 两半：低 32 位、高 32 位（LUID 的 LowPart、HighPart）
     pub luid: (u32, i32),
+    /// 算它有多少字节的显存：Metal 建议最多用的（`recommendedMaxWorkingSetSize`），和处理器共用内存的折半，和 DXMT 的 dxgi 答的
+    /// `DedicatedVideoMemory` 一样。问不到是 0
+    pub memory: u64,
 }
+
+/// 苹果的 PCI 厂商号。Mac 的显卡没有 PCI 设备号，设备号答 0；DXMT 的 dxgi 答的也是这两个
+pub const VENDOR: u32 = 0x106B;
 
 /// 问不到时的号：不会和真的 registryID 撞（IORegistry 的号从小往大发）
 const FALLBACK_LUID: (u32, i32) = (0x4b45_4149, 0x0000_4e49);
 
 pub fn gpu() -> &'static Gpu {
     static GPU: OnceLock<Gpu> = OnceLock::new();
-    GPU.get_or_init(|| ask().unwrap_or_else(|| Gpu { name: "Keainie Display Adapter".into(), luid: FALLBACK_LUID }))
+    GPU.get_or_init(|| {
+        ask().unwrap_or_else(|| Gpu { name: "Keainie Display Adapter".into(), luid: FALLBACK_LUID, memory: 0 })
+    })
 }
 
 /// registryID 按字节反过来，拆成 LUID 的两半
@@ -59,6 +67,15 @@ fn ask() -> Option<Gpu> {
             device,
             selector(c"registryID".as_ptr()),
         );
+        let ask_number = |what: &CStr| {
+            std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Id, Id) -> u64>(send)(
+                device,
+                selector(what.as_ptr()),
+            )
+        };
+        // hasUnifiedMemory 答 BOOL（一个字节），别的位没说是什么
+        let shared = ask_number(c"hasUnifiedMemory") as u8 != 0;
+        let memory = ask_number(c"recommendedMaxWorkingSetSize") >> u32::from(shared);
         let send_object = std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Id, Id) -> Id>(send);
         let name = send_object(device, selector(c"name".as_ptr()));
         let text = if name.is_null() {
@@ -74,7 +91,7 @@ fn ask() -> Option<Gpu> {
         } else {
             CStr::from_ptr(text).to_string_lossy().into_owned()
         };
-        Some(Gpu { name, luid: luid_of(registry_id) })
+        Some(Gpu { name, luid: luid_of(registry_id), memory })
     }
 }
 
@@ -94,5 +111,7 @@ mod tests {
         let g = gpu();
         assert!(!g.name.is_empty());
         assert!(g.luid != (0, 0));
+        // 有 Metal 设备的机器问得到显存，怎么也有几百 MB
+        assert!(g.luid == FALLBACK_LUID || g.memory > 256 << 20, "{g:?}");
     }
 }

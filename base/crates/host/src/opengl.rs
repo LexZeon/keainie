@@ -779,9 +779,30 @@ extern "C" fn get_swap_interval() -> i32 {
     current_window().map_or(0, |hwnd| state().intervals.get(&hwnd).copied().unwrap_or(1))
 }
 
+/// `wglQueryCurrentRendererIntegerWINE`（照公开的 GLX_MESA_query_renderer，名字换成 wgl 的）：wined3d 拿它认显卡、问显存，
+/// 名字它自己从 GL_RENDERER 拿（补丁 0022）。没做的几样答 0，照规格就是「问不到」
+extern "C" fn query_renderer(attribute: u32, value: *mut u32) -> i32 {
+    let answer = match attribute {
+        0x8183 => crate::gpu::VENDOR,
+        // 设备号：Mac 的显卡没有
+        0x8184 => 0,
+        // 有没有加速
+        0x8186 => 1,
+        // 显存，多少 MB
+        0x8187 => u32::try_from(crate::gpu::gpu().memory >> 20).unwrap_or(u32::MAX),
+        _ => return 0,
+    };
+    if value.is_null() || CURRENT.get().is_null() {
+        return 0;
+    }
+    // 安全：opengl32.so 给的，放得下一个数
+    unsafe { value.write(answer) };
+    1
+}
+
 const EXTENSIONS: &CStr = c"WGL_ARB_create_context WGL_ARB_create_context_profile WGL_ARB_extensions_string \
 WGL_ARB_make_current_read WGL_ARB_pixel_format WGL_EXT_extensions_string WGL_EXT_swap_control \
-WGL_WINE_pixel_format_passthrough";
+WGL_WINE_pixel_format_passthrough WGL_WINE_query_renderer";
 
 extern "C" fn extensions(_: u64) -> *const c_char {
     EXTENSIONS.as_ptr()
@@ -852,6 +873,7 @@ pub fn driver(version: u32) -> *const c_void {
         put(21, extensions_ext as *const () as usize);
         put(25, get_swap_interval as *const () as usize);
         put(26, make_context_current as *const () as usize);
+        put(27, query_renderer as *const () as usize);
         put(35, set_pixel_format_again as *const () as usize);
         put(36, swap_interval as *const () as usize);
         // opengl32.so 自己做的，不调过来，只看有没有：CopyContext、CreateContext、DeleteContext、ShareLists、ChoosePixelFormatARB、
