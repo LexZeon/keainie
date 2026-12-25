@@ -9,9 +9,64 @@
 use base_nt::Status;
 use std::cell::Cell;
 
+/// 程序从回调里带回来的数据。窗口过程多半只带结果那 8 个字节，带着 WINDOWPOS 的也只有 48 个：不长的就放在这里面，不另要内存
+#[derive(Debug)]
+pub struct Brought {
+    length: usize,
+    near: [u8; Brought::NEAR],
+    /// 放不下 `near` 的整个在这里
+    far: Vec<u8>,
+}
+
+impl Brought {
+    const NEAR: usize = 48;
+
+    /// 留出 `length` 个字节，都是 0；内存不够答 None
+    pub fn zeroed(length: usize) -> Option<Brought> {
+        let mut far = Vec::new();
+        if length > Brought::NEAR {
+            far.try_reserve_exact(length).ok()?;
+            far.resize(length, 0);
+        }
+        Some(Brought { length, near: [0; Brought::NEAR], far })
+    }
+}
+
+impl From<&[u8]> for Brought {
+    fn from(bytes: &[u8]) -> Brought {
+        let mut brought = Brought { length: bytes.len(), near: [0; Brought::NEAR], far: Vec::new() };
+        match brought.near.get_mut(..bytes.len()) {
+            Some(near) => near.copy_from_slice(bytes),
+            None => brought.far = bytes.to_vec(),
+        }
+        brought
+    }
+}
+
+impl std::ops::Deref for Brought {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        if self.length > Brought::NEAR {
+            &self.far
+        } else {
+            &self.near[..self.length]
+        }
+    }
+}
+
+impl std::ops::DerefMut for Brought {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        if self.length > Brought::NEAR {
+            &mut self.far
+        } else {
+            &mut self.near[..self.length]
+        }
+    }
+}
+
 thread_local! {
     /// 回调里调了 `NtCallbackReturn`：带回去的状态、数据
-    static RETURNING: Cell<Option<(u32, Vec<u8>)>> = const { Cell::new(None) };
+    static RETURNING: Cell<Option<(u32, Brought)>> = const { Cell::new(None) };
     /// 现在开的回调算不算进 [`base_nt::window::CALLBACKS_MOST`]（[`uncounted`]）
     static UNCOUNTED: Cell<bool> = const { Cell::new(false) };
 }
@@ -23,7 +78,7 @@ thread_local! {
 /// 不要再开回调；最外面那次系统调用回答完线程才结束（ADR 0229 后来）。
 ///
 /// 回调里程序会再进系统调用：叫这个以前要放掉所有的锁。
-pub fn user_callback(id: u32, arguments: &[u8]) -> Result<(u32, Vec<u8>), Status> {
+pub fn user_callback(id: u32, arguments: &[u8]) -> Result<(u32, Brought), Status> {
     #[cfg(target_arch = "x86_64")]
     return crate::thread::call_back(id, arguments);
     #[cfg(not(target_arch = "x86_64"))]
@@ -80,7 +135,7 @@ pub fn ending() -> bool {
 
 /// `NtCallbackReturn`：这次系统调用回去时，带着 `status`、`data` 回到最里面那一层开回调的地方。
 /// 没有开着的回调答 `STATUS_NO_CALLBACK_ACTIVE`，照常回去。
-pub fn callback_return(status: u32, data: Vec<u8>) -> Status {
+pub fn callback_return(status: u32, data: Brought) -> Status {
     if !active() {
         return Status::NO_CALLBACK_ACTIVE;
     }
@@ -89,6 +144,27 @@ pub fn callback_return(status: u32, data: Vec<u8>) -> Status {
 }
 
 /// 拿走要带回去的；没有就是 None。在 Mac 那一侧用。
-pub fn take_return() -> Option<(u32, Vec<u8>)> {
+pub fn take_return() -> Option<(u32, Brought)> {
     RETURNING.take()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 放在里面的、另要内存的，读出来、写进去都一样；刚好放得下和多一个字节的都试
+    #[test]
+    fn what_is_brought_back_keeps_its_length() {
+        for length in [0, 8, Brought::NEAR - 1, Brought::NEAR, Brought::NEAR + 1, 500] {
+            let bytes: Vec<u8> = (0..length).map(|i| i as u8 ^ 0x5a).collect();
+            let given = Brought::from(&bytes[..]);
+            assert_eq!(given[..], bytes[..], "{length}");
+            assert_eq!(given.far.is_empty(), length <= Brought::NEAR, "{length}");
+            let mut written = Brought::zeroed(length).unwrap();
+            assert_eq!(written[..], vec![0; length][..], "{length}");
+            written.copy_from_slice(&bytes);
+            assert_eq!(written[..], bytes[..], "{length}");
+        }
+        assert!(Brought::zeroed(usize::MAX).is_none());
+    }
 }

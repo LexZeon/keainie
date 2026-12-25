@@ -12,6 +12,7 @@
 //! 程序的栈可能很小，也不该看到底座用了多少；Mac 这边的代码也不该踩到程序的保护页。
 
 use crate::blocks::{Blocks, ProcessBlocks, StackBlock, TebBlock};
+use crate::callback::Brought;
 use crate::calls::Arguments;
 use crate::low;
 use crate::module::{Error, Region};
@@ -362,7 +363,7 @@ struct Opened {
     aside: Cell<Option<Box<[u8; context::SIZE]>>>,
     frame: u64,
     dispatcher: u64,
-    result: Option<(u32, Vec<u8>)>,
+    result: Option<(u32, Brought)>,
 }
 
 /// 停在系统调用里时别人换过的寄存器 `wanted`：照它接着跑，Rax 还是这次调用的答案。不能照它跑的（段寄存器不对这些）是 None
@@ -373,7 +374,7 @@ fn instead(mut wanted: Box<[u8; context::SIZE]>, answer: u64) -> Option<Box<Cont
 }
 
 /// 见 [`crate::callback::user_callback`]
-pub(crate) fn call_back(id: u32, arguments: &[u8]) -> Result<(u32, Vec<u8>), Status> {
+pub(crate) fn call_back(id: u32, arguments: &[u8]) -> Result<(u32, Brought), Status> {
     let Some(call) = CALL.get() else { return Err(Status::NOT_IMPLEMENTED) };
     // 安全：CALL 只在这条线程回答系统调用的时候有，那时它的 Thread 一直在
     let thread = unsafe { &*call.0.cast::<Thread>() };
@@ -1343,7 +1344,7 @@ impl<'p> Thread<'p> {
     ///
     /// 头和参数摆在程序那一侧现在用到的地方下面：系统调用进来的几层 Rust 也在程序的栈上，不能盖掉。
     /// 回调里程序再进系统调用，Mac 这一侧从开回调的这一层下面接着用；带结果回来以后，两边的栈都换回开回调以前的。
-    fn call_back(&self, at: u64, id: u32, arguments: &[u8]) -> Result<(u32, Vec<u8>), Status> {
+    fn call_back(&self, at: u64, id: u32, arguments: &[u8]) -> Result<(u32, Brought), Status> {
         use crate::wine::{callback_head, CALLBACK_HEAD, SYSTEM_CALL_RIP_BACK};
         let dispatcher = self.process.callback_dispatcher;
         if dispatcher == 0 {
@@ -1504,7 +1505,7 @@ impl<'p> Thread<'p> {
 
     /// 在程序那一侧从 `dispatcher` 开始执行，栈顶是 `frame`，等 [`Thread::close_callback`] 跳回来。答带回来的；
     /// 没带结果回来的是线程在里面结束了
-    fn run_in_windows(&self, frame: u64, dispatcher: u64, counted: bool) -> Result<(u32, Vec<u8>), Status> {
+    fn run_in_windows(&self, frame: u64, dispatcher: u64, counted: bool) -> Result<(u32, Brought), Status> {
         extern "C" fn open(opened: *mut c_void) {
             // 安全：下面传进来的就是它，在 keainie_base_run_thread 回来以前一直在
             let opened = unsafe { &*opened.cast::<Opened>() };
@@ -1551,7 +1552,7 @@ impl<'p> Thread<'p> {
 
     /// 程序用 `NtCallbackReturn` 带回了结果（`back`），或者线程在回调里结束了（None）：跳回最里面那一层开回调的地方
     /// （[`Thread::call_back`]）。在 Mac 这一侧、这次系统调用回答完以后叫，什么也没拿着；中间那几层（回调、这次系统调用进来的几层）不再回去。
-    fn close_callback(&self, back: Option<(u32, Vec<u8>)>) -> ! {
+    fn close_callback(&self, back: Option<(u32, Brought)>) -> ! {
         let opened = self.callback.get();
         assert!(!opened.is_null(), "没有开着的回调");
         // 安全：开着的那一层在 Mac 的栈上等着，只有这条线程碰它

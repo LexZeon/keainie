@@ -444,8 +444,9 @@ pub struct Calls<H: Host, P> {
     raw_input: std::sync::Mutex<base_nt::raw_input::Registry>,
     /// 送出去的原始输入（WM_INPUT 的句柄 → 整条，[`calls::raw`]）
     raw_records: std::sync::Mutex<base_nt::raw_input::Records>,
-    /// 钩子（[`hook`]，文档「SetWindowsHookExW」）
+    /// 钩子（[`hook`]，文档「SetWindowsHookExW」）和有没有
     hooks: std::sync::Mutex<base_nt::hook::Hooks>,
+    has_hooks: AtomicBool,
     /// 窗口事件的钩子（[`events`]）和有没有
     event_hooks: std::sync::Mutex<base_nt::win_event::Hooks>,
     has_event_hooks: AtomicBool,
@@ -711,6 +712,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             raw_input: std::sync::Mutex::new(base_nt::raw_input::Registry::default()),
             raw_records: std::sync::Mutex::new(base_nt::raw_input::Records::default()),
             hooks: std::sync::Mutex::new(base_nt::hook::Hooks::default()),
+            has_hooks: AtomicBool::new(false),
             event_hooks: Default::default(),
             has_event_hooks: AtomicBool::new(false),
             deferred: std::sync::Mutex::new(base_nt::window::Deferred::default()),
@@ -2497,11 +2499,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status::NO_CALLBACK_ACTIVE;
         }
         let length = a.get(1) as u32 as usize;
-        let mut data = Vec::new();
-        if data.try_reserve_exact(length).is_err() {
-            return Status::NO_MEMORY;
-        }
-        data.resize(length, 0);
+        let Some(mut data) = crate::callback::Brought::zeroed(length) else { return Status::NO_MEMORY };
         if length > 0 && !self.memory.read(a.get(0), &mut data) {
             return Status::ACCESS_VIOLATION;
         }
@@ -4046,12 +4044,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         // 钩子（[`hook`]）：发给窗口过程的前后
         self.before_procedure(hwnd, message, wparam, lparam, packed);
-        let mut block = send_params(procedure, hwnd, message, wparam, lparam, ansi_message, ansi).to_vec();
-        if !packed.is_empty() {
-            block.resize(WIN_PROC_PACKED, 0);
-            block.extend_from_slice(packed);
-        }
-        let (status, data) = crate::callback::user_callback(CALL_WIN_PROC, &block).ok()?;
+        let head = send_params(procedure, hwnd, message, wparam, lparam, ansi_message, ansi);
+        // 多半不带数据：不另要内存
+        let mut whole = Vec::new();
+        let block = if packed.is_empty() {
+            &head[..]
+        } else {
+            whole.reserve_exact(WIN_PROC_PACKED + packed.len());
+            whole.extend_from_slice(&head);
+            whole.resize(WIN_PROC_PACKED, 0);
+            whole.extend_from_slice(packed);
+            &whole
+        };
+        let (status, data) = crate::callback::user_callback(CALL_WIN_PROC, block).ok()?;
         if status != 0 || data.len() < 8 {
             return None;
         }
