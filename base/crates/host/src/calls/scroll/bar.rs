@@ -537,7 +537,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let up = Filter { window: Window::Any, first: WM_LBUTTONUP, last: WM_LBUTTONUP, kinds: 0 };
         let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        queues.get_mut(&Self::thread_id()).is_some_and(|q| q.take_marked(up, false).is_some())
+        queues.get_mut(&Self::thread_id()).is_some_and(|q| q.take_marked(up, false, &self.windows).is_some())
     }
 
     /// 记下正按着的那条变成什么样，变了就重画
@@ -584,7 +584,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let queue = Self::own_queue(&mut queues);
             queue.tick(now);
             queue.looked(now.at, Look::ALL);
-            if let Some((m, _)) = queue.take_marked(filter, true) {
+            if let Some((m, _)) = queue.take_marked(filter, true, &self.windows) {
                 drop(queues);
                 return Some(match m.message {
                     0x0200 | 0x00A0 => HeldEvent::Pointer(m.pt.0, m.pt.1, false),

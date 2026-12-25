@@ -4,7 +4,8 @@
 //! - 哪几个窗口：RDW_ALLCHILDREN 连子孙全部，RDW_NOCHILDREN 只有自己，都不给的一路往下、到带 WS_CLIPCHILDREN 的为止；
 //!   InvalidateRect、InvalidateRgn、ValidateRect、ValidateRgn 是都不给；
 //! - 跟着标上的子窗口一律要擦背景、要画边框，不管自己那个窗口给没给 RDW_ERASE、RDW_FRAME；
-//! - RDW_UPDATENOW 都不给时也发给所有子孙，先父后子、Z 序从上往下；
+//! - RDW_UPDATENOW 都不给时也发给所有子孙，先父后子、Z 序从上往下；带 WS_EX_TRANSPARENT、底下还有兄弟要画的不发，连它的子孙
+//!   一起留到消息循环里（`Window/last_*_now`，[`base_nt::window::Windows::paints_later`]）；
 //! - RDW_ERASENOW 都不给时只穿过带 WS_CLIPCHILDREN 的（不带的，子窗口留到它自己的 WM_PAINT 里擦）；
 //! - 同时给了要画、不用画的，算要画；RDW_NOERASE、RDW_NOFRAME、RDW_NOINTERNALPAINT 只跟着 RDW_VALIDATE 管用。
 
@@ -250,9 +251,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 该来的 WM_PAINT 当场发：先自己，再子孙（Z 序从上往下）
+    /// 该来的 WM_PAINT 当场发：先自己，再子孙（Z 序从上往下）；要等底下的兄弟先画的跳过
     fn paint_now(&self, hwnd: u32, below: bool) {
-        if !self.visible(u64::from(hwnd)) {
+        if !self.visible(u64::from(hwnd)) || self.windows.paints_later(hwnd) {
             return;
         }
         let wants = |w: &mut Window| {

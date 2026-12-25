@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 mod edges;
+mod paint_order;
 mod zorder;
 pub use edges::hit_edges;
 pub use zorder::{shift, Move, Order, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST};

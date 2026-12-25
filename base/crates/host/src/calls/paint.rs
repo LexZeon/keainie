@@ -455,7 +455,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.paint.canvases.lock().unwrap_or_else(PoisonError::into_inner).remove(&hwnd);
     }
 
-    /// 窗口要不要画告诉它那条线程的队列：看得见、有要画的地方才要（[`base_nt::queue::Queue::set_paint`]）
+    /// 窗口要不要画告诉它那条线程的队列：看得见、有要画的地方才要（[`base_nt::queue::Queue::set_paint`]）；几个都要画时先画哪个，
+    /// 取的时候照窗口的先后算（[`base_nt::queue::PaintOrder`]）
     pub(super) fn sync_paint(&self, hwnd: u32) {
         let Some(full) = self.windows.full(u64::from(hwnd)) else { return };
         let need = {
@@ -466,16 +467,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return;
             };
             let need = pending && self.visible(u64::from(hwnd));
-            // 父窗口先画（[`base_nt::queue::Queue::paint_before`]）；没有子窗口的不用排
-            let below = if need && !self.windows.children(full).is_empty() {
-                self.windows.descendants(full, None)
-            } else {
-                Vec::new()
-            };
             // 建窗口时就有了队列；没有的是线程已经没了，不替它再建一个
             let Some(queue) = queues.get_mut(&thread) else { return };
             queue.set_paint(full, need);
-            queue.paint_before(full, &below);
             need
         };
         if need {

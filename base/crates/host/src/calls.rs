@@ -5228,6 +5228,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn take_message(
         queues: &mut std::collections::HashMap<u64, base_nt::queue::Queue>,
         memory: &ProgramMemory,
+        windows: &base_nt::window::Windows,
         filter: base_nt::queue::Filter,
         remove: bool,
         at: u64,
@@ -5239,7 +5240,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 按键归取的时候的焦点（`Window/accel_typeahead`）
         queue.retarget_keys(focus);
         queue.tick(now);
-        let taken = queue.take_marked(filter, false);
+        let taken = queue.take_marked(filter, false, windows);
         if taken.is_some() || !again {
             queue.looked(now.at, base_nt::queue::Look::of_filter(&filter));
         }
@@ -5248,7 +5249,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Some(Err(()));
         }
         if remove {
-            queue.take(filter, true);
+            queue.take_marked(filter, true, &base_nt::queue::Seen(found.hwnd));
         }
         // GetMessageTime、GetMessagePos 读 TEB 里的（[`crate::wine::TEB_WIN32_CLIENT_INFO`]）：最后取到的那条的时间、光标位置
         if let Some(teb) = base_nt::thread::Thread::current().map(|t| t.teb()).filter(|&teb| teb != 0) {
@@ -5293,6 +5294,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let taken = Self::take_message(
                 &mut queues,
                 &self.memory,
+                &self.windows,
                 filter,
                 flags & base_nt::queue::PM_REMOVE != 0,
                 a.get(0),
@@ -5310,8 +5312,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Some(Ok((_, input))) if !self.hooks_on_taken(a.get(0), remove, input) => {
                     if !remove {
                         let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                        let _ =
-                            Self::take_message(&mut queues, &self.memory, filter, true, a.get(0), now, focus, false);
+                        let _ = Self::take_message(
+                            &mut queues,
+                            &self.memory,
+                            &self.windows,
+                            filter,
+                            true,
+                            a.get(0),
+                            now,
+                            focus,
+                            false,
+                        );
                     }
                     continue;
                 }
@@ -5348,7 +5359,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 continue;
             }
             let now = self.queue_now();
-            let found = Self::take_message(&mut queues, &self.memory, filter, true, a.get(0), now, focus, again);
+            let found =
+                Self::take_message(&mut queues, &self.memory, &self.windows, filter, true, a.get(0), now, focus, again);
             again = true;
             match found {
                 Some(Ok((message, input))) => {

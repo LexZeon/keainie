@@ -937,7 +937,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let queue = Self::own_queue(&mut queues);
             queue.tick(now);
             queue.looked(now.at, Look::ALL);
-            if let Some((found, _)) = queue.take_marked(filter, true) {
+            if let Some((found, _)) = queue.take_marked(filter, true, &self.windows) {
                 return Some(found);
             }
             // 上面做完以后又来的：睡下去就没人叫了

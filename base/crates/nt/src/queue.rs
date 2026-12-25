@@ -276,6 +276,36 @@ impl Filter {
     }
 }
 
+/// 几个窗口都要画时先画哪个，问窗口表（[`crate::window::Windows`]）
+pub trait PaintOrder {
+    /// `pending`（不止一个）里现在轮到哪个
+    fn first(&self, pending: &[u32]) -> Option<u32>;
+    /// `hwnd` 在不在 `parent` 里面（文档「IsChild」：隔几层都算）
+    fn within(&self, hwnd: u32, parent: u32) -> bool;
+}
+
+/// 没有窗口表的：先要画的在前
+impl PaintOrder for () {
+    fn first(&self, pending: &[u32]) -> Option<u32> {
+        pending.first().copied()
+    }
+    fn within(&self, _: u32, _: u32) -> bool {
+        false
+    }
+}
+
+/// 刚看过、轮到的是这个窗口，接着就取的：不用再排一遍
+pub struct Seen(pub u32);
+
+impl PaintOrder for Seen {
+    fn first(&self, _: &[u32]) -> Option<u32> {
+        Some(self.0)
+    }
+    fn within(&self, _: u32, _: u32) -> bool {
+        true
+    }
+}
+
 /// 一条线程的队列
 #[derive(Default, Debug)]
 pub struct Queue {
@@ -305,7 +335,7 @@ pub struct Queue {
     front_seen: bool,
     /// 正在做的别的线程发来的消息，后开始的在后（做的时候又取消息、又来一封）
     handling: Vec<Arc<Letter>>,
-    /// 要画的窗口（看得见、更新区域不是空的），先要画的在前
+    /// 要画的窗口（看得见、更新区域不是空的）；先画哪个取的时候才问（[`PaintOrder`]）
     paint: Vec<u32>,
     /// 这条线程最近一次取消息（PeekMessage、GetMessage、MsgWaitForMultipleObjectsEx）的时刻，100 纳秒为单位
     seen: u64,
@@ -344,17 +374,6 @@ impl Queue {
                 self.paint.remove(at);
             }
             _ => {}
-        }
-    }
-
-    /// 要画的窗口里，`hwnd` 排到 `later`（它的子孙）里最前面那个的前面：父窗口先画，子窗口后画在上面，不被父窗口盖掉
-    /// （子窗口先记上要画、父窗口后记上时，比如列表先自己要重画、再显示滚动条让父窗口跟着擦）
-    pub fn paint_before(&mut self, hwnd: u32, later: &[u32]) {
-        let Some(at) = self.paint.iter().position(|&h| h == hwnd) else { return };
-        let Some(first) = self.paint.iter().position(|h| later.contains(h)) else { return };
-        if first < at {
-            self.paint.remove(at);
-            self.paint.insert(first, hwnd);
         }
     }
 
@@ -636,7 +655,7 @@ impl Queue {
     /// 照过滤条件取一条；`remove` 是 PM_REMOVE。先投递的，再 WM_QUIT，再输入的（`Window/queue_quit`、`tn_source_quit`）。没有可取的答 None。
     /// 看过的那几种「新来的」清零（文档「GetQueueStatus」，[`Filter::looks_at`]）
     pub fn take(&mut self, filter: Filter, remove: bool) -> Option<Message> {
-        self.take_marked(filter, remove).map(|(message, _)| message)
+        self.take_marked(filter, remove, &()).map(|(message, _)| message)
     }
 
     /// 最后取到的那条消息是哪种设备来的、谁送的（文档「INPUT_MESSAGE_SOURCE」）。只看不取的也算；投递的、WM_TIMER 是 (0, 0)；
@@ -660,8 +679,9 @@ impl Queue {
         });
     }
 
-    /// 和 [`Queue::take`] 一样，再答是不是从输入队列里取的（键盘鼠标；程序自己投递的鼠标消息不算，取的时候不做命中测试，ADR 0276）
-    pub fn take_marked(&mut self, filter: Filter, remove: bool) -> Option<(Message, bool)> {
+    /// 和 [`Queue::take`] 一样，再答是不是从输入队列里取的（键盘鼠标；程序自己投递的鼠标消息不算，取的时候不做命中测试，ADR 0276）。
+    /// 几个窗口都要画的，先画哪个问 `order`
+    pub fn take_marked(&mut self, filter: Filter, remove: bool, order: &impl PaintOrder) -> Option<(Message, bool)> {
         // 别的线程发来的还没做的，记号留着：取消息的人看过没有、放了锁再来取，中间刚到的这一封要是抹掉了，接着的
         // MsgWaitForMultipleObjects 不会醒，发的人一直等
         self.changed &= QS_SENDMESSAGE | !filter.looks_at();
@@ -707,8 +727,16 @@ impl Queue {
             let now = self.now;
             let paint =
                 |hwnd: u32| Message { hwnd, message: WM_PAINT, wparam: 0, lparam: 0, time: now.tick, pt: now.pt };
-            // 取走了也不从要画的里去掉：画完才去掉（`Window/paint_queue`）
-            if let Some(&hwnd) = self.paint.iter().find(|&&h| filter.takes(&paint(h))) {
+            // 取走了也不从要画的里去掉：画完才去掉（`Window/paint_queue`）。只看轮到的那一个：只要一个窗口的，轮到的不是它、也不在它
+            // 里面，就当没有（真 Windows 2025 的 `Window/last_filter_*`）
+            let next = match self.paint[..] {
+                [] => None,
+                [only] => Some(only),
+                _ => order.first(&self.paint),
+            };
+            let within = |hwnd: u32| matches!(filter.window, Window::Only(parent) if order.within(hwnd, parent));
+            let asked = Filter { window: Window::Any, ..filter };
+            if let Some(hwnd) = next.filter(|&h| filter.takes(&paint(h)) || (asked.takes(&paint(h)) && within(h))) {
                 return Some((paint(hwnd), false));
             }
         }
@@ -1299,21 +1327,6 @@ mod tests {
         q.set_paint(W, true);
         q.forget_window(W);
         assert_eq!(q.take(only(WM_PAINT, WM_PAINT), true), None, "窗口没了不画");
-    }
-
-    /// 父窗口排到它的子孙前面；本来就在前面的不动，不要画的不管
-    #[test]
-    fn parents_paint_before_their_children() {
-        let mut q = Queue::default();
-        for h in [0x20, 0x22, 0x24] {
-            q.set_paint(h, true);
-        }
-        q.paint_before(0x24, &[0x22]);
-        assert_eq!(q.paint, vec![0x20, 0x24, 0x22]);
-        q.paint_before(0x20, &[0x22, 0x24]);
-        assert_eq!(q.paint, vec![0x20, 0x24, 0x22]);
-        q.paint_before(0x26, &[0x20]);
-        assert_eq!(q.paint, vec![0x20, 0x24, 0x22]);
     }
 
     #[test]
