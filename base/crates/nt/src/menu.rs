@@ -22,6 +22,16 @@ pub const MFT_MENUBREAK: u32 = 0x40;
 pub const MFT_RIGHTJUSTIFY: u32 = 0x4000;
 /// 文档「MENUITEMINFOW」的 hbmpItem：图由窗口在 WM_DRAWITEM 里画
 pub const HBMMENU_CALLBACK: u64 = u64::MAX;
+
+/// 程序给的 hbmpItem：句柄只有低 32 位算数（文档「Interprocess Communication Between 32-bit and 64-bit Applications」），32 位程序的
+/// HBMMENU_CALLBACK（-1）到了 64 位这边高一半是 0，照样是它（真 Windows 2025 的 32 位 `OwnPicture/bar_both`）
+pub fn item_bitmap(given: u64) -> u64 {
+    if given as u32 == u32::MAX {
+        HBMMENU_CALLBACK
+    } else {
+        given
+    }
+}
 /// 窗口的小图标，菜单栏上最小化、还原、关闭的小图（_D 是按不动的）
 pub const HBMMENU_SYSTEM: u64 = 1;
 pub const HBMMENU_MBAR_RESTORE: u64 = 2;
@@ -909,6 +919,13 @@ mod tests {
     }
     const END: u32 = u32::MAX;
     const BY_POS: u32 = MF_BYPOSITION;
+
+    /// 32 位程序的 -1 也是 HBMMENU_CALLBACK，别的句柄照旧（32 位的 `OwnPicture/bar_both`）
+    #[test]
+    fn a_narrow_callback_picture_is_still_one() {
+        assert_eq!([0xffff_ffff, u64::MAX].map(item_bitmap), [HBMMENU_CALLBACK; 2]);
+        assert_eq!([0, 1, 11, 0x1234_5678].map(item_bitmap), [0, 1, 11, 0x1234_5678]);
+    }
 
     fn w(s: &str) -> Vec<u16> {
         s.encode_utf16().collect()

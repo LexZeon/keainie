@@ -191,3 +191,5 @@ staticimage.c	staticimage/windows-2025.tsv	8	-lgdi32 -luser32
 staticimage.c	staticimage32/windows-2025.tsv	8	-m32 -lgdi32 -luser32
 movepaint.c	movepaint/windows-2025.tsv	506	-lgdi32 -luser32
 updateclip.c	updateclip/windows-2025.tsv	12	-lgdi32 -luser32
+ownpicture.c	ownpicture/windows-2025.tsv	6	-lgdi32 -luser32
+ownpicture.c	ownpicture32/windows-2025.tsv	6	-m32 -lgdi32 -luser32

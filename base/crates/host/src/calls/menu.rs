@@ -266,7 +266,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             unchecked: u64_at(&b, 40),
             data: u64_at(&b, 48),
             text,
-            bitmap: u64_at(&b, 72),
+            bitmap: menu::item_bitmap(u64_at(&b, 72)),
         })
     }
 
