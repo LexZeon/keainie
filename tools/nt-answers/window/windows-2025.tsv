@@ -4737,6 +4737,32 @@ Window/thr_front_left_two	front=pop other:1c(1,0) main:1c(1,0) other:86(1,) othe
 Window/thr_front_left_disabled	front=pop other:1c(1,0) main:1c(1,0) other:86(1,) other:6(1,0) other:7(0,0) | front=other active=other focus=other | other:key
 Window/thr_front_left_behind	front=main | front=main active=main focus=main | main:key
 Window/thr_front_left_held	front=pop main:1c(1,0) main:86(1,) main:6(1,0) main:7(0,0) | front=main active=main focus=main | main:key
+Window/thr_front_left_up	 other:1c(1,0) main:1c(1,0) other:86(0,) other:6(1,0) other:7(0,0) | active=other top=main front=pop other:86(0,) other:6(0,main) main:86(1,) main:6(1,other) other:8(0,main) main:7(0,other) | front=main active=main focus=main | top=main | main:key
+Window/thr_front_left_up_top	 other:1c(1,0) main:1c(1,0) other:86(0,) other:6(1,0) other:7(0,0) | active=other top=other front=pop other:86(1,) | front=other active=other focus=other | top=other | other:key
+Window/thr_front_left_both	none=0 else=0 no_focus=0
+Window/thr_front_left_dying	none=0 else=0 no_focus=0
+Window/thr_front_next	p pBCA | front=A active=A order=ABC
+Window/thr_front_next_off	p pBCA | front=B active=B order=BCA
+Window/thr_front_next_off_far	p pCBA | front=C active=0 order=CBA
+Window/thr_front_next_off_kill	p pBCA | front=B active=B order=BCA
+Window/thr_front_next_off_hide	p BCpA | front=B active=B order=BCA
+Window/thr_front_next_other	p pCBA | front=C active=0 order=CBA
+Window/thr_front_next_behind	p pABC | front=A active=A order=ABC
+Window/thr_front_next_behind_kill	p CpBA | front=B active=B order=BCA
+Window/thr_front_next_behind_hide	p CpBA | front=C active=B order=CBA
+Window/thr_front_next_far	p pBAC | front=C active=B order=CBA
+Window/thr_front_next_far_hide	p pBAC | front=C active=B order=CBA
+Window/thr_front_next_far_off	p pBAC | front=B active=B order=BAC
+Window/thr_front_next_far_again	p pBAC | front=B active=B order=BAC
+Window/thr_front_next_far_two	p pABCD | front=C active=0 order=CABD
+Window/thr_front_next_two	p pCBA | front=A active=A order=ACB
+Window/thr_front_next_busy	p pBAC | front=B active=B order=BAC
+Window/thr_front_next_busy_two	p pABCD | front=C active=0 order=ABCD
+Window/thr_front_next_busy_back	p pABCD | front=C active=0 order=ABCD
+Window/thr_front_next_busy_low	p pBACD | front=B active=B order=BACD
+Window/thr_front_late_exit	front=A active=A | front=A active=A
+Window/thr_front_late_set	front=p active=0 | front=A active=A
+Window/thr_front_late_hide	front=0 active=0 | front=A active=A
 Window/thr_reply_moving	 46/1{1,9,0} 47/1 3/1 answer=1 error=beef early=0 at=40,50 client=118,88 visible=0 style=0
 Window/thr_reply_nested	 46/1 83/1 47/1 3/1{1,9,0} 5/9 answer=1 error=beef early=1 at=10,20 client=128,108 visible=0 style=0
 Window/thr_reply_moved	 46/1 47/1{1,9,0} 3/9 answer=1 error=beef early=1 at=40,50 client=128,108 visible=0 style=0
@@ -4778,6 +4804,13 @@ Window/thr_last_still_asked	answer=1 error=beef left=1
 Window/thr_last_still_limits	answer=1 error=beef left=1
 Window/thr_last_moves_limits	answer=1 error=beef left=0
 Window/thr_last_style	answer=ffffffff84000000 error=beef left=1
+Window/thr_last_dark_show_back	seen=1 then=18 seen=0 end=0 shows=2 places=0 answer=0 error=beef left=0
+Window/thr_last_dark_show_back_in	seen=1 then=18 seen=0 end=0 shows=2 places=0 answer=0 error=beef left=1
+Window/thr_last_dark_show_lit	seen=1 then=0 seen=1 end=1 shows=1 places=0 answer=0 error=beef left=1
+Window/thr_last_dark_hide_back	seen=0 then=0 seen=1 end=1 shows=2 places=0 answer=18 error=beef left=0
+Window/thr_last_dark_hide_back_in	seen=0 then=0 seen=1 end=1 shows=2 places=0 answer=18 error=beef left=1
+Window/thr_last_parent_dark_back	seen=1 then=18 seen=0 end=0 shows=3 places=2 answer=dad error=beef left=0
+Window/thr_last_parent_dark_back_in	seen=1 then=18 seen=0 end=0 shows=3 places=2 answer=dad error=beef left=1
 Window/thr_ends_hide	answer=18 error=beef
 Window/thr_ends_hidden	answer=18 error=beef
 Window/thr_ends_hide_late	answer=18 error=beef

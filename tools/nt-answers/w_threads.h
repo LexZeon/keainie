@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT
  * 两条线程之间的细处（里程碑 M9）：头一个窗口调用就投给自己；一批窗口里头一个没了；线程没了、子窗口留下的那块；
- * 别的线程摆、显示、改样式时窗口过程调 ReplyMessage；SendMessageTimeout 等的时候对面没了、时间给 0；什么时候算没响应。
+ * 前台窗口没了换给谁；别的线程摆、显示、改样式时窗口过程调 ReplyMessage；SendMessageTimeout 等的时候对面没了、时间给 0；什么时候算没响应。
  * 文档「PostMessageW」「DeferWindowPos」「ExitThread」「ReplyMessage」「SendMessageTimeoutW」「IsHungAppWindow」。
  * window.c 在 probe_owner() 以后调 probe_threads()。 */
 #define XT_SLOW (WM_APP + 0x391)  /* 忙 wp 毫秒，答 6 */
@@ -466,11 +466,15 @@ typedef struct {
     UINT at;       /* 哪条消息的第几条里先答（或者结束线程）；0 是还没轮到做就结束了 */
     int nth;
     int seen;      /* XL_BOX 一开始就看得见 */
+    int back;      /* 回来了、对面还没从那条消息回来，接着做什么 */
 } XL_CASE;
+
+/* 反着再来一次；反着再来一次，对面在那条消息里照样做别人发来的；把看不见的父窗口显示出来，对面也一样 */
+enum { XL_BACK = 1, XL_BACK_IN, XL_LIT_IN };
 
 static HWND xl_w[XL_COUNT];
 static HANDLE xl_ready, xl_back;
-static int xl_nth, xl_seen, xl_exits, xl_waited;
+static int xl_nth, xl_seen, xl_exits, xl_waited, xl_serves, xl_shows, xl_places;
 static UINT xl_at;
 static HWND xl_who;
 
@@ -478,10 +482,19 @@ static LRESULT CALLBACK xl_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 {
     if (m == XT_SLOW) { Sleep((DWORD)wp); return 6; }
     if (m == XT_EXIT) ExitThread(9);
+    if (w == xl_who) xl_shows += m == WM_SHOWWINDOW, xl_places += m == WM_WINDOWPOSCHANGING;
     if (xl_at && w == xl_who && m == xl_at && --xl_nth == 0) {
         if (xl_exits) ExitThread(9);
         ReplyMessage(7);
-        xl_waited = WaitForSingleObject(xl_back, 500) == WAIT_OBJECT_0;
+        if (xl_serves) {
+            DWORD r;
+            MSG in;
+            while ((r = MsgWaitForMultipleObjects(1, &xl_back, FALSE, 500, QS_SENDMESSAGE)) == WAIT_OBJECT_0 + 1)
+                PeekMessageW(&in, NULL, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+            xl_waited = r == WAIT_OBJECT_0;
+        } else {
+            xl_waited = WaitForSingleObject(xl_back, 500) == WAIT_OBJECT_0;
+        }
     }
     return DefWindowProcW(w, m, wp, lp);
 }
@@ -546,6 +559,21 @@ static const char *xl_name(LONG_PTR r)
     return text;
 }
 
+static int xl_shown(void) { return (GetWindowLongW(xl_who, GWL_STYLE) & WS_VISIBLE) != 0; }
+
+/* 发的人回来了，对面还在那条消息里：这时的样式；接着再做一样，答什么、样式；对面回来以后的样式；它一共收到几条 WM_SHOWWINDOW、
+ * WM_WINDOWPOSCHANGING */
+static void xl_go_on(const XL_CASE *c)
+{
+    LONG_PTR r;
+    xt_note(&xt_line, "seen=%d ", xl_shown());
+    r = c->back == XL_LIT_IN ? ShowWindow(xl_w[XL_DARK], SW_SHOWNA) : ShowWindow(xl_who, c->what == XL_HIDE ? SW_SHOW : SW_HIDE);
+    xt_note(&xt_line, "then=%s seen=%d ", xl_name(r), xl_shown());
+    SetEvent(xl_back);
+    SendMessageW(xl_w[XL_BOX2], WM_NULL, 0, 0);
+    xt_note(&xt_line, "end=%d shows=%d places=%d ", xl_shown(), xl_shows, xl_places);
+}
+
 /* `exits`：不是先答，是结束自己的线程。left：对面还没从那条消息回来，发的人就走了 */
 static void xl_ask(const XL_CASE *c, int exits)
 {
@@ -561,6 +589,8 @@ static void xl_ask(const XL_CASE *c, int exits)
     xl_waited = -1;
     xl_exits = exits;
     xl_who = xl_w[c->who];
+    xl_serves = c->back >= XL_BACK_IN;
+    xl_shows = xl_places = 0;
     xl_nth = c->nth;
     xl_at = c->at;
     if (!c->at) {
@@ -570,6 +600,7 @@ static void xl_ask(const XL_CASE *c, int exits)
     SetLastError(0xBEEF);
     r = xl_do(c->what);
     error = GetLastError();
+    if (c->back) xl_go_on(c);
     SetEvent(xl_back);
     if (!exits) PostThreadMessageW(id, WM_QUIT, 0, 0);
     if (WaitForSingleObject(t, 5000)) xt_note(&xt_line, " stuck");
@@ -608,6 +639,13 @@ static void xt_last_ones(void)
         {"last_still_limits", XL_STILL, XL_FRAME, WM_GETMINMAXINFO, 1, 0},
         {"last_moves_limits", XL_MOVES, XL_FRAME, WM_GETMINMAXINFO, 1, 0},
         {"last_style", XL_STYLE, XL_BOX, WM_STYLECHANGED, 1, 0},
+        {"last_dark_show_back", XL_LIGHT, XL_DARK_HIDDEN, WM_SHOWWINDOW, 1, 0, XL_BACK},
+        {"last_dark_show_back_in", XL_LIGHT, XL_DARK_HIDDEN, WM_SHOWWINDOW, 1, 0, XL_BACK_IN},
+        {"last_dark_show_lit", XL_LIGHT, XL_DARK_HIDDEN, WM_SHOWWINDOW, 1, 0, XL_LIT_IN},
+        {"last_dark_hide_back", XL_HIDE, XL_DARK_SEEN, WM_SHOWWINDOW, 1, 0, XL_BACK},
+        {"last_dark_hide_back_in", XL_HIDE, XL_DARK_SEEN, WM_SHOWWINDOW, 1, 0, XL_BACK_IN},
+        {"last_parent_dark_back", XL_TO_DARK, XL_KID, WM_SHOWWINDOW, 2, 0, XL_BACK},
+        {"last_parent_dark_back_in", XL_TO_DARK, XL_KID, WM_SHOWWINDOW, 2, 0, XL_BACK_IN},
     };
     static const XL_CASE ends[] = {
         {"ends_hide", XL_HIDE, XL_BOX, WM_SHOWWINDOW, 1, 1},
@@ -645,7 +683,7 @@ static void xt_last_ones(void)
 
 /* ---- 线程没了，前台窗口是它的 ---- */
 
-enum { XF_FREE, XF_OWNED, XF_OWNED_BELOW, XF_FREE_TWO, XF_DISABLED, XF_BEHIND, XF_HELD };
+enum { XF_FREE, XF_OWNED, XF_OWNED_BELOW, XF_FREE_TWO, XF_DISABLED, XF_BEHIND, XF_HELD, XF_UP, XF_UP_TOP };
 
 static HWND xf_main, xf_other, xf_pop;
 static DWORD xf_gone;
@@ -685,6 +723,14 @@ static DWORD WINAPI xf_leaves(void *how)
     return 0;
 }
 
+/* main 和 other 哪个在上面 */
+static const char *xf_upper(void)
+{
+    HWND w = GetTopWindow(NULL);
+    while (w && w != xf_main && w != xf_other) w = GetWindow(w, GW_HWNDNEXT);
+    return xf_name(w);
+}
+
 static void xf_ask(const char *name, int how)
 {
     INPUT in[2] = {{0}};
@@ -706,12 +752,25 @@ static void xf_ask(const char *name, int how)
     t = CreateThread(NULL, 0, xf_leaves, (void *)(INT_PTR)how, 0, NULL);
     while (WaitForSingleObject(xt_busy, 0) == WAIT_TIMEOUT) xt_pump(5);
     xt_pump(100);
+    if (how == XF_UP || how == XF_UP_TOP) {
+        /* 接班的在后台建、在后台就激活着，标题栏是没激活的样子；一种让 main 再盖住它 */
+        xf_other = xt_window(WS_POPUP, 40, 40, 200, 180, NULL);
+        SetWindowLongPtrW(xf_other, GWLP_WNDPROC, (LONG_PTR)xf_proc);
+        xt_on = 1;
+        ShowWindow(xf_other, SW_SHOW);
+        xt_on = 0;
+        xt_note(&xt_line, " | ");
+        if (how == XF_UP) SetWindowPos(xf_main, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+        xt_pump(50);
+        xt_note(&xt_line, "active=%s top=%s ", xf_name(GetActiveWindow()), xf_upper());
+    }
     xt_note(&xt_line, "front=%s", xf_name(GetForegroundWindow()));
     xt_on = 1;
     SetEvent(xt_done);
     while (WaitForSingleObject(t, 0) == WAIT_TIMEOUT) xt_pump(5);
     xt_pump(150);
     xt_note(&xt_line, " | front=%s active=%s focus=%s |", xf_name(GetForegroundWindow()), xf_name(GetActiveWindow()), xf_name(GetFocus()));
+    if (how == XF_UP || how == XF_UP_TOP) xt_note(&xt_line, " top=%s |", xf_upper());
     in[0].type = in[1].type = INPUT_KEYBOARD;
     in[0].ki.wVk = in[1].ki.wVk = VK_F13;
     in[1].ki.dwFlags = KEYEVENTF_KEYUP;
@@ -725,6 +784,314 @@ static void xf_ask(const char *name, int how)
     xt_print(name);
 }
 
+/* 两条线程各有窗口，前台在头一条的窗口上，第二条的比主线程的后激活过。两条一起收工（或者头一条收工的时候第二条正在销毁它的），
+ * 收得有快有慢，错开的时候一回回不同：主线程的窗口还在，前台最后总要交到它手上，键盘按得到。答没交到的有几回 */
+#ifndef XF_ROUNDS
+#define XF_ROUNDS 8
+#endif
+enum { XF_MANY = 8 };
+
+static HANDLE xf_go, xf_up;
+static int xf_dying;
+static volatile LONG xf_delay;
+
+static void xf_spin(LONG us)
+{
+    LARGE_INTEGER f, from, now;
+    QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&from);
+    do QueryPerformanceCounter(&now); while ((now.QuadPart - from.QuadPart) * 1000000 < us * f.QuadPart);
+}
+
+static DWORD WINAPI xf_second(void *unused)
+{
+    HWND w[XF_MANY];
+    MSG m;
+    int i;
+    (void)unused;
+    for (i = 0; i < XF_MANY; i++) w[i] = xt_window(WS_POPUP | (i ? WS_VISIBLE : 0), 60 + i, 60 + i, 80, 70, NULL);
+    ShowWindow(w[0], SW_SHOW);
+    SetForegroundWindow(w[0]);
+    while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+    SetWindowPos(w[0], HWND_BOTTOM, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+    SetEvent(xf_up);
+    WaitForSingleObject(xf_go, 5000);
+    if (xf_delay > 0) xf_spin(xf_delay);
+    if (xf_dying) DestroyWindow(w[0]);
+    return 0;
+}
+
+static DWORD WINAPI xf_first(void *unused)
+{
+    HWND w = xt_window(WS_POPUP, 60, 60, 80, 70, NULL);
+    MSG m;
+    (void)unused;
+    ShowWindow(w, SW_SHOW);
+    SetForegroundWindow(w);
+    while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+    SetEvent(xf_up);
+    WaitForSingleObject(xf_go, 5000);
+    if (xf_delay < 0) xf_spin(-xf_delay);
+    return 0;
+}
+
+static void xf_race(const char *name, int dying)
+{
+    int i, k, lost = 0, dead = 0, deaf = 0;
+    xt_on = 0;
+    xf_dying = dying;
+    xf_go = CreateEventW(NULL, TRUE, FALSE, NULL);
+    xf_up = CreateEventW(NULL, FALSE, FALSE, NULL);
+    xf_other = xf_pop = NULL;
+    xf_main = xt_window(WS_POPUP, 10, 10, 200, 180, NULL);
+    ShowWindow(xf_main, SW_SHOW);
+    for (i = 0; i < XF_ROUNDS; i++) {
+        INPUT in = {0};
+        HANDLE t[2];
+        HWND front;
+        SetForegroundWindow(xf_main);
+        xt_pump(2);
+        ResetEvent(xf_go);
+        for (k = 0; k < 2; k++) {
+            t[k] = CreateThread(NULL, 0, k ? xf_first : xf_second, NULL, 0, NULL);
+            while (WaitForSingleObject(xf_up, 0) == WAIT_TIMEOUT) xt_pump(1);
+        }
+        xt_pump(2);
+        xf_delay = (i % 12 - 4) * 40;
+        SetEvent(xf_go);
+        for (k = 0; k < 2; k++) {
+            while (WaitForSingleObject(t[k], 0) == WAIT_TIMEOUT) xt_pump(1);
+            CloseHandle(t[k]);
+        }
+        xt_pump(5);
+        front = GetForegroundWindow();
+        if (!front) lost++;
+        else if (front != xf_main) dead++;
+        in.type = INPUT_KEYBOARD;
+        in.ki.wVk = VK_F13;
+        SendInput(1, &in, sizeof(INPUT));
+        in.ki.dwFlags = KEYEVENTF_KEYUP;
+        SendInput(1, &in, sizeof(INPUT));
+        xt_pump(2);
+        if (GetFocus() != xf_main) deaf++;
+    }
+    DestroyWindow(xf_main);
+    xt_pump(20);
+    CloseHandle(xf_go);
+    CloseHandle(xf_up);
+    xt_note(&xt_line, "none=%d else=%d no_focus=%d", lost, dead, deaf);
+    xt_print(name);
+}
+
+/* 前台窗口没了换给谁。A、B 是主线程的，C、D 是第三条线程的，p 是前台那条线程的。line 是没以前从上往下怎么摆。acts 从头做起：
+ * 大写的 SetForegroundWindow，! 是第三条线程从此不取消息，p 是前台那条线程到前台来，小写的它自己的线程在后台激活它，1 2 3 禁用 A B C。
+ * how：x 线程直接结束，d 销毁，h 藏起来 */
+typedef struct { const char *name, *acts, *line; char how; } XN_CASE;
+
+static HWND xn_w[5];
+static HANDLE xn_up, xn_hold;
+static DWORD xn_third;
+
+static char xn_name(HWND w)
+{
+    int i;
+    for (i = 0; w && i < 5; i++) if (w == xn_w[i]) return "ABCDp"[i];
+    return w ? '?' : '0';
+}
+
+static HWND xn_of(char c) { return xn_w[c == 'p' ? 4 : (c | 32) - 'a']; }
+
+static void xn_wait(HANDLE h) { while (WaitForSingleObject(h, 0) == WAIT_TIMEOUT) xt_pump(1); }
+
+static DWORD WINAPI xn_far(void *unused)
+{
+    MSG m;
+    (void)unused;
+    xn_w[2] = xt_window(WS_POPUP, 70, 70, 80, 70, NULL);
+    xn_w[3] = xt_window(WS_POPUP, 80, 80, 80, 70, NULL);
+    ShowWindow(xn_w[2], SW_SHOW);
+    SetForegroundWindow(xn_w[2]); /* 到前台来的那一回先用掉，后面在后台激活的才留在后台 */
+    PeekMessageW(&m, NULL, 0, 0, PM_NOREMOVE);
+    SetEvent(xn_up);
+    while (GetMessageW(&m, NULL, 0, 0) > 0) {
+        if (m.message != WM_APP) { DispatchMessageW(&m); continue; }
+        if (m.lParam) {
+            ShowWindow((HWND)m.lParam, SW_SHOW);
+            SetActiveWindow((HWND)m.lParam);
+        }
+        SetEvent(xn_up);
+        if (!m.lParam) WaitForSingleObject(xn_hold, 5000);
+    }
+    return 0;
+}
+
+static DWORD WINAPI xn_front(void *how)
+{
+    const int h = (int)(INT_PTR)how;
+    MSG m;
+    xn_w[4] = xt_window(WS_POPUP, 60, 60, 80, 70, NULL);
+    ShowWindow(xn_w[4], SW_SHOW);
+    SetForegroundWindow(xn_w[4]);
+    while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+    SetEvent(xt_busy);
+    xn_wait(xt_done);
+    if (h == 'x') return 0;
+    if (h == 'd') DestroyWindow(xn_w[4]);
+    else ShowWindow(xn_w[4], SW_HIDE);
+    SetEvent(xt_busy);
+    xn_wait(xt_done);
+    return 0;
+}
+
+static void xn_ask(const XN_CASE *c)
+{
+    HANDLE t[2] = {0};
+    const char *s;
+    char order[8] = "";
+    HWND w;
+    const int busy = strchr(c->acts, '!') != NULL;
+    int i, n = 0;
+    memset(xn_w, 0, sizeof(xn_w));
+    for (i = 0; i < 2; i++) {
+        xn_w[i] = xt_window(WS_POPUP, 10 + 30 * i, 10 + 30 * i, 80, 70, NULL);
+        if (!strchr(c->acts, "ab"[i])) ShowWindow(xn_w[i], SW_SHOWNA);
+    }
+    t[0] = CreateThread(NULL, 0, xn_far, NULL, 0, &xn_third);
+    xn_wait(xn_up);
+    for (s = c->acts; *s; s++) {
+        if (*s >= 'A' && *s <= 'D') {
+            ShowWindow(xn_of(*s), SW_SHOWNA);
+            SetForegroundWindow(xn_of(*s));
+        } else if (*s == 'p') {
+            t[1] = CreateThread(NULL, 0, xn_front, (void *)(INT_PTR)c->how, 0, NULL);
+            xn_wait(xt_busy);
+        } else if (*s == '!' || *s == 'c' || *s == 'd') {
+            PostThreadMessageW(xn_third, WM_APP, 0, *s == '!' ? 0 : (LPARAM)xn_of(*s));
+            xn_wait(xn_up);
+        } else if (*s <= '3') {
+            EnableWindow(xn_w[*s - '1'], FALSE);
+        } else {
+            ShowWindow(xn_of(*s), SW_SHOW);
+            SetActiveWindow(xn_of(*s));
+        }
+        xt_pump(10);
+    }
+    for (s = c->line + 1; *s; s++) SetWindowPos(xn_of(*s), xn_of(s[-1]), 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | (busy ? SWP_ASYNCWINDOWPOS : 0));
+    xt_pump(20);
+    xt_note(&xt_line, "%c ", xn_name(GetForegroundWindow()));
+    for (w = GetTopWindow(NULL); w; w = GetWindow(w, GW_HWNDNEXT)) if (xn_name(w) != '?' && IsWindowVisible(w)) xt_note(&xt_line, "%c", xn_name(w));
+    xt_note(&xt_line, " | ");
+    SetEvent(xt_done);
+    if (c->how == 'x') xn_wait(t[1]);
+    else xn_wait(xt_busy);
+    xt_pump(30);
+    for (w = GetTopWindow(NULL); w; w = GetWindow(w, GW_HWNDNEXT)) if (xn_name(w) != '?' && IsWindowVisible(w)) order[n++] = xn_name(w);
+    xt_note(&xt_line, "front=%c active=%c order=%s", xn_name(GetForegroundWindow()), xn_name(GetActiveWindow()), order);
+    if (c->how != 'x') SetEvent(xt_done);
+    SetEvent(xn_hold);
+    PostThreadMessageW(xn_third, WM_QUIT, 0, 0);
+    for (i = 0; i < 2; i++) {
+        xn_wait(t[i]);
+        CloseHandle(t[i]);
+        DestroyWindow(xn_w[i]);
+    }
+    ResetEvent(xn_hold);
+    xt_pump(5);
+    xt_print(c->name);
+}
+
+/* 前台刚换到一个窗口手上，它的线程正忙、还没来得及知道，就把它销毁了（或者藏了）。前台是跟着线程没了换过来的，或者 SetForegroundWindow 换的 */
+static DWORD WINAPI xn_late(void *hides)
+{
+    MSG m;
+    xn_w[1] = xt_window(WS_POPUP, 80, 80, 80, 70, NULL);
+    ShowWindow(xn_w[1], SW_SHOW);
+    SetForegroundWindow(xn_w[1]);
+    while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+    SetEvent(xn_up);
+    xn_wait(xn_hold); /* 前台到 p 那里去，它知道 */
+    SetEvent(xn_up);
+    WaitForSingleObject(xn_hold, 5000);
+    if (hides) ShowWindow(xn_w[1], SW_HIDE);
+    else DestroyWindow(xn_w[1]);
+    SetEvent(xn_up);
+    WaitForSingleObject(xn_hold, 5000);
+    return 0;
+}
+
+static void xn_ask_late(const char *name, int set, int hides)
+{
+    HANDLE t[2];
+    int i;
+    memset(xn_w, 0, sizeof(xn_w));
+    xn_w[0] = xt_window(WS_POPUP, 10, 10, 200, 180, NULL);
+    ShowWindow(xn_w[0], SW_SHOW);
+    SetForegroundWindow(xn_w[0]);
+    t[0] = CreateThread(NULL, 0, xn_late, (void *)(INT_PTR)hides, 0, NULL);
+    xn_wait(xn_up);
+    t[1] = CreateThread(NULL, 0, xn_front, (void *)(INT_PTR)'x', 0, NULL);
+    xn_wait(xt_busy);
+    xt_pump(20);
+    SetEvent(xn_hold);
+    xn_wait(xn_up);
+    if (set) {
+        SetForegroundWindow(xn_w[1]);
+    } else {
+        SetEvent(xt_done);
+        xn_wait(t[1]);
+    }
+    xt_pump(20);
+    SetEvent(xn_hold);
+    xn_wait(xn_up);
+    xt_pump(30);
+    xt_note(&xt_line, "front=%c active=%c", xn_name(GetForegroundWindow()), xn_name(GetActiveWindow()));
+    if (set) SetEvent(xt_done);
+    SetEvent(xn_hold);
+    for (i = 0; i < 2; i++) {
+        xn_wait(t[i]);
+        CloseHandle(t[i]);
+    }
+    xt_pump(30);
+    xt_note(&xt_line, " | front=%c active=%c", xn_name(GetForegroundWindow()), xn_name(GetActiveWindow()));
+    DestroyWindow(xn_w[0]);
+    xt_pump(5);
+    xt_print(name);
+}
+
+static void xt_next(void)
+{
+    static const XN_CASE cases[] = {
+        {"front_next", "CAp", "pBCA", 'x'},
+        {"front_next_off", "CAp1", "pBCA", 'x'},
+        {"front_next_off_far", "CAp1", "pCBA", 'x'},
+        {"front_next_off_kill", "CAp1", "pBCA", 'd'},
+        {"front_next_off_hide", "CAp1", "BCpA", 'h'},
+        {"front_next_other", "BAp1", "pCBA", 'd'},
+        {"front_next_behind", "CApb", "pABC", 'x'},
+        {"front_next_behind_kill", "CApb", "CpBA", 'd'},
+        {"front_next_behind_hide", "CApb", "CpBA", 'h'},
+        {"front_next_far", "ACpb", "pBAC", 'x'},
+        {"front_next_far_hide", "ACpb", "pBAC", 'h'},
+        {"front_next_far_off", "ACp3", "pBAC", 'd'},
+        {"front_next_far_again", "ACpc", "pBAC", 'x'},
+        {"front_next_far_two", "ACpcd", "pABCD", 'x'},
+        {"front_next_two", "CApab", "pCBA", 'd'},
+        {"front_next_busy", "AC!p", "pBAC", 'x'},
+        {"front_next_busy_two", "ADC!p", "pABCD", 'x'},
+        {"front_next_busy_back", "DC!p", "pABDC", 'x'},
+        {"front_next_busy_low", "DAC!p", "pBADC", 'x'},
+    };
+    unsigned i;
+    xn_up = CreateEventW(NULL, FALSE, FALSE, NULL);
+    xn_hold = CreateEventW(NULL, FALSE, FALSE, NULL);
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) xn_ask(&cases[i]);
+    xn_ask_late("front_late_exit", 0, 0);
+    xn_ask_late("front_late_set", 1, 0);
+    xn_ask_late("front_late_hide", 0, 1);
+    CloseHandle(xn_up);
+    CloseHandle(xn_hold);
+}
+
 static void xt_fronts(void)
 {
     xf_ask("front_left", XF_FREE);
@@ -734,6 +1101,11 @@ static void xt_fronts(void)
     xf_ask("front_left_disabled", XF_DISABLED);
     xf_ask("front_left_behind", XF_BEHIND);
     xf_ask("front_left_held", XF_HELD);
+    xf_ask("front_left_up", XF_UP);
+    xf_ask("front_left_up_top", XF_UP_TOP);
+    xf_race("front_left_both", 0);
+    xf_race("front_left_dying", 1);
+    xt_next();
 }
 
 /* ---- 子窗口没了、藏了、挪了，露出来的谁画、什么时候画 ---- */
