@@ -1541,7 +1541,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             let access = PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION;
             process::check_is_this(&self.handles, a.handle(0), access)?;
-            self.memory.write(a.get(3), &self.space.query(a.get(1))?.bytes());
+            self.memory.write(a.get(3), &self.space.query_for_program(a.get(1))?.bytes());
             if a.get(5) != 0 {
                 self.memory.write(a.get(5), &(Information::SIZE as u64).to_ne_bytes());
             }

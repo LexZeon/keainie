@@ -516,7 +516,7 @@ mod tests {
         );
         assert!(mine.iter().all(|b| *b == 7));
         // 查着也不是空的
-        let info = space.query(at).unwrap();
+        let info = space.query_for_program(at).unwrap();
         assert_eq!((info.state, info.size >= GRANULARITY), (base_nt::space::MEM_RESERVE, true));
     }
 

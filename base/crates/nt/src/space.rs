@@ -1533,31 +1533,21 @@ impl<P: Pages> Space<P> {
         }
     }
 
-    /// `NtQueryVirtualMemory` 的 MemoryBasicInformation：从 `at` 那一页起，状态一样的有多长。
+    /// `at` 那一页起，状态一样的有多长，只看自己的表。底座自己用：Mac 自己的内存（底座的缓冲）表里没有，答空着
     pub fn query(&self, at: u64) -> Result<Information, Status> {
-        if at > HIGHEST {
-            return Err(Status::INVALID_PARAMETER);
-        }
-        let mut regions = self.lock();
-        let base = down(at, PAGE);
-        self.catch_up(&mut regions, base);
-        let Some((start, region)) = region_at(&regions, base) else {
-            let end = regions.range(base..).next().map_or(HIGHEST + 1, |(next, _)| *next);
-            let free = Information {
-                base,
-                allocation_base: 0,
-                allocation_protect: 0,
-                size: end - base,
-                state: MEM_FREE,
-                protect: PAGE_NOACCESS,
-                kind: 0,
-            };
+        self.look_up(at, |_, free| free)
+    }
+
+    /// `NtQueryVirtualMemory` 的 MemoryBasicInformation，答给程序的：同 [`Space::query`]，Mac 自己占着的答占着
+    pub fn query_for_program(&self, at: u64) -> Result<Information, Status> {
+        self.look_up(at, |regions, free| {
+            let (base, end) = (free.base, free.base + free.size);
             // Mac 的一页比 4 KB 大时，前后那块的头尾和空地同在一页里，那一页是它占的，不是 Mac 自己的
             let mac = self.pages.page_size();
             let shared = regions.range(..base).next_back().is_some_and(|(_, region)| region.end > down(base, mac));
             let from = if shared { up(base, mac) } else { base };
             let to = if end > HIGHEST { end } else { down(end, mac) };
-            return Ok(match self.mac_keeps(&(from..to.max(from))) {
+            match self.mac_keeps(&(from..to.max(from))) {
                 Some(mac) if mac.start > base => Information { size: mac.start - base, ..free },
                 Some(mac) => Information {
                     allocation_base: base,
@@ -1569,7 +1559,34 @@ impl<P: Pages> Space<P> {
                     ..free
                 },
                 None => free,
-            });
+            }
+        })
+    }
+
+    /// 查表；空着的交给 `free` 再看一眼
+    fn look_up(
+        &self,
+        at: u64,
+        free: impl FnOnce(&Regions<P::Source>, Information) -> Information,
+    ) -> Result<Information, Status> {
+        if at > HIGHEST {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let mut regions = self.lock();
+        let base = down(at, PAGE);
+        self.catch_up(&mut regions, base);
+        let Some((start, region)) = region_at(&regions, base) else {
+            let end = regions.range(base..).next().map_or(HIGHEST + 1, |(next, _)| *next);
+            let empty = Information {
+                base,
+                allocation_base: 0,
+                allocation_protect: 0,
+                size: end - base,
+                state: MEM_FREE,
+                protect: PAGE_NOACCESS,
+                kind: 0,
+            };
+            return Ok(free(&regions, empty));
         };
         let protect = region.protect_at(base);
         Ok(Information {
@@ -2489,7 +2506,7 @@ mod tests {
             MAC + 0x8_3000..MAC + 0x9_0000,
         ]);
         let seen = |at: u64| {
-            let info = s.query(at).unwrap();
+            let info = s.query_for_program(at).unwrap();
             (info.state, info.size, info.allocation_base)
         };
         assert_eq!(seen(MAC - 0x10_0000), (MEM_FREE, 0x10_0000, 0));
@@ -2506,6 +2523,8 @@ mod tests {
         }
         // 低处一直到上面 Mac 的那段以前都空着
         assert_eq!(seen(OWN.start), (MEM_FREE, MAC - OWN.start, 0));
+        // 底座自己查的只看表：它拿这个认出 Mac 那边的缓冲，答成占着就搬不了内存了
+        assert_eq!(s.query(MAC).unwrap().state, MEM_FREE);
         s.consistent();
     }
 
@@ -3271,7 +3290,7 @@ mod tests {
                 refused += u32::from(!ok);
                 s.consistent();
                 for page in pages(at..at + size + 2 * PAGE) {
-                    let got = s.query(page + 5).unwrap();
+                    let got = s.query_for_program(page + 5).unwrap();
                     let want = table.get(&page).copied();
                     assert_eq!(got.base, page);
                     assert_eq!((got.allocation_base, got.protect), want.unwrap_or((0, PAGE_NOACCESS)));
