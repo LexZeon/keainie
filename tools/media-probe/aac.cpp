@@ -1131,6 +1131,13 @@ static void seeks()
             for (unsigned i = 0; i < 12; i++) r.give(i >= 4 && i < 4 + many ? Bytes(20, 0xff) : s.raw[i], at(s, i), at(s, 1)), r.take();
             r.drain(), r.end(title), r.sound(title, 101), r.sound(title + "_after", 101, (4 + many + 2) * 2048);
         }
+    for (const char *name : { "mono", "stereo", "he" }) { // 连着坏十帧：一份比一份轻多少（fade_* 是每一份的响度）
+        const Stream &s = stream(name);
+        Session r;
+        r.start(in_of(s), MFAudioFormat_Float);
+        for (unsigned i = 0; i < 16; i++) r.give(i >= 4 && i < 14 ? Bytes(20, 0xff) : s.raw[i % s.raw.size()], at(s, i), at(s, 1)), r.take();
+        r.drain(), r.end(text("fade_%s", name)), r.sound(text("fade_%s", name), 101);
+    }
     // 头几帧没有 SBR，后面才有；反过来的
     static const struct { const char *name, *first, *then; } mixed[] = { { "mixed_lc_he", "r24000", "he_mono" }, { "mixed_he_lc", "he_mono", "r24000" }, { "mixed_lc_he2", "r22050", "he2" }, { "mixed_he2_lc", "he2", "r22050" } };
     for (const auto &m : mixed)

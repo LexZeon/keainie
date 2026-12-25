@@ -37,6 +37,15 @@ PLACES = [
     ("ADTS：长度的高两位不要", HEAD, "out.size = (data[3] & 3u) << 11 | ", "out.size = "),
     ("32 位：约定里夹了一个跟着位数走的数", BRIDGE, "uint64_t stream;   /* 出；0 是开不了 */", "uintptr_t stream;"),
     ("32 位：2 GB 以上的地址带着符号扩", DLL, "return (uint64_t)(uintptr_t)p;", "return (uint64_t)(intptr_t)p;"),
+    ("SBR：坏帧以后不把头补回来", UNIX, "if (s.lost) {", "if (false) {"),
+    ("SBR：冲掉以后还记着头", UNIX, "fresh(s), forget(s);", "fresh(s), s.lost = true;"),
+    ("SBR：没有 SBR 的好帧当成坏的", UNIX, "s.lost = true, frames = decode(s, data, bytes);", "s.lost = true;"),
+    ("SBR：只看头一帧有没有", DLL, "if (turned(frame, bytes)) {", "if (!checked && turned(frame, bytes)) {"),
+    ("SBR：带头的从有变成没有不认", DLL, "(kind != KAUD_LC && !headed)", "kind != KAUD_LC"),
+    ("改挑几个声道：不重新和流里的对", DLL, "restart(), checked = false;", "restart();"),
+    ("类工厂：有人拿着也不算", DLL, "AddRef() override { return (ULONG)InterlockedIncrement(&objects); }\n    ULONG STDMETHODCALLTYPE Release() override { return (ULONG)InterlockedDecrement(&objects); }", "AddRef() override { return 2; }\n    ULONG STDMETHODCALLTYPE Release() override { return 1; }"),
+    ("攒着的一串：搬到新地方时丢了剩下的", DLL, "if (size) memcpy(bigger, data, size);", "if (size) memset(bigger, 0, size);"),
+    ("攒着的一串：扔的时候多扔一个字节", DLL, "data += bytes, size -= bytes; }", "data += bytes + 1, size -= bytes + 1; }"),
 ]
 
 
