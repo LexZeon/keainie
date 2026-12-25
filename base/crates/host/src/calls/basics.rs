@@ -7,6 +7,9 @@ use super::*;
 use base_nt::handles::{CURRENT_PROCESS, CURRENT_THREAD};
 use base_nt::thread::Thread;
 
+/// `whom_to_open` 读出来的：给没给名字、句柄的属性、CLIENT_ID 里的进程号和线程号
+type ToOpen = (bool, HandleFlags, Option<(u64, u64)>);
+
 /// 文档「Process Security and Access Rights」
 const PROCESS_VM_WRITE: u32 = 0x20;
 /// 文档「Synchronization Object Security and Access Rights」：EVENT_QUERY_STATE（winnt.h 里是 1）
@@ -140,7 +143,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 「NtOpenProcess」「NtOpenThread」后两个参数，OBJECT_ATTRIBUTES 和 CLIENT_ID：给没给名字、句柄的属性、开谁。
     /// 名字的指针在 0x10、属性在 0x18；不给不行（attrs.c 的 `*_none`），头一格写的多长不看（`*_short`、`*_zero`）
-    pub(super) fn whom_to_open(&self, a: &Arguments) -> Result<(bool, HandleFlags, Option<(u64, u64)>), Status> {
+    pub(super) fn whom_to_open(&self, a: &Arguments) -> Result<ToOpen, Status> {
         let mut given = [0; 0x1c];
         if a.get(2) == 0 || !self.memory.read(a.get(2), &mut given) {
             return Err(Status::ACCESS_VIOLATION);
