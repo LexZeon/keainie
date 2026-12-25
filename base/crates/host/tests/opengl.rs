@@ -1,0 +1,384 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 底座的 OpenGL 驱动真的画几帧，从放上屏幕的那张画面里数像素（不开窗口，离屏的图层）。
+//! 扮 opengl32.so 从 `__wine_get_opengl_driver` 那张表里调；程序的 gl 函数直接用 OpenGL.framework 的，
+//! 和 opengl32.so 换好指针以后调的是同一个。没有显卡加速的机器（有的 CI）跳过、说一声。
+
+#![cfg(target_os = "macos")]
+
+use base_host::cocoa::offscreen::picture;
+use base_host::opengl::{driver, serve, Windows, VERSION};
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, MutexGuard, Once, PoisonError};
+use std::time::{Duration, Instant};
+
+#[link(name = "OpenGL", kind = "framework")]
+unsafe extern "C" {
+    fn CGLChoosePixelFormat(attributes: *const i32, format: *mut *mut c_void, count: *mut i32) -> i32;
+    fn CGLDestroyPixelFormat(format: *mut c_void) -> i32;
+    fn glBegin(mode: u32);
+    fn glBindFramebuffer(target: u32, name: u32);
+    fn glClear(mask: u32);
+    fn glClearColor(r: f32, g: f32, b: f32, a: f32);
+    fn glColor3ub(r: u8, g: u8, b: u8);
+    fn glDisable(what: u32);
+    fn glDrawBuffer(buffer: u32);
+    fn glEnable(what: u32);
+    fn glEnd();
+    fn glFlush();
+    fn glGenFramebuffers(count: i32, names: *mut u32);
+    fn glGetError() -> u32;
+    fn glGetIntegerv(name: u32, value: *mut i32);
+    fn glIsEnabled(what: u32) -> u8;
+    fn glReadPixels(x: i32, y: i32, width: i32, height: i32, format: u32, kind: u32, to: *mut c_void);
+    fn glRectf(x1: f32, y1: f32, x2: f32, y2: f32);
+    fn glScissor(x: i32, y: i32, width: i32, height: i32);
+    fn glVertex3f(x: f32, y: f32, z: f32);
+    fn glViewport(x: i32, y: i32, width: i32, height: i32);
+}
+// <OpenGL/gl.h>、<OpenGL/glext.h>
+const COLOR: u32 = 0x4000;
+const DEPTH: u32 = 0x100;
+const DEPTH_TEST: u32 = 0x0B71;
+const SCISSOR_TEST: u32 = 0x0C11;
+const FRAMEBUFFER: u32 = 0x8D40;
+const FRAMEBUFFER_BINDING: u32 = 0x8CA6;
+
+/// 假的窗口：DC 的号就是窗口句柄；多大写在表里，没有的就是没有这扇窗口
+struct Fake;
+static SIZES: Mutex<Option<HashMap<u32, (u32, u32)>>> = Mutex::new(None);
+static ERROR: AtomicU32 = AtomicU32::new(0);
+/// 这个号的 DC 是内存 DC
+const MEMORY_DC: u64 = 0x9999;
+
+fn sizes<R>(f: impl FnOnce(&mut HashMap<u32, (u32, u32)>) -> R) -> R {
+    f(SIZES.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_default())
+}
+
+impl Windows for Fake {
+    fn window_of(&self, hdc: u64) -> Option<Option<u32>> {
+        if hdc == MEMORY_DC {
+            return Some(None);
+        }
+        let hwnd = hdc as u32;
+        sizes(|all| all.contains_key(&hwnd)).then_some(Some(hwnd))
+    }
+    fn client_size(&self, hwnd: u32) -> Option<(u32, u32)> {
+        sizes(|all| all.get(&hwnd).copied())
+    }
+    fn set_last_error(&self, code: u32) {
+        ERROR.store(code, Ordering::Relaxed);
+    }
+}
+
+/// 表里的第几项，照 [`driver`] 填的次序
+fn entry(at: usize) -> usize {
+    let table = driver(VERSION).cast::<usize>();
+    assert!(!table.is_null());
+    // 安全：表有三千多项，一直在
+    unsafe { table.add(at).read() }
+}
+
+/// 一次只跑一条：上下文、错误码都是一个进程一份。没有加速的 OpenGL 答 None
+fn turn() -> Option<MutexGuard<'static, ()>> {
+    static ONE: Mutex<()> = Mutex::new(());
+    static READY: Once = Once::new();
+    let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    READY.call_once(|| {
+        // 安全：这个测试程序里头一件事，别的测试都在等锁，没有人同时在读环境变量
+        unsafe { std::env::set_var("KEAINIE_BASE_HEADLESS", "1") };
+        serve(Box::new(Fake));
+    });
+    let (mut format, mut count) = (std::ptr::null_mut(), 0);
+    // 安全：和驱动要的一样（2.1、有加速）；拿到的还回去
+    let status = unsafe { CGLChoosePixelFormat([99, 0x1000, 73, 72, 0].as_ptr(), &mut format, &mut count) };
+    if status != 0 || format.is_null() {
+        eprintln!("这台机器没有带加速的 OpenGL（{status}），跳过");
+        return None;
+    }
+    // 安全：上面刚拿的
+    unsafe { CGLDestroyPixelFormat(format) };
+    Some(one)
+}
+
+/// 一扇假窗口，和在它上面画的一个上下文（`struct wgl_context`，opengl32.so 分配的那块）
+struct Painter {
+    hwnd: u32,
+    context: Box<[u64; 16]>,
+}
+
+impl Painter {
+    fn new(hwnd: u32, size: (u32, u32), format: i32) -> Self {
+        sizes(|all| all.insert(hwnd, size));
+        let mut painter = Self { hwnd, context: Box::new([0; 16]) };
+        assert_eq!(painter.set_format(format), 1);
+        // 安全：参数照 `struct opengl_funcs` 的 p_wgl_context_reset、p_wglMakeCurrent
+        unsafe {
+            let reset: extern "C" fn(*mut u64, u64, *mut u64, *const i32) -> i32 = std::mem::transmute(entry(0));
+            let context = painter.context.as_mut_ptr();
+            assert_eq!(reset(context, hwnd.into(), std::ptr::null_mut(), std::ptr::null()), 1);
+            let current: extern "C" fn(u64, *mut u64) -> i32 = std::mem::transmute(entry(7));
+            assert_eq!(current(hwnd.into(), context), 1);
+            painter.bind_default();
+            glViewport(0, 0, size.0 as i32, size.1 as i32);
+        }
+        painter
+    }
+    /// `struct opengl_drawable` 里的一格：上下文的第 24 字节是画到哪（次序在 opengl.rs 的单元测试里核过）
+    fn drawable(&self, at: usize) -> u32 {
+        // 安全：设成当前的以后 draw 一直指着驱动的那一份
+        unsafe { (self.context[3] as *const u32).add(at).read() }
+    }
+    /// 程序绑 0 号帧缓冲时 opengl32.so 换成窗口的那一个（第 68 字节的 draw_fbo）
+    fn bind_default(&self) {
+        // 安全：上下文是当前的
+        unsafe { glBindFramebuffer(FRAMEBUFFER, self.drawable(17)) }
+    }
+    /// 程序调 glDrawBuffer 时 opengl32.so 换成的那一张：GL_FRONT_LEFT（0x400）起，第 72 字节的 buffer_map
+    fn draw_buffer(&self, buffer: u32) {
+        // 安全：同上
+        unsafe { glDrawBuffer(self.drawable(18 + (buffer - 0x400) as usize)) }
+    }
+    fn set_format(&self, number: i32) -> i32 {
+        // 安全：p_wglSetPixelFormat
+        let set: extern "C" fn(u64, i32, usize) -> i32 = unsafe { std::mem::transmute(entry(8)) };
+        set(self.hwnd.into(), number, 0)
+    }
+    /// opengl32.so 上屏以前把窗口的帧缓冲解绑，上完再绑回去；程序绑着自己的就不动
+    fn swap(&self) {
+        let mut bound = 0;
+        // 安全：p_wglSwapBuffers；上下文是当前的
+        unsafe {
+            glGetIntegerv(FRAMEBUFFER_BINDING, &mut bound);
+            let own = bound as u32 != self.drawable(17);
+            if !own {
+                glBindFramebuffer(FRAMEBUFFER, 0);
+            }
+            let swap: extern "C" fn(u64) -> i32 = std::mem::transmute(entry(10));
+            assert_eq!(swap(self.hwnd.into()), 1);
+            if !own {
+                self.bind_default();
+            }
+        }
+    }
+    /// 程序调 glFlush（flags 带 8）、glClear、glViewport（不带）以前 opengl32.so 先调的那个
+    fn flush(&mut self, present: bool) {
+        // 安全：p_wgl_context_flush
+        unsafe {
+            let flush: extern "C" fn(*mut u64, Option<unsafe extern "C" fn()>, u32) -> i32 =
+                std::mem::transmute(entry(1));
+            assert_eq!(flush(self.context.as_mut_ptr(), Some(glFlush), if present { 8 } else { 0 }), 1);
+        }
+    }
+    fn resize(&mut self, size: (u32, u32)) {
+        sizes(|all| all.insert(self.hwnd, size));
+        self.flush(false);
+    }
+    /// 屏幕上那一张数出来每种颜色几个像素。交给显卡的画完要一小会儿：等到 `want`（宽、高、颜色和个数），
+    /// 两秒还不对的，照最后看到的报
+    fn shows(&self, want: (usize, usize, &[(u32, usize)]), at: &[(usize, usize, u32)]) {
+        let end = Instant::now() + Duration::from_secs(2);
+        let mut seen;
+        loop {
+            seen = picture(self.hwnd).map(|(width, height, pixels)| {
+                let mut colors = HashMap::<u32, usize>::new();
+                pixels.iter().for_each(|&p| *colors.entry(p).or_default() += 1);
+                let mut colors: Vec<_> = colors.into_iter().collect();
+                colors.sort_unstable();
+                let points = at.iter().filter(|(x, y, _)| *x < width && *y < height);
+                (width, height, colors, points.map(|&(x, y, _)| (x, y, pixels[y * width + x])).collect::<Vec<_>>())
+            });
+            let mut colors = want.2.to_vec();
+            colors.sort_unstable();
+            if seen == Some((want.0, want.1, colors, at.to_vec())) {
+                return;
+            }
+            if Instant::now() > end {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("要 {want:x?} {at:x?}，屏幕上是 {seen:x?}");
+    }
+}
+
+impl Drop for Painter {
+    fn drop(&mut self) {
+        // 安全：同 new；hdc 是 0 的 reset 拆掉上下文
+        unsafe {
+            let current: extern "C" fn(u64, *mut u64) -> i32 = std::mem::transmute(entry(7));
+            current(0, std::ptr::null_mut());
+            let reset: extern "C" fn(*mut u64, u64, *mut u64, *const i32) -> i32 = std::mem::transmute(entry(0));
+            reset(self.context.as_mut_ptr(), 0, std::ptr::null_mut(), std::ptr::null());
+        }
+        sizes(|all| all.remove(&self.hwnd));
+    }
+}
+
+/// 0x00RRGGBB 清屏。安全：有当前的上下文
+unsafe fn clear(color: u32) {
+    let part = |shift: u32| (color >> shift & 0xff) as f32 / 255.0;
+    glClearColor(part(16), part(8), part(0), 1.0);
+    glClear(COLOR | DEPTH);
+}
+
+/// OpenGL 的第一行在下面，屏幕的在上面；红和蓝不对调；程序的剪裁只管它自己画，不管上屏
+#[test]
+fn a_frame_is_shown_the_right_way_up_with_its_colors() {
+    let Some(_one) = turn() else { return };
+    let painter = Painter::new(0x101, (64, 48), 1);
+    // 安全：上下文是当前的
+    unsafe {
+        clear(0x33_66_99);
+        glEnable(SCISSOR_TEST);
+        glScissor(0, 0, 16, 12);
+        clear(0xff_80_00);
+        painter.swap();
+        assert_eq!(glIsEnabled(SCISSOR_TEST), 1, "程序开着的剪裁还开着");
+        glDisable(SCISSOR_TEST);
+        assert_eq!(glGetError(), 0);
+    }
+    let corners = [(0, 0, 0x33_66_99), (0, 47, 0xff_80_00), (15, 36, 0xff_80_00), (16, 36, 0x33_66_99)];
+    painter.shows((64, 48, &[(0x33_66_99, 64 * 48 - 16 * 12), (0xff_80_00, 16 * 12)]), &corners);
+}
+
+/// 固定功能的三角形；远的后画、开着深度比较，盖不住近的（窗口的帧缓冲真有深度）
+#[test]
+fn nearer_shapes_stay_in_front() {
+    let Some(_one) = turn() else { return };
+    let painter = Painter::new(0x102, (64, 64), 1);
+    // 安全：同上
+    unsafe {
+        clear(0);
+        glEnable(DEPTH_TEST);
+        glColor3ub(0, 255, 0);
+        glBegin(4);
+        for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            glVertex3f(x * 0.5, y * 0.5, -0.5);
+        }
+        glEnd();
+        // glRectf 画在 z = 0：比上面的远
+        glColor3ub(255, 0, 255);
+        glRectf(-1.0, -1.0, 1.0, 1.0);
+        painter.swap();
+        assert_eq!(glGetError(), 0);
+    }
+    let green = 32 * 32;
+    painter.shows((64, 64, &[(0x00_ff_00, green), (0xff_00_ff, 64 * 64 - green)]), &[(32, 32, 0x00_ff_00)]);
+}
+
+/// 上屏以后背面还是原来那样（PFD_SWAP_COPY），程序绑着的帧缓冲对象还绑着
+#[test]
+fn a_swap_leaves_the_back_buffer_and_the_bindings_alone() {
+    let Some(_one) = turn() else { return };
+    let painter = Painter::new(0x103, (32, 32), 1);
+    // 安全：同上
+    unsafe {
+        clear(0x10_20_30);
+        painter.swap();
+        let mut pixel = 0u32;
+        glReadPixels(5, 5, 1, 1, 0x80E1, 0x8367, (&raw mut pixel).cast());
+        assert_eq!(pixel & 0xff_ffff, 0x10_20_30);
+        let (mut own, mut bound) = (0, 0);
+        glGenFramebuffers(1, &mut own);
+        glBindFramebuffer(FRAMEBUFFER, own);
+        painter.swap();
+        glGetIntegerv(FRAMEBUFFER_BINDING, &mut bound);
+        assert_eq!(bound as u32, own);
+    }
+    painter.shows((32, 32, &[(0x10_20_30, 32 * 32)]), &[]);
+}
+
+/// 窗口改了大小，下一帧就是新的大小、画得满；最小化（客户区 0×0）时照样画、不出错，还原以后画面是对的
+#[test]
+fn frames_follow_the_size_of_the_window() {
+    let Some(_one) = turn() else { return };
+    let mut painter = Painter::new(0x104, (40, 30), 1);
+    let frame = |painter: &Painter, color: u32| {
+        // 安全：同上
+        unsafe {
+            clear(color);
+            assert_eq!(glGetError(), 0);
+        }
+        painter.swap();
+    };
+    frame(&painter, 0x11_22_33);
+    painter.shows((40, 30, &[(0x11_22_33, 1200)]), &[]);
+    painter.resize((100, 20));
+    frame(&painter, 0x44_55_66);
+    painter.shows((100, 20, &[(0x44_55_66, 2000)]), &[(99, 19, 0x44_55_66)]);
+    painter.resize((0, 0));
+    frame(&painter, 0x77_77_77);
+    painter.resize((40, 30));
+    for _ in 0..5 {
+        frame(&painter, 0x99_aa_bb);
+    }
+    painter.shows((40, 30, &[(0x99_aa_bb, 1200)]), &[(39, 29, 0x99_aa_bb)]);
+}
+
+/// 没有背面的格式：glFlush 就上屏，SwapBuffers 什么也不做（文档「SwapBuffers」）
+#[test]
+fn a_single_buffer_is_shown_when_it_is_flushed() {
+    let Some(_one) = turn() else { return };
+    let mut painter = Painter::new(0x105, (24, 24), 9);
+    // 安全：同上
+    unsafe { clear(0xaa_bb_cc) };
+    painter.swap();
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(picture(0x105), None);
+    painter.flush(true);
+    painter.shows((24, 24, &[(0xaa_bb_cc, 576)]), &[]);
+}
+
+/// 有背面的程序也能直接画正面（GL_FRONT）：冲的时候上屏，背面那张不受影响，换上来还是它自己的颜色
+#[test]
+fn drawing_on_the_front_does_not_touch_the_back() {
+    const FRONT: u32 = 0x404;
+    const BACK: u32 = 0x405;
+    let Some(_one) = turn() else { return };
+    let mut painter = Painter::new(0x108, (20, 10), 1);
+    // 安全：同上
+    unsafe {
+        clear(0x00_00_ff);
+        painter.draw_buffer(FRONT);
+        clear(0xff_00_00);
+        painter.flush(true);
+    }
+    painter.shows((20, 10, &[(0xff_00_00, 200)]), &[]);
+    painter.draw_buffer(BACK);
+    painter.swap();
+    painter.shows((20, 10, &[(0x00_00_ff, 200)]), &[]);
+}
+
+/// 一扇窗口只能设一次像素格式；内存 DC、不是 DC 的、没有的格式照文档的错误码
+#[test]
+fn pixel_formats_are_set_once() {
+    let Some(_one) = turn() else { return };
+    let painter = Painter::new(0x106, (8, 8), 2);
+    assert_eq!((painter.set_format(2), painter.set_format(3)), (1, 0));
+    assert_eq!(ERROR.swap(0, Ordering::Relaxed), 2000);
+    // 安全：p_wglSetPixelFormat
+    let set: extern "C" fn(u64, i32, usize) -> i32 = unsafe { std::mem::transmute(entry(8)) };
+    let try_one = |hdc: u64, number: i32| (set(hdc, number, 0), ERROR.swap(0, Ordering::Relaxed));
+    assert_eq!(try_one(MEMORY_DC, 1), (0, 2000));
+    assert_eq!(try_one(0x7777, 1), (0, 6));
+    assert_eq!(try_one(0x106, 99), (0, 2000));
+}
+
+/// 显卡是哪家的、显存多少照 Metal 说的答，没做的几样答「问不到」（WGL_WINE_query_renderer）
+#[test]
+fn the_renderer_is_the_real_one() {
+    let Some(_one) = turn() else { return };
+    let _painter = Painter::new(0x107, (8, 8), 1);
+    // 安全：p_wglQueryCurrentRendererIntegerWINE
+    let query: extern "C" fn(u32, *mut u32) -> i32 = unsafe { std::mem::transmute(entry(27)) };
+    let ask = |what: u32| {
+        let mut value = 0xdead_beef;
+        (query(what, &mut value) != 0).then_some(value)
+    };
+    let megabytes = (base_host::gpu::gpu().memory >> 20) as u32;
+    assert!(megabytes > 0);
+    assert_eq!((ask(0x8183), ask(0x8184), ask(0x8187)), (Some(0x106B), Some(0), Some(megabytes)));
+    assert_eq!((ask(0x8185), ask(0x1234)), (None, None));
+}
