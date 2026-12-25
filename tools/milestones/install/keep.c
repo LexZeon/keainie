@@ -797,6 +797,25 @@ int main(int argc, char **argv)
             remove_tree(folder);
         }
     }
+    for (int fails = 0; wanted(18) && fails < 2; fails++) {
+        // 给了 links= 的，那里摆好了「成」「不成」两个夹，各有一个链接 solo.ini，指着「成的」「不成的」里同名的；没给就自己建
+        wchar_t base[MAX_PATH] = ROOT, folder[MAX_PATH], real[MAX_PATH], path[MAX_PATH], properties[MAX_PATH + 100];
+        begin(fails ? L"十八、用户的 ini 是链接，装到一半不成" : L"十八、用户的 ini 是链接", FALSE);
+        if (links_given) MultiByteToWideChar(CP_UTF8, 0, links_given, -1, base, MAX_PATH);
+        swprintf(folder, MAX_PATH, L"%ls\\%ls", base, fails ? L"不成" : L"成");
+        swprintf(real, MAX_PATH, L"%ls的", folder);
+        CreateDirectoryW(folder, NULL);
+        CreateDirectoryW(real, NULL);
+        swprintf(path, MAX_PATH, L"%ls\\solo.ini", folder);
+        wcscat(real, L"\\solo.ini");
+        put(real, "[S]\r\nK=user\r\nOther=user\r\n");
+        if (!links_given && !CreateSymbolicLinkW(path, real, 0)) line(L"  建不了链接 %lu", GetLastError());
+        swprintf(properties, MAX_PATH + 100, L"REBOOT=ReallySuppress INSTALLDIR=\"%ls\"%ls", folder, fails ? L" FAIL=1" : L"");
+        install(L"装", 1, properties, NEVER);
+        look(L"solo.ini", path);
+        look(L"真的那份", real);
+        line(L"  收着旧文件 %d 份", kept(L"C:"));
+    }
     begin(L"收拾", FALSE);
     remove_tree(ROOT);
     line(L"答完");

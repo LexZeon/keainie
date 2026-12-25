@@ -853,5 +853,15 @@
 装：答 1603
   a.txt：「user a」 只读
   收着旧文件 0 份
+十八、用户的 ini 是链接
+装：答 0
+  solo.ini：「[S]//K=package 1//Other=user//」 链接
+  真的那份：「[S]//K=package 1//Other=user//」
+  收着旧文件 0 份
+十八、用户的 ini 是链接，装到一半不成
+装：答 1603
+  solo.ini：「[S]//Other=user//K=user//」 链接
+  真的那份：「[S]//Other=user//K=user//」
+  收着旧文件 0 份
 收拾
 答完

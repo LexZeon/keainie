@@ -72,6 +72,9 @@ a version that was modified after it was created ("Default File Versioning").
 A file that cannot be moved to \Config.Msi is copied there once. It was tried
 a thousand times, and each try left a copy.
 
+An .ini file is written back in place, because its name can be a link to a file
+somewhere else.
+
 Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 ---
 --- a/dlls/msi/Makefile.in
@@ -2457,7 +2460,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      case MSIRUNMODE_ROLLBACK:
 --- a/dlls/msi/journal.c
 +++ b/dlls/msi/journal.c
-@@ -0,0 +1,751 @@
+@@ -0,0 +1,766 @@
 +/*
 + * What an installation has changed, to put it back when it fails or is cancelled
 + *
@@ -2526,6 +2529,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +    struct list entry;
 +    enum change change;
 +    BOOL plain;       /* no redirection of system32 */
++    BOOL copied;      /* the contents stayed where they were, to be changed there */
 +    DWORD number;     /* attributes, or the type of a value */
 +    DWORD size;
 +    BYTE *data;
@@ -2694,6 +2698,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +        return FALSE;
 +    }
 +    note->plain = is_plain( package );
++    note->copied = copy;
 +    note->number = attrs;
 +    TRACE( "%s is kept as %s\n", debugstr_w(path), debugstr_w(backup) );
 +    return TRUE;
@@ -3056,6 +3061,18 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +    return TRUE;
 +}
 +
++/* The contents were changed where they are, so they go back there: the name may be a link to a file somewhere else. */
++static BOOL write_back( const WCHAR *from, const WCHAR *to )
++{
++    DWORD attrs = GetFileAttributesW( to );
++
++    if (attrs == INVALID_FILE_ATTRIBUTES) return FALSE;
++    if (attrs & FILE_ATTRIBUTE_READONLY) SetFileAttributesW( to, FILE_ATTRIBUTE_NORMAL );
++    if (!CopyFileW( from, to, FALSE )) return FALSE;
++    delete_file( from );
++    return TRUE;
++}
++
 +static void delete_empty_key( const WCHAR *path )
 +{
 +    DWORD keys = 1, values = 1;
@@ -3098,7 +3115,8 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +        break;
 +    case NOTE_FILE_KEPT:
 +        WritePrivateProfileStringW( NULL, NULL, NULL, note->path ); /* it may be known by its old contents */
-+        if (bring_back( note->other, note->path )) SetFileAttributesW( note->path, note->number );
++        if ((note->copied && write_back( note->other, note->path )) || bring_back( note->other, note->path ))
++            SetFileAttributesW( note->path, note->number );
 +        else ERR( "%s is still at %s: %lu\n", debugstr_w(note->path), debugstr_w(note->other), GetLastError() );
 +        break;
 +    case NOTE_FILE_MOVED:
