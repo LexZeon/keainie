@@ -52,7 +52,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             pitch: lent.pitch,
         });
         let Some(bitmap) = made else { return Status::NO_MEMORY };
-        self.bitmaps().insert(bitmap & 0xffff, Held::default());
+        self.bitmaps().insert(bitmap & 0xffff, Held { handle: bitmap, ..Held::default() });
         if lent.bpp == 8 {
             let table =
                 colors.as_chunks::<4>().0.iter().map(|c| base_nt::dib::swap(u32::from_le_bytes(*c) & 0xff_ffff));

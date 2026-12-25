@@ -45,7 +45,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !dib.has_table() {
             return None;
         }
-        let kept = self.bitmaps().get(&dib.slot).and_then(|held| held.table.clone());
+        let kept = held_in(&mut self.bitmaps(), dib.handle).and_then(|held| held.table.clone());
         Some(kept.unwrap_or_else(|| std::sync::Arc::new(dib::system_table(dib.bpp))))
     }
 
@@ -59,12 +59,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 位图的颜色表换成 `table`
     pub(super) fn keep_table(&self, handle: u32, table: Table) {
-        self.bitmaps().entry(handle & 0xffff).or_default().table = Some(table);
+        if let Some(held) = held_in(&mut self.bitmaps(), handle) {
+            held.table = Some(table);
+        }
     }
 
     /// 新位图 `to` 用和 `from` 一样的颜色表
     pub(super) fn copy_table(&self, from: u32, to: u32) {
-        let table = self.bitmaps().get(&(from & 0xffff)).and_then(|held| held.table.clone());
+        let table = held_in(&mut self.bitmaps(), from).and_then(|held| held.table.clone());
         if let Some(table) = table {
             self.keep_table(to, table);
         }

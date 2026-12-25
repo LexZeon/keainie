@@ -493,15 +493,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let lift = if source.info.top_down { 0 } else { bounds.bottom - source.info.height };
         let r = Rect { left: 0, top: first + lift, right: source.info.width, bottom: end + lift };
         let visible = intersect(&r, &bounds);
-        if !is_empty(&visible) {
-            SCRATCH.with_borrow_mut(|pixels| {
+        let drawn = is_empty(&visible)
+            || SCRATCH.with_borrow_mut(|pixels| {
                 self.read_source(source, offset(&visible, 0, -lift), pixels);
                 self.edit(target, visible, |s, at| {
                     s.blt(at, pixels, 0, SRC_COPY);
-                });
+                })
             });
-        }
-        Status((end - first) as u32)
+        // 这会儿被别的线程删了的答 0，同一开头就没有的
+        Status(if drawn { (end - first) as u32 } else { 0 })
     }
 
     /// `NtGdiGetDIBitsInternal(DC, 位图, 起始扫描线, 几条, 像素, BITMAPINFO *, 颜色用法, 像素大小, 头大小)`（文档「GetDIBits」）：
@@ -601,7 +601,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let part = Rect { left: 0, top: first, right: w as i32, bottom: end };
         let mut line = vec![0u8; stride];
         let same = matches!(table, Some((_, true)));
-        self.read_pixels_into(if same { target.by_number() } else { target }, part, &mut pixels);
+        if !self.read_pixels_into(if same { target.by_number() } else { target }, part, &mut pixels) {
+            return Status(0);
+        }
         if let Some((table, false)) = &table {
             let mut matcher = dib::Matcher::new(table);
             pixels.iter_mut().for_each(|p| *p = matcher.index(*p));

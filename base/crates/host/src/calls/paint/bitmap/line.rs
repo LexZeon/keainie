@@ -171,7 +171,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     i += same;
                 }
             }
-            _ => self.edit(target, r, |s, _| plot.apply(s)),
+            _ => {
+                self.edit(target, r, |s, _| plot.apply(s));
+            }
         }
         if let Target::Canvas(top) = target {
             if !dc.painting {

@@ -46,6 +46,8 @@ pub(super) const STANDARD_MASKS: [u8; 12] = [0, 0, 0xff, 0, 0, 0xff, 0, 0, 0xff,
 /// 底座自己记着的一张位图：设备相关的位图有像素，DIB section 的像素在程序内存里（`surface` 是 None）
 #[derive(Default)]
 pub(super) struct Held {
+    /// 记的是哪一张（完整的句柄）：删掉以后同一格给了别的位图，拿以前问好的 [`Target`] 来的认得出不是它了
+    handle: u32,
     surface: Option<Surface>,
     /// SetBitmapDimensionEx 写着的多大（0.1 毫米，系统自己不用）
     pub(super) dimension: (i32, i32),
@@ -71,8 +73,8 @@ pub(super) struct Mapped {
 pub(super) enum Target {
     /// 顶层窗口客户区的画面
     Canvas(u32),
-    /// 底座存像素的位图（表里第几项）
-    Bitmap { slot: u32, width: i32, height: i32, mono: bool },
+    /// 底座存像素的位图（完整的句柄）。问好以后、画以前别的线程可能已经删了它：画的时候照句柄再认一遍（[`draw_in`]）
+    Bitmap { handle: u32, width: i32, height: i32, mono: bool },
     /// 像素在程序内存里的位图
     Dib(Dib),
     /// 屏幕，只读得了（[`Calls::screen_pixels`]：这个程序自己的窗口）；像素坐标就是屏幕坐标
@@ -102,8 +104,8 @@ pub(super) struct Dib {
     top_down: bool,
     /// 16、32 位的像素按什么掩码存（BI_RGB 的也填上：16 位 5-5-5、32 位标准的，ADR 0291）
     masks: [u32; 3],
-    /// 位图在表里第几项（颜色表跟着它）
-    slot: u32,
+    /// 位图的完整句柄（颜色表跟着它）
+    handle: u32,
     /// 有颜色表的，像素当号码读写，不换成颜色（[`table`]）
     by_number: bool,
 }
@@ -118,6 +120,41 @@ fn mono_pixel(p: u32) -> u32 {
     } else {
         0
     }
+}
+
+/// 完整句柄是 `handle` 的那张位图记着的；已经删了的（那一格空着，或者给了新的一张）答 None。库存的那张删不掉，头一回用到时才记
+pub(super) fn held_in(bitmaps: &mut HashMap<u32, Held>, handle: u32) -> Option<&mut Held> {
+    let slot = handle & 0xffff;
+    if handle & crate::wine::GDI_STOCK_FLAG != 0 {
+        return Some(bitmaps.entry(slot).or_insert_with(|| Held { handle, ..Held::default() }));
+    }
+    bitmaps.get_mut(&slot).filter(|held| held.handle == handle)
+}
+
+/// 在底座存像素的位图（[`Target::Bitmap`]）的 `r` 上画。问好画在哪以后被别的线程删了的不画，答 false：
+/// 真 Windows 对没了的位图答失败，不会画到顶了它那一格的新位图上（rv101 第 5 条）
+fn draw_in(
+    bitmaps: &mut HashMap<u32, Held>,
+    (handle, width, height, mono): (u32, i32, i32, bool),
+    r: Rect,
+    f: impl FnOnce(&mut Surface, Rect),
+) -> bool {
+    let Some(held) = held_in(bitmaps, handle) else { return false };
+    let surface = held.surface.get_or_insert_with(|| Surface::blank(width, height, 0));
+    // 重用次数只有 8 位，绕一圈又对上了的看大小
+    if (surface.width, surface.height) != (width, height) {
+        return false;
+    }
+    f(surface, r);
+    if mono {
+        let w = surface.width as usize;
+        for row in r.top as usize..r.bottom as usize {
+            for p in &mut surface.pixels[row * w + r.left as usize..row * w + r.right as usize] {
+                *p = mono_pixel(*p);
+            }
+        }
+    }
+    true
 }
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
@@ -156,11 +193,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 stride: if pitch == 0 { object.row_bytes() } else { pitch },
                 top_down,
                 masks,
-                slot: full & 0xffff,
+                handle: full,
                 by_number: false,
             })
         } else {
-            Target::Bitmap { slot: full & 0xffff, width, height, mono: bpp == 1 }
+            Target::Bitmap { handle: full, width, height, mono: bpp == 1 }
         };
         Some((target, bounds))
     }
@@ -226,8 +263,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.read_pixels(target, r)
     }
 
-    /// 同 [`Self::read_pixels`]，放进 `out`（先清空）
-    fn read_pixels_into(&self, target: Target, r: Rect, out: &mut Vec<u32>) {
+    /// 同 [`Self::read_pixels`]，放进 `out`（先清空）。位图已经被别的线程删了的读到的是黑的、答 false
+    fn read_pixels_into(&self, target: Target, r: Rect, out: &mut Vec<u32>) -> bool {
         let count = r.width().max(0) as usize * r.height().max(0) as usize;
         let blank = |out: &mut Vec<u32>, color| {
             out.clear();
@@ -243,41 +280,35 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     None => blank(out, 0xff_ffff),
                 }
             }
-            Target::Bitmap { slot, .. } => match self.bitmaps().get(&slot).and_then(|h| h.surface.as_ref()) {
-                Some(surface) => surface.read_whole(r, 0, out),
+            Target::Bitmap { handle, .. } => match held_in(&mut self.bitmaps(), handle).map(|h| h.surface.as_ref()) {
+                Some(Some(surface)) => surface.read_whole(r, 0, out),
                 // 还没画过的位图是黑的
-                None => blank(out, 0),
+                Some(None) => blank(out, 0),
+                None => {
+                    blank(out, 0);
+                    return false;
+                }
             },
             Target::Screen => *out = self.screen_pixels(r),
             Target::Dib(dib) => self.dib_read(&dib, r, out),
             Target::Afar(process, top) => self.read_afar(process, top, r, out),
         }
+        true
     }
 
-    /// 在那块像素的 `r` 上画（`f` 拿到画面和 `r` 在画面里的位置）
-    pub(super) fn edit(&self, target: Target, r: Rect, f: impl FnOnce(&mut Surface, Rect)) {
+    /// 在那块像素的 `r` 上画（`f` 拿到画面和 `r` 在画面里的位置）。位图已经被别的线程删了的不画、答 false
+    pub(super) fn edit(&self, target: Target, r: Rect, f: impl FnOnce(&mut Surface, Rect)) -> bool {
         match target {
             Target::Canvas(top) => {
-                let Some(area) = self.canvas_area(top) else { return };
+                let Some(area) = self.canvas_area(top) else { return true };
                 let mut canvases = self.paint.canvases.lock().unwrap_or_else(PoisonError::into_inner);
                 let canvas = canvases.entry(top).or_default();
                 let surface = canvas.surface.get_or_insert_with(|| Surface::new(area.width(), area.height()));
                 surface.resize(area.width(), area.height());
                 f(surface, r);
             }
-            Target::Bitmap { slot, width, height, mono } => {
-                let mut bitmaps = self.bitmaps();
-                let held = bitmaps.entry(slot).or_default();
-                let surface = held.surface.get_or_insert_with(|| Surface::blank(width, height, 0));
-                f(surface, r);
-                if mono {
-                    let w = surface.width as usize;
-                    for row in r.top as usize..r.bottom as usize {
-                        for p in &mut surface.pixels[row * w + r.left as usize..row * w + r.right as usize] {
-                            *p = mono_pixel(*p);
-                        }
-                    }
-                }
+            Target::Bitmap { handle, width, height, mono } => {
+                return draw_in(&mut self.bitmaps(), (handle, width, height, mono), r, f);
             }
             Target::Screen => {}
             Target::Dib(dib) if dib.has_table() => self.table_edit(&dib, r, f),
@@ -290,6 +321,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             Target::Afar(process, top) => self.edit_afar((process, top), r, None, f),
         }
+        true
     }
 
     /// 程序内存里第 `row` 行（从上往下数）从第 `left` 个像素起的地址（一个像素不到一个字节的只能从 0 起）
@@ -479,7 +511,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             pitch: 0,
         })?;
         let surface = Surface::blank(width, height, 0);
-        self.bitmaps().insert(handle & 0xffff, Held { surface: Some(surface), ..Held::default() });
+        self.bitmaps().insert(handle & 0xffff, Held { handle, surface: Some(surface), ..Held::default() });
         Some(handle)
     }
 
@@ -546,7 +578,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return;
         }
         let mut bitmaps = self.bitmaps();
-        let Some(surface) = bitmaps.get_mut(&(handle & 0xffff)).and_then(|h| h.surface.as_mut()) else { return };
+        let Some(surface) = held_in(&mut bitmaps, handle).and_then(|h| h.surface.as_mut()) else { return };
         for y in 0..height as usize {
             let line = &data[y * row..y * row + row];
             for x in 0..width as usize {
@@ -631,7 +663,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             give_back();
             return None;
         };
-        self.bitmaps().insert(handle & 0xffff, Held { mapped, ..Held::default() });
+        self.bitmaps().insert(handle & 0xffff, Held { handle, mapped, ..Held::default() });
         Some(handle)
     }
 
@@ -756,13 +788,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         {
             let mut bitmaps = self.bitmaps();
             if !stock {
-                let held = bitmaps.entry(full & 0xffff).or_default();
+                // 刚被别的线程删了的
+                let Some(held) = held_in(&mut bitmaps, full) else { return 0 };
                 if held.selected.is_some_and(|s| s != here) {
                     return 0;
                 }
                 held.selected = Some(here);
             }
-            if let Some(old) = bitmaps.get_mut(&(dc.bitmap & 0xffff)) {
+            if let Some(old) = held_in(&mut bitmaps, dc.bitmap) {
                 if old.selected == Some(here) {
                     old.selected = None;
                 }
@@ -782,7 +815,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 内存 DC 放掉时，它选着的位图不再算选着
     pub(super) fn deselect(&self, dc: &Dc) {
-        if let Some(held) = self.bitmaps().get_mut(&(dc.bitmap & 0xffff)) {
+        if let Some(held) = held_in(&mut self.bitmaps(), dc.bitmap) {
             if held.selected == Some(dc.handle & 0xffff) {
                 held.selected = None;
             }
@@ -792,9 +825,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 删位图：表里那一项空出来，DIB section 的内存还回去。库存的、还选在 DC 里的答成功、什么都不变
     /// （真 Windows 的 Window/memdc_delete：选着的 DeleteObject 答 1，DeleteDC 以后那张也还在）
     pub(crate) fn delete_bitmap(&self, handle: u32) -> bool {
-        if let Some(held) = self.bitmaps().get_mut(&(handle & 0xffff)).filter(|h| h.selected.is_some()) {
-            held.doomed = true;
-            return true;
+        let Some((_, handle)) = self.object_of(handle) else { return false };
+        if let Some(held) = self.bitmaps().get_mut(&(handle & 0xffff)).filter(|h| h.handle == handle) {
+            if held.selected.is_some() {
+                held.doomed = true;
+                return true;
+            }
         }
         self.leave_object(handle, |object| {
             let held = self.bitmaps().remove(&(handle & 0xffff));
@@ -965,5 +1001,29 @@ mod tests {
         assert_eq!(mono_pixel(pixel(0x7f7f7f)), black, "381");
         assert_eq!(mono_pixel(pixel(0x00ff00)), black, "纯绿离黑近");
         assert_eq!(mono_pixel(pixel(0x00ffff)), white, "黄离白近");
+    }
+
+    /// 问好画在哪以后，别的线程把位图删了、同一格给了新的一张：不画、不多出一项，新的那张一点不变
+    #[test]
+    fn a_bitmap_deleted_before_drawing_is_left_alone() {
+        const OLD: u32 = 0x0105_0010;
+        const NEW: u32 = 0x0205_0010;
+        let whole = Rect { left: 0, top: 0, right: 40, bottom: 30 };
+        let draw = |bitmaps: &mut HashMap<u32, Held>| {
+            draw_in(bitmaps, (OLD, 40, 30, true), whole, |s, _| s.pixels.fill(pixel(0xff_ffff)))
+        };
+        let made =
+            |handle, width, height| Held { handle, surface: Some(Surface::blank(width, height, 0)), ..Held::default() };
+        let mut bitmaps = HashMap::from([(OLD & 0xffff, made(OLD, 40, 30))]);
+        assert!(draw(&mut bitmaps));
+        assert_eq!(held_in(&mut bitmaps, OLD).unwrap().surface.as_ref().unwrap().pixels[7], pixel(0xff_ffff));
+        bitmaps.clear();
+        assert!(!draw(&mut bitmaps) && bitmaps.is_empty(), "删了，还没给别人");
+        // 新的一张，和重用次数绕了一圈、句柄又一样的
+        for handle in [NEW, OLD] {
+            bitmaps.insert(handle & 0xffff, made(handle, 5, 4));
+            assert!(!draw(&mut bitmaps));
+            assert_eq!(bitmaps[&(handle & 0xffff)].surface.as_ref().unwrap().pixels, vec![pixel(0); 20]);
+        }
     }
 }

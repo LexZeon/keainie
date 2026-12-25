@@ -433,7 +433,10 @@ fn suspending_in_the_middle_of_many_stops_them_at_once() {
             (0..EACH).for_each(|_| me.apcs().push(call(counts)));
             assert_eq!(me.suspend().unwrap(), 0);
             base_host::suspend::stop(&me);
-            assert!(me.wait_stopped(Duration::from_secs(5), || base_host::suspend::stop(&me)).is_ok(), "第 {round} 回没停下来");
+            assert!(
+                me.wait_stopped(Duration::from_secs(5), || base_host::suspend::stop(&me)).is_ok(),
+                "第 {round} 回没停下来"
+            );
             let before = RAN.load(Ordering::SeqCst);
             std::thread::sleep(Duration::from_micros(50));
             moved += usize::from(RAN.load(Ordering::SeqCst) != before);

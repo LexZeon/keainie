@@ -26,8 +26,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn has_alpha(&self, target: &Target) -> bool {
         match target {
             Target::Canvas(_) | Target::Screen | Target::Afar(..) => false,
-            Target::Bitmap { slot, .. } => {
-                !matches!(self.object_of(*slot), Some((GdiObject::Bitmap { bpp, .. }, _)) if bpp != 32)
+            Target::Bitmap { handle, .. } => {
+                !matches!(self.object_of(*handle), Some((GdiObject::Bitmap { bpp, .. }, _)) if bpp != 32)
             }
             Target::Dib(dib) => dib.bpp == 32,
         }
