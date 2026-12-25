@@ -947,7 +947,7 @@ mod tests {
         u.owe_frame(false, SIZE);
         u.owe_frame(true, SIZE);
         assert_eq!(u.take_frame(), Some(None));
-        // 先欠一块，父窗口再整个重画的（真 Windows 2025 的随机场景 `Mix/*`，tools/nt-answers/repaint.c）
+        // 先欠一块，父窗口再整个重画的（真 Windows 2025 的 `Seed/*`，tools/nt-answers/mixpaint.c）
         u.add_border(&Region::rect(rect(0, 0, 3, 3)), SIZE);
         u.owe_whole_frame();
         assert_eq!(u.take_frame(), Some(None));

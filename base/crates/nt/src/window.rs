@@ -1008,8 +1008,19 @@ impl Windows {
             },
             None => 0,
         };
-        let mut found: Vec<(u64, Near)> = Windows::seen_kids(&slots, parent, floor)
-            .filter(|(_, w)| !crate::paint::is_empty(&crate::paint::intersect(&w.window, near)))
+        Windows::from_top(&slots, parent, floor, |w| !crate::paint::is_empty(&crate::paint::intersect(&w.window, near)))
+    }
+
+    /// `parent` 的子窗口里看得见的，按 Z 序从上往下：照一份那时的次序和位置
+    pub fn children_seen(&self, parent: u32) -> Vec<Near> {
+        let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Windows::from_top(&slots, parent, 0, |_| true)
+    }
+
+    /// `parent` 的子窗口里看得见、Z 序不在 `floor` 底下、合 `keep` 的，从上往下
+    fn from_top(slots: &[Slot], parent: u32, floor: u64, keep: impl Fn(&Window) -> bool) -> Vec<Near> {
+        let mut found: Vec<(u64, Near)> = Windows::seen_kids(slots, parent, floor)
+            .filter(|(_, w)| keep(w))
             .map(|(slot, w)| (slot.z, slot.near(w)))
             .collect();
         found.sort_by_key(|&(z, _)| std::cmp::Reverse(z));

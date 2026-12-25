@@ -19,6 +19,7 @@ use base_nt::paint::{
     intersect, is_empty, offset, pixel, uses_pattern, uses_source, Brush, Fill, Frames, Surface, Tile,
 };
 use base_nt::region::{Region, RGN_AND};
+use base_nt::window::Near;
 
 use super::*;
 
@@ -574,7 +575,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         &self,
         hwnd: u32,
         change: base_nt::paint::Change,
-        before: Option<&[u32]>,
+        before: Option<&[Near]>,
         but: u32,
     ) -> Vec<u32> {
         use base_nt::window::WS_CLIPCHILDREN;
@@ -582,17 +583,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(clips) = self.windows.with(u64::from(parent), |w| w.style & WS_CLIPCHILDREN != 0) else {
             return Vec::new();
         };
-        // 它带 WS_CLIPSIBLINGS 的才要看上面的兄弟：旧地方看换次序以前的，新地方看现在的
-        let above = |place: &Region, before: Option<&[u32]>| -> Vec<Region> {
+        // 它带 WS_CLIPSIBLINGS 的才要看上面的兄弟：旧地方看动手以前的（`before`），新地方看现在的
+        let above = |place: &Region, before: Option<&[Near]>| -> Vec<Region> {
             if !change.clips || place.is_empty() {
                 return Vec::new();
             }
-            let mut near = self.windows.children_near(parent, &place.bounds(), before.map_or(Some(hwnd), |_| None));
-            if let Some(before) = before {
-                let over = &before[..before.iter().position(|&h| h == hwnd).unwrap_or(0)];
-                near.retain(|child| over.contains(&child.hwnd));
+            let near = place.bounds();
+            match before {
+                Some(before) => before
+                    .iter()
+                    .take_while(|sibling| sibling.hwnd != hwnd)
+                    .filter(|sibling| !is_empty(&intersect(&sibling.window, &near)))
+                    .map(Near::extent)
+                    .collect(),
+                None => self.windows.children_near(parent, &near, Some(hwnd)).iter().map(Near::extent).collect(),
             }
-            near.iter().map(|child| child.extent()).collect()
         };
         let above = (above(&change.was, before), above(&change.now, None));
         let mut at_once = Vec::new();

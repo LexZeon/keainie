@@ -23,12 +23,14 @@ use base_nt::space::{
 };
 use base_nt::traffic::{Way, TRAFFIC};
 use base_nt::wait::{self, Delay, Wait};
+use base_nt::window::Near;
 use base_nt::winstation;
 use base_nt::zone;
 use base_nt::{Host, Memory, Object, Status};
 use raw::Came;
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -7257,8 +7259,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 一起摆的先都看好、都落下，再一个个搬画面：一个的新地方可能是另一个以前的地方
         let caret = self.caret_off_moving(&list);
         let looked: Vec<_> = list.iter().map(|p| self.before_landing(p)).collect();
-        let settled: Vec<_> =
-            list.into_iter().zip(looked).filter_map(|(p, b)| Some((self.settle(&p)?, p, b))).collect();
+        // 兄弟们以前的次序、位置也在动手以前照一份，整批都用它：轮到后面的，前面的已经换过次序、挪过了（真 Windows 2025 的 `Batch/*`，
+        // tools/nt-answers/mixpaint.c）。只挪不换次序的也要，一批里谁都不换次序的不用照
+        let mut orders: Vec<(u32, Rc<[Near]>)> = Vec::new();
+        for p in list.iter().filter(|p| p.child && p.put.is_some()) {
+            if orders.iter().all(|&(parent, _)| parent != p.parent) {
+                orders.push((p.parent, self.windows.children_seen(p.parent).into()));
+            }
+        }
+        let order = |p: &Placing| {
+            orders.iter().find(|&&(parent, _)| p.child && parent == p.parent).map(|(_, order)| order.clone())
+        };
+        let settled: Vec<_> = list
+            .into_iter()
+            .zip(looked)
+            .filter_map(|(p, b)| Some((Settled { before: order(&p), ..self.settle(&p)? }, p, b)))
+            .collect();
         let settled: Vec<(Placing, Settled)> = settled
             .into_iter()
             .map(|(done, p, before)| {
@@ -7329,7 +7345,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         use base_nt::window::*;
         let hwnd = u64::from(p.hwnd);
         let was_topmost = self.windows.with(hwnd, |w| w.ex_style & WS_EX_TOPMOST != 0)?;
-        let before = p.put.filter(|_| p.child).map(|_| self.windows.children(p.parent));
         let lifted = p.put.is_some_and(|put| self.windows.put(put));
         let topmost = self.windows.with(hwnd, |w| w.ex_style & WS_EX_TOPMOST != 0)?;
         let show = p.pos.flags & SWP_SHOWWINDOW != 0;
@@ -7365,7 +7380,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             visible: visible && self.visible(hwnd),
             lifted,
             reparted,
-            before: before.filter(|_| lifted),
+            before: None,
             topmost_changed: (topmost != was_topmost).then_some(topmost),
             was: None,
             landed: Default::default(),
@@ -7504,9 +7519,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 它到了谁上面，和那个兄弟交着的那块；它到了谁下面，那个兄弟和它交着的那块。不带的本来就画了，不重画
     fn repaint_restacked(&self, p: &Placing, done: &Settled) {
         use base_nt::window::*;
-        let Some(before) = &done.before else { return };
-        let after = self.windows.children(p.parent);
-        let place = |list: &[u32], hwnd: u32| list.iter().position(|&w| w == hwnd);
+        let Some(before) = done.before.as_ref().filter(|_| done.lifted) else { return };
+        let after = self.windows.children_seen(p.parent);
+        let place = |list: &[Near], hwnd: u32| list.iter().position(|w| w.hwnd == hwnd);
         let (Some(was), Some(now)) = (place(before, p.hwnd), place(&after, p.hwnd)) else { return };
         let look = |hwnd: u32| self.windows.with(u64::from(hwnd), |w| (w.style, w.extent(), w.client));
         let Some((_, own, _)) = look(p.hwnd) else { return };
@@ -7525,16 +7540,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.invalidate_children(hwnd);
             }
         };
-        for &sibling in &after {
-            let (Some(s_was), Some(s_now)) = (place(before, sibling), place(&after, sibling)) else { continue };
-            let Some((style, window, _)) = look(sibling) else { continue };
-            if sibling == p.hwnd || style & WS_VISIBLE == 0 {
-                continue;
-            }
+        for (s_now, sibling) in after.iter().enumerate() {
+            let Some(s_was) = place(before, sibling.hwnd) else { continue };
             if s_was < was && s_now > now {
-                expose(p.hwnd, &window);
+                // 以前盖着它的是那时占的那块（一批里那个兄弟也可能挪了）
+                expose(p.hwnd, &before[s_was].extent());
             } else if s_was > was && s_now < now {
-                expose(sibling, &own);
+                expose(sibling.hwnd, &own);
             }
         }
     }
@@ -10164,8 +10176,8 @@ struct Settled {
     lifted: bool,
     /// 边框里的东西和上次摆的时候不一样了（[`base_nt::window::Window::has_parts`]）
     reparted: bool,
-    /// 子窗口动了 Z 序的，动以前兄弟们的次序
-    before: Option<Vec<u32>>,
+    /// 一起摆的里头有换 Z 序的，整批动手以前看得见的兄弟们，从上往下
+    before: Option<Rc<[Near]>>,
     topmost_changed: Option<bool>,
     /// 形状一起换了的（SetWindowRgn），以前占的那块（屏幕坐标）；没换的看 `old_window`
     was: Option<base_nt::region::Region>,
