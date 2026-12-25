@@ -613,6 +613,15 @@ impl Near {
     pub fn extent(&self) -> Region {
         extent(self.window, self.shape.as_deref())
     }
+
+    /// 只留在 `area`（屏幕坐标）里的那一截，形状跟着
+    fn within(self, area: &Rect) -> Near {
+        let cut = crate::paint::intersect(&self.window, area);
+        let shape = self
+            .shape
+            .map(|shape| std::sync::Arc::new(shape.offset(self.window.left - cut.left, self.window.top - cut.top)));
+        Near { window: cut, shape, ..self }
+    }
 }
 
 /// [`Windows::covering`] 答的
@@ -987,6 +996,20 @@ impl Windows {
         let mut over = Vec::new();
         let mut shaped = Vec::new();
         let touches = |r: &Rect, left: &Rect| !crate::paint::is_empty(&crate::paint::intersect(r, left));
+        if clip_children {
+            // 子窗口只有在客户区里头的那一截看得见，伸到边框、滚动条底下的不挡着它们（`Edge/*`，tools/nt-answers/repaint.c）
+            let client = slots[at].window.as_ref()?.client;
+            let left = crate::paint::intersect(&left, &client);
+            for (slot, w) in Windows::seen_kids(&slots, hwnd, 0) {
+                if w.ex_style & WS_EX_TRANSPARENT != 0 || !touches(&w.window, &left) {
+                    continue;
+                }
+                match w.shape {
+                    None => over.push(crate::paint::intersect(&w.window, &client)),
+                    Some(_) => shaped.push(slot.near(w).within(&client)),
+                }
+            }
+        }
         let mut look = |parent: u32, floor: u64, left: &Rect| {
             for (slot, w) in Windows::seen_kids(&slots, parent, floor) {
                 if w.ex_style & WS_EX_TRANSPARENT != 0 || !touches(&w.window, left) {
@@ -998,9 +1021,6 @@ impl Windows {
                 }
             }
         };
-        if clip_children {
-            look(hwnd, 0, &left);
-        }
         for _ in 0..DEEPEST {
             let slot = &slots[at];
             let Some(w) = slot.window.as_ref() else { break };
@@ -2282,13 +2302,25 @@ mod tests {
         assert_eq!(look(top, at(0, 0, 100, 100), false), (at(0, 0, 100, 100), vec![]));
         assert_eq!(look(top, at(0, 0, 5, 5), true).1.len(), 2);
         assert_eq!(windows.covering(0xdead, &whole, true), None);
+        // 伸到边框、滚动条底下的只算客户区里的那一截（`Edge/*`），有形状的也是
+        let framed = new(0, WS_POPUP | WS_VISIBLE | WS_BORDER, at(200, 0, 300, 100));
+        windows.with(u64::from(framed), |w| w.client = at(201, 1, 283, 99));
+        let wide = new(framed, LOOSE, at(250, 20, 340, 40));
+        assert_eq!(look(framed, at(200, 0, 300, 100), true).1, [at(250, 20, 283, 40)]);
+        assert_eq!(look(framed, at(290, 0, 300, 100), true).1, []);
+        let round = Region::rect(at(10, 5, 90, 20));
+        windows.with(u64::from(wide), |w| w.shape = Some(std::sync::Arc::new(round)));
+        let shaped = windows.covering(framed, &at(200, 0, 300, 100), true).unwrap().shaped;
+        assert_eq!(shaped.iter().map(|n| n.extent()).collect::<Vec<_>>(), [Region::rect(at(260, 25, 283, 40))]);
         // 换父窗口、没了，跟着变；格子给了新窗口，以前那个窗口的子窗口不算新窗口的
         assert_eq!(windows.set_parent(u64::from(over_deep), top), Some(middle));
         assert_eq!(look(deep, whole, false).1, vec![]);
-        assert_eq!(look(top, at(0, 30, 100, 40), true).1, of(&[middle, below, over_deep]));
+        let middle_seen = at(10, 10, 90, 100);
+        assert_eq!(look(top, at(0, 30, 100, 40), true).1, [at(0, 0, 100, 100), at(10, 10, 30, 90), middle_seen]);
         windows.remove(u64::from(over_deep)).unwrap();
         assert_eq!(new(middle, LOOSE, at(0, 0, 200, 200)) & 0xffff, over_deep & 0xffff, "用的是它空出来的格子");
-        assert_eq!(look(top, at(0, 30, 100, 40), true).1, of(&[middle, below]));
+        assert_eq!(look(top, at(0, 30, 100, 40), true).1, [at(0, 0, 100, 100), middle_seen]);
+        assert!(windows.full(below.into()).is_some());
         windows.remove(u64::from(deep)).unwrap();
         let again = new(top, LOOSE, at(0, 0, 200, 200));
         assert_eq!(again & 0xffff, deep & 0xffff);
