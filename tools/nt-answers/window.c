@@ -675,7 +675,7 @@ second_half:
     probe_ownmenu();
     probe_poplook();
     probe_poppic();
-    probe_barchar(); probe_barpic(); probe_barlook(); probe_barlate(); probe_barmdi(); probe_menumark(); probe_seethru(); probe_paintlast(); probe_ended(); probe_ddbpic(); probe_hugepath(); probe_hugescroll();
+    probe_barchar(); probe_barpic(); probe_barlook(); probe_barlate(); probe_barmdi(); probe_menumark(); probe_seethru(); probe_paintlast(); probe_ended(); probe_ddbpic(); probe_hugepath(); probe_hugepoly(); probe_hugescroll();
     probe_alpha();
     probe_under();
     probe_dibdraw();

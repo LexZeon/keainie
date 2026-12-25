@@ -4953,3 +4953,38 @@ Window/barlate_shown	 ing:37 calc:1 ncpaint:part erase ed:1837 | 1,0 client=62 m
 Window/barlate_no_menu	 ing:37 calc:1 ncpaint:part erase ed:1837 | 1,0 client=31 moved=0 hit=2
 Window/barlate_child	 | 1,0 client=0 moved=0 hit=0
 Window/barlate_gone	0 1400
+Window/hugepoly_box_7530	region=1,2,-30000,-30000,30000,30000 error=0 in=1 slow=0
+Window/hugepoly_half_7530	region=1,2,0,0,30000,10 error=0 in=1 slow=0
+Window/hugepoly_slope_7530	region=1,3,-30000,0,30000,20 error=0 in=1 slow=0
+Window/hugepoly_box_3333333	region=1,2,-53687091,-53687091,53687091,53687091 error=0 in=1 slow=0
+Window/hugepoly_half_3333333	region=1,2,0,0,53687091,10 error=0 in=1 slow=0
+Window/hugepoly_slope_3333333	region=1,3,-53687091,0,53687091,20 error=0 in=1 slow=0
+Window/hugepoly_box_3333334	region=0,0,0,0,0,0 error=57005 in=0 slow=0
+Window/hugepoly_half_3333334	region=1,2,0,0,53687092,10 error=0 in=1 slow=0
+Window/hugepoly_slope_3333334	region=1,3,-53687092,0,53687092,20 error=0 in=1 slow=0
+Window/hugepoly_box_3fffffe	region=0,0,0,0,0,0 error=57005 in=0 slow=0
+Window/hugepoly_half_3fffffe	region=1,2,0,0,67108862,10 error=0 in=1 slow=0
+Window/hugepoly_slope_3fffffe	region=1,3,-67108862,0,67108862,20 error=0 in=1 slow=0
+Window/hugepoly_box_7fffffe	region=0,0,0,0,0,0 error=57005 in=0 slow=0
+Window/hugepoly_half_7fffffe	region=1,2,0,0,134217726,10 error=0 in=1 slow=0
+Window/hugepoly_slope_7fffffe	region=0,0,0,0,0,0 error=57005 in=0 slow=0
+Window/hugepoly_box_7ffffff	region=0,0,0,0,0,0 error=57005 in=0 slow=0
+Window/hugepoly_half_7ffffff	region=1,2,0,0,134217727,10 error=0 in=1 slow=0
+Window/hugepoly_box_8000000	region=1,1,0,0,0,0 error=0 in=0 slow=0
+Window/hugepoly_half_8000000	region=1,2,-134217728,0,0,10 error=0 in=0 slow=0
+Window/hugepoly_slope_8000000	region=1,1,0,0,0,0 error=0 in=0 slow=0
+Window/hugepoly_box_8000005	region=0,0,0,0,0,0 error=57005 in=0 slow=0
+Window/hugepoly_half_8000005	region=1,2,-134217723,0,0,10 error=0 in=0 slow=0
+Window/hugepoly_slope_8000005	region=0,0,0,0,0,0 error=57005 in=0 slow=0
+Window/hugepoly_box_10000005	region=1,2,-5,-5,5,5 error=0 in=0 slow=0
+Window/hugepoly_half_10000005	region=1,2,0,0,5,10 error=0 in=0 slow=0
+Window/hugepoly_slope_10000005	region=1,3,-5,0,5,19 error=0 in=0 slow=0
+Window/hugepoly_box_20000000	region=1,1,0,0,0,0 error=0 in=0 slow=0
+Window/hugepoly_half_20000000	region=1,1,0,0,0,0 error=0 in=0 slow=0
+Window/hugepoly_slope_20000000	region=1,1,0,0,0,0 error=0 in=0 slow=0
+Window/hugepoly_box_7ffffffe	region=1,2,-2,-2,2,2 error=0 in=0 slow=0
+Window/hugepoly_half_7ffffffe	region=1,2,-2,0,0,10 error=0 in=0 slow=0
+Window/hugepoly_slope_7ffffffe	region=1,3,-2,0,2,20 error=0 in=0 slow=0
+Window/hugepoly_box_7fffffff	region=1,2,-1,-1,1,1 error=0 in=0 slow=0
+Window/hugepoly_half_7fffffff	region=1,2,-1,0,0,10 error=0 in=0 slow=0
+Window/hugepoly_slope_7fffffff	region=1,3,-1,0,1,20 error=0 in=0 slow=0

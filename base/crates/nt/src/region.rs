@@ -289,6 +289,29 @@ impl Region {
         Self::scan(polys.iter().map(|p| p.iter().map(|&(x, y)| (i64::from(x), i64::from(y)))), 1, winding, rows)
     }
 
+    /// 程序给顶点建的多边形区域（文档「CreatePolygonRgn」「CreatePolyPolygonRgn」）。真 Windows 2025 拿 28.4 定点算，坐标只留低 28 位：
+    /// 装不下的绕回来，2^31 - 1 就是 -1（`Window/hugepoly_*`）。绕回来以后还是高过 INT_MAX / 20 行的、斜边两头横着差得 28.4 装不下的答 None。
+    /// 斜边很高的照样一行一块，真 Windows 也是：1000 万行 160 MB、三百来毫秒，1 亿行 1.6 GB、三秒
+    pub fn of_polygons(polys: &[&[(i32, i32)]], winding: bool) -> Option<Region> {
+        const FAR: i32 = 1 << 27;
+        // 平常的：两头差不到这么远，绕不回来，也不会太高、太宽
+        let near = FAR / 4;
+        if polys.iter().all(|poly| poly.iter().all(|&(x, y)| x.max(y) < near && x.min(y) > -near)) {
+            return Some(Self::polygons(polys, winding));
+        }
+        let wrap = |v: i32| v << 4 >> 4;
+        let polys: Vec<Vec<(i32, i32)>> =
+            polys.iter().map(|poly| poly.iter().map(|&(x, y)| (wrap(x), wrap(y))).collect()).collect();
+        let rows = || polys.iter().flatten().map(|p| p.1);
+        let high = rows().max().unwrap_or(0) - rows().min().unwrap_or(0);
+        let too_wide = |(a, b): (&(i32, i32), &(i32, i32))| a.1 != b.1 && (a.0 - b.0).abs() >= FAR;
+        if high > i32::MAX / 20 || polys.iter().any(|poly| poly.iter().zip(poly.iter().cycle().skip(1)).any(too_wide)) {
+            return None;
+        }
+        let polys: Vec<&[(i32, i32)]> = polys.iter().map(Vec::as_slice).collect();
+        Some(Self::polygons(&polys, winding))
+    }
+
     /// 28.4 定点的多边形（[`crate::path`] 压平了的）：取样的规矩和 [`Region::polygons`] 一样，只算 [`rows`.0, `rows`.1) 那些行
     pub fn outline(polys: &[Vec<crate::path::Point>], winding: bool, rows: (i32, i32)) -> Region {
         // 点可能在半格上：乘 2 就都是整数
@@ -748,5 +771,28 @@ mod tests {
         let picture: Vec<String> =
             (0..6).map(|y| (0..9).map(|x| if hole.frame(1, 1).contains(x, y) { '#' } else { '.' }).collect()).collect();
         assert_eq!(picture, ["#########", "#.#####.#", "#.#...#.#", "#.#...#.#", "#.#####.#", "#########"]);
+    }
+
+    /// 真 Windows 2025 的 `Window/hugepoly_*`：坐标只留低 28 位，太高的、斜边太宽的建不出来
+    #[test]
+    fn far_away_polygons_wrap_like_28_4() {
+        let made = |points: &[(i32, i32)]| Region::of_polygons(&[points], true).map(|r| r.bounds());
+        let rect = |left, top, right, bottom| Some(Rect { left, top, right, bottom });
+        let square = |n: i32| [(-n, -n), (n, -n), (n, n), (-n, n)];
+        let half = |n: i32| [(0, 0), (n, 0), (n, 10), (0, 10)];
+        let slope = |n: i32| [(-n, 0), (n, 0), (n, 20)];
+        assert_eq!(made(&square(30000)), rect(-30000, -30000, 30000, 30000));
+        assert_eq!(made(&square(0x333_3333)), rect(-0x333_3333, -0x333_3333, 0x333_3333, 0x333_3333));
+        for n in [0x333_3334, 0x3ff_fffe, 0x7ff_ffff, 0x800_0005] {
+            assert_eq!(made(&square(n)), None, "{n:#x}");
+        }
+        assert_eq!(made(&half(0x7ff_ffff)), rect(0, 0, 0x7ff_ffff, 10), "竖边再远也行");
+        assert_eq!(made(&half(0x800_0005)), rect(-0x7ff_fffb, 0, 0, 10));
+        assert_eq!(made(&slope(0x3ff_fffe)), rect(-0x3ff_fffe, 0, 0x3ff_fffe, 20));
+        assert_eq!(made(&slope(0x7ff_fffe)), None);
+        assert_eq!(made(&square(i32::MAX)), rect(-1, -1, 1, 1), "不会去扫四十亿行");
+        assert_eq!(made(&slope(0x1000_0005)), rect(-5, 0, 5, 19));
+        assert_eq!(made(&square(0x2000_0000)), rect(0, 0, 0, 0));
+        assert_eq!(made(&[]), rect(0, 0, 0, 0));
     }
 }

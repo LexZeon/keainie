@@ -427,8 +427,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(1)
     }
 
-    /// 多边形区域（文档「CreatePolygonRgn」「CreatePolyPolygonRgn」，[`base_nt::region::Region::polygons`]）：答新区域；
-    /// 模式不是 ALTERNATE、WINDING 的，一个多边形不到两个点的答 0
+    /// 多边形区域（文档「CreatePolygonRgn」「CreatePolyPolygonRgn」，[`base_nt::region::Region::of_polygons`]）：答新区域；
+    /// 模式不是 ALTERNATE、WINDING 的，一个多边形不到两个点的，太大了的答 0
     fn polygon_region(&self, a: &Arguments) -> Status {
         const ALTERNATE: u64 = 1;
         const WINDING: u64 = 2;
@@ -455,7 +455,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 shape
             })
             .collect();
-        Status(self.make_region(base_nt::region::Region::polygons(&shapes, mode == WINDING)).unwrap_or(0))
+        let region = base_nt::region::Region::of_polygons(&shapes, mode == WINDING);
+        Status(region.and_then(|region| self.make_region(region)).unwrap_or(0))
     }
 
     /// `NtGdiRectangle(DC, 左, 上, 右, 下)`（文档「Rectangle」）：反着给的摆正；宽或高是 0 的什么也不画。

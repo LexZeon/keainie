@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT
  * 看得见的那块、很大的坐标（文档「Extended Window Styles」的 WS_EX_TRANSPARENT，「GetRandomRgn」的 SYSRGN，「PathToRegion」「SelectClipPath」
  * 「ScrollWindowEx」）：带 WS_EX_TRANSPARENT 的兄弟、子窗口从 DC 里去不去掉；坐标快到 INT_MAX 的路径换成区域；滚动矩形右、下是 INT_MAX。
- * window.c 在 probe_barmdi() 以后调 probe_seethru()、probe_hugepath()、probe_hugescroll()。 */
+ * window.c 在 probe_barmdi() 以后调 probe_seethru()、probe_hugepath()、probe_hugepoly()、probe_hugescroll()。 */
 static HWND st_make(HWND parent, DWORD style, DWORD ex, int x, int y, int w, int h)
 {
     return CreateWindowExW(ex, L"KeainieSeeThru", L"", (parent ? WS_CHILD : WS_OVERLAPPEDWINDOW) | WS_VISIBLE | style, x, y, w, h, parent, NULL, GetModuleHandleW(NULL), NULL);
@@ -84,6 +84,25 @@ static void probe_hugepath(void)
         kind = GetClipBox(dc, &box);
         printf(" clip=%d error=%lu box=%d,%ld,%ld,%ld,%ld in=%d slow=%d\n", done, error, kind, box.left, box.top, box.right, box.bottom, PtVisible(dc, 50, 50), GetTickCount() - start > 5000);
         SelectObject(dc, old); DeleteObject(bits); DeleteDC(dc);
+    }
+}
+/* 顶点很远的多边形区域（文档「CreatePolygonRgn」「CreatePolyPolygonRgn」）：矩形样的四边形，坐标装不下 28.4 定点的 */
+static void probe_hugepoly(void)
+{
+    static const int far_out[] = {30000, 0x3333333, 0x3333334, 0x3fffffe, 0x7fffffe, 0x7ffffff, 0x8000000, 0x8000005, 0x10000005, 0x20000000, 0x7ffffffe, 0x7fffffff};
+    int i, k;
+    for (i = 0; i < 12; i++) for (k = 0; k < 3; k++) {
+        int n = far_out[i];
+        POINT box4[4] = {{-n, -n}, {n, -n}, {n, n}, {-n, n}}, half[4] = {{0, 0}, {n, 0}, {n, 10}, {0, 10}}, slope[3] = {{-n, 0}, {n, 0}, {n, 20}};
+        RECT box = {0};
+        DWORD error, start = GetTickCount();
+        HRGN rgn;
+        int kind, inside;
+        if (k == 2 && n == 0x7ffffff) continue; /* 两头的差也装不下：绕回来的，左边多出一列 */
+        SetLastError(0xdead); rgn = CreatePolygonRgn(k == 0 ? box4 : k == 1 ? half : slope, k == 2 ? 3 : 4, WINDING); error = rgn ? 0 : GetLastError();
+        kind = rgn ? GetRgnBox(rgn, &box) : 0; inside = rgn ? PtInRegion(rgn, 5, 5) : 0;
+        printf("Window/hugepoly_%s_%x\tregion=%d,%d,%ld,%ld,%ld,%ld error=%lu in=%d slow=%d\n", k == 0 ? "box" : k == 1 ? "half" : "slope", n, rgn != NULL, kind, box.left, box.top, box.right, box.bottom, error, inside, GetTickCount() - start > 5000);
+        if (rgn) DeleteObject(rgn);
     }
 }
 static void probe_hugescroll(void)
