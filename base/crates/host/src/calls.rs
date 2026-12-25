@@ -9568,7 +9568,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !base_nt::thread::Thread::current().is_some_and(|me| Arc::ptr_eq(&me, &thread)) {
             return Status::NOT_IMPLEMENTED;
         }
-        end_this_thread(a.get(1) as u32);
+        end_this_thread(self.ending.code_of(thread.id()).unwrap_or(a.get(1) as u32));
         Status::SUCCESS
     }
 

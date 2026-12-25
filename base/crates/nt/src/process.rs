@@ -158,7 +158,17 @@ pub trait ThisProcess {
 /// 这个进程收尾收到哪一步了。
 #[derive(Debug, Default)]
 pub struct Ending {
-    others_ended_with: Mutex<Option<u32>>,
+    /// 结束了别的线程的：退出码、是哪条线程做的
+    others_ended_with: Mutex<Option<(u32, u64)>>,
+}
+impl Ending {
+    /// 别的线程都算结束了以后，线程 `thread` 还是自己走到了头：它的退出码。真 Windows 上那一刻它就没了，退出码是那时给的
+    /// （chromium/xthread.c 的 `given_while_exiting`：ExitProcess(66) 时刚开跑的线程也是 66；宿主还叫不停它们，借来的 ntdll 看到进程
+    /// 在收尾就让它带着 0 结束）。没到那一步的、做这件事的那条线程自己是 None
+    pub fn code_of(&self, thread: u64) -> Option<u32> {
+        let ended = self.others_ended_with.lock().unwrap_or_else(PoisonError::into_inner);
+        ended.filter(|&(_, by)| by != thread).map(|(code, _)| code)
+    }
 }
 
 /// `NtTerminateProcess`。文档「ZwTerminateProcess function (ntddk.h)」。结束的是自己时不返回。
@@ -177,8 +187,8 @@ pub fn terminate<H: Host>(
             // 先记下再动手，不拿着锁：别的线程可能正好也走到这里
             let first = {
                 let mut ended = ending.others_ended_with.lock().unwrap_or_else(PoisonError::into_inner);
-                let first = *ended;
-                ended.get_or_insert(code);
+                let first = ended.map(|(first, _)| first);
+                ended.get_or_insert((code, crate::thread::Thread::current().map_or(0, |me| me.id())));
                 first
             };
             match first {
@@ -340,6 +350,15 @@ mod tests {
     }
 
     use crate::Status;
+
+    /// 别的线程都算结束了以后才走到头的，退出码是那时给的；做这件事的那条线程、还没到那一步的照自己的
+    #[test]
+    fn threads_that_outlive_their_end_get_its_code() {
+        let ending = super::Ending::default();
+        assert_eq!(ending.code_of(8), None);
+        *ending.others_ended_with.lock().unwrap() = Some((66, 4));
+        assert_eq!((ending.code_of(8), ending.code_of(4)), (Some(66), None));
+    }
 
     // 真 Windows 的 NtOpenProcess/*（q_process.h）
     #[test]

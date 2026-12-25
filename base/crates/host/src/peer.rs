@@ -1600,6 +1600,33 @@ mod tests {
         assert_eq!(other.exit_code(), Some(0x1234_5600));
     }
 
+    /// 进程正在退出、格子已经走过一遍了，这时才来问它的一条线程的、才交出去的，拿到的都是进程的退出码
+    /// （chromium/xthread.c 的 `given_while_exiting`：以前没人告诉，最后读成 1）
+    #[test]
+    fn a_thread_asked_about_while_leaving_tells_the_exit_code() {
+        use base_nt::thread::Thread;
+        if !on_its_own("a_thread_asked_about_while_leaving_tells_the_exit_code") {
+            return;
+        }
+        let _owner = listening();
+        let me = std::process::id();
+        let thread = Arc::new(Thread::new(0));
+        thread.register();
+        let (here, there) = pair();
+        threads::answer(here, thread.id());
+        let (body, _) = receive(&there).unwrap().unwrap();
+        assert_eq!(Fields(&body[1..]).thread(), Some(thread.about()), "还开着的先说它是什么样");
+        assert_eq!(threads::last_words(&body), None);
+        let early = connect(me).unwrap();
+        report_exit(66);
+        send(&early, &Body::default().byte(WATCH_THREAD).wide(thread.id()).0, None).unwrap();
+        let heard = |line: &UnixStream| threads::last_words(&receive(line).unwrap().unwrap().0);
+        assert_eq!(heard(&there), Some(66), "早就等着的");
+        assert_eq!(heard(&early), Some(66), "退出码交过一遍了才来问的");
+        let (about, Some(line)) = threads::pack(&thread).unwrap() else { panic!("带着连接") };
+        assert_eq!((about.over, heard(&line)), (None, Some(66)), "这时才交出去的");
+    }
+
     /// 交一个进程过去，那边接以前它就结束了：照样接得到，退出码也是真的（PL/inherit_ending、duplicate_ending）
     #[test]
     fn a_process_handed_over_keeps_its_exit_code() {

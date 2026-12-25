@@ -9,6 +9,8 @@ use base_nt::thread::{About, Thread};
 
 /// 线程结束了：后面跟着退出码。进程结束说的是 [`Told::Over`]
 const THREAD_OVER: u8 = 2;
+/// 还在跑（或者结束了、问得到）：后面跟着它是什么样（[`About`]）
+const THREAD_LOOK: u8 = 3;
 
 /// 等着这个进程里哪条线程的连接，和它在 [`WATCHERS`] 里的那一格
 struct Waiting {
@@ -45,14 +47,26 @@ pub(crate) fn tell(thread: u64, code: u32) {
     }
 }
 
-/// 记下 `line` 在等 `thread`（这个进程的）。记的当口结束了的，也说
-fn wait_for(thread: &Thread, line: UnixStream) {
+/// 记下 `line` 在等 `thread`（这个进程的），先说 `first`。记的当口线程、整个进程结束了的，也说：先进格子再看进程结束了没有
+/// （同 [`super::watch`]），退出的那边走过格子了的，这边一定看得到 [`EXIT`]。说「结束了」可能比 `first` 早，收的人两样都认
+fn wait_for(thread: &Thread, line: UnixStream, first: Option<&Body>) {
     {
         let mut waiting = lock(&WAITING);
         // 顺手把不等了的去掉：线程一直开着、句柄来来去去的，连接不会越留越多
         waiting.extract_if(.., |one| one.is_given_up()).for_each(Waiting::close);
         let slot = WATCHERS.add(line.as_raw_fd());
-        waiting.push(Waiting { thread: thread.id(), line, slot });
+        let one = Waiting { thread: thread.id(), line, slot };
+        let still = match EXIT.load(Ordering::SeqCst) {
+            0 => first.is_none_or(|first| send(&one.line, &first.0, None).is_ok()),
+            code => {
+                say_over(one.line.as_raw_fd(), (code - 1) as u32, base_nt::tuning::PROCESS.look());
+                false
+            }
+        };
+        if !still {
+            return one.close();
+        }
+        waiting.push(one);
     }
     if let Some(code) = thread.watched_from_elsewhere() {
         tell(thread.id(), code);
@@ -63,8 +77,12 @@ fn wait_for(thread: &Thread, line: UnixStream) {
 pub(super) fn answer(line: UnixStream, id: u64) {
     let Some(thread) = Thread::by_id_even_ended(id) else { return };
     let about = thread.about();
-    if send(&line, &Body::default().thread(&about).0, None).is_ok() && about.over.is_none() {
-        wait_for(&thread, line);
+    let look = Body::default().byte(THREAD_LOOK).thread(&about);
+    if about.over.is_none() {
+        wait_for(&thread, line, Some(&look));
+    } else {
+        // 那边没了的写不进去，不管
+        let _ = send(&line, &look.0, None);
     }
 }
 
@@ -76,7 +94,7 @@ pub(super) fn pack(thread: &Arc<Thread>) -> Result<(About, Option<UnixStream>), 
     }
     if about.process == base_nt::process::this_id() {
         let (here, there) = UnixStream::pair().map_err(|_| Status::INSUFFICIENT_RESOURCES)?;
-        wait_for(thread, here);
+        wait_for(thread, here, None);
         return Ok((about, Some(there)));
     }
     // 别人的：替那边连上去。连不上的是正在结束，等退出码到了交最后的样子
@@ -86,19 +104,31 @@ pub(super) fn pack(thread: &Arc<Thread>) -> Result<(About, Option<UnixStream>), 
             return Ok((thread.about(), None));
         }
         match ask(about.process, about.id) {
-            Ok((now, line)) => return Ok((now, now.over.is_none().then_some(line))),
+            Ok((Said::Look(now), line)) => return Ok((now, now.over.is_none().then_some(line))),
+            // 问的当口它、它的进程结束了
+            Ok((Said::Over(code), _)) => return Ok((About { over: Some(code), ..thread.about() }, None)),
             Err(_) if since.elapsed() > Duration::from_secs(2) => return Err(GONE),
             Err(_) => std::thread::sleep(Duration::from_millis(5)),
         }
     }
 }
 
-fn ask(process: u32, id: u64) -> io::Result<(About, UnixStream)> {
+/// 问一条线程，头一句答的
+enum Said {
+    Look(About),
+    /// 正好结束了：退出码
+    Over(u32),
+}
+
+fn ask(process: u32, id: u64) -> io::Result<(Said, UnixStream)> {
     let line = connect(process / 4)?;
     send(&line, &Body::default().byte(WATCH_THREAD).wide(id).0, None)?;
-    let about = receive(&line)?.and_then(|(body, _)| Fields(&body).thread()).ok_or(io::ErrorKind::UnexpectedEof)?;
+    let said = receive(&line)?.and_then(|(body, _)| match body.split_first()? {
+        (&THREAD_LOOK, look) => Fields(look).thread().map(Said::Look),
+        _ => last_words(&body).map(Said::Over),
+    });
     line.set_read_timeout(None)?;
-    Ok((about, line))
+    Ok((said.ok_or(io::ErrorKind::UnexpectedEof)?, line))
 }
 
 /// 还有人拿着的别的进程的线程：同一条线程交过来几次是同一个对象（文档「CompareObjectHandles」）
@@ -159,7 +189,7 @@ pub(super) fn unpack(about: About, line: Option<UnixStream>) -> Result<Arc<Threa
 }
 
 /// 等着的连接上来的那一句里的退出码
-fn last_words(body: &[u8]) -> Option<u32> {
+pub(super) fn last_words(body: &[u8]) -> Option<u32> {
     match body.first()? {
         &THREAD_OVER => Fields(&body[1..]).number(),
         _ => match Told::read(body)? {
