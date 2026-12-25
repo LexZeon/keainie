@@ -28,8 +28,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if let Some(dc) = self.find_dc(u64::from(hdc)) {
             let (width, whole) = (flip.rect.width(), flip.rect);
             // 裁掉的那几行、几列还要对得上位图：先看窗口坐标到画面坐标差多少
-            if let Some((_, (dx, dy), _)) = self.pixels_of(&dc) {
-                self.paint_on(&dc, whole, |surface, r| match &flip.look {
+            if let Some(place) = self.place_of(&dc) {
+                let (dx, dy) = place.to;
+                self.paint_in(&dc, &place, whole, |surface, r| match &flip.look {
                     Look::Solid => {
                         surface.blt(r, &[], 0, 0x55);
                     }

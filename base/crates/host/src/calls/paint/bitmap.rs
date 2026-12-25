@@ -129,10 +129,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 表里这个句柄的对象和完整句柄
     pub(in crate::calls) fn object_of(&self, handle: u32) -> Option<(GdiObject, u32)> {
-        let gdi = self.gdi.lock().unwrap_or_else(PoisonError::into_inner);
-        let table = gdi.as_ref()?;
-        let object = table.find(handle)?;
-        Some((object, table.full(handle).unwrap_or(handle)))
+        self.gdi.lock().unwrap_or_else(PoisonError::into_inner).as_ref()?.find_full(handle)
     }
 
     /// 位图画在哪、多大
@@ -380,7 +377,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 同 [`Self::paint_on`]，画在哪已经问好了
-    fn paint_in(&self, dc: &Dc, place: &Place, rect: Rect, f: impl FnOnce(&mut Surface, Rect)) {
+    pub(super) fn paint_in(&self, dc: &Dc, place: &Place, rect: Rect, f: impl FnOnce(&mut Surface, Rect)) {
         let &Place { target, to: (x, y), bounds, ref mask } = place;
         let r = intersect(&offset(&rect, x, y), &bounds);
         if is_empty(&r) {

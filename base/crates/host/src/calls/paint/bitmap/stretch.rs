@@ -512,7 +512,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         const CALL: &str = "NtGdiGetDIBitsInternal";
         let (handle, start, lines, bits, at) = (a.get(1) as u32, a.get(2) as u32, a.get(3) as u32, a.get(4), a.get(5));
         // DC 给空的、删掉的不行，要什么格式都一样（`PalUse/read_nodc`）
-        let Some(dc) = self.find_dc(a.get(0)) else {
+        let Some(palette) = self.dc_palette(a.get(0)) else {
             self.set_last_error(base_nt::class::ERROR_INVALID_PARAMETER);
             return Status(0);
         };
@@ -570,7 +570,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let by_palette = a.get(6) as u32 == super::table::DIB_PAL_COLORS;
         let table = (compression == dib::BI_RGB && matches!(want, 1 | 4 | 8)).then(|| {
             if by_palette {
-                return (std::sync::Arc::new(self.table_colors(dc.palette, 0..1u16 << want)), false);
+                return (std::sync::Arc::new(self.table_colors(palette, 0..1u16 << want)), false);
             }
             let own = target.as_ref().filter(|_| bpp == want).and_then(|target| self.table_of(target));
             let same = own.is_some();

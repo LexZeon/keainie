@@ -172,6 +172,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         (hdc >> 16 == 0 || hdc == dc.handle).then_some(dc)
     }
 
+    /// DC 选着哪个调色板；不是 DC 答 None。只问这一样的不用把整个 DC 抄出来
+    pub(super) fn dc_palette(&self, hdc: u64) -> Option<u32> {
+        let hdc = hdc as u32;
+        self.dcs().get(&(hdc & 0xffff)).filter(|dc| hdc >> 16 == 0 || hdc == dc.handle).map(|dc| dc.palette)
+    }
+
     /// DC 是哪个窗口的（WindowFromDC）：不是 DC 答 None，内存 DC 答 Some(None)，屏幕的是 0
     pub(super) fn dc_window(&self, hdc: u64) -> Option<Option<u32>> {
         self.find_dc(hdc).map(|dc| (!dc.memory).then_some(dc.window))

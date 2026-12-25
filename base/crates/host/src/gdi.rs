@@ -70,9 +70,9 @@ impl Table {
     /// 拿掉 `handle`（[`Table::add`] 放进来的）：答它、空出来的那一格和要写的那一项（全是 0，空着）；认不得的、库存的、
     /// 系统颜色画刷答 None。那一格要等 [`Table::reuse`] 才给别人用：底座别处照格子记着的（位图的像素、区域的形状）先收拾好
     pub fn remove(&mut self, handle: u32) -> Option<(Object, Vacated, Write)> {
-        self.find(handle)?;
         let slot = handle & 0xffff;
-        let (unique, _) = self.objects[&slot];
+        let (_, full) = self.find_full(handle)?;
+        let unique = (full >> 16) as u16;
         if unique & 0x80 != 0 || self.sys_brushes.values().any(|&h| h & 0xffff == slot) {
             return None;
         }
@@ -102,16 +102,20 @@ impl Table {
 
     /// 句柄的完整写法（高 16 位是这一项的 Unique）；认不得的答 None
     pub fn full(&self, handle: u32) -> Option<u32> {
-        self.find(handle)?;
-        let slot = handle & 0xffff;
-        Some(wine::gdi_handle(slot, self.objects[&slot].0))
+        self.find_full(handle).map(|(_, full)| full)
     }
 
     /// 句柄是哪个对象：照 gdi32 的认法（Wine 的 handle_entry），高 16 位是 0 或者和这一项的 Unique 一样
     pub fn find(&self, handle: u32) -> Option<Object> {
-        let (unique, object) = self.objects.get(&(handle & 0xffff))?;
+        self.find_full(handle).map(|(object, _)| object)
+    }
+
+    /// 同 [`Table::find`]，完整的句柄（[`Table::full`]）一起答
+    pub fn find_full(&self, handle: u32) -> Option<(Object, u32)> {
+        let slot = handle & 0xffff;
+        let (unique, object) = self.objects.get(&slot)?;
         let high = (handle >> 16) as u16;
-        (high == 0 || high == *unique).then_some(*object)
+        (high == 0 || high == *unique).then(|| (*object, wine::gdi_handle(slot, *unique)))
     }
 
     /// 第 `index` 号系统颜色的画刷：答句柄和要写的那一项（第一次要时才有）；超范围的、表满了的答 None
