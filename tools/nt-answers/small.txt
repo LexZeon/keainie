@@ -135,8 +135,8 @@ attrs.c	small32/attrs.windows-2025.txt	151	-m32 -lntdll -ladvapi32
 dllat.c	small32/dllat.windows-2025.txt	10	-m32
 narrow.c	narrow/windows-2025.tsv	76	-lgdi32 -luser32
 narrow.c	narrow32/windows-2025.tsv	78	-m32 -lgdi32 -luser32
-shape.c	shape/windows-2025.tsv	24	-lgdi32 -luser32
-shape.c	shape32/windows-2025.tsv	22	-m32 -lgdi32 -luser32
+shape.c	shape/windows-2025.tsv	25	-lgdi32 -luser32
+shape.c	shape32/windows-2025.tsv	23	-m32 -lgdi32 -luser32
 events.c	events/windows-2025.tsv	15	-lgdi32 -luser32
 events.c	events32/windows-2025.tsv	15	-m32 -lgdi32 -luser32
 focusgone.c	focusgone/windows-2025.tsv	11	-luser32
