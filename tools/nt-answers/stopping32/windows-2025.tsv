@@ -8,6 +8,12 @@ Stopping/faulting_get	no_suspend=0 no_get=0 no_set=0 pc_is_0=0 sp_outside=0 pc_e
 Stopping/faulting_get	lost=0
 Stopping/faulting_put_back	no_suspend=0 no_get=0 no_set=0 pc_is_0=0 sp_outside=0 pc_elsewhere=0 kept_wrong=0 broken=0
 Stopping/faulting_put_back	lost=0
+Stopping/breaking	no_suspend=0 no_get=0 no_set=0 pc_is_0=0 sp_outside=0 pc_elsewhere=0 kept_wrong=0 broken=0
+Stopping/breaking	lost=0
+Stopping/breaking_now_and_then	no_suspend=0 no_get=0 no_set=0 pc_is_0=0 sp_outside=0 pc_elsewhere=0 kept_wrong=0 broken=0
+Stopping/breaking_now_and_then	lost=0
+Stopping/breaking_put_back	no_suspend=0 no_get=0 no_set=0 pc_is_0=0 sp_outside=0 pc_elsewhere=0 kept_wrong=0 broken=0
+Stopping/breaking_put_back	lost=0
 Stopping/calling_yield	no_suspend=0 no_get=0 no_set=0 pc_is_0=0 sp_outside=0 pc_elsewhere=0 kept_wrong=0 broken=0
 Stopping/calling_yield_put_back	no_suspend=0 no_get=0 no_set=0 pc_is_0=0 sp_outside=0 pc_elsewhere=0 kept_wrong=0 broken=0
 Stopping/calling_processor	no_suspend=0 no_get=0 no_set=0 pc_is_0=0 sp_outside=0 pc_elsewhere=0 kept_wrong=0 broken=0

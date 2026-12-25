@@ -21,6 +21,9 @@ use std::sync::{Arc, Once};
 thread_local! {
     /// 这条 Mac 线程当的 Windows 线程。信号处理里用：不能借 RefCell，也不能加引用计数，就记个指针；线程活着时它一直在
     static ME: Cell<*const Thread> = const { Cell::new(std::ptr::null()) };
+    /// 断点和挂起的信号一起到、挂起的先摆好了：断点那个让了，欠着（[`broke`]）
+    #[cfg(target_arch = "x86_64")]
+    static BROKE: Cell<bool> = const { Cell::new(false) };
 }
 
 /// 这条 Mac 线程当 `thread`（线程开始跑时叫，和 [`Thread::set_host`] 一起）。`thread` 要比这条 Mac 线程活得久
@@ -162,7 +165,33 @@ fn entry() {
     }
 }
 
+/// 断点的信号压在挂起的信号上面、让给它了（`crate::memory` 的 `on_fault`）：接着就跑 [`on_signal`]，由它把指令指针退回 int3，
+/// 恢复以后再停一次。这时程序的现场只有 `on_signal` 拿得到
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn broke() {
+    BROKE.set(true);
+}
+
+/// 停在断点时越过去的指令指针 `pc` 退回哪里：int3 是一个字节的 CC，也有两个字节的 CD 03；都不是就不动
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+fn before_break(pc: u64, byte: impl Fn(u64) -> u8) -> u64 {
+    match byte(pc.wrapping_sub(1)) {
+        0xcc => pc - 1,
+        3 if byte(pc.wrapping_sub(2)) == 0xcd => pc - 2,
+        _ => pc,
+    }
+}
+
 extern "C" fn on_signal(_signal: c_int, _info: *mut libc::siginfo_t, context: *mut c_void) {
+    // arm 上的断点停在它自己上，退不退都一样，也不跑 Windows 代码
+    #[cfg(target_arch = "x86_64")]
+    if BROKE.replace(false) {
+        // 安全：带 SA_SIGINFO 时，第三个参数就是这条线程的 ucontext_t；刚执行过的那条指令，它的字节读得到
+        unsafe {
+            let rip = &mut (*(*context.cast::<libc::ucontext_t>()).uc_mcontext).__ss.__rip;
+            *rip = before_break(*rip, |at| *(at as *const u8));
+        }
+    }
     let me = ME.get();
     if me.is_null() {
         return;
@@ -286,5 +315,17 @@ mod tests {
         assert!(seen.iter().all(|&pc| pc != 0), "{seen:x?}");
         assert_eq!(seen.iter().filter(|&&pc| is_entry(pc)).count(), 1, "{seen:x?} {:x}", ENTRY.load(Ordering::Relaxed));
         assert!(!is_entry(0) && !is_entry(ENTRY.load(Ordering::Relaxed) + 1));
+    }
+
+    /// 断点让给挂起的信号以后退回哪里（stopping.c 的 `breaking*`）
+    #[test]
+    fn a_break_that_gave_way_goes_back_to_its_instruction() {
+        let code = [0x90u8, 0xcc, 0x90, 0xcd, 0x03, 0x90, 0x03, 0x90];
+        let byte = |at: u64| code[at as usize - 0x1000];
+        assert_eq!(before_break(0x1002, byte), 0x1001);
+        assert_eq!(before_break(0x1005, byte), 0x1003);
+        // 前面不是断点的不动
+        assert_eq!(before_break(0x1003, byte), 0x1003);
+        assert_eq!(before_break(0x1007, byte), 0x1007);
     }
 }

@@ -316,9 +316,14 @@ fn helped(pc: u64, at: u64, write: bool) -> Help {
     help(&|_| None)
 }
 
+/// 断点的陷阱号（Intel 手册卷 3「Exception and Interrupt Reference」）
+#[cfg(target_arch = "x86_64")]
+const BREAKPOINT: u16 = 3;
+
 /// 出错和挂起线程的信号（SIGUSR2，[`crate::suspend`]）可能同时到。Mac 先给一个摆好现场，再给另一个摆，后摆的先跑，它看到的现场是
 /// 前一个的入口（[`crate::suspend::is_entry`]），不是程序。出错的在前时，挂起的先挡着（`sa_mask`）；挂起的在前时，出错的这一回
-/// 什么都不做：前一个跑完，回到程序那条指令上，会再错一次（tools/nt-answers/stopping.c 的 `faulting*`）。只认那一个地址：
+/// 什么都不做：前一个跑完，回到程序那条指令上，会再错一次（tools/nt-answers/stopping.c 的 `faulting*`）。断点不会再错：
+/// 停下时指令指针已经越过 int3，记一笔，让前一个先退回去（[`crate::suspend::broke`]）。只认那一个地址：
 /// 在信号处理里真的错了的照原来的办，不会原地打转
 extern "C" fn on_fault(signal: c_int, info: *mut libc::siginfo_t, context: *mut c_void) {
     // 安全：带 SA_SIGINFO 时，第三个参数就是出错线程的 ucontext_t，改了它，返回时就从新的地方接着跑
@@ -330,6 +335,10 @@ extern "C" fn on_fault(signal: c_int, info: *mut libc::siginfo_t, context: *mut 
         #[cfg(target_arch = "aarch64")]
         let pc = machine.__ss.__pc;
         if crate::suspend::is_entry(pc) {
+            #[cfg(target_arch = "x86_64")]
+            if signal == libc::SIGTRAP && machine.__es.__trapno == BREAKPOINT {
+                crate::suspend::broke();
+            }
             return;
         }
         #[cfg(target_arch = "x86_64")]
@@ -432,7 +441,6 @@ fn pass_on(signal: c_int, info: *mut libc::siginfo_t, context: *mut c_void, pc: 
 #[cfg(target_arch = "x86_64")]
 fn trap(signal: c_int, info: &libc::siginfo_t, machine: &mut libc::__darwin_mcontext64, shift: usize) -> Option<bool> {
     use base_nt::Status;
-    const BREAKPOINT: u16 = 3;
     const GENERAL_PROTECTION: u16 = 13;
     // libc 这个版本没有它：macOS 的 <sys/signal.h> 里整数除以零是 7
     const FPE_INTDIV: c_int = 7;

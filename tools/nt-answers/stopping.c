@@ -213,6 +213,36 @@ static void faulting(const char *name, int get, int set, int times)
     say(name, "lost=%ld", all);
 }
 
+// 一直停在断点上、由向量化异常处理跳过去的线程。处理器停下时已经越过 int3，漏掉的不会再停一次
+static LONG CALLBACK step_over(EXCEPTION_POINTERS *e)
+{
+    if (e->ExceptionRecord->ExceptionCode != EXCEPTION_BREAKPOINT) return EXCEPTION_CONTINUE_SEARCH;
+    InterlockedIncrement(&faults);
+    e->ContextRecord->PC++;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+static void break_here(void) { __asm__ volatile("int3"); }
+static void breaking(const char *name, int get, int set, int gap, int times)
+{
+    struct count c = {0};
+    HANDLE t;
+    int i, j;
+    void *h = AddVectoredExceptionHandler(1, step_over);
+    what = (FARPROC)break_here;
+    faults = 0;
+    t = start(spins);
+    for (i = 0; i < times; i++) {
+        if (get) once(t, &c, set, 0, 0);
+        else { SuspendThread(t); ResumeThread(t); }
+        for (j = 0; j < gap; j++) YieldProcessor();
+        if (i % 16 == 0) SwitchToThread();
+    }
+    finish(t);
+    RemoveVectoredExceptionHandler(h);
+    tell(name, &c);
+    say(name, "lost=%ld", rounds - faults);
+}
+
 // 刚开始跑的：几千条马上返回的线程，隔一小会儿取一次
 static void newborn(const char *name, int suspend, int times)
 {
@@ -344,6 +374,7 @@ int main(int argc, char **argv)
     ntdll = GetModuleHandleW(L"ntdll.dll");
     if (wanted(argc, argv, "newborn")) { newborn("newborn", 0, 4000); newborn("newborn_suspended", 1, 4000); }
     if (wanted(argc, argv, "faulting")) { faulting("faulting", 0, 0, 6000); faulting("faulting_get", 1, 0, 3000); faulting("faulting_put_back", 1, 1, 3000); }
+    if (wanted(argc, argv, "breaking")) { breaking("breaking", 0, 0, 0, 4000); breaking("breaking_now_and_then", 0, 0, 3000, 4000); breaking("breaking_put_back", 1, 1, 0, 3000); }
     if (wanted(argc, argv, "calling")) {
         calling("calling_yield", "NtYieldExecution", 0, 4000);
         calling("calling_yield_put_back", "NtYieldExecution", 1, 4000);
