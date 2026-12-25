@@ -9279,23 +9279,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             f(at, &registers)
         };
         if is_this_thread(thread) {
-            return Ok(run(Where::Call, self.call_registers(crate::suspend::call_at(), crate::suspend::control_now())));
+            return Ok(run(Where::Call, self.call_registers(crate::suspend::call_at(), crate::suspend::x87_now())));
         }
         thread.suspend()?;
         if thread.wait_stopped(std::time::Duration::ZERO).is_none() {
             crate::suspend::stop(thread);
         }
         let result = thread.wait_stopped(std::time::Duration::from_secs(2)).map(|(at, registers)| {
-            run(at, registers.unwrap_or_else(|| self.call_registers(thread.call_at(), thread.call_control())))
+            run(at, registers.unwrap_or_else(|| self.call_registers(thread.call_at(), thread.call_x87())))
         });
         thread.resume();
         result.ok_or(Status::UNSUCCESSFUL)
     }
 
-    /// 停在一次调用里的线程的寄存器：`at` 是那次调用的参数从哪里起，入口把该留的都存在它下面（entry.rs）；`control` 是它的 x87
-    /// 控制字和 MXCSR。不在调用里（还没进 Windows）的是 1，寄存器都是 0
-    fn call_registers(&self, at: u64, control: (u16, u32)) -> Box<[u8; base_nt::context::SIZE]> {
-        let kept = crate::suspend::registers_in_call(at, control, |at, bytes| self.memory.read(at, bytes));
+    /// 停在一次调用里的线程的寄存器：`at` 是那次调用的参数从哪里起，入口把该留的都存在它下面（entry.rs）；`x87` 是它的 x87
+    /// 和 MXCSR。不在调用里（还没进 Windows）的是 1，寄存器都是 0
+    fn call_registers(&self, at: u64, x87: base_nt::context::X87) -> Box<[u8; base_nt::context::SIZE]> {
+        let kept = crate::suspend::registers_in_call(at, x87, |at, bytes| self.memory.read(at, bytes));
         Box::new(base_nt::context::at_call(&kept.unwrap_or_default(), crate::suspend::segments_here()))
     }
 

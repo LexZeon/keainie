@@ -275,9 +275,18 @@ pub struct InCall {
     pub kept: [u64; 8],
     /// Xmm6～Xmm15
     pub xmm: [[u8; 16]; 10],
-    /// x87 控制字
-    pub control: u16,
-    pub mxcsr: u32,
+    pub x87: X87,
+}
+
+/// `fxsave` 那一块的前一段（Intel 手册卷 2「FXSAVE」）：x87 的控制字、状态字、标记字，MXCSR，再是 st0～st7，从栈顶数起。
+/// 后面是 xmm
+pub type X87 = [[u8; 16]; 10];
+
+/// `float` 里的 st0～st7 换成按寄存器自己的号（R0～R7）放。Rosetta 的信号现场这样放（实测：栈顶是 6 时，压着的两个数在现场的
+/// 第 6、7 格），照 `fxsave` 的次序写进去，信号返回以后 st0 是 NaN（context.c 的 `x87_busy_left`）
+pub fn by_register(float: &mut [u8; 512]) {
+    let top = usize::from(float[3] >> 3 & 7);
+    float[0x20..size_of::<X87>()].rotate_right(16 * top);
 }
 
 /// 停在系统调用里的线程的寄存器（GetThreadContext 读挂起在系统调用里的线程）：停在 ntdll.dll 的入口里、系统调用回来的地方，
@@ -294,9 +303,8 @@ pub fn at_call(call: &InCall, segments: Segments) -> [u8; SIZE] {
     for (i, xmm) in call.xmm.iter().enumerate() {
         put(XMM0 + 16 * (6 + i), xmm);
     }
-    put(FLT_SAVE, &call.control.to_le_bytes());
-    put(MXCSR, &call.mxcsr.to_le_bytes());
-    put(FLT_SAVE + 0x18, &call.mxcsr.to_le_bytes());
+    put(FLT_SAVE, call.x87.as_flattened());
+    put(MXCSR, &call.x87[1][8..12]);
     context
 }
 
@@ -537,13 +545,16 @@ mod tests {
     #[test]
     fn a_thread_in_a_call_stopped_where_the_call_returns() {
         let segments = Segments { cs: 0x2b, ds: 0x23, es: 0x23, fs: 0, gs: 0, ss: 0x23 };
+        // 控制字 27F、栈顶是 6，MXCSR 是 9FC0，st0～st7
+        let mut x87: X87 = std::array::from_fn(|i| [0x80 + i as u8; 16]);
+        x87[0][..4].copy_from_slice(&[0x7f, 2, 0, 6 << 3]);
+        x87[1][8..12].copy_from_slice(&0x9fc0u32.to_le_bytes());
         let call = InCall {
             rip: 0x6fff_0123,
             rsp: 0x1_0000_0f00,
             kept: std::array::from_fn(|i| 0x100 + i as u64),
             xmm: std::array::from_fn(|i| [6 + i as u8; 16]),
-            control: 0x27f,
-            mxcsr: 0x9fc0,
+            x87,
         };
         let mut context = at_call(&call, segments);
         assert_eq!(rip_of(&context), 0x6fff_0123);
@@ -556,6 +567,12 @@ mod tests {
         assert_eq!(context[0x1a0..0x200], [0; 0x60], "调用里可以随便改的几个");
         assert_eq!(eflags_of(&context), 0x246);
         assert_eq!((&context[FLT_SAVE..][..2], &context[MXCSR..][..4]), (&[0x7f, 2][..], &[0xc0, 0x9f, 0, 0][..]));
+        assert!((0..8).all(|i| float_of(&context)[0x20 + 16 * i..][..16] == [0x82 + i as u8; 16]), "st0～st7");
+        // Rosetta 的信号现场：st0 放在第 6 格，别的不动
+        let mut turned = *float_of(&context);
+        by_register(&mut turned);
+        assert!((0..8).all(|i| turned[0x20 + 16 * ((6 + i) % 8)..][..16] == [0x82 + i as u8; 16]));
+        assert_eq!((&turned[..0x20], &turned[0xa0..]), (&float_of(&context)[..0x20], &float_of(&context)[0xa0..]));
         assert_eq!(flags_of(&context), FULL | SEGMENTS);
         assert_eq!(segments_of(&context), segments);
         assert_eq!(context[MXCSR..][..4], context[FLT_SAVE + 0x18..][..4]);

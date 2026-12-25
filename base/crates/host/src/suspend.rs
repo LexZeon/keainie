@@ -86,7 +86,7 @@ fn stop_in_signal(me: &Thread, context: *mut c_void) {
     let machine = unsafe { &mut *scene.uc_mcontext };
     let shift = crate::wow::float_shift(scene.uc_mcsize);
     if !crate::thread::in_windows_code() {
-        me.in_call(crate::thread::parked_at(), crate::thread::control_in(machine, shift));
+        me.in_call(crate::thread::parked_at(), &crate::thread::x87_in(machine, shift));
         return;
     }
     crate::thread::stop_here(machine, shift, me);
@@ -111,25 +111,25 @@ pub(crate) fn segments_here() -> base_nt::context::Segments {
     base_nt::context::Segments::default()
 }
 
-/// 停在一次调用里的线程留着的寄存器：参数从 `at` 起，`control` 是它的 x87 控制字和 MXCSR，`read` 读程序的内存
+/// 停在一次调用里的线程留着的寄存器：参数从 `at` 起，`x87` 是它的 x87 和 MXCSR，`read` 读程序的内存
 #[allow(unused_variables)]
 pub(crate) fn registers_in_call(
     at: u64,
-    control: (u16, u32),
+    x87: base_nt::context::X87,
     read: impl Fn(u64, &mut [u8]) -> bool,
 ) -> Option<base_nt::context::InCall> {
     #[cfg(target_arch = "x86_64")]
-    return crate::thread::in_call(at, control, read);
+    return crate::thread::in_call(at, x87, read);
     #[cfg(not(target_arch = "x86_64"))]
     None
 }
 
-/// 这时的 x87 控制字和 MXCSR：回答系统调用时就是程序的
-pub(crate) fn control_now() -> (u16, u32) {
+/// 这时的 x87 和 MXCSR：回答系统调用时就是程序的
+pub(crate) fn x87_now() -> base_nt::context::X87 {
     #[cfg(target_arch = "x86_64")]
-    return crate::thread::control_now();
+    return crate::thread::x87_now();
     #[cfg(not(target_arch = "x86_64"))]
-    (0, 0)
+    Default::default()
 }
 
 /// 调用回去以前（Mac 这一侧，什么锁也没拿着）：挂起着就停在这里等到恢复；别人改了寄存器的，不回到调用的地方，
@@ -144,7 +144,7 @@ pub fn before_return(at: u64, answer: u64) {
     if !me.pending() {
         return;
     }
-    if let Some(mut wanted) = me.stop_in_call(at, control_now()) {
+    if let Some(mut wanted) = me.stop_in_call(at, &x87_now()) {
         base_nt::context::put_answer(&mut wanted, answer);
         if base_nt::context::prepare_to_continue(&mut wanted).is_ok() {
             crate::resume::request(Box::new(crate::resume::Context(*wanted)));

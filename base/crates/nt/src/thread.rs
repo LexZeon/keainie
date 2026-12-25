@@ -92,8 +92,8 @@ pub struct Thread {
     pending: AtomicU8,
     /// 挂起时停在系统调用里：这次系统调用的参数从哪里起（宿主照它找回到哪、栈顶在哪）；0 是不在
     call_at: AtomicU64,
-    /// 停在系统调用里时它的 x87 控制字（低 16 位）、MXCSR（高 32 位），别的线程问不到，自己先放在这里
-    call_control: AtomicU64,
+    /// 停在系统调用里时它的 x87 和 MXCSR（[`crate::context::X87`]），别的线程问不到，自己先放在这里
+    call_x87: [AtomicU64; 20],
     stopped: Condvar,
 }
 
@@ -238,7 +238,7 @@ impl Thread {
             host: AtomicU64::new(0),
             pending: AtomicU8::new(if times > 0 { SUSPENDED } else { 0 }),
             call_at: AtomicU64::new(0),
-            call_control: AtomicU64::new(0),
+            call_x87: Default::default(),
             stopped: Condvar::new(),
         }
     }
@@ -263,7 +263,7 @@ impl Thread {
             host: AtomicU64::new(0),
             pending: AtomicU8::new(SUSPENDED),
             call_at: AtomicU64::new(0),
-            call_control: AtomicU64::new(0),
+            call_x87: Default::default(),
             stopped: Condvar::new(),
         }
     }
@@ -457,31 +457,36 @@ impl Thread {
         self.stopped.notify_all();
         self.leave_stop(state)
     }
-    /// 挂起时停在系统调用里：记下这次系统调用的参数从哪里起，和它这时的 x87 控制字、MXCSR。在信号处理里也叫，所以只动原子的那几格，
+    /// 挂起时停在系统调用里：记下这次系统调用的参数从哪里起，和它这时的 x87、MXCSR。在信号处理里也叫，所以只动原子的那几格，
     /// 等的人自己隔一会儿看
-    pub fn in_call(&self, at: u64, (control, mxcsr): (u16, u32)) {
-        self.call_control.store(u64::from(mxcsr) << 32 | u64::from(control), Ordering::Relaxed);
+    pub fn in_call(&self, at: u64, x87: &crate::context::X87) {
+        for (kept, now) in self.call_x87.iter().zip(x87.as_flattened().chunks_exact(8)) {
+            kept.store(u64::from_le_bytes(now.try_into().unwrap()), Ordering::Relaxed);
+        }
         self.call_at.store(at.max(1), Ordering::Release);
     }
     /// 停在系统调用里的那次的参数从哪里起；不在是 0
     pub fn call_at(&self) -> u64 {
         self.call_at.load(Ordering::Acquire)
     }
-    /// 停在系统调用里时的 x87 控制字、MXCSR
-    pub fn call_control(&self) -> (u16, u32) {
-        let both = self.call_control.load(Ordering::Relaxed);
-        (both as u16, (both >> 32) as u32)
+    /// 停在系统调用里时的 x87、MXCSR
+    pub fn call_x87(&self) -> crate::context::X87 {
+        let mut x87 = crate::context::X87::default();
+        for (now, kept) in x87.as_flattened_mut().chunks_exact_mut(8).zip(&self.call_x87) {
+            now.copy_from_slice(&kept.load(Ordering::Relaxed).to_le_bytes());
+        }
+        x87
     }
     /// 停在系统调用里的：等到恢复，返回别人改过的寄存器（没改是 None）
-    pub fn stop_in_call(&self, at: u64, control: (u16, u32)) -> Option<Registers> {
+    pub fn stop_in_call(&self, at: u64, x87: &crate::context::X87) -> Option<Registers> {
         let state = self.state();
-        self.in_call(at, control);
+        self.in_call(at, x87);
         self.leave_stop(state)
     }
     /// 系统调用答到一半，要先回程序跑一段（用户态回调）：挂起着就在这里等到恢复。别人换过的寄存器是这次调用回去时用的，留着
-    pub fn wait_in_call(&self, at: u64, control: (u16, u32)) {
+    pub fn wait_in_call(&self, at: u64, x87: &crate::context::X87) {
         let mut state = self.state();
-        self.in_call(at, control);
+        self.in_call(at, x87);
         while state.suspended > 0 {
             state = self.resumed.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
         }
@@ -895,10 +900,11 @@ mod tests {
         // 恢复以后不算停着；再挂起停在系统调用里：报 Call 和进来的地方
         assert!(t.wait_stopped(std::time::Duration::from_millis(1)).is_none());
         assert_eq!(t.suspend(), Ok(0));
-        t.in_call(0x7000, (0x27f, 0x1fa0));
+        let x87 = std::array::from_fn(|i| std::array::from_fn(|j| (16 * i + j) as u8));
+        t.in_call(0x7000, &x87);
         let (at, registers) = t.wait_stopped(std::time::Duration::from_secs(1)).expect("在系统调用里");
         assert_eq!((at, registers), (Where::Call, None));
-        assert_eq!((t.call_at(), t.call_control()), (0x7000, (0x27f, 0x1fa0)));
+        assert_eq!((t.call_at(), t.call_x87()), (0x7000, x87));
         assert_eq!(t.resume(), 1);
         assert_eq!(t.call_at(), 0);
         assert!(!t.pending());
@@ -908,38 +914,39 @@ mod tests {
     /// （context.c 的 `redirect_before`、`redirect_after`、`asleep_again_*`）
     #[test]
     fn registers_changed_in_a_call_wait_until_it_returns() {
-        use crate::context::{Where, SIZE};
+        use crate::context::{Where, SIZE, X87};
         const SOON: std::time::Duration = std::time::Duration::from_secs(1);
         let t = Thread::new(0);
         assert_eq!(t.suspend(), Ok(0));
-        t.in_call(0x7000, (0, 0));
+        t.in_call(0x7000, &X87::default());
         t.want([5; SIZE]);
         assert_eq!(t.resume(), 1);
         // 没挂起着，可是回去以前要停一停
         assert!(t.pending() && !t.is_suspended());
         assert_eq!(t.suspend(), Ok(0));
         assert!(t.is_suspended());
-        t.in_call(0x7000, (0, 0));
+        t.in_call(0x7000, &X87::default());
         assert_eq!(t.wait_stopped(SOON).unwrap(), (Where::Call, Some(Box::new([5; SIZE]))));
         assert_eq!(t.resume(), 1);
         // 中途回程序跑回调的，不拿走
-        t.wait_in_call(0x6000, (0, 0));
+        t.wait_in_call(0x6000, &X87::default());
         assert!(t.pending());
-        assert_eq!(t.stop_in_call(0x7000, (0, 0)).as_deref(), Some(&[5; SIZE]));
+        assert_eq!(t.stop_in_call(0x7000, &X87::default()).as_deref(), Some(&[5; SIZE]));
         assert!(!t.pending());
-        assert_eq!(t.stop_in_call(0x7000, (0, 0)), None);
+        assert_eq!(t.stop_in_call(0x7000, &X87::default()), None);
     }
 
     /// 32 位的停在系统调用里：浮点只放进那一块一次，到它回去为止；下一次调用重新放
     #[test]
     fn the_narrow_float_is_laid_down_once_per_call() {
+        use crate::context::X87;
         let t = Thread::new(0);
         assert_eq!(t.suspend(), Ok(0));
-        t.in_call(0x7000, (0, 0));
+        t.in_call(0x7000, &X87::default());
         assert!(t.first_narrow_float() && !t.first_narrow_float());
         assert_eq!(t.resume(), 1);
         assert!(t.pending(), "回去以前要收拾");
-        assert_eq!(t.stop_in_call(0x7000, (0, 0)), None);
+        assert_eq!(t.stop_in_call(0x7000, &X87::default()), None);
         assert!(!t.pending() && t.first_narrow_float());
     }
 

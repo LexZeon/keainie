@@ -80,7 +80,7 @@ Context/busy_float_set_debug	0 0 0 0 0 0
 Context/info_busy_float_set_dr67	0 0
 Context/busy_set_mxcsr_all	1 error=0
 Context/busy_mxcsr_all_set	ffff
-Context/info_busy_mxcsr	2ffff
+Context/info_busy_mxcsr	ffff
 Context/busy_set_old_float	1 error=0
 Context/busy_old_float_set	1 error=0 flags=10028
 Context/busy_old_float_set_control	kept
@@ -129,7 +129,7 @@ Context/busy_again_float	cw=17f
 Context/busy_again_extended	mxcsr=9fc0 cw=17f xmm6=6006
 Context/busy_again_xmm1	6001
 Context/busy_again_debug	never 0 0 0 0 0 1
-Context/info_busy_again_dr67	ffff0ff0 1
+Context/info_busy_again_dr67	fffe07f0 1
 Context/busy_set_debug_off	1 error=0
 Context/busy_set_flags_back	1 error=0
 Context/busy_done	0 exit=5
@@ -140,7 +140,7 @@ Context/busy_after_float	mxcsr=9fc0 cw=17f xmm6=6006 xmm7=2007 xmm15=0
 Context/asleep_running	1 error=0 flags=1003f
 Context/asleep_running_control	pc=1 sp=1 flags=202 cs=1 ss=1
 Context/asleep_running_integer	1002 1006 1001 1000
-Context/info_asleep_running_volatile	a81616 0 0
+Context/info_asleep_running_volatile	5170d 0 0
 Context/asleep_running_segments	1111
 Context/asleep_running_float	cw=7f
 Context/asleep_running_extended	mxcsr=1fa0 cw=7f xmm6=2006
@@ -173,7 +173,7 @@ Context/asleep	bp_with_control=1
 Context/asleep_first	1 error=0 flags=1003f
 Context/asleep_first_control	pc=1 sp=1 flags=202 cs=1 ss=1
 Context/asleep_first_integer	1002 1006 1001 1000
-Context/info_asleep_first_volatile	a81616 0 0
+Context/info_asleep_first_volatile	5170d 0 0
 Context/asleep_first_segments	1111
 Context/asleep_first_float	cw=7f
 Context/asleep_first_extended	mxcsr=1fa0 cw=7f xmm6=2006
@@ -202,7 +202,7 @@ Context/asleep_twice_set_extended	kept
 Context/asleep_twice_set_debug	kept
 Context/asleep_set_control	1 error=0
 Context/asleep_control_set	1 error=0 flags=1003f
-Context/asleep_control_set_control	pc=1 sp=1 flags=ffffffff cs=1 ss=1
+Context/asleep_control_set_control	pc=1 sp=1 flags=ffffffeb cs=1 ss=1
 Context/asleep_control_set_integer	5555 6666 4001 4000
 Context/info_asleep_control_set_volatile	4005 4004 4003
 Context/asleep_control_set_segments	1111
@@ -283,14 +283,14 @@ Context/asleep_set_debug_off	1 error=0
 Context/asleep_set_flags_back	1 error=0
 Context/asleep_done	0 exit=5
 Context/asleep_after	5555 6666 4001 4000
-Context/info_asleep_after_volatile	0 77851f83 0
+Context/info_asleep_after_volatile	0 76f01f83 0
 Context/asleep_after_result	0
 Context/asleep_after_float	mxcsr=1fa0 cw=7f xmm6=2006 xmm7=2007 xmm15=0
 Context/redirect	1 error=0
 Context/redirect_before	258 landed=0
 Context/redirect_after	0 landed=1 exit=7
 Context/own_get	1 flags=1003f cs=1 ds=1 fs=1
-Context/own_control	pc=1 sp=1 flags=206 cs=1 ss=1
+Context/own_control	pc=1 sp=1 flags=202 cs=1 ss=1
 Context/own_integer	1002 - 1001 1000
 Context/info_own_volatile	0 0 0
 Context/own_segments	1111
@@ -400,4 +400,23 @@ Context/info_extended_size	0 error=122 2747
 Context/extended_initialize	1 flags=1007f
 Context/extended_get	1 1 error=0 flags=1007f mask=3 length=256
 Context/extended_set	1 1 mask=7 8806 9906
+Context/x87_busy_got	top=6 tag=c0 4000:c90fdaa22168c235 3fff:8000000000000000
+Context/x87_busy_got_old	top=6 tag=fff 4000:c90fdaa22168c235 3fff:8000000000000000
+Context/x87_busy_set	1 error=0
+Context/x87_busy_now	top=6 tag=c0 4000:8000000000000000 3fff:8000000000000000
+Context/x87_busy_now_old	top=6 tag=fff 4000:8000000000000000 3fff:8000000000000000
+Context/x87_busy_left	4000:8000000000000000 3fff:8000000000000000 top=0
+Context/x87_asleep_got	top=6 tag=c0 4000:c90fdaa22168c235 3fff:8000000000000000
+Context/x87_asleep_got_old	top=6 tag=fff 4000:c90fdaa22168c235 3fff:8000000000000000
+Context/x87_asleep_set	1 error=0
+Context/x87_asleep_now	top=6 tag=c0 4000:8000000000000000 3fff:8000000000000000
+Context/x87_asleep_now_old	top=6 tag=fff 4000:8000000000000000 3fff:8000000000000000
+Context/x87_asleep_left	4000:c90fdaa22168c235 3fff:8000000000000000 top=0
+Context/x87_own_got	top=6 tag=c0 4000:c90fdaa22168c235 3fff:8000000000000000
+Context/x87_own_got_old	top=6 tag=fff 4000:c90fdaa22168c235 3fff:8000000000000000
+Context/x87_own_left	4000:c90fdaa22168c235 3fff:8000000000000000 top=0
+Context/x87_own_set_left	4000:8000000000000000 3fff:8000000000000000 top=0
+Context/x87_fault_got	top=6 tag=c0 4000:c90fdaa22168c235 3fff:8000000000000000
+Context/x87_fault_got_old	top=6 tag=fff 4000:c90fdaa22168c235 3fff:8000000000000000
+Context/x87_fault_left	4000:8000000000000000 3fff:8000000000000000 top=0
 Context/end	ok

@@ -149,10 +149,10 @@ pub fn float_on_return(at: u64) {
 const SAVED: u64 = 0xf0;
 
 /// 参数从 `at` 起的那次系统调用（或者 unix 调用）里，程序那一侧留着的寄存器；`read` 读程序的内存，读不到的答 None。
-/// 要在那次调用还没回去的时候问。x87 控制字和 MXCSR 不在栈上，另给
+/// 要在那次调用还没回去的时候问。x87 和 MXCSR 不在栈上，另给
 pub fn in_call(
     at: u64,
-    (control, mxcsr): (u16, u32),
+    x87: base_nt::context::X87,
     read: impl Fn(u64, &mut [u8]) -> bool,
 ) -> Option<base_nt::context::InCall> {
     let mut saved = [0u8; SAVED as usize];
@@ -166,8 +166,7 @@ pub fn in_call(
         // Rbx、Rbp、Rsi、Rdi、R12～R15
         kept: [0x20, 0x18, 0x28, 0x30, 0x38, 0x40, 0x48, 0x50].map(word),
         xmm: std::array::from_fn(|i| saved[16 * i..16 * i + 16].try_into().unwrap()),
-        control,
-        mxcsr,
+        x87,
     })
 }
 

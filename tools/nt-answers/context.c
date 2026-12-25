@@ -115,6 +115,9 @@ static int filled(const void *at, size_t size)
 
 static void never(void) { say("never", "跑到了"); }
 
+// 停在系统调用里的 32 位线程，标志里的 PF、AF 是 64 位那边自己算过东西留下的，跟着栈在哪走：不看
+static DWORD flags_of(int asleep) { return sizeof(void *) == 4 && asleep ? c.EFlags & ~0x14u : c.EFlags; }
+
 // 五组各看几格：这一组一格也没写的打 kept。asleep 是停在系统调用里的（2 是自己的），调用里可以随便改的几个放 info_
 static void show(const char *name, int asleep)
 {
@@ -126,7 +129,7 @@ static void show(const char *name, int asleep)
         char *pc = (char *)(ULONG_PTR)c.PC;
         ULONG_PTR sp = (ULONG_PTR)c.STACK;
         say(label, "pc=%d sp=%d flags=%lx cs=%d ss=%d", asleep ? !(pc >= spin_from && pc < spin_to) && pc != NULL : pc >= spin_from && pc < spin_to,
-            asleep ? sp < in_out_sp && sp > in_out_sp - 0x4000 : sp == in_out_sp, c.EFlags, c.SegCs != 0 && FILLED(SegCs), c.SegSs != 0 && FILLED(SegSs));
+            asleep ? sp < in_out_sp && sp > in_out_sp - 0x4000 : sp == in_out_sp, flags_of(asleep), c.SegCs != 0 && FILLED(SegCs), c.SegSs != 0 && FILLED(SegSs));
     }
     snprintf(label, sizeof label, "%s_integer", name);
     int any = 0;
@@ -311,10 +314,10 @@ static void parked(const char *who, int asleep)
     set(t, N("set_flags_0"), CONTEXT_CONTROL);
     get(t, CONTEXT_CONTROL);
     say(N("flags_0_set"), "%lx", c.EFlags);
-    c.PC = pc, c.STACK = sp, c.EFlags = flags | 1, c.SegCs = cs, c.SegSs = ss;
+    c.PC = pc, c.STACK = sp, c.EFlags = (asleep ? flags & ~0x14u : flags) | 1, c.SegCs = cs, c.SegSs = ss;
     set(t, N("set_carry"), CONTEXT_CONTROL);
     get(t, CONTEXT_CONTROL);
-    say(N("carry_set"), "%lx", c.EFlags);
+    say(N("carry_set"), "%lx", flags_of(asleep));
 
     // 只换浮点：MXCSR 两处写得不一样，保留的位写 1
     get(t, FLOATS);
@@ -704,6 +707,124 @@ static void extended(void)
     CloseHandle(t);
 }
 
+// x87 的寄存器：栈上放着 π、1，停下来取、把栈顶换成 2，恢复以后取出来的是哪两个；停在自己代码里的、停在系统调用里的、自己的、出了异常
+// 处理的函数看到的和换掉的
+#ifdef _WIN64
+#define X87(c) ((BYTE *)&(c)->FltSave)
+#define SKIP(c) ((c)->Rip += 2)
+#else
+#define X87(c) ((BYTE *)(c)->ExtendedRegisters)
+#define SKIP(c) ((c)->Eip += 2)
+#endif
+static BYTE left[2][16];
+static WORD left_status;
+#define PUSHED __asm__ volatile("fninit\n fld1\n fldpi")
+#define POPPED __asm__ volatile("fstpt %0\n fstpt %1\n fnstsw %2\n fninit" : "=m"(left[0]), "=m"(left[1]), "=m"(left_status))
+
+static void ten(char *to, const BYTE *at)
+{
+    snprintf(to, 24, "%04x:%016llx", *(const WORD *)(at + 8), *(const ULONGLONG *)at);
+}
+static void floats_in(const char *name, const CONTEXT *c)
+{
+    const BYTE *fx = X87(c);
+    char first[24], second[24];
+    ten(first, fx + 0x20), ten(second, fx + 0x30);
+    // 状态字里只看栈顶在哪（11～13 位）；0x04 是哪几格有东西
+    say(name, "top=%d tag=%x %s %s", *(const WORD *)(fx + 2) >> 11 & 7, fx[4], first, second);
+#ifdef __i386__
+    char old[60];
+    snprintf(old, sizeof old, "%s_old", name);
+    ten(first, c->FloatSave.RegisterArea), ten(second, c->FloatSave.RegisterArea + 10);
+    if (c->ContextFlags & 8 & ~0x10000) say(old, "top=%d tag=%x %s %s", (int)(c->FloatSave.StatusWord >> 11 & 7), (int)(c->FloatSave.TagWord & 0xffff), first, second);
+#endif
+}
+static void two(CONTEXT *c)
+{
+    static const BYTE number[10] = {0, 0, 0, 0, 0, 0, 0, 0x80, 0, 0x40};
+    memcpy(X87(c) + 0x20, number, 10);
+#ifdef __i386__
+    memcpy(c->FloatSave.RegisterArea, number, 10);
+#endif
+}
+static DWORD WINAPI stacked(void *event)
+{
+    PUSHED;
+    up = 1;
+    if (event) wait_for(event, TRUE, NULL);
+    else while (!go) {}
+    POPPED;
+    return 0;
+}
+static LONG CALLBACK caught(EXCEPTION_POINTERS *e)
+{
+    if (e->ExceptionRecord->ExceptionCode != EXCEPTION_ILLEGAL_INSTRUCTION) return EXCEPTION_CONTINUE_SEARCH;
+    __asm__ volatile("fninit\n fldz\n fldz\n fldz");
+    c = *e->ContextRecord;
+    two(e->ContextRecord);
+    SKIP(e->ContextRecord);
+    __asm__ volatile("fninit");
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+static void popped(const char *name)
+{
+    char first[24], second[24];
+    ten(first, left[0]), ten(second, left[1]);
+    say(name, "%s %s top=%d", first, second, left_status >> 11 & 7);
+}
+static void x87(void)
+{
+    char name[60];
+    for (int asleep = 0; asleep < 2; asleep++) {
+        const char *who = asleep ? "x87_asleep" : "x87_busy";
+        HANDLE event = asleep ? CreateEventW(NULL, TRUE, FALSE, NULL) : NULL;
+        up = go = 0;
+        memset(left, 0, sizeof left);
+        HANDLE t = CreateThread(NULL, 0, stacked, event, 0, NULL);
+        while (!up) Sleep(1);
+        Sleep(50);
+        SuspendThread(t);
+        get(t, FLOATS);
+        floats_in(N("got"), &c);
+        two(&c);
+        set(t, N("set"), FLOATS);
+        get(t, FLOATS);
+        floats_in(N("now"), &c);
+        go = 1;
+        if (event) SetEvent(event);
+        ResumeThread(t);
+        WaitForSingleObject(t, 5000);
+        popped(N("left"));
+        CloseHandle(t);
+    }
+    // 自己取自己的、换自己的
+    const char *who = "x87_own";
+    static CONTEXT mine __attribute__((aligned(64)));
+    memset(&mine, 0xcc, sizeof mine);
+    mine.ContextFlags = FLOATS;
+    memset(left, 0, sizeof left);
+    PUSHED;
+    GetThreadContext(GetCurrentThread(), &mine);
+    POPPED;
+    floats_in(N("got"), &mine);
+    popped(N("left"));
+    two(&mine);
+    PUSHED;
+    SetThreadContext(GetCurrentThread(), &mine);
+    POPPED;
+    popped(N("set_left"));
+    who = "x87_fault";
+    void *handler = AddVectoredExceptionHandler(1, caught);
+    memset(left, 0, sizeof left);
+    memset(&c, 0xcc, sizeof c);
+    PUSHED;
+    __asm__ volatile("ud2");
+    POPPED;
+    RemoveVectoredExceptionHandler(handler);
+    floats_in(N("got"), &c);
+    popped(N("left"));
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && !strcmp(argv[1], "child")) {
@@ -720,6 +841,7 @@ int main(int argc, char **argv)
     elsewhere(argv[0]);
     narrow();
     extended();
+    x87();
     say("end", "ok");
     return 0;
 }

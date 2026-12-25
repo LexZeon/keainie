@@ -521,7 +521,7 @@ pub(crate) fn deliver_exception(
 }
 
 /// `fxsave` 的 512 个字节里，x87 和 MXCSR 到这里为止，后面是 xmm
-const X87_END: usize = 160;
+const X87_END: usize = size_of::<context::X87>();
 
 /// 信号现场的寄存器，按 CONTEXT 的样子（交异常、挂起时交出寄存器）。`here` 是信号处理一开头 `fxsave` 存的
 fn machine_from(
@@ -539,7 +539,7 @@ fn machine_from(
         std::ptr::copy_nonoverlapping(from, flt_save.as_mut_ptr(), 512)
     };
     // Rosetta 里，现场里的 MXCSR 和 x87 寄存器都不是真的（MXCSR 是 CrossOver 的 Wine 源码 save_context 里的 CW Hack 24256 写的；
-    // x87 是实测：现场里 st0 是 NaN，信号处理里自己 fxsave 存的才是出错那一刻的），xmm 是对的
+    // x87 是实测：st 按寄存器自己的号放，见 [`context::by_register`]），信号处理里自己 fxsave 存的才是出错那一刻的；xmm 是对的
     if translated {
         flt_save[..X87_END].copy_from_slice(&here[..X87_END]);
     }
@@ -559,7 +559,7 @@ fn machine_from(
 }
 
 /// 照 `now` 改信号现场，信号返回后照它接着跑（挂起的线程被改了寄存器）。段寄存器不动
-fn put_back(machine: &mut libc::__darwin_mcontext64, shift: usize, now: &context::Machine) {
+fn put_back(machine: &mut libc::__darwin_mcontext64, shift: usize, translated: bool, now: &context::Machine) {
     let ss = &mut machine.__ss;
     let [rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15] = now.integer;
     (ss.__rax, ss.__rcx, ss.__rdx, ss.__rbx, ss.__rsp, ss.__rbp, ss.__rsi, ss.__rdi) =
@@ -570,6 +570,9 @@ fn put_back(machine: &mut libc::__darwin_mcontext64, shift: usize, now: &context
     ss.__rflags = u64::from(now.eflags);
     let mut flt_save = now.flt_save;
     flt_save[0x18..0x1c].copy_from_slice(&now.mxcsr.to_le_bytes());
+    if translated {
+        context::by_register(&mut flt_save);
+    }
     // 安全：同 machine_from
     unsafe {
         let to = (&raw mut machine.__fs).cast::<u8>().add(8 + shift);
@@ -585,7 +588,7 @@ pub(crate) fn stop_here(machine: &mut libc::__darwin_mcontext64, shift: usize, m
         let Some(thread) = thread else { return };
         let now = context::at_exception(&machine_from(machine, shift, thread.process.translated, &here));
         if let Some(wanted) = me.stop_in_program(Box::new(now)) {
-            put_back(machine, shift, &context::machine_of(&wanted));
+            put_back(machine, shift, thread.process.translated, &context::machine_of(&wanted));
         }
     });
 }
@@ -613,22 +616,21 @@ pub(crate) fn parked_at() -> u64 {
     [call_at(), unix].into_iter().filter(|&at| at != 0).min().unwrap_or(0)
 }
 
-/// 信号打断了 Mac 这一侧时，程序的 x87 控制字和 MXCSR：Mac 的代码不改它们。同 [`machine_from`]，Rosetta 里现场里的不是真的
-pub(crate) fn control_in(machine: &libc::__darwin_mcontext64, shift: usize) -> (u16, u32) {
+/// 信号打断了 Mac 这一侧时，程序的 x87 和 MXCSR：Mac 的代码不改它们。同 [`machine_from`]，Rosetta 里现场里的不是真的
+pub(crate) fn x87_in(machine: &libc::__darwin_mcontext64, shift: usize) -> context::X87 {
     let here = crate::wow::float_now();
-    let machine = machine_from(machine, shift, translated_once(), &here);
-    (u16::from_le_bytes([machine.flt_save[0], machine.flt_save[1]]), machine.mxcsr)
+    head_of(&machine_from(machine, shift, translated_once(), &here).flt_save)
 }
 
-/// 这时的 x87 控制字和 MXCSR（不在信号里、在 Mac 这一侧用：就是程序的）
-pub(crate) fn control_now() -> (u16, u32) {
-    let (mut control, mut mxcsr) = (0u16, 0u32);
-    // 安全：各写进自己的一格
-    unsafe {
-        asm!("fnstcw [{}]", "stmxcsr [{}]", in(reg) &raw mut control, in(reg) &raw mut mxcsr,
-             options(nostack, preserves_flags))
-    };
-    (control, mxcsr)
+/// 这时的 x87 和 MXCSR（不在信号里、在 Mac 这一侧用：就是程序的）
+pub(crate) fn x87_now() -> context::X87 {
+    head_of(&crate::wow::float_now())
+}
+
+fn head_of(float: &[u8; 512]) -> context::X87 {
+    let mut head = context::X87::default();
+    head.as_flattened_mut().copy_from_slice(&float[..X87_END]);
+    head
 }
 
 /// 停在一次调用里的寄存器，见 [`crate::entry::in_call`]
@@ -1288,7 +1290,7 @@ impl<'p> Thread<'p> {
                 match crate::suspend::me().filter(|me| me.is_suspended()) {
                     Some(me) => {
                         thread.leave();
-                        me.wait_in_call(call_at(), control_now());
+                        me.wait_in_call(call_at(), &x87_now());
                     }
                     None => break,
                 }
@@ -1534,7 +1536,7 @@ pub fn spawn(process: &'static Process, init: u64, start: u64, new: crate::calls
             new.object.begin_with(first.0);
             new.object.set_host(crate::times::this_mac_thread());
             crate::suspend::here(&new.object);
-            new.object.in_call(1, control_now());
+            new.object.in_call(1, &x87_now());
             let _ = told.send(Ok(thread.teb() as u64));
             let _entered = new.object.enter();
             settle_priority(&new.object);
