@@ -169,6 +169,9 @@ pub(super) fn known(name: &str) -> bool {
     looks_abroad(name) || matches!(name, REGISTER | POST_THREAD | GUI_THREAD | idle::NAME)
 }
 
+/// 问别的进程的线程：线程号、GUITHREADINFO
+const GUI_THREAD_SHAPE: &[Kind] = &[Kind::Value, Kind::Both(72)];
+
 /// 投递，和给线程投递
 const POST_SHAPE: &[Kind] = &[Kind::Value; 4];
 
@@ -196,6 +199,7 @@ pub(super) fn arrives(name: &str, a: &Arguments) -> Option<Vec<Kind>> {
         LIST => LISTING_SHAPE,
         REGISTER => NAMED_SHAPE,
         POST_THREAD => POST_SHAPE,
+        GUI_THREAD => GUI_THREAD_SHAPE,
         idle::NAME => idle::SHAPE,
         _ => match way(name, a)? {
             Way::Ask(kinds) | Way::Wait(kinds) => kinds,
@@ -489,10 +493,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 问别的进程的线程（文档「GetGUIThreadInfo」：活动窗口不在这个进程里也问得到）：挨个问开着窗口的进程，有这条线程的就答。
     /// 都没有的答 None
     pub(super) fn gui_thread_abroad(&self, a: &Arguments) -> Option<Status> {
-        /// GUITHREADINFO 多大
-        const SIZE: u32 = 72;
         let ask = |process: u32| {
-            let outcome = self.ask_abroad(process, GUI_THREAD, &[Kind::Value, Kind::Both(SIZE)], &[a.get(0), a.get(1)]);
+            let outcome = self.ask_abroad(process, GUI_THREAD, GUI_THREAD_SHAPE, &[a.get(0), a.get(1)]);
             outcome.ok().map(|outcome| outcome.status).filter(|status| status.0 != 0)
         };
         self.abroad()?.with_windows().into_iter().find_map(ask)
@@ -575,6 +577,7 @@ mod tests {
             (Some(POST_SHAPE), Some(POST_SHAPE))
         );
         assert_eq!(arrives(idle::NAME, &[]).as_deref(), Some(idle::SHAPE));
+        assert_eq!(arrives(GUI_THREAD, &[]), Some(vec![Value, Both(72)]));
         assert_eq!(arrives("NtUserGetClassName", &[]), Some(vec![Value, Value, Name]));
         assert_eq!(
             arrives(HWND_PARAM, &[9, 0, CALL_HWND_PARAM_GET_WINDOW_RECT.into()]),
