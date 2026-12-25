@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! 几个进程合用的桌面（[`base_nt::desk`]：前台窗口、每扇窗口一张牌），放在共用的表（[`super::Shared`]）最后。
 //!
-//! 一张牌 128 个字节，一共四兆多，只有用到的那几页真占地方。牌只有占着那一段（[`super::ranges`]）的进程写；它没了的（槽的锁没了）
+//! 一扇窗口的牌 256 个字节（两份），一共八兆多，只有用到的那几页真占地方。牌只有占着那一段（[`super::ranges`]）的进程写；它没了的（槽的锁没了）
 //! 牌还在，看的人不当真（[`Shared::here`]），下一个占到那一段、那个槽的人收掉。
 
 #![cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
@@ -92,8 +92,8 @@ mod tests {
         (index, Card { hwnd, thread: 0x1234, z, ..Card::default() })
     }
 
-    /// `card` 那张牌写到第几回的那个字
-    fn times_of(shared: &Shared, card: &Card) -> usize {
+    /// `card` 那张牌写到第几步的那个字
+    fn step_of(shared: &Shared, card: &Card) -> usize {
         let first = u64::from(card.thread) << 32 | u64::from(card.hwnd);
         let at = (0..WORDS)
             .map(|i| super::super::DESK_AT + i * 8)
@@ -101,7 +101,7 @@ mod tests {
         at.unwrap() - 8
     }
 
-    /// 另开一个真的进程占一段、放三张牌，第三张写到一半，头一张是前台，然后等着。答它和三个句柄
+    /// 另开一个真的进程占一段、放三张牌，第三张正改到一半（线程换了，别的还没写），头一张是前台，然后等着。答它和三个句柄
     fn neighbour(path: &std::path::Path) -> (std::process::Child, [u32; 3]) {
         use std::io::BufRead;
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
@@ -125,7 +125,9 @@ mod tests {
         let cards = [0, 1, 2].map(|at| card(range, at, desk.rise()));
         cards.iter().for_each(|(index, card)| desk.show(*index, *card));
         desk.set_front(cards[0].1.hwnd);
-        shared.word(times_of(&shared, &cards[2].1)).fetch_or(1, Ordering::Release);
+        let step = step_of(&shared, &cards[2].1);
+        shared.word(step).fetch_add(1, Ordering::Release);
+        shared.word(step + 8).fetch_xor(1 << 40, Ordering::Release);
         println!("摆好了 {} {} {}", cards[0].1.hwnd, cards[1].1.hwnd, cards[2].1.hwnd);
         std::thread::sleep(Duration::from_secs(60));
     }
@@ -144,7 +146,7 @@ mod tests {
         let (path, _keep) = table("desk-killed");
         let (_, me) = process(&path);
         let (child, [front, behind, _]) = neighbour(&path);
-        assert_eq!(me.everywhere_on(0), [behind, front]);
+        assert_eq!(me.everywhere_on(0)[1..], [behind, front]);
         assert_eq!((me.see(front.into(), |w| w.thread), me.card(behind.into()).is_some()), (Some(0x1234), true));
         kill(child);
         assert_eq!((me.everywhere_on(0), me.peek(front.into()), me.card(behind.into())), (vec![], None, None));
@@ -159,7 +161,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
-    /// 牌写到一半停在那里的（写的进程被停住、被杀）：读的不死等，当它没有；写完的那几张不受影响；写的人没了，占到那一格的照样写得进、读得出
+    /// 牌写到一半停在那里的（写的进程被换下去、被停住）：读的不等它，看到的是写以前那张整的，窗口不会一会儿有一会儿没有（真 Windows 2025
+    /// 的 two/order.c 的 `busy`）；写的人没了，占到那一格的照样写得进、读得出
     #[test]
     fn a_half_written_card_neither_blocks_nor_lies() {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
@@ -168,7 +171,8 @@ mod tests {
         let (child, [front, behind, half]) = neighbour(&path);
         let start = Instant::now();
         for _ in 0..100 {
-            assert_eq!((me.everywhere_on(0), me.peek(half.into())), (vec![behind, front], None));
+            assert_eq!(me.everywhere_on(0), [half, behind, front]);
+            assert_eq!(me.peek(half.into()).map(|w| (w.hwnd, w.thread)), Some((half, 0x1234)));
         }
         assert!(start.elapsed() < Duration::from_secs(1), "一百回用了 {:?}", start.elapsed());
         kill(child);

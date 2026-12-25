@@ -6,7 +6,8 @@
 //! - 前台窗口，前台那条线程此刻的活动窗口；
 //! - 谁许把前台拿走（[`Desk::may_take`]）；
 //! - 顶层窗口的 Z 值从哪发：几个进程发的能比大小；
-//! - 每扇窗口一张牌（[`Card`]）：别的进程常问的那几样。只有窗口的主人写，谁都能读，不用去问主人。
+//! - 每扇窗口一张牌（[`Card`]）：别的进程常问的那几样。只有窗口的主人写，谁都能读，不用去问主人。牌放两份轮着写，写的人停在哪一步
+//!   都有一份整的：主人写到一半被换下去、被停住、被杀，读的人不等它，也不会把活着的窗口说成没有。
 //!
 //! 只放数，放在哪由宿主给（[`Desk::over`]）；没有别的进程的用自己的一份（[`Desk::default`]），没有牌。
 
@@ -37,8 +38,11 @@ const HEAD: usize = 16;
 const TIMES: usize = HEAD;
 const CARDS: usize = TIMES + BLOCKS.next_multiple_of(CARD);
 
-/// 一张牌几个字
-const CARD: usize = 16;
+/// 一扇窗口的牌占几个字：第 0 个是写到第几步，后面两份一样的，一份 [`FACE`] 个
+const CARD: usize = 32;
+const FACE: usize = 15;
+/// 第二份从哪起：和第一份不在同一条缓存行上
+const SECOND: usize = 16;
 /// 一共几个字
 pub const WORDS: usize = CARDS + BLOCKS * BLOCK * CARD;
 
@@ -51,7 +55,7 @@ pub const LOCK_TIMEOUT: u64 = 200_000;
 const SEA_LEVEL: u64 = 1 << 40;
 const Z_STEP: u64 = 1 << 16;
 
-/// 读一张正在写的牌试几次：写的只有十几个字；写到一半被杀的一直是写着的样子，读的人不等它
+/// 读的当口主人又写了一步的再读一遍；这么多遍还碰上，让出处理器再来
 const TRIES: usize = 256;
 
 enum Words {
@@ -107,8 +111,7 @@ impl Card {
         (self.parent == 0 && self.ex_style & crate::window::WS_EX_TOPMOST != 0, self.z)
     }
 
-    /// 第 0 个字是写到第几回（奇数是正在写），不在这里
-    fn to_words(self) -> [u64; CARD - 1] {
+    fn to_words(self) -> [u64; FACE] {
         let corner = |x: i32, y: i32| pair(x as u32, y as u32);
         let flags = if self.message { MESSAGE } else { 0 } | if self.ansi { ANSI } else { 0 };
         [
@@ -130,7 +133,7 @@ impl Card {
         ]
     }
 
-    fn from_words(w: &[u64; CARD - 1]) -> Card {
+    fn from_words(w: &[u64; FACE]) -> Card {
         let rect = |from: u64, to: u64| {
             let ((left, top), (right, bottom)) = (apart(from), apart(to));
             Rect { left: left as i32, top: top as i32, right: right as i32, bottom: bottom as i32 }
@@ -306,40 +309,63 @@ impl Desk {
     pub fn show(&self, index: usize, card: Card) {
         let Some(place) = self.card(index) else { return };
         let new = card.to_words();
-        let same = place[1..].iter().zip(&new).all(|(old, new)| old.load(Ordering::Relaxed) == *new);
-        let times = place[0].load(Ordering::Relaxed);
-        // 以前的主人写到一半没了的，还停在奇数上
-        if same && times & 1 == 0 {
+        let (first, second) = (&place[1..=FACE], &place[SECOND..SECOND + FACE]);
+        // `first`、`second` 都是 `new`；两份一不一样
+        let (mut same, mut whole) = (true, true);
+        for ((first, second), new) in first.iter().zip(second).zip(new) {
+            let (first, second) = (first.load(Ordering::Relaxed), second.load(Ordering::Relaxed));
+            same &= first == new && second == new;
+            whole &= first == second;
+        }
+        let mut step = place[0].load(Ordering::Relaxed);
+        if same && step & 1 == 0 {
             return;
         }
-        place[0].store(times | 1, Ordering::Relaxed);
-        fence(Ordering::Release);
-        for (old, new) in place[1..].iter().zip(new) {
-            if old.load(Ordering::Relaxed) != new {
-                old.store(new, Ordering::Relaxed);
+        let write = |to: &[AtomicU64], words: [u64; FACE]| {
+            for (old, new) in to.iter().zip(words) {
+                if old.load(Ordering::Relaxed) != new {
+                    old.store(new, Ordering::Relaxed);
+                }
             }
+        };
+        // 以前的主人写第二份写到一半没了的：先补齐，下一步读的人就要看它了
+        if !whole && step & 1 == 0 {
+            write(second, std::array::from_fn(|i| first[i].load(Ordering::Relaxed)));
         }
-        place[0].store((times | 1).wrapping_add(1), Ordering::Release);
+        // 单数的时候看第二份，改第一份；双数的时候看第一份，改第二份（写第一份写到一半没了的，停在单数上，接着写就是）
+        if step & 1 == 0 {
+            step = step.wrapping_add(1);
+            place[0].store(step, Ordering::Release);
+            fence(Ordering::Release);
+        }
+        write(first, new);
+        place[0].store(step.wrapping_add(1), Ordering::Release);
+        fence(Ordering::Release);
+        write(second, new);
         // 写完了才记：看的人先看这个数再看牌，数没变的牌一定也没变。一段只有一个人写，不用 fetch_add：SetWindowLongPtr 每回都到这里
         let written = &self.words()[TIMES + index / BLOCK];
         written.store(written.load(Ordering::Relaxed).wrapping_add(1), Ordering::Release);
     }
 
-    /// 窗口表第 `index` 格上的牌；空的、正写着的答 None
+    /// 窗口表第 `index` 格上的牌；空的答 None。正写着的答上一回写好的。不等写的人：读的当口它走了一步才再读一遍，它停着就读得成
     pub fn look(&self, index: usize) -> Option<Card> {
         let place = self.card(index)?;
-        for _ in 0..TRIES {
-            let before = place[0].load(Ordering::Acquire);
-            if before & 1 == 0 {
-                let words: [u64; CARD - 1] = std::array::from_fn(|i| place[i + 1].load(Ordering::Relaxed));
-                fence(Ordering::Acquire);
-                if place[0].load(Ordering::Relaxed) == before {
-                    return Some(Card::from_words(&words)).filter(|card| card.hwnd != 0);
-                }
+        let mut tries = 0;
+        loop {
+            let step = place[0].load(Ordering::Acquire);
+            let from = if step & 1 == 0 { 1 } else { SECOND };
+            let words: [u64; FACE] = std::array::from_fn(|i| place[from + i].load(Ordering::Relaxed));
+            fence(Ordering::Acquire);
+            if place[0].load(Ordering::Relaxed) == step {
+                return Some(Card::from_words(&words)).filter(|card| card.hwnd != 0);
             }
-            std::hint::spin_loop();
+            tries += 1;
+            if tries % TRIES == 0 {
+                std::thread::yield_now();
+            } else {
+                std::hint::spin_loop();
+            }
         }
-        None
     }
 
     /// 第 `block` 段上的牌都收掉：占着它的进程走了，或者刚占到、上一个主人没收
@@ -363,17 +389,59 @@ pub(crate) mod tests {
         Box::leak((0..WORDS).map(|_| AtomicU64::new(0)).collect())
     }
 
-    /// 上一个主人写到一半没了的，下一个写的正好一样也要写完：不写完谁也看不见它
+    /// 写到哪一步停下（被换下去、被停住、被杀），读的人看到的都是整张的：第一份没写完的是旧的，写完了的是新的。接着写的（主人自己，
+    /// 占到那一段的下一个进程）写完以后两份都是新的，中间哪一步停下也一样
     #[test]
-    fn a_card_left_half_written_is_finished_even_when_nothing_changes() {
+    fn wherever_the_writer_stops_a_whole_card_is_read() {
+        let (old, new, later) = (card(0x26, 1), card(0x1_0026, 2), card(0x2_0026, 3));
+        let garbage = |words: &[AtomicU64], from: usize| {
+            words[from..from + 5].iter().for_each(|word| word.store(0xbad, Ordering::Relaxed));
+        };
+        let first = hwnd_of(3);
+        let second = first - 1 + SECOND;
+        for stopped in ["第一份", "第二份"] {
+            let words = shared();
+            let desk = Desk::over(words).unwrap();
+            desk.show(3, old);
+            let seen = if stopped == "第一份" {
+                words[first - 1].fetch_add(1, Ordering::Relaxed);
+                garbage(words, first);
+                old
+            } else {
+                desk.show(3, new);
+                garbage(words, second);
+                new
+            };
+            assert_eq!(desk.look(3), Some(seen), "{stopped}写到一半");
+            let before = desk.times(0);
+            // 写的正好一样也要写完
+            desk.show(3, seen);
+            assert_eq!((desk.look(3), desk.times(0)), (Some(seen), before + 1), "{stopped}");
+            desk.show(3, later);
+            words[first - 1].fetch_add(1, Ordering::Relaxed);
+            assert_eq!(desk.look(3), Some(later), "第二份也是整的");
+        }
+    }
+
+    /// 补第二份的时候读的人还看着第一份：先补齐、再请他们看第二份，不然补到一半他们就转过来了
+    #[test]
+    fn a_torn_second_face_is_mended_before_anyone_looks_at_it() {
         let words = shared();
         let desk = Desk::over(words).unwrap();
-        desk.show(3, card(0x26, 1));
-        words[hwnd_of(3) - 1].fetch_or(1, Ordering::Relaxed);
-        assert_eq!(desk.look(3), None);
-        let before = desk.times(0);
-        desk.show(3, card(0x26, 1));
-        assert_eq!((desk.look(3), desk.times(0)), (Some(card(0x26, 1)), before + 1));
+        for round in 0..200u32 {
+            desk.show(5, card(0x2a, round as i32));
+            words[hwnd_of(5) - 1 + SECOND].store(0xbad, Ordering::Relaxed);
+            let reader = std::thread::spawn(move || {
+                let desk = Desk::over(words).unwrap();
+                (0..200).map(|_| desk.look(5)).collect::<Vec<_>>()
+            });
+            desk.show(5, card(0x2a, round as i32 + 1));
+            for seen in reader.join().unwrap() {
+                let side = seen.map(|card| card.window.right);
+                assert_eq!(seen, side.map(|side| card(0x2a, side)));
+                assert!(side.is_some_and(|side| (0..2).contains(&(side - round as i32))), "{seen:?}");
+            }
+        }
     }
 
     /// 前台在两个进程之间换：换的只有一个人赢；活动窗口要那边说了才有（two/fore.c 的 `deaf`：答 0）
@@ -497,7 +565,6 @@ pub(crate) mod tests {
         one.show(last + 1, other);
         assert_eq!(two.look(last + 1), None);
         words[CARDS + BLOCK * CARD].fetch_or(1, Ordering::Relaxed);
-        assert_eq!(two.look(BLOCK), None, "写到一半的不给");
         two.clear_block(1);
         assert_eq!(two.look(BLOCK), None);
         two.show(BLOCK, other);
@@ -508,7 +575,7 @@ pub(crate) mod tests {
         assert_eq!(alone.look(0), None);
     }
 
-    /// 一边写一边读，读到的总是整张的
+    /// 一边写一边读，读到的总是整张的，一回也不说没有（真 Windows 2025 的 two/order.c 的 `busy`：0 回）
     #[test]
     fn a_card_is_never_half_of_two() {
         let words = shared();
@@ -517,21 +584,28 @@ pub(crate) mod tests {
         let writer = std::thread::spawn(move || {
             let desk = Desk::over(words).unwrap();
             let mut side = 0;
-            while ends.load(Ordering::Relaxed) == 0 {
+            while ends.load(Ordering::Relaxed) != 1 {
                 side = (side + 1) % 1000;
                 desk.show(3, card(0x26 + side as u32, side));
+                ends.store(2, Ordering::Relaxed);
             }
         });
         let desk = Desk::over(words).unwrap();
-        let mut seen = 0;
-        for _ in 0..200_000 {
-            if let Some(found) = desk.look(3) {
-                assert_eq!(found, card(found.hwnd, found.window.right));
-                seen += 1;
-            }
+        while stop.load(Ordering::Relaxed) == 0 {
+            std::thread::yield_now();
         }
-        stop.store(1, Ordering::Relaxed);
+        let missed = (0..1_000_000).filter(|_| match desk.look(3) {
+            Some(found) => {
+                assert_eq!(found, card(found.hwnd, found.window.right));
+                false
+            }
+            None => true,
+        });
+        let missed = missed.count();
+        while stop.swap(1, Ordering::Relaxed) != 1 || !writer.is_finished() {
+            std::thread::yield_now();
+        }
         writer.join().unwrap();
-        assert!(seen > 0);
+        assert_eq!(missed, 0);
     }
 }
