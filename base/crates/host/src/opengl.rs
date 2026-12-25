@@ -147,8 +147,8 @@ fn profile(attributes: &[i32]) -> Result<Profile, u32> {
 // ---------------------------------------------------------------- CGL 和自己要用的 OpenGL 函数
 
 type Cgl = *mut c_void;
-#[link(name = "OpenGL", kind = "framework")]
-unsafe extern "C" {
+const FRAMEWORK: &CStr = c"/System/Library/Frameworks/OpenGL.framework/OpenGL";
+crate::late::late! { FRAMEWORK;
     fn CGLChoosePixelFormat(attributes: *const i32, format: *mut Cgl, count: *mut i32) -> i32;
     fn CGLDestroyPixelFormat(format: Cgl) -> i32;
     fn CGLCreateContext(format: Cgl, share: Cgl, context: *mut Cgl) -> i32;
@@ -819,9 +819,9 @@ unsafe extern "C" fn get_proc_address(name: *const c_char) -> *mut c_void {
 
 fn framework() -> *mut c_void {
     static OPENED: OnceLock<usize> = OnceLock::new();
-    let path = c"/System/Library/Frameworks/OpenGL.framework/OpenGL";
-    // 安全：路径以 0 结尾；底座链接着它，这里只是拿句柄
-    *OPENED.get_or_init(|| unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW) } as usize) as *mut c_void
+    // 安全：路径以 0 结尾；装进来的一直不关
+    *OPENED.get_or_init(|| unsafe { libc::dlopen(FRAMEWORK.as_ptr(), libc::RTLD_LAZY | libc::RTLD_GLOBAL) } as usize)
+        as *mut c_void
 }
 
 // ---------------------------------------------------------------- 那张表

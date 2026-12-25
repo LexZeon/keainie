@@ -6,22 +6,23 @@
 //! [`super::offscreen`] 的，台子的 `shot` 一样读得到。
 
 use super::*;
+use std::sync::atomic::AtomicUsize;
 
-#[link(name = "IOSurface", kind = "framework")]
-unsafe extern "C" {
-    static kIOSurfaceWidth: Id;
-    static kIOSurfaceHeight: Id;
-    static kIOSurfaceBytesPerElement: Id;
-    static kIOSurfacePixelFormat: Id;
+const IO_SURFACE: &CStr = c"/System/Library/Frameworks/IOSurface.framework/IOSurface";
+crate::late::late! { IO_SURFACE;
     fn IOSurfaceCreate(properties: Id) -> Id;
 }
-#[link(name = "CoreFoundation", kind = "framework")]
-unsafe extern "C" {
+crate::late::late! { c"/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
     fn CFRelease(object: Id);
 }
-#[link(name = "Metal", kind = "framework")]
-unsafe extern "C" {
+crate::late::late! { c"/System/Library/Frameworks/Metal.framework/Metal";
     fn MTLCreateSystemDefaultDevice() -> Id;
+}
+
+/// IOSurface 的一个键（`<IOSurface/IOSurfaceRef.h>` 的 `kIOSurface…`，都是 CFStringRef）
+fn key(at: &AtomicUsize, name: &CStr) -> Id {
+    // 安全：找到的是框架里那个常量，一直在
+    unsafe { crate::late::find(at, IO_SURFACE, name).cast::<Id>().read() }
 }
 
 /// `MTLPixelFormatBGRA8Unorm`，和 IOSurface 的 'BGRA'（CoreVideo 的 kCVPixelFormatType_32BGRA）是同一种摆法
@@ -64,15 +65,16 @@ impl Surface {
                 let dictionary = object(runtime, class(runtime, c"NSMutableDictionary"), c"dictionary");
                 let number = send::<extern "C" fn(Id, Id, u64) -> Id>(runtime);
                 let put = send::<extern "C" fn(Id, Id, Id, Id)>(runtime);
-                for (key, value) in [
-                    (kIOSurfaceWidth, u64::from(width)),
-                    (kIOSurfaceHeight, u64::from(height)),
-                    (kIOSurfaceBytesPerElement, 4),
-                    (kIOSurfacePixelFormat, BGRA),
-                ] {
+                static KEYS: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
+                for (at, (name, value)) in KEYS.iter().zip([
+                    (c"kIOSurfaceWidth", u64::from(width)),
+                    (c"kIOSurfaceHeight", u64::from(height)),
+                    (c"kIOSurfaceBytesPerElement", 4),
+                    (c"kIOSurfacePixelFormat", BGRA),
+                ]) {
                     let of = class(runtime, c"NSNumber");
                     let value = number(of, sel(runtime, c"numberWithUnsignedLongLong:"), value);
-                    put(dictionary, sel(runtime, c"setObject:forKey:"), value, key);
+                    put(dictionary, sel(runtime, c"setObject:forKey:"), value, key(at, name));
                 }
                 let surface = IOSurfaceCreate(dictionary);
                 if surface.is_null() {

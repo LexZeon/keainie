@@ -53,7 +53,7 @@ fn missing_window_calls_answer_zero() {
 #[test]
 fn calls_that_answer_a_status_keep_not_implemented() {
     let calls = checked();
-    for name in ["NtGdiDdDDICreateDevice", "NtGdiDdDDIDestroyDevice", "NtBindCompositionSurface"] {
+    for name in ["NtGdiDdDDICheckOcclusion", "NtGdiDdDDICreateAllocation", "NtBindCompositionSurface"] {
         assert_eq!(ask(&calls, name, &[1, 2, 3, 4]), NOT_IMPLEMENTED, "{name}");
     }
     // NtUserInitializeClientPfnArrays（答成功）、NtUserBuildHwndList（ADR 0286）和别的 NtUserBuild*List、显示设备和 D3DKMT 开显卡那几个（ADR 0296）底座做了，不算
@@ -66,6 +66,12 @@ fn calls_that_answer_a_status_keep_not_implemented() {
         "NtUserDisplayConfigGetDeviceInfo",
         "NtGdiDdDDIOpenAdapterFromLuid",
         "NtGdiDdDDICloseAdapter",
+        // 拿程序的内存建 DC、开显卡设备（dcmem.c、kmt.c）
+        "NtGdiDdDDICreateDCFromMemory",
+        "NtGdiDdDDIDestroyDCFromMemory",
+        "NtGdiDdDDICreateDevice",
+        "NtGdiDdDDIDestroyDevice",
+        "NtGdiDdDDISetVidPnSourceOwner",
         "NtUserSetClipboardData",
         "NtUserBuildNameList", // 列窗口站、桌面的名字（firefox/xsta.c）
     ];
@@ -86,7 +92,7 @@ fn unknown_one_param_codes_answer_zero() {
 #[test]
 fn unchecked_win32u_keeps_not_implemented() {
     let calls = calls();
-    for name in ["NtUserRegisterClassExWOW", "NtUserCreateWindowEx", "NtGdiDdDDICreateDevice"] {
+    for name in ["NtUserRegisterClassExWOW", "NtUserCreateWindowEx", "NtGdiDdDDICheckOcclusion"] {
         assert_eq!(ask(&calls, name, &[]), NOT_IMPLEMENTED, "{name}");
     }
 }
