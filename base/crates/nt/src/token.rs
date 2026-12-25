@@ -177,6 +177,8 @@ struct Package {
 pub struct Token {
     /// 这个令牌自己的号，每个都不一样；同一次登录的号（文档「TOKEN_STATISTICS」的 TokenId、AuthenticationId）
     id: u64,
+    /// 从哪个收窄出来的（那个的 `id`），没收窄过的是 0；抄的、交给子进程的照抄（[`Token::can_start_with`]）
+    narrowed_from: u64,
     session: u64,
     user: Sid,
     /// 用户自己也只拿来拒绝（收窄时把用户的 SID 也写进去了，文档「CreateRestrictedToken」的 SidsToDisable）
@@ -399,6 +401,7 @@ impl Token {
     fn made(user: Sid, session: u64, privileges: Vec<(u64, u32)>, state: State) -> Token {
         Token {
             id: next_id(),
+            narrowed_from: 0,
             session,
             user,
             user_denied: false,
@@ -444,6 +447,7 @@ impl Token {
         let state = self.state().clone();
         Token {
             id: next_id(),
+            narrowed_from: self.narrowed_from,
             session: self.session,
             user: self.user.clone(),
             user_denied: self.user_denied,
@@ -465,6 +469,14 @@ impl Token {
         self.narrowed || self.state().integrity < MEDIUM
     }
 
+    /// 主令牌是这个的进程，准不准拿 `other` 开子进程（文档「CreateProcessAsUserW」：是自己那个收窄出来的就不要 SeAssignPrimaryTokenPrivilege，
+    /// 底座的令牌都没有这样特权）。真 Windows 还准同一次登录里和自己从同一个收窄出来的、都没收窄过的；都不能比自己的完整性高，
+    /// 收窄两回的、匿名的不准（tools/nt-answers/chromium/lineage.c）。不然关进沙箱的程序拿到父进程的令牌，就开得了没关着的
+    pub fn can_start_with(&self, other: &Token) -> bool {
+        let sibling = (other.session, other.narrowed_from) == (self.session, self.narrowed_from);
+        (sibling || other.narrowed_from == self.id) && other.integrity() <= self.integrity()
+    }
+
     /// 交给别的底座进程时的样子（子进程的令牌、它主线程先冒充着的）。那边做出来的是另一个令牌，号是新的
     /// （真 Windows 上子进程的也是照给的另做一个，`TK/child_low_same`）
     pub fn encode(&self) -> Vec<u8> {
@@ -473,6 +485,7 @@ impl Token {
         let flags = flags.iter().enumerate().fold(0u8, |all, (i, &on)| all | u8::from(on) << i);
         let mut out = vec![flags, self.level as u8, state.ui_access.into(), state.elevation];
         out.extend(self.session.to_le_bytes());
+        out.extend(self.narrowed_from.to_le_bytes());
         out.extend(state.integrity.to_le_bytes());
         let mut piece = |bytes: &[u8]| {
             out.extend((bytes.len() as u32).to_le_bytes());
@@ -502,6 +515,7 @@ impl Token {
     pub fn decode(bytes: &[u8]) -> Option<Token> {
         let (&[flags, level, ui, elevation], rest) = bytes.split_first_chunk::<4>()?;
         let (session, rest) = rest.split_first_chunk::<8>()?;
+        let (narrowed_from, rest) = rest.split_first_chunk::<8>()?;
         let (integrity, mut rest) = rest.split_first_chunk::<4>()?;
         let mut piece = || {
             let (length, after) = rest.split_first_chunk::<4>()?;
@@ -555,6 +569,7 @@ impl Token {
         let modified = next_id();
         let state = State { groups, owner, primary_group, dacl, integrity, ui_access: ui != 0, elevation, modified };
         Some(Token {
+            narrowed_from: u64::from_le_bytes(*narrowed_from),
             user_denied: on(0),
             impersonation: on(1),
             level: Level::new(level.into()).ok()?,
@@ -607,6 +622,7 @@ impl Token {
                 }
             }
         }
+        new.narrowed_from = self.id;
         new.user_denied |= deny.contains(&self.user);
         // 原来就有名单的，两份都要在里面
         if !restrict.is_empty() {
@@ -1425,6 +1441,37 @@ mod tests {
         let (one, two) = (Token::this_process(), Token::this_process());
         assert!(one.session == two.session && one.logon() == two.logon() && one.logon().is_some());
         assert_ne!(one.id, two.id);
+    }
+
+    /// 真 Windows 的回答在 tools/nt-answers/chromium/lineage.windows-2025.txt
+    #[test]
+    fn only_related_tokens_start_a_child() {
+        // 交给子进程的那一个：号是新的，来历照旧
+        let child = |token: &Token| Token::decode(&token.encode()).unwrap();
+        let lowered = |token: &Token| {
+            let copy = token.duplicate(None, false).unwrap();
+            copy.set_integrity(LOW).unwrap();
+            copy
+        };
+        let mine = Token::this_process();
+        let narrow = |token: &Token| token.filter(1, &[], &[], &[]).unwrap();
+        let (narrowed, again) = (narrow(&mine), narrow(&mine));
+        // 自己的：这个、抄的、调低的、收窄的都行，收窄两回的、匿名的不行
+        assert!(mine.can_start_with(&mine) && mine.can_start_with(&lowered(&mine)));
+        assert!(mine.can_start_with(&narrowed) && mine.can_start_with(&child(&narrowed)));
+        assert!(!mine.can_start_with(&narrow(&narrowed)) && !mine.can_start_with(&Token::anonymous()));
+        // 调低了的子进程拿不了没调低的，拿得了一样低的
+        let low = child(&lowered(&mine));
+        assert!(!low.can_start_with(&child(&mine)) && !low.can_start_with(&mine.duplicate(None, false).unwrap()));
+        assert!(low.can_start_with(&child(&lowered(&mine))) && low.can_start_with(&narrow(&low)));
+        // 收窄了的子进程：同一个收窄出来的行，没收窄的不行；没收窄的子进程也拿不了别人收窄的
+        let closed = child(&narrowed);
+        assert!(closed.can_start_with(&child(&again)) && closed.can_start_with(&narrow(&closed)));
+        assert!(!closed.can_start_with(&child(&mine)) && !child(&mine).can_start_with(&closed));
+        // 自己调低以后，先抄好的也拿不了了
+        let early = low.duplicate(None, false).unwrap();
+        low.set_integrity(0).unwrap();
+        assert!(!low.can_start_with(&early));
     }
 
     #[test]
