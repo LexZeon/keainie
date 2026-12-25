@@ -30,6 +30,7 @@ pub mod duplicate;
 pub mod electric;
 pub mod exception;
 pub mod file;
+mod file_types;
 pub mod font;
 pub mod gdi;
 pub mod handles;
