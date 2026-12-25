@@ -3320,10 +3320,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         use base_nt::class::{Fields, Registration, BUILTINS};
         let read = |at: u64| {
             let mut table = [0u8; 17 * 8];
-            (at != 0 && self.memory.read(at, &mut table)).then(|| {
-                let words = table.chunks_exact(8).map(|b| u64::from_le_bytes(b.try_into().unwrap()));
-                words.collect::<Vec<u64>>()
-            })
+            (at != 0 && self.memory.read(at, &mut table))
+                .then(|| table.as_chunks::<8>().0.iter().map(|&b| u64::from_le_bytes(b)).collect::<Vec<u64>>())
         };
         let Some(table) = read(wide) else { return };
         if let Some(ansi) = read(ansi) {
