@@ -449,7 +449,11 @@ impl Instance {
         }
         state.client_id = by;
         for who in std::mem::take(&mut state.waiting) {
-            who.finish((Status::SUCCESS, 0));
+            match who {
+                // 那边的程序马上会问连着的是谁（Handed/wait_keep_who_0）
+                Who::Far(line) => sleep::tell(&line, Status::SUCCESS, by),
+                who => who.finish((Status::SUCCESS, 0)),
+            }
         }
         Some((other, state.turn))
     }
@@ -634,8 +638,12 @@ impl Watched for Far {
     fn changed(self: Arc<Self>, _side: usize) {
         let (Some(end), Some(board)) = (self.end.upgrade(), self.board.upgrade()) else { return };
         match told(&self.line) {
-            // 撤了的不在了
-            Some(status) => {
+            Some((status, client)) => {
+                // 先记下是谁再收场：程序醒了马上会问
+                if status == Status::SUCCESS {
+                    end.met(client);
+                }
+                // 撤了的不在了
                 if let Some(who) = end.heard(&self) {
                     who.finish((status, 0));
                 }
@@ -745,16 +753,21 @@ impl Pipes {
         let no_wait = end.mode().no_wait;
         let asked = end.home().and_then(|home| crate::peer::pipe_listen(home, &key(&end.given_name()), no_wait));
         let line = match asked {
-            Some((Status::PENDING, line)) => line,
+            Some(((Status::PENDING, _), line)) => line,
             // 那个进程没了、正在退，或者那边已经不管它了
-            None | Some((Status::OBJECT_NAME_NOT_FOUND, _)) => {
+            None | Some(((Status::OBJECT_NAME_NOT_FOUND, _), _)) => {
                 let maker = end.home().map(|home| home.mac).filter(|_| asked.is_none());
                 return match self.board.bring_home(end, maker) {
                     Ok(instance) => instance.listen(end, request, sync),
                     Err(status) => status,
                 };
             }
-            Some((status, _)) => return end.why_not(status),
+            Some(((status, client), _)) => {
+                if status == Status::PIPE_CONNECTED {
+                    end.met(client);
+                }
+                return end.why_not(status);
+            }
         };
         if !sync {
             let status = request.wait();
@@ -771,16 +784,51 @@ impl Pipes {
         request.finish(status, 0)
     }
 
-    /// 别的进程要在这里的第 `home` 个实例上等人来连（[`crate::peer`]），隔着 `line`：先答一声等着（PENDING）还是不用等、为什么；
-    /// 等到了再说一声。等着的答一个 [`ForFar`]
-    pub fn listen_for(&self, key: &[u16], home: Home, no_wait: bool, line: &Arc<UnixStream>) -> Option<ForFar> {
+    /// 对面是哪个进程（Windows 的进程号，0 是没有人连着）。建实例的那一端、实例在别的进程里、这边从没等过连接的，
+    /// 不知道有没有人连上了：去问那个进程（Handed/never_keep_who_0、never_left_who_0）
+    pub fn other(&self, end: &End) -> u32 {
+        let known = end.other();
+        match end.home().filter(|_| known == 0 && end.instance().is_none() && end.connected().is_ok()) {
+            Some(home) => {
+                let client = crate::peer::pipe_client(home, &key(&end.given_name()));
+                // 没有的不记：这一会儿引擎可能刚记下
+                if client != 0 {
+                    end.met(client);
+                }
+                client
+            }
+            None => known,
+        }
+    }
+
+    /// 别的进程拿着建它的那一端的，这里的第 `home` 个实例
+    fn at_home(&self, key: &[u16], home: Home) -> Option<Arc<Instance>> {
         self.board.sweep(key);
         let mut held = Vec::new();
         {
             let entries = lock(&self.board.entries);
             held.extend(entries.get(key).into_iter().flat_map(|entry| &entry.instances).filter_map(Weak::upgrade));
         }
-        let asked = match held.iter().find(|instance| instance.number == home.number) {
+        held.into_iter().find(|instance| instance.number == home.number)
+    }
+
+    /// 别的进程问（[`crate::peer`]）：第 `home` 个实例连着哪个进程，没有就是 0
+    pub fn client_for(&self, key: &[u16], home: Home) -> u32 {
+        self.at_home(key, home).map_or(0, |instance| {
+            let state = instance.state();
+            if state.turn == home.turn {
+                state.client_id
+            } else {
+                0
+            }
+        })
+    }
+
+    /// 别的进程要在这里的第 `home` 个实例上等人来连（[`crate::peer`]），隔着 `line`：先答一声等着（PENDING）还是不用等、为什么；
+    /// 等到了再说一声。等着的答一个 [`ForFar`]
+    pub fn listen_for(&self, key: &[u16], home: Home, no_wait: bool, line: &Arc<UnixStream>) -> Option<ForFar> {
+        let instance = self.at_home(key, home);
+        let asked = match &instance {
             None => Err(Status::OBJECT_NAME_NOT_FOUND),
             Some(instance) if instance.state().turn != home.turn => Err(Status::NOT_SUPPORTED),
             Some(instance) => instance.ask(no_wait).and_then(|mut state| {
@@ -789,12 +837,13 @@ impl Pipes {
                     return Err(Status::NOT_SUPPORTED);
                 }
                 // 先答等着，再排进去：排进去以后随时会说等到了
-                sleep::tell(line, Status::PENDING);
+                sleep::tell(line, Status::PENDING, 0);
                 state.waiting.push(Who::Far(line.clone()));
                 Ok(ForFar { instance: Arc::downgrade(instance), line: line.clone() })
             }),
         };
-        asked.map_err(|status| sleep::tell(line, status)).ok()
+        let client = |status| instance.filter(|_| status == Status::PIPE_CONNECTED).map_or(0, |one| one.client_id());
+        asked.map_err(|status| sleep::tell(line, status, client(status))).ok()
     }
 
     /// 打开另一端（`NtOpenFile`、`NtCreateFile` 用管道的名字）：拿走一个还没人连的实例等着的那一头。

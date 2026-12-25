@@ -131,8 +131,11 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
                 return Err(Status::NOT_IMPLEMENTED);
             }
         };
-        let id =
-            if server == end.is_server() { base_nt::process::id_from_mac(std::process::id()) } else { end.other() };
+        let id = if server == end.is_server() {
+            base_nt::process::id_from_mac(std::process::id())
+        } else {
+            self.pipes.other(end)
+        };
         if (a.get(9) as u32) < 4 {
             return Err(Status::INFO_LENGTH_MISMATCH);
         }

@@ -196,16 +196,17 @@ pub fn cancel_synchronous(thread: u64, which: Option<u64>) -> bool {
     found
 }
 
-/// 在两个进程之间的那条连接上说一个状态。那边已经没了的写不进去，不管
-pub(super) fn tell(mut line: &UnixStream, status: Status) {
-    let _ = line.write_all(&status.0.to_le_bytes());
+/// 在两个进程之间的那条连接上说一个状态，和连着的是哪个进程（Windows 的进程号，没有就是 0）。那边已经没了的写不进去，不管
+pub(super) fn tell(mut line: &UnixStream, status: Status, client: u32) {
+    let _ = line.write_all(&(u64::from(client) << 32 | u64::from(status.0)).to_le_bytes());
 }
 
-/// 那边说的状态；断开了是 None
-pub(crate) fn told(mut line: &UnixStream) -> Option<Status> {
-    let mut status = [0; 4];
-    line.read_exact(&mut status).ok()?;
-    Some(Status(u32::from_le_bytes(status)))
+/// 那边说的（[`tell`]）；断开了是 None
+pub(crate) fn told(mut line: &UnixStream) -> Option<(Status, u32)> {
+    let mut said = [0; 8];
+    line.read_exact(&mut said).ok()?;
+    let said = u64::from_le_bytes(said);
+    Some((Status(said as u32), (said >> 32) as u32))
 }
 
 /// 排在队里等着的是谁
@@ -227,8 +228,7 @@ impl Who {
                 request.finish(status, count.into());
             }
             Who::Here(sleeper) => sleeper.tell((status, count)),
-            // 那边没了的写不进去，不管
-            Who::Far(line) => tell(&line, status),
+            Who::Far(line) => tell(&line, status, 0),
         }
     }
     /// 是不是要撤的（看 IO_STATUS_BLOCK 和提出它的线程）。别的进程的由那边撤

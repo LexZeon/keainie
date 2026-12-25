@@ -15,7 +15,7 @@
 //! 死了的进程：连不上、连接断了就是没了。进程号会被系统再用，所以先看这边的句柄知不知道它已经结束，知道了就不去连。
 
 use crate::carried::{About, Body, Carried, Ended, Fields, What};
-use crate::pipes::Handed;
+use crate::pipes::{Handed, Home};
 use crate::run::{Mac, MacProcess};
 use crate::sheet::Sheet;
 use base_nt::duplicate::{Elsewhere, PROCESS_ALL_ACCESS};
@@ -80,9 +80,11 @@ const PIPE_OPEN: u8 = 31;
 /// 问的那边没了，这边的线程不会一直等着
 const PIPE_WAIT: u8 = 32;
 const SLICE: Duration = Duration::from_millis(500);
-/// 建实例的那一端在我这里、实例在你那里，我要等人来连：哪个实例、等不等、名字 → 状态，PENDING 是等着。等到了在这条连接上再来一个状态；
-/// 我不等了就断开
+/// 建实例的那一端在我这里、实例在你那里，我要等人来连：哪个实例、等不等、名字 → 状态、连着的是哪个进程，PENDING 是等着。
+/// 等到了在这条连接上再来一次；我不等了就断开
 const PIPE_LISTEN: u8 = 33;
+/// 同上，只问连着的是哪个进程：哪个实例、名字 → Windows 的进程号，没有是 0
+const PIPE_CLIENT: u8 = 34;
 
 /// 进程单子里你那一条（[`Owner::listed`]）
 const LISTED: u8 = 20;
@@ -1009,6 +1011,10 @@ fn answer(line: &UnixStream, owner: &impl Owner, kind: u8, mut from: Fields, fd:
                 Err(status) => reply(Err(status)),
             }
         }
+        PIPE_CLIENT => {
+            let (home, name) = from.home().zip(from.text()).ok_or_else(garbled)?;
+            send(line, &Body::default().number(0).number(owner.pipes().client_for(&name, home)).0, None)
+        }
         PIPE_WAIT => {
             let mut read = || Some((from.maybe()?, from.text()?));
             let (time, name) = read().ok_or_else(garbled)?;
@@ -1072,13 +1078,22 @@ pub(crate) fn pipe_open(mac: u32, name: &[u16], access: u32) -> Result<(Handed, 
     from.pipe_end().zip(fd).ok_or(Status::OBJECT_NAME_NOT_FOUND)
 }
 
-/// 去实例所在的进程等人来连（[`crate::pipes::Pipes::listen`]）：那边先答的状态，和以后说等到了的那条连接（[`crate::pipes::told`]）。
+/// 去实例所在的进程等人来连（[`crate::pipes::Pipes::listen`]）：那边先答的，和以后说等到了的那条连接（[`crate::pipes::told`]）。
 /// 那个进程没了的答 None
-pub(crate) fn pipe_listen(home: crate::pipes::Home, name: &[u16], no_wait: bool) -> Option<(Status, UnixStream)> {
+pub(crate) fn pipe_listen(home: Home, name: &[u16], no_wait: bool) -> Option<((Status, u32), UnixStream)> {
     let line = connect(home.mac).ok()?;
     let body = Body::default().byte(PIPE_LISTEN).home(&home).byte(no_wait.into()).text(name);
     send(&line, &body.0, None).ok()?;
-    crate::pipes::told(&line).map(|status| (status, line))
+    crate::pipes::told(&line).map(|said| (said, line))
+}
+
+/// 实例连着的是哪个进程（[`crate::pipes::Pipes::other`]）。没有人连着、问不到的答 0
+pub(crate) fn pipe_client(home: Home, name: &[u16]) -> u32 {
+    let asked = ask_pipe(home.mac, Body::default().byte(PIPE_CLIENT).home(&home).text(name));
+    asked.map_or(0, |(body, _)| {
+        let mut from = Fields(&body);
+        status_first(&mut from).ok().and_then(|()| from.number()).unwrap_or(0)
+    })
 }
 
 /// 等进程 `mac` 的管道 `name`（大写）有空的实例，规矩见 [`crate::pipes::Pipes::wait`]

@@ -20,6 +20,9 @@ pub(crate) fn pipe_open(_: u32, _: &[u16], _: u32) -> Result<(Handed, OwnedFd), 
 pub(crate) fn pipe_wait(_: u32, _: &[u16], _: Option<Duration>) -> Status {
     Status::OBJECT_NAME_NOT_FOUND
 }
-pub(crate) fn pipe_listen(_: Home, _: &[u16], _: bool) -> Option<(Status, UnixStream)> {
+pub(crate) fn pipe_listen(_: Home, _: &[u16], _: bool) -> Option<((Status, u32), UnixStream)> {
     None
+}
+pub(crate) fn pipe_client(_: Home, _: &[u16]) -> u32 {
+    0
 }

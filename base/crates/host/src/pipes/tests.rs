@@ -831,21 +831,28 @@ fn a_handed_over_end_waits_for_a_client() {
         (told(&ours), ours, for_far)
     };
     let nobody = Home { number: home.number + (1 << 32), ..home };
-    assert_eq!(ask(nobody, false).0, Some(Status::OBJECT_NAME_NOT_FOUND));
-    assert_eq!(ask(home, true).0, Some(Status::PIPE_LISTENING));
+    assert_eq!(ask(nobody, false).0, Some((Status::OBJECT_NAME_NOT_FOUND, 0)));
+    assert_eq!(ask(home, true).0, Some((Status::PIPE_LISTENING, 0)));
+    assert_eq!((pair.pipes.client_for(&key, home), pair.pipes.client_for(&key, nobody)), (0, 0));
     let queued = || pair.end().instance().unwrap().state().waiting.len();
     let (said, line, for_far) = ask(home, false);
-    assert_eq!((said, for_far.is_some(), queued()), (Some(Status::PENDING), true, 1));
+    assert_eq!((said, for_far.is_some(), queued()), (Some((Status::PENDING, 0)), true, 1));
     // 那边撤了、没了
     drop((line, for_far));
     assert_eq!(queued(), 0);
     let (_, line, _for_far) = ask(home, false);
     let client = pair.open().unwrap();
-    assert_eq!(told(&line), Some(Status::SUCCESS));
-    assert_eq!(ask(home, false).0, Some(Status::PIPE_CONNECTED));
+    // 连上来的是哪个进程一起说（Handed/wait_keep_who_0、never_keep_who_0）
+    assert_eq!(told(&line), Some((Status::SUCCESS, my_id())));
+    assert_eq!(ask(home, false).0, Some((Status::PIPE_CONNECTED, my_id())));
+    assert_eq!(pair.pipes.client_for(&key, home), my_id());
     drop(client);
     pair.end().instance().unwrap().disconnect(pair.end());
-    assert_eq!(ask(home, false).0, Some(Status::NOT_SUPPORTED), "交过去的那个 fd 已经不是它的了");
+    assert_eq!(ask(home, false).0, Some((Status::NOT_SUPPORTED, 0)), "交过去的那个 fd 已经不是它的了");
+    let call = Call::new();
+    assert_eq!(pair.pipes.listen(pair.end(), call.request(), false), Status::PENDING);
+    let _client = pair.open().unwrap();
+    assert_eq!((pair.end().other(), pair.pipes.client_for(&key, home)), (my_id(), 0));
 
     // 建它的进程没了
     let pair = listening_pipe("orphan", &duplex());
@@ -940,6 +947,24 @@ fn listening_while_the_other_process_exits() {
     there.met(5);
     drop(two);
     assert_eq!(theirs.listen(&there, Call::new().request(), false), Status::PIPE_CLOSING);
+}
+
+/// Handed/wait_keep_who_0：那边说等到了，这边的程序一看到就问连着的是谁，已经知道了。那个客户端走了、那个进程也没了，
+/// 不断开就再等，答 C00000B1，不当没人连过
+#[test]
+fn the_waiting_end_learns_who_came() {
+    let pair = listening_pipe("who", &duplex());
+    let (there, theirs) = (hand_over(&pair), Pipes::default());
+    for id in 1..300 {
+        let call = Call::new();
+        let line = entrusted(&theirs, end(&there), &call);
+        sleep::tell(&line, Status::SUCCESS, id);
+        until(|| call.done.is_set());
+        assert_eq!((end(&there).other(), theirs.other(end(&there))), (id, id));
+    }
+    let client = pair.open().unwrap();
+    drop((client, pair));
+    assert_eq!(theirs.listen(end(&there), Call::new().request(), false), Status::PIPE_CLOSING);
 }
 
 /// 托出去的正往这边搬时停住，做 `what`，再放开。搬要拿名字的表，测试先拿着它
