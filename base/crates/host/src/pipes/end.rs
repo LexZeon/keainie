@@ -924,6 +924,11 @@ impl End {
     pub(super) fn moving(&self) -> Moving<'_> {
         lock(&self.moving)
     }
+    /// 有人正拿着搬家的锁
+    #[cfg(test)]
+    pub(super) fn is_moving(&self) -> bool {
+        self.moving.try_lock().is_err()
+    }
     /// 托出去的这一个还等着没有
     pub(super) fn is_entrusted(&self, far: &Far) -> bool {
         lock(&self.far).iter().any(|(_, one)| std::ptr::eq(&**one, far))

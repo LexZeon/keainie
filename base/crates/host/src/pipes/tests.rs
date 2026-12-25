@@ -1050,11 +1050,11 @@ fn the_waiting_end_learns_who_came() {
     assert_eq!(theirs.listen(end(&there), Call::new().request(), false), Status::PIPE_CLOSING);
 }
 
-/// 托出去的正往这边搬时停住，做 `what`，再放开。搬要拿名字的表，测试先拿着它
-fn while_moving<T>(theirs: &Pipes, line: UnixStream, what: impl FnOnce() -> T) -> T {
+/// 托出去的正往这边搬时停住，做 `what`，再放开。搬要拿名字的表，测试先拿着它，等引擎真的搬到那里
+fn while_moving<T>(theirs: &Pipes, there: &End, line: UnixStream, what: impl FnOnce() -> T) -> T {
     let held = lock(&theirs.board.entries);
     drop(line);
-    std::thread::sleep(Duration::from_millis(50));
+    until(|| there.is_moving());
     let done = what();
     drop(held);
     done
@@ -1072,13 +1072,13 @@ fn a_request_on_the_move_can_still_be_ended() {
     let name = wide("moving");
     // 撤：撤到了；撤了以后还让人连（和 waiting_for_a_client_can_be_cancelled 一样）
     let (there, theirs, call, line) = setup();
-    let count = while_moving(&theirs, line, || end(&there).cancel(Some(call.iosb()), None));
+    let count = while_moving(&theirs, end(&there), line, || end(&there).cancel(Some(call.iosb()), None));
     assert_eq!((count, call.wait().0), (1, CANCELLED));
     until(|| theirs.open(&name, OPEN).is_ok());
     // 断开：等着的以 C00000B0 收场，断开着、不让人连，再等才行，数据照走
     let (there, theirs, call, line) = setup();
     let (theirs_, end_) = (theirs.clone(), end(&there).clone());
-    let cut = while_moving(&theirs, line, || waiting(move || theirs_.disconnect(&end_)));
+    let cut = while_moving(&theirs, end(&there), line, || waiting(move || theirs_.disconnect(&end_)));
     assert_eq!(cut.recv_timeout(WITHIN), Ok(Status::SUCCESS));
     assert_eq!(call.wait().0, Status::PIPE_DISCONNECTED);
     std::thread::sleep(Duration::from_millis(20));
@@ -1175,7 +1175,8 @@ fn closing_on_the_move_leaves_the_number_alone() {
     let (raw, theirs, call) = (there.storage().raw(), Pipes::default(), Call::new());
     let line = entrusted(&theirs, end(&there), &call);
     let null = std::fs::File::open("/dev/null").unwrap();
-    let (closed, early) = while_moving(&theirs, line, || {
+    let end_ = end(&there).clone();
+    let (closed, early) = while_moving(&theirs, &end_, line, || {
         let closed = waiting(move || drop(there));
         // 不等搬完就关了的，号马上给别人
         let early = closed.try_recv().is_ok().then(|| up(null.as_raw_fd()));

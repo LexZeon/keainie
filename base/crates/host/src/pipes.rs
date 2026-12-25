@@ -957,13 +957,15 @@ impl Pipes {
         ask: impl Fn(u32, Option<Duration>) -> Option<Vacancy>,
     ) -> Status {
         const AT_ONCE: Option<Duration> = Some(Duration::ZERO);
-        let start = Instant::now();
+        // 多半一来就有空的：没有才看表
+        let mut start = None;
         let (mut default, mut rest) = (None, Duration::from_millis(1));
         loop {
             let here = self.wait_here(key, AT_ONCE);
             if here.is_some_and(|here| here.free) {
                 return Status::SUCCESS;
             }
+            let start = *start.get_or_insert_with(Instant::now);
             let others = others();
             // 只有别的一个进程有它：就睡在它那里，有了空的马上知道。它一次最多等一片，回来再看别的进程有没有新建的
             let alone = here.is_none() && others.len() == 1;
@@ -1002,7 +1004,7 @@ impl Pipes {
 
     /// 同 [`Pipes::wait`]，只看这个进程的，没有这个名字答 None。最多等 `most`（不给是用建管道时说的那个），一次也不超过 [`SLICE`]
     pub(crate) fn wait_here(&self, key: &[u16], most: Option<Duration>) -> Option<Vacancy> {
-        let start = Instant::now();
+        let mut start = None;
         loop {
             // 先记下号再看：看完以后才变的，号就不一样了，不会漏
             let seen = *lock(&FREED.0);
@@ -1023,8 +1025,11 @@ impl Pipes {
             };
             let vacancy = Vacancy { free, default };
             let most = most.or(default).unwrap_or(DEFAULT_WAIT).min(SLICE);
-            let left = most.saturating_sub(start.elapsed());
-            if free || left.is_zero() {
+            if free || most.is_zero() {
+                return Some(vacancy);
+            }
+            let left = most.saturating_sub(start.get_or_insert_with(Instant::now).elapsed());
+            if left.is_zero() {
                 return Some(vacancy);
             }
             let number = lock(&FREED.0);
