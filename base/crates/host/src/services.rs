@@ -106,16 +106,17 @@ pub(crate) fn step_back(
 ) -> io::Result<()> {
     shared.count_me_out();
     let wait = move || {
-        while !(shared.wait_until_alone() && still_alone(shared, LINGER)) {}
+        while !left_alone(shared, LINGER) {}
         alone();
     };
     std::thread::Builder::new().name("keainie-alone".into()).spawn(wait).map(drop)
 }
 
-/// 过了 `linger` 还是没有平常的程序
-fn still_alone(shared: &crate::shared::Shared, linger: Duration) -> bool {
+/// 等到平常的程序都走了，再过 `linger` 看还是不是。不是（又来了新的，或者锁不了）答 false，每回至少隔 `linger`
+fn left_alone(shared: &crate::shared::Shared, linger: Duration) -> bool {
+    let alone = shared.wait_until_alone();
     std::thread::sleep(linger);
-    shared.is_alone()
+    alone && shared.is_alone()
 }
 
 #[cfg(test)]
@@ -215,9 +216,16 @@ mod tests {
         });
         assert_eq!(done.load(Ordering::SeqCst), 2);
         assert!(back.is_alone() && other.is_alone());
+        // 再等的那一会儿里又来了一个：不算走光；它走了才算
         let late = open();
-        late.count_me_in();
-        assert!(!back.is_alone());
-        assert!(!still_alone(&back, Duration::from_millis(5)));
+        std::thread::scope(|scope| {
+            let waiting = scope.spawn(|| left_alone(&back, Duration::from_millis(300)));
+            std::thread::sleep(Duration::from_millis(50));
+            late.count_me_in();
+            assert!(!back.is_alone());
+            assert!(!waiting.join().unwrap(), "来了新的");
+        });
+        drop(late);
+        assert!(left_alone(&back, Duration::from_millis(5)));
     }
 }
