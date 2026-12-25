@@ -734,13 +734,21 @@ impl Picked {
         at(self.index)?.table(tag)
     }
 
-    /// 整个字体文件（GetFontData 的表给 0）
-    pub fn file(&self) -> Option<Vec<u8>> {
-        let bytes = match at(self.index)? {
-            Of::Installed(known) => known.whole()?,
-            Of::Own(own) => own.glyphs.bytes.to_vec(),
-        };
-        (bytes.len() as u64 <= u64::from(LARGEST_TABLE)).then_some(bytes)
+    /// 整个字体文件（GetFontData 的表给 0）：多大、怎么读里头的一段。不先读进来：Mac 的表情字体将近 200 MB
+    pub fn file(&self) -> Option<(u64, Read)> {
+        match at(self.index)? {
+            Of::Installed(Known { held: Some(bytes), .. }) => {
+                Some((bytes.len() as u64, Box::new(move |at, n| own::read(bytes, at, n))))
+            }
+            Of::Installed(known) => {
+                let file = File::open(&known.path).ok()?;
+                Some((file.metadata().ok()?.len(), Box::new(move |at, n| read_at(&file, at, n))))
+            }
+            Of::Own(own) => {
+                let glyphs = own.glyphs.clone();
+                Some((glyphs.bytes.len() as u64, Box::new(move |at, n| own::read(&glyphs.bytes, at, n))))
+            }
+        }
     }
 }
 
@@ -1608,6 +1616,20 @@ mod tests {
         assert!(found[0].0 != 0 && found[0].1 != 0 && found[1] == (0, 0), "{found:?}");
         assert_eq!(emoji.resolve(0xFFFE).0, 0);
         assert_eq!(plain.resolve(plain.main.face.glyphs + 5), (0, plain.main.face.glyphs + 5));
+    }
+
+    /// GetFontData 要整个文件：先答多大，只读要的那一段
+    #[test]
+    fn whole_files_are_read_in_parts() {
+        for face in ["Segoe UI Emoji", "Arial", "Segoe MDL2 Assets"] {
+            let picked = &choose(&named(face, -16)).unwrap().main;
+            let (size, read) = picked.file().unwrap();
+            assert!(size > 10_000, "{face}");
+            let start = read(0, 4).unwrap();
+            assert!([&b"ttcf"[..], b"true", b"OTTO", &[0, 1, 0, 0]].contains(&&start[..]), "{face} {start:?}");
+            assert_eq!(read(size - 4, 4).map(|b| b.len()), Some(4), "{face}");
+            assert_eq!(read(size - 4, 5), None, "{face}");
+        }
     }
 
     fn named(face: &str, height: i32) -> LogFont {

@@ -1290,12 +1290,20 @@ impl Listed {
 /// GetFontData 从一张表（或整个文件）`data` 第 `offset` 个字节起取 `wanted` 个：`wanted` 是 0（或不给地方）答还剩多少、不拷；
 /// 给了答拷了几个（剩的不够就拷剩的）。起点在末尾以后答 GDI_ERROR（真 Windows 的 `Window/glyph_font_data`）
 pub fn font_data(data: &[u8], offset: u32, wanted: u32) -> Result<&[u8], u32> {
-    let start = usize::try_from(offset).map_err(|_| GDI_ERROR)?;
-    let rest = data.get(start..).ok_or(GDI_ERROR)?;
+    let taken = font_data_part(data.len() as u64, offset, wanted)?;
+    Ok(&data[offset as usize..][..taken as usize])
+}
+
+/// [`font_data`] 只问大小、不拿内容：一共 `size` 个字节的，从 `offset` 起拷几个
+pub fn font_data_part(size: u64, offset: u32, wanted: u32) -> Result<u32, u32> {
+    let left = size.checked_sub(offset.into()).ok_or(GDI_ERROR)?;
+    // 答的是 32 位的，最大的那个是「不成」
+    let left = u32::try_from(left).unwrap_or(GDI_ERROR).min(GDI_ERROR - 1);
     if wanted == 0 {
-        return Err(rest.len() as u32);
+        Err(left)
+    } else {
+        Ok(left.min(wanted))
     }
-    Ok(&rest[..rest.len().min(wanted as usize)])
 }
 
 #[cfg(test)]
@@ -1403,7 +1411,11 @@ mod tests {
         assert_eq!(font_data(&data, 2, 0), Err(3));
         assert_eq!(font_data(&data, 1, 2), Ok(&data[1..3]));
         assert_eq!(font_data(&data, 3, 10), Ok(&data[3..]));
+        assert_eq!(font_data(&data, 5, 1), Ok(&data[5..]));
         assert_eq!(font_data(&data, 6, 1), Err(GDI_ERROR));
+        assert_eq!(font_data_part(200_000_000, 0, 0), Err(200_000_000));
+        assert_eq!(font_data_part(200_000_000, 199_999_996, 12), Ok(4));
+        assert_eq!(font_data_part(1 << 33, 0, 0), Err(GDI_ERROR - 1));
     }
 
     const SUPPLEMENTAL: &str = "/System/Library/Fonts/Supplemental/";

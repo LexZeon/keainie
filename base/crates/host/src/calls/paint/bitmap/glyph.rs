@@ -264,13 +264,32 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(text::GDI_ERROR) };
         let Some(chosen) = self.font_of(&dc) else { return Status(text::GDI_ERROR) };
         let tag = (a.get(1) as u32).to_le_bytes();
-        let data = if tag == [0; 4] { chosen.main.file() } else { chosen.main.table(&tag) };
-        let Some(data) = data else { return Status(text::GDI_ERROR) };
         let wanted = if a.get(3) == 0 { 0 } else { a.get(4) as u32 };
+        if tag == [0; 4] {
+            return Status(self.whole_font_data(&chosen.main, a.get(2) as u32, wanted, a.get(3)));
+        }
+        let Some(data) = chosen.main.table(&tag) else { return Status(text::GDI_ERROR) };
         match text::font_data(&data, a.get(2) as u32, wanted) {
             Err(answer) => Status(answer),
             Ok(part) if self.memory.write(a.get(3), part) => Status(part.len() as u32),
             Ok(_) => Status(text::GDI_ERROR),
         }
+    }
+
+    /// [`Self::font_data`] 要整个文件的：只读要的那一段，一次一兆
+    fn whole_font_data(&self, picked: &crate::fonts::Picked, offset: u32, wanted: u32, to: u64) -> u32 {
+        const PIECE: u32 = 1 << 20;
+        let Some((size, read)) = picked.file() else { return text::GDI_ERROR };
+        let count = match text::font_data_part(size, offset, wanted) {
+            Ok(count) => count,
+            Err(answer) => return answer,
+        };
+        for done in (0..count).step_by(PIECE as usize) {
+            let part = read(u64::from(offset) + u64::from(done), PIECE.min(count - done) as usize);
+            if !part.is_some_and(|part| self.memory.write(to + u64::from(done), &part)) {
+                return text::GDI_ERROR;
+            }
+        }
+        count
     }
 }
