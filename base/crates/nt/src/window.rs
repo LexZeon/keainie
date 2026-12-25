@@ -1184,14 +1184,18 @@ impl Windows {
         }
     }
 
+    /// 表里第 `up` 个的子窗口，次序不定
+    fn kids(slots: &[Slot], up: usize) -> impl Iterator<Item = (&Slot, &Window)> {
+        slots[up].kids.iter().filter_map(|&at| {
+            let slot = &slots[at as usize];
+            Some((slot, slot.window.as_ref()?))
+        })
+    }
+
     /// `parent` 看得见的子窗口，Z 值从 `floor` 起
     fn seen_kids(slots: &[Slot], parent: u32, floor: u64) -> impl Iterator<Item = (&Slot, &Window)> {
-        let kids = Windows::find(slots, parent.into()).map_or(&[][..], |up| &slots[up].kids);
-        kids.iter().filter_map(move |&at| {
-            let slot = &slots[at as usize];
-            let w = slot.window.as_ref()?;
-            (slot.z >= floor && w.style & WS_VISIBLE != 0).then_some((slot, w))
-        })
+        let kids = Windows::find(slots, parent.into()).map(|up| Windows::kids(slots, up));
+        kids.into_iter().flatten().filter(move |(slot, w)| slot.z >= floor && w.style & WS_VISIBLE != 0)
     }
 
     /// `thread` 这条线程的顶层窗口，按 Z 序从上往下（WM_ACTIVATEAPP 发给它们，ADR 0273）；消息窗口不算
@@ -1341,7 +1345,15 @@ impl Windows {
 
     /// `parent` 的子窗口（只是下一层），按 Z 序从上往下（DestroyWindow 一个个销毁，ADR 0275）
     pub fn children(&self, parent: u32) -> Vec<u32> {
-        self.listed(|w| w.parent == parent && parent != 0)
+        let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // 父窗口没了、自己还在的（正一个个销毁）照样答得出
+        let mut found: Vec<(u64, u32)> = match Windows::find(&slots, parent.into()) {
+            Some(up) => Windows::kids(&slots, up).map(|(slot, _)| (slot.z, slot.handle())).collect(),
+            None if parent == 0 => return Vec::new(),
+            None => slots.live().filter(|(_, w)| w.parent == parent).map(|(slot, _)| (slot.z, slot.handle())).collect(),
+        };
+        found.sort_by_key(|&(z, _)| std::cmp::Reverse(z));
+        found.into_iter().map(|(_, hwnd)| hwnd).collect()
     }
 
     /// `parent` 的子窗口里看得见、和 `near`（屏幕坐标）有重叠的，按 Z 序从上往下；给了 `over` 的只要排在它上面的。
@@ -2288,6 +2300,7 @@ mod tests {
                 let slot = &mut slots[at];
                 (slot.uses, slot.z, slot.window) = (1, CHILD_Z - slot.index as u64, Some(kid(top)));
                 slots.mark(at, true);
+                Windows::link(&mut slots, top, at);
             }
         }
         assert_eq!(windows.add(plain()), None);
@@ -2296,6 +2309,37 @@ mod tests {
         let again = windows.add(kid(top));
         assert_eq!((again.map(|hwnd| hwnd & 0xffff), windows.add(plain())), (Some(gone & 0xffff), None));
         const { assert!(BLOCKS_EACH * 3 < BLOCKS, "几个开满了的进程，别的进程还开得了") };
+    }
+
+    /// 子窗口从上往下、父窗口没了还答得出、换了父窗口跟着走：和从头到尾看一遍的一样
+    #[test]
+    fn children_are_the_ones_whose_parent_it_is() {
+        let windows = Windows::new();
+        let kid = |parent| windows.add(Window { style: WS_CHILD, parent, ..plain() }).unwrap();
+        let (one, two) = (windows.add(plain()).unwrap(), windows.add(plain()).unwrap());
+        let kids: Vec<u32> = (0..70).map(|i| kid(if i % 3 == 0 { two } else { one })).collect();
+        let same = |step: &str| {
+            for parent in [one, two, kids[1], kids[5], 0, 0x1234] {
+                let slow = windows.listed(|w| w.parent == parent && parent != 0);
+                assert_eq!(windows.children(parent), slow, "{step} {parent:x}");
+            }
+        };
+        same("建好");
+        windows.put(Move { hwnd: kids[1], after: 1, topmost: None, stay: false });
+        windows.put(Move { hwnd: kids[69], after: 0, topmost: None, stay: false });
+        same("挪过");
+        for (hwnd, to) in [(kids[2], two), (kids[3], kids[1]), (kids[4], 0)] {
+            windows.set_parent(hwnd.into(), to);
+        }
+        same("换过父窗口");
+        for hwnd in [kids[7], kids[8], kids[5]] {
+            windows.remove(hwnd.into());
+        }
+        (0..3).for_each(|_| _ = kid(two));
+        same("没了又开");
+        windows.remove(one.into());
+        assert!(!windows.children(one).is_empty());
+        same("父窗口先没");
     }
 
     /// 平常的顶层窗口客户区外面没有我们画的；有滚动条、菜单栏、没有标题栏、有形状、是子窗口的都有
