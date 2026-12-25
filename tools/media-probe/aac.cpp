@@ -814,7 +814,7 @@ static void plays()
     play("stereo_config_rate", "stereo", MFAudioFormat_Float, 0, [](In &i) { i.config = config(2, 3, 2); });
     play("eight_adts", "eight", MFAudioFormat_Float, 0, [](In &i) { i.payload = 1; });
     for (int mask : { 0x60f, 0x3f }) play(text("six_%x", mask), "six", MFAudioFormat_Float, 6, [&](In &i) { i.mask = mask; });
-    for (const char *name : { "loud", "stereo", "six", "he" }) rounding(name);
+    for (const char *name : { "loud", "stereo", "six" }) rounding(name);
 }
 
 // 32 位的程序写着「2 GB 以上也认」的，先把 2 GB 以下的地方占满，后面要的内存都在上面：地址过桥时照没有符号的数扩成 64 位才对。

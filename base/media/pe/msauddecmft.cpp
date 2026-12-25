@@ -163,7 +163,7 @@ struct Decoder final : IMFTransform {
     }
     void flush()
     {
-        restart(), given = empty = synced = stamped = false, looked = true, data.size = 0, stamp = next = 0, given_time = none;
+        restart(), given = empty = given_broken = synced = stamped = false, looked = true, data.size = 0, stamp = next = 0, given_time = none;
     }
 
     // IUnknown
@@ -463,7 +463,7 @@ struct Decoder final : IMFTransform {
         LONGLONG time = none;
         const bool timed = SUCCEEDED(sample->GetSampleTime(&time));
         if (timed || !headed) given_time = timed ? time : none, before = (holding || drained) + (synced && had);
-        given = true, empty = !bytes, given_broken = MFGetAttributeUINT32(sample, MFSampleExtension_Discontinuity, 0) != 0;
+        given = true, empty = !bytes, given_broken = MFGetAttributeUINT32(sample, MFSampleExtension_Discontinuity, 0) != 0 || given_broken;
         return S_OK;
     }
     LONGLONG length(UINT32 frames) const { return out.rate ? (frames * 10000000ll + out.rate / 2) / out.rate : 0; }
@@ -529,13 +529,18 @@ struct Decoder final : IMFTransform {
         if (drained && !holding) quiet(held, fresh->frames, opened), holding = true; // 半路换了样子的，尾巴没处解了
         return holding ? Ready : Kept;
     }
+    // 样本上写着「和前面接不上」的，标在它那一帧上；写在头一帧上的，真 Windows 标在第二份上（times_marked_first、adts_marked_*）
+    void mark(Turn now)
+    {
+        if (now != Kept) fresh->broken = given_broken, given_broken = false;
+    }
     // 不带头的：手上那一份就是一帧
     Turn bare(LONGLONG &time)
     {
         const Turn now = turn(data.data, data.size);
         if (now == Changed) return now;
         const bool timed = given_time != none;
-        given = false, time = timed ? stamp : next, fresh->broken = given_broken;
+        given = false, time = timed ? stamp : next, mark(now);
         // 说了时候的：交了一份的记下来，留给下一份；没交的，头一回才记（times_*、change_*）
         if (timed && now != Dropped && (now == Ready || !stamped)) next = stamp = given_time, stamped = true;
         return now;
@@ -556,7 +561,7 @@ struct Decoder final : IMFTransform {
         }
         const Turn now = turn(data.data + head.head, head.kind == 2 && head.blocks == 1 ? head.size - head.head : 0); // 不是 LC 的、一帧里装着好几块的没做，当坏的
         if (now == Changed) return now;
-        data.skip(head.size), fresh->broken = given_broken, given_broken = false;
+        data.skip(head.size), mark(now);
         if (now == Ready) time = heads();
         return now;
     }
@@ -601,7 +606,8 @@ struct Decoder final : IMFTransform {
             if (floating) memcpy(to, now, n * 4), to += n * 4;
             else
                 for (UINT32 c = 0; c < n; c++, to += 2) {
-                    const short value = (short)lrintf(std::min(32767.f, std::max(-32768.f, now[c] * 32768)));
+                    const float full = std::min(32767.f, std::max(-32768.f, now[c] * 32768));
+                    const short value = (short)(full + (full < 0 ? -.5f : .5f)); // 四舍五入，正好半格的往离零远的那边（pcm_*）
                     memcpy(to, &value, 2);
                 }
         }
