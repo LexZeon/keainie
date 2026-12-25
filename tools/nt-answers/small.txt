@@ -198,8 +198,8 @@ spacemix.c	spacemix.windows-2025.txt	66	-
 spacemix.c	small32/spacemix.windows-2025.txt	66	-m32
 stopping.c	stopping/windows-2025.tsv	25	-luser32
 stopping.c	stopping32/windows-2025.tsv	25	-m32 -luser32
-nestend.c	nestend/windows-2025.tsv	8	-luser32
-nestend.c	nestend/windows-2025.tsv	8	-m32 -luser32
+nestend.c	nestend/windows-2025.tsv	11	-luser32
+nestend.c	nestend/windows-2025.tsv	11	-m32 -luser32
 bitmaprace.c	bitmaprace/windows-2025.tsv	3	-lgdi32 -luser32
 bitmaprace.c	bitmaprace/windows-2025.tsv	3	-m32 -lgdi32 -luser32
 highhalf.c	highhalf/windows-2025.tsv	35	-lntdll -luser32 -lgdi32

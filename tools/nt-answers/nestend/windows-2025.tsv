@@ -5,4 +5,7 @@ NestEnd/killfocus	ret=1 deepest=1 destroys=0 ncdestroys=0 is_window=1 focus=1
 NestEnd/killfocus_both	ret=1 deepest=31 destroys=0 ncdestroys=0 is_window=1 focus=-1
 NestEnd/timeout	ret=1 deepest=31 destroys=0 ncdestroys=0 is_window=1 focus=-1
 NestEnd/close	ret=0 deepest=60 destroys=1 ncdestroys=1 is_window=0 focus=-1
+NestEnd/chain_destroy	messages=31 windows_left=13 top_ret=1 top_err=dead top_result=77
+NestEnd/chain_create	messages=31 windows_left=31 top_ret=0 top_err=dead top_result=77
+NestEnd/chain_timeout	messages=31 windows_left=45 top_ret=1 top_err=dead top_result=0
 NestEnd/END	ok
