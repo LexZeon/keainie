@@ -20,8 +20,9 @@ pub trait Ledger: Send + Sync + std::fmt::Debug {
     fn tree(&self) -> Option<(tree::Held, usize)>;
     /// 有没有没照做过的。每个读注册表的调用都问，要快
     fn behind(&self) -> bool;
-    /// 拿着锁（几个进程里只有一个拿得到）：先把没照做过的一笔笔交给 `apply`，再叫 `change`，它答的那几笔记上。答记上没有
-    fn write(&self, apply: &mut dyn FnMut(&[u8]), change: &mut dyn FnMut() -> Vec<u8>) -> bool;
+    /// 拿着锁（几个进程里只有一个拿得到）：先把没照做过的一笔笔交给 `apply`，再叫 `change`，它答的那一笔记上，
+    /// 不会长过 `most` 个字节。答记上没有。盘满了、锁不上的要在叫 `change` 以前就看出来：叫了就改了，收不回
+    fn write(&self, most: usize, apply: &mut dyn FnMut(&[u8]), change: &mut dyn FnMut() -> Vec<u8>) -> bool;
     /// 不拿锁，把没照做过的一笔笔交给 `apply`
     fn read(&self, apply: &mut dyn FnMut(&[u8]));
     /// 这个进程开始有人等着听了：以后别的进程记了新的，要来叫 [`Registry::fresh`]
@@ -260,22 +261,31 @@ impl Registry {
         self.ledger.get().is_some_and(|ledger| ledger.flush())
     }
 
-    /// 改一处：先追上别人的，再叫 `change`，它答改成了什么样、要记的一笔（没变的不记）
-    fn change<T>(&self, change: impl FnOnce() -> Result<(T, Option<Entry>), Status>) -> Result<T, Status> {
+    /// 改一处：先追上别人的，再叫 `change`，它答改成了什么样、要记的一笔（没变的不记）。`parts` 是这一笔里长短不定的几样
+    /// 一共多少字节，路径不算
+    fn change<T>(
+        &self,
+        key: &Key,
+        parts: usize,
+        change: impl FnOnce() -> Result<(T, Option<Entry>), Status>,
+    ) -> Result<T, Status> {
         let Some(ledger) = self.ledger.get() else { return change().map(|(value, _)| value) };
         let _turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
         let (mut change, mut result) = (Some(change), None);
-        let written = ledger.write(&mut |entry| self.follow(entry), &mut || {
+        // 路径在照做别人的时候还会变（上面的改了名）：一段名字最长 255 个字，留够
+        let most = 1024 + 4 * key.path().len() + parts;
+        let written = ledger.write(most, &mut |entry| self.follow(entry), &mut || {
             let mut out = Vec::new();
             let done = change.take().map(|change| change());
             if let Some(Ok((_, Some(entry)))) = &done {
                 entry.write(&mut out);
+                debug_assert!(out.len() <= most, "{} > {most}", out.len());
             }
             result = done;
             out
         });
         let done = result.unwrap_or(Err(Status::REGISTRY_IO_FAILED));
-        // 记不上（盘满了）：自己这棵已经改了，可是别的进程看不到、下次开也没有，不能说成了
+        // 记不上：别的进程看不到、下次开也没有，不能说成了
         done.and_then(|(value, _)| if written { Ok(value) } else { Err(Status::REGISTRY_IO_FAILED) })
     }
 
@@ -294,7 +304,8 @@ impl Registry {
                 return Ok((key, REG_OPENED_EXISTING_KEY));
             }
         }
-        self.change(|| {
+        let above = start.unwrap_or(&self.root);
+        self.change(above, 2 * (name.len() + class.len()), || {
             let time = now();
             let (key, disposition) = self.create_here(start, name, class, attributes, options, time)?;
             let entry = (disposition == REG_CREATED_NEW_KEY).then(|| {
@@ -313,7 +324,7 @@ impl Registry {
         if key.has(name, kind, data)? {
             return Ok(());
         }
-        self.change(|| {
+        self.change(key, 2 * name.len() + data.len(), || {
             let (time, path) = (now(), path_of(key));
             let entry = key.set_value_at(name, kind, data, time)?.then(|| {
                 key.touch();
@@ -325,7 +336,7 @@ impl Registry {
 
     /// `NtDeleteValueKey`
     pub fn delete_value(&self, key: &Arc<Key>, name: &[u16]) -> Result<(), Status> {
-        self.change(|| {
+        self.change(key, 2 * name.len(), || {
             let (time, path) = (now(), path_of(key));
             key.delete_value_at(name, time)?;
             key.touch();
@@ -335,7 +346,7 @@ impl Registry {
 
     /// `NtDeleteKey`
     pub fn delete(&self, key: &Arc<Key>) -> Result<(), Status> {
-        self.change(|| {
+        self.change(key, 0, || {
             let (time, path, parent) = (now(), path_of(key), lock(key).parent.upgrade());
             key.delete_at(time)?;
             parent.iter().for_each(|parent| parent.touch());
@@ -345,17 +356,18 @@ impl Registry {
 
     /// `NtRenameKey`（[`Key::rename_at`] 的规矩）
     pub fn rename(&self, key: &Arc<Key>, name: &[u16]) -> Result<(), Status> {
-        self.change(|| {
+        self.change(key, 2 * name.len(), || {
             let (time, path) = (now(), path_of(key));
             key.rename_at(name, time)?;
             key.touch();
+            lock(key).moved = true;
             Ok(((), Some(Entry { path, time, what: What::Rename(name.to_vec()) })))
         })
     }
 
     /// 改最后写的时间（`NtSetInformationKey/time_now`）
     pub fn set_written(&self, key: &Arc<Key>, time: u64) -> Result<(), Status> {
-        self.change(|| {
+        self.change(key, 0, || {
             key.set_written(time)?;
             key.touch();
             Ok(((), Some(Entry { path: path_of(key), time, what: What::Written })))
@@ -371,7 +383,12 @@ impl Registry {
 
     /// 安全描述符换过了：别的进程也换上。`change` 是换的那一下
     pub fn secure(&self, key: &Arc<Key>, change: impl FnOnce() -> Status) -> Status {
-        let done = self.change(|| {
+        // 一份描述符里两张表，各最长 64 KB（文档「ACL」的 AclSize 是 16 位）
+        let done = self.change(key, 160 << 10, || {
+            // 键删了：答 1018，什么都不换（regshare.c 的 gone_guard）
+            if lock(key).deleted {
+                return Err(Status::KEY_DELETED);
+            }
             let status = change();
             let entry = (status == Status::SUCCESS).then(|| {
                 key.touch();
@@ -430,16 +447,22 @@ impl Registry {
                 let key = there(false)?;
                 key.rename_at(name, time)?;
                 key.touch();
+                lock(&key).moved = true;
             }
             What::Set { name, kind, data } => {
                 let key = there(true)?;
+                lock(&key).before_filled(name);
                 key.set_value_at(name, *kind, data, time)?;
                 key.touch();
             }
             What::Unset(name) => {
                 let key = there(false)?;
-                key.delete_value_at(name, time)?;
-                key.touch();
+                let unfilled = lock(&key).before_filled(name);
+                let done = key.delete_value_at(name, time);
+                if done.is_ok() || unfilled {
+                    key.touch();
+                }
+                done?;
             }
             What::Written => {
                 let key = there(false)?;
@@ -447,7 +470,7 @@ impl Registry {
                 key.touch();
             }
             What::Security(descriptor) => {
-                let key = there(true)?;
+                let key = there(false)?;
                 key.security.take_over(descriptor);
                 key.touch();
             }
@@ -482,10 +505,12 @@ mod tests {
         fn behind(&self) -> bool {
             self.0 .0.lock().unwrap().len() != self.1.load(Ordering::Relaxed)
         }
-        fn write(&self, apply: &mut dyn FnMut(&[u8]), change: &mut dyn FnMut() -> Vec<u8>) -> bool {
+        fn write(&self, most: usize, apply: &mut dyn FnMut(&[u8]), change: &mut dyn FnMut() -> Vec<u8>) -> bool {
             let mut bytes = self.0 .0.lock().unwrap();
             self.catch_up(&bytes, apply);
-            bytes.extend(change());
+            let change = change();
+            assert!(change.len() <= most);
+            bytes.extend(change);
             self.1.store(bytes.len(), Ordering::Relaxed);
             true
         }
@@ -503,17 +528,27 @@ mod tests {
 
     /// 只接了种子的一份：Vendor 下面有两层、几个值
     fn plain() -> Registry {
+        seeded(&[])
+    }
+    /// 种子里还多着 `more` 的
+    fn seeded(more: &[(&str, &str)]) -> Registry {
         let first = Registry::new(USER);
-        for (path, value) in [("", "a"), ("", "b"), ("", "c"), (r"\One", "x"), (r"\One\Deep", "y"), (r"\Two", "z")] {
+        let own = [("", "a"), ("", "b"), ("", "c"), (r"\One", "x"), (r"\One\Deep", "y"), (r"\Two", "z")];
+        for (path, value) in own.iter().chain(&[(r"\Other\Deep", "w")]).chain(more).copied() {
             let mut key = first.create(None, &wide(HOME), &[], 0, 0).unwrap().0;
             for part in path.split('\\').filter(|part| !part.is_empty()) {
                 key = first.create(Some(&key), &wide(part), &[], 0, 0).unwrap().0;
             }
             key.set_value(&wide(value), 1, &[1, 2, 3]).unwrap();
         }
+        // 登记字体的那把上面的几层
+        for (at, _) in FONTS_KEY.match_indices('\\').skip(3) {
+            first.create(None, &wide(&FONTS_KEY[..at]), &[], 0, 0).unwrap();
+        }
         let registry = Registry::new(USER);
         assert!(registry.attach_seed(first.to_seed().into(), 77));
         registry.create_font_replacements_key(USER, 77);
+        registry.create_fonts_key(77);
         registry
     }
     fn process(book: &Book) -> Registry {
@@ -584,16 +619,16 @@ mod tests {
         a.fresh();
         assert_eq!(mine.value(&wide("v")), Ok((4, vec![8, 0, 0, 0])));
         assert_eq!(open(&a, "").unwrap().value(&wide("b")), Err(Status::OBJECT_NAME_NOT_FOUND));
-        b.rename(&theirs, &wide("Other")).unwrap();
+        b.rename(&theirs, &wide("Moved")).unwrap();
         assert_eq!(open(&a, r"\New").unwrap_err(), Status::OBJECT_NAME_NOT_FOUND);
-        assert!(Arc::ptr_eq(&open(&a, r"\Other").unwrap(), &mine));
+        assert!(Arc::ptr_eq(&open(&a, r"\Moved").unwrap(), &mine));
         b.delete(&theirs).unwrap();
         a.fresh();
         assert_eq!(mine.value(&wide("v")), Err(Status::KEY_DELETED));
         assert_eq!(a.set_value(&mine, &wide("v"), 4, &[]), Err(Status::KEY_DELETED));
         // 重建的是另一把
-        make(&b, r"\Other", 0).unwrap();
-        assert!(!Arc::ptr_eq(&open(&a, r"\Other").unwrap(), &mine));
+        make(&b, r"\Moved", 0).unwrap();
+        assert!(!Arc::ptr_eq(&open(&a, r"\Moved").unwrap(), &mine));
         assert_eq!(mine.value(&wide("v")), Err(Status::KEY_DELETED));
         // 开得晚的照着账做一遍，时间也一样
         assert_eq!(tell(&open(&process(&book), "").unwrap(), true, true), tell(&open(&a, "").unwrap(), true, true));
@@ -611,8 +646,8 @@ mod tests {
             fn behind(&self) -> bool {
                 false
             }
-            fn write(&self, _: &mut dyn FnMut(&[u8]), change: &mut dyn FnMut() -> Vec<u8>) -> bool {
-                change().is_empty()
+            fn write(&self, _: usize, _: &mut dyn FnMut(&[u8]), _: &mut dyn FnMut() -> Vec<u8>) -> bool {
+                false
             }
             fn read(&self, _: &mut dyn FnMut(&[u8])) {}
             fn listen(&self) {}
@@ -624,9 +659,12 @@ mod tests {
         a.attach(Box::new(Full));
         let key = open(&a, "").unwrap();
         let failed = Err(Status::REGISTRY_IO_FAILED);
-        assert_eq!(a.set_value(&key, &wide("a"), 1, &[9]), failed);
+        // 再试一次还是做不成：自己这棵也没改
+        assert_eq!([(); 2].map(|()| a.set_value(&key, &wide("a"), 1, &[9])), [failed; 2]);
+        assert_eq!(key.value(&wide("a")), Ok((1, vec![1, 2, 3])));
         assert_eq!(a.delete_value(&key, &wide("b")), failed);
-        assert_eq!(make(&a, r"\New", 0).map(|_| ()), failed);
+        assert_eq!([(); 2].map(|()| make(&a, r"\New", 0).map(|_| ())), [failed; 2]);
+        assert_eq!([(); 2].map(|()| a.delete(&open(&a, r"\Two").unwrap())), [failed; 2]);
         assert_eq!(a.set_value(&key, &wide("c"), 1, &[1, 2, 3]), Ok(()), "没变的用不着记");
     }
 
@@ -738,7 +776,7 @@ mod tests {
             let two = [process(&book), process(&book)];
             for _ in 0..80 {
                 let r = &two[roll(2) as usize];
-                let parts = ["One", "Two", "deep", "New", "ONE"];
+                let parts = ["One", "Two", "deep", "Other", "ONE"];
                 let path: String = (0..roll(3)).map(|_| format!("\\{}", parts[roll(5) as usize])).collect();
                 let name = wide(["a", "B", "c", "x", ""][roll(5) as usize]);
                 let Ok(key) = open(r, &path) else {
@@ -784,7 +822,7 @@ mod tests {
             seed ^= seed << 17;
             (seed % most as u64) as usize
         };
-        let parts = ["One", "Two", "deep", "New", "ONE"];
+        let parts = ["One", "Two", "deep", "Other", "ONE"];
         for _ in 0..150 {
             let whole = plain();
             let mut again = plain();
@@ -843,6 +881,92 @@ mod tests {
             open(&fresh, r"\One\Deep\Mine").unwrap();
             // 种子里原来有、程序没动过的不算程序写的
             assert!(open(&fresh, r"\One\Deep").unwrap().value(&wide("y")).is_err());
+        }
+    }
+
+    /// 新种子里多出来的键正好和程序建过的同名：两边的都在，照账做、接树一样
+    #[test]
+    fn a_new_seed_adds_to_what_programs_made() {
+        let book = Book::default();
+        let a = process(&book);
+        a.set_value(&make(&a, r"\Mine", 0).unwrap().0, &wide("own"), 1, &[9]).unwrap();
+        let [by_ledger, by_tree] = [(), ()].map(|()| seeded(&[(r"\Mine", "theirs"), (r"\Mine\Theirs", "t")]));
+        by_ledger.attach(Box::new(Reader(book, AtomicUsize::new(0))));
+        by_tree.lay_tree(Arc::new(a.tree(&plain(), false)), 0);
+        for fresh in [by_ledger, by_tree] {
+            let mine = open(&fresh, r"\Mine").unwrap();
+            assert_eq!(mine.value(&wide("own")), Ok((1, vec![9])));
+            assert_eq!(mine.value(&wide("theirs")), Ok((1, vec![1, 2, 3])));
+            open(&fresh, r"\Mine\Theirs").unwrap();
+        }
+    }
+
+    /// 改名占了种子里另一把的名字：下面没动过的是原来那把的，压成树、再压一回都还是
+    #[test]
+    fn a_renamed_key_brings_its_own_children() {
+        let a = plain();
+        a.delete(&open(&a, r"\Other\Deep").unwrap()).unwrap();
+        a.delete(&open(&a, r"\Other").unwrap()).unwrap();
+        a.rename(&open(&a, r"\One").unwrap(), &wide("Other")).unwrap();
+        let mut b = from_tree(a.tree(&plain(), false));
+        for _ in 0..2 {
+            let deep = open(&b, r"\Other\Deep").unwrap();
+            assert!(deep.value(&wide("y")).is_ok() && deep.value(&wide("w")).is_err());
+            assert_eq!(vendor(&b, true), vendor(&a, true));
+            b = from_tree(b.tree(&plain(), false));
+        }
+    }
+
+    /// 键删了，手里还拿着它的：设安全描述符答 1018，不能在别的进程里把它变回来（regshare.c 的 gone_guard）
+    #[test]
+    fn a_gone_key_does_not_come_back() {
+        let book = Book::default();
+        let [a, b] = [(), ()].map(|()| process(&book));
+        let held = open(&a, r"\Two").unwrap();
+        b.delete(&open(&b, r"\Two").unwrap()).unwrap();
+        assert_eq!(a.secure(&held, || panic!("没有可换的")), Status::KEY_DELETED);
+        assert!(open(&b, r"\Two").is_err() && open(&process(&book), r"\Two").is_err());
+    }
+
+    /// 名字的大小写：换数据的留着原来的（spell_other），删了再写的是新的（spell_again）
+    #[test]
+    fn names_keep_their_case() {
+        let a = plain();
+        let key = open(&a, "").unwrap();
+        a.set_value(&key, &wide("B"), 1, &[5]).unwrap();
+        a.delete_value(&key, &wide("c")).unwrap();
+        a.set_value(&key, &wide("C"), 1, &[1, 2, 3]).unwrap();
+        let names = |r: &Registry| -> Vec<String> {
+            lock(&open(r, "").unwrap()).values.iter().map(|value| String::from_utf16_lossy(&value.name)).collect()
+        };
+        assert_eq!(names(&a), ["a", "b", "C"]);
+        assert_eq!(names(&from_tree(a.tree(&plain(), false))), ["a", "b", "C"]);
+    }
+
+    /// 头一回打开才填的键（登记字体的）：程序改过的、删过的、加的都还在，照账做、接树、压了又压都一样
+    #[test]
+    fn what_is_filled_later_does_not_undo_programs() {
+        let book = Book::default();
+        let fonts = |r: &Registry| r.open(None, &wide(FONTS_KEY), 0).unwrap();
+        let ours = || ["Arial", "Bold", "Cur"].map(|name| (wide(name), 1, vec![1])).to_vec();
+        let a = process(&book);
+        let key = fonts(&a);
+        key.fill(ours());
+        a.set_value(&key, &wide("arial"), 1, &[2]).unwrap();
+        a.delete_value(&key, &wide("bold")).unwrap();
+        a.set_value(&key, &wide("New"), 1, &[3]).unwrap();
+        // 写了又删的，填的时候也不能回来
+        a.set_value(&key, &wide("Cur"), 1, &[4]).unwrap();
+        a.delete_value(&key, &wide("Cur")).unwrap();
+        let by_ledger = process(&book);
+        let by_tree = from_tree(by_ledger.tree(&plain(), false));
+        let twice = from_tree(by_tree.tree(&plain(), false));
+        for fresh in [by_ledger, by_tree, twice] {
+            let key = fonts(&fresh);
+            key.fill(ours());
+            let values =
+                lock(&key).values.iter().map(|v| (String::from_utf16_lossy(&v.name), v.data[0])).collect::<Vec<_>>();
+            assert_eq!(values, [("arial".to_string(), 2), ("New".to_string(), 3)]);
         }
     }
 

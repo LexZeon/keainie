@@ -15,6 +15,8 @@ Reg/gone_listen	1018
 Reg/gone_create	1018
 Reg/gone_info	1018
 Reg/gone_enum	1018
+Reg/gone_guard_read	1018
+Reg/gone_guard	1018 back=2
 Reg/back	1 old=1018
 Reg/back_new	2 0 5
 Reg/gone_close	0
@@ -29,6 +31,9 @@ Reg/rename_old	2
 Reg/rename_new	0
 Reg/order	b,a,C, 259 |a,B,z,_, 259
 Reg/order_again	a,C,b, 259 |a,B,z,_, 259
+Reg/spell_same	Model,after, 259 | 259
+Reg/spell_other	Model,after, 259 | 259
+Reg/spell_again	after,model, 259 | 259
 Reg/flush	0
 Reg/gone_filter	0 0 1
 Reg/gone_filter	1 0 1

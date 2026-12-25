@@ -101,6 +101,9 @@ int wmain(int argc, WCHAR **argv)
     r = RegCreateKeyExW(leaf, L"under", 0, NULL, 0, KEY_ALL_ACCESS, NULL, &twig, &made); say("gone_create", "%ld", r);
     v = 0; r = RegQueryInfoKeyW(leaf, 0, 0, 0, &v, 0, 0, 0, 0, 0, 0, 0); say("gone_info", "%ld", r);
     r = RegEnumKeyExW(leaf, 0, self + 200, &(DWORD){ 9 }, 0, 0, 0, 0); say("gone_enum", "%ld", r);
+    { static BYTE room[4096]; DWORD size = sizeof room; PSECURITY_DESCRIPTOR sd = NULL; r = RegGetKeySecurity(leaf, DACL_SECURITY_INFORMATION, room, &size); say("gone_guard_read", "%ld", r);
+      ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;KA;;;WD)", 1, &sd, NULL); r = RegSetKeySecurity(leaf, DACL_SECURITY_INFORMATION, sd);
+      say("gone_guard", "%ld back=%ld", r, RegOpenKeyExW(k, L"leaf", 0, KEY_READ, &twig)); }
     code = run(L"leaf"); say("back", "%lu old=%ld", code, get(leaf, L"inside", &v));
     { HKEY fresh = key(ROOT L"\\leaf", 0, &made, NULL); r = get(fresh, L"inside", &v); say("back_new", "%lu %ld %lu", made, r, v); RegCloseKey(fresh); }
     say("gone_close", "%ld", RegCloseKey(leaf));
@@ -118,6 +121,9 @@ int wmain(int argc, WCHAR **argv)
     b = key(ROOT L"\\order", 0, NULL, NULL); put(b, L"b", 1); put(b, L"a", 1); put(b, L"C", 1); put(b, L"b", 2);
     key(ROOT L"\\order\\z", 0, NULL, NULL); key(ROOT L"\\order\\B", 0, NULL, NULL); key(ROOT L"\\order\\a", 0, NULL, NULL); key(ROOT L"\\order\\_", 0, NULL, NULL); listing("order", b);
     RegDeleteValueW(b, L"b"); put(b, L"b", 3); listing("order_again", b);
+    /* 换一种大小写再写：名字跟着换吗 */
+    b = key(ROOT L"\\spell", 0, NULL, NULL); put(b, L"Model", 1); put(b, L"after", 1); put(b, L"MODEL", 1); listing("spell_same", b); put(b, L"MODEL", 2); listing("spell_other", b);
+    RegDeleteValueW(b, L"MODEL"); put(b, L"model", 2); listing("spell_again", b);
     say("flush", "%ld", RegFlushKey(k));
     /* 听着的键自己没了：等的是什么都响吗，自己删的呢 */
     for (i = 0; i < 6; i++) {

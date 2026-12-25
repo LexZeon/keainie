@@ -106,6 +106,7 @@ fn lay_level(key: &Key, state: &mut State, over: &Over) -> Option<()> {
     for _ in 0..rest.number()? {
         let name = rest.text()?;
         state.values.retain(|value| !same_name(&value.name, &name));
+        state.before_filled(&name);
     }
     // 种子里没有值的（程序建的多数这样）不用一个个找同名的
     let empty = state.values.is_empty();
@@ -145,7 +146,10 @@ fn lay_child(key: &Key, state: &mut State, over: &Over, head: &Head) {
         Err(at) => {
             let (volatile, link) = (head.flags & VOLATILE != 0, head.flags & LINK != 0);
             let made = Key::new(&head.name, &head.class, key.this.clone(), volatile, link);
-            raw_lock(&made).seed = Some(Seed { base: None, over: None, time: head.time });
+            let mut state_made = raw_lock(&made);
+            state_made.seed = Some(Seed { base: None, over: None, time: head.time });
+            state_made.moved = head.flags & FRESH != 0;
+            drop(state_made);
             state.children.insert(at, Child { folded, key: Arc::clone(&made) });
             made
         }
@@ -212,11 +216,12 @@ fn none(out: &mut Vec<u8>) {
 }
 
 /// `key` 和种子里的 `plain`（没有的是 None：程序建的）差在哪，写成一个节点。`keep` 是易失的也要。答里面有没有易失的
-fn differ(key: &Arc<Key>, plain: Option<&Arc<Key>>, keep: bool, out: &mut Vec<u8>) -> bool {
+/// `fresh` 是种子里有同名的、可是另一把
+fn differ(key: &Arc<Key>, plain: Option<&Arc<Key>>, fresh: bool, keep: bool, out: &mut Vec<u8>) -> bool {
     let me = lock(key);
     let old = plain.map(|plain| lock(plain));
     let flags = if me.touched || plain.is_none() { OWN } else { 0 }
-        | if plain.is_none() { FRESH } else { 0 }
+        | if fresh { FRESH } else { 0 }
         | if me.volatile { VOLATILE } else { 0 }
         | if me.link { LINK } else { 0 };
     let security = if flags & OWN != 0 { key.security.handed() } else { Vec::new() };
@@ -229,10 +234,16 @@ fn differ(key: &Arc<Key>, plain: Option<&Arc<Key>>, keep: bool, out: &mut Vec<u8
         // 列出来照先后次序（regshare.c 的 order）：种子里还在的照原来的次序，从头一个对不上的起都去掉再写一遍
         let still = |old: &&Value| me.values.iter().any(|value| same_name(&value.name, &old.name));
         let (kept, gone): (Vec<&Value>, Vec<&Value>) = before.iter().partition(still);
-        let in_order = kept.iter().zip(&me.values).take_while(|(old, new)| same_name(&old.name, &new.name)).count();
-        put_number(out, gone.len() + kept.len() - in_order);
-        gone.iter().chain(&kept[in_order..]).for_each(|value| put(out, &bytes(&value.name)));
-        let same = |i: usize, value: &Value| i < in_order && kept[i].kind == value.kind && kept[i].data == value.data;
+        // 大小写也要一样：删了再写的换了大小写（spell_again）
+        let in_order = kept.iter().zip(&me.values).take_while(|(old, new)| old.name == new.name).count();
+        let unfilled = me.unfilled.as_deref().unwrap_or(&[]);
+        put_number(out, gone.len() + kept.len() - in_order + unfilled.len());
+        let gone = gone.iter().chain(&kept[in_order..]).map(|value| &value.name);
+        gone.chain(unfilled).for_each(|name| put(out, &bytes(name)));
+        let theirs = |value: &Value| unfilled.iter().any(|name| same_name(name, &value.name));
+        let same = |i: usize, value: &Value| {
+            i < in_order && kept[i].kind == value.kind && kept[i].data == value.data && !theirs(value)
+        };
         let changed: Vec<_> = me.values.iter().enumerate().filter(|(i, value)| !same(*i, value)).collect();
         put_number(out, changed.len());
         for (_, value) in changed {
@@ -254,17 +265,18 @@ fn differ(key: &Arc<Key>, plain: Option<&Arc<Key>>, keep: bool, out: &mut Vec<u8
             }
         }
         for child in &me.children {
-            let was = at(old_children, &child.folded).map(|at| &old_children[at].key);
-            let copied = {
+            let there = at(old_children, &child.folded).map(|at| &old_children[at].key);
+            let (was, copied) = {
                 let state = raw_lock(&child.key);
                 if state.volatile && !keep {
                     continue;
                 }
-                // 名字的大小写、类名、易失、链接改不了：不一样的是删了、改名走了以后另建的
+                // 名字的大小写、类名、易失、链接改不了：不一样的是删了、改名走了以后另建的。改名来的也是另一把
                 let same = |was: &&Arc<Key>| {
-                    was.class == child.key.class && was.name() == child.key.name() && !state.volatile && !state.link
+                    let kind = !state.volatile && !state.link && !state.moved;
+                    kind && was.class == child.key.class && was.name() == child.key.name()
                 };
-                let was = was.filter(same);
+                let was = there.filter(same);
                 let over = state.seed.as_ref().and_then(|seed| seed.over.as_ref());
                 if !(state.touched || state.below || over.is_some() || was.is_none()) {
                     continue;
@@ -278,9 +290,10 @@ fn differ(key: &Arc<Key>, plain: Option<&Arc<Key>>, keep: bool, out: &mut Vec<u8
                     out.extend_from_slice(part);
                     Some(head.flags & (VOLATILE | PASSING) != 0)
                 });
-                copied.ok_or(was)
+                (was, copied)
             };
-            passing |= copied.unwrap_or_else(|was| differ(&child.key, was, keep, out));
+            let fresh = there.is_some() && was.is_none();
+            passing |= copied.unwrap_or_else(|| differ(&child.key, was, fresh, keep, out));
             count += 1;
         }
         (count, passing)
@@ -297,7 +310,7 @@ impl Registry {
     /// 和 `plain`（只接了种子的一份）差在哪，摆成改动树。易失的键 `keep` 才要（环境里还有别的进程）
     pub fn tree(&self, plain: &Registry, keep: bool) -> Vec<u8> {
         let mut out = Vec::new();
-        differ(&self.root, Some(&plain.root), keep, &mut out);
+        differ(&self.root, Some(&plain.root), false, keep, &mut out);
         out
     }
 

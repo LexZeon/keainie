@@ -4,13 +4,15 @@
 //!
 //! - 开头 [`HEAD`] 个字节几个进程都映射着：认得出来的记号、账写到哪、几个进程在听、改动树在哪。后面是一笔挨一笔的账，只往后加；
 //! - 读：映射着的「写到哪」和自己照做到哪一样，就没有新的，不用系统调用；
-//! - 写：拿 [`WRITING`] 那一格的锁（文件锁，进程没了系统替它放开），先照做别人新记的，再改、把新的一笔写进文件，
-//!   最后才把「写到哪」往后挪：写到一半没了的，挪不到，下一个写的盖掉它；
+//! - 写：拿 [`WRITING`] 那一格的锁（文件锁，进程没了系统替它放开），先照做别人新记的，占好地方（盘满了在这里就说做不成，
+//!   什么都还没改），再改、把新的一笔写进文件，最后才把「写到哪」往后挪：写到一半没了的，挪不到，下一个写的盖掉它；
 //! - 有程序等着听登记项变的（NtNotifyChangeKey），那个进程开一条线程睡在「写到哪」上，别的进程写了叫醒它；
 //! - 开门：先接上最后一棵改动树（[`base_nt::registry::tree`]，映射着，用到哪把键读到哪），只照做它后面的几笔。后面的长了，
 //!   这个开门的把整个的样子压成一棵新的接在账后面，正开着的进程不受影响；
-//! - 活着的进程都共享地锁着 [`ALIVE`] 那一格。开门时独占得到的，就是没有别的进程：核对一遍（机器忽然没电的，后面几笔可能
-//!   是坏的），有易失的键就丢掉它们；要压的换成只有一棵树的新文件，旧的那些不占地方了。
+//! - 活着的进程都共享地锁着 [`ALIVE`] 那一格。开门时独占得到的，就是没有别的进程：有易失的键就丢掉它们；要压的换成只有
+//!   一棵树的新文件，旧的那些不占地方了；
+//! - 每次开机头一个开的核对一遍。机器忽然没电时，开头那一页和后面的账哪个先到盘上说不准：「写到哪」只当参考，
+//!   校验连得上的都收下，坏的从那里截掉（截以前抄一份留在旁边）。核对完才写上 [`BOOT`]，没写上的谁都不能用。
 
 use std::fs::File;
 use std::io;
@@ -32,14 +34,18 @@ const END: usize = 1;
 const LISTENERS: usize = 2;
 /// 最后一棵改动树那一笔从哪起，加一；没有是 0
 const TREE: usize = 3;
-/// 上回核对过改动树的是哪次开机（[`this_boot`]）：同一次开机里机器没断过电，不用每个程序都核对几 MB
+/// 核对完的是哪次开机（[`this_boot`]）：同一次开机里机器没断过电，不用每个程序都核对几 MB
 const BOOT: usize = 4;
+/// 盘上占好的地方到哪：写到这里以前不会忽然盘满
+const ROOM: usize = 5;
 /// 锁的两格（文件里的位置，锁不挡读写）
 const ALIVE: i64 = 0;
 const WRITING: i64 = 1;
 /// 树后面的账长过这么多、又过了树的 1/4，下一个开门的压一次。照做一遍 64 KB（两三百个值）不到 1 毫秒；
 /// 过树的 1/4 才压，文件最多是写进去的五倍（没有别的进程时开一回就缩回一倍）
 const LONG: u64 = 64 << 10;
+/// 一次占这么多
+const STEP: u64 = 64 << 10;
 
 const FILE: &str = "registry.ledger";
 
@@ -157,6 +163,7 @@ pub(crate) fn attach(
 }
 
 fn open(path: &Path, plain: &dyn Fn() -> Registry) -> io::Result<Book> {
+    let start = std::time::Instant::now();
     loop {
         let mut options = File::options();
         let file = options.read(true).write(true).create(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(path)?;
@@ -173,73 +180,98 @@ fn open(path: &Path, plain: &dyn Fn() -> Registry) -> io::Result<Book> {
             _ => continue,
         }
         if !alone {
-            let book = Book { head: Mapped::new(&file, 0, HEAD as usize, true)?, file };
+            let checked = mine.len() >= HEAD;
+            let head = checked.then(|| Mapped::new(&file, 0, HEAD as usize, true)).transpose()?;
+            let word = |head: &Mapped, at: usize| head.word(at).load(Ordering::Acquire);
+            if head.as_ref().is_some_and(|head| ![0, MAGIC].contains(&word(head, KIND))) {
+                return Err(io::Error::other("别的版本的底座正用着它"));
+            }
+            let Some(head) = head.filter(|head| word(head, BOOT) == this_boot()) else {
+                // 核对的那个半路没了。放开锁重来，让谁独占着核对；几个一起等的错开一点
+                drop(file);
+                if start.elapsed() > std::time::Duration::from_secs(10) {
+                    return Err(io::Error::other("一直没核对完"));
+                }
+                std::thread::sleep(std::time::Duration::from_micros(500 + u64::from(std::process::id() % 16) * 200));
+                continue;
+            };
+            let book = Book { head, file };
             // 压不成（盘满了）照旧能用，只是慢一点
             let _ = book.shorten(plain).inspect_err(|error| told("压不短", error));
             return Ok(book);
         }
         let mut book = check(file, path)?;
-        if let Some(short) = book.alone(plain)? {
-            book = replace(path, &short)?;
+        // 换不成（盘满了）旧的还在原处，接着用：易失的键多留一回
+        match book.alone(plain).and_then(|short| short.map(|short| replace(path, Some(&short))).transpose()) {
+            Ok(short) => book = short.unwrap_or(book),
+            Err(error) => told("压不短", &error),
         }
         crate::shared::ofd(book.file.as_raw_fd(), ALIVE, libc::F_RDLCK, true)?;
         return Ok(book);
     }
 }
 
-/// 没有别的进程用着：新的写好开头，旧的核对一遍，后面坏了的从那里截掉
+/// 没有别的进程用着：新的写好开头；这次开机还没核对过的核对一遍，后面坏了的从那里截掉
 fn check(file: File, path: &Path) -> io::Result<Book> {
-    let length = file.metadata()?.len();
-    if length < HEAD {
+    if file.metadata()?.len() < HEAD {
         file.set_len(HEAD)?;
     }
     let head = Mapped::new(&file, 0, HEAD as usize, true)?;
-    let kind = head.word(KIND).load(Ordering::Relaxed);
-    // 认不出来的（以后的底座写的）不能当空的盖掉
-    if kind != MAGIC && (length > HEAD || kind != 0) {
-        return start_over(path, "认不出来");
-    }
-    head.word(KIND).store(MAGIC, Ordering::Relaxed);
-    head.word(LISTENERS).store(0, Ordering::Relaxed);
     let book = Book { file, head };
-    let (said, there) = (book.end(), length.saturating_sub(HEAD));
-    let boot = this_boot();
-    if boot == 0 || book.head.word(BOOT).load(Ordering::Relaxed) != boot {
-        let whole = |tree: &Tree| ledger::split((*tree.entry).as_ref(), |_| {}) == (*tree.entry).as_ref().len();
-        let at = book.head.word(TREE).load(Ordering::Relaxed);
-        if at != 0 && !book.tree()?.is_some_and(|tree| tree.end <= there && whole(&tree)) {
-            // 树坏了：前面的账要是还在，从头照做；树就在开头的，没有别的可照
-            if at == 1 {
-                return start_over(path, "里的改动树坏了");
-            }
-            eprintln!("底座：注册表的账本里的改动树坏了，从头照做一遍");
-            book.head.word(TREE).store(0, Ordering::Relaxed);
+    let word = |at: usize| book.head.word(at);
+    word(LISTENERS).store(0, Ordering::Relaxed);
+    word(ROOM).store(0, Ordering::Relaxed);
+    if word(BOOT).load(Ordering::Relaxed) == this_boot() {
+        return Ok(book);
+    }
+    let there = book.file.metadata()?.len() - HEAD;
+    let kind = word(KIND).load(Ordering::Relaxed);
+    if kind != MAGIC && kind != 0 {
+        eprintln!("底座：注册表的账本认不出来（以后的底座写的？），从头记起，旧的在 {}", aside(path)?.display());
+        return replace(path, None);
+    }
+    let said = word(END).load(Ordering::Relaxed);
+    // 从最后一棵树起；它坏了就从头找，中间哪棵是好的用哪棵
+    let whole = |&(at, end): &(u64, u64)| {
+        end <= there && book.bytes(at, end).is_ok_and(|entry| ledger::split(&entry, |_| {}) == entry.len())
+    };
+    let from = book.tree_range().ok().flatten().filter(whole).map_or(0, |(at, _)| at);
+    let bytes = if there == 0 { Vec::new() } else { book.bytes(from, there)? };
+    let (mut at, mut tree) = (from, 0);
+    ledger::split(&bytes, |entry| {
+        if ledger::tree_in(entry).is_some() {
+            tree = at + 1;
         }
-        book.head.word(BOOT).store(boot, Ordering::Relaxed);
+        at += entry.len() as u64;
+    });
+    if at < said {
+        let kept = aside(path)?;
+        eprintln!(
+            "底座：注册表的账本坏了（机器没好好关），第 {at} 个字节起的 {} 个用不了，原来的在 {}",
+            said - at,
+            kept.display()
+        );
     }
-    let from = book.tree()?.map_or(0, |tree| tree.end);
-    let bytes = book.bytes(from, said.min(there).max(from))?;
-    let good = from + ledger::split(&bytes, |_| {}) as u64;
-    if good != said {
-        eprintln!("底座：注册表的账本后面坏了（机器没好好关），{} 个字节丢掉了", said.saturating_sub(good));
-        book.head.word(END).store(good, Ordering::Relaxed);
-    }
+    // 后面半笔的不能留着：以后写的短一截，剩下的说不定正好像一笔
+    book.file.set_len(HEAD + at)?;
+    word(TREE).store(tree, Ordering::Relaxed);
+    word(END).store(at, Ordering::Relaxed);
+    word(KIND).store(MAGIC, Ordering::Relaxed);
+    book.settle()?;
     Ok(book)
 }
 
-/// 旧的挪到旁边留着，从空的记起
-fn start_over(path: &Path, why: &str) -> io::Result<Book> {
-    let aside = path.with_extension(format!("{}.unknown", std::process::id()));
-    eprintln!("底座：注册表的账本{why}，挪到 {}，从头记起", aside.display());
-    std::fs::rename(path, &aside)?;
-    fresh(path, None)
+/// 抄一份留在旁边，答在哪。原来的不挪：别的进程随时会来开它
+fn aside(path: &Path) -> io::Result<std::path::PathBuf> {
+    let aside = path.with_extension(format!("{}.broken", std::process::id()));
+    std::fs::copy(path, &aside)?;
+    Ok(aside)
 }
 
-/// 换成只有这棵改动树的一份：先在旁边写全、落了盘，再一步换过去，半路没了还是旧的那份
-fn replace(path: &Path, tree: &[u8]) -> io::Result<Book> {
+/// 换成只有这棵改动树的一份（没给的是空的），独占着：先在旁边写全、落了盘，再一步换过去，半路没了还是旧的那份
+fn replace(path: &Path, tree: Option<&[u8]>) -> io::Result<Book> {
     let draft = path.with_extension(format!("{}.new", std::process::id()));
-    let made = fresh(&draft, Some(tree)).and_then(|book| {
-        book.sync()?;
+    let made = fresh(&draft, tree).and_then(|book| {
         std::fs::rename(&draft, path)?;
         Ok(book)
     });
@@ -249,7 +281,6 @@ fn replace(path: &Path, tree: &[u8]) -> io::Result<Book> {
     made
 }
 
-/// 新建一份，独占着
 fn fresh(path: &Path, tree: Option<&[u8]>) -> io::Result<Book> {
     let mut options = File::options();
     let file = options.read(true).write(true).create(true).truncate(true).mode(0o600).open(path)?;
@@ -257,22 +288,24 @@ fn fresh(path: &Path, tree: Option<&[u8]>) -> io::Result<Book> {
     file.set_len(HEAD)?;
     let head = Mapped::new(&file, 0, HEAD as usize, true)?;
     head.word(KIND).store(MAGIC, Ordering::Relaxed);
-    head.word(BOOT).store(this_boot(), Ordering::Relaxed);
     if let Some(tree) = tree {
         let entry = ledger::tree_entry(tree);
         file.write_all_at(&entry, HEAD)?;
         head.word(END).store(entry.len() as u64, Ordering::Relaxed);
         head.word(TREE).store(1, Ordering::Relaxed);
     }
-    Ok(Book { file, head })
+    let book = Book { file, head };
+    book.settle()?;
+    Ok(book)
 }
 
-/// 这次开机的号揉成一个数；问不到是 0
+/// 这次开机的号揉成一个数，不是 0（新的一页就是 0）
 fn this_boot() -> u64 {
     use std::hash::Hasher;
-    let mut hash = std::hash::DefaultHasher::new();
-    crate::prepared::this_boot().map_or(0, |id| {
-        hash.write(id.as_bytes());
+    static BOOT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *BOOT.get_or_init(|| {
+        let mut hash = std::hash::DefaultHasher::new();
+        hash.write(crate::prepared::this_boot().unwrap_or_default().as_bytes());
         hash.finish().max(1)
     })
 }
@@ -283,7 +316,26 @@ impl Book {
         self.file.read_exact_at(&mut bytes, HEAD + from)?;
         Ok(bytes)
     }
-    /// 落到盘上。账在前、开头在后：开头说写到哪，那里以前的就都在
+    /// 核对好了、写全了：落盘，再写上是哪次开机核对的
+    fn settle(&self) -> io::Result<()> {
+        self.sync()?;
+        self.head.word(BOOT).store(this_boot(), Ordering::Release);
+        Ok(())
+    }
+    /// 盘上占好能写到 `to` 的地方。写零占的：以后往里写不会忽然盘满
+    fn reserve(&self, to: u64) -> io::Result<()> {
+        let room = self.head.word(ROOM);
+        let have = room.load(Ordering::Relaxed);
+        if to <= have {
+            return Ok(());
+        }
+        let from = have.max(self.end());
+        let to = to.max(from + STEP);
+        self.file.write_all_at(&vec![0; (to - from) as usize], HEAD + from)?;
+        room.store(to, Ordering::Relaxed);
+        Ok(())
+    }
+    /// 落到盘上
     fn sync(&self) -> io::Result<()> {
         // 安全：自己映射的那一段
         if unsafe { libc::msync(self.head.at.cast(), HEAD as usize, libc::MS_SYNC) } != 0 {
@@ -357,6 +409,7 @@ impl Book {
         if unsafe { libc::fcntl(self.file.as_raw_fd(), libc::F_BARRIERFSYNC) } != 0 {
             self.file.sync_data()?;
         }
+        self.head.word(ROOM).fetch_max(end + entry.len() as u64, Ordering::Relaxed);
         self.wrote(end + entry.len() as u64);
         self.head.word(TREE).store(end + 1, Ordering::Release);
         Ok(())
@@ -388,7 +441,7 @@ impl Drop for Writing<'_> {
 /// 说一次就够：盘满了以后每一处都会这样
 fn told(what: &str, error: &io::Error) {
     static TOLD: std::sync::Once = std::sync::Once::new();
-    TOLD.call_once(|| eprintln!("底座：注册表的账本{what}：{error}。这个进程改的别的进程看不到，关了就没了"));
+    TOLD.call_once(|| eprintln!("底座：注册表的账本{what}：{error}"));
 }
 
 impl Ledger for Hive {
@@ -418,21 +471,25 @@ impl Ledger for Hive {
         self.followed.store(to, Ordering::Relaxed);
     }
 
-    fn write(&self, apply: &mut dyn FnMut(&[u8]), change: &mut dyn FnMut() -> Vec<u8>) -> bool {
+    fn write(&self, most: usize, apply: &mut dyn FnMut(&[u8]), change: &mut dyn FnMut() -> Vec<u8>) -> bool {
         // 拿到「写到哪」挪好了才放开：早放开的话，别的进程照旧的「写到哪」盖掉这一笔
-        let writing = Writing::take(&self.book.file);
+        let writing = Writing::take(&self.book.file)
+            .and_then(|writing| self.book.reserve(self.book.end() + most as u64).map(|()| writing));
+        let _writing = match writing {
+            Ok(writing) => writing,
+            Err(error) => {
+                told("写不进去", &error);
+                return false;
+            }
+        };
         self.read(apply);
         let bytes = change();
         if bytes.is_empty() {
             return true;
         }
         let end = self.book.end();
-        let put = match &writing {
-            Ok(_) => self.book.file.write_all_at(&bytes, HEAD + end),
-            Err(error) => Err(io::Error::from(error.kind())),
-        };
-        if let Err(error) = put {
-            told("写不进去", &error);
+        if let Err(error) = self.book.file.write_all_at(&bytes, HEAD + end) {
+            told("写不进去，这个进程里已经改了", &error);
             return false;
         }
         let end = end + bytes.len() as u64;
@@ -542,11 +599,11 @@ mod tests {
         assert_eq!(value(&b, r"\Vendor", "v"), Ok(b"two".to_vec()));
         assert!(c.flush());
         drop((b, c));
-        let long = std::fs::metadata(folder.ledger()).unwrap().len();
+        let long = book(&folder).end();
         let d = process(&folder);
         assert_eq!(value(&d, r"\Vendor", "v"), Ok(b"two".to_vec()));
         assert_eq!(d.open(None, &path(r"\Vendor\Now"), 0).unwrap_err(), Status::OBJECT_NAME_NOT_FOUND);
-        assert!(std::fs::metadata(folder.ledger()).unwrap().len() < long, "易失的丢掉以后账短了");
+        assert!(book(&folder).end() < long, "易失的丢掉以后账短了");
         assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1, "草稿不留着");
     }
 
@@ -635,7 +692,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
             assert!(!waiting.is_finished());
             let short = old.now(&plain, None, &old.bytes(0, old.end()).unwrap(), false);
-            let new = replace(&folder.ledger(), &short).unwrap();
+            let new = replace(&folder.ledger(), Some(&short)).unwrap();
             crate::shared::ofd(new.file.as_raw_fd(), ALIVE, libc::F_RDLCK, true).unwrap();
             drop(old);
             let registry = waiting.join().unwrap();
@@ -644,42 +701,113 @@ mod tests {
         assert_eq!(value(&process(&folder), r"\Vendor", "v"), Ok(b"kept".to_vec()));
     }
 
-    /// 机器忽然没电：后面写了没挪「写到哪」的不算；坏在中间的，坏的那笔起丢掉，前面的都在，以后照样写
+    /// 改坏文件里的一处，当成换了一次开机（[`BOOT`] 对不上就从头核对）
+    fn after_power_loss(folder: &Folder, bytes: &[u8], change: impl FnOnce(&mut Vec<u8>)) -> Arc<Registry> {
+        let mut bytes = bytes.to_vec();
+        bytes[BOOT * 8] ^= 1;
+        change(&mut bytes);
+        std::fs::write(folder.ledger(), bytes).unwrap();
+        process(folder)
+    }
+    fn set_word(bytes: &mut [u8], word: usize, to: u64) {
+        bytes[word * 8..][..8].copy_from_slice(&to.to_le_bytes());
+    }
+    /// 旁边留着几份抄下来的
+    fn left_aside(folder: &Folder) -> usize {
+        std::fs::read_dir(&folder.0).unwrap().count() - 1
+    }
+
+    /// 机器忽然没电。后面的账到了盘上、开头那一页还是旧的：校验连得上的都收下；后面写了一半的、坏了的那笔起丢掉，前面的都在，
+    /// 抄一份留着，以后照样写
     #[test]
     fn a_torn_end_is_cut_off() {
         let folder = Folder::new("torn");
         let a = process(&folder);
         make(&a, r"\Vendor", 0);
         set(&a, r"\Vendor", "first", b"1");
-        let good = std::fs::metadata(folder.ledger()).unwrap().len();
+        let first = book(&folder).end();
         set(&a, r"\Vendor", "second", b"2");
+        let end = book(&folder).end();
+        let last = (HEAD + end) as usize;
         drop(a);
         let whole = std::fs::read(folder.ledger()).unwrap();
-        let check = |bytes: &[u8], second: bool| {
-            std::fs::write(folder.ledger(), bytes).unwrap();
-            for round in 0..2u8 {
-                let b = process(&folder);
-                assert_eq!(value(&b, r"\Vendor", "first"), Ok(b"1".to_vec()));
-                assert_eq!(value(&b, r"\Vendor", "second").is_ok(), second);
-                assert_eq!(value(&b, r"\Vendor", "after").is_ok(), round == 1);
-                set(&b, r"\Vendor", "after", b"3");
+        type Break<'a> = (&'a str, bool, usize, Box<dyn Fn(&mut Vec<u8>) + 'a>);
+        let ways: Vec<Break> = vec![
+            ("没坏", true, 0, Box::new(|_| {})),
+            ("开头是早先的", true, 0, Box::new(|b| set_word(b, END, first))),
+            ("开头还是空的", true, 0, Box::new(|b| b[..HEAD as usize].fill(0))),
+            ("后面写了一半", true, 0, Box::new(|b| b[last..last + 7].copy_from_slice(b"garbage"))),
+            ("文件短了一截", false, 1, Box::new(|b| b.truncate(last - 3))),
+            ("最后一笔坏了", false, 1, Box::new(|b| b[(HEAD + first) as usize + 20] ^= 1)),
+            ("说得比文件长", true, 1, Box::new(|b| set_word(b, END, 1 << 40))),
+        ];
+        for (what, second, aside, change) in ways {
+            let b = after_power_loss(&folder, &whole, change);
+            assert_eq!(value(&b, r"\Vendor", "first"), Ok(b"1".to_vec()), "{what}");
+            assert_eq!(value(&b, r"\Vendor", "second").is_ok(), second, "{what}");
+            set(&b, r"\Vendor", "after", b"3");
+            drop(b);
+            let kept = std::fs::read(folder.ledger()).unwrap();
+            assert_eq!(value(&process(&folder), r"\Vendor", "after"), Ok(b"3".to_vec()), "{what}");
+            let b = after_power_loss(&folder, &kept, |_| {});
+            assert_eq!(value(&b, r"\Vendor", "after"), Ok(b"3".to_vec()), "{what}");
+            drop(b);
+            assert_eq!(left_aside(&folder), aside, "{what}");
+            for entry in std::fs::read_dir(&folder.0).unwrap().map(|entry| entry.unwrap().path()) {
+                if entry != folder.ledger() {
+                    std::fs::remove_file(entry).unwrap();
+                }
             }
-        };
-        // 写了一半没挪的
-        check(&[&whole[..], b"garbage"].concat(), true);
-        // 「写到哪」说得比文件长；最后一笔坏了一个字节
-        check(&whole[..whole.len() - 3], false);
-        let mut bad = whole.clone();
-        bad[good as usize + 20] ^= 1;
-        check(&bad, false);
-        // 刚建好、什么都没写的
-        std::fs::write(folder.ledger(), vec![0; HEAD as usize]).unwrap();
+        }
+        // 以后的底座写的，认不出来：抄一份留着，从头记起
+        let other = [&[9; HEAD as usize + 9][..], &whole].concat();
+        let b = after_power_loss(&folder, &other, |_| {});
+        assert!(b.open(None, &path(r"\Vendor"), 0).is_err());
+        make(&b, r"\Vendor", 0);
+        assert_eq!(left_aside(&folder), 1);
+    }
+
+    /// 独占着核对的半路没了：等着的不能接着用没核对过的，要自己去核对
+    #[test]
+    fn a_half_checked_ledger_is_checked_again() {
+        let folder = Folder::new("half");
         make(&process(&folder), r"\Vendor", 0);
-        // 以后的底座写的，认不出来：挪开，不盖掉
-        std::fs::write(folder.ledger(), vec![9; HEAD as usize + 9]).unwrap();
+        let good = std::fs::read(folder.ledger()).unwrap();
+        for (what, change) in [("还没写开头", 0), ("开头还没核对过", 1)] {
+            let mut bytes = good.clone();
+            bytes[BOOT * 8] ^= 1;
+            std::fs::write(folder.ledger(), if change == 0 { &[] } else { &bytes[..] }).unwrap();
+            // 半路没了的那个：锁换成共享的占着，新来的只能等；放开以后它去核对
+            let stuck = File::options().read(true).write(true).open(folder.ledger()).unwrap();
+            crate::shared::ofd(stuck.as_raw_fd(), ALIVE, libc::F_RDLCK, true).unwrap();
+            std::thread::scope(|scope| {
+                let waiting = scope.spawn(|| process(&folder));
+                std::thread::sleep(Duration::from_millis(100));
+                assert!(!waiting.is_finished(), "{what}");
+                drop(stuck);
+                let registry = waiting.join().unwrap();
+                assert_eq!(registry.open(None, &path(r"\Vendor"), 0).is_ok(), change == 1, "{what}");
+            });
+            assert_eq!(book(&folder).head.word(BOOT).load(Ordering::Relaxed), this_boot());
+        }
+    }
+
+    /// 换不成短的（盘满了、写不了那个文件夹）：旧的照样用，不能当成什么都没有
+    #[test]
+    fn a_ledger_that_cannot_be_made_shorter_is_still_used() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = Folder::new("stuck");
         make(&process(&folder), r"\Vendor", 0);
-        let aside = std::fs::read_dir(&folder.0).unwrap().filter_map(|e| std::fs::read(e.unwrap().path()).ok());
-        assert!(aside.into_iter().any(|bytes| bytes == vec![9; HEAD as usize + 9]));
+        make(&process(&folder), r"\Vendor\Now", REG_OPTION_VOLATILE);
+        let allow = |mode| std::fs::set_permissions(&folder.0, std::fs::Permissions::from_mode(mode)).unwrap();
+        allow(0o500);
+        let a = process(&folder);
+        allow(0o700);
+        set(&a, r"\Vendor", "v", b"kept");
+        drop(a);
+        let b = process(&folder);
+        assert_eq!(value(&b, r"\Vendor", "v"), Ok(b"kept".to_vec()));
+        assert!(b.open(None, &path(r"\Vendor\Now"), 0).is_err(), "这回换成了");
     }
 
     /// 账长了：别的进程还开着也压，开着的接着用；都关了再开的，文件也缩回去
@@ -689,7 +817,7 @@ mod tests {
         let a = process(&folder);
         make(&a, r"\Vendor", 0);
         make(&a, r"\Vendor\Now", REG_OPTION_VOLATILE);
-        let size = || std::fs::metadata(folder.ledger()).unwrap().len();
+        let size = || book(&folder).end();
         let tree = |r: &Registry| r.tree(&plain(), true);
         for round in 0..6u32 {
             for i in 0..400u32 {
@@ -714,18 +842,24 @@ mod tests {
         let c = process(&folder);
         assert!(size() < long / 2 && !tree::has_volatile(&tree(&c)));
         assert_eq!(tree(&c), whole);
-        drop(c);
-        // 机器没电时改动树坏了一个字节：旧的挪开留着，不当好的用；同一次开机里不核对
-        let good = std::fs::read(folder.ledger()).unwrap();
-        let mut bad = good.clone();
-        bad[HEAD as usize + 5000] ^= 1;
-        for boot in [0u8, 7] {
-            bad[BOOT * 8] ^= boot;
-            std::fs::write(folder.ledger(), &bad).unwrap();
-            assert_eq!(process(&folder).open(None, &path(r"\Vendor"), 0).is_ok(), boot == 0);
+        for i in 0..900u32 {
+            set(&c, r"\Vendor", &format!("last-{i}"), &[9; 200]);
         }
-        let aside = std::fs::read_dir(&folder.0).unwrap().filter_map(|e| std::fs::read(e.unwrap().path()).ok());
-        assert!(aside.into_iter().any(|bytes| bytes.len() == bad.len()));
+        let _ = process(&folder);
+        let (tree_at, whole) = (book(&folder).tree_range().unwrap().unwrap().0, tree(&c));
+        assert!(tree_at > 0, "开头一棵，后面又接了一棵");
+        drop(c);
+        // 后面那棵坏了：退回开头那棵、照做它后面的，什么都不丢
+        let good = std::fs::read(folder.ledger()).unwrap();
+        let hurt = |at: u64| move |bytes: &mut Vec<u8>| bytes[(HEAD + at) as usize + 5000] ^= 1;
+        assert_eq!(tree(&after_power_loss(&folder, &good, hurt(tree_at))), whole);
+        assert_eq!(left_aside(&folder), 1, "丢了的那一截抄了一份");
+        // 开头那棵坏了，后面的是好的：用后面的
+        assert_eq!(tree(&after_power_loss(&folder, &good, hurt(0))), whole);
+        assert_eq!(left_aside(&folder), 1);
+        // 两棵都坏了：没有能用的，抄一份留着
+        let both = |bytes: &mut Vec<u8>| [0, tree_at].into_iter().for_each(|at| hurt(at)(bytes));
+        assert!(after_power_loss(&folder, &good, both).open(None, &path(r"\Vendor"), 0).is_err());
     }
 
     /// 写了又写的长账，没有别的进程时合成短的
@@ -739,9 +873,9 @@ mod tests {
             set(&a, r"\Vendor", "place", &[&i.to_le_bytes()[..], &big].concat());
         }
         drop(a);
-        assert!(std::fs::metadata(folder.ledger()).unwrap().len() > LONG);
+        assert!(book(&folder).end() > LONG);
         let b = process(&folder);
-        assert!(std::fs::metadata(folder.ledger()).unwrap().len() < HEAD + 8192);
+        assert!(book(&folder).end() < 8192);
         assert_eq!(value(&b, r"\Vendor", "place"), Ok([&399u32.to_le_bytes()[..], &big].concat()));
     }
 }

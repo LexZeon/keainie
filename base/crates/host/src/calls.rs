@@ -1604,6 +1604,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 文档「NtQuerySecurityObject」的 5 个参数：句柄、要哪几样、放在哪、多大、实际多大放在哪（规矩在 [`security::query`]）
     fn query_security(&self, a: &Arguments) -> Status {
         let opened = self.secured_object(a.handle(0));
+        // 登记项：别的进程换过的先换上；键删了的答 1018（regshare.c 的 gone_guard_read）
+        if let Ok((Object::Key(key), _)) = &opened {
+            self.registry.fresh();
+            if key.key().is_deleted() {
+                return Status::KEY_DELETED;
+            }
+        }
         security::query(&self.memory, opened, a.get(1) as u32, a.get(2), a.get(3) as u32, a.get(4))
     }
 

@@ -123,6 +123,10 @@ struct State {
     /// 程序动过它自己、动过它下面的（[`ledger`]）：摆改动树（[`tree`]）时只看这些
     touched: bool,
     below: bool,
+    /// 和种子里同名的不是一把（改名来的，[`tree`]）：下面的不能和那把的比
+    moved: bool,
+    /// 值要等头一回有程序打开才填（[`Key::fill`]）的：填以前程序（别的进程的、上一回的）动过哪几个，填的时候不能盖掉
+    unfilled: Option<Vec<Vec<u16>>>,
 }
 
 /// 等什么变（文档「RegNotifyChangeKeyValue」的 dwNotifyFilter）
@@ -170,8 +174,18 @@ impl State {
     fn put(&mut self, value: Value) -> bool {
         match self.values.iter_mut().find(|v| same_name(&v.name, &value.name)) {
             Some(old) if old.kind == value.kind && old.data == value.data => return false,
-            Some(old) => *old = value,
+            // 名字的大小写还是头一回写的那样（regshare.c 的 spell_other）
+            Some(old) => (old.kind, old.data) = (value.kind, value.data),
             None => self.values.push(value),
+        }
+        true
+    }
+
+    /// 还没填的键上程序动了一个值：记着。答是不是这种键
+    fn before_filled(&mut self, name: &[u16]) -> bool {
+        let Some(theirs) = &mut self.unfilled else { return false };
+        if !theirs.iter().any(|their| same_name(their, name)) {
+            theirs.push(name.to_vec());
         }
         true
     }
@@ -412,6 +426,8 @@ impl Key {
             seed: None,
             touched: false,
             below: false,
+            moved: false,
+            unfilled: None,
         };
         Arc::new_cyclic(|this| Key {
             name: Mutex::new(name.to_vec()),
@@ -520,6 +536,10 @@ impl Key {
         self.set_value_at(name, kind, data, now()).map(|_| ())
     }
 
+    pub fn is_deleted(&self) -> bool {
+        lock(self).deleted
+    }
+
     /// 有这个值、种类和数据都一样
     fn has(&self, name: &[u16], kind: u32, data: &[u8]) -> Result<bool, Status> {
         let me = lock(self);
@@ -553,13 +573,23 @@ impl Key {
 
     /// 底座自己往里填的值（名字、类型、数据），比如登记字体的键头一回打开时才填的那几百条：不是谁写了注册表，
     /// 监看的不响、修改时间不动（问过真 Windows 2025：打开字体键，监看上一层的不响、列出来的修改时间一样）
+    /// 填以前程序写过、删过的（账上照做来的）不动
     pub fn fill(&self, values: Vec<(Vec<u16>, u32, Vec<u8>)>) {
         let mut me = lock(self);
-        if !me.deleted {
-            values.into_iter().for_each(|(name, kind, data)| {
-                me.put(Value { name, kind, data });
-            });
+        if me.deleted {
+            return;
         }
+        let theirs = me.unfilled.take().unwrap_or_default();
+        for (name, kind, data) in values {
+            if !theirs.iter().any(|their| same_name(their, &name)) {
+                me.put(Value { name, kind, data });
+            }
+        }
+    }
+
+    /// 值要等头一回有程序打开才填
+    fn fill_later(&self) {
+        lock(self).unfilled.get_or_insert_default();
     }
 
     /// `NtQueryValueKey`：先看查什么（不认识的 C000000D，NtQueryValueKey/bad_class），再找值（没有 C0000034，/missing）。
@@ -913,7 +943,9 @@ impl Registry {
     /// 先摆一把空的字体键（[`Key::is_fonts`]）：里面的几百条等程序真打开它才填，可是列上一层的子键、一层层打开的都要有它。
     /// 上几层没有（种子没接上）就不建。每个进程自己摆，不算程序写的，都说是 `time` 建的
     pub fn create_fonts_key(&self, time: u64) {
-        let _ = self.create_here(None, &wide(FONTS_KEY), &[], 0, 0, time);
+        if let Ok((key, _)) = self.create_here(None, &wide(FONTS_KEY), &[], 0, 0, time) {
+            key.fill_later();
+        }
     }
 
     /// 也先摆一把空的换名单（[`Key::is_font_replacements`]），`user` 是这个用户的 SID。上面几层没有就一层层建
@@ -922,6 +954,9 @@ impl Registry {
         for part in REPLACEMENTS_KEY.split('\\').skip(1) {
             path = format!("{path}\\{part}");
             let _ = self.create_here(None, &wide(&path), &[], 0, 0, time);
+        }
+        if let Ok(key) = self.open_here(None, &wide(&path), 0) {
+            key.fill_later();
         }
     }
 
