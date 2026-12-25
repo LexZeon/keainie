@@ -30,6 +30,8 @@ one() { # 源文件 答案 底 库
     name=$(printf '%s' "${1%.c}" | tr / -)
     [ "$4" = - ] && libraries=() || read -ra libraries <<< "$4"
     if [ "${libraries[0]:-}" = -m32 ]; then name+=-32 compiler=i686-w64-mingw32-gcc libraries=("${libraries[@]:1}"); fi
+    # 同一份题换几种编法各跑一遍的，后面几份名字后头加上编法：同时跑，用同一个名字会互相删文件夹、盖掉程序
+    case " ${libraries[*]-} " in *" -Wl,"*) name+=$(printf '%s' " ${libraries[*]}" | tr -c 'A-Za-z0-9\n' -) ;; esac
     if ! "$compiler" -O1 -static -o "$work/$name.exe" "$here/$1" ${libraries[@]+"${libraries[@]}"} 2> "$work/$name.build"; then
         printf '%s\t编不过\t%s\n' "$1" "$3"
         return
