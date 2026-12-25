@@ -229,4 +229,9 @@ where
             calls.set_last_error(code);
         }
     }
+    fn keep_picture(&self, hwnd: u32, size: (u32, u32), pixels: &[u32]) {
+        if let Some(calls) = self.0.upgrade().filter(|_| hwnd != DESKTOP) {
+            calls.keep_picture(hwnd, size, pixels);
+        }
+    }
 }

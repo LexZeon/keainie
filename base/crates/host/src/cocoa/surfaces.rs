@@ -7,10 +7,15 @@
 
 use super::*;
 use std::sync::atomic::AtomicUsize;
+use std::sync::Arc;
 
 const IO_SURFACE: &CStr = c"/System/Library/Frameworks/IOSurface.framework/IOSurface";
 crate::late::late! { IO_SURFACE;
     fn IOSurfaceCreate(properties: Id) -> Id;
+    fn IOSurfaceLock(surface: Id, options: u32, seed: *mut u32) -> i32;
+    fn IOSurfaceUnlock(surface: Id, options: u32, seed: *mut u32) -> i32;
+    fn IOSurfaceGetBaseAddress(surface: Id) -> *const u8;
+    fn IOSurfaceGetBytesPerRow(surface: Id) -> usize;
 }
 crate::late::late! { c"/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
     fn CFRelease(object: Id);
@@ -112,6 +117,27 @@ impl Surface {
     pub fn io_surface(&self) -> *mut c_void {
         self.surface as *mut c_void
     }
+
+    /// 里面的画面，一行行从上往下，0xFFRRGGBB（窗口的图层不看透明度）。OpenGL 画进去的要先 `glFinish`。锁不上的答 None
+    pub fn read(&self) -> Option<Vec<u32>> {
+        /// `kIOSurfaceLockReadOnly`
+        const READ_ONLY: u32 = 1;
+        let (surface, seed) = (self.surface as Id, std::ptr::null_mut());
+        // 安全：<IOSurface/IOSurfaceRef.h>：锁着的时候 CPU 读得到，一行 BytesPerRow 个字节，一个像素 4 个
+        unsafe {
+            if IOSurfaceLock(surface, READ_ONLY, seed) != 0 {
+                return None;
+            }
+            let (base, row) = (IOSurfaceGetBaseAddress(surface), IOSurfaceGetBytesPerRow(surface));
+            let mut pixels = Vec::with_capacity(self.width as usize * self.height as usize);
+            for y in 0..self.height as usize {
+                let line = std::slice::from_raw_parts(base.add(y * row).cast::<u32>(), self.width as usize);
+                pixels.extend(line.iter().map(|p| p | 0xff00_0000));
+            }
+            IOSurfaceUnlock(surface, READ_ONLY, seed);
+            Some(pixels)
+        }
+    }
 }
 
 impl Drop for Surface {
@@ -131,6 +157,8 @@ pub struct Screen {
     layer: usize,
     size: (u32, u32),
     sync: Option<bool>,
+    /// 最后放上来的那一张
+    last: Option<Arc<Surface>>,
 }
 
 impl Screen {
@@ -144,11 +172,12 @@ impl Screen {
             with_integer(runtime, layer, c"setPixelFormat:", BGRA8);
             with_bool(runtime, layer, c"setFramebufferOnly:", false);
         }
-        Some(Self { view: view as usize, layer: layer as usize, size: (0, 0), sync: None })
+        Some(Self { view: view as usize, layer: layer as usize, size: (0, 0), sync: None, last: None })
     }
 
     /// 把一帧拷上去。`sync`：等屏幕刷新（交换间隔不是 0）。要不到画面（窗口全挡着）的这一帧不画
-    pub fn present(&mut self, frame: &Surface, sync: bool) {
+    pub fn present(&mut self, frame: &Arc<Surface>, sync: bool) {
+        self.last = Some(frame.clone());
         #[repr(C)]
         #[derive(Clone, Copy)]
         struct Size(f64, f64);
@@ -180,6 +209,11 @@ impl Screen {
                 object(runtime, commands, c"commit");
             }
         });
+    }
+
+    /// 屏幕上现在是哪一张；还没放过的答 None
+    pub fn last(&self) -> Option<Arc<Surface>> {
+        self.last.clone()
     }
 }
 

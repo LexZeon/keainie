@@ -24,7 +24,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
 
 /// `WINE_OPENGL_DRIVER_VERSION`
 pub const VERSION: u32 = 37;
@@ -36,6 +36,8 @@ pub trait Windows: Send + Sync {
     /// 客户区多大；没有这扇窗口答 None
     fn client_size(&self, hwnd: u32) -> Option<(u32, u32)>;
     fn set_last_error(&self, code: u32);
+    /// 图层要拆了：上面那一张（宽、高，一行行从上往下的像素）写进窗口自己的画面，从客户区左上角起
+    fn keep_picture(&self, hwnd: u32, size: (u32, u32), pixels: &[u32]);
 }
 static WINDOWS: RwLock<Option<Box<dyn Windows>>> = RwLock::new(None);
 
@@ -312,13 +314,12 @@ struct Own {
     /// 轮着上屏的几张
     frames: Vec<Frame>,
     next: usize,
-    screen: Option<Arc<Mutex<Screen>>>,
     /// 建过图层、没建成：不每一帧再试
     no_screen: bool,
 }
 
 struct Frame {
-    surface: Surface,
+    surface: Arc<Surface>,
     texture: u32,
     fbo: u32,
 }
@@ -373,7 +374,6 @@ impl Drawable {
                 sources: [fbos[1], fbos[2]],
                 frames: Vec::new(),
                 next: 0,
-                screen: None,
                 no_screen: false,
             },
         })
@@ -433,7 +433,7 @@ impl Drawable {
     /// 安全：上下文是当前的，绑定由来叫的存着
     unsafe fn new_frame(&self) -> Option<Frame> {
         let (width, height) = self.own.size;
-        let surface = Surface::new(width, height)?;
+        let surface = Arc::new(Surface::new(width, height)?);
         let (mut texture, mut fbo) = (0, 0);
         glGenTextures(1, &mut texture);
         glGenFramebuffers(1, &mut fbo);
@@ -475,14 +475,19 @@ impl Drawable {
     ///
     /// 安全：上下文是当前的
     unsafe fn present(&mut self, back: bool, sync: bool) {
-        if self.own.screen.is_none() && !self.own.no_screen {
-            self.own.screen = screen_of(self.hwnd());
-            self.own.no_screen = self.own.screen.is_none();
-            if self.own.no_screen {
-                static TOLD: std::sync::Once = std::sync::Once::new();
-                not_done(&TOLD, "画在子窗口、整个屏幕上（没有自己的 Mac 视图），画面看不见");
-            }
+        let screen = if self.own.no_screen { None } else { screen_of(self.hwnd()) };
+        self.own.no_screen = screen.is_none();
+        let frame = if screen.is_some() { self.copy(back) } else { None };
+        glFlush();
+        if let (Some(screen), Some(frame)) = (screen, frame) {
+            screen.lock().unwrap_or_else(PoisonError::into_inner).present(&frame, sync);
         }
+    }
+
+    /// 正面或者背面倒过来拷进下一张要上屏的
+    ///
+    /// 安全：上下文是当前的
+    unsafe fn copy(&mut self, back: bool) -> Option<Arc<Surface>> {
         let kept = Kept::now();
         while self.own.frames.len() < FRAMES {
             let Some(frame) = self.new_frame() else { break };
@@ -505,11 +510,7 @@ impl Drawable {
             }
         }
         kept.back();
-        glFlush();
-        if let (Some(screen), true) = (&self.own.screen, count > 0) {
-            let mut screen = screen.lock().unwrap_or_else(PoisonError::into_inner);
-            screen.present(&self.own.frames[self.own.next - 1].surface, sync);
-        }
+        (count > 0).then(|| self.own.frames[self.own.next - 1].surface.clone())
     }
 
     /// SwapBuffers：背面换上来。没有背面的没有可换的（文档「SwapBuffers」），可画了的该看得见（wgl.c 的 single）
@@ -545,10 +546,13 @@ struct State {
     drawables: HashMap<(u32, usize), usize>,
     /// 窗口已经没了的，等 [`sweep`] 收：CGL 上下文 → 它名下的几份
     orphans: HashMap<usize, Vec<usize>>,
-    /// 窗口在 Mac 上的图层，见 [`screen_of`]
-    screens: HashMap<u32, Weak<Mutex<Screen>>>,
+    /// 窗口在 Mac 上的图层（[`screen_of`]）。归窗口拿着：窗口没了、它的最后一份帧缓冲没了（[`take_apart`]）才拆。
+    /// 拆要等 Mac 的主线程：先从这里拿出来，放了锁再丢
+    screens: HashMap<u32, Arc<Mutex<Screen>>>,
     /// 最后在这扇窗口上画的是哪个 CGL 上下文
     painted: HashMap<u32, usize>,
+    /// 画它的上下文已经删了的窗口，背面留下的那一张；格式没有背面的是 None
+    left: HashMap<u32, Option<Arc<Surface>>>,
     /// 哪些 CGL 上下文正有线程用着
     used: HashMap<usize, Use>,
 }
@@ -557,7 +561,7 @@ struct State {
 enum Use {
     /// 哪条线程的当前上下文
     Current,
-    /// [`swap_elsewhere`] 临时拿去上屏，马上还
+    /// [`swap_elsewhere`]、[`take_apart`] 临时拿去用，马上还
     Borrowed,
 }
 
@@ -578,21 +582,24 @@ static GONE: AtomicUsize = AtomicUsize::new(0);
 
 /// 窗口没了（窗口表里拿掉以后叫）：记着的都去掉，同一个号再开出来的是新的窗口。帧缓冲只能在它的上下文当着当前的线程上删，先挪到一边
 pub fn window_gone(hwnd: u32) {
-    let mut state = state();
-    if state.formats.remove(&hwnd).is_none() {
-        return;
-    }
-    state.intervals.remove(&hwnd);
-    state.screens.remove(&hwnd);
-    state.painted.remove(&hwnd);
-    let keys: Vec<_> = state.drawables.keys().filter(|(window, _)| *window == hwnd).copied().collect();
-    for key in &keys {
-        let gone = state.drawables.remove(key);
-        state.orphans.entry(key.1).or_default().extend(gone);
-    }
-    if !keys.is_empty() {
-        GONE.fetch_add(1, Ordering::Release);
-    }
+    let gone = {
+        let mut state = state();
+        if state.formats.remove(&hwnd).is_none() {
+            return;
+        }
+        state.intervals.remove(&hwnd);
+        state.painted.remove(&hwnd);
+        let keys: Vec<_> = state.drawables.keys().filter(|(window, _)| *window == hwnd).copied().collect();
+        for key in &keys {
+            let gone = state.drawables.remove(key);
+            state.orphans.entry(key.1).or_default().extend(gone);
+        }
+        if !keys.is_empty() {
+            GONE.fetch_add(1, Ordering::Release);
+        }
+        (state.screens.remove(&hwnd), state.left.remove(&hwnd))
+    };
+    drop(gone);
 }
 
 /// 收掉窗口没了的那些帧缓冲。正当着画到哪、从哪读的留着：opengl32.so 手里还拿着指针，等换到别的窗口再收
@@ -626,24 +633,41 @@ fn state() -> MutexGuard<'static, State> {
     STATE.get_or_init(Default::default).lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// 窗口在 Mac 上的图层，没有就建。几个上下文画同一扇窗口时共用一份，都不用了才拆：各建各的会叠着，
+/// 窗口在 Mac 上的图层，没有就建。几个上下文画同一扇窗口时共用一份：各建各的会叠着，
 /// 看得见的总是最后建的那一份（真 Windows 2025 是谁刚换上来就看见谁，wgl.c 的 two）
 fn screen_of(hwnd: u32) -> Option<Arc<Mutex<Screen>>> {
-    let known = |state: &State| state.screens.get(&hwnd).and_then(Weak::upgrade);
-    let found = known(&state());
-    if found.is_some() {
-        return found;
+    {
+        let state = state();
+        let found = state.screens.get(&hwnd).cloned();
+        if found.is_some() || !state.formats.contains_key(&hwnd) {
+            return found;
+        }
     }
     // 建图层要 Mac 的主线程来做，不能拿着锁等它
-    let new = Arc::new(Mutex::new(Screen::new(hwnd)?));
+    let Some(new) = Screen::new(hwnd) else {
+        static TOLD: std::sync::Once = std::sync::Once::new();
+        not_done(&TOLD, "画在子窗口、整个屏幕上（没有自己的 Mac 视图），画面看不见");
+        return None;
+    };
+    let new = Arc::new(Mutex::new(new));
     let mut state = state();
-    // 别的线程抢先建好了就用它的
-    let other = known(&state);
-    if other.is_none() {
-        state.screens.insert(hwnd, Arc::downgrade(&new));
+    // 建的时候窗口没了
+    if !state.formats.contains_key(&hwnd) {
+        drop(state);
+        return None;
     }
+    // 别的线程抢先建好了就用它的
+    let used = state.screens.entry(hwnd).or_insert_with(|| new.clone()).clone();
     drop(state);
-    Some(other.unwrap_or(new))
+    Some(used)
+}
+
+/// 图层要拆了，上面的那一张写进窗口自己的画面：删了上下文以后画面还在，GDI 也画得上去
+/// （真 Windows 2025，wgl.c 的 deleted）。图层留着不拆的话，盖着 GDI 画的
+fn keep(hwnd: u32, picture: &Surface) {
+    if let Some(pixels) = picture.read() {
+        ask(|w| w.keep_picture(hwnd, (picture.width, picture.height), &pixels));
+    }
 }
 
 thread_local! {
@@ -686,7 +710,7 @@ unsafe fn drawable(hwnd: u32, number: i32, cgl: Cgl) -> Option<*mut Drawable> {
 
 // ---------------------------------------------------------------- 给 opengl32.so 的函数
 
-/// 拆掉 CGL 上下文和它名下的帧缓冲，`context` 里不再有它
+/// 拆掉 CGL 上下文和它名下的帧缓冲，`context` 里不再有它。窗口还开着的，屏幕上的那一张和背面都留下来
 ///
 /// 安全：没有别的线程正用着它
 unsafe fn take_apart(context: &mut Context) {
@@ -695,18 +719,56 @@ unsafe fn take_apart(context: &mut Context) {
     if cgl.is_null() {
         return;
     }
-    let own: Vec<usize> = {
-        let mut state = state_without_borrower(cgl as usize);
-        let keys: Vec<_> = state.drawables.keys().filter(|(_, c)| *c == cgl as usize).copied().collect();
-        let mut own = state.orphans.remove(&(cgl as usize)).unwrap_or_default();
-        own.extend(keys.iter().filter_map(|key| state.drawables.remove(key)));
-        // 下一个 CGL 上下文可能正好在同一处
-        state.painted.retain(|_, by| *by != cgl as usize);
-        state.used.remove(&(cgl as usize));
-        own
+    let by = cgl as usize;
+    // 拆完以前占着：别的线程这时来换画面的等着，等到的是留下的那一张
+    let painted: Vec<(u32, usize)> = {
+        let mut state = state_without_borrower(by);
+        state.used.insert(by, Use::Borrowed);
+        let mine = state.painted.iter().filter(|(_, last)| **last == by);
+        mine.filter_map(|(hwnd, _)| Some((*hwnd, *state.drawables.get(&(*hwnd, by))?))).collect()
     };
     let before = CGLGetCurrentContext();
     CGLSetCurrentContext(cgl);
+    let backs: Vec<_> = painted
+        .into_iter()
+        .map(|(hwnd, at)| {
+            let draw = &mut *(at as *mut Drawable);
+            (hwnd, if draw.double != 0 { draw.copy(true) } else { None })
+        })
+        .collect();
+    if !backs.is_empty() {
+        // 下面要由处理器来读
+        glFinish();
+    }
+    let (own, screens) = {
+        let mut state = state();
+        for (hwnd, back) in backs {
+            // 这中间窗口没了、换别的上下文画了的不留
+            if state.painted.get(&hwnd) == Some(&by) {
+                state.painted.remove(&hwnd);
+                state.left.insert(hwnd, back);
+            }
+        }
+        let keys: Vec<_> = state.drawables.keys().filter(|(_, c)| *c == by).copied().collect();
+        let mut own = state.orphans.remove(&by).unwrap_or_default();
+        own.extend(keys.iter().filter_map(|key| state.drawables.remove(key)));
+        // 下一个 CGL 上下文可能正好在同一处
+        state.used.remove(&by);
+        let mut screens = Vec::new();
+        for (hwnd, _) in keys {
+            if !state.drawables.keys().any(|(window, _)| *window == hwnd) {
+                screens.extend(state.screens.remove(&hwnd).map(|screen| (hwnd, screen)));
+            }
+        }
+        (own, screens)
+    };
+    RETURNED.notify_all();
+    for (hwnd, screen) in screens {
+        let last = screen.lock().unwrap_or_else(PoisonError::into_inner).last();
+        if let Some(last) = last {
+            keep(hwnd, &last);
+        }
+    }
     for at in own {
         Box::from_raw(at as *mut Drawable).delete();
     }
@@ -815,7 +877,12 @@ unsafe extern "C" fn make_context_current(draw: u64, read: u64, context: *mut Co
     let Some(draw) = drawable(hwnd, number, cgl) else { return fail(ERROR_INVALID_PIXEL_FORMAT) };
     let read = if from == hwnd { draw } else { drawable(from, from_number, cgl).unwrap_or(draw) };
     ((*context).draw, (*context).read) = (draw, read);
-    state().painted.insert(hwnd, cgl as usize);
+    let left = {
+        let mut state = state();
+        state.painted.insert(hwnd, cgl as usize);
+        state.left.remove(&hwnd)
+    };
+    drop(left);
     sweep(&*context);
     1
 }
@@ -863,23 +930,35 @@ unsafe extern "C" fn swap_buffers(hdc: u64) -> i32 {
 
 /// 换一扇不是这条线程手里的上下文正在画的窗口：最后在上面画的那个上下文可能切去画别的窗口了、放下了，或者在别的线程手里
 /// （真 Windows 2025 都换得上来，wgl.c 的 elsewhere）。帧缓冲对象不能跨上下文用，所以借那个上下文来换，换完放回去。
-/// 从来没画过的答 0
+/// 已经删了的换留下的背面，从来没画过的答 0
 unsafe fn swap_elsewhere(hwnd: u32) -> i32 {
     let mine = CGLGetCurrentContext();
     let (cgl, draw) = {
         let mut state = state();
-        let Some(&cgl) = state.painted.get(&hwnd) else { return 0 };
-        let Some(&draw) = state.drawables.get(&(hwnd, cgl)) else { return 0 };
-        if cgl != mine as usize {
-            if state.used.contains_key(&cgl) {
+        loop {
+            let Some(&cgl) = state.painted.get(&hwnd) else {
                 drop(state);
-                static TOLD: std::sync::Once = std::sync::Once::new();
-                not_done(&TOLD, "SwapBuffers 一扇窗口，在上面画的上下文正在别的线程手里");
-                return fail(ERROR_BUSY);
+                return swap_left(hwnd);
+            };
+            let Some(&draw) = state.drawables.get(&(hwnd, cgl)) else { return 0 };
+            if cgl == mine as usize {
+                break (cgl, draw as *mut Drawable);
             }
-            state.used.insert(cgl, Use::Borrowed);
+            match state.used.get(&cgl) {
+                // 醒来重新看：可能正在拆
+                Some(Use::Borrowed) => state = RETURNED.wait(state).unwrap_or_else(PoisonError::into_inner),
+                Some(Use::Current) => {
+                    drop(state);
+                    static TOLD: std::sync::Once = std::sync::Once::new();
+                    not_done(&TOLD, "SwapBuffers 一扇窗口，在上面画的上下文正在别的线程手里");
+                    return fail(ERROR_BUSY);
+                }
+                None => {
+                    state.used.insert(cgl, Use::Borrowed);
+                    break (cgl, draw as *mut Drawable);
+                }
+            }
         }
-        (cgl, draw as *mut Drawable)
     };
     if cgl == mine as usize {
         (*draw).swap();
@@ -897,6 +976,24 @@ unsafe fn swap_elsewhere(hwnd: u32) -> i32 {
     } else {
         fail(ERROR_INVALID_HANDLE)
     }
+}
+
+/// 画它的上下文已经删了的窗口：留下的背面放上去，没有背面的已经在屏幕上了。没画过的答 0
+fn swap_left(hwnd: u32) -> i32 {
+    let (left, screen) = {
+        let state = state();
+        (state.left.get(&hwnd).cloned(), state.screens.get(&hwnd).cloned())
+    };
+    match (left, screen) {
+        (None, _) => return 0,
+        (Some(None), _) => {}
+        // 还有别的上下文画过它，图层在
+        (Some(Some(back)), Some(screen)) => {
+            screen.lock().unwrap_or_else(PoisonError::into_inner).present(&back, false);
+        }
+        (Some(Some(back)), None) => keep(hwnd, &back),
+    }
+    1
 }
 
 /// 没设过、窗口没了的答 0、ERROR_INVALID_PIXEL_FORMAT（真 Windows 2025，wgl.c 的 gone）

@@ -71,6 +71,39 @@ impl Windows for Fake {
     fn set_last_error(&self, code: u32) {
         ERROR.store(code, Ordering::Relaxed);
     }
+    fn keep_picture(&self, hwnd: u32, (width, height): (u32, u32), pixels: &[u32]) {
+        assert_eq!(pixels.len(), width as usize * height as usize);
+        assert!(pixels.iter().all(|p| p >> 24 == 0xff));
+        let pixels = pixels.iter().map(|p| p & 0xff_ffff).collect();
+        kept(|all| all.insert(hwnd, (width as usize, height as usize, pixels)));
+    }
+}
+
+/// 图层拆了以后，窗口自己的画面里有什么
+type Picture = (usize, usize, Vec<u32>);
+static KEPT: Mutex<Option<HashMap<u32, Picture>>> = Mutex::new(None);
+
+fn kept<R>(f: impl FnOnce(&mut HashMap<u32, Picture>) -> R) -> R {
+    f(KEPT.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_default())
+}
+
+/// 屏幕上看得见的：图层盖着窗口自己的画面
+fn seen(hwnd: u32) -> Option<Picture> {
+    picture(hwnd).or_else(|| kept(|all| all.get(&hwnd).cloned()))
+}
+
+/// 窗口关了
+fn close(hwnd: u32) {
+    sizes(|all| all.remove(&hwnd));
+    window_gone(hwnd);
+    kept(|all| all.remove(&hwnd));
+}
+
+/// SwapBuffers，不管手里有没有上下文
+fn swap(hwnd: u32) -> i32 {
+    // 安全：p_wglSwapBuffers
+    let swap: extern "C" fn(u64) -> i32 = unsafe { std::mem::transmute(entry(10)) };
+    swap(hwnd.into())
 }
 
 /// 表里的第几项，照 [`driver`] 填的次序
@@ -212,9 +245,9 @@ impl Painter {
     /// 两秒还不对的，照最后看到的报
     fn shows(&self, want: (usize, usize, &[(u32, usize)]), at: &[(usize, usize, u32)]) {
         let end = Instant::now() + Duration::from_secs(2);
-        let mut seen;
+        let mut found;
         loop {
-            seen = picture(self.hwnd).map(|(width, height, pixels)| {
+            found = seen(self.hwnd).map(|(width, height, pixels)| {
                 let mut colors = HashMap::<u32, usize>::new();
                 pixels.iter().for_each(|&p| *colors.entry(p).or_default() += 1);
                 let mut colors: Vec<_> = colors.into_iter().collect();
@@ -224,7 +257,7 @@ impl Painter {
             });
             let mut colors = want.2.to_vec();
             colors.sort_unstable();
-            if seen == Some((want.0, want.1, colors, at.to_vec())) {
+            if found == Some((want.0, want.1, colors, at.to_vec())) {
                 return;
             }
             if Instant::now() > end {
@@ -232,7 +265,7 @@ impl Painter {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        panic!("要 {want:x?} {at:x?}，屏幕上是 {seen:x?}");
+        panic!("要 {want:x?} {at:x?}，屏幕上是 {found:x?}");
     }
 }
 
@@ -240,7 +273,7 @@ impl Drop for Painter {
     fn drop(&mut self) {
         self.release();
         self.delete();
-        sizes(|all| all.remove(&self.hwnd));
+        close(self.hwnd);
     }
 }
 
@@ -488,6 +521,7 @@ fn two_contexts_take_turns_on_one_window() {
     show(&mut second, 0xff_00_ff);
     show(&mut first, 0x00_ff_ff);
     second.delete();
+    assert!(picture(0x10d).is_some(), "另一个上下文还画着它，图层不拆");
     show(&mut first, 0xff_ff_00);
 }
 
@@ -534,11 +568,6 @@ fn a_window_drawn_earlier_can_still_be_swapped() {
     let Some(_one) = turn() else { return };
     let mut first = Painter::new(0x10f, (16, 16), 1);
     sizes(|all| all.insert(0x110, (12, 12)));
-    let swap = |hwnd: u32| {
-        // 安全：p_wglSwapBuffers
-        let swap: extern "C" fn(u64) -> i32 = unsafe { std::mem::transmute(entry(10)) };
-        swap(hwnd.into())
-    };
     let draw = |painter: &mut Painter, hwnd: u32, color: u32| {
         assert_eq!(painter.make_current(hwnd), 1);
         painter.bind_default();
@@ -590,7 +619,7 @@ fn a_window_drawn_earlier_can_still_be_swapped() {
     let never = Painter { hwnd: 0x111, context: Box::new([0; 16]) };
     assert_eq!((never.set_format(1), swap(0x111)), (1, 0));
     std::mem::forget(never);
-    sizes(|all| [0x10f, 0x111].map(|hwnd| all.remove(&hwnd)));
+    [0x10f, 0x111].into_iter().for_each(close);
 }
 
 /// 关掉的窗口，给它建的帧缓冲在上下文下一次用时就收掉，不等上下文删掉；正当着画的那一扇等换到别的窗口再收
@@ -606,10 +635,6 @@ fn frames_of_closed_windows_are_given_back() {
     assert_ne!(first, second);
     // 安全：上下文是当前的
     let there = || unsafe { (glIsFramebuffer(first), glIsFramebuffer(second)) };
-    let close = |hwnd: u32| {
-        sizes(|all| all.remove(&hwnd));
-        window_gone(hwnd);
-    };
     assert_eq!(there(), (1, 1));
     close(0x112);
     painter.before();
@@ -632,7 +657,123 @@ fn frames_of_closed_windows_are_given_back() {
     }
     painter.swap();
     painter.shows((16, 16, &[(0x01_02_03, 256)]), &[]);
-    sizes(|all| all.remove(&0x113));
+    close(0x113);
+}
+
+/// 上下文放下、删掉以后，换上来的还在，背面也还在（再换照样成功）；图层拆了，GDI 画得上去（真 Windows 2025，wgl.c 的 deleted）
+#[test]
+fn a_picture_outlives_the_context_that_drew_it() {
+    let Some(_one) = turn() else { return };
+    let paint = |painter: &Painter, color: u32| {
+        painter.bind_default();
+        // 安全：上下文是当前的
+        unsafe { clear(color) };
+    };
+    let all = |color: u32| [(color, 16 * 16)];
+    // 换过一张，又画了没换就删
+    let mut painter = Painter::new(0x115, (16, 16), 1);
+    paint(&painter, 0xc0_10_20);
+    painter.swap();
+    paint(&painter, 0x20_40_80);
+    painter.release();
+    painter.delete();
+    assert!(picture(0x115).is_none(), "图层还盖着窗口");
+    painter.shows((16, 16, &all(0xc0_10_20)), &[]);
+    assert_eq!(std::thread::spawn(|| swap(0x115)).join().unwrap(), 1);
+    painter.shows((16, 16, &all(0x20_40_80)), &[]);
+    assert_eq!(swap(0x115), 1);
+    // 新的上下文画的盖住它
+    let mut again = Painter::again(0x115, (16, 16), 1);
+    paint(&again, 0x30_a0_40);
+    again.swap();
+    again.shows((16, 16, &all(0x30_a0_40)), &[]);
+    // 当着当前就删：opengl32.so 先放下
+    again.release();
+    again.delete();
+    again.shows((16, 16, &all(0x30_a0_40)), &[]);
+    drop(again);
+    ERROR.store(0, Ordering::Relaxed);
+    assert_eq!((swap(0x115), ERROR.load(Ordering::Relaxed)), (0, 6), "窗口关了");
+    // 别的线程画好、放下、删掉，一次没换过
+    sizes(|all| all.insert(0x116, (16, 16)));
+    std::thread::spawn(move || {
+        let mut painter = Painter::again(0x116, (16, 16), 1);
+        paint(&painter, 0x01_80_ff);
+        painter.release();
+        painter.delete();
+        std::mem::forget(painter);
+    })
+    .join()
+    .unwrap();
+    assert!(seen(0x116).is_none(), "没换过，看不见");
+    assert_eq!(swap(0x116), 1);
+    let window = Painter { hwnd: 0x116, context: Box::new([0; 16]) };
+    window.shows((16, 16, &all(0x01_80_ff)), &[]);
+    // 同一个号再开出来的是新的窗口，没画过
+    close(0x116);
+    sizes(|all| all.insert(0x116, (16, 16)));
+    assert_eq!((window.set_format(1), swap(0x116)), (1, 0));
+    drop(window);
+    // 没有背面的：冲过的看得见，再换答成功、什么也不变
+    let mut single = Painter::new(0x117, (16, 16), 16);
+    paint(&single, 0x55_66_77);
+    single.flush(false);
+    single.release();
+    single.delete();
+    single.shows((16, 16, &all(0x55_66_77)), &[]);
+    assert_eq!(swap(0x117), 1);
+    single.shows((16, 16, &all(0x55_66_77)), &[]);
+}
+
+/// 开了又关的窗口，图层和画面都还回去：先删上下文的、先关窗口的、关窗口时上下文在画别的窗口的
+#[test]
+fn layers_of_closed_windows_are_given_back() {
+    let Some(_one) = turn() else { return };
+    let memory = || {
+        // 安全：<libproc.h> 的 proc_pid_rusage 填这个结构
+        unsafe {
+            let mut usage: libc::rusage_info_v4 = std::mem::zeroed();
+            let to = (&raw mut usage).cast::<libc::rusage_info_t>();
+            assert_eq!(libc::proc_pid_rusage(libc::getpid(), libc::RUSAGE_INFO_V4, to), 0);
+            usage.ri_phys_footprint >> 20
+        }
+    };
+    let mut before = 0;
+    let mut long = Painter::new(0x118, (16, 16), 1);
+    for n in 0..210u32 {
+        // 先开几扇，常驻的都摆好了再量
+        if n == 10 {
+            before = memory();
+        }
+        let (hwnd, size) = (0x1000 + n, (512, 512));
+        sizes(|all| all.insert(hwnd, size));
+        if n % 3 == 2 {
+            let window = Painter { hwnd, context: Box::new([0; 16]) };
+            assert_eq!(window.set_format(1), 1);
+            std::mem::forget(window);
+            assert_eq!(long.make_current(hwnd), 1);
+            assert_eq!((swap(hwnd), long.make_current(0x118)), (1, 1));
+            assert!(picture(hwnd).is_some());
+            close(hwnd);
+            assert!(picture(hwnd).is_none(), "窗口关了，图层还在");
+            long.before();
+            continue;
+        }
+        let one = Painter::again(hwnd, size, 1);
+        // 安全：上下文是当前的
+        unsafe { clear(n) };
+        one.swap();
+        if n % 3 == 1 {
+            close(hwnd);
+            assert!(picture(hwnd).is_none(), "窗口关了，图层还在");
+        }
+        drop(one);
+        assert!(picture(hwnd).is_none());
+        assert_eq!(long.make_current(0x118), 1);
+    }
+    let after = memory();
+    // 一扇 512×512 的有正面、背面、深度、三张轮着上屏的，都不还的话两百扇要一千多 MB
+    assert!(after < before + 150, "开关两百扇窗口，内存从 {before} MB 变 {after} MB");
 }
 
 /// 从没有过上下文的线程：opengl32.so 见 SwapBuffers 答 0 就自己调表里的 glFlush，那时没有当前的上下文，不能崩。

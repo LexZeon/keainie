@@ -357,6 +357,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.free_dc(u64::from(hdc));
     }
 
+    /// 一整张像素（一行行从上往下）从客户区左上角起画上去，看得见的那几块（[`crate::opengl::Windows::keep_picture`]）
+    pub(crate) fn keep_picture(&self, hwnd: u32, (width, height): (u32, u32), pixels: &[u32]) {
+        let Some(hdc) = self.new_dc(hwnd, false, None, false) else { return };
+        if let Some((dc, place)) = self.find_dc(u64::from(hdc)).and_then(|dc| Some((dc, self.place_of(&dc)?))) {
+            let all = Rect { left: 0, top: 0, right: width as i32, bottom: height as i32 };
+            // 裁剩的 `r` 是画面坐标的，换回这张像素里的
+            let whole = offset(&all, place.to.0, place.to.1);
+            let kept = intersect(&whole, &place.bounds);
+            self.paint_in(&dc, &place, all, |surface, r| {
+                let (left, top) = ((kept.left - whole.left) as usize, (kept.top - whole.top) as usize);
+                let mut part = Vec::with_capacity(r.width() as usize * r.height() as usize);
+                for line in pixels.chunks_exact(width as usize).skip(top).take(r.height() as usize) {
+                    part.extend_from_slice(&line[left..left + r.width() as usize]);
+                }
+                surface.blt(r, &part, 0, 0xcc);
+            });
+        }
+        self.free_dc(u64::from(hdc));
+    }
+
     /// 控件画自己以前问父窗口用什么底色（WM_CTLCOLORSCROLLBAR 这几条，wParam 是控件的 DC、lParam 是控件）：
     /// 父窗口答的是自己的画刷的，答它的颜色；答系统给的那个、没答、没有父窗口的答 None
     pub(super) fn ask_control_color(&self, hwnd: u32, message: u32) -> Option<u32> {
