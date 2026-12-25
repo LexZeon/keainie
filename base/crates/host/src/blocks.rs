@@ -17,6 +17,7 @@ use crate::load::Error;
 use base_nt::process::ThisProcess;
 use base_nt::space::{
     stack_guarantee, Growth, GRANULARITY, MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE, PAGE_GUARD, PAGE_READWRITE,
+    STACK_GROWS_BELOW,
 };
 use base_nt::start::{fill_peb, Start};
 use base_nt::{Host, Status};
@@ -64,14 +65,6 @@ pub trait Blocks: Send + Sync {
         false
     }
 }
-
-/// 栈最下面这一段照真 Windows 一页一页往下长，上面的在建线程时就整块提交（ADR 0241）。
-///
-/// Rosetta 碰到连着几条 push 中途缺页时交不出异常，进程直接退出（「unexpectedly need to EmulateForward on a synchronous
-/// exception」，Lua 官方测试里递归深的 4 个文件实测）；Wine 是整个栈一开始就提交的。程序看得到的不同只有 StackLimit 更低、
-/// 提交的那段更大：保护页还在 StackLimit 下面一页，往下碰还是一页一页长（start_stack_grow），预留的大小不变
-/// （start_stack_bottom），快用完时的摆法照旧。Mac 的匿名内存碰了才真占物理内存，多提交的不花内存。
-pub const STACK_GROWS_BELOW: u64 = 0x1_0000;
 
 /// 栈的大小照文档「Thread Stack Size」取整：预留的取到分配粒度（64 KB）的整数倍，提交的取到页，至少一页；
 /// 提交的不比预留的小，预留的改成提交的取到 1 MB 的整数倍——比的是取整以前的：只要预留 4 KB 的，真 Windows 给 1 MB，

@@ -600,11 +600,15 @@ pub(crate) fn call_at() -> u64 {
     CALL.get().map_or(0, |call| call.1)
 }
 
+/// 这条 Mac 线程上的 `Thread`：在 Windows 里、或者正在答它的调用时有。在 Mac 这一侧用（线程局部变量）
+pub(crate) fn host_thread<'a>() -> Option<&'a Thread<'a>> {
+    // 安全：进 Windows 时记的，出来时去掉，中间一直在；只有这条线程自己用
+    unsafe { HOST.get().cast::<Thread>().as_ref() }
+}
+
 /// 这条 Mac 线程现在停在哪次调用里（系统调用、unix 调用套着的，看最里面那一次）：参数从哪里起，不在是 0。Mac 这一侧用
 pub(crate) fn parked_at() -> u64 {
-    let host = HOST.get();
-    // 安全：进 Windows 时记的，线程活着时一直在
-    let unix = if host.is_null() { 0 } else { unsafe { (*host.cast::<Thread>()).unix_at.get() } };
+    let unix = host_thread().map_or(0, |thread| thread.unix_at.get());
     // 都在程序的栈上，栈往下长：低的在里面
     [call_at(), unix].into_iter().filter(|&at| at != 0).min().unwrap_or(0)
 }

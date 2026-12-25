@@ -38,7 +38,17 @@ pub fn machine() -> u16 {
 
 /// 这个进程跑的是 32 位程序。装映像以前叫，只叫一次
 pub fn turn_on(large_address_aware: bool) {
-    HIGHEST.store(if large_address_aware { 0xfffe_ffff } else { 0x7ffe_ffff }, Ordering::Relaxed);
+    HIGHEST.store(highest_for(large_address_aware), Ordering::Relaxed);
+}
+
+/// 32 位程序用得到的最高地址：文件头写了 LARGE_ADDRESS_AWARE 的是 4 GB 差 64 KB，没写的 2 GB 差 64 KB
+/// （文档「Memory Limits for Windows」，tools/nt-answers/threads.c 的 `most`，threads-large.c 是写了的）
+fn highest_for(large_address_aware: bool) -> u64 {
+    if large_address_aware {
+        0xfffe_ffff
+    } else {
+        0x7ffe_ffff
+    }
 }
 
 /// 这个进程跑的是不是 32 位程序
@@ -628,6 +638,11 @@ mod tests {
             (&new[..2], &new[0x18..0x1c], &new[0xa0..]),
             (&[0x7f, 3][..], &[0x55, 0x55, 0, 0][..], &[0x55; 512 - 0xa0][..])
         );
+    }
+
+    #[test]
+    fn the_highest_address_follows_the_header() {
+        assert_eq!((highest_for(false), highest_for(true)), (0x7ffe_ffff, 0xfffe_ffff));
     }
 
     #[test]

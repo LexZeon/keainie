@@ -91,9 +91,10 @@ __attribute__((noinline)) static void grown(const char *name, int pages)
     VirtualQuery(tib->StackLimit, &low, sizeof low);
     VirtualQuery((char *)tib->StackLimit - 1, &below, sizeof below);
     VirtualQuery((char *)below.BaseAddress - 1, &under, sizeof under);
-    say(name, "used=%d limit=%ld state=%lx,%lx guard=%lx,%lx size=%lx under=%lx", (char *)room >= (char *)tib->StackLimit,
-        (long)(((ULONG_PTR)room & ~(ULONG_PTR)0xfff) - (ULONG_PTR)tib->StackLimit) / 0x1000, low.State, low.Protect, below.State, below.Protect, (DWORD)below.RegionSize,
-        under.State);
+    say(name, "used=%d limit=%ld state=%lx,%lx guard=%lx,%lx size=%lx", (char *)room >= (char *)tib->StackLimit,
+        (long)(((ULONG_PTR)room & ~(ULONG_PTR)0xfff) - (ULONG_PTR)tib->StackLimit) / 0x1000, low.State, low.Protect, below.State, below.Protect, (DWORD)below.RegionSize);
+    // 保护页下面还有没有提交着的：真 Windows 有几页，底座只预留
+    printf("Threads/info_%s_under\t%lx %lx %lx\n", name, under.State, under.Protect, (DWORD)under.RegionSize);
 }
 static DWORD WINAPI grows(void *p)
 {
@@ -181,10 +182,10 @@ static DWORD WINAPI overflows(void *p)
         depth = 0;
         if (!__builtin_setjmp(landing)) deeper(0);
         snprintf(name, sizeof name, "%s_%d", who, turn);
-        say(name, "%08lx n=%lu %llx,%d sp=%lx limit=%lx", seen.code, seen.n, (ULONGLONG)seen.info[0], seen.info[1] != 0, (DWORD)((seen.sp - seen.bottom) >> 12),
-            (DWORD)(seen.limit - seen.bottom));
+        // 碰的是离底第几页；出错时的 sp 在那一页还是上面一页，看递归到那里时怎么对齐的
+        say(name, "%08lx n=%lu %llx page=%lx limit=%lx", seen.code, seen.n, (ULONGLONG)seen.info[0], (DWORD)((seen.info[1] - seen.bottom) >> 12), (DWORD)(seen.limit - seen.bottom));
         snprintf(name, sizeof name, "info_%s_%d_room", who, turn);
-        say(name, "%lx depth=%lu", (DWORD)(seen.here - seen.bottom), depth);
+        say(name, "%lx sp=%lx depth=%lu", (DWORD)(seen.here - seen.bottom), (DWORD)(seen.sp - seen.bottom), depth);
         snprintf(name, sizeof name, "%s_%d_bottom", who, turn);
         bottom_of(name);
         int reset = _resetstkoflw();

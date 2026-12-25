@@ -475,11 +475,19 @@ type Kept<S> = (Range<u64>, Weak<Image<S>>);
 /// [`Space::grow_stack`] 的结果。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Growth {
-    /// 下面一页提交成了新的保护页。带着新的栈底（写进 TEB 的 StackLimit）。
+    /// 下面摆好了新的保护页。带着新的栈底，保护页就在它下面一页（写进 TEB 的 StackLimit）。
     Grew(u64),
     /// 栈用完了：要把 STATUS_STACK_OVERFLOW 交给程序。带着新的栈底。
     Overflow(u64),
 }
+
+/// 栈最下面这一段照真 Windows 一页一页往下长，上面的在建线程时就整块提交（ADR 0241）。
+///
+/// Rosetta 碰到连着几条 push 中途缺页时交不出异常，进程直接退出（「unexpectedly need to EmulateForward on a synchronous
+/// exception」，Lua 官方测试里递归深的 4 个文件实测）；Wine 是整个栈一开始就提交的。程序看得到的不同只有 StackLimit 更低、
+/// 提交的那段更大：保护页还在 StackLimit 下面一页，往下碰还是一页一页长（start_stack_grow），预留的大小不变
+/// （start_stack_bottom），快用完时的摆法照旧。Mac 的匿名内存碰了才真占物理内存，多提交的不花内存。
+pub const STACK_GROWS_BELOW: u64 = 0x1_0000;
 
 /// 栈用完时留给处理异常的「保底」：程序设的（文档「SetThreadStackGuarantee」，按页向上取整）和默认的里大的那个，
 /// 默认 64 位 2 页、32 位 1 页（答案 `stack_overflow_guarantee_*`、`stack_guarantee_after_set`，ADR 0146）。
@@ -1254,7 +1262,11 @@ impl<P: Pages> Space<P> {
     /// 用着的一段还是连成一整块。返回新的栈底，要写进 TEB 的 StackLimit。
     /// 碰的那页离预留的底只剩「1 + 保底」页时，栈就算用完了（答案 `stack_overflow*`，ADR 0146）：底上面那几页全部提交、不加保护，
     /// 留给程序处理异常；新的栈底离底 1 页，最底下一页一直只预留，碰了就是访问错。和预留多大无关。
-    /// 碰的不是提交着的页，或者下面一页不是只预留的（不是照规矩摆的栈）：长不了，报错。
+    /// 下面已经提交着的：用完过一回、收拾好了的栈（文档「_resetstkoflw」，给正用着的那页重新加上保护，底上的几页早提交了），跳过去，
+    /// 保护页放回最下面 [`STACK_GROWS_BELOW`] 那段的顶上，和新栈一样，再下面还是一页一页长，能再用完一回（threads.c 的
+    /// `overflow_1*`）。真 Windows 是紧挨着放，一页一页走下去；这里跳过去是因为 Rosetta 碰不起，见 [`STACK_GROWS_BELOW`]。
+    ///
+    /// 碰的不是提交着的页，或者下面是别样的内存（不是照规矩摆的栈）：长不了，报错。
     pub fn grow_stack(&self, page: u64, guarantee: u64) -> Result<Growth, Status> {
         let page = down(page, PAGE);
         let here = self.query(page)?;
@@ -1269,12 +1281,24 @@ impl<P: Pages> Space<P> {
             }
             return Ok(Growth::Overflow(limit));
         }
-        let below = page - PAGE;
-        if self.query(below)?.state != MEM_RESERVE {
-            return Err(Status::STACK_OVERFLOW);
+        let mut limit = page;
+        loop {
+            let guard = limit - PAGE;
+            match self.query(guard)? {
+                below if below.state == MEM_RESERVE => {
+                    self.allocate(guard, 0, PAGE, MEM_COMMIT, here.protect | PAGE_GUARD)?;
+                    return Ok(Growth::Grew(limit));
+                }
+                // 已经有保护页了
+                below if below.protect == here.protect | PAGE_GUARD => return Ok(Growth::Grew(limit)),
+                below if below.protect != here.protect => return Err(Status::STACK_OVERFLOW),
+                _ if limit <= bottom + STACK_GROWS_BELOW => {
+                    self.protect(guard, PAGE, here.protect | PAGE_GUARD)?;
+                    return Ok(Growth::Grew(limit));
+                }
+                _ => limit = guard,
+            }
         }
-        self.allocate(below, 0, PAGE, MEM_COMMIT, here.protect | PAGE_GUARD)?;
-        Ok(Growth::Grew(page))
     }
 
     /// 整块提交着的小栈（预留从 `bottom` 起）摆回平常的样子：`limit` 以上不动，下面一页是保护页，再下面只预留。
@@ -1923,11 +1947,22 @@ fn placeholder_at<S>(regions: &Regions<S>, base: u64, size: u64) -> Result<Range
 
 /// 限定地址的上限时，最高能用到哪里。不合规矩的是 None（NtAllocateVirtualMemory/zero_bits_*）。
 fn highest(zero_bits: u64) -> Option<u64> {
-    match zero_bits {
-        0 => Some(HIGHEST),
-        1..=20 => Some(u64::from(u32::MAX >> zero_bits)),
-        21..=32 => None,
-        mask => Some((u64::MAX >> mask.leading_zeros()).min(HIGHEST)),
+    let highest = match zero_bits {
+        0 => HIGHEST,
+        1..=20 => u64::from(u32::MAX >> zero_bits),
+        21..=32 => return None,
+        mask => (u64::MAX >> mask.leading_zeros()).min(HIGHEST),
+    };
+    Some(within_reach(highest, crate::wow::highest()))
+}
+
+/// 32 位程序的内存不放在它用得到的最高地址（`most`，不是 32 位的是 None）上面：wow64.dll 交过来的上限是个掩码，取整以后是
+/// 7fffffff、ffffffff，比说的最高地址多出 64 KB，从上往下要的头一块就落在那里（threads.c 的 `most_inside`）。
+/// 没给上限的是底座自己、wow64.dll 自己要的，哪里都行
+fn within_reach(highest: u64, most: Option<u64>) -> u64 {
+    match most {
+        Some(most) if highest <= u64::from(u32::MAX) => highest.min(most),
+        _ => highest,
     }
 }
 
@@ -3027,15 +3062,16 @@ mod tests {
                 s.consistent();
             }
         }
-        // 不是照规矩摆的栈：碰的保护页下面一页已经提交了（比如程序自己提交的），不长，报错。真 Windows 这样会怎样没问过，是底座自己的选择
+        // 不是照规矩摆的栈：碰的保护页下面是不许碰的页，不长，报错。真 Windows 这样会怎样没问过，是底座自己的选择
         let s = space(0x1000);
         let bottom = s.allocate(0, 0, 0x2_0000, MEM_RESERVE, PAGE_READWRITE).unwrap().start;
         let top = bottom + 0x2_0000;
         s.allocate(top - 3 * PAGE, 0, 3 * PAGE, MEM_COMMIT, PAGE_READWRITE).unwrap();
+        s.protect(top - 3 * PAGE, PAGE, PAGE_NOACCESS).unwrap();
         s.allocate(top - 2 * PAGE, 0, PAGE, MEM_COMMIT, PAGE_READWRITE | PAGE_GUARD).unwrap();
         assert_eq!(s.fault(top - 2 * PAGE, true), Fault::Guard);
         assert_eq!(s.grow_stack(top - 2 * PAGE, 2 * PAGE), Err(Status::STACK_OVERFLOW));
-        assert_eq!(s.query(top - 3 * PAGE).unwrap().protect, PAGE_READWRITE, "下面那页的保护不动");
+        assert_eq!(s.query(top - 3 * PAGE).unwrap().protect, PAGE_NOACCESS, "下面那页的保护不动");
         // 保底按页向上取整，和默认的取大的（答案 stack_guarantee_after_set：64 位设 0x1000 答 0x2000，32 位答 0x1000，设 0x2345 都答 0x3000）
         assert_eq!(
             [
@@ -3047,6 +3083,49 @@ mod tests {
             [0x2000, 0x3000, 0x1000, 0x3000]
         );
         assert_eq!(stack_guarantee(u32::MAX, true), 0x1_0000_0000);
+    }
+
+    /// 用完过一回、收拾好了的栈（threads.c 的 `overflow_1*`、`*_guarded`）：正用着的那页重新加上保护，一碰就把保护页放回最下面 64 KB 的
+    /// 顶上，再下面一页一页长，用完时报的和头一回一样。小栈、本来就用到了很低的地方的，就放在下面一页
+    #[test]
+    fn a_stack_put_back_in_order_can_run_out_again() {
+        for mac in [0x1000, 0x4000] {
+            for (reserve, from) in [(0x4_0000, 2), (0x4_0000, 0x34), (0x1_0000, 2)] {
+                let s = space(mac);
+                let bottom = s.allocate(0, 0, reserve, MEM_RESERVE, PAGE_READWRITE).unwrap().start;
+                let top = bottom + reserve;
+                s.allocate(top - PAGE, 0, PAGE, MEM_COMMIT, PAGE_READWRITE).unwrap();
+                s.allocate(top - 2 * PAGE, 0, PAGE, MEM_COMMIT, PAGE_READWRITE | PAGE_GUARD).unwrap();
+                let first = used_up(&s, top - PAGE, 2 * PAGE);
+                for turn in 0..2 {
+                    let what = format!("预留 {reserve:#x}，从第 {from} 页起，第 {turn} 回");
+                    let page = top - from * PAGE;
+                    s.protect(page, PAGE, PAGE_READWRITE | PAGE_GUARD).unwrap();
+                    assert_eq!(s.fault(page + 0x20, true), Fault::Guard, "{what}");
+                    let limit = page.min(bottom + STACK_GROWS_BELOW);
+                    assert_eq!(s.grow_stack(page + 0x20, 2 * PAGE), Ok(Growth::Grew(limit)), "{what}");
+                    let guard = s.query(limit - PAGE).unwrap();
+                    assert_eq!((guard.protect, guard.size), (PAGE_READWRITE | PAGE_GUARD, PAGE), "{what}");
+                    // 没用完又收拾一回：保护页还是那一页
+                    s.protect(page, PAGE, PAGE_READWRITE | PAGE_GUARD).unwrap();
+                    assert_eq!(s.fault(page, true), Fault::Guard, "{what}");
+                    assert_eq!(s.grow_stack(page, 2 * PAGE), Ok(Growth::Grew(limit)), "{what}");
+                    assert_eq!(used_up(&s, limit, 2 * PAGE), first, "{what}");
+                    assert_eq!(pages_from(&s, bottom), "rccccccc", "{what}");
+                    s.consistent();
+                }
+            }
+        }
+    }
+
+    /// 32 位程序的上限不超过它用得到的最高地址（threads.c 的 `most_inside`）；不给上限的、64 位的照旧
+    #[test]
+    fn a_32_bit_program_gets_nothing_above_its_highest_address() {
+        assert_eq!(within_reach(0x7fff_ffff, Some(0x7ffe_ffff)), 0x7ffe_ffff);
+        assert_eq!(within_reach(0xffff_ffff, Some(0xfffe_ffff)), 0xfffe_ffff);
+        assert_eq!(within_reach(0x3fff_ffff, Some(0x7ffe_ffff)), 0x3fff_ffff);
+        assert_eq!(within_reach(HIGHEST, Some(0x7ffe_ffff)), HIGHEST);
+        assert_eq!(within_reach(0xffff_ffff, None), 0xffff_ffff);
     }
 
     /// 64 KB 的小栈从整块提交摆回去（答案 `small_stack_*`）：提交 0xC000、0xD000 的有保护页，碰到就是用完了；0xE000、0xF000 的没有，

@@ -303,7 +303,12 @@ fn helped(pc: u64, at: u64, write: bool) -> Help {
     };
     // Windows 代码出的错，要先换回 Mac 这一侧，才能用 Mac 的系统函数
     #[cfg(target_arch = "x86_64")]
-    return crate::thread::on_mac_side(|thread| help(&|at| thread.and_then(|t| t.grow_stack(at))));
+    return crate::thread::on_mac_side(|thread| {
+        // 本来就在 Mac 这一侧（系统调用正往程序的栈上写）：也是这条线程的栈。`_resetstkoflw` 给正用着的那页加上保护，
+        // 头一个碰它的常是这次调用自己写答案（threads.c 的 `*_guarded`）
+        let thread = thread.or_else(crate::thread::host_thread);
+        help(&|at| thread.and_then(|t| t.grow_stack(at)))
+    });
     #[cfg(not(target_arch = "x86_64"))]
     help(&|_| None)
 }

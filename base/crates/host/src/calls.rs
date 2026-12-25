@@ -8815,8 +8815,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 第二次机会：借来的 kernelbase 的 `RaiseFailFastException`、没人接的异常走这里。真 Windows 没有调试器时整个进程以
     /// 记录里的代码结束，什么处理都不再叫（答案 fastfail/raise_*：记录是 E0000042 退出码就是 E0000042，不给记录时
     /// kernelbase 自己填的 C0000602）。记录读不了答 STATUS_ACCESS_VIOLATION（没量过，照底座读不了参数时的一贯答法）。
-    /// 第一次机会：照给的上下文把异常交给程序，和它自己在那里出了错一样，从 ntdll.dll 的 `KiUserExceptionDispatcher` 起
-    /// （照名字和参数，没问过真 Windows；32 位程序的 `RaiseException` 经 wow64.dll 从这里来）
+    /// 第一次机会：照给的上下文把异常交给程序，和它自己在那里出了错一样，从 ntdll.dll 的 `KiUserExceptionDispatcher` 起。
+    /// 记录里没给的参数格清成 0，参数多于 15 个的答 STATUS_INVALID_PARAMETER（threads.c 的 64 位答案 `direct*`）。
+    /// 走到这里的只有直接叫它的 64 位程序：平常的 `RaiseException` 在 ntdll.dll 里自己分发，不进系统调用；32 位的第一次机会
+    /// wow64.dll 自己交给 32 位那边，只有第二次机会才来（threads.c 的 32 位答案：没给的格子照原样留着，16 个的也照交）
     fn raise_exception(&self, a: &Arguments) -> Status {
         if a.get(2) as u8 != 0 {
             let mut record = Box::new([0u8; base_nt::exception::RECORD_SIZE]);
@@ -8824,7 +8826,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if !self.memory.read(a.get(0), &mut record[..]) || !self.memory.read(a.get(1), &mut context.0) {
                 return Status::ACCESS_VIOLATION;
             }
-            if let Err(status) = base_nt::context::prepare_to_continue(&mut context.0) {
+            if let Err(status) = base_nt::exception::settle_record(&mut record)
+                .and_then(|()| base_nt::context::prepare_to_continue(&mut context.0))
+            {
                 return status;
             }
             crate::resume::raise(context, record);
@@ -9353,7 +9357,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 thread.want(now);
                 return Status::SUCCESS;
             }
-            // 自己的：这次系统调用不回到调用的地方，照换过的接着跑（和 NtContinue 一样）
+            // 自己的：这次系统调用不回到调用的地方，照换过的接着跑（和 NtContinue 一样）。Rax 还是这次调用的答案
+            // （context.c 的 `own_direct_integer_result`、`own_direct_all_result`：给的是 4000，答的是 0）
+            base_nt::context::put_answer(&mut now, Status::SUCCESS.0.into());
             match base_nt::context::prepare_to_continue(&mut now) {
                 Ok(()) => {
                     crate::resume::request(Box::new(crate::resume::Context(now)));

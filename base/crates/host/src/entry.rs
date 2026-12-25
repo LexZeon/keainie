@@ -15,7 +15,7 @@ use crate::thread::Thread;
 // 回到入口里 `call [0x7ffe1000]` 后面的 ret（0x1f）。Wine 改成回到 syscall 后面的 ret（0x14，真 Windows 上 syscall 回来的地方），
 // 这里不改：返回地址和压进去的不一样，ret 就猜错，实测每次系统调用慢 4～5 纳秒（27～30.5 → 31.6～34.5，ADR 0229 后来）。
 // 只有开用户态回调时给程序看的机器帧照 Wine 填 0x14（`wine::SYSTEM_CALL_RIP_BACK`）。
-// 不连着用 push：Rosetta 碰到连着几条 push 中途缺页时交不出异常（[`crate::blocks::STACK_GROWS_BELOW`]）
+// 不连着用 push：Rosetta 碰到连着几条 push 中途缺页时交不出异常（[`base_nt::space::STACK_GROWS_BELOW`]）
 macro_rules! keep {
     () => {
         "push rbp
