@@ -8,9 +8,10 @@
 //! 交过去的是对象怎么重新做出来（[`Carried`]，开子进程时继承的也是这样交，[`crate::child::Inherited`]）：
 //! - 文件、管道、共享内存：fd 用 SCM_RIGHTS 交过去（`man 2 sendmsg`），是同一个打开的文件，当前位置、内容两边一样；
 //! - 事件、信号量、互斥体：状态先搬到几个进程共用的表里（[`base_nt::Event::share`]），交过去的是第几项；
-//! - 进程：Mac 的进程号，和一条已经连好、等它结束的连接（[`WATCH`]）；已经结束的是最后的样子（[`Ended`]）。
+//! - 进程：Mac 的进程号，和一条已经连好、等它结束的连接（[`WATCH`]）；已经结束的是最后的样子（[`Ended`]）；
+//! - 线程：在哪个进程、线程号，和一条等它结束的连接（[`threads`]）。
 //!
-//! 别的种类（线程、令牌、注册表键、计时器、完成端口）还没做，答 [`Status::NOT_IMPLEMENTED`]。
+//! 别的种类（令牌、注册表键、计时器、完成端口）还没做，答 [`Status::NOT_IMPLEMENTED`]。
 //!
 //! 死了的进程：连不上、连接断了就是没了。进程号会被系统再用，所以先看这边的句柄知不知道它已经结束，知道了就不去连。
 
@@ -36,6 +37,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError, Weak};
 use std::time::{Duration, Instant};
+
+#[path = "threads.rs"]
+pub(crate) mod threads;
 
 /// 拿：句柄、关不关源句柄 → 权限、标志、[`Carried`]、fd。拿的那边接好了再回一个 [`TAKEN`]，这边才放手
 /// （先放的话，表里那一项、共享内存在没人拿着的那一下就没了）
@@ -72,6 +76,8 @@ const READ_PICTURE: u8 = 13;
 const WRITE_PICTURE: u8 = 14;
 /// 你怎么跑（[`Look`]）、映像的路径
 const ABOUT: u8 = 16;
+/// 等你的一条线程结束：线程号 → 它是什么样（[`base_nt::thread::About`]），没有这条线程不答；以后这条连接上只会再来一次退出码
+const WATCH_THREAD: u8 = 17;
 /// 有没有这个名字的管道：名字 → 样子、几个实例
 const PIPE_LOOK: u8 = 30;
 /// 按名字连它的管道：权限、我是哪个进程、名字 → 那一端（[`crate::pipes::Handed`]）、fd、有几条托它等着的连接，后面一条一个消息
@@ -269,6 +275,10 @@ pub(crate) fn pack<'a>(
             MacProcess::Child(child) => pack_other(child.mac(), || ended(process))?,
             MacProcess::Other(other) => pack_other(other.mac, || ended(process))?,
         },
+        Object::Thread(thread) => {
+            let (about, line) = threads::pack(thread)?;
+            (What::Thread(about), line.map(|line| Along::Fresh(line.into())))
+        }
         _ => return Err(Status::NOT_IMPLEMENTED),
     };
     Ok((Carried { what, security: object.handed_security() }, fd))
@@ -343,6 +353,10 @@ pub(crate) fn unpack(
                 None => MacProcess::Other(Other::find_or(mac, || Some((line, Told::Running(about)))).ok_or(full)?),
             };
             Object::Process(Arc::new(process))
+        }
+        What::Thread(about) => {
+            let line = if about.over.is_none() { Some(UnixStream::from(fd()?)) } else { None };
+            Object::Thread(threads::unpack(about, line)?)
         }
     };
     Ok((object.with_handed_security(&carried.security)?, name.into_inner()))
@@ -791,6 +805,12 @@ fn answer_all(line: UnixStream, owner: &Weak<impl Owner>) {
                 };
                 drop(owner);
                 return watch(line, about);
+            }
+            Some(WATCH_THREAD) => {
+                if let Some(id) = from.wide() {
+                    threads::answer(line, id);
+                }
+                return;
             }
             Some(ABOUT) => {
                 let about = Body::default().look(base_nt::tuning::PROCESS.look()).piece(owner.image().as_bytes());

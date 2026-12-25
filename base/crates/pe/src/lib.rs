@@ -849,9 +849,10 @@ mod tests {
     #[test]
     fn finds_named_resources_of_a_numbered_kind() {
         let s = section_with_named_ids();
-        assert_eq!(resource_data_named(&s, 16, "WINE_MANIFEST").unwrap(), [(0x2000, 5), (0x2010, 7)]);
-        assert!(resource_data_named(&s, 16, "OTHER").unwrap().is_empty());
-        assert!(resource_data_named(&s, 24, "WINE_MANIFEST").unwrap().is_empty());
+        let starts = |prefix: &'static str| move |name: Option<&str>| name.is_some_and(|n| n.starts_with(prefix));
+        assert_eq!(resource_data_named(&s, 16, starts("WINE_MANIFEST")).unwrap(), [(0x2000, 5), (0x2010, 7)]);
+        assert!(resource_data_named(&s, 16, starts("OTHER")).unwrap().is_empty());
+        assert!(resource_data_named(&s, 24, starts("WINE_MANIFEST")).unwrap().is_empty());
         assert_eq!(resource_data(&s, "WINE_REGISTRY").unwrap().len(), 2);
     }
 

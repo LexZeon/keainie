@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 use std::marker::PhantomData;
-use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 
 use crate::handles::{Handle, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
@@ -95,6 +95,38 @@ pub struct Thread {
     /// 停在系统调用里时它的 x87 和 MXCSR（[`crate::context::X87`]），别的线程问不到，自己先放在这里
     call_x87: [AtomicU64; 20],
     stopped: Condvar,
+    /// 别的进程等着它结束（[`Thread::watched_from_elsewhere`]）
+    watched: AtomicBool,
+    /// 别的进程里的线程：等它结束用的东西（宿主的连接），对象没了跟着放掉
+    _tie: Option<Tie>,
+}
+
+struct Tie(#[allow(dead_code)] Box<dyn Send + Sync>);
+
+impl std::fmt::Debug for Tie {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Tie")
+    }
+}
+
+/// 别的进程在等的线程结束了，去说一声：线程号、退出码
+static TELL: OnceLock<fn(u64, u32)> = OnceLock::new();
+pub fn tell_elsewhere(how: fn(u64, u32)) {
+    let _ = TELL.set(how);
+}
+
+/// 别的进程里一条开着的线程，交过来的人说的
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct About {
+    /// 在哪个进程里
+    pub process: u32,
+    pub id: u64,
+    pub start: u64,
+    pub teb: u64,
+    /// 什么时候建的
+    pub created: u64,
+    /// 已经结束了的，退出码
+    pub over: Option<u32>,
 }
 
 /// [`Thread::pending`] 的两位
@@ -220,17 +252,23 @@ impl Thread {
     }
     /// 新开的线程：先挂起 `times` 次，[`Thread::resume`] 到 0 才跑（`NtCreateThreadEx` 带 CREATE_SUSPENDED 时是 1）。
     pub fn suspended(start: u64, times: u32) -> Thread {
+        let created = crate::info::system_time(std::time::SystemTime::now());
+        let about = About { process: crate::process::this_id(), id: next_id(), start, teb: 0, created, over: None };
+        Thread::made(about, times, None, None)
+    }
+    fn made(about: About, times: u32, gate: Option<Gate>, tie: Option<Tie>) -> Thread {
+        let About { process, id, start, teb, created, over } = about;
         Thread {
             start,
-            id: next_id(),
-            process: crate::process::this_id(),
-            state: Mutex::new(State { suspended: times, ..State::default() }),
+            id,
+            process,
+            state: Mutex::new(State { suspended: times, teb, exit: over, ..State::default() }),
             resumed: Condvar::new(),
-            elsewhere: Mutex::new(None),
+            elsewhere: Mutex::new(gate),
             alert: crate::alert::Alert::default(),
             apcs: crate::apc::Queue::default(),
             watching: Mutex::default(),
-            created: crate::info::system_time(std::time::SystemTime::now()),
+            created,
             name: Mutex::default(),
             tuning: crate::tuning::Tuning::default(),
             token: Mutex::default(),
@@ -240,32 +278,43 @@ impl Thread {
             call_at: AtomicU64::new(0),
             call_x87: Default::default(),
             stopped: Condvar::new(),
+            watched: AtomicBool::new(false),
+            _tie: tie,
         }
     }
     /// 别的进程里的线程（子进程的主线程，ADR 0211）：进程号、线程号是那边给的，挂起一次；恢复到 0 时叫 `run`（只叫一次）。
     /// 它不算这个进程「还有几条在跑」（[`Thread::last`]），结束由 [`Thread::ended_elsewhere`] 记。
     pub fn elsewhere(process: u32, id: u64, run: Run) -> Thread {
-        Thread {
-            start: 0,
-            id,
-            process,
-            state: Mutex::new(State { suspended: 1, ..State::default() }),
-            resumed: Condvar::new(),
-            elsewhere: Mutex::new(Some(Gate(run))),
-            alert: crate::alert::Alert::default(),
-            apcs: crate::apc::Queue::default(),
-            watching: Mutex::default(),
-            created: crate::info::system_time(std::time::SystemTime::now()),
-            name: Mutex::default(),
-            tuning: crate::tuning::Tuning::default(),
-            token: Mutex::default(),
-            security: crate::security::Secured::default(),
-            host: AtomicU64::new(0),
-            pending: AtomicU8::new(SUSPENDED),
-            call_at: AtomicU64::new(0),
-            call_x87: Default::default(),
-            stopped: Condvar::new(),
+        let created = crate::info::system_time(std::time::SystemTime::now());
+        let about = About { process, id, start: 0, teb: 0, created, over: None };
+        Thread::made(about, 1, Some(Gate(run)), None)
+    }
+    /// 别的进程里开着的线程，它的句柄交过来了（文档「DuplicateHandle」）。等得到它结束，问得到号和退出码；
+    /// 结束了由 [`Thread::ended_elsewhere`] 记，`tie` 是等着它的东西，对象没了跟着放掉
+    pub fn handed_over(about: About, tie: Box<dyn Send + Sync>) -> Thread {
+        Thread::made(about, 0, None, Some(Tie(tie)))
+    }
+    /// 交给别的进程时说的
+    pub fn about(&self) -> About {
+        let state = self.state();
+        About {
+            process: self.process,
+            id: self.id,
+            start: self.start,
+            teb: state.teb,
+            created: self.created,
+            over: state.exit,
         }
+    }
+    /// 有别的进程等着它：结束时去说一声（[`tell_elsewhere`]）。已经结束了的答退出码，那一声可能说过了，也可能没有
+    pub fn watched_from_elsewhere(&self) -> Option<u32> {
+        self.watched.store(true, Ordering::SeqCst);
+        self.exit_code()
+    }
+    /// 在别的进程里跑着：这边叫不停它，也没法替它做事。还没放它跑的（[`Thread::elsewhere`]）不算
+    pub fn is_out_of_reach(&self) -> bool {
+        self.process != crate::process::this_id()
+            && self.elsewhere.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_none()
     }
     /// 冒充着的令牌；没冒充的 None
     pub fn impersonating(&self) -> Option<Arc<crate::token::Token>> {
@@ -305,7 +354,7 @@ impl Thread {
     }
     /// 同上，而且已经放它跑了：挂起、恢复也得到那边去（还没放的，次数记在这边，减到 0 才放）
     pub fn runs_abroad(&self) -> bool {
-        self.is_abroad() && self.elsewhere.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_none()
+        self.is_out_of_reach() && self.exit_code().is_none()
     }
     /// 在哪个进程里（列进程时按进程分线程，NtQuerySystemInformation 第 5 类）
     pub fn process(&self) -> u32 {
@@ -582,6 +631,11 @@ impl Thread {
                 return false;
             }
             state.exit = Some(code);
+        }
+        if self.watched.load(Ordering::SeqCst) {
+            if let Some(tell) = TELL.get() {
+                tell(self.id, code);
+            }
         }
         let none_left = RUNNING.fetch_sub(1, Ordering::AcqRel) == 1;
         crate::wait::changed();

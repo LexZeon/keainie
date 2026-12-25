@@ -460,6 +460,8 @@ pub fn create(ntdll: &Path, exe: &Path, launch: &Launch, inherited: &[BorrowedFd
             let _ = send(&mut gate, RUN, &token.map_or_else(Vec::new, |token| token.encode()));
         }),
     ));
+    #[cfg(target_arch = "x86_64")]
+    crate::peer::threads::know(&thread);
     {
         let mut children = CHILDREN.lock().unwrap_or_else(PoisonError::into_inner);
         children.retain(|child| child.strong_count() > 0);

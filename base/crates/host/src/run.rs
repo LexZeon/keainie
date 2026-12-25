@@ -717,6 +717,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     calls.set_elsewhere(Box::new(crate::peer::Peers::default()));
     calls.set_window_ranges(Box::new(crate::shared::claim_windows));
     base_nt::thread::ids_from(crate::shared::thread_ids);
+    base_nt::thread::tell_elsewhere(crate::peer::threads::tell);
     // 子进程用同一个 ntdll.dll（ADR 0211）
     calls.set_process_spawn(Box::new(move |exe, mut launch, inheritable, into| {
         // `inheritable` 拿着这些对象和它们的名字，一直到子进程装好、自己也接过去了
