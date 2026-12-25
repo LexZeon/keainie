@@ -171,3 +171,4 @@ glyphs/broken.c	glyphs/broken.windows-2025.tsv	14	-ldwrite -luuid
 filetypes.c	filetypes/windows-2025.tsv	331	-ladvapi32
 chromium/xthread.c	chromium/xthread.windows-2025.txt	21	-lntdll
 chromium/xthread.c	small32/xthread.windows-2025.txt	21	-m32 -lntdll
+chromium/envblock.c	chromium/envblock.windows-2025.txt	29	-ladvapi32 -luserenv
