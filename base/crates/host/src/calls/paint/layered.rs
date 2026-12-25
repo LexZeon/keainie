@@ -228,7 +228,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let whole = Rect { left: 0, top: 0, right: client.width(), bottom: client.height() };
             self.windows.with(u64::from(hwnd), |w| {
                 w.update.invalidate(whole, true);
-                w.update.frame = true;
+                w.update.owe_whole_frame();
             });
             self.sync_paint(hwnd);
             self.invalidate_children(hwnd);

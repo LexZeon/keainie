@@ -277,6 +277,12 @@ impl Update {
         self.frame = true;
     }
 
+    /// 整个边框都欠着（WM_NCPAINT 的 wParam 给 1），以前只欠一块的也是
+    pub fn owe_whole_frame(&mut self) {
+        self.border = None;
+        self.frame = true;
+    }
+
     /// 欠着的边框现在画：答画哪块（同 [`Update::border`]），不欠答 None
     pub fn take_frame(&mut self) -> Option<Option<crate::region::Region>> {
         let border = self.border.take();
@@ -940,6 +946,10 @@ mod tests {
         assert_eq!(u.take_frame(), Some(None));
         u.owe_frame(false, SIZE);
         u.owe_frame(true, SIZE);
+        assert_eq!(u.take_frame(), Some(None));
+        // 先欠一块，父窗口再整个重画的（真 Windows 2025 的随机场景 `Mix/*`，tools/nt-answers/repaint.c）
+        u.add_border(&Region::rect(rect(0, 0, 3, 3)), SIZE);
+        u.owe_whole_frame();
         assert_eq!(u.take_frame(), Some(None));
         // 改了大小又挪的，照新的大小
         u.owe_frame(false, (5, 5));

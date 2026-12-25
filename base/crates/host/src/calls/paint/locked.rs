@@ -62,7 +62,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(client) = self.client_size(u64::from(window)) else { return };
         self.windows.with(u64::from(window), |w| {
             w.update.invalidate(client, true);
-            w.update.frame = true;
+            w.update.owe_whole_frame();
         });
         self.sync_paint(window);
         self.invalidate_children(window);

@@ -159,13 +159,44 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// DefWindowProc 的 WM_NCPAINT：窗口自己的边框、标题栏
-    pub(in crate::calls) fn draw_frame(&self, hwnd: u32) {
+    /// 边框、滚动条、菜单栏能画在哪（窗口坐标）：窗口去掉客户区，客户区归程序画（无边框自绘的窗口客户区铺满整个窗口，画上去就没人再补）。
+    /// `asked` 是 WM_NCPAINT 的 wParam：1 是整个，区域的只画它里头的（文档「WM_NCPAINT」），0 的只有带标题栏、滚动条的才画。
+    /// 真 Windows 2025 的 `Clip/*`、`Keep/*`（tools/nt-answers/ncclip.c）；标题栏、滚动条程序硬要画的，它也画进客户区，这里一律不画
+    pub(in crate::calls) fn frame_part(&self, hwnd: u32, asked: u64) -> Region {
+        use base_nt::region::{RGN_AND, RGN_DIFF};
+        use base_nt::window::*;
+        let look = |w: &mut Window| {
+            let parts = has_caption(w.style) || w.style & (WS_VSCROLL | WS_HSCROLL) != 0;
+            (w.window, w.client, parts)
+        };
+        let Some((window, client, parts)) = self.windows.with(u64::from(hwnd), look) else { return Region::empty() };
+        if asked == 0 && !parts {
+            return Region::empty();
+        }
+        let ring = Region::rect(window).combine(&Region::rect(client), RGN_DIFF).unwrap_or_default();
+        let ring = match self.region_of(asked as u32).filter(|_| asked > 1) {
+            Some(asked) => ring.combine(&asked, RGN_AND).unwrap_or_default(),
+            None => ring,
+        };
+        ring.offset(-window.left, -window.top)
+    }
+
+    /// 窗口 `hwnd` 整个窗口的 DC，只画在 `part`（窗口坐标）里，不管的给 None
+    pub(in crate::calls) fn part_dc(&self, hwnd: u32, part: Option<&Region>) -> Option<u32> {
+        let hdc = self.new_dc(hwnd, true, part.map(Region::bounds), false)?;
+        if let Some(part) = part.filter(|part| part.rects().len() > 1) {
+            self.set_paint_region(hdc, part.clone());
+        }
+        Some(hdc)
+    }
+
+    /// 窗口自己的边框、标题栏，画在 `part` 里（[`Self::frame_part`]）
+    pub(in crate::calls) fn draw_frame(&self, hwnd: u32, part: &Region) {
         let frame = self.frame_of(hwnd);
-        if frame.pieces.is_empty() {
+        if frame.pieces.is_empty() || part.is_empty() {
             return;
         }
-        let Some(hdc) = self.new_dc(hwnd, true, None, false) else { return };
+        let Some(hdc) = self.part_dc(hwnd, Some(part)) else { return };
         if let Some(dc) = self.find_dc(u64::from(hdc)) {
             self.draw_frame_on(&dc, &frame);
         }

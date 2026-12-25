@@ -134,10 +134,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 菜单里的位图 `bitmap` 照原来的大小（宽、高最多 `most`）盖在窗口的 `at`（窗口坐标）上，带 alpha 的照 alpha 盖；每个点先用 `change` 换过，
-    /// 再按 `constant` 盖多浓。认不得的位图什么也不画
+    /// 再按 `constant` 盖多浓。认不得的位图什么也不画。
+    /// `on` 是哪个窗口、只画在它的哪一块里（[`Self::part_dc`]）
     pub(in crate::calls) fn lay_bitmap(
         &self,
-        window: u32,
+        on: (u32, Option<&base_nt::region::Region>),
         at: (i32, i32),
         bitmap: u32,
         most: i32,
@@ -154,14 +155,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !Self::blends_in_menus(&from) {
             pixels.iter_mut().for_each(|p| *p |= 0xff00_0000);
         }
-        let Some(hdc) = self.new_dc(window, true, None, false) else { return };
-        let dc = self.find_dc(u64::from(hdc));
+        let Some(hdc) = self.part_dc(on.0, on.1) else { return };
+        if let Some(dc) = self.find_dc(u64::from(hdc)) {
+            if let Some((target, device, clip)) = self.pixels_of(&dc) {
+                let place = offset(&bounds, at.0 + device.0, at.1 + device.1);
+                let size = (bounds.width(), bounds.height());
+                self.blend_block(&dc, target, clip, place, size, &pixels, |s, d| {
+                    mix::over(change(s), d, constant, true)
+                });
+            }
+        }
         self.free_dc(u64::from(hdc));
-        let Some(dc) = dc else { return };
-        let Some((target, device, clip)) = self.pixels_of(&dc) else { return };
-        let place = offset(&bounds, at.0 + device.0, at.1 + device.1);
-        let size = (bounds.width(), bounds.height());
-        self.blend_block(&dc, target, clip, place, size, &pixels, |s, d| mix::over(change(s), d, constant, true));
     }
 
     /// 参数从第 `i` 个起的左、上、宽、高

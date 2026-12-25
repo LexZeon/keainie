@@ -494,7 +494,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.tell(t, WM_MENUSELECT, 0xFFFF_0000, 0);
         let lit = self.shown().hilite.remove(&t.hwnd);
         if let Some(i) = lit {
-            self.draw_menu_items(t.hwnd, Some(&[i]));
+            self.draw_menu_items(t.hwnd, &self.frame_part(t.hwnd, 1), Some(&[i]));
         }
         if t.bar == 0 {
             self.announce_window(base_nt::win_event::EVENT_SYSTEM_CAPTUREEND, t.hwnd);
@@ -561,8 +561,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let old = self.shown().hilite.insert(t.hwnd, i);
         match old {
             Some(old) if old == i => {}
-            Some(old) => self.draw_menu_items(t.hwnd, Some(&[old, i])),
-            None => self.draw_menu_items(t.hwnd, Some(&[i])),
+            Some(old) => self.draw_menu_items(t.hwnd, &self.frame_part(t.hwnd, 1), Some(&[old, i])),
+            None => self.draw_menu_items(t.hwnd, &self.frame_part(t.hwnd, 1), Some(&[i])),
         }
     }
 
@@ -1378,19 +1378,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 drawn.push(ownmenu::Drawn { item: item.clone(), origin: (0, 0), rect, selected, action });
             }
         }
-        self.draw_on_window(window, &pieces, &texts, &lf);
+        self.draw_on_window(window, None, &pieces, &texts, &lf);
         if !bold.is_empty() {
-            self.draw_on_window(window, &[], &bold, &bold_menu_font());
+            self.draw_on_window(window, None, &[], &bold, &bold_menu_font());
         }
-        self.lay_pictures(window, &pictures);
-        self.draw_own_items(owner, popup.menu, window, false, &drawn);
+        self.lay_pictures(window, None, &pictures);
+        self.draw_own_items(owner, popup.menu, (window, None), &drawn);
         if let Some(roll) = &popup.roll {
             self.draw_arrows(window, roll, (at.width(), at.height()), back, edge);
         }
     }
 
-    /// 菜单里的位图，一张张画在窗口上。黑白的位图 0 是菜单字的颜色、1 是菜单底的颜色（`Window/poplook_mark_mono_*`），变灰的照黑和白算
-    pub(super) fn lay_pictures(&self, window: u32, pictures: &[Picture]) {
+    /// 菜单里的位图，一张张画在窗口上。黑白的位图 0 是菜单字的颜色、1 是菜单底的颜色（`Window/poplook_mark_mono_*`），变灰的照黑和白算。
+    /// 只画在 `part` 里（[`Self::part_dc`]）
+    pub(super) fn lay_pictures(&self, window: u32, part: Option<&base_nt::region::Region>, pictures: &[Picture]) {
         use base_nt::menulook;
         use base_nt::metrics::system_color;
         /// 文档「GetSysColor」
@@ -1409,27 +1410,43 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let carve = |at: (i32, i32), inks: fn(u32) -> bool| {
                 for (by, color) in [(1, COLOR_BTNHIGHLIGHT), (0, COLOR_BTNSHADOW)] {
                     let (ink, at) = (pixel(color), (at.0 + by, at.1 + by));
-                    self.lay_bitmap(window, at, bitmap, most, 255, |p| if inks(p) { ink } else { 0 });
+                    self.lay_bitmap((window, part), at, bitmap, most, 255, |p| if inks(p) { ink } else { 0 });
                 }
             };
             match (gray, old_mark) {
                 (true, true) if mono => {
-                    self.lay_bitmap(window, at, bitmap, most, 255, two(pixel(COLOR_BTNSHADOW), pixel(COLOR_MENU)));
+                    self.lay_bitmap(
+                        (window, part),
+                        at,
+                        bitmap,
+                        most,
+                        255,
+                        two(pixel(COLOR_BTNSHADOW), pixel(COLOR_MENU)),
+                    );
                 }
                 // 旧样式里没有 alpha 的：不是白的都刻出来（`Window/poplook_ddb_old_gray_*`、`poplook_ddb_*_checked_old_gray`）
                 (true, _) if classic && !blended => carve(at, menulook::is_not_white),
-                (true, false) => self.lay_bitmap(window, at, bitmap, all, menulook::GRAY_PICTURE, menulook::gray_pixel),
+                (true, false) => {
+                    self.lay_bitmap((window, part), at, bitmap, all, menulook::GRAY_PICTURE, menulook::gray_pixel)
+                }
                 // 从项的左边画起（`Window/poplook_mark_old_gray_at_*`）
                 (true, true) => carve((at.0 - OLD_MARK_LEFT, at.1), menulook::dark_pixel),
                 (false, _) if mono => {
-                    self.lay_bitmap(window, at, bitmap, most, 255, two(pixel(COLOR_MENUTEXT), pixel(COLOR_MENU)));
+                    self.lay_bitmap(
+                        (window, part),
+                        at,
+                        bitmap,
+                        most,
+                        255,
+                        two(pixel(COLOR_MENUTEXT), pixel(COLOR_MENU)),
+                    );
                 }
                 // 旧样式里没有 alpha 的勾选图和底色与起来：白的看不见（`Window/poplook_ddb_*_checked_old`）
                 (false, true) if !blended => {
                     let back = pixel(COLOR_MENU);
-                    self.lay_bitmap(window, at, bitmap, most, 255, |p| p & back);
+                    self.lay_bitmap((window, part), at, bitmap, most, 255, |p| p & back);
                 }
-                (false, _) => self.lay_bitmap(window, at, bitmap, most, 255, |p| p),
+                (false, _) => self.lay_bitmap((window, part), at, bitmap, most, 255, |p| p),
             }
         }
     }
@@ -1465,7 +1482,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 shape(0, COLOR_BTNSHADOW);
             }
         }
-        self.fill_window(window, &pieces);
+        self.fill_window(window, None, &pieces);
     }
 }
 

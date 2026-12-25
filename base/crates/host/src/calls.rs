@@ -5722,7 +5722,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 // 标题栏自己画的（MDI 的文档窗口）换颜色
                 let active = wparam as u32 & 0xffff != 0;
                 if self.windows.with(hwnd, |w| std::mem::replace(&mut w.kept.caption_active, active)) == Some(!active) {
-                    self.draw_frame(full);
+                    self.draw_frame(full, &self.frame_part(full, 1));
                 }
                 for icon in [ICON_SMALL2, ICON_SMALL, ICON_BIG] {
                     if self.send(full, WM_GETICON, icon, 0).is_none() {
@@ -5769,9 +5769,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             // 有标题栏的顶层窗口边框是 Mac 那一半画；别的边框（[`Calls::draw_frame`]）、窗口自己的滚动条、菜单栏在这里画（[`Calls::draw_scroll_bars`]、[`Calls::draw_menu_bar`]）
             WM_NCPAINT => {
-                self.draw_frame(full);
-                self.draw_scroll_bars(full);
-                self.draw_menu_bar(full);
+                let part = self.frame_part(full, wparam);
+                if !part.is_empty() {
+                    self.draw_frame(full, &part);
+                    self.draw_scroll_bars(full, &part);
+                    self.draw_menu_bar(full, &part);
+                }
                 0
             }
             enable::WM_CTLCOLORMSGBOX..=enable::WM_CTLCOLORSTATIC => self.default_control_color(message, wparam),
@@ -7513,7 +7516,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     let client = base_nt::region::Region::rect(client);
                     let inside = common.combine(&client, base_nt::region::RGN_AND).unwrap_or_default();
                     w.update.invalidate_region(&inside.offset(-w.client.left, -w.client.top), true);
-                    w.update.frame = true;
+                    w.update.owe_whole_frame();
                 });
                 self.sync_paint(hwnd);
                 self.invalidate_children(hwnd);

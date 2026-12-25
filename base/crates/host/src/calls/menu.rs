@@ -211,7 +211,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (which, flags) = (a.get(2) as u32, a.get(3) as u32);
         if self.icons.hilite(a.get(1), which, flags) == Some(true) {
             if let Some(full) = self.windows.full(a.get(0)) {
-                self.draw_menu_bar(full);
+                self.draw_menu_bar(full, &self.frame_part(full, 1));
             }
             // 真 Windows 改了的把错误码清成 0（`Window/mo_menu` 的 hilite）
             self.set_last_error(0);
@@ -558,16 +558,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// COLOR_HIGHLIGHTTEXT（文档「GetSysColor」，真 Windows 的 `Window/barlook_*`）。
     /// 每项的字从左边留白处起、上下居中，用 COLOR_MENUTEXT（变灰的用 COLOR_GRAYTEXT），`&` 的那个字下面不画线
     /// （文档「Keyboard Accelerators」：按 Alt 以前不显示，SPI_GETKEYBOARDCUES 默认关）
-    pub(super) fn draw_menu_bar(&self, hwnd: u32) {
+    /// 只画在 `part` 里（[`Self::frame_part`]）
+    pub(super) fn draw_menu_bar(&self, hwnd: u32, part: &base_nt::region::Region) {
         // 程序自己答 WM_NCCALCSIZE 的还没量过
         if let Some(menu) = self.window_menu(u64::from(hwnd)) {
             self.measure_menu(hwnd, menu);
         }
-        self.draw_menu_items(hwnd, None);
+        self.draw_menu_items(hwnd, part, None);
     }
 
     /// 画菜单栏；`only` 是只画这几项（选中的换了），自己画的项告诉窗口是选中变了
-    pub(super) fn draw_menu_items(&self, hwnd: u32, only: Option<&[usize]>) {
+    pub(super) fn draw_menu_items(&self, hwnd: u32, part: &base_nt::region::Region, only: Option<&[usize]>) {
         use base_nt::metrics::system_color;
         /// 文档「GetSysColor」
         const COLOR_MENUTEXT: i32 = 7;
@@ -687,15 +688,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
             }
         }
-        self.draw_on_window(hwnd, &pieces, &texts, &lf);
-        self.lay_pictures(hwnd, &pictures);
+        self.draw_on_window(hwnd, Some(part), &pieces, &texts, &lf);
+        self.lay_pictures(hwnd, Some(part), &pictures);
         if !icons.is_empty() {
-            if let Some(hdc) = self.new_dc(hwnd, true, None, false) {
+            if let Some(hdc) = self.part_dc(hwnd, Some(part)) {
                 icons.into_iter().for_each(|(icon, at)| self.draw_small_icon(hdc, icon, at));
                 self.free_dc(u64::from(hdc));
             }
         }
-        self.draw_own_items(hwnd, bar.menu, hwnd, true, &drawn);
+        self.draw_own_items(hwnd, bar.menu, (hwnd, Some(part)), &drawn);
     }
 
     /// `NtUserDrawMenuBar(窗口)`（文档「DrawMenuBar」）：菜单改了以后重画菜单栏。带图的菜单栏高矮会变，所以和 SetMenu 一样照

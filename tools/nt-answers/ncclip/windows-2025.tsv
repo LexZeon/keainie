@@ -1,0 +1,319 @@
+Clip/border_all	client 1,1,179,139 ; frame 636 0 client 0
+Clip/bare_border_all	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_border_all	client 0,0,180,140 ; frame 0 0 client 0
+Clip/dlg_all	client 3,3,177,137 ; frame 1884 0 client 0
+Clip/bare_dlg_all	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_dlg_all	client 0,0,180,140 ; frame 0 0 client 0
+Clip/thick_all	client 7,7,173,133 ; frame 4284 0 client 0
+Clip/bare_thick_all	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_thick_all	client 0,0,180,140 ; frame 0 0 client 0
+Clip/edge_all	client 2,2,178,138 ; frame 1264 0 client 0
+Clip/bare_edge_all	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_edge_all	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bars_all	client 0,0,163,123 ; frame 5151 0 client 0
+Clip/bare_bars_all	client 0,0,180,140 ; frame 0 0 client 289
+Clip/bare_top_bars_all	client 0,0,180,140 ; frame 0 0 client 289
+Clip/borderbar_all	client 1,1,162,139 ; frame 2982 0 client 0
+Clip/bare_borderbar_all	client 0,0,180,140 ; frame 0 0 client 636
+Clip/bare_top_borderbar_all	client 0,0,180,140 ; frame 0 0 client 636
+Clip/caption_all	client 3,26,177,137 ; frame 5886 0 client 0
+Clip/bare_caption_all	client 0,0,180,140 ; frame 0 0 client 5886
+Clip/menu_all	client 1,21,179,139 ; frame 4196 0 client 0
+Clip/bare_menu_all	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_over_menu_all	client 0,0,180,140 ; frame 0 0 client 3280
+Clip/bare_over_all	client 0,0,180,140 ; frame 0 0 client 0
+Clip/border_corner	client 1,1,179,139 ; frame 139 0 client 0
+Clip/bare_border_corner	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_border_corner	client 0,0,180,140 ; frame 0 0 client 0
+Clip/dlg_corner	client 3,3,177,137 ; frame 411 0 client 0
+Clip/bare_dlg_corner	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_dlg_corner	client 0,0,180,140 ; frame 0 0 client 0
+Clip/thick_corner	client 7,7,173,133 ; frame 931 0 client 0
+Clip/bare_thick_corner	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_thick_corner	client 0,0,180,140 ; frame 0 0 client 0
+Clip/edge_corner	client 2,2,178,138 ; frame 276 0 client 0
+Clip/bare_edge_corner	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_edge_corner	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bars_corner	client 0,0,163,123 ; frame 0 0 client 0
+Clip/bare_bars_corner	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_bars_corner	client 0,0,180,140 ; frame 0 0 client 0
+Clip/borderbar_corner	client 1,1,162,139 ; frame 139 0 client 0
+Clip/bare_borderbar_corner	client 0,0,180,140 ; frame 0 0 client 139
+Clip/bare_top_borderbar_corner	client 0,0,180,140 ; frame 0 0 client 139
+Clip/caption_corner	client 3,26,177,137 ; frame 2412 8 client 0
+Clip/bare_caption_corner	client 0,0,180,140 ; frame 0 0 client 2420
+Clip/menu_corner	client 1,21,179,139 ; frame 1919 0 client 0
+Clip/bare_menu_corner	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_over_menu_corner	client 0,0,180,140 ; frame 0 0 client 1558
+Clip/bare_over_corner	client 0,0,180,140 ; frame 0 0 client 0
+Clip/border_inside	client 1,1,179,139 ; frame 0 0 client 0
+Clip/bare_border_inside	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_border_inside	client 0,0,180,140 ; frame 0 0 client 0
+Clip/dlg_inside	client 3,3,177,137 ; frame 0 0 client 0
+Clip/bare_dlg_inside	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_dlg_inside	client 0,0,180,140 ; frame 0 0 client 0
+Clip/thick_inside	client 7,7,173,133 ; frame 0 0 client 0
+Clip/bare_thick_inside	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_thick_inside	client 0,0,180,140 ; frame 0 0 client 0
+Clip/edge_inside	client 2,2,178,138 ; frame 0 0 client 0
+Clip/bare_edge_inside	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_edge_inside	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bars_inside	client 0,0,163,123 ; frame 0 0 client 0
+Clip/bare_bars_inside	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_bars_inside	client 0,0,180,140 ; frame 0 0 client 0
+Clip/borderbar_inside	client 1,1,162,139 ; frame 0 0 client 0
+Clip/bare_borderbar_inside	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_borderbar_inside	client 0,0,180,140 ; frame 0 0 client 0
+Clip/caption_inside	client 3,26,177,137 ; frame 0 16 client 0
+Clip/bare_caption_inside	client 0,0,180,140 ; frame 0 0 client 16
+Clip/menu_inside	client 1,21,179,139 ; frame 0 0 client 0
+Clip/bare_menu_inside	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_over_menu_inside	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_over_inside	client 0,0,180,140 ; frame 0 0 client 0
+Clip/border_empty	client 1,1,179,139 ; frame 0 0 client 0
+Clip/bare_border_empty	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_border_empty	client 0,0,180,140 ; frame 0 0 client 0
+Clip/dlg_empty	client 3,3,177,137 ; frame 0 0 client 0
+Clip/bare_dlg_empty	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_dlg_empty	client 0,0,180,140 ; frame 0 0 client 0
+Clip/thick_empty	client 7,7,173,133 ; frame 0 0 client 0
+Clip/bare_thick_empty	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_thick_empty	client 0,0,180,140 ; frame 0 0 client 0
+Clip/edge_empty	client 2,2,178,138 ; frame 0 0 client 0
+Clip/bare_edge_empty	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_edge_empty	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bars_empty	client 0,0,163,123 ; frame 0 0 client 0
+Clip/bare_bars_empty	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_bars_empty	client 0,0,180,140 ; frame 0 0 client 0
+Clip/borderbar_empty	client 1,1,162,139 ; frame 0 0 client 0
+Clip/bare_borderbar_empty	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_borderbar_empty	client 0,0,180,140 ; frame 0 0 client 0
+Clip/caption_empty	client 3,26,177,137 ; frame 0 16 client 0
+Clip/bare_caption_empty	client 0,0,180,140 ; frame 0 0 client 16
+Clip/menu_empty	client 1,21,179,139 ; frame 0 0 client 0
+Clip/bare_menu_empty	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_over_menu_empty	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_over_empty	client 0,0,180,140 ; frame 0 0 client 0
+Clip/border_null	client 1,1,179,139 ; frame 0 0 client 0
+Clip/bare_border_null	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_border_null	client 0,0,180,140 ; frame 0 0 client 0
+Clip/dlg_null	client 3,3,177,137 ; frame 0 0 client 0
+Clip/bare_dlg_null	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_dlg_null	client 0,0,180,140 ; frame 0 0 client 0
+Clip/thick_null	client 7,7,173,133 ; frame 0 0 client 0
+Clip/bare_thick_null	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_thick_null	client 0,0,180,140 ; frame 0 0 client 0
+Clip/edge_null	client 2,2,178,138 ; frame 0 0 client 0
+Clip/bare_edge_null	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_edge_null	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bars_null	client 0,0,163,123 ; frame 5151 0 client 0
+Clip/bare_bars_null	client 0,0,180,140 ; frame 0 0 client 289
+Clip/bare_top_bars_null	client 0,0,180,140 ; frame 0 0 client 289
+Clip/borderbar_null	client 1,1,162,139 ; frame 2982 0 client 0
+Clip/bare_borderbar_null	client 0,0,180,140 ; frame 0 0 client 636
+Clip/bare_top_borderbar_null	client 0,0,180,140 ; frame 0 0 client 636
+Clip/caption_null	client 3,26,177,137 ; frame 5886 0 client 0
+Clip/bare_caption_null	client 0,0,180,140 ; frame 0 0 client 5886
+Clip/menu_null	client 1,21,179,139 ; frame 0 0 client 0
+Clip/bare_menu_null	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_over_menu_null	client 0,0,180,140 ; frame 0 0 client 3280
+Clip/bare_over_null	client 0,0,180,140 ; frame 0 0 client 0
+Clip/border_two	client 1,1,179,139 ; frame 119 0 client 0
+Clip/bare_border_two	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_border_two	client 0,0,180,140 ; frame 0 0 client 0
+Clip/dlg_two	client 3,3,177,137 ; frame 351 0 client 0
+Clip/bare_dlg_two	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_dlg_two	client 0,0,180,140 ; frame 0 0 client 0
+Clip/thick_two	client 7,7,173,133 ; frame 791 0 client 0
+Clip/bare_thick_two	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_thick_two	client 0,0,180,140 ; frame 0 0 client 0
+Clip/edge_two	client 2,2,178,138 ; frame 236 0 client 0
+Clip/bare_edge_two	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_edge_two	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bars_two	client 0,0,163,123 ; frame 1071 0 client 0
+Clip/bare_bars_two	client 0,0,180,140 ; frame 0 0 client 289
+Clip/bare_top_bars_two	client 0,0,180,140 ; frame 0 0 client 289
+Clip/borderbar_two	client 1,1,162,139 ; frame 782 0 client 0
+Clip/bare_borderbar_two	client 0,0,180,140 ; frame 0 0 client 119
+Clip/bare_top_borderbar_two	client 0,0,180,140 ; frame 0 0 client 119
+Clip/caption_two	client 3,26,177,137 ; frame 351 16 client 0
+Clip/bare_caption_two	client 0,0,180,140 ; frame 0 0 client 367
+Clip/menu_two	client 1,21,179,139 ; frame 119 0 client 0
+Clip/bare_menu_two	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_over_menu_two	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_over_two	client 0,0,180,140 ; frame 0 0 client 0
+Clip/border_activate	client 1,1,179,139 ; frame 0 0 client 0
+Clip/bare_border_activate	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_border_activate	client 0,0,180,140 ; frame 0 0 client 0
+Clip/dlg_activate	client 3,3,177,137 ; frame 0 0 client 0
+Clip/bare_dlg_activate	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_dlg_activate	client 0,0,180,140 ; frame 0 0 client 0
+Clip/thick_activate	client 7,7,173,133 ; frame 4284 0 client 0
+Clip/bare_thick_activate	client 0,0,180,140 ; frame 0 0 client 4284
+Clip/bare_top_thick_activate	client 0,0,180,140 ; frame 0 0 client 4284
+Clip/edge_activate	client 2,2,178,138 ; frame 0 0 client 0
+Clip/bare_edge_activate	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_edge_activate	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bars_activate	client 0,0,163,123 ; frame 5151 0 client 0
+Clip/bare_bars_activate	client 0,0,180,140 ; frame 0 0 client 289
+Clip/bare_top_bars_activate	client 0,0,180,140 ; frame 0 0 client 289
+Clip/borderbar_activate	client 1,1,162,139 ; frame 2982 0 client 0
+Clip/bare_borderbar_activate	client 0,0,180,140 ; frame 0 0 client 636
+Clip/bare_top_borderbar_activate	client 0,0,180,140 ; frame 0 0 client 636
+Clip/caption_activate	client 3,26,177,137 ; frame 5886 0 client 0
+Clip/bare_caption_activate	client 0,0,180,140 ; frame 0 0 client 5886
+Clip/menu_activate	client 1,21,179,139 ; frame 3560 0 client 0
+Clip/bare_menu_activate	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_over_menu_activate	client 0,0,180,140 ; frame 0 0 client 3280
+Clip/bare_over_activate	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bars_bar	client 0,0,163,123 ; frame 1513 0 client 0
+Clip/bare_bars_bar	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_bars_bar	client 0,0,180,140 ; frame 0 0 client 0
+Clip/borderbar_bar	client 1,1,162,139 ; frame 1768 0 client 0
+Clip/bare_borderbar_bar	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_borderbar_bar	client 0,0,180,140 ; frame 0 0 client 0
+Clip/menu_bar	client 1,21,179,139 ; frame 4196 0 client 2006
+Clip/bare_menu_bar	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_over_menu_bar	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_over_bar	client 0,0,180,140 ; frame 0 0 client 0
+Clip/border_menubar	client 1,1,179,139 ; frame 0 0 client 0
+Clip/bare_border_menubar	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_border_menubar	client 0,0,180,140 ; frame 0 0 client 0
+Clip/dlg_menubar	client 3,3,177,137 ; frame 0 0 client 0
+Clip/bare_dlg_menubar	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_dlg_menubar	client 0,0,180,140 ; frame 0 0 client 0
+Clip/thick_menubar	client 7,7,173,133 ; frame 0 0 client 0
+Clip/bare_thick_menubar	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_thick_menubar	client 0,0,180,140 ; frame 0 0 client 0
+Clip/edge_menubar	client 2,2,178,138 ; frame 0 0 client 0
+Clip/bare_edge_menubar	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_edge_menubar	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bars_menubar	client 0,0,163,123 ; frame 0 0 client 0
+Clip/bare_bars_menubar	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_bars_menubar	client 0,0,180,140 ; frame 0 0 client 0
+Clip/borderbar_menubar	client 1,1,162,139 ; frame 0 0 client 0
+Clip/bare_borderbar_menubar	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_borderbar_menubar	client 0,0,180,140 ; frame 0 0 client 0
+Clip/caption_menubar	client 3,26,177,137 ; frame 16 0 client 0
+Clip/bare_caption_menubar	client 0,0,180,140 ; frame 0 0 client 16
+Clip/menu_menubar	client 1,21,179,139 ; frame 4196 0 client 0
+Clip/bare_menu_menubar	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_over_menu_menubar	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_over_menubar	client 0,0,180,140 ; frame 0 0 client 0
+Clip/border_sync	client 1,1,179,139 ; frame 0 0 client 0
+Clip/bare_border_sync	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_border_sync	client 0,0,180,140 ; frame 0 0 client 0
+Clip/dlg_sync	client 3,3,177,137 ; frame 0 0 client 0
+Clip/bare_dlg_sync	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_dlg_sync	client 0,0,180,140 ; frame 0 0 client 0
+Clip/thick_sync	client 7,7,173,133 ; frame 0 0 client 0
+Clip/bare_thick_sync	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_thick_sync	client 0,0,180,140 ; frame 0 0 client 0
+Clip/edge_sync	client 2,2,178,138 ; frame 0 0 client 0
+Clip/bare_edge_sync	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_edge_sync	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bars_sync	client 0,0,163,123 ; frame 0 0 client 0
+Clip/bare_bars_sync	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_top_bars_sync	client 0,0,180,140 ; frame 0 0 client 0
+Clip/borderbar_sync	client 1,1,162,139 ; frame 0 0 client 0
+Clip/bare_borderbar_sync	client 0,0,180,140 ; frame 0 0 client 59
+Clip/bare_top_borderbar_sync	client 0,0,180,140 ; frame 0 0 client 59
+Clip/caption_sync	client 3,26,177,137 ; frame 16 0 client 0
+Clip/bare_caption_sync	client 0,0,180,140 ; frame 0 0 client 800
+Clip/menu_sync	client 1,21,179,139 ; frame 0 0 client 0
+Clip/bare_menu_sync	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_over_menu_sync	client 0,0,180,140 ; frame 0 0 client 0
+Clip/bare_over_sync	client 0,0,180,140 ; frame 0 0 client 0
+Told/border_0	 0,0,180,1 0,1,1,139 179,1,180,139 0,139,180,140 | ; wrong 0
+Told/bare_border_0	 ; wrong 0
+Told/caption_0	 4,0,176,1 2,1,178,2 1,2,179,4 0,4,180,26 0,26,3,137 177,26,180,137 0,137,180,140 | ; wrong 0
+Told/bare_caption_0	 ; wrong 16
+Told/bare_dlg_0	 ; wrong 0
+Told/bare_over_0	 ; wrong 0
+Told/border_1	 0,0,200,1 0,1,1,139 179,1,200,139 0,139,200,150 | ; wrong 0
+Told/bare_border_1	 180,0,200,140 0,140,200,150 | ; wrong 0
+Told/caption_1	 4,0,196,1 2,1,198,2 1,2,199,4 0,4,200,26 0,26,3,137 177,26,200,137 0,137,200,150 | ; wrong 0
+Told/bare_caption_1	 176,0,196,1 178,1,198,2 179,2,199,4 180,4,200,140 0,140,200,150 | ; wrong 16
+Told/bare_dlg_1	 180,0,200,140 0,140,200,150 | ; wrong 0
+Told/bare_over_1	 180,0,200,140 0,140,200,150 | ; wrong 0
+Told/border_2	 51,51,61,61 | ; wrong 0
+Told/bare_border_2	 50,50,60,60 | ; wrong 0
+Told/caption_2	 53,76,63,86 | ; wrong 0
+Told/bare_caption_2	 50,50,60,60 | ; wrong 16
+Told/bare_dlg_2	 50,50,60,60 | ; wrong 0
+Told/bare_over_2	 50,50,60,60 | ; wrong 0
+Told/border_3	 all | ; wrong 0
+Told/bare_border_3	 all | ; wrong 0
+Told/caption_3	 all | ; wrong 0
+Told/bare_caption_3	 all | ; wrong 16
+Told/bare_dlg_3	 all | ; wrong 0
+Told/bare_over_3	 all | ; wrong 0
+Told/border_4	 -4,-4,11,11 | ; wrong 0
+Told/bare_border_4	 -5,-5,10,10 | ; wrong 0
+Told/caption_4	 -2,21,13,36 | ; wrong 0
+Told/bare_caption_4	 -5,-5,10,10 | ; wrong 16
+Told/bare_dlg_4	 -5,-5,10,10 | ; wrong 0
+Told/bare_over_4	 -5,-5,10,10 | ; wrong 0
+Told/border_5	 all | ; wrong 0
+Told/bare_border_5	 all | ; wrong 0
+Told/caption_5	 all | ; wrong 0
+Told/bare_caption_5	 all | ; wrong 16
+Told/bare_dlg_5	 all | ; wrong 0
+Told/bare_over_5	 all | ; wrong 0
+Told/border_6	 all | ; wrong 0
+Told/bare_border_6	 all | ; wrong 0
+Told/caption_6	 all | ; wrong 0
+Told/bare_caption_6	 all | ; wrong 16
+Told/bare_dlg_6	 all | ; wrong 0
+Told/bare_over_6	 all | ; wrong 0
+Keep/kid_caption_0	0 0 ; 194x131 0
+Keep/kid_thick_0	0 0 ; 186x146 0
+Keep/kid_border_0	0 0 ; 198x158 0
+Keep/kid_vscroll_0	0 0 ; 183x160 0
+Keep/pop_dlg_0	0 0 ; 194x154 0
+Keep/pop_border_0	0 0 ; 198x158 0
+Keep/pop_vscroll_0	0 0 ; 183x160 0
+Keep/popdlg_0	0 0 ; 194x131 0
+Keep/popborder_0	0 0 ; 194x131 0
+Keep/over_0	0 0 ; 200x160 0
+Keep/kid_caption_1	0 0 ; 224x151 0
+Keep/kid_thick_1	0 0 ; 216x166 0
+Keep/kid_border_1	0 0 ; 228x178 0
+Keep/kid_vscroll_1	0 0 ; 213x180 0
+Keep/pop_dlg_1	0 0 ; 224x174 0
+Keep/pop_border_1	0 0 ; 228x178 0
+Keep/pop_vscroll_1	0 0 ; 213x180 0
+Keep/popdlg_1	0 0 ; 224x151 0
+Keep/popborder_1	0 0 ; 224x151 0
+Keep/over_1	0 0 ; 230x180 0
+Keep/kid_caption_2	0 0 ; 194x131 0
+Keep/kid_thick_2	0 0 ; 186x146 0
+Keep/kid_border_2	0 0 ; 198x158 0
+Keep/kid_vscroll_2	0 0 ; 183x160 0
+Keep/pop_dlg_2	0 0 ; 194x154 0
+Keep/pop_border_2	0 0 ; 198x158 0
+Keep/pop_vscroll_2	0 0 ; 183x160 0
+Keep/popdlg_2	0 0 ; 194x131 0
+Keep/popborder_2	0 0 ; 194x131 0
+Keep/over_2	0 0 ; 200x160 0
+Keep/kid_caption_3	0 0 ; 194x131 0
+Keep/kid_thick_3	0 0 ; 186x146 0
+Keep/kid_border_3	0 0 ; 198x158 0
+Keep/kid_vscroll_3	0 0 ; 183x160 0
+Keep/pop_dlg_3	0 0 ; 194x154 0
+Keep/pop_border_3	0 0 ; 198x158 0
+Keep/pop_vscroll_3	0 0 ; 183x160 0
+Keep/popdlg_3	0 0 ; 194x131 0
+Keep/popborder_3	0 0 ; 194x131 0
+Keep/over_3	0 0 ; 200x160 0
+Keep/kid_caption_4	0 0 0 ; 200x160 0
+Keep/kid_thick_4	0 0 0 ; 200x160 0
+Keep/kid_border_4	0 0 0 ; 200x160 0
+Keep/kid_vscroll_4	0 0 0 ; 200x160 0
+Keep/pop_dlg_4	0 0 0 ; 200x160 0
+Keep/pop_border_4	0 0 0 ; 200x160 0
+Keep/pop_vscroll_4	0 0 0 ; 200x160 0
+Keep/popdlg_4	0 0 0 ; 200x160 0
+Keep/popborder_4	0 0 0 ; 200x160 0
+Keep/over_4	0 0 0 ; 200x160 0
+Clip/END	ok

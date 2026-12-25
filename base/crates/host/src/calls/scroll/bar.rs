@@ -118,7 +118,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if which.control {
             self.draw_control(which.hwnd);
         } else {
-            self.draw_scroll_bars(which.hwnd);
+            self.draw_scroll_bars(which.hwnd, &self.frame_part(which.hwnd, 1));
         }
     }
 
@@ -219,7 +219,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             changed
         }) == Some(true);
         if changed && self.visible(u64::from(full)) {
-            self.draw_scroll_bars(full);
+            self.draw_scroll_bars(full, &self.frame_part(full, 1));
         }
         Status(u32::from(changed))
     }
@@ -405,7 +405,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             out.extend(pieces(&bar, r, which.vertical, self.scroll_held(hwnd, which.vertical).as_ref()));
         }
-        self.fill_window(hwnd, &out);
+        self.fill_window(hwnd, None, &out);
     }
 
     /// DefWindowProc 的 WM_SYSCOMMAND（SC_VSCROLL、SC_HSCROLL）：哪一条看命中，点在哪看 lParam（屏幕坐标）

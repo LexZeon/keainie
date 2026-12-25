@@ -1,0 +1,67 @@
+# 知道不一样的，各属哪一类：
+# 1. 客户区铺满整个窗口的，真 Windows 还是把标题栏、滚动条、菜单条画进去（激活时粗边框也画）；底座一律不画进客户区，少盖一点
+# 2. 标题栏的字真 Windows 有 16 个点画在给的区域外头，要不要画边框都画
+# 3. 激活、换滑块时真 Windows 重画哪几样：单线的边框不画，滚动条、菜单条整个画；换滑块只画变了的
+# 4. 带标题栏的真 Windows 四个角是圆的，区域去掉那几个点；客户区铺满的标题栏那 16 个点错着
+# 5. RDW_FRAME 给的矩形伸在窗口外头的，真 Windows 的区域不裁
+Clip/bare_bars_all 1
+Clip/bare_top_bars_all 1
+Clip/bare_borderbar_all 1
+Clip/bare_top_borderbar_all 1
+Clip/bare_caption_all 1
+Clip/bare_over_menu_all 1
+Clip/bare_borderbar_corner 1
+Clip/bare_top_borderbar_corner 1
+Clip/caption_corner 2
+Clip/bare_caption_corner 1
+Clip/bare_over_menu_corner 1
+Clip/caption_inside 2
+Clip/bare_caption_inside 1
+Clip/caption_empty 2
+Clip/bare_caption_empty 1
+Clip/bare_bars_null 1
+Clip/bare_top_bars_null 1
+Clip/bare_borderbar_null 1
+Clip/bare_top_borderbar_null 1
+Clip/bare_caption_null 1
+Clip/bare_over_menu_null 1
+Clip/bare_bars_two 1
+Clip/bare_top_bars_two 1
+Clip/bare_borderbar_two 1
+Clip/bare_top_borderbar_two 1
+Clip/caption_two 2
+Clip/bare_caption_two 1
+Clip/border_activate 3
+Clip/dlg_activate 3
+Clip/bare_thick_activate 1
+Clip/bare_top_thick_activate 1
+Clip/edge_activate 3
+Clip/bars_activate 3
+Clip/bare_bars_activate 1
+Clip/bare_top_bars_activate 1
+Clip/borderbar_activate 3
+Clip/bare_borderbar_activate 1
+Clip/bare_top_borderbar_activate 1
+Clip/bare_caption_activate 1
+Clip/menu_activate 3
+Clip/bare_over_menu_activate 1
+Clip/bars_bar 3
+Clip/borderbar_bar 3
+Clip/caption_menubar 2
+Clip/bare_caption_menubar 1
+Clip/bare_borderbar_sync 1
+Clip/bare_top_borderbar_sync 1
+Clip/caption_sync 2
+Clip/bare_caption_sync 1
+Told/caption_0 4
+Told/bare_caption_0 4
+Told/caption_1 4
+Told/bare_caption_1 4
+Told/bare_caption_2 4
+Told/bare_caption_3 4
+Told/border_4 5
+Told/bare_border_4 5
+Told/caption_4 5
+Told/bare_caption_4 4
+Told/bare_caption_5 4
+Told/bare_caption_6 4

@@ -80,7 +80,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             AfterSet::ShowLater => {
                 self.windows.with(hwnd, |w| w.style |= bit);
             }
-            AfterSet::Keep if shown && a.get(3) as u32 != 0 && self.visible(hwnd) => self.draw_scroll_bars(full),
+            AfterSet::Keep if shown && a.get(3) as u32 != 0 && self.visible(hwnd) => {
+                self.draw_scroll_bars(full, &self.frame_part(full, 1));
+            }
             AfterSet::Keep => {}
         }
         if shown && a.get(3) as u32 != 0 {
@@ -252,10 +254,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 画显示着的滚动条（DefWindowProc 的 WM_NCPAINT、SetScrollInfo 要重画时）：槽、两头的箭头按钮、滑块、两条都有时的右下角
-    pub(super) fn draw_scroll_bars(&self, hwnd: u32) {
+    /// 只画在 `part` 里（[`Self::frame_part`]）
+    pub(super) fn draw_scroll_bars(&self, hwnd: u32, part: &base_nt::region::Region) {
         let pieces = self.scroll_pieces(hwnd);
         if !pieces.is_empty() {
-            self.fill_window(hwnd, &pieces);
+            self.fill_window(hwnd, Some(part), &pieces);
         }
     }
 

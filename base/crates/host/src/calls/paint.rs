@@ -346,9 +346,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.paint_on(&dc, rect, |surface, r| surface.fill(r, fill));
     }
 
-    /// 在窗口 `hwnd` 整个窗口的 DC 上（窗口坐标）一块块填颜色（0x00BBGGRR），画完上屏（DefWindowProc 画滚动条用）
-    pub(super) fn fill_window(&self, hwnd: u32, pieces: &[(Rect, u32)]) {
-        let Some(hdc) = self.new_dc(hwnd, true, None, false) else { return };
+    /// 在窗口 `hwnd` 整个窗口的 DC 上（窗口坐标）一块块填颜色（0x00BBGGRR），画完上屏（DefWindowProc 画滚动条用）；
+    /// 只画在 `part` 里（[`Self::part_dc`]）
+    pub(super) fn fill_window(&self, hwnd: u32, part: Option<&Region>, pieces: &[(Rect, u32)]) {
+        let Some(hdc) = self.part_dc(hwnd, part) else { return };
         if let Some(dc) = self.find_dc(u64::from(hdc)) {
             for &(rect, color) in pieces {
                 self.fill_on(&dc, rect, Fill::Color(color));
@@ -398,15 +399,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 在窗口 `hwnd` 整个窗口的 DC 上（窗口坐标）先填几块颜色，再用字体 `lf` 写几串字（[`Label`]），画完上屏（DefWindowProc 画菜单栏用）
+    /// 在窗口 `hwnd` 整个窗口的 DC 上（窗口坐标）先填几块颜色，再用字体 `lf` 写几串字（[`Label`]），画完上屏（DefWindowProc 画菜单栏用）；
+    /// 只画在 `part` 里（[`Self::part_dc`]）
     pub(super) fn draw_on_window(
         &self,
         hwnd: u32,
+        part: Option<&Region>,
         pieces: &[(Rect, u32)],
         texts: &[Label],
         lf: &base_nt::font::LogFont,
     ) {
-        let Some(hdc) = self.new_dc(hwnd, true, None, false) else { return };
+        let Some(hdc) = self.part_dc(hwnd, part) else { return };
         self.fill_pieces(hdc, pieces);
         if let Some(dc) = self.find_dc(u64::from(hdc)) {
             for (at, units, underline, color) in texts {
@@ -557,7 +560,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if let Some(client) = self.client_size(u64::from(child)) {
                 self.windows.with(u64::from(child), |w| {
                     w.update.invalidate(client, true);
-                    w.update.frame = true;
+                    w.update.owe_whole_frame();
                 });
                 self.sync_paint(child);
             }

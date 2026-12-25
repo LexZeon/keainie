@@ -1377,6 +1377,57 @@ fn a_restyled_window_keeps_its_picture() {
     }
 }
 
+/// DefWindowProc 的 WM_NCPAINT 只画边框里、wParam 那个区域里头的：改了样式还没重算边框的、程序让客户区铺满整个窗口的，客户区不碰
+/// （真 Windows 2025 的 `Clip/*`、`Keep/kid_caption_3`，tools/nt-answers/ncclip.c）
+#[test]
+fn the_border_stays_out_of_the_client_area() {
+    use base_nt::window::*;
+    const PATCOPY: u64 = 0x00F0_0021;
+    const STILL: u32 = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
+    const BLACK: Option<u32> = Some(0);
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    probe.calls.place_gdi().unwrap();
+    let [set_long] = stubs(&[SET_LONG])[..] else { unreachable!() };
+    let black = wine::gdi_handle(wine::FIRST_GDI_HANDLE + 4, wine::gdi_unique(base_nt::gdi::OBJ_BRUSH, true).unwrap());
+    let top = probe.create(u64::from(WS_POPUP), [100, 100, 300, 200], 0);
+    let kid = probe.create(u64::from(WS_CHILD | WS_VISIBLE), [20, 20, 200, 120], u64::from(top));
+    probe.call(probe.show_stub, [u64::from(top), u64::from(SW_SHOWNORMAL), 0, 0]);
+    let blacken = || {
+        const DCX_WINDOW: u64 = 1;
+        let hdc = u64::from(probe.ask(GET_DC, &[u64::from(kid), 0, DCX_WINDOW]));
+        probe.ask(SELECT_BRUSH, &[hdc, u64::from(black)]);
+        assert_eq!(probe.ask(PAT_BLT, &[hdc, 0, 0, 200, 120, PATCOPY]), 1);
+        probe.ask(RELEASE_DC, &[u64::from(kid), hdc]);
+    };
+    let border = |region: u32| {
+        let kind = u64::from(wine::MESSAGE_CALL_DEF_WINDOW_PROC);
+        probe.ask(MESSAGE, &[u64::from(kid), u64::from(WM_NCPAINT), u64::from(region), 0, 0, kind, 0]);
+    };
+    // 子窗口左、上、右、下边框正中的一点，标题栏里的一点，客户区正中
+    let colors = || {
+        [(20, 80), (120, 20), (219, 80), (120, 139), (120, 30), (120, 80)]
+            .map(|(x, y)| probe.calls.canvas_color(top, x, y) == BLACK)
+    };
+    blacken();
+    probe.call(
+        set_long,
+        [u64::from(kid), base_nt::long::GWL_STYLE as u32 as u64, u64::from(WS_CHILD | WS_VISIBLE | WS_CAPTION), 0],
+    );
+    border(1);
+    assert_eq!(colors(), [true; 6], "客户区还是整个窗口");
+    assert_eq!(probe.set_pos(kid, 0, 0, 0, 0, 0, STILL | SWP_FRAMECHANGED), 1);
+    blacken();
+    border(1);
+    assert_eq!(colors(), [false, false, false, false, false, true]);
+    blacken();
+    let left = probe.ask(RECT_RGN, &[120, 120, 130, 240]);
+    border(left);
+    assert_eq!(colors(), [false, true, true, true, true, true], "只画给的那块");
+    probe.ask(DELETE_OBJECT, &[u64::from(left)]);
+}
+
 /// 带 WS_CLIPCHILDREN 的窗口整个重画，欠的是整个客户区，子窗口占的也在里头：WM_SIZE 里不重画地挪开子窗口，它让出来的那块照样
 /// 欠着（真 Windows 2025 的 `Whole/nocopy_frame`、`redraw_grow_moves`）；只画露出来的照样去掉子窗口占的（`Whole/grow`）
 #[test]
