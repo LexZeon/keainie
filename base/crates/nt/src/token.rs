@@ -1467,6 +1467,7 @@ mod tests {
         // 收窄了的子进程：同一个收窄出来的行，没收窄的不行；没收窄的子进程也拿不了别人收窄的
         let closed = child(&narrowed);
         assert!(closed.can_start_with(&child(&again)) && closed.can_start_with(&narrow(&closed)));
+        assert!(closed.can_start_with(&closed.duplicate(None, false).unwrap()));
         assert!(!closed.can_start_with(&child(&mine)) && !child(&mine).can_start_with(&closed));
         // 自己调低以后，先抄好的也拿不了了
         let early = low.duplicate(None, false).unwrap();
