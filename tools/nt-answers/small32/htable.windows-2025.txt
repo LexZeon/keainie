@@ -1,0 +1,54 @@
+HT/table_all	00000000
+HT/table_shape	n_is_count=1 ascending=1 zeros=0 event=1 others=2 rem=0 after=aaaaaaaa
+HT/table_closed	00000000 less=1 event=0
+HT/table_size_0	c0000004 got=untouched first_written=0 last_written=0
+HT/table_size_1	c0000004 got=untouched first_written=0 last_written=0
+HT/table_size_3	c0000004 got=untouched first_written=0 last_written=0
+HT/table_size_4	00000000 got=size first_written=1 last_written=1
+HT/table_size_7	00000000 got=other first_written=1 last_written=1
+HT/table_size_8	00000000 got=size first_written=1 last_written=1
+HT/table_size_15	00000000 got=other first_written=1 last_written=1
+HT/table_size_16	00000000 got=size first_written=1 last_written=1
+HT/table_size_17	00000000 got=other first_written=1 last_written=1
+HT/table_size_40	00000000 got=size first_written=1 last_written=1
+HT/table_size_56	00000000 got=size first_written=1 last_written=1
+HT/table_exact	00000000 1
+HT/table_exact_less_4	00000000 got=size
+HT/table_odd	80000002
+HT/table_no_length	00000000
+HT/table_null	c0000005
+HT/table_bad_handle	c0000008
+HT/table_access_400	c0000022
+HT/table_access_1000	c0000022
+HT/table_access_40	c0000022
+HT/table_access_440	00000000
+HT/table_access_410	c0000022
+HT/table_access_1010	c0000022
+HT/snapshot_all	00000000
+HT/snapshot_head	count_is_count=0 reserved=800000004 size_is=0
+HT/snapshot_found	0
+HT/snapshot_size_0	c0000004 got=other first_written=0 last_written=0
+HT/snapshot_size_1	c0000004 got=other first_written=0 last_written=0
+HT/snapshot_size_3	c0000004 got=other first_written=0 last_written=0
+HT/snapshot_size_4	c0000004 got=other first_written=0 last_written=0
+HT/snapshot_size_7	c0000004 got=other first_written=0 last_written=0
+HT/snapshot_size_8	c0000004 got=other first_written=0 last_written=0
+HT/snapshot_size_15	c0000004 got=other first_written=0 last_written=0
+HT/snapshot_size_16	c0000004 got=other first_written=0 last_written=0
+HT/snapshot_size_17	c0000004 got=other first_written=0 last_written=0
+HT/snapshot_size_40	c0000004 got=other first_written=0 last_written=0
+HT/snapshot_size_56	c0000004 got=other first_written=0 last_written=0
+HT/snapshot_exact	00000000 0
+HT/snapshot_exact_less_4	00000000 got=other
+HT/snapshot_odd	00000000
+HT/snapshot_no_length	00000000
+HT/snapshot_null	c0000005
+HT/snapshot_bad_handle	c0000231
+HT/snapshot_access_400	00000000
+HT/snapshot_access_1000	c0000231
+HT/snapshot_access_40	c0000231
+HT/snapshot_access_440	00000000
+HT/snapshot_access_410	00000000
+HT/snapshot_access_1010	c0000231
+HT/child_table	00000000 is_count=1 copy=1
+HT/dead_table	c000010a got=0

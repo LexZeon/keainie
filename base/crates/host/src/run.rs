@@ -757,7 +757,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         {
             main.impersonate(Some(Arc::new(token))).map_err(Error::Status)?;
         }
-        thread.start_in_ntdll(init, thread_start, entry, process.peb() as u64)
+        thread.start_in_ntdll(init, &thread.first_context(thread_start, entry, process.peb() as u64))
     })
 }
 

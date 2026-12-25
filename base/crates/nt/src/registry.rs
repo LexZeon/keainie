@@ -1043,7 +1043,7 @@ impl Registry {
     ///   第一段是 `Registry`（NtOpenKeyEx/machine）。`\Registry` 下面没有的 C0000034（/registry_missing）；
     ///   不在 `\Registry` 下面的是别的对象，没问过，也答 C0000034。
     ///
-    /// 结尾多一个 `\` 没关系（NtOpenKeyEx/trailing_slash）；中间有空的一段（`a\\b`）没问过，答 C0000033。
+    /// 结尾多一个 `\` 没关系（NtOpenKeyEx/trailing_slash），多两个、中间有空的一段（`a\\b`）也打得开（wowmark.c）。
     fn parse<'a>(&self, start: Option<&Arc<Key>>, name: &'a [u16]) -> Result<(Arc<Key>, Vec<&'a [u16]>), Status> {
         let (key, rest) = match start {
             Some(_) if name.first() == Some(&BACKSLASH) => return Err(Status::OBJECT_PATH_SYNTAX_BAD),

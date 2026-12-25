@@ -1,0 +1,17 @@
+PL/exit_code_after_5	bad=0 wait=0 code=42
+PL/exit_code_after_130	bad=0 wait=0 code=42
+PL/mutex_moved_kept	wait=80
+PL/mutex_moved_closed	wait=80
+PL/mutex_named_kept	wait=80
+PL/mutex_named_closed	wait=80
+PL/mutex_dup_closed	wait=80
+PL/mutex_named_other_process	wait=80
+PL/inherit_ending	made=90 failed=0 e=0 saw_the_code=90
+PL/duplicate_ending	failed=0 e=0
+PL/job_ended_takes_new	1 0 listed=1 code=7
+PL/job_ended	at_once=0 active=0 later=0 left=0
+PL/job_ended_just_now	0 5 code=7
+PL/job_ended_makes_room	1 0 code=7
+PL/job_full	0 1816 then=102 closed=102
+PL/job_owner_exits	left=0
+!! 退出码 124

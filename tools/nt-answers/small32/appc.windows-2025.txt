@@ -1,0 +1,289 @@
+AC/has_DeriveAppContainerSidFromAppContainerName	1
+AC/has_CreateAppContainerProfile	1
+AC/has_DeleteAppContainerProfile	1
+AC/has_GetAppContainerFolderPath	1
+AC/has_AppContainerDeriveSidFromMoniker	1
+AC/has_AppContainerRegisterSid	1
+AC/has_AppContainerUnregisterSid	1
+AC/has_AppContainerLookupMoniker	1
+AC/has_AppContainerFreeMemory	1
+AC/has_CreateAppContainerToken	1
+AC/has_GetAppContainerNamedObjectPath	1
+AC/has_DeriveCapabilitySidsFromName	1
+AC/plain_15	00000000 4 0
+AC/plain_21	00000000 1 0
+AC/plain_29	00000000 4 0
+AC/plain_32	00000000 4 0
+AC/plain_40	c0000003 0 0
+AC/plain_46	c0000003 0 0
+AC/plain_8	00000000 4 1
+AC/plain_9	c0000003 0 0
+AC/plain_18	00000000 4 1
+AC/plain_26	00000000 4 0
+AC/plain_sid	00000000 4 null
+AC/plain_caps	0
+AC/plain_label	00000000 S-1-16-12288 60
+AC/plain_user	00000000 U 0
+AC/plain_privileges	00000000 24 5:0 8:0 9:0 10:0
+AC/plain_admin	S-1-5-32-544:f S-1-5-32-545:7 S-1-5-4:7 S-1-5-64-10:7
+AC/plain_restricting	0
+AC/plain_dacl	00000000 0:10000000:U 0:10000000:S-1-5-32-544 0:10000000:S-1-5-18
+AC/plain_type	1 0
+AC/derive_plain	00000000 S-1-15-2-463408038-3360058320-4276715908-1178105517-2698942067-1681492110-3368546970
+AC/derive_case	00000000 S-1-15-2-463408038-3360058320-4276715908-1178105517-2698942067-1681492110-3368546970
+AC/derive_space	00000000 S-1-15-2-2647426951-3122004733-2420991111-592833065-957374437-2057985451-1399199878
+AC/derive_cjk	00000000 S-1-15-2-3958202051-2982328001-31471288-900500958-2018333995-3215949306-2966889618
+AC/derive_accent	00000000 S-1-15-2-1972605857-2546976566-2778721976-2161016213-1013326141-630064605-1534118777
+AC/derive_one	00000000 S-1-15-2-2988832788-3626877883-2134283985-1936226216-2819791878-2811055509-1890007633
+AC/derive_empty	80070057 kept
+AC/derive_null	80070057 kept
+AC/derive_slash	00000000 S-1-15-2-168751494-2430055864-932483239-4188945568-3832122792-3405294360-3231463771
+AC/derive_star	00000000 S-1-15-2-2871311530-2895238989-2395435719-1125371136-540265281-3710240761-2058411090
+AC/derive_long64	00000000 S-1-15-2-622647193-3212507249-683061682-4095967570-3236715597-540996767-596062846
+AC/derive_long65	80070057 kept
+AC/derive_long79	80070057 kept
+AC/moniker	00000000 S-1-15-2-463408038-3360058320-4276715908-1178105517-2698942067-1681492110-3368546970
+AC/moniker_null	80070057
+AC/moniker_empty	00000000
+AC/moniker_long65	00000000
+AC/objects_plain	0 e4250 7 
+AC/objects_given	1 e0 110 AppContainerNamedObjects\S-1-15-2-3321353797-4159833899-4073005714-1012340534-2828078206-2942642648-274729184
+AC/objects_short	0 e122 110
+AC/objects_plain_ask	0 e4250 7
+AC/objects_user	0 e4250 7
+AC/lookup_before	80070002 kept
+AC/unregister_before	80070002
+AC/register	00000000
+AC/mapping	0 DisplayName:1=Shown name Moniker:1=Keainie.Reg
+AC/register_again	800700b7
+AC/lookup	00000000 Keainie.Reg
+AC/unregister	00000000
+AC/mapping_gone	2
+AC/lookup_after	80070002
+AC/unregister_again	80070002
+AC/register_other_name	00000000
+AC/lookup_other_name	00000000 Not.The.Same
+AC/register_no_display	80070057
+AC/register_no_name	80070057
+AC/profile	00000000 S-1-15-2-1940999630-3670894562-2813123551-1473264616-1299781996-1708509331-478614118
+AC/profile_mapping	0 DisplayName:1=Shown Moniker:1=keainie.prof
+AC/profile_files	5 ~\AppData\Local\Packages\Keainie.Prof\AC ~\AppData\Local\Packages\Keainie.Prof\AC\INetCache ~\AppData\Local\Packages\Keainie.Prof\AC\INetCookies ~\AppData\Local\Packages\Keainie.Prof\AC\INetHistory ~\AppData\Local\Packages\Keainie.Prof\AC\Temp
+AC/profile_security	0 label=S:AI(ML;OICI;NW;;;LW) container=1
+AC/profile_folder	00000000 ~\AppData\Local\Packages\keainie.prof\AC
+AC/profile_again	800700b7 kept
+AC/profile_again_case	800700b7
+AC/profile_delete	00000000
+AC/profile_gone	1
+AC/profile_delete_again	00000000
+AC/profile_delete_never	00000000
+AC/profile_empty	80070057
+AC/profile_no_display	80070057
+AC/profile_no_description	80070057
+AC/profile_slash	80070003
+AC/profile_blank_words	80070057
+AC/folder_unknown	80070002
+AC/folder_junk	80070539
+AC/profile_delete_null	80070057
+AC/profile_delete_empty	80070057
+AC/capability	S-1-5-32-2405443489-874036122-4286035555-1823921565-1746547431-2453885448-3625952902-991631256 S-1-15-3-1024-2405443489-874036122-4286035555-1823921565-1746547431-2453885448-3625952902-991631256
+AC/token	1 e0
+AC/box_15	00000000 4 0
+AC/box_21	00000000 1 0
+AC/box_29	00000000 4 1
+AC/box_32	00000000 4 1
+AC/box_40	c0000003 0 0
+AC/box_46	c0000003 0 0
+AC/box_8	00000000 4 1
+AC/box_9	c0000003 0 0
+AC/box_18	00000000 4 1
+AC/box_26	00000000 4 0
+AC/box_sid	00000000 0 S-1-15-2-3321353797-4159833899-4073005714-1012340534-2828078206-2942642648-274729184
+AC/box_caps	2 S-1-15-3-1024-2405443489-874036122-4286035555-1823921565-1746547431-2453885448-3625952902-991631256:4 S-1-15-3-1:4
+AC/box_label	00000000 S-1-16-4096 60
+AC/box_user	00000000 U 0
+AC/box_privileges	00000000 2 23:3 33:0
+AC/box_admin	S-1-5-32-544:f S-1-5-32-545:7 S-1-5-4:7 S-1-5-64-10:7
+AC/box_restricting	0
+AC/box_dacl	00000000 0:10000000:U 0:10000000:S-1-5-32-544 0:10000000:S-1-5-18 0:10000000:S-1-15-2-3321353797-4159833899-4073005714-1012340534-2828078206-2942642648-274729184
+AC/box_type	1 0
+AC/token_no_caps	1 e0
+AC/token_no_caps_caps	0
+AC/token_twice	1 e0
+AC/token_user_sid	0 e4250
+AC/token_no_sid	0 e87
+AC/lowbox_plain	00000000 set
+AC/lowbox_user_sid	c000000d null
+AC/lowbox_null_sid	c000000d null
+AC/lowbox_no_access	00000000 set
+AC/lowbox_null_token	c0000008 null
+AC/lowbox_pseudo_token	c0000008 null
+AC/lowbox_process	c0000024 null
+AC/lowbox_capability_as_sid	c000000d null
+AC/lowbox_from_8	c0000022 null
+AC/lowbox_from_2	00000000 set
+AC/lowbox_from_a	00000000 set
+AC/lowbox_from_3	00000000 set
+AC/lowbox_impersonation	00000000
+AC/worn_15	00000000 4 0
+AC/worn_21	00000000 1 0
+AC/worn_29	00000000 4 1
+AC/worn_32	00000000 4 1
+AC/worn_40	c0000003 0 0
+AC/worn_46	c0000003 0 0
+AC/worn_8	00000000 4 1
+AC/worn_9	c0000003 0 0
+AC/worn_18	00000000 4 1
+AC/worn_26	00000000 4 0
+AC/worn_sid	00000000 0 S-1-15-2-3321353797-4159833899-4073005714-1012340534-2828078206-2942642648-274729184
+AC/worn_caps	2 S-1-15-3-1024-2405443489-874036122-4286035555-1823921565-1746547431-2453885448-3625952902-991631256:4 S-1-15-3-1:4
+AC/worn_label	00000000 S-1-16-4096 60
+AC/worn_user	00000000 U 0
+AC/worn_privileges	00000000 2 23:3 33:0
+AC/worn_admin	S-1-5-32-544:f S-1-5-32-545:7 S-1-5-4:7 S-1-5-64-10:7
+AC/worn_restricting	0
+AC/worn_dacl	00000000 0:10000000:U 0:10000000:S-1-5-32-544 0:10000000:S-1-5-18 0:10000000:S-1-15-2-3321353797-4159833899-4073005714-1012340534-2828078206-2942642648-274729184
+AC/worn_type	1 0
+AC/copied_15	00000000 4 0
+AC/copied_21	00000000 1 0
+AC/copied_29	00000000 4 1
+AC/copied_32	00000000 4 1
+AC/copied_40	c0000003 0 0
+AC/copied_46	c0000003 0 0
+AC/copied_8	00000000 4 1
+AC/copied_9	c0000003 0 0
+AC/copied_18	00000000 4 1
+AC/copied_26	00000000 4 0
+AC/copied_sid	00000000 0 S-1-15-2-3321353797-4159833899-4073005714-1012340534-2828078206-2942642648-274729184
+AC/copied_caps	2 S-1-15-3-1024-2405443489-874036122-4286035555-1823921565-1746547431-2453885448-3625952902-991631256:4 S-1-15-3-1:4
+AC/copied_label	00000000 S-1-16-4096 60
+AC/copied_user	00000000 U 0
+AC/copied_privileges	00000000 2 23:3 33:0
+AC/copied_admin	S-1-5-32-544:f S-1-5-32-545:7 S-1-5-4:7 S-1-5-64-10:7
+AC/copied_restricting	0
+AC/copied_dacl	00000000 0:10000000:U 0:10000000:S-1-5-32-544 0:10000000:S-1-5-18 0:10000000:S-1-15-2-3321353797-4159833899-4073005714-1012340534-2828078206-2942642648-274729184
+AC/copied_type	1 0
+AC/attribute_short	0 e87
+AC/policy_long	0 e24
+AC/policy_seven	1 e0
+AC/let_in	0
+AC/bare_attribute	1 e0
+AC/bare	0 e2
+AC/box_profile	00000000
+AC/inside_attribute	1 e0
+AC/inside	1 e0
+AC/inside_15	00000000 4 0
+AC/inside_21	00000000 1 0
+AC/inside_29	00000000 4 1
+AC/inside_32	00000000 4 1
+AC/inside_40	c0000003 0 0
+AC/inside_46	c0000003 0 0
+AC/inside_8	00000000 4 1
+AC/inside_9	c0000003 0 0
+AC/inside_18	00000000 4 1
+AC/inside_26	00000000 4 0
+AC/inside_sid	00000000 0 S-1-15-2-3321353797-4159833899-4073005714-1012340534-2828078206-2942642648-274729184
+AC/inside_caps	2 S-1-15-3-1024-2405443489-874036122-4286035555-1823921565-1746547431-2453885448-3625952902-991631256:4 S-1-15-3-1:4
+AC/inside_label	00000000 S-1-16-4096 60
+AC/inside_user	00000000 U 0
+AC/inside_privileges	00000000 2 23:3 33:0
+AC/inside_admin	S-1-5-32-544:f S-1-5-32-545:7 S-1-5-4:7 S-1-5-64-10:7
+AC/inside_restricting	0
+AC/inside_dacl	00000000 0:10000000:U 0:10000000:S-1-5-32-544 0:10000000:S-1-5-18 0:10000000:S-1-15-2-3321353797-4159833899-4073005714-1012340534-2828078206-2942642648-274729184
+AC/inside_type	1 0
+AC/inside_temp	~\AppData\Local\Packages\keainie.box\AC\Temp\
+AC/inside_local	~\AppData\Local\Packages\keainie.box\AC
+AC/inside_profile	1
+AC/inside_outside_event	0 e5
+AC/inside_no_such_event	0 e2
+AC/inside_outside_bare_name	0 e5
+AC/inside_same_name	1 e0
+AC/inside_inside_event	1 e0
+AC/inside_objects	1 AppContainerNamedObjects\S-1-15-2-3321353797-4159833899-4073005714-1012340534-2828078206-2942642648-274729184
+AC/inside_read_windows	1 e0
+AC/inside_write_temp	1 e0
+AC/inside_folder	00000000 ~\AppData\Local\Packages\keainie.box\AC
+AC/inside_exit	0
+AC/inside_from_here	1
+AC/less_attribute	1 e0
+AC/less_policy	1 e0
+AC/less	1 e0
+AC/less_exit	c0000135
+AC/less_from_here	1
+AC/more_attribute	1 e0
+AC/more_policy	1 e0
+AC/more	1 e0
+AC/more_15	00000000 4 0
+AC/more_21	00000000 1 0
+AC/more_29	00000000 4 1
+AC/more_32	00000000 4 1
+AC/more_40	c0000003 0 0
+AC/more_46	c0000003 0 0
+AC/more_8	00000000 4 1
+AC/more_9	c0000003 0 0
+AC/more_18	00000000 4 1
+AC/more_26	00000000 4 0
+AC/more_sid	00000000 0 S-1-15-2-3321353797-4159833899-4073005714-1012340534-2828078206-2942642648-274729184
+AC/more_caps	2 S-1-15-3-1024-2405443489-874036122-4286035555-1823921565-1746547431-2453885448-3625952902-991631256:4 S-1-15-3-1:4
+AC/more_label	00000000 S-1-16-4096 60
+AC/more_user	00000000 U 0
+AC/more_privileges	00000000 2 23:3 33:0
+AC/more_admin	S-1-5-32-544:f S-1-5-32-545:7 S-1-5-4:7 S-1-5-64-10:7
+AC/more_restricting	0
+AC/more_dacl	00000000 0:10000000:U 0:10000000:S-1-5-32-544 0:10000000:S-1-5-18 0:10000000:S-1-15-2-3321353797-4159833899-4073005714-1012340534-2828078206-2942642648-274729184
+AC/more_type	1 0
+AC/more_temp	~\AppData\Local\Packages\keainie.box\AC\Temp\
+AC/more_local	~\AppData\Local\Packages\keainie.box\AC
+AC/more_profile	1
+AC/more_outside_event	0 e5
+AC/more_no_such_event	0 e2
+AC/more_outside_bare_name	0 e5
+AC/more_same_name	1 e0
+AC/more_inside_event	1 e0
+AC/more_objects	1 AppContainerNamedObjects\S-1-15-2-3321353797-4159833899-4073005714-1012340534-2828078206-2942642648-274729184
+AC/more_read_windows	1 e0
+AC/more_write_temp	1 e0
+AC/more_folder	00000000 ~\AppData\Local\Packages\keainie.box\AC
+AC/more_exit	0
+AC/more_from_here	1
+AC/as_user_attribute	1 e0
+AC/as_user_policy	1 e0
+AC/as_user	1 e0
+AC/as_user_exit	c0000135
+AC/as_user_from_here	1
+AC/own_block_attribute	1 e0
+AC/own_block	1 e0
+AC/own_block_15	00000000 4 0
+AC/own_block_21	00000000 1 0
+AC/own_block_29	00000000 4 1
+AC/own_block_32	00000000 4 1
+AC/own_block_40	c0000003 0 0
+AC/own_block_46	c0000003 0 0
+AC/own_block_8	00000000 4 1
+AC/own_block_9	c0000003 0 0
+AC/own_block_18	00000000 4 1
+AC/own_block_26	00000000 4 0
+AC/own_block_sid	00000000 0 S-1-15-2-3321353797-4159833899-4073005714-1012340534-2828078206-2942642648-274729184
+AC/own_block_caps	2 S-1-15-3-1024-2405443489-874036122-4286035555-1823921565-1746547431-2453885448-3625952902-991631256:4 S-1-15-3-1:4
+AC/own_block_label	00000000 S-1-16-4096 60
+AC/own_block_user	00000000 U 0
+AC/own_block_privileges	00000000 2 23:3 33:0
+AC/own_block_admin	S-1-5-32-544:f S-1-5-32-545:7 S-1-5-4:7 S-1-5-64-10:7
+AC/own_block_restricting	0
+AC/own_block_dacl	00000000 0:10000000:U 0:10000000:S-1-5-32-544 0:10000000:S-1-5-18 0:10000000:S-1-15-2-3321353797-4159833899-4073005714-1012340534-2828078206-2942642648-274729184
+AC/own_block_type	1 0
+AC/own_block_temp	C:\mine\Packages\keainie.box\AC\Temp\
+AC/own_block_local	C:\mine\Packages\keainie.box\AC
+AC/own_block_profile	1
+AC/own_block_outside_event	0 e5
+AC/own_block_no_such_event	0 e2
+AC/own_block_outside_bare_name	0 e5
+AC/own_block_same_name	1 e0
+AC/own_block_inside_event	1 e0
+AC/own_block_objects	1 AppContainerNamedObjects\S-1-15-2-3321353797-4159833899-4073005714-1012340534-2828078206-2942642648-274729184
+AC/own_block_read_windows	1 e0
+AC/own_block_write_temp	0 e3
+AC/own_block_folder	00000000 ~\AppData\Local\Packages\keainie.box\AC
+AC/own_block_exit	0
+AC/own_block_from_here	1
+AC/wrong_attribute	1 e0
+AC/wrong	0 e4250

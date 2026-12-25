@@ -1,0 +1,95 @@
+Rename/none_0	00000000 io=0:0 a=没有 b=aaa
+Rename/none_1	00000000 io=0:0 a=没有 b=aaa
+Rename/none_2	00000000 io=0:0 a=没有 b=aaa
+Rename/none_3	00000000 io=0:0 a=没有 b=aaa
+Rename/none_40	00000000 io=0:0 a=没有 b=aaa
+Rename/none_41	00000000 io=0:0 a=没有 b=aaa
+Rename/none_43	00000000 io=0:0 a=没有 b=aaa
+Rename/there_0	c0000035 io=c0000035:0 a=aaa b=bbb
+Rename/there_1	00000000 io=0:0 a=没有 b=aaa
+Rename/there_2	c0000035 io=c0000035:0 a=aaa b=bbb
+Rename/there_3	00000000 io=0:0 a=没有 b=aaa
+Rename/there_40	c0000035 io=c0000035:0 a=aaa b=bbb
+Rename/there_41	00000000 io=0:0 a=没有 b=aaa
+Rename/there_43	00000000 io=0:0 a=没有 b=aaa
+Rename/open_0	c0000035 io=c0000035:0 a=aaa b=bbb 开着的=bbb 名字1 删0 关了以后 b=bbb
+Rename/open_1	c0000022 io=c0000022:0 a=aaa b=bbb 开着的=bbb 名字1 删0 关了以后 b=bbb
+Rename/open_2	c0000035 io=c0000035:0 a=aaa b=bbb 开着的=bbb 名字1 删0 关了以后 b=bbb
+Rename/open_3	00000000 io=0:0 a=没有 b=aaa 开着的=bbb 名字0 删1 关了以后 b=aaa
+Rename/open_40	c0000035 io=c0000035:0 a=aaa b=bbb 开着的=bbb 名字1 删0 关了以后 b=bbb
+Rename/open_41	c0000022 io=c0000022:0 a=aaa b=bbb 开着的=bbb 名字1 删0 关了以后 b=bbb
+Rename/open_43	00000000 io=0:0 a=没有 b=aaa 开着的=bbb 名字0 删1 关了以后 b=aaa
+Rename/open_no_delete_0	c0000035 io=c0000035:0 a=aaa b=bbb 开着的=bbb 名字1 删0 关了以后 b=bbb
+Rename/open_no_delete_1	c0000022 io=c0000022:0 a=aaa b=bbb 开着的=bbb 名字1 删0 关了以后 b=bbb
+Rename/open_no_delete_2	c0000035 io=c0000035:0 a=aaa b=bbb 开着的=bbb 名字1 删0 关了以后 b=bbb
+Rename/open_no_delete_3	c0000043 io=c0000043:0 a=aaa b=bbb 开着的=bbb 名字1 删0 关了以后 b=bbb
+Rename/open_no_delete_40	c0000035 io=c0000035:0 a=aaa b=bbb 开着的=bbb 名字1 删0 关了以后 b=bbb
+Rename/open_no_delete_41	c0000022 io=c0000022:0 a=aaa b=bbb 开着的=bbb 名字1 删0 关了以后 b=bbb
+Rename/open_no_delete_43	c0000043 io=c0000043:0 a=aaa b=bbb 开着的=bbb 名字1 删0 关了以后 b=bbb
+Rename/readonly_0	c0000035 io=c0000035:0 a=aaa b=bbb
+Rename/readonly_1	c0000022 io=c0000022:0 a=aaa b=bbb
+Rename/readonly_2	c0000035 io=c0000035:0 a=aaa b=bbb
+Rename/readonly_3	c0000022 io=c0000022:0 a=aaa b=bbb
+Rename/readonly_40	c0000035 io=c0000035:0 a=aaa b=bbb
+Rename/readonly_41	00000000 io=0:0 a=没有 b=aaa
+Rename/readonly_43	00000000 io=0:0 a=没有 b=aaa
+Rename/readonly_open_3	c0000022 io=c0000022:0 a=aaa b=bbb 开着的=bbb 名字1 删0 关了以后 b=bbb
+Rename/readonly_open_43	00000000 io=0:0 a=没有 b=aaa 开着的=bbb 名字0 删1 关了以后 b=aaa
+Rename/source_readonly_3	00000000 io=0:0 a=没有 b=aaa
+Rename/mapped_3	00000000 io=0:0 a=没有 b=aaa 开着的=bbb 名字0 删1 关了以后 b=aaa
+Rename/mapped_still	bbb
+Rename/over_folder_0	c0000035 io=c0000035:0 a=aaa b=文件夹
+Rename/over_folder_1	c0000022 io=c0000022:0 a=aaa b=文件夹
+Rename/over_folder_2	c0000035 io=c0000035:0 a=aaa b=文件夹
+Rename/over_folder_3	c00000ba io=c00000ba:0 a=aaa b=文件夹
+Rename/over_folder_40	c0000035 io=c0000035:0 a=aaa b=文件夹
+Rename/over_folder_41	c0000022 io=c0000022:0 a=aaa b=文件夹
+Rename/over_folder_43	c00000ba io=c00000ba:0 a=aaa b=文件夹
+Rename/folder_over_folder_0	c0000035 io=c0000035:0 a=文件夹 b=文件夹
+Rename/folder_over_folder_1	c0000022 io=c0000022:0 a=文件夹 b=文件夹
+Rename/folder_over_folder_2	c0000035 io=c0000035:0 a=文件夹 b=文件夹
+Rename/folder_over_folder_3	00000000 io=0:0 a=没有 b=文件夹
+Rename/folder_over_folder_40	c0000035 io=c0000035:0 a=文件夹 b=文件夹
+Rename/folder_over_folder_41	c0000022 io=c0000022:0 a=文件夹 b=文件夹
+Rename/folder_over_folder_43	00000000 io=0:0 a=没有 b=文件夹
+Rename/folder_over_open_folder_3	00000000 io=0:0 a=没有 b=文件夹 开着的=文件夹 名字0 删1 关了以后 b=文件夹
+Rename/folder_over_full_folder_3	c0000101 io=c0000101:0 a=文件夹 b=没有
+Rename/folder_over_file_3	c0000103 io=c0000103:0 a=文件夹 b=bbb
+Rename/folder_none_3	00000000 io=0:0 a=没有 b=文件夹
+Rename/dying_3	c0000056 io=c0000056:0 a=aaa b=看不了 开着的=bbb 名字0 删1 关了以后 b=没有
+Rename/self_0	00000000 io=0:0 a=aaa b=没有
+Rename/self_3	00000000 io=0:0 a=aaa b=没有
+Rename/self_case_3	00000000 io=0:0 a=aaa b=没有
+Rename/other_name_3	00000000 io=0:0 a=没有 b=aaa
+Rename/bit_4	00000000 io=0:0 a=没有 b=aaa
+Rename/bit_8	00000000 io=0:0 a=没有 b=aaa
+Rename/bit_10	00000000 io=0:0 a=没有 b=aaa
+Rename/bit_20	00000000 io=0:0 a=没有 b=aaa
+Rename/bit_80	00000000 io=0:0 a=没有 b=aaa
+Rename/bit_100	00000000 io=0:0 a=没有 b=aaa
+Rename/bit_180	00000000 io=0:0 a=没有 b=aaa
+Rename/bit_200	c00000bb io=c00000bb:0 a=aaa b=没有
+Rename/bit_400	c00000bb io=c00000bb:0 a=aaa b=没有
+Rename/bit_80000000	c00000bb io=c00000bb:0 a=aaa b=没有
+Rename/bit_4_there_3	00000000 io=0:0 a=没有 b=aaa
+Rename/bit_8_there_3	00000000 io=0:0 a=没有 b=aaa
+Rename/bit_10_there_3	00000000 io=0:0 a=没有 b=aaa
+Rename/bit_20_there_3	00000000 io=0:0 a=没有 b=aaa
+Rename/bit_80_there_3	00000000 io=0:0 a=没有 b=aaa
+Rename/bit_100_there_3	00000000 io=0:0 a=没有 b=aaa
+Rename/bit_180_there_3	00000000 io=0:0 a=没有 b=aaa
+Rename/bit_200_there_3	c00000bb io=c00000bb:0 a=aaa b=bbb
+Rename/bit_400_there_3	c00000bb io=c00000bb:0 a=aaa b=bbb
+Rename/bit_80000000_there_3	c00000bb io=c00000bb:0 a=aaa b=bbb
+Rename/bit_200_missing_folder	c000003a io=没写 a=aaa b=bbb
+Rename/old_3_open	c0000022 io=c0000022:0 a=aaa b=bbb 开着的=bbb 名字1 删0 关了以后 b=bbb
+Rename/old_2	00000000 io=0:0 a=没有 b=aaa
+Rename/old_100	c0000035 io=c0000035:0 a=aaa b=bbb
+Rename/length_23	c000000d io=没写 a=aaa b=bbb
+Rename/length_24	c000000d io=没写 a=aaa b=bbb
+Rename/no_delete_right	c0000022 io=没写 a=aaa b=bbb
+Rename/source_open_3	00000000 io=0:0 a=没有 b=aaa 开着的=aaa 名字1 删0 关了以后 b=aaa
+Rename/then	00000000 io=0:0 a=没有 b=aaa 开着的=bbb 名字0 删1 关了以后 b=aaa
+Rename/then_write	1 bbb
+Rename/then_rename_old	c0000022 io=c0000022:0 a=没有 b=aaa
+Rename/then_c	没有

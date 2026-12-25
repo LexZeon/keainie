@@ -1,0 +1,23 @@
+token_default_dacl [0 0 10000000 ME] [0 0 10000000 S-1-5-32-544] [0 0 10000000 S-1-5-18]
+unnamed_none event query=00000000 control=8000 owner=0
+unnamed_none mutex query=00000000 control=8000 owner=0
+unnamed_none semaphore query=00000000 control=8000 owner=0
+unnamed_none section query=00000000 control=8000 owner=0
+unnamed_none job query=00000000 control=8004 owner=1 [0 0 1F003F ME] [0 0 1F003F S-1-5-32-544] [0 0 1F003F S-1-5-18]
+unnamed_none timer query=00000000 control=8000 owner=0
+no_dacl unnamed event query=00000000 control=8004 owner=1 [0 0 1F0003 ME] [0 0 1F0003 S-1-5-32-544] [0 0 1F0003 S-1-5-18]
+no_dacl named event query=00000000 control=8004 owner=1 [0 0 1F0003 S-1-5-18] [0 0 1F0003 ME] [0 0 1F0003 LOGON]
+no_dacl named section query=00000000 control=8004 owner=1 [0 0 F001F S-1-5-18] [0 0 F001F ME] [0 0 F001F LOGON]
+global event query=00000000 control=8004 owner=1 [0 0 1F0003 ME] [0 0 1F0003 S-1-5-32-544] [0 0 1F0003 S-1-5-18]
+dup_strange event FFFF:3 1FFFFF:1F0003 200000:err5 400000:err5 800000:err5 FFFFFF:err5 1000002:1000002 2000000:0 C000000:err5
+dup_strange mutex FFFF:1 1FFFFF:1F0001 200000:err5 400000:err5 800000:err5 FFFFFF:err5 1000002:1000000 2000000:0 C000000:err5
+dup_strange semaphore FFFF:3 1FFFFF:1F0003 200000:err5 400000:err5 800000:err5 FFFFFF:err5 1000002:1000002 2000000:0 C000000:err5
+dup_strange section FFFF:1F 1FFFFF:1F001F 200000:err5 400000:err5 800000:err5 FFFFFF:err5 1000002:1000002 2000000:0 C000000:err5
+dup_strange job FFFF:3F 1FFFFF:1F003F 200000:err5 400000:err5 800000:err5 FFFFFF:err5 1000002:err1314 2000000:0 C000000:err5
+dup_strange timer FFFF:3 1FFFFF:1F0003 200000:err5 400000:err5 800000:err5 FFFFFF:err5 1000002:1000002 2000000:0 C000000:err5
+kid own class27 00000000 one.exe
+kid own class43 00000000 one.exe
+kid own class60 00000000 one.exe" kid
+kid seen class27 00000000 one.exe
+kid seen class43 00000000 one.exe
+kid seen class60 00000000 one.exe" kid

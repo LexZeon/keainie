@@ -105,9 +105,9 @@ pub fn float_now() -> [u8; 512] {
 
 /// 这次系统调用回到程序时换上 64 位栈顶那一块里的浮点寄存器，见 `entry::float_on_return`
 #[allow(unused_variables)]
-pub fn float_on_return(at: u64, whole: bool) {
+pub fn float_on_return(at: u64) {
     #[cfg(target_arch = "x86_64")]
-    crate::entry::float_on_return(at, whole);
+    crate::entry::float_on_return(at);
 }
 
 #[cfg(test)]

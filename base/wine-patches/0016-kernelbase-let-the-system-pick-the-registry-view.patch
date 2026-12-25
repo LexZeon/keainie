@@ -8,7 +8,8 @@ flags together were accepted, and each open took several system calls.
 
 The base finds the right key from the whole path, so the path and the
 flags are now passed as they are. Missing parents are created from the
-same root as the key itself. Both flags together are refused with
+same root as the key itself, with its class name, and a parent that cannot be
+created is reported instead of a missing key. Both flags together are refused with
 ERROR_INVALID_PARAMETER.
 
 tools/nt-answers/wowreg.c, asked on Windows Server 2025 as a 64-bit and
@@ -104,7 +105,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  static HKEY get_perflib_key( HANDLE key )
  {
      static const WCHAR performance_text[] =
-@@ -195,253 +116,68 @@
+@@ -195,253 +116,72 @@
      return key;
  }
  
@@ -122,11 +123,13 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -    UNICODE_STRING str;
 +    OBJECT_ATTRIBUTES attr;
      NTSTATUS status;
--
+ 
 -    if (!root && len > 10 && !wcsnicmp( buffer, L"\\Registry\\", 10 )) i += 10;
 -    if (i < len && buffer[i] == '\\') return STATUS_OBJECT_PATH_INVALID;
 -    while (i < len && buffer[i] != '\\') i++;
--
++    *retkey = NULL;
++    if ((access & KEY_WOW64_32KEY) && (access & KEY_WOW64_64KEY)) return STATUS_INVALID_PARAMETER;
+ 
 -    str.Buffer = name->Buffer;
 -    str.Length = i * sizeof(WCHAR);
 -
@@ -135,7 +138,11 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -
 -    status = open_key( subkey, root, &str, options, access_64, FALSE );
 -    if (status == STATUS_OBJECT_NAME_NOT_FOUND && root && is_wow64_key)
--    {
++    InitializeObjectAttributes( &attr, name, 0, root, NULL );
++    if (options & REG_OPTION_OPEN_LINK) attr.Attributes |= OBJ_OPENLINK;
++    status = NtOpenKeyEx( (HANDLE *)retkey, access, &attr, options );
++    if (status == STATUS_PREDEFINED_HANDLE)
+     {
 -        /* Try to open the shared parent if we can't find the key in the Wow6432Node */
 -        if (!is_classes_wow6432node( root ))
 -            return STATUS_OBJECT_NAME_NOT_FOUND;
@@ -147,7 +154,9 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -            NtClose( root );
 -        else
 -            *subkey = root;
--    }
++        *retkey = get_perflib_key( *retkey );
++        status = STATUS_SUCCESS;
+     }
 -
 -    if (!status)
 -    {
@@ -167,21 +176,31 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -        }
 -    }
 -
--    return status;
--}
--
+     return status;
+ }
+ 
 -static NTSTATUS open_wow6432node_parent( HKEY *retkey, HKEY root, DWORD options, ACCESS_MASK access )
--{
++/* wrapper for NtCreateKey that also creates the missing parents */
++static NTSTATUS create_key( HKEY *retkey, HKEY root, UNICODE_STRING name, ULONG options, ACCESS_MASK access,
++                            const UNICODE_STRING *class, PULONG dispos )
+ {
 -    char buffer[256], *buf_ptr = buffer;
 -    KEY_NAME_INFORMATION *info = (KEY_NAME_INFORMATION *)buffer;
 -    DWORD len = sizeof(buffer);
 -    UNICODE_STRING name;
 -    NTSTATUS status;
--
++    DWORD i, len = name.Length / sizeof(WCHAR);
++    OBJECT_ATTRIBUTES attr;
++    UNICODE_STRING parent = name;
++    NTSTATUS status, failed = 0;
++    HANDLE key;
+ 
 -    /* Obtain the name of the root key */
 -    status = NtQueryKey( root, KeyNameInformation, info, len, &len );
 -    if (status && status != STATUS_BUFFER_OVERFLOW) return status;
--
++    *retkey = NULL;
++    if ((access & KEY_WOW64_32KEY) && (access & KEY_WOW64_64KEY)) return STATUS_INVALID_PARAMETER;
+ 
 -    /* Retry with a dynamically allocated buffer */
 -    while (status == STATUS_BUFFER_OVERFLOW)
 -    {
@@ -191,9 +210,13 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -        info = (KEY_NAME_INFORMATION *)buf_ptr;
 -        status = NtQueryKey( root, KeyNameInformation, info, len, &len );
 -    }
--
++    InitializeObjectAttributes( &attr, &name, 0, root, NULL );
++    if (options & REG_OPTION_OPEN_LINK) attr.Attributes |= OBJ_OPENLINK;
++    status = NtCreateKey( (HANDLE *)retkey, access, &attr, 0, class, options, dispos );
+ 
 -    if (status)
--    {
++    if (status == STATUS_OBJECT_NAME_NOT_FOUND)
+     {
 -        if (buf_ptr != buffer) HeapFree( GetProcessHeap(), 0, buf_ptr );
 -        return status;
 -    }
@@ -209,7 +232,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -        if (root) NtClose( root );
 -        root = *retkey;
 -    }
- 
+-
 -    if (buf_ptr != buffer) HeapFree( GetProcessHeap(), 0, buf_ptr );
 -
 -    return status;
@@ -223,15 +246,10 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -    NTSTATUS status = STATUS_SUCCESS;
 -    BOOL was_wow6432node = TRUE;
 -
-     *retkey = NULL;
-+    if ((access & KEY_WOW64_32KEY) && (access & KEY_WOW64_64KEY)) return STATUS_INVALID_PARAMETER;
- 
+-    *retkey = NULL;
+-
 -    if (!(is_win64 && (access & KEY_WOW64_32KEY)) && !create)
-+    InitializeObjectAttributes( &attr, name, 0, root, NULL );
-+    if (options & REG_OPTION_OPEN_LINK) attr.Attributes |= OBJ_OPENLINK;
-+    status = NtOpenKeyEx( (HANDLE *)retkey, access, &attr, options );
-+    if (status == STATUS_PREDEFINED_HANDLE)
-     {
+-    {
 -        OBJECT_ATTRIBUTES attr;
 -
 -        InitializeObjectAttributes( &attr, name, 0, root, NULL );
@@ -241,14 +259,33 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -        {
 -            *retkey = get_perflib_key( *retkey );
 -            status = STATUS_SUCCESS;
--        }
++        /* every parent is named from the same root as the key itself, so that they all end up in the same view */
++        attr.ObjectName = &parent;
++        attr.Attributes = 0;
++        for (i = root ? 0 : 1; i < len; i++)
++        {
++            if (name.Buffer[i] != '\\' || !i || name.Buffer[i - 1] == '\\') continue;
++            parent.Length = i * sizeof(WCHAR);
++            /* the levels above the ones that can be created are only looked at. The class goes on every new level */
++            status = NtCreateKey( &key, KEY_CREATE_SUB_KEY | (access & (KEY_WOW64_32KEY | KEY_WOW64_64KEY)), &attr,
++                                  0, class, options & REG_OPTION_VOLATILE, NULL );
++            if (!status) NtClose( key );
++            if (!status) failed = 0;
++            else if (!failed && status != STATUS_OBJECT_NAME_NOT_FOUND) failed = status;
+         }
 -        return status;
--    }
--
++        attr.ObjectName = &name;
++        if (options & REG_OPTION_OPEN_LINK) attr.Attributes |= OBJ_OPENLINK;
++        status = NtCreateKey( (HANDLE *)retkey, access, &attr, 0, class, options, dispos );
++        /* what kept a parent from being made */
++        if (status == STATUS_OBJECT_NAME_NOT_FOUND && failed) status = failed;
+     }
+ 
 -    if (root && (access & KEY_WOW64_32KEY) && !is_wow6432node( name ))
 -        status = open_wow6432node_parent( &subkey_root, root, options, access );
 -    else if (root && is_wow64 && !(access & KEY_WOW64_64KEY) && !is_wow6432node( name ))
--    {
++    if (status == STATUS_PREDEFINED_HANDLE)
+     {
 -        subkey_root = open_wow6432node( root );
 -        if (!is_classes_wow6432node( subkey_root ) && subkey_root != root)
 -        {
@@ -308,69 +345,41 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -
 -        name->Buffer += i;
 -        name->Length -= i * sizeof(WCHAR);
-+        *retkey = get_perflib_key( *retkey );
-+        status = STATUS_SUCCESS;
-     }
+-    }
 -
-     return status;
- }
- 
+-    return status;
+-}
+-
 -/* wrapper for NtCreateKey that creates the key recursively if necessary */
-+/* wrapper for NtCreateKey that also creates the missing parents */
- static NTSTATUS create_key( HKEY *retkey, HKEY root, UNICODE_STRING name, ULONG options, ACCESS_MASK access,
-                             const UNICODE_STRING *class, PULONG dispos )
- {
+-static NTSTATUS create_key( HKEY *retkey, HKEY root, UNICODE_STRING name, ULONG options, ACCESS_MASK access,
+-                            const UNICODE_STRING *class, PULONG dispos )
+-{
 -    NTSTATUS status = STATUS_OBJECT_NAME_NOT_FOUND;
 -    HKEY subkey, subkey_root = root;
-+    DWORD i, len = name.Length / sizeof(WCHAR);
-+    OBJECT_ATTRIBUTES attr;
-+    UNICODE_STRING parent = name;
-+    NTSTATUS status;
-+    HANDLE key;
- 
-     *retkey = NULL;
-+    if ((access & KEY_WOW64_32KEY) && (access & KEY_WOW64_64KEY)) return STATUS_INVALID_PARAMETER;
- 
+-
+-    *retkey = NULL;
+-
 -    if (!(is_win64 && (access & KEY_WOW64_32KEY)))
 -    {
 -        OBJECT_ATTRIBUTES attr;
-+    InitializeObjectAttributes( &attr, &name, 0, root, NULL );
-+    if (options & REG_OPTION_OPEN_LINK) attr.Attributes |= OBJ_OPENLINK;
-+    status = NtCreateKey( (HANDLE *)retkey, access, &attr, 0, class, options, dispos );
- 
+-
 -        InitializeObjectAttributes( &attr, &name, 0, root, NULL );
 -        if (options & REG_OPTION_OPEN_LINK) attr.Attributes |= OBJ_OPENLINK;
 -
 -        status = NtCreateKey( (HANDLE *)retkey, access, &attr, 0, class, options, dispos );
 -        if (status == STATUS_PREDEFINED_HANDLE)
-+    if (status == STATUS_OBJECT_NAME_NOT_FOUND)
-+    {
-+        /* every parent is named from the same root as the key itself, so that they all end up in the same view */
-+        attr.ObjectName = &parent;
-+        attr.Attributes = 0;
-+        for (i = root ? 0 : 1; i < len; i++)
-         {
+-        {
 -            *retkey = get_perflib_key( *retkey );
 -            status = STATUS_SUCCESS;
-+            if (name.Buffer[i] != '\\' || !i || name.Buffer[i - 1] == '\\') continue;
-+            parent.Length = i * sizeof(WCHAR);
-+            /* the levels above the ones that can be created are only looked at */
-+            status = NtCreateKey( &key, KEY_CREATE_SUB_KEY | (access & (KEY_WOW64_32KEY | KEY_WOW64_64KEY)), &attr,
-+                                  0, NULL, options & REG_OPTION_VOLATILE, NULL );
-+            if (!status) NtClose( key );
-         }
+-        }
 -
 -        if (!status || status != STATUS_OBJECT_NAME_NOT_FOUND)
 -            return status;
-+        attr.ObjectName = &name;
-+        if (options & REG_OPTION_OPEN_LINK) attr.Attributes |= OBJ_OPENLINK;
-+        status = NtCreateKey( (HANDLE *)retkey, access, &attr, 0, class, options, dispos );
-     }
- 
+-    }
+-
 -    status = open_key( &subkey_root, root, &name, options & REG_OPTION_OPEN_LINK, access, TRUE );
 -    if (!status && (options & REG_OPTION_CREATE_LINK))
-+    if (status == STATUS_PREDEFINED_HANDLE)
-     {
+-    {
 -        NtClose( subkey_root );
 -        status = STATUS_OBJECT_NAME_COLLISION;
 -    }
@@ -396,7 +405,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      return status;
  }
  
-@@ -662,7 +398,7 @@
+@@ -662,7 +402,7 @@
      if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
  
      RtlInitUnicodeString( &nameW, name );
@@ -405,7 +414,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -713,7 +449,7 @@
+@@ -713,7 +453,7 @@
                                                   &nameA, FALSE )))
      {
          UNICODE_STRING nameW = NtCurrentTeb()->StaticUnicodeString;

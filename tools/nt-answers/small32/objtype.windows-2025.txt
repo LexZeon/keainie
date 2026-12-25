@@ -1,0 +1,63 @@
+OT/section 00000000 Section length=14 maximum=16 name_at=96 zero=1 need=112
+OT/size_section_0 C0000004 need=70 touched=0
+OT/size_section_1 C0000004 need=70 touched=0
+OT/size_section_15 C0000004 need=70 touched=0
+OT/size_section_16 C0000004 need=70 touched=0
+OT/size_section_96 C0000004 need=70 touched=0
+OT/size_section_104 C0000004 need=70 touched=0
+OT/size_section_112 00000000 need=70 touched=1
+OT/size_section_119 00000000 need=70 touched=1
+OT/size_section_120 00000000 need=70 touched=1
+OT/no_need 00000000
+OT/null C0000004 need=70
+OT/bad_buffer C0000005
+OT/misaligned_1 00000000
+OT/misaligned_4 00000000
+OT/section_no_access 00000000 Section length=14 maximum=16 name_at=96 zero=1 need=112
+OT/event 00000000 Event length=10 maximum=12 name_at=96 zero=1 need=108
+OT/mutex 00000000 Mutant length=12 maximum=14 name_at=96 zero=1 need=110
+OT/semaphore 00000000 Semaphore length=18 maximum=20 name_at=96 zero=1 need=116
+OT/timer 00000000 Timer length=10 maximum=12 name_at=96 zero=1 need=108
+OT/completion 00000000 IoCompletion length=24 maximum=26 name_at=96 zero=1 need=122
+OT/file 00000000 File length=8 maximum=10 name_at=96 zero=1 need=106
+OT/folder 00000000 File length=8 maximum=10 name_at=96 zero=1 need=106
+OT/nul 00000000 File length=8 maximum=10 name_at=96 zero=1 need=106
+OT/pipe 00000000 File length=8 maximum=10 name_at=96 zero=1 need=106
+OT/pipe_write 00000000 File length=8 maximum=10 name_at=96 zero=1 need=106
+OT/socket 00000000 File length=8 maximum=10 name_at=96 zero=1 need=106
+OT/key 00000000 Key length=6 maximum=8 name_at=96 zero=1 need=104
+OT/token 00000000 Token length=10 maximum=12 name_at=96 zero=1 need=108
+OT/process 00000000 Process length=14 maximum=16 name_at=96 zero=1 need=112
+OT/thread 00000000 Thread length=12 maximum=14 name_at=96 zero=1 need=110
+OT/job 00000000 Job length=6 maximum=8 name_at=96 zero=1 need=104
+OT/desktop 00000000 Desktop length=14 maximum=16 name_at=96 zero=1 need=112
+OT/winstation 00000000 WindowStation length=26 maximum=28 name_at=96 zero=1 need=124
+OT/this_process 00000000 Process length=14 maximum=16 name_at=96 zero=1 need=112
+OT/this_thread 00000000 Thread length=12 maximum=14 name_at=96 zero=1 need=110
+OT/null C0000008 need=554D
+OT/bad C0000008 need=554D
+OT/minus_4 C0000008 need=554D
+OT/machines_20 00000000 need=C 78664 1A014C 0 CCCCCCCC CCCCCCCC CCCCCCCC CCCCCCCC CCCCCCCC
+OT/machines_40 00000000 need=C 78664 1A014C 0 CCCCCCCC CCCCCCCC CCCCCCCC CCCCCCCC CCCCCCCC
+OT/machines_0 C0000023 need=C
+OT/machines_4 C0000023 need=C
+OT/machines_8 C0000023 need=C
+OT/machines_c 00000000 need=C
+OT/machines_10 00000000 need=C
+OT/machines_14 00000000 need=C
+OT/machines_null_process 00000000 need=C 78664 12014C 0 CCCCCCCC CCCCCCCC CCCCCCCC CCCCCCCC CCCCCCCC
+OT/machines_bad_process C0000008
+OT/machines_short_in 00000000
+OT/machines_no_in C000000D
+OT/machines_no_need 00000000
+OT/wow2 1 14c 8664
+OT/attributes_8664 00000000 3
+OT/guest_8664 00000000 0
+OT/attributes_14c 00000000 5
+OT/guest_14c 00000000 1
+OT/attributes_aa64 00000000 0
+OT/guest_aa64 00000000 0
+OT/attributes_1c4 00000000 0
+OT/guest_1c4 00000000 0
+OT/attributes_1234 00000000 0
+OT/guest_1234 00000000 0

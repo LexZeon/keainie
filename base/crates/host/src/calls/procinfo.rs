@@ -270,13 +270,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let float = wow::take(&given, context, &mut flags);
             head[..2].copy_from_slice(&flags.to_le_bytes());
             if let Some(float) = &float {
-                now[wow::AREA_FLOAT..wow::AREA_FLOAT + 512].copy_from_slice(&float.state);
+                now[wow::AREA_FLOAT..wow::AREA_FLOAT + 512].copy_from_slice(float);
             }
             if !self.memory.write(area, &now) {
                 return Err(Status::ACCESS_VIOLATION);
             }
-            if let Some(float) = float {
-                crate::wow::float_on_return(crate::suspend::call_at(), float.whole);
+            if float.is_some() {
+                crate::wow::float_on_return(crate::suspend::call_at());
             }
             Ok(())
         };

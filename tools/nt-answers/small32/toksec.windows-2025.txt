@@ -1,0 +1,36 @@
+TS/process	00000000 control=8810 size=48 count=1 type=11 flags=0 mask=3 level=3000
+TS/thread	00000000 control=8810 size=48 count=1 type=11 flags=0 mask=3 level=3000
+TS/token	00000000 control=8810 size=48 count=1 type=11 flags=0 mask=1 level=3000
+TS/token_copy	00000000 control=8810 size=48 count=1 type=11 flags=0 mask=1 level=3000
+TS/new_thread	00000000 control=8810 size=48 count=1 type=11 flags=0 mask=3 level=3000
+TS/set_token	00000000
+TS/token_after	00000000 control=8010 size=48 count=1 type=11 flags=0 mask=7 level=3000
+TS/token_other	00000000 control=8810 size=48 count=1 type=11 flags=0 mask=1 level=3000
+TS/set_token_low	00000000
+TS/token_low	00000000 control=8010 size=48 count=1 type=11 flags=0 mask=1 level=1000
+TS/set_token_up	c0000446
+TS/token_up	00000000 control=8010 size=48 count=1 type=11 flags=0 mask=1 level=1000
+TS/set_process	00000000
+TS/process_after	00000000 control=8010 size=48 count=1 type=11 flags=0 mask=7 level=3000
+TS/set_thread	00000000
+TS/thread_after	00000000 control=8010 size=48 count=1 type=11 flags=0 mask=7 level=3000
+TS/set_no_right	c0000022
+TS/set_nothing	c0000005
+TS/no_right	c0000022
+TS/bytes_17_8	00000000 need=8 e703000000000000
+TS/bytes_21_1	00000000 need=1 00
+TS/bytes_27_4	00000000 need=4 03000000
+TS/bytes_30_8	00000000 need=4 00000000cccccccc
+TS/bytes_31_8	00000000 need=4 00000000cccccccc
+TS/bytes_32_4	00000000 need=4 00000000
+TS/bytes_33_16	00000000 need=10 01000000000000000000000000000000
+TS/bytes_34_16	00000000 need=10 01000000000000000000000000000000
+TS/bytes_37_24	00000000 need=4 00000000cccccccccccccccccccccccccccccccccccccccc
+TS/bytes_41_8	00000000 need=4 00000000cccccccc
+TS/bytes_43_16	00000000 need=10 01000000000000000000000000000000
+TS/bytes_44_16	00000000 need=8 0000000000cccccccccccccccccccccc
+TS/elevation	00000000
+TS/linked	c0000004 need=4
+TS/removed_before	00000000 count=0 luid=0 attributes=0 need=16
+TS/identify	1 as_self=00000000 not=c00000a5
+TS/anonymous	1 as_self=c00000a6 not=c00000a6

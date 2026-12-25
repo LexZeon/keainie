@@ -1,0 +1,106 @@
+PG/live_0	c0000004 need=5555 wrote=0 exit=cccccccc priority=-3689348814741910324 peb=1
+PG/live_1	c0000004 need=5555 wrote=0
+PG/live_2	00000000 need=30 wrote=1
+PG/live_3	c0000004 need=5555 wrote=0 now=1 peak=1
+PG/live_4	00000000 need=20 wrote=1 exit=0
+PG/live_7	c0000004 need=fffffffc wrote=0
+PG/live_12	00000000 need=4 wrote=1 2
+PG/live_18	00000000 need=2 wrote=1 00 05
+PG/live_20	00000000 need=4 wrote=1 some=1
+PG/live_21	c0000003 need=5555 wrote=0
+PG/live_22	00000000 need=4 wrote=1 0
+PG/live_24	00000000 need=4 wrote=1 2
+PG/live_26	c0000004 need=5555 wrote=0
+PG/live_28	00000000 need=4 wrote=1
+PG/live_29	00000000 need=4 wrote=1 0
+PG/live_30	c0000004 need=fffffffc wrote=0
+PG/live_31	00000000 need=4 wrote=1 1
+PG/live_33	00000000 need=4 wrote=1 1
+PG/live_34	00000000 need=4 wrote=1
+PG/live_36	00000000 need=4 wrote=1
+PG/live_37	c0000004 need=fffffff0 wrote=0
+PG/live_38	00000000 need=10 wrote=1 some=1 current=0
+PG/live_39	00000000 need=4 wrote=1 2
+PG/live_43	00000000 need=42 wrote=1
+PG/live_27	00000000 need=6c wrote=1
+PG/live_50	c0000004 need=3e wrote=0
+PG/live_52	c00000bb need=5555 wrote=0
+PG/live_60	00000000 need=50 wrote=1
+PG/live_61	00000000 need=1 wrote=1
+PG/live_64	c0000004 need=12c wrote=1
+PG/live_75	c0000003 need=5555 wrote=0
+PG/live_77	00000000 need=c wrote=1
+PG/live_cycles	1 0 some=1
+PG/live_memory	1 0 now=1 private=1 peak=1 faults=1
+PG/live_handles	1 0 some=1
+PG/live_io	1 0
+PG/live_times	1 0
+PG/live_exit	1 0 103
+PG/live_priority	4000 0
+PG/live_set_priority	1 0 now=4000
+PG/live_set_idle	1 0 now=40
+PG/live_set_normal	1 0 now=20
+PG/live_path	1 0 some=1
+PG/live_wow64	1 0 1
+PG/live_id	1 0
+PG/live_session	1 0
+PG/live_throttle	1 0
+PG/live_memory_priority	1 0
+PG/live_read	1 0 16
+PG/live_virtual	28 0
+PG/live_duplicate	1 0
+PG/live_end	1 0
+PG/gone_0	c0000004 need=5555 wrote=0 exit=cccccccc priority=-3689348814741910324 peb=1
+PG/gone_1	c0000004 need=5555 wrote=0
+PG/gone_2	00000000 need=30 wrote=1
+PG/gone_3	c0000004 need=5555 wrote=0 now=1 peak=1
+PG/gone_4	00000000 need=20 wrote=1 exit=1
+PG/gone_7	c0000004 need=fffffffc wrote=0
+PG/gone_12	00000000 need=4 wrote=1 2
+PG/gone_18	00000000 need=2 wrote=1 00 05
+PG/gone_20	00000000 need=4 wrote=1 some=0
+PG/gone_21	c0000003 need=5555 wrote=0
+PG/gone_22	00000000 need=4 wrote=1 0
+PG/gone_24	00000000 need=4 wrote=1 2
+PG/gone_26	c0000004 need=5555 wrote=0
+PG/gone_28	00000000 need=4 wrote=1
+PG/gone_29	00000000 need=4 wrote=1 0
+PG/gone_30	c0000004 need=fffffffc wrote=0
+PG/gone_31	c0000003 need=5555 wrote=0 cccccccc
+PG/gone_33	00000000 need=4 wrote=1 1
+PG/gone_34	00000000 need=4 wrote=1
+PG/gone_36	00000000 need=4 wrote=1
+PG/gone_37	c0000004 need=fffffff0 wrote=0
+PG/gone_38	00000000 need=10 wrote=1 some=1 current=0
+PG/gone_39	00000000 need=4 wrote=1 2
+PG/gone_43	c0000001 need=554d wrote=0
+PG/gone_27	00000000 need=6c wrote=1
+PG/gone_50	c000010a need=5555 wrote=0
+PG/gone_52	c00000bb need=5555 wrote=0
+PG/gone_60	c000010a need=554d wrote=0
+PG/gone_61	00000000 need=1 wrote=1
+PG/gone_64	c0000004 need=e6 wrote=1
+PG/gone_75	c0000003 need=5555 wrote=0
+PG/gone_77	00000000 need=c wrote=1
+PG/gone_cycles	1 0 some=1
+PG/gone_memory	1 0 now=1 private=1 peak=1 faults=1
+PG/gone_handles	1 0 some=0
+PG/gone_io	1 0
+PG/gone_times	1 0
+PG/gone_exit	1 0 4d
+PG/gone_priority	4000 0
+PG/gone_set_priority	1 0 now=4000
+PG/gone_set_idle	1 0 now=40
+PG/gone_set_normal	1 0 now=20
+PG/gone_path	0 31 some=0
+PG/gone_wow64	1 0 1
+PG/gone_id	1 0
+PG/gone_session	1 0
+PG/gone_throttle	1 0
+PG/gone_memory_priority	0 5
+PG/gone_read	0 299 0
+PG/gone_virtual	0 5
+PG/gone_duplicate	0 5
+PG/gone_end	0 5
+PG/limited_cycles	1 0
+PG/none_cycles	0 5

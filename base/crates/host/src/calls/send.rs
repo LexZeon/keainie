@@ -640,9 +640,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let me = Self::thread_id();
         // 答案回来放进自己的队列（[`Calls::reply`]）：没有就建好
         self.with_own_queue(|_| ());
+        let refused = std::cell::Cell::new(false);
         let one = |full: u32| -> bool {
             let Some(owner) = self.windows.with(u64::from(full), |w| w.thread) else { return false };
             if owner != me {
+                // 发的人不等，指着的内容留不住
+                if hwnd != HWND_BROADCAST && base_nt::remote::refuses_notify(message, lparam) {
+                    refused.set(true);
+                    return false;
+                }
                 return self.drop_off(owner, &Arc::new(self.letter(full, message, wparam, lparam, ansi, how, me)));
             }
             let result = self.call_procedure(full, message, wparam, lparam, &[], ansi).map_or(0, |(result, _)| result);
@@ -660,7 +666,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.windows.full(hwnd).is_some_and(one)
         };
         if !done {
-            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+            let refused = refused.get();
+            self.set_last_error(if refused {
+                super::abroad::ERROR_MESSAGE_SYNC_ONLY
+            } else {
+                ERROR_INVALID_WINDOW_HANDLE
+            });
         }
         Status(done.into())
     }

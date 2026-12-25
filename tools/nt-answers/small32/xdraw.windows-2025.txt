@@ -1,0 +1,30 @@
+XG/get	dc=1 e0 mine=1 box=2 0,0,200,120 origin=0,0 first=030201
+XG/fill	1 e0 mine=140ac8,030201 his=140ac8,030201
+XG/invert	mine=fcfdfe,ebf537 his=fcfdfe,ebf537
+XG/blt	1 e0 his=302010,f72010,030201
+XG/his_paint	mine=070809,070809
+XG/read_back	1 e0 090807 010203
+XG/release	1 e0
+XG/after_release	his=070809,140ac8
+XG/window_dc	dc=1 e0 mine=1 box=2 0,0,200,120 origin=0,0 first=070809
+XG/dcx_window	dc=1 e0 mine=1 box=2 0,0,200,120 origin=0,0 first=070809
+XG/dcx_0	dc=1 e0 mine=1 box=2 0,0,200,120 origin=0,0 first=070809
+XG/dcx_region	dc=1 e0 mine=1 box=1 0,0,0,0 origin=0,0 first=ffffffff
+XG/inside	dc=1 e0 mine=1 box=2 0,0,60,60 origin=0,0 first=060504
+XG/inside_fill	his=140ac8,060504
+XG/clipping	dc=1 e0 mine=1 box=3 0,0,200,120 origin=0,0 first=030201
+XG/clipping_fill	his=140ac8 child=060504
+XG/hidden	dc=1 e0 mine=1 box=1 0,0,0,0 origin=0,0 first=ffffffff
+XG/begin_paint	1 e0 erase=0 rc=0,0,100,60
+XG/end_paint	1 e0
+XG/before_move	dc=1 e0 mine=1 box=2 0,0,100,60 origin=0,0 first=030201
+XG/after_move	dc=1 e0 mine=1 box=2 0,0,150,90 origin=0,0 first=030201
+XG/moved_fill	his=140ac8,140ac8
+XG/after_destroy	dc=1 e0 mine=0 box=0 -9,-9,-9,-9 origin=300,300 first=ffffffff
+XG/destroyed_fill	0 e1400
+XG/destroyed_release	0 e0
+XG/get_destroyed	0 e1400
+XG/window_dc_destroyed	0 e1400
+XG/two	same=0 b=140ac8
+XG/release_wrong	1 e0
+XG/painted	more=1

@@ -101,6 +101,8 @@ pub struct Thread {
 struct Stop {
     saved: Option<Box<[u8; crate::context::SIZE]>>,
     wanted: Option<Box<[u8; crate::context::SIZE]>>,
+    /// 还没进 Windows 的线程要从哪起（[`Thread::begin_with`]）
+    first: Option<Box<[u8; crate::context::SIZE]>>,
 }
 
 /// 别的进程里的线程恢复到 0 时要做的事。
@@ -465,7 +467,23 @@ impl Thread {
     }
     /// 别人改了停着的线程的寄存器（SetThreadContext）：恢复时照这一份接着跑
     pub fn want(&self, registers: [u8; crate::context::SIZE]) {
-        self.stop().wanted = Some(Box::new(registers));
+        let mut stop = self.stop();
+        match &mut stop.first {
+            Some(first) => **first = registers,
+            None => stop.wanted = Some(Box::new(registers)),
+        }
+    }
+    /// 新线程要从哪起、带什么参数（宿主在别的线程拿得到它以前叫）：还没跑就取它的寄存器的看见这个，换掉的（[`Thread::want`]）也是换这个
+    pub fn begin_with(&self, registers: [u8; crate::context::SIZE]) {
+        self.stop().first = Some(Box::new(registers));
+    }
+    /// 还没进 Windows 的，它要从哪起；进过了的是 None
+    pub fn first(&self) -> Option<Box<[u8; crate::context::SIZE]>> {
+        self.stop().first.clone()
+    }
+    /// 这就进 Windows：照这个起
+    pub fn begin(&self) -> Option<Box<[u8; crate::context::SIZE]>> {
+        self.stop().first.take()
     }
     /// 挂起着就等到恢复。线程自己开始跑以前叫。
     pub fn wait_until_resumed(&self) {

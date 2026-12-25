@@ -3614,10 +3614,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 窗口调用失败时的错误码写进这条线程 TEB 的 LastErrorValue（[`crate::wine::TEB_LAST_ERROR`]，ADR 0228）：
-    /// Wine 的 win32u 失败时自己写，借来的 user32 大多不再设。不是底座开的线程（没有 TEB）不写
+    /// Wine 的 win32u 失败时自己写，借来的 user32 大多不再设。32 位程序的写进它看的那一份。不是底座开的线程（没有 TEB）不写
     fn set_last_error(&self, code: u32) {
         if let Some(teb) = base_nt::thread::Thread::current().map(|t| t.teb()).filter(|&teb| teb != 0) {
-            self.memory.write(teb + crate::wine::TEB_LAST_ERROR, &code.to_le_bytes());
+            let at = if base_nt::wow::is_on() {
+                teb + base_nt::wow::TEB_AFTER + base_nt::wow::teb32::LAST_ERROR
+            } else {
+                teb + crate::wine::TEB_LAST_ERROR
+            };
+            self.memory.write(at, &code.to_le_bytes());
         } else {
             abroad::keep_error(code);
         }
@@ -9178,7 +9183,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let result = thread.wait_stopped(std::time::Duration::from_secs(2)).map(|(at, registers)| match at {
             Where::Program => f(at, &registers),
-            Where::Call => f(at, &self.call_registers(thread.call_at())),
+            // 刚建好、还没进 Windows 的：它要从哪起、带什么参数
+            Where::Call => {
+                f(at, &thread.first().map_or_else(|| self.call_registers(thread.call_at()), |registers| *registers))
+            }
         });
         thread.resume();
         result.ok_or(Status::UNSUCCESSFUL)

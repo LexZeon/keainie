@@ -1,0 +1,75 @@
+Bits/float_kept	1000 2000 3000 4000 5000 6000 7000 8000 9000 a000 b000 c000 d000 e000 f000 10000 cw=37f mxcsr=1f80
+Bits/float_changed	1100 5500 3101 5501 5102 5502 7103 5503 9104 5504 b105 5505 d106 5506 f107 5507 cw=37f mxcsr=1fa0
+Bits/float_old_layout	1000 2000 3000 4000 5000 6000 7000 8000 9000 a000 b000 c000 d000 e000 f000 10000 cw=37f mxcsr=1f80
+Bits/float_old_only	0 0 0 0 0 0 0 0 0 0 0 0 d000 e000 f000 10000 cw=37f mxcsr=1f80
+Bits/divide_zero	c0000094
+Bits/divide_overflow	c0000095
+Bits/divide_zero_negative	c0000094
+Bits/divide_overflow_negative	c0000094
+Bits/fresh_registers	1 entry=1 argument=1234 stack=1 pc=1
+Bits/fresh_changed	1 ran=2 given=4321 exit=8
+Bits/many_threads	9000
+Bits/mapped_bitmap	1 size=1 same=1 offset=10000 pixel=563412 view=123456,90807
+Bits/file_packets	4000 early=0
+Bits/thread_measure_got	w=11 1 1 2 3 4 55667788
+Bits/other_measure	5 beef 4d 58 55667788
+Bits/thread_draw_got	w=12 4 1 2 3 4 1 dc=1234 5,6,7,8 99
+Bits/other_draw	6 beef
+Bits/thread_compare_got	w=13 2 1 1 2 33 4 55 409
+Bits/other_compare	-1 beef
+Bits/thread_delete_got	w=14 2 1 2 1 33
+Bits/other_delete	7 beef
+Bits/thread_minmax_got	1,3 7,10
+Bits/other_minmax	8 beef 321
+Bits/thread_pos_got	1 after=ffffffff 1,2 3,4 10
+Bits/other_pos	9 beef 99
+Bits/thread_calc_got	1 1,2 7 12 pos=99,4 10
+Bits/other_calc	0 beef 4 55
+Bits/thread_calc_got	0 1,2,3,4
+Bits/other_calc_rect	0 beef 6
+Bits/thread_style_got	w=65520 12 34
+Bits/other_style	11 beef 777
+Bits/thread_copy_got	42 6 hello
+Bits/other_copy	10 beef
+Bits/thread_copy_got	43 0 没有
+Bits/other_copy_empty	10 beef
+Bits/thread_text_got	wide words
+Bits/other_text	1 beef
+Bits/other_get_text	10 beef wide words
+Bits/thread_measure_got	w=15 1 1 2 3 58 55667788
+Bits/other_timeout	1 beef out=5 4d
+Bits/other_notify	0 487
+Bits/other_late	0 5b4 3
+Bits/other_late	after 3
+Bits/process_measure_got	w=11 1 1 2 3 4 55667788
+Bits/sent_measure	5 beef 4d 58 55667788
+Bits/process_draw_got	w=12 4 1 2 3 4 1 dc=1234 5,6,7,8 99
+Bits/sent_draw	6 beef
+Bits/process_compare_got	w=13 2 1 1 2 33 4 55 409
+Bits/sent_compare	-1 beef
+Bits/process_delete_got	w=14 2 1 2 1 33
+Bits/sent_delete	7 beef
+Bits/process_minmax_got	1,3 7,10
+Bits/sent_minmax	8 beef 321
+Bits/process_pos_got	1 after=ffffffff 1,2 3,4 10
+Bits/sent_pos	9 beef 99
+Bits/process_calc_got	1 1,2 7 12 pos=99,4 10
+Bits/sent_calc	0 beef 4 55
+Bits/process_calc_got	0 1,2,3,4
+Bits/sent_calc_rect	0 beef 6
+Bits/process_style_got	w=65520 12 34
+Bits/sent_style	11 beef 777
+Bits/process_copy_got	42 6 hello
+Bits/sent_copy	10 beef
+Bits/process_copy_got	43 0 没有
+Bits/sent_copy_empty	10 beef
+Bits/process_text_got	wide words
+Bits/sent_text	1 beef
+Bits/sent_get_text	10 beef wide words
+Bits/process_measure_got	w=15 1 1 2 3 58 55667788
+Bits/sent_timeout	1 beef out=5 4d
+Bits/sent_notify	0 487
+Bits/sent_late	0 5b4 3
+Bits/sent_late	after 3
+Bits/process_child	0
+Bits/end	ok

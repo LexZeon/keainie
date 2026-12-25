@@ -209,8 +209,14 @@ pub fn carries_pointers(message: u32) -> bool {
         | 0x22D..=0x22F | 0x24D | 0x281 | 0x283 | 0x288 | 0x2E0..=0x2E5 | 0x2FA | 0x309 | 0x30B..=0x30C | 0x314 | 0x33F)
 }
 
-/// 同上，SendNotifyMessage 不收的（xctl.c 的 `notify_sync_only`）：比投递的少，别的空指针发得出去
-pub fn refuses_notify(message: u32) -> bool {
+/// 同上，发了不等的（SendNotifyMessage、SendMessageCallback）不收的：真给了指针的都不收（文档「SendNotifyMessageW」，
+/// bits.c 的 `other_notify`、`sent_notify`），空指针的见 [`refuses_empty_notify`]
+pub fn refuses_notify(message: u32, lparam: u64) -> bool {
+    refuses_empty_notify(message) || lparam != 0 && carries_pointers(message)
+}
+
+/// 给的是空指针也不收的（xctl.c 的 `notify_sync_only`）：比投递的少
+fn refuses_empty_notify(message: u32) -> bool {
     matches!(message,
         0x01 | 0x0C..=0x0E | 0x14 | 0x1A..=0x1B | 0x27 | 0x31 | 0x59 | 0x85 | 0x87 | 0x90 | 0xB0 | 0xB2 | 0xC2 | 0xCB | 0xE3 | 0x108
         | 0x10A | 0x110 | 0x132..=0x138 | 0x140 | 0x143 | 0x149..=0x14A | 0x14C..=0x14D | 0x152 | 0x158 | 0x180..=0x181 | 0x18A
@@ -894,7 +900,9 @@ mod tests {
         // 真 Windows 上投递给别的窗口时先出别的错的不算
         let other = list("post_fails");
         assert_eq!(ours(&|m| carries_pointers(m) && !other.contains(&m)), list("post_sync_only"));
-        assert_eq!(ours(&refuses_notify), list("notify_sync_only"));
+        assert_eq!(ours(&|m| refuses_notify(m, 0)), list("notify_sync_only"));
+        // WM_MEASUREITEM 真给了指针的（bits.c），不是系统消息的照数交
+        assert_eq!([(0x2C, 0), (0x2C, 8), (0x400, 8)].map(|(m, at)| refuses_notify(m, at)), [false, true, false]);
         let mut sizes = 0;
         // WM_NCCALCSIZE 这样要给得像样才送的（`shape_lost`），大小另外问的（xmsg.c 的 `wparam_83_0`）
         for m in (0..0x400).filter(|m| !lost.contains(m)) {

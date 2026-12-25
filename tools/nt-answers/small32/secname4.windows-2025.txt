@@ -1,0 +1,25 @@
+section q4-section 40 C0000035 handle=zero
+timer q4-section 40 C0000024 handle=zero
+section q4-section c0 C0000022 handle=zero
+timer q4-section c0 C0000024 handle=zero
+section q4-event c0 C0000024 handle=zero
+timer q4-event c0 C0000024 handle=zero
+section q4-timer 40 C0000024 handle=zero
+timer q4-timer 40 C0000035 handle=zero
+section q4-timer c0 C0000024 handle=zero
+timer q4-timer c0 C0000022 handle=zero
+section bad_protect C0000045 handle=zero
+mapping 0 err=5
+waitable 0 err=5
+dup bad_pointer C0000005 alive=0
+dup no_pointer 00000000 alive=1
+dup only_close 00000000 alive=0 handle=zero
+dup only_close_access 00000000 alive=0
+dup strange_options 00000000 alive=1
+dup strange_attributes C000000D alive=0
+dup protected 00000000 alive=1 handle=other
+dup pseudo_strange C0000022
+dup pseudo_bad_target C0000008 thread=1
+dup source_no_right C0000022 alive=1
+over set18 00000000 set21 C0000004 set21_16 C0000004
+over query18 00000000 3 query21 C0000003 other

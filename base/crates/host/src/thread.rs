@@ -759,19 +759,24 @@ impl<'p> Thread<'p> {
         }
     }
 
+    /// 这条线程照 Wine 的 unix 侧开始时的 CONTEXT：从 `start`（`RtlUserThreadStart`）开始，交给它 `entry` 和 `argument` 两个参数
+    pub fn first_context(&self, start: u64, entry: u64, argument: u64) -> Context {
+        Context(context::first(start, entry, argument, self.top(), segments()))
+    }
+
     /// 新开的线程：照 [`Thread::start_in_ntdll`] 进 Windows，线程结束自己（`NtTerminateThread`）时回到这里。
-    pub fn run_until_exit(&self, init: u64, start: u64, entry: u64, argument: u64) {
+    pub fn run_until_exit(&self, init: u64, context: Context) {
         struct Job<'a, 'p> {
             thread: &'a Thread<'p>,
-            at: [u64; 4],
+            init: u64,
+            context: Context,
         }
         extern "C" fn run(job: *mut c_void) {
             // 安全：下面传进来的就是它，在 keainie_base_run_thread 回来以前一直在
             let job = unsafe { &*job.cast::<Job>() };
-            let [init, start, entry, argument] = job.at;
-            job.thread.start_in_ntdll(init, start, entry, argument)
+            job.thread.start_in_ntdll(job.init, &job.context)
         }
-        let job = Job { thread: self, at: [init, start, entry, argument] };
+        let job = Job { thread: self, init, context };
         // 安全：exit_point 是这条线程自己的；run 不返回，只会被 keainie_base_leave_thread 带回来
         unsafe { keainie_base_run_thread(run, (&raw const job).cast_mut().cast(), self.exit_point.as_ptr()) };
         self.exit_point.set(0);
@@ -1271,10 +1276,10 @@ impl<'p> Thread<'p> {
 
     /// 照 Wine 的 unix 侧，从 ntdll.dll 的 `init`（`LdrInitializeThunk`）开始执行这条线程，不再回来（ADR 0162）。
     /// 32 位程序的先叫过 [`Thread::lay_narrow`]。
-    /// 栈顶下面摆一个 CONTEXT：从 `start`（`RtlUserThreadStart`）开始，交给它 `entry` 和 `argument` 两个参数。
+    /// 栈顶下面摆上 `context`（[`Thread::first_context`]），它从那里接着跑。
     ///
     /// 只能在这条线程第一次进 Windows 时用。
-    pub fn start_in_ntdll(&self, init: u64, start: u64, entry: u64, argument: u64) -> ! {
+    pub fn start_in_ntdll(&self, init: u64, context: &Context) -> ! {
         assert!(!self.in_windows.get(), "已经在 Windows 这边了");
         let top = self.top();
         if let Some(narrow) = &self.narrow {
@@ -1282,12 +1287,11 @@ impl<'p> Thread<'p> {
             unsafe { asm!("mov fs, {:x}", in(reg) narrow.selectors.fs, options(nostack, preserves_flags)) };
         }
         let at = context::below(top - 0x28);
-        let context = context::first(start, entry, argument, top, segments());
         // 安全：栈顶下面这一段在刚要来、提交了的栈里，还没有人用
-        unsafe { std::ptr::copy_nonoverlapping(context.as_ptr(), at as *mut u8, context::SIZE) };
+        unsafe { std::ptr::copy_nonoverlapping(context.0.as_ptr(), at as *mut u8, context::SIZE) };
         // 换过去以后 Rust 这边的几层放在 CONTEXT 下面，跳走以后就不要了
         self.windows_stack.set(at - 0x100);
-        self.open_small_stack(at, start);
+        self.open_small_stack(at, context::rip_of(&context.0));
         // 安全：自己的 TEB，按 8 字节对齐
         unsafe { self.teb.base().add(GS_BASE).cast::<u64>().write(gs_base()) };
         // 安全：at 是上面摆好的 CONTEXT；init 是 ntdll.dll 里的函数，这时在 Windows 这边、gs 和栈都换好了
@@ -1375,6 +1379,7 @@ pub fn spawn(process: &'static Process, init: u64, start: u64, new: crate::calls
             new.object.set_teb(thread.teb() as u64);
             // 开它的人一拿到就可能取它的寄存器：在那以前都摆好。还没进 Windows，算停在系统调用里
             thread.lay_narrow(new.entry, new.argument);
+            new.object.begin_with(thread.first_context(start, new.entry, new.argument).0);
             new.object.set_host(crate::times::this_mac_thread());
             crate::suspend::here(&new.object);
             new.object.in_call(1);
@@ -1382,7 +1387,8 @@ pub fn spawn(process: &'static Process, init: u64, start: u64, new: crate::calls
             let _entered = new.object.enter();
             settle_priority(&new.object);
             new.object.wait_until_resumed();
-            thread.run_until_exit(init, start, new.entry, new.argument);
+            let context = new.object.begin().map(|registers| Context(*registers));
+            thread.run_until_exit(init, context.expect("上面摆的，只有这里拿走"));
         })
         .map_err(|_| Status::NO_MEMORY)?;
     teb.recv().unwrap_or(Err(Status::NO_MEMORY))

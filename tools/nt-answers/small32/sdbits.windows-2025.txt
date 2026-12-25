@@ -1,0 +1,62 @@
+plain set=00000000 query=00000000 control=8004 size=1c D:(A;;0x1f0003;;;WD) owner=user group=user
+protected set=00000000 query=00000000 control=9004 size=1c D:P(A;;0x1f0003;;;WD) owner=user group=user
+inherited set=00000000 query=00000000 control=8004 size=1c D:(A;;0x1f0003;;;WD) owner=user group=user
+request set=00000000 query=00000000 control=8004 size=1c D:(A;;0x1f0003;;;WD) owner=user group=user
+request_inherited set=00000000 query=00000000 control=8404 size=1c D:AI(A;;0x1f0003;;;WD) owner=user group=user
+all set=00000000 query=00000000 control=9404 size=1c D:PAI(A;;0x1f0003;;;WD) owner=user group=user
+say_protected set=00000000 query=00000000 control=8004 size=1c D:(A;;0x1f0003;;;WD) owner=user group=user
+say_unprotected set=00000000 query=00000000 control=9004 size=1c D:P(A;;0x1f0003;;;WD) owner=user group=user
+owner_system set=00000000 query=00000000 control=8004 size=5c D:(A;;0x1f0003;;;SY)(A;;0x1f0003;;;user)(A;;0x1f0003;;;logon) owner=S-1-5-18 group=user
+owner_admins set=00000000 query=00000000 control=8004 size=5c D:(A;;0x1f0003;;;SY)(A;;0x1f0003;;;user)(A;;0x1f0003;;;logon) owner=S-1-5-32-544 group=user
+owner_world set=00000000 query=00000000 control=8004 size=5c D:(A;;0x1f0003;;;SY)(A;;0x1f0003;;;user)(A;;0x1f0003;;;logon) owner=S-1-1-0 group=user
+group_system set=00000000 query=00000000 control=8004 size=5c D:(A;;0x1f0003;;;SY)(A;;0x1f0003;;;user)(A;;0x1f0003;;;logon) owner=user group=S-1-5-18
+group_world set=00000000 query=00000000 control=8004 size=5c D:(A;;0x1f0003;;;SY)(A;;0x1f0003;;;user)(A;;0x1f0003;;;logon) owner=user group=S-1-1-0
+no_dacl set=00000000 query=00000000 control=8004 size=0 D:NO_ACCESS_CONTROL owner=user group=user
+no_owner set=C0000079 query=00000000 control=8004 size=5c D:(A;;0x1f0003;;;SY)(A;;0x1f0003;;;user)(A;;0x1f0003;;;logon) owner=user group=user
+no_group set=C0000079 query=00000000 control=8004 size=5c D:(A;;0x1f0003;;;SY)(A;;0x1f0003;;;user)(A;;0x1f0003;;;logon) owner=user group=user
+then_owner set=00000000 query=00000000 control=9004 size=1c D:P(A;;0x1f0003;;;WD) owner=S-1-5-32-544 group=user
+then_plain set=00000000 query=00000000 control=8004 size=1c D:(A;;0x1f0003;;;WD) owner=S-1-5-32-544 group=user
+roomy set=00000000 query=00000000 control=8004 size=100 D:(A;;0x1f0003;;;WD) owner=user group=user
+defaulted set=00000000 query=00000000 control=8004 size=100 D:(A;;0x1f0003;;;WD) owner=user group=user
+roomy_made set=00000000 query=00000000 control=8004 size=100 D:(A;;0x1f0003;;;WD) owner=user group=user
+made D:P(A;;GA;;;WD) err=0 set=00000000 query=00000000 control=9004 size=1c D:P(A;;0x1f0003;;;WD) owner=user group=user
+made D:AI(A;;GA;;;WD) err=0 set=00000000 query=00000000 control=8004 size=1c D:(A;;0x1f0003;;;WD) owner=user group=user
+made D:PARAI(A;;GA;;;WD) err=0 set=00000000 query=00000000 control=9004 size=1c D:P(A;;0x1f0003;;;WD) owner=user group=user
+made O:SYD:(A;;GA;;;WD) err=0 set=00000000 query=00000000 control=8004 size=1c D:(A;;0x1f0003;;;WD) owner=S-1-5-18 group=user
+made O:WDG:WDD:(A;;GA;;;WD) err=0 set=00000000 query=00000000 control=8004 size=1c D:(A;;0x1f0003;;;WD) owner=S-1-1-0 group=S-1-1-0
+made G:SYD:(A;;GA;;;WD) err=0 set=00000000 query=00000000 control=8004 size=1c D:(A;;0x1f0003;;;WD) owner=user group=S-1-5-18
+event D:P(A;OICI;GA;;;WD) set=00000000 query=00000000 control=9004 size=1c D:P(A;OICI;0x1f0003;;;WD) owner=user group=user
+event D:P(A;OICIIO;GA;;;WD)(A;;0xffffff;;;WD) set=00000000 query=00000000 control=9004 size=30 D:P(A;OICIIO;GA;;;WD)(A;;0x1f0003;;;WD) owner=user group=user
+event D:P(A;CI;GR;;;WD) set=00000000 query=00000000 control=9004 size=1c D:P(A;CI;CCRC;;;WD) owner=user group=user
+event D:PARAI(A;;GA;;;WD) set=00000000 query=00000000 control=9404 size=1c D:PAI(A;;0x1f0003;;;WD) owner=user group=user
+event D:NO_ACCESS_CONTROL set=00000000 query=00000000 control=8004 size=0 D:NO_ACCESS_CONTROL owner=user group=user
+key D:P(A;OICI;GA;;;WD) set=00000000 query=00000000 control=9004 size=1c D:P(A;OICI;KA;;;WD) owner=user group=user
+key D:P(A;OICIIO;GA;;;WD)(A;;0xffffff;;;WD) set=00000000 query=00000000 control=9004 size=30 D:P(A;OICIIO;GA;;;WD)(A;;KA;;;WD) owner=user group=user
+key D:P(A;CI;GR;;;WD) set=00000000 query=00000000 control=9004 size=1c D:P(A;CI;KR;;;WD) owner=user group=user
+key D:PARAI(A;;GA;;;WD) set=00000000 query=00000000 control=9404 size=1c D:PAI(A;;KA;;;WD) owner=user group=user
+key D:NO_ACCESS_CONTROL set=00000000 query=00000000 control=8004 size=0 D:NO_ACCESS_CONTROL owner=user group=user
+file D:P(A;OICI;GA;;;WD) set=00000000 query=00000000 control=9004 size=1c D:P(A;OICI;FA;;;WD) owner=user group=user
+file D:P(A;OICIIO;GA;;;WD)(A;;0xffffff;;;WD) set=00000000 query=00000000 control=9004 size=30 D:P(A;OICIIO;GA;;;WD)(A;;FA;;;WD) owner=user group=user
+file D:P(A;CI;GR;;;WD) set=00000000 query=00000000 control=9004 size=1c D:P(A;CI;FR;;;WD) owner=user group=user
+file D:PARAI(A;;GA;;;WD) set=00000000 query=00000000 control=9404 size=1c D:PAI(A;;FA;;;WD) owner=user group=user
+file D:NO_ACCESS_CONTROL set=00000000 query=00000000 control=8004 size=0 D:NO_ACCESS_CONTROL owner=user group=user
+folder D:P(A;OICI;GA;;;WD) set=00000000 query=00000000 control=9004 size=1c D:P(A;OICI;FA;;;WD) owner=user group=user
+folder D:P(A;OICIIO;GA;;;WD)(A;;0xffffff;;;WD) set=00000000 query=00000000 control=9004 size=30 D:P(A;OICIIO;GA;;;WD)(A;;FA;;;WD) owner=user group=user
+folder D:P(A;CI;GR;;;WD) set=00000000 query=00000000 control=9004 size=1c D:P(A;CI;FR;;;WD) owner=user group=user
+folder D:PARAI(A;;GA;;;WD) set=00000000 query=00000000 control=9404 size=1c D:PAI(A;;FA;;;WD) owner=user group=user
+folder D:NO_ACCESS_CONTROL set=00000000 query=00000000 control=8004 size=0 D:NO_ACCESS_CONTROL owner=user group=user
+open_process 200: 2200
+open_thread 200: 200
+open_process 400: 1400
+open_thread 400: 400
+open_process 800: 800
+open_thread 800: 800
+open_process 1000: 1000
+open_thread 1000: 1000
+open_process 2000: 2000
+open_thread 2000: 2000
+only_query asks 400: err=0 1400
+only_query asks 1000: err=0 1000
+only_query asks 1400: err=0 1400
+only_query asks 200: err=0 2200
+only_query asks 2000000: err=0 1fffff

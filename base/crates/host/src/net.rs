@@ -925,7 +925,7 @@ impl Socket {
             let mut head = vec![0; 2 * socket::wide_of(narrow)];
             if memory.read(call.control, &mut head) {
                 let to = socket::buffers(&head, narrow)[0];
-                let control = mac::control(&got.control, to.length as usize);
+                let control = mac::control(&got.control, to.length as usize, narrow);
                 memory.write(to.at, &control.bytes);
                 memory.write(call.control, &control.needed.to_ne_bytes());
                 flags |= if control.cut { socket::MSG_CTRUNC } else { 0 };

@@ -1,0 +1,299 @@
+Net/before_startup	e10093
+Net/extensions	0 n=4
+Net/afd_open	0 type=3
+Net/afd_fresh	102,n=0,0,0,i=16
+Net/afd_listening	102,n=0,0,0,i=16
+Net/afd_accept	0,n=1,80,0,i=28
+Net/afd_connected	0,n=1,44,0,i=28
+Net/afd_accepted	0,n=1,44,0,i=28
+Net/afd_read_nothing	102,n=0,0,0,i=16
+Net/afd_read	0,n=1,1,0,i=28
+Net/afd_hup	0,n=1,48,0,i=28
+Net/afd_read_at_end	102,n=0,0,0,i=16
+Net/afd_data_then_hup	0,n=1,4d,0,i=28
+Net/afd_data_then_hup_read	0,n=1,1,0,i=28
+Net/afd_shut_both	0,n=1,44,0,i=28
+Net/afd_reset	0,n=1,54,0,i=28
+Net/afd_refused	0,n=1,100,c0000236,i=28
+Net/afd_refused_all	0,n=1,100,c0000236,i=28
+Net/afd_closed_socket	c0000024,n=0,0,0,i=99
+Net/afd_close_under	103 wait=0 st=0 n=1 20,0
+Net/afd_cancel	1 wait=0 st=c0000120
+Net/afd_port	103 key=9 same=1 n=28 events=1
+Net/as_file	w=1,4 r=1,4 file
+Net/duplicated	1 recv=3 dup
+Net/duplicated_closed	recv=0
+Net/hostname	e0 some=1
+Net/addrinfo_number	e0 family=2 type=1 proto=0 len=16 next=0
+Net/addrinfo_localhost	e0 23,1,0 2,1,0
+Net/addrinfo_not_number	e11001
+Net/nameinfo	e0 127.0.0.1 80
+Net/opt_SO_RCVBUF	131072,0/4 131072,0/4 131072,0/4
+Net/opt_SO_SNDBUF	131072,0/4 131072,0/4 131072,0/4
+Net/opt_SO_KEEPALIVE	0,0/1 e10042 0,0/1
+Net/opt_SO_LINGER	0,0/4 e10042 0,0/4
+Net/opt_SO_DONTLINGER	1,0/4 e10042 1,0/4
+Net/opt_SO_REUSEADDR	0,0/4 0,0/4 0,0/4
+Net/opt_SO_EXCLUSIVEADDRUSE	0,0/4 0,0/4 0,0/4
+Net/opt_SO_BROADCAST	e10042 0,0/4 e10042
+Net/opt_SO_ERROR	0,0/4 0,0/4 0,0/4
+Net/opt_SO_RCVTIMEO	0,0/4 0,0/4 0,0/4
+Net/opt_SO_SNDTIMEO	0,0/4 0,0/4 0,0/4
+Net/opt_SO_ACCEPTCONN	0,0/4 e10042 0,0/4
+Net/opt_SO_OOBINLINE	0,0/4 e10042 0,0/4
+Net/opt_TCP_NODELAY	0,0/1 e10022 0,0/1
+Net/opt_IP_TTL	128,0/4 128,0/4 128,0/4
+Net/opt_IP_MULTICAST_TTL	e10022 1,0/4 e10022
+Net/opt_IP_MULTICAST_LOOP	e10022 1,0/4 e10022
+Net/opt_IP_DONTFRAGMENT	1,0/4 0,0/4 1,0/4
+Net/opt_IPV6_V6ONLY	1,0/4 1,0/1 1,0/4
+Net/opt_IPV6_UNICAST_HOPS	128,0/4 128,0/4 128,0/4
+Net/opt_IPV6_MULTICAST_HOPS	e10022 1,0/4 e10022
+Net/opt_TCP_KEEPALIVE	7200,0/4 e10022 7200,0/4
+Net/opt_TCP_KEEPINTVL	1,0/4 e10022 1,0/4
+Net/opt_TCP_KEEPCNT	10,0/4 e10022 10,0/4
+Net/set_nodelay	1/1
+Net/set_rcvbuf	100000
+Net/set_sndbuf_0	0
+Net/opt_unknown	e10042 level=e10022
+Net/udp_recv_unbound	e10022
+Net/udp_fresh_select	1w
+Net/udp_send	5
+Net/udp_bound_by_send	1
+Net/udp_select	2rw
+Net/udp_fionread	7
+Net/udp_too_long	e10040 got=3 flags=0 123
+Net/udp_empty	0
+Net/udp_next	2 from=1 len=16
+Net/udp_connect	e0 send=1
+Net/udp_only_peer	1w
+Net/udp_disconnect	e0 send=e10057
+Net/udp_over_close	ok=0,e995,n=0,key=1,st=c0000120
+Net/udp_over_not_peer	ok=0,e234,n=3,key=2,st=80000005
+Net/udp_over_too_long	none,e258 flags=0
+Net/recvmsg	opt=e0 e0 n=5 flags=0 control=20 namelen=16
+Net/recvmsg_control	len=20 level=0 type=19 addr=7f000001 if=1
+Net/recvmsg_cut	e10040 n=3 flags=300 control=20
+Net/udp_send_unconnected	e10057
+Net/udp_listen	e10045
+Net/udp_big	65507
+Net/udp_big_got	65507
+Net/udp_bigger	e10040
+Net/udp_unreachable	e10054 then=e10035
+Net/fresh_fionread	n=0
+Net/fresh	recv=e10057 send=e10057 shut=e10057 select=0 poll=0:0,e0
+Net/select_nothing	e10022
+Net/connect_nonblock	e10035 then=1w again=e10056
+Net/accept	ok=1 len=16 family=2 same_port=1
+Net/peer	len=16 same=1
+Net/nothing_yet	recv=e10035
+Net/ready	2rw poll=1:110,e0
+Net/fionread	5
+Net/peek	3 hel
+Net/recv_part	3
+Net/recv_rest	2
+Net/bad_buffer_nothing	recv=e10035
+Net/bad_buffer	send=e10014
+Net/zero	send=0
+Net/peer_shut	2rw poll=1:12,e0
+Net/peer_shut_recv	recv=0 again=0
+Net/send_after_peer_shut	1
+Net/own_shut	e0 send=e10058 again=e0
+Net/both_shut	2rw poll=1:12,e0
+Net/shut_receive	e0 recv=e10058 send=1
+Net/shut_receive_look	1w poll=1:10,e0
+Net/reset	2rw poll=1:13,e0
+Net/reset_recv	recv=e10054 again=e10054 send=e10054
+Net/reset_so_error	0
+Net/reset_with_data	2rw recv=e10054
+Net/send_to_closed	1 then=e10053 recv=e10053
+Net/refused	e10061
+Net/refused_nonblock	e10035 select=1 1e poll=1:13,e0
+Net/refused_so_error	10061
+Net/refused_so_error_again	10061
+Net/reconnect_after_refused	e0
+Net/connect_connected	e10056
+Net/connect_any	e10049
+Net/connect_port_0	e10049
+Net/event_select	e0
+Net/event_fresh	102
+Net/event_block_again	e10022
+Net/event_connect	e10035
+Net/event_connected	wait=0 e0 events=12 codes=0,0,0,0 after=102
+Net/event_quiet	wait=102 e0 events=0 codes=0,0,0,0 after=102
+Net/event_read	wait=0 e0 events=1 codes=0,0,0,0 after=102
+Net/event_read_kept	102
+Net/event_read_part	2 now=0
+Net/event_read_more	wait=0 e0 events=1 codes=0,0,0,0 after=102
+Net/event_read_rest	2 now=102
+Net/event_would_block	e10035
+Net/event_read_then_close	wait=0 e0 events=21 codes=0,0,0,0 after=102
+Net/event_last	1 now=102
+Net/event_close	wait=102 e0 events=0 codes=0,0,0,0 after=102
+Net/event_refused	wait=0 e0 events=10 codes=0,0,10061,0 after=102
+Net/event_accept	8
+Net/event_inherited	wait=0 1 recv=1 then=e10035
+Net/event_late	wait=0 e0 events=3 codes=0,0,0,0 after=102
+Net/event_off	recv=1 then=e10035
+Net/over_pending	e997 st=103 none=none,e258
+Net/over_done	ok=1,e0,n=5,key=5,st=0 data=hello
+Net/over_result	1 n=5 flags=0
+Net/over_at_once	e0 n=6 ok=1,e0,n=6,key=5,st=0 data=abc,def
+Net/over_zero	e997 none=none,e258
+Net/over_zero_done	ok=1,e0,n=0,key=5,st=0 left=2
+Net/cancel_other	0 e1168
+Net/cancel	1 ok=0,e995,n=0,key=5,st=c0000120
+Net/cancel_nothing	0 e1168
+Net/cancel_io	1 ok=0,e995,n=0,key=5,st=c0000120
+Net/over_two	ok=1,e0,n=3,key=5,st=0 ok=1,e0,n=4,key=5,st=0 data=123,4567
+Net/over_send	e0 ok=1,e0,n=5,key=5,st=0
+Net/over_eof	ok=1,e0,n=0,key=5,st=0
+Net/over_after_reset	e0 ok=1,e0,n=0,key=5,st=0
+Net/over_reset	ok=0,e64,n=0,key=6,st=c000020d
+Net/over_own_close	ok=0,e1236,n=0,key=7,st=c0000241
+Net/over_skip	e0 n=1 none,e258
+Net/over_nonblock	e997
+Net/over_nonblock_done	ok=1,e0,n=1,key=8,st=0
+Net/over_event	e997 wait=102 result=0,e996
+Net/over_event_done	wait=0 result=1 n=2
+Net/over_handle	wait=102
+Net/over_handle_done	result=1 n=2 wait=0
+Net/over_handle_at_once	e0 wait=0
+Net/routine	e997 before=0
+Net/routine_ran	sleep=c0 ran=1 e0 n=3
+Net/routine_at_once	e0 n=2 sleep=c0 ran=1
+Net/routine_cancel	sleep=c0 ran=1 e995
+Net/acceptex	e997
+Net/connectex_unbound	e10022
+Net/connectex	e997 accept=ok=1,e0,n=0,key=1,st=0 connect=ok=1,e0,n=2,key=2,st=0
+Net/acceptex_addrs	local=16,1 remote=16,1
+Net/update_accept	e0
+Net/update_connect	e0
+Net/connectex_data	2 hi
+Net/connect_time	1 fresh=ffffffff
+Net/disconnectex	e0 peer=0
+Net/acceptex_waits_data	none,e258
+Net/acceptex_data	ok=1,e0,n=5,key=1,st=0 first
+Net/connectex_refused	ok=0,e1225,n=0,key=3,st=c0000236
+Net/acceptex_close	ok=0,e995,n=0,key=1,st=c0000120
+Net/transmit	e0 got=16 head23456789tail
+Net/close_under_recv	e10053
+Net/shutdown_under_recv	e10004
+Net/close_under_accept	e10004
+Net/close_under_recvfrom	e10004
+Net/close_under_select	e1001
+Net/set_rcvtimeo	e0
+Net/rcvtimeo	e10060 waited=1 get=100 len=4
+Net/name_unbound	e10022
+Net/peer_unconnected	e10057
+Net/listen_unbound	e10022
+Net/accept_not_listening	e10022
+Net/bind_short	e10014
+Net/bind	e0
+Net/bind_again	e10022
+Net/name_bound	len=16 family=2 addr=7f000001 port=1 zero=0
+Net/name_short	e10014 len=8
+Net/bind_in_use	e10048
+Net/bind_not_ours	e10049
+Net/bind_other_family	e10047
+Net/accept_bound_only	e10022
+Net/listen	e0 again=e0
+Net/acceptconn	1 len=4
+Net/connect_listening	e10022
+Net/accept_nothing	e10035
+Net/reuse_over_plain	e10013
+Net/reuse_over_exclusive	e10013
+Net/reuse_both	e0
+Net/reuse_then_exclusive	e10022
+Net/create_2_1_0	ok family=2 type=1,1 protocol=6
+Net/create_2_1_6	ok family=2 type=1,1 protocol=6
+Net/create_2_2_17	ok family=2 type=2,2 protocol=17
+Net/create_23_1_0	ok family=23 type=1,1 protocol=6
+Net/create_23_2_0	ok family=23 type=2,2 protocol=17
+Net/create_2_1_17	e10043
+Net/create_2_2_6	e10043
+Net/create_99_1_0	e10047
+Net/create_2_99_0	e10044
+Net/create_2_1_99	e10043
+Net/create_0_1_0	e10022
+Net/create_0_1_6	ok family=23 type=1,1 protocol=6
+Net/create_2_0_0	ok family=2 type=1,1 protocol=6
+Net/create_2_0_17	ok family=2 type=2,2 protocol=17
+Net/create_0_0_0	e10022
+Net/handle	type=3 flags=1 wait=102
+Net/closed_twice	e10038
+Net/no_inherit	flags=0
+Net/bad_handle	send=e10038 recv=e10038 ioctl=e10038
+Net/waitall_nonblock	nothing=-10045 some=-10045 enough=-10045
+Net/waitall_nonblock_peek	-10045
+Net/waitall_nonblock_over	e10045
+Net/waitall_nonblock_left	10 abcdefghij
+Net/waitall_over	e997 part=102 all=0 n=10
+Net/waitall_peek	-10045
+Net/waitall_udp	-10045 nonblock=-10045 left=2
+Net/reset_options	nodelay=e0,1 keepalive=e0 peer=1
+Net/reset_options_told	e10054 keepalive=e0 peer=1
+Net/both_shut_options	linger=e0 ttl=e0 peer=1
+Net/both_closed_options	nodelay=e0 name=1 peer=1
+Net/accept_reset	e0 len=16 same_port=1 nodelay=e0 recv=e10054 peer=1
+Net/refused_options	e10061 nodelay=e0 peer=-10057 then=e0 nodelay=1 peer=1
+Net/udp_peer	-10057 then=1 none=e0,-10057
+Net/acceptex_reset_0_before	e997 ok=0,e64,n=0,key=1,st=c000020d local=16,1 remote=16,1 again=e10022 recv=e10054
+Net/acceptex_reset_32_before	e997 ok=0,e64,n=0,key=1,st=c000020d local=16,1 remote=16,1 again=e10022 recv=e10054
+Net/acceptex_reset_0_later	e997 ok=1,e0,n=0,key=1,st=0 local=16,1 remote=16,1 again=e10022 recv=e10054
+Net/acceptex_reset_32_later	e997 ok=0,e64,n=0,key=1,st=c000020d local=16,1 remote=16,1 again=e10022 recv=e10054
+Net/acceptex_cancel_one	1,e0 wait=0 st=c0000120 client=e10060 again=e10022
+Net/acceptex_cancel_all	1,e0 wait=0 st=c0000120 client=e10060 again=e10022
+Net/acceptex_cancel_thread	1,e0 wait=0 st=c0000120 client=e10060 again=e10022
+Net/acceptex_cancel_accepted	0,e1168 wait=102 st=103 client=e10060
+Net/acceptex_cancel_closed	0,e0 wait=102 st=103 client=e10060 data=0 st=0 n=2
+Net/connect_again	e10035:0,10,10061 e10035:0,10,10061 e10035:0,10,10061 
+Net/connect_again_not_taken	0 then=0,10,0
+Net/connect_again_message	10,e10061 10,e10061 10,e10061 
+Net/close_once	0,20,0 then=102,0,0
+Net/close_once_late	0,20,0 selected_again=102,0,0
+Net/close_once_hard	0,20,10053 selected_again=102,0,0
+Net/close_first	read=102,0,0 close=0,20,0
+Net/close_once_message	20,e0 
+Net/udp_shut_unbound	e0 recv=e10022
+Net/udp_shut_0_open	e0 look=2rw recv=-10058 again=-10058 over=e10058 look=2rw send=1
+Net/udp_shut_2_open	e0 look=2rw recv=-10058 again=-10058 over=e10058 look=2rw send=-10058
+Net/udp_shut_0_peer	e0 look=2rw recv=-10058 again=-10058 over=e10058 look=2rw send=1
+Net/udp_shut_2_peer	e0 look=2rw recv=-10058 again=-10058 over=e10058 look=2rw send=-10058
+Net/udp_shut_event	102,0,0
+Net/udp_shut_under	102 packet=0,2
+Net/udp_nobody	4 4 4 4 look=2rw
+Net/udp_nobody_recv	-10054
+Net/udp_nobody_then_someone	3 got=3
+Net/big_block	0 4194304
+Net/big_nonblock	4194304 1w 4194304 0 -10035
+Net/big_nonblock_read	1 1w 1 bad=0
+Net/big_no_buffer	102 read=1 then=0 4194304
+Net/big_own_pair	4194304 got=4194304 end=0
+Net/big_both_ways	own=0 both=0 1 1
+Net/close_sending_one	first=0 last=0 all=1 bad=0 end=0
+Net/close_sending_many	first=0 last=c000013b all=0 bad=0 end=-10054
+Net/close_sending_many_shut	first=0 last=c0000120 all=1 bad=0 end=0
+Net/close_sending_huge_shut	first=0 last=c0000120 all=1 bad=0 end=0
+Net/close_sending_hard	first=0 last=0 all=0 bad=0 end=-10054
+Net/close_sending_many_shut_hard	first=0 last=c0000120 all=1 bad=0 end=0
+Net/close_sending_many_both_hard	first=0 last=c0000120 all=1 bad=0 end=0
+Net/close_sending_one_both	first=0 last=0 all=1 bad=0 end=0
+Net/close_shut_hard	recv=3,0 send=1
+Net/before_startup	e10093
+Net/exit_sending_small	0 all=0 bad=0 end=-10054
+Net/before_startup	e10093
+Net/exit_sending_big	0 all=0 bad=0 end=-10054
+Net/before_startup	e10093
+Net/exit_sending_big_closed	0 all=1 bad=0 end=0
+Net/before_startup	e10093
+Net/exit_sending_huge_closed	0 all=1 bad=0 end=0
+Net/before_startup	e10093
+Net/exit_sending_huge_shut	0 all=1 bad=0 end=0
+Net/before_startup	e10093
+Net/exit_sending_over	0 all=0 bad=0 end=-10054
+Net/before_startup	e10093
+Net/exit_sending_over_shut	0 all=1 bad=0 end=0
+Net/before_startup	e10093
+Net/exit_sending_over_shut_closed	0 all=1 bad=0 end=0
+Net/cleanup	e0 again=e10093

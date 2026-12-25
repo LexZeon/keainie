@@ -1,0 +1,33 @@
+PM/new	00000000 i8 0,0 / 00000000 i8 0,0
+PM/message_on_bytes	c000000d st=77 i119 / c000000d st=77 i119
+PM/bad	c000000d st=77 i119 / c000000d st=77 i119 / c000000d st=77 i119
+PM/sizes	c0000004 st=77 i119 / c0000004 st=77 i119 / 00000000 st=0 i0
+PM/nowait	00000000 st=0 i0 now 00000000 i8 0,0
+PM/nowait_empty	0 e232 n0
+PM/nowait_zero	0 e232 n0
+PM/nowait_some	1 e0 n3
+PM/duplicate	00000000 i8 0,1
+PM/nowait_closed	0 e109 n0
+PM/closed	00000000 i8 0,0 set=00000000 st=0 i0
+PM/listening	00000000 i8 0,0 set=00000000 st=0 i0
+PM/listening_back	00000000 st=0 i0 now 00000000 i8 0,0
+PM/connected	00000000 i8 1,0 / 00000000 i8 0,0
+PM/server_100000	get=c0000022 i119 99,99 set=c0000022 st=77 i119
+PM/server_80	get=00000000 i8 1,0 set=c0000022 st=77 i119
+PM/server_100	get=c0000022 i119 99,99 set=00000000 st=0 i0
+PM/server_1	get=c0000022 i119 99,99 set=c0000022 st=77 i119
+PM/server_2	get=c0000022 i119 99,99 set=c0000022 st=77 i119
+PM/server_20000	get=c0000022 i119 99,99 set=c0000022 st=77 i119
+PM/client_100000	get=c0000022 i119 99,99 set=c0000022 st=77 i119
+PM/client_80	get=00000000 i8 0,0 set=c0000022 st=77 i119
+PM/client_100	get=c0000022 i119 99,99 set=00000000 st=0 i0
+PM/client_1	get=c0000022 i119 99,99 set=c0000022 st=77 i119
+PM/client_2	get=c0000022 i119 99,99 set=c0000022 st=77 i119
+PM/client_20000	get=c0000022 i119 99,99 set=c0000022 st=77 i119
+PM/client_message	00000000 st=0 i0 now 00000000 i8 0,0 / 00000000 i8 0,0
+PM/disconnected	00000000 i8 0,0 set=00000000 st=0 i0 / c00000b0 i119 99,99 set=c00000b0 st=77 i119
+PM/server_gone	c0000024 i119 99,99 set=c0000024 st=77 i119
+PM/disk	c000000d i119 99,99 set=c0000022 st=77 i119 bad=c0000022 st=77 i119 short=c0000004 st=77 i119
+PM/nul	c0000003 i119 99,99 set=c0000010 st=77 i119
+PM/bad_handle	c0000008 i119 99,99 set=c0000008 st=77 i119 bad=c0000008 st=77 i119
+PM/event	c0000024 i119 99,99 set=c0000024 st=77 i119
