@@ -66,11 +66,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 continue;
             }
             let (card, home) = (self.windows.last_seen(front.into()), self.home_of(front));
+            // 锁着前台的那个进程销毁了它、还没再开窗口：前台还在那边（two/fore.c 的 `lock8`）；是自己的，就当还没有前台窗口，再开的照样到得了。
+            // 那个进程没了的往下交
+            let alive = home.is_some() || self.windows.has_block(front.into());
+            if alive && self.input.desk().is_kept(front) {
+                return home.map(|home| (front, 0, Some(home)));
+            }
             if let Some((card, home)) = card.zip(home) {
                 return Some((front, card.thread.into(), Some(home)));
             }
             // 刚销毁的，它那条线程正在往外交
-            if home.is_some() || self.windows.has_block(front.into()) {
+            if alive {
                 return None;
             }
             self.pass_front(card.map_or(Self::left_nowhere(front), |card| Left {
@@ -84,12 +90,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 说不出生前在哪的窗口：照最上面的算
-    fn left_nowhere(hwnd: u32) -> Left {
+    pub(super) fn left_nowhere(hwnd: u32) -> Left {
         Left { hwnd, owner: 0, desktop: base_nt::winstation::INPUT_DESKTOP, rank: (true, u64::MAX) }
     }
 
     /// 前台还是没了的 `gone` 的，交给下一个
     fn pass_front(&self, gone: Left) {
+        self.input.desk().keep_front(0);
         if self.input.forget(gone.hwnd) {
             self.front_left(&gone, 0);
         }
@@ -187,6 +194,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// 前台是不是这个进程锁着的
+    pub(super) fn locks_front(&self) -> bool {
+        self.input.desk().locked_by() == base_nt::process::this_id()
+    }
+
     /// 前台锁着没有（LockSetForegroundWindow）。锁着它的进程没了的放开（two/fore.c 的 `lock1`）
     pub(super) fn front_locked(&self) -> bool {
         let desk = self.input.desk();
@@ -215,8 +227,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 不许换前台的 SetForegroundWindow：只在自己线程里激活，答 FALSE（`allow` 的 `front p1`、`right5`）；别的进程的窗口也是，
     /// 在它那条线程里（`lock2` 的 `front c1`）
     pub(super) fn refused_front(&self, top: u32) -> Status {
-        if let Some((process, elsewhere)) = self.home_of(top).zip(self.elsewhere.get()) {
-            let _ = elsewhere.tell(process, NAME, &parcel([STAYS, top.into(), 0, 0, 0]));
+        if self.home_of(top).is_some() {
+            self.stay_behind(top);
             return Status(0);
         }
         if self.windows.with(top.into(), |w| w.thread) == Some(Self::thread_id())
@@ -230,6 +242,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             crate::cocoa::ask_attention();
         }
         Status(0)
+    }
+
+    /// 别的进程的窗口 `top` 没换到前台来：在它自己的线程里激活
+    pub(super) fn stay_behind(&self, top: u32) {
+        if let Some((process, elsewhere)) = self.home_of(top).zip(self.elsewhere.get()) {
+            let _ = elsewhere.tell(process, NAME, &parcel([STAYS, top.into(), 0, 0, 0]));
+        }
     }
 
     /// AllowSetForegroundWindow(进程)（文档；`allow` 的几行）：没有这个进程的答 FALSE、错误码 87，自己这时也不许换前台的答 FALSE、错误码 5

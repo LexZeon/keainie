@@ -40,6 +40,8 @@ const GONE_DESKTOP: usize = 13;
 const GONE_PLACE: usize = 14;
 /// 前台锁的时间改成了多少毫秒，加一；0 是没改过（[`Desk::lock_timeout`]）
 const LOCK_TIME: usize = 15;
+/// 锁着前台的进程自己销毁了的前台窗口：它再开窗口以前，前台还算在那个进程那里（[`Desk::keep_front`]）
+const KEPT: usize = 16;
 const HEAD: usize = 32;
 /// 每一段的牌写过几回，一段一个字（[`Desk::times`]）
 const TIMES: usize = HEAD;
@@ -320,10 +322,21 @@ impl Desk {
         let _ = self.head(LOCKED).compare_exchange(process.into(), 0, Ordering::AcqRel, Ordering::Relaxed);
     }
 
+    /// 前台窗口 `hwnd` 这就要销毁了，它的进程锁着前台、自己又没有别的窗口可换（文档「LockSetForegroundWindow」）：前台留在原处，谁也不给，
+    /// 那个进程再开窗口还是在前台开的，接着把锁放开了也一样。真 Windows 2025 的 two/fore.c 的 `lock5`、`lock8`、`lock12`：
+    /// GetForegroundWindow 照样答没了的那个。0 是不留了
+    pub fn keep_front(&self, hwnd: u32) {
+        self.head(KEPT).store(hwnd.into(), Ordering::Release);
+    }
+    /// 前台窗口 `front` 是 [`Desk::keep_front`] 留下的
+    pub fn is_kept(&self, front: u32) -> bool {
+        front != 0 && self.head(KEPT).load(Ordering::Acquire) == u64::from(front)
+    }
+
     /// 头一个进来的进程叫，别的一个也不在：上一回剩下的不算数了。前台、锁、许了谁都跟着没了的进程走，Z 值
     /// 从头发；最后一次输入是什么时候、按过几回留着
     pub fn start_over(&self) {
-        for at in [FRONT, ACTIVE, LOCKED, ALLOWED, PRESSED_TO, PRESSED_BY, GONE, LOCK_TIME, RISEN, SUNK] {
+        for at in [FRONT, ACTIVE, LOCKED, ALLOWED, PRESSED_TO, PRESSED_BY, GONE, LOCK_TIME, KEPT, RISEN, SUNK] {
             self.head(at).store(0, Ordering::Release);
         }
     }

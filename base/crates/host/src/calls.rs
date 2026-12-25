@@ -6860,6 +6860,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             Gone::Destroyed { .. } => self.next_front(&left, self.input.previous(me)),
         };
+        // 自己锁着前台，下一个却是别的进程的：前台不走（文档「LockSetForegroundWindow」；two/fore.c 的 `lock5` 到 `lock7`），那边只在自己线程里
+        // 激活。销毁的没有活动窗口、焦点了，最小化的只没有焦点，藏起来的什么也不动，都不收失去激活的那几条
+        if let Some(next) = next.filter(|&next| self.locks_front() && self.home_of(next).is_some()) {
+            match how {
+                Gone::Destroyed { .. } => {
+                    self.input.desk().keep_front(gone);
+                    self.input.set_active(me, 0);
+                    self.input.set_focus(me, 0);
+                }
+                Gone::Minimized { .. } if now.focus != 0 => {
+                    self.change_focus(0);
+                }
+                _ => {}
+            }
+            return self.stay_behind(next);
+        }
         // 前台能换给别的进程的窗口，它那条线程收到的和这个进程的线程一样（two/fore.c 的 `hide`）
         let gives = matches!(how, Gone::Hidden | Gone::Destroyed { seen: true });
         if gives && next.and_then(self.window_thread()) != Some(me) {
@@ -8796,6 +8812,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mine = self.windows.with(foreground.into(), |w| (w.desktop, w.thread));
         let (desktop, active) = match mine {
             Some((desktop, thread)) => (desktop, self.input.of(thread).active),
+            // 锁着前台的进程销毁了它：还答它（`lock5`），桌面上一扇能激活的窗口也没有了的答 0（`lock13`）
+            None if self.input.desk().is_kept(foreground) => {
+                let left =
+                    self.windows.next_active(&Self::left_nowhere(foreground), &[], base_nt::window::Fallback::Top);
+                (base_nt::winstation::INPUT_DESKTOP, left.map_or(0, |_| foreground))
+            }
             // 别的进程的窗口：它那条线程的活动窗口写在合用的桌面上（two/fore.c 的 `first`、`deaf`）
             None => {
                 let Some((front, _, _)) = self.front_window() else { return Status(0) };

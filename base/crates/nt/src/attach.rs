@@ -371,10 +371,10 @@ impl Input {
     }
 
     /// 窗口没了：前台、活动（上一个也是）、焦点里是它的都清掉。答它这时是不是前台窗口：几条线程一起动时，只有清掉前台的那一回答 true，
-    /// 前台交给下一个也归它（宿主的 `front_left`）
+    /// 前台交给下一个也归它（宿主的 `front_left`）。锁着前台留在原处的（[`Desk::keep_front`]）不清前台、不交
     pub fn forget(&self, hwnd: u32) -> bool {
         let mut state = self.lock();
-        let front = hwnd != 0 && self.desk().change_front(hwnd, 0);
+        let front = hwnd != 0 && !self.desk().is_kept(hwnd) && self.desk().change_front(hwnd, 0);
         for share in &mut state.shares {
             share.focus = share.focus.only(|h| h != hwnd);
             if share.previous == hwnd {
