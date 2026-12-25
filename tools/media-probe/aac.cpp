@@ -1122,6 +1122,15 @@ static void seeks()
             r.drain(), r.end(text("seek_%s_%s", name, ways[way])), r.sound(text("seek_%s_%s", name, ways[way]), 101);
         }
     }
+    for (const char *name : { "he", "he_mono", "he2", "he_six" }) // 坏一帧、连着坏两帧，再好好放几帧：高频和左右接不接得回去（_after 是第三份好的起）
+        for (unsigned many = 1; many < 3; many++) {
+            const Stream &s = stream(name);
+            const std::string title = text("recover_%s_%u", name, many);
+            Session r;
+            r.start(in_of(s), MFAudioFormat_Float);
+            for (unsigned i = 0; i < 12; i++) r.give(i >= 4 && i < 4 + many ? Bytes(20, 0xff) : s.raw[i], at(s, i), at(s, 1)), r.take();
+            r.drain(), r.end(title), r.sound(title, 101), r.sound(title + "_after", 101, (4 + many + 2) * 2048);
+        }
     // 头几帧没有 SBR，后面才有；反过来的
     static const struct { const char *name, *first, *then; } mixed[] = { { "mixed_lc_he", "r24000", "he_mono" }, { "mixed_he_lc", "he_mono", "r24000" }, { "mixed_lc_he2", "r22050", "he2" }, { "mixed_he2_lc", "he2", "r22050" } };
     for (const auto &m : mixed)
@@ -1141,6 +1150,30 @@ static void seeks()
             }
             r.drain(), r.end(name), r.sound(name, 101);
         }
+}
+
+// 一份样本里装着一兆字节：几千帧好的；八个字节一帧的坏帧，后面跟着几帧好的
+static void longs()
+{
+    const Stream &s = stream("stereo");
+    for (const bool bad : { false, true }) {
+        Bytes all;
+        while (all.size() < 1 << 20) {
+            if (!bad) all.insert(all.end(), s.whole.begin(), s.whole.end());
+            else for (const BYTE one : { 0xff, 0xf1, 0x50, 0x80, 0x01, 0x1f, 0xfc, 0x00 }) all.push_back(one);
+        }
+        if (bad) all.insert(all.end(), s.whole.begin(), s.whole.end());
+        Session r;
+        In in = in_of(s);
+        in.payload = 1, r.start(in), r.give(all, 0);
+        const DWORD from = GetTickCount();
+        const std::string head = r.said;
+        std::string last;
+        int got = 0;
+        while (r.said.clear(), SUCCEEDED(r.once())) got++, last = r.said;
+        line(bad ? "long_bad" : "long_good", "%s 一共%zu字节 出了%d份 最后一份%s 然后%s", head.c_str(), all.size(), got, last.c_str(), r.said.c_str());
+        line(bad ? "info_long_bad" : "info_long_good", "%lu 毫秒", GetTickCount() - from);
+    }
 }
 
 // 放到一半改挑几个声道。说是六个声道、流里真是两个，和真是六个的
@@ -1374,7 +1407,7 @@ int main(int count, char **args)
     if (!part) {
         std::vector<std::string> parts = { "fresh", "codec" };
         for (const auto &m : messages) parts.push_back(m.name);
-        for (const char *one : { "inputs", "outputs", "plays", "times", "feeding", "changes", "headed", "broken", "high", "seeks", "rechoose", "factories" }) parts.push_back(one);
+        for (const char *one : { "inputs", "outputs", "plays", "times", "feeding", "changes", "headed", "broken", "high", "seeks", "longs", "rechoose", "factories" }) parts.push_back(one);
         char self[MAX_PATH];
         GetModuleFileNameA(NULL, self, MAX_PATH);
         for (const std::string &one : parts) {
@@ -1408,6 +1441,7 @@ int main(int count, char **args)
     if (which == "broken") broken();
     if (which == "high") high();
     if (which == "seeks") seeks();
+    if (which == "longs") longs();
     if (which == "rechoose") rechoose();
     if (which == "factories") factories();
     fflush(stdout);

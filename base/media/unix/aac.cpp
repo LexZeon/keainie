@@ -172,7 +172,6 @@ unsigned decode_frame(void *args)
     Stream &s = stream_of(a->stream);
     const uint8_t *data = (const uint8_t *)(uintptr_t)a->data;
     a->frames = a->bytes ? decode_given(s, data, a->bytes) : silence(s);
-    if (!a->bytes && !s.lost) forget(s); // 不是坏帧以后补的，就是排干了
     if (a->bytes && a->frames) s.shape = aac::shape(data, a->bytes);
     // Windows 的第几个声道是 AAC 的第几个
     static const uint8_t orders[7][6] = { {}, { 0 }, { 0, 1 }, { 1, 2, 0 }, { 1, 2, 0, 3 }, { 1, 2, 0, 3, 4 }, { 1, 2, 0, 5, 3, 4 } };
