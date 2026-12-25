@@ -61,14 +61,12 @@ pub fn highest() -> Option<u64> {
     Some(HIGHEST.load(Ordering::Relaxed)).filter(|&at| at != 0)
 }
 
-/// 底座自己给程序备的东西（数据块、启动参数、表）放在哪：32 位的进程里都放在 2 GB 以下，32 位代码才够得着。
+/// 底座自己给程序备的东西（数据块、启动参数、表、线程的栈）放在哪：32 位的进程里都放在 32 位代码够得着的地方，从低往高挑。
+/// 用得到 4 GB 的，2 GB 以下占满了就放上面，真 Windows 上线程照样开得了（tools/nt-answers/limit.c 的 `low_is_full_thread`）。
 /// 是 `NtAllocateVirtualMemory` 的 ZeroBits，0 是哪里都行
 pub fn zero_bits() -> u64 {
-    if is_on() {
-        0x7fff_ffff
-    } else {
-        0
-    }
+    // 上限写成一串 1 会多出最后 64 KB，那里底座占着（[`crate::space::Space::end_at`]）
+    highest().map_or(0, |at| at | 0xffff)
 }
 
 /// 一次要往内存里写的：离开头多远、写什么

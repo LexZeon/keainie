@@ -189,14 +189,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     check()?;
                     self.working_set_ex(buffer, length, a.get(5))
                 }
-                // 映像：开头、多大、标志；不是映像的全是 0、照样成功（`/image_private`、`/image_view`）。
+                // 映像：开头、多大、标志；不是映像的全是 0、照样成功（`/image_private`、`/image_view`），空着的是没有这个地址
+                // （tools/nt-answers/limit.c 的 `*_top_*`）。
                 // 标志里是签名的等级，底座不验签名，写 0（没验过）
                 IMAGE => {
                     if length < 0x18 {
                         return Err(Status::INFO_LENGTH_MISMATCH);
                     }
                     check()?;
-                    let image = self.space.whole(at).ok().filter(|whole| whole.kind == space::Kind::Image);
+                    let image = Some(self.space.whole(at)?).filter(|whole| whole.kind == space::Kind::Image);
                     let words = image.map_or([0; 3], |whole| [whole.base, whole.size, 0]);
                     let bytes: Vec<u8> = words.iter().flat_map(|v| v.to_le_bytes()).collect();
                     self.give_memory(buffer, &bytes, a.get(5))

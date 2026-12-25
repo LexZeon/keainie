@@ -561,6 +561,20 @@ impl<P: Pages> Space<P> {
     pub fn follow_exe(&self, high_entropy: bool, large_address_aware: bool) {
         self.low_first.store(!high_entropy, Ordering::Relaxed);
         self.ceiling.store(if large_address_aware { HIGHEST } else { 0x7fff_ffff }, Ordering::Relaxed);
+        if !large_address_aware {
+            self.end_at(0x7ffe_ffff);
+        }
+    }
+
+    /// 程序最高用得到 `highest`（文档「GetSystemInfo」的 lpMaximumApplicationAddress）：从那往上到 4 GB 底座占着，谁也要不到、
+    /// 改不了、放不掉。真 Windows 上也是一整块预留，别的进程看得到（tools/nt-answers/limit.c 的 `*_top_*`）。
+    ///
+    /// 只看上限挡不住：ZeroBits 说得出的上限总是一串 1，差的正是最后那 64 KB，2 GB 的程序从上往下要就会拿到 7FFF0000，
+    /// 32 位那边再也改不了、放不掉它。32 位的也不会有映像落到程序够不着的地方。放映像以前叫
+    pub fn end_at(&self, highest: u64) {
+        let (range, runs) = (highest + 1..1 << 32, BTreeMap::from([(highest + 1, RESERVED)]));
+        let region = Region { fixed: true, runs, ..Region::new(&range, PAGE_READONLY, None) };
+        self.lock().insert(range.start, region);
     }
 
     /// 不给地址、放在哪里都行的，照 [`Space::follow_exe`] 该从低处挑起的话挑一处；自己那段里放不下的答 None
@@ -1528,8 +1542,12 @@ impl<P: Pages> Space<P> {
     }
 
     /// 程序占下的地址一共多大（申请的、映射的、底座放好的都算）：查进程内存计数的虚拟大小（ADR 0199）。
+    /// 最高地址以上那一块（[`Space::end_at`]）不是程序占的，不算
     pub fn reserved(&self) -> u64 {
-        self.lock().iter().map(|(start, region)| region.end - start).sum()
+        let regions = self.lock();
+        let counted =
+            regions.iter().filter(|(start, region)| !(region.fixed && region.protect_at(**start) == RESERVED));
+        counted.map(|(start, region)| region.end - start).sum()
     }
 
     /// 这一段在 Windows 看来能不能读（`NtReadVirtualMemory`，v5-21）：记着的页里有只占了没提交的、不许碰的、保护页的就不能。
@@ -2480,11 +2498,55 @@ mod tests {
         s.follow_exe(false, false);
         for kind in [0, MEM_TOP_DOWN] {
             let range = s.allocate(0, 0, 0x1_0000, MEM_RESERVE | kind, PAGE_READWRITE).unwrap();
-            assert!(range.end <= 0x8000_0000, "{range:x?}");
+            assert!(range.end <= 0x7fff_0000, "{range:x?}");
         }
         assert_eq!(s.allocate(0, 0, 0x7fff_0000, MEM_RESERVE, PAGE_READWRITE), Err(Status::NO_MEMORY));
         let shared = section(0x1_0000, PAGE_READWRITE, false);
         assert!(view(&shared, &s, 0, 0, PAGE_READWRITE).end <= 0x8000_0000);
+    }
+
+    /// 真 Windows 上最后 64 KB 从来不给人（tools/nt-answers/limit.c 的 `full*`、`*_down`、`*_bits_*`、`*_top_*`）：上限怎么写、
+    /// 从上往下要、指定那里，都要不到；放不掉、改不了；程序占了多大不算它
+    #[test]
+    fn nothing_is_given_past_the_end_of_the_program() {
+        for (highest, masks) in [(0x7ffe_ffffu64, [1, 0x7fff_ffff, 0x7ffe_ffff]), (0xfffe_ffff, [0xffff_ffff; 3])] {
+            for own in [OWN, 0x1_0000..0x8000_0000] {
+                let s = space_with(PAGE, own);
+                s.end_at(highest);
+                assert_eq!(s.reserved(), 0);
+                for bits in masks {
+                    for size in [PAGE, 0x1_0000, 0x20_0000] {
+                        let got = s.allocate(0, bits, size, MEM_RESERVE | MEM_TOP_DOWN, PAGE_READWRITE).unwrap();
+                        assert!(got.end <= highest + 1, "{bits:x} {got:x?}");
+                    }
+                }
+                let place = Place { highest: 0xffff_ffff, ..Place::default() };
+                let got = s.allocate_ex(0, 0x1_0000, MEM_RESERVE | MEM_TOP_DOWN, PAGE_READWRITE, place).unwrap();
+                assert!(got.end <= highest + 1, "{got:x?}");
+                let shared = section(0x1_0000, PAGE_READWRITE, false);
+                let top_down = true;
+                let call = MapView {
+                    base: 0,
+                    zero_bits: 0xffff_ffff,
+                    commit_size: 0,
+                    offset: 0,
+                    size: 0,
+                    top_down,
+                    protect: PAGE_READWRITE,
+                };
+                assert!(s.map_view(&shared, call).unwrap().0.end <= highest + 1);
+                for at in [highest + 1, 0xffff_0000] {
+                    let taken = s.allocate(at, 0, PAGE, MEM_RESERVE, PAGE_READWRITE);
+                    assert_eq!(taken, Err(Status::CONFLICTING_ADDRESSES), "{at:x}");
+                    assert!(s.map_view(&shared, MapView { base: at, zero_bits: 0, ..call }).is_err());
+                    assert!(s.free(at, 0, MEM_RELEASE).is_err() && s.protect(at, PAGE, PAGE_READWRITE).is_err());
+                    let info = s.query_for_program(at).unwrap();
+                    assert_eq!((info.state, info.protect, info.kind), (MEM_RESERVE, 0, Kind::Private as u32));
+                    assert_eq!((info.allocation_base, info.allocation_protect), (highest + 1, PAGE_READONLY));
+                    assert_eq!(info.base + info.size, 1 << 32);
+                }
+            }
+        }
     }
 
     /// 先预留的 section 交给别的进程：那边提交的，这边的视图用到时补上，两个方向都是（真 Windows：xcommit.c 的 `after`、

@@ -16,7 +16,8 @@ their groups can be adjusted. The rest is refused like Windows refuses it.
 Object attributes with a wrong length are refused before the handle is
 cleared, and a path without a name no longer crashes the redirection.
 Nothing can be allocated, mapped, freed or changed above the limit of the
-program (2 GB unless the exe is large address aware). An extended memory
+program (2 GB unless the exe is large address aware). The block from there to
+4 GB can be asked about, and ends a walk through the memory. An extended memory
 parameter hands its whole value on, and no parameters is a null pointer:
 a 32-bit program could not replace a placeholder.
 
@@ -1936,7 +1937,16 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      if (!is_current) send_cross_process_notification( process, CrossProcessPreVirtualProtect,
                                                        addr, size, 2, new_prot, 0 );
      else if (pBTCpuNotifyMemoryProtect) pBTCpuNotifyMemoryProtect( addr, size, new_prot, FALSE, 0 );
-@@ -576,7 +615,7 @@
+@@ -563,6 +602,8 @@
+     return status;
+ }
+ 
++/* Memory is looked at up to here, in this process and in others, no matter how much a program can have. */
++#define QUERY_LIMIT ((ULONG_PTR)0xffff0000)
+ 
+ /**********************************************************************
+  *           wow64_NtQueryVirtualMemory
+@@ -576,7 +617,7 @@
      ULONG len = get_ulong( &args );
      ULONG *retlen = get_ptr( &args );
  
@@ -1945,7 +1955,15 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      NTSTATUS status;
  
      switch (class)
-@@ -591,7 +630,7 @@
+@@ -584,14 +625,14 @@
+     case MemoryBasicInformation:  /* MEMORY_BASIC_INFORMATION */
+         if (len < sizeof(MEMORY_BASIC_INFORMATION32))
+             status = STATUS_INFO_LENGTH_MISMATCH;
+-        else if ((ULONG_PTR)addr > highest_user_address)
++        else if ((ULONG_PTR)addr >= QUERY_LIMIT)
+             status = STATUS_INVALID_PARAMETER;
+         else
+         {
              MEMORY_BASIC_INFORMATION info;
              MEMORY_BASIC_INFORMATION32 *info32 = ptr;
  
@@ -1954,7 +1972,23 @@ License: LGPL-2.1-or-later, the same as the files it changes.
              {
                  info32->BaseAddress = PtrToUlong( info.BaseAddress );
                  info32->AllocationBase = PtrToUlong( info.AllocationBase );
-@@ -636,7 +675,7 @@
+@@ -600,8 +641,13 @@
+                 info32->State = info.State;
+                 info32->Protect = info.Protect;
+                 info32->Type = info.Type;
+-                if ((ULONG_PTR)info.BaseAddress + info.RegionSize > highest_user_address)
+-                    info32->RegionSize = highest_user_address - (ULONG_PTR)info.BaseAddress + 1;
++                /* the block that nobody can have ends the walk through the memory of a program, although
++                 * everything is written; it can still be looked at from its second page on */
++                if (info.BaseAddress == info.AllocationBase &&
++                    (ULONG_PTR)info.BaseAddress + info.RegionSize == (ULONG_PTR)1 << 32)
++                    status = STATUS_INVALID_PARAMETER;
++                else if ((ULONG_PTR)info.BaseAddress + info.RegionSize > QUERY_LIMIT)
++                    info32->RegionSize = QUERY_LIMIT - (ULONG_PTR)info.BaseAddress;
+             }
+         }
+         res_len = sizeof(MEMORY_BASIC_INFORMATION32);
+@@ -636,7 +682,7 @@
              MEMORY_REGION_INFORMATION info;
              MEMORY_REGION_INFORMATION32 *info32 = ptr;
  
@@ -1963,7 +1997,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
              {
                  info32->AllocationBase = PtrToUlong( info.AllocationBase );
                  info32->AllocationProtect = info.AllocationProtect;
-@@ -682,7 +721,7 @@
+@@ -682,7 +728,7 @@
              MEMORY_IMAGE_INFORMATION info;
              MEMORY_IMAGE_INFORMATION32 *info32 = ptr;
  
@@ -1972,7 +2006,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
              {
                  info32->ImageBase   = PtrToUlong( info.ImageBase );
                  info32->SizeOfImage = info.SizeOfImage;
-@@ -700,8 +739,13 @@
+@@ -700,8 +746,13 @@
          status = NtQueryVirtualMemory( handle, addr, MemoryWineUnixWow64Funcs, ptr, len, &res_len );
          break;
  
@@ -1987,7 +2021,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          return STATUS_INVALID_INFO_CLASS;
      }
      if (!status || status == STATUS_INFO_LENGTH_MISMATCH) put_size( retlen, res_len );
-@@ -835,6 +879,7 @@
+@@ -835,6 +886,7 @@
      BOOL is_current = RtlIsCurrentProcess( process );
      NTSTATUS status;
  
@@ -1995,7 +2029,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      if (is_current && pBTCpuNotifyUnmapViewOfSection) pBTCpuNotifyUnmapViewOfSection( addr, FALSE, 0 );
      status = NtUnmapViewOfSection( process, addr );
      if (is_current && pBTCpuNotifyUnmapViewOfSection) pBTCpuNotifyUnmapViewOfSection( addr, TRUE, status );
-@@ -854,6 +899,7 @@
+@@ -854,6 +906,7 @@
      BOOL is_current = RtlIsCurrentProcess( process );
      NTSTATUS status;
  

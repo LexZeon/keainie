@@ -636,6 +636,9 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     let ntdll = load::place(&calls, ntdll, |_| Err(Error::Unsupported("要从别的 dll 导入东西的 ntdll.dll")))?;
     // 32 位程序里 64 位那边的东西不受 exe 的头管；32 位那边的由 wow64.dll 自己限在低处
     calls.space.follow_exe(narrow || image.high_entropy(), narrow || image.large_address_aware());
+    if let Some(highest) = base_nt::wow::highest() {
+        calls.space.end_at(highest);
+    }
     let module = load::map(&calls, exe)?;
     let entry = module.entry().ok_or(Error::Unsupported("没有入口的程序"))?;
     if crate::verbose() {
