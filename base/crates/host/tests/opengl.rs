@@ -431,6 +431,35 @@ fn pixel_formats_are_set_once() {
     assert_eq!(try_one(0x106, 99), (0, 2000));
 }
 
+/// 窗口关掉以后，它的 DC 上什么都答失败：靠 SwapBuffers 失败来收尾的画图线程才停得下来（真 Windows 2025，wgl.c 的 gone）
+#[test]
+fn a_window_that_is_gone_answers_failure() {
+    let Some(_one) = turn() else { return };
+    let mut painter = Painter::new(0x10b, (16, 16), 1);
+    let last_error = || ERROR.swap(0, Ordering::Relaxed);
+    // 安全：p_wglGetPixelFormat、p_wglSwapBuffers、p_wgl_context_reset
+    let (format, swap, reset) = unsafe {
+        (
+            std::mem::transmute::<usize, extern "C" fn(u64) -> i32>(entry(5)),
+            std::mem::transmute::<usize, extern "C" fn(u64) -> i32>(entry(10)),
+            std::mem::transmute::<usize, extern "C" fn(*mut u64, u64, *mut u64, *const i32) -> i32>(entry(0)),
+        )
+    };
+    painter.swap();
+    assert_eq!(format(0x10b), 1);
+    sizes(|all| all.remove(&0x10b));
+    last_error();
+    assert_eq!((format(0x10b), last_error()), (0, 2000));
+    assert_eq!((swap(0x10b), last_error()), (0, 6));
+    assert_eq!((painter.make_current(0x10b), last_error()), (0, 6));
+    let mut other = [0u64; 16];
+    assert_eq!((reset(other.as_mut_ptr(), 0x10b, std::ptr::null_mut(), std::ptr::null()), last_error()), (0, 6));
+    // 没设过格式的窗口
+    sizes(|all| all.insert(0x10c, (8, 8)));
+    assert_eq!((format(0x10c), last_error()), (0, 2000));
+    sizes(|all| all.remove(&0x10c));
+}
+
 /// 显卡是哪家的、显存多少照 Metal 说的答，没做的几样答「问不到」（WGL_WINE_query_renderer）
 #[test]
 fn the_renderer_is_the_real_one() {

@@ -13,7 +13,8 @@
 //! - SwapBuffers 把背面倒过来（OpenGL 的第一行在下面）拷进一块 IOSurface，Metal 再放上窗口（[`crate::cocoa::surfaces`]）。
 //!   背面自己不动，和 PFD_SWAP_COPY 说的一样。
 //!
-//! 还没做的：多重采样的像素格式、pbuffer、往位图上画（PFD_DRAW_TO_BITMAP）、两个上下文画同一扇窗口时共用一份背面。
+//! 还没做的：多重采样的像素格式、pbuffer、往位图上画（PFD_DRAW_TO_BITMAP）、两个上下文画同一扇窗口时共用一份背面、
+//! 画在整个屏幕的 DC 上的放上屏幕（画得了、读得回，看不见）。
 
 mod names;
 
@@ -30,7 +31,7 @@ pub const VERSION: u32 = 37;
 
 /// 窗口的事问底座：装上底座时给（[`serve`]）
 pub trait Windows: Send + Sync {
-    /// DC 是哪个窗口的：不是 DC 答 None，内存 DC 答 Some(None)
+    /// DC 是哪个窗口的：不是 DC、窗口已经没了的答 None，内存 DC 答 Some(None)，整个屏幕的答桌面窗口
     fn window_of(&self, hdc: u64) -> Option<Option<u32>>;
     /// 客户区多大；没有这扇窗口答 None
     fn client_size(&self, hwnd: u32) -> Option<(u32, u32)>;
@@ -477,7 +478,7 @@ impl Drawable {
             self.own.no_screen = self.own.screen.is_none();
             if self.own.no_screen {
                 static TOLD: std::sync::Once = std::sync::Once::new();
-                not_done(&TOLD, "画在子窗口上（没有自己的 Mac 视图），画面看不见");
+                not_done(&TOLD, "画在子窗口、整个屏幕上（没有自己的 Mac 视图），画面看不见");
             }
         }
         let kept = Kept::now();
@@ -733,11 +734,11 @@ unsafe extern "C" fn swap_buffers(hdc: u64) -> i32 {
     1
 }
 
+/// 没设过、窗口没了的答 0、ERROR_INVALID_PIXEL_FORMAT（真 Windows 2025，wgl.c 的 gone）
 extern "C" fn get_pixel_format(hdc: u64) -> i32 {
-    match ask(|w| w.window_of(hdc)).flatten() {
-        Some(Some(hwnd)) => state().formats.get(&hwnd).copied().unwrap_or(0),
-        _ => 0,
-    }
+    let hwnd = ask(|w| w.window_of(hdc)).flatten().flatten();
+    let number = hwnd.and_then(|hwnd| state().formats.get(&hwnd).copied());
+    number.unwrap_or_else(|| fail(ERROR_INVALID_PIXEL_FORMAT))
 }
 
 /// 文档「SetPixelFormat」：设过的窗口再设一样的答成功，换一种失败。`again`：wined3d 自己用的那个，准换

@@ -75,6 +75,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         match self.dc_window(a.get(0)) {
             Some(Some(0)) => Status(DESKTOP),
+            // 程序拿着的 DC 可以比窗口活得久：窗口没了就不是谁的了（真 Windows 2025，wgl.c 的 gone）
+            Some(Some(hwnd))
+                if self.windows.full(hwnd.into()).is_none() && self.owner_abroad(hwnd.into()).is_none() =>
+            {
+                Status(0)
+            }
             Some(Some(hwnd)) => Status(hwnd),
             Some(None) => Status(0),
             None => {

@@ -9,6 +9,7 @@
 //! 没有抄实现。和处理器无关，arm64 上也能测。
 
 use crate::calls::{Arguments, Calls};
+use base_nt::window::DESKTOP;
 use base_nt::{Host, Memory, Status};
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -210,10 +211,17 @@ where
     Calls<H, P>: Send + Sync,
 {
     fn window_of(&self, hdc: u64) -> Option<Option<u32>> {
-        self.0.upgrade()?.dc_window(hdc)
+        match self.0.upgrade()?.dc_window(hdc)? {
+            // 整个屏幕的 DC 当桌面窗口的：opengl32.so 拿窗口问客户区多大，问 0 号它得不到答案、照用没填过的数
+            Some(0) => Some(Some(DESKTOP)),
+            // 窗口没了，它的 DC 也不能再画（真 Windows 2025，wgl.c 的 gone）
+            Some(hwnd) => self.client_size(hwnd).map(|_| Some(hwnd)),
+            None => Some(None),
+        }
     }
     fn client_size(&self, hwnd: u32) -> Option<(u32, u32)> {
-        let rect = self.0.upgrade()?.client_size(hwnd.into())?;
+        let calls = self.0.upgrade()?;
+        let rect = if hwnd == DESKTOP { crate::display::screen().primary } else { calls.client_size(hwnd.into())? };
         Some((rect.width().max(0) as u32, rect.height().max(0) as u32))
     }
     fn set_last_error(&self, code: u32) {
