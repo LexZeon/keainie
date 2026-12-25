@@ -209,7 +209,7 @@ impl ProgramMemory {
                     let mut ours: libc::sigaction = std::mem::zeroed();
                     ours.sa_sigaction = on_fault as extern "C" fn(_, _, _) as usize;
                     ours.sa_flags = libc::SA_SIGINFO | libc::SA_ONSTACK;
-                    // 挂起它的信号等交完异常再来：那时现场才是程序的（见 [`YIELDED`]）
+                    // 挂起它的信号等交完异常再来：那时现场才是程序的（见 [`on_fault`]）
                     libc::sigemptyset(&mut ours.sa_mask);
                     libc::sigaddset(&mut ours.sa_mask, libc::SIGUSR2);
                     let mut before = std::mem::zeroed();
@@ -316,25 +316,10 @@ fn helped(pc: u64, at: u64, write: bool) -> Help {
     help(&|_| None)
 }
 
-thread_local! {
-    /// 刚刚有一次出错让给了先摆好的信号处理（[`on_fault`]），它还没开始
-    static YIELDED: Cell<bool> = const { Cell::new(false) };
-}
-
-/// 别的信号处理开始了（挂起线程的那个叫）
-pub(crate) fn interrupted() {
-    YIELDED.set(false);
-}
-
 /// 出错和挂起线程的信号（SIGUSR2，[`crate::suspend`]）可能同时到。Mac 先给一个摆好现场，再给另一个摆，后摆的先跑，它看到的现场是
-/// 前一个处理函数的入口（信号栈上，`uc_onstack`），不是程序。出错的在前时，挂起的先挡着（`sa_mask`）；挂起的在前时，
-/// 出错的这一回什么都不做：前一个跑完，回到程序那条指令上，会再错一次（tools/nt-answers/stopping.c 的 `faulting*`）
-fn covers_another(scene: &libc::ucontext_t, pc: u64) -> bool {
-    let guarded = keainie_base_guarded as *const () as u64..keainie_base_failed as *const () as u64;
-    // 连着两次、中间没有别的处理函数开始过：是在信号处理里真的错了，照原来的办
-    scene.uc_onstack != 0 && !guarded.contains(&pc) && !YIELDED.replace(true)
-}
-
+/// 前一个的入口（[`crate::suspend::is_entry`]），不是程序。出错的在前时，挂起的先挡着（`sa_mask`）；挂起的在前时，出错的这一回
+/// 什么都不做：前一个跑完，回到程序那条指令上，会再错一次（tools/nt-answers/stopping.c 的 `faulting*`）。只认那一个地址：
+/// 在信号处理里真的错了的照原来的办，不会原地打转
 extern "C" fn on_fault(signal: c_int, info: *mut libc::siginfo_t, context: *mut c_void) {
     // 安全：带 SA_SIGINFO 时，第三个参数就是出错线程的 ucontext_t，改了它，返回时就从新的地方接着跑
     unsafe {
@@ -344,7 +329,7 @@ extern "C" fn on_fault(signal: c_int, info: *mut libc::siginfo_t, context: *mut 
         let pc = machine.__ss.__rip;
         #[cfg(target_arch = "aarch64")]
         let pc = machine.__ss.__pc;
-        if covers_another(scene, pc) {
+        if crate::suspend::is_entry(pc) {
             return;
         }
         #[cfg(target_arch = "x86_64")]

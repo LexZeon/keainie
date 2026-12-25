@@ -15,7 +15,6 @@
 use base_nt::thread::Thread;
 use std::cell::Cell;
 use std::ffi::{c_int, c_void};
-#[cfg(target_arch = "x86_64")]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Once};
 
@@ -42,6 +41,7 @@ fn install() {
     ONCE.call_once(|| {
         #[cfg(target_arch = "x86_64")]
         ours();
+        entry();
         // 安全：装的是下面的函数；SA_ONSTACK 在信号栈上执行（每条线程开始时装了，memory::signal_stack），
         // SA_RESTART 让被打断的 Mac 系统调用接着做
         unsafe {
@@ -106,8 +106,61 @@ pub(crate) fn is_ours(at: u64) -> bool {
     (start..end).contains(&at) || SYSTEM.contains(&at)
 }
 
+/// Mac 从哪里叫信号处理函数（系统库里的一小段，每个信号都从它的头一条指令进去）。0 是还没问过
+static ENTRY: AtomicU64 = AtomicU64::new(0);
+
+/// 停在这里的是一个刚摆好、还没开始跑的信号处理
+pub(crate) fn is_entry(pc: u64) -> bool {
+    pc != 0 && pc == ENTRY.load(Ordering::Relaxed)
+}
+
+// 只记下是谁叫的它：系统库里那一小段的中间，[`entry`] 再问它的头在哪里
+extern "C" {
+    fn keainie_base_who_calls();
+}
+#[cfg(target_arch = "x86_64")]
+std::arch::global_asm!(
+    ".globl _keainie_base_who_calls",
+    "_keainie_base_who_calls:",
+    "mov rax, qword ptr [rsp]",
+    "mov qword ptr [rip + {caller}], rax",
+    "ret",
+    caller = sym CALLER,
+);
+#[cfg(target_arch = "aarch64")]
+std::arch::global_asm!(
+    ".p2align 2",
+    ".globl _keainie_base_who_calls",
+    "_keainie_base_who_calls:",
+    "adrp x8, {caller}@PAGE",
+    "str x30, [x8, {caller}@PAGEOFF]",
+    "ret",
+    caller = sym CALLER,
+);
+static CALLER: AtomicU64 = AtomicU64::new(0);
+
+/// 问 [`ENTRY`]：给自己发一回信号（man pthread_kill：发给自己、没挡着的，回来以前就跑过了），拿返回地址问它在哪个函数里
+/// （man dladdr 的 dli_saddr）。装真的处理函数以前叫，那时还没有别的线程会发它
+fn entry() {
+    // 安全：处理函数只写一个数；dladdr 只往 found 里写
+    unsafe {
+        let mut ask: libc::sigaction = std::mem::zeroed();
+        ask.sa_sigaction = keainie_base_who_calls as *const () as usize;
+        ask.sa_flags = libc::SA_SIGINFO | libc::SA_ONSTACK;
+        libc::sigemptyset(&mut ask.sa_mask);
+        assert_eq!(libc::sigaction(libc::SIGUSR2, &ask, std::ptr::null_mut()), 0);
+        libc::pthread_kill(libc::pthread_self(), libc::SIGUSR2);
+        let mut found: libc::Dl_info = std::mem::zeroed();
+        let caller = CALLER.load(Ordering::Relaxed);
+        if caller == 0 || libc::dladdr(caller as *const c_void, &mut found) == 0 || found.dli_saddr.is_null() {
+            eprintln!("底座：问不出 Mac 从哪里叫信号处理函数，正在出异常的线程这时被挂起会出错");
+            return;
+        }
+        ENTRY.store(found.dli_saddr as u64, Ordering::Relaxed);
+    }
+}
+
 extern "C" fn on_signal(_signal: c_int, _info: *mut libc::siginfo_t, context: *mut c_void) {
-    crate::memory::interrupted();
     let me = ME.get();
     if me.is_null() {
         return;
@@ -185,4 +238,51 @@ pub(crate) fn x87_now() -> base_nt::context::X87 {
     return crate::thread::x87_now();
     #[cfg(not(target_arch = "x86_64"))]
     Default::default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static SEEN: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+    extern "C" fn note(signal: c_int, _info: *mut libc::siginfo_t, context: *mut c_void) {
+        // 安全：带 SA_SIGINFO，第三个参数是现场
+        let pc = unsafe {
+            let machine = &*(*context.cast::<libc::ucontext_t>()).uc_mcontext;
+            #[cfg(target_arch = "x86_64")]
+            let pc = machine.__ss.__rip;
+            #[cfg(target_arch = "aarch64")]
+            let pc = machine.__ss.__pc;
+            pc
+        };
+        SEEN[usize::from(signal == libc::SIGUSR1)].store(pc, Ordering::Relaxed);
+    }
+
+    /// 两个信号一起到：后摆的先跑，看到的现场就是问出来的那个入口；先摆的看到的是原来的地方
+    #[test]
+    fn a_signal_on_top_of_another_sees_the_entry() {
+        install();
+        // 安全：处理函数只写数；挡上再放开的是这条测试线程自己的
+        unsafe {
+            let mut ours: libc::sigaction = std::mem::zeroed();
+            ours.sa_sigaction = note as extern "C" fn(_, _, _) as usize;
+            ours.sa_flags = libc::SA_SIGINFO;
+            let (mut both, mut before) = (std::mem::zeroed(), std::mem::zeroed());
+            libc::sigemptyset(&mut both);
+            for signal in [libc::SIGUSR1, libc::SIGURG] {
+                assert_eq!(libc::sigaction(signal, &ours, std::ptr::null_mut()), 0);
+                libc::sigaddset(&mut both, signal);
+            }
+            libc::pthread_sigmask(libc::SIG_BLOCK, &both, &mut before);
+            for signal in [libc::SIGUSR1, libc::SIGURG] {
+                libc::pthread_kill(libc::pthread_self(), signal);
+            }
+            libc::pthread_sigmask(libc::SIG_SETMASK, &before, std::ptr::null_mut());
+        }
+        let seen = SEEN.each_ref().map(|pc| pc.load(Ordering::Relaxed));
+        assert!(seen.iter().all(|&pc| pc != 0), "{seen:x?}");
+        assert_eq!(seen.iter().filter(|&&pc| is_entry(pc)).count(), 1, "{seen:x?} {:x}", ENTRY.load(Ordering::Relaxed));
+        assert!(!is_entry(0) && !is_entry(ENTRY.load(Ordering::Relaxed) + 1));
+    }
 }
