@@ -116,6 +116,16 @@ impl Input {
         std::mem::replace(&mut self.lock().foreground, hwnd)
     }
 
+    /// 没有前台窗口的时候记成 `hwnd`；这时别的线程已经拿走了前台的不动，答 false
+    pub fn take_foreground(&self, hwnd: u32) -> bool {
+        let mut state = self.lock();
+        let free = state.foreground == 0;
+        if free {
+            state.foreground = hwnd;
+        }
+        free
+    }
+
     /// `thread` 激活自己的窗口能不能从别的线程那里到前台来（见模块说明）
     pub fn may_come_front(&self, thread: u64) -> bool {
         !self.lock().spent.contains(&thread)
@@ -253,10 +263,12 @@ impl Input {
         }
     }
 
-    /// 窗口没了：前台、活动（上一个也是）、焦点里是它的都清掉
-    pub fn forget(&self, hwnd: u32) {
+    /// 窗口没了：前台、活动（上一个也是）、焦点里是它的都清掉。答它这时是不是前台窗口：几条线程一起动时，只有清掉前台的那一回答 true，
+    /// 前台交给下一个也归它（宿主的 `front_left`）
+    pub fn forget(&self, hwnd: u32) -> bool {
         let mut state = self.lock();
-        if state.foreground == hwnd {
+        let front = state.foreground == hwnd && hwnd != 0;
+        if front {
             state.foreground = 0;
         }
         for share in &mut state.shares {
@@ -265,6 +277,7 @@ impl Input {
                 share.previous = 0;
             }
         }
+        front
     }
 }
 
@@ -292,8 +305,26 @@ mod tests {
         assert_eq!(input.of(1), focus(0x20, 0x22, 0));
         assert_eq!(input.of(2), focus(0x24, 0, 0));
         assert_eq!(input.of(3), Focus::default());
-        input.forget(0x20);
+        assert!(!input.forget(0x24), "不是前台的");
+        assert!(input.forget(0x20) && !input.forget(0x20));
         assert_eq!((input.foreground(), input.of(1)), (0, focus(0, 0x22, 0)));
+    }
+
+    /// 前台窗口没了，交给下一个：挑好以后、记上以前别的线程拿走了的不盖掉；交到一个刚好也没了的手上，两边里只有一边答清掉的是前台，
+    /// 由它再往下交（真 Windows 2025 的 `Window/thr_front_left_dying`、`thr_front_late_*`）
+    #[test]
+    fn only_one_side_hands_the_foreground_on() {
+        let input = Input::new();
+        input.set_foreground(0x101);
+        assert!(input.forget(0x101));
+        assert!(input.take_foreground(0x201) && !input.take_foreground(0x301));
+        assert_eq!(input.foreground(), 0x201);
+        // 记上以后才没的：没的那边答 true
+        assert!(input.forget(0x201) && !input.forget(0x201));
+        // 记上以前就没了的：没的那边答 false，记的那边回头再忘一遍答 true
+        assert!(!input.forget(0x301));
+        assert!(input.take_foreground(0x301) && input.forget(0x301));
+        assert!(!input.forget(0));
     }
 
     /// 上一个活动窗口（真 Windows 2025 的 `Window/seam_next_*_before`、`out_back_kill`）：换了才记，失去激活再激活的没有上一个，

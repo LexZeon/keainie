@@ -356,8 +356,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.place.forget(me);
         self.hotkeys.lock().unwrap_or_else(std::sync::PoisonError::into_inner).forget_thread(me);
         self.contexts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).forget_thread(me);
-        let front = self.input.foreground();
-        let mine = self.windows.with(u64::from(front), |w| (w.thread, w.owner)).filter(|&(thread, _)| thread == me);
+        // 一个个收的时候前台还会换过来（主人先没了、别的线程正好交过来），清掉的是哪个以收的那一刻为准
+        let mut front = None;
+        let mut forget = |hwnd: u32| {
+            let owner = self.windows.with(u64::from(hwnd), |w| w.owner);
+            if self.forget_window(hwnd) {
+                front = Some((hwnd, owner.unwrap_or(0)));
+            }
+        };
         // 建在别的线程窗口里的子窗口也收：留着的话，再给它发消息的人等一条已经没了的线程
         for top in self.windows.of_thread(me) {
             // 盖着的那块父窗口、兄弟窗口要重画、要擦，都留到它们自己的 WM_PAINT（真 Windows 的 `Window/thr_child_left`、`thr_uncover_left`）
@@ -369,16 +375,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
             }
             for child in self.windows.descendants(top, None).into_iter().rev() {
-                self.forget_window(child);
+                forget(child);
             }
-            self.forget_window(top);
+            forget(top);
         }
         self.windows.each(|w| w.joined = if w.joined == me { 0 } else { w.joined });
         let previous = self.input.previous(me);
         self.input.forget_thread(me, &self.window_thread());
         self.clipboard_thread_gone(me);
-        if let Some((_, owner)) = mine {
-            self.front_left(front, owner, previous);
+        if let Some((gone, owner)) = front {
+            self.front_left(gone, owner, previous);
         }
         // 别的线程发来、没做的和做到一半的没人答了，叫醒等着的
         let queue = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&me);
@@ -389,19 +395,32 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.notify_queues();
     }
 
-    /// 前台窗口 `gone` 跟着线程没了，它的主人是 `owner`（没有的是 0），那条线程的上一个活动窗口是 `previous`：前台交给下一个，挑谁和销毁
-    /// 活动窗口时一样（[`base_nt::window::Windows::next_active_after`]），真 Windows 的 `Window/thr_front_left*`：一般的照样激活，
+    /// 前台窗口 `gone` 跟着线程没了，或者它的线程还不知道它到了前台就把它销毁了，它的主人是 `owner`（没有的是 0），那条线程的上一个
+    /// 活动窗口是 `previous`：前台交给下一个，挑谁和销毁活动窗口时一样（[`base_nt::window::Windows::next_active_after`]），真 Windows 的 `Window/thr_front_left*`：一般的照样激活，
     /// WM_ACTIVATEAPP 的 lParam 是 0（那条线程已经没了）；交回主人的，一条消息也没有，活动窗口、焦点已经是它了（主人和弹窗在两条线程上，
     /// 它们的输入是连着的）
-    fn front_left(&self, gone: u32, owner: u32, previous: u32) {
-        // 收窗口的这一会儿，别的线程已经拿走了
-        if self.input.foreground() != 0 {
-            return;
-        }
-        let next = self.windows.next_active_after(gone, owner, previous, base_nt::window::Fallback::Recent);
-        let thread = next.and_then(|next| self.windows.with(u64::from(next), |w| w.thread));
-        let (Some(next), Some(thread)) = (next, thread) else { return self.settle_front(false) };
-        self.input.set_foreground(next);
+    pub(super) fn front_left(&self, gone: u32, owner: u32, previous: u32) {
+        let (next, thread) = loop {
+            let next = self.windows.next_active_after(gone, owner, previous, base_nt::window::Fallback::Recent);
+            let Some(next) = next else {
+                if self.input.foreground() == 0 {
+                    self.settle_front(false);
+                }
+                return;
+            };
+            let Some(thread) = self.windows.with(u64::from(next), |w| w.thread) else { continue };
+            // 收窗口的这一会儿，别的线程已经拿走了
+            if !self.input.take_foreground(next) {
+                return;
+            }
+            if self.windows.full(next.into()).is_some() {
+                break (next, thread);
+            }
+            // 挑好它以后，它的线程把它销毁了。前台是这边清掉的就再挑；是那边清掉的，那边接着交
+            if !self.input.forget(next) {
+                return;
+            }
+        };
         self.cursor_changed();
         if next != owner {
             return self.push_event(thread, base_nt::queue::Event::Activate { hwnd: next, from: 0 });

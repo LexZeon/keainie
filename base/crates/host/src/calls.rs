@@ -6387,11 +6387,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         for owned in self.windows.owned(hwnd) {
             self.destroy(owned);
         }
+        // 前台刚换到它这里、这条线程还没取消息，不知道它是活动窗口：没有谁失去激活，窗口真没了再把前台交出去
+        // （真 Windows 2025 的 `Window/thr_front_late_exit`、`thr_front_late_set`）
+        let me = Self::thread_id();
+        let unaware = (self.input.of(me).active != hwnd).then(|| {
+            let owner = self.windows.with(u64::from(hwnd), |w| w.owner);
+            (owner.unwrap_or(0), self.input.previous(me))
+        });
         self.activate_next(hwnd, Gone::Destroyed { seen: style & WS_VISIBLE != 0 && parent == 0 });
         // 文档「DestroyWindow」：连窗口的菜单一起毁（`Window/menu_window_destroyed`，ADR 0310）
         let menu = self.window_menu(u64::from(hwnd));
         self.send_destroy(hwnd);
-        self.send_nc_destroy(hwnd);
+        let front = self.send_nc_destroy(hwnd);
+        if let Some((owner, previous)) = unaware.filter(|_| front) {
+            self.front_left(hwnd, owner, previous);
+        }
         if let Some(menu) = menu {
             self.icons.destroy_menu(menu);
         }
@@ -6409,18 +6419,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// WM_NCDESTROY：先子窗口，再它；发完拿掉
-    fn send_nc_destroy(&self, hwnd: u32) {
+    /// WM_NCDESTROY：先子窗口，再它；发完拿掉（答的见 [`Calls::forget_window`]）
+    fn send_nc_destroy(&self, hwnd: u32) -> bool {
         for child in self.windows.children(hwnd) {
             self.send_nc_destroy(child);
         }
         let _ = self.send(hwnd, base_nt::window::WM_NCDESTROY, 0, 0);
-        self.forget_window(hwnd);
+        self.forget_window(hwnd)
     }
 
     /// 从窗口表拿掉一个窗口：投递给它的消息、它的计时器一起扔掉（`Window/destroy_queue`），前台、活动、焦点里是它的清掉，
-    /// Mac 那一半关掉（放了锁再关：关要等主线程）
-    fn forget_window(&self, hwnd: u32) {
+    /// Mac 那一半关掉（放了锁再关：关要等主线程）。答它没的时候是不是前台窗口（[`base_nt::attach::Input::forget`]）
+    fn forget_window(&self, hwnd: u32) -> bool {
         self.drop_props(hwnd);
         self.remove_window(hwnd);
         let mut lost = false;
@@ -6430,7 +6440,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if lost {
             self.notify_queues();
         }
-        self.input.forget(hwnd);
+        let front = self.input.forget(hwnd);
         self.hotkeys.lock().unwrap_or_else(std::sync::PoisonError::into_inner).forget_window(hwnd);
         self.contexts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).forget_window(hwnd);
         self.forget_scroll_bar(hwnd);
@@ -6441,6 +6451,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             drop(mac);
             self.check_covering();
         }
+        front
     }
 
     /// 从窗口表拿掉，连它的窗口菜单（GetSystemMenu 建的，Window/sysmenu_gone）：子窗口跟着父窗口没的、线程结束时没的、
