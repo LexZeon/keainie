@@ -461,17 +461,12 @@ pub struct Pixels<'a> {
 /// （和 StretchBlt 一样挑，[`crate::stretch::Axis::pick`]：`draw_stretch`、`draw_icon_default`，4 点画成 6 点、3 点、2 点的
 /// `Window/sc_draw_wide`、`sc_draw_half` 的 icon、icon8）
 pub fn draw_icon(icon: &Pixels, flags: u32, place: &Rect, r: &Rect, dst: &mut [u32]) {
-    use crate::paint::ternary;
     let (w, h) = (place.right - place.left, place.bottom - place.top);
     if w <= 0 || h <= 0 || icon.width <= 0 || icon.height <= 0 {
         return;
     }
     let row_width = (r.right - r.left).max(0) as usize;
     let inside = crate::paint::intersect(r, place);
-    let blend = flags & DI_NORMAL == DI_NORMAL && icon.alpha.is_some();
-    let at = |pixels: &[u32], x: i32, y: i32| {
-        pixels.get(y as usize * icon.width as usize + x as usize).copied().unwrap_or(0)
-    };
     let axis = |from: i32, to: i32| crate::stretch::Axis { from, to, flip: false, middle: false };
     let (across, down) = (axis(icon.width, w), axis(icon.height, h));
     for y in inside.top..inside.bottom {
@@ -479,28 +474,54 @@ pub fn draw_icon(icon: &Pixels, flags: u32, place: &Rect, r: &Rect, dst: &mut [u
         for x in inside.left..inside.right {
             let u = across.pick(x - place.left);
             let Some(d) = dst.get_mut((y - r.top) as usize * row_width + (x - r.left) as usize) else { continue };
-            if blend {
-                let s = at(icon.alpha.unwrap_or_default(), u, v);
-                let keep = 255 - (s >> 24);
-                let channel = |shift: u32| {
-                    let mixed = (s >> shift & 0xff) + ((*d >> shift & 0xff) * keep + 127) / 255;
-                    mixed.min(255) << shift
-                };
-                *d = channel(24) | channel(16) | channel(8) | channel(0);
-                continue;
-            }
-            let mask = at(icon.mask, u, v);
-            if flags & DI_MASK != 0 {
-                *d = if flags & DI_IMAGE != 0 { ternary(0x88, 0, mask, *d) } else { mask };
-            }
-            if flags & DI_IMAGE != 0 {
-                let image = match icon.color {
-                    Some(color) => at(color, u, v),
-                    None => at(icon.mask, u, v + icon.height),
-                };
-                *d = if flags & DI_MASK != 0 { ternary(0x66, 0, image, *d) } else { image };
+            *d = icon.over(flags, (u, v), *d);
+        }
+    }
+}
+
+/// 坐标转过、斜过的 DC 上画图标：`corners` 是图标左上、右上、左下角在哪（28.4 定点），[`crate::blend::skewed`] 找每个点是图标的哪一点
+/// （`Window/sc_draw_turned` 的 icon、icon8 一点不差），外面的不动。`r`、`dst` 同 [`draw_icon`]
+pub fn draw_icon_skewed(icon: &Pixels, flags: u32, corners: &[(i32, i32); 3], r: &Rect, dst: &mut [u32]) {
+    let row_width = (r.right - r.left).max(1) as usize;
+    for (y, row) in (r.top..r.bottom).zip(dst.chunks_exact_mut(row_width)) {
+        for (x, d) in (r.left..r.right).zip(row) {
+            let at = (x.saturating_mul(16), y.saturating_mul(16));
+            if let Some(found) = crate::blend::skewed(corners, (icon.width, icon.height), at.0, at.1) {
+                *d = icon.over(flags, found, *d);
             }
         }
+    }
+}
+
+impl Pixels<'_> {
+    /// 图标的 (`u`, `v`) 那一点画在 `d` 上（怎么合见 [`draw_icon`]）
+    fn over(&self, flags: u32, (u, v): (i32, i32), d: u32) -> u32 {
+        use crate::paint::ternary;
+        let at = |pixels: &[u32], x: i32, y: i32| {
+            pixels.get(y as usize * self.width as usize + x as usize).copied().unwrap_or(0)
+        };
+        if let Some(alpha) = self.alpha.filter(|_| flags & DI_NORMAL == DI_NORMAL) {
+            let s = at(alpha, u, v);
+            let keep = 255 - (s >> 24);
+            let channel = |shift: u32| {
+                let mixed = (s >> shift & 0xff) + ((d >> shift & 0xff) * keep + 127) / 255;
+                mixed.min(255) << shift
+            };
+            return channel(24) | channel(16) | channel(8) | channel(0);
+        }
+        let mut d = d;
+        if flags & DI_MASK != 0 {
+            let mask = at(self.mask, u, v);
+            d = if flags & DI_IMAGE != 0 { ternary(0x88, 0, mask, d) } else { mask };
+        }
+        if flags & DI_IMAGE != 0 {
+            let image = match self.color {
+                Some(color) => at(color, u, v),
+                None => at(self.mask, u, v + self.height),
+            };
+            d = if flags & DI_MASK != 0 { ternary(0x66, 0, image, d) } else { image };
+        }
+        d
     }
 }
 
@@ -542,6 +563,54 @@ mod tests {
 
     fn rect(left: i32, top: i32, right: i32, bottom: i32) -> Rect {
         Rect { left, top, right, bottom }
+    }
+
+    /// 真 Windows 2025 的 `Window/sc_draw_turned` 的 icon、icon8：转过的 DC 上画，斜着的边上每个点都一样。
+    /// 4×4 的图标：四角的掩码是 1（和底下的异或），颜色是黑的，对角线那几个红、一个蓝；画在 (2, 2)，4×4 和 8×6
+    #[test]
+    fn turned_icons_follow_windows() {
+        const RED: u32 = 0xff_0000;
+        const BLUE: u32 = 0xff;
+        const PAPER: u32 = 0xff_ffff;
+        let color: Vec<u32> = (0..16).map(|k| if k % 5 == 0 { RED } else { u32::from(k == 7) * BLUE }).collect();
+        let mask: Vec<u32> = (0..16).map(|k| if [0, 3, 12, 15].contains(&k) { PAPER } else { 0 }).collect();
+        let icon = Pixels { width: 4, height: 4, mask: &mask, color: Some(&color), alpha: None };
+        let turn = crate::xform::Xform { m11: 0.8, m12: 0.6, m21: -0.6, m22: 0.8, dx: 9.0, dy: 0.0 };
+        let draw = |wide: i32, high: i32| -> Vec<String> {
+            let r = rect(0, 0, 22, 14);
+            let mut pixels = vec![PAPER; 22 * 14];
+            let corners = [(2, 2), (2 + wide, 2), (2, 2 + high)].map(|(x, y)| {
+                let (x, y) = turn.apply((f64::from(x), f64::from(y)));
+                (crate::xform::fixed(x) as i32, crate::xform::fixed(y) as i32)
+            });
+            draw_icon_skewed(&icon, DI_NORMAL, &corners, &r, &mut pixels);
+            let one = |p: &u32| match *p {
+                PAPER => '.',
+                RED => 'r',
+                BLUE => 'b',
+                0 => '#',
+                _ => '?',
+            };
+            pixels.chunks(22).skip(4).take(9).map(|row| row[8..17].iter().map(one).collect()).collect()
+        };
+        assert_eq!(draw(4, 4)[..5], [".##......", "#rr#.....", ".#rbb....", ".###.....", "..?......"]);
+        let twice = draw(8, 6);
+        let want = [
+            ".??......",
+            "##?##....",
+            "##rr##...",
+            "##rr##...",
+            ".##r##...",
+            "###rrbb..",
+            ".#####b..",
+            "...??#...",
+            "....?....",
+        ];
+        assert_eq!(twice, want);
+        // 压扁成一条线的什么也不画
+        let mut pixels = [PAPER; 4];
+        draw_icon_skewed(&icon, DI_NORMAL, &[(0, 0), (64, 0), (64, 0)], &rect(0, 0, 2, 2), &mut pixels);
+        assert_eq!(pixels, [PAPER; 4]);
     }
 
     /// 真 Windows 2022 的 `Window/cursor_clip`、`cursor_clip_edges`（屏幕当 1024×768）

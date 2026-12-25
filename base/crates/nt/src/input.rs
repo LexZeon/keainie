@@ -363,15 +363,32 @@ pub fn kind(message: u32) -> u32 {
     }
 }
 
-/// 输入队列里取走的一条是哪来的（文档「INPUT_MESSAGE_SOURCE」）：设备（键盘 1、鼠标 2）、谁送的
-/// （真的硬件 1、程序送进来的 2；`Window/od_source` 里 SendInput 的都是 2）；不是键盘鼠标的消息 (0, 0)
-pub fn source(message: u32, injected: bool) -> (u32, u32) {
+/// 一条键盘鼠标消息是谁送的（文档「INPUT_MESSAGE_ORIGIN_ID」）
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Origin {
+    /// 真的键盘鼠标
+    #[default]
+    Hardware,
+    /// 程序送进来的（SendInput）
+    Injected,
+    /// 系统自己补的：SetCursorPos 挪的、窗口挪到光标下面的、点后台窗口激活以后的那条 WM_MOUSEMOVE
+    System,
+}
+
+/// 输入队列里取走的一条是哪来的（文档「INPUT_MESSAGE_SOURCE」）：设备（键盘 1、鼠标 2）、谁送的（硬件 1、程序 2；
+/// `Window/od_source` 里 SendInput 的都是 2）。系统补的不算哪个设备的：(0, 4)（真 Windows 2025 的 `Window/tn_source_setpos`、
+/// `tn_source_under`、`tn_source_click`）。不是键盘鼠标的消息 (0, 0)
+pub fn source(message: u32, origin: Origin) -> (u32, u32) {
     let device = match kind(message) {
         QS_KEY => 1,
         QS_MOUSEMOVE | QS_MOUSEBUTTON => 2,
         _ => return (0, 0),
     };
-    (device, if injected { 2 } else { 1 })
+    match origin {
+        Origin::Hardware => (device, 1),
+        Origin::Injected => (device, 2),
+        Origin::System => (0, 4),
+    }
 }
 
 /// 鼠标键：哪种消息（按下、松开）、对应的虚拟键

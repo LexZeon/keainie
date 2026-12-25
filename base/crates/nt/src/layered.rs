@@ -153,12 +153,9 @@ impl Layer {
         Ok(Layer { mode: Mode::Updated { solid: flags & (ULW_ALPHA | ULW_COLORKEY) == 0 }, before: true })
     }
 
-    /// 画面里这个像素上屏时是什么（0xAARRGGBB，颜色乘过透明度）
-    pub fn shown(&self, pixel: u32) -> u32 {
-        match self.whole_alpha() {
-            255 => self.cut(pixel),
-            alpha => scaled(self.cut(pixel), alpha),
-        }
+    #[cfg(test)]
+    fn shown(&self, pixel: u32) -> u32 {
+        Look { layer: *self, ..Look::default() }.shown(pixel, (0, 0), (1, 1))
     }
 
     /// 画面的像素上屏时要不要带透明度（整扇一个透明度的不用，[`Layer::whole_alpha`]）
@@ -197,6 +194,106 @@ impl Layer {
                 (now.flags & LWA_ALPHA == 0 || now.alpha != 0)
                     && (now.flags & LWA_COLORKEY == 0 || !pixel.is_some_and(|p| same_color(p, now.key)))
             }
+        }
+    }
+}
+
+/// 玻璃（文档「DwmExtendFrameIntoClientArea」「DwmEnableBlurBehindWindow」）：平常的窗口，这几条边里头的像素上屏时照自己的透明度混，
+/// 别处不透明。答什么照真 Windows 2025 的 `Glass/*`（`tools/nt-answers/glass.c`）
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Glass {
+    /// 从客户区的左、右、上、下各往里多少（文档「MARGINS」的次序）
+    edges: [i32; 4],
+    /// 整扇都是：有一条边是负的（`popup_one_minus`、`popup_minus_two`）
+    sheet: bool,
+    /// 要模糊背后的：整扇都照像素的透明度，区域只管哪里模糊（`blur_region_below`）。模糊本身没做，看得见背后、是清楚的
+    blur: bool,
+}
+
+impl Glass {
+    /// DwmExtendFrameIntoClientArea：一次全换掉
+    pub fn extended(self, edges: [i32; 4]) -> Glass {
+        Glass { edges: edges.map(|e| e.max(0)), sheet: edges.iter().any(|e| *e < 0), ..self }
+    }
+
+    /// DwmEnableBlurBehindWindow 的 fEnable
+    pub fn blurred(self, on: bool) -> Glass {
+        Glass { blur: on, ..self }
+    }
+
+    fn is_none(&self) -> bool {
+        !self.sheet && !self.blur && self.edges == [0; 4]
+    }
+
+    /// `width`×`height` 的画面里 (`x`, `y`) 是不是玻璃
+    fn covers(&self, (x, y): (i32, i32), (width, height): (i32, i32)) -> bool {
+        let [left, right, top, bottom] = self.edges;
+        self.sheet
+            || self.blur
+            || x < left
+            || y < top
+            || x >= width.saturating_sub(right)
+            || y >= height.saturating_sub(bottom)
+    }
+}
+
+/// 有边框、标题栏的窗口（WS_THICKFRAME，或者 WS_CAPTION 两位都有）的玻璃后面是系统画的框，不是底下的窗口
+/// （`Glass/framed_*`、`thick_*`、`caption_*` 是白的；`border_*`、`dialog_*` 看得见底下）
+const FRAME: u32 = 0xff_ffff;
+
+/// 一扇窗口上屏时每个像素看着是什么：分层的样子和玻璃合起来
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Look {
+    pub layer: Layer,
+    pub glass: Glass,
+    /// 有边框的（[`Look::of`]）
+    framed: bool,
+}
+
+impl Look {
+    pub fn of(layer: Layer, glass: Glass, style: u32) -> Look {
+        use crate::window::{WS_CAPTION, WS_THICKFRAME};
+        Look { layer, glass, framed: style & WS_THICKFRAME != 0 || style & WS_CAPTION == WS_CAPTION }
+    }
+
+    /// 不透明、也不用混：画面原样上屏
+    pub fn is_plain(&self) -> bool {
+        self.layer.is_plain() && self.glass.is_none()
+    }
+
+    /// 画面的像素上屏时要不要带透明度（整扇一个透明度的不用）
+    pub fn has_clear_pixels(&self) -> bool {
+        self.layer.has_clear_pixels() || (!self.glass.is_none() && !self.framed)
+    }
+
+    /// 上屏的不是画面里存的那些数，要一个个换（[`Look::cut`]）
+    pub fn changes_pixels(&self) -> bool {
+        !self.layer.is_updated() && (self.layer.has_clear_pixels() || !self.glass.is_none())
+    }
+
+    /// 透明的地方也点得到（`Glass/popup_sheet` 的 point）：分层窗口的规矩不一样（[`Layer::takes`]）
+    pub fn solid(&self) -> bool {
+        self.layer.is_plain() && !self.glass.is_none()
+    }
+
+    /// `size` 大的画面里 `at` 那一点的像素上屏时是什么（0xAARRGGBB，颜色乘过透明度；整扇的透明度不算在里面）
+    pub fn cut(&self, pixel: u32, at: (i32, i32), size: (i32, i32)) -> u32 {
+        let cut = self.layer.cut(pixel);
+        // 分层窗口当透明的那种颜色照样透明；程序整张交来的画面不归玻璃管
+        if cut == 0 || self.layer.is_updated() || self.glass.is_none() || !self.glass.covers(at, size) {
+            return cut;
+        }
+        if self.framed {
+            return 0xff00_0000 | over(pixel, FRAME);
+        }
+        pixel
+    }
+
+    /// 同 [`Look::cut`]，整扇的透明度也乘上（`Glass/layered_*`）
+    pub fn shown(&self, pixel: u32, at: (i32, i32), size: (i32, i32)) -> u32 {
+        match self.layer.whole_alpha() {
+            255 => self.cut(pixel, at, size),
+            alpha => scaled(self.cut(pixel, at, size), alpha),
         }
     }
 }
@@ -377,6 +474,74 @@ mod tests {
         let none = both.set(0, 7, 0).unwrap();
         assert_eq!(none.attributes(), Ok(Attributes { key: 0x80_10e0, alpha: 128, flags: 0 }));
         assert_eq!((none.shown(PINK), none.takes(Some(PINK))), (0xff00_0000 | PINK, true));
+    }
+
+    /// 平常的窗口、`glass`、`style`，十个像素上屏以后（COLORREF，和题里打的一样写），一格一个地方：横着 10 点一格，竖着是 `y`，画面 100×80
+    fn through(layer: Layer, glass: Glass, style: u32, y: i32) -> String {
+        let look = Look::of(layer, glass, style);
+        let one = |(i, p): (usize, &u32)| {
+            let shown = look.shown(*p, (i as i32 * 10 + 5, y), (100, 80));
+            format!("{:06X}", crate::dib::swap(over(shown, BACK)))
+        };
+        TEN.iter().enumerate().map(one).collect::<Vec<_>>().join(" ")
+    }
+
+    const SEEN: &str = "604020 604020 302090 00FF00 FFFFFF 614121 302010 D81008 FFFFFF 563412";
+    const SOLID: &str = "000000 000000 000080 00FF00 FFFFFF 010101 000000 C00000 FFFFFF 563412";
+
+    #[test]
+    fn glass_lets_the_pixels_through_like_windows() {
+        use crate::window::{WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_POPUP, WS_THICKFRAME};
+        let (plain, none) = (Layer::created(false), Glass::default());
+        let sheet = none.extended([-1; 4]);
+        let popup = |glass, y| through(plain, glass, WS_POPUP, y);
+        assert_eq!((popup(none, 5).as_str(), popup(sheet, 5).as_str()), (SOLID, SEEN), "popup_plain、popup_sheet");
+        assert_eq!(popup(sheet.extended([0; 4]), 5), SOLID, "popup_off");
+        let edges = none.extended([20, 10, 10, 30]);
+        assert_eq!((popup(edges, 5).as_str(), popup(edges, 75).as_str()), (SEEN, SEEN), "popup_edges_top、_bottom");
+        let middle = "604020 604020 000080 00FF00 FFFFFF 010101 000000 C00000 FFFFFF 563412";
+        assert_eq!(popup(edges, 25), middle, "popup_edges_middle");
+        // 边上的头一行、头一列算不算：上边 10 行是 0～9，下边 30 行是 50～79
+        assert_eq!((popup(edges, 9).as_str(), popup(edges, 10).as_str()), (SEEN, middle));
+        assert_eq!((popup(edges, 49).as_str(), popup(edges, 50).as_str()), (middle, SEEN));
+        let across = |x| none.extended([20, 10, 0, 0]).covers((x, 40), (100, 80));
+        assert_eq!([19, 20, 89, 90].map(across), [true, false, false, true]);
+        for all in [[-1, 0, 0, 0], [0, 0, -2, 0], [500, 0, 0, 0], [60, 60, 0, 0], [0, i32::MAX, 0, 0]] {
+            assert_eq!(popup(none.extended(all), 25), SEEN, "{all:?}");
+        }
+        assert_eq!((popup(none.blurred(true), 65).as_str(), popup(none.blurred(false), 5).as_str()), (SEEN, SOLID));
+        assert_eq!(popup(sheet.blurred(true).blurred(false), 5), SEEN, "关掉模糊，伸进来的框还在");
+        // 有边框的后面是白的框
+        let white = "FFFFFF FEFEFE 7F7FFF 00FF00 FFFFFF FFFFFF 7F7F7F FF3F3F FFFFFF 563412";
+        for (style, want) in [(WS_CAPTION, white), (WS_THICKFRAME, white), (WS_BORDER, SEEN), (WS_DLGFRAME, SEEN)] {
+            assert_eq!(through(plain, sheet, WS_POPUP | style, 5), want, "{style:x}");
+        }
+        let top = none.extended([0, 0, 10, 0]);
+        assert_eq!(through(plain, top, WS_CAPTION | WS_THICKFRAME, 25), SOLID, "framed_top_below");
+        // 分层的再乘整扇的透明度
+        let half = Layer::created(true).set(0, 128, LWA_ALPHA).unwrap();
+        let want = "604020 604020 483058 30A010 D4B89C 614121 483018 9C2814 E0C0A0 5B3A19";
+        assert_eq!(through(half, sheet, WS_POPUP, 5), want, "layered");
+    }
+
+    #[test]
+    fn a_look_says_what_the_mac_window_needs() {
+        use crate::window::{WS_CAPTION, WS_EX_LAYERED, WS_POPUP};
+        let (plain, sheet) = (Layer::created(false), Glass::default().extended([-1; 4]));
+        let look = |layer, glass, style| {
+            let look = Look::of(layer, glass, style);
+            [look.is_plain(), look.has_clear_pixels(), look.changes_pixels(), look.solid()]
+        };
+        assert_eq!(look(plain, Glass::default(), WS_POPUP), [true, false, false, false]);
+        assert_eq!(look(plain, sheet, WS_POPUP), [false, true, true, true]);
+        assert_eq!(look(plain, sheet, WS_CAPTION), [false, false, true, true], "有边框的 Mac 窗口照旧不透明");
+        // 画面是程序整张交来的不归玻璃管，点在透明的地方照旧点不到
+        let updated = Layer::created(WS_EX_LAYERED != 0).update(&ALPHA).unwrap();
+        assert_eq!(look(updated, sheet, WS_POPUP), [false, true, false, false]);
+        assert_eq!(Look::of(updated, sheet, WS_CAPTION).cut(0x4010_2030, (0, 0), (9, 9)), 0x4010_2030);
+        // 当透明的那种颜色在玻璃里照样透明
+        let keyed = Layer::created(true).set(crate::dib::swap(PINK), 0, LWA_COLORKEY).unwrap();
+        assert_eq!(Look::of(keyed, sheet, WS_CAPTION).cut(0xff00_0000 | PINK, (0, 0), (9, 9)), 0);
     }
 
     #[test]

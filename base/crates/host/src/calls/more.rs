@@ -51,6 +51,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtSetDefaultUILanguage" => Self::set_default_ui_language,
             "NtRegisterThreadTerminatePort" => Self::register_terminate_port,
             "NtSetEventBoostPriority" => Self::set_event_boost,
+            "NtCreateDirectoryObject" => Self::create_directory,
+            "NtCreateSymbolicLinkObject" => Self::create_symbolic_link,
+            "NtOpenIoCompletion" => Self::open_io_completion,
+            "NtQueryIoCompletion" => Self::query_io_completion,
+            "NtSetIoCompletionEx" => Self::set_io_completion_ex,
+            "NtAllocateReserveObject" => Self::allocate_reserve,
+            "NtMakeTemporaryObject" => Self::make_temporary,
+            "NtMakePermanentObject" => Self::needs_privilege,
             _ => return None,
         })
     }

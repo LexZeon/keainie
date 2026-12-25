@@ -20,9 +20,6 @@ const PROCESS_SET_QUOTA: u32 = 0x100;
 /// 有哪些句柄（编号参照 Wine 的 include/winternl.h 的 ProcessHandleTable，只取接口）
 const HANDLE_TABLE: u32 = 58;
 
-/// 读写了几次、多少字节（文档「IO_COUNTERS」：读、写、别的的次数，再是读、写、别的的字节数），查进程第 2 类
-static IO: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
-
 /// 问句柄数时见过的最多一次（第 20 类的后一半）
 static MOST_HANDLES: AtomicU32 = AtomicU32::new(0);
 
@@ -419,7 +416,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     }
                     all
                 }
-                2 => words(&IO.each_ref().map(|v| v.load(Ordering::Relaxed))),
+                2 => words(&TRAFFIC.counters()),
                 // 现在几个句柄；给 8 个字节的再写见过的最多几个，实际多大总说 4（`/handle_count_8`）
                 20 => {
                     let now = self.handles.count(|_| true);
@@ -695,7 +692,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 第 88 类：按进程号问映像的名字（设备路径）。给的是进程号和一个 UNICODE_STRING；放不下答 C0000004、把最大长度改成要的
-    /// （`/image_by_pid_short`）；没有这个进程 C000000B。只知道自己的
+    /// （`/image_by_pid_short`、`/image_by_pid_child_short`）；没有这个进程 C000000B，给的是线程号也是（`/image_by_thread_id`）。
+    /// 进程号最低两位不看。别的底座进程的：自己开的、开着句柄的记着，结束了也答得出（`/image_by_pid_child_ended`）；不认得的去问它
     fn image_by_process(&self, a: &Arguments) -> Result<(), Status> {
         const SIZE: u64 = 24;
         const SYSTEM: u64 = 4;
@@ -704,7 +702,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let at = a.get(1);
         let [id, lengths, to] = self.words::<3>(at, SIZE)?;
-        let text = match id {
+        let text = match id & !3 {
             SYSTEM => Vec::new(),
             id if id == u64::from(process::this_id()) => device_path(&self.image_path()?),
             // 别的底座进程（chromium/secname3.c 的 s88）
@@ -782,20 +780,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// NtReadFile、NtWriteFile 成了就记一笔（查进程第 2 类，文档「GetProcessIoCounters」）
+    /// NtReadFile、NtWriteFile 提了一次（[`base_nt::traffic`]）。字节在读写做完的地方算：答 PENDING 的可能早做完了，也可能还没有
     pub(super) fn read_file_counted(&self, a: &Arguments) -> Status {
-        self.count_io(a, self.read_file(a), 0)
+        let status = self.read_file(a);
+        TRAFFIC.asked(Way::Read, status);
+        status
     }
     pub(super) fn write_file_counted(&self, a: &Arguments) -> Status {
-        self.count_io(a, self.write_file(a), 1)
-    }
-    fn count_io(&self, a: &Arguments, status: Status, kind: usize) -> Status {
-        IO[kind].fetch_add(1, Ordering::Relaxed);
-        if status == Status::SUCCESS {
-            if let Some(done) = self.memory.read_i64(a.get(4) + 8) {
-                IO[kind + 3].fetch_add(done as u64, Ordering::Relaxed);
-            }
-        }
+        let status = self.write_file(a);
+        TRAFFIC.asked(Way::Write, status);
         status
     }
 }

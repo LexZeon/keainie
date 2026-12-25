@@ -7,6 +7,7 @@ use std::borrow::Cow;
 use std::cell::Cell;
 
 use crate::hint::Size;
+use crate::metrics::Rect;
 
 /// 文档「GetGlyphOutlineW」的几种格式
 pub const GGO_METRICS: u32 = 0;
@@ -322,14 +323,18 @@ impl Metrics {
 /// 涂一个字形最多扫多少处：每处记 24 个字节，抄一遍，一共不到 200 MB。32767 像素的汉字分一格的还不到一半
 const MOST_SCANS: u64 = 1 << 22;
 
-/// 涂 `steps` 要扫多少处：横着、竖着各多少条扫描线（一个像素一条），加上每段跨过几条，都往多里算
-fn scans(steps: &[Step]) -> u64 {
+/// 涂 `steps` 在 `metrics` 那个框里的那块要扫多少处：横着、竖着各多少条扫描线（一个像素一条），加上每段跨过几条，都往多里算。
+/// 框外头的不用扫
+fn scans(steps: &[Step], metrics: &Metrics) -> u64 {
     let (mut at, mut start) = (Point::default(), None);
-    let mut all = 0.0;
-    let (mut low, mut high) = ([f64::MAX; 2], [f64::MIN; 2]);
+    let mut all = f64::from(metrics.width) + f64::from(metrics.height);
+    let mut whole = true;
+    let across = [metrics.left, metrics.left.saturating_add(metrics.width)].map(f64::from);
+    let tall = [metrics.top.saturating_sub(metrics.height), metrics.top].map(f64::from);
     let mut to = |from: Point, p: Point| {
-        all += (p.x - from.x).abs() + (p.y - from.y).abs() + 2.0;
-        (low, high) = ([low[0].min(p.x), low[1].min(p.y)], [high[0].max(p.x), high[1].max(p.y)]);
+        whole &= p.x.is_finite() && p.y.is_finite();
+        let cut = |v: f64, [low, high]: [f64; 2]| v.max(low - 1.0).min(high + 1.0);
+        all += (cut(p.x, across) - cut(from.x, across)).abs() + (cut(p.y, tall) - cut(from.y, tall)).abs() + 2.0;
         p
     };
     for step in steps {
@@ -350,9 +355,8 @@ fn scans(steps: &[Step]) -> u64 {
     }
     let Some(start) = start else { return 0 };
     to(at, start);
-    all += high[0] - low[0] + high[1] - low[1];
     // 不是数的当太多
-    if all.is_finite() {
+    if whole {
         all as u64
     } else {
         u64::MAX
@@ -752,8 +756,15 @@ fn paint(steps: &[Step], metrics: &Metrics, grid: i32, gaps: Gaps) -> Dots {
     // 画面里的列、行；出了画面的夹进来
     let column = |x: i32| (x.saturating_sub(x0).max(0) as usize).min(width - 1);
     let row = |y: i32| (y0.saturating_sub(1).saturating_sub(y).max(0) as usize).min(height - 1);
-    let rows = Hits::of(&pieces, bottom, (top - bottom) as usize, false);
-    for y in (bottom..top).rev().filter(|y| (0..height as i64).contains(&(i64::from(y0) - 1 - i64::from(*y)))) {
+    // 框外头的线不扫；补点要看两侧，各多留一条
+    let near = |low: i32, high: i32, from: i32, size: usize| {
+        let to = from.saturating_add(size as i32);
+        let first = low.max(from.saturating_sub(1)).min(high);
+        first..high.min(to.saturating_add(1)).max(first)
+    };
+    let (lines, places) = (near(bottom, top, y0 - height as i32, height), near(left, right, x0, width));
+    let rows = Hits::of(&pieces, lines.start, lines.len(), false);
+    for y in lines.clone().rev().filter(|y| (0..height as i64).contains(&(i64::from(y0) - 1 - i64::from(*y)))) {
         for (from, to) in rows.spans(y) {
             let (a, b) = covered(from, to);
             let (a, b) = (a.max(x0) - x0, b.min(x0 + width as i32 - 1) - x0);
@@ -765,10 +776,10 @@ fn paint(steps: &[Step], metrics: &Metrics, grid: i32, gaps: Gaps) -> Dots {
     if !gaps.fill {
         return out;
     }
-    let columns = Hits::of(&pieces, left, (right - left) as usize, true);
+    let columns = Hits::of(&pieces, places.start, places.len(), true);
     for turned in [false, true] {
         let (hits, across) = if turned { (&columns, &rows) } else { (&rows, &columns) };
-        let lines = if turned { left..right } else { bottom..top };
+        let lines = if turned { places.clone() } else { lines.clone() };
         for n in 0..lines.len() as i32 {
             // 横的从上往下，竖的从左往右
             let line = if turned { lines.start + n } else { lines.end - 1 - n };
@@ -807,7 +818,7 @@ fn paint(steps: &[Step], metrics: &Metrics, grid: i32, gaps: Gaps) -> Dots {
 /// `bold` 是假的粗体加了多粗（[`Shape::bold`]，`metrics` 是已经加上的）：和往右、往上挪一个个像素的自己叠起来，灰度的加起来、不过满
 pub fn bitmap(steps: &[Step], metrics: &Metrics, format: u32, gaps: Gaps, bold: (i32, i32)) -> Option<Vec<u8>> {
     let (pitch, all) = bitmap_size(metrics, format)?;
-    let work = scans(steps);
+    let work = scans(steps, metrics);
     if work > MOST_SCANS {
         return None;
     }
@@ -1084,6 +1095,45 @@ impl Shape {
         (m.left, m.width)
     }
 
+    /// 画到画面上时（转过来的字，[`crate::turned`]）涂哪一块：离原点多远，和点阵的框一样，裁到 `within`（y 往下）附近；没有墨、碰不到的
+    /// 答 None。裁的那边多留几格：外头的细笔画、加粗的在那几格里不准，不许画出来
+    pub fn window(&self, within: &Rect, smooth: bool) -> Option<Metrics> {
+        if self.steps.is_empty() {
+            return None;
+        }
+        let m = self.metrics(Self::painted(smooth));
+        let (x, y) = self.smear();
+        let more = 1 + x.saturating_abs().max(y.saturating_abs());
+        let (left, right) = (within.left.saturating_sub(more), within.right.saturating_add(more));
+        let (high, low) = (more.saturating_sub(within.top), within.bottom.saturating_add(more).saturating_neg());
+        let (left, right) = (left.max(m.left), right.min(m.left.saturating_add(m.width)));
+        let (low, high) = (low.max(m.top.saturating_sub(m.height)), high.min(m.top));
+        let (width, height) = (right.saturating_sub(left), high.saturating_sub(low));
+        (width > 0 && height > 0).then_some(Metrics { width, height, left, top: high, step: m.step })
+    }
+
+    /// [`Self::window`] 那块里每个点盖住多少（0 到 255），从上往下、每行 `metrics.width` 个；不 `smooth` 的只有全盖住和没盖住
+    pub fn coverage(&self, metrics: &Metrics, smooth: bool) -> Vec<u8> {
+        let bits = bitmap(&self.steps, metrics, Self::painted(smooth), self.gaps, self.smear());
+        let Some(bits) = bits.filter(|bits| !bits.is_empty()) else { return Vec::new() };
+        let (width, pitch) = (metrics.width as usize, bits.len() / metrics.height as usize);
+        let dot = |row: &[u8], x: usize| match smooth {
+            true => ((u32::from(row[x]) * 255 + 32) / 64) as u8,
+            false if row[x / 8] & 0x80 >> (x % 8) != 0 => 255,
+            false => 0,
+        };
+        bits.chunks_exact(pitch).flat_map(|row| (0..width).map(move |x| dot(row, x))).collect()
+    }
+
+    /// 画到画面上的照哪种点阵微调、涂
+    pub fn painted(smooth: bool) -> u32 {
+        if smooth {
+            GGO_GRAY8_BITMAP
+        } else {
+            GGO_BITMAP
+        }
+    }
+
     /// 交给程序的轮廓：假的粗体加粗过，再变换
     fn drawn(&self) -> Cow<'_, [Step]> {
         if self.bold == (0, 0) {
@@ -1107,7 +1157,7 @@ impl Shape {
             // 什么也没画的字是 0
             GGO_BITMAP..=GGO_GRAY8_BITMAP if self.steps.is_empty() => 0,
             GGO_NATIVE | GGO_BEZIER => polygons(&self.drawn(), format == GGO_BEZIER).len(),
-            _ if scans(&self.steps) > MOST_SCANS => return None,
+            _ if scans(&self.steps, full) > MOST_SCANS => return None,
             _ => bitmap_size(full, format)?.1,
         };
         u32::try_from(n).ok()
@@ -1278,6 +1328,66 @@ mod tests {
         let points = [(150., 0.), (150., 1466.), (344., 1466.), (344., 173.), (1066., 173.), (1066., 0.)];
         let line = |&(x, y): &(f64, f64)| Step::Line(p(x, y));
         std::iter::once(Step::Move(p(150., 0.))).chain(points[1..].iter().map(line)).collect()
+    }
+
+    /// 转过来的字要画哪一块、每个点盖住多少（host 的 calls/paint/bitmap/turned.rs 用）
+    #[test]
+    fn windows_are_cut_and_covered() {
+        let room = Rect { left: 0, top: 0, right: 100, bottom: 100 };
+        // y 往上的 -30..-20 是画面上的 20..30 行
+        let b = shaped(block(11.5, -30.0, 14.0, -20.0));
+        let m = b.window(&room, true).unwrap();
+        assert_eq!(m, Metrics { width: 3, height: 10, left: 11, top: -20, step: (0, 0) });
+        assert_eq!(b.coverage(&m, true)[..3], [128, 255, 255], "左边盖住半个点");
+        assert_eq!(b.coverage(&m, false), [255; 30], "正好在边上的算盖住");
+        // 裁到一半（四边多留一个点）、裁光、没有墨
+        let cut = Rect { left: 13, top: 25, right: 14, bottom: 27 };
+        let m = b.window(&cut, true).unwrap();
+        assert_eq!((m.left, m.top, m.width, m.height), (12, -24, 2, 4));
+        assert_eq!(b.coverage(&m, true), [255; 8]);
+        assert_eq!(b.window(&Rect { left: 15, ..room }, true), None);
+        assert_eq!(shaped(Vec::new()).window(&room, false), None);
+        // 假的粗体往右、往上叠，翻过来的往左、往下；裁掉的那边多留几格，看得见的照样对
+        let bold = |turn: Matrix| Shape {
+            bold: (2, 1),
+            reach: Reach { turn, ..b.reach },
+            ..shaped(transform(&block(3.0, 3.0, 4.0, 4.0), &turn))
+        };
+        let lit = |s: &Shape, within: &Rect| {
+            let m = s.window(within, false).unwrap();
+            let dots = s.coverage(&m, false);
+            let at = |i: usize| (m.left + (i as i32) % m.width, -m.top + i as i32 / m.width);
+            let all = dots.iter().enumerate().filter(|(_, &c)| c != 0).map(|(i, _)| at(i));
+            let inside =
+                |x: i32, y: i32| (within.left..within.right).contains(&x) && (within.top..within.bottom).contains(&y);
+            all.filter(|&(x, y)| inside(x, y)).collect::<Vec<_>>()
+        };
+        let wide = Rect { left: -50, top: -50, right: 50, bottom: 50 };
+        assert_eq!(lit(&bold(SAME), &wide), [(3, -5), (4, -5), (5, -5), (3, -4), (4, -4), (5, -4)]);
+        assert_eq!(lit(&bold(SAME), &Rect { left: 5, top: -5, right: 6, bottom: -4 }), [(5, -5)]);
+        let upside = Matrix { a: -1.0, d: -1.0, ..SAME };
+        assert_eq!(lit(&bold(upside), &wide), [(-6, 3), (-5, 3), (-4, 3), (-6, 4), (-5, 4), (-4, 4)]);
+        assert_eq!(lit(&bold(upside), &Rect { left: -6, top: 4, right: -5, bottom: 5 }), [(-6, 4)]);
+        // 大得数不过来的字，只涂看得见的那块；远得放不下的不溢出
+        let huge = shaped(block(-1e8, -1e8, 1e8, 1e8));
+        for smooth in [true, false] {
+            let m = huge.window(&cut, smooth).unwrap();
+            assert_eq!((m.left, m.top, m.width, m.height), (12, -24, 3, 4));
+            assert_eq!(huge.coverage(&m, smooth), [255; 12]);
+        }
+        assert_eq!(shaped(block(1e12, 1e12, 2e12, 2e12)).window(&room, true), None);
+    }
+
+    /// 先转 90 度（往左转）再左右压一半：先后不能换
+    #[test]
+    fn matrices_go_one_after_another() {
+        let turn = Matrix { a: 0.0, b: 1.0, c: -1.0, d: 0.0 };
+        let thin = Matrix { a: 0.5, ..SAME };
+        let both = transform(&[Step::Line(p(3.0, 1.0))], &turn.then(&thin));
+        assert_eq!(both, transform(&transform(&[Step::Line(p(3.0, 1.0))], &turn), &thin));
+        assert_eq!(both, [Step::Line(p(-0.5, 3.0))]);
+        assert_ne!(turn.then(&thin), thin.then(&turn));
+        assert_eq!(SAME.then(&turn), turn);
     }
 
     #[test]

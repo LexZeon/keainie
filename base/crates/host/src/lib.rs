@@ -7,6 +7,7 @@
 
 pub mod adapters;
 pub mod api_sets;
+pub mod barrier;
 pub mod battery;
 pub mod blocks;
 pub mod callback;
@@ -38,6 +39,7 @@ pub mod nls;
 pub mod pages;
 pub mod pipes;
 pub mod power;
+mod prepared;
 #[cfg(feature = "count")]
 pub mod profile;
 pub mod request;

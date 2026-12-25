@@ -359,7 +359,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         crate::cocoa::cursor::lock(clipped);
         if clipped {
             let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            self.move_cursor(x, y);
+            self.move_cursor(x, y, Came::made_up());
             let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             crate::cocoa::cursor::warp(x, y);
         }

@@ -4,6 +4,8 @@
 # 一份十来行到几百行，管的是整卷和窗口题管不到的：两个进程之间的事、网络、管道、命名对象、图片编解码。加起来一分来钟。
 #   tools/nt-answers/small.sh <底座的程序> <运行时文件夹> <工作文件夹>            比
 #   SMALL_COUNT=1 tools/nt-answers/small.sh …                                      只打每份对了几行，拿来填 small.txt
+# 底只许往上改：比 origin/main 那份低的先说出来、算退步。v5-97 合并时有一份从 24 退到 16，当时照新数登记成了底，
+# VS Code、火狐的画面空了一下午，这里一直报「没有退步」。真要往下改（题改了），SMALL_LOWER=1。
 # small.txt 一行一份：题的源文件、答案文件、至少对几行、要的库（没有就写 -），制表符隔开。
 set -u
 base=${1:?底座的程序} runtime=${2:?运行时文件夹} work=${3:?工作文件夹}
@@ -36,9 +38,14 @@ while IFS=$'\t' read -r source answers floor libraries; do
 done < "$here/small.txt" > "$work/scores.tsv"
 wait
 if [ -n "${SMALL_COUNT:-}" ]; then sort "$work/scores.tsv"; exit 0; fi
-awk -F '\t' '
+lowered=$(git -C "$here" show origin/main:./small.txt 2> /dev/null | awk -F '\t' '
+    NR == FNR { if ($1 !~ /^#/ && NF >= 3) was[$1] = $3; next }
+    ($1 in was) && $3 + 0 < was[$1] + 0 { printf "  %s（%s，main 上 %s）", $1, $3, was[$1] }' - "$here/small.txt")
+[ -n "${SMALL_LOWER:-}" ] && lowered=
+[ -n "$lowered" ] && echo "小题的底改低了：$lowered"
+awk -F '\t' -v lowered="${lowered:+1}" '
     { all++; same += $2 }
     $2 == "编不过" || $2 + 0 < $3 + 0 { worse = worse "  " $1 "（" $2 "，上回 " $3 "）" }
     $2 + 0 > $3 + 0 { better = better "  " $1 "（" $2 "，上回 " $3 "）" }
-    END { print "小题 " all + 0 " 份，一样 " same + 0 " 行" (worse ? "；退步：" worse : "，没有退步") (better ? "；多对了，把 small.txt 的数改上去：" better : ""); exit worse != "" || !all }
+    END { print "小题 " all + 0 " 份，一样 " same + 0 " 行" (worse ? "；退步：" worse : "，没有退步") (better ? "；多对了，把 small.txt 的数改上去：" better : ""); exit worse != "" || lowered != "" || !all }
 ' "$work/scores.tsv"

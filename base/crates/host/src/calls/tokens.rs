@@ -171,12 +171,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if at == 0 {
             return Ok(Vec::new());
         }
-        let count = self.u32_at(at)?;
+        self.sid_table_at(at + 8, self.u32_at(at)?)
+    }
+    /// 文档「SID_AND_ATTRIBUTES」一项挨一项
+    fn sid_table_at(&self, at: u64, count: u32) -> Result<Vec<(Sid, u32)>, Status> {
         if count > MOST {
             return Err(Status::INVALID_PARAMETER);
         }
         let each = |i| {
-            let entry = at + 8 + 16 * u64::from(i);
+            let entry = at + 16 * u64::from(i);
             Ok((Sid::read(&self.memory, self.u64_at(entry)?)?, self.u32_at(entry + 8)?))
         };
         (0..count).map(each).collect()
@@ -210,6 +213,32 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.give_token(a.get(5), Arc::new(new), access, false)
         };
         filter().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// `NtCreateLowBoxToken`（放进应用容器，文档「SECURITY_CAPABILITIES」；接口照 Chromium 公开的源码
+    /// `sandbox/win/src/nt_internals.h`）的 9 个参数：句柄放在哪、令牌（要 TOKEN_DUPLICATE）、权限、OBJECT_ATTRIBUTES、容器的 SID、
+    /// 几样能力、能力的表、几个句柄、句柄的表（容器自己的命名对象文件夹这些，要它们一直开着：底座没有单独的文件夹，不用留）
+    pub(super) fn box_token(&self, a: &Arguments) -> Status {
+        let make = || {
+            let (handle_at, attributes, count) = (a.get(0), a.get(3), a.get(5) as u32);
+            if !self.memory.can_write(handle_at, 8) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let (token, given) = token::find_real(&self.handles, &self.token, a.handle(1), token::TOKEN_DUPLICATE)?;
+            let inherit = attributes != 0 && self.u32_at(attributes + 0x18)? & 2 != 0;
+            // 没给是哪个容器 C000000D（`AC/lowbox_null_sid`）
+            let sid = match a.get(4) {
+                0 => return Err(Status::INVALID_PARAMETER),
+                at => Sid::read(&self.memory, at)?,
+            };
+            let new = token.boxed(sid, self.sid_table_at(a.get(6), count)?)?;
+            let access = match token::token_access(a.get(2) as u32) {
+                0 => given,
+                access => access,
+            };
+            self.give_token(handle_at, Arc::new(new), access, inherit)
+        };
+        make().err().unwrap_or(Status::SUCCESS)
     }
 
     /// `NtCompareTokens`：两个令牌、答在哪（一个字节）。先写 0，句柄不对时就停在 0（`/bad_first`）

@@ -31,3 +31,25 @@ DS/title_a0 代码页还没做：不是 ASCII 的字节换不过来
 DS/title_a1 同上
 XC/run_there 在别的进程里开线程（NtCreateThreadEx 给别的进程）还没做
 LO/start2 借来的 ntdll 映射一个就接一个的导入，真 Windows 全映射完才接
+XM2/gui_front 前台窗口归别的进程时还问不到是谁（GetForegroundWindow 也一样）
+XM2/cb_rect 借来的组合框这条消息总答 0
+XM2/size_b3 只给的 RECT、SCROLLINFO，真 Windows 把窗口过程改过的也带回来，我们只送过去（只读的地方两边都收，见 XM2/em_set_rect_const）
+XM2/size_b4 同上
+XM2/size_e9 同上
+XM2/size_2e0 同上
+XM2/lost_2b 真 Windows 不送，也不说；我们出声，答错误码 120
+XM2/shape_l 哪些消息搬，表在 base_nt::remote，单元测试照这几行对；这里多的少的是还不会搬、出声不送的
+XM2/shape_zero 没有文档的几条、不用 lParam 的几条，真 Windows 换成 0，我们照数交
+XM2/shape_w 同 XM2/shape_l；真 Windows 把两个字的 wParam 截短
+XM2/shape_more 没有文档的两条路上还发别的
+XM2/shape_lost 同 XM2/shape_l
+XM2/post_fails 几条没有文档的投递时另有错误码
+XM2/long_0 那边答一项的字有 2 GB 长：真 Windows 当成了，我们一趟搬 256 KB，再长出声、答失败
+XM2/long_1 同上
+XM2/long_2 同上
+XM2/own_post_sync_only 投递给自己的窗口时带指针的还不拦
+WT/creation_again 设成和原来一样的时间，Mac 只说改过，看不出是哪一样
+WT/access_again 同上
+WT/access_content 写内容时真 Windows 顺手把早过一小时的「看过的时间」也更新了，Mac 不更新
+WT/access_created 头一回听到的文件不知道改了哪个时间，宁可多报一回
+WT/access_folder_created 同上

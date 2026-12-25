@@ -350,10 +350,11 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
         if !fits {
             return Status::ACCESS_VIOLATION;
         }
-        let request = match self.request(file, a) {
+        let mut request = match self.request(file, a) {
             Ok(request) => request,
             Err(status) => return status,
         };
+        request.counts = Some(if write { Way::Write } else { Way::Read });
         if write {
             return socket.send(vec![Segment::Program(buffer)], None, (0, true, false), request);
         }

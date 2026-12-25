@@ -5,7 +5,7 @@ afdrecv.c	afdrecv/windows-2025.tsv	85	-lws2_32 -lntdll
 connecting.c	connecting/windows-2025.tsv	9	-lws2_32
 firmware.c	firmware/windows-2025.tsv	27	-
 net.c	net/windows-2025.tsv	274	-lws2_32 -liphlpapi -lntdll
-pipes.c	pipes/windows-2025.tsv	199	-
+pipes.c	pipes/windows-2025.tsv	200	-
 rename.c	rename/windows-2025.tsv	95	-lntdll
 start.c	start/windows-2025.tsv	12	-municode
 startup.c	startup/windows-2025.tsv	32	-
@@ -14,7 +14,7 @@ targets.c	targets/windows-2025.tsv	40	-
 wic.c	wic/windows-2025.tsv	178	-lole32 -loleaut32 -lwindowscodecs -lgdiplus -lshlwapi -ladvapi32 -lgdi32 -luuid
 winscard.c	winscard/windows-2025.tsv	221	-lwinscard -ladvapi32
 chromium/closeport.c	chromium/closeport.windows-2025.txt	15	-
-chromium/deskparent.c	chromium/deskparent.windows-2025.txt	14	-luser32
+chromium/deskparent.c	chromium/deskparent.windows-2025.txt	53	-luser32
 chromium/dupbits.c	chromium/dupbits.windows-2025.txt	266	-lntdll -ladvapi32
 chromium/htable.c	chromium/htable.windows-2025.txt	25	-lntdll
 chromium/job.c	chromium/job.windows-2025.txt	110	-lntdll
@@ -24,9 +24,10 @@ chromium/pgone.c	chromium/pgone.windows-2025.txt	61	-lntdll -lpsapi
 chromium/ph.c	chromium/ph.windows-2025.txt	134	-
 chromium/pipeinfo.c	chromium/pipeinfo.windows-2025.txt	18	-lntdll
 chromium/pipemode.c	chromium/pipemode.windows-2025.txt	32	-lntdll
-chromium/ptimes.c	chromium/ptimes.windows-2025.txt	8	-lntdll
+chromium/ptimes.c	chromium/ptimes.windows-2025.txt	10	-lntdll
 chromium/samebase.c	chromium/samebase.windows-2025.txt	6	-
 chromium/sdbits.c	chromium/sdbits.windows-2025.txt	49	-ladvapi32
+chromium/secdirs.c	chromium/secdirs.windows-2025.txt	277	-lntdll -ladvapi32
 chromium/secdup.c	chromium/secdup.windows-2025.txt	286	-lntdll -ladvapi32
 chromium/secmap.c	chromium/secmap.windows-2025.txt	104	-lntdll -ladvapi32
 chromium/secname.c	chromium/secname.windows-2025.txt	136	-lntdll -ladvapi32 -lpsapi
@@ -39,6 +40,16 @@ chromium/smd.c	chromium/smd.windows-2025.txt	93	-luser32
 chromium/sysmenu.c	chromium/sysmenu.windows-2025.txt	33	-luser32
 chromium/toks.c	chromium/toks.windows-2025.txt	216	-lntdll -ladvapi32
 chromium/toksec.c	chromium/toksec.windows-2025.txt	25	-lntdll -ladvapi32
-chromium/xdraw.c	chromium/xdraw.windows-2025.txt	16	-lgdi32 -luser32
-chromium/xdup.c	chromium/xdup.windows-2025.txt	49	-lntdll -ladvapi32
+chromium/xdraw.c	chromium/xdraw.windows-2025.txt	24	-lgdi32 -luser32
+chromium/xdup.c	chromium/xdup.windows-2025.txt	50	-lntdll -ladvapi32
+chromium/xgone.c	chromium/xgone.windows-2025.txt	15	-
+chromium/xmsg.c	chromium/xmsg.windows-2025.txt	114	-luser32
 chromium/zeroread.c	chromium/zeroread.windows-2025.txt	39	-
+pipewait.c	pipewait/windows-2025.tsv	36	-ladvapi32
+urgent.c	urgent/windows-2025.tsv	24	-lws2_32
+q_handed_pipe.c	handed_pipe/windows-2025.tsv	88	-ladvapi32
+q_lent_pipe.c	lent_pipe/windows-2025.tsv	63	-
+names.c	names/windows-2025.tsv	509	-lntdll
+chromium/appc.c	chromium/appc.windows-2025.txt	297	-ladvapi32
+glass.c	glass/windows-2025.tsv	61	-ldwmapi -lgdi32 -luser32
+chromium/loadlock.c	chromium/loadlock.windows-2025.txt	124	-

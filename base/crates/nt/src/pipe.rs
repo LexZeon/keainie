@@ -29,6 +29,9 @@ pub struct Shape {
     pub outbound: u32,
 }
 
+/// 建管道时没说默认等多久（给 0）的，WaitNamedPipe 等多久：文档「CreateNamedPipeW」的 nDefaultTimeOut，50 毫秒（Wait/default_0）
+pub const DEFAULT_WAIT: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// CreatePipe 建的那种（chromium/pipeinfo.c 的 PI/anonymous_read：字节流、两个方向、一个实例、两个配额都是 4096）
 pub const ANONYMOUS: Shape =
     Shape { share: FILE_SHARE_READ | FILE_SHARE_WRITE, most: 1, message: false, inbound: 0x1000, outbound: 0x1000 };
@@ -165,8 +168,7 @@ pub struct Create {
     /// 进来、出去的配额（文档第 12、13 个参数）
     pub inbound: u32,
     pub outbound: u32,
-    /// 给了默认超时没有
-    /// 100 纳秒一份，负的是从现在起（文档第 14 个参数 DefaultTimeout）
+    /// 给了默认超时没有：100 纳秒一份，负的是从现在起（文档第 14 个参数 DefaultTimeout）
     pub timeout: Option<i64>,
 }
 
@@ -180,9 +182,13 @@ impl Create {
             outbound: self.outbound,
         }
     }
-    /// 没说等多久的 WaitNamedPipe 等多久
+    /// 没说等多久的 WaitNamedPipe 等多久。真的 CreateNamedPipeW 把 0 换成 50 毫秒，借来的 kernelbase 原样传下来，在这里换：
+    /// 直接用 NtCreateNamedPipeFile 给 0 的分不出来，也当 50 毫秒
     pub fn timeout(&self) -> std::time::Duration {
         let time = self.timeout.unwrap_or(0).unsigned_abs();
+        if time == 0 {
+            return DEFAULT_WAIT;
+        }
         std::time::Duration::new(time / 10_000_000, (time % 10_000_000) as u32 * 100)
     }
     /// 建的这一端的方式。[`check`] 查过了
@@ -298,6 +304,13 @@ mod tests {
 
     fn shape(share: u32, most: u32) -> Shape {
         Shape { share, most, ..like_create_pipe().shape() }
+    }
+
+    /// Wait/default_0、default_1、default_250
+    #[test]
+    fn no_default_timeout_is_fifty_milliseconds() {
+        let after = |timeout| Create { timeout: Some(timeout), ..like_create_pipe() }.timeout().as_micros();
+        assert_eq!((after(0), after(-10_000), after(-2_500_000), after(-1)), (50_000, 1_000, 250_000, 0));
     }
 
     /// Pipes/anon_set_message、set_23_bad、set_23_bad_wait

@@ -21,10 +21,12 @@ use base_nt::space::{
     self, Information, MapView, Space, MEM_COMMIT, MEM_RESERVE, PAGE, PAGE_EXECUTE_READ, PAGE_EXECUTE_WRITECOPY,
     PAGE_READONLY, PAGE_READWRITE,
 };
+use base_nt::traffic::{Way, TRAFFIC};
 use base_nt::wait::{self, Delay, Wait};
 use base_nt::winstation;
 use base_nt::zone;
 use base_nt::{Host, Memory, Object, Status};
+use raw::Came;
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -97,7 +99,7 @@ pub type ProcessSpawn<H> = Box<
     dyn Fn(
             std::path::PathBuf,
             crate::child::Launch,
-            Vec<(Handle, base_nt::handles::Opened<Object<H>>, HandleFlags)>,
+            Vec<(Handle, base_nt::handles::Lent<Object<H>>)>,
             IntoJobs<<H as Host>::Process>,
         ) -> Result<(Arc<<H as Host>::Process>, Arc<base_nt::thread::Thread>), Status>
         + Send
@@ -170,7 +172,7 @@ mod layout;
 mod memory_ex;
 mod menu;
 mod odds;
-mod procinfo;
+pub(crate) mod procinfo;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use procinfo::{processor, vendor};
 mod raw;
@@ -192,6 +194,7 @@ mod keyed;
 mod keys;
 mod monitor;
 mod more;
+mod objects;
 mod ownmenu;
 mod paint;
 mod params;
@@ -401,6 +404,9 @@ pub struct Calls<H: Host, P> {
     paint: paint::State,
     /// 每条线程的消息队列（ADR 0240），按线程号；第一次投递、取的时候才有
     queues: std::sync::Mutex<std::collections::HashMap<u64, base_nt::queue::Queue>>,
+    /// 什么时候开的、有没有显示过顶层窗口：还在启动的程序不算没响应（[`send`] 的 `starting`）
+    started: std::time::Instant,
+    shown: std::sync::atomic::AtomicBool,
     /// 有人投递了：在 GetMessage 里等的线程醒来再看一眼自己的队列
     queue_changed: std::sync::Condvar,
     /// 这个进程闲下来过没有（[`idle`]）
@@ -686,6 +692,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             contexts: std::sync::Mutex::default(),
             shown_cursor: std::sync::atomic::AtomicU64::new(u64::MAX),
             queues: std::sync::Mutex::new(std::collections::HashMap::new()),
+            started: std::time::Instant::now(),
+            shown: std::sync::atomic::AtomicBool::new(false),
             queue_changed: std::sync::Condvar::new(),
             idle: base_nt::idle::Idle::default(),
             session: std::sync::Mutex::new(None),
@@ -825,6 +833,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtCompareTokens" => Self::compare_tokens,
             "NtDuplicateToken" => Self::duplicate_token,
             "NtFilterToken" => Self::filter_token,
+            "NtCreateLowBoxToken" => Self::box_token,
             "NtImpersonateAnonymousToken" => Self::impersonate_anonymous,
             "NtOpenThreadToken" => Self::open_thread_token,
             "NtOpenThreadTokenEx" => Self::open_thread_token_ex,
@@ -1533,7 +1542,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             let access = PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION;
             process::check_is_this(&self.handles, a.handle(0), access)?;
-            self.memory.write(a.get(3), &self.space.query(a.get(1))?.bytes());
+            self.memory.write(a.get(3), &self.space.query_for_program(a.get(1))?.bytes());
             if a.get(5) != 0 {
                 self.memory.write(a.get(5), &(Information::SIZE as u64).to_ne_bytes());
             }
@@ -1934,7 +1943,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         open().err().unwrap_or(Status::SUCCESS)
     }
-    /// 目录的权限还没用到，照给的记着
+    /// 句柄有哪几种权限只记着，拿它当起点找、建都不看（NtCreateDirectoryObject/handle_with_only_*）
     fn open_directory(&self, a: &Arguments) -> Status {
         self.open_named(a, Kind::Directory, a.get(1) as u32)
     }
@@ -1956,7 +1965,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
     /// 文档「ZwOpenSymbolicLinkObject」：句柄放在哪、权限、OBJECT_ATTRIBUTES，和打开目录一样（ADR 0185）
     fn open_symbolic_link(&self, a: &Arguments) -> Status {
-        self.open_named(a, Kind::Link, base_nt::link::specific_access(a.get(1) as u32))
+        self.open_named(a, Kind::Link, a.get(1) as u32)
     }
     /// 文档「ZwQuerySymbolicLinkObject」：句柄、放目标的 UNICODE_STRING 在哪、实际多长放在哪（规矩在 [`base_nt::link::query`]）
     fn query_symbolic_link(&self, a: &Arguments) -> Status {
@@ -1982,7 +1991,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status::ACCESS_VIOLATION;
         }
         let from = if restart { 0 } else { u32::from_le_bytes(context) as usize };
-        let all = directory.list();
+        let all = self.names.list(&directory);
         let Some(rest) = all.get(from..).filter(|rest| !rest.is_empty()) else { return Status::NO_MORE_ENTRIES };
         let batch = directory::fill(rest, single, buffer, length as usize);
         if need_at != 0 && !self.memory.write(need_at, &(batch.need as u32).to_le_bytes()) {
@@ -2755,33 +2764,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// NtCreateIoCompletion 的 4 个参数（照 Wine 的 winternl.h）：放句柄的地方、要的权限、OBJECT_ATTRIBUTES、同时跑几个线程（v5-22）。
-    /// 有名字的还没做；同时跑几个线程不管
-    fn create_io_completion(&self, a: &Arguments) -> Status {
-        let create = || {
-            let given = match a.get(2) {
-                0 => None,
-                at => Some(Name::read(&self.memory, at)?),
-            };
-            if given.as_ref().is_some_and(|name| name.text.is_some()) {
-                return Err(Status::NOT_IMPLEMENTED);
-            }
-            if !self.memory.can_write(a.get(0), 8) {
-                return Err(Status::ACCESS_VIOLATION);
-            }
-            let access = match a.get(1) as u32 {
-                a if a & 0x0200_0000 != 0 => completion::IO_COMPLETION_ALL_ACCESS,
-                a => a,
-            };
-            let flags =
-                given.as_ref().map_or_else(HandleFlags::default, |name| HandleFlags::from_attributes(name.flags));
-            let handle = self.handles.insert_with(Object::Completion(Arc::default()), access, flags, None);
-            self.memory.write(a.get(0), &(handle as u64).to_le_bytes());
-            Ok(())
-        };
-        create().err().unwrap_or(Status::SUCCESS)
-    }
-
     /// NtSetIoCompletion 的 5 个参数：端口、键、值、状态、Information（PostQueuedCompletionStatus）
     fn set_io_completion(&self, a: &Arguments) -> Status {
         match self.port(a.handle(0), completion::IO_COMPLETION_MODIFY_STATE) {
@@ -3292,6 +3274,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let name = name.unwrap_or("对接表里没有的");
             eprintln!("底座还没做 {call} 的 {name}（子号 {code}）");
         }
+    }
+
+    /// 说过「底座还没做」没有（测试用）
+    #[doc(hidden)]
+    pub fn told_not_done(&self, call: &'static str, code: u32) -> bool {
+        self.subcodes_told.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&(call, code))
     }
 
     /// `NtUserCallTwoParam`：两个参数加子号（[`crate::wine::TWO_PARAM`]），没核过版本不答。做了的：
@@ -3874,27 +3862,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 把消息交给窗口过程（[`Calls::call_plainly`]），正在替别的线程动窗口的见 [`Calls::say_for_another`]
-    fn call_procedure(
-        &self,
-        hwnd: u32,
-        message: u32,
-        wparam: u64,
-        lparam: u64,
-        packed: &[u8],
-        ansi_message: bool,
-    ) -> Option<(i64, Vec<u8>)> {
-        let call = || self.call_plainly(hwnd, message, wparam, lparam, packed, ansi_message);
-        if Self::speaks_for_another() {
-            return self.say_for_another(packed, call);
-        }
-        call()
-    }
-
     /// 把消息交给窗口过程（ADR 0230）：开 4 号用户态回调（借来的 user32 的 `User32CallWinProc`，摆法见 [`crate::wine::WIN_PROC_PARAMS`]），
     /// 答窗口过程的返回值和带回来的数据。窗口不在、回调开不了、程序没带回 8 个字节，答 None。
-    /// 回调里程序会再进系统调用：叫这个时不能拿着锁。`ansi_message`：消息是 A 版的（SendMessageA）
-    fn call_plainly(
+    /// 回调里程序会再进系统调用：叫这个时不能拿着锁。`ansi_message`：消息是 A 版的（SendMessageA）。
+    /// 别处叫 [`Calls::call_procedure`]
+    fn run_procedure(
         &self,
         hwnd: u32,
         message: u32,
@@ -3937,10 +3909,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status::NOT_IMPLEMENTED;
         }
         // 建窗口的线程有了消息队列（PostThreadMessage 认它，ADR 0273）
-        {
-            let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            queues.entry(Self::thread_id()).or_default();
-        }
+        self.with_own_queue(|_| ());
         let word = |i: usize| a.get(i) as u32;
         let (ex_style, style) = (word(0), word(4));
         // 窗口记下的样式照真 Windows 补几位（[`base_nt::window::created_styles`]，`Window/long_style`）；CREATESTRUCT 里照程序给的
@@ -3976,7 +3945,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let child = style & (WS_CHILD | WS_POPUP) == WS_CHILD;
         // 子窗口的位置从父窗口客户区的左上角算；不是子窗口的，给的父窗口当主人（文档「Window Features」）。
         // 给的是桌面（GetDesktopWindow）：不是子窗口的没有主人，子窗口是桌面的孩子、位置从屏幕左上角算
-        // （真 Windows 的 tools/nt-answers/chromium/deskparent.c，17 行）
+        // （真 Windows 的 tools/nt-answers/chromium/deskparent.c 的 popup、overlapped、child）
         let (parent, owner, origin) = if given_parent as u32 == DESKTOP {
             (0, 0, (0, 0))
         } else if child {
@@ -3995,7 +3964,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             (0, 0, (0, 0))
         } else {
             match self.windows.full(given_parent) {
-                Some(owner) => (0, owner, (0, 0)),
+                Some(given) => (0, self.fit_to_own(given), (0, 0)),
                 None => {
                     self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
                     return Status(0);
@@ -4016,7 +3985,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             name: if title.is_some() { 0 } else { title_at },
             class: if class_text.is_some() { 0 } else { class_given },
             // CREATESTRUCT 里的扩展样式是补过的（真 Windows 的 `Window/cbt_create_top`：重叠窗口给 0 的是 100），样式照程序给的
-            ex_style: kept_ex_style,
+            ex_style: base_nt::window::edged(style, ex_style),
         };
         // 位置、大小给的 CW_USEDEFAULT 换成系统挑的（ADR 0307）。第几格记在这个进程里（真 Windows 跨进程也接着排，没做）
         {
@@ -4076,6 +4045,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             props: Vec::new(),
             help_id: 0,
             layer: base_nt::layered::Layer::created(kept_ex_style & WS_EX_LAYERED != 0),
+            glass: Default::default(),
             // 带滚动条样式建的两条都有（真 Windows 的 `Window/scroll_fresh`、`scroll_fresh_horz`）
             scroll: (kept_style & (WS_VSCROLL | WS_HSCROLL) != 0).then(Default::default),
         };
@@ -4215,16 +4185,43 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 文档「MSG」：投递那一刻光标的位置
             pt: *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
         };
+        let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // 投给自己的，这可能是头一个窗口调用，还没有队列（真 Windows 的 `Window/thr_first_post`）
+        if hwnd == 0 {
+            Self::own_queue(&mut queues);
+        }
         // 没有队列的是线程已经没了（窗口正在收）
-        if let Some(queue) = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_mut(&thread) {
+        if let Some(queue) = queues.get_mut(&thread) {
             queue.post(message);
         }
+        drop(queues);
         self.notify_queues();
         true
     }
 
+    /// 这条线程自己的队列，还没有的建一个。别的线程的不这么拿：没有的是线程已经没了，不替它再建
+    #[inline(always)]
+    fn own_queue(queues: &mut std::collections::HashMap<u64, base_nt::queue::Queue>) -> &mut base_nt::queue::Queue {
+        queues.entry(Self::thread_id()).or_insert_with(|| base_nt::queue::Queue::new(counter()))
+    }
+
+    /// 对这条线程自己的队列做 `f`（[`Calls::own_queue`]）。`f` 里不要再碰队列
+    #[inline(always)]
+    fn with_own_queue<R>(&self, f: impl FnOnce(&mut base_nt::queue::Queue) -> R) -> R {
+        f(Self::own_queue(&mut self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner)))
+    }
+
+    /// 同 [`Calls::with_own_queue`]，没有的不建：线程在窗口过程里结束自己的，队列先收了（[`Calls::thread_detach`]），外面几层才退回来，
+    /// 这时再建一个，别的线程放进去的就没人做、没人答（真 Windows 的 `Window/thr_exit_moving`）
+    fn with_queue_left(&self, f: impl FnOnce(&mut base_nt::queue::Queue)) {
+        let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(queue) = queues.get_mut(&Self::thread_id()) {
+            f(queue);
+        }
+    }
+
     /// 文档「PostThreadMessageW」：放进那条线程的队列，窗口是 0；那条线程还没有消息队列（没取过消息、没建过窗口）
-    /// 答 FALSE、错误码 1444（ERROR_INVALID_THREAD_ID）
+    /// 答 FALSE、错误码 1444（ERROR_INVALID_THREAD_ID）。投给自己的这一调就有了（真 Windows 的 `Window/thr_first_post_thread`）
     fn post_thread_message(&self, a: &Arguments) -> Status {
         const ERROR_INVALID_THREAD_ID: u32 = 1444;
         let thread = a.get(0) as u32 as u64;
@@ -4237,6 +4234,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             pt: *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
         };
         let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if thread == Self::thread_id() {
+            Self::own_queue(&mut queues);
+        }
         let Some(queue) = queues.get_mut(&thread) else {
             drop(queues);
             if self.post_thread_abroad(a) {
@@ -4259,9 +4259,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(0);
         }
         let message = base_nt::queue::Message::from_bytes(&bytes);
-        let thread = Self::thread_id();
         let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let queue = queues.entry(thread).or_default();
+        let queue = Self::own_queue(&mut queues);
         // 按着的键看这条线程看到的（ADR 0272）
         let (answer, posted) = base_nt::keyboard::translate(&message, queue.keys(), queue.packet());
         if let Some(message) = posted {
@@ -4274,31 +4273,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 文档「PostQuitMessage」：给自己这条线程记一个 WM_QUIT（[`base_nt::queue::Queue::post_quit`]）
     fn post_quit_message(&self, a: &Arguments) -> Status {
-        let thread = Self::thread_id();
-        self.queues
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .entry(thread)
-            .or_default()
-            .post_quit(a.get(0) as u32 as i32);
+        self.with_own_queue(|queue| queue.post_quit(a.get(0) as u32 as i32));
         self.notify_queues();
         Status(1)
     }
 
     /// 文档「GetQueueStatus」：投递的、按键、鼠标移动、鼠标按键（[`base_nt::queue::Queue::status`]）
     fn queue_status(&self, a: &Arguments) -> Status {
-        let thread = Self::thread_id();
         let now = self.queue_now();
-        let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let queue = queues.entry(thread).or_default();
-        queue.tick(now);
-        Status(queue.status(a.get(0) as u32))
+        Status(self.with_own_queue(|queue| {
+            queue.tick(now);
+            queue.status(a.get(0) as u32)
+        }))
     }
 
-    /// 队列里有新东西了：GetMessage 等着的（条件变量）、MsgWaitForMultipleObjectsEx 和等句柄的（[`wait::changed`]）都叫醒
+    /// 队列里有新东西了：GetMessage 等着的（条件变量）、MsgWaitForMultipleObjectsEx（[`wait::queue_changed`]）都叫醒
     fn notify_queues(&self) {
         self.queue_changed.notify_all();
-        wait::changed();
+        wait::queue_changed();
     }
 
     /// 此刻（给队列里的计时器，ADR 0273）：中断时间、GetTickCount、光标
@@ -4331,7 +4323,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // 线程计时器：自己还没有队列的建一个；窗口的线程没有队列的是已经没了
         if full == 0 {
-            queues.entry(thread).or_default();
+            Self::own_queue(&mut queues);
         }
         let Some(queue) = queues.get_mut(&thread) else { return Status(0) };
         queue.tick(now);
@@ -4397,30 +4389,39 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         let start = std::time::Instant::now();
         let until = (timeout != INFINITE).then(|| start + std::time::Duration::from_millis(u64::from(timeout)));
-        let me = Self::thread_id();
-        loop {
+        let look = base_nt::queue::Look::of_mask(mask);
+        let mut first = true;
+        let answer = loop {
             let seen = wait::generation();
             if let Some(status) = Self::alerted(u64::from(flags & MWMO_ALERTABLE)) {
-                return status;
+                break status;
             }
             if let Some(index) = many.as_ref().and_then(|many| many.check()) {
-                return Status(index);
+                break Status(index);
             }
             self.chores();
             let now = self.queue_now();
-            let next_due = {
-                let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                let queue = queues.entry(me).or_default();
-                queue.tick(now);
-                queue.looked(now.at);
-                if queue.wakes(mask, flags & MWMO_INPUTAVAILABLE != 0) {
-                    return Status(count);
-                }
-                queue.next_due()
-            };
-            self.idle.reach();
             let instant = std::time::Instant::now();
-            if until.is_some_and(|until| instant >= until) {
+            let expired = until.is_some_and(|until| instant >= until);
+            let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let queue = Self::own_queue(&mut queues);
+            queue.tick(now);
+            let ready = queue.wakes(mask, flags & MWMO_INPUTAVAILABLE != 0);
+            if std::mem::take(&mut first) {
+                queue.looked(now.at, look);
+            } else if ready || expired {
+                queue.wake(now.at);
+            }
+            if ready {
+                return Status(count);
+            }
+            if !expired {
+                queue.sleep(look);
+            }
+            let next_due = queue.next_due();
+            drop(queues);
+            self.idle.reach();
+            if expired {
                 return Status(WAIT_TIMEOUT);
             }
             // 计时器到点也要醒来看一眼（到点算新来的 QS_TIMER）
@@ -4428,7 +4429,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 等的里面有可等待计时器：到点也醒来看（ADR 0292）
             let wake = wait::earlier(wait::earlier(until, timer), many.as_ref().and_then(wait::Many::due));
             wait::wait_for_change(seen, wake);
-        }
+        };
+        self.with_own_queue(|queue| if first { queue.looked(counter(), look) } else { queue.wake(counter()) });
+        answer
     }
 
     /// 文档「SendInput」（ADR 0271，[`base_nt::input`]）：一个个照着按键、动鼠标，答做了几个。`size` 不是 INPUT 的大小答 0、
@@ -4542,7 +4545,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 crate::cocoa::cursor::warp(x, y);
             }
             MacInput::Gone { x, y } => {
-                self.move_cursor(x, y);
+                self.move_cursor(x, y, Came::now());
                 self.pointer_out.store(true, Ordering::Relaxed);
                 self.hover_gone();
             }
@@ -4551,11 +4554,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.clipboard_give_files();
             }
             MacInput::Button { button, up, x, y } => {
+                let came = Came::now();
                 // 关住时 Mac 那边的位置不算（光标是底座摆的）
                 if self.pointer.clip().is_none() {
-                    self.move_cursor(x, y);
+                    self.move_cursor(x, y, came);
                 }
-                self.mouse_pressed(button, up);
+                self.mouse_pressed(button, up, came);
             }
             MacInput::Wheel { delta, across } => self.mouse_wheeled(delta, across),
             MacInput::Close { window } => {
@@ -4667,7 +4671,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 先看各线程多久没来取消息（拿队列的锁），再拿结束会话的锁来定：两把锁不同时拿
             let seen: std::collections::HashMap<u64, u64> = {
                 let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                waiting.iter().map(|&t| (t, queues.get(&t).map_or(0, base_nt::queue::Queue::seen))).collect()
+                let seen = |q: &base_nt::queue::Queue| if q.asks_user() { u64::MAX } else { q.seen() };
+                waiting.iter().map(|&t| (t, queues.get(&t).map_or(0, seen))).collect()
             };
             let now = counter();
             let session = self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -4748,6 +4753,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let extra = mi.get(24..32).map_or(0, |b| u64::from_le_bytes(b.try_into().unwrap()));
         // 登记了鼠标的先给原始输入（一个 MOUSEINPUT 一条，`Window/rawin_move_down`）；说了不要老消息的只挪光标、记下按着没有
         let quiet = self.raw_mouse(base_nt::raw_input::Mouse::from_send_input(flags, dx, dy, data, extra), 0);
+        // 一个 MOUSEINPUT 是一个时刻：又挪又按的，拿按下那条的时间也问得到走过的点（`Window/tn_points_setpos` 的 down）
+        let came = Came { extra, ..Came::now() };
         if flags & MOVE != 0 {
             let (x, y) = if flags & ABSOLUTE != 0 {
                 let screen = self.screen.get_or_init(crate::display::screen);
@@ -4757,11 +4764,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 (x.saturating_add(dx), y.saturating_add(dy))
             };
-            self.note_point(x, y, extra);
             if quiet {
-                *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = self.pointer.clamp((x, y));
+                self.place_cursor(x, y, came);
             } else {
-                self.move_cursor(x, y);
+                self.move_cursor(x, y, came);
             }
         }
         // 侧键：哪几个在 mouseData 里，一个也没说的当两个都是（真 Windows 的 `Window/sd_x_none`）
@@ -4791,7 +4797,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if quiet {
                 self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys.set(button.vk(), !up);
             } else {
-                self.mouse_button(button, up);
+                self.mouse_button(button, up, came);
             }
         }
         if flags & WHEEL != 0 && !quiet {
@@ -4811,16 +4817,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 放一条输入消息进 `hwnd` 那条线程的队列；`key` 是按键分左右的那个键
     fn post_input(&self, hwnd: u32, message: u32, wparam: u64, lparam: u64, key: u8) {
+        self.post_input_from(hwnd, message, (wparam, lparam), key, Came::now());
+    }
+
+    /// 同 [`Self::post_input`]，谁送的、什么时候由调的一方给
+    fn post_input_from(&self, hwnd: u32, message: u32, (wparam, lparam): (u64, u64), key: u8, came: Came) {
         let Some(thread) = self.windows.with(u64::from(hwnd), |w| w.thread) else { return };
         let pt = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let message = base_nt::queue::Message { hwnd, message, wparam, lparam, time: Self::tick_count(), pt };
-        self.queues
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .entry(thread)
-            .or_default()
-            // Mac 的键盘鼠标在输入线程上来，不是程序的线程；程序的线程上来的都是它自己送的
-            .post_input_from(message, key, base_nt::thread::Thread::current().is_some());
+        let message = base_nt::queue::Message { hwnd, message, wparam, lparam, time: came.time, pt };
+        // 没有队列的是线程已经没了
+        let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(queue) = queues.get_mut(&thread) {
+            queue.post_input_from(message, key, came.origin);
+        }
+        drop(queues);
         self.notify_queues();
     }
 
@@ -4910,34 +4920,37 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 光标挪到 (`x`, `y`)，关住了的夹到那块里（[`base_nt::cursor::clamp`]）；真挪了的话，光标下面的窗口收到 WM_MOUSEMOVE
-    /// （真 Windows：SetCursorPos 以后有，`Window/input_cursor_moves`）
-    fn move_cursor(&self, x: i32, y: i32) {
-        self.pointer_out.store(false, Ordering::Relaxed);
-        let (x, y) = self.pointer.clamp((x, y));
-        let before =
-            std::mem::replace(&mut *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner), (x, y));
-        if before == (x, y) {
+    /// （真 Windows：SetCursorPos 以后有，`Window/input_cursor_moves`）。走过的点记下来，时刻和那条消息的一样：程序拿
+    /// GetMessagePos、GetMessageTime 去问 GetMouseMovePointsEx 都找得到（`Window/tn_points_message`、`tn_points_setpos`）
+    fn move_cursor(&self, x: i32, y: i32, came: Came) {
+        if !self.place_cursor(x, y, came) {
             return;
         }
-        self.pointer_again();
+        self.tell_pointer(came);
     }
 
     /// 光标没动，底下的窗口可能不一样了：光标此刻在哪，就给那里的窗口放一条 WM_MOUSEMOVE，盯着鼠标的看看是不是离开了。
     /// 真 Windows 的 `Window/un_*`：窗口显示、藏起来、挪、改大小、换前后、换父窗口、没了，放开抓着的鼠标，都有这一条，
-    /// 动的是别处的、看不见的窗口也有；什么都没变的 SetWindowPos、改标题、改样式、重画没有。
+    /// 动的是别处的、看不见的窗口也有；什么都没变的 SetWindowPos、改标题、改样式、重画没有。这一条是系统补的（`Window/tn_source_under`）。
     /// 光标在别的 Mac 程序上面的不算
     fn pointer_again(&self) {
+        self.tell_pointer(Came::made_up());
+    }
+
+    /// 光标底下的窗口收一条 WM_MOUSEMOVE，盯着鼠标的看看是不是离开了；光标在别的 Mac 程序上面的不算
+    fn tell_pointer(&self, came: Came) {
         if !self.pointer_out.load(Ordering::Relaxed) {
-            let told = self.mouse_move_here();
+            let told = self.mouse_move_here(came);
             self.hover_moved(told);
         }
     }
 
     /// 光标此刻在哪，就给那里的窗口放一条 WM_MOUSEMOVE；答放给了哪条线程
-    fn mouse_move_here(&self) -> Option<u64> {
+    fn mouse_move_here(&self, came: Came) -> Option<u64> {
         let (hwnd, cx, cy) = self.mouse_target(self.buttons_held())?;
         let flags = self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys.mouse_flags();
-        self.post_input(hwnd, base_nt::input::WM_MOUSEMOVE, flags, base_nt::input::point_lparam(cx, cy), 0);
+        let at = base_nt::input::point_lparam(cx, cy);
+        self.post_input_from(hwnd, base_nt::input::WM_MOUSEMOVE, (flags, at), 0, came);
         self.windows.with(u64::from(hwnd), |w| w.thread)
     }
 
@@ -5026,7 +5039,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let answer = self.send(hwnd, WM_MOUSEACTIVATE, u64::from(top), code).unwrap_or(MA_ACTIVATE);
                 if top != front && !matches!(answer, MA_NOACTIVATE | MA_NOACTIVATEANDEAT) {
                     self.set_foreground_how(top, WA_CLICKACTIVE);
-                    self.mouse_move_here();
+                    self.mouse_move_here(Came::made_up());
                 }
                 keep = !matches!(answer, MA_ACTIVATEANDEAT | MA_NOACTIVATEANDEAT);
             }
@@ -5082,7 +5095,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 鼠标键按下、松开：此刻的键先变，wParam 是变了以后按着的（真 Windows：左键按下 1、松开 0，`Window/input_left`）；
     /// 给光标下面的窗口，坐标是客户区里的
-    fn mouse_button(&self, button: base_nt::input::Button, up: bool) {
+    fn mouse_button(&self, button: base_nt::input::Button, up: bool, came: Came) {
         // 松开那一下也给抓着的窗口：按着键的状态照变以前的算
         let before = self.buttons_held();
         if !before {
@@ -5105,7 +5118,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             } else {
                 self.double_click_or_not(hwnd, button.message(up) | button.which() as u32) & 0xffff
             };
-            self.post_input(hwnd, message, flags | button.which(), base_nt::input::point_lparam(cx, cy), 0);
+            let at = base_nt::input::point_lparam(cx, cy);
+            self.post_input_from(hwnd, message, (flags | button.which(), at), 0, came);
         }
     }
 
@@ -5192,7 +5206,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 文档「SetCursorPos」：挪光标（[`Calls::move_cursor`]，关住的夹到那块里），答 1。这个程序在前台时 Mac 的光标跟着挪
     /// （[`crate::cocoa::cursor::warp`]：转视角的游戏每帧把光标摆回中间）
     fn set_cursor_pos(&self, a: &Arguments) -> Status {
-        self.move_cursor(a.get(0) as u32 as i32, a.get(1) as u32 as i32);
+        self.move_cursor(a.get(0) as u32 as i32, a.get(1) as u32 as i32, Came::made_up());
         let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         crate::cocoa::cursor::warp(x, y);
         Status(1)
@@ -5210,27 +5224,34 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Some(Filter { window, first: first as u32, last: last as u32, kinds: 0 })
     }
 
-    /// 照过滤条件从自己的队列里取一条，写进程序给的 MSG（写不进去的不取走）。答取到的消息号，没有可取的答 None
+    /// 照过滤条件从自己的队列里取一条，写进程序给的 MSG（写不进去的不取走）。答取到的消息号，没有可取的答 None。
+    /// `again`：同一次 GetMessage 里又来看一眼，没有可取的不算来取过（[`base_nt::queue::Queue::looked`]）
+    #[allow(clippy::too_many_arguments)]
     fn take_message(
         queues: &mut std::collections::HashMap<u64, base_nt::queue::Queue>,
         memory: &ProgramMemory,
+        windows: &base_nt::window::Windows,
         filter: base_nt::queue::Filter,
         remove: bool,
         at: u64,
         now: base_nt::queue::Now,
         focus: u32,
+        again: bool,
     ) -> Option<Result<(base_nt::queue::Message, bool), ()>> {
-        let queue = queues.entry(Self::thread_id()).or_default();
+        let queue = Self::own_queue(queues);
         // 按键归取的时候的焦点（`Window/accel_typeahead`）
         queue.retarget_keys(focus);
         queue.tick(now);
-        queue.looked(now.at);
-        let (found, input) = queue.take_marked(filter, false)?;
+        let taken = queue.take_marked(filter, false, windows);
+        if taken.is_some() || !again {
+            queue.looked(now.at, base_nt::queue::Look::of_filter(&filter));
+        }
+        let (found, input) = taken?;
         if !memory.write(at, &found.to_bytes()) {
             return Some(Err(()));
         }
         if remove {
-            queue.take(filter, true);
+            queue.take_marked(filter, true, &base_nt::queue::Seen(found.hwnd));
         }
         // GetMessageTime、GetMessagePos 读 TEB 里的（[`crate::wine::TEB_WIN32_CLIENT_INFO`]）：最后取到的那条的时间、光标位置
         if let Some(teb) = base_nt::thread::Thread::current().map(|t| t.teb()).filter(|&teb| teb != 0) {
@@ -5257,7 +5278,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 游戏的消息循环一秒空转几百万圈：什么都没有的，拿一次锁就答。这个进程头一回闲下来以前，空手的次数要数（[`idle`]），照平常的走
         if self.idle.is_reached() || flags & idle::PM_NOYIELD != 0 {
             let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if queues.get_mut(&Self::thread_id()).is_some_and(|queue| queue.idle(counter())) {
+            if queues
+                .get_mut(&Self::thread_id())
+                .is_some_and(|queue| queue.idle(counter(), base_nt::queue::Look::of_filter(&filter)))
+            {
                 return Status(0);
             }
         }
@@ -5272,11 +5296,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let taken = Self::take_message(
                 &mut queues,
                 &self.memory,
+                &self.windows,
                 filter,
                 flags & base_nt::queue::PM_REMOVE != 0,
                 a.get(0),
                 now,
                 focus,
+                false,
             );
             self.looked_for_message(&mut queues, taken.is_some(), flags, now.at);
             drop(queues);
@@ -5288,7 +5314,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Some(Ok((_, input))) if !self.hooks_on_taken(a.get(0), remove, input) => {
                     if !remove {
                         let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                        let _ = Self::take_message(&mut queues, &self.memory, filter, true, a.get(0), now, focus);
+                        let _ = Self::take_message(
+                            &mut queues,
+                            &self.memory,
+                            &self.windows,
+                            filter,
+                            true,
+                            a.get(0),
+                            now,
+                            focus,
+                            false,
+                        );
                     }
                     continue;
                 }
@@ -5312,6 +5348,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(u32::MAX);
         };
         let me = Self::thread_id();
+        let mut again = false;
         loop {
             // 系统给的事先做（别的线程换了前台，ADR 0273），做的时候不拿队列的锁
             self.run_events(Some(&filter));
@@ -5324,7 +5361,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 continue;
             }
             let now = self.queue_now();
-            match Self::take_message(&mut queues, &self.memory, filter, true, a.get(0), now, focus) {
+            let found =
+                Self::take_message(&mut queues, &self.memory, &self.windows, filter, true, a.get(0), now, focus, again);
+            again = true;
+            match found {
                 Some(Ok((message, input))) => {
                     drop(queues);
                     if input && !self.hardware_mouse(&message, a.get(0)) {
@@ -5342,8 +5382,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 None => {
                     self.idle.reach();
+                    let queue = Self::own_queue(&mut queues);
+                    queue.sleep(base_nt::queue::Look::of_filter(&filter));
                     // 有计时器的最多等到它到点（ADR 0273）
-                    let due = queues.get(&me).and_then(|queue| queue.next_due());
+                    let due = queue.next_due();
                     let changed = &self.queue_changed;
                     let Some(due) = due else {
                         drop(changed.wait(queues).unwrap_or_else(std::sync::PoisonError::into_inner));
@@ -5568,7 +5610,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 文档「WM_CANCELMODE」：还关开着的菜单（`menubar_*` 每题最后投一条）
             enable::WM_CANCELMODE => {
                 self.default_cancel_mode(full);
-                self.end_menu_here();
+                self.shut_menu_here(None);
                 0
             }
             WM_PAINT => {
@@ -5643,8 +5685,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 if let Some(menu) = menu {
                     self.measure_menu(full, menu);
                 }
+                // 菜单栏上的图比一行高的多让一点（`Window/barpic_40x30`）
+                let more = menu.map_or(0, |menu| self.menu_bar_height(menu) - base_nt::menubar::ROW);
                 let menu = menu.is_some();
-                if let Some(client) = self.windows.with(hwnd, |w| client_rect(w.style, w.ex_style, menu, window)) {
+                if let Some(mut client) = self.windows.with(hwnd, |w| client_rect(w.style, w.ex_style, menu, window)) {
+                    client.top = (client.top + more).min(client.bottom);
                     self.memory.write(lparam, &rect_bytes(client));
                 }
                 0
@@ -5671,8 +5716,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 if let Some(hit) = self.scroll_hit(hwnd, x, y) {
                     return hit;
                 }
-                if self.window_menu(hwnd).is_some() && inside(&menu_bar_rect(style, ex_style, window)) {
-                    return HTMENU;
+                if let Some(menu) = self.window_menu(hwnd) {
+                    if inside(&menu_bar_rect(style, ex_style, window, self.menu_bar_height(menu))) {
+                        return HTMENU;
+                    }
                 }
                 hit_edges(style, ex_style, window, x, y)
             }
@@ -5951,6 +5998,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 // 关系不认识的答 0，错误码不动（真 Windows 的 `Window/get_window` 的 bad）
                 return Status(self.windows.relative(a.get(0), relation).unwrap_or(0));
             }
+            CALL_HWND_PARAM_SET_GLASS_MARGINS | CALL_HWND_PARAM_SET_GLASS_BLUR => {
+                return self.set_glass(a.get(0), code, a.get(1))
+            }
             CALL_HWND_PARAM_IS_CHILD => return Status(u32::from(self.is_child(a.get(0), a.get(1)))),
             CALL_HWND_PARAM_GET_SCROLL_INFO => return self.get_scroll_info(a.get(0), a.get(1)),
             // 文档「MapWindowPoints」（ADR 0286）：从一个窗口的客户区挪到另一个的，0 和桌面窗口是屏幕；
@@ -6175,7 +6225,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             1..=10 => {}
             _ => return answer,
         }
-        let Some((parent, owner, restore_max)) = self.windows.with(hwnd, |w| (w.parent, w.owner, w.restore_max)) else {
+        let Some((owner, restore_max)) = self.windows.with(hwnd, |w| (w.owner, w.restore_max)) else {
             return answer;
         };
         if let Some(step) = zoom::step(command, style, restore_max, child || owner != 0) {
@@ -6185,13 +6235,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if was && (command != SW_SHOWNA || child) {
             return answer;
         }
+        send::last_message(|| self.in_the_dark(full));
         if self.send(full, WM_SHOWWINDOW, 1, 0).is_none() {
             return 0;
         }
-        if child && parent != 0 && !self.visible(u64::from(parent)) {
-            // 父窗口看不见的子窗口只设上 WS_VISIBLE，不摆不画（真 Windows 2022、2025 的 `Window/create_size_child_visible`：
-            // WM_SHOWWINDOW 以后什么也没有，ADR 0280）；父窗口显示时跟着要画（[`Calls::sync_paint_tree`]）
-            self.windows.with(hwnd, |w| w.style |= WS_VISIBLE);
+        if send::answered() {
+            return 0;
+        }
+        if self.in_the_dark(full) {
+            self.show_in_the_dark(full, true);
             return 0;
         }
         let mut flags = SWP_SHOWWINDOW | SWP_NOSIZE | SWP_NOMOVE;
@@ -6202,18 +6254,48 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 flags |= SWP_NOZORDER;
             }
         }
-        self.place_own(full, flags, asker);
-        self.first_size(full);
+        self.place_first(full, flags, asker);
         answer
     }
 
-    /// 重叠窗口建的时候没发的 WM_SIZE、WM_MOVE，头一次显示以后补上（真 Windows 的 `Window/create_size_*`，ADR 0280）
-    fn first_size(&self, hwnd: u32) {
-        if self.windows.with(u64::from(hwnd), |w| std::mem::replace(&mut w.need_size, false)) == Some(true)
-            && self.send_size(hwnd)
-        {
+    /// ShowWindow 的摆（显示、藏）。头一次 ShowWindow 在摆完以后还有 WM_SIZE、WM_MOVE（建的时候没发的，真 Windows 的 `Window/create_size_*`，
+    /// ADR 0280），藏的也有（SetWindowPos 显示出来的头一回藏，`Window/thr_last_first_hide*`）
+    fn place_first(&self, hwnd: u32, flags: u32, asker: Asker) {
+        let first = self.windows.with(u64::from(hwnd), |w| w.need_size) == Some(true);
+        send::before_more(first, || self.place_own(hwnd, flags, asker));
+        let first = self.windows.with(u64::from(hwnd), |w| std::mem::replace(&mut w.need_size, false)) == Some(true);
+        if first && self.send_size(hwnd) {
+            send::last_message(|| true);
             self.send_move(hwnd);
         }
+    }
+
+    /// 窗口的类的样式（文档「Window Class Styles」）；没有的答 0
+    fn class_style(&self, hwnd: u32) -> u32 {
+        let class = self.windows.with(u64::from(hwnd), |w| (w.class, w.instance));
+        class.and_then(|(atom, instance)| self.classes.by_atom(atom, instance)).map_or(0, |c| c.fields.style)
+    }
+
+    /// 父窗口看不见的子窗口：显示、隐藏只发一条 WM_SHOWWINDOW，不摆
+    fn in_the_dark(&self, hwnd: u32) -> bool {
+        use base_nt::window::WS_CHILD;
+        self.windows
+            .with(u64::from(hwnd), |w| (w.style, w.parent))
+            .is_some_and(|(style, parent)| style & WS_CHILD != 0 && parent != 0 && !self.visible(u64::from(parent)))
+    }
+
+    /// 父窗口看不见的子窗口（[`Calls::in_the_dark`]）显示、隐藏：WM_SHOWWINDOW 以后只改 WS_VISIBLE，不摆不画（真 Windows 2022、2025 的
+    /// `Window/create_size_child_visible`、`layout_parent`，ADR 0280）；父窗口显示时跟着要画（[`Calls::sync_paint_tree`]）
+    fn show_in_the_dark(&self, hwnd: u32, shown: bool) {
+        use base_nt::window::WS_VISIBLE;
+        self.windows.with(u64::from(hwnd), |w| {
+            if shown {
+                w.style |= WS_VISIBLE;
+            } else {
+                w.style &= !WS_VISIBLE;
+                w.update.clear();
+            }
+        });
     }
 
     /// ShowWindow(SW_HIDE)（文档「ShowWindow」「WM_SHOWWINDOW」，ADR 0275），次序照真 Windows 2022、2025 的 `Window/hide_active`：
@@ -6227,17 +6309,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if style & WS_VISIBLE == 0 {
             return 0;
         }
+        send::last_message(|| self.in_the_dark(hwnd));
         if self.send(hwnd, WM_SHOWWINDOW, 0, 0).is_none() {
             return WAS_VISIBLE;
         }
-        // 父窗口看不见的子窗口只拿掉 WS_VISIBLE，不摆（真 Windows 的 `Window/layout_parent`：SetParent 先藏起来，
-        // WM_SHOWWINDOW(0) 后面没有 WM_WINDOWPOSCHANGING）
-        let parent = self.windows.with(u64::from(hwnd), |w| w.parent).unwrap_or(0);
-        if style & WS_CHILD != 0 && parent != 0 && !self.visible(u64::from(parent)) {
-            self.windows.with(u64::from(hwnd), |w| {
-                w.style &= !WS_VISIBLE;
-                w.update.clear();
-            });
+        if send::answered() {
+            return WAS_VISIBLE;
+        }
+        if self.in_the_dark(hwnd) {
+            self.show_in_the_dark(hwnd, false);
             return WAS_VISIBLE;
         }
         let mut flags = SWP_HIDEWINDOW | SWP_NOSIZE | SWP_NOMOVE;
@@ -6246,11 +6326,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // `Window/zn_owner_min` 里弹窗的 97）
             flags |= SWP_NOACTIVATE | SWP_NOZORDER;
         }
-        self.place_own(hwnd, flags, asker);
         // 一直最大化着、还没照一般的样子显示过的，这时才补头一次的 WM_SIZE（`Window/zm_max_hide`）
-        self.first_size(hwnd);
+        let next = asker.inside() && self.input.of(Self::thread_id()).active == hwnd;
+        send::before_more(next, || self.place_first(hwnd, flags, asker));
         if asker.inside() {
-            self.activate_next(hwnd, Gone::Hidden);
+            send::before_more(true, || self.activate_next(hwnd, Gone::Hidden));
         }
         WAS_VISIBLE
     }
@@ -6312,17 +6392,33 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return true;
         };
         let _ = self.send(hwnd, DESTROY_NOTICE, 0, 0);
+        // 开着的菜单是它的：先关，菜单循环回到自己手上就回去（`Window/ended_timer`）
+        self.shut_menu_here(Some(hwnd));
         if style & WS_VISIBLE != 0 && self.windows.full(u64::from(hwnd)).is_some() {
             self.place(hwnd, 0, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE);
         }
         for owned in self.windows.owned(hwnd) {
             self.destroy(owned);
         }
+        // 前台刚换到它这里、这条线程还没取消息，不知道它是活动窗口：没有谁失去激活，窗口真没了再把前台交出去
+        // （真 Windows 2025 的 `Window/thr_front_late_exit`、`thr_front_late_set`）
+        let me = Self::thread_id();
+        let unaware = self.windows.leaving(hwnd).filter(|_| self.input.of(me).active != hwnd);
+        let previous = self.input.previous(me);
         self.activate_next(hwnd, Gone::Destroyed { seen: style & WS_VISIBLE != 0 && parent == 0 });
         // 文档「DestroyWindow」：连窗口的菜单一起毁（`Window/menu_window_destroyed`，ADR 0310）
         let menu = self.window_menu(u64::from(hwnd));
         self.send_destroy(hwnd);
-        self.send_nc_destroy(hwnd);
+        let front = self.send_nc_destroy(hwnd);
+        if let Some(gone) = unaware.filter(|_| front) {
+            // 还当别的窗口激活着的，前台就是那个，不往外交（`Window/seam_killed_late*`、`thr_front_late_kept`）
+            match self.input.of(me).active {
+                0 => self.front_left(&gone, previous),
+                active => {
+                    self.input.take_foreground(active);
+                }
+            }
+        }
         if let Some(menu) = menu {
             self.icons.destroy_menu(menu);
         }
@@ -6340,18 +6436,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// WM_NCDESTROY：先子窗口，再它；发完拿掉
-    fn send_nc_destroy(&self, hwnd: u32) {
+    /// WM_NCDESTROY：先子窗口，再它；发完拿掉（答的见 [`Calls::forget_window`]）
+    fn send_nc_destroy(&self, hwnd: u32) -> bool {
         for child in self.windows.children(hwnd) {
             self.send_nc_destroy(child);
         }
         let _ = self.send(hwnd, base_nt::window::WM_NCDESTROY, 0, 0);
-        self.forget_window(hwnd);
+        self.forget_window(hwnd)
     }
 
     /// 从窗口表拿掉一个窗口：投递给它的消息、它的计时器一起扔掉（`Window/destroy_queue`），前台、活动、焦点里是它的清掉，
-    /// Mac 那一半关掉（放了锁再关：关要等主线程）
-    fn forget_window(&self, hwnd: u32) {
+    /// Mac 那一半关掉（放了锁再关：关要等主线程）。答它没的时候是不是前台窗口（[`base_nt::attach::Input::forget`]）
+    fn forget_window(&self, hwnd: u32) -> bool {
         self.drop_props(hwnd);
         self.remove_window(hwnd);
         let mut lost = false;
@@ -6361,7 +6457,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if lost {
             self.notify_queues();
         }
-        self.input.forget(hwnd);
+        let front = self.input.forget(hwnd);
         self.hotkeys.lock().unwrap_or_else(std::sync::PoisonError::into_inner).forget_window(hwnd);
         self.contexts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).forget_window(hwnd);
         self.forget_scroll_bar(hwnd);
@@ -6372,6 +6468,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             drop(mac);
             self.check_covering();
         }
+        front
     }
 
     /// 从窗口表拿掉，连它的窗口菜单（GetSystemMenu 建的，Window/sysmenu_gone）：子窗口跟着父窗口没的、线程结束时没的、
@@ -6432,6 +6529,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if now.active != gone {
             return;
         }
+        let Some(left) = self.windows.leaving(gone) else { return };
         let mine = |hwnd: &u32| self.window_thread()(*hwnd).is_some_and(|thread| self.input.linked(thread, me));
         if !self.in_front(me) {
             if !matches!(how, Gone::Destroyed { .. }) {
@@ -6439,17 +6537,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     self.change_focus(0);
                 }
             } else if let Some(next) =
-                self.windows.next_active(gone, self.input.previous(me), Fallback::Under).filter(mine)
+                self.windows.next_active(&left, &[self.input.previous(me)], Fallback::Under).filter(mine)
             {
                 self.activate_asked(next, 0, base_nt::window::WA_ACTIVE);
             }
             return;
         }
-        let (by, fallback) = match how {
-            Gone::Minimized { by } => (by, Fallback::Top),
-            _ => (me, Fallback::Recent),
+        let next = match how {
+            Gone::Minimized { by } => self.windows.next_active(&left, &[self.input.previous(by)], Fallback::Top),
+            Gone::Hidden => {
+                self.windows.next_active(&left, &[self.input.previous(me), self.input.behind()], Fallback::Top)
+            }
+            Gone::Destroyed { .. } => self.next_front(&left, self.input.previous(me)),
         };
-        let next = self.windows.next_active(gone, self.input.previous(by), fallback);
         let gives = matches!(how, Gone::Hidden | Gone::Destroyed { seen: true });
         if gives && next.and_then(self.window_thread()) != Some(me) {
             self.input.set_may_come_front(me, true);
@@ -6462,6 +6562,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return;
         };
         self.set_foreground(next);
+    }
+
+    /// 前台窗口 `gone` 没了（销毁了，或者跟着线程没了），前台交给谁：主人，`previous`（那条线程的上一个活动窗口），前台来以前那条线程的
+    /// 上一个活动窗口，再是 Z 序紧挨在它下面的（真 Windows 2025 的 `Window/thr_front_next*`）。下面没有了，真 Windows 给底下别的程序的窗口；
+    /// 我们换不了 Mac 上别的程序，这个程序还有窗口的给最近激活过的，不然键盘谁也收不到
+    fn next_front(&self, gone: &base_nt::window::Left, previous: u32) -> Option<u32> {
+        use base_nt::window::Fallback;
+        let previous = [previous, self.input.behind()];
+        let next = self.windows.next_active(gone, &previous, Fallback::Under);
+        next.or_else(|| self.windows.next_active(gone, &[], Fallback::Recent))
     }
 
     /// 窗口是哪条线程的（给 [`base_nt::attach::Input`]）
@@ -6684,10 +6794,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let comes = activation == Activation::Come;
         let arrives = comes || (activates && asker == Asker::Front { leaves: false });
         let mut prepared: Vec<Placing> = Vec::with_capacity(list.len());
-        for asked in list {
+        for (i, asked) in list.iter().enumerate() {
             let hwnd = asked.hwnd as u32;
+            let later = i + 1 < list.len();
             if asked.flags & SWP_NOZORDER != 0 {
-                prepared.extend(self.prepare_place(*asked, None, to));
+                let more = later || self.more_to_place(&prepared, asked, activates, comes);
+                prepared.extend(send::before_more(more, || self.prepare_place(*asked, None, to)));
                 continue;
             }
             // 次序给得不对的（摆到自己下面、子窗口摆到不是兄弟的下面）整个不做
@@ -6702,14 +6814,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 _ => self.top_for(hwnd),
             };
             let Some(plan) = self.windows.plan(hwnd, after, alone) else { continue };
-            for put in plan {
+            let count = plan.len();
+            for (j, put) in plan.into_iter().enumerate() {
                 let (pos, to) = if put.hwnd == hwnd {
                     (*asked, to)
                 } else {
                     let flags = SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE;
                     (WindowPos { hwnd: put.hwnd.into(), after: 0, x: 0, y: 0, cx: 0, cy: 0, flags }, None)
                 };
-                prepared.extend(self.prepare_place(pos, Some(put), to));
+                let more = later || j + 1 < count || self.more_to_place(&prepared, &pos, activates, comes);
+                prepared.extend(send::before_more(more, || self.prepare_place(pos, Some(put), to)));
             }
         }
         // 激活头一个没带 SWP_NOACTIVATE 的顶层窗口，别的都没变的也激活；一起藏掉的照样先激活（真 Windows 2025 的 `Window/out_hide_active`）
@@ -6731,11 +6845,59 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         });
         prepared.iter_mut().for_each(|p| p.asker = asker);
         if let Some(hwnd) = child {
+            send::last_message(|| prepared.is_empty() && active.is_none());
             if self.send(hwnd, WM_CHILDACTIVATE, 0, 0).is_none() {
                 return;
             }
         }
         self.commit_places(prepared, active, comes, asker);
+    }
+
+    /// 问过 `asked` 的 WM_WINDOWPOSCHANGING 以后，[`Calls::place_as`] 还有没有别的要发：前面问过的 `prepared` 有要落下的、要激活的，
+    /// `asked` 自己要激活的（子窗口是 WM_CHILDACTIVATE）。`asked` 自己要不要落下由 [`Calls::prepare_place`] 说
+    fn more_to_place(
+        &self,
+        prepared: &[Placing],
+        asked: &base_nt::window::WindowPos,
+        activates: bool,
+        comes: bool,
+    ) -> bool {
+        use base_nt::window::*;
+        let active = self.input.of(Self::thread_id()).active;
+        let wakes = |hwnd: u32, flags: u32, child: bool| {
+            flags & SWP_NOACTIVATE == 0 && (child || activates && (comes || active != hwnd))
+        };
+        let lands = |p: &Placing| !p.still || p.put.is_some_and(|put| shift(&mut self.windows.order(p.hwnd), put));
+        let child = self.windows.with(asked.hwnd, |w| w.style & WS_CHILD != 0) == Some(true);
+        wakes(asked.hwnd as u32, asked.flags, child)
+            || prepared.iter().any(|p| wakes(p.hwnd, p.pos.flags, p.child) || lands(p))
+    }
+
+    /// 照 `pos` 摆什么也不会变，[`Calls::prepare_place`] 问完就完了：替别的线程摆的，窗口过程这时先答，请的人就走了，后来改的都不算
+    /// （真 Windows 的 `Window/thr_reply_move_edits`、`thr_last_*_again`、`thr_last_still_*`）。`put`：Z 序怎么动。能拖大小的
+    /// 宽高照系统的最大最小夹住再比：窗口过程答完了，改的最大最小也不算
+    fn stays_put(&self, pos: &base_nt::window::WindowPos, put: Option<base_nt::window::Move>) -> bool {
+        use base_nt::window::*;
+        let hwnd = pos.hwnd as u32;
+        let Some((style, window, parent)) = self.windows.with(pos.hwnd, |w| (w.style, w.window, w.parent)) else {
+            return true;
+        };
+        let turns = match style & WS_VISIBLE != 0 {
+            true => pos.flags & (SWP_HIDEWINDOW | SWP_SHOWWINDOW) == SWP_HIDEWINDOW,
+            false => pos.flags & SWP_SHOWWINDOW != 0,
+        };
+        let origin = self.windows.with(u64::from(parent), |p| (p.client.left, p.client.top)).unwrap_or((0, 0));
+        let size = || match self.min_max(hwnd).filter(|_| asks_min_max(style)) {
+            Some(info) => within(&info, pos.cx, pos.cy),
+            None => (pos.cx, pos.cy),
+        };
+        // 最小化着的大小不变（[`Calls::prepare_place`]）
+        let same_size = pos.flags & SWP_NOSIZE != 0 || style & WS_MINIMIZE != 0;
+        !turns
+            && pos.flags & SWP_FRAMECHANGED == 0
+            && (pos.flags & SWP_NOMOVE != 0 || (origin.0 + pos.x, origin.1 + pos.y) == (window.left, window.top))
+            && (same_size || size() == (window.width(), window.height()))
+            && (pos.flags & SWP_NOZORDER != 0 || put.is_none_or(|put| !shift(&mut self.windows.order(hwnd), put)))
     }
 
     /// [`Calls::place_all`] 的头一段：问 WM_WINDOWPOSCHANGING、最大最小、WM_NCCALCSIZE，算出新的矩形。窗口没了的答 None
@@ -6758,6 +6920,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             pos.after = put.after.into();
         }
         if pos.flags & SWP_NOSENDCHANGING == 0 {
+            send::last_message(|| self.stays_put(&pos, put));
             self.send_window_pos(WM_WINDOWPOSCHANGING, &mut pos);
         }
         // 窗口过程改了次序的照它的，只动这一个（真 Windows 的 `Window/zo_change_*`）
@@ -6771,6 +6934,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 最小化着的：问还是问，位置、大小都不变（`Window/zn_min_place`：WM_WINDOWPOSCHANGED 报的还是原来的矩形，照样有 WM_MOVE）
         let iconic = State::of(style) == State::Minimized;
         if pos.flags & SWP_NOSIZE == 0 && asks_min_max(style) {
+            // 真 Windows 上这一条是 DefWindowProc 收到 WM_WINDOWPOSCHANGING 时发的（文档「WM_WINDOWPOSCHANGING」）
+            send::last_message(|| self.stays_put(&pos, put));
             let (cx, cy) = self.clamp_size(hwnd, pos.cx, pos.cy)?;
             if !iconic {
                 (pos.cx, pos.cy) = (cx, cy);
@@ -6859,12 +7024,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             })
             .collect();
         let first = comes || asker == Asker::Me;
+        // 激活要发好几条，里头还会再摆一次（[`Calls::raise`]）：都不当最后一条，后面没有要说的时候也是（请的人等到做完才走）
         if let Some(hwnd) = active.filter(|_| first) {
-            if comes {
-                self.come_front(hwnd);
-            } else {
-                self.activate(hwnd, asker);
-            }
+            send::before_more(true, || {
+                if comes {
+                    self.come_front(hwnd);
+                } else {
+                    self.activate(hwnd, asker);
+                }
+            });
         }
         let later = asker == Asker::Front { leaves: true };
         let ask = asker != Asker::Me && (first || later || active.is_none());
@@ -6876,13 +7044,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
         }
         if let Some(hwnd) = active.filter(|_| !first) {
-            self.activate(hwnd, asker);
+            send::before_more(true, || self.activate(hwnd, asker));
         }
         if !settled.is_empty() {
             self.pointer_again();
         }
-        for (p, done) in settled {
-            self.tell_placed(p, &done);
+        let count = settled.len();
+        for (i, (p, done)) in settled.into_iter().enumerate() {
+            send::before_more(i + 1 < count, || self.tell_placed(p, &done));
         }
     }
 
@@ -6929,6 +7098,29 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         })
     }
 
+    /// 子窗口 `p` 落下以后怎么变的，算父窗口、兄弟哪里露出来用
+    fn child_change(&self, p: &Placing, done: &Settled) -> base_nt::paint::Change {
+        use base_nt::window::*;
+        let (now, old) = (p.client, p.old_client);
+        // 大小、边框都没变的整个照搬，别的照搬客户区还在的那块。带 SWP_NOCOPYBITS 的（文档「SetWindowPos」）、类要改了大小整个重画的
+        // （文档「Window Class Styles」的 CS_HREDRAW、CS_VREDRAW）不照搬
+        let same = !p.resized && p.pos.flags & SWP_FRAMECHANGED == 0;
+        let wide = if now.width() != old.width() { CS_HREDRAW } else { 0 };
+        let tall = if now.height() != old.height() { CS_VREDRAW } else { 0 };
+        let anew = p.pos.flags & SWP_NOCOPYBITS != 0 || self.class_style(p.hwnd) & (wide | tall) != 0;
+        let part = base_nt::metrics::Rect {
+            right: now.left + now.width().min(old.width()),
+            bottom: now.top + now.height().min(old.height()),
+            ..now
+        };
+        base_nt::paint::Change {
+            was: (!done.shown).then_some(p.old_window),
+            now: done.visible.then_some(p.window),
+            kept: (done.visible && !done.shown && !anew).then_some(if same { p.window } else { part }),
+            clips: self.windows.with(u64::from(p.hwnd), |w| w.style & WS_CLIPSIBLINGS != 0) == Some(true),
+        }
+    }
+
     /// 落下以后当场要画的。`ask`：发 WM_SYNCPAINT 让窗口过程画
     fn paint_placed(&self, p: &Placing, done: &Settled, ask: bool) {
         use base_nt::metrics::Rect;
@@ -6964,14 +7156,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return;
             }
             // 看得见的子窗口（换进来的弹窗也是，`Window/out_popup_in`）变了（真 Windows 的 `Window/scroll_set_grows`、`scroll_extra_show`、`scroll_extra_hide`）：
-            // 子窗口自己的边框、背景都留到它的 WM_PAINT 里（[`base_nt::paint::Update::frame`]），父窗口挪开、藏起来露出的那块要重画，
-            // 父窗口要擦的当场擦（WM_ERASEBKGND 给父窗口）
-            // 父窗口要重画子窗口以前、现在占的两块（真 Windows 显示、换边框时父窗口也擦：`scroll_set_grows` 的 top:0014）
-            let parent_client = self.windows.with(u64::from(p.parent), |w| w.client).unwrap_or_default();
-            for rect in [p.old_window, p.window] {
-                let r = base_nt::paint::offset(&rect, -parent_client.left, -parent_client.top);
-                self.invalidate(u64::from(p.parent), r, true);
-            }
+            // 子窗口自己的边框、背景都留到它的 WM_PAINT 里（[`base_nt::paint::Update::frame`]），父窗口、兄弟露出来的要重画
+            // （[`Calls::uncover`]），动手的那条线程当场擦（[`Calls::paint_bare`]）
+            let exposed = self.uncover(hwnd, self.child_change(p, done));
             if visible && changed {
                 self.windows.with(u64::from(hwnd), owe);
                 self.sync_paint(hwnd);
@@ -6979,8 +7166,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     self.invalidate_children(hwnd);
                 }
             }
-            // 别的线程请的、带 SWP_DEFERERASE 的，父窗口也留到它自己的 WM_PAINT 里擦（真 Windows 2025 的 `Window/out_far_child`）
-            if p.asker == Asker::Me && p.pos.flags & SWP_DEFERERASE == 0 && self.erase_now(p.parent).is_none() {
+            // 带 SWP_DEFERERASE 的都留到各自的 WM_PAINT 里（真 Windows 2025 的 `Window/out_far_child`）
+            let now = if p.pos.flags & SWP_DEFERERASE == 0 { send::leave_bare(exposed) } else { None };
+            if now.is_some_and(|list| self.paint_bare(&list).is_none()) {
                 return;
             }
         } else if visible
@@ -7083,6 +7271,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let hwnd = p.hwnd;
         let reframed = p.pos.flags & SWP_FRAMECHANGED != 0;
+        if done.shown {
+            self.shown.store(true, Ordering::Relaxed);
+        }
         // 刚显示的摆出来，没有就建（普通窗口也建，ADR 0275），刚隐藏的拿下来
         let mac = self.cocoa.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&hwnd).cloned();
         let iconic = self.windows.with(u64::from(hwnd), |w| w.style & WS_MINIMIZE != 0) == Some(true);
@@ -7194,13 +7385,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if p.was_foreground && done.shown {
             pos.flags |= 0x4000_0000;
         }
+        send::last_message(|| true);
         self.send_window_pos(WM_WINDOWPOSCHANGED, &mut pos);
     }
 
     /// 文档「WM_GETMINMAXINFO」「MINMAXINFO」：问窗口过程最大最小，宽高照答的夹住。窗口没了答 None
     fn clamp_size(&self, hwnd: u32, cx: i32, cy: i32) -> Option<(i32, i32)> {
         let info = self.ask_min_max(hwnd)?;
-        Some((cx.min(info[8]).max(info[6]).max(0), cy.min(info[9]).max(info[7]).max(0)))
+        Some(base_nt::window::within(&info, cx, cy))
     }
 
     /// `NtUserSetWindowLong(窗口, 位置, 新值, 是不是 A 版)`（文档「SetWindowLongW」，ADR 0280）：写 4 个字节，答原来的
@@ -7281,18 +7473,25 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let back = self.send_to_procedure(hwnd, WM_STYLECHANGING, wparam, 0, &pack(old, new)).map(|(_, back)| back);
         let new =
             back.as_deref().filter(|b| b.len() >= 8).map_or(new, |b| u32::from_le_bytes(b[4..8].try_into().unwrap()));
-        let new = self.windows.with(u64::from(hwnd), |w| {
-            let new = base_nt::window::stored_style(ex, w.parent != 0, if ex { w.ex_style } else { w.style }, new);
+        let (new, seen_other) = self.windows.with(u64::from(hwnd), |w| {
+            let (top, current) = (w.parent == 0 && !w.message, if ex { w.ex_style } else { w.style });
+            let new = base_nt::window::stored_style(ex, top, current, new);
+            let look = w.look();
             if ex {
                 w.ex_style = new;
             } else {
                 w.style = new;
             }
-            new
+            (new, w.look() != look && !w.look().is_plain())
         })?;
         if ex {
             self.layer_restyled(hwnd, old, new);
+        } else if seen_other {
+            // 玻璃后面是框还是底下的窗口，看有没有边框（`Glass/framed_then_bare`）
+            self.dress(hwnd);
+            self.present_all(hwnd);
         }
+        send::last_message(|| true);
         self.send_to_procedure(hwnd, WM_STYLECHANGED, wparam, 0, &pack(old, new));
         self.reframe_later(hwnd, ex, old, new);
         Some(old)
@@ -7619,11 +7818,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn change_front(&self, hwnd: u32) -> u32 {
         let before = self.input.set_foreground(hwnd);
         if (before == 0) != (hwnd == 0) {
-            let threads: Vec<u64> =
-                self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys().copied().collect();
-            self.input.settle(threads, hwnd != 0);
+            self.settle_front(hwnd != 0);
         }
         before
+    }
+
+    /// 前台刚从没有变成有（`any`），或者从有变成没有：每条线程能不能到前台来跟着定
+    fn settle_front(&self, any: bool) {
+        let threads: Vec<u64> =
+            self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys().copied().collect();
+        self.input.settle(threads, any);
     }
 
     /// 和 [`Calls::set_foreground`] 一样，`how` 是新窗口 WM_ACTIVATE 的 wParam（点鼠标激活的是 WA_CLICKACTIVE）。
@@ -7669,10 +7873,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 前台换给 `hwnd`（`target` 那条线程的），原来那条线程失去激活（输入连着的马上做，别的放进它的队列）。答原来前台在哪条线程，没有答 0
     fn move_front(&self, hwnd: u32, target: u64) -> u64 {
-        let before = self.window_thread()(self.change_front(hwnd));
+        let old = self.change_front(hwnd);
+        let before = self.window_thread()(old);
         if self.windows.full(hwnd.into()).is_none() {
             // 钩子里、它自己的线程上刚销毁的：别把没了的窗口记成前台
             self.input.forget(hwnd);
+        }
+        if old != hwnd {
+            self.input.came_from(before.unwrap_or(0));
         }
         if let Some(old) = before.filter(|&old| !self.input.linked(old, target)) {
             if self.input.linked(old, Self::thread_id()) {
@@ -7741,12 +7949,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let me = Self::thread_id();
         self.chores();
         loop {
-            let event = self
-                .queues
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get_mut(&me)
-                .and_then(|q| q.pop_event(filter));
+            let event = {
+                let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                queues.get_mut(&me).and_then(|queue| {
+                    let event = queue.pop_event(filter)?;
+                    // 取消息的时候做的也算来取过：忙从这时候算起
+                    if let Some(filter) = filter {
+                        queue.looked(counter(), base_nt::queue::Look::of_filter(filter));
+                    }
+                    Some(event)
+                })
+            };
             match event {
                 Some(Event::Activate { hwnd, from }) => {
                     self.activate_asked(hwnd, from, base_nt::window::WA_ACTIVE);
@@ -8047,7 +8260,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// `NtUserGetForegroundWindow`：前台窗口（文档「GetForegroundWindow」），没有答 0；前台换给别的线程的窗口了，那条线程还没激活它的
-    /// 也答 0（文档：激活换到一半时是 NULL；真 Windows 2025 的 `Window/seam_deaf_front`、`seam_sent_place`）
+    /// 也答 0（文档：激活换到一半时是 NULL；真 Windows 2025 的 `Window/seam_deaf_front`、`seam_sent_place`）；它没取消息、还当自己
+    /// 激活着原来那个的，答那个（`Window/thr_front_next_busy_two`、`thr_front_next_busy_back`）
     fn foreground_window(&self, _: &Arguments) -> Status {
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
@@ -8056,12 +8270,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let foreground = self.input.foreground();
         let owner =
             self.windows.with(foreground.into(), |w| (w.desktop == self.desktop_id()).then_some(w.thread)).flatten();
-        let here = owner.is_some_and(|thread| self.input.of(thread).active == foreground);
-        Status(if here { foreground } else { 0 })
+        Status(owner.map_or(0, |thread| self.input.of(thread).active))
     }
 
     /// `NtUserGetThreadState(种类)`（种类见 [`crate::wine::THREAD_STATE_FOCUS_WINDOW`] 那一组）：GetFocus、GetActiveWindow 答这条线程的；
-    /// 前台窗口是不是这条线程的。别的种类（捕获鼠标的窗口、输入法、消息时间这些）还没做，答 0
+    /// 前台窗口是不是这条线程的；GetMessageTime 问的是最后取到的那条的时间（[`Calls::take_message`] 记在 TEB 里的，
+    /// `Window/tn_points_message`）。别的种类（输入法、GetMessageExtraInfo 这些）还没做，答 0
     fn thread_state(&self, a: &Arguments) -> Status {
         use crate::wine::*;
         if !self.wine_checked.load(Ordering::Relaxed) {
@@ -8075,6 +8289,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             THREAD_STATE_IS_FOREGROUND => {
                 let foreground = u64::from(self.input.foreground());
                 u32::from(self.windows.with(foreground, |w| w.thread) == Some(me))
+            }
+            THREAD_STATE_MESSAGE_TIME => {
+                let mut time = [0u8; 4];
+                if let Some(thread) = base_nt::thread::Thread::current() {
+                    self.memory.read(thread.teb() + TEB_WIN32_CLIENT_INFO + CLIENT_INFO_MESSAGE_TIME, &mut time);
+                }
+                u32::from_le_bytes(time)
             }
             _ => 0,
         };
@@ -8622,7 +8843,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 交给子进程的句柄：标了继承的（文档「Handle Inheritance」）；属性表给了 HANDLE_LIST 的，只要其中的
     /// （单子里没标继承的不交，没问过真 Windows 会不会答错）。
-    fn to_inherit(&self, list: u64) -> Vec<(Handle, base_nt::handles::Opened<Object<H>>, HandleFlags)> {
+    fn to_inherit(&self, list: u64) -> Vec<(Handle, base_nt::handles::Lent<Object<H>>)> {
         let mut all = self.handles.inheritable();
         if let Some([_, size, at, _]) = self.attributes(list).into_iter().find(|item| item[0] == ATTRIBUTE_HANDLE_LIST)
         {
@@ -8631,7 +8852,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 bytes.clear();
             }
             let only: Vec<Handle> = bytes.as_chunks::<8>().0.iter().map(|c| i64::from_le_bytes(*c)).collect();
-            all.retain(|(handle, _, _)| only.contains(handle));
+            all.retain(|(handle, _)| only.contains(handle));
         }
         all
     }
@@ -8654,8 +8875,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if found.metadata.is_dir() {
             return Err(Status::FILE_IS_A_DIRECTORY);
         }
-        let file = std::fs::read(&found.path).map_err(|_| Status::ACCESS_DENIED)?;
-        let image = base_pe::Image::parse(&file).map_err(base_nt::image::status_of)?;
+        let head = crate::load::Head::read(&found.path).map_err(|_| Status::ACCESS_DENIED)?;
+        let image = head.image().map_err(base_nt::image::status_of)?;
         if !base_nt::topology::runs(image.machine) {
             return Err(Status::EXE_MACHINE_TYPE_MISMATCH);
         }
@@ -8985,6 +9206,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         match file::write_found(found.as_ref().map_err(|e| *e), &self.handles, &self.memory, call) {
             Ok(written) => {
+                TRAFFIC.moved(Way::Write, written.into());
                 let mut result = [0; 16];
                 result[8..].copy_from_slice(&u64::from(written).to_ne_bytes());
                 // 写之前查过这里能写。万一别的线程刚把它收走，数据已经写出去了，还是算成功
@@ -9073,6 +9295,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         match file::read_found(found.as_ref().map_err(|e| *e), &self.handles, &self.memory, call) {
             Ok(done) => {
+                TRAFFIC.moved(Way::Read, done.got.into());
                 let mut result = [0; 16];
                 result[..4].copy_from_slice(&done.status.0.to_ne_bytes());
                 result[8..].copy_from_slice(&u64::from(done.got).to_ne_bytes());

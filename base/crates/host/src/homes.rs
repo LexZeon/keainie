@@ -20,7 +20,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 /// 能挪的 64 位映像放在这一段里，24 GB。真 Windows 上也在 0x7ff0_0000_0000 往上（`IB/high`）；
-/// Mac 的主线程的栈、系统库从 0x7ff7_0000_0000 往上，Mac 自己挑地方从低处挑，这一段平时空着
+/// Mac 的主线程的栈、系统库从 0x7ff7_0000_0000 往上，`mmap` 自己挑地方从低处挑。Mac 的 `malloc` 每个进程随机挑一处，
+/// 从 0x7f80_0000_0000 到 0x7ff8_0000_0000 都有：大约一千个进程里有一个正好压在 ntdll 上（2026-12-24 量的，5400 个里 6 个），
+/// 那个进程的只好放到别处（BACKLOG B136）
 const ROOM: Range<u64> = 0x7ff0_0000_0000..0x7ff6_0000_0000;
 const GRANULARITY: u64 = base_nt::space::GRANULARITY;
 
@@ -78,8 +80,13 @@ fn open(path: &std::path::Path) -> io::Result<Homes> {
     }
     // 安全：上面映射的 WORDS 个字，按页对齐，几个进程都只用原子操作碰
     let words = unsafe { std::slice::from_raw_parts(at.cast::<AtomicU64>(), WORDS) };
-    if alone && words[1].load(Ordering::Relaxed) >= CROWDED {
-        words.iter().for_each(|word| word.store(0, Ordering::Relaxed));
+    if alone {
+        if words[1].load(Ordering::Relaxed) >= CROWDED {
+            words.iter().for_each(|word| word.store(0, Ordering::Relaxed));
+        }
+        if let Some(folder) = path.parent() {
+            crate::prepared::tidy(folder);
+        }
     }
     // 从独占换成共享；别人正独占着清表的等它清完
     lock(libc::LOCK_SH)?;

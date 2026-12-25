@@ -15,8 +15,7 @@ const SM_CYBORDER: i32 = 6;
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 这条线程的插入符
     fn with_caret<R>(&self, f: impl FnOnce(&mut Carets) -> R) -> R {
-        let mut queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
-        f(&mut queues.entry(Self::thread_id()).or_default().caret)
+        self.with_own_queue(|queue| f(&mut queue.caret))
     }
 
     /// 把窗口客户区的一块翻一遍；窗口看不见的不画

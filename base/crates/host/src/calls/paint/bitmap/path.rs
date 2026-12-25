@@ -286,23 +286,25 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.change_path(&dc, wide)
     }
 
-    /// 一条路盖住哪些点（文档「PathToRegion」）：照 DC 的填充模式（SetPolyFillMode），没合上的也当合上
-    fn inside_path(&self, dc: &Dc, path: &Path) -> Region {
+    /// 一条路盖住哪些点（文档「PathToRegion」）：照 DC 的填充模式（SetPolyFillMode），没合上的也当合上。空的路径、太大的
+    /// （[`Path::is_too_big`]）答 None
+    fn inside_path(&self, dc: &Dc, path: &Path) -> Option<Region> {
+        if path.is_empty() || path.is_too_big() {
+            return None;
+        }
         let winding = self.attr_word(dc, crate::wine::dc_attr::POLY_FILL_MODE) == WINDING;
-        Region::outline(&path.polygons(), winding, (i32::MIN, i32::MAX))
+        Some(Region::outline(&path.polygons(), winding, (i32::MIN, i32::MAX)))
     }
 
-    /// `NtGdiPathToRegion(DC)`（文档「PathToRegion」）：答新区域（设备坐标）；空的路径答 0、不设错误码（`Window/path_clip_line`）
+    /// `NtGdiPathToRegion(DC)`（文档「PathToRegion」）：答新区域（设备坐标）；空的、太大的路径答 0、不设错误码
+    /// （`Window/path_clip_line`、`hugepath_rect_*`）
     pub(crate) fn path_to_region(&self, a: &Arguments) -> Status {
         let Some((dc, path)) = self.take_path(a) else { return Status(0) };
-        if path.is_empty() {
-            return Status(0);
-        }
-        Status(self.make_region(self.inside_path(&dc, &path)).unwrap_or(0))
+        Status(self.inside_path(&dc, &path).and_then(|region| self.make_region(region)).unwrap_or(0))
     }
 
     /// `NtGdiSelectClipPath(DC, 合法)`（文档「SelectClipPath」）：拿路径盖住的地方裁，合法同 ExtSelectClipRgn
-    /// （没有裁剪的从整个 DC 起）；不认得的合法答 0、错误码 87、路径还在（`Window/path_left_bad_mode`），空的路径答 0、裁剪不动
+    /// （没有裁剪的从整个 DC 起）；不认得的合法答 0、错误码 87、路径还在（`Window/path_left_bad_mode`），空的、太大的路径答 0、裁剪不动
     pub(crate) fn select_clip_path(&self, a: &Arguments) -> Status {
         let mode = a.get(1) as u32;
         if !(RGN_AND..=RGN_COPY).contains(&mode) {
@@ -312,11 +314,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(0);
         }
         let Some((dc, path)) = self.take_path(a) else { return Status(0) };
-        if path.is_empty() {
-            return Status(0);
-        }
+        let Some(given) = self.inside_path(&dc, &path) else { return Status(0) };
         let current = self.clipping(&dc);
-        let given = self.inside_path(&dc, &path);
         let clip = match current.clip {
             _ if mode == RGN_COPY => Some(given),
             None if mode == RGN_AND => Some(given),

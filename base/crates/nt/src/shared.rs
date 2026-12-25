@@ -32,6 +32,10 @@ pub enum SharedKind {
     /// 窗口站、桌面（[`crate::winstation`]）：只有名字，没有状态
     WindowStation = 6,
     Desktop = 7,
+    /// 程序建的目录：里头的名字也放在这张表里，前面加上它的 [`Record::serial`]（[`crate::names`]）
+    Directory = 8,
+    /// 程序建的符号链接：目标写在 [`Shelf::write_note`] 里
+    Link = 9,
 }
 
 impl SharedKind {
@@ -44,6 +48,8 @@ impl SharedKind {
             5 => SharedKind::Section,
             6 => SharedKind::WindowStation,
             7 => SharedKind::Desktop,
+            8 => SharedKind::Directory,
+            9 => SharedKind::Link,
             _ => return None,
         })
     }
@@ -60,12 +66,37 @@ pub trait Shelf: Send + Sync {
     /// 在 `directory` 里按名字找。还有进程拿着它的句柄才算：最后一个句柄关了名字就没了（Named/gone_after_close、/xp_gone_after_exit）
     fn find(&'static self, directory: u8, name: &[u16], ignore_case: bool) -> Option<Record>;
     /// 建：名字已经有了，答原来的那一项和 true（种类不一样也答，调用的人比）；没有就照 `fresh` 建一项。
-    /// 放不下（表满了、名字太长）答 None：这时只在这个进程里建，别的进程看不到
-    fn create(&'static self, directory: u8, name: &[u16], ignore_case: bool, fresh: Fresh) -> Option<(Record, bool)>;
+    /// 放不下（表满了、名字太长）答 None：这时只在这个进程里建，别的进程看不到。
+    ///
+    /// `ready`：别的进程找得到这一项以前要先备好的（section 的内存、链接的目标），给它这一项的号（[`Record::serial`]）。
+    /// 锁着表调，里头不许再用这张表找、建；答 false 的不建，答 None
+    fn create(
+        &'static self,
+        directory: u8,
+        name: &[u16],
+        ignore_case: bool,
+        fresh: Fresh,
+        ready: &dyn Fn(u64) -> bool,
+    ) -> Option<(Record, bool)>;
     /// `directory` 里还有进程拿着的名字，照建的时候的写法。做不了的答空
     fn names(&self, directory: u8) -> Vec<Vec<u16>> {
         let _ = directory;
         Vec::new()
+    }
+    /// `directory` 里名字以 `before` 开头、还有进程拿着的，`before` 去掉。`before` 是空的，只要不以反斜杠开头的
+    /// （以反斜杠开头的在程序建的目录里头，[`crate::names`]）。做不了的答空
+    fn listed(&self, directory: u8, before: &[u16]) -> Vec<(SharedKind, Vec<u16>)> {
+        let _ = (directory, before);
+        Vec::new()
+    }
+    /// 给一项（[`Record::serial`]）附一段字节，几个进程都读得到；这一项空出来时一起没了。写不了答 false
+    fn write_note(&self, serial: u64, note: &[u8]) -> bool {
+        let _ = (serial, note);
+        false
+    }
+    fn read_note(&self, serial: u64) -> Option<Vec<u8>> {
+        let _ = serial;
+        None
     }
     /// 照 `fresh` 建一项没有名字的：没名字的对象要交给别的进程时，状态搬到这里（[`crate::Event::share`] 这些）。按名字找不到它。
     /// 做不了、放不下的答 None
@@ -282,6 +313,7 @@ pub(crate) mod tests {
     #[derive(Default)]
     pub(crate) struct Store {
         records: Mutex<Vec<FakeRecord>>,
+        notes: Mutex<Vec<(u64, Vec<u8>)>>,
         pub(crate) dead: Mutex<Vec<u32>>,
         pub(crate) changes: AtomicU32,
     }
@@ -369,11 +401,15 @@ pub(crate) mod tests {
             name: &[u16],
             ignore_case: bool,
             fresh: Fresh,
+            ready: &dyn Fn(u64) -> bool,
         ) -> Option<(Record, bool)> {
             if let Some(found) = self.find(directory, name, ignore_case) {
                 return Some((found, true));
             }
             let mut records = self.store.records.lock().unwrap();
+            if !ready(records.len() as u64) {
+                return None;
+            }
             let r = FakeRecord {
                 directory,
                 name: name.to_vec(),
@@ -397,10 +433,27 @@ pub(crate) mod tests {
                 .map(|r| r.name.clone())
                 .collect()
         }
+        fn listed(&self, directory: u8, before: &[u16]) -> Vec<(SharedKind, Vec<u16>)> {
+            let records = self.store.records.lock().unwrap();
+            let inside = |r: &&FakeRecord| match before {
+                [] => r.name.first() != Some(&(b'\\'.into())),
+                before => r.name.starts_with(before),
+            };
+            let there = records.iter().filter(|r| r.directory == directory && self.live(&r.holders)).filter(inside);
+            there.map(|r| (r.kind, r.name[before.len()..].to_vec())).collect()
+        }
+        fn write_note(&self, serial: u64, note: &[u8]) -> bool {
+            self.store.notes.lock().unwrap().push((serial, note.to_vec()));
+            true
+        }
+        fn read_note(&self, serial: u64) -> Option<Vec<u8>> {
+            let notes = self.store.notes.lock().unwrap();
+            notes.iter().find(|(there, _)| *there == serial).map(|(_, note)| note.clone())
+        }
         fn nameless(&'static self, fresh: Fresh) -> Option<Record> {
             // 目录号 0xff 没有人找；名字每次不一样，不会找到以前的
             let name = [self.store.records.lock().unwrap().len() as u16];
-            self.create(0xff, &name, false, fresh).map(|(record, _)| record)
+            self.create(0xff, &name, false, fresh, &|_| true).map(|(record, _)| record)
         }
         fn adopt(&'static self, index: u32, serial: u64) -> Option<Record> {
             let records = self.store.records.lock().unwrap();
@@ -571,6 +624,37 @@ pub(crate) mod tests {
         thread.exit(0);
         assert_eq!((held.take(), taken.take()), (Some(true), Some(true)));
         assert_eq!([users(0), users(1)], [vec![2], vec![2]]);
+    }
+
+    // tools/nt-answers/names.c 的 `twice_given`：别的进程交过来一份、按名字又开一份，是同一个；用一份拿、用另一份放，
+    // 线程就不再记着它，两份都关了这一项空得出来。没交过的、交过去又交回来的也认得出
+    #[test]
+    fn two_copies_of_one_record_are_the_same_object() {
+        type Object = crate::Object<crate::bare::Bare<crate::bare::NoProcess>>;
+        let store: &'static Store = Box::leak(Box::default());
+        let shelf = FakeShelf::leak(1, store);
+        let thread = Arc::new(crate::thread::Thread::new(0));
+        thread.register();
+        thread.started();
+        let entered = thread.enter();
+        // 句柄（holder）都开着
+        let records = [(); 2].map(|()| shelf.create(1, &[7], false, crate::Mutant::fresh(), &|_| true).unwrap().0);
+        let [first, second] = records.each_ref().map(crate::Mutant::shared);
+        assert!(Object::Mutant(first.clone()).same(&Object::Mutant(second.clone())));
+        assert_eq!((first.take(), second.take()), (Some(false), Some(false)));
+        assert_eq!((second.release(), second.release()), (Ok(-1), Ok(0)));
+        drop((first, second, records));
+        assert!(store.records.lock().unwrap()[0].users.lock().unwrap().is_empty(), "线程还记着放掉了的");
+        drop(entered);
+        thread.exit(0);
+
+        let (mine, other) = (Arc::new(crate::Event::new(false, false)), Arc::new(crate::Event::new(false, false)));
+        assert!(!Object::Event(mine.clone()).same(&Object::Event(other.clone())));
+        let back = shelf.adopt(mine.share(shelf).unwrap().index, mine.share(shelf).unwrap().serial).unwrap();
+        let back = Object::Event(Arc::new(crate::Event::shared(&back)));
+        assert!(back.same(&Object::Event(mine)));
+        other.share(shelf).unwrap();
+        assert!(!back.same(&Object::Event(other)));
     }
 
     // 同时全都要：搬走了的几个，和没搬的一起拿

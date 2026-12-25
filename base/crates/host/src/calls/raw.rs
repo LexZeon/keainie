@@ -5,6 +5,7 @@
 //! SDL2 的相对鼠标模式（游戏转身、开枪）只认它（里程碑 M4）。
 
 use super::*;
+use base_nt::input::Origin;
 use base_nt::raw_input::{self as raw, Mouse};
 
 /// Mac 的鼠标在原始输入里的设备句柄：设备表（GetRawInputDeviceList）里那个鼠标
@@ -22,6 +23,27 @@ struct Point {
     y: i32,
     time: u32,
     extra: u64,
+}
+
+/// 一次输入是谁送的、什么时候、程序带的 dwExtraInfo：WM_MOUSEMOVE 的时间和记下的走过的点是同一个时刻
+#[derive(Clone, Copy)]
+pub(super) struct Came {
+    pub(super) origin: Origin,
+    pub(super) time: u32,
+    pub(super) extra: u64,
+}
+
+impl Came {
+    /// 现在、在这条线程上来的：Mac 的键盘鼠标在输入线程上来，不是程序的线程；程序的线程上来的是它自己送的（SendInput）
+    pub(super) fn now() -> Came {
+        let origin = if base_nt::thread::Thread::current().is_some() { Origin::Injected } else { Origin::Hardware };
+        Came { origin, time: crate::clock::shared_tick_count(counter()) as u32, extra: 0 }
+    }
+
+    /// 系统自己补的鼠标移动
+    pub(super) fn made_up() -> Came {
+        Came { origin: Origin::System, ..Came::now() }
+    }
 }
 
 impl Trail {
@@ -82,11 +104,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         asked.flags & raw::RIDEV_NOLEGACY == raw::RIDEV_NOLEGACY
     }
 
-    /// 鼠标挪到了 (x, y)：记下来给 GetMouseMovePointsEx
-    pub(super) fn note_point(&self, x: i32, y: i32, extra: u64) {
+    /// 光标放到 (x, y)（关住了的夹到那块里），走过的点记下来给 GetMouseMovePointsEx；答真挪了没有。系统自己补的、没挪的不记。
+    /// 光标又归我们了：先前出去到别的 Mac 程序上面的不算出去了
+    pub(super) fn place_cursor(&self, x: i32, y: i32, came: Came) -> bool {
+        self.pointer_out.store(false, Ordering::Relaxed);
         let (x, y) = self.pointer.clamp((x, y));
-        let point = Point { x, y, time: Self::tick_count(), extra };
-        self.trail.lock().unwrap_or_else(std::sync::PoisonError::into_inner).note(point);
+        let before =
+            std::mem::replace(&mut *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner), (x, y));
+        let moved = before != (x, y);
+        if moved || came.origin != Origin::System {
+            let point = Point { x, y, time: came.time, extra: came.extra };
+            self.trail.lock().unwrap_or_else(std::sync::PoisonError::into_inner).note(point);
+        }
+        moved
     }
 
     /// `NtUserGetMouseMovePointsEx(结构大小, 从哪一点, 放哪, 要几个, 分辨率)`（文档「GetMouseMovePointsEx」「MOUSEMOVEPOINT」）：
@@ -213,7 +243,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return FAILED;
         }
         let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let queue = queues.entry(Self::thread_id()).or_default();
+        let queue = Self::own_queue(&mut queues);
         let waiting: Vec<Vec<u8>> = {
             let records = self.raw_records.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             // 太久没取、整条已经不留了的答一条没动的鼠标，个数照样对得上
@@ -246,22 +276,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 光标挪到 (x, y)，鼠标本身挪了 `moved`：先给原始输入，再照常（不要老消息的只挪光标）
     pub(super) fn mouse_moved(&self, x: i32, y: i32, moved: (i32, i32)) {
-        self.note_point(x, y, 0);
+        let came = Came::now();
         if moved != (0, 0) && self.raw_mouse(Mouse { x: moved.0, y: moved.1, ..Mouse::default() }, MAC_MOUSE) {
-            *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = self.pointer.clamp((x, y));
-            self.pointer_out.store(false, Ordering::Relaxed);
+            self.place_cursor(x, y, came);
             self.hover_moved(None);
         } else {
-            self.move_cursor(x, y);
+            self.move_cursor(x, y, came);
         }
     }
 
     /// 按下、松开一个键：先给原始输入，再照常（不要老消息的只记下按着没有）
-    pub(super) fn mouse_pressed(&self, button: base_nt::input::Button, up: bool) {
+    pub(super) fn mouse_pressed(&self, button: base_nt::input::Button, up: bool, came: Came) {
         if self.raw_mouse(Mouse::button(button, up), MAC_MOUSE) {
             self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys.set(button.vk(), !up);
         } else {
-            self.mouse_button(button, up);
+            self.mouse_button(button, up, came);
         }
     }
 

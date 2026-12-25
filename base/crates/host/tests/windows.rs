@@ -133,6 +133,20 @@ const PROCESS_DPI_CONTEXT: u32 = 0xcf;
 const DOUBLE_CLICK_TIME: u32 = 0xd0;
 const SCROLL_DC: u32 = 0xd1;
 const SCROLL_WINDOW: u32 = 0xd2;
+const SEND_INPUT: u32 = 0xd3;
+const MOVE_POINTS: u32 = 0xd4;
+const MESSAGE_SOURCE: u32 = 0xd5;
+const HOT_KEY: u32 = 0xd6;
+const COLOR_ADJUSTMENT: u32 = 0xd7;
+const CREATE_DESKTOP: u32 = 0xd8;
+const CLOSE_DESKTOP: u32 = 0xd9;
+const THREAD_DESKTOP: u32 = 0xda;
+const WORLD: u32 = 0xdb;
+const FLOOD_FILL: u32 = 0xdc;
+const MASK_BLT: u32 = 0xdd;
+const PLG_BLT: u32 = 0xde;
+const GRADIENT: u32 = 0xdf;
+const CHAR_WIDTH: u32 = 0xe0;
 const NOT_IMPLEMENTED: u32 = 0xC000_0002;
 
 const WS_OVERLAPPEDWINDOW: u64 = 0x00CF_0000;
@@ -480,6 +494,20 @@ fn names() -> std::collections::BTreeMap<u32, String> {
         (SET_DPI_CONTEXT, "NtUserSetProcessDpiAwarenessContext"),
         (PROCESS_DPI_CONTEXT, "NtUserGetProcessDpiAwarenessContext"),
         (DOUBLE_CLICK_TIME, "NtUserGetDoubleClickTime"),
+        (SEND_INPUT, "NtUserSendInput"),
+        (MOVE_POINTS, "NtUserGetMouseMovePointsEx"),
+        (MESSAGE_SOURCE, "NtUserGetCurrentInputMessageSource"),
+        (HOT_KEY, "NtUserRegisterHotKey"),
+        (COLOR_ADJUSTMENT, "NtGdiSetColorAdjustment"),
+        (CREATE_DESKTOP, "NtUserCreateDesktopEx"),
+        (CLOSE_DESKTOP, "NtUserCloseDesktop"),
+        (THREAD_DESKTOP, "NtUserSetThreadDesktop"),
+        (WORLD, "NtGdiModifyWorldTransform"),
+        (FLOOD_FILL, "NtGdiExtFloodFill"),
+        (MASK_BLT, "NtGdiMaskBlt"),
+        (PLG_BLT, "NtGdiPlgBlt"),
+        (GRADIENT, "NtGdiGradientFill"),
+        (CHAR_WIDTH, "NtGdiGetCharWidthW"),
     ]
     .into_iter()
     .map(|(n, s)| (n, s.to_string()))
@@ -830,11 +858,15 @@ fn a_window_can_have_the_desktop_for_a_parent() {
         let (at, code) = (-16i64 as u64, u64::from(wine::CALL_HWND_PARAM_GET_WINDOW_LONG_W));
         probe.ask(HWND_PARAM, &[u64::from(hwnd), at, code])
     };
-    for (given, kept, parent) in [
-        (WS_POPUP, 0x8400_0000, 0),
-        (WS_OVERLAPPEDWINDOW, 0x04CF_0000, 0),
-        (WS_CHILD, 0x4000_0000, desktop as u32),
-        (WS_CHILD | WS_POPUP, 0xC400_0000, 0),
+    let within =
+        |hwnd: u32| probe.ask(HWND_PARAM, &[desktop, u64::from(hwnd), u64::from(wine::CALL_HWND_PARAM_IS_CHILD)]);
+    // 最后一格：是不是桌面的孩子（IsChild），是的话 GA_ROOTOWNER 也到桌面
+    for (given, kept, parent, child) in [
+        (WS_POPUP, 0x8400_0000, 0, false),
+        (WS_OVERLAPPEDWINDOW, 0x04CF_0000, 0, false),
+        (0, 0x04C0_0000, 0, false),
+        (WS_CHILD, 0x4000_0000, desktop as u32, true),
+        (WS_CHILD | WS_POPUP, 0xC400_0000, 0, false),
     ] {
         let hwnd = probe.create(given, [30, 40, 200, 100], desktop);
         assert_ne!(hwnd, 0, "{given:x}：错误码 {}", probe.last_error());
@@ -842,9 +874,62 @@ fn a_window_can_have_the_desktop_for_a_parent() {
         assert_eq!(probe.hwnd(hwnd, wine::CALL_HWND_GET_PARENT), parent, "{given:x}");
         assert_eq!(u64::from(probe.ask(ANCESTOR, &[u64::from(hwnd), 1])), desktop, "{given:x} 的 GA_PARENT");
         assert_eq!(style(hwnd), kept, "{given:x}");
+        assert_eq!(within(hwnd), u32::from(child), "{given:x} 的 IsChild");
+        let top = if child { desktop } else { u64::from(hwnd) };
+        assert_eq!(u64::from(probe.ask(ANCESTOR, &[u64::from(hwnd), 3])), top, "{given:x} 的 GA_ROOTOWNER");
+        // 孙子也是；普通顶层窗口的孩子不是（family_desk_grandchild、family_kid）
+        let kid = probe.create(WS_CHILD, [0, 0, 50, 50], hwnd.into());
+        assert_eq!(within(kid), u32::from(child), "{given:x} 的孩子的 IsChild");
+        assert_eq!(u64::from(probe.ask(ANCESTOR, &[u64::from(kid), 3])), top, "{given:x} 的孩子的 GA_ROOTOWNER");
     }
+    assert_eq!(within(desktop as u32), 0, "桌面不是自己的孩子");
     assert_eq!(probe.create(WS_POPUP, [30, 40, 200, 100], desktop & 0xFFFF), 0, "只给低 16 位的不算");
     assert_eq!(probe.last_error(), 1400);
+}
+
+/// WS_CHILD、WS_POPUP 都没给的窗口有标题栏（文档「Window Styles」：WS_OVERLAPPED 是 0，有标题栏和边框）。窗口记下的补过，
+/// CREATESTRUCT 里的样式照程序给的，扩展样式只看程序给的有没有粗边框（deskparent.c 的 style_0、style_thick、style_clientedge）
+#[test]
+fn a_plain_window_gets_a_caption() {
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    for (given, told, kept, client) in [
+        (0, 0, 0x04C0_0000, [0, 0, 194, 71]),
+        (0x4_0000, 0x100, 0x04C4_0000, [0, 0, 184, 61]),
+        (WS_CHILD | 0x8000_0000, 0, 0xC400_0000, [0, 0, 200, 100]),
+    ] {
+        let hwnd = probe.create(given, [30, 40, 200, 100], 0);
+        let long = |at: i64| {
+            let code = u64::from(wine::CALL_HWND_PARAM_GET_WINDOW_LONG_W);
+            probe.ask(HWND_PARAM, &[u64::from(hwnd), at as u64, code])
+        };
+        let seen = |i: usize| CREATE_SEEN[i].load(Ordering::Relaxed) as u32;
+        assert_eq!((u64::from(seen(6)), seen(9)), (given, told), "{given:x} 的 CREATESTRUCT");
+        assert_eq!((long(-16), long(-20)), (kept, if kept & 0x40_0000 != 0 { 0x100 } else { 0 }), "{given:x}");
+        assert_eq!(probe.rect(hwnd, wine::CALL_HWND_PARAM_GET_CLIENT_RECT), Some(client), "{given:x}");
+    }
+}
+
+/// 子窗口当不了主人（文档「Window Features」的 Owned Windows）：给的是子窗口，主人是它顶上不是子窗口的那个；
+/// 一路子窗口到桌面的，主人是桌面（deskparent.c 的 family_owned_by_kid、family_owned_by_grandchild）
+#[test]
+fn a_child_window_cannot_own_another() {
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let desktop = base_nt::window::DESKTOP;
+    let place = [0, 0, 50, 50];
+    for (style, given, owner) in [(WS_OVERLAPPEDWINDOW, 0, None), (WS_CHILD, desktop, Some(desktop))] {
+        let top = probe.create(style, place, given.into());
+        let kid = probe.create(WS_CHILD, place, top.into());
+        let grandchild = probe.create(WS_CHILD, place, kid.into());
+        for given in [top, kid, grandchild] {
+            // 顶上那个自己给桌面的孩子也一样
+            let owned = probe.create(0x8000_0000, place, given.into());
+            assert_eq!(probe.hwnd(owned, wine::CALL_HWND_GET_PARENT), owner.unwrap_or(top), "{style:x} {given:x}");
+        }
+    }
 }
 
 /// 没有这个类：答 0、错误码 1407，什么消息也不发
@@ -2086,7 +2171,8 @@ fn window_longs_monitors_and_placement() {
 
     // 改样式：WM_STYLECHANGING、WM_STYLECHANGED，wParam 是 GWL_STYLE；客户区不变，等 SWP_FRAMECHANGED
     let before = probe.rect(o, wine::CALL_HWND_PARAM_GET_CLIENT_RECT);
-    let old = probe.call(set_long, [u64::from(o), GWL_STYLE as u32 as u64, 0x0400_0000, 0]);
+    // 给的是 0：父窗口是桌面的，WS_CLIPSIBLINGS 去不掉（deskparent.c 的 style_set_0）
+    let old = probe.call(set_long, [u64::from(o), GWL_STYLE as u32 as u64, 0, 0]);
     assert_eq!(old, 0x04CF_0000);
     let styles: Vec<_> = probe
         .messages()
@@ -2648,4 +2734,368 @@ fn monitors_and_masks_follow_windows() {
     assert_eq!((made, error), (0, 0), "24 位的不设错误码");
     let (made, _, error) = section(32, [0, 0, 0]);
     assert_eq!((made, error), (0, 87));
+}
+
+/// 设一个 DC 的世界变换（SetGraphicsMode(GM_ADVANCED) 加 SetWorldTransform）
+fn turn_dc(probe: &Probe, dc: u64, table: u64, m: [f32; 6]) {
+    const GM_ADVANCED: u32 = 2;
+    const MWT_SET: u64 = 4;
+    // 安全：GDI 表在测试进程的内存里，第 dc 项第 16 个字节起是 DC 属性的地址
+    unsafe {
+        let attr =
+            ((table + (dc & 0xffff) * wine::GDI_ENTRY_SIZE + wine::GDI_ENTRY_USER_POINTER as u64) as *const u64).read();
+        ((attr + wine::dc_attr::GRAPHICS_MODE as u64) as *mut u32).write(GM_ADVANCED);
+    }
+    assert_eq!(probe.ask(WORLD, &[dc, m.as_ptr() as u64, MWT_SET]), 1);
+}
+
+/// 窗口刚变大、还没画第一笔：画面还是小的，读、灌色、带掩码的拷贝、斜着拷、拉伸都不 panic；多出来的那块读到白
+#[test]
+fn a_window_that_just_grew_can_be_read() {
+    use base_nt::window::*;
+    const SRCCOPY: u64 = 0x00CC_0020;
+    const FLOODFILLSURFACE: u64 = 1;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let table = probe.calls.place_gdi().unwrap();
+    let ask = |n: u32, a: &[u64]| probe.ask(n, a);
+    type Reader<'a> = (&'a str, &'a dyn Fn(u64, u64) -> u32);
+    let points = [[0i32, 0], [290, 10], [10, 230]];
+    let flood = |wdc: u64, _: u64| ask(FLOOD_FILL, &[wdc, 250, 200, 0xff_ffff, FLOODFILLSURFACE]);
+    let mask = |wdc: u64, m: u64| ask(MASK_BLT, &[m, 0, 0, 300, 240, wdc, 0, 0, 0, 0, 0, 0xaacc_0020, 0]);
+    let plg = |wdc: u64, m: u64| ask(PLG_BLT, &[m, points.as_ptr() as u64, wdc, 0, 0, 300, 240, 0, 0, 0, 0]);
+    let turned = |wdc: u64, m: u64| {
+        turn_dc(&probe, m, table, [0.8, 0.6, -0.6, 0.8, 100.0, 0.0]);
+        ask(STRETCH_BLT, &[m, 0, 0, 200, 200, wdc, 0, 0, 300, 240, SRCCOPY, 0])
+    };
+    let blt = |wdc: u64, m: u64| ask(BIT_BLT, &[m, 0, 0, 300, 240, wdc, 0, 0, SRCCOPY, 0, 0]);
+    let readers: [Reader; 5] = [("flood", &flood), ("mask", &mask), ("plg", &plg), ("turned", &turned), ("blt", &blt)];
+    for (name, read) in readers {
+        let hwnd = probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 120, 100], 0);
+        probe.call(probe.show_stub, [u64::from(hwnd), u64::from(SW_SHOWNORMAL), 0, 0]);
+        let wdc = u64::from(ask(GET_DC, &[u64::from(hwnd), 0, 0]));
+        // 画过一笔，画面就这么大
+        ask(PAT_BLT, &[wdc, 0, 0, 20, 20, 0x00FF_0062]);
+        let m = u64::from(ask(COMPATIBLE_DC, &[wdc]));
+        ask(SELECT_BITMAP, &[m, u64::from(ask(COMPATIBLE_BITMAP, &[wdc, 300, 240]))]);
+        probe.set_pos(hwnd, 0, 100, 100, 400, 360, SWP_NOZORDER | SWP_NOACTIVATE);
+        assert_eq!(read(wdc, m), 1, "{name}");
+        if name == "blt" {
+            assert_eq!(ask(GET_PIXEL, &[m, 280, 220]), 0xff_ffff, "多出来的是白的");
+        }
+        probe.call(probe.destroy_stub, [u64::from(hwnd), 0, 0, 0]);
+    }
+}
+
+/// 转过 45 度的很大的裁剪、顶点在十几亿像素外的渐变三角：花的时间照画得到的行数算（真 Windows 2025 的 `Window/tn_clip_*` 也都不慢）
+#[test]
+fn huge_turned_clips_and_far_vertices_stay_quick() {
+    const PATCOPY: u64 = 0x00F0_0021;
+    const HALF: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let table = probe.calls.place_gdi().unwrap();
+    let ask = |n: u32, a: &[u64]| probe.ask(n, a);
+    let hwnd = probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0);
+    let wdc = u64::from(ask(GET_DC, &[u64::from(hwnd), 0, 0]));
+    let d = u64::from(ask(COMPATIBLE_DC, &[wdc]));
+    ask(SELECT_BITMAP, &[d, u64::from(ask(COMPATIBLE_BITMAP, &[wdc, 64, 64]))]);
+    let began = std::time::Instant::now();
+    turn_dc(&probe, d, table, [HALF, HALF, -HALF, HALF, 30.0, 30.0]);
+    let far = |v: i32| v as u32 as u64;
+    for n in [1000, 32768, 4_194_304, i32::MAX] {
+        assert_eq!(ask(INTERSECT_CLIP, &[d, far(-n), far(-n), far(n - 1), far(n - 1)]), 3, "{n}");
+        for _ in 0..50 {
+            assert_eq!(ask(PAT_BLT, &[d, far(-20), far(-20), 40, 40, PATCOPY]), 1);
+        }
+        let mut b = [0i32; 4];
+        assert_eq!(ask(CLIP_BOX, &[d, b.as_mut_ptr() as u64]), 3);
+        ask(SELECT_CLIP, &[d, 0, 5]);
+    }
+    turn_dc(&probe, d, table, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    let vertex = |x: i32, y: i32| -> [u32; 4] { [x as u32, y as u32, 0xff00, 0xff00] };
+    for y in [2_000_000_000, i32::MAX] {
+        let v = [vertex(0, -y), vertex(60, 10), vertex(0, y)];
+        let mesh = [0u32, 1, 2];
+        assert_eq!(ask(GRADIENT, &[d, v.as_ptr() as u64, 3, mesh.as_ptr() as u64, 1, 2]), 1);
+    }
+    assert!(began.elapsed().as_secs() < 20, "{:?}", began.elapsed());
+}
+
+/// 消息是哪来的、走过的点问不问得到（真 Windows 2025 的 `Window/tn_source_*`、`tn_points_*`）：SendInput 挪的、按下时带着位置挪的、
+/// SetCursorPos 挪的，照消息的位置和时刻去问都问得到；SetCursorPos 的那条是系统补的
+#[test]
+fn moves_know_where_they_came_from() {
+    use base_nt::input::{WM_LBUTTONDOWN, WM_MOUSEMOVE};
+    use base_nt::window::*;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let ask = |n: u32, a: &[u64]| probe.ask(n, a);
+    ask(SET_CURSOR_POS, &[5, 5]);
+    let hwnd = probe.create(0x9000_0000, [100, 100, 200, 200], 0);
+    probe.call(probe.show_stub, [u64::from(hwnd), u64::from(SW_SHOWNORMAL), 0, 0]);
+    let peek = stubs(&[PEEK])[0];
+    let next = |want: u32| -> Option<([i32; 3], [u32; 2])> {
+        type Call = extern "win64" fn(u64, u64, u64, u64, u64) -> u64;
+        let _in = probe.nt.enter();
+        let thread = Thread::new(&probe.process).unwrap();
+        // 安全：入口是和 ntdll.dll 一样的那段
+        let peek: Call = unsafe { std::mem::transmute(peek) };
+        let mut msg = [0u64; 6];
+        let mut found = None;
+        for _ in 0..200 {
+            if thread.windows(|| peek(msg.as_mut_ptr() as u64, 0, 0, 0, 1)) as u32 == 0 {
+                break;
+            }
+            if msg[1] as u32 != want {
+                continue;
+            }
+            let mut source = [9u32; 2];
+            let answer = probe.calls.clone().by_number(names());
+            let arguments = [source.as_mut_ptr() as u64, 0, 0, 0];
+            // 安全：参数在这次调用里一直在
+            assert_eq!(answer(MESSAGE_SOURCE, unsafe { Arguments::new(arguments.as_ptr()) }), 1);
+            let time = msg[4] as u32 as i32;
+            // GetMessageTime
+            assert_eq!(answer(THREAD_STATE, unsafe { Arguments::new([9u64, 0, 0, 0].as_ptr()) }) as i32, time);
+            let (x, y) = ((msg[4] >> 32) as u32 as i32, msg[5] as u32 as i32);
+            found = Some(([x, y, time], source));
+        }
+        found
+    };
+    let mouse = |dx: i32, dy: i32, flags: u32, extra: u64| {
+        let mut b = [0u8; 40];
+        b[8..12].copy_from_slice(&dx.to_le_bytes());
+        b[12..16].copy_from_slice(&dy.to_le_bytes());
+        b[20..24].copy_from_slice(&flags.to_le_bytes());
+        b[32..40].copy_from_slice(&extra.to_le_bytes());
+        assert_eq!(ask(SEND_INPUT, &[1, b.as_ptr() as u64, 40]), 1);
+    };
+    // 走过的点：答第一个的位置、时刻、dwExtraInfo
+    let point = |[x, y, time]: [i32; 3]| {
+        let given = [u64::from(x as u32) | u64::from(y as u32) << 32, u64::from(time as u32), 0];
+        let mut out = [0u64; 12];
+        probe.teb_last_error_clear();
+        let n = ask(MOVE_POINTS, &[24, given.as_ptr() as u64, out.as_mut_ptr() as u64, 4, 1]) as i32;
+        assert!(n > 0, "问 {x},{y} {time}：{n}，错误码 {}", probe.last_error());
+        ([out[0] as u32 as i32, (out[0] >> 32) as i32, out[1] as u32 as i32], out[2])
+    };
+    next(0);
+
+    ask(SET_CURSOR_POS, &[150, 150]);
+    let (at, source) = next(WM_MOUSEMOVE).expect("SetCursorPos 以后有一条鼠标移动");
+    assert_eq!((&at[..2], source), (&[150, 150][..], [0, 4]));
+    assert_eq!(point(at).0, at);
+    for i in 0..5 {
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        mouse(2, 1, 1, 0x77);
+        let (at, source) = next(WM_MOUSEMOVE).expect("SendInput 挪的");
+        assert_eq!((&at[..2], source), (&[152 + 2 * i, 151 + i][..], [2, 2]));
+        assert_eq!(point(at), (at, 0x77), "时刻、附带的数都是那条消息的");
+    }
+    // MOUSEEVENTF_MOVE | LEFTDOWN：一次输入一个时刻，照按下那条的时间也问得到（多试几次：时钟正好走一格的时候才看得出不是一个时刻）
+    for _ in 0..300 {
+        mouse(1, 0, 3, 0x78);
+        let (at, source) = next(WM_LBUTTONDOWN).expect("按下");
+        assert_eq!((source, point(at)), ([2, 2], (at, 0x78)));
+        mouse(-1, 0, 5, 0);
+        next(0);
+    }
+
+    // Mac 的鼠标：是真的硬件。光标出去到别的 Mac 程序上面以后，窗口再怎么动都不补鼠标移动；一回来就照常，窗口在光标底下挪也补
+    use base_host::mac_input::MacInput;
+    let shift = |x: i32| probe.set_pos(hwnd, 0, x, 100, 200, 200, SWP_NOZORDER | SWP_NOACTIVATE);
+    probe.calls.mac_input(MacInput::Move { x: 170, y: 170 });
+    let (at, source) = next(WM_MOUSEMOVE).expect("Mac 的鼠标挪了");
+    assert_eq!((&at[..2], source, point(at)), (&[170, 170][..], [2, 1], (at, 0)));
+    probe.calls.mac_input(MacInput::Gone { x: 171, y: 170 });
+    next(0);
+    shift(101);
+    assert_eq!(next(WM_MOUSEMOVE), None, "光标不在我们这里");
+    probe.calls.mac_input(MacInput::Move { x: 172, y: 170 });
+    assert_eq!(next(WM_MOUSEMOVE).expect("回来了").1, [2, 1]);
+    shift(102);
+    assert_eq!(next(WM_MOUSEMOVE).expect("窗口在光标底下挪了").1, [0, 4]);
+}
+
+/// 线程换到自己开的桌面上：还在跑的时候关不掉（170），退了以后关得掉（真 Windows 2025 的 `Window/tn_desktop_thread`）
+#[test]
+fn a_desktop_closes_after_its_thread_is_gone() {
+    const GENERIC_ALL: u64 = 0x1000_0000;
+    // 借来的 user32 收到 DLL_THREAD_DETACH 时交的号
+    const THREAD_DETACH: u64 = 8;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let ask = |n: u32, a: &[u64]| probe.ask(n, a);
+    let name = text("KeainieTurnedOne");
+    // OBJECT_ATTRIBUTES：多大、根、名字、标志
+    let attributes = [48u64, 0, name.at(), 0, 0, 0];
+    let desk = u64::from(ask(CREATE_DESKTOP, &[attributes.as_ptr() as u64, 0, 0, 0, GENERIC_ALL, 0]));
+    assert_ne!(desk, 0);
+    let (calls, teb) = (probe.calls.clone(), Box::new([0u64; 0x200]));
+    let (tell, told) = std::sync::mpsc::channel();
+    let (leave, left) = std::sync::mpsc::channel::<()>();
+    let other = std::thread::spawn(move || {
+        let nt = Arc::new(NtThread::new(0));
+        nt.set_teb(teb.as_ptr() as u64);
+        let _in = nt.enter();
+        let answer = calls.by_number(names());
+        let one = |number: u32, first: u64| {
+            let arguments = [first, 0, 0, 0];
+            // 安全：参数在这次调用里一直在
+            answer(number, unsafe { Arguments::new(arguments.as_ptr()) })
+        };
+        tell.send(one(THREAD_DESKTOP, desk)).unwrap();
+        left.recv().unwrap();
+        one(NO_PARAM, THREAD_DETACH);
+    });
+    assert_eq!(told.recv().unwrap(), 1);
+    probe.teb_last_error_clear();
+    assert_eq!((ask(CLOSE_DESKTOP, &[desk]), probe.last_error()), (0, 170));
+    leave.send(()).unwrap();
+    other.join().unwrap();
+    probe.teb_last_error_clear();
+    assert_eq!((ask(CLOSE_DESKTOP, &[desk]), probe.last_error()), (1, 0));
+}
+
+/// 做了一半的要出声：快捷键只在前台、只在本进程收得到；SetColorAdjustment 记下来、缩放时不照它调（默认那一份不用说）
+#[test]
+fn half_done_calls_say_so() {
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let ask = |n: u32, a: &[u64]| probe.ask(n, a);
+    assert!(!probe.calls.told_not_done("NtUserRegisterHotKey", 0));
+    // MOD_CONTROL | MOD_ALT、F9
+    assert_eq!(ask(HOT_KEY, &[0, 7, 3, 0x78]), 1);
+    assert!(probe.calls.told_not_done("NtUserRegisterHotKey", 0));
+
+    probe.calls.place_gdi().unwrap();
+    let d = u64::from(ask(COMPATIBLE_DC, &[0]));
+    // 文档「COLORADJUSTMENT」：大小、标志、光源、三个伽马（10000 是不调）、黑白参考、对比、亮度、饱和、红绿
+    let mut one = [24u16, 0, 0, 10000, 10000, 10000, 0, 10000, 0, 0, 0, 0];
+    assert_eq!(ask(COLOR_ADJUSTMENT, &[d, one.as_ptr() as u64]), 1);
+    assert!(!probe.calls.told_not_done("NtGdiSetColorAdjustment", 0));
+    one[8] = 50;
+    assert_eq!(ask(COLOR_ADJUSTMENT, &[d, one.as_ptr() as u64]), 1);
+    assert!(probe.calls.told_not_done("NtGdiSetColorAdjustment", 0));
+}
+
+/// 转过、翻过来的 DC 上的字，字体自己斜着写的（真 Windows 2025 的 `Window/tn_metrics_2_*`、`tn_place_*`、`tn_flip_*`、`tn_escapement_*`；
+/// 度量用 Courier New，两边的字体文件一样）
+#[test]
+fn turned_text_follows_windows() {
+    const WHITENESS: u64 = 0x00FF_0062;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let table = probe.calls.place_gdi().unwrap();
+    let ask = |n: u32, a: &[u64]| probe.ask(n, a);
+    let hwnd = probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0);
+    let wdc = u64::from(ask(GET_DC, &[u64::from(hwnd), 0, 0]));
+    let d = u64::from(ask(COMPATIBLE_DC, &[wdc]));
+    let bitmap = u64::from(ask(COMPATIBLE_BITMAP, &[wdc, 160, 160]));
+    ask(SELECT_BITMAP, &[d, bitmap]);
+    // 安全：GDI 表在测试进程的内存里，第 d 项第 16 个字节起是 DC 属性的地址
+    let attr = unsafe {
+        ((table + (d & 0xffff) * wine::GDI_ENTRY_SIZE + wine::GDI_ENTRY_USER_POINTER as u64) as *const u64).read()
+    };
+    // 安全：同上
+    let word = |at: usize, v: u16| unsafe { ((attr + at as u64) as *mut u16).write(v) };
+    // 安全：同上
+    let long = |at: usize, v: u32| unsafe { ((attr + at as u64) as *mut u32).write(v) };
+    let font = |height: i32, escapement: i32, face: &str| {
+        let mut lf = [0u8; 92];
+        lf[..4].copy_from_slice(&height.to_le_bytes());
+        lf[8..12].copy_from_slice(&escapement.to_le_bytes());
+        lf[12..16].copy_from_slice(&escapement.to_le_bytes());
+        lf[16..20].copy_from_slice(&400i32.to_le_bytes());
+        lf[26] = 3; // NONANTIALIASED_QUALITY
+        for (i, c) in face.encode_utf16().enumerate() {
+            lf[28 + i * 2..30 + i * 2].copy_from_slice(&c.to_le_bytes());
+        }
+        let font = u64::from(ask(CREATE_FONT, &[lf.as_ptr() as u64, 420, 0, 0, 0]));
+        assert_ne!(ask(SELECT_FONT, &[d, font]), 0);
+    };
+    const THIRTY: [f32; 6] = [0.866_025_4, 0.5, -0.5, 0.866_025_4, 60.0, 60.0];
+    const QUARTER: [f32; 6] = [0.0, 1.0, -1.0, 0.0, 60.0, 60.0];
+    let hello: Vec<u16> = "Hello, World".encode_utf16().collect();
+    // 高、上、下、里头的行距、平均宽；整串多宽、多高；第一个、第二个、第七个字到哪；A 多宽
+    let measure = || {
+        let mut tm = [0i32; 15];
+        assert_eq!(ask(TEXT_METRICS, &[d, tm.as_mut_ptr() as u64, 0]), 1);
+        let (mut each, mut size, mut one) = ([0i32; 12], [0i32; 2], 0i32);
+        let (each_at, size_at) = (each.as_mut_ptr() as u64, size.as_mut_ptr() as u64);
+        assert_eq!(ask(TEXT_EXTENT, &[d, hello.as_ptr() as u64, 12, 0, 0, each_at, size_at, 0]), 1);
+        // 2 是要 INT 的
+        assert_eq!(ask(CHAR_WIDTH, &[d, 0x41, 0x41, 0, 2, &raw mut one as u64]), 1);
+        ([tm[0], tm[1], tm[2], tm[3], tm[5]], size, [each[0], each[1], each[6]], one)
+    };
+    for (height, m, want) in [
+        (-16, THIRTY, ([29, 17, 12, 13, 10], [115, 29], [10, 19, 67], 10)),
+        (-20, THIRTY, ([35, 21, 14, 15, 12], [144, 35], [12, 24, 84], 12)),
+        (-100, THIRTY, ([174, 104, 70, 74, 60], [720, 174], [60, 120, 420], 60)),
+        (24, THIRTY, ([37, 22, 15, 16, 13], [153, 37], [13, 25, 89], 13)),
+        (-16, QUARTER, ([20, 14, 6, 4, 10], [120, 20], [10, 20, 70], 10)),
+        (-100, QUARTER, ([117, 85, 32, 17, 60], [720, 117], [60, 120, 420], 60)),
+        (50, QUARTER, ([52, 38, 14, 8, 26], [324, 52], [27, 54, 189], 27)),
+    ] {
+        font(height, 0, "Courier New");
+        turn_dc(&probe, d, table, m);
+        assert_eq!(measure(), want, "{height} {m:?}");
+    }
+
+    const SAME: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let hill: Vec<u16> = "Hill".encode_utf16().collect();
+    long(wine::dc_attr::BACKGROUND_COLOR, 0xffff);
+    // 不是白的点的外接框（右、下不含）：先带背景，再只有字
+    let draw = |m: [f32; 6], (x, y): (u64, u64), what: &[u16], opaque: bool| {
+        turn_dc(&probe, d, table, SAME);
+        ask(PAT_BLT, &[d, 0, 0, 160, 160, WHITENESS]);
+        turn_dc(&probe, d, table, m);
+        word(wine::dc_attr::BACKGROUND_MODE, if opaque { 2 } else { 1 });
+        assert_eq!(ask(TEXT_OUT, &[d, x, y, 0, 0, what.as_ptr() as u64, what.len() as u64, 0, 0]), 1);
+        turn_dc(&probe, d, table, SAME);
+        let mut pixels = vec![0u32; 160 * 160];
+        assert_eq!(ask(GET_BITMAP_BITS, &[bitmap, 160 * 160 * 4, pixels.as_mut_ptr() as u64]), 160 * 160 * 4);
+        let mut b = [i32::MAX, i32::MAX, 0, 0];
+        for (i, _) in pixels.iter().enumerate().filter(|(_, p)| *p & 0xff_ffff != 0xff_ffff) {
+            let (x, y) = (i as i32 % 160, i as i32 / 160);
+            b = [b[0].min(x), b[1].min(y), b[2].max(x + 1), b[3].max(y + 1)];
+        }
+        b
+    };
+    // 字形微调过再转，墨的框每边差不到 1 个像素（Mac 的 Arial 版本不一样）
+    let near = |got: [i32; 4], want: [i32; 4]| got.iter().zip(want).all(|(a, b)| (a - b).abs() <= 1);
+    font(-20, 0, "Arial");
+    for (m, cell, ink) in [
+        (QUARTER, [34, 65, 58, 92], [39, 66, 54, 90]),
+        ([0.0, -1.0, 1.0, 0.0, 60.0, 60.0], [62, 29, 86, 56], [66, 30, 81, 54]),
+        ([-1.0, 8e-8, -8e-8, -1.0, 60.0, 60.0], [29, 36, 56, 58], [30, 40, 54, 55]),
+        ([0.0, 2.0, -2.0, 0.0, 60.0, 60.0], [9, 70, 56, 127], [19, 73, 48, 123]),
+    ] {
+        assert_eq!(draw(m, (5, 2), &hill, true), cell, "{m:?}");
+        let got = draw(m, (5, 2), &hill, false);
+        assert!(near(got, ink), "{m:?} {got:?} {ink:?}");
+    }
+    // 斜着的字格照字体整个的框算，Mac 的 Arial 矮一点：只看墨
+    let got = draw(THIRTY, (5, 2), &hill, false);
+    assert!(near(got, [53, 72, 83, 96]), "{got:?}");
+    font(-12, 0, "Arial");
+    let li: Vec<u16> = "Li".encode_utf16().collect();
+    for (m, cell) in [
+        ([-1.0, 0.0, 0.0, -1.0, 60.0, 60.0], [50, 46, 61, 60]),
+        ([1.0, 0.0, 0.0, -1.0, 60.0, 60.0], [60, 46, 71, 60]),
+        ([-1.0, 0.0, 0.0, 1.0, 60.0, 60.0], [50, 60, 61, 75]),
+        ([0.0, 1.0, 1.0, 0.0, 60.0, 60.0], [60, 60, 75, 71]),
+    ] {
+        assert_eq!(draw(m, (0, 0), &li, true), cell, "{m:?}");
+    }
+    font(-20, 900, "Arial");
+    assert_eq!(draw(SAME, (65, 62), &hill, true), [65, 36, 89, 63]);
+    assert!(!probe.calls.told_not_done("NtGdiExtTextOutW", 1) && !probe.calls.told_not_done("NtGdiExtTextOutW", 2));
 }

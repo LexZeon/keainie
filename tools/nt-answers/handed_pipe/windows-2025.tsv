@@ -1,10 +1,13 @@
 Handed/make	error=0
+Handed/serve_who_0	right
 Handed/serve_child_0	listen=fine read=0 one
 Handed/serve_child_0_cut	disconnect=1 again=0
 Handed/serve_first	open=0 read=0 back:one
+Handed/serve_who_1	right
 Handed/serve_child_1	listen=fine read=0 two
 Handed/serve_child_1_cut	disconnect=1 again=0
 Handed/serve_second	open=0 read=0 back:two
+Handed/serve_who_2	right
 Handed/serve_child_2	listen=fine read=0 three
 Handed/serve_child_2_cut	disconnect=1 again=0
 Handed/serve_third	open=0 read=0 back:three
@@ -17,5 +20,69 @@ Handed/idle_open	error=0
 Handed/idle_wait_busy	wait=121
 Handed/idle_read_after	error=109
 Handed/idle_gone	wait=2
+Handed/untouched_wait	wait=0
+Handed/untouched_gone	wait=2
 Handed/second_while_moving	bad=0
+Handed/wait_keep_0	ready=0 came=258
+Handed/wait_keep_who_0	right
+Handed/wait_keep_listen_0	listen=0 read=0 one
+Handed/wait_keep_talk_0	open=0 read=0 back:one
+Handed/wait_keep_1	ready=0 came=258
+Handed/wait_keep_who_1	right
+Handed/wait_keep_listen_1	listen=0 read=0 two
+Handed/wait_keep_talk_1	open=0 read=0 back:two
+Handed/wait_keep_gone	wait=121
+Handed/keep_read	error=233
+Handed/wait_left_0	ready=0 came=258
+Handed/wait_left_who_0	right
+Handed/wait_left_listen_0	listen=0 read=0 one
+Handed/wait_left_talk_0	open=0 read=0 back:one
+Handed/wait_left_1	ready=0 came=258
+Handed/wait_left_who_1	right
+Handed/wait_left_listen_1	listen=0 read=0 two
+Handed/wait_left_talk_1	open=0 read=0 back:two
+Handed/wait_left_gone	wait=2
+Handed/wait_orphan_0	ready=0 came=258
+Handed/wait_orphan_who_0	right
+Handed/wait_orphan_listen_0	listen=0 read=0 one
+Handed/wait_orphan_talk_0	open=0 read=0 back:one
+Handed/wait_orphan_1	ready=0 came=258
+Handed/wait_orphan_who_1	right
+Handed/wait_orphan_listen_1	listen=0 read=0 two
+Handed/wait_orphan_talk_1	open=0 read=0 back:two
+Handed/wait_orphan_gone	wait=2
+Handed/later_one_open	error=0
+Handed/later_one_again	error=535
+Handed/later_one_later	listen=997 wait=0 result=1 e0
+Handed/later_two_open	error=0
+Handed/later_two_parent	listen=997 wait=0 result=1
+Handed/later_two_again	error=535
+Handed/later_two_later	listen=997 wait=0 result=1 e0
+Handed/many	bad=0 bad=0
+Handed/never_keep_who_0	right
+Handed/never_left_who_0	right
+Handed/slow_first	wait=0 now
+Handed/wait_slow_who_0	right
+Handed/wait_slow_listen_0	listen=0 read=0 one
+Handed/slow_talk_0	open=0 read=0 back:one
+Handed/slow_later	wait=0 later
+Handed/slow_now	wait=0 now
+Handed/wait_slow_who_1	right
+Handed/wait_slow_listen_1	listen=0 read=0 two
+Handed/slow_talk_1	open=0 read=0 back:two
+Handed/slow_default	wait=121 now
+Handed/slow_forever	wait=0 later
+Handed/wait_slow_who_2	right
+Handed/wait_slow_listen_2	listen=0 read=0 three
+Handed/slow_talk_2	open=0 read=0 back:three
+Handed/slow_gone	wait=121 now
+Handed/slow_nobody	wait=2 now
+Handed/asker_joined	wait=0 later
+Handed/twin_free	wait=0 now
+Handed/asker_free	wait=0 now
+Handed/twin_open	error=0
+Handed/twin_busy	wait=121 now
+Handed/asker_again	wait=0 later
+Handed/crowded_before	early=0 open=12 late=0
+Handed/crowded_after	early=0 open=12 late=0
 Handed/end	1

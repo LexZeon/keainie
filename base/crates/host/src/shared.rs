@@ -19,7 +19,7 @@
 //! - **文件记录**，16384 项：按（设备号、inode、哪一种）记哪些进程槽有，现在只有 section 一种。查、改都拿表锁：
 //!   进程里一把 Mutex，进程之间是这个文件另一个字节的 OFD 锁（拿着锁的进程死了 Mac 也放，不会卡住别人）。
 //!
-//! - **有名字的对象**（ADR 0288，[`named`]）：两个 BaseNamedObjects 里的事件、互斥体、信号量的名字和状态，几个进程共用。
+//! - **有名字的对象**（ADR 0288，[`named`]）：两个 BaseNamedObjects 里的事件、互斥体、信号量、section、程序建的目录和链接的名字和状态，几个进程共用。
 //! - **窗口句柄的段**（[`ranges`]）：窗口句柄整个桌面一份，每个进程一段一段地占。
 //!
 //! 打不开、文件不对：照以前那样只管这个进程自己的，`KEAINIE_BASE_VERBOSE` 时说一句。
@@ -94,6 +94,8 @@ pub(crate) enum Kind {
     DeniesRead = 5,
     DeniesWrite = 6,
     DeniesDelete = 7,
+    /// 带 FILE_DELETE_ON_CLOSE 开的，这个进程拿着交出去过的、接过来的（[`crate::files`] 的 lent）：谁最后关谁删
+    Lent = 8,
 }
 
 impl Kind {
@@ -114,6 +116,8 @@ pub(crate) struct Shared {
     slot: OnceLock<Option<usize>>,
     /// 这个进程在每个桶里有几个有锁的文件：从 0 变 1 点上位，回到 0 擦掉
     hints: Mutex<Vec<u32>>,
+    /// 有名字的链接指着谁（[`named`]），一个一份文件，放在表旁边的 `<表的文件名>-links`：号是这张表数的，不和别的表混在一起
+    links: std::path::PathBuf,
 }
 
 // 安全：base 是一直映射着的共享内存，只用原子操作碰；别的都是 Sync 的
@@ -127,6 +131,13 @@ impl Drop for Shared {
     }
 }
 
+/// 表的样子改了就换文件名（第 2 版加了有名字的对象，ADR 0288；第 3 版槽从 128 个加到 512 个；
+/// 第 4 版多了目录、链接两种，旧的底座不认得）。名字里带上有几页：改了样子忘了换版本号、
+/// 长短又变了的，也不会去开长短不对的旧表、悄悄只管自己（ADR 0288 开发时踩过）
+fn table_in(folder: &std::path::Path) -> std::path::PathBuf {
+    folder.join(format!("shared-table-4-{}", SIZE / 4096))
+}
+
 /// 这个用户的那张表；第一次用的时候打开
 pub(crate) fn shared() -> Option<&'static Shared> {
     static SHARED: OnceLock<Option<Shared>> = OnceLock::new();
@@ -134,9 +145,7 @@ pub(crate) fn shared() -> Option<&'static Shared> {
         .get_or_init(|| {
             let folder = crate::base_folder_from(|name| std::env::var_os(name))?;
             let _ = std::fs::create_dir_all(&folder);
-            // 表的样子改了就换文件名（第 2 版加了有名字的对象，ADR 0288；第 3 版槽从 128 个加到 512 个）。名字里带上有几页：改了样子忘了换版本号、
-            // 长短又变了的，也不会去开长短不对的旧表、悄悄只管自己（ADR 0288 开发时踩过）
-            let path = folder.join(format!("shared-table-3-{}", SIZE / 4096));
+            let path = table_in(&folder);
             Shared::open(&path)
                 .inspect_err(|error| {
                     if crate::verbose() {
@@ -205,6 +214,12 @@ fn entry_of(id: (u64, u64)) -> usize {
 }
 
 impl Shared {
+    /// 同一张表再开一次，当成另一个进程（测试用）
+    #[cfg(test)]
+    pub(crate) fn another(&self) -> Shared {
+        Shared::open(&table_in(&self.folder)).unwrap()
+    }
+
     /// 打开（没有就建）`path` 这张表：要是这个用户自己的普通文件，长度是 0（刚建的）或者 [`SIZE`]，魔数对得上或者还是 0
     pub(crate) fn open(path: &std::path::Path) -> io::Result<Shared> {
         use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -225,6 +240,8 @@ impl Shared {
         ofd(file.as_raw_fd(), TABLE_BYTE, libc::F_WRLCK, true)?;
         let prepared = prepare(&file, metadata.len());
         let _ = ofd(file.as_raw_fd(), TABLE_BYTE, libc::F_UNLCK, false);
+        let mut links = path.as_os_str().to_owned();
+        links.push("-links");
         Ok(Shared {
             file,
             folder: path.parent().unwrap_or(path).to_path_buf(),
@@ -232,6 +249,7 @@ impl Shared {
             table: Mutex::new(()),
             slot: OnceLock::new(),
             hints: Mutex::new(vec![0; BUCKETS]),
+            links: links.into(),
         })
     }
 

@@ -53,6 +53,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 每个要问的多宽：`indices` 时是主字体里的字形号，不然是字（和 GetTextExtentPoint32W 一样排，主字体没有的去别的字体找）
     fn code_widths(&self, dc: &Dc, codes: &[u16], indices: bool) -> Option<Vec<i32>> {
+        if let Some(turned) = self.turned_text(dc) {
+            let extra = self.attr_long(dc, super::text::CHAR_EXTRA);
+            let one = |&c: &u16| turned.chosen.layout(&[c], indices).first().map_or(0, |l| turned.width(l) + extra);
+            return Some(codes.iter().map(one).collect());
+        }
         let chosen = self.font_of(dc)?;
         Some(
             codes
@@ -77,22 +82,32 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_INVALID_PARAMETER);
             return Status(0);
         };
-        let Some(chosen) = self.font_of(&dc) else { return Status(0) };
-        let mut out = Vec::with_capacity(codes.len() * 12);
-        for code in codes {
-            let laid = chosen.layout(&[code], indices);
-            let width = self.widths(&dc, &laid).first().copied().unwrap_or(0);
-            let ink = laid.first().filter(|l| l.1 != 0 || l.2 != 0).and_then(|&(which, glyph, _)| {
-                Some(chosen.picked(which).shape(glyph, &Matrix::SAME, outline::GGO_METRICS)?.ink())
-            });
-            let (a, b) = ink.unwrap_or((0, width.max(0)));
-            for v in [a, b, width - a - b].map(|v| dc.logical_length(v, true)) {
+        let turned = self.turned_text(&dc);
+        let Some(chosen) = turned.as_ref().map_or_else(|| self.font_of(&dc), |t| Some(t.chosen.clone())) else {
+            return Status(0);
+        };
+        let put = |out: &mut Vec<u8>, abc: [i32; 3]| {
+            for v in abc {
                 out.extend_from_slice(&if flags & text::ABC_INT != 0 {
                     v.to_le_bytes()
                 } else {
                     (v as f32).to_le_bytes()
                 });
             }
+        };
+        let mut out = Vec::with_capacity(codes.len() * 12);
+        for code in codes {
+            if let Some(turned) = &turned {
+                put(&mut out, chosen.layout(&[code], indices).first().map_or([0; 3], |l| turned.abc(l)));
+                continue;
+            }
+            let laid = chosen.layout(&[code], indices);
+            let width = self.widths(&dc, &laid).first().copied().unwrap_or(0);
+            let ink = laid.first().filter(|l| l.1 != 0 || l.2 != 0).and_then(|&(which, glyph, _)| {
+                Some(chosen.picked(which).shape(glyph, &Matrix::SAME, outline::GGO_METRICS)?.ink())
+            });
+            let (a, b) = ink.unwrap_or((0, width.max(0)));
+            put(&mut out, [a, b, width - a - b].map(|v| dc.logical_length(v, true)));
         }
         Status(u32::from(out.is_empty() || self.memory.write(a.get(5), &out)))
     }
@@ -104,7 +119,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         const ERROR_CAN_NOT_COMPLETE: u32 = 1003;
         const FAILED: Status = Status(outline::GDI_ERROR);
         let Some(dc) = self.find_dc(a.get(0)) else { return FAILED };
-        let Some(chosen) = self.font_of(&dc).filter(|c| !crate::fonts::is_raster(&c.name)) else { return FAILED };
+        let turned = self.turned_text(&dc);
+        let chosen = turned.as_ref().map_or_else(|| self.font_of(&dc), |t| Some(t.chosen.clone()));
+        let Some(chosen) = chosen.filter(|c| !crate::fonts::is_raster(&c.name)) else { return FAILED };
         let mut b = [0u8; 16];
         if a.get(6) == 0 || !self.memory.read(a.get(6), &mut b) {
             return FAILED;
@@ -121,7 +138,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if glyph >= picked.face.glyphs {
             return FAILED;
         }
-        let Some(shape) = picked.shape(glyph, &matrix, asked) else { return FAILED };
+        let upright = || picked.shape(glyph, &matrix, asked);
+        let Some(shape) = turned.as_ref().map_or_else(upright, |t| t.shape(picked, glyph, &matrix, asked)) else {
+            return FAILED;
+        };
         let full = shape.metrics(format);
         let Some(needed) = shape.needed(format, &full) else { return FAILED };
         let (size, buffer) = (a.get(4) as u32, a.get(5));
@@ -180,7 +200,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 认不得的 DC 答 0
     pub(crate) fn outline_text_metrics(&self, a: &Arguments) -> Status {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
-        let Some(chosen) = self.font_of(&dc) else { return Status(0) };
+        let turned = self.turned_text(&dc);
+        let Some(chosen) = turned.as_ref().map_or_else(|| self.font_of(&dc), |t| Some(t.chosen.clone())) else {
+            return Status(0);
+        };
         let main = &chosen.main;
         let (os2, head, hhea, post, name) =
             (main.table(b"OS/2"), main.table(b"head"), main.table(b"hhea"), main.table(b"post"), main.table(b"name"));
@@ -192,8 +215,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             post: post.as_deref(),
             names: [named(1), named(4), named(2), named(4)],
         };
-        let mut bytes = text::outline_text_metrics(chosen.sized(), main.face.units, &source);
-        if dc.map.is_some() {
+        let sized = turned.as_ref().map_or(*chosen.sized(), super::turned::Turned::sized);
+        let mut bytes = text::outline_text_metrics(&sized, main.face.units, &source);
+        if dc.map.is_some() && turned.is_none() {
             Self::logical_metrics(&dc, &mut bytes[4..]);
             // 文档「OUTLINETEXTMETRICW」：行距到最小字号前面、上下标、删除线、下划线；(从哪, 是不是横的)
             const LENGTHS: [(usize, bool); 20] = [

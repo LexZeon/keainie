@@ -309,12 +309,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(u32::from(self.memory.write(a.get(1), &now)))
     }
 
-    /// `NtGdiSetColorAdjustment(DC, 哪一份)`（文档「SetColorAdjustment」）：记下来；HALFTONE 缩放时还不照它调
+    /// `NtGdiSetColorAdjustment(DC, 哪一份)`（文档「SetColorAdjustment」）：记下来；HALFTONE 缩放时还不照它调，
+    /// 给的不是默认那一份时说一次
     pub(crate) fn set_color_adjustment(&self, a: &Arguments) -> Status {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
         let mut b = [0u8; ADJUSTMENT_SIZE];
         if !self.memory.read(a.get(1), &mut b) || b[..2] != (ADJUSTMENT_SIZE as u16).to_le_bytes() {
             return Status(0);
+        }
+        if b != DEFAULT_ADJUSTMENT {
+            self.not_done("NtGdiSetColorAdjustment", 0, Some("HALFTONE 缩放时照它调颜色（现在照没调过的画）"));
         }
         let mut kept = self.paint.adjustments.lock().unwrap_or_else(PoisonError::into_inner);
         kept.insert(dc.handle & 0xffff, b);

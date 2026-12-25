@@ -617,11 +617,13 @@ pub struct Clear {
     pub alpha: f64,
     /// 鼠标点到底下的窗口去
     pub passes: bool,
+    /// 透明的地方也点得到（玻璃，[`base_nt::layered::Look::solid`]）
+    pub solid: bool,
 }
 
 impl Default for Clear {
     fn default() -> Clear {
-        Clear { pixels: false, alpha: 1.0, passes: false }
+        Clear { pixels: false, alpha: 1.0, passes: false, solid: false }
     }
 }
 
@@ -953,7 +955,7 @@ impl Window {
 
     /// 换透明的样子（分层窗口，[`base_nt::layered`]）。AppKit 文档「NSWindow」的 isOpaque、backgroundColor、alphaValue、hasShadow、
     /// ignoresMouseEvents：不透明的窗口要说自己不是不透明的、背景是透明色，底下才看得见；Windows 的透明窗口没有影子。
-    /// 全透明的像素 AppKit 自己让点到底下去，可是 `setIgnoresMouseEvents:` 叫过以后就不让了，所以只在真要全点不到时才叫
+    /// 全透明的像素 AppKit 自己让点到底下去，可是 `setIgnoresMouseEvents:` 叫过以后就不让了，所以只在真要全点不到、或者透明的地方也要点得到时才叫
     pub fn set_clear(&self, clear: Clear) {
         use std::sync::atomic::Ordering;
         let (window, picture) = (self.window, self.picture);
@@ -970,7 +972,7 @@ impl Window {
                 let layer = object(runtime, picture as Id, c"layer");
                 with_bool(runtime, layer, c"setOpaque:", !clear.pixels);
                 send::<extern "C" fn(Id, Id, f64)>(runtime)(window, sel(runtime, c"setAlphaValue:"), clear.alpha);
-                if clear.passes != passed {
+                if clear.passes != passed || clear.solid {
                     with_bool(runtime, window, c"setIgnoresMouseEvents:", clear.passes);
                 }
             }

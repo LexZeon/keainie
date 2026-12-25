@@ -29,7 +29,7 @@
  * 显示设备和显示配置（w_display.h，ADR 0296）：EnumDisplayDevicesW、GetDisplayConfigBufferSizes、QueryDisplayConfig、
  *   DisplayConfigGetDeviceInfo、D3DKMTOpenAdapterFromLuid、D3DKMTOpenAdapterFromGdiDisplayName。
  * 剪贴板（w_clipboard.h）：谁能打开、自动有的格式、说好要了才给的、主人没了、盯着的、别的程序放的；会先清空剪贴板。
- * 20 秒还没完就自己退出（卡在等别的进程答消息时，不拖住整个工作流）。
+ * 200 秒还没完就自己退出（卡在等别的进程答消息时，不拖住整个工作流）。
  * 编译：answers.sh build-window <输出.exe> */
 #include <windows.h>
 #include <stdio.h>
@@ -453,11 +453,21 @@ static void where(const char *name)
 #include "w_rops.h"
 #include "w_scale.h"
 #include "w_shapewin.h"
+#include "w_turned.h"
 #include "w_kept.h"
+#include "w_menutall.h"
+#include "w_barchar.h"
+#include "w_barpic.h"
+#include "w_menumark.h"
+#include "w_seethru.h"
+#include "w_paintlast.h"
+#include "w_ended.h"
+#include "w_ddbpic.h"
+#include "w_threads.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
-    (void)p; Sleep(200000);
+    (void)p; Sleep(240000);
     printf("Window/watchdog\tgave_up\n"); fflush(stdout);
     ExitProcess(0xEE);
 }
@@ -466,8 +476,9 @@ int main(void)
 {
     WNDCLASSEXW wc = {0}; DWORD session = 0; WCHAR text[64]; DWORD need; USEROBJECTFLAGS flags = {0};
     HWINSTA station = GetProcessWindowStation(); HDESK desk = GetThreadDesktop(GetCurrentThreadId()); MSG m; DWORD start;
-    /* 整卷太长，分成两半，能同时跑：first 到 probe_owner 为止，rest 是后面的；不给就都答 */
-    int first = wcsstr(GetCommandLineW(), L" rest") == NULL, rest = wcsstr(GetCommandLineW(), L" first") == NULL;
+    /* 整卷太长，分成三份，能同时跑：first、rest、last，一份一两分钟；不给就都答 */
+    int only_first = wcsstr(GetCommandLineW(), L" first") != NULL, only_rest = wcsstr(GetCommandLineW(), L" rest") != NULL;
+    int only_last = wcsstr(GetCommandLineW(), L" last") != NULL;
     setvbuf(stdout, NULL, _IONBF, 0);
     if (wcsstr(GetCommandLineW(), L"--spi-child")) return spi_child(); /* w_spi.h 第二版开的子进程 */
     if (wcsstr(GetCommandLineW(), L"--msgbox-child")) return msgbox_child(); /* w_msgbox.h 开的子进程 */
@@ -476,7 +487,8 @@ int main(void)
     if (wcsstr(GetCommandLineW(), L"--while-child")) return while_child(); /* w_while.h 开的子进程 */
     if (wcsstr(GetCommandLineW(), L"--seams-child")) return seams_child(); /* w_seams.h 开的子进程 */
     CloseHandle(CreateThread(NULL, 0, watchdog, NULL, 0, NULL));
-    if (!first) goto second_half;
+    if (only_rest) goto rest;
+    if (only_last) goto last;
 
     /* 在哪个会话、窗口站、桌面上；窗口站看不看得见（WSF_VISIBLE）；屏幕多大、几个显示器 */
     ProcessIdToSessionId(GetCurrentProcessId(), &session);
@@ -628,10 +640,12 @@ int main(void)
     probe_again();
     probe_send();
     probe_owner();
+    probe_threads();
     probe_seams();
     probe_kept();
-    if (!rest) { printf("END\tok\n"); return 0; }
-second_half:
+    probe_menutall(); probe_menupress(); probe_menusub(); probe_menuroll(); probe_menumax();
+    if (only_first) { printf("END\tok\n"); return 0; }
+rest:
     probe_blend();
     probe_more();
     probe_bars();
@@ -660,9 +674,13 @@ second_half:
     probe_frame();
     probe_marlett();
     probe_hidden();
+    if (only_rest) { printf("END_rest\tok\n"); return 0; }
+last:
+    say_per_monitor(); /* 自己一份跑时，前面声明过的这里没有 */
     probe_ownmenu();
     probe_poplook();
     probe_poppic();
+    probe_barchar(); probe_barpic(); probe_barlook(); probe_barlate(); probe_barmdi(); probe_menumark(); probe_seethru(); probe_paintlast(); probe_ended(); probe_ddbpic(); probe_hugepath(); probe_hugepoly(); probe_hugescroll();
     probe_alpha();
     probe_under();
     probe_dibdraw();
@@ -685,6 +703,10 @@ second_half:
     probe_scale();
     probe_shapewin();
     probe_scrollkids();
-    printf("%s\tok\n", first ? "END" : "END_rest");
+    probe_turned_text();
+    probe_turned_flip();
+    probe_turned_source();
+    probe_turned_more();
+    printf("%s\tok\n", only_last ? "END_last" : "END");
     return 0;
 }

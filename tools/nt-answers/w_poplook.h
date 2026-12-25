@@ -7,7 +7,7 @@ static HWND pl_window;
 static HMENU pl_menu, pl_old; /* pl_old 的第 6 项不看：旧样式的灰字描两遍，头一列有没有毛边看字体 */
 static int pl_texts, pl_keys, pl_measured, pl_step, pl_letter;
 static const char *pl_name;
-static int pl_spot, pl_moved, pl_colored, pl_bold, pl_wait, pl_tall, pl_ink; /* 看画在哪：1 是没选中的，2 是先按一下向下 */
+static int pl_spot, pl_moved, pl_colored, pl_bold, pl_wait, pl_tall, pl_ink, pl_fill; /* 看画在哪：1 是没选中的，2 是先按一下向下；pl_fill 是自己画的项涂成黄的（2 又把整项裁掉，3 换字的颜色，4 挪原点） */
 
 static LRESULT CALLBACK pl_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 {
@@ -18,7 +18,15 @@ static LRESULT CALLBACK pl_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         pl_measured++;
         return TRUE;
     }
-    if (m == WM_DRAWITEM) return TRUE;
+    if (m == WM_DRAWITEM) {
+        DRAWITEMSTRUCT *i = (DRAWITEMSTRUCT *)lp;
+        HBRUSH yellow = pl_fill ? CreateSolidBrush(RGB(255, 255, 0)) : NULL;
+        if (yellow) { FillRect(i->hDC, &i->rcItem, yellow); DeleteObject(yellow); }
+        if (pl_fill == 2) ExcludeClipRect(i->hDC, i->rcItem.left, i->rcItem.top, i->rcItem.right, i->rcItem.bottom);
+        if (pl_fill == 3) { SetTextColor(i->hDC, RGB(255, 0, 0)); SetBkColor(i->hDC, RGB(0, 255, 0)); }
+        if (pl_fill == 4) SetViewportOrgEx(i->hDC, -10, 3, NULL);
+        return TRUE;
+    }
     if (m == WM_MENUCHAR) { om_log("char:%llx", (unsigned long long)wp); return MAKELRESULT(0, MNC_CLOSE); }
     if (m == WM_COMMAND) om_log("command:%x", (unsigned)wp);
     return DefWindowProcW(w, m, wp, lp);
@@ -117,7 +125,7 @@ static void CALLBACK pl_look(HWND w, UINT m, UINT_PTR id, DWORD t)
     while ((menu = FindWindowExW(NULL, menu, L"#32768", NULL)) != NULL) if (IsWindowVisible(menu)) break;
     if (pl_letter) { KillTimer(w, id); PostMessageW(w, WM_KEYDOWN, pl_letter, 1); SetTimer(w, id, 200, pl_look); return; }
     if (!menu) { om_log("no window"); return; }
-    if (pl_tall) { GetWindowRect(menu, &win); om_log("top=%ld less=%ld", win.top, GetSystemMetrics(SM_CYSCREEN) - (win.bottom - win.top)); return; }
+    if (pl_tall) { GetWindowRect(menu, &win); i = GetSystemMetrics(SM_CYSCREEN) - (win.bottom - win.top); om_log("top=%ld less=%s", win.top, i < 0 ? "over" : i < 22 ? "part of one" : "more"); return; }
     if (pl_ink) {
         HDC screen = GetDC(NULL);
         static const int spots[] = {1, 2, 3, 4};

@@ -44,6 +44,8 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
             };
         }
         let mut request = Request::new(iosb, a.get(3), file.completion().clone(), file.signal().clone());
+        // 字节做完了才算，后来才读完的那时算（NtQueryInformationProcess/io_pipe_read_waiting、io_pipe_read_done）
+        request.counts = Some(if write { Way::Write } else { Way::Read });
         if let Some(event) = event {
             // 文档「NtReadFile」：开始时把事件设成没触发
             event.reset();
@@ -66,29 +68,11 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn pipe_control(&self, file: &Pipe, end: &Arc<End>, access: u32, a: &Arguments) -> Option<Status> {
         let done = |result: Result<Status, Status>| Some(result.unwrap_or_else(|status| status));
         match a.get(5) as u32 {
-            control::FSCTL_PIPE_LISTEN if end.is_server() => done(self.request(file, a).map(|request| {
-                if end.instance().is_none() && end.state() == pipe::State::Disconnected {
-                    // 交过来的时候就断开着
-                    if let Err(status) = self.pipes.adopt(end) {
-                        return status;
-                    }
-                }
-                match end.instance() {
-                    Some(instance) => instance.listen(end, request, is_synchronous(file)),
-                    // 实例在别的进程里：有没有人连上那边才知道，这里当连上了（535），没有的话接着的读会等到他来
-                    None if end.state() == pipe::State::Closing => Status::PIPE_CLOSING,
-                    None => Status::PIPE_CONNECTED,
-                }
-            })),
+            control::FSCTL_PIPE_LISTEN if end.is_server() => {
+                done(self.request(file, a).map(|request| self.pipes.listen(end, request, is_synchronous(file))))
+            }
             control::FSCTL_PIPE_DISCONNECT if end.is_server() => done(self.request(file, a).map(|request| {
-                let status = match end.instance() {
-                    Some(instance) => instance.disconnect(end),
-                    // 实例在别的进程里：断开以后就归这边了，再等、再连都在这边（Handed/serve_*）
-                    None => {
-                        end.hang_up();
-                        self.pipes.adopt(end).err().unwrap_or(Status::SUCCESS)
-                    }
-                };
+                let status = self.pipes.disconnect(end);
                 wait::changed();
                 request.finish(status, 0)
             })),
@@ -119,7 +103,11 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
         if end.peek(0, 0)?.messages > 0 {
             return Err(Status::PIPE_BUSY);
         }
-        end.now(1, input, input_length)?;
+        let by = (request.iosb, request.thread);
+        match end.here(1, input, input_length, by) {
+            (Status::SUCCESS, _) => {}
+            (status, _) => return Err(status),
+        }
         Ok(end.read(output, output_length, request, is_synchronous(file)))
     }
 
@@ -138,8 +126,11 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
                 return Err(Status::NOT_IMPLEMENTED);
             }
         };
-        let id =
-            if server == end.is_server() { base_nt::process::id_from_mac(std::process::id()) } else { end.other() };
+        let id = if server == end.is_server() {
+            base_nt::process::id_from_mac(std::process::id())
+        } else {
+            self.pipes.other(end)
+        };
         if (a.get(9) as u32) < 4 {
             return Err(Status::INFO_LENGTH_MISMATCH);
         }

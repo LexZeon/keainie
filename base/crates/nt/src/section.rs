@@ -50,6 +50,18 @@ pub trait Source: Sized {
         let _ = (identity, size);
         None
     }
+    /// 几个进程共用的一份：`identity` 这个文件摆成映像、改成放在 `home` 的样子，`size` 字节。摆过的直接打开，没有的先叫
+    /// `fill` 摆好（内存先是 0；答 false 是不能共用，什么都不留）。拿到的只能映射来看、写时复制，不能改。
+    /// 给不了、不能共用的答 Ok(None)，这时照样各摆各的
+    fn prepared(
+        identity: &Self::Identity,
+        home: u64,
+        size: u64,
+        fill: impl FnOnce(&mut [u8]) -> Result<bool, Status>,
+    ) -> Result<Option<Self>, Status> {
+        let _ = (identity, home, size, fill);
+        Ok(None)
+    }
     /// 从文件的 `at` 读，返回读了多少。只有到了末尾才会比 `out` 少
     fn read(&self, at: u64, out: &mut [u8]) -> Result<usize, Status>;
     /// 直接改共享内存的前 `size` 个字节。这时候不能有别人在用
@@ -184,11 +196,11 @@ pub struct Section<S> {
 }
 
 impl<S: Source> Section<S> {
-    /// 几个进程共用的有名字的 section（ADR 0288）：内存是表里那一项的号对应的那一块。`create` 是这个进程刚建的这一项
-    pub fn shared(record: &crate::shared::Record, create: bool) -> Option<Section<S>> {
+    /// 几个进程共用的有名字的 section（ADR 0288）：内存是表里那一项的号对应的那一块。`made` 是这个进程刚给它建好的那一块
+    pub fn shared(record: &crate::shared::Record, made: Option<S>) -> Option<Section<S>> {
         let state = record.state.load(std::sync::atomic::Ordering::Acquire);
         let (protect, attributes, size) = (state as u32, (state >> 32) as u32, record.extra);
-        let source = S::shared(record.serial, size, create)?;
+        let source = made.or_else(|| S::shared(record.serial, size, false))?;
         let committed = (attributes == SEC_RESERVE).then(|| Committed::of(&source, size));
         let link = Some(crate::shared::Link::of(record));
         Some(Section {

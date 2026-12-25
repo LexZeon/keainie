@@ -112,7 +112,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 拖动时取下一条：鼠标、键盘归拖动，别的（WM_PAINT、WM_TIMER、投给别的窗口的）照常交给窗口过程，窗口里的东西接着画
     fn drag_message(&self, hwnd: u32) -> Next {
-        use base_nt::queue::{Filter, Window, WM_QUIT};
+        use base_nt::queue::{Filter, Look, Window, WM_QUIT};
         const VK_ESCAPE: u64 = 0x1B;
         let me = Self::thread_id();
         let filter = Filter { window: Window::Any, first: 0, last: 0, kinds: 0 };
@@ -124,14 +124,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let found = {
                 let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let now = self.queue_now();
-                let queue = queues.entry(me).or_default();
+                let queue = Self::own_queue(&mut queues);
                 queue.tick(now);
-                queue.looked(now.at);
-                match queue.take_marked(filter, true) {
+                queue.looked(now.at, Look::ALL);
+                match queue.take_marked(filter, true, &self.windows) {
                     Some((found, _)) => found,
                     // 上面做完以后又来的：睡下去就没人叫了
                     None if queue.has_due(Some(&filter)) => continue,
                     None => {
+                        queue.sleep(Look::ALL);
                         let due = queue.next_due();
                         let left = due.map(|due| std::time::Duration::from_nanos(due.saturating_sub(now.at) * 100));
                         match left {
@@ -157,12 +158,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 // 别的鼠标键、按键
                 0x0100..=0x0109 | 0x0203..=0x020E | 0x00A3..=0x00AD => {}
                 WM_QUIT => {
-                    self.queues
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .entry(me)
-                        .or_default()
-                        .post_quit(found.wparam as u32 as i32);
+                    self.with_own_queue(|queue| queue.post_quit(found.wparam as u32 as i32));
                     return Next::Stop;
                 }
                 // 带回调的计时器叫回调，没有窗口的也叫（文档「WM_TIMER」，`Window/wh_drag_timers`）

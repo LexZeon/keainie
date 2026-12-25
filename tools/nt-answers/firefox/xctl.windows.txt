@@ -1,0 +1,109 @@
+答 XM2/mine active=frame focus=edit capture=list
+答 XM2/gui_other 1 e=777 active=frame focus=edit capture=list caret=edit 0,0,1,16 menu=none move=none flags=0
+答 XM2/gui_front 1 e=777 active=frame focus=edit capture=list caret=edit 0,0,1,16 menu=none move=none flags=0
+答 XM2/gui_no_queue 0 e=87
+答 XM2/gui_nobody 0 e=87
+答 XM2/gui_process_id 0 e=87
+答 XM2/gui_self 1 e=777 active=none focus=none capture=none caret=none 0,0,0,0 menu=none move=none flags=0
+答 XM2/gui_own_quiet 0 e=87
+答 XM2/gui_own_gone 0 e=87
+答 XM2/lb_add 0 e=777
+答 XM2/lb_add_2 1 e=777
+答 XM2/lb_insert 0 e=777
+答 XM2/lb_add_a 3 e=777
+答 XM2/lb_get 4 beta e=777 after=5555
+答 XM2/lb_get_wide 2 4e2d 6587 0 e=777
+答 XM2/lb_get_a 4 beta e=777
+答 XM2/lb_get_past -1 5555 e=777
+答 XM2/lb_get_null -1 e=777
+答 XM2/lb_get_timeout 1 got=9 alpha one e=777 after=5555
+答 XM2/lb_len 4 e=777
+答 XM2/lb_find 2 e=777
+答 XM2/lb_find_exact 3 e=777
+答 XM2/lb_find_null 0 e=777
+答 XM2/lb_sel_items 2 1,3 e=777
+答 XM2/lb_item_rect 1 left=0 top=1 wide=1 high=1 e=777
+答 XM2/lb_tabs 1 e=777
+答 XM2/raw_add 0 e=777
+答 XM2/raw_add_small 1 e=777
+答 XM2/raw_data same 1234
+答 XM2/raw_len 8 e=777
+答 XM2/raw_get 4 5555555500001234 e=777
+答 XM2/raw_find 1 e=777
+答 XM2/cb_add 0 e=777
+答 XM2/cb_insert 0 e=777
+答 XM2/cb_get 5 first e=777
+答 XM2/cb_get_a 5 first e=777
+答 XM2/cb_get_past -1 5555 e=777
+答 XM2/cb_find 1 e=777
+答 XM2/cb_find_exact 0 e=777
+答 XM2/cb_select 1 e=777
+答 XM2/cb_sel 40001 1,4 e=777
+答 XM2/cb_rect 1 wide=120 e=777
+答 XM2/cb_info 1 self=1 item=1 e=777
+答 XM2/em_set 1 e=777
+答 XM2/em_sel 70002 2,7 e=777
+答 XM2/em_sel_one 70002 2 e=777
+答 XM2/em_sel_null 70002 e=777
+答 XM2/em_line 8 line two e=777
+答 XM2/em_line_short 4 line next=5555 e=777
+答 XM2/em_line_a 8 line one e=777
+答 XM2/em_replace 1 e=777
+答 XM2/em_text liNEWe||line two||three
+答 XM2/em_rect wide=1 high=1 e=777
+答 XM2/em_set_rect 3,4 right=90
+答 XM2/em_set_rect_const 5,6 right=91 e=777
+答 XM2/em_tabs 1 e=777
+答 XM2/sb_set 25 e=777
+答 XM2/sb_get 1 0-99 page=10 pos=25 e=777
+答 XM2/sb_range 0,99 e=777
+答 XM2/bad_line 0 e=998
+答 XM2/post_add 0 e=1159
+答 XM2/notify_add 0 e=1159
+答 XM2/post_raw 0 e=1159
+答 XM2/lb_count 4 e=777
+答 XM2/shape_l c-d,1a-1b,24,2c-2d,39,46-47,4a,7c-7d,87,8b,91,93-95,b0,b2-b4,c2,cb,e3,e9-eb,113,124,140,143,145,148,14a,14c-14d,152,158,164,180-181,189,18c-18d,18f,191-192,196,198,1a2,213-214,216,220,229-22b,22d-22f,24d,2e0,2e4,309,30b-30c
+答 XM2/shape_zero e,149,18a
+答 XM2/shape_w b0,cc,e3,102,140,1eb,229
+答 XM2/shape_more 148,189,230,31f
+答 XM2/shape_lost 1,2b,38,3a,3c,49,4e,53,5a,70,81,83,8c,92,c4,110,119-11c,238-23d,240-24c,24e-257,2c8-2c9,2cd,2e6,2fb,314,324-325,329,32c-32f,33f,341-347
+答 XM2/lost_1 0 e=5 timeout=0 e=5
+答 XM2/lost_2b 0 e=777 timeout=1 e=777
+答 XM2/lost_4e 0 e=5 timeout=0 e=5
+答 XM2/lost_53 0 e=87 timeout=0 e=87
+答 XM2/lost_81 0 e=5 timeout=0 e=5
+答 XM2/lost_83 0 e=777 timeout=1 e=777
+答 XM2/lost_110 0 e=5 timeout=0 e=5
+答 XM2/lost_33f 0 e=87 timeout=0 e=87
+答 XM2/size_24 1 arrived=40 back=1,1 e=777
+答 XM2/size_2c 1 arrived=32 back=1,1 e=777
+答 XM2/size_2d 1 arrived=32 back=0,0 e=777
+答 XM2/size_39 1 arrived=56 back=0,0 e=777
+答 XM2/size_46 1 arrived=40 back=1,1 e=777
+答 XM2/size_47 1 arrived=40 back=0,0 e=777
+答 XM2/size_7c 1 arrived=8 back=1,1 e=777
+答 XM2/size_7d 1 arrived=8 back=0,0 e=777
+答 XM2/size_87 1 arrived=48 back=0,0 e=777
+答 XM2/size_213 1 arrived=24 back=1,1 e=777
+答 XM2/size_214 1 arrived=16 back=1,1 e=777
+答 XM2/size_216 1 arrived=16 back=1,1 e=777
+答 XM2/size_229 1 arrived=4 back=1,1 e=777
+答 XM2/size_2e0 1 arrived=16 back=1,1 e=777
+答 XM2/size_2e4 1 arrived=8 back=1,1 e=777
+答 XM2/size_b2 1 arrived=16 back=1,1 e=777
+答 XM2/size_b3 1 arrived=16 back=1,1 e=777
+答 XM2/size_b4 1 arrived=16 back=1,1 e=777
+答 XM2/size_e9 1 arrived=28 back=1,1 e=777
+答 XM2/size_ea 1 arrived=28 back=1,1 e=777
+答 XM2/size_eb 1 arrived=60 back=1,1 e=777
+答 XM2/size_152 1 arrived=16 back=1,1 e=777
+答 XM2/size_164 1 arrived=64 back=1,1 e=777
+答 XM2/size_198 1 arrived=16 back=1,1 e=777
+答 XM2/post_sync_only 1,c-e,14,1a-1b,24,27,2b-2d,31,38-39,46-47,49-4a,53,59-5a,70,7c-7d,81,83,85,87,8b-8c,90-95,b0,b2-b4,c2,c4,cb,e3,e9-eb,108,10a,110,11a,11c,124,132-138,140,143,148-14a,14c-14d,152,158,164,180-181,189-18a,18c,18f,191-192,196,198,1a2,1aa-1ad,1b2,1eb,210,213-214,216,220,229-22b,22d-22f,24d,281,283,288,2e0-2e5,2fa,309,30b-30c,314,33f
+答 XM2/post_fails 3c,4e,119,11b,233,240-24c,24e-257,2cd,2e6,2ed-2ee,2fb,32c-32f,341-349
+答 XM2/notify_sync_only 1,c-e,14,1a-1b,27,31,59,85,87,90,b0,b2,c2,cb,e3,108,10a,110,132-138,140,143,149-14a,14c-14d,152,158,180-181,18a,18c,18f,191-192,196,1a2,1aa-1ad,1b2,1eb,210,229,281,283,288,2e1-2e3,2e5,2fa
+答 XM2/own_post_sync_only 1,c-e,14,1a-1b,24,27,2b-2d,31,38-39,46-47,49-4a,53,59-5a,70,7c-7d,81,83,85,87,8b-8c,90-95,b0,b2-b4,c2,c4,cb,e3,e9-eb,108,10a,110,11a,11c,124,132-138,140,143,148-14a,14c-14d,152,158,164,180-181,189-18a,18c,18f,191-192,196,198,1a2,1aa-1ad,1b2,1eb,210,213-214,216,220,229-22b,22d-22f,24d,281,283,288,2e0-2e5,2fa,309,30b-30c,314,33f
+答 XM2/long_0 1 got=2147483647 e=0 alive=1
+答 XM2/long_1 1 got=0 e=777 alive=1
+答 XM2/long_2 1 got=0 e=777 alive=1
+答 XM2/child_exit 0

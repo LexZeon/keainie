@@ -1,0 +1,27 @@
+From: Keainie contributors
+Subject: [PATCH] dbghelp: A live process without Wine's private loader data is still alive.
+
+check_live_target() looks for the Unix side of ntdll through a private
+field of the PEB. The base does not have that field, so SymInitialize()
+failed for every process, and MiniDumpWriteDump() left an empty file:
+crash reports had 0 bytes. The PE modules, threads and memory can be
+read without it.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/dbghelp/dbghelp.c
++++ b/dlls/dbghelp/dbghelp.c
+@@ -414,7 +414,12 @@
+         free(buf);
+     }
+ 
+-    if (!base) return FALSE;
++    if (!base)
++    {
++        /* a process that runs without a Unix loader: there are only PE modules, but it is alive */
++        pcs->loader = &empty_loader_ops;
++        return TRUE;
++    }
+ 
+     TRACE("got debug info address %#I64x from PEB %p\n", base, pbi.PebBaseAddress);
+     if (base != (ULONG_PTR)base || (!elf_read_wine_loader_dbg_info(pcs, base) && !macho_read_wine_loader_dbg_info(pcs, base)))

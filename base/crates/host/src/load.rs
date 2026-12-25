@@ -61,27 +61,50 @@ impl From<base_pe::Error> for Error {
     }
 }
 
+/// 映像文件的开头，和整个有多大。认文件头用不着整个读进来：以前每个进程为这个留着两份 exe，开一个子进程又读一份，
+/// VS Code 的 exe 有 227 MB，十个进程白占 4.5 GB
+pub(crate) struct Head {
+    bytes: Vec<u8>,
+    size: u64,
+}
+
+impl Head {
+    pub(crate) fn read(path: &Path) -> std::io::Result<Head> {
+        use std::io::Read;
+        let file = std::fs::File::open(path)?;
+        let size = file.metadata()?.len();
+        let mut bytes = Vec::new();
+        file.take(base_nt::image::HEAD).read_to_end(&mut bytes)?;
+        // 边读边变长的，照读到的算
+        Ok(Head { size: size.max(bytes.len() as u64), bytes })
+    }
+
+    pub(crate) fn image(&self) -> Result<Image<'_>, base_pe::Error> {
+        Image::parse_head(&self.bytes, self.size)
+    }
+}
+
 /// 放进程序内存里的一个映像。内存归程序（内存表）：放掉它不还内存，程序自己能取消，和真 Windows 一样。
 /// 所以只在程序开始执行以前用它查导出、编号。
 pub struct Placed {
     range: Range<u64>,
-    /// 整个文件：查导出、系统调用编号时要按文件头找
-    file: Vec<u8>,
+    /// 查导出、系统调用编号时要按文件头找
+    head: Head,
 }
 
 /// 只放 `path` 这个映像，不接导入：走 ntdll.dll 自己的启动流程时，导入（包括延迟导入）由它的装载器接（ADR 0162）。
 ///
 /// 放不回自己的地址、没改重定位的（40000003）也交给它：真 Windows 的装载器收到这个结果会自己改。给别的处理器的（4000000E）拒绝。
 pub fn map<H: Host<File = MacFile>, P: ThisProcess>(calls: &Calls<H, P>, path: &Path) -> Result<Placed, Error> {
-    let bytes = std::fs::read(path).map_err(|e| Error::File(path.to_path_buf(), e))?;
-    Image::parse(&bytes)?;
+    let head = Head::read(path).map_err(|e| Error::File(path.to_path_buf(), e))?;
+    head.image()?;
     let opened = std::fs::File::open(path).map_err(|e| Error::File(path.to_path_buf(), e))?;
     let (range, status) = calls.map_image(opened).map_err(Error::Status)?;
     if status == Status::IMAGE_MACHINE_TYPE_MISMATCH {
         let _ = calls.space.unmap_view(range.start);
         return Err(Error::Unsupported("给别的处理器的映像（4000000E）"));
     }
-    Ok(Placed { range, file: bytes })
+    Ok(Placed { range, head })
 }
 
 /// 放 `path` 这个映像。它要导入的每个东西用 `find` 找地址。
@@ -93,8 +116,8 @@ pub fn place<H: Host<File = MacFile>, P: ThisProcess>(
     path: &Path,
     mut find: impl FnMut(&Import) -> Result<u64, Error>,
 ) -> Result<Placed, Error> {
-    let bytes = std::fs::read(path).map_err(|e| Error::File(path.to_path_buf(), e))?;
-    let parsed = Image::parse(&bytes)?;
+    let head = Head::read(path).map_err(|e| Error::File(path.to_path_buf(), e))?;
+    let parsed = head.image()?;
     // 延迟导入要程序里的一段代码在第一次调用时去接，近路没有，先拒绝，别让它跳进没接好的地址（顾问 19:00）
     if parsed.dirs[DIR_DELAY_IMPORT].size != 0 {
         return Err(Error::Unsupported("有延迟导入表的映像"));
@@ -102,7 +125,7 @@ pub fn place<H: Host<File = MacFile>, P: ThisProcess>(
     let is_64 = parsed.is_64;
     let opened = std::fs::File::open(path).map_err(|e| Error::File(path.to_path_buf(), e))?;
     let (range, status) = calls.map_image(opened).map_err(Error::Status)?;
-    let placed = Placed { range, file: bytes };
+    let placed = Placed { range, head };
     let mut bind = || -> Result<(), Error> {
         match status {
             Status::SUCCESS => {}
@@ -151,7 +174,7 @@ impl Placed {
     }
 
     fn image(&self) -> Image<'_> {
-        Image::parse(&self.file).expect("放的时候读过一遍")
+        self.head.image().expect("放的时候读过一遍")
     }
 
     /// 入口的地址；没有入口的 dll 返回 None。
@@ -182,5 +205,29 @@ impl Placed {
         }
         // 安全：程序还没开始执行，映像是刚放好的，各节都能读
         Ok(unsafe { std::slice::from_raw_parts(self.range.start as *const u8, self.size() as usize) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 看文件头时只读开头：程序有多大，进程就白占多大内存的毛病不许回来
+    #[test]
+    fn only_the_beginning_of_an_image_is_read() {
+        let folder = std::env::temp_dir().join(format!("keainie-head-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("large.exe");
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(1 << 30).unwrap();
+        let head = Head::read(&path).unwrap();
+        assert_eq!((head.bytes.len() as u64, head.size), (base_nt::image::HEAD, 1 << 30));
+        assert!(matches!(head.image(), Err(base_pe::Error::NotMz)));
+        // 比那一块还短的照样认
+        std::fs::write(&path, b"MZ").unwrap();
+        let head = Head::read(&path).unwrap();
+        assert_eq!((head.bytes.as_slice(), head.size), (b"MZ".as_slice(), 2));
+        assert!(Head::read(&folder).is_err());
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

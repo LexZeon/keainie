@@ -492,6 +492,7 @@ pub struct Face {
     pub average: i32,
     pub x_min: i32,
     pub x_max: i32,
+    /// `head` 里整个字体的框的上、下（下是负的）：斜着的字照它算字高（[`crate::turned`]）
     pub y_min: i32,
     pub y_max: i32,
     pub weight: i32,
@@ -682,6 +683,18 @@ impl Face {
             return height.min(MAX_PPEM);
         }
         scale(height, self.units, total).clamp(1, MAX_PPEM)
+    }
+
+    /// 同 [`Self::ppem_for`]，转过来的字用：不看 VDMX（那是微调过的多高），给正的字高时每 em 的像素也不取整
+    /// （`Window/tn_metrics_*` 的 h24、h50：Arial 高 50 是 44.755，宽 243.7 答 244，取整成 45 就是 245 了）
+    pub fn linear_ppem_for(&self, height: i32) -> f64 {
+        let total = self.win_ascent + self.win_descent;
+        let most = f64::from(MAX_PPEM);
+        match height {
+            0 => 16.0,
+            1.. if total > 0 => (f64::from(height) * f64::from(self.units) / f64::from(total)).clamp(1.0, most),
+            _ => f64::from(height).abs().min(most),
+        }
     }
 
     /// 照程序要的字体（字高、粗细、斜体、下划线、删除线、字符集）算度量
@@ -879,6 +892,12 @@ impl Face {
         let from_table = self.recorded(sized).and_then(|at| self.hdmx_data.get(at + g)).map(|&w| i32::from(w));
         let width = from_table.unwrap_or_else(|| scale(i32::from(units), sized.ppem, self.units));
         width + i32::from(sized.bold)
+    }
+
+    /// 字形 `glyph` 每 em `ppem` 像素时多宽，不取整、不看微调的表（[`crate::turned`]）：要假的粗体的多一个像素，lfWidth 给了的横着拉
+    pub fn linear_advance(&self, sized: &Sized, glyph: u16, ppem: f64) -> f64 {
+        f64::from(self.units_wide(glyph)) * ppem * self.stretch(sized) / f64::from(self.units.max(1))
+            + f64::from(u8::from(sized.bold))
     }
 
     /// 横着拉了多少（画字形时用）：lfWidth 给了的是横着每 em 的像素比竖着的

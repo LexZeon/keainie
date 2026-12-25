@@ -13,12 +13,12 @@ use crate::files::{self, MacFile};
 use crate::load::{self, Error};
 use crate::pages::MacPages;
 use crate::thread::{Process, Thread};
-use base_nt::handles::{Handle, HandleFlags, Opened};
+use base_nt::handles::{Handle, HandleFlags, Lent, Opened};
 use base_nt::process::{self, mac_exit_code, ThisProcess};
 use base_nt::remote::{Outcome, Parcel};
 use base_nt::start::Start;
 use base_nt::{Host, Object, Status};
-use base_pe::{Image, DIR_TLS, FILE_DLL};
+use base_pe::{DIR_TLS, FILE_DLL};
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::ffi::c_void;
@@ -198,6 +198,8 @@ impl ThisProcess for Current {
 pub fn exit_now(code: u32) -> ! {
     // 别的线程可能正在开子进程：从现在起不放行（作业，[`crate::jobs::place_new`]）
     crate::peer::leave();
+    // 等着它结束的人看到以前：关掉时要删的文件先删了
+    crate::files::finish();
     // 是别的底座开的子进程：先把完整的退出码交回去（ADR 0211）
     crate::child::report_exit(code);
     crate::runtime_registry::finish(code);
@@ -211,8 +213,8 @@ pub fn exit_now(code: u32) -> ! {
 ///
 /// 只有没能开始才返回；开始以后，这个 Mac 进程和程序一起结束，退出码也是它的（只留低 8 位，见 [`mac_exit_code`]）。
 pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Error> {
-    let file = std::fs::read(exe).map_err(|e| Error::File(exe.to_path_buf(), e))?;
-    let image = Image::parse(&file)?;
+    let head = load::Head::read(exe).map_err(|e| Error::File(exe.to_path_buf(), e))?;
+    let image = head.image()?;
     if image.characteristics & FILE_DLL != 0 {
         return Err(Error::Unsupported("直接执行 dll"));
     }
@@ -288,8 +290,8 @@ fn place_inherited(
     let shelf = crate::shared::named().map(|shelf| shelf as _);
     for Inherited { handle, access, protect, what } in inherited {
         let fd = if what.has_fd() { fds.next() } else { None };
-        let object = match crate::peer::unpack(what, fd, shelf, access) {
-            Ok(object) => object,
+        let (object, name) = match crate::peer::unpack(what, fd, shelf, access) {
+            Ok(unpacked) => unpacked,
             // 接不了的说一句、跳过：为一个句柄整个进程开不成，比少一个句柄糟
             Err(status) => {
                 eprintln!("底座：父进程交过来的句柄 {handle:#x} 接不了（{:08X}），这里没有它", status.0);
@@ -297,7 +299,8 @@ fn place_inherited(
             }
         };
         let flags = HandleFlags { inherit: true, protect };
-        calls.handles.insert_at(handle as Handle, object, access, flags).map_err(Error::Status)?;
+        let lent = Lent { opened: Opened { object, access }, flags, name };
+        calls.handles.insert_at(handle as Handle, lent).map_err(Error::Status)?;
         placed.push(handle as Handle);
     }
     Ok(placed)
@@ -494,8 +497,8 @@ pub struct FromParent {
 /// 再照 Wine 的 unix 侧从 `LdrInitializeThunk` 进去。exe 的导入、TLS、要装的 dll 都交给 ntdll.dll 的装载器。
 pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromParent) -> Result<Infallible, Error> {
     let ntdll_path = ntdll.to_path_buf();
-    let file = std::fs::read(exe).map_err(|e| Error::File(exe.to_path_buf(), e))?;
-    let image = Image::parse(&file)?;
+    let head = load::Head::read(exe).map_err(|e| Error::File(exe.to_path_buf(), e))?;
+    let image = head.image()?;
     if image.characteristics & FILE_DLL != 0 {
         return Err(Error::Unsupported("直接执行 dll"));
     }
@@ -613,9 +616,9 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     base_nt::thread::ids_from(crate::shared::thread_ids);
     // 子进程用同一个 ntdll.dll（ADR 0211）
     calls.set_process_spawn(Box::new(move |exe, mut launch, inheritable, into| {
-        // `inheritable` 拿着这些对象，一直到子进程装好、自己也接过去了
+        // `inheritable` 拿着这些对象和它们的名字，一直到子进程装好、自己也接过去了
         let (mut fds, shelf) = (Vec::new(), crate::shared::named().map(|shelf| shelf as _));
-        for (handle, opened, flags) in &inheritable {
+        for (handle, Lent { opened, flags, .. }) in &inheritable {
             let (what, fd) = match crate::peer::pack(&opened.object, shelf) {
                 Ok(packed) => packed,
                 // 这一种还交不过去：子进程里没有这个句柄，照旧开
@@ -714,7 +717,7 @@ mod tests {
             let name = Name::absolute(path, OBJ_CASE_INSENSITIVE);
             let handle = names.open(&handles, &name, Kind::Directory, 1).unwrap_or_else(|e| panic!("{path}：{e:?}"));
             let Opened { object: Object::Directory(directory), .. } = handles.get(handle).unwrap() else { panic!() };
-            let listed = directory.list();
+            let listed = names.list(&directory);
             let letters: Vec<String> = listed
                 .iter()
                 .map(|one| String::from_utf16_lossy(&one.name))

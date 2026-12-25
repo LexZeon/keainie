@@ -50,32 +50,172 @@ pub enum Kind {
     Name,
     /// 指着 COPYDATASTRUCT（文档：dwData、cbData、lpData），lpData 指着 cbData 个字节，只读
     CopyData,
+    /// 指着放一行字的地方，头一个 WORD 是放得下几个字（文档「EM_GETLINE」），一个字这么多字节，要写回
+    Line(u32),
+    /// 指着第几个参数说的那么多个 32 位的数，只读
+    LookInts(usize),
+    /// 同上，要写回
+    OutInts(usize),
+    /// 指着这么长的结构，头 4 个字节要正好说的是这么长（文档里各个结构的 cbSize），不对的答 [`Status::INVALID_PARAMETER`]，只读
+    Sized(u32),
+    /// 同上，要写回
+    SizedBoth(u32),
+    /// 指着的结构自己说有多长（头 4 个字节，文档「DEV_BROADCAST_HDR」），只读
+    SaysSize,
+    /// 指着 POWERBROADCAST_SETTING：20 个字节的头，后面的内容有多长在第 16 个字节，只读
+    PowerSetting,
+    /// 指着 NCCALCSIZE_PARAMS：三个矩形，后面的指针指着 WINDOWPOS，都要写回
+    CalcSize,
+    /// 指着东西，可是还不会搬：空的、小的照原样交，别的答 [`Status::NOT_IMPLEMENTED`]，不把这边的地址交过去
+    Unmoved,
 }
 
-/// 这条消息的 wParam、lParam 指着什么（`wparam` 是它的值，`narrow` 是 A 版的）。别的进程发来的，系统把指着的内容一起搬过去：
-/// 文档「WM_SETTEXT」「WM_GETTEXT」「WM_COPYDATA」，真 Windows 的 `send_get_text`、`send_set_text`、`copy_data`。
-/// 别的消息照数交（WM_USER 以上的本来就不搬，文档「SendMessageW」）
-pub fn message_shape(message: u32, narrow: bool) -> [Kind; 2] {
-    match (message, narrow) {
-        (WM_SETTEXT, false) => [Kind::Value, Kind::Text],
-        (WM_SETTEXT, true) => [Kind::Value, Kind::NarrowText],
-        // lParam 那一块有多长在 wParam 里，它前面是窗口、消息
-        (WM_GETTEXT, false) => [Kind::Value, Kind::OutUnits(MESSAGE_WPARAM)],
-        (WM_GETTEXT, true) => [Kind::Value, Kind::Out(MESSAGE_WPARAM)],
-        (WM_COPYDATA, _) => [Kind::Value, Kind::CopyData],
-        _ => [Kind::Value; 2],
-    }
+/// 这条消息的 wParam、lParam 指着什么（`wparam` 是它的值，`narrow` 是 A 版的，`keeps_text` 见 [`keeps_text`]）。别的进程发来的，系统把指着的内容一起搬过去
+/// （文档「SendMessageW」：0 到 WM_USER-1 的系统消息由系统搬，WM_USER 以上的照数交）。哪些搬照真 Windows 的答案
+/// tools/nt-answers/firefox/xctl.c 的 `shape_l`，多大照各条消息的文档和 `size_*`，`xwin.c` 的 `send_get_text`、`copy_data`；
+/// 要看 wParam 的几条照 tools/nt-answers/chromium/xmsg.c 的 `wparam_*`
+pub fn message_shape(message: u32, wparam: u64, narrow: bool, keeps_text: bool) -> [Kind; 2] {
+    use Kind::*;
+    let text = if narrow { NarrowText } else { Text };
+    let room = |which| if narrow { Out(which) } else { OutUnits(which) };
+    let second = match message {
+        // WM_SETTEXT、WM_SETTINGCHANGE、WM_DEVMODECHANGE、EM_REPLACESEL、CB_DIR、LB_DIR、LB_ADDFILE
+        WM_SETTEXT | 0x1A | 0x1B | 0xC2 | 0x145 | 0x18D | 0x196 => text,
+        // CB_ADDSTRING、CB_INSERTSTRING、CB_FINDSTRING、CB_SELECTSTRING、CB_FINDSTRINGEXACT，
+        // LB_ADDSTRING、LB_INSERTSTRING、LB_SELECTSTRING、LB_FINDSTRING、LB_FINDSTRINGEXACT：不存字的是那一项的数据
+        0x143 | 0x14A | 0x14C | 0x14D | 0x158 | 0x180 | 0x181 | 0x18C | 0x18F | 0x1A2 if keeps_text => text,
+        // CB_GETLBTEXT、LB_GETTEXT：没说地方多大，交的人先问好放在后面加的那一格（[`MESSAGE_ROOM`]）；不存字的给那一项的数据
+        0x148 | 0x189 if keeps_text => room(MESSAGE_ROOM),
+        0x148 | 0x189 => Both(8),
+        // WM_GETTEXT、WM_ASKCBFORMATNAME：lParam 那一块有多长在 wParam 里
+        WM_GETTEXT | 0x30C => room(MESSAGE_WPARAM),
+        WM_COPYDATA => CopyData,
+        // EM_GETSEL、SBM_GETRANGE、CB_GETEDITSEL：两个参数各指着一个 DWORD
+        0xB0 | 0xE3 | 0x140 => return [Both(4); 2],
+        0xC4 => Line(if narrow { 1 } else { 2 }),
+        // EM_SETTABSTOPS、LB_SETTABSTOPS；LB_GETSELITEMS
+        0xCB | 0x192 => LookInts(MESSAGE_WPARAM),
+        0x191 => OutInts(MESSAGE_WPARAM),
+        // WM_MDIGETACTIVE 的 BOOL
+        0x229 => Both(4),
+        // STYLESTRUCT（WM_STYLECHANGING、WM_STYLECHANGED）、WM_GETDPISCALEDSIZE 的 SIZE
+        0x7C | 0x2E4 => Both(8),
+        0x7D => Look(8),
+        // RECT：EM_GETRECT、CB_GETDROPPEDCONTROLRECT、LB_GETITEMRECT、WM_SIZING、WM_MOVING
+        0xB2 | 0x152 | 0x198 | 0x214 | 0x216 => Both(16),
+        // 只给的（EM_SETRECT、EM_SETRECTNP、WM_DPICHANGED 的 RECT，SBM_SETSCROLLINFO 的 SCROLLINFO）：程序常拿常量给，只读的真 Windows
+        // 也收（`em_set_rect_const`）。它还把窗口过程改过的带回来（`size_b3`），这里不带
+        0xB3 | 0xB4 | 0x2E0 => Look(16),
+        0xE9 => Look(28),
+        // WM_NEXTMENU 的 MDINEXTMENU
+        0x213 => Both(24),
+        // SBM_GETSCROLLINFO、SBM_GETSCROLLBARINFO
+        0xEA => Both(28),
+        0xEB => Both(60),
+        // WM_MEASUREITEM、WM_DELETEITEM、WM_COMPAREITEM
+        0x2C => Both(32),
+        0x2D => Look(32),
+        0x39 => Look(56),
+        // WM_GETMINMAXINFO、WM_WINDOWPOSCHANGING、WM_WINDOWPOSCHANGED
+        0x24 | 0x46 => Both(40),
+        0x47 => Look(40),
+        // WM_GETDLGCODE 的 MSG、CB_GETCOMBOBOXINFO
+        0x87 => Look(48),
+        0x164 => Both(64),
+        // WM_NCCALCSIZE：wParam 是 FALSE 时指着一个矩形，不是时是 NCCALCSIZE_PARAMS
+        0x83 if wparam == 0 => Both(16),
+        0x83 => CalcSize,
+        // WM_HELP 的 HELPINFO、WM_GETTITLEBARINFOEX 的 TITLEBARINFOEX
+        0x53 => Sized(40),
+        0x33F => SizedBoth(140),
+        // WM_DEVICECHANGE：带 0x8000 的才指着结构；WM_POWERBROADCAST：只有 PBT_POWERSETTINGCHANGE 指着
+        0x219 if wparam & 0x8000 != 0 => SaysSize,
+        0x218 if wparam as u32 == 0x8013 => PowerSetting,
+        // WM_IME_CONTROL：IMC_SETCOMPOSITIONWINDOW 的 COMPOSITIONFORM；拿、设候选窗口和字体的几个还不会
+        0x283 if wparam == 0xC => Look(28),
+        0x283 if (7..=0xB).contains(&wparam) => Unmoved,
+        // 真 Windows 也搬的：WM_TIMER 的函数、WM_MDICREATE、WM_PAINTCLIPBOARD、WM_SIZECLIPBOARD 和没有文档的几条
+        0x8B | 0x91 | 0x93..=0x95 | 0x113 | 0x124 | 0x220 | 0x22A | 0x22B | 0x22D..=0x22F | 0x24D | 0x309 | 0x30B => {
+            Unmoved
+        }
+        // 真 Windows 不送的（`lost_*`）：WM_CREATE、WM_DRAWITEM、WM_COPYGLOBALDATA、WM_NOTIFY、WM_NCCREATE、WM_INITDIALOG
+        0x01 | 0x2B | 0x49 | 0x4E | 0x81 | 0x110 => Unmoved,
+        _ => Value,
+    };
+    [Value, second]
 }
 /// 发消息的调用里 wParam 是第几个参数（前面是窗口、消息）
 const MESSAGE_WPARAM: usize = 2;
+/// 调用的 7 个参数后面加的一格，交过去、收下的两边都照它算参数什么样：0 是 lParam 给的是那一项的数据（见 [`keeps_text`]），
+/// 别的是字；列表框、组合框取一项的字时，是给的地方放得下几个
+pub const MESSAGE_ROOM: usize = 7;
 const WM_SETTEXT: u32 = 0x000C;
 const WM_GETTEXT: u32 = 0x000D;
 const WM_COPYDATA: u32 = 0x004A;
 
-/// 投递（PostMessage、SendNotifyMessage）不了的消息：参数里有指针，发的人不等，指着的内容留不住
-/// （文档「PostMessageW」的 ERROR_MESSAGE_SYNC_ONLY，`post_pointer`）
+/// 列表框、组合框是不是自己存着每一项的字。自己画的、又没说存字的（文档「LBS_HASSTRINGS」「CBS_HASSTRINGS」），加、找时给的是那一项的数据，
+/// 不是指针（xctl.c 的 `raw_*`）。别的消息不用看样式，答 true；`style` 要看时才问
+pub fn keeps_text(message: u32, style: impl FnOnce() -> u32) -> bool {
+    /// LBS_OWNERDRAWFIXED、LBS_OWNERDRAWVARIABLE，CBS_ 的一样
+    const DRAWN: u32 = 0x30;
+    let has = match message {
+        0x143 | 0x148 | 0x14A | 0x14C | 0x14D | 0x158 => 0x200,
+        0x180 | 0x181 | 0x189 | 0x18C | 0x18F | 0x1A2 => 0x40,
+        _ => return true,
+    };
+    let style = style();
+    style & DRAWN == 0 || style & has != 0
+}
+
+/// 取一项的字的（CB_GETLBTEXT、LB_GETTEXT），问它多长的是哪条消息
+pub fn length_message(message: u32) -> Option<u32> {
+    match message {
+        0x148 => Some(0x149),
+        0x189 => Some(0x18A),
+        _ => None,
+    }
+}
+
+/// 真 Windows 不让别的进程发的（答 0、错误码 5，xctl.c 的 `lost_*`；文档「WM_NOTIFY」也说不能跨进程）：WM_CREATE、WM_NOTIFY、
+/// WM_INITDIALOG，和带着 CREATESTRUCT 的 WM_NCCREATE
+pub fn is_private(message: u32, lparam: u64) -> bool {
+    matches!(message, 0x01 | 0x4E | 0x110) || message == 0x81 && lparam != 0
+}
+
+/// lParam 一定要指着东西的消息：给的是空指针，真 Windows 不发，答 0、错误码不动（tools/nt-answers/chromium/xmsg.c 的
+/// `sweep_null_fails` 里 777 的，0 到 WM_USER-1 一条条答的；xctl.c 的 `lb_find_null`）。照样送过去的话，那边的窗口过程会去读空指针。
+/// 不存字的列表框、组合框（`keeps_text`）给的是数，0 也是数
+pub fn needs_place(message: u32, keeps_text: bool) -> bool {
+    matches!(message,
+        0x0D | 0x1B | 0x24 | 0x2B..=0x2D | 0x38..=0x3A | 0x3C | 0x46..=0x47 | 0x49..=0x4A | 0x53 | 0x5A | 0x70 | 0x7C..=0x7D
+        | 0x81 | 0x83 | 0x8B..=0x8C | 0x91..=0x95 | 0xB3..=0xB4 | 0xC4 | 0xCB | 0xE9..=0xEB | 0x11B | 0x124 | 0x145 | 0x164
+        | 0x18D | 0x191..=0x192 | 0x196 | 0x198 | 0x213..=0x214 | 0x216 | 0x220 | 0x22A..=0x22B | 0x22D..=0x22F
+        | 0x238..=0x23D | 0x241..=0x24A | 0x24C | 0x24E..=0x257 | 0x2C8..=0x2C9 | 0x2CD | 0x2E0 | 0x2E4 | 0x2E6 | 0x2FB
+        | 0x309 | 0x30B..=0x30C | 0x314 | 0x324..=0x325 | 0x329 | 0x32C..=0x32F | 0x33F | 0x343 | 0x345 | 0x347
+        | 0x3E1..=0x3E3 | 0x3E5..=0x3E8)
+        || keeps_text
+            && matches!(message, 0x143 | 0x14A | 0x14C..=0x14D | 0x158 | 0x180..=0x181 | 0x18C | 0x18F | 0x1A2)
+}
+
+/// 投递（PostMessage）不了的消息：参数里有指针，发的人不等，指着的内容留不住，给的是空指针也不行
+/// （文档「PostMessageW」的 ERROR_MESSAGE_SYNC_ONLY，xctl.c 的 `post_sync_only`：真 Windows 0 到 WM_USER-1 一条条答的）
 pub fn carries_pointers(message: u32) -> bool {
-    message_shape(message, false).iter().any(|&kind| kind != Kind::Value)
+    matches!(message,
+        0x01 | 0x0C..=0x0E | 0x14 | 0x1A..=0x1B | 0x24 | 0x27 | 0x2B..=0x2D | 0x31 | 0x38..=0x39 | 0x46..=0x47 | 0x49..=0x4A
+        | 0x53 | 0x59..=0x5A | 0x70 | 0x7C..=0x7D | 0x81 | 0x83 | 0x85 | 0x87 | 0x8B..=0x8C | 0x90..=0x95 | 0xB0 | 0xB2..=0xB4
+        | 0xC2 | 0xC4 | 0xCB | 0xE3 | 0xE9..=0xEB | 0x108 | 0x10A | 0x110 | 0x11A | 0x11C | 0x124 | 0x132..=0x138 | 0x140 | 0x143
+        | 0x148..=0x14A | 0x14C..=0x14D | 0x152 | 0x158 | 0x164 | 0x180..=0x181 | 0x189..=0x18A | 0x18C | 0x18F | 0x191..=0x192
+        | 0x196 | 0x198 | 0x1A2 | 0x1AA..=0x1AD | 0x1B2 | 0x1EB | 0x210 | 0x213..=0x214 | 0x216 | 0x220 | 0x229..=0x22B
+        | 0x22D..=0x22F | 0x24D | 0x281 | 0x283 | 0x288 | 0x2E0..=0x2E5 | 0x2FA | 0x309 | 0x30B..=0x30C | 0x314 | 0x33F)
+}
+
+/// 同上，SendNotifyMessage 不收的（xctl.c 的 `notify_sync_only`）：比投递的少，别的空指针发得出去
+pub fn refuses_notify(message: u32) -> bool {
+    matches!(message,
+        0x01 | 0x0C..=0x0E | 0x14 | 0x1A..=0x1B | 0x27 | 0x31 | 0x59 | 0x85 | 0x87 | 0x90 | 0xB0 | 0xB2 | 0xC2 | 0xCB | 0xE3 | 0x108
+        | 0x10A | 0x110 | 0x132..=0x138 | 0x140 | 0x143 | 0x149..=0x14A | 0x14C..=0x14D | 0x152 | 0x158 | 0x180..=0x181 | 0x18A
+        | 0x18C | 0x18F | 0x191..=0x192 | 0x196 | 0x1A2 | 0x1AA..=0x1AD | 0x1B2 | 0x1EB | 0x210 | 0x229 | 0x281 | 0x283 | 0x288
+        | 0x2E1..=0x2E3 | 0x2E5 | 0x2FA)
 }
 
 /// 哪些调用能交到别的进程去做、参数一个个是什么。读、写内存的不在这里（[`Parcel::copy`]）。
@@ -163,7 +303,7 @@ pub struct Parcel {
 /// 来源要整块都能读，有一点不能读这块就一个字节也不给（`10000_of_18000` 给了 e000，`1000_of_2000` 是 0）
 pub const COPY_AT_ONCE: u64 = 0xE000;
 /// 指着的一块最多多大：查进程、问内存的都用不到这么大
-const LARGEST: u64 = 0x4_0000;
+pub const LARGEST: u64 = 0x4_0000;
 /// 字最多多长（个数，算上末尾的 0）
 const LONGEST_TEXT: usize = 0x8000;
 /// 扩展参数最多几项。文档列出来的种类一共不到十种，每种最多给一次
@@ -198,7 +338,34 @@ impl Parcel {
                     _ => u16_at(head, 0).into(),
                 })?,
                 Kind::CopyData => parcel.pointing(value, 24, 16, false, memory, |head| u32_at(head, 8).into())?,
-                Kind::Value => Argument::Value(value),
+                // 说几个的那个 WORD 自己总要跟着过去
+                Kind::Line(unit) => parcel.sized::<2>(value, true, memory, |head| {
+                    Ok((u64::from(u16::from_le_bytes(*head)) * u64::from(unit)).max(2))
+                })?,
+                Kind::Sized(size) | Kind::SizedBoth(size) => {
+                    let writes = matches!(kind, Kind::SizedBoth(_));
+                    parcel.sized::<4>(value, writes, memory, |head| match u32::from_le_bytes(*head) {
+                        said if said == size => Ok(size.into()),
+                        _ => Err(Status::INVALID_PARAMETER),
+                    })?
+                }
+                Kind::SaysSize => {
+                    parcel.sized::<4>(value, false, memory, |head| Ok(u32::from_le_bytes(*head).max(4).into()))?
+                }
+                Kind::PowerSetting => {
+                    parcel.sized::<20>(value, false, memory, |head| Ok(20 + u64::from(u32_at(head, 16))))?
+                }
+                Kind::CalcSize => {
+                    let place = parcel.pointing(value, 56, 48, true, memory, |_| 40)?;
+                    if let Argument::Piece(which) = place {
+                        parcel.pieces[which as usize].writes = true;
+                    }
+                    place
+                }
+                Kind::LookInts(which) => parcel.piece(value, short(which) * 4, false, memory)?,
+                Kind::OutInts(which) => parcel.piece(value, short(which) * 4, true, memory)?,
+                Kind::Unmoved if value >= 0x1_0000 => return Err(Status::NOT_IMPLEMENTED),
+                Kind::Value | Kind::Unmoved => Argument::Value(value),
             };
             parcel.arguments.push(argument);
         }
@@ -256,6 +423,24 @@ impl Parcel {
         }
         self.pieces.push(Piece { bytes, writes, points: Vec::new(), home: at });
         Ok(Argument::Piece(self.pieces.len() as u32 - 1))
+    }
+
+    /// `at` 起的一块，多长要先看它的头 `N` 个字节。空指针照原样交过去
+    fn sized<const N: usize>(
+        &mut self,
+        at: u64,
+        writes: bool,
+        memory: &impl Memory,
+        length: impl Fn(&[u8; N]) -> Result<u64, Status>,
+    ) -> Result<Argument, Status> {
+        if at == 0 {
+            return Ok(Argument::Value(0));
+        }
+        let mut head = [0; N];
+        if !memory.read(at, &mut head) {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        self.piece(at, length(&head)?, writes, memory)
     }
 
     /// `at` 起以 0 结尾的字，一个字 `unit` 个字节
@@ -366,6 +551,13 @@ impl Parcel {
         let mut answers = answers.into_iter();
         for piece in self.pieces.iter().filter(|piece| piece.writes) {
             let Some((there, mut bytes)) = answers.next() else { return Err(Status::UNSUCCESSFUL) };
+            // 里头指着别的块的那几格，那边写的是那边的地址：放回程序原来的（xmsg.c 的 `nccalcsize_params`）
+            for &(offset, _) in &piece.points {
+                let range = offset as usize..offset as usize + 8;
+                if let (Some(now), Some(before)) = (bytes.get_mut(range.clone()), piece.bytes.get(range)) {
+                    now.copy_from_slice(before);
+                }
+            }
             if let Some(buffer) = bytes.get_mut(8..).and_then(|rest| rest.first_chunk_mut::<8>()) {
                 let offset = u64::from_le_bytes(*buffer).wrapping_sub(there);
                 if (16..piece.bytes.len() as u64).contains(&offset) {
@@ -640,12 +832,12 @@ mod tests {
     }
 
     /// 窗口消息的参数：WM_SETTEXT 的字、WM_GETTEXT 的地方、WM_COPYDATA 里头那一块都跟着过去（xwin.c 的 `send_set_text`、
-    /// `send_get_text`、`copy_data`）；投递不了的正是这三样（`post_pointer`）
+    /// `send_get_text`、`copy_data`），投递不了（`post_pointer`）
     #[test]
     fn a_message_takes_what_it_points_at_along() {
         let memory = Fake::new(BASE, 0x400);
         let pack = |message: u32, narrow, wparam, lparam| {
-            let [first, second] = message_shape(message, narrow);
+            let [first, second] = message_shape(message, wparam, narrow, true);
             Parcel::pack(&[Kind::Value, Kind::Value, first, second], &[1, message.into(), wparam, lparam], &memory)
         };
         memory.text(BASE + 0x20, "changed");
@@ -670,6 +862,171 @@ mod tests {
         assert_eq!(pack(WM_SETTEXT, false, 0, BASE + 0x3e0), Err(Status::ACCESS_VIOLATION));
         let carried = [WM_SETTEXT, WM_GETTEXT, WM_COPYDATA, 0x0010, 0x8001].map(carries_pointers);
         assert_eq!(carried, [true, true, true, false, false]);
+    }
+
+    /// 真 Windows 一条条答的（xctl.c）：0 到 WM_USER-1 里哪些搬 lParam、哪些 wParam 也指着东西、哪些不许投递，和这里的表一样；
+    /// 结构收到几个字节、改了带不带回来也一样
+    #[test]
+    fn system_messages_are_moved_like_real_windows() {
+        let answers = include_str!("../../../../tools/nt-answers/firefox/xctl.windows.txt");
+        let line = |name: &str| {
+            let found =
+                answers.lines().find_map(|line| line.strip_prefix("答 XM2/")?.strip_prefix(name)?.strip_prefix(' '));
+            found.unwrap_or_else(|| panic!("没有 {name}"))
+        };
+        let list = |name: &str| -> Vec<u32> {
+            let number = |text: &str| u32::from_str_radix(text, 16).unwrap();
+            let range = |text: &str| match text.split_once('-') {
+                Some((from, to)) => number(from)..=number(to),
+                None => number(text)..=number(text),
+            };
+            line(name).split(',').flat_map(range).collect()
+        };
+        let ours = |test: &dyn Fn(u32) -> bool| (0..0x400).filter(|&m| test(m)).collect::<Vec<_>>();
+        let second = |m: u32| message_shape(m, 0, false, true)[1];
+        // 真 Windows 送了、换过地址的，这里都不照数交；多出来的是它不送的（`shape_lost`）
+        let lost = list("shape_lost");
+        assert_eq!(ours(&|m| second(m) != Kind::Value && !lost.contains(&m)), list("shape_l"));
+        // EM_SETPASSWORDCHAR、WM_CHAR 的 wParam 是个字，只是截短了；0x1eb 没有文档；WM_MDIGETACTIVE 文档说不用
+        let words: Vec<u32> =
+            list("shape_w").into_iter().filter(|m| ![0xCC, 0x102, 0x1EB, 0x229].contains(m)).collect();
+        assert_eq!(ours(&|m| message_shape(m, 0, false, true)[0] != Kind::Value), words);
+        // 真 Windows 上投递给别的窗口时先出别的错的不算
+        let other = list("post_fails");
+        assert_eq!(ours(&|m| carries_pointers(m) && !other.contains(&m)), list("post_sync_only"));
+        assert_eq!(ours(&refuses_notify), list("notify_sync_only"));
+        let mut sizes = 0;
+        // WM_NCCALCSIZE 这样要给得像样才送的（`shape_lost`），大小另外问的（xmsg.c 的 `wparam_83_0`）
+        for m in (0..0x400).filter(|m| !lost.contains(m)) {
+            let (Kind::Both(size) | Kind::Look(size)) = second(m) else { continue };
+            // 两个参数各指着一个 DWORD 的没单问大小
+            if message_shape(m, 0, false, true)[0] == Kind::Value {
+                let line = line(&format!("size_{m:x}"));
+                assert!(line.contains(&format!("arrived={size} ")), "{m:#x} {size}：{line}");
+                // 只给的几样真 Windows 也带回来，这里不带（见表里）
+                let given = [0xB3, 0xB4, 0xE9, 0x2E0].contains(&m);
+                assert_eq!(line.contains("back=1,1"), matches!(second(m), Kind::Both(_)) || given, "{m:#x}：{line}");
+                sizes += 1;
+            }
+        }
+        assert_eq!(sizes, answers.matches("XM2/size_").count());
+        for (m, null) in [(0x01, 0), (0x4E, 0), (0x81, 1), (0x110, 0)] {
+            assert!(is_private(m, 0x5000) && line(&format!("lost_{m:x}")).starts_with("0 e=5 timeout=0 e=5"));
+            assert_eq!(is_private(m, 0), null == 0, "{m:#x}");
+        }
+    }
+
+    /// 编辑框、列表框、组合框的：两个 DWORD、一行字、几个数、一项的字；不存字的列表框给的是数据，不当指针（xctl.c 的 `raw_add`）；
+    /// 不会搬的不把地址交过去
+    #[test]
+    fn control_messages_take_what_they_point_at_along() {
+        let memory = Fake::new(BASE, 0x400);
+        let pack = |message: u32, narrow, style: u32, wparam, lparam, room| {
+            let [first, second] = message_shape(message, wparam, narrow, keeps_text(message, || style));
+            let kinds = [Kind::Value, Kind::Value, first, second, Kind::Value, Kind::Value, Kind::Value, Kind::Value];
+            Parcel::pack(&kinds, &[1, message.into(), wparam, lparam, 0, 0, 0, room], &memory)
+        };
+        let pieces = |parcel: Result<Parcel, Status>| {
+            parcel.map(|parcel| parcel.pieces.iter().map(|p| (p.bytes.len(), p.writes)).collect::<Vec<_>>())
+        };
+        // EM_GETSEL：两个都给、只给一个
+        assert_eq!(pieces(pack(0xB0, false, 0, BASE, BASE + 4, 0)), Ok(vec![(4, true), (4, true)]));
+        assert_eq!(pieces(pack(0xB0, false, 0, BASE, 0, 0)), Ok(vec![(4, true)]));
+        // EM_GETLINE：开头的 WORD 说几个字；说 0 个也把那个 WORD 带过去
+        memory.put(BASE + 0x20, &60u16.to_le_bytes());
+        assert_eq!(pieces(pack(0xC4, false, 0, 1, BASE + 0x20, 0)), Ok(vec![(120, true)]));
+        assert_eq!(pieces(pack(0xC4, true, 0, 1, BASE + 0x20, 0)), Ok(vec![(60, true)]));
+        assert_eq!(pieces(pack(0xC4, false, 0, 1, BASE + 0x100, 0)), Ok(vec![(2, true)]));
+        assert_eq!(pieces(pack(0xC4, false, 0, 1, BASE - 8, 0)), Err(Status::ACCESS_VIOLATION));
+        assert_eq!(pieces(pack(0xC4, false, 0, 1, 0, 0)), Ok(vec![]));
+        // LB_GETSELITEMS、LB_SETTABSTOPS
+        assert_eq!(pieces(pack(0x191, false, 0, 5, BASE, 0)), Ok(vec![(20, true)]));
+        assert_eq!(pieces(pack(0x192, false, 0, 2, BASE, 0)), Ok(vec![(8, false)]));
+        // LB_ADDSTRING、CB_ADDSTRING：存字的带字，自己画的不存字的照数交，自己画又存字的带字
+        memory.text(BASE + 0x200, "beta");
+        for (message, has) in [(0x180, 0x40), (0x143, 0x200)] {
+            for (style, moved) in [(0, true), (0x10, false), (0x20, false), (0x10 | has, true), (0x20 | has, true)] {
+                let packed = pack(message, false, style, 0, BASE + 0x200, 0).unwrap();
+                assert_eq!(packed.pieces.len(), usize::from(moved), "{message:#x} {style:#x}");
+            }
+        }
+        // LB_GETTEXT、CB_GETLBTEXT：先问好的放在后面加的那一格
+        assert_eq!([0x189, 0x148, 0x180].map(length_message), [Some(0x18A), Some(0x149), None]);
+        assert_eq!(pieces(pack(0x189, false, 0, 0, BASE, 9)), Ok(vec![(18, true)]));
+        assert_eq!(pieces(pack(0x148, true, 0, 0, BASE, 9)), Ok(vec![(9, true)]));
+        assert_eq!(pieces(pack(0x189, false, 0x10, 0, BASE, 9)), Ok(vec![(8, true)]));
+        // WM_MDICREATE 还不会搬：不交过去；没给指针的照交
+        assert_eq!(pieces(pack(0x220, false, 0, 0, BASE, 0)), Err(Status::NOT_IMPLEMENTED));
+        assert_eq!(pieces(pack(0x220, false, 0, 0, 0, 0)), Ok(vec![]));
+    }
+
+    /// 要看 wParam、看结构里头才知道搬什么的几条（tools/nt-answers/chromium/xmsg.c 的 `wparam_*`、`sized_*`、`nccalcsize_*`、
+    /// `devicechange`、`powerbroadcast`）。搬过去的那边也认得，要写回的写得回来
+    #[test]
+    fn some_messages_say_inside_what_they_take_along() {
+        let memory = Fake::new(BASE, 0x400);
+        let sent = |message: u32, wparam: u64, lparam: u64| -> Result<Vec<(usize, bool)>, Status> {
+            let kinds = |wparam| {
+                let [first, second] = message_shape(message, wparam, false, true);
+                [Kind::Value, Kind::Value, first, second]
+            };
+            let packed = Parcel::pack(&kinds(wparam), &[1, message.into(), wparam, lparam], &memory)?;
+            let mut there = Parcel::decode(&packed.encode()).unwrap();
+            let places: Vec<u64> = (0..there.pieces.len() as u64).map(|i| 0x7000_0000 + i * 0x1000).collect();
+            let values = there.unfold(&places, 0, 0).unwrap();
+            assert!(there.fits(&kinds(values[2]), &values, &places), "{message:#x}");
+            Ok(there.pieces.iter().map(|piece| (piece.bytes.len(), piece.writes)).collect())
+        };
+        // WM_NCCALCSIZE：一个矩形；NCCALCSIZE_PARAMS 和它指着的 WINDOWPOS，改过的都带回来，指针还是程序自己的
+        assert_eq!(sent(0x83, 0, BASE), Ok(vec![(16, true)]));
+        memory.put(BASE + 48, &(BASE + 0x80).to_le_bytes());
+        assert_eq!(sent(0x83, 1, BASE), Ok(vec![(56, true), (40, true)]));
+        let [first, second] = message_shape(0x83, 1, false, true);
+        let packed = Parcel::pack(&[first, second], &[1, BASE], &memory).unwrap();
+        packed.settle(vec![(0x7000_0000, vec![7; 56]), (0x7000_1000, vec![9; 40])], &memory).unwrap();
+        assert_eq!((memory.get(BASE, 48), memory.get(BASE + 0x80, 40)), (vec![7; 48], vec![9; 40]));
+        assert_eq!(memory.get(BASE + 48, 8), (BASE + 0x80).to_le_bytes());
+        // WM_HELP、WM_GETTITLEBARINFOEX：结构自己说的大小不对就不发
+        for (message, size, writes) in [(0x53, 40, false), (0x33F, 140, true)] {
+            memory.put(BASE, &(size as u32 - 1).to_le_bytes());
+            assert_eq!(sent(message, 0, BASE), Err(Status::INVALID_PARAMETER), "{message:#x}");
+            memory.put(BASE, &(size as u32).to_le_bytes());
+            assert_eq!(sent(message, 0, BASE), Ok(vec![(size, writes)]), "{message:#x}");
+        }
+        // WM_DEVICECHANGE：带 0x8000 的，头一个数说多长；别的不是指针
+        memory.put(BASE, &32u32.to_le_bytes());
+        assert_eq!((sent(0x219, 0x8000, BASE), sent(0x219, 7, BASE)), (Ok(vec![(32, false)]), Ok(vec![])));
+        memory.put(BASE, &0u32.to_le_bytes());
+        assert_eq!(sent(0x219, 0x8004, BASE), Ok(vec![(4, false)]));
+        // WM_POWERBROADCAST 的 PBT_POWERSETTINGCHANGE：20 个字节的头，后面多长在第 16 个字节
+        memory.put(BASE + 16, &4u32.to_le_bytes());
+        assert_eq!((sent(0x218, 0x8013, BASE), sent(0x218, 4, BASE)), (Ok(vec![(24, false)]), Ok(vec![])));
+        // WM_IME_CONTROL：IMC_SETCOMPOSITIONWINDOW 的搬，别的指着结构的还不会，不带指针的照交
+        assert_eq!((sent(0x283, 0xC, BASE), sent(0x283, 5, BASE)), (Ok(vec![(28, false)]), Ok(vec![])));
+        assert_eq!(sent(0x283, 9, BASE), Err(Status::NOT_IMPLEMENTED));
+        // 指着的读不了
+        assert_eq!(
+            [0x83, 0x53].map(|m| sent(m, 1, BASE - 8)),
+            [Err(Status::ACCESS_VIOLATION), Err(Status::ACCESS_VIOLATION)]
+        );
+        assert_eq!([0x83, 0x53].map(|m| sent(m, 1, 0)), [Ok(vec![]), Ok(vec![])]);
+    }
+
+    /// 一定要指着东西的消息，和真 Windows 一条条答的一样；存不存字只管加、找、选一项的那十条
+    #[test]
+    fn messages_that_need_a_place_are_not_sent_without_one() {
+        let answers = include_str!("../../../../tools/nt-answers/chromium/xmsg.windows-2025.txt");
+        let line = answers.lines().find_map(|line| line.strip_prefix("XP/sweep_null_fails\t")).unwrap();
+        let real: Vec<u32> = line
+            .split(' ')
+            .filter_map(|word| word.strip_suffix(":777"))
+            .map(|number| u32::from_str_radix(number, 16).unwrap())
+            .collect();
+        assert!(real.len() > 100);
+        assert_eq!((0..0x500).filter(|&m| needs_place(m, true)).collect::<Vec<_>>(), real);
+        let numbers = [0x143, 0x14A, 0x14C, 0x14D, 0x158, 0x180, 0x181, 0x18C, 0x18F, 0x1A2];
+        assert!((0..0x500).all(|m| needs_place(m, true) == needs_place(m, false) || numbers.contains(&m)));
+        assert!(numbers.iter().all(|&m| !needs_place(m, false)));
     }
 
     /// 矩形、类名这些：结构自己不写回，里头指着的写回；名字是原子（不是指针）的照原样

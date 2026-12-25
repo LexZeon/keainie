@@ -267,7 +267,7 @@ impl Catalog {
             let shared = self
                 .shelf
                 .get()
-                .and_then(|shelf| shelf.create(directory(kind), &full(kind, station, name), true, fresh));
+                .and_then(|shelf| shelf.create(directory(kind), &full(kind, station, name), true, fresh, &|_| true));
             match shared {
                 Some((record, there)) => {
                     existed = there;

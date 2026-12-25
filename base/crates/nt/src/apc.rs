@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::context::{rip_of, rsp_of, RIP, RSP, SIZE};
+use crate::reserve::InUse;
 use crate::wait;
 
 /// 排着的一个：NtQueueApcThread 给的函数和三个参数（QueueUserAPC 给的是 kernelbase 自己的一个函数，再由它调程序的）
@@ -22,23 +23,49 @@ pub struct Apc {
 /// 一条线程排着的
 #[derive(Debug, Default)]
 pub struct Queue {
-    waiting: Mutex<VecDeque<Apc>>,
+    waiting: Mutex<Waiting>,
     /// 排着几个：每次能被叫醒的等待都要看一眼，不拿锁
     count: AtomicUsize,
 }
 
+#[derive(Debug, Default)]
+struct Waiting {
+    /// 带着的是装它的预留（[`crate::reserve`]），拿走时放开
+    calls: VecDeque<(Apc, Option<InUse>)>,
+    /// 线程结束了，不再收
+    closed: bool,
+}
+
 impl Queue {
-    fn lock(&self) -> MutexGuard<'_, VecDeque<Apc>> {
+    fn lock(&self) -> MutexGuard<'_, Waiting> {
         self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// 排在最后，叫醒正在能被叫醒地等着的这条线程
+    /// 排在最后，叫醒正在能被叫醒地等着的这条线程。线程结束了的没有谁来跑，扔掉
     pub fn push(&self, apc: Apc) {
+        self.push_with(apc, None);
+    }
+
+    /// 同上，装在一个预留里。答收没收：线程结束了的不收，预留放开（NtQueueApcThreadEx/reserve_to_ended）
+    pub fn push_with(&self, apc: Apc, reserve: Option<InUse>) -> bool {
         let mut waiting = self.lock();
-        waiting.push_back(apc);
-        self.count.store(waiting.len(), Ordering::Release);
+        if waiting.closed {
+            return false;
+        }
+        waiting.calls.push_back((apc, reserve));
+        self.count.store(waiting.calls.len(), Ordering::Release);
         drop(waiting);
         wait::changed_at(self.key());
+        true
+    }
+
+    /// 线程结束了：排着的一个也不跑，装着它们的预留放开，以后也不再收
+    /// （NtQueueApcThreadEx/reserve_thread_ended：句柄还开着，预留已经能再用）
+    pub fn close(&self) {
+        let mut waiting = self.lock();
+        waiting.closed = true;
+        waiting.calls.clear();
+        self.count.store(0, Ordering::Release);
     }
 
     /// 拿走最前面的
@@ -47,9 +74,9 @@ impl Queue {
             return None;
         }
         let mut waiting = self.lock();
-        let first = waiting.pop_front();
-        self.count.store(waiting.len(), Ordering::Release);
-        first
+        let first = waiting.calls.pop_front();
+        self.count.store(waiting.calls.len(), Ordering::Release);
+        first.map(|(apc, _)| apc)
     }
 
     pub fn is_empty(&self) -> bool {

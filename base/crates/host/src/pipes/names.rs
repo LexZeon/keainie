@@ -122,15 +122,17 @@ impl Table {
     }
 }
 
+/// 没有这个 Mac 进程了。结束了、还没人收尸的算还在
+pub(super) fn is_gone(process: u32) -> bool {
+    // 安全：信号 0 只问在不在
+    let answer = unsafe { libc::kill(process as libc::pid_t, 0) };
+    answer == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
 /// 进程没了的那一项清掉
 fn sweep(slot: &'static AtomicU64) {
     let value = slot.load(Ordering::Acquire);
-    let process = value as u32 & ((1 << PROCESS_BITS) - 1);
-    // 安全：信号 0 只问在不在
-    let gone = value != 0
-        && unsafe { libc::kill(process as libc::pid_t, 0) } == -1
-        && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
-    if gone {
+    if value != 0 && is_gone(value as u32 & ((1 << PROCESS_BITS) - 1)) {
         let _ = slot.compare_exchange(value, 0, Ordering::AcqRel, Ordering::Relaxed);
     }
 }

@@ -4,7 +4,8 @@
 //! - 区域对象在 GDI 表里是一项（类型区域），形状记在这里（[`super::State`] 的 `regions`）。
 //! - 每个 DC 的程序裁剪、元区域、存起来的那几份记在 `clips`，都是设备坐标（文档「Clipping」：SelectClipRgn 的区域是设备坐标）。
 //! - 看得见的那块（系统区域）：内存 DC 是选着的位图；窗口的是客户区（或整个窗口）裁到每层父窗口的客户区里，
-//!   WS_CLIPCHILDREN 去掉看得见的子窗口，WS_CLIPSIBLINGS 去掉 Z 序在它上面的兄弟窗口。
+//!   WS_CLIPCHILDREN 去掉看得见的子窗口，WS_CLIPSIBLINGS 去掉 Z 序在它上面的兄弟窗口（哪一层父窗口带的都算）；
+//!   带 WS_EX_TRANSPARENT 的不去掉。
 //! - 真画的时候：区域只是一个矩形就缩小能画的那块；几个矩形的，改像素时先记下区域外的像素、画完放回去
 //!   （[`Self::edit_clipped`]），各条画的路（填、线、字、拷贝、图标）都不用改。
 //! - 逻辑坐标到设备坐标在 [`super::map`]。
@@ -415,7 +416,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 同 [`Self::system_region`]；`clip_children` 是 false 的不管 WS_CLIPCHILDREN（带着子窗口滚画面时）
     pub(super) fn visible_region(&self, dc: &Dc, clip_children: bool) -> Region {
-        use base_nt::window::{WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_VISIBLE};
         if dc.memory {
             let size = match self.object_of(dc.bitmap) {
                 Some((GdiObject::Bitmap { width, height, .. }, _)) => {
@@ -425,10 +425,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             };
             return Region::rect(size);
         }
-        // 藏着的窗口（自己藏着，或者哪一层父窗口藏着）什么也画不上去，读也读不到（真 Windows 的 `Window/hidden_*`）
-        if dc.window != 0 && !self.visible(u64::from(dc.window)) {
-            return Region::empty();
-        }
         let Some(((left, top), bounds)) = self.dc_place(dc) else { return Region::empty() };
         let mut region = Region::rect(bounds);
         if let Some(paint) = self.clips().get(&(dc.handle & 0xffff)).and_then(|c| c.paint.clone()) {
@@ -437,38 +433,33 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if dc.window == 0 {
             return region;
         }
-        let Some((style, parent)) = self.windows.with(u64::from(dc.window), |w| (w.style, w.parent)) else {
+        let Some(clips) = self.windows.with(u64::from(dc.window), |w| w.style & base_nt::window::WS_CLIPCHILDREN != 0)
+        else {
             let far = self.far_view(dc).map(|(_, view)| view.visible);
             return far.and_then(|visible| region.combine(&visible, RGN_AND)).unwrap_or_default();
         };
-        // 盖着的窗口记下来，一次去掉
-        let mut over: Vec<Rect> = Vec::new();
-        let mut minus = |hwnd: u32| {
-            if let Some((true, r)) = self.windows.with(u64::from(hwnd), |w| (w.style & WS_VISIBLE != 0, w.window)) {
-                over.push(r);
-            }
-        };
-        if clip_children && dc.clip_children.unwrap_or(style & WS_CLIPCHILDREN != 0) {
-            self.windows.children(dc.window).into_iter().for_each(&mut minus);
+        // 藏着的窗口（自己藏着，或者哪一层父窗口藏着）什么也画不上去，读也读不到（真 Windows 的 `Window/hidden_*`）。
+        // 只问自己进程的：`visible` 只认自己的窗口表，别的进程的窗口在上面已经由主人答过了（xdraw.c）
+        if !self.visible(u64::from(dc.window)) {
+            return Region::empty();
         }
-        // 子窗口：裁到每层父窗口的客户区里；WS_CLIPSIBLINGS 去掉 Z 序在上面的兄弟
-        if style & WS_CHILD != 0 && parent != 0 {
-            if style & WS_CLIPSIBLINGS != 0 {
-                self.windows.children(parent).into_iter().take_while(|&s| s != dc.window).for_each(&mut minus);
-            }
-            let mut at = parent;
-            for _ in 0..64 {
-                let Some((client, up, child)) =
-                    self.windows.with(u64::from(at), |w| (w.client, w.parent, w.style & WS_CHILD != 0))
-                else {
-                    break;
-                };
-                region = region.combine(&Region::rect(client), RGN_AND).unwrap_or(region);
-                if !child || up == 0 {
-                    break;
-                }
-                at = up;
-            }
+        self.uncovered_part(dc.window, region, clip_children && dc.clip_children.unwrap_or(clips))
+    }
+
+    /// `region`（屏幕坐标）里窗口 `hwnd` 画得到的：`clip_children` 的去掉看得见的子窗口；是子窗口的一层层往上，裁到父窗口的客户区里，
+    /// 带 WS_CLIPSIBLINGS 的那一层去掉 Z 序在上面的兄弟——盖着父窗口的，也盖着它里头的（真 Windows 2025 的 `Window/thr_uncover_clip`）
+    fn uncovered_part(&self, hwnd: u32, mut region: Region, clip_children: bool) -> Region {
+        let bounds = region.bounds();
+        let Some((left, over)) = self.windows.covering(hwnd, &bounds, clip_children) else { return Region::empty() };
+        if left != bounds {
+            region = region.combine(&Region::rect(left), RGN_AND).unwrap_or(region);
+        }
+        // 盖着的一次去掉。没碰着的不算：要画的那块可能是几百个小矩形。带 WS_EX_TRANSPARENT 的不去掉（文档
+        // 「Extended Window Styles」：底下的兄弟先画好它才画；真 Windows 的 `Window/seethru_*`，建的时候给的、后来改的都算，是子窗口也一样）
+        let solid = over.into_iter().filter(|child| !child.see_through).map(|child| child.window);
+        let over: Vec<Rect> = solid.filter(|&window| region.touches(window)).collect();
+        if over.is_empty() {
+            return region;
         }
         region.without(&over)
     }

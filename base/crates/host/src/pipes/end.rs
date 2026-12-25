@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! 管道的一端：读、写、看、撤、关。
 //!
-//! 一端是一个不阻塞的 Mac 套接字（[`super::pair`]），先当场试一次；做不了的，同步打开的在提出它的线程上等（`man poll`），
-//! 异步打开的挂在这一端的队里，引擎那条线程（[`crate::engine`]）看到有变化再试，先提的先做（Pipes/bytes_split）。
-//! 试和收尾都拿着这一边的锁，所以次序不会乱；收尾（[`Request::finish`]）只碰最里层的锁。
+//! 一端是一个不阻塞的 Mac 套接字（[`super::pair`]），收、发各有一队（[`Line`]）。先当场试一次；做不了的排进队里，先提的先做
+//! （Pipes/bytes_split）。只有排在头一个的才试：异步的由引擎那条线程（[`crate::engine`]）看着 fd、有变化再试，同步的由提出它的
+//! 线程自己看着、自己试（[`super::sleep`]）。头一个走了，下一个轮到谁就叫谁（[`End::next`]）。
+//! 试、收尾、断开、撤，都拿着这一队的锁，所以次序不会乱；锁只在试的那一下拿着，等的时候不拿（见 [`super`] 的「锁」），
+//! 所以断开、撤都不用等别人的读写做完（`tools/nt-answers/pipewait.c` 的 Wait/loop、cancel_io_other、cancel_ex_other）；
+//! 看一眼的多半一把锁也不拿（[`End::peek`]）。
+//! 真 Windows 上同步句柄的请求一个做完才轮到下一个，断开、看一眼、等对面读完也排在后面（Wait/peek_other、flush_disconnect_sync），
+//! 我们不排：那边会卡住的，这边不卡。开程序时 Mac 给的管道例外：它是阻塞的，写不下时那条线程拿着写队的锁卡在 `write` 里，
+//! 这时撤不掉，要等对面读。
 //!
 //! 一条一条的管道，每条消息前面带 4 个字节的长度。几个进程可以往同一头写（多进程的队列就这样用，Pipes/many_writers），
 //! 一条消息要一口气进去：套接字的低水位（SO_SNDLOWAT）设得和缓冲一样大，不阻塞的 `sendmsg` 就要么整条放得下、要么一个字节也不收
@@ -15,7 +21,8 @@
 //! 和真 Windows 有意不一样的：写进了 Mac 的缓冲就算写完，不管建管道时说的配额（真 Windows 上没读走的超过配额就等，
 //! Pipes/full_waits、no_quota_write）；真的塞满了才等。撤掉一个写，已经进了缓冲的收不回来（Pipes/big_cancel_peek）。
 
-use super::{Instance, Server};
+use super::sleep::{Outcome, Sleeper, Sleeping, Who};
+use super::{Far, Home, Instance, Server};
 use crate::engine::{self, Watched};
 use crate::files::status_of;
 use crate::memory::ProgramMemory;
@@ -28,8 +35,7 @@ use std::collections::VecDeque;
 use std::io;
 use std::os::fd::RawFd;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, Once, OnceLock, PoisonError, TryLockError, Weak};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 /// 消息的头：长度
 const HEADER: u64 = 4;
@@ -39,19 +45,41 @@ pub(super) const ROOM: u32 = 64 * 1024;
 const MOST_ROOM: u32 = 8 << 20;
 /// 不在一条消息的中间
 const NONE: u32 = u32::MAX;
+/// macOS 的 SO_SNDLOWAT 默认值
+const USUAL_LOW: u32 = 2048;
 /// 引擎的两边
-const READ: usize = 0;
-const WRITE: usize = 1;
+pub(super) const READ: usize = 0;
+pub(super) const WRITE: usize = 1;
 
-/// 挂着的一个读、写。`done`：读是读到了多少，写是进去了多少（连着消息的头）
-struct Waiting {
-    request: Request,
+/// 一次读、写要的。`done`：读是读到了多少，写是进去了多少（连着消息的头）
+struct Piece {
     at: u64,
     length: u32,
     done: u64,
 }
 
-type Queue = VecDeque<Waiting>;
+/// 排着的一个读、写
+struct Waiting {
+    who: Who,
+    piece: Piece,
+}
+
+/// 一个方向上排着的
+#[derive(Default)]
+struct Line {
+    waiting: VecDeque<Waiting>,
+    /// 等对面都读走的（FlushFileBuffers），只有发的那边有。有它们在，低水位和缓冲一样大（[`End::usual_low`]）
+    flushes: Vec<Arc<Sleeper>>,
+}
+
+impl Line {
+    fn is_first(&self, one: &Arc<Sleeper>) -> bool {
+        self.waiting.front().is_some_and(|first| first.who.is(one))
+    }
+}
+
+/// 拿着一端搬家的锁（[`End::moving`]）
+pub(super) type Moving<'a> = MutexGuard<'a, ()>;
 
 /// Mac 那边现在做不了
 enum Not {
@@ -76,14 +104,25 @@ pub struct End {
     lent: AtomicBool,
     /// 打开的那一端连的实例，在这个进程里的话
     served_by: Option<Weak<Instance>>,
+    /// 打开的那一端连的实例，建它的那一端只有别的进程拿着：这一端关了，实例就没有用了（[`Instance::leave`]）
+    kept: Weak<Instance>,
+    /// 建实例的那一端、实例在别的进程里：在哪
+    home: Option<Home>,
+    /// 正托实例所在的进程等人来连的（[`Far`]）
+    far: Mutex<Vec<(Who, Arc<Far>)>>,
+    /// 见 [`End::moving`]
+    moving: Mutex<()>,
     /// 对面是哪个进程（Windows 的进程号），0 是还不知道
     other: AtomicU32,
     mode: AtomicU32,
     left: AtomicU32,
+    /// 单数：有人正从这一头取东西；取完是下一个双数。取的人拿着读队的锁改，看一眼的不拿锁，靠它知道看到的是不是同一刻的
+    /// （[`End::peek`]）
+    taking: AtomicU32,
     /// 被对面断开了（DisconnectNamedPipe）
     cut: AtomicBool,
-    reads: Mutex<Queue>,
-    writes: Mutex<Queue>,
+    reads: Mutex<Line>,
+    writes: Mutex<Line>,
 }
 
 impl std::fmt::Debug for End {
@@ -104,6 +143,8 @@ pub struct Handed {
     /// 断开了，还没再等连接
     pub cut: bool,
     pub other: u32,
+    /// 建实例的那一端：实例在哪（[`crate::pipes::Pipes::listen`] 要问它）
+    pub home: Option<Home>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -135,10 +176,18 @@ pub(super) fn prepare(fd: RawFd, shape: &Shape) {
 impl End {
     /// 底座自己的管道的一端
     pub(super) fn new(fd: RawFd, name: Arc<[u16]>, shape: Shape, mode: Mode, whose: Server) -> Arc<End> {
+        let (mut kept, mut home) = (Weak::new(), None);
         let (server, instance, served_by) = match whose {
             Server::Here(instance) => (true, Some(instance), None),
             Server::ThereOf(instance) => (false, None, Some(instance)),
-            Server::Elsewhere(server) => (server, None, None),
+            Server::Kept(instance) => {
+                kept = instance;
+                (false, None, None)
+            }
+            Server::Elsewhere(server, there) => {
+                home = there;
+                (server, None, None)
+            }
         };
         Arc::new(End {
             id: engine::next_number(),
@@ -150,9 +199,14 @@ impl End {
             instance: instance.map_or_else(OnceLock::new, OnceLock::from),
             lent: AtomicBool::new(false),
             served_by,
+            kept,
+            home,
+            far: Mutex::default(),
+            moving: Mutex::default(),
             other: AtomicU32::new(0),
             mode: AtomicU32::new(mode.pack()),
             left: AtomicU32::new(NONE),
+            taking: AtomicU32::new(0),
             cut: AtomicBool::new(false),
             reads: Mutex::default(),
             writes: Mutex::default(),
@@ -162,7 +216,8 @@ impl End {
     /// 开程序时 Mac 给的管道（标准输入、标准输出接着别的 Mac 程序）：没有名字、字节流，样子照 CreatePipe 建出来的；
     /// `reads` 是读的那一头，CreatePipe 建实例的就是它（chromium/pipeinfo.c 的 PI/anonymous_read、anonymous_write）
     pub fn foreign(fd: RawFd, reads: bool) -> Arc<End> {
-        let end = End::new(fd, Arc::from([]), base_nt::pipe::ANONYMOUS, Mode::default(), Server::Elsewhere(reads));
+        let end =
+            End::new(fd, Arc::from([]), base_nt::pipe::ANONYMOUS, Mode::default(), Server::Elsewhere(reads, None));
         // 刚建出来，只有这里拿着
         let mut end = Arc::into_inner(end).expect("只有这里拿着");
         end.ours = false;
@@ -171,8 +226,8 @@ impl End {
 
     /// 别的进程交过来的一端
     pub fn arrived(fd: RawFd, handed: Handed) -> Arc<End> {
-        let Handed { server, name, shape, mode, left, cut, other } = handed;
-        let end = End::new(fd, name.into(), shape, mode, Server::Elsewhere(server));
+        let Handed { server, name, shape, mode, left, cut, other, home } = handed;
+        let end = End::new(fd, name.into(), shape, mode, Server::Elsewhere(server, home));
         end.cut.store(cut, Ordering::Release);
         end.left.store(left.unwrap_or(NONE), Ordering::Release);
         end.met(other);
@@ -196,11 +251,15 @@ impl End {
             left: (left != NONE).then_some(left),
             cut: self.connected() == Err(Status::PIPE_DISCONNECTED),
             other: self.other(),
+            home: self.instance.get().map(|instance| instance.home()).or(self.home),
         })
     }
 
     pub fn instance(&self) -> Option<&Arc<Instance>> {
         self.instance.get()
+    }
+    pub(super) fn home(&self) -> Option<Home> {
+        self.home
     }
     /// 建的时候起的名字，没有名字的也是原样
     pub(super) fn given_name(&self) -> Arc<[u16]> {
@@ -222,8 +281,14 @@ impl End {
     /// 从等换成不等，往外写的还有没读走的答 C00000AE（Pipes/anon_set_nowait_write 231）
     pub fn set_mode(&self, read: u32, completion: u32) -> Result<(), Status> {
         let new = Mode::new(self.shape.message, read, completion)?;
-        if new.no_wait && !self.mode().no_wait && self.ours && self.connected().is_ok() && !self.drained(0) {
-            return Err(Status::PIPE_BUSY);
+        if new.no_wait && !self.mode().no_wait && self.ours && self.connected().is_ok() {
+            let line = lock(&self.writes);
+            self.set_low(self.room());
+            let empty = self.is_drained();
+            self.set_low(self.usual_low(&line));
+            if !empty {
+                return Err(Status::PIPE_BUSY);
+            }
         }
         self.mode.store(new.pack(), Ordering::Release);
         Ok(())
@@ -276,6 +341,16 @@ impl End {
 
     /// 能读多少字节（带着消息的头）、对面关了没有。先看关没关，再看有多少：关了以后不会再多，不会漏掉关以前写的
     pub(super) fn look(&self) -> (u32, bool) {
+        if self.ours {
+            // 空的先这样看，一次就够：读完了、对面关了答 0，没关的答 EAGAIN。macOS 的 poll 每次要新开一个 kqueue，慢几十倍，
+            // 程序隔一会儿看一眼（PeekNamedPipe）看到的多半就是空的
+            let mut byte = 0u8;
+            // 安全：byte 是自己的，不取走、不等
+            let got = unsafe { libc::recv(self.fd, (&raw mut byte).cast(), 1, libc::MSG_PEEK | libc::MSG_DONTWAIT) };
+            if got == 0 || (got < 0 && matches!(Self::error(), Some(Not::Now))) {
+                return (0, got == 0);
+            }
+        }
         let mut poll = libc::pollfd { fd: self.fd, events: libc::POLLIN, revents: 0 };
         let mut readable: libc::c_int = 0;
         // 安全：一个自己的 pollfd，不等；FIONREAD 写一个 int
@@ -379,8 +454,18 @@ impl End {
         sent
     }
 
+    /// 不用等人来连的，答为什么：连着的客户端已经走了的答 C00000B1（232）
+    pub(super) fn why_not(&self, status: Status) -> Status {
+        if status == Status::PIPE_CONNECTED && self.look().1 {
+            Status::PIPE_CLOSING
+        } else {
+            status
+        }
+    }
+
     /// 试着读一次。答 None 是还要等，`done` 里是已经读到的（只有很大的消息会读到一半）
-    fn read_step(&self, at: u64, length: u32, done: &mut u64) -> Option<(Status, u32)> {
+    #[inline(never)]
+    fn read_step(&self, at: u64, length: u32, done: &mut u64) -> Option<Outcome> {
         let over = |not| match not {
             Not::Now => None,
             Not::Closed if self.cut.load(Ordering::Acquire) => Some((Status::PIPE_DISCONNECTED, 0)),
@@ -459,7 +544,8 @@ impl End {
     }
 
     /// 试着写一次。答 None 是还要等，`done` 里是已经进去的
-    fn write_step(&self, at: u64, length: u32, done: &mut u64) -> Option<(Status, u32)> {
+    #[inline(never)]
+    fn write_step(&self, at: u64, length: u32, done: &mut u64) -> Option<Outcome> {
         let closed = || match self.cut.load(Ordering::Acquire) {
             true => Some((Status::PIPE_DISCONNECTED, 0)),
             false => Some((Status::PIPE_CLOSING, 0)),
@@ -490,86 +576,155 @@ impl End {
 
     /// 读。`sync`：同步打开的，在这条线程上等到做完
     pub fn read(self: &Arc<Self>, at: u64, length: u32, request: Request, sync: bool) -> Status {
-        self.submit(READ, Waiting { request, at, length, done: 0 }, sync)
+        self.submit(READ, at, length, request, sync)
     }
 
     /// 写。同 [`End::read`]
     pub fn write(self: &Arc<Self>, at: u64, length: u32, request: Request, sync: bool) -> Status {
-        self.submit(WRITE, Waiting { request, at, length, done: 0 }, sync)
+        self.submit(WRITE, at, length, request, sync)
     }
 
-    fn queue(&self, side: usize) -> &Mutex<Queue> {
-        if side == READ {
-            &self.reads
-        } else {
-            &self.writes
-        }
+    fn line(&self, side: usize) -> MutexGuard<'_, Line> {
+        lock(if side == READ { &self.reads } else { &self.writes })
     }
 
-    fn step(&self, side: usize, waiting: &mut Waiting) -> Option<(Status, u32)> {
-        let Waiting { at, length, done, .. } = waiting;
+    /// 做一件会改这一头里有什么的事。拿着读队的锁叫
+    #[inline(always)]
+    fn taking<T>(&self, what: impl FnOnce() -> T) -> T {
+        let now = self.taking.load(Ordering::Relaxed);
+        self.taking.store(now.wrapping_add(1), Ordering::Release);
+        let done = what();
+        self.taking.store(now.wrapping_add(2), Ordering::Release);
+        done
+    }
+
+    /// 试一次。短路径（当场做得完的读写）上只有它和 [`End::begin`]，都摊开在 [`End::submit`] 里：不摊开的话写 5 个字节 566 变 600 纳秒
+    #[inline(always)]
+    fn step(&self, side: usize, piece: &mut Piece) -> Option<Outcome> {
+        let Piece { at, length, done } = piece;
         if side == READ {
-            self.read_step(*at, *length, done)
+            self.taking(|| self.read_step(*at, *length, done))
         } else {
             self.write_step(*at, *length, done)
         }
     }
 
-    fn submit(self: &Arc<Self>, side: usize, mut waiting: Waiting, sync: bool) -> Status {
-        if let Err(status) = self.connected() {
-            return status;
+    /// 头一回试：拿着锁答结果，None 是要等。锁一起交回去，收完尾、排进队以后才放
+    #[inline(always)]
+    fn begin(&self, side: usize, piece: &mut Piece, no_wait: bool) -> (MutexGuard<'_, Line>, Option<Outcome>) {
+        let line = self.line(side);
+        // 拿着锁看：断开的先说断开了，再来拿这把锁把排着的都收场，不会漏掉中间排进来的
+        let outcome = match self.connected() {
+            Err(status) => Some((status, 0)),
+            Ok(()) if no_wait => self.attempt_now(side, &line, piece),
+            Ok(()) if line.waiting.is_empty() => self.step(side, piece),
+            Ok(()) => None,
+        };
+        (line, outcome)
+    }
+
+    /// 说好不等的（PIPE_NOWAIT），做不了也有答案：没东西可读答 C00000D9，写不下答成功、说进去了多少
+    /// （Pipes/nowait_read_empty，Wait/nowait_room）。一条消息只到了一半的不算没有：写的人一口气就写完，剩下的照样等
+    /// （Wait/big_200000、big_1000000 一条也不断）
+    #[cold]
+    fn attempt_now(&self, side: usize, line: &Line, piece: &mut Piece) -> Option<Outcome> {
+        // 前面还排着的，是改成不等以前提的
+        let first = line.waiting.is_empty();
+        if side == WRITE {
+            return Some(if first { self.write_now(line, piece) } else { (Status::SUCCESS, 0) });
         }
-        let mut queue = lock(self.queue(side));
-        let mut waited = false;
-        while queue.is_empty() {
-            if let Some((status, count)) = self.step(side, &mut waiting) {
-                let status = after_waiting(status, waited);
-                return waiting.request.finish(status, count.into());
-            }
-            // 说好不等的：没东西可读答 C00000D9，写不下答成功、写了 0 个（Pipes/nowait_read_empty、nowait_write_big）
-            if self.mode().no_wait && (side == READ || waiting.done == 0) {
-                return match side {
-                    READ => Status::PIPE_EMPTY,
-                    _ => waiting.request.finish(Status::SUCCESS, 0),
-                };
-            }
-            if !sync {
-                break;
-            }
-            if !self.block(side, &waiting.request) {
-                // 被断开的那一端自己答断开了
-                return self.connected().err().unwrap_or(CANCELLED);
-            }
-            waited = true;
+        let done = if first { self.step(side, piece) } else { None };
+        let halfway = first && (piece.done > 0 || self.left.load(Ordering::Acquire) != NONE);
+        if done.is_none() && !halfway {
+            return Some((Status::PIPE_EMPTY, 0));
         }
-        let status = waiting.request.wait();
-        queue.push_back(waiting);
-        if queue.len() == 1 {
+        done
+    }
+
+    /// 说好不等的写。放得进缓冲的要么整个进去、要么一个字节也不进（Wait/nowait_room、nowait_message），低水位调成和它一样长
+    /// 就是这样（见本模块的说明）。比缓冲还大的：一条消息的当放不下；字节流进去多少算多少，文档「WriteFile」说的就是写了的个数
+    /// 可以小于要写的（真 Windows 上对面没人在读就一个也不进，Pipes/nowait_write_big）
+    fn write_now(&self, line: &Line, piece: &mut Piece) -> Outcome {
+        if self.shape.message && u64::from(piece.length) + HEADER > MOST_ROOM.into() {
+            return (Status::SUCCESS, 0);
+        }
+        // 不超过平时的低水位的本来就是这样；一条条的管道低水位一直和缓冲一样大
+        let exact = !self.shape.message && self.ours && (USUAL_LOW + 1..=self.room()).contains(&piece.length);
+        if exact {
+            self.set_low(piece.length);
+        }
+        let done = self.step(WRITE, piece);
+        if exact {
+            self.set_low(self.usual_low(line));
+        }
+        done.unwrap_or((Status::SUCCESS, piece.done as u32))
+    }
+
+    fn submit(self: &Arc<Self>, side: usize, at: u64, length: u32, mut request: Request, sync: bool) -> Status {
+        let mut piece = Piece { at, length, done: 0 };
+        let (mut line, outcome) = self.begin(side, &mut piece, self.mode().no_wait);
+        if let Some((status, count)) = outcome {
+            return request.finish(status, count.into());
+        }
+        if sync {
+            let (status, count) = self.wait_here(side, line, piece, (request.iosb, request.thread));
+            return request.finish(status, count.into());
+        }
+        let status = request.wait();
+        line.waiting.push_back(Waiting { who: Who::Later(request), piece });
+        if line.waiting.len() == 1 {
             self.watch(side);
         }
         status
     }
 
-    /// 不经请求的读写（[`base_nt::file::Storage::read_here`] 这些）：在这条线程上做完，`side` 0 是读
-    pub fn now(&self, side: usize, at: u64, length: u32) -> Result<u32, Status> {
-        self.connected()?;
-        let _queue = lock(self.queue(side));
-        let mut done = 0;
+    /// 在这条线程上读、写到做完。`by` 是哪个 IO_STATUS_BLOCK、哪条线程（撤的时候认）
+    pub fn here(self: &Arc<Self>, side: usize, at: u64, length: u32, by: (u64, u64)) -> Outcome {
+        let mut piece = Piece { at, length, done: 0 };
+        let (line, outcome) = self.begin(side, &mut piece, false);
+        outcome.unwrap_or_else(|| self.wait_here(side, line, piece, by))
+    }
+
+    /// 排进队里，在这条线程上等到做完
+    fn wait_here<'a>(
+        self: &'a Arc<Self>,
+        side: usize,
+        mut line: MutexGuard<'a, Line>,
+        piece: Piece,
+        by: (u64, u64),
+    ) -> Outcome {
+        let sleeping = Sleeping::here(by);
+        line.waiting.push_back(Waiting { who: Who::Here(sleeping.sleeper().clone()), piece });
         loop {
-            let step = match side {
-                READ => self.read_step(at, length, &mut done),
-                _ => self.write_step(at, length, &mut done),
-            };
-            match step {
-                Some((Status::SUCCESS | Status::BUFFER_OVERFLOW, count)) => return Ok(count),
-                Some((status, _)) => return Err(status),
-                None => {
-                    let events = if side == READ { libc::POLLIN } else { libc::POLLOUT };
-                    let mut poll = libc::pollfd { fd: self.fd, events, revents: 0 };
-                    // 安全：一个自己的 pollfd
-                    unsafe { libc::poll(&mut poll, 1, -1) };
-                }
+            // 不在头一个的只等人叫
+            let on = line.is_first(sleeping.sleeper()).then_some((self.fd, side));
+            drop(line);
+            sleeping.sleep(on);
+            line = self.line(side);
+            if let Some(outcome) = sleeping.outcome() {
+                return outcome;
             }
+            if sleeping.cancelled() && self.take_out(&mut line, &|who| who.is(sleeping.sleeper())).len() == 1 {
+                self.next(side, &line);
+                return (CANCELLED, 0);
+            }
+            if !line.is_first(sleeping.sleeper()) {
+                continue;
+            }
+            let done = line.waiting.front_mut().and_then(|first| self.step(side, &mut first.piece));
+            if let Some((status, count)) = done {
+                line.waiting.pop_front();
+                self.next(side, &line);
+                return (after_waiting(status), count);
+            }
+        }
+    }
+
+    /// 不经请求的读写（[`base_nt::file::Storage::read_here`] 这些）：在这条线程上做完，`side` 0 是读
+    pub fn now(self: &Arc<Self>, side: usize, at: u64, length: u32) -> Result<u32, Status> {
+        match self.here(side, at, length, (0, this_thread())) {
+            (Status::SUCCESS | Status::BUFFER_OVERFLOW, count) => Ok(count),
+            (status, _) => Err(status),
         }
     }
 
@@ -578,22 +733,46 @@ impl End {
         engine::watch_once(engine::Place { id: self.id, fd: self.fd }, weak, side);
     }
 
-    /// 在这条线程上等到能收（发）。答 false 是被撤了（[`cancel_blocked`]）
-    fn block(&self, side: usize, request: &Request) -> bool {
-        let events = if side == READ { libc::POLLIN } else { libc::POLLOUT };
-        let blocked = Blocked::here(self.id, request.iosb, request.thread, Wake::Signal);
-        let mut poll = libc::pollfd { fd: self.fd, events, revents: 0 };
-        while !blocked.cancelled() {
-            // 安全：一个自己的 pollfd
-            if unsafe { libc::poll(&mut poll, 1, -1) } > 0 {
-                return true;
-            }
+    /// 队里头一个走了：轮到的那个，同步的叫它的线程起来，异步的让引擎看着；一个也没有了，等对面读完的起来看看
+    fn next(self: &Arc<Self>, side: usize, line: &Line) {
+        match line.waiting.front() {
+            Some(Waiting { who: Who::Here(sleeper), .. }) => sleeper.call(),
+            Some(_) => self.watch(side),
+            None => line.flushes.iter().for_each(|one| one.call()),
         }
-        false
     }
 
-    /// 看一眼、不取走（FSCTL_PIPE_PEEK）。一条条的只看得到头一条的数据，能读多少是全部的（Pipes/peek_two、as_bytes_peek）
+    /// 从队里拿出 `wanted` 说是的。一条消息做到一半的拿不出来：写了一半的，对面读到的就乱了；读了一半的，取走的放不回去，
+    /// 剩下的会冒充另一条。剩下的马上就到，写的人没了的也读得到「关了」，都收得了场（字节流的读有多少算多少，不会停在一半）
+    fn take_out(&self, line: &mut Line, wanted: &dyn Fn(&Who) -> bool) -> Vec<Who> {
+        let stuck = |one: &Waiting| self.shape.message && one.piece.done > 0;
+        let (gone, kept): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut line.waiting).into_iter().partition(|one| wanted(&one.who) && !stuck(one));
+        line.waiting = kept.into();
+        gone.into_iter().map(|one| one.who).collect()
+    }
+
+    /// 看一眼、不取走（FSCTL_PIPE_PEEK）。取走消息的头、记下还剩多少，这中间来看会把内容当成长度（Wait/peek_while_reading），
+    /// 所以看的前后没有人取过才算数，不然再看。先不拿锁：一刻不停地看的，锁一放就又拿到，读的那条线程排几秒也轮不上。
+    /// 看几遍都有人在取，才拿着锁看一遍：那时读的一直有进展，饿不着
     pub fn peek(&self, into: u64, room: u32) -> Result<Peeked, Status> {
+        for _ in 0..4 {
+            let before = self.taking.load(Ordering::Acquire);
+            if before.is_multiple_of(2) {
+                let seen = self.peek_once(into, room);
+                // 看得到别人取走了的，也就看得到他先改了这个数：套接字里有什么、这个数，次序都由内核那把锁带着
+                if self.taking.load(Ordering::Acquire) == before {
+                    return seen;
+                }
+            }
+            std::hint::spin_loop();
+        }
+        let _line = self.line(READ);
+        self.peek_once(into, room)
+    }
+
+    /// 一条条的只看得到头一条的数据，能读多少是全部的（Pipes/peek_two、as_bytes_peek）
+    fn peek_once(&self, into: u64, room: u32) -> Result<Peeked, Status> {
         // 还没人连、断开了的（Pipes/listening_peek、disconnected_peek 230）
         self.connected().map_err(|_| Status::INVALID_PIPE_STATE)?;
         let (readable, other_end_closed) = self.look();
@@ -670,82 +849,137 @@ impl End {
         }
     }
 
-    /// 写进去的对面都读走了没有，最多等 `time` 毫秒（-1 是一直等）。对面没了也算读走了。
-    /// Mac 问不到对面还剩多少，把低水位调成和缓冲一样大：说能写就是空了
-    fn drained(&self, time: libc::c_int) -> bool {
-        set_number(self.fd, libc::SO_SNDLOWAT, self.room());
+    /// 低水位：要写的比它多、地方又比它小时，不阻塞的写一个字节也不收；说「能写」也是空出这么多才说（`man setsockopt`）。
+    /// 拿着发的那边的锁才改
+    fn set_low(&self, low: u32) {
+        set_number(self.fd, libc::SO_SNDLOWAT, low);
+    }
+    /// 平时该是多少
+    fn usual_low(&self, line: &Line) -> u32 {
+        if self.shape.message || !line.flushes.is_empty() {
+            self.room()
+        } else {
+            USUAL_LOW
+        }
+    }
+    /// 写进去的对面都读走了没有；对面没了也算读走了。低水位要先调成和缓冲一样大：Mac 问不到对面还剩多少，说能写就是空了
+    fn is_drained(&self) -> bool {
         let mut poll = libc::pollfd { fd: self.fd, events: libc::POLLOUT, revents: 0 };
-        // 安全：一个自己的 pollfd
-        let mut empty = unsafe { libc::poll(&mut poll, 1, time) };
-        while empty < 0 {
-            // 安全：同上
-            empty = unsafe { libc::poll(&mut poll, 1, time) };
-        }
-        if !self.shape.message {
-            // macOS 的默认值
-            set_number(self.fd, libc::SO_SNDLOWAT, 2048);
-        }
-        empty > 0
+        // 安全：一个自己的 pollfd，不等
+        unsafe { libc::poll(&mut poll, 1, 0) > 0 }
     }
 
-    /// 等对面把写进去的都读走（文档「FlushFileBuffers」，Pipes/flush_waits）；没读完就关了的答 C000014B（flush_closed）
-    pub fn flush(&self) -> Result<(), Status> {
+    /// 等对面把写进去的都读走（文档「FlushFileBuffers」，Pipes/flush_waits）；没读完就关了的答 C000014B（flush_closed），
+    /// 被断开了答 C00000B0（Wait/flush_disconnect、flush_client_disconnect），撤得掉（flush_cancel_ex、flush_cancel_sync）
+    pub fn flush(self: &Arc<Self>) -> Result<(), Status> {
+        let mut line = self.line(WRITE);
         self.connected()?;
-        if self.ours {
-            self.drained(-1);
-        }
         // 对面关了，剩下的也没人读了
-        if self.look().1 {
-            return Err(Status::PIPE_BROKEN);
+        let closed = || if self.look().1 { Err(Status::PIPE_BROKEN) } else { Ok(()) };
+        if !self.ours {
+            return closed();
         }
-        Ok(())
+        let sleeping = Sleeping::here((0, this_thread()));
+        let me = sleeping.sleeper();
+        line.flushes.push(me.clone());
+        self.set_low(self.room());
+        loop {
+            // 还有写排着的先等它们进去，那时没人看着 fd，队空了会叫（[`End::next`]）
+            let sent = line.waiting.is_empty();
+            let over = sent && self.is_drained();
+            if over || sleeping.cancelled() {
+                line.flushes.retain(|one| !Arc::ptr_eq(one, me));
+                self.set_low(self.usual_low(&line));
+                return if over { closed() } else { Err(CANCELLED) };
+            }
+            drop(line);
+            sleeping.sleep(sent.then_some((self.fd, WRITE)));
+            // 先看有没有结果，再拿锁：有结果的，这一端可能已经换了 fd
+            line = self.line(WRITE);
+            if let Some((status, _)) = sleeping.outcome() {
+                return Err(status);
+            }
+        }
     }
 
     /// 撤：`which` 是哪个 IO_STATUS_BLOCK（不给是全部），`thread` 是谁提的（不给是谁都行）。答撤了几个
-    pub fn cancel(&self, which: Option<u64>, thread: Option<u64>) -> usize {
+    pub fn cancel(self: &Arc<Self>, which: Option<u64>, thread: Option<u64>) -> usize {
         let wanted = |iosb: u64, by: u64| which.is_none_or(|at| at == iosb) && thread.is_none_or(|id| id == by);
-        let mut count = self.instance.get().map_or(0, |instance| instance.cancel(&wanted));
+        // 先看托出去的，再看这边实例上等着的：搬也是这个方向（[`super::Board::listen_here`]），正在搬的不会两边都错过
+        let mut count = self.stop_listening(&|who| who.is_wanted(&wanted), CANCELLED);
+        count += self.instance.get().map_or(0, |instance| instance.cancel(&wanted));
         for side in [READ, WRITE] {
-            let mut queue = loop {
-                // 同步打开的，等着的那条线程拿着锁：叫它自己放手
-                let blocked = cancel_blocked(&|b: &Entry| b.end == self.id && wanted(b.iosb, b.thread));
-                if blocked > 0 {
-                    return count + blocked;
-                }
-                match self.queue(side).try_lock() {
-                    Ok(queue) => break queue,
-                    Err(TryLockError::Poisoned(queue)) => break queue.into_inner(),
-                    Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_micros(50)),
-                }
-            };
-            let all = std::mem::take(&mut *queue);
-            for waiting in all {
-                // 进去了一半的消息撤不掉，不然对面读到的就乱了
-                let stuck = side == WRITE && self.shape.message && waiting.done > 0;
-                if wanted(waiting.request.iosb, waiting.request.thread) && !stuck {
-                    waiting.request.finish(CANCELLED, 0);
-                    count += 1;
-                } else {
-                    queue.push_back(waiting);
-                }
+            let mut line = self.line(side);
+            let gone = self.take_out(&mut line, &|who| who.is_wanted(&wanted));
+            if !gone.is_empty() {
+                self.next(side, &line);
             }
+            count += gone.len() + self.end_flushes(&mut line, &|one| one.is_wanted(&wanted), CANCELLED);
+            gone.into_iter().for_each(|who| who.finish((CANCELLED, 0)));
         }
         count
     }
 
+    /// 把实例从别的进程搬过来、断开、关，都先拿着它，一件做完才轮到下一件（锁的次序见 [`super`]）
+    pub(super) fn moving(&self) -> Moving<'_> {
+        lock(&self.moving)
+    }
+    /// 有人正拿着搬家的锁
+    #[cfg(test)]
+    pub(super) fn is_moving(&self) -> bool {
+        self.moving.try_lock().is_err()
+    }
+    /// 托出去的这一个还等着没有
+    pub(super) fn is_entrusted(&self, far: &Far) -> bool {
+        lock(&self.far).iter().any(|(_, one)| std::ptr::eq(&**one, far))
+    }
+    /// 记下托实例所在的进程等的一个
+    pub(super) fn listen_far(&self, who: Who, far: Arc<Far>) {
+        lock(&self.far).push((who, far));
+    }
+    /// 把托出去的那个拿回来：等到了，或者那边没了。已经撤了的是 None
+    pub(super) fn heard(&self, far: &Far) -> Option<Who> {
+        let mut all = lock(&self.far);
+        let at = all.iter().position(|(_, one)| std::ptr::eq(&**one, far))?;
+        Some(all.swap_remove(at).0)
+    }
+    /// 托出去的，`wanted` 说是的不等了，照 `status` 收场。答几个。连接跟着断开，那边就知道了
+    pub(super) fn stop_listening(&self, wanted: &dyn Fn(&Who) -> bool, status: Status) -> usize {
+        let gone: Vec<_> = {
+            let mut all = lock(&self.far);
+            let (gone, kept) = std::mem::take(&mut *all).into_iter().partition(|(who, _)| wanted(who));
+            *all = kept;
+            gone
+        };
+        let count = gone.len();
+        gone.into_iter().for_each(|(who, _)| who.finish((status, 0)));
+        count
+    }
+
+    /// 等对面读完的，`wanted` 说是的照 `status` 收场，答几个
+    fn end_flushes(&self, line: &mut Line, wanted: &dyn Fn(&Sleeper) -> bool, status: Status) -> usize {
+        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut line.flushes).into_iter().partition(|one| wanted(one));
+        line.flushes = kept;
+        if !gone.is_empty() {
+            self.set_low(self.usual_low(line));
+        }
+        gone.iter().for_each(|one| one.tell((status, 0)));
+        gone.len()
+    }
+
+    /// 一队里排着的、等对面读完的都这样收场
+    fn end_line(&self, line: &mut Line, status: Status) {
+        for one in std::mem::take(&mut line.waiting) {
+            one.who.finish((status, 0));
+        }
+        self.end_flushes(line, &|_| true, status);
+    }
+
     /// 挂着的都这样收场
     fn end_all(&self, status: Status) {
+        self.stop_listening(&|_| true, status);
         for side in [READ, WRITE] {
-            // 同步打开的，等着的那条线程自己会看到（对面没了、这一端断开了），不等它的锁
-            let mut queue = match self.queue(side).try_lock() {
-                Ok(queue) => queue,
-                Err(TryLockError::Poisoned(queue)) => queue.into_inner(),
-                Err(TryLockError::WouldBlock) if cancel_blocked(&|b: &Entry| b.end == self.id) > 0 => continue,
-                Err(TryLockError::WouldBlock) => lock(self.queue(side)),
-            };
-            for waiting in std::mem::take(&mut *queue) {
-                waiting.request.finish(status, 0);
-            }
+            self.end_line(&mut self.line(side), status);
         }
     }
 
@@ -755,18 +989,20 @@ impl End {
         self.end_all(Status::PIPE_DISCONNECTED);
     }
 
-    /// 建实例的那一端断开：换上新的一头 `mine`（`dup2`，句柄、fd 都不变），挂着的都答 C00000B0
+    /// 建实例的那一端断开：挂着的都答 C00000B0，换上新的一头 `mine`（`dup2`，句柄、fd 都不变）。两把锁都拿着换：
+    /// 在这以前排进来的都收场了，以后进来的用的是新的。叫的人先说好断开了（[`End::connected`] 看得到）
     pub(super) fn replace(&self, mine: RawFd) -> Result<(), Status> {
-        self.end_all(Status::PIPE_DISCONNECTED);
-        let (_reads, _writes) = (lock(&self.reads), lock(&self.writes));
+        let (mut reads, mut writes) = (self.line(READ), self.line(WRITE));
+        self.end_line(&mut reads, Status::PIPE_DISCONNECTED);
+        self.end_line(&mut writes, Status::PIPE_DISCONNECTED);
         // 安全：两个都是打开的 fd；dup2 原地换掉，不另起号。dup2 出来的 fd 不带 FD_CLOEXEC，补上，
         // 不然之后起的子进程都拿着它，对面一直以为这边开着
-        let swapped = unsafe {
+        let swapped = self.taking(|| unsafe {
             let swapped = libc::dup2(mine, self.fd) >= 0;
             libc::fcntl(self.fd, libc::F_SETFD, libc::FD_CLOEXEC);
+            self.left.store(NONE, Ordering::Release);
             swapped
-        };
-        self.left.store(NONE, Ordering::Release);
+        });
         if swapped {
             Ok(())
         } else {
@@ -775,41 +1011,53 @@ impl End {
     }
 
     /// 实例在别的进程里、这边只拿着它那一头的：断开就是两个方向都关掉
-    pub fn hang_up(&self) -> Status {
+    pub(super) fn hang_up(&self) {
         // Mac 给的，别的 Mac 程序也拿着，不替它们关。安全：fd 是打开的
         if self.ours {
             unsafe { libc::shutdown(self.fd, libc::SHUT_RDWR) };
         }
         self.cut_off();
-        Status::SUCCESS
     }
 
-    /// 实例搬到这个进程来了（`instance` 断开着、还没再等），换上新的一头 `mine`
-    pub(super) fn settle(&self, instance: Arc<Instance>, mine: RawFd) -> Result<(), Status> {
-        if self.instance.set(instance).is_err() {
-            // 两条线程一起断开，另一条先搬好了
-            return Ok(());
-        }
+    /// 实例搬到这个进程来了（`instance` 断开着、还没再等），换上新的一头 `mine`。拿着搬家的锁、看过还没搬的才叫
+    pub(super) fn settle(&self, instance: Arc<Instance>, mine: RawFd) -> Result<&Arc<Instance>, Status> {
+        let instance = self.instance.get_or_init(|| instance);
         self.replace(mine)?;
         self.cut.store(false, Ordering::Release);
-        Ok(())
+        super::farewell(self);
+        Ok(instance)
     }
 
     /// 最后一个句柄关了，fd 就要关：挂着的都答 C000014B（Pipes/close_last）
     pub fn close(&self) {
-        engine::forget(self.id);
-        self.end_all(Status::PIPE_BROKEN);
+        {
+            // 引擎正把托出去等的搬过来的，等它搬完（几十微秒）：关了以后才换 fd，换掉的就是别人刚开的文件了。
+            // 收了场就没有托出去的，引擎再来也不搬了
+            let _moving = self.moving();
+            engine::forget(self.id);
+            self.end_all(Status::PIPE_BROKEN);
+        }
         match self.instance.get() {
             Some(instance) if self.lent.load(Ordering::Acquire) => instance.leave(),
             Some(instance) => instance.retire(),
-            None => {}
+            None if self.server => super::farewell(self),
+            None => {
+                if let Some(instance) = self.kept.upgrade() {
+                    instance.left_by(self);
+                }
+            }
         }
     }
 }
 
+/// 这条线程的 Windows 线程号；不是 Windows 线程的是 0
+fn this_thread() -> u64 {
+    base_nt::thread::Thread::current().map_or(0, |thread| thread.id())
+}
+
 /// 等过以后才知道对面没了的写，答 C000014B，不是 C00000B1（Pipes/other_closed_write 对 other_closed_write_now）
-fn after_waiting(status: Status, waited: bool) -> Status {
-    if waited && status == Status::PIPE_CLOSING {
+fn after_waiting(status: Status) -> Status {
+    if status == Status::PIPE_CLOSING {
         Status::PIPE_BROKEN
     } else {
         status
@@ -818,108 +1066,14 @@ fn after_waiting(status: Status, waited: bool) -> Status {
 
 impl Watched for End {
     fn changed(self: Arc<Self>, side: usize) {
-        let mut queue = lock(self.queue(side));
-        while let Some(first) = queue.front_mut() {
-            let Some((status, count)) = self.step(side, first) else {
-                self.watch(side);
-                return;
-            };
-            if let Some(done) = queue.pop_front() {
-                done.request.finish(after_waiting(status, true), count.into());
+        let mut line = self.line(side);
+        while let Some(Waiting { who: Who::Later(_), piece }) = line.waiting.front_mut() {
+            let Some((status, count)) = self.step(side, piece) else { break };
+            if let Some(done) = line.waiting.pop_front() {
+                done.who.finish((after_waiting(status), count));
             }
         }
+        self.next(side, &line);
     }
     fn timed_out(self: Arc<Self>, _number: u64) {}
-}
-
-/// 在自己的线程上等着的同步读写：谁、等在哪、怎么叫醒
-struct Entry {
-    number: u64,
-    end: u64,
-    iosb: u64,
-    thread: u64,
-    wake: Wake,
-    cancelled: Arc<AtomicBool>,
-}
-
-pub(super) enum Wake {
-    /// 等在 `poll` 里：给那条 Mac 线程发 SIGURG（`man pthread_kill`；默认不理的信号，处理函数什么也不做，只为了打断 `poll`）
-    Signal,
-    /// 等在实例的条件变量上
-    Instance(Weak<Instance>),
-}
-
-static BLOCKED: Mutex<Vec<(Entry, usize)>> = Mutex::new(Vec::new());
-
-/// 登记着的期间能被撤（[`cancel_blocked`]）
-pub(super) struct Blocked {
-    number: u64,
-    cancelled: Arc<AtomicBool>,
-}
-
-impl Blocked {
-    pub(super) fn here(end: u64, iosb: u64, thread: u64, wake: Wake) -> Blocked {
-        static ONCE: Once = Once::new();
-        extern "C" fn nothing(_: libc::c_int) {}
-        // 安全：处理函数什么也不碰；不带 SA_RESTART，被打断的 poll 要回来看是不是撤了
-        ONCE.call_once(|| unsafe {
-            let mut ours: libc::sigaction = std::mem::zeroed();
-            ours.sa_sigaction = nothing as extern "C" fn(libc::c_int) as usize;
-            ours.sa_flags = libc::SA_ONSTACK;
-            libc::sigaction(libc::SIGURG, &ours, std::ptr::null_mut());
-        });
-        let (number, cancelled) = (engine::next_number(), Arc::new(AtomicBool::new(false)));
-        let entry = Entry { number, end, iosb, thread, wake, cancelled: cancelled.clone() };
-        // 安全：没有参数
-        let mac = unsafe { libc::pthread_self() } as usize;
-        lock(&BLOCKED).push((entry, mac));
-        Blocked { number, cancelled }
-    }
-    pub(super) fn cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Acquire)
-    }
-}
-
-impl Drop for Blocked {
-    fn drop(&mut self) {
-        lock(&BLOCKED).retain(|(entry, _)| entry.number != self.number);
-    }
-}
-
-/// 撤掉在自己线程上等着的（文档「CancelSynchronousIo」「CancelIoEx」）。等它们都看到了才回来：信号可能在它真的开始等以前就到了，
-/// 所以每毫秒再叫一次。只管叫的时候在等的，后来的不管。答几个
-fn cancel_blocked(wanted: &dyn Fn(&Entry) -> bool) -> usize {
-    let mut found: Option<Vec<u64>> = None;
-    loop {
-        let blocked = lock(&BLOCKED);
-        let numbers = found.get_or_insert_with(|| {
-            blocked.iter().filter(|(entry, _)| wanted(entry)).map(|(entry, _)| entry.number).collect()
-        });
-        let mut left = false;
-        for (entry, mac) in blocked.iter().filter(|(entry, _)| numbers.contains(&entry.number)) {
-            entry.cancelled.store(true, Ordering::Release);
-            left = true;
-            match &entry.wake {
-                // 安全：登记着的线程还在等，没结束（放手以前去掉登记，去掉要拿这把锁）
-                Wake::Signal => unsafe {
-                    libc::pthread_kill(*mac as libc::pthread_t, libc::SIGURG);
-                },
-                Wake::Instance(instance) => {
-                    if let Some(instance) = instance.upgrade() {
-                        instance.wake();
-                    }
-                }
-            }
-        }
-        if !left {
-            return numbers.len();
-        }
-        drop(blocked);
-        std::thread::sleep(Duration::from_millis(1));
-    }
-}
-
-/// 撤掉一条线程正等着的同步读写（文档「CancelSynchronousIo」）：`which` 是哪个 IO_STATUS_BLOCK，不给是哪个都行。答有没有
-pub fn cancel_synchronous(thread: u64, which: Option<u64>) -> bool {
-    cancel_blocked(&|b: &Entry| b.thread == thread && which.is_none_or(|at| at == b.iosb)) > 0
 }

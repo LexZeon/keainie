@@ -174,6 +174,18 @@ pub(crate) fn made(fd: std::os::fd::RawFd) {
 }
 
 impl State {
+    /// 文件夹里 `rest` 现在什么样。找不到的先问文件夹现在叫什么：刚搬走、还没跟过去的，照新地方再看一眼
+    fn look(&self, rest: &Path, name: Vec<u16>, flags: u32) -> Happened {
+        let one = look(&self.root.join(rest), name, flags);
+        if one.now.is_some() {
+            return one;
+        }
+        match self.place.first().and_then(|own| own.path()) {
+            Some(root) if root != self.root => look(&root.join(rest), one.name, flags),
+            _ => one,
+        }
+    }
+
     /// 攒着的交给 [`Watcher`]：界有了、列过了才交，界以前的扔掉
     fn sort_out(&mut self, started: Instant) {
         let (Some(cut), true, false) = (self.cut, self.listed, self.held.is_empty()) else { return };
@@ -225,7 +237,7 @@ impl Shared {
                         continue;
                     }
                     // 搬家以前的事也照现在的地方去看
-                    let one = look(&state.root.join(&rest), name, flags);
+                    let one = state.look(&rest, name, flags);
                     if next {
                         state.later.push((id, one));
                     } else {
@@ -421,6 +433,7 @@ fn look(path: &Path, name: Vec<u16>, flags: u32) -> Happened {
             id: m.ino(),
             size: m.size(),
             written: time(m.mtime(), m.mtime_nsec()),
+            accessed: time(m.atime(), m.atime_nsec()),
             created: created(&m),
             changed: time(m.ctime(), m.ctime_nsec()),
             mode: m.mode(),
@@ -618,20 +631,53 @@ mod tests {
         let all = 0x1f;
         let watch = Watch::start(root.clone(), (0, 1), all, false, 1 << 16).unwrap();
         let deep = Watch::start(root.clone(), (0, 2), 0x3, true, 1 << 16).unwrap();
+        // 每一步两个都等到再做下一步：晚看见的，改了名又删掉的 Mac 只说得出「没了」
         std::fs::write(root.join("a.txt"), "").unwrap();
         assert_eq!(until(&watch, &["1:a.txt"]), ["1:a.txt"]);
+        assert_eq!(until(&deep, &["1"]), ["1:a.txt"]);
         std::fs::write(root.join("a.txt"), "hello").unwrap();
         assert_eq!(until(&watch, &["3:a.txt"]), ["3:a.txt"]);
         std::fs::rename(root.join("a.txt"), root.join("b.txt")).unwrap();
         assert_eq!(until(&watch, &["4", "5"]), ["4:a.txt", "5:b.txt"]);
+        assert_eq!(until(&deep, &["4", "5"]), ["4:a.txt", "5:b.txt"]);
         std::fs::remove_file(root.join("b.txt")).unwrap();
         assert_eq!(until(&watch, &["2"]), ["2:b.txt"]);
+        assert_eq!(until(&deep, &["2"]), ["2:b.txt"]);
         std::fs::write(root.join("inner/c.txt"), "").unwrap();
-        assert_eq!(
-            until(&deep, &["1", "4", "5", "2", "1"]),
-            ["1:a.txt", "4:a.txt", "5:b.txt", "2:b.txt", "1:inner\\c.txt"]
-        );
+        assert_eq!(until(&deep, &["1"]), ["1:inner\\c.txt"]);
         drop((watch, deep));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 只盯建立时间、只盯看过的时间（tools/nt-answers/firefox/watchtime.c）：真的设一回，要那一种的听得到，要另一种的听不到
+    #[test]
+    fn a_real_folder_tells_which_time_was_set() {
+        let root = std::env::temp_dir().join(format!("keainie-watch-times-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        std::fs::write(root.join("a.txt"), "x").unwrap();
+        let start = |id, filter| Watch::start(root.clone(), (1, id), filter, false, 1 << 16).unwrap();
+        let (creation, access) = (start(1, base_nt::notify::CREATION), start(2, base_nt::notify::LAST_ACCESS));
+        let file = std::fs::File::options().write(true).open(root.join("a.txt")).unwrap();
+        // 照底座设的时间设：光改看过的时间 Mac 不出声（量过），底座记的那一份在扩展属性里，改它才出声
+        let set = |created: Option<i64>, accessed: Option<i64>| {
+            let how = base_nt::file::SetBasic { times: [created, accessed, None, None], ..Default::default() };
+            crate::winmeta::set(std::os::fd::AsRawFd::as_raw_fd(&file), &how, &mut [None; 4], None).unwrap();
+        };
+        const DAY: i64 = 864_000_000_000;
+        // 头一回见到，不知道改了哪一样：两边都说
+        set(None, Some(150_000 * DAY));
+        assert_eq!(
+            (until(&creation, &["3"]), until(&access, &["3"])),
+            (vec!["3:a.txt".into()], vec!["3:a.txt".into()])
+        );
+        set(None, Some(150_001 * DAY));
+        assert_eq!(until(&access, &["3"]), ["3:a.txt"]);
+        set(Some(150_002 * DAY), None);
+        assert_eq!(until(&creation, &["3"]), ["3:a.txt"]);
+        assert!(!access.shared.lock().watcher.is_ready() && !creation.shared.lock().watcher.is_ready());
+        drop((creation, access));
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -804,6 +850,27 @@ mod tests {
         folder.delete("out/old");
         assert_eq!(until(&watch, &["2", "1", "3"]), ["2:old", "1:new", "3:new"]);
         assert_eq!(rest(&watch), Vec::<String>::new());
+    }
+
+    /// 搬了家、还没跟过去的时候才听到搬以前的事：文件还在，不能说成删了又建（Window/watch_moved）
+    #[test]
+    fn late_news_after_a_move_is_not_a_removal() {
+        unsafe extern "C" fn busy(_: *mut c_void) {
+            std::thread::sleep(Duration::from_millis(400));
+        }
+        let folder = Folder::new("late");
+        folder.write("in/kept");
+        let watch = folder.watch("in");
+        assert_eq!(rest(&watch), Vec::<String>::new());
+        streams::on_queue(busy, 0);
+        folder.rename("in", "out");
+        let stream = watch.shared.lock().stream;
+        watch.shared.heard(stream, vec![Said::Name("kept".into(), CREATED, u64::MAX)]);
+        assert_eq!(rest_now(&watch), Vec::<String>::new());
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(rest(&watch), Vec::<String>::new());
+        folder.delete("out/kept");
+        assert_eq!(until(&watch, &["2"]), ["2:kept"], "真删了照样报");
     }
 
     /// 换流的时候两条都在说：旧的说过的不再说一遍，旧的没赶上说的由新的补

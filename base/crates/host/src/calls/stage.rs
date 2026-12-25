@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! 不开 Mac 窗口时（`KEAINIE_BASE_HEADLESS`）照样看得见、点得到：环境变量 `KEAINIE_BASE_STAGE` 给一个文件夹，底座盯着里面的
-//! `in`，多一行做一行，结果一行行写进 `out`。给自动试软件用：好几个程序能同时试，不抢屏幕、不抢键盘鼠标。命令：
+//! `in`，多一行做一行（整份重写、删掉再建、换成另一份的从头做，内容一样也算），结果一行行写进 `out`。给自动试软件用：
+//! 好几个程序能同时试，不抢屏幕、不抢键盘鼠标。命令：
 //! - `windows`：顶层窗口按 Z 序从上往下，一行一个：`window <句柄> <左> <上> <宽> <高> <看得见吗> <类名> <标题>`；`tree`：连子窗口一起，缩进
 //! - `shot <文件>`：看得见的顶层窗口照位置、照 Z 序叠成一张屏幕，存成 24 位 BMP；文件名里的 `%p` 换成进程号
 //! - `say <随便什么字>`：直接送字，和程序用 SendInput 的 KEYEVENTF_UNICODE 送的一样，中文、表情都行
@@ -84,38 +85,152 @@ fn give(out: &mut impl Write, line: &str, answer: &str) -> std::io::Result<()> {
 pub(crate) fn start(answer: impl Fn(&str) -> Option<String> + Send + 'static) {
     let Some(folder) = std::env::var_os("KEAINIE_BASE_STAGE").filter(|_| on()) else { return };
     let folder = std::path::PathBuf::from(folder);
-    // 读不出来的答 None：当成空的话，下一轮会从头再做一遍
-    let read = |folder: &std::path::Path| {
-        std::fs::read(folder.join("in")).ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-    };
-    // 子进程用的是同一个文件夹：它起来以前的命令不是给它的
-    let before = if crate::child::is_child() { read(&folder) } else { None };
-    let mut done = before.map_or(0, |text| text.matches('\n').count());
+    let mut commands = Commands::new(folder.join("in"), crate::child::is_child());
+    // 每看一次都先歇一下，读不出来的也歇：不歇的话每个带着台子的进程白占大半个核，拿它量的快慢、处理器占用都不准
     let _ = std::thread::Builder::new().name("keainie-stage".into()).spawn(move || loop {
-        done = round(
-            || read(&folder),
-            done,
-            |line| {
-                let Some(answer) = answer(line) else { return };
-                let out = std::fs::OpenOptions::new().append(true).create(true).open(folder.join("out"));
-                if let Ok(mut out) = out {
-                    let _ = give(&mut out, line, &answer);
-                }
-            },
-        );
+        std::thread::sleep(LOOK_EVERY);
+        for line in commands.more() {
+            let Some(answer) = answer(&line) else { continue };
+            let out = std::fs::OpenOptions::new().append(true).create(true).open(folder.join("out"));
+            if let Ok(mut out) = out {
+                let _ = give(&mut out, &line, &answer);
+            }
+        }
     });
 }
 
-/// 看一眼 `in`：`read` 读它（读不出来答 None），前面 `done` 行做过了；答做到第几行。先歇一下再看，读不出来的也歇：
-/// 不歇的话每个带着台子的进程白占大半个核，拿它量的快慢、处理器占用都不准
-fn round(read: impl FnOnce() -> Option<String>, done: usize, mut one: impl FnMut(&str)) -> usize {
-    std::thread::sleep(LOOK_EVERY);
-    // 清空了重写的从头做
-    let Some(text) = read() else { return done };
-    // 最后一行没写完的（没有换行）等写完
-    let whole = &text[..text.rfind('\n').map_or(0, |at| at + 1)];
-    whole.lines().skip(done).for_each(&mut one);
-    whole.lines().count()
+/// 命令文件
+struct Commands {
+    path: std::path::PathBuf,
+    /// 正盯着的那一份；还没有、没了的是 None
+    watched: Option<Watched>,
+    script: Script,
+}
+
+impl Commands {
+    /// `late`：这一刻以前写的不做。子进程用的是同一个文件夹，它起来以前的命令不是给它的
+    fn new(path: std::path::PathBuf, late: bool) -> Commands {
+        let mut commands = Commands { path, watched: None, script: Script::default() };
+        if late {
+            commands.more();
+        }
+        commands
+    }
+
+    /// 又多了哪几行；重写了的、删掉再建的、换成另一份的从头算
+    fn more(&mut self) -> Vec<String> {
+        if self.watched.is_none() {
+            self.script = Script::default();
+            self.watched = Watched::open(&self.path).ok();
+        }
+        let Some(watched) = &mut self.watched else { return Vec::new() };
+        let before = watched.since();
+        let text = watched.read();
+        // 读的时候又有人动了：读到的说不清是哪一刻的，这一趟不算
+        let during = watched.since();
+        if before.rewritten || during.rewritten {
+            self.script = Script::default();
+        }
+        if before.gone || during.gone {
+            self.watched = None;
+        }
+        match text {
+            Ok(text) if !before.gone && during == Since::default() => self.script.fresh(text),
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// 盯着一份文件：内核说它怎么变过。整份重写的（`>`、cp、程序打开来写）先截成 0 字节，和接着往后写的（`>>`）最后留下的样子
+/// 可以一模一样，只有这样分得出来
+struct Watched {
+    file: std::fs::File,
+    queue: std::os::fd::OwnedFd,
+}
+
+/// 从上一次问以后（[`Watched::since`]）
+#[derive(Default, PartialEq, Eq, Debug)]
+struct Since {
+    /// 截短过，或者只改了时刻（touch）
+    rewritten: bool,
+    /// 这个名字已经不是它了：删了、改了名、换成了另一份
+    gone: bool,
+    written: bool,
+}
+
+impl Watched {
+    fn open(path: &std::path::Path) -> std::io::Result<Watched> {
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+        let file = std::fs::File::open(path)?;
+        // 安全：要一个新的 kqueue，失败答 -1
+        let queue = unsafe { libc::kqueue() };
+        if queue < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // 安全：刚拿到的，没有别人用
+        let queue = unsafe { OwnedFd::from_raw_fd(queue) };
+        // man kqueue 的 EVFILT_VNODE：截短、改时刻是 NOTE_ATTRIB，写是 NOTE_WRITE、NOTE_EXTEND；EV_CLEAR 的说过就清
+        let watch = libc::kevent {
+            ident: file.as_raw_fd() as usize,
+            filter: libc::EVFILT_VNODE,
+            flags: libc::EV_ADD | libc::EV_CLEAR,
+            fflags: libc::NOTE_ATTRIB | libc::NOTE_WRITE | libc::NOTE_EXTEND | libc::NOTE_DELETE | libc::NOTE_RENAME,
+            data: 0,
+            udata: std::ptr::null_mut(),
+        };
+        // 安全：只交一个改动、不收事件
+        match unsafe { libc::kevent(queue.as_raw_fd(), &watch, 1, std::ptr::null_mut(), 0, std::ptr::null()) } {
+            0 => Ok(Watched { file, queue }),
+            _ => Err(std::io::Error::last_os_error()),
+        }
+    }
+
+    /// 从上一次问以后它怎么变过，不等
+    fn since(&self) -> Since {
+        use std::os::fd::AsRawFd;
+        let now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        // 安全：只往自己栈上的一个事件里收
+        let mut event: libc::kevent = unsafe { std::mem::zeroed() };
+        // 安全：同上，没有的马上回来
+        let count = unsafe { libc::kevent(self.queue.as_raw_fd(), std::ptr::null(), 0, &mut event, 1, &now) };
+        let flags = if count == 1 { event.fflags } else { 0 };
+        Since {
+            rewritten: flags & libc::NOTE_ATTRIB != 0,
+            gone: flags & (libc::NOTE_DELETE | libc::NOTE_RENAME) != 0,
+            written: flags & (libc::NOTE_WRITE | libc::NOTE_EXTEND) != 0,
+        }
+    }
+
+    /// 现在的整份
+    fn read(&mut self) -> std::io::Result<Vec<u8>> {
+        use std::io::{Read, Seek};
+        let mut text = Vec::new();
+        self.file.rewind()?;
+        self.file.read_to_end(&mut text)?;
+        Ok(text)
+    }
+}
+
+/// 一份命令文件做到哪里了
+#[derive(Default)]
+struct Script {
+    /// 上一回读到的整份
+    text: Vec<u8>,
+    /// 做完的到哪个字节
+    done: usize,
+}
+
+impl Script {
+    /// 又读到一份：还没做的整行。接着上一回往后写的只做新的，开头变了的从头做。最后一行没有换行的等写完
+    fn fresh(&mut self, text: Vec<u8>) -> Vec<String> {
+        if !text.starts_with(&self.text) {
+            self.done = 0;
+        }
+        let end = text.iter().rposition(|&b| b == b'\n').map_or(0, |at| at + 1);
+        let lines = String::from_utf8_lossy(&text[self.done..end]).lines().map(str::to_owned).collect();
+        *self = Script { text, done: end };
+        lines
+    }
 }
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
@@ -262,17 +377,70 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_look_rests_and_does_only_the_new_whole_lines() {
-        let started = std::time::Instant::now();
-        let mut did = Vec::new();
-        let mut look =
-            |text: Option<&str>, done| round(|| text.map(Into::into), done, |line| did.push(line.to_owned()));
-        assert_eq!(look(Some("a\nb\nc"), 0), 2, "没写完的一行等写完");
-        assert_eq!(look(None, 2), 2, "读不出来不算清空");
-        assert_eq!(look(Some("a\nb\ncd\n"), 2), 3);
-        assert_eq!(look(Some(""), 3), 0, "清空了从头做");
-        assert_eq!(did, ["a", "b", "cd"]);
-        assert!(started.elapsed() >= 4 * LOOK_EVERY, "每看一次都歇，读不出来的也歇");
+    fn script_reads_on_or_starts_over() {
+        let mut s = Script::default();
+        let mut read = |text: &str| s.fresh(text.into()).join("|");
+        assert_eq!(read(""), "");
+        assert_eq!(read("a\nb\n"), "a|b");
+        assert_eq!(read("a\nb\n"), "");
+        // 接着往后写，最后一行分两次写完
+        assert_eq!(read("a\nb\nc"), "");
+        assert_eq!(read("a\nb\nc"), "");
+        assert_eq!(read("a\nb\ncd\n"), "cd");
+        // 开头变了
+        assert_eq!(read("x\ny\nz\n"), "x|y|z");
+        // 半个汉字
+        let half = "x\ny\nz\n中\n".as_bytes();
+        assert!(s.fresh(half[..8].to_vec()).is_empty());
+        assert_eq!(s.fresh(half.to_vec()), ["中"]);
+    }
+
+    /// 重写的内容正好以旧的整份开头、一字不差，删掉马上再建，换成另一份：都从头做；接着写的只做新的
+    #[test]
+    fn a_rewritten_file_is_read_from_the_start() {
+        use std::fs::{remove_file, rename, write, OpenOptions};
+        let path = std::env::temp_dir().join(format!("keainie-stage-{}", std::process::id()));
+        let _ = remove_file(&path);
+        let mut commands = Commands::new(path.clone(), false);
+        assert!(commands.more().is_empty());
+        write(&path, "a\n").unwrap();
+        assert_eq!(commands.more(), ["a"]);
+        assert!(commands.more().is_empty());
+        write(&path, "a\nb\n").unwrap();
+        assert_eq!(commands.more(), ["a", "b"]);
+        let mut end = OpenOptions::new().append(true).open(&path).unwrap();
+        end.write_all(b"c\n").unwrap();
+        assert_eq!(commands.more(), ["c"]);
+        write(&path, "a\nb\nc\n").unwrap();
+        assert_eq!(commands.more(), ["a", "b", "c"]);
+        remove_file(&path).unwrap();
+        write(&path, "a\nb\nc\nd\n").unwrap();
+        // 头一趟知道旧的那份没了，下一趟读新的
+        assert!(commands.more().is_empty());
+        assert_eq!(commands.more(), ["a", "b", "c", "d"]);
+        let other = path.with_extension("new");
+        write(&other, "a\nb\nc\nd\ne\n").unwrap();
+        rename(&other, &path).unwrap();
+        assert!(commands.more().is_empty());
+        assert_eq!(commands.more(), ["a", "b", "c", "d", "e"]);
+        remove_file(&path).unwrap();
+        assert!(commands.more().is_empty() && commands.more().is_empty());
+    }
+
+    /// 子进程起来以前的命令不是给它的，以后接着写的、重写的才是
+    #[test]
+    fn a_child_skips_what_was_there_before_it() {
+        use std::fs::{remove_file, write, OpenOptions};
+        let path = std::env::temp_dir().join(format!("keainie-stage-child-{}", std::process::id()));
+        write(&path, "a\nb\nc").unwrap();
+        let mut commands = Commands::new(path.clone(), true);
+        assert!(commands.more().is_empty());
+        OpenOptions::new().append(true).open(&path).unwrap().write_all(b"d\ne\n").unwrap();
+        assert_eq!(commands.more(), ["cd", "e"]);
+        write(&path, "a\n").unwrap();
+        assert_eq!(commands.more(), ["a"]);
+        remove_file(&path).unwrap();
+        assert_eq!(Commands::new(path.clone(), true).more(), [""; 0]);
     }
 
     /// 记着分几次写的

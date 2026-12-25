@@ -5,6 +5,8 @@
 use super::*;
 use base_nt::cursor::Icons;
 use base_nt::menu::{self, Accel, Change, Item};
+use base_nt::menubar;
+use base_nt::menulook::{self, Mark};
 use base_nt::metrics::Rect;
 use base_nt::window::Windows;
 
@@ -20,11 +22,13 @@ const WM_INITMENUPOPUP: u32 = 0x0117;
 /// 文档「System Error Codes」：参数不对
 const ERROR_INVALID_PARAMETER: u32 = 87;
 
-/// 窗口的菜单栏（[`Calls::menu_bar`]，屏幕坐标）
+/// 窗口的菜单栏（[`Calls::menu_bar`]，屏幕坐标）；`texts` 是每项的字从项的左边多远写起，`look` 是整条的样子
 pub(super) struct MenuBar {
     pub menu: u64,
     pub bar: Rect,
     pub items: Vec<Rect>,
+    texts: Vec<i32>,
+    look: menubar::Look,
 }
 
 /// `NtUserThunkedMenuItemInfo` 的第四个参数（Wine 的 `include/ntuser.h`，0 起）
@@ -480,47 +484,91 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.icons.is_menu(menu).then_some(menu)
     }
 
-    /// 窗口的菜单栏摆在哪（屏幕坐标）：菜单栏（[`base_nt::window::menu_bar_rect`]）和每一项（[`menu::bar_items`]：写出来的字用
+    /// 菜单栏上每项的图多大：位图的大小，自己画的项、自己画的图是窗口答的，别的是 0
+    fn bar_pictures(&self, items: &[Item]) -> Vec<(i32, i32)> {
+        let picture = |item: &Item| match item.bitmap {
+            _ if item.asks_size() => item.measured.unwrap_or_default(),
+            0..=menu::HBMMENU_POPUP_MINIMIZE => (0, 0),
+            bitmap => self.bitmap_size(bitmap as u32).unwrap_or_default(),
+        };
+        items.iter().map(picture).collect()
+    }
+
+    /// 菜单栏多高（[`menubar::height`]），不算下面空着的那一行
+    pub(super) fn menu_bar_height(&self, menu: u64) -> i32 {
+        let Some(items) = self.icons.with_menu(menu, |m| m.items.clone()) else { return menubar::ROW };
+        // 只有带图的会比一行高：平常的菜单不用一张张去量
+        if items.iter().all(|item| item.bitmap == 0) {
+            return menubar::ROW;
+        }
+        let pictures = self.bar_pictures(&items);
+        menubar::height(
+            items.iter().zip(pictures).map(|(item, p)| menubar::cell(item, 0, p, 0, menubar::Look::default()).high),
+        )
+    }
+
+    /// 窗口的菜单栏摆在哪（屏幕坐标）：菜单栏（[`base_nt::window::menu_bar_rect`]）和每一项（[`menubar`]：写出来的字用
     /// 菜单的字量宽，两边各留字的平均宽）。窗口没挂菜单答 None。Mac 上没有 Segoe UI，字宽差一两个像素
     /// （真 Windows 的 `Window/menubar_items` 是 32、34、39，底座 33、35、39）
     pub(super) fn menu_bar(&self, hwnd: u64) -> Option<MenuBar> {
         let menu = self.window_menu(hwnd)?;
         let (style, ex_style, window) = self.windows.with(hwnd, |w| (w.style, w.ex_style, w.window))?;
-        let bar = base_nt::window::menu_bar_rect(style, ex_style, window);
         let chosen = crate::fonts::choose(&base_nt::params::menu_font())?;
         let items = self.icons.with_menu(menu, |m| m.items.clone())?;
-        let mut widths = items
-            .iter()
-            .map(|item| {
-                let (text, _, _) = menu::shown_text(item.text.as_deref().unwrap_or_default());
-                chosen.layout(&text, false).iter().map(|l| l.2).sum()
-            })
-            .collect::<Vec<i32>>();
+        let measure = |text: &[u16]| chosen.layout(text, false).iter().map(|l| l.2).sum::<i32>();
         // 两边各留字的平均宽：52 个大小写字母的总宽除以 26、加 1 再除以 2（微软知识库「How To Calculate Dialog Base Units with
         // Non-System-Based Font」的算法），不是 tmAveCharWidth
         let letters: Vec<u16> = (b'A'..=b'Z').chain(b'a'..=b'z').map(u16::from).collect();
-        let pad = (chosen.layout(&letters, false).iter().map(|l| l.2).sum::<i32>() / 26 + 1) / 2;
-        // 自己画的宽是答的加 14，高不看（真 Windows 的 `Window/ownmenu_bar_rects`）
-        for (width, item) in widths.iter_mut().zip(&items).filter(|(_, i)| i.kind & menu::MFT_OWNERDRAW != 0) {
-            *width = item.measured.unwrap_or_default().0 + 14 - 2 * pad;
-        }
-        let rects = menu::bar_items((bar.left, bar.top, bar.bottom), &widths, pad)
+        let pad = (measure(&letters) / 26 + 1) / 2;
+        let framed = items.iter().any(|item| menubar::button(item.bitmap).is_some()) && self.mdi_client(hwnd).is_some();
+        let look = menubar::Look { classic: items.iter().any(Item::is_owned), framed };
+        let cells: Vec<menubar::Cell> = items
+            .iter()
+            .zip(self.bar_pictures(&items))
+            .map(|(item, picture)| {
+                let (text, _, _) = menu::shown_text(item.text.as_deref().unwrap_or_default());
+                menubar::cell(item, measure(&text), picture, pad, look)
+            })
+            .collect();
+        let high = menubar::height(cells.iter().map(|cell| cell.high));
+        let bar = base_nt::window::menu_bar_rect(style, ex_style, window, high);
+        let rects = menubar::place((bar.left, bar.top, bar.right, bar.bottom), &items, &cells)
             .into_iter()
             .map(|(left, top, right, bottom)| Rect { left, top, right, bottom })
             .collect();
-        Some(MenuBar { menu, bar, items: rects })
+        Some(MenuBar { menu, bar, items: rects, texts: cells.iter().map(|cell| cell.text_left).collect(), look })
     }
 
-    /// 画窗口的菜单栏（DefWindowProc 的 WM_NCPAINT、SetMenu、DrawMenuBar）：菜单栏和下面空着的那一行涂 COLOR_MENUBAR，
+    /// 窗口的 MDI 客户区窗口（MDI 的框架窗口才有）
+    fn mdi_client(&self, hwnd: u64) -> Option<u32> {
+        let full = self.windows.full(hwnd)?;
+        let client = |&child: &u32| self.windows.with(u64::from(child), |w| w.mdi_client != 0) == Some(true);
+        self.windows.children(full).into_iter().find(client)
+    }
+
+    /// MDI 框架窗口里最大化了的那个子窗口
+    fn zoomed_child(&self, hwnd: u64) -> Option<u32> {
+        use base_nt::window::WS_MAXIMIZE;
+        let zoomed = |&child: &u32| self.windows.with(u64::from(child), |w| w.style & WS_MAXIMIZE != 0) == Some(true);
+        self.windows.children(self.mdi_client(hwnd)?).into_iter().find(zoomed)
+    }
+
+    /// 画窗口的菜单栏（DefWindowProc 的 WM_NCPAINT、SetMenu、DrawMenuBar）：新样式的底、选中的那项是 [`menubar::ground`]；
+    /// 有自己画的项、自己画的图的是旧样式，菜单栏和下面空着的那一行涂 COLOR_MENUBAR，选中的那项底是 COLOR_MENUHILIGHT、字是
+    /// COLOR_HIGHLIGHTTEXT（文档「GetSysColor」，真 Windows 的 `Window/barlook_*`）。
     /// 每项的字从左边留白处起、上下居中，用 COLOR_MENUTEXT（变灰的用 COLOR_GRAYTEXT），`&` 的那个字下面不画线
-    /// （文档「Keyboard Accelerators」：按 Alt 以前不显示，SPI_GETKEYBOARDCUES 默认关）。菜单开着时选中的那项底是 COLOR_MENUHILIGHT、
-    /// 字是 COLOR_HIGHLIGHTTEXT（平的菜单，文档「GetSysColor」的 COLOR_MENUHILIGHT）
+    /// （文档「Keyboard Accelerators」：按 Alt 以前不显示，SPI_GETKEYBOARDCUES 默认关）
     pub(super) fn draw_menu_bar(&self, hwnd: u32) {
+        // 程序自己答 WM_NCCALCSIZE 的还没量过
+        if let Some(menu) = self.window_menu(u64::from(hwnd)) {
+            self.measure_menu(hwnd, menu);
+        }
         self.draw_menu_items(hwnd, None);
     }
 
     /// 画菜单栏；`only` 是只画这几项（选中的换了），自己画的项告诉窗口是选中变了
     pub(super) fn draw_menu_items(&self, hwnd: u32, only: Option<&[usize]>) {
+        use base_nt::metrics::system_color;
         /// 文档「GetSysColor」
         const COLOR_MENUTEXT: i32 = 7;
         const COLOR_GRAYTEXT: i32 = 17;
@@ -531,6 +579,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let lf = base_nt::params::menu_font();
         let Some(chosen) = crate::fonts::choose(&lf) else { return };
         let height = chosen.sized().height();
+        let gray = |item: &Item| item.state & (menu::MF_GRAYED | menu::MF_DISABLED) != 0;
         let to_window = |r: &Rect| Rect {
             left: r.left - window.left,
             top: r.top - window.top,
@@ -539,64 +588,137 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         const COLOR_HIGHLIGHTTEXT: i32 = 14;
         const COLOR_MENUHILIGHT: i32 = 29;
-        let back = Rect { bottom: bar.bar.bottom + 1, ..bar.bar };
+        let classic = bar.look.classic;
+        let back = to_window(&Rect { bottom: bar.bar.bottom + 1, ..bar.bar });
         let lit = self.bar_hilite(hwnd);
-        let empty = base_nt::metrics::system_color(COLOR_MENUBAR);
+        // 一项的底：平常的、选中的
+        let (plain, hot) = match classic {
+            true => (system_color(COLOR_MENUBAR), system_color(COLOR_MENUHILIGHT)),
+            false => (menubar::BACK, menubar::LIT),
+        };
+        let ground = |r: Rect, lit: bool| {
+            let pieces = match classic {
+                true => vec![(0, 0, r.width(), r.height(), if lit { hot } else { plain })],
+                false => menubar::ground(r.width(), r.height(), lit),
+            };
+            pieces.into_iter().map(move |(x, y, w, h, color)| {
+                let (left, top) = (r.left + x, r.top + y);
+                (Rect { left, top, right: left + w, bottom: top + h }, color)
+            })
+        };
         let wanted = |i: usize| only.is_none_or(|only| only.contains(&i));
         let own = |item: &Item| item.kind & menu::MFT_OWNERDRAW != 0;
         let mut pieces = Vec::new();
-        match only {
-            None => pieces.push((to_window(&back), empty)),
-            Some(only) => {
-                let plain = only.iter().filter(|&&i| items.get(i).is_some_and(|item| !own(item)));
-                pieces.extend(plain.filter_map(|&i| bar.items.get(i)).map(|r| (to_window(r), empty)));
+        if only.is_none() {
+            pieces.push((back, if classic { plain } else { menubar::BELOW }));
+            pieces.extend(ground(Rect { bottom: back.bottom - 1, ..back }, false));
+        }
+        let color = |i: usize, item: &Item| {
+            system_color(match lit {
+                _ if gray(item) => COLOR_GRAYTEXT,
+                Some(lit) if lit == i && classic => COLOR_HIGHLIGHTTEXT,
+                _ => COLOR_MENUTEXT,
+            })
+        };
+        let shown = || items.iter().zip(&bar.items).map(|(item, r)| (item, to_window(r))).enumerate();
+        let mut texts = Vec::new();
+        let (mut pictures, mut icons, mut drawn) = (Vec::new(), Vec::new(), Vec::new());
+        for (i, (item, r)) in shown().filter(|&(i, _)| wanted(i)) {
+            let selected = lit == Some(i);
+            if own(item) {
+                let action = if only.is_some() { ownmenu::ODA_SELECT } else { ownmenu::ODA_DRAWENTIRE };
+                drawn.push(ownmenu::Drawn { item: item.clone(), origin: (0, 0), rect: r, selected, action });
+                continue;
+            }
+            if only.is_some() || selected {
+                pieces.extend(ground(r, selected));
+            }
+            let (text, _, _) = menu::shown_text(item.text.as_deref().unwrap_or_default());
+            if !text.is_empty() {
+                let at = (r.left + bar.texts[i], r.top + (r.height() - height) / 2);
+                texts.push((at, text, None, color(i, item)));
+            }
+            let middle = |high: i32| r.top + (r.height() - high) / 2;
+            match item.bitmap {
+                0 | 4 => {}
+                // 原点在项的左上角，矩形的左边又从窗口的左边算了一遍：真 Windows 就是这样给的（`Window/barpic_callback*`）
+                menu::HBMMENU_CALLBACK => {
+                    let (w, h) = item.measured.unwrap_or_default();
+                    let top = middle(h) - r.top;
+                    let rect = Rect { left: r.left, top, right: r.left + w, bottom: top + h };
+                    let (item, origin, action) = (item.clone(), (r.left, r.top), ownmenu::ODA_DRAWENTIRE);
+                    drawn.push(ownmenu::Drawn { item, origin, rect, selected, action });
+                }
+                menu::HBMMENU_SYSTEM => {
+                    let icon = self.windows.full(item.data).and_then(|window| self.small_icon(window));
+                    icons.extend(icon.map(|icon| (icon, (r.left + menubar::SIDE, middle(menubar::ICON)))));
+                }
+                bitmap @ 1..=menu::HBMMENU_POPUP_MINIMIZE => {
+                    let on = |x: i32, y: i32, w: i32, h: i32| {
+                        let (left, top) = (r.left + x, middle(menubar::ROW) + y);
+                        Rect { left, top, right: left + w, bottom: top + h }
+                    };
+                    let mark = menubar::button(bitmap);
+                    if let Some(mark) = mark.filter(|_| bar.look.framed) {
+                        pieces.extend(
+                            menubar::framed(mark).into_iter().map(|(x, y, w, h, color)| (on(x, y, w, h), color)),
+                        );
+                        continue;
+                    }
+                    let mark = mark.unwrap_or(match bitmap {
+                        menu::HBMMENU_POPUP_CLOSE => Mark::Close,
+                        menu::HBMMENU_POPUP_RESTORE => Mark::Restore,
+                        menu::HBMMENU_POPUP_MAXIMIZE => Mark::Maximize,
+                        _ => Mark::Minimize,
+                    });
+                    // 弹出菜单里的小图往左 5、往上 2（`Window/barpic_system_*`）
+                    let ink = if gray(item) || classic { color(i, item) } else { menulook::INK };
+                    let under = if selected { hot } else { plain };
+                    let shape = menulook::mark(mark, 0).into_iter();
+                    pieces.extend(
+                        shape.map(|(x, y, w, h, much)| (on(x - 5, y - 2, w, h), menulook::mix(under, ink, much))),
+                    );
+                }
+                bitmap => {
+                    let high = self.bitmap_size(bitmap as u32).map_or(0, |size| size.1);
+                    let at = (r.left + menubar::SIDE, middle(high));
+                    let (bitmap, gray) = (bitmap as u32, gray(item));
+                    pictures.push(track::Picture { at, bitmap, gray, classic: false, old_mark: false });
+                }
             }
         }
-        if let Some(r) = lit.filter(|&i| wanted(i) && !items.get(i).is_some_and(own)).and_then(|i| bar.items.get(i)) {
-            pieces.push((to_window(r), base_nt::metrics::system_color(COLOR_MENUHILIGHT)));
-        }
-        let texts: Vec<_> = items
-            .iter()
-            .zip(&bar.items)
-            .enumerate()
-            .filter(|(i, (item, _))| wanted(*i) && !own(item))
-            .map(|(i, (item, r))| {
-                let (text, _, _) = menu::shown_text(item.text.as_deref().unwrap_or_default());
-                let r = to_window(r);
-                let width: i32 = chosen.layout(&text, false).iter().map(|l| l.2).sum();
-                let color = if item.state & (menu::MF_GRAYED | menu::MF_DISABLED) != 0 {
-                    COLOR_GRAYTEXT
-                } else if lit == Some(i) {
-                    COLOR_HIGHLIGHTTEXT
-                } else {
-                    COLOR_MENUTEXT
-                };
-                let at = (r.left + (r.width() - width) / 2, r.top + (r.height() - height) / 2);
-                (at, text, None, base_nt::metrics::system_color(color))
-            })
-            .collect();
         self.draw_on_window(hwnd, &pieces, &texts, &lf);
-        let drawn: Vec<_> = items
-            .iter()
-            .zip(&bar.items)
-            .enumerate()
-            .filter(|(i, (item, _))| wanted(*i) && own(item))
-            .map(|(i, (item, r))| ownmenu::Drawn {
-                item: item.clone(),
-                rect: to_window(r),
-                selected: lit == Some(i),
-                action: if only.is_some() { ownmenu::ODA_SELECT } else { ownmenu::ODA_DRAWENTIRE },
-            })
-            .collect();
+        self.lay_pictures(hwnd, &pictures);
+        if !icons.is_empty() {
+            if let Some(hdc) = self.new_dc(hwnd, true, None, false) {
+                icons.into_iter().for_each(|(icon, at)| self.draw_small_icon(hdc, icon, at));
+                self.free_dc(u64::from(hdc));
+            }
+        }
         self.draw_own_items(hwnd, bar.menu, hwnd, true, &drawn);
     }
 
-    /// `NtUserDrawMenuBar(窗口)`（文档「DrawMenuBar」）：菜单改了以后重画菜单栏。窗口没挂菜单答 0
+    /// `NtUserDrawMenuBar(窗口)`（文档「DrawMenuBar」）：菜单改了以后重画菜单栏。带图的菜单栏高矮会变，所以和 SetMenu 一样照
+    /// SWP_FRAMECHANGED 重算边框，客户区跟着让（真 Windows 2025 的 `Window/barlate_*`：没变、没挂菜单的也这样），菜单栏由它发的 WM_NCPAINT 画。
+    /// 子窗口什么也不做，都答 1；窗口不在答 0、错误码 1400
     pub(super) fn draw_menu_bar_call(&self, a: &Arguments) -> Status {
-        let Some(full) = self.windows.full(a.get(0)) else { return Status(0) };
-        let Some(menu) = self.window_menu(u64::from(full)) else { return Status(0) };
-        self.measure_menu(full, menu);
-        self.draw_menu_bar(full);
+        use base_nt::window::*;
+        let Some(full) = self.windows.full(a.get(0)) else {
+            self.set_last_error(1400);
+            return Status(0);
+        };
+        if self.windows.with(u64::from(full), |w| w.style & WS_CHILD != 0) != Some(false) {
+            return Status(1);
+        }
+        if let Some(menu) = self.window_menu(u64::from(full)) {
+            // 借来的 user32 把最大化的 MDI 子窗口的几个小按钮加好以后来这里
+            let old = self.zoomed_child(a.get(0)).and_then(|child| self.icons.order_mdi_buttons(menu, child));
+            if let Some(bitmap) = old {
+                self.gdi_delete_object(&Arguments::over(&[bitmap]));
+            }
+        }
+        // 自己画的项由 WM_NCCALCSIZE 量
+        self.place(full, 0, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
         Status(1)
     }
 

@@ -135,6 +135,12 @@ enum Owned {
     Shared(Arc<crate::Mutant>),
 }
 
+/// 两份是不是表里的同一项。少见（交过来的和按名字开的混着用），不放进常走的那条路
+#[cold]
+fn same_record(one: &crate::Mutant, other: &crate::Mutant) -> bool {
+    one.in_table().is_some_and(|there| other.in_table() == Some(there))
+}
+
 impl std::fmt::Debug for Owned {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Owned")
@@ -148,10 +154,12 @@ impl Owned {
             Owned::Shared(mutant) => Some(Arc::clone(mutant)),
         }
     }
+    /// 记着的是不是它。共用的看表里是不是同一项：这个进程里可能有几份，拿的时候用一个句柄、放的时候用另一个
+    /// （tools/nt-answers/names.c 的 `twice_given`）
     fn is(&self, mutant: &crate::Mutant) -> bool {
         match self {
             Owned::Here(here) => std::ptr::eq(here.as_ptr(), mutant),
-            Owned::Shared(shared) => std::ptr::eq(Arc::as_ptr(shared), mutant),
+            Owned::Shared(shared) => std::ptr::eq(Arc::as_ptr(shared), mutant) || same_record(shared, mutant),
         }
     }
 }
@@ -481,6 +489,8 @@ impl Thread {
             mutant.abandon(self.id);
         }
         crate::power::forget(self.id);
+        // 排给它的调用也在算结束以前清掉：等到它结束的醒过来时，装着调用的预留已经放开了
+        self.apcs.close();
         let watching = std::mem::take(&mut *self.watching.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         for key in watching.iter().filter_map(std::sync::Weak::upgrade) {
             key.abandoned(self.id);
@@ -519,8 +529,12 @@ impl Thread {
     }
     /// 放完了一个互斥体：不记了
     pub(crate) fn disowns(&self, mutant: &crate::Mutant) {
-        // 拿出来的等放开了锁再丢：最后一个丢掉时要去改共用的表
-        let gone: Vec<Owned> = self.state().owned.extract_if(.., |owned| owned.is(mutant)).collect();
+        // 头一回拿才记（[`Thread::owns`]），所以最多一条。拿出来的等放开了锁再丢：最后一个丢掉时要去改共用的表
+        let gone = {
+            let mut state = self.state();
+            let at = state.owned.iter().rposition(|owned| owned.is(mutant));
+            at.map(|at| state.owned.remove(at))
+        };
         drop(gone);
     }
     /// 结束了没有，结束了的退出码

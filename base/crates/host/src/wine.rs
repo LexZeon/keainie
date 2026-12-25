@@ -440,11 +440,15 @@ pub const CALL_HWND_PARAM_GET_WINDOW_LONG_PTR_A: u32 = 11;
 pub const CALL_HWND_PARAM_GET_WINDOW_LONG_PTR_W: u32 = 12;
 /// 参数是 MONITOR_DEFAULTTO*，答显示器句柄（MonitorFromWindow，ADR 0280）
 pub const CALL_HWND_PARAM_MONITOR_FROM_WINDOW: u32 = 22;
+/// 这两个 Wine 没有，是 base/wine-patches/0012 加给 dwmapi 用的：参数是 MARGINS 的地址；要不要模糊背后
+pub const CALL_HWND_PARAM_SET_GLASS_MARGINS: u32 = 0x1000;
+pub const CALL_HWND_PARAM_SET_GLASS_BLUR: u32 = 0x1001;
 
 /// `NtUserGetThreadState` 的种类（`include/ntuser.h` 的 `USERTHREADSTATECLASS`，user32 的 GetFocus、GetActiveWindow 用前两个）
 pub const THREAD_STATE_FOCUS_WINDOW: u32 = 0;
 pub const THREAD_STATE_ACTIVE_WINDOW: u32 = 1;
 pub const THREAD_STATE_CAPTURE_WINDOW: u32 = 2;
+pub const THREAD_STATE_MESSAGE_TIME: u32 = 9;
 pub const THREAD_STATE_IS_FOREGROUND: u32 = 10;
 
 /// `NtUserCreateWindowEx` 的 17 个参数（`include/ntuser.h`、`dlls/user32/win.c` 怎么调，ADR 0230）：

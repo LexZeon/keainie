@@ -22,6 +22,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let new = Hotkey { window, thread: me, id: a.get(1) as u32, modifiers: a.get(2) as u32, vk: a.get(3) as u32 };
         let done = self.hotkeys.lock().unwrap_or_else(std::sync::PoisonError::into_inner).register(new);
+        if done.is_ok() {
+            // 登记了、还没取过消息的线程也收得到（[`Calls::hot_key`]）
+            self.with_own_queue(|_| ());
+            self.not_done(
+                "NtUserRegisterHotKey",
+                0,
+                Some("程序在后台时按的快捷键（收不到）、别的程序登记过的同一组键（真的答 1409）"),
+            );
+        }
         self.yes_or(done)
     }
 
@@ -77,9 +86,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             time: Self::tick_count(),
             pt: *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
         };
-        // 登记了、还没取过消息的线程也收得到
+        // 没有队列的是线程已经没了
         let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        queues.entry(hit.thread).or_default().post(message);
+        if let Some(queue) = queues.get_mut(&hit.thread) {
+            queue.post(message);
+        }
         drop(queues);
         self.notify_queues();
         true

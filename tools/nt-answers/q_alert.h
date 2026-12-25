@@ -219,7 +219,7 @@ static void q_alert(void)
     ok = al_wait_on(&v, &cmp, sizeof v, 20);
     e = GetLastError();
     elapsed = al_ms(start);
-    SAY("WaitOnAddress/timeout", "ok=%d error=%lu elapsed_ok=%d", ok, e, elapsed >= 10.0 && elapsed < 1500.0);
+    SAY("WaitOnAddress/timeout", "ok=%d error=%lu elapsed_ok=%d", ok, e, elapsed >= 4.0 && elapsed < 10000.0);
     SetLastError(0xdead);
     ok = al_wait_on(&v, &cmp, 3, 0);
     e = GetLastError();

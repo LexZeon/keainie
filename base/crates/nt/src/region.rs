@@ -32,6 +32,16 @@ pub struct Region {
 /// 一段横线：左含右不含
 type Span = (i32, i32);
 
+/// 左右、上下反了的换过来
+fn upright(r: Rect) -> Rect {
+    Rect {
+        left: r.left.min(r.right),
+        top: r.top.min(r.bottom),
+        right: r.left.max(r.right),
+        bottom: r.top.max(r.bottom),
+    }
+}
+
 impl Region {
     /// 空的
     pub fn empty() -> Region {
@@ -40,12 +50,7 @@ impl Region {
 
     /// 一个矩形（左右、上下反了的先换过来，文档「CreateRectRgn」）；没有面积的是空的
     pub fn rect(r: Rect) -> Region {
-        let r = Rect {
-            left: r.left.min(r.right),
-            top: r.top.min(r.bottom),
-            right: r.left.max(r.right),
-            bottom: r.top.max(r.bottom),
-        };
+        let r = upright(r);
         if is_empty(&r) {
             Region::empty()
         } else {
@@ -158,9 +163,9 @@ impl Region {
 
     /// 矩形（反了的先换过来）和区域有没有重叠
     pub fn touches(&self, r: Rect) -> bool {
-        let r = Region::rect(r);
-        let Some(r) = r.rects.first() else { return false };
-        self.rects.iter().any(|q| q.left < r.right && r.left < q.right && q.top < r.bottom && r.top < q.bottom)
+        let r = upright(r);
+        !is_empty(&r)
+            && self.rects.iter().any(|q| q.left < r.right && r.left < q.right && q.top < r.bottom && r.top < q.bottom)
     }
 
     /// 两个区域照合法合起来（`RGN_AND`……`RGN_COPY`；COPY 答自己的拷贝）。别的合法答 None
@@ -289,6 +294,29 @@ impl Region {
         Self::scan(polys.iter().map(|p| p.iter().map(|&(x, y)| (i64::from(x), i64::from(y)))), 1, winding, rows)
     }
 
+    /// 程序给顶点建的多边形区域（文档「CreatePolygonRgn」「CreatePolyPolygonRgn」）。真 Windows 2025 拿 28.4 定点算，坐标只留低 28 位：
+    /// 装不下的绕回来，2^31 - 1 就是 -1（`Window/hugepoly_*`）。绕回来以后还是高过 INT_MAX / 20 行的、斜边两头横着差得 28.4 装不下的答 None。
+    /// 斜边很高的照样一行一块，真 Windows 也是：1000 万行 160 MB、三百来毫秒，1 亿行 1.6 GB、三秒
+    pub fn of_polygons(polys: &[&[(i32, i32)]], winding: bool) -> Option<Region> {
+        const FAR: i32 = 1 << 27;
+        // 平常的：两头差不到这么远，绕不回来，也不会太高、太宽
+        let near = FAR / 4;
+        if polys.iter().all(|poly| poly.iter().all(|&(x, y)| x.max(y) < near && x.min(y) > -near)) {
+            return Some(Self::polygons(polys, winding));
+        }
+        let wrap = |v: i32| v << 4 >> 4;
+        let polys: Vec<Vec<(i32, i32)>> =
+            polys.iter().map(|poly| poly.iter().map(|&(x, y)| (wrap(x), wrap(y))).collect()).collect();
+        let rows = || polys.iter().flatten().map(|p| p.1);
+        let high = rows().max().unwrap_or(0) - rows().min().unwrap_or(0);
+        let too_wide = |(a, b): (&(i32, i32), &(i32, i32))| a.1 != b.1 && (a.0 - b.0).abs() >= FAR;
+        if high > i32::MAX / 20 || polys.iter().any(|poly| poly.iter().zip(poly.iter().cycle().skip(1)).any(too_wide)) {
+            return None;
+        }
+        let polys: Vec<&[(i32, i32)]> = polys.iter().map(Vec::as_slice).collect();
+        Some(Self::polygons(&polys, winding))
+    }
+
     /// 28.4 定点的多边形（[`crate::path`] 压平了的）：取样的规矩和 [`Region::polygons`] 一样，只算 [`rows`.0, `rows`.1) 那些行
     pub fn outline(polys: &[Vec<crate::path::Point>], winding: bool, rows: (i32, i32)) -> Region {
         // 点可能在半格上：乘 2 就都是整数
@@ -327,26 +355,35 @@ impl Region {
         let bottom = edges.iter().map(|e| up(e.1 .1)).max().unwrap_or(top).min(i64::from(rows.1));
         let (mut next, mut live): (usize, Vec<Edge>) = (0, Vec::new());
         let mut rects: Vec<Rect> = Vec::new();
+        // 上一条带到哪一行为止、横线
         let mut last: (i64, Vec<Span>) = (i64::MIN, Vec::new());
         let mut band_start = 0usize;
-        for row in top..bottom {
+        let mut cross: Vec<(i128, i128, i32)> = Vec::new();
+        let mut spans: Vec<Span> = Vec::new();
+        let mut row = top;
+        while row < bottom {
             let y = row * unit;
             while let Some(edge) = edges.get(next).filter(|e| e.0 .1 <= y) {
                 live.push(*edge);
                 next += 1;
             }
             live.retain(|e| y < e.1 .1);
+            // 碰得到的边全是竖的，到下一个顶点以前每行都一样，一次走完（很大的矩形当「不裁」用的，`Window/hugepath_rect_*`）
+            let below = if live.iter().all(|e| e.0 .0 == e.1 .0) {
+                let ends = live.iter().map(|e| up(e.1 .1));
+                ends.chain(edges.get(next).map(|e| up(e.0 .1))).min().unwrap_or(bottom).clamp(row + 1, bottom)
+            } else {
+                row + 1
+            };
             // 交点 x = (分子 / 分母)，分母是正的
-            let mut cross: Vec<(i128, i128, i32)> = live
-                .iter()
-                .map(|&((x0, y0), (x1, y1), dir)| {
-                    let [x0, y0, x1, y1, y] = [x0, y0, x1, y1, y].map(i128::from);
-                    (x0 * (y1 - y0) + (y - y0) * (x1 - x0), (y1 - y0) * i128::from(unit), dir)
-                })
-                .collect();
+            cross.clear();
+            cross.extend(live.iter().map(|&((x0, y0), (x1, y1), dir)| {
+                let [x0, y0, x1, y1, y] = [x0, y0, x1, y1, y].map(i128::from);
+                (x0 * (y1 - y0) + (y - y0) * (x1 - x0), (y1 - y0) * i128::from(unit), dir)
+            }));
             cross.sort_by(|a, b| (a.0 * b.1).cmp(&(b.0 * a.1)));
             let ceil = |(n, d, _): (i128, i128, i32)| -((-n).div_euclid(d));
-            let mut spans: Vec<Span> = Vec::new();
+            spans.clear();
             let mut push = |l: i128, r: i128| {
                 let [l, r] = [l, r].map(|v| v.clamp(i128::from(i32::MIN), i128::from(i32::MAX)) as i32);
                 if r <= l {
@@ -374,17 +411,19 @@ impl Region {
                     push(ceil(*from), ceil(*to));
                 }
             }
-            let y = clamp(row);
+            let (top, bottom) = (clamp(row), clamp(below));
             // 和上一行一样的接上去，不一样的另起一条带
-            if spans == last.1 && last.0 == row - 1 && !spans.is_empty() {
+            if spans == last.1 && last.0 == row && !spans.is_empty() {
                 for r in &mut rects[band_start..] {
-                    r.bottom = y + 1;
+                    r.bottom = bottom;
                 }
             } else {
                 band_start = rects.len();
-                rects.extend(spans.iter().map(|&(l, r)| Rect { left: l, top: y, right: r, bottom: y + 1 }));
+                rects.extend(spans.iter().map(|&(left, right)| Rect { left, top, right, bottom }));
             }
-            last = (row, spans);
+            last.0 = below;
+            std::mem::swap(&mut last.1, &mut spans);
+            row = below;
         }
         Region { rects }
     }
@@ -665,6 +704,13 @@ mod tests {
         assert_eq!(text(&part), "5,3,6,4;0,4,10,5;2,5,9,6;3,6,8,7", "只要中间几行的，那几行和整个的一样");
         // 顶点很远的（`Window/dibdraw_triangle_10000000`）：几行就几条带，不是两千万条
         const FAR: i32 = 10_000_000;
+        // 很大的矩形不一行行走；中间隔着一个的，两头接不起来
+        const HUGE: i32 = 1 << 26;
+        let huge = Region::polygons(&[&[(-HUGE, -HUGE), (HUGE, -HUGE), (HUGE, HUGE), (-HUGE, HUGE)]], false);
+        assert_eq!(huge, Region::rect(r(-HUGE, -HUGE, HUGE, HUGE)));
+        let square = |y: i32| [(0, y), (5, y), (5, y + 10), (0, y + 10)];
+        let two = Region::polygons(&[&square(0), &square(20), &square(30)], false);
+        assert_eq!(two.rects(), [r(0, 0, 5, 10), r(0, 20, 5, 40)]);
         let far = Region::polygons_in(&[&[(-FAR, -FAR), (FAR, -FAR), (0, FAR)]], false, (0, 50));
         assert_eq!(far.bounds(), r(-FAR / 2, 0, FAR / 2, 50));
         assert_eq!(far.rects().len(), 50);
@@ -730,5 +776,28 @@ mod tests {
         let picture: Vec<String> =
             (0..6).map(|y| (0..9).map(|x| if hole.frame(1, 1).contains(x, y) { '#' } else { '.' }).collect()).collect();
         assert_eq!(picture, ["#########", "#.#####.#", "#.#...#.#", "#.#...#.#", "#.#####.#", "#########"]);
+    }
+
+    /// 真 Windows 2025 的 `Window/hugepoly_*`：坐标只留低 28 位，太高的、斜边太宽的建不出来
+    #[test]
+    fn far_away_polygons_wrap_like_28_4() {
+        let made = |points: &[(i32, i32)]| Region::of_polygons(&[points], true).map(|r| r.bounds());
+        let rect = |left, top, right, bottom| Some(Rect { left, top, right, bottom });
+        let square = |n: i32| [(-n, -n), (n, -n), (n, n), (-n, n)];
+        let half = |n: i32| [(0, 0), (n, 0), (n, 10), (0, 10)];
+        let slope = |n: i32| [(-n, 0), (n, 0), (n, 20)];
+        assert_eq!(made(&square(30000)), rect(-30000, -30000, 30000, 30000));
+        assert_eq!(made(&square(0x333_3333)), rect(-0x333_3333, -0x333_3333, 0x333_3333, 0x333_3333));
+        for n in [0x333_3334, 0x3ff_fffe, 0x7ff_ffff, 0x800_0005] {
+            assert_eq!(made(&square(n)), None, "{n:#x}");
+        }
+        assert_eq!(made(&half(0x7ff_ffff)), rect(0, 0, 0x7ff_ffff, 10), "竖边再远也行");
+        assert_eq!(made(&half(0x800_0005)), rect(-0x7ff_fffb, 0, 0, 10));
+        assert_eq!(made(&slope(0x3ff_fffe)), rect(-0x3ff_fffe, 0, 0x3ff_fffe, 20));
+        assert_eq!(made(&slope(0x7ff_fffe)), None);
+        assert_eq!(made(&square(i32::MAX)), rect(-1, -1, 1, 1), "不会去扫四十亿行");
+        assert_eq!(made(&slope(0x1000_0005)), rect(-5, 0, 5, 19));
+        assert_eq!(made(&square(0x2000_0000)), rect(0, 0, 0, 0));
+        assert_eq!(made(&[]), rect(0, 0, 0, 0));
     }
 }

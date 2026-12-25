@@ -5,7 +5,7 @@ use crate::{Host, Status};
 use std::marker::PhantomData;
 
 pub(crate) struct Bare<P>(PhantomData<P>);
-impl<P: crate::process::Process> Host for Bare<P> {
+impl<P: crate::process::Process + Send + Sync + 'static> Host for Bare<P> {
     type File = NoFile;
     type Process = P;
     type Pages = NoPages;
@@ -84,7 +84,7 @@ impl crate::space::Pages for NoPages {
     fn reserve(&self, _: Option<u64>, _: u64) -> Option<u64> {
         match *self {}
     }
-    fn taken_until(&self, _: &std::ops::Range<u64>) -> Option<u64> {
+    fn taken(&self, _: &std::ops::Range<u64>) -> Option<std::ops::Range<u64>> {
         match *self {}
     }
     fn release(&self, _: u64, _: u64) {

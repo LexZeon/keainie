@@ -469,7 +469,7 @@ fn sysctl(name: &std::ffi::CStr) -> Option<u64> {
 }
 
 /// 一个 sysctl 字（man sysctl）；没有答 None
-pub(super) fn sysctl_text(name: &std::ffi::CStr) -> Option<String> {
+pub(crate) fn sysctl_text(name: &std::ffi::CStr) -> Option<String> {
     let mut bytes = [0u8; 256];
     let mut size = bytes.len();
     // 安全：给的是自己栈上的一段和它多大

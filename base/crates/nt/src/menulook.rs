@@ -135,6 +135,27 @@ pub fn gray_pixel(p: u32) -> u32 {
     let gray = (part(16) * 29 + part(8) * 150 + part(0) * 77 + 128) >> 8;
     (p & 0xff00_0000) | (gray * 0x1_0101)
 }
+/// 自己画的项带子菜单的，窗口画完以后系统再画的箭头（宽 `width`、高 `height` 的项）：项的左上角起，左、上、宽、高。矮得放不下
+/// 15 行的不画（真 Windows 的 `Window/menumark_arrow_*`）
+pub fn own_arrow(width: i32, height: i32) -> Vec<(i32, i32, i32, i32)> {
+    const BOX: i32 = 15;
+    if height < BOX {
+        return Vec::new();
+    }
+    let top = (height - BOX) / 2 + 3;
+    (0..7).map(|y: i32| (width - 11, top + y, 4 - (y - 3).abs(), 1)).collect()
+}
+
+/// 旧样式里变灰的勾选图（`Window/poplook_mark_old_gray_*`）：浅的点不画，深的画成一个颜色。答深不深
+pub fn dark_pixel(p: u32) -> bool {
+    p >> 24 != 0 && (p >> 16 & 0xff) + (p >> 8 & 0xff) + (p & 0xff) < 3 * 0x80
+}
+
+/// 旧样式里变灰的、没有 alpha 的图：不是白的点都画成一个颜色（`Window/poplook_ddb_old_gray_*`）
+pub fn is_not_white(p: u32) -> bool {
+    p & 0xff_ffff != 0xff_ffff
+}
+
 /// 变灰的图盖多浓（255 是全盖住）
 pub const GRAY_PICTURE: u8 = 102;
 
@@ -187,6 +208,15 @@ mod tests {
             let got = gray.map(|p| crate::blend::over(gray_pixel(p), back, GRAY_PICTURE, true) & 0xff);
             assert_eq!(got, want, "{back:x}");
         }
+        // `menumark_arrow_fill`、`_tall`、`_low`
+        let arrow = |h: i32| own_arrow(64, h).iter().map(|p| (p.0 - 42, p.1, p.2)).collect::<Vec<_>>();
+        assert_eq!(arrow(23), [(11, 7, 1), (11, 8, 2), (11, 9, 3), (11, 10, 4), (11, 11, 3), (11, 12, 2), (11, 13, 1)]);
+        assert_eq!((arrow(40)[0], arrow(15)[0], arrow(14).len()), ((11, 15, 1), (11, 3, 1), 0));
+        // `poplook_mark_old_gray_*`：黑、404040、808080、白、红、绿、黄、半透的黑，深的画
+        let marks =
+            [0xff00_0000, 0xff40_4040, 0xff80_8080, 0xffff_ffff, 0xffff_0000, 0xff00_ff00, 0xffff_ff00, 0x8000_0000];
+        assert_eq!(marks.map(dark_pixel), [true, true, false, false, true, true, false, true]);
+        assert_eq!([0xff, 0x80_8080, 0xffff_ff00, 0xffff_ffff].map(is_not_white), [true, true, true, false]);
         // 每个点和真 Windows 差得不多
         let rows: [(i32, i32, &[i32]); 5] = [
             (10, 11, &[0x37, 0xde, 0xf9, 0xf9, 0x8a, 0x44, 0xeb]),

@@ -13,6 +13,7 @@ use crate::memory::ProgramMemory;
 use base_nt::apc::Apc;
 use base_nt::completion::Completion;
 use base_nt::thread::Thread;
+use base_nt::traffic::{Way, TRAFFIC};
 use base_nt::{Event, Status};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -38,10 +39,21 @@ impl Waiting {
 
 impl Drop for Waiting {
     fn drop(&mut self) {
-        WAITING.fetch_sub(1, Ordering::AcqRel);
-        // 只剩一条线程在等的，重新判断还有没有人能触发
+        one_less();
+    }
+}
+
+/// 挂着的少了一个。一个都没有了，只剩一条线程在等的要重新判断还有没有人能触发；还有别的挂着时答案不变，不叫醒谁。
+/// 以前每做完一个都把所有睡着的叫起来：VS Code 的主进程开门那二十秒里白叫了七万七千次，占大半个核
+fn one_less() {
+    if was_last(&WAITING) {
         base_nt::wait::changed();
     }
+}
+
+/// 减一个，减的是不是最后一个
+fn was_last(waiting: &AtomicUsize) -> bool {
+    waiting.fetch_sub(1, Ordering::AcqRel) == 1
 }
 
 /// 一次请求做完以后要告诉谁
@@ -59,13 +71,16 @@ pub struct Request {
     pub signal: Option<Arc<Event>>,
     /// 提出它的线程（CancelIo 只撤自己的）
     pub thread: u64,
+    /// NtReadFile、NtWriteFile 提的：做完了把字节算进 [`base_nt::traffic`]；别的（控制码）不算
+    pub counts: Option<Way>,
     /// 已经答过 PENDING 了
     waiting: bool,
 }
 
 impl Request {
     pub fn new(iosb: u64, value: u64, completion: Arc<Completion>, signal: Arc<Event>) -> Request {
-        Request { iosb, event: None, apc: None, value, completion, signal: Some(signal), thread: 0, waiting: false }
+        let (event, apc, signal) = (None, None, Some(signal));
+        Request { iosb, event, apc, value, completion, signal, thread: 0, counts: None, waiting: false }
     }
 
     /// 要等：文件的句柄从现在起不算触发，答 PENDING
@@ -97,6 +112,9 @@ impl Request {
         if !self.waiting && status.0 >> 30 == 3 {
             return status;
         }
+        if let Some(way) = self.counts {
+            TRAFFIC.moved(way, information);
+        }
         let memory = ProgramMemory::new();
         // 状态最后写：别的线程只看它就知道做完了没有（文档「HasOverlappedIoCompleted」）
         memory.write(self.iosb + 8, &information.to_ne_bytes());
@@ -117,9 +135,7 @@ impl Request {
 impl Drop for Request {
     fn drop(&mut self) {
         if self.waiting {
-            WAITING.fetch_sub(1, Ordering::AcqRel);
-            // 只剩一条线程在等的，重新判断还有没有人能触发
-            base_nt::wait::changed();
+            one_less();
         }
     }
 }
@@ -128,6 +144,13 @@ impl Drop for Request {
 mod tests {
     use super::*;
     use base_nt::completion::{Packet, Port, FILE_SKIP_COMPLETION_PORT_ON_SUCCESS};
+
+    /// 还有别的挂着时，做完一个不去叫醒谁
+    #[test]
+    fn only_the_last_one_wakes_everyone() {
+        let waiting = AtomicUsize::new(3);
+        assert_eq!([(); 3].map(|()| was_last(&waiting)), [false, false, true]);
+    }
 
     struct Setup {
         iosb: Box<[u64; 2]>,
@@ -186,6 +209,28 @@ mod tests {
         let alone = Request::new(s.iosb.as_ptr() as u64, 9, Arc::new(Completion::default()), s.signal.clone());
         assert_eq!(alone.finish(Status::BUFFER_OVERFLOW, 4), Status::BUFFER_OVERFLOW);
         assert_eq!(s.iosb[1], 4);
+    }
+
+    /// NtReadFile、NtWriteFile 提的做完了才算字节（NtQueryInformationProcess/io_pipe_read_done）；控制码的、当场就错的不算
+    #[test]
+    fn bytes_count_when_the_request_is_done() {
+        let s = setup();
+        // 别的测试也可能在写，只看多了多少里头有没有这一笔：这么大的只有这里有
+        const MANY: u64 = 1 << 40;
+        let written = || TRAFFIC.counters()[4] / MANY;
+        let before = written();
+        s.request().finish(Status::SUCCESS, MANY);
+        let ask = || {
+            let mut request = s.request();
+            request.counts = Some(Way::Write);
+            request
+        };
+        ask().finish(Status::ACCESS_DENIED, MANY);
+        let mut request = ask();
+        request.wait();
+        assert_eq!(written(), before);
+        request.finish(Status::SUCCESS, MANY);
+        assert_eq!(written(), before + 1);
     }
 
     /// 等过的：文件自己不算触发了，做完才算；错误也写、也来包，不管「成功了不要包」

@@ -11,7 +11,8 @@
 //! - PM_NOREMOVE 取了也留着，再取还是它（`peek_keep`）。
 //!
 //! - 输入（按键、鼠标，ADR 0271，[`crate::input`]）另排一队，投递的都取不到了才取（文档「About Messages and Message Queues」：
-//!   先同步发来的、再投递的、再输入的），取走按键、鼠标按键时更新这条线程看到的键（GetKeyState）；WM_QUIT 在两队都取完以后。
+//!   先同步发来的、再投递的、再输入的），取走按键、鼠标按键时更新这条线程看到的键（GetKeyState）；WM_QUIT 在输入前面
+//!   （真 Windows 2025 的 `Window/tn_source_quit`）。
 //!
 //! - 计时器（ADR 0273，文档「SetTimer」「KillTimer」「WM_TIMER」）：不在队列里排，到点只记一笔（QS_TIMER），
 //!   别的都取不到了才在取的那一刻生成 WM_TIMER；不取就只有一条，取走以后下次从取走那一刻算起。
@@ -25,7 +26,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use crate::input::{Keys, VK_PACKET};
+use crate::input::{Keys, Origin, QS_KEY, QS_MOUSEBUTTON, QS_MOUSEMOVE, VK_PACKET};
 use crate::letter::Letter;
 use crate::window::WindowPos;
 
@@ -101,16 +102,6 @@ impl Event {
     fn is_front(&self) -> bool {
         matches!(self, Event::Activate { .. } | Event::Deactivate { .. })
     }
-
-    /// 是要窗口 `hwnd` 做的
-    fn is_for(&self, hwnd: u32) -> bool {
-        match self {
-            Event::Sent(letter) => letter.hwnd == hwnd,
-            Event::Place(pos) => pos.hwnd == u64::from(hwnd),
-            Event::Show { hwnd: h, .. } | Event::Reframe(h) => *h == hwnd,
-            _ => false,
-        }
-    }
 }
 
 /// 一个计时器（文档「SetTimer」）
@@ -137,6 +128,50 @@ impl Timer {
             time: now.tick,
             pt: now.pt,
         }
+    }
+}
+
+/// 取消息、等消息的时候看不看输入：没响应（文档「IsHungAppWindow」「SendMessageTimeoutW」）照这个算。真 Windows 2025 一样样问的
+/// （tools/ask-windows，问了四十几种；收在 `Window/thr_hung_*` 里的是常见的几种）
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Look {
+    /// 键盘、鼠标、原始输入里看得到一样：睡着等的不算没响应
+    some: bool,
+    /// 不挑窗口，键盘、鼠标都看：IsHungAppWindow 只认这个
+    all: bool,
+}
+
+impl Look {
+    /// 什么都看
+    pub const ALL: Look = Look { some: true, all: true };
+
+    /// MsgWaitForMultipleObjectsEx 等的种类
+    pub fn of_mask(mask: u32) -> Look {
+        const KEY_AND_MOUSE: u32 = QS_KEY | QS_MOUSEMOVE | QS_MOUSEBUTTON;
+        /// 文档「GetQueueStatus」
+        const QS_RAWINPUT: u32 = 0x0400;
+        Look { some: mask & (KEY_AND_MOUSE | QS_RAWINPUT) != 0, all: mask & KEY_AND_MOUSE == KEY_AND_MOUSE }
+    }
+
+    /// GetMessage、PeekMessage 的过滤条件：消息号范围碰得到按键的看得到键盘，碰得到鼠标消息的看得到鼠标
+    pub fn of_filter(filter: &Filter) -> Look {
+        // 消息循环平常就是这样取的，快一点
+        if (filter.first, filter.last, filter.kinds) == (0, 0, 0) {
+            return Look { some: true, all: filter.window == Window::Any };
+        }
+        let reaches = |first: u32, last: u32| {
+            (filter.first == 0 && filter.last == 0) || (filter.first <= last && first <= filter.last)
+        };
+        let mut mask = 0;
+        // WM_KEYFIRST 到 WM_KEYLAST，WM_MOUSEFIRST 到 WM_MOUSELAST
+        if reaches(0x0100, 0x0109) {
+            mask |= QS_KEY;
+        }
+        if reaches(0x0200, 0x020E) {
+            mask |= QS_MOUSEMOVE | QS_MOUSEBUTTON;
+        }
+        let look = Look::of_mask(if filter.kinds == 0 { mask } else { mask & filter.kinds });
+        Look { all: look.all && filter.window == Window::Any, ..look }
     }
 }
 
@@ -241,14 +276,44 @@ impl Filter {
     }
 }
 
+/// 几个窗口都要画时先画哪个，问窗口表（[`crate::window::Windows`]）
+pub trait PaintOrder {
+    /// `pending`（不止一个）里现在轮到哪个
+    fn first(&self, pending: &[u32]) -> Option<u32>;
+    /// `hwnd` 在不在 `parent` 里面（文档「IsChild」：隔几层都算）
+    fn within(&self, hwnd: u32, parent: u32) -> bool;
+}
+
+/// 没有窗口表的：先要画的在前
+impl PaintOrder for () {
+    fn first(&self, pending: &[u32]) -> Option<u32> {
+        pending.first().copied()
+    }
+    fn within(&self, _: u32, _: u32) -> bool {
+        false
+    }
+}
+
+/// 刚看过、轮到的是这个窗口，接着就取的：不用再排一遍
+pub struct Seen(pub u32);
+
+impl PaintOrder for Seen {
+    fn first(&self, _: &[u32]) -> Option<u32> {
+        Some(self.0)
+    }
+    fn within(&self, _: u32, _: u32) -> bool {
+        true
+    }
+}
+
 /// 一条线程的队列
 #[derive(Default, Debug)]
 pub struct Queue {
     posted: VecDeque<Message>,
     /// 按键、鼠标（[`Queue::post_input`]），带着分左右的那个键（真 Windows：SendInput 只给 VK_RSHIFT 时消息里扫描码是 0，
     /// 取走以后 GetKeyState 照样分得清左右，`Window/input_rshift_state`）
-    input: VecDeque<(Message, u8, bool)>,
-    /// 最后取走的那条是哪来的（GetCurrentInputMessageSource，[`Queue::source`]）
+    input: VecDeque<(Message, u8, Origin)>,
+    /// 最后取到的那条是哪来的（GetCurrentInputMessageSource，[`Queue::source`]）
     source: (u32, u32),
     /// 这条线程看到的键（GetKeyState、GetKeyboardState）：取走按键、鼠标按键消息时更新
     keys: Keys,
@@ -270,11 +335,14 @@ pub struct Queue {
     front_seen: bool,
     /// 正在做的别的线程发来的消息，后开始的在后（做的时候又取消息、又来一封）
     handling: Vec<Arc<Letter>>,
-    /// 要画的窗口（看得见、更新区域不是空的），先要画的在前
+    /// 要画的窗口（看得见、更新区域不是空的）；先画哪个取的时候才问（[`PaintOrder`]）
     paint: Vec<u32>,
-    /// 这条线程最近一次取消息（PeekMessage、GetMessage、MsgWaitForMultipleObjectsEx）的时刻，100 纳秒为单位：
-    /// 文档「IsHungAppWindow」5 秒没取过消息的算没响应（[`crate::session`]）
+    /// 这条线程最近一次取消息（PeekMessage、GetMessage、MsgWaitForMultipleObjectsEx）的时刻，100 纳秒为单位
     seen: u64,
+    /// 最近一次把输入都看了的时刻（[`Look::all`]）
+    seen_all: u64,
+    /// 正睡在 GetMessage、MsgWait 里等的是什么
+    asleep: Option<Look>,
     /// 这条线程的插入符（[`crate::caret`]）
     pub caret: crate::caret::Carets,
     /// 这条线程盯着的鼠标（TrackMouseEvent，[`crate::hover`]）
@@ -284,9 +352,19 @@ pub struct Queue {
 }
 
 impl Queue {
+    /// `at` 是建的那一刻：从这时候算起多久没取消息
+    pub fn new(at: u64) -> Queue {
+        Queue { seen: at, seen_all: at, ..Queue::default() }
+    }
+
     pub fn post(&mut self, message: Message) {
         self.changed |= posted_kind(&message);
         self.posted.push_back(message);
+    }
+
+    /// 排着几条投递的
+    pub fn posted_count(&self) -> usize {
+        self.posted.len()
     }
 
     /// 窗口 `hwnd` 要不要画：要的话没有别的消息时生成 WM_PAINT（[`Queue::take_marked`]）
@@ -301,17 +379,6 @@ impl Queue {
                 self.paint.remove(at);
             }
             _ => {}
-        }
-    }
-
-    /// 要画的窗口里，`hwnd` 排到 `later`（它的子孙）里最前面那个的前面：父窗口先画，子窗口后画在上面，不被父窗口盖掉
-    /// （子窗口先记上要画、父窗口后记上时，比如列表先自己要重画、再显示滚动条让父窗口跟着擦）
-    pub fn paint_before(&mut self, hwnd: u32, later: &[u32]) {
-        let Some(at) = self.paint.iter().position(|&h| h == hwnd) else { return };
-        let Some(first) = self.paint.iter().position(|h| later.contains(h)) else { return };
-        if first < at {
-            self.paint.remove(at);
-            self.paint.insert(first, hwnd);
         }
     }
 
@@ -336,27 +403,27 @@ impl Queue {
     /// 和队尾那条还没取的合并（真 Windows 2022、2025）：同一个窗口、同样按着的鼠标移动只留最后一次的坐标（`Window/input_two_moves`），
     /// 同一个窗口的滚轮把转的量加起来（往前、往后各一格合成一条 0：`input_wheel`，同方向两格合成 240：`input_wheel_twice`）
     pub fn post_input(&mut self, message: Message, key: u8) {
-        self.post_input_from(message, key, false);
+        self.post_input_from(message, key, Origin::Hardware);
     }
 
-    /// 同 [`Queue::post_input`]；`injected` 是程序送进来的（SendInput），不是真的键盘鼠标
-    pub fn post_input_from(&mut self, message: Message, key: u8, injected: bool) {
+    /// 同 [`Queue::post_input`]，谁送的；合并了的算后来那次的
+    pub fn post_input_from(&mut self, message: Message, key: u8, origin: Origin) {
         use crate::input::{WM_MOUSEMOVE, WM_MOUSEWHEEL};
         self.changed |= crate::input::kind(message.message);
-        if let Some((last, ..)) = self.input.back_mut() {
+        if let Some((last, _, from)) = self.input.back_mut() {
             let same = last.hwnd == message.hwnd && last.message == message.message;
             if same && message.message == WM_MOUSEMOVE && last.wparam == message.wparam {
-                *last = message;
+                (*last, *from) = (message, origin);
                 return;
             }
             if same && message.message == WM_MOUSEWHEEL && last.wparam & 0xFFFF == message.wparam & 0xFFFF {
                 let delta = (last.wparam >> 16) as u16 as i16 as i32 + (message.wparam >> 16) as u16 as i16 as i32;
                 let wparam = u64::from(delta.clamp(-32768, 32767) as i16 as u16) << 16 | message.wparam & 0xFFFF;
-                *last = Message { wparam, ..message };
+                (*last, *from) = (Message { wparam, ..message }, origin);
                 return;
             }
         }
-        self.input.push_back((message, key, injected));
+        self.input.push_back((message, key, origin));
     }
 
     /// 放一件系统给的事（[`Event`]）
@@ -379,6 +446,11 @@ impl Queue {
     /// 正在做的那一封（ReplyMessage、InSendMessageEx 说的就是它）
     pub fn current(&self) -> Option<&Arc<Letter>> {
         self.handling.last()
+    }
+
+    /// 还没轮到做的「前台换到别的线程去了」不用做了：前台又直接交了回来
+    pub fn stay_active(&mut self) {
+        self.events.retain(|event| !matches!(event, Event::Deactivate { .. }));
     }
 
     /// 这条线程要走了：没做的、做到一半的都没人答了
@@ -461,17 +533,63 @@ impl Queue {
         self.packet
     }
 
-    /// 时间走到 `now`（取消息、问队列状态之前调）：有计时器刚到点，记成新来的 QS_TIMER
-    /// 这条线程自己来取消息了（[`Queue::seen`]）
-    pub fn looked(&mut self, at: u64) {
+    /// 这条线程自己来取消息了、取到了：醒着
+    pub fn looked(&mut self, at: u64, look: Look) {
+        self.asleep = None;
         self.seen = self.seen.max(at);
+        if look.all {
+            self.seen_all = self.seen_all.max(at);
+        }
     }
 
-    /// 最近一次取消息的时刻（没取过是 0）
+    /// 没有可取的，要睡下去等了
+    pub fn sleep(&mut self, look: Look) {
+        self.asleep = Some(look);
+    }
+
+    /// 睡着等的时候来了要做的事、等到了：看得见输入的，忙从这时候算起；看不见的照旧从睡以前算
+    pub fn wake(&mut self, at: u64) {
+        let Some(look) = self.asleep.take() else { return };
+        if look.some {
+            self.seen = self.seen.max(at);
+        }
+        if look.all {
+            self.seen_all = self.seen_all.max(at);
+        }
+    }
+
+    /// 最近一次取消息的时刻
     pub fn seen(&self) -> u64 {
         self.seen
     }
 
+    /// 在问用户：结束会话的事（[`Event::EndSession`]）拿走了、又睡着等输入，是窗口过程开了对话框（文档「WM_QUERYENDSESSION」），等多久都不算
+    /// 没响应。还没拿走的不算在问：只睡在 MsgWait 里、不取消息的线程永远不来拿
+    pub fn asks_user(&self) -> bool {
+        let pending = self.events.iter().any(|event| matches!(event, Event::EndSession { .. }));
+        !pending && self.asleep.is_some_and(|look| look.some)
+    }
+
+    /// 到 `now` 多久没取消息了，SendMessageTimeout 照这个看它有没有响应：正睡着等输入的是 0（`Window/thr_hung_idle`），
+    /// 睡着只等投递的照样算（`thr_hung_waiting_posted`）
+    pub fn quiet(&self, now: u64) -> u64 {
+        if self.asleep.is_some_and(|look| look.some) {
+            0
+        } else {
+            now.saturating_sub(self.seen)
+        }
+    }
+
+    /// 同 [`Queue::quiet`]，IsHungAppWindow 用的：输入要都看
+    pub fn quiet_all(&self, now: u64) -> u64 {
+        if self.asleep.is_some_and(|look| look.all) {
+            0
+        } else {
+            now.saturating_sub(self.seen_all)
+        }
+    }
+
+    /// 时间走到 `now`（取消息、问队列状态之前调）：有计时器刚到点，记成新来的 QS_TIMER
     pub fn tick(&mut self, now: Now) {
         let before = self.timer_due();
         self.now = now;
@@ -524,7 +642,7 @@ impl Queue {
 
     /// 什么都没有、也没有事要做（消息循环空转的那一圈）：答 true，留下的痕迹和取空了一回一样——「新来的」清零，记下取过。
     /// 有任何一样都答 false、什么也不动，照平常的走
-    pub fn idle(&mut self, at: u64) -> bool {
+    pub fn idle(&mut self, at: u64, look: Look) -> bool {
         let nothing = self.posted.is_empty()
             && self.input.is_empty()
             && self.quit.is_none()
@@ -534,18 +652,19 @@ impl Queue {
             && self.chores_due().is_none();
         if nothing {
             self.changed &= QS_SENDMESSAGE;
-            self.looked(at);
+            self.looked(at, look);
         }
         nothing
     }
 
-    /// 照过滤条件取一条；`remove` 是 PM_REMOVE。先投递的、再输入的，都没有才是 WM_QUIT。没有可取的答 None。
+    /// 照过滤条件取一条；`remove` 是 PM_REMOVE。先投递的，再 WM_QUIT，再输入的（`Window/queue_quit`、`tn_source_quit`）。没有可取的答 None。
     /// 看过的那几种「新来的」清零（文档「GetQueueStatus」，[`Filter::looks_at`]）
     pub fn take(&mut self, filter: Filter, remove: bool) -> Option<Message> {
-        self.take_marked(filter, remove).map(|(message, _)| message)
+        self.take_marked(filter, remove, &()).map(|(message, _)| message)
     }
 
-    /// 最后取走的那条消息是哪种设备来的、谁送的（文档「INPUT_MESSAGE_SOURCE」）
+    /// 最后取到的那条消息是哪种设备来的、谁送的（文档「INPUT_MESSAGE_SOURCE」）。只看不取的也算；投递的、WM_TIMER 是 (0, 0)；
+    /// WM_PAINT、WM_QUIT 不改，还是上一条的（真 Windows 2025 的 `Window/tn_source_paint`、`tn_source_after`、`tn_source_peek`）
     pub fn source(&self) -> (u32, u32) {
         self.source
     }
@@ -565,38 +684,21 @@ impl Queue {
         });
     }
 
-    /// 和 [`Queue::take`] 一样，再答是不是从输入队列里取的（键盘鼠标；程序自己投递的鼠标消息不算，取的时候不做命中测试，ADR 0276）
-    pub fn take_marked(&mut self, filter: Filter, remove: bool) -> Option<(Message, bool)> {
+    /// 和 [`Queue::take`] 一样，再答是不是从输入队列里取的（键盘鼠标；程序自己投递的鼠标消息不算，取的时候不做命中测试，ADR 0276）。
+    /// 几个窗口都要画的，先画哪个问 `order`
+    pub fn take_marked(&mut self, filter: Filter, remove: bool, order: &impl PaintOrder) -> Option<(Message, bool)> {
         // 别的线程发来的还没做的，记号留着：取消息的人看过没有、放了锁再来取，中间刚到的这一封要是抹掉了，接着的
         // MsgWaitForMultipleObjects 不会醒，发的人一直等
         self.changed &= QS_SENDMESSAGE | !filter.looks_at();
         if filter.wants(QS_POSTMESSAGE) {
             if let Some(at) = self.posted.iter().position(|m| filter.takes(m)) {
+                self.source = (0, 0);
                 if remove {
                     self.typed = None;
-                    self.source = (0, 0);
                 }
                 let found = if remove { self.posted.remove(at) } else { self.posted.get(at).copied() };
                 return found.map(|m| (m, false));
             }
-        }
-        if let Some(at) =
-            self.input.iter().position(|(m, ..)| filter.takes(m) && filter.wants(crate::input::kind(m.message)))
-        {
-            let (mut taken, key, injected) = if remove { self.input.remove(at)? } else { *self.input.get(at)? };
-            if key == VK_PACKET {
-                let (packet, lparam) = crate::input::packet_of(taken.lparam);
-                self.packet = packet.or(self.packet);
-                taken.lparam = lparam;
-            }
-            if !remove {
-                return Some((taken, true));
-            }
-            self.source = crate::input::source(taken.message, injected);
-            crate::input::take(&mut self.keys, taken.message, key);
-            self.typed = (crate::input::kind(taken.message) == crate::input::QS_KEY)
-                .then_some((taken.message, taken.wparam as u8));
-            return Some((taken, true));
         }
         if filter.wants(QS_POSTMESSAGE) {
             if let Some(code) = self.quit {
@@ -608,12 +710,38 @@ impl Queue {
                 return Some((quit, false));
             }
         }
+        if let Some(at) =
+            self.input.iter().position(|(m, ..)| filter.takes(m) && filter.wants(crate::input::kind(m.message)))
+        {
+            let (mut taken, key, origin) = if remove { self.input.remove(at)? } else { *self.input.get(at)? };
+            if key == VK_PACKET {
+                let (packet, lparam) = crate::input::packet_of(taken.lparam);
+                self.packet = packet.or(self.packet);
+                taken.lparam = lparam;
+            }
+            self.source = crate::input::source(taken.message, origin);
+            if !remove {
+                return Some((taken, true));
+            }
+            crate::input::take(&mut self.keys, taken.message, key);
+            self.typed = (crate::input::kind(taken.message) == crate::input::QS_KEY)
+                .then_some((taken.message, taken.wparam as u8));
+            return Some((taken, true));
+        }
         if filter.wants(QS_PAINT) {
             let now = self.now;
             let paint =
                 |hwnd: u32| Message { hwnd, message: WM_PAINT, wparam: 0, lparam: 0, time: now.tick, pt: now.pt };
-            // 取走了也不从要画的里去掉：画完才去掉（`Window/paint_queue`）
-            if let Some(&hwnd) = self.paint.iter().find(|&&h| filter.takes(&paint(h))) {
+            // 取走了也不从要画的里去掉：画完才去掉（`Window/paint_queue`）。只看轮到的那一个：只要一个窗口的，轮到的不是它、也不在它
+            // 里面，就当没有（真 Windows 2025 的 `Window/last_filter_*`）
+            let next = match self.paint[..] {
+                [] => None,
+                [only] => Some(only),
+                _ => order.first(&self.paint),
+            };
+            let within = |hwnd: u32| matches!(filter.window, Window::Only(parent) if order.within(hwnd, parent));
+            let asked = Filter { window: Window::Any, ..filter };
+            if let Some(hwnd) = next.filter(|&h| filter.takes(&paint(h)) || (asked.takes(&paint(h)) && within(h))) {
                 return Some((paint(hwnd), false));
             }
         }
@@ -622,6 +750,7 @@ impl Queue {
             let timer = self.timers.iter_mut().find(|t| t.due <= now.at && filter.takes(&t.message(now)))?;
             timer.due = now.at + timer.rate;
             let message = timer.message(now);
+            self.source = (0, 0);
             if !remove {
                 self.posted.push_back(message);
             }
@@ -671,12 +800,16 @@ impl Queue {
     /// 别的线程发给它、还没做的没人答了；有这样的答 true（要叫醒等着的）
     pub fn forget_window(&mut self, hwnd: u32) -> bool {
         let mut lost = false;
-        self.events.retain(|event| {
-            let gone = event.is_for(hwnd);
-            if let (true, Event::Sent(letter)) = (gone, event) {
-                lost |= letter.lose();
+        self.events.retain(|event| match event {
+            Event::Sent(letter) => {
+                let gone = letter.forget_window(hwnd);
+                lost |= gone;
+                !gone
             }
-            !gone
+            Event::Place(pos) => pos.hwnd != u64::from(hwnd),
+            // 要激活的没了还留着，前面那件「前台换到别的线程去了」就当真做了，把还激活着的窗口摘掉（`Window/thr_front_late_kept*`）
+            Event::Activate { hwnd: h, .. } | Event::Show { hwnd: h, .. } | Event::Reframe(h) => *h != hwnd,
+            _ => true,
         });
         self.posted.retain(|m| m.hwnd != hwnd);
         self.input.retain(|(m, ..)| m.hwnd != hwnd);
@@ -709,6 +842,17 @@ mod tests {
         Arc::new(Letter::new(hwnd, MID, 0, 0, &[], false, crate::letter::How::Wait, 7))
     }
 
+    /// 前台直接交了回来（真 Windows 的 `Window/thr_front_left_owned`）：还没轮到做的「失去激活」不做了，别的事照旧
+    #[test]
+    fn staying_active_drops_the_pending_deactivation() {
+        let mut q = Queue::default();
+        q.push_event(Event::Activate { hwnd: W, from: 0 });
+        q.push_event(Event::Deactivate { to: 9 });
+        q.stay_active();
+        assert_eq!(q.pop_event(Some(&only(0, 0))), Some(Event::Activate { hwnd: W, from: 0 }));
+        assert_eq!(q.pop_event(Some(&only(0, 0))), None);
+    }
+
     /// 别的线程发来的（真 Windows 的 `Window/xsend_late`、`xsend_wait`）：GetQueueStatus、MsgWait 看得见 QS_SENDMESSAGE，
     /// 换前台这些系统自己的看不见、但照样叫醒
     /// 换前台的事能越过前面排着的先拿走，别的不动（`Window/focus_window` 偶尔答错就是差这个）
@@ -725,6 +869,12 @@ mod tests {
         assert_eq!(q.pop_activation(), Some(Event::Activate { hwnd: W, from: 9 }));
         assert_eq!(q.pop_activation(), None);
         assert!(matches!(q.pop_event(None), Some(Event::Sent(_))), "发来的消息还在");
+        // 要激活的窗口没了，这件事跟着没了，别的窗口的留着
+        q.push_event(Event::Activate { hwnd: W, from: 9 });
+        q.forget_window(W + 2);
+        assert!(q.has_activation());
+        q.forget_window(W);
+        assert!(!q.has_activation());
     }
 
     #[test]
@@ -748,15 +898,15 @@ mod tests {
         let now = |at| Now { at, ..Now::default() };
         let mut q = Queue::default();
         q.post(message(W, 0x400));
-        assert!(!q.idle(5) && q.seen() == 0, "有东西的不动");
+        assert!(!q.idle(5, Look::ALL) && q.seen() == 0, "有东西的不动");
         q.changed |= QS_SENDMESSAGE;
         q.posted.clear();
-        assert!(q.idle(7));
+        assert!(q.idle(7, Look::ALL));
         assert_eq!((q.changed, q.seen()), (QS_SENDMESSAGE, 7), "投递的记号清了，发来的留着");
         let busy: [fn(&mut Queue); 10] = [
             |q| q.post(message(0, 0x400)),
             |q| q.post(message(0, crate::hotkey::WM_HOTKEY)),
-            |q| q.post_input_from(message(W, crate::raw_input::WM_INPUT), 0, true),
+            |q| q.post_input_from(message(W, crate::raw_input::WM_INPUT), 0, Origin::Injected),
             |q| {
                 _ = q.caret.create(W, 1, 8, crate::caret::Look::Solid);
                 _ = q.caret.show(None, 0, 500);
@@ -772,7 +922,7 @@ mod tests {
             let mut q = Queue::default();
             fill(&mut q);
             q.tick(now(1));
-            assert!(!q.idle(9) && q.seen() == 0);
+            assert!(!q.idle(9, Look::ALL) && q.seen() == 0);
         }
     }
 
@@ -827,6 +977,54 @@ mod tests {
             assert_eq!(q.take(only(0, 0), true), None);
             assert!(q.wakes(QS_SENDMESSAGE, false));
         }
+    }
+
+    /// 多久没取消息（真 Windows 2025，tools/ask-windows 一样样问的；`Window/thr_hung_*`）：睡在 GetMessage 里不算，醒来开始算；
+    /// 睡在只等投递的 MsgWait 里照样算。IsHungAppWindow 要键盘、鼠标都看、不挑窗口，SendMessageTimeout 看得见一样就行
+    #[test]
+    fn waiting_for_input_is_not_quiet() {
+        const SECOND: u64 = 10_000_000;
+        let posted_only = Look::of_mask(QS_POSTMESSAGE | QS_SENDMESSAGE);
+        let mut q = Queue::new(SECOND);
+        assert_eq!((q.quiet(4 * SECOND), q.quiet_all(4 * SECOND)), (3 * SECOND, 3 * SECOND));
+        q.looked(2 * SECOND, Look::ALL);
+        q.sleep(Look::ALL);
+        assert_eq!((q.quiet(9 * SECOND), q.quiet_all(9 * SECOND)), (0, 0));
+        q.wake(9 * SECOND);
+        assert_eq!((q.quiet(10 * SECOND), q.quiet_all(10 * SECOND)), (SECOND, SECOND));
+        q.looked(11 * SECOND, posted_only);
+        q.sleep(posted_only);
+        assert_eq!((q.quiet(20 * SECOND), q.quiet_all(20 * SECOND)), (9 * SECOND, 11 * SECOND));
+        q.wake(20 * SECOND);
+        assert_eq!(q.quiet(20 * SECOND), 9 * SECOND);
+        // 只等按键的：SendMessageTimeout 当它有响应，IsHungAppWindow 不当
+        q.sleep(Look::of_mask(QS_KEY));
+        assert_eq!((q.quiet(20 * SECOND), q.quiet_all(20 * SECOND)), (0, 11 * SECOND));
+        let look = |window, first, last, kinds| {
+            let look = Look::of_filter(&Filter { window, first, last, kinds });
+            (look.some, look.all)
+        };
+        assert_eq!(look(Window::Any, 0, 0, 0), (true, true));
+        assert_eq!(look(Window::Only(W), 0, 0, 0), (true, false));
+        assert_eq!(look(Window::Any, 0x100, 0x109, 0), (true, false));
+        assert_eq!(look(Window::Any, 0x200, 0x20E, 0), (true, false));
+        assert_eq!(look(Window::Any, 0x100, 0x20E, 0), (true, true));
+        assert_eq!(look(Window::Any, 1, 0xFFFF, 0), (true, true));
+        assert_eq!(look(Window::Any, 0x8005, 0x8005, 0), (false, false));
+        assert_eq!(look(Window::Any, 0, 0, QS_POSTMESSAGE), (false, false));
+        assert_eq!(look(Window::Any, 0, 0, 0x0407), (true, true));
+    }
+
+    #[test]
+    fn a_dialog_during_end_session_asks_the_user() {
+        let mut q = Queue::new(0);
+        q.push_event(Event::EndSession { ending: None, flags: 0 });
+        q.sleep(Look::ALL);
+        assert!(!q.asks_user());
+        assert!(q.pop_event(Some(&Filter { window: Window::Any, first: 0, last: 0, kinds: 0 })).is_some());
+        assert!(q.asks_user());
+        q.looked(1, Look::ALL);
+        assert!(!q.asks_user());
     }
 
     /// 窗口没了、线程没了：没做的、做到一半的都没人答了，发的人不能一直等
@@ -989,8 +1187,8 @@ mod tests {
         let mut q = Queue::default();
         assert_eq!(q.source(), (0, 0));
         for (handle, up) in [(4, false), (8, true)] {
-            q.post_input_from(Message { lparam: handle, ..message(W, WM_INPUT) }, 0, true);
-            q.post_input_from(message(W, if up { WM_KEYDOWN + 1 } else { WM_KEYDOWN }), 0x41, true);
+            q.post_input_from(Message { lparam: handle, ..message(W, WM_INPUT) }, 0, Origin::Injected);
+            q.post_input_from(message(W, if up { WM_KEYDOWN + 1 } else { WM_KEYDOWN }), 0x41, Origin::Injected);
         }
         assert_eq!(q.status(QS_KEY | QS_RAWINPUT) >> 16, QS_KEY | QS_RAWINPUT, "等输入的醒得过来");
         assert_eq!(q.raw_input().collect::<Vec<_>>(), [4, 8]);
@@ -1007,6 +1205,58 @@ mod tests {
         assert_eq!(q.status(u32::MAX) >> 16, QS_POSTMESSAGE | QS_HOTKEY);
         q.take(any, true);
         assert_eq!(q.source(), (0, 0), "投递的不是输入");
+    }
+
+    /// 按键以后取到的（真 Windows 2025 的 `Window/tn_source_paint`、`tn_source_after`、`tn_source_peek`）：WM_TIMER、投递的不是输入，
+    /// 只看了看的也算；WM_PAINT、WM_QUIT 不改，还是按键的。WM_QUIT 在按键前面（`tn_source_quit`）；系统补的鼠标移动是 (0, 4)，
+    /// 合并了的算后来那次的
+    #[test]
+    fn messages_made_on_the_way_are_not_input() {
+        use crate::input::WM_MOUSEMOVE;
+        use crate::keyboard::WM_KEYDOWN;
+        let any = Filter { window: Window::Any, first: 0, last: 0, kinds: 0 };
+        let mut q = Queue::default();
+        let after_a_key = |q: &mut Queue, want: u32, looked: (u32, u32), make: &dyn Fn(&mut Queue)| {
+            for look in [true, false] {
+                q.post(message(W, MID));
+                assert_eq!(q.take(any, true).map(|m| m.message), Some(MID));
+                assert_eq!((q.source(), q.typed()), ((0, 0), None), "上一轮的按键不算刚取走的了");
+                q.post_input_from(message(W, WM_KEYDOWN), 0x41, Origin::Injected);
+                assert_eq!(q.take(any, false).map(|m| m.message), Some(WM_KEYDOWN));
+                assert_eq!(q.source(), (1, 2), "只看了看按键");
+                q.take(any, true);
+                make(q);
+                assert_eq!(q.take(any, !look).map(|m| m.message), Some(want));
+                assert_eq!(q.source(), looked, "{want:x} 只看 {look}");
+                if look {
+                    q.take(any, true);
+                }
+            }
+        };
+        after_a_key(&mut q, WM_PAINT, (1, 2), &|q| q.set_paint(W, true));
+        q.set_paint(W, false);
+        after_a_key(&mut q, WM_QUIT, (1, 2), &|q| q.post_quit(3));
+        after_a_key(&mut q, MID, (0, 0), &|q| {
+            q.post(message(W, MID));
+        });
+        q.set_timer(W, 7, 10, 0);
+        let at = std::cell::Cell::new(0);
+        after_a_key(&mut q, WM_TIMER, (0, 0), &|q| {
+            at.set(at.get() + 1_000_000_000);
+            q.tick(Now { at: at.get(), ..Now::default() });
+        });
+        q.kill_timer(W, 7);
+        q.post_input_from(message(W, WM_KEYDOWN), 0x42, Origin::Injected);
+        q.post_quit(3);
+        assert_eq!(q.take(any, true).map(|m| m.message), Some(WM_QUIT));
+        assert_eq!(q.source(), (0, 0), "按键还没取");
+        assert_eq!(q.take(any, true).map(|m| m.message), Some(WM_KEYDOWN));
+
+        q.post_input_from(message(W, WM_MOUSEMOVE), 0, Origin::Injected);
+        q.post_input_from(message(W, WM_MOUSEMOVE), 0, Origin::System);
+        assert_eq!(q.take(any, true).map(|m| m.message), Some(WM_MOUSEMOVE));
+        assert_eq!(q.source(), (0, 4));
+        assert_eq!(q.take(any, true), None);
     }
 
     /// 连着的鼠标移动、滚轮合并（真 Windows 的 `input_two_moves`、`input_wheel`、`input_wheel_twice`）；中间隔着别的、别的窗口的不合
@@ -1054,10 +1304,12 @@ mod tests {
         let posted_only = Filter { kinds: QS_POSTMESSAGE, ..any };
         assert_eq!(q.take(posted_only, true), None);
         assert_eq!(q.status(QS_MOUSEBUTTON) >> 16, QS_MOUSEBUTTON);
-        // 退出在两队都取完以后
+        // 退出在投递的后面、输入的前面（`Window/tn_source_quit`）
+        q.post(message(W, MID));
         q.post_quit(3);
-        assert_eq!(q.take(any, true).map(|m| m.message), Some(WM_LBUTTONDOWN));
+        assert_eq!(q.take(any, true).map(|m| m.message), Some(MID));
         assert_eq!(q.take(any, true).map(|m| m.message), Some(WM_QUIT));
+        assert_eq!(q.take(any, true).map(|m| m.message), Some(WM_LBUTTONDOWN));
     }
 
     /// 计时器（ADR 0273）：到点前没有；到点不取也只有一条，取走以后从取走那一刻重新算；PM_NOREMOVE 留着；投递的先取；
@@ -1087,21 +1339,6 @@ mod tests {
         q.set_paint(W, true);
         q.forget_window(W);
         assert_eq!(q.take(only(WM_PAINT, WM_PAINT), true), None, "窗口没了不画");
-    }
-
-    /// 父窗口排到它的子孙前面；本来就在前面的不动，不要画的不管
-    #[test]
-    fn parents_paint_before_their_children() {
-        let mut q = Queue::default();
-        for h in [0x20, 0x22, 0x24] {
-            q.set_paint(h, true);
-        }
-        q.paint_before(0x24, &[0x22]);
-        assert_eq!(q.paint, vec![0x20, 0x24, 0x22]);
-        q.paint_before(0x20, &[0x22, 0x24]);
-        assert_eq!(q.paint, vec![0x20, 0x24, 0x22]);
-        q.paint_before(0x26, &[0x20]);
-        assert_eq!(q.paint, vec![0x20, 0x24, 0x22]);
     }
 
     #[test]

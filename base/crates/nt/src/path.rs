@@ -411,6 +411,29 @@ impl Path {
         self.figures.iter().map(Figure::flat).collect()
     }
 
+    /// 太大了，换不成区域（真 Windows 的 `Window/hugepath_*`）：高过了 INT_MAX / 20 行；有曲线的坐标太大（半径 2^22 个像素的椭圆
+    /// 还行，2^24 的不行，取中间）；28.4 定点装不下的（真 Windows 绕回来，答的是没用的一块）
+    pub fn is_too_big(&self) -> bool {
+        const FAR: f64 = (1u32 << 27) as f64 * PIXEL;
+        const CURVED: f64 = (1u32 << 23) as f64 * PIXEL;
+        const HIGH: f64 = (i32::MAX / 20) as f64 * PIXEL;
+        let (mut top, mut bottom) = (f64::INFINITY, f64::NEG_INFINITY);
+        let mut fits = |(x, y): Point, most: f64| {
+            (top, bottom) = (top.min(y), bottom.max(y));
+            x.abs() < most && y.abs() < most
+        };
+        let all = self.figures.iter().all(|figure| {
+            let curved = figure.segments.iter().any(|segment| matches!(segment, Segment::Curve(..)));
+            let most = if curved { CURVED } else { FAR };
+            let segments = figure.segments.iter().all(|segment| match *segment {
+                Segment::Line(p) => fits(p, most),
+                Segment::Curve(a, b, p) => [a, b, p].into_iter().all(|p| fits(p, most)),
+            });
+            segments && fits(figure.start, most)
+        });
+        !all || bottom - top > HIGH
+    }
+
     /// 描边要走的一条条折线：合上的末尾回到起点
     pub fn strokes(&self) -> Vec<Vec<Point>> {
         self.figures
@@ -647,6 +670,27 @@ mod tests {
         let mut more = Path::onward();
         pixels(points).windows(2).for_each(|p| more.line(p[0], p[1]));
         path.append(more);
+    }
+
+    /// 真 Windows 的 `Window/hugepath_*`
+    #[test]
+    fn huge_paths_are_too_big_for_a_region() {
+        let square = |n: i32| {
+            let n = f64::from(n) * PIXEL;
+            let mut path = Path::default();
+            path.lines(&[(-n, -n), (n - PIXEL, -n), (n - PIXEL, n - PIXEL), (-n, n - PIXEL)], true);
+            path.is_too_big()
+        };
+        let sizes = [30000, 1 << 25, 0x333_3333, 0x333_3334, 0x3ff_fffe, 0x7ff_ffff, 0x800_0000, i32::MAX];
+        assert_eq!(sizes.map(square), [false, false, false, true, true, true, true, true]);
+        let round = |n: i32| {
+            let mut path = Path::default();
+            let n = f64::from(n) * PIXEL;
+            path.ellipse(Bounds { left: -n, top: -n, right: n, bottom: n });
+            path.is_too_big()
+        };
+        assert_eq!([30000, 0x10_0000, 0x40_0000, 0x100_0000].map(round), [false, false, false, true]);
+        assert!(!Path::default().is_too_big());
     }
 
     #[test]

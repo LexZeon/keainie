@@ -163,7 +163,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             2 => Status(thread as u32),
             3 => Status(self.input.of(thread).active),
             4 => Status(self.input.of(thread).focus),
-            5 => Status(0),
+            5 => Status(self.looks_hung(thread).into()),
             7 => Status(u32::from(foreground() == Some(thread))),
             9 => Status(self.contexts().default_of(thread)),
             other => {

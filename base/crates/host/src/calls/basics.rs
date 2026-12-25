@@ -54,11 +54,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status::SUCCESS
     }
 
-    /// 文档「FlushProcessWriteBuffers」：让每个处理器上写了还没让别人看见的都让别人看见。没有参数、不答什么。
-    /// Mac 上没有公开的「让别的处理器都来一下」；一条全屏障保证这条线程自己写的先让别人看见，别的线程那一半
-    /// 靠它们自己的下一条带锁的指令、系统调用（切换线程时内核会做）
+    /// 文档「FlushProcessWriteBuffers」：让每个处理器上写了还没让别人看见的都让别人看见（[`crate::barrier`]）。没有参数、不答什么
     pub(super) fn flush_process_write_buffers(&self, _: &Arguments) -> Status {
-        std::sync::atomic::fence(Ordering::SeqCst);
+        if !crate::barrier::everywhere() {
+            self.not_done("NtFlushProcessWriteBuffers", 0, Some("别的线程那一半：列不出这个进程的线程"));
+        }
         Status::SUCCESS
     }
 
