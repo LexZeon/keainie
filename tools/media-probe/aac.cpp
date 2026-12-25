@@ -723,10 +723,10 @@ struct Session {
         const HRESULT a = d->GetInputStatus(0, &in), b = d->GetOutputStatus(&out);
         return text(" 收%08lx,%lx 有%08lx,%lx", a, in, b, out);
     }
-    // 抽几个数出来：每个声道隔 step 个取一个
-    void sound(const std::string &name, unsigned step = 211)
+    // 抽几个数出来：每个声道从 from 起隔 step 个取一个
+    void sound(const std::string &name, unsigned step = 211, size_t from = 100)
     {
-        if (!keep.empty()) {
+        if (!keep.empty() && from == 100) {
             FILE *f = fopen((keep + "/" + name + text("-%u-%u.f32", rate, channels)).c_str(), "wb");
             if (f) fwrite(heard.data(), 4, heard.size(), f), fclose(f);
         }
@@ -734,7 +734,7 @@ struct Session {
         std::string out = text("%u/%u %zu", rate, channels, each);
         for (unsigned c = 0; c < channels; c++) {
             out += " |";
-            for (size_t i = 100; i < each; i += step) out += text(" %.0f", heard[i * channels + c]);
+            for (size_t i = from; i < each; i += step) out += text(" %.0f", heard[i * channels + c]);
         }
         line(name + "_sound", "%s", out.c_str());
     }
@@ -756,6 +756,25 @@ static void play(const std::string &name, const std::string &which, const GUID &
         r.take();
     }
     r.drain(), r.end("play_" + name), r.sound("play_" + name);
+}
+// 同一条流出 16 位整数和浮点各一遍，逐格比：差的几格不照四舍五入，正好半格的往哪边
+static void rounding(const char *name)
+{
+    const Stream &s = stream(name);
+    std::vector<float> heard[2];
+    for (int floating = 0; floating < 2; floating++) {
+        Session r;
+        r.start(in_of(s), floating ? MFAudioFormat_Float : MFAudioFormat_PCM);
+        for (unsigned i = 0; i < s.count(); i++) r.give(s.raw[i], at(s, i), at(s, 1)), r.take();
+        r.drain(), heard[floating] = r.heard;
+    }
+    size_t wrong = 0, half = 0, away = 0, up = 0, even = 0;
+    for (size_t i = 0; i < std::min(heard[0].size(), heard[1].size()); i++) {
+        const float got = heard[0][i], real = std::min(32767.f, std::max(-32768.f, heard[1][i])), low = std::floor(real);
+        if (real - low != .5f) wrong += got != std::floor((double)real + .5);
+        else half++, away += got == (real < 0 ? low : low + 1), up += got == low + 1, even += got == std::nearbyint(real);
+    }
+    line(text("pcm_%s", name), "%zu %zu 不照四舍五入的 %zu，正好半格的%s%s%s%s", heard[0].size(), heard[1].size(), wrong, half ? "" : "没有", half && away == half ? "都离零远" : "", half && up == half ? "都往上" : "", half && even == half ? "都往双数" : "");
 }
 static void plays()
 {
@@ -795,6 +814,28 @@ static void plays()
     play("stereo_config_rate", "stereo", MFAudioFormat_Float, 0, [](In &i) { i.config = config(2, 3, 2); });
     play("eight_adts", "eight", MFAudioFormat_Float, 0, [](In &i) { i.payload = 1; });
     for (int mask : { 0x60f, 0x3f }) play(text("six_%x", mask), "six", MFAudioFormat_Float, 6, [&](In &i) { i.mask = mask; });
+    for (const char *name : { "loud", "stereo", "six", "he" }) rounding(name);
+}
+
+// 32 位的程序写着「2 GB 以上也认」的，先把 2 GB 以下的地方占满，后面要的内存都在上面：地址过桥时照没有符号的数扩成 64 位才对。
+// 64 位的照放一遍就是，答案一样
+static void high()
+{
+#ifndef _WIN64
+    Session warm; // 先走一遍，该装进来的都装好
+    warm.start(in_of(stream("mono"))), warm.give(stream("mono").raw[0]), warm.take(), warm.give(stream("mono").raw[1]), warm.take();
+    for (SIZE_T size = 0x10000000; size >= 0x10000; size /= 2)
+        for (;;) {
+            void *const got = VirtualAlloc(NULL, size, MEM_RESERVE, PAGE_NOACCESS);
+            if (!got) break;
+            if ((INT_PTR)got < 0) { VirtualFree(got, 0, MEM_RELEASE); break; }
+        }
+    void *volatile got = NULL; // 不写 volatile，编译器看没人用就不要了
+    for (size_t size : { 100000, 50000, 5000, 1000, 400, 100 }) // 堆里原来就有的空地方也占掉
+        for (int i = 0; i < 100000 && (got = malloc(size), (INT_PTR)got > 0); i++) {}
+#endif
+    line("info_high", "%p %p", malloc(50000), malloc(400));
+    play("high_mono", "mono", MFAudioFormat_Float), play("high_he", "he", MFAudioFormat_Float), play("high_adts", "stereo", MFAudioFormat_PCM, 0, [](In &i) { i.payload = 1; });
 }
 
 // 时间：说的和出来的
@@ -819,6 +860,7 @@ static void times()
         { "wrong_length", [](unsigned, LONGLONG &, LONGLONG &l, bool &) { l = 77; } },
         { "same", [](unsigned, LONGLONG &t, LONGLONG &, bool &) { t = 1000; } },
         { "marked", [](unsigned i, LONGLONG &, LONGLONG &, bool &b) { b = i == 6; } },
+        { "marked_first", [](unsigned i, LONGLONG &, LONGLONG &, bool &b) { b = !i; } },
     };
     for (const Try &t : tries) {
         Session r;
@@ -1026,6 +1068,152 @@ static void changes()
     }
 }
 
+// 一帧后面垫上没有用的（fill_element，ISO/IEC 14496-3 的 4.4.2.7），垫到 want 个字节以上。最后一个 1 是结束记号 111 的末尾
+static Bytes padded(const Bytes &raw, size_t want)
+{
+    size_t bits = raw.size() * 8;
+    while (!(raw[(bits - 1) / 8] >> (7 - (bits - 1) % 8) & 1)) bits--;
+    Bits b;
+    for (size_t i = 0; i < bits - 3; i++) b.u(raw[i / 8] >> (7 - i % 8) & 1, 1);
+    while (b.out.size() < want) {
+        b.u(6, 3).u(15, 4).u(255, 8);
+        for (int i = 0; i < 269; i++) b.u(0, 8);
+    }
+    return b.u(7, 3).out;
+}
+// 去了头的一帧装上 ADTS 的头。checked 就带校验（ISO/IEC 13818-7 的 6.2.3）：头，加上单个声道的 192 位，从元素的号后面算起
+// （连号一起算的真 Windows 当错的，试过）；只给单声道的用
+static Bytes framed(const Stream &of, unsigned i, const Bytes &raw, bool checked, bool wrong = false)
+{
+    Bytes out(of.whole.begin() + (ptrdiff_t)of.cut[i], of.whole.begin() + (ptrdiff_t)of.cut[i] + 7);
+    const size_t head = checked ? 9 : 7, size = head + raw.size();
+    out[1] = (BYTE)((out[1] & 0xfe) | !checked), out[3] = (BYTE)((out[3] & 0xfc) | size >> 11), out[4] = (BYTE)(size >> 3), out[5] = (BYTE)((size & 7) << 5 | (out[5] & 0x1f));
+    if (checked) {
+        unsigned crc = 0xffff;
+        const auto add = [&](const Bytes &from, size_t bit) { crc = crc << 1 ^ (((bit / 8 < from.size() ? from[bit / 8] >> (7 - bit % 8) & 1u : 0u) ^ (crc >> 15 & 1)) ? 0x8005 : 0), crc &= 0xffff; };
+        for (size_t bit = 0; bit < 56; bit++) add(out, bit);
+        for (size_t bit = 0; bit < 192; bit++) add(raw, bit + 3);
+        if (wrong) crc ^= 0x1234;
+        out.push_back((BYTE)(crc >> 8)), out.push_back((BYTE)crc);
+    }
+    out.insert(out.end(), raw.begin(), raw.end());
+    return out;
+}
+
+// 有 SBR、PS 的流（写着怎么还原高频、左右的头隔二十来帧才有一个）：冲掉、排干、改类型、从半路放起，高频和左右什么时候回来，有没有前面的尾巴
+static void seeks()
+{
+    for (const char *name : { "he", "he_mono", "he2", "he_six" }) {
+        const Stream &s = stream(name);
+        const LONGLONG one = at(s, 1);
+        static const char *const ways[] = { "flush", "flush_jump", "flush_start", "flush_twice", "drain", "drain_flush", "type", "late" };
+        for (int way = 0; way < 8; way++) {
+            Session r;
+            r.start(in_of(s), MFAudioFormat_Float);
+            if (way < 7)
+                for (unsigned i = 0; i < 5; i++) r.give(s.raw[i], at(s, i), one), r.take();
+            if (way == 4 || way == 5) r.drain();
+            if (way < 4 || way == 5) r.tell("冲", MFT_MESSAGE_COMMAND_FLUSH);
+            if (way == 6) r.said += text(" 改%08lx", r.input(in_of(s))), r.said += " 挑" + r.pick(MFAudioFormat_Float);
+            for (unsigned i = way == 1 ? 7 : way == 2 ? 0 : 5, n = 0; n < 5; i++, n++) {
+                if (way == 3 && n == 2) r.tell("冲", MFT_MESSAGE_COMMAND_FLUSH);
+                r.give(s.raw[i], at(s, i), one), r.take();
+            }
+            r.drain(), r.end(text("seek_%s_%s", name, ways[way])), r.sound(text("seek_%s_%s", name, ways[way]), 101);
+        }
+    }
+    // 头几帧没有 SBR，后面才有；反过来的
+    static const struct { const char *name, *first, *then; } mixed[] = { { "mixed_lc_he", "r24000", "he_mono" }, { "mixed_he_lc", "he_mono", "r24000" }, { "mixed_lc_he2", "r22050", "he2" }, { "mixed_he2_lc", "he2", "r22050" } };
+    for (const auto &m : mixed)
+        for (const bool adts : { false, true }) {
+            const Stream &a = stream(m.first), &b = stream(m.then);
+            const std::string name = std::string(m.name) + (adts ? "_adts" : "");
+            Session r;
+            In in = in_of(a);
+            if (adts) in.payload = 1;
+            r.start(in, MFAudioFormat_Float);
+            for (unsigned i = 0; i < 12; i++) {
+                const Stream &s = i < 6 ? a : b;
+                const unsigned k = i % 6;
+                if (adts) r.give(&s.whole[s.cut[k]], s.cut[k + 1] - s.cut[k], at(a, i), at(a, 1));
+                else r.give(s.raw[k], at(a, i), at(a, 1));
+                r.take();
+            }
+            r.drain(), r.end(name), r.sound(name, 101);
+        }
+}
+
+// 放到一半改挑几个声道。说是六个声道、流里真是两个，和真是六个的
+static void rechoose()
+{
+    static const struct { const char *name, *of; bool adts; unsigned first, then, before; } tries[] = {
+        { "up", "stereo", false, 2, 6, 3 }, { "up_adts", "stereo", true, 2, 6, 3 }, { "up_first", "stereo", false, 2, 6, 1 }, { "up_none", "stereo", false, 2, 6, 0 },
+        { "six_down", "six", false, 6, 2, 3 }, { "six_up", "six", false, 2, 6, 3 }, { "six_up_adts", "six", true, 2, 6, 3 }, { "he_six_down", "he_six", false, 6, 2, 4 }, { "he_six_up", "he_six", false, 2, 6, 4 },
+    };
+    for (const auto &t : tries)
+        for (const bool floating : { true, false }) {
+            const Stream &s = stream(t.of);
+            const std::string name = text("rechoose_%s%s", t.name, floating ? "" : "_pcm");
+            const GUID &want = floating ? MFAudioFormat_Float : MFAudioFormat_PCM;
+            Session r;
+            In in = in_of(s);
+            in.channels = 6;
+            if (t.adts) in.payload = 1;
+            const auto give = [&](unsigned i) { t.adts ? r.give(&s.whole[s.cut[i]], s.cut[i + 1] - s.cut[i], at(s, i), at(s, 1)) : r.give(s.raw[i], at(s, i), at(s, 1)); };
+            r.start(in, want, t.first);
+            for (unsigned i = 0; i < t.before; i++) give(i), r.take();
+            r.heard.clear(), r.said += " 能挑" + outputs(r.d), r.said += " 挑" + r.pick(want, t.then), r.take();
+            for (unsigned i = t.before; i < t.before + 5; i++) give(i), r.take();
+            r.drain(), r.end(name), r.sound(name, 101);
+        }
+    for (const bool up : { false, true }) { // 带头的，说六个挑两个，半路从六个变成两个；up：再改挑六个
+        const Stream &a = stream("six"), &b = stream("r48000");
+        Session r;
+        In in = in_of(a);
+        in.payload = 1, r.start(in, MFAudioFormat_Float, 2);
+        for (unsigned i = 0; i < 3; i++) r.give(&a.whole[a.cut[i]], a.cut[i + 1] - a.cut[i], at(a, i), at(a, 1)), r.take();
+        for (unsigned i = 0; i < 2; i++) r.give(&b.whole[b.cut[i]], b.cut[i + 1] - b.cut[i], at(a, 3 + i), at(a, 1)), r.take();
+        if (up) r.said += " 能挑" + outputs(r.d), r.said += " 挑" + r.pick(MFAudioFormat_Float, 6), r.take();
+        for (unsigned i = 2; i < 6; i++) r.give(&b.whole[b.cut[i]], b.cut[i + 1] - b.cut[i], at(a, 3 + i), at(a, 1)), r.take();
+        r.drain(), r.end(up ? "rechoose_moved_up" : "rechoose_moved");
+    }
+}
+
+// 手上拿着类工厂的时候，dll 说不说能卸、COM 收不收走、收了以后类工厂还能不能用
+static void factory(const char *name, REFCLSID clsid, const char *file)
+{
+    IClassFactory *made = NULL;
+    const HRESULT got = CoGetClassObject(clsid, CLSCTX_INPROC_SERVER, NULL, IID_IClassFactory, (void **)&made);
+    if (FAILED(got)) return line(text("factory_%s", name), "%08lx", got);
+    HMODULE module = GetModuleHandleA(file);
+    typedef HRESULT(STDMETHODCALLTYPE * Asks)();
+    const Asks can = module ? (Asks)(void *)GetProcAddress(module, "DllCanUnloadNow") : NULL;
+    const auto free_all = [&] { CoFreeUnusedLibrariesEx(0, 0), CoFreeUnusedLibrariesEx(0, 0); };
+    const auto here = [&] { return GetModuleHandleA(file) ? "在" : "没了"; };
+    std::string said = text("拿着%08lx", can ? can() : E_FAIL);
+    free_all(), said += text(" 收过%s", here());
+    line(text("factory_%s_held", name), "%s", said.c_str());
+    IMFTransform *one = NULL, *two = NULL;
+    said = text("造%08lx", made->CreateInstance(NULL, IID_IMFTransform, (void **)&one));
+    made->Release(), free_all(), said += text(" 放了类工厂%s", here());
+    if (one) {
+        DWORD in = 0, out = 0;
+        said += text(" 解码器还能用%08lx", one->GetStreamCount(&in, &out)), said += text(" 能卸%08lx", can && GetModuleHandleA(file) ? can() : E_FAIL), one->Release();
+    }
+    if (GetModuleHandleA(file) && can) said += text(" 都放了%08lx", can());
+    free_all(), said += text(" 收过%s", here());
+    said += text(" 再要%08lx", CoCreateInstance(clsid, NULL, CLSCTX_INPROC_SERVER, IID_IMFTransform, (void **)&two));
+    if (two) two->Release();
+    line(text("factory_%s", name), "%s", said.c_str());
+}
+static void factories()
+{
+    factory("aac", CLSID_CMSAACDecMFT, "msauddecmft.dll");
+#ifdef _WIN64 // 我们的 H.264 解码器还只有 64 位的
+    factory("h264", CLSID_CMSH264DecoderMFT, "msmpeg2vdec.dll");
+#endif
+}
+
 // 带头的（ADTS）：切碎了给、连着给、头上有杂的、说的和流里的不一样、半路换
 static void headed()
 {
@@ -1077,6 +1265,29 @@ static void headed()
         for (unsigned i = 0; i < 6; i++) r.give(&l.next->whole[l.next->cut[i]], l.next->cut[i + 1] - l.next->cut[i], at(s, 4 + i), one), r.take();
         r.drain(), r.end(l.name), r.sound(l.name);
     }
+    for (int way = 0; way < 5; way++) { // 样本上写着「和前面接不上」：一份一帧、一份两帧、切碎了的、写在开头
+        static const char *const names[] = { "adts_marked", "adts_marked_pairs", "adts_marked_pieces", "adts_marked_first", "adts_marked_first_pairs" };
+        Session r;
+        r.start(with(s));
+        if (way == 2)
+            for (size_t from = 0, k = 0; from < s.cut[6]; from += 200, k++) r.give(&s.whole[from], std::min<size_t>(200, s.cut[6] - from), k ? NONE : 0, NONE, k == 5), r.take();
+        else
+            for (unsigned i = 0, many = way == 1 || way == 4 ? 2 : 1; i < 8; i += many) r.give(&s.whole[s.cut[i]], s.cut[i + many] - s.cut[i], at(s, i), many * one, i == (way >= 3 ? 0u : 2u)), r.take();
+        r.drain(), r.end(names[way]);
+    }
+    for (const bool wrong : { false, true }) { // 带校验的头（9 个字节）；校验错的真 Windows 一份也不出
+        Session r;
+        r.start(with(mono));
+        for (unsigned i = 0; i < 8; i++) r.give(framed(mono, i, mono.raw[i], true, wrong), at(mono, i), one), r.take();
+        r.drain(), r.end(wrong ? "adts_crc_wrong" : "adts_crc"), r.sound(wrong ? "adts_crc_wrong" : "adts_crc", 509);
+    }
+    for (const Stream *of : { &s, &six }) { // 垫长了的：一帧超过 2047 个字节，长度的高两位才用得上
+        const std::string name = of == &s ? "adts_long_stereo" : "adts_long_six";
+        Session r;
+        r.start(with(*of));
+        for (unsigned i = 0; i < 8; i++) r.give(framed(*of, i, padded(of->raw[i], 2500), false), at(*of, i), at(*of, 1)), r.take();
+        r.drain(), r.end(name), r.sound(name, 509);
+    }
     {
         Session r; // 说是去了头的，给的带着头
         r.start(in_of(s));
@@ -1091,7 +1302,8 @@ static void headed()
     }
 }
 
-// 坏的：截断、乱改、别的采样率的、根本不是。先好好放两帧，给一帧坏的，再给好的
+// 坏的：截断、乱改、别的采样率的、根本不是。先好好放两帧，给一帧坏的，再给好的。
+// 坏的那几帧补成什么样没有公开说法，听着差不多就行；_after 是坏的过去以后的声音，要一格不差地接回去
 static void broken()
 {
     const Stream &s = stream("stereo"), &six = stream("six");
@@ -1109,7 +1321,7 @@ static void broken()
         for (unsigned i = 0; i < 2; i++) r.give(s.raw[i], at(s, i), one), r.take();
         r.give(t.data, at(s, 2), one), r.said += r.states(), r.once(), r.take();
         for (unsigned i = 3; i < 6; i++) r.give(s.raw[i], at(s, i), one), r.take();
-        r.drain(), r.end(text("broken_%s", t.name)), r.sound(text("broken_%s", t.name), 101);
+        r.drain(), r.end(text("broken_%s", t.name)), r.sound(text("broken_%s", t.name), 101), r.sound(text("broken_%s_after", t.name), 101, 4 * 1024);
     }
     for (const Try &t : tries) { // 头一帧就是坏的
         Session r;
@@ -1122,6 +1334,7 @@ static void broken()
             r.start(in_of(from), MFAudioFormat_Float);
             for (unsigned i = 0; i < 9; i++) r.give(i >= 4 && i < 4 + many ? Bytes(from.raw[i].begin(), from.raw[i].begin() + 3) : from.raw[i], at(from, i), at(from, 1)), r.take();
             r.drain(), r.end(text("broken_%s_%u", name, many)), r.sound(text("broken_%s_%u", name, many), 101);
+            if (strncmp(name, "he", 2)) r.sound(text("broken_%s_%u_after", name, many), 101, (4 + 2 * many) * 1024); // 有 SBR 的要好几帧才接回去
         }
     }
     {
@@ -1133,7 +1346,7 @@ static void broken()
             if (i == 2) std::fill(whole.begin() + 9, whole.end(), (BYTE)0xff);
             r.give(whole, at(s, i), one), r.take();
         }
-        r.drain(), r.end("broken_adts"), r.sound("broken_adts", 101);
+        r.drain(), r.end("broken_adts"), r.sound("broken_adts", 101), r.sound("broken_adts_after", 101, 4 * 1024);
     }
     // 乱改很多份，只数哪几种结果
     std::map<std::string, int> seen;
@@ -1161,7 +1374,7 @@ int main(int count, char **args)
     if (!part) {
         std::vector<std::string> parts = { "fresh", "codec" };
         for (const auto &m : messages) parts.push_back(m.name);
-        for (const char *one : { "inputs", "outputs", "plays", "times", "feeding", "changes", "headed", "broken" }) parts.push_back(one);
+        for (const char *one : { "inputs", "outputs", "plays", "times", "feeding", "changes", "headed", "broken", "high", "seeks", "rechoose", "factories" }) parts.push_back(one);
         char self[MAX_PATH];
         GetModuleFileNameA(NULL, self, MAX_PATH);
         for (const std::string &one : parts) {
@@ -1193,6 +1406,10 @@ int main(int count, char **args)
     if (which == "changes") changes();
     if (which == "headed") headed();
     if (which == "broken") broken();
+    if (which == "high") high();
+    if (which == "seeks") seeks();
+    if (which == "rechoose") rechoose();
+    if (which == "factories") factories();
     fflush(stdout);
     TerminateProcess(GetCurrentProcess(), 0);
 }
