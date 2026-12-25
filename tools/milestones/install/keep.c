@@ -1,0 +1,455 @@
+// SPDX-License-Identifier: MIT
+// 安装包半路取消、半路不成、提交以后才取消、换新版、换文件夹装、修、卸的时候，用户原来就有的文件、ini、登记项动没动，旧版还在不在。
+// 自己拿 msi.dll 做一个小产品的两版（文件不压，摆在包旁边），用公开的接口装（文档「MsiInstallProductW」「MsiSetExternalUIW」：
+// 外面的界面答 IDCANCEL 就是取消），把装完以后盘上、登记项里的样子一行行打出来，和真 Windows 比。
+// 什么时候取消不看快慢：看到「该写的都写下了」才答 IDCANCEL。
+//   keep.exe [只做哪几段的号…]
+// 只在 C:\Program Files\捏捏留底、C:\Users\Public\nienie-keep 和 HKLM\Software\NieNieKeep 里动，都是自己建的。
+// 库：-lmsi -ladvapi32
+#define UNICODE
+#define _UNICODE
+#include <windows.h>
+#include <msi.h>
+#include <msiquery.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <wchar.h>
+
+#define APP L"C:\\Program Files\\捏捏留底"
+#define ROOT L"C:\\Users\\Public\\nienie-keep"
+#define OTHER ROOT L"\\别处"
+#define KEY L"Software\\NieNieKeep"
+#define PRODUCT_1 L"{4E1E4E1E-0000-4D53-8000-000000000031}"
+#define PRODUCT_2 L"{4E1E4E1E-0000-4D53-8000-000000000032}"
+
+static void line(const wchar_t *format, ...)
+{
+    wchar_t text[2000];
+    char out[6000];
+    va_list list;
+    va_start(list, format);
+    vswprintf(text, 2000, format, list);
+    va_end(list);
+    WideCharToMultiByte(CP_UTF8, 0, text, -1, out, sizeof out, NULL, NULL);
+    puts(out);
+    fflush(stdout);
+}
+
+// ---- 做包 ----
+
+static void run(MSIHANDLE db, const wchar_t *format, ...)
+{
+    wchar_t sql[3000];
+    MSIHANDLE view;
+    UINT code;
+    va_list list;
+    va_start(list, format);
+    vswprintf(sql, 3000, format, list);
+    va_end(list);
+    if (!(code = MsiDatabaseOpenViewW(db, sql, &view))) {
+        code = MsiViewExecute(view, 0);
+        MsiCloseHandle(view);
+    }
+    if (code) { line(L"做包时 %u：%ls", code, sql); exit(1); }
+}
+
+static void put(const wchar_t *path, const char *text)
+{
+    FILE *file = _wfopen(path, L"wb");
+    FILETIME now;
+    if (!file) { line(L"写不了 %ls", path); return; }
+    fputs(text, file);
+    fclose(file);
+    // 建的时候和改的时候一样，算没被人改过（文档「Default File Versioning」），不然装的时候不盖
+    HANDLE h = CreateFileW(path, FILE_WRITE_ATTRIBUTES, 7, NULL, OPEN_EXISTING, 0, NULL);
+    GetSystemTimeAsFileTime(&now);
+    SetFileTime(h, &now, NULL, &now);
+    CloseHandle(h);
+}
+
+static const wchar_t *const tables[] = {
+    L"`Property` (`Property` CHAR(72) NOT NULL, `Value` LONGCHAR NOT NULL LOCALIZABLE PRIMARY KEY `Property`)",
+    L"`Directory` (`Directory` CHAR(72) NOT NULL, `Directory_Parent` CHAR(72), `DefaultDir` CHAR(255) NOT NULL LOCALIZABLE PRIMARY KEY `Directory`)",
+    L"`Component` (`Component` CHAR(72) NOT NULL, `ComponentId` CHAR(38), `Directory_` CHAR(72) NOT NULL, `Attributes` SHORT NOT NULL, `Condition` CHAR(255), `KeyPath` CHAR(72) PRIMARY KEY `Component`)",
+    L"`Feature` (`Feature` CHAR(38) NOT NULL, `Feature_Parent` CHAR(38), `Title` CHAR(64) LOCALIZABLE, `Description` CHAR(255) LOCALIZABLE, `Display` SHORT, `Level` SHORT NOT NULL, `Directory_` CHAR(72), `Attributes` SHORT NOT NULL PRIMARY KEY `Feature`)",
+    L"`FeatureComponents` (`Feature_` CHAR(38) NOT NULL, `Component_` CHAR(72) NOT NULL PRIMARY KEY `Feature_`, `Component_`)",
+    L"`File` (`File` CHAR(72) NOT NULL, `Component_` CHAR(72) NOT NULL, `FileName` CHAR(255) NOT NULL LOCALIZABLE, `FileSize` LONG NOT NULL, `Version` CHAR(72), `Language` CHAR(20), `Attributes` SHORT, `Sequence` SHORT NOT NULL PRIMARY KEY `File`)",
+    L"`Media` (`DiskId` SHORT NOT NULL, `LastSequence` SHORT NOT NULL, `DiskPrompt` CHAR(64) LOCALIZABLE, `Cabinet` CHAR(255), `VolumeLabel` CHAR(32), `Source` CHAR(72) PRIMARY KEY `DiskId`)",
+    L"`Registry` (`Registry` CHAR(72) NOT NULL, `Root` SHORT NOT NULL, `Key` CHAR(255) NOT NULL LOCALIZABLE, `Name` CHAR(255) LOCALIZABLE, `Value` LONGCHAR LOCALIZABLE, `Component_` CHAR(72) NOT NULL PRIMARY KEY `Registry`)",
+    L"`IniFile` (`IniFile` CHAR(72) NOT NULL, `FileName` CHAR(255) NOT NULL LOCALIZABLE, `DirProperty` CHAR(72), `Section` CHAR(96) NOT NULL LOCALIZABLE, `Key` CHAR(128) NOT NULL LOCALIZABLE, `Value` CHAR(255) NOT NULL LOCALIZABLE, `Action` SHORT NOT NULL, `Component_` CHAR(72) NOT NULL PRIMARY KEY `IniFile`)",
+    L"`Upgrade` (`UpgradeCode` CHAR(38) NOT NULL, `VersionMin` CHAR(20), `VersionMax` CHAR(20), `Language` CHAR(255), `Attributes` SHORT NOT NULL, `Remove` CHAR(255), `ActionProperty` CHAR(72) NOT NULL PRIMARY KEY `UpgradeCode`, `VersionMin`, `VersionMax`, `Language`, `Attributes`)",
+    L"`CustomAction` (`Action` CHAR(72) NOT NULL, `Type` SHORT NOT NULL, `Source` CHAR(72), `Target` CHAR(255) PRIMARY KEY `Action`)",
+    L"`InstallExecuteSequence` (`Action` CHAR(72) NOT NULL, `Condition` CHAR(255), `Sequence` SHORT PRIMARY KEY `Action`)",
+};
+
+static const struct { const wchar_t *action, *condition; int at; } steps[] = {
+    { L"FindRelatedProducts", L"", 200 }, { L"CostInitialize", L"", 800 }, { L"FileCost", L"", 900 }, { L"CostFinalize", L"", 1000 },
+    { L"InstallValidate", L"", 1400 }, { L"InstallInitialize", L"", 1500 }, { L"RemoveExistingProducts", L"", 1510 },
+    { L"ProcessComponents", L"", 1600 }, { L"UnpublishFeatures", L"", 1800 }, { L"RemoveRegistryValues", L"", 2600 },
+    { L"RemoveIniValues", L"", 3100 }, { L"RemoveFiles", L"", 3500 }, { L"RemoveFolders", L"", 3600 }, { L"CreateFolders", L"", 3700 },
+    { L"InstallFiles", L"", 4000 }, { L"WriteRegistryValues", L"", 5000 }, { L"WriteIniValues", L"", 5100 }, { L"Break", L"FAIL = 1", 5200 },
+    { L"RegisterUser", L"", 6000 }, { L"RegisterProduct", L"", 6100 }, { L"PublishFeatures", L"", 6300 }, { L"PublishProduct", L"", 6400 },
+    { L"BreakLate", L"FAIL = 2", 6500 }, { L"InstallFinalize", L"", 6600 }, { L"After", L"", 6700 }, { L"BreakAfter", L"FAIL = 3", 6710 },
+};
+
+/// 第 `version` 版：a.txt、b.txt、更深一层的 d.txt（文件名后面写版本），第二版多一个 new.txt；两份 ini、三个登记项值
+static void package(int version)
+{
+    wchar_t out[MAX_PATH], path[MAX_PATH];
+    char text[100];
+    MSIHANDLE db, about;
+    swprintf(out, MAX_PATH, ROOT L"\\包%d", version);
+    CreateDirectoryW(out, NULL);
+    swprintf(out, MAX_PATH, ROOT L"\\包%d\\深", version);
+    CreateDirectoryW(out, NULL);
+    static const wchar_t *const files[] = { L"a.txt", L"b.txt", L"深\\d.txt", L"new.txt" };
+    for (int i = 0; i < 2 + version; i++) {
+        swprintf(path, MAX_PATH, ROOT L"\\包%d\\%ls", version, files[i]);
+        sprintf(text, "package %d", version);
+        put(path, text);
+    }
+    swprintf(out, MAX_PATH, ROOT L"\\包%d\\keep.msi", version);
+    DeleteFileW(out);
+    UINT code = MsiOpenDatabaseW(out, (LPCWSTR)MSIDBOPEN_CREATE, &db);
+    if (code) { line(L"MsiOpenDatabase %u", code); exit(1); }
+    FILE *idt = _wfopen(ROOT L"\\codepage.idt", L"wb");
+    fputs("\r\n\r\n65001\t_ForceCodepage\r\n", idt);
+    fclose(idt);
+    MsiDatabaseImportW(db, ROOT, L"codepage.idt");
+    for (int i = 0; i < (int)ARRAYSIZE(tables); i++) run(db, L"CREATE TABLE %ls", tables[i]);
+
+    const wchar_t *product = version == 1 ? PRODUCT_1 : PRODUCT_2;
+    run(db, L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductCode', '%ls')", product);
+    run(db, L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('UpgradeCode', '{4E1E4E1E-0000-4D53-8000-000000000030}')");
+    run(db, L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductName', '捏捏留底')");
+    run(db, L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('Manufacturer', 'NieNie')");
+    run(db, L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductLanguage', '1033')");
+    run(db, L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductVersion', '%d.0.0')", version);
+    run(db, L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ALLUSERS', '1')");
+    run(db, L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ARPSYSTEMCOMPONENT', '1')");
+    run(db, L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('SecureCustomProperties', 'OLDER;FAIL')");
+    run(db, L"INSERT INTO `Directory` (`Directory`, `DefaultDir`) VALUES ('TARGETDIR', 'SourceDir')");
+    run(db, L"INSERT INTO `Directory` (`Directory`, `Directory_Parent`, `DefaultDir`) VALUES ('ProgramFiles64Folder', 'TARGETDIR', '.')");
+    run(db, L"INSERT INTO `Directory` (`Directory`, `Directory_Parent`, `DefaultDir`) VALUES ('INSTALLDIR', 'ProgramFiles64Folder', 'KEEP|捏捏留底:.')");
+    run(db, L"INSERT INTO `Directory` (`Directory`, `Directory_Parent`, `DefaultDir`) VALUES ('DEEP', 'INSTALLDIR', 'DEEP|深')");
+    run(db, L"INSERT INTO `Media` (`DiskId`, `LastSequence`) VALUES (1, 9)");
+    run(db, L"INSERT INTO `Feature` (`Feature`, `Level`, `Attributes`) VALUES ('Main', 1, 0)");
+    static const struct { const wchar_t *name, *folder, *file; } parts[] = {
+        { L"A", L"INSTALLDIR", L"a.txt" }, { L"B", L"INSTALLDIR", L"b.txt" }, { L"D", L"DEEP", L"d.txt" }, { L"New", L"INSTALLDIR", L"new.txt" } };
+    for (int i = 0; i < 2 + version; i++) {
+        run(db, L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `KeyPath`) VALUES ('%ls', '{4E1E4E1E-0000-4D53-8000-00000000004%d}', '%ls', 256, '%ls')", parts[i].name, i, parts[i].folder, parts[i].file);
+        run(db, L"INSERT INTO `FeatureComponents` (`Feature_`, `Component_`) VALUES ('Main', '%ls')", parts[i].name);
+        run(db, L"INSERT INTO `File` (`File`, `Component_`, `FileName`, `FileSize`, `Attributes`, `Sequence`) VALUES ('%ls', '%ls', '%ls', 9, 8192, %d)", parts[i].file, parts[i].name, parts[i].file, i + 1);
+    }
+    run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Name`, `Value`, `Component_`) VALUES ('r1', 2, '" KEY L"', 'Mine', 'package %d', 'A')", version);
+    run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Name`, `Value`, `Component_`) VALUES ('r2', 2, '" KEY L"', 'Fresh', 'package %d', 'A')", version);
+    run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Name`, `Value`, `Component_`) VALUES ('r3', 2, '" KEY L"\\Deep\\Deeper', 'Fresh', 'package %d', 'A')", version);
+    run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Value`, `Component_`) VALUES ('r4', 2, '" KEY L"', 'package %d', 'A')", version); // 默认值
+    run(db, L"INSERT INTO `IniFile` (`IniFile`, `FileName`, `DirProperty`, `Section`, `Key`, `Value`, `Action`, `Component_`) VALUES ('i1', 'two.ini', 'INSTALLDIR', 'S', 'K', 'package %d', 0, 'A')", version);
+    run(db, L"INSERT INTO `IniFile` (`IniFile`, `FileName`, `DirProperty`, `Section`, `Key`, `Value`, `Action`, `Component_`) VALUES ('i2', 'solo.ini', 'INSTALLDIR', 'S', 'K', 'package %d', 0, 'A')", version);
+    run(db, L"INSERT INTO `Upgrade` (`UpgradeCode`, `VersionMin`, `VersionMax`, `Attributes`, `ActionProperty`) VALUES ('{4E1E4E1E-0000-4D53-8000-000000000030}', '0.0.1', '%d.0.0', 256, 'OLDER')", version);
+    // 34 是跑一个程序、参数写在 Target 里；加 1024 是排进去跑（文档「Custom Action Types」）；51 是给属性填字
+    run(db, L"INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`) VALUES ('Break', 3106, 'TARGETDIR', '[SystemFolder]cmd.exe /c exit 1')");
+    run(db, L"INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`) VALUES ('BreakLate', 3106, 'TARGETDIR', '[SystemFolder]cmd.exe /c exit 1')");
+    run(db, L"INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`) VALUES ('After', 51, 'AFTER', '1')");
+    run(db, L"INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`) VALUES ('BreakAfter', 34, 'TARGETDIR', '[SystemFolder]cmd.exe /c exit 1')");
+    for (int i = 0; i < (int)ARRAYSIZE(steps); i++)
+        run(db, L"INSERT INTO `InstallExecuteSequence` (`Action`, `Condition`, `Sequence`) VALUES ('%ls', '%ls', %d)", steps[i].action, steps[i].condition, steps[i].at);
+
+    MsiGetSummaryInformationW(db, NULL, 20, &about);
+    // 这里都是英文字母：代码页写 65001 的话，真 Windows 把下面这些字都存成空的，包就打不开了（1620）
+    MsiSummaryInfoSetPropertyW(about, 1, VT_I2, 1252, NULL, NULL);
+    MsiSummaryInfoSetPropertyW(about, 2, VT_LPSTR, 0, NULL, L"Installation Database");
+    MsiSummaryInfoSetPropertyW(about, 3, VT_LPSTR, 0, NULL, L"nienie keep");
+    MsiSummaryInfoSetPropertyW(about, 4, VT_LPSTR, 0, NULL, L"NieNie");
+    MsiSummaryInfoSetPropertyW(about, 7, VT_LPSTR, 0, NULL, L"x64;1033");
+    MsiSummaryInfoSetPropertyW(about, 9, VT_LPSTR, 0, NULL, version == 1 ? L"{4E1E4E1E-0000-4D53-8000-000000000051}" : L"{4E1E4E1E-0000-4D53-8000-000000000052}");
+    MsiSummaryInfoSetPropertyW(about, 14, VT_I4, 500, NULL, NULL);
+    MsiSummaryInfoSetPropertyW(about, 15, VT_I4, 0, NULL, NULL); // 文件不压，照长名字摆在旁边
+    MsiSummaryInfoSetPropertyW(about, 19, VT_I4, 2, NULL, NULL);
+    MsiSummaryInfoPersist(about);
+    MsiCloseHandle(about);
+    code = MsiDatabaseCommit(db);
+    if (code) line(L"MsiDatabaseCommit %u", code);
+    MsiCloseHandle(db);
+}
+
+// ---- 看样子 ----
+
+static BOOL there(const wchar_t *path) { return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES; }
+
+static void text_of(const wchar_t *path, wchar_t *out)
+{
+    char text[200] = "";
+    FILE *file = _wfopen(path, L"rb");
+    if (!file) { wcscpy(out, there(path) ? L"打不开" : L"没有"); return; }
+    text[fread(text, 1, sizeof text - 1, file)] = 0;
+    fclose(file);
+    for (char *p = text; *p; p++) if (*p == '\r' || *p == '\n') *p = '/';
+    swprintf(out, 300, L"「%hs」", text);
+}
+
+static void files_of(const wchar_t *folder, const wchar_t *what)
+{
+    static const wchar_t *const names[] = { L"a.txt", L"b.txt", L"深\\d.txt", L"new.txt", L"two.ini", L"solo.ini", L"user.txt" };
+    wchar_t path[MAX_PATH], text[300];
+    line(L"  %ls：%ls", what, there(folder) ? L"在" : L"没有");
+    if (!there(folder)) return;
+    for (int i = 0; i < (int)ARRAYSIZE(names); i++) {
+        swprintf(path, MAX_PATH, L"%ls\\%ls", folder, names[i]);
+        text_of(path, text);
+        line(L"    %ls %ls", names[i], text);
+    }
+    swprintf(path, MAX_PATH, L"%ls\\*", folder);
+    WIN32_FIND_DATAW data;
+    int count = 0;
+    HANDLE find = FindFirstFileW(path, &data);
+    if (find != INVALID_HANDLE_VALUE) {
+        do count += data.cFileName[0] != '.'; while (FindNextFileW(find, &data));
+        FindClose(find);
+    }
+    line(L"    一共 %d 样", count);
+}
+
+static void value_of(const wchar_t *key, const wchar_t *name)
+{
+    wchar_t text[200] = L"";
+    DWORD size = sizeof text;
+    LSTATUS code = RegGetValueW(HKEY_LOCAL_MACHINE, key, name, RRF_RT_REG_SZ, NULL, text, &size);
+    if (!name) name = L"默认值";
+    if (code) line(L"  %ls 的 %ls：没有，错误 %ld", key, name, code);
+    else line(L"  %ls 的 %ls：「%ls」", key, name, text);
+}
+
+static void state(const wchar_t *when)
+{
+    line(L"-- %ls", when);
+    line(L"  第一版 %d，第二版 %d", MsiQueryProductStateW(PRODUCT_1), MsiQueryProductStateW(PRODUCT_2));
+    files_of(APP, L"默认的文件夹");
+    if (there(OTHER)) files_of(OTHER, L"别处");
+    value_of(KEY, NULL);
+    value_of(KEY, L"Mine");
+    value_of(KEY, L"Fresh");
+    value_of(KEY L"\\Deep\\Deeper", L"Fresh");
+    value_of(KEY, L"User");
+}
+
+// ---- 装 ----
+
+/// 什么时候取消：看到什么样子
+enum { NEVER, WROTE_1, WROTE_2, REMOVED, AFTER };
+static int cancel_when, cancelled;
+
+static BOOL ini_says(const wchar_t *folder, const wchar_t *value)
+{
+    wchar_t path[MAX_PATH], text[100];
+    // 整个读，不走 GetPrivateProfileString：它有自己的缓存
+    swprintf(path, MAX_PATH, L"%ls\\solo.ini", folder);
+    text_of(path, text);
+    return wcsstr(text, value) != NULL;
+}
+
+static INT WINAPI handler(void *context, UINT type, LPCWSTR message)
+{
+    BOOL now = FALSE;
+    if (type >> 24 == INSTALLMESSAGE_ACTIONSTART >> 24 || type >> 24 == INSTALLMESSAGE_ACTIONDATA >> 24 || type >> 24 == INSTALLMESSAGE_PROGRESS >> 24) {
+        if (cancel_when == WROTE_1) now = ini_says(APP, L"package 1");
+        if (cancel_when == WROTE_2) now = ini_says(APP, L"package 2");
+        if (cancel_when == REMOVED) now = !there(APP L"\\b.txt");
+        if (cancel_when == AFTER && type >> 24 == INSTALLMESSAGE_ACTIONSTART >> 24 && message) now = wcsstr(message, L": After.") != NULL;
+    }
+    if (now && !cancelled) {
+        cancelled = 1;
+        return IDCANCEL;
+    }
+    return cancelled ? IDCANCEL : IDOK;
+}
+
+static void install(const wchar_t *what, int version, const wchar_t *properties, int when)
+{
+    wchar_t path[MAX_PATH];
+    swprintf(path, MAX_PATH, ROOT L"\\包%d\\keep.msi", version);
+    cancel_when = when;
+    cancelled = 0;
+    UINT code = MsiInstallProductW(path, properties);
+    line(L"%ls：答 %u%ls", what, code, when == NEVER ? L"" : cancelled ? L"（取消过）" : L"（没等到取消的时候）");
+}
+
+static void uninstall(const wchar_t *what, int version, const wchar_t *more, int when)
+{
+    wchar_t properties[200];
+    cancel_when = when;
+    cancelled = 0;
+    swprintf(properties, 200, L"REMOVE=ALL %ls", more);
+    UINT code = MsiConfigureProductExW(version == 1 ? PRODUCT_1 : PRODUCT_2, 0, INSTALLSTATE_DEFAULT, properties);
+    line(L"%ls：答 %u%ls", what, code, when == NEVER ? L"" : cancelled ? L"（取消过）" : L"（没等到取消的时候）");
+}
+
+static void remove_tree(const wchar_t *folder)
+{
+    wchar_t path[MAX_PATH];
+    WIN32_FIND_DATAW data;
+    swprintf(path, MAX_PATH, L"%ls\\*", folder);
+    HANDLE find = FindFirstFileW(path, &data);
+    if (find == INVALID_HANDLE_VALUE) return;
+    do {
+        if (!wcscmp(data.cFileName, L".") || !wcscmp(data.cFileName, L"..")) continue;
+        swprintf(path, MAX_PATH, L"%ls\\%ls", folder, data.cFileName);
+        if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) remove_tree(path);
+        else DeleteFileW(path);
+    } while (FindNextFileW(find, &data));
+    FindClose(find);
+    RemoveDirectoryW(folder);
+}
+
+static void set_value(const wchar_t *name, const wchar_t *text)
+{
+    RegSetKeyValueW(HKEY_LOCAL_MACHINE, KEY, name, REG_SZ, text, (wcslen(text) + 1) * 2);
+}
+
+/// 从头来：上一段剩下的都收掉。`mine` 是先放好用户自己的东西
+static void begin(const wchar_t *what, BOOL mine)
+{
+    cancel_when = NEVER;
+    cancelled = 0;
+    if (MsiQueryProductStateW(PRODUCT_1) > 0) MsiConfigureProductExW(PRODUCT_1, 0, INSTALLSTATE_ABSENT, NULL);
+    if (MsiQueryProductStateW(PRODUCT_2) > 0) MsiConfigureProductExW(PRODUCT_2, 0, INSTALLSTATE_ABSENT, NULL);
+    remove_tree(APP);
+    remove_tree(OTHER);
+    RegDeleteTreeW(HKEY_LOCAL_MACHINE, KEY);
+    line(L"%ls", what);
+    if (!mine) return;
+    CreateDirectoryW(APP, NULL);
+    put(APP L"\\a.txt", "user a");
+    put(APP L"\\b.txt", "user b");
+    put(APP L"\\user.txt", "user");
+    put(APP L"\\two.ini", "[S]\r\nK=user\r\nOther=user\r\n");
+    put(APP L"\\solo.ini", "[S]\r\nK=user\r\n");
+    set_value(NULL, L"user");
+    set_value(L"Mine", L"user");
+    set_value(L"User", L"user");
+}
+
+static int count;
+static char **words;
+
+static BOOL wanted(int number)
+{
+    char text[20];
+    if (count < 2) return TRUE;
+    sprintf(text, "%d", number);
+    for (int i = 1; i < count; i++) if (!strcmp(words[i], text)) return TRUE;
+    return FALSE;
+}
+
+int main(int argc, char **argv)
+{
+    count = argc;
+    words = argv;
+    CreateDirectoryW(ROOT, NULL);
+    package(1);
+    package(2);
+    MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
+    MsiSetExternalUIW(handler, INSTALLLOGMODE_ACTIONSTART | INSTALLLOGMODE_ACTIONDATA | INSTALLLOGMODE_PROGRESS, NULL);
+
+    if (wanted(1)) {
+        begin(L"一、夹里有用户自己的，新装到一半取消", TRUE);
+        install(L"装", 1, L"", WROTE_1);
+        state(L"取消以后");
+    }
+    if (wanted(2)) {
+        begin(L"二、夹里有用户自己的，新装到一半不成", TRUE);
+        install(L"装", 1, L"FAIL=1", NEVER);
+        state(L"不成以后");
+        begin(L"二、快装完了才不成，夹是安装包建的", FALSE);
+        install(L"装", 1, L"FAIL=2", NEVER);
+        state(L"不成以后");
+    }
+    if (wanted(3)) {
+        begin(L"三、换新版，半路取消", FALSE);
+        install(L"装第一版", 1, L"", NEVER);
+        install(L"换第二版", 2, L"", WROTE_2);
+        state(L"取消以后");
+        uninstall(L"卸第一版", 1, L"", NEVER);
+        state(L"卸完");
+    }
+    if (wanted(4)) {
+        begin(L"四、换新版，半路不成", FALSE);
+        install(L"装第一版", 1, L"", NEVER);
+        put(APP L"\\b.txt", "user b");
+        install(L"换第二版", 2, L"FAIL=1", NEVER);
+        state(L"不成以后");
+        install(L"再换", 2, L"", NEVER);
+        state(L"换好以后");
+        uninstall(L"卸第二版", 2, L"", NEVER);
+        state(L"卸完");
+    }
+    if (wanted(5)) {
+        begin(L"五、提交以后才取消", TRUE);
+        install(L"装", 1, L"", AFTER);
+        state(L"取消以后");
+        begin(L"五、提交以后才不成", TRUE);
+        install(L"装", 1, L"FAIL=3", NEVER);
+        state(L"不成以后");
+    }
+    if (wanted(6)) {
+        begin(L"六、卸到一半取消", FALSE);
+        install(L"装", 1, L"", NEVER);
+        put(APP L"\\b.txt", "user b");
+        uninstall(L"卸", 1, L"", REMOVED);
+        state(L"取消以后");
+        uninstall(L"再卸", 1, L"", NEVER);
+        state(L"卸完");
+    }
+    if (wanted(7)) {
+        begin(L"七、卸到一半不成", FALSE);
+        install(L"装", 1, L"", NEVER);
+        put(APP L"\\b.txt", "user b");
+        uninstall(L"卸", 1, L"FAIL=1", NEVER);
+        state(L"不成以后");
+        uninstall(L"再卸", 1, L"", NEVER);
+        state(L"卸完");
+    }
+    if (wanted(8)) {
+        begin(L"八、装到别处，默认的文件夹里有用户自己的", TRUE);
+        install(L"装", 1, L"INSTALLDIR=\"" OTHER L"\"", NEVER);
+        state(L"装完");
+        DeleteFileW(OTHER L"\\a.txt");
+        DeleteFileW(OTHER L"\\深\\d.txt");
+        install(L"修", 1, L"REINSTALL=ALL REINSTALLMODE=omus", NEVER);
+        state(L"修完");
+        uninstall(L"卸", 1, L"", NEVER);
+        state(L"卸完");
+    }
+    if (wanted(9)) {
+        begin(L"九、夹先就有、是空的", FALSE);
+        CreateDirectoryW(APP, NULL);
+        install(L"装", 1, L"", NEVER);
+        uninstall(L"卸", 1, L"", NEVER);
+        state(L"卸完");
+        begin(L"九、夹连上一层都是安装包建的", FALSE);
+        install(L"装", 1, L"INSTALLDIR=\"" OTHER L"\\上\\下\"", NEVER);
+        line(L"  装完 %d %d %d", there(OTHER), there(OTHER L"\\上"), there(OTHER L"\\上\\下\\深"));
+        uninstall(L"卸", 1, L"", NEVER);
+        line(L"  卸完 %d %d %d", there(OTHER), there(OTHER L"\\上"), there(OTHER L"\\上\\下"));
+        begin(L"九、上一层先就有", FALSE);
+        CreateDirectoryW(OTHER, NULL);
+        install(L"装", 1, L"INSTALLDIR=\"" OTHER L"\\上\\下\"", NEVER);
+        uninstall(L"卸", 1, L"", NEVER);
+        line(L"  卸完 %d %d %d", there(OTHER), there(OTHER L"\\上"), there(OTHER L"\\上\\下"));
+    }
+    if (wanted(10)) {
+        begin(L"十、修到一半取消", FALSE);
+        install(L"装", 1, L"", NEVER);
+        put(APP L"\\b.txt", "user b");
+        DeleteFileW(APP L"\\solo.ini");
+        install(L"修", 1, L"REINSTALL=ALL REINSTALLMODE=amus", WROTE_1);
+        state(L"取消以后");
+        uninstall(L"卸", 1, L"", NEVER);
+        state(L"卸完");
+    }
+    begin(L"收拾", FALSE);
+    remove_tree(ROOT);
+    line(L"答完");
+    return 0;
+}

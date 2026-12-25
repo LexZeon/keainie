@@ -1,0 +1,339 @@
+一、夹里有用户自己的，新装到一半取消
+装：答 1602（取消过）
+-- 取消以后
+  第一版 -1，第二版 -1
+  默认的文件夹：在
+    a.txt 「user a」
+    b.txt 「user b」
+    深\d.txt 没有
+    new.txt 没有
+    two.ini 「[S]//Other=user//K=user//」
+    solo.ini 「[S]//K=user//」
+    user.txt 「user」
+    一共 5 样
+  Software\NieNieKeep 的 默认值：「user」
+  Software\NieNieKeep 的 Mine：「user」
+  Software\NieNieKeep 的 Fresh：没有，错误 2
+  Software\NieNieKeep\Deep\Deeper 的 Fresh：没有，错误 2
+  Software\NieNieKeep 的 User：「user」
+二、夹里有用户自己的，新装到一半不成
+装：答 1603
+-- 不成以后
+  第一版 -1，第二版 -1
+  默认的文件夹：在
+    a.txt 「user a」
+    b.txt 「user b」
+    深\d.txt 没有
+    new.txt 没有
+    two.ini 「[S]//Other=user//K=user//」
+    solo.ini 「[S]//K=user//」
+    user.txt 「user」
+    一共 5 样
+  Software\NieNieKeep 的 默认值：「user」
+  Software\NieNieKeep 的 Mine：「user」
+  Software\NieNieKeep 的 Fresh：没有，错误 2
+  Software\NieNieKeep\Deep\Deeper 的 Fresh：没有，错误 2
+  Software\NieNieKeep 的 User：「user」
+二、快装完了才不成，夹是安装包建的
+装：答 1603
+-- 不成以后
+  第一版 -1，第二版 -1
+  默认的文件夹：没有
+  Software\NieNieKeep 的 默认值：没有，错误 2
+  Software\NieNieKeep 的 Mine：没有，错误 2
+  Software\NieNieKeep 的 Fresh：没有，错误 2
+  Software\NieNieKeep\Deep\Deeper 的 Fresh：没有，错误 2
+  Software\NieNieKeep 的 User：没有，错误 2
+三、换新版，半路取消
+装第一版：答 0
+换第二版：答 1602（取消过）
+-- 取消以后
+  第一版 5，第二版 -1
+  默认的文件夹：在
+    a.txt 「package 1」
+    b.txt 「package 1」
+    深\d.txt 「package 1」
+    new.txt 没有
+    two.ini 「[S]//K=package 1//」
+    solo.ini 「[S]//K=package 1//」
+    user.txt 没有
+    一共 5 样
+  Software\NieNieKeep 的 默认值：「package 1」
+  Software\NieNieKeep 的 Mine：「package 1」
+  Software\NieNieKeep 的 Fresh：「package 1」
+  Software\NieNieKeep\Deep\Deeper 的 Fresh：「package 1」
+  Software\NieNieKeep 的 User：没有，错误 2
+卸第一版：答 0
+-- 卸完
+  第一版 -1，第二版 -1
+  默认的文件夹：没有
+  Software\NieNieKeep 的 默认值：没有，错误 2
+  Software\NieNieKeep 的 Mine：没有，错误 2
+  Software\NieNieKeep 的 Fresh：没有，错误 2
+  Software\NieNieKeep\Deep\Deeper 的 Fresh：没有，错误 2
+  Software\NieNieKeep 的 User：没有，错误 2
+四、换新版，半路不成
+装第一版：答 0
+换第二版：答 1603
+-- 不成以后
+  第一版 5，第二版 -1
+  默认的文件夹：在
+    a.txt 「package 1」
+    b.txt 「user b」
+    深\d.txt 「package 1」
+    new.txt 没有
+    two.ini 「[S]//K=package 1//」
+    solo.ini 「[S]//K=package 1//」
+    user.txt 没有
+    一共 5 样
+  Software\NieNieKeep 的 默认值：「package 1」
+  Software\NieNieKeep 的 Mine：「package 1」
+  Software\NieNieKeep 的 Fresh：「package 1」
+  Software\NieNieKeep\Deep\Deeper 的 Fresh：「package 1」
+  Software\NieNieKeep 的 User：没有，错误 2
+再换：答 0
+-- 换好以后
+  第一版 -1，第二版 5
+  默认的文件夹：在
+    a.txt 「package 2」
+    b.txt 「package 2」
+    深\d.txt 「package 2」
+    new.txt 「package 2」
+    two.ini 「[S]//K=package 2//」
+    solo.ini 「[S]//K=package 2//」
+    user.txt 没有
+    一共 6 样
+  Software\NieNieKeep 的 默认值：「package 2」
+  Software\NieNieKeep 的 Mine：「package 2」
+  Software\NieNieKeep 的 Fresh：「package 2」
+  Software\NieNieKeep\Deep\Deeper 的 Fresh：「package 2」
+  Software\NieNieKeep 的 User：没有，错误 2
+卸第二版：答 0
+-- 卸完
+  第一版 -1，第二版 -1
+  默认的文件夹：没有
+  Software\NieNieKeep 的 默认值：没有，错误 2
+  Software\NieNieKeep 的 Mine：没有，错误 2
+  Software\NieNieKeep 的 Fresh：没有，错误 2
+  Software\NieNieKeep\Deep\Deeper 的 Fresh：没有，错误 2
+  Software\NieNieKeep 的 User：没有，错误 2
+五、提交以后才取消
+装：答 1602（取消过）
+-- 取消以后
+  第一版 5，第二版 -1
+  默认的文件夹：在
+    a.txt 「package 1」
+    b.txt 「package 1」
+    深\d.txt 「package 1」
+    new.txt 没有
+    two.ini 「[S]//K=package 1//Other=user//」
+    solo.ini 「[S]//K=package 1//」
+    user.txt 「user」
+    一共 6 样
+  Software\NieNieKeep 的 默认值：「package 1」
+  Software\NieNieKeep 的 Mine：「package 1」
+  Software\NieNieKeep 的 Fresh：「package 1」
+  Software\NieNieKeep\Deep\Deeper 的 Fresh：「package 1」
+  Software\NieNieKeep 的 User：「user」
+五、提交以后才不成
+装：答 1603
+-- 不成以后
+  第一版 5，第二版 -1
+  默认的文件夹：在
+    a.txt 「package 1」
+    b.txt 「package 1」
+    深\d.txt 「package 1」
+    new.txt 没有
+    two.ini 「[S]//K=package 1//Other=user//」
+    solo.ini 「[S]//K=package 1//」
+    user.txt 「user」
+    一共 6 样
+  Software\NieNieKeep 的 默认值：「package 1」
+  Software\NieNieKeep 的 Mine：「package 1」
+  Software\NieNieKeep 的 Fresh：「package 1」
+  Software\NieNieKeep\Deep\Deeper 的 Fresh：「package 1」
+  Software\NieNieKeep 的 User：「user」
+六、卸到一半取消
+装：答 0
+卸：答 1602（取消过）
+-- 取消以后
+  第一版 5，第二版 -1
+  默认的文件夹：在
+    a.txt 「package 1」
+    b.txt 「user b」
+    深\d.txt 「package 1」
+    new.txt 没有
+    two.ini 「[S]//K=package 1//」
+    solo.ini 「[S]//K=package 1//」
+    user.txt 没有
+    一共 5 样
+  Software\NieNieKeep 的 默认值：「package 1」
+  Software\NieNieKeep 的 Mine：「package 1」
+  Software\NieNieKeep 的 Fresh：「package 1」
+  Software\NieNieKeep\Deep\Deeper 的 Fresh：「package 1」
+  Software\NieNieKeep 的 User：没有，错误 2
+再卸：答 0
+-- 卸完
+  第一版 -1，第二版 -1
+  默认的文件夹：没有
+  Software\NieNieKeep 的 默认值：没有，错误 2
+  Software\NieNieKeep 的 Mine：没有，错误 2
+  Software\NieNieKeep 的 Fresh：没有，错误 2
+  Software\NieNieKeep\Deep\Deeper 的 Fresh：没有，错误 2
+  Software\NieNieKeep 的 User：没有，错误 2
+七、卸到一半不成
+装：答 0
+卸：答 1603
+-- 不成以后
+  第一版 5，第二版 -1
+  默认的文件夹：在
+    a.txt 「package 1」
+    b.txt 「user b」
+    深\d.txt 「package 1」
+    new.txt 没有
+    two.ini 「[S]//K=package 1//」
+    solo.ini 「[S]//K=package 1//」
+    user.txt 没有
+    一共 5 样
+  Software\NieNieKeep 的 默认值：「package 1」
+  Software\NieNieKeep 的 Mine：「package 1」
+  Software\NieNieKeep 的 Fresh：「package 1」
+  Software\NieNieKeep\Deep\Deeper 的 Fresh：「package 1」
+  Software\NieNieKeep 的 User：没有，错误 2
+再卸：答 0
+-- 卸完
+  第一版 -1，第二版 -1
+  默认的文件夹：没有
+  Software\NieNieKeep 的 默认值：没有，错误 2
+  Software\NieNieKeep 的 Mine：没有，错误 2
+  Software\NieNieKeep 的 Fresh：没有，错误 2
+  Software\NieNieKeep\Deep\Deeper 的 Fresh：没有，错误 2
+  Software\NieNieKeep 的 User：没有，错误 2
+八、装到别处，默认的文件夹里有用户自己的
+装：答 0
+-- 装完
+  第一版 5，第二版 -1
+  默认的文件夹：在
+    a.txt 「user a」
+    b.txt 「user b」
+    深\d.txt 没有
+    new.txt 没有
+    two.ini 「[S]//K=user//Other=user//」
+    solo.ini 「[S]//K=user//」
+    user.txt 「user」
+    一共 5 样
+  别处：在
+    a.txt 「package 1」
+    b.txt 「package 1」
+    深\d.txt 「package 1」
+    new.txt 没有
+    two.ini 「[S]//K=package 1//」
+    solo.ini 「[S]//K=package 1//」
+    user.txt 没有
+    一共 5 样
+  Software\NieNieKeep 的 默认值：「package 1」
+  Software\NieNieKeep 的 Mine：「package 1」
+  Software\NieNieKeep 的 Fresh：「package 1」
+  Software\NieNieKeep\Deep\Deeper 的 Fresh：「package 1」
+  Software\NieNieKeep 的 User：「user」
+修：答 0
+-- 修完
+  第一版 5，第二版 -1
+  默认的文件夹：在
+    a.txt 「user a」
+    b.txt 「user b」
+    深\d.txt 没有
+    new.txt 没有
+    two.ini 「[S]//K=user//Other=user//」
+    solo.ini 「[S]//K=user//」
+    user.txt 「user」
+    一共 5 样
+  别处：在
+    a.txt 「package 1」
+    b.txt 「package 1」
+    深\d.txt 「package 1」
+    new.txt 没有
+    two.ini 「[S]//K=package 1//」
+    solo.ini 「[S]//K=package 1//」
+    user.txt 没有
+    一共 5 样
+  Software\NieNieKeep 的 默认值：「package 1」
+  Software\NieNieKeep 的 Mine：「package 1」
+  Software\NieNieKeep 的 Fresh：「package 1」
+  Software\NieNieKeep\Deep\Deeper 的 Fresh：「package 1」
+  Software\NieNieKeep 的 User：「user」
+卸：答 0
+-- 卸完
+  第一版 -1，第二版 -1
+  默认的文件夹：在
+    a.txt 「user a」
+    b.txt 「user b」
+    深\d.txt 没有
+    new.txt 没有
+    two.ini 「[S]//K=user//Other=user//」
+    solo.ini 「[S]//K=user//」
+    user.txt 「user」
+    一共 5 样
+  Software\NieNieKeep 的 默认值：没有，错误 2
+  Software\NieNieKeep 的 Mine：没有，错误 2
+  Software\NieNieKeep 的 Fresh：没有，错误 2
+  Software\NieNieKeep\Deep\Deeper 的 Fresh：没有，错误 2
+  Software\NieNieKeep 的 User：「user」
+九、夹先就有、是空的
+装：答 0
+卸：答 0
+-- 卸完
+  第一版 -1，第二版 -1
+  默认的文件夹：在
+    a.txt 没有
+    b.txt 没有
+    深\d.txt 没有
+    new.txt 没有
+    two.ini 没有
+    solo.ini 没有
+    user.txt 没有
+    一共 0 样
+  Software\NieNieKeep 的 默认值：没有，错误 2
+  Software\NieNieKeep 的 Mine：没有，错误 2
+  Software\NieNieKeep 的 Fresh：没有，错误 2
+  Software\NieNieKeep\Deep\Deeper 的 Fresh：没有，错误 2
+  Software\NieNieKeep 的 User：没有，错误 2
+九、夹连上一层都是安装包建的
+装：答 0
+  装完 1 1 1
+卸：答 0
+  卸完 0 0 0
+九、上一层先就有
+装：答 0
+卸：答 0
+  卸完 1 0 0
+十、修到一半取消
+装：答 0
+修：答 1602（取消过）
+-- 取消以后
+  第一版 5，第二版 -1
+  默认的文件夹：在
+    a.txt 「package 1」
+    b.txt 「user b」
+    深\d.txt 「package 1」
+    new.txt 没有
+    two.ini 「[S]//K=package 1//」
+    solo.ini 没有
+    user.txt 没有
+    一共 4 样
+  Software\NieNieKeep 的 默认值：「package 1」
+  Software\NieNieKeep 的 Mine：「package 1」
+  Software\NieNieKeep 的 Fresh：「package 1」
+  Software\NieNieKeep\Deep\Deeper 的 Fresh：「package 1」
+  Software\NieNieKeep 的 User：没有，错误 2
+卸：答 0
+-- 卸完
+  第一版 -1，第二版 -1
+  默认的文件夹：没有
+  Software\NieNieKeep 的 默认值：没有，错误 2
+  Software\NieNieKeep 的 Mine：没有，错误 2
+  Software\NieNieKeep 的 Fresh：没有，错误 2
+  Software\NieNieKeep\Deep\Deeper 的 Fresh：没有，错误 2
+  Software\NieNieKeep 的 User：没有，错误 2
+收拾
+答完
