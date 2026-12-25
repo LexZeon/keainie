@@ -136,3 +136,7 @@ events.c	events/windows-2025.tsv	11	-lgdi32 -luser32
 events.c	events32/windows-2025.tsv	11	-m32 -lgdi32 -luser32
 focusgone.c	focusgone/windows-2025.tsv	11	-luser32
 focusgone.c	focusgone32/windows-2025.tsv	11	-m32 -luser32
+palette.c	palette/windows-2025.tsv	117	-lgdi32 -luser32
+palette.c	palette32/windows-2025.tsv	117	-m32 -lgdi32 -luser32
+affinity.c	affinity/windows-2025.tsv	2	-luser32
+affinity.c	affinity32/windows-2025.tsv	2	-m32 -luser32
