@@ -555,9 +555,10 @@ case_hangup() { # 真的 act：终端关掉（HUP）也走到「松开」那一�
     /bin/sleep 60 &
     local target=$!
     start "$FAKE/act" --marks "$FAKE/marks.txt" 段 "$target" k49@60000+10
-    until_true 5 says "$FAKE/marks.txt" 段
+    # 刚编好的程序头一回开，机器忙时要好几秒：等它记了段名（这时已经接得住 HUP）再发，别拿秒数猜
+    until_true 40 says "$FAKE/marks.txt" ' 段$' || bad "act 没起来"
     kill -HUP "$job" 2> /dev/null
-    ends 5
+    ends 20
     { kill $target; wait $target; } 2> /dev/null
     if says "$FAKE/out.txt" 有人; then echo "跳过 ${name}：有人在用电脑，act 不肯跑"; return; fi
     that "答 1" is "$code" 1
@@ -574,19 +575,22 @@ case_moved() { # 真的 act：开始以前有人只挪了鼠标，也不发；�
         rm -f "$table"
         [ "$stopped" = - ] || awk -v now="$("$FAKE/tools/desk" now)" -v ago="$stopped" 'BEGIN { printf "%.3f 上一段\n%.3f 站\n", now - 60000, now - ago * 1000 }' > "$table"
         ACT_MOVED=$moved start "$FAKE/act" "$@" "$target" k49@60000+10
-        until_true 3 gone || kill -HUP "$job"
-        ends 5
+        until_true 40 decided || bad "act 没起来"
+        gone || kill -HUP "$job"
+        ends 20
         ! says "$FAKE/out.txt" "有人在用，" || busy=1 # 真有人在按键：这一样验不了
         ! says "$FAKE/out.txt" "不是我们挪的"
     }
+    decided() { gone || says "$table" ' 段$'; } # 不发就退了，发就先记段名
     refuses() { ! begins "$@"; }
     local busy=0 said
     said=$(
         that "没有上一段，3 秒前动过，不发" refuses 3 - --marks "$table" 段
         that "没有时刻表（play.sh 过菜单），不发" refuses 3 -
         that "上一段停了以后又动过，不发" refuses 1 3 --marks "$table" 段
-        that "是上一段自己挪的，照发" begins 3 1 --marks "$table" 段
-        that "段名记进去了" says "$table" 段$
+        # 停的时刻写晚三十秒：act 起得慢，也还算挪完才停的
+        that "是上一段自己挪的，照发" begins 3 -30 --marks "$table" 段
+        that "段名记进去了" says "$table" ' 段$'
         that "早就没动了，照发" begins 20 - --marks "$table" 段
         [ $busy = 0 ] || echo "跳过 ${name}：有人在用电脑，act 不肯跑"
     )
