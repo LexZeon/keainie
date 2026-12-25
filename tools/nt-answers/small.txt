@@ -194,3 +194,5 @@ updateclip.c	updateclip/windows-2025.tsv	12	-lgdi32 -luser32
 ownpicture.c	ownpicture/windows-2025.tsv	6	-lgdi32 -luser32
 ownpicture.c	ownpicture32/windows-2025.tsv	6	-m32 -lgdi32 -luser32
 gdipalpha.c	gdipalpha/windows-2025.tsv	17	-lgdiplus -lgdi32 -luser32
+spacemix.c	spacemix.windows-2025.txt	66	-
+spacemix.c	small32/spacemix.windows-2025.txt	66	-m32

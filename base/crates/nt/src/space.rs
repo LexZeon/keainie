@@ -1360,14 +1360,13 @@ impl<P: Pages> Space<P> {
     fn anywhere(&self, size: u64, top_down: bool) -> Option<u64> {
         let whole = up(size, GRANULARITY);
         let at = self.spare_room(whole, top_down).or_else(|| self.pages.reserve(None, whole))?;
-        self.keep_tail(at, size);
+        self.keep_tail(at + size..at + whole);
         Some(at)
     }
 
-    /// 自己挑的地方占的是整个 64 KB 的格子，`at` 起只用 `size`：剩下的尾巴留着，Mac 拿不走。Windows 上一格只归一块，放掉了整格空出来；
+    /// 自己挑的地方占的是整个 64 KB 的格子，用不到的 `tail` 留着，Mac 拿不走。Windows 上一格只归一块，放掉了整格空出来；
     /// 尾巴要是给 Mac 占了，放掉以后从格子的头上查着是空的、要 64 KB 却要不到（PH/map_req_low_*_free_but_refused）
-    fn keep_tail(&self, at: u64, size: u64) {
-        let tail = at + size..up(at + size, GRANULARITY);
+    fn keep_tail(&self, tail: Range<u64>) {
         if !tail.is_empty() {
             self.tails().insert(tail.start, tail.end);
         }
@@ -1425,41 +1424,67 @@ impl<P: Pages> Space<P> {
     }
 
     /// 照表躲开占着的，在 `bounds` 里从低往高（`top_down` 从高往低）一处一处占，占到的头一处就是它。Mac 自己用着的地方表里没有，
-    /// 从低往高的要不到再问到哪里为止，跨过去：Mac 进程里 63 GB 到 448 GB 一直占着，按要的大小一格格挪，小的永远跨不过去；
-    /// 从高往低的上面都是空的，挪一格再试
+    /// 要不到就问是哪一段挡着，跨过去：Mac 进程里 63 GB 到 448 GB 一直占着，按要的大小一格格挪，小的永远跨不过去
+    ///
+    /// 先挑格子剩下的部分 Mac 也没占的（[`Space::keep_tail`]）；到处都有 Mac 的内存，才要只够用的一处
     fn reserve_in(&self, regions: &Regions<P::Source>, size: u64, bounds: Bounds, top_down: bool) -> Option<u64> {
         /// 最多让 Mac 挡几回
         const TRIES: usize = 4096;
         let Bounds { lowest, highest, align } = bounds;
         let mac_size = up(size, self.pages.page_size());
-        let step = up(mac_size, align);
         let (first, last) = (up(lowest, align), down((highest + 1).checked_sub(mac_size)?, align));
-        let mut at = if top_down { last } else { first };
-        let mut tries = 0;
-        while tries < TRIES {
-            if at < first || at > last {
-                return None;
+        for tail in [true, false] {
+            let mut at = if top_down { last } else { first };
+            let mut tries = 0;
+            while tries < TRIES && (first..=last).contains(&at) {
+                let used = at..at + mac_size;
+                // 和程序自己的块只比用得到的几页：切开过的占位，同一格里后面还有一截，前面空着的照样给。
+                // 碰上的那块在 `at + mac_size` 以前开头、在 `at` 以后结尾，所以下一处总比这一处低（高），转得出去
+                if let Some((start, taken)) = regions.range(..used.end).next_back().filter(|(_, r)| r.end > at) {
+                    at = match top_down {
+                        true => match start.checked_sub(mac_size) {
+                            Some(next) => down(next, align),
+                            None => break,
+                        },
+                        false => up(taken.end, align),
+                    };
+                    continue;
+                }
+                // 尾巴到格子的边为止，或者到同一格里程序的下一块为止
+                let end = if tail { self.tail_end(regions, used.end) } else { used.end };
+                let range = at..end;
+                self.give_up_kept(&range);
+                let Err(gap) = self.hold_or_gap(&range) else {
+                    self.keep_tail(used.end..end);
+                    return Some(at);
+                };
+                tries += 1;
+                // 碰得到挡着的那段的都不行，跨过去。问不出来（刚好又空了，或者 Mac 上再往上没有地方了）就挪一格
+                let next = match self.pages.taken(&gap) {
+                    Some(mac) if top_down => mac
+                        .start
+                        .checked_sub(mac_size)
+                        .and_then(|below| Some(down(below, align).min(at.checked_sub(align)?))),
+                    None if top_down => at.checked_sub(align),
+                    Some(mac) => Some(up(mac.end.clamp(at + 1, HIGHEST + 1), align)),
+                    None => at.checked_add(align),
+                };
+                let Some(next) = next else { break };
+                at = next;
             }
-            // 要整格，见 [`Space::keep_tail`]
-            let range = at..at + up(mac_size, GRANULARITY);
-            if let Some((start, taken)) = regions.range(..range.end).next_back().filter(|(_, r)| r.end > at) {
-                at = if top_down { down(start.checked_sub(mac_size)?, align) } else { up(taken.end, align) };
-                continue;
+            // 没让 Mac 挡过，或者本来就没有尾巴：再找一遍还是这样
+            if tries == 0 || mac_size.is_multiple_of(GRANULARITY) {
+                break;
             }
-            self.give_up_kept(&range);
-            let Err(gap) = self.hold_or_gap(&range) else {
-                self.keep_tail(at, mac_size);
-                return Some(at);
-            };
-            tries += 1;
-            // 从挡着的那段中间起的都碰得到它。问不出来（刚好又空了，或者 Mac 上再往上没有地方了）就挪一格
-            at = match self.pages.taken(&gap) {
-                _ if top_down => at.checked_sub(step)?,
-                Some(mac) => up(mac.end.clamp(at + 1, HIGHEST + 1), align),
-                None => at.checked_add(step)?,
-            };
         }
         None
+    }
+
+    /// 用到 `used` 为止的一块，它的尾巴到哪：格子的边，同一格里后面还有程序的块就到那块为止
+    fn tail_end(&self, regions: &Regions<P::Source>, used: u64) -> u64 {
+        let edge = up(used, GRANULARITY);
+        let next = regions.range(used..edge).next().map(|(start, _)| down(*start, self.pages.page_size()));
+        next.map_or(edge, |next| next.max(used))
     }
 
     /// 占住指定的地方。
@@ -1964,14 +1989,15 @@ impl Bounds {
 }
 
 impl Place {
-    /// 文档「MEM_ADDRESS_REQUIREMENTS」：最低的是 64 KB 的整数倍；对齐是 2 的幂、不小于 64 KB，0 就是 64 KB。
+    /// 文档「MEM_ADDRESS_REQUIREMENTS」：对齐是 2 的幂、不小于 64 KB，0 就是 64 KB；最低的是 64 KB 的整数倍，写了更大的对齐就得是它的
+    /// 整数倍（真 Windows 的 tools/nt-answers/spacemix.c：下限 0x30000、对齐 0x40000 答参数错）。
     /// 最高的加 1 只要是一页的整数倍（`NtAllocateVirtualMemoryEx/high_page_aligned`、`/high_page_exact`，`/high_odd` 不行）
     fn bounds(&self) -> Result<Bounds, Status> {
         let align = if self.align == 0 { GRANULARITY } else { self.align };
         let highest = if self.highest == 0 { HIGHEST } else { self.highest };
         let ok = align.is_power_of_two()
             && align >= GRANULARITY
-            && self.lowest.is_multiple_of(GRANULARITY)
+            && self.lowest.is_multiple_of(align)
             && highest <= HIGHEST
             && (highest + 1).is_multiple_of(PAGE)
             && self.lowest <= highest;
@@ -2362,7 +2388,8 @@ mod tests {
             // 尾巴紧跟着一块还在的（Mac 的页大时隔着不满一页），到格子的边为止
             for (start, end) in tails.iter() {
                 let owner = regions.range(..*start).next_back().map(|(_, r)| up(r.end, self.pages.page));
-                assert_eq!((owner, up(*start, GRANULARITY)), (Some(*start), *end), "没有主人的尾巴 {start:#x}");
+                assert_eq!(owner, Some(*start), "没有主人的尾巴");
+                assert!(end <= &up(*start, GRANULARITY), "尾巴出了格子 {start:#x}..{end:#x}");
             }
             for (start, end) in spare.iter().chain(tails.iter()) {
                 assert!(check_free(&regions, &(*start..*end)).is_ok(), "留着的 {start:#x} 程序在用");
@@ -2766,6 +2793,137 @@ mod tests {
         }
     }
 
+    /// 切开过的占位，同一格里前面空着、后面还有一截的：空着的那几页照样给（真 Windows 的 Mix/，tools/nt-answers/spacemix.c）。
+    /// 以前要整格都空才给，从上往下找时下一处又算回原地，拿着表的锁一直转
+    #[test]
+    fn the_free_front_of_a_split_granule_is_given() {
+        const AT: u64 = 0x10_0000_0000;
+        let ask = |s: &Space<Fake>, size, lowest, highest, more| {
+            let place = Place { lowest, highest, align: 0 };
+            s.allocate_ex(0, size, MEM_RESERVE | more, PAGE_READWRITE, place).map(|range| range.start)
+        };
+        let split = |s: &Space<Fake>| {
+            let kind = MEM_RESERVE | MEM_RESERVE_PLACEHOLDER;
+            s.allocate_ex(AT, 0x3000, kind, PAGE_NOACCESS, Place::default()).unwrap();
+            s.free(AT, 0x2000, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER).unwrap();
+            s.free(AT, 0, MEM_RELEASE).unwrap();
+        };
+        let s = space(PAGE);
+        split(&s);
+        assert_eq!(ask(&s, 0x1000, 0, AT + 0xffff, MEM_TOP_DOWN), Ok(AT));
+        s.free(AT, 0, MEM_RELEASE).unwrap();
+        assert_eq!(ask(&s, 0x2000, AT, AT + 0x1fff, 0), Ok(AT));
+        s.consistent();
+        // 放不下的：从上往下的往下一格，窗口里没有别处的答没地方
+        s.free(AT, 0, MEM_RELEASE).unwrap();
+        assert_eq!(ask(&s, 0x3000, AT, AT + 0xffff, MEM_TOP_DOWN), Err(Status::NO_MEMORY));
+        assert_eq!(ask(&s, 0x3000, 0, AT + 0xffff, MEM_TOP_DOWN), Ok(AT - 0x1_0000));
+        let shared = section(0x3000, PAGE_READWRITE, false);
+        let call = MapView { base: 0, zero_bits: 0, commit_size: 0, offset: 0, size: 0, top_down: true, protect: 4 };
+        let more = MapViewMore { replace: false, place: Place { highest: AT + 0xffff, ..Place::default() } };
+        assert_eq!(s.map_view_ex(&shared, call, more).unwrap().0, AT - 0x2_0000..AT - 0x1_d000);
+        s.consistent();
+    }
+
+    /// 几格的一个窗口里乱来：要（从低、从高、带对齐、带上下限）、要占位、切开、放掉一截，Mac 的内存也在里面，和一页页记的表对。
+    /// 给的是最低（最高）的、格子剩下的部分没有 Mac 内存的一处；没有这样的，用得到的那几页空着也给
+    #[test]
+    fn random_windows_match_a_page_by_page_table() {
+        const LOW: u64 = 0x10_0000_0000;
+        const PAGES: u64 = 6 * 16;
+        let mut seed = 0x005e_ed0f_ca11_ab1e_u64;
+        let mut random = |below: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 20) % below
+        };
+        let (mut given, mut full, mut squeezed) = (0, 0, 0);
+        for round in 0..300 {
+            let s = space(PAGE);
+            let mut mac = [false; PAGES as usize];
+            for _ in 0..random(3) {
+                let (from, count) = (random(PAGES), 1 + random(6));
+                for page in from..(from + count).min(PAGES) {
+                    mac[page as usize] = true;
+                }
+            }
+            s.pages
+                .mac
+                .borrow_mut()
+                .extend((0..PAGES).filter(|i| mac[*i as usize]).map(|i| LOW + i * PAGE..LOW + (i + 1) * PAGE));
+            // 开头 → 页数、是不是占位
+            let mut blocks: BTreeMap<u64, (u64, bool)> = BTreeMap::new();
+            for step in 0..60 {
+                let used = |blocks: &BTreeMap<u64, (u64, bool)>, page: u64| {
+                    blocks.range(..=page).next_back().is_some_and(|(at, (count, _))| page < at + count)
+                };
+                let which = blocks.keys().nth(random(blocks.len().max(1) as u64) as usize).copied();
+                match (random(5), which) {
+                    (0, Some(at)) => {
+                        blocks.remove(&at);
+                        s.free(LOW + at * PAGE, 0, MEM_RELEASE).unwrap();
+                    }
+                    (1, Some(at)) if blocks[&at].0 > 1 && blocks[&at].1 => {
+                        let count = blocks[&at].0;
+                        let first = 1 + random(count - 1);
+                        s.free(LOW + at * PAGE, first * PAGE, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER).unwrap();
+                        blocks.insert(at, (first, true));
+                        blocks.insert(at + first, (count - first, true));
+                    }
+                    _ => {
+                        let most = [4, 20, 40][random(3) as usize];
+                        let count = 1 + random(most);
+                        let align = [1u64, 1, 2, 4][random(4) as usize] * 16;
+                        let (low, high) = (random(6) * 16, 1 + random(PAGES));
+                        let (hold, top) = (random(2) == 0, random(2) == 0);
+                        if low + count > high {
+                            continue;
+                        }
+                        let fits = |whole: bool, at: u64| {
+                            let next = blocks.range(at..).next().map_or(PAGES, |(next, _)| *next);
+                            let end = if whole { (at + count).next_multiple_of(16).min(next) } else { at + count };
+                            (at..at + count).all(|page| !used(&blocks, page))
+                                && (at..end.max(at + count)).all(|page| !mac[page as usize])
+                        };
+                        let places = (low..=high - count).filter(|at| at.is_multiple_of(align));
+                        let pick = |whole| {
+                            let mut good = places.clone().filter(|at| fits(whole, *at));
+                            if top {
+                                good.next_back()
+                            } else {
+                                good.next()
+                            }
+                        };
+                        let (best, any) = (pick(true), pick(false));
+                        let kind = if hold { MEM_RESERVE | MEM_RESERVE_PLACEHOLDER } else { MEM_RESERVE };
+                        let kind = if top { kind | MEM_TOP_DOWN } else { kind };
+                        let place =
+                            Place { lowest: LOW + low * PAGE, highest: LOW + high * PAGE - 1, align: align * PAGE };
+                        let protect = if hold { PAGE_NOACCESS } else { PAGE_READWRITE };
+                        let got = s.allocate_ex(0, count * PAGE, kind, protect, place).map(|range| range.start);
+                        let ctx = format!("{round}/{step} {count} 页，{low}..{high}，对齐 {align}，{top}");
+                        match best.or(any) {
+                            _ if !low.is_multiple_of(align) => assert_eq!(got, Err(Status::INVALID_PARAMETER), "{ctx}"),
+                            Some(at) => {
+                                assert_eq!(got, Ok(LOW + at * PAGE), "{ctx}");
+                                blocks.insert(at, (count, hold));
+                                given += 1;
+                                squeezed += u32::from(best.is_none());
+                            }
+                            None => {
+                                assert!(got.is_err(), "{ctx} {got:x?}");
+                                full += 1;
+                            }
+                        }
+                    }
+                }
+                s.consistent();
+            }
+        }
+        assert!(given > 3000 && full > 1000 && squeezed > 20, "{given} {full} {squeezed}");
+    }
+
     /// 带下限的（真 Windows 的 PH/req_low_*）：Mac 自己占着一大片的，跨过去，答不低于下限的头一处；程序自己在那里占了几千块也一样。
     /// 以前要不到就只往上挪「这次的大小」，最多 4096 次
     #[test]
@@ -2849,7 +3007,7 @@ mod tests {
                 let top_down = random(3) == 0;
                 let within = up(lowest.max(GRANULARITY), align)..highest + 1;
                 let bounds = Bounds { lowest, highest, align };
-                let want = if bounds.holds(size) {
+                let want = if bounds.holds(size) && lowest.is_multiple_of(align) {
                     slow_low(&s, size, within, align, top_down).ok_or(bounds.full(size))
                 } else {
                     Err(Status::INVALID_PARAMETER)
