@@ -274,12 +274,16 @@ impl Board {
         }
     }
 
-    /// `who` 托实例所在的进程等着，隔着 `line`：记在那一端上，那边有话、断开了引擎来说（[`Far`]）
-    /// 问那边的时候这一端断开了、搬过来了的不等了，答为什么
+    /// `who` 托实例所在的进程等着，隔着 `line`：记在那一端上，那边有话、断开了引擎来说（[`Far`]）。
+    /// 问那边的时候这一端断开了的不等了，答为什么；那个进程没了、先托出去的那个已经把实例搬过来了的，跟着它在这边等（Lent/pair_open）
     fn entrust(self: &Arc<Self>, end: &Arc<End>, who: Who, line: UnixStream) -> Result<(), Status> {
         let _moving = end.moving();
-        if end.instance().is_some() || end.connected().is_err() {
+        if end.connected() == Err(Status::PIPE_DISCONNECTED) {
             return Err(Status::PIPE_DISCONNECTED);
+        }
+        if let Some(instance) = end.instance() {
+            instance.ask(false)?.waiting.push(who);
+            return Ok(());
         }
         let (end_, board) = (Arc::downgrade(end), Arc::downgrade(self));
         let far = Arc::new(Far { number: engine::next_number(), line, end: end_, board });
@@ -903,11 +907,12 @@ impl Pipes {
         };
         if !sync {
             let status = request.wait();
-            return self.board.entrust(end, Who::Later(request), line).err().unwrap_or(status);
+            let entrusted = self.board.entrust(end, Who::Later(request), line);
+            return entrusted.map_or_else(|why| end.why_not(why), |()| status);
         }
         let sleeping = Sleeping::here((request.iosb, request.thread));
         if let Err(status) = self.board.entrust(end, Who::Here(sleeping.sleeper().clone()), line) {
-            return status;
+            return end.why_not(status);
         }
         let (status, _) = sleeping.wait(|one| {
             end.stop_listening(&|who| who.is(one), CANCELLED) > 0

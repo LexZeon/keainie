@@ -1136,6 +1136,30 @@ fn disconnecting_ends_the_ones_not_moved_yet() {
     assert_eq!(theirs.open(&name, OPEN).err(), Some(Status::PIPE_NOT_AVAILABLE));
 }
 
+/// Lent/pair_open：去问建管道的进程的时候，同一端上先托出去的那个已经搬过来了（那个进程没了，没有人断开过）：后一个跟着在这边等，
+/// 有人连上两个都等到；已经有人连上了的答 C00000B2
+#[test]
+fn a_late_request_follows_the_one_that_moved() {
+    let pair = listening_pipe("late", &duplex());
+    let (there, theirs, name) = (hand_over(&pair), Pipes::default(), pair.name.clone());
+    let calls = [Call::new(), Call::new(), Call::new()];
+    drop(entrusted(&theirs, end(&there), &calls[0]));
+    until(|| end(&there).connected() == Err(Status::PIPE_LISTENING));
+    let entrust = |call: &Call| {
+        let mut request = call.request();
+        assert_eq!(request.wait(), Status::PENDING);
+        theirs.board.entrust(end(&there), Who::Later(request), UnixStream::pair().unwrap().0)
+    };
+    assert_eq!(entrust(&calls[1]), Ok(()));
+    assert_eq!(end(&there).cancel(Some(calls[1].iosb()), None), 1);
+    assert_eq!(calls[1].wait().0, CANCELLED);
+    let again = Call::new();
+    assert_eq!(entrust(&again), Ok(()));
+    let _client = theirs.open(&name, OPEN).unwrap();
+    assert_eq!([calls[0].wait().0, again.wait().0], [Status::SUCCESS; 2]);
+    assert_eq!(entrust(&calls[2]), Err(Status::PIPE_CONNECTED));
+}
+
 /// 收了场的不再搬：关了以后引擎才轮到的，不建新的一对、不换 fd。去问那边的时候这一端断开了的，不再托出去等，
 /// 不然那边有人连上了、连着的却是断开以前的那一头
 #[test]
