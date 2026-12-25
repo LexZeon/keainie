@@ -204,6 +204,9 @@ gdipalpha.c	gdipalpha/windows-2025.tsv	17	-lgdiplus -lgdi32 -luser32
 spacemix.c	spacemix.windows-2025.txt	66	-
 spacemix.c	small32/spacemix.windows-2025.txt	66	-m32
 direction.c	direction/windows-2025.tsv	10	-lntdll
+sizes.c	sizes/windows-2025.tsv	57	-
+sizes.c	sizes32/windows-2025.tsv	97	-m32
+sizes.c	sizes-large/windows-2025.tsv	79	-m32 -Wl,--large-address-aware
 stopping.c	stopping/windows-2025.tsv	33	-luser32
 stopping.c	stopping32/windows-2025.tsv	33	-m32 -luser32
 nestend.c	nestend/windows-2025.tsv	11	-luser32

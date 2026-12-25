@@ -619,9 +619,6 @@ impl<P: Pages> Space<P> {
         let protect = without_targets(protect)?;
         check_allocate(kind, protect)?;
         let highest = highest(zero_bits).ok_or(Status::INVALID_PARAMETER)?;
-        if base == 0 && zero_bits != 0 && size != 0 {
-            check_below(highest, size)?;
-        }
         self.allocate_at(base, size, kind, protect, Bounds { lowest: 0, highest, align: GRANULARITY })
     }
 
@@ -692,8 +689,11 @@ impl<P: Pages> Space<P> {
     fn allocate_at(&self, base: u64, size: u64, kind: u32, protect: u32, bounds: Bounds) -> Result<Range<u64>, Status> {
         // 给了地址就不看上限（/zero_bits_with_address）
         let last = if base == 0 { bounds.highest } else { HIGHEST };
-        if size == 0 || base > last || size > last - base {
+        if size == 0 || base > last || (base != 0 && size > last - base) {
             return Err(Status::INVALID_PARAMETER);
+        }
+        if base == 0 {
+            check_below(last, size)?;
         }
         if kind & (MEM_PHYSICAL | MEM_LARGE_PAGES) != 0 {
             return Err(Status::NOT_IMPLEMENTED);
@@ -894,7 +894,8 @@ impl<P: Pages> Space<P> {
         if base == 0 && call.zero_bits != 0 {
             // 比的是程序说的大小：没说（0，到末尾）的只会是没地方（/zero_bits_21）；正好一样大的和申请内存时不一样，是参数错
             // （zerobits.c 的 `map_10000_10`）
-            if call.size > highest {
+            // 32 位程序的比的是没收过的上限（[`asked_highest`]）：7fff0000 到 7ffff000 是没地方，80000000 起才是参数错（sizes.c 的 `map_*`）
+            if call.size > asked_highest(call.zero_bits) {
                 return Err(Status::INVALID_PARAMETER);
             }
             if size > (highest + 1).saturating_sub(GRANULARITY) {
@@ -2047,7 +2048,8 @@ fn placeholder_at<S>(regions: &Regions<S>, base: u64, size: u64) -> Result<Range
     exact.then_some(base..base + size).ok_or(Status::CONFLICTING_ADDRESSES)
 }
 
-/// 申请内存，上限是 `highest`（到它为止都能用）时放不下的答哪一种（tools/nt-answers/zerobits.c 的 `alloc_*`，1 页到 1 MB 四种大小）：
+/// 申请内存，上限是 `highest`（到它为止都能用）时放不下的答哪一种（tools/nt-answers/zerobits.c 的 `alloc_*`，1 页到 1 MB 四种大小；
+/// 没给上限的一样，sizes.c 的 `alloc_*`）：
 /// 上限以下整个都不够大的是参数错；正好一样大的是撞上了；够大、只是最低的 64 KB 不给用才放不下的是没地方
 fn check_below(highest: u64, size: u64) -> Result<(), Status> {
     let size = size.checked_next_multiple_of(PAGE).ok_or(Status::INVALID_PARAMETER)?;
@@ -2063,15 +2065,17 @@ fn check_below(highest: u64, size: u64) -> Result<(), Status> {
 /// （NtMapViewOfSection 的 21 是没地方，22、0x21 是参数错，zerobits.c）
 fn highest(zero_bits: u64) -> Option<u64> {
     const LEAST: u64 = 0x7ff;
-    let highest = match zero_bits {
+    let asked = asked_highest(zero_bits);
+    (asked >= LEAST).then(|| within_reach(asked, crate::wow::highest()))
+}
+
+/// 程序说的上限本身：高多少位是 0，或者一个掩码
+fn asked_highest(zero_bits: u64) -> u64 {
+    match zero_bits {
         0 => HIGHEST,
         1..=32 => u64::from(u32::MAX.checked_shr(zero_bits as u32).unwrap_or(0)),
         mask => (u64::MAX >> mask.leading_zeros()).min(HIGHEST),
-    };
-    if highest < LEAST {
-        return None;
     }
-    Some(within_reach(highest, crate::wow::highest()))
 }
 
 /// 32 位程序的内存不放在它用得到的最高地址（`most`，不是 32 位的是 None）上面：wow64.dll 交过来的上限是个掩码，取整以后是
@@ -3473,6 +3477,38 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// 真 Windows 的 tools/nt-answers/sizes.c：没给上限的、VirtualAlloc2 的，要的和整个地址空间差不多大时，照取整以后的大小比
+    #[test]
+    fn asking_for_about_everything_says_what_windows_says() {
+        let s = space(PAGE);
+        let (bad, same, full) = (Status::INVALID_PARAMETER, Status::CONFLICTING_ADDRESSES, Status::NO_MEMORY);
+        for (size, answer) in [
+            (HIGHEST + 1 - 0xf000, full),
+            (HIGHEST + 1 - PAGE - 1, full),
+            (HIGHEST + 1 - PAGE + 1, same),
+            (HIGHEST, same),
+            (HIGHEST + 1, same),
+            (HIGHEST + 2, bad),
+            (1 << 47, bad),
+            (u64::MAX, bad),
+        ] {
+            assert_eq!(check_below(HIGHEST, size), Err(answer), "{size:x}");
+            // 假内存是一页页找的，没地方的找不完
+            if answer != full {
+                assert_eq!(s.allocate(0, 0, size, MEM_RESERVE, PAGE_READWRITE), Err(answer), "{size:x}");
+                let ex = s.allocate_ex(0, size, MEM_RESERVE, PAGE_READWRITE, Place::default());
+                assert_eq!(ex, Err(answer), "{size:x}");
+            }
+        }
+        // 32 位程序的：wow64.dll 的 VirtualAlloc2 总带着上限
+        let place = Place { highest: 0x7ffe_ffff, ..Place::default() };
+        for (size, answer) in [(0x7fff_0000, same), (0x7fff_1000, bad)] {
+            assert_eq!(s.allocate_ex(0, size, MEM_RESERVE, PAGE_READWRITE, place), Err(answer), "{size:x}");
+        }
+        assert_eq!([0, 1, 0x7fff_ffff, u64::MAX].map(asked_highest), [HIGHEST, 0x7fff_ffff, 0x7fff_ffff, HIGHEST]);
+        s.consistent();
     }
 
     /// 32 位程序的上限不超过它用得到的最高地址（threads.c 的 `most_inside`）；不给上限的、64 位的照旧
