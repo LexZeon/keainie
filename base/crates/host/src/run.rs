@@ -717,7 +717,7 @@ mod tests {
             let name = Name::absolute(path, OBJ_CASE_INSENSITIVE);
             let handle = names.open(&handles, &name, Kind::Directory, 1).unwrap_or_else(|e| panic!("{path}：{e:?}"));
             let Opened { object: Object::Directory(directory), .. } = handles.get(handle).unwrap() else { panic!() };
-            let listed = directory.list();
+            let listed = names.list(&directory);
             let letters: Vec<String> = listed
                 .iter()
                 .map(|one| String::from_utf16_lossy(&one.name))

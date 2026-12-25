@@ -1990,7 +1990,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status::ACCESS_VIOLATION;
         }
         let from = if restart { 0 } else { u32::from_le_bytes(context) as usize };
-        let all = directory.list();
+        let all = self.names.list(&directory);
         let Some(rest) = all.get(from..).filter(|rest| !rest.is_empty()) else { return Status::NO_MORE_ENTRIES };
         let batch = directory::fill(rest, single, buffer, length as usize);
         if need_at != 0 && !self.memory.write(need_at, &(batch.need as u32).to_le_bytes()) {

@@ -73,6 +73,12 @@ pub trait Shelf: Send + Sync {
         let _ = directory;
         Vec::new()
     }
+    /// `directory` 里名字以 `before` 开头、还有进程拿着的，`before` 去掉。`before` 是空的，只要不以反斜杠开头的
+    /// （以反斜杠开头的在程序建的目录里头，[`crate::names`]）。做不了的答空
+    fn listed(&self, directory: u8, before: &[u16]) -> Vec<(SharedKind, Vec<u16>)> {
+        let _ = (directory, before);
+        Vec::new()
+    }
     /// 给一项（[`Record::serial`]）附一段字节，几个进程都读得到；这一项空出来时一起没了。写不了答 false
     fn write_note(&self, serial: u64, note: &[u8]) -> bool {
         let _ = (serial, note);
@@ -297,6 +303,7 @@ pub(crate) mod tests {
     #[derive(Default)]
     pub(crate) struct Store {
         records: Mutex<Vec<FakeRecord>>,
+        notes: Mutex<Vec<(u64, Vec<u8>)>>,
         pub(crate) dead: Mutex<Vec<u32>>,
         pub(crate) changes: AtomicU32,
     }
@@ -411,6 +418,23 @@ pub(crate) mod tests {
                 .filter(|r| r.directory == directory && self.live(&r.holders))
                 .map(|r| r.name.clone())
                 .collect()
+        }
+        fn listed(&self, directory: u8, before: &[u16]) -> Vec<(SharedKind, Vec<u16>)> {
+            let records = self.store.records.lock().unwrap();
+            let inside = |r: &&FakeRecord| match before {
+                [] => r.name.first() != Some(&(b'\\'.into())),
+                before => r.name.starts_with(before),
+            };
+            let there = records.iter().filter(|r| r.directory == directory && self.live(&r.holders)).filter(inside);
+            there.map(|r| (r.kind, r.name[before.len()..].to_vec())).collect()
+        }
+        fn write_note(&self, serial: u64, note: &[u8]) -> bool {
+            self.store.notes.lock().unwrap().push((serial, note.to_vec()));
+            true
+        }
+        fn read_note(&self, serial: u64) -> Option<Vec<u8>> {
+            let notes = self.store.notes.lock().unwrap();
+            notes.iter().find(|(there, _)| *there == serial).map(|(_, note)| note.clone())
         }
         fn nameless(&'static self, fresh: Fresh) -> Option<Record> {
             // 目录号 0xff 没有人找；名字每次不一样，不会找到以前的

@@ -474,6 +474,24 @@ impl Shelf for Named {
             (0..NAMED).filter_map(live).collect()
         })
     }
+    fn listed(&self, directory: u8, before: &[u16]) -> Vec<(SharedKind, Vec<u16>)> {
+        self.shared.locked(|| {
+            let listed = |r: usize| {
+                let head = self.shared.head(r).load(Ordering::Acquire);
+                let (kind, length) = (SharedKind::from_number(head & 0xff)?, (head >> 16 & 0xffff) as usize);
+                // 先比名字，再看还有没有人拿着：别的进程的槽要一个个问系统
+                let inside = (head >> 8 & 0xff) as u8 == directory
+                    && length > before.len()
+                    && match before {
+                        [] => self.shared.name_of(r, 1) != [u16::from(b'\\')],
+                        before => self.shared.name_of(r, before.len()) == before,
+                    };
+                (inside && self.shared.any_alive(r, HOLDERS))
+                    .then(|| (kind, self.shared.name_of(r, length).split_off(before.len())))
+            };
+            (0..NAMED).filter_map(listed).collect()
+        })
+    }
     fn nameless(&'static self, fresh: Fresh) -> Option<Record> {
         // 名字是空的、目录号没人用；空名字在 `create` 里会找到上一个没名字的，所以自己占一项
         let slot = self.shared.slot()?;
@@ -643,6 +661,54 @@ mod tests {
         assert_eq!(c.me(), a.me());
         let (owner, depth, abandoned) = base_nt::shared::unpack(kept.state.load(Ordering::Acquire));
         assert_eq!((owner, depth, abandoned), (None, 0, true));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// 列一个目录：别的进程的也列；程序建的目录里头的（前面带着它的号）、别的目录号的、没人拿着了的、进程没了的不列
+    #[test]
+    fn listing_sees_every_process_and_only_that_directory() {
+        let _one = super::super::tests::ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, a) = table("named-listed");
+        let a_shared: &'static Shared = Box::leak(Box::new(a));
+        let (a, b) = (Box::leak(Box::new(Named::new(a_shared))), shelf(Shared::open(&path).unwrap()));
+        let make = |shelf: &'static Named, directory, name: &str, kind| {
+            shelf.create(directory, &units(name), false, Fresh { kind, ..EVENT }).unwrap().0
+        };
+        let long = "长".repeat(NAME_UNITS - 3);
+        let of_a = [
+            make(a, 2, "Ready", SharedKind::Event),
+            make(a, 2, "\\5\\y", SharedKind::Mutant),
+            make(a, 2, &format!("\\5\\{long}"), SharedKind::Section),
+            make(a, 1, "elsewhere", SharedKind::Event),
+        ];
+        let of_b = [
+            make(b, 2, "room", SharedKind::Directory),
+            make(b, 2, "\\5\\z", SharedKind::Link),
+            make(b, 2, "\\55\\w", SharedKind::Event),
+        ];
+        let gone = make(b, 2, "gone", SharedKind::Event);
+        // b 还在用（比如映射着），没有句柄了：名字没了
+        let user = gone.user.clone();
+        drop(gone);
+        let list = |shelf: &Named, before: &str| {
+            let mut all: Vec<_> =
+                shelf.listed(2, &units(before)).iter().map(|(k, n)| (*k, String::from_utf16_lossy(n))).collect();
+            all.sort_by(|one, other| one.1.cmp(&other.1));
+            all
+        };
+        let some = |kind, name: &str| (kind, name.to_string());
+        for shelf in [&*a, b] {
+            assert_eq!(list(shelf, ""), [some(SharedKind::Event, "Ready"), some(SharedKind::Directory, "room")]);
+            let inside = [some(SharedKind::Mutant, "y"), some(SharedKind::Link, "z"), some(SharedKind::Section, &long)];
+            assert_eq!(list(shelf, "\\5\\"), inside);
+            assert_eq!(list(shelf, "\\7\\"), []);
+        }
+        std::mem::forget(of_a);
+        a_shared.die();
+        assert_eq!(list(b, ""), [some(SharedKind::Directory, "room")]);
+        assert_eq!(list(b, "\\5\\"), [some(SharedKind::Link, "z")]);
+        drop((of_b, user));
+        assert_eq!(list(b, ""), []);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

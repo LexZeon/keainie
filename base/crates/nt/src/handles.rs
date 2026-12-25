@@ -33,6 +33,10 @@ impl NameHold {
     pub fn shared(holder: Kept) -> NameHold {
         NameHold { holder: Some(holder), _inside: None }
     }
+    /// 是不是几个进程共用的
+    pub(crate) fn is_shared(&self) -> bool {
+        self.holder.is_some()
+    }
     /// 同上，名字记在 `directory` 里
     pub fn inside(self, directory: Kept) -> NameHold {
         NameHold { _inside: Some(directory), ..self }
@@ -41,7 +45,7 @@ impl NameHold {
 
 impl std::fmt::Debug for NameHold {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(if self.holder.is_some() { "NameHold(shared)" } else { "NameHold" })
+        f.write_str(if self.is_shared() { "NameHold(shared)" } else { "NameHold" })
     }
 }
 

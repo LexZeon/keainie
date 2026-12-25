@@ -94,7 +94,7 @@ impl Name {
 }
 
 /// 要打开的是哪种对象。类型不对是 C0000024（NtOpenDirectoryObject/not_a_directory、NtOpenSection/is_a_directory、/is_an_event）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
     Directory,
     Section,
@@ -289,18 +289,32 @@ impl Kind {
     }
 }
 
+impl From<SharedKind> for Kind {
+    fn from(kind: SharedKind) -> Kind {
+        match kind {
+            SharedKind::Event | SharedKind::AutoEvent => Kind::Event,
+            SharedKind::Semaphore => Kind::Semaphore,
+            SharedKind::Mutant => Kind::Mutant,
+            SharedKind::Section => Kind::Section,
+            SharedKind::Directory => Kind::Directory,
+            SharedKind::Link => Kind::Link,
+            // 在自己的目录里（[`crate::winstation`]）
+            SharedKind::WindowStation | SharedKind::Desktop => Kind::Other,
+        }
+    }
+}
+
 impl<H: Host> Directory<H> {
-    /// 里面有什么，照名字的大写排（真 Windows 的次序是散列出来的，文档没有说次序）。
-    /// 几个进程共用的目录只列这个进程里已经有的
-    pub fn list(&self) -> Vec<crate::directory::Listed> {
+    /// 只在这个进程里记着的：系统放的、程序建的里头不能共用的几种、表里放不下的
+    fn list_own(&self) -> Vec<(Kind, Vec<u16>)> {
         // 找出来的对象拿着，放开锁以后才丢（见 [`lock`]）
         let alive: Vec<_> = lock(&self.entries)
             .values()
             .flatten()
             .filter_map(|entry| Some((entry.name.clone(), entry.held.found()?)))
             .collect();
-        let kind = |found: &Found<H>| Kind::of(&found.object).type_name();
-        alive.into_iter().map(|(name, found)| crate::directory::Listed { name, kind: kind(&found) }).collect()
+        let own = |(_, found): &(_, Found<H>)| !found.hold.as_ref().is_some_and(|hold| hold.is_shared());
+        alive.into_iter().filter(own).map(|(name, found)| (Kind::of(&found.object), name)).collect()
     }
 
     /// 不分大小写时取第一个还在的；分大小写时写法要一样（NtOpenSection/named_other_case_sensitive）
@@ -544,6 +558,18 @@ impl<H: Host> Names<H> {
     /// `directory` 里叫 `part` 的。这个进程里没有的，再去几个进程共用的表里找（ADR 0288，Named/xp_set_event）
     fn find(&self, directory: &Arc<Directory<H>>, part: &[u16], ignore_case: bool) -> Option<Found<H>> {
         directory.find(part, ignore_case).or_else(|| self.find_shared(directory, part, ignore_case))
+    }
+
+    /// `directory` 里面有什么（`NtQueryDirectoryObject`），照名字的大写排（真 Windows 的次序是散列出来的，文档没有说次序）。
+    /// 几个进程共用的目录只有一份，谁建的都列（tools/nt-answers/names.c 的 `list_*`）：表里的，加上只在这个进程里的。
+    /// 别的进程的计时器、作业、完成端口、有文件的 section 不在表里，还列不到
+    pub fn list(&self, directory: &Directory<H>) -> Vec<crate::directory::Listed> {
+        let shared = self.shelf.get().zip(directory.shared);
+        let shared = shared.map(|(shelf, common)| shelf.listed(common.number, &common.name(&[]))).unwrap_or_default();
+        let shared = shared.into_iter().map(|(kind, name)| (Kind::from(kind), name));
+        let mut all: Vec<_> = shared.chain(directory.list_own()).map(|(kind, name)| (key(&name), name, kind)).collect();
+        all.sort();
+        all.into_iter().map(|(_, name, kind)| crate::directory::Listed { name, kind: kind.type_name() }).collect()
     }
 
     /// `NtOpenDirectoryObject`、`NtOpenSection`、`NtOpenSymbolicLinkObject` 这一类：按名字找，类型要对，找到了放进句柄表。
@@ -843,6 +869,41 @@ mod tests {
         let [first, second] = [(); 2].map(|()| open(b, "room\\event", Kind::Event).unwrap());
         let (Object::Event(first), Object::Event(second)) = (object(b, first), object(b, second)) else { panic!() };
         assert!(Arc::ptr_eq(&first, &second));
+    }
+
+    /// 目录只有一份：谁建的都列得到，按建的人写的样子，各列一回；只在这个进程里的、系统放的也列；关了的不列；
+    /// 目录里头的、同名的别的目录里的不混进来（tools/nt-answers/names.c 的 `list_*`）
+    #[test]
+    fn a_directory_lists_what_every_process_made() {
+        let [a, b] = &processes();
+        let list = |tree: &Tree, handle| {
+            let Object::Directory(directory) = object(tree, handle) else { panic!() };
+            let listed = tree.0.list(&directory).into_iter();
+            listed.map(|one| format!("{}:{}", String::from_utf16_lossy(&one.name), one.kind)).collect::<Vec<_>>()
+        };
+        let link = || Object::Link(Arc::new(Link::new("\\BaseNamedObjects")));
+        let (room, there) = (make(a, "room", directory()).unwrap(), open(b, "ROOM", Kind::Directory).unwrap());
+        assert!(list(a, room).is_empty() && list(b, there).is_empty());
+        make(a, "room\\Event", event()).unwrap();
+        make(a, "room\\mutant", Object::Mutant(Mutant::new(false))).unwrap();
+        make(a, "room\\semaphore", Object::Semaphore(Arc::new(Semaphore::new(0, 1).unwrap()))).unwrap();
+        let sub = make(a, "room\\sub", directory()).unwrap();
+        make(b, "room\\sub\\deep", event()).unwrap();
+        let door = make(b, "room\\door", link()).unwrap();
+        make(b, "beside", event()).unwrap();
+        make(b, "room\\port", port()).unwrap();
+        // b 用别的大小写打开过，还是列建的人写的那个，只一回
+        open(b, "room\\EVENT", Kind::Event).unwrap();
+        let shared = ["door:SymbolicLink", "Event:Event", "mutant:Mutant", "semaphore:Semaphore", "sub:Directory"];
+        assert_eq!(list(a, room), shared);
+        assert_eq!(list(b, there), [&shared[..3], &["port:IoCompletion"], &shared[3..]].concat());
+        assert_eq!(list(a, sub), ["deep:Event"]);
+        b.1.close(door);
+        assert_eq!(list(a, room), shared[1..]);
+        // 会话的 BaseNamedObjects：系统放的三个链接，和共用的
+        let top = a.0.open(&a.1, &Name::absolute("\\BaseNamedObjects", 0), Kind::Directory, 1).unwrap();
+        let links = ["Global:SymbolicLink", "Local:SymbolicLink"];
+        assert_eq!(list(a, top), [&["beside:Event"], &links[..], &["room:Directory", "Session:SymbolicLink"]].concat());
     }
 
     /// 记着的目录不越攒越多
