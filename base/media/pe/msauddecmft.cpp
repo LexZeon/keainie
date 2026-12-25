@@ -111,6 +111,7 @@ struct Decoder final : IMFTransform {
     UINT32 kind = 0;     // 照哪种开的：KAUD_*
     UINT32 opened = 0;   // 它一格出几个声道
     bool checked = false; // 流里真是哪样已经知道，和挑的输出也对过了
+    bool known = false;   // 开着的这个解出过好的一帧：heard 就是流里真的那样
 
     // 手上还没解的一份；带头的是攒着的一串，里头可能有好几帧、半帧
     Bytes data;
@@ -152,7 +153,7 @@ struct Decoder final : IMFTransform {
     {
         kaud_handle h = { stream };
         if (stream) call(KAUD_CLOSE, &h);
-        stream = 0, checked = false;
+        stream = 0, checked = known = false;
     }
     // 后面的当从头来；手上那一份、说过的时候都留着（change_*）
     void restart()
@@ -503,10 +504,16 @@ struct Decoder final : IMFTransform {
         Last,    // held 能交了，后面从头来
         Changed, // 要程序重挑输出；这一帧没动，挑好了再来
     };
+    // 声道不一样，可是挑的正好是真的那样，就不用改口（play_stereo_said_six_down）
+    bool differs() const { return heard.rate != out.rate || (heard.channels != told.channels && heard.channels != out.channels); }
     // 手上的一帧（去了头的）
     Turn turn(const BYTE *frame, size_t bytes)
     {
         if (drained && !holding && stream) decode(NULL, 0), std::swap(held, fresh), holding = held->frames != 0; // 排干以后的那一帧尾巴
+        // 半路改挑过、解码器还开着的：流里是什么早知道了，不合的先改口。不关了重开，前一帧的窗形要留着（rechoose_up_sound）
+        if (stream && !checked && known && differs()) return told = heard, drop(output), Changed;
+        // 有 SBR 的，只写着「完」的一帧当没给过；没有 SBR 的照坏的补（broken_he_ones、broken_ones）
+        if (stream && kind != KAUD_LC && bytes && frame[0] >> 5 == 7) return Dropped;
         if (!bytes || (!stream && !open(false)) || !decode(frame, bytes)) {
             // 头一帧好的还没来，坏的就当没有（broken_first_*）
             if (!checked || !holding) return Dropped;
@@ -521,9 +528,9 @@ struct Decoder final : IMFTransform {
             if (shut(), !open(now) || !decode(frame, bytes)) return shut(), Dropped;
         }
         if (!checked) {
-            // 流里真的和说好的不一样：先改口（play_r22050、play_mono_said_two）。声道不一样，可是挑的正好是真的那样，就不用（play_stereo_said_six_down）
-            if (heard.rate != out.rate || (heard.channels != told.channels && heard.channels != out.channels)) return shut(), told = heard, drop(output), Changed;
-            checked = true;
+            // 流里真的和说好的不一样：先改口（play_r22050、play_mono_said_two）
+            if (differs()) return shut(), told = heard, drop(output), Changed;
+            checked = known = true;
         }
         patched = false, last.size = 0, last.add(frame, bytes);
         if (drained && !holding) quiet(held, fresh->frames, opened), holding = true; // 半路换了样子的，尾巴没处解了

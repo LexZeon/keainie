@@ -122,11 +122,11 @@ inline unsigned shape(const uint8_t *data, size_t bytes)
 inline Writer silent(unsigned channels, unsigned shape)
 {
     Writer w;
-    const auto one = [&] { w.u(0, 8).u(0, 1).u(0, 2).u(shape, 1).u(0, 6).u(0, 1).u(0, 3); }; // global_gain、ics_info、没有脉冲、TNS、增益控制
+    const auto one = [&](unsigned form) { w.u(0, 8).u(0, 1).u(0, 2).u(form, 1).u(0, 6).u(0, 1).u(0, 3); }; // global_gain、ics_info、没有脉冲、TNS、增益控制
     const auto element = [&](unsigned id, unsigned tag) {
         w.u(id, 3).u(tag, 4);
-        if (id == 1) w.u(0, 1), one(); // 一对声道，各写各的窗
-        one();
+        if (id == 1) w.u(0, 1), one(shape); // 一对声道，各写各的窗
+        one(id == 3 ? 0 : shape); // 低音的总是正弦窗（rechoose_six_up_sound）
     };
     const char *const shapes[] = { "", "0", "1", "01", "010", "011", "0113" }; // 摆法 1～6 各有哪些：0 单个，1 一对，3 低音
     unsigned count[4] = {};
