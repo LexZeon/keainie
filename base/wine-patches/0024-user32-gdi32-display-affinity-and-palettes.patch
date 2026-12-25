@@ -8,8 +8,14 @@ NtUserCallHwndParam code, as 0012 does for dwmapi.
 RealizePalette without a DC returns GDI_ERROR, SelectObject with a palette
 sets ERROR_INVALID_FUNCTION, CreatePalette(NULL) sets ERROR_INVALID_PARAMETER.
 
-tools/nt-answers/affinity.c and palette.c, asked on Windows Server 2025 as
-64-bit and as 32-bit programs. Needs a base that knows the private code.
+Playing META_SELECTPALETTE read the index from the wrong word, so programs
+that recorded a palette into a metafile crashed or got the wrong colours.
+Records that name a handle past the end of the table are now skipped. A DIB
+recorded with a biClrUsed or biSizeImage of 0 keeps its colours and bits.
+
+tools/nt-answers/affinity.c, palette.c and paletteuse.c, asked on Windows
+Server 2025 as 64-bit and as 32-bit programs. Needs a base that knows the
+private code.
 
 License: LGPL-2.1-or-later, the same as the files it changes.
 ---
@@ -60,6 +66,116 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      return NtGdiCreatePaletteInternal( palette, palette->palNumEntries );
  }
  
+--- a/dlls/gdi32/gdi_private.h
++++ b/dlls/gdi32/gdi_private.h
+@@ -286,16 +286,33 @@
+     return ((width * bpp + 31) >> 3) & ~3;
+ }
+ 
++/* a biClrUsed of 0 means all of them */
++static inline unsigned int get_dib_colors( const BITMAPINFO *info )
++{
++    if (info->bmiHeader.biClrUsed) return min( info->bmiHeader.biClrUsed, 256 );
++    return info->bmiHeader.biBitCount > 8 ? 0 : 1 << info->bmiHeader.biBitCount;
++}
++
+ /* only for use on sanitized BITMAPINFO structures */
+ static inline int get_dib_info_size( const BITMAPINFO *info, UINT coloruse )
+ {
+     if (info->bmiHeader.biCompression == BI_BITFIELDS)
+         return sizeof(BITMAPINFOHEADER) + 3 * sizeof(DWORD);
+     if (coloruse == DIB_PAL_COLORS)
+-        return sizeof(BITMAPINFOHEADER) + info->bmiHeader.biClrUsed * sizeof(WORD);
+-    return FIELD_OFFSET( BITMAPINFO, bmiColors[info->bmiHeader.biClrUsed] );
++        return sizeof(BITMAPINFOHEADER) + get_dib_colors( info ) * sizeof(WORD);
++    return FIELD_OFFSET( BITMAPINFO, bmiColors[get_dib_colors( info )] );
+ }
+ 
++/* how many bytes "lines" rows of the bits take: biSizeImage may be 0 unless they are compressed */
++static inline DWORD get_dib_bits_size( const BITMAPINFO *info, DWORD lines )
++{
++    const BITMAPINFOHEADER *header = &info->bmiHeader;
++    DWORD height = header->biHeight < 0 ? -header->biHeight : header->biHeight;
++
++    if (header->biCompression != BI_RGB && header->biCompression != BI_BITFIELDS) return header->biSizeImage;
++    return get_dib_stride( header->biWidth, header->biBitCount ) * min( lines, height );
++}
++
+ extern HMODULE gdi32_module;
+ 
+ #endif /* __WINE_GDI_PRIVATE_H */
+--- a/dlls/gdi32/metadc.c
++++ b/dlls/gdi32/metadc.c
+@@ -801,7 +801,8 @@
+                           const BITMAPINFO *info, UINT usage, DWORD rop )
+ {
+     DWORD infosize = get_dib_info_size( info, usage );
+-    DWORD len = sizeof(METARECORD) + 10 * sizeof(WORD) + infosize + info->bmiHeader.biSizeImage;
++    DWORD imagesize = get_dib_bits_size( info, ~0u );
++    DWORD len = sizeof(METARECORD) + 10 * sizeof(WORD) + infosize + imagesize;
+     METARECORD *mr;
+ 
+     if (!(mr = HeapAlloc( GetProcessHeap(), 0, len ))) return 0;
+@@ -820,7 +821,7 @@
+     mr->rdParm[9] = y_dst;
+     mr->rdParm[10] = x_dst;
+     memcpy( mr->rdParm + 11, info, infosize );
+-    memcpy( mr->rdParm + 11 + infosize / 2, bits, info->bmiHeader.biSizeImage );
++    memcpy( mr->rdParm + 11 + infosize / 2, bits, imagesize );
+     metadc_record( hdc, mr, mr->rdSize * sizeof(WORD) );
+     HeapFree( GetProcessHeap(), 0, mr );
+     return height_src;
+@@ -832,7 +833,8 @@
+ 
+ {
+     DWORD infosize = get_dib_info_size(info, coloruse);
+-    DWORD len = sizeof(METARECORD) + 8 * sizeof(WORD) + infosize + info->bmiHeader.biSizeImage;
++    DWORD imagesize = get_dib_bits_size( info, lines );
++    DWORD len = sizeof(METARECORD) + 8 * sizeof(WORD) + infosize + imagesize;
+     METARECORD *mr;
+ 
+     if (!(mr = HeapAlloc( GetProcessHeap(), 0, len ))) return 0;
+@@ -849,7 +851,7 @@
+     mr->rdParm[7] = y_dst;
+     mr->rdParm[8] = x_dst;
+     memcpy( mr->rdParm + 9, info, infosize );
+-    memcpy( mr->rdParm + 9 + infosize / sizeof(WORD), bits, info->bmiHeader.biSizeImage );
++    memcpy( mr->rdParm + 9 + infosize / sizeof(WORD), bits, imagesize );
+     metadc_record( hdc, mr, mr->rdSize * sizeof(WORD) );
+     HeapFree( GetProcessHeap(), 0, mr );
+     return lines;
+--- a/dlls/gdi32/metafile.c
++++ b/dlls/gdi32/metafile.c
+@@ -539,8 +539,9 @@
+         break;
+ 
+     case META_DELETEOBJECT:
+-        DeleteObject(*(ht->objectHandle + mr->rdParm[0]));
+-        *(ht->objectHandle + mr->rdParm[0]) = 0;
++        if (mr->rdParm[0] >= handles) break;
++        DeleteObject( ht->objectHandle[mr->rdParm[0]] );
++        ht->objectHandle[mr->rdParm[0]] = 0;
+         break;
+ 
+     case META_SETBKCOLOR:
+@@ -730,7 +731,7 @@
+         break;
+ 
+     case META_SELECTOBJECT:
+-        SelectObject(hdc, *(ht->objectHandle + mr->rdParm[0]));
++        if (mr->rdParm[0] < handles) SelectObject( hdc, ht->objectHandle[mr->rdParm[0]] );
+         break;
+ 
+     case META_CHORD:
+@@ -817,7 +818,7 @@
+         break;
+ 
+     case META_SELECTPALETTE:
+-        SelectPalette( hdc, *(ht->objectHandle + mr->rdParm[1]), mr->rdParm[0] );
++        if (mr->rdParm[0] < handles) SelectPalette( hdc, ht->objectHandle[mr->rdParm[0]], FALSE );
+         break;
+ 
+     case META_SETMAPPERFLAGS:
 --- a/dlls/user32/win.c
 +++ b/dlls/user32/win.c
 @@ -1609,16 +1609,9 @@
