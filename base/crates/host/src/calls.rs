@@ -367,6 +367,8 @@ pub struct Calls<H: Host, P> {
     errand: std::sync::OnceLock<abroad::Errand>,
     /// user32 交过来的回调表（窗口层，ADR 0214「后来」；[`Calls::client_procedures`]）
     client: std::sync::Mutex<Option<[u64; 4]>>,
+    /// 窗口过程的 A 版、W 版，给过的句柄
+    procedures: base_nt::winproc::Procedures,
     /// 进程的窗口站、线程的桌面（[`desk`]）
     place: desk::Place,
     /// 登记了的快捷键
@@ -680,6 +682,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             elsewhere: std::sync::OnceLock::new(),
             errand: std::sync::OnceLock::new(),
             client: std::sync::Mutex::new(None),
+            procedures: Default::default(),
             place: desk::Place::default(),
             hotkeys: std::sync::Mutex::default(),
             trail: std::sync::Mutex::default(),
@@ -3307,27 +3310,33 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let given = [a.get(0), a.get(1), a.get(2), a.get(3)];
         *self.client.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(given);
-        self.register_builtin_classes(a.get(1));
+        self.register_builtin_classes(a.get(0), a.get(1));
         Status::SUCCESS
     }
 
     /// 系统自带的类（[`base_nt::class::BUILTINS`]，ADR 0286）：窗口过程是 user32 交来的 W 版那张表里的（每格 8 个字节）。
-    /// 一个进程只登记一次；表读不了的不登记
-    fn register_builtin_classes(&self, procedures: u64) {
+    /// A 版那张表留着，用 A 版的函数问、建时用（[`base_nt::winproc`]）。一个进程只登记一次；表读不了的不登记
+    fn register_builtin_classes(&self, ansi: u64, wide: u64) {
         use base_nt::class::{Fields, Registration, BUILTINS};
-        let mut table = [0u8; 17 * 8];
-        if procedures == 0 || !self.memory.read(procedures, &mut table) {
-            return;
+        let read = |at: u64| {
+            let mut table = [0u8; 17 * 8];
+            (at != 0 && self.memory.read(at, &mut table)).then(|| {
+                let words = table.chunks_exact(8).map(|b| u64::from_le_bytes(b.try_into().unwrap()));
+                words.collect::<Vec<u64>>()
+            })
+        };
+        let Some(table) = read(wide) else { return };
+        if let Some(ansi) = read(ansi) {
+            self.procedures.set_builtin(&ansi, &table);
         }
         for builtin in &BUILTINS {
             let name: Vec<u16> = builtin.name.encode_utf16().collect();
             if self.classes.find(&self.user_atoms, &name, 0).is_some() {
                 continue;
             }
-            let at = builtin.procedure * 8;
             let fields = Fields {
                 style: builtin.style,
-                procedure: u64::from_le_bytes(table[at..at + 8].try_into().unwrap()),
+                procedure: table[builtin.procedure],
                 window_extra: builtin.window_extra,
                 background: builtin.background,
                 // 先记系统光标的号，第一次要时换成句柄（[`Self::load_builtin_cursors`]，ADR 0287）
@@ -3519,7 +3528,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// GetWindowLong、GetWindowLongPtr（文档「GetWindowLongPtrW」，[`base_nt::long`]，ADR 0280）：位置 `offset` 那一格，
     /// 读 `size` 个字节（4 或 8）。窗口不在答 0、错误码 1400；位置不对答 0、错误码 1413
-    fn window_long(&self, hwnd: u64, offset: i32, size: usize) -> Status {
+    /// `ansi`：用 A 版的函数问的，只有窗口过程看它（[`base_nt::winproc`]）
+    fn window_long(&self, hwnd: u64, offset: i32, size: usize, ansi: bool) -> Status {
         use base_nt::long::*;
         const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
         // 桌面窗口的样式（真 Windows 的 `Window/desktop_window`：WS_POPUP、WS_VISIBLE、WS_CLIPSIBLINGS、WS_CLIPCHILDREN，ADR 0286），别的答 0
@@ -3528,7 +3538,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let Some(answer) = self.windows.with(hwnd, |w| {
             Ok(match field(offset, size, w.extra.len())? {
-                Field::Procedure => w.procedure,
+                Field::Procedure => self.procedures.of_window((w.procedure, w.ansi), ansi),
                 Field::Instance => w.instance,
                 Field::Parent => u64::from(if w.parent != 0 { w.parent } else { w.owner }),
                 Field::Id => w.menu,
@@ -3726,7 +3736,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             at if self.memory.read(at, &mut version) => usize::from(u16::from_le_bytes(version)) / 2,
             _ => 0,
         };
-        let (ansi, system) = (a.get(5) as u32 != 0, a.get(4) as u32 != 0);
+        let system = a.get(4) as u32 != 0;
+        // 过程给的可能是句柄（GetClassInfo 用另一版问来的，[`base_nt::winproc`]）
+        let (procedure, ansi) = self.procedures.registered(fields.procedure, a.get(5) as u32 != 0);
+        let fields = Fields { procedure, ..fields };
         let registration = Registration { size: word(0), fields, ansi, system, version, kept };
         match self.classes.register(&self.user_atoms, &name, registration) {
             Ok(atom) => Status(u32::from(atom)),
@@ -3747,11 +3760,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Ok(name) = self.unicode_string(a.get(1)) else { return Status(0) };
         self.load_builtin_cursors();
         let Some(class) = self.classes.find(&self.user_atoms, &name, a.get(0)) else { return Status(0) };
-        let menu = if a.get(4) as u32 != 0 { &class.kept[0..8] } else { &class.kept[8..16] };
+        let ansi = a.get(4) as u32 != 0;
+        let menu = if ansi { &class.kept[0..8] } else { &class.kept[8..16] };
         let f = class.fields;
+        let procedure = self.procedures.of_class((f.procedure, class.ansi), ansi);
         let mut out = [0u8; 60];
         out[0..4].copy_from_slice(&f.style.to_le_bytes());
-        out[4..12].copy_from_slice(&f.procedure.to_le_bytes());
+        out[4..12].copy_from_slice(&procedure.to_le_bytes());
         out[12..16].copy_from_slice(&f.class_extra.to_le_bytes());
         out[16..20].copy_from_slice(&f.window_extra.to_le_bytes());
         for (at, value) in [(20, f.instance), (28, f.icon), (36, f.cursor), (44, f.background)] {
@@ -4151,12 +4166,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // SetProcessDefaultLayout 说了从右往左的：没有主人、不是子窗口的都带上（`Window/od_layout`）
         let mirrored = parent == 0 && owner == 0 && self.default_layout.load(Ordering::Relaxed) != 0;
         let kept_ex_style = kept_ex_style | if mirrored { WS_EX_LAYOUTRTL } else { 0 };
+        // 系统自带的类（实例是 0）两版各有一个过程，看用哪一版建的；程序注册的照注册的
+        let (procedure, ansi) = match (class.fields.procedure, class.ansi) {
+            builtin if class.fields.instance == 0 => self.procedures.for_new_window(builtin, a.get(16) as u32 != 0),
+            registered => registered,
+        };
         let window = Window {
             system_menu: 0,
             flashing: false,
             class: class.atom,
-            procedure: class.fields.procedure,
-            ansi: class.ansi,
+            procedure,
+            ansi,
             style: kept_style & !WS_VISIBLE,
             ex_style: kept_ex_style,
             window: place(&cs),
@@ -5685,8 +5705,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(0);
         };
         let hwnd = self.windows.full(a.get(0)).unwrap_or(a.get(0) as u32);
+        // 过程给的是句柄的（[`base_nt::winproc`]）：要哪一版的消息照句柄里记的，user32 照着换
         let ansi = a.get(6) as u32 != 0;
-        let block = crate::wine::call_window_proc_params(procedure, hwnd, a.get(1) as u32, a.get(2), a.get(3), ansi);
+        let (procedure, wants) = self.procedures.given(procedure, ansi);
+        let block =
+            crate::wine::call_window_proc_params(procedure, hwnd, a.get(1) as u32, a.get(2), a.get(3), ansi, wants);
         Status(u32::from(self.memory.write(a.get(4), &block)))
     }
 
@@ -6264,10 +6287,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             CALL_HWND_PARAM_GET_WINDOW_WORD => return self.window_word(a.get(0), a.get(1) as u32 as i32, None),
             CALL_HWND_PARAM_GET_WINDOW_INFO => return self.window_info(a.get(0), a.get(1)),
             CALL_HWND_PARAM_GET_WINDOW_LONG_A | CALL_HWND_PARAM_GET_WINDOW_LONG_W => {
-                return self.window_long(a.get(0), a.get(1) as u32 as i32, 4);
+                let ansi = code == CALL_HWND_PARAM_GET_WINDOW_LONG_A;
+                return self.window_long(a.get(0), a.get(1) as u32 as i32, 4, ansi);
             }
             CALL_HWND_PARAM_GET_WINDOW_LONG_PTR_A | CALL_HWND_PARAM_GET_WINDOW_LONG_PTR_W => {
-                return self.window_long(a.get(0), a.get(1) as u32 as i32, 8);
+                let ansi = code == CALL_HWND_PARAM_GET_WINDOW_LONG_PTR_A;
+                return self.window_long(a.get(0), a.get(1) as u32 as i32, 8, ansi);
             }
             // 文档「MonitorFromWindow」：窗口不在（NULL 也是）时照 dwFlags，要主显示器、最近的答主显示器（左上角那一点），
             // 不要的答 0（ADR 0286；借来的 user32 的 MessageBox 用 MonitorFromWindow(NULL, MONITOR_DEFAULTTOPRIMARY) 摆在正中）
@@ -7686,18 +7711,25 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// `NtUserSetWindowLong(窗口, 位置, 新值, 是不是 A 版)`（文档「SetWindowLongW」，ADR 0280）：写 4 个字节，答原来的
     fn set_window_long(&self, a: &Arguments) -> Status {
-        self.change_long(a.get(0), a.get(1) as u32 as i32, a.get(2) as u32 as i32 as i64 as u64, 4)
+        self.change_long(
+            a.get(0),
+            a.get(1) as u32 as i32,
+            a.get(2) as u32 as i32 as i64 as u64,
+            4,
+            a.get(3) as u32 != 0,
+        )
     }
 
     /// `NtUserSetWindowLongPtr(窗口, 位置, 新值, 是不是 A 版)`（文档「SetWindowLongPtrW」，ADR 0280）：写 8 个字节，答原来的
     fn set_window_long_ptr(&self, a: &Arguments) -> Status {
-        self.change_long(a.get(0), a.get(1) as u32 as i32, a.get(2), 8)
+        self.change_long(a.get(0), a.get(1) as u32 as i32, a.get(2), 8, a.get(3) as u32 != 0)
     }
 
     /// SetWindowLong、SetWindowLongPtr 做的事（[`base_nt::long`]）：答原来的值，成功了也不清错误码（文档：原来是 0 时答 0，
     /// 错误码不动）。样式、扩展样式照 [`Calls::change_style`] 先问再改；子窗口的 GWLP_HWNDPARENT 不改（文档说换父窗口要用 SetParent），
-    /// 别的窗口的是主人。窗口不在答 0、错误码 1400；位置不对答 0、错误码 1413
-    fn change_long(&self, hwnd: u64, offset: i32, value: u64, size: usize) -> Status {
+    /// 别的窗口的是主人。换窗口过程以后窗口收哪一版的消息看用哪一版的函数换的（[`base_nt::winproc`]）。
+    /// 窗口不在答 0、错误码 1400；位置不对答 0、错误码 1413
+    fn change_long(&self, hwnd: u64, offset: i32, value: u64, size: usize, ansi: bool) -> Status {
         use base_nt::long::*;
         const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
         if !self.wine_checked.load(Ordering::Relaxed) {
@@ -7741,7 +7773,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             _ => self
                 .windows
                 .with(hwnd, |w| match field {
-                    Field::Procedure => std::mem::replace(&mut w.procedure, value),
+                    Field::Procedure => {
+                        let old = self.procedures.of_window((w.procedure, w.ansi), ansi);
+                        // 32 位程序的地址不带符号
+                        let value = if size == 4 { u64::from(value as u32) } else { value };
+                        (w.procedure, w.ansi) = self.procedures.given(value, ansi);
+                        old
+                    }
                     Field::Instance => std::mem::replace(&mut w.instance, value),
                     Field::Parent if w.parent != 0 => u64::from(w.parent),
                     Field::Parent => u64::from(std::mem::replace(&mut w.owner, value as u32)),

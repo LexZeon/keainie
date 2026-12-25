@@ -1,0 +1,168 @@
+Class/Edit	A!=W A proc W proc
+Class/Edit_made_A	 过程 A handle unicode 0
+Class/Edit_made_W	 过程 handle W unicode 1
+Class/Static	A!=W A proc W proc
+Class/Static_made_A	 过程 A W unicode 0
+Class/Static_made_W	 过程 A W unicode 1
+Class/Button	A!=W A proc W proc
+Class/Button_made_A	 过程 A W unicode 0
+Class/Button_made_W	 过程 A W unicode 1
+Class/ListBox	A!=W A proc W proc
+Class/ListBox_made_A	 过程 A W unicode 0
+Class/ListBox_made_W	 过程 A W unicode 1
+Class/ComboBox	A!=W A proc W proc
+Class/ComboBox_made_A	 过程 A W unicode 0
+Class/ComboBox_made_W	 过程 A W unicode 1
+Class/ScrollBar	A!=W A proc W proc
+Class/ScrollBar_made_A	 过程 handle W unicode 1
+Class/ScrollBar_made_W	 过程 A W unicode 1
+Class/ComboLBox	A!=W A proc W proc
+Class/ComboLBox_made_A	 过程 A W unicode 0
+Class/ComboLBox_made_W	 过程 A W unicode 1
+Class/MDIClient	A!=W A proc W proc
+Class/#32770	A!=W A proc W proc
+Class/#32770_made_A	 过程 A W unicode 0
+Class/#32770_made_W	 过程 A W unicode 1
+Own/OwnA_by_A	类 own handle 过程 own handle unicode 0 收到 aa/aa 字 5 three 5 three
+Own/OwnW_by_A	类 handle own 过程 handle own unicode 1 收到 ww/ww 字 5 three 5 three
+Own/OwnA_by_W	类 own handle 过程 own handle unicode 0 收到 aa/aa 字 5 three 5 three
+Own/OwnW_by_W	类 handle own 过程 handle own unicode 1 收到 ww/ww 字 5 three 5 three
+ClassLong/Edit	A W
+ClassLong/Button	A W
+ClassLong/OwnA	own handle
+ClassLong/OwnW	handle own
+ClassSet/AAAA	拿到 own 原来 own 过程 own handle unicode 0 ; 退回 own 过程 own handle unicode 0 ; 早先的窗口 过程 own handle unicode 0
+ClassSet/WAAA	拿到 handle 原来 handle 过程 own handle unicode 0 ; 退回 own 过程 0 0 unicode 0 ; 早先的窗口 过程 handle own unicode 1
+ClassSet/AWAA	拿到 own 原来 handle 过程 handle own unicode 1 ; 退回 handle 过程 own handle unicode 0 ; 早先的窗口 过程 own handle unicode 0
+ClassSet/WWAA	拿到 handle 原来 own 过程 handle own unicode 1 ; 退回 handle 过程 0 0 unicode 0 ; 早先的窗口 过程 handle own unicode 1
+ClassSet/AAWA	拿到 handle 原来 own 过程 own handle unicode 0 ; 退回 own 过程 own handle unicode 0 ; 早先的窗口 过程 own handle unicode 0
+ClassSet/WAWA	拿到 own 原来 handle 过程 own handle unicode 0 ; 退回 own 过程 0 0 unicode 0 ; 早先的窗口 过程 handle own unicode 1
+ClassSet/AWWA	拿到 handle 原来 handle 过程 handle own unicode 1 ; 退回 handle 过程 own handle unicode 0 ; 早先的窗口 过程 own handle unicode 0
+ClassSet/WWWA	拿到 own 原来 own 过程 handle own unicode 1 ; 退回 handle 过程 0 0 unicode 0 ; 早先的窗口 过程 handle own unicode 1
+ClassSet/AAAW	拿到 own 原来 own 过程 own handle unicode 0 ; 退回 handle 过程 handle own unicode 1 ; 早先的窗口 过程 own handle unicode 0
+ClassSet/WAAW	拿到 handle 原来 handle 过程 own handle unicode 0 ; 退回 handle 过程 handle own unicode 1 ; 早先的窗口 过程 handle own unicode 1
+ClassSet/AWAW	拿到 own 原来 handle 过程 handle own unicode 1 ; 退回 own 过程 handle own unicode 1 ; 早先的窗口 过程 own handle unicode 0
+ClassSet/WWAW	拿到 handle 原来 own 过程 handle own unicode 1 ; 退回 own 过程 handle own unicode 1 ; 早先的窗口 过程 handle own unicode 1
+ClassSet/AAWW	拿到 handle 原来 own 过程 own handle unicode 0 ; 退回 handle 过程 handle own unicode 1 ; 早先的窗口 过程 own handle unicode 0
+ClassSet/WAWW	拿到 own 原来 handle 过程 own handle unicode 0 ; 退回 handle 过程 handle own unicode 1 ; 早先的窗口 过程 handle own unicode 1
+ClassSet/AWWW	拿到 handle 原来 handle 过程 handle own unicode 1 ; 退回 own 过程 handle own unicode 1 ; 早先的窗口 过程 own handle unicode 0
+ClassSet/WWWW	拿到 own 原来 own 过程 handle own unicode 1 ; 退回 own 过程 handle own unicode 1 ; 早先的窗口 过程 handle own unicode 1
+Call/Edit_AA_A	 过程 A handle unicode 0 字 3 one
+Call/Edit_AA_W	 过程 A handle unicode 0 字 1 t
+Call/Edit_AW_W	 过程 A handle unicode 0 字 5 three
+Call/Edit_WA_A	 过程 handle W unicode 1 字 3 one
+Call/Edit_WA_W	 过程 handle W unicode 1 字 1 t
+Call/Edit_WW_W	 过程 handle W unicode 1 字 5 three
+Call/Button_AA_A	 过程 A W unicode 0 字 3 one
+Call/Button_AA_W	 过程 A W unicode 0 字 1 t
+Call/Button_AW_W	 过程 A W unicode 0 字 5 three
+Call/Button_WA_A	 过程 A W unicode 1 字 3 one
+Call/Button_WA_W	 过程 A W unicode 1 字 1 t
+Call/Button_WW_W	 过程 A W unicode 1 字 5 three
+Call/Static_AA_A	 过程 A W unicode 0 字 3 one
+Call/Static_AA_W	 过程 A W unicode 0 字 1 t
+Call/Static_AW_W	 过程 A W unicode 0 字 5 three
+Call/Static_WA_A	 过程 A W unicode 1 字 3 one
+Call/Static_WA_W	 过程 A W unicode 1 字 1 t
+Call/Static_WW_W	 过程 A W unicode 1 字 5 three
+Sub/Edit_AA-	原来 A 过程 own handle unicode 0 收到 Aa/Aa 字 5 three 5 three ; 退回 过程 A handle unicode 0 收到 / 字 5 three 5 three
+Sub/Button_AA-	原来 A 过程 own handle unicode 0 收到 Aa/Aa 字 5 three 5 three ; 退回 过程 A W unicode 0 收到 / 字 5 three 5 three
+Sub/OwnA_AA-	原来 own 过程 own handle unicode 0 收到 Aaaa/Aaaa 字 5 three 5 three ; 退回 过程 own handle unicode 0 收到 aa/aa 字 5 three 5 three
+Sub/OwnW_AA-	原来 handle 过程 own handle unicode 0 收到 Aaww/Aaww 字 5 three 5 three ; 退回 过程 handle own unicode 1 收到 ww/ww 字 5 three 5 three
+Sub/Edit_WA-	原来 handle 过程 own handle unicode 0 收到 Aa/Aa 字 5 three 5 three ; 退回 过程 handle W unicode 1 收到 / 字 5 three 5 three
+Sub/Button_WA-	原来 A 过程 own handle unicode 0 收到 Aa/Aa 字 5 three 5 three ; 退回 过程 A W unicode 0 收到 / 字 5 three 5 three
+Sub/OwnA_WA-	原来 own 过程 own handle unicode 0 收到 Aaaa/Aaaa 字 5 three 5 three ; 退回 过程 own handle unicode 0 收到 aa/aa 字 5 three 5 three
+Sub/OwnW_WA-	原来 handle 过程 own handle unicode 0 收到 Aaww/Aaww 字 5 three 5 three ; 退回 过程 handle own unicode 1 收到 ww/ww 字 5 three 5 three
+Sub/Edit_AW-	原来 handle 过程 handle own unicode 1 收到 Ww/Ww 字 5 three 5 three ; 退回 过程 A handle unicode 0 收到 / 字 5 three 5 three
+Sub/Button_AW-	原来 W 过程 handle own unicode 1 收到 Ww/Ww 字 5 three 5 three ; 退回 过程 A W unicode 1 收到 / 字 5 three 5 three
+Sub/OwnA_AW-	原来 handle 过程 handle own unicode 1 收到 Wwaa/Wwaa 字 5 three 5 three ; 退回 过程 own handle unicode 0 收到 aa/aa 字 5 three 5 three
+Sub/OwnW_AW-	原来 own 过程 handle own unicode 1 收到 Wwww/Wwww 字 5 three 5 three ; 退回 过程 handle own unicode 1 收到 ww/ww 字 5 three 5 three
+Sub/Edit_WW-	原来 W 过程 handle own unicode 1 收到 Ww/Ww 字 5 three 5 three ; 退回 过程 handle W unicode 1 收到 / 字 5 three 5 three
+Sub/Button_WW-	原来 W 过程 handle own unicode 1 收到 Ww/Ww 字 5 three 5 three ; 退回 过程 A W unicode 1 收到 / 字 5 three 5 three
+Sub/OwnA_WW-	原来 handle 过程 handle own unicode 1 收到 Wwaa/Wwaa 字 5 three 5 three ; 退回 过程 own handle unicode 0 收到 aa/aa 字 5 three 5 three
+Sub/OwnW_WW-	原来 own 过程 handle own unicode 1 收到 Wwww/Wwww 字 5 three 5 three ; 退回 过程 handle own unicode 1 收到 ww/ww 字 5 three 5 three
+Sub/Edit_AAA	原来 A 过程 own handle unicode 0 收到 Aa/Aa 字 5 three 5 three ; 又 own 过程 own handle unicode 0 收到 BaAa/BaAa 字 5 three 5 three ; 退一层 过程 own handle unicode 0 收到 Aa/Aa 字 5 three 5 three ; 退回 过程 A handle unicode 0 收到 / 字 5 three 5 three
+Sub/Button_AAA	原来 A 过程 own handle unicode 0 收到 Aa/Aa 字 5 three 5 three ; 又 own 过程 own handle unicode 0 收到 BaAa/BaAa 字 5 three 5 three ; 退一层 过程 own handle unicode 0 收到 Aa/Aa 字 5 three 5 three ; 退回 过程 A W unicode 0 收到 / 字 5 three 5 three
+Sub/OwnA_AAA	原来 own 过程 own handle unicode 0 收到 Aaaa/Aaaa 字 5 three 5 three ; 又 own 过程 own handle unicode 0 收到 BaAaaa/BaAaaa 字 5 three 5 three ; 退一层 过程 own handle unicode 0 收到 Aaaa/Aaaa 字 5 three 5 three ; 退回 过程 own handle unicode 0 收到 aa/aa 字 5 three 5 three
+Sub/OwnW_AAA	原来 handle 过程 own handle unicode 0 收到 Aaww/Aaww 字 5 three 5 three ; 又 own 过程 own handle unicode 0 收到 BaAaww/BaAaww 字 5 three 5 three ; 退一层 过程 own handle unicode 0 收到 Aaww/Aaww 字 5 three 5 three ; 退回 过程 handle own unicode 1 收到 ww/ww 字 5 three 5 three
+Sub/Edit_WAA	原来 handle 过程 own handle unicode 0 收到 Aa/Aa 字 5 three 5 three ; 又 own 过程 own handle unicode 0 收到 BaAa/BaAa 字 5 three 5 three ; 退一层 过程 own handle unicode 0 收到 Aa/Aa 字 5 three 5 three ; 退回 过程 handle W unicode 1 收到 / 字 5 three 5 three
+Sub/Button_WAA	原来 A 过程 own handle unicode 0 收到 Aa/Aa 字 5 three 5 three ; 又 own 过程 own handle unicode 0 收到 BaAa/BaAa 字 5 three 5 three ; 退一层 过程 own handle unicode 0 收到 Aa/Aa 字 5 three 5 three ; 退回 过程 A W unicode 0 收到 / 字 5 three 5 three
+Sub/OwnA_WAA	原来 own 过程 own handle unicode 0 收到 Aaaa/Aaaa 字 5 three 5 three ; 又 own 过程 own handle unicode 0 收到 BaAaaa/BaAaaa 字 5 three 5 three ; 退一层 过程 own handle unicode 0 收到 Aaaa/Aaaa 字 5 three 5 three ; 退回 过程 own handle unicode 0 收到 aa/aa 字 5 three 5 three
+Sub/OwnW_WAA	原来 handle 过程 own handle unicode 0 收到 Aaww/Aaww 字 5 three 5 three ; 又 own 过程 own handle unicode 0 收到 BaAaww/BaAaww 字 5 three 5 three ; 退一层 过程 own handle unicode 0 收到 Aaww/Aaww 字 5 three 5 three ; 退回 过程 handle own unicode 1 收到 ww/ww 字 5 three 5 three
+Sub/Edit_AWA	原来 handle 过程 handle own unicode 1 收到 Ww/Ww 字 5 three 5 three ; 又 handle 过程 own handle unicode 0 收到 BaWw/BaWw 字 5 three 5 three ; 退一层 过程 handle own unicode 1 收到 Ww/Ww 字 5 three 5 three ; 退回 过程 A handle unicode 0 收到 / 字 5 three 5 three
+Sub/Button_AWA	原来 W 过程 handle own unicode 1 收到 Ww/Ww 字 5 three 5 three ; 又 handle 过程 own handle unicode 0 收到 BaWw/BaWw 字 5 three 5 three ; 退一层 过程 handle own unicode 1 收到 Ww/Ww 字 5 three 5 three ; 退回 过程 A W unicode 1 收到 / 字 5 three 5 three
+Sub/OwnA_AWA	原来 handle 过程 handle own unicode 1 收到 Wwaa/Wwaa 字 5 three 5 three ; 又 handle 过程 own handle unicode 0 收到 BaWwaa/BaWwaa 字 5 three 5 three ; 退一层 过程 handle own unicode 1 收到 Wwaa/Wwaa 字 5 three 5 three ; 退回 过程 own handle unicode 0 收到 aa/aa 字 5 three 5 three
+Sub/OwnW_AWA	原来 own 过程 handle own unicode 1 收到 Wwww/Wwww 字 5 three 5 three ; 又 handle 过程 own handle unicode 0 收到 BaWwww/BaWwww 字 5 three 5 three ; 退一层 过程 handle own unicode 1 收到 Wwww/Wwww 字 5 three 5 three ; 退回 过程 handle own unicode 1 收到 ww/ww 字 5 three 5 three
+Sub/Edit_WWA	原来 W 过程 handle own unicode 1 收到 Ww/Ww 字 5 three 5 three ; 又 handle 过程 own handle unicode 0 收到 BaWw/BaWw 字 5 three 5 three ; 退一层 过程 handle own unicode 1 收到 Ww/Ww 字 5 three 5 three ; 退回 过程 handle W unicode 1 收到 / 字 5 three 5 three
+Sub/Button_WWA	原来 W 过程 handle own unicode 1 收到 Ww/Ww 字 5 three 5 three ; 又 handle 过程 own handle unicode 0 收到 BaWw/BaWw 字 5 three 5 three ; 退一层 过程 handle own unicode 1 收到 Ww/Ww 字 5 three 5 three ; 退回 过程 A W unicode 1 收到 / 字 5 three 5 three
+Sub/OwnA_WWA	原来 handle 过程 handle own unicode 1 收到 Wwaa/Wwaa 字 5 three 5 three ; 又 handle 过程 own handle unicode 0 收到 BaWwaa/BaWwaa 字 5 three 5 three ; 退一层 过程 handle own unicode 1 收到 Wwaa/Wwaa 字 5 three 5 three ; 退回 过程 own handle unicode 0 收到 aa/aa 字 5 three 5 three
+Sub/OwnW_WWA	原来 own 过程 handle own unicode 1 收到 Wwww/Wwww 字 5 three 5 three ; 又 handle 过程 own handle unicode 0 收到 BaWwww/BaWwww 字 5 three 5 three ; 退一层 过程 handle own unicode 1 收到 Wwww/Wwww 字 5 three 5 three ; 退回 过程 handle own unicode 1 收到 ww/ww 字 5 three 5 three
+Sub/Edit_AAW	原来 A 过程 own handle unicode 0 收到 Aa/Aa 字 5 three 5 three ; 又 handle 过程 handle own unicode 1 收到 XwAa/XwAa 字 5 three 5 three ; 退一层 过程 own handle unicode 0 收到 Aa/Aa 字 5 three 5 three ; 退回 过程 A handle unicode 0 收到 / 字 5 three 5 three
+Sub/Button_AAW	原来 A 过程 own handle unicode 0 收到 Aa/Aa 字 5 three 5 three ; 又 handle 过程 handle own unicode 1 收到 XwAa/XwAa 字 5 three 5 three ; 退一层 过程 own handle unicode 0 收到 Aa/Aa 字 5 three 5 three ; 退回 过程 A W unicode 0 收到 / 字 5 three 5 three
+Sub/OwnA_AAW	原来 own 过程 own handle unicode 0 收到 Aaaa/Aaaa 字 5 three 5 three ; 又 handle 过程 handle own unicode 1 收到 XwAaaa/XwAaaa 字 5 three 5 three ; 退一层 过程 own handle unicode 0 收到 Aaaa/Aaaa 字 5 three 5 three ; 退回 过程 own handle unicode 0 收到 aa/aa 字 5 three 5 three
+Sub/OwnW_AAW	原来 handle 过程 own handle unicode 0 收到 Aaww/Aaww 字 5 three 5 three ; 又 handle 过程 handle own unicode 1 收到 XwAaww/XwAaww 字 5 three 5 three ; 退一层 过程 own handle unicode 0 收到 Aaww/Aaww 字 5 three 5 three ; 退回 过程 handle own unicode 1 收到 ww/ww 字 5 three 5 three
+Sub/Edit_WAW	原来 handle 过程 own handle unicode 0 收到 Aa/Aa 字 5 three 5 three ; 又 handle 过程 handle own unicode 1 收到 XwAa/XwAa 字 5 three 5 three ; 退一层 过程 own handle unicode 0 收到 Aa/Aa 字 5 three 5 three ; 退回 过程 handle W unicode 1 收到 / 字 5 three 5 three
+Sub/Button_WAW	原来 A 过程 own handle unicode 0 收到 Aa/Aa 字 5 three 5 three ; 又 handle 过程 handle own unicode 1 收到 XwAa/XwAa 字 5 three 5 three ; 退一层 过程 own handle unicode 0 收到 Aa/Aa 字 5 three 5 three ; 退回 过程 A W unicode 0 收到 / 字 5 three 5 three
+Sub/OwnA_WAW	原来 own 过程 own handle unicode 0 收到 Aaaa/Aaaa 字 5 three 5 three ; 又 handle 过程 handle own unicode 1 收到 XwAaaa/XwAaaa 字 5 three 5 three ; 退一层 过程 own handle unicode 0 收到 Aaaa/Aaaa 字 5 three 5 three ; 退回 过程 own handle unicode 0 收到 aa/aa 字 5 three 5 three
+Sub/OwnW_WAW	原来 handle 过程 own handle unicode 0 收到 Aaww/Aaww 字 5 three 5 three ; 又 handle 过程 handle own unicode 1 收到 XwAaww/XwAaww 字 5 three 5 three ; 退一层 过程 own handle unicode 0 收到 Aaww/Aaww 字 5 three 5 three ; 退回 过程 handle own unicode 1 收到 ww/ww 字 5 three 5 three
+Sub/Edit_AWW	原来 handle 过程 handle own unicode 1 收到 Ww/Ww 字 5 three 5 three ; 又 own 过程 handle own unicode 1 收到 XwWw/XwWw 字 5 three 5 three ; 退一层 过程 handle own unicode 1 收到 Ww/Ww 字 5 three 5 three ; 退回 过程 A handle unicode 0 收到 / 字 5 three 5 three
+Sub/Button_AWW	原来 W 过程 handle own unicode 1 收到 Ww/Ww 字 5 three 5 three ; 又 own 过程 handle own unicode 1 收到 XwWw/XwWw 字 5 three 5 three ; 退一层 过程 handle own unicode 1 收到 Ww/Ww 字 5 three 5 three ; 退回 过程 A W unicode 1 收到 / 字 5 three 5 three
+Sub/OwnA_AWW	原来 handle 过程 handle own unicode 1 收到 Wwaa/Wwaa 字 5 three 5 three ; 又 own 过程 handle own unicode 1 收到 XwWwaa/XwWwaa 字 5 three 5 three ; 退一层 过程 handle own unicode 1 收到 Wwaa/Wwaa 字 5 three 5 three ; 退回 过程 own handle unicode 0 收到 aa/aa 字 5 three 5 three
+Sub/OwnW_AWW	原来 own 过程 handle own unicode 1 收到 Wwww/Wwww 字 5 three 5 three ; 又 own 过程 handle own unicode 1 收到 XwWwww/XwWwww 字 5 three 5 three ; 退一层 过程 handle own unicode 1 收到 Wwww/Wwww 字 5 three 5 three ; 退回 过程 handle own unicode 1 收到 ww/ww 字 5 three 5 three
+Sub/Edit_WWW	原来 W 过程 handle own unicode 1 收到 Ww/Ww 字 5 three 5 three ; 又 own 过程 handle own unicode 1 收到 XwWw/XwWw 字 5 three 5 three ; 退一层 过程 handle own unicode 1 收到 Ww/Ww 字 5 three 5 three ; 退回 过程 handle W unicode 1 收到 / 字 5 three 5 three
+Sub/Button_WWW	原来 W 过程 handle own unicode 1 收到 Ww/Ww 字 5 three 5 three ; 又 own 过程 handle own unicode 1 收到 XwWw/XwWw 字 5 three 5 three ; 退一层 过程 handle own unicode 1 收到 Ww/Ww 字 5 three 5 three ; 退回 过程 A W unicode 1 收到 / 字 5 three 5 three
+Sub/OwnA_WWW	原来 handle 过程 handle own unicode 1 收到 Wwaa/Wwaa 字 5 three 5 three ; 又 own 过程 handle own unicode 1 收到 XwWwaa/XwWwaa 字 5 three 5 three ; 退一层 过程 handle own unicode 1 收到 Wwaa/Wwaa 字 5 three 5 three ; 退回 过程 own handle unicode 0 收到 aa/aa 字 5 three 5 three
+Sub/OwnW_WWW	原来 own 过程 handle own unicode 1 收到 Wwww/Wwww 字 5 three 5 three ; 又 own 过程 handle own unicode 1 收到 XwWwww/XwWwww 字 5 three 5 three ; 退一层 过程 handle own unicode 1 收到 Wwww/Wwww 字 5 three 5 three ; 退回 过程 handle own unicode 1 收到 ww/ww 字 5 three 5 three
+Super/Edit_AA_A	拿到 A 登记 1 建了 1 过程 A handle unicode 0 起先 5 hello 收到 / 字 5 three 5 three 改完 8 tXYZqree 长 8 8
+Super/Edit_AW_A	拿到 A 登记 1 建了 1 过程 handle A unicode 1 起先 1 h 收到 / 字 1 t 1 t 改完 4 ?? 长 4 4
+Super/Edit_WW_A	拿到 W 登记 1 建了 1 过程 handle W unicode 1 起先 5 hello 收到 / 字 5 three 5 three 改完 8 tXYZqree 长 8 8
+Super/Edit_AA_own_A	拿到 A 登记 1 建了 1 过程 own handle unicode 0 起先 5 hello 收到 Aa/Aa 字 5 three 5 three 改完 8 tXYZqree 长 8 8
+Super/Edit_AW_own_A	拿到 A 登记 1 建了 1 过程 handle own unicode 1 起先 1 h 收到 Ww/Ww 字 1 t 1 t 改完 4 ?? 长 4 4
+Super/Edit_WW_own_A	拿到 W 登记 1 建了 1 过程 handle own unicode 1 起先 5 hello 收到 Ww/Ww 字 5 three 5 three 改完 8 tXYZqree 长 8 8
+Super/Edit_AA_W	拿到 A 登记 1 建了 1 过程 A handle unicode 0 起先 5 hello 收到 / 字 5 three 5 three 改完 8 tXYZqree 长 8 8
+Super/Edit_AW_W	拿到 A 登记 1 建了 1 过程 handle A unicode 1 起先 1 h 收到 / 字 1 t 1 t 改完 4 ?? 长 4 4
+Super/Edit_WW_W	拿到 W 登记 1 建了 1 过程 handle W unicode 1 起先 5 hello 收到 / 字 5 three 5 three 改完 8 tXYZqree 长 8 8
+Super/Edit_AA_own_W	拿到 A 登记 1 建了 1 过程 own handle unicode 0 起先 5 hello 收到 Aa/Aa 字 5 three 5 three 改完 8 tXYZqree 长 8 8
+Super/Edit_AW_own_W	拿到 A 登记 1 建了 1 过程 handle own unicode 1 起先 1 h 收到 Ww/Ww 字 1 t 1 t 改完 4 ?? 长 4 4
+Super/Edit_WW_own_W	拿到 W 登记 1 建了 1 过程 handle own unicode 1 起先 5 hello 收到 Ww/Ww 字 5 three 5 three 改完 8 tXYZqree 长 8 8
+Super/OwnA_AA_A	拿到 own 登记 1 建了 1 过程 own handle unicode 0 起先 5 hello 收到 aa/aa 字 5 three 5 three 改完 5 three 长 5 5
+Super/OwnA_WA_A	拿到 handle 登记 1 建了 1 过程 own handle unicode 0 起先 5 hello 收到 aa/aa 字 5 three 5 three 改完 5 three 长 5 5
+Super/OwnA_AW_A	拿到 own 登记 1 建了 1 过程 handle own unicode 1 起先 1 h 收到 aw/aw 字 1 t 1 t 改完 1 t 长 1 1
+Super/OwnA_WW_A	拿到 handle 登记 1 建了 1 过程 handle own unicode 1 起先 1 h 收到 aw/aw 字 1 t 1 t 改完 1 t 长 1 1
+Super/OwnA_AA_own_A	拿到 own 登记 1 建了 1 过程 own handle unicode 0 起先 5 hello 收到 Aaaa/Aaaa 字 5 three 5 three 改完 5 three 长 5 5
+Super/OwnA_WA_own_A	拿到 handle 登记 1 建了 1 过程 own handle unicode 0 起先 5 hello 收到 Aaaa/Aaaa 字 5 three 5 three 改完 5 three 长 5 5
+Super/OwnA_AW_own_A	拿到 own 登记 1 建了 1 过程 handle own unicode 1 起先 1 h 收到 Wwaw/Wwaw 字 1 t 1 t 改完 1 t 长 1 1
+Super/OwnA_WW_own_A	拿到 handle 登记 1 建了 1 过程 handle own unicode 1 起先 5 hello 收到 Wwaa/Wwaa 字 5 three 5 three 改完 5 three 长 5 5
+Super/OwnA_AA_W	拿到 own 登记 1 建了 1 过程 own handle unicode 0 起先 5 hello 收到 aa/aa 字 5 three 5 three 改完 5 three 长 5 5
+Super/OwnA_WA_W	拿到 handle 登记 1 建了 1 过程 own handle unicode 0 起先 5 hello 收到 aa/aa 字 5 three 5 three 改完 5 three 长 5 5
+Super/OwnA_AW_W	拿到 own 登记 1 建了 1 过程 handle own unicode 1 起先 1 h 收到 aw/aw 字 1 t 1 t 改完 1 t 长 1 1
+Super/OwnA_WW_W	拿到 handle 登记 1 建了 1 过程 handle own unicode 1 起先 1 h 收到 aw/aw 字 1 t 1 t 改完 1 t 长 1 1
+Super/OwnA_AA_own_W	拿到 own 登记 1 建了 1 过程 own handle unicode 0 起先 5 hello 收到 Aaaa/Aaaa 字 5 three 5 three 改完 5 three 长 5 5
+Super/OwnA_WA_own_W	拿到 handle 登记 1 建了 1 过程 own handle unicode 0 起先 5 hello 收到 Aaaa/Aaaa 字 5 three 5 three 改完 5 three 长 5 5
+Super/OwnA_AW_own_W	拿到 own 登记 1 建了 1 过程 handle own unicode 1 起先 1 h 收到 Wwaw/Wwaw 字 1 t 1 t 改完 1 t 长 1 1
+Super/OwnA_WW_own_W	拿到 handle 登记 1 建了 1 过程 handle own unicode 1 起先 5 hello 收到 Wwaa/Wwaa 字 5 three 5 three 改完 5 three 长 5 5
+Super/OwnW_AW_A	拿到 handle 登记 1 建了 1 过程 handle own unicode 1 起先 5 hello 收到 ww/ww 字 5 three 5 three 改完 5 three 长 5 5
+Super/OwnW_WW_A	拿到 own 登记 1 建了 1 过程 handle own unicode 1 起先 5 hello 收到 ww/ww 字 5 three 5 three 改完 5 three 长 5 5
+Super/OwnW_AA_own_A	拿到 handle 登记 1 建了 1 过程 own handle unicode 0 起先 5 hello 收到 Aaww/Aaww 字 5 three 5 three 改完 5 three 长 5 5
+Super/OwnW_AW_own_A	拿到 handle 登记 1 建了 1 过程 handle own unicode 1 起先 5 hello 收到 Wwww/Wwww 字 5 three 5 three 改完 5 three 长 5 5
+Super/OwnW_WW_own_A	拿到 own 登记 1 建了 1 过程 handle own unicode 1 起先 5 hello 收到 Wwww/Wwww 字 5 three 5 three 改完 5 three 长 5 5
+Super/OwnW_AW_W	拿到 handle 登记 1 建了 1 过程 handle own unicode 1 起先 5 hello 收到 ww/ww 字 5 three 5 three 改完 5 three 长 5 5
+Super/OwnW_WW_W	拿到 own 登记 1 建了 1 过程 handle own unicode 1 起先 5 hello 收到 ww/ww 字 5 three 5 three 改完 5 three 长 5 5
+Super/OwnW_AA_own_W	拿到 handle 登记 1 建了 1 过程 own handle unicode 0 起先 5 hello 收到 Aaww/Aaww 字 5 three 5 three 改完 5 three 长 5 5
+Super/OwnW_AW_own_W	拿到 handle 登记 1 建了 1 过程 handle own unicode 1 起先 5 hello 收到 Wwww/Wwww 字 5 three 5 three 改完 5 three 长 5 5
+Super/OwnW_WW_own_W	拿到 own 登记 1 建了 1 过程 handle own unicode 1 起先 5 hello 收到 Wwww/Wwww 字 5 three 5 three 改完 5 three 长 5 5
+Edit/Edit_0	unicode 0 start=hello(5,len 5) replace=hXYZlo(6,len 6) sel 40004 set=hello(5,len 5) type=helloabc(8,len 8) back=helloab(7,len 7) all=q(1,len 1) clear=abefgh(6,len 6)
+Edit/Edit_1	登记 1 unicode 0 start=hello(5,len 5) replace=hXYZlo(6,len 6) sel 40004 set=hello(5,len 5) type=helloabc(8,len 8) back=helloab(7,len 7) all=q(1,len 1) clear=abefgh(6,len 6)
+Edit/Edit_2	登记 1 unicode 0 start=hello(5,len 5) replace=hXYZlo(6,len 6) sel 40004 set=hello(5,len 5) type=helloabc(8,len 8) back=helloab(7,len 7) all=q(1,len 1) clear=abefgh(6,len 6)
+Edit/Edit_33	登记 1 unicode 0 start=hello(5,len 5) replace=hXYZlo(6,len 6) sel 40004 set=hello(5,len 5) type=helloabc(8,len 8) back=helloab(7,len 7) all=q(1,len 1) clear=abefgh(6,len 6)
+Edit/Edit_64	unicode 0 原来是类的 1 start=hello(5,len 5) replace=hXYZlo(6,len 6) sel 40004 set=hello(5,len 5) type=helloabc(8,len 8) back=helloab(7,len 7) all=q(1,len 1) clear=abefgh(6,len 6)
+Edit/Edit_6	登记 1 unicode 0 start=hello(5,len 5) replace=hXYZlo(6,len 6) sel 40004 set=hello(5,len 5) type=helloabc(8,len 8) back=helloab(7,len 7) all=q(1,len 1) clear=abefgh(6,len 6)
+List/ListBox_0	unicode 0 第一项 fig 找 0 set=word(4,len 4)
+List/ComboBox_0	unicode 0 第一项 apple 找 1 set=word(4,len 4)
+List/Button_0	unicode 0 set=word(4,len 4)
+List/Static_0	unicode 0 set=word(4,len 4)
+List/ListBox_1	unicode 0 第一项 fig 找 0 set=word(4,len 4)
+List/ComboBox_1	unicode 0 第一项 apple 找 1 set=word(4,len 4)
+List/Button_1	unicode 0 set=word(4,len 4)
+List/Static_1	unicode 0 set=word(4,len 4)
+END/	ok

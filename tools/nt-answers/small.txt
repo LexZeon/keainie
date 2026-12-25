@@ -197,6 +197,8 @@ movepaint.c	movepaint/windows-2025.tsv	506	-lgdi32 -luser32
 updateclip.c	updateclip/windows-2025.tsv	12	-lgdi32 -luser32
 repaint.c	repaint/windows-2025.tsv	429	-lgdi32 -luser32
 mixpaint.c	mixpaint/windows-2025.tsv	147	-lgdi32 -luser32
+ansiproc.c	ansiproc/windows-2025.tsv	163	-lgdi32
+ansiproc.c	small32/ansiproc.windows-2025.txt	152	-m32 -lgdi32
 ncclip.c	ncclip/windows-2025.tsv	258	-lgdi32 -luser32
 reshape.c	reshape/windows-2025.tsv	183	-lgdi32 -luser32
 scrollsmall.c	scrollsmall/windows-2025.tsv	306	-lgdi32 -luser32
