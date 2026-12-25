@@ -50,6 +50,11 @@ const DCX_USESTYLE: u32 = 0x1_0000;
 const ERROR_INVALID_HANDLE: u32 = 6;
 const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
 
+thread_local! {
+    /// 正在 [`Calls::put_off_paint`] 里头：该看队列里要不要 WM_PAINT 的窗口
+    static PUT_OFF: std::cell::RefCell<Option<Vec<u32>>> = const { std::cell::RefCell::new(None) };
+}
+
 /// 底座记着的一个 DC
 #[derive(Clone, Copy, Debug, Default)]
 struct Dc {
@@ -525,6 +530,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 取的时候照窗口的先后算（[`base_nt::queue::PaintOrder`]）
     pub(super) fn sync_paint(&self, hwnd: u32) {
         let Some(full) = self.windows.full(u64::from(hwnd)) else { return };
+        if PUT_OFF.with_borrow_mut(|list| list.as_mut().map(|list| list.push(full))).is_some() {
+            return;
+        }
         let fresh = {
             // 要不要画在队列的锁里看：别的线程同时标了要画、画完了，最后写进队列的总是当时的样子。次序是先队列、再窗口表，
             // 窗口表的锁里头不拿队列的
@@ -540,6 +548,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if fresh {
             self.notify_queues();
         }
+    }
+
+    /// 做 `mark`，里头该 [`Self::sync_paint`] 的窗口先攒着，答出来以后再叫：要画的记在窗口上了，别的线程还取不到 WM_PAINT
+    pub(super) fn put_off_paint<R>(&self, mark: impl FnOnce() -> R) -> (R, Vec<u32>) {
+        let outer = PUT_OFF.replace(Some(Vec::new()));
+        let done = mark();
+        (done, PUT_OFF.replace(outer).unwrap_or_default())
     }
 
     /// 窗口和它下面所有子窗口（显示、隐藏以后看不看得见跟着变）

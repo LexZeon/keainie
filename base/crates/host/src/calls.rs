@@ -7557,8 +7557,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         {
             // 整个客户区都要画（ADR 0277），边框、背景先记成欠着的。带 SWP_NOREDRAW 的什么也不记（文档「SetWindowPos」：
             // 不重画，要程序自己标，`Window/out_size_noredraw`）
-            let at_once = if redraw { owe() } else { Vec::new() };
-            if !at_once.is_empty() {
+            //
+            // `ask` 的又在第三条线程上的，先送 WM_SYNCPAINT 再把要画的记进它的队列：不然它这时醒着，会抢先取到 WM_PAINT
+            // （`Window/seam_popup_frame`，以前一百回里两三回）
+            let far = ask && !self.owns(hwnd);
+            let (at_once, late) = match (redraw, far) {
+                (false, _) => Default::default(),
+                (_, false) => (owe(), Vec::new()),
+                _ => self.put_off_paint(owe),
+            };
+            if at_once.is_empty() {
+                late.into_iter().for_each(|hwnd| self.sync_paint(hwnd));
+            } else {
                 // 当场画：刚显示的 WM_NCPAINT 是 1（整个窗口），挪了、改了大小的是一个区域（文档「WM_NCPAINT」，
                 // `Window/show_detail`、`move_detail`），客户区等 WM_PAINT。`ask` 的由窗口过程收到 WM_SYNCPAINT 时画，
                 // 它自己吃掉的留到 BeginPaint（`Window/out_eat_size`）；跟着动的弹窗在第三条线程上的也发（`Window/seam_popup_frame`）。
@@ -7573,6 +7583,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 } else {
                     Some(())
                 };
+                late.into_iter().for_each(|hwnd| self.sync_paint(hwnd));
                 if painted.is_none() {
                     return;
                 }
