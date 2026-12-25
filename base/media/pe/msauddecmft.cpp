@@ -512,8 +512,8 @@ struct Decoder final : IMFTransform {
         if (drained && !holding && stream) decode(NULL, 0), std::swap(held, fresh), holding = held->frames != 0; // 排干以后的那一帧尾巴
         // 半路改挑过、解码器还开着的：流里是什么早知道了，不合的先改口。不关了重开，前一帧的窗形要留着（rechoose_up_sound）
         if (stream && !checked && known && differs()) return told = heard, drop(output), Changed;
-        // 有 SBR 的，只写着「完」的一帧当没给过；没有 SBR 的照坏的补（broken_he_ones、broken_ones）
-        if (stream && kind != KAUD_LC && bytes && frame[0] >> 5 == 7) return Dropped;
+        // 有 SBR 的，里头一个声道也没有的一帧当没给过（broken_he_ones、broken_he_fill_end）；没有 SBR 的、只有一个字节的照坏的补（broken_ones、broken_he_only_end）
+        if (stream && kind != KAUD_LC && bytes > 1 && aac::empty(frame, bytes)) return Dropped;
         if (!bytes || (!stream && !open(false)) || !decode(frame, bytes)) {
             // 头一帧好的还没来，坏的就当没有（broken_first_*）
             if (!checked || !holding) return Dropped;

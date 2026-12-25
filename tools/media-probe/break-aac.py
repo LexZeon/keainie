@@ -18,11 +18,16 @@ MADE = ("x86_64-windows/msauddecmft.dll", "i386-windows/msauddecmft.dll", "x86_6
 PLACES = [
     ("声道次序：5.1 的低音和后面两个照 AAC 的次序", UNIX, "{ 1, 2, 0, 5, 3, 4 } };", "{ 1, 2, 0, 3, 4, 5 } };"),
     ("开头垫的：打开时不垫", UNIX, "    silence(*s);\n", ""),
-    ("开头垫的：从头来时不垫", UNIX, "    silence(s);\n    return 0;", "    return 0;"),
+    ("开头垫的：从头来时不垫", UNIX, "AudioConverterReset(s.converter);\n    silence(s);", "AudioConverterReset(s.converter);"),
     ("窗形：从头来以后总照正弦窗", UNIX, "if (a->bytes && a->frames) s.shape = aac::shape(data, a->bytes);", ""),
     ("窗形：头一个是单个声道的不认", HEAD, "if (id > 1) return 0;", "if (id != 1) return 0;"),
     ("坏帧：不补，当没给过", DLL, "if (!checked || !holding) return", "if (true) return"),
-    ("坏帧：连着坏的还拿前一帧来补", DLL, "if ((patched || !last.size || ", "if ((!last.size || "),
+    ("坏帧：连着坏的不压响度", DLL, "patched && patched < most && i < all", "false && i < all"),
+    ("坏帧：前一帧的后半截不接回来", UNIX, "frames = plain ? 0 : decode(s, data, bytes);", "frames = plain ? 0 : decode(s, data, bytes);\n    if (plain) s.lost = false;"),
+    ("坏帧：补到头了以后还记着旧的后半截", UNIX, "if (frames) s.lost = false, remember(s, w.data, w.bytes());", "s.lost = !frames;"),
+    ("坏帧：有 SBR 的里头一个声道也没有的也补", DLL, "bytes > 1 && aac::empty(frame, bytes)", "false"),
+    ("坏帧：只有一个字节的也当没给过", DLL, "bytes > 1 && aac::empty", "aac::empty"),
+    ("坏帧：填充后面的不接着看", HEAD, "if (r.short_of || id < 6) return false;", "if (r.short_of || id < 7) return false;"),
     ("时间：长度不四舍五入", DLL, "(frames * 10000000ll + out.rate / 2) / out.rate", "frames * 10000000ll / out.rate"),
     ("时间：带头的不算攒着的那半帧", DLL, "(holding || drained) + (synced && had)", "(holding || drained) + (synced && had && false)"),
     ("输出类型：挑的正好是流里那样也要重挑", DLL, " && heard.channels != out.channels)) return shut()", ")) return shut()"),
@@ -38,11 +43,13 @@ PLACES = [
     ("32 位：约定里夹了一个跟着位数走的数", BRIDGE, "uint64_t stream;   /* 出；0 是开不了 */", "uintptr_t stream;"),
     ("32 位：2 GB 以上的地址带着符号扩", DLL, "return (uint64_t)(uintptr_t)p;", "return (uint64_t)(intptr_t)p;"),
     ("SBR：坏帧以后不把头补回来", UNIX, "if (s.lost) {", "if (false) {"),
-    ("SBR：冲掉以后还记着头", UNIX, "fresh(s), forget(s);", "fresh(s), s.lost = true;"),
+    ("SBR：冲掉以后还记着头", UNIX, "fresh(s), forget(s);", "fresh(s), s.lost = !s.past.empty();"),
     ("SBR：没有 SBR 的好帧当成坏的", UNIX, "s.lost = true, frames = decode(s, data, bytes);", "s.lost = true;"),
     ("SBR：只看头一帧有没有", DLL, "if (turned(frame, bytes)) {", "if (!checked && turned(frame, bytes)) {"),
     ("SBR：带头的从有变成没有不认", DLL, "(kind != KAUD_LC && !headed)", "kind != KAUD_LC"),
     ("改挑几个声道：不重新和流里的对", DLL, "restart(), checked = false;", "restart();"),
+    ("改挑几个声道：关了重开，忘了前面的窗形", DLL, "if (stream && !checked && known && differs()) return told", "if (stream && !checked && known && differs()) return shut(), told"),
+    ("窗形：低音的也照别的声道", HEAD, "one(id == 3 ? 0 : shape);", "one(shape);"),
     ("类工厂：有人拿着也不算", DLL, "AddRef() override { return (ULONG)InterlockedIncrement(&objects); }\n    ULONG STDMETHODCALLTYPE Release() override { return (ULONG)InterlockedDecrement(&objects); }", "AddRef() override { return 2; }\n    ULONG STDMETHODCALLTYPE Release() override { return 1; }"),
     ("攒着的一串：搬到新地方时丢了剩下的", DLL, "if (size) memcpy(bigger, data, size);", "if (size) memset(bigger, 0, size);"),
     ("攒着的一串：扔的时候多扔一个字节", DLL, "data += bytes, size -= bytes; }", "data += bytes + 1, size -= bytes + 1; }"),
@@ -85,7 +92,12 @@ def ask(own, home, bits, to):
     lines = [line for line in open(to + ".raw", "rb").read().replace(b"\r", b"").splitlines(True) if line.startswith(b"MF/")]
     open(to, "wb").write(b"".join(lines))
     if not lines: return "一行也没答"
-    said = run("python3", "-I", os.path.join(here, "compare.py"), os.path.join(here, "answers/aac-windows-11.tsv"), to, os.path.join(here, "answers/aac-gaps.tsv"))
+    real = os.path.join(here, "answers/aac-windows-11.tsv")
+    if bits: # H.264 的解码器还没有 32 位的，那两行 32 位的考题不问
+        lines = [line for line in open(real, encoding="utf-8") if not line.startswith("MF/factory_h264")]
+        real = to + ".real"
+        open(real, "w", encoding="utf-8").write("".join(lines))
+    said = run("python3", "-I", os.path.join(here, "compare.py"), real, to, os.path.join(here, "answers/aac-gaps.tsv"))
     return said.stdout if said.returncode else ""
 
 

@@ -24,6 +24,7 @@ public:
         for (; n; n--, at++) value = value << 1 | (data[at / 8] >> (7 - at % 8) & 1);
         return value;
     }
+    void skip(size_t n) { n > left() ? (void)(short_of = true) : (void)(at += n); }
 };
 class Writer {
 public:
@@ -116,6 +117,19 @@ inline unsigned shape(const uint8_t *data, size_t bytes)
     r.u(3);
     const unsigned found = r.u(1);
     return r.short_of ? 0 : found;
+}
+
+// 一帧里头一个声道也没有：开头除了填充（FIL）就是「完」（END）
+inline bool empty(const uint8_t *data, size_t bytes)
+{
+    Reader r{ data, bytes };
+    for (;;) {
+        const unsigned id = r.u(3);
+        if (r.short_of || id < 6) return false;
+        if (id == 7) return true;
+        const unsigned count = r.u(4); // 填了几个字节；15 的后面接着还有一个数
+        r.skip(8 * (count == 15 ? 14 + r.u(8) : count));
+    }
 }
 
 // 一帧没有声音的（14496-3 的 4.4.2）：每个声道一个长窗、一条频带都没有。接在别的帧后面，出来的就是前一帧剩下的半截
