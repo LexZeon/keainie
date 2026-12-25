@@ -438,6 +438,11 @@ pub fn valid_machine_guid(text: &str) -> bool {
 /// （1.7 毫秒）。表、转向的规矩改了，下面的 `the_print_is_the_one_of_this_version` 会说新的是多少
 pub const PRINT: u64 = 0x28a4_6439_1655_a74b;
 
+/// 存着的种子是照什么摆的：这台机器的（[`Facts`]）和这一版的（[`PRINT`]），哪样变了都不认
+pub fn print(facts: &Facts) -> String {
+    format!("{facts:?} {PRINT:016x}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -451,6 +456,9 @@ mod tests {
             .bytes()
             .fold(0xcbf2_9ce4_8422_2325u64, |hash, b| (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
         assert_eq!(PRINT, hash, "登记项变了：PRINT 改成 {hash:#x}");
+        // 认种子的那行字里两样都有
+        assert!(print(&facts).ends_with(&format!(" {PRINT:016x}")));
+        assert_ne!(print(&facts), print(&Facts { computer: "D", ..facts }));
     }
 
     const COMPUTER: &str = "DESKTOP-K4E1N2E";

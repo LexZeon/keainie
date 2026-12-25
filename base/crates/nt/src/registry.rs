@@ -1303,12 +1303,17 @@ mod tests {
             make(name, 0);
         }
         make(r"\REGISTRY\MACHINE\SOFTWARE\Classes\CLSID\{one}", 0).set_value(&wide("名字"), 3, &[1, 2, 3]).unwrap();
+        let elsewhere: Vec<u8> = r"\REGISTRY\MACHINE\SOFTWARE".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        make(r"\REGISTRY\MACHINE\SOFTWARE\Classes\plain", 0).set_value(&wide(view::LINK_VALUE), 1, &elsewhere).unwrap();
         make(r"\REGISTRY\MACHINE\SOFTWARE\Classes\gone", REG_OPTION_VOLATILE);
         r.create_font_replacements_key(USER, 0);
         assert!(again.attach_seed(Arc::new(r.to_seed()), 0));
         let one = open(&again, None, r"\Registry\Machine\Software\Classes\CLSID\{ONE}").unwrap();
         let answer = one.query_value(&wide("名字"), KEY_VALUE_PARTIAL_INFORMATION).unwrap();
         assert_eq!(answer.bytes[4..], [3, 0, 0, 0, 3, 0, 0, 0, 1, 2, 3]);
+        // 普通键里和链接的目标同名、类型不是 REG_LINK 的值，只是个值，不变成链接
+        let plain = open(&again, None, r"\Registry\Machine\Software\Classes\plain").unwrap();
+        assert_eq!(plain.query_value(&wide(view::LINK_VALUE), KEY_VALUE_PARTIAL_INFORMATION).unwrap().bytes[4], 1);
         let missing = |name: &str| open(&again, None, name).unwrap_err() == Status::OBJECT_NAME_NOT_FOUND;
         assert!(missing(r"\Registry\Machine\Software\Classes\gone"));
         assert!(missing(&format!(r"\Registry\User\{USER}\Software\Wine\Fonts\Replacements")));

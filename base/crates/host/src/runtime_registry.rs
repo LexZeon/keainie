@@ -280,11 +280,16 @@ fn with_twins(only: &[Dll]) -> Vec<Dll> {
     all
 }
 
+/// 这一批里要叫的：头一回都叫，补的时候只叫上回没登记上的（`only`，两批的混在一起）
+fn to_call(names: Vec<String>, low: bool, only: Option<&[Dll]>) -> Vec<Dll> {
+    let dlls = names.into_iter().map(|name| Dll { low, name });
+    dlls.filter(|dll| only.is_none_or(|only| only.contains(dll))).collect()
+}
+
 /// 另开一个底座进程，叫 64 位或者 32 位（`low`）那个文件夹里那些 dll 的 DllRegisterServer
 fn register_folder(system: &Path, low: bool, from: &[u8], only: Option<&[Dll]>, scratch: &Path) -> Registered {
     let folder = if low { narrow_folder(system) } else { system.to_path_buf() };
-    let mut names: Vec<Dll> = to_register(&folder).into_iter().map(|name| Dll { low, name }).collect();
-    names.retain(|dll| only.is_none_or(|only| only.contains(dll)));
+    let names = to_call(to_register(&folder), low, only);
     let regsvr32 = folder.join("regsvr32.exe");
     if names.is_empty() || !regsvr32.is_file() {
         return Registered::default();
@@ -536,6 +541,11 @@ pub fn seed_known(system: &Path, print: Option<&str>, own: &Own, cache: &Path, v
     seed_with(system, print, own, cache, verbose, |from, only| registered_for_real(system, &scratch, from, only))
 }
 
+/// 交给登记那个进程的种子。读不到、不是种子的（盘满了只写了一半）答 None，它自己跑脚本，不拿坏的接着登记
+fn seed_in(file: &Path) -> Option<Vec<u8>> {
+    std::fs::read(file).ok().filter(|bytes| base_nt::seed::read(bytes, 0).is_some())
+}
+
 /// [`seed_known`] 的本体：`register` 是真的登记一遍的办法（从哪个种子接着、只补哪些，见 [`registered_for_real`]）
 fn seed_with(
     system: &Path,
@@ -546,8 +556,7 @@ fn seed_with(
     register: impl FnOnce(&[u8], Option<&[Dll]>) -> Registered,
 ) -> (Held, Option<Count>) {
     if is_registering() {
-        let from = std::env::var_os(FROM).and_then(|from| std::fs::read(from).ok());
-        if let Some(from) = from.filter(|from| base_nt::seed::read(from, 0).is_some()) {
+        if let Some(from) = std::env::var_os(FROM).and_then(|from| seed_in(Path::new(&from))) {
             return (Arc::new(from), None);
         }
         let (bytes, count) = build(system, own, verbose);
@@ -640,6 +649,35 @@ mod tests {
         let low = |name: &str| Dll { low: true, name: name.into() };
         let all = with_twins(&[high("a.dll"), low("a.dll"), low("b.dll")]);
         assert_eq!(all, [high("a.dll"), low("a.dll"), low("b.dll"), high("b.dll")]);
+    }
+
+    /// 头一回两批都叫；补的时候只叫单子上的，32 位的和 64 位的各看各的
+    #[test]
+    fn only_what_is_missing_is_called_again() {
+        let low = |name: &str| Dll { low: true, name: name.into() };
+        let names = || ["a.dll", "b.dll", "c.dll"].map(String::from).to_vec();
+        assert_eq!(to_call(names(), false, None), ["a.dll", "b.dll", "c.dll"].map(high));
+        assert_eq!(to_call(names(), true, None), ["a.dll", "b.dll", "c.dll"].map(low));
+        let only = [low("b.dll"), high("c.dll"), high("gone.dll")];
+        assert_eq!(to_call(names(), true, Some(&only)), [low("b.dll")]);
+        assert_eq!(to_call(names(), false, Some(&only)), [high("c.dll")]);
+        assert_eq!(to_call(names(), false, Some(&[])), []);
+    }
+
+    /// 登记的那个进程接着的种子要读得懂：没有的、写了一半的、空文件不算
+    #[test]
+    fn registration_starts_from_a_seed_that_can_be_read() {
+        let folder = folder("from");
+        let file = folder.join("seed");
+        assert_eq!(seed_in(&file), None);
+        let whole = build(&folder, &of("S-1-5-21-1"), false).0;
+        std::fs::write(&file, &whole).unwrap();
+        assert_eq!(seed_in(&file).as_deref(), Some(&whole[..]));
+        for broken in [&b""[..], b"KNSEED07", &whole[..whole.len() / 2]] {
+            std::fs::write(&file, broken).unwrap();
+            assert_eq!(seed_in(&file), None, "{} 字节", broken.len());
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     fn of(user: &str) -> Own<'_> {
@@ -737,6 +775,14 @@ mod tests {
                     regsvr32: Failed to load DLL 'C:\\windows\\system32\\cryptdlg.dll'\n";
         assert_eq!(sort_out(names(), said), (names()[1..].to_vec(), Vec::new()));
         assert_eq!(sort_out(names(), ""), (names(), Vec::new()));
+        // 32 位的写在 syswow64 里，说的是它自己那一行；64 位的不算它的
+        let low = |name: &str| Dll { low: true, name: name.into() };
+        assert_eq!(windows_path("a.dll", true), r"C:\windows\syswow64\a.dll");
+        assert_eq!(windows_path("a.dll", false), r"C:\windows\system32\a.dll");
+        let said = "regsvr32: Successfully registered DLL 'C:\\windows\\syswow64\\a.dll'\n\
+                    regsvr32: Successfully registered DLL 'C:\\windows\\system32\\b.dll'\n";
+        let dlls = vec![low("a.dll"), high("a.dll"), low("b.dll"), high("b.dll")];
+        assert_eq!(sort_out(dlls, said), (vec![high("a.dll"), low("b.dll")], Vec::new()));
     }
 
     /// 没登记全的种子这回照用，下次启动再试；以前当成好的一直用下去，那些 COM 类再也没有了
@@ -855,6 +901,14 @@ mod tests {
         assert!(seed(&system, &of(user), &cache, false).1.is_some(), "加了文件要重跑");
         std::fs::remove_file(system.join("b.dll")).unwrap();
         assert!(seed(&system, &of(user), &cache, false).1.is_some(), "删了文件要重跑");
+        // 并排的 32 位那一批也算：加文件夹、原地覆盖
+        let low = narrow_folder(&system);
+        std::fs::create_dir_all(&low).unwrap();
+        std::fs::write(low.join("a.dll"), b"one").unwrap();
+        assert!(seed(&system, &of(user), &cache, false).1.is_some(), "有了 32 位的要重跑");
+        assert!(seed(&system, &of(user), &cache, false).1.is_none());
+        std::fs::write(low.join("a.dll"), b"two, longer").unwrap();
+        assert!(seed(&system, &of(user), &cache, false).1.is_some(), "32 位的换了要重跑");
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

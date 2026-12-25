@@ -26,6 +26,7 @@ Link/odd_open	c0000034 -
 Link/slash_open	00000000 \real
 Link/double_path	c0000034 -
 Link/other_value	c0000022
+Link/other_link	c0000022
 Link/wrong_kind_again	c0000022
 Link/after_wrong	00000000 \real
 Link/on_plain	00000000

@@ -620,10 +620,9 @@ mod tests {
         assert_eq!((&new[..2], &new[2..4], new[4]), (&[0x7f, 3][..], &[0, 0x38][..], 0x80));
         assert_eq!(new[32..42], old[28..38]);
         assert_eq!((&new[0x18..0x1c], &new[0xa0..]), (&now[0x18..0x1c], &now[0xa0..]));
-        // 走一圈回来还是它（标记字由数推出来：7 号是 1.0，是 0）
-        let mut back = old;
-        back[8..12].copy_from_slice(&word(&old_float(&new), 8).to_le_bytes());
-        assert_eq!(old_float(&new), back);
+        // 走一圈回来还是它（标记字由数推出来：7 号是 1.0，是 0；最后一格是状态字，取的时候填）
+        let back = old_float(&new);
+        assert_eq!((&back[..8], &back[12..108]), (&old[..8], &old[12..108]));
         // 只给扩展的：全照它，保留的位丢掉
         flags(&mut given, EXTENDED);
         let new = change_float(&given, &now).unwrap();

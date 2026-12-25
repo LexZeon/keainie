@@ -585,7 +585,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         computer: &computer,
         guid: &guid,
     };
-    let print = format!("{facts:?} {:016x}", base_nt::system_keys::PRINT);
+    let print = base_nt::system_keys::print(&facts);
     let keys = || base_nt::system_keys::steps(&facts);
     let own = crate::runtime_registry::Own { user: &user, print, keys: &keys };
     let (seed, built) =

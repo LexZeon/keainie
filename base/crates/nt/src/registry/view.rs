@@ -449,6 +449,7 @@ mod tests {
         point("slash", r"\real\", REG_LINK, 1);
         assert_eq!(open("slash", 0), real("slash_open"));
         assert_eq!(set(&link, "other", 4, &[0; 4]), real("other_value"));
+        assert_eq!(set(&link, "other", REG_LINK, &[0; 10]), real("other_link"));
         assert_eq!(set(&link, LINK_VALUE, 4, &[0; 4]), real("wrong_kind_again"));
         let plain = make("plain", 0).unwrap().0;
         assert_eq!(set(&plain, LINK_VALUE, REG_LINK, &[0; 4]), real("on_plain"));

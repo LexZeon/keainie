@@ -271,6 +271,71 @@ static void through(void)
     RemoveVectoredExceptionHandler(h);
 }
 
+// NtCreateThreadEx 的标志（没有公开文档，数照 Wine 的 include/winternl.h）：2 不叫 dll 和 TLS 回调的线程通知，0x20 连装载器的线程初始化
+// 都不做。数这个程序自己的 TLS 回调被叫了几回
+static volatile LONG came, left;
+static void NTAPI told(void *module, DWORD reason, void *reserved)
+{
+    (void)module, (void)reserved;
+    if (reason == DLL_THREAD_ATTACH) InterlockedIncrement(&came);
+    if (reason == DLL_THREAD_DETACH) InterlockedIncrement(&left);
+}
+__attribute__((section(".CRT$XLF"), used)) static PIMAGE_TLS_CALLBACK callback = told;
+static DWORD WINAPI quiet(void *back)
+{
+    return (DWORD)(ULONG_PTR)back + 1;
+}
+static void quietly(void)
+{
+    typedef LONG(NTAPI * Create)(HANDLE *, DWORD, void *, HANDLE, void *, void *, ULONG, SIZE_T, SIZE_T, SIZE_T, void *);
+    Create create = (Create)(void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtCreateThreadEx");
+    static const ULONG flags[] = {0, 2, 0x20, 0};
+    for (int i = 0; i < 4; i++) {
+        HANDLE t = NULL;
+        DWORD exit = 0;
+        char name[40];
+        came = left = 0;
+        LONG status = create(&t, THREAD_ALL_ACCESS, NULL, GetCurrentProcess(), (void *)quiet, (void *)(ULONG_PTR)i, flags[i], 0, 0, 0, NULL);
+        DWORD wait = WaitForSingleObject(t, 10000);
+        GetExitCodeThread(t, &exit);
+        snprintf(name, sizeof name, "quiet_%d_%lx", i, flags[i]);
+        // 32 位的装载器没做过这条线程，起始函数也没轮到，退出码是乱数
+        if (sizeof(void *) == 4 && flags[i] == 0x20) exit = 0;
+        say(name, "%08lx %lu exit=%lu came=%ld left=%ld", status, wait, exit, came, left);
+        CloseHandle(t);
+    }
+}
+// 刚开、还没跑的进程，头一条线程带着什么：入口和进程数据块（PEB）的地址，32 位的是 32 位那一份
+static void unborn(const char *self)
+{
+    typedef LONG(NTAPI * Query)(HANDLE, DWORD, void *, ULONG, ULONG *);
+    Query query = (Query)(void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtQueryInformationProcess");
+    struct { LONG_PTR status; BYTE *peb; ULONG_PTR rest[4]; } basic = {0};
+    static CONTEXT c __attribute__((aligned(16)));
+    char line[600];
+    STARTUPINFOA s = {.cb = sizeof s};
+    PROCESS_INFORMATION child;
+    snprintf(line, sizeof line, "\"%s\" raise0", self);
+    if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL, &s, &child)) return;
+    LONG status = query(child.hProcess, 0, &basic, sizeof basic, NULL);
+    c.ContextFlags = CONTEXT_FULL;
+    BOOL got = GetThreadContext(child.hThread, &c);
+    // ImageBaseAddress 在两种 PEB 里都是第三个指针（文档「PEB」没写，Wine 的 include/winternl.h）
+    BYTE *base = NULL;
+    ReadProcessMemory(child.hProcess, basic.peb + 2 * sizeof(void *), &base, sizeof base, NULL);
+    BYTE *own = (BYTE *)GetModuleHandleW(NULL);
+    ULONG entry = ((IMAGE_NT_HEADERS *)(own + ((IMAGE_DOS_HEADER *)own)->e_lfanew))->OptionalHeader.AddressOfEntryPoint;
+#ifdef _WIN64
+    ULONG_PTR first = c.Rcx, second = c.Rdx;
+#else
+    ULONG_PTR first = c.Eax, second = c.Ebx;
+#endif
+    say("unborn", "%08lx %d peb=%d base=%d entry=%d", status, got, second == (ULONG_PTR)basic.peb, base != NULL, first == (ULONG_PTR)base + entry);
+    TerminateProcess(child.hProcess, 0);
+    CloseHandle(child.hThread);
+    CloseHandle(child.hProcess);
+}
+
 static CONTEXT where __attribute__((aligned(16)));
 __attribute__((noinline)) static void direct(DWORD code, DWORD flags, DWORD count, BOOLEAN first)
 {
@@ -337,6 +402,8 @@ int main(int argc, char **argv)
     WaitForSingleObject(t, 5000);
     CloseHandle(t);
     through();
+    quietly();
+    unborn(argv[0]);
     directly(argv[0]);
     AddVectoredExceptionHandler(1, overflowed);
     runs_out("overflow", 0, 0);
