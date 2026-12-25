@@ -24,7 +24,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, Weak};
 
 /// `WINE_OPENGL_DRIVER_VERSION`
 pub const VERSION: u32 = 37;
@@ -310,7 +310,7 @@ struct Own {
     /// 轮着上屏的几张
     frames: Vec<Frame>,
     next: usize,
-    screen: Option<Screen>,
+    screen: Option<Arc<Mutex<Screen>>>,
     /// 建过图层、没建成：不每一帧再试
     no_screen: bool,
 }
@@ -474,7 +474,7 @@ impl Drawable {
     /// 安全：上下文是当前的
     unsafe fn present(&mut self, back: bool, sync: bool) {
         if self.own.screen.is_none() && !self.own.no_screen {
-            self.own.screen = Screen::new(self.hwnd());
+            self.own.screen = screen_of(self.hwnd());
             self.own.no_screen = self.own.screen.is_none();
             if self.own.no_screen {
                 static TOLD: std::sync::Once = std::sync::Once::new();
@@ -504,7 +504,8 @@ impl Drawable {
         }
         kept.back();
         glFlush();
-        if let (Some(screen), true) = (self.own.screen.as_mut(), count > 0) {
+        if let (Some(screen), true) = (&self.own.screen, count > 0) {
+            let mut screen = screen.lock().unwrap_or_else(PoisonError::into_inner);
             screen.present(&self.own.frames[self.own.next - 1].surface, sync);
         }
     }
@@ -528,11 +529,33 @@ struct State {
     intervals: HashMap<u32, i32>,
     /// （窗口，CGL 上下文）→ 默认帧缓冲（Box 拆成的指针）。只有上下文在用的那条线程碰里面
     drawables: HashMap<(u32, usize), usize>,
+    /// 窗口在 Mac 上的图层，见 [`screen_of`]
+    screens: HashMap<u32, Weak<Mutex<Screen>>>,
 }
 
 fn state() -> MutexGuard<'static, State> {
     static STATE: OnceLock<Mutex<State>> = OnceLock::new();
     STATE.get_or_init(Default::default).lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// 窗口在 Mac 上的图层，没有就建。几个上下文画同一扇窗口时共用一份，都不用了才拆：各建各的会叠着，
+/// 看得见的总是最后建的那一份（真 Windows 2025 是谁刚换上来就看见谁，wgl.c 的 two）
+fn screen_of(hwnd: u32) -> Option<Arc<Mutex<Screen>>> {
+    let known = |state: &State| state.screens.get(&hwnd).and_then(Weak::upgrade);
+    let found = known(&state());
+    if found.is_some() {
+        return found;
+    }
+    // 建图层要 Mac 的主线程来做，不能拿着锁等它
+    let new = Arc::new(Mutex::new(Screen::new(hwnd)?));
+    let mut state = state();
+    // 别的线程抢先建好了就用它的
+    let other = known(&state);
+    if other.is_none() {
+        state.screens.insert(hwnd, Arc::downgrade(&new));
+    }
+    drop(state);
+    Some(other.unwrap_or(new))
 }
 
 thread_local! {

@@ -111,6 +111,10 @@ struct Painter {
 impl Painter {
     fn new(hwnd: u32, size: (u32, u32), format: i32) -> Self {
         sizes(|all| all.insert(hwnd, size));
+        Self::again(hwnd, size, format)
+    }
+    /// 同一扇窗口上再来一个上下文
+    fn again(hwnd: u32, size: (u32, u32), format: i32) -> Self {
         let mut painter = Self { hwnd, context: Box::new([0; 16]) };
         assert_eq!(painter.set_format(format), 1);
         // 安全：参数照 `struct opengl_funcs` 的 p_wgl_context_reset、p_wglMakeCurrent
@@ -189,6 +193,12 @@ impl Painter {
         let current: extern "C" fn(u64, *mut u64) -> i32 = unsafe { std::mem::transmute(entry(7)) };
         current(hwnd.into(), self.context.as_mut_ptr())
     }
+    /// wglDeleteContext：hdc 是 0 的 reset
+    fn delete(&mut self) {
+        // 安全：p_wgl_context_reset
+        let reset: extern "C" fn(*mut u64, u64, *mut u64, *const i32) -> i32 = unsafe { std::mem::transmute(entry(0)) };
+        assert_eq!(reset(self.context.as_mut_ptr(), 0, std::ptr::null_mut(), std::ptr::null()), 1);
+    }
     /// wglMakeCurrent(0, 0)
     fn release(&self) {
         // 安全：同上
@@ -225,13 +235,8 @@ impl Painter {
 
 impl Drop for Painter {
     fn drop(&mut self) {
-        // 安全：同 new；hdc 是 0 的 reset 拆掉上下文
-        unsafe {
-            let current: extern "C" fn(u64, *mut u64) -> i32 = std::mem::transmute(entry(7));
-            current(0, std::ptr::null_mut());
-            let reset: extern "C" fn(*mut u64, u64, *mut u64, *const i32) -> i32 = std::mem::transmute(entry(0));
-            reset(self.context.as_mut_ptr(), 0, std::ptr::null_mut(), std::ptr::null());
-        }
+        self.release();
+        self.delete();
         sizes(|all| all.remove(&self.hwnd));
     }
 }
@@ -458,6 +463,29 @@ fn a_window_that_is_gone_answers_failure() {
     sizes(|all| all.insert(0x10c, (8, 8)));
     assert_eq!((format(0x10c), last_error()), (0, 2000));
     sizes(|all| all.remove(&0x10c));
+}
+
+/// 一扇窗口上轮着用两个上下文，屏幕上总是刚换上来的那一张；删掉其中一个，另一个照样看得见（真 Windows 2025，wgl.c 的 two）
+#[test]
+fn two_contexts_take_turns_on_one_window() {
+    let Some(_one) = turn() else { return };
+    let mut first = Painter::new(0x10d, (16, 16), 1);
+    let show = |painter: &mut Painter, color: u32| {
+        assert_eq!(painter.make_current(0x10d), 1);
+        painter.bind_default();
+        // 安全：上下文是当前的
+        unsafe { clear(color) };
+        painter.swap();
+        painter.shows((16, 16, &[(color, 256)]), &[]);
+    };
+    show(&mut first, 0xff_00_00);
+    let mut second = Painter::again(0x10d, (16, 16), 1);
+    show(&mut second, 0x00_00_ff);
+    show(&mut first, 0x00_ff_00);
+    show(&mut second, 0xff_00_ff);
+    show(&mut first, 0x00_ff_ff);
+    second.delete();
+    show(&mut first, 0xff_ff_00);
 }
 
 /// 显卡是哪家的、显存多少照 Metal 说的答，没做的几样答「问不到」（WGL_WINE_query_renderer）
