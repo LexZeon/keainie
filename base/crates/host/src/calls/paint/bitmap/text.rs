@@ -63,6 +63,7 @@ impl<'a> Ink<'a> {
                     slant: p.sized.slant,
                     bold: p.sized.bold,
                     stretch: p.face.stretch(&p.sized),
+                    pictures: p.pictures,
                     glyphs: g,
                 }
             })

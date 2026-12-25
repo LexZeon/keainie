@@ -77,6 +77,11 @@ const SUBSTITUTES: &[(&[&str], &[&str], Kind)] = &[
     (&["Helvetica"], &["Arial"], Alias),
     (&["Times"], &["Times New Roman"], Alias),
     (&["Segoe UI"], &["Helvetica Neue", "Arial"], Font(0, true, 0)),
+    // 只有西文、没有粗的（真 Windows 的 glyphs/families_*）
+    (&["Segoe UI Emoji"], &["Apple Color Emoji"], Font(1, false, SWISS)),
+    (&["Segoe UI Symbol"], &["Apple Symbols", "Arial Unicode MS"], Font(1, false, SWISS)),
+    (&["Segoe MDL2 Assets"], &[ICONS_FAMILY], Font(1, false, 0)),
+    (&["Segoe Fluent Icons"], &[ICONS_FAMILY], Font(1, false, 0)),
     (&["Consolas"], &["Menlo", "Courier New"], Font(0, true, 0)),
     (&["Lucida Console"], &["Menlo", "Courier New"], Font(0, false, 0)),
     (&["SimSun", "宋体"], SONG, Font(GB, false, font::TMPF_FIXED_PITCH | font::TMPF_VECTOR | font::TMPF_TRUETYPE)),
@@ -99,6 +104,8 @@ const SUBSTITUTES: &[(&[&str], &[&str], Kind)] = &[
     (&["MingLiU", "細明體"], MING, Font(BIG5, false, 0)),
 ];
 
+/// 没有衬线、字宽不一样的
+const SWISS: u8 = font::FF_SWISS | font::TMPF_VECTOR | font::TMPF_TRUETYPE | font::TMPF_FIXED_PITCH;
 /// MS Gothic 是等宽的（TMPF_FIXED_PITCH 那一位是反的：有是不等宽）
 const FIXED_GOTHIC: u8 = font::FF_MODERN | font::TMPF_VECTOR | font::TMPF_TRUETYPE;
 
@@ -130,7 +137,8 @@ const DIRECT_WRITE: &[(&str, &[&str])] = &[
     ("Noto Serif Tibetan", &["Kailasa", "Kokonor"]),
     ("Noto Sans Georgian", &["Arial Unicode MS"]),
     ("Noto Sans Symbols 2", &["Zapf Dingbats", "Apple Symbols", "Arial Unicode MS"]),
-    ("Segoe UI Symbol", &["Apple Symbols", "Arial Unicode MS"]),
+    // Noto Sans Symbols 2 里没有的符号，它再找的
+    ("Cambria Math", &["STIX Two Math", "Apple Symbols"]),
 ];
 
 /// 字体里没有的字依次在这几个里找
@@ -142,7 +150,13 @@ const FALLBACK: &[&str] = &[
     "Apple SD Gothic Neo",
     "Arial Unicode MS",
     "Apple Symbols",
+    "Zapf Dingbats",
+    "STIX Two Math",
+    EMOJI,
 ];
+
+/// Mac 自带的表情字体：一个字形一张 PNG，只在这台机器上读
+const EMOJI: &str = "Apple Color Emoji";
 
 /// 认出来的一个字体：在哪个文件、表目录、名字
 pub struct Known {
@@ -154,6 +168,8 @@ pub struct Known {
     style: String,
     signature: [u8; 24],
     signed: bool,
+    /// 底座自己带的（[`ICONS`]）：整份字节，不读盘上的
+    held: Option<&'static [u8]>,
 }
 
 fn read_at(file: &File, at: u64, n: usize) -> Option<Vec<u8>> {
@@ -186,7 +202,21 @@ impl Known {
             signature[16..20].copy_from_slice(&font::CSB_SYMBOL.to_le_bytes());
         }
         let signed = directory.find(b"DSIG").is_some();
-        Some(Known { path: path.to_path_buf(), directory, naming, full, style, signature, signed })
+        Some(Known { path: path.to_path_buf(), directory, naming, full, style, signature, signed, held: None })
+    }
+
+    /// 从文件的第几个字节读几个，`None` 是文件开不了
+    fn reader(&self) -> Option<Read> {
+        if let Some(bytes) = self.held {
+            return Some(Box::new(move |at, n| own::read(bytes, at, n)));
+        }
+        let file = File::open(&self.path).ok()?;
+        Some(Box::new(move |at, n| read_at(&file, at, n)))
+    }
+
+    /// 整个文件
+    fn whole(&self) -> Option<Vec<u8>> {
+        self.held.map(<[u8]>::to_vec).or_else(|| std::fs::read(&self.path).ok())
     }
 }
 
@@ -210,8 +240,8 @@ impl Of {
     fn table(&self, tag: &[u8; 4]) -> Option<Vec<u8>> {
         match self {
             Of::Installed(known) => {
-                let file = File::open(&known.path).ok()?;
-                table(&mut |at, n| read_at(&file, at, n), &known.directory, tag)
+                let read = known.reader()?;
+                table(&mut |at, n| read(at, n), &known.directory, tag)
             }
             Of::Own(own) => table(&mut |at, n| own.read(at, n), &own.known.directory, tag),
         }
@@ -231,6 +261,11 @@ impl Of {
                 face.cmap = cmap;
             }
         }
+        // Mac 的表情字体没填 usWinAscent、usWinDescent（真 Windows 的 GDI 不用这样的字体），照它顶着的 Segoe UI Emoji 填：
+        // 每 em 2048，上 2210、下 514（`glyphs/families_*`）
+        if self.naming.family == EMOJI && face.win_ascent + face.win_descent == 0 {
+            (face.win_ascent, face.win_descent) = (face.units * 2210 / 2048, face.units * 514 / 2048);
+        }
         Some(face)
     }
 
@@ -249,14 +284,14 @@ impl Of {
             Of::Own(own) => return glyphs::Source::Own(own.glyphs.clone()),
         };
         let postscript = known.naming.postscript.clone();
-        if BROUGHT_FROM.get().is_none_or(|from| known.path.parent() != Some(from)) {
+        if known.held.is_none() && BROUGHT_FROM.get().is_none_or(|from| known.path.parent() != Some(from)) {
             return glyphs::Source::Installed(postscript);
         }
         let mut made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((_, data)) = made.iter().find(|(path, _)| *path == known.path) {
             return glyphs::Source::Own(data.clone());
         }
-        let Ok(bytes) = std::fs::read(&known.path) else { return glyphs::Source::Installed(postscript) };
+        let Some(bytes) = known.whole() else { return glyphs::Source::Installed(postscript) };
         let data = Arc::new(glyphs::Data::new(Arc::new(bytes), 0, postscript));
         made.push((known.path.clone(), data.clone()));
         glyphs::Source::Own(data)
@@ -272,6 +307,12 @@ fn at(i: usize) -> Option<Of> {
 /// 最大化、关闭、勾），程序写一个字母画一个图形，换成别的字体就真的画出字母来
 const BROUGHT: &[&str] = &["marlett.ttf"];
 static BROUGHT_FROM: OnceLock<PathBuf> = OnceLock::new();
+
+/// 「Segoe MDL2 Assets」「Segoe Fluent Icons」（窗口按钮、箭头、齿轮这些图标）是微软的，不能带；这一份是自己照公开文档里的
+/// 码点和名字画的（`tools/icon-font`），顶它们两个
+const ICONS: &[u8] = include_bytes!("fonts/icons.ttf");
+const ICONS_FAMILY: &str = "Keainie Icons";
+const ICONS_FILE: &str = "KeainieIcons.ttf";
 
 /// 运行时带的字体在哪个文件夹。头一回认字体以前说
 pub fn bring_from(folder: PathBuf) {
@@ -317,6 +358,11 @@ pub fn known() -> &'static [Known] {
         let brought = brought();
         let brought = brought.iter().flat_map(|path| faces_in(path)).collect::<Vec<_>>();
         all.extend(brought.into_iter().filter(|b| styles(&all, &b.naming.family).is_empty()).collect::<Vec<_>>());
+        let mut read = |at, n| own::read(ICONS, at, n);
+        for directory in font::directories(&mut read) {
+            let icons = Known::parse(Path::new(ICONS_FILE), directory, &mut read);
+            all.extend(icons.map(|icons| Known { held: Some(ICONS), ..icons }));
+        }
         all
     })
 }
@@ -483,8 +529,7 @@ fn hinter(i: usize) -> Option<Arc<Hinter>> {
     }
     match at(i)? {
         Of::Installed(k) => {
-            let file = File::open(&k.path).ok();
-            let made = file.and_then(|file| Hinter::parse(k, Box::new(move |at, n| read_at(&file, at, n))));
+            let made = k.reader().and_then(|read| Hinter::parse(k, read));
             hinters().get_or_insert_default().entry(i).or_insert(made).clone()
         }
         Of::Own(own) => {
@@ -563,6 +608,8 @@ pub struct Picked {
     pub face: Arc<Face>,
     pub source: glyphs::Source,
     pub sized: Sized,
+    /// 字形是彩色的图片（OpenType 的 `sbix` 表）
+    pub pictures: bool,
     /// 第几个字体（[`at`]）
     index: usize,
     /// 字宽要跑微调程序才知道的（[`Face::asks_program`]），头一回问字宽时挑好；None 是照表
@@ -638,7 +685,7 @@ impl Picked {
     /// 整个字体文件（GetFontData 的表给 0）
     pub fn file(&self) -> Option<Vec<u8>> {
         let bytes = match at(self.index)? {
-            Of::Installed(known) => std::fs::read(&known.path).ok()?,
+            Of::Installed(known) => known.whole()?,
             Of::Own(own) => own.glyphs.bytes.to_vec(),
         };
         (bytes.len() as u64 <= u64::from(LARGEST_TABLE)).then_some(bytes)
@@ -648,8 +695,9 @@ impl Picked {
 fn pick(i: usize, lf: &LogFont) -> Option<Picked> {
     let face = face_of(i)?;
     let sized = face.size(lf);
-    let source = at(i)?.source();
-    Some(Picked { source, face, sized, index: i, asked: OnceLock::new() })
+    let of = at(i)?;
+    let pictures = of.directory.find(b"sbix").is_some();
+    Some(Picked { source: of.source(), face, sized, pictures, index: i, asked: OnceLock::new() })
 }
 
 /// 程序要的字体在 Mac 上是哪个
@@ -658,7 +706,18 @@ pub struct Chosen {
     pub name: String,
     pub main: Picked,
     lf: LogFont,
+    /// 是顶「Segoe UI Symbol」的（[`SYMBOL`]）
+    symbol: bool,
     fallbacks: OnceLock<Vec<Picked>>,
+}
+
+/// 它的私用区里有图标，和「Segoe MDL2 Assets」里同一个码点的一样（文档「Segoe MDL2 Assets icons」的 E0-、E1- 那些老码点）。
+/// Mac 上顶它的字体没有这些，从 [`ICONS`] 拿
+const SYMBOL: &str = "Segoe UI Symbol";
+
+/// 私用区（Unicode 的「Private Use Area」）：放什么由每个字体自己定，别的字体里同一个码点是别的东西
+fn is_private(code: u32) -> bool {
+    matches!(code, 0xE000..=0xF8FF | 0xF_0000..=0xF_FFFD | 0x10_0000..=0x10_FFFD)
 }
 
 impl Chosen {
@@ -672,8 +731,10 @@ impl Chosen {
         self.fallbacks.get_or_init(|| {
             let lf = LogFont { height: -self.main.sized.ppem, ..self.lf };
             let italic = self.lf.italic != 0;
-            FALLBACK
-                .iter()
+            let icons = self.symbol.then_some(&ICONS_FAMILY);
+            icons
+                .into_iter()
+                .chain(FALLBACK)
                 .filter_map(|family| member(family, weight_of(&self.lf), italic))
                 .filter_map(|i| pick(i, &lf))
                 .collect()
@@ -693,11 +754,15 @@ impl Chosen {
                 Ok(c) => (c as u32, c.len_utf16() == 2),
                 Err(e) => (u32::from(e.unpaired_surrogate()), false),
             };
-            let mut found = (0, main.face.glyph(code));
-            if found.1 == 0 && code >= 0x20 {
+            let private = is_private(code);
+            let mut found = (0, if private && self.symbol { 0 } else { main.face.glyph(code) });
+            if found.1 == 0 && code >= 0x20 && (self.symbol || !private) {
+                // 私用区的不到别的字体里找：真 Windows 也不找（`glyphs/families_*` 的 icons_map_*_e700），找来的是不相干的图
+                let among = if private { 1 } else { usize::MAX };
                 if let Some((i, g)) = self
                     .fallbacks()
                     .iter()
+                    .take(among)
                     .enumerate()
                     .find_map(|(i, p)| Some((i + 1, p.face.glyph(code))).filter(|f| f.1 != 0))
                 {
@@ -776,7 +841,8 @@ fn choose_now(lf: &LogFont) -> Option<Chosen> {
     } else if is_raster(&name) {
         main.sized.pitch_and_family &= !OUTLINED;
     }
-    Some(Chosen { name, main, lf: sized_as, fallbacks: OnceLock::new() })
+    let symbol = name == SYMBOL && !exists(SYMBOL);
+    Some(Chosen { name, main, lf: sized_as, symbol, fallbacks: OnceLock::new() })
 }
 
 /// 程序要的字体（[`LogFont`]）在 Mac 上是哪个；挑过的留着。一个字体也认不出答 None
@@ -1073,6 +1139,10 @@ const WINDOWS_FILES: &[(&str, &str)] = &[
     ("micross.ttf", "Microsoft Sans Serif.ttf"),
     ("wingding.ttf", "Wingdings.ttf"),
     ("segoeui.ttf", "HelveticaNeue.ttc"),
+    ("seguiemj.ttf", "Apple Color Emoji.ttc"),
+    ("seguisym.ttf", "Apple Symbols.ttf"),
+    ("segmdl2.ttf", ICONS_FILE),
+    ("SegoeIcons.ttf", ICONS_FILE),
     ("consola.ttf", "Menlo.ttc"),
     ("simsun.ttc", "Songti.ttc"),
     ("simhei.ttf", "Hiragino Sans GB.ttc"),
@@ -1083,7 +1153,7 @@ const WINDOWS_FILES: &[(&str, &str)] = &[
 
 /// 往 `C:\windows\Fonts`（`into`）里摆指着 Mac 字体文件的链接（原来的名字和 [`WINDOWS_FILES`] 的名字都有）。它是个能写的真文件夹，
 /// 安装程序往里放的字体也在这里，同名的不盖。几个系统字体文件夹变了（装了新字体、更新了系统）才重摆，照着哪一份摆的记在
-/// `stamp` 里；重摆时只收走自己摆的、现在断了的链接。摆不成照样跑
+/// `stamp` 里；重摆时只收走自己摆的、现在断了的链接。底座自己带的图标字体（[`ICONS`]）写在 `stamp` 旁边，也摆一个链接。摆不成照样跑
 pub fn place_links(into: &Path, stamp: &Path) {
     use std::os::unix::fs::MetadataExt;
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
@@ -1094,29 +1164,34 @@ pub fn place_links(into: &Path, stamp: &Path) {
         mix(m.mtime());
         mix(m.mtime_nsec());
     }
+    let icons = stamp.with_file_name(ICONS_FILE);
+    ICONS.chunks(8).for_each(|c| mix(c.iter().fold(0, |all, &b| all << 8 | i64::from(b))));
     // 运行时带的：换了地方、换了文件也要重摆
     let brought = brought();
     let now = format!("{hash:016x} {}", brought.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join(" "));
-    if std::fs::read_to_string(stamp).is_ok_and(|placed| placed == now) && into.is_dir() {
+    if std::fs::read_to_string(stamp).is_ok_and(|placed| placed == now) && into.is_dir() && icons.is_file() {
         return;
     }
-    // 几个进程一起摆也没关系：摆的是同样的链接，有了就跳过
-    if link_all(into).is_ok() {
+    // 几个进程一起摆也没关系：摆的是同样的链接，有了就跳过；图标字体写好了再换名，别的进程看不到写了一半的
+    let part = stamp.with_file_name(format!("{ICONS_FILE}.{}", std::process::id()));
+    let _ = std::fs::write(&part, ICONS).and_then(|()| std::fs::rename(&part, &icons));
+    if link_all(into, &icons).is_ok() {
         let _ = std::fs::write(stamp, now);
     }
 }
 
-/// 自己摆的链接：指着系统字体文件夹里的、运行时带的
+/// 自己摆的链接：指着系统字体文件夹里的、运行时带的、底座自己的图标字体
 fn is_ours(link: &Path) -> bool {
     let brought = |to: &Path| {
         to.ends_with("share/wine/fonts") || BROUGHT_FROM.get().is_some_and(|from| to == from)
         // 运行时换了地方的也收走
     };
-    std::fs::read_link(link)
-        .is_ok_and(|to| to.parent().is_some_and(|p| FOLDERS.iter().any(|f| p == Path::new(f)) || brought(p)))
+    std::fs::read_link(link).is_ok_and(|to| {
+        to.ends_with(ICONS_FILE) || to.parent().is_some_and(|p| FOLDERS.iter().any(|f| p == Path::new(f)) || brought(p))
+    })
 }
 
-fn link_all(into: &Path) -> std::io::Result<()> {
+fn link_all(into: &Path, icons: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(into)?;
     for old in std::fs::read_dir(into)?.flatten().map(|e| e.path()) {
         if is_ours(&old) && !old.exists() {
@@ -1131,7 +1206,7 @@ fn link_all(into: &Path) -> std::io::Result<()> {
             let _ = std::os::unix::fs::symlink(&path, into.join(name));
         }
     }
-    for path in brought() {
+    for path in brought().into_iter().chain([icons.to_path_buf()]) {
         let Some(name) = path.file_name() else { continue };
         let _ = std::os::unix::fs::symlink(&path, into.join(name));
     }
@@ -1242,7 +1317,16 @@ mod tests {
             let (_, families) = all.iter().find(|(n, _)| n == name).unwrap_or_else(|| panic!("{name} 没有顶上来的"));
             assert!(families.iter().all(|f| member(f, 400, false).is_some()), "{name}：{families:?}");
         }
-        for name in ["Microsoft YaHei", "SimSun", "Segoe UI", "MS Gothic"] {
+        for name in [
+            "Microsoft YaHei",
+            "SimSun",
+            "Segoe UI",
+            "MS Gothic",
+            "Segoe UI Emoji",
+            "Segoe UI Symbol",
+            "Segoe MDL2 Assets",
+            "Segoe Fluent Icons",
+        ] {
             assert!(all.iter().any(|(n, f)| n == name && !f.is_empty()), "{name}");
         }
         assert!(!all.iter().any(|(n, _)| n == "Arial" || n == "MS Shell Dlg"), "Mac 有的、只是别名的不进名单");
@@ -1256,6 +1340,99 @@ mod tests {
         let (_, chinese) = all.iter().find(|(n, _)| n == "Noto Sans CJK SC").unwrap();
         let face = face_of(member(&chinese[0], 400, false).unwrap()).unwrap();
         assert_ne!(face.glyph('测' as u32), 0);
+    }
+
+    /// 微软的两个图标字体换成自己画的：真 Windows 的 `glyphs/families_*`、`seen_icon_*`，每 em 1000 高 1000、每个图一个 em 宽，
+    /// 常用的都真画了、墨框和真的差不多
+    #[test]
+    fn icon_fonts_have_icons() {
+        // 码点，千分之一 em 的左、上、宽、高
+        let boxes = [
+            (0xE921, [0, 600, 1000, 100]),
+            (0xE922, [0, 1000, 1000, 1000]),
+            (0xE923, [0, 1000, 1000, 1000]),
+            (0xE8BB, [0, 1000, 1000, 1000]),
+            (0xE700, [0, 750, 1000, 565]),
+            (0xE70D, [125, 688, 750, 407]),
+            (0xE76C, [312, 875, 407, 750]),
+            (0xE711, [125, 875, 688, 688]),
+            (0xE713, [27, 1000, 946, 1000]),
+            (0xE73E, [125, 750, 750, 531]),
+            (0xE10A, [119, 881, 762, 762]),
+        ];
+        for name in ["Segoe MDL2 Assets", "Segoe Fluent Icons"] {
+            let icons = choose(&named(name, -1000)).unwrap();
+            let s = icons.sized();
+            assert_eq!((icons.name.as_str(), s.height(), s.ascent, s.pitch_and_family), (name, 1000, 1000, 0x17));
+            // 文档里列着、还没画的都是同一个小圆点
+            let dot = icons.main.face.glyph(0xF8C4);
+            assert_ne!(dot, 0);
+            for (code, want) in boxes {
+                let glyph = icons.main.face.glyph(code);
+                assert!(glyph != 0 && glyph != dot, "{name} {code:X}");
+                assert_eq!(icons.main.advance(glyph), 1000);
+                let steps = icons.main.drawn(glyph).unwrap();
+                let points = steps.iter().flat_map(|step| match *step {
+                    Step::Move(a) | Step::Line(a) => vec![a],
+                    Step::Quad(a, b) | Step::Bend(a, b) => vec![a, b],
+                    Step::Cubic(a, b, c) => vec![a, b, c],
+                });
+                let (mut x, mut y) = ((f64::MAX, f64::MIN), (f64::MAX, f64::MIN));
+                for p in points {
+                    (x, y) = ((x.0.min(p.x), x.1.max(p.x)), (y.0.min(p.y), y.1.max(p.y)));
+                }
+                let got = [x.0, y.1, x.1 - x.0, y.1 - y.0].map(|v| (v * 1000.0 / 2048.0) as i32);
+                let near = got.iter().zip(want).all(|(a, b)| (a - b).abs() <= 80);
+                assert!(near, "{name} {code:X}：{got:?}，真的是 {want:?}");
+            }
+        }
+        let rows = read(&enumerate("Segoe Fluent Icons", font::DEFAULT_CHARSET));
+        assert_eq!(rows, [("Segoe Fluent Icons".to_string(), "Regular".to_string(), 0, 4)]);
+    }
+
+    /// 私用区的字不到别的字体里找（真 Windows 的 icons_map_*_e700）；顶 Segoe UI Symbol 的没有它的图标，从图标字体拿
+    #[test]
+    fn private_use_characters_do_not_wander() {
+        let arial = choose(&named("Arial", -16)).unwrap();
+        for code in [0xE700, 0xE100, 0xF000] {
+            let laid = arial.layout(&[code], false);
+            assert_eq!((laid[0].0, laid[0].1), (0, 0), "{code:X}");
+        }
+        let symbol = choose(&named("Segoe UI Symbol", -16)).unwrap();
+        let icons = choose(&named("Segoe MDL2 Assets", -16)).unwrap();
+        let (which, glyph, wide) = symbol.layout(&[0xE10A], false)[0];
+        assert_eq!((which, glyph, wide), (1, icons.main.face.glyph(0xE10A), 16));
+        assert_ne!(symbol.layout(&[0x2713], false)[0].1, 0, "勾");
+    }
+
+    /// 表情：度量照真 Windows 的 Segoe UI Emoji（`glyphs/families_*`：高 1330、上 1079），画出来有深有浅、不是一团
+    #[test]
+    fn emoji_are_drawn_in_shades() {
+        let emoji = choose(&named("Segoe UI Emoji", -1000)).unwrap();
+        let s = emoji.sized();
+        assert_eq!((emoji.name.as_str(), s.ascent, s.height() / 10), ("Segoe UI Emoji", 1079, 132));
+        assert!(emoji.main.pictures && !choose(&named("Arial", -16)).unwrap().main.pictures);
+        // 别的字体里没有的表情也找得到
+        for face in ["Segoe UI Emoji", "Arial"] {
+            let chosen = choose(&named(face, -32)).unwrap();
+            let (which, glyph, wide) = chosen.layout(&[0xD83D, 0xDE00], false)[0];
+            let picked = chosen.picked(which);
+            assert!(glyph != 0 && picked.pictures && wide >= 32, "{face}");
+            let run = glyphs::Run {
+                source: &picked.source,
+                ppem: picked.sized.ppem,
+                slant: false,
+                bold: false,
+                stretch: 1.0,
+                pictures: picked.pictures,
+                glyphs: &[(glyph, 0)],
+            };
+            let ascent = chosen.sized().ascent;
+            let mask = glyphs::draw(&[run], ascent, &glyphs::reach(32, wide, 43), true).unwrap();
+            let count = |from: u8, to: u8| mask.alpha.iter().filter(|a| (from..=to).contains(a)).count();
+            let (pale, dark) = (count(20, 120), count(180, 255));
+            assert!(pale > 200 && dark > 20, "{face}：浅的 {pale}，深的 {dark}");
+        }
     }
 
     fn named(face: &str, height: i32) -> LogFont {
@@ -1411,7 +1588,16 @@ mod tests {
             italic: false,
         };
         let (path, directory) = (PathBuf::new(), Directory::default());
-        Known { path, directory, naming, full: full.into(), style: String::new(), signature: [0; 24], signed: false }
+        Known {
+            path,
+            directory,
+            naming,
+            full: full.into(),
+            style: String::new(),
+            signature: [0; 24],
+            signed: false,
+            held: None,
+        }
     }
 
     /// 长名字（真 Windows Server 2025，程序现拼的字体）：LOGFONT 放得下的 31 个字一样就是同一个家族，一起列、一起挑粗细；
@@ -1554,9 +1740,18 @@ mod tests {
         for (name, file) in &values {
             assert!(fonts.join(file).is_file(), "{name} {file}");
         }
-        for file in ["arialbd.ttf", "simsun.ttc", "msyh.ttc"] {
+        for file in ["arialbd.ttf", "simsun.ttc", "msyh.ttc", "seguiemj.ttf", "seguisym.ttf"] {
             assert!(fonts.join(file).is_file(), "{file}");
         }
+        for file in ["segmdl2.ttf", "SegoeIcons.ttf"] {
+            assert!(std::fs::read(fonts.join(file)).unwrap() == ICONS, "{file}");
+        }
+        // 图标字体没了再写一份；写了一半的不留下
+        std::fs::remove_file(home.join(ICONS_FILE)).unwrap();
+        place_links(&fonts, &stamp);
+        assert!(std::fs::read(fonts.join("segmdl2.ttf")).unwrap() == ICONS);
+        let left = std::fs::read_dir(&home).unwrap().flatten().count();
+        assert_eq!(left, 3, "Fonts、stamp、图标字体");
         std::fs::remove_dir_all(&home).unwrap();
     }
 }
