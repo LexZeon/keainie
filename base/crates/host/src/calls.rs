@@ -358,6 +358,8 @@ pub struct Calls<H: Host, P> {
     pub drives: crate::files::Drives,
     /// 命名管道（ADR 0173）
     pub pipes: crate::pipes::Pipes,
+    /// 服务管理器怎么开（[`crate::services::wake`]）：底座的文件夹、ntdll.dll 在哪，由启动程序告诉这里（[`Calls::set_services`]）
+    services: std::sync::OnceLock<(std::path::PathBuf, std::path::PathBuf)>,
     /// PEB 放在哪，放好以后由启动程序告诉这里（[`Calls::set_peb`]）
     peb: AtomicU64,
     /// 程序占下的地址最多的时候（ADR 0199）：查内存计数时记
@@ -692,6 +694,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             registry,
             drives: crate::files::Drives::default(),
             pipes: crate::pipes::Pipes::default(),
+            services: std::sync::OnceLock::new(),
             peb: AtomicU64::new(0),
             reserved_peak: AtomicU64::new(0),
             unix_libraries: crate::unix_libraries::Libraries::default(),
@@ -764,6 +767,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// user32 交过来的回调表：A 版、W 版、worker 表、user32 自己的地址（`NtUserInitializeClientPfnArrays`），还没交是 `None`
     pub fn client_procedures(&self) -> Option<[u64; 4]> {
         *self.client.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// 以后有人要服务管理器、又没有的时候，照这个开（[`crate::services`]）。只能设一次。
+    pub fn set_services(&self, folder: std::path::PathBuf, ntdll: std::path::PathBuf) {
+        let _ = self.services.set((folder, ntdll));
     }
 
     /// 以后 `NtCreateUserProcess` 用这个开子进程（ADR 0211）。只能设一次。
@@ -3319,7 +3327,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Target::Network => (crate::files::open_network(how)?, file::FILE_OPENED),
             Target::Parked => (crate::files::open_parked(how)?, file::FILE_OPENED),
             // 打开管道的另一端（NtCreateNamedPipeFile/open_other_end，ADR 0173）。怎么建（disposition）对管道有什么用还没问过，都当打开
-            Target::Pipe(name) => (self.pipes.open(name, how)?, file::FILE_OPENED),
+            Target::Pipe(name) => (self.open_pipe(name, how)?, file::FILE_OPENED),
             Target::PipeRoot => (crate::files::open_pipe_root(how, PipeRoot::Root)?, file::FILE_OPENED),
             Target::PipeDevice => (crate::files::open_pipe_root(how, PipeRoot::Device)?, file::FILE_OPENED),
             Target::File(_) => return Err(Status::NOT_IMPLEMENTED),

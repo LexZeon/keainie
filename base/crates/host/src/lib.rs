@@ -56,6 +56,8 @@ mod progman;
 pub mod request;
 pub mod resume;
 pub mod runtime_registry;
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+mod services;
 mod shared;
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
 mod sheet;

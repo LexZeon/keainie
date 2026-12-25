@@ -699,6 +699,13 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         calls.token.become_full();
     }
     let calls = Arc::new(calls);
+    // 先都算平常的程序，后台的自己说（[`crate::services`]）
+    if let Some(shared) = crate::shared::shared() {
+        shared.count_me_in();
+    }
+    if let Ok(folder) = base_folder() {
+        calls.set_services(folder, ntdll_path.clone());
+    }
     // 两个 BaseNamedObjects 里的事件、互斥体、信号量几个进程共用（ADR 0288）
     if let Some(shelf) = crate::shared::named() {
         calls.share_names(shelf);

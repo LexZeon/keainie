@@ -171,6 +171,25 @@ fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
     if let Some(done) = environment(&arguments)? {
         std::process::exit(done);
     }
+    // 没有服务管理器时底座自己开的那个（[`crate::services`]）
+    if arguments.first().is_some_and(|a| a == crate::services::FLAG) {
+        let [_, ntdll] = &arguments[..] else {
+            return Err("用法：keainie-base --services <ntdll.dll>".into());
+        };
+        let image = r"C:\windows\system32\services.exe";
+        let start = Start {
+            image,
+            directory: "C:\\windows\\system32\\",
+            command_line: image,
+            environment: &crate::run::default_environment()?,
+            input: 0,
+            output: 0,
+            error: 0,
+            startup: &Startup::of_the_first(image),
+        };
+        let program = crate::services::program(ntdll.as_ref());
+        match crate::run::run_in_ntdll(ntdll.as_ref(), &program, start, Default::default())? {}
+    }
     let in_ntdll = arguments.first().is_some_and(|a| a == "--ntdll-start");
     if in_ntdll {
         arguments.remove(0);
