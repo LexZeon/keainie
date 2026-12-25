@@ -40,7 +40,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             return Status(0);
         }
-        match self.classes.with(atom, instance, |c| set(c, offset, size, value, ansi)) {
+        // 窗口过程答的看用哪一版的函数问（[`base_nt::winproc`]）；32 位程序的地址不带符号
+        let procedure = offset == GCLP_WNDPROC && size >= 4;
+        let value = if procedure && size == 4 { u64::from(value as u32) } else { value };
+        let change = |c: &mut base_nt::class::Class<_>| {
+            let before = (c.fields.procedure, c.ansi);
+            let old = set(c, offset, size, value, ansi)?;
+            Ok(if procedure { self.procedures.of_class(before, ansi) } else { old })
+        };
+        match self.classes.with(atom, instance, change) {
             Some(Ok(old)) => {
                 if offset == GCLP_HBRBACKGROUND {
                     self.windows.each(|w| {
@@ -70,6 +78,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if offset == GCLP_MENUNAME {
                 let at = if ansi { 0 } else { 8 };
                 return Ok(u64::from_le_bytes(c.kept[at..at + 8].try_into().unwrap_or_default()));
+            }
+            if offset == GCLP_WNDPROC && size >= 4 {
+                return Ok(self.procedures.of_class((c.fields.procedure, c.ansi), ansi));
             }
             get(c, offset, size)
         });

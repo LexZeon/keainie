@@ -430,9 +430,14 @@ const DEEPEST: usize = 64;
 pub struct Window {
     /// 类的原子
     pub class: u16,
-    /// 窗口过程（注册类时给的）、类是不是 A 版注册的
+    /// 现在的窗口过程、它收不收 A 版的字、刚建时的是哪个（[`crate::winproc`]）
     pub procedure: u64,
+    pub takes_ansi: bool,
+    pub first: crate::winproc::Procedure,
+    /// 类是不是 A 版注册的（IsWindowUnicode 照它答，换过过程也不变；真 Windows 会跟着变）
     pub ansi: bool,
+    /// 用 A 版的 CreateWindowEx 建的
+    pub made_ansi: bool,
     pub style: u32,
     pub ex_style: u32,
     pub window: Rect,
@@ -1597,7 +1602,10 @@ mod tests {
         Window {
             class: 0xC000,
             procedure: 0x1000,
+            takes_ansi: false,
+            first: (0x1000, false),
             ansi: false,
+            made_ansi: false,
             style: 0,
             ex_style: 0,
             window: Rect { left: 0, top: 0, right: 10, bottom: 10 },
