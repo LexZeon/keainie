@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 # 故意弄坏 AAC 解码器，看考题（aac.cpp）抓不抓得到：break-aac.py <底座的程序> <运行时文件夹> <工作文件夹> [名字里有的字]
 # 在拷出来的一份里弄，一次一处；两种位数的程序都在底座上跑，和真 Windows 的答案比。先跑一遍没弄坏的，两种位数都要全对。
-# 最多四处一起跑（BREAK_AT_ONCE 改），一处约 15 秒。运行时只读不改：每一路用自己的克隆（APFS 的，盘上不多占），跑完就删。
-import os, queue, shutil, subprocess, sys
+# 最多两处一起跑（BREAK_AT_ONCE 改），一处约 15 秒。运行时只读不改：每一处用自己的克隆（APFS 的，盘上不多占），跑完就删。
+import os, shutil, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -11,7 +11,7 @@ root = os.path.abspath(os.path.join(here, "..", ".."))
 if len(sys.argv) < 4: sys.exit("break-aac.py <底座的程序> <运行时文件夹> <工作文件夹> [名字里有的字]")
 base, runtime, work = (os.path.abspath(one) for one in sys.argv[1:4])
 only = sys.argv[4] if len(sys.argv) > 4 else ""
-AT_ONCE = int(os.environ.get("BREAK_AT_ONCE", "4"))
+AT_ONCE = int(os.environ.get("BREAK_AT_ONCE", "2"))
 HEAD, BRIDGE, UNIX, DLL = "base/media/aac.h", "base/media/kaud.h", "base/media/unix/aac.cpp", "base/media/pe/msauddecmft.cpp"
 MADE = ("x86_64-windows/msauddecmft.dll", "i386-windows/msauddecmft.dll", "x86_64-unix/msauddecmft.so")
 # 名字、文件、原来的、弄坏成的
@@ -30,7 +30,7 @@ PLACES = [
     ("坏帧：填充后面的不接着看", HEAD, "if (r.short_of || id < 6) return false;", "if (r.short_of || id < 7) return false;"),
     ("时间：长度不四舍五入", DLL, "(frames * 10000000ll + out.rate / 2) / out.rate", "frames * 10000000ll / out.rate"),
     ("时间：带头的不算攒着的那半帧", DLL, "(holding || drained) + (synced && had)", "(holding || drained) + (synced && had && false)"),
-    ("输出类型：挑的正好是流里那样也要重挑", DLL, " && heard.channels != out.channels)) return shut()", ")) return shut()"),
+    ("输出类型：挑的正好是流里那样也要重挑", DLL, " && heard.channels != out.channels); }", "); }"),
     ("输出类型：四声道的掩码只认列出来的那个", DLL, "mask != (channels == 4 ? 0x33 : shape.mask)", "mask != shape.mask"),
     ("断开：不带头的不标", DLL, "time = timed ? stamp : next, mark(now);", "time = timed ? stamp : next;"),
     ("断开：带头的不标", DLL, "data.skip(head.size), mark(now);", "data.skip(head.size);"),
@@ -44,7 +44,7 @@ PLACES = [
     ("32 位：2 GB 以上的地址带着符号扩", DLL, "return (uint64_t)(uintptr_t)p;", "return (uint64_t)(intptr_t)p;"),
     ("SBR：坏帧以后不把头补回来", UNIX, "if (s.lost) {", "if (false) {"),
     ("SBR：冲掉以后还记着头", UNIX, "fresh(s), forget(s);", "fresh(s), s.lost = !s.past.empty();"),
-    ("SBR：没有 SBR 的好帧当成坏的", UNIX, "s.lost = true, frames = decode(s, data, bytes);", "s.lost = true;"),
+    ("SBR：没有 SBR 的好帧当成坏的", UNIX, "s.lost = true, frames = plain ? 0 : decode(s, data, bytes);", "s.lost = true;"),
     ("SBR：只看头一帧有没有", DLL, "if (turned(frame, bytes)) {", "if (!checked && turned(frame, bytes)) {"),
     ("SBR：带头的从有变成没有不认", DLL, "(kind != KAUD_LC && !headed)", "kind != KAUD_LC"),
     ("改挑几个声道：不重新和流里的对", DLL, "restart(), checked = false;", "restart();"),
@@ -67,7 +67,7 @@ def fresh(folder):
 
 def clone(source, to):
     shutil.rmtree(to, ignore_errors=True)
-    subprocess.run(["cp", "-cR", source, to], check=True)
+    subprocess.run(["cp", "-Rc", source, to], check=True)
 
 
 def build(name, change=None):
@@ -102,17 +102,16 @@ def ask(own, home, bits, to):
 
 
 def check(name, change=None):
-    """答 (哪几种位数抓到了, 说了什么)；没编过是 None"""
-    built, wrong = build(name, change)
-    if not built: return None, wrong
-    own = runtimes.get()
-    home = os.path.join(work, "home-" + name)
+    """答 (哪几种位数抓到了, 说了什么)；没编过是 None。运行时、家都是现克隆的，这一处跑完马上删：家跑一回要真写一百多 MB"""
+    own, home, tree = (os.path.join(work, kind + name) for kind in ("rt-", "home-", "trees/"))
     try:
+        built, wrong = build(name, change)
+        if not built: return None, wrong
+        clone(runtime, own), clone(warm, home)
         for one in MADE: os.unlink(os.path.join(own, "lib/wine", one)), shutil.copyfile(os.path.join(built, one), os.path.join(own, "lib/wine", one))
-        clone(warm, home)
         said = {bits or "64": ask(own, home, bits, os.path.join(answers, name + (bits or "64") + ".tsv")) for bits in ("", "32")}
     finally:
-        shutil.rmtree(home, ignore_errors=True), shutil.rmtree(os.path.join(work, "trees", name), ignore_errors=True), runtimes.put(own)
+        for one in (own, home, tree): shutil.rmtree(one, ignore_errors=True)
     return [bits for bits in said if said[bits]], said
 
 
@@ -124,10 +123,8 @@ for compiler, name in (("x86_64", "aac.exe"), ("i686", "aac32.exe")): # 开关�
     more = [] if compiler == "x86_64" else ["-Wl,--large-address-aware"]
     made = run(compiler + "-w64-mingw32-g++", "-std=c++17", "-O2", "-Wno-missing-field-initializers", "-Wa,-W", "-static", *more, "-o", os.path.join(work, name), "aac.cpp", *("-l" + one for one in ("mfplat", "mfuuid", "ole32", "oleaut32", "uuid", "strmiids", "wmcodecdspuuid")), cwd=here)
     if made.returncode: sys.exit(made.stdout)
-runtimes, warm = queue.Queue(), fresh(os.path.join(work, "warm"))
-clones = [os.path.join(work, "rt-%d" % i) for i in range(AT_ONCE)]
+warm = fresh(os.path.join(work, "warm"))
 try:
-    for one in clones: clone(runtime, one), runtimes.put(one)
     ask(runtime, warm, "", os.path.join(answers, "warm.tsv")) # 头一回开门要备登记项，后面的都拿它的克隆
     caught, said = check("good")
     if caught is None or caught: sys.exit("没弄坏的就没过：%s" % said)
@@ -140,5 +137,5 @@ try:
         else: missed += 1; print("%s%s" % (name.join(("没抓到　", "")) if caught is not None else "没编过　" + name + "\n", "" if caught is not None else said))
     print("抓到 %d 处，没抓到 %d 处" % (len(places) - missed, missed))
 finally:
-    for one in clones + [warm, os.path.join(work, "trees")]: shutil.rmtree(one, ignore_errors=True)
+    for one in (warm, os.path.join(work, "trees")): shutil.rmtree(one, ignore_errors=True)
 sys.exit(missed != 0)
