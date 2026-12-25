@@ -1119,6 +1119,23 @@ fn a_request_on_the_move_can_still_be_ended() {
     assert_eq!(read(end(&there), 9), (Status::SUCCESS, b"one".to_vec()));
 }
 
+/// Lent/pair_cut：同一端上托出去两个，头一个等的连接先断、实例先搬过来了，第二个还没搬，这时断开：两个都收场。
+/// 第二条连接随后也断了，断开着的不会又变成在等
+#[test]
+fn disconnecting_ends_the_ones_not_moved_yet() {
+    let pair = listening_pipe("half moved", &duplex());
+    let (there, theirs, name) = (hand_over(&pair), Pipes::default(), pair.name.clone());
+    let calls = [Call::new(), Call::new()];
+    let [one, two] = calls.each_ref().map(|call| entrusted(&theirs, end(&there), call));
+    drop(one);
+    until(|| end(&there).connected() == Err(Status::PIPE_LISTENING));
+    assert_eq!(theirs.disconnect(end(&there)), Status::SUCCESS);
+    assert_eq!(calls.each_ref().map(|call| call.wait().0), [Status::PIPE_DISCONNECTED; 2]);
+    drop(two);
+    std::thread::sleep(Duration::from_millis(30));
+    assert_eq!(theirs.open(&name, OPEN).err(), Some(Status::PIPE_NOT_AVAILABLE));
+}
+
 /// 收了场的不再搬：关了以后引擎才轮到的，不建新的一对、不换 fd。去问那边的时候这一端断开了的，不再托出去等，
 /// 不然那边有人连上了、连着的却是断开以前的那一头
 #[test]

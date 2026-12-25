@@ -836,6 +836,8 @@ impl Pipes {
             self.take_away(end);
             moving = end.moving();
         }
+        // 同一端上托出去的，头一个已经搬过来、别的还没搬（Lent/pair_cut）
+        end.stop_listening(&|_| true, Status::PIPE_DISCONNECTED);
         match end.instance() {
             Some(instance) => match instance.disconnect(end) {
                 // 刚搬过来，就是断开着的
