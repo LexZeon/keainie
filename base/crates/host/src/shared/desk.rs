@@ -33,6 +33,24 @@ impl base_nt::window::Others for Neighbours {
     }
 }
 
+/// 同 [`Neighbours`]，连这个进程自己的也算在里面：不碰自己的窗口表，只看牌
+pub(crate) struct Everyone(pub(crate) &'static Shared);
+
+impl base_nt::window::Others for Everyone {
+    fn changes(&self) -> u64 {
+        self.0.range_changes()
+    }
+
+    fn blocks(&self) -> Vec<usize> {
+        (0..BLOCKS).filter(|&block| self.hold(block)).collect()
+    }
+
+    fn hold(&self, block: usize) -> bool {
+        let me = self.0.slot.get().copied().flatten();
+        self.0.owner_slot(block).is_some_and(|slot| slot < SLOTS && (me == Some(slot) || self.0.here(slot)))
+    }
+}
+
 impl Shared {
     /// 合用的桌面
     pub(crate) fn desk(&self) -> Desk {
@@ -43,7 +61,7 @@ impl Shared {
     }
 
     /// 槽 `slot` 的进程还在不在
-    fn here(&self, slot: usize) -> bool {
+    pub(super) fn here(&self, slot: usize) -> bool {
         let now = crate::calls::counter();
         let seen = &self.seen[slot];
         if now.saturating_sub(seen.load(Ordering::Relaxed)) < FRESH {
@@ -128,6 +146,7 @@ mod tests {
             desk.show(index, before);
             desk.show(index, Card::default());
         }
+        desk.lock(Some(base_nt::process::this_id()), 0);
         let cards = [0, 1, 2].map(|at| card(&shared, block, at));
         cards.iter().for_each(|(index, card)| desk.show(*index, *card));
         desk.set_front(cards[0].1.hwnd);
@@ -164,6 +183,65 @@ mod tests {
         shared.desk().show(index, new);
         assert_eq!((new.hwnd & 0xffff, front >> 16, new.hwnd >> 16), (front & 0xffff, 201, 202));
         assert_eq!((me.everywhere_on(0), me.peek(front.into())), (vec![new.hwnd], None));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// 等着一个进程的，看见它结束的时候它的窗口已经一扇也不在了（真 Windows 2025 的 two/order.c 的 `dead`：等到了马上问，十回都没有），
+    /// 不用等刚问过的那一会儿过去；它锁着的前台也放开（fore.c 的 `lock1`）。还活着的不动它；它那一段又给了别人，前台没了照样看得出
+    #[test]
+    fn whoever_waited_for_a_process_buries_it() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, _keep) = table("desk-bury");
+        let (shared, me) = process(&path);
+        assert!(shared.slot().is_some());
+        let (mut child, [front, behind, half]) = neighbour(&path);
+        let (mac, desk) = (child.id(), shared.desk());
+        assert_eq!(desk.locked_by(), base_nt::process::id_from_mac(mac));
+        assert!(shared.lives(mac) && !shared.bury(mac), "还活着");
+        assert_eq!((me.everywhere_on(0), desk.gone(front)), (vec![half, behind, front], None));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(shared.bury(mac));
+        assert_eq!((me.everywhere_on(0), me.card(front.into()), desk.locked()), (vec![], None, false));
+        assert!(!shared.bury(mac) && !shared.lives(mac), "收过了");
+        let left = desk.gone(front).expect("前台是它的");
+        assert_eq!((left.hwnd, left.owner, desk.front()), (front, 0, front));
+        assert_eq!(shared.claim_range(), Some(0));
+        let (index, new) = card(shared, 0, 0);
+        desk.show(index, new);
+        assert_eq!(desk.gone(front), Some(left));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// 没人等它的：段给了下一个进程，前台那个窗口没了照样看得出，不当成那个进程刚销毁的
+    #[test]
+    fn a_dead_front_is_known_after_its_range_is_taken() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, _keep) = table("desk-taken");
+        let (shared, me) = process(&path);
+        assert!(shared.slot().is_some());
+        let (child, [front, ..]) = neighbour(&path);
+        let z = me.last_seen(front.into()).unwrap().z;
+        kill(child);
+        assert_eq!((shared.claim_range(), me.last_seen(front.into())), (Some(0), None));
+        assert_eq!(shared.desk().gone(front).map(|left| left.rank), Some((false, z)));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// 一个进程也不在了再开的：上一回剩下的前台、锁不算数；还有人在的不动
+    #[test]
+    fn the_first_process_starts_over() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, _keep) = table("desk-first");
+        let (child, [front, ..]) = neighbour(&path);
+        let (second, _) = process(&path);
+        assert!(second.slot().is_some());
+        assert_eq!((second.desk().front(), second.desk().locked()), (front, true));
+        kill(child);
+        second.die();
+        let (third, _) = process(&path);
+        assert!(third.slot().is_some());
+        assert_eq!((third.desk().front(), third.desk().locked()), (0, false));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

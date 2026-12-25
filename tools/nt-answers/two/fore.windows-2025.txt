@@ -419,3 +419,80 @@ FG/late4.2 na c1 0 e=0 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=0 foc=0 cap=0
 FG/late4.3 allow C 1 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=0 foc=0 cap=0 | p | c
 FG/late4.4 front c1 1 e=0 | P fg=c1 act=0 foc=0 cap=0 | C fg=c1 act=c1 foc=c1 cap=0 | p p1:nc0 p1:act0(0) p1:app0(C) p2:app0(C) p1:blur(0) | c c1:app1(P) c1:nc1 c1:act1(0) c1:focus(0)
 FG/late4.5 thread p3 1 e=777 | P fg=c1 act=0 foc=0 cap=0 | C fg=c1 act=c1 foc=c1 cap=0 | p o:show1,0 o:app1(0) o:nc0 o:act1(0) o:focus(0) | c
+FG/gone1.0 ready 1 fg=p1 act=p1 foc=p1 cap=0
+FG/gone1.1 new c1 1 e=0 | P fg=c1 act=0 foc=0 cap=0 | C fg=c1 act=c1 foc=c1 cap=0 | p p1:nc0 p1:act0(0) p1:app0(C) p2:app0(C) p1:blur(0) | c c1:show1,0 c1:app1(P) c1:nc1 c1:act1(0) c1:focus(0)
+FG/gone1.2 end, help 1 1 act=p1 | p p1:app1(0) p2:app1(0) p1:nc1 p1:act1(0) p1:focus(0)
+FG/gone1.3 type A 2 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | gone | p p1:keyA | c
+FG/gone1.4 unhelp 1 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | gone | p | c
+FG/gone1.5 type B 2 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | gone | p p1:keyB | c
+FG/gone2.0 ready 1 fg=p1 act=p1 foc=p1 cap=0
+FG/gone2.1 new c1 1 e=0 | P fg=c1 act=0 foc=0 cap=0 | C fg=c1 act=c1 foc=c1 cap=0 | p p1:nc0 p1:act0(0) p1:app0(C) p2:app0(C) p1:blur(0) | c c1:show1,0 c1:app1(P) c1:nc1 c1:act1(0) c1:focus(0)
+FG/gone2.2 end, help 2 1 act=p1 | p p1:app1(0) p2:app1(0) p1:nc1 p1:act1(0) p1:focus(0)
+FG/gone2.3 type A 2 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | gone | p p1:keyA | c
+FG/gone2.4 unhelp 1 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | gone | p | c
+FG/gone2.5 type B 2 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | gone | p p1:keyB | c
+FG/gone3.0 ready 1 fg=p1 act=p1 foc=p1 cap=0
+FG/gone3.1 new c1 1 e=0 | P fg=c1 act=0 foc=0 cap=0 | C fg=c1 act=c1 foc=c1 cap=0 | p p1:nc0 p1:act0(0) p1:app0(C) p2:app0(C) p1:blur(0) | c c1:show1,0 c1:app1(P) c1:nc1 c1:act1(0) c1:focus(0)
+FG/gone3.2 end 1 act=p1 | p p1:app1(0) p2:app1(0) p1:nc1 p1:act1(0) p1:focus(0)
+FG/gone3.3 nothing 0 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | gone | p | c
+FG/gone4.0 ready 1 fg=p1 act=p1 foc=p1 cap=0
+FG/gone4.1 new c1 1 e=0 | P fg=c1 act=0 foc=0 cap=0 | C fg=c1 act=c1 foc=c1 cap=0 | p p1:nc0 p1:act0(0) p1:app0(C) p2:app0(C) p1:blur(0) | c c1:show1,0 c1:app1(P) c1:nc1 c1:act1(0) c1:focus(0)
+FG/gone4.2 end, type A B 2 act=p1 | p p1:app1(0) p2:app1(0) p1:nc1 p1:act1(0) p1:focus(0) p1:keyA p1:keyB
+FG/gone4.3 nothing 0 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | gone | p | c
+FG/lock1.0 ready 1 fg=p1 act=p1 foc=p1 cap=0
+FG/lock1.1 new c1 1 e=0 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=0 foc=0 cap=0 | p | c
+FG/lock1.2 na c1 0 e=0 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=0 foc=0 cap=0 | p | c c1:show1,0
+FG/lock1.3 front c1 1 e=0 | P fg=c1 act=0 foc=0 cap=0 | C fg=c1 act=c1 foc=c1 cap=0 | p p1:nc0 p1:act0(0) p1:app0(C) p2:app0(C) p1:blur(0) | c c1:app1(P) c1:nc1 c1:act1(0) c1:focus(0)
+FG/lock1.4 lock 1 e=777 | P fg=c1 act=0 foc=0 cap=0 | C fg=c1 act=c1 foc=c1 cap=0 | p | c
+FG/lock1.5 end 1 act=p1 | p p1:app1(0) p2:app1(0) p1:nc1 p1:act1(0) p1:focus(0)
+FG/lock1.6 new c1 1 e=0 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=0 foc=0 cap=0 | p | c
+FG/lock1.7 na c1 0 e=0 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=0 foc=0 cap=0 | p | c c1:show1,0
+FG/lock1.8 front c1 1 e=0 | P fg=c1 act=0 foc=0 cap=0 | C fg=c1 act=c1 foc=c1 cap=0 | p p1:nc0 p1:act0(0) p1:app0(C) p2:app0(C) p1:blur(0) | c c1:app1(P) c1:nc1 c1:act1(0) c1:focus(0)
+FG/lock1.9 allow P 1 e=777 | P fg=c1 act=0 foc=0 cap=0 | C fg=c1 act=c1 foc=c1 cap=0 | p | c
+FG/lock1.10 front p1 1 e=0 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=0 foc=0 cap=0 | p p1:app1(C) p2:app1(C) p1:nc1 p1:act1(0) p1:focus(0) | c c1:nc0 c1:act0(0) c1:app0(P) c1:blur(0)
+FG/lock1.11 allow C 1 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=0 foc=0 cap=0 | p | c
+FG/lock2.0 ready 1 fg=p1 act=p1 foc=p1 cap=0
+FG/lock2.1 new c1 1 e=0 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=0 foc=0 cap=0 | p | c
+FG/lock2.2 na c1 0 e=0 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=0 foc=0 cap=0 | p | c c1:show1,0
+FG/lock2.3 lock 1 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=0 foc=0 cap=0 | p | c
+FG/lock2.4 front p2 1 e=0 | P fg=p2 act=p2 foc=p2 cap=0 | C fg=p2 act=0 foc=0 cap=0 | p p1:nc0 p1:act0(p2) p2:nc1 p2:act1(p1) p1:blur(p2) p2:focus(p1) | c
+FG/lock2.5 front c1 0 e=777 | P fg=p2 act=p2 foc=p2 cap=0 | C fg=p2 act=c1 foc=c1 cap=0 | p | c c1:app1(0) c1:nc0 c1:act1(0) c1:focus(0)
+FG/lock2.6 front p1 1 e=0 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=c1 foc=c1 cap=0 | p p2:nc0 p2:act0(p1) p1:nc1 p1:act1(p2) p2:blur(p1) p1:focus(p2) | c
+FG/lock2.7 unlock 1 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=c1 foc=c1 cap=0 | p | c
+FG/lock2.8 front c1 1 e=0 | P fg=c1 act=0 foc=0 cap=0 | C fg=c1 act=c1 foc=c1 cap=0 | p p1:nc0 p1:act0(0) p1:app0(C) p2:app0(C) p1:blur(0) | c c1:nc1
+FG/lock3.0 ready 1 fg=p1 act=p1 foc=p1 cap=0
+FG/lock3.1 lock 1 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=0 foc=0 cap=0 | p | c
+FG/lock3.2 new c1 1 e=0 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=c1 foc=c1 cap=0 | p | c c1:show1,0 c1:app1(0) c1:nc0 c1:act1(0) c1:focus(0)
+FG/lock3.3 hide c1 24 e=0 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=c1 foc=0 cap=0 | p | c c1:show0,0 c1:blur(0)
+FG/lock3.4 show c1 0 e=0 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=c1 foc=0 cap=0 | p | c c1:show1,0
+FG/lock3.5 active c1 c1 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=c1 foc=0 cap=0 | p | c
+FG/lock3.6 unlock 1 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=c1 foc=0 cap=0 | p | c
+FG/lock4.0 ready 1 fg=p1 act=p1 foc=p1 cap=0
+FG/lock4.1 new c1 1 e=0 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=0 foc=0 cap=0 | p | c
+FG/lock4.2 lock 1 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=0 foc=0 cap=0 | p | c
+FG/lock4.3 show c1 0 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=c1 foc=c1 cap=0 | p | c c1:show1,0 c1:app1(0) c1:nc0 c1:act1(0) c1:focus(0)
+FG/lock4.4 top c1 1 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=c1 foc=c1 cap=0 | p | c
+FG/lock4.5 pos c1 1 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=c1 foc=c1 cap=0 | p | c
+FG/lock4.6 switch c1 1 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=c1 foc=c1 cap=0 | p | c
+FG/lock4.7 async c1 1 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=c1 foc=c1 cap=0 | p | c
+FG/lock4.8 unlock 1 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=c1 foc=c1 cap=0 | p | c
+FG/lock4.9 top c1 1 e=0 | P fg=c1 act=0 foc=0 cap=0 | C fg=c1 act=c1 foc=c1 cap=0 | p p1:nc0 p1:act0(0) p1:app0(C) p2:app0(C) p1:blur(0) | c c1:nc1
+FG/time1.0 ready 1 fg=p1 act=p1 foc=p1 cap=0
+FG/time1.1 new c1 1 e=0 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=0 foc=0 cap=0 | p | c
+FG/time1.2 na c1 0 e=0 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=0 foc=0 cap=0 | p | c c1:show1,0
+FG/time1.3 key 2 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=0 foc=0 cap=0 | p | c
+FG/time1.4 front c1 0 e=0 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=c1 foc=c1 cap=0 | p | c c1:app1(0) c1:nc0 c1:act1(0) c1:focus(0)
+FG/time1.5 set 0 0 now=2147483647 e=87 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=c1 foc=c1 cap=0 | p | c
+FG/time1.6 front c1 0 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=c1 foc=c1 cap=0 | p | c
+FG/time1.7 set 0 1 now=0 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=c1 foc=c1 cap=0 | p | c
+FG/time1.8 front c1 1 e=0 | P fg=c1 act=0 foc=0 cap=0 | C fg=c1 act=c1 foc=c1 cap=0 | p p1:nc0 p1:act0(0) p1:app0(C) p2:app0(C) p1:blur(0) | c c1:nc1 c1:nc1
+FG/time1.9 front p1 1 e=0 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=0 foc=0 cap=0 | p p1:app1(C) p2:app1(C) p1:nc1 p1:act1(0) p1:focus(0) | c c1:nc0 c1:act0(0) c1:app0(P) c1:blur(0)
+FG/time1.10 key 2 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=0 foc=0 cap=0 | p | c
+FG/time1.11 front c1 1 e=0 | P fg=c1 act=0 foc=0 cap=0 | C fg=c1 act=c1 foc=c1 cap=0 | p p1:nc0 p1:act0(0) p1:app0(C) p2:app0(C) p1:blur(0) | c c1:app1(P) c1:nc1 c1:act1(0) c1:focus(0)
+FG/time1.12 get 1 now=0 e=777 | P fg=c1 act=0 foc=0 cap=0 | C fg=c1 act=c1 foc=c1 cap=0 | p | c
+FG/time1.13 front p1 1 e=0 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=0 foc=0 cap=0 | p p1:app1(C) p2:app1(C) p1:nc1 p1:act1(0) p1:focus(0) | c c1:nc0 c1:act0(0) c1:app0(P) c1:blur(0)
+FG/time1.14 lock 1 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=0 foc=0 cap=0 | p | c
+FG/time1.15 front c1 0 e=0 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=c1 foc=c1 cap=0 | p | c c1:app1(0) c1:nc0 c1:act1(0) c1:focus(0)
+FG/time1.16 unlock 1 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=c1 foc=c1 cap=0 | p | c
+FG/time1.17 set 200000 1 now=200000 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=c1 foc=c1 cap=0 | p | c
+FG/time1.18 front c1 0 e=777 | P fg=p1 act=p1 foc=p1 cap=0 | C fg=p1 act=c1 foc=c1 cap=0 | p | c

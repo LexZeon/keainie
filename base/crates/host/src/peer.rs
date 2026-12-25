@@ -449,6 +449,8 @@ impl Other {
             let last = if let Some(Told::Over(ended)) = told { Some((ended.exit, ended.look)) } else { None };
             let code = last.map_or(1, |(code, _)| code);
             if let Some(other) = mine.upgrade() {
+                // 它没来得及收的窗口、交的前台，在看得到它结束以前弄好
+                crate::front::process_gone(mac);
                 other.times();
                 lock(&other.times).exited = base_nt::info::system_time(std::time::SystemTime::now());
                 {

@@ -5021,11 +5021,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 按键给谁：前台窗口那条线程的焦点，没有焦点给前台窗口；没有前台窗口答 0
+    /// 按键给谁：前台窗口那条线程的焦点，没有焦点给前台窗口；没有前台窗口答 0。前台那个进程刚没了的，先交给下一个（two/fore.c 的 `gone4`）
     fn key_target(&self) -> u32 {
-        let foreground = self.input.foreground();
-        let thread = self.windows.with(u64::from(foreground), |w| w.thread);
-        thread.map(|thread| self.input.of(thread).focus).filter(|&focus| focus != 0).unwrap_or(foreground)
+        let Some((foreground, thread, home)) = self.front_window() else { return 0 };
+        let focus = if home.is_none() { self.input.of(thread).focus } else { 0 };
+        if focus != 0 {
+            focus
+        } else {
+            foreground
+        }
     }
 
     /// 放一条输入消息进 `hwnd` 那条线程的队列；`key` 是按键分左右的那个键

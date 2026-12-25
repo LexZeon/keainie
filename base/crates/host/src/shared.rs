@@ -34,7 +34,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 
 mod desk;
 #[cfg(target_arch = "x86_64")]
-pub(crate) use desk::Neighbours;
+pub(crate) use desk::{Everyone, Neighbours};
 mod named;
 mod ranges;
 #[cfg(target_arch = "x86_64")]
@@ -355,7 +355,12 @@ impl Shared {
         *self.slot.get_or_init(|| {
             let slot = self.locked(|| {
                 let slot = (0..SLOTS).find(|&s| ofd(self.raw(), SLOT_BYTE + s as i64, libc::F_WRLCK, false).is_ok())?;
+                // 一个人也不在的，前台、前台锁是上一回剩下的（被杀的、断电时来不及收）
+                if !held_elsewhere(self.raw(), SLOT_BYTE, SLOTS as i64, libc::F_WRLCK).unwrap_or(true) {
+                    self.desk().start_over();
+                }
                 self.forget(slot);
+                self.settle(slot);
                 self.sweep();
                 Some(slot)
             });

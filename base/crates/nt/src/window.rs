@@ -867,7 +867,7 @@ impl Slot {
     }
 }
 
-fn index_of(handle: u64) -> Option<usize> {
+pub(crate) fn index_of(handle: u64) -> Option<usize> {
     let low = (handle & 0xffff) as usize;
     (low >= 0x20 && low.is_multiple_of(2)).then(|| (low - 0x20) / 2)
 }

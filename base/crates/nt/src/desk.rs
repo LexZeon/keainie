@@ -12,7 +12,8 @@
 //! 只放数，放在哪由宿主给（[`Desk::over`]）；没有别的进程的用自己的一份（[`Desk::default`]），没有牌。
 
 use crate::metrics::Rect;
-use crate::window::{BLOCK, BLOCKS};
+use crate::window::{block_of, index_of, Left, BLOCK, BLOCKS};
+use crate::winstation::INPUT_DESKTOP;
 use std::sync::atomic::{fence, AtomicU64, Ordering};
 
 const FRONT: usize = 0;
@@ -33,7 +34,11 @@ const PRESSES: usize = 8;
 const PRESSED_TO: usize = 9;
 const PRESSED_BY: usize = 10;
 const PRESSES_BEFORE: usize = 11;
-const HEAD: usize = 16;
+/// 前台窗口的进程没了、它的牌收掉了（[`Desk::bury`]）：哪个窗口、它的主人；在哪个桌面；Z 值，最高位是在置顶的一层
+const GONE: usize = 12;
+const GONE_DESKTOP: usize = 13;
+const GONE_PLACE: usize = 14;
+const HEAD: usize = 32;
 /// 每一段的牌写过几回，一段一个字（[`Desk::times`]）
 const TIMES: usize = HEAD;
 const CARDS: usize = TIMES + BLOCKS.next_multiple_of(CARD);
@@ -64,6 +69,13 @@ const TRIES: usize = 256;
 enum Words {
     Own(Box<[AtomicU64]>),
     Shared(&'static [AtomicU64]),
+}
+
+/// 从 `since` 到 `now` 过了多久（毫秒）。几个进程一起记，`now` 早一点点的算 0；早很多的，`since` 是上一次开机时记下的（这些字在盘上，
+/// 毫秒从开机数起）：早就过了
+fn passed(since: u64, now: u64) -> u64 {
+    const SKEW: u64 = 60_000;
+    now.checked_sub(since).unwrap_or_else(|| if since - now > SKEW { u64::MAX } else { 0 })
 }
 
 /// 合用的桌面（见模块说明）
@@ -217,7 +229,7 @@ impl Desk {
     }
     /// 前台换到现在这个窗口多久了（毫秒）
     pub fn front_for(&self, now: u64) -> u64 {
-        now.saturating_sub(self.head(FRONT_SINCE).load(Ordering::Relaxed))
+        passed(self.head(FRONT_SINCE).load(Ordering::Relaxed), now)
     }
 
     /// 有输入、有人调 AllowSetForegroundWindow、LockSetForegroundWindow：别的程序从现在起又要等 [`LOCK_TIMEOUT`]
@@ -258,12 +270,16 @@ impl Desk {
     }
     /// LockSetForegroundWindow 锁着：谁也不许（`allow` 的 locked；`use4`：许过的、头一回的也不行）
     pub fn locked(&self) -> bool {
-        self.head(LOCKED).load(Ordering::Acquire) != 0
+        self.locked_by() != 0
+    }
+    /// 是哪个进程锁的，0 是没锁。它可能已经没了，还没人放开
+    pub fn locked_by(&self) -> u32 {
+        self.head(LOCKED).load(Ordering::Acquire) as u32
     }
     fn is_idle(&self, now: u64) -> bool {
         match self.head(BUSY_SINCE).load(Ordering::Relaxed) {
             0 => true,
-            since => now.saturating_sub(since - 1) >= LOCK_TIMEOUT,
+            since => passed(since - 1, now) >= LOCK_TIMEOUT,
         }
     }
     fn is_allowed(&self, process: u32) -> bool {
@@ -287,6 +303,39 @@ impl Desk {
     /// 进程没了：它锁着的放开
     pub fn unlock_for(&self, process: u32) {
         let _ = self.head(LOCKED).compare_exchange(process.into(), 0, Ordering::AcqRel, Ordering::Relaxed);
+    }
+
+    /// 头一个进来的进程叫，别的一个也不在：上一回剩下的不算数了。前台、锁、许了谁都跟着没了的进程走；最后一次输入是什么时候、按过几回、
+    /// Z 值发到哪留着
+    pub fn start_over(&self) {
+        for at in [FRONT, ACTIVE, LOCKED, ALLOWED, PRESSED_TO, PRESSED_BY, GONE] {
+            self.head(at).store(0, Ordering::Release);
+        }
+    }
+
+    /// 占着第 `block` 段的进程没了，牌都收掉。前台窗口是它的，先记下它生前在哪：谁先看见前台没了，谁照这个交给下一个
+    /// （[`Desk::gone`]）。这一段马上又给了别人、那边正开着自己的窗口，也说得出前台那个是真的没了
+    pub fn bury(&self, block: usize) {
+        let front = self.front();
+        // 收过一回了的，牌已经空了：头一回记下的才对
+        if block_of(front.into()) == Some(block) && self.gone(front).is_none() {
+            let card = index_of(front.into()).and_then(|index| self.look(index)).filter(|card| card.hwnd == front);
+            // 正销毁它、还没交出去就没了的，说不出它在哪，照最上面的算
+            let (owner, desktop, (topmost, z)) =
+                card.map_or((0, INPUT_DESKTOP, (true, u64::MAX)), |card| (card.owner, card.desktop, card.rank()));
+            self.head(GONE_DESKTOP).store(desktop, Ordering::Relaxed);
+            self.head(GONE_PLACE).store(u64::from(topmost) << 63 | z.min(u64::MAX >> 1), Ordering::Relaxed);
+            self.head(GONE).store(pair(front, owner), Ordering::Release);
+        }
+        self.clear_block(block);
+    }
+    /// 前台窗口 `front` 的进程没了的，它生前在哪
+    pub fn gone(&self, front: u32) -> Option<Left> {
+        let (hwnd, owner) = apart(self.head(GONE).load(Ordering::Acquire));
+        let place = self.head(GONE_PLACE).load(Ordering::Relaxed);
+        let rank = (place >> 63 != 0, place & u64::MAX >> 1);
+        let desktop = self.head(GONE_DESKTOP).load(Ordering::Relaxed);
+        (hwnd == front && front != 0).then_some(Left { hwnd, owner, desktop, rank })
     }
 
     /// 最上面的一个 Z 值
@@ -382,7 +431,7 @@ impl Desk {
         self.card(index).map_or(0, |place| place[USED].load(Ordering::Relaxed) as u16)
     }
 
-    /// 第 `block` 段上的牌都收掉：占着它的进程走了，或者刚占到、上一个主人没收
+    /// 第 `block` 段上的牌都收掉
     pub fn clear_block(&self, block: usize) {
         (block * BLOCK..(block + 1) * BLOCK).for_each(|index| self.show(index, Card::default()));
     }
@@ -401,6 +450,57 @@ pub(crate) mod tests {
     /// 几张窗口表合用的一块
     pub(crate) fn shared() -> &'static [AtomicU64] {
         Box::leak((0..WORDS).map(|_| AtomicU64::new(0)).collect())
+    }
+
+    /// 前台那个进程没了、牌收掉了：说得出它生前在哪；前台换了、那一段又用起来了也不会认错
+    #[test]
+    fn a_front_window_whose_process_is_gone_is_remembered() {
+        use crate::window::{WS_EX_TOPMOST, WS_VISIBLE};
+        let desk = Desk::over(shared()).unwrap();
+        let front = Card {
+            owner: 0x24,
+            ex_style: WS_EX_TOPMOST,
+            style: WS_VISIBLE,
+            z: desk.rise(),
+            parent: 0,
+            ..card(0x3_00a0, 1)
+        };
+        let index = index_of(front.hwnd.into()).unwrap();
+        assert_eq!(block_of(front.hwnd.into()), Some(1));
+        desk.show(index, front);
+        desk.show(3, card(0x1_0026, 2));
+        desk.bury(1);
+        assert_eq!((desk.look(index), desk.gone(front.hwnd)), (None, None), "它不是前台");
+        desk.show(index, front);
+        desk.set_front(front.hwnd);
+        desk.bury(0);
+        assert_eq!((desk.gone(front.hwnd), desk.look(index)), (None, Some(front)), "没了的是别的进程");
+        desk.bury(1);
+        let left = Left { hwnd: front.hwnd, owner: 0x24, desktop: front.desktop, rank: (true, front.z) };
+        assert_eq!(desk.gone(front.hwnd), Some(left));
+        desk.bury(1);
+        assert_eq!(desk.gone(front.hwnd), Some(left), "又收一回");
+        desk.show(index, Card { hwnd: 0x4_00a0, ..front });
+        assert_eq!((desk.gone(front.hwnd), desk.gone(0x4_00a0), desk.gone(0)), (Some(left), None, None));
+        // 正销毁它、还没交出去就没了的：不知道在哪，照最上面的算
+        desk.set_front(0x4_00a2);
+        desk.bury(1);
+        let unknown = desk.gone(0x4_00a2).unwrap();
+        assert_eq!((unknown.owner, unknown.desktop, unknown.rank.0), (0, INPUT_DESKTOP, true));
+        assert!(unknown.rank.1 > u64::MAX / 4);
+    }
+
+    /// 上一次开机记下的时刻比现在大很多：早就过了，不是「还没到」；只差一点点的是几个进程一起记，算刚刚
+    #[test]
+    fn moments_from_before_a_restart_are_long_past() {
+        let desk = Desk::default();
+        desk.busy(900_000_000);
+        desk.front_changed(900_000_000);
+        assert!(desk.may_take(5, 1_000));
+        assert!(desk.front_for(1_000) > LOCK_TIMEOUT);
+        assert!(!desk.may_take(5, 899_999_990) && !desk.may_take(5, 900_000_000 + LOCK_TIMEOUT - 1));
+        assert_eq!((desk.front_for(899_999_990), desk.front_for(900_000_007)), (0, 7));
+        assert!(desk.may_take(5, 900_000_000 + LOCK_TIMEOUT));
     }
 
     /// 写到哪一步停下（被换下去、被停住、被杀），读的人看到的都是整张的：第一份没写完的是旧的，写完了的是新的。接着写的（主人自己，

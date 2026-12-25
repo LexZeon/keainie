@@ -16,7 +16,7 @@
 //! （[`base_nt::desk::Desk::used`]），旧句柄不会指着新窗口。
 
 use super::{Shared, SLOTS};
-use base_nt::window::BLOCKS;
+use base_nt::window::{BLOCK, BLOCKS};
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 /// 前面几样占三页，后面是线程号归谁
@@ -92,7 +92,6 @@ impl Shared {
     /// 这个进程再占一段，从头一段没人占的开始。都占着的答 None
     pub(crate) fn claim_range(&self) -> Option<usize> {
         let slot = self.slot()?;
-        self.process(slot).store(std::process::id().into(), Ordering::Release);
         self.locked(|| {
             (0..BLOCKS).find(|&block| {
                 let word = self.range(block);
@@ -100,6 +99,8 @@ impl Shared {
                 if (now & OWNER).checked_sub(1).is_some_and(|owner| self.alive(owner as usize)) {
                     return false;
                 }
+                // 上一个进程没来得及收的
+                self.desk().bury(block);
                 word.store(slot as u64 + 1, Ordering::Release);
                 self.word(CHANGES_AT).fetch_add(1, Ordering::Release);
                 true
@@ -143,6 +144,59 @@ impl Shared {
         owners
     }
 
+    /// 在表锁里：这个进程刚占到槽 `slot`
+    pub(super) fn settle(&self, slot: usize) {
+        self.process(slot).store(std::process::id().into(), Ordering::Release);
+    }
+
+    /// 这个进程以外，进程 `mac` 还在不在（占到过槽的才认得）
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    pub(crate) fn lives(&self, mac: u32) -> bool {
+        (0..SLOTS).any(|slot| self.process(slot).load(Ordering::Acquire) == u64::from(mac) && self.here(slot))
+    }
+
+    /// 进程 `mac` 没了：它占着的段、它锁着的前台都放开，窗口马上就都不在了，不用等谁来占。已经收好了的（好好走的自己收，
+    /// [`crate::front::leave`]）、还没真的走的答 false。它的文件正一个个关着，锁还没放开的等一小会儿
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    pub(crate) fn bury(&self, mac: u32) -> bool {
+        const MOST: u32 = 50;
+        let desk = self.desk();
+        let locked = desk.locked_by() == base_nt::process::id_from_mac(mac);
+        let left = |&slot: &usize| {
+            let empty = |index: usize| desk.look(index).is_none();
+            let its = |&block: &usize| self.owner_slot(block) == Some(slot);
+            let front = base_nt::window::block_of(desk.front().into());
+            self.process(slot).load(Ordering::Acquire) == u64::from(mac)
+                && (0..BLOCKS)
+                    .filter(its)
+                    .any(|block| front == Some(block) || !(block * BLOCK..(block + 1) * BLOCK).all(empty))
+        };
+        let slots: Vec<usize> = (0..SLOTS).filter(left).collect();
+        if slots.is_empty() && !locked {
+            return false;
+        }
+        let mut buried = false;
+        for _ in 0..MOST {
+            buried = self.locked(|| {
+                // 表锁里没有人能占槽：看到锁没了，它就是没了
+                if slots.iter().any(|&slot| self.alive(slot)) || slots.is_empty() && self.lives(mac) {
+                    return false;
+                }
+                for &slot in &slots {
+                    self.forget_ranges(slot);
+                    self.process(slot).store(0, Ordering::Release);
+                }
+                desk.unlock_for(base_nt::process::id_from_mac(mac));
+                true
+            });
+            if buried {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        buried
+    }
+
     /// 在表锁里：槽 `slot` 以前的人占着的段都放开；上面的牌（[`super::desk`]）收掉
     pub(super) fn forget_ranges(&self, slot: usize) {
         let desk = self.desk();
@@ -150,7 +204,7 @@ impl Shared {
             let word = self.range(block);
             let now = word.load(Ordering::Acquire);
             if now & OWNER == slot as u64 + 1 {
-                desk.clear_block(block);
+                desk.bury(block);
                 word.store(0, Ordering::Release);
                 self.word(CHANGES_AT).fetch_add(1, Ordering::Release);
             }

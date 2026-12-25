@@ -5,7 +5,8 @@
 //! 换好以后，给失去的、得到的那条线程各放一件事（[`base_nt::queue::Event`]），线程取消息时自己做。别的进程的线程，这件事交到
 //! 那边去放（[`NAME`]），放下就回来，不等窗口过程。
 //!
-//! 前台那个进程没了：好好退出的自己交出去（[`crate::front::leave`]），被杀的由头一个看见的人交（[`Calls::front_window`]）。
+//! 前台那个进程没了：好好退出的自己交出去（[`crate::front::leave`]），被杀的由等着它的进程交（[`crate::front::process_gone`]），没人等的
+//! 由头一个问前台的交（[`Calls::front_window`]）。
 //!
 //! 还没做的：几个进程的线程合用一份输入（AttachThreadInput 接别的进程的线程，主人在别的进程的窗口）。
 
@@ -57,6 +58,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if let Some(thread) = self.windows.with(front.into(), |w| w.thread) {
                 return Some((front, thread, None));
             }
+            // 牌已经收掉、那一段又给了别人的也认得出：别把它当成那个人刚销毁的
+            if let Some(gone) = self.input.desk().gone(front) {
+                self.pass_front(gone);
+                continue;
+            }
             let (card, home) = (self.windows.last_seen(front.into()), self.home_of(front));
             if let Some((card, home)) = card.zip(home) {
                 return Some((front, card.thread.into(), Some(home)));
@@ -65,32 +71,45 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if home.is_some() || self.windows.has_block(front.into()) {
                 return None;
             }
-            // 排在最上面那一层：牌已经收掉的，说不出它在哪，照最上面的算
-            let gone = card
-                .map_or(Left { hwnd: front, owner: 0, desktop: self.desktop_id(), rank: (true, u64::MAX) }, |card| {
-                    Left { hwnd: front, owner: card.owner, desktop: card.desktop, rank: card.rank() }
-                });
-            if self.input.forget(front) {
-                self.front_left(&gone, 0);
-            }
+            self.pass_front(card.map_or(Self::left_nowhere(front), |card| Left {
+                hwnd: front,
+                owner: card.owner,
+                desktop: card.desktop,
+                rank: card.rank(),
+            }));
         }
         None
+    }
+
+    /// 说不出生前在哪的窗口：照最上面的算
+    fn left_nowhere(hwnd: u32) -> Left {
+        Left { hwnd, owner: 0, desktop: base_nt::winstation::INPUT_DESKTOP, rank: (true, u64::MAX) }
+    }
+
+    /// 前台还是没了的 `gone` 的，交给下一个
+    fn pass_front(&self, gone: Left) {
+        if self.input.forget(gone.hwnd) {
+            self.front_left(&gone, 0);
+        }
     }
 
     /// 给 `hwnd` 那条线程 `thread` 放一件换前台的事，它在别的进程的交到那边去放
     pub(super) fn push_front_event(&self, hwnd: u32, thread: u64, event: Event) {
         let Some(process) = self.home_of(hwnd) else { return self.push_event(thread, event) };
-        let parcel = match event {
+        let (parcel, coming) = match event {
             Event::Activate { hwnd, from } => {
                 self.yield_mac(process);
-                comes(hwnd, from)
+                (comes(hwnd, from), true)
             }
-            Event::Deactivate { to } => parcel([GOES, hwnd.into(), to, 0, 0]),
+            Event::Deactivate { to } => (parcel([GOES, hwnd.into(), to, 0, 0]), false),
             _ => return,
         };
-        if let Some(elsewhere) = self.elsewhere.get() {
-            // 那边正好没了的：下一个看前台的人会看见（[`Calls::front_window`]）
-            let _ = elsewhere.run_in(process, NAME, &parcel, false);
+        let Some(elsewhere) = self.elsewhere.get() else { return };
+        match elsewhere.run_in(process, NAME, &parcel, false) {
+            // 挑好它以后，那边把它销毁了：那时前台还不是它，那边不会再往下交
+            Ok(told) if told.status == Status(0) && coming => self.pass_front(Self::left_nowhere(hwnd)),
+            Err(_) => crate::front::process_gone(process),
+            _ => {}
         }
     }
 
@@ -154,11 +173,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn may_take_front(&self) -> bool {
         match self.front_window() {
             Some((_, _, Some(_))) => {
-                let (me, desk) = (base_nt::process::this_id(), self.input.desk());
-                desk.may_take(me, Self::now()) || !desk.locked() && self.input.may_return()
+                let me = base_nt::process::this_id();
+                !self.front_locked() && (self.input.desk().may_take(me, Self::now()) || self.input.may_return())
             }
             _ => true,
         }
+    }
+
+    /// 前台锁着没有（LockSetForegroundWindow）。锁着它的进程没了的放开（two/fore.c 的 `lock1`）
+    fn front_locked(&self) -> bool {
+        let desk = self.input.desk();
+        let holder = desk.locked_by();
+        let there = holder == base_nt::process::this_id()
+            || crate::shared::already_open().is_some_and(|shared| shared.lives(base_nt::process::mac_from_id(holder)));
+        if holder != 0 && !there {
+            desk.unlock_for(holder);
+        }
+        holder != 0 && there
     }
 
     /// 用户按了一下键、鼠标键（SendInput 发的也算），给窗口 `target`（没有的是 0）：谁能到前台来跟着变（[`base_nt::desk::Desk::pressed`]）
@@ -223,11 +254,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(1)
     }
 
-    /// 用户在 Mac 上把这个程序换到前面来了（点了程序坞、切换程序，或者键盘已经打到这里），前台窗口却还归别的进程：
+    /// 用户在 Mac 上把这个程序换到前面来了（点了程序坞、切换程序，或者键盘已经打到这里），前台窗口却还归别的进程、一个也没有：
     /// 换给这个进程最上面的窗口。程序自己刚换走的不算（[`SETTLES`]）
     pub(super) fn shown_by_mac(&self) {
-        let abroad = self.front_window().is_some_and(|(_, _, home)| home.is_some());
-        if !abroad || self.input.desk().front_for(Self::now()) < SETTLES {
+        let ours = self.front_window().is_some_and(|(_, _, home)| home.is_none());
+        if ours || self.input.desk().front_for(Self::now()) < SETTLES {
             return;
         }
         let usable = |hwnd: &u32| {
