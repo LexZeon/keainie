@@ -14,14 +14,14 @@
 //!   背面自己不动，和 PFD_SWAP_COPY 说的一样。
 //!
 //! 还没做的：多重采样的像素格式、pbuffer、往位图上画（PFD_DRAW_TO_BITMAP）、两个上下文画同一扇窗口时共用一份背面、
-//! 画在整个屏幕的 DC 上的放上屏幕（画得了、读得回，看不见）、替别的线程换画面（上下文正在那条线程手里的）。
+//! 画在整个屏幕的 DC 上的放上屏幕（画得了、读得回，看不见）。
 
 mod names;
 
 use crate::cocoa::surfaces::{Screen, Surface, MOST};
 use names::CORE;
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{c_char, c_void, CStr};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
@@ -50,7 +50,6 @@ fn ask<R>(f: impl FnOnce(&dyn Windows) -> R) -> Option<R> {
 }
 
 const ERROR_INVALID_HANDLE: u32 = 6;
-const ERROR_BUSY: u32 = 170;
 const ERROR_INVALID_PIXEL_FORMAT: u32 = 2000;
 const ERROR_INVALID_VERSION_ARB: u32 = 0x2095;
 const ERROR_INVALID_PROFILE_ARB: u32 = 0x2096;
@@ -159,6 +158,7 @@ crate::late::late! { FRAMEWORK;
     fn CGLDestroyContext(context: Cgl) -> i32;
     fn CGLSetCurrentContext(context: Cgl) -> i32;
     fn CGLGetCurrentContext() -> Cgl;
+    fn CGLGetPixelFormat(context: Cgl) -> Cgl;
     fn CGLTexImageIOSurface2D(
         context: Cgl,
         target: u32,
@@ -187,6 +187,7 @@ crate::late::late! { FRAMEWORK;
     fn glGenRenderbuffers(count: i32, names: *mut u32);
     fn glDeleteRenderbuffers(count: i32, names: *const u32);
     fn glBindRenderbuffer(target: u32, name: u32);
+    fn glGetRenderbufferParameteriv(target: u32, name: u32, value: *mut i32);
     fn glRenderbufferStorage(target: u32, inside: u32, width: i32, height: i32);
     fn glFramebufferRenderbuffer(target: u32, place: u32, kind: u32, name: u32);
     fn glFramebufferTexture2D(target: u32, place: u32, kind: u32, name: u32, level: i32);
@@ -225,6 +226,8 @@ const COLOR_ATTACHMENT0: u32 = 0x8CE0;
 const COLOR_ATTACHMENT1: u32 = 0x8CE1;
 const DEPTH_STENCIL_ATTACHMENT: u32 = 0x821A;
 const RENDERBUFFER: u32 = 0x8D41;
+const RENDERBUFFER_WIDTH: u32 = 0x8D42;
+const RENDERBUFFER_HEIGHT: u32 = 0x8D43;
 const FRAMEBUFFER_SRGB: u32 = 0x8DB9;
 
 /// 程序正用着的绑定。底座在程序的上下文里做自己的事，做完放回去
@@ -311,11 +314,17 @@ struct Own {
     buffers: [u32; 3],
     /// 只挂着要上屏的那一张颜色的帧缓冲对象：拷的时候读它，不动程序在默认帧缓冲上设的 glReadBuffer
     sources: [u32; 2],
-    /// 轮着上屏的几张
-    frames: Vec<Frame>,
-    next: usize,
+    frames: Frames,
     /// 建过图层、没建成：不每一帧再试
     no_screen: bool,
+}
+
+/// 轮着上屏的几张，都在一个上下文里
+#[derive(Default)]
+struct Frames {
+    size: (u32, u32),
+    all: Vec<Frame>,
+    next: usize,
 }
 
 struct Frame {
@@ -325,6 +334,80 @@ struct Frame {
 }
 
 const FRAMES: usize = 3;
+
+impl Frames {
+    /// 安全：上下文是当前的
+    unsafe fn clear(&mut self) {
+        for frame in self.all.drain(..) {
+            glDeleteFramebuffers(1, &frame.fbo);
+            glDeleteTextures(1, &frame.texture);
+        }
+        self.next = 0;
+    }
+
+    /// 帧缓冲对象 `from`（`size` 那么大）倒过来拷进下一张。建不了的答 None
+    ///
+    /// 安全：上下文是当前的
+    unsafe fn copy(&mut self, from: u32, size: (u32, u32)) -> Option<Arc<Surface>> {
+        if self.size != size {
+            self.clear();
+            self.size = size;
+        }
+        let kept = Kept::now();
+        while self.all.len() < FRAMES {
+            let Some(frame) = self.new_frame() else { break };
+            self.all.push(frame);
+        }
+        let count = self.all.len();
+        if count > 0 {
+            let at = self.next % count;
+            self.next = at + 1;
+            let (width, height) = (size.0 as i32, size.1 as i32);
+            let on = [SCISSOR_TEST, FRAMEBUFFER_SRGB].map(|what| (what, glIsEnabled(what) != 0));
+            for (what, _) in on.iter().filter(|(_, on)| *on) {
+                glDisable(*what);
+            }
+            glBindFramebuffer(READ_FRAMEBUFFER, from);
+            glBindFramebuffer(DRAW_FRAMEBUFFER, self.all[at].fbo);
+            glBlitFramebuffer(0, 0, width, height, 0, height, width, 0, COLOR_BUFFER_BIT, NEAREST);
+            for (what, _) in on.iter().filter(|(_, on)| *on) {
+                glEnable(*what);
+            }
+        }
+        kept.back();
+        (count > 0).then(|| self.all[self.next - 1].surface.clone())
+    }
+
+    /// 安全：上下文是当前的，绑定由来叫的存着
+    unsafe fn new_frame(&self) -> Option<Frame> {
+        let (width, height) = self.size;
+        let surface = Arc::new(Surface::new(width, height)?);
+        let (mut texture, mut fbo) = (0, 0);
+        glGenTextures(1, &mut texture);
+        glGenFramebuffers(1, &mut fbo);
+        glBindTexture(TEXTURE_RECTANGLE, texture);
+        let status = CGLTexImageIOSurface2D(
+            CGLGetCurrentContext(),
+            TEXTURE_RECTANGLE,
+            RGBA8,
+            width as i32,
+            height as i32,
+            BGRA,
+            UNSIGNED_INT_8_8_8_8_REV,
+            surface.io_surface(),
+            0,
+        );
+        glBindFramebuffer(DRAW_FRAMEBUFFER, fbo);
+        glFramebufferTexture2D(DRAW_FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_RECTANGLE, texture, 0);
+        if status != 0 || glCheckFramebufferStatus(DRAW_FRAMEBUFFER) != FRAMEBUFFER_COMPLETE {
+            eprintln!("底座的 OpenGL：上屏用的画面（{width}x{height}）建不了：{status}");
+            glDeleteFramebuffers(1, &fbo);
+            glDeleteTextures(1, &texture);
+            return None;
+        }
+        Some(Frame { surface, texture, fbo })
+    }
+}
 
 fn buffer_map(double: bool) -> [u32; 13] {
     let (front, back) = (COLOR_ATTACHMENT0, if double { COLOR_ATTACHMENT1 } else { 0 });
@@ -372,8 +455,7 @@ impl Drawable {
                 size: (0, 0),
                 buffers,
                 sources: [fbos[1], fbos[2]],
-                frames: Vec::new(),
-                next: 0,
+                frames: Frames::default(),
                 no_screen: false,
             },
         })
@@ -393,9 +475,10 @@ impl Drawable {
         if size == self.own.size {
             return;
         }
+        // 别的线程可能正从旁边拷这一份（[`swap_aside`]）
+        let turn = Turn::take(CGLGetCurrentContext() as usize);
         self.own.size = size;
         let kept = Kept::now();
-        self.drop_frames();
         let [front, back, depth] = self.own.buffers;
         for (name, inside) in [(front, RGBA8), (back, RGBA8), (depth, DEPTH24_STENCIL8)] {
             glBindRenderbuffer(RENDERBUFFER, name);
@@ -419,45 +502,8 @@ impl Drawable {
         attach(self.own.sources[0], COLOR_ATTACHMENT0, front);
         attach(self.own.sources[1], COLOR_ATTACHMENT0, back);
         kept.back();
-    }
-
-    /// 安全：上下文是当前的
-    unsafe fn drop_frames(&mut self) {
-        for frame in self.own.frames.drain(..) {
-            glDeleteFramebuffers(1, &frame.fbo);
-            glDeleteTextures(1, &frame.texture);
-        }
-        self.own.next = 0;
-    }
-
-    /// 安全：上下文是当前的，绑定由来叫的存着
-    unsafe fn new_frame(&self) -> Option<Frame> {
-        let (width, height) = self.own.size;
-        let surface = Arc::new(Surface::new(width, height)?);
-        let (mut texture, mut fbo) = (0, 0);
-        glGenTextures(1, &mut texture);
-        glGenFramebuffers(1, &mut fbo);
-        glBindTexture(TEXTURE_RECTANGLE, texture);
-        let status = CGLTexImageIOSurface2D(
-            CGLGetCurrentContext(),
-            TEXTURE_RECTANGLE,
-            RGBA8,
-            width as i32,
-            height as i32,
-            BGRA,
-            UNSIGNED_INT_8_8_8_8_REV,
-            surface.io_surface(),
-            0,
-        );
-        glBindFramebuffer(DRAW_FRAMEBUFFER, fbo);
-        glFramebufferTexture2D(DRAW_FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_RECTANGLE, texture, 0);
-        if status != 0 || glCheckFramebufferStatus(DRAW_FRAMEBUFFER) != FRAMEBUFFER_COMPLETE {
-            eprintln!("底座的 OpenGL：上屏用的画面（{width}x{height}）建不了：{status}");
-            glDeleteFramebuffers(1, &fbo);
-            glDeleteTextures(1, &texture);
-            return None;
-        }
-        Some(Frame { surface, texture, fbo })
+        glFlush();
+        drop(turn);
     }
 
     /// 程序现在画的就是屏幕上看得见的：格式没有背面，又没绑自己的帧缓冲
@@ -484,33 +530,11 @@ impl Drawable {
         }
     }
 
-    /// 正面或者背面倒过来拷进下一张要上屏的
+    /// 正面或者背面拷进下一张要上屏的
     ///
     /// 安全：上下文是当前的
     unsafe fn copy(&mut self, back: bool) -> Option<Arc<Surface>> {
-        let kept = Kept::now();
-        while self.own.frames.len() < FRAMES {
-            let Some(frame) = self.new_frame() else { break };
-            self.own.frames.push(frame);
-        }
-        let count = self.own.frames.len();
-        if count > 0 {
-            let at = self.own.next % count;
-            self.own.next = at + 1;
-            let (width, height) = (self.own.size.0 as i32, self.own.size.1 as i32);
-            let on = [SCISSOR_TEST, FRAMEBUFFER_SRGB].map(|what| (what, glIsEnabled(what) != 0));
-            for (what, _) in on.iter().filter(|(_, on)| *on) {
-                glDisable(*what);
-            }
-            glBindFramebuffer(READ_FRAMEBUFFER, self.own.sources[usize::from(back)]);
-            glBindFramebuffer(DRAW_FRAMEBUFFER, self.own.frames[at].fbo);
-            glBlitFramebuffer(0, 0, width, height, 0, height, width, 0, COLOR_BUFFER_BIT, NEAREST);
-            for (what, _) in on.iter().filter(|(_, on)| *on) {
-                glEnable(*what);
-            }
-        }
-        kept.back();
-        (count > 0).then(|| self.own.frames[self.own.next - 1].surface.clone())
+        self.own.frames.copy(self.own.sources[usize::from(back)], self.own.size)
     }
 
     /// SwapBuffers：背面换上来。没有背面的没有可换的（文档「SwapBuffers」），可画了的该看得见（wgl.c 的 single）
@@ -527,7 +551,7 @@ impl Drawable {
 
     /// 安全：上下文是当前的
     unsafe fn delete(mut self: Box<Self>) {
-        self.drop_frames();
+        self.own.frames.clear();
         glDeleteFramebuffers(1, &self.draw_fbo);
         glDeleteFramebuffers(2, self.own.sources.as_ptr());
         glDeleteRenderbuffers(3, self.own.buffers.as_ptr());
@@ -542,8 +566,8 @@ struct State {
     formats: HashMap<u32, i32>,
     /// 窗口的交换间隔（WGL_EXT_swap_control：默认 1）
     intervals: HashMap<u32, i32>,
-    /// （窗口，CGL 上下文）→ 默认帧缓冲（Box 拆成的指针）。只有上下文在用的那条线程碰里面
-    drawables: HashMap<(u32, usize), usize>,
+    /// （窗口，CGL 上下文）→ 默认帧缓冲
+    drawables: HashMap<(u32, usize), Known>,
     /// 窗口已经没了的，等 [`sweep`] 收：CGL 上下文 → 它名下的几份
     orphans: HashMap<usize, Vec<usize>>,
     /// 窗口在 Mac 上的图层（[`screen_of`]）。归窗口拿着：窗口没了、它的最后一份帧缓冲没了（[`take_apart`]）才拆。
@@ -555,6 +579,19 @@ struct State {
     left: HashMap<u32, Option<Arc<Surface>>>,
     /// 哪些 CGL 上下文正有线程用着
     used: HashMap<usize, Use>,
+    /// 哪些 CGL 上下文名下的画面正有人占着（[`Turn`]）
+    taken: HashSet<usize>,
+    /// CGL 上下文 → 替它换画面用的
+    sides: HashMap<usize, Side>,
+}
+
+/// 一份默认帧缓冲
+#[derive(Clone, Copy)]
+struct Known {
+    /// [`Drawable`] 的 Box 拆成的指针，只有上下文在用的那条线程碰里面
+    at: usize,
+    /// SwapBuffers 换上来的是哪个渲染缓冲：背面，没有背面的是正面。建好以后不变，别的线程照它拷
+    color: u32,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -567,6 +604,94 @@ enum Use {
 
 /// 借去的还回来了
 static RETURNED: Condvar = Condvar::new();
+
+/// 占着一个 CGL 上下文名下的画面：别的线程从旁边拷、它自己换大小或者删，同一时间只有一个。放手时放回去、叫醒等着的
+struct Turn {
+    by: usize,
+    side: Option<Side>,
+}
+
+impl Turn {
+    fn try_take(state: &mut State, by: usize) -> Option<Self> {
+        state.taken.insert(by).then(|| Self { by, side: state.sides.remove(&by) })
+    }
+
+    fn take(by: usize) -> Self {
+        let mut state = state();
+        loop {
+            if let Some(turn) = Self::try_take(&mut state, by) {
+                return turn;
+            }
+            state = RETURNED.wait(state).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        {
+            let mut state = state();
+            state.taken.remove(&self.by);
+            if let Some(side) = self.side.take() {
+                state.sides.insert(self.by, side);
+            }
+        }
+        RETURNED.notify_all();
+    }
+}
+
+/// 替正在别的线程手里的上下文换画面用的另一个 CGL 上下文，和它共用对象（文档「CGLCreateContext」的 share）：
+/// 渲染缓冲共用得了，帧缓冲对象不能，所以在这边自己挂
+struct Side {
+    cgl: usize,
+    fbo: u32,
+    frames: Frames,
+}
+
+impl Side {
+    /// 安全：`with` 还在
+    unsafe fn new(with: Cgl) -> Option<Self> {
+        let mut cgl = std::ptr::null_mut();
+        let status = CGLCreateContext(CGLGetPixelFormat(with), with, &mut cgl);
+        if status != 0 || cgl.is_null() {
+            return None;
+        }
+        Some(Self { cgl: cgl as usize, fbo: 0, frames: Frames::default() })
+    }
+
+    /// 渲染缓冲 `color` 里现在的样子
+    ///
+    /// 安全：自己的上下文是当前的，占着 `color` 的主人（[`Turn`]）
+    unsafe fn copy(&mut self, color: u32) -> Option<Arc<Surface>> {
+        if self.fbo == 0 {
+            glGenFramebuffers(1, &mut self.fbo);
+        }
+        // 别的上下文改过的对象，重新绑、重新挂才看得见（OpenGL 规格的附录「Shared Objects and Multiple Contexts」）
+        glBindRenderbuffer(RENDERBUFFER, color);
+        glBindFramebuffer(READ_FRAMEBUFFER, self.fbo);
+        glFramebufferRenderbuffer(READ_FRAMEBUFFER, COLOR_ATTACHMENT0, RENDERBUFFER, color);
+        let size = [RENDERBUFFER_WIDTH, RENDERBUFFER_HEIGHT].map(|name| {
+            let mut value = 0;
+            glGetRenderbufferParameteriv(RENDERBUFFER, name, &mut value);
+            value as u32
+        });
+        let ready = glCheckFramebufferStatus(READ_FRAMEBUFFER) == FRAMEBUFFER_COMPLETE;
+        let frame = if ready { self.frames.copy(self.fbo, (size[0], size[1])) } else { None };
+        // 不一直挂着：主人删它、换大小时才真的还回去
+        glFramebufferRenderbuffer(READ_FRAMEBUFFER, COLOR_ATTACHMENT0, RENDERBUFFER, 0);
+        glBindRenderbuffer(RENDERBUFFER, 0);
+        frame
+    }
+
+    /// 安全：没有线程正用着它；当前的上下文由来叫的放回去
+    unsafe fn delete(mut self) {
+        CGLSetCurrentContext(self.cgl as Cgl);
+        self.frames.clear();
+        glDeleteFramebuffers(1, &self.fbo);
+        CGLSetCurrentContext(std::ptr::null_mut());
+        CGLDestroyContext(self.cgl as Cgl);
+    }
+}
 
 /// 等到没有人借着 `cgl`
 fn state_without_borrower(cgl: usize) -> MutexGuard<'static, State> {
@@ -592,7 +717,7 @@ pub fn window_gone(hwnd: u32) {
         let keys: Vec<_> = state.drawables.keys().filter(|(window, _)| *window == hwnd).copied().collect();
         for key in &keys {
             let gone = state.drawables.remove(key);
-            state.orphans.entry(key.1).or_default().extend(gone);
+            state.orphans.entry(key.1).or_default().extend(gone.map(|known| known.at));
         }
         if !keys.is_empty() {
             GONE.fetch_add(1, Ordering::Release);
@@ -620,8 +745,11 @@ unsafe fn sweep(context: &Context) {
         }
         (kept, gone)
     };
-    for at in gone {
-        Box::from_raw(at as *mut Drawable).delete();
+    if !gone.is_empty() {
+        let _turn = Turn::take(cgl);
+        for at in gone {
+            Box::from_raw(at as *mut Drawable).delete();
+        }
     }
     if kept.is_empty() {
         SWEPT.set(count);
@@ -697,10 +825,12 @@ unsafe fn drawable(hwnd: u32, number: i32, cgl: Cgl) -> Option<*mut Drawable> {
     let key = (hwnd, cgl as usize);
     let found = state().drawables.get(&key).copied();
     let at = match found {
-        Some(at) => at as *mut Drawable,
+        Some(known) => known.at as *mut Drawable,
         None => {
-            let new = Box::into_raw(Drawable::new(hwnd, number, format(number)?));
-            state().drawables.insert(key, new as usize);
+            let new = Drawable::new(hwnd, number, format(number)?);
+            let color = new.own.buffers[usize::from(new.own.format.double)];
+            let new = Box::into_raw(new);
+            state().drawables.insert(key, Known { at: new as usize, color });
             new
         }
     };
@@ -725,8 +855,9 @@ unsafe fn take_apart(context: &mut Context) {
         let mut state = state_without_borrower(by);
         state.used.insert(by, Use::Borrowed);
         let mine = state.painted.iter().filter(|(_, last)| **last == by);
-        mine.filter_map(|(hwnd, _)| Some((*hwnd, *state.drawables.get(&(*hwnd, by))?))).collect()
+        mine.filter_map(|(hwnd, _)| Some((*hwnd, state.drawables.get(&(*hwnd, by))?.at))).collect()
     };
+    let mut turn = Turn::take(by);
     let before = CGLGetCurrentContext();
     CGLSetCurrentContext(cgl);
     let backs: Vec<_> = painted
@@ -751,7 +882,7 @@ unsafe fn take_apart(context: &mut Context) {
         }
         let keys: Vec<_> = state.drawables.keys().filter(|(_, c)| *c == by).copied().collect();
         let mut own = state.orphans.remove(&by).unwrap_or_default();
-        own.extend(keys.iter().filter_map(|key| state.drawables.remove(key)));
+        own.extend(keys.iter().filter_map(|key| state.drawables.remove(key)).map(|known| known.at));
         // 下一个 CGL 上下文可能正好在同一处
         state.used.remove(&by);
         let mut screens = Vec::new();
@@ -772,6 +903,11 @@ unsafe fn take_apart(context: &mut Context) {
     for at in own {
         Box::from_raw(at as *mut Drawable).delete();
     }
+    if let Some(side) = turn.side.take() {
+        side.delete();
+    }
+    // 先放手再拆：拆了以后，下一个上下文可能正好在同一处
+    drop(turn);
     CGLSetCurrentContext(if before == cgl { std::ptr::null_mut() } else { before });
     CGLDestroyContext(cgl);
 }
@@ -929,8 +1065,8 @@ unsafe extern "C" fn swap_buffers(hdc: u64) -> i32 {
 }
 
 /// 换一扇不是这条线程手里的上下文正在画的窗口：最后在上面画的那个上下文可能切去画别的窗口了、放下了，或者在别的线程手里
-/// （真 Windows 2025 都换得上来，wgl.c 的 elsewhere）。帧缓冲对象不能跨上下文用，所以借那个上下文来换，换完放回去。
-/// 已经删了的换留下的背面，从来没画过的答 0
+/// （真 Windows 2025 都换得上来，wgl.c 的 elsewhere、held）。帧缓冲对象不能跨上下文用，所以借那个上下文来换，换完放回去；
+/// 在别的线程手里的借不来，从旁边拷（[`swap_aside`]）。已经删了的换留下的背面，从来没画过的答 0
 unsafe fn swap_elsewhere(hwnd: u32) -> i32 {
     let mine = CGLGetCurrentContext();
     let (cgl, draw) = {
@@ -940,24 +1076,25 @@ unsafe fn swap_elsewhere(hwnd: u32) -> i32 {
                 drop(state);
                 return swap_left(hwnd);
             };
-            let Some(&draw) = state.drawables.get(&(hwnd, cgl)) else { return 0 };
+            let Some(&Known { at, color }) = state.drawables.get(&(hwnd, cgl)) else { return 0 };
             if cgl == mine as usize {
-                break (cgl, draw as *mut Drawable);
+                break (cgl, at as *mut Drawable);
             }
             match state.used.get(&cgl) {
-                // 醒来重新看：可能正在拆
-                Some(Use::Borrowed) => state = RETURNED.wait(state).unwrap_or_else(PoisonError::into_inner),
+                Some(Use::Borrowed) => {}
                 Some(Use::Current) => {
-                    drop(state);
-                    static TOLD: std::sync::Once = std::sync::Once::new();
-                    not_done(&TOLD, "SwapBuffers 一扇窗口，在上面画的上下文正在别的线程手里");
-                    return fail(ERROR_BUSY);
+                    if let Some(turn) = Turn::try_take(&mut state, cgl) {
+                        drop(state);
+                        return swap_aside(turn, hwnd, color);
+                    }
                 }
                 None => {
                     state.used.insert(cgl, Use::Borrowed);
-                    break (cgl, draw as *mut Drawable);
+                    break (cgl, at as *mut Drawable);
                 }
             }
+            // 醒来重新看：可能正在拆
+            state = RETURNED.wait(state).unwrap_or_else(PoisonError::into_inner);
         }
     };
     if cgl == mine as usize {
@@ -976,6 +1113,40 @@ unsafe fn swap_elsewhere(hwnd: u32) -> i32 {
     } else {
         fail(ERROR_INVALID_HANDLE)
     }
+}
+
+/// 画它的上下文正在别的线程手里：不碰那个上下文，在另一个共用对象的上下文里把 `color` 拷出来上屏。那条线程画的要自己冲过
+/// （glFlush、glFinish）才看得见，和别的共用对象一样
+///
+/// 安全：`turn` 占着的上下文还在
+unsafe fn swap_aside(mut turn: Turn, hwnd: u32, color: u32) -> i32 {
+    let mine = CGLGetCurrentContext();
+    if turn.side.is_none() {
+        turn.side = Side::new(turn.by as Cgl);
+    }
+    let mut frame = None;
+    if let Some(side) = &mut turn.side {
+        if CGLSetCurrentContext(side.cgl as Cgl) == 0 {
+            frame = side.copy(color);
+            glFlush();
+        }
+        CGLSetCurrentContext(mine);
+    }
+    // 占着直到上了屏：中间让那条线程把上下文删了，图层刚拆又会建一个，盖着窗口自己的画面
+    match (frame, screen_of(hwnd)) {
+        (Some(frame), Some(screen)) => {
+            let interval = state().intervals.get(&hwnd).copied().unwrap_or(1);
+            screen.lock().unwrap_or_else(PoisonError::into_inner).present(&frame, interval != 0);
+        }
+        (None, _) => {
+            // 真 Windows 答成功；答失败的话，拿返回值当「窗口没了」的程序会停下来
+            static TOLD: std::sync::Once = std::sync::Once::new();
+            TOLD.call_once(|| eprintln!("底座的 OpenGL：替别的线程换画面时拷不出来，这一帧没上屏"));
+        }
+        (_, None) => {}
+    }
+    drop(turn);
+    1
 }
 
 /// 画它的上下文已经删了的窗口：留下的背面放上去，没有背面的已经在屏幕上了。没画过的答 0
@@ -1229,6 +1400,26 @@ mod tests {
         assert_eq!((d[0], d[2], d[8], d[9], d[16], d[17], d[23], d[24]), (40, 1, 0, 32, 8, 24, 24, 8));
         assert_eq!(u32::from_le_bytes([d[4], d[5], d[6], d[7]]) & 0x25, 0x25);
         assert_eq!((format(0), format(17), format(-1)), (None, None, None));
+    }
+
+    /// 一个上下文名下的画面同一时间只有一个人占着，放手了等着的才轮到；别的上下文的不用等
+    #[test]
+    fn frames_of_a_context_are_taken_by_one_at_a_time() {
+        // 不会是哪个 CGL 上下文的地址
+        let first = Turn::take(1);
+        let second = Turn::try_take(&mut state(), 1);
+        assert!(second.is_none());
+        drop(Turn::take(2));
+        let (told, after) = std::sync::mpsc::channel();
+        let waiting = std::thread::spawn(move || {
+            let _turn = Turn::take(1);
+            told.send(()).unwrap();
+        });
+        assert!(after.recv_timeout(std::time::Duration::from_millis(50)).is_err(), "还占着就轮到了");
+        drop(first);
+        after.recv_timeout(std::time::Duration::from_secs(10)).expect("放手了没叫醒");
+        waiting.join().unwrap();
+        assert!(!state().taken.contains(&1));
     }
 
     #[test]

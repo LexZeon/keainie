@@ -9,7 +9,7 @@ use base_host::cocoa::offscreen::picture;
 use base_host::opengl::{driver, serve, window_gone, Windows, VERSION};
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -26,6 +26,7 @@ unsafe extern "C" {
     fn glDrawBuffer(buffer: u32);
     fn glEnable(what: u32);
     fn glEnd();
+    fn glFinish();
     fn glFlush();
     fn glGenFramebuffers(count: i32, names: *mut u32);
     fn glGetError() -> u32;
@@ -605,9 +606,17 @@ fn a_window_drawn_earlier_can_still_be_swapped() {
     // 安全：同上
     unsafe { glReadPixels(5, 5, 1, 1, 0x80E1, 0x8367, (&raw mut pixel).cast()) };
     assert_eq!(pixel & 0xff_ffff, 0x80_80_80);
-    // 画它的上下文在别的线程手里：换不了，照实答失败（还没做）
+    // 画它的上下文在别的线程手里：照样换得上来，错误码不动；那条线程手里的上下文还是原来的
+    // 安全：上下文是当前的
+    unsafe { glFinish() };
+    ERROR.store(0, Ordering::Relaxed);
     let elsewhere = std::thread::spawn(move || swap(0x110)).join().unwrap();
-    assert_eq!(elsewhere, 0);
+    assert_eq!((elsewhere, ERROR.load(Ordering::Relaxed)), (1, 0));
+    shows(0x110, 12, 0x80_80_80);
+    // 安全：同上
+    unsafe { glReadPixels(5, 5, 1, 1, 0x80E1, 0x8367, (&raw mut pixel).cast()) };
+    // 安全：同上
+    assert_eq!((pixel & 0xff_ffff, unsafe { glGetError() }), (0x80_80_80, 0));
     second.release();
     // 放下以后别的线程换得了，换完这条线程照样拿得起来
     assert_eq!(std::thread::spawn(move || swap(0x110)).join().unwrap(), 1);
@@ -725,6 +734,92 @@ fn a_picture_outlives_the_context_that_drew_it() {
     single.shows((16, 16, &all(0x55_66_77)), &[]);
 }
 
+/// 一条线程一直拿着上下文画，另一条一直替它换，窗口同时在改大小，上下文隔一阵删了重建：每次都答成功，不崩、不互相等死。
+/// 然后一张一张地对：画好一张、换一张、看一张（真 Windows 2025，wgl.c 的 held）
+#[test]
+fn one_thread_draws_while_another_swaps() {
+    let Some(_one) = turn() else { return };
+    for (hwnd, number) in [(0x119, 1), (0x11a, 16)] {
+        let stop = AtomicBool::new(false);
+        let swaps = AtomicU32::new(0);
+        sizes(|all| all.insert(hwnd, (64, 64)));
+        let (drawn, begun) = std::sync::mpsc::channel();
+        let (order, orders) = std::sync::mpsc::channel::<u32>();
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let stop = &stop;
+            let swaps = &swaps;
+            scope.spawn(move || {
+                let mut painter = Painter::again(hwnd, (64, 64), number);
+                let paint = |painter: &mut Painter, color: u32| {
+                    painter.before();
+                    painter.bind_default();
+                    // 安全：上下文是当前的
+                    unsafe {
+                        clear(color);
+                        glFinish();
+                        assert_eq!(glGetError(), 0);
+                    }
+                };
+                paint(&mut painter, 1);
+                drawn.send(()).unwrap();
+                let mut n = 0u32;
+                while !stop.load(Ordering::Relaxed) {
+                    n += 1;
+                    paint(&mut painter, n);
+                    if n.is_multiple_of(40) {
+                        painter.release();
+                        painter.delete();
+                        assert_eq!((painter.reset(hwnd, None, &[0]), painter.make_current(hwnd)), (1, 1));
+                    }
+                }
+                done.send(()).unwrap();
+                for color in orders {
+                    paint(&mut painter, color);
+                    done.send(()).unwrap();
+                }
+                painter.release();
+                painter.delete();
+                std::mem::forget(painter);
+            });
+            begun.recv().unwrap();
+            scope.spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    assert_eq!(swap(hwnd), 1);
+                    swaps.fetch_add(1, Ordering::Relaxed);
+                }
+            });
+            let end = Instant::now() + Duration::from_secs(20);
+            let mut n = 0u32;
+            while swaps.load(Ordering::Relaxed) < 400 && Instant::now() < end {
+                n += 1;
+                sizes(|all| all.insert(hwnd, (16 + n * 7 % 90, 16 + n * 13 % 70)));
+                std::thread::sleep(Duration::from_micros(300));
+            }
+            stop.store(true, Ordering::Relaxed);
+            finished.recv().unwrap();
+            assert!(swaps.load(Ordering::Relaxed) >= 400, "只换了 {swaps:?} 次");
+            let window = Painter { hwnd, context: Box::new([0; 16]) };
+            for n in 0..60u32 {
+                let (width, height) = (20 + n % 5, 30 - n % 7);
+                sizes(|all| all.insert(hwnd, (width, height)));
+                let color = 0x10_20_30 + n * 0x1_02_04;
+                order.send(color).unwrap();
+                finished.recv().unwrap();
+                assert_eq!(swap(hwnd), 1);
+                let all = (width * height) as usize;
+                window.shows((width as usize, height as usize, &[(color, all)]), &[]);
+            }
+            std::mem::forget(window);
+            drop(order);
+        });
+        // 那条线程放下、删掉以后也换得了
+        assert_eq!(swap(hwnd), 1);
+        assert!(seen(hwnd).is_some_and(|(width, height, _)| (width, height) == (24, 27)));
+        close(hwnd);
+    }
+}
+
 /// 开了又关的窗口，图层和画面都还回去：先删上下文的、先关窗口的、关窗口时上下文在画别的窗口的
 #[test]
 fn layers_of_closed_windows_are_given_back() {
@@ -761,8 +856,13 @@ fn layers_of_closed_windows_are_given_back() {
         }
         let one = Painter::again(hwnd, size, 1);
         // 安全：上下文是当前的
-        unsafe { clear(n) };
+        unsafe {
+            clear(n);
+            glFinish();
+        }
         one.swap();
+        // 别的线程替它换过的，那边另建的上下文和画面也要还
+        assert_eq!(std::thread::spawn(move || swap(hwnd)).join().unwrap(), 1);
         if n % 3 == 1 {
             close(hwnd);
             assert!(picture(hwnd).is_none(), "窗口关了，图层还在");
@@ -772,7 +872,7 @@ fn layers_of_closed_windows_are_given_back() {
         assert_eq!(long.make_current(0x118), 1);
     }
     let after = memory();
-    // 一扇 512×512 的有正面、背面、深度、三张轮着上屏的，都不还的话两百扇要一千多 MB
+    // 一扇 512×512 的有正面、背面、深度、三张轮着上屏的，一张 1 MB
     assert!(after < before + 150, "开关两百扇窗口，内存从 {before} MB 变 {after} MB");
 }
 
