@@ -82,7 +82,7 @@ chromium/ph.c	small32/ph.windows-2025.txt	0	-m32
 chromium/pipeinfo.c	small32/pipeinfo.windows-2025.txt	0	-m32 -lntdll
 chromium/pipemode.c	small32/pipemode.windows-2025.txt	0	-m32 -lntdll
 chromium/ptimes.c	small32/ptimes.windows-2025.txt	0	-m32 -lntdll
-chromium/samebase.c	small32/samebase.windows-2025.txt	0	-m32
+chromium/samebase.c	small32/samebase.windows-2025.txt	6	-m32
 chromium/sdbits.c	small32/sdbits.windows-2025.txt	0	-m32 -ladvapi32
 chromium/secdirs.c	small32/secdirs.windows-2025.txt	0	-m32 -lntdll -ladvapi32
 chromium/secdup.c	small32/secdup.windows-2025.txt	0	-m32 -lntdll -ladvapi32
@@ -115,3 +115,5 @@ wowmark.c	wowmark/windows-2025.tsv	0	-ladvapi32
 wowmark.c	wowmark32/windows-2025.tsv	0	-m32 -ladvapi32
 bits.c	bits/windows-2025.tsv	0	-lgdi32 -luser32
 bits.c	bits32/windows-2025.tsv	0	-m32 -lgdi32 -luser32
+homes32/homes32.c	homes32/homes32.windows-2025.txt	16	-m32
+homes32/look32.c	homes32/look32.windows-2025.txt	7	-lpsapi

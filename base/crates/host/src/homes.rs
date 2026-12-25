@@ -9,8 +9,11 @@
 //! 头一个用到的进程从 [`ROOM`] 里接着上一个往后拿一段。一个挨一个放是量出来的：照散列散开放，跨 dll 的短调用
 //! 多花 0 到 15% 的指令，看散列的运气（猜是 Rosetta 找跳转目标的表撞了，没查证）；挨着放的没量出多花。
 //!
+//! 只能放在 2 GB 以下的（32 位的 dll）另有一张表，用到的进程才打开：真 Windows 也是每个进程一样，都在 0x5000_0000 到 0x7800_0000，
+//! 从高往低一个挨一个（tools/nt-answers/homes32/homes32.c 的 `dlls_in_room`、`own_order`），下面留出一大片整的给程序。
+//!
 //! 重启以后表还在，照用。拿着表的进程都锁着它（`man 2 flock`，共享的）；没有别人时，快满了就清空重来。
-//! 打不开、满了：答没有，照以前那样各挑各的。
+//! 打不开、满了：答没有，照以前那样各挑各的。那一处在某个进程里有人占着，那个进程自己另挑。
 
 use std::io;
 use std::ops::Range;
@@ -19,12 +22,38 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
+/// 一张表：哪个文件，管哪一段地址
+struct Area {
+    file: &'static str,
+    room: Range<u64>,
+    /// 从高往低放
+    down: bool,
+    /// 用掉这么多字节以后，没有别人在用时清空
+    crowded: u64,
+    /// 打开它、又没有别人时，顺手收拾共用的映像（[`crate::prepared::tidy`]）
+    tidies: bool,
+}
+
+const GRANULARITY: u64 = base_nt::space::GRANULARITY;
+
 /// 能挪的 64 位映像放在这一段里，24 GB。真 Windows 上也在 0x7ff0_0000_0000 往上（`IB/high`）；
 /// Mac 的主线程的栈、系统库从 0x7ff7_0000_0000 往上，`mmap` 自己挑地方从低处挑。Mac 的 `malloc` 每个进程随机挑一处，
 /// 从 0x7f80_0000_0000 到 0x7ff8_0000_0000 都有：大约一千个进程里有一个正好压在 ntdll 上（2026-12-24 量的，5400 个里 6 个），
 /// 那个进程的只好放到别处（BACKLOG B136）
-const ROOM: Range<u64> = 0x7ff0_0000_0000..0x7ff6_0000_0000;
-const GRANULARITY: u64 = base_nt::space::GRANULARITY;
+const HIGH: Area = Area {
+    file: "image-places-2",
+    room: 0x7ff0_0000_0000..0x7ff6_0000_0000,
+    down: false,
+    crowded: 18 << 30,
+    tidies: true,
+};
+/// 只能放在低处的，512 MB。运行时里 32 位的一共 204 MB。用过 256 MB 就算挤了：越往下放，留给程序的那一整片越小，
+/// 趁没人用时清空，正用着的又挨着放回最上面。
+///
+/// 比真 Windows 的顶低 128 MB，是量出来的：同一组 dll 换着地方放，只要有代码在 0x7000_0000 以上，Rosetta 在每个进程里就多占
+/// 0.9 MB（2026-12-24 macOS 27.2，十二个 dll 的程序；从 0x7000_0000 往下、从 0x5000_0000 往上都不多。为什么没查证）
+const LOW: Area =
+    Area { file: "image-places-low-1", room: 0x5000_0000..0x7000_0000, down: true, crowded: 256 << 20, tidies: false };
 
 /// 表里最多几项。运行时有七百来个 dll，换几次版本也够
 const ENTRIES: usize = 4096;
@@ -32,7 +61,7 @@ const ENTRIES: usize = 4096;
 const CROWDED: u64 = ENTRIES as u64 / 4 * 3;
 /// 从散列到的那一项往后最多看几项
 const PROBES: usize = 64;
-/// 头两个字：拿到哪了（离 [`ROOM`] 开头多远）、有几项；后面一项两个字
+/// 头两个字：用掉了多少字节（从 [`Area::room`] 的一头起）、有几项；后面一项两个字
 const WORDS: usize = 2 + 2 * ENTRIES;
 
 struct Homes {
@@ -41,12 +70,14 @@ struct Homes {
     _file: std::fs::File,
 }
 
-/// `identity` 这个文件的映像放在哪，要 `size` 字节的地方。只管哪个地址，占不占得到是程序内存的事（[`base_nt::space`]）
-pub(crate) fn place(identity: &[i64], size: u64) -> Option<u64> {
-    static HOMES: OnceLock<Option<Homes>> = OnceLock::new();
-    let homes = HOMES.get_or_init(|| {
+/// `identity` 这个文件的映像放在哪，要 `size` 字节的地方；`low` 的在 2 GB 以下。
+/// 只管哪个地址，占不占得到是程序内存的事（[`base_nt::space`]）
+pub(crate) fn place(identity: &[i64], size: u64, low: bool) -> Option<u64> {
+    static HOMES: [OnceLock<Option<Homes>>; 2] = [const { OnceLock::new() }; 2];
+    let area = if low { &LOW } else { &HIGH };
+    let homes = HOMES[usize::from(low)].get_or_init(|| {
         let folder = crate::base_folder_from(|name| std::env::var_os(name))?;
-        let opened = std::fs::create_dir_all(&folder).and_then(|()| open(&folder.join("image-places-2")));
+        let opened = std::fs::create_dir_all(&folder).and_then(|()| open(&folder.join(area.file), area));
         let told = |error: &io::Error| {
             if crate::verbose() {
                 eprintln!("映像放在哪的表打不开（{error}），这个进程自己挑");
@@ -54,10 +85,10 @@ pub(crate) fn place(identity: &[i64], size: u64) -> Option<u64> {
         };
         opened.inspect_err(told).ok()
     });
-    place_in(homes.as_ref()?.words, key_of(identity), size)
+    place_in(homes.as_ref()?.words, key_of(identity), size, area)
 }
 
-fn open(path: &std::path::Path) -> io::Result<Homes> {
+fn open(path: &std::path::Path, area: &Area) -> io::Result<Homes> {
     let mut options = std::fs::OpenOptions::new();
     let file = options.read(true).write(true).create(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(path)?;
     let lock = |how| {
@@ -81,10 +112,10 @@ fn open(path: &std::path::Path) -> io::Result<Homes> {
     // 安全：上面映射的 WORDS 个字，按页对齐，几个进程都只用原子操作碰
     let words = unsafe { std::slice::from_raw_parts(at.cast::<AtomicU64>(), WORDS) };
     if alone {
-        if words[1].load(Ordering::Relaxed) >= CROWDED {
+        if words[0].load(Ordering::Relaxed) >= area.crowded || words[1].load(Ordering::Relaxed) >= CROWDED {
             words.iter().for_each(|word| word.store(0, Ordering::Relaxed));
         }
-        if let Some(folder) = path.parent() {
+        if let Some(folder) = path.parent().filter(|_| area.tidies) {
             crate::prepared::tidy(folder);
         }
     }
@@ -101,7 +132,8 @@ fn key_of(identity: &[i64]) -> u64 {
     (hash ^ hash >> 32).wrapping_mul(0x9e37_79b9_7f4a_7c15).max(1)
 }
 
-fn place_in(words: &[AtomicU64], key: u64, size: u64) -> Option<u64> {
+fn place_in(words: &[AtomicU64], key: u64, size: u64, area: &Area) -> Option<u64> {
+    let room = &area.room;
     let (head, entries) = words.split_at(2);
     let first = (key >> 32) as usize % ENTRIES;
     let entry = (0..PROBES).map(|i| (first + i) % ENTRIES * 2).find(|&at| {
@@ -117,14 +149,23 @@ fn place_in(words: &[AtomicU64], key: u64, size: u64) -> Option<u64> {
     // 还没定的自己定：几个进程一起来的，先写上的算，别的那一段地址就空着。占了名字没来得及写的进程没了也不碍事
     let at = match place.load(Ordering::Relaxed) {
         0 => {
-            let offset = head[0].fetch_add(size.checked_next_multiple_of(GRANULARITY)?, Ordering::Relaxed);
-            let at = ROOM.start.checked_add(offset).filter(|at| *at < ROOM.end)?;
+            let size = size.checked_next_multiple_of(GRANULARITY)?;
+            let mut used = head[0].load(Ordering::Relaxed);
+            loop {
+                // 放不下的不动它：后面小的还放得下
+                let more = used.checked_add(size).filter(|more| *more <= room.end - room.start)?;
+                match head[0].compare_exchange(used, more, Ordering::Relaxed, Ordering::Relaxed) {
+                    Ok(_) => break,
+                    Err(now) => used = now,
+                }
+            }
+            let at = if area.down { room.end - used - size } else { room.start + used };
             place.compare_exchange(0, at, Ordering::Relaxed, Ordering::Relaxed).err().unwrap_or(at)
         }
         at => at,
     };
     // 表是盘上的文件，里面的数不能信
-    let fits = at.is_multiple_of(GRANULARITY) && ROOM.contains(&at) && size <= ROOM.end - at;
+    let fits = at.is_multiple_of(GRANULARITY) && room.contains(&at) && size <= room.end - at;
     fits.then_some(at)
 }
 
@@ -138,61 +179,100 @@ mod tests {
 
     #[test]
     fn every_process_gets_the_same_place_one_after_another() {
-        let words = table();
         let (a, b, c) = (key_of(&[1, 2]), key_of(&[1, 3]), key_of(&[2, 1]));
         assert!(a != b && b != c && a != c);
-        assert_eq!(place_in(&words, a, 0x12_3456), Some(ROOM.start));
-        assert_eq!(place_in(&words, b, 0x1000), Some(ROOM.start + 0x13_0000), "挨着上一个，64 KB 对齐");
-        assert_eq!(place_in(&words, c, 0x1000), Some(ROOM.start + 0x14_0000));
-        assert_eq!(place_in(&words, a, 0x12_3456), Some(ROOM.start), "再问还是它");
-        assert_eq!(words[1].load(Ordering::Relaxed), 3);
+        let (high, low) = (HIGH.room.start, LOW.room.end);
+        for (area, at) in [
+            (&HIGH, [high, high + 0x13_0000, high + 0x14_0000]),
+            // 从高往低（homes32.c 的 `own_order`）
+            (&LOW, [low - 0x13_0000, low - 0x14_0000, low - 0x15_0000]),
+        ] {
+            let words = table();
+            assert_eq!(place_in(&words, a, 0x12_3456, area), Some(at[0]));
+            assert_eq!(place_in(&words, b, 0x1000, area), Some(at[1]), "挨着上一个，64 KB 对齐");
+            assert_eq!(place_in(&words, c, 0x1000, area), Some(at[2]));
+            assert_eq!(place_in(&words, a, 0x12_3456, area), Some(at[0]), "再问还是它");
+            assert_eq!(words[1].load(Ordering::Relaxed), 3);
+        }
+    }
+
+    /// 低处的那一段：不压着 0x40_0000、0x1000_0000 这些写在文件里的老地址，也不到 0x7000_0000（[`LOW`]）、共享数据页（0x7ffe_0000）
+    #[test]
+    fn low_places_stay_clear_of_fixed_addresses() {
+        let words = table();
+        let (mut lowest, mut highest) = (u64::MAX, 0);
+        for n in 0..1500 {
+            if let Some(at) = place_in(&words, key_of(&[n]), 0x6_1000, &LOW) {
+                (lowest, highest) = (lowest.min(at), highest.max(at + 0x7_0000));
+            }
+        }
+        assert!(lowest >= 0x5000_0000 && highest == 0x7000_0000, "{lowest:#x} {highest:#x}");
+        assert!(lowest < 0x5000_0000 + 0x7_0000, "整段都用上：{lowest:#x}");
     }
 
     /// 占了名字还没写放在哪就没了的，下一个来问的补上
     #[test]
     fn a_half_written_entry_is_finished_by_the_next() {
-        let words = table();
-        let key = key_of(&[7]);
-        words[2 + 2 * ((key >> 32) as usize % ENTRIES)].store(key, Ordering::Relaxed);
-        assert_eq!(place_in(&words, key, 0x1000), Some(ROOM.start));
-        assert_eq!(place_in(&words, key, 0x1000), Some(ROOM.start));
+        for (area, at) in [(&HIGH, HIGH.room.start), (&LOW, LOW.room.end - 0x1_0000)] {
+            let words = table();
+            let key = key_of(&[7]);
+            words[2 + 2 * ((key >> 32) as usize % ENTRIES)].store(key, Ordering::Relaxed);
+            assert_eq!(place_in(&words, key, 0x1000, area), Some(at));
+            assert_eq!(place_in(&words, key, 0x1000, area), Some(at));
+        }
     }
 
     /// 表里的数乱了、地方用完了、项满了，都答没有，不给坏地址
     #[test]
     fn bad_tables_give_no_place() {
         let key = key_of(&[7]);
-        for bad in [1, ROOM.start + 1, ROOM.start - GRANULARITY, ROOM.end, ROOM.end - GRANULARITY, u64::MAX] {
+        for area in [&HIGH, &LOW] {
+            let room = &area.room;
+            for bad in [1, room.start + 1, room.start - GRANULARITY, room.end, room.end - GRANULARITY, u64::MAX] {
+                let words = table();
+                assert!(place_in(&words, key, 0x1000, area).is_some());
+                words[3 + 2 * ((key >> 32) as usize % ENTRIES)].store(bad, Ordering::Relaxed);
+                assert_eq!(place_in(&words, key, 0x2_0000, area), None, "{bad:#x}");
+            }
+            for used in [room.end - room.start, u64::MAX - 0xffff] {
+                let words = table();
+                words[0].store(used, Ordering::Relaxed);
+                assert_eq!(place_in(&words, key, 0x1000, area), None, "{used:#x}");
+            }
             let words = table();
-            assert_eq!(place_in(&words, key, 0x1000), Some(ROOM.start));
-            words[3 + 2 * ((key >> 32) as usize % ENTRIES)].store(bad, Ordering::Relaxed);
-            assert_eq!(place_in(&words, key, 0x2_0000), None, "{bad:#x}");
+            words[2..].iter().for_each(|word| word.store(5, Ordering::Relaxed));
+            assert_eq!(place_in(&words, key, 0x1000, area), None);
         }
-        for used in [ROOM.end - ROOM.start, u64::MAX - 0xffff] {
-            let words = table();
-            words[0].store(used, Ordering::Relaxed);
-            assert_eq!(place_in(&words, key, 0x1000), None, "{used:#x}");
-        }
-        let words = table();
-        words[2..].iter().for_each(|word| word.store(5, Ordering::Relaxed));
-        assert_eq!(place_in(&words, key, 0x1000), None);
     }
 
-    /// 挤了的表：还有别人用着不清，没有别人了才清空
+    /// 剩下的地方放不下一个大的，不耽误后来的小的
+    #[test]
+    fn one_that_does_not_fit_leaves_the_rest_for_others() {
+        let words = table();
+        let whole = LOW.room.end - LOW.room.start;
+        assert_eq!(place_in(&words, key_of(&[1]), whole - 0x2_0000, &LOW), Some(LOW.room.start + 0x2_0000));
+        assert_eq!(place_in(&words, key_of(&[2]), 0x3_0000, &LOW), None);
+        assert_eq!(place_in(&words, key_of(&[3]), 0x2_0000, &LOW), Some(LOW.room.start));
+    }
+
+    /// 挤了的表（项多了，或者地方用多了）：还有别人用着不清，没有别人了才清空
     #[test]
     fn a_crowded_table_starts_over_when_nobody_uses_it() {
         let path = std::env::temp_dir().join(format!("keainie-homes-{}", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        let first = open(&path).unwrap();
-        let at = place_in(first.words, key_of(&[1]), 0x1_0000).unwrap();
-        assert_eq!(place_in(first.words, key_of(&[2]), 0x1_0000), Some(at + 0x1_0000));
-        first.words[1].store(CROWDED, Ordering::Relaxed);
-        let second = open(&path).unwrap();
-        assert_eq!(place_in(second.words, key_of(&[2]), 0x1_0000), Some(at + 0x1_0000), "还有人用着");
-        drop((first, second));
-        let third = open(&path).unwrap();
-        assert_eq!(third.words[1].load(Ordering::Relaxed), 0);
-        assert_eq!(place_in(third.words, key_of(&[2]), 0x1_0000), Some(at), "从头来过");
+        for (area, word, much) in [(&HIGH, 1, CROWDED), (&LOW, 1, CROWDED), (&LOW, 0, LOW.crowded)] {
+            let _ = std::fs::remove_file(&path);
+            let first = open(&path, area).unwrap();
+            let one = place_in(first.words, key_of(&[1]), 0x1_0000, area).unwrap();
+            let two = place_in(first.words, key_of(&[2]), 0x1_0000, area).unwrap();
+            assert_ne!(one, two);
+            first.words[word].store(much, Ordering::Relaxed);
+            let second = open(&path, area).unwrap();
+            assert_eq!(place_in(second.words, key_of(&[2]), 0x1_0000, area), Some(two), "还有人用着");
+            drop((first, second));
+            let third = open(&path, area).unwrap();
+            assert_eq!(third.words[1].load(Ordering::Relaxed), 0);
+            assert_eq!(place_in(third.words, key_of(&[2]), 0x1_0000, area), Some(one), "从头来过");
+        }
         std::fs::remove_file(&path).unwrap();
     }
 }

@@ -33,7 +33,9 @@ impl process::Process for NoOther {
 fn images_are_placed_like_real_windows() {
     a_movable_image_is_not_placed_at_its_own_address();
     the_place_told_stays_taken_until_the_image_is_mapped_there();
-    an_image_put_elsewhere_says_where_it_is();
+    an_image_put_elsewhere_says_where_it_is(false);
+    #[cfg(target_arch = "x86_64")]
+    an_image_put_elsewhere_says_where_it_is(true);
     the_last_image_is_kept_until_another_comes();
     #[cfg(target_arch = "x86_64")]
     a_movable_32_bit_image_is_not_placed_at_its_own_low_address();
@@ -268,36 +270,55 @@ fn the_place_told_stays_taken_until_the_image_is_mapped_there() {
 
 /// 常放的那处（[`base_nt::image::Image::usual`]）有人占着，映射到了别处：视图里的地址要是改到新地方的。
 /// 几个进程共用摆好的那份（`prepared.rs`）以后漏过：视图先映上大家的那份，再另抄一份改，映着的还是没改的，
-/// 偶尔有个进程的 ntdll 放到别处，它的表就指着别人的 dll，开门就没
-fn an_image_put_elsewhere_says_where_it_is() {
-    use base_nt::space::Pages;
+/// 偶尔有个进程的 ntdll 放到别处，它的表就指着别人的 dll，开门就没。`narrow` 的是 32 位的，都在低处
+fn an_image_put_elsewhere_says_where_it_is(narrow: bool) {
+    use base_nt::space::{Pages, MEM_RESERVE, PAGE_NOACCESS};
+    #[cfg(target_arch = "x86_64")]
+    let pages = || if narrow { MacPages::new().unwrap() } else { MacPages::without_low() };
+    #[cfg(not(target_arch = "x86_64"))]
+    let pages = MacPages::without_low;
     let mac = MacPages::without_low();
     // 0x1000 处写着自己的地址，在重定位表里
     let says = |view: u64| {
         // 安全：刚映射好的视图，这一节可以读
-        unsafe { ((view + 0x1000) as *const u64).read() - 0x1000 }
+        let told = unsafe { ((view + 0x1000) as *const u64).read() };
+        (if narrow { told & 0xffff_ffff } else { told }) - 0x1000
     };
     for (round, (taken, given)) in [(false, false), (true, false), (false, true), (true, true)].into_iter().enumerate()
     {
-        let what = format!("常放的那处占着 {taken}，指定地址 {given}");
-        let (space, images) = (Space::new(MacPages::without_low()), Images::default());
+        let what = format!("32 位 {narrow}，常放的那处占着 {taken}，指定地址 {given}");
+        let (space, images) = (Space::new(pages()), Images::default());
         // 每回一个新文件：放开的地方底座自己留着，同一处占不到第二回
         let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("elsewhere-{}-{round}.dll", std::process::id()));
-        std::fs::write(&path, small_64_bit_dll(0x7_0000_0000)).unwrap();
+            .join(format!("elsewhere-{}-{narrow}-{round}.dll", std::process::id()));
+        let dll = if narrow { small_32_bit_dll(0x1000_0000) } else { small_64_bit_dll(0x7_0000_0000) };
+        std::fs::write(&path, dll).unwrap();
         let section = image_section(&images, &path);
         std::fs::remove_file(&path).unwrap();
         let image = Arc::clone(section.image().unwrap());
         let (usual, size) = (image.usual().unwrap(), image.size().next_multiple_of(mac.page_size()));
-        if taken {
+        assert_eq!((0x5000_0000..0x7000_0000).contains(&usual), narrow, "{usual:#x}");
+        // 低处整段是底座自己的，向程序的表里占；别处的向 Mac 占
+        if taken && narrow {
+            assert!(space.allocate(usual, 0, size, MEM_RESERVE, PAGE_NOACCESS).is_ok(), "{what}");
+        } else if taken {
             assert_eq!(mac.reserve(Some(usual), size), Some(usual), "{what}");
         }
-        let base = if given { usual + 0x1000_0000 } else { 0 };
+        let base = match (given, narrow) {
+            (false, _) => 0,
+            (true, false) => usual + 0x1000_0000,
+            (true, true) => 0x3000_0000,
+        };
         let call = MapView { base, zero_bits: 0, commit_size: 0, offset: 0, size: 0, top_down: false, protect: 2 };
         let (range, status) = space.map_view(&section, call).unwrap();
         let home = image.home().unwrap();
         assert_eq!((home == usual, range.start == home), (!taken, !given), "{what}");
-        assert_eq!(status, if given { Status::IMAGE_NOT_AT_BASE } else { Status::SUCCESS }, "{what}");
+        let expected = match (narrow, given) {
+            (true, _) => Status::IMAGE_MACHINE_TYPE_MISMATCH,
+            (false, true) => Status::IMAGE_NOT_AT_BASE,
+            (false, false) => Status::SUCCESS,
+        };
+        assert_eq!(status, expected, "{what}");
         assert_eq!(says(range.start), home, "{what}");
         // 再映射一个视图，看到的是同一份
         let (again, _) = space.map_view(&section, MapView { base: 0, ..call }).unwrap();
@@ -305,13 +326,13 @@ fn an_image_put_elsewhere_says_where_it_is() {
         for view in [range.start, again.start] {
             space.unmap_view(view).unwrap();
         }
-        if taken {
+        if taken && !narrow {
             mac.release(usual, size);
         }
     }
 }
 
-/// 32 位能挪的映像只能放在自己那段低地址里，那里看表挑：也要躲开文件里写的地址，挑完从表里去掉（ADR 0161）。
+/// 32 位能挪的映像只能放在自己那段低地址里，常放的那处有人占着时看表挑：也要躲开文件里写的地址，挑完从表里去掉（ADR 0161）。
 #[cfg(target_arch = "x86_64")]
 fn a_movable_32_bit_image_is_not_placed_at_its_own_low_address() {
     use base_nt::space::{MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS};
@@ -325,6 +346,9 @@ fn a_movable_32_bit_image_is_not_placed_at_its_own_low_address() {
         std::fs::write(&path, small_32_bit_dll(u32::try_from(free).unwrap())).unwrap();
         let section = image_section(&images, &path);
         std::fs::remove_file(&path).unwrap();
+        let image = section.image().unwrap();
+        let (usual, size) = (image.usual().unwrap(), image.size());
+        assert_eq!(space.allocate(usual, 0, size, MEM_RESERVE, PAGE_NOACCESS).map(|r| r.start), Ok(usual));
         let home = if ask_first {
             space.home_of(section.image().unwrap()).unwrap()
         } else {
@@ -334,7 +358,7 @@ fn a_movable_32_bit_image_is_not_placed_at_its_own_low_address() {
             assert_eq!(status, Status(0x4000_000E), "给别的处理器的");
             range.start
         };
-        assert!(home != free && home < u64::from(u32::MAX), "{home:#x} ask_first={ask_first}");
+        assert!(home != free && home != usual && home < u64::from(u32::MAX), "{home:#x} ask_first={ask_first}");
         let again = space.allocate(free, 0, 0x1_0000, MEM_RESERVE, PAGE_NOACCESS);
         assert_eq!(again.map(|r| r.start), Ok(free), "躲开的地方要放开");
     }

@@ -108,8 +108,8 @@ impl section::Source for MacSource {
         Some(source)
     }
 
-    fn usual_place(identity: &[i64; 7], size: u64) -> Option<u64> {
-        crate::homes::place(identity, size)
+    fn usual_place(identity: &[i64; 7], size: u64, low: bool) -> Option<u64> {
+        crate::homes::place(identity, size, low)
     }
 
     fn prepared(

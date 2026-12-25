@@ -1040,13 +1040,8 @@ impl<P: Pages> Space<P> {
         if image.is_none() {
             return Ok(self.low_first(regions, size, GRANULARITY, top_down));
         }
-        // 32 位的放到 4 GB 以上就改不了重定位了。实在没有低地址（arm64 的进程）也让它映射，反正不能执行。
-        // 32 位程序的进程里，64 位的 dll 自己写的地址在 4 GB 以下的也留在下面（微软安全博客「Software defense: mitigating common
-        // exploitation techniques」：基址在 4 GB 以下的 64 位映像随机化时不出 4 GB）：借来的 wow64cpu.dll 靠它，32 位代码要跳得到
-        let below = |image: &&Arc<Image<P::Source>>| {
-            !image.is_64() || (crate::wow::is_on() && image.preferred() <= u32::MAX.into())
-        };
-        let low = image.filter(below);
+        // 实在没有低地址（arm64 的进程）也让它映射，反正不能执行
+        let low = image.filter(|image| image.stays_low());
         Ok(low.and_then(|_| self.find_low(regions, size, Bounds::below(u32::MAX.into()), top_down).ok()))
     }
 
@@ -1054,12 +1049,11 @@ impl<P: Pages> Space<P> {
     fn empty_place(&self, regions: &mut Regions<P::Source>, image: &Arc<Image<P::Source>>) -> Option<u64> {
         let held = self.keep_off(regions, Some(image.preferred()), image.size());
         let size = up(image.size(), self.pages.page_size());
-        let low = self.low_for(regions, Some(image), image.size(), HIGHEST, false).ok().flatten();
-        let usual = || {
-            let range = image.usual().map(|at| at..at + size);
-            range.filter(|range| check_free(regions, range).is_ok() && self.hold(range)).map(|range| range.start)
-        };
-        let at = low.or_else(usual).or_else(|| self.pages.reserve(None, size));
+        let usual = image.usual().and_then(|at| Some(at..at.checked_add(size)?));
+        let usual =
+            usual.filter(|range| check_free(regions, range).is_ok() && self.hold(range)).map(|range| range.start);
+        let low = || self.low_for(regions, Some(image), image.size(), HIGHEST, false).ok().flatten();
+        let at = usual.or_else(low).or_else(|| self.pages.reserve(None, size));
         // 占着不还：问完「放在哪」再映射，中间别人（同一个进程里任何向 macOS 要内存的）拿不走
         if let Some(at) = at.filter(|at| !self.pages.own().contains(at)) {
             self.kept().push((at..at + size, Arc::downgrade(image)));

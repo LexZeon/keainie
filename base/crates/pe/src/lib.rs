@@ -398,6 +398,11 @@ impl<'a> Image<'a> {
         self.dll_characteristics & DLL_DYNAMIC_BASE != 0
     }
 
+    /// 是 dll 还是 exe（文档「PE Format」的 IMAGE_FILE_DLL）
+    pub fn is_dll(&self) -> bool {
+        self.characteristics & FILE_DLL != 0
+    }
+
     /// 能不能放在 2 GB 以上（文档「PE Format」的 IMAGE_FILE_LARGE_ADDRESS_AWARE）
     pub fn large_address_aware(&self) -> bool {
         self.characteristics & FILE_LARGE_ADDRESS_AWARE != 0
