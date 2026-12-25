@@ -17,6 +17,23 @@ a product takes the folders that are left empty along (parents of folders
 from the CreateFolder table, folders of shortcuts; never shell folders),
 and an .ini file with its last key.
 
+A deferred custom action only sees CustomActionData, ProductCode and
+UserSID, and MSIRUNMODE_SCHEDULED is not set while a rollback or commit
+action runs. A package that is replaced by a newer one is removed with
+UPGRADINGPRODUCTCODE, which is how packages know that they must keep the
+user's settings; there may be more than one of them.
+
+Cancelling works: the button of a modeless progress dialog did nothing, a
+user interface handler that returned IDCANCEL was not heard, and what had
+been installed so far stayed. It is now undone, before the last dialog
+says so, as after a failure. Files from a cabinet are reported when they
+come out, so that the progress moves and the button can be pressed.
+
+The basic user interface level has its window ("Please wait while Windows
+configures ..."), also for packages without dialogs of their own, and
+msiexec /x without /q asks once and shows that window instead of the
+dialogs of the package. This is what the list of installed programs runs.
+
 Checked against Windows Server 2025 (tools/milestones/install/look.c).
 ---
 --- a/dlls/msi/action.c
@@ -45,10 +62,11 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c).
      msi_reg_set_val_dword(hkey, L"AdvertiseFlags", 0x184);
      msi_reg_set_val_dword(hkey, INSTALLPROPERTY_INSTANCETYPEW, 0);
      msi_reg_set_val_multi_str(hkey, L"Clients", L":\0");
-@@ -4443,7 +4447,26 @@
+@@ -4442,6 +4446,25 @@
+     rc = MSI_IterateRecords(view, NULL, ITERATE_WriteIniValues, package);
      msiobj_release(&view->hdr);
      return rc;
- }
++}
 +
 +/* Windows removes the file along with the last key in it */
 +static void remove_empty_ini_file( const WCHAR *filename )
@@ -56,7 +74,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c).
 +    static const DWORD size = 32768;
 +    WCHAR *names, *p, key[4];
 +    BOOL empty = TRUE;
- 
++
 +    if (GetFileAttributesW( filename ) == INVALID_FILE_ATTRIBUTES) return;
 +    if (!(names = malloc( size * sizeof(WCHAR) ))) return;
 +    if (GetPrivateProfileSectionNamesW( names, size, filename ) >= size - 2) empty = FALSE;
@@ -67,11 +85,9 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c).
 +    WritePrivateProfileStringW( NULL, NULL, NULL, filename ); /* flush the cache */
 +    TRACE( "removing %s\n", debugstr_w(filename) );
 +    if (!DeleteFileW( filename )) WARN( "failed to remove %s: %lu\n", debugstr_w(filename), GetLastError() );
-+}
-+
+ }
+ 
  static UINT ITERATE_RemoveIniValuesOnUninstall( MSIRECORD *row, LPVOID param )
- {
-     MSIPACKAGE *package = param;
 @@ -4486,6 +4509,7 @@
          {
              WARN( "unable to remove key %lu\n", GetLastError() );
@@ -110,7 +126,92 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c).
  
      GetLocalTime(&systime);
      swprintf(date, ARRAY_SIZE(date), L"%d%02d%02d", systime.wYear, systime.wMonth, systime.wDay);
-@@ -7979,6 +8007,7 @@
+@@ -7459,45 +7487,49 @@
+ 
+ static UINT ITERATE_RemoveExistingProducts( MSIRECORD *rec, LPVOID param )
+ {
++    static const WCHAR format[] = L"msiexec /qn /i %s REMOVE=%s UPGRADINGPRODUCTCODE=%s";
+     MSIPACKAGE *package = param;
+     const WCHAR *property = MSI_RecordGetString( rec, 7 );
+     int attrs = MSI_RecordGetInteger( rec, 5 );
+-    UINT len = ARRAY_SIZE( L"msiexec /qn /i %s REMOVE=%s" );
+-    WCHAR *product, *features, *cmd;
++    WCHAR *products, *product, *next, *features, *cmd;
+     STARTUPINFOW si;
+     PROCESS_INFORMATION info;
+-    BOOL ret;
++    UINT len, r = ERROR_SUCCESS;
+ 
+     if (attrs & msidbUpgradeAttributesOnlyDetect) return ERROR_SUCCESS;
+-    if (!(product = msi_dup_property( package->db, property ))) return ERROR_SUCCESS;
++    if (!(products = msi_dup_property( package->db, property ))) return ERROR_SUCCESS;
+ 
+     deformat_string( package, MSI_RecordGetString( rec, 6 ), &features );
+ 
+-    len += lstrlenW( product );
+-    if (features)
+-        len += lstrlenW( features );
+-    else
+-        len += ARRAY_SIZE( L"ALL" );
+-
+-    if (!(cmd = malloc( len * sizeof(WCHAR) )))
++    /* FindRelatedProducts puts a semicolon between the product codes */
++    for (product = products; product && r == ERROR_SUCCESS; product = next)
+     {
+-        free( product );
+-        free( features );
+-        return ERROR_OUTOFMEMORY;
+-    }
+-    swprintf( cmd, len, L"msiexec /qn /i %s REMOVE=%s", product, features ? features : L"ALL" );
+-    free( product );
+-    free( features );
++        if ((next = wcschr( product, ';' ))) *next++ = 0;
++        if (!*product) continue;
+ 
+-    memset( &si, 0, sizeof(STARTUPINFOW) );
+-    ret = CreateProcessW( NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &info );
+-    free( cmd );
+-    if (!ret) return GetLastError();
+-    CloseHandle( info.hThread );
++        /* the old package can tell from UPGRADINGPRODUCTCODE that it makes way for another version */
++        len = ARRAY_SIZE( format ) + lstrlenW( product ) + (features ? lstrlenW( features ) : 3)
++              + lstrlenW( package->ProductCode );
++        if (!(cmd = malloc( len * sizeof(WCHAR) )))
++        {
++            r = ERROR_OUTOFMEMORY;
++            break;
++        }
++        swprintf( cmd, len, format, product, features ? features : L"ALL", package->ProductCode );
+ 
+-    WaitForSingleObject( info.hProcess, INFINITE );
+-    CloseHandle( info.hProcess );
+-    return ERROR_SUCCESS;
++        memset( &si, 0, sizeof(STARTUPINFOW) );
++        if (CreateProcessW( NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &info ))
++        {
++            CloseHandle( info.hThread );
++            WaitForSingleObject( info.hProcess, INFINITE );
++            CloseHandle( info.hProcess );
++        }
++        else r = GetLastError();
++        free( cmd );
++    }
++    free( products );
++    free( features );
++    return r;
+ }
+ 
+ static UINT ACTION_RemoveExistingProducts( MSIPACKAGE *package )
+@@ -7847,6 +7879,8 @@
+         }
+     }
+ 
++    if (msi_is_cancelled( package )) return ERROR_INSTALL_USEREXIT;
++
+     package->action_progress_increment = 0;
+     rc = ACTION_HandleStandardAction(package, action);
+ 
+@@ -7979,6 +8013,7 @@
      msi_set_original_database_property( package->db, szPackagePath );
      msi_parse_command_line( package, szCommandLine, FALSE );
      msi_adjust_privilege_properties( package );
@@ -118,6 +219,52 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c).
      msi_set_context( package );
  
      productcode = msi_dup_property( package->db, L"ProductCode" );
+@@ -7997,7 +8032,20 @@
+     }
+ 
+     rc = ACTION_PerformAction(package, action);
++    if (InterlockedExchange( &package->user_exit, 0 )) rc = ERROR_INSTALL_USEREXIT;
+ 
++    /* first undo what has been done, then say that it failed or was cancelled */
++    if (rc != ERROR_SUCCESS && rc != ERROR_INSTALL_SUSPEND
++        && !msi_get_property_int( package->db, L"RollbackDisabled", 0 ))
++        package->need_rollback = TRUE;
++    if (package->need_rollback && !(reinstall = msi_dup_property( package->db, L"REINSTALL" )))
++    {
++        ACTION_FinishCustomActions(package);
++        WARN("installation failed, running rollback script\n");
++        execute_script( package, SCRIPT_ROLLBACK );
++    }
++    free( reinstall );
++
+     /* process the ending type action */
+     if (rc == ERROR_SUCCESS)
+         ACTION_PerformEndAction(package, action, -1);
+@@ -8006,23 +8054,12 @@
+     else if (rc == ERROR_INSTALL_SUSPEND)
+         ACTION_PerformEndAction(package, action, -4);
+     else  /* failed */
+-    {
+         ACTION_PerformEndAction(package, action, -3);
+-        if (!msi_get_property_int( package->db, L"RollbackDisabled", 0 ))
+-        {
+-            package->need_rollback = TRUE;
+-        }
+-    }
+ 
+     /* finish up running custom actions */
+     ACTION_FinishCustomActions(package);
+ 
+-    if (package->need_rollback && !(reinstall = msi_dup_property( package->db, L"REINSTALL" )))
+-    {
+-        WARN("installation failed, running rollback script\n");
+-        execute_script( package, SCRIPT_ROLLBACK );
+-    }
+-    free( reinstall );
++    msi_basic_ui_close( package );
+     free( action );
+ 
+     if (rc == ERROR_SUCCESS && package->need_reboot_at_end)
 --- a/dlls/msi/custom.c
 +++ b/dlls/msi/custom.c
 @@ -914,6 +914,12 @@
@@ -169,16 +316,316 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c).
      free( exe );
      free( arg );
      if (handle == INVALID_HANDLE_VALUE) return ERROR_SUCCESS;
+--- a/dlls/msi/dialog.c
++++ b/dlls/msi/dialog.c
+@@ -3963,6 +3963,9 @@
+ static void dialog_end_dialog( msi_dialog *dialog )
+ {
+     TRACE("%p\n", dialog);
++    /* nobody waits for a modeless dialog, the one that shows the progress: whatever runs has to stop */
++    if (dialog->retval == IDCANCEL && !(dialog->attributes & msidbDialogAttributesModal))
++        InterlockedExchange( &dialog->package->user_exit, 1 );
+     dialog->finished = 1;
+     PostMessageW(dialog->hwnd, WM_NULL, 0, 0);
+ }
+@@ -4556,4 +4559,242 @@
+     }
+     FIXME("unhandled event %s arg(%s)\n", debugstr_w(event), debugstr_w(argument));
+     return ERROR_SUCCESS;
++}
++
++/******************** The basic user interface level ***********************/
++
++/* A package that is installed with /qb, is removed from the list of installed programs or has no dialogs of its own
++ * does not show any: a small window says what is going on. It lives on a thread of its own, so that it can be moved and
++ * cancelled while the installation runs. */
++struct basic_ui
++{
++    MSIPACKAGE *package;
++    HANDLE thread;
++    HWND hwnd;
++    DWORD max, current, start;
++    BOOL backwards, configuring;
++};
++
++static INT_PTR CALLBACK basic_ui_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
++{
++    struct basic_ui *ui = (struct basic_ui *)GetWindowLongPtrW( hwnd, GWLP_USERDATA );
++
++    switch (msg)
++    {
++    case WM_INITDIALOG:
++    {
++        RECT rect, work;
++
++        ui = (struct basic_ui *)lparam;
++        SetWindowLongPtrW( hwnd, GWLP_USERDATA, lparam );
++        SendDlgItemMessageW( hwnd, IDC_PROGRESS_ICON, STM_SETICON, (WPARAM)LoadIconW( 0, (LPWSTR)IDI_APPLICATION ), 0 );
++        SendDlgItemMessageW( hwnd, IDC_PROGRESS_BAR, PBM_SETRANGE, 0, MAKELPARAM(0, 100) );
++        if (ui->package->ui_level & INSTALLUILEVEL_HIDECANCEL) ShowWindow( GetDlgItem( hwnd, IDCANCEL ), SW_HIDE );
++        GetWindowRect( hwnd, &rect );
++        SystemParametersInfoW( SPI_GETWORKAREA, 0, &work, 0 );
++        SetWindowPos( hwnd, 0, (work.left + work.right - rect.right + rect.left) / 2,
++                      (work.top + work.bottom - rect.bottom + rect.top) / 2, 0, 0, SWP_NOSIZE | SWP_NOZORDER );
++        return TRUE;
++    }
++    case WM_COMMAND:
++        if (LOWORD(wparam) == IDCANCEL && IsWindowEnabled( GetDlgItem( hwnd, IDCANCEL ) )
++            && !(ui->package->ui_level & INSTALLUILEVEL_HIDECANCEL))
++        {
++            WCHAR text[200];
++
++            LoadStringW( msi_hInstance, IDS_CANCELLING, text, ARRAY_SIZE(text) );
++            SetDlgItemTextW( hwnd, IDC_PROGRESS_TEXT, text );
++            EnableWindow( GetDlgItem( hwnd, IDCANCEL ), FALSE );
++            InterlockedExchange( &ui->package->user_exit, 1 );
++        }
++        return TRUE;
++    case WM_CLOSE:
++        /* only the installation closes it */
++        if (lparam) DestroyWindow( hwnd );
++        return TRUE;
++    case WM_DESTROY:
++        PostQuitMessage( 0 );
++        return TRUE;
++    }
++    return FALSE;
+ }
++
++struct basic_ui_start
++{
++    struct basic_ui *ui;
++    HANDLE ready;
++};
++
++static DWORD CALLBACK basic_ui_thread( void *arg )
++{
++    struct basic_ui_start *start = arg;
++    struct basic_ui *ui = start->ui;
++    HWND hwnd;
++    MSG msg;
++
++    hwnd = CreateDialogParamW( msi_hInstance, MAKEINTRESOURCEW(IDD_PROGRESS), gUIhwnd, basic_ui_proc, (LPARAM)ui );
++    ui->hwnd = hwnd;
++    SetEvent( start->ready ); /* start is gone from here on */
++    if (!hwnd) return 0;
++    while (GetMessageW( &msg, 0, 0, 0 ) > 0)
++    {
++        if (IsDialogMessageW( hwnd, &msg )) continue;
++        TranslateMessage( &msg );
++        DispatchMessageW( &msg );
++    }
++    return 0;
++}
++
++static struct basic_ui *basic_ui_open( MSIPACKAGE *package )
++{
++    struct basic_ui_start start;
++    struct basic_ui *ui;
++    WCHAR *remove, text[200];
++
++    if (package->basic_ui) return package->basic_ui;
++    if (!(ui = calloc( 1, sizeof(*ui) ))) return NULL;
++    ui->package = package;
++    start.ui = ui;
++    if (!(start.ready = CreateEventW( NULL, TRUE, FALSE, NULL )))
++    {
++        free( ui );
++        return NULL;
++    }
++    if ((ui->thread = CreateThread( NULL, 0, basic_ui_thread, &start, 0, NULL )))
++        WaitForSingleObject( start.ready, INFINITE );
++    CloseHandle( start.ready );
++    package->basic_ui = ui; /* also when there is no window: one try is enough */
++    if (!ui->hwnd) return ui;
++
++    remove = msi_dup_property( package->db, L"REMOVE" );
++    LoadStringW( msi_hInstance, remove && !wcsicmp( remove, L"ALL" ) ? IDS_PREPARING_REMOVE : IDS_PREPARING_INSTALL,
++                 text, ARRAY_SIZE(text) );
++    free( remove );
++    SetDlgItemTextW( ui->hwnd, IDC_PROGRESS_TEXT, text );
++    ShowWindow( ui->hwnd, SW_SHOWNORMAL );
++    return ui;
++}
++
++/* the record holds the numbers, the template comes from the package's own Error table if it has one */
++static void basic_ui_text( struct basic_ui *ui, int control, int error, MSIRECORD *record )
++{
++    WCHAR *template = msi_get_error_message( ui->package->db, error ), *text = NULL;
++    DWORD len = 0;
++
++    if (!template) return;
++    MSI_RecordSetStringW( record, 0, template );
++    free( template );
++    MSI_FormatRecordW( ui->package, record, NULL, &len );
++    len++;
++    if ((text = malloc( len * sizeof(WCHAR) )) && !MSI_FormatRecordW( ui->package, record, text, &len ))
++        SetDlgItemTextW( ui->hwnd, control, text );
++    free( text );
++}
++
++static void basic_ui_configuring( struct basic_ui *ui )
++{
++    MSIRECORD *record;
++    WCHAR *name;
++
++    if (ui->configuring) return;
++    ui->configuring = TRUE;
++    /* asked for its own dialogs, and there are none: like Windows, it stays with "Preparing to install..." */
++    if ((ui->package->ui_level & INSTALLUILEVEL_MASK) != INSTALLUILEVEL_BASIC) return;
++    if ((name = msi_dup_property( ui->package->db, INSTALLPROPERTY_PRODUCTNAMEW ))) SetWindowTextW( ui->hwnd, name );
++    free( name );
++    if (!(record = MSI_CreateRecord( 0 ))) return;
++    basic_ui_text( ui, IDC_PROGRESS_TEXT, MSIERR_CONFIGURING, record );
++    msiobj_release( &record->hdr );
++}
++
++/* how long it will take, once that can be told */
++static void basic_ui_time( struct basic_ui *ui )
++{
++    DWORD spent = GetTickCount() - ui->start, done = ui->backwards ? ui->max - ui->current : ui->current, left;
++    MSIRECORD *record;
++
++    if (spent < 2000 || !done || done >= ui->max || !(record = MSI_CreateRecord( 2 ))) return;
++    left = MulDiv( spent, ui->max - done, done ) / 1000 + 1;
++    if (left >= 60) MSI_RecordSetInteger( record, 1, left / 60 );
++    MSI_RecordSetInteger( record, 2, left % 60 );
++    basic_ui_text( ui, IDC_PROGRESS_TIME, MSIERR_TIMEREMAINING, record );
++    msiobj_release( &record->hdr );
++}
++
++/* INSTALLMESSAGE_PROGRESS: "Parsing Windows Installer Messages" in MSDN */
++static void basic_ui_progress( struct basic_ui *ui, MSIRECORD *record )
++{
++    int value = MSI_RecordGetInteger( record, 2 );
++    DWORD ticks = value > 0 ? value : 0;
++
++    basic_ui_configuring( ui );
++    if ((ui->package->ui_level & INSTALLUILEVEL_MASK) != INSTALLUILEVEL_BASIC) return;
++    switch (MSI_RecordGetInteger( record, 1 ))
++    {
++    case 0: /* start over */
++        ui->max = max( ticks, 1 );
++        ui->backwards = MSI_RecordGetInteger( record, 3 ) == 1;
++        ui->current = ui->backwards ? ui->max : 0;
++        ui->start = GetTickCount();
++        ShowWindow( GetDlgItem( ui->hwnd, IDC_PROGRESS_BAR ), SW_SHOWNA );
++        break;
++    case 1: /* how much each INSTALLMESSAGE_ACTIONDATA is worth */
++        ui->package->action_progress_increment = MSI_RecordGetInteger( record, 3 ) == 1 ? ticks : 0;
++        return;
++    case 2: /* move */
++        if (ui->backwards) ui->current -= min( ticks, ui->current );
++        else ui->current += min( ticks, ui->max - ui->current );
++        break;
++    case 3: /* there is more to do */
++        ui->max += ticks;
++        if (ui->backwards) ui->current += ticks;
++        break;
++    default:
++        return;
++    }
++    if (!ui->max) return;
++    SendDlgItemMessageW( ui->hwnd, IDC_PROGRESS_BAR, PBM_SETPOS, MulDiv( 100, ui->current, ui->max ), 0 );
++    basic_ui_time( ui );
++}
++
++BOOL msi_has_basic_ui( MSIPACKAGE *package )
++{
++    if ((package->ui_level & INSTALLUILEVEL_MASK) == INSTALLUILEVEL_BASIC) return TRUE;
++    if (!package->dialog_count)
++    {
++        MSIRECORD *row = MSI_QueryGetRecord( package->db, L"SELECT `Dialog` FROM `Dialog`" );
++
++        if (row) msiobj_release( &row->hdr );
++        package->dialog_count = row ? 2 : 1;
++    }
++    return package->dialog_count == 1;
++}
++
++void msi_basic_ui_message( MSIPACKAGE *package, INSTALLMESSAGE type, MSIRECORD *record )
++{
++    struct basic_ui *ui;
++
++    if (type != INSTALLMESSAGE_ACTIONSTART && type != INSTALLMESSAGE_ACTIONDATA && type != INSTALLMESSAGE_PROGRESS) return;
++    if (!(ui = basic_ui_open( package )) || !ui->hwnd) return;
++    if (type == INSTALLMESSAGE_PROGRESS) basic_ui_progress( ui, record );
++}
++
++HWND msi_basic_ui_window( MSIPACKAGE *package )
++{
++    return package->basic_ui ? package->basic_ui->hwnd : NULL;
++}
++
++void msi_basic_ui_close( MSIPACKAGE *package )
++{
++    struct basic_ui *ui = package->basic_ui;
++
++    if (!ui) return;
++    package->basic_ui = NULL;
++    if (ui->hwnd) SendMessageW( ui->hwnd, WM_CLOSE, 0, 1 );
++    if (ui->thread)
++    {
++        WaitForSingleObject( ui->thread, INFINITE );
++        CloseHandle( ui->thread );
++    }
++    free( ui );
++}
 --- a/dlls/msi/files.c
 +++ b/dlls/msi/files.c
-@@ -1525,15 +1525,44 @@
+@@ -523,6 +523,7 @@
+ 
+     if (action == MSICABEXTRACT_BEGINEXTRACT)
+     {
++        if (msi_is_cancelled( package )) return FALSE;
+         if (!(file = find_file( package, file->disk_id, filename )))
+         {
+             TRACE("unknown file in cabinet (%s)\n", debugstr_w(filename));
+@@ -541,6 +542,7 @@
+     }
+     else if (action == MSICABEXTRACT_FILEEXTRACTED)
+     {
++        file_update_ui( package, file, L"InstallFiles" );
+         if (!msi_is_global_assembly( file->Component )) file->state = msifs_installed;
+     }
+ 
+@@ -593,7 +595,15 @@
+     {
+         BOOL is_global_assembly = msi_is_global_assembly( file->Component );
+ 
+-        file_update_ui( package, file, L"InstallFiles" );
++        if (msi_is_cancelled( package ))
++        {
++            rc = ERROR_INSTALL_USEREXIT;
++            goto done;
++        }
++
++        /* a file from a cabinet is reported when it has been extracted: a cabinet comes out in one go */
++        if (!file->IsCompressed || (file->state != msifs_missing && file->state != msifs_overwrite))
++            file_update_ui( package, file, L"InstallFiles" );
+ 
+         rc = msi_load_media_info( package, file->Sequence, mi );
+         if (rc != ERROR_SUCCESS)
+@@ -630,6 +640,11 @@
+             {
+                 ERR("Failed to extract cabinet: %s\n", debugstr_w(mi->cabinet));
+                 rc = ERROR_INSTALL_FAILURE;
++                goto done;
++            }
++            if (msi_is_cancelled( package ))
++            {
++                rc = ERROR_INSTALL_USEREXIT;
+                 goto done;
+             }
+         }
+@@ -1525,15 +1540,44 @@
      return ret;
  }
  
 -static void remove_folder( MSIFOLDER *folder )
 +/* folders that belong to Windows or to the user stay, even when nothing is left in them */
 +static BOOL is_shell_folder( const MSIPACKAGE *package, const MSIFOLDER *folder )
- {
++{
 +    static const WCHAR * const names[] =
 +    {
 +        L"AdminToolsFolder", L"AppDataFolder", L"CommonAppDataFolder", L"CommonFiles64Folder", L"CommonFilesFolder",
@@ -205,7 +652,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c).
 +}
 +
 +static void remove_folder( MSIPACKAGE *package, MSIFOLDER *folder )
-+{
+ {
      FolderList *fl;
  
      LIST_FOR_EACH_ENTRY( fl, &folder->children, FolderList, entry )
@@ -219,7 +666,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c).
      {
          if (RemoveDirectoryW( folder->ResolvedTarget )) folder->State = FOLDER_STATE_REMOVED;
      }
-@@ -1625,8 +1654,42 @@
+@@ -1625,8 +1669,42 @@
          else
          {
              MSIFOLDER *folder = msi_get_loaded_folder( package, comp->Directory );
@@ -263,6 +710,17 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c).
 +        msiobj_release( &view->hdr );
 +    }
 +}
+--- a/dlls/msi/install.c
++++ b/dlls/msi/install.c
+@@ -717,7 +717,7 @@
+         break;
+ 
+     case MSIRUNMODE_SCHEDULED:
+-        r = package->scheduled_action_running;
++        r = package->scheduled_action_running && !package->rollback_action_running && !package->commit_action_running;
+         break;
+ 
+     case MSIRUNMODE_ROLLBACK:
 --- a/dlls/msi/msi.c
 +++ b/dlls/msi/msi.c
 @@ -3949,7 +3949,7 @@
@@ -274,9 +732,65 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c).
      if (dwReinstallMode & REINSTALLMODE_FILEEXACT)
          *ptr++ = 'd';
      if (dwReinstallMode & REINSTALLMODE_FILEVERIFY)
+--- a/dlls/msi/msi.rc
++++ b/dlls/msi/msi.rc
+@@ -19,6 +19,8 @@
+  */
+ 
+ #include "windef.h"
++#include "winbase.h"
++#include "winuser.h"
+ #include "resource.h"
+ 
+ #pragma makedep po
+@@ -63,8 +65,25 @@
+ 	14 "feature from:"
+ 	15 "choose which folder contains %s"
+ 	100	"New Folder"
++	IDS_PREPARING_INSTALL "Preparing to install..."
++	IDS_PREPARING_REMOVE "Preparing to remove..."
++	IDS_CONFIRM_REMOVE "Are you sure you want to uninstall this product?"
++	IDS_CANCELLING "Cancelling..."
+ }
+ 
++/* The basic user interface level. Sizes as on Windows Server 2025. */
++IDD_PROGRESS DIALOGEX 0, 0, 261, 75
++STYLE DS_MODALFRAME | DS_NOIDLEMSG | WS_POPUP | WS_CAPTION
++CAPTION "Windows Installer"
++FONT 8, "MS Shell Dlg"
++{
++    ICON "", IDC_PROGRESS_ICON, 7, 7, 21, 20
++    LTEXT "", IDC_PROGRESS_TEXT, 31, 7, 223, 28
++    DEFPUSHBUTTON "Cancel", IDCANCEL, 195, 54, 60, 14
++    CONTROL "", IDC_PROGRESS_BAR, "msctls_progress32", NOT WS_VISIBLE, 7, 54, 180, 14
++    LTEXT "", IDC_PROGRESS_TIME, 7, 40, 247, 12
++}
++
+ /* Error messages */
+ STRINGTABLE
+ {
+@@ -79,6 +98,8 @@
+     IDS_INFO_ACTIONSTART "Action start [Time]: [1]."
+     IDS_INFO_ACTIONENDED "Action ended [Time]: [1]. Return value [2]."
+     IDS_INFO_LOGGINGSTART "=== Logging started: [Date]  [Time] ==="
++    IDS_TIMEREMAINING "Time remaining: {[1] minutes }{[2] seconds}"
++    IDS_CONFIGURING "Please wait while Windows configures [ProductName]"
+ 
+     IDS_ERR_INSERTDISK "Please insert the disk: [2]"
+     IDS_ERR_CABNOTFOUND "Source file not found{{(cabinet)}}: [2]. Verify that the file exists and that you can access it."
 --- a/dlls/msi/msipriv.h
 +++ b/dlls/msi/msipriv.h
-@@ -913,6 +913,8 @@
+@@ -465,6 +465,9 @@
+     MSIINSTALLCONTEXT Context;
+ 
+     struct list subscriptions;
++    struct basic_ui *basic_ui;
++    int dialog_count; /* whether the package has dialogs: 0 not looked yet, 1 it has none, 2 it has some */
++    LONG user_exit; /* cancelled while the actions were running */
+ 
+     struct list sourcelist_info;
+     struct list sourcelist_media;
+@@ -913,6 +916,8 @@
  extern UINT msi_clone_properties(MSIDATABASE *);
  extern UINT msi_set_context(MSIPACKAGE *);
  extern void msi_adjust_privilege_properties(MSIPACKAGE *);
@@ -285,12 +799,39 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c).
  extern UINT MSI_GetFeatureCost(MSIPACKAGE *, MSIFEATURE *, MSICOSTTREE, INSTALLSTATE, LPINT);
  
  /* for deformating */
+@@ -973,6 +978,16 @@
+ extern LONG msi_reg_set_subkey_val( HKEY hkey, LPCWSTR path, LPCWSTR name, LPCWSTR val );
+ 
+ /* msi dialog interface */
++/* undoing what has been done cannot be cancelled */
++static inline BOOL msi_is_cancelled( const MSIPACKAGE *package )
++{
++    return package->user_exit && !package->need_rollback;
++}
++
++extern BOOL msi_has_basic_ui( MSIPACKAGE * );
++extern void msi_basic_ui_message( MSIPACKAGE *, INSTALLMESSAGE, MSIRECORD * );
++extern HWND msi_basic_ui_window( MSIPACKAGE * );
++extern void msi_basic_ui_close( MSIPACKAGE * );
+ extern void msi_dialog_check_messages( HANDLE );
+ extern void msi_dialog_destroy( msi_dialog* );
+ extern void msi_dialog_unregister_class( void );
 --- a/dlls/msi/package.c
 +++ b/dlls/msi/package.c
-@@ -618,6 +618,36 @@
-     free(version);
- }
+@@ -347,6 +347,7 @@
+     if (package->custom_server_64_process)
+         custom_stop_server(package->custom_server_64_process, package->custom_server_64_pipe);
  
++    msi_basic_ui_close( package );
+     if (package->delete_on_close) DeleteFileW( package->localfile );
+     free( package->localfile );
+     MSI_ProcessMessage(NULL, INSTALLMESSAGE_TERMINATE, 0);
+@@ -616,6 +617,36 @@
+ done:
+     free(fusion);
+     free(version);
++}
++
 +/* MSDN: these are the folders of all users in a per-machine installation (ALLUSERS=1), and
 + * the user's own otherwise. The command line and the dialogs can still change ALLUSERS. */
 +void msi_set_shell_folder_properties( MSIPACKAGE *package )
@@ -319,12 +860,10 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c).
 +        PathAddBackslashW( path );
 +        msi_set_property( package->db, folders[i].property, path, -1 );
 +    }
-+}
-+
+ }
+ 
  static VOID set_installer_properties(MSIPACKAGE *package)
- {
-     WCHAR *ptr;
-@@ -654,30 +684,7 @@
+@@ -654,31 +685,8 @@
      lstrcatW(pth, L"\\");
      msi_set_property( package->db, L"SendToFolder", pth, -1 );
  
@@ -343,7 +882,8 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c).
 -    SHGetFolderPathW(NULL, CSIDL_DESKTOP, NULL, 0, pth);
 -    lstrcatW(pth, L"\\");
 -    msi_set_property( package->db, L"DesktopFolder", pth, -1 );
--
++    msi_set_shell_folder_properties( package );
+ 
 -    /* FIXME: set to AllUsers profile path if ALLUSERS is set */
 -    SHGetFolderPathW(NULL, CSIDL_PROGRAMS, NULL, 0, pth);
 -    lstrcatW(pth, L"\\");
@@ -352,16 +892,217 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c).
 -    SHGetFolderPathW(NULL, CSIDL_ADMINTOOLS, NULL, 0, pth);
 -    lstrcatW(pth, L"\\");
 -    msi_set_property( package->db, L"AdminToolsFolder", pth, -1 );
-+    msi_set_shell_folder_properties( package );
- 
+-
      SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, pth);
      lstrcatW(pth, L"\\");
---- a/programs/msiexec/msiexec.c
-+++ b/programs/msiexec/msiexec.c
-@@ -102,6 +102,34 @@
-     ExitProcess(ExitCode);
+     msi_set_property( package->db, L"AppDataFolder", pth, -1 );
+@@ -1646,11 +1654,19 @@
+ 
+ static INT internal_ui_handler(MSIPACKAGE *package, INSTALLMESSAGE eMessageType, MSIRECORD *record, LPCWSTR message)
+ {
++    HWND owner = gUIhwnd;
++
+     if (!package || (package->ui_level & INSTALLUILEVEL_MASK) == INSTALLUILEVEL_NONE)
+         return 0;
+ 
+     /* todo: check if message needs additional styles (topmost/foreground/modality?) */
+ 
++    if (msi_has_basic_ui( package ))
++    {
++        msi_basic_ui_message( package, eMessageType & 0xff000000, record );
++        if (!owner) owner = msi_basic_ui_window( package );
++    }
++
+     switch (eMessageType & 0xff000000)
+     {
+     case INSTALLMESSAGE_FATALEXIT:
+@@ -1659,17 +1675,17 @@
+         if (package->ui_level & INSTALLUILEVEL_PROGRESSONLY) return 0;
+         if (!(eMessageType & MB_ICONMASK))
+             eMessageType |= MB_ICONEXCLAMATION;
+-        return MessageBoxW(gUIhwnd, message, L"Windows Installer", eMessageType & 0x00ffffff);
++        return MessageBoxW(owner, message, L"Windows Installer", eMessageType & 0x00ffffff);
+     case INSTALLMESSAGE_WARNING:
+         if (package->ui_level & INSTALLUILEVEL_PROGRESSONLY) return 0;
+         if (!(eMessageType & MB_ICONMASK))
+             eMessageType |= MB_ICONASTERISK;
+-        return MessageBoxW(gUIhwnd, message, L"Windows Installer", eMessageType & 0x00ffffff);
++        return MessageBoxW(owner, message, L"Windows Installer", eMessageType & 0x00ffffff);
+     case INSTALLMESSAGE_USER:
+         if (package->ui_level & INSTALLUILEVEL_PROGRESSONLY) return 0;
+         if (!(eMessageType & MB_ICONMASK))
+             eMessageType |= MB_USERICON;
+-        return MessageBoxW(gUIhwnd, message, L"Windows Installer", eMessageType & 0x00ffffff);
++        return MessageBoxW(owner, message, L"Windows Installer", eMessageType & 0x00ffffff);
+     case INSTALLMESSAGE_INFO:
+     case INSTALLMESSAGE_INITIALIZE:
+     case INSTALLMESSAGE_TERMINATE:
+@@ -1837,6 +1853,13 @@
+         rc = gUIHandlerA( gUIContext, eMessageType, msg );
+     }
+ 
++    if (rc == IDCANCEL && package)
++    {
++        /* a program with a user interface of its own stops the installation this way */
++        INSTALLMESSAGE type = eMessageType & 0xff000000;
++        if (type == INSTALLMESSAGE_ACTIONSTART || type == INSTALLMESSAGE_ACTIONDATA || type == INSTALLMESSAGE_PROGRESS)
++            InterlockedExchange( &package->user_exit, 1 );
++    }
+     if (!rc)
+         rc = internal_ui_handler(package, eMessageType, record, message);
+ 
+@@ -2257,6 +2280,13 @@
+     return val;
  }
  
++/* "Obtaining Context Information for Deferred Execution Custom Actions" in MSDN */
++static BOOL is_property_out_of_reach( MSIPACKAGE *package, const WCHAR *name )
++{
++    if (!package->scheduled_action_running) return FALSE;
++    return wcscmp( name, L"CustomActionData" ) && wcscmp( name, L"ProductCode" ) && wcscmp( name, L"UserSID" );
++}
++
+ UINT WINAPI MsiGetPropertyA(MSIHANDLE hinst, const char *name, char *buf, DWORD *sz)
+ {
+     const WCHAR *value = L"";
+@@ -2317,7 +2347,7 @@
+         return r;
+     }
+ 
+-    row = get_property_row(package->db, nameW);
++    row = is_property_out_of_reach(package, nameW) ? NULL : get_property_row(package->db, nameW);
+     if (row)
+         value = msi_record_get_string(row, 1, &len);
+ 
+@@ -2380,7 +2410,7 @@
+         return r;
+     }
+ 
+-    row = get_property_row(package->db, name);
++    row = is_property_out_of_reach(package, name) ? NULL : get_property_row(package->db, name);
+     if (row)
+         value = msi_record_get_string(row, 1, &len);
+ 
+--- a/dlls/msi/resource.h
++++ b/dlls/msi/resource.h
+@@ -22,9 +22,22 @@
+ #define MSIERR_INFO_LOGGINGSTART    12
+ #define MSIERR_INFO_ACTIONSTART     14
+ #define MSIERR_INFO_ACTIONENDED     15
++#define MSIERR_TIMEREMAINING        16
++#define MSIERR_CONFIGURING          20
+ 
+ #define IDS_NEWFOLDER               100
++#define IDS_PREPARING_INSTALL       101
++#define IDS_PREPARING_REMOVE        102
++#define IDS_CONFIRM_REMOVE          103 /* msiexec shows this one */
++#define IDS_CANCELLING              104
+ 
++/* the window of the basic user interface level */
++#define IDD_PROGRESS                200
++#define IDC_PROGRESS_TEXT           8
++#define IDC_PROGRESS_BAR            10
++#define IDC_PROGRESS_TIME           11
++#define IDC_PROGRESS_ICON           12
++
+ #define MSIERR_INSERTDISK           1302
+ #define MSIERR_CABNOTFOUND          1311
+ 
+@@ -40,6 +53,8 @@
+ #define IDS_COMMONDATA          (IDS_ERROR_BASE + MSIERR_COMMONDATA)
+ #define IDS_INFO_LOGGINGSTART   (IDS_ERROR_BASE + MSIERR_INFO_LOGGINGSTART)
+ #define IDS_INFO_ACTIONSTART    (IDS_ERROR_BASE + MSIERR_INFO_ACTIONSTART)
++#define IDS_TIMEREMAINING       (IDS_ERROR_BASE + MSIERR_TIMEREMAINING)
++#define IDS_CONFIGURING         (IDS_ERROR_BASE + MSIERR_CONFIGURING)
+ #define IDS_INFO_ACTIONENDED    (IDS_ERROR_BASE + MSIERR_INFO_ACTIONENDED)
+ 
+ #define IDS_ERR_INSERTDISK      (IDS_ERROR_BASE + MSIERR_INSERTDISK)
+--- a/po/zh_CN.po
++++ b/po/zh_CN.po
+@@ -8212,7 +8212,31 @@
+ #: dlls/mshtml/mshtml.rc:28
+ msgid "Done"
+ msgstr "完成"
++
++#: dlls/msi/msi.rc
++msgid "Preparing to install..."
++msgstr "正在准备安装..."
++
++#: dlls/msi/msi.rc
++msgid "Preparing to remove..."
++msgstr "正在准备删除..."
++
++#: dlls/msi/msi.rc
++msgid "Are you sure you want to uninstall this product?"
++msgstr "确实要卸载这个产品吗?"
++
++#: dlls/msi/msi.rc
++msgid "Cancelling..."
++msgstr "正在取消..."
+ 
++#: dlls/msi/msi.rc
++msgid "Time remaining: {[1] minutes }{[2] seconds}"
++msgstr "剩余时间: {[1] 分 }{[2] 秒}"
++
++#: dlls/msi/msi.rc
++msgid "Please wait while Windows configures [ProductName]"
++msgstr "Windows 正在配置 [ProductName]"
++
+ #: dlls/msi/msi.rc:31
+ msgid ""
+ "The specified installation package could not be opened. Please check the "
+--- a/po/zh_TW.po
++++ b/po/zh_TW.po
+@@ -8276,7 +8276,31 @@
+ #: dlls/mshtml/mshtml.rc:28
+ msgid "Done"
+ msgstr "已完成"
++
++#: dlls/msi/msi.rc
++msgid "Preparing to install..."
++msgstr "正在準備安裝..."
++
++#: dlls/msi/msi.rc
++msgid "Preparing to remove..."
++msgstr "正在準備移除..."
++
++#: dlls/msi/msi.rc
++msgid "Are you sure you want to uninstall this product?"
++msgstr "確定要解除安裝這個產品嗎?"
++
++#: dlls/msi/msi.rc
++msgid "Cancelling..."
++msgstr "正在取消..."
+ 
++#: dlls/msi/msi.rc
++msgid "Time remaining: {[1] minutes }{[2] seconds}"
++msgstr "剩餘時間: {[1] 分 }{[2] 秒}"
++
++#: dlls/msi/msi.rc
++msgid "Please wait while Windows configures [ProductName]"
++msgstr "Windows 正在設定 [ProductName]"
++
+ #: dlls/msi/msi.rc:31
+ msgid ""
+ "The specified installation package could not be opened. Please check the "
+--- a/programs/msiexec/msiexec.c
++++ b/programs/msiexec/msiexec.c
+@@ -41,6 +41,9 @@
+ DWORD DoService(void);
+ static BOOL silent;
+ 
++/* in the resources of msi.dll, "Are you sure you want to uninstall this product?" */
++#define IDS_CONFIRM_REMOVE 103
++
+ struct string_list
+ {
+ 	struct string_list *next;
+@@ -100,6 +103,34 @@
+     free(msi_res);
+     free(msiexec_help);
+     ExitProcess(ExitCode);
++}
++
 +/* what MsiReinstallProduct does for a product code, for a package that is given by its file */
 +static WCHAR *build_repair_properties( DWORD mode, const WCHAR *properties )
 +{
@@ -388,12 +1129,62 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c).
 +		lstrcatW( ret, properties );
 +	}
 +	return ret;
-+}
-+
+ }
+ 
  static BOOL IsProductCode(LPWSTR str)
- {
- 	GUID ProductCode;
-@@ -1116,15 +1144,18 @@
+@@ -680,6 +711,7 @@
+ 	INSTALLTYPE InstallType = INSTALLTYPE_DEFAULT;
+ 
+ 	INSTALLUILEVEL InstallUILevel = INSTALLUILEVEL_FULL;
++	BOOL remove = FALSE;
+ 
+ 	LPWSTR DllName = NULL;
+ 	DWORD ReturnCode;
+@@ -830,6 +862,7 @@
+ 			}
+ 			WINE_TRACE("PackageName = %s\n", wine_dbgstr_w(PackageName));
+ 			StringListAppend(&property_list, L"REMOVE=ALL");
++			remove = TRUE;
+ 		}
+ 		else if(msi_option_prefix(argvW[i], "j"))
+ 		{
+@@ -1086,6 +1119,17 @@
+ 			StringListAppend(&property_list, argvW[i]);
+ 	}
+ 
++	/* removing a product does not show the dialogs of the package, it asks once */
++	if (remove && InstallUILevel == INSTALLUILEVEL_FULL)
++	{
++		WCHAR text[200];
++
++		LoadStringW(GetModuleHandleW(L"msi.dll"), IDS_CONFIRM_REMOVE, text, ARRAY_SIZE(text));
++		if (MessageBoxW(NULL, text, L"Windows Installer", MB_YESNO | MB_ICONQUESTION) != IDYES)
++			return ERROR_INSTALL_USEREXIT;
++		InstallUILevel = INSTALLUILEVEL_BASIC;
++	}
++
+ 	/* start the GUI */
+ 	MsiSetInternalUI(InstallUILevel, NULL);
+ 
+@@ -1102,7 +1146,17 @@
+ 	if(FunctionInstall)
+ 	{
+ 		if(IsProductCode(package_unquoted))
++		{
+ 			ReturnCode = MsiConfigureProductExW(package_unquoted, 0, INSTALLSTATE_DEFAULT, Properties);
++			if (ReturnCode == ERROR_UNKNOWN_PRODUCT && (InstallUILevel & 7) != INSTALLUILEVEL_NONE)
++			{
++				WCHAR text[400];
++
++				if (FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL,
++							ReturnCode, 0, text, ARRAY_SIZE(text), NULL))
++					MessageBoxW(NULL, text, L"Windows Installer", MB_OK);
++			}
++		}
+ 		else
+ 		{
+ 			if ((ReturnCode = MsiInstallProductW(package_unquoted, Properties)) == ERROR_FILE_NOT_FOUND
+@@ -1116,15 +1170,18 @@
  	else if(FunctionRepair)
  	{
  		if(IsProductCode(package_unquoted))

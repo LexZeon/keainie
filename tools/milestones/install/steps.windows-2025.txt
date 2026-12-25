@@ -1,0 +1,549 @@
+头一回就不成：退出码 1603
+-- 退回来以后：做了哪几步
+  | 准备 64 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「C:\Program Files\捏捏步骤\」，卸 0
+  |   版本 1.0.0，装着 ，找到旧的 ，被谁换掉 
+  |   写属性 0
+  |   功能 0：2 到 3
+  |   包里写的 0「NieNie」
+  |   排字 0「目录 C:\Program Files\捏捏步骤\，版本 1.0.0」
+  | 准备 32 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「C:\Program Files\捏捏步骤\」，卸 0
+  |   版本 1.0.0，装着 ，找到旧的 ，被谁换掉 
+  | 干活 64 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「1.0.0||64」，INSTALLDIR「」，卸 0
+  | 干活 32 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「1.0.0||32」，INSTALLDIR「」，卸 0
+  | 可能不成 64 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「1」，INSTALLDIR「」，卸 0
+  | 退回来 64 位，msiexec.exe，排进去的 0 退回来的 1 都成了的 0，拿到「1.0.0||64」，INSTALLDIR「」，卸 0
+-- 退回来以后：剩下什么
+  C:\Program Files\捏捏步骤\*：没有，错误 3
+HKLM\Software\NieNieSteps 64 位那边
+  Software\NieNieSteps：没有，错误 2
+HKLM\Software\NieNieSteps 32 位那边
+  Software\NieNieSteps：没有，错误 2
+  第 1 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000021} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000021} 的 DisplayVersion，32 位那边
+  没有，错误 2
+  第 2 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000022} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000022} 的 DisplayVersion，32 位那边
+  没有，错误 2
+  第 3 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000023} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000023} 的 DisplayVersion，32 位那边
+  没有，错误 2
+装第一版：退出码 0
+-- 装完第一版：做了哪几步
+  | 准备 64 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「C:\Program Files\捏捏步骤\」，卸 0
+  |   版本 1.0.0，装着 ，找到旧的 ，被谁换掉 
+  |   写属性 0
+  |   功能 0：2 到 3
+  |   包里写的 0「NieNie」
+  |   排字 0「目录 C:\Program Files\捏捏步骤\，版本 1.0.0」
+  | 准备 32 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「C:\Program Files\捏捏步骤\」，卸 0
+  |   版本 1.0.0，装着 ，找到旧的 ，被谁换掉 
+  | 干活 64 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「1.0.0||64」，INSTALLDIR「」，卸 0
+  | 干活 32 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「1.0.0||32」，INSTALLDIR「」，卸 0
+  | 可能不成 64 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「」，卸 0
+  | 都成了 64 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 1，拿到「1.0.0||64」，INSTALLDIR「」，卸 0
+-- 装完第一版：剩下什么
+  文件 \只有第 1 版.txt 8 字节 8cbadd3f7d9c56fb 属性 0 新
+  文件 \都有.txt 11 字节 d197151d2330ae7b 属性 0 新
+HKLM\Software\NieNieSteps 64 位那边
+  键 Software\NieNieSteps
+    值 FromDll SZ = dll 写的 1.0.0
+    值 Version SZ = 1.0.0
+HKLM\Software\NieNieSteps 32 位那边
+  Software\NieNieSteps：没有，错误 2
+  第 1 版 5
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000021} 的 DisplayVersion，64 位那边
+  值 DisplayVersion SZ = 1.0.0
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000021} 的 DisplayVersion，32 位那边
+  没有，错误 2
+  第 2 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000022} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000022} 的 DisplayVersion，32 位那边
+  没有，错误 2
+  第 3 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000023} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000023} 的 DisplayVersion，32 位那边
+  没有，错误 2
+换第二版，半路不成：退出码 1603
+-- 没换成：做了哪几步
+  | 准备 64 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「C:\Program Files\捏捏步骤\」，卸 0
+  |   版本 2.0.0，装着 ，找到旧的 {4E1E4E1E-0000-4D53-8000-000000000021}，被谁换掉 
+  |   写属性 0
+  |   功能 0：2 到 3
+  |   包里写的 0「NieNie」
+  |   排字 0「目录 C:\Program Files\捏捏步骤\，版本 2.0.0」
+  | 准备 32 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「C:\Program Files\捏捏步骤\」，卸 0
+  |   版本 2.0.0，装着 ，找到旧的 {4E1E4E1E-0000-4D53-8000-000000000021}，被谁换掉 
+  | 准备 64 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「C:\Program Files\捏捏步骤\」，卸 1
+  |   版本 1.0.0，装着 00:00:00，找到旧的 ，被谁换掉 {4E1E4E1E-0000-4D53-8000-000000000022}
+  |   写属性 0
+  |   功能 0：3 到 2
+  |   包里写的 0「NieNie」
+  |   排字 0「目录 C:\Program Files\捏捏步骤\，版本 1.0.0」
+  | 准备 32 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「C:\Program Files\捏捏步骤\」，卸 1
+  |   版本 1.0.0，装着 00:00:00，找到旧的 ，被谁换掉 {4E1E4E1E-0000-4D53-8000-000000000022}
+  | 干活 64 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「1.0.0||64」，INSTALLDIR「」，卸 0
+  | 干活 32 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「1.0.0||32」，INSTALLDIR「」，卸 0
+  | 可能不成 64 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「」，卸 0
+  | 都成了 64 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 1，拿到「1.0.0||64」，INSTALLDIR「」，卸 0
+  | 干活 64 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「2.0.0||64」，INSTALLDIR「」，卸 0
+  | 干活 32 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「2.0.0||32」，INSTALLDIR「」，卸 0
+  | 可能不成 64 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「1」，INSTALLDIR「」，卸 0
+  | 退回来 64 位，msiexec.exe，排进去的 0 退回来的 1 都成了的 0，拿到「2.0.0||64」，INSTALLDIR「」，卸 0
+-- 没换成：剩下什么
+  C:\Program Files\捏捏步骤\*：没有，错误 3
+HKLM\Software\NieNieSteps 64 位那边
+  Software\NieNieSteps：没有，错误 2
+HKLM\Software\NieNieSteps 32 位那边
+  Software\NieNieSteps：没有，错误 2
+  第 1 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000021} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000021} 的 DisplayVersion，32 位那边
+  没有，错误 2
+  第 2 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000022} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000022} 的 DisplayVersion，32 位那边
+  没有，错误 2
+  第 3 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000023} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000023} 的 DisplayVersion，32 位那边
+  没有，错误 2
+再装第一版：退出码 0
+-- 又装了第一版：做了哪几步
+  | 准备 64 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「C:\Program Files\捏捏步骤\」，卸 0
+  |   版本 1.0.0，装着 ，找到旧的 ，被谁换掉 
+  |   写属性 0
+  |   功能 0：2 到 3
+  |   包里写的 0「NieNie」
+  |   排字 0「目录 C:\Program Files\捏捏步骤\，版本 1.0.0」
+  | 准备 32 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「C:\Program Files\捏捏步骤\」，卸 0
+  |   版本 1.0.0，装着 ，找到旧的 ，被谁换掉 
+  | 干活 64 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「1.0.0||64」，INSTALLDIR「」，卸 0
+  | 干活 32 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「1.0.0||32」，INSTALLDIR「」，卸 0
+  | 可能不成 64 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「」，卸 0
+  | 都成了 64 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 1，拿到「1.0.0||64」，INSTALLDIR「」，卸 0
+-- 又装了第一版：剩下什么
+  文件 \只有第 1 版.txt 8 字节 8cbadd3f7d9c56fb 属性 0 新
+  文件 \都有.txt 11 字节 d197151d2330ae7b 属性 0 新
+HKLM\Software\NieNieSteps 64 位那边
+  键 Software\NieNieSteps
+    值 FromDll SZ = dll 写的 1.0.0
+    值 Version SZ = 1.0.0
+HKLM\Software\NieNieSteps 32 位那边
+  Software\NieNieSteps：没有，错误 2
+  第 1 版 5
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000021} 的 DisplayVersion，64 位那边
+  值 DisplayVersion SZ = 1.0.0
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000021} 的 DisplayVersion，32 位那边
+  没有，错误 2
+  第 2 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000022} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000022} 的 DisplayVersion，32 位那边
+  没有，错误 2
+  第 3 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000023} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000023} 的 DisplayVersion，32 位那边
+  没有，错误 2
+换第二版：退出码 0
+-- 换完：做了哪几步
+  | 准备 64 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「C:\Program Files\捏捏步骤\」，卸 0
+  |   版本 2.0.0，装着 ，找到旧的 {4E1E4E1E-0000-4D53-8000-000000000021}，被谁换掉 
+  |   写属性 0
+  |   功能 0：2 到 3
+  |   包里写的 0「NieNie」
+  |   排字 0「目录 C:\Program Files\捏捏步骤\，版本 2.0.0」
+  | 准备 32 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「C:\Program Files\捏捏步骤\」，卸 0
+  |   版本 2.0.0，装着 ，找到旧的 {4E1E4E1E-0000-4D53-8000-000000000021}，被谁换掉 
+  | 准备 64 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「C:\Program Files\捏捏步骤\」，卸 1
+  |   版本 1.0.0，装着 00:00:00，找到旧的 ，被谁换掉 {4E1E4E1E-0000-4D53-8000-000000000022}
+  |   写属性 0
+  |   功能 0：3 到 2
+  |   包里写的 0「NieNie」
+  |   排字 0「目录 C:\Program Files\捏捏步骤\，版本 1.0.0」
+  | 准备 32 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「C:\Program Files\捏捏步骤\」，卸 1
+  |   版本 1.0.0，装着 00:00:00，找到旧的 ，被谁换掉 {4E1E4E1E-0000-4D53-8000-000000000022}
+  | 干活 64 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「1.0.0||64」，INSTALLDIR「」，卸 0
+  | 干活 32 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「1.0.0||32」，INSTALLDIR「」，卸 0
+  | 可能不成 64 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「」，卸 0
+  | 都成了 64 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 1，拿到「1.0.0||64」，INSTALLDIR「」，卸 0
+  | 干活 64 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「2.0.0||64」，INSTALLDIR「」，卸 0
+  | 干活 32 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「2.0.0||32」，INSTALLDIR「」，卸 0
+  | 可能不成 64 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「」，卸 0
+  | 都成了 64 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 1，拿到「2.0.0||64」，INSTALLDIR「」，卸 0
+-- 换完：剩下什么
+  文件 \只有第 2 版.txt 8 字节 a6e6d63f8c7caad6 属性 0 新
+  文件 \都有.txt 11 字节 ebc30e1d32110256 属性 0 新
+HKLM\Software\NieNieSteps 64 位那边
+  键 Software\NieNieSteps
+    值 FromDll SZ = dll 写的 2.0.0
+    值 Version SZ = 2.0.0
+HKLM\Software\NieNieSteps 32 位那边
+  Software\NieNieSteps：没有，错误 2
+  第 1 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000021} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000021} 的 DisplayVersion，32 位那边
+  没有，错误 2
+  第 2 版 5
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000022} 的 DisplayVersion，64 位那边
+  值 DisplayVersion SZ = 2.0.0
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000022} 的 DisplayVersion，32 位那边
+  没有，错误 2
+  第 3 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000023} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000023} 的 DisplayVersion，32 位那边
+  没有，错误 2
+卸，不带 /q
+  出来 #32770 “Windows Installer” [&Yes] [&No]
+    #32770 样式 94c800c4/00010109 “Windows Installer”
+      Button #3001 样式 40030001/00000004 “&Yes”
+      Button #3002 样式 40010000/00000004 “&No”
+      Button #3003 样式 40010000/00000004 看不见 “”
+      Static #3000 样式 40020080/00000004 “Are you sure you want to uninstall this product?”
+  出来 #32770 “Windows Installer” [取消]
+    #32770 样式 94c001c4/00010101 “Windows Installer”
+      Static #12 样式 40000003/00000004 “”
+      Static #8 样式 40020000/00000004 “正在准备删除...”
+      Button #2 样式 40010001/00000004 “取消”
+      msctls_progress32 #10 样式 40000000/00000004 看不见 “”（到哪了）
+  出来 #32770 “捏捏步骤” [取消]
+    #32770 样式 94c001c4/00010101 “捏捏步骤”
+      Static #12 样式 40000003/00000004 “”
+      Static #8 样式 40020000/00000004 “Windows 正在配置 捏捏步骤”
+      Button #2 样式 40010001/00000004 “取消”
+      msctls_progress32 #10 样式 40000000/00000004 看不见 “”（到哪了）
+  出来 #32770 “捏捏步骤”
+    #32770 样式 94c001c4/00010101 “捏捏步骤”
+      Static #12 样式 40000003/00000004 “”
+      Static #8 样式 40020000/00000004 “Windows 正在配置 捏捏步骤”
+      Button #2 样式 40010001/00000004 看不见 “取消”
+      msctls_progress32 #10 样式 40000000/00000004 “”（到哪了）
+  退出码 0
+-- 卸完：做了哪几步
+  | 准备 64 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「C:\Program Files\捏捏步骤\」，卸 1
+  |   版本 2.0.0，装着 00:00:00，找到旧的 ，被谁换掉 
+  |   写属性 0
+  |   功能 0：3 到 2
+  |   包里写的 0「NieNie」
+  |   排字 0「目录 C:\Program Files\捏捏步骤\，版本 2.0.0」
+  | 准备 32 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「C:\Program Files\捏捏步骤\」，卸 1
+  |   版本 2.0.0，装着 00:00:00，找到旧的 ，被谁换掉 
+  | 干活 64 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「2.0.0||64」，INSTALLDIR「」，卸 0
+  | 干活 32 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「2.0.0||32」，INSTALLDIR「」，卸 0
+  | 可能不成 64 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「」，卸 0
+  | 都成了 64 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 1，拿到「2.0.0||64」，INSTALLDIR「」，卸 0
+-- 卸完：剩下什么
+  C:\Program Files\捏捏步骤\*：没有，错误 3
+HKLM\Software\NieNieSteps 64 位那边
+  Software\NieNieSteps：没有，错误 2
+HKLM\Software\NieNieSteps 32 位那边
+  Software\NieNieSteps：没有，错误 2
+  第 1 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000021} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000021} 的 DisplayVersion，32 位那边
+  没有，错误 2
+  第 2 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000022} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000022} 的 DisplayVersion，32 位那边
+  没有，错误 2
+  第 3 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000023} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000023} 的 DisplayVersion，32 位那边
+  没有，错误 2
+没有自己的对话框的包，不带 /q 装
+  出来 #32770 “Windows Installer” [Cancel]
+    #32770 样式 94c001c4/00010101 “Windows Installer”
+      Static #12 样式 40000003/00000004 “”
+      Static #8 样式 40020000/00000004 “Preparing to install...”
+      Button #2 样式 40010001/00000004 “Cancel”
+      msctls_progress32 #10 样式 40000000/00000004 看不见 “”（到哪了）
+  出来 #32770 “Windows Installer” [取消]
+    #32770 样式 94c001c4/00010101 “Windows Installer”
+      Static #12 样式 40000003/00000004 “”
+      Static #8 样式 40020000/00000004 “正在准备安装...”
+      Button #2 样式 40010001/00000004 “取消”
+      msctls_progress32 #10 样式 40000000/00000004 看不见 “”（到哪了）
+  退出码 0
+-- 装完：做了哪几步
+  | 准备 64 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「C:\Program Files\捏捏步骤\」，卸 0
+  |   版本 1.0.0，装着 ，找到旧的 ，被谁换掉 
+  |   写属性 0
+  |   功能 0：2 到 3
+  |   包里写的 0「NieNie」
+  |   排字 0「目录 C:\Program Files\捏捏步骤\，版本 1.0.0」
+  | 准备 32 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「C:\Program Files\捏捏步骤\」，卸 0
+  |   版本 1.0.0，装着 ，找到旧的 ，被谁换掉 
+  | 干活 64 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「1.0.0|1|64」，INSTALLDIR「」，卸 0
+  | 干活 32 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「1.0.0|1|32」，INSTALLDIR「」，卸 0
+  | 可能不成 64 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「」，卸 0
+  | 都成了 64 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 1，拿到「1.0.0|1|64」，INSTALLDIR「」，卸 0
+-- 装完：剩下什么
+  文件 \只有第 1 版.txt 8 字节 8cbadd3f7d9c56fb 属性 0 新
+  文件 \都有.txt 11 字节 d197151d2330ae7b 属性 0 新
+HKLM\Software\NieNieSteps 64 位那边
+  键 Software\NieNieSteps
+    值 FromDll SZ = dll 写的 1.0.0
+    值 Version SZ = 1.0.0
+HKLM\Software\NieNieSteps 32 位那边
+  Software\NieNieSteps：没有，错误 2
+  第 1 版 5
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000021} 的 DisplayVersion，64 位那边
+  值 DisplayVersion SZ = 1.0.0
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000021} 的 DisplayVersion，32 位那边
+  没有，错误 2
+  第 2 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000022} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000022} 的 DisplayVersion，32 位那边
+  没有，错误 2
+  第 3 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000023} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000023} 的 DisplayVersion，32 位那边
+  没有，错误 2
+卸，带 /qb
+  出来 #32770 “” [Cancel]
+    #32770 样式 94c001c4/00010101 “”
+      Static #12 样式 40000003/00000004 “”
+      Static #8 样式 40020000/00000004 “Preparing to remove...”
+      Button #2 样式 40010001/00000004 “Cancel”
+      msctls_progress32 #10 样式 40000000/00000004 看不见 “”（到哪了）
+  出来 #32770 “Windows Installer” [取消]
+    #32770 样式 94c001c4/00010101 “Windows Installer”
+      Static #12 样式 40000003/00000004 “”
+      Static #8 样式 40020000/00000004 “正在准备删除...”
+      Button #2 样式 40010001/00000004 “取消”
+      msctls_progress32 #10 样式 40000000/00000004 看不见 “”（到哪了）
+  出来 #32770 “捏捏步骤” [取消]
+    #32770 样式 94c001c4/00010101 “捏捏步骤”
+      Static #12 样式 40000003/00000004 “”
+      Static #8 样式 40020000/00000004 “Windows 正在配置 捏捏步骤”
+      Button #2 样式 40010001/00000004 “取消”
+      msctls_progress32 #10 样式 40000000/00000004 看不见 “”（到哪了）
+  退出码 0
+-- 又卸完：做了哪几步
+  | 准备 64 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「C:\Program Files\捏捏步骤\」，卸 1
+  |   版本 1.0.0，装着 00:00:00，找到旧的 ，被谁换掉 
+  |   写属性 0
+  |   功能 0：3 到 2
+  |   包里写的 0「NieNie」
+  |   排字 0「目录 C:\Program Files\捏捏步骤\，版本 1.0.0」
+  | 准备 32 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「C:\Program Files\捏捏步骤\」，卸 1
+  |   版本 1.0.0，装着 00:00:00，找到旧的 ，被谁换掉 
+  | 干活 64 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「1.0.0||64」，INSTALLDIR「」，卸 0
+  | 干活 32 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「1.0.0||32」，INSTALLDIR「」，卸 0
+  | 可能不成 64 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「」，卸 0
+  | 都成了 64 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 1，拿到「1.0.0||64」，INSTALLDIR「」，卸 0
+-- 又卸完：剩下什么
+  C:\Program Files\捏捏步骤\*：没有，错误 3
+HKLM\Software\NieNieSteps 64 位那边
+  Software\NieNieSteps：没有，错误 2
+HKLM\Software\NieNieSteps 32 位那边
+  Software\NieNieSteps：没有，错误 2
+  第 1 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000021} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000021} 的 DisplayVersion，32 位那边
+  没有，错误 2
+  第 2 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000022} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000022} 的 DisplayVersion，32 位那边
+  没有，错误 2
+  第 3 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000023} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000023} 的 DisplayVersion，32 位那边
+  没有，错误 2
+再照登记的那句卸一遍
+  出来 #32770 “Windows Installer” [&Yes] [&No]
+    #32770 样式 94c800c4/00010109 “Windows Installer”
+      Button #3001 样式 40030001/00000004 “&Yes”
+      Button #3002 样式 40010000/00000004 “&No”
+      Button #3003 样式 40010000/00000004 看不见 “”
+      Static #3000 样式 40020080/00000004 “Are you sure you want to uninstall this product?”
+  出来 #32770 “Windows Installer” [OK]
+    #32770 样式 96c00284/00010101 “Windows Installer”
+      DirectUIHWND #0 样式 46000000/00000000 “”
+        CtrlNotifySink #0 样式 46000000/00000000 看不见 “”
+          ScrollBar #0 样式 40000001/00000000 看不见 “”
+        CtrlNotifySink #0 样式 46000000/00000000 看不见 “”
+          ScrollBar #0 样式 40000000/00000000 看不见 “”
+        CtrlNotifySink #0 样式 46000000/00000000 看不见 “”
+          ScrollBar #0 样式 40000001/00000000 看不见 “”
+        CtrlNotifySink #0 样式 46000000/00000000 看不见 “”
+          ScrollBar #0 样式 40000000/00000000 看不见 “”
+        CtrlNotifySink #0 样式 46000000/00000000 看不见 “”
+          SysLink #0 样式 40000001/00000000 看不见 “”
+        CtrlNotifySink #0 样式 46000000/00000000 看不见 “”
+          SysLink #0 样式 40000001/00000000 看不见 “”
+        CtrlNotifySink #0 样式 46000000/00000000 “”
+          Button #0 样式 40000001/00000000 “OK”
+  退出码 1605
+带 /qb 装，半路取消
+  出来 #32770 “Windows Installer” [Cancel]
+    #32770 样式 94c001c4/00010101 “Windows Installer”
+      Static #12 样式 40000003/00000004 “”
+      Static #8 样式 40020000/00000004 “Preparing to install...”
+      Button #2 样式 40010001/00000004 “Cancel”
+      msctls_progress32 #10 样式 40000000/00000004 看不见 “”（到哪了）
+  出来 #32770 “Windows Installer” [取消]
+    #32770 样式 94c001c4/00010101 “Windows Installer”
+      Static #12 样式 40000003/00000004 “”
+      Static #8 样式 40020000/00000004 “正在准备安装...”
+      Button #2 样式 40010001/00000004 “取消”
+      msctls_progress32 #10 样式 40000000/00000004 看不见 “”（到哪了）
+  出来 #32770 “捏捏步骤” [取消]
+    #32770 样式 94c001c4/00010101 “捏捏步骤”
+      Static #12 样式 40000003/00000004 “”
+      Static #8 样式 40020000/00000004 “Windows 正在配置 捏捏步骤”
+      Button #2 样式 40010001/00000004 “取消”
+      msctls_progress32 #10 样式 40000000/00000004 看不见 “”（到哪了）
+  点取消
+  出来 #32770 “捏捏步骤” [取消]按不动
+    #32770 样式 94c001c4/00010101 “捏捏步骤”
+      Static #12 样式 40000003/00000004 “”
+      Static #8 样式 40020000/00000004 “正在取消...”
+      Button #2 样式 48010001/00000004 按不动 “取消”
+      msctls_progress32 #10 样式 40000000/00000004 “”（到哪了）
+      Static #11 样式 40020000/00000004 “”
+  出来 #32770 “捏捏步骤”
+    #32770 样式 94c001c4/00010101 “捏捏步骤”
+      Static #12 样式 40000003/00000004 “”
+      Static #8 样式 40020000/00000004 “正在取消...”
+      Button #2 样式 48010001/00000004 看不见 按不动 “取消”
+      msctls_progress32 #10 样式 40000000/00000004 “”（到哪了）
+      Static #11 样式 40020000/00000004 “”
+  退出码 1602
+-- 取消以后：做了哪几步
+  | 准备 64 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「C:\Program Files\捏捏步骤\」，卸 0
+  |   版本 1.0.0，装着 ，找到旧的 ，被谁换掉 
+  |   写属性 0
+  |   功能 0：2 到 3
+  |   包里写的 0「NieNie」
+  |   排字 0「目录 C:\Program Files\捏捏步骤\，版本 1.0.0」
+  | 准备 32 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「C:\Program Files\捏捏步骤\」，卸 0
+  |   版本 1.0.0，装着 ，找到旧的 ，被谁换掉 
+  | 干活 64 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「1.0.0|1|64」，INSTALLDIR「」，卸 0
+  | 退回来 64 位，msiexec.exe，排进去的 0 退回来的 1 都成了的 0，拿到「1.0.0|1|64」，INSTALLDIR「」，卸 0
+-- 取消以后：剩下什么
+  C:\Program Files\捏捏步骤\*：没有，错误 3
+HKLM\Software\NieNieSteps 64 位那边
+  Software\NieNieSteps：没有，错误 2
+HKLM\Software\NieNieSteps 32 位那边
+  Software\NieNieSteps：没有，错误 2
+  第 1 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000021} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000021} 的 DisplayVersion，32 位那边
+  没有，错误 2
+  第 2 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000022} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000022} 的 DisplayVersion，32 位那边
+  没有，错误 2
+  第 3 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000023} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000023} 的 DisplayVersion，32 位那边
+  没有，错误 2
+有自己的对话框的包，装到一半不成
+页 最后一页
+  MsiDialogCloseClass 样式 14c80000/00040100 “捏捏步骤”
+    Button #231 样式 40032001/00000000 “完成(&F)”
+    Static #14 样式 40020000/00000000 “出错了，没装上”
+-- 还没点完成：做了哪几步
+  | 准备 64 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「C:\Program Files\捏捏步骤\」，卸 0
+  |   版本 3.0.0，装着 ，找到旧的 ，被谁换掉 
+  |   写属性 0
+  |   功能 0：2 到 3
+  |   包里写的 0「NieNie」
+  |   排字 0「目录 C:\Program Files\捏捏步骤\，版本 3.0.0」
+  | 准备 32 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「C:\Program Files\捏捏步骤\」，卸 0
+  |   版本 3.0.0，装着 ，找到旧的 ，被谁换掉 
+  | 干活 64 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「3.0.0||64」，INSTALLDIR「」，卸 0
+  | 干活 32 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「3.0.0||32」，INSTALLDIR「」，卸 0
+  | 可能不成 64 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「1」，INSTALLDIR「」，卸 0
+  | 退回来 64 位，msiexec.exe，排进去的 0 退回来的 1 都成了的 0，拿到「3.0.0||64」，INSTALLDIR「」，卸 0
+-- 还没点完成：剩下什么
+  C:\Program Files\捏捏步骤\*：没有，错误 3
+HKLM\Software\NieNieSteps 64 位那边
+  Software\NieNieSteps：没有，错误 2
+HKLM\Software\NieNieSteps 32 位那边
+  Software\NieNieSteps：没有，错误 2
+  第 1 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000021} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000021} 的 DisplayVersion，32 位那边
+  没有，错误 2
+  第 2 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000022} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000022} 的 DisplayVersion，32 位那边
+  没有，错误 2
+  第 3 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000023} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000023} 的 DisplayVersion，32 位那边
+  没有，错误 2
+退出码 1603
+有自己的对话框的包，半路取消
+页 正在做
+  MsiDialogCloseClass 样式 14c80000/00040100 “捏捏步骤”
+    Button #195 样式 40032001/00000000 “取消”
+    Static #14 样式 40020000/00000000 “正在做”
+    Static #64 样式 40020000/00000000 “”
+    msctls_progress32 #225 样式 48020000/00000000 按不动 “” 到 12000
+页 最后一页
+  MsiDialogCloseClass 样式 14c80000/00040100 “捏捏步骤”
+    Button #231 样式 40032001/00000000 “完成(&F)”
+    Static #14 样式 40020000/00000000 “取消了”
+-- 还没点完成：做了哪几步
+  | 准备 64 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「C:\Program Files\捏捏步骤\」，卸 0
+  |   版本 3.0.0，装着 ，找到旧的 ，被谁换掉 
+  |   写属性 0
+  |   功能 0：2 到 3
+  |   包里写的 0「NieNie」
+  |   排字 0「目录 C:\Program Files\捏捏步骤\，版本 3.0.0」
+  | 准备 32 位，msiexec.exe，排进去的 0 退回来的 0 都成了的 0，拿到「」，INSTALLDIR「C:\Program Files\捏捏步骤\」，卸 0
+  |   版本 3.0.0，装着 ，找到旧的 ，被谁换掉 
+  | 干活 64 位，msiexec.exe，排进去的 1 退回来的 0 都成了的 0，拿到「3.0.0|1|64」，INSTALLDIR「」，卸 0
+  | 退回来 64 位，msiexec.exe，排进去的 0 退回来的 1 都成了的 0，拿到「3.0.0|1|64」，INSTALLDIR「」，卸 0
+-- 还没点完成：剩下什么
+  C:\Program Files\捏捏步骤\*：没有，错误 3
+HKLM\Software\NieNieSteps 64 位那边
+  Software\NieNieSteps：没有，错误 2
+HKLM\Software\NieNieSteps 32 位那边
+  Software\NieNieSteps：没有，错误 2
+  第 1 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000021} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000021} 的 DisplayVersion，32 位那边
+  没有，错误 2
+  第 2 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000022} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000022} 的 DisplayVersion，32 位那边
+  没有，错误 2
+  第 3 版 -1
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000023} 的 DisplayVersion，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Uninstall\{4E1E4E1E-0000-4D53-8000-000000000023} 的 DisplayVersion，32 位那边
+  没有，错误 2
+退出码 1602

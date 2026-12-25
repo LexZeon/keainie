@@ -158,6 +158,8 @@ quiet() { for _ in $(seq 100); do [ -z "$(mine)" ] && return 0; sleep 0.1; done;
 #   C:\windows、C:\users 真 Windows 头一个字母大写，所以小程序写下当前文件夹的那两份报告长短也不一样（里面的字另外比）；
 #   页面的控件，真 Windows 有号、有分组、能按回车的那颗另有样式，填字的用 RichEdit；
 #   标题和勾选框，真 Windows 把属性后面的字丢了（库的代码页是 65001 时它算错长短），底座照包里写的全显示
+# - MSI 自己的小窗口：真 Windows 先用系统的语言、再换成包的语言，两边都算英文的那一份，同一个窗口只看一回，换标题那一下抓到空的不算；进度条露没露出来、走到哪看快慢，不比；
+#   问「要不要卸」的框里控件的号，只能点「确定」的框里头是怎么搭的；装着的产品，属性 Installed 真 Windows 写成 00:00:00（条件里只看有没有）
 # - Inno：登记的「谁装的」跟着用户名走，卸载用的清单里也记着它
 # - 答题那台机器的临时文件夹是短名字
 level() {
@@ -172,7 +174,20 @@ level() {
         -e 's/(文件 .(report|verb)\.txt) .* 属性/\1 属性/' \
         -e '/MsiDialogCloseClass/,/^[^ ]/{/^  /{s/ #[0-9]+ 样式 [0-9a-f]+.[0-9a-f]+//;s/ 样式 [0-9a-f]+.[0-9a-f]+//;s/RichEdit20W/Edit/;s/ 安装”$/”/;s/\(&R\)” 勾/” 勾/;}' -e '}' \
         -e 's/(unins000.dat) .* 属性/\1 属性/' -e 's/(Inno Setup: User SZ) = .*/\1/' \
-        -e '/^    值 （默认） SZ = 捏捏包的文件$/d' -e 's/C:.Users.RUNNER~1.AppData.Local.Temp/<临时文件夹>/'
+        -e '/^    值 （默认） SZ = 捏捏包的文件$/d' -e 's/C:.Users.RUNNER~1.AppData.Local.Temp/<临时文件夹>/' \
+        -e 's/装着 00:00:00，/装着 1，/' -e 's/(msctls_progress32 .*“”) 到 [0-9]+$/\1/' | awk '
+            function flush() { if (block != "" && !(block in seen)) printf "%s", block; seen[block] = 1; block = "" }
+            function same() { # 小窗口里的一行
+                gsub(/取消/, "Cancel"); gsub(/正在准备安装/, "Preparing to install"); gsub(/正在准备删除/, "Preparing to remove")
+                gsub(/正在Cancel/, "Cancelling"); gsub(/Windows 正在配置/, "Please wait while Windows configures")
+                gsub(/94c80[01]c4?.0001010[19]/, "94c80xc4")
+                if (/&Yes|&No|Are you sure/) gsub(/ #[-0-9]+ 样式 [0-9a-f]+.[0-9a-f]+/, "")
+                return !/msctls_progress32|Button #3003|Static #11 /
+            }
+            /^  出来 / { flush(); same(); block = $0 "\n"; skip = /”$|“”/; if (skip) block = ""; if (/\[OK\]$/) { flush(); skip = 1 }; next }
+            (block != "" || skip) && /^    / { if (same() && !skip) block = block $0 "\n"; next }
+            { flush(); skip = 0; if (!/^ /) split("", seen); print }
+            END { flush() }'
 }
 like_windows() { # 哪一样、说法、最多几秒
     KEAINIE_BASE_LANG=en-US run "$3" look.exe "$1" "at:$(windows_path "$make")" >"$work/$1.txt" 2>"$work/$1.err"
@@ -282,6 +297,9 @@ msi_part() {
     mkdir -p "$make"
     python3 -I "$parts/payload.py" "$make/payload" 64 >/dev/null
     cp -p "$work"/make/demo*.exe "$work/make/look.exe" "$make/"
+    for pair in x86_64:64 i686:32; do # 自定义动作的 dll，两种位数
+        "${pair%:*}-w64-mingw32-gcc" -Os -s -shared -Wl,--no-insert-timestamp -Wl,--kill-at -o "$make/step${pair#*:}.dll" "$parts/step.c" -lmsi || exit 2
+    done
     if x86_64-w64-mingw32-gcc -O1 -static -o "$make/msi.exe" "$parts/msi.c" -lmsi -lcabinet -lole32 2>/dev/null &&
         run 120 msi.exe "at:$(windows_path "$make")" >"$work/msi.txt" 2>"$work/msi.err" && [ -s "$make/demo.msi" ]; then
         ok "拿 msi.dll 做出了 MSI 包，$(($(stat -f %z "$make/demo.msi") / 1024)) KB，$(tr -d '\r' <"$work/msi.txt")"
@@ -299,9 +317,12 @@ msi_part() {
         fi
         diff -r "$make/payload" "$c/Program Files/捏捏演示包" 2>&1 | grep -v ": \(setup.ini\|report.txt\|demo..\.exe\)\$" >"$work/diff.txt"
         [ -f "$c/Program Files/捏捏演示包/demo64.exe" ] && [ ! -s "$work/diff.txt" ] && ok "MSI 装下的逐字节对" || bad "MSI 装下的不对：$(head -3 "$work/diff.txt" | cut -c1-300)"
+        # 包里写的环境变量，装完新开的程序就有
+        case $(run 30 "$system/cmd.exe" /c "echo %NIENIE_MSI%" 2>/dev/null) in *"C:\Program Files\\"*) ok "包里写的环境变量，装完新开的程序认得" ;; *) bad "新开的程序没有包里写的环境变量" ;; esac
         run 120 "$system/msiexec.exe" /x "{4E1E4E1E-0000-4D53-8000-000000000001}" /qn >/dev/null 2>&1 && gone "$c/Program Files/捏捏演示包" && ok "msiexec /x 卸干净了" || bad "msiexec /x 没卸干净"
         like_windows msi-silent "MSI 静默装、开、弄坏了修、卸，和真 Windows 比" 200
         like_windows msi "MSI 点着装、开、点着卸，和真 Windows 比" 200
+        like_windows steps "写成 dll 的自定义动作：装、半路不成退回来、换新版、取消、登记的那句卸载，和真 Windows 比" 200
     else
         bad "没做出 MSI 包：$(tail -2 "$work/msi.txt" | cut -c1-200)"
     fi

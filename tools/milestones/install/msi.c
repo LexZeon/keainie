@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // 拿公开的 msi.dll 接口做一个自己的 .msi（文档「Windows Installer Database」「MsiOpenDatabaseW」「MsiDatabaseOpenViewW」），cab 用 cabinet.dll 的 FCI 压。
 //   msi.exe at:<文件夹>    文件夹里放着 payload\、demo32.exe、demo64.exe（和 setup.nsi 一样），出 demo.msi
+// 文件夹里还有 step64.dll、step32.dll（step.c 编的）时，再出一个小产品的三版：steps-1.msi 到 steps-3.msi，带写成 dll 的自定义动作，新的会换掉旧的，第三版有自己的对话框。
 // 包里各种表各来一样：文件、登记项（两边）、快捷方式、文件类型、环境变量、ini、空文件夹、卸的时候多删几个、装的时候跑程序，和一套自己的对话框。
 // 库：-lmsi -lcabinet -lole32
 #define UNICODE
@@ -65,6 +66,11 @@ static const Table tables[] = {
     { L"CheckBox", L"Property* CHAR(72) NOT NULL, Value CHAR(64)" },
     { L"UIText", L"Key* CHAR(72) NOT NULL, Text CHAR(255) LOCALIZABLE" },
 };
+/// 小产品的包另外要的
+static const Table more[] = {
+    { L"Binary", L"Name* CHAR(72) NOT NULL, Data OBJECT NOT NULL" },
+    { L"Upgrade", L"UpgradeCode* CHAR(38) NOT NULL, VersionMin* CHAR(20), VersionMax* CHAR(20), Language* CHAR(255), Attributes* LONG NOT NULL, Remove CHAR(255), ActionProperty CHAR(72) NOT NULL" },
+};
 
 static void execute(const wchar_t *sql, MSIHANDLE record)
 {
@@ -106,7 +112,7 @@ static void statement(const Table *table, wchar_t *sql, int insert, int *numbers
 /// 添一行：每一格都用字写，数的那些换成数，NULL 是空着
 static void row(const wchar_t *name, ...)
 {
-    const Table *table = tables;
+    const Table *table = wcscmp(name, L"Upgrade") ? tables : &more[1];
     wchar_t sql[4000];
     int numbers[40];
     while (wcscmp(table->name, name)) table++;
@@ -433,12 +439,77 @@ static void content(const wchar_t *root)
     row(L"CustomAction", L"RunNow", L"210", L"demo64", L"\"[INSTALLDIR]例子.nienie\"");
 }
 
-static void summary(void)
+// ---- 小产品的三版：自定义动作写成 dll，前两版没有自己的对话框 ----
+
+static void steps(const wchar_t *root, int version)
 {
+    wchar_t text[400], path[MAX_PATH];
+    swprintf(text, 400, L"{4E1E4E1E-0000-4D53-8000-00000000002%d}", version);
+    row(L"Property", L"ProductCode", text);
+    swprintf(text, 400, L"%d.0.0", version);
+    row(L"Property", L"ProductVersion", text);
+    static const wchar_t *properties[][2] = { { L"UpgradeCode", L"{4E1E4E1E-0000-4D53-8000-000000000020}" }, { L"ProductName", L"捏捏步骤" }, { L"ProductLanguage", L"2052" },
+        { L"Manufacturer", L"NieNie" }, { L"ALLUSERS", L"1" }, { L"SecureCustomProperties", L"FAIL;OLDER;SLOW" } };
+    for (int i = 0; i < 6; i++) row(L"Property", properties[i][0], properties[i][1]);
+    row(L"Directory", L"TARGETDIR", NULL, L"SourceDir");
+    row(L"Directory", L"ProgramFiles64Folder", L"TARGETDIR", L".");
+    row(L"Directory", L"INSTALLDIR", L"ProgramFiles64Folder", L"STEPS|捏捏步骤");
+    row(L"Feature", L"Main", NULL, L"程序本身", NULL, L"1", L"1", L"INSTALLDIR", L"0");
+    // 两版都有的一个（内容不一样），和只有这一版有的一个
+    for (int i = 0; i < 2; i++) {
+        swprintf(path, MAX_PATH, L"%ls\\step.tmp", root);
+        FILE *f = _wfopen(path, L"wb");
+        fprintf(f, i ? "only %d\r\n" : "version %d\r\n", version);
+        fclose(f);
+        wchar_t part[20], key[20], name[40];
+        swprintf(part, 20, L"C_%d", i);
+        swprintf(key, 20, L"step%d", i);
+        swprintf(name, 40, i ? L"只有第 %d 版.txt" : L"都有.txt", version);
+        component(part, L"INSTALLDIR", 256, key);
+        file(path, key, part, name);
+        DeleteFileW(path);
+    }
+    row(L"Media", L"1", number(sequence), NULL, L"#data.cab", NULL, NULL);
+    row(L"Registry", L"r1", L"2", L"Software\\NieNieSteps", L"FromDll", L"[FROMDLL]", L"C_0");
+    row(L"Registry", L"r2", L"2", L"Software\\NieNieSteps", L"Version", L"[ProductVersion]", L"C_0");
+    // 比自己老的都换掉（文档「Upgrade Table」「RemoveExistingProducts Action」，放的地方是 WiX 的 MajorUpgrade 默认的那一处）
+    swprintf(text, 400, L"%d.0.0", version);
+    row(L"Upgrade", L"{4E1E4E1E-0000-4D53-8000-000000000020}", NULL, text, NULL, L"1", NULL, L"OLDER");
+    static const wchar_t *dlls[] = { L"step64", L"step32" };
+    for (int i = 0; i < 2; i++) {
+        MSIHANDLE record = MsiCreateRecord(2);
+        swprintf(path, MAX_PATH, L"%ls\\%ls.dll", root, dlls[i]);
+        MsiRecordSetStringW(record, 1, dlls[i]);
+        check(path, MsiRecordSetStreamW(record, 2, path));
+        execute(L"INSERT INTO `Binary` (`Name`, `Data`) VALUES (?, ?)", record);
+        MsiCloseHandle(record);
+    }
+    // 1：Binary 表里的 dll；1024 排进装的过程里，256 退回来时才跑，512 都成了才跑，2048 不扮成用户（文档「Custom Action In-Script Execution Options」）
+    static const wchar_t *actions[][4] = { { L"Prepare", L"1", L"step64", L"Prepare" }, { L"Prepare32", L"1", L"step32", L"Prepare" }, { L"Undo", L"3329", L"step64", L"Undo" },
+        { L"Work", L"3073", L"step64", L"Work" }, { L"Work32", L"3073", L"step32", L"Work" }, { L"Break", L"3073", L"step64", L"Break" }, { L"Keep", L"3585", L"step64", L"Keep" } };
+    for (int i = 0; i < 7; i++) row(L"CustomAction", actions[i][0], actions[i][1], actions[i][2], actions[i][3]);
+    static const wchar_t *order[][2] = { { L"FindRelatedProducts", L"25" }, { L"CostInitialize", L"800" }, { L"FileCost", L"900" }, { L"CostFinalize", L"1000" }, { L"Prepare", L"1010" },
+        { L"Prepare32", L"1020" }, { L"InstallValidate", L"1400" }, { L"RemoveExistingProducts", L"1450" }, { L"InstallInitialize", L"1500" }, { L"ProcessComponents", L"1600" },
+        { L"UnpublishFeatures", L"1800" }, { L"RemoveRegistryValues", L"2600" }, { L"RemoveFiles", L"3500" }, { L"RemoveFolders", L"3600" }, { L"CreateFolders", L"3700" },
+        { L"InstallFiles", L"4000" }, { L"Undo", L"4010" }, { L"Work", L"4020" }, { L"Work32", L"4030" }, { L"WriteRegistryValues", L"5000" }, { L"RegisterUser", L"6000" },
+        { L"RegisterProduct", L"6100" }, { L"PublishFeatures", L"6300" }, { L"PublishProduct", L"6400" }, { L"Break", L"6450" }, { L"Keep", L"6460" }, { L"InstallFinalize", L"6600" } };
+    for (int i = 0; i < 27; i++) row(L"InstallExecuteSequence", order[i][0], NULL, order[i][1]);
+    if (version != 3) return;
+    dialogs();
+    static const wchar_t *shown[][2] = { { L"FatalDlg", L"-3" }, { L"StopDlg", L"-2" }, { L"CostInitialize", L"800" }, { L"FileCost", L"900" }, { L"CostFinalize", L"1000" },
+        { L"ProgressDlg", L"1280" }, { L"ExecuteAction", L"1300" } };
+    for (int i = 0; i < 7; i++) row(L"InstallUISequence", shown[i][0], NULL, shown[i][1]);
+}
+
+/// `package`：包自己的号的最后一位，每个包不一样
+static void summary(int package)
+{
+    wchar_t code[50];
+    swprintf(code, 50, L"{4E1E4E1E-0000-4D53-8000-00000000000%d}", package);
     MSIHANDLE about;
     FILETIME made = { 0xD5B4C000, 0x01DC7B9A };
-    static const struct { UINT id; const wchar_t *text; } texts[] = { { 2, L"Installation Database" }, { 3, L"捏捏演示包" }, { 4, L"NieNie" }, { 5, L"Installer" },
-        { 7, L"x64;2052" }, { 9, L"{4E1E4E1E-0000-4D53-8000-000000000003}" }, { 18, L"msi.c" } };
+    const struct { UINT id; const wchar_t *text; } texts[] = { { 2, L"Installation Database" }, { 3, L"捏捏演示包" }, { 4, L"NieNie" }, { 5, L"Installer" },
+        { 7, L"x64;2052" }, { 9, code }, { 18, L"msi.c" } };
     check(L"MsiGetSummaryInformation", MsiGetSummaryInformationW(db, NULL, 20, &about));
     MsiSummaryInfoSetPropertyW(about, 1, VT_I2, (short)65001, NULL, NULL);
     for (int i = 0; i < 7; i++) check(texts[i].text, MsiSummaryInfoSetPropertyW(about, texts[i].id, VT_LPSTR, 0, NULL, texts[i].text));
@@ -450,13 +521,13 @@ static void summary(void)
     MsiCloseHandle(about);
 }
 
-int main(int argc, char **argv)
+/// 做一个包。`version`：0 是大的那个，1 到 3 是小产品的三版
+static void package(const wchar_t *root, const wchar_t *name, int version)
 {
-    wchar_t root[MAX_PATH], out[MAX_PATH], sql[4000];
+    wchar_t out[MAX_PATH], sql[4000];
     int numbers[40];
-    if (argc != 2 || strncmp(argv[1], "at:", 3)) return 2;
-    MultiByteToWideChar(CP_ACP, 0, argv[1] + 3, -1, root, MAX_PATH);
-    swprintf(out, MAX_PATH, L"%ls\\demo.msi", root);
+    sequence = components = 0;
+    swprintf(out, MAX_PATH, L"%ls\\%ls", root, name);
     DeleteFileW(out);
     check(L"MsiOpenDatabase", MsiOpenDatabaseW(out, (LPCWSTR)MSIDBOPEN_CREATE, &db));
     // 库里的字用 UTF-8：拿一个只写代码页的表进来（文档「Setting the Code Page of a Database」）
@@ -471,10 +542,17 @@ int main(int argc, char **argv)
         statement(&tables[i], sql, 0, numbers);
         execute(sql, 0);
     }
+    for (int i = 0; version && i < 2; i++) {
+        statement(&more[i], sql, 0, numbers);
+        execute(sql, 0);
+    }
     open_cabinet(root);
-    content(root);
-    dialogs();
-    sequences();
+    if (version) steps(root, version);
+    else {
+        content(root);
+        dialogs();
+        sequences();
+    }
     check(L"FCIFlushCabinet", !FCIFlushCabinet(cabinet, FALSE, next_cabinet, status));
     FCIDestroy(cabinet);
     // cab 放进库里（文档「_Streams Table」）
@@ -485,10 +563,23 @@ int main(int argc, char **argv)
     check(L"cab 读进来", MsiRecordSetStreamW(record, 2, cab));
     execute(L"INSERT INTO `_Streams` (`Name`, `Data`) VALUES (?, ?)", record);
     MsiCloseHandle(record);
-    summary();
+    summary(3 + version);
     check(L"MsiDatabaseCommit", MsiDatabaseCommit(db));
     MsiCloseHandle(db);
     DeleteFileW(cab);
+}
+
+int main(int argc, char **argv)
+{
+    wchar_t root[MAX_PATH], step[MAX_PATH];
+    if (argc != 2 || strncmp(argv[1], "at:", 3)) return 2;
+    MultiByteToWideChar(CP_ACP, 0, argv[1] + 3, -1, root, MAX_PATH);
+    package(root, L"demo.msi", 0);
     printf("%d 个文件，%d 个部件\n", sequence, components);
+    swprintf(step, MAX_PATH, L"%ls\\step64.dll", root);
+    if (GetFileAttributesW(step) == INVALID_FILE_ATTRIBUTES) return 0;
+    package(root, L"steps-1.msi", 1);
+    package(root, L"steps-2.msi", 2);
+    package(root, L"steps-3.msi", 3);
     return 0;
 }

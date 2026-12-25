@@ -4,6 +4,7 @@
 //   look.exe nsis-silent   静默装、静默卸
 //   look.exe msi           msiexec 装 msi.c 做的包：点着装、再开一遍挑卸载
 //   look.exe msi-silent    静默装、弄坏了修、卸
+//   look.exe steps         带写成 dll 的自定义动作的 MSI：装、装到一半不成退回来、换新版、不带 /q 的卸和装
 //   look.exe sfx           自解压的
 // 安装包在哪：后面跟 at:<文件夹>；没给就用编进来的（ask.sh 把包变成 package.h 放在文件头上，定义 PACKED）。
 // 库：-lole32 -loleaut32 -luuid -lshell32 -lshlwapi -ladvapi32 -luser32 -lversion -lmsi
@@ -882,6 +883,223 @@ static void msi(int silent)
     look_msi(L"点着卸完");
 }
 
+// ---- 带写成 dll 的自定义动作的 MSI（msi.c 做的 steps-1.msi 到 steps-3.msi，动作在 step.c 里）----
+
+#define STEPS_1 L"{4E1E4E1E-0000-4D53-8000-000000000021}"
+#define STEPS_2 L"{4E1E4E1E-0000-4D53-8000-000000000022}"
+#define STEPS_3 L"{4E1E4E1E-0000-4D53-8000-000000000023}"
+
+static void look_steps(const wchar_t *when)
+{
+    static const wchar_t *products[] = { STEPS_1, STEPS_2, STEPS_3 }, *log = L"C:\\Users\\Public\\nienie-steps.txt";
+    wchar_t path[300];
+    say(L"-- %ls：做了哪几步", when);
+    content(log);
+    DeleteFileW(log);
+    say(L"-- %ls：剩下什么", when);
+    files(installed, L"");
+    both(HKEY_LOCAL_MACHINE, L"HKLM", L"Software\\NieNieSteps");
+    for (int i = 0; i < 3; i++) {
+        say(L"  第 %d 版 %d", i + 1, MsiQueryProductStateW(products[i]));
+        swprintf(path, 300, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\%ls", products[i]);
+        value(HKEY_LOCAL_MACHINE, path, L"DisplayVersion");
+    }
+}
+
+typedef struct { wchar_t seen[20][400]; int count; HWND yes; } Watch;
+
+/// 是不是 msiexec 的窗口：真 Windows 上装的那一半在服务里，进程号不是我们开的那个
+static int from_installer(HWND w)
+{
+    DWORD process = 0, size = MAX_PATH;
+    wchar_t name[MAX_PATH] = L"";
+    GetWindowThreadProcessId(w, &process);
+    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process);
+    if (p) QueryFullProcessImageNameW(p, 0, name, &size);
+    CloseHandle(p);
+    size = (DWORD)wcslen(name);
+    return size > 11 && !_wcsicmp(name + size - 11, L"msiexec.exe");
+}
+
+static BOOL CALLBACK find_yes(HWND w, LPARAM at)
+{
+    wchar_t text[100];
+    GetWindowTextW(w, text, 100);
+    if (!IsWindowVisible(w) || (wcscmp(text, L"&Yes") && wcscmp(text, L"是(&Y)") && wcscmp(text, L"OK") && wcscmp(text, L"确定"))) return TRUE;
+    *(HWND *)at = w;
+    return FALSE;
+}
+
+static BOOL CALLBACK buttons(HWND w, LPARAM at)
+{
+    wchar_t name[100], text[200], *out = (wchar_t *)at;
+    GetClassNameW(w, name, 100);
+    GetWindowTextW(w, text, 200);
+    if (!_wcsicmp(name, L"Button") && IsWindowVisible(w)) wsprintfW(out + wcslen(out), L" [%s]%s", text, IsWindowEnabled(w) ? L"" : L"按不动");
+    return TRUE;
+}
+
+/// 出来过哪些对话框：标题、有哪些按钮，一种打一回（进度条上的字一直在变，不打）
+static BOOL CALLBACK watch(HWND w, LPARAM at)
+{
+    Watch *all = (Watch *)at;
+    wchar_t name[100], text[400], title[200];
+    GetClassNameW(w, name, 100);
+    if (!IsWindowVisible(w) || (wcscmp(name, L"#32770") && wcsncmp(name, L"MsiDialog", 9)) || !from_installer(w)) return TRUE;
+    GetWindowTextW(w, title, 200);
+    swprintf(text, 400, L"%ls “%ls”", name, title);
+    EnumChildWindows(w, buttons, (LPARAM)text);
+    HWND yes = NULL;
+    EnumChildWindows(w, find_yes, (LPARAM)&yes);
+    if (yes) all->yes = yes;
+    for (int i = 0; i < all->count; i++)
+        if (!wcscmp(all->seen[i], text)) return TRUE;
+    if (all->count == 20) return TRUE;
+    wcscpy(all->seen[all->count++], text);
+    say(L"  出来 %ls", text);
+    read_page(w);
+    for (wchar_t *line = page_text, *end; (end = wcschr(line, L'\n')); line = end + 1) {
+        *end = 0;
+        // 还要多久一直在变，进度到哪也是
+        if (wcsstr(line, L"Time remaining")) wcscpy(wcsstr(line, L"Time remaining"), L"（还要多久）");
+        if (wcsstr(line, L" 到 ")) wcscpy(wcsstr(line, L" 到 "), L"（到哪了）");
+        say(L"    %ls", line);
+    }
+    return TRUE;
+}
+
+static BOOL CALLBACK find_cancel(HWND w, LPARAM at)
+{
+    wchar_t text[100];
+    GetWindowTextW(w, text, 100);
+    if (!IsWindowVisible(w) || !IsWindowEnabled(w) || (wcscmp(text, L"Cancel") && wcscmp(text, L"取消"))) return TRUE;
+    *(HWND *)at = w;
+    return FALSE;
+}
+
+/// 装的过程里点「取消」
+static BOOL CALLBACK cancel_it(HWND w, LPARAM at)
+{
+    HWND button = NULL;
+    wchar_t name[100];
+    GetClassNameW(w, name, 100);
+    if (!IsWindowVisible(w) || (wcscmp(name, L"#32770") && wcsncmp(name, L"MsiDialog", 9)) || !from_installer(w)) return TRUE;
+    EnumChildWindows(w, find_cancel, (LPARAM)&button);
+    if (!button) return TRUE;
+    PostMessageW(button, BM_CLICK, 0, 0);
+    *(int *)at = 1;
+    return FALSE;
+}
+
+/// 自定义动作写的那份里有没有这几个字：到哪一步了
+static int reached(const char *step)
+{
+    static char text[60000];
+    DWORD size = 0;
+    HANDLE f = CreateFileW(L"C:\\Users\\Public\\nienie-steps.txt", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    ReadFile(f, text, sizeof text - 1, &size, NULL);
+    CloseHandle(f);
+    text[size] = 0;
+    return strstr(text, step) != NULL;
+}
+
+/// 跑一条命令，看着它出来哪些对话框，问要不要的都答「是」，只能说知道了的点「确定」；`cancel`：头一个排进去的动作在跑的时候点「取消」
+static void watched(const wchar_t *called, const wchar_t *command, int cancel)
+{
+    Watch all = { 0 };
+    PROCESS_INFORMATION p = { 0 };
+    DWORD code = 0;
+    say(L"%ls", called);
+    run(command, 0, &p);
+    for (int i = 0; i < 900 && WaitForSingleObject(p.hProcess, 30); i++) {
+        all.yes = NULL;
+        EnumWindows(watch, (LPARAM)&all);
+        if (cancel && reached("干活")) {
+            int done = 0;
+            EnumWindows(cancel_it, (LPARAM)&done);
+            if (done) {
+                say(L"  点取消");
+                cancel = 0;
+                Sleep(300);
+                continue;
+            }
+        }
+        if (!all.yes) continue;
+        HWND box = GetAncestor(all.yes, GA_ROOT);
+        PostMessageW(box, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(all.yes), BN_CLICKED), (LPARAM)all.yes);
+        for (int j = 0; j < 100 && IsWindow(box) && IsWindowVisible(box); j++) Sleep(50);
+    }
+    GetExitCodeProcess(p.hProcess, &code);
+    say(L"  退出码 %lu", code);
+}
+
+/// 有自己的对话框的那一版：等到最后那一页，那时候已经退干净了没有，再点完成
+static void to_the_end(const wchar_t *called, const wchar_t *command, int cancel)
+{
+    PROCESS_INFORMATION p = { 0 };
+    DWORD code = 0;
+    void *finish[2] = { L"完成(&F)", NULL };
+    say(L"%ls", called);
+    run(command, 0, &p);
+    for (int i = 0; i < 600 && cancel && !reached("干活"); i++) Sleep(50);
+    if (cancel) press_text(page(L"正在做", L"捏捏步骤", 0, 10000), L"取消");
+    HWND top = NULL;
+    for (int i = 0; i < 600 && !finish[1]; i++) {
+        Sleep(50);
+        top = window_called(L"捏捏步骤", 0);
+        if (top) EnumChildWindows(top, find_text, (LPARAM)finish);
+    }
+    top = page(L"最后一页", L"捏捏步骤", 0, 15000);
+    look_steps(L"还没点完成");
+    press_text(top, L"完成(&F)");
+    if (WaitForSingleObject(p.hProcess, 30000)) say(L"  30 秒还没退");
+    GetExitCodeProcess(p.hProcess, &code);
+    say(L"退出码 %lu", code);
+}
+
+static void steps(void)
+{
+    wchar_t one[1000], two[1000], three[1000], command[1200];
+    sorted = 1;
+    SHGetFolderPathW(NULL, CSIDL_PROGRAM_FILES, NULL, 0, installed);
+    wcscat(installed, L"\\捏捏步骤");
+    swprintf(one, 1000, L"msiexec.exe /i \"%ls\\steps-1.msi\" /norestart", packages);
+    swprintf(two, 1000, L"msiexec.exe /i \"%ls\\steps-2.msi\" /norestart", packages);
+    swprintf(three, 1000, L"msiexec.exe /i \"%ls\\steps-3.msi\" /norestart", packages);
+    swprintf(command, 1200, L"%ls /qn FAIL=1", one);
+    say(L"头一回就不成：退出码 %lu", run(command, 120000, NULL));
+    look_steps(L"退回来以后");
+    swprintf(command, 1200, L"%ls /qn", one);
+    say(L"装第一版：退出码 %lu", run(command, 120000, NULL));
+    look_steps(L"装完第一版");
+    swprintf(command, 1200, L"%ls /qn FAIL=1", two);
+    say(L"换第二版，半路不成：退出码 %lu", run(command, 120000, NULL));
+    look_steps(L"没换成");
+    swprintf(command, 1200, L"%ls /qn", one);
+    say(L"再装第一版：退出码 %lu", run(command, 120000, NULL));
+    look_steps(L"又装了第一版");
+    swprintf(command, 1200, L"%ls /qn", two);
+    say(L"换第二版：退出码 %lu", run(command, 120000, NULL));
+    look_steps(L"换完");
+    // 「应用和功能」里登记的就是这一句，不带 /q
+    watched(L"卸，不带 /q", L"msiexec.exe /X" STEPS_2, 0);
+    look_steps(L"卸完");
+    swprintf(command, 1200, L"%ls SLOW=1", one);
+    watched(L"没有自己的对话框的包，不带 /q 装", command, 0);
+    look_steps(L"装完");
+    watched(L"卸，带 /qb", L"msiexec.exe /x " STEPS_1 L" /qb /norestart", 0);
+    look_steps(L"又卸完");
+    watched(L"再照登记的那句卸一遍", L"msiexec.exe /X" STEPS_1, 0);
+    swprintf(command, 1200, L"%ls /qb SLOW=1", one);
+    watched(L"带 /qb 装，半路取消", command, 1);
+    look_steps(L"取消以后");
+    swprintf(command, 1200, L"%ls FAIL=1", three);
+    to_the_end(L"有自己的对话框的包，装到一半不成", command, 0);
+    swprintf(command, 1200, L"%ls SLOW=1", three);
+    to_the_end(L"有自己的对话框的包，半路取消", command, 1);
+}
+
 // ---- 自解压的 ----
 
 /// 临时文件夹里还有没有解开时用的那种文件夹（名字以 7zS 开头）
@@ -1100,6 +1318,7 @@ int main(int argc, char **argv)
         if (!strncmp(argv[i], "nsis-silent", 11)) nsis(1);
         else if (!strncmp(argv[i], "nsis", 4)) nsis(0);
         else if (!strncmp(argv[i], "sfx", 3)) sfx();
+        else if (!strncmp(argv[i], "steps", 5)) steps();
         else if (!strncmp(argv[i], "inno", 4)) inno();
         else if (!strncmp(argv[i], "msi-silent", 10)) msi(1);
         else if (!strncmp(argv[i], "msi", 3)) msi(0);
