@@ -4,6 +4,7 @@
 // 哪种内容里的 %名字% 展开、按什么次序，PATH 怎么接。写几个自己的变量，问 CreateEnvironmentBlock，再删掉。
 // 库：-ladvapi32 -luserenv
 #include <windows.h>
+#include <winternl.h>
 #include <stdio.h>
 #include <userenv.h>
 #include <wchar.h>
@@ -48,6 +49,11 @@ static const Value values[] = {
     { 2, L"NIE_THREE", REG_SZ, L"volatile" },
     { 2, L"NIE_VOL", REG_EXPAND_SZ, L"%NIE_USER%+%NIE_PLAIN%" },
 };
+/// 名字里带 0 的，只有 NtSetValueKey（文档「ZwSetValueKey」）写得进去：到头一个 0 为止的字、整个名字几个字
+static const struct { const wchar_t *name; int length; const wchar_t *text; } odd[] = {
+    { L"nie_zero\0\0CD", 12, L"bad" }, { L"\0", 1, L"nie_alone" }, { L"\0nie_after", 10, L"after" } };
+typedef NTSTATUS (NTAPI *SetValue)(HANDLE, UNICODE_STRING *, ULONG, ULONG, void *, ULONG);
+typedef NTSTATUS (NTAPI *DeleteValue)(HANDLE, UNICODE_STRING *);
 #define COUNT (int)(sizeof(values) / sizeof(*values))
 
 static HKEY open_place(int place)
@@ -121,9 +127,30 @@ int main(void)
         if (s) printf("EV/写不进 %d %ld\n", i, s);
         RegCloseKey(key);
     }
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    SetValue set = (SetValue)(void *)GetProcAddress(ntdll, "NtSetValueKey");
+    DeleteValue drop = (DeleteValue)(void *)GetProcAddress(ntdll, "NtDeleteValueKey");
+    for (int i = 0; i < 3; i++) {
+        UNICODE_STRING name = { (USHORT)(odd[i].length * 2), (USHORT)(odd[i].length * 2), (wchar_t *)odd[i].name };
+        NTSTATUS s = set(user, &name, 0, REG_SZ, (void *)odd[i].text, (ULONG)(wcslen(odd[i].text) + 1) * 2);
+        if (s) printf("EV/带 0 的写不进 %d %lx\n", i, (unsigned long)s);
+    }
     OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE, &token);
     show("user", token);
     show("machine", NULL);
+    // 这样的登记项在的时候，照这份环境开一个程序开得了
+    STARTUPINFOW start = { sizeof start };
+    PROCESS_INFORMATION child = { 0 };
+    wchar_t line[] = L"cmd.exe /c exit 7", *block = NULL;
+    DWORD code = 0;
+    CreateEnvironmentBlock((void **)&block, token, FALSE);
+    BOOL good = CreateProcessW(NULL, line, NULL, NULL, FALSE, CREATE_UNICODE_ENVIRONMENT, block, NULL, &start, &child);
+    if (good) WaitForSingleObject(child.hProcess, 30000), GetExitCodeProcess(child.hProcess, &code);
+    printf("EV/child %d %lu\n", good, code);
+    for (int i = 0; i < 3; i++) {
+        UNICODE_STRING name = { (USHORT)(odd[i].length * 2), (USHORT)(odd[i].length * 2), (wchar_t *)odd[i].name };
+        drop(user, &name);
+    }
     for (int i = 0; i < COUNT; i++) {
         HKEY key = open_place(values[i].place);
         RegDeleteValueW(key, values[i].name);

@@ -768,15 +768,17 @@ impl Key {
         Ok((value.kind, value.data.clone()))
     }
 
-    /// 所有是文字的值（REG_SZ、REG_EXPAND_SZ），照写下的次序：名字、种类、内容
+    /// 所有是文字的值（REG_SZ、REG_EXPAND_SZ），照写下的次序：名字、种类、内容。名字和内容都到头一个 0 为止，名字截完是空的不算
+    /// （真 Windows 的 CreateEnvironmentBlock 把 `nie_zero\0\0CD` 摆成 `nie_zero`，`tools/nt-answers/chromium/envblock.windows-2025.txt`）
     pub fn texts(&self) -> Vec<(String, u32, String)> {
+        let until_zero = |units: &[u16]| String::from_utf16_lossy(units.split(|&unit| unit == 0).next().unwrap_or(&[]));
         let text = |data: &[u8]| {
-            let units: Vec<u16> = data.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes(*b)).collect();
-            String::from_utf16_lossy(units.split(|&unit| unit == 0).next().unwrap_or(&[]))
+            until_zero(&data.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes(*b)).collect::<Vec<_>>())
         };
         let me = lock(self);
         let texts = me.values.iter().filter(|v| matches!(v.kind, 1 | 2));
-        texts.map(|v| (String::from_utf16_lossy(&v.name), v.kind, text(&v.data))).collect()
+        let texts = texts.map(|v| (until_zero(&v.name), v.kind, text(&v.data)));
+        texts.filter(|(name, _, _)| !name.is_empty()).collect()
     }
 
     /// 改最后写的时间（`NtSetInformationKey/time_now`）
@@ -1737,5 +1739,18 @@ mod tests {
         k.delete().unwrap();
         k.fill(vec![(wide("d"), 1, vec![6])]);
         assert_eq!(lock(&k).values.len(), 3);
+    }
+
+    /// 环境变量的名字里带 0 的：到 0 为止，截完是空的不算
+    #[test]
+    fn text_names_end_at_the_first_zero() {
+        let r = Registry::new(USER);
+        let (k, _) = r.create(None, &wide("\\REGISTRY\\MACHINE\\SOFTWARE\\Env"), &[], 0, 0).unwrap();
+        let bytes = |s: &str| s.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+        k.set_value(&wide("nieB\0\0CD"), 1, &bytes("bad\0more")).unwrap();
+        k.set_value(&wide("\0"), 1, &bytes("nothing")).unwrap();
+        k.set_value(&wide(""), 1, &bytes("default")).unwrap();
+        k.set_value(&wide("n"), 4, &[1, 0, 0, 0]).unwrap();
+        assert_eq!(k.texts(), [("nieB".to_string(), 1, "bad".to_string())]);
     }
 }

@@ -734,6 +734,15 @@ mod tests {
         machine.insert(0, (line("TEMP"), 2, line(r"%SystemRoot%\TEMP")));
         let mut user = owned(user);
         user.insert(0, (line("TEMP"), 2, line(r"%USERPROFILE%\Temp")));
+        // 名字里带 0 的登记项（`envblock.c` 拿 NtSetValueKey 写的那三个）
+        let registry = crate::registry::Registry::new("S-1-5-21-0-0-0-1000");
+        let wide = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+        let (key, _) = registry.create(None, &wide(r"\REGISTRY\MACHINE\SOFTWARE\Odd"), &[], 0, 0).unwrap();
+        for (name, text) in [("nie_zero\0\0CD", "bad"), ("\0", "nie_alone"), ("\0nie_after", "after")] {
+            let bytes: Vec<u8> = wide(text).into_iter().flat_map(u16::to_le_bytes).collect();
+            key.set_value(&wide(name), 1, &bytes).unwrap();
+        }
+        user.extend(key.texts());
         let got = environment_with(start.clone(), &machine, &user, &owned(volatile));
         let tidy = |text: &str| text.replace(r"C:\Windows", "{SystemRoot}").replace(r"C:\Users\me", "{USERPROFILE}");
         let real = include_str!("../../../../tools/nt-answers/chromium/envblock.windows-2025.txt");
