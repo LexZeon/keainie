@@ -2537,6 +2537,13 @@ mod tests {
         }
         // 低处一直到上面 Mac 的那段以前都空着
         assert_eq!(seen(OWN.start), (MEM_FREE, MAC - OWN.start, 0));
+        // Mac 的一段后面紧挨着底座留着的：Mac 答起来是连着的一段，留着的那块照旧算空着
+        let kept = MAC + 0x20_0000;
+        s.allocate(kept, 0, 0x1_0000, MEM_RESERVE, PAGE_READWRITE).unwrap();
+        s.free(kept, 0, MEM_RELEASE).unwrap();
+        s.pages.mac.borrow_mut().push(kept - 0x2_0000..kept);
+        assert_eq!(seen(kept - 0x2_0000), (MEM_RESERVE, 0x2_0000, kept - 0x2_0000));
+        assert_eq!(seen(kept).0, MEM_FREE);
         // 底座自己查的只看表：它拿这个认出 Mac 那边的缓冲，答成占着就搬不了内存了
         assert_eq!(s.query(MAC).unwrap().state, MEM_FREE);
         s.consistent();
