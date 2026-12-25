@@ -17,16 +17,24 @@ pub const SYMBOLIC_LINK_QUERY: u32 = 1;
 #[derive(Debug)]
 pub struct Link {
     target: Vec<u16>,
+    /// 系统放的，一直在；程序建的是假
+    permanent: bool,
     pub security: Secured,
 }
 
 impl Link {
+    /// 系统放的
     pub fn new(target: &str) -> Link {
-        Link::to(target.encode_utf16().collect())
+        Link { permanent: true, ..Link::to(target.encode_utf16().collect()) }
     }
 
+    /// 程序建的
     pub fn to(target: Vec<u16>) -> Link {
-        Link { target, security: Secured::default() }
+        Link { target, permanent: false, security: Secured::default() }
+    }
+
+    pub fn is_the_systems(&self) -> bool {
+        self.permanent
     }
 
     pub fn target(&self) -> &[u16] {
@@ -43,7 +51,7 @@ impl Link {
     pub(crate) fn shared(record: &Record) -> Option<Link> {
         let bytes = record.shelf.read_note(record.serial)?;
         let target = bytes.as_chunks::<2>().0.iter().map(|&pair| u16::from_le_bytes(pair)).collect();
-        Some(Link { target, security: Secured::shared(record) })
+        Some(Link { target, permanent: false, security: Secured::shared(record) })
     }
 }
 

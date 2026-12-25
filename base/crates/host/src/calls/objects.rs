@@ -42,16 +42,28 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.put_new(a.get(0), a.get(1) as u32, a.get(2), directory).unwrap_or_else(|status| status)
     }
 
-    /// 句柄放在哪、权限、OBJECT_ATTRIBUTES（一定要给，NtCreateSymbolicLinkObject/unnamed 是 C0000005）、目标的 UNICODE_STRING
+    /// 句柄放在哪、权限、OBJECT_ATTRIBUTES（一定要给，NtCreateSymbolicLinkObject/unnamed 是 C0000005）、目标的 UNICODE_STRING。
+    /// 盘符那个目录里永久的是借来的 kernelbase 的 DefineDosDevice 在加盘符。真 Windows 上 DefineDosDevice 加得上，程序直接这样建答 C0000061：
+    /// 加盘符还没做，说一声，照程序直接建的答
     pub(super) fn create_symbolic_link(&self, a: &Arguments) -> Status {
         let create = || {
             if a.get(2) == 0 {
                 return Err(Status::ACCESS_VIOLATION);
             }
             let link = Link::to(base_nt::link::target_given(&self.memory, a.get(3))?);
+            let name = Name::read(&self.memory, a.get(2))?;
+            if name.flags & OBJ_PERMANENT != 0 && Self::among_drives(&name) {
+                self.not_done("NtCreateSymbolicLinkObject", 0, Some("DefineDosDevice 加盘符"));
+            }
             self.put_new(a.get(0), a.get(1) as u32, a.get(2), Object::Link(Arc::new(link)))
         };
         create().unwrap_or_else(|status| status)
+    }
+
+    /// 名字写在盘符那个目录里（文档「MS-DOS Device Names」：`\DosDevices`、`\??`）
+    fn among_drives(name: &Name) -> bool {
+        let text = String::from_utf16_lossy(name.text.as_deref().unwrap_or_default()).to_ascii_uppercase();
+        name.root == 0 && ["\\DOSDEVICES\\", "\\??\\", "\\GLOBAL??\\"].iter().any(|start| text.starts_with(start))
     }
 
     /// NtCreateIoCompletion 的 4 个参数：句柄放在哪、权限、OBJECT_ATTRIBUTES、同时跑几个线程（不管，v5-22）。
@@ -128,10 +140,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 一个句柄：以后不再是永久的（文档「ZwMakeTemporaryObject」）。程序建不出永久的（[`OBJ_PERMANENT`]），本来就都是临时的，什么都不用变；
-    /// 要 DELETE 权限（NtMakeTemporaryObject/no_delete），没有名字的也行（/unnamed）
+    /// 要 DELETE 权限（NtMakeTemporaryObject/no_delete），没有名字的也行（/unnamed）。
+    ///
+    /// 系统放的链接是永久的：借来的 kernelbase 的 DefineDosDevice 就这样拿掉盘符，真 Windows 上句柄一关名字就真的没了。
+    /// 这里还拿掉不了（找文件的盘符也要一起改），答没做，不答假成功
     pub(super) fn make_temporary(&self, a: &Arguments) -> Status {
         match self.handles.get(a.handle(0)) {
             Ok(Opened { access, .. }) if access & DELETE == 0 => Status::ACCESS_DENIED,
+            Ok(Opened { object: Object::Link(link), .. }) if link.is_the_systems() => {
+                self.not_done("NtMakeTemporaryObject", 0, Some("拿掉系统放的链接（DefineDosDevice 拿掉盘符）"));
+                Status::NOT_IMPLEMENTED
+            }
             Ok(_) => Status::SUCCESS,
             Err(status) => status,
         }
@@ -189,5 +208,53 @@ mod tests {
         assert!(told("\\BaseNamedObjects\\kn_said_port", false));
         assert!(told("kn_said_port", true));
         assert!(!told("", false));
+    }
+
+    /// 系统放的链接（盘符、`Local`）拿掉不了，不能答成功；程序自己建的照旧（NtMakeTemporaryObject 的题）
+    #[test]
+    fn a_links_name_kept_by_the_system_is_not_said_to_go() {
+        let calls = Calls::<TestHost, Alone>::new(Alone, crate::pages::MacPages::without_low());
+        calls.names.add_drive(b'q');
+        let open = |path: &str, access: u32| {
+            let name = Name::absolute(path, OBJ_CASE_INSENSITIVE);
+            calls.names.open(&calls.handles, &name, Kind::Link, access).unwrap()
+        };
+        let temporary = |handle: Handle| calls.make_temporary(&Arguments::over(&[handle as u64]));
+        const QUERY: u32 = base_nt::link::SYMBOLIC_LINK_QUERY;
+        for path in ["\\GLOBAL??\\Q:", "\\??\\q:", "\\BaseNamedObjects\\Local"] {
+            assert_eq!(temporary(open(path, DELETE | QUERY)), Status::NOT_IMPLEMENTED, "{path}");
+            // 没有 DELETE 的先答不准（/no_delete）
+            assert_eq!(temporary(open(path, QUERY)), Status::ACCESS_DENIED);
+        }
+        assert!(calls.told_not_done("NtMakeTemporaryObject", 0));
+        let made = Name::absolute("\\BaseNamedObjects\\kn_mine", 0);
+        let mine = Object::Link(Arc::new(Link::to(vec![b'x'.into()])));
+        let (mine, _) = calls.names.insert(&calls.handles, &made, mine, DELETE | QUERY).unwrap();
+        assert_eq!(temporary(mine), Status::SUCCESS);
+        let unnamed = calls.handles.insert(Object::Event(Arc::new(base_nt::Event::new(false, false))), 0x1f_0003);
+        assert_eq!(temporary(unnamed), Status::SUCCESS);
+    }
+
+    /// 加盘符（DefineDosDevice 建 `\DosDevices\<名>` 的永久链接）：照旧答没有特权，但要说一声；别处的永久链接不说
+    #[test]
+    fn adding_a_drive_letter_says_it_is_not_done() {
+        let told = |path: &str, flags: u32| {
+            let calls = Calls::<TestHost, Alone>::new(Alone, crate::pages::MacPages::without_low());
+            let units = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+            let string = |text: &[u16]| {
+                let length = text.len() as u64 * 2;
+                [length | length << 16, text.as_ptr() as u64]
+            };
+            let (name, target) = (units(path), units("\\??\\C:\\x"));
+            let (name, target) = (string(&name), string(&target));
+            let attributes = [0x30, 0, name.as_ptr() as u64, flags.into(), 0, 0];
+            let mut handle = 0u64;
+            let arguments = [(&raw mut handle) as u64, 0xf_0001, attributes.as_ptr() as u64, target.as_ptr() as u64];
+            assert_eq!(calls.create_symbolic_link(&Arguments::over(&arguments)), Status::PRIVILEGE_NOT_HELD);
+            calls.told_not_done("NtCreateSymbolicLinkObject", 0)
+        };
+        assert!(told("\\DosDevices\\Q:", OBJ_CASE_INSENSITIVE | OBJ_PERMANENT));
+        assert!(told("\\??\\Q:", OBJ_CASE_INSENSITIVE | OBJ_PERMANENT));
+        assert!(!told("\\BaseNamedObjects\\x", OBJ_PERMANENT));
     }
 }
