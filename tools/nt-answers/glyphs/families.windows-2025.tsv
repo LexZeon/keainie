@@ -1,0 +1,330 @@
+icons_list_Segoe_UI_Emoji	1 Segoe_UI_Emoji/Segoe_UI_Emoji/Regular/Western cs=0 w=400 type=4 pf=27 h=43
+icons_face_Segoe_UI_Emoji	1=Segoe_UI_Emoji/0 0=Segoe_UI_Emoji/0 2=Wingdings/2 134=SimSun/134
+icons_metrics_Segoe_UI_Emoji	h=1330 a=1079 d=251 in=330 out=0 ave=1360 max=1607 w=400 first=d last=fe0f default=c break=d pf=27 cs=0
+icons_outline_Segoe_UI_Emoji	em=2048 a=728 d=-210 gap=131 panose=2,11,5 box=-350,964,1257,-245 x=250 cap=500
+icons_list_Segoe_UI_Symbol	1 Segoe_UI_Symbol/Segoe_UI_Symbol/Regular/Western cs=0 w=400 type=4 pf=27 h=43
+icons_face_Segoe_UI_Symbol	1=Segoe_UI_Symbol/0 0=Segoe_UI_Symbol/0 2=Wingdings/2 134=SimSun/134
+icons_metrics_Segoe_UI_Symbol	h=1330 a=1079 d=251 in=330 out=0 ave=705 max=2475 w=400 first=c last=fe26 default=b break=c pf=27 cs=0
+icons_outline_Segoe_UI_Symbol	em=2048 a=728 d=-210 gap=131 panose=2,11,5 box=-513,1499,1961,-789 x=250 cap=500
+icons_list_Segoe_MDL2_Assets	1 Segoe_MDL2_Assets/Segoe_MDL2_Assets/Regular/Western cs=0 w=400 type=4 pf=17 h=32
+icons_face_Segoe_MDL2_Assets	1=Segoe_MDL2_Assets/0 0=Segoe_MDL2_Assets/0 2=Wingdings/2 134=SimSun/134
+icons_metrics_Segoe_MDL2_Assets	h=1000 a=1000 d=0 in=0 out=0 ave=1028 max=2559 w=400 first=0 last=f8b3 default=1 break=2 pf=17 cs=0
+icons_outline_Segoe_MDL2_Assets	em=2048 a=1000 d=0 gap=0 panose=5,10,1 box=0,1000,2559,-2 x=250 cap=500
+icons_list_Segoe_Fluent_Icons	1 Segoe_Fluent_Icons/Segoe_Fluent_Icons/Regular/Western cs=0 w=400 type=4 pf=17 h=32
+icons_face_Segoe_Fluent_Icons	1=Segoe_Fluent_Icons/0 0=Segoe_Fluent_Icons/0 2=Wingdings/2 134=SimSun/134
+icons_metrics_Segoe_Fluent_Icons	h=1000 a=1000 d=0 in=0 out=0 ave=1006 max=2561 w=400 first=0 last=f8cc default=1 break=2 pf=17 cs=0
+icons_outline_Segoe_Fluent_Icons	em=2048 a=1000 d=0 gap=0 panose=5,10,1 box=-2,1002,2559,-5 x=250 cap=500
+icons_list_Segoe_UI_Historic	1 Segoe_UI_Historic/Segoe_UI_Historic/Regular/Western cs=0 w=400 type=4 pf=27 h=43
+icons_face_Segoe_UI_Historic	1=Segoe_UI_Historic/0 0=Segoe_UI_Historic/0 2=Wingdings/2 134=SimSun/134
+icons_metrics_Segoe_UI_Historic	h=1330 a=1079 d=251 in=330 out=0 ave=836 max=5586 w=400 first=d last=fe26 default=c break=d pf=27 cs=0
+icons_outline_Segoe_UI_Historic	em=2048 a=728 d=-210 gap=131 panose=2,11,5 box=-1049,1596,4537,-690 x=250 cap=500
+icons_list_Segoe_Icons	0 
+icons_face_Segoe_Icons	1=Arial/0 0=Arial/0 2=Wingdings/2 134=SimSun/134
+icons_metrics_Segoe_Icons	h=1117 a=905 d=212 in=117 out=33 ave=441 max=2665 w=400 first=20 last=fffc default=1f break=20 pf=27 cs=0
+icons_outline_Segoe_Icons	em=2048 a=728 d=-210 gap=150 panose=2,11,6 box=-665,1040,2000,-325 x=250 cap=500
+icons_list_Marlett	1 Marlett/Marlett/Regular/Symbol cs=2 w=500 type=4 pf=7 h=32
+icons_face_Marlett	1=Marlett/2 0=Arial/0 2=Marlett/2 134=SimSun/134
+icons_metrics_Marlett	h=1000 a=1000 d=0 in=0 out=0 ave=959 max=1109 w=500 first=0 last=f0ff default=1f break=20 pf=7 cs=2
+icons_outline_Marlett	em=2048 a=1000 d=0 gap=0 panose=0,0,0 box=-109,1000,1000,-208 x=250 cap=500
+icons_list_Webdings	1 Webdings/Webdings/Regular/Symbol cs=2 w=400 type=4 pf=17 h=32
+icons_face_Webdings	1=Webdings/2 0=Arial/0 2=Webdings/2 134=SimSun/134
+icons_metrics_Webdings	h=1000 a=800 d=200 in=0 out=0 ave=971 max=4001 w=400 first=0 last=f0ff default=1f break=20 pf=17 cs=2
+icons_outline_Webdings	em=2048 a=800 d=-200 gap=0 panose=5,3,1 box=-1,800,4000,-200 x=250 cap=500
+icons_list_Wingdings	1 Wingdings/Wingdings/Regular/Symbol cs=2 w=400 type=4 pf=7 h=36
+icons_face_Wingdings	1=Wingdings/2 0=Arial/0 2=Wingdings/2 134=SimSun/134
+icons_metrics_Wingdings	h=1110 a=899 d=211 in=110 out=0 ave=890 max=1359 w=400 first=0 last=f0ff default=1f break=20 pf=7 cs=2
+icons_outline_Wingdings	em=2048 a=771 d=205 gap=24 panose=5,0,0 box=0,899,1359,-211 x=250 cap=500
+icons_list_Wingdings_2	0 
+icons_face_Wingdings_2	1=Arial/0 0=Arial/0 2=Wingdings/2 134=SimSun/134
+icons_metrics_Wingdings_2	h=1117 a=905 d=212 in=117 out=33 ave=441 max=2665 w=400 first=20 last=fffc default=1f break=20 pf=27 cs=0
+icons_outline_Wingdings_2	em=2048 a=728 d=-210 gap=150 panose=2,11,6 box=-665,1040,2000,-325 x=250 cap=500
+icons_list_Wingdings_3	0 
+icons_face_Wingdings_3	1=Arial/0 0=Arial/0 2=Wingdings/2 134=SimSun/134
+icons_metrics_Wingdings_3	h=1117 a=905 d=212 in=117 out=33 ave=441 max=2665 w=400 first=20 last=fffc default=1f break=20 pf=27 cs=0
+icons_outline_Wingdings_3	em=2048 a=728 d=-210 gap=150 panose=2,11,6 box=-665,1040,2000,-325 x=250 cap=500
+icons_list_Symbol	1 Symbol/Symbol/Regular/Symbol cs=2 w=400 type=4 pf=17 h=39
+icons_face_Symbol	1=Symbol/2 0=Symbol/2 2=Symbol/2 134=Symbol/2
+icons_metrics_Symbol	h=1225 a=1005 d=220 in=225 out=0 ave=600 max=1113 w=400 first=0 last=f0ff default=1f break=20 pf=17 cs=2
+icons_outline_Symbol	em=2048 a=693 d=-216 gap=150 panose=5,5,1 box=0,1005,1113,-220 x=250 cap=500
+icons_list_HoloLens_MDL2_Assets	0 
+icons_face_HoloLens_MDL2_Assets	1=Arial/0 0=Arial/0 2=Wingdings/2 134=SimSun/134
+icons_metrics_HoloLens_MDL2_Assets	h=1117 a=905 d=212 in=117 out=33 ave=441 max=2665 w=400 first=20 last=fffc default=1f break=20 pf=27 cs=0
+icons_outline_HoloLens_MDL2_Assets	em=2048 a=728 d=-210 gap=150 panose=2,11,6 box=-665,1040,2000,-325 x=250 cap=500
+icons_box_Segoe_MDL2_Assets_e921	wide=1000 box=0,600,1000,100
+icons_box_Segoe_MDL2_Assets_e922	wide=1000 box=0,1000,1000,1000
+icons_box_Segoe_MDL2_Assets_e923	wide=1000 box=0,1000,1000,1000
+icons_box_Segoe_MDL2_Assets_e8bb	wide=1000 box=0,1000,1000,1000
+icons_box_Segoe_MDL2_Assets_ef2c	wide=1000 box=0,1000,1000,1000
+icons_box_Segoe_MDL2_Assets_ef2d	wide=1000 box=0,600,1000,200
+icons_box_Segoe_MDL2_Assets_ef2e	wide=1000 box=0,1000,1000,1000
+icons_box_Segoe_MDL2_Assets_ef2f	wide=1000 box=0,1000,1000,1000
+icons_box_Segoe_MDL2_Assets_e700	wide=1000 box=0,750,1000,565
+icons_box_Segoe_MDL2_Assets_e70d	wide=1000 box=9,772,982,535
+icons_box_Segoe_MDL2_Assets_e70e	wide=1000 box=1,794,998,543
+icons_box_Segoe_MDL2_Assets_e76b	wide=1000 box=206,999,543,998
+icons_box_Segoe_MDL2_Assets_e76c	wide=1000 box=251,999,543,998
+icons_box_Segoe_MDL2_Assets_e710	wide=1000 box=0,1000,1000,1000
+icons_box_Segoe_MDL2_Assets_e711	wide=1000 box=119,881,762,762
+icons_box_Segoe_MDL2_Assets_e712	wide=1000 box=62,563,876,126
+icons_box_Segoe_MDL2_Assets_e713	wide=1000 box=3,997,994,994
+icons_box_Segoe_MDL2_Assets_e721	wide=1000 box=0,1000,1000,1000
+icons_box_Segoe_MDL2_Assets_e72a	wide=1000 box=0,959,997,918
+icons_box_Segoe_MDL2_Assets_e72b	wide=1000 box=3,959,997,918
+icons_box_Segoe_MDL2_Assets_e73e	wide=1000 box=103,772,794,566
+icons_box_Segoe_MDL2_Assets_e8fb	wide=1000 box=9,866,982,723
+icons_box_Segoe_MDL2_Assets_e739	wide=1000 box=0,1000,1000,1000
+icons_box_Segoe_MDL2_Assets_e73a	wide=1000 box=0,1000,1000,1000
+icons_box_Segoe_MDL2_Assets_e768	wide=1000 box=250,938,625,876
+icons_box_Segoe_MDL2_Assets_e80f	wide=1000 box=41,919,918,857
+icons_box_Segoe_MDL2_Assets_e971	wide=1000 box=12,809,976,547
+icons_box_Segoe_MDL2_Assets_e96d	wide=1000 box=3,785,994,615
+icons_box_Segoe_MDL2_Assets_edd6	wide=1000 box=250,1000,500,1000
+icons_box_Segoe_MDL2_Assets_eddc	wide=1000 box=0,750,1000,500
+icons_box_Segoe_MDL2_Assets_eccb	wide=1000 box=0,1000,1000,1000
+icons_box_Segoe_MDL2_Assets_f78a	wide=1000 box=96,904,808,808
+icons_box_Segoe_MDL2_Assets_0020	wide=274 box=0,0,1,1
+icons_box_Segoe_MDL2_Assets_0041	none
+icons_box_Segoe_MDL2_Assets_e000	none
+icons_box_Segoe_MDL2_Assets_e100	wide=1000 box=125,875,750,750
+icons_box_Segoe_MDL2_Assets_e10a	wide=1000 box=119,881,762,762
+icons_box_Segoe_MDL2_Assets_e001	wide=1000 box=103,772,794,566
+icons_box_Segoe_MDL2_Assets_e0a2	wide=1000 box=0,1000,1000,1000
+icons_box_Segoe_MDL2_Assets_e1a3	wide=1000 box=0,1000,1000,1000
+icons_box_Segoe_MDL2_Assets_2713	none
+icons_box_Segoe_Fluent_Icons_e921	wide=1000 box=0,600,1000,100
+icons_box_Segoe_Fluent_Icons_e922	wide=1000 box=0,1000,1000,1000
+icons_box_Segoe_Fluent_Icons_e923	wide=1000 box=0,1000,1000,1000
+icons_box_Segoe_Fluent_Icons_e8bb	wide=1000 box=0,1000,1000,1000
+icons_box_Segoe_Fluent_Icons_ef2c	wide=1000 box=0,1000,1000,1000
+icons_box_Segoe_Fluent_Icons_ef2d	wide=1000 box=0,600,1000,200
+icons_box_Segoe_Fluent_Icons_ef2e	wide=1000 box=0,1000,1000,1000
+icons_box_Segoe_Fluent_Icons_ef2f	wide=1000 box=0,1000,1000,1000
+icons_box_Segoe_Fluent_Icons_e700	wide=1000 box=0,875,1000,688
+icons_box_Segoe_Fluent_Icons_e70d	wide=1000 box=125,688,750,407
+icons_box_Segoe_Fluent_Icons_e70e	wide=1000 box=125,719,750,407
+icons_box_Segoe_Fluent_Icons_e76b	wide=1000 box=281,875,407,750
+icons_box_Segoe_Fluent_Icons_e76c	wide=1000 box=312,875,407,750
+icons_box_Segoe_Fluent_Icons_e710	wide=1000 box=62,938,813,813
+icons_box_Segoe_Fluent_Icons_e711	wide=1000 box=125,875,688,688
+icons_box_Segoe_Fluent_Icons_e712	wide=1000 box=109,578,782,156
+icons_box_Segoe_Fluent_Icons_e713	wide=1000 box=27,1000,946,1000
+icons_box_Segoe_Fluent_Icons_e721	wide=1000 box=62,938,876,876
+icons_box_Segoe_Fluent_Icons_e72a	wide=1000 box=0,1000,1000,938
+icons_box_Segoe_Fluent_Icons_e72b	wide=1000 box=0,1000,1000,938
+icons_box_Segoe_Fluent_Icons_e73e	wide=1000 box=125,750,750,531
+icons_box_Segoe_Fluent_Icons_e8fb	wide=1000 box=0,875,1000,688
+icons_box_Segoe_Fluent_Icons_e739	wide=1000 box=0,1000,1000,1000
+icons_box_Segoe_Fluent_Icons_e73a	wide=1000 box=0,1000,1000,1000
+icons_box_Segoe_Fluent_Icons_e768	wide=1000 box=125,940,809,880
+icons_box_Segoe_Fluent_Icons_e80f	wide=1000 box=62,999,876,937
+icons_box_Segoe_Fluent_Icons_e971	wide=1000 box=166,709,668,376
+icons_box_Segoe_Fluent_Icons_e96d	wide=1000 box=125,688,750,438
+icons_box_Segoe_Fluent_Icons_edd6	wide=1000 box=125,1000,750,1000
+icons_box_Segoe_Fluent_Icons_eddc	wide=1000 box=0,875,1000,750
+icons_box_Segoe_Fluent_Icons_eccb	wide=1000 box=0,1000,1000,1000
+icons_box_Segoe_Fluent_Icons_f78a	wide=1000 box=82,918,835,835
+icons_box_Segoe_Fluent_Icons_0020	wide=293 box=0,0,1,1
+icons_box_Segoe_Fluent_Icons_0041	none
+icons_box_Segoe_Fluent_Icons_e000	none
+icons_box_Segoe_Fluent_Icons_e100	wide=1000 box=62,938,876,876
+icons_box_Segoe_Fluent_Icons_e10a	wide=1000 box=125,875,688,688
+icons_box_Segoe_Fluent_Icons_e001	wide=1000 box=125,750,750,531
+icons_box_Segoe_Fluent_Icons_e0a2	wide=1000 box=0,1000,1000,1000
+icons_box_Segoe_Fluent_Icons_e1a3	wide=1000 box=62,938,876,876
+icons_box_Segoe_Fluent_Icons_2713	none
+icons_box_Segoe_UI_Symbol_0020	wide=274 box=0,0,1,1
+icons_box_Segoe_UI_Symbol_0041	wide=645 box=11,700,623,700
+icons_box_Segoe_UI_Symbol_2190	wide=863 box=73,455,677,326
+icons_box_Segoe_UI_Symbol_2713	wide=749 box=46,740,657,745
+icons_box_Segoe_UI_Symbol_2714	wide=801 box=46,740,709,752
+icons_box_Segoe_UI_Symbol_2715	wide=817 box=46,712,725,724
+icons_box_Segoe_UI_Symbol_2716	wide=817 box=46,712,725,724
+icons_box_Segoe_UI_Symbol_2605	wide=833 box=49,700,735,700
+icons_box_Segoe_UI_Symbol_2606	wide=833 box=49,700,735,700
+icons_box_Segoe_UI_Symbol_260e	wide=1000 box=50,753,903,800
+icons_box_Segoe_UI_Symbol_2699	wide=843 box=52,727,739,739
+icons_box_Segoe_UI_Symbol_25b6	wide=861 box=81,742,700,784
+icons_box_Segoe_UI_Symbol_25bc	wide=861 box=39,700,783,700
+icons_box_Segoe_UI_Symbol_23f8	wide=1000 box=300,594,375,625
+icons_box_Segoe_UI_Symbol_2611	wide=861 box=81,700,700,700
+icons_box_Segoe_UI_Symbol_2665	wide=685 box=46,642,593,583
+icons_box_Segoe_UI_Symbol_e001	wide=1527 box=291,777,935,853
+icons_box_Segoe_UI_Symbol_e0a2	wide=1527 box=69,1044,1389,1295
+icons_box_Segoe_UI_Symbol_e100	wide=1225 box=253,786,719,766
+icons_box_Segoe_UI_Symbol_e102	wide=1225 box=375,786,670,766
+icons_box_Segoe_UI_Symbol_e10a	wide=1225 box=214,804,796,796
+icons_box_Segoe_UI_Symbol_e10b	wide=1225 box=143,833,940,816
+icons_box_Segoe_UI_Symbol_e115	wide=1225 box=139,873,946,934
+icons_box_Segoe_UI_Symbol_e11a	wide=1225 box=186,805,853,856
+icons_box_Segoe_UI_Symbol_e1a3	wide=1225 box=-69,988,1285,1115
+icons_box_Segoe_UI_Symbol_e700	none
+icons_box_Segoe_UI_Symbol_e8bb	none
+icons_box_Segoe_UI_Emoji_0020	wide=274 box=0,0,1,1
+icons_box_Segoe_UI_Emoji_0041	wide=645 box=11,700,623,700
+icons_box_Segoe_UI_Emoji_2190	wide=863 box=69,474,695,361
+icons_box_Segoe_UI_Emoji_2713	wide=749 box=46,740,657,745
+icons_box_Segoe_UI_Emoji_2714	wide=1373 box=197,593,979,726
+icons_box_Segoe_UI_Emoji_2715	wide=817 box=46,712,725,724
+icons_box_Segoe_UI_Emoji_2716	wide=1373 box=194,845,983,983
+icons_box_Segoe_UI_Emoji_2605	none
+icons_box_Segoe_UI_Emoji_2606	none
+icons_box_Segoe_UI_Emoji_260e	wide=1373 box=193,669,988,809
+icons_box_Segoe_UI_Emoji_2699	wide=1373 box=159,881,1056,1056
+icons_box_Segoe_UI_Emoji_25b6	wide=1373 box=159,880,1055,1055
+icons_box_Segoe_UI_Emoji_25bc	wide=861 box=39,700,783,700
+icons_box_Segoe_UI_Emoji_23f8	wide=1373 box=159,880,1055,1055
+icons_box_Segoe_UI_Emoji_2611	wide=1373 box=159,880,1055,1055
+icons_box_Segoe_UI_Emoji_2665	wide=1373 box=190,747,993,899
+icons_box_Segoe_UI_Emoji_e001	none
+icons_box_Segoe_UI_Emoji_e0a2	none
+icons_box_Segoe_UI_Emoji_e100	none
+icons_box_Segoe_UI_Emoji_e102	none
+icons_box_Segoe_UI_Emoji_e10a	none
+icons_box_Segoe_UI_Emoji_e10b	none
+icons_box_Segoe_UI_Emoji_e115	none
+icons_box_Segoe_UI_Emoji_e11a	none
+icons_box_Segoe_UI_Emoji_e1a3	none
+icons_box_Segoe_UI_Emoji_e700	none
+icons_box_Segoe_UI_Emoji_e8bb	none
+icons_box_Marlett_0030	wide=1000 box=125,250,500,125
+icons_box_Marlett_0031	wide=1000 box=63,813,753,688
+icons_box_Marlett_0032	wide=1000 box=63,813,752,688
+icons_box_Marlett_0033	wide=1000 box=250,845,313,627
+icons_box_Marlett_0034	wide=1000 box=375,845,313,627
+icons_box_Marlett_0035	wide=1000 box=155,688,627,313
+icons_box_Marlett_0036	wide=1000 box=155,626,627,313
+icons_box_Marlett_0037	wide=1000 box=155,751,627,501
+icons_box_Marlett_0038	wide=1000 box=375,782,250,501
+icons_box_Marlett_0061	wide=1000 box=252,719,437,469
+icons_box_Marlett_0062	wide=1000 box=252,781,437,469
+icons_box_Marlett_0067	wide=1000 box=125,875,750,750
+icons_box_Marlett_0068	wide=1000 box=344,656,312,312
+icons_box_Marlett_0069	wide=1000 box=312,688,376,376
+icons_box_Marlett_006e	wide=1000 box=189,813,625,625
+icons_box_Marlett_006f	wide=1000 box=213,782,787,782
+icons_box_Marlett_0072	wide=1000 box=172,825,659,653
+icons_box_Marlett_0073	wide=1000 box=219,922,564,844
+icons_box_Marlett_0075	wide=1000 box=155,626,627,313
+icons_box_Marlett_0076	wide=1000 box=155,876,627,756
+icons_box_Marlett_0077	wide=1000 box=375,782,250,501
+icons_box_Marlett_0078	wide=1000 box=0,782,787,782
+icons_box_Marlett_0079	wide=1000 box=0,719,719,719
+icons_file_Segoe Fluent Icons (TrueType)	SegoeIcons.ttf
+icons_file_Segoe MDL2 Assets (TrueType)	segmdl2.ttf
+icons_file_Segoe Print (TrueType)	segoepr.ttf
+icons_file_Segoe UI (TrueType)	segoeui.ttf
+icons_file_Segoe UI Black (TrueType)	seguibl.ttf
+icons_file_Segoe UI Bold (TrueType)	segoeuib.ttf
+icons_file_Segoe UI Bold Italic (TrueType)	segoeuiz.ttf
+icons_file_Segoe UI Emoji (TrueType)	seguiemj.ttf
+icons_file_Segoe UI Historic (TrueType)	seguihis.ttf
+icons_file_Segoe UI Italic (TrueType)	segoeuii.ttf
+icons_file_Segoe UI Light (TrueType)	segoeuil.ttf
+icons_file_Segoe UI Semibold (TrueType)	seguisb.ttf
+icons_file_Segoe UI Semilight (TrueType)	segoeuisl.ttf
+icons_file_Segoe UI Symbol (TrueType)	seguisym.ttf
+icons_file_Segoe UI Variable (TrueType)	SegUIVar.ttf
+icons_file_Webdings (TrueType)	webdings.ttf
+icons_file_Wingdings (TrueType)	wingding.ttf
+icons_file_Segoe Print Bold (TrueType)	segoeprb.ttf
+icons_file_Segoe Script (TrueType)	segoesc.ttf
+icons_file_Segoe Script Bold (TrueType)	segoescb.ttf
+icons_file_Segoe UI Black Italic (TrueType)	seguibli.ttf
+icons_file_Segoe UI Light Italic (TrueType)	seguili.ttf
+icons_file_Segoe UI Semibold Italic (TrueType)	seguisbi.ttf
+icons_file_Segoe UI Semilight Italic (TrueType)	seguisli.ttf
+icons_file_Symbol (TrueType)	symbol.ttf
+icons_write_Segoe_UI_Emoji	exists=1 fonts=4 symbol=0 color=1 em=2048 a=2210 d=514 gap=0 cap=1434 x=1024 formats=105
+icons_write_Segoe_UI_Symbol	exists=1 fonts=4 symbol=0 color=0 em=2048 a=2210 d=514 gap=0 cap=1434 x=1024 formats=1
+icons_write_Segoe_MDL2_Assets	exists=1 fonts=4 symbol=1 color=0 em=2048 a=2048 d=0 gap=0 cap=2048 x=1024 formats=1
+icons_write_Segoe_Fluent_Icons	exists=1 fonts=4 symbol=1 color=0 em=2048 a=2048 d=0 gap=0 cap=2048 x=1024 formats=1
+icons_write_Segoe_UI_Historic	exists=1 fonts=4 symbol=0 color=0 em=2048 a=2210 d=514 gap=0 cap=1434 x=1024 formats=1
+icons_write_Segoe_Icons	exists=0
+icons_write_Marlett	exists=1 fonts=4 symbol=1 color=0 em=2048 a=2048 d=0 gap=0 cap=1433 x=1024 formats=1
+icons_write_Webdings	exists=1 fonts=4 symbol=1 color=0 em=2048 a=1638 d=410 gap=0 cap=1433 x=1024 formats=1
+icons_write_Wingdings	exists=1 fonts=4 symbol=1 color=0 em=2048 a=1841 d=432 gap=0 cap=1433 x=1024 formats=1
+icons_write_Wingdings_2	exists=0
+icons_write_Wingdings_3	exists=0
+icons_write_Symbol	exists=1 fonts=4 symbol=1 color=0 em=2048 a=2059 d=450 gap=0 cap=1433 x=1024 formats=1
+icons_write_HoloLens_MDL2_Assets	exists=0
+icons_map_en_d83d_de00	00000000/2/Segoe_UI_Emoji/1
+icons_map_zh_d83d_de00	00000000/2/Segoe_UI_Emoji/1
+icons_map_en_2764	00000000/1/Segoe_UI_Emoji/1
+icons_map_zh_2764	00000000/1/Segoe_UI_Emoji/1
+icons_map_en_2764_fe0f	00000000/2/Segoe_UI_Emoji/1
+icons_map_zh_2764_fe0f	00000000/2/Segoe_UI_Emoji/1
+icons_map_en_2764_fe0e	00000000/2/Segoe_UI_Emoji/1
+icons_map_zh_2764_fe0e	00000000/2/Segoe_UI_Emoji/1
+icons_map_en_2714	00000000/1/Segoe_UI_Emoji/1
+icons_map_zh_2714	00000000/1/Segoe_UI_Emoji/1
+icons_map_en_2713	00000000/1/Segoe_UI_Symbol/1
+icons_map_zh_2713	00000000/1/Yu_Gothic_UI/1
+icons_map_en_2699	00000000/1/Segoe_UI_Emoji/1
+icons_map_zh_2699	00000000/1/Segoe_UI_Emoji/1
+icons_map_en_25b6	00000000/1/Segoe_UI_Symbol/1
+icons_map_zh_25b6	00000000/1/Yu_Gothic_UI/1
+icons_map_en_25b6_fe0f	00000000/2/Segoe_UI_Symbol/1
+icons_map_zh_25b6_fe0f	00000000/2/Yu_Gothic_UI/1
+icons_map_en_260e	00000000/1/Segoe_UI_Emoji/1
+icons_map_zh_260e	00000000/1/Segoe_UI_Emoji/1
+icons_map_en_e700	00000000/1/none/1
+icons_map_zh_e700	00000000/1/none/1
+icons_map_en_e8bb	00000000/1/none/1
+icons_map_zh_e8bb	00000000/1/none/1
+icons_map_en_e100	00000000/1/none/1
+icons_map_zh_e100	00000000/1/none/1
+icons_map_en_e001	00000000/1/none/1
+icons_map_zh_e001	00000000/1/none/1
+icons_map_en_23f8	00000000/1/Segoe_UI_Emoji/1
+icons_map_zh_23f8	00000000/1/Segoe_UI_Emoji/1
+icons_map_en_d83d_dc68_200d_d83d_dc69_200d_d83d_dc67	00000000/8/Segoe_UI_Emoji/1
+icons_map_zh_d83d_dc68_200d_d83d_dc69_200d_d83d_dc67	00000000/8/Segoe_UI_Emoji/1
+icons_map_en_d83d_dc4d_d83c_dffd	00000000/4/Segoe_UI_Emoji/1
+icons_map_zh_d83d_dc4d_d83c_dffd	00000000/4/Segoe_UI_Emoji/1
+icons_map_en_d83c_dde8_d83c_ddf3	00000000/4/Segoe_UI_Emoji/1
+icons_map_zh_d83c_dde8_d83c_ddf3	00000000/4/Segoe_UI_Emoji/1
+icons_map_en_0031_fe0f_20e3	00000000/3/Segoe_UI/1
+icons_map_zh_0031_fe0f_20e3	00000000/3/Segoe_UI/1
+icons_map_en_0041_d83d_de00_0042	00000000/1/Segoe_UI/1 00000000/2/Segoe_UI_Emoji/1 00000000/1/Segoe_UI/1
+icons_map_zh_0041_d83d_de00_0042	00000000/1/Segoe_UI/1 00000000/2/Segoe_UI_Emoji/1 00000000/1/Segoe_UI/1
+icons_map_en_2190	00000000/1/Segoe_UI/1
+icons_map_zh_2190	00000000/1/Segoe_UI/1
+icons_map_en_2500	00000000/1/Segoe_UI_Symbol/1
+icons_map_zh_2500	00000000/1/Microsoft_YaHei_UI/1
+icons_map_en_25a0	00000000/1/Segoe_UI/1
+icons_map_zh_25a0	00000000/1/Segoe_UI/1
+icons_map_en_2605	00000000/1/Segoe_UI_Symbol/1
+icons_map_zh_2605	00000000/1/Microsoft_YaHei_UI/1
+icons_map_en_2600	00000000/1/Segoe_UI_Emoji/1
+icons_map_zh_2600	00000000/1/Segoe_UI_Emoji/1
+icons_map_en_263a	00000000/1/Segoe_UI_Emoji/1
+icons_map_zh_263a	00000000/1/Segoe_UI_Emoji/1
+icons_map_en_3297	00000000/1/Segoe_UI_Symbol/1
+icons_map_zh_3297	00000000/1/Yu_Gothic_UI/1
+icons_map_en_d83c_df0f	00000000/2/Segoe_UI_Emoji/1
+icons_map_zh_d83c_df0f	00000000/2/Segoe_UI_Emoji/1
+icons_fall_emoji_en-US_a0	
+icons_fall_emoji_en-US_2000	2139 231a-231b 2328 23cf 23e9-23f3 23f8-23fa 25fd-25fe 2600-2604 260e 2611 2614-2615 2618 2620 2622-2623 2626 262a 262e-262f 2638-263a 2640 2642 2648-2653 265f 2668 267b 267e-267f 2692-2697 2699 269b-269c 26a0-26a1 26a7 26aa-26ab 26b0-26b1 26bd-26be 26c4-26c5 26c8 26ce-26cf 26d1 26d3-26d4 26e9-26ea 26f0-26f5 26f7-26f8 26fa 26fd 2702 2705 2708-270c 270f 2712 2714 2716 271d 2721 2728 2733-2734 2744 2747 274c 274e 2753-2755 2757 2763-2764 2795-2797 27a1 27b0 27bf 2b1b-2b1c 2b50 2b55 
+icons_fall_emoji_en-US_3000	
+icons_fall_emoji_en-US_3200	
+icons_fall_emoji_en-US_1f000	1f18e 1f191-1f19a 1f1e6-1f1ff 1f201 1f21a 1f22f 1f232-1f236 1f238-1f23a 1f250-1f251 1f300-1f321 1f324-1f393 1f396-1f397 1f399-1f39b 1f39e-1f3f0 1f3f3-1f3f5 1f3f7-1f4fd 1f4ff-1f53d 1f549-1f54e 1f550-1f567 1f56f-1f570 1f573-1f57a 1f587 1f58a-1f58d 1f590 1f595-1f596 1f5a4-1f5a5 1f5a8 1f5b1-1f5b2 1f5bc 1f5c2-1f5c4 1f5d1-1f5d3 1f5dc-1f5de 1f5e1 1f5e3 1f5e8 1f5ef 1f5f3 1f5fa-1f64f 1f680-1f6c5 1f6cb-1f6d2 1f6d5-1f6d7 1f6dc-1f6e5 1f6e9 1f6eb-1f6ec 1f6f0 1f6f3-1f6fc 1f7e0-1f7eb 1f7f0 1f90c-1f93a 1f93c-1f945 1f947-1f9ff 1fa70-1fa7c 1fa80-1fa88 1fa90-1fabd 1fabf-1fac5 1face-1fadb 1fae0-1fae8 1faf0-1faf8 
+icons_fall_emoji_zh-CN_a0	
+icons_fall_emoji_zh-CN_2000	2139 231a-231b 2328 23cf 23e9-23f3 23f8-23fa 25fd-25fe 2600-2604 260e 2611 2614-2615 2618 2620 2622-2623 2626 262a 262e-262f 2638-263a 2640 2642 2648-2653 265f 2668 267b 267e-267f 2692-2697 2699 269b-269c 26a0-26a1 26a7 26aa-26ab 26b0-26b1 26bd-26be 26c4-26c5 26c8 26ce-26cf 26d1 26d3-26d4 26e9-26ea 26f0-26f5 26f7-26f8 26fa 26fd 2702 2705 2708-270c 270f 2712 2714 2716 271d 2721 2728 2733-2734 2744 2747 274c 274e 2753-2755 2757 2763-2764 2795-2797 27a1 27b0 27bf 2b1b-2b1c 2b50 2b55 
+icons_fall_emoji_zh-CN_3000	
+icons_fall_emoji_zh-CN_3200	
+icons_fall_emoji_zh-CN_1f000	1f18e 1f191-1f19a 1f1e6-1f1ff 1f201 1f21a 1f22f 1f232-1f236 1f238-1f23a 1f250-1f251 1f300-1f321 1f324-1f393 1f396-1f397 1f399-1f39b 1f39e-1f3f0 1f3f3-1f3f5 1f3f7-1f4fd 1f4ff-1f53d 1f549-1f54e 1f550-1f567 1f56f-1f570 1f573-1f57a 1f587 1f58a-1f58d 1f590 1f595-1f596 1f5a4-1f5a5 1f5a8 1f5b1-1f5b2 1f5bc 1f5c2-1f5c4 1f5d1-1f5d3 1f5dc-1f5de 1f5e1 1f5e3 1f5e8 1f5ef 1f5f3 1f5fa-1f64f 1f680-1f6c5 1f6cb-1f6d2 1f6d5-1f6d7 1f6dc-1f6e5 1f6e9 1f6eb-1f6ec 1f6f0 1f6f3-1f6fc 1f7e0-1f7eb 1f7f0 1f90c-1f93a 1f93c-1f945 1f947-1f9ff 1fa70-1fa7c 1fa80-1fa88 1fa90-1fabd 1fabf-1fac5 1face-1fadb 1fae0-1fae8 1faf0-1faf8 
+icons_fall_symbol_en-US_a0	
+icons_fall_symbol_en-US_2000	2023-2025 2027 2031 2035-2038 203b 203f-2043 2045-205d 2060-2064 2066-206f 20d0-20f0 2100-2104 2106-2112 2114-2115 2118-2121 2123-2125 2127-212d 212f-2132 2134-2138 213a-214c 214f 2195-2196 2198 219a-2201 2203-2205 2207-220e 2210 2213-2214 2216-2218 221b-221d 2220-2228 222a 222c-2233 2235 2237-2247 2249-225f 2262-2263 2266-22f1 22f3-2319 231c-2327 2329-23ce 23d0-23e8 23f4-23f7 23fb-2426 2440-244a 2460-24fe 2500-259f 25a2-25a9 25ad-25b1 25b3-25b9 25bb 25bd-25c3 25c5-25c9 25cd-25ce 25d0-25d7 25da-25e5 25e7-25fc 25ff 2605-260d 260f-2610 2612-2613 2616-2617 2619-261f 2621 2624-2625 2627-2629 262b-262d 2630-2637 263b-263f 2641 2643-2647 2654-265e 2662 2664 2667 2669-266e 2670-267a 267c-267d 2680-2691 2698 269a 269d-269f 26a2-26a6 26a8-26a9 26ac-26af 26b2-26bc 26bf-26c3 26c6-26c7 26c9-26cd 26d0 26d2 26d5-26e8 26eb-26ef 26f6 26f9 26fb-26fc 26fe-2701 2703-2704 2706-2707 270d-270e 2710-2711 2713 2715 2717-271c 271e-2720 2722-2727 2729-2732 2735-2743 2745-2746 2748-274b 274d 274f-2752 2756 2759-2762 2765-2775 2780-2794 2798-27a0 27a2-27af 27b1-27be 27c0-2b1a 2b1d-2b4f 2b51-2b54 2b56-2b73 2b76-2b95 2b97-2bff 
+icons_fall_symbol_en-US_3000	
+icons_fall_symbol_en-US_3200	3244-324f 3297 3299 3371 338f-3390 339d-339e 33a0-33a2 33a4-33a5 33ca 
+icons_fall_symbol_en-US_1f000	1f000-1f02b 1f030-1f093 1f0a0-1f0ae 1f0b1-1f0bf 1f0c1-1f0cf 1f0d1-1f0f5 1f100-1f18d 1f18f-1f190 1f19b-1f1ad 1f200 1f202 1f210-1f219 1f21b-1f22e 1f230-1f231 1f237 1f23b 1f240-1f248 1f260-1f265 1f322-1f323 1f394-1f395 1f398 1f39c-1f39d 1f3f1-1f3f2 1f3f6 1f4fe 1f53e-1f548 1f568-1f56e 1f571-1f572 1f57b-1f586 1f588-1f589 1f58e-1f58f 1f591-1f594 1f597-1f5a3 1f5a6-1f5a7 1f5a9-1f5b0 1f5b3-1f5bb 1f5bd-1f5c1 1f5c5-1f5d0 1f5d4-1f5db 1f5df-1f5e0 1f5e2 1f5e4-1f5e7 1f5e9-1f5ee 1f5f0-1f5f2 1f5f4-1f5f9 1f650-1f67f 1f6c6-1f6ca 1f6e6-1f6e8 1f6ea 1f6f1-1f6f2 1f700-1f773 1f780-1f7d8 1f800-1f80b 1f810-1f847 1f850-1f859 1f860-1f887 1f890-1f8ad 1f8b0-1f8b1 1f93b 
+icons_fall_symbol_zh-CN_a0	
+icons_fall_symbol_zh-CN_2000	2023 2031 2038 2040-2041 2043 2045-2046 204a-2050 2052-2059 205b-205c 2060-2064 2066-206f 20d0-20f0 2101-2102 2104 2106-2108 210b-210e 2110-2112 2114-2115 2118-2120 2123-2125 2128-212a 212c-212d 212f-2132 2134 2136-2138 213a 213c-214c 214f 2195 219a-21c3 21c7-21ca 21cd-21cf 21d1 21d3 21d5-21e5 21ea-21f4 21f6-21ff 2201 2204 220c-220e 2210 2214 2216-2218 221b-221c 2221-2222 2224 222f-2233 2238-223b 223e-2242 2244 2246-2247 2249-224b 224d-2251 2253-225f 2263 2268-2269 226c-226d 2270-2271 2274-2275 2278-2281 2288-2289 228c-2294 229a-229d 229f 22a1-22a4 22a6-22be 22c0-22c3 22c5-22d9 22dc-22f1 22f3-2304 2308-2311 2313-2317 2319 231c-2327 232b-239a 23ae-23af 23b2-23bd 23cd 23d0-23e8 23f4-23f7 23fb-2426 2440-244a 254c-254f 2574-2580 2590-2592 2596-259f 25a3-25a9 25ad-25b0 25b4-25b5 25b8-25b9 25bb 25be-25bf 25c2-25c3 25c5 25c8 25cd 25d4-25d7 25da-25e1 25e7-25ee 25f0-25fa 25ff 2607-2608 260a-260d 260f-2610 2612-2613 2619-261b 2621 2624-2625 2627-2629 262b-262d 2630-2637 263b-263f 2641 2643-2647 2654-265e 2670-2671 2680-2691 2698 269a 269d-269f 26a2-26a6 26a8-26a9 26ac-26af 26b2-26bc 26bf-26c3 26c6-26c7 26c9-26ca 26cc-26cd 26d0 26d2 26d5-26e8 26eb-26ef 26f6 26f9 26fb-26fc 26fe-2701 2703-2704 2706-2707 270d-270e 2710-2711 2715 2717-2719 271b-271c 271e-2720 2722-2727 2729-2732 2735-273e 2741-2743 2745-2746 2748-274b 274d 274f-2752 2759-2762 2765-2775 2794 2798-27a0 27a2-27af 27b1-27be 27c0-2b1a 2b1d-2b4f 2b51-2b54 2b56-2b73 2b76-2b95 2b97-2bff 
+icons_fall_symbol_zh-CN_3000	
+icons_fall_symbol_zh-CN_3200	3245 3247 
+icons_fall_symbol_zh-CN_1f000	1f000-1f02b 1f030-1f093 1f0a0-1f0ae 1f0b1-1f0bf 1f0c1-1f0cf 1f0d1-1f0f5 1f100-1f18d 1f18f-1f190 1f19b-1f1ad 1f200 1f202 1f210-1f219 1f21b-1f22e 1f230-1f231 1f237 1f23b 1f240-1f248 1f260-1f265 1f322-1f323 1f394-1f395 1f398 1f39c-1f39d 1f3f1-1f3f2 1f3f6 1f4fe 1f53e-1f548 1f568-1f56e 1f571-1f572 1f57b-1f586 1f588-1f589 1f58e-1f58f 1f591-1f594 1f597-1f5a3 1f5a6-1f5a7 1f5a9-1f5b0 1f5b3-1f5bb 1f5bd-1f5c1 1f5c5-1f5d0 1f5d4-1f5db 1f5df-1f5e0 1f5e2 1f5e4-1f5e7 1f5e9-1f5ee 1f5f0-1f5f2 1f5f4-1f5f9 1f650-1f67f 1f6c6-1f6ca 1f6e6-1f6e8 1f6ea 1f6f1-1f6f2 1f700-1f773 1f780-1f7d8 1f800-1f80b 1f810-1f847 1f850-1f859 1f860-1f887 1f890-1f8ad 1f8b0-1f8b1 1f93b 
+icons_fall_none_en-US_a0	
+icons_fall_none_en-US_2000	2065 2072-2073 208f 209d-209f 20c2-20cf 20f1-20ff 218c-218f 2427-243f 244b-245f 2b74-2b75 2b96 
+icons_fall_none_en-US_3000	
+icons_fall_none_en-US_3200	321f 
+icons_fall_none_en-US_1f000	1f02c-1f02f 1f094-1f09f 1f0af-1f0b0 1f0c0 1f0d0 1f0f6-1f0ff 1f1ae-1f1e5 1f203-1f20f 1f23c-1f23f 1f249-1f24f 1f252-1f25f 1f266-1f2ff 1f54f 1f6d3-1f6d4 1f6d8-1f6db 1f6ed-1f6ef 1f6fd-1f6ff 1f774-1f77f 1f7d9-1f7df 1f7ec-1f7ef 1f7f1-1f7ff 1f80c-1f80f 1f848-1f84f 1f85a-1f85f 1f888-1f88f 1f8ae-1f8af 1f8b2-1f90b 1f946 1fa00-1fa6f 1fa7d-1fa7f 1fa89-1fa8f 1fabe 1fac6-1facd 1fadc-1fadf 1fae9-1faef 1faf9-1fbff 

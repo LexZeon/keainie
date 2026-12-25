@@ -1,0 +1,14 @@
+gdipic_added	1
+gdipic_plain_-40	h=40 a=32 d=8 in=0 ex=0 ave=32 max=40 B=24,40
+gdipic_plain_40	h=40 a=32 d=8 in=0 ex=0 ave=32 max=40 B=24,40
+gdipic_plain_-13	h=13 a=10 d=3 in=0 ex=0 ave=10 max=13 B=8,13
+gdipic_plain_24	h=24 a=19 d=5 in=0 ex=0 ave=19 max=24 B=14,24
+gdipic_ink_0	box=14,8,30,36 ink=448 colors=0
+gdipic_ink_1	box=15,14,46,41 ink=492 colors=0
+gdipic_ink_2	box=14,9,47,42 ink=585 colors=0
+gdipic_win	800 200
+gdipic_added_zero	1
+gdipic_zero_-40	h=46 a=37 d=9 in=6 ex=0 ave=20 max=40 B=27,46
+gdipic_zero_40	h=40 a=32 d=8 in=5 ex=1 ave=15 max=93 B=23,40
+gdipic_zero_-13	h=16 a=13 d=3 in=3 ex=0 ave=7 max=14 B=9,16
+gdipic_zero_24	h=24 a=19 d=5 in=6 ex=0 ave=9 max=19 B=12,24

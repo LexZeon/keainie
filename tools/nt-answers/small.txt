@@ -140,3 +140,7 @@ palette.c	palette/windows-2025.tsv	123	-lgdi32 -luser32
 palette.c	palette32/windows-2025.tsv	123	-m32 -lgdi32 -luser32
 affinity.c	affinity/windows-2025.tsv	15	-luser32
 affinity.c	affinity32/windows-2025.tsv	15	-m32 -luser32
+glyphs/sbix.c	glyphs/sbix.windows-2025.tsv	106	-ldwrite
+glyphs/families.c	glyphs/families.windows-2025.tsv	124	-ldwrite -lgdi32 -ladvapi32 -luser32
+glyphs/gdipic.c	glyphs/gdipic.windows-2025.tsv	8	-lgdi32 -luser32
+glyphs/seen.c	glyphs/seen.windows-2025.tsv	74	-ldwrite -lgdi32 -luser32 -lole32 -lwindowscodecs -luuid
