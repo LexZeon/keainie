@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use crate::handles::{Handle, Handles, Opened};
 use crate::names::key as fold;
+use crate::registrar::REG_LINK;
 use crate::{Host, Object, Status};
 
 pub mod ledger;
@@ -137,6 +138,8 @@ pub const REG_NOTIFY_CHANGE_LAST_SET: u32 = 0x4;
 pub const REG_NOTIFY_CHANGE_SECURITY: u32 = 0x8;
 /// 这条线程结束了也接着等（Windows 8 起）
 pub const REG_NOTIFY_THREAD_AGNOSTIC: u32 = 0x1000_0000;
+/// 一串链接最多跟几个（真 Windows 2025：reglink.c 的 chain，跟到第 63 个，再多一个答 C0000034）
+const MOST_LINKS: u32 = 63;
 const NOTIFY_FILTERS: u32 =
     REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_ATTRIBUTES | REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_CHANGE_SECURITY;
 
@@ -182,6 +185,20 @@ impl State {
         true
     }
 
+    fn target(&self) -> Result<Option<Vec<u16>>, Status> {
+        if !self.link {
+            return Ok(None);
+        }
+        let value = self.values.iter().find(|value| same_name(&value.name, &wide(view::LINK_VALUE)));
+        let value = value.ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
+        let path: Vec<u16> = value.data.as_chunks::<2>().0.iter().map(|unit| u16::from_le_bytes(*unit)).collect();
+        if path.first() == Some(&BACKSLASH) {
+            Ok(Some(path))
+        } else {
+            Err(Status::OBJECT_NAME_INVALID)
+        }
+    }
+
     /// 还没填的键上程序动了一个值：记着。答是不是这种键
     fn before_filled(&mut self, name: &[u16]) -> bool {
         let Some(theirs) = &mut self.unfilled else { return false };
@@ -190,6 +207,13 @@ impl State {
         }
         true
     }
+}
+
+/// 往下一段走到哪（[`Key::step`]）
+enum Step {
+    To(Arc<Key>),
+    Link(Vec<u16>),
+    Nothing,
 }
 
 /// 还没展开的一把键
@@ -304,6 +328,9 @@ fn grow(key: &Key, state: &mut State, seed: &Seed) {
 fn grow_base(key: &Key, state: &mut State, seed: &Arc<[u8]>, at: usize, time: u64) {
     // 坏的种子读不出来：当它没有
     let Some(node) = crate::seed::read(seed, at) else { return };
+    // 种子里没有单记哪把是链接：有目标那个值的就是（程序写进普通键里的同名值不进种子，只有登记时的进）
+    state.link |=
+        node.values.iter().any(|(name, kind, _)| *kind == REG_LINK && same_name(name, &wide(view::LINK_VALUE)));
     for (name, kind, data) in node.values {
         if !state.values.iter().any(|v| same_name(&v.name, &name)) {
             state.values.push(Value { name, kind, data: data.to_vec() });
@@ -356,12 +383,24 @@ pub struct OpenKey {
     key: Arc<Key>,
     /// 第几次打开，不会重
     id: u64,
+    /// 明说要看 64 位那一边开的（[`view`]）：32 位程序从这里写的字照原样
+    high: bool,
 }
 
 impl OpenKey {
-    pub fn new(key: Arc<Key>) -> OpenKey {
+    pub fn new(key: Arc<Key>, access: u32) -> OpenKey {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        OpenKey { key, id: NEXT.fetch_add(1, Ordering::Relaxed) }
+        OpenKey { key, id: NEXT.fetch_add(1, Ordering::Relaxed), high: access & view::KEY_WOW64_64KEY != 0 }
+    }
+
+    /// 32 位程序往这里写 `kind` 这种的 `data`：开头是程序文件夹这些的，换成 32 位那边的（[`view::reword`]）
+    pub fn reworded(&self, kind: u32, data: &[u8]) -> Option<Vec<u8>> {
+        if self.high || !matches!(kind, crate::registrar::REG_SZ | crate::registrar::REG_EXPAND_SZ) {
+            return None;
+        }
+        let text: Vec<u16> = data.as_chunks::<2>().0.iter().map(|unit| u16::from_le_bytes(*unit)).collect();
+        let text = view::reword(&self.key.path(), &text)?;
+        Some(text.into_iter().flat_map(u16::to_le_bytes).collect())
     }
 
     pub fn key(&self) -> &Arc<Key> {
@@ -485,15 +524,34 @@ impl Key {
         Ok(me.children.binary_search_by(|c| c.folded.cmp(&folded)).ok().map(|at| Arc::clone(&me.children[at].key)))
     }
 
-    /// 是链接、又没说打开链接本身：要跟过去。指向别处的链接还没做（链接的目标是一个值，以后再做），跟不过去，答找不到：
-    /// 没写目标的链接照样打开是 C0000034（NtOpenKeyEx/link_without_target），只给选项 REG_OPTION_OPEN_LINK、不给
-    /// OBJ_OPENLINK 也是（/link_itself）；给了 OBJ_OPENLINK 就打开链接本身，选项给不给都行（/link_itself_with_attribute、
-    /// /link_attribute_only）。
-    fn check_link(&self, attributes: u32) -> Result<(), Status> {
-        if lock(self).link && attributes & OBJ_OPENLINK == 0 {
-            return Err(Status::OBJECT_NAME_NOT_FOUND);
+    /// 是链接：它指着哪（文档「Registry Value Types」的 REG_LINK，从 `\REGISTRY` 写起的整条路径）。没写的跟不过去，C0000034
+    /// （NtOpenKeyEx/link_without_target）；没从根写起的 C0000033（reglink.c 的 relative_open）。不是链接的 None
+    fn target(&self) -> Result<Option<Vec<u16>>, Status> {
+        lock(self).target()
+    }
+
+    /// 从这把键往下一段：是链接的答它指着哪
+    fn step(&self, name: &[u16]) -> Result<Step, Status> {
+        let me = lock(self);
+        if let Some(target) = me.target()? {
+            return Ok(Step::Link(target));
         }
-        Ok(())
+        if me.deleted {
+            return Err(Status::KEY_DELETED);
+        }
+        let folded = fold(name);
+        let found = me.children.binary_search_by(|child| child.folded.cmp(&folded));
+        Ok(found.map_or(Step::Nothing, |at| Step::To(Arc::clone(&me.children[at].key))))
+    }
+
+    /// 链接上只放得了它指着哪，写成 REG_LINK、偶数个字节（reglink.c 的 kind_sz、odd、other_value），别的 C0000022
+    fn takes(&self, name: &[u16], kind: u32, data: &[u8]) -> Result<(), Status> {
+        let target = kind == REG_LINK && data.len().is_multiple_of(2) && same_name(name, &wide(view::LINK_VALUE));
+        if target || !lock(self).link {
+            Ok(())
+        } else {
+            Err(Status::ACCESS_DENIED)
+        }
     }
 
     /// 线程 `owner`（线程号）结束了：它登记的、还等着的响。拿着同一个事件的别的登记接着等：别的线程登记的、跟线程没关系的
@@ -742,7 +800,7 @@ impl Key {
     }
 
     /// 从根起的整条路径：`\REGISTRY\USER\…`
-    pub(crate) fn path(&self) -> Vec<u16> {
+    pub fn path(&self) -> Vec<u16> {
         let mut parts = vec![self.name()];
         let mut parent = lock(self).parent.upgrade();
         while let Some(key) = parent {
@@ -926,10 +984,9 @@ impl Registry {
             };
             w.key(&String::from_utf16_lossy(&key.name()), &values, |w| {
                 let kept = children.iter().filter(|key| {
-                    // 链接在种子里没地方记
                     let skip = {
                         let me = lock(key);
-                        me.volatile || me.link
+                        me.volatile
                     };
                     !skip && !key.is_fonts() && !key.is_font_replacements()
                 });
@@ -1004,12 +1061,44 @@ impl Registry {
     }
 
     fn open_here(&self, start: Option<&Arc<Key>>, name: &[u16], attributes: u32) -> Result<Arc<Key>, Status> {
-        let (mut key, parts) = self.parse(start, name)?;
-        for part in parts {
-            key = key.child(part)?.ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
+        match self.find(start, name, attributes, 0)? {
+            (key, None) => Ok(key),
+            (_, Some(_)) => Err(Status::OBJECT_NAME_NOT_FOUND),
         }
-        key.check_link(attributes)?;
-        Ok(key)
+    }
+
+    /// 一段段往下找。碰到链接就换成它指着的、从根重新找（reglink.c）；要链接自己的（OBJ_OPENLINK）最后那段不跟。
+    /// 答最后停在哪把键；最后一段还没有的，答上一层和那一段的名字
+    fn find(
+        &self,
+        start: Option<&Arc<Key>>,
+        name: &[u16],
+        attributes: u32,
+        links: u32,
+    ) -> Result<(Arc<Key>, Option<Vec<u16>>), Status> {
+        let (mut key, parts) = self.parse(start, name)?;
+        let follow = |target: &[u16], rest: &[&[u16]]| {
+            if links == MOST_LINKS {
+                return Err(Status::OBJECT_NAME_NOT_FOUND);
+            }
+            let target = target.strip_suffix(&[BACKSLASH]).unwrap_or(target);
+            let whole = std::iter::once(target).chain(rest.iter().copied()).collect::<Vec<_>>().join(&BACKSLASH);
+            self.find(None, &whole, attributes, links + 1)
+        };
+        for (at, part) in parts.iter().enumerate() {
+            key = match key.step(part)? {
+                Step::To(child) => child,
+                Step::Link(target) => return follow(&target, &parts[at..]),
+                Step::Nothing if at + 1 == parts.len() => return Ok((key, Some(part.to_vec()))),
+                Step::Nothing => return Err(Status::OBJECT_NAME_NOT_FOUND),
+            };
+        }
+        if attributes & OBJ_OPENLINK == 0 {
+            if let Some(target) = key.target()? {
+                return follow(&target, &[]);
+            }
+        }
+        Ok((key, None))
     }
 
     /// `NtCreateKey`：最后一段没有就建，有就打开（NtCreateKey/new 答 1、/existing 答 2）；前面哪一段没有都是 C0000034，
@@ -1024,29 +1113,28 @@ impl Registry {
         options: u32,
         time: u64,
     ) -> Result<(Arc<Key>, u32), Status> {
-        let (mut key, mut parts) = self.parse(start, name)?;
-        let Some(last) = parts.pop() else {
-            key.check_link(attributes)?;
-            return Ok((key, REG_OPENED_EXISTING_KEY));
+        // 建链接的，已经有的（链接自己也算）C0000035（reglink.c 的 make_link_again）；别的穿过链接建在那头（make_through）
+        let link = options & REG_OPTION_CREATE_LINK != 0;
+        let (key, last) = match self.find(start, name, attributes | if link { OBJ_OPENLINK } else { 0 }, 0)? {
+            (_, None) if link => return Err(Status::OBJECT_NAME_COLLISION),
+            (key, None) => return Ok((key, REG_OPENED_EXISTING_KEY)),
+            (key, Some(last)) => (key, last),
         };
-        for part in parts {
-            key = key.child(part)?.ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
-        }
-        let (found, disposition) = {
+        let found = {
             let mut parent = lock(&key);
             if parent.deleted {
                 return Err(Status::KEY_DELETED);
             }
-            let folded = fold(last);
+            let folded = fold(&last);
             match parent.children.binary_search_by(|c| c.folded.cmp(&folded)) {
-                Ok(at) => (Arc::clone(&parent.children[at].key), REG_OPENED_EXISTING_KEY),
+                // 找完到这里之间别的线程建了
+                Ok(at) => Arc::clone(&parent.children[at].key),
                 Err(at) => {
                     let volatile = options & REG_OPTION_VOLATILE != 0;
-                    let link = options & REG_OPTION_CREATE_LINK != 0;
                     if parent.volatile && !volatile {
                         return Err(Status::CHILD_MUST_BE_VOLATILE);
                     }
-                    let child = Key::new(last, class, Arc::downgrade(&key), volatile, link);
+                    let child = Key::new(&last, class, Arc::downgrade(&key), volatile, link);
                     raw_lock(&child).written = time;
                     parent.children.insert(at, Child { folded, key: Arc::clone(&child) });
                     parent.written = time;
@@ -1056,8 +1144,7 @@ impl Registry {
                 }
             }
         };
-        found.check_link(attributes)?;
-        Ok((found, disposition))
+        Ok((found, REG_OPENED_EXISTING_KEY))
     }
 }
 
@@ -1347,7 +1434,7 @@ mod tests {
             |under: &Arc<Key>, name: &str| r.create(Some(under), &wide(name), &[], 0, REG_OPTION_VOLATILE).unwrap().0;
         let k = make(&software, "KeainieWatch");
         let sub = make(&k, "sub");
-        let open = || OpenKey::new(k.clone());
+        let open = || OpenKey::new(k.clone(), 0);
         let wait = |from: &OpenKey, filter: u32, tree: bool| {
             let event = Arc::new(crate::Event::new(false, false));
             from.watch(None, filter, tree, event.clone()).unwrap();
@@ -1410,7 +1497,7 @@ mod tests {
     fn an_ending_thread_takes_only_its_own() {
         let r = Registry::new(USER);
         let k = r.create(None, &wide("\\Registry\\Machine\\Software\\K"), &[], 0, 0).unwrap().0;
-        let open = OpenKey::new(k.clone());
+        let open = OpenKey::new(k.clone(), 0);
         let event = Arc::new(crate::Event::new(true, false));
         let mut data = 0u32;
         let mut change = || {
@@ -1437,7 +1524,7 @@ mod tests {
     fn waiting_again_with_the_same_event_does_not_pile_up() {
         let r = Registry::new(USER);
         let k = r.create(None, &wide("\\Registry\\Machine\\Software\\K"), &[], 0, 0).unwrap().0;
-        let open = OpenKey::new(k.clone());
+        let open = OpenKey::new(k.clone(), 0);
         let event = Arc::new(crate::Event::new(true, false));
         for owner in [Some(4), Some(8), None] {
             for _ in 0..100 {
@@ -1462,7 +1549,7 @@ mod tests {
         let (k, _) = r.create(Some(&above), &wide("Fonts"), &[], 0, 0).unwrap();
         k.set_value(&wide("a"), 1, &[1]).unwrap();
         lock(&k).written = 5;
-        let from = OpenKey::new(above.clone());
+        let from = OpenKey::new(above.clone(), 0);
         let event = Arc::new(crate::Event::new(true, false));
         from.watch(None, REG_NOTIFY_CHANGE_LAST_SET, true, event.clone()).unwrap();
         k.fill(vec![(wide("A"), 1, vec![2]), (wide("b"), 1, vec![3])]);

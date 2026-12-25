@@ -10,6 +10,7 @@
 
 use crate::info::Machine;
 use crate::registrar::{Data, Root, Step, REG_BINARY, REG_DWORD, REG_SZ};
+use crate::registry::view;
 use crate::zone::{Rule, Zone};
 
 /// 我们报的版本：和运行时的 ntdll 不看登记项时自己报的一样（10.0.19045，它有登记项就照登记项）
@@ -322,14 +323,61 @@ pub fn steps(facts: &Facts) -> Vec<Step> {
             put("~MHz", Data::Number(facts.mhz));
         }
     }
+    steps.extend(low(&steps));
     steps
 }
+
+/// 32 位程序看到的那一份（[`view`]）：两边共用的是链接，不共用的照抄；两个程序文件夹是 `(x86)` 的
+/// （`tools/nt-answers/wowreg.c` 的 program_files_dir、common_files_dir）
+fn low(steps: &[Step]) -> Vec<Step> {
+    let machine = |full: &str| parts(full.strip_prefix(r"\REGISTRY\MACHINE\").unwrap_or(full));
+    let key =
+        |path: &[String]| Step::Key { root: Root::LocalMachine, path: path.to_vec(), replace: false, default: None };
+    let mut out = Vec::new();
+    for (link, target) in view::links() {
+        let (link, target) = (machine(&link), machine(&target));
+        // 指着的那把可以没有，它上一层得在：程序穿过链接建它
+        out.push(key(if target.ends_with(&["WOW6432Node".to_string()]) {
+            &target
+        } else {
+            &target[..target.len() - 1]
+        }));
+        let to = Data::Link(format!(r"\REGISTRY\MACHINE\{}", target.join(r"\")));
+        out.push(Step::Value { root: Root::LocalMachine, path: link, name: view::LINK_VALUE.into(), data: to });
+    }
+    let there =
+        |path: &[String]| view::narrow_parts(&[&["REGISTRY".to_string(), "MACHINE".to_string()], path].concat());
+    for step in steps {
+        match step {
+            Step::Key { root: Root::LocalMachine, path, .. } => {
+                out.extend(there(path).map(|path| key(&path[2..])));
+            }
+            Step::Value { root: root @ Root::LocalMachine, path, name, data } => {
+                let data = match name.as_str() {
+                    "ProgramFilesDir" => Data::Text(r"C:\Program Files (x86)".into()),
+                    "CommonFilesDir" => Data::Text(r"C:\Program Files (x86)\Common Files".into()),
+                    _ => data.clone(),
+                };
+                let value =
+                    |path: Vec<String>| Step::Value { root: *root, path: path[2..].to_vec(), name: name.clone(), data };
+                out.extend(there(path).map(value));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// 装程序的文件夹登记在这几个值里，真 Windows 上也都在
+const PROGRAMS: [&str; 2] = ["ProgramFilesDir", "CommonFilesDir"];
 
 /// 登记着的用户文件夹、大家的文件夹（两把 `Shell Folders`），从 C: 的根算起。真 Windows 上它们都在（`sysreg.c` 里 `SHGetFolderPath` 答的
 /// 和登记的一样），不在的话不带「建」的标志问它就答没有（文档「SHGetFolderPathW」）。摆登记项的时候一起建
 pub fn folders(steps: &[Step]) -> Vec<String> {
     let of = |step: &Step| match step {
-        Step::Value { path, data: Data::Text(text), .. } if path.last().is_some_and(|last| last == "Shell Folders") => {
+        Step::Value { path, name, data: Data::Text(text), .. }
+            if path.last().is_some_and(|last| last == "Shell Folders") || PROGRAMS.contains(&name.as_str()) =>
+        {
             text.strip_prefix(r"C:\").filter(|folder| !folder.starts_with("Windows")).map(str::to_string)
         }
         _ => None,

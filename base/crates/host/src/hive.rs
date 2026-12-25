@@ -614,7 +614,7 @@ mod tests {
         make(&a, r"\Vendor", 0);
         for round in 0..20u8 {
             a.listen();
-            let open = OpenKey::new(a.open(None, &path(r"\Vendor"), 0).unwrap());
+            let open = OpenKey::new(a.open(None, &path(r"\Vendor"), 0).unwrap(), 0);
             let event = Arc::new(base_nt::Event::new(true, false));
             open.watch(None, REG_NOTIFY_CHANGE_LAST_SET, false, Arc::clone(&event)).unwrap();
             assert!(!event.is_set());

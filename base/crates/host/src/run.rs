@@ -449,7 +449,7 @@ fn patch_narrow_peb(calls: &Calls<Mac, Current>, peb: u64, at: usize, value: u64
 }
 
 /// 运行时里 32 位那一套 dll 的文件夹：和 64 位的并排（`x86_64-windows` 旁边的 `i386-windows`）
-fn narrow_folder(system: &Path) -> std::path::PathBuf {
+pub(crate) fn narrow_folder(system: &Path) -> std::path::PathBuf {
     system.with_file_name("i386-windows")
 }
 

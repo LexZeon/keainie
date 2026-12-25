@@ -299,13 +299,14 @@ impl Registry {
         options: u32,
     ) -> Result<(Arc<Key>, u32), Status> {
         self.fresh();
-        if self.ledger.get().is_some() {
-            if let Ok(key) = self.open_here(start, name, attributes) {
-                return Ok((key, REG_OPENED_EXISTING_KEY));
-            }
-        }
-        let above = start.unwrap_or(&self.root);
-        self.change(above, 2 * (name.len() + class.len()), || {
+        let link = options & REG_OPTION_CREATE_LINK != 0;
+        // 建在哪把下面：可能穿过了链接，路径比给的长
+        let above = match self.find(start, name, attributes | if link { OBJ_OPENLINK } else { 0 }, 0)? {
+            (_, None) if link => return Err(Status::OBJECT_NAME_COLLISION),
+            (key, None) => return Ok((key, REG_OPENED_EXISTING_KEY)),
+            (above, Some(_)) => above,
+        };
+        self.change(&above, 2 * (name.len() + class.len()), || {
             let time = now();
             let (key, disposition) = self.create_here(start, name, class, attributes, options, time)?;
             let entry = (disposition == REG_CREATED_NEW_KEY).then(|| {
@@ -320,6 +321,7 @@ impl Registry {
     /// `NtSetValueKey`（[`Key::set_value`] 的规矩）
     pub fn set_value(&self, key: &Arc<Key>, name: &[u16], kind: u32, data: &[u8]) -> Result<(), Status> {
         self.fresh();
+        key.takes(name, kind, data)?;
         // 写的和原来一样：什么都不用变
         if key.has(name, kind, data)? {
             return Ok(());
@@ -694,7 +696,7 @@ mod tests {
             (false, REG_NOTIFY_CHANGE_LAST_SET, 3, false),
             (true, REG_NOTIFY_CHANGE_LAST_SET, 3, true),
         ] {
-            let opened = OpenKey::new(open(&a, "").unwrap());
+            let opened = OpenKey::new(open(&a, "").unwrap(), 0);
             let event = Arc::new(crate::Event::new(true, false));
             opened.watch(None, filter, tree, Arc::clone(&event)).unwrap();
             let there = open(&b, "").unwrap();
@@ -711,7 +713,7 @@ mod tests {
         // 听着的那把键自己被删了，等什么的都响
         make(&b, r"\Heard", 0).unwrap();
         for filter in [REG_NOTIFY_CHANGE_LAST_SET, REG_NOTIFY_CHANGE_NAME] {
-            let opened = OpenKey::new(make(&a, r"\Heard", 0).unwrap().0);
+            let opened = OpenKey::new(make(&a, r"\Heard", 0).unwrap().0, 0);
             let event = Arc::new(crate::Event::new(true, false));
             opened.watch(None, filter, false, Arc::clone(&event)).unwrap();
             b.delete(&open(&b, r"\Heard").unwrap()).unwrap();

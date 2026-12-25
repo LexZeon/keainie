@@ -16,7 +16,8 @@
 //!   以后启动再试（[`worth_another`]）：不然头一回机器忙、卡过一次，这个环境里的 PNG 就一直打不开。
 //! - windowscodecs.dll 自己登记的像素格式比真 Windows 少几十种，有它的先照真 Windows 的登记一遍（[`base_nt::wic`]），
 //!   叫不成它登记自己的时候图片照样读写得了。
-//! - 32 位的（`Wow6432Node`）还没做。
+//! - 32 位的 dll（运行时里和 64 位那一批并排的 `i386-windows`，挂成 `C:\windows\syswow64`）也这样来一遍，落在 32 位程序看的那一边
+//!   （[`base_nt::registry::view`]）。
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -94,7 +95,20 @@ pub fn build(system: &Path, own: &Own, verbose: bool) -> (Vec<u8>, Count) {
     let mut count = Count::default();
     let mut tree = registrar::Tree::new(own.user);
     tree.register(own.keys);
-    let Ok(entries) = std::fs::read_dir(system) else { return (tree.to_bytes(), count) };
+    run_scripts(&mut tree, system, false, &mut count, verbose);
+    run_scripts(&mut tree, &crate::run::narrow_folder(system), true, &mut count, verbose);
+    if system.join("windowscodecs.dll").exists() {
+        match base_nt::wic::steps() {
+            Some(steps) => tree.register(&steps),
+            None => count.failed += 1,
+        }
+    }
+    (tree.to_bytes(), count)
+}
+
+/// `folder` 里每个文件的脚本跑进 `tree`；`low` 是 32 位的那一批
+fn run_scripts(tree: &mut registrar::Tree, folder: &Path, low: bool, count: &mut Count, verbose: bool) {
+    let Ok(entries) = std::fs::read_dir(folder) else { return };
     let mut names: Vec<std::ffi::OsString> = entries
         .filter_map(Result::ok)
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
@@ -102,7 +116,7 @@ pub fn build(system: &Path, own: &Own, verbose: bool) -> (Vec<u8>, Count) {
         .collect();
     names.sort();
     for name in names {
-        let Ok(file) = std::fs::File::open(system.join(&name)) else { continue };
+        let Ok(file) = std::fs::File::open(folder.join(&name)) else { continue };
         let Some(map) = Mapped::new(&file) else { continue };
         let Ok(image) = base_pe::Image::parse(map.bytes()) else { continue };
         let Ok(scripts) = image.resources("WINE_REGISTRY") else { continue };
@@ -110,13 +124,14 @@ pub fn build(system: &Path, own: &Own, verbose: bool) -> (Vec<u8>, Count) {
             continue;
         }
         count.files += 1;
-        let module = format!(r"C:\windows\system32\{}", name.to_string_lossy());
+        let module = windows_path(&name.to_string_lossy(), low);
         let vars = [("MODULE", module.as_str()), ("SystemRoot", r"C:\windows")];
         for script in scripts {
             count.scripts += 1;
             match registrar::substitute(&String::from_utf8_lossy(script), &vars)
                 .and_then(|text| registrar::parse(&text))
             {
+                Ok(steps) if low => tree.register_low(&steps),
                 Ok(steps) => tree.register(&steps),
                 Err(why) => {
                     count.failed += 1;
@@ -127,17 +142,12 @@ pub fn build(system: &Path, own: &Own, verbose: bool) -> (Vec<u8>, Count) {
             }
         }
     }
-    if system.join("windowscodecs.dll").exists() {
-        match base_nt::wic::steps() {
-            Some(steps) => tree.register(&steps),
-            None => count.failed += 1,
-        }
-    }
-    (tree.to_bytes(), count)
 }
 
 /// 设了它的底座进程是 [`registered_for_real`] 开的：种子自己跑脚本，正常结束时把注册表存到它写的那个文件
 const SAVE: &str = "KEAINIE_BASE_SAVE_REGISTRY";
+/// 它从这个文件里的种子接着登记（32 位的在 64 位的后面）；没有的自己跑脚本
+const FROM: &str = "KEAINIE_BASE_REGISTER_FROM";
 /// 登记最多等多久：平常不到一秒
 const LONGEST: std::time::Duration = std::time::Duration::from_secs(20);
 /// 没登记全的，头几回启动都再试；还不全就隔一阵才试一回：真卡死的 dll 一回要等 [`LONGEST`] 那么久
@@ -190,16 +200,16 @@ struct Registered {
 
 /// 交给 regsvr32 的名字：完整的 Windows 路径。只给文件名的话，它从自己所在的文件夹（Mac 上运行时的路径，在 Z: 上）装 dll，
 /// dll 就把那个路径写进注册表；真 Windows 上都是 `C:\Windows\System32\…`
-fn windows_path(name: &str) -> String {
-    format!(r"C:\windows\system32\{name}")
+fn windows_path(name: &str, low: bool) -> String {
+    format!(r"C:\windows\{}\{name}", if low { "syswow64" } else { "system32" })
 }
 
 /// 照 regsvr32 说的（`/s` 时每个 dll 在标准错误里说一行，固定是英文）分出没登记上的、自己答不成的。
 /// 装不进来的（Failed to load）它当场就退出，后面的都没轮到
-fn sort_out(names: Vec<String>, said: &str) -> (Vec<String>, Vec<String>) {
+fn sort_out(names: Vec<String>, low: bool, said: &str) -> (Vec<String>, Vec<String>) {
     let (mut missing, mut refused) = (Vec::new(), Vec::new());
     for name in names {
-        let quoted = format!("'{}'", windows_path(&name));
+        let quoted = format!("'{}'", windows_path(&name, low));
         let line = said.lines().find(|line| line.starts_with("regsvr32: ") && line.contains(&quoted));
         match line {
             Some(line) if line.starts_with("regsvr32: Successfully registered") => {}
@@ -210,38 +220,64 @@ fn sort_out(names: Vec<String>, said: &str) -> (Vec<String>, Vec<String>) {
     (missing, refused)
 }
 
-/// 另开一个底座进程，叫 `system` 里那些 dll 的 DllRegisterServer（见文件头）
+/// 两批 dll 都真的登记一遍（见文件头）：先 64 位的，32 位的接着它登记完的
 fn registered_for_real(system: &Path, scratch: &Path) -> Registered {
-    let names = to_register(system);
-    let regsvr32 = system.join("regsvr32.exe");
+    let mut done = register_folder(system, system, None, scratch);
+    let low = register_folder(system, &crate::run::narrow_folder(system), done.seed.as_deref(), scratch);
+    done.seed = low.seed.or(done.seed);
+    let named = |name: String| format!("{name}（32 位）");
+    done.missing.extend(low.missing.into_iter().map(named));
+    done.refused.extend(low.refused.into_iter().map(named));
+    done
+}
+
+/// 另开一个底座进程，叫 `folder` 里那些 dll 的 DllRegisterServer。`from` 是接着哪个种子登记
+fn register_folder(system: &Path, folder: &Path, from: Option<&[u8]>, scratch: &Path) -> Registered {
+    let names = to_register(folder);
+    let (regsvr32, low) = (folder.join("regsvr32.exe"), folder != system);
     if names.is_empty() || !regsvr32.is_file() {
         return Registered::default();
     }
-    let log = scratch.with_extension("said");
+    let (log, start) = (scratch.with_extension("said"), scratch.with_extension("from"));
     // 以前同一个进程号留下的不能当成这回的
-    for file in [scratch, &log] {
+    for file in [scratch, &log, &start] {
         let _ = std::fs::remove_file(file);
     }
-    let seed = register_apart(system, &regsvr32, &names, scratch, &log);
+    if from.is_some_and(|from| std::fs::write(&start, from).is_err()) {
+        return Registered { seed: None, missing: names, refused: Vec::new() };
+    }
+    let paths: Vec<String> = names.iter().map(|name| windows_path(name, low)).collect();
+    let seed = register_apart(&system.join("ntdll.dll"), &regsvr32, &paths, from.map(|_| &*start), scratch, &log);
     let said = std::fs::read(&log).unwrap_or_default();
-    for file in [scratch, &log] {
+    for file in [scratch, &log, &start] {
         let _ = std::fs::remove_file(file);
     }
     if seed.is_none() {
         return Registered { seed, missing: names, refused: Vec::new() };
     }
-    let (missing, refused) = sort_out(names, &String::from_utf8_lossy(&said));
+    let (missing, refused) = sort_out(names, low, &String::from_utf8_lossy(&said));
     Registered { seed, missing, refused }
 }
 
 /// [`registered_for_real`] 的子进程：种子从 `scratch` 交回来，说的话写进 `log`。没有自己正常结束的答 None
-fn register_apart(system: &Path, regsvr32: &Path, names: &[String], scratch: &Path, log: &Path) -> Option<Vec<u8>> {
+fn register_apart(
+    ntdll: &Path,
+    regsvr32: &Path,
+    paths: &[String],
+    from: Option<&Path>,
+    scratch: &Path,
+    log: &Path,
+) -> Option<Vec<u8>> {
     let nothing = std::process::Stdio::null;
-    let mut child = std::process::Command::new(std::env::current_exe().ok()?)
+    let mut child = std::process::Command::new(std::env::current_exe().ok()?);
+    if let Some(from) = from {
+        child.env(FROM, from);
+    }
+    let mut child = child
         .arg("--ntdll-start")
-        .args([&system.join("ntdll.dll"), regsvr32])
+        .args([ntdll, regsvr32])
         .arg("/s")
-        .args(names.iter().map(|name| windows_path(name)))
+        .args(paths)
         .env(SAVE, scratch)
         .env("KEAINIE_BASE_HEADLESS", "1")
         .env_remove("KEAINIE_BASE_STAGE")
@@ -301,7 +337,9 @@ fn worth_another(tries: u32, age: std::time::Duration) -> bool {
 /// 起动时只查一次（Rosetta 下七百多个文件约 2 毫秒），交给两边（[`seed_known`]）
 pub(crate) fn fingerprint(system: &Path) -> Option<String> {
     let folder = std::fs::canonicalize(system).ok()?;
-    let files = files_of(&folder)?;
+    let mut files = files_of(&folder)?;
+    // 32 位那一批接在后面；没有的只算 64 位的
+    files.extend(files_of(&crate::run::narrow_folder(&folder)).unwrap_or_default());
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let mut eat = |bytes: &[u8]| {
         for &b in bytes {
@@ -448,6 +486,10 @@ fn seed_with(
     register: impl FnOnce() -> Registered,
 ) -> (Arc<[u8]>, Option<Count>) {
     if is_registering() {
+        let from = std::env::var_os(FROM).and_then(|from| std::fs::read(from).ok());
+        if let Some(from) = from.filter(|from| base_nt::seed::read(from, 0).is_some()) {
+            return (Arc::from(from), None);
+        }
         let (bytes, count) = build(system, own, verbose);
         return (Arc::from(bytes), Some(count));
     }
@@ -595,12 +637,12 @@ mod tests {
                     regsvr32: Failed to register DLL 'C:\\windows\\system32\\winevulkan.dll'\n\
                     regsvr32: 'DllRegisterServer' not implemented in DLL 'C:\\windows\\system32\\l3codecx.ax'\n";
         let refused = ["winevulkan.dll", "l3codecx.ax"].map(String::from).to_vec();
-        assert_eq!(sort_out(names(), said), (Vec::new(), refused));
+        assert_eq!(sort_out(names(), false, said), (Vec::new(), refused));
         // 装不进 cryptdlg.dll，regsvr32 当场退出
         let said = "regsvr32: Successfully registered DLL 'C:\\windows\\system32\\shell32.dll'\n\
                     regsvr32: Failed to load DLL 'C:\\windows\\system32\\cryptdlg.dll'\n";
-        assert_eq!(sort_out(names(), said), (names()[1..].to_vec(), Vec::new()));
-        assert_eq!(sort_out(names(), ""), (names(), Vec::new()));
+        assert_eq!(sort_out(names(), false, said), (names()[1..].to_vec(), Vec::new()));
+        assert_eq!(sort_out(names(), false, ""), (names(), Vec::new()));
     }
 
     /// 没登记全的种子这回照用，下次启动再试；以前当成好的一直用下去，那些 COM 类再也没有了

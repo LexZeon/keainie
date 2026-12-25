@@ -889,7 +889,7 @@ mod tests {
         };
         let (gone, kept) = (make("gone"), make("kept"));
         let (me, other) = (Thread::new(0), Thread::new(0));
-        let open = OpenKey::new(kept.clone());
+        let open = OpenKey::new(kept.clone(), 0);
         let (mine, others) = (Arc::new(crate::Event::new(false, false)), Arc::new(crate::Event::new(false, false)));
         me.watches(&gone);
         gone.delete().unwrap();

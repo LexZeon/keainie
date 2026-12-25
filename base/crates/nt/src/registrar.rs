@@ -27,12 +27,14 @@
 
 use std::collections::BTreeMap;
 
+use crate::registry::view;
 use crate::seed;
 
 pub const REG_SZ: u32 = 1;
 pub const REG_EXPAND_SZ: u32 = 2;
 pub const REG_BINARY: u32 = 3;
 pub const REG_DWORD: u32 = 4;
+pub const REG_LINK: u32 = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Root {
@@ -49,6 +51,8 @@ pub enum Data {
     Expand(String),
     Number(u32),
     Bytes(Vec<u8>),
+    /// 链接指着哪把键（从 `\REGISTRY` 写起）。也只有系统自带的用
+    Link(String),
 }
 
 impl Data {
@@ -60,6 +64,7 @@ impl Data {
             Data::Expand(t) => (REG_EXPAND_SZ, text(t)),
             Data::Number(n) => (REG_DWORD, n.to_le_bytes().to_vec()),
             Data::Bytes(b) => (REG_BINARY, b.clone()),
+            Data::Link(to) => (REG_LINK, to.encode_utf16().flat_map(u16::to_le_bytes).collect()),
         }
     }
 }
@@ -387,29 +392,66 @@ pub struct Tree {
 impl Tree {
     /// `user` 是当前用户的 SID 写成的字（HKCU 在 `\Registry\User\<它>`）
     pub fn new(user: &str) -> Tree {
-        Tree { root: Node { name: "REGISTRY".into(), ..Node::default() }, user: user.to_string() }
+        let mut root = Node { name: "REGISTRY".into(), ..Node::default() };
+        // 用户的 `Software\Classes` 是链接，指着另一份（真 Windows 上开它，名字答 `\REGISTRY\USER\<SID>_Classes`，wowreg.c 的 CU/）
+        let mut at = |path: &str| -> &mut Node { root.walk(&path.split('\\').map(str::to_string).collect::<Vec<_>>()) };
+        at(r"USER\.DEFAULT\Software");
+        at(&format!(r"USER\{user}_Classes\WOW6432Node"));
+        let classes = Data::Link(format!(r"\REGISTRY\USER\{user}_Classes"));
+        at(&format!(r"USER\{user}\SOFTWARE\Classes")).set(view::LINK_VALUE, &classes);
+        Tree { root, user: user.to_string() }
     }
 
     /// 照「登记」的意思跑一段脚本拆出来的步
     pub fn register(&mut self, steps: &[Step]) {
+        self.run(steps, false);
+    }
+
+    /// 同 [`Tree::register`]，是 32 位的 dll 登记自己：键落在 32 位那边，字也照那边的改（[`crate::registry::view`]）
+    pub fn register_low(&mut self, steps: &[Step]) {
+        self.run(steps, true);
+    }
+
+    fn run(&mut self, steps: &[Step], low: bool) {
+        let place = |root: &Root, path: &[String]| {
+            let mut full = [root_path(*root, &self.user), path.to_vec()].concat();
+            // 摆的时候不走链接：直接摆在它指着的那头
+            let classes = |full: &[String]| {
+                let is = |at: usize, name: &str| full[at].eq_ignore_ascii_case(name);
+                full.len() > 3 && is(0, "USER") && is(1, &self.user) && is(2, "SOFTWARE") && is(3, "Classes")
+            };
+            if classes(&full) {
+                full.splice(1..4, [format!("{}_Classes", self.user)]);
+            }
+            if low {
+                view::narrow_parts(&full).unwrap_or(full)
+            } else {
+                full
+            }
+        };
+        let word = |full: &[String], data: &Data| match data {
+            Data::Text(text) if low => Data::Text(view::reword_text(full, text)),
+            Data::Expand(text) if low => Data::Expand(view::reword_text(full, text)),
+            data => data.clone(),
+        };
         for step in steps {
             match step {
                 Step::Key { root, path, replace, default } => {
-                    let full = [root_path(*root, &self.user), path.clone()].concat();
+                    let full = place(root, path);
                     if *replace {
                         self.root.remove(&full);
                     }
                     let node = self.root.walk(&full);
                     if let Some(data) = default {
-                        node.set("", data);
+                        node.set("", &word(&full, data));
                     }
                 }
                 Step::Value { root, path, name, data } => {
-                    let full = [root_path(*root, &self.user), path.clone()].concat();
-                    self.root.walk(&full).set(name, data);
+                    let full = place(root, path);
+                    self.root.walk(&full).set(name, &word(&full, data));
                 }
                 Step::Delete { root, path } => {
-                    let full = [root_path(*root, &self.user), path.clone()].concat();
+                    let full = place(root, path);
                     self.root.remove(&full);
                 }
             }

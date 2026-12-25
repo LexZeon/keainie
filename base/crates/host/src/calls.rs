@@ -2053,7 +2053,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn open_key_with(&self, a: &Arguments, options: u32) -> Status {
         let open = || {
             registry::check_open_options(options)?;
-            let name = self.key_name(a.get(2))?;
+            let name = self.key_name(a.get(2), a.get(1) as u32)?;
             // 放句柄的地方不能写是 C0000005：没问过
             if !self.memory.can_write(a.get(0), 8) {
                 return Err(Status::ACCESS_VIOLATION);
@@ -2069,7 +2069,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 文档「ZwCreateKey」的 7 个参数：句柄放在哪、权限、OBJECT_ATTRIBUTES、序号、类名（只在新建时记下，ADR 0200）、选项、新建还是打开的放在哪（可以不要）。
     fn create_key(&self, a: &Arguments) -> Status {
         let create = || {
-            let name = self.key_name(a.get(2))?;
+            let name = self.key_name(a.get(2), a.get(1) as u32)?;
             let disposition_at = a.get(6);
             // 写不了是 C0000005：没问过
             if !self.memory.can_write(a.get(0), 8) || (disposition_at != 0 && !self.memory.can_write(disposition_at, 4))
@@ -2135,8 +2135,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
     /// 键的 OBJECT_ATTRIBUTES：整个是空的 C0000005（NtOpenKeyEx/null_attributes，和打开目录的 C000000D 不一样）；
-    /// 根句柄要指着键（不是 C0000024，没问过）。名字的指针是空的当空名字。
-    fn key_name(&self, at: u64) -> Result<KeyName, Status> {
+    /// 根句柄要指着键（不是 C0000024，没问过）。名字的指针是空的当空名字。`access` 说看 32 位还是 64 位那一边
+    /// （[`registry::view`]）：要换的换成整条路径，从根找起
+    fn key_name(&self, at: u64, access: u32) -> Result<KeyName, Status> {
         if at == 0 {
             return Err(Status::ACCESS_VIOLATION);
         }
@@ -2145,7 +2146,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             0 => None,
             root => Some(self.key_at(root, 0)?),
         };
-        Ok(KeyName { text: name.text.unwrap_or_default(), flags: name.flags, start })
+        let text = name.text.unwrap_or_default();
+        let low = base_nt::wow::is_on();
+        if low || access & registry::view::KEY_WOW64_32KEY != 0 {
+            let from = start.as_ref().map_or_else(Vec::new, |key| key.path());
+            if let Some(whole) = registry::view::look(&from, &text, access, low)? {
+                return Ok(KeyName { text: whole, flags: name.flags, start: None });
+            }
+        }
+        Ok(KeyName { text, flags: name.flags, start })
     }
     /// 句柄指着的键（[`registry::key_of`]），先追上别的进程改的
     fn key_at(&self, handle: Handle, need: u32) -> Result<Arc<Key>, Status> {
@@ -2154,14 +2163,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
     fn put_key(&self, at: u64, key: Arc<Key>, access: u32, flags: u32) {
         let flags = HandleFlags::from_attributes(flags);
-        let open = Object::Key(Arc::new(registry::OpenKey::new(key)));
+        let open = Object::Key(Arc::new(registry::OpenKey::new(key, access)));
         let handle = self.handles.insert_with(open, registry::specific_access(access), flags, None);
         self.memory.write(at, &handle.to_ne_bytes());
     }
     /// 文档「ZwSetValueKey」的 6 个参数：键、值的名字（UNICODE_STRING）、序号（不用）、类型、数据、多长。要 KEY_SET_VALUE。
     fn set_value_key(&self, a: &Arguments) -> Status {
         let set = || {
-            let key = self.key_at(a.handle(0), registry::KEY_SET_VALUE)?;
+            self.registry.fresh();
+            let open = registry::open_key_of(&self.handles, a.handle(0), registry::KEY_SET_VALUE)?;
             let name = self.unicode_string(a.get(1))?;
             let size = a.get(5) as u32 as usize;
             // 数据读不了是 C0000005：没问过
@@ -2172,7 +2182,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if size != 0 && !self.memory.read(a.get(4), &mut data) {
                 return Err(Status::ACCESS_VIOLATION);
             }
-            self.registry.set_value(&key, &name, a.get(3) as u32, &data)
+            let kind = a.get(3) as u32;
+            let data = if base_nt::wow::is_on() { open.reworded(kind, &data).unwrap_or(data) } else { data };
+            self.registry.set_value(open.key(), &name, kind, &data)
         };
         set().err().unwrap_or(Status::SUCCESS)
     }
