@@ -108,6 +108,7 @@ struct Decoder final : IMFTransform {
     bool floating = false;
 
     uint64_t stream = 0; // Mac 那一半的解码器；没有好的一帧以前随时重开
+    UINT32 kind = 0;     // 照哪种开的：KAUD_*
     UINT32 opened = 0;   // 它一格出几个声道
     bool checked = false; // 流里真是哪样已经知道，和挑的输出也对过了
 
@@ -467,23 +468,24 @@ struct Decoder final : IMFTransform {
     }
     LONGLONG length(UINT32 frames) const { return out.rate ? (frames * 10000000ll + out.rate / 2) / out.rate : 0; }
 
-    // 照现在的配置开一个：frame 是头一帧，拿它看有没有暗含着 SBR
-    bool open(const BYTE *frame, size_t bytes)
+    // 照现在的配置开一个；implied：流里暗含着 SBR
+    bool open(bool implied)
     {
         const UINT32 rate = aac::rates[config.rate];
-        UINT32 kind = KAUD_LC;
         if (!config.channels || config.channels > 6) return false; // 声道写在流里的（PCE）、七个以上的没做
-        if (config.sbr) kind = config.full == rate * 2 ? KAUD_SBR : KAUD_LC;
-        else if (rate <= 24000) {
-            kaud_sniff look = { address(frame), (uint32_t)bytes, config.rate, config.channels, 0 };
-            if (call(KAUD_SNIFF, &look) && look.found) kind = KAUD_SBR;
-        }
-        if (kind == KAUD_SBR && config.channels == 1) kind = KAUD_PS; // 一个声道的总当可能有 PS，出两个（play_he_mono）
+        kind = (config.sbr ? config.full == rate * 2 : implied) ? config.channels == 1 ? KAUD_PS : KAUD_SBR : KAUD_LC; // 一个声道的总当可能有 PS，出两个（play_he_mono）
         kaud_open a = { 0, config.rate, config.channels, kind, 0 };
         if (!call(KAUD_OPEN, &a) || !a.stream) return false;
         stream = a.stream, opened = a.out;
         heard = { kind == KAUD_LC ? rate : rate * 2, opened, opened == told.channels ? told.mask : mask_of(opened) };
         return true;
+    }
+    // 好的一帧里头，暗含的 SBR 有没有和开的时候不一样了：不带头的只会从没有变成有，带头的两边都会（mixed_*）
+    bool turned(const BYTE *frame, size_t bytes)
+    {
+        if (config.sbr || aac::rates[config.rate] > 24000 || (kind != KAUD_LC && !headed)) return false;
+        kaud_sniff look = { address(frame), (uint32_t)bytes, config.rate, config.channels, 0 };
+        return call(KAUD_SNIFF, &look) && (look.found != 0) != (kind != KAUD_LC);
     }
     // 解一帧放进 fresh；bytes 是 0：没有声音的一帧
     bool decode(const BYTE *frame, size_t bytes)
@@ -505,14 +507,18 @@ struct Decoder final : IMFTransform {
     Turn turn(const BYTE *frame, size_t bytes)
     {
         if (drained && !holding && stream) decode(NULL, 0), std::swap(held, fresh), holding = held->frames != 0; // 排干以后的那一帧尾巴
-        if (!bytes || (!stream && !open(frame, bytes)) || !decode(frame, bytes)) {
+        if (!bytes || (!stream && !open(false)) || !decode(frame, bytes)) {
             // 头一帧好的还没来，坏的就当没有（broken_first_*）
-            if (!checked || !holding) return checked ? (void)0 : shut(), Dropped;
+            if (!checked || !holding) return Dropped;
             // 后面坏了的补一帧，时间不断。真 Windows 怎么补的没有公开说法，解出来像照前一帧的频谱再来一遍、连着坏就压下去：
             // 这儿头一回拿前一帧再解一遍，接着还坏就没有声音
             if ((patched || !last.size || !decode(last.data, last.size)) && !decode(NULL, 0)) quiet(fresh, held->frames, opened);
             patched = true;
             return Ready;
+        }
+        if (turned(frame, bytes)) {
+            const bool now = kind == KAUD_LC;
+            if (shut(), !open(now) || !decode(frame, bytes)) return shut(), Dropped;
         }
         if (!checked) {
             // 流里真的和说好的不一样：先改口（play_r22050、play_mono_said_two）。声道不一样，可是挑的正好是真的那样，就不用（play_stereo_said_six_down）
