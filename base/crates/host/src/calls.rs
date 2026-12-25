@@ -5608,7 +5608,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 文档「WM_CANCELMODE」：还关开着的菜单（`menubar_*` 每题最后投一条）
             enable::WM_CANCELMODE => {
                 self.default_cancel_mode(full);
-                self.end_menu_here();
+                self.shut_menu_here(None);
                 0
             }
             WM_PAINT => {
@@ -6374,6 +6374,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return true;
         };
         let _ = self.send(hwnd, DESTROY_NOTICE, 0, 0);
+        // 开着的菜单是它的：先关，菜单循环回到自己手上就回去（`Window/ended_timer`）
+        self.shut_menu_here(Some(hwnd));
         if style & WS_VISIBLE != 0 && self.windows.full(u64::from(hwnd)).is_some() {
             self.place(hwnd, 0, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE);
         }

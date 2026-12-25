@@ -362,6 +362,11 @@ impl Queue {
         self.posted.push_back(message);
     }
 
+    /// 排着几条投递的
+    pub fn posted_count(&self) -> usize {
+        self.posted.len()
+    }
+
     /// 窗口 `hwnd` 要不要画：要的话没有别的消息时生成 WM_PAINT（[`Queue::take_marked`]）
     pub fn set_paint(&mut self, hwnd: u32, need: bool) {
         let there = self.paint.iter().position(|&h| h == hwnd);

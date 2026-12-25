@@ -461,6 +461,7 @@ static void where(const char *name)
 #include "w_menumark.h"
 #include "w_seethru.h"
 #include "w_paintlast.h"
+#include "w_ended.h"
 #include "w_threads.h"
 
 static DWORD WINAPI watchdog(void *p)
@@ -673,7 +674,7 @@ second_half:
     probe_ownmenu();
     probe_poplook();
     probe_poppic();
-    probe_barchar(); probe_barpic(); probe_barlook(); probe_barmdi(); probe_menumark(); probe_seethru(); probe_paintlast(); probe_hugepath(); probe_hugescroll();
+    probe_barchar(); probe_barpic(); probe_barlook(); probe_barmdi(); probe_menumark(); probe_seethru(); probe_paintlast(); probe_ended(); probe_hugepath(); probe_hugescroll();
     probe_alpha();
     probe_under();
     probe_dibdraw();

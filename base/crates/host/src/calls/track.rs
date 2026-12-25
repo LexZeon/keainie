@@ -106,11 +106,25 @@ pub(super) struct Picture {
 const OLD_MARK: i32 = 15;
 const OLD_MARK_LEFT: i32 = 2;
 
-/// 菜单开着时别的地方要知道的（[`Calls::menus`]）：每个线程开着的菜单、要不要关；弹出来的窗口；菜单栏上亮着的那项
+/// 一条线程开着的菜单：别的地方（毁窗口、WM_CANCELMODE、EndMenu）要关它时看的
+pub(super) struct Open {
+    hwnd: u32,
+    bar: u64,
+    notify: bool,
+    /// 和 [`Track::popups`] 一样的一份
+    popups: Vec<u32>,
+    /// EndMenu 叫过关，那时排着的投递消息还剩几条没处理：处理完了才关（真 Windows 2025 的 `Window/ended_again_select`：
+    /// 先排着的按键还管用）
+    end: Option<usize>,
+    /// 已经关掉了，该发的都发过了（[`Calls::shut_menu`]），菜单循环只管回去
+    shut: bool,
+}
+
+/// 菜单开着时别的地方要知道的（[`Calls::menus`]）：每个线程开着的菜单；弹出来的窗口；菜单栏上亮着的那项
 #[derive(Default)]
 pub(super) struct Shown {
-    /// 线程 → 有人要它关（WM_CANCELMODE、EndMenu）
-    pub tracking: HashMap<u64, bool>,
+    /// 线程 → 它开着的菜单
+    tracking: HashMap<u64, Open>,
     /// 弹出菜单的窗口 → 它
     pub popups: HashMap<u32, Popup>,
     /// 窗口 → 菜单栏上亮着第几项
@@ -144,6 +158,8 @@ struct Track {
     rolling: Option<(usize, bool, std::time::Instant)>,
     /// 右键也能选（TPM_RIGHTBUTTON）
     right: bool,
+    /// 菜单露出来的时候主人看得见：以后藏起来了就关（`Window/ended_hide`）。主人本来就看不见的（托盘图标的菜单）不管
+    seen: bool,
 }
 
 /// 点在哪：菜单栏第几项；第几层弹出菜单的第几项；两头的箭头；第几层弹出菜单里不在项上（边上）；都不在
@@ -162,6 +178,8 @@ const TPM_NONOTIFY: u32 = 0x80;
 const TPM_RETURNCMD: u32 = 0x100;
 /// 文档「System Error Codes」：这条线程已经开着菜单
 const ERROR_POPUP_ALREADY_ACTIVE: u32 = 1446;
+/// 文档「System Error Codes」：参数不对
+const ERROR_INVALID_PARAMETER: u32 = 87;
 /// 文档「System Error Codes」：不是窗口
 const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
 /// 文档「SPI_GETMENUSHOWDELAY」：默认 400 毫秒
@@ -175,22 +193,77 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.menus.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// 这条线程开着菜单的，叫它关（DefWindowProc 的 WM_CANCELMODE、`NtUserEndMenu`）。答有没有开着的
-    pub(super) fn end_menu_here(&self) -> bool {
-        match self.shown().tracking.get_mut(&Self::thread_id()) {
-            Some(end) => {
-                *end = true;
-                true
-            }
-            None => false,
+    /// 这条线程开着的菜单，没有的答 None
+    fn open_menu<R>(&self, see: impl FnOnce(&mut Open) -> R) -> Option<R> {
+        self.shown().tracking.get_mut(&Self::thread_id()).map(see)
+    }
+
+    /// 记下这条线程开着菜单 `t`。已经开着一个的答 false，那一个不动：有人叫它关的还算数（`Window/ended_again*`）
+    fn start_tracking(&self, t: &Track) -> bool {
+        use std::collections::hash_map::Entry;
+        let mut shown = self.shown();
+        match shown.tracking.entry(Self::thread_id()) {
+            Entry::Occupied(_) => return false,
+            Entry::Vacant(place) => place.insert(Open {
+                hwnd: t.hwnd,
+                bar: t.bar,
+                notify: t.notify,
+                popups: Vec::new(),
+                end: None,
+                shut: false,
+            }),
+        };
+        shown.grab.get_or_insert(t.hwnd);
+        true
+    }
+
+    /// `NtUserEndMenu()`（文档「EndMenu」）：关掉这条线程开着的菜单，答 TRUE。菜单循环回到自己手上才关
+    /// （`Window/ended_again`：紧接着再弹一个，那时还开着）
+    pub(super) fn end_menu(&self, _: &Arguments) -> Status {
+        let queued = {
+            let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            queues.get(&Self::thread_id()).map_or(0, base_nt::queue::Queue::posted_count)
+        };
+        self.open_menu(|open| {
+            open.end.get_or_insert(queued);
+        });
+        self.notify_queues();
+        Status(1)
+    }
+
+    /// 这条线程开着的菜单当场关掉，消息也当场发：DefWindowProc 收到 WM_CANCELMODE（`only` 是 None），毁掉菜单的主人 `only`
+    /// （WM_UNINITMENUPOPUP、WM_MENUSELECT、WM_EXITMENULOOP 都在藏起来以前收到，真 Windows 2025 的 `Window/ended_*`）
+    pub(super) fn shut_menu_here(&self, only: Option<u32>) {
+        let open = self.open_menu(|open| {
+            (only.is_none_or(|only| only == open.hwnd)).then(|| (open.hwnd, open.bar, open.notify, open.popups.clone()))
+        });
+        if let Some((hwnd, bar, notify, popups)) = open.flatten() {
+            let mut t = self.new_track(hwnd, notify);
+            (t.bar, t.popups) = (bar, popups);
+            self.shut_menu(&mut t);
         }
     }
 
-    /// `NtUserEndMenu()`（文档「EndMenu」）：关掉这条线程开着的菜单，答 TRUE
-    pub(super) fn end_menu(&self, _: &Arguments) -> Status {
-        self.end_menu_here();
-        self.notify_queues();
-        Status(1)
+    /// 菜单已经关掉了（[`Calls::shut_menu`]）
+    fn is_shut(&self) -> bool {
+        self.open_menu(|open| open.shut) != Some(false)
+    }
+
+    /// 菜单循环该回去了：关掉了、有人叫关、主人没了（跟着父窗口没的，`Window/ended_child`）、主人藏起来了
+    fn menu_ended(&self, t: &Track) -> bool {
+        let Some((shut, end)) = self.open_menu(|open| (open.shut, open.end)) else { return true };
+        if shut || end == Some(0) {
+            return true;
+        }
+        let visible = self.windows.with(u64::from(t.hwnd), |w| w.style & base_nt::window::WS_VISIBLE != 0);
+        if visible.is_none_or(|visible| t.seen && !visible) {
+            return true;
+        }
+        // 排着的让别人（程序自己的消息循环）取走了的，不等
+        end.is_some() && {
+            let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            queues.get(&Self::thread_id()).is_none_or(|queue| queue.posted_count() == 0)
+        }
     }
 
     /// 弹出菜单里第 `item` 项在屏幕上哪（GetMenuItemRect 给弹出的菜单、窗口给 NULL 也行，`bar_click_popup`）
@@ -245,34 +318,36 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             hover: None,
             rolling: None,
             right: false,
+            seen: false,
         }
     }
 
     /// 菜单循环（DefWindowProc 的 WM_SYSCOMMAND SC_MOUSEMENU、SC_KEYMENU）。窗口没挂菜单、这条线程已经开着菜单的不进
     pub(super) fn track_menu_bar(&self, hwnd: u32, start: Start) {
-        let me = Self::thread_id();
         let Some(bar) = self.menu_bar(u64::from(hwnd)) else {
             if let Start::Key(c @ 1..) = start {
                 self.key_without_bar(hwnd, c);
             }
             return;
         };
-        if self.shown().tracking.insert(me, false).is_some() {
+        let mut t = self.new_track(hwnd, true);
+        t.bar = bar.menu;
+        if !self.start_tracking(&t) {
             return;
         }
-        self.shown().grab.get_or_insert(hwnd);
-        let _ = self.send(hwnd, WM_ENTERMENULOOP, 0, 0);
-        let _ = self.send(hwnd, WM_INITMENU, bar.menu, 0);
+        for (message, wparam) in [(WM_ENTERMENULOOP, 0), (WM_INITMENU, bar.menu)] {
+            if !self.is_shut() {
+                self.say(&t, message, wparam, 0);
+            }
+        }
         // WM_INITMENU 里程序可能改了菜单：再量一次
         self.measure_menu(hwnd, bar.menu);
-        let Some(bar) = self.menu_bar(u64::from(hwnd)) else {
-            let mut t = self.new_track(hwnd, true);
-            t.done = true;
+        let Some(bar) = self.menu_bar(u64::from(hwnd)).filter(|_| !self.is_shut()) else {
             self.finish_menu(&mut t);
             return;
         };
-        let mut t = self.new_track(hwnd, true);
         t.bar = bar.menu;
+        t.seen = self.windows.with(u64::from(hwnd), |w| w.style & base_nt::window::WS_VISIBLE != 0) == Some(true);
         t.items = self.icons.with_menu(bar.menu, |m| m.items.clone()).unwrap_or_default();
         t.rects = bar.items;
         t.mouse = matches!(start, Start::Mouse(..));
@@ -300,11 +375,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(menu) = self.windows.with(hwnd64, |w| w.system_menu).filter(|&m| self.icons.is_menu(m)) else {
             return;
         };
-        if self.shown().tracking.insert(Self::thread_id(), false).is_some() {
-            return;
-        }
         let mut t = self.new_track(hwnd, true);
         t.bar = menu;
+        if !self.start_tracking(&t) {
+            return;
+        }
         self.say(&t, WM_ENTERMENULOOP, 0, 0);
         self.say(&t, WM_INITMENU, menu, 0);
         if self.menu_char(&mut t, key, menu::MF_SYSMENU, menu).is_some() {
@@ -353,16 +428,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
-        let me = Self::thread_id();
-        if self.shown().tracking.insert(me, false).is_some() {
+        // 别的线程的窗口当不了主人（`Window/ended_other_thread`）
+        if !self.owns(hwnd) {
+            self.set_last_error(ERROR_INVALID_PARAMETER);
+            return Status(0);
+        }
+        let mut t = self.new_track(hwnd, flags & TPM_NONOTIFY == 0);
+        if !self.start_tracking(&t) {
             self.set_last_error(ERROR_POPUP_ALREADY_ACTIVE);
             return Status(0);
         }
-        self.shown().grab.get_or_insert(hwnd);
-        let mut t = self.new_track(hwnd, flags & TPM_NONOTIFY == 0);
-        self.say(&t, WM_ENTERMENULOOP, 1, 0);
-        self.say(&t, WM_INITMENU, menu, 0);
-        self.say(&t, WM_INITMENUPOPUP, menu, 0);
+        for (message, wparam) in [(WM_ENTERMENULOOP, 1), (WM_INITMENU, menu), (WM_INITMENUPOPUP, menu)] {
+            if !self.is_shut() {
+                self.say(&t, message, wparam, 0);
+            }
+        }
+        // 还没弹出来主人就没了的，答 0（`Window/ended_in_enter`、`ended_in_init`、`ended_in_popup`）
+        if self.is_shut() {
+            self.finish_menu(&mut t);
+            return Status(0);
+        }
         t.right = flags & TPM_RIGHTBUTTON != 0;
         let near = Rect { left: x, top: y, right: x, bottom: y };
         let place = |size, m: Monitor| menuplace::at_point((x, y), flags, size, m.work);
@@ -372,8 +457,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         self.run_menu(&mut t);
         self.finish_menu(&mut t);
-        // 回来时错误码是 0（真 Windows 的 `popup_*`：调用前设成 0xDEAD，选没选都答 err=0）
-        self.set_last_error(0);
         match (flags & TPM_RETURNCMD != 0, t.command) {
             (true, command) => Status(command.map_or(0, |id| id & 0xFFFF)),
             (false, Some(id)) => {
@@ -388,19 +471,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 转菜单循环，直到选了、不选了、有人叫关
     fn run_menu(&self, t: &mut Track) {
-        let me = Self::thread_id();
         while !t.done {
             let Some(message) = self.menu_message(t) else { break };
             self.menu_input(t, &message);
-            if self.shown().tracking.get(&me) == Some(&true) {
-                t.done = true;
-            }
+            t.done |= self.menu_ended(t);
         }
     }
 
     /// 关菜单：弹出的关上（WM_UNINITMENUPOPUP，不再选回菜单栏那项）、WM_MENUSELECT(0xFFFF0000, 0)、菜单栏不亮、
-    /// WM_EXITMENULOOP（菜单栏的 0，TrackPopupMenu 的 TRUE），菜单栏选了命令的投 WM_COMMAND
-    fn finish_menu(&self, t: &mut Track) {
+    /// WM_EXITMENULOOP（菜单栏的 0，TrackPopupMenu 的 TRUE）。只做一回
+    fn shut_menu(&self, t: &mut Track) {
+        if self.open_menu(|open| std::mem::replace(&mut open.shut, true)) != Some(false) {
+            return;
+        }
         self.close_popup(t, false);
         self.tell(t, WM_MENUSELECT, 0xFFFF_0000, 0);
         let lit = self.shown().hilite.remove(&t.hwnd);
@@ -410,11 +493,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.say(t, WM_EXITMENULOOP, u64::from(t.bar == 0), 0);
         {
             let mut shown = self.shown();
-            shown.tracking.remove(&Self::thread_id());
             if shown.grab == Some(t.hwnd) {
                 shown.grab = None;
             }
         }
+        // TrackPopupMenu 回去时错误码是 0（真 Windows 的 `popup_*`：调用前设成 0xDEAD，选没选都答 err=0）；关了以后别的调用设的
+        // 留着（`Window/ended_again_cancel`）
+        if t.bar == 0 {
+            self.set_last_error(0);
+        }
+    }
+
+    /// 菜单循环完了：还没关的关掉（[`Calls::shut_menu`]），菜单栏选了命令的投 WM_COMMAND
+    fn finish_menu(&self, t: &mut Track) {
+        self.shut_menu(t);
+        self.shown().tracking.remove(&Self::thread_id());
         if t.bar != 0 {
             if let Some(id) = t.command {
                 self.post(u64::from(t.hwnd), WM_COMMAND, u64::from(id & 0xFFFF), 0);
@@ -427,7 +520,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let inside = |r: &Rect| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
         for (level, &window) in t.popups.iter().enumerate().rev() {
             let Some(popup) = self.shown().popups.get(&window).cloned() else { continue };
-            let whole = self.windows.with(u64::from(popup.window), |w| w.window).filter(inside);
+            // 窗口已经没了的，点不到
+            let Some(whole) = self.windows.with(u64::from(popup.window), |w| w.window) else { continue };
+            let whole = Some(whole).filter(inside);
             if let (Some(whole), Some(roll)) = (whole, &popup.roll) {
                 let (above, below) = (y < roll.top, y >= roll.top + roll.room);
                 if above || below {
@@ -546,6 +641,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         place: impl FnOnce((i32, i32), Monitor) -> Rect,
     ) -> bool {
         self.measure_menu(t.hwnd, menu);
+        if self.is_shut() {
+            return false;
+        }
         let found = self.icons.with_menu(menu, |m| (m.items.clone(), m.style, m.max_height, m.scrolled));
         let Some((items, style, limit, scrolled)) = found else { return false };
         if items.is_empty() {
@@ -575,6 +673,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let popup = Popup { menu, window, items, rects, selected: None, by_mouse: false, look, roll };
         self.shown().popups.insert(window, popup);
         t.popups.push(window);
+        self.open_menu(|open| open.popups.push(window));
+        t.seen |= self.windows.with(u64::from(t.hwnd), |w| w.style & base_nt::window::WS_VISIBLE != 0) == Some(true);
         self.show(window, base_nt::window::WS_POPUP, base_nt::window::SW_SHOWNA);
         // 当场画了，不用再来一条 WM_PAINT
         self.windows.with(u64::from(window), |w| w.update.clear());
@@ -594,11 +694,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.draw_popup(window, Some(&[k]));
             }
             t.popups.pop();
+            self.open_menu(|open| open.popups.retain(|&w| w != window));
             let popup = self.shown().popups.remove(&window);
             if let Some(popup) = popup {
                 self.say(t, WM_UNINITMENUPOPUP, popup.menu, 0);
             }
-            self.destroy(window);
+            // 跟着主人的父窗口没了的不再毁一回：装着 WH_CBT 的会收到没了的句柄
+            if self.windows.full(u64::from(window)).is_some() {
+                self.destroy(window);
+            }
         }
         if t.hover.is_some_and(|(level, _, _)| level >= keep) {
             t.hover = None;
@@ -904,12 +1008,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// WM_ENTERIDLE(MSGF_MENU, 最上面那层弹出菜单的窗口) 再等。光标停够了的子菜单在这里弹出来。关菜单的要求来了答 None
     fn menu_message(&self, t: &mut Track) -> Option<base_nt::queue::Message> {
         use base_nt::queue::{Filter, Look, Window};
-        let me = Self::thread_id();
         let filter = Filter { window: Window::Any, first: 0, last: 0, kinds: 0 };
         let mut idle = false;
         loop {
             self.run_events(Some(&filter));
-            if crate::callback::ending() || self.shown().tracking.get(&me) != Some(&false) {
+            if crate::callback::ending() || self.menu_ended(t) {
                 return None;
             }
             if let Some((level, k, due)) = t.hover {
@@ -937,7 +1040,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let queue = Self::own_queue(&mut queues);
             queue.tick(now);
             queue.looked(now.at, Look::ALL);
+            let queued = queue.posted_count();
             if let Some((found, _)) = queue.take_marked(filter, true, &self.windows) {
+                let posted = queue.posted_count() < queued;
+                drop(queues);
+                self.open_menu(|open| open.end = open.end.map(|left| left.saturating_sub(usize::from(posted))));
                 return Some(found);
             }
             // 上面做完以后又来的：睡下去就没人叫了

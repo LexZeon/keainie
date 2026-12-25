@@ -4883,3 +4883,20 @@ Window/last_tops_solid_top_first	now= later=TP seen=P
 Window/last_tops_solid_bottom_first	now= later=TP seen=P
 Window/last_tops_busy_upper	now= later=TTTTTTP seen=P
 Window/last_tops_busy_lower	now= later=TPPPPPP seen=P
+Window/ended_timer	 Aenter Ainit Apopup A0090 Aunpopup Asel Aexit Ahide Adestroy gone:1 | ret=1 err=0 soon
+Window/ended_timer_cmd	 Aenter Ainit Apopup A0090 Aunpopup Asel Aexit Ahide Adestroy gone:1 | ret=0 err=0 soon
+Window/ended_sub	 Aenter Ainit Apopup Asel Apopup Asel A0090 Aunpopup Aunpopup Asel Aexit Ahide Adestroy gone:1 | ret=1 err=0 soon
+Window/ended_child	 Aenter Ainit Apopup Q0090 Qhide Qdestroy Adestroy gone:1 | ret=1 err=0 soon
+Window/ended_bar	 Aenter Ainit Asel Apopup Asel A0090 Aunpopup Asel Aexit Ahide Adestroy gone:1 | ret=-1 soon
+Window/ended_owned	 Aenter Ainit Apopup Q0090 Qhide A0090 Aunpopup Asel Aexit Ahide Adestroy Qdestroy gone:1 | ret=1 err=0 soon
+Window/ended_hide	 Aenter Ainit Apopup Ahide hidden:24 Aunpopup Asel Aexit | ret=1 err=0 soon
+Window/ended_in_enter	 Aenter A0090 Asel Aexit Ahide Adestroy gone:1 | ret=0 err=0 soon
+Window/ended_in_init	 Aenter Ainit A0090 Asel Aexit Ahide Adestroy gone:1 | ret=0 err=0 soon
+Window/ended_in_popup	 Aenter Ainit Apopup A0090 Asel Aexit Ahide Adestroy gone:1 | ret=0 err=0 soon
+Window/ended_in_select	 Aenter Ainit Apopup Asel A0090 Aunpopup Asel Aexit Ahide Adestroy gone:1 | ret=1 err=0 soon
+Window/ended_again	 Aenter Ainit Apopup end:1 ( ) again=0,1446 Aunpopup Asel Aexit | ret=0 err=0 soon
+Window/ended_again_cancel	 Aenter Ainit Apopup Acancel Aunpopup Asel Aexit ( ) again=0,1446 | ret=0 err=1446 soon
+Window/ended_again_plain	 Aenter Ainit Apopup ( ) again=0,1446 rescued Aunpopup Asel Aexit | ret=0 err=0 late
+Window/ended_again_select	 Aenter Ainit Apopup Asel end:1 ( ) again=0,1446 Apopup Asel Aunpopup Aunpopup Asel Aexit | ret=1 err=0 soon
+Window/ended_again_bar	 Aenter Ainit Apopup end:1 bar_back Aunpopup Asel Aexit | ret=0 err=0 soon
+Window/ended_other_thread	 | ret=0 err=87
