@@ -178,7 +178,7 @@ at=$(spot main "$side" hello.py)
 stage "click $at" >/dev/null
 edit="$((x + w / 4)) $((y + 36)) $((w * 3 / 4)) $((h - 60))"
 wait_title '^hello.py - project' 8 && wait_reads 8 file "$edit" 3 greet return hello print world && ok "点左边的 hello.py：打开了，字对" ||
-    bad "点左边的 hello.py：点的是「$at」（空的是裁判没找到字），标题「$(title)」，没认出${missed:-}"
+    bad "点左边的 hello.py：点的是「${at}」（空的是裁判没找到字），标题「$(title)」，没认出${missed:-}"
 keep file
 
 # 三、改：点到字上，到文件末尾，一个个键打一行，直接送一行中文
