@@ -128,3 +128,5 @@ fclasses.c	small32/fclasses.windows-2025.txt	378	-m32 -lntdll -ladvapi32
 attrs.c	attrs.windows-2025.txt	112	-lntdll -ladvapi32
 attrs.c	small32/attrs.windows-2025.txt	152	-m32 -lntdll -ladvapi32
 dllat.c	small32/dllat.windows-2025.txt	10	-m32
+narrow.c	narrow/windows-2025.tsv	73	-lgdi32 -luser32
+narrow.c	narrow32/windows-2025.tsv	77	-m32 -lgdi32 -luser32
