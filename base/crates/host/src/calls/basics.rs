@@ -181,7 +181,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         open().err().unwrap_or(Status::SUCCESS)
     }
 
-    /// 别的进程的线程：线程号低两位不看，进程号是 0 不看。先看这边拿着的，再照进程单子找是哪个进程的、去问它
+    /// 别的进程的线程：线程号低两位不看，进程号是 0 不看。先看这边拿着的；号是哪个进程领的记在共用的表里，只问那一个，
+    /// 没发过的、这个进程自己的（没了才走到这里）马上答没有。共用的表打不开的才照进程单子一个个看
     pub(super) fn thread_elsewhere(&self, (process, id): (u64, u64)) -> Option<Arc<base_nt::thread::Thread>> {
         let id = id & !3;
         if id == 0 {
@@ -191,8 +192,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if let Some(thread) = crate::peer::threads::held(id) {
             return right(thread.process()).then_some(thread);
         }
-        let everyone = self.elsewhere.get()?.everyone();
-        let owner = everyone.iter().find(|one| right(one.id) && one.threads.contains(&id))?.id;
+        let elsewhere = self.elsewhere.get()?;
+        let owner = match crate::shared::shared() {
+            Some(shared) => {
+                let mac = shared.thread_taker(id).filter(|&mac| mac != std::process::id())?;
+                Some(process::id_from_mac(mac)).filter(|&owner| right(owner))?
+            }
+            None => elsewhere.everyone().iter().find(|one| right(one.id) && one.threads.contains(&id))?.id,
+        };
         crate::peer::threads::open(owner, id)
     }
 
