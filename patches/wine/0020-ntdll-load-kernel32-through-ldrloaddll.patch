@@ -1,0 +1,62 @@
+From: Keainie contributors
+Subject: [PATCH] ntdll: Load kernel32 through LdrLoadDll like Windows.
+
+When a process starts, Wine's loader_init() loads kernel32.dll with its
+internal load_dll(). Real Windows goes through its exported LdrLoadDll
+for it: on Windows Server 2025, a hook that a parent process writes over
+LdrLoadDll in a suspended child is first called for "kernel32.dll",
+before any image has been mapped, and the maps of kernel32.dll and
+kernelbase.dll come from inside that call
+(tools/nt-answers/firefox/order.c, LO/first_load and LO/start0-1). With
+the internal call the hook first sees imm32.dll, after nine maps.
+
+A browser's launcher does exactly this to its child: its hook on
+NtMapViewOfSection calls kernel32 functions unless it is inside a
+LdrLoadDll call, so while kernelbase.dll was being mapped for
+kernel32.dll it jumped through an import that was not bound yet.
+
+LdrLoadDll() also initializes the dll. At this point that has to wait
+for the imports of the executable, as before, so it is skipped until
+they have been fixed up.
+
+The base (base/wine-patches/0008) has used the same change since v5-95.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -4081,7 +4081,8 @@
+ 
+     nts = load_dll( path_name, dllname ? dllname : libname->Buffer, flags, &wm, FALSE );
+ 
+-    if (nts == STATUS_SUCCESS)
++    /* kernel32 is loaded before the imports of the executable, and initialized after them */
++    if (nts == STATUS_SUCCESS && imports_fixup_done)
+     {
+         nts = process_attach( wm->ldr.DdagNode, NULL );
+         if (nts != STATUS_SUCCESS)
+@@ -5089,6 +5090,8 @@
+     {
+         ANSI_STRING ctrl_routine = RTL_CONSTANT_STRING( "CtrlRoutine" );
+         WINE_MODREF *kernel32;
++        UNICODE_STRING name;
++        HMODULE module;
+         PEB *peb = NtCurrentTeb()->Peb;
+         unsigned int i;
+         WCHAR env_str[16];
+@@ -5140,11 +5143,14 @@
+         update_load_config( wm->ldr.DllBase );
+ #endif
+ 
+-        if ((status = load_dll( NULL, L"kernel32.dll", 0, &kernel32, FALSE )) != STATUS_SUCCESS)
++        /* Windows loads it through the exported entry point, where a parent process may have put a hook */
++        RtlInitUnicodeString( &name, L"kernel32.dll" );
++        if ((status = LdrLoadDll( NULL, 0, &name, &module )) != STATUS_SUCCESS)
+         {
+             MESSAGE( "wine: could not load kernel32.dll, status %lx\n", status );
+             NtTerminateProcess( GetCurrentProcess(), status );
+         }
++        kernel32 = get_modref( module );
+         node_kernel32 = kernel32->ldr.DdagNode;
+         pBaseThreadInitThunk = RtlFindExportedRoutineByName( kernel32->ldr.DllBase, "BaseThreadInitThunk" );
+         LdrGetProcedureAddress( kernel32->ldr.DllBase, &ctrl_routine, 0, (void **)&pCtrlRoutine );
