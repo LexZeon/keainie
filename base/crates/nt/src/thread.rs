@@ -784,6 +784,24 @@ mod tests {
         assert_eq!(t.resume(), 127);
     }
 
+    /// 刚建好还没跑的：取到的是它要从哪起，换掉的它照着起（bits.c 的 fresh_registers、fresh_changed）；进了 Windows 就没有这一份了，
+    /// 再换的是恢复时要的
+    #[test]
+    fn a_thread_that_has_not_run_starts_from_what_was_set() {
+        use crate::context::SIZE;
+        let t = Thread::new(0);
+        assert!(t.first().is_none() && t.begin().is_none());
+        t.begin_with([1; SIZE]);
+        assert_eq!(t.first().as_deref(), Some(&[1; SIZE]));
+        t.want([2; SIZE]);
+        assert_eq!(t.first().as_deref(), Some(&[2; SIZE]));
+        assert_eq!(t.begin().as_deref(), Some(&[2; SIZE]));
+        assert!(t.first().is_none() && t.begin().is_none(), "只交一次");
+        t.want([3; SIZE]);
+        assert!(t.first().is_none());
+        assert_eq!(t.stop().wanted.as_deref(), Some(&[3; SIZE]));
+    }
+
     /// 挂起别的线程：那条线程停下来报它停在哪、寄存器是什么；读的人等到它停下来；改过的寄存器恢复时交回去，只交一次
     #[test]
     fn a_stopped_thread_hands_over_its_registers() {
