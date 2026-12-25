@@ -56,7 +56,7 @@ urgent.c	urgent/windows-2025.tsv	24	-lws2_32
 q_handed_pipe.c	handed_pipe/windows-2025.tsv	88	-ladvapi32
 q_lent_pipe.c	lent_pipe/windows-2025.tsv	63	-
 names.c	names/windows-2025.tsv	509	-lntdll
-chromium/appc.c	chromium/appc.windows-2025.txt	300	-ladvapi32
+chromium/appc.c	chromium/appc.windows-2025.txt	291	-ladvapi32
 glass.c	glass/windows-2025.tsv	62	-ldwmapi -lgdi32 -luser32
 chromium/loadlock.c	chromium/loadlock.windows-2025.txt	124	-
 regshare.c	regshare/windows-2025.tsv	48	-municode -ladvapi32
@@ -114,7 +114,7 @@ urgent.c	small32/urgent.windows-2025.txt	24	-m32 -lws2_32
 q_handed_pipe.c	small32/q_handed_pipe.windows-2025.txt	88	-m32 -ladvapi32
 q_lent_pipe.c	small32/q_lent_pipe.windows-2025.txt	63	-m32
 names.c	small32/names.windows-2025.txt	509	-m32 -lntdll
-chromium/appc.c	small32/appc.windows-2025.txt	260	-m32 -ladvapi32
+chromium/appc.c	small32/appc.windows-2025.txt	253	-m32 -ladvapi32
 glass.c	small32/glass.windows-2025.txt	62	-m32 -ldwmapi -lgdi32 -luser32
 regshare.c	small32/regshare.windows-2025.txt	48	-m32 -municode -ladvapi32
 reglink.c	small32/reglink.windows-2025.txt	46	-m32 -lntdll -ladvapi32
@@ -169,6 +169,6 @@ nolen.c	small32/nolen.windows-2025.txt	434	-m32 -lntdll -ladvapi32
 glyphs/mono.c	glyphs/mono.windows-2025.tsv	118	-ldwrite -lgdi32 -luser32 -lole32 -luuid
 glyphs/broken.c	glyphs/broken.windows-2025.tsv	14	-ldwrite -luuid
 filetypes.c	filetypes/windows-2025.tsv	331	-ladvapi32
-chromium/xthread.c	chromium/xthread.windows-2025.txt	21	-lntdll
-chromium/xthread.c	small32/xthread.windows-2025.txt	21	-m32 -lntdll
+chromium/xthread.c	chromium/xthread.windows-2025.txt	22	-lntdll
+chromium/xthread.c	small32/xthread.windows-2025.txt	22	-m32 -lntdll
 chromium/envblock.c	chromium/envblock.windows-2025.txt	29	-ladvapi32 -luserenv
