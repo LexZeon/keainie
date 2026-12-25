@@ -461,6 +461,9 @@ mod tests {
         );
         assert_eq!(word(context, 0xc4), 0x1f_fff0);
         assert_eq!((word(context, 0xbc), word(context, 0x90), word(context, 0x98)), (0x107, 0x10f, 0x23));
+        // 浮点从头开始的样子（文档「x86 calling conventions」）：控制字 0x27F，MXCSR 0x1F80，老格式的八个都是空的；标志只开着中断
+        assert_eq!((word(context, 0x1c), word(context, 0x24)), (0x27f, u32::MAX));
+        assert_eq!((word(context, 0xcc), word(context, 0xcc + 0x18), word(context, 0xc0)), (0x27f, 0x1f80, 0x202));
         assert_eq!(cpu_area(0x1_0000) % 16, 0);
         assert!(cpu_area(0x1_0000) + area.len() as u64 <= 0x1_0000);
     }
@@ -477,6 +480,21 @@ mod tests {
         asked[..4].copy_from_slice(&(I386 | CONTROL).to_le_bytes());
         give(&mut asked, &now, &[0; 512], s);
         assert_eq!((word(&asked, 0xbc), word(&asked, 0xc8)), (0x107, 0x23));
+        // 段那组：总是这几个；两种格式的浮点，要哪种给哪种
+        let float: [u8; 512] = std::array::from_fn(|i| i as u8 ^ 0x5a);
+        for (group, start, end) in [(SEGMENTS, 0x8c, 0x9c), (FLOATING_POINT, 0x1c, 0x8c), (EXTENDED, 0xcc, 0x2cc)] {
+            let mut asked = [0xeeu8; CONTEXT_SIZE];
+            asked[..4].copy_from_slice(&(I386 | group).to_le_bytes());
+            give(&mut asked, &now, &float, s);
+            assert!(asked[4..start].iter().chain(&asked[end..]).all(|&b| b == 0xee), "{group}");
+            match group {
+                SEGMENTS => {
+                    assert_eq!([0x8c, 0x90, 0x94, 0x98].map(|at| word(&asked, at)), [0x23, 0x10f, 0x23, 0x23])
+                }
+                FLOATING_POINT => assert_eq!(asked[start..end], old_float(&float)),
+                _ => assert_eq!(asked[start..end], float),
+            }
+        }
         // 换：给了整数那组的，那一块要整份恢复；浮点没给的不动
         let (before, mut flags) = (now, 0);
         let mut given = [0x55u8; CONTEXT_SIZE];
@@ -507,6 +525,85 @@ mod tests {
         given[..4].copy_from_slice(&(I386 | EXTENDED).to_le_bytes());
         let float = take(&given, &mut now, &mut 0).unwrap();
         assert_eq!((&float[0x18..0x1c], &float[0xa0..]), (&[0x55, 0x55, 0, 0][..], &[0x55; 512 - 0xa0][..]));
+    }
+
+    /// 停在 32 位代码里的线程，寄存器在 64 位的现场里：取出来各归各的，写回去高 32 位是 0、旁边的不动
+    #[test]
+    fn a_thread_stopped_in_32_bit_code_keeps_its_registers_in_the_wide_context() {
+        use crate::context as wide_at;
+        let mut wide: [u8; wide_at::SIZE] = std::array::from_fn(|i| (i * 7) as u8 | 1);
+        // 文档「CONTEXT structure (winnt.h, x64)」和「WOW64_CONTEXT structure」：Rax、Rcx、Rdx、Rbx、Rsp、Rbp、Rsi、Rdi、Rip、EFlags
+        let pairs = [
+            (0x78, 0xb0),
+            (0x80, 0xac),
+            (0x88, 0xa8),
+            (0x90, 0xa4),
+            (0x98, 0xc4),
+            (0xa0, 0xb4),
+            (0xa8, 0xa0),
+            (0xb0, 0x9c),
+            (0xf8, 0xb8),
+            (0x44, 0xc0),
+        ];
+        let (narrow, float) = from_wide(&wide);
+        for (from, to) in pairs {
+            assert_eq!(word(&narrow, to), word(&wide, from), "{to:x}");
+        }
+        assert_eq!(float[..], wide[wide_at::FLT_SAVE..wide_at::FLT_SAVE + 512]);
+        let before = wide;
+        let changed: [u8; CONTEXT_SIZE] = std::array::from_fn(|i| (i * 3) as u8 | 2);
+        into_wide(&changed, None, &mut wide);
+        for (to, from) in pairs {
+            assert_eq!(word(&wide, to), word(&changed, from), "{to:x}");
+            // 标志那一格只有 32 位，后面挨着的是 Dr0
+            assert_eq!(word(&wide, to + 4), if to == 0x44 { word(&before, to + 4) } else { 0 }, "{to:x}");
+        }
+        assert_eq!(wide[0xb8..0xf8], before[0xb8..0xf8], "r8～r15 不动");
+        assert_eq!((&wide[..0x44], &wide[0x100..]), (&before[..0x44], &before[0x100..]), "没给浮点的不动");
+        let float: [u8; 512] = std::array::from_fn(|i| i as u8 ^ 0x33);
+        into_wide(&changed, Some(&float), &mut wide);
+        assert_eq!(wide[wide_at::FLT_SAVE..wide_at::FLT_SAVE + 512], float);
+        assert_eq!(wide[wide_at::MXCSR..wide_at::MXCSR + 4], float[0x18..0x1c], "MXCSR 在现场里另有一格");
+    }
+
+    /// 32 位的线程、进程数据块：各项的位置照文档「TEB structure」「PEB structure」「NT_TIB」的 32 位那份和 docs/research/wow64.md
+    #[test]
+    fn the_32_bit_blocks_say_where_things_are() {
+        let write = |puts: Vec<Put>| {
+            let mut block = vec![0u8; 0x1000];
+            puts.into_iter().for_each(|(at, bytes)| block[at..at + bytes.len()].copy_from_slice(&bytes));
+            block
+        };
+        let places = Places {
+            teb: 0x20_0000,
+            peb: 0x30_1000,
+            stack_bottom: 0x40_0000,
+            stack_limit: 0x4f_0000,
+            stack_top: 0x50_0000,
+        };
+        let (block, this) = (write(teb(places)), 0x20_2000);
+        for (at, value, what) in [
+            (0, u32::MAX, "异常链表到头了"),
+            (4, 0x50_0000, "栈底"),
+            (8, 0x4f_0000, "提交到哪"),
+            (0xe0c, 0x40_0000, "整个栈从哪起"),
+            (0x18, this, "自己"),
+            (0x30, 0x30_1000, "进程数据块"),
+            (0x1a8, this + 0x184, "activation context 的栈"),
+            (0x188, this + 0x188, "空链表"),
+            (0x18c, this + 0x188, "空链表"),
+            (0xbf8, 0x20a_0000, "静态 Unicode 串多大"),
+            (0xbfc, this + 0xc00, "静态 Unicode 串在哪"),
+            (0xf70, 0x20_0000, "64 位那一份"),
+            (0xfdc, 0u32.wrapping_sub(0x2000), "离 64 位那一份多远"),
+        ] {
+            assert_eq!(word(&block, at), value, "{what}");
+        }
+        let block = write(ids(0x1234, 0x5678));
+        assert_eq!([0x20, 0x24, 0x6b4, 0x6b8].map(|at| word(&block, at)), [0x1234, 0x5678, 0x1234, 0x5678]);
+        let block = write(peb(PebFacts { image: 0x40_0000, parameters: 0x60_0000, processors: 8 }));
+        let session = crate::names::SESSION;
+        assert_eq!([8, 0x10, 0x64, 0x1d4].map(|at| word(&block, at)), [0x40_0000, 0x60_0000, 8, session]);
     }
 
     #[test]

@@ -334,6 +334,15 @@ mod tests {
             // 明说要 32 位那边的又回去
             assert!(!OpenKey::below(place(path), KEY_WOW64_32KEY, true).is_high());
         }
+        // 用户的类也是一样：不带标志的看自己那边，看着 64 位那边开的往下还在那边（没有 CLSID，答 2）
+        let own = r"\REGISTRY\USER\S-1_Classes";
+        let low = real("own_classes_none_none").replace("0 ", "").replace('*', "S-1");
+        assert_eq!(look(&wide(own), &wide("CLSID"), 0, true, false), Ok(Some(wide(&low))));
+        assert_eq!(real("own_classes_high_none"), "2");
+        assert_eq!(look(&wide(own), &wide("CLSID"), 0, true, true), Ok(None));
+        assert!(OpenKey::below(place(&format!(r"{own}\Prog")), 0, true).is_high());
+        // `Classes\Wow6432Node` 自己就是它，不是 `Classes`
+        assert_eq!(look(&wide(own), &wide("WOW6432Node"), 0, true, false), Ok(None));
         // 开头多一个「\\」的不替它收拾，交给找键的去拒绝
         assert_eq!(real("native_lead_root"), "c000003b -");
         let lead = wide(r"\SOFTWARE\Microsoft");
@@ -497,6 +506,17 @@ mod tests {
             r"%windir%\system32\a",
             "%ProgramFiles%",
         ];
+        // 键上的那一层只换两种字（文档「Registry Redirector」：REG_SZ、REG_EXPAND_SZ），REG_BINARY、REG_MULTI_SZ 照原样
+        use crate::registrar::{REG_EXPAND_SZ, REG_SZ};
+        let registry = crate::registry::Registry::new("S-1");
+        let key = registry.open(None, &wide(r"\REGISTRY\MACHINE\SOFTWARE"), 0).unwrap();
+        let open = crate::registry::OpenKey::new(key, 0);
+        let bytes = |text: &str| text.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+        for kind in [REG_SZ, REG_EXPAND_SZ] {
+            let real = ANSWERS[1].lines().find_map(|l| l.strip_prefix(&format!("Wow/write_machine_0_0_{kind}\t0 ")));
+            assert_eq!(open.reworded(kind, &bytes(words[0])), real.map(bytes), "{kind}");
+        }
+        assert_eq!([3, 7].map(|kind| open.reworded(kind, &bytes(words[0]))), [None, None]);
         for (place, path) in [
             ("machine", r"\REGISTRY\MACHINE\SOFTWARE\Wow6432Node\KeainieProbe"),
             ("user", r"\REGISTRY\USER\S-1\SOFTWARE\KeainieProbe"),
