@@ -1,0 +1,108 @@
+mono_dwrite_0_0	drawn=1 analyzed=1
+mono_dwrite_0_1	drawn=1 analyzed=1
+mono_dwrite_0_2	drawn=1 analyzed=1
+mono_dwrite_0_3	drawn=1 analyzed=1
+mono_dwrite_0_4	drawn=1 analyzed=1
+mono_dwrite_0_5	drawn=1 analyzed=1
+mono_dwrite_0_6	drawn=1 analyzed=1
+mono_dwrite_0_7	drawn=1 analyzed=1
+mono_dwrite_0_8	drawn=1 analyzed=1
+mono_dwrite_0_9	drawn=1 analyzed=1
+mono_dwrite_0_10	drawn=1 analyzed=1
+mono_dwrite_0_11	drawn=1 analyzed=1
+mono_dwrite_0_12	drawn=1 analyzed=1
+mono_dwrite_0_13	drawn=1 analyzed=1
+mono_dwrite_0_14	drawn=1 analyzed=1
+mono_dwrite_0_15	drawn=1 analyzed=1
+mono_dwrite_0_16	drawn=1 analyzed=1
+mono_dwrite_1_0	drawn=1 analyzed=1
+mono_dwrite_1_1	drawn=1 analyzed=1
+mono_dwrite_1_2	drawn=1 analyzed=1
+mono_dwrite_1_3	drawn=1 analyzed=1
+mono_dwrite_1_4	drawn=1 analyzed=1
+mono_dwrite_1_5	drawn=1 analyzed=1
+mono_dwrite_1_6	drawn=1 analyzed=1
+mono_dwrite_1_7	drawn=1 analyzed=1
+mono_dwrite_1_8	drawn=1 analyzed=1
+mono_dwrite_1_9	drawn=1 analyzed=1
+mono_dwrite_1_10	drawn=1 analyzed=1
+mono_dwrite_1_11	drawn=1 analyzed=1
+mono_dwrite_1_12	drawn=1 analyzed=1
+mono_dwrite_1_13	drawn=1 analyzed=1
+mono_dwrite_1_14	drawn=1 analyzed=1
+mono_dwrite_1_15	drawn=1 analyzed=1
+mono_dwrite_1_16	drawn=1 analyzed=1
+mono_wide_0	gdi=1 indices=1 dwrite=1
+mono_wide_1	gdi=1 indices=1 dwrite=1
+mono_wide_2	gdi=1 indices=1 dwrite=1
+mono_wide_3	gdi=1 indices=1 dwrite=1
+mono_wide_4	gdi=1 indices=1 dwrite=1
+mono_wide_5	gdi=1 indices=1 dwrite=1
+mono_turned_0_0	flat=1 leaning=1 world=1
+mono_turned_0_1	flat=1 leaning=1 world=1
+mono_turned_0_2	flat=1 leaning=1 world=1
+mono_turned_0_3	flat=1 leaning=1 world=1
+mono_turned_0_4	flat=1 leaning=1 world=1
+mono_turned_0_5	flat=1 leaning=1 world=1
+mono_turned_0_6	flat=1 leaning=1 world=1
+mono_turned_0_7	flat=1 leaning=1 world=1
+mono_turned_0_8	flat=1 leaning=1 world=1
+mono_turned_0_9	flat=1 leaning=1 world=1
+mono_turned_0_10	flat=1 leaning=1 world=1
+mono_turned_0_11	flat=1 leaning=1 world=1
+mono_turned_0_12	flat=1 leaning=1 world=1
+mono_turned_0_13	flat=1 leaning=1 world=1
+mono_turned_0_14	flat=1 leaning=1 world=1
+mono_turned_0_15	flat=1 leaning=1 world=1
+mono_turned_0_16	flat=1 leaning=1 world=1
+mono_turned_1_0	flat=1 leaning=1 world=1
+mono_path_0	1
+mono_outline_0	gray=1 native=1 box=1 abc=1
+mono_turned_1_1	flat=1 leaning=1 world=1
+mono_path_1	1
+mono_outline_1	gray=1 native=1 box=1 abc=1
+mono_turned_1_2	flat=1 leaning=1 world=1
+mono_path_2	1
+mono_outline_2	gray=1 native=1 box=1 abc=1
+mono_turned_1_3	flat=1 leaning=1 world=1
+mono_path_3	1
+mono_outline_3	gray=1 native=1 box=1 abc=1
+mono_turned_1_4	flat=1 leaning=1 world=1
+mono_path_4	1
+mono_outline_4	gray=1 native=1 box=1 abc=1
+mono_turned_1_5	flat=1 leaning=1 world=1
+mono_path_5	1
+mono_outline_5	gray=1 native=1 box=1 abc=1
+mono_turned_1_6	flat=1 leaning=1 world=1
+mono_path_6	1
+mono_outline_6	gray=1 native=1 box=1 abc=1
+mono_turned_1_7	flat=1 leaning=1 world=1
+mono_path_7	1
+mono_outline_7	gray=1 native=1 box=1 abc=1
+mono_turned_1_8	flat=1 leaning=1 world=1
+mono_path_8	1
+mono_outline_8	gray=1 native=1 box=1 abc=1
+mono_turned_1_9	flat=1 leaning=1 world=1
+mono_path_9	1
+mono_outline_9	gray=1 native=1 box=1 abc=1
+mono_turned_1_10	flat=1 leaning=1 world=1
+mono_path_10	1
+mono_outline_10	gray=1 native=1 box=1 abc=1
+mono_turned_1_11	flat=1 leaning=1 world=1
+mono_path_11	1
+mono_outline_11	gray=1 native=1 box=1 abc=1
+mono_turned_1_12	flat=1 leaning=1 world=1
+mono_path_12	1
+mono_outline_12	gray=1 native=1 box=1 abc=1
+mono_turned_1_13	flat=1 leaning=1 world=1
+mono_path_13	1
+mono_outline_13	gray=1 native=1 box=1 abc=1
+mono_turned_1_14	flat=1 leaning=1 world=1
+mono_path_14	1
+mono_turned_1_15	flat=1 leaning=1 world=1
+mono_path_15	1
+mono_turned_1_16	flat=1 leaning=1 world=1
+mono_path_16	1
+mono_turned_2_2	flat=1 leaning=1 world=1
+mono_turned_2_14	flat=1 leaning=1 world=1
+mono_file	sized=1 got=12 tail=4 past=ffffffff quick=1
