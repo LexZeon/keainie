@@ -10,7 +10,7 @@ Events/tree	 create: o:8000:0:0 k:8000:0:0 f:8000:0:0 move: k:800b:0:0 hide: - s
 Events/loop_menu	 popup: t:8:0:0 t:4:0:0 D:8004:-4:0 t:9:0:0 t:5:0:0
 Events/loop_move	 move: t:a:0:0 t:19:0:10 t:8:0:0 t:9:0:0 t:800b:0:0 t:b:0:0
 Events/loop_dialog	 dialog: 0:8005:-4:0 t:800a:0:0 o:8000:0:0 o:3:0:0 o:8005:-4:0 o:8002:0:0 t:800a:0:0 o:8003:0:0 t:3:0:0 t:8005:-4:0 o:11:0:0 o:8001:0:0
-Events/when	 after: - send: <sent> status=500050 wait=0 - peek=1: - next=1,406: - badpeek=0: - sleep: - keys=0: - get=1,113: t:800c:0:0 t:800c:0:0 time=1 same=1
+Events/when	 after: - send: <sent> status=400040 wait=0 - peek=1: - next=1,406: - badpeek=0: - sleep: - keys=0: - get=1,113: t:800c:0:0 t:800c:0:0 time=1 same=1
 Events/threads	 bythread: t:800c:0:0 own: t:800c:-4:9 there=0,6 still: t:800c:0:0 both=2 last=1 left=1,1 gone=1,0,6
 Events/errors	 order=0,1426 noproc=0,1427 nomodule=0,1428 nomodule_own=0,1428 incontext=1,0 flags=0,1004 flags8=1,777 skip=1,777 thread=0,1444 process=1,777 mismatch=1,777 both=1,777 zero=1,777 huge=1,777 unhook=0,6,0,6 notify=777,777,777 there=0,777
 Events/incontext	hook=1 at_once: t:800c:0:0 thread: t:800c:0:0 un=1
