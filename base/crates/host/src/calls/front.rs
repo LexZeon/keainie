@@ -18,11 +18,13 @@ use std::sync::PoisonError;
 
 /// 给那边的线程放一件换前台的事：不是真有的系统调用，程序按号叫不到
 pub(crate) const NAME: &str = "KeainieFrontEvent";
-/// 哪一件：[`COMES`]、[`GOES`] 的后面是那边的窗口、另一条线程；[`TYPED`] 的是消息、wParam、lParam、哪个键
+/// 哪一件：[`COMES`]、[`GOES`] 的后面是那边的窗口、另一条线程，[`STAYS`] 的只有窗口；[`TYPED`] 的是消息、wParam、lParam、哪个键
 pub(super) const SHAPE: &[Kind] = &[Kind::Value; 5];
 const GOES: u64 = 0;
 const COMES: u64 = 1;
 const TYPED: u64 = 2;
+/// 要换给那边的窗口没换成：在它自己的线程里激活，前台不动
+const STAYS: u64 = 3;
 
 fn parcel(values: [u64; 5]) -> Parcel {
     Parcel { arguments: values.map(Argument::Value).to_vec(), ..Parcel::default() }
@@ -142,6 +144,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let (comes, hwnd, other) = (a.get(0) == COMES, a.get(1) as u32, a.get(2));
         let Some(thread) = self.windows.with(hwnd.into(), |w| w.thread) else { return Status(0) };
+        if a.get(0) == STAYS {
+            self.push_event(thread, Event::Activate { hwnd, from: 0 });
+            return Status(1);
+        }
         // 前台到这个程序来、离开这个程序（[`Calls::change_front`]）
         self.settle_front(comes);
         self.show_active();
@@ -181,7 +187,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 前台锁着没有（LockSetForegroundWindow）。锁着它的进程没了的放开（two/fore.c 的 `lock1`）
-    fn front_locked(&self) -> bool {
+    pub(super) fn front_locked(&self) -> bool {
         let desk = self.input.desk();
         let holder = desk.locked_by();
         let there = holder == base_nt::process::this_id()
@@ -190,6 +196,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             desk.unlock_for(holder);
         }
         holder != 0 && there
+    }
+
+    /// 前台在别的进程里、它锁着：这边的窗口不管谁叫它激活（自己、前台那个进程替它显示、提到上面），都只在自己线程里激活
+    /// （two/fore.c 的 `lock3`、`lock4`）
+    pub(super) fn front_kept(&self) -> bool {
+        self.input.desk().locked() && matches!(self.front_window(), Some((_, _, Some(_)))) && self.front_locked()
     }
 
     /// 用户按了一下键、鼠标键（SendInput 发的也算），给窗口 `target`（没有的是 0）：谁能到前台来跟着变（[`base_nt::desk::Desk::pressed`]）
@@ -208,8 +220,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         refused == hwnd && Self::now().saturating_sub(since) >= WHILE
     }
 
-    /// 不许换前台的 SetForegroundWindow：只在自己线程里激活，答 FALSE（`allow` 的 `front p1`、`right5`）
+    /// 不许换前台的 SetForegroundWindow：只在自己线程里激活，答 FALSE（`allow` 的 `front p1`、`right5`）；别的进程的窗口也是，
+    /// 在它那条线程里（`lock2` 的 `front c1`）
     pub(super) fn refused_front(&self, top: u32) -> Status {
+        if let Some((process, elsewhere)) = self.home_of(top).zip(self.elsewhere.get()) {
+            let _ = elsewhere.run_in(process, NAME, &parcel([STAYS, top.into(), 0, 0, 0]), false);
+            return Status(0);
+        }
         if self.windows.with(top.into(), |w| w.thread) == Some(Self::thread_id())
             && self.input.of(Self::thread_id()).active != top
             && self.activate_asked(top, 0, WA_ACTIVE, false)
@@ -269,6 +286,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         let Some(top) = self.windows.desktop_children(None).into_iter().find(usable) else { return };
         let Some(thread) = self.windows.with(top.into(), |w| w.thread) else { return };
+        // 用户自己换的，锁着的放开（文档「LockSetForegroundWindow」的 Remarks）
+        self.input.desk().unlock();
         let from = self.move_front(top, thread);
         self.push_event(thread, Event::Activate { hwnd: top, from });
     }

@@ -6906,7 +6906,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `thread` 激活自己的窗口到不了前台：前台不在它这边，到前台来的那一回也用掉了
     fn held_back(&self, thread: u64) -> bool {
         match self.front_window() {
-            Some((_, _, Some(_))) => !self.input.may_return(),
+            Some((_, _, Some(_))) => !self.input.may_return() || self.front_locked(),
             _ => !self.in_front(thread) && !self.input.may_come_front(thread),
         }
     }
@@ -8157,11 +8157,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 激活一个窗口（ShowWindow、SetWindowPos 不带 SWP_NOACTIVATE 时，SetActiveWindow、SetFocus）：前台在这条线程这边的、这条线程
     /// 还能到前台来一回的（[`base_nt::attach::Input::may_come_front`]，真 Windows 2025 的 `Window/out_first_make`）、前台那条线程请的
     /// （`Window/seam_front_*`）换前台（[`Calls::set_foreground`]）；别的只换这条线程的活动窗口，不抢前台（`Window/out_back_*`、
-    /// `out_first_used`）。WH_CBT 不让的、换到一半窗口没了的答 false
+    /// `out_first_used`）；前台那个进程锁着的谁请的都一样（[`Calls::front_kept`]）。WH_CBT 不让的、换到一半窗口没了的答 false
     fn activate(&self, hwnd: u32, asker: Asker) -> bool {
         use base_nt::window::WA_ACTIVE;
         let me = Self::thread_id();
         match asker {
+            _ if self.front_kept() => self.activate_asked(hwnd, 0, WA_ACTIVE, false),
             Asker::Front { leaves: true } => {
                 let from = self.move_front(hwnd, me);
                 self.push_event(me, base_nt::queue::Event::Activate { hwnd, from });
@@ -8186,7 +8187,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn come_front(&self, hwnd: u32) {
         use base_nt::window::WA_ACTIVE;
         let me = Self::thread_id();
-        if self.cbt_activate(hwnd, WA_ACTIVE) {
+        if self.front_kept() {
+            self.activate_asked(hwnd, 0, WA_ACTIVE, false);
+        } else if self.cbt_activate(hwnd, WA_ACTIVE) {
             let from = self.move_front(hwnd, me);
             let active = self.input.of(me).active == hwnd;
             self.activate_here(hwnd, if active { from } else { 0 }, WA_ACTIVE, false);
@@ -8736,7 +8739,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if abroad && self.input.foreground() == top {
             return Status(1);
         }
-        if !self.may_take_front() {
+        // 自己锁着的，自己的窗口之间照样换，换不到别的进程去（`lock2`）
+        if !self.may_take_front() || abroad && self.front_locked() {
             return self.refused_front(top);
         }
         // 不在能显示的桌面上的当不成前台，答 FALSE（desksd.c 的 `show_there`）；换到一半没了的还在不在桌面上看不出来，先问好
