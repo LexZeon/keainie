@@ -1,0 +1,184 @@
+From: Keainie contributors
+Subject: [PATCH] user32: Make room for the text when converting between ANSI and Unicode procedures.
+
+An ANSI program that puts its own procedure in front of a control makes every
+message change character set on the way down and back. Four things went wrong:
+
+LB_GETTEXT and CB_GETLBTEXT went through a buffer of 512 characters on the stack
+whose size the callee does not know: an item of 1024 bytes or more wrote over the
+stack, and one of 768 or more came back cut short. Windows asks for the length
+first; do the same, in both directions, and take a buffer of that size.
+
+WM_GETTEXT told an ANSI procedure that it had room for as many bytes as the caller
+has room for characters, so forty Chinese characters came back as thirty-one.
+Windows tells it twice as many; the buffer already was that large.
+
+WM_GETTEXTLENGTH, LB_GETTEXTLEN and CB_GETLBTEXTLEN sent to an ANSI procedure
+answered in bytes. Windows fetches the text and counts the characters.
+
+A typed character was converted in the code page of the keyboard layout. The only
+layout there is so far is the American one, so Russian, Greek, Polish or Chinese
+became question marks. Take the code page of the system then. EM_SETPASSWORDCHAR
+sent to an ANSI procedure now carries both bytes, in the order the way back takes.
+
+tools/nt-answers/ansitext.c (Long, Wrap), ansinote.c (Get, Lie, Item) and langtype.c,
+asked on Windows Server 2025 as a 64-bit and as a 32-bit program.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/user32/winproc.c
++++ b/dlls/user32/winproc.c
+@@ -332,16 +332,27 @@
+     case CB_GETLBTEXT:
+         if (lParam && WINPROC_TestLBForStr( hwnd, msg ))
+         {
+-            WCHAR buffer[512];  /* FIXME: fixed sized buffer */
++            WCHAR *ptr, buffer[512];
++            LRESULT count;
+ 
+-            ret = callback( hwnd, msg, wParam, (LPARAM)buffer, result, arg );
++            /* ask how long the item is first, as Windows does */
++            ret = callback( hwnd, msg == LB_GETTEXT ? LB_GETTEXTLEN : CB_GETLBTEXTLEN, wParam, 0, &count, arg );
++            *result = count;
++            if (count < 0) break;
++            *result = LB_ERR;
++            if (count >= 0x40000000) break;
++            count = max( count, ARRAY_SIZE(buffer) - 1 );  /* a program may say too little */
++            if (!(ptr = get_buffer( buffer, sizeof(buffer), (count + 1) * sizeof(WCHAR) ))) break;
++            ptr[0] = 0;
++            ret = callback( hwnd, msg, wParam, (LPARAM)ptr, result, arg );
+             if (*result >= 0)
+             {
+                 DWORD len;
+-                RtlUnicodeToMultiByteN( (LPSTR)lParam, 512 * 3, &len,
+-                                        buffer, (lstrlenW(buffer) + 1) * sizeof(WCHAR) );
++                RtlUnicodeToMultiByteN( (LPSTR)lParam, (count + 1) * 3, &len,
++                                        ptr, (lstrlenW(ptr) + 1) * sizeof(WCHAR) );
+                 *result = len - 1;
+             }
++            free_buffer( buffer, ptr );
+         }
+         else ret = callback( hwnd, msg, wParam, lParam, result, arg );
+         break;
+@@ -408,7 +419,7 @@
+                 callback( hwnd, msgGetText, wp, (LPARAM)ptr, &tmp, arg );
+             else
+                 tmp = SendMessageW( hwnd, msgGetText, wp, (LPARAM)ptr );
+-            RtlUnicodeToMultiByteSize( &len, ptr, tmp * sizeof(WCHAR) );
++            RtlUnicodeToMultiByteSize( &len, ptr, (tmp < 0 ? 0 : min( tmp, len )) * sizeof(WCHAR) );
+             *result = len;
+             free_buffer( buffer, ptr );
+         }
+@@ -509,7 +520,8 @@
+             DWORD len = wParam * 2;
+ 
+             if (!(ptr = get_buffer( buffer, sizeof(buffer), len ))) break;
+-            ret = callback( hwnd, msg, wParam, (LPARAM)ptr, result, arg );
++            /* a character may take two bytes */
++            ret = callback( hwnd, msg, len, (LPARAM)ptr, result, arg );
+             if (len)
+             {
+                 if (*result)
+@@ -519,6 +531,30 @@
+                 }
+                 ((LPWSTR)lParam)[*result] = 0;
+             }
++            free_buffer( buffer, ptr );
++        }
++        break;
++
++    case WM_GETTEXTLENGTH:
++    case CB_GETLBTEXTLEN:
++    case LB_GETTEXTLEN:
++        ret = callback( hwnd, msg, wParam, lParam, result, arg );
++        if (*result > 0 && *result < 0x40000000 && (msg == WM_GETTEXTLENGTH || WINPROC_TestLBForStr( hwnd, msg )))
++        {
++            /* the answer is in bytes, look at the text to count characters */
++            char *ptr, buffer[512];
++            DWORD len = *result + 1;
++            LRESULT count = 0;
++            UINT get = msg == WM_GETTEXTLENGTH ? WM_GETTEXT : msg == LB_GETTEXTLEN ? LB_GETTEXT : CB_GETLBTEXT;
++            WPARAM wp = msg == WM_GETTEXTLENGTH ? len : wParam;
++
++            if (!(ptr = get_buffer( buffer, sizeof(buffer), len ))) break;
++            if (callback == call_window_proc)
++                callback( hwnd, get, wp, (LPARAM)ptr, &count, arg );
++            else
++                count = SendMessageA( hwnd, get, wp, (LPARAM)ptr );
++            RtlMultiByteToUnicodeSize( &len, ptr, count < 0 ? 0 : min( count, len ));
++            *result = len / sizeof(WCHAR);
+             free_buffer( buffer, ptr );
+         }
+         break;
+@@ -604,15 +640,26 @@
+     case CB_GETLBTEXT:
+         if (lParam && WINPROC_TestLBForStr( hwnd, msg ))
+         {
+-            char buffer[512];  /* FIXME: fixed sized buffer */
++            char *ptr, buffer[512];
++            LRESULT count;
+ 
+-            ret = callback( hwnd, msg, wParam, (LPARAM)buffer, result, arg );
++            /* ask how long the item is first, as Windows does */
++            ret = callback( hwnd, msg == LB_GETTEXT ? LB_GETTEXTLEN : CB_GETLBTEXTLEN, wParam, 0, &count, arg );
++            *result = count;
++            if (count < 0) break;
++            *result = LB_ERR;
++            if (count >= 0x40000000) break;
++            count = max( count, ARRAY_SIZE(buffer) - 1 );  /* a program may say too little */
++            if (!(ptr = get_buffer( buffer, sizeof(buffer), count + 1 ))) break;
++            ptr[0] = 0;
++            ret = callback( hwnd, msg, wParam, (LPARAM)ptr, result, arg );
+             if (*result >= 0)
+             {
+                 DWORD len;
+-                RtlMultiByteToUnicodeN( (LPWSTR)lParam, 512 * 3, &len, buffer, strlen(buffer) + 1 );
++                RtlMultiByteToUnicodeN( (LPWSTR)lParam, (count + 1) * sizeof(WCHAR), &len, ptr, strlen(ptr) + 1 );
+                 *result = len / sizeof(WCHAR) - 1;
+             }
++            free_buffer( buffer, ptr );
+         }
+         else ret = callback( hwnd, msg, wParam, lParam, result, arg );
+         break;
+@@ -673,10 +720,19 @@
+     case WM_DEADCHAR:
+     case WM_SYSCHAR:
+     case WM_SYSDEADCHAR:
+-    case EM_SETPASSWORDCHAR:
+         ret = callback( hwnd, msg, map_wparam_char_WtoA(wParam,1), lParam, result, arg );
+         break;
+ 
++    case EM_SETPASSWORDCHAR:
++        {
++            /* the first byte is the low one, as map_wparam_AtoW() takes it */
++            WCHAR wch = wParam;
++            BYTE ch[2] = { 0 };
++            WideCharToMultiByte( get_input_codepage(), 0, &wch, 1, (LPSTR)ch, 2, NULL, NULL );
++            ret = callback( hwnd, msg, MAKEWORD( ch[0], ch[1] ), lParam, result, arg );
++        }
++        break;
++
+     case WM_IME_CHAR:
+         ret = callback( hwnd, msg, map_wparam_char_WtoA(wParam,2), lParam, result, arg );
+         break;
+--- a/dlls/user32/message.c
++++ b/dlls/user32/message.c
+@@ -81,6 +81,10 @@
+     int ret;
+     HKL hkl = NtUserGetKeyboardLayout( 0 );
+ 
++    /* The only layout there is so far is the American one, whatever the language
++     * of the system; what is typed comes from the Mac and is in that language. */
++    if (HandleToULong( hkl ) == 0x04090409 && (cp = GetACP()) != CP_UTF8) return cp;
++
+     ret = GetLocaleInfoW( LOWORD(hkl), LOCALE_IDEFAULTANSICODEPAGE | LOCALE_RETURN_NUMBER,
+                           (WCHAR *)&cp, sizeof(cp) / sizeof(WCHAR) );
+     if (!ret) cp = CP_ACP;
+@@ -160,6 +164,7 @@
+         cp = get_input_codepage();
+         ch[0] = LOBYTE(*wparam);
+         ch[1] = HIBYTE(*wparam);
++        if (!ch[1] && IsDBCSLeadByte( ch[0] )) cp = 1252;  /* half a character, as before: 0x95 is a password bullet */
+         MultiByteToWideChar( cp, 0, ch, 2, wch, 2 );
+         *wparam = MAKEWPARAM(wch[0], wch[1]);
+         break;
