@@ -311,4 +311,5 @@ CrossOver 或者公开的 Windows 实测数字（写明出处）。
   PuTTY 0.85 的 MSI（64 位和 32 位都装得上，装完 `plink -V` 不用写全路径就能用；64 位的卸干净，32 位的卸载没在最后一版上重试）；
   Ditto 3.25.113.0（Inno Setup，装和卸，没开它本身）。
 - 另有自己做的 NSIS、MSI、自解压三份，和真 Windows 2025 装完的样子逐行比（文件、快捷方式、登记项、环境变量）。脚本 `tools/milestones/M10-install.sh`，42 / 42。
+- 同一轮试的两个 32 位小游戏：Neverball（OpenGL，捡到五个金币），Woof 加 Freedoom 的地图（SDL2 走 D3D9），画面都对。
 - 知道不一样的：换新版时旧版卸不掉，照文档该停，现在接着装；`/qb+` 装完那个框没有；MSI 登记的大小略有出入。
