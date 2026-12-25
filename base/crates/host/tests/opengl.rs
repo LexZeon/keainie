@@ -117,14 +117,11 @@ impl Painter {
     fn again(hwnd: u32, size: (u32, u32), format: i32) -> Self {
         let mut painter = Self { hwnd, context: Box::new([0; 16]) };
         assert_eq!(painter.set_format(format), 1);
-        // 安全：参数照 `struct opengl_funcs` 的 p_wgl_context_reset、p_wglMakeCurrent
+        assert_eq!(painter.reset(hwnd, None, &[0]), 1);
+        assert_eq!(painter.make_current(hwnd), 1);
+        painter.bind_default();
+        // 安全：上下文是当前的
         unsafe {
-            let reset: extern "C" fn(*mut u64, u64, *mut u64, *const i32) -> i32 = std::mem::transmute(entry(0));
-            let context = painter.context.as_mut_ptr();
-            assert_eq!(reset(context, hwnd.into(), std::ptr::null_mut(), std::ptr::null()), 1);
-            let current: extern "C" fn(u64, *mut u64) -> i32 = std::mem::transmute(entry(7));
-            assert_eq!(current(hwnd.into(), context), 1);
-            painter.bind_default();
             glViewport(0, 0, size.0 as i32, size.1 as i32);
         }
         painter
@@ -193,11 +190,16 @@ impl Painter {
         let current: extern "C" fn(u64, *mut u64) -> i32 = unsafe { std::mem::transmute(entry(7)) };
         current(hwnd.into(), self.context.as_mut_ptr())
     }
-    /// wglDeleteContext：hdc 是 0 的 reset
-    fn delete(&mut self) {
-        // 安全：p_wgl_context_reset
+    /// p_wgl_context_reset：建（已经有的重建）、`hwnd` 是 0 的拆。`attributes` 以 0 结尾
+    fn reset(&mut self, hwnd: u32, share: Option<&mut Painter>, attributes: &[i32]) -> i32 {
+        // 安全：参数照 `struct opengl_funcs`
         let reset: extern "C" fn(*mut u64, u64, *mut u64, *const i32) -> i32 = unsafe { std::mem::transmute(entry(0)) };
-        assert_eq!(reset(self.context.as_mut_ptr(), 0, std::ptr::null_mut(), std::ptr::null()), 1);
+        let share = share.map_or(std::ptr::null_mut(), |other| other.context.as_mut_ptr());
+        reset(self.context.as_mut_ptr(), hwnd.into(), share, attributes.as_ptr())
+    }
+    /// wglDeleteContext
+    fn delete(&mut self) {
+        assert_eq!(self.reset(0, None, &[0]), 1);
     }
     /// wglMakeCurrent(0, 0)
     fn release(&self) {
@@ -486,6 +488,42 @@ fn two_contexts_take_turns_on_one_window() {
     show(&mut first, 0x00_ff_ff);
     second.delete();
     show(&mut first, 0xff_ff_00);
+}
+
+/// wglShareLists 以后 opengl32.so 下一次用上下文时重建它，带上要共用的那个。共用不了的（2.1 的和核心版的，苹果不让）照实答失败，
+/// 原来的留着接着用：不能拆了再说建不成。没有 CGL 上下文的不许当成当前的
+#[test]
+fn a_context_that_cannot_share_stays_usable() {
+    let Some(_one) = turn() else { return };
+    // WGL_CONTEXT_MAJOR_VERSION_ARB、MINOR、PROFILE_MASK（核心版）
+    const CORE: [i32; 7] = [0x2091, 4, 0x2092, 1, 0x9126, 1, 0];
+    let mut old = Painter::new(0x10e, (16, 16), 1);
+    old.release();
+    let mut core = Painter::again(0x10e, (16, 16), 1);
+    core.release();
+    let last_error = || ERROR.swap(0, Ordering::Relaxed);
+    assert_eq!(core.reset(0x10e, None, &CORE), 1);
+    last_error();
+    assert_eq!(core.reset(0x10e, Some(&mut old), &CORE), 0);
+    assert_ne!(last_error(), 0);
+    assert_eq!(core.make_current(0x10e), 1);
+    // 安全：上下文是当前的
+    unsafe {
+        core.bind_default();
+        clear(0x20_40_60);
+        assert_eq!(glGetError(), 0);
+    }
+    core.swap();
+    core.shows((16, 16, &[(0x20_40_60, 256)]), &[]);
+    // 共用得了的重建成功，还当着当前的也换得过去
+    old.release();
+    assert_eq!(core.reset(0x10e, None, &CORE), 1);
+    let mut nothing = [0u64; 16];
+    nothing[2] = 1;
+    // 安全：p_wglMakeCurrent
+    let current: extern "C" fn(u64, *mut u64) -> i32 = unsafe { std::mem::transmute(entry(7)) };
+    last_error();
+    assert_eq!((current(0x10e, nothing.as_mut_ptr()), last_error()), (0, 6));
 }
 
 /// 显卡是哪家的、显存多少照 Metal 说的答，没做的几样答「问不到」（WGL_WINE_query_renderer）

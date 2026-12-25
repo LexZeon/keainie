@@ -607,7 +607,31 @@ unsafe fn drawable(hwnd: u32, number: i32, cgl: Cgl) -> Option<*mut Drawable> {
 
 // ---------------------------------------------------------------- 给 opengl32.so 的函数
 
-/// 建（`hdc` 不是 0）、重建、拆（`hdc` 是 0）上下文
+/// 拆掉 CGL 上下文和它名下的帧缓冲，`context` 里不再有它
+///
+/// 安全：没有别的线程正用着它
+unsafe fn take_apart(context: &mut Context) {
+    let cgl = std::mem::replace(&mut context.private, std::ptr::null_mut());
+    (context.draw, context.read) = (std::ptr::null_mut(), std::ptr::null_mut());
+    if cgl.is_null() {
+        return;
+    }
+    let own: Vec<usize> = {
+        let mut state = state();
+        let keys: Vec<_> = state.drawables.keys().filter(|(_, c)| *c == cgl as usize).copied().collect();
+        keys.iter().filter_map(|key| state.drawables.remove(key)).collect()
+    };
+    let before = CGLGetCurrentContext();
+    CGLSetCurrentContext(cgl);
+    for at in own {
+        Box::from_raw(at as *mut Drawable).delete();
+    }
+    CGLSetCurrentContext(if before == cgl { std::ptr::null_mut() } else { before });
+    CGLDestroyContext(cgl);
+}
+
+/// 建（`hdc` 不是 0）、重建、拆（`hdc` 是 0）上下文。重建的先建好新的才拆旧的：wglShareLists 以后 opengl32.so 拿它把上下文
+/// 换成共用的，共用不了时不看答案接着用，旧的得还在
 unsafe extern "C" fn context_reset(
     context: *mut Context,
     hdc: u64,
@@ -615,23 +639,8 @@ unsafe extern "C" fn context_reset(
     attributes: *const i32,
 ) -> i32 {
     let context = &mut *context;
-    if !context.private.is_null() {
-        let cgl = std::mem::replace(&mut context.private, std::ptr::null_mut());
-        let own: Vec<usize> = {
-            let mut state = state();
-            let keys: Vec<_> = state.drawables.keys().filter(|(_, c)| *c == cgl as usize).copied().collect();
-            keys.iter().filter_map(|key| state.drawables.remove(key)).collect()
-        };
-        let before = CGLGetCurrentContext();
-        CGLSetCurrentContext(cgl);
-        for at in own {
-            Box::from_raw(at as *mut Drawable).delete();
-        }
-        CGLSetCurrentContext(if before == cgl { std::ptr::null_mut() } else { before });
-        CGLDestroyContext(cgl);
-        (context.draw, context.read) = (std::ptr::null_mut(), std::ptr::null_mut());
-    }
     if hdc == 0 {
+        take_apart(context);
         return 1;
     }
     let Some((_, number)) = target(hdc) else { return 0 };
@@ -656,9 +665,12 @@ unsafe extern "C" fn context_reset(
         CGLDestroyPixelFormat(format);
     }
     if cgl.is_null() {
-        eprintln!("底座的 OpenGL：建不了 {profile:?} 的上下文：CGL 错误 {status}");
+        // 共用不了的每回用到上下文都要再试一遍，只说一次
+        static TOLD: std::sync::Once = std::sync::Once::new();
+        TOLD.call_once(|| eprintln!("底座的 OpenGL：建不了 {profile:?} 的上下文：CGL 错误 {status}"));
         return fail(ERROR_INVALID_VERSION_ARB);
     }
+    take_apart(context);
     context.private = cgl;
     context.format = number;
     1
@@ -686,6 +698,9 @@ unsafe extern "C" fn make_context_current(draw: u64, read: u64, context: *mut Co
             CURRENT.set(std::ptr::null_mut());
         }
         return 1;
+    }
+    if (*context).private.is_null() {
+        return fail(ERROR_INVALID_HANDLE);
     }
     let Some((hwnd, number)) = target(draw) else { return 0 };
     if number != (*context).format {
