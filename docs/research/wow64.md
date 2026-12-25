@@ -1,6 +1,7 @@
 # 32 位 Windows 程序怎么在底座上跑起来（WOW64 探路）
 
-- 状态：探路（2026-12-24，M2 Max，macOS 27.2，运行时 m8）。最小的控制台程序到 Notepad++ 都跑得起来，NSIS 安装包走到许可页。
+- 状态：探路成了，照定型的标准搬进 main（2026-12-24，v5-99，[ADR 0319](../adr/0319-32-bit-programs.md)）。最小的控制台程序到 Notepad++ 都跑得起来，
+  NSIS 安装包走到许可页。下面是探路时记的，后来改了的写在「搬进来以后」。
 - 为什么做：绝大多数安装包（NSIS、Inno Setup、Python 和 Firefox 的）、Steam、很多老程序都是 32 位的，底座以前一个都开不了。
 - 做法：借来的 64 位 ntdll.dll、wow64.dll、wow64cpu.dll、wow64win.dll 照旧用，底座只补它们要问的东西。
   **没有写 32 位的系统调用表**：32 位的系统调用由 wow64.dll 换成 64 位的再来，底座看到的都是 64 位调用。
@@ -66,26 +67,28 @@ KUSER_SHARED_DATA 还在 `0x7ffe0000`，两边共用一份，不用另做。
   那个地址 32 位代码够不着，也已经不在了。要底座自己调，把结构内容接在参数后面带去。Notepad++ 的标签没有字就是因为这个。
 - 并行程序集（comctl32 6.0）32 位的要另摆一份 x86 的，不然窗口建到一半抛异常。
 
-## 还差什么
+## 搬进来以后（v5-99）
 
-照「挡着安装包」的先后排：
+探路时列的几样：
 
-1. **登记项不留到下一次开程序。** 写进 `HKLM\Software` 的，所有进程退出以后就没了。64 位程序、探路以前的版本也一样，
-   不是 32 位的事。但安装包写的卸载信息、文件关联、程序自己的安装位置都靠它，没有它「装得上」不成立。
-2. **32 位登记项的转向没做。** 32 位程序写 `HKLM\Software` 该落在 `Software\WOW6432Node`（微软文档「Registry Redirector」），
-   现在和 64 位的混在一份里；读 `ProgramFilesDir` 答的是 `C:\Program Files`，该是 `C:\Program Files (x86)`，安装包会装错文件夹。
-   借来的 32 位 kernelbase 只把 `KEY_WOW64_32KEY`、`KEY_WOW64_64KEY` 原样递过来，**转向要底座做**。
-   当心：现在 32 位的 COM 能用，正是因为它看的是 64 位那一份。只做转向、不种 32 位那份类登记，COM 会全坏，两样要一起进。
-3. 整卷还错 120 道，35 道 64 位也错，**85 道只有 32 位错**：NtQueryInformationProcess 19、NtSetInformationFile 16、
-   NtQueryAttributesFile 8、NtQueryObject 6、NtQueryInformationThread 6。看过的几道多是长度给错时答什么、写不写「要多大」，
-   很可能错在 wow64.dll 换参数那一层，没有逐道查实。
-4. 要给运行时打补丁的三处，现在是底座绕着走：
-   - 32 位 ntdll 开线程时先清零栈顶往下 0xf000 字节，64 KB 的小栈会踩穿（底座把 32 位栈垫到至少 128 KB）；
-   - `NtFlushVirtualMemory` 的状态块没换，原样递 32 位的地址：已修（补丁 0007 连 wow64 一起改，底座不再绕）；
-   - `GlobalGetAtomNameW` 拿没对齐的缓冲来问（底座在 32 位进程里不核对对齐，真 Windows 是核对的）。
-5. 没做、会出声的：`NtSetInformationProcess` 第 9 类（安装包开门时问一次，不挡路）、`SetIMECompositionRect`。
-6. 没试的：Inno Setup 和 MSI 的安装包、32 位的 D3D 和声音、Steam、`/LARGEADDRESSAWARE` 的程序用满 4 GB、
-   长时间开关大量线程。
+1. 登记项留到下一次：做了（v5-98，ADR 0318）。
+2. 32 位那一边的登记项、COM 类登记、`Program Files (x86)`：一起做了。题 `wowreg.c`、`wowmark.c`、`reglink.c`，两种位数都问过真 Windows；
+   知道还不一样的：`HKEY_CLASSES_ROOT` 没有把用户那份盖上来，句柄上的记号（`NtQueryKey` 第 7 类）不答。
+3. 64 位的小题整份用 32 位再问了一遍真 Windows（`tools/nt-answers/small32/`，54 份），再和底座比。抓到的：
+   - 窗口、画图的调用失败时，错误码写进了 64 位的 TEB，32 位的 `GetLastError` 读不到；
+   - 刚建好、还没跑过的线程，`GetThreadContext` 全是 0，`SetThreadContext` 换了不算（64 位也这样）；
+   - `wow64.dll` 在扩展参数的个数是 0 时也交了一个非空的指针，32 位的 `VirtualAlloc2` 换占位内存全失败；
+     `ULong` 那一格只填低 32 位，高位是没清的内存；
+   - 作业、进程、线程、对象的十几类查询没转；
+   - 收消息的控制数据（`WSACMSGHDR`）32 位是 4 字节的头、照 4 对齐；
+   - 带指针的系统消息，发了不等的（`SendNotifyMessage`）真 Windows 不收，答 0、错误码 1159，两种位数都一样。
+4. 只给老格式浮点（`CONTEXT_FLOATING_POINT`）时，真 Windows 的 32 位进程一样都不换；要 `CONTEXT_EXTENDED_REGISTERS` 才换。
+   上面表里「前后 xmm 和 x87 不变」说的是异常处理返回以后，不是说改了不算。
+
+写题时踩的：内联汇编的 `"m"` 操作数在 x64 上可能变成寄存器寻址，指令长度就变了，要写死成符号；异常处理函数改的变量要 `volatile`；
+`CreateProcess` 的孩子要继承标准输出，不然它答的行丢了。
+
+还差的写在 BACKLOG B137。
 
 ## 64 位程序有没有变慢
 

@@ -274,6 +274,7 @@
 | [0313](0313-own-shell-documented-win32-only.md) | 外壳自己写（base/shell）：只用文档里的 Win32，同一个 exe 真 Windows 上也能跑；不借 Wine 的 explorer（靠 Wine 私有的桌面标志）；M7 验收过 | 已采纳 |
 | [0314](0314-own-d3d12-to-metal.md) | D3D12 自己写（base/d3d12）：Windows 那一半录命令串、Mac 那一半直接用 Metal，交的时候整串过桥一次；功能如实报；探针在真 Windows 上的答案当标准；第 ① 关（建设备、清屏、上传、回读）做完 | 已采纳 |
 | [0318](0318-one-registry-as-a-ledger.md) | 底座的注册表几个进程共用、留到下一次：改一处记一笔账，大家照同一个次序做；账长了压成改动树，用到哪把键读到哪把，不加常驻的服务进程 | 已采纳 |
+| [0319](0319-32-bit-programs.md) | 底座跑 32 位程序：代码段用公开接口装，参数由借来的 wow64.dll 换成 64 位的，底座只认 64 位调用；两边的登记项是同一棵树的两种看法 | 已采纳 |
 | [0317](0317-other-processes-run-the-whole-call.md) | 底座碰别的进程的内存、句柄、窗口：整个调用打成一包交到那边，用同一个处理函数跑，不加常驻的服务进程；一次来回 20 到 100 微秒 | 已采纳 |
 | [0316](0316-own-h264-decoder.md) | 视频解码器自己写：先写 H.264（`base/media`，`msmpeg2vdec.dll`），Mac 那边用系统的 VideoToolbox，和自己写的 D3D12 一起随 App 发，不用另装 GStreamer | 已采纳 |
 | [0315](0315-own-d3d12-in-the-launcher.md) | 自己写的 D3D12 随 App 发，图形后端 `keainie-d3d12`，自己选才用；两份 dxgi 并存；能力只报到程序肯开的最低线；编好的着色器全机一份 | 已采纳 |
