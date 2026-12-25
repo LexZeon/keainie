@@ -159,6 +159,54 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// `NtGdiDdDDICreateDevice(D3DKMT_CREATEDEVICE *)`（文档「D3DKMT_CREATEDEVICE」）：适配器在第 0 字节、标志第 8、设备写在第 12。
+    /// 命令缓冲那几格是给真的显卡驱动的，没有就不写
+    pub(super) fn create_kmt_device(&self, a: &Arguments) -> Status {
+        let Some(adapter) = self.read_u32_at(a.get(0)) else { return Status::INVALID_PARAMETER };
+        let made = self.kmt_adapters.lock().unwrap().create_device(adapter);
+        match made {
+            Ok(device) if self.memory.write(a.get(0) + 12, &device.to_le_bytes()) => Status::SUCCESS,
+            Ok(device) => {
+                self.kmt_adapters.lock().unwrap().destroy_device(device);
+                Status::ACCESS_VIOLATION
+            }
+            Err(status) => Status(status),
+        }
+    }
+
+    /// `NtGdiDdDDIDestroyDevice(D3DKMT_DESTROYDEVICE *)`：设备在第 0 字节
+    pub(super) fn destroy_kmt_device(&self, a: &Arguments) -> Status {
+        match self.read_u32_at(a.get(0)) {
+            Some(device) => Status(self.kmt_adapters.lock().unwrap().destroy_device(device)),
+            None => Status::INVALID_PARAMETER,
+        }
+    }
+
+    /// `NtGdiDdDDISetVidPnSourceOwner(D3DKMT_SETVIDPNSOURCEOWNER *)`（文档同名）：设备、怎么占的数组、源的数组、几个。
+    /// 只在这个进程里记账：底座没有要把整块屏幕让给谁的
+    pub(super) fn own_display_sources(&self, a: &Arguments) -> Status {
+        /// 一台机器最多接几个显示器（文档「VIDPN source」没有上限；多过这个的是坏参数）
+        const MOST: u32 = 64;
+        let mut b = [0u8; 32];
+        if a.get(0) == 0 || !self.memory.read(a.get(0), &mut b) {
+            return Status::INVALID_PARAMETER;
+        }
+        let long = |at: usize| u64::from_le_bytes(b[at..at + 8].try_into().unwrap());
+        let (device, kinds, ids, count) = (long(0) as u32, long(8), long(16), long(24) as u32);
+        if count > MOST || (count > 0 && (kinds == 0 || ids == 0)) {
+            return Status::INVALID_PARAMETER;
+        }
+        let mut wanted = Vec::with_capacity(count as usize);
+        for i in 0..u64::from(count) {
+            let (Some(kind), Some(id)) = (self.read_u32_at(kinds + i * 4), self.read_u32_at(ids + i * 4)) else {
+                return Status::ACCESS_VIOLATION;
+            };
+            wanted.push((kind, id));
+        }
+        let sources = self.display_machine().monitors.len().max(1);
+        Status(self.kmt_adapters.lock().unwrap().own(sources, device, &wanted))
+    }
+
     /// D3DKMTOpenAdapterFromGdiDisplayName（`NtUserCallOneParam` 第 13 号，参数是结构的地址）：名字 32 个字，
     /// 句柄写在第 64 字节、适配器号第 68、源号第 76（文档「D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME」）
     pub(super) fn open_adapter_from_gdi_name(&self, at: u64) -> Status {
