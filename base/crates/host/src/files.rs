@@ -12,6 +12,8 @@ use std::io;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::sync::Arc;
 
+mod lent;
+
 /// macOS 的 read、write 一次最多 2 GB 减 1 个字节，再多就报错（man 2 write 的 EINVAL）；Windows 的长度有 32 位
 pub(crate) const MOST_AT_ONCE: usize = 0x4000_0000;
 
@@ -23,6 +25,8 @@ pub struct MacFile {
     always_appends: bool,
     /// 带了 FILE_DELETE_ON_CLOSE：最后一个句柄关上时删掉这个（ADR 0168）
     remove: Option<std::path::PathBuf>,
+    /// 带了 FILE_DELETE_ON_CLOSE 的句柄交给过别的进程，或者是别的进程交过来的：谁最后关谁删（[`lent`]）
+    lent: std::sync::atomic::AtomicBool,
     /// 普通文件：一次读不满只会是到了末尾
     regular: bool,
     /// 管道的一端：读写都归它（[`crate::pipes::End`]，ADR 0173）
@@ -248,6 +252,8 @@ fn keep(path: std::path::PathBuf, stat: &libc::stat, deletes: bool) -> Kept {
 struct Link {
     kept: Kept,
     count: usize,
+    /// 其中带 FILE_DELETE_ON_CLOSE 开的有几个：进程没关它们就结束时也要删（[`finish`]）
+    leaving: usize,
     doomed: bool,
     /// 名字已经删了（照 POSIX 删的那个打开先关了、或者经它开的都关了而文件还有别的名字开着）：经它开的还看得到正在删
     /// （第五十三批 /dispose2_cancel_reset 的 afterA），关的时候不再按路径删一次——那时同名的可能已经是别的文件了
@@ -406,6 +412,9 @@ impl Drop for MacFile {
     /// 打开时带 FILE_DELETE_ON_CLOSE 的（ADR 0168）：关的时候设成删除，别的打开还在就等它们，中间按名字找的答 C0000056
     /// （NtCreateFile/share_all_delete_on_close 的 held）
     fn drop(&mut self) {
+        // 句柄交给过别的进程的，那边还拿着就不归这边删
+        let goes = self.remove.is_some()
+            && self.id.is_none_or(|id| !self.lent.load(std::sync::atomic::Ordering::Acquire) || lent::end(id));
         // 套接字先收尾（挂着的都撤掉），fd 才能关
         if let Some(socket) = &self.socket {
             socket.close();
@@ -431,8 +440,11 @@ impl Drop for MacFile {
                 opens.count -= 1;
                 if let Some(link) = opens.links.get_mut(self.link) {
                     link.count -= 1;
-                    if self.remove.is_some() {
+                    link.leaving -= usize::from(self.remove.is_some());
+                    if goes {
                         set_doomed(link, true);
+                    } else if self.remove.is_some() {
+                        self.where_is(&link.kept).into_iter().for_each(|path| lent::leave_behind(id, path));
                     }
                     if link.doomed
                         && !link.gone
@@ -446,7 +458,7 @@ impl Drop for MacFile {
                         GONE.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                         link.gone = true;
                     }
-                    waiting = self.remove.is_some() && !link.gone;
+                    waiting = goes && !link.gone;
                 }
                 if opens.count == 0 {
                     for link in opens.links.iter_mut() {
@@ -464,6 +476,60 @@ impl Drop for MacFile {
             let _ = path.map(std::fs::remove_file);
         }
     }
+}
+
+/// 进程要结束了（[`crate::run::exit_now`]）：还开着的句柄这时都算关了（文档「Terminating a Process」），关掉时要删的名字在这里删
+/// （真 Windows 的 xgone.c 的 quit、killed）。别的线程还在跑，拿不到锁的等一小会儿就算了，不能让结束卡住
+pub(crate) fn finish() {
+    finish_those(|_| true);
+}
+
+/// [`finish`]，只管 `mine` 认的文件（测试里别的测试也开着文件）
+fn finish_those(mine: impl Fn((u64, u64)) -> bool) {
+    use std::sync::TryLockError;
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(200);
+    let mut open = loop {
+        match OPEN_FILES.try_lock() {
+            Ok(open) => break open,
+            Err(TryLockError::Poisoned(open)) => break open.into_inner(),
+            Err(TryLockError::WouldBlock) if std::time::Instant::now() < until => {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            Err(TryLockError::WouldBlock) => return,
+        }
+    };
+    for (&id, opens) in open.iter_mut().filter(|(id, _)| mine(**id)) {
+        for link in opens.links.iter_mut().filter(|link| !link.gone && (link.doomed || link.leaving > 0)) {
+            if link.doomed || lent::end_all(id) {
+                if let Some(path) = name_now(&link.kept, id) {
+                    let _ = std::fs::remove_file(&path).or_else(|_| std::fs::remove_dir(&path));
+                }
+                GONE.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                link.gone = true;
+            }
+        }
+    }
+    drop(open);
+    lent::look_again();
+}
+
+/// 别的进程没了：它最后一个拿着的、关掉时要删的，没来得及删就由这边删（[`lent`]）
+pub(crate) fn process_gone() {
+    lent::look_again();
+}
+
+/// 同 [`MacFile::where_is`]，手里没有它的 fd 时用。只有一个名字的才按号找：几个名字的，号答的是哪个说不准
+fn name_now(kept: &Kept, id: (u64, u64)) -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let mine = |path: &std::path::PathBuf| identity_at(path) == Some(id);
+    if mine(&kept.name) {
+        return Some(kept.name.clone());
+    }
+    // 在外面改了名、挪走了：借原来的文件夹认是哪个卷
+    let folder = std::fs::File::open(kept.name.parent()?).ok().filter(|_| !kept.several)?;
+    let path = path_by_id(folder.as_raw_fd(), id.1).ok().filter(mine)?;
+    let only = path.symlink_metadata().is_ok_and(|now| names(now.mode(), now.nlink()) <= 1);
+    only.then_some(path)
 }
 
 /// 包成 Windows 的文件。是普通文件还是管道、终端，问 macOS；`keeps_position` 只对普通文件有用。
@@ -506,6 +572,11 @@ pub fn to_inherit(file: &File<MacFile>) -> (BorrowedFd<'_>, Passed) {
         || file.mode() & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT) != 0;
     let mac = file.storage();
     let socket = mac.socket.as_ref().and_then(|socket| socket.carried());
+    // 头一回交出去：记上，关的时候要看别人还拿着没有
+    let leaving = mac.id.filter(|_| mac.remove.is_some());
+    if let Some(id) = leaving.filter(|_| !mac.lent.swap(true, std::sync::atomic::Ordering::AcqRel)) {
+        lent::begin(id);
+    }
     let link = || match keep(mac.own_name()?, &mac.stat().ok()?, true).anchor? {
         Anchor::Link(id) => Some(id),
         Anchor::Folder(_) => None,
@@ -518,6 +589,7 @@ pub fn to_inherit(file: &File<MacFile>) -> (BorrowedFd<'_>, Passed) {
         guarded: mac.guarded,
         link: link(),
         hides_links: mac.hides_links,
+        leaves: leaving.is_some(),
     };
     (mac.fd.as_fd(), passed)
 }
@@ -540,10 +612,11 @@ pub struct Passed {
     /// 文件有几个名字的，经它开的那个名字自己的号（`man getattrlist` 的 ATTR_CMNEXT_LINKID）。只交 fd 过去，
     /// 那边问 Mac 叫什么，答的可能是另一个名字，删、改名就动错了
     pub link: Option<u64>,
+    /// 带 FILE_DELETE_ON_CLOSE 开的：两边谁最后关谁删（[`lent`]）
+    pub leaves: bool,
 }
 
-/// 子进程这边：把父进程交过来的 fd 重新包成文件（ADR 0211「后来」）。关上时删掉、命名管道的实例留在父进程那边：
-/// 子进程关了不删，父进程最后关了才删（没问过）。
+/// 接过来的这边：把别的进程交过来的 fd 重新包成文件（ADR 0211「后来」）。命名管道的实例留在原来那边。
 /// 同步打开的照样同步（只交过来「同步」这一位，提醒的和不提醒的不分，底座还不管提醒）。`access` 是句柄的权限。
 /// 文件有几个名字的，凭那边交过来的号找经哪个名字开的（[`Passed::link`]）；没有号的问 Mac 叫什么
 pub fn wrap_inherited(fd: OwnedFd, passed: Passed, access: u32) -> io::Result<File<MacFile>> {
@@ -552,9 +625,11 @@ pub fn wrap_inherited(fd: OwnedFd, passed: Passed, access: u32) -> io::Result<Fi
         return wrap_socket(fd, socket);
     }
     let stat = stat_of(&fd)?;
-    let deletes = access & DELETE != 0;
+    // 关掉时要删的，句柄没有 DELETE 权限也要记住是哪个名字（xgone.c 的 read_only）
+    let deletes = access & DELETE != 0 || passed.leaves;
     let name = passed.link.and_then(|id| path_by_id(fd.as_raw_fd(), id).ok());
     let name = name.or_else(|| fd_path(fd.as_raw_fd()).ok().filter(|_| deletes));
+    let remove = passed.leaves.then(|| name.clone().unwrap_or_default());
     let known = Known {
         stat,
         sharing: None,
@@ -564,7 +639,11 @@ pub fn wrap_inherited(fd: OwnedFd, passed: Passed, access: u32) -> io::Result<Fi
         hung: Vec::new(),
     };
     let end = passed.pipe.map(|handed| crate::pipes::End::arrived(fd.as_raw_fd(), handed));
-    let file = wrap_with(fd, passed.keeps_position, None, end, passed.root, Some(known))?;
+    let file = wrap_with(fd, passed.keeps_position, remove, end, passed.root, Some(known))?;
+    if let Some(id) = file.storage().id.filter(|_| passed.leaves) {
+        file.storage().lent.store(true, std::sync::atomic::Ordering::Release);
+        lent::begin(id);
+    }
     let mode = if passed.keeps_position { base_nt::file::FILE_SYNCHRONOUS_IO_NONALERT } else { 0 };
     Ok(file.with_mode(mode))
 }
@@ -598,8 +677,8 @@ fn wrap_removing(
 
 /// 记上一个打开：文件开着的数加一，找到经这个名字开的那一条（没有就加一条），返回第几条（ADR 0254）。
 /// 文件只有一个名字时就是名字还在的那一条，名字跟着这次的路径（别处改过名、从别的盘符进来路径会不一样）；
-/// 有过几个名字的除外：剩下的这个不一定是原来那条的，那条的可能在外面删了，跟着改会删错
-fn register(id: (u64, u64), kept: Kept, nlink: u64) -> usize {
+/// 有过几个名字的除外：剩下的这个不一定是原来那条的，那条的可能在外面删了，跟着改会删错。`leaving`：带了 FILE_DELETE_ON_CLOSE
+fn register(id: (u64, u64), kept: Kept, nlink: u64, leaving: bool) -> usize {
     let mut open = open_files();
     let opens = open.entry(id).or_default();
     opens.count += 1;
@@ -616,11 +695,12 @@ fn register(id: (u64, u64), kept: Kept, nlink: u64) -> usize {
             (at, link)
         }
         None => {
-            let at = opens.links.push(Link { kept, count: 0, doomed: false, gone: false });
+            let at = opens.links.push(Link { kept, count: 0, leaving: 0, doomed: false, gone: false });
             (at, opens.links.get_mut(at).expect("刚加的"))
         }
     };
     link.count += 1;
+    link.leaving += usize::from(leaving);
     at
 }
 
@@ -749,7 +829,7 @@ fn wrap_with(
             // 只有一个名字的不用知道；几个名字、又不知道经哪个开的（子进程接过来的、包现成 fd 的）问 Mac 现在叫什么
             let ask = || Some(keep(fd_path(fd.as_raw_fd()).ok()?, &stat, false));
             let kept = if count <= 1 { kept } else { kept.or_else(ask) };
-            register(id, kept.unwrap_or_default(), count)
+            register(id, kept.unwrap_or_default(), count, remove.is_some())
         }
         None => 0,
     };
@@ -762,6 +842,7 @@ fn wrap_with(
             fd,
             always_appends,
             remove,
+            lent: std::sync::atomic::AtomicBool::new(false),
             regular,
             pipe,
             pipe_root: false,

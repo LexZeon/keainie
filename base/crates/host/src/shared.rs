@@ -94,6 +94,8 @@ pub(crate) enum Kind {
     DeniesRead = 5,
     DeniesWrite = 6,
     DeniesDelete = 7,
+    /// 带 FILE_DELETE_ON_CLOSE 开的，这个进程拿着交出去过的、接过来的（[`crate::files`] 的 lent）：谁最后关谁删
+    Lent = 8,
 }
 
 impl Kind {
@@ -129,6 +131,13 @@ impl Drop for Shared {
     }
 }
 
+/// 表的样子改了就换文件名（第 2 版加了有名字的对象，ADR 0288；第 3 版槽从 128 个加到 512 个；
+/// 第 4 版多了目录、链接两种，旧的底座不认得）。名字里带上有几页：改了样子忘了换版本号、
+/// 长短又变了的，也不会去开长短不对的旧表、悄悄只管自己（ADR 0288 开发时踩过）
+fn table_in(folder: &std::path::Path) -> std::path::PathBuf {
+    folder.join(format!("shared-table-4-{}", SIZE / 4096))
+}
+
 /// 这个用户的那张表；第一次用的时候打开
 pub(crate) fn shared() -> Option<&'static Shared> {
     static SHARED: OnceLock<Option<Shared>> = OnceLock::new();
@@ -136,10 +145,7 @@ pub(crate) fn shared() -> Option<&'static Shared> {
         .get_or_init(|| {
             let folder = crate::base_folder_from(|name| std::env::var_os(name))?;
             let _ = std::fs::create_dir_all(&folder);
-            // 表的样子改了就换文件名（第 2 版加了有名字的对象，ADR 0288；第 3 版槽从 128 个加到 512 个；
-            // 第 4 版多了目录、链接两种，旧的底座不认得）。名字里带上有几页：改了样子忘了换版本号、
-            // 长短又变了的，也不会去开长短不对的旧表、悄悄只管自己（ADR 0288 开发时踩过）
-            let path = folder.join(format!("shared-table-4-{}", SIZE / 4096));
+            let path = table_in(&folder);
             Shared::open(&path)
                 .inspect_err(|error| {
                     if crate::verbose() {
@@ -208,6 +214,12 @@ fn entry_of(id: (u64, u64)) -> usize {
 }
 
 impl Shared {
+    /// 同一张表再开一次，当成另一个进程（测试用）
+    #[cfg(test)]
+    pub(crate) fn another(&self) -> Shared {
+        Shared::open(&table_in(&self.folder)).unwrap()
+    }
+
     /// 打开（没有就建）`path` 这张表：要是这个用户自己的普通文件，长度是 0（刚建的）或者 [`SIZE`]，魔数对得上或者还是 0
     pub(crate) fn open(path: &std::path::Path) -> io::Result<Shared> {
         use std::os::unix::fs::{MetadataExt, OpenOptionsExt};

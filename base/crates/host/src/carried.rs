@@ -127,8 +127,17 @@ impl Body {
             What::Event(s) => self.byte(1).number(s.index).wide(s.serial),
             What::Semaphore(s) => self.byte(2).number(s.index).wide(s.serial),
             What::Mutant(s) => self.byte(3).number(s.index).wide(s.serial),
-            What::File(crate::files::Passed { keeps_position, root, pipe, socket, guarded, hides_links, link }) => {
-                let body = self.byte(4).byte((*keeps_position).into()).byte((*root).into());
+            What::File(crate::files::Passed {
+                keeps_position,
+                root,
+                pipe,
+                socket,
+                guarded,
+                hides_links,
+                link,
+                leaves,
+            }) => {
+                let body = self.byte(4).byte((*keeps_position).into()).byte((*root).into()).byte((*leaves).into());
                 let body = body.byte((*guarded).into()).byte((*hides_links).into());
                 let body = body.byte(link.is_some().into()).wide(link.unwrap_or(0));
                 let body = body.wide(socket.map_or(0, |socket| socket.pack())).byte(pipe.is_some().into());
@@ -234,6 +243,7 @@ impl<'a> Fields<'a> {
             4 => What::File(crate::files::Passed {
                 keeps_position: self.byte()? != 0,
                 root: self.byte()? != 0,
+                leaves: self.byte()? != 0,
                 guarded: self.byte()? != 0,
                 hides_links: self.byte()? != 0,
                 link: Some((self.byte()?, self.wide()?)).filter(|(has, _)| *has != 0).map(|(_, id)| id),
@@ -280,6 +290,7 @@ mod tests {
             guarded: true,
             hides_links: false,
             link: None,
+            leaves: false,
         };
         let handed = |left: Option<u32>| Handed {
             server: left.is_some(),
@@ -309,6 +320,7 @@ mod tests {
             What::File(crate::files::Passed { socket: Some(socket), ..passed(None) }),
             What::File(passed(Some(Handed { name: Vec::new(), ..handed(None) }))),
             What::File(crate::files::Passed { guarded: false, hides_links: true, link: Some(7), ..passed(None) }),
+            What::File(crate::files::Passed { guarded: false, leaves: true, ..passed(None) }),
             What::Section(shape.clone(), Some(shared)),
             What::Section(shape, None),
             What::Process(123, None),
