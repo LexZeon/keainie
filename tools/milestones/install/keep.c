@@ -737,6 +737,29 @@ int main(int argc, char **argv)
         install(L"装到一半不成", 1, properties, NEVER);
         classes(L"不成以后");
     }
+    for (int elsewhere = 0; wanted(16) && elsewhere < 2; elsewhere++) {
+        const wchar_t *folder = elsewhere ? OTHER : APP;
+        wchar_t path[MAX_PATH];
+        begin(elsewhere ? L"十六、同一版又装一回，装在别处的" : L"十六、同一版又装一回", FALSE);
+        install(L"装", 1, elsewhere ? L"INSTALLDIR=\"" OTHER L"\"" : L"", NEVER);
+        // a.txt 改的时间比建的晚，b.txt 两个时间一样：前一种算被人改过（文档「Default File Versioning」）
+        swprintf(path, MAX_PATH, L"%ls\\a.txt", folder);
+        put(path, "user a");
+        later(path);
+        swprintf(path, MAX_PATH, L"%ls\\b.txt", folder);
+        put(path, "user b");
+        swprintf(path, MAX_PATH, L"%ls\\深\\d.txt", folder);
+        DeleteFileW(path);
+        swprintf(path, MAX_PATH, L"%ls\\solo.ini", folder);
+        put(path, "[S]\r\nK=user\r\n");
+        set_value(L"Mine", L"user");
+        install(L"又装一回", 1, L"", NEVER);
+        state(L"又装完");
+        install(L"全部重装", 1, L"REINSTALL=ALL", NEVER);
+        state(L"重装完");
+        uninstall(L"卸", 1, L"", NEVER);
+        state(L"卸完");
+    }
     begin(L"收拾", FALSE);
     remove_tree(ROOT);
     line(L"答完");

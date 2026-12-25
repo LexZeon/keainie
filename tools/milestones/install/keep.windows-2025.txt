@@ -726,5 +726,103 @@
   HKCU nieniekeep.doc\shell\open：「user own」
   HKCU .nieniekeep：「user own」
   HKCU MIME\Database\Content Type\application/x-nieniekeep：「user own」
+十六、同一版又装一回
+装：答 0
+又装一回：答 0
+-- 又装完
+  第一版 5，第二版 -1
+  默认的文件夹：在
+    a.txt 「user a」
+    b.txt 「user b」
+    深\d.txt 「package 1」
+    new.txt 没有
+    two.ini 「[S]//K=package 1//」
+    solo.ini 「[S]//K=user//」
+    user.txt 没有
+    一共 5 样
+  Software\NieNieKeep 的 默认值：「package 1」
+  Software\NieNieKeep 的 Mine：「user」
+  Software\NieNieKeep 的 Fresh：「package 1」
+  Software\NieNieKeep\Deep\Deeper 的 Fresh：「package 1」
+  Software\NieNieKeep 的 User：没有，错误 2
+  没有值的键 Software\NieNieKeep\Empty：在
+全部重装：答 0
+-- 重装完
+  第一版 5，第二版 -1
+  默认的文件夹：在
+    a.txt 「user a」
+    b.txt 「package 1」
+    深\d.txt 「package 1」
+    new.txt 没有
+    two.ini 「[S]//K=package 1//」
+    solo.ini 「[S]//K=package 1//」
+    user.txt 没有
+    一共 5 样
+  Software\NieNieKeep 的 默认值：「package 1」
+  Software\NieNieKeep 的 Mine：「package 1」
+  Software\NieNieKeep 的 Fresh：「package 1」
+  Software\NieNieKeep\Deep\Deeper 的 Fresh：「package 1」
+  Software\NieNieKeep 的 User：没有，错误 2
+  没有值的键 Software\NieNieKeep\Empty：在
+卸：答 0
+-- 卸完
+  第一版 -1，第二版 -1
+  默认的文件夹：没有
+  Software\NieNieKeep 的 默认值：没有，错误 2
+  Software\NieNieKeep 的 Mine：没有，错误 2
+  Software\NieNieKeep 的 Fresh：没有，错误 2
+  Software\NieNieKeep\Deep\Deeper 的 Fresh：没有，错误 2
+  Software\NieNieKeep 的 User：没有，错误 2
+  没有值的键 Software\NieNieKeep\Empty：没有
+十六、同一版又装一回，装在别处的
+装：答 0
+又装一回：答 0
+-- 又装完
+  第一版 5，第二版 -1
+  默认的文件夹：没有
+  别处：在
+    a.txt 「user a」
+    b.txt 「user b」
+    深\d.txt 「package 1」
+    new.txt 没有
+    two.ini 「[S]//K=package 1//」
+    solo.ini 「[S]//K=user//」
+    user.txt 没有
+    一共 5 样
+  Software\NieNieKeep 的 默认值：「package 1」
+  Software\NieNieKeep 的 Mine：「user」
+  Software\NieNieKeep 的 Fresh：「package 1」
+  Software\NieNieKeep\Deep\Deeper 的 Fresh：「package 1」
+  Software\NieNieKeep 的 User：没有，错误 2
+  没有值的键 Software\NieNieKeep\Empty：在
+全部重装：答 0
+-- 重装完
+  第一版 5，第二版 -1
+  默认的文件夹：没有
+  别处：在
+    a.txt 「user a」
+    b.txt 「package 1」
+    深\d.txt 「package 1」
+    new.txt 没有
+    two.ini 「[S]//K=package 1//」
+    solo.ini 「[S]//K=package 1//」
+    user.txt 没有
+    一共 5 样
+  Software\NieNieKeep 的 默认值：「package 1」
+  Software\NieNieKeep 的 Mine：「package 1」
+  Software\NieNieKeep 的 Fresh：「package 1」
+  Software\NieNieKeep\Deep\Deeper 的 Fresh：「package 1」
+  Software\NieNieKeep 的 User：没有，错误 2
+  没有值的键 Software\NieNieKeep\Empty：在
+卸：答 0
+-- 卸完
+  第一版 -1，第二版 -1
+  默认的文件夹：没有
+  Software\NieNieKeep 的 默认值：没有，错误 2
+  Software\NieNieKeep 的 Mine：没有，错误 2
+  Software\NieNieKeep 的 Fresh：没有，错误 2
+  Software\NieNieKeep\Deep\Deeper 的 Fresh：没有，错误 2
+  Software\NieNieKeep 的 User：没有，错误 2
+  没有值的键 Software\NieNieKeep\Empty：没有
 收拾
 答完
