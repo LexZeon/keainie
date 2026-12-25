@@ -15,7 +15,7 @@
 //! 死了的进程：连不上、连接断了就是没了。进程号会被系统再用，所以先看这边的句柄知不知道它已经结束，知道了就不去连。
 
 use crate::carried::{About, Body, Carried, Ended, Fields, What};
-use crate::pipes::{Handed, Home, Vacancy};
+use crate::pipes::{Came, Handed, Home, Vacancy};
 use crate::run::{Mac, MacProcess};
 use crate::sheet::Sheet;
 use base_nt::duplicate::{Elsewhere, PROCESS_ALL_ACCESS};
@@ -74,7 +74,8 @@ const WRITE_PICTURE: u8 = 14;
 const ABOUT: u8 = 16;
 /// 有没有这个名字的管道：名字 → 样子、几个实例
 const PIPE_LOOK: u8 = 30;
-/// 按名字连它的管道：权限、我是哪个进程、名字 → 那一端（[`crate::pipes::Handed`]）、fd
+/// 按名字连它的管道：权限、我是哪个进程、名字 → 那一端（[`crate::pipes::Handed`]）、fd、有几条托它等着的连接，后面一条一个消息
+/// 跟着来，拿全了由我去说等到了（[`crate::pipes::Came`]）
 const PIPE_OPEN: u8 = 31;
 /// 等它的管道有空的实例：最多等多久（微秒，不给是用建管道时说的那个）、名字 → 有没有、建管道时说的等多久（微秒，不知道的不给）。
 /// 一次只等一小会儿（[`crate::pipes::Pipes::wait_here`]），要再等再问
@@ -1003,8 +1004,12 @@ fn answer(line: &UnixStream, owner: &impl Owner, kind: u8, mut from: Fields, fd:
             let mut read = || Some((from.number()?, from.number()?, from.text()?));
             let (access, by, name) = read().ok_or_else(garbled)?;
             match owner.pipes().open_for(&name, access, by) {
-                Ok((handed, fd)) => {
-                    send(line, &Body::default().number(0).pipe_end(&handed).0, Some(fd.as_fd()))?;
+                Ok((handed, fd, came)) => {
+                    let body = Body::default().number(0).pipe_end(&handed).number(came.lines.len() as u32);
+                    send(line, &body.0, Some(fd.as_fd()))?;
+                    for one in &came.lines {
+                        send(line, &[], Some(one.as_fd()))?;
+                    }
                     // 等那边收到了再关这边的一份：还在路上就关，macOS 有时把它的读关掉，那边一读就是「对面关了」
                     // （单独一个 C 程序两万次里三千多次；收到了再关，四万次没有一次）
                     receive(line)?.filter(|(body, _)| body == &[TAKEN]).map(drop).ok_or_else(garbled)
@@ -1049,16 +1054,18 @@ fn rects_in(from: &mut Fields, within: &Rect) -> Option<Vec<Rect>> {
     Some(parts)
 }
 
-/// 问进程 `mac` 一件管道的事，用完就断（带着 fd 来的先说一声收到了）：建、连管道不常有，用不着留着连接。没了的、答乱了的当没有这个名字
-fn ask_pipe(mac: u32, body: Body) -> Result<(Vec<u8>, Option<OwnedFd>), Status> {
+/// 问进程 `mac` 一件管道的事，用完就断：建、连管道不常有，用不着留着连接。没了的、答乱了的当没有这个名字
+fn ask_pipe(mac: u32, body: Body) -> Result<Vec<u8>, Status> {
+    ask_line(mac, &body).map(|(_, body, _)| body)
+}
+
+/// 同上，连接也交回去：还有话要说的
+fn ask_line(mac: u32, body: &Body) -> Result<(UnixStream, Vec<u8>, Option<OwnedFd>), Status> {
     const NONE: Status = Status::OBJECT_NAME_NOT_FOUND;
     let line = connect(mac).map_err(|_| NONE)?;
     send(&line, &body.0, None).map_err(|_| NONE)?;
-    let answer = receive(&line).ok().flatten().ok_or(NONE)?;
-    if answer.1.is_some() {
-        let _ = send(&line, &[TAKEN], None);
-    }
-    Ok(answer)
+    let (body, fd) = receive(&line).ok().flatten().ok_or(NONE)?;
+    Ok((line, body, fd))
 }
 
 /// 答案的状态；成功的话 `from` 后面是答案
@@ -1072,7 +1079,7 @@ fn status_first(from: &mut Fields) -> Result<(), Status> {
 
 /// 进程 `mac` 有没有叫 `name`（大写）的管道：样子、几个实例
 pub(crate) fn pipe_look(mac: u32, name: &[u16]) -> Option<(Shape, u32)> {
-    let (body, _) = ask_pipe(mac, Body::default().byte(PIPE_LOOK).text(name)).ok()?;
+    let body = ask_pipe(mac, Body::default().byte(PIPE_LOOK).text(name)).ok()?;
     let mut from = Fields(&body);
     status_first(&mut from).ok()?;
     Some((from.shape()?, from.number()?))
@@ -1081,10 +1088,20 @@ pub(crate) fn pipe_look(mac: u32, name: &[u16]) -> Option<(Shape, u32)> {
 /// 连进程 `mac` 的管道 `name`（大写）
 pub(crate) fn pipe_open(mac: u32, name: &[u16], access: u32) -> Result<(Handed, OwnedFd), Status> {
     let me = base_nt::process::id_from_mac(std::process::id());
-    let (body, fd) = ask_pipe(mac, Body::default().byte(PIPE_OPEN).number(access).number(me).text(name))?;
+    let ask = Body::default().byte(PIPE_OPEN).number(access).number(me).text(name);
+    let (line, body, fd) = ask_line(mac, &ask)?;
     let mut from = Fields(&body);
     status_first(&mut from)?;
-    from.pipe_end().zip(fd).ok_or(Status::OBJECT_NAME_NOT_FOUND)
+    // 没拿全的（那个进程正好没了）是没连上：不说收到，也不说等到了
+    let whole = || {
+        let (handed, fd) = from.pipe_end().zip(fd)?;
+        let one = |_| Some(Arc::new(receive(&line).ok()??.1?.into()));
+        Some((handed, fd, (0..from.number()?).map(one).collect::<Option<_>>()?))
+    };
+    let (handed, fd, lines) = whole().ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
+    drop(Came { lines, by: me });
+    let _ = send(&line, &[TAKEN], None);
+    Ok((handed, fd))
 }
 
 /// 去实例所在的进程等人来连（[`crate::pipes::Pipes::listen`]）：那边先答的，和以后说等到了的那条连接（[`crate::pipes::told`]）。
@@ -1099,7 +1116,7 @@ pub(crate) fn pipe_listen(home: Home, name: &[u16], no_wait: bool) -> Option<((S
 /// 实例连着的是哪个进程（[`crate::pipes::Pipes::other`]）。没有人连着、问不到的答 0
 pub(crate) fn pipe_client(home: Home, name: &[u16]) -> u32 {
     let asked = ask_pipe(home.mac, Body::default().byte(PIPE_CLIENT).home(&home).text(name));
-    asked.map_or(0, |(body, _)| {
+    asked.map_or(0, |body| {
         let mut from = Fields(&body);
         status_first(&mut from).ok().and_then(|()| from.number()).unwrap_or(0)
     })
@@ -1113,7 +1130,7 @@ pub(crate) fn pipe_cut(home: Home, name: &[u16]) {
 /// 进程 `mac` 的管道 `name`（大写）有没有空的实例，没有的在那边等一小会儿，见 [`crate::pipes::Pipes::wait_here`]
 pub(crate) fn pipe_wait(mac: u32, name: &[u16], most: Option<Duration>) -> Option<Vacancy> {
     let micros = most.map(|most| most.as_micros().min(u64::MAX.into()) as u64);
-    let (body, _) = ask_pipe(mac, Body::default().byte(PIPE_WAIT).maybe(micros).text(name)).ok()?;
+    let body = ask_pipe(mac, Body::default().byte(PIPE_WAIT).maybe(micros).text(name)).ok()?;
     let mut from = Fields(&body);
     status_first(&mut from).ok()?;
     Some(Vacancy { free: from.byte()? != 0, default: from.maybe()?.map(Duration::from_micros) })
@@ -1713,6 +1730,80 @@ mod tests {
             mode: 0x20,
         };
         assert_eq!(owner.1.open(&name, open).err(), Some(Status::PIPE_NOT_AVAILABLE));
+    }
+
+    /// 有人来连、建管道的进程正好没了：来连的没拿全就没连上，托它等着的那边也不许听到「连上了」；拿全了就是连上了，由来连的去说。
+    /// 这里照样子当那个进程，交到一半、交完了就断
+    #[test]
+    fn a_maker_that_dies_never_leaves_only_one_side_connected() {
+        if !on_its_own("a_maker_that_dies_never_leaves_only_one_side_connected") {
+            return;
+        }
+        let folder = crate::base_folder_from(|name| std::env::var_os(name)).unwrap();
+        // 大过系统会给的进程号
+        let path = socket_path(&folder, 999_999);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let maker = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let (_server, there) = lent(&Nobody::default(), &[65]);
+        let handed = Handed { server: false, home: None, ..there.storage().pipe().unwrap().handed().unwrap() };
+        for whole in [false, true] {
+            let ((mut waits, line), (_mine, other)) = (pair(), pair());
+            let opening = std::thread::spawn(|| pipe_open(999_999, &[65], 0));
+            let (asked, _) = maker.accept().unwrap();
+            assert_eq!(receive(&asked).unwrap().unwrap().0[0], PIPE_OPEN);
+            let body = Body::default().number(0).pipe_end(&handed).number(1);
+            send(&asked, &body.0, Some(other.as_fd())).unwrap();
+            if whole {
+                send(&asked, &[], Some(line.as_fd())).unwrap();
+                // 在路上就关了的，macOS 有时把它的读关掉（见 PIPE_OPEN）：这里只看说没说，等它收到
+                assert_eq!(receive(&asked).unwrap().unwrap().0, [TAKEN]);
+            }
+            drop((asked, line, other));
+            let opened = opening.join().unwrap();
+            assert_eq!(
+                opened.map(|(handed, _)| handed),
+                if whole { Ok(handed.clone()) } else { Err(Status::OBJECT_NAME_NOT_FOUND) }
+            );
+            let mut said = Vec::new();
+            waits.read_to_end(&mut said).unwrap();
+            let me = base_nt::process::id_from_mac(std::process::id());
+            let came = (u64::from(me) << 32).to_le_bytes();
+            assert_eq!(said, if whole { &came[..] } else { &[] });
+        }
+    }
+
+    /// 同上，这边是那个进程：来连的拿到以前不说等到了，拿到了、或者半路没了（那也是连上了又走了）才说
+    #[test]
+    fn the_waiting_one_hears_only_after_the_client_has_its_end() {
+        if !on_its_own("the_waiting_one_hears_only_after_the_client_has_its_end") {
+            return;
+        }
+        let owner = listening();
+        for taken in [true, false] {
+            let (_server, there) = lent(&owner, &[65]);
+            let home = there.storage().pipe().unwrap().handed().unwrap().home.unwrap();
+            let ((said, waits), name) = (pipe_listen(home, &[65], false).unwrap(), [65]);
+            assert_eq!(said, (Status::PENDING, 0));
+            let line = connect(std::process::id()).unwrap();
+            let body = Body::default().byte(PIPE_OPEN).number(0).number(77).text(&name);
+            send(&line, &body.0, None).unwrap();
+            let (body, fd) = receive(&line).unwrap().unwrap();
+            let mut from = Fields(&body);
+            assert_eq!(status_first(&mut from), Ok(()));
+            assert!(from.pipe_end().is_some() && fd.is_some());
+            assert_eq!(from.number(), Some(1), "跟着来几条等着的连接");
+            assert!(receive(&line).unwrap().unwrap().1.is_some());
+            std::thread::sleep(Duration::from_millis(20));
+            waits.set_nonblocking(true).unwrap();
+            assert_eq!(crate::pipes::told(&waits), None, "还没拿到就说了");
+            waits.set_nonblocking(false).unwrap();
+            if taken {
+                send(&line, &[TAKEN], None).unwrap();
+            } else {
+                drop(line);
+            }
+            assert_eq!(crate::pipes::told(&waits), Some((Status::SUCCESS, 77)));
+        }
     }
 
     /// 一条连接的两头

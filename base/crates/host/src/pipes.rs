@@ -294,7 +294,7 @@ impl Board {
         Ok(())
     }
 
-    /// 托出去等的，那个进程没了：在这边接着等。它没说过等到了就一定没有人连上（[`Instance::take`] 先说、后交出另一头），
+    /// 托出去等的，那个进程没了：在这边接着等。没听到等到了就一定没有人连上（[`Came`]：来连的拿全了才算、就由它说），
     /// 不用看另一头关没关：进程退出时 fd 从大号往小号关，这条连接常常先断（Handed/crowded_before）。
     /// 搬好以前请求一直留在 `far` 里，拿着实例的锁一步挪过去：撤的先看那边、再看这边（[`End::cancel`]），总有一边看得到
     fn listen_here(self: &Arc<Self>, end: &End, far: &Far) {
@@ -498,8 +498,9 @@ impl Instance {
         state.waiting.len() < before
     }
 
-    /// 有人来连：在等的话，拿走另一头。答的号是断开过几次（[`Instance::met`]）。`by` 是哪个进程（Windows 的进程号）
-    fn take(&self, by: u32) -> Option<(OwnedFd, u64)> {
+    /// 有人来连：在等的话，拿走另一头。答的号是断开过几次（[`Instance::met`]）。`by` 是哪个进程（Windows 的进程号）。
+    /// 这个进程里等着的当场收场，别的进程等着的等来连的拿到了才说（[`Came`]）
+    fn take(&self, by: u32) -> Option<(OwnedFd, u64, Came)> {
         let mut state = self.state();
         if !matches!(state.phase, Phase::Listening(_)) {
             return None;
@@ -511,14 +512,14 @@ impl Instance {
             engine::forget(self.number);
         }
         state.client_id = by;
+        let mut came = Came { lines: Vec::new(), by };
         for who in std::mem::take(&mut state.waiting) {
             match who {
-                // 那边的程序马上会问连着的是谁（Handed/wait_keep_who_0）
-                Who::Far(line) => sleep::tell(&line, Status::SUCCESS, by),
+                Who::Far(line) => came.lines.push(line),
                 who => who.finish((Status::SUCCESS, 0)),
             }
         }
-        Some((other, state.turn))
+        Some((other, state.turn, came))
     }
 
     /// 连上来的那一端在这个进程里。中间已经又断开了的，它也断开
@@ -697,6 +698,22 @@ impl Instance {
 impl Drop for Instance {
     fn drop(&mut self) {
         self.retire();
+    }
+}
+
+/// 有人连上了，托这边等着的别的进程还没说。放手就说，连着连上来的是哪个进程（那边的程序马上会问，Handed/wait_keep_who_0）
+///
+/// 来连的也在别的进程里的，这几条连接跟着另一头一起交给它，它拿全了就由它说（[`crate::peer`]）。这个进程随时会没：由这边说的话，
+/// 说了、没交成，那边以为连上了，来连的却没连上；交成了、没来得及说，那边接着等，来连的写的都没人读。说两遍不要紧，那边只听头一遍
+#[derive(Debug)]
+pub struct Came {
+    pub lines: Vec<Arc<UnixStream>>,
+    pub by: u32,
+}
+
+impl Drop for Came {
+    fn drop(&mut self) {
+        self.lines.iter().for_each(|line| sleep::tell(line, Status::SUCCESS, self.by));
     }
 }
 
@@ -1004,7 +1021,7 @@ impl Pipes {
     pub fn open(&self, name: &[u16], open: Open) -> Result<File<MacFile>, Status> {
         let key = key(name);
         let answer = match self.take(&key, open.access, my_id()) {
-            Ok((instance, fd, turn)) => {
+            Ok((instance, fd, turn, _came)) => {
                 let (name, shape, weak) = (instance.group.name.clone(), instance.shape, Arc::downgrade(&instance));
                 let left = instance.left.load(Ordering::Acquire);
                 let whose = if left { Server::Kept(weak) } else { Server::ThereOf(weak) };
@@ -1032,7 +1049,7 @@ impl Pipes {
     }
 
     /// 在这个进程里找一个等着的实例，拿走另一头
-    fn take(&self, key: &[u16], access: u32, by: u32) -> Result<(Arc<Instance>, OwnedFd, u64), Status> {
+    fn take(&self, key: &[u16], access: u32, by: u32) -> Result<(Arc<Instance>, OwnedFd, u64, Came), Status> {
         // 先于锁放手的话，最后一个 Arc<Instance> 会在锁里收尾：放在锁外面（后声明的先放）
         let mut held = Vec::new();
         self.board.sweep(key);
@@ -1043,8 +1060,8 @@ impl Pipes {
         pipe::other_end_allowed(entry.group.shape, access)?;
         for instance in &entry.instances {
             let Some(instance) = instance.upgrade() else { continue };
-            if let Some((fd, turn)) = instance.take(by) {
-                return Ok((instance, fd, turn));
+            if let Some((fd, turn, came)) = instance.take(by) {
+                return Ok((instance, fd, turn, came));
             }
             held.push(instance);
         }
@@ -1052,9 +1069,9 @@ impl Pipes {
         Err(Status::PIPE_NOT_AVAILABLE)
     }
 
-    /// 别的进程来连（[`crate::peer`]）：答那一端要知道的和 fd
-    pub fn open_for(&self, key: &[u16], access: u32, by: u32) -> Result<(Handed, OwnedFd), Status> {
-        let (instance, fd, _) = self.take(key, access, by)?;
+    /// 别的进程来连（[`crate::peer`]）：答那一端要知道的、fd、等它拿到了要去说的
+    pub fn open_for(&self, key: &[u16], access: u32, by: u32) -> Result<(Handed, OwnedFd, Came), Status> {
+        let (instance, fd, _, came) = self.take(key, access, by)?;
         let handed = Handed {
             server: false,
             name: instance.group.name.to_vec(),
@@ -1067,7 +1084,7 @@ impl Pipes {
         };
         // 留下来的实例，两头都不在这个进程里了：没有它的事了
         instance.tidy();
-        Ok((handed, fd))
+        Ok((handed, fd, came))
     }
 
     /// 这个名字在这个进程里的样子、几个实例

@@ -1366,7 +1366,7 @@ fn the_maker_remembers_who_came_after_letting_go() {
         if !late {
             server = None;
         }
-        let (_, client) = pipes.open_for(&key, OPEN.access, 77).unwrap();
+        let (_, client, _) = pipes.open_for(&key, OPEN.access, 77).unwrap();
         drop(server);
         assert!(lock(&pipes.board.entries).is_empty(), "{late}");
         let ask = |home| {
