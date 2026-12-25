@@ -3,41 +3,41 @@ Reshape/popup_over_0	start 0/0 then 0/0 again 0/0 size 0/0
 Reshape/dlg_popup_0	start 0/0 then 0/0 again 0/0 size 0/0
 Reshape/caption_popup_0	start 0/0 then 0/0 again 0/0 size 0/0
 Reshape/border_popup_0	start 0/0 then 0/0 again 0/0 size 0/0
-Reshape/kid_caption_none_0	start 0/0 then 0/0 again 0/0 size 0/0
-Reshape/kid_none_caption_0	start 0/0 then 0/0 again 0/0 size 0/0
-Reshape/kid_edge_none_0	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/kid_caption_none_0	start 0/0 then 0/0 host 0 again 0/0 size 0/0
+Reshape/kid_none_caption_0	start 0/0 then 0/0 host 0 again 0/0 size 0/0
+Reshape/kid_edge_none_0	start 0/0 then 0/0 host 0 again 0/0 size 0/0
 Reshape/over_popup_1	start 0/0 then 0/0 again 0/0 size 0/0
 Reshape/popup_over_1	start 0/0 then 0/0 again 0/0 size 0/0
 Reshape/dlg_popup_1	start 0/0 then 0/0 again 0/0 size 0/0
 Reshape/caption_popup_1	start 0/0 then 0/0 again 0/0 size 0/0
 Reshape/border_popup_1	start 0/0 then 0/0 again 0/0 size 0/0
-Reshape/kid_caption_none_1	start 0/0 then 0/0 again 0/0 size 0/0
-Reshape/kid_none_caption_1	start 0/0 then 0/0 again 0/0 size 0/0
-Reshape/kid_edge_none_1	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/kid_caption_none_1	start 0/0 then 0/0 host 0 again 0/0 size 0/0
+Reshape/kid_none_caption_1	start 0/0 then 0/0 host 0 again 0/0 size 0/0
+Reshape/kid_edge_none_1	start 0/0 then 0/0 host 0 again 0/0 size 0/0
 Reshape/over_popup_2	start 0/0 then 0/0 again 0/0 size 0/0
 Reshape/popup_over_2	start 0/0 then 0/0 again 0/0 size 0/0
 Reshape/dlg_popup_2	start 0/0 then 0/0 again 0/0 size 0/0
 Reshape/caption_popup_2	start 0/0 then 0/0 again 0/0 size 0/0
 Reshape/border_popup_2	start 0/0 then 0/0 again 0/0 size 0/0
-Reshape/kid_caption_none_2	start 0/0 then 0/0 again 0/0 size 0/0
-Reshape/kid_none_caption_2	start 0/0 then 0/0 again 0/0 size 0/0
-Reshape/kid_edge_none_2	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/kid_caption_none_2	start 0/0 then 0/0 host 0 again 0/0 size 0/0
+Reshape/kid_none_caption_2	start 0/0 then 0/0 host 0 again 0/0 size 0/0
+Reshape/kid_edge_none_2	start 0/0 then 0/0 host 0 again 0/0 size 0/0
 Reshape/over_popup_3	start 0/0 then 0/0 again 0/0 size 0/0
 Reshape/popup_over_3	start 0/0 then 0/0 again 0/0 size 0/0
 Reshape/dlg_popup_3	start 0/0 then 0/0 again 0/0 size 0/0
 Reshape/caption_popup_3	start 0/0 then 0/0 again 0/0 size 0/0
 Reshape/border_popup_3	start 0/0 then 0/0 again 0/0 size 0/0
-Reshape/kid_caption_none_3	start 0/0 then 0/0 again 0/0 size 0/0
-Reshape/kid_none_caption_3	start 0/0 then 0/0 again 0/0 size 0/0
-Reshape/kid_edge_none_3	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/kid_caption_none_3	start 0/0 then 0/0 host 0 again 0/0 size 0/0
+Reshape/kid_none_caption_3	start 0/0 then 0/0 host 0 again 0/0 size 0/0
+Reshape/kid_edge_none_3	start 0/0 then 0/0 host 0 again 0/0 size 0/0
 Reshape/over_popup_4	start 0/0 then 0/0 again 0/0 size 0/0
 Reshape/popup_over_4	start 0/0 then 0/0 again 0/0 size 0/0
 Reshape/dlg_popup_4	start 0/0 then 0/0 again 0/0 size 0/0
 Reshape/caption_popup_4	start 0/0 then 0/0 again 0/0 size 0/0
 Reshape/border_popup_4	start 0/0 then 0/0 again 0/0 size 0/0
-Reshape/kid_caption_none_4	start 0/0 then 0/0 again 0/0 size 0/0
-Reshape/kid_none_caption_4	start 0/0 then 0/0 again 0/0 size 0/0
-Reshape/kid_edge_none_4	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/kid_caption_none_4	start 0/0 then 0/0 host 0 again 0/0 size 0/0
+Reshape/kid_none_caption_4	start 0/0 then 0/0 host 0 again 0/0 size 0/0
+Reshape/kid_edge_none_4	start 0/0 then 0/0 host 0 again 0/0 size 0/0
 Reshape/over_popup_0_pump	start 0/0 then 0/0 again 0/0 size 0/0
 Reshape/over_popup_2_pump	start 0/0 then 0/0 again 0/0 size 0/0
 Outer/plain_0	kid 0 frame 0 parent 0

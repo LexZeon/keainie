@@ -3,7 +3,7 @@
  * WS_CLIPCHILDREN）。
  *
  * Reshape/<怎么改样式>_<给什么形状>：改了样式还没 SWP_FRAMECHANGED 就 SetWindowRgn（0 小一块、1 和窗口一样大、2 圆角、3 不要形状、4 不换形状只
- *   SWP_FRAMECHANGED），画的是每一点都不一样的图案，数错了几点（斜线后面是它的子窗口的）：start 改以前，then 以后，again 再 SWP_FRAMECHANGED，
+ *   SWP_FRAMECHANGED），画的是每一点都不一样的图案，数错了几点（斜线后面是它的子窗口的）：start 改以前，then 以后（host 是它的父窗口露出来的），again 再 SWP_FRAMECHANGED，
  *   size 再改大小。名字带 pump 的改完样式先取一遍消息。
  * Outer/<孙子的样式><g 爷爷、p 父亲带 WS_CLIPCHILDREN>_<怎么动>：三层窗口，外层欠着没画的时候动里层，取完消息以后里头有几点是爷爷的颜色：
  *   kid 孙子的客户区，frame 孙子的边框，parent 父亲的客户区。
@@ -63,14 +63,17 @@ static int wrong(HWND h, HWND child)
     HRGN shape = CreateRectRgn(0, 0, 0, 0);
     int shaped = GetWindowRgn(h, shape) != ERROR, n = 0;
     DWORD *want = pattern[GetWindowLongPtrW(h, GWLP_USERDATA)];
-    RECT client, window, over = {0};
+    HRGN over = CreateRectRgn(0, 0, 0, 0);
+    RECT client, window, inner;
     POINT o = {0, 0};
     GetClientRect(h, &client);
     GetWindowRect(h, &window);
     ClientToScreen(h, &o);
     if (child) {
-        GetWindowRect(child, &over);
-        MapWindowPoints(NULL, h, (POINT *)&over, 2);
+        /* 子窗口占的：没有形状的是整个窗口 */
+        GetWindowRect(child, &inner);
+        if (GetWindowRgn(child, over) == ERROR) SetRectRgn(over, 0, 0, inner.right - inner.left, inner.bottom - inner.top);
+        OffsetRgn(over, inner.left - o.x, inner.top - o.y);
     }
     BitBlt(memory, 0, 0, client.right, client.bottom, dc, 0, 0, SRCCOPY);
     GdiFlush();
@@ -78,11 +81,12 @@ static int wrong(HWND h, HWND child)
     for (int y = 0; y < client.bottom; y++)
         for (int x = 0; x < client.right; x++) {
             POINT p = {x, y};
-            if (child && PtInRect(&over, p)) continue;
+            if (child && PtInRegion(over, p.x, p.y)) continue;
             if (shaped && !PtInRegion(shape, x + o.x - window.left, y + o.y - window.top)) continue;
             n += ((bits[y * WIDE + x] ^ want[y * WIDE + x]) & 0xffffff) != 0;
         }
     DeleteObject(shape);
+    DeleteObject(over);
     return n;
 }
 
@@ -105,6 +109,7 @@ static void reshape(const char *name, DWORD from, DWORD to, DWORD ex, int how, i
     if (how == 4) SetWindowPos(h, NULL, 0, 0, 0, 0, KEEP | SWP_NOSIZE | SWP_FRAMECHANGED);
     pump();
     printf(" then %d/%d", wrong(h, k), wrong(k, NULL));
+    if (host) printf(" host %d", wrong(host, h));
     SetWindowPos(h, NULL, 0, 0, 0, 0, KEEP | SWP_NOSIZE | SWP_FRAMECHANGED);
     pump();
     printf(" again %d/%d", wrong(h, k), wrong(k, NULL));
