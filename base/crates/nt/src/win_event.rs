@@ -152,6 +152,11 @@ impl Hooks {
         self.list.iter().find(|h| h.handle == handle).copied()
     }
 
+    /// 有没有听这种事的
+    pub fn hears(&self, event: u32) -> bool {
+        self.list.iter().any(|h| (h.first..=h.last).contains(&event))
+    }
+
     /// 要听这件事的，先叫的在前
     pub fn listeners(&self, e: &Happened) -> Vec<Hook> {
         self.list.iter().rev().filter(|h| h.wants(e)).copied().collect()

@@ -252,9 +252,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         !self.cbt_refuses(hook::HCBT_ACTIVATE, u64::from(hwnd), 0, &data)
     }
 
-    /// HCBT_SETFOCUS：换焦点以前（`hwnd` 是 0 是拿走），lParam 是原来的；焦点没变的不问（`Window/cbt_focus_again`）
+    /// HCBT_SETFOCUS：换焦点以前（`hwnd` 是 0 是拿走），lParam 是原来的；焦点没变的不问（`Window/cbt_focus_again`），
+    /// 本来就没有、又拿走的照问（`Again/focus_none_nobody`）
     pub(super) fn cbt_focus(&self, hwnd: u32) -> bool {
         let old = self.input.of(Self::thread_id()).focus;
-        old == hwnd || !self.cbt_refuses(hook::HCBT_SETFOCUS, u64::from(hwnd), u64::from(old), &[])
+        old == hwnd && hwnd != 0 || !self.cbt_refuses(hook::HCBT_SETFOCUS, u64::from(hwnd), u64::from(old), &[])
     }
 }

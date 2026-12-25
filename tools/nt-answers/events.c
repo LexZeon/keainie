@@ -495,6 +495,75 @@ static void in_context(void)
     fflush(stdout);
 }
 
+/* 当场叫的回调里卸掉后一个、装一个新的；报给的窗口不在 */
+static HWINEVENTHOOK first, added;
+static int firsts, seconds, addeds, notes[2];
+static DWORD noted_thread;
+static void CALLBACK one(HWINEVENTHOOK h, DWORD e, HWND w, LONG o, LONG c, DWORD t, DWORD m) { (void)h, (void)e, (void)w, (void)o, (void)c, (void)t, (void)m; firsts++; }
+static void CALLBACK extra(HWINEVENTHOOK h, DWORD e, HWND w, LONG o, LONG c, DWORD t, DWORD m) { (void)h, (void)e, (void)w, (void)o, (void)c, (void)t, (void)m; addeds++; }
+static void CALLBACK two(HWINEVENTHOOK h, DWORD e, HWND w, LONG o, LONG c, DWORD t, DWORD m)
+{
+    (void)h, (void)e, (void)w, (void)o, (void)c, (void)t, (void)m;
+    seconds++;
+    if (first) printf(" un=%d", UnhookWinEvent(first)), first = NULL;
+    else if (!added) added = SetWinEventHook(EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE, GetModuleHandleW(NULL), extra, GetCurrentProcessId(), 0, WINEVENT_INCONTEXT);
+}
+static void CALLBACK note(HWINEVENTHOOK h, DWORD e, HWND w, LONG o, LONG c, DWORD t, DWORD m)
+{
+    (void)e, (void)w, (void)o, (void)m;
+    if (c == 77) notes[h == last_hook]++, noted_thread = t;
+}
+static void inside(void)
+{
+    static const char *names[] = {"good", "bad", "null", "gone", "message", "desktop", "messageonly", "low", "broadcast", "one", "hidden"};
+    HINSTANCE self = GetModuleHandleW(NULL);
+    HWND w[11], gone = make(0, CLASS, L"g", WS_POPUP, 0, 0, 10, 10, NULL);
+    HWINEVENTHOOK h, all;
+    int i, k;
+    DWORD e;
+    for (k = 0; k < 2; k++) {
+        DWORD flags = k ? WINEVENT_OUTOFCONTEXT : WINEVENT_INCONTEXT;
+        firsts = seconds = addeds = 0, added = NULL;
+        first = SetWinEventHook(EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE, self, one, GetCurrentProcessId(), 0, flags);
+        h = SetWinEventHook(EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE, self, two, GetCurrentProcessId(), 0, flags);
+        printf("Events/unhook_inside_%d\t", k);
+        SetWindowTextW(top, L"u1"), pump();
+        printf(" first=%d second=%d", firsts, seconds);
+        SetWindowTextW(top, L"u2"), pump();
+        printf(" added=%d", addeds);
+        SetWindowTextW(top, L"u3"), pump();
+        printf(" then=%d,%d,%d\n", firsts, seconds, addeds);
+        if (added) UnhookWinEvent(added);
+        UnhookWinEvent(h);
+    }
+    w[0] = top, w[1] = (HWND)(ULONG_PTR)0x12345678, w[2] = NULL, w[3] = gone, w[4] = HWND_MESSAGE, w[5] = GetDesktopWindow();
+    w[6] = make(0, CLASS, L"m", 0, 0, 0, 0, 0, HWND_MESSAGE), w[7] = (HWND)(ULONG_PTR)((ULONG_PTR)top & 0xffff), w[8] = HWND_BROADCAST, w[9] = (HWND)1, w[10] = make(0, CLASS, L"h", WS_POPUP, 0, 0, 10, 10, NULL);
+    DestroyWindow(gone);
+    for (k = 0; k < 2; k++) {
+        DWORD flags = k ? WINEVENT_OUTOFCONTEXT : WINEVENT_INCONTEXT;
+        h = SetWinEventHook(EVENT_OBJECT_VALUECHANGE, EVENT_OBJECT_VALUECHANGE, self, note, GetCurrentProcessId(), 0, flags);
+        all = SetWinEventHook(EVENT_OBJECT_VALUECHANGE, EVENT_OBJECT_VALUECHANGE, self, note, 0, 0, flags);
+        last_hook = all;
+        printf("Events/notify_%s\t", k ? "later" : "at_once");
+        used = 0, logs[0] = 0;
+        for (i = 0; i < 11; i++) {
+            notes[0] = notes[1] = 0, noted_thread = 0;
+            SetLastError(777);
+            NotifyWinEvent(EVENT_OBJECT_VALUECHANGE, w[i], OBJID_CLIENT, 77);
+            e = GetLastError();
+            if (k) pump();
+            if (i != 7) printf(" %s=%d,%d,%lu", names[i], notes[0], notes[1], e);
+            used += sprintf(logs + used, " %s=%s", names[i], !noted_thread ? "-" : noted_thread == me ? "me" : "other");
+            if (i == 7) used += sprintf(logs + used, ",%d,%d,%lu", notes[0], notes[1], e);
+        }
+        printf("\nEvents/notify_%s_thread\t%s\n", k ? "later" : "at_once", logs);
+        used = 0, logs[0] = 0;
+        UnhookWinEvent(h), UnhookWinEvent(all);
+    }
+    DestroyWindow(w[6]), DestroyWindow(w[10]);
+    fflush(stdout);
+}
+
 /* 子进程：开一扇窗，照父进程的吩咐做，再盯着父进程的窗口 */
 static int child_main(HWND theirs)
 {
@@ -566,6 +635,16 @@ static void elsewhere(void)
     SetWindowTextW(top, L"mine");
     step("mine");
     UnhookWinEvent(h);
+    /* 替那边的窗口报：算谁的 */
+    h = SetWinEventHook(EVENT_OBJECT_VALUECHANGE, EVENT_OBJECT_VALUECHANGE, NULL, note, GetCurrentProcessId(), 0, WINEVENT_OUTOFCONTEXT);
+    last_hook = SetWinEventHook(EVENT_OBJECT_VALUECHANGE, EVENT_OBJECT_VALUECHANGE, NULL, note, pi.dwProcessId, 0, WINEVENT_OUTOFCONTEXT);
+    notes[0] = notes[1] = 0, noted_thread = 0;
+    SetLastError(777);
+    NotifyWinEvent(EVENT_OBJECT_VALUECHANGE, far_top, OBJID_CLIENT, 77);
+    r = GetLastError();
+    pump();
+    printf(" theirs=%d,%d,%lu,%s", notes[0], notes[1], (DWORD)r, noted_thread == pi.dwThreadId ? "them" : noted_thread == me ? "me" : "-");
+    UnhookWinEvent(h), UnhookWinEvent(last_hook);
     /* 盯着那条线程的；盯着所有的 */
     h = E(SetWinEventHook(EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE, NULL, event, 0, pi.dwThreadId, WINEVENT_OUTOFCONTEXT));
     printf(" thread=%d,%s", h != NULL, err());
@@ -609,6 +688,7 @@ int main(int c, char **v)
     when();
     errors();
     in_context();
+    inside();
     elsewhere();
     fflush(stdout);
     return 0;

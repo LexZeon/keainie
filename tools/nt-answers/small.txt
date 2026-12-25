@@ -132,8 +132,8 @@ narrow.c	narrow/windows-2025.tsv	73	-lgdi32 -luser32
 narrow.c	narrow32/windows-2025.tsv	77	-m32 -lgdi32 -luser32
 shape.c	shape/windows-2025.tsv	24	-lgdi32 -luser32
 shape.c	shape32/windows-2025.tsv	22	-m32 -lgdi32 -luser32
-events.c	events/windows-2025.tsv	11	-lgdi32 -luser32
-events.c	events32/windows-2025.tsv	11	-m32 -lgdi32 -luser32
+events.c	events/windows-2025.tsv	15	-lgdi32 -luser32
+events.c	events32/windows-2025.tsv	15	-m32 -lgdi32 -luser32
 focusgone.c	focusgone/windows-2025.tsv	11	-luser32
 focusgone.c	focusgone32/windows-2025.tsv	11	-m32 -luser32
 palette.c	palette/windows-2025.tsv	123	-lgdi32 -luser32
@@ -155,3 +155,5 @@ gdirace.c	gdirace/windows-2025.tsv	24	-lgdi32 -luser32
 gdirace.c	gdirace32/windows-2025.tsv	24	-m32 -lgdi32 -luser32
 paletteuse.c	paletteuse/windows-2025.tsv	72	-lgdi32 -luser32
 paletteuse.c	paletteuse32/windows-2025.tsv	72	-m32 -lgdi32 -luser32
+again.c	again/windows-2025.tsv	51	-luser32
+again.c	again32/windows-2025.tsv	51	-m32 -luser32

@@ -15,5 +15,11 @@ Events/threads	 bythread: t:800c:0:0 own: t:800c:-4:9 there=0,6 still: t:800c:0:
 Events/errors	 order=0,1426 noproc=0,1427 nomodule=0,1428 nomodule_own=0,1428 incontext=1,0 flags=0,1004 flags8=1,777 skip=1,777 thread=0,1444 process=1,777 mismatch=1,777 both=1,777 zero=1,777 huge=1,777 unhook=0,6,0,6 notify=777,777,777 there=0,777
 Events/incontext	hook=1 at_once: t:800c:0:0 thread: t:800c:0:0 un=1
 Events/skip	 ownthread: - notify: - ownprocess: -
+Events/unhook_inside_0	 un=1 first=0 second=1 added=0 then=0,3,1
+Events/unhook_inside_1	 un=1 first=0 second=1 added=0 then=0,3,1
+Events/notify_at_once	 good=1,1,777 bad=0,0,1400 null=0,0,1400 gone=0,0,1400 message=0,0,1400 desktop=0,1,777 messageonly=1,1,777 broadcast=0,0,1400 one=0,0,1400 hidden=1,1,777
+Events/notify_at_once_thread	 good=me bad=- null=- gone=- message=- desktop=other messageonly=me low=-,0,0,1400 broadcast=- one=- hidden=me
+Events/notify_later	 good=1,1,777 bad=0,0,1400 null=0,0,1400 gone=0,0,1400 message=0,0,1400 desktop=0,1,777 messageonly=1,1,777 broadcast=0,0,1400 one=0,0,1400 hidden=1,1,777
+Events/notify_later_thread	 good=me bad=- null=- gone=- message=- desktop=other messageonly=me low=-,0,0,1400 broadcast=- one=- hidden=me
 Events/child	hook=1,777 theirs: f:800c:0:0! mine: -
-Events/abroad	hook=1,777 text: f:800c:0:0! move: f:800b:0:0! hide: f:8003:0:0! notify: f:800e:-4:3! mine: - thread=1,777 text: f:800c:0:0! all=1,777 text: f:800c:0:0! dead=1,777
+Events/abroad	hook=1,777 text: f:800c:0:0! move: f:800b:0:0! hide: f:8003:0:0! notify: f:800e:-4:3! mine: - theirs=0,1,777,them thread=1,777 text: f:800c:0:0! all=1,777 text: f:800c:0:0! dead=1,777

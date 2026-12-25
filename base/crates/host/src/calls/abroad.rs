@@ -595,6 +595,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.abroad()?.window_owner(hwnd)
     }
 
+    /// 进程 `process` 的窗口 `hwnd` 是哪条线程的；窗口不在了答 None
+    pub(super) fn thread_abroad(&self, process: u32, hwnd: u32) -> Option<u32> {
+        let values = [hwnd.into(), 0, CALL_HWND_PARAM_GET_WINDOW_THREAD.into()];
+        let outcome = self.ask_abroad(process, HWND_PARAM, &[Kind::Value; 3], &values).ok()?;
+        Some(outcome.status.0).filter(|&thread| thread != 0)
+    }
+
     /// 窗口的客户区左上角在屏幕的哪儿，别的进程的也行（`map_points`、`map_points_mine`）
     pub(super) fn origin_anywhere(&self, hwnd: u64) -> Option<(i32, i32)> {
         if hwnd == 0 || hwnd as u32 == DESKTOP {

@@ -371,8 +371,8 @@ pub struct Calls<H: Host, P> {
     windows: base_nt::window::Windows,
     /// 顶层窗口在 Mac 上的那一半（ADR 0238）：顶层窗口显示时建（ADR 0275），DXMT 借窗口记录时没有也建
     cocoa: std::sync::Mutex<std::collections::HashMap<u32, std::sync::Arc<crate::cocoa::Window>>>,
-    /// 正在销毁的窗口（[`Calls::destroy`]）：窗口过程收到 WM_DESTROY 时再 DestroyWindow 它，不再从头销毁一遍
-    destroying: std::sync::Mutex<std::collections::HashSet<u32>>,
+    /// 正在收 WM_NCDESTROY 的窗口（[`Calls::destroy`]）：这时候又销毁它的，不再报一回 EVENT_OBJECT_DESTROY
+    nc_destroying: std::sync::Mutex<std::collections::HashSet<u32>>,
     /// 前台窗口、每条线程的活动窗口和焦点（ADR 0233）
     input: base_nt::attach::Input,
     /// 借来的 win32u.dll 是不是对接表认得的那一版（[`crate::wine::check`]，[`Calls::set_wine_checked`]）。
@@ -672,7 +672,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             classes: base_nt::class::Classes::new(),
             windows: base_nt::window::Windows::new(),
             cocoa: std::sync::Mutex::new(std::collections::HashMap::new()),
-            destroying: std::sync::Mutex::new(std::collections::HashSet::new()),
+            nc_destroying: std::sync::Mutex::new(std::collections::HashSet::new()),
             input: base_nt::attach::Input::new(),
             wine_checked: std::sync::atomic::AtomicBool::new(false),
             gdi: std::sync::Mutex::new(None),
@@ -6504,38 +6504,38 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     ///
     /// 6. 顶层窗口挂着的菜单最后一起毁（文档「DestroyWindow」）。
     ///
-    /// 窗口过程在这中间又销毁它的，什么也不做（答 TRUE）。装了 WH_CBT 的最先问它，不让的答 false
+    /// 窗口过程、钩子在这中间又销毁它的，里层从头整个再走一遍，外层回来看见它没了就不往下做、照样答 TRUE（真 Windows 2025 的
+    /// `Again/destroy_*`，tools/nt-answers/again.c）。装了 WH_CBT 的最先问它，不让的答 false
     fn destroy(&self, hwnd: u32) -> bool {
         use base_nt::window::*;
         /// 真 Windows 销毁窗口时头一条（`Window/destroy_detail` 的 0090），文档没写
         const DESTROY_NOTICE: u32 = 0x0090;
-        if !self.destroying.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(hwnd) {
-            return true;
-        }
-        let done = || {
-            self.destroying.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&hwnd);
-        };
         if !self.cbt_destroy(hwnd) {
-            done();
             return false;
         }
-        let Some((style, parent)) = self.windows.with(u64::from(hwnd), |w| (w.style, w.parent)) else {
-            done();
-            return true;
-        };
+        let Some((style, parent)) = self.windows.with(u64::from(hwnd), |w| (w.style, w.parent)) else { return true };
         let _ = self.send(hwnd, DESTROY_NOTICE, 0, 0);
+        if !self.is_there(hwnd) {
+            return true;
+        }
         // 开着的菜单是它的：先关，菜单循环回到自己手上就回去（`Window/ended_timer`）
         self.shut_menu_here(Some(hwnd));
         if style & (WS_VISIBLE | WS_CHILD) == WS_VISIBLE | WS_CHILD {
             // 子窗口还有一条 WM_SHOWWINDOW（真 Windows 2025 的 `Focus/destroy`），顶层窗口没有（`top_destroy`）
             let _ = self.send(hwnd, WM_SHOWWINDOW, 0, 0);
         }
-        if style & WS_VISIBLE != 0 && self.windows.full(u64::from(hwnd)).is_some() {
+        if style & WS_VISIBLE != 0 && self.is_there(hwnd) {
             self.place(hwnd, 0, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE);
+            // 本来就藏着的，报了 EVENT_OBJECT_DESTROY 才交焦点（`Again/destroy_0_0047`），在 send_destroy 里
+            self.focus_up(hwnd);
         }
-        self.focus_up(hwnd);
         for owned in self.windows.owned(hwnd) {
-            self.destroy(owned);
+            if self.is_there(owned) {
+                self.destroy(owned);
+            }
+        }
+        if !self.is_there(hwnd) {
+            return true;
         }
         // 前台刚换到它这里、这条线程还没取消息，不知道它是活动窗口：没有谁失去激活，窗口真没了再把前台交出去
         // （真 Windows 2025 的 `Window/thr_front_late_exit`、`thr_front_late_set`）
@@ -6543,12 +6543,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let unaware = self.windows.leaving(hwnd).filter(|_| self.input.of(me).active != hwnd);
         let previous = self.input.previous(me);
         self.activate_next(hwnd, Gone::Destroyed { seen: style & WS_VISIBLE != 0 && parent == 0 });
+        if !self.is_there(hwnd) {
+            return true;
+        }
         // 文档「DestroyWindow」：连窗口的菜单一起毁（`Window/menu_window_destroyed`，ADR 0310）
         let menu = self.window_menu(u64::from(hwnd));
-        // 跟着父窗口没的不报（真 Windows 2025 的 `Events/tree` 的 destroy）
-        self.announce_window(base_nt::win_event::EVENT_OBJECT_DESTROY, hwnd);
+        // 跟着父窗口没的不报（真 Windows 2025 的 `Events/tree` 的 destroy）；在 WM_NCDESTROY 里又毁一回的也不报（`Again/destroy_*_0082`）
+        if !self.nc_destroying.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&hwnd) {
+            self.announce_window(base_nt::win_event::EVENT_OBJECT_DESTROY, hwnd);
+        }
         self.send_destroy(hwnd);
-        let front = self.send_nc_destroy(hwnd);
+        let Some(front) = self.send_nc_destroy(hwnd) else { return true };
         if let Some(gone) = unaware.filter(|_| front) {
             // 还当别的窗口激活着的，前台就是那个，不往外交（`Window/seam_killed_late*`、`thr_front_late_kept`）
             match self.input.of(me).active {
@@ -6561,30 +6566,51 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if let Some(menu) = menu {
             self.icons.destroy_menu(menu);
         }
-        done();
         true
     }
 
-    /// WM_DESTROY：先它，再往下每个子窗口。剪贴板的主人紧挨着在自己的 WM_DESTROY 以前收 WM_RENDERALLFORMATS，
+    fn is_there(&self, hwnd: u32) -> bool {
+        self.windows.full(u64::from(hwnd)).is_some()
+    }
+
+    /// WM_DESTROY：先它，再往下每个子窗口，每个收到以前把焦点交上去。剪贴板的主人紧挨着在自己的 WM_DESTROY 以前收 WM_RENDERALLFORMATS，
     /// 那时已经藏起来了，子窗口当主人也一样（`Window/wh_clip_top_gone`、`wh_clip_child_gone`、`wh_clip_grand_gone`）
     fn send_destroy(&self, hwnd: u32) {
-        self.clipboard_owner_leaves(hwnd);
-        let _ = self.send(hwnd, base_nt::window::WM_DESTROY, 0, 0);
+        self.focus_up(hwnd);
+        if self.is_there(hwnd) {
+            self.clipboard_owner_leaves(hwnd);
+        }
+        if self.is_there(hwnd) {
+            let _ = self.send(hwnd, base_nt::window::WM_DESTROY, 0, 0);
+        }
+        if !self.is_there(hwnd) {
+            return;
+        }
         for child in self.windows.children(hwnd) {
-            self.focus_up(child);
             self.send_destroy(child);
         }
     }
 
-    /// WM_NCDESTROY：先子窗口，再它；发完拿掉（答的见 [`Calls::forget_window`]）
-    fn send_nc_destroy(&self, hwnd: u32) -> bool {
+    /// WM_NCDESTROY：先子窗口，再它；发完拿掉（答的见 [`Calls::forget_window`]）。这中间已经没了的答 None
+    fn send_nc_destroy(&self, hwnd: u32) -> Option<bool> {
         // 子窗口的 WM_DESTROY 以前交上来的焦点再往上交（`Focus/destroy_parent`）
         self.focus_up(hwnd);
+        if !self.is_there(hwnd) {
+            return None;
+        }
         for child in self.windows.children(hwnd) {
             self.send_nc_destroy(child);
         }
+        if !self.is_there(hwnd) {
+            return None;
+        }
+        let set = || self.nc_destroying.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let first = set().insert(hwnd);
         let _ = self.send(hwnd, base_nt::window::WM_NCDESTROY, 0, 0);
-        self.forget_window(hwnd)
+        if first {
+            set().remove(&hwnd);
+        }
+        self.is_there(hwnd).then(|| self.forget_window(hwnd))
     }
 
     /// 从窗口表拿掉一个窗口：投递给它的消息、它的计时器一起扔掉（`Window/destroy_queue`），前台、活动、焦点里是它的清掉，
@@ -8328,7 +8354,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 换这条线程的键盘焦点（文档「WM_KILLFOCUS」「WM_SETFOCUS」「WM_IME_SETCONTEXT」「WM_IME_NOTIFY」，ADR 0273），答原来的。
     /// 次序照真 Windows 2022、2025 的 `Window/focus_switch`、`focus_null`、`focus_again`：原来的 WM_KILLFOCUS(新的)、
     /// WM_IME_SETCONTEXT(0)，新的 WM_IME_SETCONTEXT(1, ISC_SHOWUIALL)；换了窗口的，原来的 WM_IME_NOTIFY(IMN_CLOSESTATUSWINDOW)、
-    /// 新的 WM_IME_NOTIFY(IMN_OPENSTATUSWINDOW)；最后新的 WM_SETFOCUS(原来的)。新旧一样也照发（没有那两条 WM_IME_NOTIFY）
+    /// 新的 WM_IME_NOTIFY(IMN_OPENSTATUSWINDOW)；最后新的 WM_SETFOCUS(原来的)。新旧一样也照发（没有那两条 WM_IME_NOTIFY）。
+    /// 原来的收那两条的时候把焦点换到了别处的（填表校验：不对就把焦点要回来），到此为止：新的什么也收不到、不报
+    /// （真 Windows 2025 的 `Again/focus_*`）
     fn change_focus(&self, hwnd: u32) -> u32 {
         use base_nt::window::*;
         /// 文档「WM_IME_SETCONTEXT」的 ISC_SHOWUIALL（真 Windows `Window/show_detail` 的 C000000F）
@@ -8337,10 +8365,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         const IMN_CLOSESTATUSWINDOW: u64 = 1;
         const IMN_OPENSTATUSWINDOW: u64 = 2;
         let old = self.input.set_focus(Self::thread_id(), hwnd);
-        let alive = |w: u32| w != 0 && self.windows.full(u64::from(w)).is_some();
+        let alive = |w: u32| w != 0 && self.is_there(w);
+        let report = || {
+            use base_nt::win_event::{EVENT_OBJECT_FOCUS, OBJID_CLIENT};
+            self.announce(EVENT_OBJECT_FOCUS, hwnd, OBJID_CLIENT, 0);
+        };
+        if hwnd == 0 && old != 0 {
+            // 没有焦点了的也报，窗口是 0（真 Windows 2025 的 `Events/top` 的 off），在原来的收到以前（`Again/focus_none_*`）
+            report();
+        }
         if alive(old) {
             let _ = self.send(old, WM_KILLFOCUS, u64::from(hwnd), 0);
             let _ = self.send(old, WM_IME_SETCONTEXT, 0, ISC_SHOWUIALL);
+        }
+        // 答原来的，它在这中间没了的答 0（`Again/edit_focus_moves`）
+        let before = || if alive(old) { old } else { 0 };
+        if self.input.of(Self::thread_id()).focus != hwnd {
+            return before();
         }
         if alive(hwnd) {
             let _ = self.send(hwnd, WM_IME_SETCONTEXT, 1, ISC_SHOWUIALL);
@@ -8353,16 +8394,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let _ = self.send(hwnd, WM_IME_NOTIFY, IMN_OPENSTATUSWINDOW, 0);
             }
         }
-        if old != hwnd {
-            // 没有焦点了的也报，窗口是 0（真 Windows 2025 的 `Events/top` 的 off）；原来的 WM_KILLFOCUS 里做的事在前，
-            // 新的 WM_SETFOCUS 里做的在后（`edit`）
-            use base_nt::win_event::{EVENT_OBJECT_FOCUS, OBJID_CLIENT};
-            self.announce(EVENT_OBJECT_FOCUS, hwnd, OBJID_CLIENT, 0);
+        if old != hwnd && hwnd != 0 {
+            // 原来的 WM_KILLFOCUS 里做的事在前，新的 WM_SETFOCUS 里做的在后（`Events/edit`）
+            report();
         }
         if alive(hwnd) {
             let _ = self.send(hwnd, WM_SETFOCUS, u64::from(old), 0);
         }
-        old
+        before()
     }
 
     /// `NtUserSetFocus(窗口)`（文档「SetFocus」，ADR 0273）：给 0 是拿走焦点；窗口不在答 0、错误码 1400；

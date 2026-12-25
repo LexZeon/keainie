@@ -81,9 +81,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.has_event_hooks.store(!hooks.is_empty(), Ordering::Relaxed);
     }
 
-    /// `NtUserNotifyWinEvent(事件, 窗口, 对象, 孩子)`（文档「NotifyWinEvent」）：程序自己报的，什么事件都收，错误码不动（`errors` 的 notify）
+    /// `NtUserNotifyWinEvent(事件, 窗口, 对象, 孩子)`（文档「NotifyWinEvent」）：程序自己报的，什么事件都收。没人听的什么也不看、
+    /// 错误码不动（`Events/errors` 的 notify）。有人听的，窗口不在（坏的、0、毁掉的、HWND_MESSAGE）不叫谁、错误码 1400；
+    /// 桌面窗口不是这个进程的；别的进程的窗口算那个进程、那条线程的（`Events/notify_*`、`abroad` 的 theirs）
     pub(super) fn notify_win_event(&self, a: &Arguments) -> Status {
-        self.announce(a.get(0) as u32, a.get(1) as u32, a.get(2) as u32 as i32, a.get(3) as u32 as i32);
+        const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
+        let (event, hwnd) = (a.get(0) as u32, a.get(1) as u32);
+        if !self.has_event_hooks.load(Ordering::Relaxed) || !self.event_hooks().hears(event) {
+            return Status(0);
+        }
+        let owner = match self.windows.with(hwnd.into(), |w| w.thread as u32) {
+            Some(thread) => Some((base_nt::process::this_id(), Some(thread))),
+            None if hwnd == DESKTOP => Some((0, Some(0))),
+            None => self.owner_abroad(hwnd.into()).map(|process| (process, self.thread_abroad(process, hwnd))),
+        };
+        let Some((process, Some(thread))) = owner else {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+            return Status(0);
+        };
+        let (object, child, time) = (a.get(2) as u32 as i32, a.get(3) as u32 as i32, Self::tick_count());
+        self.pass_on(&Happened { event, hwnd, object, child, process, thread, time });
         Status(0)
     }
 
@@ -113,17 +130,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (hwnd, thread) = owner.unwrap_or((hwnd, Self::thread_id()));
         let process = base_nt::process::this_id();
         let e = Happened { event, hwnd, object, child, process, thread: thread as u32, time: Self::tick_count() };
-        let listeners = self.event_hooks().listeners(&e);
+        self.pass_on(&e);
+    }
+
+    /// 要听的一个个告诉：当场叫的叫到它以前再看一眼还在不在，前一个的过程可能刚把它卸了（`Events/unhook_inside_0`）；
+    /// 这当中新装的不叫
+    fn pass_on(&self, e: &Happened) {
+        let listeners = self.event_hooks().listeners(e);
         for hook in listeners {
             if hook.at_once() {
-                self.call_win_event(&hook, &e);
+                self.deliver_win_event(hook.handle, e);
             } else {
-                self.push_event(hook.owner, Event::Happened { hook: hook.handle, what: e });
+                self.push_event(hook.owner, Event::Happened { hook: hook.handle, what: *e });
             }
         }
     }
 
-    /// 轮到送一件排着的（取消息的时候）：钩子已经卸了的不送
+    /// 送一件（排着的是取消息的时候）：钩子已经卸了的不送
     pub(super) fn deliver_win_event(&self, hook: u32, what: &Happened) {
         let hook = self.event_hooks().find(hook);
         if let Some(hook) = hook {
