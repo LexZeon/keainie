@@ -13,7 +13,7 @@
 # 运行时要带 base/wine-patches 的 0008（ntdll.dll）、0009（kernelbase.dll）、0010（dwrite.so）：缺头一个子进程一开头就崩，
 # 缺第二个键盘鼠标不理、关不掉，缺第三个偶尔崩。同意以后的还要 0011（kernelbase、userenv、advapi32）、0012（dwmapi）：
 # 缺前一个放带声音的 mp4 时整个崩掉，缺后一个菜单四周是黑的；0013（dbghelp）：崩溃报告里的转储不是空的；
-# 0014（ntdll）：缺它偶尔卡死。放 H.264 要把 base/media/build.sh 编的两个文件也放进运行时。
+# 0014（ntdll）：缺它偶尔卡死。放 H.264 要、带声音的 mp4 要把 base/media/build.sh 编的几个文件也放进运行时。
 #
 # 条款页上的「Continue」就是同意 Mozilla 的使用条款和隐私声明，要人自己点头。平常这里不点，不按会替它按下去的回车、空格，
 # 也不拿企业策略绕过去。带上 FIREFOX_TERMS=agreed，就是跑脚本的人自己说：我同意 Firefox 的使用条款和隐私声明。
