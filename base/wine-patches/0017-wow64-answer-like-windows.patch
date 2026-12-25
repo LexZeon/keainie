@@ -19,7 +19,9 @@ Nothing can be allocated, mapped, freed or changed above the limit of the
 program (2 GB unless the exe is large address aware). The block from there to
 4 GB can be asked about, and ends a walk through the memory. An extended memory
 parameter hands its whole value on, and no parameters is a null pointer:
-a 32-bit program could not replace a placeholder.
+a 32-bit program could not replace a placeholder. An address that is picked
+for the program always fits in 32 bits, also when the requirements have no
+highest address or the memory is for another process.
 
 tools/nt-answers/windows32 and small32, asked on Windows Server 2022 and 2025.
 
@@ -1813,7 +1815,14 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
 --- a/dlls/wow64/virtual.c
 +++ b/dlls/wow64/virtual.c
-@@ -87,7 +87,13 @@
+@@ -82,12 +82,20 @@
+                                                 const MEM_EXTENDED_PARAMETER32 *params32, ULONG *count,
+                                                 BOOL set_limit )
+ {
++    /* set_limit: the native side picks the address, it has to fit in 32 bits. Whatever the limit of the
++     * other process is, the native side looks at that. */
+     ULONG i;
+     MEM_EXTENDED_PARAMETER *params;
      MEM_ADDRESS_REQUIREMENTS *req;
      MEM_ADDRESS_REQUIREMENTS32 *req32 = NULL;
  
@@ -1828,7 +1837,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
      params = Wow64AllocateTemp( (*count + 1) * sizeof(*params) + sizeof(*req) );
      req = (MEM_ADDRESS_REQUIREMENTS *)(params + *count + 1);
-@@ -105,7 +111,7 @@
+@@ -105,7 +113,7 @@
          case MemExtendedParameterAttributeFlags:
          case MemExtendedParameterNumaNode:
          case MemExtendedParameterImageMachine:
@@ -1837,7 +1846,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
              break;
          case MemExtendedParameterPartitionHandle:
          case MemExtendedParameterUserPhysicalHandle:
-@@ -116,7 +122,8 @@
+@@ -116,10 +124,13 @@
  
      if (req32)
      {
@@ -1847,7 +1856,12 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          req->LowestStartingAddress = ULongToPtr( req32->LowestStartingAddress );
          req->HighestEndingAddress  = ULongToPtr( req32->HighestEndingAddress );
          req->Alignment             = req32->Alignment;
-@@ -136,6 +143,31 @@
++        /* 0 means no limit */
++        if (set_limit && !req32->HighestEndingAddress) req->HighestEndingAddress = (void *)highest_user_address;
+     }
+     else if (set_limit)
+     {
+@@ -136,6 +147,31 @@
      return STATUS_SUCCESS;
  }
  
@@ -1879,7 +1893,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  /**********************************************************************
   *           wow64_NtAllocateVirtualMemory
   */
-@@ -153,6 +185,7 @@
+@@ -153,6 +189,7 @@
      BOOL is_current = RtlIsCurrentProcess( process );
      NTSTATUS status;
  
@@ -1887,17 +1901,21 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      if (!addr && (type & MEM_COMMIT)) type |= MEM_RESERVE;
  
      if (!is_current) send_cross_process_notification( process, CrossProcessPreVirtualAlloc,
-@@ -194,7 +227,8 @@
+@@ -192,9 +229,10 @@
+     NTSTATUS status;
+     MEM_EXTENDED_PARAMETER *params64;
      BOOL is_current = RtlIsCurrentProcess( process );
-     BOOL set_limit = (!*addr32 && is_current);
- 
+-    BOOL set_limit = (!*addr32 && is_current);
+-
 -    if (!addr) type |= MEM_RESERVE;
++    BOOL set_limit = !*addr32;
++
 +    if ((status = check_new_range( process, addr, size, type ))) return status;
 +    if (!addr && (type & MEM_COMMIT)) type |= MEM_RESERVE;
  
      if ((status = mem_extended_parameters_32to64( &params64, params32, &count, set_limit ))) return status;
  
-@@ -251,6 +285,7 @@
+@@ -251,6 +289,7 @@
  
      if ((status = mem_extended_parameters_32to64( &params64, params32, &count, FALSE ))) return status;
  
@@ -1905,7 +1923,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      *handle_ptr = 0;
      status = NtCreateSectionEx( &handle, access, objattr_32to64( &attr, attr32 ),
                                  size, protect, flags, file, params64, count );
-@@ -320,6 +355,7 @@
+@@ -320,6 +359,7 @@
      BOOL is_current = RtlIsCurrentProcess( process );
      NTSTATUS status;
  
@@ -1913,7 +1931,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      if (!is_current) send_cross_process_notification( process, CrossProcessPreVirtualFree,
                                                        addr, size, 2, type, 0 );
      else if (pBTCpuNotifyMemoryFree) pBTCpuNotifyMemoryFree( addr, size, type, FALSE, 0 );
-@@ -477,6 +513,7 @@
+@@ -477,6 +517,7 @@
      NTSTATUS status;
      void *prev = NtCurrentTeb()->Tib.ArbitraryUserPointer;
  
@@ -1921,15 +1939,19 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      NtCurrentTeb()->Tib.ArbitraryUserPointer = ULongToPtr( NtCurrentTeb32()->Tib.ArbitraryUserPointer );
      status = NtMapViewOfSection( handle, process, addr_32to64( &addr, addr32 ), get_zero_bits( zero_bits ),
                                   commit, offset, size_32to64( &size, size32 ), inherit, alloc, protect );
-@@ -514,6 +551,7 @@
-     BOOL set_limit = (!*addr32 && is_current);
+@@ -511,9 +552,10 @@
+     NTSTATUS status;
+     MEM_EXTENDED_PARAMETER *params64;
+     BOOL is_current = RtlIsCurrentProcess( process );
+-    BOOL set_limit = (!*addr32 && is_current);
++    BOOL set_limit = !*addr32;
      void *prev = NtCurrentTeb()->Tib.ArbitraryUserPointer;
  
 +    if (is_above_limit( process, ULongToPtr( *addr32 ))) return STATUS_INVALID_PARAMETER;
      if ((status = mem_extended_parameters_32to64( &params64, params32, &count, set_limit ))) return status;
  
      NtCurrentTeb()->Tib.ArbitraryUserPointer = ULongToPtr( NtCurrentTeb32()->Tib.ArbitraryUserPointer );
-@@ -545,6 +583,7 @@
+@@ -545,6 +587,7 @@
      BOOL is_current = RtlIsCurrentProcess( process );
      NTSTATUS status;
  
@@ -1937,7 +1959,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      if (!is_current) send_cross_process_notification( process, CrossProcessPreVirtualProtect,
                                                        addr, size, 2, new_prot, 0 );
      else if (pBTCpuNotifyMemoryProtect) pBTCpuNotifyMemoryProtect( addr, size, new_prot, FALSE, 0 );
-@@ -563,6 +602,8 @@
+@@ -563,6 +606,8 @@
      return status;
  }
  
@@ -1946,7 +1968,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  /**********************************************************************
   *           wow64_NtQueryVirtualMemory
-@@ -576,7 +617,7 @@
+@@ -576,7 +621,7 @@
      ULONG len = get_ulong( &args );
      ULONG *retlen = get_ptr( &args );
  
@@ -1955,7 +1977,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      NTSTATUS status;
  
      switch (class)
-@@ -584,14 +625,14 @@
+@@ -584,14 +629,14 @@
      case MemoryBasicInformation:  /* MEMORY_BASIC_INFORMATION */
          if (len < sizeof(MEMORY_BASIC_INFORMATION32))
              status = STATUS_INFO_LENGTH_MISMATCH;
@@ -1972,7 +1994,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
              {
                  info32->BaseAddress = PtrToUlong( info.BaseAddress );
                  info32->AllocationBase = PtrToUlong( info.AllocationBase );
-@@ -600,8 +641,13 @@
+@@ -600,8 +645,13 @@
                  info32->State = info.State;
                  info32->Protect = info.Protect;
                  info32->Type = info.Type;
@@ -1988,7 +2010,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
              }
          }
          res_len = sizeof(MEMORY_BASIC_INFORMATION32);
-@@ -636,7 +682,7 @@
+@@ -636,7 +686,7 @@
              MEMORY_REGION_INFORMATION info;
              MEMORY_REGION_INFORMATION32 *info32 = ptr;
  
@@ -1997,7 +2019,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
              {
                  info32->AllocationBase = PtrToUlong( info.AllocationBase );
                  info32->AllocationProtect = info.AllocationProtect;
-@@ -682,7 +728,7 @@
+@@ -682,7 +732,7 @@
              MEMORY_IMAGE_INFORMATION info;
              MEMORY_IMAGE_INFORMATION32 *info32 = ptr;
  
@@ -2006,7 +2028,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
              {
                  info32->ImageBase   = PtrToUlong( info.ImageBase );
                  info32->SizeOfImage = info.SizeOfImage;
-@@ -700,8 +746,13 @@
+@@ -700,8 +750,13 @@
          status = NtQueryVirtualMemory( handle, addr, MemoryWineUnixWow64Funcs, ptr, len, &res_len );
          break;
  
@@ -2021,7 +2043,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          return STATUS_INVALID_INFO_CLASS;
      }
      if (!status || status == STATUS_INFO_LENGTH_MISMATCH) put_size( retlen, res_len );
-@@ -835,6 +886,7 @@
+@@ -835,6 +890,7 @@
      BOOL is_current = RtlIsCurrentProcess( process );
      NTSTATUS status;
  
@@ -2029,7 +2051,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      if (is_current && pBTCpuNotifyUnmapViewOfSection) pBTCpuNotifyUnmapViewOfSection( addr, FALSE, 0 );
      status = NtUnmapViewOfSection( process, addr );
      if (is_current && pBTCpuNotifyUnmapViewOfSection) pBTCpuNotifyUnmapViewOfSection( addr, TRUE, status );
-@@ -854,6 +906,7 @@
+@@ -854,6 +910,7 @@
      BOOL is_current = RtlIsCurrentProcess( process );
      NTSTATUS status;
  

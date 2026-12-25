@@ -1492,7 +1492,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 文档「ZwAllocateVirtualMemory」的 6 个参数：进程、地址放在哪、上限、大小放在哪、做什么、保护。
     fn allocate_memory(&self, a: &Arguments) -> Status {
-        let what = |base, size| self.space.allocate(base, a.get(2), size, a.get(4) as u32, a.get(5) as u32);
+        let bits = Self::reach_for_another(a.get(2));
+        let what = |base, size| self.space.allocate(base, bits, size, a.get(4) as u32, a.get(5) as u32);
         self.change_memory(a, 1, 3, what).err().unwrap_or(Status::SUCCESS)
     }
 
@@ -2327,7 +2328,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             process::check_is_this(&self.handles, a.handle(1), PROCESS_VM_OPERATION)?;
             space::check_view_protect(protect)?;
             let section = section::find(&self.handles, a.handle(0), Rights::handle_access(protect))?;
-            let [zero_bits, commit_size] = [a.get(3), a.get(4)];
+            let [zero_bits, commit_size] = [Self::reach_for_another(a.get(3)), a.get(4)];
             let call = MapView { base, zero_bits, commit_size, offset, size, top_down, protect };
             let (range, status) = self.space.map_view(&section, call)?;
             if crate::verbose() && self.space.query(range.start).is_ok_and(|i| i.kind == space::Kind::Image as u32) {
