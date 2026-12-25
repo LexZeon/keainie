@@ -651,11 +651,13 @@ struct Factory final : IClassFactory {
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **out) override
     {
         if (!out) return E_POINTER;
-        *out = iid == IID_IUnknown || iid == IID_IClassFactory ? this : NULL;
-        return *out ? S_OK : E_NOINTERFACE;
+        *out = NULL;
+        if (iid != IID_IUnknown && iid != IID_IClassFactory) return E_NOINTERFACE;
+        return *out = this, AddRef(), S_OK;
     }
-    ULONG STDMETHODCALLTYPE AddRef() override { return 2; }
-    ULONG STDMETHODCALLTYPE Release() override { return 1; }
+    // 只有这一个，不放掉；有人拿着就算进 objects，不然 COM 收没人用的 dll 时把它一起收走，再拿它造就崩（DllCanUnloadNow 的文档，factory_*_held）
+    ULONG STDMETHODCALLTYPE AddRef() override { return (ULONG)InterlockedIncrement(&objects); }
+    ULONG STDMETHODCALLTYPE Release() override { return (ULONG)InterlockedDecrement(&objects); }
     HRESULT STDMETHODCALLTYPE CreateInstance(IUnknown *outer, REFIID iid, void **out) override
     {
         if (!out) return E_POINTER;
