@@ -366,6 +366,11 @@ impl Token {
         Ok(())
     }
 
+    /// 分两个令牌的管理员，平常那个没提权的
+    pub fn is_plain_user(&self) -> bool {
+        self.state().elevation == LIMITED_ONE
+    }
+
     /// 这个令牌是这个进程的：查对象的描述符时照它（[`Identity::is`]）
     pub fn is_mine(&self) {
         FULL.store(self.state().elevation == FULL_ONE, std::sync::atomic::Ordering::Relaxed);

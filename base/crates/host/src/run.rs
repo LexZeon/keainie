@@ -19,7 +19,7 @@ use base_nt::registry::Registry;
 use base_nt::remote::{Outcome, Parcel};
 use base_nt::start::Start;
 use base_nt::{Host, Object, Status};
-use base_pe::{DIR_TLS, FILE_DLL};
+use base_pe::{Image, DIR_TLS, FILE_DLL};
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::ffi::c_void;
@@ -522,6 +522,22 @@ pub struct FromParent {
     pub token: Option<base_nt::token::Token>,
 }
 
+/// 是不是没说自己要管理员的老安装包（[`base_nt::installer`]）。清单放在程序旁边的也看
+fn is_installer(exe: &Path) -> bool {
+    const RT_VERSION: u16 = 16;
+    const RT_MANIFEST: u16 = 24;
+    let Some(file) = std::fs::File::open(exe).ok().and_then(|f| crate::runtime_registry::Mapped::new(&f)) else {
+        return false;
+    };
+    let Ok(image) = Image::parse(file.bytes()) else { return false };
+    let mut manifests = image.numbered_resources(RT_MANIFEST).unwrap_or_default();
+    let versions = image.numbered_resources(RT_VERSION).unwrap_or_default();
+    let name = exe.file_name().unwrap_or_default().to_string_lossy();
+    let beside = std::fs::read(exe.with_file_name(format!("{name}.manifest"))).unwrap_or_default();
+    manifests.push(&beside);
+    base_nt::installer::detected(&name, &manifests, &versions)
+}
+
 /// 和 [`run`] 一样执行 `exe`，但走 ntdll.dll 自己的启动流程（ADR 0162）：只放 exe 和 ntdll.dll，往 ntdll.dll 里填 unix 调用的入口，
 /// 再照 Wine 的 unix 侧从 `LdrInitializeThunk` 进去。exe 的导入、TLS、要装的 dll 都交给 ntdll.dll 的装载器。
 pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromParent) -> Result<Infallible, Error> {
@@ -539,6 +555,10 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     let mut calls = Calls::<Mac, Current>::new(Current, MacPages::new()?);
     if let Some(token) = parent.token {
         calls.token = Arc::new(token);
+    }
+    if narrow && calls.token.is_plain_user() && is_installer(exe) {
+        // 换不成就照没提权的开
+        let _ = calls.token.linked().and_then(|full| calls.token.become_full(&full));
     }
     let calls = Arc::new(calls);
     // 两个 BaseNamedObjects 里的事件、互斥体、信号量几个进程共用（ADR 0288）

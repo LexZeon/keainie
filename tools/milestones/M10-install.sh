@@ -5,7 +5,7 @@
 #
 #   tools/milestones/M10-install.sh <keainie-base> <ntdll.dll> <材料夹> [截图放哪]
 #
-# 只跑几样：M10_ONLY="msi inno"（nsis、msi、sfx、inno），平常全跑。
+# 只跑几样：M10_ONLY="msi inno"（nsis、msi、sfx、inno、old），平常全跑。
 #
 # 材料夹里要三样，没有的从官方的地方下来（一共 10 MB，核对 sha256），留着下回用；都不进仓库：
 # - nsis-3.13/：NSIS 官方的免安装包，makensis.exe 是 32 位程序（https://nsis.sourceforge.io/Download）；
@@ -39,7 +39,7 @@ fi
 fetch "${inno##*/}" "https://github.com/sabrogden/Ditto/releases/download/3.25.113.0/${inno##*/}" fc354f1e9b9d2984099d4da93b4c569866dfe9bf1f590c1313e85e07f41224d3
 export KEAINIE_BASE_HEADLESS=1 LC_ALL=en_US.UTF-8
 good=0 all=0
-want() { case " ${M10_ONLY:-nsis msi sfx inno} " in *" $1 "*) return 0 ;; esac; return 1; }
+want() { case " ${M10_ONLY:-nsis msi sfx inno old} " in *" $1 "*) return 0 ;; esac; return 1; }
 say() { printf '%s\n' "$*"; }
 ok() { say "  过  $*"; good=$((good + 1)) all=$((all + 1)); }
 bad() { say "  没过 $*"; all=$((all + 1)); }
@@ -369,7 +369,30 @@ inno_part() {
 
 }
 
-for part in nsis msi sfx inno; do want $part && ${part}_part; done
+# 五、老安装包：清单里没写要不要管理员的，名字像安装包的 32 位程序照要管理员的开，别的不动。
+# 裁判是文档（「User Account Control architecture」的 Installer detection technology）：答题的机器关着 UAC，问不到
+old_part() {
+    make=$work/old
+    mkdir -p "$make"
+    local bits got want_line name
+    for bits in i686 x86_64; do "$bits-w64-mingw32-gcc" -Os -s -o "$make/$bits.exe" "$parts/old.c" || return; done
+    printf '%s' '<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security></trustInfo></assembly>' >"$make/level.xml"
+    printf '1 24 "%s"\n' "$make/level.xml" >"$make/level.rc"
+    printf '1 VERSIONINFO\nBEGIN BLOCK "StringFileInfo" BEGIN BLOCK "040904b0" BEGIN VALUE "FileDescription", "Paint Setup" END END END\n' >"$make/version.rc"
+    for name in level version; do i686-w64-mingw32-windres "$make/$name.rc" -o "$make/$name.o" && i686-w64-mingw32-gcc -Os -s -o "$make/$name.exe" "$parts/old.c" "$make/$name.o" || return; done
+    cp "$make/i686.exe" "$make/old-setup.exe" && cp "$make/i686.exe" "$make/paint.exe" && cp "$make/x86_64.exe" "$make/old-setup64.exe" && cp "$make/level.exe" "$make/new-setup.exe" && mv "$make/version.exe" "$make/named.exe"
+    got=$(for name in old-setup paint old-setup64 new-setup named; do printf '%s：%s\n' "$name" "$(run 30 "./$name.exe" 2>/dev/null | tr -d '\r')"; done
+        printf '别的程序开的 old-setup：%s\n' "$(run 30 "$system/cmd.exe" /c old-setup.exe 2>/dev/null | tr -d '\r')")
+    want_line="old-setup：管理员 1，令牌 2
+paint：管理员 0，令牌 3
+old-setup64：管理员 0，令牌 3
+new-setup：管理员 0，令牌 3
+named：管理员 1，令牌 2
+别的程序开的 old-setup：管理员 1，令牌 2"
+    [ "$got" = "$want_line" ] && ok "没写要不要管理员的老安装包照管理员开，64 位的、写明了的、不像安装包的不动" || bad "老安装包：$(diff <(printf '%s\n' "$want_line") <(printf '%s\n' "$got") | grep '^>' | tr '\n' ' ')"
+}
+
+for part in nsis msi sfx inno old; do want $part && ${part}_part; done
 quiet && ok "没留下进程" || bad "留下的进程：$(mine | tr '\n' ' ')"
 [ -n "$shots" ] && say "截图在 $shots"
 say "安装包 $good / ${all}（$SECONDS 秒）"

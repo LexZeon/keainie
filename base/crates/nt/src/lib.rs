@@ -43,6 +43,7 @@ pub mod image;
 pub mod imc;
 pub mod info;
 pub mod input;
+pub mod installer;
 pub mod job;
 pub mod keyboard;
 pub mod keyed;

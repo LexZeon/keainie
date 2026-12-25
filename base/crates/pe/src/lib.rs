@@ -566,7 +566,21 @@ impl<'a> Image<'a> {
             return Ok(Vec::new());
         }
         let section = self.file_bytes(dir.rva, dir.size)?;
-        resource_data_named(section, kind, prefix)?.into_iter().map(|(rva, size)| self.file_bytes(rva, size)).collect()
+        let wanted = |name: Option<&str>| name.is_some_and(|n| n.starts_with(prefix));
+        resource_data_named(section, kind, wanted)?.into_iter().map(|(rva, size)| self.file_bytes(rva, size)).collect()
+    }
+
+    /// 按编号的类型 `kind` 里的每一份，不管名字是字还是编号
+    pub fn numbered_resources(&self, kind: u16) -> Result<Vec<&'a [u8]>> {
+        let dir = self.dirs[DIR_RESOURCE];
+        if dir.rva == 0 || dir.size == 0 {
+            return Ok(Vec::new());
+        }
+        let section = self.file_bytes(dir.rva, dir.size)?;
+        resource_data_named(section, kind, |_| true)?
+            .into_iter()
+            .map(|(rva, size)| self.file_bytes(rva, size))
+            .collect()
     }
 
     /// 映像里 `rva` 起的 `size` 个字节在文件里的样子（照 [`Image::pieces`] 的摆法换算）；不在文件里的答 Truncated
@@ -716,15 +730,15 @@ fn resource_data(section: &[u8], kind: &str) -> Result<Vec<(u32, u32)>> {
     Ok(found)
 }
 
-/// 按编号的类型 `kind` 下面、名字以 `prefix` 开头的每一项的每种语言：（rva，长度）
-fn resource_data_named(section: &[u8], kind: u16, prefix: &str) -> Result<Vec<(u32, u32)>> {
+/// 按编号的类型 `kind` 下面、名字是 `wanted` 要的（按编号的名字给 None）每一项的每种语言：（rva，长度）
+fn resource_data_named(section: &[u8], kind: u16, wanted: impl Fn(Option<&str>) -> bool) -> Result<Vec<(u32, u32)>> {
     let mut found = Vec::new();
     for (name, id, next) in directory_with_ids(section, 0)? {
         if name.is_some() || id != u32::from(kind) {
             continue;
         }
         for (name, _, language_dir) in directory_with_ids(section, sub_directory(next)?)? {
-            if name.as_deref().is_none_or(|n| !n.starts_with(prefix)) {
+            if !wanted(name.as_deref()) {
                 continue;
             }
             for (_, _, leaf) in directory_with_ids(section, sub_directory(language_dir)?)? {
