@@ -30,32 +30,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 最后一格放 HWND_BOTTOM；放不下答 STATUS_BUFFER_TOO_SMALL，告诉它要几格
     pub(super) fn build_hwnd_list(&self, a: &Arguments) -> Status {
         let (hwnd, children, thread) = (a.get(1), a.get(2) as u32 != 0, a.get(4) as u32);
-        if let Some(process) = self.owner_abroad(hwnd).filter(|_| a.get(0) == 0) {
-            return self.give_list(a, &self.list_abroad(a, Some(process), 0));
-        }
         let thread = (thread != 0).then_some(u64::from(thread));
         let list = if a.get(0) != 0 || hwnd == 0 {
             if children {
                 Vec::new()
             } else {
-                // 整个桌面的：别的进程的接在后面（`enum`、`enum_thread`）。还没做：几个进程的窗口谁在上面
-                // 别的进程来问的，第 4 个参数是它要的那个桌面的号
-                let wanted = if abroad::is_for_another() { Some(a.get(3)) } else { self.desktop_of(a.handle(0)) };
-                let Some(desktop) = wanted else { return Status::INVALID_HANDLE };
-                let mut all = match thread {
-                    None => self.windows.on_desktop(desktop),
-                    thread => self.windows.desktop_children(thread),
-                };
-                if thread.is_none() || all.is_empty() {
-                    all.extend(self.list_abroad(a, None, desktop));
-                }
-                all
+                // 整个桌面的：几个进程的一起，按 Z 序（xwin.c 的 `enum`、`enum_thread`，two/fore.c 的 `first`）
+                let Some(desktop) = self.desktop_of(a.handle(0)) else { return Status::INVALID_HANDLE };
+                self.windows.everywhere(|w| {
+                    let wanted = thread.map_or(w.desktop == desktop, |thread| u64::from(w.thread) == thread);
+                    w.parent == 0 && !w.message && wanted
+                })
             }
         } else if hwnd as u32 == DESKTOP {
             if children {
                 let mut all = Vec::new();
-                for top in self.windows.on_desktop(self.desktop_id()) {
-                    if self.windows.with(u64::from(top), |w| thread.is_none_or(|t| w.thread == t)) == Some(true) {
+                for top in self.windows.everywhere_on(self.desktop_id()) {
+                    let its = |w: &base_nt::desk::Card| thread.is_none_or(|t| u64::from(w.thread) == t);
+                    if self.windows.see(u64::from(top), its) == Some(true) {
                         all.push(top);
                     }
                     all.extend(self.windows.descendants(top, thread));
@@ -65,7 +57,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 vec![DESKTOP]
             }
         } else {
-            let Some(me) = self.windows.full(hwnd) else { return Status::INVALID_HANDLE };
+            let Some(me) = self.windows.see(hwnd, |w| w.hwnd) else { return Status::INVALID_HANDLE };
             if children {
                 self.windows.descendants(me, thread)
             } else {
@@ -75,7 +67,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     .iter()
                     .copied()
                     .filter(|&h| {
-                        self.windows.with(u64::from(h), |w| thread.is_none_or(|t| w.thread == t)) == Some(true)
+                        let its = |w: &base_nt::desk::Card| thread.is_none_or(|t| u64::from(w.thread) == t);
+                        self.windows.see(u64::from(h), its) == Some(true)
                     })
                     .collect()
             }
@@ -313,11 +306,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn is_child(&self, parent: u64, child: u64) -> bool {
         use base_nt::window::{WS_CHILD, WS_POPUP};
         let desktop = parent as u32 == DESKTOP;
-        let Some(parent) = (if desktop { Some(0) } else { self.windows.full(parent) }) else { return false };
+        let parent = if desktop { Some(0) } else { self.windows.see(parent, |w| w.hwnd) };
+        let Some(parent) = parent else { return false };
         let mut at = child;
         loop {
-            let look = |w: &mut base_nt::window::Window| (w.style, w.parent, w.message);
-            let Some((style, up, message)) = self.windows.with(at, look) else { return false };
+            let look = |w: &base_nt::desk::Card| (w.style, w.parent, w.message);
+            let Some((style, up, message)) = self.windows.see(at, look) else { return false };
             if style & WS_CHILD == 0 || up == 0 && (!desktop || message || style & WS_POPUP != 0) {
                 return false;
             }
@@ -333,7 +327,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn fit_to_own(&self, given: u32) -> u32 {
         use base_nt::window::{WS_CHILD, WS_POPUP};
         let mut at = given;
-        while let Some((style, up)) = self.windows.with(u64::from(at), |w| (w.style, w.parent)) {
+        while let Some((style, up)) = self.windows.see(u64::from(at), |w| (w.style, w.parent)) {
             match (style & (WS_CHILD | WS_POPUP), up) {
                 (WS_CHILD, 0) => return DESKTOP,
                 (WS_CHILD, up) => at = up,
@@ -406,12 +400,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 return;
             };
-            let Some(thread) = self.windows.with(u64::from(next), |w| w.thread) else { continue };
+            let Some(thread) = self.window_thread()(next) else { continue };
             // 收窗口的这一会儿，别的线程已经拿走了
             if !self.input.take_foreground(next) {
                 return;
             }
-            if self.windows.full(next.into()).is_some() {
+            if self.windows.see(next.into(), |_| ()).is_some() {
                 break (next, thread);
             }
             // 挑好它以后，它的线程把它销毁了。前台是这边清掉的就再挑；是那边清掉的，那边接着交
@@ -419,10 +413,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return;
             }
         };
+        self.input.desk().front_changed(Self::now());
+        self.show_active();
         self.cursor_changed();
-        if next != gone.owner {
+        let abroad = self.home_of(next).is_some();
+        if abroad {
+            self.settle_front(false);
+        }
+        if next != gone.owner || abroad {
             let from = if self.input.of(thread).active == next { Self::thread_id() } else { 0 };
-            return self.push_event(thread, base_nt::queue::Event::Activate { hwnd: next, from });
+            return self.push_front_event(next, thread, base_nt::queue::Event::Activate { hwnd: next, from });
         }
         if let Some(queue) = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_mut(&thread) {
             queue.stay_active();
@@ -430,6 +430,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if self.input.of(thread).active != next {
             self.input.set_active(thread, next);
             self.input.set_focus(thread, next);
+            self.show_active();
         }
         let mac = self.cocoa.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&next).cloned();
         if let Some(mac) = mac {
@@ -449,18 +450,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if hwnd as u32 == DESKTOP {
             return Status(0);
         }
-        let Some(me) = self.windows.full(hwnd) else {
+        let Some(me) = self.windows.see(hwnd, |w| w.hwnd) else {
             self.set_last_error(1400);
             return Status(0);
         };
         let root = |mut at: u32| {
-            while let Some(up) = self.windows.with(u64::from(at), |w| w.parent).filter(|&p| p != 0) {
+            while let Some(up) = self.windows.see(u64::from(at), |w| w.parent).filter(|&p| p != 0) {
                 at = up;
             }
             at
         };
         Status(match a.get(1) as u32 {
-            GA_PARENT => match self.windows.with(hwnd, |w| (w.parent, w.message)) {
+            GA_PARENT => match self.windows.see(hwnd, |w| (w.parent, w.message)) {
                 Some((0, false)) => DESKTOP,
                 Some((parent, _)) => parent,
                 None => 0,
@@ -473,7 +474,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 // family_desk_grandchild）；别的顶层窗口到这里为止
                 while let Some(owner) = self
                     .windows
-                    .with(u64::from(at), |w| match w.style & (WS_CHILD | WS_POPUP) {
+                    .see(u64::from(at), |w| match w.style & (WS_CHILD | WS_POPUP) {
                         0 => 0,
                         WS_CHILD if w.message => 0,
                         WS_CHILD => DESKTOP,
@@ -503,10 +504,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(0);
         }
         let thread = match a.get(0) as u32 {
-            0 => {
-                let foreground = self.input.foreground();
-                self.windows.with(u64::from(foreground), |w| w.thread).unwrap_or(0)
-            }
+            0 => match self.front_window() {
+                // 前台在别的进程里的，问它（two/fore.c 的 `first`）
+                Some((_, thread, Some(process))) => {
+                    return self.gui_thread_of(process, thread, at).unwrap_or_else(|| {
+                        let mut none = [0u8; SIZE];
+                        none[..4].copy_from_slice(&(SIZE as u32).to_le_bytes());
+                        Status(self.memory.write(at, &none).into())
+                    });
+                }
+                front => front.map_or(0, |(_, thread, _)| thread),
+            },
             id => u64::from(id),
         };
         let has_queue = || self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains_key(&thread);

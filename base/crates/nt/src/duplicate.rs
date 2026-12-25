@@ -49,7 +49,8 @@ pub trait Elsewhere<H: Host>: Send + Sync {
         parcel: &Parcel,
         section: Option<&Opened<Object<H>>>,
     ) -> Result<Outcome, Status>;
-    /// 窗口句柄 `window` 在别的进程占着的那一段里（[`crate::window::BLOCK`]）：是哪个进程（Mac 的进程号）。自己的、没人占的答 None
+    /// 窗口句柄 `window` 在别的进程占着的那一段里（[`crate::window::BLOCK`]）：是哪个进程（Mac 的进程号）。自己的、没人占的、
+    /// 占着它的进程已经没了的答 None
     fn window_owner(&self, _window: u64) -> Option<u32> {
         None
     }

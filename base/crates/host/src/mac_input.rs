@@ -27,6 +27,8 @@ pub enum MacInput {
     Gone { x: i32, y: i32 },
     /// 光标关住时（ClipCursor，ADR 0287）鼠标挪了多少
     Delta { dx: i32, dy: i32 },
+    /// 这个程序到前面来了（Cmd-Tab、点程序坞）
+    Active,
     /// 这个程序离开前台（Cmd-Tab 这些）：关住的光标放开
     Inactive,
     /// 鼠标键按下、松开，那一刻光标在 Windows 的屏幕坐标

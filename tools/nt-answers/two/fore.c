@@ -1,0 +1,466 @@
+/* SPDX-License-Identifier: MIT
+ * 前台窗口在两个进程之间换（文档「SetForegroundWindow」「AllowSetForegroundWindow」「LockSetForegroundWindow」「GetForegroundWindow」
+ * 「GetGUIThreadInfo」「WM_ACTIVATEAPP」）：谁换得到、两边各收到什么、窗口没了进程没了以后给谁。
+ * 一幕一对新进程：P 先开窗口到前台，再开子进程 C。一行一步：做的答什么、错误码，做完以后两边各自看到的前台、活动窗口、焦点，
+ * 再是两边各收到的消息。窗口叫 p1、p2、c1、c2，别的程序的叫 o；线程叫 P、C。
+ *   fore            小题天天跑的几幕（first hide leave killed back3 use4 key3）
+ *   fore <幕>       只这一幕
+ * 谁许把前台拿走是整台机器记着的：有人调过 AllowSetForegroundWindow、按过键以后不一样。答案是在新机器上这样一串串接着问的：first 到 owned、
+ * right1 到 grand、back1 到 back8、use1 到 use6、use7、key1 到 key7、key8 key9、late1 到 late4；没分开的，前面几幕没人调过、没按过键 */
+#define _WIN32_WINNT 0x0A00
+#include <windows.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum { NEW, SHOW, FRONT, KILL, ALLOW, LOCK, ACTIVE, FOCUS, TOP, POS, LOOK, DEAF, LEAVE, ATTACH, ASYNC, SWITCH, GUI, CAPTURE, HUNG, SEND, PLACE, CLOSE, NOTHING, POPUP, ENABLE, WHERE, LONE, KEY, SETCURSOR, THREAD };
+typedef struct {
+    volatile LONG quiet[3];
+    int op; UINT64 a[5]; INT64 r; DWORD e;
+    char log[3][1500], text[300];
+    DWORD pid[3], tid[3];
+    struct { HWND h; char n[4]; } names[16]; volatile LONG count;
+} SHARED;
+static SHARED *s; static HANDLE go, done; static int me; static HINSTANCE inst;
+
+static const char *nameof(HWND h)
+{
+    if (!h) return "0";
+    for (int i = 0; i < s->count; i++) if (s->names[i].h == h) return s->names[i].n;
+    return "o";
+}
+static HWND at(const char *n) { if (!n[0] || n[0] == '0') return NULL; for (int i = 0; i < s->count; i++) if (!strcmp(s->names[i].n, n)) return s->names[i].h; return (HWND)(ULONG_PTR)0x7ffe; }
+static const char *thread(LPARAM t) { return !t ? "0" : (DWORD)t == s->tid[0] ? "P" : (DWORD)t == s->tid[1] ? "C" : (DWORD)t == s->tid[2] ? "D" : "o"; }
+static void note(const char *f, ...) { char *to = s->log[me]; size_t n = strlen(to); va_list v; va_start(v, f); vsnprintf(to + n, sizeof(s->log[0]) - n, f, v); va_end(v); }
+
+static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    const char *n = nameof(h); const char *how = InSendMessageEx(NULL) & ISMEX_SEND ? "*" : "";
+    switch (m) {
+    case WM_ACTIVATEAPP: note(" %s:app%d(%s)%s", n, (int)w, thread(l), how); break;
+    case WM_ACTIVATE: note(" %s:act%x(%s)%s", n, (int)w, nameof((HWND)l), how); break;
+    case WM_NCACTIVATE: note(" %s:nc%d%s", n, (int)w, how); break;
+    case WM_SETFOCUS: note(" %s:focus(%s)", n, nameof((HWND)w)); break;
+    case WM_KILLFOCUS: note(" %s:blur(%s)", n, nameof((HWND)w)); break;
+    case WM_CANCELMODE: note(" %s:cancel", n); break;
+    case WM_CAPTURECHANGED: note(" %s:lost(%s)", n, nameof((HWND)l)); break;
+    case WM_DESTROY: note(" %s:destroy", n); break;
+    case WM_SHOWWINDOW: note(" %s:show%d,%d", n, (int)w, (int)l); break;
+    case WM_APP + 1: return 7;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+
+static void add(const char *n, HWND h) { int i = s->count; s->names[i].h = h; strcpy(s->names[i].n, n); s->count = i + 1; }
+/* 名字放在 a[] 里：不到 8 个字节 */
+static UINT64 N(const char *n) { UINT64 v = 0; memcpy(&v, n, strlen(n)); return v; }
+static HWND W(UINT64 v) { char n[9] = { 0 }; memcpy(n, &v, 8); return at(n); }
+
+/* 按下、抬起 Shift 或者鼠标中键 */
+static void press(int mouse, int down)
+{
+    INPUT k; memset(&k, 0, sizeof(k)); k.type = mouse ? INPUT_MOUSE : INPUT_KEYBOARD;
+    if (mouse) k.mi.dwFlags = down ? MOUSEEVENTF_MIDDLEDOWN : MOUSEEVENTF_MIDDLEUP; else { k.ki.wVk = VK_SHIFT; k.ki.dwFlags = down ? 0 : KEYEVENTF_KEYUP; }
+    SendInput(1, &k, sizeof(k));
+}
+static DWORD WINAPI later(void *p) { Sleep(300); SetForegroundWindow((HWND)p); return 0; }
+static DWORD WINAPI fresh(void *p);
+static INT64 act(void)
+{
+    UINT64 *a = s->a; HWND h = W(a[0]); RECT r;
+    switch (s->op) {
+    case NEW: { char n[9] = { 0 }; memcpy(n, &a[0], 8); WCHAR title[9]; for (int i = 0; i < 9; i++) title[i] = n[i];
+        /* a[1] 样式，a[2] 主人或父窗口，a[3] 扩展样式。先记下名字再让它露面 */
+        h = CreateWindowExW((DWORD)a[3], L"ForeWindow", title, (DWORD)a[1] & ~WS_VISIBLE, 50 + 40 * s->count, 60 + 30 * s->count, 200, 150, W(a[2]), NULL, inst, NULL);
+        if (!h) return 0;
+        DWORD e = GetLastError(); add(n, h); SetLastError(e);
+        if (a[1] & WS_VISIBLE) ShowWindow(h, SW_SHOW);
+        return 1; }
+    case SHOW: return ShowWindow(h, (int)a[1]);
+    case ASYNC: return ShowWindowAsync(h, (int)a[1]);
+    case FRONT: return SetForegroundWindow(h);
+    case KILL: return DestroyWindow(h);
+    case ALLOW: return AllowSetForegroundWindow((DWORD)a[0]);
+    case LOCK: return LockSetForegroundWindow((UINT)a[0]);
+    case ACTIVE: strcpy(s->text, nameof(SetActiveWindow(h))); return -1;
+    case FOCUS: strcpy(s->text, nameof(SetFocus(h))); return -1;
+    case CAPTURE: strcpy(s->text, nameof(SetCapture(h))); return -1;
+    case TOP: return BringWindowToTop(h);
+    case POS: return SetWindowPos(h, W(a[1]), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | (UINT)a[2]);
+    case SWITCH: SwitchToThisWindow(h, (BOOL)a[1]); return 1;
+    case ATTACH: return AttachThreadInput(s->tid[(int)a[0]], s->tid[(int)a[1]], (BOOL)a[2]);
+    case LOOK: snprintf(s->text, sizeof(s->text), "fg=%s act=%s foc=%s cap=%s", nameof(GetForegroundWindow()), nameof(GetActiveWindow()), nameof(GetFocus()), nameof(GetCapture())); return 1;
+    case GUI: { GUITHREADINFO g; memset(&g, 0, sizeof(g)); g.cbSize = sizeof(g); BOOL b = GetGUIThreadInfo((DWORD)a[0] ? s->tid[(int)a[0] - 1] : 0, &g); DWORD e = GetLastError();
+        snprintf(s->text, sizeof(s->text), "act=%s foc=%s cap=%s caret=%s move=%s menu=%s flags=%lx", nameof(g.hwndActive), nameof(g.hwndFocus), nameof(g.hwndCapture), nameof(g.hwndCaret), nameof(g.hwndMoveSize), nameof(g.hwndMenuOwner), g.flags & ~1ul); SetLastError(e); return b; }
+    case DEAF: s->quiet[me] = (LONG)a[0]; return 1;
+    case HUNG: return IsHungAppWindow(h);
+    case SEND: { DWORD_PTR got = 0; LRESULT n = SendMessageTimeoutW(h, WM_APP + 1, 0, 0, (UINT)a[1], (UINT)a[2], &got); return n ? (INT64)got : -2; }
+    case PLACE: { WINDOWPLACEMENT p = { sizeof(p) }; GetWindowPlacement(h, &p); p.showCmd = (UINT)a[1]; return SetWindowPlacement(h, &p); }
+    case CLOSE: { DWORD t; HANDLE k = CreateThread(NULL, 0, later, (void *)h, 0, &t); CloseHandle(k); return 1; }
+    case POPUP: strcpy(s->text, nameof(GetLastActivePopup(h))); return -1;
+    case ENABLE: return EnableWindow(h, (BOOL)a[1]);
+    case WHERE: GetWindowRect(h, &r); return r.left;
+    /* 新开一条线程，它开一扇叫 a[0] 的窗口，过一会儿退出 */
+    case THREAD: { DWORD t; int before = s->count; HANDLE k = CreateThread(NULL, 0, fresh, (void *)a[0], 0, &t); for (int i = 0; i < 100 && s->count == before; i++) Sleep(20); CloseHandle(k); return s->count - before; }
+    case SETCURSOR: GetWindowRect(h, &r); return SetCursorPos(r.left + 100, r.top + 80);
+    /* 按一下 Shift；a[0] 是 1 的动一下鼠标，不按 */
+    case KEY: { INPUT k[2]; memset(k, 0, sizeof(k)); if (a[0]) { k[0].type = INPUT_MOUSE; k[0].mi.dx = k[0].mi.dy = 3; k[0].mi.dwFlags = MOUSEEVENTF_MOVE; return SendInput(1, k, sizeof(*k)); }
+        k[0].type = k[1].type = INPUT_KEYBOARD; k[0].ki.wVk = k[1].ki.wVk = VK_SHIFT; k[1].ki.dwFlags = KEYEVENTF_KEYUP; return SendInput(2, k, sizeof(*k)); }
+    /* 再开一个进程，它开一扇叫 a[0] 的窗口、过一会儿退出 */
+    case LONE: { char path[300], line[600]; STARTUPINFOA si = { sizeof(si) }; PROCESS_INFORMATION pi; GetModuleFileNameA(NULL, path, sizeof(path));
+        /* a[1]：1 是按着 Shift 开它，它的窗口出来以前抬起来；2 是它的窗口出来以前再按一下；3、4 是同样的，鼠标中键 */
+        snprintf(line, sizeof(line), "\"%s\" lone %lu %llu %d", path, s->pid[0], a[0], a[1] ? 700 : 0); int before = s->count;
+        if (a[1]) press((int)a[1] > 2, 1);
+        if (!CreateProcessA(NULL, line, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) return 0;
+        if (a[1]) { Sleep(300); press((int)a[1] > 2, 0); if (!(a[1] & 1)) { press((int)a[1] > 2, 1); press((int)a[1] > 2, 0); } }
+        for (int i = 0; i < 200 && s->count == before; i++) Sleep(20);
+        CloseHandle(pi.hProcess); CloseHandle(pi.hThread); SetLastError(777); return s->count - before; }
+    }
+    return 0;
+}
+
+static void pump(DWORD ms)
+{
+    DWORD until = GetTickCount() + ms; MSG m;
+    for (;;) {
+        while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+        int left = (int)(until - GetTickCount()); if (left <= 0) return;
+        MsgWaitForMultipleObjects(0, NULL, FALSE, left, QS_ALLINPUT);
+    }
+}
+static DWORD WINAPI fresh(void *p)
+{
+    char n[9] = { 0 }; memcpy(n, &p, 8); HWND h = CreateWindowExW(0, L"ForeWindow", L"fresh", WS_OVERLAPPEDWINDOW, 300, 300, 200, 150, NULL, NULL, inst, NULL);
+    ShowWindow(h, SW_SHOW); pump(100); add(n, h); pump(1200); return 0;
+}
+static int run(void) { s->text[0] = 0; SetLastError(777); s->r = act(); s->e = GetLastError(); return 0; }
+
+static int child(void)
+{
+    MSG m;
+    for (;;) {
+        DWORD w = s->quiet[1] ? WaitForSingleObject(go, INFINITE) : MsgWaitForMultipleObjects(1, &go, FALSE, INFINITE, QS_ALLINPUT);
+        if (w == WAIT_OBJECT_0) {
+            if (s->op == LEAVE) { if (s->a[0]) TerminateProcess(GetCurrentProcess(), 5); SetEvent(done); return 0; }
+            run(); SetEvent(done);
+        }
+        if (!s->quiet[1]) while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+    }
+}
+
+static HANDLE process; static const char *scene; static int step;
+static void ask(int who, int op, UINT64 a, UINT64 b, UINT64 c, UINT64 d)
+{
+    s->op = op; s->a[0] = a; s->a[1] = b; s->a[2] = c; s->a[3] = d;
+    if (!who) { run(); return; }
+    HANDLE both[2] = { done, process }; MSG m; SetEvent(go);
+    for (;;) {
+        DWORD w = s->quiet[0] ? WaitForMultipleObjects(2, both, FALSE, 20000) : MsgWaitForMultipleObjects(2, both, FALSE, 20000, QS_ALLINPUT);
+        if (w == WAIT_OBJECT_0 || w == WAIT_OBJECT_0 + 1) return;
+        if (w == WAIT_TIMEOUT) { printf("FG/%s.%d 没答\n", scene, step); fflush(stdout); TerminateProcess(process, 9); return; }
+        while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+    }
+}
+static int over(void) { return WaitForSingleObject(process, 0) == WAIT_OBJECT_0; }
+/* 做一步，等两边都安静了，打一行 */
+static void tell(int who, const char *what, int op, UINT64 a, UINT64 b, UINT64 c, UINT64 d)
+{
+    static char out[5000]; char r[400]; s->log[0][0] = s->log[1][0] = 0; step++;
+    ask(who, op, a, b, c, d);
+    if (s->r == -1) snprintf(r, sizeof(r), "%s", s->text); else snprintf(r, sizeof(r), "%lld%s%s", (long long)s->r, s->text[0] ? " " : "", s->text);
+    int n = snprintf(out, sizeof(out), "%s e=%lu", r, s->e);
+    if (s->quiet[0]) Sleep(250); else pump(250);
+    for (int i = 0; i < 2; i++) { if (i && over()) { n += snprintf(out + n, sizeof(out) - n, " | gone"); break; } ask(i, LOOK, 0, 0, 0, 0); n += snprintf(out + n, sizeof(out) - n, " | %s %s", i ? "C" : "P", s->text); }
+    printf("FG/%s.%d %s %s | p%s | c%s\n", scene, step, what, out, s->log[0], s->log[1]); fflush(stdout);
+}
+#define P(what, op, a, b, c, d) tell(0, what, op, a, b, c, d)
+#define C(what, op, a, b, c, d) tell(1, what, op, a, b, c, d)
+#define TOPW (WS_OVERLAPPEDWINDOW | WS_VISIBLE)
+
+/* 子进程头一个窗口、第二个窗口 */
+static void s_first(void)
+{
+    C("nothing", NOTHING, 0, 0, 0, 0);
+    C("gui0", GUI, 0, 0, 0, 0);
+    C("guiP", GUI, 1, 0, 0, 0);
+    C("new c1", NEW, N("c1"), TOPW, 0, 0);
+    P("gui0", GUI, 0, 0, 0, 0);
+    P("guiC", GUI, 2, 0, 0, 0);
+    P("guiP", GUI, 1, 0, 0, 0);
+    C("new c2", NEW, N("c2"), TOPW, 0, 0);
+    P("front p1", FRONT, N("p1"), 0, 0, 0);
+    C("kill c2", KILL, N("c2"), 0, 0, 0);
+    C("kill c1", KILL, N("c1"), 0, 0, 0);
+    C("new c3", NEW, N("c3"), TOPW, 0, 0);
+}
+/* 前台的进程把别人的窗口换到前台，再换回来 */
+static void s_give(void)
+{
+    C("new c1", NEW, N("c1"), WS_OVERLAPPEDWINDOW, 0, 0);
+    C("na c1", SHOW, N("c1"), SW_SHOWNA, 0, 0);
+    P("front c1", FRONT, N("c1"), 0, 0, 0);
+    P("front c1 again", FRONT, N("c1"), 0, 0, 0);
+    P("front p1", FRONT, N("p1"), 0, 0, 0);
+    C("front p1", FRONT, N("p1"), 0, 0, 0);
+    C("front c1", FRONT, N("c1"), 0, 0, 0);
+    P("front c1", FRONT, N("c1"), 0, 0, 0);
+    C("front p2", FRONT, N("p2"), 0, 0, 0);
+    P("front c1", FRONT, N("c1"), 0, 0, 0);
+    C("front 0", FRONT, N("0"), 0, 0, 0);
+    C("front bad", FRONT, N("??"), 0, 0, 0);
+}
+/* 许不许 */
+static void s_allow(void)
+{
+    C("allow from behind", ALLOW, s->pid[0], 0, 0, 0);
+    C("new c1", NEW, N("c1"), WS_OVERLAPPEDWINDOW, 0, 0);
+    C("na c1", SHOW, N("c1"), SW_SHOWNA, 0, 0);
+    P("allow C", ALLOW, s->pid[1], 0, 0, 0);
+    C("front c1", FRONT, N("c1"), 0, 0, 0);
+    P("front p1", FRONT, N("p1"), 0, 0, 0);
+    C("allow P", ALLOW, s->pid[0], 0, 0, 0);
+    P("front p1 allowed", FRONT, N("p1"), 0, 0, 0);
+    C("front c1", FRONT, N("c1"), 0, 0, 0);
+    P("allow any", ALLOW, ASFW_ANY, 0, 0, 0);
+    C("front c1 any", FRONT, N("c1"), 0, 0, 0);
+    C("allow bad", ALLOW, 0x7ffffffc, 0, 0, 0);
+    C("allow self", ALLOW, s->pid[1], 0, 0, 0);
+    C("allow 0", ALLOW, 0, 0, 0, 0);
+    C("lock", LOCK, LSFW_LOCK, 0, 0, 0);
+    P("front p1 locked", FRONT, N("p1"), 0, 0, 0);
+    P("unlock from behind", LOCK, LSFW_UNLOCK, 0, 0, 0);
+    C("unlock", LOCK, LSFW_UNLOCK, 0, 0, 0);
+    C("lock bad", LOCK, 7, 0, 0, 0);
+}
+/* 藏起来、最小化、销毁、退出：前台给谁 */
+static void s_hide(void)
+{
+    C("new c1", NEW, N("c1"), TOPW, 0, 0);
+    C("hide c1", SHOW, N("c1"), SW_HIDE, 0, 0);
+    C("show c1", SHOW, N("c1"), SW_SHOW, 0, 0);
+    C("min c1", SHOW, N("c1"), SW_MINIMIZE, 0, 0);
+    C("restore c1", SHOW, N("c1"), SW_RESTORE, 0, 0);
+    P("front c1", FRONT, N("c1"), 0, 0, 0);
+    C("kill c1", KILL, N("c1"), 0, 0, 0);
+}
+static void s_leave(void) { C("new c1", NEW, N("c1"), TOPW, 0, 0); C("leave", LEAVE, 0, 0, 0, 0); P("nothing", NOTHING, 0, 0, 0, 0); }
+static void s_killed(void) { C("new c1", NEW, N("c1"), TOPW, 0, 0); C("killed", LEAVE, 1, 0, 0, 0); P("nothing", NOTHING, 0, 0, 0, 0); P("front c1", FRONT, N("c1"), 0, 0, 0); }
+/* 给别人的窗口摆位置、露面：换不换前台 */
+static void s_theirs(void)
+{
+    C("new c1", NEW, N("c1"), WS_OVERLAPPEDWINDOW, 0, 0);
+    P("show c1", SHOW, N("c1"), SW_SHOW, 0, 0);
+    P("front p1", FRONT, N("p1"), 0, 0, 0);
+    C("front p1", FRONT, N("p1"), 0, 0, 0);
+    P("top c1", TOP, N("c1"), 0, 0, 0);
+    C("front p1", FRONT, N("p1"), 0, 0, 0);
+    P("pos c1", POS, N("c1"), N("0"), 0, 0);
+    C("front p1", FRONT, N("p1"), 0, 0, 0);
+    P("min c1", SHOW, N("c1"), SW_MINIMIZE, 0, 0);
+    P("restore c1", SHOW, N("c1"), SW_RESTORE, 0, 0);
+    C("front p1", FRONT, N("p1"), 0, 0, 0);
+    P("hide c1", SHOW, N("c1"), SW_HIDE, 0, 0);
+    P("async c1", ASYNC, N("c1"), SW_SHOW, 0, 0);
+    C("front p1", FRONT, N("p1"), 0, 0, 0);
+    P("switch c1", SWITCH, N("c1"), TRUE, 0, 0);
+    C("front p1", FRONT, N("p1"), 0, 0, 0);
+    P("active c1", ACTIVE, N("c1"), 0, 0, 0);
+    P("focus c1", FOCUS, N("c1"), 0, 0, 0);
+    P("place c1", PLACE, N("c1"), SW_SHOWNORMAL, 0, 0);
+}
+/* 后台的进程自己摆、自己激活 */
+static void s_behind(void)
+{
+    C("new c1", NEW, N("c1"), TOPW, 0, 0);
+    C("front p1", FRONT, N("p1"), 0, 0, 0);
+    C("top c1", TOP, N("c1"), 0, 0, 0);
+    C("active c1", ACTIVE, N("c1"), 0, 0, 0);
+    C("focus c1", FOCUS, N("c1"), 0, 0, 0);
+    C("new c2", NEW, N("c2"), TOPW, 0, 0);
+    C("front c2", FRONT, N("c2"), 0, 0, 0);
+    P("front c2", FRONT, N("c2"), 0, 0, 0);
+    C("front p1", FRONT, N("p1"), 0, 0, 0);
+    C("kill c2", KILL, N("c2"), 0, 0, 0);
+    P("kill p2", KILL, N("p2"), 0, 0, 0);
+    P("kill p1", KILL, N("p1"), 0, 0, 0);
+}
+/* 那边不取消息 */
+static void s_deaf(void)
+{
+    C("new c1", NEW, N("c1"), WS_OVERLAPPEDWINDOW, 0, 0);
+    C("na c1", SHOW, N("c1"), SW_SHOWNA, 0, 0);
+    C("deaf", DEAF, 1, 0, 0, 0);
+    P("front c1", FRONT, N("c1"), 0, 0, 0);
+    P("gui0", GUI, 0, 0, 0, 0);
+    P("hung", HUNG, N("c1"), 0, 0, 0);
+    P("front p1", FRONT, N("p1"), 0, 0, 0);
+    C("hears", DEAF, 0, 0, 0, 0);
+    P("front c1", FRONT, N("c1"), 0, 0, 0);
+    C("deaf", DEAF, 1, 0, 0, 0);
+    C("front p1", FRONT, N("p1"), 0, 0, 0);
+    C("hears", DEAF, 0, 0, 0, 0);
+}
+/* 抓着鼠标、焦点在子窗口里的时候前台被拿走，再回来 */
+static void s_kept(void)
+{
+    P("new k1", NEW, N("k1"), WS_CHILD | WS_VISIBLE, N("p1"), 0);
+    P("focus k1", FOCUS, N("k1"), 0, 0, 0);
+    P("capture k1", CAPTURE, N("k1"), 0, 0, 0);
+    C("gui0", GUI, 0, 0, 0, 0);
+    C("new c1", NEW, N("c1"), TOPW, 0, 0);
+    C("front k1", FRONT, N("k1"), 0, 0, 0);
+    C("capture k1", CAPTURE, N("k1"), 0, 0, 0);
+}
+/* 两个进程的输入连在一起 */
+static void s_attach(void)
+{
+    C("new c1", NEW, N("c1"), WS_OVERLAPPEDWINDOW, 0, 0);
+    C("na c1", SHOW, N("c1"), SW_SHOWNA, 0, 0);
+    C("attach", ATTACH, 1, 0, 1, 0);
+    C("focus p1", FOCUS, N("p1"), 0, 0, 0);
+    C("focus c1", FOCUS, N("c1"), 0, 0, 0);
+    C("active p1", ACTIVE, N("p1"), 0, 0, 0);
+    C("detach", ATTACH, 1, 0, 0, 0);
+    C("detach again", ATTACH, 1, 0, 0, 0);
+}
+/* 主人在别的进程里：上一个活动的弹窗（文档「GetLastActivePopup」） */
+static void s_popup(void)
+{
+    P("new w1", NEW, N("w1"), WS_POPUP | WS_CAPTION | WS_VISIBLE, N("p1"), 0);
+    C("popup p1", POPUP, N("p1"), 0, 0, 0);
+    C("popup w1", POPUP, N("w1"), 0, 0, 0);
+    P("front p1", FRONT, N("p1"), 0, 0, 0);
+    C("popup p1", POPUP, N("p1"), 0, 0, 0);
+    C("popup bad", POPUP, N("??"), 0, 0, 0);
+    C("new c1 of p1", NEW, N("c1"), WS_POPUP | WS_CAPTION | WS_VISIBLE, N("p1"), 0);
+    C("popup p1", POPUP, N("p1"), 0, 0, 0);
+    P("popup p1", POPUP, N("p1"), 0, 0, 0);
+    P("popup c1", POPUP, N("c1"), 0, 0, 0);
+    C("kill c1", KILL, N("c1"), 0, 0, 0);
+    P("popup p1", POPUP, N("p1"), 0, 0, 0);
+}
+/* 弹窗的主人在别的进程里：对话框这么开。主人禁用着 */
+static void s_owned(void)
+{
+    P("disable p1", ENABLE, N("p1"), 0, 0, 0);
+    C("new c1 of p1", NEW, N("c1"), WS_POPUP | WS_CAPTION | WS_VISIBLE, N("p1"), 0);
+    P("front p1", FRONT, N("p1"), 0, 0, 0);
+    P("enable p1", ENABLE, N("p1"), 1, 0, 0);
+    C("kill c1", KILL, N("c1"), 0, 0, 0);
+    C("new c2 of p1", NEW, N("c2"), WS_POPUP | WS_CAPTION | WS_VISIBLE, N("p1"), 0);
+    P("min p1", SHOW, N("p1"), SW_MINIMIZE, 0, 0);
+    P("restore p1", SHOW, N("p1"), SW_RESTORE, 0, 0);
+    P("kill p1", KILL, N("p1"), 0, 0, 0);
+}
+
+/* 谁有到前台来的那一回：自己来过的、让出去的、许过别人的 */
+static void s_right1(void) { C("new c1", NEW, N("c1"), TOPW, 0, 0); P("front p1", FRONT, N("p1"), 0, 0, 0); C("front c1", FRONT, N("c1"), 0, 0, 0); P("front p1", FRONT, N("p1"), 0, 0, 0); C("front c1", FRONT, N("c1"), 0, 0, 0); P("front p1", FRONT, N("p1"), 0, 0, 0); }
+static void s_right2(void)
+{
+    C("new c1", NEW, N("c1"), WS_OVERLAPPEDWINDOW, 0, 0); C("na c1", SHOW, N("c1"), SW_SHOWNA, 0, 0); C("new c2", NEW, N("c2"), WS_OVERLAPPEDWINDOW, 0, 0);
+    C("front c1", FRONT, N("c1"), 0, 0, 0); P("front p1", FRONT, N("p1"), 0, 0, 0); P("front p1", FRONT, N("p1"), 0, 0, 0); P("front p2", FRONT, N("p2"), 0, 0, 0);
+    P("front c2", FRONT, N("c2"), 0, 0, 0); P("show c2", SHOW, N("c2"), SW_SHOW, 0, 0); P("top c2", TOP, N("c2"), 0, 0, 0); P("front c2", FRONT, N("c2"), 0, 0, 0); P("switch p1", SWITCH, N("p1"), TRUE, 0, 0);
+}
+static void s_right3(void) { P("allow C", ALLOW, s->pid[1], 0, 0, 0); C("new c1", NEW, N("c1"), TOPW, 0, 0); P("front p1", FRONT, N("p1"), 0, 0, 0); C("front c1", FRONT, N("c1"), 0, 0, 0); }
+static void s_right4(void) { C("allow P", ALLOW, s->pid[0], 0, 0, 0); C("new c1", NEW, N("c1"), TOPW, 0, 0); P("front p1", FRONT, N("p1"), 0, 0, 0); C("allow P", ALLOW, s->pid[0], 0, 0, 0); P("front p1", FRONT, N("p1"), 0, 0, 0); }
+static void s_right5(void)
+{
+    C("new c1", NEW, N("c1"), WS_OVERLAPPEDWINDOW, 0, 0); C("na c1", SHOW, N("c1"), SW_SHOWNA, 0, 0);
+    for (int i = 0; i < 2; i++) { P("front c1", FRONT, N("c1"), 0, 0, 0); P("front p1", FRONT, N("p1"), 0, 0, 0); }
+    C("front c1", FRONT, N("c1"), 0, 0, 0); P("front p1", FRONT, N("p1"), 0, 0, 0); C("front c1", FRONT, N("c1"), 0, 0, 0); C("front p1", FRONT, N("p1"), 0, 0, 0); C("front c1", FRONT, N("c1"), 0, 0, 0); C("front c1", FRONT, N("c1"), 0, 0, 0);
+}
+/* 前台换到一半（那边不取消息）又要换 */
+static void s_right6(void)
+{
+    C("new c1", NEW, N("c1"), WS_OVERLAPPEDWINDOW, 0, 0); C("na c1", SHOW, N("c1"), SW_SHOWNA, 0, 0); C("deaf", DEAF, 1, 0, 0, 0);
+    P("front c1", FRONT, N("c1"), 0, 0, 0); P("front p2", FRONT, N("p2"), 0, 0, 0); C("hears", DEAF, 0, 0, 0, 0); P("front p2", FRONT, N("p2"), 0, 0, 0); P("front p1", FRONT, N("p1"), 0, 0, 0);
+}
+/* 让出去以后自己还拿不拿得回来 */
+#define HIDDEN_C1 C("new c1", NEW, N("c1"), WS_OVERLAPPEDWINDOW, 0, 0); C("na c1", SHOW, N("c1"), SW_SHOWNA, 0, 0)
+#define PF(w) P("front " w, FRONT, N(w), 0, 0, 0)
+#define CF(w) C("front " w, FRONT, N(w), 0, 0, 0)
+static void s_back1(void) { HIDDEN_C1; PF("c1"); PF("p1"); }
+static void s_back2(void) { HIDDEN_C1; PF("c1"); PF("c1"); PF("p1"); }
+static void s_back3(void) { HIDDEN_C1; PF("c1"); P("nothing", NOTHING, 0, 0, 0, 0); pump(1000); PF("p1"); }
+static void s_back4(void) { HIDDEN_C1; CF("c1"); PF("p1"); PF("c1"); PF("p1"); CF("c1"); }
+static void s_back5(void) { HIDDEN_C1; PF("c1"); CF("c1"); PF("p1"); CF("c1"); }
+static void s_back6(void) { HIDDEN_C1; P("show c1", SHOW, N("c1"), SW_SHOW, 0, 0); P("top c1", TOP, N("c1"), 0, 0, 0); PF("p1"); P("top c1", TOP, N("c1"), 0, 0, 0); PF("p1"); CF("c1"); }
+static void s_back7(void) { HIDDEN_C1; PF("c1"); P("hide p1", SHOW, N("p1"), SW_HIDE, 0, 0); P("show p1", SHOW, N("p1"), SW_SHOW, 0, 0); PF("p1"); C("hide c1", SHOW, N("c1"), SW_HIDE, 0, 0); }
+static void s_back8(void) { P("lone d1", LONE, N("d1"), 0, 0, 0); PF("p1"); PF("d1"); PF("p1"); CF("p1"); }
+/* 许过以后的（文档「AllowSetForegroundWindow」：到下次有输入、下次有人调它为止）：用过一回还算不算；锁上又放开；替别的进程显示、
+   提到上面以后，自己拿不拿得回来；别的线程、别的进程叫它自己显示 */
+static void s_use1(void) { HIDDEN_C1; C("allow P", ALLOW, s->pid[0], 0, 0, 0); PF("c1"); PF("p1"); PF("c1"); PF("p1"); CF("c1"); }
+static void s_use2(void) { HIDDEN_C1; P("allow C", ALLOW, s->pid[1], 0, 0, 0); P("top c1", TOP, N("c1"), 0, 0, 0); PF("p1"); CF("p1"); CF("c1"); }
+static void s_use3(void) { C("new c1", NEW, N("c1"), WS_OVERLAPPEDWINDOW, 0, 0); P("allow C", ALLOW, s->pid[1], 0, 0, 0); P("show c1", SHOW, N("c1"), SW_SHOW, 0, 0); PF("p1"); CF("p1"); P("allow C", ALLOW, s->pid[1], 0, 0, 0); CF("c1"); CF("p1"); CF("c1"); }
+static void s_use4(void) { HIDDEN_C1; P("allow C", ALLOW, s->pid[1], 0, 0, 0); P("lock", LOCK, 1, 0, 0, 0); CF("c1"); P("unlock", LOCK, 2, 0, 0, 0); PF("c1"); PF("p1"); CF("p1"); CF("c1"); }
+static void s_use5(void) { C("new c1", NEW, N("c1"), WS_OVERLAPPEDWINDOW, 0, 0); P("allow P", ALLOW, s->pid[0], 0, 0, 0); P("async c1", ASYNC, N("c1"), SW_SHOW, 0, 0); CF("c1"); }
+static void s_use6(void) { C("new c1", NEW, N("c1"), TOPW, 0, 0); CF("p1"); P("hide c1", SHOW, N("c1"), SW_HIDE, 0, 0); P("async c1", ASYNC, N("c1"), SW_SHOW, 0, 0); P("allow P", ALLOW, s->pid[0], 0, 0, 0); CF("c1"); PF("c1"); PF("p1"); PF("c1"); PF("p1"); }
+static void s_use7(void) { HIDDEN_C1; P("allow C", ALLOW, s->pid[1], 0, 0, 0); PF("c1"); PF("p1"); P("switch p1", SWITCH, N("p1"), TRUE, 0, 0); P("switch c1", SWITCH, N("c1"), FALSE, 0, 0); P("min c1", SHOW, N("c1"), SW_MINIMIZE, 0, 0); P("switch c1", SWITCH, N("c1"), TRUE, 0, 0); }
+/* 有过输入以后（文档「SetForegroundWindow」的 Remarks）。单独一台机器上照次序跑：前面不能有人调过 AllowSetForegroundWindow */
+static void s_key1(void) { HIDDEN_C1; CF("c1"); CF("p1"); CF("c1"); PF("p1"); P("key", KEY, 0, 0, 0, 0); CF("c1"); PF("c1"); PF("p1"); CF("p1"); }
+static void s_key2(void) { HIDDEN_C1; PF("c1"); P("key", KEY, 0, 0, 0, 0); PF("p1"); CF("p1"); CF("c1"); }
+static void s_key3(void) { HIDDEN_C1; P("key", KEY, 0, 0, 0, 0); CF("c1"); CF("p1"); CF("c1"); P("allow C", ALLOW, s->pid[1], 0, 0, 0); P("key", KEY, 0, 0, 0, 0); CF("c1"); }
+static void s_key4(void) { P("key", KEY, 0, 0, 0, 0); C("new c1", NEW, N("c1"), TOPW, 0, 0); CF("c1"); CF("p1"); }
+static void s_key5(void) { HIDDEN_C1; P("move", KEY, 1, 0, 0, 0); CF("c1"); CF("p1"); CF("c1"); }
+static void s_key6(void) { HIDDEN_C1; C("key", KEY, 0, 0, 0, 0); PF("c1"); PF("p1"); CF("c1"); CF("p1"); CF("c1"); }
+static void s_key7(void) { C("key", KEY, 0, 0, 0, 0); C("new c1", NEW, N("c1"), TOPW, 0, 0); CF("p1"); C("hide c1", SHOW, N("c1"), SW_HIDE, 0, 0); C("show c1", SHOW, N("c1"), SW_SHOW, 0, 0); CF("c1"); }
+static void s_key8(void) { P("lone d1 up", LONE, N("d1"), 1, 0, 0); pump(1500); P("lone d2 key", LONE, N("d2"), 2, 0, 0); }
+static void s_key9(void) { P("over", SETCURSOR, N("p1"), 0, 0, 0); P("lone d1 up", LONE, N("d1"), 3, 0, 0); pump(1500); P("lone d2 click", LONE, N("d2"), 4, 0, 0); }
+/* 到过前台的进程在后台再开窗口、开一条新线程开窗口。late1、late2 前面没有过输入，late3、late4 有人调过 AllowSetForegroundWindow */
+static void s_late1(void) { HIDDEN_C1; CF("c1"); P("new p3", NEW, N("p3"), TOPW, 0, 0); P("front p3", FRONT, N("p3"), 0, 0, 0); }
+static void s_late2(void) { HIDDEN_C1; CF("c1"); P("thread p3", THREAD, N("p3"), 0, 0, 0); }
+static void s_late3(void) { HIDDEN_C1; P("allow C", ALLOW, s->pid[1], 0, 0, 0); CF("c1"); P("new p3", NEW, N("p3"), TOPW, 0, 0); P("front p3", FRONT, N("p3"), 0, 0, 0); }
+static void s_late4(void) { HIDDEN_C1; P("allow C", ALLOW, s->pid[1], 0, 0, 0); CF("c1"); P("thread p3", THREAD, N("p3"), 0, 0, 0); }
+/* 后台的进程开的进程；前台的进程开的进程 */
+static void s_grand(void)
+{
+    P("lone d1", LONE, N("d1"), 0, 0, 0); P("front p1", FRONT, N("p1"), 0, 0, 0); P("nothing", NOTHING, 0, 0, 0, 0); P("wait", CLOSE, N("p2"), 0, 0, 0); pump(1500); P("nothing", NOTHING, 0, 0, 0, 0);
+    C("new c1", NEW, N("c1"), TOPW, 0, 0); P("lone d2", LONE, N("d2"), 0, 0, 0); pump(1500); P("nothing", NOTHING, 0, 0, 0, 0);
+    C("lone d3", LONE, N("d3"), 0, 0, 0); pump(1500); P("nothing", NOTHING, 0, 0, 0, 0);
+}
+
+static const struct { const char *name; void (*run)(void); } scenes[] = {
+    { "first", s_first }, { "give", s_give }, { "allow", s_allow }, { "hide", s_hide }, { "leave", s_leave }, { "killed", s_killed }, { "theirs", s_theirs },
+    { "behind", s_behind }, { "deaf", s_deaf }, { "kept", s_kept }, { "attach", s_attach }, { "popup", s_popup }, { "owned", s_owned },
+    { "right1", s_right1 }, { "right2", s_right2 }, { "right3", s_right3 }, { "right4", s_right4 }, { "right5", s_right5 }, { "right6", s_right6 }, { "grand", s_grand },
+    { "back1", s_back1 }, { "back2", s_back2 }, { "back3", s_back3 }, { "back4", s_back4 }, { "back5", s_back5 }, { "back6", s_back6 }, { "back7", s_back7 }, { "back8", s_back8 },
+    { "use1", s_use1 }, { "use2", s_use2 }, { "use3", s_use3 }, { "use4", s_use4 }, { "use5", s_use5 }, { "use6", s_use6 }, { "use7", s_use7 }, { "late1", s_late1 }, { "late2", s_late2 }, { "late3", s_late3 }, { "late4", s_late4 }, { "key1", s_key1 }, { "key2", s_key2 }, { "key3", s_key3 },
+    { "key4", s_key4 }, { "key5", s_key5 }, { "key6", s_key6 }, { "key7", s_key7 }, { "key8", s_key8 }, { "key9", s_key9 } };
+
+int main(int argc, char **argv)
+{
+    char path[300], line[600], names[3][80]; GetModuleFileNameA(NULL, path, sizeof(path)); inst = GetModuleHandleW(NULL);
+    STARTUPINFOA si = { sizeof(si) }; PROCESS_INFORMATION pi;
+    if (argc < 3) {
+        for (unsigned i = 0; i < sizeof(scenes) / sizeof(*scenes); i++) {
+            /* 一幕六七秒：给了名字只跑那一幕，没给的（small.sh）只跑这几幕 */
+            if (argc == 2 ? strcmp(argv[1], scenes[i].name) : !strstr(" first hide leave killed back3 use4 key3 ", (snprintf(line, sizeof(line), " %s ", scenes[i].name), line))) continue;
+            snprintf(line, sizeof(line), "\"%s\" scene %s", path, scenes[i].name);
+            if (!CreateProcessA(NULL, line, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) return 1;
+            if (WaitForSingleObject(pi.hProcess, 60000)) { TerminateProcess(pi.hProcess, 9); printf("FG/%s 超时\n", scenes[i].name); fflush(stdout); }
+            CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
+        }
+        return 0;
+    }
+    int lone = !strcmp(argv[1], "lone"); me = lone ? 2 : !strcmp(argv[1], "child"); const char *key = me ? argv[2] : (snprintf(names[0], 80, "%lu", GetCurrentProcessId()), names[0]);
+    char base[40]; snprintf(base, sizeof(base), "%s", key);
+    snprintf(names[0], 80, "Local\\fore-%s", base); snprintf(names[1], 80, "Local\\fore-go-%s", base); snprintf(names[2], 80, "Local\\fore-done-%s", base);
+    HANDLE map = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(SHARED), names[0]); s = MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, 0);
+    go = CreateEventA(NULL, FALSE, FALSE, names[1]); done = CreateEventA(NULL, FALSE, FALSE, names[2]);
+    if (!s || !go || !done) { printf("FG/setup e=%lu\n", GetLastError()); return 1; }
+    WNDCLASSW c = { 0 }; c.lpfnWndProc = proc; c.hInstance = inst; c.lpszClassName = L"ForeWindow"; RegisterClassW(&c);
+    s->pid[me] = GetCurrentProcessId(); s->tid[me] = GetCurrentThreadId();
+    if (lone) { char n[9] = { 0 }; UINT64 v = strtoull(argv[3], NULL, 10); memcpy(n, &v, 8); if (argc > 4) Sleep(atoi(argv[4])); HWND h = CreateWindowExW(0, L"ForeWindow", L"lone", WS_OVERLAPPEDWINDOW, 300, 300, 200, 150, NULL, NULL, inst, NULL); ShowWindow(h, SW_SHOW); pump(100); add(n, h); pump(1200); return 0; }
+    if (me) { SetEvent(done); return child(); }
+    scene = argv[2];
+    s->op = NEW; s->a[0] = N("p2"); s->a[1] = TOPW; run(); s->a[0] = N("p1"); run();
+    BOOL got = SetForegroundWindow(at("p1")); pump(300);
+    snprintf(line, sizeof(line), "\"%s\" child %s", path, base);
+    if (!CreateProcessA(NULL, line, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) return 1;
+    process = pi.hProcess;
+    if (WaitForSingleObject(done, 20000)) { printf("FG/%s 没开起来\n", scene); return 1; }
+    pump(200); ask(0, LOOK, 0, 0, 0, 0); printf("FG/%s.0 ready %d %s\n", scene, got, s->text); fflush(stdout);
+    for (unsigned i = 0; i < sizeof(scenes) / sizeof(*scenes); i++) if (!strcmp(scene, scenes[i].name)) scenes[i].run();
+    if (!over()) { s->op = LEAVE; s->a[0] = 0; SetEvent(go); if (WaitForSingleObject(process, 3000)) TerminateProcess(process, 9); }
+    return 0;
+}

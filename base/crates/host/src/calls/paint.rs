@@ -668,7 +668,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut at = hwnd;
         // 父窗口不会绕成圈，没了的答 None
         while let Some(outer) = self.windows.with(u64::from(at), |w| w.parent).filter(|&outer| outer != 0) {
-            let over = |w: &mut base_nt::window::Window| w.style & WS_CLIPCHILDREN == 0 && !w.update.region.is_empty();
+            let over = |w: &mut base_nt::window::Held| w.style & WS_CLIPCHILDREN == 0 && !w.update.region.is_empty();
             if self.windows.with(u64::from(outer), over) == Some(true) {
                 return true;
             }
@@ -997,7 +997,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if a.get(2) as u32 != 0 && self.pay_owed(full).is_none() {
             return Status(0);
         }
-        let look = |w: &mut base_nt::window::Window| {
+        let look = |w: &mut base_nt::window::Held| {
             let window = offset(&w.window, -w.client.left, -w.client.top);
             (w.update.asked(w.window, w.client), w.update.owes_border(), window)
         };

@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 前台窗口在几个进程之间换（[`base_nt::desk`]；真 Windows 的答案 tools/nt-answers/two/fore.c）。
+//!
+//! 整个桌面一个前台窗口。换到别的进程的窗口、从别的进程换过来，两边的线程收到的消息和同一个进程的两条线程之间换一样：前台那一格
+//! 换好以后，给失去的、得到的那条线程各放一件事（[`base_nt::queue::Event`]），线程取消息时自己做。别的进程的线程，这件事交到
+//! 那边去放（[`NAME`]），放下就回来，不等窗口过程。
+//!
+//! 前台那个进程没了：好好退出的自己交出去（[`crate::front::leave`]），被杀的由头一个看见的人交（[`Calls::front_window`]）。
+//!
+//! 还没做的：几个进程的线程合用一份输入（AttachThreadInput 接别的进程的线程，主人在别的进程的窗口）。
+
+use super::*;
+use base_nt::queue::Event;
+use base_nt::remote::{Argument, Kind, Parcel};
+use base_nt::window::{Left, WA_ACTIVE};
+use std::sync::PoisonError;
+
+/// 给那边的线程放一件换前台的事：不是真有的系统调用，程序按号叫不到
+pub(crate) const NAME: &str = "KeainieFrontEvent";
+/// 哪一件：[`COMES`]、[`GOES`] 的后面是那边的窗口、另一条线程；[`TYPED`] 的是消息、wParam、lParam、哪个键
+pub(super) const SHAPE: &[Kind] = &[Kind::Value; 5];
+const GOES: u64 = 0;
+const COMES: u64 = 1;
+const TYPED: u64 = 2;
+
+fn parcel(values: [u64; 5]) -> Parcel {
+    Parcel { arguments: values.map(Argument::Value).to_vec(), ..Parcel::default() }
+}
+
+/// 告诉 `hwnd` 的线程：前台到它这里来了，以前在 `from` 那条线程（没有了的是 0）
+pub(crate) fn comes(hwnd: u32, from: u64) -> Parcel {
+    parcel([COMES, hwnd.into(), from, 0, 0])
+}
+
+/// 用户在 Mac 上换过来的（[`Calls::shown_by_mac`]），前台换走不到这么久的不算：是程序刚让出去、Mac 还没跟上
+const SETTLES: u64 = 500;
+
+impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    /// 毫秒，几个进程一样（GetTickCount64）
+    pub(super) fn now() -> u64 {
+        crate::clock::shared_tick_count(counter())
+    }
+
+    /// 窗口是哪个别的进程的；这个进程自己的、没有的、那边已经没了的答 None。正在替别人跑的也答得出
+    pub(super) fn home_of(&self, hwnd: u32) -> Option<u32> {
+        self.elsewhere.get()?.window_owner(hwnd.into())
+    }
+
+    /// 前台窗口，和它在哪条线程、哪个别的进程（自己的是 None）。它的进程没了的，前台交给下一个再答；没有前台窗口答 None
+    pub(super) fn front_window(&self) -> Option<(u32, u64, Option<u32>)> {
+        // 交出去的那个可能也刚没了
+        for _ in 0..4 {
+            let front = self.input.foreground();
+            if front == 0 {
+                return None;
+            }
+            if let Some(thread) = self.windows.with(front.into(), |w| w.thread) {
+                return Some((front, thread, None));
+            }
+            let (card, home) = (self.windows.last_seen(front.into()), self.home_of(front));
+            if let Some((card, home)) = card.zip(home) {
+                return Some((front, card.thread.into(), Some(home)));
+            }
+            // 刚销毁的，它那条线程正在往外交
+            if home.is_some() || self.windows.has_block(front.into()) {
+                return None;
+            }
+            // 排在最上面那一层：牌已经收掉的，说不出它在哪，照最上面的算
+            let gone = card
+                .map_or(Left { hwnd: front, owner: 0, desktop: self.desktop_id(), rank: (true, u64::MAX) }, |card| {
+                    Left { hwnd: front, owner: card.owner, desktop: card.desktop, rank: card.rank() }
+                });
+            if self.input.forget(front) {
+                self.front_left(&gone, 0);
+            }
+        }
+        None
+    }
+
+    /// 给 `hwnd` 那条线程 `thread` 放一件换前台的事，它在别的进程的交到那边去放
+    pub(super) fn push_front_event(&self, hwnd: u32, thread: u64, event: Event) {
+        let Some(process) = self.home_of(hwnd) else { return self.push_event(thread, event) };
+        let parcel = match event {
+            Event::Activate { hwnd, from } => {
+                self.yield_mac(process);
+                comes(hwnd, from)
+            }
+            Event::Deactivate { to } => parcel([GOES, hwnd.into(), to, 0, 0]),
+            _ => return,
+        };
+        if let Some(elsewhere) = self.elsewhere.get() {
+            // 那边正好没了的：下一个看前台的人会看见（[`Calls::front_window`]）
+            let _ = elsewhere.run_in(process, NAME, &parcel, false);
+        }
+    }
+
+    /// 前台换给了进程 `process`：Mac 上也让给它（[`crate::cocoa::yield_to`]），要在它那边激活以前。没有 Mac 窗口的不用
+    fn yield_mac(&self, process: u32) {
+        if !self.cocoa.lock().unwrap_or_else(PoisonError::into_inner).is_empty() {
+            crate::cocoa::yield_to(process);
+        }
+    }
+
+    /// 键盘焦点 `target` 在别的进程里的，按键消息交到那边去。答是不是
+    pub(super) fn type_abroad(&self, target: u32, message: u32, wparam: u64, lparam: u64, key: u8) -> bool {
+        let Some((process, elsewhere)) = self.home_of(target).zip(self.elsewhere.get()) else { return false };
+        // 从别的进程交来、这一会儿前台又走了的，不再转手
+        if !abroad::is_for_another() {
+            let typed = parcel([TYPED, message.into(), wparam, lparam, key.into()]);
+            let _ = elsewhere.run_in(process, NAME, &typed, false);
+        }
+        true
+    }
+
+    /// [`NAME`]：别的进程换了前台，和这边的一个窗口有关；或者在那边按了键，前台在这边
+    pub(super) fn front_event(&self, a: &Arguments) -> Status {
+        if !abroad::is_for_another() {
+            return Status::NOT_IMPLEMENTED;
+        }
+        if a.get(0) == TYPED {
+            self.key_typed(a.get(1) as u32, a.get(2), a.get(3), a.get(4) as u8);
+            return Status(1);
+        }
+        let (comes, hwnd, other) = (a.get(0) == COMES, a.get(1) as u32, a.get(2));
+        let Some(thread) = self.windows.with(hwnd.into(), |w| w.thread) else { return Status(0) };
+        // 前台到这个程序来、离开这个程序（[`Calls::change_front`]）
+        self.settle_front(comes);
+        self.show_active();
+        let event = if comes {
+            // 在后台就激活着的，前台那个进程已经没了：从哪来的说不出来，也要补一条 WM_NCACTIVATE(1)（[`Calls::activate_here`]）
+            let known = other != 0 || self.input.of(thread).active != hwnd;
+            Event::Activate { hwnd, from: if known { other } else { u64::MAX } }
+        } else {
+            // 那边自己拿过去的
+            if let Some(process) = self.home_of(self.input.foreground()) {
+                self.yield_mac(process);
+            }
+            Event::Deactivate { to: other }
+        };
+        self.push_event(thread, event);
+        Status(1)
+    }
+
+    /// 前台那条线程在这个进程里的，把它此刻的活动窗口写给别的进程看（GetForegroundWindow 答的就是它）。活动窗口、前台换了就叫
+    pub(super) fn show_active(&self) {
+        let front = self.input.foreground();
+        if let Some(thread) = self.windows.with(front.into(), |w| w.thread) {
+            self.input.desk().tell_active(front, self.input.of(thread).active);
+        }
+    }
+
+    /// 这条线程调 SetForegroundWindow，许不许它换前台（[`base_nt::desk::Desk::may_take`]）。前台在这个进程里的都许，
+    /// 在别的进程里的，没锁着、到前台来的那一回还在也许（[`base_nt::attach`]；`use1`、`use4`、`grand`）
+    pub(super) fn may_take_front(&self) -> bool {
+        match self.front_window() {
+            Some((_, _, Some(_))) => {
+                let (me, desk) = (base_nt::process::this_id(), self.input.desk());
+                desk.may_take(me, Self::now()) || !desk.locked() && self.input.may_return()
+            }
+            _ => true,
+        }
+    }
+
+    /// 用户按了一下键、鼠标键（SendInput 发的也算），给窗口 `target`（没有的是 0）：谁能到前台来跟着变（[`base_nt::desk::Desk::pressed`]）
+    pub(super) fn pressed(&self, target: u32) {
+        let me = base_nt::process::this_id();
+        let to = if target == 0 { 0 } else { self.home_of(target).map_or(me, base_nt::process::id_from_mac) };
+        self.input.desk().pressed(to, me, Self::now());
+    }
+
+    /// 在后台激活着的 `hwnd` 这就到前台了：不许它到前台、只在自己线程里激活过，过了一会儿的，真 Windows 多一条 WM_NCACTIVATE(1)。
+    /// 答要不要多这一条。two/fore.c：隔一步（0.3 秒）的没有（`use4`、`key1`），隔两步（0.6 秒）的有（`allow`、`right5`、`deaf`）；
+    /// 别的办法在后台激活的没有（`back7`）
+    pub(super) fn was_refused(&self, hwnd: u32) -> bool {
+        const WHILE: u64 = 450;
+        let (refused, since) = std::mem::take(&mut *self.refused.lock().unwrap_or_else(PoisonError::into_inner));
+        refused == hwnd && Self::now().saturating_sub(since) >= WHILE
+    }
+
+    /// 不许换前台的 SetForegroundWindow：只在自己线程里激活，答 FALSE（`allow` 的 `front p1`、`right5`）
+    pub(super) fn refused_front(&self, top: u32) -> Status {
+        if self.windows.with(top.into(), |w| w.thread) == Some(Self::thread_id())
+            && self.input.of(Self::thread_id()).active != top
+            && self.activate_asked(top, 0, WA_ACTIVE, false)
+        {
+            *self.refused.lock().unwrap_or_else(PoisonError::into_inner) = (top, Self::now());
+            self.set_last_error(0);
+        }
+        Status(0)
+    }
+
+    /// AllowSetForegroundWindow(进程)（文档；`allow` 的几行）：没有这个进程的答 FALSE、错误码 87，自己这时也不许换前台的答 FALSE、错误码 5
+    pub(super) fn allow_front(&self, process: u32) -> Status {
+        const ERROR_INVALID_PARAMETER: u32 = 87;
+        const ERROR_ACCESS_DENIED: u32 = 5;
+        let there = process == base_nt::desk::ASFW_ANY
+            || process == base_nt::process::this_id()
+            || self.elsewhere.get().is_some_and(|e| e.everyone().iter().any(|one| one.id == process));
+        let refused = if !there {
+            ERROR_INVALID_PARAMETER
+        } else if !self.may_take_front() {
+            ERROR_ACCESS_DENIED
+        } else {
+            self.input.desk().allow(process, Self::now());
+            return Status(1);
+        };
+        self.set_last_error(refused);
+        Status(0)
+    }
+
+    /// LockSetForegroundWindow(锁上、放开)（文档）：前台不在这个进程里的、别的数答 FALSE、错误码 5（`allow` 的 lock 几行）
+    pub(super) fn lock_front(&self, code: u32) -> Status {
+        const LSFW_LOCK: u32 = 1;
+        const LSFW_UNLOCK: u32 = 2;
+        const ERROR_ACCESS_DENIED: u32 = 5;
+        let ours = self.front_window().is_none_or(|(_, _, home)| home.is_none());
+        if !ours || !matches!(code, LSFW_LOCK | LSFW_UNLOCK) {
+            self.set_last_error(ERROR_ACCESS_DENIED);
+            return Status(0);
+        }
+        let holder = (code == LSFW_LOCK).then(base_nt::process::this_id);
+        self.input.desk().lock(holder, Self::now());
+        Status(1)
+    }
+
+    /// 用户在 Mac 上把这个程序换到前面来了（点了程序坞、切换程序，或者键盘已经打到这里），前台窗口却还归别的进程：
+    /// 换给这个进程最上面的窗口。程序自己刚换走的不算（[`SETTLES`]）
+    pub(super) fn shown_by_mac(&self) {
+        let abroad = self.front_window().is_some_and(|(_, _, home)| home.is_some());
+        if !abroad || self.input.desk().front_for(Self::now()) < SETTLES {
+            return;
+        }
+        let usable = |hwnd: &u32| {
+            use base_nt::window::{WS_DISABLED, WS_MINIMIZE, WS_VISIBLE};
+            self.on_screen(u64::from(*hwnd))
+                && self.windows.with(u64::from(*hwnd), |w| w.style & (WS_VISIBLE | WS_DISABLED | WS_MINIMIZE))
+                    == Some(WS_VISIBLE)
+        };
+        let Some(top) = self.windows.desktop_children(None).into_iter().find(usable) else { return };
+        let Some(thread) = self.windows.with(top.into(), |w| w.thread) else { return };
+        let from = self.move_front(top, thread);
+        self.push_event(thread, Event::Activate { hwnd: top, from });
+    }
+}

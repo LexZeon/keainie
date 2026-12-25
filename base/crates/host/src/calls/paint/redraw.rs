@@ -10,7 +10,7 @@
 //! - 同时给了要画、不用画的，算要画；RDW_NOERASE、RDW_NOFRAME、RDW_NOINTERNALPAINT 只跟着 RDW_VALIDATE 管用。
 
 use base_nt::region::{Region, RGN_AND, RGN_DIFF};
-use base_nt::window::{Window, WM_NCPAINT, WM_PAINT, WS_CLIPCHILDREN, WS_VISIBLE};
+use base_nt::window::{Held, WM_NCPAINT, WM_PAINT, WS_CLIPCHILDREN, WS_VISIBLE};
 
 use super::*;
 
@@ -77,7 +77,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 同 [`Calls::mark`]，窗口只有 `seen`（屏幕坐标）里的露在外面，别的被外面几层的客户区裁掉了；None 是没有外面几层
     fn mark_within(&self, hwnd: u32, region: &Region, seen: Option<Rect>, how: Mark, reach: Reach) {
-        let look = |w: &mut Window| (w.style, w.window, w.client);
+        let look = |w: &mut Held| (w.style, w.window, w.client);
         let Some((style, window, client)) = self.windows.with(u64::from(hwnd), look) else { return };
         let Some(inside) = region.combine(&Region::rect(client), RGN_AND) else { return };
         let own = inside.offset(-client.left, -client.top);
@@ -125,7 +125,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             other => other,
         };
         for child in self.windows.children(hwnd) {
-            let shown = |w: &mut Window| (w.style & WS_VISIBLE != 0).then_some(w.window);
+            let shown = |w: &mut Held| (w.style & WS_VISIBLE != 0).then_some(w.window);
             let Some(at) = self.windows.with(u64::from(child), shown).flatten() else { continue };
             // 去掉的不挨着也算去掉过：边框以后给的是区域，不是 1（`Window/redraw_free_validate_part` 的 D）
             if !matches!(how, Mark::Paint { .. }) || inside.touches(at) {
@@ -267,7 +267,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.visible(u64::from(hwnd)) || self.windows.paints_later(hwnd) {
             return;
         }
-        let wants = |w: &mut Window| {
+        let wants = |w: &mut Held| {
             let wants = w.update.pending();
             w.update.internal = false;
             wants

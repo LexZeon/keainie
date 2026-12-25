@@ -93,6 +93,8 @@ pub(crate) fn verbose_if_known() -> bool {
 pub mod cli;
 #[cfg(target_arch = "x86_64")]
 mod entry;
+#[cfg(target_arch = "x86_64")]
+mod front;
 pub mod late;
 #[cfg(target_arch = "x86_64")]
 pub mod low;

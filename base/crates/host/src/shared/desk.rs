@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 几个进程合用的桌面（[`base_nt::desk`]：前台窗口、每扇窗口一张牌），放在共用的表（[`super::Shared`]）最后。
+//!
+//! 一张牌 128 个字节，一共四兆多，只有用到的那几页真占地方。牌只有占着那一段（[`super::ranges`]）的进程写；它没了的（槽的锁没了）
+//! 牌还在，看的人不当真（[`Shared::here`]），下一个占到那一段、那个槽的人收掉。
+
+#![cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+
+use super::{held_elsewhere, Shared, SLOTS, SLOT_BYTE};
+use base_nt::desk::{Desk, WORDS};
+use base_nt::window::BLOCKS;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+pub(super) const ROOM: usize = (WORDS * 8).next_multiple_of(4096);
+
+/// 问过一回还在的进程，这么久以内当它还在（100 纳秒为单位，5 毫秒）：问一次要进一趟系统，刚没了的和问完才没的一样
+const FRESH: u64 = 50_000;
+
+/// 窗口表看别的进程用的（[`base_nt::window::Windows::share`]）
+pub(crate) struct Neighbours(pub(crate) &'static Shared);
+
+impl base_nt::window::Others for Neighbours {
+    fn changes(&self) -> u64 {
+        self.0.range_changes()
+    }
+
+    fn blocks(&self) -> Vec<usize> {
+        (0..BLOCKS).filter(|&block| self.hold(block)).collect()
+    }
+
+    fn hold(&self, block: usize) -> bool {
+        self.0.live_owner(block).is_some()
+    }
+}
+
+impl Shared {
+    /// 合用的桌面
+    pub(crate) fn desk(&self) -> Desk {
+        let first: *const AtomicU64 = self.word(super::DESK_AT);
+        // 安全：表的最后 [`ROOM`] 个字节都是它的，8 字节对齐；映射一直在，不会撤掉
+        let words = unsafe { std::slice::from_raw_parts(first, WORDS) };
+        Desk::over(words).unwrap_or_default()
+    }
+
+    /// 槽 `slot` 的进程还在不在
+    fn here(&self, slot: usize) -> bool {
+        let now = crate::calls::counter();
+        let seen = &self.seen[slot];
+        if now.saturating_sub(seen.load(Ordering::Relaxed)) < FRESH {
+            return true;
+        }
+        let here = held_elsewhere(self.raw(), SLOT_BYTE + slot as i64, 1, libc::F_WRLCK).unwrap_or(true);
+        seen.store(if here { now } else { 0 }, Ordering::Relaxed);
+        here
+    }
+
+    /// 同 [`Shared::range_owner`]，进程已经没了的答 None
+    pub(crate) fn live_owner(&self, block: usize) -> Option<u32> {
+        let owner = self.range_owner(block)?;
+        self.owner_slot(block).filter(|&slot| slot < SLOTS && self.here(slot)).map(|_| owner)
+    }
+
+    /// 这个进程占着哪些段
+    pub(crate) fn my_blocks(&self) -> Vec<usize> {
+        let Some(me) = self.slot.get().copied().flatten() else { return Vec::new() };
+        (0..BLOCKS).filter(|&block| self.owner_slot(block) == Some(me)).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{table, ONE_AT_A_TIME};
+    use super::*;
+    use base_nt::desk::Card;
+    use base_nt::window::{Range, Windows, BLOCK};
+    use std::sync::{Arc, PoisonError};
+    use std::time::{Duration, Instant};
+
+    /// 一个进程：自己打开的一份表，自己的窗口表
+    fn process(path: &std::path::Path) -> (&'static Shared, Windows) {
+        let shared: &'static Shared = Box::leak(Box::new(Shared::open(path).unwrap()));
+        let windows = Windows::new();
+        windows.claim_from(Box::new(|| shared.claim_range()));
+        windows.share(Arc::new(shared.desk()), Box::new(Neighbours(shared)));
+        (shared, windows)
+    }
+
+    /// 段里第 `at` 格的窗口的牌，在第几格
+    fn card(range: Range, at: usize, z: u64) -> (usize, Card) {
+        let index = range.block * BLOCK + at;
+        let hwnd = u32::from(range.uses + 1) << 16 | (index * 2 + 0x20) as u32;
+        (index, Card { hwnd, thread: 0x1234, z, ..Card::default() })
+    }
+
+    /// `card` 那张牌写到第几回的那个字
+    fn times_of(shared: &Shared, card: &Card) -> usize {
+        let first = u64::from(card.thread) << 32 | u64::from(card.hwnd);
+        let at = (0..WORDS)
+            .map(|i| super::super::DESK_AT + i * 8)
+            .find(|&at| shared.word(at).load(Ordering::Relaxed) == first);
+        at.unwrap() - 8
+    }
+
+    /// 另开一个真的进程占一段、放三张牌，第三张写到一半，头一张是前台，然后等着。答它和三个句柄
+    fn neighbour(path: &std::path::Path) -> (std::process::Child, [u32; 3]) {
+        use std::io::BufRead;
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "shared::desk::tests::child_shows", "--nocapture", "--test-threads=1"])
+            .env("KEAINIE_DESK_TEST_TABLE", path)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        let told = lines.map_while(Result::ok).find_map(|line| Some(line.split_once("摆好了 ")?.1.to_owned()));
+        let hwnds: Vec<u32> = told.unwrap().split(' ').map(|h| h.trim().parse().unwrap()).collect();
+        (child, hwnds.try_into().unwrap())
+    }
+
+    /// 上面开的那个进程；单独跑的时候什么都不做
+    #[test]
+    fn child_shows() {
+        let Some(path) = std::env::var_os("KEAINIE_DESK_TEST_TABLE") else { return };
+        let shared = Shared::open(std::path::Path::new(&path)).unwrap();
+        let (desk, range) = (shared.desk(), shared.claim_range().unwrap());
+        let cards = [0, 1, 2].map(|at| card(range, at, desk.rise()));
+        cards.iter().for_each(|(index, card)| desk.show(*index, *card));
+        desk.set_front(cards[0].1.hwnd);
+        shared.word(times_of(&shared, &cards[2].1)).fetch_or(1, Ordering::Release);
+        println!("摆好了 {} {} {}", cards[0].1.hwnd, cards[1].1.hwnd, cards[2].1.hwnd);
+        std::thread::sleep(Duration::from_secs(60));
+    }
+
+    fn kill(mut child: std::process::Child) {
+        child.kill().unwrap(); // SIGKILL
+        child.wait().unwrap();
+        // 刚问过还在的，这么久以内当它还在（[`FRESH`]）
+        std::thread::sleep(Duration::from_millis(6));
+    }
+
+    /// 被 kill -9 的进程来不及收牌：它的窗口马上就都不在了，前台说得出是哪个没了（好交给下一个），占了它那一段的进程的句柄不和它的混
+    #[test]
+    fn windows_of_a_killed_process_are_gone_at_once() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, _keep) = table("desk-killed");
+        let (_, me) = process(&path);
+        let (child, [front, behind, _]) = neighbour(&path);
+        assert_eq!(me.everywhere_on(0), [behind, front]);
+        assert_eq!((me.see(front.into(), |w| w.thread), me.card(behind.into()).is_some()), (Some(0x1234), true));
+        kill(child);
+        assert_eq!((me.everywhere_on(0), me.peek(front.into()), me.card(behind.into())), (vec![], None, None));
+        assert_eq!(me.last_seen(front.into()).map(|w| w.hwnd), Some(front), "交前台要看它生前在哪");
+        let (shared, next) = process(&path);
+        let range = shared.claim_range().unwrap();
+        assert_eq!(next.last_seen(front.into()), None, "占到那一段的收掉了");
+        let (index, new) = card(range, 0, shared.desk().rise());
+        shared.desk().show(index, new);
+        assert_eq!((new.hwnd & 0xffff, new.hwnd == front), (front & 0xffff, false));
+        assert_eq!((me.everywhere_on(0), me.peek(front.into())), (vec![new.hwnd], None));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// 牌写到一半停在那里的（写的进程被停住、被杀）：读的不死等，当它没有；写完的那几张不受影响；写的人没了，占到那一格的照样写得进、读得出
+    #[test]
+    fn a_half_written_card_neither_blocks_nor_lies() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, _keep) = table("desk-half");
+        let (_, me) = process(&path);
+        let (child, [front, behind, half]) = neighbour(&path);
+        let start = Instant::now();
+        for _ in 0..100 {
+            assert_eq!((me.everywhere_on(0), me.peek(half.into())), (vec![behind, front], None));
+        }
+        assert!(start.elapsed() < Duration::from_secs(1), "一百回用了 {:?}", start.elapsed());
+        kill(child);
+        let (shared, _next) = process(&path);
+        let range = shared.claim_range().unwrap();
+        let (index, new) = card(range, 2, shared.desk().rise());
+        assert_eq!(shared.desk().look(index), None);
+        shared.desk().show(index, new);
+        assert_eq!((new.hwnd & 0xffff, me.peek(new.hwnd.into())), (half & 0xffff, Some(new)));
+        assert_eq!(me.everywhere_on(0), [new.hwnd]);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// 看过一遍以后才来的进程，它的窗口下一眼就看得见；它好好走了，窗口就都不在了
+    #[test]
+    fn a_process_that_comes_later_is_noticed() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, _keep) = table("desk-later");
+        let (_, me) = process(&path);
+        assert_eq!(me.everywhere_on(0), []);
+        let later = Shared::open(&path).unwrap();
+        let before = later.range_changes();
+        let (index, new) = card(later.claim_range().unwrap(), 0, later.desk().rise());
+        later.desk().show(index, new);
+        assert_eq!((me.everywhere_on(0), me.peek(new.hwnd.into())), (vec![new.hwnd], Some(new)));
+        later.forget_ranges(later.slot().unwrap());
+        assert_eq!((me.everywhere_on(0), later.range_changes()), (vec![], before + 2));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// 段都占满了：再要的开不出窗口（不和别人的句柄撞），已经开着的照样看得见；有人走了就又有了
+    #[test]
+    fn a_full_table_of_cards_refuses_and_recovers() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, hog) = table("desk-full");
+        let (mine, me) = process(&path);
+        let first = mine.claim_range().unwrap();
+        let (index, one) = card(first, 0, mine.desk().rise());
+        mine.desk().show(index, one);
+        while hog.claim_range().is_some() {}
+        let last = Range { block: BLOCKS - 1, uses: 0 };
+        let (index, end) = card(last, BLOCK - 1, hog.desk().rise());
+        hog.desk().show(index, end);
+        assert_eq!((mine.claim_range(), me.everywhere_on(0)), (None, vec![end.hwnd]));
+        let (_, other) = process(&path);
+        assert_eq!(other.everywhere_on(0), [end.hwnd, one.hwnd], "最后一格的也看得见");
+        hog.die();
+        std::thread::sleep(Duration::from_millis(6));
+        assert_eq!(other.everywhere_on(0), [one.hwnd]);
+        let again = mine.claim_range().unwrap();
+        assert_eq!((again.block, again.uses != 0), (1, true));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+}

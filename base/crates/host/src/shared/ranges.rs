@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! 窗口句柄的段（[`base_nt::window::Range`]），放在共用的表（[`super::Shared`]）最后几页。
+//! 窗口句柄的段（[`base_nt::window::Range`]）和线程号归谁，放在共用的表（[`super::Shared`]）里，三页加 64 页。
 //!
 //! 真 Windows 上窗口句柄整个桌面一份，一个进程拿着另一个进程的窗口句柄照样能问（文档「IsWindow」「GetWindowThreadProcessId」，
 //! tools/nt-answers/firefox/xwin.c）。底座每个进程自己一张窗口表，所以句柄的低 16 位分成段，谁占了哪段记在这里：
@@ -8,6 +8,7 @@
 //! - 前面 [`BLOCKS`] 个字，一段一个：低 16 位是占着它的槽加一（0 是没人占），第 32 到 47 位是这个人的句柄高 16 位从几往后数；
 //! - 后面一个槽一个字：那个槽的 Mac 进程号；
 //! - 再一个字：线程号发到第几批了（[`base_nt::thread::ids_from`]，整个系统不重）；
+//! - 再一个字：段换过几回人，没变的不用再把 [`BLOCKS`] 个字看一遍；
 //! - 再从整页起，一批线程号半个字（4 个字节）：领了它的 Mac 进程号（0 是没人领过）。拿着一个线程号就知道该问哪个进程，
 //!   没发过的、自己进程里已经没了的马上答得出（文档「OpenThread」；一个个进程去问，十二个进程时要 175 微秒）。
 //!
@@ -21,10 +22,12 @@ use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 pub(super) const ROOM: usize = 3 * 4096 + THREAD_BATCHES as usize * 4;
 const PROCESSES_AT: usize = super::RANGES_AT + BLOCKS.next_multiple_of(8) * 8;
 const THREADS_AT: usize = PROCESSES_AT + SLOTS * 8;
+/// 段换过几回人（[`Shared::range_changes`]）。自己一行：常看，发线程号的那一格别来挤
+const CHANGES_AT: usize = (THREADS_AT + 8).next_multiple_of(128);
 /// 第几批线程号是谁领的。没碰过的页不占地方
 const TAKERS_AT: usize = super::RANGES_AT + 3 * 4096;
-const _: () = assert!(THREADS_AT + 8 <= TAKERS_AT && SLOTS < OWNER as usize);
-const _: () = assert!(TAKERS_AT + THREAD_BATCHES as usize * 4 == super::SIZE);
+const _: () = assert!(CHANGES_AT + 128 <= TAKERS_AT && SLOTS < OWNER as usize);
+const _: () = assert!(TAKERS_AT + THREAD_BATCHES as usize * 4 == super::DESK_AT);
 
 /// 一段的字里占着它的槽加一；放开了、以前有人占过的（[`FREED`]）；高 16 位从几往后数
 const OWNER: u64 = 0xffff;
@@ -109,9 +112,21 @@ impl Shared {
                 let before = (now >> USES_AT) as u16;
                 let uses = if now == 0 { 0 } else { (before + STEP) & HIGHEST };
                 word.store(u64::from(uses) << USES_AT | (slot as u64 + 1), Ordering::Release);
+                self.word(CHANGES_AT).fetch_add(1, Ordering::Release);
                 Some(Range { block, uses })
             })
         })
+    }
+
+    /// 段换过几回人：占下、收回各算一回。占着的进程没了、还没人收的不算
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    pub(super) fn range_changes(&self) -> u64 {
+        self.word(CHANGES_AT).load(Ordering::Acquire)
+    }
+
+    /// 第 `block` 段是哪个槽占着；没人占的答 None
+    pub(super) fn owner_slot(&self, block: usize) -> Option<usize> {
+        (self.range(block).load(Ordering::Acquire) & OWNER).checked_sub(1).map(|slot| slot as usize)
     }
 
     /// 第 `block` 段是哪个进程占着（Mac 的进程号）。这个进程自己的、没人占的答 None；占着的人刚没了也可能答它，连过去就知道
@@ -120,7 +135,7 @@ impl Shared {
         if block >= BLOCKS {
             return None;
         }
-        let slot = (self.range(block).load(Ordering::Acquire) & OWNER).checked_sub(1)? as usize;
+        let slot = self.owner_slot(block)?;
         if slot >= SLOTS || self.slot.get().copied().flatten() == Some(slot) {
             return None;
         }
@@ -139,13 +154,16 @@ impl Shared {
         owners
     }
 
-    /// 在表锁里：槽 `slot` 以前的人占着的段都放开，用到第几次留着
+    /// 在表锁里：槽 `slot` 以前的人占着的段都放开，用到第几次留着；上面的牌（[`super::desk`]）收掉
     pub(super) fn forget_ranges(&self, slot: usize) {
+        let desk = self.desk();
         for block in 0..BLOCKS {
             let word = self.range(block);
             let now = word.load(Ordering::Acquire);
             if now & OWNER == slot as u64 + 1 {
+                desk.clear_block(block);
                 word.store(now & !OWNER | FREED, Ordering::Release);
+                self.word(CHANGES_AT).fetch_add(1, Ordering::Release);
             }
         }
     }

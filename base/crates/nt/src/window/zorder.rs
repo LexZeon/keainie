@@ -87,7 +87,7 @@ impl Windows {
             HWND_NOTOPMOST => (None, false),
             HWND_TOP => (was.then_some(HWND_TOP), was),
             HWND_BOTTOM => (Some(HWND_BOTTOM), false),
-            other => match self.with(u64::from(other), |w| (w.parent == 0, w.ex_style & WS_EX_TOPMOST != 0))? {
+            other => match self.peek(u64::from(other)).map(|w| (w.parent == 0, w.ex_style & WS_EX_TOPMOST != 0))? {
                 (false, _) => return None,
                 (_, true) if !was => (None, true),
                 (_, topmost) => (Some(other), topmost),
@@ -103,7 +103,7 @@ impl Windows {
         };
         let mut list: Vec<(u32, Option<bool>)> = above.into_iter().map(|popup| (popup, follow(popup))).collect();
         list.push((hwnd, set));
-        let kin = after == owner || self.with(u64::from(after), |w| w.owner == owner) == Some(true);
+        let kin = after == owner || self.peek(u64::from(after)).is_some_and(|w| w.owner == owner);
         if !alone && owner != 0 && !kin {
             let sink = |w: u32| (set == Some(false) && self.is_topmost(w)).then_some(false);
             let followers = self.followers(hwnd);
@@ -146,8 +146,10 @@ impl Windows {
         let mine = self.popups(hwnd, 0);
         let (mut last, mut lowest) = (HWND_TOP, HWND_TOP);
         for (other, _) in self.order(hwnd).into_iter().filter(|&(w, t)| t == topmost && !mine.contains(&w)) {
-            let (thread, visible) =
-                self.with(u64::from(other), |w| (w.thread, w.style & WS_VISIBLE != 0)).unwrap_or_default();
+            let (thread, visible) = self
+                .peek(u64::from(other))
+                .map(|w| (u64::from(w.thread), w.style & WS_VISIBLE != 0))
+                .unwrap_or_default();
             if visible && thread == me {
                 return last;
             }
@@ -193,12 +195,19 @@ impl Windows {
     }
 
     fn is_topmost(&self, hwnd: u32) -> bool {
-        self.with(u64::from(hwnd), |w| w.ex_style & WS_EX_TOPMOST != 0).unwrap_or(false)
+        self.peek(u64::from(hwnd)).is_some_and(|w| w.ex_style & WS_EX_TOPMOST != 0)
     }
 
-    /// 和 `hwnd` 同一层的次序（顶层窗口、消息窗口、一个父窗口的子窗口各算各的）
+    /// 和 `hwnd` 同一层的次序（顶层窗口、消息窗口、一个父窗口的子窗口各算各的）；顶层窗口连别的进程的
     pub fn order(&self, hwnd: u32) -> Order {
-        self.siblings(u64::from(hwnd)).into_iter().map(|w| (w, self.is_topmost(w))).collect()
+        match self.see(u64::from(hwnd), |w| (w.parent, Windows::beside(w))) {
+            None => Order::new(),
+            // 顶层窗口置不置顶已经在它的地方里了
+            Some((0, beside)) => {
+                self.ranked_everywhere(beside).into_iter().map(|((topmost, _), w)| (w, topmost)).collect()
+            }
+            Some((_, beside)) => self.everywhere(beside).into_iter().map(|w| (w, self.is_topmost(w))).collect(),
+        }
     }
 
     /// 照 `m` 落下，答 Z 序（连同置顶不置顶）变了没有
@@ -209,16 +218,59 @@ impl Windows {
         }
         let child = self.with(u64::from(m.hwnd), |w| w.parent != 0).unwrap_or(false);
         let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let count = order.len() as u64;
-        for (i, &(hwnd, topmost)) in order.iter().enumerate() {
-            let Some(slot) = Windows::find(&slots, u64::from(hwnd)).map(|index| &mut slots[index]) else { continue };
-            // 顶层窗口的 Z 值从 1 往上数，子窗口的从 [`CHILD_Z`] 往下数
-            slot.z = if child { CHILD_Z - 1 - i as u64 } else { count - i as u64 };
-            if let Some(w) = slot.window.as_mut().filter(|w| w.parent == 0) {
-                w.ex_style = if topmost { w.ex_style | WS_EX_TOPMOST } else { w.ex_style & !WS_EX_TOPMOST };
-            }
+        let moved = if child { self.renumber(&mut slots, &order) } else { self.fit_in(&mut slots, &order, m.hwnd) };
+        for index in moved {
+            self.show(&slots[index]);
         }
         true
+    }
+
+    /// 子窗口照 `order` 从 [`CHILD_Z`] 往下从头数。答动了表里的第几个
+    fn renumber(&self, slots: &mut [Slot], order: &Order) -> Vec<usize> {
+        let at: Vec<usize> = order.iter().filter_map(|&(hwnd, _)| Windows::find(slots, u64::from(hwnd))).collect();
+        for (i, &index) in at.iter().enumerate() {
+            slots[index].z = CHILD_Z - 1 - i as u64;
+        }
+        at
+    }
+
+    /// 顶层窗口 `hwnd` 已经在 `order` 里排好了（别的进程的也在里面），给它一个 Z 值：上面、下面同一层的两个中间的一个数，
+    /// 上面没有就是最上面，下面没有就是最下面。中间没有数了的，它和它上面这个进程自己的都重新发：别的进程的 Z 值改不了。
+    /// 答动了表里的第几个
+    fn fit_in(&self, slots: &mut [Slot], order: &Order, hwnd: u32) -> Vec<usize> {
+        let Some(at) = order.iter().position(|&(other, _)| other == hwnd) else { return Vec::new() };
+        let topmost = order[at].1;
+        let z = |i: Option<usize>| {
+            let &(other, layer) = order.get(i?)?;
+            let z = match Windows::find(slots, u64::from(other)) {
+                Some(index) => Some(slots[index].z),
+                None => self.card(u64::from(other)).map(|card| card.z),
+            };
+            z.filter(|_| layer == topmost)
+        };
+        let desk = self.desk();
+        let (above, below) = (z(at.checked_sub(1)), z(Some(at + 1)));
+        let mine: Vec<usize> = match (above, below) {
+            (Some(above), Some(below)) if above < below + 2 => order[..=at]
+                .iter()
+                .rev()
+                .filter(|&&(_, layer)| layer == topmost)
+                .filter_map(|&(other, _)| Windows::find(slots, u64::from(other)))
+                .collect(),
+            _ => Windows::find(slots, u64::from(hwnd)).into_iter().collect(),
+        };
+        for &index in &mine {
+            slots[index].z = match (above, below) {
+                (None, _) => desk.rise(),
+                (Some(_), None) => desk.sink(),
+                (Some(above), Some(below)) if above >= below + 2 => below + (above - below) / 2,
+                _ => desk.rise(),
+            };
+        }
+        if let Some(w) = Windows::find(slots, u64::from(hwnd)).and_then(|index| slots[index].window.as_mut()) {
+            w.ex_style = if topmost { w.ex_style | WS_EX_TOPMOST } else { w.ex_style & !WS_EX_TOPMOST };
+        }
+        mine
     }
 
     /// 顶层窗口提到它那一层的最上面，只动它自己；答动了没有
@@ -228,14 +280,9 @@ impl Windows {
 
     /// 置顶的顶层窗口里最下面那个（`moving` 是正在动的，不算），没有答 0。SetWindowPos 的 HWND_TOP、HWND_NOTOPMOST 把不置顶的窗口
     /// 摆到它下面，WINDOWPOS 的 hwndInsertAfter 就是它（真 Windows 2022、2025 的 `Window/notopmost_alone`、`full_cover`：
-    /// 那里是任务栏的窗口，底座里只有这个程序自己的置顶窗口，ADR 0280）
+    /// 那里是任务栏的窗口，底座里没有任务栏，ADR 0280）
     fn lowest_topmost(&self, moving: &[u32]) -> u32 {
-        let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        slots
-            .iter()
-            .filter(|slot: &&Slot| slot.rank().0 && !moving.contains(&slot.handle()))
-            .min_by_key(|slot| slot.z)
-            .map_or(0, Slot::handle)
+        self.pick(|w| w.rank().0 && !moving.contains(&w.hwnd), |_| true, |new, old| new < old).unwrap_or(0)
     }
 }
 

@@ -353,7 +353,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     fn stage_window(&self, hwnd: u32, depth: usize) -> String {
-        let read = |w: &mut base_nt::window::Window| (w.window, w.style & WS_VISIBLE != 0, w.class, w.text.clone());
+        let read = |w: &mut base_nt::window::Held| (w.window, w.style & WS_VISIBLE != 0, w.class, w.text.clone());
         let Some((r, visible, class, text)) = self.windows.with(u64::from(hwnd), read) else { return String::new() };
         let class = self.user_atoms.basic(class).map(|b| String::from_utf16_lossy(&b.name)).unwrap_or_default();
         let text = String::from_utf16_lossy(&text).replace('\n', " ");

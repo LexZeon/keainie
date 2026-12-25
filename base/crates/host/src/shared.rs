@@ -21,6 +21,7 @@
 //!
 //! - **有名字的对象**（ADR 0288，[`named`]）：两个 BaseNamedObjects 里的事件、互斥体、信号量、section、程序建的目录和链接的名字和状态，几个进程共用。
 //! - **窗口句柄的段**（[`ranges`]）：窗口句柄整个桌面一份，每个进程一段一段地占。
+//! - **合用的桌面**（[`desk`]）：前台窗口是哪个，每扇窗口别的进程常问的那几样。
 //!
 //! 打不开、文件不对：照以前那样只管这个进程自己的，`KEAINIE_BASE_VERBOSE` 时说一句。
 //! 一个用户同时开着的底座进程超过 512 个、槽满了时，多出来的进程的锁、section 别人看不到（记在 ADR 0244），也开不了窗口
@@ -31,6 +32,9 @@ use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
+mod desk;
+#[cfg(target_arch = "x86_64")]
+pub(crate) use desk::Neighbours;
 mod named;
 mod ranges;
 #[cfg(target_arch = "x86_64")]
@@ -59,11 +63,14 @@ const MASK: usize = 2;
 const NAMED_AT: usize = ENTRY_AT + ENTRIES * ENTRY_WORDS * 8;
 /// 窗口句柄的段、线程号归谁（[`ranges`]）：三页加 64 页
 const RANGES_AT: usize = NAMED_AT + named::HEADER + named::NAMED * named::RECORD_WORDS * 8;
-pub(crate) const SIZE: usize = RANGES_AT + ranges::ROOM;
+/// 合用的桌面（[`desk`]）：在最后
+const DESK_AT: usize = RANGES_AT + ranges::ROOM;
+pub(crate) const SIZE: usize = DESK_AT + desk::ROOM;
 /// 每个槽「写过哪几页」用几个 64 位的字
 const PAGE_WORDS: usize = 7;
 // 头 8 页，桶和文件记录是整页（32768 + 4096 × 64 + 16384 × (8 + 80) = 1736704 个字节，424 页），每个槽的页图放得下 424 页、放得进头里；
-// 有名字的对象接在后面（12288 + 1024 × 1192，301 页），再后面是窗口句柄的段（3 页）、线程号归谁（64 页），都不记页图，新占到槽的人一项项看
+// 有名字的对象接在后面（12288 + 1024 × 1192，301 页），再后面是窗口句柄的段（3 页）、线程号归谁（64 页）、合用的桌面，都不记页图，
+// 新占到槽的人一项项看
 const _: () = assert!(
     NAMED_AT.is_multiple_of(4096)
         && NAMED_AT == 1_736_704
@@ -71,7 +78,7 @@ const _: () = assert!(
         && PAGES_AT + SLOTS * PAGE_WORDS * 8 <= BUCKET_AT
         && SIZE.is_multiple_of(4096)
         && RANGES_AT == 2_969_600
-        && SIZE == 3_244_032
+        && DESK_AT == 3_244_032
 );
 
 /// OFD 锁用的字节，在文件尾以后（Mac 上文件尾以后照样能锁）：表锁一个，每个槽一个
@@ -118,6 +125,9 @@ pub(crate) struct Shared {
     hints: Mutex<Vec<u32>>,
     /// 有名字的链接指着谁（[`named`]），一个一份文件，放在表旁边的 `<表的文件名>-links`：号是这张表数的，不和别的表混在一起
     links: std::path::PathBuf,
+    /// 每个槽的进程上一回问到还在是什么时候（[`desk`]）
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    seen: Box<[AtomicU64]>,
 }
 
 // 安全：base 是一直映射着的共享内存，只用原子操作碰；别的都是 Sync 的
@@ -138,9 +148,16 @@ fn table_in(folder: &std::path::Path) -> std::path::PathBuf {
     folder.join(format!("shared-table-4-{}", SIZE / 4096))
 }
 
+static SHARED: OnceLock<Option<Shared>> = OnceLock::new();
+
+/// 这个用户的那张表，已经打开了的；没用过的不打开
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+pub(crate) fn already_open() -> Option<&'static Shared> {
+    SHARED.get()?.as_ref()
+}
+
 /// 这个用户的那张表；第一次用的时候打开
 pub(crate) fn shared() -> Option<&'static Shared> {
-    static SHARED: OnceLock<Option<Shared>> = OnceLock::new();
     SHARED
         .get_or_init(|| {
             let folder = crate::base_folder_from(|name| std::env::var_os(name))?;
@@ -250,6 +267,7 @@ impl Shared {
             slot: OnceLock::new(),
             hints: Mutex::new(vec![0; BUCKETS]),
             links: links.into(),
+            seen: (0..SLOTS).map(|_| AtomicU64::new(0)).collect(),
         })
     }
 

@@ -1,0 +1,537 @@
+// SPDX-License-Identifier: MIT
+//! 几个进程合用的桌面。真 Windows 上整个桌面一个前台窗口、一份 Z 序，一个进程问得到另一个进程的窗口（文档「Foreground and
+//! Background Windows」「Window Features」「GetForegroundWindow」；tools/nt-answers/two/fore.c：前台在两个进程之间换，和同一个进程的
+//! 两条线程之间换收到的消息一样）。底座每个进程自己一张窗口表，合用的放在这一串共用的字里：
+//!
+//! - 前台窗口，前台那条线程此刻的活动窗口；
+//! - 谁许把前台拿走（[`Desk::may_take`]）；
+//! - 顶层窗口的 Z 值从哪发：几个进程发的能比大小；
+//! - 每扇窗口一张牌（[`Card`]）：别的进程常问的那几样。只有窗口的主人写，谁都能读，不用去问主人。
+//!
+//! 只放数，放在哪由宿主给（[`Desk::over`]）；没有别的进程的用自己的一份（[`Desk::default`]），没有牌。
+
+use crate::metrics::Rect;
+use crate::window::{BLOCK, BLOCKS};
+use std::sync::atomic::{fence, AtomicU64, Ordering};
+
+const FRONT: usize = 0;
+const ACTIVE: usize = 1;
+/// 前台什么时候换到现在这个窗口的（毫秒）
+const FRONT_SINCE: usize = 2;
+/// 最后一次有输入、有人调 AllowSetForegroundWindow 或 LockSetForegroundWindow 是什么时候（毫秒加一，0 是没有过）
+const BUSY_SINCE: usize = 3;
+/// LockSetForegroundWindow 锁上的进程，0 是没锁
+const LOCKED: usize = 4;
+/// AllowSetForegroundWindow 许了的进程，0 是没有
+const ALLOWED: usize = 5;
+/// Z 值往上、往下发了几个
+const RISEN: usize = 6;
+const SUNK: usize = 7;
+/// 用户按过几回键、鼠标键（SendInput 发的也算，抬起来的不算）；最后一回给了哪个进程、哪个进程发的；接连给同一个进程的这一串以前按过几回
+const PRESSES: usize = 8;
+const PRESSED_TO: usize = 9;
+const PRESSED_BY: usize = 10;
+const PRESSES_BEFORE: usize = 11;
+const HEAD: usize = 16;
+/// 每一段的牌写过几回，一段一个字（[`Desk::times`]）
+const TIMES: usize = HEAD;
+const CARDS: usize = TIMES + BLOCKS.next_multiple_of(CARD);
+
+/// 一张牌几个字
+const CARD: usize = 16;
+/// 一共几个字
+pub const WORDS: usize = CARDS + BLOCKS * BLOCK * CARD;
+
+/// 文档「AllowSetForegroundWindow」的 ASFW_ANY：谁都许
+pub const ASFW_ANY: u32 = u32::MAX;
+/// 文档「SystemParametersInfoW」的 SPI_GETFOREGROUNDLOCKTIMEOUT：最后一次输入以后这么久，别的程序就许到前台来（默认 200 秒）
+pub const LOCK_TIMEOUT: u64 = 200_000;
+
+/// Z 值从这里往两头发，隔一格是为了中间还能插（[`crate::window::Windows::put`]）。子窗口的 Z 值在一半以上，不比
+const SEA_LEVEL: u64 = 1 << 40;
+const Z_STEP: u64 = 1 << 16;
+
+/// 读一张正在写的牌试几次：写的只有十几个字；写到一半被杀的一直是写着的样子，读的人不等它
+const TRIES: usize = 256;
+
+enum Words {
+    Own(Box<[AtomicU64]>),
+    Shared(&'static [AtomicU64]),
+}
+
+/// 合用的桌面（见模块说明）
+pub struct Desk {
+    words: Words,
+}
+
+impl Default for Desk {
+    fn default() -> Desk {
+        Desk { words: Words::Own((0..HEAD).map(|_| AtomicU64::new(0)).collect()) }
+    }
+}
+
+/// 一扇窗口别的进程常问的那几样
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Card {
+    pub hwnd: u32,
+    pub thread: u32,
+    pub style: u32,
+    pub ex_style: u32,
+    pub window: Rect,
+    pub client: Rect,
+    pub parent: u32,
+    pub owner: u32,
+    pub z: u64,
+    pub desktop: u64,
+    pub menu: u64,
+    pub user_data: u64,
+    pub instance: u64,
+    pub last_popup: u32,
+    pub message: bool,
+    pub ansi: bool,
+}
+
+const MESSAGE: u32 = 1;
+const ANSI: u32 = 2;
+
+fn pair(low: u32, high: u32) -> u64 {
+    u64::from(high) << 32 | u64::from(low)
+}
+fn apart(word: u64) -> (u32, u32) {
+    (word as u32, (word >> 32) as u32)
+}
+
+impl Card {
+    /// 排 Z 序用，同窗口表里的（置顶的顶层窗口一层，在不置顶的上面）
+    pub fn rank(&self) -> crate::window::Rank {
+        (self.parent == 0 && self.ex_style & crate::window::WS_EX_TOPMOST != 0, self.z)
+    }
+
+    /// 第 0 个字是写到第几回（奇数是正在写），不在这里
+    fn to_words(self) -> [u64; CARD - 1] {
+        let corner = |x: i32, y: i32| pair(x as u32, y as u32);
+        let flags = if self.message { MESSAGE } else { 0 } | if self.ansi { ANSI } else { 0 };
+        [
+            pair(self.hwnd, self.thread),
+            pair(self.style, self.ex_style),
+            corner(self.window.left, self.window.top),
+            corner(self.window.right, self.window.bottom),
+            corner(self.client.left, self.client.top),
+            corner(self.client.right, self.client.bottom),
+            pair(self.parent, self.owner),
+            self.z,
+            self.desktop,
+            self.menu,
+            self.user_data,
+            self.instance,
+            pair(self.last_popup, flags),
+            0,
+            0,
+        ]
+    }
+
+    fn from_words(w: &[u64; CARD - 1]) -> Card {
+        let rect = |from: u64, to: u64| {
+            let ((left, top), (right, bottom)) = (apart(from), apart(to));
+            Rect { left: left as i32, top: top as i32, right: right as i32, bottom: bottom as i32 }
+        };
+        let ((hwnd, thread), (style, ex_style), (parent, owner)) = (apart(w[0]), apart(w[1]), apart(w[6]));
+        let (last_popup, flags) = apart(w[12]);
+        Card {
+            hwnd,
+            thread,
+            style,
+            ex_style,
+            window: rect(w[2], w[3]),
+            client: rect(w[4], w[5]),
+            parent,
+            owner,
+            z: w[7],
+            desktop: w[8],
+            menu: w[9],
+            user_data: w[10],
+            instance: w[11],
+            last_popup,
+            message: flags & MESSAGE != 0,
+            ansi: flags & ANSI != 0,
+        }
+    }
+}
+
+impl Desk {
+    /// 放在 `words` 里，几个进程映着同一块。不够 [`WORDS`] 个的答 None
+    pub fn over(words: &'static [AtomicU64]) -> Option<Desk> {
+        (words.len() >= WORDS).then_some(Desk { words: Words::Shared(words) })
+    }
+
+    fn words(&self) -> &[AtomicU64] {
+        match &self.words {
+            Words::Own(own) => own,
+            Words::Shared(shared) => shared,
+        }
+    }
+    fn head(&self, at: usize) -> &AtomicU64 {
+        &self.words()[at]
+    }
+    /// 有没有牌（别的进程看得见）
+    pub fn has_cards(&self) -> bool {
+        self.words().len() >= WORDS
+    }
+
+    /// 前台窗口，没有是 0
+    pub fn front(&self) -> u32 {
+        self.head(FRONT).load(Ordering::Acquire) as u32
+    }
+    /// 换前台窗口，答原来的
+    pub fn set_front(&self, hwnd: u32) -> u32 {
+        self.head(FRONT).swap(hwnd.into(), Ordering::AcqRel) as u32
+    }
+    /// 前台是 `from` 的换成 `to`；已经不是了的不动，答 false
+    pub fn change_front(&self, from: u32, to: u32) -> bool {
+        self.head(FRONT).compare_exchange(from.into(), to.into(), Ordering::AcqRel, Ordering::Acquire).is_ok()
+    }
+
+    /// 前台窗口 `front` 那条线程此刻的活动窗口是 `active`（那条线程的进程说的）
+    pub fn tell_active(&self, front: u32, active: u32) {
+        self.head(ACTIVE).store(pair(front, active), Ordering::Release);
+    }
+    /// 前台那条线程的活动窗口；前台换过去了、那边还没说的是 0
+    pub fn active(&self, front: u32) -> u32 {
+        let (of, active) = apart(self.head(ACTIVE).load(Ordering::Acquire));
+        if of == front && front != 0 {
+            active
+        } else {
+            0
+        }
+    }
+
+    /// 前台刚换了，现在是 `now`（毫秒）
+    pub fn front_changed(&self, now: u64) {
+        self.head(FRONT_SINCE).store(now, Ordering::Relaxed);
+    }
+    /// 前台换到现在这个窗口多久了（毫秒）
+    pub fn front_for(&self, now: u64) -> u64 {
+        now.saturating_sub(self.head(FRONT_SINCE).load(Ordering::Relaxed))
+    }
+
+    /// 有输入、有人调 AllowSetForegroundWindow、LockSetForegroundWindow：别的程序从现在起又要等 [`LOCK_TIMEOUT`]
+    pub fn busy(&self, now: u64) {
+        self.head(BUSY_SINCE).store(now + 1, Ordering::Relaxed);
+    }
+
+    /// 按了一下键、鼠标键，给了进程 `to`（0 是不知道），是进程 `by` 发的。许过别的进程的不算了（文档「AllowSetForegroundWindow」；
+    /// two/fore.c 的 `key3`）。抬起来、鼠标挪一下不叫它（`key5`、`key8`、`key9`）
+    pub fn pressed(&self, to: u32, by: u32, now: u64) {
+        let before = self.head(PRESSES).fetch_add(1, Ordering::Relaxed);
+        if self.head(PRESSED_TO).swap(to.into(), Ordering::Relaxed) != u64::from(to) {
+            self.head(PRESSES_BEFORE).store(before, Ordering::Relaxed);
+        }
+        self.head(PRESSED_BY).store(by.into(), Ordering::Relaxed);
+        if self.head(ALLOWED).load(Ordering::Relaxed) != u64::from(to) {
+            self.head(ALLOWED).store(0, Ordering::Release);
+        }
+        self.busy(now);
+    }
+    /// 不是给进程 `process` 的最后一回是第几回：它变大了，就是又有给别人的输入（[`crate::attach`]）
+    pub fn pressed_elsewhere(&self, process: u32) -> u64 {
+        let which =
+            if self.head(PRESSED_TO).load(Ordering::Relaxed) == u64::from(process) { PRESSES_BEFORE } else { PRESSES };
+        self.head(which).load(Ordering::Relaxed)
+    }
+    fn pressed_last(&self, process: u32) -> bool {
+        self.head(PRESSES).load(Ordering::Relaxed) != 0
+            && [PRESSED_TO, PRESSED_BY].iter().any(|&who| self.head(who).load(Ordering::Relaxed) == u64::from(process))
+    }
+
+    /// 前台不在进程 `process` 这里，SetForegroundWindow 许不许它拿过去（文档「SetForegroundWindow」的 Remarks；真 Windows 2025 的
+    /// two/fore.c）。没锁着（[`Desk::locked`]），而且是下面一样：最后一次输入以后过了 [`LOCK_TIMEOUT`]（`right1`、`back1` 到 `back8`：
+    /// 从来没有输入的机器上谁都换得回来，有人调过一回 AllowSetForegroundWindow、按过一下键就不行了）；别人许过它（`allow`），
+    /// 用几回都行（`use1`）；最后一次输入是给它的、它发的（`key1`、`key2`、`key6`）。新进程、新线程的头一回另外算（[`crate::attach`]）
+    pub fn may_take(&self, process: u32, now: u64) -> bool {
+        !self.locked() && (self.is_allowed(process) || self.pressed_last(process) || self.is_idle(now))
+    }
+    /// LockSetForegroundWindow 锁着：谁也不许（`allow` 的 locked；`use4`：许过的、头一回的也不行）
+    pub fn locked(&self) -> bool {
+        self.head(LOCKED).load(Ordering::Acquire) != 0
+    }
+    fn is_idle(&self, now: u64) -> bool {
+        match self.head(BUSY_SINCE).load(Ordering::Relaxed) {
+            0 => true,
+            since => now.saturating_sub(since - 1) >= LOCK_TIMEOUT,
+        }
+    }
+    fn is_allowed(&self, process: u32) -> bool {
+        let allowed = self.head(ALLOWED).load(Ordering::Acquire) as u32;
+        allowed != 0 && (allowed == process || allowed == ASFW_ANY)
+    }
+    /// 许 `process`（[`ASFW_ANY`] 是谁都行）到前台来，上一个许的不算了
+    pub fn allow(&self, process: u32, now: u64) {
+        self.head(ALLOWED).store(process.into(), Ordering::Release);
+        self.busy(now);
+    }
+    /// LockSetForegroundWindow：锁上、放开
+    pub fn lock(&self, process: Option<u32>, now: u64) {
+        self.head(LOCKED).store(process.unwrap_or(0).into(), Ordering::Release);
+        self.busy(now);
+    }
+    /// 用户按了 Alt、点了后台的窗口：锁着的放开（文档「LockSetForegroundWindow」的 Remarks）
+    pub fn unlock(&self) {
+        self.head(LOCKED).store(0, Ordering::Release);
+    }
+    /// 进程没了：它锁着的放开
+    pub fn unlock_for(&self, process: u32) {
+        let _ = self.head(LOCKED).compare_exchange(process.into(), 0, Ordering::AcqRel, Ordering::Relaxed);
+    }
+
+    /// 最上面的一个 Z 值
+    pub fn rise(&self) -> u64 {
+        SEA_LEVEL + (self.head(RISEN).fetch_add(1, Ordering::Relaxed) + 1) * Z_STEP
+    }
+    /// 最下面的一个 Z 值
+    pub fn sink(&self) -> u64 {
+        SEA_LEVEL.saturating_sub(self.head(SUNK).fetch_add(1, Ordering::Relaxed) * Z_STEP)
+    }
+
+    fn card(&self, index: usize) -> Option<&[AtomicU64; CARD]> {
+        self.words().get(CARDS + index * CARD..)?.first_chunk()
+    }
+
+    /// 第 `block` 段的牌写过几回：没变的，上回看的还算数，不用一张张再看
+    pub fn times(&self, block: usize) -> u64 {
+        self.words().get(TIMES + block).map_or(0, |times| times.load(Ordering::Acquire))
+    }
+
+    /// 窗口表第 `index` 格现在是 `card`（[`Card::default`] 是空的）。只有占着那一段的进程写，写的人自己排好队；
+    /// 没变的不写：读的人不用从头再读
+    pub fn show(&self, index: usize, card: Card) {
+        let Some(place) = self.card(index) else { return };
+        let new = card.to_words();
+        let same = place[1..].iter().zip(&new).all(|(old, new)| old.load(Ordering::Relaxed) == *new);
+        let times = place[0].load(Ordering::Relaxed);
+        // 以前的主人写到一半没了的，还停在奇数上
+        if same && times & 1 == 0 {
+            return;
+        }
+        place[0].store(times | 1, Ordering::Relaxed);
+        fence(Ordering::Release);
+        for (old, new) in place[1..].iter().zip(new) {
+            if old.load(Ordering::Relaxed) != new {
+                old.store(new, Ordering::Relaxed);
+            }
+        }
+        place[0].store((times | 1).wrapping_add(1), Ordering::Release);
+        // 写完了才记：看的人先看这个数再看牌，数没变的牌一定也没变。一段只有一个人写，不用 fetch_add：SetWindowLongPtr 每回都到这里
+        let written = &self.words()[TIMES + index / BLOCK];
+        written.store(written.load(Ordering::Relaxed).wrapping_add(1), Ordering::Release);
+    }
+
+    /// 窗口表第 `index` 格上的牌；空的、正写着的答 None
+    pub fn look(&self, index: usize) -> Option<Card> {
+        let place = self.card(index)?;
+        for _ in 0..TRIES {
+            let before = place[0].load(Ordering::Acquire);
+            if before & 1 == 0 {
+                let words: [u64; CARD - 1] = std::array::from_fn(|i| place[i + 1].load(Ordering::Relaxed));
+                fence(Ordering::Acquire);
+                if place[0].load(Ordering::Relaxed) == before {
+                    return Some(Card::from_words(&words)).filter(|card| card.hwnd != 0);
+                }
+            }
+            std::hint::spin_loop();
+        }
+        None
+    }
+
+    /// 第 `block` 段上的牌都收掉：占着它的进程走了，或者刚占到、上一个主人没收
+    pub fn clear_block(&self, block: usize) {
+        (block * BLOCK..(block + 1) * BLOCK).for_each(|index| self.show(index, Card::default()));
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    /// 几张窗口表合用的一块
+    /// 窗口表第 `index` 格的牌上写着句柄的那个字
+    pub(crate) fn hwnd_of(index: usize) -> usize {
+        CARDS + index * CARD + 1
+    }
+
+    pub(crate) fn shared() -> &'static [AtomicU64] {
+        Box::leak((0..WORDS).map(|_| AtomicU64::new(0)).collect())
+    }
+
+    /// 上一个主人写到一半没了的，下一个写的正好一样也要写完：不写完谁也看不见它
+    #[test]
+    fn a_card_left_half_written_is_finished_even_when_nothing_changes() {
+        let words = shared();
+        let desk = Desk::over(words).unwrap();
+        desk.show(3, card(0x26, 1));
+        words[hwnd_of(3) - 1].fetch_or(1, Ordering::Relaxed);
+        assert_eq!(desk.look(3), None);
+        let before = desk.times(0);
+        desk.show(3, card(0x26, 1));
+        assert_eq!((desk.look(3), desk.times(0)), (Some(card(0x26, 1)), before + 1));
+    }
+
+    /// 前台在两个进程之间换：换的只有一个人赢；活动窗口要那边说了才有（two/fore.c 的 `deaf`：答 0）
+    #[test]
+    fn two_processes_share_one_front_window() {
+        let words = shared();
+        let (one, two) = (Desk::over(words).unwrap(), Desk::over(words).unwrap());
+        assert!(one.has_cards() && !Desk::default().has_cards());
+        assert_eq!((one.front(), one.set_front(0x20), two.front()), (0, 0, 0x20));
+        one.tell_active(0x20, 0x24);
+        assert_eq!((two.active(0x20), two.active(0xa0), two.active(0)), (0x24, 0, 0));
+        assert!(two.change_front(0x20, 0xa0) && !one.change_front(0x20, 0x26));
+        assert_eq!((one.front(), one.active(one.front())), (0xa0, 0));
+        one.front_changed(1000);
+        assert_eq!((two.front_for(1500), two.front_for(900)), (500, 0));
+    }
+
+    /// 谁许把前台拿走：从来没有输入的谁都许（`right1`）；有人许过以后只有许了的那个、一回（`allow`、`right5`）；锁着的谁都不许；
+    /// 锁着它的进程没了就放开
+    #[test]
+    fn the_front_can_be_taken_only_when_allowed() {
+        let desk = Desk::default();
+        assert!(desk.may_take(8, 0) && desk.may_take(8, 5));
+        desk.allow(8, 100);
+        assert!(desk.may_take(8, 100) && !desk.may_take(12, 100));
+        desk.allow(16, 100);
+        assert!(!desk.may_take(8, 100) && !desk.may_take(8, 100 + LOCK_TIMEOUT - 1));
+        assert!(desk.may_take(8, 100 + LOCK_TIMEOUT));
+        desk.allow(ASFW_ANY, 100);
+        assert!(desk.may_take(12, 100));
+        desk.lock(Some(8), 100);
+        assert!(!desk.may_take(12, 100) && !desk.may_take(12, 100 + LOCK_TIMEOUT));
+        desk.unlock_for(12);
+        assert!(!desk.may_take(12, 100));
+        desk.unlock_for(8);
+        assert!(desk.may_take(12, 100));
+        desk.lock(None, 100);
+        assert!(desk.may_take(12, 100));
+    }
+
+    /// 按了一下：收到的、发的换得成，别的不行；许过的是收到的那个才留着；锁着的谁也不行，按 Alt 放开（two/fore.c 的 `key*`）
+    #[test]
+    fn a_press_decides_who_may_take_the_front() {
+        let desk = Desk::default();
+        desk.pressed(8, 12, 5);
+        assert_eq!([8, 12, 16].map(|process| desk.may_take(process, 6)), [true, true, false]);
+        desk.allow(16, 6);
+        desk.pressed(16, 16, 7);
+        assert!(desk.may_take(16, 8) && !desk.may_take(8, 8));
+        desk.pressed(8, 8, 9);
+        assert!(!desk.may_take(16, 9));
+        desk.allow(ASFW_ANY, 9);
+        desk.pressed(8, 8, 10);
+        assert!(!desk.may_take(16, 10));
+        desk.lock(Some(8), 10);
+        assert!(desk.locked() && !desk.may_take(8, 10));
+        desk.unlock();
+        assert!(!desk.locked() && desk.may_take(8, 10));
+    }
+
+    /// 给自己的一串不算「给别人的又有了」，夹着一回给别人的就算
+    #[test]
+    fn presses_for_others_are_told_from_ones_own() {
+        let desk = Desk::default();
+        assert_eq!(desk.pressed_elsewhere(8), 0);
+        desk.pressed(8, 8, 1);
+        desk.pressed(8, 8, 2);
+        assert_eq!([8, 12].map(|process| desk.pressed_elsewhere(process)), [0, 2]);
+        desk.pressed(12, 8, 3);
+        assert_eq!([8, 12].map(|process| desk.pressed_elsewhere(process)), [3, 2]);
+        desk.pressed(8, 8, 4);
+        assert_eq!([8, 12].map(|process| desk.pressed_elsewhere(process)), [3, 4]);
+    }
+
+    /// 往上发的总在以前发的上面，往下发的总在下面，中间留着空
+    #[test]
+    fn later_risen_windows_are_higher_everywhere() {
+        let words = shared();
+        let (one, two) = (Desk::over(words).unwrap(), Desk::over(words).unwrap());
+        let (a, b, c) = (one.rise(), two.rise(), one.sink());
+        let d = two.sink();
+        assert!(d < c && c < a && a + 1 < b);
+    }
+
+    fn card(hwnd: u32, side: i32) -> Card {
+        let rect = |by: i32| Rect { left: -side, top: by, right: side, bottom: side + by };
+        Card {
+            hwnd,
+            thread: 0x8_0004,
+            style: 0x94c0_0000,
+            ex_style: 8,
+            window: rect(1),
+            client: rect(-2),
+            parent: 0x22,
+            owner: 0x24,
+            z: 1 << 41,
+            desktop: u64::MAX - 3,
+            menu: 5,
+            user_data: u64::MAX,
+            instance: 0x1_4000_0000,
+            last_popup: 0x26,
+            message: true,
+            ansi: false,
+        }
+    }
+
+    /// 写的什么读出来就是什么；收掉、越界的没有；上一个主人写到一半没了的，收掉以后照样能用
+    #[test]
+    fn a_card_reads_back_as_written() {
+        let words = shared();
+        let (one, two) = (Desk::over(words).unwrap(), Desk::over(words).unwrap());
+        let last = BLOCKS * BLOCK - 1;
+        for index in [0, BLOCK, last] {
+            assert_eq!(two.look(index), None);
+            one.show(index, card(0x20, 7));
+            assert_eq!(two.look(index), Some(card(0x20, 7)));
+        }
+        let other = Card { message: false, ansi: true, ..card(0x9_0022, 1) };
+        one.show(last, other);
+        assert_eq!(two.look(last), Some(other));
+        one.show(last + 1, other);
+        assert_eq!(two.look(last + 1), None);
+        words[CARDS + BLOCK * CARD].fetch_or(1, Ordering::Relaxed);
+        assert_eq!(two.look(BLOCK), None, "写到一半的不给");
+        two.clear_block(1);
+        assert_eq!(two.look(BLOCK), None);
+        two.show(BLOCK, other);
+        assert_eq!((one.look(BLOCK), one.look(0)), (Some(other), Some(card(0x20, 7))));
+        // 没有牌的（别的进程看不见的）什么也不记
+        let alone = Desk::default();
+        alone.show(0, other);
+        assert_eq!(alone.look(0), None);
+    }
+
+    /// 一边写一边读，读到的总是整张的
+    #[test]
+    fn a_card_is_never_half_of_two() {
+        let words = shared();
+        let stop = Arc::new(AtomicU64::new(0));
+        let ends = stop.clone();
+        let writer = std::thread::spawn(move || {
+            let desk = Desk::over(words).unwrap();
+            let mut side = 0;
+            while ends.load(Ordering::Relaxed) == 0 {
+                side = (side + 1) % 1000;
+                desk.show(3, card(0x26 + side as u32, side));
+            }
+        });
+        let desk = Desk::over(words).unwrap();
+        let mut seen = 0;
+        for _ in 0..200_000 {
+            if let Some(found) = desk.look(3) {
+                assert_eq!(found, card(found.hwnd, found.window.right));
+                seen += 1;
+            }
+        }
+        stop.store(1, Ordering::Relaxed);
+        writer.join().unwrap();
+        assert!(seen > 0);
+    }
+}

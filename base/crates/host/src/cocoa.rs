@@ -203,6 +203,42 @@ unsafe fn activate_app(runtime: &Runtime, application: Id) {
     }
 }
 
+/// 前台这就换给 Mac 进程 `process` 的窗口：这个程序在 Mac 上也在前面的，让给它，再替它请一回到前面来（AppKit 文档「NSApplication」的
+/// `yieldActivationToApplication:`、「NSRunningApplication」的 `activateFromApplication:options:`，都是 macOS 14 起；以前的系统不用让，
+/// 它自己 [`activate_app`] 就成）。没让的，Mac 上还是这个程序在前面，用户接着打的字又进了这边；只让、等它自己请的，它没被用户点过的时候
+/// 系统照样不理（two-fronts.py 头一回换就是）
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+pub fn yield_to(process: u32) {
+    on_main(move |runtime| {
+        // 安全：在主线程上；三个方法照 AppKit 文档「NSApplication」「NSRunningApplication」，进程号是 32 位的 pid_t
+        unsafe {
+            let application = object(runtime, class(runtime, c"NSApplication"), c"sharedApplication");
+            let (yields, responds) =
+                (sel(runtime, c"yieldActivationToApplication:"), send::<extern "C" fn(Id, Id, Id) -> u8>(runtime));
+            if !answer_bool(runtime, application, c"isActive")
+                || responds(application, sel(runtime, c"respondsToSelector:"), yields) == 0
+            {
+                return;
+            }
+            let other = send::<extern "C" fn(Id, Id, i32) -> Id>(runtime)(
+                class(runtime, c"NSRunningApplication"),
+                sel(runtime, c"runningApplicationWithProcessIdentifier:"),
+                process as i32,
+            );
+            if !other.is_null() {
+                with_object(runtime, application, c"yieldActivationToApplication:", other);
+                let me = object(runtime, class(runtime, c"NSRunningApplication"), c"currentApplication");
+                send::<extern "C" fn(Id, Id, Id, u64) -> u8>(runtime)(
+                    other,
+                    sel(runtime, c"activateFromApplication:options:"),
+                    me,
+                    0,
+                );
+            }
+        }
+    });
+}
+
 /// 答 `NSRect` 的（`bounds`、`frame`）
 ///
 /// 安全：同 [`send`]
@@ -400,6 +436,7 @@ extern "C" fn became_active(_delegate: Id, _selector: Id, _notification: Id) {
         // 安全：AppKit 在主线程上叫
         unsafe { apply_levels(runtime, true) }
     }
+    crate::mac_input::deliver(crate::mac_input::MacInput::Active);
 }
 
 /// `applicationDidResignActive:`（[`application_delegate`]）

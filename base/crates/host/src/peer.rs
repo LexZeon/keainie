@@ -1173,6 +1173,19 @@ fn connect(mac: u32) -> io::Result<UnixStream> {
     Ok(line)
 }
 
+/// 在 `mac` 里跑一个调用，自己开一条连接，最多等 `most`。答跑了没有：这个进程正在退出时用，哪把锁都不碰
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+pub(crate) fn run_soon(mac: u32, name: &str, parcel: &Parcel, most: std::time::Duration) -> bool {
+    let mut body = Body::default().byte(RUN).piece(name.as_bytes()).byte(0);
+    body.0.extend_from_slice(&parcel.encode());
+    let answer = connect(mac).and_then(|line| {
+        line.set_read_timeout(Some(most))?;
+        send(&line, &body.0, None)?;
+        receive(&line)
+    });
+    matches!(answer, Ok(Some((body, _))) if Fields(&body).number() == Some(0))
+}
+
 /// 问一个进程事的连接，用的时候锁着：一问一答不会串。头一回问才连。跟着记它的走：对象没了、那边结束了就断开，
 /// 那边答的线程也跟着走，打过交道的进程再多也不留
 #[derive(Debug, Default)]
@@ -1380,7 +1393,7 @@ impl Elsewhere<Mac> for Peers {
     }
 
     fn window_owner(&self, window: u64) -> Option<u32> {
-        crate::shared::shared()?.range_owner(base_nt::window::block_of(window)?)
+        crate::shared::shared()?.live_owner(base_nt::window::block_of(window)?)
     }
 
     fn with_windows(&self) -> Vec<u32> {

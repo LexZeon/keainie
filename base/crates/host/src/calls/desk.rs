@@ -145,7 +145,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 在能显示的桌面上，还是在别的上（不上屏、不会是前台）
     pub(super) fn on_screen(&self, hwnd: u64) -> bool {
-        self.windows.with(hwnd, |w| w.desktop) == Some(INPUT_DESKTOP)
+        self.windows.see(hwnd, |w| w.desktop) == Some(INPUT_DESKTOP)
     }
 
     /// 桌面句柄说的是哪个桌面；0 是这条线程自己的（`windows_null`）
