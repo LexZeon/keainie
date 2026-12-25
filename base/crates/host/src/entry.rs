@@ -15,10 +15,13 @@ use crate::thread::Thread;
 // 回到入口里 `call [0x7ffe1000]` 后面的 ret（0x1f）。Wine 改成回到 syscall 后面的 ret（0x14，真 Windows 上 syscall 回来的地方），
 // 这里不改：返回地址和压进去的不一样，ret 就猜错，实测每次系统调用慢 4～5 纳秒（27～30.5 → 31.6～34.5，ADR 0229 后来）。
 // 只有开用户态回调时给程序看的机器帧照 Wine 填 0x14（`wine::SYSTEM_CALL_RIP_BACK`）。
+// 头一条 cld：程序带着方向标志（DF=1）进来的，编译器抄内存、清零用的字符串指令会往反方向走。调用约定说进函数时是 0，回去时也就
+// 留着 0（真 Windows 上还是 1），不为这个多存一次标志（tools/nt-answers/direction.c）。
 // 不连着用 push：Rosetta 碰到连着几条 push 中途缺页时交不出异常（[`base_nt::space::STACK_GROWS_BELOW`]）
 macro_rules! keep {
     () => {
-        "push rbp
+        "cld
+        push rbp
         mov rbp, rsp
         lea rsp, [rbp - 0xd8]
         mov [rbp - 0x8], rbx

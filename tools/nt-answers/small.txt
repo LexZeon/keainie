@@ -203,6 +203,7 @@ ownpicture.c	ownpicture32/windows-2025.tsv	6	-m32 -lgdi32 -luser32
 gdipalpha.c	gdipalpha/windows-2025.tsv	17	-lgdiplus -lgdi32 -luser32
 spacemix.c	spacemix.windows-2025.txt	66	-
 spacemix.c	small32/spacemix.windows-2025.txt	66	-m32
+direction.c	direction/windows-2025.tsv	10	-lntdll
 stopping.c	stopping/windows-2025.tsv	33	-luser32
 stopping.c	stopping32/windows-2025.tsv	33	-m32 -luser32
 nestend.c	nestend/windows-2025.tsv	11	-luser32
