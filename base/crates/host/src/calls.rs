@@ -7435,8 +7435,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     exposed.extend(own);
                 }
             }
-            // 带 SWP_DEFERERASE 的都留到各自的 WM_PAINT 里（真 Windows 2025 的 `Window/out_far_child`）
-            let now = if p.pos.flags & SWP_DEFERERASE == 0 { send::leave_bare(exposed) } else { None };
+            // 带 SWP_DEFERERASE 的都留到各自的 WM_PAINT 里（真 Windows 2025 的 `Window/out_far_child`），外层还没画的也是
+            let late = p.pos.flags & SWP_DEFERERASE != 0 || self.painted_over_later(p.parent);
+            let now = if late { None } else { send::leave_bare(exposed) };
             if now.is_some_and(|list| self.paint_bare(&list).is_none()) {
                 return;
             }

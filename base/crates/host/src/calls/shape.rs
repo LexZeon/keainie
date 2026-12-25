@@ -231,6 +231,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !draws {
             return Some(());
         }
+        // 外层还没画的，都留到各自的 WM_PAINT 里
+        let late = p.parent != 0 && self.painted_over_later(p.parent);
         if p.parent != 0 {
             // 父窗口带 WS_CLIPCHILDREN 的，子窗口自己露出来的归它自己；不带的父窗口、它、别的子窗口都重画变了的那块
             // （`Shape/kid`、`kid_change`）
@@ -239,7 +241,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let kept = both(&both(old, &new), &client);
             let change = base_nt::paint::Change { was: old.clone(), now: new.clone(), kept, clips };
             let exposed = self.uncover(p.hwnd, change, None, if own { p.hwnd } else { 0 });
-            if let Some(list) = send::leave_bare(exposed) {
+            if let Some(list) = if late { None } else { send::leave_bare(exposed) } {
                 self.paint_bare(&list)?;
             }
             if !own {
@@ -258,7 +260,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             w.update.erase = true;
         })?;
         self.sync_paint(p.hwnd);
-        if asker == Asker::Me {
+        if late {
+            Some(())
+        } else if asker == Asker::Me {
             self.pay_owed(p.hwnd)
         } else {
             self.sync_paint_message(p.hwnd)

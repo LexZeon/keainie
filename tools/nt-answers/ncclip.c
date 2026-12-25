@@ -7,7 +7,7 @@
  * Told/<窗口>_<怎么动>：系统发的 WM_NCPAINT 里区域是哪几块（窗口坐标），过后客户区错几个点。
  * Keep/<样式>_<怎么动>：换样式、改大小、画边框以后，客户区里和整个重画的差几个点：换样式以后，SWP_FRAMECHANGED 以后。
  *
- * 编：x86_64-w64-mingw32-gcc -O1 -static -o ncclip.exe ncclip.c -lgdi32 -luser32 */
+ * 库：-lgdi32 -luser32 */
 #include <stdio.h>
 #include <string.h>
 #include <windows.h>

@@ -635,6 +635,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// `hwnd` 外面还有哪一层欠着没画、画的时候会盖到里头来（不带 WS_CLIPCHILDREN 的）：现在画了也要被盖掉、又记成不欠了，
+    /// 所以里头的都留到各自的 WM_PAINT，那时外层先画（真 Windows 2025 的 `Outer/*`、`Order/*`，tools/nt-answers/reshape.c：欠着的那块碰不着也一样）
+    pub(super) fn painted_over_later(&self, hwnd: u32) -> bool {
+        use base_nt::window::WS_CLIPCHILDREN;
+        let mut at = hwnd;
+        // 父窗口不会绕成圈，没了的答 None
+        while let Some(outer) = self.windows.with(u64::from(at), |w| w.parent).filter(|&outer| outer != 0) {
+            let over = |w: &mut base_nt::window::Window| w.style & WS_CLIPCHILDREN == 0 && !w.update.region.is_empty();
+            if self.windows.with(u64::from(outer), over) == Some(true) {
+                return true;
+            }
+            at = outer;
+        }
+        false
+    }
+
     /// 子窗口变了，动手的那条线程当场擦父窗口、画兄弟窗口的边框、背景（`list` 是 [`Calls::uncover`] 答的）；别的线程的留到它们自己的
     /// WM_PAINT（真 Windows 的 `Window/thr_uncover_far_hide`、`thr_uncover_self_hide`）。父窗口没了答 None
     pub(super) fn paint_bare(&self, list: &[u32]) -> Option<()> {

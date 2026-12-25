@@ -1,0 +1,186 @@
+Reshape/over_popup_0	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/popup_over_0	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/dlg_popup_0	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/caption_popup_0	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/border_popup_0	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/kid_caption_none_0	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/kid_none_caption_0	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/kid_edge_none_0	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/over_popup_1	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/popup_over_1	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/dlg_popup_1	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/caption_popup_1	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/border_popup_1	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/kid_caption_none_1	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/kid_none_caption_1	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/kid_edge_none_1	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/over_popup_2	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/popup_over_2	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/dlg_popup_2	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/caption_popup_2	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/border_popup_2	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/kid_caption_none_2	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/kid_none_caption_2	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/kid_edge_none_2	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/over_popup_3	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/popup_over_3	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/dlg_popup_3	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/caption_popup_3	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/border_popup_3	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/kid_caption_none_3	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/kid_none_caption_3	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/kid_edge_none_3	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/over_popup_4	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/popup_over_4	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/dlg_popup_4	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/caption_popup_4	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/border_popup_4	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/kid_caption_none_4	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/kid_none_caption_4	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/kid_edge_none_4	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/over_popup_0_pump	start 0/0 then 0/0 again 0/0 size 0/0
+Reshape/over_popup_2_pump	start 0/0 then 0/0 again 0/0 size 0/0
+Outer/plain_0	kid 0 frame 0 parent 0
+Outer/border_0	kid 0 frame 0 parent 0
+Outer/caption_0	kid 0 frame 0 parent 0
+Outer/plain_g_0	kid 0 frame 0 parent 0
+Outer/border_g_0	kid 0 frame 0 parent 0
+Outer/caption_g_0	kid 0 frame 0 parent 0
+Outer/plain_p_0	kid 0 frame 0 parent 0
+Outer/border_p_0	kid 0 frame 0 parent 0
+Outer/caption_p_0	kid 0 frame 0 parent 0
+Outer/plain_g_p_0	kid 0 frame 0 parent 0
+Outer/border_g_p_0	kid 0 frame 0 parent 0
+Outer/caption_g_p_0	kid 0 frame 0 parent 0
+Outer/plain_1	kid 0 frame 0 parent 0
+Outer/border_1	kid 0 frame 0 parent 0
+Outer/caption_1	kid 0 frame 0 parent 0
+Outer/plain_g_1	kid 0 frame 0 parent 0
+Outer/border_g_1	kid 0 frame 0 parent 0
+Outer/caption_g_1	kid 0 frame 0 parent 0
+Outer/plain_p_1	kid 0 frame 0 parent 0
+Outer/border_p_1	kid 0 frame 0 parent 0
+Outer/caption_p_1	kid 0 frame 0 parent 0
+Outer/plain_g_p_1	kid 0 frame 0 parent 0
+Outer/border_g_p_1	kid 0 frame 0 parent 0
+Outer/caption_g_p_1	kid 0 frame 0 parent 0
+Outer/plain_2	kid 0 frame 0 parent 0
+Outer/border_2	kid 0 frame 0 parent 0
+Outer/caption_2	kid 0 frame 0 parent 0
+Outer/plain_g_2	kid 0 frame 0 parent 0
+Outer/border_g_2	kid 0 frame 0 parent 0
+Outer/caption_g_2	kid 0 frame 0 parent 0
+Outer/plain_p_2	kid 0 frame 0 parent 0
+Outer/border_p_2	kid 0 frame 0 parent 0
+Outer/caption_p_2	kid 0 frame 0 parent 0
+Outer/plain_g_p_2	kid 0 frame 0 parent 0
+Outer/border_g_p_2	kid 0 frame 0 parent 0
+Outer/caption_g_p_2	kid 0 frame 0 parent 0
+Outer/plain_3	kid 0 frame 0 parent 0
+Outer/border_3	kid 0 frame 0 parent 0
+Outer/caption_3	kid 0 frame 0 parent 0
+Outer/plain_g_3	kid 0 frame 0 parent 0
+Outer/border_g_3	kid 0 frame 0 parent 0
+Outer/caption_g_3	kid 0 frame 0 parent 0
+Outer/plain_p_3	kid 0 frame 0 parent 0
+Outer/border_p_3	kid 0 frame 0 parent 0
+Outer/caption_p_3	kid 0 frame 0 parent 0
+Outer/plain_g_p_3	kid 0 frame 0 parent 0
+Outer/border_g_p_3	kid 0 frame 0 parent 0
+Outer/caption_g_p_3	kid 0 frame 0 parent 0
+Outer/plain_4	kid 0 frame 0 parent 0
+Outer/border_4	kid 0 frame 0 parent 0
+Outer/caption_4	kid 0 frame 0 parent 0
+Outer/plain_g_4	kid 0 frame 0 parent 0
+Outer/border_g_4	kid 0 frame 0 parent 0
+Outer/caption_g_4	kid 0 frame 0 parent 0
+Outer/plain_p_4	kid 0 frame 0 parent 0
+Outer/border_p_4	kid 0 frame 0 parent 0
+Outer/caption_p_4	kid 0 frame 0 parent 0
+Outer/plain_g_p_4	kid 0 frame 0 parent 0
+Outer/border_g_p_4	kid 0 frame 0 parent 0
+Outer/caption_g_p_4	kid 0 frame 0 parent 0
+Outer/plain_5	kid 0 frame 0 parent 0
+Outer/border_5	kid 0 frame 0 parent 0
+Outer/caption_5	kid 0 frame 0 parent 0
+Outer/plain_g_5	kid 0 frame 0 parent 0
+Outer/border_g_5	kid 0 frame 0 parent 0
+Outer/caption_g_5	kid 0 frame 0 parent 0
+Outer/plain_p_5	kid 93600 frame 0 parent 0
+Outer/border_p_5	kid 87978 frame 0 parent 0
+Outer/caption_p_5	kid 81774 frame 0 parent 0
+Outer/plain_g_p_5	kid 0 frame 0 parent 0
+Outer/border_g_p_5	kid 0 frame 0 parent 0
+Outer/caption_g_p_5	kid 0 frame 0 parent 0
+Outer/plain_6	kid 0 frame 0 parent 0
+Outer/border_6	kid 0 frame 0 parent 0
+Outer/caption_6	kid 0 frame 0 parent 0
+Outer/plain_g_6	kid 0 frame 0 parent 0
+Outer/border_g_6	kid 0 frame 0 parent 0
+Outer/caption_g_6	kid 0 frame 0 parent 0
+Outer/plain_p_6	kid 87480 frame 0 parent 0
+Outer/border_p_6	kid 82181 frame 0 parent 0
+Outer/caption_p_6	kid 75756 frame 0 parent 0
+Outer/plain_g_p_6	kid 0 frame 0 parent 0
+Outer/border_g_p_6	kid 0 frame 0 parent 0
+Outer/caption_g_p_6	kid 0 frame 0 parent 0
+Outer/plain_7	kid 0 frame 0 parent 0
+Outer/border_7	kid 0 frame 0 parent 0
+Outer/caption_7	kid 0 frame 0 parent 0
+Outer/plain_g_7	kid 0 frame 0 parent 0
+Outer/border_g_7	kid 0 frame 0 parent 0
+Outer/caption_g_7	kid 0 frame 0 parent 0
+Outer/plain_p_7	kid 0 frame 0 parent 0
+Outer/border_p_7	kid 0 frame 0 parent 0
+Outer/caption_p_7	kid 0 frame 0 parent 0
+Outer/plain_g_p_7	kid 0 frame 0 parent 0
+Outer/border_g_p_7	kid 0 frame 0 parent 0
+Outer/caption_g_p_7	kid 0 frame 0 parent 0
+Outer/plain_8	kid 0 frame 0 parent 0
+Outer/border_8	kid 0 frame 0 parent 0
+Outer/caption_8	kid 0 frame 0 parent 0
+Outer/plain_g_8	kid 0 frame 0 parent 0
+Outer/border_g_8	kid 0 frame 0 parent 0
+Outer/caption_g_8	kid 0 frame 0 parent 0
+Outer/plain_p_8	kid 0 frame 0 parent 0
+Outer/border_p_8	kid 0 frame 0 parent 0
+Outer/caption_p_8	kid 0 frame 0 parent 0
+Outer/plain_g_p_8	kid 0 frame 0 parent 0
+Outer/border_g_p_8	kid 0 frame 0 parent 0
+Outer/caption_g_p_8	kid 0 frame 0 parent 0
+Outer/plain_9	kid 0 frame 0 parent 0
+Outer/border_9	kid 0 frame 0 parent 0
+Outer/caption_9	kid 0 frame 0 parent 0
+Outer/plain_g_9	kid 0 frame 0 parent 0
+Outer/border_g_9	kid 0 frame 0 parent 0
+Outer/caption_g_9	kid 0 frame 0 parent 0
+Outer/plain_p_9	kid 93600 frame 0 parent 0
+Outer/border_p_9	kid 87978 frame 5622 parent 0
+Outer/caption_p_9	kid 81774 frame 11826 parent 0
+Outer/plain_g_p_9	kid 0 frame 0 parent 0
+Outer/border_g_p_9	kid 0 frame 0 parent 0
+Outer/caption_g_p_9	kid 0 frame 0 parent 0
+Order/_0	g.nc[0,0,500,380] g.erase g.erase || g.paint[0,0,500,380] p.nc[10,10,490,370] p.erase p.paint[0,0,480,360] c.nc[20,20,480,360] c.erase c.paint[0,0,458,338]
+Order/_1	|| g.paint[0,0,400,300] p.nc1 p.erase p.paint[0,0,380,280] c.nc1 c.erase c.paint[0,0,358,258]
+Order/_2	p.erase || p.paint[10,10,370,270] c.nc[20,20,380,280] c.paint[0,0,0,0]
+Order/_3	|| g.paint[0,0,400,300] p.nc1 p.erase p.paint[0,0,380,280] c.nc1 c.erase c.paint[0,0,328,238]
+Order/_4	|| g.paint[0,0,100,100] p.nc[0,0,380,280] p.erase p.paint[0,0,370,270] c.nc[0,0,380,280] c.erase c.paint[0,0,79,79]
+Order/_5	|| g.erase g.paint[10,10,400,300] p.nc1 p.erase p.paint[0,0,380,280] c.nc1 c.erase c.paint[0,0,358,258]
+Order/g_0	g.nc[0,0,500,380] g.erase p.nc[10,10,490,370] p.erase p.erase || g.paint[0,0,500,380] p.paint[0,0,480,360] c.nc[20,20,480,360] c.erase c.paint[0,0,458,338]
+Order/g_1	p.erase || g.paint[0,0,400,300] p.paint[10,10,370,270] c.nc[20,20,380,280] c.paint[0,0,0,0]
+Order/g_2	p.erase || p.paint[10,10,370,270] c.nc[20,20,380,280] c.paint[0,0,0,0]
+Order/g_3	p.erase || g.paint[0,0,400,300] p.paint[10,10,370,270] c.nc[20,20,380,280] c.paint[0,0,0,0]
+Order/g_4	p.erase || g.paint[0,0,100,100] p.paint[10,10,370,270] c.nc[20,20,380,280] c.paint[0,0,0,0]
+Order/g_5	p.nc1 p.erase || g.erase g.paint[10,10,390,290] p.paint[0,0,380,280] c.nc1 c.erase c.paint[0,0,358,258]
+Order/p_0	g.nc[0,0,500,380] g.erase g.erase || g.paint[0,0,500,380] p.nc[10,10,490,370] p.erase p.paint[0,0,480,360] c.nc[20,20,480,360] c.erase c.paint[0,0,458,338]
+Order/p_1	|| g.paint[0,0,400,300] p.nc1 p.erase p.paint[0,0,380,280] c.nc[20,20,380,280] c.paint[0,0,0,0]
+Order/p_2	c.nc[20,20,380,280] c.erase ||
+Order/p_3	|| g.paint[0,0,400,300] p.nc1 p.erase p.paint[0,0,380,280] c.nc[20,20,380,280] c.paint[0,0,0,0]
+Order/p_4	|| g.paint[0,0,100,100] p.nc[0,0,100,100] p.erase p.paint[0,0,90,90] c.nc[20,20,380,280] c.paint[0,0,0,0]
+Order/p_5	|| g.erase g.paint[10,10,400,300] p.nc1 p.erase p.paint[0,0,380,280] c.nc1 c.erase c.paint[0,0,358,258]
+Order/gp_0	g.nc[0,0,500,380] g.erase p.nc[10,10,490,370] p.erase c.nc[20,20,480,360] c.erase || g.paint[0,0,500,380] p.paint[0,0,480,360] c.paint[0,0,458,338]
+Order/gp_1	c.nc[20,20,380,280] c.erase || g.paint[0,0,400,300]
+Order/gp_2	c.nc[20,20,380,280] c.erase ||
+Order/gp_3	p.erase c.nc[20,20,380,280] c.erase || g.paint[0,0,400,300] p.paint[10,10,370,270]
+Order/gp_4	c.nc[20,20,380,280] c.erase || g.paint[0,0,100,100]
+Order/gp_5	p.nc1 p.erase c.nc1 c.erase || g.erase g.paint[10,10,390,290] p.paint[0,0,380,280] c.paint[0,0,358,258]
