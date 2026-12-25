@@ -60,6 +60,32 @@ pub(super) fn unknown_class(class: u32) -> Status {
     }
 }
 
+/// 64 位栈顶那一块：4 个字节的头（低 16 位是标志），后面是 32 位那边的现场
+type NarrowArea = [u8; 4 + base_nt::wow::CONTEXT_SIZE];
+
+/// 照 `given` 换那一块里的，答要换成的浮点（[`base_nt::wow::take`]）
+fn take_narrow(given: &[u8; base_nt::wow::CONTEXT_SIZE], whole: &mut NarrowArea) -> Option<[u8; 512]> {
+    let (head, now) = whole.split_at_mut(4);
+    let mut flags = u16::from_le_bytes([head[0], head[1]]);
+    let float = base_nt::wow::take(given, now.try_into().expect("一样大"), &mut flags);
+    head[..2].copy_from_slice(&flags.to_le_bytes());
+    float
+}
+
+/// 把 32 位那边这时的 `now` 交给程序：要哪几组写哪几组，停在哪也答（[`base_nt::context::answered_flags`]）
+fn give_narrow(
+    thread: &Thread,
+    given: &mut [u8; base_nt::wow::CONTEXT_SIZE],
+    now: &mut [u8; base_nt::wow::CONTEXT_SIZE],
+    selectors: base_nt::wow::Selectors,
+    at: base_nt::context::Where,
+) {
+    let asked = u32::from_le_bytes(given[..4].try_into().expect("四个字节"));
+    base_nt::wow::put_debug(now, thread.debug());
+    base_nt::wow::give(given, now, selectors);
+    given[..4].copy_from_slice(&base_nt::context::answered_flags(asked, base_nt::wow::I386, at).to_le_bytes());
+}
+
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 查进程的这几类（`query_process` 先问这里，不是这几类答 None）。都要正好那么长，不对答 C0000004、不写实际多大
     /// （/times_short、/times_long、/debug_port_short、/wow64_long、/image_short）；实际多大可以不要（/times_null_return）。
@@ -276,13 +302,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if !self.memory.read(a.get(2), &mut given) {
                 return Err(Status::ACCESS_VIOLATION);
             }
-            let me = Thread::current().is_some_and(|me| me.id() == thread.id());
-            let mut work =
-                || self.with_stopped(&thread, |_, wide| self.narrow_context_of(&thread, me, wide, &mut given, set));
-            if me && set {
-                crate::suspend::apart_from_others(work)??;
+            if !Thread::current().is_some_and(|me| me.id() == thread.id()) {
+                self.with_stopped(&thread, |_, wide| self.narrow_context_of(&thread, wide, &mut given, set))??;
+            } else if set {
+                crate::suspend::apart_from_others(|| self.set_my_narrow_context(&thread, &given))?;
             } else {
-                work()??;
+                self.my_narrow_context(&thread, &mut given)?;
             }
             if let Some(debug) = wow::debug_from(&given).filter(|_| set) {
                 thread.set_debug(debug);
@@ -297,31 +322,71 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 停好了（自己的就是停在这次调用里）：`wide` 是它 64 位那边的现场，`given` 是程序给的，取的时候往里填
+    /// 取自己的 32 位那边。自己一定停在这次调用里，都在 64 位栈顶那一块里，不用拼 64 位那边的整份现场；浮点还在寄存器里，要了才看。
+    /// wow64.dll 每开一次回调、每跑一个排着的调用都要取、换自己的，这两样是照这个快的
+    fn my_narrow_context(
+        &self,
+        thread: &Arc<Thread>,
+        given: &mut [u8; base_nt::wow::CONTEXT_SIZE],
+    ) -> Result<(), Status> {
+        use base_nt::wow;
+        let selectors = crate::wow::selectors(thread.teb())?;
+        let (_, mut whole) = self.narrow_area(thread)?;
+        let now: &mut [u8; wow::CONTEXT_SIZE] = (&mut whole[4..]).try_into().expect("一样大");
+        if wow::asks_float(given) {
+            self.with_stopped(thread, |_, wide| wow::lay_float(now, base_nt::context::float_of(wide)))?;
+        }
+        give_narrow(thread, given, now, selectors, base_nt::context::Where::Call);
+        Ok(())
+    }
+
+    /// 换自己的 32 位那边，同上。浮点等这次调用回去时才换（[`crate::wow::float_on_return`]），没给的就不动
+    fn set_my_narrow_context(
+        &self,
+        thread: &Arc<Thread>,
+        given: &[u8; base_nt::wow::CONTEXT_SIZE],
+    ) -> Result<(), Status> {
+        use base_nt::wow;
+        let (area, mut whole) = self.narrow_area(thread)?;
+        let float = take_narrow(given, &mut whole);
+        if let Some(float) = &float {
+            whole[wow::AREA_FLOAT..wow::AREA_FLOAT + 512].copy_from_slice(float);
+        }
+        if !self.memory.write(area, &whole) {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        if float.is_some() {
+            crate::wow::float_on_return(crate::suspend::call_at());
+        }
+        Ok(())
+    }
+
+    /// 线程停在调用里时 32 位那边的现场：在它 64 位栈顶那一块里。答在哪、读出来的（头 4 个字节是标志）
+    fn narrow_area(&self, thread: &Thread) -> Result<(u64, NarrowArea), Status> {
+        let at = thread.teb() + base_nt::wow::teb64::CPU_AREA as u64;
+        let area = self.memory.read_i64(at).ok_or(Status::ACCESS_VIOLATION)? as u64;
+        let mut whole = [0u8; size_of::<NarrowArea>()];
+        self.memory.read(area, &mut whole).then_some((area, whole)).ok_or(Status::ACCESS_VIOLATION)
+    }
+
+    /// 别的线程停好了：`wide` 是它 64 位那边的现场，`given` 是程序给的，取的时候往里填
     /// （文档「Wow64GetThreadContext」「Wow64SetThreadContext」）
     fn narrow_context_of(
         &self,
         thread: &Arc<Thread>,
-        me: bool,
         wide: &[u8; base_nt::context::SIZE],
         given: &mut [u8; base_nt::wow::CONTEXT_SIZE],
         set: bool,
     ) -> Result<(), Status> {
-        use base_nt::context::{answered_flags, segments_of, Where};
-        use base_nt::wow::{self, teb64::CPU_AREA, CONTEXT_SIZE};
+        use base_nt::context::{segments_of, Where};
+        use base_nt::wow;
         let selectors = crate::wow::selectors(thread.teb())?;
-        let asked = u32::from_le_bytes(given[..4].try_into().expect("四个字节"));
-        let answer = |given: &mut [u8; CONTEXT_SIZE], now: &mut [u8; CONTEXT_SIZE], at| {
-            wow::put_debug(now, thread.debug());
-            wow::give(given, now, selectors);
-            given[..4].copy_from_slice(&answered_flags(asked, wow::I386, at).to_le_bytes());
-        };
         // 正停在 32 位代码里
         if segments_of(wide).cs == selectors.cs {
             let (mut now, float) = wow::from_wide(wide);
             if !set {
                 wow::lay_float(&mut now, &float);
-                answer(given, &mut now, Where::Program);
+                give_narrow(thread, given, &mut now, selectors, Where::Program);
                 return Ok(());
             }
             wow::take(given, &mut now, &mut 0);
@@ -330,41 +395,28 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             thread.want(changed);
             return Ok(());
         }
-        let area = self.memory.read_i64(thread.teb() + CPU_AREA as u64).ok_or(Status::ACCESS_VIOLATION)? as u64;
-        let mut whole = [0u8; CONTEXT_SIZE + 4];
-        if !self.memory.read(area, &mut whole) {
-            return Err(Status::ACCESS_VIOLATION);
-        }
-        let (head, now) = whole.split_at_mut(4);
-        let now: &mut [u8; CONTEXT_SIZE] = now.try_into().expect("一样大");
-        // 停在调用里的，浮点还在它自己的寄存器里，不在那一块里：自己的每回看现在的；别人的放进去一次，以后取、换都在那里
-        // （恢复以后不生效，自己的还在：context.c 的 32 位答案 `asleep_after_float`）。还没跑的，那一块里就是它要从哪起
+        let (area, mut whole) = self.narrow_area(thread)?;
+        let now: &mut [u8; wow::CONTEXT_SIZE] = (&mut whole[4..]).try_into().expect("一样大");
+        // 停在调用里的，浮点还在它自己的寄存器里，不在那一块里：放进去一次，以后取、换都在那里（恢复以后不生效，自己的还在：
+        // context.c 的 32 位答案 `asleep_after_float`）。还没跑的，那一块里就是它要从哪起
         let fresh = thread.first();
-        if me || (fresh.is_none() && thread.first_narrow_float()) {
+        if fresh.is_none() && thread.first_narrow_float() {
             wow::lay_float(now, base_nt::context::float_of(wide));
         }
-        if !set {
-            answer(given, now, Where::Call);
+        let float = if set {
+            take_narrow(given, &mut whole)
+        } else {
             // 放进去的浮点留在那里
-            return (me || self.memory.write(area, &whole)).then_some(()).ok_or(Status::ACCESS_VIOLATION);
-        }
-        let mut flags = u16::from_le_bytes([head[0], head[1]]);
-        let float = wow::take(given, now, &mut flags);
-        head[..2].copy_from_slice(&flags.to_le_bytes());
-        if let Some(float) = float.as_ref().filter(|_| me) {
-            whole[wow::AREA_FLOAT..wow::AREA_FLOAT + 512].copy_from_slice(float);
-        }
+            give_narrow(thread, given, now, selectors, Where::Call);
+            None
+        };
         if !self.memory.write(area, &whole) {
             return Err(Status::ACCESS_VIOLATION);
         }
-        match (float, fresh) {
-            (Some(_), _) if me => crate::wow::float_on_return(crate::suspend::call_at()),
-            // 还没跑的：从 64 位那边起，浮点照那一份
-            (Some(float), Some(mut first)) => {
-                base_nt::context::put_float(&mut first, &float);
-                thread.want(*first);
-            }
-            _ => {}
+        // 还没跑的：从 64 位那边起，浮点照那一份
+        if let (Some(float), Some(mut first)) = (float, fresh) {
+            base_nt::context::put_float(&mut first, &float);
+            thread.want(*first);
         }
         Ok(())
     }

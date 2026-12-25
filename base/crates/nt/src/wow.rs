@@ -263,6 +263,11 @@ pub fn lay_float(now: &mut [u8; CONTEXT_SIZE], float: &[u8; 512]) {
     now[at::EXTENDED..at::EXTENDED + 512].copy_from_slice(float);
 }
 
+/// 程序要的里面有没有浮点那两组
+pub fn asks_float(asked: &[u8; CONTEXT_SIZE]) -> bool {
+    u32::from_le_bytes(asked[..4].try_into().unwrap()) & !I386 & (FLOATING_POINT | EXTENDED) != 0
+}
+
 /// 换掉 32 位的现场（NtSetInformationThread 的 ThreadWow64Context）：只换 `given` 里说了的几组。答自己的浮点寄存器要换成什么
 /// （`fxsave` 的样子），没给的是 None：只给老格式那组（CONTEXT_FLOATING_POINT）的也不换（bits.c 的 `float_old_only`）；`area_flags` 是那一块的标志，换了要紧的寄存器就要整份恢复
 pub fn take(given: &[u8; CONTEXT_SIZE], now: &mut [u8; CONTEXT_SIZE], area_flags: &mut u16) -> Option<[u8; 512]> {
