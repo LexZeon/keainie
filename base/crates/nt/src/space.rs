@@ -1691,8 +1691,9 @@ impl<P: Pages> Space<P> {
                 continue;
             }
             let end = taken.end.min(next_mine(start));
-            // 新的一块总从 64 KB 的边上起，Mac 那段前面不满 64 KB 的零头也要不到，算进去
-            let (start, end) = (down(start, GRANULARITY).max(at), up(end, PAGE).min(range.end));
+            // 新的一块总从 64 KB 的边上起，Mac 那段前面不满 64 KB 的零头也要不到，算进去。零头是自己留着的（程序要过几 KB 又放掉）
+            // 也一样，所以退到 `range` 的头、不是刚跨过去的 `at`
+            let (start, end) = (down(start, GRANULARITY).max(range.start), up(end, PAGE).min(range.end));
             match &mut found {
                 Some(found) if start > found.end => break,
                 Some(found) => found.end = end,
@@ -2652,6 +2653,18 @@ mod tests {
         s.pages.mac.borrow_mut().push(kept - 0x2_0000..kept);
         assert_eq!(seen(kept - 0x2_0000), (MEM_RESERVE, 0x2_0000, kept - 0x2_0000));
         assert_eq!(seen(kept).0, MEM_FREE);
+        // 放掉的那块不满 64 KB、后面紧挨着 Mac 的：从 64 KB 的边上要 64 KB 要不到，也不算空着。前面满了的照旧空着，到那条边为止
+        for (at, size, free) in [(MAC + 0x40_0000, 0x2000, 0), (MAC + 0x50_0000, 0x1_2000, 0x1_0000)] {
+            s.allocate(at, 0, size, MEM_RESERVE, PAGE_READWRITE).unwrap();
+            s.free(at, 0, MEM_RELEASE).unwrap();
+            s.pages.mac.borrow_mut().push(at + size..at + 0x3_0000);
+            if free > 0 {
+                assert_eq!(seen(at), (MEM_FREE, free, 0));
+            }
+            assert_eq!(seen(at + free), (MEM_RESERVE, 0x3_0000 - free, at + free));
+            let whole = s.allocate(at + free, 0, GRANULARITY, MEM_RESERVE, PAGE_READWRITE);
+            assert!(whole.is_err(), "{whole:x?}");
+        }
         // 底座自己查的只看表：它拿这个认出 Mac 那边的缓冲，答成占着就搬不了内存了
         assert_eq!(s.query(MAC).unwrap().state, MEM_FREE);
         s.consistent();
