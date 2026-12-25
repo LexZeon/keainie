@@ -1983,13 +1983,12 @@ mod tests {
         assert_eq!(look(deep, whole, false).1, vec![]);
         assert_eq!(look(top, at(0, 30, 100, 40), true).1, vec![middle, below, over_deep]);
         windows.remove(u64::from(over_deep)).unwrap();
+        assert_eq!(new(middle, LOOSE, at(0, 0, 200, 200)) & 0xffff, over_deep & 0xffff, "用的是它空出来的格子");
         assert_eq!(look(top, at(0, 30, 100, 40), true).1, vec![middle, below]);
         windows.remove(u64::from(deep)).unwrap();
         let again = new(top, LOOSE, at(0, 0, 200, 200));
-        let last = new(top, LOOSE, at(0, 0, 200, 200));
-        assert!([again, last].iter().any(|hwnd| hwnd & 0xffff == deep & 0xffff), "用的是它空出来的格子");
+        assert_eq!(again & 0xffff, deep & 0xffff);
         assert_eq!(look(again, at(80, 50, 90, 60), true).1, vec![]);
-        assert_eq!(look(last, at(80, 50, 90, 60), true).1, vec![]);
     }
 
     /// 能拖大小的窗口宽高照 MINMAXINFO 夹住：最小在最大后面算，不会是负的
