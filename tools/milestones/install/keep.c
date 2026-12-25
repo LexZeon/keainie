@@ -152,6 +152,8 @@ static void package(int version)
     run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Name`, `Value`, `Component_`) VALUES ('r2', 2, '" KEY L"', 'Fresh', 'package %d', 'A')", version);
     run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Name`, `Value`, `Component_`) VALUES ('r3', 2, '" KEY L"\\Deep\\Deeper', 'Fresh', 'package %d', 'A')", version);
     run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Value`, `Component_`) VALUES ('r4', 2, '" KEY L"', 'package %d', 'A')", version); // 默认值
+    // 一把没有值的键：文档「Registry Table」，名字写「*」、没有值的，装的时候建、卸的时候删
+    run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Name`, `Component_`) VALUES ('r5', 2, '" KEY L"\\Empty', '*', 'A')");
     run(db, L"INSERT INTO `IniFile` (`IniFile`, `FileName`, `DirProperty`, `Section`, `Key`, `Value`, `Action`, `Component_`) VALUES ('i1', 'two.ini', 'INSTALLDIR', 'S', 'K', 'package %d', 0, 'A')", version);
     run(db, L"INSERT INTO `IniFile` (`IniFile`, `FileName`, `DirProperty`, `Section`, `Key`, `Value`, `Action`, `Component_`) VALUES ('i2', 'solo.ini', 'INSTALLDIR', 'S', 'K', 'package %d', 0, 'A')", version);
     run(db, L"INSERT INTO `Upgrade` (`UpgradeCode`, `VersionMin`, `VersionMax`, `Attributes`, `ActionProperty`) VALUES ('{4E1E4E1E-0000-4D53-8000-000000000030}', '0.0.1', '%d.0.0', 256, 'OLDER')", version);
@@ -239,6 +241,10 @@ static void state(const wchar_t *when)
     value_of(KEY, L"Fresh");
     value_of(KEY L"\\Deep\\Deeper", L"Fresh");
     value_of(KEY, L"User");
+    HKEY key;
+    LSTATUS code = RegOpenKeyExW(HKEY_LOCAL_MACHINE, KEY L"\\Empty", 0, KEY_READ | KEY_WOW64_64KEY, &key);
+    if (!code) RegCloseKey(key);
+    line(L"  没有值的键 %ls：%ls", KEY L"\\Empty", code ? L"没有" : L"在");
 }
 
 /// 安装包建的文件夹，Windows 记在这把键里，卸的时候照它收
@@ -280,6 +286,8 @@ static void part(const wchar_t *when)
 enum { NEVER, WROTE_1, WROTE_2, REMOVED, AFTER };
 static int cancel_when, cancelled;
 
+static int removing; // 看到几回「RemoveFiles」开始
+
 static BOOL ini_says(const wchar_t *folder, const wchar_t *value)
 {
     wchar_t path[MAX_PATH], text[100];
@@ -292,6 +300,7 @@ static BOOL ini_says(const wchar_t *folder, const wchar_t *value)
 static INT WINAPI handler(void *context, UINT type, LPCWSTR message)
 {
     BOOL now = FALSE;
+    if (type >> 24 == INSTALLMESSAGE_ACTIONSTART >> 24 && message && wcsstr(message, L": RemoveFiles.")) removing++;
     if (type >> 24 == INSTALLMESSAGE_ACTIONSTART >> 24 || type >> 24 == INSTALLMESSAGE_ACTIONDATA >> 24 || type >> 24 == INSTALLMESSAGE_PROGRESS >> 24) {
         if (cancel_when == WROTE_1) now = ini_says(APP, L"package 1");
         if (cancel_when == WROTE_2) now = ini_says(APP, L"package 2");
@@ -311,6 +320,7 @@ static void install(const wchar_t *what, int version, const wchar_t *properties,
     swprintf(path, MAX_PATH, ROOT L"\\包%d\\keep.msi", version);
     cancel_when = when;
     cancelled = 0;
+    removing = 0;
     UINT code = MsiInstallProductW(path, properties);
     line(L"%ls：答 %u%ls", what, code, when == NEVER ? L"" : cancelled ? L"（取消过）" : L"（没等到取消的时候）");
 }
@@ -348,6 +358,29 @@ static void set_value(const wchar_t *name, const wchar_t *text)
     if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, KEY, 0, NULL, 0, KEY_SET_VALUE | KEY_WOW64_64KEY, NULL, &key, NULL)) return;
     RegSetValueExW(key, name, 0, REG_SZ, (const BYTE *)text, (wcslen(text) + 1) * 2);
     RegCloseKey(key);
+}
+
+/// 另开一个自己，开着用户的 a.txt（只让别人读），开好了才回来
+static PROCESS_INFORMATION hold(void)
+{
+    wchar_t me[MAX_PATH], command[MAX_PATH + 20];
+    STARTUPINFOW start = { sizeof start };
+    PROCESS_INFORMATION child = { 0 };
+    HANDLE ready = CreateEventW(NULL, TRUE, FALSE, L"Local\\nienie-keep-holding");
+    GetModuleFileNameW(NULL, me, MAX_PATH);
+    swprintf(command, MAX_PATH + 20, L"\"%ls\" hold", me);
+    CreateProcessW(NULL, command, NULL, NULL, FALSE, 0, NULL, NULL, &start, &child);
+    WaitForSingleObject(ready, 20000);
+    CloseHandle(ready);
+    return child;
+}
+
+static int holding(void)
+{
+    CreateFileW(APP L"\\a.txt", GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    SetEvent(OpenEventW(EVENT_MODIFY_STATE, FALSE, L"Local\\nienie-keep-holding"));
+    Sleep(50000);
+    return 0;
 }
 
 /// 从头来：上一段剩下的都收掉。`mine` 是先放好用户自己的东西
@@ -392,6 +425,7 @@ static BOOL wanted(int number)
 
 int main(int argc, char **argv)
 {
+    if (argc > 1 && !strcmp(argv[1], "hold")) return holding();
     count = argc;
     words = argv;
     CreateDirectoryW(ROOT, NULL);
@@ -436,9 +470,13 @@ int main(int argc, char **argv)
         begin(L"五、提交以后才取消", TRUE);
         install(L"装", 1, L"", AFTER);
         state(L"取消以后");
+        uninstall(L"卸", 1, L"", NEVER);
+        state(L"卸完");
         begin(L"五、提交以后才不成", TRUE);
         install(L"装", 1, L"FAIL=3", NEVER);
         state(L"不成以后");
+        uninstall(L"卸", 1, L"", NEVER);
+        state(L"卸完");
     }
     if (wanted(6)) {
         begin(L"六、卸到一半取消", FALSE);
@@ -530,6 +568,29 @@ int main(int argc, char **argv)
         part(L"修完");
         uninstall(L"卸", 1, L"", NEVER);
         part(L"卸完");
+    }
+    if (wanted(14)) {
+        begin(L"十四、换新版的时候，卸旧版的消息给不给外面的界面", FALSE);
+        install(L"装第一版", 1, L"", NEVER);
+        install(L"换第二版", 2, L"", NEVER);
+        // 新版自己的那一份走两遍（排次序、真做），真 Windows 真做那遍只报有事做的，所以数目不比
+        line(L"  卸旧版的消息：%ls", removing > 2 ? L"看得到" : L"看不到");
+        begin(L"十四、旧版正卸着就取消", FALSE);
+        install(L"装第一版", 1, L"", NEVER);
+        install(L"换第二版", 2, L"", REMOVED);
+        state(L"取消以后");
+    }
+    // 别的程序正开着的文件搬不动也写不了：装得上的重开机以后再换，不成的一个字都不能动。
+    // 不许重启管理器插手（文档「MSIRESTARTMANAGERCONTROL」）：它要去关占着文件的程序。
+    // 也不许重开机（文档「REBOOT Property」）：不要界面的安装，要重开机时不问人就重开
+    for (int fails = 0; wanted(13) && fails < 2; fails++) {
+        begin(fails ? L"十三、别的程序正开着用户的文件，装到一半不成" : L"十三、别的程序正开着用户的文件", TRUE);
+        PROCESS_INFORMATION holder = hold();
+        install(L"装", 1, fails ? L"MSIRESTARTMANAGERCONTROL=Disable REBOOT=ReallySuppress FAIL=1" : L"MSIRESTARTMANAGERCONTROL=Disable REBOOT=ReallySuppress", NEVER);
+        TerminateProcess(holder.hProcess, 0);
+        WaitForSingleObject(holder.hProcess, 10000);
+        state(fails ? L"不成以后" : L"装完");
+        line(L"  收着旧文件的夹 %d", there(L"C:\\Config.Msi"));
     }
     begin(L"收拾", FALSE);
     remove_tree(ROOT);

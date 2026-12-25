@@ -40,6 +40,10 @@ RemoveExistingProducts removes inside of the transaction is removed in the
 same process and writes to the same notes, so it comes back as well.
 Rollback custom actions only run when the script had got to them.
 
+A program with a user interface of its own sees the actions and the progress
+of a version that is being removed for a newer one, and can cancel there;
+INITIALIZE, TERMINATE and COMMONDATA are only sent for the outer package.
+
 Not brought back: security descriptors of keys, changes of ODBC and of
 existing services, and assemblies that were removed from the global cache.
 
@@ -261,8 +265,8 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +    }
 +    free( path );
 +    return NULL;
- }
- 
++}
++
 +/* A component that is installed stays where it is, whatever the default of its folder or the command line says.
 + * Folders below that have no component of their own come along; `before` is where the parent was. */
 +static void use_registered_folder( MSIPACKAGE *package, MSIFOLDER *folder, const WCHAR *before )
@@ -297,8 +301,8 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +
 +    LIST_FOR_EACH_ENTRY( fl, &folder->children, FolderList, entry ) use_registered_folder( package, fl->folder, old );
 +    if (folder->ResolvedTarget != old) free( old );
-+}
-+
+ }
+ 
  static UINT ACTION_CostFinalize(MSIPACKAGE *package)
  {
      MSICOMPONENT *comp;
@@ -340,7 +344,15 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      return ERROR_SUCCESS;
  }
  
-@@ -3333,7 +3460,7 @@
+@@ -3085,6 +3212,7 @@
+     LIST_FOR_EACH_ENTRY( file, &package->files, MSIFILE, entry )
+         total += file->FileSize;
+ 
++    package->progress_total = total;
+     msi_ui_progress( package, 0, total, 0, 0 );
+ 
+     LIST_FOR_EACH_ENTRY( feature, &package->features, MSIFEATURE, entry )
+@@ -3333,7 +3461,7 @@
          free( comp->FullKeypath );
          comp->FullKeypath = build_full_keypath( package, comp );
  
@@ -349,7 +361,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
  
          if (package->need_rollback) action = comp->Installed;
          else action = comp->ActionRequest;
-@@ -3352,6 +3479,15 @@
+@@ -3352,6 +3480,15 @@
              if (rc != ERROR_SUCCESS)
                  continue;
  
@@ -365,7 +377,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
              if (comp->Attributes & msidbComponentAttributesPermanent)
              {
                  msi_reg_set_val_str(hkey, L"00000000000000000000000000000000", comp->FullKeypath);
-@@ -3509,6 +3645,37 @@
+@@ -3509,6 +3646,37 @@
      return hr;
  }
  
@@ -403,7 +415,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
  static UINT ITERATE_RegisterTypeLibraries(MSIRECORD *row, LPVOID param)
  {
      MSIPACKAGE* package = param;
-@@ -3559,6 +3726,7 @@
+@@ -3559,6 +3727,7 @@
              helpid = MSI_RecordGetString(row,6);
  
              if (helpid) help_path = msi_get_target_folder( package, helpid );
@@ -411,7 +423,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
              res = RegisterTypeLib( tl_struct.ptLib, tl_struct.path, (OLECHAR *)help_path );
  
              if (FAILED(res))
-@@ -3576,6 +3744,13 @@
+@@ -3576,6 +3745,13 @@
      }
      else
      {
@@ -425,7 +437,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
          hr = load_typelib( package, file->TargetPath, REGKIND_REGISTER, &tlib );
          if (FAILED(hr))
          {
-@@ -3615,6 +3790,7 @@
+@@ -3615,6 +3791,7 @@
      UINT version;
      LCID language;
      SYSKIND syskind;
@@ -433,7 +445,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      HRESULT hr;
  
      component = MSI_RecordGetString( row, 3 );
-@@ -3641,6 +3817,9 @@
+@@ -3641,6 +3818,9 @@
      syskind = SYS_WIN32;
  #endif
  
@@ -443,7 +455,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      hr = UnRegisterTypeLib( &libid, (version >> 8) & 0xffff, version & 0xff, language, syskind );
      if (FAILED(hr))
      {
-@@ -3824,7 +4003,7 @@
+@@ -3824,7 +4004,7 @@
      TRACE("Writing shortcut to %s\n", debugstr_w(link_file));
  
      msi_disable_fs_redirection( package );
@@ -452,7 +464,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      msi_revert_fs_redirection( package );
  
      free(link_file);
-@@ -4056,7 +4235,7 @@
+@@ -4056,7 +4236,7 @@
          free(buffer);
      }
  
@@ -461,7 +473,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      msi_reg_set_val_dword(hkey, L"AdvertiseFlags", 0x184);
      msi_reg_set_val_dword(hkey, INSTALLPROPERTY_INSTANCETYPEW, 0);
      msi_reg_set_val_multi_str(hkey, L"Clients", L":\0");
-@@ -4184,7 +4363,7 @@
+@@ -4184,7 +4364,7 @@
          if (res != ERROR_SUCCESS)
              goto done;
  
@@ -470,7 +482,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
          {
              res = GetLastError();
              ERR( "unable to copy patch package %lu\n", res );
-@@ -4353,6 +4532,14 @@
+@@ -4353,6 +4533,14 @@
      return ret;
  }
  
@@ -485,7 +497,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
  static UINT ITERATE_WriteIniValues(MSIRECORD *row, LPVOID param)
  {
      MSIPACKAGE *package = param;
-@@ -4391,8 +4578,7 @@
+@@ -4391,8 +4579,7 @@
          TRACE("Adding value %s to section %s in %s\n",
                  debugstr_w(deformated_key), debugstr_w(deformated_section),
                  debugstr_w(fullname));
@@ -495,7 +507,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      }
      else if (action == 1)
      {
-@@ -4405,8 +4591,7 @@
+@@ -4405,8 +4592,7 @@
                      debugstr_w(deformated_key), debugstr_w(deformated_section),
                      debugstr_w(fullname));
  
@@ -505,12 +517,10 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
          }
      }
      else if (action == 3)
-@@ -4442,6 +4627,25 @@
-     rc = MSI_IterateRecords(view, NULL, ITERATE_WriteIniValues, package);
-     msiobj_release(&view->hdr);
+@@ -4444,6 +4630,25 @@
      return rc;
-+}
-+
+ }
+ 
 +/* Windows removes the file along with the last key in it */
 +static void remove_empty_ini_file( MSIPACKAGE *package, const WCHAR *filename )
 +{
@@ -528,10 +538,12 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +    WritePrivateProfileStringW( NULL, NULL, NULL, filename ); /* flush the cache */
 +    TRACE( "removing %s\n", debugstr_w(filename) );
 +    if (!msi_delete_file( package, filename )) WARN( "failed to remove %s: %lu\n", debugstr_w(filename), GetLastError() );
- }
- 
++}
++
  static UINT ITERATE_RemoveIniValuesOnUninstall( MSIRECORD *row, LPVOID param )
-@@ -4482,10 +4686,11 @@
+ {
+     MSIPACKAGE *package = param;
+@@ -4482,10 +4687,11 @@
          TRACE("Removing key %s from section %s in %s\n",
                 debugstr_w(deformated_key), debugstr_w(deformated_section), debugstr_w(filename));
  
@@ -544,7 +556,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
          free( filename );
      }
      else
-@@ -4544,7 +4749,7 @@
+@@ -4544,7 +4750,7 @@
          TRACE("Removing key %s from section %s in %s\n",
                 debugstr_w(deformated_key), debugstr_w(deformated_section), debugstr_w(filename));
  
@@ -553,20 +565,20 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
          {
              WARN( "unable to remove key %lu\n", GetLastError() );
          }
-@@ -4688,6 +4893,12 @@
-         return ERROR_SUCCESS;
-     }
- 
-+    if (package->need_rollback && !msi_journal_created( package, file->TargetPath ))
-+    {
-+        TRACE("%s was there before\n", debugstr_w( file->TargetPath ));
+@@ -4685,6 +4891,12 @@
+     if (file->Component->Action != INSTALLSTATE_ABSENT)
+     {
+         TRACE("component not scheduled for removal %s\n", debugstr_w(file->Component->Component));
 +        return ERROR_SUCCESS;
 +    }
 +
-     TRACE("Unregistering %s\n", debugstr_w( file->TargetPath ));
-     register_dll( file->TargetPath, TRUE );
++    if (package->need_rollback && !msi_journal_created( package, file->TargetPath ))
++    {
++        TRACE("%s was there before\n", debugstr_w( file->TargetPath ));
+         return ERROR_SUCCESS;
+     }
  
-@@ -4892,13 +5103,15 @@
+@@ -4892,13 +5104,15 @@
          L"ARPINSTALLLOCATION",     L"InstallLocation",
          L"SourceDir",              L"InstallSource",
          L"Manufacturer",           L"Publisher",
@@ -583,7 +595,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      SYSTEMTIME systime;
      DWORD size, langid;
      WCHAR date[9], *val, *buffer;
-@@ -4942,8 +5155,10 @@
+@@ -4942,8 +5156,10 @@
          free(buffer);
      }
  
@@ -596,7 +608,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
  
      GetLocalTime(&systime);
      swprintf(date, ARRAY_SIZE(date), L"%d%02d%02d", systime.wYear, systime.wMonth, systime.wDay);
-@@ -5024,7 +5239,7 @@
+@@ -5024,7 +5240,7 @@
  
  static UINT ACTION_InstallExecute(MSIPACKAGE *package)
  {
@@ -605,7 +617,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
  }
  
  static UINT ITERATE_UnpublishIcon( MSIRECORD *row, LPVOID param )
-@@ -5148,14 +5363,14 @@
+@@ -5148,14 +5364,14 @@
      return TRUE;
  }
  
@@ -623,7 +635,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      if (rc != ERROR_SUCCESS)
          return rc;
  
-@@ -5197,10 +5412,14 @@
+@@ -5197,10 +5413,14 @@
          }
      }
  
@@ -642,7 +654,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
  
      if (is_full_uninstall(package))
          rc = ACTION_UnpublishProduct(package);
-@@ -5208,6 +5427,25 @@
+@@ -5208,6 +5428,25 @@
      return rc;
  }
  
@@ -668,7 +680,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
  UINT ACTION_ForceReboot(MSIPACKAGE *package)
  {
      WCHAR buffer[256], squashed_pc[SQUASHED_GUID_SIZE];
-@@ -5838,7 +6076,9 @@
+@@ -5838,7 +6077,9 @@
  
          }
      }
@@ -679,10 +691,12 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      {
          if (!ChangeServiceConfig2W(service, SERVICE_CONFIG_DESCRIPTION, &sd))
              WARN( "failed to set service description %lu\n", GetLastError() );
-@@ -7457,47 +7697,64 @@
+@@ -7455,6 +7696,38 @@
+         if (count) FIXME( "ignored %lu rows in ODBCTranslator table\n", count );
+     }
      return ERROR_SUCCESS;
- }
- 
++}
++
 +static UINT remove_product( MSIPACKAGE *package, const WCHAR *product, const WCHAR *features )
 +{
 +    static const WCHAR format[] = L"REMOVE=%s UPGRADINGPRODUCTCODE=%s";
@@ -703,6 +717,8 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +    free( cmd );
 +
 +    if (package->num_replaced > count) schedule_mark( package, product_mark, count );
++    /* the old product has shown its own progress */
++    msi_ui_progress( package, 0, package->progress_total, 0, 0 );
 +    if (r == ERROR_SUCCESS_REBOOT_REQUIRED)
 +    {
 +        package->need_reboot_at_end = 1;
@@ -711,10 +727,10 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +    if (r == ERROR_UNKNOWN_PRODUCT) r = ERROR_SUCCESS;
 +    TRACE( "%s: %u\n", debugstr_w(product), r );
 +    return r;
-+}
-+
+ }
+ 
  static UINT ITERATE_RemoveExistingProducts( MSIRECORD *rec, LPVOID param )
- {
+@@ -7462,42 +7735,29 @@
      MSIPACKAGE *package = param;
      const WCHAR *property = MSI_RecordGetString( rec, 7 );
      int attrs = MSI_RecordGetInteger( rec, 5 );
@@ -772,7 +788,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
  }
  
  static UINT ACTION_RemoveExistingProducts( MSIPACKAGE *package )
-@@ -7695,11 +7952,11 @@
+@@ -7695,11 +7955,11 @@
      { L"CCPSearch", IDS_DESC_CCPSEARCH, 0, ACTION_CCPSearch, NULL },
      { L"CostFinalize", IDS_DESC_COSTFINALIZE, 0, ACTION_CostFinalize, NULL },
      { L"CostInitialize", IDS_DESC_COSTINITIALIZE, 0, ACTION_CostInitialize, NULL },
@@ -787,7 +803,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      { L"ExecuteAction", 0, 0, ACTION_ExecuteAction, NULL },
      { L"FileCost", IDS_DESC_FILECOST, 0, ACTION_FileCost, NULL },
      { L"FindRelatedProducts", IDS_DESC_FINDRELATEDPRODUCTS, IDS_TEMP_FINDRELATEDPRODUCTS, ACTION_FindRelatedProducts, NULL },
-@@ -7707,11 +7964,11 @@
+@@ -7707,11 +7967,11 @@
      { L"InstallAdminPackage", IDS_DESC_INSTALLADMINPACKAGE, IDS_TEMP_INSTALLADMINPACKAGE, ACTION_InstallAdminPackage, NULL },
      { L"InstallExecute", 0, 0, ACTION_InstallExecute, NULL },
      { L"InstallExecuteAgain", 0, 0, ACTION_InstallExecute, NULL },
@@ -802,7 +818,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      { L"InstallSFPCatalogFile", IDS_DESC_INSTALLSFPCATALOGFILE, IDS_TEMP_INSTALLSFPCATALOGFILE, ACTION_InstallSFPCatalogFile, NULL },
      { L"InstallValidate", IDS_DESC_INSTALLVALIDATE, 0, ACTION_InstallValidate, NULL },
      { L"IsolateComponents", 0, 0, ACTION_IsolateComponents, NULL },
-@@ -7721,28 +7978,28 @@
+@@ -7721,28 +7981,28 @@
      { L"MsiPublishAssemblies", IDS_DESC_MSIPUBLISHASSEMBLIES, IDS_TEMP_MSIPUBLISHASSEMBLIES, ACTION_MsiPublishAssemblies, L"MsiUnpublishAssemblies" },
      { L"MsiUnpublishAssemblies", IDS_DESC_MSIUNPUBLISHASSEMBLIES, IDS_TEMP_MSIUNPUBLISHASSEMBLIES, ACTION_MsiUnpublishAssemblies, L"MsiPublishAssemblies" },
      { L"PatchFiles", IDS_DESC_PATCHFILES, IDS_TEMP_PATCHFILES, ACTION_PatchFiles, NULL },
@@ -818,9 +834,6 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 -    { L"RegisterProduct", IDS_DESC_REGISTERPRODUCT, 0, ACTION_RegisterProduct, NULL },
 -    { L"RegisterProgIdInfo", IDS_DESC_REGISTERPROGIDINFO, IDS_TEMP_REGISTERPROGIDINFO, ACTION_RegisterProgIdInfo, L"UnregisterProgIdInfo" },
 -    { L"RegisterTypeLibraries", IDS_DESC_REGISTERTYPELIBRARIES, IDS_TEMP_REGISTERTYPELIBRARIES, ACTION_RegisterTypeLibraries, L"UnregisterTypeLibraries" },
--    { L"RegisterUser", IDS_DESC_REGISTERUSER, 0, ACTION_RegisterUser, NULL },
--    { L"RemoveDuplicateFiles", IDS_DESC_REMOVEDUPLICATEFILES, IDS_TEMP_REMOVEDUPLICATEFILES, ACTION_RemoveDuplicateFiles, L"DuplicateFiles" },
--    { L"RemoveEnvironmentStrings", IDS_DESC_REMOVEENVIRONMENTSTRINGS, IDS_TEMP_REMOVEENVIRONMENTSTRINGS, ACTION_RemoveEnvironmentStrings, L"WriteEnvironmentStrings" },
 +    { L"ProcessComponents", IDS_DESC_PROCESSCOMPONENTS, 0, ACTION_ProcessComponents, NULL },
 +    { L"PublishComponents", IDS_DESC_PUBLISHCOMPONENTS, IDS_TEMP_PUBLISHCOMPONENTS, ACTION_PublishComponents, NULL },
 +    { L"PublishFeatures", IDS_DESC_PUBLISHFEATURES, IDS_TEMP_PUBLISHFEATURES, ACTION_PublishFeatures, NULL },
@@ -833,7 +846,9 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +    { L"RegisterProduct", IDS_DESC_REGISTERPRODUCT, 0, ACTION_RegisterProduct, NULL },
 +    { L"RegisterProgIdInfo", IDS_DESC_REGISTERPROGIDINFO, IDS_TEMP_REGISTERPROGIDINFO, ACTION_RegisterProgIdInfo, NULL },
 +    { L"RegisterTypeLibraries", IDS_DESC_REGISTERTYPELIBRARIES, IDS_TEMP_REGISTERTYPELIBRARIES, ACTION_RegisterTypeLibraries, NULL },
-+    { L"RegisterUser", IDS_DESC_REGISTERUSER, 0, ACTION_RegisterUser, NULL },
+     { L"RegisterUser", IDS_DESC_REGISTERUSER, 0, ACTION_RegisterUser, NULL },
+-    { L"RemoveDuplicateFiles", IDS_DESC_REMOVEDUPLICATEFILES, IDS_TEMP_REMOVEDUPLICATEFILES, ACTION_RemoveDuplicateFiles, L"DuplicateFiles" },
+-    { L"RemoveEnvironmentStrings", IDS_DESC_REMOVEENVIRONMENTSTRINGS, IDS_TEMP_REMOVEENVIRONMENTSTRINGS, ACTION_RemoveEnvironmentStrings, L"WriteEnvironmentStrings" },
 +    { L"RemoveDuplicateFiles", IDS_DESC_REMOVEDUPLICATEFILES, IDS_TEMP_REMOVEDUPLICATEFILES, ACTION_RemoveDuplicateFiles, NULL },
 +    { L"RemoveEnvironmentStrings", IDS_DESC_REMOVEENVIRONMENTSTRINGS, IDS_TEMP_REMOVEENVIRONMENTSTRINGS, ACTION_RemoveEnvironmentStrings, NULL },
      { L"RemoveExistingProducts", IDS_DESC_REMOVEEXISTINGPRODUCTS, IDS_TEMP_REMOVEEXISTINGPRODUCTS, ACTION_RemoveExistingProducts, NULL },
@@ -851,7 +866,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      { L"ResolveSource", 0, 0, ACTION_ResolveSource, NULL },
      { L"RMCCPSearch", IDS_DESC_RMCCPSEARCH, 0, ACTION_RMCCPSearch, NULL },
      { L"ScheduleReboot", 0, 0, ACTION_ScheduleReboot, NULL },
-@@ -7751,20 +8008,20 @@
+@@ -7751,20 +8011,20 @@
      { L"SetODBCFolders", IDS_DESC_SETODBCFOLDERS, 0, ACTION_SetODBCFolders, NULL },
      { L"StartServices", IDS_DESC_STARTSERVICES, IDS_TEMP_STARTSERVICES, ACTION_StartServices, L"StopServices" },
      { L"StopServices", IDS_DESC_STOPSERVICES, IDS_TEMP_STOPSERVICES, ACTION_StopServices, L"StartServices" },
@@ -885,7 +900,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      { L"INSTALL", 0, 0, ACTION_INSTALL, NULL },
      { L"ADMIN", 0, 0, ACTION_ADMIN, NULL },
      { 0 }
-@@ -7794,7 +8051,8 @@
+@@ -7794,7 +8054,8 @@
                  rc = StandardActions[i].handler( package );
                  ui_actioninfo( package, action, FALSE, !rc );
  
@@ -895,7 +910,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
                  {
                      TRACE("scheduling rollback action\n");
                      msi_schedule_action( package, SCRIPT_ROLLBACK, StandardActions[i].action_rollback );
-@@ -7847,6 +8105,8 @@
+@@ -7847,6 +8108,8 @@
          }
      }
  
@@ -904,7 +919,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      package->action_progress_increment = 0;
      rc = ACTION_HandleStandardAction(package, action);
  
-@@ -7924,7 +8184,7 @@
+@@ -7924,7 +8187,7 @@
  UINT MSI_InstallPackage( MSIPACKAGE *package, LPCWSTR szPackagePath,
                           LPCWSTR szCommandLine )
  {
@@ -913,7 +928,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      UINT rc;
      DWORD len = 0;
  
-@@ -7979,6 +8239,7 @@
+@@ -7979,6 +8242,7 @@
      msi_set_original_database_property( package->db, szPackagePath );
      msi_parse_command_line( package, szCommandLine, FALSE );
      msi_adjust_privilege_properties( package );
@@ -921,13 +936,13 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      msi_set_context( package );
  
      productcode = msi_dup_property( package->db, L"ProductCode" );
-@@ -7997,6 +8258,24 @@
+@@ -7997,7 +8261,25 @@
      }
  
      rc = ACTION_PerformAction(package, action);
 +    if (msi_is_cancelled( package )) rc = ERROR_INSTALL_USEREXIT;
 +    InterlockedExchange( &package->user_exit, 0 );
-+
+ 
 +    /* first undo what has been done, then say that it failed or was cancelled */
 +    if (rc != ERROR_SUCCESS && rc != ERROR_INSTALL_SUSPEND && !package->committed
 +        && !msi_get_property_int( package->db, L"RollbackDisabled", 0 ))
@@ -943,10 +958,11 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +        msi_free_replaced( package );
 +        msi_journal_free( package );
 +    }
- 
++
      /* process the ending type action */
      if (rc == ERROR_SUCCESS)
-@@ -8006,23 +8285,12 @@
+         ACTION_PerformEndAction(package, action, -1);
+@@ -8006,23 +8288,12 @@
      else if (rc == ERROR_INSTALL_SUSPEND)
          ACTION_PerformEndAction(package, action, -4);
      else  /* failed */
@@ -2582,6 +2598,33 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +}
 --- a/dlls/msi/msi.c
 +++ b/dlls/msi/msi.c
+@@ -780,7 +780,7 @@
+ }
+ 
+ static UINT open_package( const WCHAR *product, const WCHAR *usersid,
+-                          MSIINSTALLCONTEXT context, MSIPACKAGE **package )
++                          MSIINSTALLCONTEXT context, DWORD options, MSIPACKAGE **package )
+ {
+     UINT r;
+     HKEY props;
+@@ -808,7 +808,7 @@
+     if (GetFileAttributesW( sourcepath ) == INVALID_FILE_ATTRIBUTES)
+         return ERROR_INSTALL_SOURCE_ABSENT;
+ 
+-    return MSI_OpenPackageW( sourcepath, 0, package );
++    return MSI_OpenPackageW( sourcepath, options, package );
+ }
+ 
+ UINT WINAPI MsiDeterminePatchSequenceW( const WCHAR *product, const WCHAR *usersid, MSIINSTALLCONTEXT context,
+@@ -820,7 +820,7 @@
+     TRACE( "%s, %s, %d, %lu, %p\n", debugstr_w(product), debugstr_w(usersid), context, count, patchinfo );
+ 
+     if (!product) return ERROR_INVALID_PARAMETER;
+-    r = open_package( product, usersid, context, &package );
++    r = open_package( product, usersid, context, 0, &package );
+     if (r != ERROR_SUCCESS) return r;
+ 
+     r = determine_patch_sequence( package, count, patchinfo );
 @@ -828,8 +828,9 @@
      return r;
  }
@@ -2594,14 +2637,17 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
  {
      MSIPACKAGE* package = NULL;
      MSIINSTALLCONTEXT context;
-@@ -858,6 +859,18 @@
-     r = open_package(szProduct, NULL, context, &package);
+@@ -855,9 +856,20 @@
+     if (r != ERROR_SUCCESS)
+         return r;
+ 
+-    r = open_package(szProduct, NULL, context, &package);
++    r = open_package(szProduct, NULL, context, parent ? MSI_OPEN_FOR_ANOTHER : 0, &package);
      if (r != ERROR_SUCCESS)
          return r;
 +
 +    if (parent)
 +    {
-+        package->quiet = 1;
 +        package->outer = parent;
 +        if (parent->in_transaction && parent->journal)
 +        {
@@ -2613,10 +2659,11 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
  
      sz = lstrlenW(L" Installed=1") + 1;
  
-@@ -907,10 +920,28 @@
+@@ -906,11 +918,29 @@
+     r = MSI_InstallPackage( package, sourcepath, commandline );
  
      free(commandline);
- 
++
 +    if (package->parent && (r == ERROR_SUCCESS || r == ERROR_SUCCESS_REBOOT_REQUIRED))
 +    {
 +        MSIPACKAGE **replaced = realloc( parent->replaced, (parent->num_replaced + 1) * sizeof(*replaced) );
@@ -2628,7 +2675,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +        }
 +        r = ERROR_OUTOFMEMORY;
 +    }
-+
+ 
  end:
      msiobj_release( &package->hdr );
  
@@ -2642,7 +2689,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
  }
  
  UINT WINAPI MsiConfigureProductExA(LPCSTR szProduct, int iInstallLevel,
-@@ -2190,7 +2221,9 @@
+@@ -2190,7 +2220,9 @@
              return r;
          }
  
@@ -2653,7 +2700,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
              val[0] >= '0' && val[0] <= '9' && val[1] >= '0' && val[1] <= '9' && val[2] != ':')
          {
              *pdwState = INSTALLSTATE_SOURCE;
-@@ -3949,7 +3982,7 @@
+@@ -3949,7 +3981,7 @@
      if (dwReinstallMode & REINSTALLMODE_FILEOLDERVERSION)
          *ptr++ = 'o';
      if (dwReinstallMode & REINSTALLMODE_FILEEQUALVERSION)
@@ -2710,7 +2757,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      IDS_ERR_CABNOTFOUND "Source file not found{{(cabinet)}}: [2]. Verify that the file exists and that you can access it."
 --- a/dlls/msi/msipriv.h
 +++ b/dlls/msi/msipriv.h
-@@ -465,6 +465,16 @@
+@@ -465,6 +465,17 @@
      MSIINSTALLCONTEXT Context;
  
      struct list subscriptions;
@@ -2724,16 +2771,16 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +    struct tagMSIPACKAGE *parent; /* the same if its transaction has begun, this writes to its journal then */
 +    struct tagMSIPACKAGE **replaced; /* products that have been removed, they may have to come back */
 +    unsigned int num_replaced;
++    int progress_total;
  
      struct list sourcelist_info;
      struct list sourcelist_media;
-@@ -475,6 +485,9 @@
+@@ -475,6 +486,8 @@
      unsigned char need_reboot_at_end : 1;
      unsigned char need_reboot_now : 1;
      unsigned char need_rollback : 1;
 +    unsigned char committed : 1; /* InstallFinalize has succeeded, there is nothing left to undo */
 +    unsigned char in_transaction : 1; /* between InstallInitialize and InstallFinalize */
-+    unsigned char quiet : 1; /* another product is being installed and shows its own progress */
      unsigned char rpc_server_started : 1;
  } MSIPACKAGE;
  
@@ -2754,7 +2801,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
  extern UINT MSI_GetFeatureCost(MSIPACKAGE *, MSIFEATURE *, MSICOSTTREE, INSTALLSTATE, LPINT);
  
  /* for deformating */
-@@ -973,6 +989,19 @@
+@@ -973,6 +989,20 @@
  extern LONG msi_reg_set_subkey_val( HKEY hkey, LPCWSTR path, LPCWSTR name, LPCWSTR val );
  
  /* msi dialog interface */
@@ -2766,6 +2813,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +}
 +
 +extern void msi_free_replaced( MSIPACKAGE * );
++#define MSI_OPEN_FOR_ANOTHER 0x40000000 /* the product is about to be removed for another one, which has a user interface already */
 +extern UINT msi_configure_product( MSIPACKAGE *, const WCHAR *, int, INSTALLSTATE, const WCHAR * );
 +extern BOOL msi_has_basic_ui( MSIPACKAGE * );
 +extern void msi_basic_ui_message( MSIPACKAGE *, INSTALLMESSAGE, MSIRECORD * );
@@ -2774,7 +2822,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
  extern void msi_dialog_check_messages( HANDLE );
  extern void msi_dialog_destroy( msi_dialog* );
  extern void msi_dialog_unregister_class( void );
-@@ -1096,11 +1125,52 @@
+@@ -1096,11 +1126,52 @@
  {
      if (is_wow64 && is_platform_64bit( package->platform )) Wow64RevertWow64FsRedirection( package->cookie );
  }
@@ -2827,7 +2875,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
  extern DWORD msi_get_file_attributes( MSIPACKAGE *, const WCHAR * );
  extern BOOL msi_set_file_attributes( MSIPACKAGE *, const WCHAR *, DWORD );
  extern HANDLE msi_find_first_file( MSIPACKAGE *, const WCHAR *, WIN32_FIND_DATAW * );
-@@ -1108,6 +1178,7 @@
+@@ -1108,6 +1179,7 @@
  extern BOOL msi_move_file( MSIPACKAGE *, const WCHAR *, const WCHAR *, DWORD );
  extern BYTE *msi_get_file_version_info( MSIPACKAGE *, const WCHAR * );
  extern BOOL msi_create_full_path( MSIPACKAGE *, const WCHAR * );
@@ -2837,24 +2885,23 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
  extern UINT msi_get_filehash( MSIPACKAGE *, const WCHAR *, MSIFILEHASHINFO * );
 --- a/dlls/msi/package.c
 +++ b/dlls/msi/package.c
-@@ -327,7 +327,17 @@
+@@ -326,6 +326,16 @@
+ 
      /* cleanup control event subscriptions */
      msi_event_cleanup_all_subscriptions( package );
- }
++}
 +
 +void msi_free_replaced( MSIPACKAGE *package )
 +{
 +    unsigned int i;
- 
++
 +    for (i = 0; i < package->num_replaced; i++) msiobj_release( &package->replaced[i]->hdr );
 +    free( package->replaced );
 +    package->replaced = NULL;
 +    package->num_replaced = 0;
-+}
-+
+ }
+ 
  static void MSI_FreePackage( MSIOBJECTHDR *arg)
- {
-     MSIPACKAGE *package = (MSIPACKAGE *)arg;
 @@ -336,6 +346,8 @@
          msi_dialog_destroy( package->dialog );
  
@@ -2864,18 +2911,24 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      free_package_structures(package);
      CloseHandle( package->log_file );
      if (package->rpc_server_started)
-@@ -347,6 +359,7 @@
+@@ -347,9 +359,10 @@
      if (package->custom_server_64_process)
          custom_stop_server(package->custom_server_64_process, package->custom_server_64_pipe);
  
 +    msi_basic_ui_close( package );
      if (package->delete_on_close) DeleteFileW( package->localfile );
      free( package->localfile );
-     MSI_ProcessMessage(NULL, INSTALLMESSAGE_TERMINATE, 0);
-@@ -618,6 +631,36 @@
-     free(version);
+-    MSI_ProcessMessage(NULL, INSTALLMESSAGE_TERMINATE, 0);
++    if (!package->outer) MSI_ProcessMessage(NULL, INSTALLMESSAGE_TERMINATE, 0);
  }
  
+ static UINT create_temp_property_table(MSIPACKAGE *package)
+@@ -616,6 +629,36 @@
+ done:
+     free(fusion);
+     free(version);
++}
++
 +/* MSDN: these are the folders of all users in a per-machine installation (ALLUSERS=1), and
 + * the user's own otherwise. The command line and the dialogs can still change ALLUSERS. */
 +void msi_set_shell_folder_properties( MSIPACKAGE *package )
@@ -2904,12 +2957,10 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +        PathAddBackslashW( path );
 +        msi_set_property( package->db, folders[i].property, path, -1 );
 +    }
-+}
-+
+ }
+ 
  static VOID set_installer_properties(MSIPACKAGE *package)
- {
-     WCHAR *ptr;
-@@ -654,30 +697,7 @@
+@@ -654,31 +697,8 @@
      lstrcatW(pth, L"\\");
      msi_set_property( package->db, L"SendToFolder", pth, -1 );
  
@@ -2933,14 +2984,15 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 -    SHGetFolderPathW(NULL, CSIDL_PROGRAMS, NULL, 0, pth);
 -    lstrcatW(pth, L"\\");
 -    msi_set_property( package->db, L"ProgramMenuFolder", pth, -1 );
--
++    msi_set_shell_folder_properties( package );
+ 
 -    SHGetFolderPathW(NULL, CSIDL_ADMINTOOLS, NULL, 0, pth);
 -    lstrcatW(pth, L"\\");
 -    msi_set_property( package->db, L"AdminToolsFolder", pth, -1 );
-+    msi_set_shell_folder_properties( package );
- 
+-
      SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, pth);
      lstrcatW(pth, L"\\");
+     msi_set_property( package->db, L"AppDataFolder", pth, -1 );
 @@ -934,7 +954,7 @@
          list_init( &package->binaries );
          list_init( &package->cabinet_streams );
@@ -2950,6 +3002,15 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
  
      return package;
  }
+@@ -1349,7 +1369,7 @@
+ 
+     TRACE("%s %p\n", debugstr_w(szPackage), pPackage);
+ 
+-    MSI_ProcessMessage(NULL, INSTALLMESSAGE_INITIALIZE, 0);
++    if (!(dwOptions & MSI_OPEN_FOR_ANOTHER)) MSI_ProcessMessage(NULL, INSTALLMESSAGE_INITIALIZE, 0);
+ 
+     localfile[0] = 0;
+     if( szPackage[0] == '#' )
 @@ -1444,7 +1464,7 @@
      msiobj_release( &db->hdr );
      if (!package) return ERROR_INSTALL_PACKAGE_INVALID;
@@ -2959,6 +3020,15 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
  
      r = msi_get_suminfo( db->storage, 0, &si );
      if (r != ERROR_SUCCESS)
+@@ -1578,7 +1598,7 @@
+             ret = ERROR_NOT_ENOUGH_MEMORY;
+         msiobj_release( &package->hdr );
+     }
+-    else
++    else if (!(dwOptions & MSI_OPEN_FOR_ANOTHER))
+         MSI_ProcessMessage(NULL, INSTALLMESSAGE_TERMINATE, 0);
+ 
+     return ret;
 @@ -1646,11 +1666,19 @@
  
  static INT internal_ui_handler(MSIPACKAGE *package, INSTALLMESSAGE eMessageType, MSIRECORD *record, LPCWSTR message)
@@ -3000,28 +3070,22 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      case INSTALLMESSAGE_INFO:
      case INSTALLMESSAGE_INITIALIZE:
      case INSTALLMESSAGE_TERMINATE:
-@@ -1816,7 +1844,9 @@
-     msg = malloc( len );
-     WideCharToMultiByte( CP_ACP, 0, message, -1, msg, len, NULL, NULL );
+@@ -1799,6 +1827,14 @@
+     TRACE("%x\n", eMessageType);
+     if (TRACE_ON(msi)) dump_record(record);
  
--    if (gUIHandlerRecord && (gUIFilterRecord & log_type))
-+    if (package && package->quiet)
-+        TRACE( "not shown\n" );
-+    else if (gUIHandlerRecord && (gUIFilterRecord & log_type))
-     {
-         MSIHANDLE rec = alloc_msihandle(&record->hdr);
-         TRACE( "calling UI handler %p(pvContext = %p, iMessageType = %#x, hRecord = %lu)\n",
-@@ -1824,7 +1854,8 @@
-         rc = gUIHandlerRecord( gUIContextRecord, eMessageType, rec );
-         MsiCloseHandle( rec );
-     }
--    if (!rc && gUIHandlerW && (gUIFilter & log_type))
-+    if (package && package->quiet) rc = 0;
-+    else if (!rc && gUIHandlerW && (gUIFilter & log_type))
-     {
-         TRACE( "calling UI handler %p(pvContext = %p, iMessageType = %#x, szMessage = %s)\n",
-                gUIHandlerW, gUIContext, eMessageType, debugstr_w(message) );
-@@ -1837,6 +1868,13 @@
++    if (package && package->outer)
++    {
++        /* a program with a user interface of its own sees the actions and the progress of a product that is removed for
++         * another one, but only one beginning and one end */
++        INSTALLMESSAGE type = eMessageType & 0xff000000;
++        if (type == INSTALLMESSAGE_INITIALIZE || type == INSTALLMESSAGE_TERMINATE || type == INSTALLMESSAGE_COMMONDATA) return 0;
++    }
++
+     if (!package || !record)
+         message = NULL;
+     else {
+@@ -1837,9 +1873,26 @@
          rc = gUIHandlerA( gUIContext, eMessageType, msg );
      }
  
@@ -3034,8 +3098,21 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +    }
      if (!rc)
          rc = internal_ui_handler(package, eMessageType, record, message);
++    if (!rc && package && package->outer)
++    {
++        /* how a product is removed shows in the window of the one that removes it */
++        INSTALLMESSAGE type = eMessageType & 0xff000000;
++        MSIPACKAGE *outer = package->outer;
  
-@@ -2257,6 +2295,13 @@
++        while (outer->outer) outer = outer->outer;
++        if (type == INSTALLMESSAGE_ACTIONSTART || type == INSTALLMESSAGE_ACTIONDATA || type == INSTALLMESSAGE_PROGRESS)
++            internal_ui_handler( outer, eMessageType, record, message );
++    }
++
+     if (!rc && package && package->log_file != INVALID_HANDLE_VALUE &&
+         (eMessageType & 0xff000000) != INSTALLMESSAGE_PROGRESS)
+     {
+@@ -2257,6 +2310,13 @@
      return val;
  }
  
@@ -3049,7 +3126,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
  UINT WINAPI MsiGetPropertyA(MSIHANDLE hinst, const char *name, char *buf, DWORD *sz)
  {
      const WCHAR *value = L"";
-@@ -2317,7 +2362,7 @@
+@@ -2317,7 +2377,7 @@
          return r;
      }
  
@@ -3058,7 +3135,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      if (row)
          value = msi_record_get_string(row, 1, &len);
  
-@@ -2380,7 +2425,7 @@
+@@ -2380,7 +2440,7 @@
          return r;
      }
  
