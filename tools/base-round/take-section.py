@@ -17,7 +17,7 @@
 - `--each`：两版答得不一样的也插，各存各的。只在两版 Windows 真的行为不同时用，所以要和 `--again` 一起给：同一版两次要一样。
 - `--only=<前缀>`：只插名字以它开头的（如 `--only=Window/dd_`，几个用逗号隔开）。以前就有、时稳时不稳一直没存的老题，碰上某一遍两版恰好一样
   也会被插进去（ADR 0296 那一轮多插了 10 道 msgbox 的大小），只插这一轮新出的题要加它。
-- 窗口题分两半跑（window.c 的 first、rest），两个记号（END、END_rest）要都在；缺了就是那一半半路没了，说出来，这时 `--add` 不插、答 1。
+- 窗口题分三份跑（window.c 的 first、rest、last），三个记号（END、END_rest、END_last）要都在；缺了就是那一份半路没了，说出来，这时 `--add` 不插、答 1。
 """
 import difflib
 import subprocess
@@ -51,14 +51,14 @@ def key(line):
     return line.split("\t", 1)[0]
 
 
-MARKS = {"window": ("END", "END_rest")}  # 分几半跑的段，每一半跑完打的记号
+MARKS = {"window": ("END", "END_rest", "END_last")}  # 分几份跑的段，每一份跑完打的记号
 
 
 def cut_short(run, name, got):
     """哪一版缺哪个记号，说出来；有缺的答真"""
     missing = [(v, m) for v in sorted(got) for m in MARKS.get(name, ()) if m not in {key(l) for l in got[v]}]
     for version, mark in missing:
-        print(f"== 没跑完：运行 {run} 的 {version} 没有 {mark}，那一半半路没了")
+        print(f"== 没跑完：运行 {run} 的 {version} 没有 {mark}，那一份半路没了")
     return bool(missing)
 
 

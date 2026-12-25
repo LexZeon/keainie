@@ -476,8 +476,9 @@ int main(void)
 {
     WNDCLASSEXW wc = {0}; DWORD session = 0; WCHAR text[64]; DWORD need; USEROBJECTFLAGS flags = {0};
     HWINSTA station = GetProcessWindowStation(); HDESK desk = GetThreadDesktop(GetCurrentThreadId()); MSG m; DWORD start;
-    /* 整卷太长，分成两半，能同时跑：first 到 probe_owner 为止，rest 是后面的；不给就都答 */
-    int first = wcsstr(GetCommandLineW(), L" rest") == NULL, rest = wcsstr(GetCommandLineW(), L" first") == NULL;
+    /* 整卷太长，分成三份，能同时跑：first、rest、last，一份一两分钟；不给就都答 */
+    int only_first = wcsstr(GetCommandLineW(), L" first") != NULL, only_rest = wcsstr(GetCommandLineW(), L" rest") != NULL;
+    int only_last = wcsstr(GetCommandLineW(), L" last") != NULL;
     setvbuf(stdout, NULL, _IONBF, 0);
     if (wcsstr(GetCommandLineW(), L"--spi-child")) return spi_child(); /* w_spi.h 第二版开的子进程 */
     if (wcsstr(GetCommandLineW(), L"--msgbox-child")) return msgbox_child(); /* w_msgbox.h 开的子进程 */
@@ -486,7 +487,8 @@ int main(void)
     if (wcsstr(GetCommandLineW(), L"--while-child")) return while_child(); /* w_while.h 开的子进程 */
     if (wcsstr(GetCommandLineW(), L"--seams-child")) return seams_child(); /* w_seams.h 开的子进程 */
     CloseHandle(CreateThread(NULL, 0, watchdog, NULL, 0, NULL));
-    if (!first) goto second_half;
+    if (only_rest) goto rest;
+    if (only_last) goto last;
 
     /* 在哪个会话、窗口站、桌面上；窗口站看不看得见（WSF_VISIBLE）；屏幕多大、几个显示器 */
     ProcessIdToSessionId(GetCurrentProcessId(), &session);
@@ -642,8 +644,8 @@ int main(void)
     probe_seams();
     probe_kept();
     probe_menutall(); probe_menupress(); probe_menusub(); probe_menuroll(); probe_menumax();
-    if (!rest) { printf("END\tok\n"); return 0; }
-second_half:
+    if (only_first) { printf("END\tok\n"); return 0; }
+rest:
     probe_blend();
     probe_more();
     probe_bars();
@@ -672,6 +674,9 @@ second_half:
     probe_frame();
     probe_marlett();
     probe_hidden();
+    if (only_rest) { printf("END_rest\tok\n"); return 0; }
+last:
+    say_per_monitor(); /* 自己一份跑时，前面声明过的这里没有 */
     probe_ownmenu();
     probe_poplook();
     probe_poppic();
@@ -702,6 +707,6 @@ second_half:
     probe_turned_flip();
     probe_turned_source();
     probe_turned_more();
-    printf("%s\tok\n", first ? "END" : "END_rest");
+    printf("%s\tok\n", only_last ? "END_last" : "END");
     return 0;
 }

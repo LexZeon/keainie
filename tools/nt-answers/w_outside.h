@@ -775,11 +775,16 @@ static void probe_outside_plain(void)
     ow_end();
 }
 
-static void probe_outside(void)
+/* 窗口题分三份跑，声明 DPI 感知的那几题在头一份：后两份自己声明一回第二版（SetParent 重不重算边框看它），声明过的再声明没有用 */
+static void say_per_monitor(void)
 {
-    /* 窗口题分两半跑，声明 DPI 感知的那几题在前一半：这里自己声明一回第二版（SetParent 重不重算边框看它），声明过的再声明没有用 */
     BOOL (WINAPI *set)(HANDLE) = (BOOL (WINAPI *)(HANDLE))(void (*)(void))GetProcAddress(GetModuleHandleW(L"user32"), "SetProcessDpiAwarenessContext");
     if (set) set((HANDLE)-4);
+}
+
+static void probe_outside(void)
+{
+    say_per_monitor();
     ow_begin();
     ow_painting();
     ow_placing();

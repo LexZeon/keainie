@@ -121,15 +121,15 @@ fi
 if ! skip window; then
     # 不开 Mac 窗口（KEAINIE_BASE_HEADLESS，ADR 0275）：几十扇题里的窗口不往屏幕上弹、不抢前台；Mac 那一半由 macinput 题管
     # 只当有主显示器一台（KEAINIE_BASE_ONE_DISPLAY，ADR 0291）：和出答案的真 Windows 一样，分数不跟着接没接副屏变
-    # 整卷分两半同时跑（window.c 的 first、rest），答案接在一起；各用各的环境文件夹，不然两半的窗口会互相抢前台
+    # 整卷分三份同时跑（window.c 的 first、rest、last），答案接在一起；各用各的环境文件夹，不然几份的窗口会互相抢前台
     (
-        for half in first rest; do
+        for half in first rest last; do
             (cd "$W/exe" && KEAINIE_HOME="$W/home-$half" KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_ONE_DISPLAY=1 timeout 260 "$B" --ntdll-start "$N" "$W/exe/window.exe" "$half" 2> "$W/window-$half.err" | tr -d '\r' > "$W/window-$half.out"
                 echo "${PIPESTATUS[0]}" > "$W/window-$half.code") &
         done
         wait
-        "$repo/tools/nt-answers/halves.sh" "$W/window" > "$W/window.out" 2> "$W/window.short" # 哪一半没跑完，记分牌要说
-        cat "$W/window-first.err" "$W/window-rest.err" > "$W/window.err"
+        "$repo/tools/nt-answers/halves.sh" "$W/window" > "$W/window.out" 2> "$W/window.short" # 哪一份没跑完，记分牌要说
+        cat "$W/window-first.err" "$W/window-rest.err" "$W/window-last.err" > "$W/window.err"
     ) &
 fi
 # 控制台（里程碑 M1）：在伪终端里跑（`man script`），Mac 的终端就是控制台；标准输入接 /dev/null，script 才开得了伪终端
