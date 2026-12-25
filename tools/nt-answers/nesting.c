@@ -1,41 +1,92 @@
 /* SPDX-License-Identifier: MIT
- * 窗口回调一层套一层，真 Windows 到第几层不再往下发、那时调用答什么。答案（64 位、32 位）在 nesting/。库：-luser32 */
+ * 窗口过程一层套一层（文档没写的上限）：每一种在消息里再做一次会引来同一条消息的事，直到收不到为止。每一行：最多套几层、
+ * 那时栈上一共有几个窗口过程、到顶那次调用还收到了哪几条、答什么、错误码、事情本身做没做成。
+ * 库：-lgdi32 -luser32 */
 #include <windows.h>
 #include <stdio.h>
-static int kind, depth, deepest, stops; static DWORD first_err; static long first_ret; static HWND w; static char *base, *low;
-static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+#include <string.h>
+enum { K_SIZE, K_ENABLE, K_STYLE, K_MIXED, K_CHANGED, K_CHANGING, K_SCROLL, K_SENT, K_HOOKED, K_POSTED, K_CREATED, K_FOCUS, K_SHOWN, K_TEXT, K_IN_HOOK, K_BOTH, K_MOVED, K_MONITOR, K_MONITOR_IN, ENDED_KINDS };
+static const char *names[] = {"size", "enable", "style", "mixed", "changed", "changing", "scroll", "sent", "hooked", "posted", "created", "focus", "shown", "text", "in_hook", "both", "moved", "monitor", "monitor_in"};
+enum { MOST = 120 };
+static int kind = -1, depth, deepest, frames, frames_most, topped, noting; static long top_ret; static DWORD top_err; static char seen[600], state[80]; static HWND w, other, top; static HWND made[MOST + 4];
+static void note(UINT m) { char s[16]; if (noting && strlen(seen) < 500) { snprintf(s, sizeof s, "%x ", m); strcat(seen, s); } }
+static UINT waits(void)
 {
-    char here; int was; long r = 0; static int limit = 200000;
-    if (!kind || !(m == WM_SIZE || m == WM_USER || m == WM_STYLECHANGED || m == WM_SETTEXT || m == WM_ENABLE)) return DefWindowProcW(h, m, wp, lp);
-    if ((kind == 2 || kind == 5) && m != WM_USER) return DefWindowProcW(h, m, wp, lp);
-    if ((kind == 1 || kind == 3 || kind == 4) && m != WM_SIZE) return DefWindowProcW(h, m, wp, lp);
-    if (kind == 6 && m != WM_STYLECHANGED) return DefWindowProcW(h, m, wp, lp);
-    if (kind == 7 && m != WM_ENABLE) return DefWindowProcW(h, m, wp, lp);
-    if (depth >= limit || stops) return 0;
-    depth++; if (depth > deepest) { deepest = depth; if (&here < low) low = &here; }
-    was = deepest; SetLastError(0xdead);
-    switch (kind) {
-    case 1: r = SetWindowPos(h, NULL, 0, 0, 100 + depth % 50, 50, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE); break;
-    case 2: r = (long)SendMessageW(h, WM_USER, 0, 0); break;
-    case 3: r = ShowScrollBar(h, SB_VERT, !(GetWindowLongW(h, GWL_STYLE) & WS_VSCROLL)); break;
-    case 4: r = MoveWindow(h, 0, 0, 100 + depth % 50, 50, FALSE); break;
-    case 5: r = (long)SendMessageA(h, WM_USER, 0, 0); break;
-    case 6: r = SetWindowLongW(h, GWL_STYLE, GetWindowLongW(h, GWL_STYLE) ^ 1); break;
-    case 7: r = EnableWindow(h, depth & 1); break;
-    }
-    if (deepest == was && !stops) { stops = depth; first_ret = r; first_err = GetLastError(); }
-    depth--; return 0;
+    switch (kind) { case K_SIZE: case K_SCROLL: return WM_SIZE; case K_ENABLE: return WM_ENABLE; case K_MIXED: return WM_ENABLE; case K_STYLE: return WM_STYLECHANGED; case K_CHANGED: return WM_WINDOWPOSCHANGED;
+    case K_CHANGING: return WM_WINDOWPOSCHANGING; case K_SENT: case K_HOOKED: case K_POSTED: return WM_USER; case K_CREATED: return WM_CREATE; case K_FOCUS: return WM_SETFOCUS; case K_MOVED: return WM_MOVE; case K_BOTH: case K_MONITOR_IN: return WM_ENABLE; case K_SHOWN: return WM_SHOWWINDOW; case K_TEXT: return WM_SETTEXT; }
+    return 0;
 }
-static DWORD WINAPI go(void *arg)
+static BOOL CALLBACK monitor(HMONITOR m, HDC dc, LPRECT rect, LPARAM lp);
+static long act(HWND h)
 {
-    WNDCLASSW c = {0}; HWND top; char here; (void)arg; c.lpfnWndProc = proc; c.hInstance = GetModuleHandleW(NULL); c.lpszClassName = L"deep"; RegisterClassW(&c);
-    for (int k = 1; k < 8; k++) {
-        top = CreateWindowExW(0, L"deep", L"", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 10, 10, 400, 300, NULL, NULL, GetModuleHandleW(NULL), NULL);
-        w = CreateWindowExW(0, L"deep", L"", WS_CHILD | WS_VISIBLE, 0, 0, 200, 100, top, NULL, GetModuleHandleW(NULL), NULL);
-        depth = deepest = stops = 0; first_ret = -1; low = base = &here; kind = k;
-        if (k == 2) SendMessageW(w, WM_USER, 0, 0); else if (k == 5) SendMessageA(w, WM_USER, 0, 0); else if (k == 6) SetWindowLongW(w, GWL_STYLE, GetWindowLongW(w, GWL_STYLE) ^ 1); else if (k == 7) EnableWindow(w, FALSE); else SetWindowPos(w, NULL, 0, 0, 99, 50, SWP_NOMOVE | SWP_NOZORDER);
-        kind = 0; printf("kind %d deepest %d ret %ld err %lx stack %ld each %ld\n", k, deepest, first_ret, first_err, (long)(base - low), deepest ? (long)((base - low) / deepest) : 0); fflush(stdout); DestroyWindow(top);
+    MSG m;
+    switch (kind) {
+    case K_SIZE: case K_CHANGED: case K_CHANGING: return SetWindowPos(h, NULL, 0, 0, 100 + depth, 50, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    case K_ENABLE: return EnableWindow(h, depth & 1);
+    case K_MIXED: return (long)SendMessageW(h, WM_USER + 1, 0, 0);
+    case K_STYLE: return SetWindowLongW(h, GWL_STYLE, GetWindowLongW(h, GWL_STYLE) ^ 1) != 0;
+    case K_SCROLL: return ShowScrollBar(h, SB_VERT, !(GetWindowLongW(h, GWL_STYLE) & WS_VSCROLL));
+    case K_SENT: case K_HOOKED: return (long)SendMessageW(h, WM_USER, 0, 0);
+    case K_POSTED: PostMessageW(h, WM_USER, 0, 0); if (PeekMessageW(&m, h, WM_USER, WM_USER, PM_REMOVE)) DispatchMessageW(&m); return 7;
+    case K_CREATED: made[depth] = CreateWindowExW(0, L"nesting", L"", WS_CHILD, 0, 0, 10, 10, w, NULL, GetModuleHandleW(NULL), NULL); return made[depth] != NULL;
+    case K_FOCUS: return SetFocus(GetFocus() == w ? other : w) != NULL;
+    case K_IN_HOOK: case K_BOTH: return EnableWindow(w, depth & 1);
+    case K_MONITOR: return EnumDisplayMonitors(NULL, NULL, monitor, 0);
+    case K_MONITOR_IN: return depth & 1 ? EnumDisplayMonitors(NULL, NULL, monitor, 0) : EnableWindow(w, depth & 2);
+    case K_MOVED: return MoveWindow(h, depth + 1, 0, 50, 50, FALSE);
+    case K_SHOWN: return ShowWindow(h, IsWindowVisible(h) ? SW_HIDE : SW_SHOWNA) != 0;
+    case K_TEXT: return SetWindowTextW(h, depth & 1 ? L"x" : L"yy");
     }
     return 0;
 }
-int main(void) { HANDLE t = CreateThread(NULL, sizeof(void *) == 8 ? 0x40000000 : 0x20000000, go, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL); WaitForSingleObject(t, 50000); printf("end\n"); return 0; }
+static void tell(HWND h)
+{
+    RECT r; GetWindowRect(h, &r);
+    snprintf(state, sizeof state, "width=%ld enabled=%d style1=%ld visible=%d text=%d focus=%d", r.right - r.left, IsWindowEnabled(h), GetWindowLongW(h, GWL_STYLE) & 1, IsWindowVisible(h), GetWindowTextLengthW(h), GetFocus() == h); noting = 0;
+}
+static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    LRESULT r = 0; int was; long got;
+    if (kind < 0) return DefWindowProcW(h, m, wp, lp);
+    if (topped) return DefWindowProcW(h, m, wp, lp);
+    note(m); frames++; if (frames > frames_most) frames_most = frames;
+    if (kind == K_MIXED && m == WM_USER + 1) r = EnableWindow(h, depth & 1);
+    else if (m == waits() && depth < MOST && !topped) {
+        if (kind == K_CHANGING) DefWindowProcW(h, m, wp, lp);
+        depth++; deepest = depth; was = depth; SetLastError(0xdead); seen[0] = 0; noting = 1; got = act(h);
+        if (deepest == was && !topped) { topped = 1; top_err = GetLastError(); top_ret = got; tell(h); }
+        depth--;
+    } else r = DefWindowProcW(h, m, wp, lp);
+    frames--; return r;
+}
+/* 钩子、枚举显示器的回调里再来一次：和窗口过程记在同一本账上 */
+static void again(HWND h)
+{
+    int was; long got;
+    depth++; deepest = depth; was = depth; frames++; if (frames > frames_most) frames_most = frames;
+    SetLastError(0xdead); got = act(h); if (deepest == was && !topped) { topped = 1; top_err = GetLastError(); top_ret = got; tell(w); }
+    depth--; frames--;
+}
+static LRESULT CALLBACK hook(int c, WPARAM a, LPARAM b)
+{
+    if (c >= 0 && (kind == K_IN_HOOK || (kind == K_BOTH && !(depth & 1))) && ((CWPSTRUCT *)b)->message == WM_ENABLE && depth < MOST && !topped) again(w);
+    return CallNextHookEx(NULL, c, a, b);
+}
+static BOOL CALLBACK monitor(HMONITOR m, HDC dc, LPRECT rect, LPARAM lp)
+{
+    (void)m; (void)dc; (void)rect; (void)lp; if (depth < MOST && !topped) again(w); return TRUE;
+}
+int main(void)
+{
+    WNDCLASSW c; int k; HHOOK hk; MSG m; memset(&c, 0, sizeof c); c.lpfnWndProc = proc; c.hInstance = GetModuleHandleW(NULL); c.lpszClassName = L"nesting"; RegisterClassW(&c);
+    for (k = 0; k < ENDED_KINDS; k++) {
+        top = CreateWindowExW(0, L"nesting", L"", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 10, 10, 400, 300, NULL, NULL, GetModuleHandleW(NULL), NULL);
+        w = CreateWindowExW(0, L"nesting", L"", WS_CHILD | WS_VISIBLE, 0, 0, 200, 100, top, NULL, GetModuleHandleW(NULL), NULL);
+        other = CreateWindowExW(0, L"nesting", L"", WS_CHILD | WS_VISIBLE, 0, 0, 200, 100, top, NULL, GetModuleHandleW(NULL), NULL);
+        SetFocus(other); while (PeekMessageW(&m, 0, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+        depth = deepest = frames = frames_most = topped = noting = 0; seen[0] = state[0] = 0; top_ret = -1; top_err = 0; hk = k == K_HOOKED || k == K_IN_HOOK || k == K_BOTH ? SetWindowsHookExW(WH_CALLWNDPROC, hook, NULL, GetCurrentThreadId()) : NULL;
+        kind = k; act(w); kind = -1; if (hk) UnhookWindowsHookEx(hk);
+        printf("Nesting/%s\tdeepest=%d frames=%d seen=[%s] ret=%ld err=%lx %s\n", names[k], deepest, frames_most, seen, top_ret, top_err, state); fflush(stdout); DestroyWindow(top);
+    }
+    printf("Nesting/END\tok\n"); return 0;
+}

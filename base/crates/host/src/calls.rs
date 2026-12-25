@@ -3998,6 +3998,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let from_narrow =
             if packed.is_empty() { self.narrow_packed(message, wparam, lparam, ansi_message) } else { Vec::new() };
         let packed = if from_narrow.is_empty() { packed } else { &from_narrow };
+        // 回调套到顶了：钩子、窗口过程都不叫，当它答了 0，带的数据没动（真 Windows 的 `Nesting/size`、`hooked`）
+        if crate::callback::full() {
+            return Some((0, packed.to_vec()));
+        }
         // 钩子（[`hook`]）：发给窗口过程的前后
         self.before_procedure(hwnd, message, wparam, lparam, packed);
         let mut block = send_params(procedure, hwnd, message, wparam, lparam, ansi_message, ansi).to_vec();
@@ -5730,11 +5734,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     return 0;
                 }
                 let Some(pos) = WindowPos::from_bytes(&bytes) else { return 0 };
-                // 先 WM_MOVE 再 WM_SIZE（真 Windows 2022、2025 的 `Window/full_back_placement`：挪了又改了大小的两条都有）
-                let alive = pos.flags & SWP_NOCLIENTMOVE != 0 || self.send_move(full);
+                // 先 WM_MOVE 再 WM_SIZE（真 Windows 2022、2025 的 `Window/full_back_placement`：挪了又改了大小的两条都有）；
+                // 这两条不算进回调最多套几层里（`Nesting/size`、`moved`）
+                let alive = pos.flags & SWP_NOCLIENTMOVE != 0 || crate::callback::uncounted(|| self.send_move(full));
                 // 换了样子的（最大化、最小化、还原）客户区一样大也发 WM_SIZE（`Window/zm_limit_track_max` 的 8825）
                 if alive && (pos.flags & SWP_NOCLIENTSIZE == 0 || pos.flags & SWP_STATECHANGED != 0) {
-                    self.send_size(full);
+                    crate::callback::uncounted(|| self.send_size(full));
                 }
                 0
             }

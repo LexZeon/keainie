@@ -283,6 +283,8 @@ struct Opened {
     /// keainie_base_run_thread 记下的栈指针
     point: u64,
     outer: *mut Opened,
+    /// 连它自己一共开着几个（不算的不加，[`crate::callback::uncounted`]）
+    depth: u32,
     /// 开它的 `Thread`（生命期抹掉了）
     thread: *const c_void,
     frame: u64,
@@ -305,6 +307,12 @@ pub(crate) fn call_back(id: u32, arguments: &[u8]) -> Result<(u32, Vec<u8>), Sta
 pub(crate) fn in_callback() -> bool {
     // 安全：同 call_back
     CALL.get().is_some_and(|(thread, _)| unsafe { !(*thread.cast::<Thread>()).callback.get().is_null() })
+}
+
+/// 这条线程开着几个回调（[`crate::callback::full`]）
+pub(crate) fn callbacks_open() -> u32 {
+    // 安全：同 call_back
+    CALL.get().map_or(0, |(thread, _)| unsafe { &*thread.cast::<Thread>() }.callbacks_open())
 }
 
 /// 见 [`crate::callback::ending`]
@@ -1138,6 +1146,10 @@ impl<'p> Thread<'p> {
         if self.exiting.get().is_some() {
             return Err(Status::THREAD_IS_TERMINATING);
         }
+        // 套到顶了：不再开（`Nesting/*`）
+        if crate::callback::full() {
+            return Err(Status::STACK_OVERFLOW);
+        }
         let length = u32::try_from(arguments.len()).map_err(|_| Status::INVALID_PARAMETER)?;
         // 安全：at 是这次系统调用的参数，前面两格是入口压的返回地址，在程序的栈上
         let rip = unsafe { ((at - 0x10) as *const u64).read() } - SYSTEM_CALL_RIP_BACK;
@@ -1153,7 +1165,10 @@ impl<'p> Thread<'p> {
             std::ptr::copy_nonoverlapping(head.as_ptr(), frame as *mut u8, CALLBACK_HEAD);
             std::ptr::copy_nonoverlapping(arguments.as_ptr(), (frame as *mut u8).add(CALLBACK_HEAD), arguments.len());
         }
-        self.run_in_windows(frame, dispatcher)
+        let counted = crate::callback::count_from_here();
+        let back = self.run_in_windows(frame, dispatcher, counted);
+        crate::callback::counted_again(counted);
+        back
     }
 
     /// 参数从 `at` 起的这次系统调用回去时先绕到 keainie_base_queued：换掉入口压的返回地址，原来的放在留给被调的函数存第一个参数的
@@ -1275,9 +1290,15 @@ impl<'p> Thread<'p> {
         }
     }
 
+    /// 这条线程开着几个算数的回调
+    fn callbacks_open(&self) -> u32 {
+        // 安全：不是空的就是开着的那一层，在 Mac 的栈上等着，只有这条线程碰它
+        unsafe { self.callback.get().as_ref() }.map_or(0, |opened| opened.depth)
+    }
+
     /// 在程序那一侧从 `dispatcher` 开始执行，栈顶是 `frame`，等 [`Thread::close_callback`] 跳回来。答带回来的；
     /// 没带结果回来的是线程在里面结束了
-    fn run_in_windows(&self, frame: u64, dispatcher: u64) -> Result<(u32, Vec<u8>), Status> {
+    fn run_in_windows(&self, frame: u64, dispatcher: u64, counted: bool) -> Result<(u32, Vec<u8>), Status> {
         extern "C" fn open(opened: *mut c_void) {
             // 安全：下面传进来的就是它，在 keainie_base_run_thread 回来以前一直在
             let opened = unsafe { &*opened.cast::<Opened>() };
@@ -1301,6 +1322,7 @@ impl<'p> Thread<'p> {
         let mut opened = Opened {
             point: 0,
             outer: self.callback.get(),
+            depth: self.callbacks_open() + u32::from(counted),
             thread: (self as *const Thread).cast(),
             frame,
             dispatcher,

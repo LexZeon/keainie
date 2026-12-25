@@ -180,3 +180,5 @@ dcmem.c	dcmem/windows-2025.tsv	58	-lgdi32 -luser32
 dcmem.c	small32/dcmem.windows-2025.txt	58	-m32 -lgdi32 -luser32
 chromium/req.c	chromium/req.windows-2025.txt	29	-
 chromium/req.c	small32/req.windows-2025.txt	29	-m32
+nesting.c	nesting/windows-2025.tsv	20	-luser32
+nesting.c	nesting32/windows-2025.tsv	20	-m32 -luser32

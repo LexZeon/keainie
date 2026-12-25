@@ -27,6 +27,11 @@ mod zorder;
 pub use edges::hit_edges;
 pub use zorder::{shift, Move, Order, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST};
 
+/// 一条线程上最多同时开着几个用户态回调。微软没写进文档，真 Windows 2025 的 64 位、32 位都是 31（`Nesting/*`，
+/// tools/nt-answers/nesting.c）：系统发的窗口消息、钩子、枚举显示器记在同一本账上；程序自己 SendMessage、DispatchMessage
+/// 直接调窗口过程，不算、也没有顶；DefWindowProc 收到 WM_WINDOWPOSCHANGED 发的 WM_SIZE、WM_MOVE 也不算（`Nesting/size`、`moved`）。到顶以后那条消息不再送到窗口过程，当它答了 0；事情照做，调用照样答成功，错误码不动
+pub const CALLBACKS_MOST: u32 = 31;
+
 pub const WS_VISIBLE: u32 = 0x1000_0000;
 pub const WS_CHILD: u32 = 0x4000_0000;
 /// 文档「Window Styles」：竖的、横的滚动条

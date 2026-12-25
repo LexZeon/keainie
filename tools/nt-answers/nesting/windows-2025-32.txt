@@ -1,8 +1,0 @@
-kind 1 deepest 31 ret 1 err dead stack 43916 each 1416
-kind 2 deepest 200000 ret 0 err dead stack 104000020 each 520
-kind 3 deepest 31 ret 1 err dead stack 45356 each 1463
-kind 4 deepest 31 ret 1 err dead stack 43916 each 1416
-kind 5 deepest 200000 ret 0 err dead stack 104000012 each 520
-kind 6 deepest 31 ret 1342177281 err dead stack 19612 each 632
-kind 7 deepest 31 ret 1 err dead stack 17628 each 568
-end

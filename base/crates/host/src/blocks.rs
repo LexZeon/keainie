@@ -143,9 +143,10 @@ where
     }
 }
 
-/// 32 位程序的线程，64 位那边的代码（wow64.dll 这些）用的栈预留多大：256 KB（文档「WOW64 Implementation Details」没写数；
-/// Wine 也用这么大）
-const WIDE_STACK: u64 = 0x4_0000;
+/// 32 位程序的线程，64 位那边的代码（wow64.dll 这些）用的栈预留多大：1 MB（文档「WOW64 Implementation Details」没写数）。
+/// 系统调用进来的那几层在这条栈上接着用（真 Windows 另有内核的栈），一层回调连着 wow64.dll 记的寄存器要四千多字节；
+/// 回调最多套 31 层，每层 DefWindowProc 还能再发一条不算的（`Nesting/size`），256 KB 装不下。只占地址，用到哪提交到哪
+const WIDE_STACK: u64 = 0x10_0000;
 
 /// 主线程的 TEB 离 PEB 多远：32 位程序的中间隔着一页，放 32 位的那一份 PEB（[`base_nt::wow::PEB_AFTER`]）
 fn peb_room() -> usize {

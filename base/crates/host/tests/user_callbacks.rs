@@ -8,11 +8,11 @@
 //! 号不是 0 的先再开一层回调（套着）。另一段「分派」在最里层结束这条线程（NtTerminateThread），看开回调的各层怎么收尾。
 #![cfg(target_arch = "x86_64")]
 
-use base_host::callback::{callback_return, user_callback};
+use base_host::callback::{callback_return, uncounted, user_callback};
 use base_host::calls::{end_this_thread, Arguments};
 use base_host::{Process, Thread};
 use base_nt::numbers;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 const START: u32 = 0x50;
@@ -22,6 +22,8 @@ const NOT_IMPLEMENTED: u32 = 0xC000_0002;
 const NO_CALLBACK_ACTIVE: u32 = 0xC000_0258;
 /// [MS-ERREF] 的 NTSTATUS 表 STATUS_THREAD_IS_TERMINATING
 const THREAD_IS_TERMINATING: u32 = 0xC000_004B;
+/// 同上 STATUS_STACK_OVERFLOW：再开一个开不了
+const STACK_OVERFLOW: u32 = 0xC000_00FD;
 const LENGTH: u64 = 8 << 32;
 
 /// 三个入口（开回调、带结果回去、结束这条线程）的地址，分派代码从这里读
@@ -127,6 +129,8 @@ extern "C" {
 
 /// 开回调的那一层在 Mac 这一侧拿着的东西放掉了几次（ADR 0229 后来：回调里结束线程时各层照常回来）
 static RELEASED: AtomicUsize = AtomicUsize::new(0);
+/// 双号的回调不算进最多 31 个里
+static EVEN_ARE_FREE: AtomicBool = AtomicBool::new(false);
 /// 结束线程时说的退出码
 static EXIT_CODES: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
@@ -166,7 +170,9 @@ fn answer(number: u32, a: Arguments) -> u32 {
             let id = a.get(0) as u32;
             // 跨着回调拿着的东西：回调以后放掉
             let _held = Held;
-            match user_callback(id, &a.get(1).to_le_bytes()) {
+            let open = || user_callback(id, &a.get(1).to_le_bytes());
+            let free = EVEN_ARE_FREE.load(Ordering::SeqCst) && id.is_multiple_of(2);
+            match if free { uncounted(open) } else { open() } {
                 Ok((status, data)) => {
                     LOG.lock().unwrap_or_else(PoisonError::into_inner).push((id, status, data));
                     status
@@ -288,6 +294,50 @@ fn callbacks_nest() {
             (2, 0x102, (v2 + 0x101 + 2).to_le_bytes().to_vec()),
         ]
     );
+}
+
+/// 一条线程最多同时开着 31 个（真 Windows 2025 的 `Nesting/*`，tools/nt-answers/nesting.c）：第 32 个开不了，
+/// 开着的 31 个照常带结果回来，回来以后又能开满
+#[test]
+fn callbacks_nest_at_most_thirty_one_deep() {
+    let _serial = one_at_a_time();
+    take_log();
+    let (process, [start, ..]) = ready();
+    let thread = Thread::new(&process).unwrap();
+    for _ in 0..2 {
+        assert_eq!(call(&thread, start, 30, 5), 0x11e);
+        let log = take_log();
+        assert_eq!(log.len(), 31);
+        assert!(log.iter().all(|(id, status, _)| *status == 0x100 + id), "31 个都开得了：{log:x?}");
+    }
+    // 要 32 个：最里面那个（0 号）没开成，外面 31 个都回来了
+    assert_eq!(call(&thread, start, 31, 5), 0x11f);
+    let log = take_log();
+    assert_eq!(log.len(), 32);
+    assert_eq!((log[0].0, log[0].1), (0, STACK_OVERFLOW));
+    assert!(log[1..].iter().all(|(id, status, _)| *status == 0x100 + id), "{log:x?}");
+}
+
+/// 不算的（DefWindowProc 收到 WM_WINDOWPOSCHANGED 发的 WM_SIZE、WM_MOVE，`Nesting/size`、`moved`：31 层里有 62 个窗口过程）：
+/// 到顶了照样开得了，在它里面再开的照样算
+#[test]
+fn some_callbacks_do_not_count() {
+    let _serial = one_at_a_time();
+    take_log();
+    let (process, [start, ..]) = ready();
+    let thread = Thread::new(&process).unwrap();
+    EVEN_ARE_FREE.store(true, Ordering::SeqCst);
+    // 61 到 0 号：单号 31 个，双号 31 个，都开得了，最里面的 0 号是到顶以后开的
+    assert_eq!(call(&thread, start, 61, 5), 0x100 + 61);
+    let log = take_log();
+    assert_eq!(log.len(), 62);
+    assert!(log.iter().all(|(id, status, _)| *status == 0x100 + id), "{log:x?}");
+    // 63 到 0 号：单号 32 个，1 号开不了
+    assert_eq!(call(&thread, start, 63, 5), 0x100 + 63);
+    let log = take_log();
+    EVEN_ARE_FREE.store(false, Ordering::SeqCst);
+    assert_eq!((log[0].0, log[0].1, log.len()), (1, STACK_OVERFLOW, 63));
+    assert!(log[1..].iter().all(|(id, status, _)| *status == 0x100 + id), "{log:x?}");
 }
 
 /// 一遍遍开：栈没有越用越多，之后的系统调用照常
