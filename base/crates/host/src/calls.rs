@@ -1482,7 +1482,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             #[cfg(feature = "trace")]
             let name = &entry.name;
             #[cfg(feature = "trace")]
-            trace(format_args!("进 {name} {:x?}", (0..8).map(|i| arguments.get(i)).collect::<Vec<_>>()));
+            trace(format_args!(
+                "进 {name} {:x?}{}",
+                (0..8).map(|i| arguments.get(i)).collect::<Vec<_>>(),
+                self.traced_name(name, &arguments)
+            ));
             #[cfg(feature = "count")]
             let started = crate::count::enter();
             let mut status = match entry.handler {
@@ -1500,6 +1504,36 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             trace(format_args!("出 {name} {:#x}", status.0));
             status.0
         }
+    }
+
+    /// 追踪时带上名字：开的哪个文件、哪把键、哪个事件，查的哪个值。第三个参数是 OBJECT_ATTRIBUTES 的那些调用都这样排
+    #[cfg(feature = "trace")]
+    fn traced_name(&self, call: &str, a: &Arguments) -> String {
+        const NAMED: [&str; 11] = [
+            "File",
+            "Key",
+            "KeyEx",
+            "Event",
+            "Section",
+            "Mutant",
+            "Semaphore",
+            "Timer",
+            "NamedPipeFile",
+            "Directory",
+            "Job",
+        ];
+        let kind = call.strip_prefix("NtCreate").or_else(|| call.strip_prefix("NtOpen"));
+        let text = if kind.is_some_and(|kind| NAMED.contains(&kind)) {
+            Name::read(&self.memory, a.get(2)).ok().and_then(|name| name.text)
+        } else if matches!(call, "NtQueryValueKey" | "NtSetValueKey") {
+            // UNICODE_STRING：长度两个字节，指针在 8
+            let at = a.get(1);
+            let head = self.memory.read_i64(at).zip(self.memory.read_i64(at + 8));
+            head.and_then(|(size, text)| self.read_utf16(text as u64, size as u64 & 0xffff))
+        } else {
+            None
+        };
+        text.map(|text| format!(" 「{}」", String::from_utf16_lossy(&text))).unwrap_or_default()
     }
 
     /// 编号表里没有的，每个编号说一次

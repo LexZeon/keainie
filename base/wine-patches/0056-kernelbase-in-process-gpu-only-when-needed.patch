@@ -1,0 +1,66 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase: Add --in-process-gpu only when Direct3D needs it.
+
+Keainie's Wine starts Chromium browsers with --in-process-gpu
+(patches/wine/0003), because its Mac driver cannot draw into the window
+of another process. The base can: what another process paints through
+GDI gets to the window's owner.
+
+With the switch and no working Direct3D the browser process keeps
+trying to start its GPU thread and never shows a page. Without the
+switch the GPU process exits and Chromium goes on in software.
+
+The switch is still needed with DXMT, which presents to a Metal view of
+the window and doesn't get one for another process's window. So add it
+only when winemetal.dll is in the system directory. The registry value
+HKCU\Software\Keainie\InProcessGpu goes first, as before.
+
+Goes on top of patches/wine/0003. Not applied by scripts/build-wine.sh
+yet, like the other patches here.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/kernelbase/process.c
++++ b/dlls/kernelbase/process.c
+@@ -533,11 +533,30 @@
+ }
+ 
+ /***********************************************************************
++ *           keainie_draws_own_windows_only
++ *
++ * Whether the Direct3D of this runtime can only present to windows of the process that uses it.
++ * That's DXMT: it asks for a Metal view of the window, and there is none for another process's window.
++ * What is painted through GDI gets to any window on the base.
++ */
++static BOOL keainie_draws_own_windows_only(void)
++{
++    WCHAR path[MAX_PATH + 16];
++    UINT len = GetSystemDirectoryW( path, MAX_PATH );
++
++    if (!len || len > MAX_PATH) return FALSE;
++    wcscpy( path + len, L"\\winemetal.dll" );
++    return GetFileAttributesW( path ) != INVALID_FILE_ATTRIBUTES;
++}
++
++/***********************************************************************
+  *           keainie_in_process_gpu
+  *
+  * Keainie: Chromium browser processes get --in-process-gpu, so that the GPU
+- * and display compositor draw into the browser's own windows. The Mac driver
+- * cannot draw into another process's window. Programs are recognized by the
++ * and display compositor draw into the browser's own windows, when Direct3D
++ * cannot draw into another process's window (keainie_draws_own_windows_only).
++ * Without it a GPU process that finds no Direct3D exits and Chromium paints
++ * in software; in the browser process it keeps trying. Programs are recognized by the
+  * files next to them (keainie_is_chromium); HKCU\Software\Keainie\InProcessGpu
+  * overrides that per program (value name: file name of the program, REG_DWORD
+  * 1 to add the switch, 0 to never add it). The switch goes right after the
+@@ -562,7 +581,7 @@
+     {
+         if (!value) return NULL;
+     }
+-    else if (!keainie_is_chromium( app_name, base )) return NULL;
++    else if (!keainie_draws_own_windows_only() || !keainie_is_chromium( app_name, base )) return NULL;
+ 
+     /* end of the program name (argv[0]): a quoted name ends at the next quote, otherwise at white space */
+     end = cmdline;

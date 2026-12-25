@@ -1,0 +1,80 @@
+Service/not_a_service	1063
+Service/handler_outside	0 1063
+Service/database	0 123
+Service/failed_database	0 1065
+Service/manager	1
+Service/narrow_create	0 5
+Service/open_none	0 1060
+Service/open_bad_name	0 123
+Service/create_bad_name	0 123
+Service/create_bad_start	0 87
+Service/create	1 0
+Service/create_again	0 1073
+Service/same_shown	1 0
+Service/config	type=10 start=3 error=1 path=1,<me>" serve group=[] tag=0 depends=0 user=LocalSystem shown=Keainie Probe
+Service/registry	0 Type=10 Start=3 ErrorControl=1 ImagePath=2:quoted DisplayName=1:Keainie Probe ObjectName=1:LocalSystem Description=- DependOnService=- WOW64=- DeleteFlag=-
+Service/registry_32	0 Type=10 Start=3 ErrorControl=1 ImagePath=2:quoted DisplayName=1:Keainie Probe ObjectName=1:LocalSystem Description=- DependOnService=- WOW64=- DeleteFlag=-
+Service/never_started	1 type=10 state=1 accepts=0 exit=1077,0 check=0 hint=0 pid=0 flags=0
+Service/stop_never_started	0 1062 state=1 accepts=0
+Service/describe	0
+Service/description_size	0 122 1
+Service/description	1 About it
+Service/failure_set	0
+Service/failure	1 reset=600 n=1 type=1 delay=1000
+Service/shown_name	1 Keainie Probe
+Service/key_name	1 KeainieProbe
+Service/security	1 0
+Service/start	0
+Service/running	4
+Service/status_running	1 type=10 state=4 accepts=3 exit=0,0 check=0 hint=0 pid=1 flags=0
+Service/start_again	1056
+Service/listed_active	2
+Service/interrogate	1 0 state=4 accepts=3
+Service/own_code	1 0 state=4 accepts=3
+Service/own_code_unknown	1 0 state=4 accepts=3
+Service/code_out_of_range	0 87 state=0 accepts=0
+Service/shutdown_by_hand	0 87 state=0 accepts=0
+Service/param_change_not_taken	0 1052 state=4 accepts=3
+Service/pause	1 0 state=7 accepts=3
+Service/status_paused	1 type=10 state=7 accepts=3 exit=0,0 check=0 hint=0 pid=1 flags=0
+Service/continue	1 0 state=4 accepts=3
+Service/continued	4
+Service/stop	1 0 state=3 accepts=0
+Service/stop_while_stopping	0 1061 state=3 accepts=0
+Service/stopped	1
+Service/status_stopped	1 type=10 state=1 accepts=0 exit=1066,77 check=0 hint=0 pid=0 flags=0
+Service/stop_stopped	0 1062 state=1 accepts=0
+Service/seen_00	main 3
+Service/seen_01	arg KeainieProbe
+Service/seen_02	arg one
+Service/seen_03	arg two words
+Service/seen_04	folder c:\windows\system32
+Service/info_seen_05	session 0
+Service/info_seen_06	user SYSTEM
+Service/info_seen_07	station 1
+Service/seen_08	control 4 type 0 context 1
+Service/seen_09	control 200 type 0 context 1
+Service/seen_10	control 201 type 0 context 1
+Service/seen_11	control 2 type 0 context 1
+Service/seen_12	control 3 type 0 context 1
+Service/seen_13	control 1 type 0 context 1
+Service/seen_14	stopped
+Service/seen_15	dispatcher 1
+Service/change	0
+Service/config_changed	type=10 start=4 error=1 path=1,<me>" serve group=[] tag=0 depends=0 user=LocalSystem shown=Renamed
+Service/start_disabled	1058
+Service/start_no_file	2
+Service/status_no_file	1 type=10 state=1 accepts=0 exit=0,0 check=0 hint=2000 pid=0 flags=0
+Service/start_not_a_service	1053
+Service/info_start_not_a_service	15 ms
+Service/delete	0
+Service/delete_again	1072
+Service/registry_deleted	0 Type=10 Start=4 ErrorControl=1 ImagePath=2:quoted DisplayName=1:Renamed ObjectName=1:LocalSystem Description=1:About it DependOnService=- WOW64=- DeleteFlag=1
+Service/open_deleted	1 0
+Service/create_deleted	0 1072
+Service/start_deleted	1058
+Service/query_other_handle	0
+Service/open_gone	0 1060
+Service/registry_gone	2
+Service/close	1
+Service/query_nothing	0 6

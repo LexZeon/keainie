@@ -413,3 +413,7 @@ refused.c	refused/windows-2025.txt	23	-lws2_32
 refused.c	refused/windows-2025.txt	23	-m32 -lws2_32
 httpd.c	httpd/windows-2025.txt	410	-lhttpapi -lws2_32
 httpd.c	httpd/small32.windows-2025.txt	410	-m32 -lhttpapi -lws2_32
+service.c	service/windows-2025.tsv	69	-ladvapi32 -luser32
+service.c	service32/windows-2025.tsv	69	-m32 -ladvapi32 -luser32
+service_many.c	service/many.windows-2025.tsv	5	-ladvapi32
+service_many.c	service32/many.windows-2025.tsv	5	-m32 -ladvapi32

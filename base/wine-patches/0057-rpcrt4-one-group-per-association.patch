@@ -1,0 +1,131 @@
+From: Keainie contributors
+Subject: [PATCH] rpcrt4: Let simultaneous first connections share an association group.
+
+A context handle can be used on every connection of its association
+group (DCE 1.1: RPC, C706, assoc_group_id of the bind PDU). A client
+opens the first connection with group 0, the server makes a group and
+tells its number, and the later connections have to name it.
+
+The number was only stored when a connection went back to the pool. Two
+threads that connect at the same time both bind with 0 and get a group
+each; then a handle that came over one connection is sent over the
+other one, the server doesn't know it, and the call fails with
+ERROR_INVALID_HANDLE. A program that opens the service manager from two
+threads when it starts sees that in OpenServiceW, StartServiceW or
+CloseServiceHandle.
+
+The thread that makes the group now holds a lock during its bind, and
+the others wait for the number. Connections are counted from the moment
+they belong to the association, so that a failed one is no longer
+subtracted without having been added.
+
+tools/nt-answers/service_many.c does this with eight threads in each of
+five processes: on Windows Server 2025 all forty calls work, here about
+half of them failed.
+
+Not applied by scripts/build-wine.sh yet, like the other patches here.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/rpcrt4/rpc_assoc.c
++++ b/dlls/rpcrt4/rpc_assoc.c
+@@ -74,6 +74,8 @@
+     list_init(&assoc->context_handle_list);
+     InitializeCriticalSectionEx(&assoc->cs, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
+     assoc->cs.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": RpcAssoc.cs");
++    InitializeCriticalSectionEx(&assoc->group_cs, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
++    assoc->group_cs.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": RpcAssoc.group_cs");
+     assoc->Protseq = strdup(Protseq);
+     assoc->NetworkAddr = strdup(NetworkAddr);
+     assoc->Endpoint = strdup(Endpoint);
+@@ -217,6 +219,8 @@
+ 
+         assoc->cs.DebugInfo->Spare[0] = 0;
+         DeleteCriticalSection(&assoc->cs);
++        assoc->group_cs.DebugInfo->Spare[0] = 0;
++        DeleteCriticalSection(&assoc->group_cs);
+ 
+         free(assoc);
+     }
+@@ -395,6 +399,7 @@
+ {
+     RpcConnection *NewConnection;
+     RPC_STATUS status;
++    BOOL makes_group;
+ 
+     *Connection = RpcAssoc_GetIdleConnection(assoc, InterfaceId, TransferSyntax, AuthInfo, QOS);
+     if (*Connection) {
+@@ -412,6 +417,10 @@
+         return status;
+ 
+     NewConnection->assoc = assoc;
++    EnterCriticalSection(&assoc->cs);
++    assoc->connection_cnt++;
++    LeaveCriticalSection(&assoc->cs);
++
+     status = RPCRT4_OpenClientConnection(NewConnection);
+     if (status != RPC_S_OK)
+     {
+@@ -419,15 +428,28 @@
+         return status;
+     }
+ 
++    /* The first bind makes the association group, the following ones have to name it: a context handle
++     * can be used on any connection of its group, but not on another one. Threads that connect at the
++     * same time wait for the first one, or each of them would get a group of its own. */
++    EnterCriticalSection(&assoc->group_cs);
++    makes_group = !assoc->assoc_group_id;
++    if (!makes_group) LeaveCriticalSection(&assoc->group_cs);
++
+     status = RpcAssoc_BindConnection(assoc, NewConnection, InterfaceId, TransferSyntax);
++    if (status == RPC_S_OK)
++    {
++        EnterCriticalSection(&assoc->cs);
++        if (!assoc->assoc_group_id) assoc->assoc_group_id = NewConnection->assoc_group_id;
++        LeaveCriticalSection(&assoc->cs);
++    }
++    if (makes_group) LeaveCriticalSection(&assoc->group_cs);
++
+     if (status != RPC_S_OK)
+     {
+         RPCRT4_ReleaseConnection(NewConnection);
+         return status;
+     }
+ 
+-    InterlockedIncrement(&assoc->connection_cnt);
+-
+     TRACE("return new connection %p for association %p\n", *Connection, assoc);
+     *Connection = NewConnection;
+     if (from_cache) *from_cache = FALSE;
+@@ -446,11 +468,13 @@
+ 
+ void RpcAssoc_ConnectionReleased(RpcAssoc *assoc)
+ {
+-    if (InterlockedDecrement(&assoc->connection_cnt))
+-        return;
+-
+-    TRACE("Last %p connection released\n", assoc);
+-    assoc->assoc_group_id = 0;
++    EnterCriticalSection(&assoc->cs);
++    if (!--assoc->connection_cnt)
++    {
++        TRACE("Last %p connection released\n", assoc);
++        assoc->assoc_group_id = 0;
++    }
++    LeaveCriticalSection(&assoc->cs);
+ }
+ 
+ RPC_STATUS RpcServerAssoc_AllocateContextHandle(RpcAssoc *assoc, void *CtxGuard,
+--- a/dlls/rpcrt4/rpc_assoc.h
++++ b/dlls/rpcrt4/rpc_assoc.h
+@@ -41,7 +41,10 @@
+     /* client-only */
+     /* connections available to be used (protected by cs) */
+     struct list free_connection_pool;
++    /* connections made and not released yet (protected by cs) */
+     LONG connection_cnt;
++    /* held while binding the connection that makes the association group */
++    CRITICAL_SECTION group_cs;
+ 
+     /* server-only */
+     struct list context_handle_list; /* protected by cs */
