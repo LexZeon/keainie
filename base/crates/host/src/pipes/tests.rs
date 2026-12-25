@@ -1033,11 +1033,16 @@ fn listening_while_the_other_process_exits() {
 fn the_waiting_end_learns_who_came() {
     let pair = listening_pipe("who", &duplex());
     let (there, theirs) = (hand_over(&pair), Pipes::default());
-    for id in 1..300 {
+    for id in 1..3000 {
         let call = Call::new();
         let line = entrusted(&theirs, end(&there), &call);
         sleep::tell(&line, Status::SUCCESS, id);
-        until(|| call.done.is_set());
+        // 一刻不停地看：收场和记下之间要是反了，只差几十纳秒
+        let start = Instant::now();
+        while !call.done.is_set() {
+            assert!(start.elapsed() < WITHIN);
+            std::hint::spin_loop();
+        }
         assert_eq!((end(&there).other(), theirs.other(end(&there))), (id, id));
     }
     let client = pair.open().unwrap();
@@ -1084,6 +1089,28 @@ fn a_request_on_the_move_can_still_be_ended() {
     assert_eq!(again.wait().0, Status::SUCCESS);
     assert_eq!(write(end(&client), b"one"), Status::SUCCESS);
     assert_eq!(read(end(&there), 9), (Status::SUCCESS, b"one".to_vec()));
+}
+
+/// 收了场的不再搬：关了以后引擎才轮到的，不建新的一对、不换 fd。去问那边的时候这一端断开了的，不再托出去等，
+/// 不然那边有人连上了、连着的却是断开以前的那一头
+#[test]
+fn an_ended_end_does_not_move() {
+    let (pair, theirs) = (listening_pipe("ended", &duplex()), Pipes::default());
+    let there = hand_over(&pair);
+    let end_ = end(&there).clone();
+    let (line, _theirs) = UnixStream::pair().unwrap();
+    let late = Far { number: 0, line, end: Weak::new(), board: Weak::new() };
+    drop(there);
+    theirs.board.listen_here(&end_, &late);
+    assert!(end_.instance().is_none() && lock(&theirs.board.entries).is_empty());
+
+    let there = hand_over(&pair);
+    assert_eq!(theirs.disconnect(end(&there)), Status::SUCCESS);
+    let (line, _theirs) = UnixStream::pair().unwrap();
+    let mut request = Call::new().request();
+    request.wait();
+    assert_eq!(theirs.board.entrust(end(&there), Who::Later(request), line), Err(Status::PIPE_DISCONNECTED));
+    assert_eq!(end(&there).cancel(None, None), 0);
 }
 
 /// 同上，不停在哪一刻，两边同时来：撤一定撤得到，断开、关一定收得了场，断开了的再等照样连得上

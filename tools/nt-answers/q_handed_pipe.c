@@ -60,6 +60,8 @@ static int listener(char **v)
         char text[64] = "", back[64], id[40], b[120]; DWORD got = 0, e, n; BOOL ok;
         if (i && !strcmp(v[2], "wait_slow")) Sleep(700);
         SetEvent(ready); e = connect_error(pipe); SetEvent(came); who(v[2], i, pipe);
+        /* 父进程不等这边等上就连，先连上了（535）也对 */
+        if (!strcmp(v[2], "wait_slow") && e == ERROR_PIPE_CONNECTED) e = 0;
         ok = ReadFile(pipe, text, sizeof text - 1, &got, NULL); n = ok ? 0 : GetLastError();
         snprintf(id, sizeof id, "%s_listen_%d", v[2], i); snprintf(b, sizeof b, "listen=%lu read=%lu %.*s", e, n, (int)got, text); line(id, b);
         snprintf(back, sizeof back, "back:%.*s", (int)got, text); WriteFile(pipe, back, (DWORD)strlen(back), &got, NULL);
