@@ -386,10 +386,10 @@ impl Desk {
             same &= first == new && second == new;
             whole &= first == second;
         }
-        let mut step = place[0].load(Ordering::Relaxed);
-        if same && step & 1 == 0 {
+        if same {
             return;
         }
+        let mut step = place[0].load(Ordering::Relaxed);
         let write = |to: &[AtomicU64], words: [u64; FACE]| {
             for (old, new) in to.iter().zip(words) {
                 if old.load(Ordering::Relaxed) != new {
