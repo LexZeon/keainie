@@ -20,7 +20,8 @@ use crate::wine::*;
 use base_nt::duplicate::Elsewhere;
 use base_nt::letter::{How, Letter, SMTO_BLOCK, SMTO_NOTIMEOUTIFNOTHUNG};
 use base_nt::remote::{
-    carries_pointers, is_private, keeps_text, length_message, message_shape, needs_place, refuses_notify,
+    carries_pointers, is_private, keeps_text, length_message, message_shape, needs_place, posted_wparam,
+    refuses_notify, sent_wparam,
 };
 use base_nt::remote::{Kind, Outcome, Parcel, LARGEST, LISTING_SHAPE, MESSAGE_ROOM, NAMED_SHAPE};
 use base_nt::window::DESKTOP;
@@ -249,6 +250,22 @@ pub(super) fn for_another<R>(f: impl FnOnce() -> R) -> (R, Option<u32>) {
     (done, FOR_ANOTHER.take().flatten())
 }
 
+/// 这个程序发的消息，wParam 送到时是什么（[`sent_wparam`]）；替别的进程发的，那边已经换过了
+pub(super) fn sent(message: u32, wparam: u64) -> u64 {
+    if is_for_another() {
+        return wparam;
+    }
+    sent_wparam(message, wparam, base_nt::wow::is_on())
+}
+
+/// 同 [`sent`]，投递给窗口的（[`posted_wparam`]）
+pub(super) fn posted(message: u32, wparam: u64) -> u64 {
+    if is_for_another() {
+        return wparam;
+    }
+    posted_wparam(message, wparam, base_nt::wow::is_on())
+}
+
 /// 这条线程正在替别的进程跑一个调用
 pub(super) fn is_for_another() -> bool {
     FOR_ANOTHER.get().is_some()
@@ -290,7 +307,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     return Some(Status(0));
                 }
                 let there = u64::from(self.message_abroad(process, message));
-                self.ask_abroad(process, name, POST_SHAPE, &[hwnd, there, a.get(2), a.get(3)])
+                self.ask_abroad(process, name, POST_SHAPE, &[hwnd, there, posted(message, a.get(2)), a.get(3)])
             }
             Way::Send => return Some(self.send_abroad(process, a)),
             Way::Shape => return Some(self.shape_abroad(process, name, a)),
@@ -303,25 +320,30 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (hwnd, message, lparam, how) = (a.get(0), a.get(1) as u32, a.get(3), a.get(5) as u32);
         let notify = how == MESSAGE_CALL_SEND_NOTIFY;
         let sync_only = notify && refuses_notify(message, lparam);
+        // SendMessageTimeout 的「成没成」写在这里面。程序那边没先清过，没发出去的也要写
+        let block = if how == MESSAGE_CALL_SEND_MESSAGE_TIMEOUT { a.get(4) } else { 0 };
+        let not_sent = || {
+            if block != 0 {
+                self.memory.write(block + 8, &0u64.to_le_bytes());
+            }
+            Status(0)
+        };
         if sync_only || is_private(message, lparam) {
             let refused = if sync_only { ERROR_MESSAGE_SYNC_ONLY } else { ERROR_ACCESS_DENIED };
             self.set_last_error(refused);
-            return Status(0);
+            return not_sent();
         }
         // 自己画的列表框、组合框给的是数据还是字，看那边窗口的样式
         let keeps_text = keeps_text(message, || {
             let values = [hwnd, i64::from(GWL_STYLE) as u64, CALL_HWND_PARAM_GET_WINDOW_LONG_W.into()];
             self.ask_abroad(process, HWND_PARAM, &[Kind::Value; 3], &values).map_or(0, |outcome| outcome.status.0)
         });
-        let block = if how == MESSAGE_CALL_SEND_MESSAGE_TIMEOUT { a.get(4) } else { 0 };
         if lparam == 0 && needs_place(message, keeps_text) {
-            if block != 0 {
-                self.memory.write(block + 8, &0u64.to_le_bytes());
-            }
-            return Status(0);
+            return not_sent();
         }
         let there = u64::from(self.message_abroad(process, message));
-        let sent = [hwnd, there, a.get(2), lparam, block, how.into(), a.get(6), keeps_text.into()];
+        let wparam = sent(message, a.get(2));
+        let sent = [hwnd, there, wparam, lparam, block, how.into(), a.get(6), keeps_text.into()];
         if let Some(length) = length_message(message).filter(|_| !notify) {
             return self.fetch_text_abroad(process, sent, length);
         }
@@ -512,12 +534,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 给别的进程的线程投递消息（文档「PostThreadMessageW」）：挨个问开着窗口的进程，有这条线程的就放进去。答放了没有
     pub(super) fn post_thread_abroad(&self, a: &Arguments) -> bool {
         let Some(elsewhere) = self.abroad() else { return false };
-        let posted = |process: u32| {
-            let there = u64::from(self.message_abroad(process, a.get(1) as u32));
-            let done = self.ask_abroad(process, POST_THREAD, POST_SHAPE, &[a.get(0), there, a.get(2), a.get(3)]);
+        let message = a.get(1) as u32;
+        let wparam = sent(message, a.get(2));
+        let try_there = |process: u32| {
+            let there = u64::from(self.message_abroad(process, message));
+            let done = self.ask_abroad(process, POST_THREAD, POST_SHAPE, &[a.get(0), there, wparam, a.get(3)]);
             done.is_ok_and(|done| done.status.0 != 0)
         };
-        elsewhere.with_windows().into_iter().any(posted)
+        elsewhere.with_windows().into_iter().any(try_there)
     }
 
     /// 问别的进程的线程（文档「GetGUIThreadInfo」：活动窗口不在这个进程里也问得到）：挨个问开着窗口的进程，有这条线程的就答。
@@ -600,8 +624,10 @@ mod tests {
         use Kind::*;
         const WM_SETTEXT: u64 = 0xC;
         const WM_GETTEXT: u64 = 0xD;
-        let send =
-            |message: u64, how: u32, narrow: u64| arrives(MESSAGE_CALL, &[9, message, 0, 0, 0, how.into(), narrow]);
+        let give = |message: u64, how: u32, narrow: u64, lparam: u64| {
+            arrives(MESSAGE_CALL, &[9, message, 0, lparam, 0, how.into(), narrow])
+        };
+        let send = |message: u64, how: u32, narrow: u64| give(message, how, narrow, 0);
         let sent = |wide, result| Some(vec![Value, Value, Value, wide, result, Value, Value, Value]);
         assert_eq!(send(WM_SETTEXT, MESSAGE_CALL_SEND_MESSAGE, 0), sent(Text, Value));
         assert_eq!(send(WM_SETTEXT, MESSAGE_CALL_SEND_MESSAGE, 1), sent(NarrowText, Value));
@@ -609,6 +635,11 @@ mod tests {
         // 不等答案的：没有指针的才行
         assert_eq!(send(0x8001, MESSAGE_CALL_SEND_NOTIFY, 0), sent(Value, Value));
         assert_eq!(send(WM_SETTEXT, MESSAGE_CALL_SEND_NOTIFY, 0), None);
+        // 带指针、这里还不会搬、照数交的（WM_GESTURENOTIFY）一样不收；空的收，等着的也收
+        const WM_GESTURENOTIFY: u64 = 0x11A;
+        assert_eq!(give(WM_GESTURENOTIFY, MESSAGE_CALL_SEND_NOTIFY, 0, 0x5000), None);
+        assert_eq!(give(WM_GESTURENOTIFY, MESSAGE_CALL_SEND_NOTIFY, 0, 0), sent(Value, Value));
+        assert_eq!(give(WM_GESTURENOTIFY, MESSAGE_CALL_SEND_MESSAGE, 0, 0x5000), sent(Value, Value));
         // 不许跨进程发的（WM_CREATE），这边不交
         assert_eq!(send(1, MESSAGE_CALL_SEND_MESSAGE, 0), None);
         assert_eq!(arrives(LIST, &[]).as_deref(), Some(LISTING_SHAPE));

@@ -582,7 +582,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 说了 SMTO_ERRORONEXIT 的才答 0、错误码 1400（`Window/thr_timeout_exit`、`thr_timeout_gone`）
     pub(super) fn send_message_timeout(&self, a: &Arguments) -> Status {
         let (hwnd, params, ansi) = (a.get(0), a.get(4), a.get(6) as u32 != 0);
-        let (message, wparam, lparam) = (a.get(1) as u32, a.get(2), a.get(3));
+        let (message, lparam) = (a.get(1) as u32, a.get(3));
+        // 自己线程的窗口也这样收到（wparams.c 的 `own_*`）
+        let wparam = super::abroad::sent(message, a.get(2));
         let asked = self.memory.read_i64(params).unwrap_or(0) as u64;
         let patience = Patience { flags: asked as u32, timeout: Duration::from_millis(asked >> 32) };
         let me = Self::thread_id();
@@ -626,7 +628,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         wide(result)
     }
 
-    /// 文档「SendNotifyMessageW」：这条线程的窗口和 SendMessage 一样当场做，别的线程的放进它的队列就走。答 TRUE
+    /// 文档「SendNotifyMessageW」：这条线程的窗口和 SendMessage 一样当场做，别的线程的放进它的队列就走。答 TRUE。
+    /// 带着指针的不收（[`base_nt::remote::notify_error`]）
     pub(super) fn send_notify(&self, a: &Arguments) -> Status {
         self.send_without_waiting(a, How::Notify)
     }
@@ -640,20 +643,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     fn send_without_waiting(&self, a: &Arguments, how: How) -> Status {
-        let (hwnd, message, wparam, lparam) = (a.get(0), a.get(1) as u32, a.get(2), a.get(3));
+        let (hwnd, message, lparam) = (a.get(0), a.get(1) as u32, a.get(3));
+        let wparam = super::abroad::sent(message, a.get(2));
         let ansi = a.get(6) as u32 != 0;
         let me = Self::thread_id();
         // 答案回来放进自己的队列（[`Calls::reply`]）：没有就建好
         self.with_own_queue(|_| ());
-        let refused = std::cell::Cell::new(false);
+        // 没发出去的错误码；0 是照真 Windows 不动它
+        let error = std::cell::Cell::new(ERROR_INVALID_WINDOW_HANDLE);
+        let everyone = hwnd == HWND_BROADCAST;
         let one = |full: u32| -> bool {
             let Some(owner) = self.windows.with(u64::from(full), |w| w.thread) else { return false };
-            if owner != me {
-                // 发的人不等，指着的内容留不住
-                if hwnd != HWND_BROADCAST && base_nt::remote::refuses_notify(message, lparam) {
-                    refused.set(true);
-                    return false;
-                }
+            // 发的人不等，指着的内容留不住
+            if let Some(code) = base_nt::remote::notify_error(message, lparam).filter(|_| !everyone) {
+                error.set(code);
+                return false;
+            }
+            // 群发的自己的窗口也排着，这条线程取消息时才做（`broadcast_notify_*` 的 then）
+            if owner != me || everyone {
                 return self.drop_off(owner, &Arc::new(self.letter(full, message, wparam, lparam, ansi, how, me)));
             }
             let result = self.call_procedure(full, message, wparam, lparam, &[], ansi).map_or(0, |(result, _)| result);
@@ -662,7 +669,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             true
         };
-        let done = if hwnd == HWND_BROADCAST {
+        // 发给所有顶层窗口的，SendNotifyMessage 带着指针也发（文档「WM_SETTINGCHANGE」），SendMessageCallback 不收
+        // （wparams.c 的 `broadcast_*`）
+        let done = if everyone && how != How::Notify && base_nt::remote::refuses_notify(message, lparam) {
+            error.set(super::abroad::ERROR_MESSAGE_SYNC_ONLY);
+            false
+        } else if everyone {
             self.to_everyone().into_iter().for_each(|window| {
                 one(window);
             });
@@ -670,13 +682,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         } else {
             self.windows.full(hwnd).is_some_and(one)
         };
-        if !done {
-            let refused = refused.get();
-            self.set_last_error(if refused {
-                super::abroad::ERROR_MESSAGE_SYNC_ONLY
-            } else {
-                ERROR_INVALID_WINDOW_HANDLE
-            });
+        if !done && error.get() != 0 {
+            self.set_last_error(error.get());
         }
         Status(done.into())
     }

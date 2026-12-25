@@ -227,6 +227,50 @@ fn refuses_empty_notify(message: u32) -> bool {
         | 0x2E1..=0x2E3 | 0x2E5 | 0x2FA)
 }
 
+/// 发的系统消息，窗口过程收到的 wParam（wparams.c，两种位数）。真 Windows 上经过内核的都这样，自己线程的窗口也是；只有 SendMessage 给
+/// 自己线程的窗口、当场就调的照原样。`narrow` 是 32 位的程序发的
+///
+/// - wParam 是一个字的只留低 16 位（[`is_word`]）；
+/// - CB_DIR、LB_DIR 去掉 DDL_POSTMSGS（文档「DlgDirListW」：列出来的要不要投递，这里是等着的）
+pub fn sent_wparam(message: u32, wparam: u64, narrow: bool) -> u64 {
+    match message {
+        CB_DIR | LB_DIR => wparam & !DDL_POSTMSGS,
+        _ if is_word(message, narrow) => wparam & 0xffff,
+        _ => wparam,
+    }
+}
+
+/// 同 [`sent_wparam`]，投递的（PostMessage、PostThreadMessage）：给窗口的 CB_DIR、LB_DIR 反过来加上 DDL_POSTMSGS
+pub fn posted_wparam(message: u32, wparam: u64, narrow: bool) -> u64 {
+    match message {
+        CB_DIR | LB_DIR => wparam | DDL_POSTMSGS,
+        _ => sent_wparam(message, wparam, narrow),
+    }
+}
+
+const CB_DIR: u32 = 0x145;
+const LB_DIR: u32 = 0x18D;
+const DDL_POSTMSGS: u64 = 0x2000;
+
+/// EM_SETPASSWORDCHAR、WM_CHAR；32 位的程序还有 WM_SETHOTKEY、WM_STYLECHANGING、WM_STYLECHANGED、WM_DEADCHAR、WM_SYSCHAR、
+/// WM_SYSDEADCHAR、CB_SETLOCALE、WM_IME_CHAR
+fn is_word(message: u32, narrow: bool) -> bool {
+    matches!(message, 0xCC | 0x102)
+        || narrow && matches!(message, 0x32 | 0x7C..=0x7D | 0x103 | 0x106..=0x107 | 0x159 | 0x286)
+}
+
+/// SendNotifyMessage、SendMessageCallback 不发的，答的错误码（0 是答 FALSE、错误码不动）；发的答 None。自己线程的窗口也这样
+/// （文档「SendNotifyMessageW」，wparams.c 的 `own_notify_*`）
+pub fn notify_error(message: u32, lparam: u64) -> Option<u32> {
+    const ERROR_MESSAGE_SYNC_ONLY: u32 = 1159;
+    if refuses_notify(message, lparam) {
+        return Some(ERROR_MESSAGE_SYNC_ONLY);
+    }
+    // CB_DIR、LB_DIR、LB_GETITEMRECT 和没有文档的 0x2CD，等着的不收空指针，不等的收
+    let taken = matches!(message, 0x145 | 0x18D | 0x198 | 0x2CD);
+    (lparam == 0 && needs_place(message, false) && !taken).then_some(0)
+}
+
 /// 哪些调用能交到别的进程去做、参数一个个是什么。读、写内存的不在这里（[`Parcel::copy`]）。
 ///
 /// 参数表照公开文档：「ZwSetInformationThread」「NtQueryInformationThread」「ZwAllocateVirtualMemory」「ZwFreeVirtualMemory」「ZwMapViewOfSection」「ZwUnmapViewOfSection」
@@ -929,6 +973,62 @@ mod tests {
         for (m, null) in [(0x01, 0), (0x4E, 0), (0x81, 1), (0x110, 0)] {
             assert!(is_private(m, 0x5000) && line(&format!("lost_{m:x}")).starts_with("0 e=5 timeout=0 e=5"));
             assert_eq!(is_private(m, 0), null == 0, "{m:#x}");
+        }
+    }
+
+    /// 换了的一条条照真 Windows（wparams.c，两种位数）。wParam 本来就是指针的（`info_`）、它自己照别处填的几条不归这里
+    #[test]
+    fn words_are_cut_like_windows() {
+        let answers = [
+            (include_str!("../../../../tools/nt-answers/wparams/windows-2025.tsv"), false),
+            (include_str!("../../../../tools/nt-answers/wparams32/windows-2025.tsv"), true),
+        ];
+        let filled = [0x01, 0x2B, 0x92, 0xCB, 0x192, 0x218];
+        for (answers, narrow) in answers {
+            for (sent, value) in [("fffffff0", -16i64 as u64), ("12345678", 0x1234_5678)] {
+                let value = if narrow { value & 0xffff_ffff } else { value };
+                for who in ["thread", "own", "process", "posted"] {
+                    let cut = if who == "posted" { posted_wparam } else { sent_wparam };
+                    // 投递时不收的（带指针的）没有答案
+                    let refused = |m: u32| who == "posted" && (carries_pointers(m) || m >= 0x3E0);
+                    for message in (0..0x400).filter(|&m| !filled.contains(&m) && !refused(m)) {
+                        let key = format!("Wparams/{who}_{sent}_{message:x}\t");
+                        let line = answers.lines().find_map(|line| line.strip_prefix(&key));
+                        let expected = match line {
+                            None => value,
+                            Some(got) => u64::from_str_radix(got, 16).unwrap(),
+                        };
+                        assert_eq!(cut(message, value, narrow), expected, "{key} narrow={narrow}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// 给自己线程的窗口发不等的，收不收、答哪个错误码（wparams.c 的 `own_notify_*`）。真 Windows 还有几十条没有文档的不收，这里照发；
+    /// 没有文档的错误码也有几条不是这两个，不管
+    #[test]
+    fn notify_to_an_own_window_refuses_what_windows_refuses() {
+        let answers = [
+            include_str!("../../../../tools/nt-answers/wparams/windows-2025.tsv"),
+            include_str!("../../../../tools/nt-answers/wparams32/windows-2025.tsv"),
+        ];
+        for answers in answers {
+            for (key, lparam) in [("pointer", 0x5000), ("null", 0)] {
+                let prefix = format!("Wparams/own_notify_{key}_");
+                let refused = answers.lines().filter_map(|line| line.strip_prefix(&prefix)?.split_once('\t'));
+                let refused = refused.map(|(m, error)| (u32::from_str_radix(m, 16).unwrap(), error.parse().unwrap()));
+                let theirs: std::collections::BTreeMap<u32, u32> = refused.collect();
+                assert!(theirs.len() > 100, "{key}：{}", theirs.len());
+                for message in (0..0x3E0).filter(|&m| m != 0x49) {
+                    let (ours, theirs) = (notify_error(message, lparam), theirs.get(&message));
+                    match theirs {
+                        Some(1159) => assert_eq!(ours, Some(1159), "{key} {message:#x}"),
+                        None => assert_eq!(ours, None, "{key} {message:#x}"),
+                        _ => {}
+                    }
+                }
+            }
         }
     }
 

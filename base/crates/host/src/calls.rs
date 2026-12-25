@@ -4244,7 +4244,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn post_message(&self, a: &Arguments) -> Status {
         const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
         let hwnd = a.get(0);
-        if self.post(hwnd, a.get(1) as u32, a.get(2), a.get(3)) {
+        let message = a.get(1) as u32;
+        if self.post(hwnd, message, abroad::posted(message, a.get(2)), a.get(3)) {
             Status(1)
         } else {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
@@ -4314,7 +4315,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let message = base_nt::queue::Message {
             hwnd: 0,
             message: a.get(1) as u32,
-            wparam: a.get(2),
+            wparam: abroad::sent(a.get(1) as u32, a.get(2)),
             lparam: a.get(3),
             time: Self::tick_count(),
             pt: *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
