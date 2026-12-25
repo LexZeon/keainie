@@ -1,0 +1,10 @@
+DA/ntdll	1 1 1 high
+DA/kernel32	1 1 1 high
+DA/kernelbase	1 1 1 high
+DA/user32	1 1 1 high
+DA/gdi32	1 1 1 high
+DA/advapi32	1 1 1 high
+DA/ole32	1 1 1 high
+DA/winhttp	1 1 1 high
+DA/version	1 1 1 high
+DA/exe	1 1 1 low
