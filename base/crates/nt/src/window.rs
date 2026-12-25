@@ -2380,6 +2380,10 @@ mod tests {
         windows.with(u64::from(wide), |w| w.shape = Some(std::sync::Arc::new(round)));
         let shaped = windows.covering(framed, &at(200, 0, 300, 100), true).unwrap().shaped;
         assert_eq!(shaped.iter().map(|n| n.extent()).collect::<Vec<_>>(), [Region::rect(at(260, 25, 283, 40))]);
+        // 伸到客户区左边、上边外头的：形状是照窗口左上角算的，截掉一块以后还在屏幕上原来的地方
+        windows.with(u64::from(wide), |w| w.window = at(190, -10, 280, 10));
+        let shaped = windows.covering(framed, &at(200, 0, 300, 100), true).unwrap().shaped;
+        assert_eq!(shaped.iter().map(|n| n.extent()).collect::<Vec<_>>(), [Region::rect(at(201, 1, 280, 10))]);
         // 换父窗口、没了，跟着变；格子给了新窗口，以前那个窗口的子窗口不算新窗口的
         assert_eq!(windows.set_parent(u64::from(over_deep), top), Some(middle));
         assert_eq!(look(deep, whole, false).1, vec![]);

@@ -1410,6 +1410,13 @@ fn a_whole_repaint_owes_what_children_cover() {
     clean();
     assert_eq!(probe.set_pos(top, 0, 0, 0, 240, 160, STILL), 1);
     assert_eq!((owed(top), owed(kid)), ([220, 0, 240, 160], [80, 0, 100, 160]));
+    // 整个重画时子窗口伸在外面的那一截也欠着，挪进来就要画（`Whole/redraw_shrink_moves`）
+    assert_eq!(probe.set_pos(kid, 0, 200, 0, 0, 0, quiet), 1);
+    clean();
+    assert_eq!(probe.set_pos(top, 0, 0, 0, 0, 0, STILL | SWP_NOSIZE | SWP_NOCOPYBITS | SWP_FRAMECHANGED), 1);
+    assert_eq!(owed(kid), [0, 0, 40, 160]);
+    assert_eq!(probe.set_pos(kid, 0, 100, 0, 0, 0, quiet), 1);
+    assert_eq!(owed(kid), [0, 0, 100, 160]);
 }
 
 /// 伸在父窗口外面的子窗口：问要画哪里只答露在里面的，记着的还是整个，挪进来都要画；只要画外面那一块的不记
