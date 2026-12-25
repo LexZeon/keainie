@@ -619,6 +619,9 @@ impl<P: Pages> Space<P> {
         let protect = without_targets(protect)?;
         check_allocate(kind, protect)?;
         let highest = highest(zero_bits).ok_or(Status::INVALID_PARAMETER)?;
+        if base == 0 && zero_bits != 0 && size != 0 {
+            check_below(highest, size)?;
+        }
         self.allocate_at(base, size, kind, protect, Bounds { lowest: 0, highest, align: GRANULARITY })
     }
 
@@ -887,8 +890,17 @@ impl<P: Pages> Space<P> {
             return Err(Status::INVALID_VIEW_SIZE);
         }
         let size = if call.size == 0 { rest } else { up(call.size, PAGE) };
-        // 和申请内存时不一样，这里说的是没地方（/zero_bits_21）
-        let highest = highest(call.zero_bits).ok_or(Status::NO_MEMORY)?;
+        let highest = highest(call.zero_bits).ok_or(Status::INVALID_PARAMETER)?;
+        if base == 0 && call.zero_bits != 0 {
+            // 比的是程序说的大小：没说（0，到末尾）的只会是没地方（/zero_bits_21）；正好一样大的和申请内存时不一样，是参数错
+            // （zerobits.c 的 `map_10000_10`）
+            if call.size > highest {
+                return Err(Status::INVALID_PARAMETER);
+            }
+            if size > (highest + 1).saturating_sub(GRANULARITY) {
+                return Err(Status::NO_MEMORY);
+            }
+        }
         let highest = highest.min(bounds.highest).min(self.ceiling.load(Ordering::Relaxed));
         if base > HIGHEST || size > HIGHEST - base {
             return Err(Status::INVALID_PARAMETER);
@@ -2035,14 +2047,30 @@ fn placeholder_at<S>(regions: &Regions<S>, base: u64, size: u64) -> Result<Range
     exact.then_some(base..base + size).ok_or(Status::CONFLICTING_ADDRESSES)
 }
 
-/// 限定地址的上限时，最高能用到哪里。不合规矩的是 None（NtAllocateVirtualMemory/zero_bits_*）。
+/// 申请内存，上限是 `highest`（到它为止都能用）时放不下的答哪一种（tools/nt-answers/zerobits.c 的 `alloc_*`，1 页到 1 MB 四种大小）：
+/// 上限以下整个都不够大的是参数错；正好一样大的是撞上了；够大、只是最低的 64 KB 不给用才放不下的是没地方
+fn check_below(highest: u64, size: u64) -> Result<(), Status> {
+    let size = size.checked_next_multiple_of(PAGE).ok_or(Status::INVALID_PARAMETER)?;
+    match size.cmp(&(highest + 1)) {
+        std::cmp::Ordering::Greater => Err(Status::INVALID_PARAMETER),
+        std::cmp::Ordering::Equal => Err(Status::CONFLICTING_ADDRESSES),
+        _ if size > (highest + 1).saturating_sub(GRANULARITY) => Err(Status::NO_MEMORY),
+        _ => Ok(()),
+    }
+}
+
+/// 限定地址的上限时，最高能用到哪里。不合规矩的是 None（NtAllocateVirtualMemory/zero_bits_*）：连 2 KB 都不到的
+/// （NtMapViewOfSection 的 21 是没地方，22、0x21 是参数错，zerobits.c）
 fn highest(zero_bits: u64) -> Option<u64> {
+    const LEAST: u64 = 0x7ff;
     let highest = match zero_bits {
         0 => HIGHEST,
-        1..=20 => u64::from(u32::MAX >> zero_bits),
-        21..=32 => return None,
+        1..=32 => u64::from(u32::MAX.checked_shr(zero_bits as u32).unwrap_or(0)),
         mask => (u64::MAX >> mask.leading_zeros()).min(HIGHEST),
     };
+    if highest < LEAST {
+        return None;
+    }
     Some(within_reach(highest, crate::wow::highest()))
 }
 
@@ -3911,6 +3939,39 @@ mod tests {
         assert_eq!(ask(0, 0xffff, 0, 0x1_0000, 0), Err(Status::CONFLICTING_ADDRESSES));
         // 老的 zero_bits 那条路还是参数错（/zero_bits_no_room）
         assert_eq!(s.allocate(0, 0x7fff, 0x1_0000, MEM_RESERVE, PAGE_READWRITE), Err(Status::INVALID_PARAMETER));
+        // 那条路给得太低时答哪一种（zerobits.c，两种位数一样）：上限以下不够大的、正好一样大的、只差最低的 64 KB 不给用的
+        let shared = section(0x10_0000, PAGE_READWRITE, false);
+        let (bad, same, full) = (Status::INVALID_PARAMETER, Status::CONFLICTING_ADDRESSES, Status::NO_MEMORY);
+        for (bits, size, reserved, mapped) in [
+            (12, 0x10_0000, same, bad),
+            (13, 0x10_0000, bad, bad),
+            (15, 0x2_0000, same, bad),
+            (16, PAGE, full, full),
+            (16, 0x1_0000, same, bad),
+            (17, 0x1_0000, bad, bad),
+            (19, PAGE, full, full),
+            (20, PAGE, same, bad),
+            (21, PAGE, bad, bad),
+            (31, PAGE, bad, bad),
+            (32, PAGE, bad, bad),
+            (0x21, PAGE, bad, bad),
+            (0xfff, PAGE, same, bad),
+            (0x1fff, PAGE, full, full),
+            (0xffff, PAGE, full, full),
+            (0xffff, 0x1_0000, same, bad),
+            (0x1_ffff, 0x2_0000, same, bad),
+        ] {
+            assert_eq!(s.allocate(0, bits, size, MEM_RESERVE, PAGE_READWRITE), Err(reserved), "{bits:x} {size:x}");
+            let call =
+                MapView { base: 0, zero_bits: bits, commit_size: 0, offset: 0, size, top_down: false, protect: 4 };
+            assert_eq!(s.map_view(&shared, call).err(), Some(mapped), "{bits:x} {size:x}");
+        }
+        // 没说大小的（到末尾），放不下只是没地方，不到 2 KB 的还是参数错（`map_0_*`、NtMapViewOfSection/zero_bits_21）
+        for (bits, answer) in [(12, full), (20, full), (21, full), (22, bad), (32, bad), (0x21, bad), (0xfff, full)] {
+            let call =
+                MapView { base: 0, zero_bits: bits, commit_size: 0, offset: 0, size: 0, top_down: false, protect: 4 };
+            assert_eq!(s.map_view(&shared, call).err(), Some(answer), "{bits:x}");
+        }
         // 别处：Mac 占着的绕过去，两个方向都是
         let taken = 0x3000_0000_0000;
         s.pages.reserve(Some(taken), 0x5_0000).unwrap();
