@@ -698,7 +698,7 @@ impl End {
             if let Some(outcome) = sleeping.outcome() {
                 return outcome;
             }
-            if sleeping.cancelled() && self.take_out(side, &mut line, &|who| who.is(sleeping.sleeper())).len() == 1 {
+            if sleeping.cancelled() && self.take_out(&mut line, &|who| who.is(sleeping.sleeper())).len() == 1 {
                 self.next(side, &line);
                 return (CANCELLED, 0);
             }
@@ -736,9 +736,10 @@ impl End {
         }
     }
 
-    /// 从队里拿出 `wanted` 说是的。进去了一半的消息拿不出来，不然对面读到的就乱了
-    fn take_out(&self, side: usize, line: &mut Line, wanted: &dyn Fn(&Who) -> bool) -> Vec<Who> {
-        let stuck = |one: &Waiting| side == WRITE && self.shape.message && one.piece.done > 0;
+    /// 从队里拿出 `wanted` 说是的。一条消息做到一半的拿不出来：写了一半的，对面读到的就乱了；读了一半的，取走的放不回去，
+    /// 剩下的会冒充另一条。剩下的马上就到，写的人没了的也读得到「关了」，都收得了场（字节流的读有多少算多少，不会停在一半）
+    fn take_out(&self, line: &mut Line, wanted: &dyn Fn(&Who) -> bool) -> Vec<Who> {
+        let stuck = |one: &Waiting| self.shape.message && one.piece.done > 0;
         let (gone, kept): (Vec<_>, Vec<_>) =
             std::mem::take(&mut line.waiting).into_iter().partition(|one| wanted(&one.who) && !stuck(one));
         line.waiting = kept.into();
@@ -902,7 +903,7 @@ impl End {
         count += self.stop_listening(&|who| who.is_wanted(&wanted), CANCELLED);
         for side in [READ, WRITE] {
             let mut line = self.line(side);
-            let gone = self.take_out(side, &mut line, &|who| who.is_wanted(&wanted));
+            let gone = self.take_out(&mut line, &|who| who.is_wanted(&wanted));
             if !gone.is_empty() {
                 self.next(side, &line);
             }

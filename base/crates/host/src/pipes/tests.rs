@@ -642,6 +642,60 @@ fn cancelling_does_not_wait_for_somebody_else() {
     assert_eq!(got, [(Status::SUCCESS, b'a'), (Status::SUCCESS, b'b')]);
 }
 
+/// 往 `file` 那一头的套接字里直接写：拼出「一条消息只到了一半」的样子
+fn raw_write(file: &File<MacFile>, bytes: &[u8]) {
+    // 安全：bytes 是自己的，fd 是打开的
+    let sent = unsafe { libc::write(file.storage().raw(), bytes.as_ptr().cast(), bytes.len()) };
+    assert_eq!(sent, bytes.len() as isize);
+}
+
+/// 一条消息读到一半时撤：已经取走的放不回去，撤了的话那一半就没了、剩下的冒充另一条。所以撤不掉，读完为止
+/// （文档「CancelIoEx」：撤的时候可能已经做完，答没有找到）。只到了消息的头、一个字节的内容也没取走的撤得掉，下一次读到整条
+#[test]
+fn cancelling_does_not_tear_a_message() {
+    let pair = listening_pipe("torn", &messages());
+    let client = pair.open().unwrap();
+    let message: Vec<u8> = (1..=40).collect();
+    let head = |length: u32| length.to_le_bytes();
+    let left = |length: u32| until(|| pair.end().peek(0, 0).unwrap().length == length);
+    // 异步的：排在它后面的照样撤得掉
+    let (reading, behind) = (Call::new(), Call::new());
+    assert_eq!(reading.read(pair.end(), 64), Status::PENDING);
+    assert_eq!(behind.read(pair.end(), 64), Status::PENDING);
+    raw_write(&client, &[&head(40)[..], &message[..15]].concat());
+    left(25);
+    assert_eq!(pair.end().cancel(Some(reading.iosb()), None), 0);
+    assert_eq!(pair.end().cancel(None, None), 1);
+    assert_eq!(behind.wait().0, CANCELLED);
+    raw_write(&client, &message[15..]);
+    assert_eq!(reading.wait(), (Status::SUCCESS, message.clone()));
+    // 同步的：说了要撤，也是读完才回来
+    let end_ = pair.end().clone();
+    let answer = waiting(move || {
+        let call = Call::new();
+        let mut request = call.request();
+        request.thread = 91;
+        (end_.read(call.data.as_ptr() as u64, 64, request, true), call.iosb[1], call.data[..40].to_vec())
+    });
+    raw_write(&client, &[&head(40)[..], &message[..15]].concat());
+    left(25);
+    assert!(cancel_synchronous(91, None));
+    assert_eq!(pair.end().cancel(None, None), 0);
+    std::thread::sleep(Duration::from_millis(20));
+    assert!(answer.try_recv().is_err());
+    raw_write(&client, &message[15..]);
+    assert_eq!(answer.recv_timeout(WITHIN), Ok((Status::SUCCESS, 40, message.clone())));
+    // 只到了头
+    let reading = Call::new();
+    assert_eq!(reading.read(pair.end(), 64), Status::PENDING);
+    raw_write(&client, &head(40));
+    until(|| pair.end().look().0 == 0);
+    assert_eq!(pair.end().cancel(None, None), 1);
+    assert_eq!(reading.wait().0, CANCELLED);
+    raw_write(&client, &message);
+    assert_eq!(read(pair.end(), 64), (Status::SUCCESS, message));
+}
+
 /// Wait/flush_disconnect、flush_client_disconnect、flush_cancel_ex：等对面读完的，断开、撤都收得了场
 #[test]
 fn flushing_can_be_ended() {
