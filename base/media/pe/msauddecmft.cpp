@@ -364,7 +364,8 @@ struct Decoder final : IMFTransform {
         if (FAILED(hr) || only_test) return hr;
         if (FAILED(hr = MFCreateMediaType(&copy))) return hr;
         if (FAILED(hr = type->CopyAllItems(copy))) return copy->Release(), hr;
-        if (!shape.same(out)) restart(); // 换了采样率、几个声道，解好没交的就不要了；只换位数的接着出（change_output_*）
+        // 换了采样率、几个声道，解好没交的就不要了，流里真是哪样也重新对一遍（rechoose_*）；只换位数的接着出（change_output_*）
+        if (!shape.same(out)) restart(), checked = false;
         drop(output), output = copy, out = shape, floating = is_float;
         return S_OK;
     }
@@ -585,7 +586,7 @@ struct Decoder final : IMFTransform {
         const UINT32 from = opened, n = out.channels;
         const float *at = held->at, side = .707f;
         for (UINT32 i = 0; i < held->frames; i++, at += from) {
-            float folded[2];
+            float folded[KAUD_MOST_CHANNELS] = {}; // 挑的比流里的多不会走到这儿（turn 里先改口），走到了也只是多出几个没声音的
             const float *now = at;
             if (from != n) {
                 const float middle = at[2] * side, left = from == 3 ? 0 : from == 4 ? at[3] : at[from - 2], right = from == 3 ? 0 : at[from - 1];
