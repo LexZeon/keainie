@@ -5838,6 +5838,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 0
             }
             // 有标题栏的顶层窗口边框是 Mac 那一半画；别的边框（[`Calls::draw_frame`]）、窗口自己的滚动条、菜单栏在这里画（[`Calls::draw_scroll_bars`]、[`Calls::draw_menu_bar`]）
+            WM_NCPAINT if self.windows.with(hwnd, |w| w.paints_outside()) != Some(true) => 0,
             WM_NCPAINT => {
                 let part = self.frame_part(full, wparam);
                 if !part.is_empty() {

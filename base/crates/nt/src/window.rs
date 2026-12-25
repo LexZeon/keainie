@@ -608,6 +608,13 @@ impl Window {
         self.shape.is_some() || has_own_frame(self.style)
     }
 
+    /// 客户区外面有没有我们自己画的：边框、滚动条、菜单栏。平常的顶层窗口一样也没有，收到 WM_NCPAINT 不用先算边框是哪一圈
+    pub fn paints_outside(&self) -> bool {
+        // 子窗口的那一格是 ID，不是菜单
+        let menu = self.style & WS_CHILD == 0 && self.menu != 0;
+        menu || self.style & (WS_VSCROLL | WS_HSCROLL) != 0 || self.draws_frame()
+    }
+
     /// 顶层窗口的画面盖住哪一块（屏幕坐标，[`canvas_rect`]）。画面是程序交来的、有形状的盖住整个窗口
     pub fn canvas(&self) -> Rect {
         if self.layer.is_updated() || self.shape.is_some() {
@@ -2190,6 +2197,19 @@ mod tests {
         let again = windows.add(kid(top));
         assert_eq!((again.map(|hwnd| hwnd & 0xffff), windows.add(plain())), (Some(gone & 0xffff), None));
         const { assert!(BLOCKS_EACH * 3 < BLOCKS, "几个开满了的进程，别的进程还开得了") };
+    }
+
+    /// 平常的顶层窗口客户区外面没有我们画的；有滚动条、菜单栏、没有标题栏、有形状、是子窗口的都有
+    #[test]
+    fn only_a_plain_top_level_window_leaves_its_outside_to_the_mac() {
+        let top = || Window { style: WS_OVERLAPPEDWINDOW, ..plain() };
+        assert!(!top().paints_outside());
+        assert!(Window { menu: 5, ..top() }.paints_outside());
+        assert!(Window { style: WS_OVERLAPPEDWINDOW | WS_VSCROLL, ..top() }.paints_outside());
+        assert!(Window { style: WS_OVERLAPPEDWINDOW | WS_HSCROLL, ..top() }.paints_outside());
+        assert!(Window { style: WS_POPUP | WS_BORDER, ..top() }.paints_outside());
+        assert!(Window { style: WS_CHILD | WS_BORDER, menu: 5, ..top() }.paints_outside());
+        assert!(Window { shape: Some(Default::default()), ..top() }.paints_outside());
     }
 
     /// 对面看得见这边窗口的样子，改了马上就是新的；销毁了就没有了。主人、子窗口、弹窗隔着进程也问得到（`popup`）
