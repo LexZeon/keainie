@@ -5791,7 +5791,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             WM_NCACTIVATE => {
                 // 标题栏自己画的（MDI 的文档窗口）换颜色
                 let active = wparam as u32 & 0xffff != 0;
-                if self.windows.with(hwnd, |w| std::mem::replace(&mut w.kept.caption_active, active)) == Some(!active) {
+                if self.windows.with(hwnd, |w| std::mem::replace(&mut w.off_card().kept.caption_active, active))
+                    == Some(!active)
+                {
                     self.draw_frame_in(full, || self.frame_part(full, 1));
                 }
                 for icon in [ICON_SMALL2, ICON_SMALL, ICON_BIG] {
@@ -6518,7 +6520,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn place_first(&self, hwnd: u32, flags: u32, asker: Asker) {
         let first = self.windows.with(u64::from(hwnd), |w| w.need_size) == Some(true);
         send::before_more(first, || self.place_own(hwnd, flags, asker));
-        let first = self.windows.with(u64::from(hwnd), |w| std::mem::replace(&mut w.need_size, false)) == Some(true);
+        let first = self.windows.with(u64::from(hwnd), |w| std::mem::take(&mut w.off_card().need_size)) == Some(true);
         if first && self.send_size(hwnd) {
             send::last_message(|| true);
             self.send_move(hwnd);
@@ -7172,7 +7174,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return;
             }
         }
-        self.commit_places(prepared, active, comes, asker);
+        // 都不用动、也不激活谁的，没有要落下的
+        if !prepared.is_empty() || active.is_some() {
+            self.commit_places(prepared, active, comes, asker);
+        }
     }
 
     /// 问过 `asked` 的 WM_WINDOWPOSCHANGING 以后，[`Calls::place_as`] 还有没有别的要发：前面问过的 `prepared` 有要落下的、要激活的，
@@ -7435,9 +7440,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let show = p.pos.flags & SWP_SHOWWINDOW != 0;
         let hide = p.pos.flags & SWP_HIDEWINDOW != 0 && !show;
         let (shown, hidden, visible, reparted) = self.windows.with(hwnd, |w| {
-            (w.window, w.client) = (p.window, p.client);
+            if (w.window, w.client) != (p.window, p.client) {
+                (w.window, w.client) = (p.window, p.client);
+            }
             let parts = w.has_parts();
-            let reparted = std::mem::replace(&mut w.parts, parts) != parts;
+            let reparted = std::mem::replace(&mut w.off_card().parts, parts) != parts;
             let shown = show && w.style & WS_VISIBLE == 0;
             let hidden = hide && w.style & WS_VISIBLE != 0;
             if shown {
@@ -7448,7 +7455,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             if hidden || w.style & WS_MINIMIZE != 0 {
                 // 看不见的窗口、最小化着的没有要画的（`Window/paint_hidden`）
-                w.update.clear();
+                w.off_card().update.clear();
             }
             (shown, hidden, w.style & WS_VISIBLE != 0, reparted)
         })?;
@@ -7506,6 +7513,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return self.owe_landed(p, &done.landed);
             }
             self.windows.with(u64::from(hwnd), |w| {
+                let w = w.off_card();
                 w.update.invalidate(whole, true);
                 w.update.owe_frame(shown, size);
             });
@@ -7583,6 +7591,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // `Window/seam_lift_*`、`seam_sent_*`：激活时提到最上面的也是；次序没动的没有）
         if p.parent == 0 && visible && !changed && done.lifted && redraw && p.asker == Asker::Me && self.owns(hwnd) {
             let pending = self.windows.with(u64::from(hwnd), |w| {
+                let w = w.off_card();
                 let pending = w.update.pending() && w.style & WS_MINIMIZE == 0 && w.layer.draws();
                 if pending {
                     let size = (w.window.width(), w.window.height());
@@ -7693,15 +7702,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// Mac 窗口的前后跟着 Z 序：摆到 Z 序里紧挨在它上面、也在 Mac 屏幕上的那个窗口后面（`orderWindow:relativeTo:`）；上面没有的摆到最前
     fn restack(&self, hwnd: u32) {
         use base_nt::window::*;
+        let cocoa = || self.cocoa.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // 不开 Mac 窗口的（无界面跑的）不用把桌面上的窗口排一遍
+        let Some(mac) = cocoa().get(&hwnd).cloned() else { return };
         let order = self.windows.desktop_children(None);
         let Some(at) = order.iter().position(|&w| w == hwnd) else { return };
         let on_screen = |w: &&u32| {
             self.windows.with(u64::from(**w), |w| w.style & (WS_VISIBLE | WS_MINIMIZE) == WS_VISIBLE) == Some(true)
         };
-        let cocoa = self.cocoa.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(mac) = cocoa.get(&hwnd).cloned() else { return };
-        let above = order[..at].iter().rev().filter(on_screen).find_map(|w| cocoa.get(w)).cloned();
-        drop(cocoa);
+        let shown = cocoa();
+        let above = order[..at].iter().rev().filter(on_screen).find_map(|w| shown.get(w)).cloned();
+        drop(shown);
         mac.order_below(above.as_deref());
     }
 
@@ -8211,11 +8222,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 换前台窗口，答原来的；前台到这个程序来、离开这个程序时，线程能不能到前台来跟着定（[`base_nt::attach::Input::settle`]）
     fn change_front(&self, hwnd: u32) -> u32 {
         let before = self.input.set_foreground(hwnd);
-        let ours = |hwnd: u32| hwnd != 0 && self.home_of(hwnd).is_none();
-        if ours(before) != ours(hwnd) {
-            self.settle_front(ours(hwnd));
-        }
         if before != hwnd {
+            let ours = |hwnd: u32| hwnd != 0 && self.home_of(hwnd).is_none();
+            let comes = ours(hwnd);
+            if ours(before) != comes {
+                self.settle_front(comes);
+            }
             self.input.desk().front_changed(Self::now());
         }
         self.show_active();
@@ -8732,12 +8744,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
         }
-        let there = |top: &u32| self.windows.full(u64::from(*top)).is_some() || self.home_of(*top).is_some();
-        let Some(top) = self.windows.root(a.get(0)).filter(there) else {
+        let there = |top: u32| {
+            let abroad = !self.is_there(top);
+            (!abroad || self.home_of(top).is_some()).then_some((top, abroad))
+        };
+        let Some((top, abroad)) = self.windows.root(a.get(0)).and_then(there) else {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
-        let abroad = self.home_of(top).is_some();
         // 别的进程的窗口已经在前台的，许不许都答 TRUE、什么也不动（`deaf`、`theirs`）
         if abroad && self.input.foreground() == top {
             return Status(1);

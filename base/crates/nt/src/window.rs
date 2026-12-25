@@ -886,7 +886,7 @@ impl std::ops::Deref for Held<'_> {
 }
 
 impl Held<'_> {
-    /// 拿去改牌上没有的（窗口多出来的字节）：改了也不用重写牌
+    /// 拿去改牌上没有的（窗口多出来的字节、还有哪些要画、上回摆的样子）：改了也不用重写牌
     pub fn off_card(&mut self) -> &mut Window {
         self.0
     }
@@ -1516,7 +1516,7 @@ impl Windows {
     /// `hwnd` 激活了：记在它主人那一串最上面的窗口上（孙辈的弹出窗口也算到最上面的主人，真 Windows 的 `Window/bits_popup`）
     pub fn note_activated(&self, hwnd: u32) {
         let times = self.activations.fetch_add(1, Ordering::Relaxed) + 1;
-        self.with(u64::from(hwnd), |w| w.activated = times);
+        self.with(u64::from(hwnd), |w| w.off_card().activated = times);
         let mut top = hwnd;
         for _ in 0..MOST {
             match self.with(u64::from(top), |w| w.owner) {
@@ -1524,7 +1524,11 @@ impl Windows {
                 _ => break,
             }
         }
-        self.with(u64::from(top), |w| w.last_popup = hwnd);
+        self.with(u64::from(top), |w| {
+            if w.last_popup != hwnd {
+                w.last_popup = hwnd;
+            }
+        });
     }
 
     /// 文档「GetLastActivePopup」：自己，或者它这一串里最后激活的弹出窗口（没了就又是自己）。

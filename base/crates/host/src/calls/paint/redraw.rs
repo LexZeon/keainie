@@ -269,7 +269,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let wants = |w: &mut Held| {
             let wants = w.update.pending();
-            w.update.internal = false;
+            w.off_card().update.internal = false;
             wants
         };
         if self.windows.with(u64::from(hwnd), wants) == Some(true) {
