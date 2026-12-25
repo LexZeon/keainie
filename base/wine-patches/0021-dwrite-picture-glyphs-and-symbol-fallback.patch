@@ -1,0 +1,891 @@
+From: Keainie contributors
+Subject: [PATCH] dwrite, d2d1: Draw glyphs that are pictures, and find a font for emoji and symbols.
+
+Fonts can have a picture for each glyph instead of, or next to, the
+outline (the 'sbix' table of the OpenType specification). The emoji font
+of macOS is one, and it is what stands in for Segoe UI Emoji here. This
+implements what programs need to show them:
+
+ - IDWriteFont2::IsColorFont() counts such fonts;
+ - IDWriteFontFace4::GetGlyphImageFormats() for a glyph,
+   GetGlyphImageData() and ReleaseGlyphImageData();
+ - IDWriteFactory4::TranslateColorGlyphRun() returns a run of pictures;
+ - FreeType gives scaled pictures instead of outlines for such fonts, so
+   it reads them through a stream where the table has another name.
+
+The table of the fallback fonts had nothing for emoji and for most of
+the symbols. The ranges are what Windows Server 2025 answers from
+IDWriteFontFallback::MapCharacters(). Only the first family of an entry
+was ever tried with the right length, that is fixed too.
+
+Direct2D gave up on a run when DirectWrite answered DWRITE_E_NOCOLOR,
+which is what the old interface answers for a font of pictures. It draws
+the run without colours now. Drawing the pictures with Direct2D is still
+missing.
+
+tools/nt-answers/glyphs/sbix.c, families.c and seen.c have the questions
+and what Windows Server 2025 answers.
+
+Goes on top of 0010. Not applied by scripts/build-wine.sh yet, like the
+other patches here. dwrite.dll, dwrite.so and d2d1.dll change.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -3302,6 +3302,14 @@
+         hr = IDWriteFactory2_TranslateColorGlyphRun(dwrite_factory, baseline_origin_x, baseline_origin_y,
+                 glyph_run, glyph_run_desc, measuring_mode, (DWRITE_MATRIX *)&render_target->drawing_state.transform, 0, &layers);
+         IDWriteFactory2_Release(dwrite_factory);
++        if (hr == DWRITE_E_NOCOLOR)
++        {
++            /* Documented for runs without colour layers, a colour font has such glyphs too. */
++            d2d_device_context_draw_glyph_run(render_target, baseline_origin, glyph_run,
++                    glyph_run_desc, brush, measuring_mode);
++            ID2D1Brush_Release(brush);
++            return S_OK;
++        }
+         if (FAILED(hr))
+         {
+             ERR("Failed to create colour glyph run enumerator, hr %#lx.\n", hr);
+--- a/dlls/dwrite/analyzer.c	2026-12-24 22:57:44
++++ b/dlls/dwrite/analyzer.c	2026-12-24 23:17:29
+@@ -308,9 +308,40 @@
+     { "1C00-1C4F",              L"Noto Sans Lepcha" },
+     { "1C50-1C7F",              L"Noto Sans Ol Chiki" },
+ 
+-    /* Dingbats - 2700-27BF */
+-    { "2700-27BF",              L"Noto Sans Symbols2, Noto Sans Symbols 2" },
++    /* Emoji. These are the characters that Windows Server 2025 takes from Segoe UI Emoji, and the gaps between them
++       where it has no font at all. The keycap (20E3) is usually in the font of the digit before it. */
++    { "20E3, 2139, 231A-231B, 2328, 23CF, 23E9-23F3, 23F8-23FA, 25FD-25FE, 2600-2604, 260E, 2611, "
++      "2614-2615, 2618, 2620, 2622-2623, 2626, 262A, 262E-262F, 2638-263A, 2640, 2642, 2648-2653, "
++      "265F, 2668, 267B, 267E-267F, 2692-2697, 2699, 269B-269C, 26A0-26A1, 26A7, 26AA-26AB, "
++      "26B0-26B1, 26BD-26BE, 26C4-26C5, 26C8, 26CE-26CF, 26D1, 26D3-26D4, 26E9-26EA, 26F0-26F5, "
++      "26F7-26F8, 26FA, 26FD, 2702, 2705, 2708-270C, 270F, 2712, 2714, 2716, 271D, 2721, 2728, "
++      "2733-2734, 2744, 2747, 274C, 274E, 2753-2755, 2757, 2763-2764, 2795-2797, 27A1, 27B0, 27BF, "
++      "2B1B-2B1C, 2B50, 2B55, 1F18E, 1F191-1F19A, 1F1E6-1F1FF, 1F201, 1F21A, 1F22F, 1F232-1F236, "
++      "1F238-1F23A, 1F250-1F251, 1F300-1F321, 1F324-1F393, 1F396-1F397, 1F399-1F39B, 1F39E-1F3F0, "
++      "1F3F3-1F3F5, 1F3F7-1F4FD, 1F4FF-1F53D, 1F549-1F54E, 1F550-1F567, 1F56F-1F570, 1F573-1F57A, "
++      "1F587, 1F58A-1F58D, 1F590, 1F595-1F596, 1F5A4-1F5A5, 1F5A8, 1F5B1-1F5B2, 1F5BC, "
++      "1F5C2-1F5C4, 1F5D1-1F5D3, 1F5DC-1F5DE, 1F5E1, 1F5E3, 1F5E8, 1F5EF, 1F5F3, 1F5FA-1F64F, "
++      "1F680-1F6C5, 1F6CB-1F6E5, 1F6E9, 1F6EB-1F6F0, 1F6F3-1F6FC, 1F7E0-1F7F0, 1F90C-1F93A, "
++      "1F93C-1F9FF, 1FA70-1FAFF",
++                                L"Segoe UI Emoji, Noto Color Emoji, "
++                                L"Segoe UI Symbol, Noto Sans Symbols2, Noto Sans Symbols 2" },
+ 
++    /* General Punctuation     - 2000-206F
++       Currency Symbols        - 20A0-20CF
++       Letterlike Symbols      - 2100-214F
++       Number Forms, Arrows    - 2150-21FF
++       Geometric Shapes        - 25A0-25FF */
++    { "2000-206F, 20A0-20CF, 2100-214F, 2150-21FF, 25A0-25FF",
++                                L"Segoe UI, Segoe UI Symbol, Noto Sans Symbols2, Noto Sans Symbols 2, Arial Unicode MS, Cambria Math" },
++
++    /* Other symbols, from Superscripts to Miscellaneous Symbols and Arrows, and those outside of the BMP. */
++    { "2070-209F, 20D0-20FF, 2200-2BFF, 1D400-1D7FF, 1F000-1FBFF",
++                                L"Segoe UI Symbol, Noto Sans Symbols2, Noto Sans Symbols 2, Arial Unicode MS, Cambria Math" },
++
++    /* CJK Symbols and Punctuation, Enclosed CJK Letters and Months, CJK Compatibility. What languages that use them
++       take from their own fonts is above. */
++    { "3000-303F, 3200-33FF",   L"Segoe UI Symbol, Noto Sans CJK SC, Noto Sans CJK JP, Noto Sans CJK KR" },
++
+     { "2C80-2CFF",              L"Noto Sans Coptic" },
+     { "2D30-2D7F",              L"Noto Sans Tifinagh" },
+ 
+@@ -376,8 +407,6 @@
+     { "FF00-FFEF",              L"Noto Sans CJK TC", L"zh-Hant" },
+     { "FF00-FFEF",              L"Noto Sans CJK KR", L"ko" },
+     { "FF00-FFEF",              L"Noto Sans CJK JP" },
+-
+-    { "1F800-1F8FF",            L"Noto Sans Symbols2, Noto Sans Symbols 2" },
+ };
+ 
+ struct text_source_context
+@@ -2480,6 +2509,13 @@
+     return FALSE;
+ }
+ 
++/* Characters that belong to the previous one: selectors, zero width joiner, enclosing keycap, tags. */
++static inline BOOL fallback_is_joined(const struct text_source_context *context)
++{
++    return fallback_is_uvs(context) || context->ch == 0x200d || context->ch == 0x20e3
++            || (context->ch >= 0xe0020 && context->ch <= 0xe007f);
++}
++
+ static UINT32 fallback_font_get_supported_length(IDWriteFont3 *font, IDWriteTextAnalysisSource *source,
+         UINT32 position, UINT32 length)
+ {
+@@ -2535,7 +2571,7 @@
+     mapped = text_source_get_char_length(&context);
+     while (!text_source_get_next_u32_char(&context))
+     {
+-        if (find_fallback_mapping(data, locale, context.ch) != mapping) break;
++        if (!(mapping && fallback_is_joined(&context)) && find_fallback_mapping(data, locale, context.ch) != mapping) break;
+         mapped += text_source_get_char_length(&context);
+     }
+ 
+@@ -2553,14 +2589,15 @@
+         if (SUCCEEDED(create_matching_font(mapping->collection ? mapping->collection : fallback->systemcollection,
+                 mapping->families[i], weight, style, stretch, &IID_IDWriteFont3, (void **)&font)))
+         {
+-            if (!(mapped = fallback_font_get_supported_length(font, source, position, mapped)))
++            /* The next family gets the same characters. */
++            if (!(length = fallback_font_get_supported_length(font, source, position, mapped)))
+             {
+                 IDWriteFont3_Release(font);
+                 continue;
+             }
+ 
+             *ret_font = (IDWriteFont *)font;
+-            *ret_length = mapped;
++            *ret_length = length;
+             *scale = mapping->scale;
+ 
+             return S_OK;
+@@ -2569,7 +2606,7 @@
+ 
+     /* Mapping was found, but either font couldn't be created or there's no font that supports given input. */
+     *ret_font = NULL;
+-    *ret_length = length;
++    *ret_length = mapped;
+ 
+     return S_OK;
+ }
+@@ -2608,6 +2645,23 @@
+     return hr;
+ }
+ 
++/* Length of the leading part that is in the private use area and has glyphs in the font. */
++static UINT32 fallback_font_get_private_length(IDWriteFont3 *font, IDWriteTextAnalysisSource *source,
++        UINT32 position, UINT32 length)
++{
++    struct text_source_context context;
++    UINT32 mapped = 0;
++
++    text_source_context_init(&context, source, position, length);
++    while (!text_source_get_next_u32_char(&context))
++    {
++        if (context.ch < 0xe000 || context.ch > 0xf8ff || !IDWriteFont3_HasCharacter(font, context.ch)) break;
++        mapped += text_source_get_char_length(&context);
++    }
++
++    return mapped;
++}
++
+ static HRESULT WINAPI fontfallback_MapCharacters(IDWriteFontFallback1 *iface, IDWriteTextAnalysisSource *source,
+         UINT32 position, UINT32 length, IDWriteFontCollection *basecollection, const WCHAR *basefamily,
+         DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STYLE style, DWRITE_FONT_STRETCH stretch, UINT32 *mapped_length,
+@@ -2645,6 +2699,19 @@
+             }
+             IDWriteFont3_Release(font);
+         }
++
++        /* Segoe UI Symbol has icons in the private use area, that Segoe MDL2 Assets has at the same places. What
++           stands in for it when it's not installed does not have them. */
++        if (!wcsicmp(basefamily, L"Segoe UI Symbol") && SUCCEEDED(create_matching_font(fallback->systemcollection,
++                L"Segoe MDL2 Assets", weight, style, stretch, &IID_IDWriteFont, (void **)&font)))
++        {
++            if ((*mapped_length = fallback_font_get_private_length(font, source, position, length)))
++            {
++                *ret_font = (IDWriteFont *)font;
++                return S_OK;
++            }
++            IDWriteFont3_Release(font);
++        }
+     }
+ 
+     return fallback_map_characters(fallback, source, position, length, weight, style, stretch, ret_font, mapped_length, scale);
+@@ -3086,8 +3153,8 @@
+     IDWriteFontFallbackBuilder *builder_iface;
+     unsigned int range_count, families_count;
+     IDWriteFactory7 *factory = param;
+-    DWRITE_UNICODE_RANGE ranges[16];
+-    WCHAR *families[4], *str;
++    DWRITE_UNICODE_RANGE ranges[128];
++    WCHAR *families[8], *str;
+     HRESULT hr;
+     size_t i;
+ 
+--- a/dlls/dwrite/dwrite_private.h	2026-12-24 22:57:44
++++ b/dlls/dwrite/dwrite_private.h	2026-12-24 23:17:29
+@@ -297,6 +297,7 @@
+     struct dwrite_fonttable gasp;
+     struct dwrite_fonttable cpal;
+     struct dwrite_fonttable colr;
++    struct dwrite_fonttable sbix;
+     struct dwrite_fonttable kern;
+     DWRITE_GLYPH_METRICS *glyphs[GLYPH_MAX/GLYPH_BLOCK_SIZE];
+ 
+@@ -536,6 +537,21 @@
+ extern HRESULT opentype_get_cpal_entries(const struct dwrite_fonttable *table, unsigned int palette,
+         unsigned int first_entry_index, unsigned int entry_count, DWRITE_COLOR_F *entries);
+ extern UINT32 opentype_get_glyph_image_formats(IDWriteFontFace5 *fontface);
++
++struct dwrite_glyph_image
++{
++    const BYTE *data;
++    unsigned int size;
++    unsigned int offset; /* of the data in the table */
++    unsigned int format; /* one of DWRITE_GLYPH_IMAGE_FORMATS */
++    unsigned int ppem;
++    int x, y;            /* lower left corner relative to the glyph origin, y goes up */
++};
++
++extern unsigned int opentype_get_sbix_glyph_formats(const struct dwrite_fonttable *sbix, unsigned int num_glyphs,
++        UINT16 glyph, unsigned int ppem_first, unsigned int ppem_last);
++extern BOOL opentype_get_sbix_glyph_image(const struct dwrite_fonttable *sbix, unsigned int num_glyphs,
++        UINT16 glyph, unsigned int ppem, unsigned int format, struct dwrite_glyph_image *image);
+ extern DWRITE_CONTAINER_TYPE opentype_analyze_container_type(void const *, UINT32);
+ extern HRESULT opentype_get_kerning_pairs(struct dwrite_fontface *fontface, unsigned int count,
+         const UINT16 *glyphs, INT32 *values);
+--- a/dlls/dwrite/font.c	2026-12-24 22:57:44
++++ b/dlls/dwrite/font.c	2026-12-24 23:17:29
+@@ -39,6 +39,7 @@
+ #define MS_GASP_TAG DWRITE_MAKE_OPENTYPE_TAG('g','a','s','p')
+ #define MS_CPAL_TAG DWRITE_MAKE_OPENTYPE_TAG('C','P','A','L')
+ #define MS_COLR_TAG DWRITE_MAKE_OPENTYPE_TAG('C','O','L','R')
++#define MS_SBIX_TAG DWRITE_MAKE_OPENTYPE_TAG('s','b','i','x')
+ 
+ static const FLOAT RECOMMENDED_OUTLINE_AA_THRESHOLD = 100.0f;
+ static const FLOAT RECOMMENDED_OUTLINE_A_THRESHOLD = 350.0f;
+@@ -428,6 +429,9 @@
+     BOOL has_regular_glyphs;          /* TRUE if there's any glyph without a color */
+     UINT16 current_layer;             /* enumerator position, updated with MoveNext */
+     UINT16 max_layer_num;             /* max number of layers for this run */
++    BYTE *pictures;                   /* nonzero for glyphs that are drawn as pictures */
++    BOOL has_pictures;                /* TRUE until the run of pictures is returned */
++    DWRITE_GLYPH_IMAGE_FORMATS outline_format; /* what outlines of this font are */
+     struct dwrite_fonttable colr;     /* used to access layers */
+ };
+ 
+@@ -736,6 +740,15 @@
+     return &fontface->cpal;
+ }
+ 
++/* Kept until the font face goes away, so pictures returned to applications need no reference of their own. */
++static const struct dwrite_fonttable *get_fontface_sbix(struct dwrite_fontface *fontface)
++{
++    EnterCriticalSection(&fontface->cs);
++    get_fontface_table(&fontface->IDWriteFontFace5_iface, MS_SBIX_TAG, &fontface->sbix);
++    LeaveCriticalSection(&fontface->cs);
++    return &fontface->sbix;
++}
++
+ static struct dwrite_font_data * addref_font_data(struct dwrite_font_data *data)
+ {
+     InterlockedIncrement(&data->refcount);
+@@ -884,6 +897,8 @@
+             IDWriteFontFace5_ReleaseFontTable(iface, fontface->cpal.context);
+         if (fontface->colr.context)
+             IDWriteFontFace5_ReleaseFontTable(iface, fontface->colr.context);
++        if (fontface->sbix.context)
++            IDWriteFontFace5_ReleaseFontTable(iface, fontface->sbix.context);
+         if (fontface->kern.context)
+             IDWriteFontFace5_ReleaseFontTable(iface, fontface->kern.context);
+         if (fontface->file)
+@@ -1907,9 +1922,15 @@
+ static HRESULT WINAPI dwritefontface4_GetGlyphImageFormats_(IDWriteFontFace5 *iface, UINT16 glyph,
+     UINT32 ppem_first, UINT32 ppem_last, DWRITE_GLYPH_IMAGE_FORMATS *formats)
+ {
+-    FIXME("%p, %u, %u, %u, %p: stub\n", iface, glyph, ppem_first, ppem_last, formats);
++    struct dwrite_fontface *fontface = impl_from_IDWriteFontFace5(iface);
+ 
+-    return E_NOTIMPL;
++    TRACE("%p, %u, %u, %u, %p.\n", iface, glyph, ppem_first, ppem_last, formats);
++
++    /* Only tells about pictures: Windows returns nothing for outlines and for COLR glyphs. */
++    *formats = opentype_get_sbix_glyph_formats(get_fontface_sbix(fontface), IDWriteFontFace5_GetGlyphCount(iface),
++            glyph, ppem_first, ppem_last);
++
++    return S_OK;
+ }
+ 
+ static DWRITE_GLYPH_IMAGE_FORMATS WINAPI dwritefontface4_GetGlyphImageFormats(IDWriteFontFace5 *iface)
+@@ -1924,14 +1945,83 @@
+ static HRESULT WINAPI dwritefontface4_GetGlyphImageData(IDWriteFontFace5 *iface, UINT16 glyph,
+     UINT32 ppem, DWRITE_GLYPH_IMAGE_FORMATS format, DWRITE_GLYPH_IMAGE_DATA *data, void **context)
+ {
+-    FIXME("%p, %u, %u, %d, %p, %p: stub\n", iface, glyph, ppem, format, data, context);
++    static const BYTE png_signature[8] = {0x89,'P','N','G','\r','\n',0x1a,'\n'};
++    struct dwrite_fontface *fontface = impl_from_IDWriteFontFace5(iface);
++    struct dwrite_glyph_image image;
++    DWRITE_GLYPH_METRICS metrics;
++    int advance, upem, em, top;
++    HRESULT hr;
+ 
+-    return E_NOTIMPL;
++    TRACE("%p, %u, %u, %d, %p, %p.\n", iface, glyph, ppem, format, data, context);
++
++    *context = NULL;
++    memset(data, 0, sizeof(*data));
++
++    switch (format)
++    {
++        case DWRITE_GLYPH_IMAGE_FORMATS_PNG:
++        case DWRITE_GLYPH_IMAGE_FORMATS_JPEG:
++        case DWRITE_GLYPH_IMAGE_FORMATS_TIFF:
++        case DWRITE_GLYPH_IMAGE_FORMATS_SVG:
++        case DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8:
++            break;
++        default:
++            return E_INVALIDARG;
++    }
++
++    /* It's not a failure when there is no such picture. */
++    if (!opentype_get_sbix_glyph_image(get_fontface_sbix(fontface), IDWriteFontFace5_GetGlyphCount(iface), glyph,
++            ppem, format, &image))
++    {
++        if (fontface->glyph_image_formats & format & ~DWRITE_GLYPH_IMAGE_FORMATS_PNG)
++            FIXME("format %#x is not supported.\n", format);
++        return S_OK;
++    }
++
++    if (format != DWRITE_GLYPH_IMAGE_FORMATS_PNG)
++    {
++        FIXME("format %#x is not supported.\n", format);
++        return E_NOTIMPL;
++    }
++
++    /* Width and height are the first two fields of the first chunk. */
++    if (image.size < 24 || memcmp(image.data, png_signature, sizeof(png_signature)))
++    {
++        WARN("broken picture for glyph %u.\n", glyph);
++        return S_OK;
++    }
++
++    if (FAILED(hr = IDWriteFontFace5_GetDesignGlyphMetrics(iface, &glyph, 1, &metrics, FALSE)))
++        return hr;
++
++    data->imageData = image.data;
++    data->imageDataSize = image.size;
++    data->uniqueDataId = image.offset;
++    data->pixelsPerEm = image.ppem;
++    data->pixelSize.width = RtlUlongByteSwap(*(const ULONG *)(image.data + 16));
++    data->pixelSize.height = RtlUlongByteSwap(*(const ULONG *)(image.data + 20));
++
++    /* Origins are relative to the top left corner of the picture. The vertical ones are half the advance from
++       that corner, wherever the picture is relative to the horizontal origin. */
++    upem = max(fontface->metrics.designUnitsPerEm, 1);
++    em = image.ppem;
++    advance = MulDiv(metrics.advanceWidth, em, upem);
++    top = (int)data->pixelSize.height + image.y;
++    data->horizontalLeftOrigin.x = -image.x;
++    data->horizontalLeftOrigin.y = top;
++    data->horizontalRightOrigin.x = advance - image.x;
++    data->horizontalRightOrigin.y = top;
++    data->verticalTopOrigin.x = MulDiv(metrics.advanceWidth, em, upem * 2);
++    data->verticalTopOrigin.y = top - MulDiv(metrics.verticalOriginY, em, upem);
++    data->verticalBottomOrigin.x = data->verticalTopOrigin.x;
++    data->verticalBottomOrigin.y = data->verticalTopOrigin.y + MulDiv(metrics.advanceHeight, em, upem);
++
++    return S_OK;
+ }
+ 
+ static void WINAPI dwritefontface4_ReleaseGlyphImageData(IDWriteFontFace5 *iface, void *context)
+ {
+-    FIXME("%p, %p: stub\n", iface, context);
++    TRACE("%p, %p.\n", iface, context);
+ }
+ 
+ static UINT32 WINAPI dwritefontface5_GetFontAxisValueCount(IDWriteFontFace5 *iface)
+@@ -5247,6 +5337,7 @@
+     fontface->gasp.exists = TRUE;
+     fontface->cpal.exists = TRUE;
+     fontface->colr.exists = TRUE;
++    fontface->sbix.exists = TRUE;
+     fontface->kern.exists = TRUE;
+     fontface->index = desc->index;
+     fontface->simulations = desc->simulations;
+@@ -6283,6 +6374,7 @@
+         free(glyphenum->color_offsets);
+         free(glyphenum->glyphindices);
+         free(glyphenum->glyphs);
++        free(glyphenum->pictures);
+         if (glyphenum->colr.context)
+             IDWriteFontFace5_ReleaseFontTable(glyphenum->fontface, glyphenum->colr.context);
+         IDWriteFontFace5_Release(glyphenum->fontface);
+@@ -6317,7 +6409,7 @@
+         UINT32 first_glyph = 0;
+ 
+         for (g = 0; g < glyphenum->run.glyphCount; g++) {
+-            if (glyphenum->glyphs[g].num_layers == 0) {
++            if (glyphenum->glyphs[g].num_layers == 0 && !glyphenum->pictures[g]) {
+                 glyphenum->glyphindices[g] = glyphenum->glyphs[g].glyph;
+                 first_glyph = min(first_glyph, g);
+             }
+@@ -6332,12 +6424,14 @@
+         colorrun->baselineOriginY = glyphenum->origin.y;
+         colorrun->glyphRun.glyphCount = glyphenum->run.glyphCount;
+         colorrun->paletteIndex = 0xffff;
++        colorrun->glyphImageFormat = glyphenum->outline_format;
+         memset(&colorrun->runColor, 0, sizeof(colorrun->runColor));
+         glyphenum->has_regular_glyphs = FALSE;
+         return TRUE;
+     }
+     else {
+         colorrun->glyphRun.glyphCount = 0;
++        colorrun->glyphImageFormat = glyphenum->outline_format | DWRITE_GLYPH_IMAGE_FORMATS_COLR;
+         got_palette_index = FALSE;
+     }
+ 
+@@ -6394,6 +6488,46 @@
+     return colorrun->glyphRun.glyphCount > 0;
+ }
+ 
++/* All the pictures are one run, after everything drawn from outlines. */
++static BOOL colorglyphenum_build_picture_run(struct dwrite_colorglyphenum *glyphenum)
++{
++    DWRITE_COLOR_GLYPH_RUN1 *colorrun = &glyphenum->colorrun;
++    unsigned int g, count = 0;
++    float skipped = 0.0f;
++
++    for (g = 0; g < glyphenum->run.glyphCount; ++g)
++    {
++        if (!glyphenum->pictures[g])
++        {
++            skipped += glyphenum->advances[g];
++            continue;
++        }
++
++        if (count)
++            glyphenum->color_advances[count - 1] += skipped;
++        else
++        {
++            colorrun->baselineOriginX = glyphenum->origin.x + get_glyph_origin(glyphenum, g);
++            colorrun->baselineOriginY = glyphenum->origin.y;
++        }
++        skipped = 0.0f;
++
++        glyphenum->glyphindices[count] = glyphenum->glyphs[g].glyph;
++        glyphenum->color_advances[count] = glyphenum->advances[g];
++        if (glyphenum->color_offsets)
++            glyphenum->color_offsets[count] = glyphenum->offsets[g];
++        ++count;
++    }
++
++    colorrun->glyphRun.glyphCount = count;
++    colorrun->paletteIndex = 0xffff;
++    colorrun->glyphImageFormat = DWRITE_GLYPH_IMAGE_FORMATS_PNG;
++    memset(&colorrun->runColor, 0, sizeof(colorrun->runColor));
++    glyphenum->has_pictures = FALSE;
++
++    return count > 0;
++}
++
+ static HRESULT WINAPI colorglyphenum_MoveNext(IDWriteColorGlyphRunEnumerator1 *iface, BOOL *has_run)
+ {
+     struct dwrite_colorglyphenum *glyphenum = impl_from_IDWriteColorGlyphRunEnumerator1(iface);
+@@ -6411,6 +6545,11 @@
+             glyphenum->current_layer++;
+     }
+ 
++    if (!glyphenum->colorrun.glyphRun.glyphCount && glyphenum->has_regular_glyphs)
++        colorglyphenum_build_color_run(glyphenum);
++    else if (!glyphenum->colorrun.glyphRun.glyphCount && glyphenum->has_pictures)
++        colorglyphenum_build_picture_run(glyphenum);
++
+     *has_run = glyphenum->colorrun.glyphRun.glyphCount > 0;
+ 
+     return S_OK;
+@@ -6466,33 +6605,23 @@
+     struct dwrite_colorglyphenum *colorglyphenum;
+     BOOL colorfont, has_colored_glyph;
+     struct dwrite_fontface *fontface;
+-    unsigned int i;
++    unsigned int i, glyph_count = 0;
+ 
+     *ret = NULL;
+ 
+     fontface = unsafe_impl_from_IDWriteFontFace(run->fontFace);
+ 
+-    colorfont = IDWriteFontFace5_IsColorFont(&fontface->IDWriteFontFace5_iface) &&
+-            IDWriteFontFace5_GetColorPaletteCount(&fontface->IDWriteFontFace5_iface) > palette;
+-    if (!colorfont)
+-        return DWRITE_E_NOCOLOR;
++    /* What the font does not have, or what is not supported, is the same as no color at all. */
++    formats &= fontface->glyph_image_formats;
++    if (formats & (DWRITE_GLYPH_IMAGE_FORMATS_SVG | DWRITE_GLYPH_IMAGE_FORMATS_JPEG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF
++            | DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8))
++        FIXME("Unimplemented formats requested %#x.\n", formats);
+ 
+-    if (!(formats & (DWRITE_GLYPH_IMAGE_FORMATS_COLR |
+-                     DWRITE_GLYPH_IMAGE_FORMATS_SVG |
+-                     DWRITE_GLYPH_IMAGE_FORMATS_PNG |
+-                     DWRITE_GLYPH_IMAGE_FORMATS_JPEG |
+-                     DWRITE_GLYPH_IMAGE_FORMATS_TIFF |
+-                     DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8)))
+-    {
++    colorfont = (formats & DWRITE_GLYPH_IMAGE_FORMATS_COLR)
++            && IDWriteFontFace5_GetColorPaletteCount(&fontface->IDWriteFontFace5_iface) > palette;
++    if (!colorfont && !(formats & DWRITE_GLYPH_IMAGE_FORMATS_PNG))
+         return DWRITE_E_NOCOLOR;
+-    }
+ 
+-    if (formats & ~(DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF | DWRITE_GLYPH_IMAGE_FORMATS_COLR))
+-    {
+-        FIXME("Unimplemented formats requested %#x.\n", formats);
+-        return E_NOTIMPL;
+-    }
+-
+     if (!(colorglyphenum = calloc(1, sizeof(*colorglyphenum))))
+         return E_OUTOFMEMORY;
+ 
+@@ -6508,13 +6637,19 @@
+     colorglyphenum->run.glyphOffsets = NULL;
+     colorglyphenum->palette = palette;
+     memset(&colorglyphenum->colr, 0, sizeof(colorglyphenum->colr));
+-    colorglyphenum->colr.exists = TRUE;
++    colorglyphenum->outline_format = fontface->glyph_image_formats
++            & (DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF);
++    colorglyphenum->colr.exists = colorfont;
+     get_fontface_table(&fontface->IDWriteFontFace5_iface, MS_COLR_TAG, &colorglyphenum->colr);
+     colorglyphenum->current_layer = 0;
+     colorglyphenum->max_layer_num = 0;
+ 
+     colorglyphenum->glyphs = calloc(run->glyphCount, sizeof(*colorglyphenum->glyphs));
++    colorglyphenum->pictures = calloc(run->glyphCount, sizeof(*colorglyphenum->pictures));
+ 
++    if (formats & DWRITE_GLYPH_IMAGE_FORMATS_PNG)
++        glyph_count = IDWriteFontFace5_GetGlyphCount(&fontface->IDWriteFontFace5_iface);
++
+     has_colored_glyph = FALSE;
+     colorglyphenum->has_regular_glyphs = FALSE;
+     for (i = 0; i < run->glyphCount; i++) {
+@@ -6522,7 +6657,14 @@
+             colorglyphenum->max_layer_num = max(colorglyphenum->max_layer_num, colorglyphenum->glyphs[i].num_layers);
+             has_colored_glyph = TRUE;
+         }
+-        if (colorglyphenum->glyphs[i].num_layers == 0)
++        else if ((formats & DWRITE_GLYPH_IMAGE_FORMATS_PNG)
++                && (opentype_get_sbix_glyph_formats(get_fontface_sbix(fontface), glyph_count, run->glyphIndices[i], 0, ~0u)
++                & DWRITE_GLYPH_IMAGE_FORMATS_PNG)) {
++            colorglyphenum->pictures[i] = 1;
++            colorglyphenum->has_pictures = TRUE;
++            has_colored_glyph = TRUE;
++        }
++        if (colorglyphenum->glyphs[i].num_layers == 0 && !colorglyphenum->pictures[i])
+             colorglyphenum->has_regular_glyphs = TRUE;
+     }
+ 
+@@ -6549,7 +6691,7 @@
+     colorglyphenum->colorrun.glyphRun.glyphOffsets = colorglyphenum->color_offsets;
+     colorglyphenum->colorrun.glyphRunDescription = NULL; /* FIXME */
+     colorglyphenum->colorrun.measuringMode = measuring_mode;
+-    colorglyphenum->colorrun.glyphImageFormat = DWRITE_GLYPH_IMAGE_FORMATS_NONE; /* FIXME */
++    colorglyphenum->colorrun.glyphImageFormat = DWRITE_GLYPH_IMAGE_FORMATS_NONE;
+ 
+     if (run->glyphAdvances)
+         memcpy(colorglyphenum->advances, run->glyphAdvances, run->glyphCount * sizeof(FLOAT));
+--- a/dlls/dwrite/freetype.c	2026-12-24 22:57:44
++++ b/dlls/dwrite/freetype.c	2026-12-24 23:17:29
+@@ -80,6 +80,7 @@
+ MAKE_FUNCPTR(FT_MulDiv);
+ MAKE_FUNCPTR(FT_New_Memory_Face);
+ MAKE_FUNCPTR(FT_New_Size);
++MAKE_FUNCPTR(FT_Open_Face);
+ MAKE_FUNCPTR(FT_Outline_Copy);
+ MAKE_FUNCPTR(FT_Outline_Decompose);
+ MAKE_FUNCPTR(FT_Outline_Done);
+@@ -146,6 +147,7 @@
+     LOAD_FUNCPTR(FT_MulDiv)
+     LOAD_FUNCPTR(FT_New_Memory_Face)
+     LOAD_FUNCPTR(FT_New_Size)
++    LOAD_FUNCPTR(FT_Open_Face)
+     LOAD_FUNCPTR(FT_Outline_Copy)
+     LOAD_FUNCPTR(FT_Outline_Decompose)
+     LOAD_FUNCPTR(FT_Outline_Done)
+@@ -182,17 +184,95 @@
+     return STATUS_SUCCESS;
+ }
+ 
++/* FreeType ignores the outlines of a font that has an 'sbix' table, and gives scaled pictures instead. Windows
++   gives the outlines, and hands out the pictures separately. For such fonts FreeType reads the file through
++   a stream in which that table has another name. */
++struct sbix_stream
++{
++    FT_StreamRec stream;
++    const BYTE *data;
++    unsigned long tag_offset; /* of the table name in the file */
++};
++
++static unsigned long read_sbix_stream(FT_Stream stream, unsigned long offset, unsigned char *buffer, unsigned long count)
++{
++    struct sbix_stream *object = stream->descriptor.pointer;
++    unsigned int i;
++
++    if (!count) return offset > stream->size; /* just a seek, returns an error */
++    if (offset >= stream->size) return 0;
++
++    count = min(count, stream->size - offset);
++    memcpy(buffer, object->data + offset, count);
++    for (i = 0; i < 4; ++i)
++    {
++        if (object->tag_offset + i >= offset && object->tag_offset + i - offset < count)
++            buffer[object->tag_offset + i - offset] = '-';
++    }
++
++    return count;
++}
++
++static unsigned int read_be_dword(const BYTE *data)
++{
++    return (unsigned int)data[0] << 24 | data[1] << 16 | data[2] << 8 | data[3];
++}
++
++/* Returns 0 if the font has no 'sbix' table. */
++static unsigned long find_sbix_tag(const BYTE *data, unsigned long size, unsigned int index)
++{
++    unsigned long offset = 0;
++    unsigned int i, count;
++
++    if (size < 12) return 0;
++
++    if (!memcmp(data, "ttcf", 4))
++    {
++        index &= 0xffff;
++        if (index >= read_be_dword(data + 8) || size < 16 + index * 4ul) return 0;
++        offset = read_be_dword(data + 12 + index * 4);
++        if (offset > size - 12) return 0;
++    }
++
++    count = data[offset + 4] << 8 | data[offset + 5];
++    for (i = 0, offset += 12; i < count && size - offset >= 16; ++i, offset += 16)
++    {
++        if (!memcmp(data + offset, "sbix", 4)) return offset;
++    }
++
++    return 0;
++}
++
+ static NTSTATUS create_font_object(void *args)
+ {
+     struct create_font_object_params *params = args;
++    struct sbix_stream *object = NULL;
+     FT_Face face = NULL;
+     FT_Error fterror;
++    unsigned long tag;
+ 
++    if ((tag = find_sbix_tag(params->data, params->size, params->index)))
++    {
++        if (!(object = calloc(1, sizeof(*object)))) return STATUS_NO_MEMORY;
++        object->data = params->data;
++        object->tag_offset = tag;
++        object->stream.size = params->size;
++        object->stream.descriptor.pointer = object;
++        object->stream.read = read_sbix_stream;
++    }
++
+     pthread_mutex_lock( &library_lock );
+-    fterror = pFT_New_Memory_Face(library, params->data, params->size, params->index, &face);
++    if (object)
++    {
++        FT_Open_Args open = { .flags = FT_OPEN_STREAM, .stream = &object->stream };
++        fterror = pFT_Open_Face(library, &open, params->index, &face);
++    }
++    else
++        fterror = pFT_New_Memory_Face(library, params->data, params->size, params->index, &face);
+     pthread_mutex_unlock( &library_lock );
+     if (fterror != FT_Err_Ok)
+     {
++        free(object);
+         WARN("Failed to create a face object, error %d.\n", fterror);
+         return STATUS_UNSUCCESSFUL;
+     }
+@@ -205,10 +285,17 @@
+ static NTSTATUS release_font_object(void *args)
+ {
+     struct release_font_object_params *params = args;
++    FT_Face face = FaceFromObject(params->object);
++    struct sbix_stream *object = NULL;
+ 
++    if (!face) return STATUS_SUCCESS;
++    if (face->stream && face->stream->read == read_sbix_stream)
++        object = face->stream->descriptor.pointer;
++
+     pthread_mutex_lock( &library_lock );
+-    pFT_Done_Face(FaceFromObject(params->object));
++    pFT_Done_Face(face);
+     pthread_mutex_unlock( &library_lock );
++    free(object);
+     return STATUS_SUCCESS;
+ }
+ 
+--- a/dlls/dwrite/opentype.c	2026-12-24 22:57:44
++++ b/dlls/dwrite/opentype.c	2026-12-24 23:17:29
+@@ -51,6 +51,8 @@
+ #define MS_PNG__TAG DWRITE_MAKE_OPENTYPE_TAG('p','n','g',' ')
+ #define MS_JPG__TAG DWRITE_MAKE_OPENTYPE_TAG('j','p','g',' ')
+ #define MS_TIFF_TAG DWRITE_MAKE_OPENTYPE_TAG('t','i','f','f')
++#define MS_DUPE_TAG DWRITE_MAKE_OPENTYPE_TAG('d','u','p','e')
++#define MS_FLIP_TAG DWRITE_MAKE_OPENTYPE_TAG('f','l','i','p')
+ 
+ #define MS_WOFF_TAG DWRITE_MAKE_OPENTYPE_TAG('w','O','F','F')
+ #define MS_WOF2_TAG DWRITE_MAKE_OPENTYPE_TAG('w','O','F','2')
+@@ -2089,7 +2091,7 @@
+ 
+ void opentype_get_font_properties(const struct file_stream_desc *stream_desc, struct dwrite_font_props *props)
+ {
+-    struct dwrite_fonttable os2, head, post, colr, cpal;
++    struct dwrite_fonttable os2, head, post, colr, cpal, sbix;
+     BOOL is_symbol, is_monospaced;
+ 
+     opentype_get_font_table(stream_desc, MS_OS2_TAG, &os2);
+@@ -2224,6 +2226,14 @@
+         IDWriteFontFileStream_ReleaseFileFragment(stream_desc->stream, colr.context);
+     }
+ 
++    /* Fonts with embedded pictures count too. */
++    opentype_get_font_table(stream_desc, MS_SBIX_TAG, &sbix);
++    if (sbix.data)
++    {
++        props->flags |= FONT_IS_COLORED;
++        IDWriteFontFileStream_ReleaseFileFragment(stream_desc->stream, sbix.context);
++    }
++
+     TRACE("stretch %d, weight %d, style %d\n", props->stretch, props->weight, props->style);
+ 
+     if (os2.data)
+@@ -3079,6 +3089,117 @@
+     return exists;
+ }
+ 
++/* Finds the picture of a glyph in one strike. A picture can point to that of another glyph. */
++static BOOL opentype_get_sbix_strike_image(const struct dwrite_fonttable *sbix, unsigned int num_glyphs,
++        unsigned int strike_offset, UINT16 glyph, struct dwrite_glyph_image *image)
++{
++    unsigned int i, start, end, offsets = strike_offset + FIELD_OFFSET(struct sbix_strike, glyphdata_offsets);
++    const struct sbix_glyph_data *data;
++
++    for (i = 0; i < 4; ++i)
++    {
++        if (glyph >= num_glyphs || !table_read_ensure(sbix, offsets, (glyph + 2) * sizeof(DWORD)))
++            return FALSE;
++
++        start = table_read_be_dword(sbix, offsets + glyph * sizeof(DWORD));
++        end = table_read_be_dword(sbix, offsets + (glyph + 1) * sizeof(DWORD));
++        if (end <= start || end - start < FIELD_OFFSET(struct sbix_glyph_data, data[sizeof(WORD)])
++                || start > sbix->size - strike_offset
++                || !(data = table_read_ensure(sbix, strike_offset + start, end - start)))
++        {
++            return FALSE;
++        }
++
++        image->data = data->data;
++        image->size = end - start - FIELD_OFFSET(struct sbix_glyph_data, data);
++        image->offset = strike_offset + start + FIELD_OFFSET(struct sbix_glyph_data, data);
++        image->x = (short)GET_BE_WORD(data->originOffsetX);
++        image->y = (short)GET_BE_WORD(data->originOffsetY);
++
++        switch (data->graphic_type)
++        {
++            case MS_PNG__TAG:
++                image->format = DWRITE_GLYPH_IMAGE_FORMATS_PNG;
++                return TRUE;
++            case MS_JPG__TAG:
++                image->format = DWRITE_GLYPH_IMAGE_FORMATS_JPEG;
++                return TRUE;
++            case MS_TIFF_TAG:
++                image->format = DWRITE_GLYPH_IMAGE_FORMATS_TIFF;
++                return TRUE;
++            case MS_FLIP_TAG:
++                /* Not in the OpenType specification: the same picture mirrored. Mirroring is not done. */
++            case MS_DUPE_TAG:
++                glyph = GET_BE_WORD(*(const WORD *)data->data);
++                break;
++            default:
++                return FALSE;
++        }
++    }
++
++    return FALSE;
++}
++
++/* Walks the strikes, *index is the position. Returns the offset of the next one, or 0. */
++static unsigned int opentype_get_next_sbix_strike(const struct dwrite_fonttable *sbix, unsigned int *index,
++        unsigned int *ppem)
++{
++    unsigned int offset, position = FIELD_OFFSET(struct sbix_header, strike_offset);
++
++    if (*index >= table_read_be_dword(sbix, FIELD_OFFSET(struct sbix_header, num_strikes))
++            || *index >= sbix->size / sizeof(DWORD))
++        return 0;
++
++    offset = table_read_be_dword(sbix, position + *index * sizeof(DWORD));
++    if (!table_read_ensure(sbix, offset, FIELD_OFFSET(struct sbix_strike, glyphdata_offsets)))
++        return 0;
++
++    *ppem = table_read_be_word(sbix, offset + FIELD_OFFSET(struct sbix_strike, ppem));
++    ++*index;
++    return offset;
++}
++
++unsigned int opentype_get_sbix_glyph_formats(const struct dwrite_fonttable *sbix, unsigned int num_glyphs,
++        UINT16 glyph, unsigned int ppem_first, unsigned int ppem_last)
++{
++    unsigned int index = 0, offset, ppem, ret = 0;
++    struct dwrite_glyph_image image;
++
++    while ((offset = opentype_get_next_sbix_strike(sbix, &index, &ppem)))
++    {
++        if (ppem < ppem_first || ppem > ppem_last)
++            continue;
++        if (opentype_get_sbix_strike_image(sbix, num_glyphs, offset, glyph, &image))
++            ret |= image.format;
++    }
++
++    return ret;
++}
++
++/* The smallest picture that is not smaller than requested, or the largest one. */
++BOOL opentype_get_sbix_glyph_image(const struct dwrite_fonttable *sbix, unsigned int num_glyphs,
++        UINT16 glyph, unsigned int ppem, unsigned int format, struct dwrite_glyph_image *ret)
++{
++    unsigned int index = 0, offset, strike_ppem;
++    struct dwrite_glyph_image image;
++    BOOL found = FALSE;
++
++    while ((offset = opentype_get_next_sbix_strike(sbix, &index, &strike_ppem)))
++    {
++        if (!strike_ppem)
++            continue;
++        if (found && (ret->ppem >= ppem ? strike_ppem < ppem || strike_ppem >= ret->ppem : strike_ppem <= ret->ppem))
++            continue;
++        if (!opentype_get_sbix_strike_image(sbix, num_glyphs, offset, glyph, &image) || image.format != format)
++            continue;
++        image.ppem = strike_ppem;
++        *ret = image;
++        found = TRUE;
++    }
++
++    return found;
++}
++
+ static unsigned int opentype_get_sbix_formats(IDWriteFontFace5 *fontface)
+ {
+     unsigned int num_strikes, num_glyphs, i, j, ret = 0;
+@@ -3115,6 +3236,8 @@
+             if (!strike)
+                 continue;
+ 
++            /* Strikes are the same pictures in different sizes. One picture tells the format of a strike, reading
++               headers of them all would touch every page of the table, which is 190 megabytes in some fonts. */
+             for (j = 0; j < num_glyphs; j++)
+             {
+                 unsigned int offset = GET_BE_DWORD(strike->glyphdata_offsets[j]);
+@@ -3139,9 +3262,14 @@
+                     case MS_TIFF_TAG:
+                         ret |= DWRITE_GLYPH_IMAGE_FORMATS_TIFF;
+                         break;
++                    case MS_DUPE_TAG:
++                    case MS_FLIP_TAG:
++                        continue;
+                     default:
+-                        FIXME("unexpected bitmap format %s\n", debugstr_fourcc(GET_BE_DWORD(glyph_data->graphic_type)));
++                        FIXME("unexpected bitmap format %s\n", debugstr_fourcc(glyph_data->graphic_type));
++                        continue;
+                 }
++                break;
+             }
+         }
+     }
