@@ -20,6 +20,7 @@ use crate::{Host, Object, Status};
 
 pub mod ledger;
 pub mod tree;
+pub mod view;
 
 /// 文档「Registry Key Security and Access Rights」
 pub const KEY_QUERY_VALUE: u32 = 0x1;

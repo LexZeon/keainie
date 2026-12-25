@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 32 位那一边看到的登记项。
+//!
+//! 64 位的 Windows 上，32 位程序写 `HKLM\Software\X`，落到的是 `HKLM\Software\Wow6432Node\X`，两种程序各有一份；字体、文件关联这些
+//! 两边是同一份（文档「Registry Redirector」「Registry Keys Affected by WOW64」）。哪几把共用，照真 Windows 2025 答的
+//! （tools/nt-answers/wowreg.c，64 位、32 位程序各问一遍）：文档的表里写着共用的，`TransactionServer`、`Language Pack`、
+//! `Shared Tools\MSInfo` 三把其实各有一份。
+//!
+//! 看哪一边是开键的那一刻定的：标志 `KEY_WOW64_32KEY`、`KEY_WOW64_64KEY`（文档「Accessing an Alternate Registry View」），
+//! 没给的 32 位程序看自己那边，拿着 64 位那边的键往下开的还在那边（from_high_0）。算的都是从根起的整条路径（[`narrow`]）。
+
+use super::{same_name, BACKSLASH};
+use crate::Status;
+
+pub const KEY_WOW64_64KEY: u32 = 0x100;
+pub const KEY_WOW64_32KEY: u32 = 0x200;
+
+const NODE: &str = "Wow6432Node";
+/// `Software` 下面两边是同一把的
+const SHARED: [&str; 45] = [
+    r"Clients",
+    r"Policies",
+    r"RegisteredApplications",
+    r"Microsoft\COM3",
+    r"Microsoft\Cryptography\Calais\Current",
+    r"Microsoft\Cryptography\Calais\Readers",
+    r"Microsoft\Cryptography\Services",
+    r"Microsoft\CTF\SystemShared",
+    r"Microsoft\CTF\TIP",
+    r"Microsoft\DFS",
+    r"Microsoft\Driver Signing",
+    r"Microsoft\EnterpriseCertificates",
+    r"Microsoft\EventSystem",
+    r"Microsoft\MSMQ",
+    r"Microsoft\Non-Driver Signing",
+    r"Microsoft\Notepad\DefaultFonts",
+    r"Microsoft\OLE",
+    r"Microsoft\RAS",
+    r"Microsoft\RPC",
+    r"Microsoft\SystemCertificates",
+    r"Microsoft\TermServLicensing",
+    r"Microsoft\Windows\CurrentVersion\App Paths",
+    r"Microsoft\Windows\CurrentVersion\Control Panel\Cursors\Schemes",
+    r"Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers",
+    r"Microsoft\Windows\CurrentVersion\Explorer\DriveIcons",
+    r"Microsoft\Windows\CurrentVersion\Explorer\KindMap",
+    r"Microsoft\Windows\CurrentVersion\Group Policy",
+    r"Microsoft\Windows\CurrentVersion\Policies",
+    r"Microsoft\Windows\CurrentVersion\PreviewHandlers",
+    r"Microsoft\Windows\CurrentVersion\Setup",
+    r"Microsoft\Windows\CurrentVersion\Telephony\Locations",
+    r"Microsoft\Windows NT\CurrentVersion\Console",
+    r"Microsoft\Windows NT\CurrentVersion\FontDpi",
+    r"Microsoft\Windows NT\CurrentVersion\FontLink",
+    r"Microsoft\Windows NT\CurrentVersion\FontMapper",
+    r"Microsoft\Windows NT\CurrentVersion\Fonts",
+    r"Microsoft\Windows NT\CurrentVersion\FontSubstitutes",
+    r"Microsoft\Windows NT\CurrentVersion\Gre_Initialize",
+    r"Microsoft\Windows NT\CurrentVersion\Image File Execution Options",
+    r"Microsoft\Windows NT\CurrentVersion\NetworkCards",
+    r"Microsoft\Windows NT\CurrentVersion\Perflib",
+    r"Microsoft\Windows NT\CurrentVersion\Ports",
+    r"Microsoft\Windows NT\CurrentVersion\Print",
+    r"Microsoft\Windows NT\CurrentVersion\ProfileList",
+    r"Microsoft\Windows NT\CurrentVersion\Time Zones",
+];
+/// `Classes` 下面各有一份的，别的都是同一把
+const OWN_CLASSES: [&str; 5] = ["CLSID", "DirectShow", "Interface", "Media Type", "MediaFoundation"];
+
+fn is(part: &[u16], name: &str) -> bool {
+    part.len() == name.len() && part.iter().zip(name.bytes()).all(|(&a, b)| {
+        u8::try_from(a).is_ok_and(|a| a.eq_ignore_ascii_case(&b))
+    })
+}
+
+/// `path` 在 `head` 里面或者就是它
+fn under(path: &[&[u16]], head: &str) -> bool {
+    let mut parts = path.iter();
+    head.split('\\').all(|name| parts.next().is_some_and(|part| is(part, name)))
+}
+
+/// 从根起的整条路径（`\REGISTRY\MACHINE\…`）在 32 位那一边是哪一把。两边一样的是 None
+pub fn narrow(path: &[u16]) -> Option<Vec<u16>> {
+    let parts: Vec<&[u16]> = path.split(|&unit| unit == BACKSLASH).filter(|part| !part.is_empty()).collect();
+    let (machine, user) = (parts.get(1).is_some_and(|p| is(p, "MACHINE")), parts.get(1).is_some_and(|p| is(p, "USER")));
+    let node: Vec<u16> = NODE.encode_utf16().collect();
+    let strip = |rest: &[&'_ [u16]]| usize::from(rest.first().is_some_and(|part| is(part, NODE)));
+    let (keep, rest) = if machine && parts.get(2).is_some_and(|p| is(p, "SOFTWARE")) {
+        let rest = &parts[3 + strip(&parts[3..])..];
+        if !rest.first().is_some_and(|p| is(p, "Classes")) {
+            let shared = SHARED.iter().any(|head| under(rest, head));
+            return join(path, &parts[..3], (!shared).then_some(&node[..]), rest);
+        }
+        ([&parts[..3], &rest[..1]].concat(), &rest[1..])
+    } else if user && parts.get(3).is_some_and(|p| is(p, "Software")) && parts.get(4).is_some_and(|p| is(p, "Classes")) {
+        (parts[..5].to_vec(), &parts[5..])
+    } else if user && parts.get(2).is_some_and(|p| p.len() > 8 && is(&p[p.len() - 8..], "_Classes")) {
+        (parts[..3].to_vec(), &parts[3..])
+    } else {
+        return None;
+    };
+    // `Classes\Wow6432Node` 自己照原样
+    let inner = &rest[if rest.len() > 1 { strip(rest) } else { 0 }..];
+    let own = inner.first().is_some_and(|part| OWN_CLASSES.iter().any(|name| is(part, name)));
+    join(path, &keep, own.then_some(&node[..]), inner)
+}
+
+fn join(old: &[u16], keep: &[&[u16]], node: Option<&[u16]>, rest: &[&[u16]]) -> Option<Vec<u16>> {
+    let parts = keep.iter().copied().chain(node).chain(rest.iter().copied());
+    let new: Vec<u16> = parts.flat_map(|part| std::iter::once(BACKSLASH).chain(part.iter().copied())).collect();
+    (!same_name(&new, old)).then_some(new)
+}
+
+/// 开键、建键时给的标志说看哪一边。`from` 是从哪把键往下开（没有的是空的，`name` 就是整条路径），`low` 是 32 位程序。
+/// 要看 32 位那边、又不是同一把的，答该开的整条路径；照原样开的是 None
+pub fn look(from: &[u16], name: &[u16], access: u32, low: bool) -> Result<Option<Vec<u16>>, Status> {
+    match (access & KEY_WOW64_32KEY != 0, access & KEY_WOW64_64KEY != 0) {
+        // 两种都要：32 位的系统调用不答应（native_3）；64 位的不看这两位，kernelbase 自己先说
+        (true, true) if low => return Err(Status::INVALID_PARAMETER),
+        (true, true) | (false, true) => return Ok(None),
+        (true, false) => {}
+        // 没说的：32 位程序看自己那边；拿着 64 位那边的键往下开的，还在那边
+        (false, false) if !low || narrow(from).is_some() => return Ok(None),
+        (false, false) => {}
+    }
+    let whole = if from.is_empty() || name.is_empty() {
+        [from, name].concat()
+    } else {
+        [from, &[BACKSLASH], name].concat()
+    };
+    Ok(narrow(&whole))
+}
+
+/// 32 位程序往登记项里写字，开头是这些的换成 32 位那边的（write_*；文档「Registry Redirector」）。要不要换看标志：带着
+/// `KEY_WOW64_64KEY` 开的不换。`path` 是那把键的整条路径：`Classes` 下面的，`system32` 也换。不用换的是 None
+pub fn reword(path: &[u16], text: &[u16]) -> Option<Vec<u16>> {
+    // 大小写要一模一样（%CommonProgramFiles%、%programfiles% 不换）
+    for (from, to) in [
+        ("%ProgramFiles%", "%ProgramFiles(x86)%"),
+        ("%commonprogramfiles%", "%commonprogramfiles(x86)%"),
+    ] {
+        let from: Vec<u16> = from.encode_utf16().collect();
+        if let Some(rest) = text.strip_prefix(&from[..]) {
+            return Some(to.encode_utf16().chain(rest.iter().copied()).collect());
+        }
+    }
+    let classes = path.split(|&unit| unit == BACKSLASH).any(|part| {
+        is(part, "Classes") || part.len() > 8 && is(&part[part.len() - 8..], "_Classes")
+    });
+    if !classes {
+        return None;
+    }
+    ["%SystemRoot%", "%windir%", r"C:\Windows"].into_iter().find_map(|root| {
+        let (head, tail) = text.split_at_checked(root.len())?;
+        let (system, rest) = tail.split_at_checked(r"\system32".len())?;
+        let whole = is(head, root) && is(system, r"\system32") && rest.first().is_none_or(|&unit| unit == BACKSLASH);
+        whole.then(|| head.iter().copied().chain(r"\SysWow64".encode_utf16()).chain(rest.iter().copied()).collect())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ANSWERS: [&str; 2] = [
+        include_str!("../../../../../tools/nt-answers/wowreg/windows-2025.tsv"),
+        include_str!("../../../../../tools/nt-answers/wowreg32/windows-2025.tsv"),
+    ];
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().collect()
+    }
+    fn text(units: &[u16]) -> String {
+        String::from_utf16_lossy(units).to_lowercase()
+    }
+    /// 一行 `Wow/<题名>` 的答案
+    fn answer(low: bool, name: &str) -> &'static str {
+        let line = |line: &&'static str| line.strip_prefix("Wow/")?.strip_prefix(name)?.strip_prefix('\t');
+        ANSWERS[usize::from(low)].lines().find_map(|l| line(&l)).unwrap_or_else(|| panic!("没有 {name}"))
+    }
+
+    /// 哪几把各有一份：照真 Windows 答的一把一把对
+    #[test]
+    fn the_same_keys_are_apart() {
+        let mut seen = 0;
+        for line in ANSWERS[0].lines() {
+            let Some((name, answer)) = line.split_once('\t') else { continue };
+            let (root, name) = if let Some(name) = name.strip_prefix("Wow/LM/") {
+                (r"\REGISTRY\MACHINE\", name)
+            } else if let Some(name) = name.strip_prefix("Wow/CU/") {
+                (r"\REGISTRY\USER\S-1-5-21-1\", name)
+            } else {
+                continue;
+            };
+            let path = format!(r"{root}{}\KeainieProbe", name.replace('.', "\\").replace("_", " ")).replace("Gre Init", "Gre_Init");
+            let ours = narrow(&wide(&path));
+            assert_eq!(ours.is_some(), answer.starts_with("apart"), "{path}");
+            if let (Some(ours), Some(at)) = (ours, answer.find(r"\REGISTRY\MACHINE")) {
+                assert_eq!(text(&ours), answer[at..].to_lowercase());
+                assert_eq!(narrow(&ours), None, "已经在那边的不再转");
+            }
+            seen += 1;
+        }
+        assert!(seen > 70);
+    }
+
+    /// 从哪把键、带什么标志开，落在哪
+    #[test]
+    fn flags_choose_the_side() {
+        let software = r"\REGISTRY\MACHINE\SOFTWARE";
+        let cases: [(&str, &str, &str); 12] = [
+            ("software", r"\REGISTRY\MACHINE", r"SOFTWARE\Microsoft"),
+            ("node", r"\REGISTRY\MACHINE", r"SOFTWARE\WOW6432Node\Microsoft"),
+            ("node_lower", r"\REGISTRY\MACHINE", r"Software\wow6432node"),
+            ("classes", r"\REGISTRY\MACHINE", r"SOFTWARE\Classes\CLSID"),
+            ("classes_node", r"\REGISTRY\MACHINE", r"SOFTWARE\Classes\WOW6432Node\CLSID"),
+            ("native_software", "", software),
+            ("native_user", "", r"\Registry\User\.DEFAULT\Software"),
+            ("from_high", software, "Microsoft"),
+            ("from_low", r"\REGISTRY\MACHINE\SOFTWARE\Wow6432Node", "Microsoft"),
+            ("from_high_node", software, r"WOW6432Node\Microsoft"),
+            ("from_high_deep", r"\REGISTRY\MACHINE\SOFTWARE\Microsoft", r"Windows\CurrentVersion"),
+            ("from_high_self", r"\REGISTRY\MACHINE\SOFTWARE\Microsoft", ""),
+        ];
+        for (name, from, rest) in cases {
+            for low in [false, true] {
+                for (i, access) in [0, KEY_WOW64_32KEY, KEY_WOW64_64KEY].into_iter().enumerate() {
+                    // 64 位程序直接叫 NtOpenKey 时真 Windows 不看标志（kernelbase 自己转），底座分不出是谁叫的
+                    if !low && name.starts_with("native") {
+                        continue;
+                    }
+                    let plain = [from, rest].iter().filter(|p| !p.is_empty()).copied().collect::<Vec<_>>().join("\\");
+                    let ours = look(&wide(from), &wide(rest), access, low).unwrap().map_or(plain, |path| text(&path));
+                    let real = answer(low, &format!("{name}_{i}"));
+                    assert_eq!(ours.to_lowercase(), real[real.find('\\').unwrap()..].to_lowercase(), "{name}_{i} {low}");
+                }
+                let both = look(&wide(from), &wide(rest), KEY_WOW64_32KEY | KEY_WOW64_64KEY, low);
+                assert_eq!(both, if low { Err(Status::INVALID_PARAMETER) } else { Ok(None) });
+            }
+        }
+    }
+
+    /// 32 位程序写的字：换了的才打一行
+    #[test]
+    fn some_words_are_reworded() {
+        let words = [
+            r"%ProgramFiles%\a",
+            r"%CommonProgramFiles%\a",
+            r"%commonprogramfiles%\a",
+            r"%programfiles%\a",
+            r" %ProgramFiles%\a",
+            r"C:\Program Files\a",
+            r"%SystemRoot%\system32\a",
+            r"C:\Windows\System32\a",
+            r"%windir%\system32\a",
+            "%ProgramFiles%",
+        ];
+        for (place, path) in [
+            ("machine", r"\REGISTRY\MACHINE\SOFTWARE\Wow6432Node\KeainieProbe"),
+            ("user", r"\REGISTRY\USER\S-1\SOFTWARE\KeainieProbe"),
+            ("clsid", r"\REGISTRY\MACHINE\SOFTWARE\Classes\WOW6432Node\CLSID\KeainieProbe"),
+            ("prog", r"\REGISTRY\MACHINE\SOFTWARE\Classes\KeainieProbe"),
+        ] {
+            for (i, word) in words.iter().enumerate() {
+                let line = format!("Wow/write_{place}_0_{i}_1\t0 ");
+                let real = ANSWERS[1].lines().find_map(|l| l.strip_prefix(&line[..]));
+                let ours = reword(&wide(path), &wide(word)).map(|word| String::from_utf16_lossy(&word));
+                assert_eq!(ours.as_deref(), real, "{place} {word}");
+            }
+        }
+        assert_eq!(reword(&wide(r"\REGISTRY\MACHINE\SOFTWARE\Classes\x"), &wide(r"C:\Windows\system32x")), None);
+    }
+}
