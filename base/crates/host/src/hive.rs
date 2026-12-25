@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! 注册表的流水账放在哪（ADR 0319；一笔账长什么样、怎么照做在 [`base_nt::registry::ledger`]）：底座文件夹里的
+//! 注册表的流水账放在哪（ADR 0318；一笔账长什么样、怎么照做在 [`base_nt::registry::ledger`]）：底座文件夹里的
 //! `registry.ledger`，每个进程都开着它。
 //!
 //! - 开头 [`HEAD`] 个字节几个进程都映射着：认得出来的记号、账写到哪、几个进程在听、改动树在哪。后面是一笔挨一笔的账，只往后加；

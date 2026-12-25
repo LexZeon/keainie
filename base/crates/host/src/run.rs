@@ -561,7 +561,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         registry.create_font_replacements_key(&user, made);
     };
     own_keys(&calls.registry);
-    // 程序写的几个进程共用、留到下一次（ADR 0319）；登记时的不要，存进种子
+    // 程序写的几个进程共用、留到下一次（ADR 0318）；登记时的不要，存进种子
     if !crate::runtime_registry::is_registering() {
         let plain = || {
             let registry = Registry::new(&user);

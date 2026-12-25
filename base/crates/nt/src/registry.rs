@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! 注册表（ADR 0198）：键和值。每个进程一棵树放在内存里，几个进程共用、存盘靠一本流水账（[`ledger`]，ADR 0319）；
+//! 注册表（ADR 0198）：键和值。每个进程一棵树放在内存里，几个进程共用、存盘靠一本流水账（[`ledger`]，ADR 0318）；
 //! 读 Wine 前缀里的 `.reg` 以后再做。
 //! 一开始有 `\REGISTRY\MACHINE\SOFTWARE`、`\REGISTRY\MACHINE\SYSTEM`、`\REGISTRY\USER\<这个用户的 SID>\SOFTWARE`
 //! （查整条路径时照这样写，NtQueryKey/name：Windows Server 2025 答 `\SOFTWARE\KeainieAnswers`，2022 答 `\Software\…`，底座照新的）：

@@ -12,7 +12,7 @@ const MOST_VALUES: u32 = 0x1_0000;
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `NtFlushKey`（文档「RegFlushKey」）：什么权限的键句柄都行（`/read_only`、`/no_access`）。改的早就写进账本文件了
-    /// （ADR 0319），这里等它落到盘上
+    /// （ADR 0318），这里等它落到盘上
     pub(super) fn flush_key(&self, a: &Arguments) -> Status {
         match self.key_at(a.handle(0), 0) {
             Ok(_) => {
