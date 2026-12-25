@@ -146,7 +146,7 @@ glyphs/gdipic.c	glyphs/gdipic.windows-2025.tsv	8	-lgdi32 -luser32
 glyphs/seen.c	glyphs/seen.windows-2025.tsv	74	-ldwrite -lgdi32 -luser32 -lole32 -lwindowscodecs -luuid
 context.c	context/windows-2025.tsv	329	-
 context.c	context32/windows-2025.tsv	405	-m32
-threads.c	threads/windows-2025.tsv	65	-
+threads.c	threads/windows-2025.tsv	73	-
 threads.c	threads32/windows-2025.tsv	74	-m32
 threads-large.c	threads-large/windows-2025.tsv	6	-m32 -Wl,--large-address-aware
 wparams.c	wparams/windows-2025.tsv	284	-luser32
