@@ -1,0 +1,119 @@
+From: Keainie contributors
+Subject: [PATCH] wow64: Set file allocation sizes and refuse bad calls like Windows.
+
+NtSetInformationFile() did not know FileAllocationInformation, so
+SetFileInformationByHandle(FileAllocationInfo) failed in 32-bit programs
+only. A class or a length that is refused leaves the status block of the
+caller alone, a short length is STATUS_INFO_LENGTH_MISMATCH, and the new
+name of a rename has to end inside the buffer.
+
+Unknown object and section classes are STATUS_INVALID_INFO_CLASS, the
+start address of a thread wants its exact length, and a thread name may
+come in a longer buffer.
+
+tools/nt-answers/windows32, asked on Windows Server 2022 and 2025.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/wow64/file.c
++++ b/dlls/wow64/file.c
+@@ -816,6 +816,7 @@
+     {
+     case FileBasicInformation:   /* FILE_BASIC_INFORMATION */
+     case FilePositionInformation:   /* FILE_POSITION_INFORMATION */
++    case FileAllocationInformation:   /* FILE_ALLOCATION_INFORMATION */
+     case FileEndOfFileInformation:   /* FILE_END_OF_FILE_INFORMATION */
+     case FilePipeInformation:   /* FILE_PIPE_INFORMATION */
+     case FileMailslotSetInformation:   /* FILE_MAILSLOT_SET_INFORMATION */
+@@ -839,6 +840,9 @@
+             FILE_RENAME_INFORMATION *info;
+             ULONG size;
+ 
++            /* the name has to end inside the buffer */
++            if (info32->FileNameLength > len - offsetof( FILE_RENAME_INFORMATION32, FileName ))
++                return STATUS_INVALID_PARAMETER;
+             name.Buffer = info32->FileName;
+             name.Length = info32->FileNameLength;
+             InitializeObjectAttributes( &attr, &name, 0, LongToHandle( info32->RootDirectory ), 0 );
+@@ -851,7 +855,7 @@
+             memcpy( info->FileName, name.Buffer, info->FileNameLength );
+             status = NtSetInformationFile( handle, iosb_32to64( &io, io32 ), info, size, class );
+         }
+-        else status = io.Status = STATUS_INVALID_PARAMETER_3;
++        else return STATUS_INFO_LENGTH_MISMATCH;
+         break;
+ 
+     case FileCompletionInformation:   /* FILE_COMPLETION_INFORMATION */
+@@ -864,13 +868,12 @@
+             info.CompletionKey  = info32->CompletionKey;
+             status = NtSetInformationFile( handle, iosb_32to64( &io, io32 ), &info, sizeof(info), class );
+         }
+-        else status = io.Status = STATUS_INVALID_PARAMETER_3;
++        else return STATUS_INFO_LENGTH_MISMATCH;
+         break;
+ 
+     default:
+         FIXME( "unsupported class %u\n", class );
+-        status = io.Status = STATUS_INVALID_INFO_CLASS;
+-        break;
++        return STATUS_INVALID_INFO_CLASS;
+     }
+     put_iosb( io32, &io );
+     return status;
+--- a/dlls/wow64/process.c
++++ b/dlls/wow64/process.c
+@@ -792,8 +792,15 @@
+         /* FIXME: check buffer alignment */
+         return NtQueryInformationThread( handle, class, ptr, len, retlen );
+ 
+-    case ThreadAffinityMask:  /* ULONG_PTR */
+     case ThreadQuerySetWin32StartAddress:  /* PRTL_THREAD_START_ROUTINE */
++        /* unlike the affinity below, the length has to be exact */
++        if (len != sizeof(ULONG))
++        {
++            if (retlen) *retlen = -(int)sizeof(ULONG);
++            return STATUS_INFO_LENGTH_MISMATCH;
++        }
++        /* fall through */
++    case ThreadAffinityMask:  /* ULONG_PTR */
+     {
+         ULONG_PTR data;
+ 
+@@ -1102,7 +1109,7 @@
+ 
+     case ThreadNameInformation:   /* THREAD_NAME_INFORMATION */
+     case ThreadWineNativeThreadName:
+-        if (len == sizeof(THREAD_NAME_INFORMATION32))
++        if (len >= sizeof(THREAD_NAME_INFORMATION32))
+         {
+             THREAD_NAME_INFORMATION32 *info32 = ptr;
+             THREAD_NAME_INFORMATION info;
+--- a/dlls/wow64/sync.c
++++ b/dlls/wow64/sync.c
+@@ -1091,7 +1091,7 @@
+ 
+     default:
+         FIXME( "unsupported class %u\n", class );
+-        return STATUS_NOT_IMPLEMENTED;
++        return STATUS_INVALID_INFO_CLASS;
+     }
+ }
+ 
+@@ -1154,7 +1154,7 @@
+     }
+     default:
+ 	FIXME( "class %u not implemented\n", class );
+-	return STATUS_NOT_IMPLEMENTED;
++	return STATUS_INVALID_INFO_CLASS;
+     }
+     put_size( ret_ptr, ret_size );
+     return status;
+@@ -1499,7 +1499,7 @@
+ 
+     default:
+         FIXME( "unsupported class %u\n", class );
+-        return STATUS_NOT_IMPLEMENTED;
++        return STATUS_INVALID_INFO_CLASS;
+     }
+ }
+ 

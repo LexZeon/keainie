@@ -2449,10 +2449,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let flush = || {
             let read = |at| self.memory.read_i64(at).filter(|_| self.memory.can_write(at, 8)).map(|v| v as u64);
             let (Some(base), Some(size)) = (read(base_at), read(size_at)) else { return Err(Status::ACCESS_VIOLATION) };
-            // 32 位进程里 wow64.dll 把程序给的那个地址原样递过来，指的是 32 位的 IO_STATUS_BLOCK（状态 4 字节、Information 4 字节）：
-            // 照 64 位的写 16 个字节会盖掉它后面的，kernelbase 的 FlushViewOfFile 就回不去了
-            let room = if base_nt::wow::is_on() { 8 } else { 16 };
-            if !self.memory.can_write(io, room) {
+            if !self.memory.can_write(io, 16) {
                 return Err(Status::ACCESS_VIOLATION);
             }
             process::check_is_this(&self.handles, a.handle(0), PROCESS_VM_OPERATION)?;
@@ -2460,7 +2457,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let status = flushed.err().unwrap_or(Status::SUCCESS);
             let mut block = [0; 16];
             block[..4].copy_from_slice(&status.0.to_ne_bytes());
-            self.memory.write(io, &block[..room as usize]);
+            self.memory.write(io, &block);
             if let Ok(start) = flushed {
                 self.memory.write(base_at, &start.to_ne_bytes());
             }
