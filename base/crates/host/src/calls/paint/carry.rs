@@ -19,11 +19,20 @@ pub(in crate::calls) struct Before {
     pixels: Vec<u32>,
 }
 
-/// 照搬的画面要在那张画面上挪地方：是子窗口，或者客户区在顶层窗口里头挪了（真 Windows 2025 的 `Window/barlate_grow`：照搬过去，
-/// WM_NCPAINT 只有露出来的那块）
-fn moves_pixels(p: &Placing) -> bool {
-    let inset = |window: Rect, client: Rect| (client.left - window.left, client.top - window.top);
-    p.parent != 0 || inset(p.window, p.client) != inset(p.old_window, p.old_client)
+/// 照搬的画面要在那张画面上挪地方，先拷一份：客户区挪了 `by` 的子窗口（只改了右边、下边，只换了边框的，像素就在那里），
+/// 或者客户区在里头挪了的顶层窗口（真 Windows 2025 的 `Window/barlate_grow`：照搬过去，WM_NCPAINT 只有露出来的那块）
+fn moves_pixels(p: &Placing, by: (i32, i32)) -> bool {
+    moves(p.parent != 0, by, [p.old_window, p.old_client], [p.window, p.client])
+}
+
+/// [`moves_pixels`] 的规矩：`was`、`now` 是以前、现在的 [窗口, 客户区]
+fn moves(child: bool, by: (i32, i32), was: [Rect; 2], now: [Rect; 2]) -> bool {
+    let inset = |[window, client]: [Rect; 2]| (client.left - window.left, client.top - window.top);
+    if child {
+        by != (0, 0)
+    } else {
+        inset(was) != inset(now)
+    }
 }
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
@@ -75,13 +84,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let mut seen = self.seen_part(p.hwnd);
         let mut pixels = Vec::new();
-        if moves_pixels(p) && !seen.is_empty() && self.carried(p).is_some() {
+        if let Some(Carried { by, .. }) = self.carried(p).filter(|_| !seen.is_empty()) {
             // 顶层窗口在别的进程的、画面是程序交来的，不搬，整个重画
             match self.canvas_of(p.hwnd) {
-                Some((top, area)) => {
+                Some((top, area)) if moves_pixels(p, by) => {
                     let on = offset(&seen.bounds(), -area.left, -area.top);
                     pixels = self.pixels_in(bitmap::Target::Canvas(top), on);
                 }
+                Some(_) => {}
                 None => seen = Region::empty(),
             }
         }
@@ -115,13 +125,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let now = if done.visible { self.seen_part(p.hwnd) } else { Region::empty() };
         let carried = self.carried(p);
         let landed = landing(&before.seen, &now, carried, &pending);
-        let Some(Carried { by, .. }) = carried.filter(|_| moves_pixels(p) && !landed.kept.is_empty()) else {
+        let Some(Carried { by, .. }) = carried.filter(|c| moves_pixels(p, c.by) && !landed.kept.is_empty()) else {
             return landed;
         };
-        // 子窗口没挪地方的（只改了大小），像素就在那里
-        if p.parent != 0 && by == (0, 0) {
-            return landed;
-        }
         let from = offset(&before.seen.bounds(), by.0, by.1);
         let wide = from.width() as usize;
         let Some((top, area)) = self.canvas_of(p.hwnd).filter(|_| before.pixels.len() == wide * from.height() as usize)
@@ -205,5 +211,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// [`Self::caret_off_moving`] 收起来的放回来：位置是客户区坐标，跟着窗口走
     pub(in crate::calls) fn caret_on_moved(&self, window: u32) {
         self.caret_back(window, (0, 0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 只换边框、只改右边下边的子窗口不拷画面（大的一份几兆，慢二十几倍）；挪了的拷。顶层窗口整张画面跟着走，客户区在里头挪了才拷
+    #[test]
+    fn only_what_moves_is_copied() {
+        let at = |left, top, right, bottom| Rect { left, top, right, bottom };
+        let was = [at(10, 10, 110, 90); 2];
+        assert!(!moves(true, (0, 0), was, was), "只换了边框");
+        assert!(!moves(true, (0, 0), was, [at(10, 10, 100, 80); 2]), "只改了右边、下边");
+        assert!(moves(true, (5, 0), was, [at(15, 10, 115, 90); 2]));
+        assert!(moves(true, (0, -5), was, [at(10, 5, 110, 90); 2]));
+        assert!(!moves(false, (40, 40), was, [at(50, 50, 150, 130); 2]), "顶层窗口整个挪了");
+        assert!(moves(false, (0, 20), was, [at(10, 10, 110, 90), at(10, 30, 110, 90)]), "多了一行菜单");
     }
 }
