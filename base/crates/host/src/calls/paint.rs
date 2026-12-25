@@ -573,7 +573,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut children = self.windows.children_near(hwnd, &inside.bounds(), None);
         children.retain(|child| child.hwnd != but);
         let clips = style & WS_CLIPCHILDREN != 0;
-        let (own, parts) = base_nt::paint::share(inside, clips, &children);
+        // 整个重画的，欠的是整个客户区，子窗口占的、被兄弟盖着的都不去掉（画的时候才裁）：记完以后子窗口再挪开，那里还欠着
+        // （`Whole/redraw_*`、`nocopy_*`，tools/nt-answers/repaint.c；只画露出来的照样去掉，`Whole/grow`）
+        let apart = clips && !matches!(edge, Edge::Whole);
+        let (own, parts) = base_nt::paint::share(inside, apart, &children);
         self.windows
             .with(u64::from(hwnd), |w| w.update.invalidate_region(&own.offset(-client.left, -client.top), true));
         self.sync_paint(hwnd);
@@ -581,6 +584,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             at_once.push(hwnd);
         }
         for (child, part) in children.into_iter().zip(parts).filter(|(_, part)| !part.is_empty()) {
+            // 整个重画的，伸在外面的那一截也欠着，以后挪进来还要画（`Whole/redraw_shrink_moves`）
+            let part = if matches!(edge, Edge::Whole) { child.extent() } else { part };
             let (left, top) = (child.window.left, child.window.top);
             let size = (child.window.width(), child.window.height());
             self.windows.with(u64::from(child.hwnd), |w| match edge {

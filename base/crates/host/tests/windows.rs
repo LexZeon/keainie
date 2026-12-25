@@ -1377,6 +1377,41 @@ fn a_restyled_window_keeps_its_picture() {
     }
 }
 
+/// 带 WS_CLIPCHILDREN 的窗口整个重画，欠的是整个客户区，子窗口占的也在里头：WM_SIZE 里不重画地挪开子窗口，它让出来的那块照样
+/// 欠着（真 Windows 2025 的 `Whole/nocopy_frame`、`redraw_grow_moves`）；只画露出来的照样去掉子窗口占的（`Whole/grow`）
+#[test]
+fn a_whole_repaint_owes_what_children_cover() {
+    use base_nt::window::*;
+    const STILL: u32 = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let top = probe.create(u64::from(WS_POPUP | WS_CLIPCHILDREN), [100, 100, 200, 160], 0);
+    let kid = probe.create(u64::from(WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS), [120, 0, 80, 160], u64::from(top));
+    let _over = probe.create(u64::from(WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS), [130, 0, 20, 160], u64::from(top));
+    probe.call(probe.show_stub, [u64::from(top), u64::from(SW_SHOWNORMAL), 0, 0]);
+    let owed = |hwnd: u32| {
+        let mut rect = [0i32; 4];
+        probe.ask(UPDATE_RECT, &[u64::from(hwnd), rect.as_mut_ptr() as u64, 0]);
+        rect
+    };
+    let clean = || [top, kid].map(|w| probe.ask(VALIDATE, &[u64::from(w), 0]));
+    clean();
+    assert_eq!(probe.set_pos(top, 0, 0, 0, 0, 0, STILL | SWP_NOSIZE | SWP_NOCOPYBITS | SWP_FRAMECHANGED), 1);
+    assert_eq!((owed(top), owed(kid)), ([0, 0, 200, 160], [0, 0, 80, 160]));
+    // 子窗口不重画地挪开，父窗口还欠着那里
+    let quiet = STILL & !SWP_NOMOVE | SWP_NOSIZE | SWP_NOREDRAW;
+    assert_eq!(probe.set_pos(kid, 0, 0, 0, 0, 0, quiet), 1);
+    assert_eq!(owed(top), [0, 0, 200, 160]);
+    assert_eq!(probe.set_pos(kid, 0, 120, 0, 0, 0, quiet), 1);
+    // 只变宽的：露出来的 200～240 里，子窗口（伸在外面、这回露出来的）占的归它自己
+    clean();
+    assert_eq!(probe.set_pos(kid, 0, 0, 0, 100, 160, STILL | SWP_NOREDRAW), 1);
+    clean();
+    assert_eq!(probe.set_pos(top, 0, 0, 0, 240, 160, STILL), 1);
+    assert_eq!((owed(top), owed(kid)), ([220, 0, 240, 160], [80, 0, 100, 160]));
+}
+
 /// 伸在父窗口外面的子窗口：问要画哪里只答露在里面的，记着的还是整个，挪进来都要画；只要画外面那一块的不记
 /// （真 Windows 2025 的 `UpdateClip/cut_again`、`cut_moved_in`、`part_outside`、`part_moved_in`，tools/nt-answers/updateclip.c）
 #[test]
