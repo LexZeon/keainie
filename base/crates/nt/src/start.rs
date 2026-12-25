@@ -26,6 +26,9 @@ pub const SHELL_INFO: usize = 0xd0;
 /// 借来的 shell32、msi 要底座照管理员开一个程序，就在给它的环境变量头一个放这一句（补丁 0019、0030）；底座认了就拿掉，开起来的程序看不到。
 /// 真 Windows 上这一步由系统的服务办，没有公开的调用可用；名字以「=」开头的（像 cmd.exe 的「=C:」）程序自己平常不碰
 pub const RUN_AS_ADMINISTRATOR: &str = "=Keainie:RunAs=administrator";
+/// 借来的 advapi32 的 CreateProcessWithTokenW 放的（补丁 0033），也是在环境变量头一个、认了就拿掉。真 Windows 上由系统的服务替它开，
+/// 看的是叫它的程序有没有 SeImpersonatePrivilege，不看令牌的来历（[`crate::token::Token::can_hand_over`]）
+pub const WITH_TOKEN: &str = "=Keainie:Start=with token";
 pub const RUNTIME_INFO: usize = 0xe0;
 const ENVIRONMENT_SIZE: usize = 0x3f0;
 /// 固定部分有多大。真 Windows 各版本在后面陆续加过东西；这里和借来的 ntdll.dll 一样大

@@ -9150,13 +9150,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         let given =
             self.attributes(list).into_iter().find(|item| item[0] == ATTRIBUTE_TOKEN).map(|item| item[2] as Handle);
-        let run_as = launch.environment.first().is_some_and(|entry| entry == base_nt::start::RUN_AS_ADMINISTRATOR);
-        let token = if run_as {
+        let marked = |mark: &str| launch.environment.first().is_some_and(|entry| entry == mark);
+        let (run_as, with_token) = (marked(base_nt::start::RUN_AS_ADMINISTRATOR), marked(base_nt::start::WITH_TOKEN));
+        if run_as || with_token {
             launch.environment.remove(0);
-            self.token.to_run_as().map(Arc::new)
-        } else {
-            self.token_for_child(given)
-        };
+        }
+        let token = if run_as { self.token.to_run_as().map(Arc::new) } else { self.token_for_child(given, with_token) };
         let token = match token {
             Ok(token) => token,
             Err(status) => return status,

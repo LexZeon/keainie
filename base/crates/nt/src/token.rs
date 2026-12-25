@@ -140,6 +140,9 @@ pub const LOW: u32 = 0x1000;
 pub const MEDIUM: u32 = 0x2000;
 const HIGH: u32 = 0x3000;
 
+/// SeImpersonatePrivilege 的号（文档「Privilege Constants」的 SE_IMPERSONATE_NAME；号是真 Windows 的 LookupPrivilegeValueW 答的）
+const SE_IMPERSONATE: u64 = 29;
+
 /// 提了权的那个、没提权的那个（文档「TOKEN_ELEVATION_TYPE」的 TokenElevationTypeFull、TokenElevationTypeLimited）。
 /// 没有两个之分的账号是 1（TokenElevationTypeDefault）
 const FULL_ONE: u8 = 2;
@@ -475,6 +478,23 @@ impl Token {
     pub fn can_start_with(&self, other: &Token) -> bool {
         let sibling = (other.session, other.narrowed_from) == (self.session, self.narrowed_from);
         (sibling || other.narrowed_from == self.id) && other.integrity() <= self.integrity()
+    }
+
+    /// 主令牌是这个的进程，准不准用 CreateProcessWithTokenW 拿 `other` 开子进程：替它开的是系统的服务，看它有没有
+    /// SeImpersonatePrivilege（文档「CreateProcessWithTokenW」），不看来历，收窄两回的也行。真 Windows 上完整性低于中等的连服务都叫不动（5），
+    /// 低于高的不算有这样特权，匿名的 5（tools/nt-answers/chromium/lineage.c 后一半）。比自己完整性高的没问过，不准
+    pub fn can_hand_over(&self, other: &Token) -> Result<(), Status> {
+        if self.integrity() < MEDIUM {
+            return Err(Status::ACCESS_DENIED);
+        }
+        if self.integrity() < HIGH || !self.enabled(SE_IMPERSONATE) || other.integrity() > self.integrity() {
+            return Err(Status::PRIVILEGE_NOT_HELD);
+        }
+        if other.user == Sid::new(5, &[7]) {
+            Err(Status::ACCESS_DENIED)
+        } else {
+            Ok(())
+        }
     }
 
     /// 交给别的底座进程时的样子（子进程的令牌、它主线程先冒充着的）。那边做出来的是另一个令牌，号是新的
@@ -1469,6 +1489,26 @@ mod tests {
         assert!(closed.can_start_with(&child(&again)) && closed.can_start_with(&narrow(&closed)));
         assert!(closed.can_start_with(&closed.duplicate(None, false).unwrap()));
         assert!(!closed.can_start_with(&child(&mine)) && !child(&mine).can_start_with(&closed));
+        // CreateProcessWithTokenW 看特权不看来历：提了权的连收窄两回的都行，没提权的、关了特权的、调成中等的都不行；调低的、匿名的是 5
+        let raised = mine.to_run_as().unwrap();
+        let twice = narrow(&raised.duplicate(None, false).unwrap());
+        assert!(!raised.can_start_with(&twice));
+        for given in [&raised, &twice, &narrow(&twice), &lowered(&twice), &mine] {
+            assert_eq!(raised.can_hand_over(given), Ok(()));
+            assert_eq!(mine.can_hand_over(given), Err(Status::PRIVILEGE_NOT_HELD));
+            assert_eq!(low.can_hand_over(given), Err(Status::ACCESS_DENIED));
+        }
+        assert_eq!(raised.can_hand_over(&Token::anonymous()), Err(Status::ACCESS_DENIED));
+        assert_eq!(mine.can_hand_over(&Token::anonymous()), Err(Status::PRIVILEGE_NOT_HELD));
+        let system = raised.duplicate(None, false).unwrap();
+        system.state().integrity = 0x4000;
+        assert_eq!(raised.can_hand_over(&system), Err(Status::PRIVILEGE_NOT_HELD));
+        let (off, medium) = (raised.duplicate(None, false).unwrap(), raised.duplicate(None, false).unwrap());
+        off.adjust(false, &[(SE_IMPERSONATE, 0)], true);
+        medium.set_integrity(MEDIUM).unwrap();
+        assert_eq!(off.can_hand_over(&off), Err(Status::PRIVILEGE_NOT_HELD));
+        assert_eq!(medium.can_hand_over(&medium), Err(Status::PRIVILEGE_NOT_HELD));
+        assert_eq!(narrow(&raised).can_hand_over(&raised), Err(Status::PRIVILEGE_NOT_HELD));
         // 自己调低以后，先抄好的也拿不了了
         let early = low.duplicate(None, false).unwrap();
         low.set_integrity(0).unwrap();

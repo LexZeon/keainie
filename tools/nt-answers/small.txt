@@ -24,7 +24,7 @@ chromium/deskparent.c	chromium/deskparent.windows-2025.txt	53	-luser32
 chromium/dupbits.c	chromium/dupbits.windows-2025.txt	266	-lntdll -ladvapi32
 chromium/htable.c	chromium/htable.windows-2025.txt	26	-lntdll
 chromium/job.c	chromium/job.windows-2025.txt	110	-lntdll
-chromium/lineage.c	chromium/lineage.windows-2025.txt	9	-ladvapi32
+chromium/lineage.c	chromium/lineage.windows-2025.txt	16	-ladvapi32 -lshell32
 deleting.c	deleting.windows-2025.txt	16	-
 chromium/objtype.c	chromium/objtype.windows-2025.txt	52	-lntdll -ladvapi32 -lws2_32
 chromium/packet.c	chromium/packet.windows-2025.txt	37	-luser32
@@ -84,7 +84,7 @@ chromium/deskparent.c	small32/deskparent.windows-2025.txt	52	-m32 -luser32
 chromium/dupbits.c	small32/dupbits.windows-2025.txt	266	-m32 -lntdll -ladvapi32
 chromium/htable.c	small32/htable.windows-2025.txt	27	-m32 -lntdll
 chromium/job.c	small32/job.windows-2025.txt	112	-m32 -lntdll
-chromium/lineage.c	chromium/lineage.windows-2025.txt	9	-m32 -ladvapi32
+chromium/lineage.c	chromium/lineage.windows-2025.txt	16	-m32 -ladvapi32 -lshell32
 deleting.c	deleting.windows-2025.txt	16	-m32
 chromium/objtype.c	small32/objtype.windows-2025.txt	52	-m32 -lntdll -ladvapi32 -lws2_32
 chromium/packet.c	small32/packet.windows-2025.txt	37	-m32 -luser32

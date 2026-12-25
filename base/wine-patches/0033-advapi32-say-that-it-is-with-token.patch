@@ -1,0 +1,86 @@
+From: Keainie contributors
+Subject: [PATCH] advapi32: Tell the base when it is CreateProcessWithTokenW.
+
+It is CreateProcessAsUserW here, which only takes tokens that are related to the
+caller's own one. On Windows a service starts the program for
+CreateProcessWithTokenW, and that wants SeImpersonatePrivilege and does not
+care where the token comes from. The base makes that decision, so it has to know:
+an entry in front of the environment says so, and the base takes it out again.
+This is how patch 0030 asks for an administrator.
+
+Checked against Windows Server 2025 (tools/nt-answers/chromium/lineage.c).
+---
+--- a/dlls/advapi32/security.c
++++ b/dlls/advapi32/security.c
+@@ -2709,7 +2709,43 @@
+ 
+     return FALSE;
+ }
++
++/* On Windows a service starts the program, and it looks at the caller's SeImpersonatePrivilege and not at where the
++ * token comes from. The base does both; an entry in front of the environment tells it which one it is, and it takes
++ * the entry out again (WITH_TOKEN in nt/src/start.rs). */
++static WCHAR *mark_environment( const void *environment, BOOL unicode )
++{
++    static const WCHAR mark[] = L"=Keainie:Start=with token";
++    WCHAR *own = NULL, *ret;
++    const WCHAR *from, *end;
+ 
++    if (!environment || !unicode)
++    {
++        if (!environment) own = GetEnvironmentStringsW();
++        else
++        {
++            const char *last = environment;
++            int len;
++
++            while (*last) last += strlen( last ) + 1;
++            len = MultiByteToWideChar( CP_ACP, 0, environment, last + 1 - (const char *)environment, NULL, 0 );
++            if ((own = malloc( len * sizeof(WCHAR) )))
++                MultiByteToWideChar( CP_ACP, 0, environment, last + 1 - (const char *)environment, own, len );
++        }
++        if (!own) return NULL;
++    }
++    from = end = own ? own : environment;
++    while (*end) end += wcslen( end ) + 1;
++    if ((ret = malloc( sizeof(mark) + (end + 1 - from) * sizeof(WCHAR) )))
++    {
++        memcpy( ret, mark, sizeof(mark) );
++        memcpy( ret + ARRAY_SIZE(mark), from, (end + 1 - from) * sizeof(WCHAR) );
++    }
++    if (!environment) FreeEnvironmentStringsW( own );
++    else free( own );
++    return ret;
++}
++
+ /******************************************************************************
+  * CreateProcessWithTokenW [ADVAPI32.@]
+  */
+@@ -2717,14 +2753,25 @@
+         DWORD creation_flags, void *environment, LPCWSTR current_directory, STARTUPINFOW *startup_info,
+         PROCESS_INFORMATION *process_information )
+ {
++    WCHAR *marked;
++    BOOL ret;
++
+     FIXME("%p 0x%08lx %s %s 0x%08lx %p %s %p %p - semi-stub\n", token,
+           logon_flags, debugstr_w(application_name), debugstr_w(command_line),
+           creation_flags, environment, debugstr_w(current_directory),
+           startup_info, process_information);
+ 
++    if (!(marked = mark_environment( environment, creation_flags & CREATE_UNICODE_ENVIRONMENT )))
++    {
++        SetLastError( ERROR_NOT_ENOUGH_MEMORY );
++        return FALSE;
++    }
+     /* FIXME: check if handles should be inherited */
+-    return CreateProcessAsUserW( token, application_name, command_line, NULL, NULL, FALSE, creation_flags,
+-                                 environment, current_directory, startup_info, process_information );
++    ret = CreateProcessAsUserW( token, application_name, command_line, NULL, NULL, FALSE,
++                                creation_flags | CREATE_UNICODE_ENVIRONMENT, marked, current_directory, startup_info,
++                                process_information );
++    free( marked );
++    return ret;
+ }
+ 
+ /******************************************************************************
