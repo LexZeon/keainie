@@ -43,7 +43,7 @@ PLACES = [
     ("32 位：约定里夹了一个跟着位数走的数", BRIDGE, "uint64_t stream;   /* 出；0 是开不了 */", "uintptr_t stream;"),
     ("32 位：2 GB 以上的地址带着符号扩", DLL, "return (uint64_t)(uintptr_t)p;", "return (uint64_t)(intptr_t)p;"),
     ("SBR：坏帧以后不把头补回来", UNIX, "if (s.lost) {", "if (false) {"),
-    ("SBR：冲掉以后还记着头", UNIX, "fresh(s), forget(s);", "fresh(s), s.lost = !s.past.empty();"),
+    ("SBR：冲掉以后还记着头", UNIX, "fresh(s), forget(s);", "fresh(s), (void)&forget, s.lost = !s.past.empty();"),
     ("SBR：没有 SBR 的好帧当成坏的", UNIX, "s.lost = true, frames = plain ? 0 : decode(s, data, bytes);", "s.lost = true;"),
     ("SBR：只看头一帧有没有", DLL, "if (turned(frame, bytes)) {", "if (!checked && turned(frame, bytes)) {"),
     ("SBR：带头的从有变成没有不认", DLL, "(kind != KAUD_LC && !headed)", "kind != KAUD_LC"),
