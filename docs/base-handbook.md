@@ -1628,7 +1628,7 @@
   - **下一轮（v5-100）第一条命令**（底座，M9 的三份验收，跑过）：`tools/milestones/M9-code.sh <keainie-base> <运行时的 ntdll.dll> <VS Code 1.151.1 解开的文件夹> <截图放哪>`（12 / 12），
     `tools/milestones/M9-vlc.sh <keainie-base> <ntdll.dll> <VLC 3.0.24 的文件夹> <片子>`（27 / 27），`FIREFOX_TERMS=agreed tools/milestones/M9-firefox.sh <keainie-base> <ntdll.dll> <火狐的 core 文件夹> <截图放哪>`
     （33 / 33，带那个开关就是跑的人自己同意火狐的条款，用户 2026-12-24 点过头；不带的到条款页为止，13 / 13）；软件从哪下写在脚本开头。运行时里要先装上自己写的小 dll
-    （`base/dlls/build.sh <运行时>/lib/wine`）、`base/media/build.sh` 编的几个文件，和打了 `base/wine-patches` 0007～0020 编的 `ntdll`、`kernelbase`、`userenv`、`advapi32`、`dbghelp`、`dwmapi`、`combase`、`ole32`、`wow64`（dll，两种位数）和 `dwrite.so`；
+    （`base/dlls/build.sh <运行时>/lib/wine`）、`base/media/build.sh` 编的几个文件，和打了 `base/wine-patches` 0007～0024（0018、0019、0022、0023 留给安装包、硬链接名、换前台那三路）编的 `ntdll`、`kernelbase`、`userenv`、`advapi32`、`dbghelp`、`dwmapi`、`combase`、`ole32`、`wow64`（dll，两种位数）和 `dwrite.so`；
     拿 Direct2D 画字的程序（Inkscape、SciTE）还要 DXMT 那几个 dll。下一件：M10 的验收脚本 `tools/milestones/M10-install.sh`；会丢数据的硬链接名那一批照新的改法修；32 位的 D3D 收尾
   - **D3D12 的（v5-92）第一条命令**（跑过，`D3D12 2392 / 2392`，编 25 秒、跑 10 秒；改过代码先跑 `python3 -I tools/d3d12-probe/break.py --find`，一秒）：
     `tools/d3d12-probe/mac.sh target/d3d12-mac | tail -1`；每次绘制花多少：`cd target/d3d12-mac && KEAINIE_D3D12_SHADER_STORE= ./probe --draws 1600 1500`（一帧 262 微秒上下）；
@@ -1733,6 +1733,7 @@
   ⑱ 换一种位数时，64 位的小题整份用 32 位编了再问一遍真 Windows、再跑一遍，两边互相比，是找错最快的办法；「怎么算通了」只拿一两个程序验过的，网络这种一次没试的就藏着。
   ⑲ 很多路并行以前先量检查脚本每跑一回占多少盘：小题每份一个新的底座文件夹，一回 6 GB，十路一起跑盘掉到 8 GB；改成备好一份、APFS 克隆、跑完就删，一回 98 MB。
   ⑳ 合进来的每一路，交活时没量快慢的，合好先和 main 那版交替量再往下走：几个进程合用一块桌面那一路题全对、单元测试全过，一量才知道只开一个程序时 `GetWindow` 慢了 8 倍，退了回去改。
+  ㉒ 成品要自己站得住：底座的替身库（`ntdll.so`、`winemac.so`）先在程序旁边找、没有才去编译夹，编完要一起拷过去；没拷的，删了编译夹成品就废了，看着像「软件开不出窗口」。
   ㉑ 窗口题的 4895 道里，Server 2022 和 2025 有 322 道答得不一样。记分只看 2025；要照 2022 的答案改底座以前，先看 2025 是不是也这么答。
 - 加快出题：自动成批出题（固定种子）、拿 Wine 自带的测试当出题清单（只当线索）。等答案、等 CI 时并行做下一件，独立的活交给子代理。
 - **先拿数再动手、等的时候不空等、提交前先过快的检查**（v5-29，用户问怎么开发得更快更好）：
