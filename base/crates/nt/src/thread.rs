@@ -460,8 +460,8 @@ impl Thread {
     /// 挂起时停在系统调用里：记下这次系统调用的参数从哪里起，和它这时的 x87、MXCSR。在信号处理里也叫，所以只动原子的那几格，
     /// 等的人自己隔一会儿看
     pub fn in_call(&self, at: u64, x87: &crate::context::X87) {
-        for (kept, now) in self.call_x87.iter().zip(x87.as_flattened().chunks_exact(8)) {
-            kept.store(u64::from_le_bytes(now.try_into().unwrap()), Ordering::Relaxed);
+        for (kept, now) in self.call_x87.iter().zip(x87.as_flattened().as_chunks().0) {
+            kept.store(u64::from_le_bytes(*now), Ordering::Relaxed);
         }
         self.call_at.store(at.max(1), Ordering::Release);
     }
@@ -472,8 +472,8 @@ impl Thread {
     /// 停在系统调用里时的 x87、MXCSR
     pub fn call_x87(&self) -> crate::context::X87 {
         let mut x87 = crate::context::X87::default();
-        for (now, kept) in x87.as_flattened_mut().chunks_exact_mut(8).zip(&self.call_x87) {
-            now.copy_from_slice(&kept.load(Ordering::Relaxed).to_le_bytes());
+        for (now, kept) in x87.as_flattened_mut().as_chunks_mut().0.iter_mut().zip(&self.call_x87) {
+            *now = kept.load(Ordering::Relaxed).to_le_bytes();
         }
         x87
     }
