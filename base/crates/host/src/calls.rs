@@ -6390,17 +6390,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 前台刚换到它这里、这条线程还没取消息，不知道它是活动窗口：没有谁失去激活，窗口真没了再把前台交出去
         // （真 Windows 2025 的 `Window/thr_front_late_exit`、`thr_front_late_set`）
         let me = Self::thread_id();
-        let unaware = (self.input.of(me).active != hwnd).then(|| {
-            let owner = self.windows.with(u64::from(hwnd), |w| w.owner);
-            (owner.unwrap_or(0), self.input.previous(me))
-        });
+        let unaware = self.windows.leaving(hwnd).filter(|_| self.input.of(me).active != hwnd);
+        let previous = self.input.previous(me);
         self.activate_next(hwnd, Gone::Destroyed { seen: style & WS_VISIBLE != 0 && parent == 0 });
         // 文档「DestroyWindow」：连窗口的菜单一起毁（`Window/menu_window_destroyed`，ADR 0310）
         let menu = self.window_menu(u64::from(hwnd));
         self.send_destroy(hwnd);
         let front = self.send_nc_destroy(hwnd);
-        if let Some((owner, previous)) = unaware.filter(|_| front) {
-            self.front_left(hwnd, owner, previous);
+        if let Some(gone) = unaware.filter(|_| front) {
+            // 还当别的窗口激活着的，前台就是那个，不往外交（`Window/seam_killed_late*`、`thr_front_late_kept`）
+            match self.input.of(me).active {
+                0 => self.front_left(&gone, previous),
+                active => {
+                    self.input.take_foreground(active);
+                }
+            }
         }
         if let Some(menu) = menu {
             self.icons.destroy_menu(menu);
@@ -6512,6 +6516,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if now.active != gone {
             return;
         }
+        let Some(left) = self.windows.leaving(gone) else { return };
         let mine = |hwnd: &u32| self.window_thread()(*hwnd).is_some_and(|thread| self.input.linked(thread, me));
         if !self.in_front(me) {
             if !matches!(how, Gone::Destroyed { .. }) {
@@ -6519,17 +6524,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     self.change_focus(0);
                 }
             } else if let Some(next) =
-                self.windows.next_active(gone, self.input.previous(me), Fallback::Under).filter(mine)
+                self.windows.next_active(&left, &[self.input.previous(me)], Fallback::Under).filter(mine)
             {
                 self.activate_asked(next, 0, base_nt::window::WA_ACTIVE);
             }
             return;
         }
-        let (by, fallback) = match how {
-            Gone::Minimized { by } => (by, Fallback::Top),
-            _ => (me, Fallback::Recent),
+        let next = match how {
+            Gone::Minimized { by } => self.windows.next_active(&left, &[self.input.previous(by)], Fallback::Top),
+            Gone::Hidden => {
+                self.windows.next_active(&left, &[self.input.previous(me), self.input.behind()], Fallback::Top)
+            }
+            Gone::Destroyed { .. } => self.next_front(&left, self.input.previous(me)),
         };
-        let next = self.windows.next_active(gone, self.input.previous(by), fallback);
         let gives = matches!(how, Gone::Hidden | Gone::Destroyed { seen: true });
         if gives && next.and_then(self.window_thread()) != Some(me) {
             self.input.set_may_come_front(me, true);
@@ -6542,6 +6549,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return;
         };
         self.set_foreground(next);
+    }
+
+    /// 前台窗口 `gone` 没了（销毁了，或者跟着线程没了），前台交给谁：主人，`previous`（那条线程的上一个活动窗口），前台来以前那条线程的
+    /// 上一个活动窗口，再是 Z 序紧挨在它下面的（真 Windows 2025 的 `Window/thr_front_next*`）。下面没有了，真 Windows 给底下别的程序的窗口；
+    /// 我们换不了 Mac 上别的程序，这个程序还有窗口的给最近激活过的，不然键盘谁也收不到
+    fn next_front(&self, gone: &base_nt::window::Left, previous: u32) -> Option<u32> {
+        use base_nt::window::Fallback;
+        let previous = [previous, self.input.behind()];
+        let next = self.windows.next_active(gone, &previous, Fallback::Under);
+        next.or_else(|| self.windows.next_active(gone, &[], Fallback::Recent))
     }
 
     /// 窗口是哪条线程的（给 [`base_nt::attach::Input`]）
@@ -7843,10 +7860,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 前台换给 `hwnd`（`target` 那条线程的），原来那条线程失去激活（输入连着的马上做，别的放进它的队列）。答原来前台在哪条线程，没有答 0
     fn move_front(&self, hwnd: u32, target: u64) -> u64 {
-        let before = self.window_thread()(self.change_front(hwnd));
+        let old = self.change_front(hwnd);
+        let before = self.window_thread()(old);
         if self.windows.full(hwnd.into()).is_none() {
             // 钩子里、它自己的线程上刚销毁的：别把没了的窗口记成前台
             self.input.forget(hwnd);
+        }
+        if old != hwnd {
+            self.input.came_from(before.unwrap_or(0));
         }
         if let Some(old) = before.filter(|&old| !self.input.linked(old, target)) {
             if self.input.linked(old, Self::thread_id()) {
@@ -8226,7 +8247,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// `NtUserGetForegroundWindow`：前台窗口（文档「GetForegroundWindow」），没有答 0；前台换给别的线程的窗口了，那条线程还没激活它的
-    /// 也答 0（文档：激活换到一半时是 NULL；真 Windows 2025 的 `Window/seam_deaf_front`、`seam_sent_place`）
+    /// 也答 0（文档：激活换到一半时是 NULL；真 Windows 2025 的 `Window/seam_deaf_front`、`seam_sent_place`）；它没取消息、还当自己
+    /// 激活着原来那个的，答那个（`Window/thr_front_next_busy_two`、`thr_front_next_busy_back`）
     fn foreground_window(&self, _: &Arguments) -> Status {
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
@@ -8235,8 +8257,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let foreground = self.input.foreground();
         let owner =
             self.windows.with(foreground.into(), |w| (w.desktop == self.desktop_id()).then_some(w.thread)).flatten();
-        let here = owner.is_some_and(|thread| self.input.of(thread).active == foreground);
-        Status(if here { foreground } else { 0 })
+        Status(owner.map_or(0, |thread| self.input.of(thread).active))
     }
 
     /// `NtUserGetThreadState(种类)`（种类见 [`crate::wine::THREAD_STATE_FOCUS_WINDOW`] 那一组）：GetFocus、GetActiveWindow 答这条线程的；

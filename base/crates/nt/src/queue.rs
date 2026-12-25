@@ -807,7 +807,8 @@ impl Queue {
                 !gone
             }
             Event::Place(pos) => pos.hwnd != u64::from(hwnd),
-            Event::Show { hwnd: h, .. } | Event::Reframe(h) => *h != hwnd,
+            // 要激活的没了还留着，前面那件「前台换到别的线程去了」就当真做了，把还激活着的窗口摘掉（`Window/thr_front_late_kept*`）
+            Event::Activate { hwnd: h, .. } | Event::Show { hwnd: h, .. } | Event::Reframe(h) => *h != hwnd,
             _ => true,
         });
         self.posted.retain(|m| m.hwnd != hwnd);
@@ -868,6 +869,12 @@ mod tests {
         assert_eq!(q.pop_activation(), Some(Event::Activate { hwnd: W, from: 9 }));
         assert_eq!(q.pop_activation(), None);
         assert!(matches!(q.pop_event(None), Some(Event::Sent(_))), "发来的消息还在");
+        // 要激活的窗口没了，这件事跟着没了，别的窗口的留着
+        q.push_event(Event::Activate { hwnd: W, from: 9 });
+        q.forget_window(W + 2);
+        assert!(q.has_activation());
+        q.forget_window(W);
+        assert!(!q.has_activation());
     }
 
     #[test]

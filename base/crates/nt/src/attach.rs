@@ -43,6 +43,8 @@ struct Share {
 #[derive(Default)]
 struct State {
     foreground: u32,
+    /// 前台换到现在这个窗口以前在哪条线程上（可以就是这一条），不知道的是 0（[`Input::behind`]）
+    came_from: u64,
     /// 先用到的线程在前面
     shares: Vec<Share>,
     /// 两条线程（小的在前）连了几回
@@ -122,8 +124,24 @@ impl Input {
         let free = state.foreground == 0;
         if free {
             state.foreground = hwnd;
+            state.came_from = 0;
         }
         free
+    }
+
+    /// 前台换了窗口，原来那个是 `thread` 那条线程的（可以还是同一条线程）；本来没有前台的是 0
+    pub fn came_from(&self, thread: u64) {
+        self.lock().came_from = thread;
+    }
+
+    /// 换到现在这个前台窗口以前，前台在哪条线程上，就是那条线程的上一个活动窗口（[`Input::previous`]）：前台窗口没了，自己这条线程
+    /// 没有上一个活动窗口的，前台回到它那里（真 Windows 2025 的 `Window/thr_front_next_far`；上一回也是在这条线程里换的，没有，
+    /// `seam_next_twice`）。它失去激活以后又在后台激活过一个的就没有了，再激活一个又有了
+    /// （`thr_front_next_far_again`、`thr_front_next_far_two`）；它还没取消息、不知道自己失去激活的，照它现在记着的
+    /// （`thr_front_next_busy*`）。没有是 0
+    pub fn behind(&self) -> u32 {
+        let state = self.lock();
+        state.at(state.came_from).map_or(0, |at| state.shares[at].previous)
     }
 
     /// `thread` 激活自己的窗口能不能从别的线程那里到前台来（见模块说明）
@@ -256,6 +274,9 @@ impl Input {
         let mut state = self.lock();
         state.spent.remove(&thread);
         state.settled.remove(&thread);
+        if state.came_from == thread {
+            state.came_from = 0;
+        }
         state.links.retain(|&(a, b), _| a != thread && b != thread);
         if let Some(at) = state.at(thread) {
             state.shares[at].threads.retain(|&t| t != thread);
@@ -350,6 +371,30 @@ mod tests {
         assert_eq!(input.previous(1), 0x201);
         input.unlink(1, 2, &owner);
         assert_eq!((input.previous(1), input.previous(2)), (0, 0x201));
+    }
+
+    /// 前台来以前的那条线程的上一个活动窗口（真 Windows 2025 的 `Window/thr_front_next_far*`、`thr_front_next_busy*`）
+    #[test]
+    fn the_window_behind_is_the_last_one_of_the_thread_the_foreground_came_from() {
+        let input = Input::new();
+        assert_eq!(input.behind(), 0);
+        input.set_active(1, 0x101);
+        input.came_from(1);
+        assert_eq!(input.behind(), 0, "1 号还不知道自己失去激活");
+        input.set_active(1, 0);
+        assert_eq!(input.behind(), 0x101);
+        input.set_active(1, 0x101);
+        assert_eq!(input.behind(), 0, "在后台又激活了");
+        input.set_active(1, 0x102);
+        assert_eq!(input.behind(), 0x101);
+        // 交给下一个以后从头记；那条线程没了，号给了新线程的不算
+        assert!(input.take_foreground(0x201));
+        assert_eq!(input.behind(), 0);
+        input.came_from(1);
+        input.forget_thread(1, &owner);
+        input.set_active(1, 0x103);
+        input.set_active(1, 0);
+        assert_eq!(input.behind(), 0);
     }
 
     /// 到前台来的那一回：新线程有，用掉就没了，让出去又有；线程没了，号给了新线程的从头算

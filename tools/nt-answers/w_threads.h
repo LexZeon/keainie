@@ -989,6 +989,11 @@ static void xn_ask(const XN_CASE *c)
     xt_note(&xt_line, "front=%c active=%c order=%s", xn_name(GetForegroundWindow()), xn_name(GetActiveWindow()), order);
     if (c->how != 'x') SetEvent(xt_done);
     SetEvent(xn_hold);
+    if (busy) {
+        /* 那条线程又取消息了 */
+        xt_pump(30);
+        xt_note(&xt_line, " | front=%c", xn_name(GetForegroundWindow()));
+    }
     PostThreadMessageW(xn_third, WM_QUIT, 0, 0);
     for (i = 0; i < 2; i++) {
         xn_wait(t[i]);
@@ -1000,26 +1005,36 @@ static void xn_ask(const XN_CASE *c)
     xt_print(c->name);
 }
 
-/* 前台刚换到一个窗口手上，它的线程正忙、还没来得及知道，就把它销毁了（或者藏了）。前台是跟着线程没了换过来的，或者 SetForegroundWindow 换的 */
-static DWORD WINAPI xn_late(void *hides)
+/* 前台刚换到一个窗口手上，它的线程正忙、还没来得及知道，就把它销毁了（或者藏了）。前台是跟着线程没了换过来的，或者 SetForegroundWindow 换的。
+ * XN_KEPT：前台离开它的时候它就在忙，还当它的 C 激活着 */
+enum { XN_KILL, XN_HIDE, XN_KEPT };
+
+static DWORD WINAPI xn_late(void *how)
 {
+    const int h = (int)(INT_PTR)how;
     MSG m;
     xn_w[1] = xt_window(WS_POPUP, 80, 80, 80, 70, NULL);
     ShowWindow(xn_w[1], SW_SHOW);
     SetForegroundWindow(xn_w[1]);
     while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+    if (h == XN_KEPT) {
+        xn_w[2] = xt_window(WS_POPUP, 90, 90, 80, 70, NULL);
+        ShowWindow(xn_w[2], SW_SHOW);
+    }
     SetEvent(xn_up);
-    xn_wait(xn_hold); /* 前台到 p 那里去，它知道 */
+    if (h == XN_KEPT) WaitForSingleObject(xn_hold, 5000);
+    else xn_wait(xn_hold); /* 前台到 p 那里去，它知道 */
     SetEvent(xn_up);
     WaitForSingleObject(xn_hold, 5000);
-    if (hides) ShowWindow(xn_w[1], SW_HIDE);
+    if (h == XN_HIDE) ShowWindow(xn_w[1], SW_HIDE);
     else DestroyWindow(xn_w[1]);
     SetEvent(xn_up);
-    WaitForSingleObject(xn_hold, 5000);
+    if (h == XN_KEPT) xn_wait(xn_hold);
+    else WaitForSingleObject(xn_hold, 5000);
     return 0;
 }
 
-static void xn_ask_late(const char *name, int set, int hides)
+static void xn_ask_late(const char *name, int set, int how)
 {
     HANDLE t[2];
     int i;
@@ -1027,7 +1042,7 @@ static void xn_ask_late(const char *name, int set, int hides)
     xn_w[0] = xt_window(WS_POPUP, 10, 10, 200, 180, NULL);
     ShowWindow(xn_w[0], SW_SHOW);
     SetForegroundWindow(xn_w[0]);
-    t[0] = CreateThread(NULL, 0, xn_late, (void *)(INT_PTR)hides, 0, NULL);
+    t[0] = CreateThread(NULL, 0, xn_late, (void *)(INT_PTR)how, 0, NULL);
     xn_wait(xn_up);
     t[1] = CreateThread(NULL, 0, xn_front, (void *)(INT_PTR)'x', 0, NULL);
     xn_wait(xt_busy);
@@ -1085,9 +1100,11 @@ static void xt_next(void)
     xn_up = CreateEventW(NULL, FALSE, FALSE, NULL);
     xn_hold = CreateEventW(NULL, FALSE, FALSE, NULL);
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) xn_ask(&cases[i]);
-    xn_ask_late("front_late_exit", 0, 0);
-    xn_ask_late("front_late_set", 1, 0);
-    xn_ask_late("front_late_hide", 0, 1);
+    xn_ask_late("front_late_exit", 0, XN_KILL);
+    xn_ask_late("front_late_set", 1, XN_KILL);
+    xn_ask_late("front_late_hide", 0, XN_HIDE);
+    xn_ask_late("front_late_kept", 0, XN_KEPT);
+    xn_ask_late("front_late_kept_set", 1, XN_KEPT);
     CloseHandle(xn_up);
     CloseHandle(xn_hold);
 }

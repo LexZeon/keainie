@@ -359,9 +359,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 一个个收的时候前台还会换过来（主人先没了、别的线程正好交过来），清掉的是哪个以收的那一刻为准
         let mut front = None;
         let mut forget = |hwnd: u32| {
-            let owner = self.windows.with(u64::from(hwnd), |w| w.owner);
+            let leaving = self.windows.leaving(hwnd);
             if self.forget_window(hwnd) {
-                front = Some((hwnd, owner.unwrap_or(0)));
+                front = leaving;
             }
         };
         // 建在别的线程窗口里的子窗口也收：留着的话，再给它发消息的人等一条已经没了的线程
@@ -383,8 +383,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let previous = self.input.previous(me);
         self.input.forget_thread(me, &self.window_thread());
         self.clipboard_thread_gone(me);
-        if let Some((gone, owner)) = front {
-            self.front_left(gone, owner, previous);
+        if let Some(gone) = front {
+            self.front_left(&gone, previous);
         }
         // 别的线程发来、没做的和做到一半的没人答了，叫醒等着的
         let queue = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&me);
@@ -395,14 +395,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.notify_queues();
     }
 
-    /// 前台窗口 `gone` 跟着线程没了，或者它的线程还不知道它到了前台就把它销毁了，它的主人是 `owner`（没有的是 0），那条线程的上一个
-    /// 活动窗口是 `previous`：前台交给下一个，挑谁和销毁活动窗口时一样（[`base_nt::window::Windows::next_active_after`]），真 Windows 的 `Window/thr_front_left*`：一般的照样激活，
-    /// WM_ACTIVATEAPP 的 lParam 是 0（那条线程已经没了）；交回主人的，一条消息也没有，活动窗口、焦点已经是它了（主人和弹窗在两条线程上，
+    /// 前台窗口 `gone` 跟着线程没了，或者它的线程还不知道它到了前台就把它销毁了，那条线程的上一个活动窗口是 `previous`：前台交给下一个，
+    /// 挑谁和销毁活动窗口时一样（[`Calls::next_front`]），真 Windows 的 `Window/thr_front_left*`、`thr_front_late*`：一般的照样激活，
+    /// WM_ACTIVATEAPP 的 lParam 是 0（那条线程已经没了）；在后台就激活着的补一条 WM_NCACTIVATE(1)、提到最上面（`thr_front_left_up_top`、
+    /// `thr_front_next_behind_kill`）；交回主人的，一条消息也没有，活动窗口、焦点已经是它了（主人和弹窗在两条线程上，
     /// 它们的输入是连着的）
-    pub(super) fn front_left(&self, gone: u32, owner: u32, previous: u32) {
+    pub(super) fn front_left(&self, gone: &base_nt::window::Left, previous: u32) {
         let (next, thread) = loop {
-            let next = self.windows.next_active_after(gone, owner, previous, base_nt::window::Fallback::Recent);
-            let Some(next) = next else {
+            let Some(next) = self.next_front(gone, previous) else {
                 if self.input.foreground() == 0 {
                     self.settle_front(false);
                 }
@@ -422,8 +422,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
         };
         self.cursor_changed();
-        if next != owner {
-            return self.push_event(thread, base_nt::queue::Event::Activate { hwnd: next, from: 0 });
+        if next != gone.owner {
+            let from = if self.input.of(thread).active == next { Self::thread_id() } else { 0 };
+            return self.push_event(thread, base_nt::queue::Event::Activate { hwnd: next, from });
         }
         if let Some(queue) = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_mut(&thread) {
             queue.stay_active();
