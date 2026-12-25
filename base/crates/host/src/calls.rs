@@ -7184,6 +7184,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let show = pos.flags & SWP_SHOWWINDOW != 0;
         let turns = if show { !visible } else { pos.flags & SWP_HIDEWINDOW != 0 && visible };
         let still = !resized && !moved && !turns && pos.flags & SWP_FRAMECHANGED == 0;
+        let mut redraws = 0;
         let client = if resized || pos.flags & SWP_FRAMECHANGED != 0 {
             // NCCALCSIZE_PARAMS：三个矩形、指着 WINDOWPOS 的指针（user32 收到后指到紧跟着的那一份，Wine 的 `unpack_message`）
             let mut params = Vec::with_capacity(48 + 8 + WINDOW_POS_SIZE);
@@ -7192,8 +7193,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             params.extend_from_slice(&[0u8; 8]);
             params.extend_from_slice(&pos.to_bytes());
-            let back = self.send_to_procedure(hwnd, WM_NCCALCSIZE, 1, 0, &params).map(|(_, back)| back);
-            back.as_deref().and_then(rect_from).unwrap_or(window)
+            let answer = self.send_to_procedure(hwnd, WM_NCCALCSIZE, 1, 0, &params);
+            redraws = answer.as_ref().map_or(0, |(answer, _)| *answer as u32);
+            answer.and_then(|(_, back)| rect_from(&back)).unwrap_or(window)
         } else {
             let (dx, dy) = (window.left - old_window.left, window.top - old_window.top);
             Rect {
@@ -7223,6 +7225,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             was_foreground: self.input.foreground() == hwnd,
             asker: Asker::Me,
             quiet: false,
+            redraws,
         })
     }
 
@@ -7231,13 +7234,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 不激活的、以后才激活的发 WM_SYNCPAINT（`seam_front_place_still`、`xact_place`、`seam_sent_*`）。`comes` 的先激活再画，
     /// 别的线程请的也发 WM_SYNCPAINT（`seam_restore_alone`、`seam_restore_third`）
     fn commit_places(&self, list: Vec<Placing>, active: Option<u32>, comes: bool, asker: Asker) {
-        let settled: Vec<(Placing, Settled)> = list
+        // 一起摆的先都看好、都落下，再一个个搬画面：一个的新地方可能是另一个以前的地方
+        let caret = self.caret_off_moving(&list);
+        let looked: Vec<_> = list.iter().map(|p| self.before_landing(p)).collect();
+        let settled: Vec<_> =
+            list.into_iter().zip(looked).filter_map(|(p, b)| Some((self.settle(&p)?, p, b))).collect();
+        let settled: Vec<(Placing, Settled)> = settled
             .into_iter()
-            .filter_map(|p| {
-                let done = self.settle(&p)?;
-                Some((p, done))
+            .map(|(done, p, before)| {
+                let landed = self.land(&p, done.visible, before);
+                (p, Settled { landed, ..done })
             })
             .collect();
+        if let Some(window) = caret {
+            self.caret_on_moved(window);
+        }
         for (p, done) in &settled {
             self.announce_settled(p, done);
         }
@@ -7336,33 +7347,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             reparted,
             before: before.filter(|_| lifted),
             topmost_changed: (topmost != was_topmost).then_some(topmost),
+            landed: Default::default(),
         })
     }
 
     /// 子窗口 `p` 落下以后怎么变的，算父窗口、兄弟哪里露出来用
     fn child_change(&self, p: &Placing, done: &Settled) -> base_nt::paint::Change {
         use base_nt::window::*;
-        let (now, old) = (p.client, p.old_client);
-        // 大小、边框都没变的整个照搬，别的照搬客户区还在的那块。带 SWP_NOCOPYBITS 的（文档「SetWindowPos」）、类要改了大小整个重画的
-        // （文档「Window Class Styles」的 CS_HREDRAW、CS_VREDRAW）不照搬
-        let same = !p.resized && p.pos.flags & SWP_FRAMECHANGED == 0;
-        let wide = if now.width() != old.width() { CS_HREDRAW } else { 0 };
-        let tall = if now.height() != old.height() { CS_VREDRAW } else { 0 };
-        let anew = p.pos.flags & SWP_NOCOPYBITS != 0 || self.class_style(p.hwnd) & (wide | tall) != 0;
-        let part = base_nt::metrics::Rect {
-            right: now.left + now.width().min(old.width()),
-            bottom: now.top + now.height().min(old.height()),
-            ..now
-        };
         let look = |w: &mut Window| (w.shape.clone(), w.style & WS_CLIPSIBLINGS != 0);
         let (shape, clips) = self.windows.with(u64::from(p.hwnd), look).unwrap_or_default();
         // 有形状的只算形状那块（`Shape/kid_move`、`kid_hide`）
         let extent = |window| base_nt::shape::extent(window, shape.as_deref());
         let was = if done.shown { Default::default() } else { extent(p.old_window) };
         let now = if done.visible { extent(p.window) } else { Default::default() };
-        let kept = base_nt::region::Region::rect(if same { p.window } else { part });
-        let kept = kept.combine(&now, base_nt::region::RGN_AND).filter(|_| !done.shown && !anew).unwrap_or_default();
-        base_nt::paint::Change { was, now, kept, clips }
+        base_nt::paint::Change { was, now, kept: done.landed.kept.clone(), clips }
     }
 
     /// 落下以后当场要画的。`ask`：发 WM_SYNCPAINT 让窗口过程画
@@ -7378,16 +7376,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let kept = (p.asker != Asker::Me || p.pos.flags & SWP_ASYNCWINDOWPOS != 0) && !shown && !p.resized && !reframed;
         let redraw = p.pos.flags & SWP_NOREDRAW == 0;
         let whole = Rect { left: 0, top: 0, right: p.client.width(), bottom: p.client.height() };
-        // 只换了边框、客户区没变的，只欠边框，客户区不用重画（真 Windows 2025 的 `Window/out_far_frame`、`out_far_frame_deferred`）
-        let bare = reframed && !shown && !p.resized && !p.moved && p.client == p.old_client;
         let size = (p.window.width(), p.window.height());
-        let owe = |w: &mut Window| {
-            if bare {
-                w.update.reframe(size);
-            } else {
+        // 记下要画的，答当场就画的，头一个是它自己；没有要画的答空的（只挪了的，画面跟着走，真 Windows 2025 的 `MovePaint/clean_plain_near`）。
+        // 刚显示的、顶层窗口最大化最小化还原的，连子孙整个重画；别的只画露出来的（[`Calls::owe_landed`]）
+        let owe = || {
+            if !shown && (p.to.is_none() || p.parent != 0) {
+                return self.owe_landed(p, &done.landed);
+            }
+            self.windows.with(u64::from(hwnd), |w| {
                 w.update.invalidate(whole, true);
                 w.update.owe_frame(shown, size);
-            }
+            });
+            self.sync_paint(hwnd);
+            self.invalidate_children(hwnd);
+            vec![hwnd]
         };
         if self.windows.with(u64::from(hwnd), |w| w.style & WS_MINIMIZE != 0) == Some(true) {
             // 最小化着的没有客户区；任务栏上没有按钮的（工具窗口、有主人的）留着一条标题栏，画边框（`Window/zm_tool_min`、`zn_owned_min` 的 85）
@@ -7402,12 +7404,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 看得见的子窗口（换进来的弹窗也是，`Window/out_popup_in`）变了（真 Windows 的 `Window/scroll_set_grows`、`scroll_extra_show`、`scroll_extra_hide`）：
             // 子窗口自己的边框、背景都留到它的 WM_PAINT 里（[`base_nt::paint::Update::frame`]），父窗口、兄弟露出来的要重画
             // （[`Calls::uncover`]），动手的那条线程当场擦（[`Calls::paint_bare`]）
-            let exposed = self.uncover(hwnd, self.child_change(p, done), hwnd);
+            let mut exposed = self.uncover(hwnd, self.child_change(p, done), hwnd);
             if visible && changed {
-                self.windows.with(u64::from(hwnd), owe);
-                self.sync_paint(hwnd);
-                if shown {
-                    self.invalidate_children(hwnd);
+                let own = owe();
+                // 父窗口带 WS_CLIPCHILDREN 的，它也当场画（`MoveKidClip/clean_plain_grow`）；刚显示的照样留着（`Window/thr_uncover_shown`）
+                let clips = |w: &mut Window| w.style & WS_CLIPCHILDREN != 0;
+                if !shown && self.windows.with(u64::from(p.parent), clips) == Some(true) {
+                    exposed.extend(own);
                 }
             }
             // 带 SWP_DEFERERASE 的都留到各自的 WM_PAINT 里（真 Windows 2025 的 `Window/out_far_child`）
@@ -7423,12 +7426,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         {
             // 整个客户区都要画（ADR 0277），边框、背景先记成欠着的。带 SWP_NOREDRAW 的什么也不记（文档「SetWindowPos」：
             // 不重画，要程序自己标，`Window/out_size_noredraw`）
-            if redraw {
-                self.windows.with(u64::from(hwnd), owe);
-                self.sync_paint(hwnd);
-                if shown || p.to.is_some() {
-                    self.invalidate_children(hwnd);
-                }
+            let at_once = if redraw { owe() } else { Vec::new() };
+            if !at_once.is_empty() {
                 // 当场画：刚显示的 WM_NCPAINT 是 1（整个窗口），挪了、改了大小的是一个区域（文档「WM_NCPAINT」，
                 // `Window/show_detail`、`move_detail`），客户区等 WM_PAINT。`ask` 的由窗口过程收到 WM_SYNCPAINT 时画，
                 // 它自己吃掉的留到 BeginPaint（`Window/out_eat_size`）；跟着动的弹窗在第三条线程上的也发（`Window/seam_popup_frame`）。
@@ -7446,6 +7445,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 if painted.is_none() {
                     return;
                 }
+                // 带 WS_CLIPCHILDREN 的，子窗口也当场画（`MovePaint/clean_clip_grow`）；刚显示的留到它们自己的 WM_PAINT（`Window/enable_show_pump`）
+                for &child in at_once[1..].iter().filter(|_| p.pos.flags & SWP_DEFERERASE == 0) {
+                    if self.owns(child) {
+                        let _ = self.pay_owed(child);
+                    }
+                }
+            }
+            if p.resized {
+                self.fit_canvas(hwnd);
             }
         }
         // 顶层窗口只换了次序，有没画完的，边框、背景当场再画一遍，擦过了的也是，客户区照样等 WM_PAINT（真 Windows 2025 的
@@ -10030,6 +10038,8 @@ struct Placing {
     asker: Asker,
     /// 客户区变了也不说（[`Calls::reframe`]）
     quiet: bool,
+    /// 窗口过程答 WM_NCCALCSIZE 的（文档「WM_NCCALCSIZE」的 WVR_*），没问的是 0
+    redraws: u32,
     child: bool,
     /// 摆以前就是前台窗口
     was_foreground: bool,
@@ -10100,6 +10110,8 @@ struct Settled {
     /// 子窗口动了 Z 序的，动以前兄弟们的次序
     before: Option<Vec<u32>>,
     topmost_changed: Option<bool>,
+    /// 哪些画面照搬过来了、哪些露出来了（[`Calls::land`]）
+    landed: base_nt::paint::Landing,
 }
 
 /// `thread` 是不是正在回答系统调用的这条线程自己

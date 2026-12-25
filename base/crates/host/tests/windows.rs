@@ -1257,6 +1257,95 @@ fn set_window_pos_resizes() {
     assert_eq!(probe.last_error(), 1400);
 }
 
+/// 画好了的窗口只是挪了地方，画面跟着走，什么也不用重画（文档「SetWindowPos」；真 Windows 2025 的 `MovePaint/clean_plain_near`、
+/// `MoveKid/clean_plain_near`、`clean_plain_grow`、`clean_plain_move_nocopy`，tools/nt-answers/movepaint.c）：顶层窗口里的控件还在；
+/// 子窗口的画面搬到新的地方，原来那里露出父窗口；变大的只画多出来的；带 SWP_NOCOPYBITS 的整个重画
+#[test]
+fn a_moved_window_keeps_its_picture() {
+    use base_nt::window::*;
+    const PATCOPY: u64 = 0x00F0_0021;
+    const KEEP: u32 = SWP_NOZORDER | SWP_NOACTIVATE;
+    const BLACK: Option<u32> = Some(0);
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    probe.calls.place_gdi().unwrap();
+    let top = probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 420, 340], 0);
+    let kid = probe.create(u64::from(WS_CHILD | WS_VISIBLE), [20, 30, 60, 40], u64::from(top));
+    probe.call(probe.show_stub, [u64::from(top), u64::from(SW_SHOWNORMAL), 0, 0]);
+    let black = wine::gdi_handle(wine::FIRST_GDI_HANDLE + 4, wine::gdi_unique(base_nt::gdi::OBJ_BRUSH, true).unwrap());
+    let hdc = u64::from(probe.ask(GET_DC, &[u64::from(kid), 0, 0]));
+    probe.ask(SELECT_BRUSH, &[hdc, u64::from(black)]);
+    assert_eq!(probe.ask(PAT_BLT, &[hdc, 0, 0, 60, 40, PATCOPY]), 1);
+    probe.ask(RELEASE_DC, &[u64::from(kid), hdc]);
+    let clean = || [top, kid].map(|w| probe.ask(VALIDATE, &[u64::from(w), 0]));
+    // 还欠着哪块：没有的答 None
+    let owed = |hwnd: u32| {
+        let mut rect = [0i32; 4];
+        let some = probe.ask(UPDATE_RECT, &[u64::from(hwnd), rect.as_mut_ptr() as u64, 0]) != 0;
+        some.then_some(rect)
+    };
+    let color = |x: i32, y: i32| probe.calls.canvas_color(top, x, y);
+    clean();
+    assert_eq!((owed(top), owed(kid)), (None, None));
+    assert_eq!((color(20, 30), color(79, 69)), (BLACK, BLACK));
+
+    // 顶层窗口挪了：不用重画，控件画的还在
+    assert_eq!(probe.set_pos(top, 0, 200, 150, 0, 0, KEEP | SWP_NOSIZE), 1);
+    assert_eq!((owed(top), owed(kid)), (None, None));
+    assert!(!probe.messages().iter().any(|m| m.0 == WM_ERASEBKGND));
+    assert_eq!((color(20, 30), color(79, 69)), (BLACK, BLACK));
+
+    // 子窗口挪了：画面跟着走，父窗口只画它让出来的
+    assert_eq!(probe.set_pos(kid, 0, 40, 50, 0, 0, KEEP | SWP_NOSIZE), 1);
+    assert_eq!(owed(kid), None);
+    assert_eq!(owed(top), Some([20, 30, 80, 70]));
+    assert_eq!((color(40, 50), color(99, 89), color(100, 89)), (BLACK, BLACK, Some(0xff_ffff)));
+
+    // 变大：只画多出来的；挪回去的那块在父窗口还欠着的地方，也要画
+    clean();
+    assert_eq!(probe.set_pos(kid, 0, 0, 0, 80, 40, KEEP | SWP_NOMOVE), 1);
+    assert_eq!(owed(kid), Some([60, 0, 80, 40]));
+    assert_eq!(color(40, 50), BLACK);
+
+    // SWP_NOCOPYBITS：整个重画
+    clean();
+    assert_eq!(probe.set_pos(kid, 0, 45, 55, 0, 0, KEEP | SWP_NOSIZE | SWP_NOCOPYBITS), 1);
+    assert_eq!(owed(kid), Some([0, 0, 80, 40]));
+}
+
+/// 伸在父窗口外面的子窗口：问要画哪里只答露在里面的，记着的还是整个，挪进来都要画；只要画外面那一块的不记
+/// （真 Windows 2025 的 `UpdateClip/cut_again`、`cut_moved_in`、`part_outside`、`part_moved_in`，tools/nt-answers/updateclip.c）
+#[test]
+fn a_child_past_its_parent_owes_only_what_shows() {
+    use base_nt::window::*;
+    const QUIET: u32 = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOREDRAW;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let top = probe.create(u64::from(WS_POPUP), [10, 10, 200, 150], 0);
+    let kid = probe.create(u64::from(WS_CHILD | WS_VISIBLE), [150, 100, 100, 100], u64::from(top));
+    probe.call(probe.show_stub, [u64::from(top), u64::from(SW_SHOWNORMAL), 0, 0]);
+    let owed = || {
+        let mut rect = [0i32; 4];
+        let some = probe.ask(UPDATE_RECT, &[u64::from(kid), rect.as_mut_ptr() as u64, 0]) != 0;
+        some.then_some(rect)
+    };
+    probe.ask(VALIDATE, &[u64::from(kid), 0]);
+    assert_eq!(owed(), None);
+    assert_eq!(probe.ask(INVALIDATE, &[u64::from(kid), 0, 0]), 1);
+    assert_eq!(owed(), Some([0, 0, 50, 50]));
+    probe.set_pos(kid, 0, 50, 50, 0, 0, QUIET);
+    assert_eq!(owed(), Some([0, 0, 100, 100]));
+    probe.ask(VALIDATE, &[u64::from(kid), 0]);
+    probe.set_pos(kid, 0, 150, 100, 0, 0, QUIET);
+    let outside = [60i32, 60, 90, 90];
+    assert_eq!(probe.ask(INVALIDATE, &[u64::from(kid), outside.as_ptr() as u64, 0]), 1);
+    assert_eq!(owed(), None);
+    probe.set_pos(kid, 0, 50, 50, 0, 0, QUIET);
+    assert_eq!(owed(), None);
+}
+
 /// 画（ADR 0277）：GetDCEx 给的 DC 选着白画刷，换成黑的 PatBlt 一块，画进窗口的画面（裁到客户区里）；DSTINVERT 反过来；
 /// ReleaseDC 以后认不得。要画的地方照真 Windows 的 `Window/paint_*`：InvalidateRect 加、GetUpdateRect 答、ValidateRect 去；
 /// BeginPaint 先擦背景（类没有背景画刷，DefWindowProc 答 0，fErase 是 1），rcPaint 是要画的那块

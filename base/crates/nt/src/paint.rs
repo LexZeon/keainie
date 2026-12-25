@@ -106,6 +106,38 @@ impl Change {
     }
 }
 
+/// 摆过的窗口（挪了、改了大小、换了边框），都是屏幕坐标：哪些画面照搬过来，哪些露出来要重画
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Landing {
+    /// 照搬过来的，在落点上
+    pub kept: Region,
+    /// 以前占的、现在占的，去掉照搬过来的；本来就欠着要画的也在里头。落在窗口里的它要画、要擦，边框也画——WM_NCPAINT 的区域是整个这块，
+    /// 连窗口外面的（`MovePaint/part_plain_far` 的 -300,-250 是它以前在的地方）
+    pub bare: Region,
+}
+
+/// 照搬哪一块：落点上的矩形、从以前那里挪了多少
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Carried {
+    pub to: Rect,
+    pub by: (i32, i32),
+}
+
+/// 窗口摆过以后（文档「SetWindowPos」：平时客户区里还有用的内容搬到新的位置，不重画；真 Windows 2025 的 `MovePaint/*`、`MoveKid/*`、`MoveCut/*`）。
+/// `seen`：以前看得见的那块——伸在父窗口外面的、上面的兄弟盖着的没有对的画面，搬过来也要重画（`MoveCut/bottom_up`、`over_clips`）；
+/// `now`：现在看得见的；`carried`：照搬哪一块，不照搬的是 None；`pending`：本来就欠着的，跟着窗口挪过了，也不照搬（`MoveKid/part_plain_near`
+/// 里父窗口也要画那一块）
+pub fn landing(seen: &Region, now: &Region, carried: Option<Carried>, pending: &Region) -> Landing {
+    let kept = carried.and_then(|Carried { to, by }| {
+        let there = seen.offset(by.0, by.1).combine(now, RGN_AND)?.combine(&Region::rect(to), RGN_AND)?;
+        there.combine(pending, RGN_DIFF)
+    });
+    let kept = kept.unwrap_or_default();
+    let both = seen.combine(now, RGN_OR).unwrap_or_default();
+    let bare = both.combine(&kept, RGN_DIFF).unwrap_or(both);
+    Landing { kept, bare }
+}
+
 /// 窗口里要重画的 `bare` 分给它自己和看得见的子窗口 `children`（从上往下，[`crate::window::Windows::children_near`]），答它自己的、每个子窗口的。
 /// 它带 WS_CLIPCHILDREN（`clips`）的，带 WS_CLIPSIBLINGS 的子窗口把自己的拿走，下面的、它自己都不再画；别的重着画
 /// （真 Windows 2025 的 `Window/thr_uncover_two*`、`thr_uncover_deep*`）。
@@ -206,6 +238,27 @@ impl Update {
         if self.frame {
             let old = self.border.take().unwrap_or_else(|| whole(size));
             self.border = Some(old.combine(&region.offset(inset.0, inset.1), RGN_DIFF).unwrap_or(old));
+        }
+    }
+
+    /// 整个客户区都要画
+    pub fn covers(&self, client: Rect) -> bool {
+        let all = Rect { left: 0, top: 0, right: client.width(), bottom: client.height() };
+        let left = crate::region::Region::rect(all).combine(&self.region, crate::region::RGN_DIFF);
+        !self.region.is_empty() && left.is_some_and(|left| left.is_empty())
+    }
+
+    /// 客户区从 `old` 变成 `new`：整个都欠着的还是整个（`MovePaint/fresh_plain_grow_noredraw`），变小了伸到外面的不用画了
+    /// （`fresh_plain_shrink`）
+    pub fn fit(&mut self, old: Rect, new: Rect) {
+        let all = |r: Rect| crate::region::Region::rect(Rect { left: 0, top: 0, right: r.width(), bottom: r.height() });
+        if (old.width(), old.height()) == (new.width(), new.height()) || self.region.is_empty() {
+            return;
+        }
+        if self.covers(old) {
+            self.region = all(new);
+        } else if let Some(left) = self.region.combine(&all(new), crate::region::RGN_AND) {
+            self.region = left;
         }
     }
 
@@ -690,6 +743,50 @@ mod tests {
         assert_eq!(out, [9, 9]);
         s.read_whole(rect(2, 2, 2, 5), 9, &mut out);
         assert!(out.is_empty());
+    }
+
+    /// 摆过的窗口：照搬的是以前看得见、现在也看得见、本来不欠着的，别的都露出来了（真 Windows 2025 的 `MovePaint/part_plain_far`、
+    /// `MoveKid/clean_plain_wider`、`MoveCut/over_clips`）
+    #[test]
+    fn a_placed_window_keeps_what_it_can() {
+        let at = |l, t, r, b| Region::rect(rect(l, t, r, b));
+        let (seen, now) = (at(0, 0, 40, 30), at(10, 0, 50, 30));
+        let moved = Some(Carried { to: rect(10, 0, 50, 30), by: (10, 0) });
+        let none = Region::empty();
+        let done = landing(&seen, &now, moved, &none);
+        assert_eq!((done.kept, done.bare), (now.clone(), at(0, 0, 10, 30)), "全搬过来，只露出原来那条");
+        // 以前右半边给盖着、伸在外面：搬过来的只有左半边
+        let done = landing(&at(0, 0, 20, 30), &now, moved, &none);
+        assert_eq!(done.kept, at(10, 0, 30, 30));
+        assert_eq!(done.bare.bounds(), rect(0, 0, 50, 30));
+        assert!(done.bare.combine(&done.kept, RGN_AND).unwrap().is_empty());
+        // 本来欠着的，不照搬
+        assert_eq!(landing(&seen, &now, moved, &at(10, 0, 20, 30)).kept, at(20, 0, 50, 30));
+        // 变宽了，客户区还在的那块不动
+        let wider = Some(Carried { to: rect(0, 0, 40, 30), by: (0, 0) });
+        let done = landing(&seen, &at(0, 0, 60, 30), wider, &none);
+        assert_eq!((done.kept, done.bare), (seen.clone(), at(40, 0, 60, 30)));
+        // 不照搬的：以前的、现在的都要画
+        let done = landing(&seen, &now, None, &none);
+        assert_eq!((done.kept, done.bare), (none, at(0, 0, 50, 30)));
+    }
+
+    /// 欠着的跟着客户区改大小：整个都欠着的还是整个，变小了外面的不要（`MovePaint/fresh_plain_grow_noredraw`、`fresh_plain_shrink`）
+    #[test]
+    fn what_is_owed_fits_the_new_size() {
+        let owes = |r: Rect| Update { region: Region::rect(r), ..Update::default() };
+        let after = |mut u: Update, new: Rect| {
+            u.fit(rect(5, 5, 45, 35), new);
+            u.region.bounds()
+        };
+        assert!(owes(rect(0, 0, 40, 30)).covers(rect(5, 5, 45, 35)));
+        assert!(!owes(rect(0, 0, 39, 30)).covers(rect(5, 5, 45, 35)));
+        assert_eq!(after(owes(rect(0, 0, 40, 30)), rect(0, 0, 80, 50)), rect(0, 0, 80, 50));
+        assert_eq!(after(owes(rect(0, 0, 40, 30)), rect(0, 0, 20, 50)), rect(0, 0, 20, 50));
+        assert_eq!(after(owes(rect(10, 0, 40, 30)), rect(0, 0, 80, 50)), rect(10, 0, 40, 30));
+        assert_eq!(after(owes(rect(10, 0, 40, 30)), rect(0, 0, 20, 10)), rect(10, 0, 20, 10));
+        assert!(!Update::default().covers(rect(0, 0, 0, 0)), "什么也不欠的不算");
+        assert_eq!(after(Update::default(), rect(0, 0, 80, 50)), Rect::default());
     }
 
     /// 程序拿 INT_MAX 当「到底」的，挪了还是到底

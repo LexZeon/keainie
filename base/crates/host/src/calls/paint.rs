@@ -25,6 +25,7 @@ use super::*;
 mod afar;
 mod bitmap;
 mod caret;
+mod carry;
 mod clip;
 mod frame;
 mod layered;
@@ -86,6 +87,17 @@ struct Dc {
     clip_children: Option<bool>,
     /// 路径（BeginPath）到哪一步了；记下的在 [`State::paths`]
     tracing: bitmap::path::Tracing,
+}
+
+/// [`Calls::expose`] 碰着的子窗口，边框要画哪块（WM_NCPAINT 带的区域）
+#[derive(Clone, Copy)]
+pub(super) enum Edge<'a> {
+    /// 各自分到的那块
+    Own,
+    /// 都是这一整块（屏幕坐标），伸到子窗口外面的也不裁
+    Same(&'a Region),
+    /// 整个窗口（wParam 是 1）
+    Whole,
 }
 
 /// 一个顶层窗口的画面和上屏用的缓冲
@@ -547,14 +559,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let above = places.flat_map(|place| self.windows.children_near(parent, &place.bounds(), Some(hwnd)));
         let above: Vec<Region> = above.map(|child| child.extent()).collect();
         let mut at_once = Vec::new();
-        self.expose(parent, change.bare(clips, above), but, Some(&mut at_once));
+        self.expose(parent, change.bare(clips, above), but, Edge::Own, Some(&mut at_once));
         at_once
     }
 
     /// 窗口 `hwnd` 在 `bare`（屏幕坐标）里的要重画、要擦，和它的子窗口（`but` 除外，边框也要画）分着画（[`base_nt::paint::share`]）。
     /// `at_once`：当场就画的记在这里；带 WS_CLIPCHILDREN 的，子窗口也当场画，不带的子窗口留到它们自己的 WM_PAINT
-    /// （真 Windows 2025 的 `Window/thr_uncover_open`、`thr_uncover_deep*`）
-    pub(super) fn expose(&self, hwnd: u32, bare: Region, but: u32, mut at_once: Option<&mut Vec<u32>>) {
+    /// （真 Windows 2025 的 `Window/thr_uncover_open`、`thr_uncover_deep*`）。`edge`：碰着的子窗口的边框要画哪块
+    pub(super) fn expose(&self, hwnd: u32, bare: Region, but: u32, edge: Edge, mut at_once: Option<&mut Vec<u32>>) {
         use base_nt::window::WS_CLIPCHILDREN;
         let look = self.windows.with(u64::from(hwnd), |w| (w.style, w.client));
         let Some((style, client)) = look.filter(|_| self.visible(u64::from(hwnd))) else { return };
@@ -572,8 +584,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         for (child, part) in children.into_iter().zip(parts).filter(|(_, part)| !part.is_empty()) {
             let (left, top) = (child.window.left, child.window.top);
             let size = (child.window.width(), child.window.height());
-            self.windows.with(u64::from(child.hwnd), |w| w.update.add_border(&part.offset(-left, -top), size));
-            self.expose(child.hwnd, part, but, at_once.as_deref_mut().filter(|_| clips));
+            self.windows.with(u64::from(child.hwnd), |w| match edge {
+                Edge::Own => w.update.add_border(&part.offset(-left, -top), size),
+                Edge::Same(region) => w.update.add_border(&region.offset(-left, -top), size),
+                Edge::Whole => w.update.owe_frame(true, size),
+            });
+            self.expose(child.hwnd, part, but, edge, at_once.as_deref_mut().filter(|_| clips));
         }
     }
 
@@ -897,13 +913,36 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if a.get(2) as u32 != 0 && self.pay_owed(full).is_none() {
             return Status(0);
         }
-        let look = |w: &mut base_nt::window::Window| (w.update.asked(w.window, w.client), w.update.owes_border());
-        let Some((rect, border)) = self.windows.with(hwnd, look) else { return Status(0) };
+        let look = |w: &mut base_nt::window::Window| {
+            let window = offset(&w.window, -w.client.left, -w.client.top);
+            (w.update.asked(w.window, w.client), w.update.owes_border(), window)
+        };
+        let Some((rect, border, window)) = self.windows.with(hwnd, look) else { return Status(0) };
+        let rect = self.inside_parents(full, rect).map_or(rect, |inside| intersect(&rect, &inside));
+        // 整个伸在父窗口外面的，边框也不算（`UpdateClip/out`）
+        let border = border && self.inside_parents(full, window).is_none_or(|inside| !is_empty(&inside));
         if a.get(1) != 0 && !self.memory.write(a.get(1), &rect_bytes(&rect)) {
             return Status(0);
         }
         // 只露出边框、一点也不在客户区里的：矩形是空的，也答有（`Window/sk_border_only`）
         Status(u32::from(border || !is_empty(&rect)))
+    }
+
+    /// 子窗口 `hwnd` 的 `part`（客户区坐标）落在它每一层父窗口的客户区里的那块（包住它的矩形）：问还要画哪里的时候，伸在外面的不算（真 Windows 2025 的
+    /// `UpdateClip/cut`、`deep`、`out`；记着的还是整块，挪进来就都要画，`cut_moved_in`）；上面的兄弟盖着的照样算（`lower`）。
+    /// 顶层窗口的不裁，答 None
+    pub(super) fn inside_parents(&self, hwnd: u32, part: Rect) -> Option<Rect> {
+        let (mut parent, client) = self.windows.with(u64::from(hwnd), |w| (w.parent, w.client))?;
+        if parent == 0 {
+            return None;
+        }
+        let mut left = offset(&part, client.left, client.top);
+        while parent != 0 {
+            let (above, area) = self.windows.with(u64::from(parent), |w| (w.parent, w.client))?;
+            left = intersect(&left, &area);
+            parent = above;
+        }
+        Some(if is_empty(&left) { Rect::default() } else { offset(&left, -client.left, -client.top) })
     }
 
     /// `NtUserGetUpdateRgn(窗口, 区域, 擦不擦)`（文档「GetUpdateRgn」）：要画的地方（客户区坐标）拷进区域，答它的种类；
@@ -921,7 +960,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if a.get(2) as u32 != 0 && self.pay_owed(full).is_none() {
             return Status(0);
         }
-        let Some(region) = self.windows.with(hwnd, |w| w.update.region.clone()) else { return Status(0) };
+        let Some(mut region) = self.windows.with(hwnd, |w| w.update.region.clone()) else { return Status(0) };
+        if let Some(inside) = self.inside_parents(full, region.bounds()) {
+            region = region.combine(&Region::rect(inside), RGN_AND).unwrap_or(region);
+        }
         let kind = region.kind() as u32;
         if !self.replace_region(a.get(1) as u32, region) {
             return Status(0);

@@ -454,7 +454,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// `region`（屏幕坐标）里窗口 `hwnd` 画得到的：`clip_children` 的去掉看得见的子窗口；是子窗口的一层层往上，裁到父窗口的客户区里，
     /// 带 WS_CLIPSIBLINGS 的那一层去掉 Z 序在上面的兄弟——盖着父窗口的，也盖着它里头的（真 Windows 2025 的 `Window/thr_uncover_clip`）
-    fn uncovered_part(&self, hwnd: u32, mut region: Region, clip_children: bool) -> Region {
+    pub(super) fn uncovered_part(&self, hwnd: u32, mut region: Region, clip_children: bool) -> Region {
         let bounds = region.bounds();
         let Some(Covering { left, inside, mut over, shaped }) = self.windows.covering(hwnd, &bounds, clip_children)
         else {

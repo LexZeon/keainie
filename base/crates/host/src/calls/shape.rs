@@ -191,14 +191,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             w.shape = new;
             old
         });
-        let (Some(old), Some(done)) = (old, self.settle(&p)) else { return };
+        let (Some(old), Some(mut done)) = (old, self.settle(&p)) else { return };
         if p.parent == 0 {
             if let (Some(was), Some(now)) = (area, self.canvas_area(hwnd)) {
                 self.move_canvas(hwnd, was, now);
             }
         }
         if p.moved || p.resized {
-            // 窗口过程在 WM_WINDOWPOSCHANGING 里改了位置、大小：整个照摆窗口的画
+            // 窗口过程在 WM_WINDOWPOSCHANGING 里改了位置、大小：照摆窗口的画，不照搬，整个重画
+            done.landed = self.land(&p, done.visible, Default::default());
             self.paint_placed(&p, &done, false);
         } else if redraw && done.visible && self.paint_reshaped(&p, &old, asker).is_none() {
             return;
@@ -243,7 +244,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let frame = Region::rect(p.window).combine(&client, RGN_DIFF).unwrap_or_default();
         let Some(bare) = shape::bare(old, &new, &frame) else { return Some(()) };
-        self.expose(p.hwnd, bare.inside, 0, None);
+        self.expose(p.hwnd, bare.inside, 0, paint::Edge::Own, None);
         let size = (p.window.width(), p.window.height());
         self.windows.with(handle, |w| {
             match bare.border {
