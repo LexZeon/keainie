@@ -751,14 +751,37 @@ pub struct Chosen {
     pub name: String,
     pub main: Picked,
     lf: LogFont,
-    /// 是顶「Segoe UI Symbol」的（[`SYMBOL`]）
-    symbol: bool,
+    first: Option<First>,
     fallbacks: OnceLock<Vec<Picked>>,
+}
+
+/// 顶着 Windows 字体的那个 Mac 字体里，有一类字没有，或者不是那个样子：这一类先到 `family` 里找，不看主字体。
+/// 它是 [`Chosen::fallbacks`] 的头一个，它的字形号接在主字体的后面编（[`Chosen::glyph_of`]）
+struct First {
+    family: &'static str,
+    is: fn(u32) -> bool,
 }
 
 /// 它的私用区里有图标，和「Segoe MDL2 Assets」里同一个码点的一样（文档「Segoe MDL2 Assets icons」的 E0-、E1- 那些老码点）。
 /// Mac 上顶它的字体没有这些，从 [`ICONS`] 拿
 const SYMBOL: &str = "Segoe UI Symbol";
+
+/// 真 Windows 的这个字体里有西文，和 Segoe UI 的一样宽（`glyphs/mono_wide_*`）。Mac 的表情字体里空格、数字、「#」「*」
+/// 都有表情那么宽，字母没有
+const EMOJI_ASKED: &str = "Segoe UI Emoji";
+
+/// 真 Windows 的 Segoe UI Emoji 有的西文和标点（问的 GetFontUnicodeRanges）。「©」「®」是图，不算
+fn is_letter(code: u32) -> bool {
+    matches!(code, 0x20..=0x7E | 0xA0..=0xA8 | 0xAA..=0xAD | 0xAF..=0xFF | 0x131 | 0x141..=0x142 | 0x152..=0x153)
+        || matches!(code, 0x160..=0x161 | 0x178 | 0x17D..=0x17E | 0x192 | 0x2C6..=0x2C7 | 0x2C9 | 0x2D8..=0x2DD)
+        || matches!(code, 0x2002..=0x2003 | 0x2005 | 0x2013..=0x2014 | 0x2018..=0x201A | 0x201C..=0x201E)
+        || matches!(code, 0x2020..=0x2022 | 0x2026 | 0x2030 | 0x2039..=0x203A | 0x2044 | 0x20AC | 0xFB01..=0xFB02)
+}
+
+/// 真 Windows 的 Segoe UI Symbol 在私用区里有的图标（问的 GetFontUnicodeRanges：到 E2FE 为止，E700 往后没有）
+fn is_symbol_icon(code: u32) -> bool {
+    matches!(code, 0xE000..=0xE2FF)
+}
 
 /// 私用区（Unicode 的「Private Use Area」）：放什么由每个字体自己定，别的字体里同一个码点是别的东西
 fn is_private(code: u32) -> bool {
@@ -776,8 +799,8 @@ impl Chosen {
         self.fallbacks.get_or_init(|| {
             let lf = LogFont { height: -self.main.sized.ppem, ..self.lf };
             let italic = self.lf.italic != 0;
-            let icons = self.symbol.then_some(&ICONS_FAMILY);
-            icons
+            let first = self.first.as_ref().map(|first| &first.family);
+            first
                 .into_iter()
                 .chain(FALLBACK)
                 .filter_map(|family| member(family, weight_of(&self.lf), italic))
@@ -791,7 +814,11 @@ impl Chosen {
     pub fn layout(&self, units: &[u16], glyph_index: bool) -> Vec<(usize, u16, i32)> {
         let main = &self.main;
         if glyph_index {
-            return units.iter().map(|&g| (0, g, main.advance(g))).collect();
+            let of = |&glyph: &u16| {
+                let (which, glyph) = self.resolve(glyph);
+                (which, glyph, self.picked(which).advance(glyph))
+            };
+            return units.iter().map(of).collect();
         }
         let mut out = Vec::with_capacity(units.len());
         for c in char::decode_utf16(units.iter().copied()) {
@@ -800,8 +827,9 @@ impl Chosen {
                 Err(e) => (u32::from(e.unpaired_surrogate()), false),
             };
             let private = is_private(code);
-            let mut found = (0, if private && self.symbol { 0 } else { main.face.glyph(code) });
-            if found.1 == 0 && code >= 0x20 && (self.symbol || !private) {
+            let first = self.first.as_ref().is_some_and(|first| (first.is)(code));
+            let mut found = (0, if first { 0 } else { main.face.glyph(code) });
+            if found.1 == 0 && code >= 0x20 && (first || !private) {
                 // 私用区的不到别的字体里找：真 Windows 也不找（`glyphs/families_*` 的 icons_map_*_e700），找来的是不相干的图
                 let among = if private { 1 } else { usize::MAX };
                 if let Some((i, g)) = self
@@ -821,6 +849,25 @@ impl Chosen {
             }
         }
         out
+    }
+
+    /// 字 `code` 的字形号（GetGlyphIndicesW 答的），这个字体没有答 0。先问的那个字体（[`First`]）里的接在主字体后面编，
+    /// 程序拿着它来画、来问宽时 [`Self::resolve`] 认得回来
+    pub fn glyph_of(&self, code: u32) -> u16 {
+        let first = self.first.as_ref().filter(|first| (first.is)(code)).and_then(|_| self.fallbacks().first());
+        let Some(first) = first else { return self.main.face.glyph(code) };
+        let glyph = Some(first.face.glyph(code)).filter(|&g| g != 0);
+        // 0xFFFF 是「没有」
+        glyph.and_then(|g| self.main.face.glyphs.checked_add(g)).filter(|&g| g != u16::MAX).unwrap_or(0)
+    }
+
+    /// 字形号 `glyph` 是第几个字体（同 [`Self::picked`]）里的几号
+    pub fn resolve(&self, glyph: u16) -> (usize, u16) {
+        let more = glyph.checked_sub(self.main.face.glyphs).filter(|_| self.first.is_some());
+        match more.filter(|&g| self.fallbacks().first().is_some_and(|p| g < p.face.glyphs)) {
+            Some(g) => (1, g),
+            None => (0, glyph),
+        }
     }
 
     /// [`Self::layout`] 给的第几个字体
@@ -886,8 +933,17 @@ fn choose_now(lf: &LogFont) -> Option<Chosen> {
     } else if is_raster(&name) {
         main.sized.pitch_and_family &= !OUTLINED;
     }
-    let symbol = name == SYMBOL && !exists(SYMBOL);
-    Some(Chosen { name, main, lf: sized_as, symbol, fallbacks: OnceLock::new() })
+    let has = |family: &&'static str| member(family, weight, italic).is_some();
+    let first = match name.as_str() {
+        SYMBOL if !exists(SYMBOL) => Some(First { family: ICONS_FAMILY, is: is_symbol_icon }),
+        EMOJI_ASKED if !exists(EMOJI_ASKED) => {
+            let letters = substitute("Segoe UI").and_then(|(_, families, _)| families.iter().copied().find(has));
+            letters.map(|family| First { family, is: is_letter })
+        }
+        _ => None,
+    };
+    let first = first.filter(|first| has(&first.family));
+    Some(Chosen { name, main, lf: sized_as, first, fallbacks: OnceLock::new() })
 }
 
 /// 程序要的字体（[`LogFont`]）在 Mac 上是哪个；挑过的留着。一个字体也认不出答 None
@@ -1512,6 +1568,27 @@ mod tests {
         let emoji = &choose(&named("Segoe UI Emoji", -32)).unwrap().main;
         let hash = emoji.shape(emoji.face.glyph(0x33), &Matrix::SAME, outline::GGO_GRAY8_BITMAP).unwrap();
         assert!(hash.steps.iter().any(|s| !matches!(s, Step::Move(_) | Step::Line(_))));
+    }
+
+    /// 选着 Segoe UI Emoji 写西文和 Segoe UI 一样宽，按字形号写也一样；表情还是它自己的
+    #[test]
+    fn letters_in_the_emoji_font_are_narrow() {
+        let [emoji, plain] = ["Segoe UI Emoji", "Segoe UI"].map(|f| choose(&named(f, -32)).unwrap());
+        let text: Vec<u16> = "Open the 12 files #* ~".encode_utf16().collect();
+        let wide = |laid: Vec<(usize, u16, i32)>| laid.iter().map(|l| l.2).collect::<Vec<_>>();
+        assert_eq!(wide(emoji.layout(&text, false)), wide(plain.layout(&text, false)));
+        let glyphs: Vec<u16> = text.iter().map(|&c| emoji.glyph_of(c.into())).collect();
+        assert!(glyphs.iter().all(|&g| g > emoji.main.face.glyphs), "{glyphs:?}");
+        assert_eq!(emoji.layout(&glyphs, true), emoji.layout(&text, false));
+        let heart = emoji.glyph_of(0x2764);
+        assert_eq!((emoji.resolve(heart), emoji.layout(&[0x2764], false)[0].1), ((0, heart), heart));
+        // 没有的字、号太大的
+        assert_eq!(emoji.glyph_of(0xE700), 0);
+        let symbol = choose(&named("Segoe UI Symbol", -32)).unwrap();
+        let found = [0xE100, 0xE700].map(|c| (symbol.glyph_of(c.into()), symbol.layout(&[c], false)[0].1));
+        assert!(found[0].0 != 0 && found[0].1 != 0 && found[1] == (0, 0), "{found:?}");
+        assert_eq!(emoji.resolve(0xFFFE).0, 0);
+        assert_eq!(plain.resolve(plain.main.face.glyphs + 5), (0, plain.main.face.glyphs + 5));
     }
 
     fn named(face: &str, height: i32) -> LogFont {

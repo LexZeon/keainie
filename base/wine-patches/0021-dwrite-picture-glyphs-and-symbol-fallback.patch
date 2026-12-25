@@ -158,11 +158,11 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
      return S_OK;
  }
-@@ -2608,6 +2645,23 @@
+@@ -2608,6 +2645,59 @@
      return hr;
  }
  
-+/* Length of the leading part that is in the private use area and has glyphs in the font. */
++/* Length of the leading part that Segoe UI Symbol has in the private use area, and that has glyphs in the font. */
 +static UINT32 fallback_font_get_private_length(IDWriteFont3 *font, IDWriteTextAnalysisSource *source,
 +        UINT32 position, UINT32 length)
 +{
@@ -172,22 +172,78 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +    text_source_context_init(&context, source, position, length);
 +    while (!text_source_get_next_u32_char(&context))
 +    {
-+        if (context.ch < 0xe000 || context.ch > 0xf8ff || !IDWriteFont3_HasCharacter(font, context.ch)) break;
++        if (context.ch < 0xe000 || context.ch > 0xe2ff || !IDWriteFont3_HasCharacter(font, context.ch)) break;
 +        mapped += text_source_get_char_length(&context);
 +    }
 +
 +    return mapped;
 +}
 +
++/* Shorten the text to its leading part that is either all ASCII, or has none, and tell which one it is. A digit with a keycap is
++   not ASCII. */
++static BOOL fallback_split_ascii(IDWriteTextAnalysisSource *source, UINT32 position, UINT32 *length)
++{
++    BOOL ascii = FALSE, last_ascii = FALSE, end;
++    UINT32 mapped = 0, last = 0;
++    struct text_source_context context;
++
++    text_source_context_init(&context, source, position, *length);
++    do
++    {
++        end = text_source_get_next_u32_char(&context);
++        if (!end && mapped && fallback_is_joined(&context))
++        {
++            last_ascii = FALSE;
++        }
++        else
++        {
++            /* Everything that belongs to the last character has been seen. */
++            if (!last)
++                ascii = last_ascii;
++            else if (last_ascii != ascii)
++            {
++                *length = last;
++                return ascii;
++            }
++            last = mapped;
++            last_ascii = context.ch >= 0x20 && context.ch <= 0x7e;
++        }
++        if (!end) mapped += text_source_get_char_length(&context);
++    } while (!end);
++
++    if (mapped) *length = mapped;
++    return ascii;
++}
++
  static HRESULT WINAPI fontfallback_MapCharacters(IDWriteFontFallback1 *iface, IDWriteTextAnalysisSource *source,
          UINT32 position, UINT32 length, IDWriteFontCollection *basecollection, const WCHAR *basefamily,
          DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STYLE style, DWRITE_FONT_STRETCH stretch, UINT32 *mapped_length,
-@@ -2645,6 +2699,19 @@
+@@ -2637,6 +2727,19 @@
+         if (SUCCEEDED(create_matching_font(basecollection, basefamily, weight, style, stretch,
+                 &IID_IDWriteFont, (void **)&font)))
+         {
++            IDWriteFont3 *letters;
++
++            /* ASCII characters of Segoe UI Emoji are as wide as the ones of Segoe UI. What stands in for it when it's
++               not installed has no letters, and its digits and spaces are as wide as pictures. */
++            if (!wcsicmp(basefamily, L"Segoe UI Emoji") && !IDWriteFont3_HasCharacter(font, 'a')
++                    && fallback_split_ascii(source, position, &length)
++                    && SUCCEEDED(create_matching_font(fallback->systemcollection, L"Segoe UI", weight, style, stretch,
++                    &IID_IDWriteFont, (void **)&letters)))
++            {
++                IDWriteFont3_Release(font);
++                font = letters;
++            }
++
+             if ((*mapped_length = fallback_font_get_supported_length(font, source, position, length)))
+             {
+                 *ret_font = (IDWriteFont *)font;
+@@ -2645,6 +2748,19 @@
              }
              IDWriteFont3_Release(font);
          }
 +
-+        /* Segoe UI Symbol has icons in the private use area, that Segoe MDL2 Assets has at the same places. What
++        /* Segoe UI Symbol has icons in the private use area (up to U+E2FE), that Segoe MDL2 Assets has at the same places. What
 +           stands in for it when it's not installed does not have them. */
 +        if (!wcsicmp(basefamily, L"Segoe UI Symbol") && SUCCEEDED(create_matching_font(fallback->systemcollection,
 +                L"Segoe MDL2 Assets", weight, style, stretch, &IID_IDWriteFont, (void **)&font)))
@@ -202,7 +258,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      }
  
      return fallback_map_characters(fallback, source, position, length, weight, style, stretch, ret_font, mapped_length, scale);
-@@ -3086,8 +3153,8 @@
+@@ -3086,8 +3202,8 @@
      IDWriteFontFallbackBuilder *builder_iface;
      unsigned int range_count, families_count;
      IDWriteFactory7 *factory = param;

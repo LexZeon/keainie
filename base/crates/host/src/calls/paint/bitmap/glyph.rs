@@ -28,10 +28,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(units) = self.units(a.get(1), count) else { return Status(text::GDI_ERROR) };
         let Some(chosen) = self.font_of(&dc) else { return Status(text::GDI_ERROR) };
         let mark = a.get(4) as u32 & text::GGI_MARK_NONEXISTING_GLYPHS != 0;
-        let face = &chosen.main.face;
         let glyphs: Vec<u8> = units
             .iter()
-            .map(|&c| match face.glyph(u32::from(c)) {
+            .map(|&c| match chosen.glyph_of(u32::from(c)) {
                 0 if mark => 0xffff,
                 g => g,
             })
@@ -132,9 +131,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         let asked = a.get(2) as u32;
         let format = asked & !(outline::GGO_GLYPH_INDEX | outline::GGO_UNHINTED);
-        let picked = &chosen.main;
         let code = a.get(1) as u32;
-        let glyph = if asked & outline::GGO_GLYPH_INDEX != 0 { code as u16 } else { picked.face.glyph(code) };
+        let glyph = if asked & outline::GGO_GLYPH_INDEX != 0 { code as u16 } else { chosen.glyph_of(code) };
+        let (which, glyph) = chosen.resolve(glyph);
+        let picked = chosen.picked(which);
         if glyph >= picked.face.glyphs {
             return FAILED;
         }

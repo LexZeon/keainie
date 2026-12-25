@@ -161,5 +161,5 @@ limit.c	limit.windows-2025.txt	385	-lntdll
 limit.c	small32/limit.windows-2025.txt	398	-m32 -lntdll
 nolen.c	nolen.windows-2025.txt	209	-lntdll -ladvapi32
 nolen.c	small32/nolen.windows-2025.txt	434	-m32 -lntdll -ladvapi32
-glyphs/mono.c	glyphs/mono.windows-2025.tsv	102	-ldwrite -lgdi32 -luser32 -lole32 -luuid
+glyphs/mono.c	glyphs/mono.windows-2025.tsv	108	-ldwrite -lgdi32 -luser32 -lole32 -luuid
 glyphs/broken.c	glyphs/broken.windows-2025.tsv	14	-ldwrite -luuid
