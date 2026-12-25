@@ -1,0 +1,903 @@
+From: Keainie contributors
+Subject: [PATCH] shell32, cmd, attrib: Never delete or move what a link in a tree leads to.
+
+SHFileOperationW, IFileOperation, "rd /s" and "del /s" went through links to folders and
+deleted, moved or emptied the user's folder at the other end. Needs the patch before this one,
+which makes links made on the Mac look like links. Every rule below is what Windows Server 2025
+does with the same tree (about 500 operations, compared line by line: return value and what is
+left on disk).
+
+shell32:
+ - Deleting or moving a tree removes or moves a link in it as a link. A name that is a link
+   itself, with any number of slashes at its end, stands for the link, too. If there is no
+   telling whether a folder is a link (it can't be opened), only its own name is touched. A link
+   whose target went first, in the same operation, is still removed. The root of a drive is
+   never a link, so a whole drive can still be emptied.
+ - Copying a tree gives an empty folder for a link to a folder and a copy of the file for a link
+   to a file; a link that is named itself is copied with its contents.
+ - Whether two names are the same thing is decided by file ID, creation time and object ID, and
+   not by comparing names. The same place under another name (through a link, another drive
+   letter, other case) is left alone: 0x71, 0x73, 0x74, 0x76, 0x7c, 0x7d or 0x85, or success
+   without doing anything, whatever Windows returns there.
+ - Moving to another volume first copies the whole tree, and only then deletes it.
+ - A folder that is moved to a name that doesn't exist is renamed as a whole.
+ - FO_RENAME that only changes the case does so; an IFileOperation that can't open its target no
+   longer crashes.
+cmd:
+ - "del /s" leaves out links to folders, only treats the name of a folder as "everything in it"
+   when the user gave that name (del /s name deleted the files in other\name, too), and takes a
+   name with a backslash at the end ("del /q dir\", "del /q x:\").
+ - "rd /s" returns an error and says so when there is nothing to delete, for a file and when
+   something was left; it did all of that in silence. The root of a drive is emptied and stays.
+ - "move" says why it failed. Wildcards only stand for files.
+attrib:
+ - Shows and changes what a link leads to, like before, now that the functions it uses do not.
+
+IFileOperation::CopyItem and DeleteItem are still not implemented in Wine (E_NOTIMPL).
+On purpose not like Windows: "rd /s link\\" and "rd /s link\" empty the link's target there
+and only remove the link here.
+
+Written by the Keainie contributors from the public Microsoft documentation and the answers of
+Windows Server 2025.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/shell32/shlfileop.c
++++ b/dlls/shell32/shlfileop.c
+@@ -42,6 +42,7 @@
+ #include "shell32_main.h"
+ #include "shfldr.h"
+ #include "sherrors.h"
++#include "winioctl.h"
+ #include "wine/debug.h"
+ #include "wine/list.h"
+ 
+@@ -67,6 +68,7 @@
+ #define DE_DESTSAMETREE    0x7D
+ #define DE_FLDDESTISFILE   0x7E
+ #define DE_FILEDESTISFLD   0x80
++#define DE_MOVEINTOITSELF  0x85  /* Keainie: Windows Server 2025, for a folder that is moved into itself through a link */
+ 
+ static DWORD SHNotifyCreateDirectoryA(LPCSTR path, LPSECURITY_ATTRIBUTES sec);
+ static DWORD SHNotifyCreateDirectoryW(LPCWSTR path, LPSECURITY_ATTRIBUTES sec);
+@@ -78,12 +80,24 @@
+ static DWORD SHNotifyCopyFileW(LPCWSTR src, LPCWSTR dest, BOOL bFailIfExists);
+ static DWORD SHFindAttrW(LPCWSTR pName, BOOL fileOnly);
+ 
++/* Keainie: tells whether two names stand for the same thing */
++struct item_id
++{
++    DWORD index_high, index_low;
++    FILETIME creation;
++    BYTE object_id[16];
++};
++
+ typedef struct
+ {
+     SHFILEOPSTRUCTW *req;
+     DWORD dwYesToAllMask;
+     BOOL bManyItems;
+     BOOL bCancelled;
++    UINT func;                   /* Keainie: what to do now, FO_COPY or FO_MOVE */
++    BOOL in_tree;                /* Keainie: are we in a folder that is copied, or with a wildcard that was in it? */
++    BOOL copy_root_valid;
++    struct item_id copy_root;    /* Keainie: the new folder that a folder is copied to */
+ } FILE_OPERATION;
+ 
+ /* Confirm dialogs with an optional "Yes To All" as used in file operations confirmations
+@@ -342,13 +356,78 @@
+ {
+     FIXME("(%s, %p) stub\n", debugstr_w(path), status);
+     return E_FAIL;
++}
++
++/* Keainie: Find out what a name stands for. If follow is not set, a link stands for itself.
++ * The file index is documented to be unique on a volume. The serial number of the volume is no help to tell the
++ * volumes apart: here two drives can show the same folder and have different ones, and it may be missing. */
++static BOOL get_item_id(const WCHAR *path, BOOL follow, struct item_id *id)
++{
++    BY_HANDLE_FILE_INFORMATION info;
++    BYTE object_id[64];  /* FILE_OBJECTID_BUFFER, the ID is the first member */
++    HANDLE handle;
++    DWORD size;
++    BOOL ret;
++
++    memset(id, 0, sizeof(*id));
++    handle = CreateFileW(path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
++            OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | (follow ? 0 : FILE_FLAG_OPEN_REPARSE_POINT), 0);
++    if (handle == INVALID_HANDLE_VALUE) return FALSE;
++    if ((ret = GetFileInformationByHandle(handle, &info)))
++    {
++        id->index_high = info.nFileIndexHigh;
++        id->index_low = info.nFileIndexLow;
++        id->creation = info.ftCreationTime;
++        if (DeviceIoControl(handle, FSCTL_GET_OBJECT_ID, NULL, 0, object_id, sizeof(object_id), &size, NULL))
++            memcpy(id->object_id, object_id, sizeof(id->object_id));
++    }
++    CloseHandle(handle);
++    return ret;
++}
++
++static BOOL is_same_item(const WCHAR *path1, const WCHAR *path2, BOOL follow)
++{
++    struct item_id id1, id2;
++
++    return get_item_id(path1, follow, &id1) && get_item_id(path2, follow, &id2) && !memcmp(&id1, &id2, sizeof(id1));
+ }
+ 
++/* Keainie: Is this directory a symbolic link or a mount point (junction), which stands for another directory?
++ * Directories with other reparse points have contents of their own; IsReparseTagNameSurrogate() is documented to
++ * tell the two kinds apart. If there is no telling take it for a link, as then only the name itself is touched.
++ * The root of a drive is never a link. */
++static BOOL is_dir_link(const WCHAR *path, DWORD attributes)
++{
++    FILE_ATTRIBUTE_TAG_INFO info;
++    HANDLE handle;
++    BOOL ret;
++
++    if (!IsAttribDir(attributes) || !(attributes & FILE_ATTRIBUTE_REPARSE_POINT) || PathIsRootW(path))
++        return FALSE;
++    handle = CreateFileW(path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
++            OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, 0);
++    if (handle == INVALID_HANDLE_VALUE) return TRUE;
++    ret = GetFileInformationByHandleEx(handle, FileAttributeTagInfo, &info, sizeof(info));
++    CloseHandle(handle);
++    return !ret || !(info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) || IsReparseTagNameSurrogate(info.ReparseTag);
++}
++
++/* Keainie: Remove a link to a directory, and only the link. What it points to may have been removed before it, and
++ * then it may count as a file. */
++static DWORD delete_dir_link(const WCHAR *path)
++{
++    DWORD ret = SHNotifyRemoveDirectoryW(path);
++
++    if (ret == ERROR_DIRECTORY && !SHNotifyDeleteFileW(path)) ret = ERROR_SUCCESS;
++    return ret;
++}
++
+ /**************************************************************************
+  * SHELL_DeleteDirectory()  [internal]
+  *
+  * Asks for confirmation when bShowUI is true and deletes the directory and
+  * all its subdirectories and files if necessary.
++ * Keainie: a link in it, or one that is named itself, is removed and what it points to is left alone.
+  */
+ static DWORD SHELL_DeleteDirectoryW(HWND hwnd, LPCWSTR pszDir, BOOL bShowUI)
+ {
+@@ -356,6 +435,12 @@
+     HANDLE  hFind;
+     WIN32_FIND_DATAW wfd;
+     WCHAR   szTemp[MAX_PATH];
++
++    if (is_dir_link(pszDir, GetFileAttributesW(pszDir)))
++    {
++        if (bShowUI && !SHELL_ConfirmDialogW(hwnd, ASK_DELETE_FOLDER, pszDir, NULL)) return ERROR_SUCCESS;
++        return delete_dir_link(pszDir);
++    }
+ 
+     PathCombineW(szTemp, pszDir, L"*");
+     hFind = FindFirstFileW(szTemp, &wfd);
+@@ -366,7 +451,9 @@
+                 if (IsDotDir(wfd.cFileName))
+                     continue;
+                 PathCombineW(szTemp, pszDir, wfd.cFileName);
+-                if (FILE_ATTRIBUTE_DIRECTORY & wfd.dwFileAttributes)
++                if (is_dir_link(szTemp, wfd.dwFileAttributes))
++                    ret = delete_dir_link(szTemp);
++                else if (FILE_ATTRIBUTE_DIRECTORY & wfd.dwFileAttributes)
+                     ret = SHELL_DeleteDirectoryW(hwnd, szTemp, FALSE);
+                 else
+                     ret = SHNotifyDeleteFileW(szTemp);
+@@ -932,6 +1019,7 @@
+     BOOL bAnyFromWildcard;
+     BOOL bAnyDirectories;
+     BOOL bAnyDontExist;
++    DWORD error;  /* Keainie: listing a folder stopped halfway */
+ } FILE_LIST;
+ 
+ static DWORD do_copy_move(FILE_OPERATION *op, const FILE_ENTRY *from, const FILE_ENTRY *to, BOOL append_file_name);
+@@ -1051,10 +1139,25 @@
+         file_list_add_entry(file_list, szFullPath, wfd.dwFileAttributes, TRUE);
+         free(szFullPath);
+     }
++    if (GetLastError() != ERROR_NO_MORE_FILES) file_list->error = GetLastError();
+ 
+     FindClose(hFile);
+ }
+ 
++/* Keainie: Windows Server 2025 takes a name with any number of backslashes, or a backslash and a dot,
++ * at the end for the name without them. That goes for files, folders and links. */
++static void trim_name(WCHAR *path)
++{
++    WCHAR *start = PathSkipRootW(path), *end = path + wcslen(path);
++
++    if (!start) start = path + 1;
++    while (end > start)
++    {
++        if (end[-1] != '\\' && !(end[-1] == '.' && (end - 1 == start || end[-2] == '\\'))) break;
++        *--end = 0;
++    }
++}
++
+ /* takes the null-separated file list and fills out the FILE_LIST */
+ static void parse_file_list(FILE_LIST *flList, LPCWSTR szFiles, BOOL parse_wildcard)
+ {
+@@ -1065,6 +1168,7 @@
+     flList->bAnyFromWildcard = FALSE;
+     flList->bAnyDirectories = FALSE;
+     flList->bAnyDontExist = FALSE;
++    flList->error = ERROR_SUCCESS;
+     flList->num_alloc = 32;
+     flList->dwNumFiles = 0;
+     flList->feFiles = calloc(flList->num_alloc, sizeof(FILE_ENTRY));
+@@ -1085,6 +1189,7 @@
+         }
+ 
+         for (p = szCurFile; *p; p++) if (*p == '/') *p = '\\';
++        if (!from_wildcard) trim_name(szCurFile);
+ 
+         /* parse wildcard files if they are in the filename */
+         if (from_wildcard && parse_wildcard)
+@@ -1123,21 +1228,106 @@
+     return ERROR_SUCCESS;
+ }
+ 
++/* Keainie: Is this what the target name stands for already? If so *ret is what Windows Server 2025 returns,
++ * and it leaves everything as it is. */
++static BOOL is_same_place(FILE_OPERATION *op, const FILE_ENTRY *from, const WCHAR *target, DWORD *ret)
++{
++    BOOL is_dir = IsAttribDir(from->attributes);
++
++    if (is_same_item(from->szFullPath, target, FALSE))
++    {
++        if (!wcsicmp(from->szFullPath, target))
++        {
++            /* only the case of the name of a file is changed */
++            if (op->func == FO_MOVE && !is_dir
++                    && wcscmp(PathFindFileNameW(from->szFullPath), PathFindFileNameW(target)))
++                *ret = SHNotifyMoveFileW(from->szFullPath, target);
++            else
++                *ret = is_dir ? DE_DESTSAMETREE : DE_SAMEFILE;
++        }
++        else if (op->func == FO_COPY)
++            *ret = DE_INVALIDFILES;
++        else
++            *ret = PathGetDriveNumberW(from->szFullPath) == PathGetDriveNumberW(target)
++                    ? ERROR_SUCCESS : ERROR_NOT_SAME_DEVICE;
++        return TRUE;
++    }
++
++    /* One of them is a link to the other. Only the link would be moved or replaced,
++     * but copying would write to the file that is read. */
++    if ((op->func == FO_COPY || (is_dir && !is_dir_link(from->szFullPath, from->attributes)))
++            && is_same_item(from->szFullPath, target, TRUE))
++    {
++        *ret = op->func == FO_COPY ? DE_INVALIDFILES : DE_MOVEINTOITSELF;
++        return TRUE;
++    }
++    return FALSE;
++}
++
++/* Keainie: is one of the folders that the name goes through the given one? */
++static BOOL is_below_dir(const WCHAR *path, const WCHAR *dir)
++{
++    struct item_id id, parent_id;
++    WCHAR parent[MAX_PATH];
++
++    if (!get_item_id(dir, TRUE, &id)) return FALSE;
++    lstrcpynW(parent, path, ARRAY_SIZE(parent));
++    while (!PathIsRootW(parent) && PathRemoveFileSpecW(parent))
++        if (get_item_id(parent, TRUE, &parent_id) && !memcmp(&id, &parent_id, sizeof(id))) return TRUE;
++    return FALSE;
++}
++
+ static DWORD copy_move_wildcard(FILE_OPERATION *op, const FILE_ENTRY *from, const FILE_ENTRY *to)
+ {
+     WCHAR buffer[MAX_PATH + 1] = {};
+-    DWORD i, ret = ERROR_SUCCESS;
++    DWORD i, pass, ret = ERROR_SUCCESS;
+     FILE_LIST from_files;
++    BOOL in_tree = op->in_tree;
+ 
+     wcscpy(buffer, from->szFullPath);
+     parse_file_list(&from_files, buffer, TRUE);
++    ret = from_files.error;
+ 
+-    for (i = 0; i < from_files.dwNumFiles; ++i)
++    /* Keainie: Move the links first, while what they point to is still there: on another volume they
++     * become what they pointed to. If the files are where they should go already, fail for the first one. */
++    if (!ret && from_files.dwNumFiles && !in_tree && op->func == FO_MOVE)
+     {
+-        if ((ret = do_copy_move(op, &from_files.feFiles[i], to, TRUE)) != ERROR_SUCCESS)
+-            break;
++        WCHAR target[MAX_PATH];
++
++        if (PathCombineW(target, to->szFullPath, from_files.feFiles[0].szFilename) && PathFileExistsW(target)
++                && is_same_item(from_files.feFiles[0].szFullPath, target, FALSE))
++        {
++            is_same_place(op, &from_files.feFiles[0], target, &ret);
++            if (ret)
++            {
++                file_list_destroy(&from_files);
++                return ret;
++            }
++        }
+     }
+ 
++    op->in_tree = TRUE;
++    for (pass = 0; pass < 2 && !ret; ++pass)
++    {
++        for (i = 0; i < from_files.dwNumFiles; ++i)
++        {
++            const FILE_ENTRY *entry = &from_files.feFiles[i];
++            BOOL is_link = op->func == FO_MOVE && (entry->attributes & FILE_ATTRIBUTE_REPARSE_POINT);
++            struct item_id id;
++
++            if (is_link != !pass) continue;
++
++            /* The folder may be copied into itself, don't copy the copy. */
++            if (op->copy_root_valid && op->func == FO_COPY && IsAttribDir(entry->attributes)
++                    && get_item_id(entry->szFullPath, FALSE, &id) && !memcmp(&id, &op->copy_root, sizeof(id)))
++                continue;
++
++            if ((ret = do_copy_move(op, entry, to, TRUE)) != ERROR_SUCCESS)
++                break;
++        }
++    }
++    op->in_tree = in_tree;
++
+     file_list_destroy(&from_files);
+     return ret;
+ }
+@@ -1146,49 +1336,127 @@
+ {
+     WCHAR buffer[MAX_PATH];
+     FILE_ENTRY from_dir, to_dir;
++    BOOL is_copy_root = FALSE;
+     DWORD ret;
+ 
+     if (op->req->fFlags & FOF_FILESONLY)
+         return ERROR_SUCCESS;
+ 
+-    PathCombineW(buffer, dir, L"*.*");
++    if (!PathCombineW(buffer, dir, L"*.*"))
++        return DE_PATHTOODEEP;
++
++    if (op->func == FO_MOVE)
++    {
++        if (!PathFileExistsW(target))
++        {
++            /* Keainie: Move it whole. When one thing in it is moved after the other a link to
++             * something else in it can break on the way. */
++            if (MoveFileExW(dir, target, 0))
++            {
++                SHChangeNotify(SHCNE_RENAMEFOLDER, SHCNF_PATHW, dir, target);
++                return ERROR_SUCCESS;
++            }
++            ret = GetLastError();
++            if (ret == ERROR_INVALID_PARAMETER) return DE_MOVEINTOITSELF;
++            if (ret != ERROR_NOT_SAME_DEVICE) return ret;
++
++            /* Another volume: only remove it once all of it is there. */
++            op->func = FO_COPY;
++            ret = copy_move_dir(op, dir, target);
++            op->func = FO_MOVE;
++            return ret ? ret : SHELL_DeleteDirectoryW(op->req->hwnd, dir, FALSE);
++        }
++        if (is_below_dir(target, dir)) return DE_MOVEINTOITSELF;
++    }
++    else if (!op->copy_root_valid)
++    {
++        if (!PathFileExistsW(target)) SHCreateDirectoryExW(NULL, target, NULL);
++        is_copy_root = op->copy_root_valid = get_item_id(target, TRUE, &op->copy_root);
++    }
++
+     file_entry_init(&from_dir, buffer, INVALID_FILE_ATTRIBUTES, TRUE);
+     file_entry_init(&to_dir, target, GetFileAttributesW(target), FALSE);
+ 
+     ret = do_copy_move(op, &from_dir, &to_dir, TRUE);
+ 
+-    if (op->req->wFunc == FO_MOVE && ret == ERROR_SUCCESS)
+-        RemoveDirectoryW(dir);
++    if (op->func == FO_MOVE && ret == ERROR_SUCCESS)
++        ret = SHNotifyRemoveDirectoryW(dir);
++    if (is_copy_root) op->copy_root_valid = FALSE;
+ 
+     file_entry_destroy(&to_dir);
+     file_entry_destroy(&from_dir);
+     return ret;
++}
++
++/* Keainie: Move a link to a directory itself, and copy it as an empty directory: that is what Windows Server 2025
++ * does, with and without FOF_NORECURSEREPARSE. A directory that is there already is left as it is. */
++static DWORD copy_move_dir_link(FILE_OPERATION *op, const WCHAR *dir, const WCHAR *target)
++{
++    DWORD ret;
++
++    if (op->req->fFlags & FOF_FILESONLY)
++        return ERROR_SUCCESS;
++
++    if (!PathFileExistsW(target))
++    {
++        if (op->func == FO_MOVE)
++        {
++            if (MoveFileExW(dir, target, 0))
++            {
++                SHChangeNotify(SHCNE_RENAMEFOLDER, SHCNF_PATHW, dir, target);
++                return ERROR_SUCCESS;
++            }
++            /* Windows makes an empty directory on another volume, too. */
++            if (GetLastError() != ERROR_NOT_SAME_DEVICE)
++                return GetLastError();
++        }
++        if ((ret = SHNotifyCreateDirectoryW(target, NULL)) != ERROR_SUCCESS)
++            return ret;
++    }
++
++    return op->func == FO_MOVE ? delete_dir_link(dir) : ERROR_SUCCESS;
+ }
+ 
+ static DWORD do_copy_move(FILE_OPERATION *op, const FILE_ENTRY *from, const FILE_ENTRY *to, BOOL append_file_name)
+ {
+     WCHAR target[MAX_PATH], target_dir[MAX_PATH];
++    struct item_id id;
++    DWORD ret;
+ 
+     TRACE("Copying %s to %s, flags %#x, append_file_name %d.\n",
+             debugstr_w(from->szFullPath), debugstr_w(to->szFullPath), op->req->fFlags, append_file_name);
+ 
++    if (wcslen(from->szFullPath) >= MAX_PATH || wcslen(to->szFullPath) >= MAX_PATH)
++        return DE_PATHTOODEEP;
++
+     /* Determine target path. */
+     wcscpy(target_dir, to->szDirectory);
+     wcscpy(target, to->szFullPath);
+     if (append_file_name)
+     {
+-        PathAppendW(target_dir, to->szFilename);
+-        PathAppendW(target, from->szFilename);
++        if (!PathAppendW(target_dir, to->szFilename) || !PathAppendW(target, from->szFilename))
++            return DE_PATHTOODEEP;
+     }
+ 
++    /* Keainie: Windows Server 2025 doesn't move the root of a drive. */
++    if (op->func == FO_MOVE && PathIsRootW(from->szFullPath))
++        return DE_ROOTDIR;
++
++    /* Keainie: a link that leads nowhere can be moved but not copied */
++    if (op->func == FO_COPY && IsAttrib(from->attributes, FILE_ATTRIBUTE_REPARSE_POINT)
++            && !(IsAttribDir(from->attributes) && from->bFromWildcard)
++            && !get_item_id(from->szFullPath, TRUE, &id)
++            && (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND))
++        return IsAttribDir(from->attributes) ? DE_INVALIDFILES : ERROR_FILE_NOT_FOUND;
++
+     /* Fail if target is illegal. */
+     if (PathFileExistsW(target))
+     {
+         BOOL target_is_dir = !!PathIsDirectoryW(target);
++        if (is_same_place(op, from, target, &ret))
++            return ret;
+         if (target_is_dir != IsAttribDir(from->attributes))
+             return target_is_dir ? DE_FILEDESTISFLD : DE_FLDDESTISFILE;
+-        if (wcscmp(target, from->szFullPath) == 0)
+-            return target_is_dir ? DE_DESTSAMETREE : DE_SAMEFILE;
+         if (!(op->req->fFlags & FOF_NOCONFIRMATION)
+                 && !SHELL_ConfirmDialogW(op->req->hwnd, target_is_dir ? ASK_OVERWRITE_FOLDER : ASK_OVERWRITE_FILE,
+                         PathFindFileNameW(target), op))
+@@ -1207,10 +1475,15 @@
+ 
+     /* Source is a dir. */
+     if (IsAttribDir(from->attributes))
++    {
++        /* What a link points to is only copied if the link itself is named as the source. */
++        if ((op->func == FO_MOVE || from->bFromWildcard) && is_dir_link(from->szFullPath, from->attributes))
++            return copy_move_dir_link(op, from->szFullPath, target);
+         return copy_move_dir(op, from->szFullPath, target);
++    }
+ 
+     /* Source is a single file. */
+-    switch (op->req->wFunc)
++    switch (op->func)
+     {
+         case FO_COPY:
+             return SHNotifyCopyFileW(from->szFullPath, target, FALSE);
+@@ -1231,6 +1504,7 @@
+     if (from->bAnyDontExist)
+         return ERROR_FILE_NOT_FOUND;
+ 
++    op->func = op->req->wFunc;
+     multi_src = from->dwNumFiles > 1;
+     multi_dst = op->req->fFlags & FOF_MULTIDESTFILES;
+ 
+@@ -1338,7 +1612,9 @@
+         }
+         
+         /* delete the file or directory */
+-        if (IsAttribFile(fileEntry->attributes))
++        if (is_dir_link(fileEntry->szFullPath, fileEntry->attributes))
++            ret = delete_dir_link(fileEntry->szFullPath);
++        else if (IsAttribFile(fileEntry->attributes))
+             ret = DeleteFileW(fileEntry->szFullPath) ?
+                     ERROR_SUCCESS : GetLastError();
+         else
+@@ -1369,6 +1645,10 @@
+         return DE_DIFFDIR;
+     entry_to = &to->feFiles[0];
+ 
++    /* Keainie: Windows Server 2025 */
++    if (!wcscmp(entry_from->szFullPath, entry_to->szFullPath))
++        return DE_SAMEFILE;
++
+     if (wcscmp(entry_from->szDirectory, entry_to->szDirectory) != 0)
+         return DE_DIFFDIR;
+ 
+@@ -1956,6 +2236,20 @@
+         return COPYENGINE_E_FILE_IS_FLD_DEST;
+     if (IsAttribDir(src_attrs) && IsAttribFile(dst_attrs))
+         return COPYENGINE_E_FLD_IS_FILE_DEST;
++    if (dst_attrs != INVALID_FILE_ATTRIBUTES && is_same_item(item_path, path, FALSE))
++    {
++        /* Keainie: It is there already, and stays as it is. Windows Server 2025 says that the operation
++         * was aborted if it is the same name, but not if it is the same thing through a link. */
++        if (wcsicmp(item_path, path))
++            return COPYENGINE_S_DONT_PROCESS_CHILDREN;
++        if (!wcscmp(PathFindFileNameW(item_path), PathFindFileNameW(path)))
++            return COPYENGINE_E_SAME_FILE;
++        if (!MoveFileExW(item_path, path, 0))
++            return HRESULT_FROM_WIN32(GetLastError());
++        if (FAILED((hr = SHCreateItemFromParsingName(path, NULL, &IID_IShellItem, (void **)dest_folder))))
++            return hr;
++        return COPYENGINE_S_DONT_PROCESS_CHILDREN;
++    }
+     if (dst_attrs == INVALID_FILE_ATTRIBUTES || (IsAttribFile(src_attrs) && IsAttribFile(dst_attrs)))
+     {
+         if (MoveFileExW(item_path, path, MOVEFILE_COPY_ALLOWED | MOVEFILE_REPLACE_EXISTING))
+@@ -1964,7 +2258,6 @@
+                 return hr;
+             return COPYENGINE_S_DONT_PROCESS_CHILDREN;
+         }
+-        IShellItem_Release(*dest_folder);
+         return HRESULT_FROM_WIN32(GetLastError());
+     }
+ 
+@@ -1973,7 +2266,9 @@
+         return hr;
+ 
+     add_after = &op->entry;
+-    if (FAILED((hr = copy_engine_merge_dir(operation, op, item_path, *dest_folder, &add_after))))
++    /* Keainie: What a link points to isn't merged, only the link is removed. */
++    if (!is_dir_link(item_path, src_attrs)
++            && FAILED((hr = copy_engine_merge_dir(operation, op, item_path, *dest_folder, &add_after))))
+     {
+         IShellItem_Release(*dest_folder);
+         *dest_folder = NULL;
+@@ -2007,7 +2302,9 @@
+                     ERR("SHGetNameFromIDList failed.\n");
+                     break;
+                 }
+-                if (!RemoveDirectoryW(path))
++                if (RemoveDirectoryW(path))
++                    hr = S_OK;
++                else
+                     WARN("Remove directory failed, err %lu.\n", GetLastError());
+                 CoTaskMemFree(path);
+                 break;
+--- a/programs/cmd/builtins.c
++++ b/programs/cmd/builtins.c
+@@ -1364,9 +1364,12 @@
+ /* Helper function for WCMD_delete().
+  * Deletes a single file, directory, or wildcard.
+  * If /S was given, does it recursively.
++ * Keainie: is_subdir is set for the subdirectories that /S goes through. The name of
++ * a directory only stands for the files in it when the user gave that name: on Windows
++ * Server 2025, "del /s name" leaves the files in sub\\name alone.
+  * Returns TRUE if a file was deleted.
+  */
+-static BOOL WCMD_delete_one (const WCHAR *thisArg) {
++static BOOL WCMD_delete_one (const WCHAR *thisArg, BOOL is_subdir) {
+     DWORD wanted_attrs;
+     DWORD unwanted_attrs;
+     BOOL found = FALSE;
+@@ -1376,6 +1379,7 @@
+     WCHAR fpath[MAX_PATH];
+     WCHAR *p;
+     BOOL handleParm = TRUE;
++    size_t len;
+ 
+     WCMD_delete_parse_attributes(&wanted_attrs, &unwanted_attrs);
+ 
+@@ -1383,6 +1387,23 @@
+     WINE_TRACE("del: Processing arg %s (quals:%s)\n",
+                wine_dbgstr_w(argCopy), wine_dbgstr_w(quals));
+ 
++    /* Keainie: a name that ends in a backslash can only be a directory (or the root of a
++     * drive), and stands for the files in it */
++    len = lstrlenW(argCopy);
++    if (len && argCopy[len - 1] == '\\') {
++        DWORD attrs = GetFileAttributesW(argCopy);
++
++        if (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
++            attrs = INVALID_FILE_ATTRIBUTES;
++            SetLastError(ERROR_DIRECTORY);
++        }
++        if (attrs == INVALID_FILE_ATTRIBUTES || len + 1 >= ARRAY_SIZE(argCopy)) {
++            WCMD_print_error();
++            return FALSE;
++        }
++        lstrcatW(argCopy, L"*");
++    }
++
+     if (!WCMD_delete_confirm_wildcard(argCopy, &found)) {
+         /* Skip this arg if user declines to delete *.* */
+         return FALSE;
+@@ -1398,7 +1419,7 @@
+     }
+ 
+     /* Support del <dirname> by just deleting all files dirname\* */
+-    if (handleParm
++    if (handleParm && !is_subdir
+         && (wcschr(argCopy,'*') == NULL)
+         && (wcschr(argCopy,'?') == NULL)
+         && (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+@@ -1408,8 +1429,9 @@
+       lstrcpyW(modifiedParm, argCopy);
+       lstrcatW(modifiedParm, L"\\*");
+       FindClose(hff);
+-      found = TRUE;
+-      WCMD_delete_one(modifiedParm);
++      /* Keainie: this goes through the subdirectories, too */
++      WCMD_delete_one(modifiedParm, FALSE);
++      return TRUE;
+ 
+     } else if (handleParm) {
+ 
+@@ -1494,7 +1516,10 @@
+         DIRECTORY_STACK *lastEntry = NULL;
+ 
+         do {
++          /* Keainie: what a link to a directory leads to is not part of the tree. Windows
++           * Server 2025 stays out of symbolic links and junctions here, too. */
+           if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
++              !((fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && IsReparseTagNameSurrogate(fd.dwReserved0)) &&
+               (lstrcmpW(fd.cFileName, L"..") != 0) && (lstrcmpW(fd.cFileName, L".") != 0)) {
+ 
+             DIRECTORY_STACK *nextDir;
+@@ -1526,7 +1551,7 @@
+ 
+         /* Go through each subdir doing the delete */
+         while (allDirs != NULL) {
+-          found |= WCMD_delete_one (allDirs->dirName);
++          found |= WCMD_delete_one (allDirs->dirName, TRUE);
+           allDirs = WCMD_dir_stack_free(allDirs);
+         }
+       }
+@@ -1568,7 +1593,7 @@
+             continue;    /* skip options */
+ 
+         argsProcessed = TRUE;
+-        if (!WCMD_delete_one(thisArg))
++        if (!WCMD_delete_one(thisArg, FALSE))
+         {
+             errorlevel = ERROR_INVALID_FUNCTION;
+         }
+@@ -1853,6 +1878,7 @@
+   WCHAR            dir[MAX_PATH];
+   WCHAR            fname[MAX_PATH];
+   WCHAR            ext[MAX_PATH];
++  BOOL             found = FALSE;
+ 
+   if (param1[0] == 0x00) {
+     WCMD_output_stderr(WCMD_LoadMessage(WCMD_NOARG));
+@@ -1877,7 +1903,10 @@
+ 
+   hff = FindFirstFileW(input, &fd);
+   if (hff == INVALID_HANDLE_VALUE)
++  {
++    WCMD_print_error();
+     return errorlevel = ERROR_INVALID_FUNCTION;
++  }
+ 
+   errorlevel = NO_ERROR;
+   do {
+@@ -1887,6 +1916,11 @@
+     BOOL ok = TRUE;
+     DWORD flags = 0;
+ 
++    /* Keainie: wildcards only stand for files. On Windows Server 2025, "move dir\\* other"
++     * leaves the subdirectories of dir, and the links to directories, where they are. */
++    if (wcspbrk(param1, L"*?") && (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
++    found = TRUE;
++
+     WINE_TRACE("Processing file '%s'\n", wine_dbgstr_w(fd.cFileName));
+ 
+     /* Build src & dest name */
+@@ -1954,11 +1988,18 @@
+ 
+     if (!ok || !MoveFileExW(src, dest, flags))
+     {
+-      if (!ok) WCMD_print_error();
++      if (ok) WCMD_print_error();
+       errorlevel = ERROR_INVALID_FUNCTION;
+     }
+   } while (FindNextFileW(hff, &fd) != 0);
+ 
++  if (!found)
++  {
++    SetLastError(ERROR_INVALID_NAME);
++    WCMD_print_error();
++    errorlevel = ERROR_INVALID_FUNCTION;
++  }
++
+   FindClose(hff);
+   return errorlevel;
+ }
+@@ -1991,6 +2032,7 @@
+   int   argno         = 0;
+   int   argsProcessed = 0;
+   WCHAR *argN         = args;
++  RETURN_CODE result  = NO_ERROR;
+ 
+   /* Loop through all args */
+   while (argN) {
+@@ -2014,7 +2056,18 @@
+       } else {
+ 
+         SHFILEOPSTRUCTW lpDir;
++        DWORD attrs = GetFileAttributesW(thisArg);
++        WCHAR root[MAX_PATH];
++        int ret;
+ 
++        /* Keainie: say so if there is nothing to remove */
++        if (attrs == INVALID_FILE_ATTRIBUTES)
++        {
++            result = GetLastError();
++            WCMD_print_error();
++            continue;
++        }
++
+         /* Ask first */
+         if (wcsstr(quals, L"/Q") == NULL) {
+           BOOL  ok;
+@@ -2026,6 +2079,18 @@
+ 
+           /* Abort if answer is 'N' */
+           if (!ok) return ERROR_INVALID_FUNCTION;
++        }
++
++        /* Keainie: a link is not a tree, only the link itself goes. Files, and links to files,
++         * are refused: ERROR_DIRECTORY, like on Windows Server 2025. */
++        if ((attrs & FILE_ATTRIBUTE_REPARSE_POINT) || !(attrs & FILE_ATTRIBUTE_DIRECTORY))
++        {
++            if (!RemoveDirectoryW(thisArg))
++            {
++                result = GetLastError();
++                WCMD_print_error();
++            }
++            continue;
+         }
+ 
+         /* Do the delete */
+@@ -2038,7 +2103,25 @@
+         /* SHFileOperationW needs file list with a double null termination */
+         thisArg[lstrlenW(thisArg) + 1] = 0x00;
+ 
+-        if (SHFileOperationW(&lpDir)) WCMD_print_error ();
++        /* Keainie: the root of a drive is emptied, but stays */
++        if (WCMD_get_fullpath(thisArg, ARRAY_SIZE(root), root, NULL) &&
++            root[0] && root[1] == ':' && root[2] == '\\' && !root[3])
++        {
++            WIN32_FIND_DATAW fd;
++            HANDLE hff;
++
++            memcpy(root + 3, L"*\0", sizeof(L"*\0"));
++            if ((hff = FindFirstFileW(root, &fd)) == INVALID_HANDLE_VALUE) continue;
++            FindClose(hff);
++            lpDir.pFrom = root;
++        }
++
++        if ((ret = SHFileOperationW(&lpDir)))
++        {
++            result = ret;
++            SetLastError(ret);
++            WCMD_print_error ();
++        }
+       }
+     }
+   }
+@@ -2048,7 +2131,7 @@
+     WCMD_output_stderr(WCMD_LoadMessage(WCMD_NOARG));
+     return ERROR_INVALID_FUNCTION;
+   }
+-  return NO_ERROR;
++  return result;
+ }
+ 
+ /****************************************************************************
+--- a/programs/attrib/attrib.c
++++ b/programs/attrib/attrib.c
+@@ -120,6 +120,29 @@
+ }
+ 
+ /* =========================================================================
++ * Open what a symbolic link leads to, and get its attributes.
++ *
++ * Keainie: GetFileAttributesW, SetFileAttributesW and FindFirstFileW only know the
++ * link itself when the name is a symbolic link. On Windows Server 2025, attrib shows
++ * and changes what the link leads to (unless there is /L, which this program does
++ * not have), and says so when that does not exist.
++ * ========================================================================= */
++static HANDLE ATTRIB_open_target(const WCHAR *name, DWORD access, DWORD *attrs)
++{
++    FILE_BASIC_INFO info;
++    HANDLE file = CreateFileW(name, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                              NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
++
++    if (file == INVALID_HANDLE_VALUE) return file;
++    if (GetFileInformationByHandleEx(file, FileBasicInfo, &info, sizeof(info))) {
++        *attrs = info.FileAttributes;
++        return file;
++    }
++    CloseHandle(file);
++    return INVALID_HANDLE_VALUE;
++}
++
++/* =========================================================================
+  * Handle the processing for a single directory, optionally recursing into
+  *  subdirectories if needed.
+  * Parameters:
+@@ -141,6 +164,7 @@
+     WCHAR buffer[MAX_PATH];
+     HANDLE hff;
+     WIN32_FIND_DATAW fd;
++    HANDLE target;
+     WCHAR flags[] = L"        ";
+ 
+     WINE_TRACE("Processing dir '%s', spec '%s', %d,%lx,%lx\n",
+@@ -193,14 +217,30 @@
+             if (!includedirs && (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+               continue;
+ 
++            lstrcpyW(buffer, rootdir);
++            lstrcatW(buffer, fd.cFileName);
++            target = INVALID_HANDLE_VALUE;
++            if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
++                target = ATTRIB_open_target(buffer, FILE_READ_ATTRIBUTES |
++                                            (attrib_set || attrib_clear ? FILE_WRITE_ATTRIBUTES : 0),
++                                            &fd.dwFileAttributes);
++                if (target == INVALID_HANDLE_VALUE) {
++                    ATTRIB_wprintf(ATTRIB_LoadMessage(STRING_FILENOTFOUND), buffer);
++                    found = TRUE;
++                    continue;
++                }
++            }
++
+             if (attrib_set || attrib_clear) {
+                 fd.dwFileAttributes &= ~attrib_clear;
+                 fd.dwFileAttributes |= attrib_set;
+                 if (!fd.dwFileAttributes)
+                     fd.dwFileAttributes |= FILE_ATTRIBUTE_NORMAL;
+-                lstrcpyW(buffer, rootdir);
+-                lstrcatW(buffer, fd.cFileName);
+-                SetFileAttributesW(buffer, fd.dwFileAttributes);
++                if (target != INVALID_HANDLE_VALUE) {
++                    FILE_BASIC_INFO info = { .FileAttributes = fd.dwFileAttributes };
++                    SetFileInformationByHandle(target, FileBasicInfo, &info, sizeof(info));
++                }
++                else SetFileAttributesW(buffer, fd.dwFileAttributes);
+                 found = TRUE;
+             } else {
+                 if (fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) {
+@@ -221,12 +261,11 @@
+                 if (fd.dwFileAttributes & FILE_ATTRIBUTE_COMPRESSED) {
+                     flags[7] = 'C';
+                 }
+-                lstrcpyW(buffer, rootdir);
+-                lstrcatW(buffer, fd.cFileName);
+                 ATTRIB_wprintf(L"%1     %2\n", flags, buffer);
+                 for (count = 0; count < (ARRAY_SIZE(flags) - 1); count++) flags[count] = ' ';
+                 found = TRUE;
+             }
++            if (target != INVALID_HANDLE_VALUE) CloseHandle(target);
+         } while (FindNextFileW(hff, &fd) != 0);
+     }
+     FindClose (hff);
