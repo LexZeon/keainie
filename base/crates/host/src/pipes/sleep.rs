@@ -174,7 +174,8 @@ impl Drop for Sleeping {
     fn drop(&mut self) {
         let mut room = lock(&ROOM);
         room.asleep.retain(|one| !Arc::ptr_eq(one, &self.0));
-        if room.beds.len() < SPARE {
+        // 没开成的不留：下一个等的重新开
+        if self.0.bed.0.is_some() && room.beds.len() < SPARE {
             room.beds.push(self.0.bed.clone());
         }
     }
@@ -243,5 +244,20 @@ impl Who {
     }
     pub(super) fn is_line(&self, one: &Arc<UnixStream>) -> bool {
         matches!(self, Who::Far(line) if Arc::ptr_eq(line, one))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// fd 用完的那一刻没开成的床只用这一回：留着的话以后睡上去的线程一直是每毫秒醒一次
+    #[test]
+    fn a_broken_bed_is_not_kept() {
+        let bed = Arc::new(Bed(None));
+        let sleeper = Arc::new(Sleeper { number: next_number(), iosb: 0, thread: 0, bed, news: Mutex::default() });
+        lock(&ROOM).asleep.push(sleeper.clone());
+        drop(Sleeping(sleeper));
+        assert!(lock(&ROOM).beds.iter().all(|bed| bed.0.is_some()));
     }
 }
