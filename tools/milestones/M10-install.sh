@@ -291,21 +291,17 @@ nsis_part() {
 
 }
 
-# 半路取消、不成的时候，用户原来就有的东西动没动（install/keep.c），和真 Windows 2025 的回答比。说法、哪几段、哪些字不比
+# 半路取消、不成的时候，用户原来就有的东西动没动（install/keep.c），和真 Windows 2025 的回答比。keeps <位数> <编译器>
 keeps() {
-    local names=一二三四五六七八九十 parts_at=() one
-    for one in ${2//,/ }; do one=${names%%"$one"*} && parts_at+=($((${#one} + 1))); done
-    level_of() {
-        tr -d '\r' <"$1" | awk -v want="$2" '{ split($0, head, "、") } head[1] ~ /^(一|二|三|四|五|六|七|八|九|十)$/ { on = index(want, head[1]) } /^收拾/ { on = 0 } on' | sed "s/$3/在/"
-    }
-    [ -s "$make/keep.exe" ] || x86_64-w64-mingw32-gcc -O1 -static -o "$make/keep.exe" "$parts/keep.c" -lmsi -ladvapi32 2>/dev/null
-    (cd "$make" && run 120 keep.exe "${parts_at[@]}") >"$work/keep.txt" 2>"$work/keep.err"
-    level_of "$parts/keep.windows-2025.txt" "$2" "$3" >"$work/keep.real"
-    level_of "$work/keep.txt" "$2" "$3" >"$work/keep.ours"
-    if grep -q 答完 "$work/keep.txt" && diff "$work/keep.real" "$work/keep.ours" >"$work/keep.diff"; then
-        ok "MSI $1：$(wc -l <"$work/keep.real" | tr -d ' ') 行和真 Windows 一样"
+    local bits=$1 cc=$2 real=$parts/keep.windows-2025.txt
+    # 还原 ini 时整份文件放回去，用户原来的次序不变；真 Windows 是删了键再写回，次序会变。两边都换成一个次序再比
+    same_order() { tr -d '\r' <"$1" | sed 's#Other=user//K=user//#K=user//Other=user//#'; }
+    "$cc" -O1 -static -o "$make/keep$bits.exe" "$parts/keep.c" -lmsi -ladvapi32 2>/dev/null
+    (cd "$make" && run 200 "keep$bits.exe") >"$work/keep$bits.txt" 2>"$work/keep$bits.err"
+    if diff <(same_order "$real") <(same_order "$work/keep$bits.txt") >"$work/keep$bits.diff"; then
+        ok "MSI 半路取消、不成、换新版、修、卸，$bits 位的 msi.dll：盘上和登记项 $(wc -l <"$real" | tr -d ' ') 行和真 Windows 一样"
     else
-        bad "MSI $1：$(grep '^[<>]' "$work/keep.diff" 2>/dev/null | head -4 | cut -c1-160 | tr '\n' ' ')"
+        bad "MSI 半路取消、不成、换新版、修、卸，$bits 位的 msi.dll：$(grep '^[<>]' "$work/keep$bits.diff" 2>/dev/null | head -4 | cut -c1-160 | tr '\n' ' ')"
     fi
 }
 
@@ -341,8 +337,8 @@ msi_part() {
         like_windows msi-silent "MSI 静默装、开、弄坏了修、卸，和真 Windows 比" 200
         like_windows msi "MSI 点着装、开、点着卸，和真 Windows 比" 200
         like_windows steps "写成 dll 的自定义动作：装、半路不成退回来、换新版、取消、登记的那句卸载，和真 Windows 比" 200
-        keeps "提交以后才取消、装到别处再卸" 五,八 '^$'
-        keeps "装到一半取消、不成，用户原来就有的一样不少" 一,二 '「.*」'
+        keeps 64 x86_64-w64-mingw32-gcc
+        keeps 32 i686-w64-mingw32-gcc
     else
         bad "没做出 MSI 包：$(tail -2 "$work/msi.txt" | cut -c1-200)"
     fi

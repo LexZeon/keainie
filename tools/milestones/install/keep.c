@@ -19,6 +19,7 @@
 #define ROOT L"C:\\Users\\Public\\nienie-keep"
 #define OTHER ROOT L"\\别处"
 #define KEY L"Software\\NieNieKeep"
+#define FOLDERS L"Software\\Microsoft\\Windows\\CurrentVersion\\Installer\\Folders"
 #define PRODUCT_1 L"{4E1E4E1E-0000-4D53-8000-000000000031}"
 #define PRODUCT_2 L"{4E1E4E1E-0000-4D53-8000-000000000032}"
 
@@ -74,6 +75,7 @@ static const wchar_t *const tables[] = {
     L"`Feature` (`Feature` CHAR(38) NOT NULL, `Feature_Parent` CHAR(38), `Title` CHAR(64) LOCALIZABLE, `Description` CHAR(255) LOCALIZABLE, `Display` SHORT, `Level` SHORT NOT NULL, `Directory_` CHAR(72), `Attributes` SHORT NOT NULL PRIMARY KEY `Feature`)",
     L"`FeatureComponents` (`Feature_` CHAR(38) NOT NULL, `Component_` CHAR(72) NOT NULL PRIMARY KEY `Feature_`, `Component_`)",
     L"`File` (`File` CHAR(72) NOT NULL, `Component_` CHAR(72) NOT NULL, `FileName` CHAR(255) NOT NULL LOCALIZABLE, `FileSize` LONG NOT NULL, `Version` CHAR(72), `Language` CHAR(20), `Attributes` SHORT, `Sequence` SHORT NOT NULL PRIMARY KEY `File`)",
+    L"`CreateFolder` (`Directory_` CHAR(72) NOT NULL, `Component_` CHAR(72) NOT NULL PRIMARY KEY `Directory_`, `Component_`)",
     L"`Media` (`DiskId` SHORT NOT NULL, `LastSequence` SHORT NOT NULL, `DiskPrompt` CHAR(64) LOCALIZABLE, `Cabinet` CHAR(255), `VolumeLabel` CHAR(32), `Source` CHAR(72) PRIMARY KEY `DiskId`)",
     L"`Registry` (`Registry` CHAR(72) NOT NULL, `Root` SHORT NOT NULL, `Key` CHAR(255) NOT NULL LOCALIZABLE, `Name` CHAR(255) LOCALIZABLE, `Value` LONGCHAR LOCALIZABLE, `Component_` CHAR(72) NOT NULL PRIMARY KEY `Registry`)",
     L"`IniFile` (`IniFile` CHAR(72) NOT NULL, `FileName` CHAR(255) NOT NULL LOCALIZABLE, `DirProperty` CHAR(72), `Section` CHAR(96) NOT NULL LOCALIZABLE, `Key` CHAR(128) NOT NULL LOCALIZABLE, `Value` CHAR(255) NOT NULL LOCALIZABLE, `Action` SHORT NOT NULL, `Component_` CHAR(72) NOT NULL PRIMARY KEY `IniFile`)",
@@ -132,6 +134,7 @@ static void package(int version)
     run(db, L"INSERT INTO `Directory` (`Directory`, `Directory_Parent`, `DefaultDir`) VALUES ('ProgramFiles64Folder', 'TARGETDIR', '.')");
     run(db, L"INSERT INTO `Directory` (`Directory`, `Directory_Parent`, `DefaultDir`) VALUES ('INSTALLDIR', 'ProgramFiles64Folder', 'KEEP|捏捏留底:.')");
     run(db, L"INSERT INTO `Directory` (`Directory`, `Directory_Parent`, `DefaultDir`) VALUES ('DEEP', 'INSTALLDIR', 'DEEP|深')");
+    run(db, L"INSERT INTO `Directory` (`Directory`, `Directory_Parent`, `DefaultDir`) VALUES ('BLANK', 'INSTALLDIR', 'EMPTY|空')");
     run(db, L"INSERT INTO `Media` (`DiskId`, `LastSequence`) VALUES (1, 9)");
     run(db, L"INSERT INTO `Feature` (`Feature`, `Level`, `Attributes`) VALUES ('Main', 1, 0)");
     static const struct { const wchar_t *name, *folder, *file; } parts[] = {
@@ -141,6 +144,10 @@ static void package(int version)
         run(db, L"INSERT INTO `FeatureComponents` (`Feature_`, `Component_`) VALUES ('Main', '%ls')", parts[i].name);
         run(db, L"INSERT INTO `File` (`File`, `Component_`, `FileName`, `FileSize`, `Attributes`, `Sequence`) VALUES ('%ls', '%ls', '%ls', 9, 8192, %d)", parts[i].file, parts[i].name, parts[i].file, i + 1);
     }
+    // 只有一个空文件夹的部件，命令行给 EMPTY=1 才装
+    run(db, L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`) VALUES ('E', '{4E1E4E1E-0000-4D53-8000-000000000049}', 'BLANK', 256, 'EMPTY = 1')");
+    run(db, L"INSERT INTO `FeatureComponents` (`Feature_`, `Component_`) VALUES ('Main', 'E')");
+    run(db, L"INSERT INTO `CreateFolder` (`Directory_`, `Component_`) VALUES ('BLANK', 'E')");
     run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Name`, `Value`, `Component_`) VALUES ('r1', 2, '" KEY L"', 'Mine', 'package %d', 'A')", version);
     run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Name`, `Value`, `Component_`) VALUES ('r2', 2, '" KEY L"', 'Fresh', 'package %d', 'A')", version);
     run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Name`, `Value`, `Component_`) VALUES ('r3', 2, '" KEY L"\\Deep\\Deeper', 'Fresh', 'package %d', 'A')", version);
@@ -215,7 +222,7 @@ static void value_of(const wchar_t *key, const wchar_t *name)
 {
     wchar_t text[200] = L"";
     DWORD size = sizeof text;
-    LSTATUS code = RegGetValueW(HKEY_LOCAL_MACHINE, key, name, RRF_RT_REG_SZ, NULL, text, &size);
+    LSTATUS code = RegGetValueW(HKEY_LOCAL_MACHINE, key, name, RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, NULL, text, &size);
     if (!name) name = L"默认值";
     if (code) line(L"  %ls 的 %ls：没有，错误 %ld", key, name, code);
     else line(L"  %ls 的 %ls：「%ls」", key, name, text);
@@ -232,6 +239,39 @@ static void state(const wchar_t *when)
     value_of(KEY, L"Fresh");
     value_of(KEY L"\\Deep\\Deeper", L"Fresh");
     value_of(KEY, L"User");
+}
+
+/// 安装包建的文件夹，Windows 记在这把键里，卸的时候照它收
+static void listed(const wchar_t *folder)
+{
+    wchar_t text[100] = L"";
+    DWORD type = 0, size = sizeof text;
+    LSTATUS code = RegGetValueW(HKEY_LOCAL_MACHINE, FOLDERS, folder, RRF_RT_ANY | RRF_SUBKEY_WOW6464KEY, &type, text, &size);
+    if (code) line(L"    记着 %ls：没有", folder);
+    else line(L"    记着 %ls：种类 %lu %lu 字节「%ls」", folder, type, size, text);
+}
+
+static void folders(const wchar_t *when)
+{
+    line(L"  %ls：夹 %d，空 %d", when, there(APP), there(APP L"\\空"));
+    listed(APP L"\\");
+    listed(APP L"\\空\\");
+    listed(APP L"\\深\\");
+}
+
+/// 带条件的那个部件，系统说它装没装、键里记着什么（两个号码照公开文档说的压缩写法反过来写）
+static void part(const wchar_t *when)
+{
+    static const wchar_t KEY_PATH[] = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Installer\\UserData\\S-1-5-18\\Components\\"
+                                      L"E1E4E1E4000035D40800000000000094";
+    INSTALLSTATE state = 99;
+    wchar_t text[300] = L"";
+    DWORD type = 0, size = sizeof text;
+    UINT code = MsiQueryComponentStateW(PRODUCT_1, NULL, MSIINSTALLCONTEXT_MACHINE, L"{4E1E4E1E-0000-4D53-8000-000000000049}", &state);
+    line(L"  %ls：空 %d，问部件答 %u，状态 %d", when, there(APP L"\\空"), code, state);
+    LSTATUS found = RegGetValueW(HKEY_LOCAL_MACHINE, KEY_PATH, L"E1E4E1E4000035D40800000000000013", RRF_RT_ANY | RRF_SUBKEY_WOW6464KEY, &type, text, &size);
+    if (found) line(L"    没有记着它，错误 %ld", found);
+    else line(L"    记着它：种类 %lu %lu 字节「%ls」", type, size, text);
 }
 
 // ---- 装 ----
@@ -304,7 +344,10 @@ static void remove_tree(const wchar_t *folder)
 
 static void set_value(const wchar_t *name, const wchar_t *text)
 {
-    RegSetKeyValueW(HKEY_LOCAL_MACHINE, KEY, name, REG_SZ, text, (wcslen(text) + 1) * 2);
+    HKEY key;
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, KEY, 0, NULL, 0, KEY_SET_VALUE | KEY_WOW64_64KEY, NULL, &key, NULL)) return;
+    RegSetValueExW(key, name, 0, REG_SZ, (const BYTE *)text, (wcslen(text) + 1) * 2);
+    RegCloseKey(key);
 }
 
 /// 从头来：上一段剩下的都收掉。`mine` 是先放好用户自己的东西
@@ -316,7 +359,12 @@ static void begin(const wchar_t *what, BOOL mine)
     if (MsiQueryProductStateW(PRODUCT_2) > 0) MsiConfigureProductExW(PRODUCT_2, 0, INSTALLSTATE_ABSENT, NULL);
     remove_tree(APP);
     remove_tree(OTHER);
-    RegDeleteTreeW(HKEY_LOCAL_MACHINE, KEY);
+    HKEY key;
+    if (!RegOpenKeyExW(HKEY_LOCAL_MACHINE, KEY, 0, KEY_ALL_ACCESS | KEY_WOW64_64KEY, &key)) {
+        RegDeleteTreeW(key, NULL);
+        RegCloseKey(key);
+        RegDeleteKeyExW(HKEY_LOCAL_MACHINE, KEY, KEY_WOW64_64KEY, 0);
+    }
     line(L"%ls", what);
     if (!mine) return;
     CreateDirectoryW(APP, NULL);
@@ -447,6 +495,41 @@ int main(int argc, char **argv)
         state(L"取消以后");
         uninstall(L"卸", 1, L"", NEVER);
         state(L"卸完");
+    }
+    if (wanted(11)) {
+        begin(L"十一、空文件夹是安装包建的", FALSE);
+        install(L"装", 1, L"EMPTY=1", NEVER);
+        folders(L"装完");
+        uninstall(L"卸", 1, L"", NEVER);
+        folders(L"卸完");
+        begin(L"十一、空文件夹先就有", FALSE);
+        CreateDirectoryW(APP, NULL);
+        CreateDirectoryW(APP L"\\空", NULL);
+        install(L"装", 1, L"EMPTY=1", NEVER);
+        folders(L"装完");
+        uninstall(L"卸", 1, L"", NEVER);
+        folders(L"卸完");
+        begin(L"十一、建了空文件夹以后不成", FALSE);
+        install(L"装", 1, L"EMPTY=1 FAIL=1", NEVER);
+        folders(L"不成以后");
+    }
+    if (wanted(12)) {
+        begin(L"十二、条件不成立的部件", FALSE);
+        install(L"装", 1, L"", NEVER);
+        part(L"装完");
+        install(L"修，条件还是不成立", 1, L"REINSTALL=ALL REINSTALLMODE=omus", NEVER);
+        part(L"修完");
+        install(L"修，条件成立了", 1, L"REINSTALL=ALL REINSTALLMODE=omus EMPTY=1", NEVER);
+        part(L"修完");
+        uninstall(L"卸", 1, L"", NEVER);
+        part(L"卸完");
+        begin(L"十二、装的时候条件成立，后来不成立", FALSE);
+        install(L"装", 1, L"EMPTY=1", NEVER);
+        part(L"装完");
+        install(L"修，条件不成立了", 1, L"REINSTALL=ALL REINSTALLMODE=omus", NEVER);
+        part(L"修完");
+        uninstall(L"卸", 1, L"", NEVER);
+        part(L"卸完");
     }
     begin(L"收拾", FALSE);
     remove_tree(ROOT);
