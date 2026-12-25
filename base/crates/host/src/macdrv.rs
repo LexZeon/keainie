@@ -123,7 +123,8 @@ extern "C" fn release_win_data(record: *mut Record) {
 /// 第 7 项。不开窗口时答的「视图」就是图层自己（[`cocoa::offscreen`]），DXMT 只拿它换图层、拆的时候还回来
 extern "C" fn create_metal_view(parent: cocoa::Id, device: cocoa::Id) -> cocoa::Id {
     if cocoa::headless() {
-        return cocoa::offscreen::create(parent as usize as u32, device);
+        // 安全：device 是调用方（DXMT、OpenGL 的上屏）手里还活着的 Metal 设备
+        return unsafe { cocoa::offscreen::create(parent as usize as u32, device) };
     }
     cocoa::create_metal_view(parent, device)
 }

@@ -86,7 +86,10 @@ fn layer_class(runtime: &'static Runtime) -> Id {
 }
 
 /// 给窗口 `hwnd` 建一个用 `device` 画的图层，调用方持有（+1），用 [`release`] 拆。建不了答空的
-pub fn create(hwnd: u32, device: Id) -> Id {
+///
+/// # Safety
+/// `device` 是还活着的 Metal 设备（`id<MTLDevice>`）
+pub unsafe fn create(hwnd: u32, device: Id) -> Id {
     let Some(runtime) = runtime() else { return std::ptr::null_mut() };
     let ours = layer_class(runtime);
     if ours.is_null() || hwnd == 0 {
@@ -114,7 +117,7 @@ pub fn release(layer: Id) {
     // 安全：两份都是我们留的引用
     unsafe {
         object(runtime, gone.drawn as Id, c"release");
-        object(runtime, layer, c"release");
+        object(runtime, gone.layer as Id, c"release");
     }
 }
 
@@ -282,7 +285,8 @@ mod tests {
             return;
         }
         assert_eq!(picture(0x5a5a), None);
-        let layer = create(0x5a5a, device);
+        // 安全：device 是上面刚建的，还活着
+        let layer = unsafe { create(0x5a5a, device) };
         assert!(!layer.is_null());
         // 比图层自己那几张多转几圈：没挂到屏幕上的也要轮得回来
         for round in 0..8u32 {
