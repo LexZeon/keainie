@@ -127,7 +127,7 @@ struct Decoder final : IMFTransform {
     bool draining = false; // 说了后面没有了，held 不用再等
     bool drained = false;  // 排干以后没冲过，解码器还停在末尾：再给就先出一帧尾巴，再排不出东西（again_drain、drain_twice）
     Bytes last;            // 最近一帧好的，后面坏了拿它补
-    bool patched = false;  // 前一帧就是补的
+    unsigned patched = 0;  // 连着补了几份
     LONGLONG stamp = 0, next = 0; // stamp：前一份样本说的时候；next：照前一份往下数的时候
     bool stamped = false;
     bool looked = true; // 这以后又来取、又什么都没有的，才在 dwStatus 里写「没有样本」
@@ -160,7 +160,7 @@ struct Decoder final : IMFTransform {
     {
         kaud_handle h = { stream };
         if (stream) call(KAUD_RESET, &h);
-        holding = draining = drained = patched = false, last.size = 0;
+        holding = draining = drained = false, patched = 0, last.size = 0;
     }
     void flush()
     {
@@ -517,10 +517,14 @@ struct Decoder final : IMFTransform {
         if (!bytes || (!stream && !open(false)) || !decode(frame, bytes)) {
             // 头一帧好的还没来，坏的就当没有（broken_first_*）
             if (!checked || !holding) return Dropped;
-            // 后面坏了的补一帧，时间不断。真 Windows 怎么补的没有公开说法，解出来像照前一帧的频谱再来一遍、连着坏就压下去：
-            // 这儿头一回拿前一帧再解一遍，接着还坏就没有声音
-            if ((patched || !last.size || !decode(last.data, last.size)) && !decode(NULL, 0)) quiet(fresh, held->frames, opened);
-            patched = true;
+            // 后面坏了的补一帧，时间不断。真 Windows 怎么补的没有公开说法，解出来像照前一帧的频谱再来一遍，连着坏就一份比一份轻，
+            // 第七份压到没有（fade_*）。这儿拿前一帧再解，响度照那边量到的往下压
+            static const float down[] = { 1, 1, .5f, .37f, .27f, .19f, .13f, 0 };
+            constexpr unsigned most = sizeof down / sizeof *down - 1;
+            if (patched == most || (!(patched + 1 < most && last.size && decode(last.data, last.size)) && !decode(NULL, 0))) quiet(fresh, held->frames, opened);
+            const UINT32 all = fresh->frames * opened;
+            for (UINT32 i = 0; patched && patched < most && i < all; i++) fresh->at[i] *= down[patched] + (down[patched + 1] - down[patched]) * (float)i / (float)all;
+            patched = std::min(patched + 1, most);
             return Ready;
         }
         if (turned(frame, bytes)) {
@@ -532,7 +536,7 @@ struct Decoder final : IMFTransform {
             if (differs()) return shut(), told = heard, drop(output), Changed;
             checked = known = true;
         }
-        patched = false, last.size = 0, last.add(frame, bytes);
+        patched = 0, last.size = 0, last.add(frame, bytes);
         if (drained && !holding) quiet(held, fresh->frames, opened), holding = true; // 半路换了样子的，尾巴没处解了
         return holding ? Ready : Kept;
     }

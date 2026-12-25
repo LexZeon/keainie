@@ -6,7 +6,8 @@
 //     的窗形，again_flush）：开头和从头来以后先喂一帧没声音的垫着，窗形写成要的那种；
 //   · 高频、左右怎么还原（SBR、PS）的头隔二十来帧才来一个，碰到一帧坏的它就忘了，要等下一个；Windows 记得（broken_he*）。
 //     留着最近的几十帧，忘了以后先从头再解一遍、声音不要。冲掉、排干以后 Windows 自己也忘（seek_*），那时不补；
-//   · 坏帧一格也不出，下一帧直接接在前一帧后面；上面那一半会补一帧没声音的。
+//   · 坏帧一格也不出，还把前一帧没出完的后半截一起扔了，补的那一份就从没声音爬起：同一个办法，留着的先解一遍再接
+//     （没有 SBR 的留一帧就够）。出不出、补什么是上面那一半的事。
 #include "../aac.h"
 #include "../kaud.h"
 #include <AudioToolbox/AudioToolbox.h>
@@ -26,9 +27,9 @@ struct Stream {
     AudioStreamPacketDescription packet = {};
     bool waiting = false;
     unsigned shape = 0; // 最近一帧好的是什么窗形
-    std::deque<std::vector<uint8_t>> past; // 有 SBR 的才留：头一帧（有的流只在那儿写头），和最近的几十帧
+    std::deque<std::vector<uint8_t>> past; // 没有 SBR 的留最近一帧；有的留头一帧（有的流只在那儿写头）和最近的几十帧
     size_t past_bytes = 0;
-    bool lost = false; // 刚坏过，头忘了
+    bool lost = false; // 刚坏过，前面的都忘了
     float raw[KAUD_MOST_FRAMES * KAUD_MOST_CHANNELS];
 
     ~Stream()
@@ -72,6 +73,7 @@ void forget(Stream &s) { s.past.clear(), s.past_bytes = 0, s.lost = false; }
 void remember(Stream &s, const uint8_t *data, size_t bytes)
 {
     if (bytes > 8191) return; // ADTS 一帧最长也就这么多；再长的是后面跟着别的东西
+    if (s.said.kind == KAUD_LC) s.past.clear(), s.past_bytes = 0;
     s.past.emplace_back(data, data + bytes), s.past_bytes += bytes;
     while (s.past.size() > 2 && (s.past.size() > most_past || s.past_bytes > most_past_bytes)) s.past_bytes -= s.past[1].size(), s.past.erase(s.past.begin() + 1);
 }
@@ -105,19 +107,34 @@ bool has_sbr(unsigned rate, unsigned channels, const uint8_t *data, size_t bytes
     return seen.found;
 }
 
+// 忘了的补回来：留着的先解一遍，声音不要
+void again(Stream &s)
+{
+    fresh(s);
+    for (const auto &one : s.past) decode(s, one.data(), one.size());
+}
+// 没声音的一帧。刚坏过还来要的，是补坏帧补到头了：前面的后半截要接得上；也记下来，后面好的来了别再把旧的带出来
+UInt32 nothing(Stream &s)
+{
+    if (!s.lost) return silence(s);
+    again(s);
+    const aac::Writer w = aac::silent(s.said.channels, s.shape);
+    const UInt32 frames = decode(s, w.data, w.bytes());
+    if (frames) s.lost = false, remember(s, w.data, w.bytes());
+    return frames;
+}
 // 解程序给的一帧
 UInt32 decode_given(Stream &s, const uint8_t *data, size_t bytes)
 {
+    const bool plain = s.said.kind == KAUD_LC;
     UInt32 frames = decode(s, data, bytes);
-    if (s.said.kind == KAUD_LC) return frames;
     // 头还记着的时候解不出：是坏的，或者是好的、只是没有 SBR（记着头它就不肯解）。这时头已经忘了，再解一回就分得清
-    if (!frames && !s.lost) s.lost = true, frames = decode(s, data, bytes);
+    if (!frames && !s.lost) s.lost = true, frames = plain ? 0 : decode(s, data, bytes);
     if (!frames) return 0;
     // 忘了的时候上面解一回只看这一帧好不好，好的、有 SBR 的才值得把头补回来：连着坏的不会一帧补一回
     if (s.lost) {
-        if (!has_sbr(s.said.rate, s.said.channels, data, bytes)) return frames;
-        fresh(s);
-        for (const auto &one : s.past) decode(s, one.data(), one.size());
+        if (!plain && !has_sbr(s.said.rate, s.said.channels, data, bytes)) return frames;
+        again(s);
         frames = decode(s, data, bytes), s.lost = !frames;
     }
     if (frames) remember(s, data, bytes);
@@ -171,7 +188,7 @@ unsigned decode_frame(void *args)
     kaud_decode *a = (kaud_decode *)args;
     Stream &s = stream_of(a->stream);
     const uint8_t *data = (const uint8_t *)(uintptr_t)a->data;
-    a->frames = a->bytes ? decode_given(s, data, a->bytes) : silence(s);
+    a->frames = a->bytes ? decode_given(s, data, a->bytes) : nothing(s);
     if (a->bytes && a->frames) s.shape = aac::shape(data, a->bytes);
     // Windows 的第几个声道是 AAC 的第几个
     static const uint8_t orders[7][6] = { {}, { 0 }, { 0, 1 }, { 1, 2, 0 }, { 1, 2, 0, 3 }, { 1, 2, 0, 3, 4 }, { 1, 2, 0, 5, 3, 4 } };
