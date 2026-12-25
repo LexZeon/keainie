@@ -811,6 +811,35 @@ int main(int argc, char **argv)
             SetFileAttributesW(path, FILE_ATTRIBUTE_NORMAL);
             remove_tree(folder);
         }
+        // 有人开着、准读准写准删：照样换，旧的手里还读得到，要重开机（3010）；不成的话原样回来。同一个卷上也问一遍
+        for (int same = 0; same < 2; same++) for (int locked = 0; locked < 2; locked++) for (int fails = 0; fails < 2; fails++) {
+            char text[20] = "";
+            DWORD read = 0;
+            line(L"  --- %ls的，开着，%ls，%ls", same ? L"同一个卷上" : L"另一个卷上", locked ? L"只读的" : L"平常的", fails ? L"装到一半不成" : L"装得上");
+            swprintf(folder, MAX_PATH, L"%ls\\捏捏留底", same ? ROOT : volume);
+            swprintf(path, MAX_PATH, L"%ls\\a.txt", folder);
+            CreateDirectoryW(folder, NULL);
+            put(path, "user a");
+            if (locked) SetFileAttributesW(path, FILE_ATTRIBUTE_READONLY);
+            HANDLE held = CreateFileW(path, GENERIC_READ, 7, NULL, OPEN_EXISTING, 0, NULL);
+            swprintf(properties, MAX_PATH + 100, L"MSIRESTARTMANAGERCONTROL=Disable REBOOT=ReallySuppress INSTALLDIR=\"%ls\"%ls", folder, fails ? L" FAIL=1" : L"");
+            install(L"装", 1, properties, NEVER);
+            look(L"a.txt", path);
+            ReadFile(held, text, sizeof text - 1, &read, NULL);
+            line(L"  手里的「%hs」", text);
+            CloseHandle(held);
+            look(L"松手以后 a.txt", path);
+            line(L"  收着旧文件 %d 份", kept(L"C:") + (same ? 0 : kept(volume)));
+            if (!fails) {
+                // 卸的时候开着包里的
+                held = CreateFileW(path, GENERIC_READ, 7, NULL, OPEN_EXISTING, 0, NULL);
+                uninstall(L"开着卸", 1, L"REBOOT=ReallySuppress MSIRESTARTMANAGERCONTROL=Disable", NEVER);
+                CloseHandle(held);
+                look(L"a.txt", path);
+            }
+            SetFileAttributesW(path, FILE_ATTRIBUTE_NORMAL);
+            remove_tree(folder);
+        }
     }
     for (int fails = 0; wanted(18) && fails < 2; fails++) {
         // 给了 links= 的，那里摆好了「成」「不成」两个夹，各有一个链接 solo.ini，指着「成的」「不成的」里同名的；没给就自己建

@@ -75,6 +75,12 @@ a thousand times, and each try left a copy.
 An .ini file is written back in place, because its name can be a link to a file
 somewhere else.
 
+A file that another program has open, and lets go, is replaced and wants a
+restart (ERROR_SUCCESS_REBOOT_REQUIRED), also on another volume. If its name
+does not get free, it counts as in use like one that is not let go. What cannot
+be brought back by a rollback is brought back with the next start; the only
+copy was forgotten.
+
 Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 ---
 --- a/dlls/msi/Makefile.in
@@ -2460,7 +2466,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      case MSIRUNMODE_ROLLBACK:
 --- a/dlls/msi/journal.c
 +++ b/dlls/msi/journal.c
-@@ -0,0 +1,766 @@
+@@ -0,0 +1,848 @@
 +/*
 + * What an installation has changed, to put it back when it fails or is cancelled
 + *
@@ -2530,6 +2536,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +    enum change change;
 +    BOOL plain;       /* no redirection of system32 */
 +    BOOL copied;      /* the contents stayed where they were, to be changed there */
++    BOOL in_use;      /* another program had the file open */
 +    DWORD number;     /* attributes, or the type of a value */
 +    DWORD size;
 +    BYTE *data;
@@ -2540,6 +2547,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +struct journal
 +{
 +    struct list notes;
++    struct list stuck; /* files that could not be brought back yet */
 +    unsigned int count;
 +};
 +
@@ -2576,7 +2584,10 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +    struct journal *previous = recording;
 +
 +    if (!package->journal && (package->journal = calloc( 1, sizeof(*package->journal) )))
++    {
 +        list_init( &package->journal->notes );
++        list_init( &package->journal->stuck );
++    }
 +    /* "RollbackDisabled property": the installer does not save the files either */
 +    if (msi_get_property_int( package->parent ? package->parent->db : package->db, L"RollbackDisabled", 0 )) recording = NULL;
 +    else recording = package->journal;
@@ -2638,6 +2649,27 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +    return DeleteFileW( path );
 +}
 +
++/* Whether another program has the file open or runs it. It is replaced all the same when that is allowed, but the
++ * program goes on with the old one, so Windows wants a restart (ERROR_SUCCESS_REBOOT_REQUIRED), not when it is only
++ * removed. */
++static BOOL is_in_use( const WCHAR *path )
++{
++    HANDLE file = CreateFileW( path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL );
++
++    if (file == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED)
++        file = CreateFileW( path, GENERIC_READ, 0, NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL );
++    if (file == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_SHARING_VIOLATION;
++    CloseHandle( file );
++    return FALSE;
++}
++
++/* the name is free, not only taken by a file that goes when the last program closes it */
++static BOOL is_gone( const WCHAR *path )
++{
++    return GetFileAttributesW( path ) == INVALID_FILE_ATTRIBUTES
++           && (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND);
++}
++
 +/* Something is about to write to a file, or remove it. With copy the contents stay, to be changed. Without, the
 + * file is gone afterwards; if it is in use and cannot be moved it stays, too. */
 +BOOL msi_journal_file( MSIPACKAGE *package, const WCHAR *path, BOOL copy )
@@ -2649,7 +2681,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +    struct note *note;
 +    unsigned int i;
 +    DWORD attrs, error;
-+    BOOL ret = FALSE, tried = FALSE;
++    BOOL ret = FALSE, tried = FALSE, in_use, stays = FALSE;
 +
 +    if (!journal) return TRUE;
 +    if ((attrs = GetFileAttributesW( path )) == INVALID_FILE_ATTRIBUTES)
@@ -2666,6 +2698,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +            if (note->change <= NOTE_FILE_KEPT && !wcsicmp( note->path, path )) return TRUE;
 +    }
 +    if (!(folder = get_backup_folder())) return FALSE;
++    in_use = !copy && is_in_use( path );
 +    if (!number) number = GetTickCount() ^ (GetCurrentProcessId() << 16);
 +    for (i = 0; i < 1000 && !ret; i++)
 +    {
@@ -2674,7 +2707,12 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +        if (!copy && !tried)
 +        {
 +            tried = TRUE;
-+            if ((ret = MoveFileExW( path, backup, MOVEFILE_COPY_ALLOWED ))) break;
++            if ((ret = MoveFileExW( path, backup, MOVEFILE_COPY_ALLOWED )))
++            {
++                /* on another volume it was copied, and the old one may only go when the program closes it */
++                stays = !is_gone( path );
++                break;
++            }
 +            /* what it may have left on the way to another volume is ours, not a name that is taken */
 +            if (GetFileAttributesW( path ) != INVALID_FILE_ATTRIBUTES) delete_file( backup );
 +        }
@@ -2699,9 +2737,11 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +    }
 +    note->plain = is_plain( package );
 +    note->copied = copy;
++    note->in_use = in_use;
 +    note->number = attrs;
 +    TRACE( "%s is kept as %s\n", debugstr_w(path), debugstr_w(backup) );
-+    return TRUE;
++    if (stays) SetLastError( ERROR_SHARING_VIOLATION );
++    return !stays;
 +}
 +
 +void msi_journal_moved( MSIPACKAGE *package, const WCHAR *from, const WCHAR *to )
@@ -3100,8 +3140,10 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +    CloseServiceHandle( manager );
 +}
 +
-+static void undo( struct note *note )
++/* returns FALSE when a file could not be brought back */
++static BOOL undo( struct note *note )
 +{
++    BOOL ret = TRUE;
 +    const WCHAR *rest;
 +    void *cookie;
 +    HKEY key;
@@ -3117,7 +3159,11 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +        WritePrivateProfileStringW( NULL, NULL, NULL, note->path ); /* it may be known by its old contents */
 +        if ((note->copied && write_back( note->other, note->path )) || bring_back( note->other, note->path ))
 +            SetFileAttributesW( note->path, note->number );
-+        else ERR( "%s is still at %s: %lu\n", debugstr_w(note->path), debugstr_w(note->other), GetLastError() );
++        else if (GetFileAttributesW( note->other ) != INVALID_FILE_ATTRIBUTES)
++        {
++            ERR( "%s is still at %s: %lu\n", debugstr_w(note->path), debugstr_w(note->other), GetLastError() );
++            ret = FALSE;
++        }
 +        break;
 +    case NOTE_FILE_MOVED:
 +        if (!bring_back( note->other, note->path )) WARN( "%s: %lu\n", debugstr_w(note->path), GetLastError() );
@@ -3159,6 +3205,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +        break;
 +    }
 +    if (note->plain) Wow64RevertWow64FsRedirection( cookie );
++    return ret;
 +}
 +
 +static BOOL is_same_file( const WCHAR *path, const WCHAR *other )
@@ -3186,24 +3233,61 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +    msi_journal_undo( package, position );
 +}
 +
++/* whether a file is in the list of what is moved with the next start */
++static BOOL is_pending( const WCHAR *path )
++{
++    static const WCHAR session[] = L"System\\CurrentControlSet\\Control\\Session Manager", name[] = L"PendingFileRenameOperations";
++    WCHAR *list, *p;
++    DWORD size = 0;
++    BOOL ret = FALSE;
++
++    if (RegGetValueW( HKEY_LOCAL_MACHINE, session, name, RRF_RT_REG_MULTI_SZ, NULL, NULL, &size )) return FALSE;
++    if (!(list = calloc( 1, size + 2 * sizeof(WCHAR) ))) return FALSE;
++    if (!RegGetValueW( HKEY_LOCAL_MACHINE, session, name, RRF_RT_REG_MULTI_SZ, NULL, list, &size ))
++    {
++        /* names of files and of where they go, which are empty for those that are deleted */
++        for (p = list; p < list + size / sizeof(WCHAR) && !ret; p += wcslen( p ) + 1) ret = wcsstr( p, path ) != NULL;
++    }
++    free( list );
++    return ret;
++}
++
 +/* takes back everything after a position */
 +void msi_journal_undo( MSIPACKAGE *package, unsigned int position )
 +{
 +    struct journal *journal = package->journal, *previous = recording;
++    struct note *stuck;
 +
 +    if (!journal) return;
 +    recording = NULL;
 +    while (journal->count > position)
 +    {
 +        struct note *note = LIST_ENTRY( list_tail( &journal->notes ), struct note, entry );
-+        undo( note );
-+        free_note( journal, note );
++        if (undo( note )) free_note( journal, note );
++        else
++        {
++            list_remove( &note->entry );
++            journal->count--;
++            list_add_tail( &journal->stuck, &note->entry );
++        }
++    }
++    /* Somebody still has these open. They go back with the next start; the list of what happens then was one of the
++     * things that have been taken back. */
++    LIST_FOR_EACH_ENTRY( stuck, &journal->stuck, struct note, entry )
++    {
++        void *cookie;
++
++        if (is_pending( stuck->other )) continue;
++        if (stuck->plain) Wow64DisableWow64FsRedirection( &cookie );
++        SetFileAttributesW( stuck->other, stuck->number );
++        MoveFileExW( stuck->other, stuck->path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_DELAY_UNTIL_REBOOT );
++        if (stuck->plain) Wow64RevertWow64FsRedirection( cookie );
 +    }
 +    recording = previous;
 +}
 +
-+/* Forgets what has been done, there is no going back. Returns FALSE if an old file is in use and stays until the
-+ * next start. */
++/* Forgets what has been done, there is no going back. Returns FALSE if an old file is in use, also when it could be
++ * put aside: the program that has it open keeps the old one until the next start. */
 +BOOL msi_journal_free( MSIPACKAGE *package )
 +{
 +    struct journal *journal = package->journal;
@@ -3221,8 +3305,12 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
 +            MoveFileExW( note->other, NULL, MOVEFILE_DELAY_UNTIL_REBOOT );
 +            ret = FALSE;
 +        }
++        /* one that was only removed does not matter */
++        if (note->change == NOTE_FILE_KEPT && note->in_use && GetFileAttributesW( note->path ) != INVALID_FILE_ATTRIBUTES)
++            ret = FALSE;
 +        free_note( journal, note );
 +    }
++    LIST_FOR_EACH_ENTRY_SAFE( note, next, &journal->stuck, struct note, entry ) free_note( journal, note );
 +    free( journal );
 +    if (backup_folder[0]) RemoveDirectoryW( backup_folder );
 +    return ret;
