@@ -77,14 +77,7 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
                 status
             })),
             control::FSCTL_PIPE_DISCONNECT if end.is_server() => done(self.request(file, a).map(|request| {
-                let status = match end.instance() {
-                    Some(instance) => instance.disconnect(end),
-                    // 实例在别的进程里：断开以后就归这边了，再等、再连都在这边（Handed/serve_*）
-                    None => {
-                        end.hang_up();
-                        self.pipes.adopt(end).err().unwrap_or(Status::SUCCESS)
-                    }
-                };
+                let status = self.pipes.disconnect(end);
                 wait::changed();
                 request.finish(status, 0)
             })),

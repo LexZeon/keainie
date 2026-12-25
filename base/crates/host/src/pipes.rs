@@ -22,10 +22,11 @@
 //! # 锁
 //!
 //! 从外到里，拿着里面的不许再要外面的：
-//! 1. 名字的表（[`Board`] 的 `entries`）；
-//! 2. 一个实例的 `state`；
-//! 3. 一端的读队、写队（[`end`] 的 `Line`）：同时只拿一把，换 fd 时两把都拿，先读后写；断开时拿着实例的，先后拿两端的；
-//! 4. 最里层的：收尾（[`Request::finish`]）碰的、等着的线程（[`sleep`]）、[`FREED`]、[`GUESTS`]、引擎的表、一端托出去的（`far`）。
+//! 1. 一端搬家的锁（[`End::moving`]）：把实例搬到这边来、断开、关都拿着它，所以搬到一半的谁也看不到，关了的不会再换 fd；
+//! 2. 名字的表（[`Board`] 的 `entries`）；
+//! 3. 一个实例的 `state`；
+//! 4. 一端的读队、写队（[`end`] 的 `Line`）：同时只拿一把，换 fd 时两把都拿，先读后写；断开时拿着实例的，先后拿两端的；
+//! 5. 最里层的：收尾（[`Request::finish`]）碰的、等着的线程（[`sleep`]）、[`FREED`]、[`GUESTS`]、引擎的表、一端托出去的（`far`）。
 //!
 //! 拿着哪一把都只做当场做得完的事，**不等人**。要等的先排进队里、放开所有的锁再睡；断开、撤、关的人把它从队里拿出来、
 //! 给它结果、叫一声就走，不等它醒。谁从队里拿出来谁收尾，所以每个只收一次。[`Board`] 的锁里不能放掉最后一个 `Arc<Instance>`，
@@ -46,6 +47,7 @@ use base_nt::file::{File, Open};
 use base_nt::pipe::{self, Mode, Shape};
 use base_nt::socket::status::CANCELLED;
 use base_nt::Status;
+use end::Moving;
 use sleep::{Sleeping, Who};
 use std::collections::HashMap;
 use std::io;
@@ -190,7 +192,11 @@ impl Board {
     }
 
     /// 别的进程交过来的建实例的那一端断开了：实例搬到这个进程名下，断开着，等它再等连接（Handed/serve_second）。
-    fn adopt(self: &Arc<Self>, end: &End) -> Result<(), Status> {
+    /// 已经搬过来的就答它
+    fn adopt<'a>(self: &Arc<Self>, end: &'a End, _: &Moving) -> Result<&'a Arc<Instance>, Status> {
+        if let Some(instance) = end.instance() {
+            return Ok(instance);
+        }
         let (mine, other) = pair(end.shape()).map_err(|_| Status::INSUFFICIENT_RESOURCES)?;
         let name = end.given_name();
         let key = key(&name);
@@ -204,38 +210,69 @@ impl Board {
     }
 
     /// 建它的进程没了、不管它了的：没有对面的就在这里重新做一个（Handed/wait_orphan），断开着、等它再等连接。
-    /// 有人连着的答 C00000B2；连过又走了的答 C00000B1，要先断开
-    fn bring_home<'a>(self: &Arc<Self>, end: &'a End) -> Result<&'a Arc<Instance>, Status> {
-        let (readable, closed) = end.look();
-        if !closed {
-            return Err(Status::PIPE_CONNECTED);
+    /// 有人连着的答 C00000B2；连过又走了的答 C00000B1，要先断开。
+    /// `maker` 是建它的那个进程（Mac 进程号），刚才连不上：还在的是正在退，先不让人连、过一会儿才关到实例的另一头，
+    /// 这时那一头还开着不等于有人连着（Handed/crowded_after），等到关了、它没了再说，最多等 [`EXITING`]
+    fn bring_home<'a>(self: &Arc<Self>, end: &'a End, maker: Option<u32>) -> Result<&'a Arc<Instance>, Status> {
+        let start = Instant::now();
+        loop {
+            {
+                let moving = end.moving();
+                if let Some(instance) = end.instance() {
+                    return Ok(instance);
+                }
+                // 先看它在不在，再看另一头：没了的，它的 fd 都关过了
+                let settled = maker.is_none_or(names::is_gone) || start.elapsed() > EXITING;
+                match end.look() {
+                    // 交过来的时候就有人连着的，和走以前留了话的
+                    (readable, true) if end.other() != 0 || readable > 0 => return Err(Status::PIPE_CLOSING),
+                    (_, true) => return self.adopt(end, &moving),
+                    (_, false) if settled => return Err(Status::PIPE_CONNECTED),
+                    _ => {}
+                }
+            }
+            std::thread::sleep(Duration::from_millis(1));
         }
-        // 交过来的时候就有人连着的，和走以前留了话的
-        if end.other() != 0 || readable > 0 {
-            return Err(Status::PIPE_CLOSING);
-        }
-        self.adopt(end)?;
-        end.instance().ok_or(Status::PIPE_DISCONNECTED)
     }
 
-    /// 托出去等的（`who`），那个进程没了：在这边接着等
-    fn listen_here(self: &Arc<Self>, end: &End, who: Who) {
-        let status = match self.bring_home(end).and_then(|instance| instance.ask(false)) {
-            Ok(mut state) => {
-                // 换地方的时候说要撤的，叫它再看一眼
-                if let Who::Here(sleeper) = &who {
-                    sleeper.call();
-                }
-                state.waiting.push(who);
-                return;
-            }
-            // 等到了
-            Err(Status::PIPE_CONNECTED) => Status::SUCCESS,
-            Err(status) => status,
-        };
-        who.finish((status, 0));
+    /// `who` 托实例所在的进程等着，隔着 `line`：记在那一端上，那边有话、断开了引擎来说（[`Far`]）
+    /// 问那边的时候这一端断开了、搬过来了的不等了，答为什么
+    fn entrust(self: &Arc<Self>, end: &Arc<End>, who: Who, line: UnixStream) -> Result<(), Status> {
+        let _moving = end.moving();
+        if end.instance().is_some() || end.connected().is_err() {
+            return Err(Status::PIPE_DISCONNECTED);
+        }
+        let (end_, board) = (Arc::downgrade(end), Arc::downgrade(self));
+        let far = Arc::new(Far { number: engine::next_number(), line, end: end_, board });
+        let weak: Weak<Far> = Arc::downgrade(&far);
+        let place = engine::Place { id: far.number, fd: far.line.as_raw_fd() };
+        end.listen_far(who, far);
+        engine::watch(place, weak, end::READ);
+        Ok(())
+    }
+
+    /// 托出去等的，那个进程没了：在这边接着等。它没说过等到了就一定没有人连上（[`Instance::take`] 先说、后交出另一头），
+    /// 不用看另一头关没关：进程退出时 fd 从大号往小号关，这条连接常常先断（Handed/crowded_before）。
+    /// 搬好以前请求一直留在 `far` 里，拿着实例的锁一步挪过去：撤的先看那边、再看这边（[`End::cancel`]），总有一边看得到
+    fn listen_here(self: &Arc<Self>, end: &End, far: &Far) {
+        let moving = end.moving();
+        // 撤了、断开了、关了
+        if !end.is_entrusted(far) {
+            return;
+        }
+        let asked = self.adopt(end, &moving).and_then(|instance| instance.ask(false));
+        let Some(who) = end.heard(far) else { return };
+        match asked {
+            Ok(mut state) => state.waiting.push(who),
+            // 同一端上托出去的另一个先搬过来，已经有人连上了
+            Err(Status::PIPE_CONNECTED) => who.finish((Status::SUCCESS, 0)),
+            Err(status) => who.finish((status, 0)),
+        }
     }
 }
+
+/// 一个进程从不让人连到 fd 都关了，最多等多久。只有它没人收尸、又真有人连着的才会等满
+const EXITING: Duration = Duration::from_millis(500);
 
 /// 建管道时说的默认等多久，交过来的没带着：用没说时的
 const DEFAULT_WAIT: Duration = pipe::DEFAULT_WAIT;
@@ -596,13 +633,15 @@ impl Drop for Far {
 impl Watched for Far {
     fn changed(self: Arc<Self>, _side: usize) {
         let (Some(end), Some(board)) = (self.end.upgrade(), self.board.upgrade()) else { return };
-        let answer = told(&self.line);
-        // 撤了的不在了
-        let Some(who) = end.heard(&self) else { return };
-        match answer {
-            Some(status) => who.finish((status, 0)),
+        match told(&self.line) {
+            // 撤了的不在了
+            Some(status) => {
+                if let Some(who) = end.heard(&self) {
+                    who.finish((status, 0));
+                }
+            }
             // 那个进程没了，等的人接着在这边等
-            None => board.listen_here(&end, who),
+            None => board.listen_here(&end, &self),
         }
     }
     fn timed_out(self: Arc<Self>, _number: u64) {}
@@ -678,9 +717,16 @@ impl Pipes {
         Ok((file, information))
     }
 
-    /// 见 [`Board::adopt`]
-    pub fn adopt(&self, end: &End) -> Result<(), Status> {
-        self.board.adopt(end)
+    /// 建实例的那一端断开（DisconnectNamedPipe）。实例在别的进程里的，断开以后就归这边了：再等、再连都在这边（Handed/serve_*）
+    pub fn disconnect(&self, end: &End) -> Status {
+        let moving = end.moving();
+        match end.instance() {
+            Some(instance) => instance.disconnect(end),
+            None => {
+                end.hang_up();
+                self.board.adopt(end, &moving).err().unwrap_or(Status::SUCCESS)
+            }
+        }
     }
 
     /// 建实例的那一端等人来连（ConnectNamedPipe）。实例在这个进程里的见 [`Instance::listen`]；在别的进程里的去那边等：
@@ -689,7 +735,7 @@ impl Pipes {
     pub fn listen(&self, end: &Arc<End>, mut request: Request, sync: bool) -> Status {
         if end.instance().is_none() && end.connected().is_err() {
             // 交过来的时候就断开着
-            if let Err(status) = self.board.adopt(end) {
+            if let Err(status) = self.board.adopt(end, &end.moving()) {
                 return status;
             }
         }
@@ -700,28 +746,24 @@ impl Pipes {
         let asked = end.home().and_then(|home| crate::peer::pipe_listen(home, &key(&end.given_name()), no_wait));
         let line = match asked {
             Some((Status::PENDING, line)) => line,
-            // 那个进程没了、那边已经不管它了
+            // 那个进程没了、正在退，或者那边已经不管它了
             None | Some((Status::OBJECT_NAME_NOT_FOUND, _)) => {
-                return match self.board.bring_home(end) {
+                let maker = end.home().map(|home| home.mac).filter(|_| asked.is_none());
+                return match self.board.bring_home(end, maker) {
                     Ok(instance) => instance.listen(end, request, sync),
                     Err(status) => status,
                 };
             }
             Some((status, _)) => return end.why_not(status),
         };
-        let (end_, board) = (Arc::downgrade(end), Arc::downgrade(&self.board));
-        let far = Arc::new(Far { number: engine::next_number(), line, end: end_, board });
-        let weak: Weak<Far> = Arc::downgrade(&far);
-        let place = engine::Place { id: far.number, fd: far.line.as_raw_fd() };
         if !sync {
             let status = request.wait();
-            end.listen_far(Who::Later(request), far);
-            engine::watch(place, weak, end::READ);
-            return status;
+            return self.board.entrust(end, Who::Later(request), line).err().unwrap_or(status);
         }
         let sleeping = Sleeping::here((request.iosb, request.thread));
-        end.listen_far(Who::Here(sleeping.sleeper().clone()), far);
-        engine::watch(place, weak, end::READ);
+        if let Err(status) = self.board.entrust(end, Who::Here(sleeping.sleeper().clone()), line) {
+            return status;
+        }
         let (status, _) = sleeping.wait(|one| {
             end.stop_listening(&|who| who.is(one), CANCELLED) > 0
                 || end.instance().is_some_and(|instance| instance.forget(&|who| who.is(one)))

@@ -8,7 +8,7 @@ use base_nt::file::{Standard, Storage};
 use base_nt::pipe::State as PipeState;
 use base_nt::socket::status::CANCELLED;
 use base_nt::Event;
-use std::os::fd::FromRawFd;
+use std::os::fd::{FromRawFd, RawFd};
 
 const WITHIN: Duration = Duration::from_secs(5);
 
@@ -421,13 +421,15 @@ fn a_handed_over_end_goes_on_in_the_middle_of_a_message() {
     assert_eq!(read(end(&there), 9), (Status::SUCCESS, b"next".to_vec()));
 }
 
+/// 把建实例的那一端交给别的进程：那边拿到的一份
+fn hand_over(pair: &Pair) -> File<MacFile> {
+    let (fd, passed) = files::to_inherit(&pair.server);
+    files::wrap_inherited(fd.try_clone_to_owned().unwrap(), passed, 0).unwrap()
+}
+
 /// `q_handed_pipe.c` 的 Handed/*：建实例的那一端交给别的进程、这边关了以后。两份 [`Pipes`] 当两个进程
 #[test]
 fn a_handed_over_instance_lives_on_in_the_other_process() {
-    let hand_over = |pair: &Pair| {
-        let (fd, passed) = files::to_inherit(&pair.server);
-        files::wrap_inherited(fd.try_clone_to_owned().unwrap(), passed, 0).unwrap()
-    };
     let call = pipe::Create { most: 2, ..duplex() };
     // idle_*：那边一下也没碰，这边关了，名字还在、算一个实例、连得上；那边也关了才没有
     let mut pair = listening_pipe("idle", &call);
@@ -457,8 +459,7 @@ fn a_handed_over_instance_lives_on_in_the_other_process() {
     let first = pipes.open(&name, OPEN).unwrap();
     let theirs = Pipes::default();
     assert!(end(&there).instance().is_none());
-    end(&there).hang_up();
-    theirs.adopt(end(&there)).unwrap();
+    assert_eq!(theirs.disconnect(end(&there)), Status::SUCCESS);
     assert_eq!(read(end(&first), 9).0, Status::PIPE_BROKEN);
     let instance = end(&there).instance().unwrap();
     assert_eq!(instance.disconnect(end(&there)), Status::PIPE_DISCONNECTED);
@@ -818,10 +819,6 @@ fn not_waiting_loses_nothing_and_never_blocks() {
 /// Handed/wait_keep、wait_orphan：实例在别的进程里的，隔着连接等人来连；那个进程没了，在这边接着等。两份 [`Pipes`] 当两个进程
 #[test]
 fn a_handed_over_end_waits_for_a_client() {
-    let hand_over = |pair: &Pair| {
-        let (fd, passed) = files::to_inherit(&pair.server);
-        files::wrap_inherited(fd.try_clone_to_owned().unwrap(), passed, 0).unwrap()
-    };
     let pair = listening_pipe("far", &duplex());
     let there = hand_over(&pair);
     let home = end(&there).home().unwrap();
@@ -871,6 +868,203 @@ fn a_handed_over_end_waits_for_a_client() {
     assert_eq!(answer.recv_timeout(WITHIN), Ok(Status::SUCCESS));
     assert_eq!(write(end(&client), b"one"), Status::SUCCESS);
     assert_eq!(read(end(&there), 9), (Status::SUCCESS, b"one".to_vec()));
+}
+
+/// `there` 托建它的进程等着人来连。答那个进程手里的那一头，放手就是它没了
+fn entrusted(pipes: &Pipes, there: &Arc<End>, call: &Call) -> UnixStream {
+    let (ours, theirs) = UnixStream::pair().unwrap();
+    let mut request = call.request();
+    assert_eq!(request.wait(), Status::PENDING);
+    pipes.board.entrust(there, Who::Later(request), ours).unwrap();
+    theirs
+}
+
+/// 做完没有。给别的线程一点时间
+fn is_done(call: &Call) -> bool {
+    std::thread::sleep(Duration::from_millis(30));
+    call.done.is_set()
+}
+
+/// Handed/wait_orphan、crowded_before：建管道的进程退出时，Mac 先关等连接的那条连接、后关实例的另一头（fd 从大号往小号关）。
+/// 没说过等到了就断了的一定没人连上，接着等。同一端上托出去几个的都是
+#[test]
+fn a_dying_process_is_not_a_client() {
+    for closed_first in [false, true] {
+        let pair = listening_pipe("dying", &duplex());
+        let (there, theirs) = (hand_over(&pair), Pipes::default());
+        let calls = [Call::new(), Call::new()];
+        let lines = calls.each_ref().map(|call| entrusted(&theirs, end(&there), call));
+        let mut pair = Some(pair);
+        if closed_first {
+            pair = None;
+        }
+        let name = wide("dying");
+        for line in lines {
+            drop(line);
+            assert!(!calls.iter().any(is_done), "没有人连，{closed_first}");
+        }
+        drop(pair);
+        let client = theirs.open(&name, OPEN).unwrap();
+        assert_eq!(calls.each_ref().map(|call| call.wait().0), [Status::SUCCESS; 2]);
+        assert_eq!(write(end(&client), b"one"), Status::SUCCESS);
+        assert_eq!(read(end(&there), 9), (Status::SUCCESS, b"one".to_vec()));
+    }
+}
+
+/// Handed/crowded_after：建管道的进程正在退（连不上它了，它那一头还没关到）时等连接，照样真的等着。
+/// 那个进程真没了、那一头还开着的，才是有人连着（C00000B2）；连着的走了是 C00000B1
+#[test]
+fn listening_while_the_other_process_exits() {
+    let pair = listening_pipe("exiting", &duplex());
+    let (there, theirs, name) = (hand_over(&pair), Pipes::default(), pair.name.clone());
+    let exiting = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(60));
+        drop(pair);
+    });
+    let call = Call::new();
+    assert_eq!(theirs.listen(end(&there), call.request(), false), Status::PENDING);
+    exiting.join().unwrap();
+    assert!(!is_done(&call));
+    let _client = theirs.open(&name, OPEN).unwrap();
+    assert_eq!(call.wait().0, Status::SUCCESS);
+
+    let pair = listening_pipe("exited", &duplex());
+    let handed = pair.end().handed().unwrap();
+    // 大过系统会给的进程号
+    let home = handed.home.map(|home| Home { mac: 999_999, ..home });
+    let (one, two) = files::socket_pair().unwrap();
+    let there = End::arrived(one.as_raw_fd(), Handed { home, ..handed });
+    let start = Instant::now();
+    assert_eq!(theirs.listen(&there, Call::new().request(), false), Status::PIPE_CONNECTED);
+    assert!(start.elapsed() < Duration::from_millis(100), "那个进程早就没了，不用等");
+    there.met(5);
+    drop(two);
+    assert_eq!(theirs.listen(&there, Call::new().request(), false), Status::PIPE_CLOSING);
+}
+
+/// 托出去的正往这边搬时停住，做 `what`，再放开。搬要拿名字的表，测试先拿着它
+fn while_moving<T>(theirs: &Pipes, line: UnixStream, what: impl FnOnce() -> T) -> T {
+    let held = lock(&theirs.board.entries);
+    drop(line);
+    std::thread::sleep(Duration::from_millis(50));
+    let done = what();
+    drop(held);
+    done
+}
+
+/// 建管道的进程没了，托出去等的正往这边搬，这时撤、断开、关都收得了场，不会漏掉它
+#[test]
+fn a_request_on_the_move_can_still_be_ended() {
+    let setup = || {
+        let pair = listening_pipe("moving", &duplex());
+        let (there, theirs, call) = (hand_over(&pair), Arc::new(Pipes::default()), Call::new());
+        let line = entrusted(&theirs, end(&there), &call);
+        (there, theirs, call, line)
+    };
+    let name = wide("moving");
+    // 撤：撤到了；撤了以后还让人连（和 waiting_for_a_client_can_be_cancelled 一样）
+    let (there, theirs, call, line) = setup();
+    let count = while_moving(&theirs, line, || end(&there).cancel(Some(call.iosb()), None));
+    assert_eq!((count, call.wait().0), (1, CANCELLED));
+    until(|| theirs.open(&name, OPEN).is_ok());
+    // 断开：等着的以 C00000B0 收场，断开着、不让人连，再等才行，数据照走
+    let (there, theirs, call, line) = setup();
+    let (theirs_, end_) = (theirs.clone(), end(&there).clone());
+    let cut = while_moving(&theirs, line, || waiting(move || theirs_.disconnect(&end_)));
+    assert_eq!(cut.recv_timeout(WITHIN), Ok(Status::SUCCESS));
+    assert_eq!(call.wait().0, Status::PIPE_DISCONNECTED);
+    std::thread::sleep(Duration::from_millis(20));
+    assert_eq!(theirs.open(&name, OPEN).err(), Some(Status::PIPE_NOT_AVAILABLE));
+    let again = Call::new();
+    assert_eq!(theirs.listen(end(&there), again.request(), false), Status::PENDING);
+    let client = theirs.open(&name, OPEN).unwrap();
+    assert_eq!(again.wait().0, Status::SUCCESS);
+    assert_eq!(write(end(&client), b"one"), Status::SUCCESS);
+    assert_eq!(read(end(&there), 9), (Status::SUCCESS, b"one".to_vec()));
+}
+
+/// 同上，不停在哪一刻，两边同时来：撤一定撤得到，断开、关一定收得了场，断开了的再等照样连得上
+#[test]
+fn ending_a_request_races_with_the_move() {
+    let name = wide("racing");
+    let theirs = Arc::new(Pipes::default());
+    for round in 0..300 {
+        let pair = listening_pipe("racing", &duplex());
+        let (there, call) = (hand_over(&pair), Call::new());
+        let line = entrusted(&theirs, end(&there), &call);
+        drop(pair);
+        let ready = Arc::new(std::sync::Barrier::new(2));
+        let theirs_ready = ready.clone();
+        let dying = std::thread::spawn(move || {
+            theirs_ready.wait();
+            drop(line);
+        });
+        ready.wait();
+        // 错开一点，别总是同一边先到
+        (0..round % 60 * 40).for_each(|_| std::hint::spin_loop());
+        match round % 3 {
+            0 => {
+                assert_eq!(end(&there).cancel(Some(call.iosb()), None), 1);
+                assert_eq!(call.wait().0, CANCELLED);
+            }
+            1 => {
+                assert_eq!(theirs.disconnect(end(&there)), Status::SUCCESS);
+                assert_eq!(call.wait().0, Status::PIPE_DISCONNECTED);
+                dying.join().unwrap();
+                assert_eq!(theirs.open(&name, OPEN).err(), Some(Status::PIPE_NOT_AVAILABLE));
+                let again = Call::new();
+                assert_eq!(theirs.listen(end(&there), again.request(), false), Status::PENDING);
+                let client = theirs.open(&name, OPEN).unwrap();
+                assert_eq!(again.wait().0, Status::SUCCESS);
+                assert_eq!(write(end(&client), b"x"), Status::SUCCESS);
+                assert_eq!(read(end(&there), 1), (Status::SUCCESS, b"x".to_vec()));
+                continue;
+            }
+            _ => {
+                drop(there);
+                assert_eq!(call.wait().0, Status::PIPE_BROKEN);
+            }
+        }
+        dying.join().unwrap();
+    }
+}
+
+/// 同上，关了：等着的收场；关了以后那个 fd 号归了别人，不许再把管道的一头换上去
+#[test]
+fn closing_on_the_move_leaves_the_number_alone() {
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // 安全：limit 是自己的
+    assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) }, 0);
+    // 号靠后：别的测试开文件碰不到
+    let high = limit.rlim_cur.min(5000) as libc::c_int - 40;
+    // 安全：复制一个打开的 fd，新的只有这里拿着
+    let up = |fd: RawFd| unsafe { OwnedFd::from_raw_fd(libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, high)) };
+    let pair = listening_pipe("closing", &duplex());
+    let (fd, passed) = files::to_inherit(&pair.server);
+    let there = files::wrap_inherited(up(fd.as_raw_fd()), passed, 0).unwrap();
+    let (raw, theirs, call) = (there.storage().raw(), Pipes::default(), Call::new());
+    let line = entrusted(&theirs, end(&there), &call);
+    let null = std::fs::File::open("/dev/null").unwrap();
+    let (closed, early) = while_moving(&theirs, line, || {
+        let closed = waiting(move || drop(there));
+        // 不等搬完就关了的，号马上给别人
+        let early = closed.try_recv().is_ok().then(|| up(null.as_raw_fd()));
+        (closed, early)
+    });
+    let other = early.unwrap_or_else(|| {
+        closed.recv_timeout(WITHIN).unwrap();
+        up(null.as_raw_fd())
+    });
+    assert_eq!(other.as_raw_fd(), raw);
+    assert_eq!(call.wait().0, Status::PIPE_BROKEN);
+    std::thread::sleep(Duration::from_millis(30));
+    // 安全：stat 是自己的，fd 是打开的
+    let kind = unsafe {
+        let mut stat: libc::stat = std::mem::zeroed();
+        assert_eq!(libc::fstat(raw, &mut stat), 0);
+        stat.st_mode & libc::S_IFMT
+    };
+    assert_eq!(kind, libc::S_IFCHR, "/dev/null 被换成了别的");
 }
 
 /// 留下来的实例（[`Instance::leave`]），另一头都没了就自己收，不用等谁再看这个名字

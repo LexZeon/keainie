@@ -78,6 +78,9 @@ impl Line {
     }
 }
 
+/// 拿着一端搬家的锁（[`End::moving`]）
+pub(super) type Moving<'a> = MutexGuard<'a, ()>;
+
 /// Mac 那边现在做不了
 enum Not {
     /// 等一等
@@ -107,6 +110,8 @@ pub struct End {
     home: Option<Home>,
     /// 正托实例所在的进程等人来连的（[`Far`]）
     far: Mutex<Vec<(Who, Arc<Far>)>>,
+    /// 见 [`End::moving`]
+    moving: Mutex<()>,
     /// 对面是哪个进程（Windows 的进程号），0 是还不知道
     other: AtomicU32,
     mode: AtomicU32,
@@ -197,6 +202,7 @@ impl End {
             kept,
             home,
             far: Mutex::default(),
+            moving: Mutex::default(),
             other: AtomicU32::new(0),
             mode: AtomicU32::new(mode.pack()),
             left: AtomicU32::new(NONE),
@@ -899,8 +905,9 @@ impl End {
     /// 撤：`which` 是哪个 IO_STATUS_BLOCK（不给是全部），`thread` 是谁提的（不给是谁都行）。答撤了几个
     pub fn cancel(self: &Arc<Self>, which: Option<u64>, thread: Option<u64>) -> usize {
         let wanted = |iosb: u64, by: u64| which.is_none_or(|at| at == iosb) && thread.is_none_or(|id| id == by);
-        let mut count = self.instance.get().map_or(0, |instance| instance.cancel(&wanted));
-        count += self.stop_listening(&|who| who.is_wanted(&wanted), CANCELLED);
+        // 先看托出去的，再看这边实例上等着的：搬也是这个方向（[`super::Board::listen_here`]），正在搬的不会两边都错过
+        let mut count = self.stop_listening(&|who| who.is_wanted(&wanted), CANCELLED);
+        count += self.instance.get().map_or(0, |instance| instance.cancel(&wanted));
         for side in [READ, WRITE] {
             let mut line = self.line(side);
             let gone = self.take_out(&mut line, &|who| who.is_wanted(&wanted));
@@ -913,6 +920,14 @@ impl End {
         count
     }
 
+    /// 把实例从别的进程搬过来、断开、关，都先拿着它，一件做完才轮到下一件（锁的次序见 [`super`]）
+    pub(super) fn moving(&self) -> Moving<'_> {
+        lock(&self.moving)
+    }
+    /// 托出去的这一个还等着没有
+    pub(super) fn is_entrusted(&self, far: &Far) -> bool {
+        lock(&self.far).iter().any(|(_, one)| std::ptr::eq(&**one, far))
+    }
     /// 记下托实例所在的进程等的一个
     pub(super) fn listen_far(&self, who: Who, far: Arc<Far>) {
         lock(&self.far).push((who, far));
@@ -991,31 +1006,32 @@ impl End {
     }
 
     /// 实例在别的进程里、这边只拿着它那一头的：断开就是两个方向都关掉
-    pub fn hang_up(&self) -> Status {
+    pub(super) fn hang_up(&self) {
         // Mac 给的，别的 Mac 程序也拿着，不替它们关。安全：fd 是打开的
         if self.ours {
             unsafe { libc::shutdown(self.fd, libc::SHUT_RDWR) };
         }
         self.cut_off();
-        Status::SUCCESS
     }
 
-    /// 实例搬到这个进程来了（`instance` 断开着、还没再等），换上新的一头 `mine`
-    pub(super) fn settle(&self, instance: Arc<Instance>, mine: RawFd) -> Result<(), Status> {
-        if self.instance.set(instance).is_err() {
-            // 两条线程一起断开，另一条先搬好了
-            return Ok(());
-        }
+    /// 实例搬到这个进程来了（`instance` 断开着、还没再等），换上新的一头 `mine`。拿着搬家的锁、看过还没搬的才叫
+    pub(super) fn settle(&self, instance: Arc<Instance>, mine: RawFd) -> Result<&Arc<Instance>, Status> {
+        let instance = self.instance.get_or_init(|| instance);
         self.replace(mine)?;
         self.cut.store(false, Ordering::Release);
         super::farewell(self);
-        Ok(())
+        Ok(instance)
     }
 
     /// 最后一个句柄关了，fd 就要关：挂着的都答 C000014B（Pipes/close_last）
     pub fn close(&self) {
-        engine::forget(self.id);
-        self.end_all(Status::PIPE_BROKEN);
+        {
+            // 引擎正把托出去等的搬过来的，等它搬完（几十微秒）：关了以后才换 fd，换掉的就是别人刚开的文件了。
+            // 收了场就没有托出去的，引擎再来也不搬了
+            let _moving = self.moving();
+            engine::forget(self.id);
+            self.end_all(Status::PIPE_BROKEN);
+        }
         match self.instance.get() {
             Some(instance) if self.lent.load(Ordering::Acquire) => instance.leave(),
             Some(instance) => instance.retire(),
