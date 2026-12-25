@@ -7826,7 +7826,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     Field::Parent if w.parent != 0 => u64::from(w.parent),
                     Field::Parent => u64::from(std::mem::replace(&mut w.owner, value as u32)),
                     Field::Id => std::mem::replace(&mut w.menu, value),
-                    Field::User => std::mem::replace(&mut w.user_data, value),
+                    Field::User => w.set_user_data(value),
                     Field::Style | Field::ExStyle | Field::Extra(_) => 0,
                 })
                 .unwrap_or(0),

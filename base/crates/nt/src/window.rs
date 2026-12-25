@@ -796,7 +796,16 @@ pub trait Others: Send + Sync {
 }
 
 /// [`Windows::with`] 给的窗口，和有没有拿去改：只看不改的不用重写牌（[`Windows::show`]）
-pub struct Held<'a>(&'a mut Window, bool);
+pub struct Held<'a>(&'a mut Window, Change);
+
+/// 拿去改了什么
+#[derive(PartialEq)]
+enum Change {
+    Nothing,
+    /// 只有程序自己放的一格
+    UserData,
+    Any,
+}
 
 impl std::ops::Deref for Held<'_> {
     type Target = Window;
@@ -810,11 +819,19 @@ impl Held<'_> {
     pub fn off_card(&mut self) -> &mut Window {
         self.0
     }
+
+    /// 换程序自己放的一格（GWLP_USERDATA），答原来的：牌上只重写这一个字
+    pub fn set_user_data(&mut self, value: u64) -> u64 {
+        if self.1 == Change::Nothing {
+            self.1 = Change::UserData;
+        }
+        std::mem::replace(&mut self.0.user_data, value)
+    }
 }
 
 impl std::ops::DerefMut for Held<'_> {
     fn deref_mut(&mut self) -> &mut Window {
-        self.1 = true;
+        self.1 = Change::Any;
         self.0
     }
 }
@@ -1474,10 +1491,18 @@ impl Windows {
     pub fn with<R>(&self, handle: u64, f: impl FnOnce(&mut Held) -> R) -> Option<R> {
         let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let index = Windows::find(&slots, handle)?;
-        let mut held = Held(slots[index].window.as_mut()?, false);
+        let mut held = Held(slots[index].window.as_mut()?, Change::Nothing);
         let answer = f(&mut held);
-        if held.1 {
-            self.show(&slots[index]);
+        match held.1 {
+            Change::Nothing => {}
+            Change::UserData => {
+                let value = held.0.user_data;
+                let desk = self.desk();
+                if desk.has_cards() {
+                    desk.show_user_data(slots[index].index, value);
+                }
+            }
+            Change::Any => self.show(&slots[index]),
         }
         Some(answer)
     }
@@ -2185,6 +2210,19 @@ mod tests {
         let moved = Rect { left: 5, top: 6, right: 7, bottom: 8 };
         a.with(a1.into(), |w| (w.window, w.user_data) = (moved, 9));
         assert_eq!(b.see(a1.into(), |w| (w.window, w.user_data)), Some((moved, 9)));
+        // 只换这一格的、和别的一起换的，别的进程都看得到
+        assert_eq!(a.with(a1.into(), |w| w.set_user_data(10)), Some(9));
+        assert_eq!(b.see(a1.into(), |w| (w.window, w.user_data)), Some((moved, 10)));
+        a.with(a1.into(), |w| {
+            w.menu = 5;
+            w.set_user_data(11)
+        });
+        assert_eq!(b.see(a1.into(), |w| (w.menu, w.user_data)), Some((5, 11)));
+        a.with(a1.into(), |w| {
+            w.set_user_data(12);
+            w.menu = 6;
+        });
+        assert_eq!(b.see(a1.into(), |w| (w.menu, w.user_data)), Some((6, 12)));
         a.remove(k2.into());
         assert_eq!((b.peek(k2.into()), b.card(b1.into())), (None, None));
     }
@@ -2920,7 +2958,10 @@ mod tests {
         style(dialog, WS_VISIBLE, 0);
         windows.with(u64::from(first), |w| (w.activated, w.last_popup) = (99, dialog));
         windows.with(u64::from(dialog), |w| w.activated = 0);
+        // 开得了的那扇用得比对话框晚、比主人早，也还是对话框
+        style(second, 0, WS_MINIMIZE);
         assert_eq!(windows.to_come_back(), Some(dialog));
+        style(second, WS_MINIMIZE, 0);
         windows.note_activated(never);
         assert_eq!(windows.to_come_back(), Some(dialog), "从来不激活的，程序硬激活过也不给");
         windows.with(u64::from(dialog), |w| w.desktop = 7);

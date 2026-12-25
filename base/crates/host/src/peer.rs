@@ -1796,6 +1796,7 @@ mod tests {
             assert_eq!(said.next(), Some(format!("跑了 第 {n} 句")));
         }
         assert!(soon(|| matches!(tell(9_999), Ok(Some(_)))), "又照常答了");
+        assert_eq!(said.next().as_deref(), Some("跑了 第 9999 句"), "欠得太多的那五十句没送");
         drop(said);
         finish(process);
         assert_eq!(tell(1), Err(GONE));

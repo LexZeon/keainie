@@ -52,6 +52,8 @@ const FACE: usize = 15;
 const SECOND: usize = 16;
 /// 最后一个字：这一格的窗口句柄高 16 位用到几了（[`Desk::used`]）
 const USED: usize = SECOND + FACE;
+/// 一份里程序自己放的一格（GWLP_USERDATA）是第几个字（[`Card::to_words`]）
+const USER_DATA: usize = 10;
 const _: () = assert!(USED < CARD && FACE < SECOND);
 /// 一共几个字
 pub const WORDS: usize = CARDS + BLOCKS * BLOCK * CARD;
@@ -411,7 +413,21 @@ impl Desk {
         place[0].store(step.wrapping_add(1), Ordering::Release);
         fence(Ordering::Release);
         write(second, new);
-        // 写完了才记：看的人先看这个数再看牌，数没变的牌一定也没变。一段只有一个人写，不用 fetch_add：SetWindowLongPtr 每回都到这里
+        self.wrote(index);
+    }
+
+    /// 只换了程序自己放的一格（GWLP_USERDATA）。它自己占一个字，读的人看到的是换以前的或者换以后的，不会是半份，所以两份都直接写，
+    /// 不用轮着请人看另一份：SetWindowLongPtr 换它的一回比整张重写的少看三十个字
+    pub fn show_user_data(&self, index: usize, value: u64) {
+        let Some(place) = self.card(index) else { return };
+        place[1 + USER_DATA].store(value, Ordering::Relaxed);
+        place[SECOND + USER_DATA].store(value, Ordering::Relaxed);
+        self.wrote(index);
+    }
+
+    /// 第 `index` 格写完了才记：看的人先看这个数再看牌，数没变的牌一定也没变。一段只有一个人写，不用 fetch_add：
+    /// SetWindowLongPtr 每回都到这里
+    fn wrote(&self, index: usize) {
         let written = &self.words()[TIMES + index / BLOCK];
         written.store(written.load(Ordering::Relaxed).wrapping_add(1), Ordering::Release);
     }
@@ -463,6 +479,24 @@ pub(crate) mod tests {
     /// 几张窗口表合用的一块
     pub(crate) fn shared() -> &'static [AtomicU64] {
         Box::leak((0..WORDS).map(|_| AtomicU64::new(0)).collect())
+    }
+
+    /// 只换程序自己放的一格：两份都换、别的都不动，看的人知道又写过了
+    #[test]
+    fn user_data_alone_is_shown_on_both_faces() {
+        let words = shared();
+        let desk = Desk::over(words).unwrap();
+        let old = card(0x26, 7);
+        desk.show(3, old);
+        let times = desk.times(0);
+        desk.show_user_data(3, 0x1234_5678_9abc_def0);
+        let new = Card { user_data: 0x1234_5678_9abc_def0, ..old };
+        assert_ne!(new, old);
+        assert_eq!(desk.look(3), Some(new));
+        assert_ne!(desk.times(0), times);
+        // 单数的时候看的是第二份
+        words[CARDS + 3 * CARD].fetch_add(1, Ordering::Relaxed);
+        assert_eq!(desk.look(3), Some(new));
     }
 
     /// 前台锁的时间改得了，两个进程看到同一个数（two/fore.c 的 `time1`）
