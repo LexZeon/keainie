@@ -245,6 +245,14 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  extern DWRITE_CONTAINER_TYPE opentype_analyze_container_type(void const *, UINT32);
  extern HRESULT opentype_get_kerning_pairs(struct dwrite_fontface *fontface, unsigned int count,
          const UINT16 *glyphs, INT32 *values);
+@@ -804,6 +820,7 @@
+     unsigned int cur;
+     unsigned int glyph_count;
+     unsigned int nesting_level_left;
++    unsigned int nested_lookups_left;
+ 
+     float emsize;
+     DWRITE_MEASURING_MODE measuring_mode;
 --- a/dlls/dwrite/font.c
 +++ b/dlls/dwrite/font.c
 @@ -39,6 +39,7 @@
@@ -255,7 +263,51 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  static const FLOAT RECOMMENDED_OUTLINE_AA_THRESHOLD = 100.0f;
  static const FLOAT RECOMMENDED_OUTLINE_A_THRESHOLD = 350.0f;
-@@ -428,6 +429,9 @@
+@@ -186,6 +187,13 @@
+         bitmap->bbox = entry->bbox;
+     }
+     LeaveCriticalSection(&fontface->cs);
++
++    /* Damaged fonts have glyphs of any size, FreeType does not draw larger ones either. */
++    if (bitmap->bbox.right - (INT64)bitmap->bbox.left > 0x7fff || bitmap->bbox.bottom - (INT64)bitmap->bbox.top > 0x7fff)
++    {
++        WARN("Glyph %u is too large, %s.\n", bitmap->glyph, wine_dbgstr_rect(&bitmap->bbox));
++        SetRectEmpty(&bitmap->bbox);
++    }
+ }
+ 
+ static unsigned int get_glyph_bitmap_pitch(DWRITE_RENDERING_MODE1 rendering_mode, INT width)
+@@ -225,9 +233,16 @@
+     }
+     else if ((entry = fontface_get_cache_entry(fontface, bitmap_size, &key)))
+     {
+-        if (entry->has_bitmap)
++        if (entry->has_bitmap && entry->bitmap_size != bitmap_size)
+         {
++            /* Kept for another rendering mode. */
++            UNIX_CALL(get_glyph_bitmap, &params);
++            _1bpp = *is_1bpp;
++        }
++        else if (entry->has_bitmap)
++        {
+             memcpy(bitmap->buf, entry->bitmap, entry->bitmap_size);
++            _1bpp = entry->is_1bpp;
+         }
+         else
+         {
+@@ -238,9 +253,9 @@
+             if ((entry->bitmap = malloc(entry->bitmap_size)))
+                 memcpy(entry->bitmap, bitmap->buf, entry->bitmap_size);
+             entry->is_1bpp = !!_1bpp;
+-            entry->has_bitmap = 1;
++            entry->has_bitmap = !!entry->bitmap;
+         }
+-        *is_1bpp = entry->is_1bpp;
++        *is_1bpp = _1bpp;
+     }
+     else
+         hr = E_FAIL;
+@@ -428,6 +443,9 @@
      BOOL has_regular_glyphs;          /* TRUE if there's any glyph without a color */
      UINT16 current_layer;             /* enumerator position, updated with MoveNext */
      UINT16 max_layer_num;             /* max number of layers for this run */
@@ -265,7 +317,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      struct dwrite_fonttable colr;     /* used to access layers */
  };
  
-@@ -736,6 +740,15 @@
+@@ -736,6 +754,15 @@
      return &fontface->cpal;
  }
  
@@ -281,7 +333,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  static struct dwrite_font_data * addref_font_data(struct dwrite_font_data *data)
  {
      InterlockedIncrement(&data->refcount);
-@@ -884,6 +897,8 @@
+@@ -884,6 +911,8 @@
              IDWriteFontFace5_ReleaseFontTable(iface, fontface->cpal.context);
          if (fontface->colr.context)
              IDWriteFontFace5_ReleaseFontTable(iface, fontface->colr.context);
@@ -290,7 +342,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          if (fontface->kern.context)
              IDWriteFontFace5_ReleaseFontTable(iface, fontface->kern.context);
          if (fontface->file)
-@@ -1907,9 +1922,15 @@
+@@ -1907,9 +1936,15 @@
  static HRESULT WINAPI dwritefontface4_GetGlyphImageFormats_(IDWriteFontFace5 *iface, UINT16 glyph,
      UINT32 ppem_first, UINT32 ppem_last, DWRITE_GLYPH_IMAGE_FORMATS *formats)
  {
@@ -308,7 +360,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  static DWRITE_GLYPH_IMAGE_FORMATS WINAPI dwritefontface4_GetGlyphImageFormats(IDWriteFontFace5 *iface)
-@@ -1924,14 +1945,83 @@
+@@ -1924,14 +1959,83 @@
  static HRESULT WINAPI dwritefontface4_GetGlyphImageData(IDWriteFontFace5 *iface, UINT16 glyph,
      UINT32 ppem, DWRITE_GLYPH_IMAGE_FORMATS format, DWRITE_GLYPH_IMAGE_DATA *data, void **context)
  {
@@ -395,7 +447,33 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  static UINT32 WINAPI dwritefontface5_GetFontAxisValueCount(IDWriteFontFace5 *iface)
-@@ -5247,6 +5337,7 @@
+@@ -4352,7 +4456,15 @@
+     stream_desc.face_index = desc->index;
+     opentype_get_font_properties(&stream_desc, &props);
+     opentype_get_font_metrics(&stream_desc, &data->metrics, NULL);
+-    opentype_get_font_facename(&stream_desc, props.lf.lfFaceName, &data->names);
++    if (FAILED(opentype_get_font_facename(&stream_desc, props.lf.lfFaceName, &data->names)))
++    {
++        /* The name is missing or damaged, there are no names then. */
++        if (FAILED(hr = create_localizedstrings(&data->names)))
++        {
++            release_font_data(data);
++            return hr;
++        }
++    }
+ 
+     if (FAILED(hr = opentype_get_font_familyname(&stream_desc, family_model, &data->family_names)))
+     {
+@@ -5188,7 +5300,7 @@
+ {
+     struct create_font_object_params create_params;
+     struct release_font_object_params release_params;
+-    UINT64 font_object, size;
++    UINT64 font_object = 0, size;
+     const void *data_ptr;
+     void *data_context;
+ 
+@@ -5247,6 +5359,7 @@
      fontface->gasp.exists = TRUE;
      fontface->cpal.exists = TRUE;
      fontface->colr.exists = TRUE;
@@ -403,7 +481,25 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      fontface->kern.exists = TRUE;
      fontface->index = desc->index;
      fontface->simulations = desc->simulations;
-@@ -6283,6 +6374,7 @@
+@@ -5916,13 +6029,14 @@
+     struct dwrite_fontface *fontface = unsafe_impl_from_IDWriteFontFace(analysis->run.fontFace);
+     struct dwrite_glyphbitmap glyph_bitmap;
+     D2D_POINT_2F origin;
+-    UINT32 i, size;
+     RECT *bbox;
++    UINT64 size;
++    UINT32 i;
+ 
+-    size = (analysis->bounds.right - analysis->bounds.left)*(analysis->bounds.bottom - analysis->bounds.top);
++    size = (UINT64)(analysis->bounds.right - analysis->bounds.left)*(analysis->bounds.bottom - analysis->bounds.top);
+     if (analysis->texture_type == DWRITE_TEXTURE_CLEARTYPE_3x1)
+         size *= 3;
+-    if (!(analysis->bitmap = calloc(1, size)))
++    if (size > INT_MAX || !(analysis->bitmap = calloc(1, size)))
+     {
+         WARN("Failed to allocate run bitmap, %s, type %s.\n", wine_dbgstr_rect(&analysis->bounds),
+                 analysis->texture_type == DWRITE_TEXTURE_CLEARTYPE_3x1 ? "3x1" : "1x1");
+@@ -6283,6 +6397,7 @@
          free(glyphenum->color_offsets);
          free(glyphenum->glyphindices);
          free(glyphenum->glyphs);
@@ -411,7 +507,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          if (glyphenum->colr.context)
              IDWriteFontFace5_ReleaseFontTable(glyphenum->fontface, glyphenum->colr.context);
          IDWriteFontFace5_Release(glyphenum->fontface);
-@@ -6317,7 +6409,7 @@
+@@ -6317,7 +6432,7 @@
          UINT32 first_glyph = 0;
  
          for (g = 0; g < glyphenum->run.glyphCount; g++) {
@@ -420,7 +516,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
                  glyphenum->glyphindices[g] = glyphenum->glyphs[g].glyph;
                  first_glyph = min(first_glyph, g);
              }
-@@ -6332,12 +6424,14 @@
+@@ -6332,12 +6447,14 @@
          colorrun->baselineOriginY = glyphenum->origin.y;
          colorrun->glyphRun.glyphCount = glyphenum->run.glyphCount;
          colorrun->paletteIndex = 0xffff;
@@ -435,7 +531,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          got_palette_index = FALSE;
      }
  
-@@ -6394,6 +6488,46 @@
+@@ -6394,6 +6511,46 @@
      return colorrun->glyphRun.glyphCount > 0;
  }
  
@@ -482,7 +578,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  static HRESULT WINAPI colorglyphenum_MoveNext(IDWriteColorGlyphRunEnumerator1 *iface, BOOL *has_run)
  {
      struct dwrite_colorglyphenum *glyphenum = impl_from_IDWriteColorGlyphRunEnumerator1(iface);
-@@ -6411,6 +6545,11 @@
+@@ -6411,6 +6568,11 @@
              glyphenum->current_layer++;
      }
  
@@ -494,7 +590,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      *has_run = glyphenum->colorrun.glyphRun.glyphCount > 0;
  
      return S_OK;
-@@ -6466,33 +6605,23 @@
+@@ -6466,33 +6628,23 @@
      struct dwrite_colorglyphenum *colorglyphenum;
      BOOL colorfont, has_colored_glyph;
      struct dwrite_fontface *fontface;
@@ -537,7 +633,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      if (!(colorglyphenum = calloc(1, sizeof(*colorglyphenum))))
          return E_OUTOFMEMORY;
  
-@@ -6508,13 +6637,19 @@
+@@ -6508,13 +6660,19 @@
      colorglyphenum->run.glyphOffsets = NULL;
      colorglyphenum->palette = palette;
      memset(&colorglyphenum->colr, 0, sizeof(colorglyphenum->colr));
@@ -558,7 +654,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      has_colored_glyph = FALSE;
      colorglyphenum->has_regular_glyphs = FALSE;
      for (i = 0; i < run->glyphCount; i++) {
-@@ -6522,7 +6657,14 @@
+@@ -6522,7 +6680,14 @@
              colorglyphenum->max_layer_num = max(colorglyphenum->max_layer_num, colorglyphenum->glyphs[i].num_layers);
              has_colored_glyph = TRUE;
          }
@@ -574,7 +670,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
              colorglyphenum->has_regular_glyphs = TRUE;
      }
  
-@@ -6549,7 +6691,7 @@
+@@ -6549,7 +6714,7 @@
      colorglyphenum->colorrun.glyphRun.glyphOffsets = colorglyphenum->color_offsets;
      colorglyphenum->colorrun.glyphRunDescription = NULL; /* FIXME */
      colorglyphenum->colorrun.measuringMode = measuring_mode;
@@ -1020,7 +1116,131 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  #define MS_WOFF_TAG DWRITE_MAKE_OPENTYPE_TAG('w','O','F','F')
  #define MS_WOF2_TAG DWRITE_MAKE_OPENTYPE_TAG('w','O','F','2')
-@@ -2089,7 +2091,7 @@
+@@ -1305,12 +1307,20 @@
+ 
+ static const void *table_read_ensure(const struct dwrite_fonttable *table, unsigned int offset, unsigned int size)
+ {
+-    if (size > table->size || offset > table->size - size)
++    if (!table->data || size > table->size || offset > table->size - size)
+         return NULL;
+ 
+     return table->data + offset;
+ }
+ 
++/* Number of records of given size the table has room for, starting at the offset. Counts in damaged files could be
++   anything, and with 32-bit counts the total size does not fit in 32 bits. */
++static unsigned int table_clamp_count(const struct dwrite_fonttable *table, unsigned int offset, unsigned int count,
++        unsigned int size)
++{
++    return table->data && offset < table->size ? min(count, (table->size - offset) / size) : 0;
++}
++
+ static WORD table_read_be_word(const struct dwrite_fonttable *table, unsigned int offset)
+ {
+     const WORD *ptr = table_read_ensure(table, offset, sizeof(*ptr));
+@@ -1550,11 +1560,17 @@
+                 sizeof(*ttc_header), &ttc_context);
+         if (SUCCEEDED(hr))
+         {
++            const DWORD *face_offset;
++            void *offset_context;
++
+             if (stream_desc->face_index >= GET_BE_DWORD(ttc_header->num_fonts))
+                 hr = E_INVALIDARG;
+-            else
++            else if (SUCCEEDED(hr = IDWriteFontFileStream_ReadFileFragment(stream_desc->stream, (const void **)&face_offset,
++                    FIELD_OFFSET(struct ttc_header, offsets) + (UINT64)stream_desc->face_index * sizeof(*face_offset),
++                    sizeof(*face_offset), &offset_context)))
+             {
+-                table_offset = GET_BE_DWORD(ttc_header->offsets[stream_desc->face_index]);
++                table_offset = GET_BE_DWORD(*face_offset);
++                IDWriteFontFileStream_ReleaseFileFragment(stream_desc->stream, offset_context);
+                 hr = IDWriteFontFileStream_ReadFileFragment(stream_desc->stream, (const void **)&table_dir, table_offset,
+                         sizeof(*table_dir), &sfnt_context);
+             }
+@@ -1592,6 +1608,13 @@
+                     *table_size = length;
+                 hr = IDWriteFontFileStream_ReadFileFragment(stream_desc->stream, table_data, offset,
+                         length, table_context);
++                if (FAILED(hr))
++                {
++                    *table_data = NULL;
++                    *table_context = NULL;
++                    if (table_size)
++                        *table_size = 0;
++                }
+                 break;
+             }
+             table_record++;
+@@ -1707,7 +1730,7 @@
+ {
+     const UINT16 *glyphs = cmap->data;
+     if (ch < cmap->u.format6_10.first || ch > cmap->u.format6_10.last) return 0;
+-    return glyphs[ch - cmap->u.format6_10.first];
++    return GET_BE_WORD(glyphs[ch - cmap->u.format6_10.first]);
+ }
+ 
+ static unsigned int opentype_cmap_format6_10_get_ranges(const struct dwrite_cmap *cmap, unsigned int count,
+@@ -1831,7 +1854,7 @@
+         { 0, 0 },
+     };
+     const struct cmap_encoding_record *records, *found_record = NULL;
+-    unsigned int length, offset, format, count, f, i, num_records;
++    unsigned int offset, format, count, f, i, num_records;
+     struct file_stream_desc stream_desc;
+     struct dwrite_fonttable table;
+     const UINT16 *pair = NULL;
+@@ -1857,6 +1880,8 @@
+ 
+     num_records = table_read_be_word(&table, 2);
+     records = table_read_ensure(&table, 4, sizeof(*records) * num_records);
++    if (!records)
++        goto failed;
+ 
+     for (i = 0; i < ARRAY_SIZE(encodings); ++i)
+     {
+@@ -1885,14 +1910,16 @@
+             cmap->get_ranges = opentype_cmap_format0_get_ranges;
+             break;
+         case 4:
+-            length = table_read_be_word(&table, offset + 2);
+             cmap->u.format4.seg_count = count = table_read_be_word(&table, offset + 6) / 2;
+-            cmap->u.format4.ends = table_read_ensure(&table, offset + 14, count * 2);
++            /* Four arrays, and a reserved field. */
++            if (!(cmap->u.format4.ends = table_read_ensure(&table, offset + 14, count * 8 + 2)))
++                break;
+             cmap->u.format4.starts = cmap->u.format4.ends + count + 1;
+             cmap->u.format4.id_delta = cmap->u.format4.starts + count;
+             cmap->u.format4.id_range_offset = cmap->u.format4.id_delta + count;
+             cmap->u.format4.glyph_id_array = cmap->data = cmap->u.format4.id_range_offset + count;
+-            cmap->u.format4.glyph_id_array_len = (length - 16 - 8 * count) / 2;
++            /* The length field is not used, it does not fit in 16 bits for large tables, and is wrong in some fonts. */
++            cmap->u.format4.glyph_id_array_len = table_clamp_count(&table, offset + 16 + 8 * count, ~0u, sizeof(WORD));
+             cmap->get_glyph = opentype_cmap_format4_get_glyph;
+             cmap->get_ranges = opentype_cmap_format4_get_ranges;
+             break;
+@@ -1902,14 +1929,18 @@
+             f = format == 6 ? 1 : 2;
+             cmap->u.format6_10.first = table_read_be_word(&table, offset + f * 6);
+             count = table_read_be_word(&table, offset + f * 8);
+-            cmap->u.format6_10.last = cmap->u.format6_10.first + count;
++            if (!count)
++                break;
++            cmap->u.format6_10.last = cmap->u.format6_10.first + count - 1;
+             cmap->data = table_read_ensure(&table, offset + f * 10, count * 2);
+             cmap->get_glyph = opentype_cmap_format6_10_get_glyph;
+             cmap->get_ranges = opentype_cmap_format6_10_get_ranges;
+             break;
+         case 12:
+         case 13:
+-            cmap->u.format12_13.group_count = count = table_read_be_dword(&table, offset + 12);
++            count = table_read_be_dword(&table, offset + 12);
++            count = table_clamp_count(&table, offset + 16, count, 3 * 4);
++            cmap->u.format12_13.group_count = count;
+             cmap->data = table_read_ensure(&table, offset + 16, count * 3 * 4);
+             cmap->get_glyph = format == 12 ? opentype_cmap_format12_get_glyph : opentype_cmap_format13_get_glyph;
+             cmap->get_ranges = opentype_cmap_format12_13_get_ranges;
+@@ -2089,7 +2120,7 @@
  
  void opentype_get_font_properties(const struct file_stream_desc *stream_desc, struct dwrite_font_props *props)
  {
@@ -1029,7 +1249,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      BOOL is_symbol, is_monospaced;
  
      opentype_get_font_table(stream_desc, MS_OS2_TAG, &os2);
-@@ -2224,6 +2226,14 @@
+@@ -2224,6 +2255,14 @@
          IDWriteFontFileStream_ReleaseFileFragment(stream_desc->stream, colr.context);
      }
  
@@ -1044,7 +1264,72 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      TRACE("stretch %d, weight %d, style %d\n", props->stretch, props->weight, props->style);
  
      if (os2.data)
-@@ -3079,6 +3089,117 @@
+@@ -2554,6 +2593,7 @@
+         }
+ 
+         count = table_read_be_dword(&meta, FIELD_OFFSET(struct meta_header, data_maps_count));
++        count = table_clamp_count(&meta, FIELD_OFFSET(struct meta_header, maps), count, sizeof(struct meta_data_map));
+         if (!(maps = table_read_ensure(&meta, FIELD_OFFSET(struct meta_header, maps),
+                 count * sizeof(struct meta_data_map))))
+             goto end;
+@@ -2648,7 +2688,6 @@
+     BOOL try_wws_name;
+     HRESULT hr;
+ 
+-    opentype_get_font_table(stream_desc, MS_OS2_TAG, &os2);
+     opentype_get_font_table(stream_desc, MS_NAME_TAG, &name);
+ 
+     *names = NULL;
+@@ -2853,10 +2892,9 @@
+         return FALSE;
+ 
+     num_ratios = table_read_be_word(vdmx, FIELD_OFFSET(struct vdmx_header, num_ratios));
+-    num_recs = table_read_be_word(vdmx, FIELD_OFFSET(struct vdmx_header, num_recs));
+ 
+-    header = table_read_ensure(vdmx, 0, sizeof(*header) + num_ratios * sizeof(struct vdmx_ratio) +
+-            num_recs * sizeof(*group));
++    /* Ratios are followed by an array of group offsets, one for each ratio. */
++    header = table_read_ensure(vdmx, 0, sizeof(*header) + num_ratios * (sizeof(struct vdmx_ratio) + sizeof(WORD)));
+ 
+     if (!header)
+         return FALSE;
+@@ -2962,7 +3000,7 @@
+         return DWRITE_E_NOCOLOR;
+ 
+     num_palette_entries = GET_BE_WORD(header->num_palette_entries);
+-    if (first_entry_index + entry_count > num_palette_entries)
++    if (first_entry_index > num_palette_entries || entry_count > num_palette_entries - first_entry_index)
+         return E_INVALIDARG;
+ 
+     records = table_read_ensure(cpal, GET_BE_DWORD(header->offset_first_color_record),
+@@ -2971,6 +3009,8 @@
+         return DWRITE_E_NOCOLOR;
+ 
+     first_entry_index += GET_BE_WORD(header->color_record_indices[palette]);
++    if (first_entry_index + entry_count > GET_BE_WORD(header->num_color_records))
++        return DWRITE_E_NOCOLOR;
+ 
+     for (i = 0; i < entry_count; ++i)
+     {
+@@ -3028,7 +3068,7 @@
+     ret->num_layers = GET_BE_WORD(record->num_layers);
+ 
+     if ((layer = table_read_ensure(colr, GET_BE_DWORD(header->offset_layer_records),
+-            (ret->first_layer + ret->layer) * sizeof(*layer))))
++            (ret->first_layer + ret->layer + 1) * sizeof(*layer))))
+     {
+         layer += ret->first_layer + ret->layer;
+         ret->glyph = GET_BE_WORD(layer->glyph);
+@@ -3053,7 +3093,7 @@
+     glyph->layer++;
+ 
+     if ((layer = table_read_ensure(colr, GET_BE_DWORD(header->offset_layer_records),
+-            (glyph->first_layer + glyph->layer) * sizeof(*layer))))
++            (glyph->first_layer + glyph->layer + 1) * sizeof(*layer))))
+     {
+         layer += glyph->first_layer + glyph->layer;
+         glyph->glyph = GET_BE_WORD(layer->glyph);
+@@ -3079,6 +3119,121 @@
      return exists;
  }
  
@@ -1103,19 +1388,23 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +static unsigned int opentype_get_next_sbix_strike(const struct dwrite_fonttable *sbix, unsigned int *index,
 +        unsigned int *ppem)
 +{
-+    unsigned int offset, position = FIELD_OFFSET(struct sbix_header, strike_offset);
++    unsigned int count, offset, position = FIELD_OFFSET(struct sbix_header, strike_offset);
 +
-+    if (*index >= table_read_be_dword(sbix, FIELD_OFFSET(struct sbix_header, num_strikes))
-+            || *index >= sbix->size / sizeof(DWORD))
-+        return 0;
++    count = table_read_be_dword(sbix, FIELD_OFFSET(struct sbix_header, num_strikes));
++    if (table_clamp_count(sbix, position, count, sizeof(DWORD)) != count)
++        return FALSE;
 +
-+    offset = table_read_be_dword(sbix, position + *index * sizeof(DWORD));
-+    if (!table_read_ensure(sbix, offset, FIELD_OFFSET(struct sbix_strike, glyphdata_offsets)))
-+        return 0;
++    while (*index < count)
++    {
++        offset = table_read_be_dword(sbix, position + (*index)++ * sizeof(DWORD));
++        if (offset && table_read_ensure(sbix, offset, FIELD_OFFSET(struct sbix_strike, glyphdata_offsets)))
++        {
++            *ppem = table_read_be_word(sbix, offset + FIELD_OFFSET(struct sbix_strike, ppem));
++            return offset;
++        }
++    }
 +
-+    *ppem = table_read_be_word(sbix, offset + FIELD_OFFSET(struct sbix_strike, ppem));
-+    ++*index;
-+    return offset;
++    return 0;
 +}
 +
 +unsigned int opentype_get_sbix_glyph_formats(const struct dwrite_fonttable *sbix, unsigned int num_glyphs,
@@ -1162,7 +1451,17 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  static unsigned int opentype_get_sbix_formats(IDWriteFontFace5 *fontface)
  {
      unsigned int num_strikes, num_glyphs, i, j, ret = 0;
-@@ -3115,6 +3236,8 @@
+@@ -3102,6 +3257,9 @@
+         return 0;
+ 
+     num_strikes = table_read_be_dword(&table, FIELD_OFFSET(struct sbix_header, num_strikes));
++    /* Windows does not use any pictures from the table, if the count is wrong. */
++    if (table_clamp_count(&table, FIELD_OFFSET(struct sbix_header, strike_offset), num_strikes, sizeof(DWORD)) != num_strikes)
++        num_strikes = 0;
+     sbix_header = table_read_ensure(&table, 0, FIELD_OFFSET(struct sbix_header, strike_offset[num_strikes]));
+ 
+     if (sbix_header)
+@@ -3115,13 +3273,15 @@
              if (!strike)
                  continue;
  
@@ -1171,7 +1470,15 @@ License: LGPL-2.1-or-later, the same as the files it changes.
              for (j = 0; j < num_glyphs; j++)
              {
                  unsigned int offset = GET_BE_DWORD(strike->glyphdata_offsets[j]);
-@@ -3139,9 +3262,14 @@
+                 unsigned int next_offset = GET_BE_DWORD(strike->glyphdata_offsets[j + 1]);
+                 const struct sbix_glyph_data *glyph_data;
+ 
+-                if (offset == next_offset)
++                if (offset == next_offset || offset > table.size - strike_offset)
+                     continue;
+ 
+                 glyph_data = table_read_ensure(&table, strike_offset + offset, sizeof(*glyph_data));
+@@ -3139,9 +3299,14 @@
                      case MS_TIFF_TAG:
                          ret |= DWRITE_GLYPH_IMAGE_FORMATS_TIFF;
                          break;
@@ -1187,3 +1494,320 @@ License: LGPL-2.1-or-later, the same as the files it changes.
              }
          }
      }
+@@ -3165,6 +3330,7 @@
+         return 0;
+ 
+     num_sizes = table_read_be_dword(&cblc, FIELD_OFFSET(struct cblc_header, num_sizes));
++    num_sizes = table_clamp_count(&cblc, sizeof(*header), num_sizes, sizeof(*sizes));
+     sizes = table_read_ensure(&cblc, sizeof(*header), num_sizes * sizeof(*sizes));
+ 
+     if (sizes)
+@@ -3918,6 +4084,9 @@
+         const struct ot_gpos_singlepos_format1 *format1 = table_read_ensure(table, subtable_offset,
+                 FIELD_OFFSET(struct ot_gpos_singlepos_format1, value[value_len]));
+ 
++        if (!format1)
++            return FALSE;
++
+         coverage_index = opentype_layout_is_glyph_covered(table, subtable_offset + coverage, glyph);
+         if (coverage_index == GLYPH_NOT_COVERED)
+             return FALSE;
+@@ -3931,6 +4100,9 @@
+         const struct ot_gpos_singlepos_format2 *format2 = table_read_ensure(table, subtable_offset,
+                 FIELD_OFFSET(struct ot_gpos_singlepos_format2, values) + value_count * value_len * sizeof(WORD));
+ 
++        if (!format2)
++            return FALSE;
++
+         coverage_index = opentype_layout_is_glyph_covered(table, subtable_offset + coverage, glyph);
+         if (coverage_index == GLYPH_NOT_COVERED || coverage_index >= value_count)
+             return FALSE;
+@@ -4024,7 +4196,8 @@
+                 value_len2 * sizeof(WORD);
+ 
+         pairset_offset = subtable_offset + GET_BE_WORD(format1->pairsets[coverage_index]);
+-        pairset = table_read_ensure(table, pairset_offset, pairvalue_len * pairvalue_count);
++        pairset = table_read_ensure(table, pairset_offset, FIELD_OFFSET(struct ot_gpos_pairset, pairvalues) +
++                pairvalue_len * pairvalue_count);
+         if (!pairset)
+             return FALSE;
+ 
+@@ -4048,6 +4221,7 @@
+         WORD class1_count, class2_count;
+         unsigned int class1, class2;
+         const WCHAR *values;
++        UINT64 values_index;
+ 
+         value_format1 = table_read_be_word(table, subtable_offset +
+                 FIELD_OFFSET(struct ot_gpos_pairpos_format2, value_format1)) & 0xff;
+@@ -4060,8 +4234,8 @@
+         value_len1 = dwrite_popcount(value_format1);
+         value_len2 = dwrite_popcount(value_format2);
+ 
+-        format2 = table_read_ensure(table, subtable_offset, FIELD_OFFSET(struct ot_gpos_pairpos_format2,
+-                values[class1_count * class2_count * (value_len1 + value_len2)]));
++        /* All values together could take more than 32 bits, check the ones that are used. */
++        format2 = table_read_ensure(table, subtable_offset, FIELD_OFFSET(struct ot_gpos_pairpos_format2, values));
+         if (!format2)
+             return FALSE;
+ 
+@@ -4073,7 +4247,14 @@
+         if (!(class1 < class1_count && class2 < class2_count))
+             return FALSE;
+ 
+-        values = &format2->values[(class1 * class2_count + class2) * (value_len1 + value_len2)];
++        values_index = ((UINT64)class1 * class2_count + class2) * (value_len1 + value_len2);
++        if (values_index > table->size || !table_read_ensure(table, subtable_offset, FIELD_OFFSET(struct ot_gpos_pairpos_format2,
++                values[values_index + value_len1 + value_len2])))
++        {
++            return FALSE;
++        }
++
++        values = &format2->values[values_index];
+         opentype_layout_apply_gpos_value(context, subtable_offset, value_format1, values, first_glyph);
+         opentype_layout_apply_gpos_value(context, subtable_offset, value_format2, values + value_len1,
+                 second_glyph);
+@@ -4290,7 +4471,8 @@
+     unsigned int mark_class, mark_count, glyph_count;
+     const struct ot_gpos_mark_record *record;
+     float mark_x, mark_y, base_x, base_y;
+-    const UINT16 *anchors;
++    const UINT16 *anchor;
++    UINT64 anchor_index;
+ 
+     mark_count = table_read_be_word(table, subtable_offset + mark_array);
+     if (mark_index >= mark_count) return FALSE;
+@@ -4308,13 +4490,15 @@
+     if (glyph_index >= glyph_count) return FALSE;
+ 
+     /* Anchors data is stored as two dimensional array [glyph_count][class_count], starting with row count field. */
+-    anchors = table_read_ensure(table, subtable_offset + anchors_matrix + 2, glyph_count * class_count * sizeof(*anchors));
+-    if (!anchors) return FALSE;
++    anchor_index = (UINT64)glyph_index * class_count + mark_class;
++    if (anchor_index > table->size) return FALSE;
++    anchor = table_read_ensure(table, subtable_offset + anchors_matrix + 2 + anchor_index * sizeof(*anchor), sizeof(*anchor));
++    if (!anchor) return FALSE;
+ 
+     opentype_layout_gpos_get_anchor(context, subtable_offset + mark_array + GET_BE_WORD(record->mark_anchor),
+             context->cur, &mark_x, &mark_y);
+     opentype_layout_gpos_get_anchor(context, subtable_offset + anchors_matrix +
+-            GET_BE_WORD(anchors[glyph_index * class_count + mark_class]), glyph_pos, &base_x, &base_y);
++            GET_BE_WORD(*anchor), glyph_pos, &base_x, &base_y);
+ 
+     if (context->is_rtl)
+         context->offsets[context->cur].advanceOffset = mark_x - base_x;
+@@ -4689,6 +4873,8 @@
+     required_feature.index = langsys ? GET_BE_WORD(langsys->required_feature_index) : 0xffff;
+     if (required_feature.index < total_feature_count)
+         required_feature.tag = feature_list->features[required_feature.index].tag;
++    else
++        required_feature.index = 0xffff;
+     required_feature.mask = global_bit_mask;
+ 
+     context->global_mask = global_bit_mask;
+@@ -4877,6 +5063,12 @@
+    }
+ }
+ 
++/* Much more than fonts need, the longest sequence takes hundreds for each glyph. */
++static unsigned int opentype_layout_get_nested_lookups_limit(unsigned int glyph_count)
++{
++    return max(min(glyph_count, 0xffff) * 1024, 16384);
++}
++
+ static void opentype_layout_apply_gpos_context_lookup(struct scriptshaping_context *context, unsigned int lookup_index)
+ {
+     struct lookup lookup = { 0 };
+@@ -4937,6 +5129,7 @@
+     BOOL ret;
+ 
+     context->nesting_level_left = SHAPE_MAX_NESTING_LEVEL;
++    context->nested_lookups_left = opentype_layout_get_nested_lookups_limit(context->glyph_count);
+     context->u.buffer.apply_context_lookup = opentype_layout_apply_gpos_context_lookup;
+     opentype_layout_collect_lookups(context, script_index, language_index, features, &context->cache->gpos, &lookups);
+ 
+@@ -5041,8 +5234,12 @@
+     if (context->u.subst.capacity >= count)
+         return TRUE;
+ 
+-    new_capacity = context->u.subst.capacity * 2;
++    /* Cluster map values are 16-bit. This is also a limit for damaged fonts, that could grow the run endlessly. */
++    if (count > 0xffff)
++        return FALSE;
+ 
++    new_capacity = max(context->u.subst.capacity * 2, count);
++
+     if ((glyphs = realloc(context->u.subst.glyphs, new_capacity * sizeof(*glyphs))))
+         context->u.subst.glyphs = glyphs;
+     if ((glyph_props = realloc(context->u.subst.glyph_props, new_capacity * sizeof(*glyph_props))))
+@@ -5257,7 +5454,7 @@
+ {
+     unsigned int shift_len;
+ 
+-    shift_len = context->glyph_count - context->cur - 1;
++    shift_len = context->glyph_count - idx - 1;
+ 
+     if (shift_len)
+     {
+@@ -5436,20 +5633,30 @@
+ 
+     end = context->cur + match_length;
+ 
++    /* Each record has two values, a position in the matched sequence and an index of the lookup. */
+     for (i = 0; i < lookup_count; ++i)
+     {
+-        unsigned int idx = GET_BE_WORD(lookup_records[i]);
++        unsigned int idx = GET_BE_WORD(lookup_records[i * 2]);
+         unsigned int orig_len, lookup_index, next;
+ 
+         if (idx >= count)
+             continue;
+ 
+-        context->cur = match_positions[idx];
+-
+         orig_len = context->glyph_count;
+ 
+-        lookup_index = GET_BE_WORD(lookup_records[i+1]);
++        /* Previous lookups could have removed the glyph. */
++        if (match_positions[idx] >= orig_len)
++            continue;
+ 
++        /* Damaged fonts could have lookups that use each other many times. */
++        if (!context->nested_lookups_left)
++            break;
++        --context->nested_lookups_left;
++
++        context->cur = match_positions[idx];
++
++        lookup_index = GET_BE_WORD(lookup_records[i * 2 + 1]);
++
+         --context->nesting_level_left;
+         context->u.buffer.apply_context_lookup(context, lookup_index);
+         ++context->nesting_level_left;
+@@ -5517,7 +5724,8 @@
+     unsigned int i, count;
+ 
+     count = table_read_be_word(table, offset);
+-    ruleset = table_read_ensure(table, offset, count * sizeof(ruleset->offsets));
++    if (!(ruleset = table_read_ensure(table, offset, FIELD_OFFSET(struct ot_gsubgpos_ruleset, offsets[count]))))
++        return FALSE;
+ 
+     for (i = 0; i < count; ++i)
+     {
+@@ -5544,6 +5752,9 @@
+         rule_offset += 2;
+         lookup_records = table_read_ensure(table, rule_offset, lookup_count * 2 * sizeof(*lookup_records));
+ 
++        if (!backtrack || !input || !lookahead || !lookup_records)
++            continue;
++
+         /* First applicable rule is used. */
+         if (opentype_layout_apply_chain_context_match(backtrack_count, backtrack, input_count, input, lookahead_count,
+                 lookahead, lookup_count, lookup_records, mc))
+@@ -5575,7 +5786,8 @@
+     unsigned int i, count;
+ 
+     count = table_read_be_word(table, offset);
+-    ruleset = table_read_ensure(table, offset, count * sizeof(ruleset->offsets));
++    if (!(ruleset = table_read_ensure(table, offset, FIELD_OFFSET(struct ot_gsubgpos_ruleset, offsets[count]))))
++        return FALSE;
+ 
+     for (i = 0; i < count; ++i)
+     {
+@@ -5692,7 +5904,8 @@
+         if (coverage_index == GLYPH_NOT_COVERED)
+             return FALSE;
+ 
+-        lookup_records = table_read_ensure(table, offset, lookup_count * 2 * sizeof(*lookup_records));
++        if (!(lookup_records = table_read_ensure(table, offset, lookup_count * 2 * sizeof(*lookup_records))))
++            return FALSE;
+ 
+         mc.input_offset = subtable_offset;
+         mc.match_func = opentype_match_coverage_func;
+@@ -5803,9 +6016,10 @@
+         offset += 2;
+         lookup_records = table_read_ensure(table, offset, lookup_count * 2 * sizeof(*lookup_records));
+ 
+-        if (input)
+-            coverage_index = opentype_layout_is_glyph_covered(table, subtable_offset + GET_BE_WORD(input[0]), glyph);
++        if (!input_count || !backtrack || !input || !lookahead || !lookup_records)
++            return FALSE;
+ 
++        coverage_index = opentype_layout_is_glyph_covered(table, subtable_offset + GET_BE_WORD(input[0]), glyph);
+         if (coverage_index == GLYPH_NOT_COVERED)
+             return FALSE;
+ 
+@@ -5864,6 +6078,9 @@
+         lookahead = table_read_ensure(table, offset, sizeof(*lookahead) * lookahead_count);
+         offset += sizeof(*lookahead) * lookahead_count;
+ 
++        if (!backtrack || !lookahead)
++            return FALSE;
++
+         mc.match_func = opentype_match_coverage_func;
+         mc.backtrack_offset = subtable_offset;
+         mc.lookahead_offset = subtable_offset;
+@@ -6142,6 +6359,7 @@
+     BOOL ret;
+ 
+     context->nesting_level_left = SHAPE_MAX_NESTING_LEVEL;
++    context->nested_lookups_left = opentype_layout_get_nested_lookups_limit(context->length);
+     context->u.buffer.apply_context_lookup = opentype_layout_apply_gsub_context_lookup;
+     opentype_layout_collect_lookups(context, script_index, language_index, features, context->table, &lookups);
+ 
+@@ -6301,7 +6519,7 @@
+ 
+         format = table_read_be_word(gsub, subtable_offset);
+ 
+-        if (!format || format > ARRAY_SIZE(gsub_formats) || format > gsub_formats[lookup_type])
++        if (!format || lookup_type >= ARRAY_SIZE(gsub_formats) || format > gsub_formats[lookup_type])
+             break;
+ 
+         coverage = table_read_be_word(gsub, subtable_offset + 2);
+@@ -6366,7 +6584,7 @@
+ 
+         format = table_read_be_word(gpos, subtable_offset);
+ 
+-        if (!format || format > ARRAY_SIZE(gpos_formats) || format > gpos_formats[lookup_type])
++        if (!format || lookup_type >= ARRAY_SIZE(gpos_formats) || format > gpos_formats[lookup_type])
+             break;
+ 
+         coverage = table_read_be_word(gpos, subtable_offset + 2);
+@@ -6439,7 +6657,7 @@
+         {
+             if (lookup_is_glyph_match(context, j, lookup->flags))
+             {
+-                if ((is_covered = func_is_covered(context, glyphs[i], lookup)))
++                if ((is_covered = func_is_covered(context, glyphs[j], lookup)))
+                     ++applies;
+                 feature_applies[j] |= is_covered;
+             }
+@@ -6675,21 +6893,15 @@
+ 
+             if (subtable->version == 0 && GET_BE_WORD(subtable->coverage) & 1)
+             {
+-                if ((data = table_read_ensure(&fontface->kern, offset, GET_BE_WORD(subtable->length))))
++                /* The pair count comes after the subtable header, pairs start after 3 more values. */
++                pair_count = table_read_be_word(&fontface->kern, offset + sizeof(*subtable));
++                if ((data = table_read_ensure(&fontface->kern, offset + 7 * sizeof(*data),
++                        pair_count * 3 * sizeof(*data))))
+                 {
+-                    /* Skip subtable header */
+-                    data += 3;
+-                    pair_count = GET_BE_WORD(*data);
+-                    data += 4;
+-                    /* Move to pair data */
+-                    if ((data = table_read_ensure(&fontface->kern, offset + 7 * sizeof(*data),
+-                            pair_count * 3 * sizeof(*data))))
++                    if ((data = bsearch(&key, data, pair_count, 3 * sizeof(*data), kern_format0_compare)))
+                     {
+-                        if ((data = bsearch(&key, data, pair_count, 3 * sizeof(*data), kern_format0_compare)))
+-                        {
+-                            values[i] = (short)GET_BE_WORD(data[2]);
+-                            break;
+-                        }
++                        values[i] = (short)GET_BE_WORD(data[2]);
++                        break;
+                     }
+                 }
+             }

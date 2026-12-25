@@ -107,3 +107,8 @@ sbix_ink_1	hr=00000000 3,-28,37,4
 sbix_ink_2	hr=00000000 3,-28,21,0
 sbix_ink_3	hr=00000000 0,0,0,0
 sbix_ink_4	hr=00000000 -1,-32,41,8
+sbix_damaged_nothing	hr=00000000 glyph=0 names=00000000 Regular
+sbix_damaged_strikes_max	hr=00000000 glyph=0 names=00000000 Regular
+sbix_damaged_strikes_wrap	hr=00000000 glyph=0 names=00000000 Regular
+sbix_damaged_strike_far	hr=00000000 glyph=0 names=00000000 Regular
+sbix_damaged_no_style_name	hr=00000000 glyph=0 names=00000000 -

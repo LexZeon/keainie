@@ -108,6 +108,47 @@ static void run_of(const char *name, const UINT16 *glyphs, UINT32 count, UINT32 
     printf("\n");
 }
 
+static UINT32 be32(const BYTE *p) { return (UINT32)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
+
+/* 字体写坏一处：建不建得出来、还答不答得了话。最要紧的是进程得活着 */
+static void damaged(IDWriteInMemoryFontFileLoader *loader, const char *name, const char *tag, UINT32 at, UINT32 value)
+{
+    static BYTE copy[PIC_SIZE];
+    IDWriteFontFile *file = 0;
+    IDWriteFontFace *made = 0;
+    IDWriteFontFace4 *made4 = 0;
+    IDWriteLocalizedStrings *names = 0;
+    DWRITE_GLYPH_IMAGE_FORMATS f = 0x55;
+    WCHAR said[64] = L"-";
+    UINT16 glyph = 0;
+    UINT32 letter = 'A';
+    HRESULT hr, named = 1;
+    int i;
+
+    memcpy(copy, pic_bytes, PIC_SIZE);
+    for (i = 0; i < (copy[4] << 8 | copy[5]); i++) {
+        BYTE *one = copy + 12 + i * 16, *table = copy + be32(one + 8);
+        if (memcmp(one, tag, 4)) continue;
+        if (!strcmp(tag, "name")) { /* 样式名的号改掉，等于没有 */
+            int k;
+            for (k = 0; k < (table[2] << 8 | table[3]); k++)
+                if (table[6 + k * 12 + 7] == at) table[6 + k * 12 + 7] = (BYTE)value;
+        }
+        else table[at] = value >> 24, table[at + 1] = value >> 16, table[at + 2] = value >> 8, table[at + 3] = (BYTE)value;
+    }
+    hr = IDWriteInMemoryFontFileLoader_CreateInMemoryFontFileReference(loader, (IDWriteFactory *)factory, copy, PIC_SIZE, 0, &file);
+    if (SUCCEEDED(hr)) hr = IDWriteFactory5_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &file, 0, 0, &made);
+    if (SUCCEEDED(hr)) {
+        IDWriteFontFace_QueryInterface(made, &IID_IDWriteFontFace4, (void **)&made4);
+        IDWriteFontFace_GetGlyphIndices(made, &letter, 1, &glyph);
+        IDWriteFontFace4_GetGlyphImageFormats_(made4, 4, 0, 0xffffffff, &f);
+        named = IDWriteFontFace4_GetFaceNames(made4, &names);
+        if (names && IDWriteLocalizedStrings_GetCount(names)) IDWriteLocalizedStrings_GetString(names, 0, said, 64);
+    }
+    printf("sbix_damaged_%s\thr=%08lx glyph=%u names=%08lx %ls\n", name, hr, glyph, named, said);
+    printf("info_sbix_damaged_%s\tformats=%x\n", name, f);
+}
+
 int main(void)
 {
     IDWriteInMemoryFontFileLoader *loader = 0;
@@ -204,5 +245,10 @@ int main(void)
             printf("sbix_ink_%u\thr=%08lx %ld,%ld,%ld,%ld\n", i, hr, r.left, r.top, r.right, r.bottom);
         }
     }
+    damaged(loader, "nothing", "none", 0, 0);
+    damaged(loader, "strikes_max", "sbix", 4, 0xffffffff);
+    damaged(loader, "strikes_wrap", "sbix", 4, 0x40000000);
+    damaged(loader, "strike_far", "sbix", 8, 0xffffffff);
+    damaged(loader, "no_style_name", "name", 2, 99);
     return 0;
 }
