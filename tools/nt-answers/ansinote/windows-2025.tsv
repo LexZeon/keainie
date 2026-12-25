@@ -1,0 +1,238 @@
+Own/OwnA_A_a	 起先 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 sa da / sa da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ;
+Kind/Own/OwnA_A_a	 0 0 0
+Own/OwnA_A_w	 起先 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 sw da / sw da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ;
+Kind/Own/OwnA_A_w	 0 1 0
+Own/OwnA_A_c	 起先 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 cw da / cw da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ;
+Kind/Own/OwnA_A_c	 0 1 0
+Own/OwnA_A_t	 起先 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ;
+Kind/Own/OwnA_A_t	 0 1 0
+Own/OwnA_W_a	 起先 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 sa da / sa da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ;
+Kind/Own/OwnA_W_a	 0 0 0
+Own/OwnA_W_w	 起先 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 sw da / sw da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ;
+Kind/Own/OwnA_W_w	 0 1 0
+Own/OwnA_W_c	 起先 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 cw da / cw da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ;
+Kind/Own/OwnA_W_c	 0 1 0
+Own/OwnA_W_t	 起先 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ;
+Kind/Own/OwnA_W_t	 0 1 0
+Own/OwnW_A_a	 起先 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 sa dw / sa dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ;
+Kind/Own/OwnW_A_a	 1 0 1
+Own/OwnW_A_w	 起先 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 sw dw / sw dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ;
+Kind/Own/OwnW_A_w	 1 1 1
+Own/OwnW_A_c	 起先 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 cw dw / cw dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ;
+Kind/Own/OwnW_A_c	 1 1 1
+Own/OwnW_A_t	 起先 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ;
+Kind/Own/OwnW_A_t	 1 1 1
+Own/OwnW_W_a	 起先 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 sa dw / sa dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ;
+Kind/Own/OwnW_W_a	 1 0 1
+Own/OwnW_W_w	 起先 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 sw dw / sw dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ;
+Kind/Own/OwnW_W_w	 1 1 1
+Own/OwnW_W_c	 起先 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 cw dw / cw dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ;
+Kind/Own/OwnW_W_c	 1 1 1
+Own/OwnW_W_t	 起先 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ;
+Kind/Own/OwnW_W_t	 1 1 1
+Dlg/DdA_A_a	 起先 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 sa da / sa da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 sa da / sa da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ;
+Kind/Dlg/DdA_A_a	 0 0 0 0 0
+Dlg/DdA_A_w	 起先 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 sw da / sw da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 sw da / sw da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ;
+Kind/Dlg/DdA_A_w	 0 1 0 1 0
+Dlg/DdA_A_c	 起先 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 cw da / cw da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 cw da / cw da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ;
+Kind/Dlg/DdA_A_c	 0 1 0 1 0
+Dlg/DdA_A_t	 起先 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ;
+Kind/Dlg/DdA_A_t	 0 1 0 1 0
+Dlg/DdA_W_a	 起先 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 sa da / sa da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 sa da / sa da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ;
+Kind/Dlg/DdA_W_a	 0 0 0 0 0
+Dlg/DdA_W_w	 起先 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 sw da / sw da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 sw da / sw da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ;
+Kind/Dlg/DdA_W_w	 0 1 0 1 0
+Dlg/DdA_W_c	 起先 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 cw da / cw da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 cw da / cw da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ;
+Kind/Dlg/DdA_W_c	 0 1 0 1 0
+Dlg/DdA_W_t	 起先 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ;
+Kind/Dlg/DdA_W_t	 0 1 0 1 0
+Dlg/DdW_A_a	 起先 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 sa dw / sa dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 sa dw / sa dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ;
+Kind/Dlg/DdW_A_a	 1 0 1 0 1
+Dlg/DdW_A_w	 起先 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 sw dw / sw dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 sw dw / sw dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ;
+Kind/Dlg/DdW_A_w	 1 1 1 1 1
+Dlg/DdW_A_c	 起先 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 cw dw / cw dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 cw dw / cw dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ;
+Kind/Dlg/DdW_A_c	 1 1 1 1 1
+Dlg/DdW_A_t	 起先 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ;
+Kind/Dlg/DdW_A_t	 1 1 1 1 1
+Dlg/DdW_W_a	 起先 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 sa dw / sa dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 sa dw / sa dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ;
+Kind/Dlg/DdW_W_a	 1 0 1 0 1
+Dlg/DdW_W_w	 起先 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 sw dw / sw dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 sw dw / sw dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ;
+Kind/Dlg/DdW_W_w	 1 1 1 1 1
+Dlg/DdW_W_c	 起先 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 cw dw / cw dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 cw dw / cw dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ;
+Kind/Dlg/DdW_W_c	 1 1 1 1 1
+Dlg/DdW_W_t	 起先 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ;
+Kind/Dlg/DdW_W_t	 1 1 1 1 1
+Dlg/DlgA_A_a	 起先 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 sa da / sa da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 sa da / sa da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ;
+Kind/Dlg/DlgA_A_a	 0 0 0 0 0
+Dlg/DlgA_A_w	 起先 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 sw da / sw da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 sw da / sw da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ;
+Kind/Dlg/DlgA_A_w	 0 1 0 1 0
+Dlg/DlgA_A_c	 起先 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 cw da / cw da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 cw da / cw da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ;
+Kind/Dlg/DlgA_A_c	 0 1 0 1 0
+Dlg/DlgA_A_t	 起先 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 da / da 对 通知 1 1 列表 A 树 A 提示 A "tip" ;
+Kind/Dlg/DlgA_A_t	 0 1 0 1 0
+Dlg/DlgA_W_a	 起先 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 sa da / sa da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 sa da / sa da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ;
+Kind/Dlg/DlgA_W_a	 0 0 0 0 0
+Dlg/DlgA_W_w	 起先 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 sw da / sw da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 sw da / sw da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ;
+Kind/Dlg/DlgA_W_w	 0 1 0 1 0
+Dlg/DlgA_W_c	 起先 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 cw da / cw da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 cw da / cw da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ;
+Kind/Dlg/DlgA_W_c	 0 1 0 1 0
+Dlg/DlgA_W_t	 起先 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 da / da 对 通知 2 2 列表 W 树 W 提示 W "tip" ;
+Kind/Dlg/DlgA_W_t	 0 1 0 1 0
+Dlg/DlgW_A_a	 起先 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 sa dw / sa dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 sa dw / sa dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ;
+Kind/Dlg/DlgW_A_a	 1 0 1 0 1
+Dlg/DlgW_A_w	 起先 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 sw dw / sw dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 sw dw / sw dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ;
+Kind/Dlg/DlgW_A_w	 1 1 1 1 1
+Dlg/DlgW_A_c	 起先 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 cw dw / cw dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 cw dw / cw dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ;
+Kind/Dlg/DlgW_A_c	 1 1 1 1 1
+Dlg/DlgW_A_t	 起先 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 装着 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ; 拆了 dw / dw 对 通知 1 1 列表 A 树 A 提示 A "tip" ;
+Kind/Dlg/DlgW_A_t	 1 1 1 1 1
+Dlg/DlgW_W_a	 起先 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 sa dw / sa dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 sa dw / sa dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ;
+Kind/Dlg/DlgW_W_a	 1 0 1 0 1
+Dlg/DlgW_W_w	 起先 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 sw dw / sw dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 sw dw / sw dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ;
+Kind/Dlg/DlgW_W_w	 1 1 1 1 1
+Dlg/DlgW_W_c	 起先 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 cw dw / cw dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 cw dw / cw dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ;
+Kind/Dlg/DlgW_W_c	 1 1 1 1 1
+Dlg/DlgW_W_t	 起先 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 装着 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ; 拆了 dw / dw 对 通知 2 2 列表 W 树 W 提示 W "tip" ;
+Kind/Dlg/DlgW_W_t	 1 1 1 1 1
+Ctl/Button_A_a	 起先 / 对 通知 1 1 ; 装着 sa / sa 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/Button_A_a	 0 0 0
+Ctl/Button_A_w	 起先 / 对 通知 1 1 ; 装着 sw / sw 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/Button_A_w	 0 1 0
+Ctl/Button_A_c	 起先 / 对 通知 1 1 ; 装着 cw / cw 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/Button_A_c	 0 1 0
+Ctl/Button_W_a	 起先 / 对 通知 1 1 ; 装着 sa / sa 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/Button_W_a	 1 0 1
+Ctl/Button_W_w	 起先 / 对 通知 1 1 ; 装着 sw / sw 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/Button_W_w	 1 1 1
+Ctl/Button_W_c	 起先 / 对 通知 1 1 ; 装着 cw / cw 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/Button_W_c	 1 1 1
+Ctl/Static_A_a	 起先 / 对 通知 1 1 ; 装着 sa / sa 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/Static_A_a	 0 0 0
+Ctl/Static_A_w	 起先 / 对 通知 1 1 ; 装着 sw / sw 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/Static_A_w	 0 1 0
+Ctl/Static_A_c	 起先 / 对 通知 1 1 ; 装着 cw / cw 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/Static_A_c	 0 1 0
+Ctl/Static_W_a	 起先 / 对 通知 1 1 ; 装着 sa / sa 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/Static_W_a	 1 0 1
+Ctl/Static_W_w	 起先 / 对 通知 1 1 ; 装着 sw / sw 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/Static_W_w	 1 1 1
+Ctl/Static_W_c	 起先 / 对 通知 1 1 ; 装着 cw / cw 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/Static_W_c	 1 1 1
+Ctl/ListBox_A_a	 起先 / 对 通知 1 1 ; 装着 sa / sa 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/ListBox_A_a	 0 0 0
+Ctl/ListBox_A_w	 起先 / 对 通知 1 1 ; 装着 sw / sw 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/ListBox_A_w	 0 1 0
+Ctl/ListBox_A_c	 起先 / 对 通知 1 1 ; 装着 cw / cw 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/ListBox_A_c	 0 1 0
+Ctl/ListBox_W_a	 起先 / 对 通知 1 1 ; 装着 sa / sa 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/ListBox_W_a	 1 0 1
+Ctl/ListBox_W_w	 起先 / 对 通知 1 1 ; 装着 sw / sw 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/ListBox_W_w	 1 1 1
+Ctl/ListBox_W_c	 起先 / 对 通知 1 1 ; 装着 cw / cw 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/ListBox_W_c	 1 1 1
+Ctl/ComboBox_A_a	 起先 / 对 通知 1 1 ; 装着 sa / sa 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/ComboBox_A_a	 0 0 0
+Ctl/ComboBox_A_w	 起先 / 对 通知 1 1 ; 装着 sw / sw 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/ComboBox_A_w	 0 1 0
+Ctl/ComboBox_A_c	 起先 / 对 通知 1 1 ; 装着 cw / cw 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/ComboBox_A_c	 0 1 0
+Ctl/ComboBox_W_a	 起先 / 对 通知 1 1 ; 装着 sa / sa 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/ComboBox_W_a	 1 0 1
+Ctl/ComboBox_W_w	 起先 / 对 通知 1 1 ; 装着 sw / sw 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/ComboBox_W_w	 1 1 1
+Ctl/ComboBox_W_c	 起先 / 对 通知 1 1 ; 装着 cw / cw 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/ComboBox_W_c	 1 1 1
+Ctl/Edit_A_a	 起先 / 对 通知 1 1 ; 装着 sa / sa 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/Edit_A_a	 0 0 0
+Ctl/Edit_A_w	 起先 / 对 通知 1 1 ; 装着 sw / sw 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/Edit_A_w	 0 1 0
+Ctl/Edit_A_c	 起先 / 对 通知 1 1 ; 装着 cw / cw 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/Edit_A_c	 0 1 0
+Ctl/Edit_W_a	 起先 / 对 通知 1 1 ; 装着 sa / sa 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/Edit_W_a	 1 0 1
+Ctl/Edit_W_w	 起先 / 对 通知 1 1 ; 装着 sw / sw 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/Edit_W_w	 1 1 1
+Ctl/Edit_W_c	 起先 / 对 通知 1 1 ; 装着 cw / cw 对 通知 1 1 ; 拆了 / 对 通知 1 1 ;
+Kind/Ctl/Edit_W_c	 1 1 1
+Common/SysListView32_super	1 1 收到 sa /  A20 7 746162e96c6f6e 过界 0 W20 7 74.61.62.e9.6c.6f.6e. 过界 0 A4 3 746162 过界 0 W4 3 74.61.62. 过界 0 收到 sa  A20 3 6ee977 过界 0 W20 3 6e.e9.77. 过界 0 A3 2 6ee9 过界 0 W3 2 6e.e9. 过界 0 长 3 3 项 row
+Kind/Common/SysListView32_super	句柄 0
+Common/SysListView32_sub	1 1 收到 sa /  A20 7 746162e96c6f6e 过界 0 W20 7 74.61.62.e9.6c.6f.6e. 过界 0 A4 3 746162 过界 0 W4 3 74.61.62. 过界 0 收到 sa  A20 3 6ee977 过界 0 W20 3 6e.e9.77. 过界 0 A3 2 6ee9 过界 0 W3 2 6e.e9. 过界 0 长 3 3 项 row
+Kind/Common/SysListView32_sub	句柄 0
+Common/SysTreeView32_super	1 1 收到 sa /  A20 7 746162e96c6f6e 过界 0 W20 7 74.61.62.e9.6c.6f.6e. 过界 0 A4 3 746162 过界 0 W4 3 74.61.62. 过界 0 收到 sa  A20 3 6ee977 过界 0 W20 3 6e.e9.77. 过界 0 A3 2 6ee9 过界 0 W3 2 6e.e9. 过界 0 长 3 3 项 node
+Kind/Common/SysTreeView32_super	句柄 0
+Common/SysTreeView32_sub	1 1 收到 sa /  A20 7 746162e96c6f6e 过界 0 W20 7 74.61.62.e9.6c.6f.6e. 过界 0 A4 3 746162 过界 0 W4 3 74.61.62. 过界 0 收到 sa  A20 3 6ee977 过界 0 W20 3 6e.e9.77. 过界 0 A3 2 6ee9 过界 0 W3 2 6e.e9. 过界 0 长 3 3 项 node
+Kind/Common/SysTreeView32_sub	句柄 0
+Common/msctls_statusbar32_super	1 1 收到 sa /  A20 7 746162e96c6f6e 过界 0 W20 7 74.61.62.e9.6c.6f.6e. 过界 0 A4 3 746162 过界 0 W4 3 74.61.62. 过界 0 收到 sa  A20 3 6ee977 过界 0 W20 3 6e.e9.77. 过界 0 A3 2 6ee9 过界 0 W3 2 6e.e9. 过界 0 长 3 3
+Kind/Common/msctls_statusbar32_super	句柄 0
+Common/msctls_statusbar32_sub	1 1 收到 sa /  A20 7 746162e96c6f6e 过界 0 W20 7 74.61.62.e9.6c.6f.6e. 过界 0 A4 3 746162 过界 0 W4 3 74.61.62. 过界 0 收到 sa  A20 3 6ee977 过界 0 W20 3 6e.e9.77. 过界 0 A3 2 6ee9 过界 0 W3 2 6e.e9. 过界 0 长 3 3
+Kind/Common/msctls_statusbar32_sub	句柄 0
+Common/SysHeader32_super	1 1 收到 sa /  A20 7 746162e96c6f6e 过界 0 W20 7 74.61.62.e9.6c.6f.6e. 过界 0 A4 3 746162 过界 0 W4 3 74.61.62. 过界 0 收到 sa  A20 3 6ee977 过界 0 W20 3 6e.e9.77. 过界 0 A3 2 6ee9 过界 0 W3 2 6e.e9. 过界 0 长 3 3
+Kind/Common/SysHeader32_super	句柄 0
+Common/SysHeader32_sub	1 1 收到 sa /  A20 7 746162e96c6f6e 过界 0 W20 7 74.61.62.e9.6c.6f.6e. 过界 0 A4 3 746162 过界 0 W4 3 74.61.62. 过界 0 收到 sa  A20 3 6ee977 过界 0 W20 3 6e.e9.77. 过界 0 A3 2 6ee9 过界 0 W3 2 6e.e9. 过界 0 长 3 3
+Kind/Common/SysHeader32_sub	句柄 0
+Common/ToolbarWindow32_super	1 1 收到 sa /  A20 7 746162e96c6f6e 过界 0 W20 7 74.61.62.e9.6c.6f.6e. 过界 0 A4 3 746162 过界 0 W4 3 74.61.62. 过界 0 收到 sa  A20 3 6ee977 过界 0 W20 3 6e.e9.77. 过界 0 A3 2 6ee9 过界 0 W3 2 6e.e9. 过界 0 长 3 3
+Kind/Common/ToolbarWindow32_super	句柄 0
+Common/ToolbarWindow32_sub	1 1 收到 sa /  A20 7 746162e96c6f6e 过界 0 W20 7 74.61.62.e9.6c.6f.6e. 过界 0 A4 3 746162 过界 0 W4 3 74.61.62. 过界 0 收到 sa  A20 3 6ee977 过界 0 W20 3 6e.e9.77. 过界 0 A3 2 6ee9 过界 0 W3 2 6e.e9. 过界 0 长 3 3
+Kind/Common/ToolbarWindow32_sub	句柄 0
+Common/SysTabControl32_super	1 1 收到 sa /  A20 7 746162e96c6f6e 过界 0 W20 7 74.61.62.e9.6c.6f.6e. 过界 0 A4 3 746162 过界 0 W4 3 74.61.62. 过界 0 收到 sa  A20 3 6ee977 过界 0 W20 3 6e.e9.77. 过界 0 A3 2 6ee9 过界 0 W3 2 6e.e9. 过界 0 长 3 3
+Kind/Common/SysTabControl32_super	句柄 0
+Common/SysTabControl32_sub	1 1 收到 sa /  A20 7 746162e96c6f6e 过界 0 W20 7 74.61.62.e9.6c.6f.6e. 过界 0 A4 3 746162 过界 0 W4 3 74.61.62. 过界 0 收到 sa  A20 3 6ee977 过界 0 W20 3 6e.e9.77. 过界 0 A3 2 6ee9 过界 0 W3 2 6e.e9. 过界 0 长 3 3
+Kind/Common/SysTabControl32_sub	句柄 0
+Common/msctls_progress32_super	1 1 收到 sa /  A20 7 746162e96c6f6e 过界 0 W20 7 74.61.62.e9.6c.6f.6e. 过界 0 A4 3 746162 过界 0 W4 3 74.61.62. 过界 0 收到 sa  A20 3 6ee977 过界 0 W20 3 6e.e9.77. 过界 0 A3 2 6ee9 过界 0 W3 2 6e.e9. 过界 0 长 3 3
+Kind/Common/msctls_progress32_super	句柄 0
+Common/msctls_progress32_sub	1 1 收到 sa /  A20 7 746162e96c6f6e 过界 0 W20 7 74.61.62.e9.6c.6f.6e. 过界 0 A4 3 746162 过界 0 W4 3 74.61.62. 过界 0 收到 sa  A20 3 6ee977 过界 0 W20 3 6e.e9.77. 过界 0 A3 2 6ee9 过界 0 W3 2 6e.e9. 过界 0 长 3 3
+Kind/Common/msctls_progress32_sub	句柄 0
+Get/own_200_260	答 200 结尾 0 后面 2323 过程看到 520 长 200 又取字 201
+Get/own_40_64	答 40 结尾 0 后面 2323 过程看到 128 长 40 又取字 41
+Get/own_200_401	答 200 结尾 0 后面 2323 过程看到 802 长 200 又取字 201
+Get/own_40_41	答 40 结尾 0 后面 2323 过程看到 82 长 40 又取字 41
+Get/own_40_40	答 40 结尾 8995 后面 2323 过程看到 80 长 40 又取字 41
+Get/own_40_10	答 19 结尾 8995 后面 2323 过程看到 20 长 40 又取字 41
+Get/own_0_20	答 0 结尾 0 后面 2323 过程看到 40 长 0 又取字
+Get/own_3_1	答 1 结尾 8995 后面 2323 过程看到 2 长 3 又取字 4
+Get/edit_200_260	答 200 结尾 0 后面 2323 过程看到 520 长 200 又取字 201
+Get/edit_40_64	答 40 结尾 0 后面 2323 过程看到 128 长 40 又取字 41
+Get/edit_200_401	答 200 结尾 0 后面 2323 过程看到 802 长 200 又取字 201
+Get/edit_40_41	答 40 结尾 0 后面 2323 过程看到 82 长 40 又取字 41
+Get/edit_40_40	答 40 结尾 8995 后面 2323 过程看到 80 长 40 又取字 41
+Get/edit_40_10	答 19 结尾 8995 后面 2323 过程看到 20 长 40 又取字 41
+Get/edit_0_20	答 0 结尾 0 后面 2323 过程看到 40 长 0 又取字
+Get/edit_3_1	答 1 结尾 8995 后面 2323 过程看到 2 长 3 又取字 4
+Lie/1	长 0 又取字 6 取 0 0 2323 2323
+Lie/2	长 6 又取字 6
+Lie/3	长 0 又取字 取 3 61 62 63
+Lie/4	长 -1 又取字 取 0 0 2323 2323
+Lie/5	长 5 又取字 6 取 5 61 62 0
+Item/list_AA_0	长 5 看到 长 ; 取 5 61 62 63 64 65 0 23 23 23 23 看到 字
+Item/list_AA_1	长 8 看到 长 ; 取 5 61 62 63 64 65 0 23 23 23 23 看到 字
+Item/list_AA_2	长 4 看到 长 ; 取 5 61 62 63 64 65 0 23 23 23 23 看到 字
+Item/list_AA_3	长 5 看到 长 ; 取 8 61 62 63 64 65 0 23 23 23 23 看到 字
+Item/list_AW_0	长 5 看到 长 字 ; 取 5 61 62 63 64 65 0 2323 2323 2323 2323 看到 长 字 字
+Item/list_AW_1	长 5 看到 长 字 ; 取 5 61 62 63 64 65 0 2323 2323 2323 2323 看到 长 字 字
+Item/list_AW_2	长 5 看到 长 字 ; 取 5 61 62 63 64 65 0 2323 2323 2323 2323 看到 长 字 字
+Item/list_AW_3	长 6 看到 长 字 ; 取 7 61 62 63 64 65 0 0 2323 2323 2323 看到 长 字 字
+Item/list_WA_0	长 5 看到 长 字 ; 取 5 61 62 63 64 65 0 23 23 23 23 看到 长 字 字
+Item/list_WA_1	长 5 看到 长 字 ; 取 5 61 62 63 64 65 0 23 23 23 23 看到 长 字 字
+Item/list_WA_2	长 5 看到 长 字 ; 取 5 61 62 63 64 65 0 23 23 23 23 看到 长 字 字
+Item/list_WA_3	长 6 看到 长 字 ; 取 8 61 62 63 64 65 0 0 0 23 23 看到 长 字 字
+Item/list_WW_0	长 5 看到 长 ; 取 5 61 62 63 64 65 0 2323 2323 2323 2323 看到 字
+Item/list_WW_1	长 8 看到 长 ; 取 5 61 62 63 64 65 0 2323 2323 2323 2323 看到 字
+Item/list_WW_2	长 4 看到 长 ; 取 5 61 62 63 64 65 0 2323 2323 2323 2323 看到 字
+Item/list_WW_3	长 5 看到 长 ; 取 8 61 62 63 64 65 0 2323 2323 2323 2323 看到 字
+Item/combo_AA_0	长 5 看到 长 ; 取 5 61 62 63 64 65 0 23 23 23 23 看到 字
+Item/combo_AA_1	长 8 看到 长 ; 取 5 61 62 63 64 65 0 23 23 23 23 看到 字
+Item/combo_AA_2	长 4 看到 长 ; 取 5 61 62 63 64 65 0 23 23 23 23 看到 字
+Item/combo_AA_3	长 5 看到 长 ; 取 8 61 62 63 64 65 0 23 23 23 23 看到 字
+Item/combo_AW_0	长 5 看到 长 字 ; 取 5 61 62 63 64 65 0 2323 2323 2323 2323 看到 长 字 字
+Item/combo_AW_1	长 5 看到 长 字 ; 取 5 61 62 63 64 65 0 2323 2323 2323 2323 看到 长 字 字
+Item/combo_AW_2	长 5 看到 长 字 ; 取 5 61 62 63 64 65 0 2323 2323 2323 2323 看到 长 字 字
+Item/combo_AW_3	长 6 看到 长 字 ; 取 7 61 62 63 64 65 0 0 2323 2323 2323 看到 长 字 字
+Item/combo_WA_0	长 5 看到 长 字 ; 取 5 61 62 63 64 65 0 23 23 23 23 看到 长 字 字
+Item/combo_WA_1	长 5 看到 长 字 ; 取 5 61 62 63 64 65 0 23 23 23 23 看到 长 字 字
+Item/combo_WA_2	长 5 看到 长 字 ; 取 5 61 62 63 64 65 0 23 23 23 23 看到 长 字 字
+Item/combo_WA_3	长 6 看到 长 字 ; 取 8 61 62 63 64 65 0 0 0 23 23 看到 长 字 字
+Item/combo_WW_0	长 5 看到 长 ; 取 5 61 62 63 64 65 0 2323 2323 2323 2323 看到 字
+Item/combo_WW_1	长 8 看到 长 ; 取 5 61 62 63 64 65 0 2323 2323 2323 2323 看到 字
+Item/combo_WW_2	长 4 看到 长 ; 取 5 61 62 63 64 65 0 2323 2323 2323 2323 看到 字
+Item/combo_WW_3	长 5 看到 长 ; 取 8 61 62 63 64 65 0 2323 2323 2323 2323 看到 字
+END/	ok

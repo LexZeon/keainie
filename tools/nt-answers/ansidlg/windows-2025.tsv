@@ -1,0 +1,21 @@
+Dialog/A	答 7 nf(3,4) nf(3,5) change 编辑 typed typed 列表 fig 下拉 kiwi tvA tvA 树 node fmt 0 lvA 表 row fmt 0 静态 label 按钮 push 标题栏 title change 打字后 ztyped
+Kind/Dialog/A	对话框 0 1:0 2:0 3:0 4:1 5:1 6:0 7:0 里头的编辑框 0 标题 a
+Dialog/W	答 7 nf(3,4) nf(3,5) change 编辑 typed typed 列表 fig 下拉 kiwi tvW tvW 树 node fmt 1 lvW 表 row fmt 1 静态 label 按钮 push 标题栏 title change 打字后 ztyped
+Kind/Dialog/W	对话框 1 1:1 2:1 3:1 4:1 5:1 6:1 7:1 里头的编辑框 1 标题 w
+Back/AAA	 起先 A:a title W:a title ; 装着 A:a>a title W:a>a title ; 拆了 A:a title W:a title ;
+Kind/Back/AAA	 0 0 0
+Back/WAA	 起先 A:w title W:w title ; 装着 A:a>a title W:a>a title ; 拆了 A:a title W:a title ;
+Kind/Back/WAA	 1 0 0
+Back/AWA	 起先 A:a title W:a title ; 装着 A:w>w title W:w>w title ; 拆了 A:a title W:a title ;
+Kind/Back/AWA	 0 1 0
+Back/WWA	 起先 A:w title W:w title ; 装着 A:w>w title W:w>w title ; 拆了 A:a title W:a title ;
+Kind/Back/WWA	 1 1 0
+Back/AAW	 起先 A:a title W:a title ; 装着 A:a>a title W:a>a title ; 拆了 A:w title W:w title ;
+Kind/Back/AAW	 0 0 1
+Back/WAW	 起先 A:w title W:w title ; 装着 A:a>a title W:a>a title ; 拆了 A:w title W:w title ;
+Kind/Back/WAW	 1 0 1
+Back/AWW	 起先 A:a title W:a title ; 装着 A:w>w title W:w>w title ; 拆了 A:w title W:w title ;
+Kind/Back/AWW	 0 1 1
+Back/WWW	 起先 A:w title W:w title ; 装着 A:w>w title W:w>w title ; 拆了 A:w title W:w title ;
+Kind/Back/WWW	 1 1 1
+END/	ok

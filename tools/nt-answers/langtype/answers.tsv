@@ -1,0 +1,1508 @@
+fr-FR/system	代码页 1252
+fr-FR/own_A_sendW	e9 e7 9c 80 
+fr-FR/own_A_sendA	e9 e7 9c 80 
+fr-FR/own_A_postW_loopA	e9 e7 9c 80 
+fr-FR/own_A_postW_loopW	e9 e7 9c 80 
+fr-FR/own_A_postA_loopA	e9 e7 9c 80 
+fr-FR/own_A_ime	e9 e7 9c 80 
+fr-FR/own_A_sendA_both	e9 e7 9c 80 
+fr-FR/own_W_sendW	e9 e7 153 20ac 
+fr-FR/own_W_sendA	e9 e7 153 20ac 
+fr-FR/own_W_postW_loopA	e9 e7 153 20ac 
+fr-FR/own_W_postW_loopW	e9 e7 153 20ac 
+fr-FR/own_W_postA_loopA	e9 e7 153 20ac 
+fr-FR/own_W_ime	e9 e7 153 20ac 
+fr-FR/own_W_sendA_both	e9 e7 153 20ac 
+fr-FR/type_A_sendW	对 撤销对 再撤销对
+fr-FR/type_A_sendA	对 撤销对 再撤销对
+fr-FR/type_A_postW_loopA	对 撤销对 再撤销对
+fr-FR/type_A_postW_loopW	对 撤销对 再撤销对
+fr-FR/type_A_postA_loopA	对 撤销对 再撤销对
+fr-FR/type_A_ime	对 撤销对 再撤销对
+fr-FR/type_A_sendA_both	对 撤销对 再撤销对
+fr-FR/type_W_sendW	对 撤销对 再撤销对
+fr-FR/type_W_sendA	对 撤销对 再撤销对
+fr-FR/type_W_postW_loopA	对 撤销对 再撤销对
+fr-FR/type_W_postW_loopW	对 撤销对 再撤销对
+fr-FR/type_W_postA_loopA	对 撤销对 再撤销对
+fr-FR/type_W_ime	对 撤销对 再撤销对
+fr-FR/type_W_sendA_both	对 撤销对 再撤销对
+fr-FR/wrap_AA_sendW	对
+fr-FR/wrap_AA_sendA	对
+fr-FR/wrap_AA_postW_loopA	对
+fr-FR/wrap_AA_postW_loopW	对
+fr-FR/wrap_AA_postA_loopA	对
+fr-FR/wrap_AA_ime	对
+fr-FR/wrap_AA_sendA_both	对
+fr-FR/wrap_AW_sendW	对
+fr-FR/wrap_AW_sendA	对
+fr-FR/wrap_AW_postW_loopA	对
+fr-FR/wrap_AW_postW_loopW	对
+fr-FR/wrap_AW_postA_loopA	对
+fr-FR/wrap_AW_ime	对
+fr-FR/wrap_AW_sendA_both	对
+fr-FR/wrap_WA_sendW	对
+fr-FR/wrap_WA_sendA	对
+fr-FR/wrap_WA_postW_loopA	对
+fr-FR/wrap_WA_postW_loopW	对
+fr-FR/wrap_WA_postA_loopA	对
+fr-FR/wrap_WA_ime	对
+fr-FR/wrap_WA_sendA_both	对
+fr-FR/wrap_WW_sendW	对
+fr-FR/wrap_WW_sendA	对
+fr-FR/wrap_WW_postW_loopA	对
+fr-FR/wrap_WW_postW_loopW	对
+fr-FR/wrap_WW_postA_loopA	对
+fr-FR/wrap_WW_ime	对
+fr-FR/wrap_WW_sendA_both	对
+fr-FR/text_Edit_AA	对 长 1 换对 撤销对
+fr-FR/text_Edit_AW	对 长 1 换对 撤销对
+fr-FR/text_Edit_WA	对 长 1 换对 撤销对
+fr-FR/text_Edit_WW	对 长 1 换对 撤销对
+fr-FR/text_Static_AA	对 长 1
+fr-FR/text_Static_AW	对 长 1
+fr-FR/text_Static_WA	对 长 1
+fr-FR/text_Static_WW	对 长 1
+fr-FR/text_Button_AA	对 长 1
+fr-FR/text_Button_AW	对 长 1
+fr-FR/text_Button_WA	对 长 1
+fr-FR/text_Button_WW	对 长 1
+fr-FR/text_ListBox_AA	对 长 1
+fr-FR/text_ListBox_AW	对 长 1
+fr-FR/text_ListBox_WA	对 长 1
+fr-FR/text_ListBox_WW	对 长 1
+fr-FR/text_ComboBox_AA	对 长 1
+fr-FR/text_ComboBox_AW	对 长 1
+fr-FR/text_ComboBox_WA	对 长 1
+fr-FR/text_ComboBox_WW	对 长 1
+fr-FR/item_ListBox_AA	A 对 W 对 找 0 0
+fr-FR/item_ListBox_AW	A 对 W 对 找 0 0
+fr-FR/item_ListBox_WA	A 对 W 对 找 0 0
+fr-FR/item_ListBox_WW	A 对 W 对 找 0 0
+fr-FR/item_ComboBox_AA	A 对 W 对 找 0 0 选对
+fr-FR/item_ComboBox_AW	A 对 W 对 找 0 0 选对
+fr-FR/item_ComboBox_WA	A 对 W 对 找 0 0 选对
+fr-FR/item_ComboBox_WW	A 对 W 对 找 0 0 选对
+fr-FR/dialog_A_post	对
+fr-FR/dialog_A_send	对
+fr-FR/dialog_A_input	对
+fr-FR/dialog_W_post	对
+fr-FR/dialog_W_send	对
+fr-FR/dialog_W_input	对
+fr-FR/dialog_AA_post	对
+fr-FR/dialog_AA_send	对
+fr-FR/dialog_AA_input	对
+fr-FR/dialog_WA_post	对
+fr-FR/dialog_WA_send	对
+fr-FR/dialog_WA_input	对
+fr-FR/dialog_AW_post	对
+fr-FR/dialog_AW_send	对
+fr-FR/dialog_AW_input	对
+fr-FR/dialog_WW_post	对
+fr-FR/dialog_WW_send	对
+fr-FR/dialog_WW_input	对
+fr-FR/mask_A_A	对
+fr-FR/mask_A_W	对
+fr-FR/mask_AA_A	对
+fr-FR/mask_AA_W	对
+fr-FR/mask_AW_A	对
+fr-FR/mask_AW_W	对
+fr-FR/mask_W_A	对
+fr-FR/mask_W_W	对
+fr-FR/mask_WA_A	对
+fr-FR/mask_WA_W	对
+fr-FR/mask_WW_A	对
+fr-FR/mask_WW_W	对
+fr-FR/end	ok
+ru-RU/system	代码页 1251
+ru-RU/own_A_sendW	c6 ff b8 b9 
+ru-RU/own_A_sendA	c6 ff b8 b9 
+ru-RU/own_A_postW_loopA	c6 ff b8 b9 
+ru-RU/own_A_postW_loopW	c6 ff b8 b9 
+ru-RU/own_A_postA_loopA	c6 ff b8 b9 
+ru-RU/own_A_ime	c6 ff b8 b9 
+ru-RU/own_A_sendA_both	c6 ff b8 b9 
+ru-RU/own_W_sendW	416 44f 451 2116 
+ru-RU/own_W_sendA	416 44f 451 2116 
+ru-RU/own_W_postW_loopA	416 44f 451 2116 
+ru-RU/own_W_postW_loopW	416 44f 451 2116 
+ru-RU/own_W_postA_loopA	416 44f 451 2116 
+ru-RU/own_W_ime	416 44f 451 2116 
+ru-RU/own_W_sendA_both	416 44f 451 2116 
+ru-RU/type_A_sendW	对 撤销对 再撤销对
+ru-RU/type_A_sendA	对 撤销对 再撤销对
+ru-RU/type_A_postW_loopA	对 撤销对 再撤销对
+ru-RU/type_A_postW_loopW	对 撤销对 再撤销对
+ru-RU/type_A_postA_loopA	对 撤销对 再撤销对
+ru-RU/type_A_ime	对 撤销对 再撤销对
+ru-RU/type_A_sendA_both	对 撤销对 再撤销对
+ru-RU/type_W_sendW	对 撤销对 再撤销对
+ru-RU/type_W_sendA	对 撤销对 再撤销对
+ru-RU/type_W_postW_loopA	对 撤销对 再撤销对
+ru-RU/type_W_postW_loopW	对 撤销对 再撤销对
+ru-RU/type_W_postA_loopA	对 撤销对 再撤销对
+ru-RU/type_W_ime	对 撤销对 再撤销对
+ru-RU/type_W_sendA_both	对 撤销对 再撤销对
+ru-RU/wrap_AA_sendW	对
+ru-RU/wrap_AA_sendA	对
+ru-RU/wrap_AA_postW_loopA	对
+ru-RU/wrap_AA_postW_loopW	对
+ru-RU/wrap_AA_postA_loopA	对
+ru-RU/wrap_AA_ime	对
+ru-RU/wrap_AA_sendA_both	对
+ru-RU/wrap_AW_sendW	对
+ru-RU/wrap_AW_sendA	对
+ru-RU/wrap_AW_postW_loopA	对
+ru-RU/wrap_AW_postW_loopW	对
+ru-RU/wrap_AW_postA_loopA	对
+ru-RU/wrap_AW_ime	对
+ru-RU/wrap_AW_sendA_both	对
+ru-RU/wrap_WA_sendW	对
+ru-RU/wrap_WA_sendA	对
+ru-RU/wrap_WA_postW_loopA	对
+ru-RU/wrap_WA_postW_loopW	对
+ru-RU/wrap_WA_postA_loopA	对
+ru-RU/wrap_WA_ime	对
+ru-RU/wrap_WA_sendA_both	对
+ru-RU/wrap_WW_sendW	对
+ru-RU/wrap_WW_sendA	对
+ru-RU/wrap_WW_postW_loopA	对
+ru-RU/wrap_WW_postW_loopW	对
+ru-RU/wrap_WW_postA_loopA	对
+ru-RU/wrap_WW_ime	对
+ru-RU/wrap_WW_sendA_both	对
+ru-RU/text_Edit_AA	对 长 1 换对 撤销对
+ru-RU/text_Edit_AW	对 长 1 换对 撤销对
+ru-RU/text_Edit_WA	对 长 1 换对 撤销对
+ru-RU/text_Edit_WW	对 长 1 换对 撤销对
+ru-RU/text_Static_AA	对 长 1
+ru-RU/text_Static_AW	对 长 1
+ru-RU/text_Static_WA	对 长 1
+ru-RU/text_Static_WW	对 长 1
+ru-RU/text_Button_AA	对 长 1
+ru-RU/text_Button_AW	对 长 1
+ru-RU/text_Button_WA	对 长 1
+ru-RU/text_Button_WW	对 长 1
+ru-RU/text_ListBox_AA	对 长 1
+ru-RU/text_ListBox_AW	对 长 1
+ru-RU/text_ListBox_WA	对 长 1
+ru-RU/text_ListBox_WW	对 长 1
+ru-RU/text_ComboBox_AA	对 长 1
+ru-RU/text_ComboBox_AW	对 长 1
+ru-RU/text_ComboBox_WA	对 长 1
+ru-RU/text_ComboBox_WW	对 长 1
+ru-RU/item_ListBox_AA	A 对 W 对 找 0 0
+ru-RU/item_ListBox_AW	A 对 W 对 找 0 0
+ru-RU/item_ListBox_WA	A 对 W 对 找 0 0
+ru-RU/item_ListBox_WW	A 对 W 对 找 0 0
+ru-RU/item_ComboBox_AA	A 对 W 对 找 0 0 选对
+ru-RU/item_ComboBox_AW	A 对 W 对 找 0 0 选对
+ru-RU/item_ComboBox_WA	A 对 W 对 找 0 0 选对
+ru-RU/item_ComboBox_WW	A 对 W 对 找 0 0 选对
+ru-RU/dialog_A_post	对
+ru-RU/dialog_A_send	对
+ru-RU/dialog_A_input	对
+ru-RU/dialog_W_post	对
+ru-RU/dialog_W_send	对
+ru-RU/dialog_W_input	对
+ru-RU/dialog_AA_post	对
+ru-RU/dialog_AA_send	对
+ru-RU/dialog_AA_input	对
+ru-RU/dialog_WA_post	对
+ru-RU/dialog_WA_send	对
+ru-RU/dialog_WA_input	对
+ru-RU/dialog_AW_post	对
+ru-RU/dialog_AW_send	对
+ru-RU/dialog_AW_input	对
+ru-RU/dialog_WW_post	对
+ru-RU/dialog_WW_send	对
+ru-RU/dialog_WW_input	对
+ru-RU/mask_A_A	对
+ru-RU/mask_A_W	对
+ru-RU/mask_AA_A	对
+ru-RU/mask_AA_W	对
+ru-RU/mask_AW_A	对
+ru-RU/mask_AW_W	对
+ru-RU/mask_W_A	对
+ru-RU/mask_W_W	对
+ru-RU/mask_WA_A	对
+ru-RU/mask_WA_W	对
+ru-RU/mask_WW_A	对
+ru-RU/mask_WW_W	对
+ru-RU/end	ok
+el-GR/system	代码页 1253
+el-GR/own_A_sendW	e1 d9 fe c0 
+el-GR/own_A_sendA	e1 d9 fe c0 
+el-GR/own_A_postW_loopA	e1 d9 fe c0 
+el-GR/own_A_postW_loopW	e1 d9 fe c0 
+el-GR/own_A_postA_loopA	e1 d9 fe c0 
+el-GR/own_A_ime	e1 d9 fe c0 
+el-GR/own_A_sendA_both	e1 d9 fe c0 
+el-GR/own_W_sendW	3b1 3a9 3ce 390 
+el-GR/own_W_sendA	3b1 3a9 3ce 390 
+el-GR/own_W_postW_loopA	3b1 3a9 3ce 390 
+el-GR/own_W_postW_loopW	3b1 3a9 3ce 390 
+el-GR/own_W_postA_loopA	3b1 3a9 3ce 390 
+el-GR/own_W_ime	3b1 3a9 3ce 390 
+el-GR/own_W_sendA_both	3b1 3a9 3ce 390 
+el-GR/type_A_sendW	对 撤销对 再撤销对
+el-GR/type_A_sendA	对 撤销对 再撤销对
+el-GR/type_A_postW_loopA	对 撤销对 再撤销对
+el-GR/type_A_postW_loopW	对 撤销对 再撤销对
+el-GR/type_A_postA_loopA	对 撤销对 再撤销对
+el-GR/type_A_ime	对 撤销对 再撤销对
+el-GR/type_A_sendA_both	对 撤销对 再撤销对
+el-GR/type_W_sendW	对 撤销对 再撤销对
+el-GR/type_W_sendA	对 撤销对 再撤销对
+el-GR/type_W_postW_loopA	对 撤销对 再撤销对
+el-GR/type_W_postW_loopW	对 撤销对 再撤销对
+el-GR/type_W_postA_loopA	对 撤销对 再撤销对
+el-GR/type_W_ime	对 撤销对 再撤销对
+el-GR/type_W_sendA_both	对 撤销对 再撤销对
+el-GR/wrap_AA_sendW	对
+el-GR/wrap_AA_sendA	对
+el-GR/wrap_AA_postW_loopA	对
+el-GR/wrap_AA_postW_loopW	对
+el-GR/wrap_AA_postA_loopA	对
+el-GR/wrap_AA_ime	对
+el-GR/wrap_AA_sendA_both	对
+el-GR/wrap_AW_sendW	对
+el-GR/wrap_AW_sendA	对
+el-GR/wrap_AW_postW_loopA	对
+el-GR/wrap_AW_postW_loopW	对
+el-GR/wrap_AW_postA_loopA	对
+el-GR/wrap_AW_ime	对
+el-GR/wrap_AW_sendA_both	对
+el-GR/wrap_WA_sendW	对
+el-GR/wrap_WA_sendA	对
+el-GR/wrap_WA_postW_loopA	对
+el-GR/wrap_WA_postW_loopW	对
+el-GR/wrap_WA_postA_loopA	对
+el-GR/wrap_WA_ime	对
+el-GR/wrap_WA_sendA_both	对
+el-GR/wrap_WW_sendW	对
+el-GR/wrap_WW_sendA	对
+el-GR/wrap_WW_postW_loopA	对
+el-GR/wrap_WW_postW_loopW	对
+el-GR/wrap_WW_postA_loopA	对
+el-GR/wrap_WW_ime	对
+el-GR/wrap_WW_sendA_both	对
+el-GR/text_Edit_AA	对 长 1 换对 撤销对
+el-GR/text_Edit_AW	对 长 1 换对 撤销对
+el-GR/text_Edit_WA	对 长 1 换对 撤销对
+el-GR/text_Edit_WW	对 长 1 换对 撤销对
+el-GR/text_Static_AA	对 长 1
+el-GR/text_Static_AW	对 长 1
+el-GR/text_Static_WA	对 长 1
+el-GR/text_Static_WW	对 长 1
+el-GR/text_Button_AA	对 长 1
+el-GR/text_Button_AW	对 长 1
+el-GR/text_Button_WA	对 长 1
+el-GR/text_Button_WW	对 长 1
+el-GR/text_ListBox_AA	对 长 1
+el-GR/text_ListBox_AW	对 长 1
+el-GR/text_ListBox_WA	对 长 1
+el-GR/text_ListBox_WW	对 长 1
+el-GR/text_ComboBox_AA	对 长 1
+el-GR/text_ComboBox_AW	对 长 1
+el-GR/text_ComboBox_WA	对 长 1
+el-GR/text_ComboBox_WW	对 长 1
+el-GR/item_ListBox_AA	A 对 W 对 找 0 0
+el-GR/item_ListBox_AW	A 对 W 对 找 0 0
+el-GR/item_ListBox_WA	A 对 W 对 找 0 0
+el-GR/item_ListBox_WW	A 对 W 对 找 0 0
+el-GR/item_ComboBox_AA	A 对 W 对 找 0 0 选对
+el-GR/item_ComboBox_AW	A 对 W 对 找 0 0 选对
+el-GR/item_ComboBox_WA	A 对 W 对 找 0 0 选对
+el-GR/item_ComboBox_WW	A 对 W 对 找 0 0 选对
+el-GR/dialog_A_post	对
+el-GR/dialog_A_send	对
+el-GR/dialog_A_input	对
+el-GR/dialog_W_post	对
+el-GR/dialog_W_send	对
+el-GR/dialog_W_input	对
+el-GR/dialog_AA_post	对
+el-GR/dialog_AA_send	对
+el-GR/dialog_AA_input	对
+el-GR/dialog_WA_post	对
+el-GR/dialog_WA_send	对
+el-GR/dialog_WA_input	对
+el-GR/dialog_AW_post	对
+el-GR/dialog_AW_send	对
+el-GR/dialog_AW_input	对
+el-GR/dialog_WW_post	对
+el-GR/dialog_WW_send	对
+el-GR/dialog_WW_input	对
+el-GR/mask_A_A	对
+el-GR/mask_A_W	对
+el-GR/mask_AA_A	对
+el-GR/mask_AA_W	对
+el-GR/mask_AW_A	对
+el-GR/mask_AW_W	对
+el-GR/mask_W_A	对
+el-GR/mask_W_W	对
+el-GR/mask_WA_A	对
+el-GR/mask_WA_W	对
+el-GR/mask_WW_A	对
+el-GR/mask_WW_W	对
+el-GR/end	ok
+pl-PL/system	代码页 1250
+pl-PL/own_A_sendW	b3 a5 bf f3 
+pl-PL/own_A_sendA	b3 a5 bf f3 
+pl-PL/own_A_postW_loopA	b3 a5 bf f3 
+pl-PL/own_A_postW_loopW	b3 a5 bf f3 
+pl-PL/own_A_postA_loopA	b3 a5 bf f3 
+pl-PL/own_A_ime	b3 a5 bf f3 
+pl-PL/own_A_sendA_both	b3 a5 bf f3 
+pl-PL/own_W_sendW	142 104 17c f3 
+pl-PL/own_W_sendA	142 104 17c f3 
+pl-PL/own_W_postW_loopA	142 104 17c f3 
+pl-PL/own_W_postW_loopW	142 104 17c f3 
+pl-PL/own_W_postA_loopA	142 104 17c f3 
+pl-PL/own_W_ime	142 104 17c f3 
+pl-PL/own_W_sendA_both	142 104 17c f3 
+pl-PL/type_A_sendW	对 撤销对 再撤销对
+pl-PL/type_A_sendA	对 撤销对 再撤销对
+pl-PL/type_A_postW_loopA	对 撤销对 再撤销对
+pl-PL/type_A_postW_loopW	对 撤销对 再撤销对
+pl-PL/type_A_postA_loopA	对 撤销对 再撤销对
+pl-PL/type_A_ime	对 撤销对 再撤销对
+pl-PL/type_A_sendA_both	对 撤销对 再撤销对
+pl-PL/type_W_sendW	对 撤销对 再撤销对
+pl-PL/type_W_sendA	对 撤销对 再撤销对
+pl-PL/type_W_postW_loopA	对 撤销对 再撤销对
+pl-PL/type_W_postW_loopW	对 撤销对 再撤销对
+pl-PL/type_W_postA_loopA	对 撤销对 再撤销对
+pl-PL/type_W_ime	对 撤销对 再撤销对
+pl-PL/type_W_sendA_both	对 撤销对 再撤销对
+pl-PL/wrap_AA_sendW	对
+pl-PL/wrap_AA_sendA	对
+pl-PL/wrap_AA_postW_loopA	对
+pl-PL/wrap_AA_postW_loopW	对
+pl-PL/wrap_AA_postA_loopA	对
+pl-PL/wrap_AA_ime	对
+pl-PL/wrap_AA_sendA_both	对
+pl-PL/wrap_AW_sendW	对
+pl-PL/wrap_AW_sendA	对
+pl-PL/wrap_AW_postW_loopA	对
+pl-PL/wrap_AW_postW_loopW	对
+pl-PL/wrap_AW_postA_loopA	对
+pl-PL/wrap_AW_ime	对
+pl-PL/wrap_AW_sendA_both	对
+pl-PL/wrap_WA_sendW	对
+pl-PL/wrap_WA_sendA	对
+pl-PL/wrap_WA_postW_loopA	对
+pl-PL/wrap_WA_postW_loopW	对
+pl-PL/wrap_WA_postA_loopA	对
+pl-PL/wrap_WA_ime	对
+pl-PL/wrap_WA_sendA_both	对
+pl-PL/wrap_WW_sendW	对
+pl-PL/wrap_WW_sendA	对
+pl-PL/wrap_WW_postW_loopA	对
+pl-PL/wrap_WW_postW_loopW	对
+pl-PL/wrap_WW_postA_loopA	对
+pl-PL/wrap_WW_ime	对
+pl-PL/wrap_WW_sendA_both	对
+pl-PL/text_Edit_AA	对 长 1 换对 撤销对
+pl-PL/text_Edit_AW	对 长 1 换对 撤销对
+pl-PL/text_Edit_WA	对 长 1 换对 撤销对
+pl-PL/text_Edit_WW	对 长 1 换对 撤销对
+pl-PL/text_Static_AA	对 长 1
+pl-PL/text_Static_AW	对 长 1
+pl-PL/text_Static_WA	对 长 1
+pl-PL/text_Static_WW	对 长 1
+pl-PL/text_Button_AA	对 长 1
+pl-PL/text_Button_AW	对 长 1
+pl-PL/text_Button_WA	对 长 1
+pl-PL/text_Button_WW	对 长 1
+pl-PL/text_ListBox_AA	对 长 1
+pl-PL/text_ListBox_AW	对 长 1
+pl-PL/text_ListBox_WA	对 长 1
+pl-PL/text_ListBox_WW	对 长 1
+pl-PL/text_ComboBox_AA	对 长 1
+pl-PL/text_ComboBox_AW	对 长 1
+pl-PL/text_ComboBox_WA	对 长 1
+pl-PL/text_ComboBox_WW	对 长 1
+pl-PL/item_ListBox_AA	A 对 W 对 找 0 0
+pl-PL/item_ListBox_AW	A 对 W 对 找 0 0
+pl-PL/item_ListBox_WA	A 对 W 对 找 0 0
+pl-PL/item_ListBox_WW	A 对 W 对 找 0 0
+pl-PL/item_ComboBox_AA	A 对 W 对 找 0 0 选对
+pl-PL/item_ComboBox_AW	A 对 W 对 找 0 0 选对
+pl-PL/item_ComboBox_WA	A 对 W 对 找 0 0 选对
+pl-PL/item_ComboBox_WW	A 对 W 对 找 0 0 选对
+pl-PL/dialog_A_post	对
+pl-PL/dialog_A_send	对
+pl-PL/dialog_A_input	对
+pl-PL/dialog_W_post	对
+pl-PL/dialog_W_send	对
+pl-PL/dialog_W_input	对
+pl-PL/dialog_AA_post	对
+pl-PL/dialog_AA_send	对
+pl-PL/dialog_AA_input	对
+pl-PL/dialog_WA_post	对
+pl-PL/dialog_WA_send	对
+pl-PL/dialog_WA_input	对
+pl-PL/dialog_AW_post	对
+pl-PL/dialog_AW_send	对
+pl-PL/dialog_AW_input	对
+pl-PL/dialog_WW_post	对
+pl-PL/dialog_WW_send	对
+pl-PL/dialog_WW_input	对
+pl-PL/mask_A_A	对
+pl-PL/mask_A_W	对
+pl-PL/mask_AA_A	对
+pl-PL/mask_AA_W	对
+pl-PL/mask_AW_A	对
+pl-PL/mask_AW_W	对
+pl-PL/mask_W_A	对
+pl-PL/mask_W_W	对
+pl-PL/mask_WA_A	对
+pl-PL/mask_WA_W	对
+pl-PL/mask_WW_A	对
+pl-PL/mask_WW_W	对
+pl-PL/end	ok
+tr-TR/system	代码页 1254
+tr-TR/own_A_sendW	fd dd f0 de 
+tr-TR/own_A_sendA	fd dd f0 de 
+tr-TR/own_A_postW_loopA	fd dd f0 de 
+tr-TR/own_A_postW_loopW	fd dd f0 de 
+tr-TR/own_A_postA_loopA	fd dd f0 de 
+tr-TR/own_A_ime	fd dd f0 de 
+tr-TR/own_A_sendA_both	fd dd f0 de 
+tr-TR/own_W_sendW	131 130 11f 15e 
+tr-TR/own_W_sendA	131 130 11f 15e 
+tr-TR/own_W_postW_loopA	131 130 11f 15e 
+tr-TR/own_W_postW_loopW	131 130 11f 15e 
+tr-TR/own_W_postA_loopA	131 130 11f 15e 
+tr-TR/own_W_ime	131 130 11f 15e 
+tr-TR/own_W_sendA_both	131 130 11f 15e 
+tr-TR/type_A_sendW	对 撤销对 再撤销对
+tr-TR/type_A_sendA	对 撤销对 再撤销对
+tr-TR/type_A_postW_loopA	对 撤销对 再撤销对
+tr-TR/type_A_postW_loopW	对 撤销对 再撤销对
+tr-TR/type_A_postA_loopA	对 撤销对 再撤销对
+tr-TR/type_A_ime	对 撤销对 再撤销对
+tr-TR/type_A_sendA_both	对 撤销对 再撤销对
+tr-TR/type_W_sendW	对 撤销对 再撤销对
+tr-TR/type_W_sendA	对 撤销对 再撤销对
+tr-TR/type_W_postW_loopA	对 撤销对 再撤销对
+tr-TR/type_W_postW_loopW	对 撤销对 再撤销对
+tr-TR/type_W_postA_loopA	对 撤销对 再撤销对
+tr-TR/type_W_ime	对 撤销对 再撤销对
+tr-TR/type_W_sendA_both	对 撤销对 再撤销对
+tr-TR/wrap_AA_sendW	对
+tr-TR/wrap_AA_sendA	对
+tr-TR/wrap_AA_postW_loopA	对
+tr-TR/wrap_AA_postW_loopW	对
+tr-TR/wrap_AA_postA_loopA	对
+tr-TR/wrap_AA_ime	对
+tr-TR/wrap_AA_sendA_both	对
+tr-TR/wrap_AW_sendW	对
+tr-TR/wrap_AW_sendA	对
+tr-TR/wrap_AW_postW_loopA	对
+tr-TR/wrap_AW_postW_loopW	对
+tr-TR/wrap_AW_postA_loopA	对
+tr-TR/wrap_AW_ime	对
+tr-TR/wrap_AW_sendA_both	对
+tr-TR/wrap_WA_sendW	对
+tr-TR/wrap_WA_sendA	对
+tr-TR/wrap_WA_postW_loopA	对
+tr-TR/wrap_WA_postW_loopW	对
+tr-TR/wrap_WA_postA_loopA	对
+tr-TR/wrap_WA_ime	对
+tr-TR/wrap_WA_sendA_both	对
+tr-TR/wrap_WW_sendW	对
+tr-TR/wrap_WW_sendA	对
+tr-TR/wrap_WW_postW_loopA	对
+tr-TR/wrap_WW_postW_loopW	对
+tr-TR/wrap_WW_postA_loopA	对
+tr-TR/wrap_WW_ime	对
+tr-TR/wrap_WW_sendA_both	对
+tr-TR/text_Edit_AA	对 长 1 换对 撤销对
+tr-TR/text_Edit_AW	对 长 1 换对 撤销对
+tr-TR/text_Edit_WA	对 长 1 换对 撤销对
+tr-TR/text_Edit_WW	对 长 1 换对 撤销对
+tr-TR/text_Static_AA	对 长 1
+tr-TR/text_Static_AW	对 长 1
+tr-TR/text_Static_WA	对 长 1
+tr-TR/text_Static_WW	对 长 1
+tr-TR/text_Button_AA	对 长 1
+tr-TR/text_Button_AW	对 长 1
+tr-TR/text_Button_WA	对 长 1
+tr-TR/text_Button_WW	对 长 1
+tr-TR/text_ListBox_AA	对 长 1
+tr-TR/text_ListBox_AW	对 长 1
+tr-TR/text_ListBox_WA	对 长 1
+tr-TR/text_ListBox_WW	对 长 1
+tr-TR/text_ComboBox_AA	对 长 1
+tr-TR/text_ComboBox_AW	对 长 1
+tr-TR/text_ComboBox_WA	对 长 1
+tr-TR/text_ComboBox_WW	对 长 1
+tr-TR/item_ListBox_AA	A 对 W 对 找 0 0
+tr-TR/item_ListBox_AW	A 对 W 对 找 0 0
+tr-TR/item_ListBox_WA	A 对 W 对 找 0 0
+tr-TR/item_ListBox_WW	A 对 W 对 找 0 0
+tr-TR/item_ComboBox_AA	A 对 W 对 找 0 0 选对
+tr-TR/item_ComboBox_AW	A 对 W 对 找 0 0 选对
+tr-TR/item_ComboBox_WA	A 对 W 对 找 0 0 选对
+tr-TR/item_ComboBox_WW	A 对 W 对 找 0 0 选对
+tr-TR/dialog_A_post	对
+tr-TR/dialog_A_send	对
+tr-TR/dialog_A_input	对
+tr-TR/dialog_W_post	对
+tr-TR/dialog_W_send	对
+tr-TR/dialog_W_input	对
+tr-TR/dialog_AA_post	对
+tr-TR/dialog_AA_send	对
+tr-TR/dialog_AA_input	对
+tr-TR/dialog_WA_post	对
+tr-TR/dialog_WA_send	对
+tr-TR/dialog_WA_input	对
+tr-TR/dialog_AW_post	对
+tr-TR/dialog_AW_send	对
+tr-TR/dialog_AW_input	对
+tr-TR/dialog_WW_post	对
+tr-TR/dialog_WW_send	对
+tr-TR/dialog_WW_input	对
+tr-TR/mask_A_A	对
+tr-TR/mask_A_W	对
+tr-TR/mask_AA_A	对
+tr-TR/mask_AA_W	对
+tr-TR/mask_AW_A	对
+tr-TR/mask_AW_W	对
+tr-TR/mask_W_A	对
+tr-TR/mask_W_W	对
+tr-TR/mask_WA_A	对
+tr-TR/mask_WA_W	对
+tr-TR/mask_WW_A	对
+tr-TR/mask_WW_W	对
+tr-TR/end	ok
+th-TH/system	代码页 874
+th-TH/own_A_sendW	a1 d3 e9 df 
+th-TH/own_A_sendA	a1 d3 e9 df 
+th-TH/own_A_postW_loopA	a1 d3 e9 df 
+th-TH/own_A_postW_loopW	a1 d3 e9 df 
+th-TH/own_A_postA_loopA	a1 d3 e9 df 
+th-TH/own_A_ime	a1 d3 e9 df 
+th-TH/own_A_sendA_both	a1 d3 e9 df 
+th-TH/own_W_sendW	e01 e33 e49 e3f 
+th-TH/own_W_sendA	e01 e33 e49 e3f 
+th-TH/own_W_postW_loopA	e01 e33 e49 e3f 
+th-TH/own_W_postW_loopW	e01 e33 e49 e3f 
+th-TH/own_W_postA_loopA	e01 e33 e49 e3f 
+th-TH/own_W_ime	e01 e33 e49 e3f 
+th-TH/own_W_sendA_both	e01 e33 e49 e3f 
+th-TH/type_A_sendW	对 撤销对 再撤销对
+th-TH/type_A_sendA	对 撤销对 再撤销对
+th-TH/type_A_postW_loopA	对 撤销对 再撤销对
+th-TH/type_A_postW_loopW	对 撤销对 再撤销对
+th-TH/type_A_postA_loopA	对 撤销对 再撤销对
+th-TH/type_A_ime	对 撤销对 再撤销对
+th-TH/type_A_sendA_both	对 撤销对 再撤销对
+th-TH/type_W_sendW	对 撤销对 再撤销对
+th-TH/type_W_sendA	对 撤销对 再撤销对
+th-TH/type_W_postW_loopA	对 撤销对 再撤销对
+th-TH/type_W_postW_loopW	对 撤销对 再撤销对
+th-TH/type_W_postA_loopA	对 撤销对 再撤销对
+th-TH/type_W_ime	对 撤销对 再撤销对
+th-TH/type_W_sendA_both	对 撤销对 再撤销对
+th-TH/wrap_AA_sendW	对
+th-TH/wrap_AA_sendA	对
+th-TH/wrap_AA_postW_loopA	对
+th-TH/wrap_AA_postW_loopW	对
+th-TH/wrap_AA_postA_loopA	对
+th-TH/wrap_AA_ime	对
+th-TH/wrap_AA_sendA_both	对
+th-TH/wrap_AW_sendW	对
+th-TH/wrap_AW_sendA	对
+th-TH/wrap_AW_postW_loopA	对
+th-TH/wrap_AW_postW_loopW	对
+th-TH/wrap_AW_postA_loopA	对
+th-TH/wrap_AW_ime	对
+th-TH/wrap_AW_sendA_both	对
+th-TH/wrap_WA_sendW	对
+th-TH/wrap_WA_sendA	对
+th-TH/wrap_WA_postW_loopA	对
+th-TH/wrap_WA_postW_loopW	对
+th-TH/wrap_WA_postA_loopA	对
+th-TH/wrap_WA_ime	对
+th-TH/wrap_WA_sendA_both	对
+th-TH/wrap_WW_sendW	对
+th-TH/wrap_WW_sendA	对
+th-TH/wrap_WW_postW_loopA	对
+th-TH/wrap_WW_postW_loopW	对
+th-TH/wrap_WW_postA_loopA	对
+th-TH/wrap_WW_ime	对
+th-TH/wrap_WW_sendA_both	对
+th-TH/text_Edit_AA	对 长 1 换对 撤销对
+th-TH/text_Edit_AW	对 长 1 换对 撤销对
+th-TH/text_Edit_WA	对 长 1 换对 撤销对
+th-TH/text_Edit_WW	对 长 1 换对 撤销对
+th-TH/text_Static_AA	对 长 1
+th-TH/text_Static_AW	对 长 1
+th-TH/text_Static_WA	对 长 1
+th-TH/text_Static_WW	对 长 1
+th-TH/text_Button_AA	对 长 1
+th-TH/text_Button_AW	对 长 1
+th-TH/text_Button_WA	对 长 1
+th-TH/text_Button_WW	对 长 1
+th-TH/text_ListBox_AA	对 长 1
+th-TH/text_ListBox_AW	对 长 1
+th-TH/text_ListBox_WA	对 长 1
+th-TH/text_ListBox_WW	对 长 1
+th-TH/text_ComboBox_AA	对 长 1
+th-TH/text_ComboBox_AW	对 长 1
+th-TH/text_ComboBox_WA	对 长 1
+th-TH/text_ComboBox_WW	对 长 1
+th-TH/item_ListBox_AA	A 对 W 对 找 0 0
+th-TH/item_ListBox_AW	A 对 W 对 找 0 0
+th-TH/item_ListBox_WA	A 对 W 对 找 0 0
+th-TH/item_ListBox_WW	A 对 W 对 找 0 0
+th-TH/item_ComboBox_AA	A 对 W 对 找 0 0 选对
+th-TH/item_ComboBox_AW	A 对 W 对 找 0 0 选对
+th-TH/item_ComboBox_WA	A 对 W 对 找 0 0 选对
+th-TH/item_ComboBox_WW	A 对 W 对 找 0 0 选对
+th-TH/dialog_A_post	对
+th-TH/dialog_A_send	对
+th-TH/dialog_A_input	对
+th-TH/dialog_W_post	对
+th-TH/dialog_W_send	对
+th-TH/dialog_W_input	对
+th-TH/dialog_AA_post	对
+th-TH/dialog_AA_send	对
+th-TH/dialog_AA_input	对
+th-TH/dialog_WA_post	对
+th-TH/dialog_WA_send	对
+th-TH/dialog_WA_input	对
+th-TH/dialog_AW_post	对
+th-TH/dialog_AW_send	对
+th-TH/dialog_AW_input	对
+th-TH/dialog_WW_post	对
+th-TH/dialog_WW_send	对
+th-TH/dialog_WW_input	对
+th-TH/mask_A_A	对
+th-TH/mask_A_W	对
+th-TH/mask_AA_A	对
+th-TH/mask_AA_W	对
+th-TH/mask_AW_A	对
+th-TH/mask_AW_W	对
+th-TH/mask_W_A	对
+th-TH/mask_W_W	对
+th-TH/mask_WA_A	对
+th-TH/mask_WA_W	对
+th-TH/mask_WW_A	对
+th-TH/mask_WW_W	对
+th-TH/end	ok
+ar-SA/system	代码页 1256
+ar-SA/own_A_sendW	c8 e1 c7 f0 
+ar-SA/own_A_sendA	c8 e1 c7 f0 
+ar-SA/own_A_postW_loopA	c8 e1 c7 f0 
+ar-SA/own_A_postW_loopW	c8 e1 c7 f0 
+ar-SA/own_A_postA_loopA	c8 e1 c7 f0 
+ar-SA/own_A_ime	c8 e1 c7 f0 
+ar-SA/own_A_sendA_both	c8 e1 c7 f0 
+ar-SA/own_W_sendW	628 644 627 64b 
+ar-SA/own_W_sendA	628 644 627 64b 
+ar-SA/own_W_postW_loopA	628 644 627 64b 
+ar-SA/own_W_postW_loopW	628 644 627 64b 
+ar-SA/own_W_postA_loopA	628 644 627 64b 
+ar-SA/own_W_ime	628 644 627 64b 
+ar-SA/own_W_sendA_both	628 644 627 64b 
+ar-SA/type_A_sendW	对 撤销对 再撤销对
+ar-SA/type_A_sendA	对 撤销对 再撤销对
+ar-SA/type_A_postW_loopA	对 撤销对 再撤销对
+ar-SA/type_A_postW_loopW	对 撤销对 再撤销对
+ar-SA/type_A_postA_loopA	对 撤销对 再撤销对
+ar-SA/type_A_ime	对 撤销对 再撤销对
+ar-SA/type_A_sendA_both	对 撤销对 再撤销对
+ar-SA/type_W_sendW	对 撤销对 再撤销对
+ar-SA/type_W_sendA	对 撤销对 再撤销对
+ar-SA/type_W_postW_loopA	对 撤销对 再撤销对
+ar-SA/type_W_postW_loopW	对 撤销对 再撤销对
+ar-SA/type_W_postA_loopA	对 撤销对 再撤销对
+ar-SA/type_W_ime	对 撤销对 再撤销对
+ar-SA/type_W_sendA_both	对 撤销对 再撤销对
+ar-SA/wrap_AA_sendW	对
+ar-SA/wrap_AA_sendA	对
+ar-SA/wrap_AA_postW_loopA	对
+ar-SA/wrap_AA_postW_loopW	对
+ar-SA/wrap_AA_postA_loopA	对
+ar-SA/wrap_AA_ime	对
+ar-SA/wrap_AA_sendA_both	对
+ar-SA/wrap_AW_sendW	对
+ar-SA/wrap_AW_sendA	对
+ar-SA/wrap_AW_postW_loopA	对
+ar-SA/wrap_AW_postW_loopW	对
+ar-SA/wrap_AW_postA_loopA	对
+ar-SA/wrap_AW_ime	对
+ar-SA/wrap_AW_sendA_both	对
+ar-SA/wrap_WA_sendW	对
+ar-SA/wrap_WA_sendA	对
+ar-SA/wrap_WA_postW_loopA	对
+ar-SA/wrap_WA_postW_loopW	对
+ar-SA/wrap_WA_postA_loopA	对
+ar-SA/wrap_WA_ime	对
+ar-SA/wrap_WA_sendA_both	对
+ar-SA/wrap_WW_sendW	对
+ar-SA/wrap_WW_sendA	对
+ar-SA/wrap_WW_postW_loopA	对
+ar-SA/wrap_WW_postW_loopW	对
+ar-SA/wrap_WW_postA_loopA	对
+ar-SA/wrap_WW_ime	对
+ar-SA/wrap_WW_sendA_both	对
+ar-SA/text_Edit_AA	对 长 1 换对 撤销对
+ar-SA/text_Edit_AW	对 长 1 换对 撤销对
+ar-SA/text_Edit_WA	对 长 1 换对 撤销对
+ar-SA/text_Edit_WW	对 长 1 换对 撤销对
+ar-SA/text_Static_AA	对 长 1
+ar-SA/text_Static_AW	对 长 1
+ar-SA/text_Static_WA	对 长 1
+ar-SA/text_Static_WW	对 长 1
+ar-SA/text_Button_AA	对 长 1
+ar-SA/text_Button_AW	对 长 1
+ar-SA/text_Button_WA	对 长 1
+ar-SA/text_Button_WW	对 长 1
+ar-SA/text_ListBox_AA	对 长 1
+ar-SA/text_ListBox_AW	对 长 1
+ar-SA/text_ListBox_WA	对 长 1
+ar-SA/text_ListBox_WW	对 长 1
+ar-SA/text_ComboBox_AA	对 长 1
+ar-SA/text_ComboBox_AW	对 长 1
+ar-SA/text_ComboBox_WA	对 长 1
+ar-SA/text_ComboBox_WW	对 长 1
+ar-SA/item_ListBox_AA	A 对 W 对 找 0 0
+ar-SA/item_ListBox_AW	A 对 W 对 找 0 0
+ar-SA/item_ListBox_WA	A 对 W 对 找 0 0
+ar-SA/item_ListBox_WW	A 对 W 对 找 0 0
+ar-SA/item_ComboBox_AA	A 对 W 对 找 0 0 选对
+ar-SA/item_ComboBox_AW	A 对 W 对 找 0 0 选对
+ar-SA/item_ComboBox_WA	A 对 W 对 找 0 0 选对
+ar-SA/item_ComboBox_WW	A 对 W 对 找 0 0 选对
+ar-SA/dialog_A_post	对
+ar-SA/dialog_A_send	对
+ar-SA/dialog_A_input	对
+ar-SA/dialog_W_post	对
+ar-SA/dialog_W_send	对
+ar-SA/dialog_W_input	对
+ar-SA/dialog_AA_post	对
+ar-SA/dialog_AA_send	对
+ar-SA/dialog_AA_input	对
+ar-SA/dialog_WA_post	对
+ar-SA/dialog_WA_send	对
+ar-SA/dialog_WA_input	对
+ar-SA/dialog_AW_post	对
+ar-SA/dialog_AW_send	对
+ar-SA/dialog_AW_input	对
+ar-SA/dialog_WW_post	对
+ar-SA/dialog_WW_send	对
+ar-SA/dialog_WW_input	对
+ar-SA/mask_A_A	对
+ar-SA/mask_A_W	对
+ar-SA/mask_AA_A	对
+ar-SA/mask_AA_W	对
+ar-SA/mask_AW_A	对
+ar-SA/mask_AW_W	对
+ar-SA/mask_W_A	对
+ar-SA/mask_W_W	对
+ar-SA/mask_WA_A	对
+ar-SA/mask_WA_W	对
+ar-SA/mask_WW_A	对
+ar-SA/mask_WW_W	对
+ar-SA/end	ok
+he-IL/system	代码页 1255
+he-IL/own_A_sendW	e0 f9 fa c8 
+he-IL/own_A_sendA	e0 f9 fa c8 
+he-IL/own_A_postW_loopA	e0 f9 fa c8 
+he-IL/own_A_postW_loopW	e0 f9 fa c8 
+he-IL/own_A_postA_loopA	e0 f9 fa c8 
+he-IL/own_A_ime	e0 f9 fa c8 
+he-IL/own_A_sendA_both	e0 f9 fa c8 
+he-IL/own_W_sendW	5d0 5e9 5ea 5b8 
+he-IL/own_W_sendA	5d0 5e9 5ea 5b8 
+he-IL/own_W_postW_loopA	5d0 5e9 5ea 5b8 
+he-IL/own_W_postW_loopW	5d0 5e9 5ea 5b8 
+he-IL/own_W_postA_loopA	5d0 5e9 5ea 5b8 
+he-IL/own_W_ime	5d0 5e9 5ea 5b8 
+he-IL/own_W_sendA_both	5d0 5e9 5ea 5b8 
+he-IL/type_A_sendW	对 撤销对 再撤销对
+he-IL/type_A_sendA	对 撤销对 再撤销对
+he-IL/type_A_postW_loopA	对 撤销对 再撤销对
+he-IL/type_A_postW_loopW	对 撤销对 再撤销对
+he-IL/type_A_postA_loopA	对 撤销对 再撤销对
+he-IL/type_A_ime	对 撤销对 再撤销对
+he-IL/type_A_sendA_both	对 撤销对 再撤销对
+he-IL/type_W_sendW	对 撤销对 再撤销对
+he-IL/type_W_sendA	对 撤销对 再撤销对
+he-IL/type_W_postW_loopA	对 撤销对 再撤销对
+he-IL/type_W_postW_loopW	对 撤销对 再撤销对
+he-IL/type_W_postA_loopA	对 撤销对 再撤销对
+he-IL/type_W_ime	对 撤销对 再撤销对
+he-IL/type_W_sendA_both	对 撤销对 再撤销对
+he-IL/wrap_AA_sendW	对
+he-IL/wrap_AA_sendA	对
+he-IL/wrap_AA_postW_loopA	对
+he-IL/wrap_AA_postW_loopW	对
+he-IL/wrap_AA_postA_loopA	对
+he-IL/wrap_AA_ime	对
+he-IL/wrap_AA_sendA_both	对
+he-IL/wrap_AW_sendW	对
+he-IL/wrap_AW_sendA	对
+he-IL/wrap_AW_postW_loopA	对
+he-IL/wrap_AW_postW_loopW	对
+he-IL/wrap_AW_postA_loopA	对
+he-IL/wrap_AW_ime	对
+he-IL/wrap_AW_sendA_both	对
+he-IL/wrap_WA_sendW	对
+he-IL/wrap_WA_sendA	对
+he-IL/wrap_WA_postW_loopA	对
+he-IL/wrap_WA_postW_loopW	对
+he-IL/wrap_WA_postA_loopA	对
+he-IL/wrap_WA_ime	对
+he-IL/wrap_WA_sendA_both	对
+he-IL/wrap_WW_sendW	对
+he-IL/wrap_WW_sendA	对
+he-IL/wrap_WW_postW_loopA	对
+he-IL/wrap_WW_postW_loopW	对
+he-IL/wrap_WW_postA_loopA	对
+he-IL/wrap_WW_ime	对
+he-IL/wrap_WW_sendA_both	对
+he-IL/text_Edit_AA	对 长 1 换对 撤销对
+he-IL/text_Edit_AW	对 长 1 换对 撤销对
+he-IL/text_Edit_WA	对 长 1 换对 撤销对
+he-IL/text_Edit_WW	对 长 1 换对 撤销对
+he-IL/text_Static_AA	对 长 1
+he-IL/text_Static_AW	对 长 1
+he-IL/text_Static_WA	对 长 1
+he-IL/text_Static_WW	对 长 1
+he-IL/text_Button_AA	对 长 1
+he-IL/text_Button_AW	对 长 1
+he-IL/text_Button_WA	对 长 1
+he-IL/text_Button_WW	对 长 1
+he-IL/text_ListBox_AA	对 长 1
+he-IL/text_ListBox_AW	对 长 1
+he-IL/text_ListBox_WA	对 长 1
+he-IL/text_ListBox_WW	对 长 1
+he-IL/text_ComboBox_AA	对 长 1
+he-IL/text_ComboBox_AW	对 长 1
+he-IL/text_ComboBox_WA	对 长 1
+he-IL/text_ComboBox_WW	对 长 1
+he-IL/item_ListBox_AA	A 对 W 对 找 0 0
+he-IL/item_ListBox_AW	A 对 W 对 找 0 0
+he-IL/item_ListBox_WA	A 对 W 对 找 0 0
+he-IL/item_ListBox_WW	A 对 W 对 找 0 0
+he-IL/item_ComboBox_AA	A 对 W 对 找 0 0 选对
+he-IL/item_ComboBox_AW	A 对 W 对 找 0 0 选对
+he-IL/item_ComboBox_WA	A 对 W 对 找 0 0 选对
+he-IL/item_ComboBox_WW	A 对 W 对 找 0 0 选对
+he-IL/dialog_A_post	对
+he-IL/dialog_A_send	对
+he-IL/dialog_A_input	对
+he-IL/dialog_W_post	对
+he-IL/dialog_W_send	对
+he-IL/dialog_W_input	对
+he-IL/dialog_AA_post	对
+he-IL/dialog_AA_send	对
+he-IL/dialog_AA_input	对
+he-IL/dialog_WA_post	对
+he-IL/dialog_WA_send	对
+he-IL/dialog_WA_input	对
+he-IL/dialog_AW_post	对
+he-IL/dialog_AW_send	对
+he-IL/dialog_AW_input	对
+he-IL/dialog_WW_post	对
+he-IL/dialog_WW_send	对
+he-IL/dialog_WW_input	对
+he-IL/mask_A_A	对
+he-IL/mask_A_W	对
+he-IL/mask_AA_A	对
+he-IL/mask_AA_W	对
+he-IL/mask_AW_A	对
+he-IL/mask_AW_W	对
+he-IL/mask_W_A	对
+he-IL/mask_W_W	对
+he-IL/mask_WA_A	对
+he-IL/mask_WA_W	对
+he-IL/mask_WW_A	对
+he-IL/mask_WW_W	对
+he-IL/end	ok
+vi-VN/system	代码页 1258
+vi-VN/own_A_sendW	f5 f0 e3 ec 
+vi-VN/own_A_sendA	f5 f0 e3 ec 
+vi-VN/own_A_postW_loopA	f5 f0 e3 ec 
+vi-VN/own_A_postW_loopW	f5 f0 e3 ec 
+vi-VN/own_A_postA_loopA	f5 f0 e3 ec 
+vi-VN/own_A_ime	f5 f0 e3 ec 
+vi-VN/own_A_sendA_both	f5 f0 e3 ec 
+vi-VN/own_W_sendW	1a1 111 103 301 
+vi-VN/own_W_sendA	1a1 111 103 301 
+vi-VN/own_W_postW_loopA	1a1 111 103 301 
+vi-VN/own_W_postW_loopW	1a1 111 103 301 
+vi-VN/own_W_postA_loopA	1a1 111 103 301 
+vi-VN/own_W_ime	1a1 111 103 301 
+vi-VN/own_W_sendA_both	1a1 111 103 301 
+vi-VN/type_A_sendW	对 撤销对 再撤销对
+vi-VN/type_A_sendA	对 撤销对 再撤销对
+vi-VN/type_A_postW_loopA	对 撤销对 再撤销对
+vi-VN/type_A_postW_loopW	对 撤销对 再撤销对
+vi-VN/type_A_postA_loopA	对 撤销对 再撤销对
+vi-VN/type_A_ime	对 撤销对 再撤销对
+vi-VN/type_A_sendA_both	对 撤销对 再撤销对
+vi-VN/type_W_sendW	对 撤销对 再撤销对
+vi-VN/type_W_sendA	对 撤销对 再撤销对
+vi-VN/type_W_postW_loopA	对 撤销对 再撤销对
+vi-VN/type_W_postW_loopW	对 撤销对 再撤销对
+vi-VN/type_W_postA_loopA	对 撤销对 再撤销对
+vi-VN/type_W_ime	对 撤销对 再撤销对
+vi-VN/type_W_sendA_both	对 撤销对 再撤销对
+vi-VN/wrap_AA_sendW	对
+vi-VN/wrap_AA_sendA	对
+vi-VN/wrap_AA_postW_loopA	对
+vi-VN/wrap_AA_postW_loopW	对
+vi-VN/wrap_AA_postA_loopA	对
+vi-VN/wrap_AA_ime	对
+vi-VN/wrap_AA_sendA_both	对
+vi-VN/wrap_AW_sendW	对
+vi-VN/wrap_AW_sendA	对
+vi-VN/wrap_AW_postW_loopA	对
+vi-VN/wrap_AW_postW_loopW	对
+vi-VN/wrap_AW_postA_loopA	对
+vi-VN/wrap_AW_ime	对
+vi-VN/wrap_AW_sendA_both	对
+vi-VN/wrap_WA_sendW	对
+vi-VN/wrap_WA_sendA	对
+vi-VN/wrap_WA_postW_loopA	对
+vi-VN/wrap_WA_postW_loopW	对
+vi-VN/wrap_WA_postA_loopA	对
+vi-VN/wrap_WA_ime	对
+vi-VN/wrap_WA_sendA_both	对
+vi-VN/wrap_WW_sendW	对
+vi-VN/wrap_WW_sendA	对
+vi-VN/wrap_WW_postW_loopA	对
+vi-VN/wrap_WW_postW_loopW	对
+vi-VN/wrap_WW_postA_loopA	对
+vi-VN/wrap_WW_ime	对
+vi-VN/wrap_WW_sendA_both	对
+vi-VN/text_Edit_AA	对 长 1 换对 撤销对
+vi-VN/text_Edit_AW	对 长 1 换对 撤销对
+vi-VN/text_Edit_WA	对 长 1 换对 撤销对
+vi-VN/text_Edit_WW	对 长 1 换对 撤销对
+vi-VN/text_Static_AA	对 长 1
+vi-VN/text_Static_AW	对 长 1
+vi-VN/text_Static_WA	对 长 1
+vi-VN/text_Static_WW	对 长 1
+vi-VN/text_Button_AA	对 长 1
+vi-VN/text_Button_AW	对 长 1
+vi-VN/text_Button_WA	对 长 1
+vi-VN/text_Button_WW	对 长 1
+vi-VN/text_ListBox_AA	对 长 1
+vi-VN/text_ListBox_AW	对 长 1
+vi-VN/text_ListBox_WA	对 长 1
+vi-VN/text_ListBox_WW	对 长 1
+vi-VN/text_ComboBox_AA	对 长 1
+vi-VN/text_ComboBox_AW	对 长 1
+vi-VN/text_ComboBox_WA	对 长 1
+vi-VN/text_ComboBox_WW	对 长 1
+vi-VN/item_ListBox_AA	A 对 W 对 找 0 0
+vi-VN/item_ListBox_AW	A 对 W 对 找 0 0
+vi-VN/item_ListBox_WA	A 对 W 对 找 0 0
+vi-VN/item_ListBox_WW	A 对 W 对 找 0 0
+vi-VN/item_ComboBox_AA	A 对 W 对 找 0 0 选对
+vi-VN/item_ComboBox_AW	A 对 W 对 找 0 0 选对
+vi-VN/item_ComboBox_WA	A 对 W 对 找 0 0 选对
+vi-VN/item_ComboBox_WW	A 对 W 对 找 0 0 选对
+vi-VN/dialog_A_post	对
+vi-VN/dialog_A_send	对
+vi-VN/dialog_A_input	对
+vi-VN/dialog_W_post	对
+vi-VN/dialog_W_send	对
+vi-VN/dialog_W_input	对
+vi-VN/dialog_AA_post	对
+vi-VN/dialog_AA_send	对
+vi-VN/dialog_AA_input	对
+vi-VN/dialog_WA_post	对
+vi-VN/dialog_WA_send	对
+vi-VN/dialog_WA_input	对
+vi-VN/dialog_AW_post	对
+vi-VN/dialog_AW_send	对
+vi-VN/dialog_AW_input	对
+vi-VN/dialog_WW_post	对
+vi-VN/dialog_WW_send	对
+vi-VN/dialog_WW_input	对
+vi-VN/mask_A_A	对
+vi-VN/mask_A_W	对
+vi-VN/mask_AA_A	对
+vi-VN/mask_AA_W	对
+vi-VN/mask_AW_A	对
+vi-VN/mask_AW_W	对
+vi-VN/mask_W_A	对
+vi-VN/mask_W_W	对
+vi-VN/mask_WA_A	对
+vi-VN/mask_WA_W	对
+vi-VN/mask_WW_A	对
+vi-VN/mask_WW_W	对
+vi-VN/end	ok
+zh-CN/system	代码页 936
+zh-CN/own_A_sendW	d0d6 c4ce a3a1 80 
+zh-CN/own_A_sendA	d6 d0 ce c4 a1 a3 80 
+zh-CN/own_A_postW_loopA	d0d6 c4ce a3a1 80 
+zh-CN/own_A_postW_loopW	d0d6 c4ce a3a1 80 
+zh-CN/own_A_postA_loopA	3f 3f 3f 3f 3f 3f 80 
+zh-CN/own_A_ime	3f 3f 3f 3f 3f 3f 80 
+zh-CN/own_A_sendA_both	d0d6 c4ce a3a1 80 
+zh-CN/own_W_sendW	4e2d 6587 3002 20ac 
+zh-CN/own_W_sendA	3f 3f 3f 3f 3f 3f 20ac 
+zh-CN/own_W_postW_loopA	4e2d 6587 3002 20ac 
+zh-CN/own_W_postW_loopW	4e2d 6587 3002 20ac 
+zh-CN/own_W_postA_loopA	3f 3f 3f 3f 3f 3f 20ac 
+zh-CN/own_W_ime	4e2d 6587 3002 20ac 
+zh-CN/own_W_sendA_both	4e2d 6587 3002 20ac 
+zh-CN/type_A_sendW	对 撤销对 再撤销对
+zh-CN/type_A_sendA	对 撤销对 再撤销对
+zh-CN/type_A_postW_loopA	对 撤销对 再撤销对
+zh-CN/type_A_postW_loopW	对 撤销对 再撤销对
+zh-CN/type_A_postA_loopA	对 撤销对 再撤销对
+zh-CN/type_A_ime	对 撤销对 再撤销对
+zh-CN/type_A_sendA_both	对 撤销对 再撤销对
+zh-CN/type_W_sendW	对 撤销对 再撤销对
+zh-CN/type_W_sendA	对 撤销对 再撤销对
+zh-CN/type_W_postW_loopA	对 撤销对 再撤销对
+zh-CN/type_W_postW_loopW	对 撤销对 再撤销对
+zh-CN/type_W_postA_loopA	对 撤销对 再撤销对
+zh-CN/type_W_ime	对 撤销对 再撤销对
+zh-CN/type_W_sendA_both	对 撤销对 再撤销对
+zh-CN/wrap_AA_sendW	对
+zh-CN/wrap_AA_sendA	对
+zh-CN/wrap_AA_postW_loopA	对
+zh-CN/wrap_AA_postW_loopW	对
+zh-CN/wrap_AA_postA_loopA	对
+zh-CN/wrap_AA_ime	对
+zh-CN/wrap_AA_sendA_both	对
+zh-CN/wrap_AW_sendW	对
+zh-CN/wrap_AW_sendA	对
+zh-CN/wrap_AW_postW_loopA	对
+zh-CN/wrap_AW_postW_loopW	对
+zh-CN/wrap_AW_postA_loopA	对
+zh-CN/wrap_AW_ime	对
+zh-CN/wrap_AW_sendA_both	对
+zh-CN/wrap_WA_sendW	对
+zh-CN/wrap_WA_sendA	对
+zh-CN/wrap_WA_postW_loopA	对
+zh-CN/wrap_WA_postW_loopW	对
+zh-CN/wrap_WA_postA_loopA	对
+zh-CN/wrap_WA_ime	对
+zh-CN/wrap_WA_sendA_both	对
+zh-CN/wrap_WW_sendW	对
+zh-CN/wrap_WW_sendA	对
+zh-CN/wrap_WW_postW_loopA	对
+zh-CN/wrap_WW_postW_loopW	对
+zh-CN/wrap_WW_postA_loopA	对
+zh-CN/wrap_WW_ime	对
+zh-CN/wrap_WW_sendA_both	对
+zh-CN/text_Edit_AA	对 长 1
+zh-CN/text_Edit_AW	对 长 1
+zh-CN/text_Edit_WA	对 长 1
+zh-CN/text_Edit_WW	对 长 1
+zh-CN/text_Static_AA	对 长 1
+zh-CN/text_Static_AW	对 长 1
+zh-CN/text_Static_WA	对 长 1
+zh-CN/text_Static_WW	对 长 1
+zh-CN/text_Button_AA	对 长 1
+zh-CN/text_Button_AW	对 长 1
+zh-CN/text_Button_WA	对 长 1
+zh-CN/text_Button_WW	对 长 1
+zh-CN/text_ListBox_AA	对 长 1
+zh-CN/text_ListBox_AW	对 长 1
+zh-CN/text_ListBox_WA	对 长 1
+zh-CN/text_ListBox_WW	对 长 1
+zh-CN/text_ComboBox_AA	对 长 1
+zh-CN/text_ComboBox_AW	对 长 1
+zh-CN/text_ComboBox_WA	对 长 1
+zh-CN/text_ComboBox_WW	对 长 1
+zh-CN/item_ListBox_AA	A 对 W 对 找 0 0
+zh-CN/item_ListBox_AW	A 对 W 对 找 0 0
+zh-CN/item_ListBox_WA	A 对 W 对 找 0 0
+zh-CN/item_ListBox_WW	A 对 W 对 找 0 0
+zh-CN/item_ComboBox_AA	A 对 W 对 找 0 0 选对
+zh-CN/item_ComboBox_AW	A 对 W 对 找 0 0 选对
+zh-CN/item_ComboBox_WA	A 对 W 对 找 0 0 选对
+zh-CN/item_ComboBox_WW	A 对 W 对 找 0 0 选对
+zh-CN/dialog_A_post	对
+zh-CN/dialog_A_send	对
+zh-CN/dialog_A_input	对
+zh-CN/dialog_W_post	对
+zh-CN/dialog_W_send	对
+zh-CN/dialog_W_input	对
+zh-CN/dialog_AA_post	对
+zh-CN/dialog_AA_send	对
+zh-CN/dialog_AA_input	对
+zh-CN/dialog_WA_post	对
+zh-CN/dialog_WA_send	对
+zh-CN/dialog_WA_input	对
+zh-CN/dialog_AW_post	对
+zh-CN/dialog_AW_send	对
+zh-CN/dialog_AW_input	对
+zh-CN/dialog_WW_post	对
+zh-CN/dialog_WW_send	对
+zh-CN/dialog_WW_input	对
+zh-CN/mask_A_A	对
+zh-CN/mask_A_W	对
+zh-CN/mask_AA_A	对
+zh-CN/mask_AA_W	对
+zh-CN/mask_AW_A	对
+zh-CN/mask_AW_W	对
+zh-CN/mask_W_A	对
+zh-CN/mask_W_W	对
+zh-CN/mask_WA_A	对
+zh-CN/mask_WA_W	对
+zh-CN/mask_WW_A	对
+zh-CN/mask_WW_W	对
+zh-CN/end	ok
+zh-TW/system	代码页 950
+zh-TW/own_A_sendW	a4a4 e9c5 43a1 57c6 
+zh-TW/own_A_sendA	a4 a4 c5 e9 a1 43 c6 57 
+zh-TW/own_A_postW_loopA	a4a4 e9c5 43a1 57c6 
+zh-TW/own_A_postW_loopW	a4a4 e9c5 43a1 57c6 
+zh-TW/own_A_postA_loopA	3f 3f 3f 3f 3f 43 3f 57 
+zh-TW/own_A_ime	3f 3f 3f 3f 43a1 57c6 
+zh-TW/own_A_sendA_both	a4a4 e9c5 43a1 57c6 
+zh-TW/own_W_sendW	4e2d 9ad4 3002 7063 
+zh-TW/own_W_sendA	3f 3f 3f 3f 3f 43 3f 57 
+zh-TW/own_W_postW_loopA	4e2d 9ad4 3002 7063 
+zh-TW/own_W_postW_loopW	4e2d 9ad4 3002 7063 
+zh-TW/own_W_postA_loopA	3f 3f 3f 3f 3f 43 3f 57 
+zh-TW/own_W_ime	4e2d 9ad4 3002 7063 
+zh-TW/own_W_sendA_both	4e2d 9ad4 3002 7063 
+zh-TW/type_A_sendW	对 撤销对 再撤销对
+zh-TW/type_A_sendA	对 撤销对 再撤销对
+zh-TW/type_A_postW_loopA	对 撤销对 再撤销对
+zh-TW/type_A_postW_loopW	对 撤销对 再撤销对
+zh-TW/type_A_postA_loopA	对 撤销对 再撤销对
+zh-TW/type_A_ime	对 撤销对 再撤销对
+zh-TW/type_A_sendA_both	对 撤销对 再撤销对
+zh-TW/type_W_sendW	对 撤销对 再撤销对
+zh-TW/type_W_sendA	对 撤销对 再撤销对
+zh-TW/type_W_postW_loopA	对 撤销对 再撤销对
+zh-TW/type_W_postW_loopW	对 撤销对 再撤销对
+zh-TW/type_W_postA_loopA	对 撤销对 再撤销对
+zh-TW/type_W_ime	对 撤销对 再撤销对
+zh-TW/type_W_sendA_both	对 撤销对 再撤销对
+zh-TW/wrap_AA_sendW	对
+zh-TW/wrap_AA_sendA	对
+zh-TW/wrap_AA_postW_loopA	对
+zh-TW/wrap_AA_postW_loopW	对
+zh-TW/wrap_AA_postA_loopA	对
+zh-TW/wrap_AA_ime	对
+zh-TW/wrap_AA_sendA_both	对
+zh-TW/wrap_AW_sendW	对
+zh-TW/wrap_AW_sendA	对
+zh-TW/wrap_AW_postW_loopA	对
+zh-TW/wrap_AW_postW_loopW	对
+zh-TW/wrap_AW_postA_loopA	对
+zh-TW/wrap_AW_ime	对
+zh-TW/wrap_AW_sendA_both	对
+zh-TW/wrap_WA_sendW	对
+zh-TW/wrap_WA_sendA	对
+zh-TW/wrap_WA_postW_loopA	对
+zh-TW/wrap_WA_postW_loopW	对
+zh-TW/wrap_WA_postA_loopA	对
+zh-TW/wrap_WA_ime	对
+zh-TW/wrap_WA_sendA_both	对
+zh-TW/wrap_WW_sendW	对
+zh-TW/wrap_WW_sendA	对
+zh-TW/wrap_WW_postW_loopA	对
+zh-TW/wrap_WW_postW_loopW	对
+zh-TW/wrap_WW_postA_loopA	对
+zh-TW/wrap_WW_ime	对
+zh-TW/wrap_WW_sendA_both	对
+zh-TW/text_Edit_AA	对 长 1
+zh-TW/text_Edit_AW	对 长 1
+zh-TW/text_Edit_WA	对 长 1
+zh-TW/text_Edit_WW	对 长 1
+zh-TW/text_Static_AA	对 长 1
+zh-TW/text_Static_AW	对 长 1
+zh-TW/text_Static_WA	对 长 1
+zh-TW/text_Static_WW	对 长 1
+zh-TW/text_Button_AA	对 长 1
+zh-TW/text_Button_AW	对 长 1
+zh-TW/text_Button_WA	对 长 1
+zh-TW/text_Button_WW	对 长 1
+zh-TW/text_ListBox_AA	对 长 1
+zh-TW/text_ListBox_AW	对 长 1
+zh-TW/text_ListBox_WA	对 长 1
+zh-TW/text_ListBox_WW	对 长 1
+zh-TW/text_ComboBox_AA	对 长 1
+zh-TW/text_ComboBox_AW	对 长 1
+zh-TW/text_ComboBox_WA	对 长 1
+zh-TW/text_ComboBox_WW	对 长 1
+zh-TW/item_ListBox_AA	A 对 W 对 找 0 0
+zh-TW/item_ListBox_AW	A 对 W 对 找 0 0
+zh-TW/item_ListBox_WA	A 对 W 对 找 0 0
+zh-TW/item_ListBox_WW	A 对 W 对 找 0 0
+zh-TW/item_ComboBox_AA	A 对 W 对 找 0 0 选对
+zh-TW/item_ComboBox_AW	A 对 W 对 找 0 0 选对
+zh-TW/item_ComboBox_WA	A 对 W 对 找 0 0 选对
+zh-TW/item_ComboBox_WW	A 对 W 对 找 0 0 选对
+zh-TW/dialog_A_post	对
+zh-TW/dialog_A_send	对
+zh-TW/dialog_A_input	对
+zh-TW/dialog_W_post	对
+zh-TW/dialog_W_send	对
+zh-TW/dialog_W_input	对
+zh-TW/dialog_AA_post	对
+zh-TW/dialog_AA_send	对
+zh-TW/dialog_AA_input	对
+zh-TW/dialog_WA_post	对
+zh-TW/dialog_WA_send	对
+zh-TW/dialog_WA_input	对
+zh-TW/dialog_AW_post	对
+zh-TW/dialog_AW_send	对
+zh-TW/dialog_AW_input	对
+zh-TW/dialog_WW_post	对
+zh-TW/dialog_WW_send	对
+zh-TW/dialog_WW_input	对
+zh-TW/mask_A_A	对
+zh-TW/mask_A_W	对
+zh-TW/mask_AA_A	对
+zh-TW/mask_AA_W	对
+zh-TW/mask_AW_A	对
+zh-TW/mask_AW_W	对
+zh-TW/mask_W_A	对
+zh-TW/mask_W_W	对
+zh-TW/mask_WA_A	对
+zh-TW/mask_WA_W	对
+zh-TW/mask_WW_A	对
+zh-TW/mask_WW_W	对
+zh-TW/end	ok
+ja-JP/system	代码页 932
+ja-JP/own_A_sendW	a082 bf8a b1 5c95 
+ja-JP/own_A_sendA	82 a0 8a bf b1 95 5c 
+ja-JP/own_A_postW_loopA	a082 bf8a b1 5c95 
+ja-JP/own_A_postW_loopW	a082 bf8a b1 5c95 
+ja-JP/own_A_postA_loopA	4581 a0 4581 bf b1 4581 5c 
+ja-JP/own_A_ime	a082 bf8a b1 5c95 
+ja-JP/own_A_sendA_both	a082 bf8a b1 5c95 
+ja-JP/own_W_sendW	3042 6f22 ff71 8868 
+ja-JP/own_W_sendA	30fb f8f0 30fb ff7f ff71 30fb 5c 
+ja-JP/own_W_postW_loopA	3042 6f22 ff71 8868 
+ja-JP/own_W_postW_loopW	3042 6f22 ff71 8868 
+ja-JP/own_W_postA_loopA	30fb f8f0 30fb ff7f ff71 30fb 5c 
+ja-JP/own_W_ime	3042 6f22 ff71 8868 
+ja-JP/own_W_sendA_both	3042 6f22 ff71 8868 
+ja-JP/type_A_sendW	对 撤销对 再撤销对
+ja-JP/type_A_sendA	对 撤销对 再撤销对
+ja-JP/type_A_postW_loopA	对 撤销对 再撤销对
+ja-JP/type_A_postW_loopW	对 撤销对 再撤销对
+ja-JP/type_A_postA_loopA	对 撤销对 再撤销对
+ja-JP/type_A_ime	对 撤销对 再撤销对
+ja-JP/type_A_sendA_both	对 撤销对 再撤销对
+ja-JP/type_W_sendW	对 撤销对 再撤销对
+ja-JP/type_W_sendA	对 撤销对 再撤销对
+ja-JP/type_W_postW_loopA	对 撤销对 再撤销对
+ja-JP/type_W_postW_loopW	对 撤销对 再撤销对
+ja-JP/type_W_postA_loopA	对 撤销对 再撤销对
+ja-JP/type_W_ime	对 撤销对 再撤销对
+ja-JP/type_W_sendA_both	对 撤销对 再撤销对
+ja-JP/wrap_AA_sendW	对
+ja-JP/wrap_AA_sendA	对
+ja-JP/wrap_AA_postW_loopA	对
+ja-JP/wrap_AA_postW_loopW	对
+ja-JP/wrap_AA_postA_loopA	对
+ja-JP/wrap_AA_ime	对
+ja-JP/wrap_AA_sendA_both	对
+ja-JP/wrap_AW_sendW	对
+ja-JP/wrap_AW_sendA	对
+ja-JP/wrap_AW_postW_loopA	对
+ja-JP/wrap_AW_postW_loopW	对
+ja-JP/wrap_AW_postA_loopA	对
+ja-JP/wrap_AW_ime	对
+ja-JP/wrap_AW_sendA_both	对
+ja-JP/wrap_WA_sendW	对
+ja-JP/wrap_WA_sendA	对
+ja-JP/wrap_WA_postW_loopA	对
+ja-JP/wrap_WA_postW_loopW	对
+ja-JP/wrap_WA_postA_loopA	对
+ja-JP/wrap_WA_ime	对
+ja-JP/wrap_WA_sendA_both	对
+ja-JP/wrap_WW_sendW	对
+ja-JP/wrap_WW_sendA	对
+ja-JP/wrap_WW_postW_loopA	对
+ja-JP/wrap_WW_postW_loopW	对
+ja-JP/wrap_WW_postA_loopA	对
+ja-JP/wrap_WW_ime	对
+ja-JP/wrap_WW_sendA_both	对
+ja-JP/text_Edit_AA	对 长 1
+ja-JP/text_Edit_AW	对 长 1
+ja-JP/text_Edit_WA	对 长 1
+ja-JP/text_Edit_WW	对 长 1
+ja-JP/text_Static_AA	对 长 1
+ja-JP/text_Static_AW	对 长 1
+ja-JP/text_Static_WA	对 长 1
+ja-JP/text_Static_WW	对 长 1
+ja-JP/text_Button_AA	对 长 1
+ja-JP/text_Button_AW	对 长 1
+ja-JP/text_Button_WA	对 长 1
+ja-JP/text_Button_WW	对 长 1
+ja-JP/text_ListBox_AA	对 长 1
+ja-JP/text_ListBox_AW	对 长 1
+ja-JP/text_ListBox_WA	对 长 1
+ja-JP/text_ListBox_WW	对 长 1
+ja-JP/text_ComboBox_AA	对 长 1
+ja-JP/text_ComboBox_AW	对 长 1
+ja-JP/text_ComboBox_WA	对 长 1
+ja-JP/text_ComboBox_WW	对 长 1
+ja-JP/item_ListBox_AA	A 对 W 对 找 0 0
+ja-JP/item_ListBox_AW	A 对 W 对 找 0 0
+ja-JP/item_ListBox_WA	A 对 W 对 找 0 0
+ja-JP/item_ListBox_WW	A 对 W 对 找 0 0
+ja-JP/item_ComboBox_AA	A 对 W 对 找 0 0 选对
+ja-JP/item_ComboBox_AW	A 对 W 对 找 0 0 选对
+ja-JP/item_ComboBox_WA	A 对 W 对 找 0 0 选对
+ja-JP/item_ComboBox_WW	A 对 W 对 找 0 0 选对
+ja-JP/dialog_A_post	对
+ja-JP/dialog_A_send	对
+ja-JP/dialog_A_input	对
+ja-JP/dialog_W_post	对
+ja-JP/dialog_W_send	对
+ja-JP/dialog_W_input	对
+ja-JP/dialog_AA_post	对
+ja-JP/dialog_AA_send	对
+ja-JP/dialog_AA_input	对
+ja-JP/dialog_WA_post	对
+ja-JP/dialog_WA_send	对
+ja-JP/dialog_WA_input	对
+ja-JP/dialog_AW_post	对
+ja-JP/dialog_AW_send	对
+ja-JP/dialog_AW_input	对
+ja-JP/dialog_WW_post	对
+ja-JP/dialog_WW_send	对
+ja-JP/dialog_WW_input	对
+ja-JP/mask_A_A	对
+ja-JP/mask_A_W	对
+ja-JP/mask_AA_A	对
+ja-JP/mask_AA_W	对
+ja-JP/mask_AW_A	对
+ja-JP/mask_AW_W	对
+ja-JP/mask_W_A	对
+ja-JP/mask_W_W	对
+ja-JP/mask_WA_A	对
+ja-JP/mask_WA_W	对
+ja-JP/mask_WW_A	对
+ja-JP/mask_WW_W	对
+ja-JP/end	ok
+ko-KR/system	代码页 949
+ko-KR/own_A_sendW	a1b0 d1c7 aab3 a1a4 
+ko-KR/own_A_sendA	b0 a1 c7 d1 b3 aa a4 a1 
+ko-KR/own_A_postW_loopA	a1b0 d1c7 aab3 a1a4 
+ko-KR/own_A_postW_loopW	a1b0 d1c7 aab3 a1a4 
+ko-KR/own_A_postA_loopA	3f 3f 3f 3f 3f 3f 3f 3f 
+ko-KR/own_A_ime	3f 3f 3f 3f 3f 3f 3f 3f 
+ko-KR/own_A_sendA_both	a1b0 d1c7 aab3 a1a4 
+ko-KR/own_W_sendW	ac00 d55c b098 3131 
+ko-KR/own_W_sendA	3f 3f 3f 3f 3f 3f 3f 3f 
+ko-KR/own_W_postW_loopA	ac00 d55c b098 3131 
+ko-KR/own_W_postW_loopW	ac00 d55c b098 3131 
+ko-KR/own_W_postA_loopA	3f 3f 3f 3f 3f 3f 3f 3f 
+ko-KR/own_W_ime	ac00 d55c b098 3131 
+ko-KR/own_W_sendA_both	ac00 d55c b098 3131 
+ko-KR/type_A_sendW	对 撤销对 再撤销对
+ko-KR/type_A_sendA	对 撤销对 再撤销对
+ko-KR/type_A_postW_loopA	对 撤销对 再撤销对
+ko-KR/type_A_postW_loopW	对 撤销对 再撤销对
+ko-KR/type_A_postA_loopA	对 撤销对 再撤销对
+ko-KR/type_A_ime	对 撤销对 再撤销对
+ko-KR/type_A_sendA_both	对 撤销对 再撤销对
+ko-KR/type_W_sendW	对 撤销对 再撤销对
+ko-KR/type_W_sendA	对 撤销对 再撤销对
+ko-KR/type_W_postW_loopA	对 撤销对 再撤销对
+ko-KR/type_W_postW_loopW	对 撤销对 再撤销对
+ko-KR/type_W_postA_loopA	对 撤销对 再撤销对
+ko-KR/type_W_ime	对 撤销对 再撤销对
+ko-KR/type_W_sendA_both	对 撤销对 再撤销对
+ko-KR/wrap_AA_sendW	对
+ko-KR/wrap_AA_sendA	对
+ko-KR/wrap_AA_postW_loopA	对
+ko-KR/wrap_AA_postW_loopW	对
+ko-KR/wrap_AA_postA_loopA	对
+ko-KR/wrap_AA_ime	对
+ko-KR/wrap_AA_sendA_both	对
+ko-KR/wrap_AW_sendW	对
+ko-KR/wrap_AW_sendA	对
+ko-KR/wrap_AW_postW_loopA	对
+ko-KR/wrap_AW_postW_loopW	对
+ko-KR/wrap_AW_postA_loopA	对
+ko-KR/wrap_AW_ime	对
+ko-KR/wrap_AW_sendA_both	对
+ko-KR/wrap_WA_sendW	对
+ko-KR/wrap_WA_sendA	对
+ko-KR/wrap_WA_postW_loopA	对
+ko-KR/wrap_WA_postW_loopW	对
+ko-KR/wrap_WA_postA_loopA	对
+ko-KR/wrap_WA_ime	对
+ko-KR/wrap_WA_sendA_both	对
+ko-KR/wrap_WW_sendW	对
+ko-KR/wrap_WW_sendA	对
+ko-KR/wrap_WW_postW_loopA	对
+ko-KR/wrap_WW_postW_loopW	对
+ko-KR/wrap_WW_postA_loopA	对
+ko-KR/wrap_WW_ime	对
+ko-KR/wrap_WW_sendA_both	对
+ko-KR/text_Edit_AA	对 长 1
+ko-KR/text_Edit_AW	对 长 1
+ko-KR/text_Edit_WA	对 长 1
+ko-KR/text_Edit_WW	对 长 1
+ko-KR/text_Static_AA	对 长 1
+ko-KR/text_Static_AW	对 长 1
+ko-KR/text_Static_WA	对 长 1
+ko-KR/text_Static_WW	对 长 1
+ko-KR/text_Button_AA	对 长 1
+ko-KR/text_Button_AW	对 长 1
+ko-KR/text_Button_WA	对 长 1
+ko-KR/text_Button_WW	对 长 1
+ko-KR/text_ListBox_AA	对 长 1
+ko-KR/text_ListBox_AW	对 长 1
+ko-KR/text_ListBox_WA	对 长 1
+ko-KR/text_ListBox_WW	对 长 1
+ko-KR/text_ComboBox_AA	对 长 1
+ko-KR/text_ComboBox_AW	对 长 1
+ko-KR/text_ComboBox_WA	对 长 1
+ko-KR/text_ComboBox_WW	对 长 1
+ko-KR/item_ListBox_AA	A 对 W 对 找 0 0
+ko-KR/item_ListBox_AW	A 对 W 对 找 0 0
+ko-KR/item_ListBox_WA	A 对 W 对 找 0 0
+ko-KR/item_ListBox_WW	A 对 W 对 找 0 0
+ko-KR/item_ComboBox_AA	A 对 W 对 找 0 0 选对
+ko-KR/item_ComboBox_AW	A 对 W 对 找 0 0 选对
+ko-KR/item_ComboBox_WA	A 对 W 对 找 0 0 选对
+ko-KR/item_ComboBox_WW	A 对 W 对 找 0 0 选对
+ko-KR/dialog_A_post	对
+ko-KR/dialog_A_send	对
+ko-KR/dialog_A_input	对
+ko-KR/dialog_W_post	对
+ko-KR/dialog_W_send	对
+ko-KR/dialog_W_input	对
+ko-KR/dialog_AA_post	对
+ko-KR/dialog_AA_send	对
+ko-KR/dialog_AA_input	对
+ko-KR/dialog_WA_post	对
+ko-KR/dialog_WA_send	对
+ko-KR/dialog_WA_input	对
+ko-KR/dialog_AW_post	对
+ko-KR/dialog_AW_send	对
+ko-KR/dialog_AW_input	对
+ko-KR/dialog_WW_post	对
+ko-KR/dialog_WW_send	对
+ko-KR/dialog_WW_input	对
+ko-KR/mask_A_A	对
+ko-KR/mask_A_W	对
+ko-KR/mask_AA_A	对
+ko-KR/mask_AA_W	对
+ko-KR/mask_AW_A	对
+ko-KR/mask_AW_W	对
+ko-KR/mask_W_A	对
+ko-KR/mask_W_W	对
+ko-KR/mask_WA_A	对
+ko-KR/mask_WA_W	对
+ko-KR/mask_WW_A	对
+ko-KR/mask_WW_W	对
+ko-KR/end	ok
