@@ -85,6 +85,14 @@ fn layer_class(runtime: &'static Runtime) -> Id {
     }) as Id
 }
 
+/// 改过的图层交上去（QuartzCore 文档「CATransaction」的 flush）。改图层会自动开一笔事务，有 run loop 的线程转一圈就提交；
+/// 来叫的是 Windows 程序自己的线程，没有 run loop，不提交图层就一直被那笔事务拿着，放了引用也不还它的几张画面
+///
+/// 安全：在改图层的那条线程上
+unsafe fn commit(runtime: &'static Runtime) {
+    object(runtime, class(runtime, c"CATransaction"), c"flush");
+}
+
 /// 给窗口 `hwnd` 建一个用 `device` 画的图层，调用方持有（+1），用 [`release`] 拆。建不了答空的
 ///
 /// # Safety
@@ -100,6 +108,7 @@ pub unsafe fn create(hwnd: u32, device: Id) -> Id {
         let layer = unsafe {
             let layer = object(runtime, ours, c"new");
             with_object(runtime, layer, c"setDevice:", device);
+            commit(runtime);
             layer
         };
         layers().push(Layer { layer: layer as usize, hwnd, drawn: 0 });
@@ -118,6 +127,8 @@ pub fn release(layer: Id) {
     unsafe {
         object(runtime, gone.drawn as Id, c"release");
         object(runtime, gone.layer as Id, c"release");
+        // 建和拆可能不在一条线程上，上屏时改过大小的又是一条
+        commit(runtime);
     }
 }
 
@@ -270,6 +281,90 @@ mod tests {
         assert_eq!((pixel_size(BGRA8), pixel_size(RGBA16_FLOAT), pixel_size(252)), (Some(4), Some(8), None));
     }
 
+    /// 要一张画面，填满一种颜色（红的是 `red`，绿 0.2、蓝 0.4），上屏，等显卡做完
+    ///
+    /// 安全：队列、图层都还在
+    unsafe fn fill(runtime: &'static Runtime, queue: Id, layer: Id, size: (f64, f64), red: f64) {
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct Size(f64, f64);
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct Color(f64, f64, f64, f64);
+        pooled(runtime, || {
+            let resize = send::<extern "C" fn(Id, Id, Size)>(runtime);
+            resize(layer, sel(runtime, c"setDrawableSize:"), Size(size.0, size.1));
+            let drawable = object(runtime, layer, c"nextDrawable");
+            assert!(!drawable.is_null(), "没给画面");
+            let pass = object(runtime, class(runtime, c"MTLRenderPassDescriptor"), c"renderPassDescriptor");
+            let colors = object(runtime, pass, c"colorAttachments");
+            let at = send::<extern "C" fn(Id, Id, u64) -> Id>(runtime);
+            let first = at(colors, sel(runtime, c"objectAtIndexedSubscript:"), 0);
+            with_object(runtime, first, c"setTexture:", object(runtime, drawable, c"texture"));
+            // MTLLoadActionClear 是 2，MTLStoreActionStore 是 1
+            with_integer(runtime, first, c"setLoadAction:", 2);
+            with_integer(runtime, first, c"setStoreAction:", 1);
+            let color = send::<extern "C" fn(Id, Id, Color)>(runtime);
+            color(first, sel(runtime, c"setClearColor:"), Color(red, 0.2, 0.4, 1.0));
+            let commands = object(runtime, queue, c"commandBuffer");
+            let encoder = with_object(runtime, commands, c"renderCommandEncoderWithDescriptor:", pass);
+            object(runtime, encoder, c"endEncoding");
+            with_object(runtime, commands, c"presentDrawable:", drawable);
+            object(runtime, commands, c"commit");
+            object(runtime, commands, c"waitUntilCompleted");
+        });
+    }
+
+    /// 建了又拆的图层把画过的那几张都还回来：来叫的线程没有 run loop，改过图层的那笔事务没人提交，图层就一直被它拿着
+    #[test]
+    fn layers_that_are_torn_down_give_their_pictures_back() {
+        let Some(runtime) = runtime() else { panic!("AppKit 装不上") };
+        #[link(name = "Metal", kind = "framework")]
+        unsafe extern "C" {
+            fn MTLCreateSystemDefaultDevice() -> Id;
+        }
+        // 安全：Metal 公开的函数
+        let device = unsafe { MTLCreateSystemDefaultDevice() };
+        if device.is_null() {
+            eprintln!("没有显卡，跳过");
+            return;
+        }
+        // 活动监视器里这个进程占了多少（libproc.h、sys/resource.h 的 ri_phys_footprint）
+        let footprint = || {
+            // 安全：给的是一块够大的空结构
+            unsafe {
+                let mut usage: libc::rusage_info_v4 = std::mem::zeroed();
+                let ok = libc::proc_pid_rusage(libc::getpid(), libc::RUSAGE_INFO_V4, (&raw mut usage).cast());
+                assert_eq!(ok, 0);
+                usage.ri_phys_footprint
+            }
+        };
+        let queue = unsafe { object(runtime, device, c"newCommandQueue") };
+        // 一扇 800×600 的窗口：建图层、上两回屏、拆
+        let once = || {
+            // 安全：device 是上面刚建的，还活着
+            let layer = unsafe { create(0x5a5b, device) };
+            // 安全：图层、队列都还在
+            (0..2).for_each(|_| unsafe { fill(runtime, queue, layer, (800.0, 600.0), 1.0) });
+            release(layer);
+        };
+        once();
+        let before = footprint();
+        (0..40).for_each(|_| once());
+        // 还的那一头在系统自己的线程上做，给它一会儿
+        let mut grown = u64::MAX;
+        for _ in 0..100 {
+            grown = footprint().saturating_sub(before) >> 20;
+            if grown < 40 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        // 安全：上面建的那一个
+        unsafe { object(runtime, queue, c"release") };
+        assert!(grown < 40, "建拆 40 个图层多占了 {grown} MB");
+    }
+
     /// 没挂在窗口上的图层照样给得出画面，读回来的就是画进去的
     #[test]
     fn a_layer_without_a_window_is_drawn_and_read_back() {
@@ -290,42 +385,12 @@ mod tests {
         assert!(!layer.is_null());
         // 比图层自己那几张多转几圈：没挂到屏幕上的也要轮得回来
         for round in 0..8u32 {
-            pooled(runtime, || unsafe {
-                #[repr(C)]
-                #[derive(Clone, Copy)]
-                struct Size(f64, f64);
-                send::<extern "C" fn(Id, Id, Size)>(runtime)(
-                    layer,
-                    sel(runtime, c"setDrawableSize:"),
-                    Size(64.0, 32.0),
-                );
-                let drawable = object(runtime, layer, c"nextDrawable");
-                assert!(!drawable.is_null(), "第 {round} 张没给");
-                let pass = object(runtime, class(runtime, c"MTLRenderPassDescriptor"), c"renderPassDescriptor");
-                let colors = object(runtime, pass, c"colorAttachments");
-                let first = send::<extern "C" fn(Id, Id, u64) -> Id>(runtime)(
-                    colors,
-                    sel(runtime, c"objectAtIndexedSubscript:"),
-                    0,
-                );
-                with_object(runtime, first, c"setTexture:", object(runtime, drawable, c"texture"));
-                // MTLLoadActionClear 是 2，MTLStoreActionStore 是 1
-                with_integer(runtime, first, c"setLoadAction:", 2);
-                with_integer(runtime, first, c"setStoreAction:", 1);
-                #[repr(C)]
-                #[derive(Clone, Copy)]
-                struct Color(f64, f64, f64, f64);
-                let color = Color(f64::from(round) / 255.0, 0.2, 0.4, 1.0);
-                send::<extern "C" fn(Id, Id, Color)>(runtime)(first, sel(runtime, c"setClearColor:"), color);
+            // 安全：图层、设备都是上面建的
+            unsafe {
                 let queue = object(runtime, device, c"newCommandQueue");
-                let commands = object(runtime, queue, c"commandBuffer");
-                let encoder = with_object(runtime, commands, c"renderCommandEncoderWithDescriptor:", pass);
-                object(runtime, encoder, c"endEncoding");
-                with_object(runtime, commands, c"presentDrawable:", drawable);
-                object(runtime, commands, c"commit");
-                object(runtime, commands, c"waitUntilCompleted");
+                fill(runtime, queue, layer, (64.0, 32.0), f64::from(round) / 255.0);
                 object(runtime, queue, c"release");
-            });
+            }
             let (width, height, pixels) = picture(0x5a5a).expect("有画面");
             assert_eq!((width, height, pixels.len()), (64, 32, 64 * 32));
             assert!(pixels.iter().all(|&p| p == round << 16 | 51 << 8 | 102), "第 {round} 张 {:x}", pixels[0]);
