@@ -172,3 +172,5 @@ filetypes.c	filetypes/windows-2025.tsv	331	-ladvapi32
 chromium/xthread.c	chromium/xthread.windows-2025.txt	22	-lntdll
 chromium/xthread.c	small32/xthread.windows-2025.txt	22	-m32 -lntdll
 chromium/envblock.c	chromium/envblock.windows-2025.txt	29	-ladvapi32 -luserenv
+manywin.c	manywin/windows-2025.tsv	15	-luser32
+manywin.c	manywin/windows-2025.tsv	15	-m32 -luser32

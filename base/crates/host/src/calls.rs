@@ -32,7 +32,9 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
-/// 一次系统调用的参数：每个占 8 个字节，连成一排。比 8 个字节短的，高位可能是没清掉的旧东西，不能看。
+/// 一次系统调用的参数：每个占 8 个字节，连成一排。比 8 个字节短的，高位可能是没清掉的旧东西，不能看
+/// （文档「x64 calling convention」的 Parameter passing：没用到的高位没定）：32 位的用 [`Arguments::u32`] 取，
+/// [`Arguments::get`] 只取真有 8 个字节的（指针、句柄、SIZE_T、WPARAM、LPARAM）。
 #[derive(Debug, Clone, Copy)]
 pub struct Arguments(*const u64);
 
@@ -46,6 +48,10 @@ impl Arguments {
     pub fn get(&self, which: usize) -> u64 {
         // 安全：见 new
         unsafe { self.0.add(which).read() }
+    }
+    /// 32 位的（ULONG、DWORD、UINT、COLORREF、ACCESS_MASK、枚举）
+    pub fn u32(&self, which: usize) -> u32 {
+        self.get(which) as u32
     }
     /// 换一套参数再叫别的调用（参数排法一样、位置不同的）；`all` 要够那个调用用
     fn over(all: &[u64]) -> Arguments {

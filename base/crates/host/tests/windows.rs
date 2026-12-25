@@ -2287,14 +2287,26 @@ fn finding_and_listing_follow_windows() {
     let g = probe.create(WS_CHILD, [0, 0, 5, 5], u64::from(c1));
     assert!(a != 0 && b != 0 && c1 != 0 && c2 != 0 && g != 0);
 
-    // 列窗口：子孙先序，最后一格是 HWND_BOTTOM（1）；顶层窗口后建的在上面。答状态、列出来的、要几格
+    // 列窗口：子孙先序，最后一格是 HWND_BOTTOM（1）；顶层窗口后建的在上面。答状态、列出来的、要几格。
+    // 32 位的参数高半截没定（文档「x64 calling convention」）：这里放垃圾，有几格还是照低 32 位算，不写过头（tools/nt-answers/manywin.c）
+    const RUBBISH: u64 = 0xDEAD_BEEF << 32;
     let build = |hwnd: u32, children: u64, room: u64| {
         let mut list = [0u64; 8];
         let mut size = 0u32;
         let status = ask(
             BUILD_LIST,
-            &[0, u64::from(hwnd), children, 0, 0, room, list.as_mut_ptr() as u64, &mut size as *mut u32 as u64],
+            &[
+                0,
+                u64::from(hwnd),
+                RUBBISH | children,
+                RUBBISH,
+                RUBBISH,
+                RUBBISH | room,
+                list.as_mut_ptr() as u64,
+                &mut size as *mut u32 as u64,
+            ],
         );
+        assert!(list[(room as usize).min(8)..].iter().all(|&h| h == 0), "只写到说的那几格");
         (status, list[..(size.min(8) as usize).min(room as usize)].to_vec(), size)
     };
     assert_eq!(build(a, 1, 8), (0, vec![u64::from(c1), u64::from(g), u64::from(c2), 1], 4));

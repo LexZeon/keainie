@@ -1,0 +1,15 @@
+ManyWindows/top_100	answer=1 seen=100 order=newest heap=1
+ManyWindows/thread_100	answer=1 seen=100 order=newest heap=1
+ManyWindows/desktop_100	answer=1 seen=100 order=newest heap=1
+ManyWindows/top_200	answer=1 seen=200 order=newest heap=1
+ManyWindows/thread_200	answer=1 seen=200 order=newest heap=1
+ManyWindows/desktop_200	answer=1 seen=200 order=newest heap=1
+ManyWindows/child_0	answer=0 seen=0 order=- heap=1
+ManyWindows/child_1	answer=1 seen=1 order=- heap=1
+ManyWindows/child_126	answer=1 seen=126 order=oldest heap=1
+ManyWindows/child_127	answer=1 seen=127 order=oldest heap=1
+ManyWindows/child_128	answer=1 seen=128 order=oldest heap=1
+ManyWindows/child_129	answer=1 seen=129 order=oldest heap=1
+ManyWindows/child_300	answer=1 seen=300 order=oldest heap=1
+ManyWindows/child_3000	answer=1 seen=3000 order=oldest heap=1
+ManyWindows/item	found=1 none=1 heap=1

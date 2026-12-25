@@ -89,7 +89,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if a.get(7) != 0 && !self.memory.write(a.get(7), &(need as u32).to_le_bytes()) {
             return Status::ACCESS_VIOLATION;
         }
-        if a.get(5) < need {
+        if u64::from(a.u32(5)) < need {
             return Status::BUFFER_TOO_SMALL;
         }
         let mut bytes = Vec::with_capacity(need as usize * 8);
