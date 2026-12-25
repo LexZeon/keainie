@@ -141,6 +141,19 @@ pub(crate) fn know(thread: &Arc<Thread>) {
     known.push(Arc::downgrade(thread));
 }
 
+/// 别的进程的线程里，这边还拿着的那条
+pub(crate) fn held(id: u64) -> Option<Arc<Thread>> {
+    lock(&KNOWN).iter().filter_map(Weak::upgrade).find(|one| one.id() == id)
+}
+
+/// 按号打开 `process` 里的一条线程（文档「OpenThread」）。那边没有、问的当口结束了的答 None
+pub(crate) fn open(process: u32, id: u64) -> Option<Arc<Thread>> {
+    match ask(process, id).ok()? {
+        (Said::Look(about), line) => unpack(about, about.over.is_none().then_some(line)).ok(),
+        (Said::Over(_), _) => None,
+    }
+}
+
 /// 对象没了：断开，等着的那条 Mac 线程就走了
 struct Tie(Arc<UnixStream>);
 impl Drop for Tie {

@@ -21,4 +21,13 @@ XT/process_exits wait=0 code=66 main=66
 XT/process_killed wait=0 code=55 main=55
 XT/after_gone 00000000 id=1
 XT/inherit id=1 process=1 wait=258 end=0 code=90
+XT/apc_main ok=1 error=0 wait=0 code=77
+XT/apc_suspended ok=1 error=0 wait=0 code=78
+XT/apc_taken ok=1 error=0 wait=0 code=79
+XT/apc_ended ok=0 error=31 wait=0 code=79
+XT/open_ended open=0 error=87
+XT/open_theirs open=1 id=1 process=1 wait=258
+XT/apc_opened ok=1 error=0 wait=0 code=81
+XT/open_main open=1
+XT/given_while_exiting failed=0 third_wrong=0 mine_wrong=0
 XT/done

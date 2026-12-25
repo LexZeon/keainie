@@ -169,8 +169,8 @@ nolen.c	small32/nolen.windows-2025.txt	434	-m32 -lntdll -ladvapi32
 glyphs/mono.c	glyphs/mono.windows-2025.tsv	118	-ldwrite -lgdi32 -luser32 -lole32 -luuid
 glyphs/broken.c	glyphs/broken.windows-2025.tsv	14	-ldwrite -luuid
 filetypes.c	filetypes/windows-2025.tsv	331	-ladvapi32
-chromium/xthread.c	chromium/xthread.windows-2025.txt	22	-lntdll
-chromium/xthread.c	small32/xthread.windows-2025.txt	22	-m32 -lntdll
+chromium/xthread.c	chromium/xthread.windows-2025.txt	31	-lntdll
+chromium/xthread.c	small32/xthread.windows-2025.txt	31	-m32 -lntdll
 chromium/envblock.c	chromium/envblock.windows-2025.txt	30	-ladvapi32 -luserenv
 manywin.c	manywin/windows-2025.tsv	15	-luser32
 manywin.c	manywin/windows-2025.tsv	15	-m32 -luser32

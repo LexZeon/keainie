@@ -13,7 +13,7 @@ static Same same;
 #define ME GetCurrentProcess()
 
 typedef struct { int what; ULONG64 a, b; } Message;
-enum { QUIT = 1, START, FREE, IDS, CLOSE, WAIT, CODE, SAME, MAIN, EXIT, IS_OPEN, TIMES, PRIORITY };
+enum { QUIT = 1, START, FREE, IDS, CLOSE, WAIT, CODE, SAME, MAIN, EXIT, IS_OPEN, TIMES, PRIORITY, SLEEPER };
 static HANDLE in, out;
 static HANDLE go[8];
 
@@ -21,6 +21,14 @@ static DWORD WINAPI worker(void *n)
 {
     WaitForSingleObject(go[(int)(INT_PTR)n], INFINITE);
     return 70 + (DWORD)(INT_PTR)n;
+}
+
+// 睡着，叫得醒
+static DWORD WINAPI sleeper(void *n)
+{
+    (void)n;
+    for (;;) SleepEx(INFINITE, TRUE);
+    return 0;
 }
 
 static ULONG64 made(HANDLE t)
@@ -42,6 +50,7 @@ static int child(void)
         switch (m.what) {
         case QUIT: return 5;
         case START: go[m.a] = CreateEventA(0, 1, 0, 0); r.a = (ULONG_PTR)CreateThread(0, 0, worker, (void *)(INT_PTR)m.a, 0, &n); r.b = n; break;
+        case SLEEPER: r.a = (ULONG_PTR)CreateThread(0, 0, sleeper, 0, 0, &n); r.b = n; break;
         case FREE: SetEvent(go[m.a]); break;
         case IDS: r.a = GetThreadId(h); r.b = GetProcessIdOfThread(h); break;
         case CLOSE: r.a = CloseHandle(h); break;
@@ -70,7 +79,7 @@ static Message ask(Kid *k, int what, ULONG64 a, ULONG64 b)
 }
 static void tell(Kid *k, int what, ULONG64 a) { Message m = { what, a, 0 }; DWORD n; WriteFile(k->to, &m, sizeof m, &n, 0); }
 
-static Kid begin(void)
+static Kid begin_as(const char *what, DWORD flags)
 {
     char self[600], line[700];
     HANDLE a, b, c, d;
@@ -87,13 +96,14 @@ static Kid begin(void)
     si.hStdOutput = d;
     si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
     GetModuleFileNameA(0, self, 600);
-    snprintf(line, sizeof line, "\"%s\" child", self);
-    if (!CreateProcessA(0, line, 0, 0, TRUE, 0, 0, 0, &si, &pi)) { printf("XT/start %lu\n", GetLastError()); exit(1); }
+    snprintf(line, sizeof line, "\"%s\" %s", self, what);
+    if (!CreateProcessA(0, line, 0, 0, TRUE, flags, 0, 0, &si, &pi)) { printf("XT/start %lu\n", GetLastError()); exit(1); }
     CloseHandle(a);
     CloseHandle(d);
     k.process = pi.hProcess; k.thread = pi.hThread; k.id = pi.dwProcessId; k.to = b; k.from = c;
     return k;
 }
+static Kid begin(void) { return begin_as("child", 0); }
 static void end(Kid *k) { tell(k, QUIT, 0); WaitForSingleObject(k->process, 10000); CloseHandle(k->process); CloseHandle(k->thread); CloseHandle(k->to); CloseHandle(k->from); }
 
 static NTSTATUS take(Kid *k, ULONG64 h, HANDLE *to, DWORD access, DWORD options)
@@ -102,6 +112,88 @@ static NTSTATUS take(Kid *k, ULONG64 h, HANDLE *to, DWORD access, DWORD options)
     return NtDuplicateObject(k->process, (HANDLE)(ULONG_PTR)h, ME, to, access, 0, options);
 }
 static DWORD code(HANDLE t) { DWORD c = 12345; if (!GetExitCodeThread(t, &c)) return 1000000 + GetLastError(); return c; }
+
+// 给别的进程的线程排一个调用（文档「QueueUserAPC」：在那条线程自己的进程里跑）。kernel32 在哪个进程里都放在同一处
+static void apc(const char *name, HANDLE t, void *function, DWORD with)
+{
+    DWORD ok, error, w;
+    SetLastError(0);
+    ok = QueueUserAPC((PAPCFUNC)function, t, with);
+    error = GetLastError();
+    ResumeThread(t);
+    w = WaitForSingleObject(t, ok ? 8000 : 0);
+    printf("XT/%s ok=%d error=%lu wait=%lu code=%lu\n", name, ok != 0, ok ? 0 : error, w, w ? 0 : code(t));
+}
+
+static void calls(void)
+{
+    Kid k;
+    Message t;
+    HANDLE h;
+    DWORD id;
+    // 自己开的进程的主线程：睡着叫得醒的、还没跑起来的
+    k = begin_as("sleeper", 0);
+    Sleep(300);
+    apc("apc_main", k.thread, (void *)ExitProcess, 77);
+    end(&k);
+    k = begin_as("child", CREATE_SUSPENDED);
+    apc("apc_suspended", k.thread, (void *)ExitProcess, 78);
+    end(&k);
+    // 抄过来的、按号打开的，只结束那一条
+    k = begin();
+    t = ask(&k, SLEEPER, 0, 0);
+    take(&k, t.a, &h, 0, DUPLICATE_SAME_ACCESS);
+    apc("apc_taken", h, (void *)ExitThread, 79);
+    apc("apc_ended", h, (void *)ExitThread, 80);
+    ask(&k, CLOSE, t.a, 0);
+    id = (DWORD)t.b;
+    SetLastError(0);
+    CloseHandle(h);
+    h = OpenThread(THREAD_ALL_ACCESS, FALSE, id);
+    printf("XT/open_ended open=%d error=%lu\n", h != 0, GetLastError());
+    t = ask(&k, SLEEPER, 0, 0);
+    h = OpenThread(THREAD_ALL_ACCESS, FALSE, (DWORD)t.b);
+    printf("XT/open_theirs open=%d id=%d process=%d wait=%lu\n", h != 0, GetThreadId(h) == t.b, GetProcessIdOfThread(h) == k.id, WaitForSingleObject(h, 0));
+    apc("apc_opened", h, (void *)ExitThread, 81);
+    CloseHandle(h);
+    h = OpenThread(THREAD_SET_CONTEXT, FALSE, GetThreadId(k.thread));
+    printf("XT/open_main open=%d\n", h != 0);
+    CloseHandle(h);
+    end(&k);
+}
+
+// 它的进程正在退出的当口，把线程交给第三个进程：谁都读得到进程的退出码
+static void given_while_exiting(void)
+{
+    enum { ROUNDS = 120 };
+    LARGE_INTEGER f, a, b;
+    Kid third = begin(), k;
+    Message t, m;
+    HANDLE h, h2;
+    int i, wrong = 0, mine_wrong = 0, failed = 0;
+    QueryPerformanceFrequency(&f);
+    for (i = 0; i < ROUNDS; i++) {
+        k = begin();
+        t = ask(&k, START, 0, 0);
+        take(&k, t.a, &h, 0, DUPLICATE_SAME_ACCESS);
+        tell(&k, EXIT, 66);
+        QueryPerformanceCounter(&a);
+        do QueryPerformanceCounter(&b); while ((b.QuadPart - a.QuadPart) * 1000000 / f.QuadPart < i * 10);
+        h2 = 0;
+        if (NtDuplicateObject(ME, h, third.process, &h2, 0, 0, DUPLICATE_SAME_ACCESS)) failed++;
+        else {
+            ask(&third, WAIT, (ULONG_PTR)h2, 8000);
+            m = ask(&third, CODE, (ULONG_PTR)h2, 0);
+            wrong += m.a != 66;
+            ask(&third, CLOSE, (ULONG_PTR)h2, 0);
+        }
+        WaitForSingleObject(h, 8000);
+        mine_wrong += code(h) != 66;
+        CloseHandle(h); CloseHandle(k.process); CloseHandle(k.thread); CloseHandle(k.to); CloseHandle(k.from);
+    }
+    end(&third);
+    printf("XT/given_while_exiting failed=%d third_wrong=%d mine_wrong=%d\n", failed, wrong, mine_wrong);
+}
 
 static HANDLE mine;
 static DWORD WINAPI here(void *x) { (void)x; WaitForSingleObject(mine, INFINITE); return 90; }
@@ -114,6 +206,7 @@ int main(int argc, char **argv)
     NTSTATUS s;
     DWORD w, id;
     same = (Same)(void *)GetProcAddress(GetModuleHandleA("kernelbase.dll"), "CompareObjectHandles");
+    if (argc > 1 && !strcmp(argv[1], "sleeper")) sleeper(0);
     if (argc > 1) return child();
     setvbuf(stdout, 0, _IONBF, 0);
 
@@ -240,6 +333,8 @@ int main(int argc, char **argv)
     printf(" end=%d", (int)ask(&k, WAIT, (ULONG_PTR)h, 8000).a);
     printf(" code=%d\n", (int)ask(&k, CODE, (ULONG_PTR)h, 0).a);
     end(&k);
+    calls();
+    given_while_exiting();
     printf("XT/done\n");
     return 0;
 }

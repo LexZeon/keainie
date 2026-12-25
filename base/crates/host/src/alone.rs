@@ -27,3 +27,14 @@ pub(crate) fn pipe_cut(_: Home, _: &[u16]) {}
 pub(crate) fn pipe_client(_: Home, _: &[u16]) -> u32 {
     0
 }
+pub(crate) mod threads {
+    use base_nt::thread::Thread;
+    use std::sync::Arc;
+
+    pub(crate) fn held(_: u64) -> Option<Arc<Thread>> {
+        None
+    }
+    pub(crate) fn open(_: u32, _: u64) -> Option<Arc<Thread>> {
+        None
+    }
+}

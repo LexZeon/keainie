@@ -2767,9 +2767,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let other = match client {
                 Some((id, thread)) if !named && id != u64::from(this) => {
                     let found = u32::try_from(id).ok().and_then(<H::Process as process::Process>::by_id);
-                    // 连线程号一起给的：那边有没有这条线程这里不知道
-                    if found.is_some() && thread != 0 {
-                        return Err(Status::NOT_IMPLEMENTED);
+                    // 连线程号一起给的（借来的 wow64.dll 给别的进程的线程排调用以前这样问），那边要有这条线程，和自己的一样
+                    if found.is_some() && thread != 0 && self.thread_elsewhere((id, thread)).is_none() {
+                        return Err(Status::INVALID_CID);
                     }
                     found
                 }

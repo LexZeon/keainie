@@ -292,6 +292,8 @@ pub fn shape(name: &str) -> Option<&'static [Kind]> {
         "NtQueryInformationProcess" => &[Process, Value, Out(3), Value, Both(4)],
         "NtSetInformationProcess" => &[Process, Value, In(3), Value],
         "NtSuspendThread" | "NtResumeThread" => &[Thread, Both(4)],
+        // 函数、三个参数都是那边的地址、数，照原样交（文档「QueueUserAPC」；chromium/xthread.c 的 `apc_*`）
+        "NtQueueApcThread" => &[Thread, Value, Value, Value, Value],
         "NtGetContextThread" => &[Thread, Both(crate::context::SIZE as u32)],
         "NtSetContextThread" => &[Thread, Look(crate::context::SIZE as u32)],
         "NtQueryInformationThread" => &[Thread, Value, Out(3), Value, Both(4)],

@@ -15,13 +15,13 @@ use base_nt::thread::{Thread, THREAD_SET_CONTEXT};
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 5 个参数：线程、函数、交给它的三个（Wine 的 winternl.h 是线索；文档「QueueUserAPC」：要 THREAD_SET_CONTEXT）。
-    /// 结束了的线程答不成功（Window/apc_sleep 的 after_exit）；别的进程里的还做不了
+    /// 结束了的线程答不成功（Window/apc_sleep 的 after_exit）；别的进程里的到那边去排（[`Calls::run_on_another`]）
     pub(super) fn queue_apc_thread(&self, a: &Arguments) -> Status {
         self.queue_apc(a.handle(0), 0, Apc { function: a.get(1), arguments: [a.get(2), a.get(3), a.get(4)] })
     }
 
     /// 比 [`Self::queue_apc_thread`] 在线程后面多一个：预留的内存，或者几个标志（文档「QueueUserAPC2」的 QUEUE_USER_APC_FLAGS）。
-    /// 只做不给的；「特殊的」（不等到能被叫醒就跑）还没做
+    /// 只做不给的；「特殊的」（不等到能被叫醒就跑）、别的进程里的还没做
     pub(super) fn queue_apc_thread_ex(&self, a: &Arguments) -> Status {
         // 1 不是句柄，是「马上打断它跑」（Wine 的 winternl.h 里 QueueUserAPC2 的特殊调用走的那个数），没做
         if a.get(1) == 1 {

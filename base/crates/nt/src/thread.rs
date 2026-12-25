@@ -906,7 +906,7 @@ pub fn target<H: Host>(handles: &Handles<Object<H>>, thread: Handle, needs: u32)
 /// 真 Windows（tools/nt-answers/q_calls.h）：没给 CLIENT_ID、给了名字都是 C0000030（`no_cid`、`named`）；线程号低两位不看
 /// （`tid_plus_1`）；进程号是 0 不看，给了就要对（`no_pid`、`wrong_pid`）；没有这条线程、结束了又没人拿着的 C000000B
 /// （`no_such_tid`、`tid_zero`、`exited_closed`），结束了还有人拿着的打得开（`exited_still_held`）。
-/// 别的进程的线程不在这里，也答 C000000B
+/// 别的进程的线程不在这里，也答 C000000B，宿主再去别处找
 pub fn open_target(client: Option<(u64, u64)>, named: bool, this: u32) -> Result<Arc<Thread>, Status> {
     let (Some((process, id)), false) = (client, named) else { return Err(Status::INVALID_PARAMETER_MIX) };
     if process != 0 && process != u64::from(this) {

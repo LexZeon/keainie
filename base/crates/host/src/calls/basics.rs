@@ -162,20 +162,38 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 文档「OpenThread」；4 个参数和「NtOpenProcess」一样：放句柄的地方、要的权限、OBJECT_ATTRIBUTES、CLIENT_ID
-    /// （规矩在 [`base_nt::thread::open_target`]）。现在只打得开这个进程自己的线程
+    /// （规矩在 [`base_nt::thread::open_target`]）。别的进程的也打得开（chromium/xthread.c 的 `open_*`）
     pub(super) fn open_thread(&self, a: &Arguments) -> Status {
         let open = || {
             let (named, flags, client) = self.whom_to_open(a)?;
             if !self.memory.can_write(a.get(0), 8) {
                 return Err(Status::ACCESS_VIOLATION);
             }
-            let thread = base_nt::thread::open_target(client, named, process::this_id())?;
+            let thread = match (base_nt::thread::open_target(client, named, process::this_id()), client) {
+                (Err(Status::INVALID_CID), Some(client)) => self.thread_elsewhere(client).ok_or(Status::INVALID_CID)?,
+                (found, _) => found?,
+            };
             let access = base_nt::thread::open_access(a.get(1) as u32)?;
             let handle = self.handles.insert_with(Object::Thread(thread), access, flags, None);
             self.memory.write(a.get(0), &(handle as u64).to_le_bytes());
             Ok(())
         };
         open().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 别的进程的线程：线程号低两位不看，进程号是 0 不看。先看这边拿着的，再照进程单子找是哪个进程的、去问它
+    pub(super) fn thread_elsewhere(&self, (process, id): (u64, u64)) -> Option<Arc<base_nt::thread::Thread>> {
+        let id = id & !3;
+        if id == 0 {
+            return None;
+        }
+        let right = |owner: u32| process == 0 || process == u64::from(owner);
+        if let Some(thread) = crate::peer::threads::held(id) {
+            return right(thread.process()).then_some(thread);
+        }
+        let everyone = self.elsewhere.get()?.everyone();
+        let owner = everyone.iter().find(|one| right(one.id) && one.threads.contains(&id))?.id;
+        crate::peer::threads::open(owner, id)
     }
 
     /// 文档「AllocateLocallyUniqueId」：放 LUID（8 个字节）的地方。这次开机以来不重，系统定好的那几个（到 0x3e7）以外
