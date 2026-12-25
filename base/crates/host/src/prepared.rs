@@ -26,7 +26,7 @@ const FOLDER: &str = "images-1";
 const MOST: u64 = 1 << 30;
 
 /// 这次开机的文件夹名：系统每次开机新起的一个号。开机时间不行，校一次时就变
-fn this_boot() -> Option<String> {
+pub(crate) fn this_boot() -> Option<String> {
     crate::calls::procinfo::sysctl_text(c"kern.bootsessionuuid").filter(|id| id.len() >= 16 && !id.contains('/'))
 }
 

@@ -528,7 +528,7 @@ mod tests {
         std::fs::write(folder.join("empty.dll"), b"").unwrap();
         let (bytes, count) = build(&folder, &of("S-1-5-21-1"), false);
         assert_eq!(count, Count::default());
-        assert!(Registry::new("S-1-5-21-1").attach_seed(bytes.into()), "空的种子也能接");
+        assert!(Registry::new("S-1-5-21-1").attach_seed(bytes.into(), 0), "空的种子也能接");
         assert_eq!(build(&folder.join("missing"), &of("S-1-5-21-1"), false).1, Count::default());
         std::fs::remove_dir_all(&folder).unwrap();
     }
@@ -578,7 +578,7 @@ mod tests {
         let (with, built) = seed(&system, &own, &cache, false);
         assert!(built.is_some() && seed(&system, &own, &cache, false).1.is_none());
         let registry = Registry::new("S-1-5-21-2");
-        assert!(registry.attach_seed(with));
+        assert!(registry.attach_seed(with, 0));
         let wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
         let key = registry.open(None, &wide(r"\Registry\Machine\System"), 0).unwrap();
         assert_eq!(key.text(&wide("computername")).as_deref(), Some("DESKTOP-1"));
@@ -738,7 +738,7 @@ mod tests {
         let user = "S-1-5-21-1";
         let class = |seed: Arc<[u8]>, id: &str| {
             let registry = Registry::new(user);
-            assert!(registry.attach_seed(seed));
+            assert!(registry.attach_seed(seed, 0));
             let name: Vec<u16> = format!(r"\Registry\Machine\Software\Classes\CLSID\{id}").encode_utf16().collect();
             registry.open(None, &name, 0).is_ok()
         };
@@ -766,7 +766,7 @@ mod tests {
         assert_eq!(count.failed, 0, "{count:?}");
         let registry = Registry::new("S-1-5-21-1");
         let started = std::time::Instant::now();
-        assert!(registry.attach_seed(bytes.into()));
+        assert!(registry.attach_seed(bytes.into(), 0));
         let name: Vec<u16> =
             r"\Registry\Machine\Software\Classes\CLSID\{BCDE0395-E52F-467C-8E3D-C4579291692E}\InprocServer32"
                 .encode_utf16()

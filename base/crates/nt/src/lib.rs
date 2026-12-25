@@ -317,6 +317,8 @@ impl Status {
     /// 列文件夹第一次就一个都没有（NtQueryDirectoryFile/miss）
     pub const NO_SUCH_FILE: Status = Status(0xC000_000F);
     pub const KEY_DELETED: Status = Status(0xC000_017C);
+    pub const CHILD_MUST_BE_VOLATILE: Status = Status(0xC000_0181);
+    pub const REGISTRY_IO_FAILED: Status = Status(0xC000_014D);
     pub const CANNOT_DELETE: Status = Status(0xC000_0121);
     /// 正在删：设成了关掉时删除、还有句柄开着，按名字查、再打开都是它（NtSetInformationFile/dispose_file 的 held、again）
     pub const DELETE_PENDING: Status = Status(0xC000_0056);

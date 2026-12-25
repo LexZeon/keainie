@@ -555,7 +555,7 @@ mod tests {
         tree.register(&parse("HKCU { Software { Gone { val v = s 'x' } } }").unwrap());
         tree.register(&parse("HKCU { Software { Delete Gone } }").unwrap());
         let registry = Registry::new("S-1-5-21-1");
-        assert!(registry.attach_seed(tree.to_bytes().into()));
+        assert!(registry.attach_seed(tree.to_bytes().into(), 0));
         let open = |name: &str| registry.open(None, &wide(name), 0);
         let server =
             open(r"\Registry\Machine\Software\Classes\CLSID\{bcde0395-e52f-467c-8e3d-c4579291692e}\InprocServer32")

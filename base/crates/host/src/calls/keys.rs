@@ -32,6 +32,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if later && event == 0 {
                 return Err(Status::INVALID_PARAMETER);
             }
+            // 别的进程改的也要听到：先听着，再追上现在，再开始等
+            self.registry.listen();
+            self.registry.fresh();
             let watched = registry::open_key_of(&self.handles, key, KEY_NOTIFY)?;
             // 等着的不看程序给的事件（文档「RegNotifyChangeKeyValue」的 hEvent）
             let event = if later {
@@ -68,8 +71,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 键、值的名字（文档「ZwDeleteValueKey」）：要 KEY_SET_VALUE
     pub(super) fn delete_value_key(&self, a: &Arguments) -> Status {
         let delete = || {
-            let key = registry::key_of(&self.handles, a.handle(0), KEY_SET_VALUE)?;
-            key.delete_value(&self.unicode_string(a.get(1))?)
+            let key = self.key_at(a.handle(0), KEY_SET_VALUE)?;
+            self.registry.delete_value(&key, &self.unicode_string(a.get(1))?)
         };
         delete().err().unwrap_or(Status::SUCCESS)
     }
@@ -77,8 +80,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 键、新名字（文档「RegRenameKey」：键要用 KEY_WRITE 打开）
     pub(super) fn rename_key(&self, a: &Arguments) -> Status {
         let rename = || {
-            let key = registry::key_of(&self.handles, a.handle(0), registry::KEY_WRITE)?;
-            key.rename(&self.unicode_string(a.get(1))?)
+            let key = self.key_at(a.handle(0), registry::KEY_WRITE)?;
+            self.registry.rename(&key, &self.unicode_string(a.get(1))?)
         };
         rename().err().unwrap_or(Status::SUCCESS)
     }

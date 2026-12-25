@@ -4,19 +4,21 @@
 
 use super::*;
 use base_nt::electric::{self, Facts};
-use base_nt::registry::{self, KEY_QUERY_VALUE, KEY_SET_VALUE};
+use base_nt::registry::{KEY_QUERY_VALUE, KEY_SET_VALUE};
 use std::sync::{Mutex, PoisonError};
 
 /// 一次最多读几个值：多了当是坏的
 const MOST_VALUES: u32 = 0x1_0000;
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
-    /// `NtFlushKey`（文档「RegFlushKey」）：什么权限的键句柄都行（`/read_only`、`/no_access`）。注册表现在只在内存里，
-    /// 程序没了就没了：没有盘上的一份可写，说一声
+    /// `NtFlushKey`（文档「RegFlushKey」）：什么权限的键句柄都行（`/read_only`、`/no_access`）。改的早就写进账本文件了
+    /// （ADR 0318），这里等它落到盘上
     pub(super) fn flush_key(&self, a: &Arguments) -> Status {
-        match registry::key_of(&self.handles, a.handle(0), 0) {
+        match self.key_at(a.handle(0), 0) {
             Ok(_) => {
-                self.not_done("NtFlushKey", 0, Some("把注册表写到盘上，它只在内存里，关了程序就没了"));
+                if !self.registry.flush() {
+                    self.not_done("NtFlushKey", 0, Some("把注册表写到盘上"));
+                }
                 Status::SUCCESS
             }
             Err(status) => status,
@@ -35,7 +37,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return Err(Status::ACCESS_VIOLATION);
             }
             let room = u64::from(u32::from_le_bytes(room));
-            let key = registry::key_of(&self.handles, a.handle(0), KEY_QUERY_VALUE)?;
+            let key = self.key_at(a.handle(0), KEY_QUERY_VALUE)?;
             if count > MOST_VALUES {
                 return Err(Status::INVALID_PARAMETER);
             }
@@ -94,13 +96,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if a.get(3) & 0xffff_ffff != size {
                 return Err(Status::INFO_LENGTH_MISMATCH);
             }
-            let key = registry::key_of(&self.handles, a.handle(0), if class == 5 { 0 } else { KEY_SET_VALUE })?;
+            let key = self.key_at(a.handle(0), if class == 5 { 0 } else { KEY_SET_VALUE })?;
             let mut value = [0; 8];
             if !self.memory.read(a.get(2), &mut value[..size as usize]) {
                 return Err(Status::ACCESS_VIOLATION);
             }
             match (class, u64::from_le_bytes(value)) {
-                (0, time) => key.set_written(time)?,
+                (0, time) => self.registry.set_written(&key, time)?,
                 // 本来就都是 0（NtQueryKey 第 5 到 8 类答的）
                 (_, 0) => {}
                 _ => self.not_done("NtSetInformationKey", class, Some("键的标志，设了也不管用，读出来还是 0")),
