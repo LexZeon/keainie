@@ -1,19 +1,23 @@
 // SPDX-License-Identifier: MIT
 // Keainie 自己写的 AAC 解码器，Mac 那一半：一帧一帧交给系统的 AudioConverter（AudioToolbox 公开的接口）。约定见 ../kaud.h。
-// 系统的解码器三处和 Windows 的不一样，在这儿垫平：
+// 系统的解码器四处和 Windows 的不一样，在这儿垫平：
 //   · 声道照 AAC 自己的次序出（C L R Ls Rs LFE），这里换成 Windows 的（FL FR FC LFE BL BR）；
 //   · 有 SBR 的头 962 格扔掉不给，从头来以后第一帧的前半截总照正弦窗收（Windows 还记着最后那一帧
 //     的窗形，again_flush）：开头和从头来以后先喂一帧没声音的垫着，窗形写成要的那种；
+//   · 高频、左右怎么还原（SBR、PS）的头隔二十来帧才来一个，碰到一帧坏的它就忘了，要等下一个；Windows 记得（broken_he*）。
+//     留着最近的几十帧，忘了以后先从头再解一遍、声音不要。冲掉、排干以后 Windows 自己也忘（seek_*），那时不补；
 //   · 坏帧一格也不出，下一帧直接接在前一帧后面；上面那一半会补一帧没声音的。
 #include "../aac.h"
 #include "../kaud.h"
 #include <AudioToolbox/AudioToolbox.h>
 #include <cstring>
+#include <deque>
 #include <new>
 #include <vector>
 
 namespace {
 constexpr OSStatus no_more = 'more'; // 手上这一帧给完了
+constexpr size_t most_past = 64, most_past_bytes = 1 << 17; // 留几帧：三秒左右，头没有隔这么久的；再补解一遍两三毫秒
 
 struct Stream {
     AudioConverterRef converter = nullptr;
@@ -22,6 +26,9 @@ struct Stream {
     AudioStreamPacketDescription packet = {};
     bool waiting = false;
     unsigned shape = 0; // 最近一帧好的是什么窗形
+    std::deque<std::vector<uint8_t>> past; // 有 SBR 的才留：头一帧（有的流只在那儿写头），和最近的几十帧
+    size_t past_bytes = 0;
+    bool lost = false; // 刚坏过，头忘了
     float raw[KAUD_MOST_FRAMES * KAUD_MOST_CHANNELS];
 
     ~Stream()
@@ -53,6 +60,68 @@ UInt32 silence(Stream &s)
 {
     const aac::Writer w = aac::silent(s.said.channels, s.shape);
     return decode(s, w.data, w.bytes());
+}
+
+// 从头来：前面的全不要
+void fresh(Stream &s)
+{
+    s.waiting = false, AudioConverterReset(s.converter);
+    silence(s);
+}
+void forget(Stream &s) { s.past.clear(), s.past_bytes = 0, s.lost = false; }
+void remember(Stream &s, const uint8_t *data, size_t bytes)
+{
+    if (bytes > 8191) return; // ADTS 一帧最长也就这么多；再长的是后面跟着别的东西
+    s.past.emplace_back(data, data + bytes), s.past_bytes += bytes;
+    while (s.past.size() > 2 && (s.past.size() > most_past || s.past_bytes > most_past_bytes)) s.past_bytes -= s.past[1].size(), s.past.erase(s.past.begin() + 1);
+}
+// 暗含的 SBR 只有把一帧的声音整个走一遍才看得见；系统解析 ADTS 的那一套会看，拿它问
+struct Seen {
+    uint32_t found = 0;
+};
+void noticed(void *user, AudioFileStreamID file, AudioFileStreamPropertyID what, AudioFileStreamPropertyFlags *)
+{
+    UInt32 size = 0;
+    if (what != kAudioFileStreamProperty_FormatList || AudioFileStreamGetPropertyInfo(file, what, &size, nullptr) || !size) return;
+    std::vector<AudioFormatListItem> list(size / sizeof(AudioFormatListItem));
+    size = (UInt32)(list.size() * sizeof(AudioFormatListItem));
+    if (AudioFileStreamGetProperty(file, what, &size, list.data())) return;
+    for (size_t i = 0; i < size / sizeof(AudioFormatListItem); i++) ((Seen *)user)->found |= list[i].mASBD.mFormatID == kAudioFormatMPEG4AAC_HE;
+}
+void passed(void *, UInt32, UInt32, const void *, AudioStreamPacketDescription *) {}
+bool has_sbr(unsigned rate, unsigned channels, const uint8_t *data, size_t bytes)
+{
+    if (rate >= aac::rate_count || bytes > 8191 - aac::header_bytes) return false;
+    // 看见下一帧的头才肯看这一帧，攒得太少（一百来个字节）也不看：同一帧反复给几遍
+    uint8_t head[aac::header_bytes];
+    aac::write(head, rate, channels, bytes);
+    std::vector<uint8_t> many;
+    for (int i = 0; i < 2 || many.size() < 512; i++) many.insert(many.end(), head, head + sizeof head), many.insert(many.end(), data, data + bytes);
+    Seen seen;
+    AudioFileStreamID file = nullptr;
+    if (AudioFileStreamOpen(&seen, noticed, passed, kAudioFileAAC_ADTSType, &file)) return false;
+    AudioFileStreamParseBytes(file, (UInt32)many.size(), many.data(), 0);
+    AudioFileStreamClose(file);
+    return seen.found;
+}
+
+// 解程序给的一帧
+UInt32 decode_given(Stream &s, const uint8_t *data, size_t bytes)
+{
+    UInt32 frames = decode(s, data, bytes);
+    if (s.said.kind == KAUD_LC) return frames;
+    // 头还记着的时候解不出：是坏的，或者是好的、只是没有 SBR（记着头它就不肯解）。这时头已经忘了，再解一回就分得清
+    if (!frames && !s.lost) s.lost = true, frames = decode(s, data, bytes);
+    if (!frames) return 0;
+    // 忘了的时候上面解一回只看这一帧好不好，好的、有 SBR 的才值得把头补回来：连着坏的不会一帧补一回
+    if (s.lost) {
+        if (!has_sbr(s.said.rate, s.said.channels, data, bytes)) return frames;
+        fresh(s);
+        for (const auto &one : s.past) decode(s, one.data(), one.size());
+        frames = decode(s, data, bytes), s.lost = !frames;
+    }
+    if (frames) remember(s, data, bytes);
+    return frames;
 }
 
 // 配置串要套在 MPEG-4 的描述里（ISO/IEC 14496-1 的 7.2.6）才认
@@ -94,8 +163,7 @@ unsigned close_stream(void *args) { return delete &stream_of(((kaud_handle *)arg
 unsigned reset(void *args)
 {
     Stream &s = stream_of(((kaud_handle *)args)->stream);
-    s.waiting = false, AudioConverterReset(s.converter);
-    silence(s);
+    fresh(s), forget(s);
     return 0;
 }
 unsigned decode_frame(void *args)
@@ -103,7 +171,8 @@ unsigned decode_frame(void *args)
     kaud_decode *a = (kaud_decode *)args;
     Stream &s = stream_of(a->stream);
     const uint8_t *data = (const uint8_t *)(uintptr_t)a->data;
-    a->frames = a->bytes ? decode(s, data, a->bytes) : silence(s);
+    a->frames = a->bytes ? decode_given(s, data, a->bytes) : silence(s);
+    if (!a->bytes && !s.lost) forget(s); // 不是坏帧以后补的，就是排干了
     if (a->bytes && a->frames) s.shape = aac::shape(data, a->bytes);
     // Windows 的第几个声道是 AAC 的第几个
     static const uint8_t orders[7][6] = { {}, { 0 }, { 0, 1 }, { 1, 2, 0 }, { 1, 2, 0, 3 }, { 1, 2, 0, 3, 4 }, { 1, 2, 0, 5, 3, 4 } };
@@ -115,36 +184,10 @@ unsigned decode_frame(void *args)
     return 0;
 }
 
-// 暗含的 SBR 只有把一帧的声音整个走一遍才看得见；系统解析 ADTS 的那一套会看，拿它问
-struct Seen {
-    uint32_t found = 0;
-};
-void noticed(void *user, AudioFileStreamID file, AudioFileStreamPropertyID what, AudioFileStreamPropertyFlags *)
-{
-    UInt32 size = 0;
-    if (what != kAudioFileStreamProperty_FormatList || AudioFileStreamGetPropertyInfo(file, what, &size, nullptr) || !size) return;
-    std::vector<AudioFormatListItem> list(size / sizeof(AudioFormatListItem));
-    size = (UInt32)(list.size() * sizeof(AudioFormatListItem));
-    if (AudioFileStreamGetProperty(file, what, &size, list.data())) return;
-    for (size_t i = 0; i < size / sizeof(AudioFormatListItem); i++) ((Seen *)user)->found |= list[i].mASBD.mFormatID == kAudioFormatMPEG4AAC_HE;
-}
-void passed(void *, UInt32, UInt32, const void *, AudioStreamPacketDescription *) {}
 unsigned sniff(void *args)
 {
     kaud_sniff *a = (kaud_sniff *)args;
-    a->found = 0;
-    if (a->rate >= aac::rate_count || a->bytes > 8191 - aac::header_bytes) return 0;
-    // 看见下一帧的头才肯看这一帧，攒得太少（一百来个字节）也不看：同一帧反复给几遍
-    uint8_t head[aac::header_bytes];
-    aac::write(head, a->rate, a->channels, a->bytes);
-    std::vector<uint8_t> many;
-    for (int i = 0; i < 2 || many.size() < 512; i++) many.insert(many.end(), head, head + sizeof head), many.insert(many.end(), (const uint8_t *)(uintptr_t)a->data, (const uint8_t *)(uintptr_t)a->data + a->bytes);
-    Seen seen;
-    AudioFileStreamID file = nullptr;
-    if (AudioFileStreamOpen(&seen, noticed, passed, kAudioFileAAC_ADTSType, &file)) return 0;
-    AudioFileStreamParseBytes(file, (UInt32)many.size(), many.data(), 0);
-    AudioFileStreamClose(file), a->found = seen.found;
-    return 0;
+    return a->found = has_sbr(a->rate, a->channels, (const uint8_t *)(uintptr_t)a->data, a->bytes), 0;
 }
 } // namespace
 
