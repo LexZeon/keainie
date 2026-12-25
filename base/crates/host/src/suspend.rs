@@ -86,8 +86,9 @@ fn stop_in_signal(me: &Thread, context: *mut c_void) {
         return;
     }
     // 安全：带 SA_SIGINFO 时，第三个参数就是这条线程的 ucontext_t，改了它，返回时就从新的地方接着跑
-    let machine = unsafe { &mut *(*context.cast::<libc::ucontext_t>()).uc_mcontext };
-    crate::thread::stop_here(machine, me);
+    let scene = unsafe { &*context.cast::<libc::ucontext_t>() };
+    let machine = unsafe { &mut *scene.uc_mcontext };
+    crate::thread::stop_here(machine, crate::wow::float_shift(scene.uc_mcsize), me);
 }
 
 #[cfg(not(target_arch = "x86_64"))]

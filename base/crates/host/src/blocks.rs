@@ -42,9 +42,14 @@ pub trait Blocks: Send + Sync {
         Ok((at, at))
     }
 
+    /// 同 [`Blocks::stack`]，32 位代码用的：要在 32 位程序够得着的地方
+    fn low_stack(&self, reserve: u64, commit: u64) -> Result<(*mut u8, *mut u8), Error> {
+        self.stack(reserve, commit)
+    }
+
     /// 栈碰到了保护页（那一页的保护内存表已经去掉了），下面再提交一页保护页，或者栈用完了。带着新的 StackLimit，长不了返回 None。
-    /// `guarantee` 是程序设的保底（文档「SetThreadStackGuarantee」，没设是 0）。
-    fn grow_stack(&self, _page: u64, _guarantee: u32) -> Option<Growth> {
+    /// `guarantee` 是程序设的保底（文档「SetThreadStackGuarantee」，没设是 0），`wide` 是不是 64 位代码的栈（没设时保底不一样多）。
+    fn grow_stack(&self, _page: u64, _guarantee: u32, _wide: bool) -> Option<Growth> {
         None
     }
 
@@ -82,14 +87,39 @@ pub fn stack_sizes(reserve: u64, commit: u64) -> Result<(u64, u64), Error> {
     Ok((reserve, commit.min(reserve - PAGE)))
 }
 
+/// 在内存表里摆一个栈（[`Blocks::stack`]），`low` 是放在哪以下（`NtAllocateVirtualMemory` 的 ZeroBits）
+fn stack_in<P: base_nt::space::Pages>(
+    space: &base_nt::space::Space<P>,
+    low: u64,
+    reserve: u64,
+    commit: u64,
+) -> Result<(*mut u8, *mut u8), Error> {
+    let bottom = space.allocate(0, low, reserve, MEM_RESERVE, PAGE_READWRITE).map_err(Error::Status)?.start;
+    // stack_sizes 保证提交的加保护页放得下；最下面 STACK_GROWS_BELOW 以上的一开始就提交
+    let commit = commit.max(reserve.saturating_sub(STACK_GROWS_BELOW));
+    let limit = bottom + reserve - commit;
+    let laid = space
+        .allocate(limit, 0, commit, MEM_COMMIT, PAGE_READWRITE)
+        .and_then(|_| space.allocate(limit - PAGE, 0, PAGE, MEM_COMMIT, PAGE_READWRITE | PAGE_GUARD));
+    if let Err(status) = laid {
+        let _ = space.free(bottom, 0, MEM_RELEASE);
+        return Err(Error::Status(status));
+    }
+    Ok((bottom as *mut u8, limit as *mut u8))
+}
+
 /// 从内存表要：和程序调用 `NtAllocateVirtualMemory(MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)` 一样。
 impl<H: Host, P: ThisProcess> Blocks for crate::calls::Calls<H, P>
 where
     Self: Send + Sync,
 {
     fn take(&self, size: usize) -> Result<*mut u8, Error> {
-        let range =
-            self.space.allocate(0, 0, size as u64, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE).map_err(Error::Status)?;
+        // 32 位程序的都放低处：数据块、启动参数 32 位代码也看
+        let low = base_nt::wow::zero_bits();
+        let range = self
+            .space
+            .allocate(0, low, size as u64, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)
+            .map_err(Error::Status)?;
         Ok(range.start as *mut u8)
     }
 
@@ -99,24 +129,16 @@ where
     }
 
     fn stack(&self, reserve: u64, commit: u64) -> Result<(*mut u8, *mut u8), Error> {
-        let bottom = self.space.allocate(0, 0, reserve, MEM_RESERVE, PAGE_READWRITE).map_err(Error::Status)?.start;
-        // stack_sizes 保证提交的加保护页放得下；最下面 STACK_GROWS_BELOW 以上的一开始就提交
-        let commit = commit.max(reserve.saturating_sub(STACK_GROWS_BELOW));
-        let limit = bottom + reserve - commit;
-        let laid = self
-            .space
-            .allocate(limit, 0, commit, MEM_COMMIT, PAGE_READWRITE)
-            .and_then(|_| self.space.allocate(limit - PAGE, 0, PAGE, MEM_COMMIT, PAGE_READWRITE | PAGE_GUARD));
-        if let Err(status) = laid {
-            let _ = self.space.free(bottom, 0, MEM_RELEASE);
-            return Err(Error::Status(status));
-        }
-        Ok((bottom as *mut u8, limit as *mut u8))
+        stack_in(&self.space, 0, reserve, commit)
     }
 
-    fn grow_stack(&self, page: u64, guarantee: u32) -> Option<Growth> {
-        // 底座只跑 64 位。用完了由碰的那条线程把异常交给程序（ADR 0247）
-        self.space.grow_stack(page, stack_guarantee(guarantee, true)).ok()
+    fn low_stack(&self, reserve: u64, commit: u64) -> Result<(*mut u8, *mut u8), Error> {
+        stack_in(&self.space, base_nt::wow::zero_bits(), reserve, commit)
+    }
+
+    fn grow_stack(&self, page: u64, guarantee: u32, wide: bool) -> Option<Growth> {
+        // 用完了由碰的那条线程把异常交给程序（ADR 0247）
+        self.space.grow_stack(page, stack_guarantee(guarantee, wide)).ok()
     }
 
     fn open_stack(&self, bottom: u64, reserve: u64) -> bool {
@@ -128,14 +150,27 @@ where
     }
 }
 
+/// 32 位程序的线程，64 位那边的代码（wow64.dll 这些）用的栈预留多大：256 KB（文档「WOW64 Implementation Details」没写数；
+/// Wine 也用这么大）
+const WIDE_STACK: u64 = 0x4_0000;
+
+/// 主线程的 TEB 离 PEB 多远：32 位程序的中间隔着一页，放 32 位的那一份 PEB（[`base_nt::wow::PEB_AFTER`]）
+fn peb_room() -> usize {
+    PEB_SIZE + if base_nt::wow::is_on() { PEB_SIZE } else { 0 }
+}
+
 /// 一个进程的 PEB、主线程的 TEB 和启动参数。
 pub struct ProcessBlocks {
     blocks: Arc<dyn Blocks>,
     /// PEB 那一块的开头。主线程的 TEB 在它后面一页
     peb: *mut u8,
+    /// 主线程的 TEB 离 PEB 多远
+    peb_room: usize,
     teb_size: usize,
     main_taken: AtomicBool,
     parameters: Option<(*mut u8, usize)>,
+    /// 32 位程序看的那一份
+    parameters_32: Option<(*mut u8, usize)>,
     /// 线程的栈默认多大（已经取过整），从 exe 文件头来
     stack: (u64, u64),
 }
@@ -147,10 +182,13 @@ unsafe impl Sync for ProcessBlocks {}
 impl ProcessBlocks {
     /// `teb_size` 是每个 TEB 要多大，所有线程一样。
     pub fn new(blocks: Arc<dyn Blocks>, teb_size: usize) -> Result<ProcessBlocks, Error> {
-        let peb = blocks.take(PEB_SIZE + teb_size)?;
+        let peb_room = peb_room();
+        let peb = blocks.take(peb_room + teb_size)?;
         // 备启动参数时换成 exe 文件头里的。在那以前用链接器的默认：预留 1 MB（文档「Thread Stack Size」），提交一页
         let stack = stack_sizes(0x10_0000, PAGE)?;
-        Ok(ProcessBlocks { blocks, peb, teb_size, main_taken: AtomicBool::new(false), parameters: None, stack })
+        let (parameters, parameters_32) = (None, None);
+        let main_taken = AtomicBool::new(false);
+        Ok(ProcessBlocks { blocks, peb, peb_room, teb_size, main_taken, parameters, parameters_32, stack })
     }
 
     pub fn peb(&self) -> *mut u8 {
@@ -187,6 +225,26 @@ impl ProcessBlocks {
         }
         self.parameters = Some((at, size));
         self.stack = stack;
+        if base_nt::wow::is_on() {
+            self.set_start_32(start, image_base)?;
+        }
+        Ok(())
+    }
+
+    /// 32 位程序看的那一份启动参数，和 32 位的 PEB
+    fn set_start_32(&mut self, start: &Start, image: u64) -> Result<(), Error> {
+        let size = start.lay_out_32(0).map_err(Error::Start)?.len();
+        let at = self.blocks.take(size)?;
+        self.parameters_32 = Some((at, size));
+        let low = u32::try_from(at as u64).map_err(|_| Error::Status(Status::NO_MEMORY))?;
+        let block = start.lay_out_32(low).map_err(Error::Start)?;
+        let processors = crate::calls::machine().processors;
+        let facts = base_nt::wow::PebFacts { image, parameters: low.into(), processors };
+        // 安全：刚要来的，一样大；32 位的 PEB 在 64 位那一份后面一页（new 里多要了），还没有线程在用（`&mut self`）
+        unsafe {
+            at.copy_from_nonoverlapping(block.as_ptr(), size);
+            put_all(self.peb.add(base_nt::wow::PEB_AFTER as usize), &base_nt::wow::peb(facts));
+        }
         Ok(())
     }
 
@@ -205,15 +263,28 @@ impl ProcessBlocks {
                 if commit == 0 { self.stack.1 } else { commit },
             )?,
         };
-        let (bottom, limit) = self.blocks.stack(reserve, commit)?;
-        Ok(StackBlock { bottom, limit, reserve, process: self })
+        let wide = !base_nt::wow::is_on();
+        // 借来的 32 位 ntdll.dll 开线程时先把栈顶往下 60 KB 清零（signal_i386.c 的 call_thread_func_wrapper；它自己的栈最小 1 MB，
+        // 从不碰到底），程序只要 64 KB 的栈时会踩穿。先垫到 128 KB。正经的修法是给运行时打补丁，栈多大就清多少
+        const LEAST: u64 = 0x2_0000;
+        let reserve = if wide { reserve } else { reserve.max(LEAST) };
+        let (bottom, limit) =
+            if wide { self.blocks.stack(reserve, commit)? } else { self.blocks.low_stack(reserve, commit)? };
+        Ok(StackBlock { bottom, limit, reserve, wide, process: self })
     }
 
-    /// 给一条线程的 TEB。第一条是主线程，用 PEB 后面那个位置；以后的各要一块。
+    /// 32 位程序的线程，给 64 位那边的代码用的栈
+    pub fn wide_stack(&self) -> Result<StackBlock<'_>, Error> {
+        let (reserve, commit) = stack_sizes(WIDE_STACK, PAGE)?;
+        let (bottom, limit) = self.blocks.stack(reserve, commit)?;
+        Ok(StackBlock { bottom, limit, reserve, wide: true, process: self })
+    }
+
+    /// 给一条线程的 TEB。第一条是主线程，用 PEB 后面那个位置；以后的各要一块。32 位程序的 TEB 里两份都有
     pub fn teb(&self) -> Result<TebBlock<'_>, Error> {
         if !self.main_taken.swap(true, Ordering::Relaxed) {
             // 安全：new 里多要了 teb_size
-            return Ok(TebBlock { base: unsafe { self.peb.add(PEB_SIZE) }, own: false, process: self });
+            return Ok(TebBlock { base: unsafe { self.peb.add(self.peb_room) }, own: false, process: self });
         }
         Ok(TebBlock { base: self.blocks.take(self.teb_size)?, own: true, process: self })
     }
@@ -221,10 +292,17 @@ impl ProcessBlocks {
 
 impl Drop for ProcessBlocks {
     fn drop(&mut self) {
-        if let Some((at, size)) = self.parameters {
+        for (at, size) in [self.parameters, self.parameters_32].into_iter().flatten() {
             self.blocks.give(at, size);
         }
-        self.blocks.give(self.peb, PEB_SIZE + self.teb_size);
+        self.blocks.give(self.peb, self.peb_room + self.teb_size);
+    }
+}
+
+/// 把 `puts` 一项一项写到从 `at` 起的内存里。安全：那一段是自己的、够大，没有别人在读写
+pub(crate) unsafe fn put_all(at: *mut u8, puts: &[base_nt::wow::Put]) {
+    for (offset, bytes) in puts {
+        unsafe { at.add(*offset).copy_from_nonoverlapping(bytes.as_ptr(), bytes.len()) };
     }
 }
 
@@ -254,6 +332,8 @@ pub struct StackBlock<'p> {
     bottom: *mut u8,
     limit: *mut u8,
     reserve: u64,
+    /// 64 位代码用的（32 位程序里还有 32 位代码用的）
+    wide: bool,
     process: &'p ProcessBlocks,
 }
 
@@ -282,7 +362,7 @@ impl StackBlock<'_> {
         if !(bottom..bottom + self.reserve).contains(&at) {
             return None;
         }
-        self.process.blocks.grow_stack(at, guarantee)
+        self.process.blocks.grow_stack(at, guarantee, self.wide)
     }
 
     /// 见 [`Blocks::open_stack`]

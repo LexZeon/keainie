@@ -613,6 +613,32 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.give_bytes(a, &words(&all), true, MISMATCH)
             }
             88 => self.image_by_process(a),
+            // 32 位程序看到的基本信息（文档「GetSystemInfo」对「GetNativeSystemInfo」）：最高地址不一样；wow64.dll 用它定 32 位那边
+            // 要内存最高到哪。处理器说成 x86 的
+            62 => {
+                let mut answer = info::system_basic_information(self.machine);
+                if let (Some(highest), Some(field)) =
+                    (base_nt::wow::highest(), answer.fields.iter_mut().find(|field| field.0 == 0x28))
+                {
+                    field.1 = highest;
+                }
+                self.give(a.get(1), length, a.get(3), &answer)
+            }
+            63 => {
+                let mut answer = info::system_cpu_information(self.machine);
+                if let Some(field) = answer.fields.iter_mut().find(|field| field.0 == 0) {
+                    field.1 = 0;
+                }
+                self.give(a.get(1), length.min(answer.size as u64), a.get(3), &answer)
+            }
+            // 真的那一份：和第 0 类一样
+            114 => self.give(a.get(1), length, a.get(3), &info::system_basic_information(self.machine)),
+            // 处理器叫什么，以 0 结尾（借来的 wow64cpu.dll 从这里认出 Rosetta）
+            105 => {
+                let mut name = super::procinfo::processor().0.into_bytes();
+                name.push(0);
+                self.give_bytes(a, &name, true, MISMATCH)
+            }
             // 老早就没有了的、本来就没有的（`/path`、`/unknown_20`、`/unknown_255`）
             4 => Err(Status::NOT_IMPLEMENTED),
             20 | 255 => Err(Status::INVALID_INFO_CLASS),
@@ -743,10 +769,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                         return Err(Status::INVALID_PARAMETER);
                     }
                     let [process] = self.words::<1>(input, 8)?;
+                    let mut machine = None;
                     if process != 0 {
-                        info::check_process(&self.handles, process as i64 as base_nt::handles::Handle)?;
+                        let process = process as i64 as base_nt::handles::Handle;
+                        info::check_process(&self.handles, process)?;
+                        let other = base_nt::process::which(&self.handles, process, info::QUERY_PROCESS)?;
+                        machine = Some(match other.as_deref() {
+                            Some(other) => self.machine_of(other),
+                            None => base_nt::wow::machine(),
+                        });
                     }
-                    self.give_bytes(&rest, &topology::machines(process != 0), true, Status::BUFFER_TOO_SMALL)
+                    self.give_bytes(&rest, &topology::machines(machine), true, Status::BUFFER_TOO_SMALL)
                 }
                 175 => {
                     let [process] = if input_length == 8 { self.words::<1>(input, 8)? } else { [0] };

@@ -122,7 +122,9 @@ impl<S: Source> Image<S> {
         };
         let parts = parts_of(&image);
         let preferred = image.preferred_base;
-        let place = || S::usual_place(identity, size);
+        // 32 位程序的进程里，要在 4 GB 以下的 64 位映像留在那里（[`crate::space::Space`] 的 low_for）
+        let below = crate::wow::is_on() && preferred <= u32::MAX.into();
+        let place = || S::usual_place(identity, size).filter(|_| !below);
         // 能挪的 64 位映像每个进程都放在同一处，摆好的样子也就一样：只摆一份大家用。有共用的节的不行，见 may_be_kept
         let alike = image.may_move() && image.is_64 && !parts.iter().any(shared);
         let common = match alike.then(place).flatten() {
@@ -151,7 +153,9 @@ impl<S: Source> Image<S> {
             size,
             parts,
             is_64: image.is_64,
-            other_machine: image.machine != MACHINE_AMD64,
+            // 32 位程序的进程里两种都是自己的（tools/nt-answers/windows32 的 NtMapViewOfSection）
+            other_machine: image.machine != MACHINE_AMD64
+                && !(image.machine == base_pe::MACHINE_I386 && crate::wow::is_on()),
             entry: image.entry_rva,
             home: Mutex::new((!moves).then_some(preferred)),
             preferred,

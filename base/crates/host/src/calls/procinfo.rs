@@ -31,6 +31,8 @@ const TEB_TLS_EXPANSION_SLOTS: u64 = 0x1780;
 const TLS_SLOTS: u32 = 64;
 const TLS_EXPANSION_SLOTS: u32 = 1024;
 const THREAD_NAME_INFORMATION: u32 = 38;
+/// 32 位程序的线程 32 位那边的寄存器（文档「Wow64GetThreadContext」「Wow64SetThreadContext」用它，编号参照 Wine 的 ThreadWow64Context）
+const THREAD_WOW64_CONTEXT: u32 = 29;
 /// 文档「Process Security and Access Rights」
 const PROCESS_SET_INFORMATION: u32 = 0x200;
 /// 文档「Thread Security and Access Rights」
@@ -80,7 +82,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return Some(Status::NOT_IMPLEMENTED)
             }
             PROCESS_TIMES => times::bytes(times::process_started(), 0, times::process_cpu()).to_vec(),
-            // 没有 Windows 的调试器（/debug_port 答 0）；底座只跑 64 位程序，不在 WOW64 里（/wow64 答 0）
+            // 32 位程序答它的 32 位 PEB 在哪，64 位的答 0（/wow64；文档「IsWow64Process」经它问）
+            PROCESS_WOW64_INFORMATION
+                if other.as_deref().is_some_and(|other| self.machine_of(other) == base_pe::MACHINE_I386) =>
+            {
+                use base_nt::process::Process as _;
+                (other.as_deref().map_or(0, |other| other.peb()) + base_nt::wow::PEB_AFTER).to_le_bytes().to_vec()
+            }
+            PROCESS_WOW64_INFORMATION if other.is_none() && base_nt::wow::is_on() => {
+                (self.this_process().peb + base_nt::wow::PEB_AFTER).to_le_bytes().to_vec()
+            }
+            // 没有 Windows 的调试器（/debug_port 答 0）
             PROCESS_DEBUG_PORT | PROCESS_WOW64_INFORMATION => 0u64.to_le_bytes().to_vec(),
             PROCESS_DEFAULT_HARD_ERROR_MODE => HARD_ERROR_MODE.load(Ordering::Relaxed).to_le_bytes().to_vec(),
             PROCESS_IMAGE_INFORMATION => match self.main_image_information() {
@@ -165,10 +177,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 查线程的这两类（`query_thread` 先问这里，不是这两类答 None）
     pub(super) fn query_thread_more(&self, a: &Arguments) -> Option<Status> {
+        let class = a.get(1) as u32;
+        if class == THREAD_WOW64_CONTEXT {
+            return Some(self.narrow_context(a, false));
+        }
         if let Some(status) = self.query_thread_tuning(a) {
             return Some(status);
         }
-        let class = a.get(1) as u32;
         let (buffer, length, need_at) = (a.get(2), a.get(3) & 0xffff_ffff, a.get(4));
         let query = || -> Result<(), Status> {
             let thread = base_nt::thread::target(
@@ -222,6 +237,98 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// 交出、换掉 32 位那边的寄存器：停在系统调用里的，都在 64 位栈顶那一块里（[`base_nt::wow::give`]、[`base_nt::wow::take`]）；
+    /// 别的线程正好停在 32 位代码里的，在它停下时的 64 位现场里。停在 wow64.dll 那几个 64 位 dll 里的，还是栈顶那一块
+    fn narrow_context(&self, a: &Arguments, set: bool) -> Status {
+        use base_nt::wow::{self, teb64::CPU_AREA, CONTEXT_SIZE};
+        let run = || {
+            if a.get(3) & 0xffff_ffff != CONTEXT_SIZE as u64 {
+                return Err(Status::INFO_LENGTH_MISMATCH);
+            }
+            let need = if set { base_nt::thread::THREAD_SET_CONTEXT } else { base_nt::thread::THREAD_GET_CONTEXT };
+            let thread = base_nt::thread::target(&self.handles, a.handle(0), need)?;
+            if !wow::is_on() {
+                return Err(Status::INVALID_PARAMETER);
+            }
+            if Thread::current().is_none_or(|me| me.id() != thread.id()) {
+                return self.narrow_context_of(&thread, a.get(2), set);
+            }
+            let area = self.memory.read_i64(thread.teb() + CPU_AREA as u64).ok_or(Status::ACCESS_VIOLATION)? as u64;
+            let mut given = [0u8; CONTEXT_SIZE];
+            let mut now = [0u8; CONTEXT_SIZE + 4];
+            if !self.memory.read(a.get(2), &mut given) || !self.memory.read(area, &mut now) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let (head, context) = now.split_at_mut(4);
+            let context: &mut [u8; CONTEXT_SIZE] = context.try_into().expect("一样大");
+            if !set {
+                let selectors = crate::wow::selectors(thread.teb())?;
+                wow::give(&mut given, context, &crate::wow::float_now(), selectors);
+                return self.memory.write(a.get(2), &given).then_some(()).ok_or(Status::ACCESS_VIOLATION);
+            }
+            let mut flags = u16::from_le_bytes([head[0], head[1]]);
+            let float = wow::take(&given, context, &mut flags);
+            head[..2].copy_from_slice(&flags.to_le_bytes());
+            if !self.memory.write(area, &now) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            if let Some(float) = float {
+                crate::wow::set_float(&float);
+            }
+            Ok(())
+        };
+        run().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 别的线程的（文档「Wow64GetThreadContext」「Wow64SetThreadContext」）：没停的临时停一下
+    fn narrow_context_of(&self, thread: &Arc<Thread>, at: u64, set: bool) -> Result<(), Status> {
+        use base_nt::wow::{self, teb64::CPU_AREA, CONTEXT_SIZE};
+        let selectors = crate::wow::selectors(thread.teb())?;
+        let mut given = [0u8; CONTEXT_SIZE];
+        if !self.memory.read(at, &mut given) {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        let asked = u32::from_le_bytes(given[..4].try_into().expect("四个字节"));
+        self.with_stopped(thread, |_, registers| {
+            use base_nt::context::{answered_flags, Where};
+            if base_nt::context::segments_of(registers).cs == selectors.cs {
+                let (mut now, float) = wow::from_wide(registers);
+                if !set {
+                    wow::give(&mut given, &now, &float, selectors);
+                    given[..4].copy_from_slice(&answered_flags(asked, Where::Program).to_le_bytes());
+                    return Ok(());
+                }
+                let float = wow::take(&given, &mut now, &mut 0);
+                let mut wide = *registers;
+                wow::into_wide(&now, float.as_ref(), &mut wide);
+                thread.want(wide);
+                return Ok(());
+            }
+            let area = self.memory.read_i64(thread.teb() + CPU_AREA as u64).ok_or(Status::ACCESS_VIOLATION)? as u64;
+            let mut now = [0u8; CONTEXT_SIZE + 4];
+            if !self.memory.read(area, &mut now) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let (head, context) = now.split_at_mut(4);
+            let context: &mut [u8; CONTEXT_SIZE] = context.try_into().expect("一样大");
+            if !set {
+                // 浮点那一组在它自己的寄存器里，停在系统调用里时取不出来：答的是那一块里存着的
+                let float: [u8; 512] = context[CONTEXT_SIZE - 512..].try_into().expect("一样大");
+                wow::give(&mut given, context, &float, selectors);
+                given[..4].copy_from_slice(&answered_flags(asked, Where::Call).to_le_bytes());
+                return Ok(());
+            }
+            let mut flags = u16::from_le_bytes([head[0], head[1]]);
+            wow::take(&given, context, &mut flags);
+            head[..2].copy_from_slice(&flags.to_le_bytes());
+            self.memory.write(area, &now).then_some(()).ok_or(Status::ACCESS_VIOLATION)
+        })??;
+        if !set && !self.memory.write(at, &given) {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        Ok(())
+    }
+
     /// 文档「NtSetInformationThread」的 4 个参数：线程、设什么、从哪、多大。先只做线程名（第 38 类）：
     /// 正好一个 UNICODE_STRING（/name_short、/name_long 答 C0000004），长度是单数答 C000000D（/name_odd_length），
     /// 空的也行（/name_empty），进程的伪句柄答 C0000024（/name_on_process）
@@ -229,6 +336,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let class = a.get(1) as u32;
         if class == THREAD_ZERO_TLS_CELL {
             return self.zero_tls_cell(a);
+        }
+        if class == THREAD_WOW64_CONTEXT {
+            return self.narrow_context(a, true);
         }
         if class == THREAD_IMPERSONATION_TOKEN {
             return self.set_thread_impersonation(a);
@@ -297,9 +407,30 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 };
                 self.memory.write(cell, &0u64.to_le_bytes());
             }
+            if base_nt::wow::is_on() {
+                self.zero_narrow_tls_cell(index);
+            }
             Ok(())
         };
         zero().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 32 位那一份线程数据块里的那一格（32 位程序的 TlsAlloc 用的是它，每格 4 个字节）
+    fn zero_narrow_tls_cell(&self, index: u32) {
+        use base_nt::wow::{teb32, TEB_AFTER};
+        for teb in Thread::all().iter().map(|thread| thread.teb()).filter(|teb| *teb != 0) {
+            let teb = teb + TEB_AFTER;
+            let cell = if index < TLS_SLOTS {
+                teb + teb32::TLS_SLOTS + 4 * u64::from(index)
+            } else {
+                let mut slots = [0; 4];
+                if !self.memory.read(teb + teb32::TLS_EXPANSION_SLOTS, &mut slots) || slots == [0; 4] {
+                    continue;
+                }
+                u64::from(u32::from_le_bytes(slots)) + 4 * u64::from(index - TLS_SLOTS)
+            };
+            self.memory.write(cell, &0u32.to_le_bytes());
+        }
     }
 
     /// `NtGetNextThread` 没有公开文档，6 个参数参照 Wine 的 ntdll：进程、上一条线程（0 是从头）、要的权限、属性

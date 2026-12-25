@@ -1040,8 +1040,13 @@ impl<P: Pages> Space<P> {
         if image.is_none() {
             return Ok(self.low_first(regions, size, GRANULARITY, top_down));
         }
-        // 32 位的放到 4 GB 以上就改不了重定位了。实在没有低地址（arm64 的进程）也让它映射，反正不能执行
-        let low = image.filter(|image| !image.is_64());
+        // 32 位的放到 4 GB 以上就改不了重定位了。实在没有低地址（arm64 的进程）也让它映射，反正不能执行。
+        // 32 位程序的进程里，64 位的 dll 自己写的地址在 4 GB 以下的也留在下面（微软安全博客「Software defense: mitigating common
+        // exploitation techniques」：基址在 4 GB 以下的 64 位映像随机化时不出 4 GB）：借来的 wow64cpu.dll 靠它，32 位代码要跳得到
+        let below = |image: &&Arc<Image<P::Source>>| {
+            !image.is_64() || (crate::wow::is_on() && image.preferred() <= u32::MAX.into())
+        };
+        let low = image.filter(below);
         Ok(low.and_then(|_| self.find_low(regions, size, Bounds::below(u32::MAX.into()), top_down).ok()))
     }
 

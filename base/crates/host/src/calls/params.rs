@@ -60,7 +60,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 程序内存里的一个空字符串（只放一次，放不下答 0）
     fn empty_string(&self) -> u64 {
         *self.empty_scheme.get_or_init(|| {
-            self.space.allocate(0, 0, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE).map(|r| r.start).unwrap_or(0)
+            self.space
+                .allocate(0, base_nt::wow::zero_bits(), 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)
+                .map(|r| r.start)
+                .unwrap_or(0)
         })
     }
 }

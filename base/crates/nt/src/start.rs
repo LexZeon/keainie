@@ -33,6 +33,42 @@ const NORMALIZED: u32 = 1;
 /// 当前文件夹留着 260 个字的地方，改的时候不用重新申请（start/current_directory）
 const DIRECTORY_ROOM: usize = 260 * 2;
 
+/// 启动参数的两种摆法：64 位的（上面那些位置）、32 位的（[`crate::wow`]；位置照 Wine 的 include/winternl.h 的 RTL_USER_PROCESS_PARAMETERS32，
+/// 用它的头文件编了量的）。指针和句柄宽 `pointer` 个字节，别的一样
+struct Shape {
+    pointer: usize,
+    fixed: usize,
+    handles: [usize; 3],
+    /// 当前文件夹、映像路径、命令行、标题、桌面、lpReserved
+    texts: [usize; 6],
+    runtime: usize,
+    numbers: usize,
+    environment: usize,
+    environment_size: usize,
+}
+
+const WIDE: Shape = Shape {
+    pointer: 8,
+    fixed: FIXED,
+    handles: [STANDARD_INPUT, STANDARD_OUTPUT, STANDARD_ERROR],
+    texts: [CURRENT_DIRECTORY, IMAGE_PATH, COMMAND_LINE, WINDOW_TITLE, DESKTOP, SHELL_INFO],
+    runtime: RUNTIME_INFO,
+    numbers: STARTUP_NUMBERS,
+    environment: ENVIRONMENT,
+    environment_size: ENVIRONMENT_SIZE,
+};
+
+const NARROW: Shape = Shape {
+    pointer: 4,
+    fixed: 0x2a4,
+    handles: [0x18, 0x1c, 0x20],
+    texts: [0x24, 0x38, 0x40, 0x70, 0x78, 0x80],
+    runtime: 0x88,
+    numbers: 0x4c,
+    environment: 0x48,
+    environment_size: 0x290,
+};
+
 const PEB_IMAGE_BASE: usize = 0x10;
 pub const PEB_PARAMETERS: usize = 0x20;
 /// 会话号（文档「PEB structure」有 SessionId；位置照 Wine 的 include/winternl.h，64 位，ADR 0185）。
@@ -98,30 +134,40 @@ pub struct Start<'a> {
 impl Start<'_> {
     /// 摆成程序看到的样子，里面的指针按放在 `base` 来写。多大和 `base` 无关。
     pub fn lay_out(&self, base: u64) -> Result<Vec<u8>, Error> {
-        let mut block = vec![0; FIXED];
-        for (at, handle) in [(STANDARD_INPUT, self.input), (STANDARD_OUTPUT, self.output), (STANDARD_ERROR, self.error)]
-        {
-            put(&mut block, at, &handle.to_le_bytes());
+        self.lay_out_as(&WIDE, base)
+    }
+
+    /// 同 [`Start::lay_out`]，32 位程序看到的那一份
+    pub fn lay_out_32(&self, base: u32) -> Result<Vec<u8>, Error> {
+        self.lay_out_as(&NARROW, base.into())
+    }
+
+    fn lay_out_as(&self, shape: &Shape, base: u64) -> Result<Vec<u8>, Error> {
+        let pointer = shape.pointer;
+        let mut block = vec![0; shape.fixed.next_multiple_of(8)];
+        for (at, handle) in shape.handles.into_iter().zip([self.input, self.output, self.error]) {
+            put(&mut block, at, &handle.to_le_bytes()[..pointer]);
         }
         for (i, number) in self.startup.numbers.iter().enumerate() {
-            put(&mut block, STARTUP_NUMBERS + i * 4, &number.to_le_bytes());
+            put(&mut block, shape.numbers + i * 4, &number.to_le_bytes());
         }
-        for (at, text, room) in [
-            (CURRENT_DIRECTORY, self.directory, DIRECTORY_ROOM),
-            (IMAGE_PATH, self.image, 0),
-            (COMMAND_LINE, self.command_line, 0),
-            (WINDOW_TITLE, &self.startup.title, 0),
-            (DESKTOP, &self.startup.desktop, 0),
-            (SHELL_INFO, &self.startup.shell, 0),
-        ] {
+        let texts = [
+            (self.directory, DIRECTORY_ROOM),
+            (self.image, 0),
+            (self.command_line, 0),
+            (&*self.startup.title, 0),
+            (&self.startup.desktop, 0),
+            (&self.startup.shell, 0),
+        ];
+        for (at, (text, room)) in shape.texts.into_iter().zip(texts) {
             let text = wide(text)?;
-            // UNICODE_STRING：长度、能放多少（都是字节数，长度不算结尾的 0），再隔 4 个字节是地址
+            // UNICODE_STRING：长度、能放多少（都是字节数，长度不算结尾的 0），再是地址（64 位的先隔 4 个字节）
             let length = u16::try_from(text.len() - 2).map_err(|_| Error::TooLong)?;
             let whole = u16::try_from(text.len().max(room)).map_err(|_| Error::TooLong)?;
             let start = block.len();
             put(&mut block, at, &length.to_le_bytes());
             put(&mut block, at + 2, &whole.to_le_bytes());
-            put(&mut block, at + 8, &(base + start as u64).to_le_bytes());
+            put(&mut block, at + pointer, &(base + start as u64).to_le_bytes()[..pointer]);
             block.extend(&text);
             block.resize(start + usize::from(whole).next_multiple_of(8), 0);
         }
@@ -130,9 +176,9 @@ impl Start<'_> {
             let runtime = &self.startup.runtime;
             let length = u16::try_from(runtime.len()).map_err(|_| Error::TooLong)?;
             let start = block.len();
-            put(&mut block, RUNTIME_INFO, &length.to_le_bytes());
-            put(&mut block, RUNTIME_INFO + 2, &length.to_le_bytes());
-            put(&mut block, RUNTIME_INFO + 8, &(base + start as u64).to_le_bytes());
+            put(&mut block, shape.runtime, &length.to_le_bytes());
+            put(&mut block, shape.runtime + 2, &length.to_le_bytes());
+            put(&mut block, shape.runtime + pointer, &(base + start as u64).to_le_bytes()[..pointer]);
             block.extend(runtime);
             block.resize(block.len().next_multiple_of(8), 0);
         }
@@ -146,8 +192,8 @@ impl Start<'_> {
             block.extend([0; 2]);
         }
         let size = (block.len() - start) as u64;
-        put(&mut block, ENVIRONMENT, &(base + start as u64).to_le_bytes());
-        put(&mut block, ENVIRONMENT_SIZE, &size.to_le_bytes());
+        put(&mut block, shape.environment, &(base + start as u64).to_le_bytes()[..pointer]);
+        put(&mut block, shape.environment_size, &size.to_le_bytes()[..pointer]);
 
         block.resize(block.len().next_multiple_of(8), 0);
         let whole = u32::try_from(block.len()).map_err(|_| Error::TooLong)?;

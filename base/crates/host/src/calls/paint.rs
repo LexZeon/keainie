@@ -207,7 +207,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let size = crate::wine::dc_attr::SIZE as u64;
         if attrs.block == 0 || attrs.used + size > ATTR_BLOCK {
-            attrs.block = self.space.allocate(0, 0, ATTR_BLOCK, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE).ok()?.start;
+            attrs.block = self
+                .space
+                .allocate(0, base_nt::wow::zero_bits(), ATTR_BLOCK, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)
+                .ok()?
+                .start;
             attrs.used = 0;
         }
         attrs.used += size;

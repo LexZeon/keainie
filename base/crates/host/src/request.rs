@@ -14,6 +14,7 @@ use base_nt::apc::Apc;
 use base_nt::completion::Completion;
 use base_nt::thread::Thread;
 use base_nt::traffic::{Way, TRAFFIC};
+use base_nt::Memory as _;
 use base_nt::{Event, Status};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -56,10 +57,37 @@ fn was_last(waiting: &AtomicUsize) -> bool {
     waiting.fetch_sub(1, Ordering::AcqRel) == 1
 }
 
+/// 程序自己的那个 IO_STATUS_BLOCK 在哪。32 位程序的系统调用经 wow64.dll 来，`iosb` 是它在自己栈上临时摆的一个 64 位的，
+/// 一回去就没了，里面先写着程序那一个的地址（照 Wine 的 wow64.dll 的 `iosb_32to64`，LGPL，只看了接口；
+/// 做完时它见里面还是这个地址，就知道底座已经直接写过了）
+pub fn program_block(iosb: u64) -> u64 {
+    if !base_nt::wow::is_on() {
+        return iosb;
+    }
+    let mut at = [0; 8];
+    if ProgramMemory::new().read(iosb, &mut at) {
+        u64::from_ne_bytes(at)
+    } else {
+        0
+    }
+}
+
+/// 往 [`program_block`] 写结果：64 位的两个 8 字节，32 位的两个 4 字节。
+/// 状态最后写：别的线程只看它就知道做完了没有（文档「HasOverlappedIoCompleted」）
+pub fn put_block(at: u64, status: Status, information: u64) {
+    let memory = ProgramMemory::new();
+    if base_nt::wow::is_on() {
+        memory.write(at + 4, &(information as u32).to_ne_bytes());
+    } else {
+        memory.write(at + 8, &information.to_ne_bytes());
+    }
+    memory.write(at, &status.0.to_ne_bytes());
+}
+
 /// 一次请求做完以后要告诉谁
 #[derive(Debug)]
 pub struct Request {
-    /// IO_STATUS_BLOCK 在哪
+    /// 程序的 IO_STATUS_BLOCK 在哪（[`program_block`]）
     pub iosb: u64,
     pub event: Option<Arc<Event>>,
     /// 完成例程，和要跑它的线程
@@ -79,7 +107,7 @@ pub struct Request {
 
 impl Request {
     pub fn new(iosb: u64, value: u64, completion: Arc<Completion>, signal: Arc<Event>) -> Request {
-        let (event, apc, signal) = (None, None, Some(signal));
+        let (event, apc, signal, iosb) = (None, None, Some(signal), program_block(iosb));
         Request { iosb, event, apc, value, completion, signal, thread: 0, counts: None, waiting: false }
     }
 
@@ -115,10 +143,7 @@ impl Request {
         if let Some(way) = self.counts {
             TRAFFIC.moved(way, information);
         }
-        let memory = ProgramMemory::new();
-        // 状态最后写：别的线程只看它就知道做完了没有（文档「HasOverlappedIoCompleted」）
-        memory.write(self.iosb + 8, &information.to_ne_bytes());
-        memory.write(self.iosb, &status.0.to_ne_bytes());
+        put_block(self.iosb, status, information);
         if let Some(event) = self.event.as_ref().or(self.signal.as_ref()) {
             event.set();
         }

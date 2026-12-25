@@ -16,6 +16,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// 填进 `__wine_unixlib_handle` 的数。Wine 放的是 unix 侧函数表的地址；底座只要认得出是 ntdll 的
 pub const HANDLE: u64 = u64::from_le_bytes(*b"keainie\x01");
 
+/// 32 位 ntdll.dll 的那一份：编号一样，参数块里的指针是 4 个字节的
+pub const NARROW_HANDLE: u64 = u64::from_le_bytes(*b"keainie\x02");
+
 /// Wine 的 `enum ntdll_unix_funcs`，x86_64 上 9 种
 const NAMES: [&str; 9] = [
     "load_so_dll",
@@ -42,7 +45,8 @@ static TOLD: [AtomicBool; NAMES.len() + 2] = [const { AtomicBool::new(false) }; 
 impl<H: Host, P> Calls<H, P> {
     /// 一次 unix 调用，返回状态码。还没做的返回 STATUS_NOT_IMPLEMENTED，每种在终端里说一次（和系统调用一样）。
     pub fn unix_call(&self, handle: u64, code: u32, args: u64) -> u32 {
-        if handle != HANDLE {
+        let narrow = handle == NARROW_HANDLE;
+        if handle != HANDLE && !narrow {
             // 别的 dll 的 unix 库（ADR 0235）
             if let Some(status) = self.unix_libraries.call(handle, code, args) {
                 return status;
@@ -53,7 +57,7 @@ impl<H: Host, P> Calls<H, P> {
             return Status::NOT_IMPLEMENTED.0;
         }
         let status = match code {
-            DBG_WRITE => return self.debug_write(args),
+            DBG_WRITE => return self.debug_write(args, narrow),
             SYSTEM_TIME_PRECISE => {
                 if self.memory.write(args, &crate::calls::now().to_le_bytes()) {
                     Status::SUCCESS
@@ -81,13 +85,17 @@ impl<H: Host, P> Calls<H, P> {
 
     /// 参数块是 `{ const char *str; unsigned int len; }`，写到终端的错误输出（Wine 也写到 2 号）。
     /// 和 Wine 一样返回写了几个字节。
-    fn debug_write(&self, args: u64) -> u32 {
+    fn debug_write(&self, args: u64, narrow: bool) -> u32 {
+        let pointer = if narrow { 4 } else { 8 };
         let mut block = [0u8; 16];
-        if !self.memory.read(args, &mut block) {
+        if !self.memory.read(args, &mut block[..pointer * 2]) {
             return Status::ACCESS_VIOLATION.0;
         }
-        let at = u64::from_le_bytes(block[..8].try_into().expect("8 个字节"));
-        let len = (u32::from_le_bytes(block[8..12].try_into().expect("4 个字节")) as usize).min(LONGEST);
+        let mut at = [0u8; 8];
+        at[..pointer].copy_from_slice(&block[..pointer]);
+        let at = u64::from_le_bytes(at);
+        let len = u32::from_le_bytes(block[pointer..pointer + 4].try_into().expect("4 个字节"));
+        let len = (len as usize).min(LONGEST);
         let mut text = vec![0u8; len];
         if !self.memory.read(at, &mut text) {
             return Status::ACCESS_VIOLATION.0;

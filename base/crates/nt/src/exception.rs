@@ -18,6 +18,8 @@ const CONTEXT_EX: usize = 0x4d0;
 const RECORD: usize = 0x4f0;
 /// 出错时的 rip、cs、eflags、rsp、ss，给往回找栈帧用（`.seh_pushframe`）
 const MACHINE_FRAME: usize = 0x590;
+/// 记录有多大
+pub const RECORD_SIZE: usize = 0x98;
 /// 记录最多带几个参数（文档「EXCEPTION_RECORD structure」的 EXCEPTION_MAXIMUM_PARAMETERS）
 pub const MOST_PARAMETERS: usize = 15;
 
@@ -31,6 +33,20 @@ pub fn frame_at(rsp: u64) -> u64 {
 /// 不带扩展寄存器（ContextFlags 里没有 CONTEXT_XSTATE）：照 Wine 的 `context_init_xstate( context, NULL )` 填 CONTEXT_EX。
 pub fn frame(context: &[u8; SIZE], code: Status, information: &[u64]) -> [u8; FRAME_SIZE] {
     assert!(information.len() <= MOST_PARAMETERS, "记录最多带 15 个参数");
+    let mut record = [0u8; RECORD_SIZE];
+    let mut put = |at: usize, bytes: &[u8]| record[at..at + bytes.len()].copy_from_slice(bytes);
+    // 记录：状态码、标志 0（能接着执行）、没有套着的记录、出错的地址、参数
+    put(0, &code.0.to_le_bytes());
+    put(0x10, &crate::context::rip_of(context).to_le_bytes());
+    put(0x18, &(information.len() as u32).to_le_bytes());
+    for (i, value) in information.iter().enumerate() {
+        put(0x20 + 8 * i, &value.to_le_bytes());
+    }
+    frame_with(context, &record)
+}
+
+/// 同 [`frame`]，记录是现成的（`NtRaiseException`）
+pub fn frame_with(context: &[u8; SIZE], record: &[u8; RECORD_SIZE]) -> [u8; FRAME_SIZE] {
     let mut frame = [0u8; FRAME_SIZE];
     frame[..SIZE].copy_from_slice(context);
     let mut put = |at: usize, bytes: &[u8]| frame[at..at + bytes.len()].copy_from_slice(bytes);
@@ -40,13 +56,7 @@ pub fn frame(context: &[u8; SIZE], code: Status, information: &[u64]) -> [u8; FR
         put(CONTEXT_EX + 8 * i + 4, &length.to_le_bytes());
     }
     let rip = crate::context::rip_of(context);
-    // 记录：状态码、标志 0（能接着执行）、没有套着的记录、出错的地址、参数
-    put(RECORD, &code.0.to_le_bytes());
-    put(RECORD + 0x10, &rip.to_le_bytes());
-    put(RECORD + 0x18, &(information.len() as u32).to_le_bytes());
-    for (i, value) in information.iter().enumerate() {
-        put(RECORD + 0x20 + 8 * i, &value.to_le_bytes());
-    }
+    put(RECORD, record);
     let segments = crate::context::segments_of(context);
     put(MACHINE_FRAME, &rip.to_le_bytes());
     put(MACHINE_FRAME + 8, &u64::from(segments.cs).to_le_bytes());

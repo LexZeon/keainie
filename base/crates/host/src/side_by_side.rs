@@ -7,7 +7,8 @@
 //! - 一个运行时摆一次：放在底座文件夹的 `winsxs/<指纹>`（指纹见 [`crate::runtime_registry::fingerprint`]，运行时换了就换一个），
 //!   先摆在旁边再换名字，几个进程一起摆也不会看到摆了一半的。
 //! - dll 先试硬链接（不占地方），不在同一个卷上就复制（APFS 上复制是克隆）。
-//! - 只摆 64 位的（处理器 `amd64`）；32 位的（syswow64、`x86`）还没做。
+//! - 64 位的（处理器 `amd64`）和 32 位的（`x86`，运行时里有 `i386-windows` 才有）摆在同一个文件夹里，和真 Windows 一样：
+//!   文件夹的名字以处理器开头，不会撞。
 
 use std::path::{Path, PathBuf};
 
@@ -20,7 +21,11 @@ const RT_MANIFEST: u16 = 24;
 /// 只是要程序集的程序拿到旧版）
 pub fn folder(system: &Path, print: &str, base: &Path, verbose: bool) -> Option<PathBuf> {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in print.as_bytes() {
+    let narrow = system.with_file_name("i386-windows");
+    let narrow = narrow.is_dir().then_some(narrow);
+    // 以前只摆 64 位的，那时摆好的不能接着用
+    let kind = if narrow.is_some() { "+x86" } else { "" };
+    for &b in print.as_bytes().iter().chain(kind.as_bytes()) {
         hash = (hash ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
     }
     let home = base.join("winsxs");
@@ -30,7 +35,11 @@ pub fn folder(system: &Path, print: &str, base: &Path, verbose: bool) -> Option<
     }
     let building = home.join(format!("{hash:016x}.{}.tmp", std::process::id()));
     let _ = std::fs::remove_dir_all(&building);
-    let placed = build(system, &building).and_then(|count| std::fs::rename(&building, &done).map(|()| count));
+    let both = || {
+        let wide = build(system, "amd64", &building)?;
+        narrow.map_or(Ok(wide), |narrow| Ok(wide + build(&narrow, "x86", &building)?))
+    };
+    let placed = both().and_then(|count| std::fs::rename(&building, &done).map(|()| count));
     match placed {
         Ok(count) => {
             if verbose {
@@ -54,7 +63,7 @@ pub fn folder(system: &Path, print: &str, base: &Path, verbose: bool) -> Option<
 }
 
 /// 把 `system` 里每个 dll 带的清单摆进 `into`（`manifests\<名>.manifest`、`<名>\<文件>`），答摆了几个程序集
-fn build(system: &Path, into: &Path) -> std::io::Result<usize> {
+fn build(system: &Path, arch: &str, into: &Path) -> std::io::Result<usize> {
     std::fs::create_dir_all(into.join("manifests"))?;
     let mut names: Vec<std::ffi::OsString> = std::fs::read_dir(system)?
         .filter_map(Result::ok)
@@ -70,7 +79,7 @@ fn build(system: &Path, into: &Path) -> std::io::Result<usize> {
         let Ok(image) = base_pe::Image::parse(map.bytes()) else { continue };
         let Ok(manifests) = image.named_resources(RT_MANIFEST, "WINE_MANIFEST") else { continue };
         for manifest in manifests {
-            let Some(placed) = side_by_side::place(manifest, "amd64") else { continue };
+            let Some(placed) = side_by_side::place(manifest, arch) else { continue };
             let folder = into.join(&placed.folder);
             std::fs::create_dir_all(&folder)?;
             std::fs::write(into.join("manifests").join(format!("{}.manifest", placed.folder)), &placed.manifest)?;

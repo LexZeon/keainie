@@ -68,10 +68,7 @@ impl Request {
         if !bytes.is_empty() {
             memory.write(self.buffer, bytes);
         }
-        let mut result = [0u8; 16];
-        result[..4].copy_from_slice(&status.0.to_le_bytes());
-        result[8..].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
-        memory.write(self.io_status_block, &result);
+        crate::request::put_block(self.io_status_block, status, bytes.len() as u64);
         let file = self.file.upgrade();
         // 给了事件的只触发事件，文件还是没触发（Window/watch_pending 的 file=258）
         if let (Some(file), None) = (&file, &self.event) {

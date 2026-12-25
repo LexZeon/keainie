@@ -22,6 +22,25 @@ pub fn request(context: Box<Context>) {
     WANTED.set(Some(context));
 }
 
+/// 异常记录（文档「EXCEPTION_RECORD structure」，64 位的 0x98 字节）
+pub type Record = [u8; base_nt::exception::RECORD_SIZE];
+
+thread_local! {
+    static RAISED: Cell<Option<Box<Record>>> = const { Cell::new(None) };
+}
+
+/// 这次系统调用回去时，不回到调用的地方，照 `context` 的寄存器把 `record` 这个异常交给程序（`NtRaiseException` 的第一次机会）
+pub fn raise(context: Box<Context>, record: Box<Record>) {
+    RAISED.set(Some(record));
+    WANTED.set(Some(context));
+}
+
+/// 拿走要交的异常；没有就是 None。[`take`] 答了有才用问
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+pub(crate) fn take_raised() -> Option<Box<Record>> {
+    RAISED.take()
+}
+
 /// 拿走要接着执行的那一份；没有就是 None。在 Mac 那一侧用。
 pub fn take() -> Option<Box<Context>> {
     WANTED.take()

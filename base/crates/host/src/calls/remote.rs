@@ -156,6 +156,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 从一个进程的 `source` 搬 `size` 个字节到另一个进程的 `to`（None 是这个进程）：答搬了多少、搬全了没有。
     /// 碰到不能读的那块、不能写的那页就停，前面的算数（xpart.c 的 `10000_of_18000`、`half_buffer`、`hole`）
+    /// 别的进程跑的是给哪种处理器的程序：看它那边主映像的文件头（PEB 的 ImageBaseAddress 在第 0x10 字节）。问不到的当 64 位的
+    pub(super) fn machine_of(&self, other: &H::Process) -> u16 {
+        let read = |at: u64, size: u64| {
+            let piece = self.read_piece(Some(other), at, size).ok()?;
+            let mut bytes = [0u8; 8];
+            bytes.get_mut(..piece.len())?.copy_from_slice(&piece);
+            (piece.len() as u64 == size).then(|| u64::from_le_bytes(bytes))
+        };
+        let machine = || {
+            use base_nt::process::Process as _;
+            let image = read(other.peb().checked_add(0x10).filter(|at| *at != 0x10)?, 8)?;
+            let header = read(image.checked_add(0x3c)?, 4)?;
+            read(image.checked_add(header + 4)?, 2)
+        };
+        machine().map_or(base_pe::MACHINE_AMD64, |machine| machine as u16)
+    }
+
     pub(super) fn copy_between(
         &self,
         (from, source): (Option<&H::Process>, u64),

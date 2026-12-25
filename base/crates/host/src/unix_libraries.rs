@@ -75,12 +75,15 @@ unsafe fn put_host_name(args: u64, name: &str) -> u32 {
 #[derive(Default)]
 pub struct Libraries {
     /// 按 `.so` 的路径记：问过的不再装，答案一样
-    asked: Mutex<HashMap<PathBuf, Result<u64, Status>>>,
+    /// 和要哪张表（32 位的 dll 用收 32 位参数块的那张）
+    asked: Mutex<HashMap<(PathBuf, bool), Result<u64, Status>>>,
     /// 给出去的表和它有几项。unix 调用每次都要查，先查这里
     tables: RwLock<Vec<(u64, usize)>>,
     /// 这个环境的电脑名（[`Libraries::set_host_name`]），和运行时的 ws2_32 那张表
     host_name: OnceLock<String>,
     sockets: OnceLock<u64>,
+    /// 同上，收 32 位参数块的那张
+    narrow_sockets: OnceLock<u64>,
     /// 运行时自己的 unix 库在哪个文件夹：不装
     runtime: OnceLock<PathBuf>,
 }
@@ -101,23 +104,25 @@ impl Libraries {
         let _ = self.host_name.set(name.to_string());
     }
 
-    /// 1000 类：映像的文件在 Mac 上的 `image`，答它的 unix 库的表在哪。
-    pub fn functions_of(&self, image: &Path) -> Result<u64, Status> {
+    /// 1000、1001 类：映像的文件在 Mac 上的 `image`，答它的 unix 库的表在哪。`narrow`：32 位的 dll 要的，
+    /// 是同一个 `.so` 里另一张表 `__wine_unix_call_wow64_funcs`（include/wine/unixlib.h）
+    pub fn functions_of(&self, image: &Path, narrow: bool) -> Result<u64, Status> {
         let so = beside(image).ok_or(Status::DLL_NOT_FOUND)?;
         let replaced = so.file_name().is_some_and(|name| REPLACED.iter().any(|r| name == *r));
         if replaced && self.runtime.get().is_some_and(|runtime| so.parent() == Some(runtime.as_path())) {
             return Err(Status::DLL_NOT_FOUND);
         }
         let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(answer) = asked.get(&so) {
+        let key = (so, narrow);
+        if let Some(answer) = asked.get(&key) {
             return *answer;
         }
-        let answer = self.load(&so);
-        asked.insert(so, answer);
+        let answer = self.load(&key.0, narrow);
+        asked.insert(key, answer);
         answer
     }
 
-    fn load(&self, so: &Path) -> Result<u64, Status> {
+    fn load(&self, so: &Path, narrow: bool) -> Result<u64, Status> {
         // 和 Wine 一样：打不开就是没有
         if !so.is_file() {
             return Err(Status::DLL_NOT_FOUND);
@@ -144,15 +149,16 @@ impl Libraries {
         // 对过布局的 DXMT 才给它窗口表（ADR 0238）
         let file_name = so.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
         crate::macdrv::library_loaded(&file_name, needs.uuid);
+        let name = if narrow { c"__wine_unix_call_wow64_funcs" } else { c"__wine_unix_call_funcs" };
         // 安全：名字以 0 结尾，库开着
-        let table = unsafe { libc::dlsym(library, c"__wine_unix_call_funcs".as_ptr()) };
+        let table = unsafe { libc::dlsym(library, name.as_ptr()) };
         if table.is_null() {
             return Err(Status::ENTRYPOINT_NOT_FOUND);
         }
         let table = table as u64;
         let of_runtime = self.runtime.get().is_some_and(|runtime| so.parent() == Some(runtime.as_path()));
         if of_runtime && file_name == "ws2_32.so" {
-            let _ = self.sockets.set(table);
+            let _ = if narrow { &self.narrow_sockets } else { &self.sockets }.set(table);
         }
         self.tables.write().unwrap_or_else(PoisonError::into_inner).push((table, length(table)));
         Ok(table)
@@ -165,6 +171,16 @@ impl Libraries {
         drop(tables);
         if code as usize >= length {
             return Some(Status::NOT_IMPLEMENTED.0);
+        }
+        if code == HOST_NAME && self.narrow_sockets.get() == Some(&handle) {
+            if let Some(name) = self.host_name.get() {
+                // 安全：同下，32 位的参数块：地址、大小各 4 个字节
+                return Some(unsafe {
+                    let [at, size] = (args as *const [u32; 2]).read_unaligned();
+                    let wide = [u64::from(at), u64::from(size)];
+                    put_host_name((&raw const wide) as u64, name)
+                });
+            }
         }
         if code == HOST_NAME && self.sockets.get() == Some(&handle) {
             if let Some(name) = self.host_name.get() {
@@ -193,7 +209,9 @@ fn real(path: &Path) -> PathBuf {
 fn beside(image: &Path) -> Option<PathBuf> {
     let arch = std::env::consts::ARCH;
     let folder = image.parent()?;
-    if folder.file_name()? != format!("{arch}-windows").as_str() {
+    let of = folder.file_name()?;
+    // 32 位的 dll 用的也是 64 位的 unix 库：Mac 那一侧没有 32 位的
+    if of != format!("{arch}-windows").as_str() && of != "i386-windows" {
         return None;
     }
     let mut name = image.file_stem()?.to_os_string();

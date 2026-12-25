@@ -12,20 +12,20 @@ pub const SIZE: usize = 0x4d0;
 pub const FULL: u32 = 0x10_000b;
 
 const CONTEXT_FLAGS: usize = 0x30;
-const MXCSR: usize = 0x34;
+pub(crate) const MXCSR: usize = 0x34;
 const SEG_CS: usize = 0x38;
 const SEG_DS: usize = 0x3a;
 const SEG_ES: usize = 0x3c;
 const SEG_FS: usize = 0x3e;
 const SEG_GS: usize = 0x40;
 const SEG_SS: usize = 0x42;
-const EFLAGS: usize = 0x44;
+pub(crate) const EFLAGS: usize = 0x44;
 const RCX: usize = 0x80;
 const RDX: usize = 0x88;
 pub(crate) const RSP: usize = 0x98;
 pub(crate) const RIP: usize = 0xf8;
 /// FltSave（512 字节的 `XMM_SAVE_AREA32`）从这里开始；它的 ControlWord 在开头，MxCsr 在 0x18
-const FLT_SAVE: usize = 0x100;
+pub(crate) const FLT_SAVE: usize = 0x100;
 
 /// ContextFlags 里的几组（文档「CONTEXT structure」）：都带着 x86_64 那一位
 const CONTROL: u32 = 0x10_0001;

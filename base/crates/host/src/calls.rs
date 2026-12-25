@@ -194,6 +194,7 @@ mod keyed;
 mod keys;
 mod monitor;
 mod more;
+mod narrow;
 mod objects;
 mod ownmenu;
 mod paint;
@@ -534,8 +535,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         view: u32,
     ) -> Result<(Range<u64>, Status), Status> {
         let handle = self.section_of(file, file_access, attributes, protect)?;
-        let call =
-            MapView { base: 0, zero_bits: 0, commit_size: 0, offset: 0, size: 0, top_down: false, protect: view };
+        // 映像自己有该放哪的规矩；别的（API 集合表）32 位程序也要够得着
+        let zero_bits = if attributes & SEC_IMAGE == 0 { base_nt::wow::zero_bits() } else { 0 };
+        let call = MapView { base: 0, zero_bits, commit_size: 0, offset: 0, size: 0, top_down: false, protect: view };
         let mapped = section::find(&self.handles, handle, 0).and_then(|section| self.space.map_view(&section, call));
         // 视图自己拿着 section，句柄不用留
         self.handles.close(handle);
@@ -1520,9 +1522,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         const MEMORY_BASIC_INFORMATION: u32 = 0;
         // Wine 自己的一类（MemoryWineUnixFuncs），不是 Windows 的：dll 问自己的 unix 库（ADR 0235）
         const MEMORY_WINE_UNIX_FUNCS: u32 = 1000;
+        // 同一个问题，替 32 位的 dll 问的（wow64.dll 转过来）：要的是收 32 位参数块的那张表
+        const MEMORY_WINE_UNIX_WOW64_FUNCS: u32 = 1001;
         match a.get(2) as u32 {
             MEMORY_BASIC_INFORMATION => {}
-            MEMORY_WINE_UNIX_FUNCS => return self.unix_functions(a),
+            MEMORY_WINE_UNIX_FUNCS | MEMORY_WINE_UNIX_WOW64_FUNCS => return self.unix_functions(a),
             1..=0xff => return self.query_memory_more(a),
             _ => return Status::INVALID_INFO_CLASS,
         }
@@ -1564,7 +1568,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return Err(Status::ACCESS_VIOLATION);
             }
             let image = self.space.image_at(a.get(1)).ok_or(Status::DLL_NOT_FOUND)?;
-            let table = self.unix_libraries.functions_of(image.origin().ok_or(Status::DLL_NOT_FOUND)?)?;
+            let narrow = a.get(2) as u32 != 1000;
+            let table = self.unix_libraries.functions_of(image.origin().ok_or(Status::DLL_NOT_FOUND)?, narrow)?;
             self.memory.write(a.get(3), &table.to_le_bytes());
             Ok(())
         };
@@ -1872,7 +1877,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             size(0);
             return Status::INVALID_INFO_CLASS;
         }
-        if length != 0 && at % ALIGNMENT != 0 {
+        // 32 位的真 Windows 也这么核对（/aligned_two），可借来的 32 位 kernel32.dll 的 GlobalGetAtomNameW 拿栈上只按 2 对齐的
+        // 一块来问（它自己的内核不核对）：照答的话，32 位程序的全局原子一个名字也查不出来
+        if length != 0 && at % ALIGNMENT != 0 && !base_nt::wow::is_on() {
             return Status::DATATYPE_MISALIGNMENT;
         }
         if length < HEADER {
@@ -2430,7 +2437,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let flush = || {
             let read = |at| self.memory.read_i64(at).filter(|_| self.memory.can_write(at, 8)).map(|v| v as u64);
             let (Some(base), Some(size)) = (read(base_at), read(size_at)) else { return Err(Status::ACCESS_VIOLATION) };
-            if !self.memory.can_write(io, 16) {
+            // 32 位进程里 wow64.dll 把程序给的那个地址原样递过来，指的是 32 位的 IO_STATUS_BLOCK（状态 4 字节、Information 4 字节）：
+            // 照 64 位的写 16 个字节会盖掉它后面的，kernelbase 的 FlushViewOfFile 就回不去了
+            let room = if base_nt::wow::is_on() { 8 } else { 16 };
+            if !self.memory.can_write(io, room) {
                 return Err(Status::ACCESS_VIOLATION);
             }
             process::check_is_this(&self.handles, a.handle(0), PROCESS_VM_OPERATION)?;
@@ -2438,7 +2448,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let status = flushed.err().unwrap_or(Status::SUCCESS);
             let mut block = [0; 16];
             block[..4].copy_from_slice(&status.0.to_ne_bytes());
-            self.memory.write(io, &block);
+            self.memory.write(io, &block[..room as usize]);
             if let Ok(start) = flushed {
                 self.memory.write(base_at, &start.to_ne_bytes());
             }
@@ -2493,7 +2503,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Err(Status::NOT_IMPLEMENTED);
         }
         let size = crate::wine::GDI_HANDLE_COUNT * crate::wine::GDI_ENTRY_SIZE;
-        let at = self.space.allocate(0, 0, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)?.start;
+        // 32 位的 gdi32.dll 也看它，要放在低处
+        let low = base_nt::wow::zero_bits();
+        let at = self.space.allocate(0, low, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)?.start;
         let (table, writes) = crate::gdi::Table::new(at);
         for (address, entry) in writes {
             if !self.memory.write(address, &entry) {
@@ -3902,6 +3914,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     ) -> Option<(i64, Vec<u8>)> {
         use crate::wine::{send_params, CALL_WIN_PROC, WIN_PROC_PACKED};
         let (procedure, ansi) = self.windows.with(u64::from(hwnd), |w| (w.procedure, w.ansi))?;
+        // 32 位程序发来的、lParam 指着结构的（[`narrow`]）：内容打包带去，窗口过程改了的写回来
+        let from_narrow =
+            if packed.is_empty() { self.narrow_packed(message, wparam, lparam, ansi_message) } else { Vec::new() };
+        let packed = if from_narrow.is_empty() { packed } else { &from_narrow };
         // 钩子（[`hook`]）：发给窗口过程的前后
         self.before_procedure(hwnd, message, wparam, lparam, packed);
         let mut block = send_params(procedure, hwnd, message, wparam, lparam, ansi_message, ansi).to_vec();
@@ -3914,6 +3930,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return None;
         }
         let result = i64::from_le_bytes(data[..8].try_into().unwrap());
+        if !from_narrow.is_empty() {
+            self.narrow_answered(message, wparam, lparam, &data[8..]);
+        }
         self.after_procedure(hwnd, message, wparam, lparam, result, &data[8..]);
         Some((result, data[8..].to_vec()))
     }
@@ -5517,6 +5536,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         let ansi_message = a.get(6) as u32 != 0;
         if thread != Self::thread_id() {
+            let answer = self.send_as(full, a.get(1) as u32, a.get(2), a.get(3), ansi_message);
+            return wide(answer.unwrap_or(0) as u64);
+        }
+        // 32 位程序发的、lParam 指着临时换出来的结构（[`narrow`]）：底座自己调，不能交回程序去调
+        if narrow::is_temporary(a.get(3)) {
             let answer = self.send_as(full, a.get(1) as u32, a.get(2), a.get(3), ansi_message);
             return wide(answer.unwrap_or(0) as u64);
         }
@@ -8669,10 +8693,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 第二次机会：借来的 kernelbase 的 `RaiseFailFastException`、没人接的异常走这里。真 Windows 没有调试器时整个进程以
     /// 记录里的代码结束，什么处理都不再叫（答案 fastfail/raise_*：记录是 E0000042 退出码就是 E0000042，不给记录时
     /// kernelbase 自己填的 C0000602）。记录读不了答 STATUS_ACCESS_VIOLATION（没量过，照底座读不了参数时的一贯答法）。
-    /// 第一次机会（照给的上下文把异常交给程序）还没做
+    /// 第一次机会：照给的上下文把异常交给程序，和它自己在那里出了错一样，从 ntdll.dll 的 `KiUserExceptionDispatcher` 起
+    /// （照名字和参数，没问过真 Windows；32 位程序的 `RaiseException` 经 wow64.dll 从这里来）
     fn raise_exception(&self, a: &Arguments) -> Status {
         if a.get(2) as u8 != 0 {
-            return Status::NOT_IMPLEMENTED;
+            let mut record = Box::new([0u8; base_nt::exception::RECORD_SIZE]);
+            let mut context = Box::new(crate::resume::Context([0; base_nt::context::SIZE]));
+            if !self.memory.read(a.get(0), &mut record[..]) || !self.memory.read(a.get(1), &mut context.0) {
+                return Status::ACCESS_VIOLATION;
+            }
+            if let Err(status) = base_nt::context::prepare_to_continue(&mut context.0) {
+                return status;
+            }
+            crate::resume::raise(context, record);
+            return Status::SUCCESS;
         }
         let mut code = [0u8; 4];
         if !self.memory.read(a.get(0), &mut code) {
@@ -9100,7 +9134,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 让 `thread` 停下来（没挂起的临时挂起一下），照它停在哪、它的寄存器做 `f`，做完恢复临时那一次。
     /// 自己的：停在这次系统调用里。停不下来（2 秒没停）答 STATUS_UNSUCCESSFUL
-    fn with_stopped<R>(
+    pub(super) fn with_stopped<R>(
         &self,
         thread: &Arc<base_nt::thread::Thread>,
         f: impl FnOnce(base_nt::context::Where, &[u8; base_nt::context::SIZE]) -> R,
