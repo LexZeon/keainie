@@ -507,12 +507,12 @@ impl Descriptor {
         }
         let need = wanted & !MAXIMUM_ALLOWED;
         let Some(dacl) = &self.dacl else { return anyone(class, wanted) };
-        let mut got = if me.is(&self.owner) { READ_CONTROL | WRITE_DAC } else { 0 };
+        let mut got = if me.is(&self.owner, false) { READ_CONTROL | WRITE_DAC } else { 0 };
         let mut blocked = 0;
         for ace in dacl.aces.iter().filter(|ace| ace.flags & INHERIT_ONLY == 0) {
             match ace.rule() {
-                Some((mask, sid)) if ace.kind == ALLOWED && me.is(&sid) => got |= mask & !blocked,
-                Some((mask, sid)) if ace.kind == DENIED && me.is(&sid) => blocked |= mask & !got,
+                Some((mask, sid)) if ace.kind == ALLOWED && me.is(&sid, false) => got |= mask & !blocked,
+                Some((mask, sid)) if ace.kind == DENIED && me.is(&sid, true) => blocked |= mask & !got,
                 _ => {}
             }
         }

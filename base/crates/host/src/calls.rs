@@ -119,6 +119,8 @@ const OUTSIDE_THREAD: u64 = 4;
 /// 文档只说不是 0）
 const WAS_VISIBLE: u32 = 24;
 
+/// 查令牌：连着的那个（文档「TOKEN_INFORMATION_CLASS」）
+const TOKEN_LINKED_TOKEN: u32 = 19;
 const CREATE_SUSPENDED: u32 = 0x1;
 const CREATE_SKIP_THREAD_ATTACH: u32 = 0x2;
 const CREATE_HIDE_FROM_DEBUGGER: u32 = 0x4;
@@ -3020,7 +3022,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Ok(())
     }
 
-    /// 文档「NtQueryInformationToken」的 5 个参数：令牌、查什么、放在哪、多大、实际要多大放在哪。
+    /// 文档「NtQueryInformationToken」（「TOKEN_INFORMATION_CLASS」，19 是 TokenLinkedToken）的 5 个参数：令牌、查什么、放在哪、多大、实际要多大放在哪。
     fn query_token(&self, a: &Arguments) -> Status {
         let query = || {
             let class = a.get(1) as u32;
@@ -3037,7 +3039,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.memory.write(a.get(4), &(answer.size as u32).to_le_bytes());
                 return Err(Status::INFO_LENGTH_MISMATCH);
             }
-            self.give_at_least(a.get(2), a.get(3) & 0xffff_ffff, a.get(4), &answer)
+            self.give_at_least(a.get(2), a.get(3) & 0xffff_ffff, a.get(4), &answer)?;
+            // 连着的那个令牌：地方够了才放进句柄表
+            if class == TOKEN_LINKED_TOKEN {
+                let token = base_nt::token::find(&self.handles, &self.token, a.handle(0), base_nt::token::TOKEN_QUERY)?;
+                let linked = Object::Token(Arc::new(token.linked()?));
+                let handle =
+                    self.handles.insert_with(linked, base_nt::token::TOKEN_ALL_ACCESS, HandleFlags::default(), None);
+                self.memory.write(a.get(2), &(handle as u64).to_le_bytes());
+            }
+            Ok(())
         };
         match query() {
             Ok(()) => Status::SUCCESS,

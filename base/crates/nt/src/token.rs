@@ -109,10 +109,15 @@ pub struct Identity {
     groups: Vec<Sid>,
 }
 
+/// 这个进程提了权没有（[`Token::become_full`]）：管理员那两组准的时候也算数
+static FULL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 impl Identity {
-    /// 用户自己，或者在的组
-    pub fn is(&self, sid: &Sid) -> bool {
-        *sid == self.user || self.groups.contains(sid)
+    /// 用户自己，或者在的组；`deny` 是问「不准」的那种，没提权时管理员那两组只管拒绝（文档「SID Attributes in an Access Token」）
+    pub fn is(&self, sid: &Sid, deny: bool) -> bool {
+        *sid == self.user
+            || self.groups.contains(sid)
+            || is_powerful(sid) && (deny || FULL.load(std::sync::atomic::Ordering::Relaxed))
     }
 }
 
@@ -122,16 +127,23 @@ pub fn identity() -> &'static Identity {
     WHO.get_or_init(|| {
         let token = Token::this_process();
         let (_, group) = token.owner_and_group();
-        let groups =
-            token.state().groups.iter().filter(|(_, s)| s & INTEGRITY == 0).map(|(sid, _)| sid.clone()).collect();
+        let state = token.state().clone();
+        let groups = state.groups.into_iter().filter(|(_, s)| s & (INTEGRITY | DENY_ONLY) == 0).map(|(sid, _)| sid);
+        let groups = groups.collect();
         let logon = token.logon().unwrap_or_else(|| token.user.clone());
         Identity { user: token.user, group, logon, groups }
     })
 }
 
-/// 完整性等级（文档「Well-known SIDs」的 Mandatory Label）：低、中
+/// 完整性等级（文档「Well-known SIDs」的 Mandatory Label）：低、中、高
 pub const LOW: u32 = 0x1000;
 pub const MEDIUM: u32 = 0x2000;
+const HIGH: u32 = 0x3000;
+
+/// 提了权的那个、没提权的那个（文档「TOKEN_ELEVATION_TYPE」的 TokenElevationTypeFull、TokenElevationTypeLimited）。
+/// 没有两个之分的账号是 1（TokenElevationTypeDefault）
+const FULL_ONE: u8 = 2;
+const LIMITED_ONE: u8 = 3;
 
 /// 冒充到什么程度（文档「SECURITY_IMPERSONATION_LEVEL」）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -199,6 +211,8 @@ struct State {
     dacl: Option<Acl>,
     integrity: u32,
     ui_access: bool,
+    /// 提了权的还是没提权的（[`FULL_ONE`]、[`LIMITED_ONE`]），或者不分（1）
+    elevation: u8,
     /// 改一次换一个（TOKEN_STATISTICS 的 ModifiedId）
     modified: u64,
 }
@@ -238,12 +252,20 @@ const SE_PRIVILEGE_REMOVED: u32 = 0x4;
 /// 文档「Privilege Constants」里的特权号从 2（SeCreateTokenPrivilege）到 36（SeDelegateSessionUserImpersonatePrivilege）
 const KNOWN_PRIVILEGES: std::ops::RangeInclusive<u64> = 2..=36;
 
-/// 普通用户（底座的令牌是普通用户、没提权，ADR 0195）有的特权：文档「User Rights Assignment」里工作站上默认给 Users 的
+/// 没提权的（底座的令牌一开始是没提权的，ADR 0195）有的特权：文档「User Rights Assignment」里工作站上默认给 Users 的
 /// 关机（19）、跳过遍历检查（23）、从扩展坞取下（25）、加大工作集（33）、改时区（34）。只有跳过遍历检查默认开着
 /// （真 Windows 的 NtAdjustPrivilegesToken/disable_change_notify 答旧状态 3）
 fn standard_user_privileges() -> Vec<(u64, u32)> {
     let on = SE_PRIVILEGE_ENABLED | SE_PRIVILEGE_ENABLED_BY_DEFAULT;
     vec![(19, 0), (23, on), (25, 0), (33, 0), (34, 0)]
+}
+
+/// 提了权的管理员有的特权，开着的只有 23、29、30（`TK/privileges`）
+fn administrator_privileges() -> Vec<(u64, u32)> {
+    const HELD: [u64; 24] =
+        [5, 8, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20, 22, 23, 24, 25, 28, 29, 30, 33, 34, 35, 36];
+    let on = SE_PRIVILEGE_ENABLED | SE_PRIVILEGE_ENABLED_BY_DEFAULT;
+    HELD.map(|luid| (luid, if matches!(luid, 23 | 29 | 30) { on } else { 0 })).to_vec()
 }
 
 /// [`Token::adjust`] 的结果：改之前的（只记真变了的），是不是要的都给了
@@ -256,14 +278,20 @@ pub struct Adjusted {
 impl Token {
     /// 这个进程的令牌。用户照本机账号的样子：颁发机构 5、5 段、第一段 21（/user_layout）。
     /// 后面几段每台机器、每个用户都不一样，题不问，程序也不该依赖；这里取 0、0、0、1000。
-    /// 组照真 Windows 上一个本机账号自己登录的样子（`mine_2`、`tu_2`），去掉管理员那两组；完整性是中等
-    /// （文档「Mandatory Integrity Control」：普通用户是 medium）。
+    /// 组照真 Windows 上一个本机账号自己登录的样子（`mine_2`、`tu_2`）；完整性是中等（文档「Mandatory Integrity Control」：
+    /// 普通用户是 medium）。
+    ///
+    /// 这个用户是管理员，平常拿的是没提权的那个令牌：装 Windows 时建的账号就是这样（文档「How User Account Control works」：
+    /// 管理员登录时做两个令牌，程序平常用普通用户的那个，管理员的组、特权都去掉了）。管理员那两组还在，只拿来拒绝（`tu_2`）。
+    /// 说自己要管理员的程序（清单里的 requestedExecutionLevel、外壳的 runas）换成另一个，[`Token::linked`]
     pub fn this_process() -> Token {
         let (user, users) = (Sid::new(5, &[21, 0, 0, 0, 1000]), Sid::new(5, &[21, 0, 0, 0, 513]));
         let session = LOGON_SESSION;
         let logon = Sid::new(5, &[5, 0, session as u32]);
-        let normal: [(u64, &[u32]); 9] = [
+        let normal: [(u64, &[u32]); 11] = [
             (1, &[0]),       // 所有人
+            (5, &[114]),     // 本机账号，还是管理员
+            (5, &[32, 544]), // 管理员
             (5, &[32, 545]), // 用户
             (5, &[4]),       // 坐在电脑前的
             (2, &[1]),       // 控制台登录
@@ -275,7 +303,12 @@ impl Token {
         ];
         let mut groups = vec![(users.clone(), NORMAL)];
         groups.extend(normal.map(|(authority, parts)| (Sid::new(authority, parts), NORMAL)));
-        groups.insert(7, (logon, LOGON | NORMAL));
+        for (sid, state) in &mut groups {
+            if is_powerful(sid) {
+                *state = DENY_ONLY;
+            }
+        }
+        groups.insert(9, (logon, LOGON | NORMAL));
         groups.push((Sid::new(16, &[MEDIUM]), INTEGRITY));
         let state = State {
             groups,
@@ -284,9 +317,58 @@ impl Token {
             dacl: Some(default_dacl(&user)),
             integrity: MEDIUM,
             ui_access: false,
+            elevation: LIMITED_ONE,
             modified: next_id(),
         };
         Token::made(user, session, standard_user_privileges(), state)
+    }
+
+    /// 同一次登录的另一个（文档「TOKEN_LINKED_TOKEN」）：没提权的答提了权的，提了权的答没提权的，不分两个的没有（C000005F，`/linked_8`）。
+    /// 提了权的照真 Windows 上管理员的样子：组 `TK/groups`、特权 `TK/privileges`、完整性是高。
+    /// 真 Windows 只给没有 SeTcbPrivilege 的程序一个只能识别的（同一篇文档），提权由系统的服务办；底座没有那个服务，
+    /// 借来的 ntdll、shell32 拿它直接当子进程、自己的令牌，所以给的是主令牌
+    pub fn linked(&self) -> Result<Token, Status> {
+        match self.state().elevation {
+            LIMITED_ONE => {
+                let full = Token::this_process();
+                full.raise();
+                Ok(full)
+            }
+            FULL_ONE => Ok(Token::this_process()),
+            _ => Err(Status::NO_SUCH_LOGON_SESSION),
+        }
+    }
+
+    /// 没提权的变成提了权的
+    fn raise(&self) {
+        *self.privileges() = administrator_privileges();
+        let mut state = self.state();
+        for (sid, now) in &mut state.groups {
+            if is_powerful(sid) {
+                *now = if sid.parts.len() == 2 { NORMAL | GROUP_OWNER } else { NORMAL };
+            } else if *now & INTEGRITY != 0 {
+                *sid = Sid::new(16, &[HIGH]);
+            }
+        }
+        (state.integrity, state.elevation, state.modified) = (HIGH, FULL_ONE, next_id());
+    }
+
+    /// 这个进程换成 `new`（设进程第 9 类 ProcessAccessToken）。只有一种用法：借来的 ntdll 开门时看清单要管理员，拿同一次登录里
+    /// 提了权的那个来换；别的真 Windows 要 SeAssignPrimaryTokenPrivilege（文档「Privilege Constants」），答 C0000061
+    pub fn become_full(&self, new: &Token) -> Result<(), Status> {
+        let plain = !new.impersonation && !new.limited && !new.narrowed && new.package.is_none();
+        if !plain || new.user != self.user || new.state().elevation != FULL_ONE || self.state().elevation != LIMITED_ONE
+        {
+            return Err(Status::PRIVILEGE_NOT_HELD);
+        }
+        self.raise();
+        self.is_mine();
+        Ok(())
+    }
+
+    /// 这个令牌是这个进程的：查对象的描述符时照它（[`Identity::is`]）
+    pub fn is_mine(&self) {
+        FULL.store(self.state().elevation == FULL_ONE, std::sync::atomic::Ordering::Relaxed);
     }
     fn made(user: Sid, session: u64, privileges: Vec<(u64, u32)>, state: State) -> Token {
         Token {
@@ -316,6 +398,7 @@ impl Token {
             dacl: Some(default_dacl(&user)),
             integrity: 0,
             ui_access: false,
+            elevation: 1,
             modified: next_id(),
         };
         let traverse = vec![(23, SE_PRIVILEGE_ENABLED | SE_PRIVILEGE_ENABLED_BY_DEFAULT)];
@@ -362,7 +445,7 @@ impl Token {
         let state = self.state();
         let flags = [self.user_denied, self.impersonation, self.limited, self.only_write, self.narrowed];
         let flags = flags.iter().enumerate().fold(0u8, |all, (i, &on)| all | u8::from(on) << i);
-        let mut out = vec![flags, self.level as u8, state.ui_access.into()];
+        let mut out = vec![flags, self.level as u8, state.ui_access.into(), state.elevation];
         out.extend(self.session.to_le_bytes());
         out.extend(state.integrity.to_le_bytes());
         let mut piece = |bytes: &[u8]| {
@@ -391,7 +474,7 @@ impl Token {
 
     /// 别的底座进程交过来的；不对的是 None
     pub fn decode(bytes: &[u8]) -> Option<Token> {
-        let (&[flags, level, ui], rest) = bytes.split_first_chunk::<3>()?;
+        let (&[flags, level, ui, elevation], rest) = bytes.split_first_chunk::<4>()?;
         let (session, rest) = rest.split_first_chunk::<8>()?;
         let (integrity, mut rest) = rest.split_first_chunk::<4>()?;
         let mut piece = || {
@@ -444,7 +527,7 @@ impl Token {
         let on = |i: u8| flags & 1 << i != 0;
         let integrity = u32::from_le_bytes(*integrity);
         let modified = next_id();
-        let state = State { groups, owner, primary_group, dacl, integrity, ui_access: ui != 0, modified };
+        let state = State { groups, owner, primary_group, dacl, integrity, ui_access: ui != 0, elevation, modified };
         Some(Token {
             user_denied: on(0),
             impersonation: on(1),
@@ -508,6 +591,10 @@ impl Token {
         new.limited |= flags & 8 != 0 || !restrict.is_empty();
         // 收窄出来的 ModifiedId 换新的，照抄出来的不换（`TK/filter_ids`、`TK/dup_ids`）
         new.state().modified = next_id();
+        // 提了权的收窄成普通用户，就是没提权的那一个的样子
+        if flags & 4 != 0 && new.state().elevation == FULL_ONE {
+            new.state().elevation = LIMITED_ONE;
+        }
         new.narrowed |= flags & 0xD != 0 || !remove.is_empty() || !deny.is_empty() || !restrict.is_empty();
         Ok(new)
     }
@@ -937,11 +1024,11 @@ impl Token {
             16 => Err(Status::PRIVILEGE_NOT_HELD),
             // 这次登录是 SYSTEM 替办的（`mine_17`：0x3e7）
             17 => Ok(0x3e7u64.to_le_bytes().to_vec()),
-            // 没有提权、没提权之分的账号（`mine_18`、`tu_18`）：TokenElevationTypeDefault；所以没有连着的另一个（`/linked_8`）
-            18 => word(1),
-            19 => Err(Status::NO_SUCH_LOGON_SESSION),
-            // 普通用户，没提权（ADR 0195）
-            20 => word(0),
+            18 => word(state.elevation.into()),
+            // 有没有另一个；有的话宿主放进句柄表，写句柄（[`Token::linked`]）
+            19 if state.elevation == 1 => Err(Status::NO_SUCH_LOGON_SESSION),
+            19 => Ok(vec![0; 8]),
+            20 => word((state.elevation == FULL_ONE).into()),
             21 => Ok(vec![self.narrowed.into()]),
             // 文件、登记项的虚拟化没准许（23），设了也还是关着（24，`TK/set_virtualization_on`）
             23 | 24 | 29 | 32 | 40 | 42 | 47 | 48 => word(match class {
@@ -1102,6 +1189,45 @@ mod tests {
             assert!(copying.join().unwrap().same_rights(&token));
             assert!(free, "复制时拿着特权在等状态");
         });
+    }
+
+    /// 平常是没提权的那个，管理员的组只管拒绝；连着的是提了权的，组、特权、完整性照真 Windows 上管理员的（`TK/groups`、
+    /// `TK/privileges`）；连着的再连回来就是没提权的；交给子进程还是那样
+    #[test]
+    fn an_administrator_has_two_tokens() {
+        let limited = Token::this_process();
+        let admins = Sid::new(5, &[32, 544]);
+        let kinds = |token: &Token| [18, 20].map(|class| token.information(class, 0).unwrap()[0]);
+        assert_eq!((limited.is(&admins, false), limited.is(&admins, true), kinds(&limited)), (false, true, [3, 0]));
+        let full = Token::decode(&limited.linked().unwrap().encode()).unwrap();
+        assert_eq!((full.is(&admins, false), full.can_own(&admins), kinds(&full)), (true, true, [2, 1]));
+        let names: Vec<String> = full.state().groups.iter().map(|(sid, state)| format!("{sid}:{state:x}")).collect();
+        for one in ["S-1-5-32-544:f", "S-1-5-114:7", "S-1-16-12288:60"] {
+            assert!(names.iter().any(|name| name == one), "{one} 不在 {names:?}");
+        }
+        assert_eq!((names.len(), full.integrity(), full.privileges().len()), (14, HIGH, 24));
+        assert!(full.linked().unwrap().same_rights(&limited), "再连回来");
+        assert_eq!(Token::anonymous().linked().err(), Some(Status::NO_SUCH_LOGON_SESSION));
+        // 收窄成普通用户就是没提权的样子（文档「CreateRestrictedToken」的 LUA_TOKEN）
+        assert_eq!(kinds(&full.filter(4, &[], &[], &[]).unwrap()), [3, 0]);
+    }
+
+    /// 换成提了权的只有一条路：同一个用户、没收窄过的那个；自己已经是了、拿没提权的来换、拿冒充用的来换都不行
+    #[test]
+    fn a_process_becomes_elevated_only_with_the_linked_token() {
+        let mine = Token::this_process();
+        let full = mine.linked().unwrap();
+        let no = Err(Status::PRIVILEGE_NOT_HELD);
+        assert_eq!(mine.become_full(&Token::this_process()), no);
+        assert_eq!(mine.become_full(&full.duplicate(Some(Level::Impersonation), false).unwrap()), no);
+        assert_eq!(mine.become_full(&full.filter(1, &[], &[], &[]).unwrap()), no);
+        assert_eq!(mine.become_full(&full), Ok(()));
+        assert!(mine.same_rights(&full) && mine.become_full(&full) == no);
+        let who = identity();
+        let admins = Sid::new(5, &[32, 544]);
+        assert!(who.is(&admins, false) && who.is(&who.user, false), "给管理员的对象也开得了");
+        Token::this_process().is_mine();
+        assert_eq!((who.is(&admins, false), who.is(&admins, true)), (false, true));
     }
 
     #[test]
@@ -1348,7 +1474,7 @@ mod tests {
             assert_eq!(size(class), Ok(want), "第 {class} 类");
         }
         assert_eq!((size(9), size(16)), (Err(Status::INVALID_INFO_CLASS), Err(Status::PRIVILEGE_NOT_HELD)));
-        assert_eq!(size(19), Err(Status::NO_SUCH_LOGON_SESSION));
+        assert_eq!((size(19), Token::anonymous().information(19, 0)), (Ok(8), Err(Status::NO_SUCH_LOGON_SESSION)));
         // 组：指针指着表后面挨着放的 SID，头一个紧跟在表后面
         let groups = token.information(2, 0x1000).unwrap();
         let word = |at: usize| u64::from_le_bytes(groups[at..at + 8].try_into().unwrap());
@@ -1359,8 +1485,9 @@ mod tests {
             place += Sid::parse(&groups[place..]).unwrap().size();
         }
         assert_eq!(place, groups.len());
-        // 管理员不在里面
-        assert!(!token.is(&Sid::new(5, &[32, 544]), true) && token.is(&Sid::new(5, &[32, 545]), false));
+        // 管理员那一组只拿来拒绝
+        let admins = Sid::new(5, &[32, 544]);
+        assert!(token.is(&admins, true) && !token.is(&admins, false) && token.is(&Sid::new(5, &[32, 545]), false));
     }
 
     /// 一条线程收窄进程的令牌，另一条正在查它：查的拿着 `state` 等 `privileges`，复制的要是拿着 `privileges` 等 `state` 就都醒不来。
