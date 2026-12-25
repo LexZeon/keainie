@@ -102,9 +102,12 @@ pub fn build(system: &Path, own: &Own, verbose: bool) -> (Vec<u8>, Count) {
     let mut count = Count::default();
     let mut tree = registrar::Tree::new(own.user);
     tree.register(&(own.keys)());
-    run_scripts(&mut tree, system, false, &mut count, verbose);
-    run_scripts(&mut tree, &crate::run::narrow_folder(system), true, &mut count, verbose);
-    for (folder, low) in [(system.to_path_buf(), false), (crate::run::narrow_folder(system), true)] {
+    // 先 32 位的、后 64 位的：两边共用的键（文件类型的打开命令、ProgID）里最后写的留下，得是 `system32` 里的那份
+    let both = [(crate::run::narrow_folder(system), true), (system.to_path_buf(), false)];
+    for (folder, low) in &both {
+        run_scripts(&mut tree, folder, *low, &mut count, verbose);
+    }
+    for (folder, low) in both {
         if !folder.join("windowscodecs.dll").exists() {
             continue;
         }
@@ -248,15 +251,28 @@ fn sort_out(dlls: Vec<Dll>, said: &str) -> (Vec<Dll>, Vec<Dll>) {
     (missing, refused)
 }
 
-/// 两批 dll 都真的登记一遍（见文件头）：先 64 位的，32 位的接着它登记完的。都从 `from` 接着登记，哪一批没跑成，它那边就还是
-/// `from` 里的样子。`only` 是上回没登记上的那些，只补它们
+/// 两批 dll 都真的登记一遍（见文件头）：先 32 位的，64 位的接着它登记完的（共用的键里留下 64 位的，见 [`build`]）。
+/// 都从 `from` 接着登记，哪一批没跑成，它那边就还是 `from` 里的样子。`only` 是上回没登记上的那些，只补它们
 fn registered_for_real(system: &Path, scratch: &Path, from: &[u8], only: Option<&[Dll]>) -> Registered {
-    let mut done = register_folder(system, false, from, only, scratch);
-    let low = register_folder(system, true, done.seed.as_deref().unwrap_or(from), only, scratch);
-    done.seed = low.seed.or(done.seed);
-    done.missing.extend(low.missing);
-    done.refused.extend(low.refused);
+    let only = only.map(with_twins);
+    let mut done = register_folder(system, true, from, only.as_deref(), scratch);
+    let high = register_folder(system, false, done.seed.as_deref().unwrap_or(from), only.as_deref(), scratch);
+    done.seed = high.seed.or(done.seed);
+    done.missing.extend(high.missing);
+    done.refused.extend(high.refused);
     done
+}
+
+/// 补登记 32 位的一个，同名的 64 位的也跟着再来一遍：不然共用的键又成了 32 位的
+fn with_twins(only: &[Dll]) -> Vec<Dll> {
+    let mut all = only.to_vec();
+    for dll in only.iter().filter(|dll| dll.low) {
+        let twin = Dll { low: false, name: dll.name.clone() };
+        if !all.contains(&twin) {
+            all.push(twin);
+        }
+    }
+    all
 }
 
 /// 另开一个底座进程，叫 64 位或者 32 位（`low`）那个文件夹里那些 dll 的 DllRegisterServer
@@ -332,7 +348,7 @@ fn register_apart(
 
 /// 种子文件开头：认得的格式。后面跟试过几次还没登记全（全了是 0，[`worth_another`]）、
 /// 「是哪个运行时、哪个用户的」那段字、还没登记上的 dll（一行一个，32 位的前面有个 `*`），两段都是长度在前，再后面是种子
-const MAGIC: &[u8; 8] = b"KNSEED06";
+const MAGIC: &[u8; 8] = b"KNSEED07";
 
 /// 盘上存着的、就是 `identity` 的那一份
 struct Kept {
@@ -610,6 +626,14 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
+    /// 补 32 位的一个时，同名的 64 位的跟在后面再来一遍，已经在单子上的不重复
+    #[test]
+    fn a_32_bit_dll_brings_its_twin() {
+        let low = |name: &str| Dll { low: true, name: name.into() };
+        let all = with_twins(&[high("a.dll"), low("a.dll"), low("b.dll")]);
+        assert_eq!(all, [high("a.dll"), low("a.dll"), low("b.dll"), high("b.dll")]);
+    }
+
     fn of(user: &str) -> Own<'_> {
         Own { user, print: String::new(), keys: &Vec::new }
     }
@@ -668,7 +692,7 @@ mod tests {
         assert!(built.is_none(), "第二次直接读");
         assert_eq!((*first).as_ref(), (*again).as_ref());
         assert!(seed(&system, &of("S-1-5-21-2"), &cache, false).1.is_some(), "用户换了重跑");
-        std::fs::write(&cache, b"KNSEED06broken").unwrap();
+        std::fs::write(&cache, b"KNSEED07broken").unwrap();
         assert!(seed(&system, &of("S-1-5-21-2"), &cache, false).1.is_some(), "坏了重跑");
         assert!(seed(&system, &of("S-1-5-21-2"), &cache, false).1.is_none());
         // 系统自带的登记项变了（底座换了版本、电脑名换了）也重跑，摆进去的读得到
@@ -897,6 +921,17 @@ mod tests {
                 .encode_utf16()
                 .collect();
         assert!(registry.open(None, &name, 0).is_ok());
+        // 32 位的也来过一遍：类各是各的，两边共用的键（这里是帮助文件的图标）还是 64 位的那份
+        let text = |path: &str| {
+            let path: Vec<u16> = format!(r"\Registry\Machine\Software\Classes\{path}").encode_utf16().collect();
+            registry.open(None, &path, 0).unwrap().text(&[]).unwrap().to_ascii_lowercase()
+        };
+        if crate::run::narrow_folder(ntdll.parent().unwrap()).join("shell32.dll").is_file() {
+            assert!(text(r"ITS FILE\DefaultIcon").starts_with(r"c:\windows\system32\"));
+            let class = r"CLSID\{BCDE0395-E52F-467C-8E3D-C4579291692E}\InprocServer32";
+            assert!(text(class).starts_with(r"c:\windows\system32\"));
+            assert!(text(&format!(r"WOW6432Node\{class}")).starts_with(r"c:\windows\syswow64\"));
+        }
         eprintln!("接上、打开一把类的键 {:?}", started.elapsed());
         // 七百多个文件：两条路一样，一批批查快
         let runtime = ntdll.parent().unwrap();

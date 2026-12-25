@@ -14,6 +14,17 @@ mkdir -p "$work" && work=$(cd "$work" && pwd) || exit 2
 ntdll="$runtime/lib/wine/x86_64-windows/ntdll.dll"
 export KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_ONE_DISPLAY=1 KEAINIE_BASE_RT="$runtime" KEAINIE_BASE_LANG=en-US
 
+# 每份题要一个自己的底座文件夹，头一回开门在里面摆登记项的种子和各个 dll 的映像，一份五十来 MB，一百多份就是 6 GB。
+# 先拿一个空程序备好一份，每份题用它的 APFS 克隆（盘上不多占），跑完就删，留着的只有答案和报错
+warm="$work/warm"
+rm -rf "${work:?}/warm" && mkdir -p "$warm" || exit 2
+echo 'int main(void) { return 0; }' > "$work/nothing.c"
+for bits in x86_64 i686; do
+    "$bits-w64-mingw32-gcc" -static -o "$work/nothing-$bits.exe" "$work/nothing.c" -lws2_32 -luser32 -lole32 &&
+        (cd "$warm" && KEAINIE_HOME="$warm" timeout 75 "$base" --ntdll-start "$ntdll" "$work/nothing-$bits.exe" < /dev/null > "$work/nothing.err" 2>&1) ||
+        { echo "空程序都跑不起来：$(tail -1 "$work/nothing.err")"; exit 2; }
+done
+
 one() { # 源文件 答案 底 库
     local name libraries home same compiler=x86_64-w64-mingw32-gcc
     name=$(printf '%s' "${1%.c}" | tr / -)
@@ -24,9 +35,11 @@ one() { # 源文件 答案 底 库
         return
     fi
     home="$work/home-$name"
-    mkdir -p "$home"
+    rm -rf "${home:?}"
+    cp -cR "$warm" "$home" 2> /dev/null || { rm -rf "${home:?}" && cp -R "$warm" "$home"; } || return
     (cd "$home" && KEAINIE_HOME="$home" timeout 75 "$base" --ntdll-start "$ntdll" "$work/$name.exe" < /dev/null 2> "$work/$name.err") |
         tr -d '\r' > "$work/$name.txt"
+    rm -rf "${home:?}"
     # 答案里每一行最多数一次：少跑了的、多打了的都不算
     same=$(LC_ALL=C comm -12 <(LC_ALL=C sort "$here/$2") <(LC_ALL=C sort "$work/$name.txt") | grep -c .)
     printf '%s\t%s\t%s\n' "$1" "$same" "$3"
