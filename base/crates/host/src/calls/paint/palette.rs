@@ -15,6 +15,12 @@ const GET_SYSTEM: u32 = 3;
 /// 文档「GetNearestColor」「GetNearestPaletteIndex」答错、「RealizePalette」的 GDI_ERROR
 const FAILED: u32 = 0xffff_ffff;
 
+/// 默认的那个，谁也改不了
+fn stock() -> &'static Palette {
+    static STOCK: std::sync::OnceLock<Palette> = std::sync::OnceLock::new();
+    STOCK.get_or_init(Palette::stock)
+}
+
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 表里第几项 → 程序建的调色板；默认的那个改不了，不在里面
     fn palettes(&self) -> std::sync::MutexGuard<'_, HashMap<u32, Palette>> {
@@ -27,7 +33,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let palettes = self.palettes();
         Some(match palettes.get(&(handle & 0xffff)) {
             Some(palette) => f(palette),
-            None => f(&Palette::stock()),
+            None => f(stock()),
         })
     }
 
@@ -44,10 +50,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(handle)
     }
 
-    /// 程序建的调色板还选在哪个 DC 里：删不掉（`Palette/swap_*` 的 delete）。默认的那个不归这里管，答 false
+    /// 程序建的调色板还选在哪个 DC 里、或者在哪个 DC 的 SaveDC 里存着：删不掉（`Palette/swap_*` 的 delete、`PalUse/saved*`）。
+    /// 默认的那个不归这里管，答 false
     pub(in crate::calls) fn palette_in_use(&self, handle: u32) -> bool {
         let slot = handle & 0xffff;
-        self.palettes().contains_key(&slot) && self.dcs().values().any(|dc| dc.palette & 0xffff == slot)
+        self.palettes().contains_key(&slot)
+            && (self.dcs().values().any(|dc| dc.palette & 0xffff == slot) || self.palette_saved(slot))
     }
 
     pub(in crate::calls) fn forget_palette(&self, handle: u32) {
@@ -74,15 +82,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 照选着的调色板，程序给的颜色是哪个（0x00BBGGRR）
     fn palette_color(&self, dc: &Dc, given: u32) -> u32 {
-        self.with_palette(dc.palette, |p| p.color(given)).unwrap_or_else(|| Palette::stock().color(given))
+        if given >> 24 & 0xfd == 0 {
+            return given & 0x00ff_ffff;
+        }
+        self.with_palette(dc.palette, |p| p.color(given)).unwrap_or_else(|| stock().color(given))
     }
 
-    /// DIBINDEX：画的那张位图的颜色表里第几项；没有颜色表的答 None，超出去的是黑（`Palette/pixels_mem32`、`_mem8`、`colors_mem`）
+    /// DIBINDEX：画的那张位图的颜色表里第几项，只看低 8 位，超出去的是第 0 项（`PalUse/dibindex_*`）；没有颜色表的答 None
+    /// （`Palette/pixels_mem32`、`_mem8`、`colors_mem`）
     fn ink_in_table(&self, dc: &Dc, index: u32) -> Option<u32> {
         if !dc.memory {
             return None;
         }
-        let entry = |table: &[u32]| table.get(index as usize).copied().unwrap_or(0);
+        let entry = |table: &[u32]| table.get(index as usize & 0xff).or(table.first()).copied().unwrap_or(0);
         let mono = [0, 0x00ff_ffff];
         match self.bitmap_target(dc.bitmap) {
             None => Some(entry(&mono)),
@@ -117,7 +129,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             |p: &Palette| -> Vec<u32> { numbers.take().into_iter().flatten().map(|i| p.table_color(i)).collect() };
         match self.with_palette(handle, &mut read) {
             Some(colors) => colors,
-            None => read(&Palette::stock()),
+            None => read(stock()),
         }
     }
 

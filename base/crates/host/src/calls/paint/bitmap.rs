@@ -15,7 +15,7 @@ use base_nt::paint::{color, pixel, uses_pattern, uses_source};
 use super::*;
 
 mod blend;
-mod brush;
+pub(super) mod brush;
 mod font_files;
 mod glyph;
 mod icon;
@@ -440,7 +440,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(0);
         };
         let mut tiles = self.paint.tiles.lock().unwrap_or_else(PoisonError::into_inner);
-        tiles.insert(handle & 0xffff, (std::sync::Arc::new(tile), Self::is_mono(&target)));
+        let dye = if Self::is_mono(&target) { brush::Dye::Mono } else { brush::Dye::Own };
+        tiles.insert(handle & 0xffff, (std::sync::Arc::new(tile), dye));
         Status(handle)
     }
 
@@ -660,6 +661,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             || !matches!(bpp, 1 | 4 | 8 | 16 | 24 | 32)
         {
             self.not_done("NtGdiCreateDIBSection", u32::from(bpp) | compression << 16, Some("这种位数或压缩"));
+            return Status(0);
+        }
+        // 颜色用法只认 0、1；拿调色板下标做颜色表的要有 DC（`PalUse/section_*`）
+        let usage = a.get(4) as u32;
+        if usage > table::DIB_PAL_COLORS
+            || usage == table::DIB_PAL_COLORS && bpp <= 8 && self.find_dc(a.get(0)).is_none()
+        {
+            if a.get(8) != 0 {
+                self.memory.write(a.get(8), &0u64.to_le_bytes());
+            }
+            self.set_last_error(base_nt::class::ERROR_INVALID_PARAMETER);
             return Status(0);
         }
         let table = if bpp <= 8 {

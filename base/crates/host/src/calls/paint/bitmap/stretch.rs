@@ -511,6 +511,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(crate) fn get_dibits(&self, a: &Arguments) -> Status {
         const CALL: &str = "NtGdiGetDIBitsInternal";
         let (handle, start, lines, bits, at) = (a.get(1) as u32, a.get(2) as u32, a.get(3) as u32, a.get(4), a.get(5));
+        // DC 给空的、删掉的不行，要什么格式都一样（`PalUse/read_nodc`）
+        let Some(dc) = self.find_dc(a.get(0)) else {
+            self.set_last_error(base_nt::class::ERROR_INVALID_PARAMETER);
+            return Status(0);
+        };
         let Some((GdiObject::Bitmap { width, height, bpp, bits: own, .. }, _)) = self.object_of(handle) else {
             return Status(0);
         };
@@ -560,14 +565,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let target = self.bitmap_target(handle).map(|(target, _)| target);
         // 1、4、8 位的：位数一样的 DIB section 给它自己的颜色表和号码，别的给系统的表、找最近的（Window/dibpal_read_*_as_*）；
-        // 只要格式、不要像素的也填（`Window/tables_*`：图像列表这么拿系统的表去建 8 位的 DIB）
+        // 只要格式、不要像素的也填（`Window/tables_*`：图像列表这么拿系统的表去建 8 位的 DIB）。
+        // DIB_PAL_COLORS 要的是这个 DC 选着的调色板里最近的那一项，位数一样的 DIB section 也不给自己的号码（`PalUse/read_*`）
+        let by_palette = a.get(6) as u32 == super::table::DIB_PAL_COLORS;
         let table = (compression == dib::BI_RGB && matches!(want, 1 | 4 | 8)).then(|| {
+            if by_palette {
+                return (std::sync::Arc::new(self.table_colors(dc.palette, 0..1u16 << want)), false);
+            }
             let own = target.as_ref().filter(|_| bpp == want).and_then(|target| self.table_of(target));
             let same = own.is_some();
             (own.unwrap_or_else(|| std::sync::Arc::new(dib::system_table(want))), same)
         });
         if let Some((table, _)) = &table {
-            let raw: Vec<u8> = if a.get(6) as u32 == super::table::DIB_PAL_COLORS {
+            let raw: Vec<u8> = if by_palette {
                 (0..table.len() as u16).flat_map(u16::to_le_bytes).collect()
             } else {
                 table.iter().flat_map(|color| color.to_le_bytes()).collect()

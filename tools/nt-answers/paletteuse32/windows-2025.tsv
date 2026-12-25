@@ -1,0 +1,74 @@
+PalUse/read_0_0_8	n=4 err=dead close=1 table=0,1,f used=0
+PalUse/read_0_0_4	n=4 err=dead 0369cf91 47ad4a25 8be50369 cf9147ad 4a258be5 0369cf91 47ad4a25 8be50369 table=0,1,f used=0
+PalUse/read_0_0_1	n=4 err=dead 5d750000 d5d70000 table=0,1,1 used=0
+PalUse/read_0_0_other_dc	47ad4a25 8be50369
+PalUse/read_0_1_8	n=4 err=dead close=1 table=0,1,f used=0
+PalUse/read_0_1_4	n=4 err=dead 0369cf25 8be147ad 0369cf25 8be147ad 0369cf25 8be147ad 0369cf25 8be147ad table=0,1,f used=0
+PalUse/read_0_1_1	n=4 err=dead 7fff0000 7fff0000 table=0,1,1 used=0
+PalUse/read_0_1_other_dc	eeeeeeee eeeeeeee
+PalUse/read_0_2_8	n=4 err=dead close=1 table=0,1,f used=0
+PalUse/read_0_2_4	n=4 err=dead 1369cff5 9be167ad 3379ff65 dbf157fd 7369c8cf fb225aad f3f9dfa5 bbf143bd table=0,1,f used=0
+PalUse/read_0_2_1	n=4 err=dead ffff0000 ffff0000 table=0,1,1 used=0
+PalUse/read_0_2_other_dc	9333cccb b6666222
+PalUse/read_1_0_8	n=4 err=dead 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 table=0,1,f used=0
+PalUse/read_1_0_4	n=4 err=dead 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 table=0,1,f used=0
+PalUse/read_1_0_1	n=4 err=dead 00000000 00000000 table=0,1,1 used=0
+PalUse/read_1_0_other_dc	00000000 00000000
+PalUse/read_1_1_8	n=4 err=dead 04040505 05050505 06060606 06060607 07070707 07080808 08080808 09090909 09090a0a 0a0a0a0a 0a0b0b0b 0b0b0b0b 0c0c0c0c 0c0c0d0d 0d0d0d0d 0d0e0e0e table=0,1,f used=0
+PalUse/read_1_1_4	n=4 err=dead 44555555 66666667 77777888 88889999 99aaaaaa abbbbbbb ccccccdd dddddeee table=0,1,f used=0
+PalUse/read_1_1_1	n=4 err=dead ffff0000 ffff0000 table=0,1,1 used=0
+PalUse/read_1_1_other_dc	00000000 00000000
+PalUse/read_1_2_8	n=4 err=dead b7b7b7b7 b7b7b7b7 b7b8b8b8 b8b8b8b9 b9b9b9b9 b9b9baba babababa babbbbbb bbbbbbbc bcbcbcbc bcbcbdbd bdbdbdbd bebebebe bebebebf bfbfbfbf bfc0c0c0 table=0,1,f used=0
+PalUse/read_1_2_4	n=4 err=dead 44555555 66666667 77777888 88889999 99aaaaaa abbbbbbb ccccccdd dddddeee table=0,1,f used=0
+PalUse/read_1_2_1	n=4 err=dead ffff0000 ffff0000 table=0,1,1 used=0
+PalUse/read_1_2_other_dc	00000000 00000000
+PalUse/read_2_0_8	n=4 err=dead 11111111 11111111 11111111 05050505 05050505 05050505 05050501 01010101 01010101 11110505 05050505 05050505 05050505 05050505 05050505 05050500 table=0,1,f used=0
+PalUse/read_2_0_4	n=4 err=dead 55555555 55555555 55555555 55511111 11115555 55555555 55555555 55555550 table=0,1,f used=0
+PalUse/read_2_0_1	n=4 err=dead ffff0000 ffff0000 table=0,1,1 used=0
+PalUse/read_2_0_other_dc	55555555 55555550
+PalUse/read_2_1_8	n=4 err=dead 0f0f0f0f 0f0f0f0f 0f0f0f0f 0f0f0f0f 0f0f0f0f 0f0f0f0f 0f0f0f0f 0f0f0f0f 0f0e0d0c 0f0f0f0f 0f0f0f0f 0f0f0f0f 0f0f0f0f 0f0f0f0f 0f0f0f0f 0f0f0f0e table=0,1,f used=0
+PalUse/read_2_1_4	n=4 err=dead ffffffff ffffffff ffffffff ffffffff fedcffff ffffffff ffffffff fffffffe table=0,1,f used=0
+PalUse/read_2_1_1	n=4 err=dead ffff0000 ffff0000 table=0,1,1 used=0
+PalUse/read_2_1_other_dc	55555555 55555550
+PalUse/read_2_2_8	n=4 err=dead fffefdfc fbfaf9f8 f7f6f5f4 f3f2f1f0 efeeedec ebeae9e8 e7e6e5e4 e3e2e1e0 dfdedddc dbdad9d8 d7d6d5d4 d3d2d1d0 cfcecdcc cbcac9c8 c7c6c5c4 c3c2c1c0 table=0,1,f used=0
+PalUse/read_2_2_4	n=4 err=dead ffffffff ffffffff ffffffff ffffffff fedcffff ffffffff ffffffff fffffffe table=0,1,f used=0
+PalUse/read_2_2_1	n=4 err=dead ffff0000 ffff0000 table=0,1,1 used=0
+PalUse/read_2_2_other_dc	55555555 55555550
+PalUse/read_nodc	pal=0,57 rgb=0,57 rgb32=0,57 ask=0,57 gone=0,57
+PalUse/brush_8	made=1 stock:80,8000,8080,800000,800080,8000 16:7fe03,efd06,15fc09,1cfb0c,23fa0f,efd06 256:7fe03,efd06,15fc09,1cfb0c,23fa0f,efd06 back:7fe03,efd06,15fc09,1cfb0c,23fa0f,efd06 changed:30201,60504,90807,1cfb0c,23fa0f,60504 made_with:80,8000,8080,800000,800080,8000
+PalUse/brush_4	made=1 stock:80,8000,8080,800000,800080,8000 16:7fe03,efd06,15fc09,1cfb0c,23fa0f,efd06 256:7fe03,efd06,15fc09,1cfb0c,23fa0f,efd06 back:7fe03,efd06,15fc09,1cfb0c,23fa0f,efd06 changed:30201,60504,90807,1cfb0c,23fa0f,60504 made_with:80,8000,8080,800000,800080,8000
+PalUse/brush_1	made=1 stock:8000,800080,8000,800080,8000,800080 16:efd06,23fa0f,efd06,23fa0f,efd06,23fa0f 256:efd06,23fa0f,efd06,23fa0f,efd06,23fa0f back:efd06,23fa0f,efd06,23fa0f,efd06,23fa0f changed:60504,23fa0f,60504,23fa0f,60504,23fa0f made_with:8000,800080,8000,800080,8000,800080
+PalUse/brush_on8	 stock:2b2b2b,2b2b2b,555555,2b2b2b,555555,2b2b2b 256:585858,5b5b5b,5e5e5e,616161,646464,5b5b5b
+PalUse/saved	delete=0 err=dead type=5 restore=1 cur=1 color=23fa0f selected=0,dead out=1,dead
+PalUse/saved_two	delete=0,dead dropped=1,dead
+PalUse/saved_dc_gone	delete=1,dead
+PalUse/section_null_0	 1:1,dead,bits 4:1,dead,bits 8:1,dead,bits 16:1,dead,bits 24:1,dead,bits 32:1,dead,bits
+PalUse/section_null_1	 1:0,57,0 4:0,57,0 8:0,57,0 16:1,dead,bits 24:1,dead,bits 32:1,dead,bits
+PalUse/section_null_2	 1:0,57,0 4:0,57,0 8:0,57,0 16:0,57,0 24:0,57,0 32:0,57,0
+PalUse/section_null_3	 1:0,57,0 4:0,57,0 8:0,57,0 16:0,57,0 24:0,57,0 32:0,57,0
+PalUse/section_mem_0	 1:1,dead,bits 4:1,dead,bits 8:1,dead,bits 16:1,dead,bits 24:1,dead,bits 32:1,dead,bits
+PalUse/section_mem_1	 1:1,dead,bits 4:1,dead,bits 8:1,dead,bits 16:1,dead,bits 24:1,dead,bits 32:1,dead,bits
+PalUse/section_mem_2	 1:0,57,0 4:0,57,0 8:0,57,0 16:0,57,0 24:0,57,0 32:0,57,0
+PalUse/section_mem_3	 1:0,57,0 4:0,57,0 8:0,57,0 16:0,57,0 24:0,57,0 32:0,57,0
+PalUse/section_gone_0	 1:1,dead,bits 4:1,dead,bits 8:1,dead,bits 16:1,dead,bits 24:1,dead,bits 32:1,dead,bits
+PalUse/section_gone_1	 1:0,57,0 4:0,57,0 8:0,57,0 16:1,dead,bits 24:1,dead,bits 32:1,dead,bits
+PalUse/section_gone_2	 1:0,57,0 4:0,57,0 8:0,57,0 16:0,57,0 24:0,57,0 32:0,57,0
+PalUse/section_gone_3	 1:0,57,0 4:0,57,0 8:0,57,0 16:0,57,0 24:0,57,0 32:0,57,0
+PalUse/dibindex_1	 0:112233/112233/112233/112233 1:182534/182534/182534/182534 5:112233/112233/112233/112233 10:112233/112233/112233/112233 ff:112233/112233/112233/112233 100:112233/112233/112233/112233 101:182534/182534/182534/182534 105:112233/112233/112233/112233 12c:112233/112233/112233/112233 ffff:112233/112233/112233/112233
+PalUse/dibindex_4	 0:112233/112233/112233/112233 1:182534/182534/182534/182534 5:343138/343138/343138/343138 10:112233/112233/112233/112233 ff:112233/112233/112233/112233 100:112233/112233/112233/112233 101:182534/182534/182534/182534 105:343138/343138/343138/343138 12c:112233/112233/112233/112233 ffff:112233/112233/112233/112233
+PalUse/dibindex_8	 0:112233/112233/112233/112233 1:182534/182534/182534/182534 5:343138/343138/343138/343138 10:815243/815243/815243/815243 ff:a2635/a2635/a2635/a2635 100:112233/112233/112233/112233 101:182534/182534/182534/182534 105:343138/343138/343138/343138 12c:45a75f/45a75f/45a75f/45a75f ffff:a2635/a2635/a2635/a2635
+PalUse/dibindex_32	 0:ff0000/0/0/0 1:ff0001/0/0/0 5:ff0005/0/0/0 10:ff0010/0/0/0 ff:ff00ff/0/0/0 100:ff0100/0/0/0 101:ff0101/0/0/0 105:ff0105/0/0/0 12c:ff012c/0/0/0 ffff:ffffff/0/0/0
+PalUse/dibindex_mono1	 0:0/0/0/0 1:ffffff/ffffff/ffffff/ffffff 5:0/0/0/0 10:0/0/0/0 ff:0/0/0/0 100:0/0/0/0 101:ffffff/ffffff/ffffff/ffffff 105:0/0/0/0 12c:0/0/0/0 ffff:0/0/0/0
+PalUse/dibindex_none0	 0:0/ffffffff/ffffffff/ffffffff 1:ffffff/ffffffff/ffffffff/ffffffff 5:0/ffffffff/ffffffff/ffffffff 10:0/ffffffff/ffffffff/ffffffff ff:0/ffffffff/ffffffff/ffffffff 100:0/ffffffff/ffffffff/ffffffff 101:ffffff/ffffffff/ffffffff/ffffffff 105:0/ffffffff/ffffffff/ffffffff 12c:0/ffffffff/ffffffff/ffffffff ffff:0/ffffffff/ffffffff/ffffffff
+PalUse/wmf_8_0	play=1 ff00 7fe03 efd06 15fc09 1cfb0c pixel=1cfb0c stock=1
+PalUse/wmf_8_1	play=1 ff00 7fe03 efd06 15fc09 1cfb0c pixel=1cfb0c stock=1
+PalUse/wmf_360_0	play=1 ff00 7fe03 efd06 15fc09 1cfb0c pixel=1cfb0c stock=1
+PalUse/wmf_360_1	play=1 ff00 7fe03 efd06 15fc09 1cfb0c pixel=1cfb0c stock=1
+PalUse/wmf_unused_8_0	play=1 ff00 7fe03 efd06 15fc09 1cfb0c pixel=1cfb0c stock=1
+PalUse/wmf_unused_8_1	play=1 ff00 7fe03 efd06 15fc09 1cfb0c pixel=1cfb0c stock=1
+PalUse/wmf_unused_360_0	play=1 ff00 7fe03 efd06 15fc09 1cfb0c pixel=1cfb0c stock=1
+PalUse/wmf_unused_360_1	play=1 ff00 7fe03 efd06 15fc09 1cfb0c pixel=1cfb0c stock=1
+PalUse/wmf_bad_12d	made=1 play=1
+PalUse/wmf_bad_234	made=1 play=1
+PalUse/wmf_bad_1f0	made=1 play=1
+PalUse/END	ok

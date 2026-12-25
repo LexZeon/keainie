@@ -153,3 +153,5 @@ wparams.c	wparams/windows-2025.tsv	284	-luser32
 wparams.c	wparams32/windows-2025.tsv	332	-m32 -luser32
 gdirace.c	gdirace/windows-2025.tsv	24	-lgdi32 -luser32
 gdirace.c	gdirace32/windows-2025.tsv	24	-m32 -lgdi32 -luser32
+paletteuse.c	paletteuse/windows-2025.tsv	72	-lgdi32 -luser32
+paletteuse.c	paletteuse32/windows-2025.tsv	72	-m32 -lgdi32 -luser32

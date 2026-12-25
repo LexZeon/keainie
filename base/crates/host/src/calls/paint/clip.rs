@@ -108,6 +108,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.clips().remove(&(dc.handle & 0xffff));
     }
 
+    /// 哪个 DC 的 SaveDC 里还存着选了第 `slot` 项的调色板
+    pub(super) fn palette_saved(&self, slot: u32) -> bool {
+        self.clips().values().any(|entry| entry.saved.iter().any(|saved| saved.dc.palette & 0xffff == slot))
+    }
+
     pub(super) fn clipping(&self, dc: &Dc) -> Clipping {
         self.clips().get(&(dc.handle & 0xffff)).cloned().unwrap_or_default()
     }

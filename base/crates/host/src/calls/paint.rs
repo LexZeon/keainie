@@ -118,7 +118,7 @@ pub(super) struct State {
     /// 表里第几项 → 区域的形状（ADR 0289）
     regions: std::sync::Mutex<HashMap<u32, Region>>,
     /// 表里第几项 → 图案画刷的图案，是不是单色的（单色的画的时候才照 DC 的文字、背景颜色上色）
-    tiles: std::sync::Mutex<HashMap<u32, (std::sync::Arc<Tile>, bool)>>,
+    tiles: std::sync::Mutex<HashMap<u32, (std::sync::Arc<Tile>, bitmap::brush::Dye)>>,
     /// DC 表里第几项 → 它的裁剪和存起来的几份（[`clip::Clipping`]）
     clips: std::sync::Mutex<HashMap<u32, clip::Clipping>>,
     /// DC 表里第几项 → 开着的、收了尾的路径（只有 [`Dc::tracing`] 说有的才有）

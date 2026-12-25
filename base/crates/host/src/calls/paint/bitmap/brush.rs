@@ -6,6 +6,17 @@ use base_nt::gdi::{hatch_dot, BS_DIBPATTERN, BS_HATCHED, HATCHES};
 
 use super::*;
 
+/// 图案画刷记着的点怎么变成颜色
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::calls::paint) enum Dye {
+    /// 记的就是颜色
+    Own,
+    /// 单色位图做的：0 是文字颜色、1 是背景颜色
+    Mono,
+    /// DIB_PAL_COLORS 的：记的是调色板的第几项，照画的时候 DC 选着的调色板
+    Palette,
+}
+
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `NtGdiCreateHatchBrushInternal(哪种, 颜色, 给不给画笔用)`（文档「CreateHatchBrush」）：不认得的答 0、不设错误码
     /// （真 Windows 的 `Window/be_hatch_bad`）
@@ -21,8 +32,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// DIB 的像素紧接在颜色表后面，当场抄下来
     pub(crate) fn create_dib_brush(&self, a: &Arguments) -> Status {
         let (at, size) = (a.get(0), u64::from(a.get(2) as u32));
-        let Some((info, decoder)) = self.dib_info("NtGdiCreateDIBBrush", at, a.get(1), 0) else { return Status(0) };
-        let start = u64::from(info.bits_offset(a.get(1) as u32 == table::DIB_PAL_COLORS));
+        let Some((info, mut decoder)) = self.dib_info("NtGdiCreateDIBBrush", at, a.get(1), 0) else {
+            return Status(0);
+        };
+        let by_palette = a.get(1) as u32 == table::DIB_PAL_COLORS;
+        let start = u64::from(info.bits_offset(by_palette));
+        let mut dye = Dye::Own;
+        if by_palette && info.colors != 0 {
+            // 每个点记的是颜色表里写的那个下标，画的时候才照那个 DC 选着的调色板换成颜色（`PalUse/brush_*`）
+            let mut raw = vec![0u8; info.colors as usize * 2];
+            if !self.memory.read(at + u64::from(info.table_offset()), &mut raw) {
+                return Status(0);
+            }
+            let entries: Vec<u8> = raw.as_chunks::<2>().0.iter().flat_map(|&[low, high]| [low, high, 0, 0]).collect();
+            let Some(numbers) = base_nt::dib::Decoder::new(&info, &[], &entries) else { return Status(0) };
+            (decoder, dye) = (numbers, Dye::Palette);
+        }
         let (width, height) = (info.width, info.height);
         let least = start + info.image_size() as u64;
         if width <= 0 || height <= 0 || i64::from(width) * i64::from(height) > MOST_PIXELS || size != 0 && size < least
@@ -35,7 +60,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let brush = GdiObject::Pattern { style: BS_DIBPATTERN, color: 0, hatch: 0 };
         let Some(handle) = self.add_object(brush) else { return Status(0) };
         let mut tiles = self.paint.tiles.lock().unwrap_or_else(PoisonError::into_inner);
-        tiles.insert(handle & 0xffff, (std::sync::Arc::new(Tile { width, height, pixels, holes: false }), false));
+        tiles.insert(handle & 0xffff, (std::sync::Arc::new(Tile { width, height, pixels, holes: false }), dye));
         Status(handle)
     }
 
@@ -56,14 +81,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let pixels = dots.map(|line| if line { ink } else { empty }).collect();
             std::sync::Arc::new(Tile { width: SIDE as i32, height: SIDE as i32, pixels, holes })
         } else {
-            let (tile, mono) =
+            let (tile, dye) =
                 self.paint.tiles.lock().unwrap_or_else(PoisonError::into_inner).get(&(brush & 0xffff)).cloned()?;
-            if mono {
-                let text = self.ink(dc, self.attr_color(dc, dc_attr::TEXT_COLOR));
-                let pixels = tile.pixels.iter().map(|p| if p & 0x00ff_ffff == 0 { text } else { back }).collect();
-                std::sync::Arc::new(Tile { pixels, ..*tile })
-            } else {
-                tile
+            match dye {
+                Dye::Own => tile,
+                Dye::Mono => {
+                    let text = self.ink(dc, self.attr_color(dc, dc_attr::TEXT_COLOR));
+                    let pixels = tile.pixels.iter().map(|p| if p & 0x00ff_ffff == 0 { text } else { back }).collect();
+                    std::sync::Arc::new(Tile { pixels, ..*tile })
+                }
+                Dye::Palette => {
+                    let pixels = self.table_colors(dc.palette, tile.pixels.iter().map(|&entry| entry as u16));
+                    std::sync::Arc::new(Tile { pixels, ..*tile })
+                }
             }
         };
         let org = |at: usize| self.attr_color(dc, dc_attr::BRUSH_ORIGIN + at) as i32;
