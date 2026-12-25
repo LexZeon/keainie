@@ -40,6 +40,8 @@ ctrl() { say "flags 3b 40000"; key "$1" 40000; say "flags 3b 0"; }
 
 work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
+# 底座的家（C 盘、登记项）用自己的，不写进默认的 ~/.keainie/base；外面给了 KEAINIE_HOME 就用外面的
+export KEAINIE_HOME=${KEAINIE_HOME:-$work/home}
 mkdir -p "$shots"
 cd "$work" || exit 2
 cp -R "$app" npp

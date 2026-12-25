@@ -8,6 +8,8 @@ base=${1:?底座的程序} runtime=${2:?运行时文件夹} only=${3:-icuuc icud
 cd "$(dirname "$0")"
 work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT
+# 底座的家（C 盘、登记项）用自己的，不写进默认的 ~/.keainie/base；外面给了 KEAINIE_HOME 就用外面的
+export KEAINIE_HOME=${KEAINIE_HOME:-$work/home}
 ask() { # <程序> <存哪> [参数]
     KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_RT=$runtime KEAINIE_BASE_LANG=${lang:-en-US} timeout 120 "$base" --ntdll-start \
         "$runtime/lib/wine/x86_64-windows/ntdll.dll" "$work/$1.exe" ${3:+"$3"} 2>> "$work/err" | tr -d '\r' > "$2" || { tail "$work/err" >&2; exit 1; }

@@ -17,6 +17,12 @@ set -u
 # 截图里的字按英语核对：底座的界面语言平时跟着 Mac 走
 export KEAINIE_BASE_LANG=${KEAINIE_BASE_LANG:-en-US}
 base=$1 ntdll=$2 z=$3
+# 底座的家（C 盘、登记项）用自己的，不写进默认的 ~/.keainie/base；外面给了 KEAINIE_HOME 就用外面的
+if [ -z "${KEAINIE_HOME:-}" ]; then
+    KEAINIE_HOME=$(mktemp -d) || exit 1
+    export KEAINIE_HOME
+    trap 'rm -rf "${KEAINIE_HOME:?}"' EXIT
+fi
 shots=${4:-$z/w/m2-shots}
 export KEAINIE_BASE_SHOW_ON=${KEAINIE_BASE_SHOW_ON:-1}
 fail=0

@@ -20,6 +20,12 @@ if [ ! -d "$dxmt" ]; then
     exit 1
 fi
 mkdir -p "$work"
+# 底座的家（C 盘、登记项）用自己的，不写进默认的 ~/.keainie/base；外面给了 KEAINIE_HOME 就用外面的
+if [ -z "${KEAINIE_HOME:-}" ]; then
+    KEAINIE_HOME=$(cd "$work" && pwd)/home || exit 1
+    export KEAINIE_HOME
+    rm -rf "${KEAINIE_HOME:?}"
+fi
 x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o "$work/triangle.exe" "$here/triangle.c" -ld3d11 -ldxguid
 cp "$here/triangle/triangle.vs.dxbc" "$here/triangle/triangle.ps.dxbc" "$work/"
 for dll in d3d11 dxgi winemetal; do

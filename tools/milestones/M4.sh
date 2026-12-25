@@ -55,6 +55,8 @@ above() { python3 -I -c "import sys; sys.exit(0 if float('$1') > float('$2') els
 work=$(mktemp -d) || exit 1
 pid=
 trap '[ -n "$pid" ] && kill "$pid" 2>/dev/null; rm -rf "$work"' EXIT
+# 底座的家（C 盘、登记项）用自己的，不写进默认的 ~/.keainie/base；外面给了 KEAINIE_HOME 就用外面的
+export KEAINIE_HOME=${KEAINIE_HOME:-$work/home}
 mkdir -p "$shots" "$work/game/savegames"
 for f in doomretro.exe doomretro.wad freedoom2.wad; do cp "$game/$f" "$work/game/" || exit 2; done
 cp "$game"/*.dll "$work/game/" || exit 2
