@@ -1,0 +1,580 @@
+页 挑语言
+  #32770 样式 94c808cc/00010101 “Installer Language”
+    ComboBox #1002 样式 40010303/00000004 “English” 2 条，选着 0：[English][中文(简体)]
+    Button #1 样式 40010001/00000004 “OK”
+    Button #2 样式 40010000/00000004 “Cancel”
+    Static #1007 样式 40020000/00000004 “Please select a language.”
+    Static #1008 样式 40000003/00000004 “”
+页 欢迎
+  #32770 样式 94ca084c/00010100 “捏捏演示 Setup”
+    Button #3 样式 48030000/00000004 看不见 按不动 “”
+    Button #1 样式 40010001/00000004 “&Next >”
+    Button #2 样式 40010000/00000004 “Cancel”
+    Static #1018 样式 40020004/00000004 看不见 “”
+    Static #1044 样式 40020004/00000004 看不见 “”
+    Static #1035 样式 40020010/00020004 看不见 “”
+    Static #1036 样式 40020010/00020004 “”
+    Static #1045 样式 40020010/00020004 “”
+    Static #1256 样式 40020000/00000004 看不见 “捏捏演示 1.2.3 ”
+    Static #1028 样式 48020000/00000004 看不见 按不动 “捏捏演示 1.2.3”
+    Static #1034 样式 40020000/00000004 “”
+    Static #1037 样式 40020000/00000004 看不见 “”
+    Static #1038 样式 40020000/00000004 看不见 “”
+    Static #1039 样式 40020003/00000004 看不见 “”
+    #32770 #0 样式 4000044c/00010000 “”
+      Static #1200 样式 4400010e/00000000 “”
+      Static #1201 样式 44000100/00000020 “Welcome to 捏捏演示 Setup”
+      Static #1202 样式 44000100/00000020 “Setup will guide you through the installation of 捏捏演示.\r
+  \r
+  It is recommended that you close all other applications before starting Setup. This will make it possible to update relevant system files without having to reboot your computer.\r
+  \r
+  Click Next to continue.”
+页 许可
+  #32770 样式 94ca084c/00010100 “捏捏演示 Setup ”
+    Button #3 样式 40030000/00000004 “< &Back”
+    Button #1 样式 40010001/00000004 “I &Agree”
+    Button #2 样式 40010000/00000004 “Cancel”
+    Static #1018 样式 40020004/00000004 看不见 “”
+    Static #1044 样式 40020004/00000004 看不见 “”
+    Static #1035 样式 40020010/00020004 “”
+    Static #1036 样式 40020010/00020004 “”
+    Static #1045 样式 40020010/00020004 看不见 “”
+    Static #1256 样式 40020000/00000004 “捏捏演示 1.2.3 ”
+    Static #1028 样式 48020000/00000004 按不动 “捏捏演示 1.2.3”
+    Static #1034 样式 40020000/00000004 “”
+    Static #1037 样式 40020000/00000004 “License Agreement”
+    Static #1038 样式 40020000/00000004 “Please review the license terms before installing 捏捏演示.”
+    Static #1039 样式 40020003/00000004 “”
+    #32770 #0 样式 4000044c/00010000 “”
+      Static #1040 样式 40000000/00000004 “Press Page Down to see the rest of the agreement.”
+      RichEdit20W #1000 样式 40010804/00000204 “捏捏演示\r
+  \r
+  这是验收安装包用的小程序，自己写的，照 MIT 许可证随便用。\r
+  This little program only exists to test installers. Use it as you like (MIT).\r
+  ”
+      Static #1006 样式 40000000/00000004 “If you accept the terms of the agreement, click I Agree to continue. You must accept the agreement to install 捏捏演示.”
+页 装哪几样
+  #32770 样式 94ca084c/00010100 “捏捏演示 Setup ”
+    Button #3 样式 40030000/00000004 “< &Back”
+    Button #1 样式 40010001/00000004 “&Next >”
+    Button #2 样式 40010000/00000004 “Cancel”
+    Static #1018 样式 40020004/00000004 看不见 “”
+    Static #1044 样式 40020004/00000004 看不见 “”
+    Static #1035 样式 40020010/00020004 “”
+    Static #1036 样式 40020010/00020004 “”
+    Static #1045 样式 40020010/00020004 看不见 “”
+    Static #1256 样式 40020000/00000004 “捏捏演示 1.2.3 ”
+    Static #1028 样式 48020000/00000004 按不动 “捏捏演示 1.2.3”
+    Static #1034 样式 40020000/00000004 “”
+    Static #1037 样式 40020000/00000004 “Choose Components”
+    Static #1038 样式 40020000/00000004 “Choose which features of 捏捏演示 you want to install.”
+    Static #1039 样式 40020003/00000004 “”
+    #32770 #0 样式 4000044c/00010000 “”
+      Static #1006 样式 40000000/00000004 “Check the components you want to install and uncheck the components you don't want to install. Click Next to continue.”
+      Static #1021 样式 4000000c/00000004 “”
+      ComboBox #1017 样式 40010203/00000004 看不见 “Custom” 1 条，选着 0：[Custom]
+      Static #1022 样式 40000000/00000004 “Select components to install:”
+      Static #1023 样式 40000000/00000004 “Space required: 24.1 MB”
+      SysTreeView32 #1032 样式 40010013/00000204 “” 3 项
+      Button #1042 样式 40000007/00000004 “Description”
+      Static #1043 样式 48000000/00000004 按不动 “Position your mouse over a component to see its description.”
+页 装到哪
+  #32770 样式 94ca084c/00010100 “捏捏演示 Setup ”
+    Button #3 样式 40030000/00000004 “< &Back”
+    Button #1 样式 40010001/00000004 “&Next >”
+    Button #2 样式 40010000/00000004 “Cancel”
+    Static #1018 样式 40020004/00000004 看不见 “”
+    Static #1044 样式 40020004/00000004 看不见 “”
+    Static #1035 样式 40020010/00020004 “”
+    Static #1036 样式 40020010/00020004 “”
+    Static #1045 样式 40020010/00020004 看不见 “”
+    Static #1256 样式 40020000/00000004 “捏捏演示 1.2.3 ”
+    Static #1028 样式 48020000/00000004 按不动 “捏捏演示 1.2.3”
+    Static #1034 样式 40020000/00000004 “”
+    Static #1037 样式 40020000/00000004 “Choose Install Location”
+    Static #1038 样式 40020000/00000004 “Choose the folder in which to install 捏捏演示.”
+    Static #1039 样式 40020003/00000004 “”
+    #32770 #0 样式 4000044c/00010000 “”
+      Edit #1019 样式 40010080/00000204 “C:\Program Files (x86)\捏捏演示”
+      Button #1001 样式 40010000/00000004 “B&rowse...”
+      Static #1024 样式 4000000c/00000004 “Space available: 24.9 GB”
+      Button #1008 样式 40010003/00000004 看不见 “” 勾 0
+      Static #1023 样式 4000000c/00000004 “Space required: 24.1 MB”
+      Static #1006 样式 40000000/00000004 “Setup will install 捏捏演示 in the following folder. To install in a different folder, click Browse and select another folder. Click Next to continue.”
+      Button #1020 样式 40000007/00000004 “Destination Folder”
+页 开始菜单
+  #32770 样式 94ca084c/00010100 “捏捏演示 Setup ”
+    Button #3 样式 40030000/00000004 “< &Back”
+    Button #1 样式 40010001/00000004 “&Install”
+    Button #2 样式 40010000/00000004 “Cancel”
+    Static #1018 样式 40020004/00000004 看不见 “”
+    Static #1044 样式 40020004/00000004 看不见 “”
+    Static #1035 样式 40020010/00020004 “”
+    Static #1036 样式 40020010/00020004 “”
+    Static #1045 样式 40020010/00020004 看不见 “”
+    Static #1256 样式 40020000/00000004 “捏捏演示 1.2.3 ”
+    Static #1028 样式 48020000/00000004 按不动 “捏捏演示 1.2.3”
+    Static #1034 样式 40020000/00000004 “”
+    Static #1037 样式 40020000/00000004 “Choose Start Menu Folder”
+    Static #1038 样式 40020000/00000004 “Choose a Start Menu folder for the 捏捏演示 shortcuts.”
+    Static #1039 样式 40020003/00000004 “”
+    #32770 #0 样式 44000444/00010000 “”
+      Edit #1002 样式 44010080/00000204 “捏捏演示”
+      ListBox #1004 样式 44210103/00000204 “” 33 条，选着 -1：
+      Button #1005 样式 40010003/00000004 “Do not create shortcuts” 勾 0
+      Static #1001 样式 44000003/00000004 看不见 “”
+      Static #1003 样式 44020000/00000004 “Select the Start Menu folder in which you would like to create the program's shortcuts. You can also enter a name to create a new folder.”
+  开始菜单那一格 1
+页 装完了
+  #32770 样式 94ca084c/00010100 “捏捏演示 Setup ”
+    Button #3 样式 48030000/00000004 按不动 “< &Back”
+    Button #1 样式 40010001/00000004 “&Next >”
+    Button #2 样式 48010000/00000004 按不动 “Cancel”
+    Static #1018 样式 40020004/00000004 看不见 “”
+    Static #1044 样式 40020004/00000004 看不见 “”
+    Static #1035 样式 40020010/00020004 “”
+    Static #1036 样式 40020010/00020004 “”
+    Static #1045 样式 40020010/00020004 看不见 “”
+    Static #1256 样式 40020000/00000004 “捏捏演示 1.2.3 ”
+    Static #1028 样式 48020000/00000004 按不动 “捏捏演示 1.2.3”
+    Static #1034 样式 40020000/00000004 “”
+    Static #1037 样式 40020000/00000004 “Installation Complete”
+    Static #1038 样式 40020000/00000004 “Setup was completed successfully.”
+    Static #1039 样式 40020003/00000004 “”
+    #32770 #0 样式 4000044c/00010000 “”
+      Button #1027 样式 40000000/00000004 看不见 “Show &details”
+      msctls_progress32 #1004 样式 40000001/00000004 “” 到 30000
+      Static #1006 样式 4000008c/00000004 “Completed”
+      SysListView32 #1016 样式 40214005/00000204 “” 71 行
+        SysHeader32 #0 样式 400000ca/00000000 “”
+页 最后一页
+  #32770 样式 94ca084c/00010100 “捏捏演示 Setup ”
+    Button #3 样式 48030000/00000004 按不动 “< &Back”
+    Button #1 样式 40010001/00000004 “&Finish”
+    Button #2 样式 48010000/00000004 按不动 “Cancel”
+    Static #1018 样式 40020004/00000004 看不见 “”
+    Static #1044 样式 40020004/00000004 看不见 “”
+    Static #1035 样式 40020010/00020004 看不见 “”
+    Static #1036 样式 40020010/00020004 “”
+    Static #1045 样式 40020010/00020004 “”
+    Static #1256 样式 40020000/00000004 看不见 “捏捏演示 1.2.3 ”
+    Static #1028 样式 48020000/00000004 看不见 按不动 “捏捏演示 1.2.3”
+    Static #1034 样式 40020000/00000004 “”
+    Static #1037 样式 40020000/00000004 看不见 “Installation Complete”
+    Static #1038 样式 40020000/00000004 看不见 “Setup was completed successfully.”
+    Static #1039 样式 40020003/00000004 看不见 “”
+    #32770 #0 样式 4000044c/00010000 “”
+      Static #1200 样式 4400010e/00000000 “”
+      Static #1201 样式 44000100/00000020 “Completing 捏捏演示 Setup”
+      Static #1202 样式 44000100/00000020 “捏捏演示 has been installed on your computer.\r
+  \r
+  Click Finish to close Setup.”
+      Button #1203 样式 44012c03/00000000 “&Run 捏捏演示” 勾 1
+      Button #1204 样式 44012c03/00000000 “&Show Readme” 勾 0
+勾着「运行」点完成：程序的窗口出来了
+安装程序的退出码 0
+-- 点着装完：文件
+  文件 \demo32.exe 16896 字节 e2041ffeb5d106fc 属性 0 原来的时间
+  文件 \demo64.exe 19968 字节 14d0b6fb688938ae 属性 0 原来的时间
+  夹 \lib 属性 10
+  文件 \lib\readme.txt 9 字节 1b01766c0e6fc257 属性 3 原来的时间
+  文件 \report.txt 200 字节 87b0876c8ac2743f 属性 0 新
+  文件 \setup.ini 139 字节 0820f9eb8c090b3e 属性 0 新
+  文件 \uninstall.exe 73864 字节 1d742bca2484fab8 属性 0 新
+  文件 \write.log 15 字节 a4bafa8036b63240 属性 0 新
+  文件 \例子.nienie 20 字节 68f389bc5454c9e7 属性 0 原来的时间
+  文件 \大文件.bin 25165824 字节 5beb57c5a3d9a6d1 属性 0 原来的时间
+  夹 \抄一份 属性 10
+  夹 \抄一份\两层 属性 10
+  夹 \抄一份\两层\三层 属性 10
+  文件 \抄一份\两层\三层\最里面的文件.txt 6 字节 c991ad247c765da4 属性 0 原来的时间
+  夹 \空文件夹 属性 10
+  文件 \说明.txt 76 字节 e5d58e006560d9bc 属性 0 原来的时间
+  夹 \资料 属性 10
+  文件 \资料\é ß Ω 😀.txt 6 字节 db8dae3f8ae89ffc 属性 0 原来的时间
+  夹 \资料\一层 属性 10
+  夹 \资料\一层\两层 属性 10
+  夹 \资料\一层\两层\三层 属性 10
+  文件 \资料\一层\两层\三层\最里面的文件.txt 6 字节 c991ad247c765da4 属性 0 原来的时间
+  文件 \资料\小文件 00.dat 0 字节 cbf29ce484222325 属性 0 原来的时间
+  文件 \资料\小文件 01.dat 1 字节 af63cb4c8601cfa9 属性 0 原来的时间
+  文件 \资料\小文件 02.dat 2 字节 07bb9207b4865a86 属性 0 原来的时间
+  文件 \资料\小文件 03.dat 511 字节 2b20ece4e27492ff 属性 0 原来的时间
+  文件 \资料\小文件 04.dat 512 字节 742e3b86c7592f4d 属性 0 原来的时间
+  文件 \资料\小文件 05.dat 513 字节 82f28c3722a05c7d 属性 0 原来的时间
+  文件 \资料\小文件 06.dat 4095 字节 5d3d21c70f495d2a 属性 0 原来的时间
+  文件 \资料\小文件 07.dat 4096 字节 ae5972739d9e9374 属性 0 原来的时间
+  文件 \资料\小文件 08.dat 4097 字节 354a9081b186437f 属性 0 原来的时间
+  文件 \资料\小文件 10.dat 0 字节 cbf29ce484222325 属性 0 原来的时间
+  文件 \资料\小文件 11.dat 1 字节 af64064c860233ea 属性 0 原来的时间
+  文件 \资料\小文件 12.dat 2 字节 07d3b107b49b2114 属性 0 原来的时间
+  文件 \资料\小文件 13.dat 511 字节 e35567f6e9e698fd 属性 0 原来的时间
+  文件 \资料\小文件 14.dat 512 字节 9387a9713898fd1c 属性 0 原来的时间
+  文件 \资料\小文件 15.dat 513 字节 a356dbc9880c7667 属性 0 原来的时间
+  文件 \资料\小文件 16.dat 4095 字节 ad18d89ef0d76b15 属性 0 原来的时间
+  文件 \资料\小文件 17.dat 4096 字节 ce34500725852c9f 属性 0 原来的时间
+  文件 \资料\小文件 18.dat 4097 字节 25e5513813897744 属性 0 原来的时间
+  文件 \资料\小文件 20.dat 0 字节 cbf29ce484222325 属性 0 原来的时间
+  文件 \资料\小文件 21.dat 1 字节 af64364c8602857a 属性 0 原来的时间
+  文件 \资料\小文件 22.dat 2 字节 091db707b5b3d6bd 属性 0 原来的时间
+  文件 \资料\小文件 23.dat 511 字节 bfc3c7c9a764a617 属性 0 原来的时间
+  文件 \资料\小文件 24.dat 512 字节 c5ccb851a28b4a88 属性 0 原来的时间
+  文件 \资料\小文件 25.dat 513 字节 91bd95d1d4260d71 属性 0 原来的时间
+  文件 \资料\小文件 26.dat 4095 字节 4427998eb0984bfd 属性 0 原来的时间
+  文件 \资料\小文件 27.dat 4096 字节 4f380e5c357d194b 属性 0 原来的时间
+  文件 \资料\小文件 28.dat 4097 字节 ae7248788248f3de 属性 0 原来的时间
+  文件 \资料\小文件 29.dat 9000 字节 b347b0799560da13 属性 0 原来的时间
+  文件 \资料\小文件 30.dat 0 字节 cbf29ce484222325 属性 0 原来的时间
+  文件 \资料\小文件 31.dat 1 字节 af643b4c86028df9 属性 0 原来的时间
+  文件 \资料\小文件 32.dat 2 字节 0803a507b4c43072 属性 0 原来的时间
+  文件 \资料\小文件 33.dat 511 字节 acb72c3b19f4ae44 属性 0 原来的时间
+  文件 \资料\小文件 34.dat 512 字节 575d73281d8189b0 属性 0 原来的时间
+  文件 \资料\小文件 35.dat 513 字节 90c67bf749246dba 属性 0 原来的时间
+  文件 \资料\小文件 36.dat 4095 字节 d00e96cb9c496cb8 属性 0 原来的时间
+  文件 \资料\小文件 37.dat 4096 字节 ac5444a5bb704a3e 属性 0 原来的时间
+  文件 \资料\小文件 38.dat 4097 字节 fb22e4be08b662d6 属性 0 原来的时间
+  文件 \资料\小文件 39.dat 9000 字节 151f26b2b7ea3b24 属性 0 原来的时间
+  文件 \资料\改过名.dat 9000 字节 7c37a5a9dd41cd53 属性 0 原来的时间
+-- 点着装完：登记项
+HKLM\Software\NieNieDemo 64 位那边
+  键 Software\NieNieDemo
+    值 Side SZ = 64
+    键 Capabilities
+      键 FileAssociations
+        值 .nienie SZ = NieNieDemo.Document
+HKLM\Software\NieNieDemo 32 位那边
+  键 Software\NieNieDemo
+    值 Where SZ = C:\Program Files (x86)\捏捏演示
+    值 Side SZ = 32
+    值 StartMenu SZ = 捏捏演示
+HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\NieNieDemo 64 位那边
+  键 Software\Microsoft\Windows\CurrentVersion\Uninstall\NieNieDemo
+    值 DisplayName SZ = 捏捏演示 1.2.3
+    值 UninstallString SZ = "C:\Program Files (x86)\捏捏演示\uninstall.exe"
+    值 QuietUninstallString SZ = "C:\Program Files (x86)\捏捏演示\uninstall.exe" /S
+    值 DisplayIcon SZ = C:\Program Files (x86)\捏捏演示\demo64.exe,0
+    值 DisplayVersion SZ = 1.2.3
+    值 Publisher SZ = NieNie
+    值 InstallLocation SZ = C:\Program Files (x86)\捏捏演示
+    值 NoModify DWORD = 00000001
+    值 NoRepair DWORD = 00000001
+    值 EstimatedSize DWORD = 000060bc
+HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\NieNieDemo 32 位那边
+  Software\Microsoft\Windows\CurrentVersion\Uninstall\NieNieDemo：没有，错误 2
+HKLM\Software\Microsoft\Windows\CurrentVersion\App Paths\nienie.exe 64 位那边
+  键 Software\Microsoft\Windows\CurrentVersion\App Paths\nienie.exe
+    值 （默认） SZ = C:\Program Files (x86)\捏捏演示\demo64.exe
+    值 Path SZ = C:\Program Files (x86)\捏捏演示
+HKLM\Software\Microsoft\Windows\CurrentVersion\App Paths\nienie.exe 32 位那边
+  键 Software\Microsoft\Windows\CurrentVersion\App Paths\nienie.exe
+    值 （默认） SZ = C:\Program Files (x86)\捏捏演示\demo64.exe
+    值 Path SZ = C:\Program Files (x86)\捏捏演示
+Software\RegisteredApplications 的 NieNieDemo，64 位那边
+  值 NieNieDemo SZ = Software\NieNieDemo\Capabilities
+Software\RegisteredApplications 的 NieNieDemo，32 位那边
+  值 NieNieDemo SZ = Software\NieNieDemo\Capabilities
+HKCU\Software\NieNieDemo 64 位那边
+  键 Software\NieNieDemo
+    值 Text SZ = 捏
+    值 Expand EXPAND = %TEMP%\捏
+    值 Binary BINARY = 00ff10a5
+    值 Multi MULTI = One|Two||
+    值 Number DWORD = fedcba98
+    值 Language SZ = 1033
+HKCU\Software\NieNieDemo 32 位那边
+  键 Software\NieNieDemo
+    值 Text SZ = 捏
+    值 Expand EXPAND = %TEMP%\捏
+    值 Binary BINARY = 00ff10a5
+    值 Multi MULTI = One|Two||
+    值 Number DWORD = fedcba98
+    值 Language SZ = 1033
+HKCR\.nienie 64 位那边
+  键 .nienie
+    值 （默认） SZ = NieNieDemo.Document
+    键 OpenWithProgids
+      值 NieNieDemo.Document SZ = 
+HKCR\.nienie 32 位那边
+  键 .nienie
+    值 （默认） SZ = NieNieDemo.Document
+    键 OpenWithProgids
+      值 NieNieDemo.Document SZ = 
+HKCR\NieNieDemo.Document 64 位那边
+  键 NieNieDemo.Document
+    值 （默认） SZ = 捏捏的文件
+    键 DefaultIcon
+      值 （默认） SZ = C:\Program Files (x86)\捏捏演示\demo64.exe,0
+    键 shell
+      键 open
+        键 command
+          值 （默认） SZ = "C:\Program Files (x86)\捏捏演示\demo64.exe" "%1"
+      键 report
+        键 command
+          值 （默认） SZ = "C:\Program Files (x86)\捏捏演示\demo32.exe" /report "C:\Program Files (x86)\捏捏演示\verb.txt" "%1"
+HKCR\NieNieDemo.Document 32 位那边
+  键 NieNieDemo.Document
+    值 （默认） SZ = 捏捏的文件
+    键 DefaultIcon
+      值 （默认） SZ = C:\Program Files (x86)\捏捏演示\demo64.exe,0
+    键 shell
+      键 open
+        键 command
+          值 （默认） SZ = "C:\Program Files (x86)\捏捏演示\demo64.exe" "%1"
+      键 report
+        键 command
+          值 （默认） SZ = "C:\Program Files (x86)\捏捏演示\demo32.exe" /report "C:\Program Files (x86)\捏捏演示\verb.txt" "%1"
+-- 点着装完：快捷方式
+  文件 \report.lnk 属性 0 新
+  文件 \site.url 46 字节 82b8a9e8f7459afd 属性 0 新
+  文件 \卸载.lnk 属性 0 新
+  文件 \捏捏演示.lnk 属性 0 新
+快捷方式 <公用开始菜单>\捏捏演示\捏捏演示.lnk
+  读 00000000
+  指着 00000000 C:\Program Files (x86)\捏捏演示\demo64.exe
+  参数 00000000 "C:\Program Files (x86)\捏捏演示\例子.nienie"
+  在哪跑 00000000 C:\Program Files (x86)\捏捏演示
+  说明 00000000 开捏捏演示
+  图标 00000000 C:\Program Files (x86)\捏捏演示\demo64.exe,0
+  热键 00000000 064e
+  怎么显示 00000000 1
+  记号 00000000 000040ff
+  里头：记号 000040ff 属性 0 改的时间 原来的 大小 19968 图标 0 显示 1 热键 064e
+  里头：第 1 项 20 字节，头一个 1f
+  里头：第 2 项 25 字节，头一个 2f
+  里头：一共 5 项
+  里头：LinkInfo 头 24 记号 1 卷 24 种类 3
+  里头：本地路径（窄） C:\Program Files (x86)\????\demo64.exe
+  里头：后半截（窄） 
+  里头：本地路径 C:\Program Files (x86)\捏捏演示\demo64.exe
+  里头：后半截 
+  里头：名字 5 个字 开捏捏演示
+  里头：相对路径 53 个字 
+  里头：相对路径去掉 ..\ 是 Program Files (x86)\捏捏演示\demo64.exe
+  里头：在哪跑 27 个字 C:\Program Files (x86)\捏捏演示
+  里头：参数 39 个字 "C:\Program Files (x86)\捏捏演示\例子.nienie"
+  里头：图标 38 个字 C:\Program Files (x86)\捏捏演示\demo64.exe
+  里头：块 a0000007 314 字节
+  里头：块 a0000005 10 字节
+  里头：块 a000000b 1c 字节
+  里头：块 a0000003 60 字节
+  里头：块 a0000009 ce 字节
+  里头：剩 4 字节
+快捷方式 <公用开始菜单>\捏捏演示\report.lnk
+  读 00000000
+  指着 00000000 C:\Program Files (x86)\捏捏演示\demo32.exe
+  参数 00000000 /report "C:\Program Files (x86)\捏捏演示\link.txt" from-link
+  在哪跑 00000000 C:\Program Files (x86)\捏捏演示\lib
+  说明 00000000 
+  图标 00000000 ,0
+  热键 00000000 0000
+  怎么显示 00000000 1
+  记号 00000000 000000bb
+  里头：记号 000000bb 属性 0 改的时间 原来的 大小 16896 图标 0 显示 1 热键 0000
+  里头：第 1 项 20 字节，头一个 1f
+  里头：第 2 项 25 字节，头一个 2f
+  里头：一共 5 项
+  里头：LinkInfo 头 24 记号 1 卷 24 种类 3
+  里头：本地路径（窄） C:\Program Files (x86)\????\demo32.exe
+  里头：后半截（窄） 
+  里头：本地路径 C:\Program Files (x86)\捏捏演示\demo32.exe
+  里头：后半截 
+  里头：相对路径 53 个字 
+  里头：相对路径去掉 ..\ 是 Program Files (x86)\捏捏演示\demo32.exe
+  里头：在哪跑 31 个字 C:\Program Files (x86)\捏捏演示\lib
+  里头：参数 56 个字 /report "C:\Program Files (x86)\捏捏演示\link.txt" from-link
+  里头：块 a0000005 10 字节
+  里头：块 a000000b 1c 字节
+  里头：块 a0000003 60 字节
+  里头：块 a0000009 ce 字节
+  里头：剩 4 字节
+快捷方式 <公用开始菜单>\捏捏演示\卸载.lnk
+  读 00000000
+  指着 00000000 C:\Program Files (x86)\捏捏演示\uninstall.exe
+  参数 00000000 
+  在哪跑 00000000 C:\Program Files (x86)\捏捏演示\lib
+  说明 00000000 
+  图标 00000000 ,0
+  热键 00000000 0000
+  怎么显示 00000000 1
+  记号 00000000 0000009b
+  里头：记号 0000009b 属性 0 改的时间 新的 大小 73864 图标 0 显示 1 热键 0000
+  里头：第 1 项 20 字节，头一个 1f
+  里头：第 2 项 25 字节，头一个 2f
+  里头：一共 5 项
+  里头：LinkInfo 头 24 记号 1 卷 24 种类 3
+  里头：本地路径（窄） C:\Program Files (x86)\????\uninstall.exe
+  里头：后半截（窄） 
+  里头：本地路径 C:\Program Files (x86)\捏捏演示\uninstall.exe
+  里头：后半截 
+  里头：相对路径 56 个字 
+  里头：相对路径去掉 ..\ 是 Program Files (x86)\捏捏演示\uninstall.exe
+  里头：在哪跑 31 个字 C:\Program Files (x86)\捏捏演示\lib
+  里头：块 a0000005 10 字节
+  里头：块 a000000b 1c 字节
+  里头：块 a0000003 60 字节
+  里头：块 a0000009 ce 字节
+  里头：剩 4 字节
+快捷方式 <桌面>\捏捏演示.lnk
+  读 00000000
+  指着 00000000 C:\Program Files (x86)\捏捏演示\demo64.exe
+  参数 00000000 
+  在哪跑 00000000 C:\Program Files (x86)\捏捏演示
+  说明 00000000 
+  图标 00000000 ,0
+  热键 00000000 0000
+  怎么显示 00000000 3
+  记号 00000000 0000009b
+  里头：记号 0000009b 属性 0 改的时间 原来的 大小 19968 图标 0 显示 3 热键 0000
+  里头：第 1 项 20 字节，头一个 1f
+  里头：第 2 项 25 字节，头一个 2f
+  里头：一共 5 项
+  里头：LinkInfo 头 24 记号 1 卷 24 种类 3
+  里头：本地路径（窄） C:\Program Files (x86)\????\demo64.exe
+  里头：后半截（窄） 
+  里头：本地路径 C:\Program Files (x86)\捏捏演示\demo64.exe
+  里头：后半截 
+  里头：相对路径 44 个字 
+  里头：相对路径去掉 ..\ 是 Program Files (x86)\捏捏演示\demo64.exe
+  里头：在哪跑 27 个字 C:\Program Files (x86)\捏捏演示
+  里头：块 a0000005 10 字节
+  里头：块 a000000b 1c 字节
+  里头：块 a0000003 60 字节
+  里头：块 a0000009 ce 字节
+  里头：剩 4 字节
+-- 用起来
+  | [machine]
+  | bits=64
+  | system=sees 64
+  | redirected=yes
+  | [run]
+  | code=0
+  | said=demo says hello
+  | waited=7
+  | plugin=yes
+  | account=Admin
+  | product=yes
+  | 程序\tC:\Program Files (x86)\捏捏演示\demo64.exe
+  | 当前文件夹\tC:\Program Files (x86)\捏捏演示
+  | 参数\t/report "C:\Program Files (x86)\捏捏演示\report.txt" 几个 "带 空格"
+  | 几位\t64
+外壳打开 <公用开始菜单>\捏捏演示\report.lnk（默认）：1，错误 0，退出码 7
+  | 程序\tC:\Program Files (x86)\捏捏演示\demo32.exe
+  | 当前文件夹\tC:\Program Files (x86)\捏捏演示\lib
+  | 参数\t/report "C:\Program Files (x86)\捏捏演示\link.txt" from-link
+  | 几位\t32
+外壳打开 C:\Program Files (x86)\捏捏演示\例子.nienie（report）：1，错误 0，退出码 7
+  | 程序\tC:\Program Files (x86)\捏捏演示\demo32.exe
+  | 当前文件夹\t<临时文件夹>
+  | 参数\t/report "C:\Program Files (x86)\捏捏演示\verb.txt" "C:\Program Files (x86)\捏捏演示\例子.nienie"
+  | 几位\t32
+外壳打开 nienie.exe（默认）：1，错误 0，退出码 7
+  | 程序\tC:\Program Files (x86)\捏捏演示\demo64.exe
+  | 当前文件夹\t<临时文件夹>
+  | 参数\t/report "C:\Program Files (x86)\捏捏演示\apppath.txt"
+  | 几位\t64
+页 卸：要不要
+  #32770 样式 94ca084c/00010100 “捏捏演示 Uninstall ”
+    Button #3 样式 48030000/00000004 看不见 按不动 “”
+    Button #1 样式 40010001/00000004 “&Uninstall”
+    Button #2 样式 40010000/00000004 “Cancel”
+    Static #1018 样式 40020004/00000004 看不见 “”
+    Static #1044 样式 40020004/00000004 看不见 “”
+    Static #1035 样式 40020010/00020004 “”
+    Static #1036 样式 40020010/00020004 “”
+    Static #1045 样式 40020010/00020004 看不见 “”
+    Static #1256 样式 40020000/00000004 “捏捏演示 1.2.3 ”
+    Static #1028 样式 48020000/00000004 按不动 “捏捏演示 1.2.3”
+    Static #1034 样式 40020000/00000004 “”
+    Static #1037 样式 40020000/00000004 “Uninstall 捏捏演示”
+    Static #1038 样式 40020000/00000004 “Remove 捏捏演示 from your computer.”
+    Static #1039 样式 40020003/00000004 “”
+    #32770 #0 样式 4000044c/00010000 “”
+      Static #1029 样式 40000000/00000004 “Uninstalling from:”
+      Edit #1000 样式 40010880/00000204 “C:\Program Files (x86)\捏捏演示\”
+      Static #1006 样式 40000000/00000004 “捏捏演示 will be uninstalled from the following folder. Click Uninstall to start the uninstallation.”
+页 卸：完了
+  #32770 样式 94ca084c/00010100 “捏捏演示 Uninstall ”
+    Button #3 样式 48030000/00000004 按不动 “< &Back”
+    Button #1 样式 40010001/00000004 “&Next >”
+    Button #2 样式 48010000/00000004 按不动 “Cancel”
+    Static #1018 样式 40020004/00000004 看不见 “”
+    Static #1044 样式 40020004/00000004 看不见 “”
+    Static #1035 样式 40020010/00020004 “”
+    Static #1036 样式 40020010/00020004 “”
+    Static #1045 样式 40020010/00020004 看不见 “”
+    Static #1256 样式 40020000/00000004 “捏捏演示 1.2.3 ”
+    Static #1028 样式 48020000/00000004 按不动 “捏捏演示 1.2.3”
+    Static #1034 样式 40020000/00000004 “”
+    Static #1037 样式 40020000/00000004 “Uninstallation Complete”
+    Static #1038 样式 40020000/00000004 “Uninstall was completed successfully.”
+    Static #1039 样式 40020003/00000004 “”
+    #32770 #0 样式 4000044c/00010000 “”
+      Button #1027 样式 40000000/00000004 看不见 “Show &details”
+      msctls_progress32 #1004 样式 40000001/00000004 “” 到 30000
+      Static #1006 样式 4000008c/00000004 “Completed”
+      SysListView32 #1016 样式 40214005/00000204 “” 72 行
+        SysHeader32 #0 样式 400000ca/00000000 “”
+页 卸：最后一页
+  #32770 样式 94ca084c/00010100 “捏捏演示 Uninstall ”
+    Button #3 样式 48030000/00000004 按不动 “< &Back”
+    Button #1 样式 40010001/00000004 “&Finish”
+    Button #2 样式 48010000/00000004 按不动 “Cancel”
+    Static #1018 样式 40020004/00000004 看不见 “”
+    Static #1044 样式 40020004/00000004 看不见 “”
+    Static #1035 样式 40020010/00020004 看不见 “”
+    Static #1036 样式 40020010/00020004 “”
+    Static #1045 样式 40020010/00020004 “”
+    Static #1256 样式 40020000/00000004 看不见 “捏捏演示 1.2.3 ”
+    Static #1028 样式 48020000/00000004 看不见 按不动 “捏捏演示 1.2.3”
+    Static #1034 样式 40020000/00000004 “”
+    Static #1037 样式 40020000/00000004 看不见 “Uninstallation Complete”
+    Static #1038 样式 40020000/00000004 看不见 “Uninstall was completed successfully.”
+    Static #1039 样式 40020003/00000004 看不见 “”
+    #32770 #0 样式 4000044c/00010000 “”
+      Static #1200 样式 4400010e/00000000 “”
+      Static #1201 样式 44000100/00000020 “Completing 捏捏演示 Uninstall”
+      Static #1202 样式 44000100/00000020 “捏捏演示 has been uninstalled from your computer.\r
+  \r
+  Click Finish to close Setup.”
+文件夹没了
+-- 点着卸完：文件
+  C:\Program Files (x86)\捏捏演示\*：没有，错误 3
+-- 点着卸完：登记项
+HKLM\Software\NieNieDemo 64 位那边
+  Software\NieNieDemo：没有，错误 2
+HKLM\Software\NieNieDemo 32 位那边
+  Software\NieNieDemo：没有，错误 2
+HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\NieNieDemo 64 位那边
+  Software\Microsoft\Windows\CurrentVersion\Uninstall\NieNieDemo：没有，错误 2
+HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\NieNieDemo 32 位那边
+  Software\Microsoft\Windows\CurrentVersion\Uninstall\NieNieDemo：没有，错误 2
+HKLM\Software\Microsoft\Windows\CurrentVersion\App Paths\nienie.exe 64 位那边
+  Software\Microsoft\Windows\CurrentVersion\App Paths\nienie.exe：没有，错误 2
+HKLM\Software\Microsoft\Windows\CurrentVersion\App Paths\nienie.exe 32 位那边
+  Software\Microsoft\Windows\CurrentVersion\App Paths\nienie.exe：没有，错误 2
+Software\RegisteredApplications 的 NieNieDemo，64 位那边
+  没有，错误 2
+Software\RegisteredApplications 的 NieNieDemo，32 位那边
+  没有，错误 2
+HKCU\Software\NieNieDemo 64 位那边
+  Software\NieNieDemo：没有，错误 2
+HKCU\Software\NieNieDemo 32 位那边
+  Software\NieNieDemo：没有，错误 2
+HKCR\.nienie 64 位那边
+  .nienie：没有，错误 2
+HKCR\.nienie 32 位那边
+  .nienie：没有，错误 2
+HKCR\NieNieDemo.Document 64 位那边
+  NieNieDemo.Document：没有，错误 2
+HKCR\NieNieDemo.Document 32 位那边
+  NieNieDemo.Document：没有，错误 2
+-- 点着卸完：快捷方式
+  <公用开始菜单>\捏捏演示\*：没有，错误 3
+快捷方式 <公用开始菜单>\捏捏演示\捏捏演示.lnk
+  没有，错误 3
+快捷方式 <公用开始菜单>\捏捏演示\report.lnk
+  没有，错误 3
+快捷方式 <公用开始菜单>\捏捏演示\卸载.lnk
+  没有，错误 3
+快捷方式 <桌面>\捏捏演示.lnk
+  没有，错误 2

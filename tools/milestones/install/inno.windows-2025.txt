@@ -1,0 +1,222 @@
+包的指纹 161d3bf3e8091ad4
+页（&Next）
+  TNewStaticText “Select Destination Location”
+  TNewStaticText “Where should Ditto be installed?”
+  TNewStaticText “Setup will install Ditto into the following folder.”
+  TNewStaticText “To continue, click Next. If you would like to select a different folder, click Browse.”
+  TEdit “C:\Program Files\Ditto”
+  TNewButton “B&rowse...”
+  TNewStaticText “At least 16.4 MB of free disk space is required.”
+  TNewButton “&Next”
+  TNewButton “Cancel”
+页（&Next）
+  TNewStaticText “Select Additional Tasks”
+  TNewStaticText “Which additional tasks should be performed?”
+  TNewStaticText “Select the additional tasks you would like Setup to perform while installing Ditto, then click Next.”
+  TNewButton “&Back”
+  TNewButton “&Next”
+  TNewButton “Cancel”
+页（&Finish）
+  TNewStaticText “Completing the Ditto Setup Wizard  ”
+  TNewStaticText “Setup has finished installing Ditto on your computer. The application may be launched by selecting the installed shortcuts.    Click Finish to exit Setup.  ”
+  TNewButton “&Finish”
+装完要不要跑的有 3 样
+页（&Finish）
+  TNewStaticText “Completing the Ditto Setup Wizard  ”
+  TNewStaticText “Setup has finished installing Ditto on your computer. The application may be launched by selecting the installed shortcuts.    Click Finish to exit Setup.  ”
+  TNewButton “&Finish”
+退出码 0，它自己没开
+-- 装完：文件
+  夹 \Addins 属性 10
+  文件 \Addins\DittoUtil.dll 64280 字节 1c6cde3906ba0494 属性 0 新
+  文件 \Ditto.exe 5676816 字节 7527e5a1b7c7eb22 属性 0 新
+  文件 \ICU_Loader.dll 33056 字节 7d0c7f38b4a05513 属性 0 新
+  夹 \Language 属性 10
+  文件 \Language\Bulgarian.xml 42250 字节 d17d8c271939cf68 属性 0 新
+  文件 \Language\Chinese Simplified.xml 50144 字节 ac55450eb876ce24 属性 0 新
+  文件 \Language\Chinese Traditional.xml 52827 字节 5a448c25ff851837 属性 0 新
+  文件 \Language\Croatian.xml 41895 字节 16761cb41d6a8748 属性 0 新
+  文件 \Language\Czech.xml 43397 字节 464a668a1c0edd49 属性 0 新
+  文件 \Language\Danish.xml 40752 字节 37cb7e6c55621563 属性 0 新
+  文件 \Language\Deutsch.xml 53941 字节 264d7e8cbec6dec1 属性 0 新
+  文件 \Language\Dutch.xml 46141 字节 3380acdb619f4783 属性 0 新
+  文件 \Language\English.xml 40608 字节 89c2ee618e1cf0c6 属性 0 新
+  文件 \Language\Finnish.xml 44653 字节 92a445d766c1f40d 属性 0 新
+  文件 \Language\French.xml 54660 字节 3ae1eacc79feef30 属性 0 新
+  文件 \Language\Greek.xml 48839 字节 b64679cf169f2fac 属性 0 新
+  文件 \Language\Hebrew.xml 43405 字节 e3867996c849fe4e 属性 0 新
+  文件 \Language\Hungarian.xml 49058 字节 b74b09a38a87b1c6 属性 0 新
+  文件 \Language\Italian.xml 47916 字节 4dd0f61b56465ae8 属性 0 新
+  文件 \Language\Japanese.xml 56397 字节 36559dae95b7080c 属性 0 新
+  文件 \Language\Korean.xml 48254 字节 a62809d9c6943114 属性 0 新
+  文件 \Language\Persian.xml 52010 字节 a51e0e0124069bad 属性 0 新
+  文件 \Language\Polski.xml 42586 字节 7c8e5a06b53cf142 属性 0 新
+  文件 \Language\Portuguese.xml 45815 字节 93575c35e8cdc00b 属性 0 新
+  文件 \Language\Romanian.xml 43574 字节 e643d5358c5532b5 属性 0 新
+  文件 \Language\Russian.xml 60539 字节 f8bc626d562c9564 属性 0 新
+  文件 \Language\Slovak.xml 48527 字节 9b6bcccfc085594d 属性 0 新
+  文件 \Language\Slovenian.xml 46322 字节 4aa05adf54189010 属性 0 新
+  文件 \Language\Spanish.xml 40312 字节 f2cc4330c0e7edfb 属性 0 新
+  文件 \Language\Swedish.xml 41425 字节 bc32bea91e264cf2 属性 0 新
+  文件 \Language\Tamil.xml 67207 字节 536206415a8aa203 属性 0 新
+  文件 \Language\Turkish.xml 42067 字节 d4641f5588e335f9 属性 0 新
+  文件 \Language\Ukrainian.xml 55081 字节 b853750fcc374164 属性 0 新
+  文件 \mfc140u.dll 5664848 字节 418813bbc0997b54 属性 0 新
+  文件 \msvcp140.dll 557728 字节 b364b95371721d14 属性 0 新
+  夹 \Themes 属性 10
+  文件 \Themes\Classic.xml 1590 字节 b1211c8195516879 属性 0 新
+  文件 \Themes\DarkerDitto.xml 1583 字节 0ef5c749be981791 属性 0 新
+  文件 \Themes\MonoDark.xml 1811 字节 127ec68c64165930 属性 0 新
+  文件 \Themes\Monolight.xml 1815 字节 b31c648121ccc8b2 属性 0 新
+  文件 \Themes\Nord.xml 1695 字节 b9535f0f3ee64d42 属性 0 新
+  文件 \Themes\Selenized Black.xml 1839 字节 33613a3e532df6b8 属性 0 新
+  文件 \Themes\Selenized Dark.xml 1843 字节 164e41a76fc69d60 属性 0 新
+  文件 \Themes\Selenized Light.xml 1859 字节 a0002a739b646cf4 属性 0 新
+  文件 \Themes\Selenized Strong.xml 1832 字节 ca99db4dcabf210d 属性 0 新
+  文件 \Themes\Selenized White.xml 1851 字节 c3e8271d20ea7500 属性 0 新
+  文件 \Themes\Selenized-Dark.xml 1763 字节 c33532ef5ba24eb5 属性 0 新
+  文件 \Themes\Terminal.xml 1623 字节 cd0aefb8d538ce88 属性 0 新
+  文件 \unins000.dat 20167 字节 fcfecf5ee05163d7 属性 0 新
+  文件 \unins000.exe 3542871 字节 1af44a8f756b378b 属性 0 新
+  文件 \vcruntime140.dll 124544 字节 6ca69475b8c00bf7 属性 0 新
+  文件 \vcruntime140_1.dll 49792 字节 3555ded176acd0c5 属性 0 新
+-- 装完：登记项
+HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\Ditto_is1 64 位那边
+  键 Software\Microsoft\Windows\CurrentVersion\Uninstall\Ditto_is1
+    值 DisplayIcon SZ = C:\Program Files\Ditto\Ditto.exe
+    值 DisplayName SZ = Ditto
+    值 DisplayVersion SZ = 3.25.113.0
+    值 EstimatedSize DWORD = 0000413c
+    值 HelpLink SZ = ditto-cp.sourceforge.net
+    值 Inno Setup: App Path SZ = C:\Program Files\Ditto
+    值 Inno Setup: Deselected Tasks SZ = addfirewallexception
+    值 Inno Setup: Icon Group SZ = Ditto
+    值 Inno Setup: Language SZ = English
+    值 Inno Setup: Selected Tasks SZ = runatstartup
+    值 Inno Setup: Setup Version SZ = 6.4.0
+    值 Inno Setup: User SZ = runneradmin
+    值 InstallDate SZ （有）
+    值 InstallLocation SZ = C:\Program Files\Ditto\
+    值 MajorVersion DWORD = 00000003
+    值 MinorVersion DWORD = 00000019
+    值 NoModify DWORD = 00000001
+    值 NoRepair DWORD = 00000001
+    值 Publisher SZ = Scott Brogden
+    值 QuietUninstallString SZ = "C:\Program Files\Ditto\unins000.exe" /SILENT
+    值 UninstallString SZ = "C:\Program Files\Ditto\unins000.exe"
+    值 URLInfoAbout SZ = ditto-cp.sourceforge.net
+    值 URLUpdateInfo SZ = ditto-cp.sourceforge.net
+    值 VersionMajor DWORD = 00000003
+    值 VersionMinor DWORD = 00000019
+HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\Ditto_is1 32 位那边
+  Software\Microsoft\Windows\CurrentVersion\Uninstall\Ditto_is1：没有，错误 2
+  键 Software\Ditto
+    值 LanguageFile SZ = English
+    值 SetFocus_iexplore.exe DWORD = 00000001
+    键 CopyStrings
+      值 gvim.exe SZ = "{PLUS}y
+    键 CutStrings
+      值 gvim.exe SZ = "{PLUS}x
+    键 PasteStrings
+      值 gvim.exe SZ = "{PLUS}gP
+Software\Microsoft\Windows\CurrentVersion\Run 的 Ditto，64 位那边
+  值 Ditto SZ = C:\Program Files\Ditto\Ditto.exe
+Software\Microsoft\Windows\CurrentVersion\Run 的 Ditto，32 位那边
+  值 Ditto SZ = C:\Program Files\Ditto\Ditto.exe
+HKCR\.dto 64 位那边
+  键 .dto
+    值 （默认） SZ = Ditto
+HKCR\.dto 32 位那边
+  键 .dto
+    值 （默认） SZ = Ditto
+HKCR\Ditto 64 位那边
+  键 Ditto
+    值 （默认） SZ = Ditto
+    键 DefaultIcon
+      值 （默认） SZ = C:\Program Files\Ditto\Ditto.exe,0
+    键 shell
+      键 open
+        键 command
+          值 （默认） SZ = "C:\Program Files\Ditto\Ditto.exe" "%1"
+HKCR\Ditto 32 位那边
+  键 Ditto
+    值 （默认） SZ = Ditto
+    键 DefaultIcon
+      值 （默认） SZ = C:\Program Files\Ditto\Ditto.exe,0
+    键 shell
+      键 open
+        键 command
+          值 （默认） SZ = "C:\Program Files\Ditto\Ditto.exe" "%1"
+-- 装完：快捷方式
+快捷方式 <公用开始菜单>\Ditto\Ditto.lnk
+  读 00000000
+  指着 00000000 C:\Program Files\Ditto\Ditto.exe
+  参数 00000000 
+  在哪跑 00000000 C:\Program Files\Ditto
+  说明 00000000 
+  图标 00000000 ,0
+  热键 00000000 0000
+  怎么显示 00000000 1
+  记号 00000000 0000009b
+  里头：记号 0000009b 属性 0 改的时间 新的 大小 5676816 图标 0 显示 1 热键 0000
+  里头：第 1 项 20 字节，头一个 1f
+  里头：第 2 项 25 字节，头一个 2f
+  里头：一共 5 项
+  里头：LinkInfo 头 1c 记号 1 卷 1c 种类 3
+  里头：本地路径（窄） C:\Program Files\Ditto\Ditto.exe
+  里头：后半截（窄） 
+  里头：相对路径 47 个字 
+  里头：相对路径去掉 ..\ 是 Program Files\Ditto\Ditto.exe
+  里头：在哪跑 22 个字 C:\Program Files\Ditto
+  里头：块 a0000003 60 字节
+  里头：块 a0000009 45 字节
+  里头：剩 4 字节
+快捷方式 <公用开始菜单>\Ditto\Uninstall Ditto.lnk
+  读 00000000
+  指着 00000000 C:\Program Files\Ditto\unins000.exe
+  参数 00000000 
+  在哪跑 00000000 C:\Program Files\Ditto
+  说明 00000000 
+  图标 00000000 ,0
+  热键 00000000 0000
+  怎么显示 00000000 1
+  记号 00000000 0000009b
+  里头：记号 0000009b 属性 0 改的时间 新的 大小 3542871 图标 0 显示 1 热键 0000
+  里头：第 1 项 20 字节，头一个 1f
+  里头：第 2 项 25 字节，头一个 2f
+  里头：一共 5 项
+  里头：LinkInfo 头 1c 记号 1 卷 1c 种类 3
+  里头：本地路径（窄） C:\Program Files\Ditto\unins000.exe
+  里头：后半截（窄） 
+  里头：相对路径 50 个字 
+  里头：相对路径去掉 ..\ 是 Program Files\Ditto\unins000.exe
+  里头：在哪跑 22 个字 C:\Program Files\Ditto
+  里头：块 a0000003 60 字节
+  里头：块 a0000009 45 字节
+  里头：剩 4 字节
+卸：退出码 0
+-- 卸完：文件
+  C:\Program Files\Ditto\*：没有，错误 3
+-- 卸完：登记项
+HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\Ditto_is1 64 位那边
+  Software\Microsoft\Windows\CurrentVersion\Uninstall\Ditto_is1：没有，错误 2
+HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\Ditto_is1 32 位那边
+  Software\Microsoft\Windows\CurrentVersion\Uninstall\Ditto_is1：没有，错误 2
+  Software\Ditto：没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Run 的 Ditto，64 位那边
+  没有，错误 2
+Software\Microsoft\Windows\CurrentVersion\Run 的 Ditto，32 位那边
+  没有，错误 2
+HKCR\.dto 64 位那边
+  键 .dto
+HKCR\.dto 32 位那边
+  键 .dto
+HKCR\Ditto 64 位那边
+  Ditto：没有，错误 2
+HKCR\Ditto 32 位那边
+  Ditto：没有，错误 2
+-- 卸完：快捷方式
+快捷方式 <公用开始菜单>\Ditto\Ditto.lnk
+  没有，错误 3
+快捷方式 <公用开始菜单>\Ditto\Uninstall Ditto.lnk
+  没有，错误 3
