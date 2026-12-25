@@ -19,7 +19,9 @@ use super::*;
 use crate::wine::*;
 use base_nt::duplicate::Elsewhere;
 use base_nt::letter::{How, Letter, SMTO_BLOCK, SMTO_NOTIMEOUTIFNOTHUNG};
-use base_nt::remote::{carries_pointers, is_private, keeps_text, length_message, message_shape, refuses_notify};
+use base_nt::remote::{
+    carries_pointers, is_private, keeps_text, length_message, message_shape, needs_place, refuses_notify,
+};
 use base_nt::remote::{Kind, Outcome, Parcel, LARGEST, LISTING_SHAPE, MESSAGE_ROOM, NAMED_SHAPE};
 use base_nt::window::DESKTOP;
 use std::sync::PoisonError;
@@ -35,6 +37,7 @@ const HWND_PARAM: &str = "NtUserCallHwndParam";
 const GUI_THREAD: &str = "NtUserGetGUIThreadInfo";
 
 const ERROR_ACCESS_DENIED: u32 = 5;
+const ERROR_INVALID_PARAMETER: u32 = 87;
 const ERROR_CALL_NOT_IMPLEMENTED: u32 = 120;
 const ERROR_NOACCESS: u32 = 998;
 const ERROR_MESSAGE_SYNC_ONLY: u32 = 1159;
@@ -184,7 +187,7 @@ type Sent = [u64; MESSAGE_ROOM + 1];
 fn send_shape(sent: &Sent) -> [Kind; MESSAGE_ROOM + 1] {
     use Kind::*;
     let how = sent[5] as u32;
-    let mut moved = message_shape(sent[1] as u32, sent[6] as u32 != 0, sent[MESSAGE_ROOM] != 0);
+    let mut moved = message_shape(sent[1] as u32, sent[2], sent[6] as u32 != 0, sent[MESSAGE_ROOM] != 0);
     if how == MESSAGE_CALL_SEND_NOTIFY {
         moved = moved.map(|kind| if kind == Value { Value } else { Unmoved });
     }
@@ -298,6 +301,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.ask_abroad(process, HWND_PARAM, &[Kind::Value; 3], &values).map_or(0, |outcome| outcome.status.0)
         });
         let block = if how == MESSAGE_CALL_SEND_MESSAGE_TIMEOUT { a.get(4) } else { 0 };
+        if lparam == 0 && needs_place(message, keeps_text) {
+            if block != 0 {
+                self.memory.write(block + 8, &0u64.to_le_bytes());
+            }
+            return Status(0);
+        }
         let there = u64::from(self.message_abroad(process, message));
         let sent = [hwnd, there, a.get(2), lparam, block, how.into(), a.get(6), keeps_text.into()];
         if let Some(length) = length_message(message).filter(|_| !notify) {
@@ -327,6 +336,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let code = match outcome {
             Err(Status::TIMEOUT) => ERROR_TIMEOUT,
+            // 结构自己说的大小不对（xmsg.c 的 `sweep_53`、`sweep_33f`）
+            Err(Status::INVALID_PARAMETER) => ERROR_INVALID_PARAMETER,
             Err(Status::NOT_IMPLEMENTED) => {
                 let name = "给别的进程的窗口发这条消息，参数指着的东西搬不过去";
                 self.not_done(MESSAGE_CALL, sent[1] as u32, Some(name));

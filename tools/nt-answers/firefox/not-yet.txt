@@ -32,16 +32,12 @@ DS/title_a1 同上
 XC/run_there 在别的进程里开线程（NtCreateThreadEx 给别的进程）还没做
 LO/start2 借来的 ntdll 映射一个就接一个的导入，真 Windows 全映射完才接
 XM2/gui_front 前台窗口归别的进程时还问不到是谁（GetForegroundWindow 也一样）
-XM2/lb_find_null 借来的列表框找空指针答 -1
 XM2/cb_rect 借来的组合框这条消息总答 0
 XM2/size_b3 只给的 RECT、SCROLLINFO，真 Windows 把窗口过程改过的也带回来，我们只送过去（只读的地方两边都收，见 XM2/em_set_rect_const）
 XM2/size_b4 同上
 XM2/size_e9 同上
 XM2/size_2e0 同上
 XM2/lost_2b 真 Windows 不送，也不说；我们出声，答错误码 120
-XM2/lost_53 WM_HELP 的结构还不会搬
-XM2/lost_83 WM_NCCALCSIZE 的结构还不会搬
-XM2/lost_33f WM_GETTITLEBARINFOEX 的结构还不会搬
 XM2/shape_l 哪些消息搬，表在 base_nt::remote，单元测试照这几行对；这里多的少的是还不会搬、出声不送的
 XM2/shape_zero 没有文档的几条、不用 lParam 的几条，真 Windows 换成 0，我们照数交
 XM2/shape_w 同 XM2/shape_l；真 Windows 把两个字的 wParam 截短

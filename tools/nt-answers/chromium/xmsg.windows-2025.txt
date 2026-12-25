@@ -1,0 +1,272 @@
+XP/sweep_1	fails e=777
+XP/sweep_c	in=202 out=0
+XP/sweep_d	in=1 out=4
+XP/sweep_e	null
+XP/sweep_1a	in=202 out=0
+XP/sweep_1b	in=202 out=0
+XP/sweep_24	in=40 out=40
+XP/sweep_2b	in=20 out=0
+XP/sweep_2c	in=20 out=24
+XP/sweep_2d	in=12 out=0
+XP/sweep_38	in=512 out=0
+XP/sweep_39	in=20 out=0
+XP/sweep_3a	fails e=777
+XP/sweep_3c	fails e=777
+XP/sweep_46	in=36 out=40
+XP/sweep_47	in=36 out=0
+XP/sweep_49	in=40 out=0
+XP/sweep_4a	fails e=777
+XP/sweep_4e	fails e=5
+XP/sweep_53	fails e=87
+XP/sweep_5a	fails e=777
+XP/sweep_70	fails e=777
+XP/sweep_7c	in=8 out=8
+XP/sweep_7d	in=8 out=0
+XP/sweep_81	fails e=777
+XP/sweep_83	fails e=777
+XP/sweep_87	in=12 out=0
+XP/sweep_8b	in=16 out=16
+XP/sweep_8c	fails e=777
+XP/sweep_91	in=20 out=0
+XP/sweep_92	in=20 out=0
+XP/sweep_93	in=20 out=0
+XP/sweep_94	in=20 out=56(28)
+XP/sweep_95	in=20 out=0
+XP/sweep_b0	in=0 out=0
+XP/sweep_b2	in=0 out=16
+XP/sweep_b3	in=16 out=16
+XP/sweep_b4	in=16 out=16
+XP/sweep_c2	in=202 out=0
+XP/sweep_c4	in=2 out=4
+XP/sweep_cb	in=12 out=0
+XP/sweep_e3	in=0 out=0
+XP/sweep_e9	in=28 out=28
+XP/sweep_ea	in=28 out=28
+XP/sweep_eb	in=60 out=60
+XP/sweep_110	fails e=5
+XP/sweep_113	in=0 out=0
+XP/sweep_119	fails e=6
+XP/sweep_11a	fails e=87
+XP/sweep_11b	fails e=777
+XP/sweep_11c	fails e=5
+XP/sweep_124	in=32 out=32(8)
+XP/sweep_140	in=0 out=0
+XP/sweep_143	in=202 out=0
+XP/sweep_145	in=202 out=0
+XP/sweep_148	in=0 out=2
+XP/sweep_149	null
+XP/sweep_14a	in=202 out=0
+XP/sweep_14c	in=202 out=0
+XP/sweep_14d	in=202 out=0
+XP/sweep_152	in=0 out=16
+XP/sweep_158	in=202 out=0
+XP/sweep_164	in=64 out=64
+XP/sweep_180	in=202 out=0
+XP/sweep_181	in=202 out=0
+XP/sweep_189	in=0 out=2
+XP/sweep_18a	null
+XP/sweep_18c	in=202 out=0
+XP/sweep_18d	in=202 out=0
+XP/sweep_18f	in=202 out=0
+XP/sweep_191	in=0 out=12
+XP/sweep_192	in=12 out=0
+XP/sweep_196	in=202 out=0
+XP/sweep_198	in=16 out=16
+XP/sweep_1a2	in=202 out=0
+XP/sweep_213	in=24 out=24
+XP/sweep_214	in=16 out=16
+XP/sweep_216	in=16 out=16
+XP/sweep_220	fails e=777
+XP/sweep_229	in=0 out=0
+XP/sweep_22a	in=20 out=48(28)
+XP/sweep_22b	in=20 out=48(28)
+XP/sweep_22d	in=20 out=48(28)
+XP/sweep_22e	in=20 out=48(28)
+XP/sweep_22f	in=20 out=48(28)
+XP/sweep_238	fails e=777
+XP/sweep_239	fails e=777
+XP/sweep_23a	fails e=777
+XP/sweep_23b	fails e=777
+XP/sweep_23c	fails e=777
+XP/sweep_23d	fails e=777
+XP/sweep_240	fails e=6
+XP/sweep_241	fails e=777
+XP/sweep_242	fails e=777
+XP/sweep_243	fails e=777
+XP/sweep_244	fails e=777
+XP/sweep_245	fails e=777
+XP/sweep_246	fails e=777
+XP/sweep_247	fails e=777
+XP/sweep_248	fails e=777
+XP/sweep_249	fails e=777
+XP/sweep_24a	fails e=777
+XP/sweep_24b	fails e=87
+XP/sweep_24c	fails e=777
+XP/sweep_24d	in=48 out=0
+XP/sweep_24e	fails e=777
+XP/sweep_24f	fails e=777
+XP/sweep_250	fails e=777
+XP/sweep_251	fails e=777
+XP/sweep_252	fails e=777
+XP/sweep_253	fails e=777
+XP/sweep_254	fails e=777
+XP/sweep_255	fails e=777
+XP/sweep_256	fails e=777
+XP/sweep_257	fails e=777
+XP/sweep_2c8	fails e=777
+XP/sweep_2c9	fails e=777
+XP/sweep_2cd	fails e=777
+XP/sweep_2e0	in=16 out=16
+XP/sweep_2e4	in=8 out=8
+XP/sweep_2e6	fails e=777
+XP/sweep_2fb	fails e=777
+XP/sweep_309	in=0 out=0
+XP/sweep_30b	in=16 out=0
+XP/sweep_30c	in=0 out=2
+XP/sweep_314	fails e=777
+XP/sweep_324	fails e=777
+XP/sweep_325	fails e=777
+XP/sweep_329	fails e=777
+XP/sweep_32c	fails e=777
+XP/sweep_32d	fails e=777
+XP/sweep_32e	fails e=777
+XP/sweep_32f	fails e=777
+XP/sweep_33f	fails e=87
+XP/sweep_341	fails e=5
+XP/sweep_342	fails e=5
+XP/sweep_343	fails e=777
+XP/sweep_344	fails e=5
+XP/sweep_345	fails e=777
+XP/sweep_346	fails e=5
+XP/sweep_347	fails e=777
+XP/sweep_3e0	fails e=1400
+XP/sweep_3e1	fails e=777
+XP/sweep_3e2	fails e=777
+XP/sweep_3e3	fails e=777
+XP/sweep_3e4	fails e=1400
+XP/sweep_3e5	fails e=777
+XP/sweep_3e6	fails e=777
+XP/sweep_3e7	fails e=777
+XP/sweep_3e8	fails e=777
+XP/sweep_60_c	in=4 out=0
+XP/sweep_60_d	in=0 out=1
+XP/sweep_60_1a	in=4 out=0
+XP/sweep_60_1b	in=4 out=0
+XP/sweep_60_38	in=60 out=0
+XP/sweep_60_49	in=56 out=0
+XP/sweep_60_b2	in=0 out=16(13)
+XP/sweep_60_c2	in=4 out=0
+XP/sweep_60_c4	in=2 out=8
+XP/sweep_60_143	in=4 out=0
+XP/sweep_60_145	in=4 out=0
+XP/sweep_60_148	in=0 out=1
+XP/sweep_60_14a	in=4 out=0
+XP/sweep_60_14c	in=4 out=0
+XP/sweep_60_14d	in=4 out=0
+XP/sweep_60_152	in=0 out=16(13)
+XP/sweep_60_158	in=4 out=0
+XP/sweep_60_180	in=4 out=0
+XP/sweep_60_181	in=4 out=0
+XP/sweep_60_189	in=0 out=1
+XP/sweep_60_18c	in=4 out=0
+XP/sweep_60_18d	in=4 out=0
+XP/sweep_60_18f	in=4 out=0
+XP/sweep_60_191	in=0 out=12(9)
+XP/sweep_60_196	in=4 out=0
+XP/sweep_60_1a2	in=4 out=0
+XP/sweep_60_30c	in=0 out=1
+XP/sweep_null_fails	1:5 d:777 1b:777 24:777 2b:777 2c:777 2d:777 38:777 39:777 3a:777 3c:777 46:777 47:777 49:777 4a:777 4e:5 53:777 5a:777 70:777 7c:777 7d:777 81:777 83:777 8b:777 8c:777 91:777 92:777 93:777 94:777 95:777 b0:0 b2:0 b3:777 b4:777 c4:777 cb:777 e3:0 e9:777 ea:777 eb:777 110:5 119:87 11a:487 11b:777 11c:5 124:777 140:0 143:777 145:777 14a:777 14c:777 14d:777 152:0 158:777 164:777 180:777 181:777 18c:777 18d:777 18f:777 191:777 192:777 196:777 198:777 1a2:777 213:777 214:777 216:777 220:777 229:0 22a:777 22b:777 22d:777 22e:777 22f:777 238:777 239:777 23a:777 23b:777 23c:777 23d:777 240:87 241:777 242:777 243:777 244:777 245:777 246:777 247:777 248:777 249:777 24a:777 24b:87 24c:777 24d:487 24e:777 24f:777 250:777 251:777 252:777 253:777 254:777 255:777 256:777 257:777 2c8:777 2c9:777 2cd:777 2e0:777 2e4:777 2e6:777 2fb:777 309:777 30b:777 30c:777 314:777 324:777 325:777 329:777 32c:777 32d:777 32e:777 32f:777 33f:777 341:5 342:5 343:777 344:5 345:777 346:5 347:777 3e0:1400 3e1:777 3e2:777 3e3:777 3e4:1400 3e5:777 3e6:777 3e7:777 3e8:777 
+XP/own_items_0	180:in=202 out=0 181:in=202 out=0 189:in=0 out=2 18c:in=202 out=0 18f:in=202 out=0 1a2:in=202 out=0 143:in=202 out=0 148:in=0 out=2 14a:in=202 out=0 14c:in=202 out=0 14d:in=202 out=0 158:in=202 out=0 
+XP/own_items_10	180:value 181:value 189:in=0 out=2 18c:value 18f:value 1a2:value 143:value 148:in=0 out=2 14a:value 14c:value 14d:value 158:value 
+XP/own_items_20	180:value 181:value 189:in=0 out=2 18c:value 18f:value 1a2:value 143:value 148:in=0 out=2 14a:value 14c:value 14d:value 158:value 
+XP/own_items_40	180:in=202 out=0 181:in=202 out=0 189:in=0 out=2 18c:in=202 out=0 18f:in=202 out=0 1a2:in=202 out=0 143:in=202 out=0 148:in=0 out=2 14a:in=202 out=0 14c:in=202 out=0 14d:in=202 out=0 158:in=202 out=0 
+XP/own_items_50	180:in=202 out=0 181:in=202 out=0 189:in=0 out=2 18c:in=202 out=0 18f:in=202 out=0 1a2:in=202 out=0 143:value 148:in=0 out=2 14a:value 14c:value 14d:value 158:value 
+XP/own_items_200	180:in=202 out=0 181:in=202 out=0 189:in=0 out=2 18c:in=202 out=0 18f:in=202 out=0 1a2:in=202 out=0 143:in=202 out=0 148:in=0 out=2 14a:in=202 out=0 14c:in=202 out=0 14d:in=202 out=0 158:in=202 out=0 
+XP/own_items_210	180:value 181:value 189:in=0 out=2 18c:value 18f:value 1a2:value 143:in=202 out=0 148:in=0 out=2 14a:in=202 out=0 14c:in=202 out=0 14d:in=202 out=0 158:in=202 out=0 
+XP/wparam_83_0	in=16 out=16
+XP/wparam_83_1	fails e=777
+XP/wparam_219_8000	in=60 out=0
+XP/wparam_219_7	value
+XP/wparam_218_7	value
+XP/wparam_218_4	value
+XP/wparam_cb_0	in=0 out=0
+XP/wparam_191_0	in=0 out=0
+XP/wparam_d_0	in=0 out=0
+XP/wparam_192_1	in=4 out=0
+XP/wparam_283_5	value
+XP/wparam_283_7	in=0 out=0
+XP/wparam_283_9	in=0 out=0
+XP/wparam_283_b	in=0 out=0
+XP/wparam_283_c	in=28 out=0
+XP/wparam_288_1	value
+XP/wparam_288_6	value
+XP/sized_53	in=12 out=0
+XP/sized_33f	in=140 out=140
+XP/sized_164	in=64 out=64
+XP/sized_3a	fails e=777
+XP/both_b0	ok=1 in=0,0 out=4,4 raw=0
+XP/both_b0_null	ok=1 in=0 out=4
+XP/both_e3	ok=1 in=0,0 out=4,4 raw=0
+XP/both_e3_null	ok=1 in=0 out=4
+XP/both_140	ok=1 in=0,0 out=4,4 raw=0
+XP/both_140_null	ok=1 in=0 out=4
+XP/post_refused	1 c d e 14 1a 1b 24 27 2b 2c 2d 31 38 39 3c:5 46 47 49 4a 4e:5 53 59 5a 70 7c 7d 81 83 85 87 8b 8c 90 91 92 93 94 95 b0 b2 b3 b4 c2 c4 cb e3 e9 ea eb 108 10a 110 119:87 11a 11b:1002 11c 124 132 133 134 135 136 137 138 140 143 148 149 14a 14c 14d 152 158 164 180 181 189 18a 18c 18f 191 192 196 198 1a2 1aa 1ab 1ac 1ad 1b2 1eb 210 213 214 216 220 229 22a 22b 22d 22e 22f 233:6 240:87 241:1002 242:1002 243:1002 244:1002 245:1002 246:1002 247:1002 248:1002 249:1002 24a:1002 24b:1002 24c:1002 24d 24e:1002 24f:1002 250:1002 251:1002 252:1002 253:1002 254:1002 255:1002 256:1002 257:1002 281 283 288 2cd:777 2e0 2e1 2e2 2e3 2e4 2e5 2e6:5 2ed:5 2ee:5 2fa 2fb:5 309 30b 30c 314 32c:5 32d:5 32e:5 32f:5 33f 341:5 342:5 343:5 344:5 345:5 346:5 347:5 348:5 349:5 3e0:1400 
+XP/notify_refused	1 c d e 14 1a 1b 24:777 27 2b:777 2c:777 2d:777 31 38:777 39:777 3a:777 3c:777 46:777 47:777 49:777 4a:777 4e:5 53:777 59 5a:777 70:777 7c:777 7d:777 81:777 83:777 85 87 8b:777 8c:777 90 91:777 92:777 93:777 94:777 95:777 b0 b2 b3:777 b4:777 c2 c4:777 cb e3 e9:777 ea:777 eb:777 108 10a 110 119:87 11a:487 11b:777 11c:5 124:777 132 133 134 135 136 137 138 140 143 145:777 149 14a 14c 14d 152 158 164:777 180 181 18a 18c 18d:777 18f 191 192 196 1a2 1aa 1ab 1ac 1ad 1b2 1eb 210 213:777 214:777 216:777 220:777 229 22a:777 22b:777 22d:777 22e:777 22f:777 238:777 239:777 23a:777 23b:777 23c:777 23d:777 240:87 241:777 242:777 243:777 244:777 245:777 246:777 247:777 248:777 249:777 24a:777 24b:87 24c:777 24d:487 24e:777 24f:777 250:777 251:777 252:777 253:777 254:777 255:777 256:777 257:777 281 283 288 2c8:777 2c9:777 2cd:777 2e0:777 2e1 2e2 2e3 2e4:777 2e5 2e6:777 2fa 2fb:777 309:777 30b:777 30c:87 314:777 324:777 325:777 329:777 32c:777 32d:777 32e:777 32f:777 33f:777 341:5 342:5 343:777 344:5 345:777 346:5 347:777 3e0:1400 3e2:777 3e3:777 3e5:777 3e6:777 3e7:777 3e8:777 
+XP/em_getsel	50002 2,5,99 e=777
+XP/em_getsel_one	50002 5 e=777
+XP/em_getsel_none	50002 e=777
+XP/em_getsel_bad	0 e=998
+XP/em_getline	10 first line e=777
+XP/em_getline_short	4 secoZZZ e=777
+XP/em_getline_zero	0 0 5a e=777
+XP/em_getline_a	10 first line e=777
+XP/em_replacesel	fi<<96ea>> line<d><a>second e=777
+XP/em_rect	5,6,77 e=777
+XP/em_settabstops	1 e=777
+XP/lb_add	0 e=777
+XP/lb_insert	0 e=777
+XP/lb_add_a	2 e=777
+XP/lb_gettext	6 <96ea> lpha next=5a e=777
+XP/lb_gettext_2	6 narrow next=5a e=777
+XP/lb_gettext_a	4 beta next=5a e=777
+XP/lb_gettext_no_such	-1 next=5a e=777
+XP/lb_gettextlen	6 e=777
+XP/lb_find	2 exact=-1 whole=2 e=777
+XP/lb_select	1 now=1 e=777
+XP/lb_getitemrect	1 left=0 tall=1 e=777
+XP/lb_add_bad	0 e=777 count=3
+XP/lb_gettext_bad	-1 e=777
+XP/lb_long	3 got=5000 good=5000 end=0 next=5a
+XP/lb_gettext_timeout	1 6 <96ea> lpha e=777
+XP/lb_add_no_wait	0 e=1159,1159
+XP/lb_getselitems	2 1,3,6357096 e=777
+XP/lb_settabstops	1 e=777
+XP/lb_item_add	0 e=777 data=1234567
+XP/lb_item_insert	0 e=777 data=300000000
+XP/lb_item_find	1 e=777
+XP/lb_item_gettext	4 5a000001234567 next=5a e=777
+XP/cb_add	0 e=777
+XP/cb_insert	0 e=777
+XP/cb_getlbtext	3 two next=5a e=777
+XP/cb_getlbtext_no_such	-1 next=5a e=777
+XP/cb_find	1 exact=1 e=777
+XP/cb_select	1 now=1 e=777
+XP/cb_geteditsel	20001 1,2 e=777
+XP/cb_droppedrect	1 wide=200 e=777
+XP/cb_info	1 itself=1 list=1 e=777
+XP/cb_item_add	0 e=777 data=7654321
+XP/cb_item_getlbtext	4 5a000007654321 next=5a e=777
+XP/sbm_set	20 e=777
+XP/sbm_get	1 3,90,10,20 e=777
+XP/sbm_getrange	3,90 e=777
+XP/minmax	0 7,321 e=777
+XP/stylechanging	111 111,2dd e=777
+XP/settingchange	680 e=777
+XP/settingchange_null	-5 e=777
+XP/devicechange	3209 e=777
+XP/devicechange_nodes	4294967291 e=777
+XP/powerbroadcast	4008 e=777
+XP/nccalcsize_params	3405 11,22 same=1 e=777
+XP/mdicreate	0 e=777
+XP/nccalcsize_rect	0 1001,2 e=777
+XP/child_exit	0
