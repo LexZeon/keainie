@@ -97,7 +97,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 const NFR_ANSI: i64 = 1;
                 const NFR_UNICODE: i64 = 2;
                 if lparam == NF_QUERY {
-                    let ansi = self.windows.with(full, |w| w.ansi).unwrap_or(false);
+                    // 只看是用哪一版的 CreateWindowEx 建的，不看类、不看后来换上的过程（tools/nt-answers/ansinote.c 的 `Own/*`）
+                    let ansi = self.windows.with(full, |w| w.made_ansi).unwrap_or(false);
                     return if ansi { NFR_ANSI } else { NFR_UNICODE };
                 }
             }
