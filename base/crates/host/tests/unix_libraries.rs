@@ -176,13 +176,13 @@ struct UnixName {
     path: [u8; 512],
 }
 
-/// 替身转给底座的（unix/ntdll_calls.rs）：除了 NtCurrentTeb、ntdll_get_unix_file_name（底座在 unix.rs 单独接），
+/// 替身转给底座的（unix/ntdll_calls.rs）：除了 NtCurrentTeb、ntdll_get_unix_file_name、RtlSetLastWin32Error（底座在 unix.rs 单独接），
 /// 每一个底座都要有自己的系统调用，不然编号对上了也没人答
 #[test]
 fn every_call_of_the_stand_in_has_an_answer() {
     assert!(base_host::unix_libraries::STAND_IN_CALLS.len() >= 9);
     for name in base_host::unix_libraries::STAND_IN_CALLS {
-        let special = ["NtCurrentTeb", "ntdll_get_unix_file_name"].contains(name);
+        let special = ["NtCurrentTeb", "ntdll_get_unix_file_name", "RtlSetLastWin32Error"].contains(name);
         assert!(special || TestCalls::named(name).is_some(), "底座没有 {name}");
     }
 }

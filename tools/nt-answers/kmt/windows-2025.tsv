@@ -1,0 +1,51 @@
+exports	11111
+open	status=00000000
+create_zero	status=c000000d handle=untouched
+create_bad	status=c000000d handle=untouched
+create	status=00000000 handle=some
+create_again	status=00000000 handle=some
+differ	1
+drop_first_a	status=00000000
+drop_first_b	status=00000000
+exclusive_b	status=00000000
+exclusive_a	status=c01e0342
+shared_a_after_exclusive	status=c01e0342
+drop_b	status=00000000
+drop_a	status=00000000
+drop_a_again	status=00000000
+free_exclusive_a	status=00000000
+exclusive_a_again	status=00000000
+held_shared_b	status=c01e0342
+held_exclusive_b	status=c01e0342
+held_emulated_b	status=c000000d
+exclusive_to_shared_a	status=c000000d
+drop_a_2	status=00000000
+free_shared_b	status=00000000
+held_shared_exclusive_a	status=00000000
+held_shared_shared_a	status=c000000d
+drop_b_2	status=00000000
+drop_a_3	status=00000000
+free_emulated_a	status=c000000d
+emulated_shared_b	status=00000000
+emulated_exclusive_b	status=c000000d
+emulated_to_exclusive_a	status=00000000
+drop_a_4	status=00000000
+drop_b_4	status=00000000
+unowned_a	status=00000000
+type_9	status=c000000d
+drop_a_5	status=00000000
+bad_source	status=c000000d
+bad_device	status=c000000d
+zero_device	status=c000000d
+null_arrays	status=c000000d
+drop_zero	status=c000000d
+exclusive_a_2	status=00000000
+destroy_a	status=00000000
+exclusive_b_after_destroy	status=00000000
+drop_b_5	status=00000000
+destroy_a_again	status=c000000d
+close	status=00000000
+shared_b_adapter_closed	status=00000000
+create_closed	status=c000000d handle=untouched
+destroy_b	status=00000000
+destroy_zero	status=c000000d

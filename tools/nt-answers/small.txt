@@ -174,3 +174,7 @@ chromium/xthread.c	small32/xthread.windows-2025.txt	22	-m32 -lntdll
 chromium/envblock.c	chromium/envblock.windows-2025.txt	29	-ladvapi32 -luserenv
 manywin.c	manywin/windows-2025.tsv	15	-luser32
 manywin.c	manywin/windows-2025.tsv	15	-m32 -luser32
+kmt.c	kmt/windows-2025.tsv	51	-lgdi32
+kmt.c	small32/kmt.windows-2025.txt	51	-m32 -lgdi32
+dcmem.c	dcmem/windows-2025.tsv	0	-lgdi32
+dcmem.c	small32/dcmem.windows-2025.txt	0	-m32 -lgdi32
