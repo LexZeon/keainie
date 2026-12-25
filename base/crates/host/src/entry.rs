@@ -26,7 +26,10 @@ std::arch::global_asm!(
     "and rsp, -16",
     "sub rsp, 0x20",
     "call {system_call}",
+    // 中间的标签要说明是同一块的（.alt_entry）：苹果的链接器照全局的标签把代码切成一块块，没人引用的扔掉、也可能挪开，
+    // 从上面顺着走下来的就掉进空处
     ".globl _keainie_base_entry_back",
+    ".alt_entry _keainie_base_entry_back",
     "_keainie_base_entry_back:",
     "mov rsp, rbp",
     "pop rbp",
@@ -34,6 +37,7 @@ std::arch::global_asm!(
     // 32 位程序换了自己的浮点寄存器（[`float_on_return`]）：system_call 回到这里。要换成的在线程 64 位栈顶那一块的
     // 扩展现场里（16 对齐）
     ".globl _keainie_base_entry_float",
+    ".alt_entry _keainie_base_entry_float",
     "_keainie_base_entry_float:",
     "mov r11, gs:[0x30]",
     "mov r11, [r11 + {area}]",

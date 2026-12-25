@@ -266,13 +266,14 @@ fn big_sends_are_taken_whole() {
         assert_eq!(blocking, if nonblocking { status::WOULD_BLOCK } else { Status::PENDING });
         // 前面的送完了、它自己进去一部分，也就算收下了，不用等对面都收走
         let mut all = 0;
-        while !third.done.is_set() {
-            let mut call = Call::new(1 << 16);
+        // 对面收到两份就停手：第三份照样得送完（不看谁先跑到，机器忙时收的会跑在前头）
+        while !third.done.is_set() && all < 2 * BIG {
+            let mut call = Call::new((2 * BIG - all).min(1 << 16));
             call.receive(&server, true, 0);
             all += call.end().1 as usize;
             std::thread::sleep(Duration::from_micros(200));
         }
-        assert!(all <= 2 * BIG, "收了 {all}");
+        until(|| third.done.is_set());
         assert_eq!(third.end(), (Status::SUCCESS, BIG as u64));
         third.data.fill(9);
         let mut shut = Call::new(0);
