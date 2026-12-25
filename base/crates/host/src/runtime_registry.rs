@@ -25,6 +25,11 @@ use std::sync::{Arc, OnceLock};
 use base_nt::registrar;
 use base_nt::registry::tree::Held;
 
+/// 运行时里 32 位那一套 dll 的文件夹：和 64 位的并排（`x86_64-windows` 旁边的 `i386-windows`）
+pub(crate) fn narrow_folder(system: &Path) -> std::path::PathBuf {
+    system.with_file_name("i386-windows")
+}
+
 /// 跑完的数：几个文件带脚本、几段脚本、几段没跑成（写法不认得、写注册表出错）
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Count {
@@ -103,7 +108,7 @@ pub fn build(system: &Path, own: &Own, verbose: bool) -> (Vec<u8>, Count) {
     let mut tree = registrar::Tree::new(own.user);
     tree.register(&(own.keys)());
     // 先 32 位的、后 64 位的：两边共用的键（文件类型的打开命令、ProgID）里最后写的留下，得是 `system32` 里的那份
-    let both = [(crate::run::narrow_folder(system), true), (system.to_path_buf(), false)];
+    let both = [(narrow_folder(system), true), (system.to_path_buf(), false)];
     for (folder, low) in &both {
         run_scripts(&mut tree, folder, *low, &mut count, verbose);
     }
@@ -277,7 +282,7 @@ fn with_twins(only: &[Dll]) -> Vec<Dll> {
 
 /// 另开一个底座进程，叫 64 位或者 32 位（`low`）那个文件夹里那些 dll 的 DllRegisterServer
 fn register_folder(system: &Path, low: bool, from: &[u8], only: Option<&[Dll]>, scratch: &Path) -> Registered {
-    let folder = if low { crate::run::narrow_folder(system) } else { system.to_path_buf() };
+    let folder = if low { narrow_folder(system) } else { system.to_path_buf() };
     let mut names: Vec<Dll> = to_register(&folder).into_iter().map(|name| Dll { low, name }).collect();
     names.retain(|dll| only.is_none_or(|only| only.contains(dll)));
     let regsvr32 = folder.join("regsvr32.exe");
@@ -392,7 +397,7 @@ fn worth_another(tries: u32, age: std::time::Duration) -> bool {
 /// 起动时只查一次（Rosetta 下七百多个文件约 2 毫秒），交给两边（[`seed_known`]）
 pub(crate) fn fingerprint(system: &Path) -> Option<String> {
     let folder = std::fs::canonicalize(system).ok()?;
-    let narrow = crate::run::narrow_folder(&folder);
+    let narrow = narrow_folder(&folder);
     // 两个文件夹一起查：每次开门都要等它
     let (files, low) = std::thread::scope(|scope| {
         let low = scope.spawn(|| files_of(&narrow));
@@ -609,6 +614,9 @@ mod tests {
     use super::*;
     use base_nt::registry::Registry;
 
+    /// 假装登记的那一步：从哪份种子接着、只补哪几个
+    type Register<'a> = dyn Fn(&[u8], Option<&[Dll]>) -> Registered + 'a;
+
     fn high(name: &str) -> Dll {
         Dll { low: false, name: name.into() }
     }
@@ -740,7 +748,7 @@ mod tests {
         let cache = folder.join("seed");
         let user = "S-1-5-21-1";
         let print = fingerprint(&system);
-        let start = |register: &dyn Fn(&[u8], Option<&[Dll]>) -> Registered| {
+        let start = |register: &Register<'_>| {
             let (seed, built) = seed_with(&system, print.as_deref(), &of(user), &cache, false, register);
             ((*seed).as_ref().to_vec(), built.is_some())
         };
@@ -797,7 +805,7 @@ mod tests {
         let (system, cache) = (folder.join("system32"), folder.join("seed"));
         std::fs::create_dir_all(&system).unwrap();
         let print = fingerprint(&system);
-        let start = |register: &dyn Fn(&[u8], Option<&[Dll]>) -> Registered| {
+        let start = |register: &Register<'_>| {
             let seed = seed_with(&system, print.as_deref(), &of("S-1-5-21-1"), &cache, false, register).0;
             (*seed).as_ref().to_vec()
         };
@@ -926,7 +934,7 @@ mod tests {
             let path: Vec<u16> = format!(r"\Registry\Machine\Software\Classes\{path}").encode_utf16().collect();
             registry.open(None, &path, 0).unwrap().text(&[]).unwrap().to_ascii_lowercase()
         };
-        if crate::run::narrow_folder(ntdll.parent().unwrap()).join("shell32.dll").is_file() {
+        if narrow_folder(ntdll.parent().unwrap()).join("shell32.dll").is_file() {
             assert!(text(r"ITS FILE\DefaultIcon").starts_with(r"c:\windows\system32\"));
             let class = r"CLSID\{BCDE0395-E52F-467C-8E3D-C4579291692E}\InprocServer32";
             assert!(text(class).starts_with(r"c:\windows\system32\"));

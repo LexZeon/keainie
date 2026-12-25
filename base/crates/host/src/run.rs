@@ -434,15 +434,10 @@ fn patch_narrow_peb(calls: &Calls<Mac, Current>, peb: u64, at: usize, value: u64
     calls.patch(peb + base_nt::wow::PEB_AFTER + at as u64, &low.to_le_bytes())
 }
 
-/// 运行时里 32 位那一套 dll 的文件夹：和 64 位的并排（`x86_64-windows` 旁边的 `i386-windows`）
-pub(crate) fn narrow_folder(system: &Path) -> std::path::PathBuf {
-    system.with_file_name("i386-windows")
-}
-
 /// 32 位程序：把 32 位的 ntdll.dll 也放好，告诉两边 32 位那边从哪进（两份 ntdll.dll 里各有一块 `LdrSystemDllInitBlock`，
 /// `block` 是 64 位那块在哪）。答 32 位 ntdll.dll 的 `RtlUserThreadStart`
 fn place_narrow_ntdll(calls: &Calls<Mac, Current>, system: &Path, block: u64) -> Result<u64, Error> {
-    let path = narrow_folder(system).join("ntdll.dll");
+    let path = crate::runtime_registry::narrow_folder(system).join("ntdll.dll");
     let ntdll = load::map(calls, &path)?;
     if crate::verbose() {
         eprintln!("底座[{}]：32 位的 ntdll.dll 在 {:#x}", std::process::id(), ntdll.base());
@@ -497,7 +492,7 @@ fn set_drives(drives: &files::Drives, system: &Path, print: Option<&str>) -> Res
     drives.set(b'C', c);
     drives.mount_read_only(b'C', r"windows\system32", system.to_path_buf());
     // 32 位的 dll（文档「File System Redirector」）。32 位程序说的 system32 由借来的 wow64.dll 改成它
-    let narrow = narrow_folder(system);
+    let narrow = crate::runtime_registry::narrow_folder(system);
     if narrow.is_dir() {
         base_nt::wow::set_here();
         drives.mount_read_only(b'C', r"windows\syswow64", narrow);

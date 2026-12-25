@@ -152,7 +152,7 @@ pub const CONTEXT_SIZE: usize = 0x2cc;
 const CPU_AREA_SIZE: u64 = 4 + 0x2cc + 8;
 /// 那一块里扩展现场（`fxsave` 的样子）从哪起：16 对齐
 pub const AREA_FLOAT: usize = 4 + at::EXTENDED;
-const _: () = assert!(AREA_FLOAT % 16 == 0);
+const _: () = assert!(AREA_FLOAT.is_multiple_of(16));
 /// 标志的最低位：32 位那边整份寄存器都要照现场恢复
 pub const RESET_STATE: u16 = 1;
 
