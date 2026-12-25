@@ -637,21 +637,25 @@ impl Picked {
         let fit = self.face.fit(&self.sized, matrix, format);
         let units = self.face.units_wide(glyph);
         let by_table = || (f64::from(units) * fit.across.0 + 0.5).floor() as i32;
+        let traced = |steps: &[Step]| {
+            let only_picture = self.pictures && outline::is_hollow(steps);
+            only_picture.then(|| self.traced(glyph, fit.size.ppem)).flatten()
+        };
         let mut shape = match hinter(self.index) {
             Some(h) => {
                 let tuned = h.tuned(fit.size, fit.plain, self.face.glyphs);
                 let g = h.glyph(&tuned, glyph)?;
-                let traced =
-                    (self.pictures && outline::is_hollow(&g.steps())).then(|| self.traced(glyph, fit.size.ppem));
-                match traced.flatten() {
+                let steps = g.steps();
+                match traced(&steps) {
                     Some(steps) => fit.shape(steps, Gaps::NONE, by_table(), units),
-                    None => fit.shape(g.steps(), g.gaps(&fit.size, &fit.rest), g.pixels(), units),
+                    None => fit.shape(steps, g.gaps(&fit.size, &fit.rest), g.pixels(), units),
                 }
             }
             None => {
                 let em = f64::from(self.face.units.max(1));
                 let ppem = (f64::from(fit.size.ppem.0) / em, f64::from(fit.size.ppem.1) / em);
-                let steps = outline::scale(&self.drawn(glyph)?, ppem);
+                let drawn = self.drawn(glyph)?;
+                let steps = traced(&drawn).unwrap_or_else(|| outline::scale(&drawn, ppem));
                 fit.shape(steps, Gaps::of(4), by_table(), units)
             }
         };
@@ -697,8 +701,8 @@ impl Picked {
         type Kept = HashMap<(usize, u16, i32), Arc<Vec<Step>>>;
         /// 再大的照这么大的描完放大
         const LARGEST: i32 = 256;
-        /// 最多留多少个
-        const MOST: usize = 1024;
+        /// 最多留多少个：最大的一个几十 KB
+        const MOST: usize = 256;
         static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
         let kept = || KEPT.lock().unwrap_or_else(PoisonError::into_inner);
         let drawn_at = ppem.1.clamp(1, LARGEST);
