@@ -2714,20 +2714,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 现在只打得开这个进程自己
     fn open_process(&self, a: &Arguments) -> Status {
         let open = || {
-            let given = match a.get(2) {
-                0 => None,
-                at => Some(Name::read(&self.memory, at)?),
-            };
-            let client = match a.get(3) {
-                0 => None,
-                at => {
-                    let process = self.memory.read_i64(at).ok_or(Status::ACCESS_VIOLATION)?;
-                    let thread = self.memory.read_i64(at + 8).ok_or(Status::ACCESS_VIOLATION)?;
-                    Some((process as u64, thread as u64))
-                }
-            };
+            let (named, flags, client) = self.whom_to_open(a)?;
             let this = process::this_id();
-            let named = given.as_ref().is_some_and(|name| name.text.is_some());
             // 别的底座进程（XD/open_kid、kid_opens_me）：自己开的，或者按进程号找得到的
             let other = match client {
                 Some((id, thread)) if !named && id != u64::from(this) => {
@@ -2749,8 +2737,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if !self.memory.can_write(a.get(0), 8) {
                 return Err(Status::ACCESS_VIOLATION);
             }
-            let flags =
-                given.as_ref().map_or_else(HandleFlags::default, |name| HandleFlags::from_attributes(name.flags));
             let target = other.or_else(<H::Process as process::Process>::this).ok_or(Status::NOT_IMPLEMENTED)?;
             let handle = self.handles.insert_with(Object::Process(Arc::new(target)), granted, flags, None);
             self.memory.write(a.get(0), &(handle as u64).to_le_bytes());

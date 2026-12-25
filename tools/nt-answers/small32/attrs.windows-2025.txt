@@ -1,0 +1,158 @@
+AT/NtCreateEvent_short	c000000d =
+AT/NtOpenEvent_short	c000000d =
+AT/NtCreateMutant_short	c000000d =
+AT/NtOpenMutant_short	c000000d =
+AT/NtCreateSemaphore_short	c000000d =
+AT/NtOpenSemaphore_short	c000000d =
+AT/NtCreateTimer_short	c000000d =
+AT/NtOpenTimer_short	c000000d =
+AT/NtCreateSection_short	c000000d =
+AT/NtOpenSection_short	c000000d =
+AT/NtCreateJobObject_short	c000000d =
+AT/NtOpenJobObject_short	c000000d =
+AT/NtCreateIoCompletion_short	c000000d =
+AT/NtOpenIoCompletion_short	c000000d =
+AT/NtCreateKeyedEvent_short	c000000d =
+AT/NtOpenKeyedEvent_short	c000000d =
+AT/NtCreateDirectoryObject_short	c000000d =
+AT/NtOpenDirectoryObject_short	c000000d =
+AT/NtOpenSymbolicLinkObject_short	c000000d =
+AT/NtCreateKey_short	c000000d =
+AT/NtOpenKey_short	c000000d =
+AT/NtOpenKeyEx_short	c000000d =
+AT/NtCreateFile_short	c000000d =
+AT/NtOpenFile_short	c000000d =
+AT/NtOpenProcess_short	c000000d =
+AT/NtOpenThread_short	c000000d =
+AT/NtDuplicateToken_short	c000000d =
+AT/NtCreateEvent_zero	c000000d =
+AT/NtOpenEvent_zero	c000000d =
+AT/NtCreateMutant_zero	c000000d =
+AT/NtOpenMutant_zero	c000000d =
+AT/NtCreateSemaphore_zero	c000000d =
+AT/NtOpenSemaphore_zero	c000000d =
+AT/NtCreateTimer_zero	c000000d =
+AT/NtOpenTimer_zero	c000000d =
+AT/NtCreateSection_zero	c000000d =
+AT/NtOpenSection_zero	c000000d =
+AT/NtCreateJobObject_zero	c000000d =
+AT/NtOpenJobObject_zero	c000000d =
+AT/NtCreateIoCompletion_zero	c000000d =
+AT/NtOpenIoCompletion_zero	c000000d =
+AT/NtCreateKeyedEvent_zero	c000000d =
+AT/NtOpenKeyedEvent_zero	c000000d =
+AT/NtCreateDirectoryObject_zero	c000000d =
+AT/NtOpenDirectoryObject_zero	c000000d =
+AT/NtOpenSymbolicLinkObject_zero	c000000d =
+AT/NtCreateKey_zero	c000000d =
+AT/NtOpenKey_zero	c000000d =
+AT/NtOpenKeyEx_zero	c000000d =
+AT/NtCreateFile_zero	c000000d =
+AT/NtOpenFile_zero	c000000d =
+AT/NtOpenProcess_zero	c000000d =
+AT/NtOpenThread_zero	c000000d =
+AT/NtDuplicateToken_zero	c000000d =
+AT/NtCreateEvent_none	00000000 handle
+AT/NtOpenEvent_none	c000000d zero
+AT/NtCreateMutant_none	00000000 handle
+AT/NtOpenMutant_none	c000000d zero
+AT/NtCreateSemaphore_none	00000000 handle
+AT/NtOpenSemaphore_none	c000000d zero
+AT/NtCreateTimer_none	00000000 handle
+AT/NtOpenTimer_none	c000000d zero
+AT/NtCreateSection_none	00000000 handle
+AT/NtOpenSection_none	c000000d zero
+AT/NtCreateJobObject_none	00000000 handle
+AT/NtOpenJobObject_none	c000000d zero
+AT/NtCreateIoCompletion_none	00000000 handle
+AT/NtOpenIoCompletion_none	c000000d zero
+AT/NtCreateKeyedEvent_none	00000000 handle
+AT/NtOpenKeyedEvent_none	c000000d zero
+AT/NtCreateDirectoryObject_none	00000000 handle
+AT/NtOpenDirectoryObject_none	c000000d zero
+AT/NtOpenSymbolicLinkObject_none	c000000d zero
+AT/NtCreateKey_none	c0000005 =
+AT/NtOpenKey_none	c0000005 =
+AT/NtOpenKeyEx_none	c0000005 =
+AT/NtCreateFile_none	c000000d zero
+AT/NtOpenFile_none	c000000d zero
+AT/NtOpenProcess_none	c0000005 zero
+AT/NtOpenThread_none	c0000005 zero
+AT/NtDuplicateToken_none	00000000 handle
+AT/NtCreateEvent_empty	00000000 handle
+AT/NtOpenEvent_empty	c000003b zero
+AT/NtCreateMutant_empty	00000000 handle
+AT/NtOpenMutant_empty	c000003b zero
+AT/NtCreateSemaphore_empty	00000000 handle
+AT/NtOpenSemaphore_empty	c000003b zero
+AT/NtCreateTimer_empty	00000000 handle
+AT/NtOpenTimer_empty	c000003b zero
+AT/NtCreateSection_empty	00000000 handle
+AT/NtOpenSection_empty	c000003b zero
+AT/NtCreateJobObject_empty	00000000 handle
+AT/NtOpenJobObject_empty	c000003b zero
+AT/NtCreateIoCompletion_empty	00000000 handle
+AT/NtOpenIoCompletion_empty	c000003b zero
+AT/NtCreateKeyedEvent_empty	00000000 handle
+AT/NtOpenKeyedEvent_empty	c000003b zero
+AT/NtCreateDirectoryObject_empty	00000000 handle
+AT/NtOpenDirectoryObject_empty	c000003b zero
+AT/NtOpenSymbolicLinkObject_empty	c000003b zero
+AT/NtCreateKey_empty	c000003b zero
+AT/NtOpenKey_empty	c000003b zero
+AT/NtOpenKeyEx_empty	c000003b zero
+AT/NtCreateFile_empty	c000003b zero
+AT/NtOpenFile_empty	c000003b zero
+AT/NtOpenProcess_empty	c0000030 zero
+AT/NtOpenThread_empty	c0000030 zero
+AT/NtDuplicateToken_empty	00000000 handle
+AT/NtCreateEvent_plain	00000000 handle
+AT/NtOpenEvent_plain	c000003b zero
+AT/NtCreateMutant_plain	00000000 handle
+AT/NtOpenMutant_plain	c000003b zero
+AT/NtCreateSemaphore_plain	00000000 handle
+AT/NtOpenSemaphore_plain	c000003b zero
+AT/NtCreateTimer_plain	00000000 handle
+AT/NtOpenTimer_plain	c000003b zero
+AT/NtCreateSection_plain	00000000 handle
+AT/NtOpenSection_plain	c000003b zero
+AT/NtCreateJobObject_plain	00000000 handle
+AT/NtOpenJobObject_plain	c000003b zero
+AT/NtCreateIoCompletion_plain	00000000 handle
+AT/NtOpenIoCompletion_plain	c000003b zero
+AT/NtCreateKeyedEvent_plain	00000000 handle
+AT/NtOpenKeyedEvent_plain	c000003b zero
+AT/NtCreateDirectoryObject_plain	00000000 handle
+AT/NtOpenDirectoryObject_plain	c000003b zero
+AT/NtOpenSymbolicLinkObject_plain	c000003b zero
+AT/NtCreateKey_plain	c0000005 =
+AT/NtOpenKey_plain	c0000005 =
+AT/NtOpenKeyEx_plain	c0000005 =
+AT/NtCreateFile_plain	c000003b zero
+AT/NtOpenFile_plain	c000003b zero
+AT/NtOpenProcess_plain	00000000 handle
+AT/NtOpenThread_plain	00000000 handle
+AT/NtDuplicateToken_plain	00000000 handle
+AT/size_70000000	00000000
+AT/size_7ffd0000	c0000017
+AT/size_7ffe0000	c0000017
+AT/size_7ffeffff	c0000018
+AT/size_7fff0000	c0000018
+AT/size_80000000	c000000d
+AT/size_f0000000	c000000d
+AT/size_ffff0000	c000000d
+AT/size_fffff000	c000000d
+AT/at_7ffd0000	00000000
+AT/at_7fff0000	c0000018
+AT/at_80000000	c0000018
+AT/at_c0000000	c0000018
+AT/across	c0000018
+AT/wraps	c0000018
+AT/query_null_0	00000000 1c
+AT/query_null_1	c0000005 5555
+AT/query_null_2	c0000005 5555
+AT/query_null_3	00000000 1c
+AT/query_null_4	c0000005 5555
+AT/query_null_5	c0000003 5555
+AT/query_null_6	00000000 c
+AT/query_null_7	00000000 1c

@@ -138,32 +138,36 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         compare().err().unwrap_or(Status::SUCCESS)
     }
 
+    /// 「NtOpenProcess」「NtOpenThread」后两个参数，OBJECT_ATTRIBUTES 和 CLIENT_ID：给没给名字、句柄的属性、开谁。
+    /// 名字的指针在 0x10、属性在 0x18；不给不行（attrs.c 的 `*_none`），头一格写的多长不看（`*_short`、`*_zero`）
+    pub(super) fn whom_to_open(&self, a: &Arguments) -> Result<(bool, HandleFlags, Option<(u64, u64)>), Status> {
+        let mut given = [0; 0x1c];
+        if a.get(2) == 0 || !self.memory.read(a.get(2), &mut given) {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        let named = given[0x10..0x18] != [0; 8];
+        let attributes = u32::from_le_bytes([given[0x18], given[0x19], given[0x1a], given[0x1b]]);
+        let client = match a.get(3) {
+            0 => None,
+            at => {
+                let process = self.memory.read_i64(at).ok_or(Status::ACCESS_VIOLATION)?;
+                let thread = self.memory.read_i64(at + 8).ok_or(Status::ACCESS_VIOLATION)?;
+                Some((process as u64, thread as u64))
+            }
+        };
+        Ok((named, HandleFlags::from_attributes(attributes), client))
+    }
+
     /// 文档「OpenThread」；4 个参数和「NtOpenProcess」一样：放句柄的地方、要的权限、OBJECT_ATTRIBUTES、CLIENT_ID
     /// （规矩在 [`base_nt::thread::open_target`]）。现在只打得开这个进程自己的线程
     pub(super) fn open_thread(&self, a: &Arguments) -> Status {
         let open = || {
-            // 文档「OBJECT_ATTRIBUTES」：名字的指针在 0x10、属性在 0x18。不给不行（`null_attributes`），
-            // 头一格写的多长这里不看（`bad_attributes_length`）
-            let mut given = [0; 0x1c];
-            if a.get(2) == 0 || !self.memory.read(a.get(2), &mut given) {
-                return Err(Status::ACCESS_VIOLATION);
-            }
-            let named = given[0x10..0x18] != [0; 8];
-            let attributes = u32::from_le_bytes([given[0x18], given[0x19], given[0x1a], given[0x1b]]);
-            let client = match a.get(3) {
-                0 => None,
-                at => {
-                    let process = self.memory.read_i64(at).ok_or(Status::ACCESS_VIOLATION)?;
-                    let thread = self.memory.read_i64(at + 8).ok_or(Status::ACCESS_VIOLATION)?;
-                    Some((process as u64, thread as u64))
-                }
-            };
+            let (named, flags, client) = self.whom_to_open(a)?;
             if !self.memory.can_write(a.get(0), 8) {
                 return Err(Status::ACCESS_VIOLATION);
             }
             let thread = base_nt::thread::open_target(client, named, process::this_id())?;
             let access = base_nt::thread::open_access(a.get(1) as u32)?;
-            let flags = HandleFlags::from_attributes(attributes);
             let handle = self.handles.insert_with(Object::Thread(thread), access, flags, None);
             self.memory.write(a.get(0), &(handle as u64).to_le_bytes());
             Ok(())

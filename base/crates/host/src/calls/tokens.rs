@@ -140,6 +140,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             let (mut inherit, mut quality) = (false, 0);
             if attributes != 0 {
+                // attrs.c 的 NtDuplicateToken_short、_zero
+                if self.u32_at(attributes)? != 0x30 {
+                    return Err(Status::INVALID_PARAMETER);
+                }
                 inherit = self.u32_at(attributes + 0x18)? & 2 != 0;
                 quality = self.u64_at(attributes + 0x28)?;
             }
