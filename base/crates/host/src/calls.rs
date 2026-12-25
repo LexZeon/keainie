@@ -7367,6 +7367,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             reparted,
             before: before.filter(|_| lifted),
             topmost_changed: (topmost != was_topmost).then_some(topmost),
+            was: None,
             landed: Default::default(),
         })
     }
@@ -7378,7 +7379,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (shape, clips) = self.windows.with(u64::from(p.hwnd), look).unwrap_or_default();
         // 有形状的只算形状那块（`Shape/kid_move`、`kid_hide`）
         let extent = |window| base_nt::shape::extent(window, shape.as_deref());
-        let was = if done.shown { Default::default() } else { extent(p.old_window) };
+        let was =
+            if done.shown { Default::default() } else { done.was.clone().unwrap_or_else(|| extent(p.old_window)) };
         let now = if done.visible { extent(p.window) } else { Default::default() };
         base_nt::paint::Change { was, now, kept: done.landed.kept.clone(), clips }
     }
@@ -10164,6 +10166,8 @@ struct Settled {
     /// 子窗口动了 Z 序的，动以前兄弟们的次序
     before: Option<Vec<u32>>,
     topmost_changed: Option<bool>,
+    /// 形状一起换了的（SetWindowRgn），以前占的那块（屏幕坐标）；没换的看 `old_window`
+    was: Option<base_nt::region::Region>,
     /// 哪些画面照搬过来了、哪些露出来了（[`Calls::land`]）
     landed: base_nt::paint::Landing,
 }

@@ -186,6 +186,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let pos = WindowPos { hwnd: handle, after: 0, x: 0, y: 0, cx: 0, cy: 0, flags };
         let Some(p) = self.prepare_place(pos, None, None) else { return };
         let area = self.canvas_area(hwnd);
+        // 客户区跟着变了（改了样式还没重算边框的，窗口过程改了位置、大小的）：照摆窗口的搬画面、画露出来的，不然原来的画面留在错的地方
+        // （真 Windows 2025 的 `Reshape/*`，tools/nt-answers/reshape.c）。以前看得见哪块要在换形状以前看
+        let lands = p.moved || p.resized || p.client != p.old_client;
+        let before = lands.then(|| self.before_landing(&p));
         let old = self.windows.with(handle, |w| {
             let old = w.extent();
             w.shape = new;
@@ -197,10 +201,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.move_canvas(hwnd, was, now);
             }
         }
-        if p.moved || p.resized {
-            // 窗口过程在 WM_WINDOWPOSCHANGING 里改了位置、大小：照摆窗口的画，不照搬，整个重画
-            done.landed = self.land(&p, &done, Default::default());
-            self.paint_placed(&p, &done, false);
+        if let Some(before) = before {
+            done.landed = self.land(&p, &done, before);
+            done.was = Some(old);
+            self.paint_placed(&p, &done, asker != Asker::Me);
         } else if redraw && done.visible && self.paint_reshaped(&p, &old, asker).is_none() {
             return;
         }
