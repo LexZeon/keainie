@@ -8,7 +8,7 @@
 #   KEAINIE_BASE_KEEP   棘轮的底（answers.sh ratchet 用的 .keep.tsv，没有就不比棘轮）
 #   KEAINIE_BASE_REAL   真程序文件夹（默认 ~/.keainie/base/drive_c/real-programs）
 #   CARGO_TARGET_DIR    x86_64 的编译目录（默认 <工作文件夹>/target）；arm64 用仓库默认的
-#   ROUND_SKIP          不跑的几样，空格分开：whole window console triangle rotation d3d12 game macinput clipmac pipes small real apps tests clippy
+#   ROUND_SKIP          不跑的几样，空格分开：whole whole32 window console triangle rotation d3d12 game macinput clipmac pipes small real apps tests clippy
 #   KEAINIE_BASE_DXMT   三角形、小游戏、转向题用的 DXMT 根目录（默认装好的 k3，带补丁 0003，转向全对，ADR 0295；k1 只对 87 道）
 #   ROUND_MAIN_SCREEN   开窗口的几样也在主屏上跑（默认接着副屏时摆到副屏上，ADR 0295）
 #   ROUND_TIME          跑完以后和上一轮的程序交替成对量快慢：名字,名字[:轮数]（量的时候别的都停了，不互相挤）
@@ -66,6 +66,7 @@ build_exe() { # 源码比 exe 新才编
     t="$repo/tools/nt-answers"
     newest=$(ls -t "$t"/probe.c "$t"/q_*.h | head -1)
     build_exe probe.exe "$newest" "$t/answers.sh" build
+    build_exe probe32.exe "$newest" env CC=i686-w64-mingw32-gcc "$t/answers.sh" build
     build_exe window.exe "$t/window.c" "$t/answers.sh" build-window
     build_exe console.exe "$t/console.c" "$t/answers.sh" build-console
     build_exe bench.exe "$repo/tools/base-bench/bench.c" build_bench
@@ -116,6 +117,14 @@ if ! skip whole; then
             bash "$repo/tools/nt-answers/answers.sh" ratchet "$W/whole.tsv" "$KEAINIE_BASE_KEEP" > "$W/ratchet.txt" 2>&1
             echo "退出 $?" >> "$W/ratchet.txt"
         fi
+    ) &
+fi
+if ! skip whole32; then
+    # 32 位程序的整卷：题会在当前文件夹里建文件，和 64 位那份同时跑，各用各的文件夹
+    (
+        mkdir -p "$W/run32" && cd "$W/run32" || exit 1
+        KEAINIE_HOME="$W/home-32" KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_VERBOSE=1 timeout 300 "$B" --ntdll-start "$N" "$W/exe/probe32.exe" 2> "$W/whole32.err" | tr -d '\r' > "$W/whole32.tsv"
+        LC_ALL=C awk -f "$repo/tools/nt-answers/compare.awk" "$W/whole32.tsv" "$repo"/tools/nt-answers/windows32/*.tsv > "$W/whole32.score"
     ) &
 fi
 if ! skip window; then
@@ -215,6 +224,9 @@ ran=$(date +%s)
         sed -n 's/^题\t/整卷  /p; s/^分数\t/按调用  /p' "$W/whole.score"
         grep "^没全对" "$W/whole.score" | cut -c1-200
     fi
+    if [ -f "$W/whole32.score" ]; then
+        sed -n 's/^题\t/32 位  /p' "$W/whole32.score"
+    fi
     [ -f "$W/ratchet.txt" ] && echo "棘轮  $(tail -1 "$W/ratchet.txt")；不是新题的：$(grep -vc '新题，还没对\|^退出' "$W/ratchet.txt")"
     [ -f "$W/window.out" ] && echo "窗口  $(awk -f "$here/wscore.awk" "$W/window.out" "$repo"/tools/nt-answers/window/windows-{2022,2025}.tsv)$(sed 's/^/；/' "$W/window.short" 2> /dev/null | tr -d '\n')"
     # 窗口题里底座说「还没做」的（ADR 0275：没做的悄悄答 0，旧题可能碰巧对，IsWindow 就是这样藏了很久）
@@ -245,6 +257,10 @@ ran=$(date +%s)
     if [ -n "$P" ] && [ -f "$P/whole.tsv" ] && [ -f "$W/whole.tsv" ]; then
         echo "-- 和上一轮比（${P}）--"
         python3 -I "$here/diff.py" "$P/whole.tsv" "$W/whole.tsv" "$repo/tools/nt-answers/windows"
+    fi
+    if [ -n "$P" ] && [ -f "$P/whole32.tsv" ] && [ -f "$W/whole32.tsv" ]; then
+        echo "32 位的整卷："
+        python3 -I "$here/diff.py" "$P/whole32.tsv" "$W/whole32.tsv" "$repo/tools/nt-answers/windows32"
         # 窗口题也逐题比（ADR 0271）：显示器个数、屏幕大小这些跟着这台 Mac 此刻接的显示器变，多对、多错先看是不是它
         if [ -f "$P/window.out" ] && [ -f "$W/window.out" ]; then
             echo "窗口题："

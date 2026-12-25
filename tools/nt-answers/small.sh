@@ -6,7 +6,7 @@
 #   SMALL_COUNT=1 tools/nt-answers/small.sh …                                      只打每份对了几行，拿来填 small.txt
 # 底只许往上改：比 origin/main 那份低的先说出来、算退步。v5-97 合并时有一份从 24 退到 16，当时照新数登记成了底，
 # VS Code、火狐的画面空了一下午，这里一直报「没有退步」。真要往下改（题改了），SMALL_LOWER=1。
-# small.txt 一行一份：题的源文件、答案文件、至少对几行、要的库（没有就写 -），制表符隔开。
+# small.txt 一行一份：题的源文件、答案文件、至少对几行、要的库（没有就写 -），制表符隔开。库前面写 -m32 的编成 32 位程序跑。
 set -u
 base=${1:?底座的程序} runtime=${2:?运行时文件夹} work=${3:?工作文件夹}
 here=$(cd "$(dirname "$0")" && pwd)
@@ -15,10 +15,11 @@ ntdll="$runtime/lib/wine/x86_64-windows/ntdll.dll"
 export KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_ONE_DISPLAY=1 KEAINIE_BASE_RT="$runtime" KEAINIE_BASE_LANG=en-US
 
 one() { # 源文件 答案 底 库
-    local name libraries home same
+    local name libraries home same compiler=x86_64-w64-mingw32-gcc
     name=$(printf '%s' "${1%.c}" | tr / -)
     [ "$4" = - ] && libraries=() || read -ra libraries <<< "$4"
-    if ! x86_64-w64-mingw32-gcc -O1 -static -o "$work/$name.exe" "$here/$1" ${libraries[@]+"${libraries[@]}"} 2> "$work/$name.build"; then
+    if [ "${libraries[0]:-}" = -m32 ]; then name+=-32 compiler=i686-w64-mingw32-gcc libraries=("${libraries[@]:1}"); fi
+    if ! "$compiler" -O1 -static -o "$work/$name.exe" "$here/$1" ${libraries[@]+"${libraries[@]}"} 2> "$work/$name.build"; then
         printf '%s\t编不过\t%s\n' "$1" "$3"
         return
     fi
@@ -39,8 +40,8 @@ done < "$here/small.txt" > "$work/scores.tsv"
 wait
 if [ -n "${SMALL_COUNT:-}" ]; then sort "$work/scores.tsv"; exit 0; fi
 lowered=$(git -C "$here" show origin/main:./small.txt 2> /dev/null | awk -F '\t' '
-    NR == FNR { if ($1 !~ /^#/ && NF >= 3) was[$1] = $3; next }
-    ($1 in was) && $3 + 0 < was[$1] + 0 { printf "  %s（%s，main 上 %s）", $1, $3, was[$1] }' - "$here/small.txt")
+    NR == FNR { if ($1 !~ /^#/ && NF >= 3) was[$2] = $3; next }
+    ($2 in was) && $3 + 0 < was[$2] + 0 { printf "  %s（%s，main 上 %s）", $2, $3, was[$2] }' - "$here/small.txt")
 [ -n "${SMALL_LOWER:-}" ] && lowered=
 [ -n "$lowered" ] && echo "小题的底改低了：$lowered"
 awk -F '\t' -v lowered="${lowered:+1}" '

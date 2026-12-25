@@ -120,7 +120,7 @@ for name in shellcheck actionlint cc; do printf '#!/bin/sh\nexit 0\n' > "$work/f
 }
 chmod +x "$work/fake"/* "$work/round-base"
 round() { # <文件夹> <后一半做什么>
-    PATH=$work/fake:$PATH FAKE_BASE=$work/round-base FAKE_REST=$2 ROUND_SKIP="whole console triangle rotation d3d12 game macinput pipes real tests clippy" \
+    PATH=$work/fake:$PATH FAKE_BASE=$work/round-base FAKE_REST=$2 ROUND_SKIP="whole whole32 console triangle rotation d3d12 game macinput pipes real tests clippy" \
         CARGO_TARGET_DIR=$work/target "$tools/round.sh" "$work/$1"
 }
 check "round.sh：三份都跑完，分数后面没有话" 0 "^窗口  6 / 6$" round r1 'printf "Window/c\t3\nWindow/d\t4\nEND_rest\tok\n"'
