@@ -299,13 +299,14 @@ impl Registry {
         options: u32,
     ) -> Result<(Arc<Key>, u32), Status> {
         self.fresh();
-        if self.ledger.get().is_some() {
-            if let Ok(key) = self.open_here(start, name, attributes) {
-                return Ok((key, REG_OPENED_EXISTING_KEY));
-            }
-        }
-        let above = start.unwrap_or(&self.root);
-        self.change(above, 2 * (name.len() + class.len()), || {
+        let link = options & REG_OPTION_CREATE_LINK != 0;
+        // 建在哪把下面：可能穿过了链接，路径比给的长
+        let above = match self.find(start, name, attributes | if link { OBJ_OPENLINK } else { 0 }, 0)? {
+            (_, None) if link => return Err(Status::OBJECT_NAME_COLLISION),
+            (key, None) => return Ok((key, REG_OPENED_EXISTING_KEY)),
+            (above, Some(_)) => above,
+        };
+        self.change(&above, 2 * (name.len() + class.len()), || {
             let time = now();
             let (key, disposition) = self.create_here(start, name, class, attributes, options, time)?;
             let entry = (disposition == REG_CREATED_NEW_KEY).then(|| {
@@ -320,6 +321,7 @@ impl Registry {
     /// `NtSetValueKey`（[`Key::set_value`] 的规矩）
     pub fn set_value(&self, key: &Arc<Key>, name: &[u16], kind: u32, data: &[u8]) -> Result<(), Status> {
         self.fresh();
+        key.takes(name, kind, data)?;
         // 写的和原来一样：什么都不用变
         if key.has(name, kind, data)? {
             return Ok(());
@@ -417,8 +419,9 @@ impl Registry {
         for part in path.split(|&unit| unit == BACKSLASH).filter(|part| !part.is_empty()) {
             key = match key.child(part)? {
                 Some(child) => child,
+                // 链接下面没有自己的键：以前的账记的时候它还是平常的键（以前的种子），照现在的走到那头去
                 None if make => self.create_here(Some(&key), part, &[], OBJ_OPENLINK, 0, time)?.0,
-                None => return Err(Status::OBJECT_NAME_NOT_FOUND),
+                None => self.open_here(Some(&key), part, OBJ_OPENLINK)?,
             };
         }
         Ok(key)
@@ -427,6 +430,15 @@ impl Registry {
     fn redo(&self, entry: &Entry) -> Result<(), Status> {
         let time = entry.time;
         let there = |make: bool| self.reach(&entry.path, make, time);
+        // 链接自己只有目标那一个值，别的值是它还是平常的键时写的：照现在的写到那头去
+        let holding = |make: bool, name: &[u16]| {
+            let key = there(make)?;
+            if same_name(name, &wide(view::LINK_VALUE)) {
+                Ok(key)
+            } else {
+                self.open_here(Some(&key), &[], 0)
+            }
+        };
         match &entry.what {
             What::Create { class, volatile, link } => {
                 let at = entry.path.iter().rposition(|&unit| unit == BACKSLASH);
@@ -450,13 +462,13 @@ impl Registry {
                 lock(&key).moved = true;
             }
             What::Set { name, kind, data } => {
-                let key = there(true)?;
+                let key = holding(true, name)?;
                 lock(&key).before_filled(name);
                 key.set_value_at(name, *kind, data, time)?;
                 key.touch();
             }
             What::Unset(name) => {
-                let key = there(false)?;
+                let key = holding(false, name)?;
                 let unfilled = lock(&key).before_filled(name);
                 let done = key.delete_value_at(name, time);
                 if done.is_ok() || unfilled {
@@ -546,7 +558,7 @@ mod tests {
             first.create(None, &wide(&FONTS_KEY[..at]), &[], 0, 0).unwrap();
         }
         let registry = Registry::new(USER);
-        assert!(registry.attach_seed(first.to_seed().into(), 77));
+        assert!(registry.attach_seed(std::sync::Arc::new(first.to_seed()), 77));
         registry.create_font_replacements_key(USER, 77);
         registry.create_fonts_key(77);
         registry
@@ -694,7 +706,7 @@ mod tests {
             (false, REG_NOTIFY_CHANGE_LAST_SET, 3, false),
             (true, REG_NOTIFY_CHANGE_LAST_SET, 3, true),
         ] {
-            let opened = OpenKey::new(open(&a, "").unwrap());
+            let opened = OpenKey::new(open(&a, "").unwrap(), 0);
             let event = Arc::new(crate::Event::new(true, false));
             opened.watch(None, filter, tree, Arc::clone(&event)).unwrap();
             let there = open(&b, "").unwrap();
@@ -711,7 +723,7 @@ mod tests {
         // 听着的那把键自己被删了，等什么的都响
         make(&b, r"\Heard", 0).unwrap();
         for filter in [REG_NOTIFY_CHANGE_LAST_SET, REG_NOTIFY_CHANGE_NAME] {
-            let opened = OpenKey::new(make(&a, r"\Heard", 0).unwrap().0);
+            let opened = OpenKey::new(make(&a, r"\Heard", 0).unwrap().0, 0);
             let event = Arc::new(crate::Event::new(true, false));
             opened.watch(None, filter, false, Arc::clone(&event)).unwrap();
             b.delete(&open(&b, r"\Heard").unwrap()).unwrap();
@@ -882,6 +894,71 @@ mod tests {
             // 种子里原来有、程序没动过的不算程序写的
             assert!(open(&fresh, r"\One\Deep").unwrap().value(&wide("y")).is_err());
         }
+    }
+
+    /// 种子里新添了一把链接，以前那里是平常的键（用户的 `Software\Classes` 就是这样变的）：程序写过的都还在，删过的不回来，
+    /// 接着改、再压都一样
+    #[test]
+    fn a_link_in_a_new_seed_hides_nothing() {
+        let linked = || {
+            let registry = seeded(&[]);
+            let link = make(&registry, r"\Mine", REG_OPTION_CREATE_LINK).unwrap().0;
+            let to: Vec<u8> = format!(r"{HOME}\Two").encode_utf16().flat_map(u16::to_le_bytes).collect();
+            registry.set_value(&link, &wide(view::LINK_VALUE), crate::registrar::REG_LINK, &to).unwrap();
+            // 当成种子：重新接一遍，没有哪把算是程序写的
+            let again = Registry::new(USER);
+            assert!(again.attach_seed(Arc::new(registry.to_seed()), 77));
+            again
+        };
+        assert!(open(&linked(), r"\Mine").unwrap().value(&wide("z")).is_ok(), "没人写过的跟着链接走");
+        let book = Book::default();
+        let a = process(&book);
+        a.set_value(&make(&a, r"\Mine", 0).unwrap().0, &wide("own"), 1, &[9]).unwrap();
+        a.set_value(&make(&a, r"\Mine\Kept", 0).unwrap().0, &wide("own"), 1, &[8]).unwrap();
+        let gone = make(&a, r"\Mine\Gone", 0).unwrap().0;
+        a.set_value(&gone, &wide("own"), 1, &[7]).unwrap();
+        let again = make(&a, r"\Mine\Old", 0).unwrap().0;
+        let tree = Arc::new(a.tree(&plain(), false));
+        let [by_ledger, by_tree, one_value] = [(), (), ()].map(|()| linked());
+        by_tree.lay_tree(tree, 0);
+        a.delete(&gone).unwrap();
+        a.rename(&again, &wide("New")).unwrap();
+        by_ledger.attach(Box::new(Reader(book, AtomicUsize::new(0))));
+        for (name, fresh) in [("账", &by_ledger), ("树", &by_tree)] {
+            let read = |path: &str| open(fresh, path).and_then(|key| key.value(&wide("own")));
+            assert_eq!(read(r"\Mine"), Ok((1, vec![9])), "{name}");
+            assert_eq!(read(r"\Mine\Kept"), Ok((1, vec![8])), "{name}");
+        }
+        assert!(open(&by_ledger, r"\Mine\Gone").is_err() && open(&by_ledger, r"\Mine\Old").is_err());
+        open(&by_ledger, r"\Mine\New").unwrap();
+        // 树里的成了平常的键：不再跟着走，再压一回也还是
+        for _ in 0..2 {
+            assert!(open(&by_tree, r"\Mine").unwrap().value(&wide("z")).is_err());
+        }
+        let twice = linked();
+        twice.lay_tree(Arc::new(by_tree.tree(&linked(), false)), 0);
+        assert_eq!(open(&twice, r"\Mine\Kept").unwrap().value(&wide("own")), Ok((1, vec![8])));
+        // 只写过一个值、下面什么也没有的
+        let b = plain();
+        b.set_value(&make(&b, r"\Mine", 0).unwrap().0, &wide("own"), 1, &[9]).unwrap();
+        one_value.lay_tree(Arc::new(b.tree(&plain(), false)), 0);
+        assert_eq!(open(&one_value, r"\Mine").unwrap().value(&wide("own")), Ok((1, vec![9])));
+        // 程序自己删了种子里的链接，另建一把平常的同名键
+        let c = linked();
+        let link = c.open(None, &wide(&format!(r"{HOME}\Mine")), OBJ_OPENLINK).unwrap();
+        c.delete(&link).unwrap();
+        c.set_value(&make(&c, r"\Mine\", 0).unwrap().0, &wide("own"), 1, &[9]).unwrap();
+        make(&c, r"\Mine\Below", 0).unwrap();
+        let after = linked();
+        after.lay_tree(Arc::new(c.tree(&linked(), false)), 0);
+        assert_eq!(open(&after, r"\Mine").unwrap().value(&wide("own")), Ok((1, vec![9])));
+        open(&after, r"\Mine\Below").unwrap();
+        // 没动过的链接，动了别处再压：还是链接
+        let d = linked();
+        make(&d, r"\Else", 0).unwrap();
+        let after = linked();
+        after.lay_tree(Arc::new(d.tree(&linked(), false)), 0);
+        assert!(open(&after, r"\Mine").unwrap().value(&wide("z")).is_ok());
     }
 
     /// 新种子里多出来的键正好和程序建过的同名：两边的都在，照账做、接树一样

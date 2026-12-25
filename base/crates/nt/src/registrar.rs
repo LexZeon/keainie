@@ -27,12 +27,14 @@
 
 use std::collections::BTreeMap;
 
+use crate::registry::view;
 use crate::seed;
 
 pub const REG_SZ: u32 = 1;
 pub const REG_EXPAND_SZ: u32 = 2;
 pub const REG_BINARY: u32 = 3;
 pub const REG_DWORD: u32 = 4;
+pub const REG_LINK: u32 = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Root {
@@ -49,6 +51,8 @@ pub enum Data {
     Expand(String),
     Number(u32),
     Bytes(Vec<u8>),
+    /// 链接指着哪把键（从 `\REGISTRY` 写起）。也只有系统自带的用
+    Link(String),
 }
 
 impl Data {
@@ -60,6 +64,7 @@ impl Data {
             Data::Expand(t) => (REG_EXPAND_SZ, text(t)),
             Data::Number(n) => (REG_DWORD, n.to_le_bytes().to_vec()),
             Data::Bytes(b) => (REG_BINARY, b.clone()),
+            Data::Link(to) => (REG_LINK, to.encode_utf16().flat_map(u16::to_le_bytes).collect()),
         }
     }
 }
@@ -387,29 +392,67 @@ pub struct Tree {
 impl Tree {
     /// `user` 是当前用户的 SID 写成的字（HKCU 在 `\Registry\User\<它>`）
     pub fn new(user: &str) -> Tree {
-        Tree { root: Node { name: "REGISTRY".into(), ..Node::default() }, user: user.to_string() }
+        let mut root = Node { name: "REGISTRY".into(), ..Node::default() };
+        // 用户的 `Software\Classes` 是链接，指着另一份（真 Windows 上开它，名字答 `\REGISTRY\USER\<SID>_Classes`，wowreg.c 的 CU/）
+        let parts = |path: String| path.split('\\').map(str::to_string).collect::<Vec<_>>();
+        root.walk(&parts(r"USER\.DEFAULT\Software".into()));
+        root.walk(&parts(format!(r"USER\{user}_Classes\WOW6432Node")));
+        let classes = Data::Link(format!(r"\REGISTRY\USER\{user}_Classes"));
+        root.walk(&parts(format!(r"USER\{user}\SOFTWARE\Classes"))).set(view::LINK_VALUE, &classes);
+        Tree { root, user: user.to_string() }
     }
 
     /// 照「登记」的意思跑一段脚本拆出来的步
     pub fn register(&mut self, steps: &[Step]) {
+        self.run(steps, false);
+    }
+
+    /// 同 [`Tree::register`]，是 32 位的 dll 登记自己：键落在 32 位那边，字也照那边的改（[`crate::registry::view`]）
+    pub fn register_low(&mut self, steps: &[Step]) {
+        self.run(steps, true);
+    }
+
+    fn run(&mut self, steps: &[Step], low: bool) {
+        let place = |root: &Root, path: &[String]| {
+            let mut full = [root_path(*root, &self.user), path.to_vec()].concat();
+            // 摆的时候不走链接：直接摆在它指着的那头
+            let classes = |full: &[String]| {
+                let is = |at: usize, name: &str| full[at].eq_ignore_ascii_case(name);
+                full.len() > 3 && is(0, "USER") && is(1, &self.user) && is(2, "SOFTWARE") && is(3, "Classes")
+            };
+            if classes(&full) {
+                full.splice(1..4, [format!("{}_Classes", self.user)]);
+            }
+            // 树的根自己不写在路径里，算哪一边的要从它写起
+            let from_root = || [vec!["REGISTRY".to_string()], full.clone()].concat();
+            match if low { view::narrow_parts(&from_root()) } else { None } {
+                Some(low) => low[1..].to_vec(),
+                None => full,
+            }
+        };
+        let word = |full: &[String], data: &Data| match data {
+            Data::Text(text) if low => Data::Text(view::reword_text(full, text)),
+            Data::Expand(text) if low => Data::Expand(view::reword_text(full, text)),
+            data => data.clone(),
+        };
         for step in steps {
             match step {
                 Step::Key { root, path, replace, default } => {
-                    let full = [root_path(*root, &self.user), path.clone()].concat();
+                    let full = place(root, path);
                     if *replace {
                         self.root.remove(&full);
                     }
                     let node = self.root.walk(&full);
                     if let Some(data) = default {
-                        node.set("", data);
+                        node.set("", &word(&full, data));
                     }
                 }
                 Step::Value { root, path, name, data } => {
-                    let full = [root_path(*root, &self.user), path.clone()].concat();
-                    self.root.walk(&full).set(name, data);
+                    let full = place(root, path);
+                    self.root.walk(&full).set(name, &word(&full, data));
                 }
                 Step::Delete { root, path } => {
-                    let full = [root_path(*root, &self.user), path.clone()].concat();
+                    let full = place(root, path);
                     self.root.remove(&full);
                 }
             }
@@ -541,6 +584,25 @@ mod tests {
     }
 
     /// 跑出来的键树摆成种子，接到注册表上，打开、读值都照脚本写的
+    /// 32 位的 dll 登记的类落在 32 位那边，不碰 64 位那边同一个类；两边共用的（ProgID）是同一把
+    #[test]
+    fn a_32_bit_dll_registers_on_its_own_side() {
+        let script = r"HKCR { NoRemove CLSID { '{1}' { InprocServer32 = s '%MODULE%' } } Prog.1 = s '%MODULE%' }";
+        let steps = |module: &str| parse(&substitute(script, &[("MODULE", module)]).unwrap()).unwrap();
+        let mut tree = Tree::new("S-1");
+        tree.register(&steps(r"C:\windows\system32\a.dll"));
+        tree.register_low(&steps(r"C:\windows\syswow64\a.dll"));
+        let registry = crate::registry::Registry::new("S-1");
+        assert!(registry.attach_seed(std::sync::Arc::new(tree.to_bytes()), 7));
+        let read = |path: &str| {
+            let path: Vec<u16> = format!(r"\REGISTRY\MACHINE\SOFTWARE\Classes\{path}").encode_utf16().collect();
+            registry.open(None, &path, 0).unwrap().text(&[]).unwrap()
+        };
+        assert_eq!(read(r"CLSID\{1}\InprocServer32"), r"C:\windows\system32\a.dll");
+        assert_eq!(read(r"WOW6432Node\CLSID\{1}\InprocServer32"), r"C:\windows\syswow64\a.dll");
+        assert_eq!(read("Prog.1"), r"C:\windows\syswow64\a.dll");
+    }
+
     #[test]
     fn registering_fills_the_registry_through_a_seed() {
         use crate::registry::{Key, Registry};
@@ -555,7 +617,7 @@ mod tests {
         tree.register(&parse("HKCU { Software { Gone { val v = s 'x' } } }").unwrap());
         tree.register(&parse("HKCU { Software { Delete Gone } }").unwrap());
         let registry = Registry::new("S-1-5-21-1");
-        assert!(registry.attach_seed(tree.to_bytes().into(), 0));
+        assert!(registry.attach_seed(std::sync::Arc::new(tree.to_bytes()), 0));
         let open = |name: &str| registry.open(None, &wide(name), 0);
         let server =
             open(r"\Registry\Machine\Software\Classes\CLSID\{bcde0395-e52f-467c-8e3d-c4579291692e}\InprocServer32")

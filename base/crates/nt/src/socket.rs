@@ -531,7 +531,7 @@ impl Receive {
     ///
     /// 短了、流套接字上收数据报都是 C000000D；普通、带外要正好说一样，不然流套接字答 C000000D（tcp_no_kind、tcp_both_kinds），
     /// 数据报的答 C00000BB，只说带外的也是（udp_no_kind、udp_both_kinds、udp_urgent）
-    pub fn direct(code: u32, bytes: &[u8], stream: bool) -> Result<(Receive, u32), Status> {
+    pub fn direct(code: u32, bytes: &[u8], stream: bool, narrow: bool) -> Result<(Receive, u32), Status> {
         const OVERLAPPED: u32 = 2;
         const NORMAL: u32 = 0x20;
         const EXPEDITED: u32 = 0x40;
@@ -539,10 +539,14 @@ impl Receive {
         const WAIT_ALL: u32 = 0x4000;
         let bad = Status::INVALID_PARAMETER;
         let datagram = code == DIRECT_DATAGRAM;
-        if bytes.len() < if datagram { 40 } else { 24 } || (datagram && stream) {
+        let wide = wide_of(narrow);
+        // 指针后面三个 4 字节，凑成指针宽的倍数，再两个指针
+        let head = (wide + 12).next_multiple_of(wide);
+        if bytes.len() < if datagram { head + 2 * wide } else { head } || (datagram && stream) {
             return Err(bad);
         }
-        let read = || Some((wide(bytes, 0)?, word(bytes, 8)?, word(bytes, 12)?, word(bytes, 16)?));
+        let after = |i: usize| word(bytes, wide + 4 * i);
+        let read = || Some((pointer(bytes, 0, narrow)?, after(0)?, after(1)?, after(2)?));
         let (buffers, count, how, kind) = read().ok_or(bad)?;
         let urgent = match (stream, kind & (NORMAL | EXPEDITED)) {
             (_, NORMAL) => false,
@@ -555,7 +559,7 @@ impl Receive {
             flags |= if on { flag } else { 0 };
         }
         let (address, address_length) = match datagram {
-            true => wide(bytes, 24).zip(wide(bytes, 32)).ok_or(bad)?,
+            true => pointer(bytes, head, narrow).zip(pointer(bytes, head + wide, narrow)).ok_or(bad)?,
             false => (0, 0),
         };
         let overlapped = how & OVERLAPPED != 0;
@@ -601,7 +605,25 @@ impl Send {
     }
 }
 
-/// 一块内存（WSABUF：长度 4 个字节，补 4 个，地址 8 个）
+/// 程序给的内存里和指针一样宽的格子（指针、句柄）有几个字节：32 位程序的（`narrow`）4 个。NtDeviceIoControlFile 里的那一块
+/// 是照码各有各的摆法的，wow64.dll 换不了，原样递过来
+pub const fn wide_of(narrow: bool) -> usize {
+    if narrow {
+        4
+    } else {
+        8
+    }
+}
+/// `at` 起的一个指针宽的格子
+fn pointer(bytes: &[u8], at: usize, narrow: bool) -> Option<u64> {
+    if narrow {
+        word(bytes, at).map(u64::from)
+    } else {
+        wide(bytes, at)
+    }
+}
+
+/// 一块内存（WSABUF：长度 4 个字节，地址；64 位的中间补 4 个）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Buffer {
     pub at: u64,
@@ -611,12 +633,11 @@ pub struct Buffer {
 /// 一次最多几块、一共多少字节：Mac 的 `sendmsg` 最多 1024 块（IOV_MAX）、长度是 int
 pub const MOST_BUFFERS: u32 = 1024;
 
-pub fn buffers(bytes: &[u8]) -> Vec<Buffer> {
+pub fn buffers(bytes: &[u8], narrow: bool) -> Vec<Buffer> {
+    let wide = wide_of(narrow);
     bytes
-        .as_chunks::<16>()
-        .0
-        .iter()
-        .map(|b| Buffer { length: word(b, 0).unwrap_or(0), at: wide(b, 8).unwrap_or(0) })
+        .chunks_exact(2 * wide)
+        .map(|b| Buffer { length: word(b, 0).unwrap_or(0), at: pointer(b, wide, narrow).unwrap_or(0) })
         .collect()
 }
 
@@ -653,7 +674,7 @@ pub struct Watch {
     pub flags: u32,
 }
 
-/// POLL 给的：开头 16 个字节是等多久、几个、独占，后面一个 16 字节
+/// POLL 给的：开头 16 个字节是等多久、几个、独占，后面一个个是套接字、标志、状态（64 位的 16 字节，32 位的 12 字节）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Poll {
     /// 100 纳秒一格，负的是从现在起，`i64::MAX` 是一直等（文档「LARGE_INTEGER」超时的惯例，Net/afd_*）
@@ -663,32 +684,32 @@ pub struct Poll {
 }
 
 const POLL_HEAD: usize = 16;
-const POLL_EACH: usize = 16;
 
 impl Poll {
-    pub fn read(bytes: &[u8]) -> Option<Poll> {
+    pub fn read(bytes: &[u8], narrow: bool) -> Option<Poll> {
         let count = word(bytes, 8)? as usize;
-        let each = bytes.get(POLL_HEAD..)?.as_chunks::<POLL_EACH>().0;
+        let wide = wide_of(narrow);
+        let each = bytes.get(POLL_HEAD..)?.chunks_exact(wide + 8);
         if count == 0 || each.len() < count {
             return None;
         }
         Some(Poll {
             timeout: part(bytes, 0).map(i64::from_le_bytes)?,
             exclusive: bytes[12] != 0,
-            watches: each[..count]
-                .iter()
-                .map(|b| Watch { socket: wide(b, 0).unwrap_or(0), flags: word(b, 8).unwrap_or(0) })
+            watches: each
+                .take(count)
+                .map(|b| Watch { socket: pointer(b, 0, narrow).unwrap_or(0), flags: word(b, wide).unwrap_or(0) })
                 .collect(),
         })
     }
     /// 答的：开头原样，个数是几个有事的，只写有事的
-    pub fn answer(timeout: i64, exclusive: bool, ready: &[(u64, u32, Status)]) -> Vec<u8> {
-        let mut out = Vec::with_capacity(POLL_HEAD + POLL_EACH * ready.len());
+    pub fn answer(timeout: i64, exclusive: bool, ready: &[(u64, u32, Status)], narrow: bool) -> Vec<u8> {
+        let mut out = Vec::with_capacity(POLL_HEAD + 16 * ready.len());
         out.extend_from_slice(&timeout.to_le_bytes());
         out.extend_from_slice(&(ready.len() as u32).to_le_bytes());
         out.extend_from_slice(&u32::from(exclusive).to_le_bytes());
         for (socket, flags, status) in ready {
-            out.extend_from_slice(&socket.to_le_bytes());
+            out.extend_from_slice(&socket.to_le_bytes()[..wide_of(narrow)]);
             out.extend_from_slice(&flags.to_le_bytes());
             out.extend_from_slice(&status.0.to_le_bytes());
         }
@@ -697,8 +718,8 @@ impl Poll {
 }
 
 /// EVENT_SELECT 给的：事件的句柄、看哪些
-pub fn event_select(bytes: &[u8]) -> Option<(u64, u32)> {
-    Some((wide(bytes, 0)?, word(bytes, 8)?))
+pub fn event_select(bytes: &[u8], narrow: bool) -> Option<(u64, u32)> {
+    Some((pointer(bytes, 0, narrow)?, word(bytes, wide_of(narrow))?))
 }
 
 /// MESSAGE_SELECT 给的
@@ -750,6 +771,14 @@ mod tests {
     fn receiving_with_the_codes_of_windows_itself() {
         assert_eq!((DIRECT_RECEIVE, DIRECT_DATAGRAM), (0x12017, 0x1201b));
         assert!(is_socket_code(DIRECT_RECEIVE) && is_socket_code(DIRECT_DATAGRAM));
+        // 32 位程序的：指针都是 4 个字节，不用凑（afdrecv32 的答案）
+        let narrow: Vec<u8> = [0x1000u32, 3, 2, 0x80a0, 0x2000, 0x3000].iter().flat_map(|n| n.to_le_bytes()).collect();
+        let (call, flags) = Receive::direct(DIRECT_DATAGRAM, &narrow, false, true).unwrap();
+        assert_eq!((call.buffers, call.count, call.overlapped, flags), (0x1000, 3, true, MSG_PEEK));
+        assert_eq!((call.address, call.address_length), (0x2000, 0x3000));
+        assert_eq!(Receive::direct(DIRECT_DATAGRAM, &narrow[..20], false, true), Err(Status::INVALID_PARAMETER));
+        assert!(Receive::direct(DIRECT_RECEIVE, &narrow[..16], true, true).is_ok());
+        assert_eq!(Receive::direct(DIRECT_RECEIVE, &narrow[..12], true, true), Err(Status::INVALID_PARAMETER));
         let given = |how: u32, kind: u32| {
             let mut bytes = 0x1000u64.to_le_bytes().to_vec();
             for number in [1, how, kind, 0] {
@@ -760,7 +789,7 @@ mod tests {
             }
             bytes
         };
-        let ask = |code, kind, stream| Receive::direct(code, &given(2, kind), stream).map(|(_, flags)| flags);
+        let ask = |code, kind, stream| Receive::direct(code, &given(2, kind), stream, false).map(|(_, flags)| flags);
         let (bad, unsupported) = (Err(Status::INVALID_PARAMETER), Err(Status::NOT_SUPPORTED));
         assert_eq!(ask(DIRECT_DATAGRAM, 0x20, false), Ok(0)); // udp_ready
         assert_eq!(ask(DIRECT_DATAGRAM, 0xa0, false), Ok(MSG_PEEK)); // udp_peek
@@ -773,14 +802,15 @@ mod tests {
         assert_eq!(ask(DIRECT_RECEIVE, 0x4020, true), Ok(MSG_WAITALL)); // tcp_wait_all
         assert_eq!((ask(DIRECT_RECEIVE, 0, true), ask(DIRECT_RECEIVE, 0x60, true)), (bad, bad)); // tcp_no_kind、tcp_both_kinds
         assert_eq!(ask(DIRECT_DATAGRAM, 0x20, true), bad); // tcp_datagram
-        let short =
-            |code, length, stream| Receive::direct(code, &given(2, 0x20)[..length], stream).map(|(_, flags)| flags);
+        let short = |code, length, stream| {
+            Receive::direct(code, &given(2, 0x20)[..length], stream, false).map(|(_, flags)| flags)
+        };
         assert_eq!((short(DIRECT_DATAGRAM, 24, false), short(DIRECT_RECEIVE, 16, true)), (bad, bad)); // *_input_short
         assert_eq!(short(DIRECT_RECEIVE, 24, true), Ok(0));
-        let (call, _) = Receive::direct(DIRECT_DATAGRAM, &given(0, 0x20), false).unwrap();
+        let (call, _) = Receive::direct(DIRECT_DATAGRAM, &given(0, 0x20), false, false).unwrap();
         assert_eq!((call.buffers, call.count, call.overlapped), (0x1000, 1, false)); // udp_nonblocking_plain
         assert_eq!((call.address, call.address_length, call.direct), (0x2000, 0x3000, true));
-        let (call, _) = Receive::direct(DIRECT_RECEIVE, &given(2, 0x20), false).unwrap();
+        let (call, _) = Receive::direct(DIRECT_RECEIVE, &given(2, 0x20), false, false).unwrap();
         assert_eq!((call.address, call.address_length, call.overlapped), (0, 0, true));
     }
 
@@ -894,7 +924,12 @@ mod tests {
         assert_eq!((s.count, s.buffers), (2, 0x55));
         let mut two = vec![5, 0, 0, 0, 0xff, 0xff, 0, 0];
         two.extend(0x1234u64.to_le_bytes());
-        assert_eq!(buffers(&two), [Buffer { at: 0x1234, length: 5 }]);
+        assert_eq!(buffers(&two, false), [Buffer { at: 0x1234, length: 5 }]);
+        let narrow = [5, 0, 0, 0, 0x34, 0x12, 0, 0x80, 6, 0, 0, 0, 0x78, 0x56, 0, 0];
+        let want = [Buffer { at: 0x8000_1234, length: 5 }, Buffer { at: 0x5678, length: 6 }];
+        assert_eq!(buffers(&narrow, true), want);
+        assert_eq!(event_select(&[8, 0, 0, 0, 0x3f, 0, 0, 0], true), Some((8, 0x3f)));
+        assert_eq!(event_select(&[8, 0, 0, 0, 0x3f, 0, 0, 0], false), None);
     }
 
     #[test]
@@ -921,13 +956,23 @@ mod tests {
             bytes.extend(f.to_le_bytes());
             bytes.extend([0; 4]);
         }
-        let p = Poll::read(&bytes).unwrap();
+        let p = Poll::read(&bytes, false).unwrap();
         assert_eq!((p.timeout, p.exclusive), (-5, true));
         assert_eq!(p.watches, [Watch { socket: 0x40, flags: 1 }, Watch { socket: 0x44, flags: 4 }]);
-        assert_eq!(Poll::read(&bytes[..40]), None, "说两个只给了一个");
-        let out = Poll::answer(-5, false, &[(0x44, 4, Status::SUCCESS)]);
+        assert_eq!(Poll::read(&bytes[..40], false), None, "说两个只给了一个");
+        let out = Poll::answer(-5, false, &[(0x44, 4, Status::SUCCESS)], false);
         assert_eq!((out.len(), word(&out, 8), wide(&out, 16), word(&out, 24)), (32, Some(1), Some(0x44), Some(4)));
-        assert_eq!(Poll::answer(-5, false, &[]).len(), 16);
+        assert_eq!(Poll::answer(-5, false, &[], false).len(), 16);
+        // 32 位程序的一个 12 字节
+        let mut bytes = (-5i64).to_le_bytes().to_vec();
+        for n in [2u32, 0, 0x40, 1, 0, 0x44, 4, 0] {
+            bytes.extend(n.to_le_bytes());
+        }
+        let p = Poll::read(&bytes, true).unwrap();
+        assert_eq!(p.watches, [Watch { socket: 0x40, flags: 1 }, Watch { socket: 0x44, flags: 4 }]);
+        assert_eq!(Poll::read(&bytes[..39], true), None);
+        let out = Poll::answer(-5, false, &[(0x44, 4, Status(7))], true);
+        assert_eq!((out.len(), word(&out, 16), word(&out, 20), word(&out, 24)), (28, Some(0x44), Some(4), Some(7)));
     }
 
     #[test]

@@ -1,0 +1,310 @@
+token_default_dacl [0 0 10000000 ME] [0 0 10000000 S-1-5-32-544] [0 0 10000000 S-1-5-18]
+session0=0
+unnamed directory access=F000F
+unnamed directory query=00000000 control=8004 owner=1 [0 0 F000F ME] [0 0 F000F S-1-5-32-544] [0 0 F000F S-1-5-18]
+unnamed port access=1F0003
+unnamed port query=00000000 control=8000 owner=0
+unnamed event access=1F0003
+unnamed event query=00000000 control=8000 owner=0
+in_session directory access=F000F
+in_session directory query=00000000 control=8004 owner=1 [0 0 F000F S-1-5-18] [0 b 10000000 S-1-5-18] [0 0 F000F ME] [0 b 10000000 S-1-3-0] [0 0 F000F LOGON] [0 b 10000000 LOGON] [0 2 3 S-1-1-0]
+in_session link access=F0001
+in_session link query=00000000 control=8004 owner=1 [0 0 F0001 S-1-5-18] [0 0 F0001 ME] [0 0 F0001 LOGON]
+in_session port access=1F0003
+in_session port query=00000000 control=8004 owner=1 [0 0 1F0003 S-1-5-18] [0 0 1F0003 ME] [0 0 1F0003 LOGON]
+in_session event access=1F0003
+in_session event query=00000000 control=8004 owner=1 [0 0 1F0003 S-1-5-18] [0 0 1F0003 ME] [0 0 1F0003 LOGON]
+in_global directory access=F000F
+in_global directory query=00000000 control=8004 owner=1 [0 0 F000F ME] [0 0 F000F S-1-5-32-544] [0 0 F000F S-1-5-18]
+in_global link access=F0001
+in_global link query=00000000 control=8004 owner=1 [0 0 F0001 ME] [0 0 F0001 S-1-5-32-544] [0 0 F0001 S-1-5-18]
+in_global port access=1F0003
+in_global port query=00000000 control=8004 owner=1 [0 0 1F0003 ME] [0 0 1F0003 S-1-5-32-544] [0 0 1F0003 S-1-5-18]
+in_global event access=1F0003
+in_global event query=00000000 control=8004 owner=1 [0 0 1F0003 ME] [0 0 1F0003 S-1-5-32-544] [0 0 1F0003 S-1-5-18]
+dir_none directory access=F000F
+dir_none directory query=00000000 control=8004 owner=1 [0 0 F000F S-1-5-18] [0 b 10000000 S-1-5-18] [0 0 F000F ME] [0 b 10000000 S-1-3-0] [0 0 F000F LOGON] [0 b 10000000 LOGON] [0 2 3 S-1-1-0]
+inside_none event access=1F0003
+inside_none event query=00000000 control=8004 owner=1 [0 0 1F0003 S-1-5-18] [0 0 1F0003 ME] [0 0 1F0003 LOGON]
+inside_none directory access=F000F
+inside_none directory query=00000000 control=8004 owner=1 [0 0 F000F S-1-5-18] [0 b 10000000 S-1-5-18] [0 0 F000F ME] [0 b 10000000 S-1-3-0] [0 0 F000F LOGON] [0 b 10000000 LOGON] [0 2 3 S-1-1-0]
+inside_none link access=F0001
+inside_none link query=00000000 control=8004 owner=1 [0 0 F0001 S-1-5-18] [0 0 F0001 ME] [0 0 F0001 LOGON]
+inside_none port access=1F0003
+inside_none port query=00000000 control=8004 owner=1 [0 0 1F0003 S-1-5-18] [0 0 1F0003 ME] [0 0 1F0003 LOGON]
+deeper_none event access=1F0003
+deeper_none event query=00000000 control=8004 owner=1 [0 0 1F0003 S-1-5-18] [0 0 1F0003 ME] [0 0 1F0003 LOGON]
+inside_said_no_dacl_none event access=1F0003
+inside_said_no_dacl_none event query=00000000 control=8004 owner=1 [0 0 1F0003 S-1-5-18] [0 0 1F0003 ME] [0 0 1F0003 LOGON]
+inside_given_none event access=1F0003
+inside_given_none event query=00000000 control=8004 owner=1 [0 0 20001 S-1-1-0]
+dir_no_dacl directory access=F000F
+dir_no_dacl directory query=00000000 control=8004 owner=1 [0 0 F000F S-1-5-18] [0 b 10000000 S-1-5-18] [0 0 F000F ME] [0 b 10000000 S-1-3-0] [0 0 F000F LOGON] [0 b 10000000 LOGON] [0 2 3 S-1-1-0]
+inside_no_dacl event access=1F0003
+inside_no_dacl event query=00000000 control=8004 owner=1 [0 0 1F0003 S-1-5-18] [0 0 1F0003 ME] [0 0 1F0003 LOGON]
+inside_no_dacl directory access=F000F
+inside_no_dacl directory query=00000000 control=8004 owner=1 [0 0 F000F S-1-5-18] [0 b 10000000 S-1-5-18] [0 0 F000F ME] [0 b 10000000 S-1-3-0] [0 0 F000F LOGON] [0 b 10000000 LOGON] [0 2 3 S-1-1-0]
+inside_no_dacl link access=F0001
+inside_no_dacl link query=00000000 control=8004 owner=1 [0 0 F0001 S-1-5-18] [0 0 F0001 ME] [0 0 F0001 LOGON]
+inside_no_dacl port access=1F0003
+inside_no_dacl port query=00000000 control=8004 owner=1 [0 0 1F0003 S-1-5-18] [0 0 1F0003 ME] [0 0 1F0003 LOGON]
+deeper_no_dacl event access=1F0003
+deeper_no_dacl event query=00000000 control=8004 owner=1 [0 0 1F0003 S-1-5-18] [0 0 1F0003 ME] [0 0 1F0003 LOGON]
+inside_said_no_dacl_no_dacl event access=1F0003
+inside_said_no_dacl_no_dacl event query=00000000 control=8004 owner=1 [0 0 1F0003 S-1-5-18] [0 0 1F0003 ME] [0 0 1F0003 LOGON]
+inside_given_no_dacl event access=1F0003
+inside_given_no_dacl event query=00000000 control=8004 owner=1 [0 0 20001 S-1-1-0]
+dir_null directory access=F000F
+dir_null directory query=00000000 control=8004 owner=1
+inside_null event access=1F0003
+inside_null event query=00000000 control=8004 owner=1 [0 0 1F0003 ME] [0 0 1F0003 S-1-5-32-544] [0 0 1F0003 S-1-5-18]
+inside_null directory access=F000F
+inside_null directory query=00000000 control=8004 owner=1 [0 0 F000F ME] [0 0 F000F S-1-5-32-544] [0 0 F000F S-1-5-18]
+inside_null link access=F0001
+inside_null link query=00000000 control=8004 owner=1 [0 0 F0001 ME] [0 0 F0001 S-1-5-32-544] [0 0 F0001 S-1-5-18]
+inside_null port access=1F0003
+inside_null port query=00000000 control=8004 owner=1 [0 0 1F0003 ME] [0 0 1F0003 S-1-5-32-544] [0 0 1F0003 S-1-5-18]
+deeper_null event access=1F0003
+deeper_null event query=00000000 control=8004 owner=1 [0 0 1F0003 ME] [0 0 1F0003 S-1-5-32-544] [0 0 1F0003 S-1-5-18]
+inside_said_no_dacl_null event access=1F0003
+inside_said_no_dacl_null event query=00000000 control=8004 owner=1 [0 0 1F0003 ME] [0 0 1F0003 S-1-5-32-544] [0 0 1F0003 S-1-5-18]
+inside_given_null event access=1F0003
+inside_given_null event query=00000000 control=8004 owner=1 [0 0 20001 S-1-1-0]
+dir_plain directory access=F000F
+dir_plain directory query=00000000 control=8004 owner=1 [0 0 F000F S-1-1-0]
+inside_plain event access=1F0003
+inside_plain event query=00000000 control=8004 owner=1 [0 0 1F0003 ME] [0 0 1F0003 S-1-5-32-544] [0 0 1F0003 S-1-5-18]
+inside_plain directory access=F000F
+inside_plain directory query=00000000 control=8004 owner=1 [0 0 F000F ME] [0 0 F000F S-1-5-32-544] [0 0 F000F S-1-5-18]
+inside_plain link access=F0001
+inside_plain link query=00000000 control=8004 owner=1 [0 0 F0001 ME] [0 0 F0001 S-1-5-32-544] [0 0 F0001 S-1-5-18]
+inside_plain port access=1F0003
+inside_plain port query=00000000 control=8004 owner=1 [0 0 1F0003 ME] [0 0 1F0003 S-1-5-32-544] [0 0 1F0003 S-1-5-18]
+deeper_plain event access=1F0003
+deeper_plain event query=00000000 control=8004 owner=1 [0 0 1F0003 ME] [0 0 1F0003 S-1-5-32-544] [0 0 1F0003 S-1-5-18]
+inside_said_no_dacl_plain event access=1F0003
+inside_said_no_dacl_plain event query=00000000 control=8004 owner=1 [0 0 1F0003 ME] [0 0 1F0003 S-1-5-32-544] [0 0 1F0003 S-1-5-18]
+inside_given_plain event access=1F0003
+inside_given_plain event query=00000000 control=8004 owner=1 [0 0 20001 S-1-1-0]
+dir_inherit directory access=F000F
+dir_inherit directory query=00000000 control=8004 owner=1 [0 3 F000F S-1-1-0]
+inside_inherit event access=1F0003
+inside_inherit event query=00000000 control=8004 owner=1 [0 0 F0003 S-1-1-0]
+inside_inherit directory access=F000F
+inside_inherit directory query=00000000 control=8004 owner=1 [0 3 F000F S-1-1-0]
+inside_inherit link access=F0001
+inside_inherit link query=00000000 control=8004 owner=1 [0 0 F0001 S-1-1-0]
+inside_inherit port access=1F0003
+inside_inherit port query=00000000 control=8004 owner=1 [0 0 F0003 S-1-1-0]
+deeper_inherit event access=1F0003
+deeper_inherit event query=00000000 control=8004 owner=1 [0 0 F0003 S-1-1-0]
+inside_said_no_dacl_inherit event access=1F0003
+inside_said_no_dacl_inherit event query=00000000 control=8004 owner=1 [0 0 F0003 S-1-1-0]
+inside_given_inherit event access=1F0003
+inside_given_inherit event query=00000000 control=8004 owner=1 [0 0 20001 S-1-1-0]
+dir_split directory access=F000F
+dir_split directory query=00000000 control=8004 owner=1 [0 2 F000F S-1-1-0] [0 1 20003 S-1-1-0]
+inside_split event access=1F0003
+inside_split event query=00000000 control=8004 owner=1 [0 0 20003 S-1-1-0]
+inside_split directory access=F000F
+inside_split directory query=00000000 control=8004 owner=1 [0 2 F000F S-1-1-0] [0 9 20003 S-1-1-0]
+inside_split link access=F0001
+inside_split link query=00000000 control=8004 owner=1 [0 0 20001 S-1-1-0]
+inside_split port access=1F0003
+inside_split port query=00000000 control=8004 owner=1 [0 0 20003 S-1-1-0]
+deeper_split event access=1F0003
+deeper_split event query=00000000 control=8004 owner=1 [0 0 20003 S-1-1-0]
+inside_said_no_dacl_split event access=1F0003
+inside_said_no_dacl_split event query=00000000 control=8004 owner=1 [0 0 20003 S-1-1-0]
+inside_given_split event access=1F0003
+inside_given_split event query=00000000 control=8004 owner=1 [0 0 20001 S-1-1-0]
+dir_inherit_only directory access=F000F
+dir_inherit_only directory query=00000000 control=8004 owner=1 [0 b 10000000 S-1-1-0] [0 0 F000F S-1-1-0]
+inside_inherit_only event access=1F0003
+inside_inherit_only event query=00000000 control=8004 owner=1 [0 0 1F0003 S-1-1-0]
+inside_inherit_only directory access=F000F
+inside_inherit_only directory query=00000000 control=8004 owner=1 [0 0 F000F S-1-1-0] [0 b 10000000 S-1-1-0]
+inside_inherit_only link access=F0001
+inside_inherit_only link query=00000000 control=8004 owner=1 [0 0 F0001 S-1-1-0]
+inside_inherit_only port access=1F0003
+inside_inherit_only port query=00000000 control=8004 owner=1 [0 0 1F0003 S-1-1-0]
+deeper_inherit_only event access=1F0003
+deeper_inherit_only event query=00000000 control=8004 owner=1 [0 0 1F0003 S-1-1-0]
+inside_said_no_dacl_inherit_only event access=1F0003
+inside_said_no_dacl_inherit_only event query=00000000 control=8004 owner=1 [0 0 1F0003 S-1-1-0]
+inside_given_inherit_only event access=1F0003
+inside_given_inherit_only event query=00000000 control=8004 owner=1 [0 0 20001 S-1-1-0]
+dir_once directory access=F000F
+dir_once directory query=00000000 control=8004 owner=1 [0 7 F000F S-1-1-0]
+inside_once event access=1F0003
+inside_once event query=00000000 control=8004 owner=1 [0 0 F0003 S-1-1-0]
+inside_once directory access=F000F
+inside_once directory query=00000000 control=8004 owner=1 [0 0 F000F S-1-1-0]
+inside_once link access=F0001
+inside_once link query=00000000 control=8004 owner=1 [0 0 F0001 S-1-1-0]
+inside_once port access=1F0003
+inside_once port query=00000000 control=8004 owner=1 [0 0 F0003 S-1-1-0]
+deeper_once event access=1F0003
+deeper_once event query=00000000 control=8004 owner=1 [0 0 1F0003 ME] [0 0 1F0003 S-1-5-32-544] [0 0 1F0003 S-1-5-18]
+inside_said_no_dacl_once event access=1F0003
+inside_said_no_dacl_once event query=00000000 control=8004 owner=1 [0 0 F0003 S-1-1-0]
+inside_given_once event access=1F0003
+inside_given_once event query=00000000 control=8004 owner=1 [0 0 20001 S-1-1-0]
+dir_creator directory access=F000F
+dir_creator directory query=00000000 control=8004 owner=1 [0 3 F000F S-1-3-0] [0 0 F000F S-1-1-0]
+inside_creator event access=1F0003
+inside_creator event query=00000000 control=8004 owner=1 [0 0 F0003 ME]
+inside_creator directory access=F000F
+inside_creator directory query=00000000 control=8004 owner=1 [0 0 F000F ME] [0 b F000F S-1-3-0]
+inside_creator link access=F0001
+inside_creator link query=00000000 control=8004 owner=1 [0 0 F0001 ME]
+inside_creator port access=1F0003
+inside_creator port query=00000000 control=8004 owner=1 [0 0 F0003 ME]
+deeper_creator event access=1F0003
+deeper_creator event query=00000000 control=8004 owner=1 [0 0 F0003 ME]
+inside_said_no_dacl_creator event access=1F0003
+inside_said_no_dacl_creator event query=00000000 control=8004 owner=1 [0 0 F0003 ME]
+inside_given_creator event access=1F0003
+inside_given_creator event query=00000000 control=8004 owner=1 [0 0 20001 S-1-1-0]
+dir_creator_group directory access=F000F
+dir_creator_group directory query=00000000 control=8004 owner=1 [0 b 10000000 S-1-3-1] [0 0 F000F S-1-1-0]
+inside_creator_group event access=1F0003
+inside_creator_group event query=00000000 control=8004 owner=1 [0 0 1F0003 S-1-5-21-1326781838-1725453237-3268527573-513]
+inside_creator_group directory access=F000F
+inside_creator_group directory query=00000000 control=8004 owner=1 [0 0 F000F S-1-5-21-1326781838-1725453237-3268527573-513] [0 b 10000000 S-1-3-1]
+inside_creator_group link access=F0001
+inside_creator_group link query=00000000 control=8004 owner=1 [0 0 F0001 S-1-5-21-1326781838-1725453237-3268527573-513]
+inside_creator_group port access=1F0003
+inside_creator_group port query=00000000 control=8004 owner=1 [0 0 1F0003 S-1-5-21-1326781838-1725453237-3268527573-513]
+deeper_creator_group event access=1F0003
+deeper_creator_group event query=00000000 control=8004 owner=1 [0 0 1F0003 S-1-5-21-1326781838-1725453237-3268527573-513]
+inside_said_no_dacl_creator_group event access=1F0003
+inside_said_no_dacl_creator_group event query=00000000 control=8004 owner=1 [0 0 1F0003 S-1-5-21-1326781838-1725453237-3268527573-513]
+inside_given_creator_group event access=1F0003
+inside_given_creator_group event query=00000000 control=8004 owner=1 [0 0 20001 S-1-1-0]
+dir_deny directory access=F000F
+dir_deny directory query=00000000 control=8004 owner=1 [1 3 2 S-1-1-0] [0 3 F000F S-1-1-0]
+inside_deny event access=1F0003
+inside_deny event query=00000000 control=8004 owner=1 [1 0 2 S-1-1-0] [0 0 F0003 S-1-1-0]
+inside_deny directory access=F000F
+inside_deny directory query=00000000 control=8004 owner=1 [1 3 2 S-1-1-0] [0 3 F000F S-1-1-0]
+inside_deny link access=F0001
+inside_deny link query=00000000 control=8004 owner=1 [0 0 F0001 S-1-1-0]
+inside_deny port access=1F0003
+inside_deny port query=00000000 control=8004 owner=1 [1 0 2 S-1-1-0] [0 0 F0003 S-1-1-0]
+deeper_deny event access=1F0003
+deeper_deny event query=00000000 control=8004 owner=1 [1 0 2 S-1-1-0] [0 0 F0003 S-1-1-0]
+inside_said_no_dacl_deny event access=1F0003
+inside_said_no_dacl_deny event query=00000000 control=8004 owner=1 [1 0 2 S-1-1-0] [0 0 F0003 S-1-1-0]
+inside_given_deny event access=1F0003
+inside_given_deny event query=00000000 control=8004 owner=1 [0 0 20001 S-1-1-0]
+dir_only_specific directory access=F000F
+dir_only_specific directory query=00000000 control=8004 owner=1 [0 b 20001 S-1-1-0] [0 0 F000F S-1-1-0]
+inside_only_specific event access=1F0003
+inside_only_specific event query=00000000 control=8004 owner=1 [0 0 20001 S-1-1-0]
+inside_only_specific directory access=F000F
+inside_only_specific directory query=00000000 control=8004 owner=1 [0 3 20001 S-1-1-0]
+inside_only_specific link access=F0001
+inside_only_specific link query=00000000 control=8004 owner=1 [0 0 20001 S-1-1-0]
+inside_only_specific port access=1F0003
+inside_only_specific port query=00000000 control=8004 owner=1 [0 0 20001 S-1-1-0]
+deeper_only_specific event make=C0000022
+inside_said_no_dacl_only_specific event access=1F0003
+inside_said_no_dacl_only_specific event query=00000000 control=8004 owner=1 [0 0 20001 S-1-1-0]
+inside_given_only_specific event access=1F0003
+inside_given_only_specific event query=00000000 control=8004 owner=1 [0 0 20001 S-1-1-0]
+dir_objects_creator directory access=F000F
+dir_objects_creator directory query=00000000 control=8004 owner=1 [0 1 F000F S-1-3-0] [0 0 F000F S-1-1-0]
+inside_objects_creator event access=1F0003
+inside_objects_creator event query=00000000 control=8004 owner=1 [0 0 F0003 ME]
+inside_objects_creator directory access=F000F
+inside_objects_creator directory query=00000000 control=8004 owner=1 [0 9 F000F S-1-3-0]
+inside_objects_creator link access=F0001
+inside_objects_creator link query=00000000 control=8004 owner=1 [0 0 F0001 ME]
+inside_objects_creator port access=1F0003
+inside_objects_creator port query=00000000 control=8004 owner=1 [0 0 F0003 ME]
+deeper_objects_creator event make=C0000022
+inside_said_no_dacl_objects_creator event access=1F0003
+inside_said_no_dacl_objects_creator event query=00000000 control=8004 owner=1 [0 0 F0003 ME]
+inside_given_objects_creator event access=1F0003
+inside_given_objects_creator event query=00000000 control=8004 owner=1 [0 0 20001 S-1-1-0]
+dir_specific directory access=F000F
+dir_specific directory query=00000000 control=8004 owner=1 [0 3 F000F S-1-1-0]
+inside_specific event access=1F0003
+inside_specific event query=00000000 control=8004 owner=1 [0 0 F0003 S-1-1-0]
+inside_specific directory access=F000F
+inside_specific directory query=00000000 control=8004 owner=1 [0 3 F000F S-1-1-0]
+inside_specific link access=F0001
+inside_specific link query=00000000 control=8004 owner=1 [0 0 F0001 S-1-1-0]
+inside_specific port access=1F0003
+inside_specific port query=00000000 control=8004 owner=1 [0 0 F0003 S-1-1-0]
+deeper_specific event access=1F0003
+deeper_specific event query=00000000 control=8004 owner=1 [0 0 F0003 S-1-1-0]
+inside_said_no_dacl_specific event access=1F0003
+inside_said_no_dacl_specific event query=00000000 control=8004 owner=1 [0 0 F0003 S-1-1-0]
+inside_given_specific event access=1F0003
+inside_given_specific event query=00000000 control=8004 owner=1 [0 0 20001 S-1-1-0]
+inside_unnamed event access=1F0003
+inside_unnamed event query=00000000 control=8004 owner=1 [0 0 1F0003 ME] [0 0 1F0003 S-1-5-32-544] [0 0 1F0003 S-1-5-18]
+inside_unnamed directory access=F000F
+inside_unnamed directory query=00000000 control=8004 owner=1 [0 0 F000F ME] [0 0 F000F S-1-5-32-544] [0 0 F000F S-1-5-18]
+inside_global event access=1F0003
+inside_global event query=00000000 control=8004 owner=1 [0 0 1F0003 ME] [0 0 1F0003 S-1-5-32-544] [0 0 1F0003 S-1-5-18]
+shut directory access=F000F
+shut directory query=00000000 control=8004 owner=1
+shut directory 1 open=C0000022 access=0
+shut directory 20000 open=00000000 access=20000
+shut directory 2000000 open=00000000 access=60000
+shut directory 80000000 open=C0000022 access=0
+shut create_through_handle=C0000022
+shut_walk event 1F0003 open=C0000034 access=0
+shut_root event 1F0003 open=C0000034 access=0
+shut create_walk=C0000022
+shut create_walk_directory=C0000022
+later directory access=F000F
+later directory query=00000000 control=8004 owner=1 [0 0 F000F S-1-1-0]
+later create_existing=C0000035
+later create_existing_openif=40000000 access=1F0003
+later event 1F0003 open=00000000 access=1F0003
+later create_directory_like_event=C0000024
+later create_again=C0000035
+later create_again_openif=C0000022
+later create_again_openif_read=40000000
+right_0 event 1F0003 open=C0000034 access=0
+right_0 create_event=C0000022
+right_0 create_directory=C0000022
+right_1 event 1F0003 open=C0000034 access=0
+right_1 create_event=C0000022
+right_1 create_directory=C0000022
+right_2 event 1F0003 open=00000000 access=1F0003
+right_2 create_event=00000000
+right_2 create_directory=C0000022
+right_3 event 1F0003 open=00000000 access=1F0003
+right_3 create_event=00000000
+right_3 create_directory=C0000022
+right_4 event 1F0003 open=C0000034 access=0
+right_4 create_event=C0000022
+right_4 create_directory=00000000
+link_shut link access=F0001
+link_shut link query=00000000 control=8004 owner=1
+link_shut link 1 open=C0000022 access=0
+link_shut link 2000000 open=00000000 access=60000
+link_shut_through event 1 open=00000000 access=1
+link_set=00000000
+link_after_set query=00000000 control=8004 owner=1 [0 0 F0001 S-1-1-0]
+link_after_set link 2000000 open=00000000 access=F0001
+directory_set=00000000
+directory_after_set query=00000000 control=8004 owner=1 [0 0 20003 S-1-1-0]
+directory_after_set directory 2000000 open=00000000 access=60003
+directory_after_set directory 4 open=C0000022 access=0
+\BaseNamedObjects open=00000000
+\BaseNamedObjects query=00000000 control=8004 owner=1 [0 0 2000F S-1-1-0] [0 0 2 S-1-5-12] [0 0 F000F S-1-5-90-0-0] [0 0 F000F S-1-5-18]
+\KnownDlls open=00000000
+\KnownDlls query=00000000 control=8004 owner=1 [0 0 F000F S-1-5-32-544] [0 0 20003 S-1-1-0] [0 0 20003 S-1-15-2-1] [0 0 20003 S-1-5-12] [0 0 20003 S-1-15-2-2]
+\Sessions open=00000000
+\Sessions query=00000000 control=8004 owner=1 [0 0 20003 S-1-1-0] [0 0 20003 S-1-5-12] [0 0 F000F S-1-5-32-544] [0 b A0000000 S-1-1-0] [0 b A0000000 S-1-5-12] [0 b 10000000 S-1-5-32-544] [0 b 10000000 S-1-3-0]
+\GLOBAL?? open=00000000
+\GLOBAL?? query=00000000 control=8004 owner=1 [0 0 20003 S-1-1-0] [0 0 F000F S-1-5-18] [0 b 20000000 S-1-1-0] [0 b 10000000 S-1-5-32-544] [0 b 10000000 S-1-5-18] [0 b 10000000 S-1-3-0]
+session_directory query=00000000 control=8004 owner=1 [0 0 F000F S-1-5-90-0-2] [0 0 F000F S-1-5-18] [0 b 10000000 S-1-5-18] [0 b 10000000 S-1-3-0] [0 0 F000F ME] [0 b 10000000 LOGON] [0 0 2000F LOGON] [0 0 2000F S-1-5-32-544] [0 2 3 S-1-1-0] [0 0 2 S-1-5-12]
+session_directory maximum=00000000 access=F000F
+knowndlls maximum=00000000 access=20003

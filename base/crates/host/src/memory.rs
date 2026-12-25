@@ -311,9 +311,12 @@ fn helped(pc: u64, at: u64, write: bool) -> Help {
 extern "C" fn on_fault(signal: c_int, info: *mut libc::siginfo_t, context: *mut c_void) {
     // 安全：带 SA_SIGINFO 时，第三个参数就是出错线程的 ucontext_t，改了它，返回时就从新的地方接着跑
     unsafe {
-        let machine = &mut *(*context.cast::<libc::ucontext_t>()).uc_mcontext;
+        let scene = &*context.cast::<libc::ucontext_t>();
+        let machine = &mut *scene.uc_mcontext;
         #[cfg(target_arch = "x86_64")]
-        match trap(signal, &*info, machine) {
+        let shift = crate::wow::float_shift(scene.uc_mcsize);
+        #[cfg(target_arch = "x86_64")]
+        match trap(signal, &*info, machine, shift) {
             Some(true) => return,
             Some(false) => return pass_on(signal, info, context, machine.__ss.__rip),
             None if signal != libc::SIGSEGV && signal != libc::SIGBUS => {
@@ -358,7 +361,7 @@ extern "C" fn on_fault(signal: c_int, info: *mut libc::siginfo_t, context: *mut 
                 Help::Overflow => base_nt::Status::STACK_OVERFLOW,
                 _ => base_nt::Status::ACCESS_VIOLATION,
             };
-            if crate::thread::deliver_exception(machine, code, &[kind, address]) {
+            if crate::thread::deliver_exception(machine, shift, code, &[kind, address]) {
                 // 访问违例多半是程序的毛病，查崩溃时要知道最早错在哪（ADR 0162）；有的程序靠它干活，所以只在详细模式里说
                 if help != Help::Guard && crate::verbose_if_known() {
                     say_where(pc, address, write, "交给程序");
@@ -408,7 +411,7 @@ fn pass_on(signal: c_int, info: *mut libc::siginfo_t, context: *mut c_void, pc: 
 /// 除以零 SIGFPE（FPE_INTDIV），ud2 SIGILL（6），int3 SIGTRAP（3，指令指针已经越过它），hlt、rdmsr 这类 SIGSEGV（13，错误码 0）。
 /// 对应关系也和 Wine 的 `dlls/ntdll/unix/signal_x86_64.c` 一样（LGPL，只看了对应关系）。
 #[cfg(target_arch = "x86_64")]
-fn trap(signal: c_int, info: &libc::siginfo_t, machine: &mut libc::__darwin_mcontext64) -> Option<bool> {
+fn trap(signal: c_int, info: &libc::siginfo_t, machine: &mut libc::__darwin_mcontext64, shift: usize) -> Option<bool> {
     use base_nt::Status;
     const BREAKPOINT: u16 = 3;
     const GENERAL_PROTECTION: u16 = 13;
@@ -457,7 +460,7 @@ fn trap(signal: c_int, info: &libc::siginfo_t, machine: &mut libc::__darwin_mcon
         _ => return None,
     };
     machine.__ss.__rip = rip - back;
-    if crate::thread::deliver_exception(machine, code, information) {
+    if crate::thread::deliver_exception(machine, shift, code, information) {
         return Some(true);
     }
     machine.__ss.__rip = rip;
@@ -474,8 +477,9 @@ fn divisor_is_zero(machine: &libc::__darwin_mcontext64) -> bool {
         ss.__r11, ss.__r12, ss.__r13, ss.__r14, ss.__r15,
     ];
     let rip = ss.__rip;
+    let narrow = ss.__cs != u64::from(crate::suspend::segments_here().cs);
     // 安全：CPU 已经取到了这条指令；divisor 只读到这条指令里的字节
-    match divisor(|i| unsafe { *((rip + i as u64) as *const u8) }, &registers, rip) {
+    match divisor(|i| unsafe { *((rip + i as u64) as *const u8) }, &registers, rip, narrow) {
         Some(Divisor::Value(value)) => value == 0,
         Some(Divisor::Memory(at, size)) => {
             let mut bytes = [0u8; 8];

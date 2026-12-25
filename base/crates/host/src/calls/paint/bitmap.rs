@@ -570,7 +570,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let object = GdiObject::Bitmap { width, height: rows, bpp, bits: 1, top_down, masks };
         let size = object.row_bytes() as u64 * rows as u64;
         let (bits, mapped) = match mapped {
-            None => (self.space.allocate(0, 0, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE).ok()?.start, None),
+            None => (
+                self.space
+                    .allocate(0, base_nt::wow::zero_bits(), size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)
+                    .ok()?
+                    .start,
+                None,
+            ),
             Some((handle, offset)) => {
                 let section = base_nt::section::find(
                     &self.handles,
@@ -581,7 +587,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let skip = u64::from(offset) & 0xffff;
                 let call = base_nt::space::MapView {
                     base: 0,
-                    zero_bits: 0,
+                    zero_bits: base_nt::wow::zero_bits(),
                     commit_size: 0,
                     offset: u64::from(offset) - skip,
                     size: skip + size,

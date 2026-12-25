@@ -235,19 +235,18 @@ if command -v ffmpeg >/dev/null; then
     sleep 2
     read -r webm2 silent2 sound2 <<<"$(frames video2)"
     keep video2 "$window"
-    # 片子的名字、先放了几幅、后来几幅、放不了行不行（may：还没做的，放不了不算进分数，照实写出来）
+    # 片子的名字、先放了几幅、后来几幅
     played() {
-        case $2-$3-$4 in
-            error-error-may) say "  还放不了  $1：网页报了错，别的照常" ;;
-            *[!0-9-]*-*-* | *-*[!0-9-]*-*) bad "$1：先 $2 幅，后 $3 幅" ;;
+        case $2-$3 in
+            *[!0-9-]*) bad "$1：先 $2 幅，后 $3 幅" ;;
             *) [ $(($3 - $2)) -ge 40 ] && ok "$1：过一会儿多走了 $(($3 - $2)) 幅" || bad "$1：先 $2 幅，后 $3 幅" ;;
         esac
     }
-    played "放 WebM（VP9）" "$webm" "$webm2" must
+    played "放 WebM（VP9）" "$webm" "$webm2"
     colors=$("$work/screen" colors "$work/video2.bmp" $((left + 25)) $((top + 25)) 300 170)
     [ "${colors:-0}" -ge 20 ] && ok "片子的画面有颜色（$colors 种）" || bad "片子的画面只有 ${colors:-0} 种颜色"
-    played "放 H.264（没有声音的 mp4）" "$silent" "$silent2" must
-    played "放带声音的 mp4（H.264 加 AAC）" "$sound" "$sound2" may
+    played "放 H.264（没有声音的 mp4）" "$silent" "$silent2"
+    played "放带声音的 mp4（H.264 加 AAC）" "$sound" "$sound2"
 else
     say "  没测放视频：没有 ffmpeg，做不出片子"
 fi

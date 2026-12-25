@@ -101,6 +101,7 @@ pub(super) fn lay(key: &Key, state: &mut State, over: &Over) {
 fn lay_level(key: &Key, state: &mut State, over: &Over) -> Option<()> {
     let mut rest = Rest { bytes: over.all(), at: over.at };
     let head = rest.head()?;
+    let flags = head.flags;
     state.written = head.time;
     state.touched |= head.flags & OWN != 0;
     for _ in 0..rest.number()? {
@@ -124,6 +125,15 @@ fn lay_level(key: &Key, state: &mut State, over: &Over) -> Option<()> {
         rest.take(head.size)?;
         state.below = true;
         lay_child(key, state, &below, &head);
+    }
+    // 种子里是链接、树里记的却是一把平常的键（下面有东西，或者没有目标）：程序写的时候它还不是链接（以前的种子里
+    // `Software\Classes` 是平常的键），或者程序删了链接另建的。照程序的：不然下面的谁也走不到，看着就是丢了
+    if state.link && flags & LINK == 0 {
+        let target = |value: &Value| same_name(&value.name, &wide(view::LINK_VALUE));
+        if state.below || state.values.len() != 1 || !target(&state.values[0]) {
+            state.link = false;
+            state.values.retain(|value| !target(value));
+        }
     }
     Some(())
 }
@@ -281,6 +291,9 @@ fn differ(key: &Arc<Key>, plain: Option<&Arc<Key>>, fresh: bool, keep: bool, out
                 if !(state.touched || state.below || over.is_some() || was.is_none()) {
                     continue;
                 }
+                // 种子里是链接、现在不是（展开过的才知道）：删了链接另建的，也是另一把
+                let plain = state.seed.is_none() && !state.link;
+                let was = was.filter(|was| !(plain && lock(was).link));
                 // 还没展开过的一整段原样抄过来
                 let whole = state.seed.as_ref().is_some_and(|seed| was.is_some() || seed.base.is_none());
                 let copied = over.filter(|_| whole).and_then(|over| {

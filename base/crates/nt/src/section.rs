@@ -45,9 +45,10 @@ pub trait Source: Sized {
     fn origin(&self) -> Option<std::path::PathBuf> {
         None
     }
-    /// 这个文件的映像平时放在哪，要 `size` 字节：真 Windows 上每个进程都一样（imgbase.c）。给不了的答 None，这时现找一处
-    fn usual_place(identity: &Self::Identity, size: u64) -> Option<u64> {
-        let _ = (identity, size);
+    /// 这个文件的映像平时放在哪，要 `size` 字节：真 Windows 上每个进程都一样（imgbase.c、homes32.c）。`low` 的要放在 2 GB 以下。
+    /// 给不了的答 None，这时现找一处
+    fn usual_place(identity: &Self::Identity, size: u64, low: bool) -> Option<u64> {
+        let _ = (identity, size, low);
         None
     }
     /// 几个进程共用的一份：`identity` 这个文件摆成映像、改成放在 `home` 的样子，`size` 字节。摆过的直接打开，没有的先叫

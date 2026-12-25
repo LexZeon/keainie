@@ -43,6 +43,7 @@ pub fn system_time(now: SystemTime) -> u64 {
 }
 
 /// 同 [`system_time`]，时间是 `clock_gettime` 那样的 1970 年起的秒和纳秒。底座每次看时间都用它：不经 `SystemTime`（ADR 0208）。
+#[inline]
 pub fn system_time_from_unix(seconds: i64, nanoseconds: i64) -> u64 {
     if let (Ok(seconds), Ok(nanoseconds @ 0..=999_999_999)) = (u64::try_from(seconds), u32::try_from(nanoseconds)) {
         return FROM_1601.saturating_add(ticks(Duration::new(seconds, nanoseconds)));

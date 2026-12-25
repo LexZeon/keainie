@@ -1,0 +1,25 @@
+Urgent/reset	-1 e10054
+Urgent/reset_again	-1 e10054
+Urgent/reset_plain	-1 e10054
+Urgent/closed	0 e0
+Urgent/closed_again	0 e0
+Urgent/closed_plain	0 e0
+Urgent/shut	0 e0
+Urgent/shut_plain	0 e0
+Urgent/data_then_closed	0 e0
+Urgent/data_then_closed_plain	1 e0 a
+Urgent/comes	1 e0 u
+Urgent/none_left	0 e0
+Urgent/ended_plain	0 e0
+Urgent/ended_urgent	0 e0
+Urgent/reset_before	-1 e10054
+Urgent/closed_before	0 e0
+Urgent/nonblock_none	-1 e10035
+Urgent/nonblock_closed	0 e0
+Urgent/own_shut	-1 e10058
+Urgent/overlapped_closed	997 / 1 e0 n0
+Urgent/overlapped_reset	997 / 0 e10054 n0
+Urgent/own_name	e0 family=2 some=1 all_mine=1
+Urgent/own_name_list	e0 some=1 all_mine=1
+Urgent/no_name	1
+Urgent/end	1

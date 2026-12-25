@@ -1,0 +1,16 @@
+答 H32/dlls_in_room 1
+答 H32/own_right 1
+答 H32/own_order down
+答 H32/exe_below_16m 1
+答 H32/exe_not_as_written 1
+答 H32/same_back ran=1 right=1 ntdll=1 kernel32=1 kernelbase=1 user32=1 gdi32=1 version=1 winhttp=1 exe=1 ha.dll=1 hb.dll=1 hc.dll=1
+答 H32/same_crowd ran=1 right=1 ntdll=1 kernel32=1 kernelbase=1 user32=1 gdi32=1 version=1 winhttp=1 exe=1 ha.dll=1 hb.dll=1 hc.dll=1
+答 H32/same_laa ran=1 right=1 ntdll=1 kernel32=1 kernelbase=1 user32=1 gdi32=1 version=1 winhttp=1 ha.dll=1 hb.dll=1 hc.dll=1
+答 H32/same_still ran=1 right=1 ntdll=1 kernel32=1 kernelbase=1 user32=1 gdi32=1 version=1 winhttp=1 ha.dll=1 hb.dll=1 hc.dll=1
+答 H32/still_exe 00400000
+答 H32/taken_0 ran=1 took=1 right=1 moved=1 below_2g=1 hb_same=1
+答 H32/taken_0_back_home 1 right=1
+答 H32/taken_1 ran=1 took=1 right=1 moved=1 below_2g=1 hb_same=1
+答 H32/taken_1_back_home 1 right=1
+答 H32/full ran=1 right=1 ha_below_room=1 hd_below_room=1
+答 H32/fixed ran=1 right=1 first=10000000 none_to_change=12340000,1 second_moved=1 below_2g=1

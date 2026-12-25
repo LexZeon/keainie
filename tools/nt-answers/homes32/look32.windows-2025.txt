@@ -1,0 +1,7 @@
+答 L32/movable below_2g=1 in_room=1 says=1 as_written=0
+答 L32/movable_again elsewhere=1 says_first=1
+答 L32/fixed 10000000 says=1
+答 L32/as_resource low=2 below_4g=1
+答 L32/same_ntdll.dll 1
+答 L32/same_kernel32.dll 1
+答 L32/same_kernelbase.dll 1

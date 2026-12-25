@@ -498,10 +498,14 @@ pub struct Write {
 
 /// `NtWriteFile`。文档「NtWriteFile function (ntifs.h)」；各项检查的先后文档没写，照真 Windows 的答案。
 ///
-/// 成功时返回写了多少字节，由调用的人写进 IO_STATUS_BLOCK；出错时那里一个字节都不动
+/// 成功时返回写了多少字节和要触发的事件：由调用的人先写 IO_STATUS_BLOCK、再触发（等着事件的线程醒来就看那里）；出错时那里一个字节都不动
 /// （NtWriteFile/closed_leaves_iosb、null_buffer_leaves_iosb；后一题一台 Windows 11 桌面机会写，这里照服务器版）。异步的、带 APC 的还没做。
 pub fn write<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call: Write) -> Result<u32, Status> {
-    write_found(handles.get(call.file).as_ref().map_err(|e| *e), handles, memory, call)
+    let (length, event) = write_found(handles.get(call.file).as_ref().map_err(|e| *e), handles, memory, call)?;
+    if let Some(event) = event {
+        event.set();
+    }
+    Ok(length)
 }
 
 /// 同 [`write`]，句柄已经查过了（`found`）：查一次要拿锁、加减一次计数，读写是最常走的路，一次调用只查一遍
@@ -510,7 +514,7 @@ pub fn write_found<H: Host>(
     handles: &Handles<Object<H>>,
     memory: &impl Memory,
     call: Write,
-) -> Result<u32, Status> {
+) -> Result<(u32, Option<Arc<crate::Event>>), Status> {
     let Opened { object, access } = found?;
     let Object::File(file) = object else { return Err(Status::OBJECT_TYPE_MISMATCH) };
     let (event, at) = check_write(handles, memory, file, *access, call)?;
@@ -519,10 +523,7 @@ pub fn write_found<H: Host>(
         return Err(Status::PIPE_LISTENING);
     }
     file.write(memory, call.data, call.length, at)?;
-    if let Some(event) = event {
-        event.set();
-    }
-    Ok(call.length)
+    Ok((call.length, event))
 }
 
 /// [`write`] 动手以前的检查：做完要触发的事件、写在哪。管道自己收发（底座的命名管道），也先过这里
@@ -586,11 +587,13 @@ pub struct Read {
 }
 
 /// `NtReadFile` 读完了（读到末尾也算）：IO_STATUS_BLOCK 写 `status` 和 `got`，调用答 `answer`。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct Done {
     pub status: Status,
     pub got: u32,
     pub answer: Status,
+    /// 写好 IO_STATUS_BLOCK 以后要触发的，同 [`write()`]
+    pub event: Option<Arc<crate::Event>>,
 }
 
 /// `NtReadFile`。文档「NtReadFile function (ntifs.h)」；各项检查的先后文档没写，照真 Windows 的答案（tools/nt-answers/q_read.h）：
@@ -602,7 +605,11 @@ pub struct Done {
 ///
 /// 出错时 IO_STATUS_BLOCK 一个字节都不动，见 [`Done`]。管道、控制台、文件夹还没问过。
 pub fn read<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call: Read) -> Result<Done, Status> {
-    read_found(handles.get(call.file).as_ref().map_err(|e| *e), handles, memory, call)
+    let done = read_found(handles.get(call.file).as_ref().map_err(|e| *e), handles, memory, call)?;
+    if let Some(event) = &done.event {
+        event.set();
+    }
+    Ok(done)
 }
 
 /// 同 [`read`]，句柄已经查过了（`found`），见 [`write_found`]
@@ -633,16 +640,13 @@ pub fn read_found<H: Host>(
     // 一个字节都没读到就是到了末尾：照样写 IO_STATUS_BLOCK、触发事件，当前位置不动（/at_end、/at_end_event、/past_end_offset）。
     // 读 0 个字节不算，在末尾也成功；什么都没读，给了位置也不动当前位置（/zero_at_end、/zero_at_start、/null_buffer_zero）
     let status = if got == 0 && call.length != 0 { Status::END_OF_FILE } else { Status::SUCCESS };
-    if let Some(event) = event {
-        event.set();
-    }
     // 异步打开的（没让系统记位置）读完了也答「还没做完」，结果已经写好（/no_position_at_offset）；读到末尾也是，
     // 末尾的结果在 IO_STATUS_BLOCK 和完成端口的包里（IoCompletion/file_read_eof 答 997，包里是 C0000011）
     let answer = match (status, file.kind) {
         (Status::SUCCESS | Status::END_OF_FILE, Kind::Disk { keeps_position: false }) => Status::PENDING,
         _ => status,
     };
-    Ok(Done { status, got, answer })
+    Ok(Done { status, got, answer, event })
 }
 
 /// [`read`] 动手以前的检查，同 [`check_write`]

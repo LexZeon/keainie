@@ -13,26 +13,27 @@
 #include <stdio.h>
 #include <string.h>
 
-/* 表的声明：64 位和 32 位都是自然对齐 */
+/* 表的声明：32 位的那份（SysWOW64 里的）指针也占 8 个字节 */
+#define WIDE __attribute__((aligned(8)))
 struct bit { BYTE vk, bits; };
-struct modifiers { struct bit *bits; WORD most; BYTE number[]; };
+struct modifiers { struct bit *bits WIDE; WORD most WIDE; BYTE number[]; };
 struct wchars { BYTE vk, attributes; WCHAR text[]; };
-struct wchar_table { struct wchars *rows; BYTE columns, size; };
-struct key_text { BYTE scan; WCHAR *text; };
+struct wchar_table { struct wchars *rows WIDE; BYTE columns WIDE, size; };
+struct key_text { BYTE scan; WCHAR *text WIDE; };
 struct scan_key { BYTE scan; USHORT vk; };
 struct layer {
-    struct modifiers *modifiers;
-    struct wchar_table *tables;
-    void *dead_keys;
-    struct key_text *names, *names_extended;
-    WCHAR **names_dead;
-    USHORT *scans;
-    BYTE scan_count;
-    struct scan_key *e0, *e1;
-    DWORD flags;
+    struct modifiers *modifiers WIDE;
+    struct wchar_table *tables WIDE;
+    void *dead_keys WIDE;
+    struct key_text *names WIDE, *names_extended WIDE;
+    WCHAR **names_dead WIDE;
+    USHORT *scans WIDE;
+    BYTE scan_count WIDE;
+    struct scan_key *e0 WIDE, *e1 WIDE;
+    DWORD flags WIDE;
     BYTE ligature_most, ligature_size;
-    void *ligatures;
-    DWORD type, subtype;
+    void *ligatures WIDE;
+    DWORD type WIDE, subtype;
 };
 
 static void line(const char *name, const char *text) { printf("Kbdus/%s\t%s\n", name, text); fflush(stdout); }

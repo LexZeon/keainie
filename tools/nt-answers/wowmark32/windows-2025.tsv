@@ -1,0 +1,362 @@
+Mark/classes_none	0 \REGISTRY\MACHINE\SOFTWARE\Classes
+Mark/tags_classes_none	1
+Mark/classes_none_none	0 \REGISTRY\MACHINE\SOFTWARE\Classes\WOW6432Node\CLSID
+Mark/tags_classes_none_none	0
+Mark/classes_none_low	0 \REGISTRY\MACHINE\SOFTWARE\Classes\WOW6432Node\CLSID
+Mark/tags_classes_none_low	201
+Mark/classes_none_high	0 \REGISTRY\MACHINE\SOFTWARE\Classes\CLSID
+Mark/tags_classes_none_high	101
+Mark/made_classes_none_next	0 how=1 \REGISTRY\MACHINE\SOFTWARE\Classes\WOW6432Node\CLSID\KeainieProbe
+Mark/tags_made_classes_none_next	e01
+Mark/words_classes_none_next	0:%ProgramFiles(x86)%\a 0:C:\Windows\SysWow64\a 0:%SystemRoot%\SysWow64\a
+Mark/classes_low	0 \REGISTRY\MACHINE\SOFTWARE\Classes
+Mark/tags_classes_low	201
+Mark/classes_low_none	0 \REGISTRY\MACHINE\SOFTWARE\Classes\WOW6432Node\CLSID
+Mark/tags_classes_low_none	0
+Mark/classes_low_low	0 \REGISTRY\MACHINE\SOFTWARE\Classes\WOW6432Node\CLSID
+Mark/tags_classes_low_low	0
+Mark/classes_low_high	0 \REGISTRY\MACHINE\SOFTWARE\Classes\CLSID
+Mark/tags_classes_low_high	101
+Mark/made_classes_low_next	0 how=1 \REGISTRY\MACHINE\SOFTWARE\Classes\WOW6432Node\CLSID\KeainieProbe
+Mark/tags_made_classes_low_next	e01
+Mark/words_classes_low_next	0:%ProgramFiles(x86)%\a 0:C:\Windows\SysWow64\a 0:%SystemRoot%\SysWow64\a
+Mark/classes_high	0 \REGISTRY\MACHINE\SOFTWARE\Classes
+Mark/tags_classes_high	100
+Mark/classes_high_none	0 \REGISTRY\MACHINE\SOFTWARE\Classes\CLSID
+Mark/tags_classes_high_none	100
+Mark/classes_high_low	0 \REGISTRY\MACHINE\SOFTWARE\Classes\WOW6432Node\CLSID
+Mark/tags_classes_high_low	201
+Mark/classes_high_high	0 \REGISTRY\MACHINE\SOFTWARE\Classes\CLSID
+Mark/tags_classes_high_high	100
+Mark/made_classes_high_next	0 how=1 \REGISTRY\MACHINE\SOFTWARE\Classes\CLSID\KeainieProbe
+Mark/tags_made_classes_high_next	100
+Mark/words_classes_high_next	0:%ProgramFiles%\a 0:C:\Windows\System32\a 0:%SystemRoot%\system32\a
+Mark/own_classes_none	0 \REGISTRY\USER\*_Classes
+Mark/tags_own_classes_none	1
+Mark/own_classes_none_none	0 \REGISTRY\USER\*_Classes\WOW6432Node\CLSID
+Mark/tags_own_classes_none_none	0
+Mark/own_classes_none_low	0 \REGISTRY\USER\*_Classes\WOW6432Node\CLSID
+Mark/tags_own_classes_none_low	201
+Mark/own_classes_none_high	2
+Mark/made_own_classes_none_next	0 how=1 \REGISTRY\USER\*_Classes\WOW6432Node\CLSID\KeainieProbe
+Mark/tags_made_own_classes_none_next	e01
+Mark/words_own_classes_none_next	0:%ProgramFiles(x86)%\a 0:C:\Windows\SysWow64\a 0:%SystemRoot%\SysWow64\a
+Mark/own_classes_low	0 \REGISTRY\USER\*_Classes
+Mark/tags_own_classes_low	201
+Mark/own_classes_low_none	0 \REGISTRY\USER\*_Classes\WOW6432Node\CLSID
+Mark/tags_own_classes_low_none	0
+Mark/own_classes_low_low	0 \REGISTRY\USER\*_Classes\WOW6432Node\CLSID
+Mark/tags_own_classes_low_low	0
+Mark/own_classes_low_high	2
+Mark/made_own_classes_low_next	0 how=1 \REGISTRY\USER\*_Classes\WOW6432Node\CLSID\KeainieProbe
+Mark/tags_made_own_classes_low_next	e01
+Mark/words_own_classes_low_next	0:%ProgramFiles(x86)%\a 0:C:\Windows\SysWow64\a 0:%SystemRoot%\SysWow64\a
+Mark/own_classes_high	0 \REGISTRY\USER\*_Classes
+Mark/tags_own_classes_high	100
+Mark/own_classes_high_none	2
+Mark/own_classes_high_low	0 \REGISTRY\USER\*_Classes\WOW6432Node\CLSID
+Mark/tags_own_classes_high_low	201
+Mark/own_classes_high_high	2
+Mark/microsoft_none	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Mark/tags_microsoft_none	0
+Mark/microsoft_none_none	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion
+Mark/tags_microsoft_none_none	a00
+Mark/microsoft_none_low	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion
+Mark/tags_microsoft_none_low	a00
+Mark/microsoft_none_high	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion
+Mark/tags_microsoft_none_high	100
+Mark/made_microsoft_none_next	0 how=1 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion\KeainieProbe
+Mark/tags_made_microsoft_none_next	e00
+Mark/words_microsoft_none_next	0:%ProgramFiles(x86)%\a 0:C:\Windows\System32\a 0:%SystemRoot%\system32\a
+Mark/microsoft_low	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Mark/tags_microsoft_low	200
+Mark/microsoft_low_none	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion
+Mark/tags_microsoft_low_none	a00
+Mark/microsoft_low_low	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion
+Mark/tags_microsoft_low_low	a00
+Mark/microsoft_low_high	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion
+Mark/tags_microsoft_low_high	100
+Mark/made_microsoft_low_next	0 how=1 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion\KeainieProbe
+Mark/tags_made_microsoft_low_next	e00
+Mark/words_microsoft_low_next	0:%ProgramFiles(x86)%\a 0:C:\Windows\System32\a 0:%SystemRoot%\system32\a
+Mark/microsoft_high	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft
+Mark/tags_microsoft_high	100
+Mark/microsoft_high_none	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion
+Mark/tags_microsoft_high_none	100
+Mark/microsoft_high_low	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion
+Mark/tags_microsoft_high_low	200
+Mark/microsoft_high_high	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion
+Mark/tags_microsoft_high_high	100
+Mark/made_microsoft_high_next	0 how=1 \REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\KeainieProbe
+Mark/tags_made_microsoft_high_next	100
+Mark/words_microsoft_high_next	0:%ProgramFiles%\a 0:C:\Windows\System32\a 0:%SystemRoot%\system32\a
+Mark/root_none	0 -
+Mark/tags_root_none	ffffffff
+Mark/root_none_none	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Mark/tags_root_none_none	0
+Mark/root_none_low	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Mark/tags_root_none_low	200
+Mark/root_none_high	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft
+Mark/tags_root_none_high	100
+Mark/made_root_none_next	0 how=1 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\KeainieProbe
+Mark/tags_made_root_none_next	e00
+Mark/words_root_none_next	0:%ProgramFiles(x86)%\a 0:C:\Windows\System32\a 0:%SystemRoot%\system32\a
+Mark/root_low	0 \REGISTRY\MACHINE
+Mark/tags_root_low	200
+Mark/root_low_none	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Mark/tags_root_low_none	0
+Mark/root_low_low	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Mark/tags_root_low_low	0
+Mark/root_low_high	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft
+Mark/tags_root_low_high	100
+Mark/made_root_low_next	0 how=1 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\KeainieProbe
+Mark/tags_made_root_low_next	e00
+Mark/words_root_low_next	0:%ProgramFiles(x86)%\a 0:C:\Windows\System32\a 0:%SystemRoot%\system32\a
+Mark/root_high	0 \REGISTRY\MACHINE
+Mark/tags_root_high	100
+Mark/root_high_none	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft
+Mark/tags_root_high_none	100
+Mark/root_high_low	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Mark/tags_root_high_low	200
+Mark/root_high_high	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft
+Mark/tags_root_high_high	100
+Mark/made_root_high_next	0 how=1 \REGISTRY\MACHINE\SOFTWARE\Microsoft\KeainieProbe
+Mark/tags_made_root_high_next	100
+Mark/words_root_high_next	0:%ProgramFiles%\a 0:C:\Windows\System32\a 0:%SystemRoot%\system32\a
+Mark/system_none	0 \REGISTRY\MACHINE\SYSTEM
+Mark/tags_system_none	400
+Mark/system_none_none	0 \REGISTRY\MACHINE\SYSTEM\ControlSet001
+Mark/tags_system_none_none	0
+Mark/system_none_low	0 \REGISTRY\MACHINE\SYSTEM\ControlSet001
+Mark/tags_system_none_low	600
+Mark/system_none_high	0 \REGISTRY\MACHINE\SYSTEM\ControlSet001
+Mark/tags_system_none_high	500
+Mark/made_system_none_next	0 how=1 \REGISTRY\MACHINE\SYSTEM\ControlSet001\KeainieProbe
+Mark/tags_made_system_none_next	400
+Mark/words_system_none_next	0:%ProgramFiles(x86)%\a 0:C:\Windows\System32\a 0:%SystemRoot%\system32\a
+Mark/system_low	0 \REGISTRY\MACHINE\SYSTEM
+Mark/tags_system_low	600
+Mark/system_low_none	0 \REGISTRY\MACHINE\SYSTEM\ControlSet001
+Mark/tags_system_low_none	0
+Mark/system_low_low	0 \REGISTRY\MACHINE\SYSTEM\ControlSet001
+Mark/tags_system_low_low	0
+Mark/system_low_high	0 \REGISTRY\MACHINE\SYSTEM\ControlSet001
+Mark/tags_system_low_high	500
+Mark/made_system_low_next	0 how=1 \REGISTRY\MACHINE\SYSTEM\ControlSet001\KeainieProbe
+Mark/tags_made_system_low_next	400
+Mark/words_system_low_next	0:%ProgramFiles(x86)%\a 0:C:\Windows\System32\a 0:%SystemRoot%\system32\a
+Mark/system_high	0 \REGISTRY\MACHINE\SYSTEM
+Mark/tags_system_high	100
+Mark/system_high_none	0 \REGISTRY\MACHINE\SYSTEM\ControlSet001
+Mark/tags_system_high_none	0
+Mark/system_high_low	0 \REGISTRY\MACHINE\SYSTEM\ControlSet001
+Mark/tags_system_high_low	600
+Mark/system_high_high	0 \REGISTRY\MACHINE\SYSTEM\ControlSet001
+Mark/tags_system_high_high	0
+Mark/made_system_high_next	0 how=1 \REGISTRY\MACHINE\SYSTEM\ControlSet001\KeainieProbe
+Mark/tags_made_system_high_next	400
+Mark/words_system_high_next	0:%ProgramFiles(x86)%\a 0:C:\Windows\System32\a 0:%SystemRoot%\system32\a
+Mark/fonts_none	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Windows NT
+Mark/tags_fonts_none	400
+Mark/fonts_none_none	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts
+Mark/tags_fonts_none_none	0
+Mark/fonts_none_low	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts
+Mark/tags_fonts_none_low	600
+Mark/fonts_none_high	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts
+Mark/tags_fonts_none_high	500
+Mark/made_fonts_none_next	0 how=1 \REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts\KeainieProbe
+Mark/tags_made_fonts_none_next	400
+Mark/words_fonts_none_next	0:%ProgramFiles(x86)%\a 0:C:\Windows\System32\a 0:%SystemRoot%\system32\a
+Mark/fonts_low	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Windows NT
+Mark/tags_fonts_low	600
+Mark/fonts_low_none	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts
+Mark/tags_fonts_low_none	0
+Mark/fonts_low_low	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts
+Mark/tags_fonts_low_low	0
+Mark/fonts_low_high	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts
+Mark/tags_fonts_low_high	500
+Mark/made_fonts_low_next	0 how=1 \REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts\KeainieProbe
+Mark/tags_made_fonts_low_next	400
+Mark/words_fonts_low_next	0:%ProgramFiles(x86)%\a 0:C:\Windows\System32\a 0:%SystemRoot%\system32\a
+Mark/fonts_high	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows NT
+Mark/tags_fonts_high	100
+Mark/fonts_high_none	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts
+Mark/tags_fonts_high_none	100
+Mark/fonts_high_low	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts
+Mark/tags_fonts_high_low	600
+Mark/fonts_high_high	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts
+Mark/tags_fonts_high_high	100
+Mark/made_fonts_high_next	0 how=1 \REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts\KeainieProbe
+Mark/tags_made_fonts_high_next	100
+Mark/words_fonts_high_next	0:%ProgramFiles%\a 0:C:\Windows\System32\a 0:%SystemRoot%\system32\a
+Mark/made_prog_from_high	0 how=1 \REGISTRY\MACHINE\SOFTWARE\Classes\KeainieProbe
+Mark/tags_made_prog_from_high	100
+Mark/words_prog_from_high	0:%ProgramFiles%\a 0:C:\Windows\System32\a 0:%SystemRoot%\system32\a
+Mark/made_clsid_from_high	0 how=1 \REGISTRY\MACHINE\SOFTWARE\Classes\CLSID\KeainieProbe
+Mark/tags_made_clsid_from_high	100
+Mark/words_clsid_from_high	0:%ProgramFiles%\a 0:C:\Windows\System32\a 0:%SystemRoot%\system32\a
+Mark/made_user_mid_classes	0 how=1 \REGISTRY\USER\*\SOFTWARE\KeainieProbe\Classes\Item
+Mark/tags_made_user_mid_classes	400
+Mark/words_user_mid_classes	0:%ProgramFiles(x86)%\a 0:C:\Windows\System32\a 0:%SystemRoot%\system32\a
+Mark/made_machine_mid_classes	0 how=1 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\KeainieProbe\Classes\Item
+Mark/tags_made_machine_mid_classes	400
+Mark/words_machine_mid_classes	0:%ProgramFiles(x86)%\a 0:C:\Windows\System32\a 0:%SystemRoot%\system32\a
+Mark/made_tail_classes	0 how=1 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\KeainieProbe_Classes
+Mark/tags_made_tail_classes	400
+Mark/words_tail_classes	0:%ProgramFiles(x86)%\a 0:C:\Windows\System32\a 0:%SystemRoot%\system32\a
+Mark/made_own_classes_prog	0 how=1 \REGISTRY\USER\*_Classes\KeainieProbe
+Mark/tags_made_own_classes_prog	401
+Mark/words_own_classes_prog	0:%ProgramFiles(x86)%\a 0:C:\Windows\SysWow64\a 0:%SystemRoot%\SysWow64\a
+Mark/made_own_classes_clsid	0 how=1 \REGISTRY\USER\*_Classes\WOW6432Node\CLSID\KeainieProbe
+Mark/tags_made_own_classes_clsid	401
+Mark/words_own_classes_clsid	0:%ProgramFiles(x86)%\a 0:C:\Windows\SysWow64\a 0:%SystemRoot%\SysWow64\a
+Mark/made_machine_classes_prog	0 how=1 \REGISTRY\MACHINE\SOFTWARE\Classes\KeainieProbe
+Mark/tags_made_machine_classes_prog	401
+Mark/words_machine_classes_prog	0:%ProgramFiles(x86)%\a 0:C:\Windows\SysWow64\a 0:%SystemRoot%\SysWow64\a
+Mark/made_machine_node_classes	0 how=1 \REGISTRY\MACHINE\SOFTWARE\Classes\KeainieProbe\Classes
+Mark/tags_made_machine_node_classes	601
+Mark/words_machine_node_classes	0:%ProgramFiles(x86)%\a 0:C:\Windows\SysWow64\a 0:%SystemRoot%\SysWow64\a
+Mark/made_system	0 how=1 \REGISTRY\MACHINE\SYSTEM\KeainieProbe
+Mark/tags_made_system	400
+Mark/words_system	0:%ProgramFiles(x86)%\a 0:C:\Windows\System32\a 0:%SystemRoot%\system32\a
+Mark/made_fonts	0 how=1 \REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts\KeainieProbe
+Mark/tags_made_fonts	400
+Mark/words_fonts	0:%ProgramFiles(x86)%\a 0:C:\Windows\System32\a 0:%SystemRoot%\system32\a
+Mark/made_default_classes	0 how=1 \REGISTRY\USER\.DEFAULT\Software\Classes\KeainieProbe
+Mark/tags_made_default_classes	400
+Mark/words_default_classes	0:%ProgramFiles(x86)%\a 0:C:\Windows\System32\a 0:%SystemRoot%\system32\a
+Mark/slash_lead_none	161
+Mark/slash_lead_low	161
+Mark/slash_lead_high	161
+Mark/slash_twice_none	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Mark/tags_slash_twice_none	0
+Mark/slash_twice_low	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Mark/tags_slash_twice_low	200
+Mark/slash_twice_high	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft
+Mark/tags_slash_twice_high	100
+Mark/slash_end_none	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Mark/tags_slash_end_none	0
+Mark/slash_end_low	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Mark/tags_slash_end_low	200
+Mark/slash_end_high	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft
+Mark/tags_slash_end_high	100
+Mark/slash_end_twice_none	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Mark/tags_slash_end_twice_none	0
+Mark/slash_end_twice_low	0 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Mark/tags_slash_end_twice_low	200
+Mark/slash_end_twice_high	0 \REGISTRY\MACHINE\SOFTWARE\Microsoft
+Mark/tags_slash_end_twice_high	100
+Mark/slash_lead_system_none	161
+Mark/slash_lead_system_low	161
+Mark/slash_lead_system_high	161
+Mark/slash_twice_system_none	0 \REGISTRY\MACHINE\SYSTEM\ControlSet001
+Mark/tags_slash_twice_system_none	400
+Mark/slash_twice_system_low	0 \REGISTRY\MACHINE\SYSTEM\ControlSet001
+Mark/tags_slash_twice_system_low	600
+Mark/slash_twice_system_high	0 \REGISTRY\MACHINE\SYSTEM\ControlSet001
+Mark/tags_slash_twice_system_high	100
+Mark/slash_end_system_none	0 \REGISTRY\MACHINE\SYSTEM\ControlSet001
+Mark/tags_slash_end_system_none	400
+Mark/slash_end_system_low	0 \REGISTRY\MACHINE\SYSTEM\ControlSet001
+Mark/tags_slash_end_system_low	600
+Mark/slash_end_system_high	0 \REGISTRY\MACHINE\SYSTEM\ControlSet001
+Mark/tags_slash_end_system_high	100
+Mark/slash_only_none	161
+Mark/slash_only_low	161
+Mark/slash_only_high	161
+Mark/native_lead_root	c000003b -
+Mark/native_lead_whole	00000000 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Mark/native_twice_root	00000000 \REGISTRY\MACHINE\SOFTWARE\Microsoft
+Mark/native_twice_whole	00000000 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Mark/native_end_root	00000000 \REGISTRY\MACHINE\SOFTWARE\Microsoft
+Mark/native_end_whole	00000000 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Mark/native_end_twice_root	00000000 \REGISTRY\MACHINE\SOFTWARE\Microsoft
+Mark/native_end_twice_whole	00000000 \REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft
+Mark/native_lead_system_root	c000003b -
+Mark/native_lead_system_whole	00000000 \REGISTRY\MACHINE\SYSTEM\ControlSet001
+Mark/native_twice_system_root	00000000 \REGISTRY\MACHINE\SYSTEM\ControlSet001
+Mark/native_twice_system_whole	00000000 \REGISTRY\MACHINE\SYSTEM\ControlSet001
+Mark/native_end_system_root	00000000 \REGISTRY\MACHINE\SYSTEM\ControlSet001
+Mark/native_end_system_whole	00000000 \REGISTRY\MACHINE\SYSTEM\ControlSet001
+Mark/native_only_root	c000003b -
+Mark/native_only_whole	00000000 \REGISTRY\MACHINE
+Mark/new_plain	0 how=1 \REGISTRY\USER\*\SOFTWARE\KeainieProbe\A\B class=Kind
+Mark/new_slash	0 how=2 \REGISTRY\USER\*\SOFTWARE\KeainieProbe\C\D class=Kind
+Mark/new_one	0 how=1 \REGISTRY\USER\*\SOFTWARE\KeainieProbe\E class=Kind
+Mark/new_lead	161 how=0 - class=-
+Mark/new_twice	0 how=1 \REGISTRY\USER\*\SOFTWARE\KeainieProbe\G\H class=Kind
+Mark/new_parent_class	Kind
+Mark/there_SOFTWARE	0 0
+Mark/there_SOFTWARE.Classes	0 0
+Mark/there_SOFTWARE.Classes.Appid	0 0
+Mark/there_SOFTWARE.Classes.CLSID	0 0
+Mark/there_SOFTWARE.Classes.DirectShow	0 0
+Mark/there_SOFTWARE.Classes.HCP	2 2
+Mark/there_SOFTWARE.Classes.Interface	0 0
+Mark/there_SOFTWARE.Classes.Media_Type	0 0
+Mark/there_SOFTWARE.Classes.MediaFoundation	0 0
+Mark/there_SOFTWARE.Classes.TypeLib	0 0
+Mark/there_SOFTWARE.Classes.KeainieProg	2 2
+Mark/there_SOFTWARE.Classes.Installer	0 0
+Mark/there_SOFTWARE.Clients	0 0
+Mark/there_SOFTWARE.Microsoft	0 0
+Mark/there_SOFTWARE.Microsoft.COM3	0 0
+Mark/there_SOFTWARE.Microsoft.Cryptography.Calais.Current	0 0
+Mark/there_SOFTWARE.Microsoft.Cryptography.Calais.Readers	0 0
+Mark/there_SOFTWARE.Microsoft.Cryptography.Services	0 0
+Mark/there_SOFTWARE.Microsoft.Cryptography	0 0
+Mark/there_SOFTWARE.Microsoft.CTF.SystemShared	0 0
+Mark/there_SOFTWARE.Microsoft.CTF.TIP	0 0
+Mark/there_SOFTWARE.Microsoft.DFS	0 0
+Mark/there_SOFTWARE.Microsoft.Driver_Signing	0 0
+Mark/there_SOFTWARE.Microsoft.EnterpriseCertificates	0 0
+Mark/there_SOFTWARE.Microsoft.EventSystem	0 0
+Mark/there_SOFTWARE.Microsoft.MSMQ	0 0
+Mark/there_SOFTWARE.Microsoft.Non-Driver_Signing	0 0
+Mark/there_SOFTWARE.Microsoft.Notepad.DefaultFonts	0 0
+Mark/there_SOFTWARE.Microsoft.OLE	0 0
+Mark/there_SOFTWARE.Microsoft.RAS	0 0
+Mark/there_SOFTWARE.Microsoft.RPC	0 0
+Mark/there_SOFTWARE.Microsoft.Shared_Tools.MSInfo	0 0
+Mark/there_SOFTWARE.Microsoft.SystemCertificates	0 0
+Mark/there_SOFTWARE.Microsoft.TermServLicensing	0 0
+Mark/there_SOFTWARE.Microsoft.TransactionServer	2 2
+Mark/there_SOFTWARE.Microsoft.Windows.CurrentVersion	0 0
+Mark/there_SOFTWARE.Microsoft.Windows.CurrentVersion.App_Paths	0 0
+Mark/there_SOFTWARE.Microsoft.Windows.CurrentVersion.Uninstall	0 0
+Mark/there_SOFTWARE.Microsoft.Windows.CurrentVersion.Run	0 0
+Mark/there_SOFTWARE.Microsoft.Windows.CurrentVersion.SharedDLLs	0 0
+Mark/there_SOFTWARE.Microsoft.Windows.CurrentVersion.Installer	0 0
+Mark/there_SOFTWARE.Microsoft.Windows.CurrentVersion.Control_Panel.Cursors.Schemes	0 0
+Mark/there_SOFTWARE.Microsoft.Windows.CurrentVersion.Explorer	0 0
+Mark/there_SOFTWARE.Microsoft.Windows.CurrentVersion.Explorer.AutoplayHandlers	0 0
+Mark/there_SOFTWARE.Microsoft.Windows.CurrentVersion.Explorer.DriveIcons	0 0
+Mark/there_SOFTWARE.Microsoft.Windows.CurrentVersion.Explorer.KindMap	0 0
+Mark/there_SOFTWARE.Microsoft.Windows.CurrentVersion.Group_Policy	0 0
+Mark/there_SOFTWARE.Microsoft.Windows.CurrentVersion.Policies	0 0
+Mark/there_SOFTWARE.Microsoft.Windows.CurrentVersion.PreviewHandlers	0 0
+Mark/there_SOFTWARE.Microsoft.Windows.CurrentVersion.Setup	0 0
+Mark/there_SOFTWARE.Microsoft.Windows.CurrentVersion.Telephony.Locations	0 0
+Mark/there_SOFTWARE.Microsoft.Windows_NT.CurrentVersion	0 0
+Mark/there_SOFTWARE.Microsoft.Windows_NT.CurrentVersion.Console	0 0
+Mark/there_SOFTWARE.Microsoft.Windows_NT.CurrentVersion.FontDpi	0 0
+Mark/there_SOFTWARE.Microsoft.Windows_NT.CurrentVersion.FontLink	0 0
+Mark/there_SOFTWARE.Microsoft.Windows_NT.CurrentVersion.FontMapper	0 0
+Mark/there_SOFTWARE.Microsoft.Windows_NT.CurrentVersion.Fonts	0 0
+Mark/there_SOFTWARE.Microsoft.Windows_NT.CurrentVersion.FontSubstitutes	0 0
+Mark/there_SOFTWARE.Microsoft.Windows_NT.CurrentVersion.Gre_Initialize	0 0
+Mark/there_SOFTWARE.Microsoft.Windows_NT.CurrentVersion.Image_File_Execution_Options	0 0
+Mark/there_SOFTWARE.Microsoft.Windows_NT.CurrentVersion.Language_Pack	2 2
+Mark/there_SOFTWARE.Microsoft.Windows_NT.CurrentVersion.NetworkCards	0 0
+Mark/there_SOFTWARE.Microsoft.Windows_NT.CurrentVersion.Perflib	0 0
+Mark/there_SOFTWARE.Microsoft.Windows_NT.CurrentVersion.Ports	0 0
+Mark/there_SOFTWARE.Microsoft.Windows_NT.CurrentVersion.Print	0 0
+Mark/there_SOFTWARE.Microsoft.Windows_NT.CurrentVersion.ProfileList	0 0
+Mark/there_SOFTWARE.Microsoft.Windows_NT.CurrentVersion.Time_Zones	0 0
+Mark/there_SOFTWARE.Microsoft.Windows_NT.CurrentVersion.AeDebug	0 0
+Mark/there_SOFTWARE.Microsoft.Windows_NT.CurrentVersion.Drivers32	0 0
+Mark/there_SOFTWARE.Policies	0 0
+Mark/there_SOFTWARE.RegisteredApplications	0 0
+Mark/there_SOFTWARE.Khronos	2 2
+Mark/there_SYSTEM.CurrentControlSet.Control	0 0
+Mark/END	ok

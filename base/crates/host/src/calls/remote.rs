@@ -61,7 +61,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 8 个字节对齐：处理函数照真 Windows 的规矩，没对齐的不收
         let mut rooms: Vec<Vec<u64>> =
             parcel.pieces.iter().map(|piece| vec![0; piece.bytes.len().div_ceil(8).max(1)]).collect();
-        let places: Vec<u64> = rooms.iter_mut().map(|room| room.as_mut_ptr() as u64).collect();
+        let mut places: Vec<u64> = rooms.iter_mut().map(|room| room.as_mut_ptr() as u64).collect();
+        let Some(low) = self.lower(name, &parcel, &mut places) else { return Status::NO_MEMORY.into() };
         let handle = section.map(|opened| self.handles.insert(opened.object, opened.access));
         let mut answers = Vec::new();
         take_after_call();
@@ -88,10 +89,44 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             status
         };
         let (status, error) = abroad::for_another(|| values.map_or(Status::INVALID_PARAMETER, run));
+        for start in low {
+            let _ = self.space.free(start, 0, base_nt::space::MEM_RELEASE);
+        }
         if let Some(handle) = handle {
             self.close_handle(handle);
         }
         Outcome { status, high: take_after_call().high, error, answers }
+    }
+
+    /// 别的进程发来的消息，指着的东西 32 位的窗口过程要够得着：放到低处，`places` 换成那里，答要还的。两边摆法不一样的结构自己留在高处，
+    /// 交给窗口过程以前换（[`narrow`]）；它再指着的（WM_COPYDATA 的数据）也放低处。不是 32 位程序、不是消息的什么也不做；
+    /// 低处没地方了答 None
+    fn lower(&self, name: &str, parcel: &Parcel, places: &mut [u64]) -> Option<Vec<u64>> {
+        use base_nt::space::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE};
+        if !base_nt::wow::is_on() || name != abroad::MESSAGE_CALL {
+            return Some(Vec::new());
+        }
+        let value = |which: usize| match parcel.arguments.get(which) {
+            Some(Argument::Value(value)) => *value,
+            // 指着东西的：不是 0
+            _ => 1,
+        };
+        let converted = match parcel.arguments.get(3) {
+            Some(Argument::Piece(which)) if narrow::is_known(value(1) as u32, value(2)) => Some(*which as usize),
+            _ => None,
+        };
+        let mut low = Vec::new();
+        for (which, piece) in parcel.pieces.iter().enumerate().filter(|(which, _)| converted != Some(*which)) {
+            let size = piece.bytes.len().max(1) as u64;
+            let (bits, kind) = (base_nt::wow::zero_bits(), MEM_RESERVE | MEM_COMMIT);
+            let Ok(place) = self.space.allocate(0, bits, size, kind, PAGE_READWRITE) else {
+                low.into_iter().for_each(|start| drop(self.space.free(start, 0, MEM_RELEASE)));
+                return None;
+            };
+            low.push(place.start);
+            places[which] = place.start;
+        }
+        Some(low)
     }
 
     /// 在 `process` 里读、写一块：答状态、做了多少、读到的
@@ -156,6 +191,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 从一个进程的 `source` 搬 `size` 个字节到另一个进程的 `to`（None 是这个进程）：答搬了多少、搬全了没有。
     /// 碰到不能读的那块、不能写的那页就停，前面的算数（xpart.c 的 `10000_of_18000`、`half_buffer`、`hole`）
+    /// 别的进程跑的是给哪种处理器的程序：看它那边主映像的文件头（PEB 的 ImageBaseAddress 在第 0x10 字节）。问不到的当 64 位的
+    pub(super) fn machine_of(&self, other: &H::Process) -> u16 {
+        let read = |at: u64, size: u64| {
+            let piece = self.read_piece(Some(other), at, size).ok()?;
+            let mut bytes = [0u8; 8];
+            bytes.get_mut(..piece.len())?.copy_from_slice(&piece);
+            (piece.len() as u64 == size).then(|| u64::from_le_bytes(bytes))
+        };
+        let machine = || {
+            use base_nt::process::Process as _;
+            let image = read(other.peb().checked_add(0x10).filter(|at| *at != 0x10)?, 8)?;
+            let header = read(image.checked_add(0x3c)?, 4)?;
+            read(image.checked_add(header + 4)?, 2)
+        };
+        machine().map_or(base_pe::MACHINE_AMD64, |machine| machine as u16)
+    }
+
     pub(super) fn copy_between(
         &self,
         (from, source): (Option<&H::Process>, u64),

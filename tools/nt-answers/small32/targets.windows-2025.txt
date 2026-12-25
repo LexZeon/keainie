@@ -1,0 +1,46 @@
+Targets/commit_1	0 e87 
+Targets/reserve_1	0 e87 
+Targets/protect_1	0 e87 old=1 state=1000 protect=40 first=40
+Targets/commit_2	0 e87 
+Targets/reserve_2	0 e87 
+Targets/protect_2	0 e87 old=1 state=1000 protect=40 first=40
+Targets/commit_4	0 e87 
+Targets/reserve_4	0 e87 
+Targets/protect_4	0 e87 old=1 state=1000 protect=40 first=40
+Targets/commit_8	0 e87 
+Targets/reserve_8	0 e87 
+Targets/protect_8	0 e87 old=1 state=1000 protect=40 first=40
+Targets/commit_10	1 e0 state=1000 protect=10 first=10
+Targets/reserve_10	1 e0 state=2000 protect=0 first=10
+Targets/protect_10	1 e0 old=40 state=1000 protect=10 first=40
+Targets/commit_20	1 e0 state=1000 protect=20 first=20
+Targets/reserve_20	1 e0 state=2000 protect=0 first=20
+Targets/protect_20	1 e0 old=40 state=1000 protect=20 first=40
+Targets/commit_40	1 e0 state=1000 protect=40 first=40
+Targets/reserve_40	1 e0 state=2000 protect=0 first=40
+Targets/protect_40	1 e0 old=40 state=1000 protect=40 first=40
+Targets/commit_80	0 e87 
+Targets/reserve_80	0 e87 
+Targets/protect_80	0 e87 old=1 state=1000 protect=40 first=40
+Targets/commit_104	0 e87 
+Targets/reserve_104	0 e87 
+Targets/protect_104	0 e87 old=1 state=1000 protect=40 first=40
+Targets/commit_120	1 e0 state=1000 protect=120 first=120
+Targets/reserve_120	1 e0 state=2000 protect=0 first=120
+Targets/protect_120	1 e0 old=40 state=1000 protect=120 first=40
+Targets/commit_140	1 e0 state=1000 protect=140 first=140
+Targets/reserve_140	1 e0 state=2000 protect=0 first=140
+Targets/protect_140	1 e0 old=40 state=1000 protect=140 first=40
+Targets/commit_220	1 e0 state=1000 protect=220 first=220
+Targets/reserve_220	1 e0 state=2000 protect=0 first=220
+Targets/protect_220	1 e0 old=40 state=1000 protect=20 first=40
+Targets/commit_0	0 e87 
+Targets/reserve_0	0 e87 
+Targets/protect_0	0 e87 old=0 state=1000 protect=40 first=40
+Targets/commit_reserved	1 e0 state=1000 protect=40 first=1
+Targets/runs	1
+Targets/then_protect	old=40 state=1000 protect=20 first=1
+Targets/then_plain	old=20 state=1000 protect=4 first=1
+Targets/section	0 e87
+Targets/map	1 e0 state=1000 protect=40 first=40
+Targets/map_protect	1 e0 old=40 state=1000 protect=20 first=40

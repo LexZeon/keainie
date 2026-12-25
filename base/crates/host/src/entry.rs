@@ -26,14 +26,54 @@ std::arch::global_asm!(
     "and rsp, -16",
     "sub rsp, 0x20",
     "call {system_call}",
+    // 中间的标签要说明是同一块的（.alt_entry）：苹果的链接器照全局的标签把代码切成一块块，没人引用的扔掉、也可能挪开，
+    // 从上面顺着走下来的就掉进空处
+    ".globl _keainie_base_entry_back",
+    ".alt_entry _keainie_base_entry_back",
+    "_keainie_base_entry_back:",
     "mov rsp, rbp",
     "pop rbp",
     "ret",
+    // 32 位程序换了自己的浮点寄存器（[`float_on_return`]）：system_call 回到这里。要换成的在线程 64 位栈顶那一块的
+    // 扩展现场里（16 对齐）
+    ".globl _keainie_base_entry_float",
+    ".alt_entry _keainie_base_entry_float",
+    "_keainie_base_entry_float:",
+    "mov r11, gs:[0x30]",
+    "mov r11, [r11 + {area}]",
+    // 32 位代码没有 xmm8～15：是 wow64.dll 自己的，不动
+    "movaps xmmword ptr [r11 + {float} + 0x120], xmm8",
+    "movaps xmmword ptr [r11 + {float} + 0x130], xmm9",
+    "movaps xmmword ptr [r11 + {float} + 0x140], xmm10",
+    "movaps xmmword ptr [r11 + {float} + 0x150], xmm11",
+    "movaps xmmword ptr [r11 + {float} + 0x160], xmm12",
+    "movaps xmmword ptr [r11 + {float} + 0x170], xmm13",
+    "movaps xmmword ptr [r11 + {float} + 0x180], xmm14",
+    "movaps xmmword ptr [r11 + {float} + 0x190], xmm15",
+    "fxrstor [r11 + {float}]",
+    "jmp _keainie_base_entry_back",
     system_call = sym system_call,
+    area = const base_nt::wow::teb64::CPU_AREA,
+    float = const base_nt::wow::AREA_FLOAT,
 );
 
 extern "C" {
     pub fn keainie_base_entry();
+    fn keainie_base_entry_back();
+    fn keainie_base_entry_float();
+}
+
+/// 这次系统调用（参数从 `at` 起）回到程序那一刻，换上 64 位栈顶那一块里的浮点寄存器。
+/// xmm6～15 是 system_call 存着、回来时恢复的，在它里面换不掉；所以改它回到哪里，平常的调用不多走一步
+pub fn float_on_return(at: u64) {
+    // 上面压的 rbp，再 16 对齐、让出 0x20，`call` 压的就在它下面
+    let place = (((at - 0x18) & !15) - 0x28) as *mut u64;
+    // 安全：正在回答这次调用，那几格还在这条线程的栈上；认得出是 system_call 的返回地址才改
+    unsafe {
+        let known = [keainie_base_entry_back, keainie_base_entry_float];
+        assert!(known.iter().any(|&f| f as *const () as u64 == place.read()), "系统调用的返回地址不在该在的地方");
+        place.write(keainie_base_entry_float as *const () as u64);
+    }
 }
 
 extern "win64" fn system_call(number: u32, arguments: *const u64) -> u64 {

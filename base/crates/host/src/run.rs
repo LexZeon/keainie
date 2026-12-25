@@ -392,20 +392,6 @@ fn kept_in<const N: usize>(
     }
 }
 
-/// 系统自带的登记项（[`base_nt::system_keys`]），照这台机器、这个环境填好
-fn system_keys(folder: &Path, computer: &str) -> Result<Vec<base_nt::registrar::Step>, Error> {
-    let guid = machine_guid_in(folder).map_err(|e| Error::File(folder.join("machine-guid"), e))?;
-    let (processor, mhz) = crate::calls::processor();
-    Ok(base_nt::system_keys::steps(&base_nt::system_keys::Facts {
-        machine: &crate::calls::machine(),
-        vendor: &crate::calls::vendor(),
-        processor: &processor,
-        mhz,
-        computer,
-        guid: &guid,
-    }))
-}
-
 /// 系统调用的编号：ntdll.dll 的，加上同一个文件夹里 win32u.dll 的窗口调用（有的话，ADR 0214「后来」）。
 /// 两边的编号撞了说明入口的约定变了，不往下跑。另答借来的 Wine 是不是对接表认得的那一版（[`crate::wine::check`]：
 /// win32u.dll 的调用表，加同一个运行时里 `../x86_64-unix/ntdll.so` 的版本串；没有 win32u.dll 时答 true：那就没有窗口调用，也用不上那些子号）
@@ -431,11 +417,47 @@ fn system_calls(ntdll: &Path, mut numbers: BTreeMap<u32, String>) -> Result<(BTr
 /// GDI 对象表放好、地址写进 PEB（ADR 0224）。借来的 win32u.dll 没核过就不放（gdi32 一用就出错，和以前一样）
 fn place_gdi(calls: &Calls<Mac, Current>, peb: u64) -> Result<(), Error> {
     match calls.place_gdi() {
-        Ok(table) => {
-            calls.patch(peb + crate::wine::PEB_GDI_SHARED_HANDLE_TABLE, &table.to_le_bytes()).map_err(Error::Status)
-        }
+        Ok(table) => calls
+            .patch(peb + crate::wine::PEB_GDI_SHARED_HANDLE_TABLE, &table.to_le_bytes())
+            .and_then(|()| patch_narrow_peb(calls, peb, base_nt::wow::PEB_GDI_HANDLES, table))
+            .map_err(Error::Status),
         Err(_) => Ok(()),
     }
+}
+
+/// 32 位的进程数据块里 `at` 那一格写上低处的地址 `value`；不是 32 位程序的不用写
+fn patch_narrow_peb(calls: &Calls<Mac, Current>, peb: u64, at: usize, value: u64) -> Result<(), base_nt::Status> {
+    if !base_nt::wow::is_on() {
+        return Ok(());
+    }
+    let low = u32::try_from(value).map_err(|_| base_nt::Status::NO_MEMORY)?;
+    calls.patch(peb + base_nt::wow::PEB_AFTER + at as u64, &low.to_le_bytes())
+}
+
+/// 32 位程序：把 32 位的 ntdll.dll 也放好，告诉两边 32 位那边从哪进（两份 ntdll.dll 里各有一块 `LdrSystemDllInitBlock`，
+/// `block` 是 64 位那块在哪）。答 32 位 ntdll.dll 的 `RtlUserThreadStart`
+fn place_narrow_ntdll(calls: &Calls<Mac, Current>, system: &Path, block: u64) -> Result<u64, Error> {
+    let path = crate::runtime_registry::narrow_folder(system).join("ntdll.dll");
+    let ntdll = load::map(calls, &path)?;
+    if crate::verbose() {
+        eprintln!("底座[{}]：32 位的 ntdll.dll 在 {:#x}", std::process::id(), ntdll.base());
+    }
+    let export = |name: &str| ntdll.export(name)?.ok_or_else(|| Error::Missing(format!("32 位 ntdll.dll 里的 {name}")));
+    let mut addresses = [0; 8];
+    for ((name, _), address) in base_nt::wow::INIT_BLOCK_EXPORTS.iter().zip(&mut addresses) {
+        // 有的运行时不带的那几个（查调试信息的、改时间差的）：没有就是 0，没人叫
+        *address = ntdll.export(name)?.unwrap_or(0);
+    }
+    if addresses[..5].contains(&0) {
+        return Err(Error::Missing("32 位 ntdll.dll 里的入口".into()));
+    }
+    let bytes = base_nt::wow::init_block(addresses, ntdll.base());
+    for at in [block, export("LdrSystemDllInitBlock")?] {
+        calls.patch(at, &bytes).map_err(Error::Status)?;
+    }
+    let handle = crate::unix::NARROW_HANDLE.to_le_bytes();
+    calls.patch(export("__wine_unixlib_handle")?, &handle).map_err(Error::Status)?;
+    export("RtlUserThreadStart")
 }
 
 fn system_folder(ntdll: &Path) -> Result<std::path::PathBuf, Error> {
@@ -469,6 +491,12 @@ fn set_drives(drives: &files::Drives, system: &Path, print: Option<&str>) -> Res
     drives.set(b'Z', "/".into());
     drives.set(b'C', c);
     drives.mount_read_only(b'C', r"windows\system32", system.to_path_buf());
+    // 32 位的 dll（文档「File System Redirector」）。32 位程序说的 system32 由借来的 wow64.dll 改成它
+    let narrow = crate::runtime_registry::narrow_folder(system);
+    if narrow.is_dir() {
+        base_nt::wow::set_here();
+        drives.mount_read_only(b'C', r"windows\syswow64", narrow);
+    }
     let base = base_folder()?;
     if let Some(winsxs) = print.and_then(|print| crate::side_by_side::folder(system, print, &base, crate::verbose())) {
         drives.mount_read_only(b'C', r"windows\winsxs", winsxs);
@@ -503,6 +531,11 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     if image.characteristics & FILE_DLL != 0 {
         return Err(Error::Unsupported("直接执行 dll"));
     }
+    // 32 位程序：从这里起底座照 WOW64 的样子摆（[`base_nt::wow`]）
+    let narrow = image.machine == base_pe::MACHINE_I386;
+    if narrow {
+        base_nt::wow::turn_on(image.large_address_aware());
+    }
     let mut calls = Calls::<Mac, Current>::new(Current, MacPages::new()?);
     if let Some(token) = parent.token {
         calls.token = Arc::new(token);
@@ -529,8 +562,8 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     calls.watch_faults();
     let system = system_folder(ntdll)?;
     // 运行时的指纹：注册表的种子、winsxs 都按它认缓存，只查一次
-    let print = crate::runtime_registry::fingerprint(&system);
-    set_drives(&calls.drives, &system, print.as_deref())?;
+    let runtime = crate::runtime_registry::fingerprint(&system);
+    set_drives(&calls.drives, &system, runtime.as_deref())?;
     for letter in calls.drives.letters() {
         calls.names.add_drive(letter);
     }
@@ -540,12 +573,26 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     let cache = folder.join("runtime-registry.seed");
     let computer = computer_name_in(&folder).map_err(|e| Error::File(folder.join("computer-name"), e))?;
     calls.set_host_name(&computer);
-    let keys = system_keys(&folder, &computer)?;
-    let own = crate::runtime_registry::Own { user: &user, keys: &keys };
-    let (seed, built) = crate::runtime_registry::seed_known(&system, print.as_deref(), &own, &cache, crate::verbose());
+    // 系统自带的登记项（[`base_nt::system_keys`]），照这台机器、这个环境填好
+    let guid = machine_guid_in(&folder).map_err(|e| Error::File(folder.join("machine-guid"), e))?;
+    let (machine, vendor, (processor, mhz)) =
+        (crate::calls::machine(), crate::calls::vendor(), crate::calls::processor());
+    let facts = base_nt::system_keys::Facts {
+        machine: &machine,
+        vendor: &vendor,
+        processor: &processor,
+        mhz,
+        computer: &computer,
+        guid: &guid,
+    };
+    let print = format!("{facts:?} {:016x}", base_nt::system_keys::PRINT);
+    let keys = || base_nt::system_keys::steps(&facts);
+    let own = crate::runtime_registry::Own { user: &user, print, keys: &keys };
+    let (seed, built) =
+        crate::runtime_registry::seed_known(&system, runtime.as_deref(), &own, &cache, crate::verbose());
     // 登记着的那些文件夹和种子一起，一个环境建一次：程序删掉的不替它再建
     if built.is_some() {
-        make_folders(&folder.join("drive_c"), &base_nt::system_keys::folders(&keys))?;
+        make_folders(&folder.join("drive_c"), &base_nt::system_keys::folders(&keys()))?;
     }
     // 种子里的键都说是种子建好时写的：每个进程答的一样
     let made = std::fs::metadata(&cache).and_then(|m| m.modified()).map_or(0, base_nt::info::system_time);
@@ -587,7 +634,8 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     let opened = std::fs::File::open(ntdll).map_err(|e| Error::File(ntdll.to_path_buf(), e))?;
     calls.keep_known_image("ntdll.dll", opened).map_err(Error::Status)?;
     let ntdll = load::place(&calls, ntdll, |_| Err(Error::Unsupported("要从别的 dll 导入东西的 ntdll.dll")))?;
-    calls.space.follow_exe(image.high_entropy(), image.large_address_aware());
+    // 32 位程序里 64 位那边的东西不受 exe 的头管；32 位那边的由 wow64.dll 自己限在低处
+    calls.space.follow_exe(narrow || image.high_entropy(), narrow || image.large_address_aware());
     let module = load::map(&calls, exe)?;
     let entry = module.entry().ok_or(Error::Unsupported("没有入口的程序"))?;
     if crate::verbose() {
@@ -599,6 +647,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     let unix = crate::entry::unix_call_dispatcher().to_le_bytes();
     calls.patch(export("__wine_unix_call_dispatcher")?, &unix).map_err(Error::Status)?;
     calls.patch(export("__wine_unixlib_handle")?, &crate::unix::HANDLE.to_le_bytes()).map_err(Error::Status)?;
+    let narrow_start = if narrow { place_narrow_ntdll(&calls, &system, export("LdrSystemDllInitBlock")?)? } else { 0 };
 
     standard_handles(&calls, &mut start, &inherited)?;
     let (numbers, checked) = system_calls(&ntdll_path, ntdll.system_calls()?)?;
@@ -614,17 +663,28 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     process.set_callback_dispatcher(export("KiUserCallbackDispatcher")?);
     // 排给线程的调用从这里进
     process.set_apc_dispatcher(export("KiUserApcDispatcher")?);
+    process.set_narrow_start(narrow_start);
     calls.set_peb(process.peb() as u64);
     // 新老程序（ADR 0285）：系统度量、窗口框、SystemParametersInfo 跟着变
     base_nt::metrics::set_subsystem_version(image.subsystem_version.0);
     place_gdi(&calls, process.peb() as u64)?;
+    // 32 位进程的环境变量是另一套说法；32 位程序开的 64 位子进程，换回来
+    let environment = match narrow {
+        true => base_nt::wow::environment(start.environment),
+        false => base_nt::wow::native_environment(start.environment),
+    };
+    let start = Start { environment: &environment, ..start };
     process.set_start(&start, module.base() as *const u8, (image.stack_reserve, image.stack_commit))?;
 
     // 照 Wine 的 unix 侧：表放不了，说一句，接着跑（找 api-ms-win-* 的 dll 时才会出错）
     match crate::api_sets::place(&calls, &system.join("apisetschema.dll")) {
-        Ok(table) => calls
-            .patch(process.peb() as u64 + base_nt::start::PEB_API_SET_MAP as u64, &table.to_le_bytes())
-            .map_err(Error::Status)?,
+        Ok(table) => {
+            let peb = process.peb() as u64;
+            calls
+                .patch(peb + base_nt::start::PEB_API_SET_MAP as u64, &table.to_le_bytes())
+                .and_then(|()| patch_narrow_peb(&calls, peb, base_nt::wow::PEB_API_SET_MAP, table))
+                .map_err(Error::Status)?
+        }
         Err(e) => eprintln!("底座：没放 API 集合表：{e}"),
     }
 
@@ -672,6 +732,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         main.register();
         calls.idle().start(subsystem, main.id());
         thread.set_ids(base_nt::process::this_id().into(), main.id());
+        thread.lay_narrow(entry, process.peb() as u64);
         main.set_teb(thread.teb() as u64);
         main.started();
         let _main = main.enter();
@@ -691,7 +752,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         {
             main.impersonate(Some(Arc::new(token))).map_err(Error::Status)?;
         }
-        thread.start_in_ntdll(init, thread_start, entry, process.peb() as u64)
+        thread.start_in_ntdll(init, &thread.first_context(thread_start, entry, process.peb() as u64))
     })
 }
 

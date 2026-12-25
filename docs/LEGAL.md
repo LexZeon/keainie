@@ -52,6 +52,8 @@ Keainie 的目标是「能跑 Windows 游戏，但没有版权冲突」。做法
   那份没留，这里的代码是另写的，行为以真 Windows 的答案为准。
 - `msmpeg2vdec.dll` 和 D3D12 的两个 dll 一样，静态带了 mingw-w64、GCC 的运行库，许可证原文随 App 附着（`scripts/third-party-licenses.sh`）。
 - 仓库里的小视频是自己用 ffmpeg 的测试图编的。国际电联的一致性测试流只在开发的机器上下载、测完就删，不进仓库、不分发。
+- 同一个文件夹里的 AAC 解码器（`msauddecmft.dll`，64 位、32 位各一份）也一样：里面没有解码算法，帧头和配置串照公开的 ISO/IEC 14496-3、13818-7 拆，
+  声音交给 macOS 自带的 AudioToolbox（公开接口）解。接口照微软公开的文档和真 Windows 的实测写（`tools/media-probe/aac.cpp`）。小声音是自己算出来的正弦波、扫频这些，拿 ffmpeg 和 macOS 的 afconvert 编的。
 
 ## GStreamer 组件（视频和音频解码）
 

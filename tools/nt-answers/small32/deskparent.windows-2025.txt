@@ -1,0 +1,53 @@
+DP/popup	cs=desktop style=80000000 ex=0 | parent=0 owner=0 anc=desktop,self,self style=84000000 child=0 rect=30,40,230,140 vis=0
+DP/popup_tool	cs=desktop style=80000000 ex=80 | parent=0 owner=0 anc=desktop,self,self style=84000000 child=0 rect=30,40,230,140 vis=0
+DP/popup_visible	cs=desktop style=90000000 ex=0 | parent=0 owner=0 anc=desktop,self,self style=94000000 child=0 rect=30,40,230,140 vis=1
+DP/overlapped	cs=desktop style=cf0000 ex=100 | parent=0 owner=0 anc=desktop,self,self style=4cf0000 child=0 rect=30,40,230,140 vis=0
+DP/zero	cs=desktop style=0 ex=0 | parent=0 owner=0 anc=desktop,self,self style=4c00000 child=0 rect=30,40,230,140 vis=0
+DP/popup_none	cs=0 style=80000000 ex=0 | parent=0 owner=0 anc=desktop,self,self style=84000000 child=0 rect=30,40,230,140 vis=0
+DP/child	cs=desktop style=40000000 ex=0 | parent=desktop owner=0 anc=desktop,self,desktop style=40000000 child=1 rect=30,40,230,140 vis=0
+DP/child_visible	cs=desktop style=50000000 ex=0 | parent=desktop owner=0 anc=desktop,self,desktop style=50000000 child=1 rect=30,40,230,140 vis=1
+DP/child_popup	cs=desktop style=c0000000 ex=0 | parent=0 owner=0 anc=desktop,self,self style=c4000000 child=0 rect=30,40,230,140 vis=0
+DP/child_none	none e=1406
+DP/low_only	cs=desktop style=80000000 ex=0 | parent=0 owner=0 anc=desktop,self,self style=84000000 child=0 rect=30,40,230,140 vis=0
+DP/low_word	cs=desktop style=80000000 ex=0 | parent=0 owner=0 anc=desktop,self,self style=84000000 child=0 rect=30,40,230,140 vis=0
+DP/move_kid	was=top e=77 now=1
+DP/kid_alive	1
+DP/kid_after	0
+DP/owner_to_desktop	old=top e=77 owner=desktop parent=desktop
+DP/owner_to_desktop_alive	1
+DP/style_0	cs=0,0 nc=4c00000,100 now=4c00000,100 edges=3,26,3,3
+DP/style_border	cs=800000,0 nc=4c00000,100 now=4c00000,100 edges=3,26,3,3
+DP/style_dlgframe	cs=400000,100 nc=4c00000,100 now=4c00000,100 edges=3,26,3,3
+DP/style_thick	cs=40000,100 nc=4c40000,100 now=4c40000,100 edges=8,31,8,8
+DP/style_sysmenu	cs=80000,0 nc=4c80000,100 now=4c80000,100 edges=3,26,3,3
+DP/style_minimizebox	cs=20000,0 nc=4c20000,100 now=4c20000,100 edges=3,26,3,3
+DP/style_disabled	cs=8000000,0 nc=cc00000,100 now=cc00000,100 edges=3,26,3,3
+DP/style_vscroll	cs=200000,0 nc=4e00000,100 now=4e00000,100 edges=3,26,20,3
+DP/style_low	cs=3f,0 nc=4c0003f,100 now=4c0003f,100 edges=3,26,3,3
+DP/style_tool	cs=0,80 nc=4c00000,180 now=4c00000,180 edges=3,26,3,3
+DP/style_layered	cs=0,80000 nc=4c00000,80100 now=4c00000,80100 edges=3,26,3,3
+DP/style_clientedge	cs=0,200 nc=4c00000,300 now=4c00000,300 edges=5,28,5,5
+DP/style_topmost_noactivate	cs=0,8000008 nc=4c00000,8000108 now=4c00000,8000108 edges=3,26,3,3
+DP/style_popup	cs=80000000,0 nc=84000000,0 now=84000000,0 edges=0,0,0,0
+DP/style_popup_border	cs=80800000,0 nc=84800000,0 now=84800000,0 edges=1,1,1,1
+DP/style_visible	cs=10000000,0 nc=4c00000,100 now=14c00000,100 edges=3,26,3,3
+DP/style_message	cs=0,0 nc=4c00000,100 now=4c00000,100 edges=3,26,3,3
+DP/style_message_popup	cs=80000000,0 nc=84000000,0 now=84000000,0 edges=0,0,0,0
+DP/style_owner	cs=0,0 nc=4c00000,100 now=4c00000,100 edges=3,26,3,3
+DP/style_owned	cs=0,0 nc=4c00000,100 now=4c00000,100 edges=3,26,3,3
+DP/style_set_0	was=4c00000 now=4000000
+DP/family_desk_child	child=1,1 parent=desktop anc=desktop,self,desktop
+DP/family_desk_grandchild	child=1,1 parent=other anc=other,other,desktop
+DP/family_owned_by_grandchild	child=0,0 parent=desktop anc=desktop,self,desktop
+DP/family_owner	0
+DP/family_top	child=0,0 parent=0 anc=desktop,self,self
+DP/family_kid	child=0,1 parent=other anc=other,other,other
+DP/family_desk_itself	0 0
+DP/family_owned_by_kid	top=1 kid=0 parent=1 root=1
+DP/restyle_top	0:4000000(0,4000000) 80000000:84000000(80000000,84000000) 40000000:44000000(40000000,44000000) c0000000:c4000000(c0000000,c4000000) 800000:4800000(800000,4800000)
+DP/restyle_popup	0:4000000(0,4000000) 80000000:84000000(80000000,84000000) 40000000:44000000(40000000,44000000) c0000000:c4000000(c0000000,c4000000) 800000:4800000(800000,4800000)
+DP/restyle_child	0:0(0,0) 80000000:80000000(80000000,80000000) 40000000:40000000(40000000,40000000) c0000000:c0000000(c0000000,c0000000) 800000:800000(800000,800000)
+DP/restyle_desk_child	0:4000000(0,4000000) 80000000:84000000(80000000,84000000) 40000000:44000000(40000000,44000000) c0000000:c4000000(c0000000,c4000000) 800000:4800000(800000,4800000)
+DP/restyle_message	0:0(0,0) 80000000:80000000(80000000,80000000) 40000000:40000000(40000000,40000000) c0000000:c0000000(c0000000,c0000000) 800000:800000(800000,800000)
+DP/family_top_made_child	child=1,1 parent=desktop anc=desktop,self,desktop
+DP/family_kid_of_made_child	child=1,1 parent=other anc=other,other,desktop

@@ -1,0 +1,45 @@
+ZR/anon_empty	waiting
+ZR/anon_peek_while	waiting
+ZR/anon_after_write	ok=1 got=0 e=0
+ZR/anon_peek_later	3,0
+ZR/anon_left	3,0
+ZR/anon_with_data	ok=1 got=0 e=0
+ZR/anon_left_again	3,0
+ZR/anon_rest	ok=1 got=3 e=0
+ZR/anon_zero_write	1 0
+ZR/anon_after_zero_write	waiting
+ZR/anon_then_write	ok=1 got=0 e=0
+ZR/anon_drain	ok=1 got=1 e=0
+ZR/anon_plain_read_zero_write	waiting
+ZR/anon_plain_read_then	ok=1 got=2 e=0
+ZR/anon_after_close	ok=0 got=0 e=109
+ZR/anon_closed	ok=0 got=0 e=109
+ZR/byte_empty	waiting
+ZR/byte_peek_while	waiting
+ZR/byte_after_write	ok=1 got=0 e=0
+ZR/byte_peek_later	3,0
+ZR/byte_left	3,0
+ZR/byte_with_data	ok=1 got=0 e=0
+ZR/byte_left_again	3,0
+ZR/byte_rest	ok=1 got=3 e=0
+ZR/byte_zero_write	1 0
+ZR/byte_after_zero_write	waiting
+ZR/byte_then_write	ok=1 got=0 e=0
+ZR/byte_drain	ok=1 got=1 e=0
+ZR/byte_plain_read_zero_write	waiting
+ZR/byte_plain_read_then	ok=1 got=2 e=0
+ZR/byte_after_close	ok=0 got=0 e=109
+ZR/byte_closed	ok=0 got=0 e=109
+ZR/message_empty	waiting
+ZR/message_peek_while	waiting
+ZR/message_after_write	ok=0 got=0 e=234
+ZR/message_peek_later	3,3
+ZR/message_left	3,3
+ZR/message_with_data	ok=0 got=0 e=234
+ZR/message_left_again	3,3
+ZR/message_rest	ok=1 got=3 e=0
+ZR/message_zero_write	1 0
+ZR/message_after_zero_write	ok=1 got=0 e=0
+ZR/message_plain_read_zero_write	ok=1 got=0 e=0
+ZR/message_after_close	ok=0 got=0 e=109
+ZR/message_closed	ok=0 got=0 e=109

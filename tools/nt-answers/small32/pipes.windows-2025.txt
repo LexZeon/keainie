@@ -1,0 +1,228 @@
+Pipes/anon_read	23:0 i8 0,0 24:0 i40 type=0 way=2 most=1 now=1 in=4096 can=0 out=4096 room=4096 state=3 end=1
+Pipes/anon_write	23:0 i8 0,0 24:0 i40 type=0 way=2 most=1 now=1 in=4096 can=0 out=4096 room=4096 state=3 end=0
+Pipes/anon_read_state	1 e0 0 1 | 1 e0 1 4096 4096 1
+Pipes/anon_write_state	1 e0 0 1 | 1 e0 0 4096 4096 1
+Pipes/anon_read_3	23:0 i8 0,0 24:0 i40 type=0 way=2 most=1 now=1 in=4096 can=3 out=4096 room=4096 state=3 end=1
+Pipes/anon_write_3	23:0 i8 0,0 24:0 i40 type=0 way=2 most=1 now=1 in=4096 can=0 out=4096 room=4093 state=3 end=0
+Pipes/anon_set_message	87
+Pipes/anon_set_nowait	0
+Pipes/anon_set_nowait_write	231
+Pipes/nowait_read	1 e0 n3 abc
+Pipes/nowait_read_empty	0 e232 n0 
+Pipes/nowait_state	1 e0 1 1 | 1 e0 1 4096 4096 1
+Pipes/anon_set_nowait_write_empty	0
+Pipes/nowait_write_big	0
+Pipes/nowait_write_full	100
+Pipes/nowait_peek	1 e0 got=4 all=100 left=4294967292 
+Pipes/anon_read_closed	23:0 i8 0,1 24:0 i40 type=0 way=2 most=1 now=1 in=4096 can=100 out=4096 room=4096 state=4 end=1
+Pipes/anon_write_closed	23:0 i8 0,0 24:0 i40 type=0 way=2 most=1 now=0 in=4096 can=0 out=4096 room=4096 state=4 end=0
+Pipes/anon_read_closed_empty	23:0 i8 0,0 24:0 i40 type=0 way=2 most=1 now=1 in=4096 can=0 out=4096 room=4096 state=4 end=1
+Pipes/closed_empty_state	1 e0 0 1 | 1 e0 1 4096 4096 1
+Pipes/msg_server	23:0 i8 1,0 24:0 i40 type=1 way=2 most=4 now=1 in=1024 can=0 out=512 room=512 state=3 end=1
+Pipes/msg_client	23:0 i8 0,0 24:0 i40 type=1 way=2 most=4 now=1 in=1024 can=0 out=512 room=1024 state=3 end=0
+Pipes/msg_server_state	1 e0 2 1 | 1 e0 5 512 1024 4
+Pipes/msg_client_state	1 e0 0 1 | 1 e0 4 512 1024 4
+Pipes/msg_client_set_message	0
+Pipes/msg_client_state_2	1 e0 2 1 | 1 e0 4 512 1024 4
+Pipes/msg_set_bad	87
+Pipes/msg_set_type	87
+Pipes/msg_client_state_3	1 e0 2 1 | 1 e0 4 512 1024 4
+Pipes/set_23_bad	c000000d
+Pipes/set_23_bad_wait	c000000d
+Pipes/set_23_short	c0000004
+Pipes/get_23_short	c0000004
+Pipes/get_24_short	c0000004
+Pipes/listening	23:0 i8 0,0 24:0 i40 type=1 way=0 most=4294967295 now=1 in=0 can=0 out=0 room=0 state=2 end=1
+Pipes/listening_state	1 e0 0 1 | 1 e0 5 0 0 255
+Pipes/two_instances	23:0 i8 0,0 24:0 i40 type=1 way=0 most=4294967295 now=2 in=0 can=0 out=0 room=0 state=2 end=1
+Pipes/listening_peek	0 e230 got=57005 all=57005 left=57005 
+Pipes/write_only_state	1 e0 0 1 | 1 e0 0 0 0 1
+Pipes/write_only	23:0 i8 0,0 24:0 i40 type=0 way=0 most=1 now=1 in=0 can=0 out=0 room=0 state=3 end=0
+Pipes/write_only_set	0
+Pipes/write_attr_state	1 e0 0 1 | 1 e0 4 0 0 1
+Pipes/write_attr_set	0
+Pipes/disconnected_server	23:0 i8 1,0 24:0 i40 type=1 way=0 most=1 now=1 in=0 can=0 out=0 room=0 state=1 end=1
+Pipes/disconnected_client	23:c00000b0 i119 99,99 24:c00000b0 i119 type=1431655765 way=1431655765 most=1431655765 now=1431655765 in=1431655765 can=1431655765 out=1431655765 room=1431655765 state=1431655765 end=1431655765
+Pipes/disconnected_client_state	0 e233 dead 57005 | 0 e233 dead 57005 57005 57005
+Pipes/disconnected_peek	0 e230 got=57005 all=57005 left=57005 
+Pipes/send_3	1 e0 st=0 set=1
+Pipes/peek_two	1 e0 got=3 all=8 left=0 abc
+Pipes/info_two	23:0 i8 1,0 24:0 i40 type=1 way=2 most=4 now=1 in=4096 can=8 out=4096 room=4096 state=3 end=0
+Pipes/read_2	0 e234 n2 ab
+Pipes/peek_rest	1 e0 got=1 all=6 left=0 c
+Pipes/info_rest	23:0 i8 1,0 24:0 i40 type=1 way=2 most=4 now=1 in=4096 can=6 out=4096 room=4096 state=3 end=0
+Pipes/read_0_rest	0 e234 n0 
+Pipes/read_rest	1 e0 n1 c
+Pipes/read_next	1 e0 n5 defgh
+Pipes/peek_empty_message	1 e0 got=0 all=2 left=0 
+Pipes/info_empty_message	23:0 i8 1,0 24:0 i40 type=1 way=2 most=4 now=1 in=4096 can=2 out=4096 room=4096 state=3 end=0
+Pipes/read_empty_message	1 e0 n0 
+Pipes/read_0_of_message	0 e234 n0 
+Pipes/read_exact	1 e0 n2 xy
+Pipes/as_bytes_peek	1 e0 got=3 all=6 left=0 123
+Pipes/as_bytes_2	1 e0 n2 12
+Pipes/as_bytes_10	1 e0 n4 3456
+Pipes/as_bytes_next	1 e0 got=0 all=0 left=0 
+Pipes/as_bytes_left	0 e232 n0 
+Pipes/message_nowait_empty	0 e232 n0 
+Pipes/async_read	0 e997 st=103 set=0
+Pipes/async_read_more	0 e234 n4 st=80000005 long
+Pipes/async_read_now	1 e0 st=0 set=1 | 1 e0 n2 st=0 er
+Pipes/async_read_now_more	0 e234 st=80000005 set=1 | 0 e234 n4 st=80000005 long
+Pipes/async_read_now_end	1 e0 st=0 set=1 | 1 e0 n2 st=0 er
+Pipes/async_zero_read	0 e997 st=103 set=0
+Pipes/async_zero_read_done	0 e234 n0 st=80000005 
+Pipes/async_zero_read_left	1 e0 got=2 all=2 left=0 zz
+Pipes/async_after_zero	1 e0 n2 st=0 zz
+Pipes/async_empty_message	1 e0 n0 st=0 
+Pipes/closed_peek	1 e0 got=3 all=6 left=0 one
+Pipes/closed_read_1	0 e234 st=80000005 set=1 | 0 e234 n1 st=80000005 o
+Pipes/closed_read_2	1 e0 n2 st=0 ne
+Pipes/closed_read_3	1 e0 n3 st=0 two
+Pipes/closed_read_4	0 e109 st=103 set=0 | waiting
+Pipes/closed_peek_end	0 e109 got=57005 all=57005 left=57005 
+Pipes/bytes_read	0 e997 st=103 set=0
+Pipes/bytes_first	1 e0 n2 st=0 ab / waiting
+Pipes/bytes_empty_write	waiting / waiting
+Pipes/bytes_after_empty	1 e0 n2 st=0 cd / waiting
+Pipes/bytes_empty_first_peek	1 e0 got=0 all=0 left=0 
+Pipes/bytes_empty_first	1 e0 n2 st=0 ef
+Pipes/bytes_empty_second	waiting
+Pipes/bytes_zero_read	0 e997 st=103 set=0
+Pipes/bytes_zero_read_done	1 e0 n0 st=0 
+Pipes/bytes_zero_read_ready	1 e0 st=0 set=1 | 1 e0 n0 st=0 
+Pipes/bytes_zero_read_left	1 e0 st=0 set=1 | 1 e0 n2 st=0 gh
+Pipes/bytes_split	1 e0 n2 st=0 12 / 1 e0 n2 st=0 34 / 1 e0 n1 st=0 5
+Pipes/full_fits	1 e0 st=0 set=1
+Pipes/full_waits	0 e997 st=103 set=0
+Pipes/full_shape	23:0 i8 0,0 24:0 i40 type=0 way=2 most=4 now=1 in=4096 can=0 out=4096 room=0 state=3 end=1
+Pipes/full_shape_other	23:0 i8 0,0 24:0 i40 type=0 way=2 most=4 now=1 in=4096 can=8000 out=4096 room=4096 state=3 end=0
+Pipes/full_peek	1 e0 got=4 all=8000 left=4294967292 zzzz
+Pipes/full_read_1000	1 e0 n1000 st=0 zzzzzzzzzzzzzzzzzzzz / waiting
+Pipes/full_read_3500	1 e0 n3500 st=0 zzzzzzzzzzzzzzzzzzzz / 1 e0 n4000 st=0 zzzzzzzzzzzzzzzzzzzz
+Pipes/full_read_rest	1 e0 n3500 st=0 zzzzzzzzzzzzzzzzzzzz / 1 e0 n4000 st=0 zzzzzzzzzzzzzzzzzzzz
+Pipes/big_write	0 e997 st=103 set=0
+Pipes/big_peek	1 e0 got=4 all=60000 left=4294967292 zzzz
+Pipes/big_read	1 e0 n50000 st=0 zzzzzzzzzzzzzzzzzzzz / waiting
+Pipes/big_cancel	0 e995 n0 st=c0000120 
+Pipes/big_cancel_peek	1 e0 got=0 all=0 left=0 
+Pipes/big_cancel_read	waiting
+Pipes/no_quota_write	0 e997 st=103 set=0
+Pipes/no_quota_peek	1 e0 got=4 all=5 left=4294967292 hell
+Pipes/no_quota_read	1 e0 n3 st=0 hel / waiting
+Pipes/no_quota_read_2	1 e0 n2 st=0 lo / 1 e0 n5 st=0 hello
+Pipes/cancel_one	1 e0 0 e995 n0 st=c0000120  / waiting
+Pipes/cancel_gone	0 e1168
+Pipes/cancel_all	1 0 e995 n0 st=c0000120 
+Pipes/cancel_none	0 e1168
+Pipes/cancel_io_none	1 e0
+Pipes/cancel_by_copy	1 0 e995 n0 st=c0000120 
+Pipes/close_copy	waiting
+Pipes/close_last	0 e109 n0 st=c000014b  st=c000014b
+Pipes/other_closed_read	0 e109 n0 st=c000014b 
+Pipes/other_closed_write	0 e109 n0 st=c000014b 
+Pipes/other_closed_write_now	0 e232 st=103 set=0
+Pipes/other_closed_read_now	0 e109 st=103 set=0
+Pipes/disconnect_reads	1 0 e233 n0 st=c00000b0  / 0 e233 n0 st=c00000b0 
+Pipes/disconnected_server_read	0 e233 st=103 set=0
+Pipes/disconnected_server_write	0 e233 st=103 set=0
+Pipes/disconnected_client_read	0 e233 st=103 set=0
+Pipes/disconnected_client_write	0 e233 st=103 set=0
+Pipes/disconnect_write	0 e233 n0 st=c00000b0 
+Pipes/disconnect_loses_data	0 e233 st=103 set=0
+Pipes/port_more	0 e997 | 0 e234 n3 key7 1
+Pipes/port_skip_more	0 e997 | 0 e234 1
+Pipes/port_skip	1 e0 | 0 e258 0
+Pipes/port_cancel	0 e997 | 0 e995 n0 1
+Pipes/read_ex	1 e0
+Pipes/routine	e0 n3 apc
+Pipes/read_ex_sleep	192
+Pipes/read_ex_now	1
+Pipes/routine	e0 n3 now
+Pipes/read_ex_now_sleep	192
+Pipes/write_ex	1
+Pipes/routine	e0 n3 out
+Pipes/write_ex_sleep	192
+Pipes/routine	e995 n0 now
+Pipes/read_ex_cancel_sleep	192
+Pipes/wait_handle_pending	258
+Pipes/wait_handle_done	0 st=0
+Pipes/connect_waits	0 e997 st=103 set=0
+Pipes/connect_cancel	0 e995 n0 st=c0000120 
+Pipes/connect_close	st=c000014b
+Pipes/connect_done	1 e0 n0 st=0 
+Pipes/connect_again	0 e535
+Pipes/open_busy	0 e231
+Pipes/wait_busy	0 e121 1
+Pipes/connect_closed	0 e232
+Pipes/wait_missing	0 e2
+Pipes/wait_no_name	0 e87
+Pipes/wait_free	1 e0
+Pipes/wait_default	0 e121 1
+Pipes/wait_new_instance	1 e0
+Pipes/wait_reconnect	1 e0
+Pipes/nowait_connect	0 e536
+Pipes/nowait_connected	0 e535
+Pipes/nowait_connect_closed	0 e232
+Pipes/disconnect_again	0 e233
+Pipes/nowait_connect_after	0 e536
+Pipes/nowait_open_after	1
+Pipes/sync_read_late	1 e0 n4 late
+Pipes/sync_read_closed	0 e109 n0 
+Pipes/sync_write_full	50 1
+Pipes/flush_empty	1
+Pipes/flush_waits	1 e0 1
+Pipes/flush_closed	0 e109
+Pipes/call	1 e0 n3 Rsk
+Pipes/transact_byte_mode	0 e230
+Pipes/transact	1 e0 n5 Rirst
+Pipes/transact_more	0 e234 n3 Rec
+Pipes/transact_unread	0 e231
+Pipes/transact_rest	1 e0 n3 ond
+Pipes/server_id	1 e0 1
+Pipes/client_id	1 e0 1
+Pipes/raw_peek_none	103 st0 i16 state=3 all=0 count=0 length=0 
+Pipes/raw_peek_empty	103 st0 i16 state=3 all=0 count=1 length=0 
+Pipes/raw_peek_three	103 st0 i16 state=3 all=5 count=3 length=0 
+Pipes/raw_peek_two	103 st0 i18 state=3 all=4 count=2 length=2 bc
+Pipes/raw_peek_half	103 st0 i17 state=3 all=3 count=2 length=1 c
+Pipes/raw_peek_no_room	103 st80000005 i16 state=3 all=3 count=2 length=1 
+Pipes/raw_peek_part	103 st80000005 i19 state=3 all=5 count=1 length=5 ghi
+Pipes/both_more	0 e997 st=80000005 set=1
+Pipes/both_more_packet	0 e234 n3 1
+Pipes/port_no_value	103 st80000005 i1
+Pipes/port_with_value	103 st80000005 i1
+Pipes/port_last	0 st0 i1
+Pipes/port_nothing	103
+Pipes/no_port_more	80000005 st80000005 i1 wait=0
+Pipes/open_after_server	0 e2
+Pipes/make_after_server	1 e0 23:0 i8 0,0 24:0 i40 type=0 way=2 most=4 now=0 in=0 can=0 out=0 room=0 state=4 end=0
+Pipes/write_0_listening	100536
+Pipes/write_0	0
+Pipes/write_0_closed	100232
+Pipes/read_0_closed	0 e109 n0 
+Pipes/flush_reader	0 e5
+Pipes/size_of_pipe	0 e0
+Pipes/bytes_across	1 e0 n5 abcde
+Pipes/bytes_across_peek	0 st0 i18 state=3 all=2 count=1 length=2 fg
+Pipes/bytes_across_rest	1 e0 n2 fg
+Pipes/child_connects	1 e0 n0 st=0 
+Pipes/child_says	1 e0 n5 st=0 hello
+Pipes/child_answers	1 e0 n28 st=0 1 e0 n5 first+1 e0 n
+Pipes/child_id	1
+Pipes/child_killed	0 e109 n0 st=c000014b 
+Pipes/their_name_first	0 e5
+Pipes/their_name_other_way	0 e5
+Pipes/their_name_join	1 e183 23:0 i8 1,0 24:0 i40 type=1 way=2 most=2 now=2 in=4096 can=0 out=4096 room=4096 state=2 end=1
+Pipes/their_name_full	0 e231
+Pipes/open_theirs	1 e0
+Pipes/their_message	1 e0 n7 welcome
+Pipes/their_id	1
+Pipes/their_shape	23:0 i8 1,0 24:0 i40 type=1 way=2 most=2 now=1 in=4096 can=0 out=4096 room=3996 state=3 end=0
+Pipes/their_end	0 e109 n0 
+Pipes/open_after_exit	0 e2
+Pipes/half_first	0 e234 n4 half
+Pipes/half_answer	1 e0 n11 1 e0 n3 way
+Pipes/half_answer_2	1 e0 n13 1 e0 n5 after
+Pipes/half_end	0 e109 n0 
+Pipes/many_writers	count=800 bad=0 e109

@@ -1,0 +1,13 @@
+inherited access=1FFFFF c27=00000000:one.exe c43=00000000:one.exe c60=00000000:one.exe" stay c18=00000000:0,5 c22=00000000:0 c21=C0000003:other,9 c0=C0000004:exit=0,mask=other,base=0 s88=00000000:one.exe
+parent access=101000 c27=00000000:one.exe c43=00000000:one.exe c60=00000000:one.exe c18=00000000:0,5 c22=00000000:0 c21=C0000003:other,9 c0=C0000004:exit=0,mask=other,base=0 s88=00000000:one.exe
+sibling access=103200 c27=00000000:one.exe c43=00000000:one.exe c60=00000000:one.exe" stay c18=00000000:0,5 c22=00000000:0 c21=C0000003:other,9 c0=C0000004:exit=0,mask=other,base=0 s88=00000000:one.exe
+sibling_changed access=103200 c27=00000000:one.exe c43=00000000:one.exe c60=00000000:one.exe" stay c18=00000000:0,1 c22=00000000:1 c21=C0000003:other,9 c0=C0000004:exit=0,mask=other,base=0 s88=00000000:one.exe
+parent_changed access=101000 c27=00000000:one.exe c43=00000000:one.exe c60=00000000:one.exe c18=00000000:0,2 c22=00000000:1 c21=C0000003:other,9 c0=C0000004:exit=0,mask=other,base=0 s88=00000000:one.exe
+sibling_set access=103200 c27=00000000:one.exe c43=00000000:one.exe c60=00000000:one.exe" stay c18=00000000:0,5 c22=00000000:1 c21=C0000003:other,9 c0=C0000004:exit=0,mask=other,base=0 s88=00000000:one.exe
+sibling_over access=103200 c27=00000000:one.exe c43=C0000001: c60=C000010A: c18=00000000:0,6 c22=00000000:1 c21=C0000003:other,9 c0=C0000004:exit=0,mask=other,base=0 s88=00000000:one.exe
+sibling_over_set access=103200 c27=00000000:one.exe c43=C0000001: c60=C000010A: c18=00000000:0,3 c22=00000000:1 c21=C0000003:other,9 c0=C0000004:exit=0,mask=other,base=0 s88=00000000:one.exe
+mine_over access=1FFFFF c27=00000000:one.exe c43=C0000001: c60=C000010A: c18=00000000:0,3 c22=00000000:1 c21=C0000003:other,9 c0=C0000004:exit=0,mask=other,base=0 s88=00000000:one.exe
+dup=1
+given access=1FFFFF c27=00000000:one.exe c43=C0000001: c60=C000010A: c18=00000000:0,3 c22=00000000:1 c21=C0000003:other,9 c0=C0000004:exit=0,mask=other,base=0 s88=00000000:one.exe
+never_asked_over access=1FFFFF c27=00000000:one.exe c43=C0000001: c60=C000010A: c18=00000000:0,6 c22=00000000:1 c21=C0000003:other,9 c0=C0000004:exit=0,mask=other,base=0 s88=00000000:one.exe
+never_asked_killed access=1FFFFF c27=00000000:one.exe c43=C0000001: c60=C000010A: c18=00000000:0,1 c22=00000000:1 c21=C0000003:other,9 c0=C0000004:exit=0,mask=other,base=0 s88=00000000:one.exe

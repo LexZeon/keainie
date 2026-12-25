@@ -345,7 +345,7 @@ fn run_thread(start: unsafe extern "C" fn()) -> (Vec<Logged>, usize, Vec<u32>) {
     std::thread::scope(|s| {
         s.spawn(|| {
             let thread = Thread::new(&process).unwrap();
-            thread.run_until_exit(start as *const () as u64, 0, 0, 0);
+            thread.run_until_exit(start as *const () as u64, thread.first_context(0, 0, 0));
             assert!(!thread.in_windows(), "回到了 Mac 这一侧");
             assert!(!base_host::callback::active(), "没有挂着的回调");
             assert_eq!(user_callback(0, &[]).unwrap_err().0, NOT_IMPLEMENTED, "不在回答系统调用");

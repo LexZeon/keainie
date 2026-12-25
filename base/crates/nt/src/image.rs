@@ -32,7 +32,7 @@ pub struct Image<S> {
     /// （image_twice、image_again）。不能换地方的一开始就定了，是文件里写的地址
     home: Mutex<Option<u64>>,
     preferred: u64,
-    /// 没人占着就放这里，每个进程都一样（[`Source::usual_place`]）。只能放在低处的 32 位映像没有
+    /// 没人占着就放这里，每个进程都一样（[`Source::usual_place`]、[`beside`]）
     usual: Option<u64>,
     /// 系统会替它改的才有
     relocations: Option<Relocations>,
@@ -90,6 +90,20 @@ fn shared((_, protect): &(Range<u64>, u32)) -> bool {
     [space::PAGE_READWRITE, space::PAGE_EXECUTE_READWRITE].contains(protect)
 }
 
+/// 只能放在低处的：32 位的（放到 4 GB 以上就改不了重定位了），和 32 位程序的进程（`narrow`）里自己写的地址在 4 GB 以下的
+/// 64 位映像：微软安全博客「Software defense: mitigating common exploitation techniques」说基址在 4 GB 以下的 64 位映像随机化时不出
+/// 4 GB，借来的 wow64cpu.dll 靠它，32 位代码要跳得到
+fn stays_low(is_64: bool, preferred: u64, narrow: bool) -> bool {
+    !is_64 || narrow && preferred <= u32::MAX.into()
+}
+
+/// 能挪的 32 位 exe 平时放在哪：真 Windows 放在自己写的地址附近，都在 16 MB 以下，同一个文件每个进程一样（homes32.c 的 `same_*`、
+/// `exe_below_16m`、`exe_not_as_written`），不和 dll 挤在一起。一个进程只有一个 exe，不用排：写的地址往后一格。2 GB 以下放不下的没有
+fn beside(preferred: u64, size: u64) -> Option<u64> {
+    let at = preferred.checked_add(space::GRANULARITY)?;
+    (at.is_multiple_of(space::GRANULARITY) && at.checked_add(size)? <= 1 << 31).then_some(at)
+}
+
 impl<S: Source> Image<S> {
     fn open(file: &S, identity: &S::Identity) -> Result<Image<S>, Status> {
         let file_size = file.size()?;
@@ -122,9 +136,13 @@ impl<S: Source> Image<S> {
         };
         let parts = parts_of(&image);
         let preferred = image.preferred_base;
-        let place = || S::usual_place(identity, size);
-        // 能挪的 64 位映像每个进程都放在同一处，摆好的样子也就一样：只摆一份大家用。有共用的节的不行，见 may_be_kept
-        let alike = image.may_move() && image.is_64 && !parts.iter().any(shared);
+        let low = stays_low(image.is_64, preferred, crate::wow::is_on());
+        let place = || match low && !image.is_dll() {
+            true => beside(preferred, size),
+            false => S::usual_place(identity, size, low),
+        };
+        // 能挪的映像每个进程都放在同一处，摆好的样子也就一样：只摆一份大家用。有共用的节的不行，见 may_be_kept
+        let alike = image.may_move() && !parts.iter().any(shared);
         let common = match alike.then(place).flatten() {
             None => None,
             Some(home) => S::prepared(identity, home, size, |memory| {
@@ -140,7 +158,7 @@ impl<S: Source> Image<S> {
             None => {
                 let source = S::memory(size).ok_or(Status::NO_MEMORY)?;
                 let relocations = source.edit(size, fill)??;
-                let usual = (relocations.is_some() && image.is_64).then(place).flatten();
+                let usual = relocations.as_ref().and_then(|_| place());
                 (source, usual, relocations, None)
             }
         };
@@ -151,7 +169,9 @@ impl<S: Source> Image<S> {
             size,
             parts,
             is_64: image.is_64,
-            other_machine: image.machine != MACHINE_AMD64,
+            // 32 位程序的进程里两种都是自己的（tools/nt-answers/windows32 的 NtMapViewOfSection）
+            other_machine: image.machine != MACHINE_AMD64
+                && !(image.machine == base_pe::MACHINE_I386 && crate::wow::is_on()),
             entry: image.entry_rva,
             home: Mutex::new((!moves).then_some(preferred)),
             preferred,
@@ -190,10 +210,13 @@ impl<S: Source> Image<S> {
         let at = at().ok_or(Status::NO_MEMORY)?;
         let moved = match (&self.prepared, self.usual, &self.relocations) {
             (Some(own), Some(usual), _) => {
-                if at != usual {
-                    let _ = own.set(self.own_copy(usual, at)?);
+                // 32 位的放不到 4 GB 以上，和下面改不了的一样：改回文件里写的地址
+                let moved = self.is_64 || at <= u32::MAX.into();
+                let to = if moved { at } else { self.preferred };
+                if to != usual {
+                    let _ = own.set(self.own_copy(usual, to)?);
                 }
-                true
+                moved
             }
             (_, _, Some(relocations)) => self.source.edit(self.size, |memory| relocations.apply(at, memory))?.is_ok(),
             _ => false,
@@ -222,6 +245,10 @@ impl<S> Image<S> {
     pub fn is_64(&self) -> bool {
         self.is_64
     }
+    /// 只能放在低处的（[`stays_low`]）
+    pub fn stays_low(&self) -> bool {
+        stays_low(self.is_64, self.preferred, crate::wow::is_on())
+    }
     /// 定了就是定在哪
     pub fn home(&self) -> Option<u64> {
         *lock(&self.home)
@@ -238,6 +265,10 @@ impl<S> Image<S> {
     /// 放在哪：定了的，还没定的是平时放的地方（[`Source::usual_place`]）
     pub fn home_or_usual(&self) -> Option<u64> {
         self.home().or(self.usual)
+    }
+    /// 定在了别处，不是平时放的地方
+    fn is_elsewhere(&self) -> bool {
+        self.home().zip(self.usual).is_some_and(|(home, usual)| home != usual)
     }
     /// 平时放的地方。[`Image::settle`] 里定地方时用，和 [`Image::preferred`] 一样不碰锁
     pub fn usual(&self) -> Option<u64> {
@@ -322,6 +353,10 @@ impl<S: Source> Images<S> {
         let identity = file.identity()?;
         // 摆的时候一直锁着：别的线程正好也要同一个的话，等它摆完直接用
         let mut placed = lock(&self.0);
+        // 留着的那份放在别处（那时常放的地方有人占着），现在也没人用了：重来，占着的人走了就放得回去（homes32.c 的 `taken_*_back_home`）
+        if placed.last.as_ref().is_some_and(|last| Arc::strong_count(last) == 1 && last.is_elsewhere()) {
+            placed.last = None;
+        }
         placed.known.retain(|(_, image)| image.strong_count() > 0);
         let found = placed.known.iter().find(|(known, _)| *known == identity).and_then(|(_, image)| image.upgrade());
         let image = match found {
@@ -344,13 +379,18 @@ mod tests {
 
     /// 内容放在内存里的来源；共用的那几份记在线程自己的一张表里，摆了几次记在旁边
     struct Fake(RefCell<Vec<u8>>, bool);
+    /// 哪个文件、放在哪，摆好的内容
+    type Common = ((u64, u64), Vec<u8>);
     thread_local! {
-        static COMMON: RefCell<Vec<(u64, Vec<u8>)>> = const { RefCell::new(Vec::new()) };
+        static COMMON: RefCell<Vec<Common>> = const { RefCell::new(Vec::new()) };
         static MADE: Cell<usize> = const { Cell::new(0) };
     }
     /// 和文件里写的差 0x7ff0_0001_0000：加在重定位表自己身上，表变了、还合格
     const USUAL: u64 = 0x7ff1_8001_0000;
     const PREFERRED: u64 = 0x1_8000_0000;
+    /// 32 位的
+    const LOW_USUAL: u64 = 0x7654_0000;
+    const LOW_PREFERRED: u64 = 0x40_0000;
 
     impl Source for Fake {
         type File = ();
@@ -371,8 +411,8 @@ mod tests {
         fn identity(&self) -> Result<u64, Status> {
             Ok(self.0.borrow().iter().fold(7, |h: u64, b| h.wrapping_mul(31).wrapping_add((*b).into())))
         }
-        fn usual_place(_: &u64, _: u64) -> Option<u64> {
-            Some(USUAL)
+        fn usual_place(_: &u64, _: u64, low: bool) -> Option<u64> {
+            Some(if low { LOW_USUAL } else { USUAL })
         }
         fn prepared(
             identity: &u64,
@@ -380,8 +420,8 @@ mod tests {
             size: u64,
             fill: impl FnOnce(&mut [u8]) -> Result<bool, Status>,
         ) -> Result<Option<Fake>, Status> {
-            assert_eq!(home, USUAL);
-            let found = COMMON.with_borrow(|all| all.iter().find(|(id, _)| id == identity).map(|(_, m)| m.clone()));
+            let key = (*identity, home);
+            let found = COMMON.with_borrow(|all| all.iter().find(|(id, _)| *id == key).map(|(_, m)| m.clone()));
             let bytes = match found {
                 Some(bytes) => bytes,
                 None => {
@@ -390,7 +430,7 @@ mod tests {
                         return Ok(None);
                     }
                     MADE.set(MADE.get() + 1);
-                    COMMON.with_borrow_mut(|all| all.push((*identity, bytes.clone())));
+                    COMMON.with_borrow_mut(|all| all.push((key, bytes.clone())));
                     bytes
                 }
             };
@@ -448,6 +488,118 @@ mod tests {
         Fake(RefCell::new(f), true)
     }
     const CODE: u32 = 0x6000_0020;
+
+    /// 和 [`dll`] 一样，给 32 位程序的：指针在 0x1008，4 个字节，重定位是 HIGHLOW。`kind` 是文件头的 Characteristics
+    fn narrow(kind: u16) -> Fake {
+        let mut f = vec![0u8; 0x800];
+        let mut put = |at: usize, bytes: &[u8]| f[at..at + bytes.len()].copy_from_slice(bytes);
+        put(0, b"MZ");
+        put(0x3c, &0x80u32.to_le_bytes());
+        put(0x80, b"PE\0\0");
+        for (at, value) in [(0x84, base_pe::MACHINE_I386), (0x86, 2), (0x94, 224), (0x96, kind), (0x98, 0x10b)] {
+            put(at, &value.to_le_bytes());
+        }
+        let o = 0x98;
+        for (at, value) in
+            [(16, 0x1000), (28, LOW_PREFERRED as u32), (32, 0x1000), (36, 0x200), (56, 0x3000), (60, 0x400), (92, 16)]
+        {
+            put(o + at, &u32::to_le_bytes(value));
+        }
+        for (at, value) in [(40, 6u16), (48, 6), (68, 3), (70, 0x140)] {
+            put(o + at, &value.to_le_bytes());
+        }
+        put(o + 96 + 40, &0x2000u32.to_le_bytes());
+        put(o + 96 + 44, &12u32.to_le_bytes());
+        for (at, name, rva, raw, flags) in
+            [(o + 224, b".text\0\0\0", 0x1000u32, 0x400u32, CODE), (o + 264, b".reloc\0\0", 0x2000, 0x600, 0x4200_0040)]
+        {
+            put(at, name);
+            for (i, value) in [0x200, rva, 0x200, raw].into_iter().enumerate() {
+                put(at + 8 + i * 4, &value.to_le_bytes());
+            }
+            put(at + 36, &flags.to_le_bytes());
+        }
+        put(0x408, &(LOW_PREFERRED as u32 + 0x1000).to_le_bytes());
+        put(0x600, &0x1000u32.to_le_bytes());
+        put(0x604, &12u32.to_le_bytes());
+        put(0x608, &0x3008u16.to_le_bytes());
+        Fake(RefCell::new(f), true)
+    }
+    const NARROW_DLL: u16 = 0x2102;
+    const NARROW_EXE: u16 = 0x102;
+
+    /// 指针改成了什么、文件头里写着放在哪，32 位的
+    fn narrow_says(source: &Fake) -> (u64, u64) {
+        let memory = source.0.borrow();
+        let at = |i: usize| u32::from_le_bytes(memory[i..i + 4].try_into().unwrap()).into();
+        (at(0x1008), at(0x98 + 28))
+    }
+
+    /// 32 位的也只摆一份（homes32.c 的 `same_*`）。有人占着的另抄一份；放到了 4 GB 以上的改回文件里写的样子，
+    /// 地址也说文件里写的，不说挪过了
+    #[test]
+    fn processes_share_one_laid_out_32_bit_copy() {
+        let file = narrow(NARROW_DLL);
+        let open = || Images::default().open(&file).unwrap();
+        let (first, second, third) = (open(), open(), open());
+        assert_eq!(MADE.get(), 1);
+        assert_eq!((first.home(), first.usual(), first.not_at()), (None, Some(LOW_USUAL), Some(LOW_PREFERRED)));
+        assert_eq!(first.settle(|| Some(LOW_USUAL)), Ok(LOW_USUAL));
+        assert_eq!(narrow_says(first.source()), (LOW_USUAL + 0x1000, LOW_USUAL));
+        for (image, at, home) in [(&second, 0x12_0000, 0x12_0000), (&third, 0x7_1234_0000, LOW_PREFERRED)] {
+            assert_eq!(image.settle(|| Some(at)), Ok(home));
+            assert_eq!(narrow_says(image.source()), (home + 0x1000, home));
+        }
+        assert_eq!(narrow_says(first.source()), (LOW_USUAL + 0x1000, LOW_USUAL), "大家的那份不动");
+        assert_eq!(MADE.get(), 1);
+    }
+
+    /// 32 位的 exe 不和 dll 挤：在自己写的地址后面，每个进程也是一样的（homes32.c 的 `exe_below_16m`、`exe_not_as_written`）
+    #[test]
+    fn a_32_bit_program_sits_next_to_its_written_address() {
+        let image = Images::default().open(&narrow(NARROW_EXE)).unwrap();
+        assert_eq!((image.usual(), MADE.get()), (Some(LOW_PREFERRED + 0x1_0000), 1));
+        for (written, size, at) in [
+            (0x40_0000, 0x1000, Some(0x41_0000)),
+            (0x7fff_0000, 0x1000, None),
+            (0x40_0000, 0x7fc0_0000, None),
+            (0xffff_0000, 0x1000, None),
+            (0x40_1000, 0x1000, None),
+            (u64::MAX, 1, None),
+        ] {
+            assert_eq!(beside(written, size), at, "{written:#x} {size:#x}");
+        }
+    }
+
+    /// 32 位程序的进程里，写着 4 GB 以下地址的 64 位映像也留在低处；64 位的进程里不用
+    #[test]
+    fn which_images_stay_low() {
+        for (is_64, preferred, narrow, low) in [
+            (false, 0x1000_0000, false, true),
+            (false, 0x1000_0000, true, true),
+            (true, 0x7a40_0000, true, true),
+            (true, 0x7a40_0000, false, false),
+            (true, 0x1_8000_0000, true, false),
+        ] {
+            assert_eq!(stays_low(is_64, preferred, narrow), low, "{is_64} {preferred:#x} {narrow}");
+        }
+    }
+
+    /// 留着给下一次用的那份放在别处的，没人用了就不留：占着的人可能走了，再装放回常放的地方（homes32.c 的 `taken_*_back_home`）。
+    /// 还有人用着的照旧是同一份
+    #[test]
+    fn an_unused_copy_that_was_put_elsewhere_is_not_reused() {
+        let (images, file) = (Images::default(), narrow(NARROW_DLL));
+        let first = images.open(&file).unwrap();
+        first.settle(|| Some(0x12_0000)).unwrap();
+        assert!(Arc::ptr_eq(&first, &images.open(&file).unwrap()), "还有人用着");
+        drop(first);
+        let again = images.open(&file).unwrap();
+        assert_eq!(again.home(), None);
+        again.settle(|| Some(LOW_USUAL)).unwrap();
+        drop(again);
+        assert_eq!(images.open(&file).unwrap().home(), Some(LOW_USUAL), "放在平时那处的还留着");
+    }
 
     /// 指针改成了什么、文件头里写着放在哪
     fn says(source: &Fake) -> (u64, u64) {

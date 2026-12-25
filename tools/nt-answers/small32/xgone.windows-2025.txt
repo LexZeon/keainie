@@ -1,0 +1,22 @@
+XO/mine_first	1 read=a then=0
+XO/theirs_first	1 then=0
+XO/read_only	1 then=0
+XO/close_source	1 then=0
+XO/two_there	1 then=0
+XO/dup_there	1 then=0
+XO/back	1 then=0
+XO/other_open	1 then=e5 last=0
+XO/opened_there	open=1 e5 then=0
+XO/marked_here	e5 read=a then=0
+XO/marked_there	1 e5 then=0
+XO/marked_before	e5 then=0
+XO/unmarked_there	1 1 then=1
+XO/unmarked_on_close	1 e=0 1 then=0
+XO/renamed	e=0 0,1 then=0
+XO/quit	1 then=0
+XO/killed	1 then=0
+XO/killed_first	1 then=0
+XO/inherited	1 read=a then=0
+XO/inherited_kept	1 then=0
+XO/folder	1 1 then=0
+XO/folder_empty	1

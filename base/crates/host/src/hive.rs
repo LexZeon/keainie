@@ -546,7 +546,7 @@ mod tests {
 
     fn plain() -> Registry {
         let registry = Registry::new("S-1-5-21-1");
-        assert!(registry.attach_seed(registry.to_seed().into(), 5));
+        assert!(registry.attach_seed(std::sync::Arc::new(registry.to_seed()), 5));
         registry
     }
     /// 一个「进程」：锁跟着每次打开走，同一个进程里开两回和两个进程一样
@@ -614,7 +614,7 @@ mod tests {
         make(&a, r"\Vendor", 0);
         for round in 0..20u8 {
             a.listen();
-            let open = OpenKey::new(a.open(None, &path(r"\Vendor"), 0).unwrap());
+            let open = OpenKey::new(a.open(None, &path(r"\Vendor"), 0).unwrap(), 0);
             let event = Arc::new(base_nt::Event::new(true, false));
             open.watch(None, REG_NOTIFY_CHANGE_LAST_SET, false, Arc::clone(&event)).unwrap();
             assert!(!event.is_set());

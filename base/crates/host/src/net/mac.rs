@@ -459,9 +459,11 @@ const IPV6_PKTINFO: i32 = 46;
 const IPV6_RECVPKTINFO: i32 = 61;
 const IPV6_DONTFRAG: i32 = 62;
 
-/// 一条一条换（文档「WSACMSGHDR」：长度 8 个字节、级别、种类，后面是数据，8 个字节对齐；
+/// 一条一条换（文档「WSACMSGHDR」：长度和指针一样宽、级别、种类，后面是数据，照指针的宽度对齐——32 位程序（`narrow`）的长度
+/// 是 4 个字节、按 4 对齐，tools/nt-answers/net32 的 `recvmsg_control`；
 /// 「IPPROTO_IP Socket Options」「IPPROTO_IPV6 Socket Options」：每个选项答的是哪种数据）。`room` 放不下的不放
-pub fn control(mac: &[u8], room: usize) -> Control {
+pub fn control(mac: &[u8], room: usize, narrow: bool) -> Control {
+    let wide = base_nt::socket::wide_of(narrow);
     let (mut out, mut cut, mut at, mut needed) = (Vec::new(), false, 0, 0);
     let word = |at: usize| Some(u32::from_ne_bytes(mac.get(at..at + 4)?.try_into().ok()?));
     while let (Some(len), Some(level), Some(kind)) = (word(at), word(at + 4), word(at + 8)) {
@@ -481,17 +483,17 @@ pub fn control(mac: &[u8], room: usize) -> Control {
             (IP6, IPV6_TCLASS) => (39, first.to_le_bytes().to_vec()),
             _ => continue,
         };
-        let size = 16 + data.len();
-        needed += (size as u32).next_multiple_of(8);
+        let size = wide + 8 + data.len();
+        needed += (size as u32).next_multiple_of(wide as u32);
         if cut || out.len() + size > room {
             cut = true;
             continue;
         }
-        out.extend_from_slice(&(size as u64).to_le_bytes());
+        out.extend_from_slice(&(size as u64).to_le_bytes()[..wide]);
         out.extend_from_slice(&level.to_le_bytes());
         out.extend_from_slice(&kind.to_le_bytes());
         out.extend_from_slice(&data);
-        out.resize(out.len().next_multiple_of(8).min(room), 0);
+        out.resize(out.len().next_multiple_of(wide).min(room), 0);
     }
     Control { bytes: out, cut, needed }
 }

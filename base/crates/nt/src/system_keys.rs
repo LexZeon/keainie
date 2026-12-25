@@ -10,6 +10,7 @@
 
 use crate::info::Machine;
 use crate::registrar::{Data, Root, Step, REG_BINARY, REG_DWORD, REG_SZ};
+use crate::registry::view;
 use crate::zone::{Rule, Zone};
 
 /// 我们报的版本：和运行时的 ntdll 不看登记项时自己报的一样（10.0.19045，它有登记项就照登记项）
@@ -322,14 +323,57 @@ pub fn steps(facts: &Facts) -> Vec<Step> {
             put("~MHz", Data::Number(facts.mhz));
         }
     }
+    steps.extend(low(&steps));
     steps
 }
+
+/// 32 位程序看到的那一份（[`view`]）：两边共用的是链接，不共用的照抄；两个程序文件夹是 `(x86)` 的
+/// （`tools/nt-answers/wowreg.c` 的 program_files_dir、common_files_dir）
+fn low(steps: &[Step]) -> Vec<Step> {
+    let machine = |full: &str| parts(full.strip_prefix(r"\REGISTRY\MACHINE\").unwrap_or(full));
+    let key =
+        |path: &[String]| Step::Key { root: Root::LocalMachine, path: path.to_vec(), replace: false, default: None };
+    let mut out = Vec::new();
+    for (link, target) in view::links() {
+        let (link, target) = (machine(&link), machine(&target));
+        // 指着的那把真 Windows 上都在（wowmark.c 的 there_*）：列得出来的要打得开
+        out.push(key(&target));
+        let to = Data::Link(format!(r"\REGISTRY\MACHINE\{}", target.join(r"\")));
+        out.push(Step::Value { root: Root::LocalMachine, path: link, name: view::LINK_VALUE.into(), data: to });
+    }
+    let there =
+        |path: &[String]| view::narrow_parts(&[&["REGISTRY".to_string(), "MACHINE".to_string()], path].concat());
+    for step in steps {
+        match step {
+            Step::Key { root: Root::LocalMachine, path, .. } => {
+                out.extend(there(path).map(|path| key(&path[2..])));
+            }
+            Step::Value { root: root @ Root::LocalMachine, path, name, data } => {
+                let data = match name.as_str() {
+                    "ProgramFilesDir" => Data::Text(r"C:\Program Files (x86)".into()),
+                    "CommonFilesDir" => Data::Text(r"C:\Program Files (x86)\Common Files".into()),
+                    _ => data.clone(),
+                };
+                let value =
+                    |path: Vec<String>| Step::Value { root: *root, path: path[2..].to_vec(), name: name.clone(), data };
+                out.extend(there(path).map(value));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// 装程序的文件夹登记在这几个值里，真 Windows 上也都在
+const PROGRAMS: [&str; 2] = ["ProgramFilesDir", "CommonFilesDir"];
 
 /// 登记着的用户文件夹、大家的文件夹（两把 `Shell Folders`），从 C: 的根算起。真 Windows 上它们都在（`sysreg.c` 里 `SHGetFolderPath` 答的
 /// 和登记的一样），不在的话不带「建」的标志问它就答没有（文档「SHGetFolderPathW」）。摆登记项的时候一起建
 pub fn folders(steps: &[Step]) -> Vec<String> {
     let of = |step: &Step| match step {
-        Step::Value { path, data: Data::Text(text), .. } if path.last().is_some_and(|last| last == "Shell Folders") => {
+        Step::Value { path, name, data: Data::Text(text), .. }
+            if path.last().is_some_and(|last| last == "Shell Folders") || PROGRAMS.contains(&name.as_str()) =>
+        {
             text.strip_prefix(r"C:\").filter(|folder| !folder.starts_with("Windows")).map(str::to_string)
         }
         _ => None,
@@ -390,10 +434,24 @@ pub fn valid_machine_guid(text: &str) -> bool {
         })
 }
 
+/// [`steps`] 这一版摆出来什么的记号：存着的种子按它（和 [`Facts`]）认是不是这一版做的，开门时不用把几千步摆一遍再算
+/// （1.7 毫秒）。表、转向的规矩改了，下面的 `the_print_is_the_one_of_this_version` 会说新的是多少
+pub const PRINT: u64 = 0x28a4_6439_1655_a74b;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::registry::Registry;
+
+    #[test]
+    fn the_print_is_the_one_of_this_version() {
+        let machine = Machine { processors: 3, physical_pages: 1 << 20, signature: 0x906EA };
+        let facts = Facts { machine: &machine, vendor: "V", processor: "P", mhz: 1, computer: "C", guid: GUID };
+        let hash = format!("{:?}", steps(&facts))
+            .bytes()
+            .fold(0xcbf2_9ce4_8422_2325u64, |hash, b| (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+        assert_eq!(PRINT, hash, "登记项变了：PRINT 改成 {hash:#x}");
+    }
 
     const COMPUTER: &str = "DESKTOP-K4E1N2E";
     const GUID: &str = "0a1b2c3d-0000-4000-8000-0123456789ab";
@@ -411,7 +469,7 @@ mod tests {
         let mut tree = crate::registrar::Tree::new("S-1-5-21-1");
         tree.register(&steps(&facts));
         let registry = Registry::new("S-1-5-21-1");
-        assert!(registry.attach_seed(tree.to_bytes().into(), 0));
+        assert!(registry.attach_seed(std::sync::Arc::new(tree.to_bytes()), 0));
         registry
     }
 
@@ -497,10 +555,13 @@ mod tests {
             r"Users\Keainie\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup",
             r"Users\Public\Desktop",
             r"ProgramData\Microsoft\Windows\Templates",
+            r"Program Files\Common Files",
+            r"Program Files (x86)\Common Files",
         ] {
             assert!(folders.iter().any(|f| f == want), "{want}");
         }
-        assert!(folders.iter().all(|f| ["Users", "ProgramData"].contains(&f.split('\\').next().unwrap())));
+        let known = ["Users", "ProgramData", "Program Files", "Program Files (x86)"];
+        assert!(folders.iter().all(|f| known.contains(&f.split('\\').next().unwrap())));
     }
 
     /// 版本要和程序问 ntdll 得来的一样：登记项里是几，它就答几

@@ -33,6 +33,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         {
             return Err(Status::ACCESS_VIOLATION);
         }
+        let io_status_block = crate::request::program_block(io_status_block);
         let event = match a.handle(1) {
             0 => None,
             handle => match self.handles.get(handle)?.object {

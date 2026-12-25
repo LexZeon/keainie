@@ -18,6 +18,8 @@ const CONTEXT_EX: usize = 0x4d0;
 const RECORD: usize = 0x4f0;
 /// 出错时的 rip、cs、eflags、rsp、ss，给往回找栈帧用（`.seh_pushframe`）
 const MACHINE_FRAME: usize = 0x590;
+/// 记录有多大
+pub const RECORD_SIZE: usize = 0x98;
 /// 记录最多带几个参数（文档「EXCEPTION_RECORD structure」的 EXCEPTION_MAXIMUM_PARAMETERS）
 pub const MOST_PARAMETERS: usize = 15;
 
@@ -31,6 +33,20 @@ pub fn frame_at(rsp: u64) -> u64 {
 /// 不带扩展寄存器（ContextFlags 里没有 CONTEXT_XSTATE）：照 Wine 的 `context_init_xstate( context, NULL )` 填 CONTEXT_EX。
 pub fn frame(context: &[u8; SIZE], code: Status, information: &[u64]) -> [u8; FRAME_SIZE] {
     assert!(information.len() <= MOST_PARAMETERS, "记录最多带 15 个参数");
+    let mut record = [0u8; RECORD_SIZE];
+    let mut put = |at: usize, bytes: &[u8]| record[at..at + bytes.len()].copy_from_slice(bytes);
+    // 记录：状态码、标志 0（能接着执行）、没有套着的记录、出错的地址、参数
+    put(0, &code.0.to_le_bytes());
+    put(0x10, &crate::context::rip_of(context).to_le_bytes());
+    put(0x18, &(information.len() as u32).to_le_bytes());
+    for (i, value) in information.iter().enumerate() {
+        put(0x20 + 8 * i, &value.to_le_bytes());
+    }
+    frame_with(context, &record)
+}
+
+/// 同 [`frame`]，记录是现成的（`NtRaiseException`）
+pub fn frame_with(context: &[u8; SIZE], record: &[u8; RECORD_SIZE]) -> [u8; FRAME_SIZE] {
     let mut frame = [0u8; FRAME_SIZE];
     frame[..SIZE].copy_from_slice(context);
     let mut put = |at: usize, bytes: &[u8]| frame[at..at + bytes.len()].copy_from_slice(bytes);
@@ -40,13 +56,7 @@ pub fn frame(context: &[u8; SIZE], code: Status, information: &[u64]) -> [u8; FR
         put(CONTEXT_EX + 8 * i + 4, &length.to_le_bytes());
     }
     let rip = crate::context::rip_of(context);
-    // 记录：状态码、标志 0（能接着执行）、没有套着的记录、出错的地址、参数
-    put(RECORD, &code.0.to_le_bytes());
-    put(RECORD + 0x10, &rip.to_le_bytes());
-    put(RECORD + 0x18, &(information.len() as u32).to_le_bytes());
-    for (i, value) in information.iter().enumerate() {
-        put(RECORD + 0x20 + 8 * i, &value.to_le_bytes());
-    }
+    put(RECORD, record);
     let segments = crate::context::segments_of(context);
     put(MACHINE_FRAME, &rip.to_le_bytes());
     put(MACHINE_FRAME + 8, &u64::from(segments.cs).to_le_bytes());
@@ -121,13 +131,16 @@ pub enum Divisor {
 /// 照「Instruction Format」和「64-Bit Mode」两节，只认 64 位模式。`byte(i)` 给指令的第 i 个字节，`registers` 按编码的顺序
 /// （rax、rcx、rdx、rbx、rsp、rbp、rsi、rdi、r8～r15），`rip` 是这条指令的地址。
 /// 不是这几种指令、或者带 fs、gs 段前缀（基址要另外问），答 None。
-pub fn divisor(byte: impl Fn(usize) -> u8, registers: &[u64; 16], rip: u64) -> Option<Divisor> {
+pub fn divisor(byte: impl Fn(usize) -> u8, registers: &[u64; 16], rip: u64, narrow: bool) -> Option<Divisor> {
     let (mut i, mut rex, mut operand_16, mut address_32) = (0, 0u8, false, false);
     let opcode = loop {
         match byte(i) {
-            0x40..=0x4f => rex = byte(i),
+            // 32 位代码里这些是 inc、dec
+            0x40..=0x4f if !narrow => rex = byte(i),
             // REX 要紧挨着操作码，后面再有前缀它就不算了
             0x66 => (operand_16, rex) = (true, 0),
+            // 32 位代码里是 16 位的寻址，编译器不出
+            0x67 if narrow => return None,
             0x67 => (address_32, rex) = (true, 0),
             0x26 | 0x2e | 0x36 | 0x3e | 0xf0 | 0xf2 | 0xf3 => rex = 0,
             0x64 | 0x65 => return None,
@@ -173,6 +186,9 @@ pub fn divisor(byte: impl Fn(usize) -> u8, registers: &[u64; 16], rip: u64) -> O
         } else {
             indexed.wrapping_add(registers[usize::from(base + extend(1))])
         }
+    } else if rm == 5 && mode == 0 && narrow {
+        // 32 位代码里就是后面那个地址
+        0
     } else if rm == 5 && mode == 0 {
         // 相对 rip：从下一条指令算起，这条指令到 4 字节位移就完了（div、idiv 不带立即数）
         rip.wrapping_add(at as u64 + 4)
@@ -189,6 +205,8 @@ pub fn divisor(byte: impl Fn(usize) -> u8, registers: &[u64; 16], rip: u64) -> O
         _ => 0,
     };
     address = address.wrapping_add(displacement as u64);
+    // 32 位代码里下标是负的（`[ecx + eax*4]`，eax 是 -1）：CPU 只留 32 位，真 Windows 找除数时没有截，够到 4 GB 以上去、读不到，
+    // 答成除以零（`tools/nt-answers/bits32` 的 divide_overflow_negative，64 位程序的同一行答溢出）。照它不截
     if address_32 {
         address &= u64::from(u32::MAX);
     }
@@ -249,7 +267,23 @@ mod tests {
     }
 
     fn divisor_of(bytes: &[u8]) -> Option<Divisor> {
-        divisor(|i| bytes[i], &registers(), 0x1000)
+        divisor(|i| bytes[i], &registers(), 0x1000, false)
+    }
+
+    /// 32 位代码的写法不一样的几处（Intel 手册卷 2「32-Bit Addressing Forms」）
+    #[test]
+    fn the_divisor_of_a_32_bit_divide() {
+        let narrow = |bytes: &[u8], registers: &[u64; 16]| divisor(|i| bytes[i], registers, 0x1000, true);
+        let mut own = registers();
+        // idiv dword ptr [0x00412010]：就是这个地址，不是相对 rip
+        assert_eq!(narrow(&[0xf7, 0x3d, 0x10, 0x20, 0x41, 0], &own), Some(Divisor::Memory(0x41_2010, 4)));
+        // 下标是负的：和真 Windows 一样不截到 32 位。div dword ptr [ecx + eax*4 - 8]
+        (own[0], own[1]) = (0xffff_ffff, 0x40_0000);
+        assert_eq!(narrow(&[0xf7, 0x74, 0x81, 0xf8], &own), Some(Divisor::Memory(0x4_003f_fff4, 4)));
+        assert_eq!(narrow(&[0xf7, 0xf9], &own), Some(Divisor::Value(0x40_0000)));
+        // inc eax、16 位寻址的：不是认得的写法
+        assert_eq!(narrow(&[0x40, 0xf7, 0xf9], &own), None);
+        assert_eq!(narrow(&[0x67, 0xf7, 0x3e, 0, 0], &own), None);
     }
 
     #[test]

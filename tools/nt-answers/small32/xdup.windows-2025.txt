@@ -1,0 +1,54 @@
+XD/event_put 00000000 new remote=00000000 access=1F0003 attributes=0 count=2
+XD/event_not_set 258
+XD/event_set_there 1 here=0
+XD/event_reset_here there=258
+XD/event_wakes_there 0
+XD/event_close_there 1 count=1 here=0
+XD/event_waiting_before 00000000 1 0
+XD/auto_event_used_up there=258 here=258
+XD/auto_event_once 0 258 here=258
+XD/less_access 00000000 access=100000 set=0 5
+XD/generic_all_inherit 00000000 access=1F0003 attributes=2
+XD/same_attributes 00000000 attributes=3 close=0
+XD/take_protected 00000000 new there=00000000
+XD/close_protected_there 00000000 0 there=00000000
+XD/put_close_source 00000000 here=0 there=0
+XD/take 00000000 access=1F0003 here=0 there=00000000 count=2
+XD/take_close_source 00000000 here=0 there=C0000008 count=1
+XD/there_to_there 00000000 same=0 access=100000 count=3
+XD/close_there 00000000 0 there=C0000008
+XD/close_there_again C0000008 0
+XD/null_target C0000008 0
+XD/take_closed C0000008 0
+XD/take_null C0000008 0
+XD/put_bad C0000008 0
+XD/theirs 00000000 access=1F0003 there=0
+XD/their_pseudo_process 00000000 is_kid=1 access=1FFFFF
+XD/their_pseudo_thread 00000000 new
+XD/my_pseudo_process 00000000 is_me=1 access=1FFFFF
+XD/my_process_not_done 258
+XD/my_pseudo_thread 00000000 is_me=1 access=1FFFFF
+XD/kid_itself 00000000 is_itself=1
+XD/section 00000000 read=1234 write=1 here=5678
+XD/section_read_only 00000000 read=5678 write=0 5
+XD/section_back 00000000 access=4
+XD/section_theirs 00000000 ABCD
+XD/section_reserved 00000000 77
+XD/semaphore 00000000 release=1 was=1 wait=0 here=258,0
+XD/mutex 00000000 there=258 release=0 288 after=0 here=258 then=0
+XD/file 00000000 1 c here=3
+XD/file_seek_there here=f
+XD/file_only_there 1 a exists=1
+XD/file_gone exists=0
+XD/pipe 00000000 1 k
+XD/pipe_closed_there 0 109
+XD/open_kid 1 0
+XD/no_dup_right_target C0000022 0
+XD/no_dup_right_source C0000022 0
+XD/opened_put 00000000 00000000
+XD/kid_takes 1 0 wait=0
+XD/kid_opens_me 1 is_me=1 wait=258 code=259
+XD/after_exit_count 1
+XD/put_after_exit C000010A 0
+XD/take_after_exit C000010A 0
+XD/close_after_exit C000010A 0

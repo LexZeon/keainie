@@ -408,6 +408,8 @@ pub struct Process {
     translated: bool,
     /// 开用户态回调时从这里开始执行（ntdll.dll 的 `KiUserCallbackDispatcher`，ADR 0229）。0 是开不了
     callback_dispatcher: u64,
+    /// 32 位程序的线程从这里开始执行 32 位代码（32 位 ntdll.dll 的 `RtlUserThreadStart`）
+    narrow_start: u64,
 }
 
 type UnixCall = Box<dyn Fn(u64, u32, u64) -> u32 + Send + Sync>;
@@ -436,6 +438,7 @@ impl Process {
             apc_dispatcher: 0,
             translated: false,
             callback_dispatcher: 0,
+            narrow_start: 0,
         })
     }
 
@@ -466,6 +469,11 @@ impl Process {
         self.callback_dispatcher = dispatcher;
     }
 
+    /// 32 位程序的线程从 `start` 开始执行 32 位代码（[`base_nt::wow`]）。`&mut`：还没有线程的时候才能设。
+    pub fn set_narrow_start(&mut self, start: u64) {
+        self.narrow_start = start;
+    }
+
     /// 排给线程的调用从 `dispatcher` 开始执行（ntdll.dll 的 `KiUserApcDispatcher`）。不设就跑不了。`&mut`：还没有线程的时候才能设。
     pub fn set_apc_dispatcher(&mut self, dispatcher: u64) {
         self.apc_dispatcher = dispatcher;
@@ -493,23 +501,41 @@ fn translated() -> bool {
 /// 处理函数说接着执行，ntdll.dll 用 `NtContinue` 照改过的现场回去（ADR 0167）。
 ///
 /// 交不了的（不在 Windows 那一侧、没设入口、栈不是这条线程自己的、栈长不出来）返回 false，照旧当错误。
-/// 在信号里执行：只写这条线程自己的栈，不申请内存。
-pub(crate) fn deliver_exception(machine: &mut libc::__darwin_mcontext64, code: Status, information: &[u64]) -> bool {
-    // CrossOver 的 Wine 源码（save_context 里的 CW Hack 24256）注明：Rosetta 里信号现场的 MXCSR 不对，信号处理里读到的才对
-    let mut here = 0u32;
-    // 安全：只把 MXCSR 存进自己的一格
-    unsafe { asm!("stmxcsr [{}]", in(reg) &raw mut here, options(nostack, preserves_flags)) };
-    on_mac_side(|thread| thread.is_some_and(|thread| thread.deliver(machine, code, information, here)))
+/// 在信号里执行：只写这条线程自己的栈，不申请内存。`shift` 是现场里浮点那一段往后挪了多少（[`crate::wow::float_shift`]）
+pub(crate) fn deliver_exception(
+    machine: &mut libc::__darwin_mcontext64,
+    shift: usize,
+    code: Status,
+    information: &[u64],
+) -> bool {
+    let here = crate::wow::float_now();
+    on_mac_side(|thread| thread.is_some_and(|thread| thread.deliver(machine, shift, code, information, &here)))
 }
 
-/// 信号现场的寄存器，按 CONTEXT 的样子（交异常、挂起时交出寄存器）。`mxcsr_here` 是信号处理里读到的 MXCSR
-fn machine_from(machine: &libc::__darwin_mcontext64, translated: bool, mxcsr_here: u32) -> context::Machine {
+/// `fxsave` 的 512 个字节里，x87 和 MXCSR 到这里为止，后面是 xmm
+const X87_END: usize = 160;
+
+/// 信号现场的寄存器，按 CONTEXT 的样子（交异常、挂起时交出寄存器）。`here` 是信号处理一开头 `fxsave` 存的
+fn machine_from(
+    machine: &libc::__darwin_mcontext64,
+    shift: usize,
+    translated: bool,
+    here: &[u8; 512],
+) -> context::Machine {
     let ss = &machine.__ss;
     // 信号现场的浮点部分从第 8 个字节起就是 fxsave 的 512 字节（x87 控制字、MXCSR、st0～7、xmm0～15，Wine 也照抄）
     let mut flt_save = [0u8; 512];
-    // 安全：__fs 至少有 8 + 512 字节（__darwin_x86_float_state64）
-    unsafe { std::ptr::copy_nonoverlapping((&raw const machine.__fs).cast::<u8>().add(8), flt_save.as_mut_ptr(), 512) };
-    let mxcsr = if translated { mxcsr_here } else { u32::from_le_bytes(flt_save[0x18..0x1c].try_into().unwrap()) };
+    // 安全：__fs 至少有 8 + 512 字节（__darwin_x86_float_state64）；往后挪的，整个现场也大那么多（uc_mcsize 说的）
+    unsafe {
+        let from = (&raw const machine.__fs).cast::<u8>().add(8 + shift);
+        std::ptr::copy_nonoverlapping(from, flt_save.as_mut_ptr(), 512)
+    };
+    // Rosetta 里，现场里的 MXCSR 和 x87 寄存器都不是真的（MXCSR 是 CrossOver 的 Wine 源码 save_context 里的 CW Hack 24256 写的；
+    // x87 是实测：现场里 st0 是 NaN，信号处理里自己 fxsave 存的才是出错那一刻的），xmm 是对的
+    if translated {
+        flt_save[..X87_END].copy_from_slice(&here[..X87_END]);
+    }
+    let mxcsr = u32::from_le_bytes(flt_save[0x18..0x1c].try_into().unwrap());
     let integer = [
         ss.__rax, ss.__rcx, ss.__rdx, ss.__rbx, ss.__rsp, ss.__rbp, ss.__rsi, ss.__rdi, ss.__r8, ss.__r9, ss.__r10,
         ss.__r11, ss.__r12, ss.__r13, ss.__r14, ss.__r15,
@@ -520,12 +546,12 @@ fn machine_from(machine: &libc::__darwin_mcontext64, translated: bool, mxcsr_her
         eflags: ss.__rflags as u32,
         mxcsr,
         flt_save,
-        segments: Segments { cs: ss.__cs as u16, ..segments() },
+        segments: Segments { cs: ss.__cs as u16, fs: ss.__fs as u16, ..segments() },
     }
 }
 
 /// 照 `now` 改信号现场，信号返回后照它接着跑（挂起的线程被改了寄存器）。段寄存器不动
-fn put_back(machine: &mut libc::__darwin_mcontext64, now: &context::Machine) {
+fn put_back(machine: &mut libc::__darwin_mcontext64, shift: usize, now: &context::Machine) {
     let ss = &mut machine.__ss;
     let [rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15] = now.integer;
     (ss.__rax, ss.__rcx, ss.__rdx, ss.__rbx, ss.__rsp, ss.__rbp, ss.__rsi, ss.__rdi) =
@@ -537,20 +563,21 @@ fn put_back(machine: &mut libc::__darwin_mcontext64, now: &context::Machine) {
     let mut flt_save = now.flt_save;
     flt_save[0x18..0x1c].copy_from_slice(&now.mxcsr.to_le_bytes());
     // 安全：同 machine_from
-    unsafe { std::ptr::copy_nonoverlapping(flt_save.as_ptr(), (&raw mut machine.__fs).cast::<u8>().add(8), 512) };
+    unsafe {
+        let to = (&raw mut machine.__fs).cast::<u8>().add(8 + shift);
+        std::ptr::copy_nonoverlapping(flt_save.as_ptr(), to, 512)
+    };
 }
 
 /// 挂起的线程停在程序代码里（v5-23，[`crate::suspend`]）：在它自己的信号处理里交出寄存器、等到恢复；
 /// 别人改了寄存器的，照改过的接着跑。不在 Windows 那一侧的不归这里
-pub(crate) fn stop_here(machine: &mut libc::__darwin_mcontext64, me: &base_nt::thread::Thread) {
-    let mut here = 0u32;
-    // 安全：只把 MXCSR 存进自己的一格（为什么在这里读，见 deliver_exception）
-    unsafe { asm!("stmxcsr [{}]", in(reg) &raw mut here, options(nostack, preserves_flags)) };
+pub(crate) fn stop_here(machine: &mut libc::__darwin_mcontext64, shift: usize, me: &base_nt::thread::Thread) {
+    let here = crate::wow::float_now();
     on_mac_side(|thread| {
         let Some(thread) = thread else { return };
-        let now = context::at_exception(&machine_from(machine, thread.process.translated, here));
+        let now = context::at_exception(&machine_from(machine, shift, thread.process.translated, &here));
         if let Some(wanted) = me.stop_in_program(Box::new(now)) {
-            put_back(machine, &context::machine_of(&wanted));
+            put_back(machine, shift, &context::machine_of(&wanted));
         }
     });
 }
@@ -609,7 +636,16 @@ pub struct Thread<'p> {
     exiting: Cell<Option<u32>>,
     /// 栈先整块提交着，到从这里（程序的起始函数）执行时摆回去；0 是没有（[`Thread::open_small_stack`]）
     opened_until: Cell<u64>,
+    /// 32 位程序的线程多出来的那一半
+    narrow: Option<Narrow<'p>>,
     process: &'p Process,
+}
+
+/// 32 位程序的线程的 32 位那一半（[`base_nt::wow`]）
+struct Narrow<'p> {
+    /// 32 位代码用的栈。[`Thread`] 的 `stack` 是 64 位那边用的
+    stack: StackBlock<'p>,
+    selectors: base_nt::wow::Selectors,
 }
 
 impl<'p> Thread<'p> {
@@ -620,8 +656,20 @@ impl<'p> Thread<'p> {
     /// 栈预留 `reserve`、提交 `commit`，给 0 的照 exe 文件头（[`crate::blocks::ProcessBlocks::stack_sized`]）。
     pub fn with_stack(process: &'p Process, reserve: u64, commit: u64) -> Result<Thread<'p>, Error> {
         let teb = process.blocks.teb()?;
-        let stack = process.blocks.stack_sized(reserve, commit)?;
-        let (top, limit, bottom) = (stack.top() as usize, stack.limit() as usize, stack.bottom() as usize);
+        let mut stack = process.blocks.stack_sized(reserve, commit)?;
+        let mut narrow = None;
+        if base_nt::wow::is_on() {
+            // 刚要的那个是 32 位代码的，64 位那边的另要
+            let wide = process.blocks.wide_stack()?;
+            let selectors = crate::wow::selectors(teb.base() as u64).map_err(Error::Status)?;
+            narrow = Some(Narrow { stack: std::mem::replace(&mut stack, wide), selectors });
+        }
+        // 32 位程序的：栈顶那一块放 32 位那边的寄存器，64 位那边的栈从它下面起
+        let top = match &narrow {
+            Some(_) => base_nt::wow::cpu_area(stack.top() as u64) as usize,
+            None => stack.top() as usize,
+        };
+        let (limit, bottom) = (stack.limit() as usize, stack.bottom() as usize);
         let thread = Thread {
             teb,
             stack,
@@ -634,6 +682,7 @@ impl<'p> Thread<'p> {
             callback: Cell::new(std::ptr::null_mut()),
             exiting: Cell::new(None),
             opened_until: Cell::new(0),
+            narrow,
             process,
         };
         let base = thread.teb.base() as usize;
@@ -652,7 +701,31 @@ impl<'p> Thread<'p> {
             // 安全：都在自己刚申请的内存里，按 8 字节对齐
             unsafe { thread.teb.base().add(at).cast::<usize>().write(value) };
         }
+        if let Some(narrow) = &thread.narrow {
+            let places = base_nt::wow::Places {
+                teb: base as u64,
+                peb: process.peb() as u64 + base_nt::wow::PEB_AFTER,
+                stack_bottom: narrow.stack.bottom() as u64,
+                stack_limit: narrow.stack.limit() as u64,
+                stack_top: narrow.stack.top() as u64,
+            };
+            let teb_32 = base + base_nt::wow::TEB_AFTER as usize;
+            use base_nt::wow::teb64::{CPU_AREA, EXCEPTION_LIST, WOW_TEB_OFFSET};
+            // 安全：同上；32 位的数据块在同一块里，后面 0x2000 起的一页
+            unsafe {
+                thread.teb.base().add(EXCEPTION_LIST).cast::<usize>().write(teb_32);
+                thread.teb.base().add(CPU_AREA).cast::<usize>().write(top);
+                thread.teb.base().add(WOW_TEB_OFFSET).cast::<u32>().write(base_nt::wow::TEB_AFTER as u32);
+                crate::blocks::put_all(teb_32 as *mut u8, &base_nt::wow::teb(places));
+            }
+        }
         Ok(thread)
+    }
+
+    /// 64 位那边的栈顶（TEB 的 StackBase）
+    fn top(&self) -> u64 {
+        // 安全：自己的 TEB，按 8 字节对齐
+        unsafe { self.teb.base().add(STACK_BASE).cast::<u64>().read() }
     }
 
     pub fn teb(&self) -> *const u8 {
@@ -665,6 +738,10 @@ impl<'p> Thread<'p> {
         unsafe {
             self.teb.base().add(CLIENT_ID).cast::<u64>().write(process);
             self.teb.base().add(CLIENT_ID + 8).cast::<u64>().write(thread);
+            if self.narrow.is_some() {
+                let teb_32 = self.teb.base().add(base_nt::wow::TEB_AFTER as usize);
+                crate::blocks::put_all(teb_32, &base_nt::wow::ids(process, thread));
+            }
         }
     }
 
@@ -674,22 +751,32 @@ impl<'p> Thread<'p> {
         unsafe {
             let at = self.teb.base().add(SAME_TEB_FLAGS).cast::<u16>();
             at.write(at.read() | flags);
+            if self.narrow.is_some() {
+                let teb_32 = self.teb.base().add(base_nt::wow::TEB_AFTER as usize);
+                let at = teb_32.add(base_nt::wow::teb32::SAME_TEB_FLAGS).cast::<u16>();
+                at.write(at.read() | flags);
+            }
         }
     }
 
+    /// 这条线程照 Wine 的 unix 侧开始时的 CONTEXT：从 `start`（`RtlUserThreadStart`）开始，交给它 `entry` 和 `argument` 两个参数
+    pub fn first_context(&self, start: u64, entry: u64, argument: u64) -> Context {
+        Context(context::first(start, entry, argument, self.top(), segments()))
+    }
+
     /// 新开的线程：照 [`Thread::start_in_ntdll`] 进 Windows，线程结束自己（`NtTerminateThread`）时回到这里。
-    pub fn run_until_exit(&self, init: u64, start: u64, entry: u64, argument: u64) {
+    pub fn run_until_exit(&self, init: u64, context: Context) {
         struct Job<'a, 'p> {
             thread: &'a Thread<'p>,
-            at: [u64; 4],
+            init: u64,
+            context: Context,
         }
         extern "C" fn run(job: *mut c_void) {
             // 安全：下面传进来的就是它，在 keainie_base_run_thread 回来以前一直在
             let job = unsafe { &*job.cast::<Job>() };
-            let [init, start, entry, argument] = job.at;
-            job.thread.start_in_ntdll(init, start, entry, argument)
+            job.thread.start_in_ntdll(job.init, &job.context)
         }
-        let job = Job { thread: self, at: [init, start, entry, argument] };
+        let job = Job { thread: self, init, context };
         // 安全：exit_point 是这条线程自己的；run 不返回，只会被 keainie_base_leave_thread 带回来
         unsafe { keainie_base_run_thread(run, (&raw const job).cast_mut().cast(), self.exit_point.as_ptr()) };
         self.exit_point.set(0);
@@ -739,6 +826,9 @@ impl<'p> Thread<'p> {
 
     /// 碰到保护页的是不是这条线程自己的栈：是的话往下长一页，TEB 里的 StackLimit 跟着改，返回 true（ADR 0143、0144）。
     pub(crate) fn grow_stack(&self, at: u64) -> Option<Growth> {
+        if let Some(growth) = self.grow_narrow_stack(at) {
+            return Some(growth);
+        }
         // 安全：自己的 TEB，按 4 字节对齐
         let guarantee = unsafe { self.teb.base().add(GUARANTEED_STACK_BYTES).cast::<u32>().read() };
         let growth = self.stack.grow(at, guarantee)?;
@@ -748,25 +838,67 @@ impl<'p> Thread<'p> {
         Some(growth)
     }
 
+    /// 同 [`Thread::grow_stack`]，32 位代码的栈（只有 32 位程序的线程有）
+    fn grow_narrow_stack(&self, at: u64) -> Option<Growth> {
+        use base_nt::wow::teb32::{GUARANTEED_STACK_BYTES, STACK_LIMIT};
+        let narrow = self.narrow.as_ref()?;
+        let growth = narrow.stack.grow(at, self.narrow_field(GUARANTEED_STACK_BYTES))?;
+        let (Growth::Grew(limit) | Growth::Overflow(limit)) = growth;
+        // 安全：自己的 32 位数据块，按 4 字节对齐
+        unsafe { self.narrow_teb().add(STACK_LIMIT).cast::<u32>().write(limit as u32) };
+        Some(growth)
+    }
+
+    /// 32 位的数据块（只有 32 位程序的线程里有东西）
+    fn narrow_teb(&self) -> *mut u8 {
+        // 安全：在同一块里
+        unsafe { self.teb.base().add(base_nt::wow::TEB_AFTER as usize) }
+    }
+
+    fn narrow_field(&self, at: usize) -> u32 {
+        // 安全：自己的 32 位数据块，按 4 字节对齐
+        unsafe { self.narrow_teb().add(at).cast::<u32>().read() }
+    }
+
     fn deliver(
         &self,
         machine: &mut libc::__darwin_mcontext64,
+        shift: usize,
         code: Status,
         information: &[u64],
-        mxcsr_here: u32,
+        here: &[u8; 512],
     ) -> bool {
         use base_nt::exception::{frame, frame_at, EFLAGS_CLEARED, FRAME_SIZE};
         let dispatcher = self.process.exception_dispatcher;
         let ss = &machine.__ss;
-        let at = frame_at(ss.__rsp);
-        if dispatcher == 0 || !self.room_on_stack(at, ss.__rsp) {
+        // 32 位代码出的错：从 64 位的 KiUserExceptionDispatcher 起，借来的 wow64.dll 从那里换成 32 位的样子交给 32 位的 ntdll.dll。
+        // 那一块摆在这条线程 64 位那边的栈上，不碰 32 位的栈：32 位的栈可能快用完了（exception/stack_overflow_*），程序也可能
+        // 拿 esp 当平常的寄存器用。64 位那边的栈用到哪，wow64cpu.dll 进 32 位代码以前放在 r14 里（照 Wine 的 dlls/wow64cpu，
+        // LGPL，只看了接口），32 位代码碰不到它。r14 不像的，照样摆在 32 位的栈上。
+        // 隔开 NARROW_GAP：wow64.dll 从 r14 往下照抄一份，抄的时候两块不能叠着
+        const NARROW_GAP: u64 = 0x2000;
+        let wide = segments().cs;
+        let narrow = self.narrow.is_some() && ss.__cs as u16 != wide;
+        let wide_stack = self.stack.bottom() as u64 + 2 * NARROW_GAP..self.stack.top() as u64;
+        let (at, room) = if narrow && wide_stack.contains(&ss.__r14) {
+            let at = frame_at(ss.__r14 - NARROW_GAP);
+            (at, self.room_on_stack(at, ss.__r14))
+        } else if narrow {
+            let at = frame_at(ss.__rsp);
+            (at, self.room_on_narrow_stack(at, ss.__rsp))
+        } else {
+            let at = frame_at(ss.__rsp);
+            (at, self.room_on_stack(at, ss.__rsp))
+        };
+        if dispatcher == 0 || !room {
             return false;
         }
-        let now = machine_from(machine, self.process.translated, mxcsr_here);
+        let now = machine_from(machine, shift, self.process.translated, here);
         let frame = frame(&context::at_exception(&now), code, information);
         // 安全：room_on_stack 查过，这一段在这条线程自己的栈里、已经提交了
         unsafe { std::ptr::copy_nonoverlapping(frame.as_ptr(), at as *mut u8, FRAME_SIZE) };
         let ss = &mut machine.__ss;
+        ss.__cs = wide.into();
         ss.__rip = dispatcher;
         ss.__rsp = at;
         ss.__rflags &= !EFLAGS_CLEARED;
@@ -795,6 +927,30 @@ impl<'p> Thread<'p> {
             let guard = limit - base_nt::space::PAGE;
             // 摆别的异常时把栈用完了：保底那几页已经提交，放得下就放（真 Windows 这时怎么报，还没问）
             if !crate::memory::unguard(guard) || self.grow_stack(guard).is_none() {
+                return false;
+            }
+        }
+    }
+
+    /// 同 [`Thread::room_on_stack`]，32 位代码的栈
+    fn room_on_narrow_stack(&self, at: u64, esp: u64) -> bool {
+        use base_nt::wow::teb32::{STACK_BASE, STACK_LIMIT};
+        let Some(narrow) = &self.narrow else { return false };
+        let (bottom, top) = (narrow.stack.bottom() as u64, narrow.stack.top() as u64);
+        if !(bottom..top).contains(&esp) {
+            let (limit, base) = (self.narrow_field(STACK_LIMIT).into(), self.narrow_field(STACK_BASE).into());
+            return (limit..base).contains(&esp) && at >= limit;
+        }
+        if at < bottom {
+            return false;
+        }
+        loop {
+            let limit = u64::from(self.narrow_field(STACK_LIMIT));
+            if at >= limit {
+                return true;
+            }
+            let guard = limit - base_nt::space::PAGE;
+            if !crate::memory::unguard(guard) || self.grow_narrow_stack(guard).is_none() {
                 return false;
             }
         }
@@ -844,6 +1000,9 @@ impl<'p> Thread<'p> {
                 match context {
                     // 本来就不回到调用的地方：回去时的寄存器是一整份现成的。这一份在 Mac 的堆上，先放掉再走
                     Some(context) => {
+                        if let Some(record) = resume::take_raised() {
+                            self.raise(context, record, outer);
+                        }
                         let back = *context;
                         drop(context);
                         self.run_queued(back, outer)
@@ -852,6 +1011,9 @@ impl<'p> Thread<'p> {
                 }
             }
             let Some(context) = context else { return (status, false) };
+            if let Some(record) = resume::take_raised() {
+                self.raise(context, record, outer);
+            }
             self.settle_stack(&context);
             // 安全：自己线程上的格子，只有这里写、下面读
             unsafe { *self.resume.get() = *context };
@@ -952,6 +1114,29 @@ impl<'p> Thread<'p> {
             eprintln!("底座：排给线程的调用没跑成：没接 KiUserApcDispatcher，或者程序的栈放不下");
         }
         self.go(start.flatten().unwrap_or(back), outer)
+    }
+
+    /// `NtRaiseException` 的第一次机会：照 `context` 的寄存器把 `record` 交给程序，和 [`Thread::deliver`] 一样摆在它的栈上，
+    /// 从 `KiUserExceptionDispatcher` 起。摆不了的照没人接的异常结束进程
+    #[cold]
+    #[inline(never)]
+    fn raise(&self, context: Box<Context>, record: Box<resume::Record>, outer: Call) -> ! {
+        use base_nt::exception::{frame_at, frame_with, FRAME_SIZE};
+        // 同 run_queued：程序那一侧的栈顶还成换以前的，摆的那一块会盖掉压在上面的
+        // 安全：正在 Thread::mac 里面，那一格指着 keainie_base_switch 刚压好的
+        self.windows_stack.set(unsafe { (self.windows_stack.get() as *const u64).read() });
+        let (back, rsp) = (*context, context::rsp_of(&context.0));
+        let bytes = frame_with(&back.0, &record);
+        let code = u32::from_le_bytes(record[..4].try_into().unwrap());
+        drop((context, record));
+        let (at, dispatcher) = (frame_at(rsp), self.process.exception_dispatcher);
+        if dispatcher == 0 || !self.room_on_stack(at, rsp) {
+            eprintln!("底座：程序抛的异常 {code:08X} 交不出去（栈放不下，或者没接 KiUserExceptionDispatcher）");
+            crate::run::exit_now(code);
+        }
+        // 安全：room_on_stack 查过，这一段在这条线程自己的栈里、已经提交了，在接着执行时的栈顶下面，没有人用
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), at as *mut u8, FRAME_SIZE) };
+        self.go(Context(base_nt::apc::start(&back.0, dispatcher, at)), outer)
     }
 
     /// 摆好 `apc`，答从哪开始执行；没有接 `KiUserApcDispatcher`、栈放不下是 None
@@ -1076,20 +1261,37 @@ impl<'p> Thread<'p> {
         self.mac(|| self.process.on_unix_call.as_ref().map_or(Status::NOT_IMPLEMENTED.0, |f| f(handle, code, args)))
     }
 
+    /// 32 位程序的线程：摆好 32 位那边从哪起、带什么参数。别的线程拿得到它以前叫：刚建好、还没跑就取它的寄存器、
+    /// 换掉它的（文档「CREATE_SUSPENDED」以后「Wow64SetThreadContext」）都在这一块里
+    pub fn lay_narrow(&self, entry: u64, argument: u64) {
+        let Some(narrow) = &self.narrow else { return };
+        // 主线程的是进程数据块，给它 32 位的那一份
+        let peb = self.process.peb() as u64;
+        let given = if argument == peb { peb + base_nt::wow::PEB_AFTER } else { argument };
+        let bottom = narrow.stack.top() as u64;
+        let area = base_nt::wow::first(self.process.narrow_start, entry, given, bottom, narrow.selectors);
+        // 安全：栈顶留的那一块，刚要来、提交了，放得下（cpu_area）
+        unsafe { std::ptr::copy_nonoverlapping(area.as_ptr(), self.top() as *mut u8, area.len()) };
+    }
+
     /// 照 Wine 的 unix 侧，从 ntdll.dll 的 `init`（`LdrInitializeThunk`）开始执行这条线程，不再回来（ADR 0162）。
-    /// 栈顶下面摆一个 CONTEXT：从 `start`（`RtlUserThreadStart`）开始，交给它 `entry` 和 `argument` 两个参数。
+    /// 32 位程序的先叫过 [`Thread::lay_narrow`]。
+    /// 栈顶下面摆上 `context`（[`Thread::first_context`]），它从那里接着跑。
     ///
     /// 只能在这条线程第一次进 Windows 时用。
-    pub fn start_in_ntdll(&self, init: u64, start: u64, entry: u64, argument: u64) -> ! {
+    pub fn start_in_ntdll(&self, init: u64, context: &Context) -> ! {
         assert!(!self.in_windows.get(), "已经在 Windows 这边了");
-        let top = self.stack.top() as u64;
+        let top = self.top();
+        if let Some(narrow) = &self.narrow {
+            // 安全：换成这条线程的 32 位数据块，Mac 这边不用 fs
+            unsafe { asm!("mov fs, {:x}", in(reg) narrow.selectors.fs, options(nostack, preserves_flags)) };
+        }
         let at = context::below(top - 0x28);
-        let context = context::first(start, entry, argument, top, segments());
         // 安全：栈顶下面这一段在刚要来、提交了的栈里，还没有人用
-        unsafe { std::ptr::copy_nonoverlapping(context.as_ptr(), at as *mut u8, context::SIZE) };
+        unsafe { std::ptr::copy_nonoverlapping(context.0.as_ptr(), at as *mut u8, context::SIZE) };
         // 换过去以后 Rust 这边的几层放在 CONTEXT 下面，跳走以后就不要了
         self.windows_stack.set(at - 0x100);
-        self.open_small_stack(at, start);
+        self.open_small_stack(at, context::rip_of(&context.0));
         // 安全：自己的 TEB，按 8 字节对齐
         unsafe { self.teb.base().add(GS_BASE).cast::<u64>().write(gs_base()) };
         // 安全：at 是上面摆好的 CONTEXT；init 是 ntdll.dll 里的函数，这时在 Windows 这边、gs 和栈都换好了
@@ -1175,13 +1377,18 @@ pub fn spawn(process: &'static Process, init: u64, start: u64, new: crate::calls
             thread.set_ids(base_nt::process::this_id().into(), new.object.id());
             thread.set_same_teb_flags(new.teb_flags);
             new.object.set_teb(thread.teb() as u64);
+            // 开它的人一拿到就可能取它的寄存器：在那以前都摆好。还没进 Windows，算停在系统调用里
+            thread.lay_narrow(new.entry, new.argument);
+            new.object.begin_with(thread.first_context(start, new.entry, new.argument).0);
+            new.object.set_host(crate::times::this_mac_thread());
+            crate::suspend::here(&new.object);
+            new.object.in_call(1);
             let _ = told.send(Ok(thread.teb() as u64));
             let _entered = new.object.enter();
-            new.object.set_host(crate::times::this_mac_thread());
             settle_priority(&new.object);
-            crate::suspend::here(&new.object);
             new.object.wait_until_resumed();
-            thread.run_until_exit(init, start, new.entry, new.argument);
+            let context = new.object.begin().map(|registers| Context(*registers));
+            thread.run_until_exit(init, context.expect("上面摆的，只有这里拿走"));
         })
         .map_err(|_| Status::NO_MEMORY)?;
     teb.recv().unwrap_or(Err(Status::NO_MEMORY))

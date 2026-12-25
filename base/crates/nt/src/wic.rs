@@ -42,10 +42,15 @@ pub fn steps() -> Option<Vec<Step>> {
     Some(out.steps)
 }
 
-/// 这张表的指纹：存着的种子按它认是不是这一版做的
-pub fn fingerprint() -> u64 {
-    TABLE.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, b| (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
-}
+/// 这张表的指纹（FNV-1a，编的时候算好）：存着的种子按它认是不是这一版做的
+pub const FINGERPRINT: u64 = {
+    let (bytes, mut hash, mut at) = (TABLE.as_bytes(), 0xcbf2_9ce4_8422_2325u64, 0);
+    while at < bytes.len() {
+        hash = (hash ^ bytes[at] as u64).wrapping_mul(0x0100_0000_01b3);
+        at += 1;
+    }
+    hash
+};
 
 struct Out {
     steps: Vec<Step>,

@@ -266,13 +266,14 @@ fn big_sends_are_taken_whole() {
         assert_eq!(blocking, if nonblocking { status::WOULD_BLOCK } else { Status::PENDING });
         // 前面的送完了、它自己进去一部分，也就算收下了，不用等对面都收走
         let mut all = 0;
-        while !third.done.is_set() {
-            let mut call = Call::new(1 << 16);
+        // 对面收到两份就停手：第三份照样得送完（不看谁先跑到，机器忙时收的会跑在前头）
+        while !third.done.is_set() && all < 2 * BIG {
+            let mut call = Call::new((2 * BIG - all).min(1 << 16));
             call.receive(&server, true, 0);
             all += call.end().1 as usize;
             std::thread::sleep(Duration::from_micros(200));
         }
-        assert!(all <= 2 * BIG, "收了 {all}");
+        until(|| third.done.is_set());
         assert_eq!(third.end(), (Status::SUCCESS, BIG as u64));
         third.data.fill(9);
         let mut shut = Call::new(0);
@@ -754,11 +755,15 @@ fn control_data_is_put_the_windows_way() {
     // Mac 的一条：长度 24、级别 IPPROTO_IP、IP_PKTINFO，网卡 1、本地地址、目的地址
     let mut mac = [24u32, 0, 26, 1].map(u32::to_ne_bytes).concat();
     mac.extend_from_slice(&[10, 0, 0, 9, 127, 0, 0, 1]);
-    let whole = mac::control(&mac, 128);
+    let whole = mac::control(&mac, 128, false);
     let want = [&24u64.to_le_bytes()[..], &[0; 4], &19u32.to_le_bytes(), &[127, 0, 0, 1], &[1, 0, 0, 0]].concat();
     assert_eq!((whole.bytes, whole.cut, whole.needed), (want, false, 24));
-    let cut = mac::control(&mac, 8);
+    let cut = mac::control(&mac, 8, false);
     assert_eq!((cut.bytes.len(), cut.cut, cut.needed), (0, true, 24));
+    // 32 位程序的头是 12 个字节，后一条挨着前一条（net32 的 recvmsg_control）
+    let narrow = mac::control(&[&mac[..], &mac].concat(), 128, true);
+    let one = [&20u32.to_le_bytes()[..], &[0; 4], &19u32.to_le_bytes(), &[127, 0, 0, 1], &[1, 0, 0, 0]].concat();
+    assert_eq!((narrow.bytes, narrow.cut, narrow.needed), ([one.clone(), one].concat(), false, 40));
 }
 
 /// 收 0 个字节的也要等到有一份才算完（Afd/udp_zero_peek_later）：libuv 这样等 UDP

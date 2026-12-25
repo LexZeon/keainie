@@ -1,0 +1,35 @@
+Startup/none	cb=68 flags=0 x=0 y=0 w=0 h=0 cw=0 ch=0 fill=0 show=0 title=<自己> desktop=winsta0\default reserved= n=0 sum=0 null=1
+Startup/none_raw	
+Startup/none_std	flags=0 in=0 out=0 err=0 untouched=1,1,1 zero=0,0,0
+Startup/full	cb=68 flags=9f x=11 y=22 w=333 h=444 cw=55 ch=66 fill=1e show=3 title=标题 abc desktop=winsta0\default reserved= n=300 sum=9004af8c null=0
+Startup/full_raw	
+Startup/full_grand	cb=68 flags=0 x=0 y=0 w=0 h=0 cw=0 ch=0 fill=0 show=0 title=<自己> desktop=winsta0\default reserved= n=0 sum=0 null=1
+Startup/no_flags	cb=68 flags=0 x=11 y=22 w=333 h=444 cw=55 ch=66 fill=1e show=3 title=标题 abc desktop=winsta0\default reserved= n=300 sum=9004af8c null=0
+Startup/odd_flags	cb=68 flags=ffff8000 x=11 y=22 w=333 h=444 cw=55 ch=66 fill=1e show=3 title=标题 abc desktop=winsta0\default reserved= n=300 sum=9004af8c null=0
+Startup/empty_title	cb=68 flags=0 x=0 y=0 w=0 h=0 cw=0 ch=0 fill=0 show=0 title= desktop=winsta0\default reserved= n=0 sum=0 null=1
+Startup/empty_title_raw	
+Startup/empty_desktop	cb=68 flags=0 x=0 y=0 w=0 h=0 cw=0 ch=0 fill=0 show=0 title=<自己> desktop= reserved= n=0 sum=0 null=1
+Startup/empty_desktop_raw	
+Startup/desktop	cb=68 flags=0 x=0 y=0 w=0 h=0 cw=0 ch=0 fill=0 show=0 title=<自己> desktop=WinSta0\Default reserved= n=0 sum=0 null=1
+Startup/desktop_raw	
+Startup/reserved	cb=68 flags=0 x=0 y=0 w=0 h=0 cw=0 ch=0 fill=0 show=0 title=<自己> desktop=winsta0\default reserved=shell n=0 sum=0 null=1
+Startup/reserved_raw	
+Startup/blob_1	
+Startup/blob_1_raw	
+Startup/blob_3	cb=68 flags=0 x=0 y=0 w=0 h=0 cw=0 ch=0 fill=0 show=0 title=<自己> desktop=winsta0\default reserved= n=3 sum=0 null=0
+Startup/blob_3_raw	
+Startup/blob_4	cb=68 flags=0 x=0 y=0 w=0 h=0 cw=0 ch=0 fill=0 show=0 title=<自己> desktop=winsta0\default reserved= n=4 sum=0 null=0
+Startup/blob_4_raw	
+Startup/blob_5000	cb=68 flags=0 x=0 y=0 w=0 h=0 cw=0 ch=0 fill=0 show=0 title=<自己> desktop=winsta0\default reserved= n=5000 sum=1554098e null=0
+Startup/blob_5000_raw	
+Startup/blob_65534	cb=68 flags=0 x=0 y=0 w=0 h=0 cw=0 ch=0 fill=0 show=0 title=<自己> desktop=winsta0\default reserved= n=65534 sum=f53b8d0b null=0
+Startup/blob_65534_raw	
+Startup/blob_no_size	cb=68 flags=0 x=0 y=0 w=0 h=0 cw=0 ch=0 fill=0 show=0 title=<自己> desktop=winsta0\default reserved= n=0 sum=0 null=1
+Startup/std	flags=100 in=1 out=1 err=1 untouched=0,0,0 zero=1,0,0
+Startup/std_all	cb=68 flags=100 x=0 y=0 w=0 h=0 cw=0 ch=0 fill=0 show=0 title=<自己> desktop=winsta0\default reserved= n=0 sum=0 null=1
+Startup/no_window	cb=68 flags=100 x=0 y=0 w=0 h=0 cw=0 ch=0 fill=0 show=0 title=<自己> desktop=winsta0\default reserved= n=0 sum=0 null=1
+Startup/detached	cb=68 flags=100 x=0 y=0 w=0 h=0 cw=0 ch=0 fill=0 show=0 title=<自己> desktop=winsta0\default reserved= n=0 sum=0 null=1
+Startup/fd_pipe	1 4 wxyz 0 mode=8000
+Startup/fd_text	1 4 wxyz 0 mode=4000
+Startup/fd_short	0 0  0 mode=ffffffff
+Startup/spawn	1 1 4 msvc 1 mode=8000 exit=0

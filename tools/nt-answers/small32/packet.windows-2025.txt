@@ -1,0 +1,38 @@
+PK/focus	1
+PK/raw	100,e7,1 101,e7,ffffffffc0000001
+PK/zh	100,e7,1=1 102,4e2d,1 101,e7,ffffffffc0000001=1
+PK/a	100,e7,1=1 102,61,1 101,e7,ffffffffc0000001=1
+PK/enter	100,e7,1=1 102,d,1 101,e7,ffffffffc0000001=1
+PK/zero	100,e7,1=1 102,0,1 101,e7,ffffffffc0000001=1
+PK/emoji	100,e7,1=1 102,d83d,1 101,e7,ffffffffc0000001=1 100,e7,1=1 102,de00,1 101,e7,ffffffffc0000001=1
+PK/extended	100,0,2d0001=1 101,0,ffffffff802d0001=1
+PK/with_scancode_flag	100,58,2d0001=1 102,78,2d0001 101,58,ffffffffc02d0001=1
+PK/vk_given_sent	2
+PK/vk_given	100,42,2d0001=1 102,62,2d0001 101,42,ffffffffc02d0001=1
+PK/three	100,e7,1=1 102,4f60,1 101,e7,ffffffffc0000001=1 100,e7,1=1 102,597d,1 101,e7,ffffffffc0000001=1 100,e7,1=1 102,5417,1 101,e7,ffffffffc0000001=1
+PK/down_down_up	100,e7,1=1 102,4f60,1 100,e7,40000001=1 102,597d,40000001 101,e7,ffffffffc0000001=1
+PK/state_down	ff80 8000
+PK/state_up	101,e7,ffffffffc0000001
+PK/state_after	0000
+PK/ctrl	100,11,1=1 100,e7,1=1 102,4e2d,1 101,e7,ffffffffc0000001=1 100,e7,1=1 102,61,1 101,e7,ffffffffc0000001=1 101,11,ffffffffc0000001=1
+PK/shift	100,10,1=1 100,e7,1=1 102,4e2d,1 101,e7,ffffffffc0000001=1 100,e7,1=1 102,61,1 101,e7,ffffffffc0000001=1 101,10,ffffffffc0000001=1
+PK/alt	104,12,20000001=1 104,e7,20000001=1 106,4e2d,20000001 105,e7,ffffffffe0000001=1 101,12,ffffffffc0000001=1
+PK/posted	100,e7,4e2d0001=1
+PK/posted_a	100,e7,410001=1
+PK/posted_up	101,e7,ffffffffc0410001=1
+PK/posted_sys	104,e7,20410001=1
+PK/twice	102,4e2d,1 102,4e2d,1 101,e7,ffffffffc0000001 
+PK/after_up	102,4e2d,1 
+PK/peeked	100,e7,1 102,4e2d,1 101,e7,ffffffffc0000001 
+PK/changed	
+PK/posted_after_untranslated	102,4e2d,1 
+PK/older	102,597d,1 101,e7,ffffffffc0000001 
+PK/after_other_key	100,41,1 101,41,ffffffffc0000001 
+PK/vk_zero	100,0,2d0001=1 101,0,ffffffff802d0001=1
+PK/vk_zero_extended	100,0,12d0001=1 101,0,ffffffff812d0001=1
+PK/vk_packet_plain	100,e7,2d0001=1 101,e7,ffffffffc02d0001=1
+PK/tounicode	0 0 0
+PK/tounicode_a	0 0 0
+PK/map	0 0 0
+PK/ansi_e_acute	100,e7,1=1 102,e9,1 101,e7,ffffffffc0000001=1
+PK/ansi_zh	100,e7,1=1 102,3f,1 101,e7,ffffffffc0000001=1

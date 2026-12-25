@@ -1,0 +1,481 @@
+Hkcr/both_name	2 CU:\KeainieHkcr.Both
+Hkcr/both_get	@=cu a=cu l=lm u=cu none=2
+Hkcr/both_values	@=cu a=cu b=lm l=lm m=lm n=cu u=cu
+Hkcr/both_keys	a_longer_name_l both b_l c_u kind y_u z_l
+Hkcr/both_counts	0 keys=7/15/0 values=7/1/6 class=
+Hkcr/both_keys_mixed	 y_u a_longer_name_l 259 259 b_l 259 z_l both c_u kind
+Hkcr/both_native_count	00000000 keys=4 values=4
+Hkcr/below_l	0 2 LM:\KeainieHkcr.Both\b_l
+Hkcr/below_u	0 2 CU:\KeainieHkcr.Both\c_u
+Hkcr/below_both	0 2 CU:\KeainieHkcr.Both\both
+Hkcr/below_deep_l	0 2 LM:\KeainieHkcr.Both\both\deep_l\end
+Hkcr/below_deep_u	0 2 CU:\KeainieHkcr.Both\both\deep_u\end
+Hkcr/below_none	2 -
+Hkcr/below_self	0 2 CU:\KeainieHkcr.Both
+Hkcr/below_self_null	0 2 CU:\KeainieHkcr.Both
+Hkcr/below_both_keys	deep_l deep_u
+Hkcr/below_both_values	@=cu l=lm
+Hkcr/below_both_get	@=cu l=lm
+Hkcr/below2_l	0 2 LM:\KeainieHkcr.Both\both\deep_l
+Hkcr/below2_u	0 2 CU:\KeainieHkcr.Both\both\deep_u
+Hkcr/below_l_up	2 -
+Hkcr/bare_keys	both c_u kind y_u
+Hkcr/bare_get	l=2
+Hkcr/bare_below_l	2 -
+Hkcr/dup_name	0 CU:\KeainieHkcr.Both
+Hkcr/dup_keys	both c_u kind y_u
+Hkcr/close	0
+Hkcr/closed	6
+Hkcr/lm_name	2 LM:\KeainieHkcr.Lm
+Hkcr/lm_keys	in
+Hkcr/lm_counts	0 keys=1/2/0 values=1/0/6 class=
+Hkcr/lm_below	0 2 LM:\KeainieHkcr.Lm\in
+Hkcr/cu_name	2 CU:\KeainieHkcr.Cu
+Hkcr/cu_keys	in
+Hkcr/cu_counts	0 keys=1/2/0 values=1/0/6 class=
+Hkcr/cu_below	0 2 CU:\KeainieHkcr.Cu\in
+Hkcr/direct_cu_name	0 CU:\KeainieHkcr.Both
+Hkcr/direct_cu_keys	both c_u kind y_u
+Hkcr/direct_cu_get	l=2
+Hkcr/direct_cu_below_l	2 -
+Hkcr/direct_lm_name	0 LM:\KeainieHkcr.Both
+Hkcr/direct_lm_keys	a_longer_name_l both b_l KIND z_l
+Hkcr/direct_lm_get	u=2 @=lm
+Hkcr/direct_lm_below_u	2 -
+Hkcr/direct_cu_root_name	0 CU:
+Hkcr/direct_cu_root_below	2 -
+Hkcr/direct_cu_root_both	0 0 CU:\KeainieHkcr.Both
+Hkcr/direct_lm_root_name	0 LM:
+Hkcr/direct_lm_root_below	2 -
+Hkcr/direct_cu_software	2 -
+Hkcr/direct_users_name	0 CU:\KeainieHkcr.Both
+Hkcr/direct_users_keys	both c_u kind y_u
+Hkcr/root_open	0 root0
+Hkcr/root_open_null	0 root0
+Hkcr/root_open_64	0 2 CU:
+Hkcr/root_open_32	0 2 CU:
+Hkcr/root_slash	0 2 LM:\KeainieHkcr.Both
+Hkcr/root_slashes	0 2 LM:\KeainieHkcr.Both
+Hkcr/root_end_slash	0 2 CU:\KeainieHkcr.Both
+Hkcr/root_none	2 -
+Hkcr/root_keys	KeainieHkcr.Both KeainieHkcr.Cu KeainieHkcr.Lm
+Hkcr/info_root_counts	all=4607 lm=4597 cu=19 twice=9
+Hkcr/root_counts	union=1 listed=1
+Hkcr/getvalue_l	0 lm
+Hkcr/getvalue_u	0 cu
+Hkcr/queryvalue_l	0 lm
+Hkcr/queryvalue_both	0 cu
+Hkcr/ansi_open	0 2 CU:\KeainieHkcr.Both
+Hkcr/ansi_enum	0 both
+Hkcr/ansi_get	0 lm
+Hkcr/ansi_enumvalue	0 
+Hkcr/ansi_counts	0 7 7
+Hkcr/case_name	2 CU:\KeainieHkcr.CASE
+Hkcr/case_keys	one
+Hkcr/case_root	KeainieHkcr.CASE
+Hkcr/both_time_lm_later	CU
+Hkcr/both_time_cu_later	CU
+Hkcr/access_0	0 2 CU:\KeainieHkcr.Both get=cu count=0 keys set=5
+Hkcr/access_1	0 2 CU:\KeainieHkcr.Both get=5 count=5 keys set=5
+Hkcr/access_2	0 2 CU:\KeainieHkcr.Both get=5 count=5 keys set=0
+Hkcr/access_3	0 2 CU:\KeainieHkcr.Both get=cu count=0 keys set=5
+Hkcr/access_4	0 2 CU:\KeainieHkcr.Both get=5 count=5 keys set=0
+Hkcr/access_5	0 2 CU:\KeainieHkcr.Both get=cu count=0 keys set=0
+Hkcr/access_6	0 2 CU:\KeainieHkcr.Both get=cu count=0 keys set=0
+Hkcr/access_7	5 - get=6 count=6 keys set=6
+Hkcr/access_8	0 2 CU:\KeainieHkcr.Both get=5 count=5 keys set=5
+Hkcr/access_9	0 2 CU:\KeainieHkcr.Both get=5 count=5 keys set=5
+Hkcr/user_root	0 2 CU:
+Hkcr/user_root_keys	KeainieHkcr.Both KeainieHkcr.CASE KeainieHkcr.Cu KeainieHkcr.Lm
+Hkcr/user_root_lm	0 2 LM:\KeainieHkcr.Lm
+Hkcr/user_root_cu	0 2 CU:\KeainieHkcr.Cu
+Hkcr/user_root_both	0 2 CU:\KeainieHkcr.Both
+Hkcr/user_root_self	0 2 CU:
+Hkcr/user_root_both_keys	a_longer_name_l both b_l c_u kind y_u z_l
+Hkcr/user_root_create	0 1 2 LM:\KeainieHkcr.New\ur
+Hkcr/user_root_all	0 2 CU:
+Hkcr/user_root_all_create	0 1 2 LM:\KeainieHkcr.New\ur2
+Hkcr/user_root_set	0 LM=2 CU=1
+Hkcr/user_root_options	87
+Hkcr/user_root_no_token	87
+Hkcr/current_user	0 0 USER:
+Hkcr/current_user_classes	2 -
+Hkcr/override	0
+Hkcr/override_both	0 0 USER:\SOFTWARE\KeainieHkcr\over\KeainieHkcr.Both
+Hkcr/override_lm	2 -
+Hkcr/override_keys	KeainieHkcr.Both Software
+Hkcr/override_create	0 1 0 USER:\SOFTWARE\KeainieHkcr\over\KeainieHkcr.New\o
+Hkcr/override_below	over
+Hkcr/override_off	0
+Hkcr/override_off_both	0 2 CU:\KeainieHkcr.Both
+Hkcr/override_user_lm	0 2 LM:\KeainieHkcr.Lm
+Hkcr/override_user_both	0 2 CU:\KeainieHkcr.Both
+Hkcr/override_user_direct	0 0 USER:\SOFTWARE\KeainieHkcr\over\Software\Classes\KeainieHkcr.Lm
+Hkcr/override_machine_lm	0 2 LM:\KeainieHkcr.Lm
+Hkcr/override_machine_both	0 2 LM:\KeainieHkcr.Both\b_l
+Hkcr/override_merged	0
+Hkcr/override_merged_keys	a_longer_name_l both b_l c_u kind y_u z_l
+Hkcr/override_merged_l	0 2 LM:\KeainieHkcr.Both\b_l
+Hkcr/write_both	0 LM=2 CU=1
+Hkcr/write_both_l	0 LM=lm CU=2
+Hkcr/write_both_values	@=cu a=cu b=lm l=2 m=lm n=cu u=cu w=1
+Hkcr/unset_both_l	0 LM=lm CU=2 now=lm
+Hkcr/unset_both_l_again	0 LM=2 CU=2 now=2
+Hkcr/unset_both_m	0 LM=2 CU=2
+Hkcr/write_lm	0 LM=1 CU=none
+Hkcr/write_cu	0 LM=none CU=1
+Hkcr/write_read_only	5 LM=2 CU=1
+Hkcr/write_read_only_lm	5 LM=1 CU=none
+Hkcr/setkeyvalue_both	0 LM=2 CU=1
+Hkcr/setkeyvalue_new	0 LM=1 CU=none
+Hkcr/setvalue_l	0 LM=sv CU=none
+Hkcr/setvalue_both	0 LM=lm CU=sv
+Hkcr/deletekeyvalue_l	0 LM=2 CU=2
+Hkcr/write_root	0 LM=2 CU=1 now=1
+Hkcr/unset_root	0 LM=2 CU=2
+Hkcr/late_name	2 LM:\KeainieHkcr.Late
+Hkcr/late_get	cu
+Hkcr/late_keys	in_u
+Hkcr/late_write	0 LM=2 CU=1
+Hkcr/late_create	0 1 2 LM:\KeainieHkcr.Late\made
+Hkcr/late_create_at	LM=key CU=none
+Hkcr/late_again	2 CU:\KeainieHkcr.Late cu
+Hkcr/late_gone_get	1018
+Hkcr/late_gone_keys	 !1018
+Hkcr/late_gone_counts	1018 keys=0/0/0 values=0/0/0 class=
+Hkcr/late_gone_write	1018 LM=2 CU=none
+Hkcr/late_gone_below	2 -
+Hkcr/create_new	0 2 2 LM:\KeainieHkcr.New
+Hkcr/create_new_at	LM=key CU=none
+Hkcr/create_new_deep	0 1 2 LM:\KeainieHkcr.New\a\b
+Hkcr/create_new_deep_at	LM=key CU=none
+Hkcr/create_in_both	0 1 2 LM:\KeainieHkcr.Both\made
+Hkcr/create_in_both_at	LM=key CU=none
+Hkcr/create_in_cu	0 1 2 LM:\KeainieHkcr.Cu\made
+Hkcr/create_in_cu_at	LM=key CU=none
+Hkcr/create_in_cu_parent	LM=key CU=key
+Hkcr/create_in_cu_deep	0 1 2 LM:\KeainieHkcr.Cu\made2\deep
+Hkcr/create_in_cu_deep_at	LM=key CU=none
+Hkcr/create_in_lm	0 1 2 LM:\KeainieHkcr.Lm\made
+Hkcr/create_in_lm_at	LM=key CU=none
+Hkcr/create_have_both	0 2 2 CU:\KeainieHkcr.Both
+Hkcr/create_have_cu	0 2 2 CU:\KeainieHkcr.Cu
+Hkcr/create_have_lm	0 2 2 LM:\KeainieHkcr.Lm
+Hkcr/create_have_l_in_both	0 2 2 LM:\KeainieHkcr.Both\b_l
+Hkcr/create_have_u_in_both	0 2 2 CU:\KeainieHkcr.Both\c_u
+Hkcr/create_read	0 1 2 LM:\KeainieHkcr.New2\r
+Hkcr/create_root	0 2 2 CU:
+Hkcr/create_root_null	1010 0 -
+Hkcr/create_root_slash	161 0 -
+Hkcr/create_from_both	0 1 2 LM:\KeainieHkcr.Both\made3
+Hkcr/create_from_both_at	LM=key CU=none
+Hkcr/create_from_both_have_l	0 2 2 LM:\KeainieHkcr.Both\z_l
+Hkcr/create_from_both_have_u	0 2 2 CU:\KeainieHkcr.Both\y_u
+Hkcr/create_from_both_deep	0 1 2 LM:\KeainieHkcr.Both\c_u\in
+Hkcr/create_from_both_deep_new	0 1 2 LM:\KeainieHkcr.Both\m4\in
+Hkcr/create_from_both_self	0 2 2 CU:\KeainieHkcr.Both
+Hkcr/create_from_cu	0 1 2 LM:\KeainieHkcr.Cu\made3
+Hkcr/create_from_cu_at	LM=key CU=none
+Hkcr/create_from_cu_keys	in made made2 made3
+Hkcr/create_from_lm	0 1 2 LM:\KeainieHkcr.Lm\made3
+Hkcr/create_from_lm_at	LM=key CU=none
+Hkcr/create_from_read_only	0 1 2 LM:\KeainieHkcr.Both\made5
+Hkcr/create_from_read_only_at	LM=key CU=none
+Hkcr/create_volatile	0 1 2 LM:\KeainieHkcr.New\vol
+Hkcr/create_class	0 keys=0/0/0 values=0/0/0 class=cls
+Hkcr/create_short	0 2 LM:\KeainieHkcr.New\short
+Hkcr/delete	0 LM=lm CU=none
+Hkcr/delete_then	0 2 LM:\KeainieHkcr.Gone\one
+Hkcr/delete_again	0 LM=none CU=none
+Hkcr/delete_third	2
+Hkcr/delete_ex	0 LM=lm CU=none
+Hkcr/delete_full	5 LM=key CU=key
+Hkcr/delete_full_lm	0 LM=key CU=none
+Hkcr/delete_full_lm_again	5 LM=key CU=none
+Hkcr/delete_full_cu	5 LM=key CU=key
+Hkcr/delete_from	0 LM=lm CU=none
+Hkcr/delete_from_keys	five four six three two
+Hkcr/delete_from_again	0 LM=none CU=none
+Hkcr/delete_self	0 LM=lm CU=none
+Hkcr/delete_self_get	1018
+Hkcr/delete_self_keys	 !1018
+Hkcr/deletetree	0 LM=key CU=none
+Hkcr/deletetree_left	
+Hkcr/deletetree_null	0 LM=key CU=key left=
+Hkcr/delete_loop	 a:0 a:0 b:0 b:0 c:0 259
+Hkcr/delete_root	5
+Hkcr/delete_none	2
+Hkcr/deletetree_none	2
+Hkcr/copy	0 keys=a only_l values=l=lm
+Hkcr/rename	0 old LM=lm CU=none
+Hkcr/rename_new	LM=none CU=cu
+Hkcr/notify_both_lm_flat	0 value=1 sub=1
+Hkcr/notify_both_lm_tree	0 value=1 sub=1
+Hkcr/notify_both_cu_flat	0 value=1 sub=1
+Hkcr/notify_both_cu_tree	0 value=1 sub=1
+Hkcr/notify_lm_lm_flat	0 value=1 sub=1
+Hkcr/notify_lm_lm_tree	0 value=1 sub=1
+Hkcr/notify_lm_cu_flat	0 value=10 sub=1
+Hkcr/notify_lm_cu_tree	0 value=11 sub=1
+Hkcr/notify_root_lm_flat	0 value=1 sub=1
+Hkcr/notify_root_lm_tree	0 value=1 sub=1
+Hkcr/notify_root_cu_flat	0 value=1 sub=1
+Hkcr/notify_root_cu_tree	0 value=1 sub=1
+Hkcr/clsid_1_0	0 2 CU:\CLSID\{4B656169-6E69-6548-6B63-720000000001}
+Hkcr/node_1_0	2 -
+Hkcr/clsid_2_0	2 -
+Hkcr/node_2_0	0 2 CU:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000002}
+Hkcr/clsid_3_0	0 2 LM:\CLSID\{4B656169-6E69-6548-6B63-720000000003}
+Hkcr/node_3_0	0 2 CU:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000003}
+Hkcr/clsid_4_0	2 -
+Hkcr/node_4_0	0 2 LM:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000004}
+Hkcr/clsid_root_0	0 2 CU:\CLSID
+Hkcr/clsid_keys_0	{4B656169-6E69-6548-6B63-720000000001} {4B656169-6E69-6548-6B63-720000000003}
+Hkcr/clsid_from_1_0	0 2 CU:\CLSID\{4B656169-6E69-6548-6B63-720000000001}
+Hkcr/clsid_from32_1_0	2 -
+Hkcr/clsid_from64_1_0	0 2 CU:\CLSID\{4B656169-6E69-6548-6B63-720000000001}
+Hkcr/clsid_from_2_0	2 -
+Hkcr/clsid_from32_2_0	0 2 CU:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000002}
+Hkcr/clsid_from64_2_0	2 -
+Hkcr/clsid_from_3_0	0 2 LM:\CLSID\{4B656169-6E69-6548-6B63-720000000003}
+Hkcr/clsid_from32_3_0	0 2 CU:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000003}
+Hkcr/clsid_from64_3_0	0 2 LM:\CLSID\{4B656169-6E69-6548-6B63-720000000003}
+Hkcr/clsid_from_4_0	2 -
+Hkcr/clsid_from32_4_0	0 2 LM:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000004}
+Hkcr/clsid_from64_4_0	2 -
+Hkcr/clsid_make_1_0	0 1 2 LM:\CLSID\{4B656169-6E69-6548-6B63-720000000001}\made0
+Hkcr/clsid_make_2_0	0 1 2 LM:\CLSID\{4B656169-6E69-6548-6B63-720000000002}\made0
+Hkcr/clsid_make_3_0	0 1 2 LM:\CLSID\{4B656169-6E69-6548-6B63-720000000003}\made0
+Hkcr/clsid_1_1	2 -
+Hkcr/node_1_1	2 -
+Hkcr/clsid_2_1	0 2 CU:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000002}
+Hkcr/node_2_1	0 2 CU:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000002}
+Hkcr/clsid_3_1	0 2 CU:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000003}
+Hkcr/node_3_1	0 2 CU:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000003}
+Hkcr/clsid_4_1	0 2 LM:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000004}
+Hkcr/node_4_1	0 2 LM:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000004}
+Hkcr/clsid_root_1	0 2 CU:\WOW6432Node\CLSID
+Hkcr/clsid_keys_1	{4B656169-6E69-6548-6B63-720000000002} {4B656169-6E69-6548-6B63-720000000003} {4B656169-6E69-6548-6B63-720000000004}
+Hkcr/clsid_from_1_1	2 -
+Hkcr/clsid_from32_1_1	2 -
+Hkcr/clsid_from64_1_1	2 -
+Hkcr/clsid_from_2_1	0 2 CU:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000002}
+Hkcr/clsid_from32_2_1	0 2 CU:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000002}
+Hkcr/clsid_from64_2_1	0 2 CU:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000002}
+Hkcr/clsid_from_3_1	0 2 CU:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000003}
+Hkcr/clsid_from32_3_1	0 2 CU:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000003}
+Hkcr/clsid_from64_3_1	0 2 CU:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000003}
+Hkcr/clsid_from_4_1	0 2 LM:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000004}
+Hkcr/clsid_from32_4_1	0 2 LM:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000004}
+Hkcr/clsid_from64_4_1	0 2 LM:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000004}
+Hkcr/clsid_make_1_1	0 1 2 LM:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000001}\made1
+Hkcr/clsid_make_2_1	0 1 2 LM:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000002}\made1
+Hkcr/clsid_make_3_1	0 1 2 LM:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000003}\made1
+Hkcr/clsid_1_2	0 2 CU:\CLSID\{4B656169-6E69-6548-6B63-720000000001}
+Hkcr/node_1_2	0 2 LM:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000001}
+Hkcr/clsid_2_2	0 2 LM:\CLSID\{4B656169-6E69-6548-6B63-720000000002}
+Hkcr/node_2_2	0 2 CU:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000002}
+Hkcr/clsid_3_2	0 2 LM:\CLSID\{4B656169-6E69-6548-6B63-720000000003}
+Hkcr/node_3_2	0 2 CU:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000003}
+Hkcr/clsid_4_2	2 -
+Hkcr/node_4_2	0 2 LM:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000004}
+Hkcr/clsid_root_2	0 2 CU:\CLSID
+Hkcr/clsid_keys_2	{4B656169-6E69-6548-6B63-720000000001} {4B656169-6E69-6548-6B63-720000000002} {4B656169-6E69-6548-6B63-720000000003}
+Hkcr/clsid_from_1_2	0 2 CU:\CLSID\{4B656169-6E69-6548-6B63-720000000001}
+Hkcr/clsid_from32_1_2	0 2 LM:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000001}
+Hkcr/clsid_from64_1_2	0 2 CU:\CLSID\{4B656169-6E69-6548-6B63-720000000001}
+Hkcr/clsid_from_2_2	0 2 LM:\CLSID\{4B656169-6E69-6548-6B63-720000000002}
+Hkcr/clsid_from32_2_2	0 2 CU:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000002}
+Hkcr/clsid_from64_2_2	0 2 LM:\CLSID\{4B656169-6E69-6548-6B63-720000000002}
+Hkcr/clsid_from_3_2	0 2 LM:\CLSID\{4B656169-6E69-6548-6B63-720000000003}
+Hkcr/clsid_from32_3_2	0 2 CU:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000003}
+Hkcr/clsid_from64_3_2	0 2 LM:\CLSID\{4B656169-6E69-6548-6B63-720000000003}
+Hkcr/clsid_from_4_2	2 -
+Hkcr/clsid_from32_4_2	0 2 LM:\WOW6432Node\CLSID\{4B656169-6E69-6548-6B63-720000000004}
+Hkcr/clsid_from64_4_2	2 -
+Hkcr/clsid_make_1_2	0 1 2 LM:\CLSID\{4B656169-6E69-6548-6B63-720000000001}\made2
+Hkcr/clsid_make_2_2	0 1 2 LM:\CLSID\{4B656169-6E69-6548-6B63-720000000002}\made2
+Hkcr/clsid_make_3_2	0 1 2 LM:\CLSID\{4B656169-6E69-6548-6B63-720000000003}\made2
+Hkcr/clsid_1_3	87 -
+Hkcr/node_1_3	87 -
+Hkcr/clsid_2_3	87 -
+Hkcr/node_2_3	87 -
+Hkcr/clsid_3_3	87 -
+Hkcr/node_3_3	87 -
+Hkcr/clsid_4_3	87 -
+Hkcr/node_4_3	87 -
+Hkcr/clsid_root_3	87 -
+Hkcr/clsid_delete_0	0 left=5
+Hkcr/clsid_delete_1	0 left=1
+Hkcr/clsid_delete_2	0 left=0
+Hkcr/root_nodes	1
+Hkcr/plain_create_new	5 0 -
+Hkcr/plain_create_new_at	LM=none CU=none
+Hkcr/plain_create_in_cu	5 0 -
+Hkcr/plain_create_in_both	0 1 2 LM:\KeainieHkcr.Both\plain
+Hkcr/plain_create_have_both	0 2 2 CU:\KeainieHkcr.Both
+Hkcr/plain_create_have_lm	0 2 2 LM:\KeainieHkcr.Lm
+Hkcr/plain_open_lm_all	0 2 LM:\KeainieHkcr.Lm
+Hkcr/plain_open_lm_max	0 2 LM:\KeainieHkcr.Lm set=0
+Hkcr/plain_open_both_all	0 2 CU:\KeainieHkcr.Both
+Hkcr/plain_delete_lm	0
+Hkcr/plain_info_elevated	1 lua=1
+Hkcr/plain_com_create_cu	80040111
+Hkcr/plain_com_progid_cu	00000000 KeainieHkcr.Prog.1
+Hkcr/plain_com_clsid_cu	00000000 {4B656169-6E69-6548-6B63-720000000001}
+Hkcr/plain_com_create_lm	80040154
+Hkcr/plain_com_progid_lm	80040154 
+Hkcr/plain_com_clsid_lm	800401f3 
+Hkcr/plain_com_over_create_cu	80040111
+Hkcr/plain_com_over_progid_cu	00000000
+Hkcr/plain_com_over_create_lm	80040154
+Hkcr/plain_com_over_progid_lm	80040154
+Hkcr/plain_assoc_over	0
+Hkcr/plain_com_create_none	80040154
+Hkcr/plain_assoc_0_command	00000000 "C:\Windows\notepad.exe" "%1"
+Hkcr/plain_assoc_0_exe	00000000 C:\Windows\notepad.exe
+Hkcr/plain_assoc_0_doc	00000000 Keainie document
+Hkcr/plain_assoc_1_command	00000000 C:\Windows\system32\OpenWith.exe "%1"
+Hkcr/plain_assoc_1_exe	00000000 C:\Windows\system32\OpenWith.exe
+Hkcr/plain_assoc_1_doc	00000000 KEAINIEHKCR2 File
+Hkcr/plain	0
+Hkcr/info_elevated	1 lua=1
+Hkcr/com_create_cu	80040111
+Hkcr/com_progid_cu	00000000 KeainieHkcr.Prog.1
+Hkcr/com_clsid_cu	00000000 {4B656169-6E69-6548-6B63-720000000001}
+Hkcr/com_create_lm	80040111
+Hkcr/com_progid_lm	00000000 KeainieHkcr.Prog.2
+Hkcr/com_clsid_lm	00000000 {4B656169-6E69-6548-6B63-720000000002}
+Hkcr/com_over_create_cu	80040111
+Hkcr/com_over_progid_cu	00000000
+Hkcr/com_over_create_lm	80040111
+Hkcr/com_over_progid_lm	00000000
+Hkcr/assoc_over	0
+Hkcr/com_create_none	80040154
+Hkcr/assoc_0_command	00000000 "C:\Windows\notepad.exe" "%1"
+Hkcr/assoc_0_exe	00000000 C:\Windows\notepad.exe
+Hkcr/assoc_0_doc	00000000 Keainie document
+Hkcr/assoc_1_command	00000000 "C:\Windows\notepad.exe" "%1"
+Hkcr/assoc_1_exe	00000000 C:\Windows\notepad.exe
+Hkcr/assoc_1_doc	00000000 Keainie document
+Hkcr/order_values_0	_a=l Zb=l a-b=l <c9>1=l aa=l [x=l z_=l <e9>2=l {g}=l AB=l 9=l @=l
+Hkcr/order_keys_0	9 a-b aa AB Zb z_ [x _a {g} <c9>1 <e9>2
+Hkcr/order_values_1	_a=u Zb=u a-b=u <c9>1=u aa=u [x=u z_=u <e9>2=u {g}=u AB=u 9=u @=u
+Hkcr/order_values_2	@=l 9=u a-b=u aa=u AB=l same=u Zb=l z_=u [x=l _a=u {g}=u <c9>1=l <e9>2=l
+Hkcr/order_keys_2	9 a-b aa AB Zb z_ [x _a {g} <c9>1 <e9>2
+Hkcr/class_both	0 keys=0/0/0 values=0/0/0 class=cu
+Hkcr/class_parent	0 keys=2/1/14 values=0/0/0 class=cu
+Hkcr/class_enum_0	0 c cu
+Hkcr/class_enum_1	0 d longer_class_l
+Hkcr/enum_small	234 1
+Hkcr/late_way_0	get=cu l=lm set=0 keys=in_l in_u counts=0 keys=2/4/0 values=2/1/6 class=
+Hkcr/late_way_delete_0	0
+Hkcr/late_way_1	get=cu l=5 set=0 keys=in_u !5 counts=5 keys=0/0/0 values=0/0/0 class=
+Hkcr/late_way_delete_1	0
+Hkcr/late_way_2	get=cu l=5 set=0 keys=in_l in_u counts=5 keys=0/0/0 values=0/0/0 class=
+Hkcr/late_way_delete_2	0
+Hkcr/late_way_3	get=cu l=lm set=0 keys=in_u !5 counts=0 keys=2/4/0 values=2/1/6 class=
+Hkcr/late_way_delete_3	0
+Hkcr/text_0_0	0 LM=2 CU=%ProgramFiles%\a back=%ProgramFiles%\a
+Hkcr/text_0_1	0 LM=2 CU=%ProgramFiles%\a back=%ProgramFiles%\a
+Hkcr/text_1_0	0 LM=2 CU=%ProgramFiles%\a back=%ProgramFiles%\a
+Hkcr/text_1_1	0 LM=2 CU=%ProgramFiles%\a back=%ProgramFiles%\a
+Hkcr/text_2_0	0 LM=2 CU=%ProgramFiles%\a back=%ProgramFiles%\a
+Hkcr/text_2_1	0 LM=2 CU=%ProgramFiles%\a back=%ProgramFiles%\a
+Hkcr/late_way_values_0	@=cu l=lm
+Hkcr/late_way_values_1	 !5
+Hkcr/late_way_values_2	 !5
+Hkcr/late_way_values_3	@=cu l=lm
+Hkcr/slash_cu	2 -
+Hkcr/slash_lm	0 2 LM:\KeainieHkcr.Lm
+Hkcr/slash_only	0 2 LM:
+Hkcr/slash_below_l	0 2 LM:\KeainieHkcr.Both\b_l
+Hkcr/slash_below_u	2 -
+Hkcr/slash_below_lm	161 -
+Hkcr/slash_create_lm	161 0 -
+Hkcr/slash_create_both	161 0 -
+Hkcr/slash_create_have	161 0 -
+Hkcr/slash_ansi	0 2 LM:\KeainieHkcr.Both
+Hkcr/both_32	2 CU:\KeainieHkcr.Both b_l c_u
+Hkcr/both_64	2 CU:\KeainieHkcr.Both b_l c_u
+Hkcr/empty_lm_0	0 root2
+Hkcr/empty_lm_1	0 0 \REGISTRY\MACHINE
+Hkcr/empty_lm_2	0 0 \REGISTRY\MACHINE
+Hkcr/empty_lm_3	87 -
+Hkcr/create_null_lm	1010
+Hkcr/create_null_ansi_lm	1010
+Hkcr/create_short_null_lm	0 root2
+Hkcr/open_short_null_lm	0 root2
+Hkcr/empty_cu_0	0 root1
+Hkcr/empty_cu_1	0 0 USER:
+Hkcr/empty_cu_2	0 0 USER:
+Hkcr/empty_cu_3	87 -
+Hkcr/create_null_cu	1010
+Hkcr/create_null_ansi_cu	1010
+Hkcr/create_short_null_cu	0 root1
+Hkcr/open_short_null_cu	0 root1
+Hkcr/empty_users_0	0 root3
+Hkcr/empty_users_1	0 0 \REGISTRY\USER
+Hkcr/empty_users_2	0 0 \REGISTRY\USER
+Hkcr/empty_users_3	87 -
+Hkcr/create_null_users	1010
+Hkcr/create_null_ansi_users	1010
+Hkcr/create_short_null_users	0 root3
+Hkcr/open_short_null_users	0 root3
+Hkcr/empty_cr_0	0 root0
+Hkcr/empty_cr_1	0 2 CU:
+Hkcr/empty_cr_2	0 2 CU:
+Hkcr/empty_cr_3	87 -
+Hkcr/create_null_cr	1010
+Hkcr/create_null_ansi_cr	1010
+Hkcr/create_short_null_cr	0 root0
+Hkcr/open_short_null_cr	0 root0
+Hkcr/multiple	0 lm cu
+Hkcr/copy_in	0 key LM=key CU=none value LM=2 CU=v
+Hkcr/watch_lm_other_cu_flat	0 rang=0 closed=1
+Hkcr/watch_lm_other_cu_tree	0 rang=1 closed=0
+Hkcr/watch_lm_same_cu_flat	0 rang=0 closed=1
+Hkcr/watch_lm_same_cu_tree	0 rang=1 closed=0
+Hkcr/watch_lm_same_deep_cu_flat	0 rang=0 closed=1
+Hkcr/watch_lm_same_deep_cu_tree	0 rang=1 closed=0
+Hkcr/watch_lmsub_parent_cu_flat	0 rang=0 closed=1
+Hkcr/watch_lmsub_parent_cu_tree	0 rang=1 closed=0
+Hkcr/watch_lmsub_same_cu_flat	0 rang=0 closed=1
+Hkcr/watch_lmsub_same_cu_tree	0 rang=1 closed=0
+Hkcr/watch_lmsub_beside_cu_flat	0 rang=0 closed=1
+Hkcr/watch_lmsub_beside_cu_tree	0 rang=1 closed=0
+Hkcr/watch_cu_other_lm_flat	0 rang=0 closed=1
+Hkcr/watch_cu_other_lm_tree	0 rang=1 closed=0
+Hkcr/watch_cu_same_lm_flat	0 rang=0 closed=1
+Hkcr/watch_cu_same_lm_tree	0 rang=1 closed=0
+Hkcr/watch_both_beside_cu_flat	0 rang=0 closed=1
+Hkcr/watch_both_beside_cu_tree	0 rang=0 closed=1
+Hkcr/watch_both_deep_cu_flat	0 rang=0 closed=1
+Hkcr/watch_both_deep_cu_tree	0 rang=1 closed=0
+Hkcr/watch_both_deep_lm_flat	0 rang=0 closed=1
+Hkcr/watch_both_deep_lm_tree	0 rang=1 closed=0
+Hkcr/watch_bothsub_beside_cu_flat	0 rang=0 closed=1
+Hkcr/watch_bothsub_beside_cu_tree	0 rang=1 closed=0
+Hkcr/watch_bothsub_outside_cu_flat	0 rang=0 closed=1
+Hkcr/watch_bothsub_outside_cu_tree	0 rang=0 closed=1
+Hkcr/watch_again_0	1 0 at_once=0
+Hkcr/watch_again_1	1 0 at_once=0
+Hkcr/watch_again_2	1 0 at_once=0
+Hkcr/watch_again_3	1 0 at_once=0
+Hkcr/watch_between_1	0
+Hkcr/watch_between_2	0 at_once=1
+Hkcr/watch_between_3	0
+Hkcr/watch_between_4	0 at_once=0
+Hkcr/watch_cu_deleted	1
+Hkcr/watch_deleted	1018
+Hkcr/watch_no_event	87
+Hkcr/watch_sync_0	early=0 rang=1 code=0
+Hkcr/watch_sync_1	early=0 rang=1 code=0
+Hkcr/watch_sync_2	early=0 rang=1 code=0
+Hkcr/watch_sync_3	early=0 rang=0 code=0
+Hkcr/rename_lm	0 LM=lm CU=none
+Hkcr/rename_taken	0 LM=lm CU=cu
+Hkcr/no_cache	0
+Hkcr/no_cache_both	0 2 CU:\KeainieHkcr.Both
+Hkcr/no_cache_lm	0 2 LM:\KeainieHkcr.Order\one
+Hkcr/END	ok

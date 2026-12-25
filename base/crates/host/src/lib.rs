@@ -61,6 +61,7 @@ pub mod usage;
 pub mod watch;
 pub mod wine;
 mod winmeta;
+pub mod wow;
 pub mod zone;
 
 pub use load::Error;

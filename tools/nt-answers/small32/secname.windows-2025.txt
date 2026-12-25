@@ -1,0 +1,143 @@
+token_owner ME
+token_default_dacl aces=3
+default named event query=00000000 control=8004 [0 0 1F0003 S-1-5-18] [0 0 1F0003 ME] [0 0 1F0003 LOGON] owner=ME
+after_null_dacl 00000000 named event query=00000000 control=8004 owner=ME
+unnamed set=C00000D7 event query=00000000 control=8000
+default named mutex query=00000000 control=8004 [0 0 1F0001 S-1-5-18] [0 0 1F0001 ME] [0 0 1F0001 LOGON] owner=ME
+after_null_dacl 00000000 named mutex query=00000000 control=8004 owner=ME
+unnamed set=C00000D7 mutex query=00000000 control=8000
+default named semaphore query=00000000 control=8004 [0 0 1F0003 S-1-5-18] [0 0 1F0003 ME] [0 0 1F0003 LOGON] owner=ME
+after_null_dacl 00000000 named semaphore query=00000000 control=8004 owner=ME
+unnamed set=C00000D7 semaphore query=00000000 control=8000
+default named section query=00000000 control=8004 [0 0 F001F S-1-5-18] [0 0 F001F ME] [0 0 F001F LOGON] owner=ME
+after_null_dacl 00000000 named section query=00000000 control=8004 owner=ME
+unnamed set=C00000D7 section query=00000000 control=8000
+default named job query=00000000 control=8004 [0 0 1F003F S-1-5-18] [0 0 1F003F ME] [0 0 1F003F LOGON] owner=ME
+after_null_dacl 00000000 named job query=00000000 control=8004 owner=ME
+unnamed set=00000000 job query=00000000 control=8004 owner=ME
+default named timer query=00000000 control=8004 [0 0 1F0003 S-1-5-18] [0 0 1F0003 ME] [0 0 1F0003 LOGON] owner=ME
+after_null_dacl 00000000 named timer query=00000000 control=8004 owner=ME
+unnamed set=C00000D7 timer query=00000000 control=8000
+open event none 80000000:20001 40000000:20002 20000000:120000 10000000:1F0003 2000000:1F0003 2000002:1F0003 82000000:1F0003 1FFFFF:err5
+open event GA 80000000:20001 40000000:20002 20000000:120000 10000000:1F0003 2000000:1F0003 2000002:1F0003 82000000:1F0003 1FFFFF:err5
+open event GR 80000000:20001 40000000:err5 20000000:err5 10000000:err5 2000000:60001 2000002:err5 82000000:60001 1FFFFF:err5
+open event sync 80000000:err5 40000000:err5 20000000:120000 10000000:err5 2000000:160000 2000002:err5 82000000:err5 1FFFFF:err5
+open event empty 80000000:err5 40000000:err5 20000000:err5 10000000:err5 2000000:60000 2000002:err5 82000000:err5 1FFFFF:err5
+open event deny2 80000000:20001 40000000:err5 20000000:120000 10000000:err5 2000000:1F0001 2000002:err5 82000000:1F0001 1FFFFF:err5
+open mutex none 80000000:20001 40000000:20000 20000000:120000 10000000:1F0001 2000000:1F0001 2000002:err5 82000000:1F0001 1FFFFF:err5
+open mutex GA 80000000:20001 40000000:20000 20000000:120000 10000000:1F0001 2000000:1F0001 2000002:err5 82000000:1F0001 1FFFFF:err5
+open mutex GR 80000000:20001 40000000:20000 20000000:err5 10000000:err5 2000000:60001 2000002:err5 82000000:60001 1FFFFF:err5
+open mutex sync 80000000:err5 40000000:20000 20000000:120000 10000000:err5 2000000:160000 2000002:err5 82000000:err5 1FFFFF:err5
+open mutex empty 80000000:err5 40000000:20000 20000000:err5 10000000:err5 2000000:60000 2000002:err5 82000000:err5 1FFFFF:err5
+open mutex deny2 80000000:20001 40000000:20000 20000000:120000 10000000:1F0001 2000000:1F0001 2000002:err5 82000000:1F0001 1FFFFF:err5
+open semaphore none 80000000:20001 40000000:20002 20000000:120000 10000000:1F0003 2000000:1F0003 2000002:1F0003 82000000:1F0003 1FFFFF:err5
+open semaphore GA 80000000:20001 40000000:20002 20000000:120000 10000000:1F0003 2000000:1F0003 2000002:1F0003 82000000:1F0003 1FFFFF:err5
+open semaphore GR 80000000:20001 40000000:err5 20000000:err5 10000000:err5 2000000:60001 2000002:err5 82000000:60001 1FFFFF:err5
+open semaphore sync 80000000:err5 40000000:err5 20000000:120000 10000000:err5 2000000:160000 2000002:err5 82000000:err5 1FFFFF:err5
+open semaphore empty 80000000:err5 40000000:err5 20000000:err5 10000000:err5 2000000:60000 2000002:err5 82000000:err5 1FFFFF:err5
+open semaphore deny2 80000000:20001 40000000:err5 20000000:120000 10000000:err5 2000000:1F0001 2000002:err5 82000000:1F0001 1FFFFF:err5
+open section none 80000000:20005 40000000:20002 20000000:20008 10000000:F001F 2000000:F001F 2000002:F001F 82000000:F001F 1FFFFF:err5
+open section GA 80000000:20005 40000000:20002 20000000:20008 10000000:F001F 2000000:F001F 2000002:F001F 82000000:F001F 1FFFFF:err5
+open section GR 80000000:20005 40000000:err5 20000000:err5 10000000:err5 2000000:60005 2000002:err5 82000000:60005 1FFFFF:err5
+open section sync 80000000:err5 40000000:err5 20000000:err5 10000000:err5 2000000:60000 2000002:err5 82000000:err5 1FFFFF:err5
+open section empty 80000000:err5 40000000:err5 20000000:err5 10000000:err5 2000000:60000 2000002:err5 82000000:err5 1FFFFF:err5
+open section deny2 80000000:20005 40000000:err5 20000000:20008 10000000:err5 2000000:F001D 2000002:err5 82000000:F001D 1FFFFF:err5
+open job none 80000000:20004 40000000:2000B 20000000:120000 10000000:1F003F 2000000:1F003F 2000002:1F003F 82000000:1F003F 1FFFFF:err5
+open job GA 80000000:20004 40000000:2000B 20000000:120000 10000000:1F003F 2000000:1F003F 2000002:1F003F 82000000:1F003F 1FFFFF:err5
+open job GR 80000000:20004 40000000:err5 20000000:err5 10000000:err5 2000000:60004 2000002:err5 82000000:60004 1FFFFF:err5
+open job sync 80000000:err5 40000000:err5 20000000:120000 10000000:err5 2000000:160000 2000002:err5 82000000:err5 1FFFFF:err5
+open job empty 80000000:err5 40000000:err5 20000000:err5 10000000:err5 2000000:60000 2000002:err5 82000000:err5 1FFFFF:err5
+open job deny2 80000000:20004 40000000:err5 20000000:120000 10000000:err5 2000000:1F003D 2000002:err5 82000000:1F003D 1FFFFF:err5
+open timer none 80000000:20001 40000000:20002 20000000:120000 10000000:1F0003 2000000:1F0003 2000002:1F0003 82000000:1F0003 1FFFFF:err5
+open timer GA 80000000:20001 40000000:20002 20000000:120000 10000000:1F0003 2000000:1F0003 2000002:1F0003 82000000:1F0003 1FFFFF:err5
+open timer GR 80000000:20001 40000000:err5 20000000:err5 10000000:err5 2000000:60001 2000002:err5 82000000:60001 1FFFFF:err5
+open timer sync 80000000:err5 40000000:err5 20000000:120000 10000000:err5 2000000:160000 2000002:err5 82000000:err5 1FFFFF:err5
+open timer empty 80000000:err5 40000000:err5 20000000:err5 10000000:err5 2000000:60000 2000002:err5 82000000:err5 1FFFFF:err5
+open timer deny2 80000000:20001 40000000:err5 20000000:120000 10000000:err5 2000000:1F0001 2000002:err5 82000000:1F0001 1FFFFF:err5
+again_all err=5
+again_maximum access=160002
+again_execute access=120000
+new_maximum access=1F0003
+new_generic_read access=20001
+new_maximum_empty_dacl access=1F0003
+new_modify_empty_dacl access=2
+maximum_then_set 1
+generic_write_then_set 1
+generic_execute_then_wait 0
+suspended class27 00000000 other.exe
+suspended class43 00000000 other.exe
+suspended class60 00000000 other.exe" kid
+suspended prio=20 affinity=1 all
+suspended class22 00000000 0
+token_owner ME
+token_default_dacl aces=3
+kid open_modify event err=5
+kid open_maximum event access=160001
+kid create_again event last=5 err=5
+kid open_modify mutex err=5
+kid open_maximum mutex access=160000
+kid create_again mutex last=5 err=5
+kid open_modify semaphore err=5
+kid open_maximum semaphore access=160001
+kid create_again semaphore last=5 err=5
+kid open_modify section err=5
+kid open_maximum section access=60005
+kid create_again section last=5 err=5
+kid open_modify job err=5
+kid open_maximum job access=60004
+kid create_again job last=5 err=5
+kid open_modify timer err=5
+kid open_maximum timer access=160001
+kid create_again timer last=5 err=5
+kid open_later_before access=100000
+kid sees_default query=00000000 control=8004 [0 0 1F0003 S-1-5-18] [0 0 1F0003 ME] [0 0 1F0003 LOGON] owner=ME
+kid set 00000000
+parent sees_kids_dacl query=00000000 control=9004 owner=ME
+parent open_after_kid_set err=5
+parent set_later 00000000
+kid open_later_after err=5
+kid_changed_itself class27 00000000 other.exe
+kid_changed_itself class43 00000000 other.exe
+kid_changed_itself class60 00000000 other.exe" KID
+kid_changed_itself prio=4000 affinity=1 all
+kid_changed_itself class22 00000000 0
+set_kid prio=1 affinity=1 boost=1
+after_set_kid class27 00000000 other.exe
+after_set_kid class43 00000000 other.exe
+after_set_kid class60 00000000 other.exe" KID
+after_set_kid prio=40 affinity=1 2
+after_set_kid class22 00000000 1
+own_after prio=80
+no_right class27 C0000022 
+no_right class43 C0000022 
+no_right class60 C0000022 
+no_right prio=0 affinity=0 -
+no_right class22 C0000022 0
+dup access ok=0 err=5 source_alive=0
+dup access_not_close ok=0 err=5 source_alive=1
+dup strange_bits ok=1 err=0 source_alive=1
+dup access_protected ok=0 err=5 source_alive=1
+dup bad_target ok=0 err=6 source_alive=0
+dup target_not_a_process ok=0 err=6 source_alive=0
+dup target_no_right ok=0 err=5 source_alive=0
+dup to_kid_access ok=0 err=5 source_alive=0
+dup to_kid_fine ok=1 err=0 source_alive=0
+dup from_kid_access ok=0 err=5 source_alive=0
+dup within_kid_access ok=0 err=5 source_alive=0
+dup from_kid_bad_target ok=0 err=6 source_alive=0
+gone class27 00000000 other.exe
+gone class43 C0000001 
+gone class60 C000010A 
+gone prio=40 affinity=1 2
+gone class22 00000000 1
+dup to_gone ok=0 err=5 source_alive=0
+token_owner ME
+token_default_dacl aces=3
+inherit prio=40 affinity=1
+token_owner ME
+token_default_dacl aces=3
+inherit prio=20 affinity=1
+machine 14c supported=00000000 1 start=1 err=0
+machine aa64 supported=00000000 0 start=0 err=193
+machine 1c4 supported=00000000 0 start=0 err=216
+machine 8664 supported=00000000 0 start=0 err=193

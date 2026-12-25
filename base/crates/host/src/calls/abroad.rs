@@ -27,7 +27,7 @@ use base_nt::window::DESKTOP;
 use std::sync::PoisonError;
 use std::time::{Duration, Instant};
 
-const MESSAGE_CALL: &str = "NtUserMessageCall";
+pub(super) const MESSAGE_CALL: &str = "NtUserMessageCall";
 const POST: &str = "NtUserPostMessage";
 const FIND: &str = "NtUserFindWindowEx";
 const LIST: &str = "NtUserBuildHwndList";
@@ -40,7 +40,7 @@ const ERROR_ACCESS_DENIED: u32 = 5;
 const ERROR_INVALID_PARAMETER: u32 = 87;
 const ERROR_CALL_NOT_IMPLEMENTED: u32 = 120;
 const ERROR_NOACCESS: u32 = 998;
-const ERROR_MESSAGE_SYNC_ONLY: u32 = 1159;
+pub(super) const ERROR_MESSAGE_SYNC_ONLY: u32 = 1159;
 const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
 const ERROR_TIMEOUT: u32 = 1460;
 /// 文档「SetWindowLongPtrW」
@@ -212,7 +212,7 @@ pub(super) fn arrives(name: &str, a: &Arguments) -> Option<Vec<Kind>> {
                 let sent: Sent = std::array::from_fn(|i| a.get(i));
                 let (message, notify) = (sent[1] as u32, sent[5] as u32 == MESSAGE_CALL_SEND_NOTIFY);
                 let kinds = send_shape(&sent);
-                let refused = is_private(message, sent[3]) || notify && refuses_notify(message);
+                let refused = is_private(message, sent[3]) || notify && refuses_notify(message, sent[3]);
                 return (!refused && !kinds.contains(&Kind::Unmoved)).then(|| kinds.to_vec());
             }
         },
@@ -290,8 +290,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn send_abroad(&self, process: u32, a: &Arguments) -> Status {
         let (hwnd, message, lparam, how) = (a.get(0), a.get(1) as u32, a.get(3), a.get(5) as u32);
         let notify = how == MESSAGE_CALL_SEND_NOTIFY;
-        if is_private(message, lparam) || notify && refuses_notify(message) {
-            let refused = if notify && refuses_notify(message) { ERROR_MESSAGE_SYNC_ONLY } else { ERROR_ACCESS_DENIED };
+        let sync_only = notify && refuses_notify(message, lparam);
+        if sync_only || is_private(message, lparam) {
+            let refused = if sync_only { ERROR_MESSAGE_SYNC_ONLY } else { ERROR_ACCESS_DENIED };
             self.set_last_error(refused);
             return Status(0);
         }

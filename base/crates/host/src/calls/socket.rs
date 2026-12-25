@@ -81,7 +81,8 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
         if count > socket::MOST_BUFFERS {
             return Err(Status::INVALID_PARAMETER);
         }
-        let buffers = socket::buffers(&self.input((at, count * 16))?);
+        let narrow = base_nt::wow::is_on();
+        let buffers = socket::buffers(&self.input((at, count * 2 * socket::wide_of(narrow) as u32))?, narrow);
         let fits = |b: &socket::Buffer| match write {
             true => self.memory.can_write(b.at, b.length as usize),
             false => self.memory.can_read(b.at, b.length as usize),
@@ -190,7 +191,7 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
                 // 请求先做：答错误的，给的事件也已经设成没触发（Afd/udp_no_kind、udp_input_short）
                 let request = request()?;
                 let stream = socket.info()?.kind == socket::SOCK_STREAM;
-                let (asked, flags) = socket::Receive::direct(code, &input()?, stream)?;
+                let (asked, flags) = socket::Receive::direct(code, &input()?, stream, base_nt::wow::is_on())?;
                 let buffers = self.buffers(asked.buffers, asked.count, true)?;
                 Ok(socket.receive(asked, buffers, flags, request))
             }
@@ -234,7 +235,8 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
                 answer(&[])
             }
             socket::EVENT_SELECT => {
-                let (event, mask) = socket::event_select(&input()?).ok_or(Status::INVALID_PARAMETER)?;
+                let (event, mask) =
+                    socket::event_select(&input()?, base_nt::wow::is_on()).ok_or(Status::INVALID_PARAMETER)?;
                 let event = match event {
                     0 => None,
                     handle => match self.handles.get(handle as Handle)?.object {
@@ -283,7 +285,8 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// POLL：句柄不对、不是套接字的整个不成（Net/afd_closed_socket）
     fn poll(&self, from: &Arc<Socket>, call: &Control, request: Request) -> Result<Status, Status> {
-        let asked = socket::Poll::read(&self.input(call.input)?).ok_or(Status::INVALID_PARAMETER)?;
+        let asked =
+            socket::Poll::read(&self.input(call.input)?, base_nt::wow::is_on()).ok_or(Status::INVALID_PARAMETER)?;
         if !self.memory.can_write(call.output.0, call.output.1 as usize) {
             return Err(Status::ACCESS_VIOLATION);
         }

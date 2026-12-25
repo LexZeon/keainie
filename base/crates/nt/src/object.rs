@@ -89,7 +89,8 @@ pub struct Query {
 ///
 /// 实际多大放不了：没问过，答 C0000005。
 pub fn query<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call: Query) -> Status {
-    let align = if matches!(call.class, BASIC | TYPE) { 4 } else { 1 };
+    // 32 位程序的不核对对齐（32 位的答案：/basic_misaligned_buffer 成功，/basic_bad_buffer 是 C0000005）
+    let align = if matches!(call.class, BASIC | TYPE) && !crate::wow::is_on() { 4 } else { 1 };
     if call.length != 0 {
         if !call.at.is_multiple_of(align) {
             return Status::DATATYPE_MISALIGNMENT;

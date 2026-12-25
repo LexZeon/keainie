@@ -1,0 +1,45 @@
+Link/point	00000000
+Link/follow	00000000 \real
+Link/itself	00000000 \link
+Link/through	00000000 \real\in
+Link/through_open_link	00000000 \real\in
+Link/make_through	00000000 1 \real\new
+Link/make_again	00000000 2 \real
+Link/make_link_again	c0000035 9 -
+Link/under_itself	00000000 \real\in
+Link/empty_from_itself	00000000 \real
+Link/child_of_itself	0
+Link/missing	c0000034 -
+Link/make_missing	00000000 1 \nowhere
+Link/make_far	c0000034 9 -
+Link/self	c0000034 -
+Link/circle	c0000034 -
+Link/chain	63 c0000034
+Link/kind_sz	c0000022
+Link/kind_sz_open	c0000034 -
+Link/with_nul	00000000
+Link/with_nul_open	c0000034 -
+Link/relative	00000000
+Link/relative_open	c0000033 -
+Link/odd	c0000022
+Link/odd_open	c0000034 -
+Link/slash_open	00000000 \real
+Link/double_path	c0000034 -
+Link/other_value	c0000022
+Link/wrong_kind_again	c0000022
+Link/after_wrong	00000000 \real
+Link/on_plain	00000000
+Link/on_plain_open	00000000 \plain
+Link/listed	1
+Link/win32_open	0 \real
+Link/win32_itself	0 \link
+Link/win32_delete	0
+Link/deleted_target	c0000034 -
+Link/deleted_link	00000000 \to_victim
+Link/delete_itself	00000000
+Link/gone_link	c0000034 -
+Link/unset	00000000
+Link/unset_open	c0000034 -
+Link/unset_itself	00000000 \link
+Link/cleanup	0
+Link/END	ok

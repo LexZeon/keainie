@@ -10,25 +10,30 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+/* 32 位的这份，表里的指针也占 8 个字节，高的 4 个是 0（真 Windows 的 SysWOW64 里那份就是这样，GTK 3、GTK 4 的 32 位程序在 64 位
+ * Windows 上照这个读）：指针和紧跟着它的都从 8 的倍数起 */
+#define WIDE __attribute__((aligned(8)))
 struct bit { BYTE vk, bits; };
-struct modifiers { const struct bit *bits; WORD most; BYTE number[4]; };
-struct wchar_table { const void *rows; BYTE columns, size; };
-struct key_text { BYTE scan; const WCHAR *text; };
+struct modifiers { const struct bit *bits WIDE; WORD most WIDE; BYTE number[4]; };
+struct wchar_table { const void *rows WIDE; BYTE columns WIDE, size; };
+struct key_text { BYTE scan; const WCHAR *text WIDE; };
 struct scan_key { BYTE scan; USHORT vk; };
 struct layer {
-    const struct modifiers *modifiers;
-    const struct wchar_table *tables;
-    const void *dead_keys;
-    const struct key_text *names, *names_extended;
-    WCHAR *const *names_dead;
-    const USHORT *scans;
-    BYTE scan_count;
-    const struct scan_key *e0, *e1;
-    DWORD flags;
+    const struct modifiers *modifiers WIDE;
+    const struct wchar_table *tables WIDE;
+    const void *dead_keys WIDE;
+    const struct key_text *names WIDE, *names_extended WIDE;
+    WCHAR *const *names_dead WIDE;
+    const USHORT *scans WIDE;
+    BYTE scan_count WIDE;
+    const struct scan_key *e0 WIDE, *e1 WIDE;
+    DWORD flags WIDE;
     BYTE ligature_most, ligature_size;
-    const void *ligatures;
-    DWORD type, subtype;
+    const void *ligatures WIDE;
+    DWORD type WIDE, subtype;
 };
+C_ASSERT(sizeof(struct layer) == 104 && FIELD_OFFSET(struct layer, flags) == 80 && FIELD_OFFSET(struct layer, type) == 96);
+C_ASSERT(sizeof(struct key_text) == 16 && sizeof(struct wchar_table) == 16 && FIELD_OFFSET(struct modifiers, most) == 8);
 
 #define NONE 0xf000 /* 这一列没有字 */
 
@@ -124,5 +129,6 @@ static const struct layer layer = {
     .flags = 1 << 16, /* 高 16 位是版本 */
 };
 
-__declspec(dllexport) const struct layer *KbdLayerDescriptor(void);
-const struct layer *KbdLayerDescriptor(void) { return &layer; }
+/* 答的地址也是 8 个字节 */
+__declspec(dllexport) UINT64 KbdLayerDescriptor(void);
+UINT64 KbdLayerDescriptor(void) { return (ULONG_PTR)&layer; }

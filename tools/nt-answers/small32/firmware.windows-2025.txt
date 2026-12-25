@@ -1,0 +1,28 @@
+Firmware/need_1	1
+Firmware/1_length_exact_room_0	0 ret=要的 room=要的 写了
+Firmware/1_length_exact_room_1	0 ret=要的 room=要的 写了
+Firmware/1_length_exact_room_exact	0 ret=要的 room=要的 写了
+Firmware/1_length_exact_room_huge	0 ret=要的 room=要的 写了
+Firmware/1_length_big_room_0	0 ret=要的 room=要的 写了
+Firmware/1_length_minus1_room_exact	c0000023 ret=要的 room=要的 没写
+Firmware/1_length_minus1_room_minus1	c0000023 ret=要的 room=要的 没写
+Firmware/1_length_exact_room_minus1	0 ret=要的 room=要的 写了
+Firmware/1_length_16_room_0	c0000023 ret=要的 room=要的 没写
+Firmware/1_length_16_room_huge	c0000023 ret=要的 room=要的 没写
+Firmware/1_length_15	c0000004 ret=10 room=没动 没写
+Firmware/need_0	1
+Firmware/0_length_exact_room_0	0 ret=要的 room=要的 写了
+Firmware/0_length_exact_room_1	0 ret=要的 room=要的 写了
+Firmware/0_length_exact_room_exact	0 ret=要的 room=要的 写了
+Firmware/0_length_exact_room_huge	0 ret=要的 room=要的 写了
+Firmware/0_length_big_room_0	0 ret=要的 room=要的 写了
+Firmware/0_length_minus1_room_exact	c0000023 ret=要的 room=要的 没写
+Firmware/0_length_minus1_room_minus1	c0000023 ret=要的 room=要的 没写
+Firmware/0_length_exact_room_minus1	0 ret=要的 room=要的 写了
+Firmware/0_length_16_room_0	c0000023 ret=要的 room=要的 没写
+Firmware/0_length_16_room_huge	c0000023 ret=要的 room=要的 没写
+Firmware/0_length_15	c0000004 ret=10 room=没动 没写
+Firmware/table_7	0 1 1
+Firmware/action_2	c00000ef 30d40
+Firmware/action_2_100	c00000ef 64
+Firmware/acpi_list	c0000023 1
