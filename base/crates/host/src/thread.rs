@@ -273,12 +273,13 @@ extern "C" {
 // 回程序以前先跑排给这条线程的调用（[`Thread::before_queued`]）。system_call 答完以后不回 ntdll.dll 的入口，回到这里：
 // 该留着的寄存器（rbx、rbp、rsi、rdi、r12～r15、xmm6～xmm15、两个浮点控制字）这时都已经是程序的，只有在这里才拿得全；
 // rax 是答的，栈顶和真回去时一样。在栈顶下面照 `AtReturn` 存成一份交给 `queued`，不再回来。
-// 栈顶下面先空着 0x10：入口压的返回地址和 rbp 在那里，别的线程来读寄存器时要看
+// 入口在这次调用的参数下面存的那一整块（[`crate::entry::SAVED`]，栈顶在参数下面 8 个字节）先空着：正要回来时被挂起的，已经说过停在
+// 这次调用里，别的线程正照那一块取、换寄存器，`queued` 里等他们完了才动得（tools/nt-answers/stopping.c 的 `registers_queued*`）
 std::arch::global_asm!(
     ".globl _keainie_base_queued",
     "_keainie_base_queued:",
     "mov rcx, rsp",
-    "sub rsp, 0x280",
+    "sub rsp, {room}",
     "and rsp, -16",
     "fxsave [rsp + 0x20]",
     "mov [rsp + 0x220], rax",
@@ -295,7 +296,13 @@ std::arch::global_asm!(
     "call {queued}",
     "ud2",
     queued = sym queued,
+    room = const QUEUED_ROOM,
 );
+
+/// keainie_base_queued 把栈顶往下挪多少：底下留 0x20 给被调用的人，上面是 [`AtReturn`]，再上面空着入口存的
+const QUEUED_ROOM: usize = 0x280 + crate::entry::SAVED as usize;
+// 栈顶在参数下面 8 个字节，对齐时还可能再往下：`AtReturn` 的末尾不高过入口存的那一块的开头
+const _: () = assert!(8 + QUEUED_ROOM - 0x20 - std::mem::size_of::<AtReturn>() >= crate::entry::SAVED as usize);
 
 extern "C" {
     fn keainie_base_queued();

@@ -238,7 +238,7 @@ pub fn float_on_return(at: u64) {
 }
 
 /// 入口在参数下面存了多少：返回地址、rbp、七个整数寄存器、xmm6～15（和上面的 `keep` 对着）
-const SAVED: u64 = 0xf0;
+pub(crate) const SAVED: u64 = 0xf0;
 
 /// 参数从 `at` 起的那次系统调用（或者 unix 调用）里，程序那一侧留着的寄存器；`read` 读程序的内存，读不到的答 None。
 /// 要在那次调用还没回去的时候问。x87 和 MXCSR 不在栈上，另给

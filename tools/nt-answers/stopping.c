@@ -60,6 +60,51 @@ __asm__(".text\n.globl _spin\n.globl _spin_from\n.globl _spin_to\n_spin:\n"
         "3: lock incl _broken\n movl $0x5a5a1111, %ebx\n movl $0x5a5a2222, %esi\n movl %ebp, %esp\n jmp 2b\n");
 #endif
 
+// 该留着的寄存器全放上各不一样的数，一遍遍叫 what()：mixed 是哪几个不对了，按位
+volatile LONG mixed;
+void spin_all(void);
+#ifdef _WIN64
+// 数在 marks 里：rbx、rsi、rdi、r12～r15，再是 xmm6～xmm15（低 8 个字节）
+unsigned long long marks[17], after_call[17];
+__asm__(".text\n.globl spin_all\nspin_all:\n"
+        "pushq %rbp\n pushq %rbx\n pushq %rsi\n pushq %rdi\n pushq %r12\n pushq %r13\n pushq %r14\n pushq %r15\n subq $0xc8, %rsp\n movq %rsp, %rbp\n"
+        "movups %xmm6, 0x20(%rsp)\n movups %xmm7, 0x30(%rsp)\n movups %xmm8, 0x40(%rsp)\n movups %xmm9, 0x50(%rsp)\n movups %xmm10, 0x60(%rsp)\n"
+        "movups %xmm11, 0x70(%rsp)\n movups %xmm12, 0x80(%rsp)\n movups %xmm13, 0x90(%rsp)\n movups %xmm14, 0xa0(%rsp)\n movups %xmm15, 0xb0(%rsp)\n"
+        "1: leaq marks(%rip), %rax\n movq (%rax), %rbx\n movq 8(%rax), %rsi\n movq 16(%rax), %rdi\n movq 24(%rax), %r12\n movq 32(%rax), %r13\n movq 40(%rax), %r14\n movq 48(%rax), %r15\n"
+        "movq 56(%rax), %xmm6\n movq 64(%rax), %xmm7\n movq 72(%rax), %xmm8\n movq 80(%rax), %xmm9\n movq 88(%rax), %xmm10\n movq 96(%rax), %xmm11\n movq 104(%rax), %xmm12\n movq 112(%rax), %xmm13\n movq 120(%rax), %xmm14\n movq 128(%rax), %xmm15\n"
+        "callq *what(%rip)\n"
+        "leaq after_call(%rip), %rax\n movq %rbx, (%rax)\n movq %rsi, 8(%rax)\n movq %rdi, 16(%rax)\n movq %r12, 24(%rax)\n movq %r13, 32(%rax)\n movq %r14, 40(%rax)\n movq %r15, 48(%rax)\n"
+        "movq %xmm6, 56(%rax)\n movq %xmm7, 64(%rax)\n movq %xmm8, 72(%rax)\n movq %xmm9, 80(%rax)\n movq %xmm10, 88(%rax)\n movq %xmm11, 96(%rax)\n movq %xmm12, 104(%rax)\n movq %xmm13, 112(%rax)\n movq %xmm14, 120(%rax)\n movq %xmm15, 128(%rax)\n"
+        "xorl %ecx, %ecx\n 2: movq (%rax,%rcx,8), %rdx\n leaq marks(%rip), %r8\n cmpq (%r8,%rcx,8), %rdx\n je 3f\n lock btsl %ecx, mixed(%rip)\n lock incl broken(%rip)\n 3: incl %ecx\n cmpl $17, %ecx\n jne 2b\n"
+        "lock incl rounds(%rip)\n cmpl $0, stop(%rip)\n je 1b\n"
+        "movups 0x20(%rsp), %xmm6\n movups 0x30(%rsp), %xmm7\n movups 0x40(%rsp), %xmm8\n movups 0x50(%rsp), %xmm9\n movups 0x60(%rsp), %xmm10\n"
+        "movups 0x70(%rsp), %xmm11\n movups 0x80(%rsp), %xmm12\n movups 0x90(%rsp), %xmm13\n movups 0xa0(%rsp), %xmm14\n movups 0xb0(%rsp), %xmm15\n"
+        "addq $0xc8, %rsp\n popq %r15\n popq %r14\n popq %r13\n popq %r12\n popq %rdi\n popq %rsi\n popq %rbx\n popq %rbp\n ret\n");
+// 取到的里面，别的寄存器的数跑到这个寄存器里的
+static int misplaced(const CONTEXT *c)
+{
+    const DWORD64 now[7] = {c->Rbx, c->Rsi, c->Rdi, c->R12, c->R13, c->R14, c->R15};
+    int i, j, n = 0;
+    for (i = 0; i < 7; i++) for (j = 0; j < 7; j++) n += i != j && now[i] == marks[j];
+    return n;
+}
+#else
+// ebx、esi、edi
+unsigned marks[3];
+__asm__(".text\n.globl _spin_all\n_spin_all:\n pushl %ebp\n pushl %ebx\n pushl %esi\n pushl %edi\n"
+        "1: movl _marks, %ebx\n movl _marks+4, %esi\n movl _marks+8, %edi\n calll *_what\n"
+        "cmpl _marks, %ebx\n je 2f\n lock orl $1, _mixed\n lock incl _broken\n 2: cmpl _marks+4, %esi\n je 3f\n lock orl $2, _mixed\n lock incl _broken\n"
+        "3: cmpl _marks+8, %edi\n je 4f\n lock orl $4, _mixed\n lock incl _broken\n"
+        "4: lock incl _rounds\n cmpl $0, _stop\n je 1b\n popl %edi\n popl %esi\n popl %ebx\n popl %ebp\n ret\n");
+static int misplaced(const CONTEXT *c)
+{
+    const DWORD now[3] = {c->Ebx, c->Esi, c->Edi};
+    int i, j, n = 0;
+    for (i = 0; i < 3; i++) for (j = 0; j < 3; j++) n += i != j && now[i] == marks[j];
+    return n;
+}
+#endif
+
 static volatile ULONG_PTR low, high;
 static void where_is_my_stack(void)
 {
@@ -69,6 +114,7 @@ static void where_is_my_stack(void)
 }
 
 static DWORD WINAPI spins(void *none) { (void)none; where_is_my_stack(); spin(); return 0; }
+static DWORD WINAPI spins_all(void *none) { (void)none; where_is_my_stack(); spin_all(); return 0; }
 static DWORD WINAPI over(void *none) { (void)none; return 7; }
 static DWORD WINAPI sleeps(void *none) { (void)none; where_is_my_stack(); rounds = 1; Sleep(INFINITE); return 0; }
 
@@ -260,6 +306,37 @@ static void through(const char *name, void (*function)(void), LPTHREAD_START_ROU
     say(name, "lost=%ld", rounds * each - *done);
 }
 
+// 同一样，该留着的寄存器全看：取到的有没有串位，调用回来以后还是不是自己的
+static void queued_registers(const char *name, int set, DWORD most)
+{
+    int wrong = 0, failed = 0, i;
+    unsigned seed = 1;
+    DWORD began;
+    HANDLE t;
+    for (i = 0; i < (int)(sizeof marks / sizeof marks[0]); i++) marks[i] = (0x5a5a0001u + (unsigned)i) * (sizeof marks[0] == 8 ? 0x100000001ull : 1);
+    what = (FARPROC)queue_and_run;
+    ran = 0, mixed = 0;
+    t = start(spins_all);
+    began = GetTickCount();
+    while (GetTickCount() - began < most) {
+        CONTEXT now;
+        volatile unsigned j;
+        seed = seed * 1103515245 + 12345;
+        for (j = 0; j < seed >> 20; j++) { }
+        memset(&now, 0, sizeof now);
+        now.ContextFlags = CONTEXT_FULL;
+        SuspendThread(t);
+        if (!GetThreadContext(t, &now)) failed++;
+        else {
+            wrong += misplaced(&now);
+            if (set) failed += !SetThreadContext(t, &now);
+        }
+        ResumeThread(t);
+    }
+    finish(t);
+    say(name, "failed=%d misplaced=%d broken=%ld which=%lx lost=%ld", failed, wrong, broken, mixed, rounds - ran);
+}
+
 static int by_time(const void *a, const void *b) { double d = *(const double *)a - *(const double *)b; return d < 0 ? -1 : d > 0; }
 
 int main(int argc, char **argv)
@@ -285,6 +362,7 @@ int main(int argc, char **argv)
     }
     if (wanted(argc, argv, "returning")) through("returning_put_back", enable_twice, calls_back, &told, 2);
     if (wanted(argc, argv, "queued")) through("queued_put_back", queue_and_run, spins, &ran, 1);
+    if (wanted(argc, argv, "registers")) { queued_registers("registers_queued", 0, 4000); queued_registers("registers_queued_put_back", 1, 4000); }
     if (wanted(argc, argv, "full")) {
         HANDLE t = start(sleeps);
         CONTEXT now;
