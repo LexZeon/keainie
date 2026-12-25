@@ -60,7 +60,7 @@ wowreg.c	wowreg/windows-2025.tsv	226	-lntdll -ladvapi32
 wowreg.c	wowreg32/windows-2025.tsv	300	-m32 -lntdll -ladvapi32
 chromium/plife.c	small32/plife.windows-2025.txt	8	-m32 -luser32
 layered.c	small32/layered.windows-2025.txt	74	-m32 -luser32 -lgdi32
-afdrecv.c	small32/afdrecv.windows-2025.txt	84	-m32 -lws2_32 -lntdll
+afdrecv.c	small32/afdrecv.windows-2025.txt	85	-m32 -lws2_32 -lntdll
 connecting.c	small32/connecting.windows-2025.txt	9	-m32 -lws2_32
 firmware.c	small32/firmware.windows-2025.txt	27	-m32
 brand.c	small32/brand.windows-2025.txt	6	-m32
@@ -102,7 +102,7 @@ chromium/toksec.c	small32/toksec.windows-2025.txt	26	-m32 -lntdll -ladvapi32
 chromium/xdraw.c	small32/xdraw.windows-2025.txt	24	-m32 -lgdi32 -luser32
 chromium/xdup.c	small32/xdup.windows-2025.txt	50	-m32 -lntdll -ladvapi32
 chromium/xgone.c	small32/xgone.windows-2025.txt	15	-m32
-chromium/xmsg.c	small32/xmsg.windows-2025.txt	486	-m32 -luser32
+chromium/xmsg.c	small32/xmsg.windows-2025.txt	494	-m32 -luser32
 chromium/zeroread.c	small32/zeroread.windows-2025.txt	39	-m32
 pipewait.c	small32/pipewait.windows-2025.txt	36	-m32 -ladvapi32
 urgent.c	small32/urgent.windows-2025.txt	24	-m32 -lws2_32
@@ -113,9 +113,9 @@ chromium/appc.c	small32/appc.windows-2025.txt	260	-m32 -ladvapi32
 glass.c	small32/glass.windows-2025.txt	61	-m32 -ldwmapi -lgdi32 -luser32
 regshare.c	small32/regshare.windows-2025.txt	48	-m32 -municode -ladvapi32
 reglink.c	small32/reglink.windows-2025.txt	45	-m32 -lntdll -ladvapi32
-wowmark.c	wowmark/windows-2025.tsv	0	-ladvapi32
+wowmark.c	wowmark/windows-2025.tsv	255	-ladvapi32
 wowmark.c	wowmark32/windows-2025.tsv	231	-m32 -ladvapi32
-bits.c	bits/windows-2025.tsv	0	-lgdi32 -luser32
+bits.c	bits/windows-2025.tsv	73	-lgdi32 -luser32
 bits.c	bits32/windows-2025.tsv	69	-m32 -lgdi32 -luser32
 homes32/homes32.c	homes32/homes32.windows-2025.txt	16	-m32
 homes32/look32.c	homes32/look32.windows-2025.txt	7	-lpsapi
