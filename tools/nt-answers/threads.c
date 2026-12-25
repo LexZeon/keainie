@@ -233,6 +233,44 @@ static LONG CALLBACK catches(EXCEPTION_POINTERS *e)
         r->ExceptionRecord != NULL, (ULONGLONG)(ULONG_PTR)r->ExceptionAddress, marked, e->ContextRecord->ContextFlags & 0xf);
     return EXCEPTION_CONTINUE_EXECUTION;
 }
+// 经过 RaiseException 抛：没给的参数格里是什么。抛以前把栈抹成 cc，十五格一格一个字：a 是给的那个，0，p 是抹的，x 别的。
+// 64 位的都是 0；32 位的不清，是栈上原来有的，只看给了的那几格
+static ULONG_PTR given[20];
+static LONG CALLBACK sees(EXCEPTION_POINTERS *e)
+{
+    EXCEPTION_RECORD *r = e->ExceptionRecord;
+    if ((r->ExceptionCode & 0xffff0000) != 0xe0780000) return EXCEPTION_CONTINUE_SEARCH;
+    char cells[16] = "", name[40];
+    DWORD count = r->NumberParameters > 15 ? 15 : r->NumberParameters;
+    for (int i = 0; i < 15; i++) {
+        ULONG_PTR v = r->ExceptionInformation[i], painted = 0;
+        memset(&painted, 0xcc, sizeof painted);
+        cells[i] = v == given[i] ? 'a' : !v ? '0' : v == painted ? 'p' : 'x';
+    }
+    snprintf(name, sizeof name, "%sraise_%lx_cells", sizeof(void *) == 8 ? "" : "info_", r->ExceptionCode & 0xffff);
+    say(name, "%s", cells);
+    cells[count] = 0;
+    snprintf(name, sizeof name, "raise_%lx", r->ExceptionCode & 0xffff);
+    say(name, "flags=%lx n=%lu %s", r->ExceptionFlags, r->NumberParameters, cells);
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+__attribute__((noinline)) static void paint(void)
+{
+    volatile BYTE under[0x3000];
+    for (unsigned i = 0; i < sizeof under; i++) under[i] = 0xcc;
+}
+static void through(void)
+{
+    void *h = AddVectoredExceptionHandler(1, sees);
+    static const struct { DWORD flags, count, given; } calls[] = {{0, 0, 0}, {0, 0, 1}, {0, 2, 0}, {0, 1, 1}, {0, 2, 1}, {0, 14, 1}, {0, 15, 1}, {0, 16, 1}, {0x100, 1, 1}, {0x80, 1, 1}};
+    for (int i = 0; i < 20; i++) given[i] = 0x7100 + i;
+    for (int i = 0; i < (int)(sizeof calls / sizeof *calls); i++) {
+        paint();
+        RaiseException(0xe0780000 + i, calls[i].flags, calls[i].count, calls[i].given ? given : NULL);
+    }
+    RemoveVectoredExceptionHandler(h);
+}
+
 static CONTEXT where __attribute__((aligned(16)));
 __attribute__((noinline)) static void direct(DWORD code, DWORD flags, DWORD count, BOOLEAN first)
 {
@@ -298,6 +336,7 @@ int main(int argc, char **argv)
     HANDLE t = CreateThread(NULL, 0x40000, grows, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
     WaitForSingleObject(t, 5000);
     CloseHandle(t);
+    through();
     directly(argv[0]);
     AddVectoredExceptionHandler(1, overflowed);
     runs_out("overflow", 0, 0);
