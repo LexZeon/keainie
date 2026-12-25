@@ -2251,8 +2251,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn query_key(&self, a: &Arguments) -> Status {
         let query = || {
             let class = a.get(1) as u32;
-            let key = self.key_at(a.handle(0), registry::query_key_access(class))?;
-            let answer = key.query_key(class)?;
+            self.registry.fresh();
+            let open = registry::open_key_of(&self.handles, a.handle(0), registry::query_key_access(class))?;
+            let answer = open.query_key(class)?;
             self.give_key_answer(&answer, a.get(2), a.get(3), a.get(4))
         };
         query().unwrap_or_else(|status| status)

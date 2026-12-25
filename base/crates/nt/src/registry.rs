@@ -11,7 +11,7 @@
 //! 「Registry Key Security and Access Rights」，和 tools/nt-answers/probe.c 的 `q_registry`（题名 NtOpenKey/、NtCreateKey/、
 //! NtSetValueKey/、NtQueryValueKey/）、`q_open_key_ex`（NtOpenKeyEx/）两组题，题目名写在规则旁边。
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use crate::handles::{Handle, Handles, Opened};
@@ -164,11 +164,20 @@ struct Waiting {
     /// 登记它的线程（线程号），那条线程结束了这一份也响；跟线程没关系的是 None
     owner: Option<u64>,
     event: Arc<crate::Event>,
+    /// 两把键一起等的那种（[`OpenKey::watch_both`]）：哪边先响过了，另一边的就不算在等了
+    rung: Option<Arc<AtomicBool>>,
+}
+
+impl Waiting {
+    fn is_over(&self) -> bool {
+        self.rung.as_ref().is_some_and(|rung| rung.load(Ordering::Acquire))
+    }
 }
 
 impl Watch {
     /// 变了：等着的拿出来（放开锁再触发），没人等着就记下
     fn fire(&mut self) -> Vec<Waiting> {
+        self.waiting.retain(|one| !one.is_over());
         self.changed = self.waiting.is_empty();
         std::mem::take(&mut self.waiting)
     }
@@ -282,7 +291,9 @@ const NO_CLASS: usize = 0xffff_ffff;
 
 /// 字变成小端的字节
 fn bytes(text: &[u16]) -> Vec<u8> {
-    text.iter().flat_map(|unit| unit.to_le_bytes()).collect()
+    let mut out = vec![0; text.len() * 2];
+    out.as_chunks_mut::<2>().0.iter_mut().zip(text).for_each(|(to, unit)| *to = unit.to_le_bytes());
+    out
 }
 
 /// 现在，从 1601 年起的 100 纳秒数
@@ -377,7 +388,9 @@ fn fire(key: &mut State, which: impl Fn(&Watch) -> bool) -> Option<Arc<Key>> {
 
 fn ring(waiting: &[Waiting]) {
     for one in waiting {
-        one.event.set();
+        if !one.rung.as_ref().is_some_and(|rung| rung.swap(true, Ordering::AcqRel)) {
+            one.event.set();
+        }
     }
 }
 
@@ -392,6 +405,8 @@ pub struct OpenKey {
     id: u64,
     /// 看着 64 位那一边开的（[`view`]）：32 位程序从这里写的字照原样，往下开的还在那边
     high: bool,
+    /// 和它一起等着的另一把键（[`OpenKey::watch_both`]），跟着它关
+    beside: Mutex<Vec<Arc<OpenKey>>>,
 }
 
 impl OpenKey {
@@ -404,7 +419,7 @@ impl OpenKey {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let high = access & view::KEY_WOW64_64KEY != 0
             || high && access & view::KEY_WOW64_32KEY == 0 && view::stays_high(&key.path());
-        OpenKey { key, id: NEXT.fetch_add(1, Ordering::Relaxed), high }
+        OpenKey { key, id: NEXT.fetch_add(1, Ordering::Relaxed), high, beside: Default::default() }
     }
 
     pub fn is_high(&self) -> bool {
@@ -425,6 +440,16 @@ impl OpenKey {
         &self.key
     }
 
+    /// 查键（[`Key::query_key`]）。第 7 类问的是这一次打开：看着 64 位那边开的有 0x100（wowmark.c 的 tags_*_high、high_none、
+    /// high_high）。真 Windows 别的几位（0x200、0x800……）记着是怎么转过去的，没有做
+    pub fn query_key(&self, class: u32) -> Result<ValueAnswer, Status> {
+        let mut answer = self.key.query_key(class)?;
+        if class == KEY_HANDLE_TAGS_INFORMATION && self.high {
+            answer.bytes = view::KEY_WOW64_64KEY.to_le_bytes().to_vec();
+        }
+        Ok(answer)
+    }
+
     /// 等这把键变（`NtNotifyChangeKey`，[`Watch`]）：`filter` 是等什么，`tree` 是下面的键也算，变了就触发 `event`。
     /// `owner` 是登记的线程，它结束时叫 [`Key::abandoned`]；跟线程没关系的给 None。
     /// 事件先复原：手动重置的反复拿来等，不会一登记就响（Window/notify_manual）。同一条线程拿同一个事件反复登记的只留一份，
@@ -432,6 +457,48 @@ impl OpenKey {
     /// 底座的事件连着触发两下只醒一条，少记一份看不出差别。
     /// 有不认识的位：C000000D；一样也没等的收下（Window/notify_bad）。键删了：C000017C（没问过）
     pub fn watch(&self, owner: Option<u64>, filter: u32, tree: bool, event: Arc<crate::Event>) -> Result<(), Status> {
+        self.wait_for(owner, filter, tree, event, None, true)
+    }
+
+    /// 等这把键，也等 `other`，哪边先变都响，两边合起来只响一次（文档「NtNotifyChangeMultipleKeys」）。没人等着时变的，
+    /// 这把键的记着，`other` 的不记：它每回都是另开的（hkcr.c 的 watch_again_*、watch_between_*：合并的 HKEY_CLASSES_ROOT
+    /// 就是这样听两边的）。这把键关了，`other` 跟着关
+    pub fn watch_both(
+        &self,
+        other: Arc<OpenKey>,
+        owner: Option<u64>,
+        filter: u32,
+        tree: bool,
+        event: Arc<crate::Event>,
+    ) -> Result<(), Status> {
+        let rung = Arc::new(AtomicBool::new(false));
+        self.wait_for(owner, filter, tree, Arc::clone(&event), Some(Arc::clone(&rung)), true)?;
+        // 这时这把键可能已经响了，事件不能再复原
+        other.wait_for(owner, filter, tree, event, Some(rung), false)?;
+        let mut beside = self.beside.lock().unwrap_or_else(PoisonError::into_inner);
+        // 响过了的不用再开着；关它要锁它的键，放开这把锁再关
+        let over: Vec<_> = beside.extract_if(.., |open| !open.is_waiting()).collect();
+        beside.push(other);
+        drop(beside);
+        drop(over);
+        Ok(())
+    }
+
+    /// 有没有从这次打开登记了、还等着的
+    fn is_waiting(&self) -> bool {
+        let me = raw_lock(&self.key);
+        me.watches.iter().any(|watch| watch.open == self.id && watch.waiting.iter().any(|one| !one.is_over()))
+    }
+
+    fn wait_for(
+        &self,
+        owner: Option<u64>,
+        filter: u32,
+        tree: bool,
+        event: Arc<crate::Event>,
+        rung: Option<Arc<AtomicBool>>,
+        reset: bool,
+    ) -> Result<(), Status> {
         let filter = filter & !REG_NOTIFY_THREAD_AGNOSTIC;
         if filter & !NOTIFY_FILTERS != 0 {
             return Err(Status::INVALID_PARAMETER);
@@ -446,10 +513,18 @@ impl OpenKey {
                 me.watches.len() - 1
             });
             let watch = &mut me.watches[at];
-            event.reset();
-            if !watch.waiting.iter().any(|one| one.owner == owner && Arc::ptr_eq(&one.event, &event)) {
-                watch.waiting.push(Waiting { owner, event });
+            if reset {
+                event.reset();
             }
+            // 同一份再登记一回：两把一起等的换成新的这份，原来那份的另一边不再算数
+            watch.waiting.retain(|one| {
+                let again = one.owner == owner && Arc::ptr_eq(&one.event, &event);
+                if let Some(old) = one.rung.as_ref().filter(|_| again) {
+                    old.store(true, Ordering::Release);
+                }
+                !again && !one.is_over()
+            });
+            watch.waiting.push(Waiting { owner, event, rung });
             if watch.changed {
                 watch.fire()
             } else {
@@ -817,15 +892,20 @@ impl Key {
         }
     }
 
-    /// 从根起的整条路径：`\REGISTRY\USER\…`
+    /// 从根起的整条路径：`\REGISTRY\USER\…`。从自己往上走，先倒着写，最后翻过来：合并的 HKEY_CLASSES_ROOT 读一个值问一回
     pub fn path(&self) -> Vec<u16> {
-        let mut parts = vec![self.name()];
-        let mut parent = lock(self).parent.upgrade();
+        let mut back = Vec::with_capacity(256);
+        let mut up = |key: &Key| {
+            back.extend(key.name.lock().unwrap_or_else(PoisonError::into_inner).iter().rev());
+            back.push(BACKSLASH);
+            raw_lock(key).parent.upgrade()
+        };
+        let mut parent = up(self);
         while let Some(key) = parent {
-            parts.push(key.name());
-            parent = lock(&key).parent.upgrade();
+            parent = up(&key);
         }
-        parts.iter().rev().flat_map(|part| std::iter::once(BACKSLASH).chain(part.iter().copied())).collect()
+        back.reverse();
+        back
     }
 
     /// 键的三种摆法（文档「KEY_BASIC_INFORMATION」「KEY_NODE_INFORMATION」「KEY_FULL_INFORMATION」），开头都是最后写的时间和序号 0：
@@ -1434,6 +1514,68 @@ mod tests {
         assert_eq!(specific_access(MAXIMUM_ALLOWED), KEY_ALL_ACCESS);
         // 要 32 位视图的那一位不算权限
         assert_eq!(specific_access(KEY_ALL_ACCESS | 0x200), KEY_ALL_ACCESS);
+    }
+
+    /// 两把键一起等（tools/nt-answers/hkcr.c 的 watch_*，NtNotifyChangeMultipleKeys）：哪边变都响，一回只响一次；
+    /// 没人等的时候变的，主的那把记着，附带的那把不记；关了主的，等着的响；同一个事件再登记，原来那份不再算
+    #[test]
+    fn two_keys_are_watched_as_one() {
+        use crate::Event;
+        let registry = Registry::new("S-1");
+        let make = |path: &str| registry.create(None, &wide(path), &[], 0, 0).unwrap().0;
+        // 一把用户的、一把机器的
+        let (mine, machine) = (make(r"\Registry\User\Mine"), make(r"\Registry\Machine\Both"));
+        let event = Arc::new(Event::new(true, false));
+        let open = OpenKey::new(mine.clone(), 0);
+        let arm = |tree| {
+            let other = Arc::new(OpenKey::new(machine.clone(), 0));
+            open.watch_both(other, None, REG_NOTIFY_CHANGE_LAST_SET, tree, event.clone()).unwrap();
+        };
+        let rang = || event.take();
+        let count = std::cell::Cell::new(0u32);
+        let write = |key: &Arc<Key>| {
+            count.set(count.get() + 1);
+            key.set_value(&wide("v"), 4, &count.get().to_le_bytes()).unwrap();
+        };
+        // watch_again_0..3
+        arm(false);
+        for key in [&machine, &mine, &machine, &mine] {
+            write(key);
+            assert!(rang());
+            arm(false);
+            assert!(!rang());
+        }
+        // watch_between_1、2：附带的响了以后主的再变，不响，记着
+        write(&machine);
+        assert!(rang());
+        write(&mine);
+        assert!(!rang());
+        arm(false);
+        assert!(rang());
+        // watch_between_3、4：主的响了以后附带的再变，不响也不记
+        arm(false);
+        write(&mine);
+        assert!(rang());
+        write(&machine);
+        assert!(!rang());
+        arm(false);
+        assert!(!rang());
+        // 没响又登记几回，只响一次；另一边不留一堆等着的
+        (0..5).for_each(|_| arm(false));
+        write(&machine);
+        assert!(rang());
+        write(&machine);
+        assert!(!rang());
+        assert!(lock(&machine).watches.len() <= 1);
+        // 关了主的：响，附带的也不等了
+        arm(false);
+        rang();
+        arm(false);
+        drop(open);
+        assert!(rang());
+        write(&machine);
+        assert!(!rang());
+        assert!(lock(&machine).watches.is_empty() && lock(&mine).watches.is_empty());
     }
 
     /// 真 Windows 的 Window/notify_*：条件照这次打开头一回的，没人等的时候变的记着、下一次等马上响，句柄关了等着的响
