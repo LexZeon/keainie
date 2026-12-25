@@ -557,8 +557,9 @@ mod tests {
         for name in ["/usr/lib/libSystem.B.dylib", "/System/Library/Frameworks/Metal.framework/Versions/A/Metal"] {
             assert!(allowed(name), "{name}");
         }
-        assert!(allowed("@rpath/ntdll.so") && allowed("@rpath/winemac.so"));
-        for name in ["@rpath/win32u.so", "@loader_path/other.so", "/opt/homebrew/lib/libz.dylib", "/usr/libexec/x"] {
+        assert!(["@rpath/ntdll.so", "@rpath/winemac.so", "@rpath/win32u.so"].iter().all(|n| allowed(n)));
+        for name in ["@rpath/winevulkan.so", "@loader_path/other.so", "/opt/homebrew/lib/libz.dylib", "/usr/libexec/x"]
+        {
             assert!(!allowed(name), "{name}");
         }
         // build.rs 编的测试用 unix 库：要系统库和替身 ntdll.so
