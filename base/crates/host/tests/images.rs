@@ -33,6 +33,7 @@ impl process::Process for NoOther {
 fn images_are_placed_like_real_windows() {
     a_movable_image_is_not_placed_at_its_own_address();
     the_place_told_stays_taken_until_the_image_is_mapped_there();
+    an_image_put_elsewhere_says_where_it_is();
     the_last_image_is_kept_until_another_comes();
     #[cfg(target_arch = "x86_64")]
     a_movable_32_bit_image_is_not_placed_at_its_own_low_address();
@@ -261,6 +262,51 @@ fn the_place_told_stays_taken_until_the_image_is_mapped_there() {
             let again = space.allocate(home, 0, size, MEM_RESERVE, PAGE_NOACCESS).map(|r| r.start);
             assert_eq!(again, Ok(home), "映像没了，{home:#x} 要放开");
             space.free(home, 0, MEM_RELEASE).unwrap();
+        }
+    }
+}
+
+/// 常放的那处（[`base_nt::image::Image::usual`]）有人占着，映射到了别处：视图里的地址要是改到新地方的。
+/// 几个进程共用摆好的那份（`prepared.rs`）以后漏过：视图先映上大家的那份，再另抄一份改，映着的还是没改的，
+/// 偶尔有个进程的 ntdll 放到别处，它的表就指着别人的 dll，开门就没
+fn an_image_put_elsewhere_says_where_it_is() {
+    use base_nt::space::Pages;
+    let mac = MacPages::without_low();
+    // 0x1000 处写着自己的地址，在重定位表里
+    let says = |view: u64| {
+        // 安全：刚映射好的视图，这一节可以读
+        unsafe { ((view + 0x1000) as *const u64).read() - 0x1000 }
+    };
+    for (round, (taken, given)) in [(false, false), (true, false), (false, true), (true, true)].into_iter().enumerate()
+    {
+        let what = format!("常放的那处占着 {taken}，指定地址 {given}");
+        let (space, images) = (Space::new(MacPages::without_low()), Images::default());
+        // 每回一个新文件：放开的地方底座自己留着，同一处占不到第二回
+        let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("elsewhere-{}-{round}.dll", std::process::id()));
+        std::fs::write(&path, small_64_bit_dll(0x7_0000_0000)).unwrap();
+        let section = image_section(&images, &path);
+        std::fs::remove_file(&path).unwrap();
+        let image = Arc::clone(section.image().unwrap());
+        let (usual, size) = (image.usual().unwrap(), image.size().next_multiple_of(mac.page_size()));
+        if taken {
+            assert_eq!(mac.reserve(Some(usual), size), Some(usual), "{what}");
+        }
+        let base = if given { usual + 0x1000_0000 } else { 0 };
+        let call = MapView { base, zero_bits: 0, commit_size: 0, offset: 0, size: 0, top_down: false, protect: 2 };
+        let (range, status) = space.map_view(&section, call).unwrap();
+        let home = image.home().unwrap();
+        assert_eq!((home == usual, range.start == home), (!taken, !given), "{what}");
+        assert_eq!(status, if given { Status::IMAGE_NOT_AT_BASE } else { Status::SUCCESS }, "{what}");
+        assert_eq!(says(range.start), home, "{what}");
+        // 再映射一个视图，看到的是同一份
+        let (again, _) = space.map_view(&section, MapView { base: 0, ..call }).unwrap();
+        assert_eq!(says(again.start), home, "{what}");
+        for view in [range.start, again.start] {
+            space.unmap_view(view).unwrap();
+        }
+        if taken {
+            mac.release(usual, size);
         }
     }
 }

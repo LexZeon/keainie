@@ -20,7 +20,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 /// 能挪的 64 位映像放在这一段里，24 GB。真 Windows 上也在 0x7ff0_0000_0000 往上（`IB/high`）；
-/// Mac 的主线程的栈、系统库从 0x7ff7_0000_0000 往上，Mac 自己挑地方从低处挑，这一段平时空着
+/// Mac 的主线程的栈、系统库从 0x7ff7_0000_0000 往上，`mmap` 自己挑地方从低处挑。Mac 的 `malloc` 每个进程随机挑一处，
+/// 从 0x7f80_0000_0000 到 0x7ff8_0000_0000 都有：大约一千个进程里有一个正好压在 ntdll 上（2026-12-24 量的，5400 个里 6 个），
+/// 那个进程的只好放到别处（BACKLOG B136）
 const ROOM: Range<u64> = 0x7ff0_0000_0000..0x7ff6_0000_0000;
 const GRANULARITY: u64 = base_nt::space::GRANULARITY;
 

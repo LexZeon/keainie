@@ -998,7 +998,19 @@ impl<P: Pages> Space<P> {
         if let Some(image) = section.image() {
             // 第一次映射、地方又由系统挑的，挑到哪就算哪；别的情况另找一处（/image_at_address）
             let here = start.checked_sub(offset).filter(|_| call.base == 0 && section.wants_home());
+            let mapped: *const P::Source = section.source();
             image.settle(|| here.or_else(|| self.empty_place(regions, image)))?;
+            // 几个进程共用的那份不能改，定在别处的另抄了一份（[`Image::source`]）：视图还映着大家的那份，换成自己的
+            if !std::ptr::eq(mapped, section.source()) {
+                let whole = up(size, self.pages.page_size());
+                if self.pages.map_over(start, whole, section.source(), offset).is_none() {
+                    // 盖不上的已经还给 Mac 了，占回来，叫的人照常收拾
+                    if !self.pages.own().contains(&start) {
+                        let _ = self.pages.reserve(Some(start), whole);
+                    }
+                    return Err(Status::NO_MEMORY);
+                }
+            }
             status = image.status_at(start.wrapping_sub(offset));
         }
         // 预留的 section 可以顺便提交开头的一段（/commit_size）
