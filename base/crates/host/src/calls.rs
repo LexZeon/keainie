@@ -923,6 +923,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtEnumerateValueKey" => Self::enumerate_value_key,
             "NtQueryKey" => Self::query_key,
             "NtReadFile" => Self::read_file_counted,
+            // 借来的 rpcrt4 读管道时叫的（它的说明：和 NtReadFile 一样，单起一个名字）。没有它，走命名管道的 RPC 都不通：
+            // 别的进程里的 COM 对象、安装包里写成 dll 的自定义动作
+            "__wine_rpc_NtReadFile" => Self::read_file_counted,
             "NtLockFile" => Self::lock_file,
             "NtUnlockFile" => Self::unlock_file,
             "NtFlushBuffersFile" => Self::flush_file,
