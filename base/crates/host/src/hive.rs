@@ -623,6 +623,27 @@ mod tests {
         }
     }
 
+    /// 等锁的时候文件被换成了压短的那份：要接着用新的，写在旧的上面别的进程看不到、关了就没了
+    #[test]
+    fn a_ledger_replaced_while_waiting_is_opened_again() {
+        let folder = Folder::new("replaced");
+        make(&process(&folder), r"\Vendor", 0);
+        let old = book(&folder);
+        crate::shared::ofd(old.file.as_raw_fd(), ALIVE, libc::F_WRLCK, false).unwrap();
+        std::thread::scope(|scope| {
+            let waiting = scope.spawn(|| process(&folder));
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(!waiting.is_finished());
+            let short = old.now(&plain, None, &old.bytes(0, old.end()).unwrap(), false);
+            let new = replace(&folder.ledger(), &short).unwrap();
+            crate::shared::ofd(new.file.as_raw_fd(), ALIVE, libc::F_RDLCK, true).unwrap();
+            drop(old);
+            let registry = waiting.join().unwrap();
+            set(&registry, r"\Vendor", "v", b"kept");
+        });
+        assert_eq!(value(&process(&folder), r"\Vendor", "v"), Ok(b"kept".to_vec()));
+    }
+
     /// 机器忽然没电：后面写了没挪「写到哪」的不算；坏在中间的，坏的那笔起丢掉，前面的都在，以后照样写
     #[test]
     fn a_torn_end_is_cut_off() {

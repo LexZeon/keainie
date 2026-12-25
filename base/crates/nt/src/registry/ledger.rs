@@ -592,6 +592,37 @@ mod tests {
         assert_eq!(tell(&open(&process(&book), "").unwrap(), true, true), tell(&open(&a, "").unwrap(), true, true));
     }
 
+    /// 盘满了、记不上：答错误，不能说成了（别的进程看不到、下次开也没有）
+    #[test]
+    fn a_change_that_cannot_be_written_down_fails() {
+        #[derive(Debug)]
+        struct Full;
+        impl Ledger for Full {
+            fn tree(&self) -> Option<(tree::Held, usize)> {
+                None
+            }
+            fn behind(&self) -> bool {
+                false
+            }
+            fn write(&self, _: &mut dyn FnMut(&[u8]), change: &mut dyn FnMut() -> Vec<u8>) -> bool {
+                change().is_empty()
+            }
+            fn read(&self, _: &mut dyn FnMut(&[u8])) {}
+            fn listen(&self) {}
+            fn flush(&self) -> bool {
+                false
+            }
+        }
+        let a = plain();
+        a.attach(Box::new(Full));
+        let key = open(&a, "").unwrap();
+        let failed = Err(Status::REGISTRY_IO_FAILED);
+        assert_eq!(a.set_value(&key, &wide("a"), 1, &[9]), failed);
+        assert_eq!(a.delete_value(&key, &wide("b")), failed);
+        assert_eq!(make(&a, r"\New", 0).map(|_| ()), failed);
+        assert_eq!(a.set_value(&key, &wide("c"), 1, &[1, 2, 3]), Ok(()), "没变的用不着记");
+    }
+
     /// 没变的不记账：写一样的值、打开已经有的
     #[test]
     fn nothing_is_written_down_when_nothing_changes() {
