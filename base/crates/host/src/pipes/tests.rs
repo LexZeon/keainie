@@ -517,6 +517,84 @@ fn waiting_for_a_free_instance() {
     });
 }
 
+/// Handed/slow_*、twin_*、asker_*：同名的实例分在几个进程里，先问到的那个忙着不挡着空的。每个 [`Pipes`] 当一个进程
+#[test]
+fn a_free_instance_counts_wherever_it_is() {
+    let (soon, whole) = (WITHIN / 2, Some(WITHIN));
+    let key = key(&wide("anywhere"));
+    let wait = |from: &Pipes, others: &[&Pair], timeout: Option<Duration>| {
+        let start = Instant::now();
+        let ask = |mac: u32, most| others[mac as usize].pipes.wait_here(&key, most);
+        (from.wait_among(&key, timeout, || (0..others.len() as u32).collect(), ask), start.elapsed())
+    };
+    let (one, two) = (listening_pipe("anywhere", &duplex()), listening_pipe("anywhere", &duplex()));
+    let third = Pipes::default();
+    assert_eq!(wait(&third, &[], whole).0, Status::OBJECT_NAME_NOT_FOUND);
+    // 头一个忙着，第二个空着：头一个进程自己等，第三个进程等
+    let _busy = one.open().unwrap();
+    for (from, others) in [(&one.pipes, &[&two][..]), (&third, &[&one, &two])] {
+        let (status, took) = wait(from, others, whole);
+        assert!(status == Status::SUCCESS && took < soon, "{status:?} {took:?}");
+    }
+    // 都忙着：等满；过一会儿第二个又空了，都等得到
+    let _busy_too = two.open().unwrap();
+    for (from, others) in [(&one.pipes, &[&two][..]), (&third, &[&one, &two])] {
+        let (status, took) = wait(from, others, Some(Duration::from_millis(40)));
+        assert!(status == Status::IO_TIMEOUT && took >= Duration::from_millis(40), "{status:?} {took:?}");
+    }
+    std::thread::scope(|scope| {
+        let waiting = [
+            scope.spawn(|| wait(&one.pipes, &[&two], whole)),
+            scope.spawn(|| wait(&third, &[&one, &two], whole)),
+            scope.spawn(|| wait(&third, &[&two], whole)),
+        ];
+        std::thread::sleep(Duration::from_millis(60));
+        assert_eq!(two.pipes.disconnect(two.end()), Status::SUCCESS);
+        let again = Call::new();
+        assert_eq!(two.pipes.listen(two.end(), again.request(), false), Status::PENDING);
+        for one in waiting {
+            let (status, took) = one.join().unwrap();
+            assert!(status == Status::SUCCESS && took < soon, "{status:?} {took:?}");
+        }
+        assert_eq!(two.end().cancel(None, None), 1);
+        assert_eq!(again.wait().0, CANCELLED);
+    });
+    // 等着的时候才有别的进程建出来（asker_joined）：自己有忙着的、别人有忙着的
+    for from in [&one.pipes, &third] {
+        let start = Instant::now();
+        let others = || match (std::ptr::eq(from, &third), start.elapsed() > Duration::from_millis(100)) {
+            (true, false) => vec![0],
+            (true, true) => vec![0, 1],
+            (false, false) => vec![],
+            (false, true) => vec![1],
+        };
+        let ask = |mac: u32, most| [&one, &two][mac as usize].pipes.wait_here(&key, most);
+        assert_eq!(from.wait_among(&key, whole, others, ask), Status::SUCCESS);
+        assert!(start.elapsed() < soon, "{:?}", start.elapsed());
+    }
+}
+
+/// 没说等多久的照建管道时说的（Pipes/wait_default）。只拿着交过来的那一端的进程不知道，听实例所在的
+#[test]
+fn the_default_wait_comes_from_the_instance() {
+    let pair = listening_pipe("default wait", &pipe::Create { timeout: Some(-2_000_000), ..duplex() });
+    let key = key(&pair.name);
+    let _client = pair.open().unwrap();
+    let ask = |_, most| pair.pipes.wait_here(&key, most);
+    let whole = Duration::from_millis(200);
+    // 从第三个进程、从拿着交过来的那一端的
+    let outside = Pipes::default();
+    for handed in [false, true] {
+        let there = handed.then(|| hand_over(&pair));
+        assert_eq!(outside.wait_here(&key, None).is_some(), handed);
+        let start = Instant::now();
+        assert_eq!(outside.wait_among(&key, None, || vec![0], ask), Status::IO_TIMEOUT);
+        let took = start.elapsed();
+        assert!(took >= whole && took < WITHIN / 2, "{took:?}");
+        drop(there);
+    }
+}
+
 /// Pipes/flush_waits、flush_closed：对面都读走了才回来
 #[test]
 fn flushing_waits_for_the_reader() {

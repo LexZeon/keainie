@@ -15,7 +15,7 @@
 //! 死了的进程：连不上、连接断了就是没了。进程号会被系统再用，所以先看这边的句柄知不知道它已经结束，知道了就不去连。
 
 use crate::carried::{About, Body, Carried, Ended, Fields, What};
-use crate::pipes::{Handed, Home};
+use crate::pipes::{Handed, Home, Vacancy};
 use crate::run::{Mac, MacProcess};
 use crate::sheet::Sheet;
 use base_nt::duplicate::{Elsewhere, PROCESS_ALL_ACCESS};
@@ -76,10 +76,9 @@ const ABOUT: u8 = 16;
 const PIPE_LOOK: u8 = 30;
 /// 按名字连它的管道：权限、我是哪个进程、名字 → 那一端（[`crate::pipes::Handed`]）、fd
 const PIPE_OPEN: u8 = 31;
-/// 等它的管道有空的实例：最多等多久（微秒，不给是用建管道时说的那个）、名字 → 建管道时说的等多久。一次最多等 [`SLICE`]，要再等再问：
-/// 问的那边没了，这边的线程不会一直等着
+/// 等它的管道有空的实例：最多等多久（微秒，不给是用建管道时说的那个）、名字 → 有没有、建管道时说的等多久（微秒，不知道的不给）。
+/// 一次只等一小会儿（[`crate::pipes::Pipes::wait_here`]），要再等再问
 const PIPE_WAIT: u8 = 32;
-const SLICE: Duration = Duration::from_millis(500);
 /// 建实例的那一端在我这里、实例在你那里，我要等人来连：哪个实例、等不等、名字 → 状态、连着的是哪个进程，PENDING 是等着。
 /// 等到了在这条连接上再来一次；我不等了就断开
 const PIPE_LISTEN: u8 = 33;
@@ -1018,10 +1017,13 @@ fn answer(line: &UnixStream, owner: &impl Owner, kind: u8, mut from: Fields, fd:
         PIPE_WAIT => {
             let mut read = || Some((from.maybe()?, from.text()?));
             let (time, name) = read().ok_or_else(garbled)?;
-            let default = owner.pipes().default_timeout(&name).unwrap_or_default();
-            let time = time.map_or(default, Duration::from_micros).min(SLICE);
-            let status = owner.pipes().wait_here(&name, Some(time));
-            send(line, &Body::default().number(status.0).wide(default.as_micros() as u64).0, None)
+            match owner.pipes().wait_here(&name, time.map(Duration::from_micros)) {
+                Some(Vacancy { free, default }) => {
+                    let default = default.map(|default| default.as_micros() as u64);
+                    send(line, &Body::default().number(0).byte(free.into()).maybe(default).0, None)
+                }
+                None => reply(Err(Status::OBJECT_NAME_NOT_FOUND)),
+            }
         }
         _ => Err(garbled()),
     }
@@ -1096,23 +1098,13 @@ pub(crate) fn pipe_client(home: Home, name: &[u16]) -> u32 {
     })
 }
 
-/// 等进程 `mac` 的管道 `name`（大写）有空的实例，规矩见 [`crate::pipes::Pipes::wait`]
-pub(crate) fn pipe_wait(mac: u32, name: &[u16], timeout: Option<Duration>) -> Status {
-    let start = Instant::now();
-    loop {
-        let left = timeout.map(|time| time.saturating_sub(start.elapsed()));
-        let micros = left.map(|left| left.as_micros().min(u64::MAX.into()) as u64);
-        let (body, _) = match ask_pipe(mac, Body::default().byte(PIPE_WAIT).maybe(micros).text(name)) {
-            Ok(answer) => answer,
-            Err(status) => return status,
-        };
-        let mut from = Fields(&body);
-        let status = status_first(&mut from).err().unwrap_or(Status::SUCCESS);
-        let whole = timeout.unwrap_or(Duration::from_micros(from.wide().unwrap_or(0)));
-        if status != Status::IO_TIMEOUT || start.elapsed() >= whole {
-            return status;
-        }
-    }
+/// 进程 `mac` 的管道 `name`（大写）有没有空的实例，没有的在那边等一小会儿，见 [`crate::pipes::Pipes::wait_here`]
+pub(crate) fn pipe_wait(mac: u32, name: &[u16], most: Option<Duration>) -> Option<Vacancy> {
+    let micros = most.map(|most| most.as_micros().min(u64::MAX.into()) as u64);
+    let (body, _) = ask_pipe(mac, Body::default().byte(PIPE_WAIT).maybe(micros).text(name)).ok()?;
+    let mut from = Fields(&body);
+    status_first(&mut from).ok()?;
+    Some(Vacancy { free: from.byte()? != 0, default: from.maybe()?.map(Duration::from_micros) })
 }
 
 /// 别的进程要的句柄：-1 是这个进程自己（XD/their_pseudo_process）

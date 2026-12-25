@@ -317,6 +317,19 @@ fn welcome(end: &Arc<End>) {
     guests().push(Guest { key, end: Arc::downgrade(end), _claim: claim });
 }
 
+/// 一个名字在一个进程里有没有空的实例（[`Pipes::wait_here`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Vacancy {
+    pub free: bool,
+    /// 建管道时说的默认等多久。实例不在那个进程里的不知道
+    pub default: Option<Duration>,
+}
+
+/// 在一个进程里一次最多等多久：醒来重新看还有哪些进程有这个名字；替别的进程等的，那边没了，这边的线程也不会一直等着
+const SLICE: Duration = Duration::from_millis(500);
+/// 实例分在几个进程里时，两圈之间最多歇多久
+const LONGEST_REST: Duration = Duration::from_millis(16);
+
 /// 有实例能连了、没了：等空位的（WaitNamedPipe）醒过来看
 static FREED: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
 
@@ -925,32 +938,70 @@ impl Pipes {
         here.or_else(|| guest(key).map(|shape| (shape, 0)))
     }
 
-    /// 建管道时说的默认等多久
-    pub fn default_timeout(&self, key: &[u16]) -> Option<Duration> {
-        let here = lock(&self.board.entries).get(key).map(|entry| entry.group.timeout);
-        here.or_else(|| guest(key).map(|_| DEFAULT_WAIT))
-    }
-
     /// 等有空的实例（WaitNamedPipe，[MS-FSCC]「FSCTL_PIPE_WAIT Request」）：有了答成功，等够了 C00000B5（Pipes/wait_busy 121），
     /// 没有这个名字 C0000034（wait_missing 2）。`timeout` 不给是用建管道时说的那个；很久的当一直等
     pub fn wait(&self, name: &[u16], timeout: Option<Duration>) -> Status {
         let key = key(name);
-        let status = self.wait_here(&key, timeout);
-        if status != Status::OBJECT_NAME_NOT_FOUND {
-            return status;
-        }
-        let others = names::Table::shared().map_or(Vec::new(), |table| table.owners(&key, std::process::id()));
-        for mac in others {
-            match crate::peer::pipe_wait(mac, &key, timeout) {
-                Status::OBJECT_NAME_NOT_FOUND => {}
-                status => return status,
-            }
-        }
-        Status::OBJECT_NAME_NOT_FOUND
+        let me = std::process::id();
+        let others = || names::Table::shared().map_or(Vec::new(), |table| table.owners(&key, me));
+        self.wait_among(&key, timeout, others, |mac, most| crate::peer::pipe_wait(mac, &key, most))
     }
 
-    /// 同 [`Pipes::wait`]，只看这个进程的
-    pub fn wait_here(&self, key: &[u16], timeout: Option<Duration>) -> Status {
+    /// 同名的实例可以分在几个进程里（各建各的，或者搬去了拿着建实例那一端的子进程），空的在哪个里都算（Handed/slow_*、twin_*、
+    /// asker_*），所以每次都问一圈。`others` 是别的哪些进程有这个名字，`ask` 去问一个（见 [`Pipes::wait_here`]）
+    fn wait_among(
+        &self,
+        key: &[u16],
+        timeout: Option<Duration>,
+        others: impl Fn() -> Vec<u32>,
+        ask: impl Fn(u32, Option<Duration>) -> Option<Vacancy>,
+    ) -> Status {
+        const AT_ONCE: Option<Duration> = Some(Duration::ZERO);
+        let start = Instant::now();
+        let (mut default, mut rest) = (None, Duration::from_millis(1));
+        loop {
+            let here = self.wait_here(key, AT_ONCE);
+            if here.is_some_and(|here| here.free) {
+                return Status::SUCCESS;
+            }
+            let others = others();
+            // 只有别的一个进程有它：就睡在它那里，有了空的马上知道。它一次最多等一片，回来再看别的进程有没有新建的
+            let alone = here.is_none() && others.len() == 1;
+            let whole = timeout.or(default);
+            let most = if alone { whole.map(|whole| whole.saturating_sub(start.elapsed())) } else { AT_ONCE };
+            let mut there = 0;
+            for mac in others {
+                let Some(seen) = ask(mac, most) else { continue };
+                if seen.free {
+                    return Status::SUCCESS;
+                }
+                there += 1;
+                default = default.or(seen.default);
+            }
+            if here.is_none() && there == 0 {
+                return Status::OBJECT_NAME_NOT_FOUND;
+            }
+            default = here.and_then(|here| here.default).or(default);
+            let left = timeout.or(default).unwrap_or(DEFAULT_WAIT).saturating_sub(start.elapsed());
+            if left.is_zero() {
+                return Status::IO_TIMEOUT;
+            }
+            if alone {
+                continue;
+            }
+            // 只有这个进程有它的睡到有空的；分在几个进程里的歇一会儿再问一圈，越歇越长，一直等的也不费什么
+            let nap = if there == 0 { left } else { left.min(rest) };
+            rest = (rest * 2).min(LONGEST_REST);
+            if here.is_none() {
+                std::thread::sleep(nap);
+            } else if self.wait_here(key, Some(nap)).is_some_and(|here| here.free) {
+                return Status::SUCCESS;
+            }
+        }
+    }
+
+    /// 同 [`Pipes::wait`]，只看这个进程的，没有这个名字答 None。最多等 `most`（不给是用建管道时说的那个），一次也不超过 [`SLICE`]
+    pub(crate) fn wait_here(&self, key: &[u16], most: Option<Duration>) -> Option<Vacancy> {
         let start = Instant::now();
         loop {
             // 先记下号再看：看完以后才变的，号就不一样了，不会漏
@@ -962,21 +1013,23 @@ impl Pipes {
                 let default = match entries.get(key) {
                     Some(entry) => {
                         held.extend(entry.instances.iter().filter_map(Weak::upgrade));
-                        entry.group.timeout
+                        Some(entry.group.timeout)
                     }
-                    None if guest(key).is_some() => DEFAULT_WAIT,
-                    None => return Status::OBJECT_NAME_NOT_FOUND,
+                    // 交过来的，实例在建它的进程里，空的也在那边
+                    None => guest(key).map(|_| None)?,
                 };
                 drop(entries);
                 (held.iter().any(|instance| instance.connected() == Err(Status::PIPE_LISTENING)), default)
             };
-            if free {
-                return Status::SUCCESS;
+            let vacancy = Vacancy { free, default };
+            let most = most.or(default).unwrap_or(DEFAULT_WAIT).min(SLICE);
+            let left = most.saturating_sub(start.elapsed());
+            if free || left.is_zero() {
+                return Some(vacancy);
             }
-            let Some(left) = timeout.unwrap_or(default).checked_sub(start.elapsed()) else { return Status::IO_TIMEOUT };
             let number = lock(&FREED.0);
             if *number == seen {
-                let _ = FREED.1.wait_timeout(number, left.min(Duration::from_secs(3600)));
+                let _ = FREED.1.wait_timeout(number, left);
             }
         }
     }
