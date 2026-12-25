@@ -406,6 +406,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         matches!(target, Target::Bitmap { mono: true, .. })
     }
 
+    /// 同 [`Self::is_mono`]（别的模块用）
+    pub(super) fn is_mono_target(target: &Target) -> bool {
+        Self::is_mono(target)
+    }
+
+    /// DC 选着哪个调色板；不是 DC 的答 0（当默认的）
+    fn palette_of(&self, hdc: u64) -> u32 {
+        self.find_dc(hdc).map_or(0, |dc| dc.palette)
+    }
+
     /// `NtGdiCreateSolidBrush(颜色, 画刷)`（文档「CreateSolidBrush」）：答新画刷；第二个参数 Wine 不用
     pub(crate) fn create_solid_brush(&self, a: &Arguments) -> Status {
         let brush = GdiObject::Brush { style: base_nt::gdi::BS_SOLID, color: a.get(0) as u32 };
@@ -660,7 +670,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 0 => all,
                 used => used.min(all),
             };
-            let Some(mut table) = self.read_table(a.get(3) + u64::from(size), a.get(4) as u32, used) else {
+            let palette = self.palette_of(a.get(0));
+            let Some(mut table) = self.read_table(a.get(3) + u64::from(size), a.get(4) as u32, used, palette) else {
                 return Status(0);
             };
             table.resize(all, 0);
@@ -799,8 +810,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if intersect(&at, &bounds) != at {
             return Status(CLR_INVALID);
         }
+        let ink = self.ink(&dc, want);
         self.paint_on(&dc, one, |s, r| {
-            s.blt(r, &[], pixel(want), 0xf0);
+            s.blt(r, &[], ink, 0xf0);
         });
         Status(self.read_pixels(target, at).first().map_or(CLR_INVALID, |&p| color(p)))
     }
@@ -891,12 +903,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn convert_source(&self, dst: &Dc, src: &Dc, from: &Target, target: &Target, source: &mut [u32]) {
         match (Self::is_mono(from), Self::is_mono(target)) {
             (true, false) => {
-                let text = pixel(self.attr_color(dst, crate::wine::dc_attr::TEXT_COLOR));
-                let back = pixel(self.attr_color(dst, crate::wine::dc_attr::BACKGROUND_COLOR));
+                let text = self.ink(dst, self.attr_color(dst, crate::wine::dc_attr::TEXT_COLOR));
+                let back = self.ink(dst, self.attr_color(dst, crate::wine::dc_attr::BACKGROUND_COLOR));
                 source.iter_mut().for_each(|p| *p = if *p & 0x00ff_ffff == 0 { text } else { back });
             }
             (false, true) => {
-                let back = pixel(self.attr_color(src, crate::wine::dc_attr::BACKGROUND_COLOR));
+                let back = self.ink(src, self.attr_color(src, crate::wine::dc_attr::BACKGROUND_COLOR));
                 source.iter_mut().for_each(|p| *p = if *p == back { 0x00ff_ffff } else { 0 });
             }
             _ => {}

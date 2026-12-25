@@ -157,8 +157,9 @@ mod tests {
 
     /// `palette.c` 的 pal()：第 i 项是 RGB(i * 3, 255 - i, i * 7)，标志 0、1、4 轮着来
     fn made(count: u32) -> Palette {
-        let entry =
-            |i: u32| (i * 3 & 0xff) | (255 - i & 0xff) << 8 | (i * 7 & 0xff) << 16 | [0, 1, 4][i as usize % 3] << 24;
+        let entry = |i: u32| {
+            ((i * 3) & 0xff) | ((255 - i) & 0xff) << 8 | ((i * 7) & 0xff) << 16 | [0, 1, 4][i as usize % 3] << 24
+        };
         Palette::new(0x300, (0..count).map(entry).collect()).unwrap()
     }
 
@@ -168,7 +169,7 @@ mod tests {
         assert!(Palette::new(0x301, vec![0]).is_none());
         let mut p = made(16);
         assert_eq!((p.get(12, 100).len(), p.get(16, 1).len(), p.get(17, 1).len(), p.get(4, 5).len()), (4, 0, 0, 5));
-        let fresh: Vec<u32> = (0..8).map(|i| 0x30_2010 + i | (0xf0 + i) << 24).collect();
+        let fresh: Vec<u32> = (0..8).map(|i| (0x30_2010 + i) | ((0xf0 + i) << 24)).collect();
         assert_eq!((p.set(12, &fresh), p.set(16, &fresh), p.set(0, &[])), (4, 0, 0));
         let before = p.clone();
         assert!(p.animate(0, &fresh));

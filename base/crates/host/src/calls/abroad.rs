@@ -113,6 +113,9 @@ fn way(name: &str, a: &Arguments) -> Option<Way> {
         "NtUserGetClassName" => Way::Ask(&[Value, Value, Name]),
         "NtUserInternalGetWindowText" => Way::Ask(&[Value, OutUnits(2), Value]),
         "NtUserGetWindowPlacement" => Way::Ask(&[Value, Both(44)]),
+        "NtUserGetWindowDisplayAffinity" => Way::Ask(&[Value, Both(4)]),
+        // `Affinity/shell`
+        "NtUserSetWindowDisplayAffinity" => Way::Refuse(ERROR_ACCESS_DENIED),
         "NtUserGetProp" | "NtUserRemoveProp" => Way::Ask(&[Value, Text]),
         "NtUserSetProp" => Way::Ask(&[Value, Text, Value]),
         FIND => Way::Ask(&[Value, Value, Text16, Text16, Value]),
@@ -148,6 +151,8 @@ pub(super) fn looks_abroad(name: &str) -> bool {
             "NtUserGetClassName",
             "NtUserInternalGetWindowText",
             "NtUserGetWindowPlacement",
+            "NtUserGetWindowDisplayAffinity",
+            "NtUserSetWindowDisplayAffinity",
             "NtUserGetProp",
             "NtUserRemoveProp",
             "NtUserSetProp",

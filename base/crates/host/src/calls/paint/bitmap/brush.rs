@@ -21,7 +21,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// DIB 的像素紧接在颜色表后面，当场抄下来
     pub(crate) fn create_dib_brush(&self, a: &Arguments) -> Status {
         let (at, size) = (a.get(0), u64::from(a.get(2) as u32));
-        let Some((info, decoder)) = self.dib_info("NtGdiCreateDIBBrush", at, a.get(1)) else { return Status(0) };
+        let Some((info, decoder)) = self.dib_info("NtGdiCreateDIBBrush", at, a.get(1), 0) else { return Status(0) };
         let start = u64::from(info.bits_offset(a.get(1) as u32 == table::DIB_PAL_COLORS));
         let (width, height) = (info.width, info.height);
         let least = start + info.image_size() as u64;
@@ -46,19 +46,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         use crate::wine::dc_attr;
         // 表里那一项换了别的对象的不算
         let GdiObject::Pattern { style, color, hatch } = self.object_of(brush)?.0 else { return None };
-        let back = pixel(self.attr_color(dc, dc_attr::BACKGROUND_COLOR));
+        let back = self.ink(dc, self.attr_color(dc, dc_attr::BACKGROUND_COLOR));
         let tile = if style == BS_HATCHED {
             const SIDE: u32 = 8;
             let holes = through && self.attr_word(dc, dc_attr::BACKGROUND_MODE) != base_nt::line::OPAQUE;
             let empty = if holes { Tile::HOLE } else { back };
             let dots = (0..SIDE * SIDE).map(|i| hatch_dot(hatch as u32, i % SIDE, i / SIDE));
-            let pixels = dots.map(|line| if line { pixel(color) } else { empty }).collect();
+            let ink = self.ink(dc, color);
+            let pixels = dots.map(|line| if line { ink } else { empty }).collect();
             std::sync::Arc::new(Tile { width: SIDE as i32, height: SIDE as i32, pixels, holes })
         } else {
             let (tile, mono) =
                 self.paint.tiles.lock().unwrap_or_else(PoisonError::into_inner).get(&(brush & 0xffff)).cloned()?;
             if mono {
-                let text = pixel(self.attr_color(dc, dc_attr::TEXT_COLOR));
+                let text = self.ink(dc, self.attr_color(dc, dc_attr::TEXT_COLOR));
                 let pixels = tile.pixels.iter().map(|p| if p & 0x00ff_ffff == 0 { text } else { back }).collect();
                 std::sync::Arc::new(Tile { pixels, ..*tile })
             } else {
@@ -71,13 +72,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 画刷在 `dc` 上涂的是什么（PatBlt、FillRect 这样涂矩形的）；空画刷、认不得的答 None
     pub(in crate::calls::paint) fn brush_of(&self, brush: u32, dc: &Dc) -> Option<Brush> {
-        let color = self.brush_color(brush, Some(dc)).map(|color| Brush::Color(pixel(color)));
+        let color = self.brush_color(brush, Some(dc)).map(|color| Brush::Color(self.ink(dc, color)));
         color.or_else(|| self.tiled(brush, dc, false))
     }
 
     /// 画刷填形状、区域里面时是什么（阴影线的空处照背景模式）；空画刷、认不得的答 None
     pub(in crate::calls::paint) fn inside_of(&self, brush: u32, dc: &Dc) -> Option<Brush> {
-        let color = self.brush_color(brush, Some(dc)).map(|color| Brush::Color(pixel(color)));
+        let color = self.brush_color(brush, Some(dc)).map(|color| Brush::Color(self.ink(dc, color)));
         color.or_else(|| self.tiled(brush, dc, true))
     }
 }

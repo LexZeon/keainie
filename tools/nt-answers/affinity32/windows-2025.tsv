@@ -1,0 +1,16 @@
+Affinity/fresh	set=1,777 get=1,777 now=0
+Affinity/monitor	set=1,777 get=1,777 now=1
+Affinity/exclude	set=1,777 get=1,777 now=11
+Affinity/two	set=0,87 get=1,777 now=11
+Affinity/ten	set=1,777 get=1,777 now=10
+Affinity/high	set=1,777 get=1,777 now=80000001
+Affinity/off	set=1,777 get=1,777 now=0
+Affinity/kid	set=0,87 get=0,87 now=55
+Affinity/hidden	set=1,777 get=1,777 now=1
+Affinity/layered	set=1,777 get=1,777 now=1
+Affinity/message	set=0,87 get=0,87 now=55
+Affinity/bad	set=0,1400 get=0,1400 now=55
+Affinity/null	set=0,1400 get=0,1400 now=55
+Affinity/desktop	set=0,5 get=0,87 now=55
+Affinity/shell	set=0,5 get=1,777 now=0
+Affinity/nowhere	get=0,998

@@ -90,8 +90,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 读 `at` 的 BITMAPINFO：头、掩码、颜色表。压缩的说一次；读不了、不认得的答 None。
     /// 颜色用法是 UINT，只看低 32 位（寄存器的高一半可能是别的东西：借来的 user32 建光标时 DIB_RGB_COLORS 被当成了
-    /// DIB_PAL_COLORS，ADR 0287）
-    pub(super) fn dib_info(&self, call: &'static str, at: u64, usage: u64) -> Option<(Info, Decoder)> {
+    /// DIB_PAL_COLORS，ADR 0287）；`hdc` 选着的调色板是那些下标指着的
+    pub(super) fn dib_info(&self, call: &'static str, at: u64, usage: u64, hdc: u64) -> Option<(Info, Decoder)> {
         let usage = usage as u32;
         let mut header = [0u8; 40];
         if at == 0 || !self.memory.read(at, &mut header) {
@@ -110,7 +110,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let table = match info.colors {
             0 => Vec::new(),
-            count => self.read_table(at + u64::from(info.table_offset()), usage, count as usize)?,
+            count => {
+                self.read_table(at + u64::from(info.table_offset()), usage, count as usize, self.palette_of(hdc))?
+            }
         };
         let table: Vec<u8> = table.iter().flat_map(|color| color.to_le_bytes()).collect();
         Some((info, Decoder::new(&info, &masks, &table)?))
@@ -360,7 +362,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(crate) fn stretch_dibits(&self, a: &Arguments) -> Status {
         let Some(dst) = self.find_dc(a.get(0)) else { return Status(0) };
         let rop = (a.get(12) as u32 >> 16) as u8;
-        let Some((info, decoder)) = self.dib_info("NtGdiStretchDIBitsInternal", a.get(10), a.get(11)) else {
+        let Some((info, decoder)) = self.dib_info("NtGdiStretchDIBitsInternal", a.get(10), a.get(11), a.get(0)) else {
             return Status(0);
         };
         let bits = a.get(9);
@@ -424,7 +426,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 像素大小, 头大小, 变不变换, 变换)`（文档「SetDIBitsToDevice」）：程序给的那几条扫描线原样画到 DC 上。Wine 的 gdi32 的
     /// SetDIBits 也走这里：最后一个参数放位图句柄（[`Self::set_dibits`]）
     pub(crate) fn set_dibits_to_device(&self, a: &Arguments) -> Status {
-        let Some((info, decoder)) = self.dib_info("NtGdiSetDIBitsToDeviceInternal", a.get(10), a.get(11)) else {
+        let Some((info, decoder)) = self.dib_info("NtGdiSetDIBitsToDeviceInternal", a.get(10), a.get(11), a.get(0))
+        else {
             return Status(0);
         };
         let (start, lines, bits) = (a.get(7) as u32, a.get(8) as u32, a.get(9));
@@ -722,7 +725,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(rows) = height.checked_abs() else { return Status(0) };
         let Some(handle) = self.new_bitmap(width, rows, if mono { 1 } else { 32 }) else { return Status(0) };
         if a.get(3) & CBM_INIT != 0 && a.get(4) != 0 {
-            if let Some((info, decoder)) = self.dib_info("NtGdiCreateDIBitmapInternal", a.get(5), a.get(6)) {
+            if let Some((info, decoder)) = self.dib_info("NtGdiCreateDIBitmapInternal", a.get(5), a.get(6), a.get(0)) {
                 let source = Source { info, decoder, bits: a.get(4), start: 0, lines: info.height as u32 };
                 self.set_dibits(handle, &source);
             }

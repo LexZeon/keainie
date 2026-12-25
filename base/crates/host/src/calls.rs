@@ -978,6 +978,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetProcessDefaultLayout" => Self::process_layout,
             "NtUserGetWindowContextHelpId" => Self::help_id,
             "NtUserGetWindowDisplayAffinity" => Self::display_affinity,
+            "NtUserSetWindowDisplayAffinity" => Self::set_display_affinity,
             "NtUserHiliteMenuItem" => Self::hilite_menu_item,
             "NtUserIsMouseInPointerEnabled" => |_, _| Status(0),
             "NtUserLockWindowUpdate" => Self::lock_window_update,
@@ -1166,6 +1167,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtGdiDeleteClientObj" => Self::delete_metafile_handle,
             "NtGdiGetNearestColor" => Self::nearest_color,
             "NtGdiDoPalette" => Self::do_palette,
+            "NtGdiCreatePaletteInternal" => Self::create_palette,
+            "NtGdiCreateHalftonePalette" => Self::create_halftone_palette,
+            "NtGdiResizePalette" => Self::resize_palette,
+            "NtGdiGetNearestPaletteIndex" => Self::nearest_palette_index,
+            "NtGdiUnrealizeObject" => Self::unrealize_object,
+            "NtGdiUpdateColors" => Self::update_colors,
+            "NtUserSelectPalette" => Self::select_palette,
+            "NtUserRealizePalette" => Self::realize_palette,
             // 画（ADR 0277，[`paint`]）
             "NtUserGetDCEx" => Self::get_dc,
             "NtUserGetDC" => Self::get_dc_simple,
@@ -3560,6 +3569,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Status(u32::from(self.free_dc(a.get(0))))
             }
             Some(base_nt::gdi::Object::Bitmap { .. }) => Status(u32::from(self.delete_bitmap(handle))),
+            Some(base_nt::gdi::Object::Palette { .. }) if !self.drop_palette(handle) => Status(0),
             Some(found) => {
                 if matches!(found, base_nt::gdi::Object::Region { .. }) {
                     self.forget_region(handle);
@@ -4119,6 +4129,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             glass: Default::default(),
             shape: None,
             parts: 0,
+            affinity: 0,
             // 带滚动条样式建的两条都有（真 Windows 的 `Window/scroll_fresh`、`scroll_fresh_horz`）
             scroll: (kept_style & (WS_VSCROLL | WS_HSCROLL) != 0).then(Default::default),
         };
@@ -6802,6 +6813,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             crate::cocoa::Window::create(area.left, area.top, area.width(), area.height(), client, &text, mask)?;
         if let Some(clear) = self.clear_of(hwnd) {
             window.set_clear(clear);
+        }
+        if self.windows.with(u64::from(hwnd), |w| w.affinity != 0) == Some(true) {
+            window.set_shared(false);
         }
         if style & WS_VISIBLE != 0 {
             window.show(self.input.foreground() == hwnd);

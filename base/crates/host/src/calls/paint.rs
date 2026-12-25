@@ -30,6 +30,7 @@ mod frame;
 mod layered;
 mod locked;
 mod map;
+mod palette;
 mod redraw;
 mod scrolling;
 mod state;
@@ -130,6 +131,8 @@ pub(super) struct State {
     drawn: std::sync::Mutex<HashMap<u32, state::Drawn>>,
     /// DC 表里第几项 → 程序设过的 COLORADJUSTMENT
     adjustments: std::sync::Mutex<HashMap<u32, [u8; state::ADJUSTMENT_SIZE]>>,
+    /// 表里第几项 → 程序建的调色板（[`palette`]）
+    palettes: std::sync::Mutex<HashMap<u32, base_nt::palette::Palette>>,
     /// 程序设过的伽马（SetDeviceGammaRamp）
     gamma: std::sync::Mutex<Option<Vec<u8>>>,
 }
@@ -172,26 +175,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// DC 是哪个窗口的（WindowFromDC）：不是 DC 答 None，内存 DC 答 Some(None)，屏幕的是 0
     pub(super) fn dc_window(&self, hdc: u64) -> Option<Option<u32>> {
         self.find_dc(hdc).map(|dc| (!dc.memory).then_some(dc.window))
-    }
-
-    /// `NtGdiGetNearestColor(DC, 颜色)`（[`base_nt::gdi::nearest_color`]）：不是 DC 答 CLR_INVALID、错误码不动；
-    /// 内存 DC 没选位图（默认的 1x1 单色）、选的是单色位图的在黑白里挑，别的（屏幕、窗口、真彩位图）原样
-    pub(super) fn nearest_color(&self, a: &Arguments) -> Status {
-        const CLR_INVALID: u32 = 0xffff_ffff;
-        let Some(dc) = self.find_dc(a.get(0)) else { return Status(CLR_INVALID) };
-        let place = if dc.memory { self.bitmap_target(dc.bitmap) } else { None };
-        // 有颜色表的答表里最近的（Window/dibpal_pixels_* 的 nearest）
-        if let Some(table) = place.and_then(|(target, _)| self.table_of(&target)) {
-            let rgb = base_nt::dib::swap(base_nt::gdi::nearest_color(a.get(1) as u32, false));
-            return Status(base_nt::dib::swap(table[base_nt::dib::nearest(&table, rgb) as usize]));
-        }
-        let mono = dc.memory
-            && match place {
-                Some((bitmap::Target::Bitmap { mono, .. }, _)) => mono,
-                Some(_) => false,
-                None => true,
-            };
-        Status(base_nt::gdi::nearest_color(a.get(1) as u32, mono))
     }
 
     /// 库存对象第 `n` 个的句柄
@@ -669,7 +652,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let brush = if background <= COLOR_MAX_PLUS_ONE {
             Some(Brush::Color(pixel(base_nt::metrics::system_color(background as i32 - 1))))
         } else {
-            let color = self.brush_color(background as u32, None).map(|color| Brush::Color(pixel(color)));
+            let color = self.brush_color(background as u32, None).map(|color| Brush::Color(self.ink(&dc, color)));
             color.or_else(|| self.tiled(background as u32, &dc, false))
         };
         if let Some(brush) = brush {

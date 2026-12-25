@@ -47,7 +47,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         match found? {
             GdiObject::Pen { style, width, color } => {
                 let color = if is_dc_pen { self.attr_color(dc, crate::wine::dc_attr::PEN_COLOR) } else { color };
-                Some(Pen::new(style, scaled(width), pixel(color)))
+                Some(Pen::new(style, scaled(width), self.ink(dc, color)))
             }
             // ExtCreatePen 的（ADR 0289）：画刷只用颜色（阴影线、图案的画刷先当实心的）
             GdiObject::ExtPen(e) => Some(Pen {
@@ -57,7 +57,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 } else {
                     e.width as i32
                 },
-                pixel: pixel(e.color),
+                pixel: self.ink(dc, e.color),
                 user: e.entries,
                 user_count: e.count as usize,
             }),
@@ -102,7 +102,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn back_of(&self, dc: &Dc) -> Option<u32> {
         use crate::wine::dc_attr;
         (self.attr_word(dc, dc_attr::BACKGROUND_MODE) == pen_line::OPAQUE)
-            .then(|| pixel(self.attr_color(dc, dc_attr::BACKGROUND_COLOR)))
+            .then(|| self.ink(dc, self.attr_color(dc, dc_attr::BACKGROUND_COLOR)))
     }
 
     /// 在 DC 上画线：`bounds` 是会画到的那块（DC 坐标），裁到能画的那块里，`f` 在 [`Plot`] 上记下要画的横条

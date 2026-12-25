@@ -502,6 +502,14 @@ pub struct Window {
     pub shape: Option<std::sync::Arc<Region>>,
     /// 上次摆的时候边框里有哪几样（[`Window::has_parts`]）
     pub parts: u32,
+    /// 让不让截（SetWindowDisplayAffinity，[`affinity_ok`]）；0 是谁都能截
+    pub affinity: u32,
+}
+
+/// SetWindowDisplayAffinity 收哪些值（文档只写了 0、1、0x11）：真 Windows 2025 的 `Affinity/*` 收 0、1、0x10、0x11、0x80000001，
+/// 不收 2；别的没问过，照低四位是 0、1 的收
+pub fn affinity_ok(value: u32) -> bool {
+    value & 0xf <= 1
 }
 
 impl Window {
@@ -1453,6 +1461,7 @@ mod tests {
             glass: Default::default(),
             shape: None,
             parts: 0,
+            affinity: 0,
             scroll: None,
             system_menu: 0,
             flashing: false,

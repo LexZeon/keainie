@@ -221,7 +221,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 照文档「BitBlt」换成 DC 的文字颜色、背景颜色（`Window/ro_mono`）
     pub(crate) fn transparent_blt(&self, a: &Arguments) -> Status {
         let (Some(dst), Some(src)) = (self.find_dc(a.get(0)), self.find_dc(a.get(5))) else { return Status(0) };
-        let (mut to, mut r, key) = (Self::block(a, 1), Self::block(a, 6), pixel(a.get(10) as u32));
+        let (mut to, mut r, key) = (Self::block(a, 1), Self::block(a, 6), self.ink(&src, a.get(10) as u32));
         if is_empty(&to) || is_empty(&r) {
             return Status(0);
         }
@@ -519,7 +519,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         const FLOODFILLSURFACE: u32 = 1;
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
         let ((x, y), dc) = (dc.device_pixel((a.get(1) as u32 as i32, a.get(2) as u32 as i32)), dc.flat());
-        let (color, kind) = (pixel(a.get(3) as u32), a.get(4) as u32);
+        let (color, kind) = (self.ink(&dc, a.get(3) as u32), a.get(4) as u32);
         if kind != FLOODFILLBORDER && kind != FLOODFILLSURFACE {
             return Status(0);
         }
