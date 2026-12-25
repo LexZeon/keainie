@@ -740,6 +740,9 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         // 父进程是低优先级的，一开始就不是普通的
         crate::thread::settle_priority(&main);
         crate::suspend::here(&main);
+        // 挂着开的，开它的进程这就来取、换寄存器了：以前都摆好（和 `thread::spawn` 一样）
+        let first = thread.first_context(thread_start, entry, process.peb() as u64);
+        main.begin_with(first.0);
         // 别的进程从现在起能往这里放句柄。开不了：说一句，接着跑，只是别的进程打不开它
         if let Err(e) = base_folder().map_err(|e| e.to_string()).and_then(|folder| {
             let owner = Arc::downgrade(&calls);
@@ -752,7 +755,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         {
             main.impersonate(Some(Arc::new(token))).map_err(Error::Status)?;
         }
-        thread.start_in_ntdll(init, &thread.first_context(thread_start, entry, process.peb() as u64))
+        thread.start_in_ntdll(init, &first)
     })
 }
 

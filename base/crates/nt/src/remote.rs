@@ -4,7 +4,8 @@
 //!
 //! 这里只管「一个调用的哪个参数指着什么」（[`shape`]，照公开文档的参数表），把参数连同指着的内容打成一包（[`Parcel`]），
 //! 回来以后写回程序给的地方（[`Parcel::settle`]）。交过去、在那边跑在 `base-host` 的 `calls/remote.rs`。
-//! 真 Windows 的答案是 tools/nt-answers/firefox/xmem.c。
+//! 真 Windows 的答案是 tools/nt-answers/firefox/xmem.c。别的进程的线程（挂起、恢复、取和换它的寄存器）也这样交过去，
+//! 真 Windows 的答案是 tools/nt-answers/context.c 的 `child_*`、`narrow_*`。
 //!
 //! 别的进程的窗口（文档「IsWindow」「GetClientRect」「SendMessageW」这些，tools/nt-answers/firefox/xwin.c）也这样交过去：
 //! 哪个窗口调用的参数是什么在 `base-host` 的 `calls/abroad.rs`，消息的两个参数指着什么在 [`message_shape`]。
@@ -20,6 +21,8 @@ pub enum Kind {
     Process,
     /// 共享内存的句柄：对象跟着过去
     Section,
+    /// 线程的句柄：交的是线程号，那边照号找到它（只有头一个参数有这样的）
+    Thread,
     /// 指着这么多字节，读了再写回（可以是空的）
     Both(u32),
     /// 指着这么多字节，只读（可以是空的）
@@ -226,9 +229,9 @@ fn refuses_empty_notify(message: u32) -> bool {
 
 /// 哪些调用能交到别的进程去做、参数一个个是什么。读、写内存的不在这里（[`Parcel::copy`]）。
 ///
-/// 参数表照公开文档：「ZwAllocateVirtualMemory」「ZwFreeVirtualMemory」「ZwMapViewOfSection」「ZwUnmapViewOfSection」
+/// 参数表照公开文档：「ZwSetInformationThread」「NtQueryInformationThread」「ZwAllocateVirtualMemory」「ZwFreeVirtualMemory」「ZwMapViewOfSection」「ZwUnmapViewOfSection」
 /// 「ZwFlushVirtualMemory」「NtQueryInformationProcess」；没有公开的照对应的 Win32 函数（「VirtualProtectEx」「VirtualQueryEx」
-/// 「VirtualAlloc2」「MapViewOfFile3」「UnmapViewOfFile2」）和 Wine 的 include/winternl.h（只取次序）
+/// 「VirtualAlloc2」「MapViewOfFile3」「UnmapViewOfFile2」「SuspendThread」「ResumeThread」「GetThreadContext」「SetThreadContext」）和 Wine 的 include/winternl.h（只取次序）
 pub fn shape(name: &str) -> Option<&'static [Kind]> {
     use Kind::*;
     Some(match name {
@@ -244,6 +247,11 @@ pub fn shape(name: &str) -> Option<&'static [Kind]> {
         "NtUnmapViewOfSectionEx" => &[Process, Value, Value],
         "NtQueryInformationProcess" => &[Process, Value, Out(3), Value, Both(4)],
         "NtSetInformationProcess" => &[Process, Value, In(3), Value],
+        "NtSuspendThread" | "NtResumeThread" => &[Thread, Both(4)],
+        "NtGetContextThread" => &[Thread, Both(crate::context::SIZE as u32)],
+        "NtSetContextThread" => &[Thread, Look(crate::context::SIZE as u32)],
+        "NtQueryInformationThread" => &[Thread, Value, Out(3), Value, Both(4)],
+        "NtSetInformationThread" => &[Thread, Value, In(3), Value],
         _ => return None,
     })
 }
@@ -371,7 +379,7 @@ impl Parcel {
                 Kind::LookInts(which) => parcel.piece(value, short(which) * 4, false, memory)?,
                 Kind::OutInts(which) => parcel.piece(value, short(which) * 4, true, memory)?,
                 Kind::Unmoved if value >= 0x1_0000 => return Err(Status::NOT_IMPLEMENTED),
-                Kind::Value | Kind::Unmoved => Argument::Value(value),
+                Kind::Value | Kind::Thread | Kind::Unmoved => Argument::Value(value),
             };
             parcel.arguments.push(argument);
         }

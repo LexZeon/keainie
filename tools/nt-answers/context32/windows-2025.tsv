@@ -1,0 +1,403 @@
+Context/busy_suspend	0
+Context/busy_flags_10000	1 error=0 flags=10000 ------
+Context/busy_flags_10001	1 error=0 flags=10001 ci----
+Context/busy_flags_10002	1 error=0 flags=10002 -i----
+Context/busy_flags_10004	1 error=0 flags=10004 --s---
+Context/busy_flags_10008	1 error=0 flags=10008 ---f--
+Context/busy_flags_10010	1 error=0 flags=10010 -----d
+Context/busy_flags_10003	1 error=0 flags=10003 ci----
+Context/busy_flags_10007	1 error=0 flags=10007 cis---
+Context/busy_flags_10009	1 error=0 flags=10009 ci-f--
+Context/busy_flags_1003f	1 error=0 flags=1003f cisfed
+Context/busy_flags_0	1 error=0 flags=10000 ------
+Context/busy_flags_b	1 error=0 flags=1000b ci-f--
+Context/busy_flags_1f	1 error=0 flags=1001f cisf-d
+Context/busy_flags_100007	1 error=0 flags=10007 cis---
+Context/busy_flags_210007	1 error=0 flags=10007 cis---
+Context/busy_flags_10087	1 error=0 flags=10007 cis---
+Context/busy_flags_40010007	1 error=0 flags=c0010007 cis---
+Context/busy_flags_40010002	1 error=0 flags=c0010002 -i----
+Context/busy_flags_80010007	1 error=0 flags=10007 cis---
+Context/busy_flags_10020	1 error=0 flags=10020 ----e-
+Context/busy_flags_10028	1 error=0 flags=10028 ---fe-
+Context/busy	bp_with_control=1
+Context/busy_first	1 error=0 flags=1003f
+Context/busy_first_control	pc=1 sp=1 flags=246 cs=1 ss=1
+Context/busy_first_integer	1002 1006 1001 1000
+Context/busy_first_volatile	1005 1004 1003
+Context/busy_first_segments	1111
+Context/busy_first_float	cw=7f
+Context/busy_first_extended	mxcsr=1fa0 cw=7f xmm6=2006
+Context/busy_first_xmm1	2001
+Context/busy_first_debug	0 0 0 0 0 0
+Context/info_busy_first_dr67	0 0
+Context/busy_set_integer	1 error=0
+Context/busy_integer_set	1 error=0 flags=1003f
+Context/busy_integer_set_control	pc=1 sp=1 flags=244 cs=1 ss=1
+Context/busy_integer_set_integer	4002 1006 4001 4000
+Context/busy_integer_set_volatile	4005 4004 4003
+Context/busy_integer_set_segments	1111
+Context/busy_integer_set_float	cw=7f
+Context/busy_integer_set_extended	mxcsr=1fa0 cw=7f xmm6=2006
+Context/busy_integer_set_xmm1	2001
+Context/busy_integer_set_debug	0 0 0 0 0 0
+Context/info_busy_integer_set_dr67	0 0
+Context/busy_set_twice	1 error=0
+Context/busy_twice_set	1 error=0 flags=10003
+Context/busy_twice_set_control	pc=1 sp=1 flags=244 cs=1 ss=1
+Context/busy_twice_set_integer	5555 1006 4001 4000
+Context/busy_twice_set_volatile	4005 4004 4003
+Context/busy_twice_set_segments	kept
+Context/busy_twice_set_float	kept
+Context/busy_twice_set_extended	kept
+Context/busy_twice_set_debug	kept
+Context/busy_set_control	1 error=0
+Context/busy_control_set	1 error=0 flags=1003f
+Context/busy_control_set_control	pc=1 sp=1 flags=210fd5 cs=1 ss=1
+Context/busy_control_set_integer	5555 6666 4001 4000
+Context/busy_control_set_volatile	4005 4004 4003
+Context/busy_control_set_segments	1111
+Context/busy_control_set_float	cw=7f
+Context/busy_control_set_extended	mxcsr=1fa0 cw=7f xmm6=2006
+Context/busy_control_set_xmm1	2001
+Context/busy_control_set_debug	0 0 0 0 0 0
+Context/info_busy_control_set_dr67	0 0
+Context/busy_control_set_selectors	cs=1 ss=1
+Context/busy_set_flags_0	1 error=0
+Context/busy_flags_0_set	200
+Context/busy_set_carry	1 error=0
+Context/busy_carry_set	245
+Context/busy_set_float	1 error=0
+Context/busy_float_set	1 error=0 flags=1003f
+Context/busy_float_set_control	pc=1 sp=1 flags=245 cs=1 ss=1
+Context/busy_float_set_integer	5555 6666 4001 4000
+Context/busy_float_set_volatile	4005 4004 4003
+Context/busy_float_set_segments	1111
+Context/busy_float_set_float	cw=37f
+Context/busy_float_set_extended	mxcsr=1fc0 cw=37f xmm6=6006
+Context/busy_float_set_xmm1	6001
+Context/busy_float_set_debug	0 0 0 0 0 0
+Context/info_busy_float_set_dr67	0 0
+Context/busy_set_mxcsr_all	1 error=0
+Context/busy_mxcsr_all_set	ffff
+Context/info_busy_mxcsr	2ffff
+Context/busy_set_old_float	1 error=0
+Context/busy_old_float_set	1 error=0 flags=10028
+Context/busy_old_float_set_control	kept
+Context/busy_old_float_set_integer	kept
+Context/busy_old_float_set_segments	kept
+Context/busy_old_float_set_float	cw=27f
+Context/busy_old_float_set_extended	mxcsr=ffff cw=27f xmm6=6006
+Context/busy_old_float_set_xmm1	6001
+Context/busy_old_float_set_debug	kept
+Context/busy_set_extended	1 error=0
+Context/busy_extended_set	1 error=0 flags=10028
+Context/busy_extended_set_control	kept
+Context/busy_extended_set_integer	kept
+Context/busy_extended_set_segments	kept
+Context/busy_extended_set_float	cw=17f
+Context/busy_extended_set_extended	mxcsr=1fc0 cw=17f xmm6=6006
+Context/busy_extended_set_xmm1	6001
+Context/busy_extended_set_debug	kept
+Context/busy_set_mxcsr	1 error=0
+Context/busy_set_segments	1 error=0
+Context/busy_segments_set	1111
+Context/busy_set_segments_back	1 error=0
+Context/busy_set_debug	1 error=0
+Context/busy_debug_set	1 1111 0 1
+Context/busy_set_debug_far	1 error=0
+Context/busy_debug_far_set	1000 0 0
+Context/busy_set_debug_again	1 error=0
+Context/busy_last	1 error=0 flags=1003f
+Context/busy_last_control	pc=1 sp=1 flags=245 cs=1 ss=1
+Context/busy_last_integer	5555 6666 4001 4000
+Context/busy_last_volatile	4005 4004 4003
+Context/busy_last_segments	1111
+Context/busy_last_float	cw=17f
+Context/busy_last_extended	mxcsr=9fc0 cw=17f xmm6=6006
+Context/busy_last_xmm1	6001
+Context/busy_last_debug	never 0 0 0 0 0 1
+Context/info_busy_last_dr67	0 1
+Context/busy_resume	1
+Context/busy_suspend_again	0
+Context/busy_again	1 error=0 flags=1003f
+Context/busy_again_control	pc=1 sp=1 flags=246 cs=1 ss=1
+Context/busy_again_integer	5555 6666 4001 4000
+Context/busy_again_volatile	4005 4004 4003
+Context/busy_again_segments	1111
+Context/busy_again_float	cw=17f
+Context/busy_again_extended	mxcsr=9fc0 cw=17f xmm6=6006
+Context/busy_again_xmm1	6001
+Context/busy_again_debug	never 0 0 0 0 0 1
+Context/info_busy_again_dr67	ffff0ff0 1
+Context/busy_set_debug_off	1 error=0
+Context/busy_set_flags_back	1 error=0
+Context/busy_done	0 exit=5
+Context/busy_after	5555 6666 4001 4000
+Context/busy_after_volatile	4005 4004 4003
+Context/busy_after_result	4005
+Context/busy_after_float	mxcsr=9fc0 cw=17f xmm6=6006 xmm7=2007 xmm15=0
+Context/asleep_running	1 error=0 flags=1003f
+Context/asleep_running_control	pc=1 sp=1 flags=202 cs=1 ss=1
+Context/asleep_running_integer	1002 1006 1001 1000
+Context/info_asleep_running_volatile	a81616 0 0
+Context/asleep_running_segments	1111
+Context/asleep_running_float	cw=7f
+Context/asleep_running_extended	mxcsr=1fa0 cw=7f xmm6=2006
+Context/info_asleep_running_xmm1	0
+Context/asleep_running_debug	0 0 0 0 0 0
+Context/info_asleep_running_dr67	0 0
+Context/asleep_suspend	0
+Context/asleep_flags_10000	1 error=0 flags=10000 ------
+Context/asleep_flags_10001	1 error=0 flags=10001 ci----
+Context/asleep_flags_10002	1 error=0 flags=10002 -i----
+Context/asleep_flags_10004	1 error=0 flags=10004 --s---
+Context/asleep_flags_10008	1 error=0 flags=10008 ---f--
+Context/asleep_flags_10010	1 error=0 flags=10010 -----d
+Context/asleep_flags_10003	1 error=0 flags=10003 ci----
+Context/asleep_flags_10007	1 error=0 flags=10007 cis---
+Context/asleep_flags_10009	1 error=0 flags=10009 ci-f--
+Context/asleep_flags_1003f	1 error=0 flags=1003f cisfed
+Context/asleep_flags_0	1 error=0 flags=10000 ------
+Context/asleep_flags_b	1 error=0 flags=1000b ci-f--
+Context/asleep_flags_1f	1 error=0 flags=1001f cisf-d
+Context/asleep_flags_100007	1 error=0 flags=10007 cis---
+Context/asleep_flags_210007	1 error=0 flags=10007 cis---
+Context/asleep_flags_10087	1 error=0 flags=10007 cis---
+Context/asleep_flags_40010007	1 error=0 flags=d0010007 cis---
+Context/asleep_flags_40010002	1 error=0 flags=d0010002 -i----
+Context/asleep_flags_80010007	1 error=0 flags=10007 cis---
+Context/asleep_flags_10020	1 error=0 flags=10020 ----e-
+Context/asleep_flags_10028	1 error=0 flags=10028 ---fe-
+Context/asleep	bp_with_control=1
+Context/asleep_first	1 error=0 flags=1003f
+Context/asleep_first_control	pc=1 sp=1 flags=202 cs=1 ss=1
+Context/asleep_first_integer	1002 1006 1001 1000
+Context/info_asleep_first_volatile	a81616 0 0
+Context/asleep_first_segments	1111
+Context/asleep_first_float	cw=7f
+Context/asleep_first_extended	mxcsr=1fa0 cw=7f xmm6=2006
+Context/info_asleep_first_xmm1	0
+Context/asleep_first_debug	0 0 0 0 0 0
+Context/info_asleep_first_dr67	0 0
+Context/asleep_set_integer	1 error=0
+Context/asleep_integer_set	1 error=0 flags=1003f
+Context/asleep_integer_set_control	pc=1 sp=1 flags=202 cs=1 ss=1
+Context/asleep_integer_set_integer	4002 1006 4001 4000
+Context/info_asleep_integer_set_volatile	4005 4004 4003
+Context/asleep_integer_set_segments	1111
+Context/asleep_integer_set_float	cw=7f
+Context/asleep_integer_set_extended	mxcsr=1fa0 cw=7f xmm6=2006
+Context/info_asleep_integer_set_xmm1	0
+Context/asleep_integer_set_debug	0 0 0 0 0 0
+Context/info_asleep_integer_set_dr67	0 0
+Context/asleep_set_twice	1 error=0
+Context/asleep_twice_set	1 error=0 flags=10003
+Context/asleep_twice_set_control	pc=1 sp=1 flags=202 cs=1 ss=1
+Context/asleep_twice_set_integer	5555 1006 4001 4000
+Context/info_asleep_twice_set_volatile	4005 4004 4003
+Context/asleep_twice_set_segments	kept
+Context/asleep_twice_set_float	kept
+Context/asleep_twice_set_extended	kept
+Context/asleep_twice_set_debug	kept
+Context/asleep_set_control	1 error=0
+Context/asleep_control_set	1 error=0 flags=1003f
+Context/asleep_control_set_control	pc=1 sp=1 flags=ffffffff cs=1 ss=1
+Context/asleep_control_set_integer	5555 6666 4001 4000
+Context/info_asleep_control_set_volatile	4005 4004 4003
+Context/asleep_control_set_segments	1111
+Context/asleep_control_set_float	cw=7f
+Context/asleep_control_set_extended	mxcsr=1fa0 cw=7f xmm6=2006
+Context/info_asleep_control_set_xmm1	0
+Context/asleep_control_set_debug	0 0 0 0 0 0
+Context/info_asleep_control_set_dr67	0 0
+Context/asleep_control_set_selectors	cs=0 ss=0
+Context/asleep_set_flags_0	1 error=0
+Context/asleep_flags_0_set	0
+Context/asleep_set_carry	1 error=0
+Context/asleep_carry_set	203
+Context/asleep_set_float	1 error=0
+Context/asleep_float_set	1 error=0 flags=1003f
+Context/asleep_float_set_control	pc=1 sp=1 flags=203 cs=1 ss=1
+Context/asleep_float_set_integer	5555 6666 4001 4000
+Context/info_asleep_float_set_volatile	4005 4004 4003
+Context/asleep_float_set_segments	1111
+Context/asleep_float_set_float	cw=37f
+Context/asleep_float_set_extended	mxcsr=1fc0 cw=17f xmm6=6006
+Context/info_asleep_float_set_xmm1	6001
+Context/asleep_float_set_debug	0 0 0 0 0 0
+Context/info_asleep_float_set_dr67	0 0
+Context/asleep_set_mxcsr_all	1 error=0
+Context/asleep_mxcsr_all_set	ffff
+Context/info_asleep_mxcsr	ffffffff
+Context/asleep_set_old_float	1 error=0
+Context/asleep_old_float_set	1 error=0 flags=10028
+Context/asleep_old_float_set_control	kept
+Context/asleep_old_float_set_integer	kept
+Context/asleep_old_float_set_segments	kept
+Context/asleep_old_float_set_float	cw=27f
+Context/asleep_old_float_set_extended	mxcsr=ffff cw=17f xmm6=6006
+Context/info_asleep_old_float_set_xmm1	6001
+Context/asleep_old_float_set_debug	kept
+Context/asleep_set_extended	1 error=0
+Context/asleep_extended_set	1 error=0 flags=10028
+Context/asleep_extended_set_control	kept
+Context/asleep_extended_set_integer	kept
+Context/asleep_extended_set_segments	kept
+Context/asleep_extended_set_float	cw=27f
+Context/asleep_extended_set_extended	mxcsr=1fc0 cw=17f xmm6=6006
+Context/info_asleep_extended_set_xmm1	6001
+Context/asleep_extended_set_debug	kept
+Context/asleep_set_mxcsr	1 error=0
+Context/asleep_set_segments	1 error=0
+Context/asleep_segments_set	0000
+Context/asleep_set_segments_back	1 error=0
+Context/asleep_set_debug	1 error=0
+Context/asleep_debug_set	1 1111 ffffffff 1
+Context/asleep_set_debug_far	1 error=0
+Context/asleep_debug_far_set	1000 0 0
+Context/asleep_set_debug_again	1 error=0
+Context/asleep_last	1 error=0 flags=1003f
+Context/asleep_last_control	pc=1 sp=1 flags=203 cs=1 ss=1
+Context/asleep_last_integer	5555 6666 4001 4000
+Context/info_asleep_last_volatile	4005 4004 4003
+Context/asleep_last_segments	1111
+Context/asleep_last_float	cw=27f
+Context/asleep_last_extended	mxcsr=9fc0 cw=17f xmm6=6006
+Context/info_asleep_last_xmm1	6001
+Context/asleep_last_debug	never 0 0 0 0 0 1
+Context/info_asleep_last_dr67	0 1
+Context/asleep_resume	1
+Context/asleep_suspend_again	0
+Context/asleep_again	1 error=0 flags=1003f
+Context/asleep_again_control	pc=1 sp=1 flags=203 cs=1 ss=1
+Context/asleep_again_integer	5555 6666 4001 4000
+Context/info_asleep_again_volatile	4005 4004 4003
+Context/asleep_again_segments	1111
+Context/asleep_again_float	cw=27f
+Context/asleep_again_extended	mxcsr=9fc0 cw=17f xmm6=6006
+Context/info_asleep_again_xmm1	6001
+Context/asleep_again_debug	never 0 0 0 0 0 1
+Context/info_asleep_again_dr67	0 1
+Context/asleep_set_debug_off	1 error=0
+Context/asleep_set_flags_back	1 error=0
+Context/asleep_done	0 exit=5
+Context/asleep_after	5555 6666 4001 4000
+Context/info_asleep_after_volatile	0 77851f83 0
+Context/asleep_after_result	0
+Context/asleep_after_float	mxcsr=1fa0 cw=7f xmm6=2006 xmm7=2007 xmm15=0
+Context/redirect	1 error=0
+Context/redirect_before	258 landed=0
+Context/redirect_after	0 landed=1 exit=7
+Context/own_get	1 flags=1003f cs=1 ds=1 fs=1
+Context/own_control	pc=1 sp=1 flags=206 cs=1 ss=1
+Context/own_integer	1002 - 1001 1000
+Context/info_own_volatile	0 0 0
+Context/own_segments	1111
+Context/own_float	cw=7f
+Context/own_extended	mxcsr=1fa0 cw=7f xmm6=2006
+Context/info_own_xmm1	0
+Context/own_debug	0 0 0 0 0 0
+Context/info_own_dr67	0 0
+Context/own_flags_10000	1 error=0 flags=10000 ------
+Context/own_flags_10001	1 error=0 flags=10001 ci----
+Context/own_flags_10002	1 error=0 flags=10002 -i----
+Context/own_flags_10004	1 error=0 flags=10004 --s---
+Context/own_flags_10008	1 error=0 flags=10008 ---f--
+Context/own_flags_10010	1 error=0 flags=10010 -----d
+Context/own_flags_10003	1 error=0 flags=10003 ci----
+Context/own_flags_10007	1 error=0 flags=10007 cis---
+Context/own_flags_10009	1 error=0 flags=10009 ci-f--
+Context/own_flags_1003f	1 error=0 flags=1003f cisfed
+Context/own_flags_0	1 error=0 flags=10000 ------
+Context/own_flags_b	1 error=0 flags=1000b ci-f--
+Context/own_flags_1f	1 error=0 flags=1001f cisf-d
+Context/own_flags_100007	1 error=0 flags=10007 cis---
+Context/own_flags_210007	1 error=0 flags=10007 cis---
+Context/own_flags_10087	1 error=0 flags=10007 cis---
+Context/own_flags_40010007	1 error=0 flags=d0010007 cis---
+Context/own_flags_40010002	1 error=0 flags=d0010002 -i----
+Context/own_flags_80010007	1 error=0 flags=10007 cis---
+Context/own_flags_10020	1 error=0 flags=10020 ----e-
+Context/own_flags_10028	1 error=0 flags=10028 ---fe-
+Context/own	bp_with_control=1
+Context/own_set_integer	4002 1006 4001 4000
+Context/info_own_set_integer_volatile	1 4004 4003
+Context/own_set_integer_result	1
+Context/own_set_integer_float	mxcsr=1fa0 cw=7f xmm6=2006 xmm7=2007 xmm15=0
+Context/own_set_float	1002 1006 1001 1000
+Context/info_own_set_float_volatile	1 4004 4003
+Context/own_set_float_result	1
+Context/own_set_float_float	mxcsr=9fc0 cw=37f xmm6=6006 xmm7=2007 xmm15=0
+Context/own_set_segments	1002 1006 1001 1000
+Context/info_own_set_segments_volatile	1 4004 4003
+Context/own_set_segments_result	1
+Context/own_set_segments_float	mxcsr=1fa0 cw=7f xmm6=2006 xmm7=2007 xmm15=0
+Context/own_set_debug	1002 1006 1001 1000
+Context/info_own_set_debug_volatile	1 4004 4003
+Context/own_set_debug_result	1
+Context/own_set_debug_float	mxcsr=1fa0 cw=7f xmm6=2006 xmm7=2007 xmm15=0
+Context/own_set_nothing	1002 1006 1001 1000
+Context/info_own_set_nothing_volatile	1 4004 4003
+Context/own_set_nothing_result	1
+Context/own_set_nothing_float	mxcsr=1fa0 cw=7f xmm6=2006 xmm7=2007 xmm15=0
+Context/own_direct_integer	4002 1006 4001 4000
+Context/info_own_direct_integer_volatile	0 4004 4003
+Context/own_direct_integer_result	0
+Context/own_direct_integer_float	mxcsr=1fa0 cw=7f xmm6=2006 xmm7=2007 xmm15=0
+Context/own_direct_integer_sp	1
+Context/own_direct_all	4002 4006 4001 4000
+Context/info_own_direct_all_volatile	0 4004 4003
+Context/own_direct_all_result	0
+Context/own_direct_all_float	mxcsr=9fc0 cw=37f xmm6=6006 xmm7=2007 xmm15=0
+Context/own_direct_all_sp	1
+Context/fresh_control	flags=202
+Context/fresh_float	cw=27f mxcsr=1f80 cw=27f
+Context/fresh_set	1 error=0
+Context/fresh_get	456
+Context/fresh_set_again	1 error=0
+Context/fresh_get_again	789 mxcsr=9fc0 cw=37f
+Context/fresh_ran	0 789 mxcsr=9fc0 cw=37f
+Context/child_fresh	1 flags=202 pc=1 sp=1
+Context/child_suspend	0 ready=1
+Context/child_first	1 error=0 flags=1003f
+Context/child_first_control	pc=1 sp=1 flags=246 cs=1 ss=1
+Context/child_first_integer	1002 1006 1001 1000
+Context/child_first_volatile	1005 1004 1003
+Context/child_first_segments	1111
+Context/child_first_float	cw=7f
+Context/child_first_extended	mxcsr=1fa0 cw=7f xmm6=2006
+Context/child_first_xmm1	2001
+Context/child_first_debug	0 0 0 0 0 0
+Context/info_child_first_dr67	0 0
+Context/child_set	1 error=0
+Context/child_set_get	1 error=0 flags=10003
+Context/child_set_get_control	pc=1 sp=1 flags=244 cs=1 ss=1
+Context/child_set_get_integer	4002 1006 4001 4000
+Context/child_set_get_volatile	4005 4004 4003
+Context/child_set_get_segments	kept
+Context/child_set_get_float	kept
+Context/child_set_get_extended	kept
+Context/child_set_get_debug	kept
+Context/child_set_twice	1 error=0
+Context/child_twice	1 error=0 flags=10003
+Context/child_twice_control	pc=1 sp=1 flags=244 cs=1 ss=1
+Context/child_twice_integer	5555 1006 4001 4000
+Context/child_twice_volatile	4005 4004 4003
+Context/child_twice_segments	kept
+Context/child_twice_float	kept
+Context/child_twice_extended	kept
+Context/child_twice_debug	kept
+Context/child_done	0 exit=40015555
+Context/narrow_there	1 1
+Context/narrow_first	1 error=0 bx=123
+Context/narrow_set	1 error=0
+Context/narrow_get	456
+Context/narrow_ran	456
+Context/extended_there	11111
+Context/info_extended_features	8e7
+Context/info_extended_size	0 error=122 2747
+Context/extended_initialize	1 flags=1007f
+Context/extended_get	1 1 error=0 flags=1007f mask=3 length=256
+Context/extended_set	1 1 mask=7 8806 9906
+Context/end	ok

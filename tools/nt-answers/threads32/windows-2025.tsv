@@ -1,0 +1,63 @@
+Threads/most	7ffeffff total=7ffe0000
+Threads/most_top_down	1
+Threads/most_inside	1
+Threads/most_query	1 0
+Threads/most_past	0 error=487
+Threads/clean	user=0 low=0 high=0 fls=0
+Threads/info_clean_error	32
+Threads/info_grown_0	used=1 limit=0 state=1000,4 guard=1000,104 size=1000 under=1000
+Threads/grown_48	used=1 limit=0 state=1000,4 guard=1000,104 size=1000 under=1000
+Threads/grown_51	used=1 limit=0 state=1000,4 guard=1000,104 size=1000 under=1000
+Threads/grown_54	used=1 limit=0 state=1000,4 guard=1000,104 size=1000 under=1000
+Threads/info_grown_back	used=1 limit=45 state=1000,4 guard=1000,104 size=1000 under=1000
+Threads/direct	e0770000 flags=0 n=0 100 101 102 last=10e chain=0 address=12345678 mark=1515 context=f
+Threads/direct	e0770002 flags=0 n=2 100 101 102 last=10e chain=0 address=12345678 mark=1515 context=f
+Threads/direct	e077000f flags=0 n=15 100 101 102 last=10e chain=0 address=12345678 mark=1515 context=f
+Threads/direct	e0770010 flags=0 n=16 100 101 102 last=10e chain=0 address=12345678 mark=1515 context=f
+Threads/direct	e0770080 flags=80 n=1 100 101 102 last=10e chain=0 address=12345678 mark=1515 context=f
+Threads/direct_after	5
+Threads/direct_second	0 exit=e0771234
+Threads/direct_nobody	0 exit=e0771234
+Threads/overflow	1 had=0 now=0
+Threads/overflow_0	c00000fd n=2 1,1 sp=2 limit=1000
+Threads/info_overflow_0_room	26db depth=2027
+Threads/overflow_0_bottom	limit=1000 1000:2000:0 rest:1000:4
+Threads/overflow_0_reset	1
+Threads/overflow_0_guarded	1000:104
+Threads/info_overflow_0_reset_bottom	limit=1fe000 1000:2000:0 1fb000:1000:4 2000:1000:104
+Threads/overflow_1	c00000fd n=2 1,1 sp=2 limit=1000
+Threads/info_overflow_1_room	26db depth=2027
+Threads/overflow_1_bottom	limit=1000 1000:2000:0 rest:1000:4
+Threads/overflow_1_reset	1
+Threads/overflow_1_guarded	1000:104
+Threads/info_overflow_1_reset_bottom	limit=1fe000 1000:2000:0 1fb000:1000:4 2000:1000:104
+Threads/overflow_done	0 exit=6
+Threads/overflow_5000	1 had=0 now=5000
+Threads/overflow_5000_0	c00000fd n=2 1,1 sp=6 limit=1000
+Threads/info_overflow_5000_0_room	6703 depth=2011
+Threads/overflow_5000_0_bottom	limit=1000 1000:2000:0 rest:1000:4
+Threads/overflow_5000_0_reset	1
+Threads/overflow_5000_0_guarded	1000:104
+Threads/info_overflow_5000_0_reset_bottom	limit=1fe000 1000:2000:0 1f7000:1000:4 6000:1000:104
+Threads/overflow_5000_1	c00000fd n=2 1,1 sp=6 limit=1000
+Threads/info_overflow_5000_1_room	6703 depth=2011
+Threads/overflow_5000_1_bottom	limit=1000 1000:2000:0 rest:1000:4
+Threads/overflow_5000_1_reset	1
+Threads/overflow_5000_1_guarded	1000:104
+Threads/info_overflow_5000_1_reset_bottom	limit=1fe000 1000:2000:0 1f7000:1000:4 6000:1000:104
+Threads/overflow_5000_done	0 exit=6
+Threads/overflow_8001	1 had=0 now=9000
+Threads/overflow_8001_0	c00000fd n=2 1,1 sp=a limit=1000
+Threads/info_overflow_8001_0_room	a9cb depth=208
+Threads/overflow_8001_0_bottom	limit=1000 1000:2000:0 rest:1000:4
+Threads/overflow_8001_0_reset	1
+Threads/overflow_8001_0_guarded	1000:104
+Threads/info_overflow_8001_0_reset_bottom	limit=3e000 1000:2000:0 33000:1000:4 a000:1000:104
+Threads/overflow_8001_1	c00000fd n=2 1,1 sp=a limit=1000
+Threads/info_overflow_8001_1_room	a9cb depth=208
+Threads/overflow_8001_1_bottom	limit=1000 1000:2000:0 rest:1000:4
+Threads/overflow_8001_1_reset	1
+Threads/overflow_8001_1_guarded	1000:104
+Threads/info_overflow_8001_1_reset_bottom	limit=3e000 1000:2000:0 33000:1000:4 a000:1000:104
+Threads/overflow_8001_done	0 exit=6
+Threads/end	ok

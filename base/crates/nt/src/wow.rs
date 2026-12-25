@@ -225,9 +225,9 @@ pub fn first(start: u64, entry: u64, argument: u64, stack_top: u64, s: Selectors
     area
 }
 
-/// 交出 32 位的现场（NtQueryInformationThread 的 ThreadWow64Context）：`now` 是那一块里的，`float` 是这时的 `fxsave`。
+/// 交出 32 位的现场（NtQueryInformationThread 的 ThreadWow64Context）：`now` 是那一块里的，浮点两组先放好（[`lay_float`]）。
 /// 只写 `asked` 要的几组；段寄存器总是这几个，程序改了也不算
-pub fn give(asked: &mut [u8; CONTEXT_SIZE], now: &[u8; CONTEXT_SIZE], float: &[u8; 512], s: Selectors) {
+pub fn give(asked: &mut [u8; CONTEXT_SIZE], now: &[u8; CONTEXT_SIZE], s: Selectors) {
     let flags = u32::from_le_bytes(asked[..4].try_into().unwrap()) & !I386;
     for (group, ranges) in GROUPS {
         if flags & group != 0 {
@@ -247,16 +247,16 @@ pub fn give(asked: &mut [u8; CONTEXT_SIZE], now: &[u8; CONTEXT_SIZE], float: &[u
         }
         put(at::FS, s.fs);
     }
-    if flags & FLOATING_POINT != 0 {
-        asked[at::FLOAT_SAVE..at::FLOAT_SAVE + 112].copy_from_slice(&old_float(float));
-    }
-    if flags & EXTENDED != 0 {
-        asked[at::EXTENDED..at::EXTENDED + 512].copy_from_slice(float);
-    }
 }
 
-/// 换掉 32 位的现场（NtSetInformationThread 的 ThreadWow64Context）：只换 `given` 里说了的几组。答浮点寄存器要换成什么（`fxsave` 的样子），
-/// 没给的是 None：只给老格式那组（CONTEXT_FLOATING_POINT）的也不换（bits.c 的 `float_old_only`）；`area_flags` 是那一块的标志，换了要紧的寄存器就要整份恢复
+/// 把 `fxsave` 的一份放进 32 位现场的浮点两组：老格式的、扩展的
+pub fn lay_float(now: &mut [u8; CONTEXT_SIZE], float: &[u8; 512]) {
+    now[at::FLOAT_SAVE..at::FLOAT_SAVE + 112].copy_from_slice(&old_float(float));
+    now[at::EXTENDED..at::EXTENDED + 512].copy_from_slice(float);
+}
+
+/// 换掉 32 位的现场（NtSetInformationThread 的 ThreadWow64Context）：只换 `given` 里说了的几组。答自己的浮点寄存器要换成什么
+/// （`fxsave` 的样子），没给的是 None：只给老格式那组（CONTEXT_FLOATING_POINT）的也不换（bits.c 的 `float_old_only`）；`area_flags` 是那一块的标志，换了要紧的寄存器就要整份恢复
 pub fn take(given: &[u8; CONTEXT_SIZE], now: &mut [u8; CONTEXT_SIZE], area_flags: &mut u16) -> Option<[u8; 512]> {
     let flags = u32::from_le_bytes(given[..4].try_into().unwrap()) & !I386;
     for (group, ranges) in GROUPS {
@@ -276,6 +276,39 @@ pub fn take(given: &[u8; CONTEXT_SIZE], now: &mut [u8; CONTEXT_SIZE], area_flags
         state
     })
 }
+
+/// 别人换停在 32 位代码里的线程的浮点寄存器：`now` 是它这时的（`fxsave` 的样子），答换好的；没给浮点的答 None。
+/// 两种格式都给的，x87 认老格式那份，MXCSR 和 xmm 认扩展那份（context.c 的 `busy_float_set_*`、`busy_old_float_set_*`）
+pub fn change_float(given: &[u8; CONTEXT_SIZE], now: &[u8; 512]) -> Option<[u8; 512]> {
+    let flags = u32::from_le_bytes(given[..4].try_into().unwrap()) & !I386;
+    if flags & (FLOATING_POINT | EXTENDED) == 0 {
+        return None;
+    }
+    let mut state = *now;
+    if flags & EXTENDED != 0 {
+        state.copy_from_slice(&given[at::EXTENDED..at::EXTENDED + 512]);
+        state[0x1a..0x1c].fill(0);
+    }
+    if flags & FLOATING_POINT != 0 {
+        new_float(given[at::FLOAT_SAVE..at::FLOAT_SAVE + 112].try_into().unwrap(), &mut state);
+    }
+    Some(state)
+}
+
+/// 程序给的现场要不要换调试寄存器：要的答换成什么（[`crate::context::checked_debug`]）
+pub fn debug_from(given: &[u8; CONTEXT_SIZE]) -> Option<[u64; 6]> {
+    let flags = u32::from_le_bytes(given[..4].try_into().unwrap()) & !I386;
+    let at = |i: usize| u64::from(u32::from_le_bytes(given[DR0 + 4 * i..DR0 + 4 * i + 4].try_into().unwrap()));
+    (flags & DEBUG != 0).then(|| crate::context::checked_debug(std::array::from_fn(at)))
+}
+/// 把记着的调试寄存器放进 32 位的现场
+pub fn put_debug(now: &mut [u8; CONTEXT_SIZE], registers: [u64; 6]) {
+    for (i, value) in registers.into_iter().enumerate() {
+        now[DR0 + 4 * i..DR0 + 4 * i + 4].copy_from_slice(&(value as u32).to_le_bytes());
+    }
+}
+/// Dr0～Dr3、Dr6、Dr7 在 32 位的现场里从哪起
+const DR0: usize = 4;
 
 /// 64 位的现场里的整数寄存器（[`crate::context`]）和 32 位现场里的，一一对应
 const SAME: [(usize, usize); 10] = [
@@ -297,7 +330,7 @@ pub fn from_wide(wide: &[u8; crate::context::SIZE]) -> ([u8; CONTEXT_SIZE], [u8;
     for (from, to) in SAME {
         narrow[to..to + 4].copy_from_slice(&wide[from..from + 4]);
     }
-    (narrow, wide[crate::context::FLT_SAVE..crate::context::FLT_SAVE + 512].try_into().unwrap())
+    (narrow, *crate::context::float_of(wide))
 }
 
 /// 反过来：把改过的 32 位的寄存器写回 64 位的现场
@@ -309,18 +342,22 @@ pub fn into_wide(narrow: &[u8; CONTEXT_SIZE], float: Option<&[u8; 512]>, wide: &
         }
         wide[to..to + 4].copy_from_slice(&narrow[from..from + 4]);
     }
+    // 标志里换得进去的只有几位（context.c 的 32 位答案 `busy_integer_set_control`：只换整数的也照样洗一遍）
+    let flags = crate::context::eflags_from(crate::context::eflags_of(wide));
+    wide[crate::context::EFLAGS..crate::context::EFLAGS + 4].copy_from_slice(&flags.to_le_bytes());
     if let Some(float) = float {
-        let place = crate::context::FLT_SAVE..crate::context::FLT_SAVE + 512;
-        wide[place].copy_from_slice(float);
-        wide[crate::context::MXCSR..crate::context::MXCSR + 4].copy_from_slice(&float[0x18..0x1c]);
+        crate::context::put_float(wide, float);
     }
 }
 
-/// 每一组是现场里的哪几段（文档「WOW64_CONTEXT structure」）。控制：Ebp、Eip、EFlags、Esp（两个段另说）；整数：Edi～Eax；调试
-const GROUPS: [(u32, &[(usize, usize)]); 3] = [
+/// 每一组是现场里的哪几段（文档「WOW64_CONTEXT structure」）。控制：Ebp、Eip、EFlags、Esp（两个段另说）；整数：Edi～Eax；调试；
+/// 浮点的两种格式
+const GROUPS: [(u32, &[(usize, usize)]); 5] = [
     (CONTROL, &[(at::EBP, at::CS), (at::EFLAGS, at::SS)]),
     (INTEGER, &[(at::DS + 4, at::EBP)]),
-    (DEBUG, &[(4, at::FLOAT_SAVE)]),
+    (DEBUG, &[(DR0, at::FLOAT_SAVE)]),
+    (FLOATING_POINT, &[(at::FLOAT_SAVE, at::FLOAT_SAVE + 112)]),
+    (EXTENDED, &[(at::EXTENDED, at::EXTENDED + 512)]),
 ];
 
 /// `fxsave` 的样子换成老的 `fsave` 的（Intel 手册卷 1「x87 FPU State」「FXSAVE Area」）：标记字从 8 位、只说空不空，
@@ -352,6 +389,26 @@ fn old_float(new: &[u8; 512]) -> [u8; 112] {
     }
     old[108..112].copy_from_slice(&(status | 0xffff_0000).to_le_bytes());
     old
+}
+
+/// [`old_float`] 反过来：老的 `fsave` 的样子放回 `fxsave` 的，xmm 和 MXCSR 不动
+fn new_float(old: &[u8; 112], new: &mut [u8; 512]) {
+    let word = |at: usize| u32::from_le_bytes(old[at..at + 4].try_into().unwrap());
+    let tags = word(8);
+    let valid = (0..8u32).fold(0u8, |valid, register| valid | u8::from(tags >> (2 * register) & 3 != 3) << register);
+    let mut half = |at: usize, value: u32| new[at..at + 2].copy_from_slice(&(value as u16).to_le_bytes());
+    // 控制字、状态字、指令的段、上一条的操作码、数据的段
+    half(0, word(0));
+    half(2, word(4));
+    half(4, u32::from(valid));
+    half(6, word(16) >> 16);
+    half(12, word(16));
+    half(20, word(24));
+    new[8..12].copy_from_slice(&old[12..16]);
+    new[16..20].copy_from_slice(&old[20..24]);
+    for i in 0..8 {
+        new[32 + 16 * i..42 + 16 * i].copy_from_slice(&old[28 + 10 * i..38 + 10 * i]);
+    }
 }
 
 /// 32 位 ntdll.dll 里要找的几个函数，和它们在两份 ntdll.dll 的 `LdrSystemDllInitBlock` 里排的位置：
@@ -474,18 +531,19 @@ mod tests {
         let s = Selectors { cs: 0x107, ds: 0x23, fs: 0x10f };
         let mut asked = [0xeeu8; CONTEXT_SIZE];
         asked[..4].copy_from_slice(&(I386 | INTEGER).to_le_bytes());
-        give(&mut asked, &now, &[0; 512], s);
+        give(&mut asked, &now, s);
         assert_eq!(asked[0x9c..0xb4], now[0x9c..0xb4]);
         assert!(asked[0xb4..].iter().all(|&b| b == 0xee) && asked[4..0x9c].iter().all(|&b| b == 0xee));
         asked[..4].copy_from_slice(&(I386 | CONTROL).to_le_bytes());
-        give(&mut asked, &now, &[0; 512], s);
+        give(&mut asked, &now, s);
         assert_eq!((word(&asked, 0xbc), word(&asked, 0xc8)), (0x107, 0x23));
         // 段那组：总是这几个；两种格式的浮点，要哪种给哪种
         let float: [u8; 512] = std::array::from_fn(|i| i as u8 ^ 0x5a);
+        lay_float(&mut now, &float);
         for (group, start, end) in [(SEGMENTS, 0x8c, 0x9c), (FLOATING_POINT, 0x1c, 0x8c), (EXTENDED, 0xcc, 0x2cc)] {
             let mut asked = [0xeeu8; CONTEXT_SIZE];
             asked[..4].copy_from_slice(&(I386 | group).to_le_bytes());
-            give(&mut asked, &now, &float, s);
+            give(&mut asked, &now, s);
             assert!(asked[4..start].iter().chain(&asked[end..]).all(|&b| b == 0xee), "{group}");
             match group {
                 SEGMENTS => {
@@ -527,6 +585,61 @@ mod tests {
         assert_eq!((&float[0x18..0x1c], &float[0xa0..]), (&[0x55, 0x55, 0, 0][..], &[0x55; 512 - 0xa0][..]));
     }
 
+    /// 别人的、停在 32 位代码里的，两种格式的浮点都换得进去（context.c 的 32 位答案 `busy_float_set_*`、`busy_old_float_set_*`）
+    #[test]
+    fn either_floating_point_layout_changes_another_thread() {
+        let mut now = [0u8; 512];
+        now[0xa0..].fill(0x77);
+        now[0x18..0x1c].copy_from_slice(&0x1f80u32.to_le_bytes());
+        let mut given = [0u8; CONTEXT_SIZE];
+        let mut old = [0u8; 112];
+        old[..2].copy_from_slice(&0x37fu16.to_le_bytes());
+        old[4..6].copy_from_slice(&(7u16 << 11).to_le_bytes());
+        old[8..12].copy_from_slice(&0xffff_3fffu32.to_le_bytes());
+        old[12..28].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 0, 0]);
+        old[28..38].copy_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0x80, 0xff, 0x3f]);
+        given[0x1c..0x8c].copy_from_slice(&old);
+        given[0xcc..].fill(0x55);
+        let flags =
+            |given: &mut [u8; CONTEXT_SIZE], flags: u32| given[..4].copy_from_slice(&(I386 | flags).to_le_bytes());
+        flags(&mut given, CONTROL | INTEGER);
+        assert_eq!(change_float(&given, &now), None);
+        // 只给老格式的：x87 那半换了，MXCSR 和 xmm 不动
+        flags(&mut given, FLOATING_POINT);
+        let new = change_float(&given, &now).unwrap();
+        assert_eq!((&new[..2], &new[2..4], new[4]), (&[0x7f, 3][..], &[0, 0x38][..], 0x80));
+        assert_eq!(new[32..42], old[28..38]);
+        assert_eq!((&new[0x18..0x1c], &new[0xa0..]), (&now[0x18..0x1c], &now[0xa0..]));
+        // 走一圈回来还是它（标记字由数推出来：7 号是 1.0，是 0）
+        let mut back = old;
+        back[8..12].copy_from_slice(&word(&old_float(&new), 8).to_le_bytes());
+        assert_eq!(old_float(&new), back);
+        // 只给扩展的：全照它，保留的位丢掉
+        flags(&mut given, EXTENDED);
+        let new = change_float(&given, &now).unwrap();
+        assert_eq!(
+            (&new[..0x18], &new[0x18..0x1c], &new[0x1c..]),
+            (&[0x55; 0x18][..], &[0x55, 0x55, 0, 0][..], &[0x55; 0x1e4][..])
+        );
+        // 都给：x87 照老格式，别的照扩展
+        flags(&mut given, FLOATING_POINT | EXTENDED);
+        let new = change_float(&given, &now).unwrap();
+        assert_eq!(
+            (&new[..2], &new[0x18..0x1c], &new[0xa0..]),
+            (&[0x7f, 3][..], &[0x55, 0x55, 0, 0][..], &[0x55; 512 - 0xa0][..])
+        );
+    }
+
+    #[test]
+    fn debug_registers_go_both_ways() {
+        let mut now = [0u8; CONTEXT_SIZE];
+        put_debug(&mut now, [1, 2, 3, 4, 5, 6]);
+        assert_eq!((word(&now, 4), word(&now, 0x14), word(&now, 0x18)), (1, 5, 6), "Dr0、Dr6、Dr7");
+        assert_eq!(debug_from(&now), None);
+        now[..4].copy_from_slice(&DEBUG.to_le_bytes());
+        assert_eq!(debug_from(&now), Some([1, 2, 3, 4, 0, 6]));
+    }
+
     /// 停在 32 位代码里的线程，寄存器在 64 位的现场里：取出来各归各的，写回去高 32 位是 0、旁边的不动
     #[test]
     fn a_thread_stopped_in_32_bit_code_keeps_its_registers_in_the_wide_context() {
@@ -554,7 +667,10 @@ mod tests {
         let changed: [u8; CONTEXT_SIZE] = std::array::from_fn(|i| (i * 3) as u8 | 2);
         into_wide(&changed, None, &mut wide);
         for (to, from) in pairs {
-            assert_eq!(word(&wide, to), word(&changed, from), "{to:x}");
+            let given = word(&changed, from);
+            // 标志只换得进去几位
+            let given = if to == 0x44 { given & 0x21_0dd5 | 0x200 } else { given };
+            assert_eq!(word(&wide, to), given, "{to:x}");
             // 标志那一格只有 32 位，后面挨着的是 Dr0
             assert_eq!(word(&wide, to + 4), if to == 0x44 { word(&before, to + 4) } else { 0 }, "{to:x}");
         }

@@ -81,20 +81,21 @@ extern "C" fn on_signal(_signal: c_int, _info: *mut libc::siginfo_t, context: *m
 /// 只有 x86_64 上跑 Windows 代码（`crate::thread`）；别的架构上没有 Windows 线程会收到这个信号
 #[cfg(target_arch = "x86_64")]
 fn stop_in_signal(me: &Thread, context: *mut c_void) {
-    if !crate::thread::in_windows_code() {
-        me.in_call(crate::thread::call_at());
-        return;
-    }
     // 安全：带 SA_SIGINFO 时，第三个参数就是这条线程的 ucontext_t，改了它，返回时就从新的地方接着跑
     let scene = unsafe { &*context.cast::<libc::ucontext_t>() };
     let machine = unsafe { &mut *scene.uc_mcontext };
-    crate::thread::stop_here(machine, crate::wow::float_shift(scene.uc_mcsize), me);
+    let shift = crate::wow::float_shift(scene.uc_mcsize);
+    if !crate::thread::in_windows_code() {
+        me.in_call(crate::thread::parked_at(), crate::thread::control_in(machine, shift));
+        return;
+    }
+    crate::thread::stop_here(machine, shift, me);
 }
 
 #[cfg(not(target_arch = "x86_64"))]
 fn stop_in_signal(_me: &Thread, _context: *mut c_void) {}
 
-/// 这条线程这次系统调用的参数从哪里起（不在系统调用里是 0）
+/// 这条线程正在回答的系统调用的参数从哪里起（不在系统调用里是 0）
 pub(crate) fn call_at() -> u64 {
     #[cfg(target_arch = "x86_64")]
     return crate::thread::call_at();
@@ -110,9 +111,30 @@ pub(crate) fn segments_here() -> base_nt::context::Segments {
     base_nt::context::Segments::default()
 }
 
-/// 系统调用回去以前（Mac 这一侧，什么锁也没拿着）：挂起着就停在这里等到恢复；别人改了寄存器的，不回到调用的地方，
-/// 照改过的接着跑（和 `NtContinue` 一样走 [`crate::resume`]）。`at` 是这次系统调用的参数从哪里起
-pub fn before_return(at: u64) {
+/// 停在一次调用里的线程留着的寄存器：参数从 `at` 起，`control` 是它的 x87 控制字和 MXCSR，`read` 读程序的内存
+#[allow(unused_variables)]
+pub(crate) fn registers_in_call(
+    at: u64,
+    control: (u16, u32),
+    read: impl Fn(u64, &mut [u8]) -> bool,
+) -> Option<base_nt::context::InCall> {
+    #[cfg(target_arch = "x86_64")]
+    return crate::thread::in_call(at, control, read);
+    #[cfg(not(target_arch = "x86_64"))]
+    None
+}
+
+/// 这时的 x87 控制字和 MXCSR：回答系统调用时就是程序的
+pub(crate) fn control_now() -> (u16, u32) {
+    #[cfg(target_arch = "x86_64")]
+    return crate::thread::control_now();
+    #[cfg(not(target_arch = "x86_64"))]
+    (0, 0)
+}
+
+/// 调用回去以前（Mac 这一侧，什么锁也没拿着）：挂起着就停在这里等到恢复；别人改了寄存器的，不回到调用的地方，
+/// 照改过的接着跑（和 `NtContinue` 一样走 [`crate::resume`]），Rax 还是这次调用的答案。`at` 是这次调用的参数从哪里起
+pub fn before_return(at: u64, answer: u64) {
     let me = ME.get();
     if me.is_null() {
         return;
@@ -122,7 +144,8 @@ pub fn before_return(at: u64) {
     if !me.pending() {
         return;
     }
-    if let Some(mut wanted) = me.stop_in_call(at) {
+    if let Some(mut wanted) = me.stop_in_call(at, control_now()) {
+        base_nt::context::put_answer(&mut wanted, answer);
         if base_nt::context::prepare_to_continue(&mut wanted).is_ok() {
             crate::resume::request(Box::new(crate::resume::Context(*wanted)));
         }

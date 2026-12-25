@@ -274,6 +274,8 @@ thread_local! {
     /// 正在回答的系统调用：哪条线程（`Thread`，生命期抹掉了）、参数从哪里起。开回调要知道回到哪；
     /// 只在 Mac 这一侧回答的时候有，套着的调用回答完换回外面那一次的
     static CALL: Cell<Call> = const { Cell::new(None) };
+    /// 这条 Mac 线程的 `Thread`（生命期抹掉了），信号里在 Mac 这一侧时靠它找
+    static HOST: Cell<*const c_void> = const { Cell::new(std::ptr::null()) };
 }
 
 /// 开着的一层回调，放在开它的那一层的 Mac 栈上：从哪里接着执行、外面一层、程序带回来的
@@ -460,7 +462,7 @@ impl Process {
     /// 不设就不交，出错照旧结束进程。`&mut`：还没有线程的时候才能设。
     pub fn set_exception_dispatcher(&mut self, dispatcher: u64) {
         self.exception_dispatcher = dispatcher;
-        self.translated = translated();
+        self.translated = translated_once();
     }
 
     /// 回答系统调用时开的用户态回调从 `dispatcher` 开始执行（ntdll.dll 的 `KiUserCallbackDispatcher`，ADR 0229）。
@@ -478,6 +480,12 @@ impl Process {
     pub fn set_apc_dispatcher(&mut self, dispatcher: u64) {
         self.apc_dispatcher = dispatcher;
     }
+}
+
+/// [`translated`]，只问一次。信号里也用：进 Windows 以前问过一次
+fn translated_once() -> bool {
+    static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ONCE.get_or_init(translated)
 }
 
 /// 是不是在 Rosetta 里跑：`sysctl.proc_translated` 是 1（苹果的文档「About the Rosetta translation environment」）
@@ -592,6 +600,36 @@ pub(crate) fn call_at() -> u64 {
     CALL.get().map_or(0, |call| call.1)
 }
 
+/// 这条 Mac 线程现在停在哪次调用里（系统调用、unix 调用套着的，看最里面那一次）：参数从哪里起，不在是 0。Mac 这一侧用
+pub(crate) fn parked_at() -> u64 {
+    let host = HOST.get();
+    // 安全：进 Windows 时记的，线程活着时一直在
+    let unix = if host.is_null() { 0 } else { unsafe { (*host.cast::<Thread>()).unix_at.get() } };
+    // 都在程序的栈上，栈往下长：低的在里面
+    [call_at(), unix].into_iter().filter(|&at| at != 0).min().unwrap_or(0)
+}
+
+/// 信号打断了 Mac 这一侧时，程序的 x87 控制字和 MXCSR：Mac 的代码不改它们。同 [`machine_from`]，Rosetta 里现场里的不是真的
+pub(crate) fn control_in(machine: &libc::__darwin_mcontext64, shift: usize) -> (u16, u32) {
+    let here = crate::wow::float_now();
+    let machine = machine_from(machine, shift, translated_once(), &here);
+    (u16::from_le_bytes([machine.flt_save[0], machine.flt_save[1]]), machine.mxcsr)
+}
+
+/// 这时的 x87 控制字和 MXCSR（不在信号里、在 Mac 这一侧用：就是程序的）
+pub(crate) fn control_now() -> (u16, u32) {
+    let (mut control, mut mxcsr) = (0u16, 0u32);
+    // 安全：各写进自己的一格
+    unsafe {
+        asm!("fnstcw [{}]", "stmxcsr [{}]", in(reg) &raw mut control, in(reg) &raw mut mxcsr,
+             options(nostack, preserves_flags))
+    };
+    (control, mxcsr)
+}
+
+/// 停在一次调用里的寄存器，见 [`crate::entry::in_call`]
+pub(crate) use crate::entry::in_call;
+
 /// 这台机器上真在用的段寄存器
 pub(crate) fn segments_here() -> Segments {
     segments()
@@ -638,6 +676,10 @@ pub struct Thread<'p> {
     opened_until: Cell<u64>,
     /// 32 位程序的线程多出来的那一半
     narrow: Option<Narrow<'p>>,
+    /// 它当的 Windows 线程：回程序以前看挂起着没有。进 Windows 时从 [`crate::suspend::me`] 记下，没有的是空的
+    me: Cell<*const base_nt::thread::Thread>,
+    /// 正在答的 unix 调用的参数从哪里起（和 [`CALL`] 里的一样算），不在是 0
+    unix_at: Cell<u64>,
     process: &'p Process,
 }
 
@@ -683,6 +725,8 @@ impl<'p> Thread<'p> {
             exiting: Cell::new(None),
             opened_until: Cell::new(0),
             narrow,
+            me: Cell::new(std::ptr::null()),
+            unix_at: Cell::new(0),
             process,
         };
         let base = thread.teb.base() as usize;
@@ -780,6 +824,8 @@ impl<'p> Thread<'p> {
         // 安全：exit_point 是这条线程自己的；run 不返回，只会被 keainie_base_leave_thread 带回来
         unsafe { keainie_base_run_thread(run, (&raw const job).cast_mut().cast(), self.exit_point.as_ptr()) };
         self.exit_point.set(0);
+        // 从 [`Thread::windows`] 里面直接跳出来的，那边没机会收拾
+        HOST.set(std::ptr::null());
     }
 
     /// 这条线程结束自己（`NtTerminateThread`，ADR 0194）：记下退出码、叫醒等它的；最后一条线程结束整个进程。
@@ -805,8 +851,13 @@ impl<'p> Thread<'p> {
     /// 系统会拿 0x60 那一格去 `free`。
     pub fn windows<R>(&self, f: impl FnOnce() -> R) -> R {
         assert!(!self.in_windows.get(), "已经在 Windows 这边了");
+        self.me.set(crate::suspend::me().map_or(std::ptr::null(), |me| me));
+        HOST.set((self as *const Thread).cast());
         self.enter();
-        let _back = OnDrop(|| self.leave());
+        let _back = OnDrop(|| {
+            self.leave();
+            HOST.set(std::ptr::null());
+        });
         on_stack(&self.mac_stack, &self.windows_stack, f)
     }
 
@@ -994,7 +1045,9 @@ impl<'p> Thread<'p> {
                 self.close_callback(Some(back));
             }
             // 挂起着：在这里停下，恢复了再回去；别人改了寄存器的，照改过的接着跑（v5-23）
-            crate::suspend::before_return(arguments.address());
+            if self.should_stop() {
+                crate::suspend::before_return(arguments.address(), status);
+            }
             let context = resume::take();
             if after.apcs {
                 match context {
@@ -1019,11 +1072,50 @@ impl<'p> Thread<'p> {
             unsafe { *self.resume.get() = *context };
             (status, true)
         });
+        // 上面看过以后、换回来以前才挂起的：信号来时还在 Mac 那一侧，只记了「停在系统调用里」。以后才来的，信号看到已经在这一侧
+        if self.should_stop() {
+            self.stop_before_going(arguments.address(), status, resume);
+        }
         if resume {
             // 安全：上面抄好、查过；这时已经回到 Windows 那一侧，gs 和栈都是 Windows 的
             unsafe { keainie_base_resume(self.resume.get()) }
         }
         status
+    }
+
+    /// 回程序以前要不要停一停（[`base_nt::thread::Thread::pending`]）
+    fn should_stop(&self) -> bool {
+        let me = self.me.get();
+        // 安全：进 Windows 时记的，线程活着时一直在
+        !me.is_null() && unsafe { (*me).pending() }
+    }
+
+    /// 答完了、已经换回程序那一侧，看到挂起着：回 Mac 那一侧停下，恢复了再回来。`answer` 是要答的；`resume` 是不回到调用的地方、
+    /// 照 `self.resume` 接着跑。别人换了寄存器的不回来，照换过的走
+    #[cold]
+    #[inline(never)]
+    fn stop_before_going(&self, at: u64, answer: u64, resume: bool) {
+        // 安全：那次系统调用的参数前面两格是入口压的返回地址，在程序的栈上
+        let queued = || unsafe { ((at - 0x10) as *const u64).read() } == keainie_base_queued as *const () as u64;
+        // 排着的调用要跑：不回入口，绕到 keainie_base_queued，那里（[`Thread::go`]）会停
+        if !resume && queued() {
+            return;
+        }
+        self.mac(|| {
+            let next = if resume {
+                // 安全：自己线程上的格子，刚抄好
+                Some(unsafe { *self.resume.get() })
+            } else {
+                crate::suspend::before_return(at, answer);
+                resume::take().map(|context| *context)
+            };
+            if let Some(next) = next {
+                // 同 run_queued：程序那一侧的栈顶还成换以前的
+                // 安全：正在 Thread::mac 里面，那一格指着 keainie_base_switch 刚压好的
+                self.windows_stack.set(unsafe { (self.windows_stack.get() as *const u64).read() });
+                self.go(next, CALL.get())
+            }
+        });
     }
 
     /// 开 `id` 号回调（ADR 0229）。`at` 是这次系统调用的参数从哪里起：前面两格是回到 ntdll.dll 入口里、回到程序的返回地址
@@ -1186,7 +1278,17 @@ impl<'p> Thread<'p> {
             // 安全：开它的线程，这时在 Mac 这一侧等着
             let thread = unsafe { &*opened.thread.cast::<Thread>() };
             thread.mac_stack.set(opened.point);
-            thread.enter();
+            // 挂起着的不能跑程序的代码。先进到那一侧再看，同 [`Thread::go`]；别人换过的寄存器是这次系统调用回去时用的，不动
+            loop {
+                thread.enter();
+                match crate::suspend::me().filter(|me| me.is_suspended()) {
+                    Some(me) => {
+                        thread.leave();
+                        me.wait_in_call(call_at(), control_now());
+                    }
+                    None => break,
+                }
+            }
             // 安全：摆好了；dispatcher 是 ntdll.dll 里的入口，这时 gs 已经换成 Windows 的
             unsafe { keainie_base_call_back(opened.frame, opened.dispatcher) }
         }
@@ -1257,8 +1359,17 @@ impl<'p> Thread<'p> {
         unsafe { self.teb.base().add(STACK_LIMIT).cast::<u64>().write(limit) };
     }
 
-    pub(crate) fn unix_call(&self, handle: u64, code: u32, args: u64) -> u32 {
-        self.mac(|| self.process.on_unix_call.as_ref().map_or(Status::NOT_IMPLEMENTED.0, |f| f(handle, code, args)))
+    /// `at` 和系统调用的参数从哪里起一样算（entry.rs）：前面存着程序那一侧的寄存器
+    pub(crate) fn unix_call(&self, handle: u64, code: u32, args: u64, at: u64) -> u32 {
+        let outer = self.unix_at.replace(at);
+        let answer = self
+            .mac(|| self.process.on_unix_call.as_ref().map_or(Status::NOT_IMPLEMENTED.0, |f| f(handle, code, args)));
+        self.unix_at.set(outer);
+        // 和系统调用一样，挂起着的不能回去接着跑
+        if self.should_stop() {
+            self.stop_before_going(at, answer.into(), false);
+        }
+        answer
     }
 
     /// 32 位程序的线程：摆好 32 位那边从哪起、带什么参数。别的线程拿得到它以前叫：刚建好、还没跑就取它的寄存器、
@@ -1294,8 +1405,29 @@ impl<'p> Thread<'p> {
         self.open_small_stack(at, context::rip_of(&context.0));
         // 安全：自己的 TEB，按 8 字节对齐
         unsafe { self.teb.base().add(GS_BASE).cast::<u64>().write(gs_base()) };
-        // 安全：at 是上面摆好的 CONTEXT；init 是 ntdll.dll 里的函数，这时在 Windows 这边、gs 和栈都换好了
-        self.windows(|| unsafe { keainie_base_jump(at, init) });
+        self.windows(|| {
+            if let Some(me) = crate::suspend::me() {
+                // 安全：上面摆好的那一份，还没有人用
+                let first = unsafe { &mut *(at as *mut [u8; context::SIZE]) };
+                // 到这里才算开始跑：以前别人取、换的都是 [`base_nt::thread::Thread::begin_with`] 那一份，换过的照换过的起
+                if let Some(changed) = self.here_on_mac(|| me.begin()) {
+                    *first = *changed;
+                }
+                // 挂起着的不能开始跑：同 [`Thread::go`]
+                while me.pending() {
+                    if let Some(changed) = self.here_on_mac(|| me.stop_in_program(Box::new(*first))) {
+                        *first = *changed;
+                    }
+                }
+            }
+            if self.narrow.is_some() {
+                // 32 位程序的线程不从上面那一份接着跑，wow64.dll 头一件事是取 32 位的现场，浮点是这时寄存器里的
+                // 安全：[`Thread::lay_narrow`] 摆好的那一块；这里到跳走为止不用浮点
+                unsafe { float_from_area(self.teb.base()) };
+            }
+            // 安全：at 是上面摆好的 CONTEXT；init 是 ntdll.dll 里的函数，这时在 Windows 这边、gs 和栈都换好了
+            unsafe { keainie_base_jump(at, init) }
+        });
         unreachable!("LdrInitializeThunk 不会回来")
     }
 
@@ -1354,6 +1486,21 @@ impl<F: Fn()> Drop for OnDrop<F> {
     }
 }
 
+/// 换上 64 位栈顶那一块里的浮点寄存器（`fxsave` 的样子）。
+///
+/// 安全：`teb` 是这条线程的 64 位数据块，那一块摆好了
+unsafe fn float_from_area(teb: *mut u8) {
+    // 安全：叫的人保证
+    let area = unsafe { teb.add(base_nt::wow::teb64::CPU_AREA).cast::<u64>().read() } + base_nt::wow::AREA_FLOAT as u64;
+    // 安全：同上；动的寄存器都写在下面
+    unsafe {
+        asm!("fxrstor [{}]", in(reg) area, out("xmm0") _, out("xmm1") _, out("xmm2") _, out("xmm3") _, out("xmm4") _,
+             out("xmm5") _, out("xmm6") _, out("xmm7") _, out("xmm8") _, out("xmm9") _, out("xmm10") _, out("xmm11") _,
+             out("xmm12") _, out("xmm13") _, out("xmm14") _, out("xmm15") _, out("st(0)") _, out("st(1)") _, out("st(2)") _,
+             out("st(3)") _, out("st(4)") _, out("st(5)") _, out("st(6)") _, out("st(7)") _, options(nostack))
+    };
+}
+
 /// 新开一条线程（`NtCreateThreadEx`，ADR 0194）：开一条 Mac 线程，要好它的 TEB 和栈，返回 TEB 的地址。
 /// 它先等到恢复（`NtResumeThread`），再照 Wine 的 unix 侧从 `init`（`LdrInitializeThunk`）进 Windows，
 /// CONTEXT 从 `start`（`RtlUserThreadStart`）开始、交给它程序的起始函数和参数；结束时还回 TEB 和栈。
@@ -1379,16 +1526,16 @@ pub fn spawn(process: &'static Process, init: u64, start: u64, new: crate::calls
             new.object.set_teb(thread.teb() as u64);
             // 开它的人一拿到就可能取它的寄存器：在那以前都摆好。还没进 Windows，算停在系统调用里
             thread.lay_narrow(new.entry, new.argument);
-            new.object.begin_with(thread.first_context(start, new.entry, new.argument).0);
+            let first = thread.first_context(start, new.entry, new.argument);
+            new.object.begin_with(first.0);
             new.object.set_host(crate::times::this_mac_thread());
             crate::suspend::here(&new.object);
-            new.object.in_call(1);
+            new.object.in_call(1, control_now());
             let _ = told.send(Ok(thread.teb() as u64));
             let _entered = new.object.enter();
             settle_priority(&new.object);
             new.object.wait_until_resumed();
-            let context = new.object.begin().map(|registers| Context(*registers));
-            thread.run_until_exit(init, context.expect("上面摆的，只有这里拿走"));
+            thread.run_until_exit(init, first);
         })
         .map_err(|_| Status::NO_MEMORY)?;
     teb.recv().unwrap_or(Err(Status::NO_MEMORY))

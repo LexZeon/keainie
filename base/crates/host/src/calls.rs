@@ -9222,6 +9222,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if at != 0 && !self.memory.can_write(at, 4) {
             return Status::ACCESS_VIOLATION;
         }
+        // 别的进程里跑着的：那边去做（[`Calls::run_on_another`]）
+        if thread.runs_abroad() {
+            return Status::NOT_IMPLEMENTED;
+        }
         let before = thread.resume();
         if at != 0 {
             self.memory.write(at, &before.to_le_bytes());
@@ -9241,6 +9245,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if at != 0 && !self.memory.can_write(at, 4) {
             return Status::ACCESS_VIOLATION;
         }
+        if thread.runs_abroad() {
+            return Status::NOT_IMPLEMENTED;
+        }
         let before = match thread.suspend() {
             Ok(before) => before,
             Err(status) => return status,
@@ -9254,41 +9261,37 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status::SUCCESS
     }
 
-    /// 让 `thread` 停下来（没挂起的临时挂起一下），照它停在哪、它的寄存器做 `f`，做完恢复临时那一次。
+    /// 让 `thread` 停下来（没挂起的临时挂起一下），照它停在哪、它的寄存器做 `f`，做完恢复临时那一次。换过还没恢复的，是换过的那一份。
     /// 自己的：停在这次系统调用里。停不下来（2 秒没停）答 STATUS_UNSUCCESSFUL
     pub(super) fn with_stopped<R>(
         &self,
         thread: &Arc<base_nt::thread::Thread>,
         f: impl FnOnce(base_nt::context::Where, &[u8; base_nt::context::SIZE]) -> R,
     ) -> Result<R, Status> {
-        use base_nt::context::Where;
+        use base_nt::context::{put_debug, Where};
+        let run = |at, mut registers: Box<[u8; base_nt::context::SIZE]>| {
+            put_debug(&mut registers, thread.debug());
+            f(at, &registers)
+        };
         if is_this_thread(thread) {
-            return Ok(f(Where::Call, &self.call_registers(crate::suspend::call_at())));
+            return Ok(run(Where::Call, self.call_registers(crate::suspend::call_at(), crate::suspend::control_now())));
         }
         thread.suspend()?;
         if thread.wait_stopped(std::time::Duration::ZERO).is_none() {
             crate::suspend::stop(thread);
         }
-        let result = thread.wait_stopped(std::time::Duration::from_secs(2)).map(|(at, registers)| match at {
-            Where::Program => f(at, &registers),
-            // 刚建好、还没进 Windows 的：它要从哪起、带什么参数
-            Where::Call => {
-                f(at, &thread.first().map_or_else(|| self.call_registers(thread.call_at()), |registers| *registers))
-            }
+        let result = thread.wait_stopped(std::time::Duration::from_secs(2)).map(|(at, registers)| {
+            run(at, registers.unwrap_or_else(|| self.call_registers(thread.call_at(), thread.call_control())))
         });
         thread.resume();
         result.ok_or(Status::UNSUCCESSFUL)
     }
 
-    /// 停在系统调用里的线程的寄存器：`at` 是那次系统调用的参数从哪里起，前面两格是入口压的返回地址、入口压的 rbp
-    /// 下面一格（entry.rs）。不在系统调用里（还没进 Windows）的是 1，寄存器都是 0
-    fn call_registers(&self, at: u64) -> [u8; base_nt::context::SIZE] {
-        let read = |at: u64| self.memory.read_i64(at).unwrap_or(0) as u64;
-        let segments = crate::suspend::segments_here();
-        if at <= 1 {
-            return base_nt::context::at_call(0, 0, 0, segments);
-        }
-        base_nt::context::at_call(read(at - 0x10), at - 8, read(at - 0x18), segments)
+    /// 停在一次调用里的线程的寄存器：`at` 是那次调用的参数从哪里起，入口把该留的都存在它下面（entry.rs）；`control` 是它的 x87
+    /// 控制字和 MXCSR。不在调用里（还没进 Windows）的是 1，寄存器都是 0
+    fn call_registers(&self, at: u64, control: (u16, u32)) -> Box<[u8; base_nt::context::SIZE]> {
+        let kept = crate::suspend::registers_in_call(at, control, |at, bytes| self.memory.read(at, bytes));
+        Box::new(base_nt::context::at_call(&kept.unwrap_or_default(), crate::suspend::segments_here()))
     }
 
     /// 读程序给的一份 CONTEXT（要能写，读写别的线程的寄存器都往里写或从里读）
@@ -9300,7 +9303,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 文档「GetThreadContext」；NtGetContextThread 没有公开，参数照 Wine 的 include/winternl.h：线程、CONTEXT。
     /// 要 THREAD_GET_CONTEXT。只写 ContextFlags 要的那几组；要了报告标志的，答停在哪（NtSuspendThread/report_*）
     fn get_context_thread(&self, a: &Arguments) -> Status {
-        use base_nt::context::{answered_flags, copy_groups, flags_of};
+        use base_nt::context::{answered_flags, check_flags, copy_groups, flags_of, AMD64};
         let thread = match base_nt::thread::target(&self.handles, a.handle(0), base_nt::thread::THREAD_GET_CONTEXT) {
             Ok(thread) => thread,
             Err(status) => return status,
@@ -9308,9 +9311,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let at = a.get(1);
         let Some(mut context) = self.program_context(at) else { return Status::ACCESS_VIOLATION };
         let flags = flags_of(&context);
+        if let Err(status) = check_flags(flags) {
+            return status;
+        }
+        if thread.is_abroad() {
+            return Status::NOT_IMPLEMENTED;
+        }
         let done = self.with_stopped(&thread, |place, registers| {
             copy_groups(registers, &mut context, flags);
-            context[0x30..0x34].copy_from_slice(&answered_flags(flags, place).to_le_bytes());
+            context[0x30..0x34].copy_from_slice(&answered_flags(flags, AMD64, place).to_le_bytes());
         });
         if let Err(status) = done {
             return status;
@@ -9320,20 +9329,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 文档「SetThreadContext」；NtSetContextThread 没有公开，参数照 Wine 的 include/winternl.h：线程、CONTEXT。
-    /// 要 THREAD_SET_CONTEXT。只换 ContextFlags 给了的那几组，恢复时照换过的接着跑（NtSuspendThread/redirect）。
-    /// 停在系统调用里的：底座没留进来时的整数寄存器，只给了控制那组的，别的整数寄存器会是 0（还没问真 Windows 这时怎样）
+    /// 要 THREAD_SET_CONTEXT。只换 ContextFlags 给了的那几组（[`base_nt::context::change`]），恢复时照换过的接着跑
+    /// （NtSuspendThread/redirect）；停在系统调用里的，等那次调用答完才照换过的走（context.c 的 `redirect_*`）
     fn set_context_thread(&self, a: &Arguments) -> Status {
-        use base_nt::context::{copy_groups, flags_of};
+        use base_nt::context::{change, check_flags, debug_from, flags_of};
         let thread = match base_nt::thread::target(&self.handles, a.handle(0), base_nt::thread::THREAD_SET_CONTEXT) {
             Ok(thread) => thread,
             Err(status) => return status,
         };
         let Some(given) = self.program_context(a.get(1)) else { return Status::ACCESS_VIOLATION };
         let flags = flags_of(&given);
+        if let Err(status) = check_flags(flags) {
+            return status;
+        }
+        if thread.is_abroad() {
+            return Status::NOT_IMPLEMENTED;
+        }
         let me = is_this_thread(&thread);
         let done = self.with_stopped(&thread, |_, registers| {
             let mut now = *registers;
-            copy_groups(&given, &mut now, flags);
+            change(&given, &mut now, flags);
             if !me {
                 thread.want(now);
                 return Status::SUCCESS;
@@ -9347,6 +9362,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Err(status) => status,
             }
         });
+        if let (Ok(Status::SUCCESS), Some(registers)) = (&done, debug_from(&given, flags)) {
+            thread.set_debug(registers);
+        }
         done.unwrap_or_else(|status| status)
     }
 

@@ -31,6 +31,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let kinds = base_nt::remote::shape(name)?;
         let values: Vec<u64> = (0..kinds.len()).map(|which| a.get(which)).collect();
         let given = |kind| kinds.iter().position(|&k| k == kind).map(|which| values[which] as Handle);
+        if let Some(handle) = given(Kind::Thread) {
+            return self.run_on_another_thread(name, kinds, values, handle);
+        }
         // 权限处理函数看过了，这里有哪一样都行
         let process = process::which(&self.handles, given(Kind::Process)?, u32::MAX).ok()??;
         let elsewhere = self.elsewhere.get()?;
@@ -47,7 +50,30 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Some(run().unwrap_or_else(|status| status))
     }
 
-    /// 别的进程要在这里跑的一个调用（[`crate::peer`]）：用平常的处理函数，进程句柄是 -1。跟着来的共享内存临时放进句柄表，跑完就关。
+    /// 同上，句柄（头一个参数）指着别的进程里的线程：带着它的线程号交过去
+    fn run_on_another_thread(
+        &self,
+        name: &str,
+        kinds: &[Kind],
+        mut values: Vec<u64>,
+        handle: Handle,
+    ) -> Option<Status> {
+        let thread =
+            base_nt::thread::target(&self.handles, handle, u32::MAX).ok().filter(|thread| thread.is_abroad())?;
+        let elsewhere = self.elsewhere.get()?;
+        values[0] = thread.id();
+        let run = || {
+            let parcel = Parcel::pack(kinds, &values, &self.memory)?;
+            let there = base_nt::process::mac_from_id(thread.process());
+            let outcome = elsewhere.run_in(there, name, &parcel, false)?;
+            parcel.settle(outcome.answers, &self.memory)?;
+            Ok(outcome.status)
+        };
+        Some(run().unwrap_or_else(|status| status))
+    }
+
+    /// 别的进程要在这里跑的一个调用（[`crate::peer`]）：用平常的处理函数，进程句柄是 -1。跟着来的共享内存、说的那条线程临时放进句柄表，
+    /// 跑完就关。
     /// 这条线程不是 Windows 的线程，没有 TEB：处理函数设的错误码另外收着（[`Calls::set_last_error`]），和答案一起交回去
     #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     pub(crate) fn run_for_another(
@@ -65,22 +91,32 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(low) = self.lower(name, &parcel, &mut places) else { return Status::NO_MEMORY.into() };
         let handle = section.map(|opened| self.handles.insert(opened.object, opened.access));
         let mut answers = Vec::new();
+        let mut thread = None;
         take_after_call();
         let values = parcel.unfold(&places, base_nt::handles::CURRENT_PROCESS as u64, handle.unwrap_or(0) as u64);
         let run = |mut values: Vec<u64>| {
             let given = values.len();
             values.resize(given.max(MOST_ARGUMENTS), 0);
             // 安全：参数都在 `values` 里，活到调用结束
-            let arguments = unsafe { Arguments::new(values.as_ptr()) };
+            let arguments = |values: &Vec<u64>| unsafe { Arguments::new(values.as_ptr()) };
+            let kinds = arrives(name, &arguments(&values));
             // 参数说的长度和带来的几块对不上的不跑：处理函数会写到那一块外面去
-            if !arrives(name, &arguments).is_some_and(|kinds| parcel.fits(&kinds, &values[..given], &places)) {
+            let Some(kinds) = kinds.filter(|kinds| parcel.fits(kinds, &values[..given], &places)) else {
                 return Status::INVALID_PARAMETER;
+            };
+            if kinds.first() == Some(&Kind::Thread) {
+                let Some(found) = base_nt::thread::Thread::by_id_even_ended(values[0]) else {
+                    return Status::THREAD_IS_TERMINATING;
+                };
+                let handle = self.handles.insert(Object::Thread(found), base_nt::thread::THREAD_ALL_ACCESS);
+                thread = Some(handle);
+                values[0] = handle as u64;
             }
             for (piece, &place) in parcel.pieces.iter().zip(&places) {
                 // 安全：每块自己有地方，至少这么长，`rooms` 活到这个函数结束
                 unsafe { (place as *mut u8).copy_from_nonoverlapping(piece.bytes.as_ptr(), piece.bytes.len()) };
             }
-            let status = handler(self, &arguments);
+            let status = handler(self, &arguments(&values));
             for (piece, &place) in parcel.pieces.iter().zip(&places).filter(|(piece, _)| piece.writes) {
                 // 安全：同上；处理函数已经写完了
                 let now = unsafe { std::slice::from_raw_parts(place as *const u8, piece.bytes.len()) };
@@ -92,7 +128,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         for start in low {
             let _ = self.space.free(start, 0, base_nt::space::MEM_RELEASE);
         }
-        if let Some(handle) = handle {
+        for handle in handle.into_iter().chain(thread) {
             self.close_handle(handle);
         }
         Outcome { status, high: take_after_call().high, error, answers }

@@ -29,6 +29,11 @@ pub fn id_from_mac(mac: u32) -> u32 {
     }
 }
 
+/// 反过来：程序看到的进程号是 `id` 的底座进程，Mac 的进程号
+pub fn mac_from_id(id: u32) -> u32 {
+    id / 4
+}
+
 /// 开进程要的权限（文档「Process Security and Access Rights」），指定父进程时查它（文档「UpdateProcThreadAttribute」的
 /// PROC_THREAD_ATTRIBUTE_PARENT_PROCESS）
 pub const PROCESS_CREATE_PROCESS: u32 = 0x80;
