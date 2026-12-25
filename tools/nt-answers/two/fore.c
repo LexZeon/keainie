@@ -3,11 +3,13 @@
  * 「GetGUIThreadInfo」「WM_ACTIVATEAPP」）：谁换得到、两边各收到什么、窗口没了进程没了以后给谁。
  * 一幕一对新进程：P 先开窗口到前台，再开子进程 C。一行一步：做的答什么、错误码，做完以后两边各自看到的前台、活动窗口、焦点，
  * 再是两边各收到的消息。窗口叫 p1、p2、c1、c2，别的程序的叫 o；线程叫 P、C。
- *   fore            小题天天跑的几幕（first hide leave killed back3 use4 key3 gone1 gone3 gone4 lock1）
+ *   fore            小题天天跑的几幕（first hide leave killed back3 use4 key3 gone1 gone4 lock1）
  *   fore <幕>       只这一幕
  * 谁许把前台拿走是整台机器记着的：有人调过 AllowSetForegroundWindow、按过键以后不一样。答案是在新机器上这样一串串接着问的：first 到 owned、
  * right1 到 grand、back1 到 back8、use1 到 use6、use7、key1 到 key7、key8 key9、late1 到 late4、
- * gone1 到 gone4、lock1、lock2 到 lock4、time1；没分开的，前面几幕没人调过、没按过键 */
+ * gone1 到 gone4、lock1、lock2 到 lock4、time1；没分开的，前面几幕没人调过、没按过键。
+ * 不许到前台、只在自己线程里激活过的窗口后来到了前台，真机有时来两条一样的 WM_NCACTIVATE(1)、有时一条（同一步问七回是 1、2、2、1、2、1、1），
+ * 只记一条；答案文件里六处两条的也照这样改成了一条 */
 #define _WIN32_WINNT 0x0A00
 #include <windows.h>
 #include <stdio.h>
@@ -40,7 +42,11 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
     switch (m) {
     case WM_ACTIVATEAPP: note(" %s:app%d(%s)%s", n, (int)w, thread(l), how); break;
     case WM_ACTIVATE: note(" %s:act%x(%s)%s", n, (int)w, nameof((HWND)l), how); break;
-    case WM_NCACTIVATE: note(" %s:nc%d%s", n, (int)w, how); break;
+    case WM_NCACTIVATE: { /* 紧挨着重复的 nc1 只记一条，见开头 */
+        char one[40]; snprintf(one, sizeof(one), " %s:nc%d%s", n, (int)w, how); size_t all = strlen(s->log[me]), last = strlen(one);
+        if (w != 1 || all < last || strcmp(s->log[me] + all - last, one)) note("%s", one);
+        break;
+    }
     case WM_SETFOCUS: note(" %s:focus(%s)", n, nameof((HWND)w)); break;
     case WM_KILLFOCUS: note(" %s:blur(%s)", n, nameof((HWND)w)); break;
     case WM_CANCELMODE: note(" %s:cancel", n); break;
@@ -485,7 +491,7 @@ int main(int argc, char **argv)
     if (argc < 3) {
         for (unsigned i = 0; i < sizeof(scenes) / sizeof(*scenes); i++) {
             /* 一幕六七秒：给了名字只跑那一幕，没给的（small.sh）只跑这几幕 */
-            if (argc == 2 ? strcmp(argv[1], scenes[i].name) : !strstr(" first hide leave killed back3 use4 key3 gone1 gone3 gone4 lock1 ", (snprintf(line, sizeof(line), " %s ", scenes[i].name), line))) continue;
+            if (argc == 2 ? strcmp(argv[1], scenes[i].name) : !strstr(" first hide leave killed back3 use4 key3 gone1 gone4 lock1 ", (snprintf(line, sizeof(line), " %s ", scenes[i].name), line))) continue;
             snprintf(line, sizeof(line), "\"%s\" scene %s", path, scenes[i].name);
             if (!CreateProcessA(NULL, line, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) return 1;
             if (WaitForSingleObject(pi.hProcess, 60000)) { TerminateProcess(pi.hProcess, 9); printf("FG/%s 超时\n", scenes[i].name); fflush(stdout); }

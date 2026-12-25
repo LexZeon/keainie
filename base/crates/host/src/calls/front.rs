@@ -211,15 +211,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.input.desk().pressed(to, me, Self::now());
     }
 
-    /// 在后台激活着的 `hwnd` 这就到前台了：不许它到前台、只在自己线程里激活过，过了一会儿的，真 Windows 多一条 WM_NCACTIVATE(1)。
-    /// 答要不要多这一条。two/fore.c：隔一步（0.3 秒）的没有（`use4`、`key1`），隔两步（0.6 秒）的有（`allow`、`right5`、`deaf`）；
-    /// 别的办法在后台激活的没有（`back7`）
-    pub(super) fn was_refused(&self, hwnd: u32) -> bool {
-        const WHILE: u64 = 450;
-        let (refused, since) = std::mem::take(&mut *self.refused.lock().unwrap_or_else(PoisonError::into_inner));
-        refused == hwnd && Self::now().saturating_sub(since) >= WHILE
-    }
-
     /// 不许换前台的 SetForegroundWindow：只在自己线程里激活，答 FALSE（`allow` 的 `front p1`、`right5`）；别的进程的窗口也是，
     /// 在它那条线程里（`lock2` 的 `front c1`）
     pub(super) fn refused_front(&self, top: u32) -> Status {
@@ -231,7 +222,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             && self.input.of(Self::thread_id()).active != top
             && self.activate_asked(top, 0, WA_ACTIVE, false)
         {
-            *self.refused.lock().unwrap_or_else(PoisonError::into_inner) = (top, Self::now());
             self.set_last_error(0);
         }
         // 用户看得到它想出来：Windows 上任务栏的按钮闪（文档「SetForegroundWindow」的 Remarks），Mac 上跳一下程序坞的图标，每回都跳

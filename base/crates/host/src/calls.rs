@@ -459,8 +459,6 @@ pub struct Calls<H: Host, P> {
     pointer_out: std::sync::atomic::AtomicBool,
     /// 按着的鼠标键按下时给了哪条线程的窗口（[`Calls::under_cursor`]），还没有是 0
     pressed_in: AtomicU64,
-    /// 程序要换前台没让、只在自己线程里激活了的窗口（[`Calls::refused_front`]）
-    refused: std::sync::Mutex<(u32, u64)>,
     /// 光标和图标（ADR 0287）
     icons: base_nt::cursor::Icons,
     /// 自带的类的系统光标装过了（[`Calls::load_builtin_cursors`]）
@@ -720,7 +718,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             cursor: std::sync::Mutex::new((0, 0)),
             pointer_out: std::sync::atomic::AtomicBool::new(false),
             pressed_in: AtomicU64::new(0),
-            refused: std::sync::Mutex::default(),
             icons: base_nt::cursor::Icons::new(),
             builtin_cursors: std::sync::atomic::AtomicBool::new(false),
             pointer: base_nt::cursor::Pointer::new(),
@@ -8411,6 +8408,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     ///
     /// 已经是活动窗口的什么也不发（`foreground_same`）；在后台时就激活了、现在才到前台的，前台刚被拿走又拿回来的，WM_NCACTIVATE(1)，
     /// 提到最上面（`out_back_front`、`seam_took_back`）。
+    /// 不许它到前台、只在自己线程里激活过的，真 Windows 2025 有时紧接着再来一条一样的 WM_NCACTIVATE(1)：同一题隔一步问七回是
+    /// 1、2、2、1、2、1、1 条，隔 0 到 100 毫秒是 1 条、150 到 500 是 2、600 是 1、700 以上是 2，看不出规矩，文档也没说，一律只给一条
+    /// （比答案时紧挨着重复的也算一条，two/fore.c）。
     ///
     /// 换到一半 `hwnd` 没了，活动窗口还是原来的，答 false：原来那个的窗口过程里没的错误码清成 0，提到最上面时没的是 87（`seam_killed*`）
     fn activate_here(&self, hwnd: u32, from: u64, how: u32, by_set_focus: bool) -> bool {
@@ -8424,9 +8424,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let old = self.input.of(me).active;
         if old == hwnd {
             if front && from != 0 && !self.input.linked(from, target) {
-                if self.was_refused(hwnd) {
-                    let _ = self.send(hwnd, WM_NCACTIVATE, 1, 0);
-                }
                 let _ = self.send(hwnd, WM_NCACTIVATE, 1, 0);
                 self.raise(hwnd);
                 self.bring_forward(hwnd);
