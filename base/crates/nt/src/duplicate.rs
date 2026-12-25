@@ -66,6 +66,10 @@ pub trait Elsewhere<H: Host>: Send + Sync {
     fn run_in(&self, _process: u32, _name: &str, _parcel: &Parcel, _patient: bool) -> Result<Outcome, Status> {
         Err(Status::NOT_IMPLEMENTED)
     }
+    /// 同 `run_in`，说一声就走：那边停住了（被挂起、正在调试）的不等，话留着，它接着跑时照次序做，这时答 None
+    fn tell(&self, _process: u32, _name: &str, _parcel: &Parcel) -> Result<Option<Outcome>, Status> {
+        Err(Status::NOT_IMPLEMENTED)
+    }
     /// 往 `process` 的窗口上画以前问它（[`crate::view::View`]）；`whole` 是整个窗口的 DC。窗口不在了答错
     fn view(&self, _process: u32, _window: u32, _whole: bool) -> Result<View, Status> {
         Err(Status::NOT_IMPLEMENTED)

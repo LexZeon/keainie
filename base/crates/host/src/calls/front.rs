@@ -3,7 +3,7 @@
 //!
 //! 整个桌面一个前台窗口。换到别的进程的窗口、从别的进程换过来，两边的线程收到的消息和同一个进程的两条线程之间换一样：前台那一格
 //! 换好以后，给失去的、得到的那条线程各放一件事（[`base_nt::queue::Event`]），线程取消息时自己做。别的进程的线程，这件事交到
-//! 那边去放（[`NAME`]），放下就回来，不等窗口过程。
+//! 那边去放（[`NAME`]），放下就回来，不等窗口过程；那边整个停住了的也不等（[`base_nt::duplicate::Elsewhere::tell`]）。
 //!
 //! 前台那个进程没了：好好退出的自己交出去（[`crate::front::leave`]），被杀的由等着它的进程交（[`crate::front::process_gone`]），没人等的
 //! 由头一个问前台的交（[`Calls::front_window`]）。
@@ -107,9 +107,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             _ => return,
         };
         let Some(elsewhere) = self.elsewhere.get() else { return };
-        match elsewhere.run_in(process, NAME, &parcel, false) {
+        match elsewhere.tell(process, NAME, &parcel) {
             // 挑好它以后，那边把它销毁了：那时前台还不是它，那边不会再往下交
-            Ok(told) if told.status == Status(0) && coming => self.pass_front(Self::left_nowhere(hwnd)),
+            Ok(Some(told)) if told.status == Status(0) && coming => self.pass_front(Self::left_nowhere(hwnd)),
             Err(_) => crate::front::process_gone(process),
             _ => {}
         }
@@ -128,7 +128,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 从别的进程交来、这一会儿前台又走了的，不再转手
         if !abroad::is_for_another() {
             let typed = parcel([TYPED, message.into(), wparam, lparam, key.into()]);
-            let _ = elsewhere.run_in(process, NAME, &typed, false);
+            let _ = elsewhere.tell(process, NAME, &typed);
         }
         true
     }
@@ -224,7 +224,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 在它那条线程里（`lock2` 的 `front c1`）
     pub(super) fn refused_front(&self, top: u32) -> Status {
         if let Some((process, elsewhere)) = self.home_of(top).zip(self.elsewhere.get()) {
-            let _ = elsewhere.run_in(process, NAME, &parcel([STAYS, top.into(), 0, 0, 0]), false);
+            let _ = elsewhere.tell(process, NAME, &parcel([STAYS, top.into(), 0, 0, 0]));
             return Status(0);
         }
         if self.windows.with(top.into(), |w| w.thread) == Some(Self::thread_id())
