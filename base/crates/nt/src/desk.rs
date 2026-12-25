@@ -38,6 +38,8 @@ const PRESSES_BEFORE: usize = 11;
 const GONE: usize = 12;
 const GONE_DESKTOP: usize = 13;
 const GONE_PLACE: usize = 14;
+/// 前台锁的时间改成了多少毫秒，加一；0 是没改过（[`Desk::lock_timeout`]）
+const LOCK_TIME: usize = 15;
 const HEAD: usize = 32;
 /// 每一段的牌写过几回，一段一个字（[`Desk::times`]）
 const TIMES: usize = HEAD;
@@ -56,7 +58,7 @@ pub const WORDS: usize = CARDS + BLOCKS * BLOCK * CARD;
 
 /// 文档「AllowSetForegroundWindow」的 ASFW_ANY：谁都许
 pub const ASFW_ANY: u32 = u32::MAX;
-/// 文档「SystemParametersInfoW」的 SPI_GETFOREGROUNDLOCKTIMEOUT：最后一次输入以后这么久，别的程序就许到前台来（默认 200 秒）
+/// 文档「SystemParametersInfoW」的 SPI_GETFOREGROUNDLOCKTIMEOUT：最后一次输入以后这么久，别的程序就许到前台来。没改过的是 200 秒
 pub const LOCK_TIMEOUT: u64 = 200_000;
 
 /// Z 值从这里往两头发，隔一格是为了中间还能插（[`crate::window::Windows::put`]）。子窗口的 Z 值在一半以上，不比
@@ -279,8 +281,19 @@ impl Desk {
     fn is_idle(&self, now: u64) -> bool {
         match self.head(BUSY_SINCE).load(Ordering::Relaxed) {
             0 => true,
-            since => passed(since - 1, now) >= LOCK_TIMEOUT,
+            since => passed(since - 1, now) >= self.lock_timeout().into(),
         }
+    }
+    /// 前台锁的时间（SPI_GETFOREGROUNDLOCKTIMEOUT），毫秒
+    pub fn lock_timeout(&self) -> u32 {
+        match self.head(LOCK_TIME).load(Ordering::Relaxed) {
+            0 => LOCK_TIMEOUT as u32,
+            changed => (changed - 1) as u32,
+        }
+    }
+    /// 改它（SPI_SETFOREGROUNDLOCKTIMEOUT），整个桌面一份。0 是谁都许（two/fore.c 的 `time1`：刚按过键，后台的也换得过来；锁着的还是不行）
+    pub fn set_lock_timeout(&self, time: u32) {
+        self.head(LOCK_TIME).store(u64::from(time) + 1, Ordering::Relaxed);
     }
     fn is_allowed(&self, process: u32) -> bool {
         let allowed = self.head(ALLOWED).load(Ordering::Acquire) as u32;
@@ -308,7 +321,7 @@ impl Desk {
     /// 头一个进来的进程叫，别的一个也不在：上一回剩下的不算数了。前台、锁、许了谁都跟着没了的进程走；最后一次输入是什么时候、按过几回、
     /// Z 值发到哪留着
     pub fn start_over(&self) {
-        for at in [FRONT, ACTIVE, LOCKED, ALLOWED, PRESSED_TO, PRESSED_BY, GONE] {
+        for at in [FRONT, ACTIVE, LOCKED, ALLOWED, PRESSED_TO, PRESSED_BY, GONE, LOCK_TIME] {
             self.head(at).store(0, Ordering::Release);
         }
     }
@@ -450,6 +463,24 @@ pub(crate) mod tests {
     /// 几张窗口表合用的一块
     pub(crate) fn shared() -> &'static [AtomicU64] {
         Box::leak((0..WORDS).map(|_| AtomicU64::new(0)).collect())
+    }
+
+    /// 前台锁的时间改得了，两个进程看到同一个数（two/fore.c 的 `time1`）
+    #[test]
+    fn the_lock_timeout_is_shared() {
+        let words = shared();
+        let (one, two) = (Desk::over(words).unwrap(), Desk::over(words).unwrap());
+        one.busy(1_000);
+        assert_eq!((two.lock_timeout(), two.may_take(5, 1_000)), (200_000, false));
+        one.set_lock_timeout(0);
+        assert_eq!((two.lock_timeout(), two.may_take(5, 1_000)), (0, true));
+        one.lock(Some(1), 1_000);
+        assert!(!two.may_take(5, 1_000), "锁着的还是不行");
+        one.unlock();
+        one.set_lock_timeout(u32::MAX);
+        assert_eq!((two.lock_timeout(), two.may_take(5, 1_000 + LOCK_TIMEOUT)), (u32::MAX, false));
+        one.start_over();
+        assert_eq!(two.lock_timeout(), 200_000);
     }
 
     /// 前台那个进程没了、牌收掉了：说得出它生前在哪；前台换了、那一段又用起来了也不会认错
