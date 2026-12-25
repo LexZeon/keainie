@@ -3022,10 +3022,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 文档「NtQueryInformationToken」的 5 个参数：令牌、查什么、放在哪、多大、实际要多大放在哪。
     fn query_token(&self, a: &Arguments) -> Status {
-        // 实际要多大没有地方放：查什么、令牌是什么都不看（tools/nt-answers/nolen.c 的 token_*）
-        if !self.memory.can_write(a.get(4), 4) {
-            return Status::ACCESS_VIOLATION;
-        }
         let query = || {
             let class = a.get(1) as u32;
             let answer = match base_nt::token::query(&self.handles, &self.token, a.handle(0), class, a.get(2)) {
@@ -3043,7 +3039,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             self.give_at_least(a.get(2), a.get(3) & 0xffff_ffff, a.get(4), &answer)
         };
-        query().err().unwrap_or(Status::SUCCESS)
+        match query() {
+            Ok(()) => Status::SUCCESS,
+            // 实际要多大没有地方放：查什么、令牌是什么都不看，一律这样拒（tools/nt-answers/nolen.c 的 token_*）。
+            // 答得出的上面写的时候看过了，拒的在这里看，常走的那条路不用多看一遍
+            Err(_) if !self.memory.can_write(a.get(4), 4) => Status::ACCESS_VIOLATION,
+            Err(status) => status,
+        }
     }
 
     /// 文档「NtQueryVolumeInformationFile」的 5 个参数：文件、IO_STATUS_BLOCK、放在哪、多大、查什么。

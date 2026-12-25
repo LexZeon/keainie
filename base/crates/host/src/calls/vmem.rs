@@ -144,6 +144,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// `NtQueryVirtualMemory` 除了第 0 类的几类：进程、地址、问什么、放在哪、多大、写了多少放在哪（8 字节，可以没有）
+    /// 不许并进问第 0 类的那条路：并进去它就跟着这里的改动忽快忽慢（只改了第 6 类的一行，慢了 12 纳秒）
+    #[inline(never)]
     pub(super) fn query_memory_more(&self, a: &Arguments) -> Status {
         const WORKING_SET_LIST: u32 = 1;
         const MAPPED_FILE_NAME: u32 = 2;
