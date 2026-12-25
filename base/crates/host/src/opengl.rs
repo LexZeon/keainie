@@ -14,7 +14,7 @@
 //!   背面自己不动，和 PFD_SWAP_COPY 说的一样。
 //!
 //! 还没做的：多重采样的像素格式、pbuffer、往位图上画（PFD_DRAW_TO_BITMAP）、两个上下文画同一扇窗口时共用一份背面、
-//! 画在整个屏幕的 DC 上的放上屏幕（画得了、读得回，看不见）。
+//! 画在整个屏幕的 DC 上的放上屏幕（画得了、读得回，看不见）、替别的线程换画面（上下文正在那条线程手里的）。
 
 mod names;
 
@@ -24,7 +24,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, Weak};
 
 /// `WINE_OPENGL_DRIVER_VERSION`
 pub const VERSION: u32 = 37;
@@ -48,6 +48,7 @@ fn ask<R>(f: impl FnOnce(&dyn Windows) -> R) -> Option<R> {
 }
 
 const ERROR_INVALID_HANDLE: u32 = 6;
+const ERROR_BUSY: u32 = 170;
 const ERROR_INVALID_PIXEL_FORMAT: u32 = 2000;
 const ERROR_INVALID_VERSION_ARB: u32 = 0x2095;
 const ERROR_INVALID_PROFILE_ARB: u32 = 0x2096;
@@ -510,6 +511,18 @@ impl Drawable {
         }
     }
 
+    /// SwapBuffers：背面换上来。没有背面的没有可换的（文档「SwapBuffers」），可画了的该看得见（wgl.c 的 single）
+    ///
+    /// 安全：上下文是当前的
+    unsafe fn swap(&mut self) {
+        if self.double == 0 {
+            return self.present(false, false);
+        }
+        let interval = state().intervals.get(&self.hwnd()).copied().unwrap_or(1);
+        self.present(true, interval != 0);
+        self.fit();
+    }
+
     /// 安全：上下文是当前的
     unsafe fn delete(mut self: Box<Self>) {
         self.drop_frames();
@@ -529,8 +542,82 @@ struct State {
     intervals: HashMap<u32, i32>,
     /// （窗口，CGL 上下文）→ 默认帧缓冲（Box 拆成的指针）。只有上下文在用的那条线程碰里面
     drawables: HashMap<(u32, usize), usize>,
+    /// 窗口已经没了的，等 [`sweep`] 收：CGL 上下文 → 它名下的几份
+    orphans: HashMap<usize, Vec<usize>>,
     /// 窗口在 Mac 上的图层，见 [`screen_of`]
     screens: HashMap<u32, Weak<Mutex<Screen>>>,
+    /// 最后在这扇窗口上画的是哪个 CGL 上下文
+    painted: HashMap<u32, usize>,
+    /// 哪些 CGL 上下文正有线程用着
+    used: HashMap<usize, Use>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Use {
+    /// 哪条线程的当前上下文
+    Current,
+    /// [`swap_elsewhere`] 临时拿去上屏，马上还
+    Borrowed,
+}
+
+/// 借去的还回来了
+static RETURNED: Condvar = Condvar::new();
+
+/// 等到没有人借着 `cgl`
+fn state_without_borrower(cgl: usize) -> MutexGuard<'static, State> {
+    let mut state = state();
+    while state.used.get(&cgl) == Some(&Use::Borrowed) {
+        state = RETURNED.wait(state).unwrap_or_else(PoisonError::into_inner);
+    }
+    state
+}
+
+/// 有窗口没了、又有给它建的帧缓冲时加一：在画的那条线程看见变了才去收，平常只多读一个数
+static GONE: AtomicUsize = AtomicUsize::new(0);
+
+/// 窗口没了（窗口表里拿掉以后叫）：记着的都去掉，同一个号再开出来的是新的窗口。帧缓冲只能在它的上下文当着当前的线程上删，先挪到一边
+pub fn window_gone(hwnd: u32) {
+    let mut state = state();
+    if state.formats.remove(&hwnd).is_none() {
+        return;
+    }
+    state.intervals.remove(&hwnd);
+    state.screens.remove(&hwnd);
+    state.painted.remove(&hwnd);
+    let keys: Vec<_> = state.drawables.keys().filter(|(window, _)| *window == hwnd).copied().collect();
+    for key in &keys {
+        let gone = state.drawables.remove(key);
+        state.orphans.entry(key.1).or_default().extend(gone);
+    }
+    if !keys.is_empty() {
+        GONE.fetch_add(1, Ordering::Release);
+    }
+}
+
+/// 收掉窗口没了的那些帧缓冲。正当着画到哪、从哪读的留着：opengl32.so 手里还拿着指针，等换到别的窗口再收
+///
+/// 安全：`context` 是这条线程当前的
+unsafe fn sweep(context: &Context) {
+    let count = GONE.load(Ordering::Acquire);
+    if SWEPT.get() == count {
+        return;
+    }
+    let cgl = context.private as usize;
+    let (kept, gone): (Vec<_>, Vec<_>) = {
+        let mut state = state();
+        let held = [context.draw as usize, context.read as usize];
+        let (kept, gone) = state.orphans.remove(&cgl).unwrap_or_default().into_iter().partition(|at| held.contains(at));
+        if !Vec::is_empty(&kept) {
+            state.orphans.insert(cgl, Vec::clone(&kept));
+        }
+        (kept, gone)
+    };
+    for at in gone {
+        Box::from_raw(at as *mut Drawable).delete();
+    }
+    if kept.is_empty() {
+        SWEPT.set(count);
+    }
 }
 
 fn state() -> MutexGuard<'static, State> {
@@ -561,6 +648,8 @@ fn screen_of(hwnd: u32) -> Option<Arc<Mutex<Screen>>> {
 thread_local! {
     /// 这条线程当前的上下文
     static CURRENT: Cell<*mut Context> = const { Cell::new(std::ptr::null_mut()) };
+    /// 这条线程当前的上下文收拾到 [`GONE`] 的哪个数了
+    static SWEPT: Cell<usize> = const { Cell::new(usize::MAX) };
 }
 
 /// DC 的窗口和它的像素格式。内存 DC、不是 DC 的写好错误码答 None
@@ -585,17 +674,6 @@ unsafe fn drawable(hwnd: u32, number: i32, cgl: Cgl) -> Option<*mut Drawable> {
     let at = match found {
         Some(at) => at as *mut Drawable,
         None => {
-            // 窗口没了的顺手收掉
-            let of_this: Vec<_> = state().drawables.keys().filter(|(_, c)| *c == cgl as usize).copied().collect();
-            for old in of_this {
-                if ask(|w| w.client_size(old.0)).flatten().is_none() {
-                    let gone = state().drawables.remove(&old);
-                    gone.into_iter().for_each(|at| Box::from_raw(at as *mut Drawable).delete());
-                    let mut state = state();
-                    state.formats.remove(&old.0);
-                    state.intervals.remove(&old.0);
-                }
-            }
             let new = Box::into_raw(Drawable::new(hwnd, number, format(number)?));
             state().drawables.insert(key, new as usize);
             new
@@ -617,9 +695,14 @@ unsafe fn take_apart(context: &mut Context) {
         return;
     }
     let own: Vec<usize> = {
-        let mut state = state();
+        let mut state = state_without_borrower(cgl as usize);
         let keys: Vec<_> = state.drawables.keys().filter(|(_, c)| *c == cgl as usize).copied().collect();
-        keys.iter().filter_map(|key| state.drawables.remove(key)).collect()
+        let mut own = state.orphans.remove(&(cgl as usize)).unwrap_or_default();
+        own.extend(keys.iter().filter_map(|key| state.drawables.remove(key)));
+        // 下一个 CGL 上下文可能正好在同一处
+        state.painted.retain(|_, by| *by != cgl as usize);
+        state.used.remove(&(cgl as usize));
+        own
     };
     let before = CGLGetCurrentContext();
     CGLSetCurrentContext(cgl);
@@ -694,6 +777,7 @@ unsafe extern "C" fn make_context_current(draw: u64, read: u64, context: *mut Co
         if !before.is_null() {
             leave(before);
             CGLSetCurrentContext(std::ptr::null_mut());
+            state().used.remove(&((*before).private as usize));
             ((*before).draw, (*before).read) = (std::ptr::null_mut(), std::ptr::null_mut());
             CURRENT.set(std::ptr::null_mut());
         }
@@ -713,19 +797,25 @@ unsafe extern "C" fn make_context_current(draw: u64, read: u64, context: *mut Co
         if !before.is_null() {
             leave(before);
         }
+        state_without_borrower(cgl as usize).used.insert(cgl as usize, Use::Current);
         if CGLSetCurrentContext(cgl) != 0 {
+            state().used.remove(&(cgl as usize));
             return fail(ERROR_INVALID_HANDLE);
         }
         if !before.is_null() {
             ((*before).draw, (*before).read) = (std::ptr::null_mut(), std::ptr::null_mut());
+            state().used.remove(&((*before).private as usize));
         }
         CURRENT.set(context);
+        SWEPT.set(usize::MAX);
     } else if !(*context).draw.is_null() && (*(*context).draw).hwnd() != hwnd {
         leave(context);
     }
     let Some(draw) = drawable(hwnd, number, cgl) else { return fail(ERROR_INVALID_PIXEL_FORMAT) };
     let read = if from == hwnd { draw } else { drawable(from, from_number, cgl).unwrap_or(draw) };
     ((*context).draw, (*context).read) = (draw, read);
+    state().painted.insert(hwnd, cgl as usize);
+    sweep(&*context);
     1
 }
 
@@ -742,6 +832,7 @@ unsafe extern "C" fn context_flush(context: *mut Context, flush: Option<unsafe e
     if draw.is_null() || CURRENT.get() != context {
         return 0;
     }
+    sweep(&*context);
     (*draw).fit();
     if let Some(flush) = flush {
         flush();
@@ -753,23 +844,53 @@ unsafe extern "C" fn context_flush(context: *mut Context, flush: Option<unsafe e
 }
 
 unsafe extern "C" fn swap_buffers(hdc: u64) -> i32 {
-    static TOLD: std::sync::Once = std::sync::Once::new();
     let Some((hwnd, _)) = target(hdc) else { return 0 };
     let context = CURRENT.get();
     let draw = if context.is_null() { std::ptr::null_mut() } else { (*context).draw };
     if draw.is_null() || (*draw).hwnd() != hwnd {
-        not_done(&TOLD, "SwapBuffers 一扇这条线程没有在画的窗口");
-        return 1;
+        return swap_elsewhere(hwnd);
     }
-    if (*draw).double == 0 {
-        // 没有背面的没有可换的（文档「SwapBuffers」），可画了的该看得见（wgl.c 的 single）
-        (*draw).present(false, false);
-        return 1;
-    }
-    let interval = state().intervals.get(&hwnd).copied().unwrap_or(1);
-    (*draw).present(true, interval != 0);
-    (*draw).fit();
+    (*draw).swap();
+    sweep(&*context);
     1
+}
+
+/// 换一扇不是这条线程手里的上下文正在画的窗口：最后在上面画的那个上下文可能切去画别的窗口了、放下了，或者在别的线程手里
+/// （真 Windows 2025 都换得上来，wgl.c 的 elsewhere）。帧缓冲对象不能跨上下文用，所以借那个上下文来换，换完放回去。
+/// 从来没画过的答 0
+unsafe fn swap_elsewhere(hwnd: u32) -> i32 {
+    let mine = CGLGetCurrentContext();
+    let (cgl, draw) = {
+        let mut state = state();
+        let Some(&cgl) = state.painted.get(&hwnd) else { return 0 };
+        let Some(&draw) = state.drawables.get(&(hwnd, cgl)) else { return 0 };
+        if cgl != mine as usize {
+            if state.used.contains_key(&cgl) {
+                drop(state);
+                static TOLD: std::sync::Once = std::sync::Once::new();
+                not_done(&TOLD, "SwapBuffers 一扇窗口，在上面画的上下文正在别的线程手里");
+                return fail(ERROR_BUSY);
+            }
+            state.used.insert(cgl, Use::Borrowed);
+        }
+        (cgl, draw as *mut Drawable)
+    };
+    if cgl == mine as usize {
+        (*draw).swap();
+        return 1;
+    }
+    let done = CGLSetCurrentContext(cgl as Cgl) == 0;
+    if done {
+        (*draw).swap();
+        CGLSetCurrentContext(mine);
+    }
+    state().used.remove(&cgl);
+    RETURNED.notify_all();
+    if done {
+        1
+    } else {
+        fail(ERROR_INVALID_HANDLE)
+    }
 }
 
 /// 没设过、窗口没了的答 0、ERROR_INVALID_PIXEL_FORMAT（真 Windows 2025，wgl.c 的 gone）

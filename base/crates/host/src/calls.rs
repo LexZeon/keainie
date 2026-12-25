@@ -6700,6 +6700,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 建到一半不建了的都走这里
     fn remove_window(&self, hwnd: u32) {
         let Some(gone) = self.windows.remove(u64::from(hwnd)) else { return };
+        crate::opengl::window_gone(hwnd);
         if gone.joined != 0 {
             self.input.unlink(gone.thread, gone.joined, &self.window_thread());
         }

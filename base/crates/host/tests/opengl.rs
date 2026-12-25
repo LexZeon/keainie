@@ -6,7 +6,7 @@
 #![cfg(target_os = "macos")]
 
 use base_host::cocoa::offscreen::picture;
-use base_host::opengl::{driver, serve, Windows, VERSION};
+use base_host::opengl::{driver, serve, window_gone, Windows, VERSION};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -31,6 +31,7 @@ unsafe extern "C" {
     fn glGetError() -> u32;
     fn glGetIntegerv(name: u32, value: *mut i32);
     fn glIsEnabled(what: u32) -> u8;
+    fn glIsFramebuffer(name: u32) -> u8;
     fn glReadPixels(x: i32, y: i32, width: i32, height: i32, format: u32, kind: u32, to: *mut c_void);
     fn glRectf(x1: f32, y1: f32, x2: f32, y2: f32);
     fn glScissor(x: i32, y: i32, width: i32, height: i32);
@@ -524,6 +525,114 @@ fn a_context_that_cannot_share_stays_usable() {
     let current: extern "C" fn(u64, *mut u64) -> i32 = unsafe { std::mem::transmute(entry(7)) };
     last_error();
     assert_eq!((current(0x10e, nothing.as_mut_ptr()), last_error()), (0, 6));
+}
+
+/// SwapBuffers 的窗口不是这条线程正在画的：手里的上下文早先画过它的、画它的上下文已经放下的，都换上来，
+/// 手里那个上下文还是原来的。从来没画过的答 0（真 Windows 2025，wgl.c 的 elsewhere）
+#[test]
+fn a_window_drawn_earlier_can_still_be_swapped() {
+    let Some(_one) = turn() else { return };
+    let mut first = Painter::new(0x10f, (16, 16), 1);
+    sizes(|all| all.insert(0x110, (12, 12)));
+    let swap = |hwnd: u32| {
+        // 安全：p_wglSwapBuffers
+        let swap: extern "C" fn(u64) -> i32 = unsafe { std::mem::transmute(entry(10)) };
+        swap(hwnd.into())
+    };
+    let draw = |painter: &mut Painter, hwnd: u32, color: u32| {
+        assert_eq!(painter.make_current(hwnd), 1);
+        painter.bind_default();
+        // 安全：上下文是当前的
+        unsafe { clear(color) };
+    };
+    let shows = |hwnd: u32, size: usize, color: u32| {
+        let seen = Painter { hwnd, context: Box::new([0; 16]) };
+        seen.shows((size, size, &[(color, size * size)]), &[]);
+        std::mem::forget(seen);
+    };
+    // 同一个上下文画了一扇、又切去画另一扇
+    draw(&mut first, 0x10f, 0xc0_00_00);
+    first.hwnd = 0x110;
+    assert_eq!(first.set_format(1), 1);
+    draw(&mut first, 0x110, 0x00_c0_00);
+    assert_eq!(swap(0x10f), 1);
+    shows(0x10f, 16, 0xc0_00_00);
+    assert_eq!(swap(0x110), 1);
+    shows(0x110, 12, 0x00_c0_00);
+    // 画完放下，再换；换完手里还是没有上下文
+    // 安全：上下文是当前的
+    unsafe { clear(0x00_00_c0) };
+    first.release();
+    assert_eq!(swap(0x110), 1);
+    shows(0x110, 12, 0x00_00_c0);
+    // 手里是别的上下文：换完还是它，接着画得了
+    draw(&mut first, 0x10f, 0x40_40_40);
+    first.release();
+    let mut second = Painter::again(0x110, (12, 12), 1);
+    draw(&mut second, 0x110, 0x80_80_80);
+    assert_eq!(swap(0x10f), 1);
+    shows(0x10f, 16, 0x40_40_40);
+    let mut pixel = 0u32;
+    // 安全：同上
+    unsafe { glReadPixels(5, 5, 1, 1, 0x80E1, 0x8367, (&raw mut pixel).cast()) };
+    assert_eq!(pixel & 0xff_ffff, 0x80_80_80);
+    // 画它的上下文在别的线程手里：换不了，照实答失败（还没做）
+    let elsewhere = std::thread::spawn(move || swap(0x110)).join().unwrap();
+    assert_eq!(elsewhere, 0);
+    second.release();
+    // 放下以后别的线程换得了，换完这条线程照样拿得起来
+    assert_eq!(std::thread::spawn(move || swap(0x110)).join().unwrap(), 1);
+    draw(&mut second, 0x110, 0x90_90_90);
+    second.swap();
+    shows(0x110, 12, 0x90_90_90);
+    // 从来没画过的
+    sizes(|all| all.insert(0x111, (8, 8)));
+    let never = Painter { hwnd: 0x111, context: Box::new([0; 16]) };
+    assert_eq!((never.set_format(1), swap(0x111)), (1, 0));
+    std::mem::forget(never);
+    sizes(|all| [0x10f, 0x111].map(|hwnd| all.remove(&hwnd)));
+}
+
+/// 关掉的窗口，给它建的帧缓冲在上下文下一次用时就收掉，不等上下文删掉；正当着画的那一扇等换到别的窗口再收
+#[test]
+fn frames_of_closed_windows_are_given_back() {
+    let Some(_one) = turn() else { return };
+    let mut painter = Painter::new(0x112, (16, 16), 1);
+    let first = painter.drawable(17);
+    sizes(|all| all.insert(0x113, (16, 16)));
+    painter.hwnd = 0x113;
+    assert_eq!((painter.set_format(1), painter.make_current(0x113)), (1, 1));
+    let second = painter.drawable(17);
+    assert_ne!(first, second);
+    // 安全：上下文是当前的
+    let there = || unsafe { (glIsFramebuffer(first), glIsFramebuffer(second)) };
+    let close = |hwnd: u32| {
+        sizes(|all| all.remove(&hwnd));
+        window_gone(hwnd);
+    };
+    assert_eq!(there(), (1, 1));
+    close(0x112);
+    painter.before();
+    assert_eq!(there(), (0, 1));
+    close(0x113);
+    painter.before();
+    assert_eq!(there(), (0, 1), "opengl32.so 手里还拿着它");
+    // 同一个号再开出来的是新的窗口：能设别的格式，大小、画面都是它自己的
+    sizes(|all| all.insert(0x113, (20, 20)));
+    assert_eq!((painter.set_format(2), painter.set_format(1)), (1, 0));
+    ERROR.store(0, Ordering::Relaxed);
+    sizes(|all| all.insert(0x112, (16, 16)));
+    painter.hwnd = 0x112;
+    assert_eq!((painter.set_format(1), painter.make_current(0x112)), (1, 1));
+    painter.bind_default();
+    // 安全：同上
+    unsafe {
+        assert_eq!(glIsFramebuffer(second), 0);
+        clear(0x01_02_03);
+    }
+    painter.swap();
+    painter.shows((16, 16, &[(0x01_02_03, 256)]), &[]);
+    sizes(|all| all.remove(&0x113));
 }
 
 /// 显卡是哪家的、显存多少照 Metal 说的答，没做的几样答「问不到」（WGL_WINE_query_renderer）
