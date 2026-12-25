@@ -16,7 +16,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-LINE = re.compile(r"^windows \(windows-(\d{4})\)\t和仓库里的标准答案比\t\S+ (.*)$")
+# 步骤的名字有时是 UNKNOWN STEP（gh 没拿到各步的起止），那一步从哪开始就看它的脚本头一行
+LINE = re.compile(r"^windows \(windows-(\d{4})\)\t(和仓库里的标准答案比|UNKNOWN STEP)\t\S+ (.*)$")
+GROUP = re.compile(r"^##\[group\]Run (.*)")
 HEAD = re.compile(r"^\d+(,\d+)?[acd]\d+(,\d+)?$")
 KINDS = ("windows", "windows32", "start")
 WARNED = re.compile(r"【只缺新题的答案】(\w+)：")
@@ -26,12 +28,17 @@ def new_lines(run):
     log = subprocess.run(["gh", "run", "view", run, "--log"], capture_output=True, text=True, check=True).stdout
     if "##[error]【旧答案变了】" in log:
         sys.exit(f"运行 {run} 里有旧答案变了，要人看")
-    got, pending, after = {}, {}, {}
+    got, pending, after, comparing = {}, {}, {}, {}
     for raw in log.splitlines():
         m = LINE.match(raw)
         if not m:
             continue
-        version, text = m.group(1), m.group(2).rstrip("\r")
+        version, step, text = m.group(1), m.group(2), m.group(3).rstrip("\r")
+        if step == "UNKNOWN STEP":
+            if group := GROUP.match(text):
+                comparing[version] = group.group(1).startswith("same=0")
+            if not comparing.get(version):
+                continue
         if HEAD.match(text):
             # 只该有插入（a）：改了、删了的是旧答案变了，上面已经停了
             after[version] = int(text.split("a")[0]) if "a" in text and text.split("a")[0].isdigit() else -1
