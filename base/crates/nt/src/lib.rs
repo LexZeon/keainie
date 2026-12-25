@@ -67,6 +67,7 @@ pub mod numbers;
 pub mod object;
 pub mod outline;
 pub mod paint;
+pub mod palette;
 pub mod params;
 pub mod path;
 pub mod pipe;
