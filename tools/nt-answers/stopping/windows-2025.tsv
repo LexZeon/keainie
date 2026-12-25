@@ -1,0 +1,24 @@
+Stopping/newborn	stuck=0 pc_or_sp_is_0=0 wrong_code=0 within_a_second=1
+Stopping/newborn	info_gone=215 other=0 last=0 slowest=16
+Stopping/newborn_suspended	stuck=0 pc_or_sp_is_0=0 wrong_code=0 within_a_second=1
+Stopping/newborn_suspended	info_gone=200 other=0 last=0 slowest=16
+Stopping/faulting	no_suspend=0 no_get=0 no_set=0 pc_is_0=0 sp_outside=0 pc_elsewhere=0 kept_wrong=0 broken=0
+Stopping/faulting	lost=0
+Stopping/faulting_get	no_suspend=0 no_get=0 no_set=0 pc_is_0=0 sp_outside=0 pc_elsewhere=0 kept_wrong=0 broken=0
+Stopping/faulting_get	lost=0
+Stopping/faulting_put_back	no_suspend=0 no_get=0 no_set=0 pc_is_0=0 sp_outside=0 pc_elsewhere=0 kept_wrong=0 broken=0
+Stopping/faulting_put_back	lost=0
+Stopping/calling_yield	no_suspend=0 no_get=0 no_set=0 pc_is_0=0 sp_outside=0 pc_elsewhere=0 kept_wrong=0 broken=0
+Stopping/calling_yield_put_back	no_suspend=0 no_get=0 no_set=0 pc_is_0=0 sp_outside=0 pc_elsewhere=0 kept_wrong=0 broken=0
+Stopping/calling_processor	no_suspend=0 no_get=0 no_set=0 pc_is_0=0 sp_outside=0 pc_elsewhere=0 kept_wrong=0 broken=0
+Stopping/calling_nothing	no_suspend=0 no_get=0 no_set=0 pc_is_0=0 sp_outside=0 pc_elsewhere=0 kept_wrong=0 broken=0
+Stopping/inside_a_window_procedure	no_suspend=0 no_get=0 no_set=0 pc_is_0=0 sp_outside=0 pc_elsewhere=0 kept_wrong=0 broken=0
+Stopping/full	suspended=127 then=156 get=1 set=1
+Stopping/full_less_one	was=127 get=1
+Stopping/over_get	0 31
+Stopping/over_set	0 31
+Stopping/over_suspend	-1 5
+Stopping/asleep	no_suspend=0 no_get=0 no_set=0 pc_is_0=0 sp_outside=0 pc_elsewhere=0 kept_wrong=0 broken=0
+Stopping/asleep_soon	median_under_a_millisecond=1
+Stopping/asleep_soon	info_median=18 most=48
+Stopping/END	ok

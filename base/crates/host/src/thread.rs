@@ -1437,15 +1437,21 @@ impl<'p> Thread<'p> {
             if let Some(me) = crate::suspend::me() {
                 // 安全：上面摆好的那一份，还没有人用
                 let first = unsafe { &mut *(at as *mut [u8; context::SIZE]) };
-                // 到这里才算开始跑：以前别人取、换的都是 [`base_nt::thread::Thread::begin_with`] 那一份，换过的照换过的起
-                if let Some(changed) = self.here_on_mac(|| me.begin()) {
-                    *first = *changed;
-                }
-                // 挂起着的不能开始跑：同 [`Thread::go`]
-                while me.pending() {
-                    if let Some(changed) = self.here_on_mac(|| me.stop_in_program(Box::new(*first))) {
+                // 到这里才算开始跑：以前别人取、换的都是 [`base_nt::thread::Thread::begin_with`] 那一份，换过的照换过的起。
+                // 交回来的在 Mac 的堆上，抄、释放都在 Mac 那一侧做完：换到 Windows 那一侧以后，挂起它的信号当它在跑程序的代码，
+                // 会在信号里要内存、等到恢复，这时要是正拿着堆的锁，就撞上自己、或者带着锁睡过去
+                self.here_on_mac(|| {
+                    if let Some(changed) = me.begin() {
                         *first = *changed;
                     }
+                });
+                // 挂起着的不能开始跑：同 [`Thread::go`]
+                while me.pending() {
+                    self.here_on_mac(|| {
+                        if let Some(changed) = me.stop_in_program(Box::new(*first)) {
+                            *first = *changed;
+                        }
+                    });
                 }
             }
             if self.narrow.is_some() {

@@ -1,0 +1,298 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// 一边跑一边被别的线程挂起、取现场、原样放回去的线程：刚开始跑的、正在出异常的、正进出系统调用的、正在窗口过程里的、正退出的。
+// 每一种来几千回，数有几回答得不对（取不了、Rip 是 0、栈顶不在栈里、该留着的寄存器不是它放的）；再是挂起满 127 次的、已经结束的，
+// 停在等待里的要多久。依据文档「SuspendThread」「GetThreadContext」「SetThreadContext」。
+// 编：gcc -O1 stopping.c -luser32（32 位的 i686-w64-mingw32-gcc）。带一个参数只做名字以它开头的那几样
+#define WIN32_LEAN_AND_MEAN
+#define _WIN32_WINNT 0x0a00
+#include <windows.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static void say(const char *name, const char *format, ...)
+{
+    va_list args;
+    printf("Stopping/%s\t", name);
+    va_start(args, format);
+    vprintf(format, args);
+    va_end(args);
+    printf("\n");
+    fflush(stdout);
+}
+
+#ifdef _WIN64
+#define PC Rip
+#define STACK Rsp
+#define KEPT_A Rbx
+#define KEPT_B Rsi
+#else
+#define PC Eip
+#define STACK Esp
+#define KEPT_A Ebx
+#define KEPT_B Esi
+#endif
+#define A_IS 0x5a5a1111
+#define B_IS 0x5a5a2222
+
+// 该留着的寄存器里放好认得的数，一遍遍叫 what()，每回看它们还在不在；broken 数不在的
+volatile LONG stop, rounds, broken;
+FARPROC what;
+void spin(void);
+extern char spin_from[], spin_to[];
+#ifdef _WIN64
+__asm__(".text\n.globl spin\n.globl spin_from\n.globl spin_to\nspin:\n"
+        "pushq %rbp\n pushq %rbx\n pushq %rsi\n pushq %rdi\n subq $0x28, %rsp\n movq %rsp, %rbp\n"
+        "movl $0x5a5a1111, %ebx\n movl $0x5a5a2222, %esi\n"
+        "spin_from:\n callq *what(%rip)\n"
+        "cmpq $0x5a5a1111, %rbx\n jne 3f\n cmpq $0x5a5a2222, %rsi\n jne 3f\n cmpq %rsp, %rbp\n jne 3f\n"
+        "2: lock incl rounds(%rip)\n cmpl $0, stop(%rip)\n je spin_from\n spin_to:\n"
+        "movq %rbp, %rsp\n addq $0x28, %rsp\n popq %rdi\n popq %rsi\n popq %rbx\n popq %rbp\n ret\n"
+        "3: lock incl broken(%rip)\n movl $0x5a5a1111, %ebx\n movl $0x5a5a2222, %esi\n movq %rbp, %rsp\n jmp 2b\n");
+#else
+__asm__(".text\n.globl _spin\n.globl _spin_from\n.globl _spin_to\n_spin:\n"
+        "pushl %ebp\n pushl %ebx\n pushl %esi\n pushl %edi\n movl %esp, %ebp\n"
+        "movl $0x5a5a1111, %ebx\n movl $0x5a5a2222, %esi\n"
+        "_spin_from:\n calll *_what\n"
+        "cmpl $0x5a5a1111, %ebx\n jne 3f\n cmpl $0x5a5a2222, %esi\n jne 3f\n cmpl %esp, %ebp\n jne 3f\n"
+        "2: lock incl _rounds\n cmpl $0, _stop\n je _spin_from\n _spin_to:\n"
+        "movl %ebp, %esp\n popl %edi\n popl %esi\n popl %ebx\n popl %ebp\n ret\n"
+        "3: lock incl _broken\n movl $0x5a5a1111, %ebx\n movl $0x5a5a2222, %esi\n movl %ebp, %esp\n jmp 2b\n");
+#endif
+
+static volatile ULONG_PTR low, high;
+static void where_is_my_stack(void)
+{
+    ULONG_PTR a, b;
+    GetCurrentThreadStackLimits(&a, &b);
+    low = a, high = b;
+}
+
+static DWORD WINAPI spins(void *none) { (void)none; where_is_my_stack(); spin(); return 0; }
+static DWORD WINAPI over(void *none) { (void)none; return 7; }
+static DWORD WINAPI sleeps(void *none) { (void)none; where_is_my_stack(); rounds = 1; Sleep(INFINITE); return 0; }
+
+static HMODULE ntdll;
+static int in_module(HMODULE m, ULONG_PTR at)
+{
+    IMAGE_NT_HEADERS *n = (IMAGE_NT_HEADERS *)((char *)m + ((IMAGE_DOS_HEADER *)m)->e_lfanew);
+    return at >= (ULONG_PTR)m && at < (ULONG_PTR)m + n->OptionalHeader.SizeOfImage;
+}
+
+struct count { int no_suspend, no_get, no_set, zero, outside, stray, kept; };
+// 挂起、取、（放回去）、恢复一回。kept：这条线程一直在 spin 里，两个留着的寄存器总该是它放的；near：Rip 总该在自己或者 ntdll 里
+static void once(HANDLE t, struct count *c, int set, int kept, int near_home)
+{
+    CONTEXT now;
+    if (SuspendThread(t) == (DWORD)-1) { c->no_suspend++; return; }
+    memset(&now, 0, sizeof now);
+    now.ContextFlags = CONTEXT_FULL;
+    if (!GetThreadContext(t, &now)) c->no_get++;
+    else {
+        c->zero += !now.PC;
+        c->outside += high && !(now.STACK >= low && now.STACK <= high);
+        c->kept += kept && (now.KEPT_A != A_IS || now.KEPT_B != B_IS);
+        c->stray += near_home && !in_module(ntdll, now.PC) && !in_module(GetModuleHandleW(NULL), now.PC);
+        if (set) c->no_set += !SetThreadContext(t, &now);
+    }
+    ResumeThread(t);
+}
+static void tell(const char *name, const struct count *c)
+{
+    say(name, "no_suspend=%d no_get=%d no_set=%d pc_is_0=%d sp_outside=%d pc_elsewhere=%d kept_wrong=%d broken=%ld", c->no_suspend, c->no_get, c->no_set, c->zero, c->outside, c->stray, c->kept, broken);
+}
+static HANDLE start(LPTHREAD_START_ROUTINE f)
+{
+    HANDLE t;
+    stop = rounds = broken = 0, low = high = 0;
+    t = CreateThread(NULL, 0, f, NULL, 0, NULL);
+    while (!rounds) Sleep(1);
+    return t;
+}
+static void finish(HANDLE t) { stop = 1; WaitForSingleObject(t, 20000); CloseHandle(t); }
+
+static int wanted(int argc, char **argv, const char *name) { return argc < 2 || !strncmp(name, argv[1], strlen(argv[1])); }
+
+// 一直在进出系统调用的线程
+static void calling(const char *name, const char *function, int set, int times)
+{
+    struct count c = {0};
+    HANDLE t;
+    int i;
+    what = GetProcAddress(ntdll, function);
+    t = start(spins);
+    for (i = 0; i < times; i++) once(t, &c, set, 1, 1);
+    finish(t);
+#ifndef _WIN64
+    c.stray = 0; // 32 位的停在 wow64 换 64 位的那一小段里，那里不在自己的 dll 里
+#endif
+    tell(name, &c);
+}
+
+// 一直读空指针、由向量化异常处理跳过去的线程
+static volatile LONG faults;
+extern char fault_at[], fault_next[];
+void read_nowhere(void);
+#ifdef _WIN64
+__asm__(".globl read_nowhere\n.globl fault_at\n.globl fault_next\nread_nowhere:\n xorl %eax, %eax\n fault_at: movl (%rax), %ecx\n fault_next: ret\n");
+#else
+__asm__(".globl _read_nowhere\n.globl _fault_at\n.globl _fault_next\n_read_nowhere:\n xorl %eax, %eax\n _fault_at: movl (%eax), %ecx\n _fault_next: ret\n");
+#endif
+static LONG CALLBACK skip(EXCEPTION_POINTERS *e)
+{
+    if (e->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || e->ContextRecord->PC != (ULONG_PTR)fault_at) return EXCEPTION_CONTINUE_SEARCH;
+    InterlockedIncrement(&faults);
+    e->ContextRecord->PC = (ULONG_PTR)fault_next;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+static void faulting(const char *name, int get, int set, int times)
+{
+    struct count c = {0};
+    HANDLE t;
+    int i;
+    LONG all;
+    void *h = AddVectoredExceptionHandler(1, skip);
+    what = (FARPROC)read_nowhere;
+    faults = 0;
+    t = start(spins);
+    for (i = 0; i < times; i++) {
+        if (get) once(t, &c, set, 0, 0);
+        else { SuspendThread(t); ResumeThread(t); }
+        if (i % 16 == 0) SwitchToThread();
+    }
+    finish(t);
+    all = rounds - faults;
+    RemoveVectoredExceptionHandler(h);
+    tell(name, &c);
+    say(name, "lost=%ld", all);
+}
+
+// 刚开始跑的：几千条马上返回的线程，隔一小会儿取一次
+static void newborn(const char *name, int suspend, int times)
+{
+    int i, j, gone = 0, other = 0, bad = 0, codes = 0, stuck = 0;
+    DWORD last = 0;
+    ULONGLONG slowest = 0;
+    for (i = 0; i < times; i++) {
+        CONTEXT now;
+        ULONGLONG before;
+        DWORD code = 0;
+        HANDLE t = CreateThread(NULL, 0, over, NULL, 0, NULL);
+        for (j = 0; j < (i % 97) * 40; j++) YieldProcessor();
+        memset(&now, 0, sizeof now);
+        now.ContextFlags = CONTEXT_FULL;
+        before = GetTickCount64();
+        if (suspend) SuspendThread(t);
+        if (!GetThreadContext(t, &now)) { if (GetLastError() == ERROR_GEN_FAILURE) gone++; else other++, last = GetLastError(); }
+        else bad += !now.PC || !now.STACK;
+        if (suspend) ResumeThread(t);
+        before = GetTickCount64() - before;
+        if (before > slowest) slowest = before;
+        if (WaitForSingleObject(t, 20000)) stuck++;
+        GetExitCodeThread(t, &code);
+        codes += code != 7;
+        CloseHandle(t);
+    }
+    say(name, "stuck=%d pc_or_sp_is_0=%d wrong_code=%d within_a_second=%d", stuck, bad, codes, slowest < 1000);
+    // 正结束着的取不了：64 位都答 31，32 位还有别的
+    say(name, "info_gone=%d other=%d last=%lu slowest=%d", gone, other, last, (int)slowest);
+}
+
+// 在系统叫的窗口过程里一直进出系统调用
+static LRESULT CALLBACK procedure(HWND w, UINT m, WPARAM a, LPARAM b)
+{
+    if (m == WM_ENABLE) { spin(); return 0; }
+    return DefWindowProcW(w, m, a, b);
+}
+static DWORD WINAPI inside(void *none)
+{
+    WNDCLASSW c = {0};
+    HWND w;
+    (void)none;
+    where_is_my_stack();
+    c.lpfnWndProc = procedure, c.hInstance = GetModuleHandleW(NULL), c.lpszClassName = L"stopping";
+    RegisterClassW(&c);
+    w = CreateWindowExW(0, L"stopping", L"", WS_POPUP, 0, 0, 10, 10, NULL, NULL, c.hInstance, NULL);
+    EnableWindow(w, FALSE);
+    DestroyWindow(w);
+    return 0;
+}
+
+static int by_time(const void *a, const void *b) { double d = *(const double *)a - *(const double *)b; return d < 0 ? -1 : d > 0; }
+
+int main(int argc, char **argv)
+{
+    ntdll = GetModuleHandleW(L"ntdll.dll");
+    if (wanted(argc, argv, "newborn")) { newborn("newborn", 0, 4000); newborn("newborn_suspended", 1, 4000); }
+    if (wanted(argc, argv, "faulting")) { faulting("faulting", 0, 0, 6000); faulting("faulting_get", 1, 0, 3000); faulting("faulting_put_back", 1, 1, 3000); }
+    if (wanted(argc, argv, "calling")) {
+        calling("calling_yield", "NtYieldExecution", 0, 4000);
+        calling("calling_yield_put_back", "NtYieldExecution", 1, 4000);
+        calling("calling_processor", "NtGetCurrentProcessorNumber", 1, 4000);
+        calling("calling_nothing", "RtlGetCurrentPeb", 1, 4000);
+    }
+    if (wanted(argc, argv, "inside")) {
+        struct count c = {0};
+        HANDLE t;
+        int i;
+        what = GetProcAddress(ntdll, "NtYieldExecution");
+        t = start(inside);
+        for (i = 0; i < 3000; i++) once(t, &c, 1, 1, 0);
+        finish(t);
+        tell("inside_a_window_procedure", &c);
+    }
+    if (wanted(argc, argv, "full")) {
+        HANDLE t = start(sleeps);
+        CONTEXT now;
+        DWORD code = 0, n = 0;
+        BOOL got, set;
+        while (SuspendThread(t) != (DWORD)-1) n++;
+        code = GetLastError();
+        memset(&now, 0, sizeof now);
+        now.ContextFlags = CONTEXT_FULL;
+        got = GetThreadContext(t, &now);
+        set = SetThreadContext(t, &now);
+        say("full", "suspended=%lu then=%lu get=%d set=%d", n, code, got, set);
+        n = ResumeThread(t);
+        got = GetThreadContext(t, &now);
+        say("full_less_one", "was=%lu get=%d", n, got);
+        TerminateThread(t, 0);
+    }
+    if (wanted(argc, argv, "over")) {
+        HANDLE t = CreateThread(NULL, 0, over, NULL, 0, NULL);
+        CONTEXT now;
+        BOOL got;
+        DWORD e;
+        WaitForSingleObject(t, INFINITE);
+        memset(&now, 0, sizeof now);
+        now.ContextFlags = CONTEXT_FULL;
+        SetLastError(0), got = GetThreadContext(t, &now), e = GetLastError();
+        say("over_get", "%d %lu", got, e);
+        GetThreadContext(GetCurrentThread(), &now);
+        SetLastError(0), got = SetThreadContext(t, &now), e = GetLastError();
+        say("over_set", "%d %lu", got, e);
+        SetLastError(0), e = SuspendThread(t);
+        say("over_suspend", "%ld %lu", (long)e, GetLastError());
+    }
+    if (wanted(argc, argv, "asleep")) {
+        static double took[501];
+        LARGE_INTEGER f, a, b;
+        struct count c = {0};
+        HANDLE t = start(sleeps);
+        int i;
+        Sleep(20);
+        QueryPerformanceFrequency(&f);
+        for (i = 0; i < 501; i++) {
+            QueryPerformanceCounter(&a);
+            once(t, &c, 0, 0, 0);
+            QueryPerformanceCounter(&b);
+            took[i] = (double)(b.QuadPart - a.QuadPart) * 1e6 / (double)f.QuadPart;
+        }
+        qsort(took, 501, sizeof took[0], by_time);
+        tell("asleep", &c);
+        say("asleep_soon", "median_under_a_millisecond=%d", took[250] < 1000);
+        say("asleep_soon", "info_median=%.0f most=%.0f", took[250], took[500]);
+    }
+    say("END", "ok");
+    return 0;
+}
