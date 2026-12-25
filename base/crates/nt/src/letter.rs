@@ -161,8 +161,8 @@ impl Letter {
     /// 做 `whole` 请的事时发给窗口过程的一条消息。真 Windows 上做这件事的是请的那条线程，消息是它一条条发过来的，
     /// ReplyMessage 只答眼前这一条，后面的照样发、照样做完才答请的人（`Window/thr_reply_moving`、`thr_reply_show`）；
     /// 是最后一条（`last`）的，请的人这时就走，拿到的是说定了的（[`Letter::promise`]；`thr_reply_moved`、`thr_last_*`）
-    pub fn step(whole: &Arc<Letter>, hwnd: u32, message: u32, last: bool) -> Letter {
-        let mut step = Letter::new(hwnd, message, 0, 0, &[], false, How::Wait, whole.from);
+    pub fn step(whole: &Arc<Letter>, hwnd: u32, message: u32, wparam: u64, last: bool) -> Letter {
+        let mut step = Letter::new(hwnd, message, wparam, 0, &[], false, How::Wait, whole.from);
         step.inside.get_mut().unwrap_or_else(PoisonError::into_inner).state = State::Handling;
         Letter { last_of: last.then(|| whole.clone()), begun: AtomicBool::new(true), ..step }
     }
@@ -319,12 +319,12 @@ mod tests {
         let whole = Arc::new(Letter::asking(1, Act::Style(false, 5), 7));
         whole.start();
         whole.promise(Some(24));
-        let step = Letter::step(&whole, 1, 0x7C, false);
-        assert_eq!((step.flags(), step.from), (ISMEX_SEND, 7));
+        let step = Letter::step(&whole, 1, 0x7C, 5, false);
+        assert_eq!((step.flags(), step.from, step.wparam), (ISMEX_SEND, 7, 5));
         assert!(step.answer((9, Vec::new())));
         assert_eq!(step.flags(), ISMEX_SEND | ISMEX_REPLIED);
         assert_eq!((whole.outcome(), whole.flags()), (Outcome::Pending, ISMEX_SEND));
-        let step = Letter::step(&whole, 1, 0x7D, true);
+        let step = Letter::step(&whole, 1, 0x7D, 5, true);
         assert_eq!(whole.outcome(), Outcome::Pending);
         assert!(step.answer((9, Vec::new())) && !step.answer((8, Vec::new())));
         assert_eq!(whole.outcome(), Outcome::Answered((24, Vec::new())));

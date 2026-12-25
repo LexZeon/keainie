@@ -73,6 +73,12 @@ pub(super) fn before_more<T>(more: bool, part: impl FnOnce() -> T) -> T {
     done
 }
 
+/// 正替别的线程做的这件事已经答了：窗口过程在最后一条消息里先答的，请的那条线程早走了，剩下的那点那时就做好了
+/// （[`Calls::reply_message`]），不能再做一遍——它可能已经又请这边做了别的
+pub(super) fn answered() -> bool {
+    ACTING.with_borrow(|acting| acting.as_ref().is_some_and(|acting| acting.whole.is_over()))
+}
+
 /// 正替别的线程做的这件事从这里起答什么（[`Letter::promise`]）。自己的事什么也不做
 pub(super) fn promise(answer: Option<i64>) {
     ACTING.with_borrow(|acting| acting.iter().for_each(|acting| acting.whole.promise(answer)));
@@ -279,7 +285,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     #[inline(never)]
     fn one_step(&self, hwnd: u32, message: u32, wparam: u64, lparam: u64, packed: &[u8], ansi: bool) -> Option<Answer> {
         let Acting { whole, last, more } = ACTING.take()?;
-        let step = Arc::new(Letter::step(&whole, hwnd, message, last));
+        let step = Arc::new(Letter::step(&whole, hwnd, message, wparam, last));
         // TEB 里的标志这时是整件事的，和刚开始的这一步一样；答过了才要写回去
         self.with_queue_left(|queue| queue.begin(step.clone()));
         let answer = self.run_procedure(hwnd, message, wparam, lparam, packed, ansi);
@@ -535,12 +541,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `NtUserReplyMessage(结果)`（文档「ReplyMessage」）：窗口过程还没返回就先答，发的人接着走；窗口过程返回的就不算了。
     /// 不是在做别的线程发来的、已经答过的答 FALSE。替别的线程动窗口时答的是正在做的那一条消息，不是整件事：请的那条线程照样等到做完
     /// （`Window/seam_reply_show`、`seam_reply_style`，每条消息单算一封信：[`Calls::call_procedure`]）
+    ///
+    /// 答的是最后一条 WM_SHOWWINDOW（只有父窗口看不见的子窗口是这样，[`last_message`]），请的那条线程马上就走，真 Windows 上它走的时候
+    /// WS_VISIBLE 已经改好了：先改再答（`Window/thr_last_dark_show_back`、`thr_last_dark_hide_back`、`thr_last_parent_dark_back`）
     pub(super) fn reply_message(&self, a: &Arguments) -> Status {
         let current = {
             let queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
             queues.get(&Self::thread_id()).and_then(|queue| queue.current().cloned())
         };
         let Some(letter) = current else { return Status(0) };
+        if letter.last_of.is_some() && letter.message == base_nt::window::WM_SHOWWINDOW && !letter.is_over() {
+            self.show_in_the_dark(letter.hwnd, letter.wparam != 0);
+        }
         let first = self.reply(&letter, Some((a.get(0) as i64, Vec::new())));
         self.show_receive_flags();
         Status(first.into())

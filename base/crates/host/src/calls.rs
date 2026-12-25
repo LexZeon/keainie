@@ -6239,10 +6239,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if self.send(full, WM_SHOWWINDOW, 1, 0).is_none() {
             return 0;
         }
+        if send::answered() {
+            return 0;
+        }
         if self.in_the_dark(full) {
-            // 父窗口看不见的子窗口只设上 WS_VISIBLE，不摆不画（真 Windows 2022、2025 的 `Window/create_size_child_visible`：
-            // WM_SHOWWINDOW 以后什么也没有，ADR 0280）；父窗口显示时跟着要画（[`Calls::sync_paint_tree`]）
-            self.windows.with(hwnd, |w| w.style |= WS_VISIBLE);
+            self.show_in_the_dark(full, true);
             return 0;
         }
         let mut flags = SWP_SHOWWINDOW | SWP_NOSIZE | SWP_NOMOVE;
@@ -6283,6 +6284,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             .is_some_and(|(style, parent)| style & WS_CHILD != 0 && parent != 0 && !self.visible(u64::from(parent)))
     }
 
+    /// 父窗口看不见的子窗口（[`Calls::in_the_dark`]）显示、隐藏：WM_SHOWWINDOW 以后只改 WS_VISIBLE，不摆不画（真 Windows 2022、2025 的
+    /// `Window/create_size_child_visible`、`layout_parent`，ADR 0280）；父窗口显示时跟着要画（[`Calls::sync_paint_tree`]）
+    fn show_in_the_dark(&self, hwnd: u32, shown: bool) {
+        use base_nt::window::WS_VISIBLE;
+        self.windows.with(u64::from(hwnd), |w| {
+            if shown {
+                w.style |= WS_VISIBLE;
+            } else {
+                w.style &= !WS_VISIBLE;
+                w.update.clear();
+            }
+        });
+    }
+
     /// ShowWindow(SW_HIDE)（文档「ShowWindow」「WM_SHOWWINDOW」，ADR 0275），次序照真 Windows 2022、2025 的 `Window/hide_active`：
     /// WM_SHOWWINDOW(FALSE, 0)；[`Calls::place`] 带 SWP_HIDEWINDOW|SWP_NOSIZE|SWP_NOMOVE（不是活动窗口的加 SWP_NOACTIVATE，
     /// 子窗口加 SWP_NOACTIVATE|SWP_NOZORDER）；
@@ -6298,13 +6313,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if self.send(hwnd, WM_SHOWWINDOW, 0, 0).is_none() {
             return WAS_VISIBLE;
         }
-        // 父窗口看不见的子窗口只拿掉 WS_VISIBLE，不摆（真 Windows 的 `Window/layout_parent`：SetParent 先藏起来，
-        // WM_SHOWWINDOW(0) 后面没有 WM_WINDOWPOSCHANGING）
+        if send::answered() {
+            return WAS_VISIBLE;
+        }
         if self.in_the_dark(hwnd) {
-            self.windows.with(u64::from(hwnd), |w| {
-                w.style &= !WS_VISIBLE;
-                w.update.clear();
-            });
+            self.show_in_the_dark(hwnd, false);
             return WAS_VISIBLE;
         }
         let mut flags = SWP_HIDEWINDOW | SWP_NOSIZE | SWP_NOMOVE;
