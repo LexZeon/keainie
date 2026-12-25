@@ -1606,6 +1606,10 @@ impl<P: Pages> Space<P> {
     fn mac_keeps(&self, range: &Range<u64>) -> Option<Range<u64>> {
         /// 紧挨着的最多连起来多少段；再多的下一回查时接着答
         const MOST: usize = 256;
+        // 头尾两页都和别人合用，中间没剩下整页：没有 Mac 自己的
+        if range.is_empty() {
+            return None;
+        }
         let own = self.pages.own();
         let kept = self.kept();
         let spare = self.spare();
@@ -2080,13 +2084,23 @@ mod tests {
             self.pages.borrow_mut().extend(self.each(start, size).map(|p| (p, Access::default())));
             Some(start)
         }
+        /// 和真的 Mac 一样：从半页上问也答得出那一页，挨着的几段（不管是谁占的）连成一段答
         fn taken(&self, range: &Range<u64>) -> Option<Range<u64>> {
-            let page = |p: &u64| *p..*p + self.page;
             let (pages, outsiders, mac) = (self.pages.borrow(), self.outsiders.borrow(), self.mac.borrow());
-            let first = pages.range(range.clone()).map(|(p, _)| page(p)).next();
-            let taken = first.into_iter().chain(outsiders.range(range.clone()).map(page).next());
-            let mac = mac.iter().filter(|m| m.start < range.end && range.start < m.end).cloned();
-            taken.chain(mac).min_by_key(|r| r.start)
+            let at = |p: u64| {
+                let page = down(p, self.page);
+                let held = pages.contains_key(&page) || outsiders.contains(&page);
+                let mac = mac.iter().find(|m| m.contains(&p)).cloned();
+                mac.or_else(|| held.then(|| page..page + self.page))
+            };
+            let later = pages.range(range.clone()).next().map(|(p, _)| *p).into_iter();
+            let later = later.chain(outsiders.range(range.clone()).next().copied());
+            let later = later.chain(mac.iter().map(|m| m.start).filter(|start| range.contains(start)));
+            let mut found = at(range.start).or_else(|| at(later.min()?))?;
+            while let Some(next) = at(found.end).filter(|_| found.end < range.end) {
+                found.end = next.end;
+            }
+            Some(found)
         }
         fn release(&self, at: u64, size: u64) {
             assert!(!self.own.contains(&at));
