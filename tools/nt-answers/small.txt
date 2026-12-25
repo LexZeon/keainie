@@ -132,3 +132,7 @@ narrow.c	narrow/windows-2025.tsv	73	-lgdi32 -luser32
 narrow.c	narrow32/windows-2025.tsv	77	-m32 -lgdi32 -luser32
 shape.c	shape/windows-2025.tsv	24	-lgdi32 -luser32
 shape.c	shape32/windows-2025.tsv	22	-m32 -lgdi32 -luser32
+events.c	events/windows-2025.tsv	11	-lgdi32 -luser32
+events.c	events32/windows-2025.tsv	11	-m32 -lgdi32 -luser32
+focusgone.c	focusgone/windows-2025.tsv	11	-luser32
+focusgone.c	focusgone32/windows-2025.tsv	11	-m32 -luser32

@@ -37,16 +37,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         // 别的进程的线程也装得上（`Events/abroad` 的 thread）；先问好，问的时候不拿锁
         let thread = hook.thread;
-        let alive = thread == 0
-            || base_nt::thread::Thread::by_id(thread.into()).is_some()
-            || self.has_thread_abroad(thread);
+        let alive =
+            thread == 0 || base_nt::thread::Thread::by_id(thread.into()).is_some() || self.has_thread_abroad(thread);
         let installed = self.event_hooks().install(hook, a.get(2) != 0, |_| alive);
         match installed {
             Ok(handle) => {
                 self.with_own_queue(|_| ());
                 self.has_event_hooks.store(true, Ordering::Relaxed);
                 if hook.looks_out() {
-                    self.not_done("NtUserSetWinEventHook", hook.flags, Some("听别的进程的窗口事件（本进程的照样送到）"));
+                    self.not_done(
+                        "NtUserSetWinEventHook",
+                        hook.flags,
+                        Some("听别的进程的窗口事件（本进程的照样送到）"),
+                    );
                 }
                 Status(handle)
             }

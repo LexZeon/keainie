@@ -492,10 +492,7 @@ impl Queue {
             let posted = filter.wants(QS_POSTMESSAGE) && self.posted.iter().any(|m| filter.takes(m));
             let leaves = filter.leaves_front();
             let some = !filter.wants(QS_SENDMESSAGE);
-            self.events
-                .iter()
-                .position(|e| !(leaves && e.is_front()) && !(some && e.is_happened()))
-                .filter(|_| !posted)
+            self.events.iter().position(|e| !(leaves && e.is_front()) && !(some && e.is_happened())).filter(|_| !posted)
         })
     }
 
