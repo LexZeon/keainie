@@ -392,20 +392,6 @@ fn kept_in<const N: usize>(
     }
 }
 
-/// 系统自带的登记项（[`base_nt::system_keys`]），照这台机器、这个环境填好
-fn system_keys(folder: &Path, computer: &str) -> Result<Vec<base_nt::registrar::Step>, Error> {
-    let guid = machine_guid_in(folder).map_err(|e| Error::File(folder.join("machine-guid"), e))?;
-    let (processor, mhz) = crate::calls::processor();
-    Ok(base_nt::system_keys::steps(&base_nt::system_keys::Facts {
-        machine: &crate::calls::machine(),
-        vendor: &crate::calls::vendor(),
-        processor: &processor,
-        mhz,
-        computer,
-        guid: &guid,
-    }))
-}
-
 /// 系统调用的编号：ntdll.dll 的，加上同一个文件夹里 win32u.dll 的窗口调用（有的话，ADR 0214「后来」）。
 /// 两边的编号撞了说明入口的约定变了，不往下跑。另答借来的 Wine 是不是对接表认得的那一版（[`crate::wine::check`]：
 /// win32u.dll 的调用表，加同一个运行时里 `../x86_64-unix/ntdll.so` 的版本串；没有 win32u.dll 时答 true：那就没有窗口调用，也用不上那些子号）
@@ -581,8 +567,8 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     calls.watch_faults();
     let system = system_folder(ntdll)?;
     // 运行时的指纹：注册表的种子、winsxs 都按它认缓存，只查一次
-    let print = crate::runtime_registry::fingerprint(&system);
-    set_drives(&calls.drives, &system, print.as_deref())?;
+    let runtime = crate::runtime_registry::fingerprint(&system);
+    set_drives(&calls.drives, &system, runtime.as_deref())?;
     for letter in calls.drives.letters() {
         calls.names.add_drive(letter);
     }
@@ -592,12 +578,26 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     let cache = folder.join("runtime-registry.seed");
     let computer = computer_name_in(&folder).map_err(|e| Error::File(folder.join("computer-name"), e))?;
     calls.set_host_name(&computer);
-    let keys = system_keys(&folder, &computer)?;
-    let own = crate::runtime_registry::Own { user: &user, keys: &keys };
-    let (seed, built) = crate::runtime_registry::seed_known(&system, print.as_deref(), &own, &cache, crate::verbose());
+    // 系统自带的登记项（[`base_nt::system_keys`]），照这台机器、这个环境填好
+    let guid = machine_guid_in(&folder).map_err(|e| Error::File(folder.join("machine-guid"), e))?;
+    let (machine, vendor, (processor, mhz)) =
+        (crate::calls::machine(), crate::calls::vendor(), crate::calls::processor());
+    let facts = base_nt::system_keys::Facts {
+        machine: &machine,
+        vendor: &vendor,
+        processor: &processor,
+        mhz,
+        computer: &computer,
+        guid: &guid,
+    };
+    let print = format!("{facts:?} {:016x}", base_nt::system_keys::PRINT);
+    let keys = || base_nt::system_keys::steps(&facts);
+    let own = crate::runtime_registry::Own { user: &user, print, keys: &keys };
+    let (seed, built) =
+        crate::runtime_registry::seed_known(&system, runtime.as_deref(), &own, &cache, crate::verbose());
     // 登记着的那些文件夹和种子一起，一个环境建一次：程序删掉的不替它再建
     if built.is_some() {
-        make_folders(&folder.join("drive_c"), &base_nt::system_keys::folders(&keys))?;
+        make_folders(&folder.join("drive_c"), &base_nt::system_keys::folders(&keys()))?;
     }
     // 种子里的键都说是种子建好时写的：每个进程答的一样
     let made = std::fs::metadata(&cache).and_then(|m| m.modified()).map_or(0, base_nt::info::system_time);

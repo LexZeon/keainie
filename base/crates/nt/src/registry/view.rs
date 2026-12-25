@@ -368,7 +368,7 @@ mod tests {
             crate::system_keys::Facts { machine: &machine, vendor: "", processor: "", mhz: 0, computer: "C", guid: "" };
         tree.register(&crate::system_keys::steps(&facts));
         let registry = Registry::new("S-1");
-        assert!(registry.attach_seed(tree.to_bytes().into(), 7));
+        assert!(registry.attach_seed(std::sync::Arc::new(tree.to_bytes()), 7));
         let software = r"\REGISTRY\MACHINE\SOFTWARE";
         let make = |path: &str| registry.create(None, &wide(&format!(r"{software}\{path}")), &[], 0, 0).unwrap().0;
         let name = |path: &str| text(&make(path).path()).replace(&software.to_lowercase(), "");

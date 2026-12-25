@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use base_nt::registrar;
+use base_nt::registry::tree::Held;
 
 /// 跑完的数：几个文件带脚本、几段脚本、几段没跑成（写法不认得、写注册表出错）
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +58,10 @@ impl Mapped {
     }
 }
 
+// 安全：映射着的内存只读，一直到 Mapped 没了
+unsafe impl Send for Mapped {}
+unsafe impl Sync for Mapped {}
+
 impl Drop for Mapped {
     fn drop(&mut self) {
         // 安全：new 里映射的那一段
@@ -67,25 +72,27 @@ impl Drop for Mapped {
 /// 种子里不从运行时来的：当前用户的 SID 写成的字，和系统自带的登记项（[`base_nt::system_keys`]）
 pub struct Own<'a> {
     pub user: &'a str,
-    pub keys: &'a [registrar::Step],
+    /// 登记项是照什么摆的：缓存按它认，一样的不用再摆一遍
+    pub print: String,
+    pub keys: &'a dyn Fn() -> Vec<registrar::Step>,
+}
+
+/// 盘上那份种子映射着的样子：开门时不读进来，用到哪页读到哪页，几个进程共用同一份内存
+struct Placed {
+    file: Mapped,
+    skip: usize,
+}
+
+impl AsRef<[u8]> for Placed {
+    fn as_ref(&self) -> &[u8] {
+        &self.file.bytes()[self.skip..]
+    }
 }
 
 impl Own<'_> {
-    /// 认缓存用的一行：用户，和登记项照 FNV-1a 算的数（底座换了版本、电脑名换了就不一样）
+    /// 认缓存用的一行：用户，和登记项是照什么摆的（底座换了版本、电脑名换了就不一样）
     fn print(&self) -> String {
-        struct Fnv(u64);
-        impl std::fmt::Write for Fnv {
-            fn write_str(&mut self, text: &str) -> std::fmt::Result {
-                for b in text.bytes() {
-                    self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
-                }
-                Ok(())
-            }
-        }
-        let mut hash = Fnv(0xcbf2_9ce4_8422_2325);
-        // 往 Fnv 里写不会出错
-        let _ = std::fmt::Write::write_fmt(&mut hash, format_args!("{:?}", self.keys));
-        format!("{} {:016x}", self.user, hash.0)
+        format!("{} {}", self.user, self.print)
     }
 }
 
@@ -94,7 +101,7 @@ impl Own<'_> {
 pub fn build(system: &Path, own: &Own, verbose: bool) -> (Vec<u8>, Count) {
     let mut count = Count::default();
     let mut tree = registrar::Tree::new(own.user);
-    tree.register(own.keys);
+    tree.register(&(own.keys)());
     run_scripts(&mut tree, system, false, &mut count, verbose);
     run_scripts(&mut tree, &crate::run::narrow_folder(system), true, &mut count, verbose);
     if system.join("windowscodecs.dll").exists() {
@@ -310,15 +317,17 @@ const MAGIC: &[u8; 8] = b"KNSEED05";
 /// 盘上存着的、就是 `identity` 的那一份
 struct Kept {
     tries: u32,
-    seed: Arc<[u8]>,
+    seed: Held,
 }
 
 impl Kept {
     fn read(cache: &Path, identity: &str) -> Option<Kept> {
-        let file = std::fs::read(cache).ok()?;
-        let (tries, rest) = file.strip_prefix(MAGIC)?.split_first_chunk::<4>()?;
+        // 换新的是换名字（[`seed_with`]），映射着的这个文件不会再变
+        let file = Mapped::new(&std::fs::File::open(cache).ok()?)?;
+        let (tries, rest) = file.bytes().strip_prefix(MAGIC)?.split_first_chunk::<4>()?;
         let seed = rest.strip_prefix(&(identity.len() as u32).to_le_bytes())?.strip_prefix(identity.as_bytes())?;
-        (!seed.is_empty()).then(|| Kept { tries: u32::from_le_bytes(*tries), seed: Arc::from(seed) })
+        let (tries, skip) = (u32::from_le_bytes(*tries), file.bytes().len() - seed.len());
+        (!seed.is_empty()).then(|| Kept { tries, seed: Arc::new(Placed { file, skip }) })
     }
     fn file(tries: u32, identity: &str, seed: &[u8]) -> Vec<u8> {
         let length = (identity.len() as u32).to_le_bytes();
@@ -337,9 +346,15 @@ fn worth_another(tries: u32, age: std::time::Duration) -> bool {
 /// 起动时只查一次（Rosetta 下七百多个文件约 2 毫秒），交给两边（[`seed_known`]）
 pub(crate) fn fingerprint(system: &Path) -> Option<String> {
     let folder = std::fs::canonicalize(system).ok()?;
-    let mut files = files_of(&folder)?;
+    let narrow = crate::run::narrow_folder(&folder);
+    // 两个文件夹一起查：每次开门都要等它
+    let (files, low) = std::thread::scope(|scope| {
+        let low = scope.spawn(|| files_of(&narrow));
+        (files_of(&folder), low.join())
+    });
+    let mut files = files?;
     // 32 位那一批接在后面；没有的只算 64 位的
-    files.extend(files_of(&crate::run::narrow_folder(&folder)).unwrap_or_default());
+    files.extend(low.ok().flatten().unwrap_or_default());
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let mut eat = |bytes: &[u8]| {
         for &b in bytes {
@@ -460,18 +475,12 @@ fn bulk(_folder: &Path) -> Option<Vec<FileStamp>> {
 
 /// 拿种子：`cache` 存的是这个运行时、这个用户的就直接用；不是（或者没有、坏了、没登记全该再试了）就跑一遍（[`build`]）再存。
 /// 第二个是跑了的话跑出来的数。存不下只是下次再跑，照样答种子
-pub fn seed(system: &Path, own: &Own, cache: &Path, verbose: bool) -> (Arc<[u8]>, Option<Count>) {
+pub fn seed(system: &Path, own: &Own, cache: &Path, verbose: bool) -> (Held, Option<Count>) {
     seed_known(system, fingerprint(system).as_deref(), own, cache, verbose)
 }
 
 /// 和 [`seed`] 一样，指纹（[`fingerprint`]）已经查过了
-pub fn seed_known(
-    system: &Path,
-    print: Option<&str>,
-    own: &Own,
-    cache: &Path,
-    verbose: bool,
-) -> (Arc<[u8]>, Option<Count>) {
+pub fn seed_known(system: &Path, print: Option<&str>, own: &Own, cache: &Path, verbose: bool) -> (Held, Option<Count>) {
     let scratch: PathBuf = cache.with_extension(format!("{}.registered", std::process::id()));
     seed_with(system, print, own, cache, verbose, || registered_for_real(system, &scratch))
 }
@@ -484,17 +493,17 @@ fn seed_with(
     cache: &Path,
     verbose: bool,
     register: impl FnOnce() -> Registered,
-) -> (Arc<[u8]>, Option<Count>) {
+) -> (Held, Option<Count>) {
     if is_registering() {
         let from = std::env::var_os(FROM).and_then(|from| std::fs::read(from).ok());
         if let Some(from) = from.filter(|from| base_nt::seed::read(from, 0).is_some()) {
-            return (Arc::from(from), None);
+            return (Arc::new(from), None);
         }
         let (bytes, count) = build(system, own, verbose);
-        return (Arc::from(bytes), Some(count));
+        return (Arc::new(bytes), Some(count));
     }
     // 底座自己写的那一份（图像组件）换了也要重跑
-    let identity = print.map(|print| format!("{print}\n{}\n{:016x}", own.print(), base_nt::wic::fingerprint()));
+    let identity = print.map(|print| format!("{print}\n{}\n{:016x}", own.print(), base_nt::wic::FINGERPRINT));
     let kept = identity.as_deref().and_then(|identity| Kept::read(cache, identity));
     let age = || std::fs::metadata(cache).and_then(|m| m.modified()).ok()?.elapsed().ok();
     let kept = match kept {
@@ -527,13 +536,13 @@ fn seed_with(
         eprintln!("底座：这几个 dll 自己答登记不成：{}", done.refused.join("、"));
     }
     // 这回没跑成的，上回登记了一部分的也比只有脚本的强
-    let bytes: Arc<[u8]> = match (done.seed, kept) {
-        (Some(registered), _) => Arc::from(registered),
+    let bytes: Held = match (done.seed, kept) {
+        (Some(registered), _) => Arc::new(registered),
         (None, Some(kept)) => kept.seed,
-        (None, None) => Arc::from(scripts),
+        (None, None) => Arc::new(scripts),
     };
     if let Some(identity) = identity {
-        let file = Kept::file(tries, &identity, &bytes);
+        let file = Kept::file(tries, &identity, (*bytes).as_ref());
         // 先写到旁边再换名字：几个进程一起写也不会读到写了一半的
         let temporary = cache.with_extension(format!("{}.tmp", std::process::id()));
         let saved = std::fs::write(&temporary, &file).and_then(|()| std::fs::rename(&temporary, cache));
@@ -553,7 +562,7 @@ mod tests {
     use base_nt::registry::Registry;
 
     fn of(user: &str) -> Own<'_> {
-        Own { user, keys: &[] }
+        Own { user, print: String::new(), keys: &Vec::new }
     }
 
     fn folder(name: &str) -> std::path::PathBuf {
@@ -570,7 +579,7 @@ mod tests {
         std::fs::write(folder.join("empty.dll"), b"").unwrap();
         let (bytes, count) = build(&folder, &of("S-1-5-21-1"), false);
         assert_eq!(count, Count::default());
-        assert!(Registry::new("S-1-5-21-1").attach_seed(bytes.into(), 0), "空的种子也能接");
+        assert!(Registry::new("S-1-5-21-1").attach_seed(std::sync::Arc::new(bytes), 0), "空的种子也能接");
         assert_eq!(build(&folder.join("missing"), &of("S-1-5-21-1"), false).1, Count::default());
         std::fs::remove_dir_all(&folder).unwrap();
     }
@@ -604,19 +613,19 @@ mod tests {
         assert!(built.is_some(), "第一次要跑");
         let (again, built) = seed(&system, &of("S-1-5-21-1"), &cache, false);
         assert!(built.is_none(), "第二次直接读");
-        assert_eq!(first, again);
+        assert_eq!((*first).as_ref(), (*again).as_ref());
         assert!(seed(&system, &of("S-1-5-21-2"), &cache, false).1.is_some(), "用户换了重跑");
         std::fs::write(&cache, b"KNSEED05broken").unwrap();
         assert!(seed(&system, &of("S-1-5-21-2"), &cache, false).1.is_some(), "坏了重跑");
         assert!(seed(&system, &of("S-1-5-21-2"), &cache, false).1.is_none());
         // 系统自带的登记项变了（底座换了版本、电脑名换了）也重跑，摆进去的读得到
-        let keys = [registrar::Step::Value {
+        let key = registrar::Step::Value {
             root: registrar::Root::LocalMachine,
             path: vec!["SYSTEM".into()],
             name: "ComputerName".into(),
             data: registrar::Data::Text("DESKTOP-1".into()),
-        }];
-        let own = Own { user: "S-1-5-21-2", keys: &keys };
+        };
+        let own = Own { user: "S-1-5-21-2", print: "DESKTOP-1".into(), keys: &|| vec![key.clone()] };
         let (with, built) = seed(&system, &own, &cache, false);
         assert!(built.is_some() && seed(&system, &own, &cache, false).1.is_none());
         let registry = Registry::new("S-1-5-21-2");
@@ -656,7 +665,7 @@ mod tests {
         let print = fingerprint(&system);
         let start = |register: &dyn Fn() -> Registered| {
             let (seed, built) = seed_with(&system, print.as_deref(), &of(user), &cache, false, register);
-            (seed.to_vec(), built.is_some())
+            ((*seed).as_ref().to_vec(), built.is_some())
         };
         let not_again = || -> Registered { panic!("不该再登记") };
         let registered = |seed: &[u8], missing: &[&str]| Registered {
@@ -692,7 +701,8 @@ mod tests {
         std::fs::create_dir_all(&system).unwrap();
         let print = fingerprint(&system);
         let start = |register: &dyn Fn() -> Registered| {
-            seed_with(&system, print.as_deref(), &of("S-1-5-21-1"), &cache, false, register).0.to_vec()
+            let seed = seed_with(&system, print.as_deref(), &of("S-1-5-21-1"), &cache, false, register).0;
+            (*seed).as_ref().to_vec()
         };
         let whole = || Registered { seed: Some(b"whole".to_vec()), ..Registered::default() };
         let seed = start(&|| {
@@ -778,7 +788,7 @@ mod tests {
         std::fs::create_dir_all(&system).unwrap();
         let cache = folder.join("seed");
         let user = "S-1-5-21-1";
-        let class = |seed: Arc<[u8]>, id: &str| {
+        let class = |seed: Held, id: &str| {
             let registry = Registry::new(user);
             assert!(registry.attach_seed(seed, 0));
             let name: Vec<u16> = format!(r"\Registry\Machine\Software\Classes\CLSID\{id}").encode_utf16().collect();
@@ -808,7 +818,7 @@ mod tests {
         assert_eq!(count.failed, 0, "{count:?}");
         let registry = Registry::new("S-1-5-21-1");
         let started = std::time::Instant::now();
-        assert!(registry.attach_seed(bytes.into(), 0));
+        assert!(registry.attach_seed(std::sync::Arc::new(bytes), 0));
         let name: Vec<u16> =
             r"\Registry\Machine\Software\Classes\CLSID\{BCDE0395-E52F-467C-8E3D-C4579291692E}\InprocServer32"
                 .encode_utf16()

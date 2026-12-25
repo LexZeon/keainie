@@ -548,7 +548,7 @@ mod tests {
             first.create(None, &wide(&FONTS_KEY[..at]), &[], 0, 0).unwrap();
         }
         let registry = Registry::new(USER);
-        assert!(registry.attach_seed(first.to_seed().into(), 77));
+        assert!(registry.attach_seed(std::sync::Arc::new(first.to_seed()), 77));
         registry.create_font_replacements_key(USER, 77);
         registry.create_fonts_key(77);
         registry

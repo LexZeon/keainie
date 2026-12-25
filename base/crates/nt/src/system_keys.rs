@@ -438,10 +438,24 @@ pub fn valid_machine_guid(text: &str) -> bool {
         })
 }
 
+/// [`steps`] 这一版摆出来什么的记号：存着的种子按它（和 [`Facts`]）认是不是这一版做的，开门时不用把几千步摆一遍再算
+/// （1.7 毫秒）。表、转向的规矩改了，下面的 `the_print_is_the_one_of_this_version` 会说新的是多少
+pub const PRINT: u64 = 0xc6e6_66df_3b37_60d9;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::registry::Registry;
+
+    #[test]
+    fn the_print_is_the_one_of_this_version() {
+        let machine = Machine { processors: 3, physical_pages: 1 << 20, signature: 0x906EA };
+        let facts = Facts { machine: &machine, vendor: "V", processor: "P", mhz: 1, computer: "C", guid: GUID };
+        let hash = format!("{:?}", steps(&facts))
+            .bytes()
+            .fold(0xcbf2_9ce4_8422_2325u64, |hash, b| (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+        assert_eq!(PRINT, hash, "登记项变了：PRINT 改成 {hash:#x}");
+    }
 
     const COMPUTER: &str = "DESKTOP-K4E1N2E";
     const GUID: &str = "0a1b2c3d-0000-4000-8000-0123456789ab";
@@ -459,7 +473,7 @@ mod tests {
         let mut tree = crate::registrar::Tree::new("S-1-5-21-1");
         tree.register(&steps(&facts));
         let registry = Registry::new("S-1-5-21-1");
-        assert!(registry.attach_seed(tree.to_bytes().into(), 0));
+        assert!(registry.attach_seed(std::sync::Arc::new(tree.to_bytes()), 0));
         registry
     }
 

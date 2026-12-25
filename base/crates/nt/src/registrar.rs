@@ -593,7 +593,7 @@ mod tests {
         tree.register(&steps(r"C:\windows\system32\a.dll"));
         tree.register_low(&steps(r"C:\windows\syswow64\a.dll"));
         let registry = crate::registry::Registry::new("S-1");
-        assert!(registry.attach_seed(tree.to_bytes().into(), 7));
+        assert!(registry.attach_seed(std::sync::Arc::new(tree.to_bytes()), 7));
         let read = |path: &str| {
             let path: Vec<u16> = format!(r"\REGISTRY\MACHINE\SOFTWARE\Classes\{path}").encode_utf16().collect();
             registry.open(None, &path, 0).unwrap().text(&[]).unwrap()
@@ -617,7 +617,7 @@ mod tests {
         tree.register(&parse("HKCU { Software { Gone { val v = s 'x' } } }").unwrap());
         tree.register(&parse("HKCU { Software { Delete Gone } }").unwrap());
         let registry = Registry::new("S-1-5-21-1");
-        assert!(registry.attach_seed(tree.to_bytes().into(), 0));
+        assert!(registry.attach_seed(std::sync::Arc::new(tree.to_bytes()), 0));
         let open = |name: &str| registry.open(None, &wide(name), 0);
         let server =
             open(r"\Registry\Machine\Software\Classes\CLSID\{bcde0395-e52f-467c-8e3d-c4579291692e}\InprocServer32")

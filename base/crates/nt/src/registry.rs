@@ -18,6 +18,7 @@ use crate::handles::{Handle, Handles, Opened};
 use crate::names::key as fold;
 use crate::registrar::REG_LINK;
 use crate::{Host, Object, Status};
+use tree::Held;
 
 pub mod ledger;
 pub mod tree;
@@ -217,14 +218,19 @@ enum Step {
 }
 
 /// 还没展开的一把键
-#[derive(Debug)]
 struct Seed {
     /// 种子（[`crate::seed`]）里的：整串字节和它在里面的位置。程序自己建的没有
-    base: Option<(Arc<[u8]>, usize)>,
+    base: Option<(Held, usize)>,
     /// 程序改过的（[`tree`]），盖在种子上面
     over: Option<tree::Over>,
     /// 什么时候建的：展开出来的键都说是那时写的，几个进程答的一样
     time: u64,
+}
+
+impl std::fmt::Debug for Seed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Seed({:?}, {:?}, {})", self.base.as_ref().map(|(_, at)| at), self.over, self.time)
+    }
 }
 
 #[derive(Debug)]
@@ -325,7 +331,8 @@ fn grow(key: &Key, state: &mut State, seed: &Seed) {
     }
 }
 
-fn grow_base(key: &Key, state: &mut State, seed: &Arc<[u8]>, at: usize, time: u64) {
+fn grow_base(key: &Key, state: &mut State, held: &Held, at: usize, time: u64) {
+    let seed = (**held).as_ref();
     // 坏的种子读不出来：当它没有
     let Some(node) = crate::seed::read(seed, at) else { return };
     // 种子里没有单记哪把是链接：有目标那个值的就是（程序写进普通键里的同名值不进种子，只有登记时的进）
@@ -338,7 +345,7 @@ fn grow_base(key: &Key, state: &mut State, seed: &Arc<[u8]>, at: usize, time: u6
     }
     for at in node.children {
         let Some(name) = crate::seed::name(seed, at) else { continue };
-        let child_seed = Seed { base: Some((Arc::clone(seed), at)), over: None, time };
+        let child_seed = Seed { base: Some((Arc::clone(held), at)), over: None, time };
         let folded = fold(&name);
         match state.children.binary_search_by(|c| c.folded.cmp(&folded)) {
             Ok(found) => {
@@ -963,8 +970,8 @@ impl Registry {
     /// 接上种子（[`crate::seed`]，ADR 0262）：根键连着种子的根，之后用到哪把键才展开哪把。种子的根要叫 `REGISTRY`，
     /// 读不出来答 false、什么也不接。要在程序碰注册表以前接。
     /// `time` 是种子什么时候建的（从 1601 年起的 100 纳秒数）
-    pub fn attach_seed(&self, bytes: Arc<[u8]>, time: u64) -> bool {
-        let fits = crate::seed::read(&bytes, 0).is_some_and(|root| same_name(&root.name, &self.root.name()));
+    pub fn attach_seed(&self, bytes: Held, time: u64) -> bool {
+        let fits = crate::seed::read((*bytes).as_ref(), 0).is_some_and(|root| same_name(&root.name, &self.root.name()));
         if fits {
             let mut root = raw_lock(&self.root);
             (root.written, root.seed) = (time, Some(Seed { base: Some((bytes, 0)), over: None, time }));
@@ -1214,7 +1221,7 @@ mod tests {
         make(r"\REGISTRY\MACHINE\SOFTWARE\Classes\CLSID\{one}", 0).set_value(&wide("名字"), 3, &[1, 2, 3]).unwrap();
         make(r"\REGISTRY\MACHINE\SOFTWARE\Classes\gone", REG_OPTION_VOLATILE);
         r.create_font_replacements_key(USER, 0);
-        assert!(again.attach_seed(r.to_seed().into(), 0));
+        assert!(again.attach_seed(Arc::new(r.to_seed()), 0));
         let one = open(&again, None, r"\Registry\Machine\Software\Classes\CLSID\{ONE}").unwrap();
         let answer = one.query_value(&wide("名字"), KEY_VALUE_PARTIAL_INFORMATION).unwrap();
         assert_eq!(answer.bytes[4..], [3, 0, 0, 0, 3, 0, 0, 0, 1, 2, 3]);
