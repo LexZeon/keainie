@@ -141,6 +141,7 @@ narrow.c	narrow/windows-2025.tsv	76	-lgdi32 -luser32
 narrow.c	narrow32/windows-2025.tsv	78	-m32 -lgdi32 -luser32
 two/fore.c	two/fore.windows-2025.txt	38	-luser32
 two/full.c	two/full.windows-2025.txt	6	-luser32
+two/order.c	two/order.windows-2025.txt	26	-luser32
 shape.c	shape/windows-2025.tsv	25	-lgdi32 -luser32
 shape.c	shape32/windows-2025.tsv	23	-m32 -lgdi32 -luser32
 events.c	events/windows-2025.tsv	15	-lgdi32 -luser32

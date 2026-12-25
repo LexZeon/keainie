@@ -8041,7 +8041,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         // 摆到谁下面：不是那几个特别的，就要是还在的窗口（`Window/zo_after_gone`，矩形也不动），带 SWP_NOZORDER 用不上也一样
         // （`Window/out_after_gone_nozorder`）
-        if !matches!(pos.after as u32 as i32, -2..=1) && self.windows.full(pos.after).is_none() {
+        if !matches!(pos.after as u32 as i32, -2..=1) && self.windows.peek(pos.after).is_none() {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         }

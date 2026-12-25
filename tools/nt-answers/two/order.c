@@ -147,7 +147,7 @@ static void busy(int op)
     int is = 0, rect = 0, list = 0, front = 0, set = 0; HWND p = make(0, NULL, SW_SHOW); s->stop = 0;
     open_child(); ask(NEW, 0, 0, 0, SW_SHOW); ask(FRONT, 0, 0, 0, 0); pump(300); HWND c = s->w[0]; RECT r; BOOL came = GetForegroundWindow() == c;
     ask(op, 0, 0, 0, 0);
-    for (DWORD until = GetTickCount() + 2000; GetTickCount() < until;) for (int i = 0; i < 2000; i++) {
+    for (DWORD until = GetTickCount() + 700; GetTickCount() < until;) for (int i = 0; i < 2000; i++) {
         is += !IsWindow(c); rect += !GetWindowRect(c, &r); if (!(i & 63)) list += !listed(c);
         if (came) { front += GetForegroundWindow() != c; set += !SetForegroundWindow(c); }
     }

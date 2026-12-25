@@ -1,0 +1,27 @@
+ORD/rise how 0 came 1 over 0 first 0 front 1
+ORD/rise how 0 came 1 last over
+ORD/rise how 0 came 0 over 60 first 1 front 1
+ORD/rise how 0 came 0 last over
+ORD/rise how 1 came 1 over 0 first 0 front 1
+ORD/rise how 1 came 1 last over
+ORD/rise how 1 came 0 over 60 first 1 front 0
+ORD/rise how 1 came 0 last over
+ORD/msg 0 top 1 1 a over b, notopmost 1 1 b over a
+ORD/msg 1 top 1 1 a over b, notopmost 1 1 b over a
+ORD/msg 2 top 1 1 a over b, notopmost 1 1 b over a
+ORD/msg 3 top 1 1 a over b, notopmost 1 1 b over a
+ORD/msg 4 top 1 1 a over b, notopmost 1 1 b over a
+ORD/after mine under theirs 1 e=777 at 33,44 155x166 just under
+ORD/after mine nozorder 1 e=777 at 35,46 157x168 just under
+ORD/after theirs under mine 1 e=777 at 37,48 159x170 just under
+ORD/after theirs nozorder 1 e=777 at 39,50 161x172 just under
+ORD/after theirs by them 1 e=0 at 33,44 155x166 just under
+ORD/after under gone 0 e=1400 at 35,46 157x168 over
+ORD/after gone nozorder 0 e=1400 at 35,46 157x168 over
+ORD/after deferred 1 e=777 at 5,6 165x176 just under
+ORD/dead is 0 list 0 rect 0 thread 0 next 0 front 0
+ORD/busy 0 missed is 0 rect 0 list 0 front 0 set 0
+ORD/busy 1 missed is 0 rect 0 list 0 front 0 set 0
+ORD/reuse 10 same 0 alive 0
+ORD/reuse 65 same 0 alive 0
+ORD/reuse 200 same 0 alive 0
