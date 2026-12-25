@@ -1583,7 +1583,7 @@ impl<P: Pages> Space<P> {
         })
     }
 
-    /// 程序那边空着的 `range` 里，头一段 Mac 自己用着、给不了程序的（底座的库、Mac 的堆），齐到 4 KB、不出 `range`。
+    /// 程序那边空着的 `range` 里，头一段 Mac 自己用着、给不了程序的（底座的库、Mac 的堆），不出 `range`。
     /// 答成「空着」的话，先查再要的程序（找离代码近的地方装钩子的、自己挑地方的分配器）查到了却要不到（PH/map_req_low_*_free_but_refused）。
     /// 底座留着的（[`Space::spare`]、[`Space::kept`]）程序要就给，算空着
     fn mac_keeps(&self, range: &Range<u64>) -> Option<Range<u64>> {
@@ -1617,11 +1617,12 @@ impl<P: Pages> Space<P> {
                 continue;
             }
             let end = taken.end.min(next_mine(start));
-            let (start, end) = (down(start, PAGE), up(end, PAGE).min(range.end));
+            // 新的一块总从 64 KB 的边上起，Mac 那段前面不满 64 KB 的零头也要不到，算进去
+            let (start, end) = (down(start, GRANULARITY).max(at), up(end, PAGE).min(range.end));
             match &mut found {
                 Some(found) if start > found.end => break,
                 Some(found) => found.end = end,
-                None => found = Some(start.max(range.start)..end),
+                None => found = Some(start..end),
             }
             at = end;
             if at >= range.end {
@@ -2485,7 +2486,7 @@ mod tests {
         s.pages.mac.borrow_mut().extend([
             MAC..MAC + 0x3000,
             MAC + 0x3000..MAC + 0x5_1000,
-            MAC + 0x8_0000..MAC + 0x9_0000,
+            MAC + 0x8_3000..MAC + 0x9_0000,
         ]);
         let seen = |at: u64| {
             let info = s.query(at).unwrap();
@@ -2494,6 +2495,7 @@ mod tests {
         assert_eq!(seen(MAC - 0x10_0000), (MEM_FREE, 0x10_0000, 0));
         assert_eq!(seen(MAC + 0x1000), (MEM_RESERVE, 0x5_0000, MAC + 0x1000));
         assert_eq!(seen(MAC + 0x5_1000), (MEM_FREE, 0x2_f000, 0));
+        assert_eq!(seen(MAC + 0x8_1000), (MEM_RESERVE, 0xf000, MAC + 0x8_1000));
         // 在空地里要一块再放掉：那一段又是空的，要得到
         let at = MAC + 0x6_0000;
         for _ in 0..2 {
