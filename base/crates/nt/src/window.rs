@@ -1297,24 +1297,41 @@ pub fn asks_min_max(style: u32) -> bool {
 }
 
 /// 默认的非客户区处理：窗口矩形 `window` 换成客户区（见模块说明）。边框比窗口还大时客户区是空的。
-/// 显示着的滚动条右边、下边各让出 SM_CXVSCROLL、SM_CYHSCROLL（真 Windows 的 `Window/scroll_fresh`：200 宽的让成 183）
+/// 显示着的滚动条右边、下边各让出 SM_CXVSCROLL、SM_CYHSCROLL（真 Windows 的 `Window/scroll_fresh`：200 宽的让成 183）。
+///
+/// 放不下的不让（真 Windows 的 `ClientSmall/*`，二十种样式、宽高各二十二样）：
+/// - 边框、标题栏、菜单栏总是让，让过头的那一边当 0；
+/// - 客户区边框：剩下的宽、高都放得下两边（4）才让；
+/// - 滚动条：让客户区边框以前就是空的，两条都不让；竖的要剩下的宽够 17，横的要剩下的高比 17 还多。
+///
+/// 0 高的窗口显示、藏起滚动条，客户区因此一样大，不会再发 WM_SIZE：在 WM_SIZE 里显示滚动条的控件（RichEdit）才停得下来
+/// （`RichSmall/*`）
 pub fn client_rect(style: u32, ex_style: u32, menu: bool, window: Rect) -> Rect {
     // 最小化的没有客户区（真 Windows 的 `Window/zm_min`：客户区 0×0，左上角就是窗口的）
     if style & WS_MINIMIZE != 0 {
         return Rect { right: window.left, bottom: window.top, ..window };
     }
-    let (x, y, caption) = frame(style, ex_style);
-    let bar = if menu { system_metric(15, &Screen::FALLBACK) } else { 0 };
-    let vertical = if style & WS_VSCROLL != 0 { system_metric(2, &Screen::FALLBACK) } else { 0 };
-    let horizontal = if style & WS_HSCROLL != 0 { system_metric(3, &Screen::FALLBACK) } else { 0 };
-    let left = window.left + x;
-    let top = window.top + y + caption + bar;
-    Rect {
-        left,
-        top,
-        right: (window.right - x - vertical).max(left),
-        bottom: (window.bottom - y - horizontal).max(top),
+    let metric = |index| system_metric(index, &Screen::FALLBACK);
+    let (x, y, caption) = frame(style, ex_style & !WS_EX_CLIENTEDGE);
+    let (left, top) = (window.left + x, window.top + y + caption + if menu { metric(15) } else { 0 });
+    let mut client = Rect { left, top, right: (window.right - x).max(left), bottom: (window.bottom - y).max(top) };
+    let empty = client.width() == 0 || client.height() == 0;
+    let (edge_x, edge_y) = (metric(45), metric(46));
+    if ex_style & WS_EX_CLIENTEDGE != 0 && client.width() >= 2 * edge_x && client.height() >= 2 * edge_y {
+        client = Rect {
+            left: client.left + edge_x,
+            top: client.top + edge_y,
+            right: client.right - edge_x,
+            bottom: client.bottom - edge_y,
+        };
     }
+    if style & WS_VSCROLL != 0 && !empty && client.width() >= metric(2) {
+        client.right -= metric(2);
+    }
+    if style & WS_HSCROLL != 0 && !empty && client.height() > metric(3) {
+        client.bottom -= metric(3);
+    }
+    client
 }
 
 /// 窗口矩形去掉边框、标题栏剩下的那块（菜单栏、客户区边框、滚动条、客户区都在里面）。Mac 那一半自己画边框和标题栏，
@@ -1841,6 +1858,48 @@ mod tests {
         let vertical = client_rect(WS_CHILD | WS_VSCROLL, 0, false, window);
         assert_eq!((vertical.width(), vertical.height()), (183, 80));
         assert_eq!(window_rect(WS_CHILD | WS_VSCROLL, 0, false, window, 96), window);
+    }
+
+    /// 放不下的边框、滚动条不让（真 Windows 的 `ClientSmall/*`）：样式、扩展样式、窗口宽高、客户区（左、上、宽、高）
+    #[test]
+    fn a_window_too_small_for_its_bars_keeps_its_client_area() {
+        const V: u32 = WS_CHILD | WS_VSCROLL;
+        const H: u32 = WS_CHILD | WS_HSCROLL;
+        const EDGE: u32 = WS_EX_CLIENTEDGE;
+        let cases = [
+            // 空的不让；竖的够 17 就让，横的要比 17 还多
+            ((V, 0), (100, 0), (0, 0, 100, 0)),
+            ((V, 0), (100, 1), (0, 0, 83, 1)),
+            ((V, 0), (16, 100), (0, 0, 16, 100)),
+            ((V, 0), (17, 100), (0, 0, 0, 100)),
+            ((V | H, 0), (100, 17), (0, 0, 83, 17)),
+            ((V | H, 0), (100, 18), (0, 0, 83, 1)),
+            ((V | H, 0), (0, 100), (0, 0, 0, 100)),
+            // 客户区边框两边都放得下才让；空不空看让它以前的
+            ((WS_CHILD, EDGE), (3, 100), (0, 0, 3, 100)),
+            ((WS_CHILD, EDGE), (4, 100), (2, 2, 0, 96)),
+            ((WS_CHILD, EDGE), (100, 3), (0, 0, 100, 3)),
+            ((V, EDGE), (100, 0), (0, 0, 100, 0)),
+            ((V, EDGE), (100, 3), (0, 0, 83, 3)),
+            ((V, EDGE), (100, 4), (2, 2, 79, 0)),
+            ((V, EDGE), (20, 100), (2, 2, 16, 96)),
+            ((V, EDGE), (21, 100), (2, 2, 0, 96)),
+            // 别的边框总是让，让过头的当 0
+            ((V | WS_BORDER, EDGE), (2, 100), (1, 1, 0, 98)),
+            ((V | WS_BORDER, EDGE), (100, 5), (1, 1, 81, 3)),
+            ((WS_OVERLAPPEDWINDOW | WS_VSCROLL | WS_HSCROLL, EDGE), (19, 100), (8, 31, 3, 44)),
+            ((WS_OVERLAPPEDWINDOW | WS_VSCROLL | WS_HSCROLL, EDGE), (100, 39), (8, 31, 84, 0)),
+            ((WS_OVERLAPPEDWINDOW | WS_VSCROLL | WS_HSCROLL, EDGE), (100, 40), (8, 31, 67, 1)),
+        ];
+        for ((style, ex_style), (wide, high), (left, top, width, height)) in cases {
+            let window = Rect { left: 1000, top: 500, right: 1000 + wide, bottom: 500 + high };
+            let client = client_rect(style, ex_style, false, window);
+            assert_eq!(
+                (client.left - 1000, client.top - 500, client.width(), client.height()),
+                (left, top, width, height),
+                "{style:#x} {ex_style:#x} {wide}×{high}"
+            );
+        }
     }
 
     /// 父窗口挪了：子孙的矩形（屏幕坐标）跟着挪，别的窗口不动（文档「Window Features」：子窗口的位置从父窗口客户区的左上角算）

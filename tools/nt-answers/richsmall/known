@@ -1,0 +1,10 @@
+# 借来的 riched20、msftedit 自己的：里头多套一层 WM_WINDOWPOSCHANGED（deepest），有客户区边框又是 0 高时把页算成 -1（page、more、多显示一回）
+RichSmall/20_0_1 0 高、有客户区边框：页算成 -1
+RichSmall/20_1_1 0 高、有客户区边框：页算成 -1
+RichSmall/50_0_0 多套一层
+RichSmall/50_0_1 0 高、有客户区边框：页算成 -1
+RichSmall/50_1_0 多套一层
+RichSmall/50_1_1 0 高、有客户区边框：页算成 -1
+RichSmall/50_2_1 多套一层
+RichSmall/50_3_0 多套一层
+RichSmall/50_3_1 多套一层

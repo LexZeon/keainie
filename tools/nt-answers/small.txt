@@ -184,3 +184,6 @@ nesting.c	nesting/windows-2025.tsv	20	-luser32
 nesting.c	nesting32/windows-2025.tsv	20	-m32 -luser32
 activating.c	activating/windows-2025.tsv	177	-luser32
 activating.c	activating32/windows-2025.tsv	177	-m32 -luser32
+scrollpage.c	scrollpage/windows-2025.tsv	59	-luser32 -lgdi32
+clientsmall.c	clientsmall/windows-2025.tsv	441	-lgdi32 -luser32
+richsmall.c	richsmall/windows-2025.tsv	12	-lgdi32 -luser32
