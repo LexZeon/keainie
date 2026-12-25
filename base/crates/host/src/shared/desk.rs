@@ -72,7 +72,7 @@ mod tests {
     use super::super::tests::{table, ONE_AT_A_TIME};
     use super::*;
     use base_nt::desk::Card;
-    use base_nt::window::{Range, Windows, BLOCK};
+    use base_nt::window::{Windows, BLOCK};
     use std::sync::{Arc, PoisonError};
     use std::time::{Duration, Instant};
 
@@ -85,11 +85,11 @@ mod tests {
         (shared, windows)
     }
 
-    /// 段里第 `at` 格的窗口的牌，在第几格
-    fn card(range: Range, at: usize, z: u64) -> (usize, Card) {
-        let index = range.block * BLOCK + at;
-        let hwnd = u32::from(range.uses + 1) << 16 | (index * 2 + 0x20) as u32;
-        (index, Card { hwnd, thread: 0x1234, z, ..Card::default() })
+    /// 段里第 `at` 格再开一扇窗口，它的牌，在第几格
+    fn card(shared: &Shared, block: usize, at: usize) -> (usize, Card) {
+        let (index, desk) = (block * BLOCK + at, shared.desk());
+        let hwnd = u32::from(desk.used(index) + 1) << 16 | (index * 2 + 0x20) as u32;
+        (index, Card { hwnd, thread: 0x1234, z: desk.rise(), ..Card::default() })
     }
 
     /// `card` 那张牌写到第几步的那个字
@@ -121,8 +121,14 @@ mod tests {
     fn child_shows() {
         let Some(path) = std::env::var_os("KEAINIE_DESK_TEST_TABLE") else { return };
         let shared = Shared::open(std::path::Path::new(&path)).unwrap();
-        let (desk, range) = (shared.desk(), shared.claim_range().unwrap());
-        let cards = [0, 1, 2].map(|at| card(range, at, desk.rise()));
+        let (desk, block) = (shared.desk(), shared.claim_range().unwrap());
+        // 头一格以前开关过很多回
+        for _ in 0..200 {
+            let (index, before) = card(&shared, block, 0);
+            desk.show(index, before);
+            desk.show(index, Card::default());
+        }
+        let cards = [0, 1, 2].map(|at| card(&shared, block, at));
         cards.iter().for_each(|(index, card)| desk.show(*index, *card));
         desk.set_front(cards[0].1.hwnd);
         let step = step_of(&shared, &cards[2].1);
@@ -152,11 +158,11 @@ mod tests {
         assert_eq!((me.everywhere_on(0), me.peek(front.into()), me.card(behind.into())), (vec![], None, None));
         assert_eq!(me.last_seen(front.into()).map(|w| w.hwnd), Some(front), "交前台要看它生前在哪");
         let (shared, next) = process(&path);
-        let range = shared.claim_range().unwrap();
+        let block = shared.claim_range().unwrap();
         assert_eq!(next.last_seen(front.into()), None, "占到那一段的收掉了");
-        let (index, new) = card(range, 0, shared.desk().rise());
+        let (index, new) = card(shared, block, 0);
         shared.desk().show(index, new);
-        assert_eq!((new.hwnd & 0xffff, new.hwnd == front), (front & 0xffff, false));
+        assert_eq!((new.hwnd & 0xffff, front >> 16, new.hwnd >> 16), (front & 0xffff, 201, 202));
         assert_eq!((me.everywhere_on(0), me.peek(front.into())), (vec![new.hwnd], None));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
@@ -177,8 +183,7 @@ mod tests {
         assert!(start.elapsed() < Duration::from_secs(1), "一百回用了 {:?}", start.elapsed());
         kill(child);
         let (shared, _next) = process(&path);
-        let range = shared.claim_range().unwrap();
-        let (index, new) = card(range, 2, shared.desk().rise());
+        let (index, new) = card(shared, shared.claim_range().unwrap(), 2);
         assert_eq!(shared.desk().look(index), None);
         shared.desk().show(index, new);
         assert_eq!((new.hwnd & 0xffff, me.peek(new.hwnd.into())), (half & 0xffff, Some(new)));
@@ -195,7 +200,7 @@ mod tests {
         assert_eq!(me.everywhere_on(0), []);
         let later = Shared::open(&path).unwrap();
         let before = later.range_changes();
-        let (index, new) = card(later.claim_range().unwrap(), 0, later.desk().rise());
+        let (index, new) = card(&later, later.claim_range().unwrap(), 0);
         later.desk().show(index, new);
         assert_eq!((me.everywhere_on(0), me.peek(new.hwnd.into())), (vec![new.hwnd], Some(new)));
         later.forget_ranges(later.slot().unwrap());
@@ -210,11 +215,10 @@ mod tests {
         let (path, hog) = table("desk-full");
         let (mine, me) = process(&path);
         let first = mine.claim_range().unwrap();
-        let (index, one) = card(first, 0, mine.desk().rise());
+        let (index, one) = card(mine, first, 0);
         mine.desk().show(index, one);
         while hog.claim_range().is_some() {}
-        let last = Range { block: BLOCKS - 1, uses: 0 };
-        let (index, end) = card(last, BLOCK - 1, hog.desk().rise());
+        let (index, end) = card(&hog, BLOCKS - 1, BLOCK - 1);
         hog.desk().show(index, end);
         assert_eq!((mine.claim_range(), me.everywhere_on(0)), (None, vec![end.hwnd]));
         let (_, other) = process(&path);
@@ -222,8 +226,7 @@ mod tests {
         hog.die();
         std::thread::sleep(Duration::from_millis(6));
         assert_eq!(other.everywhere_on(0), [one.hwnd]);
-        let again = mine.claim_range().unwrap();
-        assert_eq!((again.block, again.uses != 0), (1, true));
+        assert_eq!(mine.claim_range(), Some(1));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }

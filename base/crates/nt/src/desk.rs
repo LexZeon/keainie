@@ -43,6 +43,9 @@ const CARD: usize = 32;
 const FACE: usize = 15;
 /// 第二份从哪起：和第一份不在同一条缓存行上
 const SECOND: usize = 16;
+/// 最后一个字：这一格的窗口句柄高 16 位用到几了（[`Desk::used`]）
+const USED: usize = SECOND + FACE;
+const _: () = assert!(USED < CARD && FACE < SECOND);
 /// 一共几个字
 pub const WORDS: usize = CARDS + BLOCKS * BLOCK * CARD;
 
@@ -309,6 +312,10 @@ impl Desk {
     pub fn show(&self, index: usize, card: Card) {
         let Some(place) = self.card(index) else { return };
         let new = card.to_words();
+        // 先记：写到一半被杀，这个句柄也算用过了
+        if card.hwnd != 0 && place[USED].load(Ordering::Relaxed) != u64::from(card.hwnd >> 16) {
+            place[USED].store((card.hwnd >> 16).into(), Ordering::Relaxed);
+        }
         let (first, second) = (&place[1..=FACE], &place[SECOND..SECOND + FACE]);
         // `first`、`second` 都是 `new`；两份一不一样
         let (mut same, mut whole) = (true, true);
@@ -368,6 +375,13 @@ impl Desk {
         }
     }
 
+    /// 窗口表第 `index` 格的句柄高 16 位用到几了，从来没用过的是 0。牌收掉了它还在：占到这一段的下一个进程从这里接着数，
+    /// 别的进程手里的旧句柄不会又指着它的新窗口（文档「IsWindow」的 Remarks 说句柄会重用；真 Windows 2025 的 two/order.c 的 `reuse`：
+    /// 同一格开关两百回以后进程没了，下一个进程的窗口一个也不和它的重）
+    pub fn used(&self, index: usize) -> u16 {
+        self.card(index).map_or(0, |place| place[USED].load(Ordering::Relaxed) as u16)
+    }
+
     /// 第 `block` 段上的牌都收掉：占着它的进程走了，或者刚占到、上一个主人没收
     pub fn clear_block(&self, block: usize) {
         (block * BLOCK..(block + 1) * BLOCK).for_each(|index| self.show(index, Card::default()));
@@ -379,12 +393,12 @@ pub(crate) mod tests {
     use super::*;
     use std::sync::Arc;
 
-    /// 几张窗口表合用的一块
     /// 窗口表第 `index` 格的牌上写着句柄的那个字
     pub(crate) fn hwnd_of(index: usize) -> usize {
         CARDS + index * CARD + 1
     }
 
+    /// 几张窗口表合用的一块
     pub(crate) fn shared() -> &'static [AtomicU64] {
         Box::leak((0..WORDS).map(|_| AtomicU64::new(0)).collect())
     }

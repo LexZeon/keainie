@@ -709,7 +709,7 @@ pub const GW_CHILD: u32 = 5;
 pub const GW_ENABLEDPOPUP: u32 = 6;
 
 /// 窗口句柄整个桌面一份（tools/nt-answers/firefox/xwin.c 的 `handle_differs`：别的进程的窗口，低 16 位也不和自己的一样），
-/// 所以每个进程要多少窗口就一段一段地占：一段 [`BLOCK`] 个，谁占了哪段记在几个进程共用的表里（[`Range::owner`]）
+/// 所以每个进程要多少窗口就一段一段地占：一段 [`BLOCK`] 个，谁占了哪段记在几个进程共用的表里（[`Claim`]）
 pub const BLOCK: usize = 64;
 /// 一共几段（末尾不满一段的 48 个不用）
 pub const BLOCKS: usize = MOST / BLOCK;
@@ -718,17 +718,11 @@ pub const BLOCKS: usize = MOST / BLOCK;
 /// 开到第 9999 扇为止，错误码 1158，别的进程照样开）
 const BLOCKS_EACH: usize = 10_000 / BLOCK;
 
-/// 占到的一段
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Range {
-    /// 第几段
-    pub block: usize,
-    /// 句柄的高 16 位从几往后数：以前占过这段的进程没了，它的旧句柄不会又指着新窗口
-    pub uses: u16,
-}
+/// 句柄的高 16 位从 1 数到这里再从头来：最高位留着不用，句柄当 32 位有符号数扩展时不会变成负的
+const USES: u16 = 0x3fff;
 
-/// 再占一段：答 None 是满了
-pub type Claim = Box<dyn Fn() -> Option<Range> + Send + Sync>;
+/// 再占一段，答第几段；答 None 是满了
+pub type Claim = Box<dyn Fn() -> Option<usize> + Send + Sync>;
 
 /// 顶层窗口在 Z 序里的地方，越大越在上面（[`Windows::rank`]）：置顶的一层在上，同一层里看 Z 值
 pub type Rank = (bool, u64);
@@ -1036,19 +1030,20 @@ impl Windows {
         if slots.len() >= BLOCKS_EACH * BLOCK {
             return None;
         }
-        let range = match self.claim.get() {
+        let block = match self.claim.get() {
             Some(claim) => claim()?,
-            None => Range { block: slots.len() / BLOCK, uses: 0 },
+            None => slots.len() / BLOCK,
         };
-        if range.block >= BLOCKS {
+        if block >= BLOCKS {
             return None;
         }
         // 占着它的上一个进程可能没来得及收
-        self.desk().clear_block(range.block);
-        let first = range.block * BLOCK;
+        let desk = self.desk();
+        desk.clear_block(block);
+        let first = block * BLOCK;
         slots.extend((first..first + BLOCK).map(|index| Slot {
             index,
-            uses: range.uses,
+            uses: desk.used(index),
             window: None,
             z: 0,
             kids: Vec::new(),
@@ -1073,7 +1068,7 @@ impl Windows {
         let at = slots.iter().position(|slot| slot.window.is_none())?;
         let parent = window.parent;
         let slot = &mut slots[at];
-        slot.uses = slot.uses.wrapping_add(1).max(1);
+        slot.uses = slot.uses % USES + 1;
         slot.window = Some(window);
         slot.z = z;
         // 上一个窗口比它的子窗口先没的，还留着
@@ -1903,7 +1898,7 @@ mod tests {
             let world = Arc::new(World { living: [true.into(), true.into()], changes: 0.into(), asked: 0.into() });
             let tables = [0, 1].map(|me| {
                 let windows = Windows::new();
-                windows.claim_from(Box::new(move || Some(Range { block: me, uses: 0 })));
+                windows.claim_from(Box::new(move || Some(me)));
                 windows.share(Arc::new(Desk::over(words).unwrap()), Box::new(Rest(1 - me, world.clone())));
                 windows
             });
@@ -1915,10 +1910,10 @@ mod tests {
             self.world.living[1].store(false, Ordering::Relaxed);
         }
 
-        /// 又来一个进程，占下第 1 个进程以前的段（宿主的 claim_range：收掉牌，高 16 位往后挪，换的回数加一）
+        /// 又来一个进程，占下第 1 个进程以前的段（宿主的 claim_range：换的回数加一）
         fn start(&self) -> Windows {
             let windows = Windows::new();
-            windows.claim_from(Box::new(|| Some(Range { block: 1, uses: 0x40 })));
+            windows.claim_from(Box::new(|| Some(1)));
             let _ = windows.desk.set(Arc::new(Desk::over(self.words).unwrap()));
             self.world.living[1].store(true, Ordering::Relaxed);
             self.world.changes.fetch_add(1, Ordering::Relaxed);
@@ -1929,6 +1924,27 @@ mod tests {
         fn open(&self, which: usize, owner: u32) -> u32 {
             let thread = 0x100 + which as u64;
             self.tables[which].add(Window { style: WS_VISIBLE, owner, thread, ..plain() }).unwrap()
+        }
+    }
+
+    /// 一个进程开了又关很多回以后没了：占到同一段的下一个进程的句柄，和它用过的一个也不重（two/order.c 的 `reuse`）。数到头从 1 再来
+    #[test]
+    fn handles_of_a_gone_process_do_not_come_back() {
+        for times in [1, 64, 65, 200, 0x3ffe, 0x3fff] {
+            let pair = Pair::new();
+            let mut last = 0;
+            for time in 0..times {
+                if time != 0 {
+                    pair.tables[1].remove(last.into());
+                }
+                last = pair.open(1, 0);
+            }
+            let beside = pair.open(1, 0);
+            pair.kill();
+            let next = pair.start();
+            let new = [0, 1].map(|_| next.add(plain()).unwrap());
+            assert_eq!(new.map(|h| h & 0xffff), [last, beside].map(|h| h & 0xffff), "同样的两格");
+            assert_eq!(new.map(|h| h >> 16), [times % 0x3fff + 1, 2], "开关了 {times} 回");
         }
     }
 

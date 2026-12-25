@@ -764,7 +764,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.place.start_on(path);
     }
 
-    /// 以后窗口句柄的段向 `claim` 要（[`base_nt::window::Range`]），不和别的进程的重。要在开第一个窗口以前
+    /// 以后窗口句柄的段向 `claim` 要（[`base_nt::window::Claim`]），不和别的进程的重。要在开第一个窗口以前
     pub fn set_window_ranges(&self, claim: base_nt::window::Claim) {
         self.windows.claim_from(claim);
     }

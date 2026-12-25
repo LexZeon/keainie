@@ -813,15 +813,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
-    /// 窗口句柄的段：两个进程占到的不一样，拿着句柄问得到是谁的；没了的人的段给别人时高 16 位换了，旧句柄不会指着新窗口
+    /// 窗口句柄的段：两个进程占到的不一样，拿着句柄问得到是谁的；没了的人的段给别人
     #[test]
     fn window_ranges_belong_to_one_process_at_a_time() {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
         let (path, a) = table("ranges");
         let b = Shared::open(&path).unwrap();
         let (first, second, third) = (a.claim_range().unwrap(), b.claim_range().unwrap(), a.claim_range().unwrap());
-        assert_eq!([first.block, second.block, third.block], [0, 1, 2]);
-        assert_eq!([first.uses, second.uses], [0, 0]);
+        assert_eq!([first, second, third], [0, 1, 2]);
         let me = Some(std::process::id());
         assert_eq!([0, 1, 2, 3].map(|block| a.range_owner(block)), [None, me, None, None]);
         assert_eq!([0, 1, 2, 3].map(|block| b.range_owner(block)), [me, None, me, None]);
@@ -829,15 +828,12 @@ mod tests {
         assert_eq!(a.range_owner(base_nt::window::BLOCKS), None);
         a.die();
         // a 的槽没人拿着了：它的头一段给下一个来占的
-        let again = b.claim_range().unwrap();
-        assert_eq!(again.block, 0);
-        assert_ne!(again.uses, first.uses);
+        assert_eq!(b.claim_range(), Some(0));
         // 占到 a 那个槽的新进程不会把 a 剩下的那段当成自己的
         let c = Shared::open(&path).unwrap();
         assert!(c.slot().is_some());
         assert_eq!([b.range_owner(2), c.range_owner(2)], [None, None]);
-        let last = c.claim_range().unwrap();
-        assert_eq!((last.block, last.uses == third.uses), (2, false));
+        assert_eq!(c.claim_range(), Some(2));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -855,20 +851,20 @@ mod tests {
     fn processes_beyond_the_first_hundreds_are_told_apart() {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
         let (path, first) = table("crowd");
-        assert_eq!(first.claim_range().map(|range| range.block), Some(0));
+        assert_eq!(first.claim_range(), Some(0));
         let (_some, _more) = (crowd(&path, 1..44), crowd(&path, 45..300));
         // 第 44、300 个槽加一以后低 8 位都是 0x2d：不能当成一个
         let (middle, late) = (Shared::open(&path).unwrap(), Shared::open(&path).unwrap());
-        assert_eq!(middle.claim_range().map(|range| range.block), Some(1));
+        assert_eq!(middle.claim_range(), Some(1));
         late.record_add(FILE, Kind::Section);
         late.hint_add(FILE);
         assert_eq!((middle.slot(), late.slot()), (Some(44), Some(300)));
         assert!(first.others_have(FILE, Kind::Section) && first.others_may_lock(FILE));
-        assert_eq!(late.claim_range().map(|range| range.block), Some(2));
+        assert_eq!(late.claim_range(), Some(2));
         let me = Some(std::process::id());
         assert_eq!([0, 1, 2].map(|block| middle.range_owner(block)), [me, None, me]);
         assert_eq!([0, 1, 2].map(|block| late.range_owner(block)), [me, me, None]);
-        // 它没了：东西都没了，段给下一个，句柄的高 16 位换了；第 44 个的还在
+        // 它没了：东西都没了，段给下一个；第 44 个的还在
         drop(late);
         assert!(!first.others_have(FILE, Kind::Section));
         let next = Shared::open(&path).unwrap();
@@ -876,8 +872,7 @@ mod tests {
         assert_eq!(next.slot(), Some(300));
         assert!(!first.others_may_lock(FILE));
         assert_eq!([1, 2].map(|block| first.range_owner(block)), [me, None]);
-        let again = next.claim_range().unwrap();
-        assert_eq!((again.block, again.uses != 0), (2, true));
+        assert_eq!(next.claim_range(), Some(2));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -889,7 +884,7 @@ mod tests {
         let _others = crowd(&path, 0..SLOTS);
         assert_eq!(ranges::claim_in(Some(&late)), None);
         assert_eq!(late.slot(), None);
-        assert_eq!([0, 1].map(|_| ranges::claim_in(None).map(|range| range.block)), [Some(0), Some(1)]);
+        assert_eq!([0, 1].map(|_| ranges::claim_in(None)), [Some(0), Some(1)]);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
