@@ -545,10 +545,13 @@ mod tests {
             r"Users\Keainie\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup",
             r"Users\Public\Desktop",
             r"ProgramData\Microsoft\Windows\Templates",
+            r"Program Files\Common Files",
+            r"Program Files (x86)\Common Files",
         ] {
             assert!(folders.iter().any(|f| f == want), "{want}");
         }
-        assert!(folders.iter().all(|f| ["Users", "ProgramData"].contains(&f.split('\\').next().unwrap())));
+        let known = ["Users", "ProgramData", "Program Files", "Program Files (x86)"];
+        assert!(folders.iter().all(|f| known.contains(&f.split('\\').next().unwrap())));
     }
 
     /// 版本要和程序问 ntdll 得来的一样：登记项里是几，它就答几

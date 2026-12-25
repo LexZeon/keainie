@@ -394,11 +394,11 @@ impl Tree {
     pub fn new(user: &str) -> Tree {
         let mut root = Node { name: "REGISTRY".into(), ..Node::default() };
         // 用户的 `Software\Classes` 是链接，指着另一份（真 Windows 上开它，名字答 `\REGISTRY\USER\<SID>_Classes`，wowreg.c 的 CU/）
-        let mut at = |path: &str| -> &mut Node { root.walk(&path.split('\\').map(str::to_string).collect::<Vec<_>>()) };
-        at(r"USER\.DEFAULT\Software");
-        at(&format!(r"USER\{user}_Classes\WOW6432Node"));
+        let parts = |path: String| path.split('\\').map(str::to_string).collect::<Vec<_>>();
+        root.walk(&parts(r"USER\.DEFAULT\Software".into()));
+        root.walk(&parts(format!(r"USER\{user}_Classes\WOW6432Node")));
         let classes = Data::Link(format!(r"\REGISTRY\USER\{user}_Classes"));
-        at(&format!(r"USER\{user}\SOFTWARE\Classes")).set(view::LINK_VALUE, &classes);
+        root.walk(&parts(format!(r"USER\{user}\SOFTWARE\Classes"))).set(view::LINK_VALUE, &classes);
         Tree { root, user: user.to_string() }
     }
 
@@ -423,10 +423,11 @@ impl Tree {
             if classes(&full) {
                 full.splice(1..4, [format!("{}_Classes", self.user)]);
             }
-            if low {
-                view::narrow_parts(&full).unwrap_or(full)
-            } else {
-                full
+            // 树的根自己不写在路径里，算哪一边的要从它写起
+            let from_root = || [vec!["REGISTRY".to_string()], full.clone()].concat();
+            match if low { view::narrow_parts(&from_root()) } else { None } {
+                Some(low) => low[1..].to_vec(),
+                None => full,
             }
         };
         let word = |full: &[String], data: &Data| match data {
@@ -583,6 +584,25 @@ mod tests {
     }
 
     /// 跑出来的键树摆成种子，接到注册表上，打开、读值都照脚本写的
+    /// 32 位的 dll 登记的类落在 32 位那边，不碰 64 位那边同一个类；两边共用的（ProgID）是同一把
+    #[test]
+    fn a_32_bit_dll_registers_on_its_own_side() {
+        let script = r"HKCR { NoRemove CLSID { '{1}' { InprocServer32 = s '%MODULE%' } } Prog.1 = s '%MODULE%' }";
+        let steps = |module: &str| parse(&substitute(script, &[("MODULE", module)]).unwrap()).unwrap();
+        let mut tree = Tree::new("S-1");
+        tree.register(&steps(r"C:\windows\system32\a.dll"));
+        tree.register_low(&steps(r"C:\windows\syswow64\a.dll"));
+        let registry = crate::registry::Registry::new("S-1");
+        assert!(registry.attach_seed(tree.to_bytes().into(), 7));
+        let read = |path: &str| {
+            let path: Vec<u16> = format!(r"\REGISTRY\MACHINE\SOFTWARE\Classes\{path}").encode_utf16().collect();
+            registry.open(None, &path, 0).unwrap().text(&[]).unwrap()
+        };
+        assert_eq!(read(r"CLSID\{1}\InprocServer32"), r"C:\windows\system32\a.dll");
+        assert_eq!(read(r"WOW6432Node\CLSID\{1}\InprocServer32"), r"C:\windows\syswow64\a.dll");
+        assert_eq!(read("Prog.1"), r"C:\windows\syswow64\a.dll");
+    }
+
     #[test]
     fn registering_fills_the_registry_through_a_seed() {
         use crate::registry::{Key, Registry};
