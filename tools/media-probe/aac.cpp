@@ -1128,14 +1128,14 @@ static void seeks()
             const std::string title = text("recover_%s_%u", name, many);
             Session r;
             r.start(in_of(s), MFAudioFormat_Float);
-            for (unsigned i = 0; i < 12; i++) r.give(i >= 4 && i < 4 + many ? Bytes(20, 0xff) : s.raw[i], at(s, i), at(s, 1)), r.take();
+            for (unsigned i = 0; i < 12; i++) r.give(i >= 4 && i < 4 + many ? Bytes(s.raw[i].begin(), s.raw[i].begin() + 3) : s.raw[i], at(s, i), at(s, 1)), r.take();
             r.drain(), r.end(title), r.sound(title, 101), r.sound(title + "_after", 101, (4 + many + 2) * 2048);
         }
     for (const char *name : { "mono", "stereo", "he" }) { // 连着坏十帧：一份比一份轻多少（fade_* 是每一份的响度）
         const Stream &s = stream(name);
         Session r;
         r.start(in_of(s), MFAudioFormat_Float);
-        for (unsigned i = 0; i < 16; i++) r.give(i >= 4 && i < 14 ? Bytes(20, 0xff) : s.raw[i % s.raw.size()], at(s, i), at(s, 1)), r.take();
+        for (unsigned i = 0; i < 16; i++) r.give(i >= 4 && i < 14 ? Bytes(s.raw[4].begin(), s.raw[4].begin() + 3) : s.raw[i % s.raw.size()], at(s, i), at(s, 1)), r.take();
         r.drain(), r.end(text("fade_%s", name)), r.sound(text("fade_%s", name), 101);
     }
     // 头几帧没有 SBR，后面才有；反过来的
@@ -1362,6 +1362,21 @@ static void broken()
         r.give(t.data, at(s, 2), one), r.said += r.states(), r.once(), r.take();
         for (unsigned i = 3; i < 6; i++) r.give(s.raw[i], at(s, i), one), r.take();
         r.drain(), r.end(text("broken_%s", t.name)), r.sound(text("broken_%s", t.name), 101), r.sound(text("broken_%s_after", t.name), 101, 4 * 1024);
+    }
+    for (const char *name : { "he", "he2" }) { // 有 SBR 的坏在哪儿：只写着「完」的（ones、only_end）真 Windows 当没给过，别的照补
+        const Stream &from = stream(name);
+        const Bytes &good = from.raw[4];
+        std::vector<Try> ways = { { "cut_1", Bytes(good.begin(), good.begin() + 1) }, { "cut_half", Bytes(good.begin(), good.begin() + (ptrdiff_t)good.size() / 2) }, { "cut_last", Bytes(good.begin(), good.end() - 1) },
+            { "zeros", Bytes(200, 0) }, { "ones", Bytes(200, 0xff) }, { "only_end", Bytes{ 0xe0 } }, { "fill_end", Bits().u(6, 3).u(0, 4).u(7, 3).out }, { "lc_mono", stream("mono").raw[2] }, { "coupling", Bits().u(2, 3).u(0, 4).u(0, 32).u(0, 32).out } };
+        Bytes other = good;
+        other[0] ^= 0x40, ways.push_back({ "first_bit", other }), other = good, other[other.size() / 2] ^= 0x10, ways.push_back({ "middle_bit", other });
+        for (const Try &t : ways) {
+            const std::string title = text("broken_%s_%s", name, t.name);
+            Session r;
+            r.start(in_of(from), MFAudioFormat_Float);
+            for (unsigned i = 0; i < 9; i++) r.give(i == 4 ? t.data : from.raw[i], at(from, i), at(from, 1)), r.take();
+            r.drain(), r.end(title), r.sound(title, 101), r.sound(title + "_after", 101, 7 * 2048);
+        }
     }
     for (const Try &t : tries) { // 头一帧就是坏的
         Session r;
