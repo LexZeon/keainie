@@ -7,15 +7,17 @@
 #include <string.h>
 
 enum { PASS, EAT, EAT_CHILD, EAT_NONE, EAT_OTHER, PASS_NONE, EAT_DISABLE, EAT_HIDE, PASS_CHILD };
-static HWND a, b, ac, bc; static int how, busy, on; static char line[8000];
-static const char *who(HWND h) { return !h ? "0" : h == a ? "a" : h == b ? "b" : h == ac ? "ac" : h == bc ? "bc" : "?"; }
+static HWND a, b, c, ac, bc; static DWORD here; static int how, busy, on, both; static char line[8000];
+static const char *who(HWND h) { return !h ? "0" : h == a ? "a" : h == b ? "b" : h == ac ? "ac" : h == bc ? "bc" : h == c ? "c" : "?"; }
 static void add(const char *s) { if (strlen(line) + strlen(s) + 1 < sizeof line) strcat(line, s); }
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
+    if (GetCurrentThreadId() != here) return DefWindowProcW(h, m, w, l);
     if (on && (m == WM_ACTIVATE || m == WM_SETFOCUS || m == WM_KILLFOCUS || m == WM_NCACTIVATE)) {
         char s[96]; snprintf(s, sizeof s, "%s:%s%lx", who(h), m == WM_ACTIVATE ? "ACT" : m == WM_SETFOCUS ? "SET" : m == WM_KILLFOCUS ? "KILL" : "NC", (unsigned long)(m == WM_ACTIVATE || m == WM_NCACTIVATE ? w : 0)); add(s);
         if (m == WM_SETFOCUS || m == WM_KILLFOCUS) { add("/"); add(who((HWND)w)); } add("("); add(who(GetFocus())); add(") ");
     }
+    if (m == WM_ACTIVATE && h == a && both) return 0;
     if (m == WM_ACTIVATE && h == b && LOWORD(w) && !busy) {
         LRESULT r = 0; busy = 1;
         switch (how) {
@@ -37,9 +39,27 @@ static void pump(void) { MSG m; while (PeekMessageW(&m, 0, 0, 0, PM_REMOVE)) Dis
 static void start(int focus_child) { on = 0; a = make(0, WS_OVERLAPPEDWINDOW | WS_VISIBLE); ac = make(a, WS_CHILD | WS_VISIBLE); b = make(0, WS_OVERLAPPEDWINDOW); bc = make(b, WS_CHILD | WS_VISIBLE); SetForegroundWindow(a); SetFocus(focus_child ? ac : a); pump(); line[0] = 0; on = 1; }
 static void done(const char *name, int k) { pump(); on = 0; printf("Activating/%s_%d\t%sactive=%s focus=%s\n", name, k, line, who(GetActiveWindow()), who(GetFocus())); how = PASS; DestroyWindow(b); DestroyWindow(a); pump(); }
 
+/* 另一条线程的窗口占着前台：这条线程一个活动窗口也没有、焦点是 0 */
+static HANDLE ready, over;
+static DWORD WINAPI front(void *p)
+{
+    MSG m; c = make(0, WS_OVERLAPPEDWINDOW | WS_VISIBLE); SetForegroundWindow(c); while (PeekMessageW(&m, 0, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+    SetEvent(ready); (void)p;
+    while (MsgWaitForMultipleObjects(1, &over, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0) while (PeekMessageW(&m, 0, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+    DestroyWindow(c); return 0;
+}
+static void behind(int k, int active, const char *name)
+{
+    HANDLE t; start(1); ShowWindow(b, SW_SHOWNA); ready = CreateEventW(0, 0, 0, 0); over = CreateEventW(0, 0, 0, 0); t = CreateThread(0, 0, front, 0, 0, 0);
+    while (MsgWaitForMultipleObjects(1, &ready, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0) pump();
+    Sleep(50); pump(); line[0] = 0; add(who(GetActiveWindow())); add(","); add(who(GetFocus())); add(": "); how = k;
+    if (active) SetActiveWindow(b); else SetForegroundWindow(b);
+    done(name, k); SetEvent(over); WaitForSingleObject(t, INFINITE); CloseHandle(t); CloseHandle(ready); CloseHandle(over);
+}
+
 int main(void)
 {
-    WNDCLASSW c; int k; memset(&c, 0, sizeof c); c.lpfnWndProc = proc; c.hInstance = GetModuleHandleW(NULL); c.lpszClassName = L"act"; RegisterClassW(&c);
+    WNDCLASSW k0; int k; memset(&k0, 0, sizeof k0); k0.lpfnWndProc = proc; k0.hInstance = GetModuleHandleW(NULL); k0.lpszClassName = L"act"; RegisterClassW(&k0); here = GetCurrentThreadId();
     for (k = PASS; k <= PASS_CHILD; k++) {
         start(1); how = k; ShowWindow(b, SW_SHOW); done("show", k);
         start(1); ShowWindow(b, SW_SHOWNA); how = k; SetActiveWindow(b); done("active", k);
@@ -67,6 +87,11 @@ int main(void)
         case 6: EnableWindow(ac, FALSE); to = k & 1 ? ac : a; SetFocus(a); break;
         }
         line[0] = 0; SetLastError(0xdead); r = SetFocus(to); e = GetLastError(); snprintf(s, sizeof s, "ret=%s err=%lx ", who(r), e); add(s); done("setfocus", k);
+    }
+    for (k = PASS; k <= PASS_CHILD; k++) {
+        behind(k, 0, "behind"); behind(k, 1, "behind_active");
+        start(1); both = 1; ShowWindow(b, SW_SHOWNA); how = k; SetActiveWindow(b); done("both", k); both = 0;
+        start(1); both = 1; ShowWindow(b, SW_SHOWNA); SetActiveWindow(b); line[0] = 0; how = k; SetActiveWindow(a); SetFocus(ac); SetActiveWindow(b); done("both_back", k); both = 0;
     }
     printf("Activating/END\tok\n"); return 0;
 }

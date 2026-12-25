@@ -47,10 +47,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             if !was_disabled {
                 self.windows.with(u64::from(full), |w| w.style |= WS_DISABLED);
-                // 拿走焦点以前也问 WH_CBT（`Window/cbt_dialog`：建对话框先禁用主人）
-                if thread == Self::thread_id() && self.input.of(thread).focus == full && self.cbt_focus(0) {
-                    self.change_focus(0);
-                }
+            }
+            // 有焦点的拿走，本来就禁用着的也一样（激活时系统补给它的，真 Windows 2025 的 `Activating/restore_6`）；
+            // 拿走以前也问 WH_CBT（`Window/cbt_dialog`：建对话框先禁用主人）
+            if thread == Self::thread_id() && self.input.of(thread).focus == full && self.cbt_focus(0) {
+                self.change_focus(0);
+            }
+            if !was_disabled {
                 self.announce_window(base_nt::win_event::EVENT_OBJECT_STATECHANGE, full);
                 let _ = self.send(full, WM_ENABLE, 0, 0);
             }

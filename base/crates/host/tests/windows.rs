@@ -147,6 +147,7 @@ const MASK_BLT: u32 = 0xdd;
 const PLG_BLT: u32 = 0xde;
 const GRADIENT: u32 = 0xdf;
 const CHAR_WIDTH: u32 = 0xe0;
+const SET_FOCUS: u32 = 0xe1;
 const NOT_IMPLEMENTED: u32 = 0xC000_0002;
 
 const WS_OVERLAPPEDWINDOW: u64 = 0x00CF_0000;
@@ -181,6 +182,8 @@ static CREATE_ANSWER: AtomicI64 = AtomicI64::new(0);
 /// WM_QUERYENDSESSION 改答什么（ADR 0279）；`QUERY_WINDOW` 不是 0 时只有那个窗口改答
 static QUERY_ANSWER: AtomicI64 = AtomicI64::new(0);
 static QUERY_WINDOW: AtomicU32 = AtomicU32::new(0);
+/// 自己接了 WM_ACTIVATE、不交给 DefWindowProc 的窗口
+static KEEPS_ACTIVATE: AtomicU32 = AtomicU32::new(0);
 /// 不带数据的消息，结果放这里带回去
 static RESULT: AtomicI64 = AtomicI64::new(0);
 /// EnumDisplayMonitors 的回调来了几次、每次的回调、显示器、DC、矩形四个数、参数（ADR 0291）
@@ -301,9 +304,17 @@ extern "win64" fn keainie_window_procedure(params: *mut u8, length: u32, out: *m
         type Call = extern "win64" fn(u64, u64, u64, u64, u64, u64, u64) -> u64;
         let def: Call = std::mem::transmute(MESSAGE_STUB.load(Ordering::Relaxed));
         let wparam = params.add(0x18).cast::<u64>().read();
-        let mut result =
-            def(hwnd, u64::from(message), wparam, lparam, 0, u64::from(wine::MESSAGE_CALL_DEF_WINDOW_PROC), 0) as u32
-                as i32 as i64;
+        let kept = message == WM_ACTIVATE && KEEPS_ACTIVATE.load(Ordering::Relaxed) == hwnd as u32;
+        // 接着的不叫 DefWindowProc：发一条它不认得的（WM_NULL）
+        let mut result = def(
+            hwnd,
+            if kept { 0 } else { u64::from(message) },
+            wparam,
+            lparam,
+            0,
+            u64::from(wine::MESSAGE_CALL_DEF_WINDOW_PROC),
+            0,
+        ) as u32 as i32 as i64;
         let instead = match message {
             WM_NCCREATE => NCCREATE_ANSWER.load(Ordering::Relaxed),
             WM_CREATE => CREATE_ANSWER.load(Ordering::Relaxed),
@@ -508,6 +519,7 @@ fn names() -> std::collections::BTreeMap<u32, String> {
         (PLG_BLT, "NtGdiPlgBlt"),
         (GRADIENT, "NtGdiGradientFill"),
         (CHAR_WIDTH, "NtGdiGetCharWidthW"),
+        (SET_FOCUS, "NtUserSetFocus"),
     ]
     .into_iter()
     .map(|(n, s)| (n, s.to_string()))
@@ -737,6 +749,7 @@ fn reset_answers() {
     CREATE_ANSWER.store(0, Ordering::Relaxed);
     QUERY_ANSWER.store(0, Ordering::Relaxed);
     QUERY_WINDOW.store(0, Ordering::Relaxed);
+    KEEPS_ACTIVATE.store(0, Ordering::Relaxed);
 }
 
 fn read_text(slots: &[AtomicU32]) -> String {
@@ -1052,6 +1065,73 @@ fn destroying_the_only_window() {
     assert_eq!(probe.call(probe.destroy_stub, [u64::from(hwnd), 0, 0, 0]), 0);
     assert_eq!(probe.last_error(), 1400);
     assert!(probe.messages().is_empty());
+}
+
+/// 窗口自己接了 WM_ACTIVATE、不交给 DefWindowProc（真 Windows 2025 的 `Activating/show_1`、`setfocus_0`、`setfocus_2`、`focus_self_1`，
+/// tools/nt-answers/activating.c）：处理完焦点还在别处的，系统补给它，WM_KILLFOCUS、WM_SETFOCUS 排在 WM_ACTIVATE 后面；
+/// SetFocus 给禁用的答 0、错误码 87，什么也不发；SetFocus 引起的激活不补，只给一回
+#[test]
+fn a_window_that_keeps_wm_activate_still_gets_the_focus() {
+    use base_nt::window::*;
+    use base_nt::zoom::{SW_SHOWMINIMIZED, SW_SHOWMINNOACTIVE};
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let a = probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0);
+    let b = probe.create(WS_OVERLAPPEDWINDOW, [200, 100, 320, 240], 0);
+    let set_focus = |hwnd: u32| probe.call(stubs(&[SET_FOCUS])[0], [u64::from(hwnd), 0, 0, 0]);
+    let focus = || probe.ask(THREAD_STATE, &[u64::from(wine::THREAD_STATE_FOCUS_WINDOW)]);
+    let told = || -> Vec<(u32, u32, u64)> {
+        let about = [WM_ACTIVATE, WM_KILLFOCUS, WM_SETFOCUS];
+        probe.messages_to().into_iter().filter(|m| about.contains(&m.1)).map(|m| (m.0, m.1, m.2)).collect()
+    };
+    // 头一个窗口，原来没有活动窗口、焦点是 0：也补
+    KEEPS_ACTIVATE.store(a, Ordering::Relaxed);
+    probe.call(probe.show_stub, [u64::from(a), u64::from(SW_SHOWNORMAL), 0, 0]);
+    assert_eq!(told(), vec![(a, WM_ACTIVATE, 1), (a, WM_SETFOCUS, 0)]);
+    KEEPS_ACTIVATE.store(b, Ordering::Relaxed);
+    probe.call(probe.show_stub, [u64::from(b), u64::from(SW_SHOWNORMAL), 0, 0]);
+    let swapped =
+        vec![(a, WM_ACTIVATE, 0), (b, WM_ACTIVATE, 1), (a, WM_KILLFOCUS, u64::from(b)), (b, WM_SETFOCUS, u64::from(a))];
+    assert_eq!(told(), swapped);
+    assert_eq!(focus(), b);
+    // SetFocus 回 a（交给 DefWindowProc 的）：激活时给一回，SetFocus 自己再给一回，答那时的焦点
+    assert_eq!(set_focus(a), a);
+    assert_eq!(
+        told(),
+        vec![
+            (b, WM_ACTIVATE, 0),
+            (a, WM_ACTIVATE, 1),
+            (b, WM_KILLFOCUS, u64::from(a)),
+            (a, WM_SETFOCUS, u64::from(b)),
+            (a, WM_KILLFOCUS, u64::from(a)),
+            (a, WM_SETFOCUS, u64::from(a)),
+        ]
+    );
+    // SetFocus 给自己接着的 b：只有 SetFocus 给的那一回，答 a
+    assert_eq!(set_focus(b), a);
+    assert_eq!(told(), swapped);
+    // 禁用的、最小化着的：不给，什么也不发
+    probe.call(probe.enable_stub, [u64::from(a), 0, 0, 0]);
+    probe.teb_last_error_clear();
+    assert_eq!((set_focus(a), probe.last_error()), (0, 87));
+    assert!(probe.messages().is_empty());
+    assert_eq!(focus(), b);
+    probe.call(probe.enable_stub, [u64::from(a), 1, 0, 0]);
+    probe.call(probe.show_stub, [u64::from(a), u64::from(SW_SHOWMINNOACTIVE), 0, 0]);
+    probe.teb_last_error_clear();
+    assert_eq!((set_focus(a), probe.last_error()), (0, 87));
+    assert!(probe.messages().is_empty());
+    assert_eq!(focus(), b);
+    // 激活最小化着的（`Activating/minimized_0`）：焦点谁也不给，WM_NCACTIVATE、WM_ACTIVATE 的高 16 位都带着最小化
+    probe.call(probe.show_stub, [u64::from(a), u64::from(SW_SHOWNOACTIVATE), 0, 0]);
+    assert!(told().is_empty());
+    probe.call(probe.show_stub, [u64::from(a), u64::from(SW_SHOWMINIMIZED), 0, 0]);
+    let about = |m: &(u32, u32, u64, u64)| m.0 == a && matches!(m.1, WM_NCACTIVATE | WM_ACTIVATE);
+    let words: Vec<_> = probe.messages_to().into_iter().filter(about).map(|m| (m.1, m.2)).collect();
+    assert_eq!(words, vec![(WM_NCACTIVATE, 0x20_0001), (WM_ACTIVATE, 0x20_0001)]);
+    assert_eq!(focus(), 0);
+    reset_answers();
 }
 
 /// 文档「ShowWindow」（ADR 0275）。真 Windows 2022、2025 的 `Window/hide_active`：两个顶层窗口 a、b，b 是活动窗口，SW_HIDE 隐藏 b：

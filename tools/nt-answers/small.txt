@@ -182,3 +182,5 @@ chromium/req.c	chromium/req.windows-2025.txt	29	-
 chromium/req.c	small32/req.windows-2025.txt	29	-m32
 nesting.c	nesting/windows-2025.tsv	20	-luser32
 nesting.c	nesting32/windows-2025.tsv	20	-m32 -luser32
+activating.c	activating/windows-2025.tsv	177	-luser32
+activating.c	activating32/windows-2025.tsv	177	-m32 -luser32

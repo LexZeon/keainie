@@ -60,11 +60,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if now == State::Minimized {
             self.tell_popups(hwnd, true);
         }
-        if step.reopen && self.input.of(Self::thread_id()).active == hwnd {
-            let focus = self.input.of(Self::thread_id()).focus;
-            if focus != hwnd && !self.windows.descendants(hwnd, None).contains(&focus) {
-                self.change_focus(hwnd);
-            }
+        // 照 SetFocus 的样子给它：激活时它的窗口过程把焦点给了子窗口的也换回它自己、又激活了别人的再激活它一回，
+        // 再补 WM_ACTIVATE（真 Windows 2025 的 `Activating/restore_2`、`restore_4`、`restore_7`）
+        let again = active || comes || asker.activates() || self.input.of(me).active == hwnd;
+        if step.reopen && again && self.windows.full(at).is_some() {
+            self.focus(hwnd);
             let _ = self.send(hwnd, WM_ACTIVATE, WA_ACTIVE.into(), 0);
         }
         if step.next && (asker.inside() || self.input.foreground() == hwnd) {

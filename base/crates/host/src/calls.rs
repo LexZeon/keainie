@@ -250,6 +250,8 @@ pub struct AfterCall {
 const NOTHING_AFTER: AfterCall = AfterCall { exit: None, high: 0, apcs: false };
 
 thread_local! {
+    /// 这条线程换过几回焦点（[`Calls::change_focus`]），激活时看窗口过程动没动过它
+    static FOCUS_CHANGES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static AFTER_CALL: std::cell::Cell<AfterCall> = const { std::cell::Cell::new(NOTHING_AFTER) };
 }
 
@@ -5182,7 +5184,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if let Some(top) = self.windows.top_level(u64::from(hwnd)).filter(|_| hwnd != front) {
                 let answer = self.send(hwnd, WM_MOUSEACTIVATE, u64::from(top), code).unwrap_or(MA_ACTIVATE);
                 if top != front && !matches!(answer, MA_NOACTIVATE | MA_NOACTIVATEANDEAT) {
-                    self.set_foreground_how(top, WA_CLICKACTIVE);
+                    self.set_foreground_how(top, WA_CLICKACTIVE, false);
                     self.mouse_move_here(Came::made_up());
                 }
                 keep = !matches!(answer, MA_ACTIVATEANDEAT | MA_NOACTIVATEANDEAT);
@@ -5701,9 +5703,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             WM_NCACTIVATE if self.windows.with(hwnd, |w| w.style & WS_VISIBLE == 0) == Some(true) => 1,
             WM_NCACTIVATE => {
                 // 标题栏自己画的（MDI 的文档窗口）换颜色
-                if self.windows.with(hwnd, |w| std::mem::replace(&mut w.kept.caption_active, wparam as u32 != 0))
-                    == Some(wparam as u32 == 0)
-                {
+                let active = wparam as u32 & 0xffff != 0;
+                if self.windows.with(hwnd, |w| std::mem::replace(&mut w.kept.caption_active, active)) == Some(!active) {
                     self.draw_frame(full);
                 }
                 for icon in [ICON_SMALL2, ICON_SMALL, ICON_BIG] {
@@ -5713,10 +5714,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 1
             }
-            // 最小化着的不给焦点（文档「WM_ACTIVATE」；真 Windows 的 `Window/zn_min_foreground`：激活了没有 WM_SETFOCUS）
+            // 最小化着的不给焦点（文档「WM_ACTIVATE」；真 Windows 的 `Window/zn_min_foreground`：激活了没有 WM_SETFOCUS），
+            // 禁用的也不给（`Activating/disabled_0`：随后系统自己给）
             WM_ACTIVATE => {
-                let iconic = self.windows.with(hwnd, |w| w.style & WS_MINIMIZE != 0) == Some(true);
-                if wparam as u32 & 0xffff != WA_INACTIVE && !iconic {
+                if wparam as u32 & 0xffff != WA_INACTIVE && self.takes_focus(full) {
                     self.focus(full);
                 }
                 0
@@ -6744,7 +6745,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             } else if let Some(next) =
                 self.windows.next_active(&left, &[self.input.previous(me)], Fallback::Under).filter(mine)
             {
-                self.activate_asked(next, 0, base_nt::window::WA_ACTIVE);
+                self.activate_asked(next, 0, base_nt::window::WA_ACTIVE, false);
             }
             return;
         }
@@ -8026,7 +8027,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.input.set_may_come_front(me, may);
                 done
             }
-            _ if self.held_back(me) => self.activate_asked(hwnd, 0, WA_ACTIVE),
+            _ if self.held_back(me) => self.activate_asked(hwnd, 0, WA_ACTIVE, false),
             _ => self.set_foreground(hwnd),
         }
     }
@@ -8040,7 +8041,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if self.cbt_activate(hwnd, WA_ACTIVE) {
             let from = self.move_front(hwnd, me);
             let active = self.input.of(me).active == hwnd;
-            self.activate_here(hwnd, if active { from } else { 0 }, WA_ACTIVE);
+            self.activate_here(hwnd, if active { from } else { 0 }, WA_ACTIVE, false);
         }
     }
 
@@ -8050,7 +8051,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 线程上调（真 Windows 2022、2025 的 `Window/foreground_other_thread`、`foreground_back`：两边各收各的，WM_ACTIVATEAPP 的 lParam
     /// 是对面那条线程）
     fn set_foreground(&self, hwnd: u32) -> bool {
-        self.set_foreground_how(hwnd, base_nt::window::WA_ACTIVE)
+        self.set_foreground_how(hwnd, base_nt::window::WA_ACTIVE, false)
     }
 
     /// 换前台窗口，答原来的；从没有变成有、从有变成没有时，线程能不能到前台来跟着定（[`base_nt::attach::Input::settle`]）
@@ -8074,7 +8075,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     ///
     /// 换到一半 `hwnd` 没了（钩子、原来那个窗口的窗口过程销毁了它），前台是这条线程原来的活动窗口；前台本来就在这条线程上的答 false，
     /// 从别的线程换过来的答 true（真 Windows 2025 的 `Window/seam_killed*`）
-    fn set_foreground_how(&self, hwnd: u32, how: u32) -> bool {
+    ///
+    /// `by_set_focus`：SetFocus 引起的，激活完焦点它自己给（[`base_nt::attach::Activated`]）
+    fn set_foreground_how(&self, hwnd: u32, how: u32, by_set_focus: bool) -> bool {
         use base_nt::queue::Event;
         let me = Self::thread_id();
         let thread = self.window_thread();
@@ -8086,7 +8089,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 只有能显示的桌面上的窗口会是前台；别的桌面上的照样是自己线程的活动窗口、有焦点（xsta.c 的 `focus_there`、
         // desksd.c 的 `show_there`）
         if !on_screen {
-            return target != me || self.activate_here(hwnd, me, how);
+            return target != me || self.activate_here(hwnd, me, how, by_set_focus);
         }
         if target == me {
             // 前台刚被别的线程拿走、失去激活那件事还没做的，不做了：不然它晚到，把刚激活的又摘掉（`Window/focus_window`、`seam_took_back`）
@@ -8101,7 +8104,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.push_event(target, Event::Activate { hwnd, from });
             return true;
         }
-        if self.activate_here(hwnd, from, how) {
+        if self.activate_here(hwnd, from, how, by_set_focus) {
             return true;
         }
         if self.input.foreground() == 0 {
@@ -8147,7 +8150,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         while let Some(event) = next() {
             match event {
                 Event::Activate { hwnd, from } => {
-                    self.activate_asked(hwnd, from, base_nt::window::WA_ACTIVE);
+                    self.activate_asked(hwnd, from, base_nt::window::WA_ACTIVE, false);
                 }
                 Event::Deactivate { to } if !taking => self.lose_foreground(to),
                 _ => {}
@@ -8170,8 +8173,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 激活这条线程的顶层窗口（前台已经换好了，或者不换前台、`from` 是 0）：先问 WH_CBT，再 [`Calls::activate_here`]。没激活的答 false
-    fn activate_asked(&self, hwnd: u32, from: u64, how: u32) -> bool {
-        self.windows.full(hwnd.into()).is_some() && self.cbt_activate(hwnd, how) && self.activate_here(hwnd, from, how)
+    fn activate_asked(&self, hwnd: u32, from: u64, how: u32, by_set_focus: bool) -> bool {
+        self.windows.full(hwnd.into()).is_some()
+            && self.cbt_activate(hwnd, how)
+            && self.activate_here(hwnd, from, how, by_set_focus)
     }
 
     /// 放一件系统给的事进 `thread` 的队列，叫醒它；没有队列的（没取过消息、没建过窗口，或者已经没了）不放
@@ -8202,7 +8207,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             };
             match event {
                 Some(Event::Activate { hwnd, from }) => {
-                    self.activate_asked(hwnd, from, base_nt::window::WA_ACTIVE);
+                    self.activate_asked(hwnd, from, base_nt::window::WA_ACTIVE, false);
                 }
                 Some(Event::Deactivate { to }) => self.lose_foreground(to),
                 Some(Event::EndSession { ending, flags }) => self.end_session_here(ending, flags),
@@ -8223,7 +8228,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// WM_ACTIVATE 的 wParam 高 16 位：窗口最小化着的不是 0（文档），真 Windows 给的是 0x20（`Window/he_activate_iconic`）
+    /// WM_ACTIVATE 的 wParam 高 16 位：窗口最小化着的不是 0（文档），真 Windows 给的是 0x20（`Window/he_activate_iconic`）；
+    /// 换活动窗口时 WM_NCACTIVATE 的也一样（文档没写，`Activating/minimized_*`）
     fn iconic_word(&self, hwnd: u32) -> u64 {
         let iconic = self.windows.with(u64::from(hwnd), |w| w.style & base_nt::window::WS_MINIMIZE != 0);
         if iconic == Some(true) {
@@ -8240,13 +8246,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 2. 新的提到最上面：WM_WINDOWPOSCHANGING，Z 序真变了再 WM_WINDOWPOSCHANGED；
     /// 3. 原来没有活动窗口、前台也不在这条线程的，它那条线程每个顶层窗口按 Z 序 WM_ACTIVATEAPP(1, from)；连着的两条线程之间换的，
     ///    原来那条线程的 WM_ACTIVATEAPP(0, 这条线程)，新的那条 WM_ACTIVATEAPP(1, 0)；
-    /// 4. 新的 WM_NCACTIVATE（前台在这边的 1，不在的 0）、WM_ACTIVATE(WA_ACTIVE, 原来的活动窗口)，焦点由 DefWindowProc 收到 WM_ACTIVATE 时给。
+    /// 4. 新的 WM_NCACTIVATE（前台在这边的 1，不在的 0）、WM_ACTIVATE(WA_ACTIVE, 原来的活动窗口)，焦点由 DefWindowProc 收到 WM_ACTIVATE 时给；
+    ///    窗口自己接了、谁也没动焦点的，系统接着补给它（[`base_nt::attach::Activated`]，`Activating/*`）。
     ///
     /// 已经是活动窗口的什么也不发（`foreground_same`）；在后台时就激活了、现在才到前台的，前台刚被拿走又拿回来的，WM_NCACTIVATE(1)，
     /// 提到最上面（`out_back_front`、`seam_took_back`）。
     ///
     /// 换到一半 `hwnd` 没了，活动窗口还是原来的，答 false：原来那个的窗口过程里没的错误码清成 0，提到最上面时没的是 87（`seam_killed*`）
-    fn activate_here(&self, hwnd: u32, from: u64, how: u32) -> bool {
+    fn activate_here(&self, hwnd: u32, from: u64, how: u32, by_set_focus: bool) -> bool {
         use base_nt::window::*;
         let me = Self::thread_id();
         let thread = self.window_thread();
@@ -8265,7 +8272,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let old_thread = thread(old);
         if old_thread.is_some() {
-            let _ = self.send(old, WM_NCACTIVATE, 0, 0);
+            let _ = self.send(old, WM_NCACTIVATE, self.iconic_word(old), 0);
             let _ = self.send(old, WM_ACTIVATE, u64::from(WA_INACTIVE) | self.iconic_word(old), u64::from(hwnd));
         }
         if gone() {
@@ -8292,16 +8299,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             None if from != target => tell(target, 1, from),
             _ => {}
         }
-        if self.send(hwnd, WM_NCACTIVATE, front.into(), 0).is_none() {
+        if self.send(hwnd, WM_NCACTIVATE, u64::from(front) | self.iconic_word(hwnd), 0).is_none() {
             return true;
         }
+        let (focus_before, changes) = (self.input.of(me).focus, FOCUS_CHANGES.get());
         let _ = self.send(hwnd, WM_ACTIVATE, u64::from(how) | self.iconic_word(hwnd), u64::from(old));
-        // 最小化着的窗口激活了，焦点谁也不给（真 Windows 的 `Window/zn_min_foreground`、`zn_create_min`）
-        if self.input.of(me).active == hwnd
-            && self.windows.with(u64::from(hwnd), |w| w.style & WS_MINIMIZE != 0) == Some(true)
-            && self.input.of(me).focus != 0
-        {
-            self.change_focus(0);
+        if let Some(style) = self.windows.with(u64::from(hwnd), |w| w.style) {
+            let now = self.input.of(me);
+            let done = base_nt::attach::Activated {
+                hwnd,
+                had_active: old_thread.is_some(),
+                focus_before,
+                focus_moved: FOCUS_CHANGES.get() != changes,
+                by_set_focus,
+                minimized: style & WS_MINIMIZE != 0,
+            };
+            if let Some(focus) = done.focus(now, now.focus != 0 && self.focus_top(now.focus) == hwnd) {
+                self.change_focus(focus);
+            }
         }
         if front {
             self.bring_forward(hwnd);
@@ -8343,6 +8358,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let old = self.input.of(me).active;
         let thread = self.window_thread()(old);
         if thread.is_some() {
+            // 没有接着激活谁的，WM_NCACTIVATE 不带最小化（真 Windows 的 `Window/defproc_sys_minimize`、`out_first_least`）；
+            // 换给别的窗口的才带（`Activating/minimized_4`）
             let _ = self.send(old, WM_NCACTIVATE, 0, 0);
             let _ = self.send(old, WM_ACTIVATE, u64::from(WA_INACTIVE) | self.iconic_word(old), 0);
         }
@@ -8364,11 +8381,37 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if current == hwnd {
             return current;
         }
+        if !self.takes_focus(hwnd) {
+            self.set_last_error(base_nt::class::ERROR_INVALID_PARAMETER);
+            return 0;
+        }
         if !self.cbt_focus(hwnd) {
             self.set_last_error(ERROR_ACCESS_DENIED);
             return 0;
         }
-        // 换进别的窗口里的弹窗激活它自己（真 Windows 2025 的 `Window/out_popup_in_active`），只有子窗口（WS_CHILD）往上找
+        let top = self.focus_top(hwnd);
+        if top != self.input.of(me).active {
+            use base_nt::window::WA_ACTIVE;
+            let done = if self.held_back(me) {
+                self.activate_asked(top, 0, WA_ACTIVE, true)
+            } else {
+                self.set_foreground_how(top, WA_ACTIVE, true)
+            };
+            // 激活过的错误码清成 0，和 SetActiveWindow 一样（`Activating/setfocus_0`）
+            if done {
+                self.set_last_error(0);
+            }
+        }
+        // 激活到一半它没了（`Window/seam_killed_focus`）、它的窗口过程又激活了别人（`Activating/setfocus_8`）
+        if self.windows.full(u64::from(hwnd)).is_none() || self.input.of(me).active != top {
+            self.set_last_error(base_nt::class::ERROR_INVALID_PARAMETER);
+            return 0;
+        }
+        self.change_focus(hwnd)
+    }
+
+    /// 焦点给 `hwnd` 要先激活谁：换进别的窗口里的弹窗是它自己（真 Windows 2025 的 `Window/out_popup_in_active`），只有子窗口（WS_CHILD）往上找
+    fn focus_top(&self, hwnd: u32) -> u32 {
         let mut top = hwnd;
         while let Some((true, up)) =
             self.windows.with(u64::from(top), |w| (w.style & base_nt::window::WS_CHILD != 0, w.parent))
@@ -8378,14 +8421,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             top = up;
         }
-        if top != self.input.of(me).active {
-            self.activate(top, Asker::Me);
+        top
+    }
+
+    /// `hwnd` 收不收键盘焦点：它自己、上面哪一层禁用了、最小化着的不收，SetFocus 答 0、错误码 87，什么也不动（文档「SetFocus」只说禁用的
+    /// 失败；真 Windows 2025 的 `Activating/setfocus_2` 到 `setfocus_7`、`setfocus_13`）；藏着的收（`setfocus_10`）
+    fn takes_focus(&self, hwnd: u32) -> bool {
+        use base_nt::window::{WS_CHILD, WS_DISABLED, WS_MINIMIZE};
+        let mut at = hwnd;
+        while let Some((style, up)) = self.windows.with(u64::from(at), |w| (w.style, w.parent)) {
+            if style & (WS_DISABLED | WS_MINIMIZE) != 0 {
+                return false;
+            }
+            if style & WS_CHILD == 0 || up == 0 {
+                break;
+            }
+            at = up;
         }
-        if self.windows.full(u64::from(hwnd)).is_none() {
-            self.set_last_error(base_nt::class::ERROR_INVALID_PARAMETER); // `Window/seam_killed_focus`
-            return 0;
-        }
-        self.change_focus(hwnd)
+        true
     }
 
     /// 换这条线程的键盘焦点（文档「WM_KILLFOCUS」「WM_SETFOCUS」「WM_IME_SETCONTEXT」「WM_IME_NOTIFY」，ADR 0273），答原来的。
@@ -8401,6 +8454,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         /// 文档「WM_IME_NOTIFY」
         const IMN_CLOSESTATUSWINDOW: u64 = 1;
         const IMN_OPENSTATUSWINDOW: u64 = 2;
+        FOCUS_CHANGES.set(FOCUS_CHANGES.get().wrapping_add(1));
         let old = self.input.set_focus(Self::thread_id(), hwnd);
         let alive = |w: u32| w != 0 && self.is_there(w);
         let report = || {

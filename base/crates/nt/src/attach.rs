@@ -31,6 +31,40 @@ impl Focus {
     }
 }
 
+/// 顶层窗口 `hwnd` 收过 WM_ACTIVATE 以后，系统要不要补着把键盘焦点给它。文档「WM_ACTIVATE」只说 DefWindowProc 会给；窗口自己接了、
+/// 不交给 DefWindowProc 的，真 Windows 2025 照样给（tools/nt-answers/activating.c）
+#[derive(Debug, Clone, Copy)]
+pub struct Activated {
+    pub hwnd: u32,
+    /// 这条线程原来有没有活动窗口
+    pub had_active: bool,
+    /// 发 WM_ACTIVATE 以前焦点在哪
+    pub focus_before: u32,
+    /// 处理 WM_ACTIVATE 的时候换过焦点没有（SetFocus(NULL) 也算，换了等于没换也算）
+    pub focus_moved: bool,
+    /// 是 SetFocus 引起的激活：它接着自己给
+    pub by_set_focus: bool,
+    pub minimized: bool,
+}
+
+impl Activated {
+    /// `now` 是处理完的样子，`inside` 是焦点在不在 `hwnd` 里头（它自己或者它的子窗口）。答焦点该换成谁，None 是不动：
+    /// - 最小化着的谁也不给，原来有的拿走（`Activating/minimized_*`、`active_min_*`）；
+    /// - 处理时换过焦点的照程序的意思（`show_3`、`behind_3`），又激活了别人的不管（`show_4`），焦点已经在它里头的不动（`both_4`）；
+    /// - 原来就有活动窗口、焦点却是 0 的，还是 0（`from_none_1`）；原来没有活动窗口的给它（`behind_1`）；
+    /// - SetFocus 引起的不补（`focus_child_1`：中间没有 `hwnd` 收到 WM_SETFOCUS）
+    pub fn focus(&self, now: Focus, inside: bool) -> Option<u32> {
+        if now.active != self.hwnd {
+            return None;
+        }
+        if self.minimized {
+            return (now.focus != 0).then_some(0);
+        }
+        let owed = !self.had_active || self.focus_before != 0;
+        (owed && !self.focus_moved && !self.by_set_focus && !inside).then_some(self.hwnd)
+    }
+}
+
 /// 一份输入状态，合用它的线程
 #[derive(Default)]
 struct Share {
@@ -313,6 +347,42 @@ mod tests {
 
     fn focus(active: u32, focus: u32, capture: u32) -> Focus {
         Focus { active, focus, capture }
+    }
+
+    /// 真 Windows 2025 的 `Activating/*`：窗口自己接了 WM_ACTIVATE 以后焦点归谁
+    #[test]
+    fn a_window_that_keeps_wm_activate_still_gets_the_focus() {
+        // a（0x101，焦点在它的子窗口 0x102）换成 b（0x103）；b 的子窗口 0x104
+        let eaten = Activated {
+            hwnd: 0x103,
+            had_active: true,
+            focus_before: 0x102,
+            focus_moved: false,
+            by_set_focus: false,
+            minimized: false,
+        };
+        let now = focus(0x103, 0x102, 0);
+        assert_eq!(eaten.focus(now, false), Some(0x103), "active_1、show_1、back_1");
+        // 处理时 SetFocus(子窗口)、SetFocus(NULL)
+        let moved = Activated { focus_moved: true, ..eaten };
+        assert_eq!(moved.focus(focus(0x103, 0x104, 0), true), None, "active_2");
+        assert_eq!(moved.focus(focus(0x103, 0, 0), false), None, "active_3");
+        // 处理时又激活了 a
+        assert_eq!(eaten.focus(focus(0x101, 0x102, 0), false), None, "active_4");
+        // 焦点已经在它里头
+        assert_eq!(eaten.focus(focus(0x103, 0x104, 0), true), None, "both_4");
+        // 原来焦点是 0：有活动窗口的还是 0，没有的给它；没有焦点、SetFocus(NULL) 也算换过
+        let none = Activated { focus_before: 0, ..eaten };
+        assert_eq!(none.focus(focus(0x103, 0, 0), false), None, "from_none_1");
+        let first = Activated { had_active: false, ..none };
+        assert_eq!(first.focus(focus(0x103, 0, 0), false), Some(0x103), "behind_1");
+        assert_eq!(Activated { focus_moved: true, ..first }.focus(focus(0x103, 0, 0), false), None, "behind_3");
+        // SetFocus 引起的
+        assert_eq!(Activated { by_set_focus: true, ..eaten }.focus(now, false), None, "focus_child_1");
+        // 最小化着的
+        let small = Activated { minimized: true, ..eaten };
+        assert_eq!(small.focus(now, false), Some(0), "minimized_1");
+        assert_eq!(Activated { focus_moved: true, ..small }.focus(focus(0x103, 0, 0), false), None, "minimized_3");
     }
 
     /// 前台窗口整个桌面一个；活动窗口、焦点每条线程各一个；窗口没了，记着它的地方都清掉
