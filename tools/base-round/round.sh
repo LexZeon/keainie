@@ -8,10 +8,11 @@
 #   KEAINIE_BASE_KEEP   棘轮的底（answers.sh ratchet 用的 .keep.tsv，没有就不比棘轮）
 #   KEAINIE_BASE_REAL   真程序文件夹（默认 ~/.keainie/base/drive_c/real-programs）
 #   CARGO_TARGET_DIR    x86_64 的编译目录（默认 <工作文件夹>/target）；arm64 用仓库默认的
-#   ROUND_SKIP          不跑的几样，空格分开：whole window console triangle rotation d3d12 game macinput clipmac pipes small real tests clippy
+#   ROUND_SKIP          不跑的几样，空格分开：whole window console triangle rotation d3d12 game macinput clipmac pipes small real apps tests clippy
 #   KEAINIE_BASE_DXMT   三角形、小游戏、转向题用的 DXMT 根目录（默认装好的 k3，带补丁 0003，转向全对，ADR 0295；k1 只对 87 道）
 #   ROUND_MAIN_SCREEN   开窗口的几样也在主屏上跑（默认接着副屏时摆到副屏上，ADR 0295）
 #   ROUND_TIME          跑完以后和上一轮的程序交替成对量快慢：名字,名字[:轮数]（量的时候别的都停了，不互相挤）
+#   ROUND_SOFT          三个大软件放在哪（里面 code/app、vlc/app/vlc-*、fx/app/core、v/测试视频.mp4）：别的都跑完以后跑 M9 的三份验收。不给就不跑
 #   KEAINIE_BASE_PERF   真游戏的文件夹（有 perf.args，tools/base-perf/game-cost.sh）：别的都跑完以后量三遍一帧花多少，
 #                       记分牌加「性能」一行，按每帧指令和上一轮的 perf.txt 比（ADR 0297、0298）。不给就不量
 #
@@ -189,6 +190,22 @@ if ! skip tests; then
             -- --ignored through_a_patched_ntdll > "$W/tests-patched.txt" 2>&1; echo "退出 $?" >> "$W/tests-patched.txt") &
 fi
 wait
+# 三个大软件像人一样用一遍（v5-97 起）：画面和窗口分在两个进程的，整卷、窗口题都全绿时照样能是空的。
+# 放在别的都跑完以后：机器忙时火狐开门就要半分钟。收尾按程序的路径停进程，所以各用一份底座
+if ! skip apps && [ -n "${ROUND_SOFT:-}" ]; then
+    for app in code vlc firefox; do
+        mkdir -p "$W/apps/$app" "$W/apps/shots-$app" && cp "$W"/bin/* "$W/apps/$app/"
+    done
+    vlc=$(find "$ROUND_SOFT/vlc/app" -maxdepth 1 -name 'vlc-*' | head -1)
+    m9() { # 哪一个 参数…
+        local app=$1; shift
+        timeout 280 bash "$repo/tools/milestones/M9-$app.sh" "$W/apps/$app/keainie-base" "$N" "$@" > "$W/apps/$app.txt" 2>&1
+    }
+    m9 code "$ROUND_SOFT/code/app" "$W/apps/shots-code" &
+    m9 vlc "$vlc" "$ROUND_SOFT/v/测试视频.mp4" &
+    m9 firefox "$ROUND_SOFT/fx/app/core" "$W/apps/shots-firefox" &
+    wait
+fi
 ran=$(date +%s)
 
 # ---- 记分牌 ----
@@ -213,8 +230,11 @@ ran=$(date +%s)
     [ -f "$W/macinput.txt" ] && echo "Mac 输入  $(grep -m1 '^Mac 输入' "$W/macinput.txt")"
     [ -f "$W/clipmac.txt" ] && grep -m1 '^Mac 读剪贴板' "$W/clipmac.txt"
     [ -f "$W/pipes.txt" ] && echo "管道  $(cat "$W/pipes.txt")"
-    [ -f "$W/small.txt" ] && tail -1 "$W/small.txt"
+    [ -f "$W/small.txt" ] && grep '^小题' "$W/small.txt"
     [ -f "$W/firefox.txt" ] && echo "火狐要的题  $(grep -c '行都一样' "$W/firefox.txt") 份一样，$(tail -1 "$W/firefox.txt")"
+    for app in code vlc firefox; do
+        [ -f "$W/apps/$app.txt" ] && grep -E '^(VS Code|VLC|火狐) [0-9]+ / |没过 ' "$W/apps/$app.txt"
+    done
     [ -f "$W/real.txt" ] && echo "真程序  $(grep -m1 '真程序' "$W/real.txt") $(grep '不对' "$W/real.txt" | tr '\n' ' ')"
     [ -f "$W/static.txt" ] && echo "静态检查（check.sh 里快的那几样）  $(tail -1 "$W/static.txt")"
     for a in arm x86; do
