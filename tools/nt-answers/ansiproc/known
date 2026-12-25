@@ -1,8 +1,0 @@
-# 知道不一样的，各属哪一类：
-# 1. 滚动条的窗口总是 W 版的，用 A 版建、再用 A 版问过程时真 Windows 答句柄，W 版建的答地址；底座都答地址
-# 2. W 版注册的类，拿 A 版的 SetClassLongPtr 把 W 版的过程写回去：过程照 A 版收消息，读到字后面不定的内存，真 Windows 上窗口建不成
-Class/ScrollBar_made_A 1
-ClassSet/WAAA 2
-ClassSet/WWAA 2
-ClassSet/WAWA 2
-ClassSet/WWWA 2

@@ -6,8 +6,7 @@
 //! 「Virtual-Key Codes」「Keyboard Input Overview」的扫描码表。
 //! 表里的每一项照真 Windows Server 2022、2025（英语（美国）布局）的答案（`tools/nt-answers/w_keyboard.h`），两版一字不差。
 //!
-//! 键位表只有美式的（句柄 0x04090409、名字 00000409）。系统是中文、韩文、日文的，句柄、名字答那种语言的（[`own`]），键位还是美式的；
-//! 别的布局（法式、德式这些）以后照布局换表。
+//! 现在只有美式布局（句柄 0x04090409、名字 00000409）。别的布局（法式、德式、中文输入法这些）以后照布局换表。
 //! 这里的扫描码表是 MapVirtualKey 答的（翻页、方向这些答小键盘上那个、不带 E0），
 //! 和真的按键消息里带的（[`crate::input::scan_code`]，方向键是扩展键）不是一回事。
 
@@ -15,37 +14,22 @@ use crate::input::{VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_MENU, VK_RCO
 
 /// 英语（美国）布局的句柄（文档「Language Identifier Constants and Strings」：0x0409 是英语（美国），高低两个字都是它）
 pub const US: u64 = 0x0409_0409;
-
-/// 系统语言是 `language` 的机器上用的布局。文档「Default input profiles (input locales) in Windows」「Keyboard identifiers and input method
-/// editors for Windows」：中文、日文、韩文的 Windows 头一个输入法是那种语言的（简体中文 0804），布局句柄的低 16 位是语言（文档「GetKeyboardLayout」）。
-/// A 版的 WM_CHAR 照这种语言的代码页换（真 Windows 2025：切到俄语布局，U+0416 发给 A 版的窗口收到 C6），照美式的答，
-/// 用输入法打的中文到了 A 版的窗口全是问号。别的语言的键位还没做，照美式的
-pub fn own(language: u16) -> u64 {
-    match language {
-        0x0404 | 0x0804 | 0x0c04 | 0x1004 | 0x1404 | 0x0411 | 0x0412 => u64::from(language) << 16 | u64::from(language),
-        _ => US,
-    }
-}
-
-/// GetKeyboardLayoutNameW 答的名字（KL_NAMELENGTH 是 9，连结尾的 0）：低 16 位的八位十六进制数
-pub fn layout_name(layout: u64) -> String {
-    format!("{:08X}", layout as u16)
-}
+/// GetKeyboardLayoutNameW 答的名字（KL_NAMELENGTH 是 9，连结尾的 0）
+pub const US_NAME: &str = "00000409";
 
 const VK_CAPITAL: usize = 0x14;
 
-/// 这个布局句柄认不认：0 是这条线程的，别的认自己的（[`own`]）和美式
-pub fn known(layout: u64, own: u64) -> bool {
-    matches!(layout, 0 | US) || layout == own
+/// 这个布局句柄认不认：0 是这条线程的，别的只认美式
+pub fn known(layout: u64) -> bool {
+    layout == 0 || layout == US
 }
 
-/// 切到哪个布局（ActivateKeyboardLayout），`own` 是现在的（[`own`]）：答切以前的那个，没有这个布局答 0。文档「ActivateKeyboardLayout」：0（HKL_PREV）、1（HKL_NEXT）
+/// 切到哪个布局（ActivateKeyboardLayout）：答切以前的那个，没有这个布局答 0。文档「ActivateKeyboardLayout」：0（HKL_PREV）、1（HKL_NEXT）
 /// 是前一个、后一个，只有一个布局时都是它自己（Kbdus/activate_prev、activate_next）；只给语言的（高字是 0）也找得到
 /// （Kbdus/activate_low_word）
-pub fn activate(layout: u64, own: u64) -> u64 {
-    let found = [US, own].iter().any(|&l| layout == l || layout == l & 0xFFFF);
-    if matches!(layout, 0 | 1) || found {
-        own
+pub fn activate(layout: u64) -> u64 {
+    if matches!(layout, 0 | 1) || layout == US || layout == US & 0xFFFF {
+        US
     } else {
         0
     }
@@ -538,23 +522,10 @@ mod tests {
     #[test]
     fn activating_answers_the_layout_before() {
         for layout in [US, 0, 1, 0x0409] {
-            assert_eq!(activate(layout, US), US, "{layout:x}");
+            assert_eq!(activate(layout), US, "{layout:x}");
         }
-        assert_eq!(activate(0x1234_5678, US), 0);
-        assert_eq!(activate(0x0804, US), 0, "没装的语言");
-    }
-
-    /// 中文、日文、韩文的系统答自己的布局，美式的也找得到（键位一样）；别的语言照美式
-    #[test]
-    fn east_asian_systems_have_their_own_layout() {
-        let chinese = own(0x0804);
-        assert_eq!((chinese, layout_name(chinese).as_str()), (0x0804_0804, "00000804"));
-        assert_eq!((own(0x0411), own(0x0409), own(0x0407)), (0x0411_0411, US, US));
-        assert_eq!((layout_name(own(0x0c04)), layout_name(US)), ("00000C04".into(), "00000409".into()));
-        for layout in [0, 1, chinese, 0x0804, US, 0x0409] {
-            assert_eq!(activate(layout, chinese), chinese, "{layout:x}");
-        }
-        assert!(known(US, chinese) && known(chinese, chinese) && known(0, chinese) && !known(chinese, US));
+        assert_eq!(activate(0x1234_5678), 0);
+        assert_eq!(activate(0x0804), 0, "没装的语言");
     }
 
     #[test]
