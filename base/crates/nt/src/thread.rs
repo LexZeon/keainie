@@ -90,7 +90,8 @@ pub struct Thread {
     /// 回程序以前要停一停：挂起着（[`SUSPENDED`]），或者停在系统调用里时别人换过寄存器、恢复了还没回去（[`CHANGED`]）。
     /// 系统调用回去以前看一眼，不用拿锁
     pending: AtomicU8,
-    /// 挂起时停在系统调用里：这次系统调用的参数从哪里起（宿主照它找回到哪、栈顶在哪）；0 是不在
+    /// 挂起时停在系统调用里：这次系统调用的参数从哪里起（宿主照它找回到哪、栈顶在哪）。还不知道停在哪、停在别处的是
+    /// [`UNTOLD`]、[`LOOK`]、[`AGAIN`]
     call_at: AtomicU64,
     /// 停在系统调用里时它的 x87 和 MXCSR（[`crate::context::X87`]），别的线程问不到，自己先放在这里
     call_x87: [AtomicU64; 20],
@@ -119,8 +120,14 @@ pub struct About {
     pub over: Option<u32>,
 }
 
+/// [`Thread::call_at`] 里不是地址的几种（地址都比它们大）：还没说停在哪；停在程序代码里、结束了，拿着锁看；
+/// 正好在进出系统调用的几条指令里，没停，过一下再叫它停（[`Thread::not_here`]）
+const UNTOLD: u64 = 0;
+const LOOK: u64 = 1;
+const AGAIN: u64 = 2;
+
 /// [`Thread::pending`] 的两位
-const SUSPENDED: u8 = 1;
+pub const SUSPENDED: u8 = 1;
 const CHANGED: u8 = 2;
 
 type Registers = Box<[u8; crate::context::SIZE]>;
@@ -171,6 +178,9 @@ impl std::fmt::Debug for Elsewhere {
 struct State {
     /// 挂起了几次（文档「SuspendThread」「ResumeThread」）
     suspended: u32,
+    /// 正有几处在取、换它的寄存器（[`Thread::hold`]）。也要它停着，可是程序看不见：不算进上面那个数里，挂起满 127 次的照样取得到
+    /// （tools/nt-answers/stopping.c 的 `full`）
+    held: u32,
     /// 结束了的退出码
     exit: Option<u32>,
     /// 线程数据块在哪
@@ -180,6 +190,13 @@ struct State {
     stop: Stop,
     /// 调试寄存器 Dr0～Dr3、Dr6、Dr7：只记着给再取的看，处理器里没有真设
     debug: [u64; 6],
+}
+
+impl State {
+    /// 不能跑程序的代码：挂起着，或者有人在取、换它的寄存器
+    fn halted(&self) -> bool {
+        self.suspended > 0 || self.held > 0
+    }
 }
 
 /// 线程拥有着的一个互斥体
@@ -445,12 +462,7 @@ impl Thread {
             let mut state = self.state();
             let before = state.suspended;
             state.suspended = before.saturating_sub(1);
-            if state.suspended == 0 {
-                // 停在系统调用里、换过寄存器的：那次调用可能还要等很久，等它回去那一刻才换（context.c 的 redirect_after）
-                self.pending.store(if state.stop.changed() { CHANGED } else { 0 }, Ordering::Release);
-                self.call_at.store(0, Ordering::Release);
-                self.resumed.notify_all();
-            }
+            self.let_go(&state);
             before
         };
         // 别的进程里的线程：第一次减到 0 时放它跑。不拿着锁叫（那边可能要等通道）
@@ -474,12 +486,46 @@ impl Thread {
         if before >= 127 {
             return Err(Status::SUSPEND_COUNT_EXCEEDED);
         }
+        self.halt(&state);
         state.suspended = before + 1;
-        if before == 0 {
-            self.call_at.store(0, Ordering::Release);
-            self.pending.store(SUSPENDED, Ordering::Release);
-        }
         Ok(before)
+    }
+    /// 要取、换它的寄存器：让它停着，做完叫 [`Thread::release`]。答是不是这一下才要它停（宿主要去叫它停）。已经结束的答错。
+    /// 它结束自己要等都放开了（[`Thread::exit`]）：读到一半，它的数据块、栈不会没了
+    pub fn hold(&self) -> Result<bool, Status> {
+        let mut state = self.state();
+        if state.exit.is_some() {
+            return Err(Status::THREAD_IS_TERMINATING);
+        }
+        let fresh = self.halt(&state);
+        state.held += 1;
+        Ok(fresh)
+    }
+    /// [`Thread::hold`] 的做完了
+    pub fn release(&self) {
+        let mut state = self.state();
+        state.held -= 1;
+        self.let_go(&state);
+    }
+    /// 要它停了（数还没加）：本来就要它停着的不动，答 false
+    fn halt(&self, state: &State) -> bool {
+        if state.halted() {
+            return false;
+        }
+        self.call_at.store(UNTOLD, Ordering::Release);
+        self.pending.store(SUSPENDED, Ordering::Release);
+        true
+    }
+    /// 数减过了：不用再停着的让它跑
+    fn let_go(&self, state: &State) {
+        if !state.halted() {
+            // 停在系统调用里、换过寄存器的：那次调用可能还要等很久，等它回去那一刻才换（context.c 的 redirect_after）
+            self.pending.store(if state.stop.changed() { CHANGED } else { 0 }, Ordering::Release);
+            self.call_at.store(UNTOLD, Ordering::Release);
+        }
+        if state.held == 0 {
+            self.resumed.notify_all();
+        }
     }
     /// 回程序以前要不要停一停（不拿锁，系统调用回去以前看）：挂起着，或者停在系统调用里时别人换过寄存器
     pub fn pending(&self) -> bool {
@@ -489,34 +535,60 @@ impl Thread {
     pub fn is_suspended(&self) -> bool {
         self.pending.load(Ordering::Acquire) & SUSPENDED != 0
     }
-    /// 等到恢复，拿走别人换过的寄存器。看挂起次数和拿走在同一把锁里：答了以后才又挂起的，会再停一回
-    fn leave_stop(&self, mut state: std::sync::MutexGuard<'_, State>) -> Option<Registers> {
-        while state.suspended > 0 {
+    /// `pending` 那一格在哪：宿主回程序的最后几条指令自己看（不是 0 就先停一停）。线程活着时一直在
+    pub fn pending_at(&self) -> *const u8 {
+        self.pending.as_ptr()
+    }
+    /// 等到不用再停着
+    fn wait_let_go<'a>(&self, mut state: std::sync::MutexGuard<'a, State>) -> std::sync::MutexGuard<'a, State> {
+        while state.halted() {
             state = self.resumed.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
         }
+        state
+    }
+    /// 等到恢复，拿走别人换过的寄存器。看挂起次数和拿走在同一把锁里：答了以后才又挂起的，会再停一回
+    fn leave_stop(&self, state: std::sync::MutexGuard<'_, State>, left: impl FnOnce()) -> Option<Registers> {
+        let mut state = self.wait_let_go(state);
         state.stop.saved = None;
         state.stop.narrow_float = false;
         self.pending.store(0, Ordering::Release);
-        state.stop.wanted.take()
+        let wanted = state.stop.wanted.take();
+        if wanted.is_some() {
+            left();
+        }
+        wanted
     }
     /// 挂起时停在程序代码里（宿主在这条线程自己的信号处理里叫）：交出寄存器，等到恢复，返回别人改过的（没改是 None）
     pub fn stop_in_program(&self, registers: Registers) -> Option<Registers> {
         let mut state = self.state();
         state.stop.saved = Some(registers);
-        self.stopped.notify_all();
-        self.leave_stop(state)
+        self.tell(LOOK);
+        self.leave_stop(state, || {})
     }
     /// 挂起时停在系统调用里：记下这次系统调用的参数从哪里起，和它这时的 x87、MXCSR。在信号处理里也叫，所以只动原子的那几格，
-    /// 等的人自己隔一会儿看
+    /// 等的人自己看（[`Thread::wait_stopped`]）
     pub fn in_call(&self, at: u64, x87: &crate::context::X87) {
         for (kept, now) in self.call_x87.iter().zip(x87.as_flattened().as_chunks().0) {
             kept.store(u64::from_le_bytes(*now), Ordering::Relaxed);
         }
-        self.call_at.store(at.max(1), Ordering::Release);
+        self.call_at.store(at, Ordering::Release);
     }
-    /// 停在系统调用里的那次的参数从哪里起；不在是 0
+    /// 叫它停的信号来时，正好在进出系统调用的几条指令里：寄存器说不清是程序的还是底座的。没停，接着走，走完这几条自己会停；
+    /// 等着它停的要再叫一次（它可能进了一次等很久的调用）。在信号处理里叫
+    pub fn not_here(&self) {
+        let _ = self.call_at.compare_exchange(UNTOLD, AGAIN, Ordering::Release, Ordering::Relaxed);
+    }
+    /// 告诉等着的（拿着锁叫）
+    fn tell(&self, what: u64) {
+        self.call_at.store(what, Ordering::Release);
+        self.stopped.notify_all();
+    }
+    /// 停在系统调用里的那次的参数从哪里起；不在、还不知道是 0
     pub fn call_at(&self) -> u64 {
-        self.call_at.load(Ordering::Acquire)
+        match self.call_at.load(Ordering::Acquire) {
+            UNTOLD | LOOK | AGAIN => 0,
+            at => at,
+        }
     }
     /// 停在系统调用里时的 x87、MXCSR
     pub fn call_x87(&self) -> crate::context::X87 {
@@ -526,43 +598,105 @@ impl Thread {
         }
         x87
     }
-    /// 停在系统调用里的：等到恢复，返回别人改过的寄存器（没改是 None）
-    pub fn stop_in_call(&self, at: u64, x87: &crate::context::X87) -> Option<Registers> {
-        let state = self.state();
-        self.in_call(at, x87);
-        self.leave_stop(state)
-    }
-    /// 系统调用答到一半，要先回程序跑一段（用户态回调）：挂起着就在这里等到恢复。别人换过的寄存器是这次调用回去时用的，留着
-    pub fn wait_in_call(&self, at: u64, x87: &crate::context::X87) {
+    /// 停在系统调用里的：等到恢复，返回别人改过的寄存器（没改是 None）。改过的就不回到调用的地方了，在放开锁以前叫 `left`，
+    /// 同 [`Thread::leave_call`]
+    pub fn stop_in_call(&self, at: u64, x87: &crate::context::X87, left: impl FnOnce()) -> Option<Registers> {
         let mut state = self.state();
-        self.in_call(at, x87);
-        while state.suspended > 0 {
+        loop {
+            // 醒过来以前恢复了又挂起的，头一回说的已经擦掉，再说一回
+            self.in_call(at, x87);
+            self.stopped.notify_all();
+            if !state.halted() {
+                return self.leave_stop(state, left);
+            }
             state = self.resumed.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
         }
     }
-    /// 等挂起的线程停下来，最多等 `most`：停在哪、寄存器。换过的（[`Thread::want`]）答换过的那一份；停在系统调用里、没换过的答 None，
-    /// 宿主照 [`Thread::call_at`] 自己找；还没进 Windows 的答它要从哪起
-    pub fn wait_stopped(&self, most: std::time::Duration) -> Option<(crate::context::Where, Option<Registers>)> {
-        use crate::context::Where;
-        let until = std::time::Instant::now() + most;
+    /// 参数从 `at` 起的这次系统调用不回到调用它的地方：NtContinue、NtCallbackReturn、答到一半先回程序跑回调。返回别人在它里面换过的
+    /// 寄存器，算不算由叫的人定。
+    ///
+    /// `left` 里宿主改口：以后挂起它的信号来了，不再说停在 `at` 里。改口以前说过的，等的人可能已经照 `at` 取走了寄存器、正要换，
+    /// 先等到恢复；要是接着走，换的就用到别处去了（tools/nt-answers/stopping.c 的 `faulting_put_back`、`returning_put_back`）
+    pub fn leave_call(&self, at: u64, left: impl FnOnce()) -> Option<Registers> {
+        left();
+        // 没有人要它停：以后才要的，信号来时已经改口了
+        if !self.pending() {
+            return None;
+        }
         let mut state = self.state();
+        // 醒过来以前恢复了又挂起的，说过的已经擦掉：不用再等
+        while state.halted() && self.call_at() == at {
+            state = self.resumed.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        state.stop.narrow_float = false;
+        let wanted = state.stop.wanted.take();
+        if !state.halted() {
+            self.pending.store(0, Ordering::Release);
+        }
+        wanted
+    }
+    /// 回到答了一半的系统调用里了：[`Thread::leave_call`] 出去时换过的，等它回去那一刻才用
+    pub fn back_in_call(&self, wanted: Registers) {
+        let mut state = self.state();
+        state.stop.wanted.get_or_insert(wanted);
+        if !state.halted() {
+            self.pending.store(CHANGED, Ordering::Release);
+        }
+    }
+    /// 等挂起的线程停下来，最多等 `most`：停在哪、寄存器。换过的（[`Thread::want`]）答换过的那一份；停在系统调用里、没换过的答 None，
+    /// 宿主照 [`Thread::call_at`] 自己找；还没进 Windows 的答它要从哪起。
+    ///
+    /// `ask` 再叫它停一次（宿主发信号）：它说过「正好不在能停的地方」（[`Thread::not_here`]），或者好一会儿没动静，就叫。
+    /// 等的时候结束了的答 STATUS_THREAD_IS_TERMINATING，没挂起、等满了答 STATUS_UNSUCCESSFUL
+    pub fn wait_stopped(
+        &self,
+        most: std::time::Duration,
+        mut ask: impl FnMut(),
+    ) -> Result<(crate::context::Where, Option<Registers>), Status> {
+        use crate::context::Where;
+        use std::time::{Duration, Instant};
+        // 停在系统调用里的只在信号里记一笔，叫不醒等的人。信号送到、记下这一笔二三十微秒，先转着看；机器忙着、轮不到它的，
+        // 再睡一小会儿看一回，越睡越久
+        const SPIN: Duration = Duration::from_micros(100);
+        let from = Instant::now();
+        let mut step = Duration::from_micros(50);
         loop {
-            if state.suspended == 0 {
-                return None;
+            let state = self.state();
+            if state.exit.is_some() {
+                return Err(Status::THREAD_IS_TERMINATING);
+            }
+            if !state.halted() {
+                return Err(Status::UNSUCCESSFUL);
             }
             let stop = &state.stop;
+            if stop.first.is_some() {
+                return Ok((Where::Call, stop.first.clone()));
+            }
             if stop.saved.is_some() {
-                return Some((Where::Program, stop.wanted.as_ref().or(stop.saved.as_ref()).cloned()));
+                return Ok((Where::Program, stop.wanted.as_ref().or(stop.saved.as_ref()).cloned()));
             }
             if self.call_at() != 0 {
-                return Some((Where::Call, stop.first.as_ref().or(stop.wanted.as_ref()).cloned()));
+                return Ok((Where::Call, stop.wanted.clone()));
             }
-            let now = std::time::Instant::now();
-            if now >= until {
-                return None;
+            let spent = from.elapsed();
+            if spent >= most {
+                return Err(Status::UNSUCCESSFUL);
             }
-            let step = (until - now).min(std::time::Duration::from_millis(1));
-            state = self.stopped.wait_timeout(state, step).unwrap_or_else(std::sync::PoisonError::into_inner).0;
+            if spent < SPIN {
+                drop(state);
+                while self.call_at.load(Ordering::Acquire) == UNTOLD && from.elapsed() < SPIN {
+                    std::hint::spin_loop();
+                }
+            } else {
+                drop(self.stopped.wait_timeout(state, step.min(most - spent)));
+                step = (step * 2).min(Duration::from_millis(1));
+                if self.call_at.load(Ordering::Acquire) == UNTOLD {
+                    ask();
+                }
+            }
+            if self.call_at.compare_exchange(AGAIN, UNTOLD, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+                ask();
+            }
         }
     }
     /// 别人改了停着的线程的寄存器（SetThreadContext）：恢复时照这一份接着跑
@@ -593,9 +727,11 @@ impl Thread {
     pub fn first(&self) -> Option<Box<[u8; crate::context::SIZE]>> {
         self.state().stop.first.clone()
     }
-    /// 这就进 Windows：照这个起
-    pub fn begin(&self) -> Option<Box<[u8; crate::context::SIZE]>> {
-        self.state().stop.first.take()
+    /// 这就进 Windows：挂起着的先等到恢复，再把要从哪起抄进 `to`（没有这一份的不动它）。以后就没有这一份了
+    pub fn begin(&self, to: &mut [u8; crate::context::SIZE]) {
+        if let Some(first) = self.wait_let_go(self.state()).stop.first.take() {
+            *to = *first;
+        }
     }
     /// 挂起着就等到恢复。线程自己开始跑以前叫。
     pub fn wait_until_resumed(&self) {
@@ -630,7 +766,12 @@ impl Thread {
             if state.exit.is_some() {
                 return false;
             }
+            // 正有人在取、换它的寄存器：等他做完，那几块内存才能没
+            while state.held > 0 {
+                state = self.resumed.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
+            }
             state.exit = Some(code);
+            self.tell(LOOK);
         }
         if self.watched.load(Ordering::SeqCst) {
             if let Some(tell) = TELL.get() {
@@ -907,13 +1048,20 @@ mod tests {
     fn a_thread_that_has_not_run_starts_from_what_was_set() {
         use crate::context::SIZE;
         let t = Thread::new(0);
-        assert!(t.first().is_none() && t.begin().is_none());
+        let begin = |from: u8| {
+            let mut to = [from; SIZE];
+            t.begin(&mut to);
+            to
+        };
+        assert!(t.first().is_none());
+        assert_eq!(begin(9), [9; SIZE], "没有这一份的不动它");
         t.begin_with([1; SIZE]);
         assert_eq!(t.first().as_deref(), Some(&[1; SIZE]));
         t.want([2; SIZE]);
         assert_eq!(t.first().as_deref(), Some(&[2; SIZE]));
-        assert_eq!(t.begin().as_deref(), Some(&[2; SIZE]));
-        assert!(t.first().is_none() && t.begin().is_none(), "只交一次");
+        assert_eq!(begin(9), [2; SIZE]);
+        assert!(t.first().is_none());
+        assert_eq!(begin(9), [9; SIZE], "只交一次");
         t.want([3; SIZE]);
         assert!(t.first().is_none());
         assert_eq!(t.state().stop.wanted.as_deref(), Some(&[3; SIZE]));
@@ -926,7 +1074,10 @@ mod tests {
         let t = Arc::new(Thread::new(0));
         assert_eq!(t.suspend(), Ok(0));
         // 还没停下来：等一会儿就答没有
-        assert!(t.wait_stopped(std::time::Duration::from_millis(20)).is_none());
+        let asked = std::cell::Cell::new(0);
+        let gave_up = t.wait_stopped(std::time::Duration::from_millis(20), || asked.set(asked.get() + 1));
+        assert_eq!(gave_up, Err(Status::UNSUCCESSFUL));
+        assert!(asked.get() > 0, "好一会儿没动静，再叫过它");
         let there = t.clone();
         let stopper = std::thread::spawn(move || {
             let mut registers = [0u8; SIZE];
@@ -934,7 +1085,7 @@ mod tests {
             // 程序代码里停下：交出寄存器，等恢复，拿回改过的
             there.stop_in_program(Box::new(registers))
         });
-        let now = || t.wait_stopped(std::time::Duration::from_secs(5)).expect("停下来了");
+        let now = || t.wait_stopped(std::time::Duration::from_secs(5), || {}).expect("停下来了");
         let (at, registers) = now();
         let mut registers = registers.expect("停在程序代码里的交得出来");
         assert_eq!(at, Where::Program);
@@ -952,16 +1103,162 @@ mod tests {
         let back = stopper.join().unwrap().expect("改过");
         assert_eq!(back[0xf8], 0x43);
         // 恢复以后不算停着；再挂起停在系统调用里：报 Call 和进来的地方
-        assert!(t.wait_stopped(std::time::Duration::from_millis(1)).is_none());
+        assert_eq!(t.wait_stopped(std::time::Duration::from_secs(5), || {}), Err(Status::UNSUCCESSFUL));
         assert_eq!(t.suspend(), Ok(0));
         let x87 = std::array::from_fn(|i| std::array::from_fn(|j| (16 * i + j) as u8));
         t.in_call(0x7000, &x87);
-        let (at, registers) = t.wait_stopped(std::time::Duration::from_secs(1)).expect("在系统调用里");
+        let (at, registers) = t.wait_stopped(std::time::Duration::from_secs(1), || {}).expect("在系统调用里");
         assert_eq!((at, registers), (Where::Call, None));
         assert_eq!((t.call_at(), t.call_x87()), (0x7000, x87));
         assert_eq!(t.resume(), 1);
         assert_eq!(t.call_at(), 0);
         assert!(!t.pending());
+    }
+
+    /// 取寄存器时要它停着，和程序看得见的挂起次数分开记：满 127 次的照样要得到，SuspendThread、ResumeThread 答的数不变；
+    /// 两样都没了才让它跑（stopping.c 的 `full`）
+    #[test]
+    fn holding_a_thread_does_not_show_in_the_suspend_count() {
+        let t = Thread::new(0);
+        assert_eq!((t.hold(), t.hold()), (Ok(true), Ok(false)), "只有头一个要去叫它停");
+        assert!(t.is_suspended());
+        assert_eq!((t.suspend(), t.resume(), t.resume()), (Ok(0), 1, 0));
+        t.release();
+        assert!(t.is_suspended(), "还有一处要它停着");
+        t.release();
+        assert!(!t.pending());
+        for _ in 0..127 {
+            t.suspend().unwrap();
+        }
+        assert_eq!(t.hold(), Ok(false));
+        t.release();
+        assert_eq!((t.is_suspended(), t.resume()), (true, 127));
+    }
+
+    /// 恢复了、可是还有人在取它的寄存器：接着停着，取完了才走，停在哪也还记着
+    #[test]
+    fn a_held_thread_stays_even_when_resumed() {
+        use crate::context::{Where, SIZE};
+        const SOON: std::time::Duration = std::time::Duration::from_secs(5);
+        let t = Arc::new(Thread::new(0));
+        t.suspend().unwrap();
+        let there = t.clone();
+        let stopper = std::thread::spawn(move || there.stop_in_program(Box::new([7; SIZE])));
+        t.wait_stopped(SOON, || {}).unwrap();
+        t.hold().unwrap();
+        assert_eq!(t.resume(), 1);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(!stopper.is_finished());
+        assert_eq!(t.wait_stopped(SOON, || {}).unwrap(), (Where::Program, Some(Box::new([7; SIZE]))));
+        t.release();
+        assert_eq!(stopper.join().unwrap(), None);
+    }
+
+    /// 结束自己的要等取寄存器的做完；做完以后再要的答已经结束了，正等着它停的马上知道
+    #[test]
+    fn a_thread_ends_only_after_everyone_let_go() {
+        let t = Arc::new(Thread::new(0));
+        t.started();
+        t.hold().unwrap();
+        let there = t.clone();
+        let ending = std::thread::spawn(move || there.exit(5));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert_eq!(t.exit_code(), None);
+        t.release();
+        ending.join().unwrap();
+        assert_eq!((t.exit_code(), t.hold()), (Some(5), Err(Status::THREAD_IS_TERMINATING)));
+        // 挂起着的结束了：等它停的不白等
+        let t = Arc::new(Thread::new(0));
+        t.started();
+        t.suspend().unwrap();
+        let there = t.clone();
+        let ending = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            there.exit(5)
+        });
+        let from = std::time::Instant::now();
+        let most = std::time::Duration::from_secs(60);
+        assert_eq!(t.wait_stopped(most, || {}), Err(Status::THREAD_IS_TERMINATING));
+        assert!(from.elapsed() < most / 2);
+        ending.join().unwrap();
+    }
+
+    /// 恢复了又马上挂起，停着的线程还没醒过来：停在哪要再说一回，不然等它停的人一直等不到
+    #[test]
+    fn stopping_again_before_it_wakes_is_told_again() {
+        use crate::context::{Where, X87};
+        const SOON: std::time::Duration = std::time::Duration::from_secs(5);
+        let t = Arc::new(Thread::new(0));
+        t.suspend().unwrap();
+        let there = t.clone();
+        let stopped = std::thread::spawn(move || there.stop_in_call(0x7000, &X87::default(), || {}));
+        for _ in 0..200 {
+            assert_eq!(t.wait_stopped(SOON, || {}), Ok((Where::Call, None)));
+            // 两样连着，中间不放锁：它一定来不及醒
+            let mut state = t.state();
+            state.suspended = 0;
+            t.let_go(&state);
+            t.halt(&state);
+            state.suspended = 1;
+        }
+        t.resume();
+        assert_eq!(stopped.join().unwrap(), None);
+        // 要离开这次调用的，说过的擦掉了就不再等
+        t.suspend().unwrap();
+        t.in_call(0x7000, &X87::default());
+        let there = t.clone();
+        let leaving = std::thread::spawn(move || there.leave_call(0x7000, || {}));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        {
+            let mut state = t.state();
+            state.suspended = 0;
+            t.let_go(&state);
+            t.halt(&state);
+            state.suspended = 1;
+        }
+        assert_eq!(leaving.join().unwrap(), None);
+    }
+
+    /// 不回到原处的调用（NtContinue 这类）：说过停在它里面的，等取的人做完再走，换的交回来（叫的人扔掉）；没说过的不等，
+    /// 走到新地方再停
+    #[test]
+    fn a_call_that_does_not_return_is_left_before_its_registers_are_used() {
+        use crate::context::{SIZE, X87};
+        let t = Arc::new(Thread::new(0));
+        t.hold().unwrap();
+        assert_eq!(t.leave_call(0x7000, || {}), None, "没说过：不等");
+        assert!(t.pending());
+        t.in_call(0x7000, &X87::default());
+        let there = t.clone();
+        let leaving = std::thread::spawn(move || there.leave_call(0x7000, || {}));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(!leaving.is_finished(), "说过：等到放开");
+        t.want([3; SIZE]);
+        t.release();
+        assert_eq!(leaving.join().unwrap().as_deref(), Some(&[3; SIZE]));
+        assert!(!t.pending());
+    }
+
+    /// 信号来时正在进出系统调用的几条指令里：没停，等的人再叫一次；再叫时停在调用里了，就答停在哪
+    #[test]
+    fn a_thread_between_places_is_asked_again() {
+        use crate::context::{Where, X87};
+        let t = Thread::new(0);
+        t.suspend().unwrap();
+        t.not_here();
+        let asked = std::cell::Cell::new(0);
+        let ask = || {
+            asked.set(asked.get() + 1);
+            if asked.get() < 3 {
+                t.not_here();
+            } else {
+                t.in_call(0x7000, &X87::default());
+            }
+        };
+        assert_eq!(t.wait_stopped(std::time::Duration::from_secs(5), ask), Ok((Where::Call, None)));
+        assert_eq!((t.call_at(), asked.get()), (0x7000, 3));
+        t.not_here();
+        assert_eq!(t.call_at(), 0x7000, "说过停在哪的，不改口");
     }
 
     /// 停在系统调用里时换了寄存器：恢复了、那次调用还没答完，换的一直留着（再挂起来取得到），回去那一刻才拿走，只拿一次
@@ -980,14 +1277,17 @@ mod tests {
         assert_eq!(t.suspend(), Ok(0));
         assert!(t.is_suspended());
         t.in_call(0x7000, &X87::default());
-        assert_eq!(t.wait_stopped(SOON).unwrap(), (Where::Call, Some(Box::new([5; SIZE]))));
+        assert_eq!(t.wait_stopped(SOON, || {}).unwrap(), (Where::Call, Some(Box::new([5; SIZE]))));
         assert_eq!(t.resume(), 1);
-        // 中途回程序跑回调的，不拿走
-        t.wait_in_call(0x6000, &X87::default());
-        assert!(t.pending());
-        assert_eq!(t.stop_in_call(0x7000, &X87::default()).as_deref(), Some(&[5; SIZE]));
+        // 中途回程序跑回调的，先收着，回来了还它
+        let mut said = 0x7000;
+        let aside = t.leave_call(0x7000, || said = 0).expect("换过");
+        assert_eq!((said, t.pending(), t.leave_call(0x7000, || {})), (0, false, None));
+        t.back_in_call(aside);
+        assert!(t.pending() && !t.is_suspended());
+        assert_eq!(t.stop_in_call(0x7000, &X87::default(), || {}).as_deref(), Some(&[5; SIZE]));
         assert!(!t.pending());
-        assert_eq!(t.stop_in_call(0x7000, &X87::default()), None);
+        assert_eq!(t.stop_in_call(0x7000, &X87::default(), || {}), None);
     }
 
     /// 32 位的停在系统调用里：浮点只放进那一块一次，到它回去为止；下一次调用重新放
@@ -1000,7 +1300,7 @@ mod tests {
         assert!(t.first_narrow_float() && !t.first_narrow_float());
         assert_eq!(t.resume(), 1);
         assert!(t.pending(), "回去以前要收拾");
-        assert_eq!(t.stop_in_call(0x7000, &X87::default()), None);
+        assert_eq!(t.stop_in_call(0x7000, &X87::default(), || {}), None);
         assert!(!t.pending() && t.first_narrow_float());
     }
 

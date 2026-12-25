@@ -1,0 +1,8 @@
+NestEnd/destroy	ret=1 deepest=31 destroys=31 ncdestroys=0 is_window=0 focus=-1
+NestEnd/ncdestroy	ret=1 deepest=31 destroys=31 ncdestroys=31 is_window=0 focus=-1
+NestEnd/destroy_child	ret=1 deepest=31 destroys=31 ncdestroys=0 is_window=0 focus=-1
+NestEnd/killfocus	ret=1 deepest=1 destroys=0 ncdestroys=0 is_window=1 focus=1
+NestEnd/killfocus_both	ret=1 deepest=31 destroys=0 ncdestroys=0 is_window=1 focus=-1
+NestEnd/timeout	ret=1 deepest=31 destroys=0 ncdestroys=0 is_window=1 focus=-1
+NestEnd/close	ret=0 deepest=60 destroys=1 ncdestroys=1 is_window=0 focus=-1
+NestEnd/END	ok

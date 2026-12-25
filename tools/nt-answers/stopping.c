@@ -218,6 +218,48 @@ static DWORD WINAPI inside(void *none)
     return 0;
 }
 
+// 一遍遍叫一个要系统回调窗口过程的函数：回调里带着结果回去（NtCallbackReturn），不回到原处
+static HWND window;
+static volatile LONG told;
+static LRESULT CALLBACK counts(HWND w, UINT m, WPARAM a, LPARAM b)
+{
+    if (m == WM_ENABLE) { told++; return 0; }
+    return DefWindowProcW(w, m, a, b);
+}
+static void enable_twice(void) { EnableWindow(window, FALSE); EnableWindow(window, TRUE); }
+static DWORD WINAPI calls_back(void *none)
+{
+    WNDCLASSW c = {0};
+    (void)none;
+    where_is_my_stack();
+    c.lpfnWndProc = counts, c.hInstance = GetModuleHandleW(NULL), c.lpszClassName = L"counts";
+    RegisterClassW(&c);
+    window = CreateWindowExW(0, L"counts", L"", WS_POPUP, 0, 0, 10, 10, NULL, NULL, c.hInstance, NULL);
+    told = 0;
+    spin();
+    DestroyWindow(window);
+    return 0;
+}
+
+// 一遍遍给自己排一个调用、马上跑掉
+static volatile LONG ran;
+static void CALLBACK runs(ULONG_PTR none) { (void)none; ran++; }
+static void queue_and_run(void) { QueueUserAPC(runs, GetCurrentThread(), 0); SleepEx(0, TRUE); }
+
+static void through(const char *name, void (*function)(void), LPTHREAD_START_ROUTINE thread, volatile LONG *done, int each)
+{
+    struct count c = {0};
+    HANDLE t;
+    int i;
+    what = (FARPROC)function;
+    ran = 0;
+    t = start(thread);
+    for (i = 0; i < 4000; i++) once(t, &c, 1, 0, 0);
+    finish(t);
+    tell(name, &c);
+    say(name, "lost=%ld", rounds * each - *done);
+}
+
 static int by_time(const void *a, const void *b) { double d = *(const double *)a - *(const double *)b; return d < 0 ? -1 : d > 0; }
 
 int main(int argc, char **argv)
@@ -241,6 +283,8 @@ int main(int argc, char **argv)
         finish(t);
         tell("inside_a_window_procedure", &c);
     }
+    if (wanted(argc, argv, "returning")) through("returning_put_back", enable_twice, calls_back, &told, 2);
+    if (wanted(argc, argv, "queued")) through("queued_put_back", queue_and_run, spins, &ran, 1);
     if (wanted(argc, argv, "full")) {
         HANDLE t = start(sleeps);
         CONTEXT now;
@@ -256,7 +300,6 @@ int main(int argc, char **argv)
         n = ResumeThread(t);
         got = GetThreadContext(t, &now);
         say("full_less_one", "was=%lu get=%d", n, got);
-        TerminateThread(t, 0);
     }
     if (wanted(argc, argv, "over")) {
         HANDLE t = CreateThread(NULL, 0, over, NULL, 0, NULL);

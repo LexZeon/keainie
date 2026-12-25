@@ -277,13 +277,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return Err(Status::ACCESS_VIOLATION);
             }
             let me = Thread::current().is_some_and(|me| me.id() == thread.id());
-            self.with_stopped(&thread, |_, wide| self.narrow_context_of(&thread, me, wide, &mut given, set))??;
+            let mut work =
+                || self.with_stopped(&thread, |_, wide| self.narrow_context_of(&thread, me, wide, &mut given, set));
+            if me && set {
+                crate::suspend::apart_from_others(work)??;
+            } else {
+                work()??;
+            }
             if let Some(debug) = wow::debug_from(&given).filter(|_| set) {
                 thread.set_debug(debug);
             }
             (set || self.memory.write(a.get(2), &given)).then_some(()).ok_or(Status::ACCESS_VIOLATION)
         };
-        run().err().unwrap_or(Status::SUCCESS)
+        // 已经结束的：取的答 STATUS_UNSUCCESSFUL，和 64 位的一样；换的答正在结束（stopping.c 的 32 位答案 `over_set` 是错误码 5）
+        match run() {
+            Ok(()) => Status::SUCCESS,
+            Err(status) if set => status,
+            Err(status) => super::ended_has_none(status),
+        }
     }
 
     /// 停好了（自己的就是停在这次调用里）：`wide` 是它 64 位那边的现场，`given` 是程序给的，取的时候往里填

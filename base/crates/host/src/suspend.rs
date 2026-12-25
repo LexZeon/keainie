@@ -5,8 +5,9 @@
 //! SIGUSR2（man pthread_kill、sigaction）。信号处理在那条线程自己身上执行，看它正在哪一侧：
 //! - 在执行 Windows 代码：交出寄存器（信号现场，和交异常时一样），就在信号处理里等到恢复；别人改了寄存器的，改信号现场，
 //!   信号返回后照改过的接着跑（[`crate::thread::stop_here`]）。这时被打断的是程序的代码，没拿着 Mac 这边的锁。
+//! - 在进出系统调用的几条指令上（gs 是 Windows 的，跑的是底座的）：不停，走过这几条自己会停（[`crate::thread::stop_here`]）。
 //! - 在 Mac 这一侧（正在回答系统调用）：只记下这次系统调用的参数从哪里起，马上返回，不碰锁（被打断的地方可能拿着锁）。
-//!   系统调用回去以前看一眼挂起着没有，挂起着就在那里等到恢复（[`before_return`]）。真 Windows 也是回到用户态以前才停，
+//!   系统调用回去以前看一眼挂起着没有，挂起着就在那里等到恢复（`crate::thread` 的 `stop_in_call`）。真 Windows 也是回到用户态以前才停，
 //!   读到的寄存器停在 ntdll.dll 里（NtSuspendThread/context_sleeping）。
 //!
 //! 用的都是公开接口：`pthread_from_mach_thread_np`（pthread.h）、`pthread_kill`、`sigaction`。
@@ -14,6 +15,8 @@
 use base_nt::thread::Thread;
 use std::cell::Cell;
 use std::ffi::{c_int, c_void};
+#[cfg(target_arch = "x86_64")]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Once};
 
 thread_local! {
@@ -37,6 +40,8 @@ pub(crate) fn me<'a>() -> Option<&'a Thread> {
 fn install() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
+        #[cfg(target_arch = "x86_64")]
+        ours();
         // 安全：装的是下面的函数；SA_ONSTACK 在信号栈上执行（每条线程开始时装了，memory::signal_stack），
         // SA_RESTART 让被打断的 Mac 系统调用接着做
         unsafe {
@@ -65,14 +70,52 @@ pub fn stop(thread: &Thread) {
     }
 }
 
+/// 底座自己的代码从哪到哪（装信号时问一次，[`ours`]）
+#[cfg(target_arch = "x86_64")]
+static OURS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// 问底座自己的代码（所在的 dylib，测试里是测试程序）在哪一段：man dladdr、getsectiondata
+#[cfg(target_arch = "x86_64")]
+fn ours() {
+    extern "C" {
+        fn getsectiondata(
+            header: *const c_void,
+            segment: *const libc::c_char,
+            section: *const libc::c_char,
+            size: *mut libc::c_ulong,
+        ) -> *mut u8;
+    }
+    let mut size = 0;
+    // 安全：问的是这个函数自己在哪个映像里，映像一直在；段名、节名是 C 字符串
+    let start = unsafe {
+        let mut found: libc::Dl_info = std::mem::zeroed();
+        assert_ne!(libc::dladdr(ours as *const () as *const c_void, &mut found), 0, "找不到底座自己的映像");
+        getsectiondata(found.dli_fbase, c"__TEXT".as_ptr(), c"__text".as_ptr(), &mut size)
+    } as u64;
+    OURS[0].store(start, Ordering::Relaxed);
+    OURS[1].store(start + size, Ordering::Relaxed);
+}
+
+/// 这个地址上是底座自己的、或者 Mac 系统的代码，不是程序的
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn is_ours(at: u64) -> bool {
+    // 系统的 dylib 都在这一段里，程序拿不到这里的内存：公开头文件 <mach/shared_region.h> 的
+    // SHARED_REGION_BASE_X86_64、SHARED_REGION_SIZE_X86_64
+    const SYSTEM: std::ops::Range<u64> = 0x7ff8_0000_0000..0x7fff_fe00_0000;
+    let [start, end] = OURS.each_ref().map(|at| at.load(Ordering::Relaxed));
+    (start..end).contains(&at) || SYSTEM.contains(&at)
+}
+
 extern "C" fn on_signal(_signal: c_int, _info: *mut libc::siginfo_t, context: *mut c_void) {
+    crate::memory::interrupted();
     let me = ME.get();
     if me.is_null() {
         return;
     }
     // 安全：here 记的，线程活着时一直在
     let me = unsafe { &*me };
-    if !me.pending() {
+    // 已经恢复了、信号才到。只是停在调用里时换过寄存器的，等那次调用回去才换，不在这里
+    if !me.is_suspended() {
         return;
     }
     stop_in_signal(me, context);
@@ -86,7 +129,11 @@ fn stop_in_signal(me: &Thread, context: *mut c_void) {
     let machine = unsafe { &mut *scene.uc_mcontext };
     let shift = crate::wow::float_shift(scene.uc_mcsize);
     if !crate::thread::in_windows_code() {
-        me.in_call(crate::thread::parked_at(), &crate::thread::x87_in(machine, shift));
+        // 一次也没进来过的（刚开、还没进 Windows）没什么可说：要从哪起另有一份（[`Thread::begin_with`]），进去以前会停
+        match crate::thread::parked_at() {
+            0 => {}
+            at => me.in_call(at, &crate::thread::x87_in(machine, shift)),
+        }
         return;
     }
     crate::thread::stop_here(machine, shift, me);
@@ -101,6 +148,14 @@ pub(crate) fn call_at() -> u64 {
     return crate::thread::call_at();
     #[cfg(not(target_arch = "x86_64"))]
     0
+}
+
+/// 见 [`crate::thread::apart_from_others`]
+pub(crate) fn apart_from_others<R>(work: impl FnOnce() -> R) -> R {
+    #[cfg(target_arch = "x86_64")]
+    return crate::thread::apart_from_others(work);
+    #[cfg(not(target_arch = "x86_64"))]
+    work()
 }
 
 /// 这台机器上真在用的段寄存器
@@ -130,24 +185,4 @@ pub(crate) fn x87_now() -> base_nt::context::X87 {
     return crate::thread::x87_now();
     #[cfg(not(target_arch = "x86_64"))]
     Default::default()
-}
-
-/// 调用回去以前（Mac 这一侧，什么锁也没拿着）：挂起着就停在这里等到恢复；别人改了寄存器的，不回到调用的地方，
-/// 照改过的接着跑（和 `NtContinue` 一样走 [`crate::resume`]），Rax 还是这次调用的答案。`at` 是这次调用的参数从哪里起
-pub fn before_return(at: u64, answer: u64) {
-    let me = ME.get();
-    if me.is_null() {
-        return;
-    }
-    // 安全：同 on_signal
-    let me = unsafe { &*me };
-    if !me.pending() {
-        return;
-    }
-    if let Some(mut wanted) = me.stop_in_call(at, &x87_now()) {
-        base_nt::context::put_answer(&mut wanted, answer);
-        if base_nt::context::prepare_to_continue(&mut wanted).is_ok() {
-            crate::resume::request(Box::new(crate::resume::Context(*wanted)));
-        }
-    }
 }

@@ -64,8 +64,32 @@ macro_rules! leave {
         "mov rsi, [rbp - 0x10]
         mov rdi, [rbp - 0x18]
         mov rsp, rbp
-        pop rbp
-        ret"
+        pop rbp"
+    };
+}
+// 回程序以前最后看一眼要不要停一停，看的和真的回去在几条指令里：
+//
+//   …_back：看 `pending`（[`crate::thread::PENDING`]），不是 0 就去停（[`held`]），停过了再看
+//   …_out ：从这里到 …_ret 的 `ret` 为止，看过了、正往回走。挂起它的信号落在这一段里，退回 …_back 重来（[`back_to_look`]）：
+//           要恢复的都还在栈上，做一半重来没有害处
+//
+// 所以信号来的时候不管在底座的哪一条指令上，要么前面还要看一眼，要么退得回去；停住的时候寄存器都说得清是程序的
+// （tools/nt-answers/stopping.c 的 `calling_*`）
+macro_rules! look {
+    () => {
+        "mov r11, gs:[0x30]
+        mov r11, [r11 + {pending}]
+        cmp byte ptr [r11], 0"
+    };
+}
+macro_rules! hold {
+    () => {
+        "lea rsp, [rbp - 0xd8]
+        and rsp, -16
+        mov rdi, rax
+        lea rsi, [rbp + 0x18]
+        call {held}
+        test rdx, rdx"
     };
 }
 std::arch::global_asm!(
@@ -84,14 +108,34 @@ std::arch::global_asm!(
     ".globl _keainie_base_entry_back",
     ".alt_entry _keainie_base_entry_back",
     "_keainie_base_entry_back:",
+    look!(),
+    ".globl _keainie_base_entry_out",
+    ".alt_entry _keainie_base_entry_out",
+    "_keainie_base_entry_out:",
+    "jne 3f",
+    "2:",
     give_back_low!(),
     give_back_high!(),
     leave!(),
+    ".globl _keainie_base_entry_ret",
+    ".alt_entry _keainie_base_entry_ret",
+    "_keainie_base_entry_ret:",
+    "ret",
+    "3:",
+    hold!(),
+    "jnz 2b",
+    "jmp _keainie_base_entry_back",
     // 32 位程序换了自己的浮点寄存器（[`float_on_return`]）：system_call 回到这里。要换成的在线程 64 位栈顶那一块的
     // 扩展现场里（16 对齐）
     ".globl _keainie_base_entry_float",
     ".alt_entry _keainie_base_entry_float",
     "_keainie_base_entry_float:",
+    look!(),
+    ".globl _keainie_base_float_out",
+    ".alt_entry _keainie_base_float_out",
+    "_keainie_base_float_out:",
+    "jne 3f",
+    "2:",
     give_back_high!(),
     "mov r11, gs:[0x30]",
     "mov r11, [r11 + {area}]",
@@ -106,6 +150,14 @@ std::arch::global_asm!(
     "movaps xmmword ptr [r11 + {float} + 0x190], xmm15",
     "fxrstor [r11 + {float}]",
     leave!(),
+    ".globl _keainie_base_float_ret",
+    ".alt_entry _keainie_base_float_ret",
+    "_keainie_base_float_ret:",
+    "ret",
+    "3:",
+    hold!(),
+    "jnz 2b",
+    "jmp _keainie_base_entry_float",
     // ntdll.dll 的 unix 调用（ADR 0162）：一个普通的函数调用，按 Windows 的调用约定带库的句柄、编号、参数块的地址。
     // 留寄存器的样子和系统调用一样：停在里面的线程（等显卡的常在这里）也取得到
     ".globl _keainie_base_unix_entry",
@@ -116,11 +168,30 @@ std::arch::global_asm!(
     "mov rdx, r8",
     "lea rcx, [rbp + 0x18]",
     "call {unix_call}",
+    ".globl _keainie_base_unix_back",
+    ".alt_entry _keainie_base_unix_back",
+    "_keainie_base_unix_back:",
+    look!(),
+    ".globl _keainie_base_unix_out",
+    ".alt_entry _keainie_base_unix_out",
+    "_keainie_base_unix_out:",
+    "jne 3f",
+    "2:",
     give_back_low!(),
     give_back_high!(),
     leave!(),
+    ".globl _keainie_base_unix_ret",
+    ".alt_entry _keainie_base_unix_ret",
+    "_keainie_base_unix_ret:",
+    "ret",
+    "3:",
+    hold!(),
+    "jnz 2b",
+    "jmp _keainie_base_unix_back",
     system_call = sym system_call,
     unix_call = sym unix_call,
+    held = sym held,
+    pending = const crate::thread::PENDING,
     area = const base_nt::wow::teb64::CPU_AREA,
     float = const base_nt::wow::AREA_FLOAT,
 );
@@ -128,8 +199,29 @@ std::arch::global_asm!(
 extern "C" {
     pub fn keainie_base_entry();
     fn keainie_base_entry_back();
+    fn keainie_base_entry_out();
+    fn keainie_base_entry_ret();
     fn keainie_base_entry_float();
+    fn keainie_base_float_out();
+    fn keainie_base_float_ret();
     fn keainie_base_unix_entry();
+    fn keainie_base_unix_back();
+    fn keainie_base_unix_out();
+    fn keainie_base_unix_ret();
+}
+
+/// 信号打断在 `rip`：正往程序回去的那几段里（见上面的 `look`）的，从哪里重来；是不是停在最后的 `ret` 上（rbp 已经弹回程序的了，
+/// 它原来的值在栈顶下面 8 个字节）
+pub fn back_to_look(rip: u64) -> Option<(u64, bool)> {
+    type Label = unsafe extern "C" fn();
+    let at = |label: Label| label as *const () as u64;
+    let ways: [(Label, Label, Label); 3] = [
+        (keainie_base_entry_back, keainie_base_entry_out, keainie_base_entry_ret),
+        (keainie_base_entry_float, keainie_base_float_out, keainie_base_float_ret),
+        (keainie_base_unix_back, keainie_base_unix_out, keainie_base_unix_ret),
+    ];
+    let (back, _, last) = ways.into_iter().find(|&(_, out, last)| (at(out)..=at(last)).contains(&rip))?;
+    Some((at(back), rip == at(last)))
 }
 
 /// 这次系统调用（参数从 `at` 起）回到程序那一刻，换上 64 位栈顶那一块里的浮点寄存器。
@@ -160,8 +252,17 @@ pub fn in_call(
         return None;
     }
     let word = |below: u64| u64::from_le_bytes(saved[(SAVED - below) as usize..][..8].try_into().unwrap());
+    let mut rip = word(0x10);
+    // 正绕去跑排着的调用：原来的返回地址挪到了旁边
+    if rip == crate::thread::queued_at() {
+        let mut moved = [0u8; 8];
+        if !read(at, &mut moved) {
+            return None;
+        }
+        rip = u64::from_le_bytes(moved);
+    }
     Some(base_nt::context::InCall {
-        rip: word(0x10),
+        rip,
         rsp: at - 8,
         // Rbx、Rbp、Rsi、Rdi、R12～R15
         kept: [0x20, 0x18, 0x28, 0x30, 0x38, 0x40, 0x48, 0x50].map(word),
@@ -179,6 +280,19 @@ extern "C" fn system_call(number: u32, arguments: *const u64) -> u64 {
 extern "C" fn unix_call(handle: u64, code: u32, args: u64, at: u64) -> u32 {
     // 安全：同 system_call
     unsafe { Thread::current().unix_call(handle, code, args, at) }
+}
+
+/// 答完了、换回程序那一侧了，看到要停一停。`answer` 是要答的，原样交回去；`go` 不是 0 就不用再看，直接回去
+#[repr(C)]
+struct Held {
+    answer: u64,
+    go: u64,
+}
+
+extern "C" fn held(answer: u64, at: u64) -> Held {
+    // 安全：同 system_call
+    let go = unsafe { Thread::current().stop_before_going(at, answer) };
+    Held { answer, go: go.into() }
 }
 
 /// 填进 ntdll.dll 的 `__wine_unix_call_dispatcher` 的地址

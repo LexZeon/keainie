@@ -9422,8 +9422,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status::SUCCESS
     }
 
-    /// 让 `thread` 停下来（没挂起的临时挂起一下），照它停在哪、它的寄存器做 `f`，做完恢复临时那一次。换过还没恢复的，是换过的那一份。
-    /// 自己的：停在这次系统调用里。停不下来（2 秒没停）答 STATUS_UNSUCCESSFUL
+    /// 让 `thread` 停下来，照它停在哪、它的寄存器做 `f`，做完放开。换过还没恢复的，是换过的那一份。自己的：停在这次系统调用里。
+    /// 要它停的这一下不算进程序看得见的挂起次数（[`base_nt::thread::Thread::hold`]）。已经结束的答 STATUS_THREAD_IS_TERMINATING，
+    /// 停不下来（2 秒没停）答 STATUS_UNSUCCESSFUL
     pub(super) fn with_stopped<R>(
         &self,
         thread: &Arc<base_nt::thread::Thread>,
@@ -9437,19 +9438,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if is_this_thread(thread) {
             return Ok(run(Where::Call, self.call_registers(crate::suspend::call_at(), crate::suspend::x87_now())));
         }
-        thread.suspend()?;
-        if thread.wait_stopped(std::time::Duration::ZERO).is_none() {
-            crate::suspend::stop(thread);
+        let ask = || crate::suspend::stop(thread);
+        if thread.hold()? {
+            ask();
         }
-        let result = thread.wait_stopped(std::time::Duration::from_secs(2)).map(|(at, registers)| {
+        let result = thread.wait_stopped(std::time::Duration::from_secs(2), ask).map(|(at, registers)| {
             run(at, registers.unwrap_or_else(|| self.call_registers(thread.call_at(), thread.call_x87())))
         });
-        thread.resume();
-        result.ok_or(Status::UNSUCCESSFUL)
+        thread.release();
+        result
     }
 
     /// 停在一次调用里的线程的寄存器：`at` 是那次调用的参数从哪里起，入口把该留的都存在它下面（entry.rs）；`x87` 是它的 x87
-    /// 和 MXCSR。不在调用里（还没进 Windows）的是 1，寄存器都是 0
+    /// 和 MXCSR
     fn call_registers(&self, at: u64, x87: base_nt::context::X87) -> Box<[u8; base_nt::context::SIZE]> {
         let kept = crate::suspend::registers_in_call(at, x87, |at, bytes| self.memory.read(at, bytes));
         Box::new(base_nt::context::at_call(&kept.unwrap_or_default(), crate::suspend::segments_here()))
@@ -9483,7 +9484,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             context[0x30..0x34].copy_from_slice(&answered_flags(flags, AMD64, place).to_le_bytes());
         });
         if let Err(status) = done {
-            return status;
+            return ended_has_none(status);
         }
         self.memory.write(at, &context);
         Status::SUCCESS
@@ -9528,7 +9529,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if let (Ok(Status::SUCCESS), Some(registers)) = (&done, debug_from(&given, flags)) {
             thread.set_debug(registers);
         }
-        done.unwrap_or_else(|status| status)
+        done.unwrap_or_else(ended_has_none)
     }
 
     /// 文档「ZwTerminateThread」的 2 个参数：线程、退出码。要 THREAD_TERMINATE。结束自己：记下来，回到 Mac 这一侧以后收尾，
@@ -10112,6 +10113,15 @@ struct Settled {
     topmost_changed: Option<bool>,
     /// 哪些画面照搬过来了、哪些露出来了（[`Calls::land`]）
     landed: base_nt::paint::Landing,
+}
+
+/// 已经结束的线程没有寄存器可取、可换：真 Windows 答 STATUS_UNSUCCESSFUL（错误码 31，tools/nt-answers/stopping.c 的 `over_get`、`over_set`）
+fn ended_has_none(status: Status) -> Status {
+    if status == Status::THREAD_IS_TERMINATING {
+        Status::UNSUCCESSFUL
+    } else {
+        status
+    }
 }
 
 /// `thread` 是不是正在回答系统调用的这条线程自己
