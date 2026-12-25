@@ -46,7 +46,9 @@ bad() { say "  没过 $*"; all=$((all + 1)); }
 
 work=$(mktemp -d) && work=$(cd "$work" && pwd -P) || exit 1
 # 底座抄一份进临时文件夹再开：自己开的（连同它们开的，安装程序会开别的进程自己先退，照父子关系找不全）都认得出
-mkdir -p "$work/bin" && cp "$base" "$(dirname "$base")"/*.dylib "$work/bin/" && base=$work/bin/$(basename "$base") || exit 2
+mkdir -p "$work/bin" && cp "$base" "$work/bin/" || exit 2
+for file in "$(dirname "$base")"/*.dylib "$(dirname "$base")"/*.so; do [ -f "$file" ] && cp "$file" "$work/bin/"; done
+base=$work/bin/$(basename "$base")
 mine() { ps -axo pid=,comm= | awk -v b="$base" '{ p = $1; sub(/^ *[0-9]+ /, "") } $0 == b { print p }'; }
 finish() {
     local p
