@@ -658,7 +658,7 @@ impl Thread {
         // 停在系统调用里的只在信号里记一笔，叫不醒等的人。信号送到、记下这一笔二三十微秒，先转着看；机器忙着、轮不到它的，
         // 再睡一小会儿看一回，越睡越久
         const SPIN: Duration = Duration::from_micros(100);
-        let from = Instant::now();
+        let mut from = None;
         let mut step = Duration::from_micros(50);
         loop {
             let state = self.state();
@@ -678,6 +678,8 @@ impl Thread {
             if self.call_at() != 0 {
                 return Ok((Where::Call, stop.wanted.clone()));
             }
+            // 早就停好了的不用看钟
+            let from = *from.get_or_insert_with(Instant::now);
             let spent = from.elapsed();
             if spent >= most {
                 return Err(Status::UNSUCCESSFUL);

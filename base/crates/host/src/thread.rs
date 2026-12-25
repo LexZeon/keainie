@@ -762,7 +762,16 @@ pub(crate) fn x87_in(machine: &libc::__darwin_mcontext64, shift: usize) -> conte
 
 /// 这时的 x87 和 MXCSR（不在信号里、在 Mac 这一侧用：就是程序的）
 pub(crate) fn x87_now() -> context::X87 {
-    head_of(&crate::wow::float_now())
+    #[repr(align(16))]
+    struct Area(std::mem::MaybeUninit<[u8; 512]>);
+    let mut area = Area(std::mem::MaybeUninit::uninit());
+    let mut head = context::X87::default();
+    // 安全：fxsave 写满自己的 512 个字节，16 对齐；只抄它写过的前一段
+    unsafe {
+        asm!("fxsave [{}]", in(reg) &raw mut area.0, options(nostack, preserves_flags));
+        head.as_flattened_mut().as_mut_ptr().copy_from_nonoverlapping(area.0.as_ptr().cast(), X87_END);
+    }
+    head
 }
 
 fn head_of(float: &[u8; 512]) -> context::X87 {

@@ -9437,36 +9437,45 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 让 `thread` 停下来，照它停在哪、它的寄存器做 `f`，做完放开。换过还没恢复的，是换过的那一份。自己的：停在这次系统调用里。
     /// 要它停的这一下不算进程序看得见的挂起次数（[`base_nt::thread::Thread::hold`]）。已经结束的答 STATUS_THREAD_IS_TERMINATING，
-    /// 停不下来（2 秒没停）答 STATUS_UNSUCCESSFUL
+    /// 停不下来（2 秒没停）、入口存的那一块读不到答 STATUS_UNSUCCESSFUL。调试寄存器不在里面，另问 [`base_nt::thread::Thread::debug`]
     pub(super) fn with_stopped<R>(
         &self,
         thread: &Arc<base_nt::thread::Thread>,
         f: impl FnOnce(base_nt::context::Where, &[u8; base_nt::context::SIZE]) -> R,
     ) -> Result<R, Status> {
-        use base_nt::context::{put_debug, Where};
-        let run = |at, mut registers: Box<[u8; base_nt::context::SIZE]>| {
-            put_debug(&mut registers, thread.debug());
-            f(at, &registers)
-        };
         if is_this_thread(thread) {
-            return Ok(run(Where::Call, self.call_registers(crate::suspend::call_at(), crate::suspend::x87_now())));
+            let mut registers = [0u8; base_nt::context::SIZE];
+            self.call_registers(crate::suspend::call_at(), crate::suspend::x87_now(), &mut registers)?;
+            return Ok(f(base_nt::context::Where::Call, &registers));
         }
         let ask = || crate::suspend::stop(thread);
         if thread.hold()? {
             ask();
         }
-        let result = thread.wait_stopped(std::time::Duration::from_secs(2), ask).map(|(at, registers)| {
-            run(at, registers.unwrap_or_else(|| self.call_registers(thread.call_at(), thread.call_x87())))
+        let result = thread.wait_stopped(std::time::Duration::from_secs(2), ask).and_then(|(at, registers)| {
+            if let Some(registers) = registers {
+                return Ok(f(at, &registers));
+            }
+            let mut registers = [0u8; base_nt::context::SIZE];
+            self.call_registers(thread.call_at(), thread.call_x87(), &mut registers)?;
+            Ok(f(at, &registers))
         });
         thread.release();
         result
     }
 
     /// 停在一次调用里的线程的寄存器：`at` 是那次调用的参数从哪里起，入口把该留的都存在它下面（entry.rs）；`x87` 是它的 x87
-    /// 和 MXCSR
-    fn call_registers(&self, at: u64, x87: base_nt::context::X87) -> Box<[u8; base_nt::context::SIZE]> {
+    /// 和 MXCSR。写进 `into`（给的时候全是 0）
+    fn call_registers(
+        &self,
+        at: u64,
+        x87: base_nt::context::X87,
+        into: &mut [u8; base_nt::context::SIZE],
+    ) -> Result<(), Status> {
         let kept = crate::suspend::registers_in_call(at, x87, |at, bytes| self.memory.read(at, bytes));
-        Box::new(base_nt::context::at_call(&kept.unwrap_or_default(), crate::suspend::segments_here()))
+        let kept = kept.ok_or(Status::UNSUCCESSFUL)?;
+        base_nt::context::at_call(into, &kept, crate::suspend::segments_here());
+        Ok(())
     }
 
     /// 读程序给的一份 CONTEXT（要能写，读写别的线程的寄存器都往里写或从里读）
@@ -9478,7 +9487,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 文档「GetThreadContext」；NtGetContextThread 没有公开，参数照 Wine 的 include/winternl.h：线程、CONTEXT。
     /// 要 THREAD_GET_CONTEXT。只写 ContextFlags 要的那几组；要了报告标志的，答停在哪（NtSuspendThread/report_*）
     fn get_context_thread(&self, a: &Arguments) -> Status {
-        use base_nt::context::{answered_flags, check_flags, copy_groups, flags_of, AMD64};
+        use base_nt::context::{answered_flags, asks_debug, check_flags, copy_groups, flags_of, put_debug, AMD64};
         let thread = match base_nt::thread::target(&self.handles, a.handle(0), base_nt::thread::THREAD_GET_CONTEXT) {
             Ok(thread) => thread,
             Err(status) => return status,
@@ -9494,6 +9503,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let done = self.with_stopped(&thread, |place, registers| {
             copy_groups(registers, &mut context, flags);
+            if asks_debug(flags) {
+                put_debug(&mut context, thread.debug());
+            }
             context[0x30..0x34].copy_from_slice(&answered_flags(flags, AMD64, place).to_le_bytes());
         });
         if let Err(status) = done {

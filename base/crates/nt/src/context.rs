@@ -119,6 +119,10 @@ pub fn checked_debug([dr0, dr1, dr2, dr3, _, dr7]: [u64; 6]) -> [u64; 6] {
     let near = |at: u64| if at < 0x7fff_ffff_0000 { at } else { 0 };
     [near(dr0), near(dr1), near(dr2), near(dr3), 0, dr7]
 }
+/// 这几组里要没要调试寄存器：没要的不用去问线程
+pub fn asks_debug(flags: u32) -> bool {
+    asks(flags, DEBUG)
+}
 /// 把记着的调试寄存器放进现场
 pub fn put_debug(context: &mut [u8; SIZE], registers: [u64; 6]) {
     for (i, value) in registers.into_iter().enumerate() {
@@ -195,6 +199,11 @@ pub struct Segments {
 /// 标志寄存器只开中断（0x200）；x87 控制字 0x27F、MXCSR 0x1F80 是文档「x64 ABI conventions」里写的进程开始时的值。
 pub fn first(start: u64, entry: u64, argument: u64, stack_base: u64, segments: Segments) -> [u8; SIZE] {
     let mut context = [0u8; SIZE];
+    lay_first(&mut context, start, entry, argument, stack_base, segments);
+    context
+}
+/// 同 [`first`]，写进 `context`（给的时候全是 0）
+fn lay_first(context: &mut [u8; SIZE], start: u64, entry: u64, argument: u64, stack_base: u64, segments: Segments) {
     let mut put = |at: usize, bytes: &[u8]| context[at..at + bytes.len()].copy_from_slice(bytes);
     put(CONTEXT_FLAGS, &FULL.to_le_bytes());
     put(MXCSR, &0x1f80u32.to_le_bytes());
@@ -215,7 +224,6 @@ pub fn first(start: u64, entry: u64, argument: u64, stack_base: u64, segments: S
     put(RIP, &start.to_le_bytes());
     put(FLT_SAVE, &0x27fu16.to_le_bytes());
     put(FLT_SAVE + 0x18, &0x1f80u32.to_le_bytes());
-    context
 }
 
 /// 出错那一刻的寄存器（信号里拿到的），按 CONTEXT 里的先后：Rax、Rcx、Rdx、Rbx、Rsp、Rbp、Rsi、Rdi、R8～R15
@@ -291,9 +299,10 @@ pub fn by_register(float: &mut [u8; 512]) {
 
 /// 停在系统调用里的线程的寄存器（GetThreadContext 读挂起在系统调用里的线程）：停在 ntdll.dll 的入口里、系统调用回来的地方，
 /// 栈顶在入口的返回地址那一格。调用里可以随便改的（Rax、Rcx、Rdx、R8～R11、Xmm0～5）没留，是 0。
-/// 标志是 0x246：真 Windows 的 ntdll.dll 进系统调用以前总比较一次，比完总是这样（context.c 的 `asleep_*_control`）
-pub fn at_call(call: &InCall, segments: Segments) -> [u8; SIZE] {
-    let mut context = first(call.rip, 0, 0, call.rsp + 0x28, segments);
+/// 标志是 0x246：真 Windows 的 ntdll.dll 进系统调用以前总比较一次，比完总是这样（context.c 的 `asleep_*_control`）。
+/// 写进 `context`（给的时候全是 0）：一份 1232 字节，取自己的寄存器时少搬一回是一回
+pub fn at_call(context: &mut [u8; SIZE], call: &InCall, segments: Segments) {
+    lay_first(context, call.rip, 0, 0, call.rsp + 0x28, segments);
     let mut put = |at: usize, bytes: &[u8]| context[at..at + bytes.len()].copy_from_slice(bytes);
     put(CONTEXT_FLAGS, &(FULL | SEGMENTS).to_le_bytes());
     put(EFLAGS, &0x246u32.to_le_bytes());
@@ -305,7 +314,6 @@ pub fn at_call(call: &InCall, segments: Segments) -> [u8; SIZE] {
     }
     put(FLT_SAVE, call.x87.as_flattened());
     put(MXCSR, &call.x87[1][8..12]);
-    context
 }
 
 /// [`InCall::kept`] 各在 CONTEXT 的哪里
@@ -518,6 +526,7 @@ mod tests {
         let mut given = [0u8; SIZE];
         put_debug(&mut given, [0x1000, 0x7fff_fffe_ffff, 0x7fff_ffff_0000, u64::MAX, 0xf, 0x155]);
         assert_eq!(debug_from(&given, CONTROL), None);
+        assert_eq!((asks_debug(DEBUG | CONTROL), asks_debug(FULL)), (true, false));
         assert_eq!(debug_from(&given, DEBUG), Some([0x1000, 0x7fff_fffe_ffff, 0, 0, 0, 0x155]));
         assert!(given[..0x48].iter().chain(&given[0x78..]).all(|&b| b == 0));
     }
@@ -556,7 +565,8 @@ mod tests {
             xmm: std::array::from_fn(|i| [6 + i as u8; 16]),
             x87,
         };
-        let mut context = at_call(&call, segments);
+        let mut context = [0; SIZE];
+        at_call(&mut context, &call, segments);
         assert_eq!(rip_of(&context), 0x6fff_0123);
         assert_eq!(rsp_of(&context), 0x1_0000_0f00);
         // 文档「CONTEXT structure (winnt.h, x64)」：Rbx、Rbp、Rsi、Rdi、R12～R15 和 Xmm6～Xmm15 各在哪
