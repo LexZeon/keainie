@@ -55,8 +55,8 @@ glass.c	glass/windows-2025.tsv	61	-ldwmapi -lgdi32 -luser32
 chromium/loadlock.c	chromium/loadlock.windows-2025.txt	124	-
 regshare.c	regshare/windows-2025.tsv	48	-municode -ladvapi32
 reglink.c	reglink/windows-2025.tsv	45	-lntdll -ladvapi32
-wowreg.c	wowreg/windows-2025.tsv	220	-lntdll -ladvapi32
-wowreg.c	wowreg32/windows-2025.tsv	294	-m32 -lntdll -ladvapi32
+wowreg.c	wowreg/windows-2025.tsv	226	-lntdll -ladvapi32
+wowreg.c	wowreg32/windows-2025.tsv	300	-m32 -lntdll -ladvapi32
 chromium/plife.c	small32/plife.windows-2025.txt	0	-m32 -luser32
 layered.c	small32/layered.windows-2025.txt	0	-m32 -luser32 -lgdi32
 afdrecv.c	small32/afdrecv.windows-2025.txt	0	-m32 -lws2_32 -lntdll
@@ -117,3 +117,5 @@ bits.c	bits/windows-2025.tsv	0	-lgdi32 -luser32
 bits.c	bits32/windows-2025.tsv	0	-m32 -lgdi32 -luser32
 homes32/homes32.c	homes32/homes32.windows-2025.txt	16	-m32
 homes32/look32.c	homes32/look32.windows-2025.txt	7	-lpsapi
+hkcr.c	hkcr/windows-2025.tsv	432	-municode -ladvapi32 -lole32 -lshlwapi -luuid
+hkcr.c	hkcr32/windows-2025.tsv	432	-m32 -municode -ladvapi32 -lole32 -lshlwapi -luuid
