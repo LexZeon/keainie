@@ -15,7 +15,7 @@ use crate::security::Secured;
 use crate::shared::{Fresh, Record, SharedKind, Shelf};
 use crate::space::Pages;
 use crate::{Event, Host, Memory, Mutant, Object, Semaphore, Status};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 /// 名字不分大小写（文档「InitializeObjectAttributes macro」）
@@ -360,11 +360,16 @@ pub struct Names<H: Host> {
     root: Arc<Directory<H>>,
     /// 几个进程共用的表，宿主启动时给（[`Names::share_with`]）；没给的只在这个进程里
     shelf: OnceLock<&'static dyn Shelf>,
+    /// 几个进程共用的目录，这个进程里还有人拿着的，按表里的号（[`Record::serial`]，不会重）：同一个目录在这个进程里只有一份。
+    /// 只在这个进程里的名字（计时器、作业、完成端口、有文件的 section）记在那一份里，每走到一次就做一份新的，下回就找不到了
+    /// （tools/nt-answers/names.c 的 `path_*`）
+    known: Mutex<HashMap<u64, Weak<Directory<H>>>>,
 }
 
 impl<H: Host> Default for Names<H> {
     fn default() -> Self {
-        let names = Names { root: Arc::new(Directory::new(false, None)), shelf: OnceLock::new() };
+        let root = Arc::new(Directory::new(false, None));
+        let names = Names { root, shelf: OnceLock::new(), known: Mutex::default() };
         let session = format!("\\Sessions\\{SESSION}\\BaseNamedObjects");
         // 程序能在两个 BaseNamedObjects 里建对象（NtCreateEvent/through_local、/through_global），\KnownDlls 不能；
         // \Sessions 那几个没问过，不让建
@@ -537,7 +542,7 @@ impl<H: Host> Names<H> {
     }
 
     /// `directory` 里叫 `part` 的。这个进程里没有的，再去几个进程共用的表里找（ADR 0288，Named/xp_set_event）
-    fn find(&self, directory: &Directory<H>, part: &[u16], ignore_case: bool) -> Option<Found<H>> {
+    fn find(&self, directory: &Arc<Directory<H>>, part: &[u16], ignore_case: bool) -> Option<Found<H>> {
         directory.find(part, ignore_case).or_else(|| self.find_shared(directory, part, ignore_case))
     }
 
@@ -611,7 +616,7 @@ impl<H: Host> Names<H> {
                 Some(Err(link)) if !is_link && matches!(link.object, Object::Link(_)) => links.push(link),
                 Some(made) => break made,
                 None => {
-                    let hold = Arc::new(NameHold::default());
+                    let hold = Arc::new(NameHold::default().inside(directory.clone()));
                     let held = Held::temporary(&object, &hold).ok_or(Status::NOT_IMPLEMENTED)?;
                     let made = directory.put(&last, held, ignore_case);
                     break made.map(|()| Found { object, allowed: u32::MAX, hold: Some(hold) });
@@ -644,17 +649,31 @@ impl<H: Host> Names<H> {
     }
 
     /// 共用的目录里这个进程没有的名字，去表里找；找到了照它做一个对象，也放进这个进程的树里（同一个进程以后直接找到）
-    fn find_shared(&self, directory: &Directory<H>, last: &[u16], ignore_case: bool) -> Option<Found<H>> {
+    fn find_shared(&self, directory: &Arc<Directory<H>>, last: &[u16], ignore_case: bool) -> Option<Found<H>> {
         let (shelf, common) = (self.shelf.get()?, directory.shared?);
         let record = shelf.find(common.number, &common.name(last), ignore_case)?;
-        Self::adopt(directory, common, last, ignore_case, &record, None)
+        self.adopt(directory, common, last, ignore_case, &record, None)
+    }
+
+    /// 表里的一项是目录：这个进程里还有人拿着它的就是那一份（[`Names::known`]）
+    fn shared_directory(&self, common: Common, record: &Record) -> Arc<Directory<H>> {
+        let mut known = lock(&self.known);
+        if let Some(there) = known.get(&record.serial).and_then(Weak::upgrade) {
+            return there;
+        }
+        known.retain(|_, directory| directory.strong_count() > 0);
+        let directory = Directory::new(true, Some(Common { within: Some(record.serial), ..common }));
+        let directory = Arc::new(Directory { security: Secured::shared(record), ..directory });
+        known.insert(record.serial, Arc::downgrade(&directory));
+        directory
     }
 
     /// 表里的一项做成这个进程的对象，放进 `directory`。同一个进程里两条线程同时放的，用先放进去的那个。
     /// `new` 是程序要建的那个：这一项是这个进程刚照它占的，section 的内存、链接的目标要新写一份。
     /// 那一份写不了、找不到的答 None
     fn adopt(
-        directory: &Directory<H>,
+        &self,
+        directory: &Arc<Directory<H>>,
         common: Common,
         last: &[u16],
         ignore_case: bool,
@@ -666,11 +685,7 @@ impl<H: Host> Names<H> {
             SharedKind::Semaphore => Object::Semaphore(Arc::new(Semaphore::shared(record))),
             SharedKind::Mutant => Object::Mutant(Mutant::shared(record)),
             SharedKind::Section => Object::Section(Arc::new(Section::shared(record, new.is_some())?)),
-            SharedKind::Directory => {
-                let within = Some(record.serial);
-                let directory = Directory::new(true, Some(Common { within, ..common }));
-                Object::Directory(Arc::new(Directory { security: Secured::shared(record), ..directory }))
-            }
+            SharedKind::Directory => Object::Directory(self.shared_directory(common, record)),
             SharedKind::Link => Object::Link(Arc::new(match new {
                 Some(Object::Link(link)) => link.write_to(record)?,
                 _ => Link::shared(record)?,
@@ -678,7 +693,7 @@ impl<H: Host> Names<H> {
             // 在自己的目录里，不会在这里找到（[`crate::winstation`]）
             SharedKind::WindowStation | SharedKind::Desktop => return None,
         };
-        let hold = Arc::new(NameHold::shared(record.holder.clone()));
+        let hold = Arc::new(NameHold::shared(record.holder.clone()).inside(directory.clone()));
         let held = Held::temporary(&object, &hold).expect("共用的几种都能有名字");
         Some(match directory.put(last, held, ignore_case) {
             Ok(()) => Found { object, allowed: u32::MAX, hold: Some(hold) },
@@ -692,7 +707,7 @@ impl<H: Host> Names<H> {
     /// 新建的互斥体程序要一开始就拥有，建好了再拿；原来就有的这一条不管（文档「CreateMutexW」的 bInitialOwner）
     fn create_shared(
         &self,
-        directory: &Directory<H>,
+        directory: &Arc<Directory<H>>,
         last: &[u16],
         ignore_case: bool,
         object: &Object<H>,
@@ -711,7 +726,7 @@ impl<H: Host> Names<H> {
         let (record, existed) = shelf.create(common.number, &common.name(last), ignore_case, fresh)?;
         // section 的内存、链接的目标写不出来：这一项丢掉（没人拿着就空出来），只在这个进程里建
         let new = (!existed).then_some(object);
-        let found = Self::adopt(directory, common, last, ignore_case, &record, new)?;
+        let found = self.adopt(directory, common, last, ignore_case, &record, new)?;
         if existed {
             return Some(Err(found));
         }
@@ -737,5 +752,107 @@ impl<H: Host> Names<H> {
         let place = self.locate(&Handles::default(), &Name::absolute(path, OBJ_CASE_INSENSITIVE), Goal::KEEP)?;
         let last = place.last.ok_or(Status::OBJECT_NAME_COLLISION)?;
         place.directory.put(&last, Held::Kept { object, allowed }, true).map_err(|_| Status::OBJECT_NAME_COLLISION)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bare::{Bare, NoProcess};
+    use crate::shared::tests::{FakeShelf, Store};
+
+    type Os = Bare<NoProcess>;
+    type Tree = (Names<Os>, Handles<Object<Os>>);
+
+    /// 几个「进程」，各有各的名字树和句柄表，共用一张表
+    fn processes<const N: usize>() -> [Tree; N] {
+        let store: &'static Store = Box::leak(Box::default());
+        std::array::from_fn(|slot| {
+            let tree = Tree::default();
+            tree.0.share_with(FakeShelf::leak(slot as u32, store));
+            tree
+        })
+    }
+    fn named(last: &str, flags: u32) -> Name {
+        Name::absolute(&format!("\\BaseNamedObjects\\{last}"), flags)
+    }
+    fn make(tree: &Tree, last: &str, object: Object<Os>) -> Result<Handle, Status> {
+        tree.0.insert(&tree.1, &named(last, OBJ_CASE_INSENSITIVE), object, 0x2000000).map(|(handle, _)| handle)
+    }
+    fn open(tree: &Tree, last: &str, kind: Kind) -> Result<Handle, Status> {
+        tree.0.open(&tree.1, &named(last, OBJ_CASE_INSENSITIVE), kind, 0x2000000)
+    }
+    fn object(tree: &Tree, handle: Handle) -> Object<Os> {
+        tree.1.get(handle).unwrap().object
+    }
+    fn directory() -> Object<Os> {
+        Object::Directory(Arc::new(Directory::made()))
+    }
+    fn event() -> Object<Os> {
+        Object::Event(Arc::new(Event::new(false, false)))
+    }
+    fn port() -> Object<Os> {
+        Object::Completion(Arc::default())
+    }
+
+    /// 目录是别的进程开着的，这个进程没有它的句柄，按整条路径在里头建只在这个进程里的（tools/nt-answers/names.c 的 `path_port`、
+    /// `path_closed`、`path_maker_closed`、`path_deep`）：名字跟着这样东西的句柄走，不跟着目录的句柄；目录都关了就找不到了，
+    /// 再建的同名目录里是空的
+    #[test]
+    fn a_name_made_by_path_lives_as_long_as_its_handle() {
+        let [a, b] = &processes();
+        let (missing, no_path) = (Status::OBJECT_NAME_NOT_FOUND, Status::OBJECT_PATH_NOT_FOUND);
+        let room = make(a, "room", directory()).unwrap();
+        let made = make(b, "room\\port", port()).unwrap();
+        let again = open(b, "ROOM\\port", Kind::Completion).unwrap();
+        assert!(object(b, made).same(&object(b, again)));
+        assert_eq!(make(b, "room\\port", port()).err(), Some(Status::OBJECT_NAME_COLLISION));
+        assert_eq!(make(b, "room\\port", event()).err(), Some(Status::OBJECT_TYPE_MISMATCH));
+        b.1.close(made);
+        assert_eq!(make(b, "room\\port", port()).err(), Some(Status::OBJECT_NAME_COLLISION));
+        // 自己开过目录又关了，也一样
+        let mine = open(b, "room", Kind::Directory).unwrap();
+        b.1.close(mine);
+        assert!(open(b, "room\\port", Kind::Completion).map(|handle| b.1.close(handle)).is_ok());
+        b.1.close(again);
+        assert_eq!(open(b, "room\\port", Kind::Completion).err(), Some(missing));
+        let made = make(b, "room\\port", port()).unwrap();
+        a.1.close(room);
+        assert_eq!(open(b, "room\\port", Kind::Completion).err(), Some(no_path));
+        let room = make(a, "room", directory()).unwrap();
+        assert_eq!(open(b, "room\\port", Kind::Completion).err(), Some(missing));
+        make(b, "room\\port", port()).unwrap();
+        // 目录里的目录
+        make(a, "room\\sub", directory()).unwrap();
+        make(b, "room\\sub\\deep", port()).unwrap();
+        open(b, "room\\sub\\deep", Kind::Completion).unwrap();
+        // 建目录的那个先关，别的进程还开着：它建的还在
+        make(a, "room\\its", port()).unwrap();
+        open(b, "room", Kind::Directory).unwrap();
+        a.1.close(room);
+        open(a, "room\\its", Kind::Completion).unwrap();
+        assert!(b.1.get(made).is_ok());
+    }
+
+    /// 表里的（事件这些）按整条路径开两次是同一个对象，不是两份（`twice_event`、`path_event_04`）
+    #[test]
+    fn opening_twice_by_path_gives_one_object() {
+        let [a, b] = &processes();
+        make(a, "room", directory()).unwrap();
+        make(a, "room\\event", event()).unwrap();
+        let [first, second] = [(); 2].map(|()| open(b, "room\\event", Kind::Event).unwrap());
+        let (Object::Event(first), Object::Event(second)) = (object(b, first), object(b, second)) else { panic!() };
+        assert!(Arc::ptr_eq(&first, &second));
+    }
+
+    /// 记着的目录不越攒越多
+    #[test]
+    fn known_directories_are_forgotten() {
+        let [a] = &processes();
+        for n in 0..50 {
+            let made = make(a, &format!("room{n}"), directory()).unwrap();
+            a.1.close(made);
+        }
+        assert!(lock(&a.0.known).len() <= 1);
     }
 }

@@ -22,17 +22,26 @@ pub struct Opened<T> {
 /// 视图拿着对象本身，不拿这个：视图还映射着、句柄都关了，名字照样没了（NtOpenSection/named_while_mapped）。
 /// 几个进程共用的（ADR 0288）还带着宿主给的「这个进程有句柄」（[`crate::shared::Record::holder`]），一起丢掉。
 #[derive(Default)]
-pub struct NameHold(Option<Arc<dyn std::any::Any + Send + Sync>>);
+pub struct NameHold {
+    holder: Option<Kept>,
+    /// 名字记在哪个目录里。目录自己的句柄可以一个也没有（按整条路径走到的），名字还占着，记着它的那份目录就要还在
+    _inside: Option<Kept>,
+}
+type Kept = Arc<dyn std::any::Any + Send + Sync>;
 
 impl NameHold {
-    pub fn shared(holder: Arc<dyn std::any::Any + Send + Sync>) -> NameHold {
-        NameHold(Some(holder))
+    pub fn shared(holder: Kept) -> NameHold {
+        NameHold { holder: Some(holder), _inside: None }
+    }
+    /// 同上，名字记在 `directory` 里
+    pub fn inside(self, directory: Kept) -> NameHold {
+        NameHold { _inside: Some(directory), ..self }
     }
 }
 
 impl std::fmt::Debug for NameHold {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(if self.0.is_some() { "NameHold(shared)" } else { "NameHold" })
+        f.write_str(if self.holder.is_some() { "NameHold(shared)" } else { "NameHold" })
     }
 }
 

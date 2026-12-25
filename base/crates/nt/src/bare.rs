@@ -5,7 +5,7 @@ use crate::{Host, Status};
 use std::marker::PhantomData;
 
 pub(crate) struct Bare<P>(PhantomData<P>);
-impl<P: crate::process::Process> Host for Bare<P> {
+impl<P: crate::process::Process + Send + Sync + 'static> Host for Bare<P> {
     type File = NoFile;
     type Process = P;
     type Pages = NoPages;

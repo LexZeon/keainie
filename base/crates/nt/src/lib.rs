@@ -785,9 +785,9 @@ impl Semaphore {
 }
 
 /// Mac 这一侧真正做事的东西：哪种类型的文件、进程、内存。
-pub trait Host {
-    type File: file::Storage;
-    type Process: process::Process;
+pub trait Host: 'static {
+    type File: file::Storage + Send + Sync;
+    type Process: process::Process + Send + Sync;
     type Pages: space::Pages<Source: section::Source<File = Self::File> + Send + Sync> + Send + Sync + 'static;
 }
 
