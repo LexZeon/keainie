@@ -5724,7 +5724,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 // 标题栏自己画的（MDI 的文档窗口）换颜色
                 let active = wparam as u32 & 0xffff != 0;
                 if self.windows.with(hwnd, |w| std::mem::replace(&mut w.kept.caption_active, active)) == Some(!active) {
-                    self.draw_frame(full, &self.frame_part(full, 1));
+                    self.draw_frame_in(full, || self.frame_part(full, 1));
                 }
                 for icon in [ICON_SMALL2, ICON_SMALL, ICON_BIG] {
                     if self.send(full, WM_GETICON, icon, 0).is_none() {

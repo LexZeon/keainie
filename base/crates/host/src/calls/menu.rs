@@ -570,6 +570,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 画菜单栏；`only` 是只画这几项（选中的换了），自己画的项告诉窗口是选中变了
     pub(super) fn draw_menu_items(&self, hwnd: u32, part: &base_nt::region::Region, only: Option<&[usize]>) {
         use base_nt::metrics::system_color;
+        use base_nt::region::{Region, RGN_AND};
         /// 文档「GetSysColor」
         const COLOR_MENUTEXT: i32 = 7;
         const COLOR_GRAYTEXT: i32 = 17;
@@ -688,7 +689,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
             }
         }
-        self.draw_on_window(hwnd, Some(part), &pieces, &texts, &lf);
+        // 底和字都在菜单栏里：先裁到它，剩一个矩形，写字不用照一圈边框裁
+        let bar_part = part.combine(&Region::rect(back), RGN_AND).unwrap_or_else(|| part.clone());
+        self.draw_on_window(hwnd, Some(&bar_part), &pieces, &texts, &lf);
         self.lay_pictures(hwnd, Some(part), &pictures);
         if !icons.is_empty() {
             if let Some(hdc) = self.part_dc(hwnd, Some(part)) {

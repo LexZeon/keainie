@@ -148,9 +148,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 把边框画在 `dc` 上，窗口左上角在 DC 的 (0, 0)
     fn draw_frame_on(&self, dc: &Dc, frame: &Frame) {
-        for &(rect, color) in &frame.pieces {
-            self.fill_on(dc, rect, Fill::Color(color));
-        }
+        self.fill_colors(dc, &frame.pieces);
         if let Some((icon, x, y)) = frame.icon {
             self.draw_small_icon(dc.handle, icon, (x, y));
         }
@@ -192,11 +190,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 窗口自己的边框、标题栏，画在 `part` 里（[`Self::frame_part`]）
     pub(in crate::calls) fn draw_frame(&self, hwnd: u32, part: &Region) {
+        self.draw_frame_in(hwnd, || part.clone());
+    }
+
+    /// 同 [`Self::draw_frame`]，`part` 有东西要画才问（顶层窗口有标题栏的边框是 Mac 那一半画，换前台时这里没有要画的）
+    pub(in crate::calls) fn draw_frame_in(&self, hwnd: u32, part: impl FnOnce() -> Region) {
         let frame = self.frame_of(hwnd);
-        if frame.pieces.is_empty() || part.is_empty() {
+        if frame.pieces.is_empty() {
             return;
         }
-        let Some(hdc) = self.part_dc(hwnd, Some(part)) else { return };
+        let part = part();
+        if part.is_empty() {
+            return;
+        }
+        let Some(hdc) = self.part_dc(hwnd, Some(&part)) else { return };
         if let Some(dc) = self.find_dc(u64::from(hdc)) {
             self.draw_frame_on(&dc, &frame);
         }
@@ -258,7 +265,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if flags & PRF_NONCLIENT != 0 {
             if let Some(dc) = self.find_dc(hdc) {
                 self.draw_frame_on(&dc, &self.frame_of(hwnd));
-                self.scroll_pieces(hwnd).iter().for_each(|&(r, color)| self.fill_on(&dc, r, Fill::Color(color)));
+                self.fill_colors(&dc, &self.scroll_pieces(hwnd));
             }
             inset = (client.left - window.left, client.top - window.top);
         }

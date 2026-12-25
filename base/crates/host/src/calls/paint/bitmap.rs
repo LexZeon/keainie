@@ -403,15 +403,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 在 DC 上画：`rect` 是 DC 坐标，裁到能画的那块里，`f` 在那块像素上画。窗口的不在 BeginPaint 里的画完马上上屏。
-    /// 画不了的 DC（屏幕）答 false
-    pub(super) fn paint_on(&self, dc: &Dc, rect: Rect, f: impl FnOnce(&mut Surface, Rect)) -> bool {
-        let Some(place) = self.place_of(dc) else { return false };
-        self.paint_in(dc, &place, rect, f);
-        true
-    }
-
-    /// 同 [`Self::paint_on`]，画在哪已经问好了
+    /// 在 DC 上画，画在哪已经问好了（[`Self::place_of`]，屏幕 DC 没有）：`rect` 是 DC 坐标，裁到能画的那块里，`f` 在那块像素上画。
+    /// 窗口的不在 BeginPaint 里的画完马上上屏
     pub(super) fn paint_in(&self, dc: &Dc, place: &Place, rect: Rect, f: impl FnOnce(&mut Surface, Rect)) {
         let &Place { target, to: (x, y), bounds, ref mask } = place;
         let r = intersect(&offset(&rect, x, y), &bounds);

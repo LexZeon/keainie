@@ -340,11 +340,36 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         true
     }
 
-    /// 在 DC 上画：`rect` 是 DC 坐标（MM_TEXT，一个逻辑单位一个像素），裁到 DC 能画的那块里（窗口的是顶层窗口的画面，
-    /// 内存 DC 的是选着的位图）。窗口的不在 BeginPaint 里的画完马上上屏；屏幕 DC 还没有桌面的画面，画了看不见
-    fn fill_on(&self, dc: &Dc, rect: Rect, fill: Fill) {
-        let (dc, rect) = if dc.map.is_some() { (dc.flat(), dc.device_rect(rect)) } else { (*dc, rect) };
-        self.paint_on(&dc, rect, |surface, r| surface.fill(r, fill));
+    /// 在 DC 上照先后涂几块颜色（0x00BBGGRR）：矩形是 DC 坐标（MM_TEXT，一个逻辑单位一个像素），裁到 DC 能画的那块里（窗口的是顶层窗口的画面，
+    /// 内存 DC 的是选着的位图）。窗口的不在 BeginPaint 里的画完马上上屏；屏幕 DC 还没有桌面的画面，画了看不见。
+    /// 画在哪、裁到哪几块整批只问一回：边框一圈是几个矩形，一块块问的话画一条滚动条要合几十回区域
+    fn fill_colors(&self, dc: &Dc, pieces: &[(Rect, u32)]) {
+        let flat = if dc.map.is_some() { dc.flat() } else { *dc };
+        let Some(place) = self.place_of(&flat) else { return };
+        let device = |rect| if dc.map.is_some() { dc.device_rect(rect) } else { rect };
+        let bitmap::Target::Canvas(top) = place.target else {
+            for &(rect, color) in pieces {
+                self.paint_in(&flat, &place, device(rect), |surface, r| surface.fill(r, Fill::Color(color)));
+            }
+            return;
+        };
+        let on = |rect| intersect(&offset(&device(rect), place.to.0, place.to.1), &place.bounds);
+        let all = pieces.iter().map(|&(rect, _)| on(rect)).filter(|r| !is_empty(r)).reduce(|a, b| a.union(b));
+        let Some(all) = all else { return };
+        self.note_pixels(&flat, all);
+        self.edit(place.target, all, |surface, _| {
+            for &(rect, color) in pieces {
+                let r = on(rect);
+                match &place.mask {
+                    // 涂一种颜色的，只涂落在每个矩形里的就行，不用先涂再把外头的放回去
+                    Some(mask) => mask.rects().iter().for_each(|m| surface.fill(intersect(&r, m), Fill::Color(color))),
+                    None => surface.fill(r, Fill::Color(color)),
+                }
+            }
+        });
+        if !flat.painting {
+            self.present(top);
+        }
     }
 
     /// 在窗口 `hwnd` 整个窗口的 DC 上（窗口坐标）一块块填颜色（0x00BBGGRR），画完上屏（DefWindowProc 画滚动条用）；
@@ -352,9 +377,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn fill_window(&self, hwnd: u32, part: Option<&Region>, pieces: &[(Rect, u32)]) {
         let Some(hdc) = self.part_dc(hwnd, part) else { return };
         if let Some(dc) = self.find_dc(u64::from(hdc)) {
-            for &(rect, color) in pieces {
-                self.fill_on(&dc, rect, Fill::Color(color));
-            }
+            self.fill_colors(&dc, pieces);
         }
         self.free_dc(u64::from(hdc));
     }
@@ -395,9 +418,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 几块颜色（逻辑坐标）涂在 `hdc` 上
     pub(super) fn fill_pieces(&self, hdc: u32, pieces: &[(Rect, u32)]) {
         let Some(dc) = self.find_dc(u64::from(hdc)) else { return };
-        for &(rect, color) in pieces {
-            self.fill_on(&dc, rect, Fill::Color(color));
-        }
+        self.fill_colors(&dc, pieces);
     }
 
     /// 在窗口 `hwnd` 整个窗口的 DC 上（窗口坐标）先填几块颜色，再用字体 `lf` 写几串字（[`Label`]），画完上屏（DefWindowProc 画菜单栏用）；
