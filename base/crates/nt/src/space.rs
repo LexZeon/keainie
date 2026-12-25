@@ -902,10 +902,10 @@ impl<P: Pages> Space<P> {
                 self.pages.map_over(at, mac_size, section.source(), offset)
             }
             Some(_) => None,
-            None => match self.spare_room(mac_size, call.top_down) {
-                Some(at) => self.pages.map_over(at, mac_size, section.source(), offset),
-                None => self.pages.map(None, mac_size, section.source(), offset),
-            },
+            None => {
+                let at = self.anywhere(mac_size, call.top_down)?;
+                self.pages.map_over(at, mac_size, section.source(), offset)
+            }
         };
         // 最后一个 Mac 页不能和别的块合用：那里要么是映射来的，要么不是
         let check_free = |at: u64| check_free(&regions, &(at..at + mac_size));
@@ -1346,13 +1346,27 @@ impl<P: Pages> Space<P> {
             if bounds.align > GRANULARITY {
                 self.reserve_aligned(mac_size, bounds.align)?
             } else {
-                match self.spare_room(mac_size, top_down) {
-                    Some(at) => at,
-                    None => self.pages.reserve(None, mac_size).ok_or(Status::NO_MEMORY)?,
-                }
+                self.anywhere(mac_size, top_down).ok_or(Status::NO_MEMORY)?
             }
         };
         Ok(at..at + size)
+    }
+
+    /// 哪里都行的一处：先从留着的里面挑，没有再向 Mac 要。都要整格（[`Space::keep_tail`]）
+    fn anywhere(&self, size: u64, top_down: bool) -> Option<u64> {
+        let whole = up(size, GRANULARITY);
+        let at = self.spare_room(whole, top_down).or_else(|| self.pages.reserve(None, whole))?;
+        self.keep_tail(at, size);
+        Some(at)
+    }
+
+    /// 自己挑的地方占的是整个 64 KB 的格子，`at` 起只用 `size`：剩下的尾巴留着，Mac 拿不走。Windows 上一格只归一块，放掉了整格空出来；
+    /// 尾巴要是给 Mac 占了，放掉以后从格子的头上查着是空的、要 64 KB 却要不到（PH/map_req_low_*_free_but_refused）
+    fn keep_tail(&self, at: u64, size: u64) {
+        let tail = at + size..up(at + size, GRANULARITY);
+        if !tail.is_empty() {
+            self.keep_spare(&tail);
+        }
     }
 
     /// 向 Mac 多要一些，从里面挑对齐的一段，两头留着给以后用（[`Space::keep_spare`]）
@@ -1406,13 +1420,17 @@ impl<P: Pages> Space<P> {
             if at < first || at > last {
                 return None;
             }
-            let range = at..at + mac_size;
+            // 要整格，见 [`Space::keep_tail`]
+            let range = at..at + up(mac_size, GRANULARITY);
             if let Some((start, taken)) = regions.range(..range.end).next_back().filter(|(_, r)| r.end > at) {
                 at = if top_down { down(start.checked_sub(mac_size)?, align) } else { up(taken.end, align) };
                 continue;
             }
             self.give_up_kept(&range);
-            let Err(gap) = self.hold_or_gap(&range) else { return Some(at) };
+            let Err(gap) = self.hold_or_gap(&range) else {
+                self.keep_tail(at, mac_size);
+                return Some(at);
+            };
             tries += 1;
             // 从挡着的那段中间起的都碰得到它。问不出来（刚好又空了，或者 Mac 上再往上没有地方了）就挪一格
             at = match self.pages.taken(&gap) {
@@ -2668,6 +2686,47 @@ mod tests {
         // 底座自己查的只看表：它拿这个认出 Mac 那边的缓冲，答成占着就搬不了内存了
         assert_eq!(s.query(MAC).unwrap().state, MEM_FREE);
         s.consistent();
+    }
+
+    /// 底座自己挑的地方占整个 64 KB 的格子：Mac 的内存在同一格里的不挑，挑好以后 Mac 也进不来，所以放掉以后从格子的头上空着
+    /// （真 Windows 的 LM/own_alloc_1000_down：从上往下要 4 KB，放掉再查是 MEM_FREE），要 64 KB 就要得到。格子剩下的尾巴照旧算空着
+    #[test]
+    fn a_place_the_base_picks_has_its_whole_granule() {
+        const TOP: u64 = 0x7000_0000_0000;
+        let empty = |s: &Space<Fake>, at: u64| {
+            let info = s.query_for_program(at).unwrap();
+            assert_eq!(info.state, MEM_FREE, "{at:#x}");
+            assert!(info.size >= GRANULARITY, "{at:#x} {:#x}", info.size);
+            assert_eq!(s.allocate(at, 0, GRANULARITY, MEM_RESERVE, PAGE_READWRITE), Ok(at..at + GRANULARITY));
+        };
+        for page in [PAGE, 0x4000] {
+            // 最高的一格里有 Mac 的内存：跳到下一格
+            let s = space(page);
+            s.pages.mac.borrow_mut().push(TOP - 0x8000..TOP);
+            let place = Place { highest: TOP - 1, ..Place::default() };
+            let high = s.allocate_ex(0, 0x1000, MEM_RESERVE | MEM_TOP_DOWN, PAGE_READWRITE, place).unwrap();
+            assert_eq!(high, TOP - 0x2_0000..TOP - 0x1_f000);
+            // 尾巴查着空、Mac 要不走
+            assert_eq!(s.query_for_program(high.end).unwrap().state, MEM_FREE);
+            assert_eq!(s.pages.reserve(Some(up(high.end, page)), page), None);
+            s.free(high.start, 0, MEM_RELEASE).unwrap();
+            empty(&s, high.start);
+            // 低处满了，向 Mac 随便要一处的
+            while s.allocate(0, 0, 0x100_0000, MEM_RESERVE, PAGE_READWRITE).unwrap().start < OWN.end {}
+            while s.allocate(0, 0, 0x1_0000, MEM_RESERVE, PAGE_READWRITE).unwrap().start < OWN.end {}
+            let any = s.allocate(0, 0, 0x1_2000, MEM_RESERVE, PAGE_READWRITE).unwrap();
+            assert_eq!(s.pages.reserve(Some(up(any.end, page)), page), None);
+            s.free(any.start, 0, MEM_RELEASE).unwrap();
+            empty(&s, any.start);
+            // 视图也是
+            let call =
+                MapView { base: 0, zero_bits: 0, commit_size: 0, offset: 0, size: 0, top_down: false, protect: 4 };
+            let view = s.map_view(&section(0x1_2000, PAGE_READWRITE, false), call).unwrap().0;
+            assert_eq!(s.pages.reserve(Some(up(view.end, page)), page), None);
+            s.unmap_view(view.start).unwrap();
+            empty(&s, view.start);
+            s.consistent();
+        }
     }
 
     /// 带下限的（真 Windows 的 PH/req_low_*）：Mac 自己占着一大片的，跨过去，答不低于下限的头一处；程序自己在那里占了几千块也一样。
