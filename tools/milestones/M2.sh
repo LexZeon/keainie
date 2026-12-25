@@ -14,6 +14,8 @@
 # 窗口放副屏（KEAINIE_BASE_SHOW_ON=1，没有副屏放主屏）；合成输入不碰真的鼠标键盘。
 # 不碰用户的环境：解出来、压出来的东西都放在 7-Zip 文件夹的 w/ 下面，跑完删掉；截图（BMP 换成 PNG）留下给人看。
 set -u
+# 会开真窗口：没人在用电脑时才跑，跑着时有人来就停（自己在前面看着跑：IDLE_NEED=0）
+[ -n "${IDLE_HELD:-}" ] || [ "${IDLE_NEED:-300}" = 0 ] || exec "$(dirname "$0")/idle.sh" bash "$0" "$@"
 # 截图里的字按英语核对：底座的界面语言平时跟着 Mac 走
 export KEAINIE_BASE_LANG=${KEAINIE_BASE_LANG:-en-US}
 base=$1 ntdll=$2 z=$3
