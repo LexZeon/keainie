@@ -23,6 +23,8 @@ a 32-bit program could not replace a placeholder. An address that is picked
 for the program always fits in 32 bits, also when the requirements have no
 highest address or the memory is for another process.
 
+A process is opened with object attributes, there is no opening it without.
+
 tools/nt-answers/windows32 and small32, asked on Windows Server 2022 and 2025.
 
 License: LGPL-2.1-or-later, the same as the files it changes.
@@ -193,7 +195,23 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      return status;
 --- a/dlls/wow64/process.c
 +++ b/dlls/wow64/process.c
-@@ -387,6 +387,7 @@
+@@ -58,11 +58,14 @@
+ 
+ static BOOL is_process_id_wow64( const CLIENT_ID *id )
+ {
++    OBJECT_ATTRIBUTES attr;
+     HANDLE handle;
+     BOOL ret = FALSE;
+ 
+     if (id->UniqueProcess == ULongToHandle(GetCurrentProcessId())) return TRUE;
+-    if (!NtOpenProcess( &handle, PROCESS_QUERY_LIMITED_INFORMATION, NULL, id ))
++    /* there is no opening a process without attributes */
++    InitializeObjectAttributes( &attr, NULL, 0, 0, NULL );
++    if (!NtOpenProcess( &handle, PROCESS_QUERY_LIMITED_INFORMATION, &attr, id ))
+     {
+         ret = is_process_wow64( handle );
+         NtClose( handle );
+@@ -387,6 +390,7 @@
      HANDLE handle = 0;
      NTSTATUS status;
  
@@ -201,7 +219,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      *handle_ptr = 0;
      if (is_process_wow64( process ))
      {
-@@ -535,6 +536,7 @@
+@@ -535,6 +539,7 @@
      CLIENT_ID id;
      NTSTATUS status;
  
@@ -209,7 +227,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      *handle_ptr = 0;
      status = NtOpenProcess( &handle, access, objattr_32to64( &attr, attr32 ), client_id_32to64( &id, id32 ));
      put_handle( handle_ptr, handle );
-@@ -557,6 +559,7 @@
+@@ -557,6 +562,7 @@
      CLIENT_ID id;
      NTSTATUS status;
  
@@ -217,7 +235,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      *handle_ptr = 0;
      status = NtOpenThread( &handle, access, objattr_32to64( &attr, attr32 ), client_id_32to64( &id, id32 ));
      put_handle( handle_ptr, handle );
-@@ -593,18 +596,42 @@
+@@ -593,18 +599,42 @@
                      info32->PebBaseAddress = 0;
                  info32->ExitStatus = info.ExitStatus;
                  info32->AffinityMask = info.AffinityMask;
@@ -263,7 +281,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      case ProcessDefaultHardErrorMode:  /* ULONG */
      case ProcessPriorityClass:  /* PROCESS_PRIORITY_CLASS */
      case ProcessPriorityBoost:  /* ULONG */
-@@ -613,9 +640,46 @@
+@@ -613,9 +643,46 @@
      case ProcessDebugFlags:  /* ULONG */
      case ProcessExecuteFlags:  /* ULONG */
      case ProcessCookie:  /* ULONG */
@@ -311,7 +329,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
      case ProcessQuotaLimits:  /* QUOTA_LIMITS */
          if (len == sizeof(QUOTA_LIMITS32))
-@@ -635,7 +699,6 @@
+@@ -635,7 +702,6 @@
              }
              return status;
          }
@@ -319,7 +337,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          return STATUS_INFO_LENGTH_MISMATCH;
  
      case ProcessVmCounters:  /* VM_COUNTERS_EX */
-@@ -651,7 +714,6 @@
+@@ -651,7 +717,6 @@
              }
              return status;
          }
@@ -327,7 +345,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          return STATUS_INFO_LENGTH_MISMATCH;
  
      case ProcessWow64Information:  /* ULONG_PTR */
-@@ -700,12 +762,47 @@
+@@ -700,12 +765,47 @@
              }
              return status;
          }
@@ -377,7 +395,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
              UNICODE_STRING *str = Wow64AllocateTemp( size );
              UNICODE_STRING32 *str32 = ptr;
  
-@@ -716,7 +813,12 @@
+@@ -716,7 +816,12 @@
                  str32->Buffer = PtrToUlong( str32 + 1 );
                  memcpy( str32 + 1, str->Buffer, str->MaximumLength );
              }
@@ -391,7 +409,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
              return status;
          }
  
-@@ -733,11 +835,18 @@
+@@ -733,11 +838,18 @@
              }
              return status;
          }
@@ -412,7 +430,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          return STATUS_INVALID_INFO_CLASS;
      }
  }
-@@ -763,6 +872,11 @@
+@@ -763,6 +875,11 @@
          THREAD_BASIC_INFORMATION32 info32;
          THREAD_BASIC_INFORMATION info;
  
@@ -424,7 +442,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          status = NtQueryInformationThread( handle, class, &info, sizeof(info), NULL );
          if (!status)
          {
-@@ -774,13 +888,23 @@
+@@ -774,13 +891,23 @@
              info32.AffinityMask = info.AffinityMask;
              info32.Priority = info.Priority;
              info32.BasePriority = info.BasePriority;
@@ -450,7 +468,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      case ThreadEnableAlignmentFaultFixup:  /* set only */
      case ThreadAmILastThread:  /* ULONG */
      case ThreadIsIoPending:  /* ULONG */
-@@ -789,11 +913,32 @@
+@@ -789,11 +916,32 @@
      case ThreadSuspendCount:  /* ULONG */
      case ThreadPriorityBoost:   /* ULONG */
      case ThreadIdealProcessorEx: /* PROCESSOR_NUMBER */
@@ -484,7 +502,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      {
          ULONG_PTR data;
  
-@@ -807,7 +952,9 @@
+@@ -807,7 +955,9 @@
      }
  
      case ThreadDescriptorTableEntry:  /* THREAD_DESCRIPTOR_INFORMATION */
@@ -495,7 +513,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
      case ThreadWow64Context:  /* WOW64_CONTEXT* */
          return STATUS_INVALID_INFO_CLASS;
-@@ -816,12 +963,13 @@
+@@ -816,12 +966,13 @@
      {
          GROUP_AFFINITY info;
  
@@ -511,7 +529,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          }
          return status;
      }
-@@ -852,8 +1000,14 @@
+@@ -852,8 +1003,14 @@
          return status;
      }
  
@@ -527,7 +545,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          return STATUS_INVALID_INFO_CLASS;
      }
  }
-@@ -968,7 +1122,54 @@
+@@ -968,7 +1125,54 @@
      case ProcessPowerThrottlingState:   /* PROCESS_POWER_THROTTLING_STATE */
      case ProcessLeapSecondInformation:   /* PROCESS_LEAP_SECOND_INFO */
      case ProcessWineGrantAdminToken:   /* NULL */
@@ -582,7 +600,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
      case ProcessAccessToken: /* PROCESS_ACCESS_TOKEN */
          if (len == sizeof(PROCESS_ACCESS_TOKEN32))
-@@ -987,14 +1188,6 @@
+@@ -987,14 +1191,6 @@
          {
              ULONG_PTR mask = *(ULONG *)ptr;
              return NtSetInformationProcess( handle, class, &mask, sizeof(mask) );
@@ -597,7 +615,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          }
          else return STATUS_INFO_LENGTH_MISMATCH;
  
-@@ -1040,8 +1233,21 @@
+@@ -1040,8 +1236,21 @@
          }
          else return STATUS_INFO_LENGTH_MISMATCH;
  
@@ -620,7 +638,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          return STATUS_INVALID_INFO_CLASS;
      }
  }
-@@ -1067,24 +1273,35 @@
+@@ -1067,24 +1276,35 @@
      case ThreadPowerThrottlingState:  /* THREAD_POWER_THROTTLING_STATE */
      case ThreadIdealProcessor:   /* ULONG */
      case ThreadPriorityBoost:   /* ULONG */
@@ -660,7 +678,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
      case ThreadWow64Context:  /* WOW64_CONTEXT* */
      case ThreadManageWritesToExecutableMemory: /* MANAGE_WRITES_TO_EXECUTABLE_MEMORY */
-@@ -1098,11 +1315,11 @@
+@@ -1098,11 +1318,11 @@
  
              return NtSetInformationThread( handle, class, &info, sizeof(info) );
          }
@@ -674,7 +692,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          {
              THREAD_NAME_INFORMATION32 *info32 = ptr;
              THREAD_NAME_INFORMATION info;
-@@ -1113,8 +1330,16 @@
+@@ -1113,8 +1333,16 @@
          }
          else return STATUS_INFO_LENGTH_MISMATCH;
  

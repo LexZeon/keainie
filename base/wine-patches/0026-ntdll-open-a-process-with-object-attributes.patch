@@ -1,0 +1,33 @@
+From: Keainie contributors
+Subject: [PATCH] ntdll: Open a process with object attributes.
+
+RtlQueryProcessDebugInformation() opened the process without any, which
+NtOpenProcess() refuses with STATUS_ACCESS_VIOLATION on Windows. The
+function itself works there for this process and for others, in 32-bit and
+in 64-bit programs, so it does hand in attributes.
+
+tools/nt-answers/nolen.c, asked on Windows Server 2025: debug_info_* and
+open_no_attributes.
+
+License: LGPL-2.1-or-later, the same as the file it changes.
+---
+--- a/dlls/ntdll/debugbuffer.c
++++ b/dlls/ntdll/debugbuffer.c
+@@ -114,6 +114,7 @@
+ 
+ NTSTATUS WINAPI RtlQueryProcessDebugInformation(IN ULONG iProcessId, IN ULONG iDebugInfoMask, IN OUT PDEBUG_BUFFER iBuf) 
+ {
++    OBJECT_ATTRIBUTES attr;
+     CLIENT_ID cid;
+     NTSTATUS status;
+     HANDLE process;
+@@ -121,7 +122,8 @@
+     cid.UniqueProcess = ULongToHandle( iProcessId );
+     cid.UniqueThread = 0;
+ 
+-    if ((status = NtOpenProcess( &process, PROCESS_QUERY_LIMITED_INFORMATION, NULL, &cid ))) return status;
++    InitializeObjectAttributes( &attr, NULL, 0, 0, NULL );
++    if ((status = NtOpenProcess( &process, PROCESS_QUERY_LIMITED_INFORMATION, &attr, &cid ))) return status;
+     NtClose( process );
+ 
+    FIXME("(%ld, %lx, %p): stub\n", iProcessId, iDebugInfoMask, iBuf);
