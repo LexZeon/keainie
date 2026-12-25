@@ -17,10 +17,13 @@ typedef NTSTATUS (NTAPI *MAPEX)(HANDLE, HANDLE, void **, LARGE_INTEGER *, SIZE_T
 typedef NTSTATUS (NTAPI *UNMAP)(HANDLE, void *);
 static ALLOC alloc; static ALLOCEX alloc_ex; static MAP map; static MAPEX map_ex; static UNMAP unmap;
 static ULONG_PTR most; static int loud; static HANDLE section; static const char *mine = "own", *before = "";
+/* 32 位的替 64 位的孩子要，没说上限：真 Windows 自己把高位砍掉，答一个用不了的地址，底座答用得了的，故意不一样。这几行只记答没答成功 */
+static int cut;
 
 static void usable(HANDLE p, void *at, SIZE_T size, ULONG_PTR limit, int view)
 {
     MEMORY_BASIC_INFORMATION m; DWORD was; char c = 5, d = 0; SIZE_T n; int q, w, v;
+    if (cut) { if (loud) { memset(&m, 0, sizeof m); VirtualQueryEx(p, at, &m, sizeof m); printf(" [%p %lx]", at, m.State); } if (view) unmap(p, at); else VirtualFreeEx(p, at, 0, MEM_RELEASE); return; }
     memset(&m, 0, sizeof m); q = VirtualQueryEx(p, at, &m, sizeof m) != 0;
     printf(" query=%d state=%lx base=%d size=%d", q, m.State, m.AllocationBase == at, m.RegionSize == size);
     v = VirtualProtectEx(p, at, 4096, PAGE_READONLY, &was) && VirtualProtectEx(p, at, 4096, PAGE_READWRITE, &was);
@@ -35,11 +38,11 @@ static void every_way(const char *who, HANDLE p, ULONG_PTR limit)
 {
     static const struct { const char *id; ULONG64 low, high, align; } reqs[] = {
         {"none", 0, 0, 0}, {"aligned", 0, 0, 0x400000}, {"low", 0x20000000, 0, 0}, {"high", 0, 0x5fffffff, 0}, {"past", 0, 0xffffffff, 0}, {"past_64k", 0, 0xfffeffff, 0}, {"past_2g", 0, 0x7fffffff, 0}, {"last", 0, 0x7ffeffff, 0} };
-    static const SIZE_T sizes[] = {0x1000, 0x10000, 0x200000}; static const ULONG bits[] = {1, 0x7fffffff, 0x7ffeffff, 0xffffffff}; int i, j, down;
+    static const SIZE_T sizes[] = {0x1000, 0x10000, 0x200000}; static const ULONG bits[] = {1, 0x7fffffff, 0x7ffeffff, 0xffffffff}; int i, j, down, far_away = sizeof(void *) == 4 && !strcmp(who, "other");
     for (i = 0; i < 3; i++) for (down = 0; down < 2; down++) {
         void *at = 0; SIZE_T n = sizes[i]; ULONG kind = MEM_RESERVE | MEM_COMMIT | (down ? MEM_TOP_DOWN : 0); NTSTATUS s;
         s = alloc(p, &at, 0, &n, kind, PAGE_READWRITE); printf("LM/%s_alloc_%lx%s\t%08lx", who, (ULONG)sizes[i], down ? "_down" : "", (ULONG)s); if (!s) usable(p, at, n, limit, 0); printf("\n");
-        at = 0; n = sizes[i]; s = alloc_ex(p, &at, &n, kind, PAGE_READWRITE, NULL, 0); printf("LM/%s_allocex_%lx%s\t%08lx", who, (ULONG)sizes[i], down ? "_down" : "", (ULONG)s); if (!s) usable(p, at, n, limit, 0); printf("\n");
+        at = 0; n = sizes[i]; cut = far_away; s = alloc_ex(p, &at, &n, kind, PAGE_READWRITE, NULL, 0); printf("LM/%s_allocex_%lx%s\t%08lx", who, (ULONG)sizes[i], down ? "_down" : "", (ULONG)s); if (!s) usable(p, at, n, limit, 0); printf("\n"); cut = 0;
     }
     for (i = 0; i < 4; i++) {
         void *at = 0; SIZE_T n = 0x10000; NTSTATUS s = alloc(p, &at, bits[i], &n, MEM_RESERVE | MEM_COMMIT | MEM_TOP_DOWN, PAGE_READWRITE);
@@ -48,16 +51,17 @@ static void every_way(const char *who, HANDLE p, ULONG_PTR limit)
     for (down = 0; down < 2; down++) {
         void *at = 0; SIZE_T n = 0; LARGE_INTEGER o; NTSTATUS s; o.QuadPart = 0;
         s = map(section, p, &at, 0, 0, &o, &n, 1, down ? MEM_TOP_DOWN : 0, PAGE_READWRITE); printf("LM/%s_map%s\t%08lx", who, down ? "_down" : "", (ULONG)s); if (!s) usable(p, at, n, limit, 1); printf("\n");
-        at = 0; n = 0; s = map_ex(section, p, &at, &o, &n, down ? MEM_TOP_DOWN : 0, PAGE_READWRITE, NULL, 0); printf("LM/%s_mapex%s\t%08lx", who, down ? "_down" : "", (ULONG)s); if (!s) usable(p, at, n, limit, 1); printf("\n");
+        at = 0; n = 0; cut = far_away; s = map_ex(section, p, &at, &o, &n, down ? MEM_TOP_DOWN : 0, PAGE_READWRITE, NULL, 0); printf("LM/%s_mapex%s\t%08lx", who, down ? "_down" : "", (ULONG)s); if (!s) usable(p, at, n, limit, 1); printf("\n"); cut = 0;
     }
     for (i = 0; i < (int)(sizeof reqs / sizeof *reqs); i++) for (j = 0; j < 2; j++) {
-        REQ r; EXT e; void *at = 0; SIZE_T n = 0x20000; LARGE_INTEGER o; NTSTATUS s; ULONG kind = j ? MEM_TOP_DOWN : 0; o.QuadPart = 0;
+        REQ r; EXT e; void *at = 0; SIZE_T n = 0x20000; LARGE_INTEGER o; NTSTATUS s; ULONG kind = j ? MEM_TOP_DOWN : 0; o.QuadPart = 0; cut = far_away && !reqs[i].high;
         r.low = (void *)(ULONG_PTR)reqs[i].low; r.high = (void *)(ULONG_PTR)reqs[i].high; r.align = (SIZE_T)reqs[i].align; e.type = 1; e.value = (ULONG_PTR)&r;
         s = alloc_ex(p, &at, &n, MEM_RESERVE | MEM_COMMIT | kind, PAGE_READWRITE, &e, 1); printf("LM/%s_allocex_req_%s%s\t%08lx", who, reqs[i].id, j ? "_down" : "", (ULONG)s);
         if (!s) { printf(" in=%d", (ULONG_PTR)at >= reqs[i].low && (!reqs[i].high || (ULONG_PTR)at + n - 1 <= reqs[i].high) && (!reqs[i].align || !((ULONG_PTR)at % reqs[i].align))); usable(p, at, n, limit, 0); } printf("\n");
         at = 0; n = 0; s = map_ex(section, p, &at, &o, &n, kind, PAGE_READWRITE, &e, 1); printf("LM/%s_mapex_req_%s%s\t%08lx", who, reqs[i].id, j ? "_down" : "", (ULONG)s);
         if (!s) { printf(" in=%d", (ULONG_PTR)at >= reqs[i].low && (!reqs[i].high || (ULONG_PTR)at + n - 1 <= reqs[i].high)); usable(p, at, n, limit, 1); } printf("\n");
     }
+    cut = 0;
     /* 指定了地址又带一份空的要求 */
     { REQ r = {0}; EXT e; void *at = (void *)0x30000000; SIZE_T n = 0x10000; NTSTATUS s; e.type = 1; e.value = (ULONG_PTR)&r;
       s = alloc_ex(p, &at, &n, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE, &e, 1); printf("LM/%s_allocex_at_req_none\t%08lx", who, (ULONG)s); if (!s) usable(p, at, n, limit, 0); printf("\n"); }

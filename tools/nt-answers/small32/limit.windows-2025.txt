@@ -130,37 +130,37 @@ LM/same_top_ffffffff	query=c000000d state=0 protect=0 type=0 reserve=c0000018 re
 LM/same_walk	ends=7FFF0000 status=c000000d
 LM/other	narrow=0 machine=0 large=0
 LM/other_alloc_1000	00000000 query=1 state=1000 base=1 size=1 protect=1 write=1 below=1 gone=1 then=10000
-LM/other_allocex_1000	00000000 query=1 state=10000 base=0 size=0 protect=0 write=0 below=1 gone=0 then=10000
+LM/other_allocex_1000	00000000
 LM/other_alloc_1000_down	00000000 query=1 state=1000 base=1 size=1 protect=1 write=1 below=1 gone=1 then=10000
-LM/other_allocex_1000_down	00000000 query=1 state=10000 base=0 size=0 protect=0 write=0 below=1 gone=0 then=10000
+LM/other_allocex_1000_down	00000000
 LM/other_alloc_10000	00000000 query=1 state=1000 base=1 size=1 protect=1 write=1 below=1 gone=1 then=10000
-LM/other_allocex_10000	00000000 query=1 state=10000 base=0 size=0 protect=0 write=0 below=1 gone=0 then=10000
+LM/other_allocex_10000	00000000
 LM/other_alloc_10000_down	00000000 query=1 state=1000 base=1 size=1 protect=1 write=1 below=1 gone=1 then=10000
-LM/other_allocex_10000_down	00000000 query=1 state=10000 base=0 size=0 protect=0 write=0 below=1 gone=0 then=10000
+LM/other_allocex_10000_down	00000000
 LM/other_alloc_200000	00000000 query=1 state=1000 base=1 size=1 protect=1 write=1 below=1 gone=1 then=10000
-LM/other_allocex_200000	00000000 query=1 state=10000 base=0 size=0 protect=0 write=0 below=1 gone=0 then=10000
+LM/other_allocex_200000	00000000
 LM/other_alloc_200000_down	00000000 query=1 state=1000 base=1 size=1 protect=1 write=1 below=1 gone=1 then=10000
-LM/other_allocex_200000_down	00000000 query=1 state=10000 base=0 size=0 protect=0 write=0 below=1 gone=0 then=10000
+LM/other_allocex_200000_down	00000000
 LM/other_bits_1	00000000 query=1 state=1000 base=1 size=1 protect=1 write=1 below=1 gone=1 then=10000
 LM/other_bits_7fffffff	00000000 query=1 state=1000 base=1 size=1 protect=1 write=1 below=1 gone=1 then=10000
 LM/other_bits_7ffeffff	00000000 query=1 state=1000 base=1 size=1 protect=1 write=1 below=1 gone=1 then=10000
 LM/other_bits_ffffffff	00000000 query=0 state=0 base=0 size=0 protect=1 write=0 below=0 gone=1 then=0
 LM/other_map	00000000 query=1 state=1000 base=1 size=1 protect=1 write=1 below=1 gone=00000000 then=10000
-LM/other_mapex	00000000 query=1 state=10000 base=0 size=0 protect=0 write=0 below=1 gone=c0000019 then=10000
+LM/other_mapex	00000000
 LM/other_map_down	00000000 query=1 state=1000 base=1 size=1 protect=1 write=1 below=1 gone=00000000 then=10000
-LM/other_mapex_down	00000000 query=1 state=10000 base=0 size=0 protect=0 write=0 below=1 gone=c0000019 then=10000
-LM/other_allocex_req_none	00000000 in=1 query=1 state=10000 base=0 size=0 protect=0 write=0 below=1 gone=0 then=10000
-LM/other_mapex_req_none	00000000 in=1 query=1 state=10000 base=0 size=0 protect=0 write=0 below=1 gone=c0000019 then=10000
-LM/other_allocex_req_none_down	00000000 in=1 query=1 state=10000 base=0 size=0 protect=0 write=0 below=1 gone=0 then=10000
-LM/other_mapex_req_none_down	00000000 in=1 query=1 state=10000 base=0 size=0 protect=0 write=0 below=1 gone=c0000019 then=10000
-LM/other_allocex_req_aligned	00000000 in=1 query=1 state=10000 base=0 size=0 protect=0 write=0 below=1 gone=0 then=10000
+LM/other_mapex_down	00000000
+LM/other_allocex_req_none	00000000 in=1
+LM/other_mapex_req_none	00000000 in=1
+LM/other_allocex_req_none_down	00000000 in=1
+LM/other_mapex_req_none_down	00000000 in=1
+LM/other_allocex_req_aligned	00000000 in=1
 LM/other_mapex_req_aligned	c000000d
-LM/other_allocex_req_aligned_down	00000000 in=1 query=1 state=10000 base=0 size=0 protect=0 write=0 below=1 gone=0 then=10000
+LM/other_allocex_req_aligned_down	00000000 in=1
 LM/other_mapex_req_aligned_down	c000000d
-LM/other_allocex_req_low	00000000 in=1 query=1 state=10000 base=0 size=0 protect=0 write=0 below=1 gone=0 then=10000
-LM/other_mapex_req_low	00000000 in=1 query=1 state=10000 base=0 size=0 protect=0 write=0 below=1 gone=c0000019 then=10000
-LM/other_allocex_req_low_down	00000000 in=1 query=1 state=10000 base=0 size=0 protect=0 write=0 below=1 gone=0 then=10000
-LM/other_mapex_req_low_down	00000000 in=1 query=1 state=10000 base=0 size=0 protect=0 write=0 below=1 gone=c0000019 then=10000
+LM/other_allocex_req_low	00000000 in=1
+LM/other_mapex_req_low	00000000 in=1
+LM/other_allocex_req_low_down	00000000 in=1
+LM/other_mapex_req_low_down	00000000 in=1
 LM/other_allocex_req_high	00000000 in=1 query=1 state=1000 base=1 size=1 protect=1 write=1 below=1 gone=1 then=10000
 LM/other_mapex_req_high	00000000 in=1 query=1 state=1000 base=1 size=1 protect=1 write=1 below=1 gone=00000000 then=10000
 LM/other_allocex_req_high_down	00000000 in=1 query=1 state=1000 base=1 size=1 protect=1 write=1 below=1 gone=1 then=10000

@@ -113,8 +113,8 @@ chromium/appc.c	small32/appc.windows-2025.txt	260	-m32 -ladvapi32
 glass.c	small32/glass.windows-2025.txt	61	-m32 -ldwmapi -lgdi32 -luser32
 regshare.c	small32/regshare.windows-2025.txt	48	-m32 -municode -ladvapi32
 reglink.c	small32/reglink.windows-2025.txt	46	-m32 -lntdll -ladvapi32
-wowmark.c	wowmark/windows-2025.tsv	255	-ladvapi32
-wowmark.c	wowmark32/windows-2025.tsv	231	-m32 -ladvapi32
+wowmark.c	wowmark/windows-2025.tsv	298	-ladvapi32
+wowmark.c	wowmark32/windows-2025.tsv	270	-m32 -ladvapi32
 bits.c	bits/windows-2025.tsv	73	-lgdi32 -luser32
 bits.c	bits32/windows-2025.tsv	69	-m32 -lgdi32 -luser32
 homes32/homes32.c	homes32/homes32.windows-2025.txt	16	-m32
@@ -126,7 +126,7 @@ classes.c	small32/classes.windows-2025.txt	461	-m32 -lntdll -ladvapi32
 fclasses.c	fclasses.windows-2025.txt	235	-lntdll -ladvapi32
 fclasses.c	small32/fclasses.windows-2025.txt	378	-m32 -lntdll -ladvapi32
 attrs.c	attrs.windows-2025.txt	112	-lntdll -ladvapi32
-attrs.c	small32/attrs.windows-2025.txt	152	-m32 -lntdll -ladvapi32
+attrs.c	small32/attrs.windows-2025.txt	151	-m32 -lntdll -ladvapi32
 dllat.c	small32/dllat.windows-2025.txt	10	-m32
 narrow.c	narrow/windows-2025.tsv	73	-lgdi32 -luser32
 narrow.c	narrow32/windows-2025.tsv	77	-m32 -lgdi32 -luser32
@@ -158,6 +158,6 @@ paletteuse.c	paletteuse32/windows-2025.tsv	72	-m32 -lgdi32 -luser32
 again.c	again/windows-2025.tsv	51	-luser32
 again.c	again32/windows-2025.tsv	51	-m32 -luser32
 limit.c	limit.windows-2025.txt	385	-lntdll
-limit.c	small32/limit.windows-2025.txt	380	-m32 -lntdll
+limit.c	small32/limit.windows-2025.txt	398	-m32 -lntdll
 nolen.c	nolen.windows-2025.txt	209	-lntdll -ladvapi32
 nolen.c	small32/nolen.windows-2025.txt	434	-m32 -lntdll -ladvapi32
