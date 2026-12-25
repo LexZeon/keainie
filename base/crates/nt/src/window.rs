@@ -1031,11 +1031,15 @@ impl Windows {
         None
     }
 
-    /// 照 `keep` 挑出来的窗口在 Z 序里的地方，一个个给 `f`，别的进程的也在里面，次序不定。这个进程自己的不整张抄牌，
-    /// `f`、`keep` 里不要再碰窗口表
+    /// 照 `keep` 挑出来的窗口在 Z 序里的地方，一个个给 `f`，别的进程的也在里面，次序不定。只要一个父窗口的子窗口的，`under` 给它
+    /// （不是的给 0）：它是这个进程的，子窗口就都是（SetParent、CreateWindow 不收别的进程的窗口），只看它们，别的进程开着多少都不碰。
+    /// 这个进程自己的不整张抄牌，`f`、`keep` 里不要再碰窗口表
     #[inline]
-    fn places(&self, keep: impl Fn(&Card) -> bool, mut f: impl FnMut(Place)) {
+    fn places(&self, under: u32, keep: impl Fn(&Card) -> bool, mut f: impl FnMut(Place)) {
         let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(up) = Windows::find(&slots, under.into()) {
+            return Windows::kids(&slots, up).for_each(|(slot, _)| f((slot.rank(), std::cmp::Reverse(slot.handle()))));
+        }
         for (slot, _) in slots.live() {
             let card = slot.card();
             if keep(&card) {
@@ -1078,7 +1082,7 @@ impl Windows {
     /// 照 `keep` 挑出来的窗口，别的进程的也在里面，按 Z 序从上往下，连它们在 Z 序里的地方
     fn ranked_everywhere(&self, keep: impl Fn(&Card) -> bool) -> Vec<(Rank, u32)> {
         let mut found = Vec::new();
-        self.places(keep, |place| found.push(place));
+        self.places(0, keep, |place| found.push(place));
         found.sort_unstable_by_key(|&place| std::cmp::Reverse(place));
         found.into_iter().map(|(rank, hwnd)| (rank, hwnd.0)).collect()
     }
@@ -1261,7 +1265,11 @@ impl Windows {
 
     /// 和它同一层的（顶层窗口、消息窗口、同一个父窗口的子窗口），按 Z 序从上往下，连它自己，别的进程的也在里面
     pub fn siblings(&self, handle: u64) -> Vec<u32> {
-        self.see(handle, Windows::beside).map(|beside| self.everywhere(beside)).unwrap_or_default()
+        match self.see(handle, |w| (w.parent, Windows::beside(w))) {
+            None => Vec::new(),
+            Some((parent, _)) if self.full(parent.into()).is_some() => self.children(parent),
+            Some((_, beside)) => self.everywhere(beside),
+        }
     }
 
     /// 是不是和 `me` 同一层的
@@ -1274,24 +1282,24 @@ impl Windows {
     /// GetWindow（文档「GetWindow」，真 Windows 的 `Window/get_window`）：没有的答 0；关系不认识的答 None。别的进程的窗口也答
     pub fn relative(&self, handle: u64, relation: u32) -> Option<u32> {
         type Better = fn(&Place, &Place) -> bool;
-        let (me, owner, at, beside) = self.see(handle, |w| {
+        let (me, parent, owner, at, beside) = self.see(handle, |w| {
             let owner = if w.parent == 0 { w.owner } else { 0 };
-            (w.hwnd, owner, (w.rank(), std::cmp::Reverse(w.hwnd)), Windows::beside(w))
+            (w.hwnd, w.parent, owner, (w.rank(), std::cmp::Reverse(w.hwnd)), Windows::beside(w))
         })?;
         // 从头到尾看一趟，留下最合适的那个：程序会顺着 GW_HWNDNEXT 一个个走完，每走一步都排一遍太贵
         let highest: Better = |new, old| new > old;
         let lowest: Better = |new, old| new < old;
         Some(
             match relation {
-                GW_HWNDFIRST => self.pick(beside, |_| true, highest),
-                GW_HWNDLAST => self.pick(beside, |_| true, lowest),
-                GW_HWNDNEXT => self.pick(beside, |place| *place < at, highest),
-                GW_HWNDPREV => self.pick(beside, |place| *place > at, lowest),
+                GW_HWNDFIRST => self.pick(parent, beside, |_| true, highest),
+                GW_HWNDLAST => self.pick(parent, beside, |_| true, lowest),
+                GW_HWNDNEXT => self.pick(parent, beside, |place| *place < at, highest),
+                GW_HWNDPREV => self.pick(parent, beside, |place| *place > at, lowest),
                 GW_OWNER => Some(owner),
-                GW_CHILD => self.pick(|w| w.parent == me, |_| true, highest),
+                GW_CHILD => self.pick(me, |w| w.parent == me, |_| true, highest),
                 GW_ENABLEDPOPUP => {
                     let ready = |w: &Card| w.style & (WS_VISIBLE | WS_DISABLED) == WS_VISIBLE;
-                    self.pick(|w| w.parent == 0 && w.owner == me && ready(w), |_| true, highest).or(Some(me))
+                    self.pick(0, |w| w.parent == 0 && w.owner == me && ready(w), |_| true, highest).or(Some(me))
                 }
                 _ => return None,
             }
@@ -1299,16 +1307,17 @@ impl Windows {
         )
     }
 
-    /// 照 `keep` 挑出来的窗口（几个进程的一起）里，在 Z 序里的地方 `fits`、又比别的都 `better` 的那一个
+    /// 照 `keep` 挑出来的窗口（几个进程的一起，`under` 见 [`Windows::places`]）里，在 Z 序里的地方 `fits`、又比别的都 `better` 的那一个
     #[inline]
     fn pick(
         &self,
+        under: u32,
         keep: impl Fn(&Card) -> bool,
         fits: impl Fn(&Place) -> bool,
         better: impl Fn(&Place, &Place) -> bool,
     ) -> Option<u32> {
         let mut best: Option<Place> = None;
-        self.places(keep, |place| {
+        self.places(under, keep, |place| {
             if fits(&place) && best.as_ref().is_none_or(|best| better(&place, best)) {
                 best = Some(place);
             }
@@ -2019,6 +2028,8 @@ mod tests {
         living: [std::sync::atomic::AtomicBool; 2],
         changes: AtomicU64,
         asked: AtomicU64,
+        /// 那一段还占不占着问过几回：看别的进程的窗口，每回都先问
+        held: AtomicU64,
     }
 
     impl Pair {
@@ -2033,11 +2044,17 @@ mod tests {
                     (0..2).filter(|&block| self.hold(block)).collect()
                 }
                 fn hold(&self, block: usize) -> bool {
+                    self.1.held.fetch_add(1, Ordering::Relaxed);
                     block == self.0 && self.1.living[block].load(Ordering::Relaxed)
                 }
             }
             let words = crate::desk::tests::shared();
-            let world = Arc::new(World { living: [true.into(), true.into()], changes: 0.into(), asked: 0.into() });
+            let world = Arc::new(World {
+                living: [true.into(), true.into()],
+                changes: 0.into(),
+                asked: 0.into(),
+                held: 0.into(),
+            });
             let tables = [0, 1].map(|me| {
                 let windows = Windows::new();
                 windows.claim_from(Box::new(move || Some(me)));
@@ -2340,6 +2357,31 @@ mod tests {
         windows.remove(one.into());
         assert!(!windows.children(one).is_empty());
         same("父窗口先没");
+    }
+
+    /// 别的进程的窗口开着，在自己的子窗口里走、挪次序：和没有它们时一样，一回也不去问它们；问它们的子窗口照样答得出
+    #[test]
+    fn walking_ones_own_children_does_not_look_abroad() {
+        let pair = Pair::new();
+        let [a, b] = &pair.tables;
+        let kid = |table: &Windows, parent| table.add(Window { style: WS_CHILD, parent, ..plain() }).unwrap();
+        let (mine, theirs) = (pair.open(0, 0), pair.open(1, 0));
+        let kids = [0; 5].map(|_| kid(a, mine));
+        let far = [0; 3].map(|_| kid(b, theirs));
+        let step = |hwnd: u32, how| a.relative(hwnd.into(), how).unwrap();
+        // 先把别的进程的看过一回；以后每去看一回，这里都多数一回
+        a.everywhere_on(0);
+        let looked = || pair.world.held.load(Ordering::Relaxed);
+        let before = looked();
+        assert_eq!([GW_HWNDFIRST, GW_HWNDLAST].map(|how| step(kids[2], how)), [kids[0], kids[4]]);
+        assert_eq!([GW_HWNDNEXT, GW_HWNDPREV].map(|how| step(kids[2], how)), [kids[3], kids[1]]);
+        assert_eq!((step(kids[4], GW_HWNDNEXT), step(mine, GW_CHILD), step(kids[0], GW_CHILD)), (0, kids[0], 0));
+        assert!(a.put(Move { hwnd: kids[3], after: 0, topmost: None, stay: false }));
+        assert_eq!(a.siblings(kids[0].into()), [kids[3], kids[0], kids[1], kids[2], kids[4]]);
+        assert_eq!(looked(), before);
+        assert_eq!((step(theirs, GW_CHILD), step(far[1], GW_HWNDNEXT)), (far[0], far[2]));
+        assert_eq!((a.siblings(far[1].into()), step(mine, GW_HWNDPREV)), (far.to_vec(), theirs));
+        assert!(looked() > before);
     }
 
     /// 平常的顶层窗口客户区外面没有我们画的；有滚动条、菜单栏、没有标题栏、有形状、是子窗口的都有

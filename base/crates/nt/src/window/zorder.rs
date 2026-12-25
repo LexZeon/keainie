@@ -207,7 +207,7 @@ impl Windows {
             Some((0, beside)) => {
                 self.ranked_everywhere(beside).into_iter().map(|((topmost, _), w)| (w, topmost)).collect()
             }
-            Some((_, beside)) => self.everywhere(beside).into_iter().map(|w| (w, self.is_topmost(w))).collect(),
+            Some(_) => self.siblings(u64::from(hwnd)).into_iter().map(|w| (w, self.is_topmost(w))).collect(),
         }
     }
 
@@ -302,7 +302,7 @@ impl Windows {
     fn lowest_topmost(&self, hwnd: u32, moving: &[u32]) -> u32 {
         let Some(beside) = self.see(u64::from(hwnd), Windows::beside) else { return 0 };
         let keep = |w: &Card| w.rank().0 && beside(w) && !moving.contains(&w.hwnd);
-        self.pick(keep, |_| true, |new, old| new < old).unwrap_or(0)
+        self.pick(0, keep, |_| true, |new, old| new < old).unwrap_or(0)
     }
 }
 
