@@ -1093,6 +1093,8 @@ impl Pipes {
         // 多半一来就有空的：没有才看表
         let mut start = None;
         let (mut default, mut rest) = (None, Duration::from_millis(1));
+        // 上一圈说没有这个名字的：进程没了，表里它那一项还在（[`names`]）
+        let mut without = Vec::new();
         loop {
             let here = self.wait_here(key, AT_ONCE);
             if here.is_some_and(|here| here.free) {
@@ -1100,13 +1102,18 @@ impl Pipes {
             }
             let start = *start.get_or_insert_with(Instant::now);
             let others = others();
-            // 只有别的一个进程有它：就睡在它那里，有了空的马上知道。它一次最多等一片，回来再看别的进程有没有新建的
-            let alone = here.is_none() && others.len() == 1;
+            // 只有别的一个进程有它：就睡在它那里，有了空的马上知道。它一次最多等一片，回来再看别的进程有没有新建的，
+            // 说没有的也再问一声
+            let alone = here.is_none() && others.iter().filter(|mac| !without.contains(*mac)).count() == 1;
             let whole = timeout.or(default);
             let most = if alone { whole.map(|whole| whole.saturating_sub(start.elapsed())) } else { AT_ONCE };
             let mut there = 0;
+            let before = std::mem::take(&mut without);
             for mac in others {
-                let Some(seen) = ask(mac, most) else { continue };
+                let Some(seen) = ask(mac, if before.contains(&mac) { AT_ONCE } else { most }) else {
+                    without.push(mac);
+                    continue;
+                };
                 if seen.free {
                     return Status::SUCCESS;
                 }

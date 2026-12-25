@@ -574,6 +574,34 @@ fn a_free_instance_counts_wherever_it_is() {
     }
 }
 
+/// 表里还记着的、已经没了（或者没有这个名字了）的进程不算一个：真有它的只剩一个，就睡在那一个那里，不隔一会儿问一圈。
+/// 不答的每圈照样问一声，又有了也等得到。0 号不答，1 号忙着
+#[test]
+fn processes_that_are_gone_do_not_keep_the_wait_awake() {
+    const BUSY: Option<Vacancy> = Some(Vacancy { free: false, default: None });
+    const FREE: Option<Vacancy> = Some(Vacancy { free: true, default: None });
+    for back in [false, true] {
+        let (short, long) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+        let ask = |mac: u32, most: Option<Duration>| match (mac, most == Some(Duration::ZERO)) {
+            (0, at_once) => {
+                assert!(at_once, "不答的不在它那里等");
+                if back && long.get() == 2 {
+                    FREE
+                } else {
+                    None
+                }
+            }
+            (_, true) if short.replace(short.get() + 1) < 20 => BUSY,
+            (_, true) => FREE,
+            (_, false) if long.replace(long.get() + 1) < 2 || back => BUSY,
+            (_, false) => FREE,
+        };
+        let status = Pipes::default().wait_among(&key(&wide("gone")), Some(WITHIN), || vec![0, 1], ask);
+        assert_eq!((status, long.get()), (Status::SUCCESS, if back { 2 } else { 3 }));
+        assert!(short.get() < 3, "问了 {} 圈", short.get());
+    }
+}
+
 /// 没说等多久的照建管道时说的（Pipes/wait_default）。只拿着交过来的那一端的进程不知道，听实例所在的
 #[test]
 fn the_default_wait_comes_from_the_instance() {
