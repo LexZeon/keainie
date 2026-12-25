@@ -11,7 +11,7 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 /// 文件头总在文件最前面，读这么多就够。更长的先不认
-const HEAD: u64 = 0x1_0000;
+pub const HEAD: u64 = 0x1_0000;
 
 /// `NtQuerySection` 的 SectionImageInformation 多大。
 pub const INFORMATION_SIZE: usize = 0x40;

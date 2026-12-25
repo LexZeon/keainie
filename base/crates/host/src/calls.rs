@@ -8806,8 +8806,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if found.metadata.is_dir() {
             return Err(Status::FILE_IS_A_DIRECTORY);
         }
-        let file = std::fs::read(&found.path).map_err(|_| Status::ACCESS_DENIED)?;
-        let image = base_pe::Image::parse(&file).map_err(base_nt::image::status_of)?;
+        let head = crate::load::Head::read(&found.path).map_err(|_| Status::ACCESS_DENIED)?;
+        let image = head.image().map_err(base_nt::image::status_of)?;
         if !base_nt::topology::runs(image.machine) {
             return Err(Status::EXE_MACHINE_TYPE_MISMATCH);
         }

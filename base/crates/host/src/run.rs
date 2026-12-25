@@ -18,7 +18,7 @@ use base_nt::process::{self, mac_exit_code, ThisProcess};
 use base_nt::remote::{Outcome, Parcel};
 use base_nt::start::Start;
 use base_nt::{Host, Object, Status};
-use base_pe::{Image, DIR_TLS, FILE_DLL};
+use base_pe::{DIR_TLS, FILE_DLL};
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::ffi::c_void;
@@ -213,8 +213,8 @@ pub fn exit_now(code: u32) -> ! {
 ///
 /// 只有没能开始才返回；开始以后，这个 Mac 进程和程序一起结束，退出码也是它的（只留低 8 位，见 [`mac_exit_code`]）。
 pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Error> {
-    let file = std::fs::read(exe).map_err(|e| Error::File(exe.to_path_buf(), e))?;
-    let image = Image::parse(&file)?;
+    let head = load::Head::read(exe).map_err(|e| Error::File(exe.to_path_buf(), e))?;
+    let image = head.image()?;
     if image.characteristics & FILE_DLL != 0 {
         return Err(Error::Unsupported("直接执行 dll"));
     }
@@ -496,8 +496,8 @@ pub struct FromParent {
 /// 再照 Wine 的 unix 侧从 `LdrInitializeThunk` 进去。exe 的导入、TLS、要装的 dll 都交给 ntdll.dll 的装载器。
 pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromParent) -> Result<Infallible, Error> {
     let ntdll_path = ntdll.to_path_buf();
-    let file = std::fs::read(exe).map_err(|e| Error::File(exe.to_path_buf(), e))?;
-    let image = Image::parse(&file)?;
+    let head = load::Head::read(exe).map_err(|e| Error::File(exe.to_path_buf(), e))?;
+    let image = head.image()?;
     if image.characteristics & FILE_DLL != 0 {
         return Err(Error::Unsupported("直接执行 dll"));
     }
