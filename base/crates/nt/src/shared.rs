@@ -34,7 +34,7 @@ pub enum SharedKind {
     Desktop = 7,
     /// 程序建的目录：里头的名字也放在这张表里，前面加上它的 [`Record::serial`]（[`crate::names`]）
     Directory = 8,
-    /// 程序建的符号链接：目标写在 [`Shelf::write_note`] 里，写好了状态才是 1
+    /// 程序建的符号链接：目标写在 [`Shelf::write_note`] 里
     Link = 9,
 }
 
@@ -66,8 +66,18 @@ pub trait Shelf: Send + Sync {
     /// 在 `directory` 里按名字找。还有进程拿着它的句柄才算：最后一个句柄关了名字就没了（Named/gone_after_close、/xp_gone_after_exit）
     fn find(&'static self, directory: u8, name: &[u16], ignore_case: bool) -> Option<Record>;
     /// 建：名字已经有了，答原来的那一项和 true（种类不一样也答，调用的人比）；没有就照 `fresh` 建一项。
-    /// 放不下（表满了、名字太长）答 None：这时只在这个进程里建，别的进程看不到
-    fn create(&'static self, directory: u8, name: &[u16], ignore_case: bool, fresh: Fresh) -> Option<(Record, bool)>;
+    /// 放不下（表满了、名字太长）答 None：这时只在这个进程里建，别的进程看不到。
+    ///
+    /// `ready`：别的进程找得到这一项以前要先备好的（section 的内存、链接的目标），给它这一项的号（[`Record::serial`]）。
+    /// 锁着表调，里头不许再用这张表找、建；答 false 的不建，答 None
+    fn create(
+        &'static self,
+        directory: u8,
+        name: &[u16],
+        ignore_case: bool,
+        fresh: Fresh,
+        ready: &dyn Fn(u64) -> bool,
+    ) -> Option<(Record, bool)>;
     /// `directory` 里还有进程拿着的名字，照建的时候的写法。做不了的答空
     fn names(&self, directory: u8) -> Vec<Vec<u16>> {
         let _ = directory;
@@ -391,11 +401,15 @@ pub(crate) mod tests {
             name: &[u16],
             ignore_case: bool,
             fresh: Fresh,
+            ready: &dyn Fn(u64) -> bool,
         ) -> Option<(Record, bool)> {
             if let Some(found) = self.find(directory, name, ignore_case) {
                 return Some((found, true));
             }
             let mut records = self.store.records.lock().unwrap();
+            if !ready(records.len() as u64) {
+                return None;
+            }
             let r = FakeRecord {
                 directory,
                 name: name.to_vec(),
@@ -439,7 +453,7 @@ pub(crate) mod tests {
         fn nameless(&'static self, fresh: Fresh) -> Option<Record> {
             // 目录号 0xff 没有人找；名字每次不一样，不会找到以前的
             let name = [self.store.records.lock().unwrap().len() as u16];
-            self.create(0xff, &name, false, fresh).map(|(record, _)| record)
+            self.create(0xff, &name, false, fresh, &|_| true).map(|(record, _)| record)
         }
         fn adopt(&'static self, index: u32, serial: u64) -> Option<Record> {
             let records = self.store.records.lock().unwrap();
@@ -624,7 +638,7 @@ pub(crate) mod tests {
         thread.started();
         let entered = thread.enter();
         // 句柄（holder）都开着
-        let records = [(); 2].map(|()| shelf.create(1, &[7], false, crate::Mutant::fresh()).unwrap().0);
+        let records = [(); 2].map(|()| shelf.create(1, &[7], false, crate::Mutant::fresh(), &|_| true).unwrap().0);
         let [first, second] = records.each_ref().map(crate::Mutant::shared);
         assert!(Object::Mutant(first.clone()).same(&Object::Mutant(second.clone())));
         assert_eq!((first.take(), second.take()), (Some(false), Some(false)));

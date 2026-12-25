@@ -196,11 +196,11 @@ pub struct Section<S> {
 }
 
 impl<S: Source> Section<S> {
-    /// 几个进程共用的有名字的 section（ADR 0288）：内存是表里那一项的号对应的那一块。`create` 是这个进程刚建的这一项
-    pub fn shared(record: &crate::shared::Record, create: bool) -> Option<Section<S>> {
+    /// 几个进程共用的有名字的 section（ADR 0288）：内存是表里那一项的号对应的那一块。`made` 是这个进程刚给它建好的那一块
+    pub fn shared(record: &crate::shared::Record, made: Option<S>) -> Option<Section<S>> {
         let state = record.state.load(std::sync::atomic::Ordering::Acquire);
         let (protect, attributes, size) = (state as u32, (state >> 32) as u32, record.extra);
-        let source = S::shared(record.serial, size, create)?;
+        let source = made.or_else(|| S::shared(record.serial, size, false))?;
         let committed = (attributes == SEC_RESERVE).then(|| Committed::of(&source, size));
         let link = Some(crate::shared::Link::of(record));
         Some(Section {

@@ -7,17 +7,11 @@
 
 use crate::handles::{Handle, Handles, Opened};
 use crate::security::Secured;
-use crate::shared::Record;
+use crate::shared::{Record, Shelf};
 use crate::{Host, Memory, Object, Status};
-use std::sync::atomic::Ordering;
 
 /// 能查链接指到哪
 pub const SYMBOLIC_LINK_QUERY: u32 = 1;
-
-/// 共用的一项写好了目标时的状态
-const WRITTEN: u64 = 1;
-/// 等别的进程写好目标，最多几毫秒
-const MOST_TRIES: u32 = 100;
 
 /// 一个链接：指着的名字，从根写起（UTF-16，不带结尾的 0）。
 #[derive(Debug)]
@@ -39,24 +33,14 @@ impl Link {
         &self.target
     }
 
-    /// 几个进程共用的一项（[`crate::shared::SharedKind::Link`]）刚占到：目标写进去，写好了才说写好了，做成共用的那个。
-    /// 写不了答 None
-    pub(crate) fn write_to(&self, record: &Record) -> Option<Link> {
+    /// 目标写成表里第 `serial` 号附带的一段，别的进程找得到这一项以前写（[`Shelf::create`] 的 `ready`）。写不了答 false
+    pub(crate) fn write_to(&self, shelf: &dyn Shelf, serial: u64) -> bool {
         let bytes: Vec<u8> = self.target.iter().flat_map(|unit| unit.to_le_bytes()).collect();
-        record.shelf.write_note(record.serial, &bytes).then(|| record.state.store(WRITTEN, Ordering::Release))?;
-        Some(Link { target: self.target.clone(), security: Secured::shared(record) })
+        shelf.write_note(serial, &bytes)
     }
 
-    /// 别的进程建的那一项。那边占到了还没写好的等它一下（只差写一个小文件）；等不到、读不到的答 None，当没有这个名字
+    /// 几个进程共用的一项（[`crate::shared::SharedKind::Link`]），读不到目标的答 None
     pub(crate) fn shared(record: &Record) -> Option<Link> {
-        let mut tries = 0;
-        while record.state.load(Ordering::Acquire) != WRITTEN {
-            tries += 1;
-            if tries > MOST_TRIES {
-                return None;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
         let bytes = record.shelf.read_note(record.serial)?;
         let target = bytes.as_chunks::<2>().0.iter().map(|&pair| u16::from_le_bytes(pair)).collect();
         Some(Link { target, security: Secured::shared(record) })

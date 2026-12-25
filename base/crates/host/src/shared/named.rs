@@ -325,7 +325,16 @@ impl Named {
     }
 
     /// 在表锁里：空着的第 `r` 项填上新的一个，种类最后填（填了才算有）。描述符放不下的答 None，这一项还是空的
-    fn fill(&self, r: usize, directory: u8, name: &[u16], hash: u64, fresh: &Fresh) -> Option<()> {
+    /// 也要先备好（[`Shelf::create`] 的 `ready`）
+    fn fill(
+        &self,
+        r: usize,
+        directory: u8,
+        name: &[u16],
+        hash: u64,
+        fresh: &Fresh,
+        ready: &dyn Fn(u64) -> bool,
+    ) -> Option<()> {
         for (i, chunk) in name.chunks(4).enumerate() {
             let packed = chunk.iter().enumerate().fold(0u64, |word, (j, &unit)| word | u64::from(unit) << (16 * j));
             self.shared.named(r, NAME + i).store(packed, Ordering::Release);
@@ -340,6 +349,9 @@ impl Named {
         if !self.shared.put_security(r, &fresh.security) {
             self.shared.named(r, SECURITY_LENGTH).store(0, Ordering::Release);
             eprintln!("底座：共用的对象的安全描述符（{} 个字节）写不下，这个对象只在这个进程里", fresh.security.len());
+            return None;
+        }
+        if !ready(serial) {
             return None;
         }
         let head = fresh.kind as u64 | u64::from(directory) << 8 | (name.len() as u64) << 16;
@@ -433,7 +445,14 @@ impl Shelf for Named {
             Some(self.hand_out(record, slot))
         })
     }
-    fn create(&'static self, directory: u8, name: &[u16], ignore_case: bool, fresh: Fresh) -> Option<(Record, bool)> {
+    fn create(
+        &'static self,
+        directory: u8,
+        name: &[u16],
+        ignore_case: bool,
+        fresh: Fresh,
+        ready: &dyn Fn(u64) -> bool,
+    ) -> Option<(Record, bool)> {
         if name.len() > NAME_UNITS {
             if crate::verbose() {
                 eprintln!("几个进程共用的有名字的对象：名字有 {} 个字，太长，这个对象只在这个进程里", name.len());
@@ -456,11 +475,11 @@ impl Shelf for Named {
                 }
             }
             let r = free?;
-            self.fill(r, directory, name, hash, &fresh)?;
+            self.fill(r, directory, name, hash, &fresh, ready)?;
             Some((self.hand_out(r, slot), false))
         });
         if found.is_none() && crate::verbose() {
-            eprintln!("几个进程共用的有名字的对象：{NAMED} 项都满了，这个对象只在这个进程里");
+            eprintln!("几个进程共用的有名字的对象：{NAMED} 项都满了，或者放不下，这个对象只在这个进程里");
         }
         found
     }
@@ -497,7 +516,7 @@ impl Shelf for Named {
         let slot = self.shared.slot()?;
         self.shared.locked(|| {
             let r = (0..NAMED).find(|&r| self.shared.tidy_named(r))?;
-            self.fill(r, NAMELESS, &[], 0, &fresh)?;
+            self.fill(r, NAMELESS, &[], 0, &fresh, &|_| true)?;
             Some(self.hand_out(r, slot))
         })
     }
@@ -510,7 +529,8 @@ impl Shelf for Named {
         let mut new = std::fs::OpenOptions::new();
         new.write(true).create_new(true).mode(0o600);
         let written = new.open(&path).and_then(|mut file| file.write_all(note));
-        if let (Err(error), true) = (&written, crate::verbose()) {
+        if let Err(error) = &written {
+            let _ = std::fs::remove_file(&path);
             eprintln!("几个进程共用的有名字的链接：写不了 {}（{error}），只在这个进程里", path.display());
         }
         written.is_ok()
@@ -614,7 +634,7 @@ mod tests {
         let _one = super::super::tests::ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
         let (path, a) = table("named");
         let (a, b) = (shelf(a), shelf(Shared::open(&path).unwrap()));
-        let (made, existed) = a.create(2, &units("ready"), false, EVENT).unwrap();
+        let (made, existed) = a.create(2, &units("ready"), false, EVENT, &|_| true).unwrap();
         assert!(!existed);
         // 别的进程：分大小写找不到 READY，找得到 ready；另一个目录里没有
         assert!(b.find(2, &units("READY"), false).is_none());
@@ -625,7 +645,7 @@ mod tests {
         made.state.store(1, Ordering::Release);
         assert_eq!(seen.state.load(Ordering::Acquire), 1);
         // 再建一次：答原来的
-        let (again, existed) = b.create(2, &units("ready"), false, EVENT).unwrap();
+        let (again, existed) = b.create(2, &units("ready"), false, EVENT, &|_| true).unwrap();
         assert!(existed && again.index == made.index);
         // a 的句柄都没了，b 还有：名字还在
         drop(made);
@@ -642,12 +662,12 @@ mod tests {
         let a_shared: &'static Shared = Box::leak(Box::new(a));
         let a = Box::leak(Box::new(Named::new(a_shared)));
         let b = shelf(Shared::open(&path).unwrap());
-        let (left, _) = a.create(1, &units("left"), false, EVENT).unwrap();
+        let (left, _) = a.create(1, &units("left"), false, EVENT, &|_| true).unwrap();
         let mutex = || Fresh { kind: SharedKind::Mutant, ..EVENT };
-        let (owned, _) = a.create(1, &units("owned"), false, mutex()).unwrap();
+        let (owned, _) = a.create(1, &units("owned"), false, mutex(), &|_| true).unwrap();
         let owner = base_nt::shared::owner_id(a.me(), 0x104);
         owned.state.store(base_nt::shared::pack(Some(owner), 1, false), Ordering::Release);
-        let (kept, _) = b.create(1, &units("owned"), false, mutex()).unwrap();
+        let (kept, _) = b.create(1, &units("owned"), false, mutex(), &|_| true).unwrap();
         assert!(b.alive(a.me()));
         std::mem::forget((left, owned));
         a_shared.die();
@@ -664,6 +684,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
+    /// 建的进程慢吞吞地备好内容（链接的目标），别的进程这时来找，等到备好了才找得到、一定读得到；备不好的没有这个名字
+    #[test]
+    fn a_name_is_seen_only_when_its_content_is_ready() {
+        let _one = super::super::tests::ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, a) = table("named-ready");
+        let (a, b) = (shelf(a), shelf(Shared::open(&path).unwrap()));
+        let link = Fresh { kind: SharedKind::Link, ..EVENT };
+        let look = || b.find(2, &units("slow"), false).map(|record| b.read_note(record.serial));
+        let finder = std::cell::Cell::new(None);
+        let ready = |serial| {
+            finder.set(Some(std::thread::spawn(look)));
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            a.write_note(serial, b"there")
+        };
+        let made = a.create(2, &units("slow"), false, link.clone(), &ready).unwrap();
+        assert_eq!(finder.take().unwrap().join().unwrap(), Some(Some(b"there".to_vec())));
+        drop(made);
+        assert!(a.create(2, &units("slow"), false, link, &|_| false).is_none());
+        assert_eq!(look(), None);
+        assert!(!b.create(2, &units("slow"), false, EVENT, &|_| true).unwrap().1);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
     /// 列一个目录：别的进程的也列；程序建的目录里头的（前面带着它的号）、别的目录号的、没人拿着了的、进程没了的不列
     #[test]
     fn listing_sees_every_process_and_only_that_directory() {
@@ -672,7 +715,7 @@ mod tests {
         let a_shared: &'static Shared = Box::leak(Box::new(a));
         let (a, b) = (Box::leak(Box::new(Named::new(a_shared))), shelf(Shared::open(&path).unwrap()));
         let make = |shelf: &'static Named, directory, name: &str, kind| {
-            shelf.create(directory, &units(name), false, Fresh { kind, ..EVENT }).unwrap().0
+            shelf.create(directory, &units(name), false, Fresh { kind, ..EVENT }, &|_| true).unwrap().0
         };
         let long = "长".repeat(NAME_UNITS - 3);
         let of_a = [
@@ -724,7 +767,7 @@ mod tests {
         let some = |length: usize| (0..length).map(|i| i as u8).collect::<Vec<u8>>();
         for (length, beside) in [(0, 0), (1, 0), (8, 0), (504, 0), (505, 1), (5000, 1)] {
             let fresh = Fresh { security: some(length), ..EVENT };
-            let (made, _) = a.create(2, &units("with"), false, fresh).unwrap();
+            let (made, _) = a.create(2, &units("with"), false, fresh, &|_| true).unwrap();
             let seen = b.find(2, &units("with"), false).unwrap();
             assert_eq!((b.security(seen.index), files()), (Some(some(length)), beside), "{length}");
             for changed in [700, 3, 600, 0, 900] {
@@ -742,7 +785,7 @@ mod tests {
         // 旁边放不下的：建不成，别的进程也看不到；已经有的改不成，还是原来的
         std::fs::remove_dir_all(&folder).unwrap();
         std::fs::write(&folder, "占着").unwrap();
-        assert!(a.create(2, &units("full"), false, Fresh { security: some(505), ..EVENT }).is_none());
+        assert!(a.create(2, &units("full"), false, Fresh { security: some(505), ..EVENT }, &|_| true).is_none());
         assert!(b.find(2, &units("full"), false).is_none());
         assert!(!a.set_security(plain.index, &some(505)));
         assert_eq!(b.security(plain.index), Some(vec![]));

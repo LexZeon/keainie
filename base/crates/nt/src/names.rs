@@ -15,6 +15,7 @@ use crate::security::Secured;
 use crate::shared::{Fresh, Record, SharedKind, Shelf};
 use crate::space::Pages;
 use crate::{Event, Host, Memory, Mutant, Object, Semaphore, Status};
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
@@ -470,6 +471,11 @@ enum Walked<H: Host> {
     Link(Arc<Link>, Vec<u16>),
 }
 
+/// section 的内存、文件
+type Source<H> = <<H as Host>::Pages as crate::space::Pages>::Source;
+/// 在共用的表里建：新的那个，或者 Err(名字已经有了的那个)
+type Made<H> = Result<Found<H>, Found<H>>;
+
 impl<H: Host> Names<H> {
     /// 名字指到哪里。碰到符号链接就把走过的那一段换成链接里写的，从根再走一遍（NtCreateEvent/through_local、/through_local_twice、
     /// NtOpenSymbolicLinkObject/global_through_local），大小写一直照程序这次给的比（NtCreateSymbolicLinkObject/target_other_case）。
@@ -536,7 +542,7 @@ impl<H: Host> Names<H> {
             let found = if goal.creating && after.is_empty() {
                 directory.find(part, goal.ignore_case)
             } else {
-                self.find(&directory, part, goal.ignore_case)
+                self.find(&directory, part, goal.ignore_case)?
             };
             directory = match found {
                 Some(Found { object: Object::Link(link), .. }) if !(goal.link_itself && after.is_empty()) => {
@@ -556,8 +562,11 @@ impl<H: Host> Names<H> {
     }
 
     /// `directory` 里叫 `part` 的。这个进程里没有的，再去几个进程共用的表里找（ADR 0288，Named/xp_set_event）
-    fn find(&self, directory: &Arc<Directory<H>>, part: &[u16], ignore_case: bool) -> Option<Found<H>> {
-        directory.find(part, ignore_case).or_else(|| self.find_shared(directory, part, ignore_case))
+    fn find(&self, directory: &Arc<Directory<H>>, part: &[u16], ignore_case: bool) -> Result<Option<Found<H>>, Status> {
+        match directory.find(part, ignore_case) {
+            Some(found) => Ok(Some(found)),
+            None => self.find_shared(directory, part, ignore_case),
+        }
     }
 
     /// `directory` 里面有什么（`NtQueryDirectoryObject`），照名字的大写排（真 Windows 的次序是散列出来的，文档没有说次序）。
@@ -634,9 +643,12 @@ impl<H: Host> Names<H> {
             let theirs = || self.find_shared(&directory, &last, ignore_case);
             let shared = match object.secure_by_name(&directory.security, directory.is_the_sessions()) {
                 // 只在这个进程里的几种，也不能和别的进程建的重名
-                Ok(()) => self.create_shared(&directory, &last, ignore_case, &object).or_else(|| theirs().map(Err)),
+                Ok(()) => match self.create_shared(&directory, &last, ignore_case, &object)? {
+                    None => theirs()?.map(Err),
+                    made => made,
+                },
                 // 目录不准在里头建：名字已经有了的先算有了（chromium/secdirs.c 的 `later`），别的进程建的也是
-                Err(status) => Some(Err(theirs().ok_or(status)?)),
+                Err(status) => Some(Err(theirs()?.ok_or(status)?)),
             };
             match shared {
                 Some(Err(link)) if !is_link && matches!(link.object, Object::Link(_)) => links.push(link),
@@ -675,10 +687,15 @@ impl<H: Host> Names<H> {
     }
 
     /// 共用的目录里这个进程没有的名字，去表里找；找到了照它做一个对象，也放进这个进程的树里（同一个进程以后直接找到）
-    fn find_shared(&self, directory: &Arc<Directory<H>>, last: &[u16], ignore_case: bool) -> Option<Found<H>> {
-        let (shelf, common) = (self.shelf.get()?, directory.shared?);
-        let record = shelf.find(common.number, &common.name(last), ignore_case)?;
-        self.adopt(directory, common, last, ignore_case, &record, None)
+    fn find_shared(
+        &self,
+        directory: &Arc<Directory<H>>,
+        last: &[u16],
+        ignore_case: bool,
+    ) -> Result<Option<Found<H>>, Status> {
+        let Some((shelf, common)) = self.shelf.get().zip(directory.shared) else { return Ok(None) };
+        let record = shelf.find(common.number, &common.name(last), ignore_case);
+        record.map(|record| self.adopt(directory, common, last, ignore_case, &record, None)).transpose()
     }
 
     /// 表里的一项是目录：这个进程里还有人拿着它的就是那一份（[`Names::known`]）
@@ -695,8 +712,10 @@ impl<H: Host> Names<H> {
     }
 
     /// 表里的一项做成这个进程的对象，放进 `directory`。同一个进程里两条线程同时放的，用先放进去的那个。
-    /// `new` 是程序要建的那个：这一项是这个进程刚照它占的，section 的内存、链接的目标要新写一份。
-    /// 那一份写不了、找不到的答 None
+    /// `made` 是这个进程刚给它建好的内存。
+    ///
+    /// section 的内存、链接的目标找不到（文件给人删了、打开的文件太多）：C000009A。不能当没有这个名字，
+    /// 不然程序跟着再建一个，两个进程以为用着同一个，其实各用各的
     fn adopt(
         &self,
         directory: &Arc<Directory<H>>,
@@ -704,24 +723,25 @@ impl<H: Host> Names<H> {
         last: &[u16],
         ignore_case: bool,
         record: &Record,
-        new: Option<&Object<H>>,
-    ) -> Option<Found<H>> {
+        made: Option<Source<H>>,
+    ) -> Result<Found<H>, Status> {
+        let lost = || {
+            eprintln!("底座：几个进程共用的 {} 有名字，里头的东西读不到", Kind::from(record.kind).type_name());
+            Status::INSUFFICIENT_RESOURCES
+        };
         let object = match record.kind {
             SharedKind::Event | SharedKind::AutoEvent => Object::Event(Arc::new(Event::shared(record))),
             SharedKind::Semaphore => Object::Semaphore(Arc::new(Semaphore::shared(record))),
             SharedKind::Mutant => Object::Mutant(Mutant::shared(record)),
-            SharedKind::Section => Object::Section(Arc::new(Section::shared(record, new.is_some())?)),
+            SharedKind::Section => Object::Section(Arc::new(Section::shared(record, made).ok_or_else(lost)?)),
             SharedKind::Directory => Object::Directory(self.shared_directory(common, record)),
-            SharedKind::Link => Object::Link(Arc::new(match new {
-                Some(Object::Link(link)) => link.write_to(record)?,
-                _ => Link::shared(record)?,
-            })),
+            SharedKind::Link => Object::Link(Arc::new(Link::shared(record).ok_or_else(lost)?)),
             // 在自己的目录里，不会在这里找到（[`crate::winstation`]）
-            SharedKind::WindowStation | SharedKind::Desktop => return None,
+            SharedKind::WindowStation | SharedKind::Desktop => return Err(lost()),
         };
         let hold = Arc::new(NameHold::shared(record.holder.clone()).inside(directory.clone()));
         let held = Held::temporary(&object, &hold).expect("共用的几种都能有名字");
-        Some(match directory.put(last, held, ignore_case) {
+        Ok(match directory.put(last, held, ignore_case) {
             Ok(()) => Found { object, allowed: u32::MAX, hold: Some(hold) },
             Err(existing) => existing,
         })
@@ -737,31 +757,47 @@ impl<H: Host> Names<H> {
         last: &[u16],
         ignore_case: bool,
         object: &Object<H>,
-    ) -> Option<Result<Found<H>, Found<H>>> {
-        let (shelf, common) = (self.shelf.get()?, directory.shared?);
+    ) -> Result<Option<Made<H>>, Status> {
+        let Some((shelf, common)) = self.shelf.get().zip(directory.shared) else { return Ok(None) };
         let fresh = match object {
             Object::Event(event) => event.fresh(),
             Object::Semaphore(semaphore) => semaphore.fresh(),
             Object::Mutant(_) => Mutant::fresh(),
-            Object::Section(section) => section.fresh()?,
+            Object::Section(section) => match section.fresh() {
+                Some(fresh) => fresh,
+                None => return Ok(None),
+            },
             Object::Directory(_) => Fresh { kind: SharedKind::Directory, state: 0, extra: 0, security: Vec::new() },
             Object::Link(_) => Fresh { kind: SharedKind::Link, state: 0, extra: 0, security: Vec::new() },
-            _ => return None,
+            _ => return Ok(None),
         };
         let fresh = Fresh { security: object.handed_security(), ..fresh };
-        let (record, existed) = shelf.create(common.number, &common.name(last), ignore_case, fresh)?;
-        // section 的内存、链接的目标写不出来：这一项丢掉（没人拿着就空出来），只在这个进程里建
-        let new = (!existed).then_some(object);
-        let found = self.adopt(directory, common, last, ignore_case, &record, new)?;
+        // section 的内存、链接的目标先备好，别的进程才找得到这一项；备不出来的只在这个进程里建
+        let (memory, size) = (Cell::new(None), fresh.extra);
+        let ready = |serial| match object {
+            Object::Section(_) => {
+                let source = <Source<H> as crate::section::Source>::shared(serial, size, true);
+                let made = source.is_some();
+                memory.set(source);
+                made
+            }
+            Object::Link(link) => link.write_to(*shelf, serial),
+            _ => true,
+        };
+        let Some((record, existed)) = shelf.create(common.number, &common.name(last), ignore_case, fresh, &ready)
+        else {
+            return Ok(None);
+        };
+        let found = self.adopt(directory, common, last, ignore_case, &record, memory.take())?;
         if existed {
-            return Some(Err(found));
+            return Ok(Some(Err(found)));
         }
         if let (Object::Mutant(mine), Object::Mutant(new)) = (object, &found.object) {
             if mine.owned_by_me() {
                 let _ = new.take();
             }
         }
-        Some(Ok(found))
+        Ok(Some(Ok(found)))
     }
 
     /// 有了一个盘（[`DEVICE_NUMBER_OF_A`]）：`\GLOBAL??` 里放上它的盘符，指着设备的名字
@@ -904,6 +940,25 @@ mod tests {
         let top = a.0.open(&a.1, &Name::absolute("\\BaseNamedObjects", 0), Kind::Directory, 1).unwrap();
         let links = ["Global:SymbolicLink", "Local:SymbolicLink"];
         assert_eq!(list(a, top), [&["beside:Event"], &links[..], &["room:Directory", "Session:SymbolicLink"]].concat());
+    }
+
+    /// 表里有这个名字，做不成这个进程的对象（目标读不到）：打开、再建都答不成，
+    /// 不当没有，更不建出第二个同名的
+    #[test]
+    fn a_name_that_cannot_be_read_is_not_made_twice() {
+        let [a, _b] = &processes();
+        let shelf = a.0.shelf.get().unwrap();
+        let fresh = Fresh { kind: SharedKind::Link, state: 0, extra: 0, security: Vec::new() };
+        let name: Vec<u16> = "half".encode_utf16().collect();
+        let _half = shelf.create(1, &name, false, fresh, &|_| true).unwrap();
+        let link = || Object::Link(Arc::new(Link::new("\\BaseNamedObjects")));
+        let nothing = Status::INSUFFICIENT_RESOURCES;
+        assert_eq!(make(a, "half", link()).err(), Some(nothing));
+        assert_eq!(make(a, "half", event()).err(), Some(nothing));
+        assert_eq!(make(a, "half", port()).err(), Some(nothing));
+        assert_eq!(open(a, "half", Kind::Link).err(), Some(nothing));
+        assert_eq!(open(a, "half\\x", Kind::Event).err(), Some(nothing));
+        assert_eq!(open(a, "other", Kind::Link).err(), Some(Status::OBJECT_NAME_NOT_FOUND));
     }
 
     /// 记着的目录不越攒越多
