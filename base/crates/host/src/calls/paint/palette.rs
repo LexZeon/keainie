@@ -213,12 +213,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(1)
     }
 
-    /// `NtGdiGetNearestPaletteIndex(调色板, 颜色)`（文档「GetNearestPaletteIndex」）：不是调色板答 CLR_INVALID，句柄是 0 的错误码 6
-    /// （32 位程序里不动，`Palette/nearest_index_bad` 两种位数不一样）
+    /// `NtGdiGetNearestPaletteIndex(调色板, 颜色)`（文档「GetNearestPaletteIndex」）：不是调色板答 CLR_INVALID、错误码 6，32 位程序里
+    /// 错误码不动（`Palette/nearest_index_bad` 两种位数不一样；那一行里的错误码是上一回调用的，printf 的参数从右往左算）
     pub(in crate::calls) fn nearest_palette_index(&self, a: &Arguments) -> Status {
         let handle = a.get(0) as u32;
         let found = self.with_palette(handle, |p| p.nearest(a.get(1) as u32));
-        if found.is_none() && handle == 0 && !base_nt::wow::is_on() {
+        if found.is_none() && !base_nt::wow::is_on() {
             self.set_last_error(ERROR_INVALID_HANDLE);
         }
         Status(found.unwrap_or(FAILED))

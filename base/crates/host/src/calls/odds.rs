@@ -142,15 +142,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(1)
     }
 
-    /// `NtUserSetWindowDisplayAffinity(窗口, 让不让截)`（文档「SetWindowDisplayAffinity」）：不是 0 的，别的程序截不到这扇窗口。
+    /// 让不让别的程序截窗口（文档「SetWindowDisplayAffinity」）：不是 0 的，别的程序截不到这扇窗口。
     /// WDA_MONITOR 在 Windows 上截出来是黑的、WDA_EXCLUDEFROMCAPTURE 是没有这扇窗口，Mac 上都是后一样
-    pub(super) fn set_display_affinity(&self, a: &Arguments) -> Status {
-        if a.get(0) as u32 == base_nt::window::DESKTOP {
+    pub(super) fn set_display_affinity(&self, hwnd: u64, affinity: u32) -> Status {
+        if hwnd as u32 == base_nt::window::DESKTOP {
             self.set_last_error(ERROR_ACCESS_DENIED);
             return Status(0);
         }
-        let Some(full) = self.shareable(a.get(0)) else { return Status(0) };
-        let affinity = a.get(1) as u32;
+        let Some(full) = self.shareable(hwnd) else { return Status(0) };
         if !base_nt::window::affinity_ok(affinity) {
             self.set_last_error(ERROR_INVALID_PARAMETER);
             return Status(0);

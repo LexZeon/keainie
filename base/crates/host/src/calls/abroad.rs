@@ -96,6 +96,8 @@ fn way(name: &str, a: &Arguments) -> Option<Way> {
             CALL_HWND_PARAM_CLIENT_TO_SCREEN | CALL_HWND_PARAM_SCREEN_TO_CLIENT => Way::Ask(&[Value, Both(8), Value]),
             CALL_HWND_PARAM_GET_WINDOW_RECT | CALL_HWND_PARAM_GET_CLIENT_RECT => Way::Ask(&[Value, Points(16), Value]),
             CALL_HWND_PARAM_GET_WINDOW_THREAD => Way::Ask(&[Value, Both(4), Value]),
+            // `Affinity/shell`
+            CALL_HWND_PARAM_SET_DISPLAY_AFFINITY => Way::Refuse(ERROR_ACCESS_DENIED),
             CALL_HWND_PARAM_GET_WINDOW_RELATIVE
             | CALL_HWND_PARAM_IS_CHILD
             | CALL_HWND_PARAM_MONITOR_FROM_WINDOW
@@ -114,8 +116,6 @@ fn way(name: &str, a: &Arguments) -> Option<Way> {
         "NtUserInternalGetWindowText" => Way::Ask(&[Value, OutUnits(2), Value]),
         "NtUserGetWindowPlacement" => Way::Ask(&[Value, Both(44)]),
         "NtUserGetWindowDisplayAffinity" => Way::Ask(&[Value, Both(4)]),
-        // `Affinity/shell`
-        "NtUserSetWindowDisplayAffinity" => Way::Refuse(ERROR_ACCESS_DENIED),
         "NtUserGetProp" | "NtUserRemoveProp" => Way::Ask(&[Value, Text]),
         "NtUserSetProp" => Way::Ask(&[Value, Text, Value]),
         FIND => Way::Ask(&[Value, Value, Text16, Text16, Value]),
@@ -152,7 +152,6 @@ pub(super) fn looks_abroad(name: &str) -> bool {
             "NtUserInternalGetWindowText",
             "NtUserGetWindowPlacement",
             "NtUserGetWindowDisplayAffinity",
-            "NtUserSetWindowDisplayAffinity",
             "NtUserGetProp",
             "NtUserRemoveProp",
             "NtUserSetProp",

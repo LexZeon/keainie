@@ -978,7 +978,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetProcessDefaultLayout" => Self::process_layout,
             "NtUserGetWindowContextHelpId" => Self::help_id,
             "NtUserGetWindowDisplayAffinity" => Self::display_affinity,
-            "NtUserSetWindowDisplayAffinity" => Self::set_display_affinity,
             "NtUserHiliteMenuItem" => Self::hilite_menu_item,
             "NtUserIsMouseInPointerEnabled" => |_, _| Status(0),
             "NtUserLockWindowUpdate" => Self::lock_window_update,
@@ -6104,6 +6103,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             CALL_HWND_PARAM_SET_GLASS_MARGINS | CALL_HWND_PARAM_SET_GLASS_BLUR => {
                 return self.set_glass(a.get(0), code, a.get(1))
             }
+            CALL_HWND_PARAM_SET_DISPLAY_AFFINITY => return self.set_display_affinity(a.get(0), a.get(1) as u32),
             CALL_HWND_PARAM_IS_CHILD => return Status(u32::from(self.is_child(a.get(0), a.get(1)))),
             CALL_HWND_PARAM_GET_SCROLL_INFO => return self.get_scroll_info(a.get(0), a.get(1)),
             // 文档「MapWindowPoints」（ADR 0286）：从一个窗口的客户区挪到另一个的，0 和桌面窗口是屏幕；
