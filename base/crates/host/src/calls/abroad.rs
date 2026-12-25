@@ -64,6 +64,8 @@ enum Way {
     Refuse(u32),
     Send,
     Post,
+    /// 窗口的形状（[`Calls::shape_abroad`]）
+    Shape,
 }
 
 /// 头一个参数是窗口的调用，窗口是别的进程的时候怎么办。None：还在这边做（答窗口不在）
@@ -132,6 +134,7 @@ fn way(name: &str, a: &Arguments) -> Option<Way> {
             _ => return None,
         },
         POST => Way::Post,
+        shape::SET | shape::GET => Way::Shape,
         _ => return None,
     })
 }
@@ -139,6 +142,7 @@ fn way(name: &str, a: &Arguments) -> Option<Way> {
 /// 这个调用要不要先看窗口是谁的（分派表建的时候问一次）
 pub(super) fn looks_abroad(name: &str) -> bool {
     matches!(name, "NtUserCallHwnd" | HWND_PARAM | MESSAGE_CALL | POST | FIND | LIST | "NtUserRedrawWindow")
+        || matches!(name, shape::SET | shape::GET)
         || [
             "NtUserGetAncestor",
             "NtUserGetClassName",
@@ -169,7 +173,8 @@ pub(super) fn looks_abroad(name: &str) -> bool {
 /// 别的进程能要这里跑的窗口调用
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 pub(super) fn known(name: &str) -> bool {
-    looks_abroad(name) || matches!(name, REGISTER | POST_THREAD | GUI_THREAD | idle::NAME)
+    looks_abroad(name)
+        || matches!(name, REGISTER | POST_THREAD | GUI_THREAD | idle::NAME | shape::SET_RECTS | shape::GET_RECTS)
 }
 
 /// 问别的进程的线程：线程号、GUITHREADINFO
@@ -204,10 +209,12 @@ pub(super) fn arrives(name: &str, a: &Arguments) -> Option<Vec<Kind>> {
         POST_THREAD => POST_SHAPE,
         GUI_THREAD => GUI_THREAD_SHAPE,
         idle::NAME => idle::SHAPE,
+        shape::SET_RECTS => shape::SET_SHAPE,
+        shape::GET_RECTS => shape::GET_SHAPE,
         _ => match way(name, a)? {
             Way::Ask(kinds) | Way::Wait(kinds) => kinds,
             Way::Post => POST_SHAPE,
-            Way::Refuse(_) => return None,
+            Way::Refuse(_) | Way::Shape => return None,
             Way::Send => {
                 let sent: Sent = std::array::from_fn(|i| a.get(i));
                 let (message, notify) = (sent[1] as u32, sent[5] as u32 == MESSAGE_CALL_SEND_NOTIFY);
@@ -282,6 +289,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.ask_abroad(process, name, POST_SHAPE, &[hwnd, there, a.get(2), a.get(3)])
             }
             Way::Send => return Some(self.send_abroad(process, a)),
+            Way::Shape => return Some(self.shape_abroad(process, name, a)),
         };
         Some(self.answered_abroad(outcome))
     }
@@ -400,7 +408,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 那边答的：错误码设上，高 32 位带上。那边没了就是窗口不在
-    fn answered_abroad(&self, outcome: Result<Outcome, Status>) -> Status {
+    pub(super) fn answered_abroad(&self, outcome: Result<Outcome, Status>) -> Status {
         match outcome {
             Ok(outcome) => {
                 if let Some(code) = outcome.error {
@@ -420,7 +428,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    fn ask_abroad(&self, process: u32, name: &str, kinds: &[Kind], values: &[u64]) -> Result<Outcome, Status> {
+    pub(super) fn ask_abroad(
+        &self,
+        process: u32,
+        name: &str,
+        kinds: &[Kind],
+        values: &[u64],
+    ) -> Result<Outcome, Status> {
         let elsewhere = self.abroad().ok_or(Status::NOT_IMPLEMENTED)?;
         let parcel = Parcel::pack(kinds, values, &self.memory)?;
         let mut outcome = elsewhere.run_in(process, name, &parcel, false)?;
@@ -597,6 +611,10 @@ mod tests {
         );
         // 真 Windows 不许的、这边不交的
         assert_eq!(arrives("NtUserDestroyWindow", &[9]), None);
+        // 区域的句柄不过去，矩形过去
+        assert_eq!((arrives(shape::SET, &[9]), arrives(shape::GET, &[9])), (None, None));
+        assert_eq!(arrives(shape::SET_RECTS, &[9]).as_deref(), Some(shape::SET_SHAPE));
+        assert_eq!(arrives(shape::GET_RECTS, &[9]).as_deref(), Some(shape::GET_SHAPE));
         assert_eq!(arrives("NtUserSetWindowLongPtr", &[9, GWLP_WNDPROC as u32 as u64]), None);
         assert_eq!(arrives("NtUserCallHwnd", &[9, 0xffff]), None);
         assert_eq!(arrives("NtUserRedrawWindow", &[9, 0, 0x44]), None);

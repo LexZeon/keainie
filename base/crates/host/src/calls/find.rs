@@ -368,10 +368,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         for top in self.windows.of_thread(me) {
             // 盖着的那块父窗口、兄弟窗口要重画、要擦，都留到它们自己的 WM_PAINT（真 Windows 的 `Window/thr_child_left`、`thr_uncover_left`）
             if self.visible(u64::from(top)) {
-                let look =
-                    self.windows.with(u64::from(top), |w| (w.window, w.style & base_nt::window::WS_CLIPSIBLINGS != 0));
+                let look = self
+                    .windows
+                    .with(u64::from(top), |w| (w.extent(), w.style & base_nt::window::WS_CLIPSIBLINGS != 0));
                 if let Some((was, clips)) = look {
-                    let _ = self.uncover(top, base_nt::paint::Change { was: Some(was), now: None, kept: None, clips });
+                    let (now, kept) = Default::default();
+                    let _ = self.uncover(top, base_nt::paint::Change { was, now, kept, clips }, top);
                 }
             }
             for child in self.windows.descendants(top, None).into_iter().rev() {

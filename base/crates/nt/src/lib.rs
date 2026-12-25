@@ -88,6 +88,7 @@ pub mod section;
 pub mod security;
 pub mod seed;
 pub mod session;
+pub mod shape;
 pub mod share;
 pub mod shared;
 pub mod side_by_side;

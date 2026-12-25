@@ -241,11 +241,13 @@ impl Glass {
 /// （`Glass/framed_*`、`thick_*`、`caption_*` 是白的；`border_*`、`dialog_*` 看得见底下）
 const FRAME: u32 = 0xff_ffff;
 
-/// 一扇窗口上屏时每个像素看着是什么：分层的样子和玻璃合起来
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// 一扇窗口上屏时每个像素看着是什么：分层的样子、玻璃、形状合起来
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Look {
     pub layer: Layer,
     pub glass: Glass,
+    /// 窗口的形状（[`crate::window::Window::shape`]，有形状的画面盖住整个窗口，坐标是一样的）：外面什么也没有
+    pub shape: Option<std::sync::Arc<crate::region::Region>>,
     /// 有边框的（[`Look::of`]）
     framed: bool,
 }
@@ -253,30 +255,39 @@ pub struct Look {
 impl Look {
     pub fn of(layer: Layer, glass: Glass, style: u32) -> Look {
         use crate::window::{WS_CAPTION, WS_THICKFRAME};
-        Look { layer, glass, framed: style & WS_THICKFRAME != 0 || style & WS_CAPTION == WS_CAPTION }
+        Look { layer, glass, framed: style & WS_THICKFRAME != 0 || style & WS_CAPTION == WS_CAPTION, shape: None }
+    }
+
+    pub fn shaped(self, shape: Option<std::sync::Arc<crate::region::Region>>) -> Look {
+        Look { shape, ..self }
     }
 
     /// 不透明、也不用混：画面原样上屏
     pub fn is_plain(&self) -> bool {
-        self.layer.is_plain() && self.glass.is_none()
+        self.layer.is_plain() && self.glass.is_none() && self.shape.is_none()
     }
 
     /// 画面的像素上屏时要不要带透明度（整扇一个透明度的不用）
     pub fn has_clear_pixels(&self) -> bool {
-        self.layer.has_clear_pixels() || (!self.glass.is_none() && !self.framed)
+        self.layer.has_clear_pixels() || (!self.glass.is_none() && !self.framed) || self.shape.is_some()
     }
 
     /// 上屏的不是画面里存的那些数，要一个个换（[`Look::cut`]）
     pub fn changes_pixels(&self) -> bool {
-        !self.layer.is_updated() && (self.layer.has_clear_pixels() || !self.glass.is_none())
+        self.shape.is_some() || (!self.layer.is_updated() && (self.layer.has_clear_pixels() || !self.glass.is_none()))
     }
 
-    /// 透明的地方也点得到（`Glass/popup_sheet` 的 point）：分层窗口的规矩不一样（[`Layer::takes`]）
+    /// 透明的地方也点得到（`Glass/popup_sheet` 的 point）：分层窗口的规矩不一样（[`Layer::takes`]），形状外面的点不到
     pub fn solid(&self) -> bool {
-        self.layer.is_plain() && !self.glass.is_none()
+        self.layer.is_plain() && !self.glass.is_none() && self.shape.is_none()
     }
 
-    /// `size` 大的画面里 `at` 那一点的像素上屏时是什么（0xAARRGGBB，颜色乘过透明度；整扇的透明度不算在里面）
+    /// `at` 那一点在不在形状里
+    pub fn has(&self, at: (i32, i32)) -> bool {
+        self.shape.as_ref().is_none_or(|shape| shape.contains(at.0, at.1))
+    }
+
+    /// `size` 大的画面里 `at` 那一点的像素上屏时是什么（0xAARRGGBB，颜色乘过透明度；整扇的透明度、形状不算在里面）
     pub fn cut(&self, pixel: u32, at: (i32, i32), size: (i32, i32)) -> u32 {
         let cut = self.layer.cut(pixel);
         // 分层窗口当透明的那种颜色照样透明；程序整张交来的画面不归玻璃管
@@ -289,8 +300,11 @@ impl Look {
         pixel
     }
 
-    /// 同 [`Look::cut`]，整扇的透明度也乘上（`Glass/layered_*`）
+    /// 同 [`Look::cut`]，整扇的透明度也乘上（`Glass/layered_*`），形状外面的什么也没有（`Shape/layered`、`updated`）
     pub fn shown(&self, pixel: u32, at: (i32, i32), size: (i32, i32)) -> u32 {
+        if !self.has(at) {
+            return 0;
+        }
         match self.layer.whole_alpha() {
             255 => self.cut(pixel, at, size),
             alpha => scaled(self.cut(pixel, at, size), alpha),

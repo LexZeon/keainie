@@ -127,6 +127,12 @@ impl Region {
         &self.rects[self.rects.partition_point(|r| r.bottom <= y)..]
     }
 
+    /// 第 `y` 行上有的那几截，从左到右
+    pub fn row(&self, y: i32) -> &[Rect] {
+        let from = self.below(y);
+        &from[..from.partition_point(|r| r.top <= y)]
+    }
+
     /// 碰得到 [`rows`.0, `rows`.1) 那些行的矩形
     fn in_rows(&self, rows: (i32, i32)) -> &[Rect] {
         let from = self.below(rows.0);

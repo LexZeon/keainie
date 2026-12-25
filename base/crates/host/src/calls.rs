@@ -181,6 +181,7 @@ mod remote;
 mod scroll;
 mod send;
 mod session;
+mod shape;
 mod socket;
 pub(crate) mod stage;
 mod track;
@@ -300,8 +301,9 @@ const FORCE_AFTER_REFUSAL: u64 = 5 * 10_000_000;
 /// Mac 的标题栏和三个按钮都不要：程序的画面占满整个窗口，按钮也是它自己的；能不能拖大小照旧
 fn mac_style(w: &base_nt::window::Window) -> u64 {
     use base_nt::window::{own_caption, WS_CAPTION, WS_THICKFRAME};
-    if w.layer.is_updated() {
-        // 画面是程序整张交来的（UpdateLayeredWindow）：边框、标题栏那里也是它的
+    if w.layer.is_updated() || w.shape.is_some() {
+        // 画面是程序整张交来的（UpdateLayeredWindow）：边框、标题栏那里也是它的。有形状的（SetWindowRgn）边框我们自己画
+        // （[`base_nt::window::Window::draws_frame`]），剪得出形状
         return crate::cocoa::style_mask(w.style & !(WS_CAPTION | WS_THICKFRAME));
     }
     let own = own_caption(w.style, w.ex_style, w.window, w.client);
@@ -4069,7 +4071,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         let thread = base_nt::thread::Thread::current().map_or(0, |t| t.id());
         // SetProcessDefaultLayout 说了从右往左的：没有主人、不是子窗口的都带上（`Window/od_layout`）
-        const WS_EX_LAYOUTRTL: u32 = 0x40_0000;
         let mirrored = parent == 0 && owner == 0 && self.default_layout.load(Ordering::Relaxed) != 0;
         let kept_ex_style = kept_ex_style | if mirrored { WS_EX_LAYOUTRTL } else { 0 };
         let window = Window {
@@ -4111,6 +4112,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             help_id: 0,
             layer: base_nt::layered::Layer::created(kept_ex_style & WS_EX_LAYERED != 0),
             glass: Default::default(),
+            shape: None,
             // 带滚动条样式建的两条都有（真 Windows 的 `Window/scroll_fresh`、`scroll_fresh_horz`）
             scroll: (kept_style & (WS_VSCROLL | WS_HSCROLL) != 0).then(Default::default),
         };
@@ -7183,12 +7185,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             bottom: now.top + now.height().min(old.height()),
             ..now
         };
-        base_nt::paint::Change {
-            was: (!done.shown).then_some(p.old_window),
-            now: done.visible.then_some(p.window),
-            kept: (done.visible && !done.shown && !anew).then_some(if same { p.window } else { part }),
-            clips: self.windows.with(u64::from(p.hwnd), |w| w.style & WS_CLIPSIBLINGS != 0) == Some(true),
-        }
+        let look = |w: &mut Window| (w.shape.clone(), w.style & WS_CLIPSIBLINGS != 0);
+        let (shape, clips) = self.windows.with(u64::from(p.hwnd), look).unwrap_or_default();
+        // 有形状的只算形状那块（`Shape/kid_move`、`kid_hide`）
+        let extent = |window| base_nt::shape::extent(window, shape.as_deref());
+        let was = if done.shown { Default::default() } else { extent(p.old_window) };
+        let now = if done.visible { extent(p.window) } else { Default::default() };
+        let kept = base_nt::region::Region::rect(if same { p.window } else { part });
+        let kept = kept.combine(&now, base_nt::region::RGN_AND).filter(|_| !done.shown && !anew).unwrap_or_default();
+        base_nt::paint::Change { was, now, kept, clips }
     }
 
     /// 落下以后当场要画的。`ask`：发 WM_SYNCPAINT 让窗口过程画
@@ -7228,7 +7233,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 看得见的子窗口（换进来的弹窗也是，`Window/out_popup_in`）变了（真 Windows 的 `Window/scroll_set_grows`、`scroll_extra_show`、`scroll_extra_hide`）：
             // 子窗口自己的边框、背景都留到它的 WM_PAINT 里（[`base_nt::paint::Update::frame`]），父窗口、兄弟露出来的要重画
             // （[`Calls::uncover`]），动手的那条线程当场擦（[`Calls::paint_bare`]）
-            let exposed = self.uncover(hwnd, self.child_change(p, done));
+            let exposed = self.uncover(hwnd, self.child_change(p, done), hwnd);
             if visible && changed {
                 self.windows.with(u64::from(hwnd), owe);
                 self.sync_paint(hwnd);
@@ -7303,15 +7308,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let after = self.windows.children(p.parent);
         let place = |list: &[u32], hwnd: u32| list.iter().position(|&w| w == hwnd);
         let (Some(was), Some(now)) = (place(before, p.hwnd), place(&after, p.hwnd)) else { return };
-        let look = |hwnd: u32| self.windows.with(u64::from(hwnd), |w| (w.style, w.window, w.client));
-        let expose = |hwnd: u32, by: base_nt::metrics::Rect| {
+        let look = |hwnd: u32| self.windows.with(u64::from(hwnd), |w| (w.style, w.extent(), w.client));
+        let Some((_, own, _)) = look(p.hwnd) else { return };
+        let expose = |hwnd: u32, by: &base_nt::region::Region| {
             let Some((style, window, client)) = look(hwnd) else { return };
-            let common = base_nt::paint::intersect(&window, &by);
-            if style & (WS_VISIBLE | WS_CLIPSIBLINGS) == WS_VISIBLE | WS_CLIPSIBLINGS
-                && !base_nt::paint::is_empty(&common)
-            {
+            let common = window.combine(by, base_nt::region::RGN_AND).unwrap_or_default();
+            // 只盖着边框的，边框也要重画
+            if style & (WS_VISIBLE | WS_CLIPSIBLINGS) == WS_VISIBLE | WS_CLIPSIBLINGS && !common.is_empty() {
                 self.windows.with(u64::from(hwnd), |w| {
-                    w.update.invalidate(base_nt::paint::offset(&common, -client.left, -client.top), true);
+                    let client = base_nt::region::Region::rect(client);
+                    let inside = common.combine(&client, base_nt::region::RGN_AND).unwrap_or_default();
+                    w.update.invalidate_region(&inside.offset(-w.client.left, -w.client.top), true);
                     w.update.frame = true;
                 });
                 self.sync_paint(hwnd);
@@ -7325,9 +7332,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 continue;
             }
             if s_was < was && s_now > now {
-                expose(p.hwnd, window);
+                expose(p.hwnd, &window);
             } else if s_was > was && s_now < now {
-                expose(sibling, p.window);
+                expose(sibling, &own);
             }
         }
     }

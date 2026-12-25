@@ -15,6 +15,8 @@
 //! 前台窗口、活动窗口、键盘焦点在 [`crate::attach`]。
 
 use crate::metrics::{metric_for_dpi, new_program, system_metric, Rect, Screen};
+use crate::region::Region;
+use crate::shape::extent;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -139,6 +141,8 @@ pub const WS_EX_CLIENTEDGE: u32 = 0x0000_0200;
 pub const WS_EX_STATICEDGE: u32 = 0x0002_0000;
 /// 文档「Extended Window Styles」：可见时一定在任务栏上有按钮
 pub const WS_EX_APPWINDOW: u32 = 0x0004_0000;
+/// 从右往左排的（文档「Extended Window Styles」「Window Layout and Mirroring」）
+pub const WS_EX_LAYOUTRTL: u32 = 0x0040_0000;
 
 /// 建窗口时依次发的消息（文档「Window Messages」「WM_GETMINMAXINFO」「WM_NCCREATE」「WM_NCCALCSIZE」「WM_CREATE」）
 pub const WM_CREATE: u32 = 0x0001;
@@ -493,12 +497,45 @@ pub struct Window {
     pub layer: crate::layered::Layer,
     /// 哪里是玻璃（DwmExtendFrameIntoClientArea、DwmEnableBlurBehindWindow）
     pub glass: crate::layered::Glass,
+    /// 窗口的形状（文档「SetWindowRgn」）：从窗口左上角算，不跟着窗口变大变小；没设的是 None，外面的画不到、点不到。
+    /// 从右往左的窗口（WS_EX_LAYOUTRTL）也是从左上角算（[`crate::shape::mirrored`]）
+    pub shape: Option<std::sync::Arc<Region>>,
 }
 
 impl Window {
     /// 上屏时看着是什么
     pub fn look(&self) -> crate::layered::Look {
-        crate::layered::Look::of(self.layer, self.glass, self.style)
+        let shape = self.shape.clone().filter(|_| self.parent == 0);
+        crate::layered::Look::of(self.layer, self.glass, self.style).shaped(shape)
+    }
+
+    /// 屏幕上看，窗口占着哪一块：有形状的是形状落在窗口里的那块，没有的是整个矩形
+    pub fn extent(&self) -> Region {
+        extent(self.window, self.shape.as_deref())
+    }
+
+    /// 屏幕上的这一点（在窗口矩形里的）在不在形状里
+    fn shape_has(&self, x: i32, y: i32) -> bool {
+        self.shape.as_ref().is_none_or(|shape| shape.contains(x - self.window.left, y - self.window.top))
+    }
+
+    /// 屏幕上的这一点在不在窗口里（[`Window::extent`]）
+    pub fn has(&self, x: i32, y: i32) -> bool {
+        let r = &self.window;
+        x >= r.left && x < r.right && y >= r.top && y < r.bottom && self.shape_has(x, y)
+    }
+
+    /// 边框、标题栏是不是我们自己画：[`has_own_frame`] 那些，和有形状的——Mac 的窗口只会画整扇的边框，剪不出形状
+    pub fn draws_frame(&self) -> bool {
+        self.shape.is_some() || has_own_frame(self.style)
+    }
+
+    /// 顶层窗口的画面盖住哪一块（屏幕坐标，[`canvas_rect`]）。画面是程序交来的、有形状的盖住整个窗口
+    pub fn canvas(&self) -> Rect {
+        if self.layer.is_updated() || self.shape.is_some() {
+            return self.window;
+        }
+        canvas_rect(self.style, self.ex_style, self.window, self.client)
     }
 }
 
@@ -516,14 +553,34 @@ struct Slot {
 }
 
 /// [`Windows::children_near`] 答的一个子窗口
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Near {
     pub hwnd: u32,
     pub window: Rect,
+    /// [`Window::shape`]
+    pub shape: Option<std::sync::Arc<Region>>,
     /// 带 WS_CLIPSIBLINGS
     pub clips: bool,
     /// 带 WS_EX_TRANSPARENT
     pub see_through: bool,
+}
+
+impl Near {
+    /// 占着屏幕上哪一块（[`Window::extent`]）
+    pub fn extent(&self) -> Region {
+        extent(self.window, self.shape.as_deref())
+    }
+}
+
+/// [`Windows::covering`] 答的
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Covering {
+    /// 裁到每一层父窗口的客户区里以后剩下的外框
+    pub left: Rect,
+    /// 它自己、它每一层父窗口的形状（屏幕坐标），只能画在这些里头
+    pub inside: Vec<Region>,
+    /// 盖在上面的
+    pub over: Vec<Near>,
 }
 
 impl Slot {
@@ -534,6 +591,7 @@ impl Slot {
         Near {
             hwnd: self.handle(),
             window: w.window,
+            shape: w.shape.clone(),
             clips: w.style & WS_CLIPSIBLINGS != 0,
             see_through: w.ex_style & WS_EX_TRANSPARENT != 0,
         }
@@ -856,14 +914,15 @@ impl Windows {
         found.into_iter().map(|(_, near)| near).collect()
     }
 
-    /// 窗口 `hwnd` 上要画 `near`（屏幕坐标）那一块：答裁到每一层父窗口的客户区里以后剩下的外框，和盖在那里的窗口——`clip_children` 的是
-    /// 它的子窗口，再是每一层带 WS_CLIPSIBLINGS 的，Z 序在它上面的兄弟；看不见的、碰不着的不算，次序不定。窗口不在答 None。
+    /// 窗口 `hwnd` 上要画 `near`（屏幕坐标）那一块：答裁到每一层父窗口的客户区里以后剩下的外框、这几层的形状，和盖在那里的窗口——
+    /// `clip_children` 的是它的子窗口，再是每一层带 WS_CLIPSIBLINGS 的，Z 序在它上面的兄弟；看不见的、碰不着的不算，次序不定。窗口不在答 None。
     ///
     /// 每画一笔都要问：套了几层都只拿一次锁，只看这几层自己的子窗口，表里别的窗口再多也不碰
-    pub fn covering(&self, hwnd: u32, near: &Rect, clip_children: bool) -> Option<(Rect, Vec<Near>)> {
+    pub fn covering(&self, hwnd: u32, near: &Rect, clip_children: bool) -> Option<Covering> {
         let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut at = Windows::find(&slots, u64::from(hwnd))?;
         let mut left = *near;
+        let mut inside = Vec::new();
         let mut over = Vec::new();
         let mut look = |parent: u32, floor: u64, left: &Rect| {
             let near = |w: &Window| !crate::paint::is_empty(&crate::paint::intersect(&w.window, left));
@@ -876,7 +935,11 @@ impl Windows {
         }
         for _ in 0..DEEPEST {
             let slot = &slots[at];
-            let Some(w) = slot.window.as_ref().filter(|w| w.style & WS_CHILD != 0 && w.parent != 0) else { break };
+            let Some(w) = slot.window.as_ref() else { break };
+            inside.extend(w.shape.as_ref().map(|_| w.extent()));
+            if w.style & WS_CHILD == 0 || w.parent == 0 {
+                break;
+            }
             let Some(up) = Windows::find(&slots, w.parent.into()) else { break };
             let Some(parent) = slots[up].window.as_ref() else { break };
             left = crate::paint::intersect(&left, &parent.client);
@@ -886,7 +949,7 @@ impl Windows {
             at = up;
         }
         over.retain(|n| !crate::paint::is_empty(&crate::paint::intersect(&n.window, &left)));
-        Some((left, over))
+        Some(Covering { left, inside, over })
     }
 
     /// 主人是 `owner` 的顶层窗口，按 Z 序从上往下（DestroyWindow 先销毁它们，真 Windows 的 `Window/destroy_tree`，ADR 0275）
@@ -1024,7 +1087,8 @@ impl Windows {
     }
 
     /// 顶层窗口按 Z 序找 `area` 含这一点、看得见的（禁用的也算，真 Windows 的 `Window/enable_click_top`：WindowFromPoint 答它），
-    /// 再一层层往里找看得见、没禁用的子窗口（禁用的子窗口不算，落在父窗口上，`Window/enable_click_child`）
+    /// 再一层层往里找看得见、没禁用的子窗口（禁用的子窗口不算，落在父窗口上，`Window/enable_click_child`）。落在形状外面的不算
+    /// （`Window/wr_child` 的 out、`Shape/popup` 的 hit）
     fn point_in(&self, x: i32, y: i32, clear: &[u32], area: impl Fn(&Window) -> Rect) -> Option<(u32, Rect)> {
         let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let inside = |c: &Rect| x >= c.left && x < c.right && y >= c.top && y < c.bottom;
@@ -1034,7 +1098,8 @@ impl Windows {
                 .filter_map(|slot| {
                     let w = slot.window.as_ref()?;
                     let usable = parent == 0 || w.style & WS_DISABLED == 0;
-                    let hit = w.parent == parent && w.style & WS_VISIBLE != 0 && usable && inside(&area(w));
+                    let there = w.parent == parent && w.style & WS_VISIBLE != 0 && usable;
+                    let hit = there && inside(&area(w)) && w.shape_has(x, y);
                     let hwnd = slot.handle();
                     (hit && !clear.contains(&hwnd)).then(|| (slot.rank(), hwnd, area(w)))
                 })
@@ -1378,6 +1443,7 @@ mod tests {
             help_id: 0,
             layer: Default::default(),
             glass: Default::default(),
+            shape: None,
             scroll: None,
             system_menu: 0,
             flashing: false,
@@ -1934,7 +2000,7 @@ mod tests {
         assert_eq!(names(Some(0xdead)), []);
         assert_eq!(
             windows.children_near(p, &at(0), Some(b)),
-            [Near { hwnd: a, window: at(0), clips: true, see_through: false }]
+            [Near { hwnd: a, window: at(0), shape: None, clips: true, see_through: false }]
         );
         assert_eq!(windows.children_near(0, &at(0), None), []);
     }
@@ -1958,7 +2024,7 @@ mod tests {
         let inside = new(deep, LOOSE, at(80, 50, 200, 60));
         let _outside = new(deep, LOOSE, at(95, 50, 200, 60));
         let look = |hwnd, near, children| {
-            let (left, over) = windows.covering(hwnd, &near, children).unwrap();
+            let Covering { left, over, .. } = windows.covering(hwnd, &near, children).unwrap();
             let mut over: Vec<u32> = over.iter().map(|n| n.hwnd).collect();
             over.sort_unstable();
             (left, over)
@@ -1989,6 +2055,41 @@ mod tests {
         let again = new(top, LOOSE, at(0, 0, 200, 200));
         assert_eq!(again & 0xffff, deep & 0xffff);
         assert_eq!(look(again, at(80, 50, 90, 60), true).1, vec![]);
+    }
+
+    /// 形状（SetWindowRgn）：外面的点不到、画不到，里头的子窗口也一样
+    #[test]
+    fn shapes_cut_what_is_hit_and_painted() {
+        let windows = Windows::new();
+        let at = |left, top, right, bottom| Rect { left, top, right, bottom };
+        let new = |parent, style, r| windows.add(Window { parent, style, window: r, client: r, ..plain() }).unwrap();
+        let below = new(0, WS_POPUP | WS_VISIBLE, at(0, 0, 300, 300));
+        let top = new(0, WS_POPUP | WS_VISIBLE, at(100, 100, 300, 250));
+        let kid = new(top, WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, at(140, 130, 220, 190));
+        let shape = |hwnd: u32, r| {
+            let shape = Some(std::sync::Arc::new(Region::rect(r)));
+            windows.with(u64::from(hwnd), |w| w.shape = shape);
+        };
+        // `Shape/parent`：顶层窗口只剩左上 100×70，子窗口露在外面的点不到
+        shape(top, at(0, 0, 100, 70));
+        assert_eq!(windows.window_at(150, 140), Some(kid));
+        assert_eq!(windows.window_at(210, 140), Some(below));
+        let covering = windows.covering(kid, &at(140, 130, 220, 190), false).unwrap();
+        assert_eq!(covering.inside, [Region::rect(at(100, 100, 200, 170))]);
+        // 子窗口自己的：落在父窗口上；从窗口左上角算，两层都裁
+        shape(kid, at(10, 10, 30, 30));
+        assert_eq!(windows.window_at(141, 131), Some(top));
+        assert_eq!(windows.window_at(155, 145), Some(kid));
+        assert_eq!(windows.client_at(141, 131), Some((top, at(100, 100, 300, 250))));
+        let covering = windows.covering(kid, &at(140, 130, 220, 190), false).unwrap();
+        assert_eq!(covering.inside, [Region::rect(at(150, 140, 170, 160)), Region::rect(at(100, 100, 200, 170))]);
+        // 盖着父窗口的只有形状那块
+        let over = windows.covering(top, &at(100, 100, 300, 250), true).unwrap().over;
+        assert_eq!(over[0].extent().rects(), [at(150, 140, 170, 160)]);
+        assert_eq!(
+            windows.with(u64::from(top), |w| (w.draws_frame(), w.canvas())),
+            Some((true, at(100, 100, 300, 250)))
+        );
     }
 
     /// 能拖大小的窗口宽高照 MINMAXINFO 夹住：最小在最大后面算，不会是负的

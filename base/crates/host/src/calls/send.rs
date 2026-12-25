@@ -150,6 +150,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let seen = style & WS_VISIBLE != 0;
         let answer = match act {
             Act::Place(..) | Act::Parented(_) => 0,
+            Act::Shape(..) => 1,
             Act::Show(_) if seen => WAS_VISIBLE,
             Act::Show(_) => 0,
             Act::Style(ex, _) => [style, ex_style][usize::from(*ex)],
@@ -189,6 +190,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             Act::Style(ex, new) => self.change_style(hwnd, *ex, *new)?,
             Act::Parent(parent) => self.change_parent(hwnd, *parent, asker)?,
+            Act::Shape(shape, redraw) => {
+                self.reshape(hwnd, shape.clone(), *redraw, asker);
+                1
+            }
             Act::Parented(old) => {
                 self.move_in(hwnd, *old, asker);
                 0

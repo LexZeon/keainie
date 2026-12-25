@@ -44,16 +44,15 @@ fn between(from: u32, to: u32, i: i32, n: i32) -> u32 {
 }
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
-    /// 窗口的边框、标题栏要画的；Mac 那一半画的（[`base_nt::window::has_own_frame`] 答 false）是空的
+    /// 窗口的边框、标题栏要画的；Mac 那一半画的（[`base_nt::window::Window::draws_frame`] 答 false）是空的
     fn frame_of(&self, hwnd: u32) -> Frame {
         use base_nt::window::*;
         let mut out = Frame::default();
-        let Some((style, ex_style, window, active)) =
-            self.windows.with(u64::from(hwnd), |w| (w.style, w.ex_style, w.window, w.kept.caption_active))
-        else {
+        let look = |w: &mut Window| (w.style, w.ex_style, w.window, w.kept.caption_active, w.draws_frame());
+        let Some((style, ex_style, window, active, ours)) = self.windows.with(u64::from(hwnd), look) else {
             return out;
         };
-        if !has_own_frame(style) {
+        if !ours {
             return out;
         }
         let (width, height) = (window.width(), window.height());

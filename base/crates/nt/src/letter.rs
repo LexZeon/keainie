@@ -71,6 +71,8 @@ pub enum Act {
     Parent(u32),
     /// 父窗口已经从这个换好了（藏着的窗口），剩下的摆一下、发消息
     Parented(u32),
+    /// 换形状（文档「SetWindowRgn」），None 是不要了；重不重画
+    Shape(Option<Arc<crate::region::Region>>, bool),
 }
 
 /// 一封信

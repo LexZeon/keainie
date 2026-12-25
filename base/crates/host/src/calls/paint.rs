@@ -408,9 +408,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let Some(surface) = canvas.surface.as_mut() else { return };
             let Some(dirty) = surface.take_dirty() else { return };
             let frame = if look.changes_pixels() {
-                // 有一种颜色当透明的、有玻璃的：缓冲里存的是换过的。换法变了时 relayer、set_glass 整张都算画过
+                // 有一种颜色当透明的、有玻璃的、有形状的：缓冲里存的是换过的。换法变了时 relayer、set_glass、reshape 整张都算画过
                 let size = (surface.width, surface.height);
-                canvas.frames.next_changed(surface, dirty, |p, at| look.cut(p, at, size))
+                canvas.frames.next_changed(surface, dirty, look.shape.as_deref(), |p, at| look.cut(p, at, size))
             } else {
                 canvas.frames.next(surface, dirty)
             };
@@ -453,6 +453,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.memory.write(dc.attr + dc_attr::TEXT_COLOR as u64, &text.to_le_bytes());
             self.memory.write(dc.attr + dc_attr::BACKGROUND_COLOR as u64, &back.to_le_bytes());
         }
+    }
+
+    /// 顶层窗口 `top` 的画面以前盖住 `was`、现在盖住 `now`（屏幕坐标）：画好的留在屏幕上原来的地方，多出来的是白的
+    pub(super) fn move_canvas(&self, top: u32, was: Rect, now: Rect) {
+        if was == now {
+            return;
+        }
+        let mut canvases = self.paint.canvases.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(surface) = canvases.get_mut(&top).and_then(|c| c.surface.as_mut()) else { return };
+        let mut next = Surface::new(now.width(), now.height());
+        let there = intersect(&intersect(&offset(&surface.bounds(), was.left, was.top), &was), &now);
+        if !is_empty(&there) {
+            let mut pixels = Vec::new();
+            surface.read_whole(offset(&there, -was.left, -was.top), 0, &mut pixels);
+            next.blt(offset(&there, -now.left, -now.top), &pixels, 0, 0xcc);
+        }
+        next.touch(next.bounds());
+        *surface = next;
     }
 
     /// 窗口没了：它的画面也不要了
@@ -530,27 +548,27 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 子窗口 `hwnd` 照 `change` 变了：父窗口、兄弟窗口露出来的（[`base_nt::paint::Change::bare`]）要重画、要擦，兄弟的边框也要画。
-    /// 答动手的那条线程要当场画的（[`Calls::paint_bare`]），头一个是父窗口
-    pub(super) fn uncover(&self, hwnd: u32, change: base_nt::paint::Change) -> Vec<u32> {
+    /// 子窗口 `hwnd` 照 `change` 变了：父窗口、兄弟窗口露出来的（[`base_nt::paint::Change::bare`]）要重画、要擦，兄弟的边框也要画；
+    /// `but` 这个子窗口不管（多半是它自己）。答动手的那条线程要当场画的（[`Calls::paint_bare`]），头一个是父窗口
+    pub(super) fn uncover(&self, hwnd: u32, change: base_nt::paint::Change, but: u32) -> Vec<u32> {
         use base_nt::window::WS_CLIPCHILDREN;
         let parent = self.windows.with(u64::from(hwnd), |w| w.parent).unwrap_or(0);
         let Some(clips) = self.windows.with(u64::from(parent), |w| w.style & WS_CLIPCHILDREN != 0) else {
             return Vec::new();
         };
         // 它带 WS_CLIPSIBLINGS 的才要看上面的兄弟
-        let places = [change.was, change.now].into_iter().flatten().filter(|_| change.clips);
-        let above = places.flat_map(|place| self.windows.children_near(parent, &place, Some(hwnd)));
-        let above: Vec<Rect> = above.map(|child| child.window).collect();
+        let places = [&change.was, &change.now].into_iter().filter(|place| change.clips && !place.is_empty());
+        let above = places.flat_map(|place| self.windows.children_near(parent, &place.bounds(), Some(hwnd)));
+        let above: Vec<Region> = above.map(|child| child.extent()).collect();
         let mut at_once = Vec::new();
-        self.expose(parent, change.bare(clips, &above), hwnd, Some(&mut at_once));
+        self.expose(parent, change.bare(clips, above), but, Some(&mut at_once));
         at_once
     }
 
     /// 窗口 `hwnd` 在 `bare`（屏幕坐标）里的要重画、要擦，和它的子窗口（`but` 除外，边框也要画）分着画（[`base_nt::paint::share`]）。
     /// `at_once`：当场就画的记在这里；带 WS_CLIPCHILDREN 的，子窗口也当场画，不带的子窗口留到它们自己的 WM_PAINT
     /// （真 Windows 2025 的 `Window/thr_uncover_open`、`thr_uncover_deep*`）
-    fn expose(&self, hwnd: u32, bare: Region, but: u32, mut at_once: Option<&mut Vec<u32>>) {
+    pub(super) fn expose(&self, hwnd: u32, bare: Region, but: u32, mut at_once: Option<&mut Vec<u32>>) {
         use base_nt::window::WS_CLIPCHILDREN;
         let look = self.windows.with(u64::from(hwnd), |w| (w.style, w.client));
         let Some((style, client)) = look.filter(|_| self.visible(u64::from(hwnd))) else { return };
@@ -1028,11 +1046,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 客户区），Mac 窗口露出来的也是这一块；边框、标题栏 Mac 那一半自己画。客户区伸进了标题栏的（程序自己画标题栏）连那里一起
     /// （[`base_nt::window::canvas_rect`]）
     pub(crate) fn canvas_area(&self, top: u32) -> Option<Rect> {
-        // 画面是程序交来的（[`layered`]）盖住整个窗口
-        self.windows.with(u64::from(top), |w| match w.layer.is_updated() {
-            true => w.window,
-            false => base_nt::window::canvas_rect(w.style, w.ex_style, w.window, w.client),
-        })
+        self.windows.with(u64::from(top), |w| w.canvas())
     }
 
     /// 发 WM_NCPAINT：`whole` 的 wParam 是 1（整个窗口），不然是一个窗口那么大的区域（屏幕坐标），发完删掉
