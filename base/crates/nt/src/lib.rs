@@ -110,6 +110,7 @@ pub mod view;
 pub mod wait;
 pub mod wic;
 pub mod widen;
+pub mod win_event;
 pub mod window;
 pub mod winstation;
 pub mod wow;

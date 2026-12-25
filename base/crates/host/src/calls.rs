@@ -161,6 +161,7 @@ mod desk;
 mod display_config;
 mod drag;
 mod enable;
+mod events;
 mod find;
 mod folder_watch;
 mod hook;
@@ -428,6 +429,9 @@ pub struct Calls<H: Host, P> {
     raw_records: std::sync::Mutex<base_nt::raw_input::Records>,
     /// 钩子（[`hook`]，文档「SetWindowsHookExW」）
     hooks: std::sync::Mutex<base_nt::hook::Hooks>,
+    /// 窗口事件的钩子（[`events`]）和有没有
+    event_hooks: std::sync::Mutex<base_nt::win_event::Hooks>,
+    has_event_hooks: AtomicBool,
     /// 攒起来一起摆的窗口位置（DeferWindowPos）
     deferred: std::sync::Mutex<base_nt::window::Deferred>,
     /// 此刻的键盘（ADR 0271）：SendInput、以后 Mac 窗口里的按键都先经过它；GetAsyncKeyState 看它
@@ -687,6 +691,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             raw_input: std::sync::Mutex::new(base_nt::raw_input::Registry::default()),
             raw_records: std::sync::Mutex::new(base_nt::raw_input::Records::default()),
             hooks: std::sync::Mutex::new(base_nt::hook::Hooks::default()),
+            event_hooks: Default::default(),
+            has_event_hooks: AtomicBool::new(false),
             deferred: std::sync::Mutex::new(base_nt::window::Deferred::default()),
             keyboard: std::sync::Mutex::new(base_nt::input::Keyboard::default()),
             cursor: std::sync::Mutex::new((0, 0)),
@@ -931,7 +937,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetProp" => Self::get_prop,
             "NtUserRemoveProp" => Self::remove_prop,
             "NtUserAlterWindowStyle" => Self::alter_window_style,
-            "NtUserNotifyWinEvent" => |_, _| Status(0),
             "NtUserSetWindowContextHelpId" => Self::set_help_id,
             "NtUserGetClassName" => Self::get_class_name,
             "NtUserGetAncestor" => Self::get_ancestor,
@@ -4113,6 +4118,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             layer: base_nt::layered::Layer::created(kept_ex_style & WS_EX_LAYERED != 0),
             glass: Default::default(),
             shape: None,
+            parts: 0,
             // 带滚动条样式建的两条都有（真 Windows 的 `Window/scroll_fresh`、`scroll_fresh_horz`）
             scroll: (kept_style & (WS_VSCROLL | WS_HSCROLL) != 0).then(Default::default),
         };
@@ -4190,6 +4196,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             Some(_) => {}
         }
+        // 看不见的也报（真 Windows 2025 的 `Events/top` 的 create；WM_CREATE 里做的事报在它前面，`edit`）
+        self.windows.with(u64::from(hwnd), |w| w.parts = w.has_parts());
+        self.announce_window(base_nt::win_event::EVENT_OBJECT_CREATE, hwnd);
         // 弹出窗口、子窗口建好马上 WM_SIZE、WM_MOVE，看不看得见都发；重叠窗口等第一次显示（真 Windows 2022、2025 的
         // `Window/create_size_*`、`full_popup`、`create`，ADR 0280）
         if style & (WS_POPUP | WS_CHILD) != 0
@@ -4969,6 +4978,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         /// 文档「WM_CAPTURECHANGED」
         const WM_CAPTURECHANGED: u32 = 0x0215;
         let old = self.input.set_capture(Self::thread_id(), full);
+        if old != full {
+            // 真 Windows 2025 的 `Events/kid` 的 capture、release
+            if old != 0 {
+                self.announce_window(base_nt::win_event::EVENT_SYSTEM_CAPTUREEND, old);
+            }
+            if full != 0 {
+                self.announce_window(base_nt::win_event::EVENT_SYSTEM_CAPTURESTART, full);
+            }
+        }
         if old != 0 {
             let _ = self.send(old, WM_CAPTURECHANGED, 0, u64::from(full));
         }
@@ -5704,6 +5722,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 if let Some(mac) = mac {
                     mac.set_title(&text);
                 }
+                // 字没变的也报（真 Windows 2025 的 `Events/top` 的 sametext）
+                self.announce_window(base_nt::win_event::EVENT_OBJECT_NAMECHANGE, full);
                 1
             }
             // 文档「WM_GETTEXTLENGTH」：字有几个（A 版的是几个字节）
@@ -6480,6 +6500,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.activate_next(hwnd, Gone::Destroyed { seen: style & WS_VISIBLE != 0 && parent == 0 });
         // 文档「DestroyWindow」：连窗口的菜单一起毁（`Window/menu_window_destroyed`，ADR 0310）
         let menu = self.window_menu(u64::from(hwnd));
+        // 跟着父窗口没的不报（真 Windows 2025 的 `Events/tree` 的 destroy）
+        self.announce_window(base_nt::win_event::EVENT_OBJECT_DESTROY, hwnd);
         self.send_destroy(hwnd);
         let front = self.send_nc_destroy(hwnd);
         if let Some(gone) = unaware.filter(|_| front) {
@@ -7095,6 +7117,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Some((p, done))
             })
             .collect();
+        for (p, done) in &settled {
+            self.announce_settled(p, done);
+        }
         let first = comes || asker == Asker::Me;
         // 激活要发好几条，里头还会再摆一次（[`Calls::raise`]）：都不当最后一条，后面没有要说的时候也是（请的人等到做完才走）
         if let Some(hwnd) = active.filter(|_| first) {
@@ -7121,9 +7146,29 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !settled.is_empty() {
             self.pointer_again();
         }
+        for (p, _) in &settled {
+            // 藏着的也报；什么都没变的不报，SWP_FRAMECHANGED 的总报（真 Windows 2025 的 `Events/top` 的 movehidden、same、frame）
+            if p.moved || p.resized || p.pos.flags & base_nt::window::SWP_FRAMECHANGED != 0 {
+                self.announce_window(base_nt::win_event::EVENT_OBJECT_LOCATIONCHANGE, p.hwnd);
+            }
+        }
         let count = settled.len();
         for (i, (p, done)) in settled.into_iter().enumerate() {
             send::before_more(i + 1 < count, || self.tell_placed(p, &done));
+        }
+    }
+
+    /// 落下以后先报的（真 Windows 2025 的 `Events/top`、`top_state`、`scroll`）：边框里多了少了什么，显示、藏，顶层窗口的前后变了
+    fn announce_settled(&self, p: &Placing, done: &Settled) {
+        use base_nt::win_event::*;
+        if done.shown || done.hidden {
+            self.announce_window(if done.shown { EVENT_OBJECT_SHOW } else { EVENT_OBJECT_HIDE }, p.hwnd);
+        }
+        if done.reparted {
+            self.announce_window(EVENT_OBJECT_REORDER, p.hwnd);
+        }
+        if done.lifted && !p.child && p.parent == 0 && !done.shown {
+            self.announce_order();
         }
     }
 
@@ -7137,8 +7182,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let topmost = self.windows.with(hwnd, |w| w.ex_style & WS_EX_TOPMOST != 0)?;
         let show = p.pos.flags & SWP_SHOWWINDOW != 0;
         let hide = p.pos.flags & SWP_HIDEWINDOW != 0 && !show;
-        let (shown, hidden, visible) = self.windows.with(hwnd, |w| {
+        let (shown, hidden, visible, reparted) = self.windows.with(hwnd, |w| {
             (w.window, w.client) = (p.window, p.client);
+            let parts = w.has_parts();
+            let reparted = std::mem::replace(&mut w.parts, parts) != parts;
             let shown = show && w.style & WS_VISIBLE == 0;
             let hidden = hide && w.style & WS_VISIBLE != 0;
             if shown {
@@ -7151,7 +7198,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 // 看不见的窗口、最小化着的没有要画的（`Window/paint_hidden`）
                 w.update.clear();
             }
-            (shown, hidden, w.style & WS_VISIBLE != 0)
+            (shown, hidden, w.style & WS_VISIBLE != 0, reparted)
         })?;
         // 子孙跟着客户区挪（矩形存的是屏幕坐标，子窗口的位置从父窗口的客户区算，真 Windows 的 `Window/layout_parent_moved`）
         self.windows.shift_descendants(p.hwnd, p.client.left - p.old_client.left, p.client.top - p.old_client.top);
@@ -7165,6 +7212,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // （真 Windows 的 `Window/layout_move` 的 001c、`layout_defer_show` 的 184f）
             visible: visible && self.visible(hwnd),
             lifted,
+            reparted,
             before: before.filter(|_| lifted),
             topmost_changed: (topmost != was_topmost).then_some(topmost),
         })
@@ -7958,6 +8006,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         if old != hwnd {
             self.input.came_from(before.unwrap_or(0));
+            self.announce_window(base_nt::win_event::EVENT_SYSTEM_FOREGROUND, hwnd);
         }
         if let Some(old) = before.filter(|&old| !self.input.linked(old, target)) {
             if self.input.linked(old, Self::thread_id()) {
@@ -8049,6 +8098,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 Some(Event::Place(p)) => self.place_all(&[p]),
                 Some(Event::Reframe(hwnd)) => self.reframe(hwnd),
+                Some(Event::Happened { hook, what }) => self.deliver_win_event(hook, &what),
                 Some(Event::Show { hwnd, command }) => {
                     if let Some(style) = self.windows.with(u64::from(hwnd), |w| w.style) {
                         self.show(hwnd, style, command);
@@ -8251,6 +8301,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if alive(hwnd) {
                 let _ = self.send(hwnd, WM_IME_NOTIFY, IMN_OPENSTATUSWINDOW, 0);
             }
+        }
+        if old != hwnd {
+            // 没有焦点了的也报，窗口是 0（真 Windows 2025 的 `Events/top` 的 off）；原来的 WM_KILLFOCUS 里做的事在前，
+            // 新的 WM_SETFOCUS 里做的在后（`edit`）
+            use base_nt::win_event::{EVENT_OBJECT_FOCUS, OBJID_CLIENT};
+            self.announce(EVENT_OBJECT_FOCUS, hwnd, OBJID_CLIENT, 0);
         }
         if alive(hwnd) {
             let _ = self.send(hwnd, WM_SETFOCUS, u64::from(old), 0);
@@ -9828,6 +9884,8 @@ struct Settled {
     visible: bool,
     /// Z 序真动了
     lifted: bool,
+    /// 边框里的东西和上次摆的时候不一样了（[`base_nt::window::Window::has_parts`]）
+    reparted: bool,
     /// 子窗口动了 Z 序的，动以前兄弟们的次序
     before: Option<Vec<u32>>,
     topmost_changed: Option<bool>,

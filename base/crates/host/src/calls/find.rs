@@ -381,6 +381,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             forget(top);
         }
+        self.forget_event_hooks(me);
         self.windows.each(|w| w.joined = if w.joined == me { 0 } else { w.joined });
         let previous = self.input.previous(me);
         self.input.forget_thread(me, &self.window_thread());

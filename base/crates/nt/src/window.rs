@@ -500,6 +500,8 @@ pub struct Window {
     /// 窗口的形状（文档「SetWindowRgn」）：从窗口左上角算，不跟着窗口变大变小；没设的是 None，外面的画不到、点不到。
     /// 从右往左的窗口（WS_EX_LAYOUTRTL）也是从左上角算（[`crate::shape::mirrored`]）
     pub shape: Option<std::sync::Arc<Region>>,
+    /// 上次摆的时候边框里有哪几样（[`Window::has_parts`]）
+    pub parts: u32,
 }
 
 impl Window {
@@ -517,6 +519,12 @@ impl Window {
     /// 屏幕上的这一点（在窗口矩形里的）在不在形状里
     fn shape_has(&self, x: i32, y: i32) -> bool {
         self.shape.as_ref().is_none_or(|shape| shape.contains(x - self.window.left, y - self.window.top))
+    }
+
+    /// 边框里有哪几样：滚动条、菜单，最小化着没有。变了的报 EVENT_OBJECT_REORDER（真 Windows 2025 的 `Events/scroll` 的 bar、
+    /// `menubar` 的 set、`top_state` 的 min；最大化、去掉最大化按钮的没有）
+    pub fn has_parts(&self) -> u32 {
+        self.style & (WS_VSCROLL | WS_HSCROLL | WS_MINIMIZE) | u32::from(self.style & WS_CHILD == 0 && self.menu != 0)
     }
 
     /// 屏幕上的这一点在不在窗口里（[`Window::extent`]）
@@ -1444,6 +1452,7 @@ mod tests {
             layer: Default::default(),
             glass: Default::default(),
             shape: None,
+            parts: 0,
             scroll: None,
             system_menu: 0,
             flashing: false,

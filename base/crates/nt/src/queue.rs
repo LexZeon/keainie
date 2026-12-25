@@ -89,7 +89,12 @@ pub enum Event {
     Show { hwnd: u32, command: u32 },
     /// 这条线程的顶层窗口去掉了标题栏，照新样式重算边框（SetWindowLong 说完就回去了，过后才算）
     Reframe(u32),
+    /// 这条线程装的窗口事件钩子 `hook` 要听的一件事（[`crate::win_event`]）
+    Happened { hook: u32, what: crate::win_event::Happened },
 }
+
+/// 一条线程攒着没送的窗口事件最多几件：不取消息的线程别让它一直攒（文档「PostMessage」：投递的消息一条线程最多攒 10000 条）
+const MOST_HAPPENED: usize = 10_000;
 
 impl Event {
     /// 是别的线程发来的（文档「About Messages and Message Queues」的 nonqueued messages）：最先做，GetQueueStatus 看得见
@@ -97,6 +102,11 @@ impl Event {
     /// 等 QS_SENDMESSAGE 的一样叫醒（真 Windows 2025，tools/ask-windows 问的；`Window/xsend_late`）
     fn sent(&self) -> bool {
         matches!(self, Event::Sent(_) | Event::Replied { .. } | Event::EndSession { .. })
+    }
+    /// 是窗口事件：和别的线程发来的一样，GetQueueStatus、MsgWaitForMultipleObjects 看得见 QS_SENDMESSAGE，可是投递的取完了才做，
+    /// 只看几种消息的 PeekMessage 也不做（真 Windows 2025 的 `Events/when`）
+    fn is_happened(&self) -> bool {
+        matches!(self, Event::Happened { .. })
     }
     /// 是换前台
     fn is_front(&self) -> bool {
@@ -428,7 +438,10 @@ impl Queue {
 
     /// 放一件系统给的事（[`Event`]）
     pub fn push_event(&mut self, event: Event) {
-        if event.sent() {
+        if event.is_happened() && self.events.len() >= MOST_HAPPENED {
+            return;
+        }
+        if event.sent() || event.is_happened() {
             self.changed |= QS_SENDMESSAGE;
         }
         self.front_seen &= !event.is_front();
@@ -464,7 +477,7 @@ impl Queue {
 
     /// 程序看得见的事（[`Event::sent`]）有没有
     fn has_sent(&self) -> bool {
-        self.events.iter().any(Event::sent)
+        self.events.iter().any(|e| e.sent() || e.is_happened())
     }
 
     /// 接下来该做的是第几件：别的线程发来的最先（[`Event::sent`]）；别的要等照 `filter` 没有投递的可取了。
@@ -478,7 +491,11 @@ impl Queue {
             let filter = filter?;
             let posted = filter.wants(QS_POSTMESSAGE) && self.posted.iter().any(|m| filter.takes(m));
             let leaves = filter.leaves_front();
-            self.events.iter().position(|e| !(leaves && e.is_front())).filter(|_| !posted)
+            let some = !filter.wants(QS_SENDMESSAGE);
+            self.events
+                .iter()
+                .position(|e| !(leaves && e.is_front()) && !(some && e.is_happened()))
+                .filter(|_| !posted)
         })
     }
 
@@ -792,7 +809,7 @@ impl Queue {
         let now =
             self.input.iter().fold(posted | timer | paint | sent, |now, (m, ..)| now | crate::input::kind(m.message));
         // 系统自己的事不记「新来过」：程序看不见它们，等 QS_SENDMESSAGE 的照样叫醒去做
-        let own = self.events.iter().any(|e| !e.sent() && !(self.front_seen && !available && e.is_front()));
+        let own = self.events.iter().any(|e| !e.sent() && !e.is_happened() && !(self.front_seen && !available && e.is_front()));
         (self.changed & now & mask) != 0 || (available && now & mask != 0) || (mask & QS_SENDMESSAGE != 0 && own)
     }
 

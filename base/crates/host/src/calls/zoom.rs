@@ -51,6 +51,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !send::before_more(more, || self.go_to_state(hwnd, now, step, info, activation, asker)) {
             return;
         }
+        // 真 Windows 2025 的 `Events/top_state`
+        match (now == State::Minimized, step.to == State::Minimized) {
+            (false, true) => self.announce_window(base_nt::win_event::EVENT_SYSTEM_MINIMIZESTART, hwnd),
+            (true, false) => self.announce_window(base_nt::win_event::EVENT_SYSTEM_MINIMIZEEND, hwnd),
+            _ => {}
+        }
         if now == State::Minimized {
             self.tell_popups(hwnd, true);
         }

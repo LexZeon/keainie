@@ -83,6 +83,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             AfterSet::Keep if shown && a.get(3) as u32 != 0 && self.visible(hwnd) => self.draw_scroll_bars(full),
             AfterSet::Keep => {}
         }
+        if shown && a.get(3) as u32 != 0 {
+            // 没变的也报，说了不重画的不报（真 Windows 2025 的 `Events/scroll`）
+            use base_nt::win_event::{EVENT_OBJECT_VALUECHANGE, OBJID_HSCROLL, OBJID_VSCROLL};
+            let object = if bar == 0 { OBJID_HSCROLL } else { OBJID_VSCROLL };
+            self.announce(EVENT_OBJECT_VALUECHANGE, full, object, 0);
+        }
         Status(answer as u32)
     }
 

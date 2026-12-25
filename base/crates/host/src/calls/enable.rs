@@ -38,6 +38,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if enable {
             if was_disabled {
                 self.windows.with(u64::from(full), |w| w.style &= !WS_DISABLED);
+                self.announce_window(base_nt::win_event::EVENT_OBJECT_STATECHANGE, full);
                 let _ = self.send(full, WM_ENABLE, 1, 0);
             }
         } else {
@@ -50,6 +51,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 if thread == Self::thread_id() && self.input.of(thread).focus == full && self.cbt_focus(0) {
                     self.change_focus(0);
                 }
+                self.announce_window(base_nt::win_event::EVENT_OBJECT_STATECHANGE, full);
                 let _ = self.send(full, WM_ENABLE, 0, 0);
             }
         }

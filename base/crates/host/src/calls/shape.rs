@@ -209,6 +209,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.present_all(hwnd);
         }
         self.pointer_again();
+        // 真 Windows 2025 的 `Events/top` 的 region：报两回
+        for _ in 0..2 {
+            self.announce_window(base_nt::win_event::EVENT_OBJECT_LOCATIONCHANGE, hwnd);
+        }
         self.tell_placed(p, &done);
     }
 

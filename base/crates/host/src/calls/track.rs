@@ -336,6 +336,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.start_tracking(&t) {
             return;
         }
+        self.announce_window(base_nt::win_event::EVENT_SYSTEM_MENUSTART, hwnd);
         for (message, wparam) in [(WM_ENTERMENULOOP, 0), (WM_INITMENU, bar.menu)] {
             if !self.is_shut() {
                 self.say(&t, message, wparam, 0);
@@ -381,6 +382,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.start_tracking(&t) {
             return;
         }
+        self.announce_window(base_nt::win_event::EVENT_SYSTEM_MENUSTART, hwnd);
         self.say(&t, WM_ENTERMENULOOP, 0, 0);
         self.say(&t, WM_INITMENU, menu, 0);
         if self.menu_char(&mut t, key, menu::MF_SYSMENU, menu).is_some() {
@@ -439,6 +441,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_POPUP_ALREADY_ACTIVE);
             return Status(0);
         }
+        // 真 Windows 2025 的 `Events/loop_menu`：先抓鼠标
+        self.announce_window(base_nt::win_event::EVENT_SYSTEM_CAPTURESTART, hwnd);
+        self.announce_window(base_nt::win_event::EVENT_SYSTEM_MENUSTART, hwnd);
         for (message, wparam) in [(WM_ENTERMENULOOP, 1), (WM_INITMENU, menu), (WM_INITMENUPOPUP, menu)] {
             if !self.is_shut() {
                 self.say(&t, message, wparam, 0);
@@ -491,6 +496,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if let Some(i) = lit {
             self.draw_menu_items(t.hwnd, Some(&[i]));
         }
+        if t.bar == 0 {
+            self.announce_window(base_nt::win_event::EVENT_SYSTEM_CAPTUREEND, t.hwnd);
+        }
+        self.announce_window(base_nt::win_event::EVENT_SYSTEM_MENUEND, t.hwnd);
         self.say(t, WM_EXITMENULOOP, u64::from(t.bar == 0), 0);
         {
             let mut shown = self.shown();

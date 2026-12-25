@@ -7,6 +7,9 @@ use super::*;
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn named_more(name: &str) -> Option<Handler<H, P>> {
         Some(match name {
+            "NtUserSetWinEventHook" => Self::set_win_event_hook,
+            "NtUserUnhookWinEvent" => Self::unhook_win_event,
+            "NtUserNotifyWinEvent" => Self::notify_win_event,
             shape::SET => Self::set_window_region,
             shape::GET => Self::get_window_region,
             shape::SET_RECTS => Self::set_shape_for_another,
