@@ -26,14 +26,65 @@ std::arch::global_asm!(
     "and rsp, -16",
     "sub rsp, 0x20",
     "call {system_call}",
+    ".globl _keainie_base_entry_back",
+    "_keainie_base_entry_back:",
     "mov rsp, rbp",
     "pop rbp",
     "ret",
+    // 32 位程序换了自己的浮点寄存器（[`float_on_return`]）：system_call 从这两处之一回来。要换成的在线程 64 位栈顶那一块的
+    // 扩展现场里（16 对齐）。只换 x87 的，MXCSR 和 xmm 先照现在的填进去
+    ".globl _keainie_base_entry_x87",
+    "_keainie_base_entry_x87:",
+    "mov r11, gs:[0x30]",
+    "mov r11, [r11 + {area}]",
+    "stmxcsr dword ptr [r11 + {float} + 0x18]",
+    "movaps xmmword ptr [r11 + {float} + 0xa0], xmm0",
+    "movaps xmmword ptr [r11 + {float} + 0xb0], xmm1",
+    "movaps xmmword ptr [r11 + {float} + 0xc0], xmm2",
+    "movaps xmmword ptr [r11 + {float} + 0xd0], xmm3",
+    "movaps xmmword ptr [r11 + {float} + 0xe0], xmm4",
+    "movaps xmmword ptr [r11 + {float} + 0xf0], xmm5",
+    "movaps xmmword ptr [r11 + {float} + 0x100], xmm6",
+    "movaps xmmword ptr [r11 + {float} + 0x110], xmm7",
+    ".globl _keainie_base_entry_float",
+    "_keainie_base_entry_float:",
+    "mov r11, gs:[0x30]",
+    "mov r11, [r11 + {area}]",
+    // 32 位代码没有 xmm8～15：是 wow64.dll 自己的，不动
+    "movaps xmmword ptr [r11 + {float} + 0x120], xmm8",
+    "movaps xmmword ptr [r11 + {float} + 0x130], xmm9",
+    "movaps xmmword ptr [r11 + {float} + 0x140], xmm10",
+    "movaps xmmword ptr [r11 + {float} + 0x150], xmm11",
+    "movaps xmmword ptr [r11 + {float} + 0x160], xmm12",
+    "movaps xmmword ptr [r11 + {float} + 0x170], xmm13",
+    "movaps xmmword ptr [r11 + {float} + 0x180], xmm14",
+    "movaps xmmword ptr [r11 + {float} + 0x190], xmm15",
+    "fxrstor [r11 + {float}]",
+    "jmp _keainie_base_entry_back",
     system_call = sym system_call,
+    area = const base_nt::wow::teb64::CPU_AREA,
+    float = const base_nt::wow::AREA_FLOAT,
 );
 
 extern "C" {
     pub fn keainie_base_entry();
+    fn keainie_base_entry_back();
+    fn keainie_base_entry_x87();
+    fn keainie_base_entry_float();
+}
+
+/// 这次系统调用（参数从 `at` 起）回到程序那一刻，换上 64 位栈顶那一块里的浮点寄存器；`whole` 是连 MXCSR、xmm 一起，不然只换 x87。
+/// xmm6～15 是 system_call 存着、回来时恢复的，在它里面换不掉；所以改它回到哪里，平常的调用不多走一步
+pub fn float_on_return(at: u64, whole: bool) {
+    // 上面压的 rbp，再 16 对齐、让出 0x20，`call` 压的就在它下面
+    let place = (((at - 0x18) & !15) - 0x28) as *mut u64;
+    let to = if whole { keainie_base_entry_float } else { keainie_base_entry_x87 };
+    // 安全：正在回答这次调用，那几格还在这条线程的栈上；认得出是 system_call 的返回地址才改
+    unsafe {
+        let known = [keainie_base_entry_back, keainie_base_entry_x87, keainie_base_entry_float];
+        assert!(known.iter().any(|&f| f as *const () as u64 == place.read()), "系统调用的返回地址不在该在的地方");
+        place.write(to as *const () as u64);
+    }
 }
 
 extern "win64" fn system_call(number: u32, arguments: *const u64) -> u64 {

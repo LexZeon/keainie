@@ -1256,7 +1256,21 @@ impl<'p> Thread<'p> {
         self.mac(|| self.process.on_unix_call.as_ref().map_or(Status::NOT_IMPLEMENTED.0, |f| f(handle, code, args)))
     }
 
+    /// 32 位程序的线程：摆好 32 位那边从哪起、带什么参数。别的线程拿得到它以前叫：刚建好、还没跑就取它的寄存器、
+    /// 换掉它的（文档「CREATE_SUSPENDED」以后「Wow64SetThreadContext」）都在这一块里
+    pub fn lay_narrow(&self, entry: u64, argument: u64) {
+        let Some(narrow) = &self.narrow else { return };
+        // 主线程的是进程数据块，给它 32 位的那一份
+        let peb = self.process.peb() as u64;
+        let given = if argument == peb { peb + base_nt::wow::PEB_AFTER } else { argument };
+        let bottom = narrow.stack.top() as u64;
+        let area = base_nt::wow::first(self.process.narrow_start, entry, given, bottom, narrow.selectors);
+        // 安全：栈顶留的那一块，刚要来、提交了，放得下（cpu_area）
+        unsafe { std::ptr::copy_nonoverlapping(area.as_ptr(), self.top() as *mut u8, area.len()) };
+    }
+
     /// 照 Wine 的 unix 侧，从 ntdll.dll 的 `init`（`LdrInitializeThunk`）开始执行这条线程，不再回来（ADR 0162）。
+    /// 32 位程序的先叫过 [`Thread::lay_narrow`]。
     /// 栈顶下面摆一个 CONTEXT：从 `start`（`RtlUserThreadStart`）开始，交给它 `entry` 和 `argument` 两个参数。
     ///
     /// 只能在这条线程第一次进 Windows 时用。
@@ -1264,16 +1278,8 @@ impl<'p> Thread<'p> {
         assert!(!self.in_windows.get(), "已经在 Windows 这边了");
         let top = self.top();
         if let Some(narrow) = &self.narrow {
-            // 32 位那边从哪起、带什么参数：主线程的是进程数据块，给它 32 位的那一份
-            let peb = self.process.peb() as u64;
-            let given = if argument == peb { peb + base_nt::wow::PEB_AFTER } else { argument };
-            let bottom = narrow.stack.top() as u64;
-            let area = base_nt::wow::first(self.process.narrow_start, entry, given, bottom, narrow.selectors);
-            // 安全：栈顶留的那一块，刚要来、提交了，放得下（cpu_area）；fs 换成这条线程的 32 位数据块，Mac 这边不用 fs
-            unsafe {
-                std::ptr::copy_nonoverlapping(area.as_ptr(), top as *mut u8, area.len());
-                asm!("mov fs, {:x}", in(reg) narrow.selectors.fs, options(nostack, preserves_flags));
-            }
+            // 安全：换成这条线程的 32 位数据块，Mac 这边不用 fs
+            unsafe { asm!("mov fs, {:x}", in(reg) narrow.selectors.fs, options(nostack, preserves_flags)) };
         }
         let at = context::below(top - 0x28);
         let context = context::first(start, entry, argument, top, segments());
@@ -1367,11 +1373,14 @@ pub fn spawn(process: &'static Process, init: u64, start: u64, new: crate::calls
             thread.set_ids(base_nt::process::this_id().into(), new.object.id());
             thread.set_same_teb_flags(new.teb_flags);
             new.object.set_teb(thread.teb() as u64);
+            // 开它的人一拿到就可能取它的寄存器：在那以前都摆好。还没进 Windows，算停在系统调用里
+            thread.lay_narrow(new.entry, new.argument);
+            new.object.set_host(crate::times::this_mac_thread());
+            crate::suspend::here(&new.object);
+            new.object.in_call(1);
             let _ = told.send(Ok(thread.teb() as u64));
             let _entered = new.object.enter();
-            new.object.set_host(crate::times::this_mac_thread());
             settle_priority(&new.object);
-            crate::suspend::here(&new.object);
             new.object.wait_until_resumed();
             thread.run_until_exit(init, start, new.entry, new.argument);
         })

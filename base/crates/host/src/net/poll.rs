@@ -142,7 +142,7 @@ impl Poll {
     }
 
     fn answer(&self, ready: &[(u64, u32, Status)], request: Request) -> Status {
-        let bytes = Asked::answer(self.timeout, self.exclusive, ready);
+        let bytes = Asked::answer(self.timeout, self.exclusive, ready, base_nt::wow::is_on());
         ProgramMemory::new().write(self.out.0, &bytes[..bytes.len().min(self.out.1 as usize)]);
         let status = if ready.is_empty() { Status::TIMEOUT } else { Status::SUCCESS };
         request.finish(status, bytes.len() as u64)

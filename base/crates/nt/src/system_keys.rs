@@ -336,12 +336,8 @@ fn low(steps: &[Step]) -> Vec<Step> {
     let mut out = Vec::new();
     for (link, target) in view::links() {
         let (link, target) = (machine(&link), machine(&target));
-        // 指着的那把可以没有，它上一层得在：程序穿过链接建它
-        out.push(key(if target.ends_with(&["WOW6432Node".to_string()]) {
-            &target
-        } else {
-            &target[..target.len() - 1]
-        }));
+        // 指着的那把真 Windows 上都在（wowmark.c 的 there_*）：列得出来的要打得开
+        out.push(key(&target));
         let to = Data::Link(format!(r"\REGISTRY\MACHINE\{}", target.join(r"\")));
         out.push(Step::Value { root: Root::LocalMachine, path: link, name: view::LINK_VALUE.into(), data: to });
     }
@@ -440,7 +436,7 @@ pub fn valid_machine_guid(text: &str) -> bool {
 
 /// [`steps`] 这一版摆出来什么的记号：存着的种子按它（和 [`Facts`]）认是不是这一版做的，开门时不用把几千步摆一遍再算
 /// （1.7 毫秒）。表、转向的规矩改了，下面的 `the_print_is_the_one_of_this_version` 会说新的是多少
-pub const PRINT: u64 = 0xc6e6_66df_3b37_60d9;
+pub const PRINT: u64 = 0x28a4_6439_1655_a74b;
 
 #[cfg(test)]
 mod tests {

@@ -737,6 +737,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         main.register();
         calls.idle().start(subsystem, main.id());
         thread.set_ids(base_nt::process::this_id().into(), main.id());
+        thread.lay_narrow(entry, process.peb() as u64);
         main.set_teb(thread.teb() as u64);
         main.started();
         let _main = main.enter();

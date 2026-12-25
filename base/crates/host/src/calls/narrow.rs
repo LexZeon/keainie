@@ -9,6 +9,7 @@
 //! 认法不看是谁发的：32 位程序自己的地址都在 4 GB 以下，超过的就是这种临时的。
 
 use super::*;
+use base_nt::letter::{Answer, How, Letter};
 use base_nt::window::{WM_CREATE, WM_NCCALCSIZE, WM_NCCREATE, WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING};
 
 const WM_DRAWITEM: u32 = 0x2b;
@@ -29,6 +30,11 @@ const WINDOWPOS: usize = 40;
 const COPIED: u64 = 2048;
 /// 字符串最多读多少
 const LONGEST: usize = 0x1_0000;
+
+/// 这种消息的 `lparam` 指着的一块要留在高处、换过再交给 32 位代码；不是的两边摆法一样
+pub(super) fn is_known(message: u32, wparam: u64) -> bool {
+    size_of(message, wparam) != 0
+}
 
 pub(super) fn is_temporary(lparam: u64) -> bool {
     base_nt::wow::is_on() && lparam > u64::from(u32::MAX)
@@ -51,6 +57,31 @@ fn size_of(message: u32, wparam: u64) -> usize {
 }
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    /// 给别的线程的一封信。结构的内容这时就打包带上：它在发的人的栈上，不等答案的（SendNotifyMessage）、等过了时间的回去就没了。
+    /// 窗口过程改了的，等到了答案的人自己写回（[`Calls::written_back`]），没等到的就不写
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn letter(
+        &self,
+        hwnd: u32,
+        message: u32,
+        wparam: u64,
+        lparam: u64,
+        ansi: bool,
+        how: How,
+        me: u64,
+    ) -> Letter {
+        let packed = self.narrow_packed(message, wparam, lparam, ansi);
+        Letter::new(hwnd, message, wparam, lparam, &packed, ansi, how, me)
+    }
+
+    /// [`Calls::letter`] 等到了答案
+    pub(super) fn written_back(&self, message: u32, wparam: u64, lparam: u64, (result, data): Answer) -> i64 {
+        if is_temporary(lparam) {
+            self.narrow_answered(message, wparam, lparam, &data);
+        }
+        result
+    }
+
     /// 要接在参数块后面的；不是临时换出来的结构答空的
     pub(super) fn narrow_packed(&self, message: u32, wparam: u64, lparam: u64, ansi: bool) -> Vec<u8> {
         if !is_temporary(lparam) {

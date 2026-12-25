@@ -149,6 +149,9 @@ pub const PEB_GDI_HANDLES: usize = 0x94;
 pub const CONTEXT_SIZE: usize = 0x2cc;
 /// 64 位栈顶那一块：2 个字节标志、2 个字节处理器种类，再是现场，最后留 8 个字节（扩展现场放哪，没有）
 const CPU_AREA_SIZE: u64 = 4 + 0x2cc + 8;
+/// 那一块里扩展现场（`fxsave` 的样子）从哪起：16 对齐
+pub const AREA_FLOAT: usize = 4 + at::EXTENDED;
+const _: () = assert!(AREA_FLOAT % 16 == 0);
 /// 标志的最低位：32 位那边整份寄存器都要照现场恢复
 pub const RESET_STATE: u16 = 1;
 
@@ -251,9 +254,32 @@ pub fn give(asked: &mut [u8; CONTEXT_SIZE], now: &[u8; CONTEXT_SIZE], float: &[u
     }
 }
 
+/// 32 位那边的浮点寄存器要换成什么（`fxsave` 的样子）
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Float {
+    pub state: [u8; 512],
+    /// 给的是整份；不是的只有 x87（CONTEXT_FLOATING_POINT 是老格式，没有 MXCSR 和 xmm），别的照旧
+    pub whole: bool,
+}
+
+impl Float {
+    /// 原来是 `now` 的，换完是什么
+    fn over(&self, now: &[u8; 512]) -> [u8; 512] {
+        let mut state = self.state;
+        if !self.whole {
+            state[0x18..0x20].copy_from_slice(&now[0x18..0x20]);
+            state[XMM..].copy_from_slice(&now[XMM..]);
+        }
+        state
+    }
+}
+
+/// `fxsave` 里 xmm 从哪起（Intel 手册卷 1「FXSAVE Area」）
+const XMM: usize = 0xa0;
+
 /// 换掉 32 位的现场（NtSetInformationThread 的 ThreadWow64Context）：只换 `given` 里说了的几组。答浮点那组要换成什么，
 /// 没给的是 None；`area_flags` 是那一块的标志，换了要紧的寄存器就要整份恢复
-pub fn take(given: &[u8; CONTEXT_SIZE], now: &mut [u8; CONTEXT_SIZE], area_flags: &mut u16) -> Option<[u8; 512]> {
+pub fn take(given: &[u8; CONTEXT_SIZE], now: &mut [u8; CONTEXT_SIZE], area_flags: &mut u16) -> Option<Float> {
     let flags = u32::from_le_bytes(given[..4].try_into().unwrap()) & !I386;
     for (group, ranges) in GROUPS {
         if flags & group != 0 {
@@ -266,9 +292,13 @@ pub fn take(given: &[u8; CONTEXT_SIZE], now: &mut [u8; CONTEXT_SIZE], area_flags
         *area_flags |= RESET_STATE;
     }
     if flags & EXTENDED != 0 {
-        return Some(given[at::EXTENDED..at::EXTENDED + 512].try_into().unwrap());
+        let mut state: [u8; 512] = given[at::EXTENDED..at::EXTENDED + 512].try_into().unwrap();
+        // MXCSR 高 16 位是保留的，不是 0 的 fxrstor 会出错（Intel 手册卷 2「FXRSTOR」）
+        state[0x1a..0x1c].fill(0);
+        return Some(Float { state, whole: true });
     }
-    (flags & FLOATING_POINT != 0).then(|| new_float(given[at::FLOAT_SAVE..at::FLOAT_SAVE + 112].try_into().unwrap()))
+    let old = || given[at::FLOAT_SAVE..at::FLOAT_SAVE + 112].try_into().unwrap();
+    (flags & FLOATING_POINT != 0).then(|| Float { state: new_float(old()), whole: false })
 }
 
 /// 64 位的现场里的整数寄存器（[`crate::context`]）和 32 位现场里的，一一对应
@@ -295,7 +325,7 @@ pub fn from_wide(wide: &[u8; crate::context::SIZE]) -> ([u8; CONTEXT_SIZE], [u8;
 }
 
 /// 反过来：把改过的 32 位的寄存器写回 64 位的现场
-pub fn into_wide(narrow: &[u8; CONTEXT_SIZE], float: Option<&[u8; 512]>, wide: &mut [u8; crate::context::SIZE]) {
+pub fn into_wide(narrow: &[u8; CONTEXT_SIZE], float: Option<&Float>, wide: &mut [u8; crate::context::SIZE]) {
     for (to, from) in SAME {
         // 高 32 位是 0；标志那一格只有 32 位
         if to != crate::context::EFLAGS {
@@ -304,7 +334,9 @@ pub fn into_wide(narrow: &[u8; CONTEXT_SIZE], float: Option<&[u8; 512]>, wide: &
         wide[to..to + 4].copy_from_slice(&narrow[from..from + 4]);
     }
     if let Some(float) = float {
-        wide[crate::context::FLT_SAVE..crate::context::FLT_SAVE + 512].copy_from_slice(float);
+        let place = crate::context::FLT_SAVE..crate::context::FLT_SAVE + 512;
+        let float = float.over(&wide[place.clone()].try_into().unwrap());
+        wide[place].copy_from_slice(&float);
         wide[crate::context::MXCSR..crate::context::MXCSR + 4].copy_from_slice(&float[0x18..0x1c]);
     }
 }
@@ -347,7 +379,7 @@ fn old_float(new: &[u8; 512]) -> [u8; 112] {
     old
 }
 
-/// [`old_float`] 反过来。老格式里没有 MXCSR 和 xmm：MXCSR 用起始值
+/// [`old_float`] 反过来。老格式里没有 MXCSR 和 xmm，留着起始值和 0（[`Float::over`]）
 fn new_float(old: [u8; 112]) -> [u8; 512] {
     let word = |i: usize| u32::from_le_bytes(old[i * 4..i * 4 + 4].try_into().unwrap());
     let mut new = [0u8; 512];

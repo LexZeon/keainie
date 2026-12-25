@@ -103,23 +103,11 @@ pub fn float_now() -> [u8; 512] {
     area.0
 }
 
-/// 换掉这时的 x87、MXCSR、xmm。回答系统调用时换的，回程序以前 xmm6～15 又照进来时的恢复（entry.rs）：32 位代码的
-/// xmm6、xmm7 还换不进去
-pub fn set_float(state: &[u8; 512]) {
-    #[repr(align(16))]
-    struct Area([u8; 512]);
-    let mut area = Area(*state);
-    // MXCSR 的保留位是 1 的，fxrstor 会出错（Intel 手册卷 2「FXRSTOR」）
-    let mxcsr = u32::from_le_bytes([area.0[0x18], area.0[0x19], 0, 0]);
-    area.0[0x18..0x1c].copy_from_slice(&mxcsr.to_le_bytes());
+/// 这次系统调用回到程序时换上 64 位栈顶那一块里的浮点寄存器，见 `entry::float_on_return`
+#[allow(unused_variables)]
+pub fn float_on_return(at: u64, whole: bool) {
     #[cfg(target_arch = "x86_64")]
-    // 安全：读自己的 512 个字节，16 对齐；换掉的 xmm 都告诉了编译器，x87 这一侧不用
-    unsafe {
-        std::arch::asm!("fxrstor [{}]", in(reg) &raw const area.0, options(nostack, preserves_flags, readonly),
-            out("xmm0") _, out("xmm1") _, out("xmm2") _, out("xmm3") _, out("xmm4") _, out("xmm5") _, out("xmm6") _,
-            out("xmm7") _, out("xmm8") _, out("xmm9") _, out("xmm10") _, out("xmm11") _, out("xmm12") _,
-            out("xmm13") _, out("xmm14") _, out("xmm15") _)
-    };
+    crate::entry::float_on_return(at, whole);
 }
 
 #[cfg(test)]

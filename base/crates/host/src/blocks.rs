@@ -171,6 +171,9 @@ pub struct ProcessBlocks {
     parameters: Option<(*mut u8, usize)>,
     /// 32 位程序看的那一份
     parameters_32: Option<(*mut u8, usize)>,
+    /// 32 位程序结束了的线程留下的数据块，给后面的线程用：每一块占一个段（[`crate::wow::selectors`]），段一个进程只有八千多个、
+    /// 还不回去，每条线程换一块，开关过这么多条线程以后就开不出来了
+    spare: std::sync::Mutex<Vec<*mut u8>>,
     /// 线程的栈默认多大（已经取过整），从 exe 文件头来
     stack: (u64, u64),
 }
@@ -188,7 +191,8 @@ impl ProcessBlocks {
         let stack = stack_sizes(0x10_0000, PAGE)?;
         let (parameters, parameters_32) = (None, None);
         let main_taken = AtomicBool::new(false);
-        Ok(ProcessBlocks { blocks, peb, peb_room, teb_size, main_taken, parameters, parameters_32, stack })
+        let spare = Default::default();
+        Ok(ProcessBlocks { blocks, peb, peb_room, teb_size, main_taken, parameters, parameters_32, spare, stack })
     }
 
     pub fn peb(&self) -> *mut u8 {
@@ -286,7 +290,16 @@ impl ProcessBlocks {
             // 安全：new 里多要了 teb_size
             return Ok(TebBlock { base: unsafe { self.peb.add(self.peb_room) }, own: false, process: self });
         }
+        if let Some(base) = self.spare().pop() {
+            // 安全：留着的一整块，没有别人在用；和新要来的一样是 0
+            unsafe { base.write_bytes(0, self.teb_size) };
+            return Ok(TebBlock { base, own: true, process: self });
+        }
         Ok(TebBlock { base: self.blocks.take(self.teb_size)?, own: true, process: self })
+    }
+
+    fn spare(&self) -> std::sync::MutexGuard<'_, Vec<*mut u8>> {
+        self.spare.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -294,6 +307,9 @@ impl Drop for ProcessBlocks {
     fn drop(&mut self) {
         for (at, size) in [self.parameters, self.parameters_32].into_iter().flatten() {
             self.blocks.give(at, size);
+        }
+        for base in std::mem::take(&mut *self.spare()) {
+            self.blocks.give(base, self.teb_size);
         }
         self.blocks.give(self.peb, self.peb_room + self.teb_size);
     }
@@ -321,7 +337,9 @@ impl TebBlock<'_> {
 
 impl Drop for TebBlock<'_> {
     fn drop(&mut self) {
-        if self.own {
+        if self.own && base_nt::wow::is_on() {
+            self.process.spare().push(self.base);
+        } else if self.own {
             self.process.blocks.give(self.base, self.process.teb_size);
         }
     }

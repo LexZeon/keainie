@@ -8,6 +8,8 @@
 //!
 //! 看哪一边是开键的那一刻定的：标志 `KEY_WOW64_32KEY`、`KEY_WOW64_64KEY`（文档「Accessing an Alternate Registry View」），
 //! 没给的 32 位程序看自己那边，拿着 64 位那边的键往下开的还在那边（from_high_0）。算的都是从根起的整条路径（[`narrow`]）。
+//! 两边是同一把的，光看路径分不出是从哪边开的：真 Windows 在打开的那一次上做了记号（wowmark.c 的 tags_*），往下开的跟着
+//! （classes_high_none），写进去的字也不改（[`stays_high`]）。
 
 use super::{same_name, BACKSLASH};
 use crate::Status;
@@ -121,7 +123,7 @@ pub fn narrow(path: &[u16]) -> Option<Vec<u16>> {
     } else if user && parts.get(3).is_some_and(|p| is(p, "Software")) && parts.get(4).is_some_and(|p| is(p, "Classes"))
     {
         (parts[..5].to_vec(), &parts[5..])
-    } else if user && parts.get(2).is_some_and(|p| p.len() > 8 && is(&p[p.len() - 8..], "_Classes")) {
+    } else if user && parts.get(2).is_some_and(|p| of_classes(p)) {
         (parts[..3].to_vec(), &parts[3..])
     } else {
         return None;
@@ -139,24 +141,42 @@ fn join(old: &[u16], keep: &[&[u16]], node: Option<&[u16]>, rest: &[&[u16]]) -> 
 }
 
 /// 开键、建键时给的标志说看哪一边。`from` 是从哪把键往下开（没有的是空的，`name` 就是整条路径），`low` 是 32 位程序。
-/// 要看 32 位那边、又不是同一把的，答该开的整条路径；照原样开的是 None
-pub fn look(from: &[u16], name: &[u16], access: u32, low: bool) -> Result<Option<Vec<u16>>, Status> {
+/// `high` 是 `from` 那一次是看着 64 位那边开的。要看 32 位那边、又不是同一把的，答该开的整条路径；照原样开的是 None
+pub fn look(from: &[u16], name: &[u16], access: u32, low: bool, high: bool) -> Result<Option<Vec<u16>>, Status> {
     match (access & KEY_WOW64_32KEY != 0, access & KEY_WOW64_64KEY != 0) {
         // 两种都要：32 位的系统调用不答应（native_3）；64 位的不看这两位，kernelbase 自己先说
         (true, true) if low => return Err(Status::INVALID_PARAMETER),
         (true, true) | (false, true) => return Ok(None),
         (true, false) => {}
         // 没说的：32 位程序看自己那边；拿着 64 位那边的键往下开的，还在那边
-        (false, false) if !low || narrow(from).is_some() => return Ok(None),
+        (false, false) if !low || high || narrow(from).is_some() => return Ok(None),
         (false, false) => {}
+    }
+    // 从一把键往下开的，开头不能有「\」：交给找键的去拒绝（slash_lead_*）
+    if !from.is_empty() && name.first() == Some(&BACKSLASH) {
+        return Ok(None);
     }
     let whole =
         if from.is_empty() || name.is_empty() { [from, name].concat() } else { [from, &[BACKSLASH], name].concat() };
     Ok(narrow(&whole))
 }
 
+/// 从看着 64 位那边开的键往下，不带标志开的 `path` 还算不算那边的：`Software`、用户的 `Classes` 里面的才算（wowmark.c 的
+/// microsoft_high_next、fonts_high_next 算，system_high_next 不算）
+pub fn stays_high(path: &[u16]) -> bool {
+    let mut parts = path.split(|&unit| unit == BACKSLASH).filter(|part| !part.is_empty()).skip(1);
+    let (Some(root), Some(first)) = (parts.next(), parts.next()) else { return false };
+    is(root, "MACHINE") && is(first, "SOFTWARE") || is(root, "USER") && of_classes(first)
+}
+
+/// `<用户>_Classes`
+fn of_classes(part: &[u16]) -> bool {
+    part.len() > 8 && is(&part[part.len() - 8..], "_Classes")
+}
+
 /// 32 位程序往登记项里写字，开头是这些的换成 32 位那边的（write_*；文档「Registry Redirector」）。要不要换看标志：带着
-/// `KEY_WOW64_64KEY` 开的不换。`path` 是那把键的整条路径：`Classes` 下面的，`system32` 也换。不用换的是 None
+/// `KEY_WOW64_64KEY` 开的不换。`path` 是那把键的整条路径：
+/// 机器的、用户的 `Classes` 里面的，`system32` 也换；别处名字叫 Classes 的不算（words_user_mid_classes）。不用换的是 None
 pub fn reword(path: &[u16], text: &[u16]) -> Option<Vec<u16>> {
     // 大小写要一模一样（%CommonProgramFiles%、%programfiles% 不换）
     for (from, to) in [("%ProgramFiles%", "%ProgramFiles(x86)%"), ("%commonprogramfiles%", "%commonprogramfiles(x86)%")]
@@ -166,10 +186,9 @@ pub fn reword(path: &[u16], text: &[u16]) -> Option<Vec<u16>> {
             return Some(to.encode_utf16().chain(rest.iter().copied()).collect());
         }
     }
-    let classes = path
-        .split(|&unit| unit == BACKSLASH)
-        .any(|part| is(part, "Classes") || part.len() > 8 && is(&part[part.len() - 8..], "_Classes"));
-    if !classes {
+    let parts: Vec<&[u16]> = path.split(|&unit| unit == BACKSLASH).filter(|part| !part.is_empty()).collect();
+    let own = || parts.get(1).is_some_and(|p| is(p, "USER")) && parts.get(2).is_some_and(|p| of_classes(p));
+    if !under(&parts, r"REGISTRY\MACHINE\SOFTWARE\Classes") && !own() {
         return None;
     }
     ["%SystemRoot%", "%windir%", r"C:\Windows"].into_iter().find_map(|root| {
@@ -252,7 +271,8 @@ mod tests {
                         continue;
                     }
                     let plain = [from, rest].iter().filter(|p| !p.is_empty()).copied().collect::<Vec<_>>().join("\\");
-                    let ours = look(&wide(from), &wide(rest), access, low).unwrap().map_or(plain, |path| text(&path));
+                    let ours =
+                        look(&wide(from), &wide(rest), access, low, false).unwrap().map_or(plain, |path| text(&path));
                     let real = answer(low, &format!("{name}_{i}"));
                     assert_eq!(
                         ours.to_lowercase(),
@@ -260,9 +280,82 @@ mod tests {
                         "{name}_{i} {low}"
                     );
                 }
-                let both = look(&wide(from), &wide(rest), KEY_WOW64_32KEY | KEY_WOW64_64KEY, low);
+                let both = look(&wide(from), &wide(rest), KEY_WOW64_32KEY | KEY_WOW64_64KEY, low, false);
                 assert_eq!(both, if low { Err(Status::INVALID_PARAMETER) } else { Ok(None) });
             }
+        }
+    }
+
+    /// 两边是同一把的键：带 64 位那边的标志打开以后，往下开、往里写都还是那边的（tools/nt-answers/wowmark.c，32 位程序）；
+    /// 换 system32 的只有真的 `Classes` 下面
+    #[test]
+    fn a_key_opened_for_the_other_side_stays_there() {
+        use crate::registry::{OpenKey, Registry};
+        let answers = include_str!("../../../../../tools/nt-answers/wowmark32/windows-2025.tsv");
+        let real = |name: &str| {
+            let line = |line: &&'static str| line.strip_prefix("Mark/")?.strip_prefix(name)?.strip_prefix('\t');
+            answers.lines().find_map(|l| line(&l)).unwrap_or_else(|| panic!("没有 {name}"))
+        };
+        let registry = Registry::new("S-1");
+        let place = |path: &str| {
+            let mut key = None;
+            for part in path.split('\\').skip(2) {
+                key = Some(match key {
+                    None => registry.open(None, &wide(&format!(r"\REGISTRY\{part}")), 0).unwrap(),
+                    Some(above) => registry.create(Some(&above), &wide(part), &[], 0, 0).unwrap().0,
+                });
+            }
+            key.unwrap()
+        };
+        let texts = [r"%ProgramFiles%\a", r"C:\Windows\System32\a", r"%SystemRoot%\system32\a"];
+        let written = |open: &OpenKey| {
+            let word = |word: &str| {
+                let data: Vec<u8> = word.encode_utf16().flat_map(u16::to_le_bytes).collect();
+                let data = open.reworded(crate::registrar::REG_SZ, &data).unwrap_or(data);
+                let units: Vec<u16> = data.as_chunks::<2>().0.iter().map(|unit| u16::from_le_bytes(*unit)).collect();
+                format!("0:{}", String::from_utf16_lossy(&units))
+            };
+            texts.map(word).join(" ")
+        };
+        for (name, path, below) in [
+            ("classes", r"\REGISTRY\MACHINE\SOFTWARE\Classes", "CLSID"),
+            ("microsoft", r"\REGISTRY\MACHINE\SOFTWARE\Microsoft", r"Windows\CurrentVersion"),
+            ("root", r"\REGISTRY\MACHINE", r"SOFTWARE\Microsoft"),
+            ("system", r"\REGISTRY\MACHINE\SYSTEM", "ControlSet001"),
+            ("fonts", r"\REGISTRY\MACHINE\SOFTWARE\Microsoft\Windows NT", r"CurrentVersion\Fonts"),
+        ] {
+            // 带着标志开的，再不带标志往下开，再往下建一把
+            let from = OpenKey::new(place(path), KEY_WOW64_64KEY);
+            assert_eq!(look(&wide(path), &wide(below), 0, true, from.is_high()), Ok(None), "{name}");
+            let next = OpenKey::below(place(&format!(r"{path}\{below}")), 0, from.is_high());
+            assert_eq!(real(&format!("tags_{name}_high_none")) == "100", next.is_high(), "{name}");
+            let made = OpenKey::below(place(&format!(r"{path}\{below}\KeainieProbe")), 0, next.is_high());
+            assert_eq!(written(&made), real(&format!("words_{name}_high_next")), "{name}");
+            // 明说要 32 位那边的又回去
+            assert!(!OpenKey::below(place(path), KEY_WOW64_32KEY, true).is_high());
+        }
+        // 开头多一个「\\」的不替它收拾，交给找键的去拒绝
+        assert_eq!(real("native_lead_root"), "c000003b -");
+        let lead = wide(r"\SOFTWARE\Microsoft");
+        assert_eq!(look(&wide(r"\REGISTRY\MACHINE"), &lead, 0, true, false), Ok(None));
+        let machine = place(r"\REGISTRY\MACHINE");
+        assert_eq!(registry.open(Some(&machine), &lead, 0).unwrap_err(), Status::OBJECT_PATH_SYNTAX_BAD);
+        for (name, path) in
+            [("twice", r"SOFTWARE\\Microsoft"), ("end", r"SOFTWARE\Microsoft\"), ("end_twice", r"SOFTWARE\Microsoft\\")]
+        {
+            assert!(real(&format!("native_{name}_root")).starts_with("00000000"));
+            registry.open(Some(&machine), &wide(path), 0).unwrap();
+            registry.open(None, &wide(&format!(r"\REGISTRY\MACHINE\{path}")), 0).unwrap();
+        }
+        for (name, path) in [
+            ("machine_classes_prog", r"\REGISTRY\MACHINE\SOFTWARE\Classes\KeainieProbe"),
+            ("machine_mid_classes", r"\REGISTRY\MACHINE\SOFTWARE\KeainieProbe\Classes\Item"),
+            ("own_classes_prog", r"\REGISTRY\USER\S-1_Classes\KeainieProbe"),
+            ("user_mid_classes", r"\REGISTRY\USER\S-1\SOFTWARE\KeainieProbe\Classes\Item"),
+            ("tail_classes", r"\REGISTRY\USER\S-1\SOFTWARE\KeainieProbe\My_Classes"),
+            ("default_classes", r"\REGISTRY\USER\.DEFAULT\Software\Classes\KeainieProbe"),
+        ] {
+            assert_eq!(written(&OpenKey::new(place(path), 0)), real(&format!("words_{name}")), "{name}");
         }
     }
 

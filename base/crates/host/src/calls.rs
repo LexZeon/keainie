@@ -475,6 +475,8 @@ struct KeyName {
     text: Vec<u16>,
     flags: u32,
     start: Option<Arc<Key>>,
+    /// 从哪把键往下开，那一次是看着 64 位那边开的（[`registry::OpenKey::is_high`]）
+    high: bool,
 }
 
 /// 映像 section（文档「NtCreateSection」的 SEC_IMAGE）
@@ -2061,7 +2063,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let key = self.registry.open(name.start.as_ref(), &name.text, name.flags)?;
             self.fill_fonts(&key);
             self.fill_zone(&key);
-            self.put_key(a.get(0), key, a.get(1) as u32, name.flags);
+            self.put_key(a.get(0), key, a.get(1) as u32, &name);
             Ok(())
         };
         open().err().unwrap_or(Status::SUCCESS)
@@ -2085,7 +2087,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.registry.create(name.start.as_ref(), &name.text, &class, name.flags, a.get(5) as u32)?;
             self.fill_fonts(&key);
             self.fill_zone(&key);
-            self.put_key(a.get(0), key, a.get(1) as u32, name.flags);
+            self.put_key(a.get(0), key, a.get(1) as u32, &name);
             if disposition_at != 0 {
                 self.memory.write(disposition_at, &disposition.to_le_bytes());
             }
@@ -2144,26 +2146,31 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let name = Name::read(&self.memory, at)?;
         let start = match name.root {
             0 => None,
-            root => Some(self.key_at(root, 0)?),
+            root => {
+                self.registry.fresh();
+                Some(registry::open_key_of(&self.handles, root, 0)?)
+            }
         };
+        let high = start.as_ref().is_some_and(|open| open.is_high());
+        let start = start.map(|open| Arc::clone(open.key()));
         let text = name.text.unwrap_or_default();
         let low = base_nt::wow::is_on();
         if low || access & registry::view::KEY_WOW64_32KEY != 0 {
             let from = start.as_ref().map_or_else(Vec::new, |key| key.path());
-            if let Some(whole) = registry::view::look(&from, &text, access, low)? {
-                return Ok(KeyName { text: whole, flags: name.flags, start: None });
+            if let Some(whole) = registry::view::look(&from, &text, access, low, high)? {
+                return Ok(KeyName { text: whole, flags: name.flags, start: None, high });
             }
         }
-        Ok(KeyName { text, flags: name.flags, start })
+        Ok(KeyName { text, flags: name.flags, start, high })
     }
     /// 句柄指着的键（[`registry::key_of`]），先追上别的进程改的
     fn key_at(&self, handle: Handle, need: u32) -> Result<Arc<Key>, Status> {
         self.registry.fresh();
         registry::key_of(&self.handles, handle, need)
     }
-    fn put_key(&self, at: u64, key: Arc<Key>, access: u32, flags: u32) {
-        let flags = HandleFlags::from_attributes(flags);
-        let open = Object::Key(Arc::new(registry::OpenKey::new(key, access)));
+    fn put_key(&self, at: u64, key: Arc<Key>, access: u32, name: &KeyName) {
+        let flags = HandleFlags::from_attributes(name.flags);
+        let open = Object::Key(Arc::new(registry::OpenKey::below(key, access, name.high)));
         let handle = self.handles.insert_with(open, registry::specific_access(access), flags, None);
         self.memory.write(at, &handle.to_ne_bytes());
     }
@@ -2763,6 +2770,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status::ACCESS_VIOLATION;
         }
         result.err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 读写做完了，把结果写进程序的 IO_STATUS_BLOCK：要在触发事件、放包以前，等着的线程醒来就看它，看完可能就拿去做别的。
+    /// 32 位程序的直接写它自己那一个：`at` 是 wow64.dll 临时的，等它抄回去就晚了（[`crate::request::program_block`]）
+    fn put_result(&self, at: u64, status: Status, length: u32) {
+        if base_nt::wow::is_on() {
+            return crate::request::put_block(crate::request::program_block(at), status, length.into());
+        }
+        let mut result = [0; 16];
+        result[..4].copy_from_slice(&status.0.to_ne_bytes());
+        result[8..].copy_from_slice(&u64::from(length).to_ne_bytes());
+        self.memory.write(at, &result);
     }
 
     /// 一次读写做完了，文件关联了 IO 完成端口的放一个包（[`completion::Completion::done`]）。`value` 是 APC 参数
@@ -3942,6 +3961,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !from_narrow.is_empty() {
             self.narrow_answered(message, wparam, lparam, &data[8..]);
         }
+        // 32 位程序从别的线程发来的（[`Calls::letter`]）：内容跟着信走，发的那头等到了答案自己写回
         self.after_procedure(hwnd, message, wparam, lparam, result, &data[8..]);
         Some((result, data[8..].to_vec()))
     }
@@ -9273,12 +9293,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             byte_offset: a.get(7),
         };
         match file::write_found(found.as_ref().map_err(|e| *e), &self.handles, &self.memory, call) {
-            Ok(written) => {
+            Ok((written, event)) => {
                 TRAFFIC.moved(Way::Write, written.into());
-                let mut result = [0; 16];
-                result[8..].copy_from_slice(&u64::from(written).to_ne_bytes());
                 // 写之前查过这里能写。万一别的线程刚把它收走，数据已经写出去了，还是算成功
-                self.memory.write(call.io_status_block, &result);
+                self.put_result(call.io_status_block, Status::SUCCESS, written);
+                if let Some(event) = event {
+                    event.set();
+                }
                 // 关联了 IO 完成端口的，同步写完也来一个包（IoCompletion/file_write_packet）
                 Self::completed(&found, a.get(3), Status::SUCCESS, written.into(), true);
                 Status::SUCCESS
@@ -9364,11 +9385,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         match file::read_found(found.as_ref().map_err(|e| *e), &self.handles, &self.memory, call) {
             Ok(done) => {
                 TRAFFIC.moved(Way::Read, done.got.into());
-                let mut result = [0; 16];
-                result[..4].copy_from_slice(&done.status.0.to_ne_bytes());
-                result[8..].copy_from_slice(&u64::from(done.got).to_ne_bytes());
                 // 读之前查过这里能写，同 NtWriteFile
-                self.memory.write(call.io_status_block, &result);
+                self.put_result(call.io_status_block, done.status, done.got);
+                if let Some(event) = &done.event {
+                    event.set();
+                }
                 Self::completed(&found, a.get(3), done.status, done.got.into(), done.answer != Status::PENDING);
                 done.answer
             }

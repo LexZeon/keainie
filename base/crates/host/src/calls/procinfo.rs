@@ -269,11 +269,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let mut flags = u16::from_le_bytes([head[0], head[1]]);
             let float = wow::take(&given, context, &mut flags);
             head[..2].copy_from_slice(&flags.to_le_bytes());
+            if let Some(float) = &float {
+                now[wow::AREA_FLOAT..wow::AREA_FLOAT + 512].copy_from_slice(&float.state);
+            }
             if !self.memory.write(area, &now) {
                 return Err(Status::ACCESS_VIOLATION);
             }
             if let Some(float) = float {
-                crate::wow::set_float(&float);
+                crate::wow::float_on_return(crate::suspend::call_at(), float.whole);
             }
             Ok(())
         };
@@ -392,6 +395,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if index >= TLS_SLOTS + TLS_EXPANSION_SLOTS {
                 return Ok(());
             }
+            // 32 位程序的只清 32 位那一份：64 位那份里小号的几格是 wow64.dll、wow64cpu.dll 自己的（1 号指着 32 位的现场）
+            if base_nt::wow::is_on() {
+                self.zero_narrow_tls_cell(index);
+                return Ok(());
+            }
             for thread in Thread::all() {
                 let teb = thread.teb();
                 if teb == 0 {
@@ -406,9 +414,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     }
                 };
                 self.memory.write(cell, &0u64.to_le_bytes());
-            }
-            if base_nt::wow::is_on() {
-                self.zero_narrow_tls_cell(index);
             }
             Ok(())
         };

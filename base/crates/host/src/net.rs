@@ -921,9 +921,10 @@ impl Socket {
         // 没放下的只有 WSARecvMsg 从标志里看得出来（Net/recvmsg_cut），WSARecvFrom 的标志是 0（Net/udp_too_long）
         let mut flags = if got.cut && call.control != 0 { socket::MSG_TRUNC } else { 0 };
         if call.control != 0 {
-            let mut head = [0; 16];
+            let narrow = base_nt::wow::is_on();
+            let mut head = vec![0; 2 * socket::wide_of(narrow)];
             if memory.read(call.control, &mut head) {
-                let to = socket::buffers(&head)[0];
+                let to = socket::buffers(&head, narrow)[0];
                 let control = mac::control(&got.control, to.length as usize);
                 memory.write(to.at, &control.bytes);
                 memory.write(call.control, &control.needed.to_ne_bytes());

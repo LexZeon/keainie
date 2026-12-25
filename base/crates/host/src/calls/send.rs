@@ -101,8 +101,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if owner == me {
             return self.call_procedure(hwnd, message, wparam, lparam, &[], ansi).map(|(result, _)| result);
         }
-        let letter = Letter::new(hwnd, message, wparam, lparam, &[], ansi, How::Wait, me);
-        self.deliver(owner, Arc::new(letter), None).ok().map(|(result, _)| result)
+        let letter = self.letter(hwnd, message, wparam, lparam, ansi, How::Wait, me);
+        self.deliver(owner, Arc::new(letter), None)
+            .ok()
+            .map(|answer| self.written_back(message, wparam, lparam, answer))
     }
 
     /// 让 `owner` 那条线程调它的窗口 `hwnd` 的窗口过程，等它答
@@ -161,7 +163,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 不等答的一条，排进窗口那条线程的队列，自己的窗口也排着（InSendMessageEx 是 ISMEX_NOTIFY）
     pub(super) fn notify_later(&self, hwnd: u32, message: u32, wparam: u64, lparam: u64) {
         let Some(owner) = self.window_thread()(hwnd) else { return };
-        let letter = Letter::new(hwnd, message, wparam, lparam, &[], false, How::Notify, Self::thread_id());
+        let letter = self.letter(hwnd, message, wparam, lparam, false, How::Notify, Self::thread_id());
         self.drop_off(owner, &Arc::new(letter));
     }
 
@@ -213,7 +215,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if owner == me {
             self.send(hwnd, message, wparam, lparam);
         } else {
-            let letter = Letter::new(hwnd, message, wparam, lparam, &[], false, How::Notify, me);
+            let letter = self.letter(hwnd, message, wparam, lparam, false, How::Notify, me);
             self.drop_off(owner, &Arc::new(letter));
         }
     }
@@ -584,8 +586,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let answer = self.call_procedure(full, message, wparam, lparam, &[], ansi);
                 return answer.map(|(result, _)| result).ok_or(Failure::Lost);
             }
-            let letter = Letter::new(full, message, wparam, lparam, &[], ansi, How::Wait, me);
-            self.deliver(owner, Arc::new(letter), Some(patience)).map(|(result, _)| result)
+            let letter = self.letter(full, message, wparam, lparam, ansi, How::Wait, me);
+            let answer = self.deliver(owner, Arc::new(letter), Some(patience))?;
+            Ok(self.written_back(message, wparam, lparam, answer))
         };
         let owner_of = |hwnd: u64| self.windows.full(hwnd).zip(self.windows.with(hwnd, |w| w.thread));
         let answer = if hwnd == HWND_BROADCAST {
@@ -640,7 +643,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let one = |full: u32| -> bool {
             let Some(owner) = self.windows.with(u64::from(full), |w| w.thread) else { return false };
             if owner != me {
-                return self.drop_off(owner, &Arc::new(Letter::new(full, message, wparam, lparam, &[], ansi, how, me)));
+                return self.drop_off(owner, &Arc::new(self.letter(full, message, wparam, lparam, ansi, how, me)));
             }
             let result = self.call_procedure(full, message, wparam, lparam, &[], ansi).map_or(0, |(result, _)| result);
             if let How::Callback { callback, data } = how {

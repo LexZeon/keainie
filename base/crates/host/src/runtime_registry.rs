@@ -104,8 +104,12 @@ pub fn build(system: &Path, own: &Own, verbose: bool) -> (Vec<u8>, Count) {
     tree.register(&(own.keys)());
     run_scripts(&mut tree, system, false, &mut count, verbose);
     run_scripts(&mut tree, &crate::run::narrow_folder(system), true, &mut count, verbose);
-    if system.join("windowscodecs.dll").exists() {
+    for (folder, low) in [(system.to_path_buf(), false), (crate::run::narrow_folder(system), true)] {
+        if !folder.join("windowscodecs.dll").exists() {
+            continue;
+        }
         match base_nt::wic::steps() {
+            Some(steps) if low => tree.register_low(&steps),
             Some(steps) => tree.register(&steps),
             None => count.failed += 1,
         }
@@ -194,15 +198,32 @@ fn to_register(system: &Path) -> Vec<String> {
     names
 }
 
+/// 要叫的一个 dll：哪个文件夹里的、叫什么
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Dll {
+    low: bool,
+    name: String,
+}
+
+impl std::fmt::Display for Dll {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}{}", self.name, if self.low { "（32 位）" } else { "" })
+    }
+}
+
+fn said_together(dlls: &[Dll]) -> String {
+    dlls.iter().map(Dll::to_string).collect::<Vec<_>>().join("、")
+}
+
 /// 真的叫 dll 登记自己的结果。没有要叫的，三样都是空的
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Registered {
     /// 登记完的种子。子进程没有自己正常结束的（被杀了、卡住了、崩了）没有
     seed: Option<Vec<u8>>,
     /// 没登记上、下回再叫也许就行的：装不进来、没轮到、子进程没正常结束
-    missing: Vec<String>,
+    missing: Vec<Dll>,
     /// 叫过了、自己答登记不成的，再叫也一样（现在的 winevulkan.dll 每次都是）
-    refused: Vec<String>,
+    refused: Vec<Dll>,
 }
 
 /// 交给 regsvr32 的名字：完整的 Windows 路径。只给文件名的话，它从自己所在的文件夹（Mac 上运行时的路径，在 Z: 上）装 dll，
@@ -213,35 +234,37 @@ fn windows_path(name: &str, low: bool) -> String {
 
 /// 照 regsvr32 说的（`/s` 时每个 dll 在标准错误里说一行，固定是英文）分出没登记上的、自己答不成的。
 /// 装不进来的（Failed to load）它当场就退出，后面的都没轮到
-fn sort_out(names: Vec<String>, low: bool, said: &str) -> (Vec<String>, Vec<String>) {
+fn sort_out(dlls: Vec<Dll>, said: &str) -> (Vec<Dll>, Vec<Dll>) {
     let (mut missing, mut refused) = (Vec::new(), Vec::new());
-    for name in names {
-        let quoted = format!("'{}'", windows_path(&name, low));
+    for dll in dlls {
+        let quoted = format!("'{}'", windows_path(&dll.name, dll.low));
         let line = said.lines().find(|line| line.starts_with("regsvr32: ") && line.contains(&quoted));
         match line {
             Some(line) if line.starts_with("regsvr32: Successfully registered") => {}
-            Some(line) if !line.starts_with("regsvr32: Failed to load") => refused.push(name),
-            _ => missing.push(name),
+            Some(line) if !line.starts_with("regsvr32: Failed to load") => refused.push(dll),
+            _ => missing.push(dll),
         }
     }
     (missing, refused)
 }
 
-/// 两批 dll 都真的登记一遍（见文件头）：先 64 位的，32 位的接着它登记完的
-fn registered_for_real(system: &Path, scratch: &Path) -> Registered {
-    let mut done = register_folder(system, system, None, scratch);
-    let low = register_folder(system, &crate::run::narrow_folder(system), done.seed.as_deref(), scratch);
+/// 两批 dll 都真的登记一遍（见文件头）：先 64 位的，32 位的接着它登记完的。都从 `from` 接着登记，哪一批没跑成，它那边就还是
+/// `from` 里的样子。`only` 是上回没登记上的那些，只补它们
+fn registered_for_real(system: &Path, scratch: &Path, from: &[u8], only: Option<&[Dll]>) -> Registered {
+    let mut done = register_folder(system, false, from, only, scratch);
+    let low = register_folder(system, true, done.seed.as_deref().unwrap_or(from), only, scratch);
     done.seed = low.seed.or(done.seed);
-    let named = |name: String| format!("{name}（32 位）");
-    done.missing.extend(low.missing.into_iter().map(named));
-    done.refused.extend(low.refused.into_iter().map(named));
+    done.missing.extend(low.missing);
+    done.refused.extend(low.refused);
     done
 }
 
-/// 另开一个底座进程，叫 `folder` 里那些 dll 的 DllRegisterServer。`from` 是接着哪个种子登记
-fn register_folder(system: &Path, folder: &Path, from: Option<&[u8]>, scratch: &Path) -> Registered {
-    let names = to_register(folder);
-    let (regsvr32, low) = (folder.join("regsvr32.exe"), folder != system);
+/// 另开一个底座进程，叫 64 位或者 32 位（`low`）那个文件夹里那些 dll 的 DllRegisterServer
+fn register_folder(system: &Path, low: bool, from: &[u8], only: Option<&[Dll]>, scratch: &Path) -> Registered {
+    let folder = if low { crate::run::narrow_folder(system) } else { system.to_path_buf() };
+    let mut names: Vec<Dll> = to_register(&folder).into_iter().map(|name| Dll { low, name }).collect();
+    names.retain(|dll| only.is_none_or(|only| only.contains(dll)));
+    let regsvr32 = folder.join("regsvr32.exe");
     if names.is_empty() || !regsvr32.is_file() {
         return Registered::default();
     }
@@ -250,11 +273,11 @@ fn register_folder(system: &Path, folder: &Path, from: Option<&[u8]>, scratch: &
     for file in [scratch, &log, &start] {
         let _ = std::fs::remove_file(file);
     }
-    if from.is_some_and(|from| std::fs::write(&start, from).is_err()) {
+    if std::fs::write(&start, from).is_err() {
         return Registered { seed: None, missing: names, refused: Vec::new() };
     }
-    let paths: Vec<String> = names.iter().map(|name| windows_path(name, low)).collect();
-    let seed = register_apart(&system.join("ntdll.dll"), &regsvr32, &paths, from.map(|_| &*start), scratch, &log);
+    let paths: Vec<String> = names.iter().map(|dll| windows_path(&dll.name, low)).collect();
+    let seed = register_apart(&system.join("ntdll.dll"), &regsvr32, &paths, &start, scratch, &log);
     let said = std::fs::read(&log).unwrap_or_default();
     for file in [scratch, &log, &start] {
         let _ = std::fs::remove_file(file);
@@ -262,7 +285,7 @@ fn register_folder(system: &Path, folder: &Path, from: Option<&[u8]>, scratch: &
     if seed.is_none() {
         return Registered { seed, missing: names, refused: Vec::new() };
     }
-    let (missing, refused) = sort_out(names, low, &String::from_utf8_lossy(&said));
+    let (missing, refused) = sort_out(names, &String::from_utf8_lossy(&said));
     Registered { seed, missing, refused }
 }
 
@@ -271,21 +294,18 @@ fn register_apart(
     ntdll: &Path,
     regsvr32: &Path,
     paths: &[String],
-    from: Option<&Path>,
+    from: &Path,
     scratch: &Path,
     log: &Path,
 ) -> Option<Vec<u8>> {
     let nothing = std::process::Stdio::null;
-    let mut child = std::process::Command::new(std::env::current_exe().ok()?);
-    if let Some(from) = from {
-        child.env(FROM, from);
-    }
-    let mut child = child
+    let mut child = std::process::Command::new(std::env::current_exe().ok()?)
         .arg("--ntdll-start")
         .args([ntdll, regsvr32])
         .arg("/s")
         .args(paths)
         .env(SAVE, scratch)
+        .env(FROM, from)
         .env("KEAINIE_BASE_HEADLESS", "1")
         .env_remove("KEAINIE_BASE_STAGE")
         .env_remove("KEAINIE_BASE_VERBOSE")
@@ -311,12 +331,13 @@ fn register_apart(
 }
 
 /// 种子文件开头：认得的格式。后面跟试过几次还没登记全（全了是 0，[`worth_another`]）、
-/// 「是哪个运行时、哪个用户的」那段字的长度和字，再后面是种子
-const MAGIC: &[u8; 8] = b"KNSEED05";
+/// 「是哪个运行时、哪个用户的」那段字、还没登记上的 dll（一行一个，32 位的前面有个 `*`），两段都是长度在前，再后面是种子
+const MAGIC: &[u8; 8] = b"KNSEED06";
 
 /// 盘上存着的、就是 `identity` 的那一份
 struct Kept {
     tries: u32,
+    missing: Vec<Dll>,
     seed: Held,
 }
 
@@ -325,13 +346,22 @@ impl Kept {
         // 换新的是换名字（[`seed_with`]），映射着的这个文件不会再变
         let file = Mapped::new(&std::fs::File::open(cache).ok()?)?;
         let (tries, rest) = file.bytes().strip_prefix(MAGIC)?.split_first_chunk::<4>()?;
-        let seed = rest.strip_prefix(&(identity.len() as u32).to_le_bytes())?.strip_prefix(identity.as_bytes())?;
+        let rest = rest.strip_prefix(&(identity.len() as u32).to_le_bytes())?.strip_prefix(identity.as_bytes())?;
+        let (length, rest) = rest.split_first_chunk::<4>()?;
+        let (missing, seed) = rest.split_at_checked(u32::from_le_bytes(*length) as usize)?;
+        let missing = std::str::from_utf8(missing).ok()?.lines().map(|line| match line.strip_prefix('*') {
+            Some(name) => Dll { low: true, name: name.into() },
+            None => Dll { low: false, name: line.into() },
+        });
+        let missing = missing.collect();
         let (tries, skip) = (u32::from_le_bytes(*tries), file.bytes().len() - seed.len());
-        (!seed.is_empty()).then(|| Kept { tries, seed: Arc::new(Placed { file, skip }) })
+        (!seed.is_empty()).then(|| Kept { tries, missing, seed: Arc::new(Placed { file, skip }) })
     }
-    fn file(tries: u32, identity: &str, seed: &[u8]) -> Vec<u8> {
-        let length = (identity.len() as u32).to_le_bytes();
-        [MAGIC, &tries.to_le_bytes()[..], &length, identity.as_bytes(), seed].concat()
+    fn file(tries: u32, identity: &str, missing: &[Dll], seed: &[u8]) -> Vec<u8> {
+        let missing: String = missing.iter().map(|d| format!("{}{}\n", if d.low { "*" } else { "" }, d.name)).collect();
+        let length = |text: &str| (text.len() as u32).to_le_bytes();
+        let (one, two) = (length(identity), length(&missing));
+        [MAGIC, &tries.to_le_bytes()[..], &one, identity.as_bytes(), &two, missing.as_bytes(), seed].concat()
     }
 }
 
@@ -482,17 +512,17 @@ pub fn seed(system: &Path, own: &Own, cache: &Path, verbose: bool) -> (Held, Opt
 /// 和 [`seed`] 一样，指纹（[`fingerprint`]）已经查过了
 pub fn seed_known(system: &Path, print: Option<&str>, own: &Own, cache: &Path, verbose: bool) -> (Held, Option<Count>) {
     let scratch: PathBuf = cache.with_extension(format!("{}.registered", std::process::id()));
-    seed_with(system, print, own, cache, verbose, || registered_for_real(system, &scratch))
+    seed_with(system, print, own, cache, verbose, |from, only| registered_for_real(system, &scratch, from, only))
 }
 
-/// [`seed_known`] 的本体：`register` 是真的登记一遍的办法
+/// [`seed_known`] 的本体：`register` 是真的登记一遍的办法（从哪个种子接着、只补哪些，见 [`registered_for_real`]）
 fn seed_with(
     system: &Path,
     print: Option<&str>,
     own: &Own,
     cache: &Path,
     verbose: bool,
-    register: impl FnOnce() -> Registered,
+    register: impl FnOnce(&[u8], Option<&[Dll]>) -> Registered,
 ) -> (Held, Option<Count>) {
     if is_registering() {
         let from = std::env::var_os(FROM).and_then(|from| std::fs::read(from).ok());
@@ -515,8 +545,15 @@ fn seed_with(
         }
         kept => kept,
     };
-    let (scripts, count) = build(system, own, verbose);
-    let done = register();
+    // 上回没登记全的接着它补：重来一遍的话，这回哪个没登记上，上回登记上了的也没了
+    let (before, tried, only, count): (Held, _, _, _) = match kept {
+        Some(kept) => (kept.seed, kept.tries, Some(kept.missing), Count::default()),
+        None => {
+            let (scripts, count) = build(system, own, verbose);
+            (Arc::new(scripts), 0, None, count)
+        }
+    };
+    let done = register((*before).as_ref(), only.as_deref());
     let mut tries = 0;
     if !done.missing.is_empty() {
         // 同时开着的别的程序可能登记全了：用它的，不拿没登记全的盖掉
@@ -524,25 +561,20 @@ fn seed_with(
         if let Some(whole) = whole {
             return (whole.seed, Some(count));
         }
-        tries = kept.as_ref().map_or(0, |kept| kept.tries).saturating_add(1);
+        tries = tried.saturating_add(1);
         eprintln!(
             "底座：运行时的 {} 个 dll 没登记上，它们的 COM 类（比如解 PNG 的）这回用不了，{}：{}",
             done.missing.len(),
             if tries < TRIES { "下次启动再试" } else { "过一天再试" },
-            done.missing.join("、")
+            said_together(&done.missing)
         );
     }
     if verbose && !done.refused.is_empty() {
-        eprintln!("底座：这几个 dll 自己答登记不成：{}", done.refused.join("、"));
+        eprintln!("底座：这几个 dll 自己答登记不成：{}", said_together(&done.refused));
     }
-    // 这回没跑成的，上回登记了一部分的也比只有脚本的强
-    let bytes: Held = match (done.seed, kept) {
-        (Some(registered), _) => Arc::new(registered),
-        (None, Some(kept)) => kept.seed,
-        (None, None) => Arc::new(scripts),
-    };
+    let bytes: Held = done.seed.map_or(before, |registered| Arc::new(registered));
     if let Some(identity) = identity {
-        let file = Kept::file(tries, &identity, (*bytes).as_ref());
+        let file = Kept::file(tries, &identity, &done.missing, (*bytes).as_ref());
         // 先写到旁边再换名字：几个进程一起写也不会读到写了一半的
         let temporary = cache.with_extension(format!("{}.tmp", std::process::id()));
         let saved = std::fs::write(&temporary, &file).and_then(|()| std::fs::rename(&temporary, cache));
@@ -560,6 +592,23 @@ fn seed_with(
 mod tests {
     use super::*;
     use base_nt::registry::Registry;
+
+    fn high(name: &str) -> Dll {
+        Dll { low: false, name: name.into() }
+    }
+
+    /// 盘上记着还差哪些：32 位的和 64 位的同名也分得开
+    #[test]
+    fn what_is_missing_is_kept_with_the_seed() {
+        let folder = folder("missing");
+        let missing = [high("a.dll"), Dll { low: true, name: "a.dll".into() }];
+        std::fs::write(folder.join("seed"), Kept::file(2, "这个\n运行时", &missing, b"seed")).unwrap();
+        let kept = Kept::read(&folder.join("seed"), "这个\n运行时").unwrap();
+        assert_eq!((kept.tries, &kept.missing[..], (*kept.seed).as_ref()), (2, &missing[..], &b"seed"[..]));
+        assert!(Kept::read(&folder.join("seed"), "别的运行时").is_none());
+        assert_eq!(said_together(&missing), "a.dll、a.dll（32 位）");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 
     fn of(user: &str) -> Own<'_> {
         Own { user, print: String::new(), keys: &Vec::new }
@@ -598,7 +647,11 @@ mod tests {
         let inf = "[RegisterDllsSection]\n11,,one.dll,1\n11,,mscoree.dll,1\n11,,missing.dll,1\n";
         std::fs::write(root.join("share").join("wine").join("wine.inf"), inf).unwrap();
         assert_eq!(to_register(&system), ["one.dll"]);
-        assert_eq!(registered_for_real(&system, &root.join("scratch")), Registered::default(), "没有 regsvr32");
+        assert_eq!(
+            registered_for_real(&system, &root.join("scratch"), b"", None),
+            Registered::default(),
+            "没有 regsvr32"
+        );
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -615,7 +668,7 @@ mod tests {
         assert!(built.is_none(), "第二次直接读");
         assert_eq!((*first).as_ref(), (*again).as_ref());
         assert!(seed(&system, &of("S-1-5-21-2"), &cache, false).1.is_some(), "用户换了重跑");
-        std::fs::write(&cache, b"KNSEED05broken").unwrap();
+        std::fs::write(&cache, b"KNSEED06broken").unwrap();
         assert!(seed(&system, &of("S-1-5-21-2"), &cache, false).1.is_some(), "坏了重跑");
         assert!(seed(&system, &of("S-1-5-21-2"), &cache, false).1.is_none());
         // 系统自带的登记项变了（底座换了版本、电脑名换了）也重跑，摆进去的读得到
@@ -639,19 +692,19 @@ mod tests {
     /// 每个 dll 都要有交代：说登记好了的、自己答不成的算；装不进来的、没轮到的不算。头一样是真的 regsvr32 说的
     #[test]
     fn every_dll_has_to_be_accounted_for() {
-        let names = || ["shell32.dll", "cryptdlg.dll", "winevulkan.dll", "l3codecx.ax"].map(String::from).to_vec();
+        let names = || ["shell32.dll", "cryptdlg.dll", "winevulkan.dll", "l3codecx.ax"].map(high).to_vec();
         let said = "regsvr32: Successfully registered DLL 'C:\\windows\\system32\\shell32.dll'\r\n\
                     底座：不装 unix 库 /x/winegstreamer.so\n\
                     regsvr32: Successfully registered DLL 'C:\\windows\\system32\\cryptdlg.dll'\n\
                     regsvr32: Failed to register DLL 'C:\\windows\\system32\\winevulkan.dll'\n\
                     regsvr32: 'DllRegisterServer' not implemented in DLL 'C:\\windows\\system32\\l3codecx.ax'\n";
-        let refused = ["winevulkan.dll", "l3codecx.ax"].map(String::from).to_vec();
-        assert_eq!(sort_out(names(), false, said), (Vec::new(), refused));
+        let refused = ["winevulkan.dll", "l3codecx.ax"].map(high).to_vec();
+        assert_eq!(sort_out(names(), said), (Vec::new(), refused));
         // 装不进 cryptdlg.dll，regsvr32 当场退出
         let said = "regsvr32: Successfully registered DLL 'C:\\windows\\system32\\shell32.dll'\n\
                     regsvr32: Failed to load DLL 'C:\\windows\\system32\\cryptdlg.dll'\n";
-        assert_eq!(sort_out(names(), false, said), (names()[1..].to_vec(), Vec::new()));
-        assert_eq!(sort_out(names(), false, ""), (names(), Vec::new()));
+        assert_eq!(sort_out(names(), said), (names()[1..].to_vec(), Vec::new()));
+        assert_eq!(sort_out(names(), ""), (names(), Vec::new()));
     }
 
     /// 没登记全的种子这回照用，下次启动再试；以前当成好的一直用下去，那些 COM 类再也没有了
@@ -663,31 +716,51 @@ mod tests {
         let cache = folder.join("seed");
         let user = "S-1-5-21-1";
         let print = fingerprint(&system);
-        let start = |register: &dyn Fn() -> Registered| {
+        let start = |register: &dyn Fn(&[u8], Option<&[Dll]>) -> Registered| {
             let (seed, built) = seed_with(&system, print.as_deref(), &of(user), &cache, false, register);
             ((*seed).as_ref().to_vec(), built.is_some())
         };
-        let not_again = || -> Registered { panic!("不该再登记") };
+        let not_again = |_: &[u8], _: Option<&[Dll]>| -> Registered { panic!("不该再登记") };
         let registered = |seed: &[u8], missing: &[&str]| Registered {
             seed: (!seed.is_empty()).then(|| seed.to_vec()),
-            missing: missing.iter().map(ToString::to_string).collect(),
-            refused: vec!["winevulkan.dll".into()],
+            missing: missing.iter().map(|name| high(name)).collect(),
+            refused: vec![high("winevulkan.dll")],
         };
         let scripts = build(&system, &of(user), false).0;
         // 没跑成（被杀、卡住）：只有脚本的；只跑了一半：用那一半的；又没跑成：还用那一半的
-        assert_eq!(start(&|| registered(b"", &["a.dll", "b.dll"])), (scripts, true));
-        assert_eq!(start(&|| registered(b"half", &["b.dll"])), (b"half".to_vec(), true));
-        assert_eq!(start(&|| registered(b"", &["a.dll", "b.dll"])), (b"half".to_vec(), true));
+        // 每回都接着上回的，只补上回没登记上的
+        let both = [high("a.dll"), high("b.dll")];
+        assert_eq!(
+            start(&|from, only| {
+                assert_eq!((from, only), (&scripts[..], None));
+                registered(b"", &["a.dll", "b.dll"])
+            }),
+            (scripts.clone(), true)
+        );
+        assert_eq!(
+            start(&|from, only| {
+                assert_eq!((from, only), (&scripts[..], Some(&both[..])));
+                registered(b"half", &["b.dll"])
+            }),
+            (b"half".to_vec(), true)
+        );
+        assert_eq!(
+            start(&|from, only| {
+                assert_eq!((from, only), (&b"half"[..], Some(&both[1..])));
+                registered(b"", &["b.dll"])
+            }),
+            (b"half".to_vec(), true)
+        );
         // 试够了就先不试，过一天再试一回；还不成，再过一天
         assert_eq!(start(&not_again), (b"half".to_vec(), false));
         let a_day_ago = std::time::SystemTime::now() - AGAIN;
         let age = || std::fs::File::options().append(true).open(&cache).unwrap().set_modified(a_day_ago).unwrap();
         age();
-        assert_eq!(start(&|| registered(b"", &["a.dll"])), (b"half".to_vec(), true));
+        assert_eq!(start(&|_, _| registered(b"", &["b.dll"])), (b"half".to_vec(), true));
         assert_eq!(start(&not_again), (b"half".to_vec(), false));
         // 全了就一直用，多久都不再跑；自己答不成的不算没登记全
         age();
-        assert_eq!(start(&|| registered(b"whole", &[])), (b"whole".to_vec(), true));
+        assert_eq!(start(&|_, _| registered(b"whole", &[])), (b"whole".to_vec(), true));
         age();
         assert_eq!(start(&not_again), (b"whole".to_vec(), false));
         std::fs::remove_dir_all(&folder).unwrap();
@@ -700,17 +773,17 @@ mod tests {
         let (system, cache) = (folder.join("system32"), folder.join("seed"));
         std::fs::create_dir_all(&system).unwrap();
         let print = fingerprint(&system);
-        let start = |register: &dyn Fn() -> Registered| {
+        let start = |register: &dyn Fn(&[u8], Option<&[Dll]>) -> Registered| {
             let seed = seed_with(&system, print.as_deref(), &of("S-1-5-21-1"), &cache, false, register).0;
             (*seed).as_ref().to_vec()
         };
-        let whole = || Registered { seed: Some(b"whole".to_vec()), ..Registered::default() };
-        let seed = start(&|| {
+        let whole = |_: &[u8], _: Option<&[Dll]>| Registered { seed: Some(b"whole".to_vec()), ..Registered::default() };
+        let seed = start(&|_, _| {
             start(&whole);
-            Registered { seed: None, missing: vec!["a.dll".into()], refused: Vec::new() }
+            Registered { seed: None, missing: vec![high("a.dll")], refused: Vec::new() }
         });
         assert_eq!(seed, b"whole");
-        assert_eq!(start(&|| panic!("不该再登记")), b"whole");
+        assert_eq!(start(&|_, _| panic!("不该再登记")), b"whole");
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

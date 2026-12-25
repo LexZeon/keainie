@@ -587,7 +587,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let skip = u64::from(offset) & 0xffff;
                 let call = base_nt::space::MapView {
                     base: 0,
-                    zero_bits: 0,
+                    zero_bits: base_nt::wow::zero_bits(),
                     commit_size: 0,
                     offset: u64::from(offset) - skip,
                     size: skip + size,

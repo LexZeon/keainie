@@ -10,7 +10,9 @@
 #include <mswsock.h>
 #include <windows.h>
 #include <winternl.h>
+#include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 static int err(int r) { return r == SOCKET_ERROR ? WSAGetLastError() : 0; }
 #define ANS(name, ...) (printf("Net/" name "\t" __VA_ARGS__), printf("\n"), fflush(stdout))

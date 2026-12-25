@@ -131,13 +131,16 @@ pub enum Divisor {
 /// 照「Instruction Format」和「64-Bit Mode」两节，只认 64 位模式。`byte(i)` 给指令的第 i 个字节，`registers` 按编码的顺序
 /// （rax、rcx、rdx、rbx、rsp、rbp、rsi、rdi、r8～r15），`rip` 是这条指令的地址。
 /// 不是这几种指令、或者带 fs、gs 段前缀（基址要另外问），答 None。
-pub fn divisor(byte: impl Fn(usize) -> u8, registers: &[u64; 16], rip: u64) -> Option<Divisor> {
+pub fn divisor(byte: impl Fn(usize) -> u8, registers: &[u64; 16], rip: u64, narrow: bool) -> Option<Divisor> {
     let (mut i, mut rex, mut operand_16, mut address_32) = (0, 0u8, false, false);
     let opcode = loop {
         match byte(i) {
-            0x40..=0x4f => rex = byte(i),
+            // 32 位代码里这些是 inc、dec
+            0x40..=0x4f if !narrow => rex = byte(i),
             // REX 要紧挨着操作码，后面再有前缀它就不算了
             0x66 => (operand_16, rex) = (true, 0),
+            // 32 位代码里是 16 位的寻址，编译器不出
+            0x67 if narrow => return None,
             0x67 => (address_32, rex) = (true, 0),
             0x26 | 0x2e | 0x36 | 0x3e | 0xf0 | 0xf2 | 0xf3 => rex = 0,
             0x64 | 0x65 => return None,
@@ -183,6 +186,9 @@ pub fn divisor(byte: impl Fn(usize) -> u8, registers: &[u64; 16], rip: u64) -> O
         } else {
             indexed.wrapping_add(registers[usize::from(base + extend(1))])
         }
+    } else if rm == 5 && mode == 0 && narrow {
+        // 32 位代码里就是后面那个地址
+        0
     } else if rm == 5 && mode == 0 {
         // 相对 rip：从下一条指令算起，这条指令到 4 字节位移就完了（div、idiv 不带立即数）
         rip.wrapping_add(at as u64 + 4)
@@ -199,7 +205,7 @@ pub fn divisor(byte: impl Fn(usize) -> u8, registers: &[u64; 16], rip: u64) -> O
         _ => 0,
     };
     address = address.wrapping_add(displacement as u64);
-    if address_32 {
+    if address_32 || narrow {
         address &= u64::from(u32::MAX);
     }
     Some(Divisor::Memory(address, size))
@@ -259,7 +265,23 @@ mod tests {
     }
 
     fn divisor_of(bytes: &[u8]) -> Option<Divisor> {
-        divisor(|i| bytes[i], &registers(), 0x1000)
+        divisor(|i| bytes[i], &registers(), 0x1000, false)
+    }
+
+    /// 32 位代码的写法不一样的几处（Intel 手册卷 2「32-Bit Addressing Forms」）
+    #[test]
+    fn the_divisor_of_a_32_bit_divide() {
+        let narrow = |bytes: &[u8], registers: &[u64; 16]| divisor(|i| bytes[i], registers, 0x1000, true);
+        let mut own = registers();
+        // idiv dword ptr [0x00412010]：就是这个地址，不是相对 rip
+        assert_eq!(narrow(&[0xf7, 0x3d, 0x10, 0x20, 0x41, 0], &own), Some(Divisor::Memory(0x41_2010, 4)));
+        // 下标是负的：算到 32 位为止。div dword ptr [ecx + eax*4 - 8]
+        (own[0], own[1]) = (0xffff_ffff, 0x40_0000);
+        assert_eq!(narrow(&[0xf7, 0x74, 0x81, 0xf8], &own), Some(Divisor::Memory(0x3f_fff4, 4)));
+        assert_eq!(narrow(&[0xf7, 0xf9], &own), Some(Divisor::Value(0x40_0000)));
+        // inc eax、16 位寻址的：不是认得的写法
+        assert_eq!(narrow(&[0x40, 0xf7, 0xf9], &own), None);
+        assert_eq!(narrow(&[0x67, 0xf7, 0x3e, 0, 0], &own), None);
     }
 
     #[test]

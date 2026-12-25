@@ -390,14 +390,25 @@ pub struct OpenKey {
     key: Arc<Key>,
     /// 第几次打开，不会重
     id: u64,
-    /// 明说要看 64 位那一边开的（[`view`]）：32 位程序从这里写的字照原样
+    /// 看着 64 位那一边开的（[`view`]）：32 位程序从这里写的字照原样，往下开的还在那边
     high: bool,
 }
 
 impl OpenKey {
     pub fn new(key: Arc<Key>, access: u32) -> OpenKey {
+        OpenKey::below(key, access, false)
+    }
+
+    /// 从另一次打开往下开的：`high` 是那一次看着 64 位那边（[`OpenKey::is_high`]）
+    pub fn below(key: Arc<Key>, access: u32, high: bool) -> OpenKey {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        OpenKey { key, id: NEXT.fetch_add(1, Ordering::Relaxed), high: access & view::KEY_WOW64_64KEY != 0 }
+        let high = access & view::KEY_WOW64_64KEY != 0
+            || high && access & view::KEY_WOW64_32KEY == 0 && view::stays_high(&key.path());
+        OpenKey { key, id: NEXT.fetch_add(1, Ordering::Relaxed), high }
+    }
+
+    pub fn is_high(&self) -> bool {
+        self.high
     }
 
     /// 32 位程序往这里写 `kind` 这种的 `data`：开头是程序文件夹这些的，换成 32 位那边的（[`view::reword`]）
@@ -1049,15 +1060,8 @@ impl Registry {
                 (Arc::clone(&self.root), rest)
             }
         };
-        let mut parts: Vec<&[u16]> =
-            if rest.is_empty() { Vec::new() } else { rest.split(|&unit| unit == BACKSLASH).collect() };
-        if parts.last().is_some_and(|part| part.is_empty()) {
-            parts.pop();
-        }
-        if parts.iter().any(|part| part.is_empty()) {
-            return Err(Status::OBJECT_NAME_INVALID);
-        }
-        Ok((key, parts))
+        // 中间、结尾多几个「\\」真 Windows 都收（wowmark.c 的 native_twice_root、native_end_twice_whole）
+        Ok((key, rest.split(|&unit| unit == BACKSLASH).filter(|part| !part.is_empty()).collect()))
     }
 
     /// `NtOpenKey`、`NtOpenKeyEx` 打开一把键。一段段往下找，哪一段没有都是 C0000034（NtOpenKey/missing、

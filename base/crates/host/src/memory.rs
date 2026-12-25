@@ -477,8 +477,9 @@ fn divisor_is_zero(machine: &libc::__darwin_mcontext64) -> bool {
         ss.__r11, ss.__r12, ss.__r13, ss.__r14, ss.__r15,
     ];
     let rip = ss.__rip;
+    let narrow = ss.__cs != u64::from(crate::suspend::segments_here().cs);
     // 安全：CPU 已经取到了这条指令；divisor 只读到这条指令里的字节
-    match divisor(|i| unsafe { *((rip + i as u64) as *const u8) }, &registers, rip) {
+    match divisor(|i| unsafe { *((rip + i as u64) as *const u8) }, &registers, rip, narrow) {
         Some(Divisor::Value(value)) => value == 0,
         Some(Divisor::Memory(at, size)) => {
             let mut bytes = [0u8; 8];

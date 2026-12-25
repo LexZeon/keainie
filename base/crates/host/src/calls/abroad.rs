@@ -27,7 +27,7 @@ use base_nt::window::DESKTOP;
 use std::sync::PoisonError;
 use std::time::{Duration, Instant};
 
-const MESSAGE_CALL: &str = "NtUserMessageCall";
+pub(super) const MESSAGE_CALL: &str = "NtUserMessageCall";
 const POST: &str = "NtUserPostMessage";
 const FIND: &str = "NtUserFindWindowEx";
 const LIST: &str = "NtUserBuildHwndList";
