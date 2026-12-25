@@ -174,6 +174,18 @@ pub(crate) fn made(fd: std::os::fd::RawFd) {
 }
 
 impl State {
+    /// 文件夹里 `rest` 现在什么样。找不到的先问文件夹现在叫什么：刚搬走、还没跟过去的，照新地方再看一眼
+    fn look(&self, rest: &Path, name: Vec<u16>, flags: u32) -> Happened {
+        let one = look(&self.root.join(rest), name, flags);
+        if one.now.is_some() {
+            return one;
+        }
+        match self.place.first().and_then(|own| own.path()) {
+            Some(root) if root != self.root => look(&root.join(rest), one.name, flags),
+            _ => one,
+        }
+    }
+
     /// 攒着的交给 [`Watcher`]：界有了、列过了才交，界以前的扔掉
     fn sort_out(&mut self, started: Instant) {
         let (Some(cut), true, false) = (self.cut, self.listed, self.held.is_empty()) else { return };
@@ -225,7 +237,7 @@ impl Shared {
                         continue;
                     }
                     // 搬家以前的事也照现在的地方去看
-                    let one = look(&state.root.join(&rest), name, flags);
+                    let one = state.look(&rest, name, flags);
                     if next {
                         state.later.push((id, one));
                     } else {
@@ -804,6 +816,27 @@ mod tests {
         folder.delete("out/old");
         assert_eq!(until(&watch, &["2", "1", "3"]), ["2:old", "1:new", "3:new"]);
         assert_eq!(rest(&watch), Vec::<String>::new());
+    }
+
+    /// 搬了家、还没跟过去的时候才听到搬以前的事：文件还在，不能说成删了又建（Window/watch_moved）
+    #[test]
+    fn late_news_after_a_move_is_not_a_removal() {
+        unsafe extern "C" fn busy(_: *mut c_void) {
+            std::thread::sleep(Duration::from_millis(400));
+        }
+        let folder = Folder::new("late");
+        folder.write("in/kept");
+        let watch = folder.watch("in");
+        assert_eq!(rest(&watch), Vec::<String>::new());
+        streams::on_queue(busy, 0);
+        folder.rename("in", "out");
+        let stream = watch.shared.lock().stream;
+        watch.shared.heard(stream, vec![Said::Name("kept".into(), CREATED, u64::MAX)]);
+        assert_eq!(rest_now(&watch), Vec::<String>::new());
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(rest(&watch), Vec::<String>::new());
+        folder.delete("out/kept");
+        assert_eq!(until(&watch, &["2"]), ["2:kept"], "真删了照样报");
     }
 
     /// 换流的时候两条都在说：旧的说过的不再说一遍，旧的没赶上说的由新的补
