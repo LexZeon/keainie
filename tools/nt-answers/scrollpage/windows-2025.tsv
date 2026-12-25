@@ -1,0 +1,59 @@
+ScrollPage/hidden_0	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/hidden_page_0	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/hidden_1	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/hidden_page_1	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/hidden_2	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/hidden_page_2	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/hidden_3	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/hidden_page_3	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/hidden_4	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/hidden_page_4	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/hidden_5	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/hidden_page_5	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/hidden_6	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/hidden_page_6	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/hidden_7	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/hidden_page_7	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/hidden_8	46 83 14 47 5 got=1 0..20 page=14 pos=0 bar=1 width=183
+ScrollPage/hidden_page_8	got=1 0..20 page=14 pos=0 bar=1 width=183
+ScrollPage/hidden_9	46 83 14 47 5 got=1 0..20 page=0 pos=0 bar=1 width=183
+ScrollPage/hidden_page_9	got=1 0..20 page=0 pos=0 bar=1 width=183
+ScrollPage/hidden_10	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/hidden_page_10	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/shown_0	46 83 14 47 5 got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/shown_page_0	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/shown_1	46 83 14 47 5 got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/shown_page_1	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/shown_2	46 83 14 47 5 got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/shown_page_2	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/shown_3	46 83 14 47 5 got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/shown_page_3	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/shown_4	46 83 14 47 5 got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/shown_page_4	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/shown_5	46 83 14 47 5 got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/shown_page_5	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/shown_6	46 83 14 47 5 got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/shown_page_6	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/shown_7	46 83 14 47 5 got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/shown_page_7	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/shown_8	got=1 0..20 page=14 pos=0 bar=1 width=183
+ScrollPage/shown_page_8	got=1 0..20 page=14 pos=0 bar=1 width=183
+ScrollPage/shown_9	got=1 0..20 page=0 pos=0 bar=1 width=183
+ScrollPage/shown_page_9	got=1 0..20 page=0 pos=0 bar=1 width=183
+ScrollPage/shown_10	46 83 14 47 5 got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/shown_page_10	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/noredraw_0	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/noredraw_1	46 83 14 47 5 got=1 0..20 page=5 pos=0 bar=1 width=183
+ScrollPage/noredraw_2	46 83 14 47 5 got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/noredraw_3	got=1 0..20 page=5 pos=0 bar=1 width=183
+ScrollPage/noredraw_4	got=1 0..20 page=15 pos=0 bar=0 width=200
+ScrollPage/noredraw_5	got=1 0..20 page=5 pos=0 bar=1 width=200
+ScrollPage/noredraw_6	got=1 0..20 page=15 pos=0 bar=1 width=183
+ScrollPage/noredraw_7	got=1 0..20 page=5 pos=0 bar=1 width=183
+ScrollPage/loop_deep_1	12
+ScrollPage/loop_1	got=1 0..32 page=21 pos=0 bar=1 width=133
+ScrollPage/loop_deep_2	1
+ScrollPage/loop_2	got=1 0..21 page=5 pos=0 bar=1 width=133
+ScrollPage/loop_deep_3	12
+ScrollPage/loop_3	got=1 0..32 page=21 pos=0 bar=1 width=133
+ScrollPage/END	ok

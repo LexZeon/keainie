@@ -13,7 +13,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::metrics::Rect;
-use crate::region::{Region, RGN_AND, RGN_DIFF};
+use crate::region::{Region, RGN_AND, RGN_DIFF, RGN_OR};
 use crate::window::Near;
 
 /// 空矩形（宽或高不是正的）
@@ -80,35 +80,72 @@ pub struct Update {
 }
 
 /// 一个子窗口显示、隐藏、挪了、改了大小、没了，都是屏幕坐标
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Change {
-    /// 以前占的、现在占的；那时、这时看不见的是 None
-    pub was: Option<Rect>,
-    pub now: Option<Rect>,
+    /// 以前占的、现在占的（有形状的是形状那块，[`crate::window::Window::extent`]）；那时、这时看不见的是空的
+    pub was: Region,
+    pub now: Region,
     /// 现在占的里头，画面是从以前那里照搬过来的（文档「SetWindowPos」的 SWP_NOCOPYBITS：平时客户区的内容留着）
-    pub kept: Option<Rect>,
+    pub kept: Region,
     /// 它带 WS_CLIPSIBLINGS
     pub clips: bool,
 }
 
 impl Change {
     /// 父窗口里哪一块要重画（真 Windows 2025 的 `Window/thr_uncover_*`）：以前占的、现在占的，去掉照搬过来的。
-    /// 它带 WS_CLIPSIBLINGS 的，上面的兄弟 `above` 占着的本来就没它的份，也去掉；父窗口又带 WS_CLIPCHILDREN（`parent_clips`）的，
-    /// 现在占的归它自己画
-    pub fn bare(&self, parent_clips: bool, above: &[Rect]) -> Region {
-        let both: Vec<Rect> = self.was.into_iter().chain(self.now).collect();
-        let mut away: Vec<Rect> = self.kept.into_iter().collect();
-        if self.clips {
-            away.extend(above);
-            away.extend(self.now.filter(|_| parent_clips));
-        }
-        Region::from_rects(&both).combine(&Region::from_rects(&away), RGN_DIFF).unwrap_or_default()
+    /// 它带 WS_CLIPSIBLINGS 的，上面的兄弟占着的本来就没它的份，也去掉——`above` 头一个是以前在它上面的（只管旧地方），第二个是
+    /// 现在在它上面的（只管新地方）：一次既换次序又挪的，两边不一样（`Order/*`，tools/nt-answers/repaint.c）。
+    /// 父窗口又带 WS_CLIPCHILDREN（`parent_clips`）的，现在看得见的归它自己画
+    pub fn bare(&self, parent_clips: bool, above: (Vec<Region>, Vec<Region>)) -> Region {
+        let seen = |place: &Region, above: Vec<Region>| {
+            let above = if self.clips { Region::union_all(above) } else { Region::empty() };
+            place.combine(&above, RGN_DIFF).unwrap_or_default()
+        };
+        let (was, now) = (seen(&self.was, above.0), seen(&self.now, above.1));
+        let own = if self.clips && parent_clips { now.clone() } else { Region::empty() };
+        let away = own.combine(&self.kept, RGN_OR).unwrap_or_default();
+        was.combine(&now, RGN_OR).and_then(|both| both.combine(&away, RGN_DIFF)).unwrap_or_default()
     }
+}
+
+/// 摆过的窗口（挪了、改了大小、换了边框），都是屏幕坐标：哪些画面照搬过来，哪些露出来要重画
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Landing {
+    /// 照搬过来的，在落点上
+    pub kept: Region,
+    /// 以前占的、现在占的，去掉照搬过来的；本来就欠着要画的也在里头。落在窗口里的它要画、要擦，边框也画——WM_NCPAINT 的区域是整个这块，
+    /// 连窗口外面的（`MovePaint/part_plain_far` 的 -300,-250 是它以前在的地方）
+    pub bare: Region,
+}
+
+/// 照搬哪一块：落点上的矩形、从以前那里挪了多少
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Carried {
+    pub to: Rect,
+    pub by: (i32, i32),
+}
+
+/// 窗口摆过以后（文档「SetWindowPos」：平时客户区里还有用的内容搬到新的位置，不重画；真 Windows 2025 的 `MovePaint/*`、`MoveKid/*`、`MoveCut/*`）。
+/// `seen`：以前看得见的那块——伸在父窗口外面的、上面的兄弟盖着的没有对的画面，搬过来也要重画（`MoveCut/bottom_up`、`over_clips`）；
+/// `now`：现在看得见的；`carried`：照搬哪一块，不照搬的是 None；`pending`：本来就欠着的，跟着窗口挪过了，也不照搬（`MoveKid/part_plain_near`
+/// 里父窗口也要画那一块）
+pub fn landing(seen: &Region, now: &Region, carried: Option<Carried>, pending: &Region) -> Landing {
+    let kept = carried.and_then(|Carried { to, by }| {
+        let there = seen.offset(by.0, by.1).combine(now, RGN_AND)?.combine(&Region::rect(to), RGN_AND)?;
+        there.combine(pending, RGN_DIFF)
+    });
+    let kept = kept.unwrap_or_default();
+    let both = seen.combine(now, RGN_OR).unwrap_or_default();
+    let bare = both.combine(&kept, RGN_DIFF).unwrap_or(both);
+    Landing { kept, bare }
 }
 
 /// 窗口里要重画的 `bare` 分给它自己和看得见的子窗口 `children`（从上往下，[`crate::window::Windows::children_near`]），答它自己的、每个子窗口的。
 /// 它带 WS_CLIPCHILDREN（`clips`）的，带 WS_CLIPSIBLINGS 的子窗口把自己的拿走，下面的、它自己都不再画；别的重着画
-/// （真 Windows 2025 的 `Window/thr_uncover_two*`、`thr_uncover_deep*`）
+/// （真 Windows 2025 的 `Window/thr_uncover_two*`、`thr_uncover_deep*`）。
+///
+/// 子窗口有形状的（文档「SetWindowRgn」）只拿形状里的；它不带 WS_CLIPCHILDREN、子窗口带 WS_CLIPSIBLINGS 的拿整个矩形里的
+/// （`Shape/kid` 的 kid 是形状外面那块，`Window/wr_child` 的 kid 不带 WS_CLIPSIBLINGS，是空的）——画不到，只是多一条 WM_PAINT
 pub fn share(mut bare: Region, clips: bool, children: &[Near]) -> (Region, Vec<Region>) {
     let mut parts = Vec::with_capacity(children.len());
     for child in children {
@@ -116,7 +153,7 @@ pub fn share(mut bare: Region, clips: bool, children: &[Near]) -> (Region, Vec<R
             parts.push(Region::empty());
             continue;
         }
-        let window = Region::rect(child.window);
+        let window = if clips || !child.clips { child.extent() } else { Region::rect(child.window) };
         parts.push(bare.combine(&window, RGN_AND).unwrap_or_default());
         if clips && child.clips {
             bare = bare.combine(&window, RGN_DIFF).unwrap_or_default();
@@ -206,11 +243,25 @@ impl Update {
         }
     }
 
-    /// 只换了边框（SWP_FRAMECHANGED，客户区没变）：欠边框，客户区不用重画（真 Windows 2025 的 `Window/out_far_frame`：接着的 WM_ERASEBKGND
-    /// 一点也画不到，也没有 WM_PAINT）
-    pub fn reframe(&mut self, size: (i32, i32)) {
-        self.owe_frame(false, size);
-        self.erase = true;
+    /// 整个客户区都要画
+    pub fn covers(&self, client: Rect) -> bool {
+        let all = Rect { left: 0, top: 0, right: client.width(), bottom: client.height() };
+        let left = crate::region::Region::rect(all).combine(&self.region, crate::region::RGN_DIFF);
+        !self.region.is_empty() && left.is_some_and(|left| left.is_empty())
+    }
+
+    /// 客户区从 `old` 变成 `new`：整个都欠着的还是整个（`MovePaint/fresh_plain_grow_noredraw`），变小了伸到外面的不用画了
+    /// （`fresh_plain_shrink`）
+    pub fn fit(&mut self, old: Rect, new: Rect) {
+        let all = |r: Rect| crate::region::Region::rect(Rect { left: 0, top: 0, right: r.width(), bottom: r.height() });
+        if (old.width(), old.height()) == (new.width(), new.height()) || self.region.is_empty() {
+            return;
+        }
+        if self.covers(old) {
+            self.region = all(new);
+        } else if let Some(left) = self.region.combine(&all(new), crate::region::RGN_AND) {
+            self.region = left;
+        }
     }
 
     /// 欠着的边框不画了（RedrawWindow 的 RDW_VALIDATE 带 RDW_NOFRAME）
@@ -223,6 +274,12 @@ impl Update {
     /// 欠一次整个边框的 WM_NCPAINT，窗口 `size` 那么大：`shown` 是刚显示的（wParam 给 1），不然给区域；已经欠着整个的还是整个
     pub fn owe_frame(&mut self, shown: bool, size: (i32, i32)) {
         self.border = (!shown && (self.border.is_some() || !self.frame)).then(|| whole(size));
+        self.frame = true;
+    }
+
+    /// 整个边框都欠着（WM_NCPAINT 的 wParam 给 1），以前只欠一块的也是
+    pub fn owe_whole_frame(&mut self) {
+        self.border = None;
         self.frame = true;
     }
 
@@ -575,13 +632,41 @@ impl Frames {
 
     /// 同 [`Frames::next`]，像素搬过去时都照 `change` 换（有一种颜色当透明的窗口）。换法变了的那次 `dirty` 要是整张：以前的缓冲里是
     /// 照老办法换的
-    /// `change` 拿到的是像素和它在画面里的位置
-    pub fn next_changed(&mut self, surface: &Surface, dirty: Rect, change: impl Fn(u32, (i32, i32)) -> u32) -> Frame {
+    /// `change` 拿到的是像素和它在画面里的位置。给了 `shape`（画面坐标）的，形状外面的是 0
+    pub fn next_changed(
+        &mut self,
+        surface: &Surface,
+        dirty: Rect,
+        shape: Option<&Region>,
+        change: impl Fn(u32, (i32, i32)) -> u32,
+    ) -> Frame {
         let width = surface.width.max(1) as usize;
         self.fill(surface, dirty, |to, from, first| {
-            for (i, (to, &from)) in to.iter_mut().zip(from).enumerate() {
-                let at = first + i;
-                *to = change(from, ((at % width) as i32, (at / width) as i32));
+            // 一段可能是好几行（头一回整张搬）；一行一行来，形状一行只查一次
+            let mut at = first;
+            let (mut to, mut from) = (to, from);
+            while !to.is_empty() {
+                let (x, y) = (at % width, (at / width) as i32);
+                let count = (width - x).min(to.len());
+                let (line, rest) = to.split_at_mut(count);
+                for (i, (to, &from)) in line.iter_mut().zip(from).enumerate() {
+                    *to = change(from, ((x + i) as i32, y));
+                }
+                if let Some(shape) = shape {
+                    let (left, right) = (x as i32, (x + count) as i32);
+                    let mut clear = |from: i32, until: i32| {
+                        if from < until {
+                            line[(from - left) as usize..(until - left) as usize].fill(0);
+                        }
+                    };
+                    let mut done = left;
+                    for span in shape.row(y) {
+                        clear(done, span.left.clamp(left, right));
+                        done = done.max(span.right.min(right));
+                    }
+                    clear(done, right);
+                }
+                (to, from, at) = (rest, &from[count..], at + count);
             }
         })
     }
@@ -661,6 +746,50 @@ mod tests {
         assert!(out.is_empty());
     }
 
+    /// 摆过的窗口：照搬的是以前看得见、现在也看得见、本来不欠着的，别的都露出来了（真 Windows 2025 的 `MovePaint/part_plain_far`、
+    /// `MoveKid/clean_plain_wider`、`MoveCut/over_clips`）
+    #[test]
+    fn a_placed_window_keeps_what_it_can() {
+        let at = |l, t, r, b| Region::rect(rect(l, t, r, b));
+        let (seen, now) = (at(0, 0, 40, 30), at(10, 0, 50, 30));
+        let moved = Some(Carried { to: rect(10, 0, 50, 30), by: (10, 0) });
+        let none = Region::empty();
+        let done = landing(&seen, &now, moved, &none);
+        assert_eq!((done.kept, done.bare), (now.clone(), at(0, 0, 10, 30)), "全搬过来，只露出原来那条");
+        // 以前右半边给盖着、伸在外面：搬过来的只有左半边
+        let done = landing(&at(0, 0, 20, 30), &now, moved, &none);
+        assert_eq!(done.kept, at(10, 0, 30, 30));
+        assert_eq!(done.bare.bounds(), rect(0, 0, 50, 30));
+        assert!(done.bare.combine(&done.kept, RGN_AND).unwrap().is_empty());
+        // 本来欠着的，不照搬
+        assert_eq!(landing(&seen, &now, moved, &at(10, 0, 20, 30)).kept, at(20, 0, 50, 30));
+        // 变宽了，客户区还在的那块不动
+        let wider = Some(Carried { to: rect(0, 0, 40, 30), by: (0, 0) });
+        let done = landing(&seen, &at(0, 0, 60, 30), wider, &none);
+        assert_eq!((done.kept, done.bare), (seen.clone(), at(40, 0, 60, 30)));
+        // 不照搬的：以前的、现在的都要画
+        let done = landing(&seen, &now, None, &none);
+        assert_eq!((done.kept, done.bare), (none, at(0, 0, 50, 30)));
+    }
+
+    /// 欠着的跟着客户区改大小：整个都欠着的还是整个，变小了外面的不要（`MovePaint/fresh_plain_grow_noredraw`、`fresh_plain_shrink`）
+    #[test]
+    fn what_is_owed_fits_the_new_size() {
+        let owes = |r: Rect| Update { region: Region::rect(r), ..Update::default() };
+        let after = |mut u: Update, new: Rect| {
+            u.fit(rect(5, 5, 45, 35), new);
+            u.region.bounds()
+        };
+        assert!(owes(rect(0, 0, 40, 30)).covers(rect(5, 5, 45, 35)));
+        assert!(!owes(rect(0, 0, 39, 30)).covers(rect(5, 5, 45, 35)));
+        assert_eq!(after(owes(rect(0, 0, 40, 30)), rect(0, 0, 80, 50)), rect(0, 0, 80, 50));
+        assert_eq!(after(owes(rect(0, 0, 40, 30)), rect(0, 0, 20, 50)), rect(0, 0, 20, 50));
+        assert_eq!(after(owes(rect(10, 0, 40, 30)), rect(0, 0, 80, 50)), rect(10, 0, 40, 30));
+        assert_eq!(after(owes(rect(10, 0, 40, 30)), rect(0, 0, 20, 10)), rect(10, 0, 20, 10));
+        assert!(!Update::default().covers(rect(0, 0, 0, 0)), "什么也不欠的不算");
+        assert_eq!(after(Update::default(), rect(0, 0, 80, 50)), Rect::default());
+    }
+
     /// 程序拿 INT_MAX 当「到底」的，挪了还是到底
     #[test]
     fn far_edges_stay_far() {
@@ -674,7 +803,10 @@ mod tests {
     fn a_changed_child_leaves_bare_what_it_no_longer_paints() {
         let (cover, sibling) = (rect(10, 20, 110, 100), rect(60, 50, 160, 140));
         let bare = |was, now, kept, clips, parent_clips, above: &[Rect]| {
-            Change { was, now, kept, clips }.bare(parent_clips, above).rects().to_vec()
+            let [was, now, kept] = [was, now, kept].map(|r: Option<Rect>| r.map(Region::rect).unwrap_or_default());
+            let above = above.iter().map(|r| Region::rect(*r)).collect();
+            let change = Change { was, now, kept, clips };
+            change.bare(parent_clips, (above, vec![])).rects().to_vec()
         };
         let beside = [rect(10, 20, 110, 50), rect(10, 50, 60, 100)];
         assert_eq!(bare(Some(cover), None, None, true, true, &[]), [cover], "thr_uncover_hide");
@@ -690,6 +822,21 @@ mod tests {
         let (wide, narrow) = (rect(10, 20, 130, 100), rect(10, 20, 80, 100));
         assert_eq!(bare(Some(cover), Some(wide), Some(cover), true, false, &[]), [rect(110, 20, 130, 100)], "变大");
         assert_eq!(bare(Some(cover), Some(narrow), Some(narrow), true, true, &[]), [rect(80, 20, 110, 100)], "变小");
+
+        // 换到底下又挪：旧地方上面没有兄弟，盖住的兄弟要画；提到最上面又挪：旧地方被兄弟盖着的不画（`Order/bottom_move`、`top_away`）
+        let far = Region::rect(rect(200, 200, 300, 280));
+        let change = Change { was: Region::rect(cover), now: far.clone(), kept: far, clips: true };
+        let over = || vec![Region::rect(sibling)];
+        assert_eq!(change.bare(false, (vec![], over())).rects(), [cover]);
+        assert_eq!(change.bare(false, (over(), vec![])).rects(), beside);
+        // 新地方被兄弟盖着的，父窗口带 WS_CLIPCHILDREN 也归不了它自己（`Order/bottom_near_clip`）
+        let near = Region::rect(rect(20, 20, 120, 100));
+        let kept = near.combine(&Region::rect(sibling), RGN_DIFF).unwrap();
+        let change = Change { was: Region::rect(cover), now: near, kept, clips: true };
+        assert_eq!(
+            change.bare(true, (vec![], over())).rects(),
+            [rect(10, 20, 20, 50), rect(10, 50, 20, 100), rect(60, 50, 110, 100)]
+        );
     }
 
     /// `thr_uncover_two`、`thr_uncover_two_open`、`thr_uncover_plain`：带 WS_CLIPCHILDREN 的，上面带 WS_CLIPSIBLINGS 的子窗口先拿走
@@ -697,7 +844,7 @@ mod tests {
     fn bare_ground_is_shared_from_the_top_down() {
         let bare = Region::rect(rect(10, 20, 110, 100));
         let (two, sibling) = (rect(40, 40, 100, 80), rect(60, 50, 160, 140));
-        let near = |window, clips| Near { hwnd: 1, window, clips, see_through: false };
+        let near = |window, clips| Near { hwnd: 1, window, shape: None, clips, see_through: false };
         let (own, parts) = share(bare.clone(), true, &[near(two, true), near(sibling, true)]);
         assert_eq!(parts[0].rects(), [two]);
         assert_eq!(parts[1].rects(), [rect(100, 50, 110, 80), rect(60, 80, 110, 100)]);
@@ -706,6 +853,26 @@ mod tests {
         assert_eq!((own.rects(), parts[0].rects()), (bare.rects(), &[rect(60, 50, 110, 100)][..]));
         let (own, parts) = share(bare.clone(), false, &[near(two, true), near(sibling, true)]);
         assert_eq!((own.rects(), parts[1].rects()), (bare.rects(), &[rect(60, 50, 110, 100)][..]));
+        // 有形状的只拿形状里的，剩下的归它自己（`Shape/kid_change`）；它不带 WS_CLIPCHILDREN 的，见 share 的说明
+        let shaped =
+            |clips| Near { shape: Some(std::sync::Arc::new(Region::rect(rect(0, 0, 10, 10)))), ..near(two, clips) };
+        let (own, parts) = share(bare.clone(), true, &[shaped(true)]);
+        assert_eq!(parts[0].rects(), [rect(40, 40, 50, 50)]);
+        assert!(own.contains(60, 60) && !own.contains(45, 45));
+        assert_eq!(share(bare.clone(), false, &[shaped(false)]).1[0].rects(), [rect(40, 40, 50, 50)], "`wr_child`");
+        assert_eq!(share(bare.clone(), false, &[shaped(true)]).1[0].rects(), [two], "`Shape/kid`");
+    }
+
+    /// `Shape/kid`、`kid_change`：子窗口换了形状，父窗口要重画的是没了的那块；不带 WS_CLIPCHILDREN 的，子窗口的边框也算
+    #[test]
+    fn a_reshaped_child_leaves_bare_what_it_gave_up() {
+        let (was, now) = (Region::rect(rect(0, 0, 80, 60)), Region::rect(rect(0, 0, 40, 60)));
+        let client = Region::rect(rect(1, 1, 79, 59));
+        let kept = client.combine(&now, RGN_AND).unwrap();
+        let change = Change { was, now, kept, clips: true };
+        assert_eq!(change.bare(true, Default::default()).rects(), [rect(40, 0, 80, 60)]);
+        let open = change.bare(false, Default::default());
+        assert!(open.contains(10, 0) && open.contains(0, 30) && open.contains(60, 30) && !open.contains(10, 30));
     }
 
     #[test]
@@ -780,6 +947,10 @@ mod tests {
         u.owe_frame(false, SIZE);
         u.owe_frame(true, SIZE);
         assert_eq!(u.take_frame(), Some(None));
+        // 先欠一块，父窗口再整个重画的（真 Windows 2025 的 `Seed/*`，tools/nt-answers/mixpaint.c）
+        u.add_border(&Region::rect(rect(0, 0, 3, 3)), SIZE);
+        u.owe_whole_frame();
+        assert_eq!(u.take_frame(), Some(None));
         // 改了大小又挪的，照新的大小
         u.owe_frame(false, (5, 5));
         u.owe_frame(false, SIZE);
@@ -805,7 +976,8 @@ mod tests {
         }
         // 只换了边框：没有要画的地方；说了边框也不画的，什么也不欠
         let mut u = Update::default();
-        u.reframe(SIZE);
+        u.owe_frame(false, SIZE);
+        u.erase = true;
         assert_eq!((u.pending(), u.erase, u.erases()), (true, true, false));
         u.forgive_frame();
         assert_eq!(u, Update::default());
@@ -950,25 +1122,45 @@ mod tests {
         let mut s = Surface { width: 20, height: 10, pixels: (0..200).map(|i| i % 7).collect(), dirty: EMPTY };
         let mut frames = Frames::default();
         let give = frames.giver();
-        let first = frames.next_changed(&s, s.bounds(), cut(3));
+        let first = frames.next_changed(&s, s.bounds(), None, cut(3));
         assert_eq!((first.copied, &first.pixels), (200, &whole(&s, 3)));
         give(first.generation, first.pixels);
         for (round, color) in [(1, 3), (2, 5), (3, 3)] {
             let r = rect(round, round, round + 4, round + 2);
             s.fill(r, Fill::Color(crate::dib::swap(color)));
             let dirty = s.take_dirty().unwrap();
-            let next = frames.next_changed(&s, dirty, cut(3));
+            let next = frames.next_changed(&s, dirty, None, cut(3));
             assert_eq!((next.copied, &next.pixels), (8, &whole(&s, 3)), "第 {round} 回只补这一小块");
             give(next.generation, next.pixels);
         }
         s.touch(s.bounds());
         let dirty = s.take_dirty().unwrap();
-        let other = frames.next_changed(&s, dirty, cut(5));
+        let other = frames.next_changed(&s, dirty, None, cut(5));
         assert_eq!((other.copied, &other.pixels), (200, &whole(&s, 5)));
         give(other.generation, other.pixels);
         s.touch(s.bounds());
         let dirty = s.take_dirty().unwrap();
         assert_eq!(frames.next(&s, dirty).pixels, s.pixels, "不当透明了");
+        // 有形状的，外面是 0：整张换、只补一小块（从一行中间起）都一样
+        let shape = Region::from_rects(&[rect(-5, 2, 6, 7), rect(9, 2, 15, 7), rect(3, 8, 90, 90)]);
+        let shaped = |s: &Surface| {
+            let mut pixels = whole(s, 3);
+            for (i, p) in pixels.iter_mut().enumerate() {
+                if !shape.contains(i as i32 % s.width, i as i32 / s.width) {
+                    *p = 0;
+                }
+            }
+            pixels
+        };
+        s.touch(s.bounds());
+        let dirty = s.take_dirty().unwrap();
+        let cutout = frames.next_changed(&s, dirty, Some(&shape), cut(3));
+        assert_eq!(cutout.pixels, shaped(&s));
+        give(cutout.generation, cutout.pixels);
+        s.fill(rect(4, 1, 12, 9), Fill::Color(crate::dib::swap(6)));
+        let dirty = s.take_dirty().unwrap();
+        let next = frames.next_changed(&s, dirty, Some(&shape), cut(3));
+        assert_eq!((next.copied, &next.pixels), (64, &shaped(&s)));
     }
 
     /// 改小再改回来：原来那块还在，露出来的是空的，每回都整张算画过（真 Windows 的 Window/layered_shrunk、layered_back_again）

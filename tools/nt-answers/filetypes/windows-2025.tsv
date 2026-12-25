@@ -1,0 +1,676 @@
+.lnk/there	1
+.lnk/default	1 lnkfile
+.exe/there	1
+.exe/default	1 exefile
+.exe/Content Type	1 application/x-msdownload
+.com/there	1
+.com/default	1 comfile
+.bat/there	1
+.bat/default	1 batfile
+.cmd/there	1
+.cmd/default	1 cmdfile
+.pif/there	1
+.pif/default	1 piffile
+.scr/there	1
+.scr/default	1 scrfile
+.msi/there	1
+.msi/default	1 Msi.Package
+.msp/there	1
+.msp/default	1 Msi.Patch
+.reg/there	1
+.reg/default	1 regfile
+.txt/there	1
+.txt/default	1 txtfile
+.txt/Content Type	1 text/plain
+.txt/PerceivedType	1 text
+.log/there	1
+.log/default	1 txtfile
+.ini/there	1
+.ini/default	1 inifile
+.ini/PerceivedType	1 text
+.inf/there	1
+.inf/default	1 inffile
+.dll/there	1
+.dll/default	1 dllfile
+.dll/Content Type	1 application/x-msdownload
+.sys/there	1
+.sys/default	1 sysfile
+.sys/PerceivedType	1 system
+.cpl/there	1
+.cpl/default	1 cplfile
+.url/there	1
+.url/default	1 InternetShortcut
+.vbs/there	1
+.vbs/default	1 VBSFile
+.vbe/there	1
+.vbe/default	1 VBEFile
+.js/there	1
+.js/default	1 JSFile
+.js/Content Type	1 application/javascript
+.js/PerceivedType	1 text
+.jse/there	1
+.jse/default	1 JSEFile
+.wsf/there	1
+.wsf/default	1 WSFFile
+.wsh/there	1
+.wsh/default	1 WSHFile
+.hta/there	1
+.hta/default	1 htafile
+.hta/Content Type	1 application/hta
+.hta/PerceivedType	1 text
+.chm/there	1
+.chm/default	1 chm.file
+.hlp/there	1
+.hlp/default	1 hlpfile
+.ico/there	1
+.ico/default	1 icofile
+.ico/Content Type	1 image/x-icon
+.ico/PerceivedType	1 image
+.cur/there	1
+.cur/default	1 curfile
+.ani/there	1
+.ani/default	1 anifile
+.fon/there	1
+.fon/default	1 fonfile
+.ttf/there	1
+.ttf/default	1 ttffile
+.ttc/there	1
+.ttc/default	1 ttcfile
+.otf/there	1
+.otf/default	1 otffile
+.ocx/there	1
+.ocx/default	1 ocxfile
+.ocx/PerceivedType	1 system
+.drv/there	1
+.drv/default	1 drvfile
+.drv/PerceivedType	1 system
+.cat/there	1
+.cat/default	1 CATFile
+.cat/Content Type	1 application/vnd.ms-pki.seccat
+.cer/there	1
+.cer/default	1 CERFile
+.cer/Content Type	1 application/x-x509-ca-cert
+.msc/there	1
+.msc/default	1 MSCFile
+.scf/there	1
+.scf/default	1 SHCmdFile
+.library-ms/there	1
+.library-ms/default	1 LibraryFolder
+.library-ms/Content Type	1 application/windows-library+xml
+.theme/there	1
+.theme/default	1 themefile
+.cab/there	1
+.cab/default	1 CABFolder
+.cab/PerceivedType	1 compressed
+.zip/there	1
+.zip/default	1 CompressedFolder
+.zip/Content Type	1 application/x-zip-compressed
+.zip/PerceivedType	1 compressed
+.rtf/there	1
+.rtf/PerceivedType	1 document
+.xml/there	1
+.xml/Content Type	1 text/xml
+.xml/PerceivedType	1 text
+.htm/there	1
+.htm/default	1 htmlfile
+.htm/Content Type	1 text/html
+.htm/PerceivedType	1 text
+.html/there	1
+.html/default	1 htmlfile
+.html/Content Type	1 text/html
+.html/PerceivedType	1 text
+.bmp/there	1
+.bmp/default	1 Paint.Picture
+.bmp/Content Type	1 image/bmp
+.bmp/PerceivedType	1 image
+.png/there	1
+.png/default	1 pngfile
+.png/Content Type	1 image/png
+.png/PerceivedType	1 image
+.jpg/there	1
+.jpg/default	1 jpegfile
+.jpg/Content Type	1 image/jpeg
+.jpg/PerceivedType	1 image
+.gif/there	1
+.gif/default	1 giffile
+.gif/Content Type	1 image/gif
+.gif/PerceivedType	1 image
+lnkfile/there	1
+lnkfile/default	1 Shortcut
+lnkfile/EditFlags	4 01000000
+lnkfile/IsShortcut	1 
+lnkfile/NeverShowExt	1 
+lnkfile\shellex\ContextMenuHandlers\OpenContainingFolderMenu/there	1
+lnkfile\shellex\ContextMenuHandlers\OpenContainingFolderMenu/default	1 {37ea3a21-7493-4208-a011-7f9ea79ce9f5}
+lnkfile\shellex\ContextMenuHandlers\{00021401-0000-0000-C000-000000000046}/there	1
+lnkfile\shellex\ContextMenuHandlers\{00021401-0000-0000-C000-000000000046}/default	1 
+lnkfile\shellex\IconHandler/default	1 {00021401-0000-0000-C000-000000000046}
+exefile/there	1
+exefile/default	1 Application
+exefile/EditFlags	3 38070000
+exefile\DefaultIcon/default	1 %1
+exefile\shell\open/there	1
+exefile\shell\open\command/default	1 "%1" %*
+exefile\shell\open\command/IsolatedCommand	1 "%1" %*
+exefile\shell\runas/there	1
+exefile\shell\runas/HasLUAShield	1 
+exefile\shell\runas\command/default	1 "%1" %*
+exefile\shell\runas\command/IsolatedCommand	1 "%1" %*
+exefile\shell\runasuser/there	1
+exefile\shell\runasuser/Extended	1 
+exefile\shell\runasuser\command/DelegateExecute	1 {ea72d00e-4960-42fa-ba92-7792a7944c1d}
+exefile\shellex\ContextMenuHandlers\Compatibility/there	1
+exefile\shellex\ContextMenuHandlers\Compatibility/default	1 {1d27f844-3a1f-4410-85ac-14651078412d}
+exefile\shellex\ContextMenuHandlers\PintoStartScreen/there	1
+exefile\shellex\ContextMenuHandlers\PintoStartScreen/default	1 {470C0EBD-5D73-4d58-9CED-E91E22E23282}
+comfile/there	1
+comfile/default	1 MS-DOS Application
+comfile/EditFlags	3 30000000
+comfile\DefaultIcon/default	2 %SystemRoot%\System32\shell32.dll,2
+comfile\shell\open/there	1
+comfile\shell\open\command/default	1 "%1" %*
+batfile/there	1
+batfile/default	1 Windows Batch File
+batfile/EditFlags	3 30040000
+batfile\DefaultIcon/default	2 %SystemRoot%\System32\imageres.dll,-68
+batfile\shell\edit/there	1
+batfile\shell\edit\command/default	2 %SystemRoot%\System32\NOTEPAD.EXE %1
+batfile\shell\open/there	1
+batfile\shell\open\command/default	1 "%1" %*
+batfile\shell\print/there	1
+batfile\shell\print\command/default	2 %SystemRoot%\System32\NOTEPAD.EXE /p %1
+batfile\shell\runas/there	1
+batfile\shell\runas/HasLUAShield	1 
+batfile\shell\runas\command/default	2 %SystemRoot%\System32\cmd.exe /C "%1" %*
+batfile\shell\runasuser/there	1
+batfile\shell\runasuser/Extended	1 
+batfile\shell\runasuser\command/DelegateExecute	1 {ea72d00e-4960-42fa-ba92-7792a7944c1d}
+batfile\shellex\ContextMenuHandlers\Compatibility/there	1
+batfile\shellex\ContextMenuHandlers\Compatibility/default	1 {1d27f844-3a1f-4410-85ac-14651078412d}
+cmdfile/there	1
+cmdfile/default	1 Windows Command Script
+cmdfile/EditFlags	3 30040000
+cmdfile\DefaultIcon/default	2 %SystemRoot%\System32\imageres.dll,-68
+cmdfile\shell\edit/there	1
+cmdfile\shell\edit\command/default	2 %SystemRoot%\System32\NOTEPAD.EXE %1
+cmdfile\shell\open/there	1
+cmdfile\shell\open\command/default	1 "%1" %*
+cmdfile\shell\print/there	1
+cmdfile\shell\print\command/default	2 %SystemRoot%\System32\NOTEPAD.EXE /p %1
+cmdfile\shell\runas/there	1
+cmdfile\shell\runas/HasLUAShield	1 
+cmdfile\shell\runas\command/default	2 %SystemRoot%\System32\cmd.exe /C "%1" %*
+cmdfile\shell\runasuser/there	1
+cmdfile\shell\runasuser/Extended	1 
+cmdfile\shell\runasuser\command/DelegateExecute	1 {ea72d00e-4960-42fa-ba92-7792a7944c1d}
+cmdfile\shellex\ContextMenuHandlers\Compatibility/there	1
+cmdfile\shellex\ContextMenuHandlers\Compatibility/default	1 {1d27f844-3a1f-4410-85ac-14651078412d}
+piffile/there	1
+piffile/default	1 Shortcut to MS-DOS Program
+piffile/EditFlags	3 01000000
+piffile/IsShortcut	1 
+piffile/NeverShowExt	1 
+piffile\shell\open/there	1
+piffile\shell\open\command/default	1 "%1" %*
+piffile\shellex\IconHandler/default	1 {00021401-0000-0000-C000-000000000046}
+scrfile/there	1
+scrfile/default	1 Screen saver
+scrfile\shell\config/there	1
+scrfile\shell\config/default	1 C&onfigure
+scrfile\shell\config\command/default	1 "%1"
+scrfile\shell\install/there	1
+scrfile\shell\install/default	1 &Install
+scrfile\shell\install\command/default	1 rundll32.exe desk.cpl,InstallScreenSaver %l
+scrfile\shell\open/there	1
+scrfile\shell\open/default	1 T&est
+scrfile\shell\open\command/default	1 "%1" /S
+Msi.Package/there	1
+Msi.Package/default	1 Windows Installer Package
+Msi.Package/EditFlags	3 00001000
+Msi.Package\DefaultIcon/default	1 C:\Windows\System32\msiexec.exe,0
+Msi.Package\shell/default	1 Open,Repair,Uninstall
+Msi.Package\shell\Open/there	1
+Msi.Package\shell\Open/default	1 &Install
+Msi.Package\shell\Open\command/default	2 "%SystemRoot%\System32\msiexec.exe" /i "%1" %*
+Msi.Package\shell\Repair/there	1
+Msi.Package\shell\Repair/default	1 Re&pair
+Msi.Package\shell\Repair\command/default	2 "%SystemRoot%\System32\msiexec.exe" /f "%1" %*
+Msi.Package\shell\runasuser/there	1
+Msi.Package\shell\runasuser/Extended	1 
+Msi.Package\shell\runasuser\command/DelegateExecute	1 {ea72d00e-4960-42fa-ba92-7792a7944c1d}
+Msi.Package\shell\Uninstall/there	1
+Msi.Package\shell\Uninstall/default	1 &Uninstall
+Msi.Package\shell\Uninstall\command/default	2 "%SystemRoot%\System32\msiexec.exe" /x "%1" %*
+Msi.Package\shellex\ContextMenuHandlers\Compatibility/there	1
+Msi.Package\shellex\ContextMenuHandlers\Compatibility/default	1 {1d27f844-3a1f-4410-85ac-14651078412d}
+Msi.Patch/there	1
+Msi.Patch/default	1 Windows Installer Patch
+Msi.Patch/EditFlags	3 00001000
+Msi.Patch\DefaultIcon/default	1 C:\Windows\System32\msiexec.exe,0
+Msi.Patch\shell/default	1 Open
+Msi.Patch\shell\Open/there	1
+Msi.Patch\shell\Open/default	1 &Apply Patch
+Msi.Patch\shell\Open\command/default	2 "%SystemRoot%\System32\msiexec.exe" /p "%1" %*
+regfile/there	1
+regfile/default	1 Registration Entries
+regfile/EditFlags	4 00001000
+regfile\DefaultIcon/default	2 %SystemRoot%\regedit.exe,1
+regfile\shell\edit/there	1
+regfile\shell\edit\command/default	2 %SystemRoot%\system32\notepad.exe "%1"
+regfile\shell\open/there	1
+regfile\shell\open/default	1 Mer&ge
+regfile\shell\open\command/default	1 regedit.exe "%1"
+regfile\shell\print/there	1
+regfile\shell\print\command/default	2 %SystemRoot%\system32\notepad.exe /p "%1"
+txtfile/there	1
+txtfile/default	1 Text Document
+txtfile/EditFlags	4 00002100
+txtfile\DefaultIcon/default	2 %SystemRoot%\system32\imageres.dll,-102
+txtfile\shell\open/there	1
+txtfile\shell\open\command/default	2 %SystemRoot%\system32\NOTEPAD.EXE %1
+txtfile\shell\print/there	1
+txtfile\shell\print\command/default	2 %SystemRoot%\system32\NOTEPAD.EXE /p %1
+txtfile\shell\printto/there	1
+txtfile\shell\printto\command/default	2 %SystemRoot%\system32\notepad.exe /pt "%1" "%2" "%3" "%4"
+txtfilelegacy/there	0
+inifile/there	1
+inifile/default	1 Configuration Settings
+inifile/EditFlags	4 00002000
+inifile\DefaultIcon/default	2 %SystemRoot%\system32\imageres.dll,-69
+inifile\shell\open/there	1
+inifile\shell\open\command/default	2 %SystemRoot%\system32\NOTEPAD.EXE %1
+inifile\shell\print/there	1
+inifile\shell\print\command/default	2 %SystemRoot%\system32\NOTEPAD.EXE /p %1
+inffile/there	1
+inffile/default	1 Setup Information
+inffile\DefaultIcon/default	2 %SystemRoot%\System32\imageres.dll,-69
+inffile\shell\open/there	1
+inffile\shell\open\command/default	2 %SystemRoot%\system32\NOTEPAD.EXE %1
+inffile\shell\print/there	1
+inffile\shell\print\command/default	2 %SystemRoot%\system32\NOTEPAD.EXE /p %1
+dllfile/there	1
+dllfile/default	1 Application Extension
+dllfile/EditFlags	3 01000000
+dllfile/AlwaysShowExt	1 
+dllfile\DefaultIcon/default	1 C:\Windows\system32\imageres.dll,-67
+sysfile/there	1
+sysfile/default	1 System file
+cplfile/there	1
+cplfile/default	1 Control Panel Item
+cplfile\shell\cplopen/there	1
+cplfile\shell\cplopen/default	1 Open with Control Panel
+cplfile\shell\cplopen\command/default	2 %SystemRoot%\System32\control.exe "%1",%*
+cplfile\shell\runas/there	1
+cplfile\shell\runas/HasLUAShield	1 
+cplfile\shell\runas\command/default	2 %SystemRoot%\System32\rundll32.exe shell32.dll,Control_RunDLLAsUser "%1",%*
+InternetShortcut/there	1
+InternetShortcut/EditFlags	4 02000000
+InternetShortcut/IsShortcut	1 
+InternetShortcut/NeverShowExt	1 
+InternetShortcut\DefaultIcon/default	1 C:\Windows\System32\url.dll,5
+InternetShortcut\shell\Open/there	1
+InternetShortcut\shell\Open/LegacyDisable	1 
+InternetShortcut\shell\Open\command/default	1 "C:\Windows\System32\rundll32.exe" "C:\Windows\System32\ieframe.dll",OpenURL %l
+InternetShortcut\shell\print/there	1
+InternetShortcut\shell\print\command/default	1 "C:\Windows\System32\rundll32.exe" "C:\Windows\System32\mshtml.dll",PrintHTML "%1"
+InternetShortcut\shell\printto/there	1
+InternetShortcut\shell\printto\command/default	1 "C:\Windows\System32\rundll32.exe" "C:\Windows\System32\mshtml.dll",PrintHTML "%1" "%2" "%3" "%4"
+InternetShortcut\shellex\ContextMenuHandlers\{FBF23B40-E3F0-101B-8488-00AA003E56F8}/there	1
+InternetShortcut\shellex\IconHandler/default	1 {FBF23B40-E3F0-101B-8488-00AA003E56F8}
+VBSFile/there	1
+VBSFile/default	1 VBScript Script File
+VBSFile\DefaultIcon/default	2 %SystemRoot%\System32\WScript.exe,2
+VBSFile\shell/default	1 Open
+VBSFile\shell\Edit/there	1
+VBSFile\shell\Edit\command/default	2 "%SystemRoot%\System32\Notepad.exe" %1
+VBSFile\shell\Open/there	1
+VBSFile\shell\Open\command/default	2 "%SystemRoot%\System32\WScript.exe" "%1" %*
+VBSFile\shell\Open2/there	1
+VBSFile\shell\Open2/default	2 Open &with Command Prompt
+VBSFile\shell\Open2\command/default	2 "%SystemRoot%\System32\CScript.exe" "%1" %*
+VBSFile\shell\Print/there	1
+VBSFile\shell\Print\command/default	2 "%SystemRoot%\System32\Notepad.exe" /p %1
+VBEFile/there	1
+VBEFile/default	1 VBScript Encoded File
+VBEFile\DefaultIcon/default	2 %SystemRoot%\System32\WScript.exe,2
+VBEFile\shell/default	1 Open
+VBEFile\shell\Edit/there	1
+VBEFile\shell\Edit\command/default	2 "%SystemRoot%\System32\Notepad.exe" %1
+VBEFile\shell\Open/there	1
+VBEFile\shell\Open\command/default	2 "%SystemRoot%\System32\WScript.exe" "%1" %*
+VBEFile\shell\Open2/there	1
+VBEFile\shell\Open2/default	2 Open &with Command Prompt
+VBEFile\shell\Open2\command/default	2 "%SystemRoot%\System32\CScript.exe" "%1" %*
+VBEFile\shell\Print/there	1
+VBEFile\shell\Print\command/default	2 "%SystemRoot%\System32\Notepad.exe" /p %1
+JSFile/there	1
+JSFile/default	1 JavaScript File
+JSFile\DefaultIcon/default	1 C:\Windows\System32\WScript.exe,3
+JSFile\shell/default	1 Open
+JSFile\shell\Edit/there	1
+JSFile\shell\Edit\command/default	1 C:\Windows\System32\Notepad.exe %1
+JSFile\shell\Open/there	1
+JSFile\shell\Open\command/default	1 C:\Windows\System32\WScript.exe "%1" %*
+JSFile\shell\Open2/there	1
+JSFile\shell\Open2/default	1 Open &with Command Prompt
+JSFile\shell\Open2\command/default	1 C:\Windows\System32\CScript.exe "%1" %*
+JSFile\shell\Print/there	1
+JSFile\shell\Print\command/default	1 C:\Windows\System32\Notepad.exe /p %1
+JSEFile/there	1
+JSEFile/default	1 JScript Encoded File
+JSEFile\DefaultIcon/default	1 C:\Windows\System32\WScript.exe,3
+JSEFile\shell/default	1 Open
+JSEFile\shell\Edit/there	1
+JSEFile\shell\Edit\command/default	1 C:\Windows\System32\Notepad.exe %1
+JSEFile\shell\Open/there	1
+JSEFile\shell\Open\command/default	1 C:\Windows\System32\WScript.exe "%1" %*
+JSEFile\shell\Open2/there	1
+JSEFile\shell\Open2/default	1 Open &with Command Prompt
+JSEFile\shell\Open2\command/default	1 C:\Windows\System32\CScript.exe "%1" %*
+JSEFile\shell\Print/there	1
+JSEFile\shell\Print\command/default	1 C:\Windows\System32\Notepad.exe /p %1
+WSFFile/there	1
+WSFFile/default	2 Windows Script File
+WSFFile\DefaultIcon/default	2 %SystemRoot%\System32\WScript.exe,2
+WSFFile\shell/default	1 Open
+WSFFile\shell\Edit/there	1
+WSFFile\shell\Edit\command/default	2 "%SystemRoot%\System32\Notepad.exe" %1
+WSFFile\shell\Open/there	1
+WSFFile\shell\Open\command/default	2 "%SystemRoot%\System32\WScript.exe" "%1" %*
+WSFFile\shell\Open2/there	1
+WSFFile\shell\Open2/default	2 Open &with Command Prompt
+WSFFile\shell\Open2\command/default	2 "%SystemRoot%\System32\CScript.exe" "%1" %*
+WSFFile\shell\Print/there	1
+WSFFile\shell\Print\command/default	2 "%SystemRoot%\System32\Notepad.exe" /p %1
+WSHFile/there	1
+WSHFile/default	1 Windows Script Host Settings File
+WSHFile/IsShortcut	1 Yes
+WSHFile\DefaultIcon/default	2 %SystemRoot%\System32\WScript.exe,1
+WSHFile\shell/default	1 Open
+WSHFile\shell\Open/there	1
+WSHFile\shell\Open\command/default	2 "%SystemRoot%\System32\WScript.exe" "%1" %*
+WSHFile\shell\Open2/there	1
+WSHFile\shell\Open2/default	1 Open &with Command Prompt
+WSHFile\shell\Open2\command/default	2 "%SystemRoot%\System32\CScript.exe" "%1" %*
+htafile/there	1
+htafile/default	1 HTML Application
+htafile/EditFlags	4 00001000
+htafile\DefaultIcon/default	1 C:\Windows\System32\mshta.exe,1
+htafile\shell\Open/there	1
+htafile\shell\Open\command/default	1 C:\Windows\SysWOW64\mshta.exe "%1" {1E460BD7-F1C3-4B2E-88BF-4E770A288AF5}%U{1E460BD7-F1C3-4B2E-88BF-4E770A288AF5} %*
+chm.file/there	1
+chm.file/default	1 Compiled HTML Help file
+chm.file\DefaultIcon/default	2 %SystemRoot%\hh.exe,0
+chm.file\shell\open/there	1
+chm.file\shell\open\command/default	2 "%SystemRoot%\hh.exe" %1
+hlpfile/there	1
+hlpfile/default	1 Help File
+hlpfile\DefaultIcon/default	2 %SystemRoot%\System32\shell32.dll,23
+hlpfile\shell\open/there	1
+hlpfile\shell\open\command/default	2 %SystemRoot%\winhlp32.exe %1
+icofile/there	1
+icofile/default	1 Icon
+icofile/EditFlags	4 00002000
+icofile\DefaultIcon/default	1 %1
+curfile/there	1
+curfile/default	1 Cursor
+curfile\DefaultIcon/default	1 %1
+anifile/there	1
+anifile/default	1 Animated Cursor
+anifile\DefaultIcon/default	1 %1
+fonfile/there	1
+fonfile/default	1 Font file
+fonfile\DefaultIcon/default	2 %SystemRoot%\System32\fontext.dll,-419
+fonfile\shell\preview/there	1
+fonfile\shell\preview\command/default	2 %SystemRoot%\System32\fontview.exe %1
+fonfile\shell\print/there	1
+fonfile\shell\print\command/default	2 %SystemRoot%\System32\fontview.exe /p %1
+fonfile\shellex\ContextMenuHandlers\InstallFont/there	1
+fonfile\shellex\ContextMenuHandlers\InstallFont/default	1 {1a184871-359e-4f67-aad9-5b9905d62232}
+ttffile/there	1
+ttffile/default	1 TrueType Font file
+ttffile\DefaultIcon/default	2 %SystemRoot%\System32\fontext.dll,-419
+ttffile\shell\preview/there	1
+ttffile\shell\preview\command/default	2 %SystemRoot%\System32\fontview.exe %1
+ttffile\shell\print/there	1
+ttffile\shell\print\command/default	2 %SystemRoot%\System32\fontview.exe /p %1
+ttffile\shellex\ContextMenuHandlers\InstallFont/there	1
+ttffile\shellex\ContextMenuHandlers\InstallFont/default	1 {1a184871-359e-4f67-aad9-5b9905d62232}
+ttcfile/there	1
+ttcfile/default	1 TrueType Collection Font file
+ttcfile\DefaultIcon/default	2 %SystemRoot%\System32\fontext.dll,-419
+ttcfile\shell\preview/there	1
+ttcfile\shell\preview\command/default	2 %SystemRoot%\System32\fontview.exe %1
+ttcfile\shell\print/there	1
+ttcfile\shell\print\command/default	2 %SystemRoot%\System32\fontview.exe /p %1
+ttcfile\shellex\ContextMenuHandlers\InstallFont/there	1
+ttcfile\shellex\ContextMenuHandlers\InstallFont/default	1 {1a184871-359e-4f67-aad9-5b9905d62232}
+otffile/there	1
+otffile/default	1 OpenType Font file
+otffile\DefaultIcon/default	2 %SystemRoot%\System32\fontext.dll,-419
+otffile\shell\preview/there	1
+otffile\shell\preview\command/default	2 %SystemRoot%\System32\fontview.exe %1
+otffile\shell\print/there	1
+otffile\shell\print\command/default	2 %SystemRoot%\System32\fontview.exe /p %1
+otffile\shellex\ContextMenuHandlers\InstallFont/there	1
+otffile\shellex\ContextMenuHandlers\InstallFont/default	1 {1a184871-359e-4f67-aad9-5b9905d62232}
+ocxfile/there	1
+ocxfile/default	1 ActiveX control
+drvfile/there	1
+drvfile/default	1 Device Driver
+MSCFile/there	1
+MSCFile/default	1 Microsoft Common Console Document
+MSCFile/EditFlags	4 00001000
+MSCFile\DefaultIcon/default	1 %1
+MSCFile\shell\Author/there	1
+MSCFile\shell\Author/default	1 &Author
+MSCFile\shell\Author\command/default	2 %SystemRoot%\system32\mmc.exe /a "%1" %*
+MSCFile\shell\open/there	1
+MSCFile\shell\open\command/default	2 %SystemRoot%\system32\mmc.exe "%1" %*
+MSCFile\shell\RunAs/there	1
+MSCFile\shell\RunAs/HasLUAShield	1 
+MSCFile\shell\RunAs\command/default	2 %SystemRoot%\system32\mmc.exe "%1" %*
+MSCFile\shell\runasuser/there	1
+MSCFile\shell\runasuser/Extended	1 
+MSCFile\shell\runasuser\command/DelegateExecute	1 {ea72d00e-4960-42fa-ba92-7792a7944c1d}
+MSCFile\shellex\ContextMenuHandlers\PintoStartScreen/there	1
+MSCFile\shellex\ContextMenuHandlers\PintoStartScreen/default	1 {470C0EBD-5D73-4d58-9CED-E91E22E23282}
+MSCFile\shellex\IconHandler/default	1 {7A80E4A8-8005-11D2-BCF8-00C04F72C717}
+themefile/there	1
+themefile/default	1 Windows Theme File
+themefile\DefaultIcon/default	2 %SystemRoot%\system32\themeui.dll,-701
+themefile\shell\open/there	1
+themefile\shell\open\command/default	2 %SystemRoot%\system32\rundll32.exe %SystemRoot%\system32\themecpl.dll,OpenThemeAction %1
+Folder/there	1
+Folder/default	1 Folder
+Folder/EditFlags	3 d2030000
+Folder\DefaultIcon/default	2 %SystemRoot%\System32\shell32.dll,3
+Folder\shell\explore/there	1
+Folder\shell\explore/MultiSelectModel	1 Document
+Folder\shell\explore\command/DelegateExecute	1 {11dbb47c-a525-400b-9e80-a54615a090c0}
+Folder\shell\open/there	1
+Folder\shell\open/MultiSelectModel	1 Document
+Folder\shell\open\command/default	2 %SystemRoot%\Explorer.exe
+Folder\shell\open\command/DelegateExecute	1 {11dbb47c-a525-400b-9e80-a54615a090c0}
+Folder\shell\opennewprocess/there	1
+Folder\shell\opennewprocess/Extended	1 
+Folder\shell\opennewprocess/MultiSelectModel	1 Document
+Folder\shell\opennewprocess\command/DelegateExecute	1 {11dbb47c-a525-400b-9e80-a54615a090c0}
+Folder\shell\opennewtab/there	1
+Folder\shell\opennewtab/MultiSelectModel	1 Document
+Folder\shell\opennewtab\command/DelegateExecute	1 {11dbb47c-a525-400b-9e80-a54615a090c0}
+Folder\shell\opennewwindow/there	1
+Folder\shell\opennewwindow/MultiSelectModel	1 Document
+Folder\shell\opennewwindow\command/DelegateExecute	1 {11dbb47c-a525-400b-9e80-a54615a090c0}
+Folder\shell\pintohome/there	1
+Folder\shell\pintohome\command/DelegateExecute	1 {b455f46e-e4af-4035-b0a4-cf18d2f6f28e}
+Folder\shellex\ContextMenuHandlers\7-Zip/there	1
+Folder\shellex\ContextMenuHandlers\7-Zip/default	1 {23170F69-40C1-278A-1000-000100020000}
+Folder\shellex\ContextMenuHandlers\Library Location/there	1
+Folder\shellex\ContextMenuHandlers\Library Location/default	1 {3dad6c5d-2167-4cae-9914-f99e41c12cfa}
+Folder\shellex\ContextMenuHandlers\Offline Files/there	1
+Folder\shellex\ContextMenuHandlers\Offline Files/default	1 {474C98EE-CF3D-41f5-80E3-4AAB0AB04301}
+Folder\shellex\ContextMenuHandlers\PintoStartScreen/there	1
+Folder\shellex\ContextMenuHandlers\PintoStartScreen/default	1 {470C0EBD-5D73-4d58-9CED-E91E22E23282}
+Folder\shellex\ContextMenuHandlers\{a2a9545d-a0c2-42b4-9708-a0b2badd77c8}/there	1
+Folder\shellex\ContextMenuHandlers\{a2a9545d-a0c2-42b4-9708-a0b2badd77c8}/default	1 Start Menu Pin
+Directory/there	1
+Directory/default	1 File Folder
+Directory/EditFlags	3 d2010000
+Directory/AlwaysShowExt	1 
+Directory\DefaultIcon/default	2 %SystemRoot%\System32\shell32.dll,3
+Directory\shell/default	1 none
+Directory\shell\AnyCode/there	1
+Directory\shell\AnyCode\command/default	1 "C:\Program Files (x86)\Common Files\Microsoft Shared\MSEnv\VSLauncher.exe" "%1" source:Explorer
+Directory\shell\cmd/there	1
+Directory\shell\cmd/Extended	1 
+Directory\shell\cmd\command/default	1 cmd.exe /s /k pushd "%V"
+Directory\shell\find/there	1
+Directory\shell\find/LegacyDisable	1 
+Directory\shell\find/SuppressionPolicy	4 80000000
+Directory\shell\find\command/default	2 %SystemRoot%\Explorer.exe
+Directory\shell\find\command/DelegateExecute	1 {a015411a-f97d-4ef3-8425-8a38d022aebc}
+Directory\shell\Powershell/there	1
+Directory\shell\Powershell/Extended	1 
+Directory\shell\Powershell\command/default	1 powershell.exe -noexit -WorkingDirectory "%V"
+Directory\shell\UpdateEncryptionSettings/there	1
+Directory\shell\UpdateEncryptionSettings/MultiSelectModel	1 Player
+Directory\shell\WSL/there	1
+Directory\shell\WSL/Extended	1 
+Directory\shell\WSL\command/default	1 wsl.exe --cd "%V"
+Directory\shellex\ContextMenuHandlers\7-Zip/there	1
+Directory\shellex\ContextMenuHandlers\7-Zip/default	1 {23170F69-40C1-278A-1000-000100020000}
+Directory\shellex\ContextMenuHandlers\EncryptionMenu/there	1
+Directory\shellex\ContextMenuHandlers\EncryptionMenu/default	1 {A470F8CF-A1E8-4f65-8335-227475AA5C46}
+Directory\shellex\ContextMenuHandlers\EPP/there	1
+Directory\shellex\ContextMenuHandlers\EPP/default	1 {09A47860-11B0-4DA5-AFA5-26D86198A780}
+Directory\shellex\ContextMenuHandlers\Offline Files/there	1
+Directory\shellex\ContextMenuHandlers\Offline Files/default	1 {474C98EE-CF3D-41f5-80E3-4AAB0AB04301}
+Directory\shellex\ContextMenuHandlers\Sharing/there	1
+Directory\shellex\ContextMenuHandlers\Sharing/default	1 {f81e9010-6ea4-11ce-a7ff-00aa003ca9f6}
+Directory\shellex\ContextMenuHandlers\WorkFolders/there	1
+Directory\shellex\ContextMenuHandlers\WorkFolders/default	1 {E61BF828-5E63-4287-BEF1-60B1A4FDE0E3}
+Directory\shellex\ContextMenuHandlers\{596AB062-B4D2-4215-9F74-E9109B0A8153}/there	1
+Drive/there	1
+Drive/default	1 Drive
+Drive/EditFlags	3 d2010000
+Drive\DefaultIcon/default	2 %SystemRoot%\System32\shell32.dll,8
+Drive\shell/default	1 none
+Drive\shell\change-passphrase/there	1
+Drive\shell\change-passphrase/MultiSelectModel	1 Single
+Drive\shell\change-passphrase\command/default	2 %SystemRoot%\System32\bdechangepin.exe -pw %1
+Drive\shell\change-pin/there	1
+Drive\shell\change-pin/MultiSelectModel	1 Single
+Drive\shell\change-pin\command/default	2 %SystemRoot%\System32\bdechangepin.exe
+Drive\shell\cmd/there	1
+Drive\shell\cmd/Extended	1 
+Drive\shell\cmd\command/default	1 cmd.exe /s /k pushd "%V"
+Drive\shell\encrypt-bde/there	1
+Drive\shell\encrypt-bde/MultiSelectModel	1 Single
+Drive\shell\encrypt-bde\command/default	2 %SystemRoot%\System32\BitLockerWizard.exe %1 T
+Drive\shell\encrypt-bde-elev/there	1
+Drive\shell\encrypt-bde-elev/HasLUAShield	1 
+Drive\shell\encrypt-bde-elev/MultiSelectModel	1 Single
+Drive\shell\encrypt-bde-elev\command/default	2 %SystemRoot%\System32\BitLockerWizardElev.exe %1 T
+Drive\shell\find/there	1
+Drive\shell\find/LegacyDisable	1 
+Drive\shell\find/SuppressionPolicy	4 80000000
+Drive\shell\find\command/default	2 %SystemRoot%\Explorer.exe
+Drive\shell\find\command/DelegateExecute	1 {a015411a-f97d-4ef3-8425-8a38d022aebc}
+Drive\shell\manage-bde/there	1
+Drive\shell\manage-bde/MultiSelectModel	1 Single
+Drive\shell\manage-bde\command/default	2 %SystemRoot%\System32\control.exe /name Microsoft.BitLockerDriveEncryption /page ?InitialVolume==%1
+Drive\shell\pintohome/there	1
+Drive\shell\pintohome/NeverDefault	1 
+Drive\shell\pintohome\command/DelegateExecute	1 {b455f46e-e4af-4035-b0a4-cf18d2f6f28e}
+Drive\shell\Powershell/there	1
+Drive\shell\Powershell/Extended	1 
+Drive\shell\Powershell\command/default	1 powershell.exe -noexit -WorkingDirectory "%V"
+Drive\shell\resume-bde/there	1
+Drive\shell\resume-bde/MultiSelectModel	1 Single
+Drive\shell\resume-bde\command/default	2 %SystemRoot%\System32\BitLockerWizard.exe %1 V
+Drive\shell\resume-bde-elev/there	1
+Drive\shell\resume-bde-elev/HasLUAShield	1 
+Drive\shell\resume-bde-elev/MultiSelectModel	1 Single
+Drive\shell\resume-bde-elev\command/default	2 %SystemRoot%\System32\BitLockerWizardElev.exe %1 V
+Drive\shell\unlock-bde/there	1
+Drive\shell\unlock-bde/MultiSelectModel	1 Single
+Drive\shell\unlock-bde\command/default	2 %SystemRoot%\System32\bdeunlock.exe %1
+Drive\shell\WSL/there	1
+Drive\shell\WSL/Extended	1 
+Drive\shell\WSL\command/default	1 wsl.exe --cd "%V"
+Drive\shellex\ContextMenuHandlers\EnhancedStorageShell/there	1
+Drive\shellex\ContextMenuHandlers\EnhancedStorageShell/default	1 {2854F705-3548-414C-A113-93E27C808C85}
+Drive\shellex\ContextMenuHandlers\EPP/there	1
+Drive\shellex\ContextMenuHandlers\EPP/default	1 {09A47860-11B0-4DA5-AFA5-26D86198A780}
+Drive\shellex\ContextMenuHandlers\Sharing/there	1
+Drive\shellex\ContextMenuHandlers\Sharing/default	1 {f81e9010-6ea4-11ce-a7ff-00aa003ca9f6}
+Drive\shellex\ContextMenuHandlers\{4648F940-EFE3-4BAB-9211-3BE45CD5029D}/there	1
+Drive\shellex\ContextMenuHandlers\{596AB062-B4D2-4215-9F74-E9109B0A8153}/there	1
+Drive\shellex\ContextMenuHandlers\{D6791A63-E7E2-4fee-BF52-5DED8E86E9B8}/there	1
+Drive\shellex\ContextMenuHandlers\{fbeb8a05-beee-4442-804e-409d6c4515e9}/there	1
+Drive\shellex\ContextMenuHandlers\{fbeb8a05-beee-4442-804e-409d6c4515e9}/default	1 
+*/there	1
+*/AlwaysShowExt	1 
+*\shell\pintohomefile/there	1
+*\shell\pintohomefile/NeverDefault	1 
+*\shell\pintohomefile\command/DelegateExecute	1 {b455f46e-e4af-4035-b0a4-cf18d2f6f28e}
+*\shell\removeproperties/there	1
+*\shell\UpdateEncryptionSettingsWork/there	1
+*\shell\UpdateEncryptionSettingsWork/MultiSelectModel	1 Player
+*\shellex\ContextMenuHandlers\7-Zip/there	1
+*\shellex\ContextMenuHandlers\7-Zip/default	1 {23170F69-40C1-278A-1000-000100020000}
+*\shellex\ContextMenuHandlers\EPP/there	1
+*\shellex\ContextMenuHandlers\EPP/default	1 {09A47860-11B0-4DA5-AFA5-26D86198A780}
+*\shellex\ContextMenuHandlers\Open With/there	1
+*\shellex\ContextMenuHandlers\Open With/default	1 {09799AFB-AD67-11d1-ABCD-00C04FC30936}
+*\shellex\ContextMenuHandlers\Open With EncryptionMenu/there	1
+*\shellex\ContextMenuHandlers\Open With EncryptionMenu/default	1 {A470F8CF-A1E8-4f65-8335-227475AA5C46}
+*\shellex\ContextMenuHandlers\Sharing/there	1
+*\shellex\ContextMenuHandlers\Sharing/default	1 {f81e9010-6ea4-11ce-a7ff-00aa003ca9f6}
+*\shellex\ContextMenuHandlers\WorkFolders/there	1
+*\shellex\ContextMenuHandlers\WorkFolders/default	1 {E61BF828-5E63-4287-BEF1-60B1A4FDE0E3}
+*\shellex\ContextMenuHandlers\{90AA3A4E-1CBA-4233-B8BB-535773D48449}/there	1
+*\shellex\ContextMenuHandlers\{90AA3A4E-1CBA-4233-B8BB-535773D48449}/default	1 Taskband Pin
+*\shellex\ContextMenuHandlers\{a2a9545d-a0c2-42b4-9708-a0b2badd77c8}/there	1
+*\shellex\ContextMenuHandlers\{a2a9545d-a0c2-42b4-9708-a0b2badd77c8}/default	1 Start Menu Pin
+AllFilesystemObjects/there	1
+AllFilesystemObjects\shell\LaunchWorkfoldersControl/there	1
+AllFilesystemObjects\shell\LaunchWorkfoldersControl\command/DelegateExecute	1 {47405ACE-008F-43AB-B6F0-91875029ADC7}
+AllFilesystemObjects\shell\OfflineFilesLaunchSyncCenter/there	1
+AllFilesystemObjects\shell\OfflineFilesLaunchSyncCenter\command/DelegateExecute	1 {815509B5-2940-4287-83DD-13EA06E181DD}
+AllFilesystemObjects\shellex\ContextMenuHandlers\CopyAsPathMenu/there	1
+AllFilesystemObjects\shellex\ContextMenuHandlers\CopyAsPathMenu/default	1 {f3d06e7c-1e45-4a26-847e-f9fcdee59be0}
+AllFilesystemObjects\shellex\ContextMenuHandlers\ModernSharing/there	1
+AllFilesystemObjects\shellex\ContextMenuHandlers\ModernSharing/default	1 {e2bf9676-5f8f-435c-97eb-11607a5bedf7}
+AllFilesystemObjects\shellex\ContextMenuHandlers\SendTo/there	1
+AllFilesystemObjects\shellex\ContextMenuHandlers\SendTo/default	1 {7BA4C740-9E81-11CF-99D3-00AA004AE837}
+AllFilesystemObjects\shellex\ContextMenuHandlers\{474C98EE-CF3D-41f5-80E3-4AAB0AB04301}/there	1
+AllFilesystemObjects\shellex\ContextMenuHandlers\{596AB062-B4D2-4215-9F74-E9109B0A8153}/there	1
+AllFilesystemObjects\shellex\ContextMenuHandlers\{a2a9545d-a0c2-42b4-9708-a0b2badd77c8}/there	1
+AllFilesystemObjects\shellex\ContextMenuHandlers\{a2a9545d-a0c2-42b4-9708-a0b2badd77c8}/default	1 Start Menu Pin
+Unknown/there	1
+Unknown/AlwaysShowExt	1 
+Unknown\DefaultIcon/default	2 %SystemRoot%\System32\shell32.dll,0
+Unknown\shell/default	1 openas
+Unknown\shell\InvokeDefaultVerbInOtherProcess/there	1
+Unknown\shell\InvokeDefaultVerbInOtherProcess\command/DelegateExecute	1 {e44e9428-bdbc-4987-a099-40dc8fd255e7}
+Unknown\shell\Open/there	1
+Unknown\shell\Open/MultiSelectModel	1 Single
+Unknown\shell\Open\command/default	2 %SystemRoot%\system32\OpenWith.exe "%1"
+Unknown\shell\Open\command/DelegateExecute	1 {e44e9428-bdbc-4987-a099-40dc8fd255e7}
+Unknown\shell\openas/there	1
+Unknown\shell\openas/MultiSelectModel	1 Single
+Unknown\shell\openas\command/default	2 %SystemRoot%\system32\OpenWith.exe "%1"
+Unknown\shell\openas\command/DelegateExecute	1 {e44e9428-bdbc-4987-a099-40dc8fd255e7}
+Unknown\shell\OpenWithSetDefaultOn/there	1
+Unknown\shell\OpenWithSetDefaultOn/MultiSelectModel	1 Single
+Unknown\shell\OpenWithSetDefaultOn\command/default	2 %SystemRoot%\system32\OpenWith.exe -override "%1"
+Unknown\shell\OpenWithSetDefaultOn\command/DelegateExecute	1 {e44e9428-bdbc-4987-a099-40dc8fd255e7}
+SHCmdFile/there	1
+SHCmdFile/default	1 File Explorer Command
+SHCmdFile/NeverShowExt	1 
+SHCmdFile\shell\open/there	1
+SHCmdFile\shell\open\command/default	2 %SystemRoot%\explorer.exe
+SHCmdFile\shell\open\command/DelegateExecute	1 {6DA736C9-DCDE-4651-82A8-56E4EF1D8DD7}
+SHCmdFile\shellex\IconHandler/default	1 {57651662-CE3E-11D0-8D77-00C04FC99D61}

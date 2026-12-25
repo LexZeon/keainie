@@ -26,6 +26,8 @@ pub(crate) enum What {
     /// 还没结束的：Mac 的进程号、它自己说的。要带一个 fd，是已经连好、等着它结束的那条连接：
     /// 只交进程号的话，那边接的时候它可能已经没了（PL/inherit_ending、duplicate_ending）
     Watched(u32, About),
+    /// 线程：它自己说的。没结束的要带一个 fd，是已经连好、等着它结束的那条连接
+    Thread(base_nt::thread::About),
 }
 
 /// 还没结束的进程说自己：PEB 在哪、谁开的它、怎么跑、映像的路径
@@ -59,7 +61,10 @@ pub(crate) struct Carried {
 impl Carried {
     /// 要不要带一个 fd
     pub(crate) fn has_fd(&self) -> bool {
-        matches!(self.what, What::File(_) | What::Section(..) | What::Watched(..))
+        match &self.what {
+            What::Thread(about) => about.over.is_none(),
+            what => matches!(what, What::File(_) | What::Section(..) | What::Watched(..)),
+        }
     }
 }
 
@@ -150,7 +155,12 @@ impl Body {
             What::Process(mac, None) => self.byte(6).number(*mac).byte(0),
             What::Process(mac, Some(ended)) => self.byte(6).number(*mac).byte(1).ended(ended),
             What::Watched(mac, about) => self.byte(7).number(*mac).about(about),
+            What::Thread(about) => self.byte(8).thread(about),
         }
+    }
+    pub(crate) fn thread(self, about: &base_nt::thread::About) -> Body {
+        let body = self.number(about.process).wide(about.id).wide(about.start).wide(about.teb).wide(about.created);
+        body.maybe(about.over.map(u64::from))
     }
     pub(crate) fn look(self, look: Look) -> Body {
         let [first, second] = look.to_words();
@@ -258,7 +268,18 @@ impl<'a> Fields<'a> {
             }
             6 => What::Process(self.number()?, if self.byte()? == 0 { None } else { Some(self.ended()?) }),
             7 => What::Watched(self.number()?, self.about()?),
+            8 => What::Thread(self.thread()?),
             _ => return None,
+        })
+    }
+    pub(crate) fn thread(&mut self) -> Option<base_nt::thread::About> {
+        Some(base_nt::thread::About {
+            process: self.number()?,
+            id: self.wide()?,
+            start: self.wide()?,
+            teb: self.wide()?,
+            created: self.wide()?,
+            over: self.maybe()?.map(|code| code as u32),
         })
     }
     pub(crate) fn look(&mut self) -> Option<Look> {
@@ -310,6 +331,14 @@ mod tests {
             nonblocking: true,
         };
         let shape = base_nt::section::Shape { protect: 4, attributes: 0x400_0000, size: 1 << 33 };
+        let thread = |over| base_nt::thread::About {
+            process: 2004,
+            id: 0x1_0104,
+            start: 0x1_4000_1000,
+            teb: 0x7FFD_1000,
+            created: 1 << 60,
+            over,
+        };
         for what in [
             What::Event(shared),
             What::Semaphore(shared),
@@ -324,6 +353,8 @@ mod tests {
             What::Section(shape.clone(), Some(shared)),
             What::Section(shape, None),
             What::Process(123, None),
+            What::Thread(thread(None)),
+            What::Thread(thread(Some(0xC000_013A))),
             What::Process(
                 123,
                 Some(Ended {

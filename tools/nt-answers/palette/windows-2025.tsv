@@ -1,0 +1,123 @@
+Palette/make_0	ok=0 err=dead
+Palette/make_1	ok=1 err=dead type=5 size=1 need=2 all=1
+Palette/make_2	ok=1 err=dead type=5 size=2 need=2 all=2
+Palette/make_16	ok=1 err=dead type=5 size=16 need=2 all=16
+Palette/make_20	ok=1 err=dead type=5 size=20 need=2 all=20
+Palette/make_256	ok=1 err=dead type=5 size=256 need=2 all=256
+Palette/make_257	ok=1 err=dead type=5 size=257 need=2 all=257
+Palette/make_1024	ok=1 err=dead type=5 size=1024 need=2 all=1024
+Palette/make_1025	ok=1 err=dead type=5 size=1025 need=2 all=1025
+Palette/make_4096	ok=1 err=dead type=5 size=4096 need=2 all=4096
+Palette/make_32768	ok=1 err=dead type=5 size=32768 need=2 all=32768
+Palette/make_65535	ok=1 err=dead type=5 size=65535 need=2 all=65535
+Palette/version_300	ok=1 err=dead
+Palette/version_0	ok=0 err=dead
+Palette/version_200	ok=0 err=dead
+Palette/version_301	ok=0 err=dead
+Palette/version_100	ok=0 err=dead
+Palette/version_ffff	ok=0 err=dead
+Palette/make_null	ok=0 err=57
+Palette/get_all	n=16 err=dead sum=5766d618
+Palette/get_null	n=16 err=dead sum=a3ba7200
+Palette/get_null_from	n=16 err=dead sum=a3ba7200
+Palette/get_more	n=16 err=dead sum=5766d618
+Palette/get_mid	n=5 err=dead sum=878e073a
+Palette/get_tail	n=4 err=dead sum=d52d1306
+Palette/get_at_end	n=0 err=dead sum=a3ba7200
+Palette/get_past	n=0 err=dead sum=a3ba7200
+Palette/get_none	n=0 err=dead sum=a3ba7200
+Palette/get_far	n=2 err=dead sum=34da1403
+Palette/get_huge	n=3 err=dead sum=5c7f7b49
+Palette/get_null_past	n=16 err=dead sum=a3ba7200
+Palette/get_bad	n=0 err=6 sum=a3ba7200
+Palette/get_nul_handle	n=0 err=6 sum=a3ba7200
+Palette/get_brush	n=0 err=6 sum=a3ba7200
+Palette/get_stock	n=20 err=dead sum=471e7aa3
+Palette/get_stock_list	00000000 00000080 00008000 00008080 00800000 00800080 00808000 00c0c0c0 00c0dcc0 00f0caa6 00f0fbff 00a4a0a0 00808080 000000ff 0000ff00 0000ffff 00ff0000 00ff00ff 00ffff00 00ffffff 
+Palette/set_mid	n=3 err=dead sum=c5d0b890
+Palette/set_tail	n=4 err=dead sum=b7af158c
+Palette/set_past	n=0 err=dead sum=b7af158c
+Palette/set_none	n=0 err=dead sum=b7af158c
+Palette/set_null	n=0 err=dead sum=b7af158c
+Palette/set_stock	n=0 err=dead sum=04e754a3
+Palette/set_bad	n=0 err=dead sum=00000000
+Palette/animate	ok=1 err=dead 0000ff00 f1302011 f0302010 f3302013 f2302012 0423fa0f 002af912 f7302017 0438f718 003ff61b 0146f51e 044df421 f0302010 f1302011 f2302012 f3302013
+Palette/animate_past	ok=0 err=dead
+Palette/animate_stock	ok=0 err=dead
+Palette/resize_20	ok=1 err=dead size=20 n=20 sum=d2d3071e last=00000000
+Palette/resize_4	ok=1 err=dead size=4 n=4 sum=3cdc6fd4 last=f3302013
+Palette/resize_8	ok=1 err=dead size=8 n=8 sum=abaf9cd4 last=00000000
+Palette/resize_0	ok=0 err=dead size=8 n=8 sum=abaf9cd4 last=00000000
+Palette/resize_1024	ok=1 err=dead size=1024 n=24 sum=51ad50d4 last=00000000
+Palette/resize_1025	ok=0 err=dead size=1024 n=24 sum=51ad50d4 last=00000000
+Palette/resize_65536	ok=0 err=dead size=1024 n=24 sum=51ad50d4 last=00000000
+Palette/resize_65537	ok=0 err=dead size=1024 n=24 sum=51ad50d4 last=00000000
+Palette/resize_stock	ok=0 err=dead size=20
+Palette/unrealize	1 err=dead stock=1 err=dead brush=1 err=dead bad=0 err=dead null=0 err=dead
+Palette/nearest_index_0	4 f a 1 f f 3 f 0 0 3 0 f f 0 err=dead
+Palette/nearest_index_1	b7 49 bc 1 80 e2 3 f 10 0 3 0 b6 b6 0 err=dead
+Palette/nearest_index_2	0 13 1 e c d 3 f 10 0 e 0 10 10 0 err=dead
+Palette/nearest_index_bad	ffffffff err=dead ffffffff err=6
+Palette/select_screen	old_stock=1 err=dead cur=1 realize=0 err=dead again=0 update=0 err=dead
+Palette/colors_screen	0 ffffff 123456 3fe07 808080 ff 15fc09 69f02d ff00 ff00 14fa09 ff00 ff0001 ff0005 ff00 err=dead
+Palette/swap_screen	old=1 saved=1 selectobject=0 err=1 delete=0 err=dead type=5 cur=1 back=1 err=dead type=5
+Palette/select_mem	old_stock=1 err=dead cur=1 realize=0 err=dead again=0 update=0 err=dead
+Palette/colors_mem	0 ffffff 0 0 ffffff 0 0 ffffff 0 0 0 0 ffffff 0 0 err=dead
+Palette/pixels_mem	ffffffff/ffffffff ffffffff/ffffffff ffffffff/ffffffff ffffffff/ffffffff ffffffff/ffffffff ffffffff/ffffffff ffffffff/ffffffff ffffffff/ffffffff ffffffff/ffffffff ffffffff/ffffffff ffffffff/ffffffff ffffffff/ffffffff ffffffff/ffffffff ffffffff/ffffffff ffffffff/ffffffff err=dead
+Palette/brush_mem	0:ffffffff ffffff:ffffffff 123456:ffffffff 3fe07:ffffffff 808080:ffffffff ff:ffffffff 1000003:ffffffff 100000f:ffffffff 1000010:ffffffff 100012c:ffffffff 214fa09:ffffffff 3ff0000:ffffffff 10ff0001:ffffffff 10ff0005:ffffffff ffffffff:ffffffff 
+Palette/pen_mem	ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff 
+Palette/back_mem	0:ffffffff ffffff:ffffffff 123456:ffffffff 3fe07:ffffffff 808080:ffffffff ff:ffffffff 1000003:ffffffff 100000f:ffffffff 1000010:ffffffff 100012c:ffffffff 214fa09:ffffffff 3ff0000:ffffffff 10ff0001:ffffffff 10ff0005:ffffffff ffffffff:ffffffff 
+Palette/swap_mem	old=1 saved=1 selectobject=0 err=1 delete=0 err=dead type=5 cur=1 back=1 err=dead type=5
+Palette/select_mem32	old_stock=1 err=dead cur=1 realize=0 err=dead again=0 update=0 err=dead
+Palette/colors_mem32	0 ffffff 123456 3fe07 808080 ff 15fc09 69f02d ff00 ff00 14fa09 ff00 ff0001 ff0005 ff00 err=dead
+Palette/pixels_mem32	0/0 ffffff/ffffff 123456/123456 3fe07/3fe07 808080/808080 ff/ff 15fc09/15fc09 69f02d/69f02d ff00/ff00 ff00/ff00 14fa09/14fa09 ff00/ff00 0/0 0/0 ff00/ff00 err=dead
+Palette/brush_mem32	0:0 ffffff:ffffff 123456:123456 3fe07:3fe07 808080:808080 ff:ff 1000003:15fc09 100000f:69f02d 1000010:ff00 100012c:ff00 214fa09:14fa09 3ff0000:ff00 10ff0001:0 10ff0005:0 ffffffff:ff00 
+Palette/pen_mem32	0 ffffff 123456 3fe07 808080 ff 15fc09 69f02d ff00 ff00 14fa09 ff00 0 0 ff00 
+Palette/back_mem32	0:0 ffffff:ffffff 123456:123456 3fe07:3fe07 808080:808080 ff:ff 1000003:15fc09 100000f:69f02d 1000010:ff00 100012c:ff00 214fa09:14fa09 3ff0000:ff00 10ff0001:0 10ff0005:0 ffffffff:ff00 
+Palette/dcbrush_mem32	0:0 ffffff:ffffff 123456:123456 3fe07:3fe07 808080:808080 ff:ff 1000003:15fc09 100000f:69f02d 1000010:ff00 
+Palette/swap_mem32	old=1 saved=1 selectobject=0 err=1 delete=0 err=dead type=5 cur=1 back=1 err=dead type=5
+Palette/select_mem8	old_stock=1 err=dead cur=1 realize=0 err=dead again=0 update=0 err=dead
+Palette/colors_mem8	0 ffffff 343434 585858 808080 555555 5e5e5e 828282 555555 555555 5d5d5d 555555 10101 50505 555555 err=dead
+Palette/pixels_mem8	0/0 ffffff/ffffff 343434/343434 585858/585858 808080/808080 555555/555555 5e5e5e/5e5e5e 828282/828282 555555/555555 555555/555555 5d5d5d/5d5d5d 555555/555555 10101/10101 50505/50505 555555/555555 err=dead
+Palette/brush_mem8	0:0 ffffff:ffffff 123456:343434 3fe07:585858 808080:808080 ff:555555 1000003:5e5e5e 100000f:828282 1000010:555555 100012c:555555 214fa09:5d5d5d 3ff0000:555555 10ff0001:10101 10ff0005:50505 ffffffff:555555 
+Palette/pen_mem8	0 ffffff 343434 585858 808080 555555 5e5e5e 828282 555555 555555 5d5d5d 555555 10101 50505 555555 
+Palette/back_mem8	0:0 ffffff:ffffff 123456:343434 3fe07:585858 808080:808080 ff:555555 1000003:5e5e5e 100000f:828282 1000010:555555 100012c:555555 214fa09:5d5d5d 3ff0000:555555 10ff0001:10101 10ff0005:50505 ffffffff:555555 
+Palette/dcbrush_mem8	0:0 ffffff:ffffff 123456:343434 3fe07:585858 808080:808080 ff:555555 1000003:5e5e5e 100000f:828282 1000010:555555 
+Palette/swap_mem8	old=1 saved=1 selectobject=0 err=1 delete=0 err=dead type=5 cur=1 back=1 err=dead type=5
+Palette/select_bad	0 err=dead null=0 err=dead brush=0 err=dead nodc=0 err=dead realize=ffffffff err=6
+Palette/two	1 1 cur=1
+Palette/dib_table	ok=1 n=256 00ff00 03fe07 06fd0e 09fc15 0cfb1c 0ffa23 12f92a 15f831 last=fd00f9
+Palette/dib_table_later	00ff00
+Palette/dib_table_short	n=256 24f354 27f25b 2af162 2df069 00ff00 03fe07 06fd0e 09fc15 0cfb1c 0ffa23 12f92a 15f831 last=2df069
+Palette/dib_to_device	1 69f02d 62f12a 5bf227 54f324
+Palette/explicit_0	000000 800000 008000 808000 000080 800080 008080 808080 c0c0c0 ff0000 00ff00 ffff00 0000ff ff00ff 00ffff ffffff 000000 800000 008000 808000 000080 800080 008080 808080 c0c0c0 ff0000 00ff00 ffff00 0000ff ff00ff 00ffff ffffff 
+Palette/explicit_32	000000 800000 008000 808000 000080 800080 008080 808080 c0c0c0 ff0000 00ff00 ffff00 0000ff ff00ff 00ffff ffffff 000000 800000 008000 808000 000080 800080 008080 808080 c0c0c0 ff0000 00ff00 ffff00 0000ff ff00ff 00ffff ffffff 
+Palette/explicit_64	000000 800000 008000 808000 000080 800080 008080 808080 c0c0c0 ff0000 00ff00 ffff00 0000ff ff00ff 00ffff ffffff 000000 800000 008000 808000 000080 800080 008080 808080 c0c0c0 ff0000 00ff00 ffff00 0000ff ff00ff 00ffff ffffff 
+Palette/explicit_96	000000 800000 008000 808000 000080 800080 008080 808080 c0c0c0 ff0000 00ff00 ffff00 0000ff ff00ff 00ffff ffffff 000000 800000 008000 808000 000080 800080 008080 808080 c0c0c0 ff0000 00ff00 ffff00 0000ff ff00ff 00ffff ffffff 
+Palette/explicit_128	000000 800000 008000 808000 000080 800080 008080 808080 c0c0c0 ff0000 00ff00 ffff00 0000ff ff00ff 00ffff ffffff 000000 800000 008000 808000 000080 800080 008080 808080 c0c0c0 ff0000 00ff00 ffff00 0000ff ff00ff 00ffff ffffff 
+Palette/explicit_160	000000 800000 008000 808000 000080 800080 008080 808080 c0c0c0 ff0000 00ff00 ffff00 0000ff ff00ff 00ffff ffffff 000000 800000 008000 808000 000080 800080 008080 808080 c0c0c0 ff0000 00ff00 ffff00 0000ff ff00ff 00ffff ffffff 
+Palette/explicit_192	000000 800000 008000 808000 000080 800080 008080 808080 c0c0c0 ff0000 00ff00 ffff00 0000ff ff00ff 00ffff ffffff 000000 800000 008000 808000 000080 800080 008080 808080 c0c0c0 ff0000 00ff00 ffff00 0000ff ff00ff 00ffff ffffff 
+Palette/explicit_224	000000 800000 008000 808000 000080 800080 008080 808080 c0c0c0 ff0000 00ff00 ffff00 0000ff ff00ff 00ffff ffffff 000000 800000 008000 808000 000080 800080 008080 808080 c0c0c0 ff0000 00ff00 ffff00 0000ff ff00ff 00ffff ffffff 
+Palette/explicit_color	0/0 1/1 2/2 3/3 4/4 5/5 6/6 7/7 8/8 9/9 a/a b/b c/c d/d e/e f/f 10/10 11/11 12/12 13/13 14/14 15/15 16/16 17/17 18/18 19/19 1a/1a 1b/1b 1c/1c 1d/1d 1e/1e 1f/1f 20/20 21/21 22/22 23/23 24/24 25/25 26/26 27/27 near=5 ff
+Palette/system	n=0 err=dead sum=50ac8023 null=0 err=dead mem=0 err=dead none=0 err=6 use=0 set=0 err=dead
+Palette/caps	size=0 reserved=20 colorres=24 raster_palette=0
+Palette/halftone_0	ok=1 err=dead size=256 sum=8625c942
+Palette/halftone_list_0	00000000 00000080 00008000 00008080 00800000 00800080 00808000 00c0c0c0 00c0dcc0 00f0caa6 04330000 04000033 04330033 04333300 04161616 041c1c1c 
+Palette/halftone_list_16	04222222 04292929 04555555 044d4d4d 04424242 04393939 04807cff 045050ff 049300d6 04ffeccc 04c6d6ef 04d6e7e7 0490a9ad 0400ff33 04000066 04000099 
+Palette/halftone_list_32	040000cc 04003300 04003333 04003366 04003399 040033cc 040033ff 04006600 04006633 04006666 04006699 040066cc 040066ff 04009900 04009933 04009966 
+Palette/halftone_list_48	04009999 040099cc 040099ff 0400cc00 0400cc33 0400cc66 0400cc99 0400cccc 0400ccff 0400ff66 0400ff99 0400ffcc 0433ff00 04ff0033 04330066 04330099 
+Palette/halftone_list_64	043300cc 043300ff 04ff3300 04333333 04333366 04333399 043333cc 043333ff 04336600 04336633 04336666 04336699 043366cc 043366ff 04339900 04339933 
+Palette/halftone_list_80	04339966 04339999 043399cc 043399ff 0433cc00 0433cc33 0433cc66 0433cc99 0433cccc 0433ccff 0433ff33 0433ff66 0433ff99 0433ffcc 0433ffff 04660000 
+Palette/halftone_list_96	04660033 04660066 04660099 046600cc 046600ff 04663300 04663333 04663366 04663399 046633cc 046633ff 04666600 04666633 04666666 04666699 046666cc 
+Palette/halftone_list_112	04669900 04669933 04669966 04669999 046699cc 046699ff 0466cc00 0466cc33 0466cc99 0466cccc 0466ccff 0466ff00 0466ff33 0466ff99 0466ffcc 04cc00ff 
+Palette/halftone_list_128	04ff00cc 04999900 04993399 04990099 049900cc 04990000 04993333 04990066 049933cc 049900ff 04996600 04996633 04993366 04996699 049966cc 049933ff 
+Palette/halftone_list_144	04999933 04999966 04999999 049999cc 049999ff 0499cc00 0499cc33 0466cc66 0499cc99 0499cccc 0499ccff 0499ff00 0499ff33 0499cc66 0499ff99 0499ffcc 
+Palette/halftone_list_160	0499ffff 04cc0000 04990033 04cc0066 04cc0099 04cc00cc 04993300 04cc3333 04cc3366 04cc3399 04cc33cc 04cc33ff 04cc6600 04cc6633 04996666 04cc6699 
+Palette/halftone_list_176	04cc66cc 049966ff 04cc9900 04cc9933 04cc9966 04cc9999 04cc99cc 04cc99ff 04cccc00 04cccc33 04cccc66 04cccc99 04cccccc 04ccccff 04ccff00 04ccff33 
+Palette/halftone_list_192	0499ff66 04ccff99 04ccffcc 04ccffff 04cc0033 04ff0066 04ff0099 04cc3300 04ff3333 04ff3366 04ff3399 04ff33cc 04ff33ff 04ff6600 04ff6633 04cc6666 
+Palette/halftone_list_208	04ff6699 04ff66cc 04cc66ff 04ff9900 04ff9933 04ff9966 04ff9999 04ff99cc 04ff99ff 04ffcc00 04ffcc33 04ffcc66 04ffcc99 04ffcccc 04ffccff 04ffff33 
+Palette/halftone_list_224	04ccff66 04ffff99 04ffffcc 046666ff 0466ff66 0466ffff 04ff6666 04ff66ff 04ffff66 042100a5 045f5f5f 04777777 04868686 04969696 04cbcbcb 04b2b2b2 
+Palette/halftone_list_240	04d7d7d7 04dddddd 04e3e3e3 04eaeaea 04f1f1f1 04f8f8f8 00f0fbff 00a4a0a0 00808080 000000ff 0000ff00 0000ffff 00ff0000 00ff00ff 00ffff00 00ffffff 
+Palette/halftone_1	ok=1 err=dead size=256 sum=8625c942
+Palette/halftone_2	ok=1 err=dead size=256 sum=8625c942
+Palette/END	ok

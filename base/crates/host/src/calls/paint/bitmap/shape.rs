@@ -66,7 +66,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             points
         };
         let back = (self.attr_word(dc, dc_attr::BACKGROUND_MODE) == pen_line::OPAQUE)
-            .then(|| pixel(self.attr_color(dc, dc_attr::BACKGROUND_COLOR)));
+            .then(|| self.ink(dc, self.attr_color(dc, dc_attr::BACKGROUND_COLOR)));
         let points: Vec<(i32, i32)> = lines.iter().flat_map(|line| whole(line)).collect();
         if points.is_empty() {
             return;

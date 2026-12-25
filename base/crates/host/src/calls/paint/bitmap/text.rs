@@ -63,6 +63,7 @@ impl<'a> Ink<'a> {
                     slant: p.sized.slant,
                     bold: p.sized.bold,
                     stretch: p.face.stretch(&p.sized),
+                    pictures: p.pictures,
                     glyphs: g,
                 }
             })
@@ -116,7 +117,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(ink) = Ink::new(&chosen, &laid, &widths, width) else { return width };
         // WM_PRINT 给的 DC 的坐标可能是放大过的：字从换过去的那一点起
         let ((x, y), dc) = (dc.device_pixel((x, y)), &dc.flat());
-        let (fore, smooth) = (pixel(color), self.has_grays(dc));
+        let (fore, smooth) = (self.ink(dc, color), self.has_grays(dc));
         // 下划线在基线下一行，从那个字的左边到右边
         let line = underline.and_then(|i| {
             let start: i32 = widths.get(..i)?.iter().sum();
@@ -405,8 +406,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (align, dc, origin) = (dc.mirrored_align(align), dc.flat(), dc.device_pixel(origin));
         let (left, top) = text::place(align, origin, width, sized.ascent, sized.height());
         let cell = Rect { left, top, right: left.saturating_add(width), bottom: top.saturating_add(sized.height()) };
-        let back = pixel(self.attr_color(&dc, dc_attr::BACKGROUND_COLOR));
-        let fore = pixel(self.attr_color(&dc, dc_attr::TEXT_COLOR));
+        let back = self.ink(&dc, self.attr_color(&dc, dc_attr::BACKGROUND_COLOR));
+        let fore = self.ink(&dc, self.attr_color(&dc, dc_attr::TEXT_COLOR));
         let opaque = self.attr_word(&dc, dc_attr::BACKGROUND_MODE) == OPAQUE;
 
         // 路径开着：记轮廓；带 ETO_CLIPPED 矩形的、点阵字体的什么也不记、不画，只涂矩形的（一个字也没有）照样上屏

@@ -55,6 +55,13 @@ Keainie 的目标是「能跑 Windows 游戏，但没有版权冲突」。做法
 - 同一个文件夹里的 AAC 解码器（`msauddecmft.dll`，64 位、32 位各一份）也一样：里面没有解码算法，帧头和配置串照公开的 ISO/IEC 14496-3、13818-7 拆，
   声音交给 macOS 自带的 AudioToolbox（公开接口）解。接口照微软公开的文档和真 Windows 的实测写（`tools/media-probe/aac.cpp`）。小声音是自己算出来的正弦波、扫频这些，拿 ffmpeg 和 macOS 的 afconvert 编的。
 
+## 表情和系统图标字体（底座）
+
+- 顶「Segoe UI Emoji」的是这台 Mac 自己的 Apple Color Emoji，「Segoe UI Symbol」用 Apple Symbols：只在本机读，新建环境时在字体文件夹里摆一个链接，
+  不拷进仓库、不随 App 分发。
+- 「Segoe MDL2 Assets」「Segoe Fluent Icons」由自己画的「Keainie Icons」（`base/crates/host/src/fonts/icons.ttf`，LGPL-2.1-or-later）顶。码点是什么意思照微软公开的图标列表，
+  图自己画，没描、没转换微软的字形；还没画的先放一个小圆点。源文件和生成脚本在 `tools/icon-font/`，生成要用 fonttools（MIT）和 skia-pathops（BSD-3-Clause），只在重做字体时要，不分发。
+
 ## GStreamer 组件（视频和音频解码）
 
 游戏的过场动画、视频要靠 Wine 的 winegstreamer 和 GStreamer（[ADR 0027](adr/0027-gstreamer-component.md)）。

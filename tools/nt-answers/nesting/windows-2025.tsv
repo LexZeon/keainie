@@ -1,0 +1,20 @@
+Nesting/size	deepest=31 frames=62 seen=[] ret=1 err=dead width=131 enabled=1 style1=0 visible=1 text=0 focus=0
+Nesting/enable	deepest=31 frames=31 seen=[] ret=1 err=dead width=200 enabled=1 style1=0 visible=1 text=0 focus=0
+Nesting/style	deepest=31 frames=31 seen=[] ret=1 err=dead width=200 enabled=1 style1=0 visible=1 text=0 focus=0
+Nesting/mixed	deepest=31 frames=63 seen=[401 ] ret=1 err=dead width=200 enabled=1 style1=0 visible=1 text=0 focus=0
+Nesting/changed	deepest=31 frames=31 seen=[] ret=1 err=dead width=131 enabled=1 style1=0 visible=1 text=0 focus=0
+Nesting/changing	deepest=31 frames=31 seen=[] ret=1 err=dead width=131 enabled=1 style1=0 visible=1 text=0 focus=0
+Nesting/scroll	deepest=31 frames=62 seen=[] ret=1 err=dead width=200 enabled=1 style1=0 visible=1 text=0 focus=0
+Nesting/sent	deepest=120 frames=121 seen=[400 ] ret=0 err=dead width=200 enabled=1 style1=0 visible=1 text=0 focus=0
+Nesting/hooked	deepest=31 frames=31 seen=[] ret=0 err=dead width=200 enabled=1 style1=0 visible=1 text=0 focus=0
+Nesting/posted	deepest=120 frames=121 seen=[400 ] ret=7 err=dead width=200 enabled=1 style1=0 visible=1 text=0 focus=0
+Nesting/created	deepest=31 frames=31 seen=[] ret=0 err=dead width=10 enabled=1 style1=0 visible=0 text=0 focus=0
+Nesting/focus	deepest=31 frames=31 seen=[] ret=1 err=dead width=200 enabled=1 style1=0 visible=1 text=0 focus=0
+Nesting/shown	deepest=31 frames=31 seen=[] ret=1 err=dead width=200 enabled=1 style1=0 visible=0 text=0 focus=0
+Nesting/text	deepest=120 frames=121 seen=[c ] ret=1 err=dead width=200 enabled=1 style1=0 visible=1 text=2 focus=0
+Nesting/in_hook	deepest=31 frames=31 seen=[] ret=1 err=dead width=200 enabled=1 style1=0 visible=1 text=0 focus=0
+Nesting/both	deepest=31 frames=31 seen=[1f ] ret=1 err=dead width=200 enabled=1 style1=0 visible=1 text=0 focus=0
+Nesting/moved	deepest=31 frames=62 seen=[] ret=1 err=dead width=50 enabled=1 style1=0 visible=1 text=0 focus=0
+Nesting/monitor	deepest=31 frames=31 seen=[] ret=0 err=dead width=200 enabled=1 style1=0 visible=1 text=0 focus=0
+Nesting/monitor_in	deepest=31 frames=31 seen=[] ret=0 err=dead width=200 enabled=1 style1=0 visible=1 text=0 focus=0
+Nesting/END	ok

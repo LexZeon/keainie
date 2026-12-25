@@ -33,15 +33,16 @@ pub struct Facts<'a> {
 }
 
 /// 表里一格的内容；`Text`、`Path` 里的 `{名字}` 换成这台机器的
-enum Cell {
+pub(crate) enum Cell {
     Text(&'static str),
     /// REG_EXPAND_SZ
     Path(&'static str),
     Number(u32),
+    Bytes(&'static [u8]),
 }
-use Cell::{Number, Path, Text};
+use Cell::{Bytes, Number, Path, Text};
 
-type Table = &'static [(&'static str, &'static [(&'static str, Cell)])];
+pub(crate) type Table = &'static [(&'static str, &'static [(&'static str, Cell)])];
 
 const MACHINE: Table = &[
     (
@@ -293,15 +294,20 @@ pub fn steps(facts: &Facts) -> Vec<Step> {
     known.push(("{computer}".into(), facts.computer.into()));
     known.push(("{guid}".into(), facts.guid.into()));
     let mut steps = Vec::new();
-    for (root, table) in [(Root::LocalMachine, MACHINE), (Root::CurrentUser, PERSON)] {
+    for (root, under, table) in [
+        (Root::LocalMachine, "", MACHINE),
+        (Root::LocalMachine, r"SOFTWARE\Classes\", crate::file_types::CLASSES),
+        (Root::CurrentUser, "", PERSON),
+    ] {
         for (path, cells) in table {
-            let path = parts(path);
+            let path = parts(&format!("{under}{path}"));
             steps.push(Step::Key { root, path: path.clone(), replace: false, default: None });
             for (name, cell) in *cells {
                 let data = match cell {
                     Text(text) => Data::Text(filled(text, &known)),
                     Path(text) => Data::Expand((*text).into()),
                     Number(n) => Data::Number(*n),
+                    Bytes(bytes) => Data::Bytes(bytes.to_vec()),
                 };
                 steps.push(Step::Value { root, path: path.clone(), name: (*name).into(), data });
             }
@@ -436,7 +442,12 @@ pub fn valid_machine_guid(text: &str) -> bool {
 
 /// [`steps`] 这一版摆出来什么的记号：存着的种子按它（和 [`Facts`]）认是不是这一版做的，开门时不用把几千步摆一遍再算
 /// （1.7 毫秒）。表、转向的规矩改了，下面的 `the_print_is_the_one_of_this_version` 会说新的是多少
-pub const PRINT: u64 = 0x28a4_6439_1655_a74b;
+pub const PRINT: u64 = 0xeedd_abf5_bb2f_0d23;
+
+/// 存着的种子是照什么摆的：这台机器的（[`Facts`]）和这一版的（[`PRINT`]），哪样变了都不认
+pub fn print(facts: &Facts) -> String {
+    format!("{facts:?} {PRINT:016x}")
+}
 
 #[cfg(test)]
 mod tests {
@@ -451,6 +462,9 @@ mod tests {
             .bytes()
             .fold(0xcbf2_9ce4_8422_2325u64, |hash, b| (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
         assert_eq!(PRINT, hash, "登记项变了：PRINT 改成 {hash:#x}");
+        // 认种子的那行字里两样都有
+        assert!(print(&facts).ends_with(&format!(" {PRINT:016x}")));
+        assert_ne!(print(&facts), print(&Facts { computer: "D", ..facts }));
     }
 
     const COMPUTER: &str = "DESKTOP-K4E1N2E";
@@ -530,7 +544,7 @@ mod tests {
         assert!(registry.open(None, &ZONE.encode_utf16().collect::<Vec<_>>(), 0).is_ok());
     }
 
-    /// 花括号里的名字都认得、都换掉了（内容里没有剩下的）
+    /// 花括号里的名字都认得、都换掉了（内容里剩下的花括号只有 GUID）
     #[test]
     fn nothing_is_left_unfilled() {
         let machine = Machine { processors: 1, physical_pages: 1, signature: 0 };
@@ -538,7 +552,35 @@ mod tests {
             Facts { machine: &machine, vendor: "AuthenticAMD", processor: "P", mhz: 0, computer: "C", guid: GUID };
         for step in steps(&facts) {
             if let Step::Value { name, data: Data::Text(text) | Data::Expand(text), .. } = step {
-                assert!(!text.contains('{') && !text.contains('}'), "{name}：{text}");
+                let left =
+                    text.split('{').skip(1).all(|rest| rest.split('}').next().is_some_and(|in_| in_.len() == 36));
+                assert!(left, "{name}：{text}");
+            }
+        }
+    }
+
+    /// 开快捷方式、程序、批处理要的：扩展名说得出是哪一类，这一类说得出怎么开
+    /// （`tools/nt-answers/filetypes.c` 问真 Windows 的）
+    #[test]
+    fn the_file_types_programs_open_are_registered() {
+        let registry = placed();
+        let read =
+            |path: &str, name: &str| read(&registry, &format!(r"\Registry\Machine\Software\Classes\{path}"), name);
+        let text = |text: &str| Some((1, text.to_string()));
+        assert_eq!(read(".lnk", ""), text("lnkfile"));
+        let link = "{00021401-0000-0000-C000-000000000046}";
+        assert_eq!(read(r"lnkfile\CLSID", ""), text(link));
+        assert_eq!(read(&format!(r"lnkfile\shellex\ContextMenuHandlers\{link}"), ""), text(""));
+        assert_eq!(read("lnkfile", "NeverShowExt"), text(""));
+        assert_eq!(read(r"exefile\shell\open\command", ""), text(r#""%1" %*"#));
+        assert_eq!(read("exefile", "EditFlags"), Some((3, "38070000".into())));
+        let msi = r#""%SystemRoot%\System32\msiexec.exe" /i "%1" %*"#;
+        assert_eq!(read(r"Msi.Package\shell\Open\command", ""), Some((2, msi.into())));
+        // 每个扩展名说的那一类都在
+        let there = |class: &str| crate::file_types::CLASSES.iter().any(|(path, _)| *path == class);
+        for (path, cells) in crate::file_types::CLASSES {
+            if let (true, Some(("", Text(class)))) = (path.starts_with('.'), cells.first()) {
+                assert!(there(class), "{path} 说是 {class}");
             }
         }
     }

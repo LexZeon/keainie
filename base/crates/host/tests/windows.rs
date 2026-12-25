@@ -19,6 +19,9 @@ use std::sync::atomic::{AtomicI64, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use waits::*;
 
+/// 32 位的参数高半截没定（文档「x64 calling convention」的 Parameter passing），程序给的可能是这样的
+const RUBBISH: u64 = 0xDEAD_BEEF << 32;
+
 const REGISTER: u32 = 0x60;
 const CREATE: u32 = 0x61;
 const RETURN: u32 = 0x62;
@@ -147,6 +150,7 @@ const MASK_BLT: u32 = 0xdd;
 const PLG_BLT: u32 = 0xde;
 const GRADIENT: u32 = 0xdf;
 const CHAR_WIDTH: u32 = 0xe0;
+const SET_FOCUS: u32 = 0xe1;
 const NOT_IMPLEMENTED: u32 = 0xC000_0002;
 
 const WS_OVERLAPPEDWINDOW: u64 = 0x00CF_0000;
@@ -181,6 +185,8 @@ static CREATE_ANSWER: AtomicI64 = AtomicI64::new(0);
 /// WM_QUERYENDSESSION 改答什么（ADR 0279）；`QUERY_WINDOW` 不是 0 时只有那个窗口改答
 static QUERY_ANSWER: AtomicI64 = AtomicI64::new(0);
 static QUERY_WINDOW: AtomicU32 = AtomicU32::new(0);
+/// 自己接了 WM_ACTIVATE、不交给 DefWindowProc 的窗口
+static KEEPS_ACTIVATE: AtomicU32 = AtomicU32::new(0);
 /// 不带数据的消息，结果放这里带回去
 static RESULT: AtomicI64 = AtomicI64::new(0);
 /// EnumDisplayMonitors 的回调来了几次、每次的回调、显示器、DC、矩形四个数、参数（ADR 0291）
@@ -301,9 +307,17 @@ extern "win64" fn keainie_window_procedure(params: *mut u8, length: u32, out: *m
         type Call = extern "win64" fn(u64, u64, u64, u64, u64, u64, u64) -> u64;
         let def: Call = std::mem::transmute(MESSAGE_STUB.load(Ordering::Relaxed));
         let wparam = params.add(0x18).cast::<u64>().read();
-        let mut result =
-            def(hwnd, u64::from(message), wparam, lparam, 0, u64::from(wine::MESSAGE_CALL_DEF_WINDOW_PROC), 0) as u32
-                as i32 as i64;
+        let kept = message == WM_ACTIVATE && KEEPS_ACTIVATE.load(Ordering::Relaxed) == hwnd as u32;
+        // 接着的不叫 DefWindowProc：发一条它不认得的（WM_NULL）
+        let mut result = def(
+            hwnd,
+            if kept { 0 } else { u64::from(message) },
+            wparam,
+            lparam,
+            0,
+            u64::from(wine::MESSAGE_CALL_DEF_WINDOW_PROC),
+            0,
+        ) as u32 as i32 as i64;
         let instead = match message {
             WM_NCCREATE => NCCREATE_ANSWER.load(Ordering::Relaxed),
             WM_CREATE => CREATE_ANSWER.load(Ordering::Relaxed),
@@ -508,6 +522,7 @@ fn names() -> std::collections::BTreeMap<u32, String> {
         (PLG_BLT, "NtGdiPlgBlt"),
         (GRADIENT, "NtGdiGradientFill"),
         (CHAR_WIDTH, "NtGdiGetCharWidthW"),
+        (SET_FOCUS, "NtUserSetFocus"),
     ]
     .into_iter()
     .map(|(n, s)| (n, s.to_string()))
@@ -737,6 +752,7 @@ fn reset_answers() {
     CREATE_ANSWER.store(0, Ordering::Relaxed);
     QUERY_ANSWER.store(0, Ordering::Relaxed);
     QUERY_WINDOW.store(0, Ordering::Relaxed);
+    KEEPS_ACTIVATE.store(0, Ordering::Relaxed);
 }
 
 fn read_text(slots: &[AtomicU32]) -> String {
@@ -1054,6 +1070,73 @@ fn destroying_the_only_window() {
     assert!(probe.messages().is_empty());
 }
 
+/// 窗口自己接了 WM_ACTIVATE、不交给 DefWindowProc（真 Windows 2025 的 `Activating/show_1`、`setfocus_0`、`setfocus_2`、`focus_self_1`，
+/// tools/nt-answers/activating.c）：处理完焦点还在别处的，系统补给它，WM_KILLFOCUS、WM_SETFOCUS 排在 WM_ACTIVATE 后面；
+/// SetFocus 给禁用的答 0、错误码 87，什么也不发；SetFocus 引起的激活不补，只给一回
+#[test]
+fn a_window_that_keeps_wm_activate_still_gets_the_focus() {
+    use base_nt::window::*;
+    use base_nt::zoom::{SW_SHOWMINIMIZED, SW_SHOWMINNOACTIVE};
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let a = probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0);
+    let b = probe.create(WS_OVERLAPPEDWINDOW, [200, 100, 320, 240], 0);
+    let set_focus = |hwnd: u32| probe.call(stubs(&[SET_FOCUS])[0], [u64::from(hwnd), 0, 0, 0]);
+    let focus = || probe.ask(THREAD_STATE, &[u64::from(wine::THREAD_STATE_FOCUS_WINDOW)]);
+    let told = || -> Vec<(u32, u32, u64)> {
+        let about = [WM_ACTIVATE, WM_KILLFOCUS, WM_SETFOCUS];
+        probe.messages_to().into_iter().filter(|m| about.contains(&m.1)).map(|m| (m.0, m.1, m.2)).collect()
+    };
+    // 头一个窗口，原来没有活动窗口、焦点是 0：也补
+    KEEPS_ACTIVATE.store(a, Ordering::Relaxed);
+    probe.call(probe.show_stub, [u64::from(a), u64::from(SW_SHOWNORMAL), 0, 0]);
+    assert_eq!(told(), vec![(a, WM_ACTIVATE, 1), (a, WM_SETFOCUS, 0)]);
+    KEEPS_ACTIVATE.store(b, Ordering::Relaxed);
+    probe.call(probe.show_stub, [u64::from(b), u64::from(SW_SHOWNORMAL), 0, 0]);
+    let swapped =
+        vec![(a, WM_ACTIVATE, 0), (b, WM_ACTIVATE, 1), (a, WM_KILLFOCUS, u64::from(b)), (b, WM_SETFOCUS, u64::from(a))];
+    assert_eq!(told(), swapped);
+    assert_eq!(focus(), b);
+    // SetFocus 回 a（交给 DefWindowProc 的）：激活时给一回，SetFocus 自己再给一回，答那时的焦点
+    assert_eq!(set_focus(a), a);
+    assert_eq!(
+        told(),
+        vec![
+            (b, WM_ACTIVATE, 0),
+            (a, WM_ACTIVATE, 1),
+            (b, WM_KILLFOCUS, u64::from(a)),
+            (a, WM_SETFOCUS, u64::from(b)),
+            (a, WM_KILLFOCUS, u64::from(a)),
+            (a, WM_SETFOCUS, u64::from(a)),
+        ]
+    );
+    // SetFocus 给自己接着的 b：只有 SetFocus 给的那一回，答 a
+    assert_eq!(set_focus(b), a);
+    assert_eq!(told(), swapped);
+    // 禁用的、最小化着的：不给，什么也不发
+    probe.call(probe.enable_stub, [u64::from(a), 0, 0, 0]);
+    probe.teb_last_error_clear();
+    assert_eq!((set_focus(a), probe.last_error()), (0, 87));
+    assert!(probe.messages().is_empty());
+    assert_eq!(focus(), b);
+    probe.call(probe.enable_stub, [u64::from(a), 1, 0, 0]);
+    probe.call(probe.show_stub, [u64::from(a), u64::from(SW_SHOWMINNOACTIVE), 0, 0]);
+    probe.teb_last_error_clear();
+    assert_eq!((set_focus(a), probe.last_error()), (0, 87));
+    assert!(probe.messages().is_empty());
+    assert_eq!(focus(), b);
+    // 激活最小化着的（`Activating/minimized_0`）：焦点谁也不给，WM_NCACTIVATE、WM_ACTIVATE 的高 16 位都带着最小化
+    probe.call(probe.show_stub, [u64::from(a), u64::from(SW_SHOWNOACTIVATE), 0, 0]);
+    assert!(told().is_empty());
+    probe.call(probe.show_stub, [u64::from(a), u64::from(SW_SHOWMINIMIZED), 0, 0]);
+    let about = |m: &(u32, u32, u64, u64)| m.0 == a && matches!(m.1, WM_NCACTIVATE | WM_ACTIVATE);
+    let words: Vec<_> = probe.messages_to().into_iter().filter(about).map(|m| (m.1, m.2)).collect();
+    assert_eq!(words, vec![(WM_NCACTIVATE, 0x20_0001), (WM_ACTIVATE, 0x20_0001)]);
+    assert_eq!(focus(), 0);
+    reset_answers();
+}
+
 /// 文档「ShowWindow」（ADR 0275）。真 Windows 2022、2025 的 `Window/hide_active`：两个顶层窗口 a、b，b 是活动窗口，SW_HIDE 隐藏 b：
 /// WM_SHOWWINDOW(0, 0)、0083 / 20001887（隐藏不动 Z 序，CHANGED 带上 SWP_NOZORDER），接着 a 照 SetForegroundWindow 的次序激活、
 /// 拿到焦点；答 24。a 显示以后一回也没画（这里没人取消息），提上来时边框、背景当场再画一遍（2025 的 `Window/seam_lift_next`）。
@@ -1175,6 +1258,248 @@ fn set_window_pos_resizes() {
     // 窗口不在
     assert_eq!(probe.set_pos(0x7777, 0, 0, 0, 400, 300, flags), 0);
     assert_eq!(probe.last_error(), 1400);
+}
+
+/// 画好了的窗口只是挪了地方，画面跟着走，什么也不用重画（文档「SetWindowPos」；真 Windows 2025 的 `MovePaint/clean_plain_near`、
+/// `MoveKid/clean_plain_near`、`clean_plain_grow`、`clean_plain_move_nocopy`，tools/nt-answers/movepaint.c）：顶层窗口里的控件还在；
+/// 子窗口的画面搬到新的地方，原来那里露出父窗口；变大的只画多出来的；带 SWP_NOCOPYBITS 的整个重画
+#[test]
+fn a_moved_window_keeps_its_picture() {
+    use base_nt::window::*;
+    const PATCOPY: u64 = 0x00F0_0021;
+    const KEEP: u32 = SWP_NOZORDER | SWP_NOACTIVATE;
+    const BLACK: Option<u32> = Some(0);
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    probe.calls.place_gdi().unwrap();
+    let top = probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 420, 340], 0);
+    let kid = probe.create(u64::from(WS_CHILD | WS_VISIBLE), [20, 30, 60, 40], u64::from(top));
+    probe.call(probe.show_stub, [u64::from(top), u64::from(SW_SHOWNORMAL), 0, 0]);
+    let black = wine::gdi_handle(wine::FIRST_GDI_HANDLE + 4, wine::gdi_unique(base_nt::gdi::OBJ_BRUSH, true).unwrap());
+    let hdc = u64::from(probe.ask(GET_DC, &[u64::from(kid), 0, 0]));
+    probe.ask(SELECT_BRUSH, &[hdc, u64::from(black)]);
+    assert_eq!(probe.ask(PAT_BLT, &[hdc, 0, 0, 60, 40, PATCOPY]), 1);
+    probe.ask(RELEASE_DC, &[u64::from(kid), hdc]);
+    let clean = || [top, kid].map(|w| probe.ask(VALIDATE, &[u64::from(w), 0]));
+    // 还欠着哪块：没有的答 None
+    let owed = |hwnd: u32| {
+        let mut rect = [0i32; 4];
+        let some = probe.ask(UPDATE_RECT, &[u64::from(hwnd), rect.as_mut_ptr() as u64, 0]) != 0;
+        some.then_some(rect)
+    };
+    let color = |x: i32, y: i32| probe.calls.canvas_color(top, x, y);
+    clean();
+    assert_eq!((owed(top), owed(kid)), (None, None));
+    assert_eq!((color(20, 30), color(79, 69)), (BLACK, BLACK));
+
+    // 顶层窗口挪了：不用重画，控件画的还在
+    assert_eq!(probe.set_pos(top, 0, 200, 150, 0, 0, KEEP | SWP_NOSIZE), 1);
+    assert_eq!((owed(top), owed(kid)), (None, None));
+    assert!(!probe.messages().iter().any(|m| m.0 == WM_ERASEBKGND));
+    assert_eq!((color(20, 30), color(79, 69)), (BLACK, BLACK));
+
+    // 子窗口挪了：画面跟着走，父窗口只画它让出来的
+    assert_eq!(probe.set_pos(kid, 0, 40, 50, 0, 0, KEEP | SWP_NOSIZE), 1);
+    assert_eq!(owed(kid), None);
+    assert_eq!(owed(top), Some([20, 30, 80, 70]));
+    assert_eq!((color(40, 50), color(99, 89), color(100, 89)), (BLACK, BLACK, Some(0xff_ffff)));
+
+    // 变大：只画多出来的；挪回去的那块在父窗口还欠着的地方，也要画
+    clean();
+    assert_eq!(probe.set_pos(kid, 0, 0, 0, 80, 40, KEEP | SWP_NOMOVE), 1);
+    assert_eq!(owed(kid), Some([60, 0, 80, 40]));
+    assert_eq!(color(40, 50), BLACK);
+
+    // SWP_NOCOPYBITS：整个重画
+    clean();
+    assert_eq!(probe.set_pos(kid, 0, 45, 55, 0, 0, KEEP | SWP_NOSIZE | SWP_NOCOPYBITS), 1);
+    assert_eq!(owed(kid), Some([0, 0, 80, 40]));
+
+    // 只换了边框、客户区跟着变大的：整个欠着的还是整个
+    let [set_long] = stubs(&[SET_LONG])[..] else { unreachable!() };
+    let client = || probe.rect(top, wine::CALL_HWND_PARAM_GET_CLIENT_RECT);
+    let before = client();
+    probe.ask(INVALIDATE, &[u64::from(top), 0, 0]);
+    assert_eq!(owed(top), before);
+    let bare = u64::from(WS_POPUP | WS_VISIBLE);
+    probe.call(set_long, [u64::from(top), base_nt::long::GWL_STYLE as u32 as u64, bare, 0]);
+    let still = SWP_NOMOVE | SWP_NOSIZE | SWP_NOREDRAW | SWP_FRAMECHANGED;
+    assert_eq!(probe.set_pos(top, 0, 0, 0, 0, 0, KEEP | still), 1);
+    assert_ne!(client(), before);
+    assert_eq!(owed(top), client());
+}
+
+/// 显示着的顶层窗口改了样式（无边框全屏就是这样切的）：Mac 画的边框、标题栏那几圈归了客户区，画好的内容留在客户区原来的地方，不跟着
+/// 错位（真 Windows 2025 的 `Restyle/*`，tools/nt-answers/repaint.c）；改完先画一笔再摆的也是
+#[test]
+fn a_restyled_window_keeps_its_picture() {
+    use base_nt::window::*;
+    const PATCOPY: u64 = 0x00F0_0021;
+    const STILL: u32 = SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+    const BLACK: Option<u32> = Some(0);
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    probe.calls.place_gdi().unwrap();
+    let [set_long] = stubs(&[SET_LONG])[..] else { unreachable!() };
+    let black = wine::gdi_handle(wine::FIRST_GDI_HANDLE + 4, wine::gdi_unique(base_nt::gdi::OBJ_BRUSH, true).unwrap());
+    let framed = WS_OVERLAPPEDWINDOW as u32;
+    for (style, late) in [
+        (WS_POPUP, false),
+        (WS_POPUP, true),
+        (framed & !WS_CAPTION, false),
+        (framed & !WS_THICKFRAME, false),
+        (framed & !WS_THICKFRAME, true),
+    ] {
+        let top = probe.create(u64::from(framed), [100, 100, 420, 340], 0);
+        probe.call(probe.show_stub, [u64::from(top), u64::from(SW_SHOWNORMAL), 0, 0]);
+        let dot = |x: u64, y: u64| {
+            let hdc = u64::from(probe.ask(GET_DC, &[u64::from(top), 0, 0]));
+            probe.ask(SELECT_BRUSH, &[hdc, u64::from(black)]);
+            assert_eq!(probe.ask(PAT_BLT, &[hdc, x, y, 10, 10, PATCOPY]), 1);
+            probe.ask(RELEASE_DC, &[u64::from(top), hdc]);
+        };
+        let color = |x: i32, y: i32| probe.calls.canvas_color(top, x, y);
+        dot(200, 100);
+        probe.ask(VALIDATE, &[u64::from(top), 0]);
+        let style = u64::from(style | WS_VISIBLE);
+        probe.call(set_long, [u64::from(top), base_nt::long::GWL_STYLE as u32 as u64, style, 0]);
+        assert_eq!((color(200, 100), color(209, 109)), (BLACK, BLACK), "{style:x}：改完还没摆");
+        if late {
+            dot(50, 50);
+        }
+        assert_eq!(probe.set_pos(top, 0, 0, 0, 700, 600, STILL), 1);
+        assert_eq!((color(200, 100), color(209, 109)), (BLACK, BLACK), "{style:x}：摆成全屏");
+        assert_ne!((color(199, 99), color(210, 110)), (BLACK, BLACK));
+        assert!(!late || (color(50, 50), color(59, 59)) == (BLACK, BLACK));
+        probe.call(probe.destroy_stub, [u64::from(top), 0, 0, 0]);
+    }
+}
+
+/// DefWindowProc 的 WM_NCPAINT 只画边框里、wParam 那个区域里头的：改了样式还没重算边框的、程序让客户区铺满整个窗口的，客户区不碰
+/// （真 Windows 2025 的 `Clip/*`、`Keep/kid_caption_3`，tools/nt-answers/ncclip.c）
+#[test]
+fn the_border_stays_out_of_the_client_area() {
+    use base_nt::window::*;
+    const PATCOPY: u64 = 0x00F0_0021;
+    const STILL: u32 = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
+    const BLACK: Option<u32> = Some(0);
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    probe.calls.place_gdi().unwrap();
+    let [set_long] = stubs(&[SET_LONG])[..] else { unreachable!() };
+    let black = wine::gdi_handle(wine::FIRST_GDI_HANDLE + 4, wine::gdi_unique(base_nt::gdi::OBJ_BRUSH, true).unwrap());
+    let top = probe.create(u64::from(WS_POPUP), [100, 100, 300, 200], 0);
+    let kid = probe.create(u64::from(WS_CHILD | WS_VISIBLE), [20, 20, 200, 120], u64::from(top));
+    probe.call(probe.show_stub, [u64::from(top), u64::from(SW_SHOWNORMAL), 0, 0]);
+    let blacken = || {
+        const DCX_WINDOW: u64 = 1;
+        let hdc = u64::from(probe.ask(GET_DC, &[u64::from(kid), 0, DCX_WINDOW]));
+        probe.ask(SELECT_BRUSH, &[hdc, u64::from(black)]);
+        assert_eq!(probe.ask(PAT_BLT, &[hdc, 0, 0, 200, 120, PATCOPY]), 1);
+        probe.ask(RELEASE_DC, &[u64::from(kid), hdc]);
+    };
+    let border = |region: u32| {
+        let kind = u64::from(wine::MESSAGE_CALL_DEF_WINDOW_PROC);
+        probe.ask(MESSAGE, &[u64::from(kid), u64::from(WM_NCPAINT), u64::from(region), 0, 0, kind, 0]);
+    };
+    // 子窗口左、上、右、下边框正中的一点，标题栏里的一点，客户区正中
+    let colors = || {
+        [(20, 80), (120, 20), (219, 80), (120, 139), (120, 30), (120, 80)]
+            .map(|(x, y)| probe.calls.canvas_color(top, x, y) == BLACK)
+    };
+    blacken();
+    probe.call(
+        set_long,
+        [u64::from(kid), base_nt::long::GWL_STYLE as u32 as u64, u64::from(WS_CHILD | WS_VISIBLE | WS_CAPTION), 0],
+    );
+    border(1);
+    assert_eq!(colors(), [true; 6], "客户区还是整个窗口");
+    assert_eq!(probe.set_pos(kid, 0, 0, 0, 0, 0, STILL | SWP_FRAMECHANGED), 1);
+    blacken();
+    border(1);
+    assert_eq!(colors(), [false, false, false, false, false, true]);
+    blacken();
+    let left = probe.ask(RECT_RGN, &[120, 120, 130, 240]);
+    border(left);
+    assert_eq!(colors(), [false, true, true, true, true, true], "只画给的那块");
+    probe.ask(DELETE_OBJECT, &[u64::from(left)]);
+}
+
+/// 带 WS_CLIPCHILDREN 的窗口整个重画，欠的是整个客户区，子窗口占的也在里头：WM_SIZE 里不重画地挪开子窗口，它让出来的那块照样
+/// 欠着（真 Windows 2025 的 `Whole/nocopy_frame`、`redraw_grow_moves`）；只画露出来的照样去掉子窗口占的（`Whole/grow`）
+#[test]
+fn a_whole_repaint_owes_what_children_cover() {
+    use base_nt::window::*;
+    const STILL: u32 = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let top = probe.create(u64::from(WS_POPUP | WS_CLIPCHILDREN), [100, 100, 200, 160], 0);
+    let kid = probe.create(u64::from(WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS), [120, 0, 80, 160], u64::from(top));
+    let _over = probe.create(u64::from(WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS), [130, 0, 20, 160], u64::from(top));
+    probe.call(probe.show_stub, [u64::from(top), u64::from(SW_SHOWNORMAL), 0, 0]);
+    let owed = |hwnd: u32| {
+        let mut rect = [0i32; 4];
+        probe.ask(UPDATE_RECT, &[u64::from(hwnd), rect.as_mut_ptr() as u64, 0]);
+        rect
+    };
+    let clean = || [top, kid].map(|w| probe.ask(VALIDATE, &[u64::from(w), 0]));
+    clean();
+    assert_eq!(probe.set_pos(top, 0, 0, 0, 0, 0, STILL | SWP_NOSIZE | SWP_NOCOPYBITS | SWP_FRAMECHANGED), 1);
+    assert_eq!((owed(top), owed(kid)), ([0, 0, 200, 160], [0, 0, 80, 160]));
+    // 子窗口不重画地挪开，父窗口还欠着那里
+    let quiet = STILL & !SWP_NOMOVE | SWP_NOSIZE | SWP_NOREDRAW;
+    assert_eq!(probe.set_pos(kid, 0, 0, 0, 0, 0, quiet), 1);
+    assert_eq!(owed(top), [0, 0, 200, 160]);
+    assert_eq!(probe.set_pos(kid, 0, 120, 0, 0, 0, quiet), 1);
+    // 只变宽的：露出来的 200～240 里，子窗口（伸在外面、这回露出来的）占的归它自己
+    clean();
+    assert_eq!(probe.set_pos(kid, 0, 0, 0, 100, 160, STILL | SWP_NOREDRAW), 1);
+    clean();
+    assert_eq!(probe.set_pos(top, 0, 0, 0, 240, 160, STILL), 1);
+    assert_eq!((owed(top), owed(kid)), ([220, 0, 240, 160], [80, 0, 100, 160]));
+    // 整个重画时子窗口伸在外面的那一截也欠着，挪进来就要画（`Whole/redraw_shrink_moves`）
+    assert_eq!(probe.set_pos(kid, 0, 200, 0, 0, 0, quiet), 1);
+    clean();
+    assert_eq!(probe.set_pos(top, 0, 0, 0, 0, 0, STILL | SWP_NOSIZE | SWP_NOCOPYBITS | SWP_FRAMECHANGED), 1);
+    assert_eq!(owed(kid), [0, 0, 40, 160]);
+    assert_eq!(probe.set_pos(kid, 0, 100, 0, 0, 0, quiet), 1);
+    assert_eq!(owed(kid), [0, 0, 100, 160]);
+}
+
+/// 伸在父窗口外面的子窗口：问要画哪里只答露在里面的，记着的还是整个，挪进来都要画；只要画外面那一块的不记
+/// （真 Windows 2025 的 `UpdateClip/cut_again`、`cut_moved_in`、`part_outside`、`part_moved_in`，tools/nt-answers/updateclip.c）
+#[test]
+fn a_child_past_its_parent_owes_only_what_shows() {
+    use base_nt::window::*;
+    const QUIET: u32 = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOREDRAW;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let top = probe.create(u64::from(WS_POPUP), [10, 10, 200, 150], 0);
+    let kid = probe.create(u64::from(WS_CHILD | WS_VISIBLE), [150, 100, 100, 100], u64::from(top));
+    probe.call(probe.show_stub, [u64::from(top), u64::from(SW_SHOWNORMAL), 0, 0]);
+    let owed = || {
+        let mut rect = [0i32; 4];
+        let some = probe.ask(UPDATE_RECT, &[u64::from(kid), rect.as_mut_ptr() as u64, 0]) != 0;
+        some.then_some(rect)
+    };
+    probe.ask(VALIDATE, &[u64::from(kid), 0]);
+    assert_eq!(owed(), None);
+    assert_eq!(probe.ask(INVALIDATE, &[u64::from(kid), 0, 0]), 1);
+    assert_eq!(owed(), Some([0, 0, 50, 50]));
+    probe.set_pos(kid, 0, 50, 50, 0, 0, QUIET);
+    assert_eq!(owed(), Some([0, 0, 100, 100]));
+    probe.ask(VALIDATE, &[u64::from(kid), 0]);
+    probe.set_pos(kid, 0, 150, 100, 0, 0, QUIET);
+    let outside = [60i32, 60, 90, 90];
+    assert_eq!(probe.ask(INVALIDATE, &[u64::from(kid), outside.as_ptr() as u64, 0]), 1);
+    assert_eq!(owed(), None);
+    probe.set_pos(kid, 0, 50, 50, 0, 0, QUIET);
+    assert_eq!(owed(), None);
 }
 
 /// 画（ADR 0277）：GetDCEx 给的 DC 选着白画刷，换成黑的 PatBlt 一块，画进窗口的画面（裁到客户区里）；DSTINVERT 反过来；
@@ -2287,14 +2612,25 @@ fn finding_and_listing_follow_windows() {
     let g = probe.create(WS_CHILD, [0, 0, 5, 5], u64::from(c1));
     assert!(a != 0 && b != 0 && c1 != 0 && c2 != 0 && g != 0);
 
-    // 列窗口：子孙先序，最后一格是 HWND_BOTTOM（1）；顶层窗口后建的在上面。答状态、列出来的、要几格
+    // 列窗口：子孙先序，最后一格是 HWND_BOTTOM（1）；顶层窗口后建的在上面。答状态、列出来的、要几格。
+    // 有几格照低 32 位算，不写过头（tools/nt-answers/manywin.c）
     let build = |hwnd: u32, children: u64, room: u64| {
         let mut list = [0u64; 8];
         let mut size = 0u32;
         let status = ask(
             BUILD_LIST,
-            &[0, u64::from(hwnd), children, 0, 0, room, list.as_mut_ptr() as u64, &mut size as *mut u32 as u64],
+            &[
+                0,
+                u64::from(hwnd),
+                RUBBISH | children,
+                RUBBISH,
+                RUBBISH,
+                RUBBISH | room,
+                list.as_mut_ptr() as u64,
+                &mut size as *mut u32 as u64,
+            ],
         );
+        assert!(list[(room as usize).min(8)..].iter().all(|&h| h == 0), "只写到说的那几格");
         (status, list[..(size.min(8) as usize).min(room as usize)].to_vec(), size)
     };
     assert_eq!(build(a, 1, 8), (0, vec![u64::from(c1), u64::from(g), u64::from(c2), 1], 4));
@@ -2455,7 +2791,10 @@ fn regions_and_clipping_follow_windows() {
     let rects = |h: u64| -> Vec<[i32; 4]> {
         let need = ask(REGION_DATA, &[h, 0, 0]) as usize;
         let mut data = vec![0u8; need];
-        assert_eq!(ask(REGION_DATA, &[h, need as u64, data.as_mut_ptr() as u64]) as usize, need);
+        let short = RUBBISH | (need as u64 - 1);
+        assert_eq!(ask(REGION_DATA, &[h, short, data.as_mut_ptr() as u64]), 0, "少一个字节的不写（highhalf.c）");
+        assert!(data.iter().all(|&byte| byte == 0));
+        assert_eq!(ask(REGION_DATA, &[h, RUBBISH | need as u64, data.as_mut_ptr() as u64]) as usize, need);
         let word = |at: usize| i32::from_le_bytes(data[at..at + 4].try_into().unwrap());
         assert_eq!((word(0), word(4)), (32, 1), "头 32 个字节、RDH_RECTANGLES");
         (0..word(8) as usize)

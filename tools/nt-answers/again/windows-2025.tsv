@@ -1,0 +1,51 @@
+Again/destroy_0_0090	ha:destroy a:0090 { ha:destroy a:0090 a:0018 a:0047 ht:focus a:0008 a:0281(0) t:0281(1) et:focus t:0007 ea:gone a:0002 a:0082 }=1,0 =1,0 asked=2 gone=1 focus=t active=t
+Again/destroy_0_0018	ha:destroy a:0090 a:0018 { ha:destroy a:0090 a:0018 a:0047 ht:focus a:0008 a:0281(0) t:0281(1) et:focus t:0007 ea:gone a:0002 a:0082 }=1,0 =1,0 asked=2 gone=1 focus=t active=t
+Again/destroy_0_0047	ha:destroy a:0090 a:0018 a:0047 { ha:destroy a:0090 ea:gone ht:focus a:0008 a:0281(0) t:0281(1) et:focus t:0007 a:0002 a:0082 }=1,0 =1,0 asked=2 gone=1 focus=t active=t
+Again/destroy_0_0008	ha:destroy a:0090 a:0018 a:0047 ht:focus a:0008 { ha:destroy a:0090 ea:gone a:0002 a:0082 }=1,0 t:0281(1) et:focus t:0007 =1,0 asked=2 gone=1 focus=t active=t
+Again/destroy_0_0002	ha:destroy a:0090 a:0018 a:0047 ht:focus a:0008 a:0281(0) t:0281(1) et:focus t:0007 ea:gone a:0002 { ha:destroy a:0090 ea:gone a:0002 a:0082 }=1,0 =1,0 asked=2 gone=2 focus=t active=t
+Again/destroy_0_0082	ha:destroy a:0090 a:0018 a:0047 ht:focus a:0008 a:0281(0) t:0281(1) et:focus t:0007 ea:gone a:0002 a:0082 { ha:destroy a:0090 a:0002 a:0082 }=1,0 =1,0 asked=2 gone=1 focus=t active=t
+Again/destroy_1_0090	ha:destroy a:0090 { ha:destroy a:0090 a:0018 a:0047 ea:gone a:0002 a:0082 }=1,0 =1,0 asked=2 gone=1 focus=b active=t
+Again/destroy_1_0018	ha:destroy a:0090 a:0018 { ha:destroy a:0090 a:0018 a:0047 ea:gone a:0002 a:0082 }=1,0 =1,0 asked=2 gone=1 focus=b active=t
+Again/destroy_1_0047	ha:destroy a:0090 a:0018 a:0047 { ha:destroy a:0090 ea:gone a:0002 a:0082 }=1,0 =1,0 asked=2 gone=1 focus=b active=t
+Again/destroy_1_0008	ha:destroy a:0090 a:0018 a:0047 ea:gone a:0002 a:0082 =1,0 asked=1 gone=1 focus=b active=t
+Again/destroy_1_0002	ha:destroy a:0090 a:0018 a:0047 ea:gone a:0002 { ha:destroy a:0090 ea:gone a:0002 a:0082 }=1,0 =1,0 asked=2 gone=2 focus=b active=t
+Again/destroy_1_0082	ha:destroy a:0090 a:0018 a:0047 ea:gone a:0002 a:0082 { ha:destroy a:0090 a:0002 a:0082 }=1,0 =1,0 asked=2 gone=1 focus=b active=t
+Again/destroy_2_0090	ha:destroy a:0090 { ha:destroy a:0090 a:0047 hb:destroy b:0090 b:0047 eb:gone b:0002 b:0082 a:0006(0) t:0047 t:0006(1) ht:focus a:0008 a:0281(0) t:0281(1) et:focus t:0007 ea:gone a:0002 a:0082 }=1,0 =1,0 asked=2 gone=1 focus=t active=t
+Again/destroy_2_0018	ha:destroy a:0090 a:0047 hb:destroy b:0090 b:0047 eb:gone b:0002 b:0082 a:0006(0) t:0047 t:0006(1) ht:focus a:0008 a:0281(0) t:0281(1) et:focus t:0007 ea:gone a:0002 a:0082 =1,0 asked=1 gone=1 focus=t active=t
+Again/destroy_2_0047	ha:destroy a:0090 a:0047 { ha:destroy a:0090 hb:destroy b:0090 b:0047 eb:gone b:0002 b:0082 a:0006(0) t:0047 t:0006(1) ht:focus a:0008 a:0281(0) t:0281(1) et:focus t:0007 ea:gone a:0002 a:0082 }=1,0 =1,0 asked=2 gone=1 focus=t active=t
+Again/destroy_2_0008	ha:destroy a:0090 a:0047 hb:destroy b:0090 b:0047 eb:gone b:0002 b:0082 a:0006(0) t:0047 t:0006(1) ht:focus a:0008 { ha:destroy a:0090 ea:gone a:0002 a:0082 }=1,0 t:0281(1) et:focus t:0007 =1,0 asked=2 gone=1 focus=t active=t
+Again/destroy_2_0002	ha:destroy a:0090 a:0047 hb:destroy b:0090 b:0047 eb:gone b:0002 b:0082 a:0006(0) t:0047 t:0006(1) ht:focus a:0008 a:0281(0) t:0281(1) et:focus t:0007 ea:gone a:0002 { ha:destroy a:0090 ea:gone a:0002 a:0082 }=1,0 =1,0 asked=2 gone=2 focus=t active=t
+Again/destroy_2_0082	ha:destroy a:0090 a:0047 hb:destroy b:0090 b:0047 eb:gone b:0002 b:0082 a:0006(0) t:0047 t:0006(1) ht:focus a:0008 a:0281(0) t:0281(1) et:focus t:0007 ea:gone a:0002 a:0082 { ha:destroy a:0090 a:0002 a:0082 }=1,0 =1,0 asked=2 gone=1 focus=t active=t
+Again/destroy_3_0090	ha:destroy a:0090 { ha:destroy a:0090 a:0018 a:0047 ea:gone a:0002 ha:focus b:0008 b:0281(0) a:0281(1) ea:focus a:0007 b:0002 ht:focus a:0008 a:0281(0) t:0281(1) et:focus t:0007 b:0082 a:0082 }=1,0 =1,0 asked=2 gone=1 focus=t active=t
+Again/destroy_3_0018	ha:destroy a:0090 a:0018 { ha:destroy a:0090 a:0018 a:0047 ea:gone a:0002 ha:focus b:0008 b:0281(0) a:0281(1) ea:focus a:0007 b:0002 ht:focus a:0008 a:0281(0) t:0281(1) et:focus t:0007 b:0082 a:0082 }=1,0 =1,0 asked=2 gone=1 focus=t active=t
+Again/destroy_3_0047	ha:destroy a:0090 a:0018 a:0047 { ha:destroy a:0090 ea:gone a:0002 ha:focus b:0008 b:0281(0) a:0281(1) ea:focus a:0007 b:0002 ht:focus a:0008 a:0281(0) t:0281(1) et:focus t:0007 b:0082 a:0082 }=1,0 =1,0 asked=2 gone=1 focus=t active=t
+Again/destroy_3_0008	ha:destroy a:0090 a:0018 a:0047 ea:gone a:0002 ha:focus b:0008 b:0281(0) a:0281(1) ea:focus a:0007 b:0002 ht:focus a:0008 { ha:destroy a:0090 ea:gone a:0002 b:0002 b:0082 a:0082 }=1,0 t:0281(1) et:focus t:0007 =1,0 asked=2 gone=2 focus=t active=t
+Again/destroy_3_0002	ha:destroy a:0090 a:0018 a:0047 ea:gone a:0002 { ha:destroy a:0090 ea:gone a:0002 ha:focus b:0008 b:0281(0) a:0281(1) ea:focus a:0007 b:0002 ht:focus a:0008 a:0281(0) t:0281(1) et:focus t:0007 b:0082 a:0082 }=1,0 =1,0 asked=2 gone=2 focus=t active=t
+Again/destroy_3_0082	ha:destroy a:0090 a:0018 a:0047 ea:gone a:0002 ha:focus b:0008 b:0281(0) a:0281(1) ea:focus a:0007 b:0002 ht:focus a:0008 a:0281(0) t:0281(1) et:focus t:0007 b:0082 a:0082 { ha:destroy a:0090 a:0002 a:0082 }=1,0 =1,0 asked=2 gone=1 focus=t active=t
+Again/destroy_after	ha:destroy a:0090 a:0018 a:0047 ht:focus a:0008 a:0281(0) t:0281(1) et:focus t:0007 ea:gone a:0002 { ha:destroy a:0090 ea:gone a:0002 a:0082 }=1,0 =1,0 focus=t active=t
+Again/focus_back	hb:focus a:0008 { ha:focus b:0008 b:0281(0) a:0281(1) ea:focus a:0007 }=1,a a:0281(0) =1 focus=a active=t
+Again/focus_none_back	h0:focus e0:focus a:0008 { ha:focus a:0281(1) ea:focus a:0007 }=0,a a:0281(0) =1 focus=a active=t
+Again/focus_hide_back	a:0018 a:0047 ht:focus a:0008 { ha:focus t:0008 t:0281(0) a:0281(1) ea:focus a:0007 }=1,a a:0281(0) =24 focus=a active=t
+Again/focus_ime_back	hb:focus a:0008 a:0281(0) { ha:focus b:0008 b:0281(0) a:0281(1) ea:focus a:0007 }=1,a =1 focus=a active=t
+Again/focus_third	hb:focus a:0008 { hc:focus b:0008 b:0281(0) c:0281(1) ec:focus c:0007 }=1,c a:0281(0) =1 focus=c active=t
+Again/focus_none_third	h0:focus e0:focus a:0008 { hc:focus c:0281(1) ec:focus c:0007 }=0,c a:0281(0) =1 focus=c active=t
+Again/focus_hide_third	a:0018 a:0047 ht:focus a:0008 { hc:focus t:0008 t:0281(0) c:0281(1) ec:focus c:0007 }=1,c a:0281(0) =24 focus=c active=t
+Again/focus_ime_third	hb:focus a:0008 a:0281(0) { hc:focus b:0008 b:0281(0) c:0281(1) ec:focus c:0007 }=1,c =1 focus=c active=t
+Again/focus_nobody	hb:focus a:0008 { h0:focus e0:focus b:0008 b:0281(0) }=1,0 a:0281(0) =1 focus=0 active=t
+Again/focus_none_nobody	h0:focus e0:focus a:0008 { h0:focus }=0,0 a:0281(0) =1 focus=0 active=t
+Again/focus_hide_nobody	a:0018 a:0047 ht:focus a:0008 { h0:focus e0:focus t:0008 t:0281(0) }=1,0 a:0281(0) =24 focus=0 active=t
+Again/focus_ime_nobody	hb:focus a:0008 a:0281(0) { h0:focus e0:focus b:0008 b:0281(0) }=1,0 =1 focus=0 active=t
+Again/focus_same	hb:focus a:0008 { }=1,b a:0281(0) b:0281(1) eb:focus b:0007 =1 focus=b active=t
+Again/focus_none_same	h0:focus e0:focus a:0008 { hb:focus b:0281(1) eb:focus b:0007 }=0,b a:0281(0) =1 focus=b active=t
+Again/focus_hide_same	a:0018 a:0047 ht:focus a:0008 { hb:focus t:0008 t:0281(0) b:0281(1) eb:focus b:0007 }=1,b a:0281(0) =24 focus=b active=t
+Again/focus_ime_same	hb:focus a:0008 a:0281(0) { }=1,b b:0281(1) eb:focus b:0007 =1 focus=b active=t
+Again/focus_new_ime_third	ha:focus b:0008 b:0281(0) a:0281(1) { hc:focus a:0008 a:0281(0) c:0281(1) ec:focus c:0007 }=1,c ea:focus a:0007 =1 focus=c active=t
+Again/focus_new_set_third	ha:focus b:0008 b:0281(0) a:0281(1) ea:focus a:0007 { hc:focus a:0008 a:0281(0) c:0281(1) ec:focus c:0007 }=1,c =1 focus=c active=t
+Again/focus_new_ime_nobody	ha:focus b:0008 b:0281(0) a:0281(1) { h0:focus e0:focus a:0008 a:0281(0) }=1,0 ea:focus a:0007 =1 focus=0 active=t
+Again/focus_new_set_nobody	ha:focus b:0008 b:0281(0) a:0281(1) ea:focus a:0007 { h0:focus e0:focus a:0008 a:0281(0) }=1,0 =1 focus=0 active=t
+Again/focus_new_ime_same	ha:focus b:0008 b:0281(0) a:0281(1) { hb:focus a:0008 a:0281(0) b:0281(1) eb:focus b:0007 }=1,b ea:focus a:0007 =1 focus=b active=t
+Again/focus_new_set_same	ha:focus b:0008 b:0281(0) a:0281(1) ea:focus a:0007 { hb:focus a:0008 a:0281(0) b:0281(1) eb:focus b:0007 }=1,b =1 focus=b active=t
+Again/focus_new_gone	hb:focus a:0008 { hb:destroy b:0090 b:0018 b:0047 ht:focus b:0008 b:0281(0) t:0281(1) et:focus t:0007 eb:gone b:0002 b:0082 }=1,t a:0281(0) =1 focus=t active=t
+Again/edit_destroy	{ destroy ncdestroy }=1,0 after: =1 there=0 late=0 focus=? caret=0
+Again/edit_focus_moves	{ destroy ncdestroy }=1,0 after: =0 there=0 late=0 focus=b caret=b
+Again/END	ok

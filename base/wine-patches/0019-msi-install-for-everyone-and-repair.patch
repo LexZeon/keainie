@@ -1,0 +1,4091 @@
+From: Keainie contributors
+Subject: [PATCH] msi: Install shortcuts for all users, and repair by product code.
+
+A package with ALLUSERS=1 put its shortcuts into the start menu and on the
+desktop of the user who installed it. The six shell folders now follow
+ALLUSERS once the command line has been read, as MSDN describes them.
+
+msiexec /f with a product code, which is what "Repair" in the list of
+installed programs runs, did nothing and failed; with a package file it
+called MsiReinstallProduct, which only takes product codes.
+REINSTALLMODE has the letter e, not w, for "older or the same version".
+
+Also like Windows: EstimatedSize is the size of the installed files instead
+of 0, AssignmentType is 1 for a per-machine product, the value is called
+Readme, and deferred executables start in the system directory. Removing
+a product takes the folders that are left empty along (parents of folders
+from the CreateFolder table, folders of shortcuts; never shell folders),
+and an .ini file with its last key.
+
+A deferred custom action only sees CustomActionData, ProductCode and
+UserSID, and MSIRUNMODE_SCHEDULED is not set while a rollback or commit
+action runs. A package that is replaced by a newer one is removed with
+UPGRADINGPRODUCTCODE, which is how packages know that they must keep the
+user's settings; there may be more than one of them. The process for custom
+actions is started as an administrator by the base (see patch 0030).
+
+Cancelling works: the button of a modeless progress dialog did nothing, a
+user interface handler that returned IDCANCEL was not heard, and what had
+been installed so far stayed. It is now undone, before the last dialog
+says so, as after a failure. Files from a cabinet are reported when they
+come out, so that the progress moves and the button can be pressed.
+
+Every change between InstallInitialize and InstallFinalize is noted first
+(journal.c), and a rollback goes through the notes backwards. It used to run
+the opposite actions, which remove whatever has the name, and cannot bring
+back what was there. Files that are replaced or removed go to \Config.Msi
+until InstallFinalize, .ini files are copied there. A cancel or a failure
+after InstallFinalize leaves the product installed. A version that
+RemoveExistingProducts removes inside of the transaction is removed in the
+same process and writes to the same notes, so it comes back as well.
+Rollback custom actions only run when the script had got to them.
+
+A program with a user interface of its own sees the actions and the progress
+of a version that is being removed for a newer one, and can cancel there;
+INITIALIZE, TERMINATE and COMMONDATA are only sent for the outer package.
+
+Not brought back: security descriptors of keys, changes of ODBC and of
+existing services, and assemblies that were removed from the global cache.
+
+A component that is installed stays in the folder that its registration
+names, so a product that went to another folder than the default is repaired
+and removed there. Its condition does not count any more, as MSDN says; one
+that is disabled is registered without a path (INSTALLSTATE_NOTUSED).
+Folders that the installer makes are listed in Installer\Folders, and only
+those are removed when they are empty, also the ones above.
+
+The basic user interface level has its window ("Please wait while Windows
+configures ..."), also for packages without dialogs of their own, and
+msiexec /x without /q asks once and shows that window instead of the
+dialogs of the package. This is what the list of installed programs runs.
+
+What a package for everyone puts under HKEY_CLASSES_ROOT goes to
+HKEY_LOCAL_MACHINE\Software\Classes, as the documentation of the Registry
+table says, and never into a key of that name that the user has: classes,
+file types, AppIds, content types and assemblies as well as the table.
+
+Installing the same version once more leaves the components alone that are
+installed and whose key path is there; it wrote every file and value again,
+over what the user had changed. REINSTALL=ALL does, but not over a file without
+a version that was modified after it was created ("Default File Versioning").
+
+A file that cannot be moved to \Config.Msi is copied there once. It was tried
+a thousand times, and each try left a copy.
+
+An .ini file is written back in place, because its name can be a link to a file
+somewhere else.
+
+A file that another program has open, and lets go, is replaced and wants a
+restart (ERROR_SUCCESS_REBOOT_REQUIRED), also on another volume. If its name
+does not get free, it counts as in use like one that is not let go. What cannot
+be brought back by a rollback is brought back with the next start; the only
+copy was forgotten.
+
+Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
+---
+--- a/dlls/msi/Makefile.in
++++ b/dlls/msi/Makefile.in
+@@ -25,6 +25,7 @@
+ 	handle.c \
+ 	insert.c \
+ 	install.c \
++	journal.c \
+ 	media.c \
+ 	msi.c \
+ 	msi.rc \
+--- a/dlls/msi/action.c
++++ b/dlls/msi/action.c
+@@ -671,7 +671,7 @@
+     TRACE("folder is %s\n", debugstr_w(full_path));
+ 
+     folder = msi_get_loaded_folder( package, dir );
+-    if (folder->State == FOLDER_STATE_UNINITIALIZED) msi_create_full_path( package, full_path );
++    if (folder->State == FOLDER_STATE_UNINITIALIZED) msi_create_kept_path( package, full_path );
+     folder->State = FOLDER_STATE_CREATED;
+ 
+     return ERROR_SUCCESS;
+@@ -694,17 +694,17 @@
+     return rc;
+ }
+ 
+-static void remove_persistent_folder( MSIFOLDER *folder )
++static void remove_persistent_folder( MSIPACKAGE *package, MSIFOLDER *folder )
+ {
+     FolderList *fl;
+ 
+     LIST_FOR_EACH_ENTRY( fl, &folder->children, FolderList, entry )
+     {
+-        remove_persistent_folder( fl->folder );
++        remove_persistent_folder( package, fl->folder );
+     }
+     if (folder->persistent && folder->State != FOLDER_STATE_REMOVED)
+     {
+-        if (RemoveDirectoryW( folder->ResolvedTarget )) folder->State = FOLDER_STATE_REMOVED;
++        if (msi_remove_own_directory( package, folder->ResolvedTarget )) folder->State = FOLDER_STATE_REMOVED;
+     }
+ }
+ 
+@@ -752,7 +752,7 @@
+     msiobj_release( &uirow->hdr );
+ 
+     folder = msi_get_loaded_folder( package, dir );
+-    remove_persistent_folder( folder );
++    remove_persistent_folder( package, folder );
+     return ERROR_SUCCESS;
+ }
+ 
+@@ -766,10 +766,14 @@
+ 
+     rc = MSI_DatabaseOpenViewW( package->db, L"SELECT * FROM `CreateFolder`", &view );
+     if (rc != ERROR_SUCCESS)
++    {
++        msi_remove_empty_folders( package );
+         return ERROR_SUCCESS;
++    }
+ 
+     rc = MSI_IterateRecords( view, NULL, ITERATE_RemoveFolders, package );
+     msiobj_release( &view->hdr );
++    msi_remove_empty_folders( package );
+     return rc;
+ }
+ 
+@@ -1390,43 +1394,84 @@
+     load_all_media( package );
+ 
+     return ERROR_SUCCESS;
++}
++
++/* what a rollback script has besides actions */
++static const WCHAR undo_mark[] = L"<undo>";       /* take back everything after this position in the journal */
++static const WCHAR product_mark[] = L"<product>"; /* bring back a product that had been removed */
++
++static void schedule_mark( MSIPACKAGE *package, const WCHAR *mark, unsigned int number )
++{
++    WCHAR buffer[32];
++
++    swprintf( buffer, ARRAY_SIZE(buffer), L"%s%u", mark, number );
++    msi_schedule_action( package, SCRIPT_ROLLBACK, buffer );
++}
++
++static const WCHAR *after_mark( const WCHAR *action, const WCHAR *mark )
++{
++    size_t len = wcslen( mark );
++    return wcsncmp( action, mark, len ) ? NULL : action + len;
++}
++
++static void run_rollback_script( MSIPACKAGE *package )
++{
++    const WCHAR *action, *number;
++    MSIPATCHINFO *patch;
++    MSICOMPONENT *comp;
++    UINT i, rc;
++
++    TRACE( "%s\n", debugstr_w(package->ProductCode) );
++
++    package->script = SCRIPT_ROLLBACK;
++    for (i = package->script_actions_count[SCRIPT_ROLLBACK]; i > 0; i--)
++    {
++        action = package->script_actions[SCRIPT_ROLLBACK][i - 1];
++        if ((number = after_mark( action, undo_mark ))) msi_journal_undo( package, wcstoul( number, NULL, 10 ) );
++        else if ((number = after_mark( action, product_mark )))
++        {
++            MSIPACKAGE *old = package->replaced[wcstoul( number, NULL, 10 )];
++            old->need_rollback = 1;
++            run_rollback_script( old );
++        }
++        else if ((rc = ACTION_PerformAction( package, action )))
++            /* nobody can do anything about it now, and the rest has to be put back all the same */
++            ERR( "action %s returned %u\n", debugstr_w(action), rc );
++    }
++    msi_journal_undo( package, package->journal_start );
++    LIST_FOR_EACH_ENTRY( comp, &package->components, MSICOMPONENT, entry )
++        if (comp->assembly && comp->assembly->placed) msi_uninstall_assembly( package, comp );
++    package->script = SCRIPT_NONE;
++    msi_free_action_script( package, SCRIPT_ROLLBACK );
++
++    /* the cached packages belong to what is installed again */
++    package->delete_on_close = package->is_temporary;
++    LIST_FOR_EACH_ENTRY( patch, &package->patches, MSIPATCHINFO, entry ) if (patch->registered) patch->delete_on_close = FALSE;
+ }
+ 
+ static UINT execute_script( MSIPACKAGE *package, UINT script )
+ {
++    struct journal *previous = NULL;
+     UINT i, rc = ERROR_SUCCESS;
+ 
+     TRACE("executing script %u\n", script);
+ 
+     package->script = script;
++    if (script == SCRIPT_INSTALL) previous = msi_journal_record( package );
+ 
+-    if (script == SCRIPT_ROLLBACK)
++    for (i = 0; i < package->script_actions_count[script]; i++)
+     {
+-        for (i = package->script_actions_count[script]; i > 0; i--)
++        if (script == SCRIPT_INSTALL) schedule_mark( package, undo_mark, msi_journal_position( package ) );
++        rc = ACTION_PerformAction(package, package->script_actions[script][i]);
++        if (rc != ERROR_SUCCESS)
+         {
+-            rc = ACTION_PerformAction(package, package->script_actions[script][i-1]);
+-            if (rc != ERROR_SUCCESS)
+-            {
+-                ERR("Execution of script %i halted; action %s returned %u\n",
+-                    script, debugstr_w(package->script_actions[script][i-1]), rc);
+-                break;
+-            }
++            ERR("Execution of script %i halted; action %s returned %u\n",
++                script, debugstr_w(package->script_actions[script][i]), rc);
++            break;
+         }
+     }
+-    else
+-    {
+-        for (i = 0; i < package->script_actions_count[script]; i++)
+-        {
+-            rc = ACTION_PerformAction(package, package->script_actions[script][i]);
+-            if (rc != ERROR_SUCCESS)
+-            {
+-                ERR("Execution of script %i halted; action %s returned %u\n",
+-                    script, debugstr_w(package->script_actions[script][i]), rc);
+-                break;
+-            }
+-        }
+-    }
+ 
++    if (script == SCRIPT_INSTALL) msi_journal_stop( previous );
+     package->script = SCRIPT_NONE;
+ 
+     msi_free_action_script(package, script);
+@@ -1632,7 +1677,40 @@
+             fl->feature->ActionRequest = feature->ActionRequest;
+         }
+         follow_parent( fl->feature );
++    }
++}
++
++static const WCHAR *get_root_key( MSIPACKAGE *package, INT root, HKEY *root_key );
++static inline REGSAM get_registry_view( const MSICOMPONENT *comp );
++
++/* whether the key path of an installed component is still there: its file, its folder or its registry value */
++static BOOL is_key_path_present( MSIPACKAGE *package, const MSICOMPONENT *comp )
++{
++    WCHAR squashed_pc[SQUASHED_GUID_SIZE], *path, *name;
++    const WCHAR *sid = package->Context == MSIINSTALLCONTEXT_MACHINE ? L"S-1-5-18" : NULL;
++    BOOL ret = FALSE;
++    HKEY root, hkey;
++
++    if (!comp->ComponentId || comp->assembly || !squash_guid( package->ProductCode, squashed_pc )) return FALSE;
++    if (MSIREG_OpenUserDataComponentKey( comp->ComponentId, sid, &hkey, FALSE )) return FALSE;
++    path = msi_reg_get_val_str( hkey, squashed_pc );
++    RegCloseKey( hkey );
++    if (!path) return FALSE;
++    if (iswalpha( path[0] ) && path[1] == ':')
++        ret = msi_get_file_attributes( package, path ) != INVALID_FILE_ATTRIBUTES;
++    else if (!wcsncmp( path + 2, L":\\", 2 ) && (name = wcsrchr( path + 4, '\\' )) && get_root_key( package, wcstol( path, NULL, 10 ), &root ))
++    {
++        /* "02:\\key\\value"; without a value, or with one of the names that stand for the key, it is the key */
++        *name++ = 0;
++        if (!RegOpenKeyExW( root, path + 4, 0, KEY_QUERY_VALUE | get_registry_view( comp ), &hkey ))
++        {
++            ret = !*name || (wcschr( L"+-*", *name ) && !name[1]) || !RegQueryValueExW( hkey, name, NULL, NULL, NULL, NULL );
++            RegCloseKey( hkey );
++        }
++        RegCloseKey( root );
+     }
++    free( path );
++    return ret;
+ }
+ 
+ UINT MSI_SetFeatureStates(MSIPACKAGE *package)
+@@ -1640,6 +1718,8 @@
+     int level;
+     MSICOMPONENT* component;
+     MSIFEATURE *feature;
++    BOOL keep_installed;
++    WCHAR *reinstall;
+ 
+     TRACE("Checking Install Level\n");
+ 
+@@ -1862,6 +1942,10 @@
+         }
+     }
+ 
++    reinstall = msi_dup_property( package->db, L"REINSTALL" );
++    keep_installed = msi_get_property_int( package->db, L"Installed", 0 ) && !(reinstall && reinstall[0]);
++    free( reinstall );
++
+     LIST_FOR_EACH_ENTRY( component, &package->components, MSICOMPONENT, entry )
+     {
+         if (component->ActionRequest == INSTALLSTATE_DEFAULT)
+@@ -1874,6 +1958,15 @@
+         if (component->ActionRequest == INSTALLSTATE_SOURCE &&
+             component->Installed == INSTALLSTATE_SOURCE &&
+             component->hasSourceFeature)
++        {
++            component->Action = INSTALLSTATE_UNKNOWN;
++            component->ActionRequest = INSTALLSTATE_UNKNOWN;
++        }
++
++        /* Installing a product again leaves alone what is there, only REINSTALL writes it once more. A component
++         * whose key path is gone counts as absent. */
++        if (keep_installed && component->ActionRequest == INSTALLSTATE_LOCAL && component->Installed == INSTALLSTATE_LOCAL
++            && !component->updated && !component->added && is_key_path_present( package, component ))
+         {
+             component->Action = INSTALLSTATE_UNKNOWN;
+             component->ActionRequest = INSTALLSTATE_UNKNOWN;
+@@ -2237,9 +2330,71 @@
+     return ret;
+ }
+ 
++/* where an installed component is, NULL when its registration does not tell */
++static WCHAR *registered_folder( MSIPACKAGE *package, const MSICOMPONENT *comp )
++{
++    WCHAR squashed_pc[SQUASHED_GUID_SIZE], *path, *p;
++    const WCHAR *sid = package->Context == MSIINSTALLCONTEXT_MACHINE ? L"S-1-5-18" : NULL;
++    HKEY hkey;
++
++    if (!comp->ComponentId || comp->assembly || comp->Installed != INSTALLSTATE_LOCAL) return NULL;
++    if (comp->Attributes & (msidbComponentAttributesRegistryKeyPath | msidbComponentAttributesODBCDataSource)) return NULL;
++    if (!squash_guid( package->ProductCode, squashed_pc )) return NULL;
++    if (MSIREG_OpenUserDataComponentKey( comp->ComponentId, sid, &hkey, FALSE )) return NULL;
++    path = msi_reg_get_val_str( hkey, squashed_pc );
++    RegCloseKey( hkey );
++    if (!path) return NULL;
++
++    /* a file, or the folder itself when the component has no key file */
++    if (iswalpha( path[0] ) && path[1] == ':' && (p = wcsrchr( path, '\\' )) && (!p[1] || comp->KeyPath))
++    {
++        p[1] = 0;
++        return path;
++    }
++    free( path );
++    return NULL;
++}
++
++/* A component that is installed stays where it is, whatever the default of its folder or the command line says.
++ * Folders below that have no component of their own come along; `before` is where the parent was. */
++static void use_registered_folder( MSIPACKAGE *package, MSIFOLDER *folder, const WCHAR *before )
++{
++    WCHAR *old = folder->ResolvedTarget, *path = NULL, *derived, *normalized;
++    MSICOMPONENT *comp;
++    FolderList *fl;
++
++    LIST_FOR_EACH_ENTRY( comp, &package->components, MSICOMPONENT, entry )
++        if (comp->Directory && !wcscmp( comp->Directory, folder->Directory ) && (path = registered_folder( package, comp )))
++            break;
++
++    if (!path && before && folder->Parent)
++    {
++        MSIFOLDER *parent = msi_get_loaded_folder( package, folder->Parent );
++
++        derived = msi_build_directory_name( 3, before, folder->TargetDefault, NULL );
++        normalized = msi_normalize_path( derived );
++        if (parent && old && normalized && !wcsicmp( normalized, old ))
++            path = msi_build_directory_name( 3, parent->ResolvedTarget, folder->TargetDefault, NULL );
++        free( derived );
++        free( normalized );
++    }
++    if (path && (normalized = msi_normalize_path( path )) && old && wcsicmp( normalized, old ))
++    {
++        TRACE( "%s is %s, not %s\n", debugstr_w(folder->Directory), debugstr_w(normalized), debugstr_w(old) );
++        msi_set_property( package->db, folder->Directory, normalized, -1 );
++        folder->ResolvedTarget = normalized;
++    }
++    else if (path) free( normalized );
++    free( path );
++
++    LIST_FOR_EACH_ENTRY( fl, &folder->children, FolderList, entry ) use_registered_folder( package, fl->folder, old );
++    if (folder->ResolvedTarget != old) free( old );
++}
++
+ static UINT ACTION_CostFinalize(MSIPACKAGE *package)
+ {
+     MSICOMPONENT *comp;
++    MSIFOLDER *folder;
+     MSIQUERY *view;
+     WCHAR *level, *primary_key, *primary_folder;
+     UINT rc;
+@@ -2264,6 +2419,24 @@
+     ACTION_GetComponentInstallStates(package);
+     ACTION_GetFeatureInstallStates(package);
+ 
++    /* "unless the Transitive bit in the Attributes column is set for a component, the component remains enabled once
++     * installed even if the conditional statement in the Condition column later evaluates to False on a subsequent
++     * maintenance installation of the product" */
++    LIST_FOR_EACH_ENTRY( comp, &package->components, MSICOMPONENT, entry )
++    {
++        if (comp->Enabled || (comp->Attributes & msidbComponentAttributesTransitive)) continue;
++        if (comp->Installed == INSTALLSTATE_LOCAL || comp->Installed == INSTALLSTATE_SOURCE) comp->Enabled = TRUE;
++    }
++    /* and one that was disabled stays so */
++    LIST_FOR_EACH_ENTRY( comp, &package->components, MSICOMPONENT, entry )
++    {
++        if (comp->Installed == INSTALLSTATE_NOTUSED && !(comp->Attributes & msidbComponentAttributesTransitive))
++            comp->Enabled = FALSE;
++    }
++
++    if (!is_admin_install( package ) && (folder = msi_get_loaded_folder( package, L"TARGETDIR" )))
++        use_registered_folder( package, folder, NULL );
++
+     if (!process_overrides( package, msi_get_property_int( package->db, L"INSTALLLEVEL", 1 ) ))
+     {
+         TRACE("Evaluating feature conditions\n");
+@@ -2435,6 +2608,15 @@
+     return data;
+ }
+ 
++/* "Registry Table": HKEY_CLASSES_ROOT is HKLM\\Software\\Classes when a package is installed for all users, and
++ * HKCU\\Software\\Classes when it is not. The merged view would write into a key of the same name that the user has. */
++LSTATUS msi_open_classes_root( MSIPACKAGE *package, HKEY *root )
++{
++    return RegCreateKeyExW( package->Context == MSIINSTALLCONTEXT_MACHINE ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER,
++                            L"Software\\Classes", 0, NULL, 0, MAXIMUM_ALLOWED, NULL, root, NULL );
++}
++
++/* the key has to be closed, also a predefined one */
+ static const WCHAR *get_root_key( MSIPACKAGE *package, INT root, HKEY *root_key )
+ {
+     const WCHAR *ret;
+@@ -2454,7 +2636,7 @@
+         }
+         break;
+     case 0:
+-        *root_key = HKEY_CLASSES_ROOT;
++        if (msi_open_classes_root( package, root_key )) return NULL;
+         ret = L"HKEY_CLASSES_ROOT\\";
+         break;
+     case 1:
+@@ -2733,7 +2915,9 @@
+     lstrcpyW(uikey,szRoot);
+     lstrcatW(uikey,deformated);
+ 
+-    if (!(hkey = open_key( comp, root_key, deformated, TRUE, KEY_QUERY_VALUE | KEY_SET_VALUE )))
++    hkey = open_key( comp, root_key, deformated, TRUE, KEY_QUERY_VALUE | KEY_SET_VALUE );
++    RegCloseKey( root_key );
++    if (!hkey)
+     {
+         ERR("Could not create key %s\n", debugstr_w(deformated));
+         free(uikey);
+@@ -2950,6 +3134,7 @@
+ 
+     if (delete_key) delete_tree( comp, hkey_root, deformated_key );
+     else delete_value( comp, hkey_root, deformated_key, deformated_name );
++    RegCloseKey( hkey_root );
+     free( deformated_key );
+ 
+     uirow = MSI_CreateRecord( 2 );
+@@ -3013,6 +3198,7 @@
+ 
+     if (delete_key) delete_tree( comp, hkey_root, deformated_key );
+     else delete_value( comp, hkey_root, deformated_key, deformated_name );
++    RegCloseKey( hkey_root );
+     free( deformated_key );
+ 
+     uirow = MSI_CreateRecord( 2 );
+@@ -3055,6 +3241,8 @@
+ 
+ static UINT ACTION_InstallInitialize(MSIPACKAGE *package)
+ {
++    msi_journal_stop( msi_journal_record( package ) );
++    package->in_transaction = 1;
+     return ERROR_SUCCESS;
+ }
+ 
+@@ -3085,6 +3273,7 @@
+     LIST_FOR_EACH_ENTRY( file, &package->files, MSIFILE, entry )
+         total += file->FileSize;
+ 
++    package->progress_total = total;
+     msi_ui_progress( package, 0, total, 0, 0 );
+ 
+     LIST_FOR_EACH_ENTRY( feature, &package->features, MSIFEATURE, entry )
+@@ -3333,7 +3522,7 @@
+         free( comp->FullKeypath );
+         comp->FullKeypath = build_full_keypath( package, comp );
+ 
+-        refcount_component( package, comp );
++        if (comp->Enabled) refcount_component( package, comp );
+ 
+         if (package->need_rollback) action = comp->Installed;
+         else action = comp->ActionRequest;
+@@ -3350,7 +3539,16 @@
+                 rc = MSIREG_OpenUserDataComponentKey(comp->ComponentId, NULL, &hkey, TRUE);
+ 
+             if (rc != ERROR_SUCCESS)
++                continue;
++
++            if (!comp->Enabled)
++            {
++                /* registered without a path, this is INSTALLSTATE_NOTUSED */
++                msi_reg_set_val_str( hkey, squashed_pc, NULL );
++                RegCloseKey( hkey );
+                 continue;
++            }
++            if (!comp->FullKeypath) comp->FullKeypath = wcsdup( msi_get_target_folder( package, comp->Directory ) );
+ 
+             if (comp->Attributes & msidbComponentAttributesPermanent)
+             {
+@@ -3507,6 +3705,37 @@
+     hr = LoadTypeLibEx( filename, kind, lib );
+     msi_revert_fs_redirection( package );
+     return hr;
++}
++
++/* oleaut32 is about to write or remove the keys of a type library */
++static void note_typelib( const GUID *libid, ITypeLib *lib )
++{
++    static const WCHAR * const formats[] = { L"TypeLib\\%s", L"Interface\\%s", L"Wow6432Node\\Interface\\%s" };
++    WCHAR guid[GUID_SIZE], path[GUID_SIZE + 24];
++    ITypeInfo *info;
++    TYPEATTR *attr;
++    UINT i, j;
++
++    StringFromGUID2( libid, guid, ARRAY_SIZE(guid) );
++    swprintf( path, ARRAY_SIZE(path), formats[0], guid );
++    msi_journal_tree( HKEY_CLASSES_ROOT, path );
++    if (!lib) return;
++    for (i = 0; i < ITypeLib_GetTypeInfoCount( lib ); i++)
++    {
++        if (FAILED(ITypeLib_GetTypeInfo( lib, i, &info ))) continue;
++        if (SUCCEEDED(ITypeInfo_GetTypeAttr( info, &attr )))
++        {
++            StringFromGUID2( &attr->guid, guid, ARRAY_SIZE(guid) );
++            for (j = 1; j < ARRAY_SIZE(formats); j++)
++            {
++                swprintf( path, ARRAY_SIZE(path), formats[j], guid );
++                if (attr->typekind == TKIND_INTERFACE || attr->typekind == TKIND_DISPATCH)
++                    msi_journal_tree( HKEY_CLASSES_ROOT, path );
++            }
++            ITypeInfo_ReleaseTypeAttr( info, attr );
++        }
++        ITypeInfo_Release( info );
++    }
+ }
+ 
+ static UINT ITERATE_RegisterTypeLibraries(MSIRECORD *row, LPVOID param)
+@@ -3559,6 +3788,7 @@
+             helpid = MSI_RecordGetString(row,6);
+ 
+             if (helpid) help_path = msi_get_target_folder( package, helpid );
++            note_typelib( &tl_struct.clsid, tl_struct.ptLib );
+             res = RegisterTypeLib( tl_struct.ptLib, tl_struct.path, (OLECHAR *)help_path );
+ 
+             if (FAILED(res))
+@@ -3576,6 +3806,13 @@
+     }
+     else
+     {
++        if (SUCCEEDED(load_typelib( package, file->TargetPath, REGKIND_NONE, &tlib )))
++        {
++            GUID libid;
++            CLSIDFromString( MSI_RecordGetString( row, 1 ), &libid );
++            note_typelib( &libid, tlib );
++            ITypeLib_Release( tlib );
++        }
+         hr = load_typelib( package, file->TargetPath, REGKIND_REGISTER, &tlib );
+         if (FAILED(hr))
+         {
+@@ -3615,6 +3852,7 @@
+     UINT version;
+     LCID language;
+     SYSKIND syskind;
++    ITypeLib *tlib;
+     HRESULT hr;
+ 
+     component = MSI_RecordGetString( row, 3 );
+@@ -3641,6 +3879,9 @@
+     syskind = SYS_WIN32;
+ #endif
+ 
++    if (FAILED(LoadRegTypeLib( &libid, (version >> 8) & 0xffff, version & 0xff, language, &tlib ))) tlib = NULL;
++    note_typelib( &libid, tlib );
++    if (tlib) ITypeLib_Release( tlib );
+     hr = UnRegisterTypeLib( &libid, (version >> 8) & 0xffff, version & 0xff, language, syskind );
+     if (FAILED(hr))
+     {
+@@ -3824,7 +4065,7 @@
+     TRACE("Writing shortcut to %s\n", debugstr_w(link_file));
+ 
+     msi_disable_fs_redirection( package );
+-    IPersistFile_Save(pf, link_file, FALSE);
++    if (msi_journal_file( package, link_file, FALSE )) IPersistFile_Save(pf, link_file, FALSE);
+     msi_revert_fs_redirection( package );
+ 
+     free(link_file);
+@@ -4056,7 +4297,7 @@
+         free(buffer);
+     }
+ 
+-    msi_reg_set_val_dword(hkey, L"Assignment", 0);
++    msi_reg_set_val_dword(hkey, L"Assignment", package->Context == MSIINSTALLCONTEXT_MACHINE);
+     msi_reg_set_val_dword(hkey, L"AdvertiseFlags", 0x184);
+     msi_reg_set_val_dword(hkey, INSTALLPROPERTY_INSTANCETYPEW, 0);
+     msi_reg_set_val_multi_str(hkey, L"Clients", L":\0");
+@@ -4184,7 +4425,7 @@
+         if (res != ERROR_SUCCESS)
+             goto done;
+ 
+-        if (patch->filename && !CopyFileW( patch->filename, patch->localfile, FALSE ))
++        if (patch->filename && !msi_copy_file( package, patch->filename, patch->localfile, FALSE ))
+         {
+             res = GetLastError();
+             ERR( "unable to copy patch package %lu\n", res );
+@@ -4353,6 +4594,14 @@
+     return ret;
+ }
+ 
++static BOOL write_ini_value( MSIPACKAGE *package, const WCHAR *section, const WCHAR *key, const WCHAR *value,
++                             const WCHAR *filename )
++{
++    WritePrivateProfileStringW( NULL, NULL, NULL, filename ); /* flush the cache */
++    if (!msi_journal_file( package, filename, TRUE )) return FALSE;
++    return WritePrivateProfileStringW( section, key, value, filename );
++}
++
+ static UINT ITERATE_WriteIniValues(MSIRECORD *row, LPVOID param)
+ {
+     MSIPACKAGE *package = param;
+@@ -4391,8 +4640,7 @@
+         TRACE("Adding value %s to section %s in %s\n",
+                 debugstr_w(deformated_key), debugstr_w(deformated_section),
+                 debugstr_w(fullname));
+-        WritePrivateProfileStringW(deformated_section, deformated_key,
+-                                   deformated_value, fullname);
++        write_ini_value( package, deformated_section, deformated_key, deformated_value, fullname );
+     }
+     else if (action == 1)
+     {
+@@ -4405,8 +4653,7 @@
+                     debugstr_w(deformated_key), debugstr_w(deformated_section),
+                     debugstr_w(fullname));
+ 
+-            WritePrivateProfileStringW(deformated_section, deformated_key,
+-                                       deformated_value, fullname);
++            write_ini_value( package, deformated_section, deformated_key, deformated_value, fullname );
+         }
+     }
+     else if (action == 3)
+@@ -4442,6 +4689,25 @@
+     rc = MSI_IterateRecords(view, NULL, ITERATE_WriteIniValues, package);
+     msiobj_release(&view->hdr);
+     return rc;
++}
++
++/* Windows removes the file along with the last key in it */
++static void remove_empty_ini_file( MSIPACKAGE *package, const WCHAR *filename )
++{
++    static const DWORD size = 32768;
++    WCHAR *names, *p, key[4];
++    BOOL empty = TRUE;
++
++    if (GetFileAttributesW( filename ) == INVALID_FILE_ATTRIBUTES) return;
++    if (!(names = malloc( size * sizeof(WCHAR) ))) return;
++    if (GetPrivateProfileSectionNamesW( names, size, filename ) >= size - 2) empty = FALSE;
++    for (p = names; empty && *p; p += lstrlenW( p ) + 1)
++        if (GetPrivateProfileSectionW( p, key, ARRAY_SIZE(key), filename )) empty = FALSE;
++    free( names );
++    if (!empty) return;
++    WritePrivateProfileStringW( NULL, NULL, NULL, filename ); /* flush the cache */
++    TRACE( "removing %s\n", debugstr_w(filename) );
++    if (!msi_delete_file( package, filename )) WARN( "failed to remove %s: %lu\n", debugstr_w(filename), GetLastError() );
+ }
+ 
+ static UINT ITERATE_RemoveIniValuesOnUninstall( MSIRECORD *row, LPVOID param )
+@@ -4482,10 +4748,11 @@
+         TRACE("Removing key %s from section %s in %s\n",
+                debugstr_w(deformated_key), debugstr_w(deformated_section), debugstr_w(filename));
+ 
+-        if (!WritePrivateProfileStringW( deformated_section, deformated_key, NULL, filename ))
++        if (!write_ini_value( package, deformated_section, deformated_key, NULL, filename ))
+         {
+             WARN( "unable to remove key %lu\n", GetLastError() );
+         }
++        else remove_empty_ini_file( package, filename );
+         free( filename );
+     }
+     else
+@@ -4544,7 +4811,7 @@
+         TRACE("Removing key %s from section %s in %s\n",
+                debugstr_w(deformated_key), debugstr_w(deformated_section), debugstr_w(filename));
+ 
+-        if (!WritePrivateProfileStringW( deformated_section, deformated_key, NULL, filename ))
++        if (!write_ini_value( package, deformated_section, deformated_key, NULL, filename ))
+         {
+             WARN( "unable to remove key %lu\n", GetLastError() );
+         }
+@@ -4688,6 +4955,12 @@
+         return ERROR_SUCCESS;
+     }
+ 
++    if (package->need_rollback && !msi_journal_created( package, file->TargetPath ))
++    {
++        TRACE("%s was there before\n", debugstr_w( file->TargetPath ));
++        return ERROR_SUCCESS;
++    }
++
+     TRACE("Unregistering %s\n", debugstr_w( file->TargetPath ));
+     register_dll( file->TargetPath, TRUE );
+ 
+@@ -4892,13 +5165,15 @@
+         L"ARPINSTALLLOCATION",     L"InstallLocation",
+         L"SourceDir",              L"InstallSource",
+         L"Manufacturer",           L"Publisher",
+-        L"ARPREADME",              L"ReadMe",
++        L"ARPREADME",              L"Readme",
+         L"ARPSIZE",                L"Size",
+         L"ARPURLINFOABOUT",        L"URLInfoAbout",
+         L"ARPURLUPDATEINFO",       L"URLUpdateInfo",
+         NULL
+     };
+     const WCHAR **p = propval;
++    DWORD kilobytes = 0;
++    MSIFILE *file;
+     SYSTEMTIME systime;
+     DWORD size, langid;
+     WCHAR date[9], *val, *buffer;
+@@ -4942,8 +5217,15 @@
+         free(buffer);
+     }
+ 
+-    /* FIXME: Write real Estimated Size when we have it */
+-    msi_reg_set_val_dword(hkey, L"EstimatedSize", 0);
++    /* in kilobytes, what the list of installed programs shows as the size */
++    LIST_FOR_EACH_ENTRY( file, &package->files, MSIFILE, entry )
++    {
++        MSICOMPONENT *comp = file->Component;
++        if (comp && (comp->Action == INSTALLSTATE_LOCAL
++                     || (comp->Action == INSTALLSTATE_UNKNOWN && comp->Installed == INSTALLSTATE_LOCAL)))
++            kilobytes += (file->FileSize + 1023) / 1024;
++    }
++    msi_reg_set_val_dword(hkey, L"EstimatedSize", kilobytes);
+ 
+     GetLocalTime(&systime);
+     swprintf(date, ARRAY_SIZE(date), L"%d%02d%02d", systime.wYear, systime.wMonth, systime.wDay);
+@@ -5024,7 +5306,7 @@
+ 
+ static UINT ACTION_InstallExecute(MSIPACKAGE *package)
+ {
+-    return execute_script(package, SCRIPT_INSTALL);
++    return execute_script( package, SCRIPT_INSTALL );
+ }
+ 
+ static UINT ITERATE_UnpublishIcon( MSIRECORD *row, LPVOID param )
+@@ -5148,14 +5430,14 @@
+     return TRUE;
+ }
+ 
+-static UINT ACTION_InstallFinalize(MSIPACKAGE *package)
++static UINT finalize( MSIPACKAGE *package )
+ {
+-    UINT rc;
++    UINT i, rc;
+     MSIFILE *file;
+     MSIFILEPATCH *patch;
+ 
+     /* first do the same as an InstallExecute */
+-    rc = execute_script(package, SCRIPT_INSTALL);
++    rc = execute_script( package, SCRIPT_INSTALL );
+     if (rc != ERROR_SUCCESS)
+         return rc;
+ 
+@@ -5197,10 +5479,14 @@
+         }
+     }
+ 
+-    /* then handle commit actions */
+-    rc = execute_script(package, SCRIPT_COMMIT);
+-    if (rc != ERROR_SUCCESS)
+-        return rc;
++    /* then handle commit actions; nothing is certain yet for a product that makes way for another one */
++    if (!package->parent)
++    {
++        for (i = 0; i < package->num_replaced; i++) execute_script( package->replaced[i], SCRIPT_COMMIT );
++        rc = execute_script(package, SCRIPT_COMMIT);
++        if (rc != ERROR_SUCCESS)
++            return rc;
++    }
+ 
+     if (is_full_uninstall(package))
+         rc = ACTION_UnpublishProduct(package);
+@@ -5208,6 +5494,25 @@
+     return rc;
+ }
+ 
++static UINT ACTION_InstallFinalize(MSIPACKAGE *package)
++{
++    struct journal *previous = msi_journal_record( package );
++    UINT rc = finalize( package );
++
++    msi_journal_stop( previous );
++    if (rc) return rc;
++
++    package->in_transaction = 0;
++    package->committed = 1;
++    if (!package->parent)
++    {
++        msi_free_action_script( package, SCRIPT_ROLLBACK );
++        msi_free_replaced( package );
++        if (!msi_journal_free( package )) package->need_reboot_at_end = 1;
++    }
++    return ERROR_SUCCESS;
++}
++
+ UINT ACTION_ForceReboot(MSIPACKAGE *package)
+ {
+     WCHAR buffer[256], squashed_pc[SQUASHED_GUID_SIZE];
+@@ -5838,7 +6143,9 @@
+ 
+         }
+     }
+-    else if (sd.lpDescription)
++    else msi_journal_service( package, name );
++
++    if (service && sd.lpDescription)
+     {
+         if (!ChangeServiceConfig2W(service, SERVICE_CONFIG_DESCRIPTION, &sd))
+             WARN( "failed to set service description %lu\n", GetLastError() );
+@@ -7456,48 +7763,67 @@
+     }
+     return ERROR_SUCCESS;
+ }
++
++static UINT remove_product( MSIPACKAGE *package, const WCHAR *product, const WCHAR *features )
++{
++    static const WCHAR format[] = L"REMOVE=%s UPGRADINGPRODUCTCODE=%s";
++    INSTALLUILEVEL level = gUILevel;
++    unsigned int count = package->num_replaced;
++    WCHAR *cmd;
++    UINT len, r;
+ 
++    if (!features || !*features) features = L"ALL";
++    /* the old package can tell from UPGRADINGPRODUCTCODE that it makes way for another version */
++    len = ARRAY_SIZE( format ) + lstrlenW( features ) + lstrlenW( package->ProductCode );
++    if (!(cmd = malloc( len * sizeof(WCHAR) ))) return ERROR_OUTOFMEMORY;
++    swprintf( cmd, len, format, features, package->ProductCode );
++
++    gUILevel = INSTALLUILEVEL_NONE;
++    r = msi_configure_product( package, product, 0, INSTALLSTATE_DEFAULT, cmd );
++    gUILevel = level;
++    free( cmd );
++
++    if (package->num_replaced > count) schedule_mark( package, product_mark, count );
++    /* the old product has shown its own progress */
++    msi_ui_progress( package, 0, package->progress_total, 0, 0 );
++    if (r == ERROR_SUCCESS_REBOOT_REQUIRED)
++    {
++        package->need_reboot_at_end = 1;
++        r = ERROR_SUCCESS;
++    }
++    if (r == ERROR_UNKNOWN_PRODUCT) r = ERROR_SUCCESS;
++    TRACE( "%s: %u\n", debugstr_w(product), r );
++    return r;
++}
++
+ static UINT ITERATE_RemoveExistingProducts( MSIRECORD *rec, LPVOID param )
+ {
+     MSIPACKAGE *package = param;
+     const WCHAR *property = MSI_RecordGetString( rec, 7 );
+     int attrs = MSI_RecordGetInteger( rec, 5 );
+-    UINT len = ARRAY_SIZE( L"msiexec /qn /i %s REMOVE=%s" );
+-    WCHAR *product, *features, *cmd;
+-    STARTUPINFOW si;
+-    PROCESS_INFORMATION info;
+-    BOOL ret;
++    WCHAR *products, *product, *next, *features;
++    UINT r = ERROR_SUCCESS;
+ 
+     if (attrs & msidbUpgradeAttributesOnlyDetect) return ERROR_SUCCESS;
+-    if (!(product = msi_dup_property( package->db, property ))) return ERROR_SUCCESS;
++    if (!(products = msi_dup_property( package->db, property ))) return ERROR_SUCCESS;
+ 
+     deformat_string( package, MSI_RecordGetString( rec, 6 ), &features );
+ 
+-    len += lstrlenW( product );
+-    if (features)
+-        len += lstrlenW( features );
+-    else
+-        len += ARRAY_SIZE( L"ALL" );
+-
+-    if (!(cmd = malloc( len * sizeof(WCHAR) )))
++    /* FindRelatedProducts puts a semicolon between the product codes */
++    for (product = products; product && r == ERROR_SUCCESS; product = next)
+     {
+-        free( product );
+-        free( features );
+-        return ERROR_OUTOFMEMORY;
++        if ((next = wcschr( product, ';' ))) *next++ = 0;
++        if (!*product) continue;
++        r = remove_product( package, product, features );
++        if (r && r != ERROR_INSTALL_USEREXIT)
++        {
++            WARN( "failed to remove %s: %u\n", debugstr_w(product), r );
++            r = (attrs & msidbUpgradeAttributesIgnoreRemoveFailure) ? ERROR_SUCCESS : ERROR_INSTALL_FAILURE;
++        }
+     }
+-    swprintf( cmd, len, L"msiexec /qn /i %s REMOVE=%s", product, features ? features : L"ALL" );
+-    free( product );
++    free( products );
+     free( features );
+-
+-    memset( &si, 0, sizeof(STARTUPINFOW) );
+-    ret = CreateProcessW( NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &info );
+-    free( cmd );
+-    if (!ret) return GetLastError();
+-    CloseHandle( info.hThread );
+-
+-    WaitForSingleObject( info.hProcess, INFINITE );
+-    CloseHandle( info.hProcess );
+-    return ERROR_SUCCESS;
++    return r;
+ }
+ 
+ static UINT ACTION_RemoveExistingProducts( MSIPACKAGE *package )
+@@ -7695,11 +8021,11 @@
+     { L"CCPSearch", IDS_DESC_CCPSEARCH, 0, ACTION_CCPSearch, NULL },
+     { L"CostFinalize", IDS_DESC_COSTFINALIZE, 0, ACTION_CostFinalize, NULL },
+     { L"CostInitialize", IDS_DESC_COSTINITIALIZE, 0, ACTION_CostInitialize, NULL },
+-    { L"CreateFolders", IDS_DESC_CREATEFOLDERS, IDS_TEMP_CREATEFOLDERS, ACTION_CreateFolders, L"RemoveFolders" },
+-    { L"CreateShortcuts", IDS_DESC_CREATESHORTCUTS, IDS_TEMP_CREATESHORTCUTS, ACTION_CreateShortcuts, L"RemoveShortcuts" },
++    { L"CreateFolders", IDS_DESC_CREATEFOLDERS, IDS_TEMP_CREATEFOLDERS, ACTION_CreateFolders, NULL },
++    { L"CreateShortcuts", IDS_DESC_CREATESHORTCUTS, IDS_TEMP_CREATESHORTCUTS, ACTION_CreateShortcuts, NULL },
+     { L"DeleteServices", IDS_DESC_DELETESERVICES, IDS_TEMP_DELETESERVICES, ACTION_DeleteServices, L"InstallServices" },
+     { L"DisableRollback", 0, 0, ACTION_DisableRollback, NULL },
+-    { L"DuplicateFiles", IDS_DESC_DUPLICATEFILES, IDS_TEMP_DUPLICATEFILES, ACTION_DuplicateFiles, L"RemoveDuplicateFiles" },
++    { L"DuplicateFiles", IDS_DESC_DUPLICATEFILES, IDS_TEMP_DUPLICATEFILES, ACTION_DuplicateFiles, NULL },
+     { L"ExecuteAction", 0, 0, ACTION_ExecuteAction, NULL },
+     { L"FileCost", IDS_DESC_FILECOST, 0, ACTION_FileCost, NULL },
+     { L"FindRelatedProducts", IDS_DESC_FINDRELATEDPRODUCTS, IDS_TEMP_FINDRELATEDPRODUCTS, ACTION_FindRelatedProducts, NULL },
+@@ -7707,11 +8033,11 @@
+     { L"InstallAdminPackage", IDS_DESC_INSTALLADMINPACKAGE, IDS_TEMP_INSTALLADMINPACKAGE, ACTION_InstallAdminPackage, NULL },
+     { L"InstallExecute", 0, 0, ACTION_InstallExecute, NULL },
+     { L"InstallExecuteAgain", 0, 0, ACTION_InstallExecute, NULL },
+-    { L"InstallFiles", IDS_DESC_INSTALLFILES, IDS_TEMP_INSTALLFILES, ACTION_InstallFiles, L"RemoveFiles" },
++    { L"InstallFiles", IDS_DESC_INSTALLFILES, IDS_TEMP_INSTALLFILES, ACTION_InstallFiles, NULL },
+     { L"InstallFinalize", 0, 0, ACTION_InstallFinalize, NULL },
+     { L"InstallInitialize", 0, 0, ACTION_InstallInitialize, NULL },
+-    { L"InstallODBC", IDS_DESC_INSTALLODBC, 0, ACTION_InstallODBC, L"RemoveODBC" },
+-    { L"InstallServices", IDS_DESC_INSTALLSERVICES, IDS_TEMP_INSTALLSERVICES, ACTION_InstallServices, L"DeleteServices" },
++    { L"InstallODBC", IDS_DESC_INSTALLODBC, 0, ACTION_InstallODBC, NULL },
++    { L"InstallServices", IDS_DESC_INSTALLSERVICES, IDS_TEMP_INSTALLSERVICES, ACTION_InstallServices, NULL },
+     { L"InstallSFPCatalogFile", IDS_DESC_INSTALLSFPCATALOGFILE, IDS_TEMP_INSTALLSFPCATALOGFILE, ACTION_InstallSFPCatalogFile, NULL },
+     { L"InstallValidate", IDS_DESC_INSTALLVALIDATE, 0, ACTION_InstallValidate, NULL },
+     { L"IsolateComponents", 0, 0, ACTION_IsolateComponents, NULL },
+@@ -7721,28 +8047,28 @@
+     { L"MsiPublishAssemblies", IDS_DESC_MSIPUBLISHASSEMBLIES, IDS_TEMP_MSIPUBLISHASSEMBLIES, ACTION_MsiPublishAssemblies, L"MsiUnpublishAssemblies" },
+     { L"MsiUnpublishAssemblies", IDS_DESC_MSIUNPUBLISHASSEMBLIES, IDS_TEMP_MSIUNPUBLISHASSEMBLIES, ACTION_MsiUnpublishAssemblies, L"MsiPublishAssemblies" },
+     { L"PatchFiles", IDS_DESC_PATCHFILES, IDS_TEMP_PATCHFILES, ACTION_PatchFiles, NULL },
+-    { L"ProcessComponents", IDS_DESC_PROCESSCOMPONENTS, 0, ACTION_ProcessComponents, L"ProcessComponents" },
+-    { L"PublishComponents", IDS_DESC_PUBLISHCOMPONENTS, IDS_TEMP_PUBLISHCOMPONENTS, ACTION_PublishComponents, L"UnpublishComponents" },
+-    { L"PublishFeatures", IDS_DESC_PUBLISHFEATURES, IDS_TEMP_PUBLISHFEATURES, ACTION_PublishFeatures, L"UnpublishFeatures" },
+-    { L"PublishProduct", IDS_DESC_PUBLISHPRODUCT, 0, ACTION_PublishProduct, L"UnpublishProduct" },
+-    { L"RegisterClassInfo", IDS_DESC_REGISTERCLASSINFO, IDS_TEMP_REGISTERCLASSINFO, ACTION_RegisterClassInfo, L"UnregisterClassInfo" },
+-    { L"RegisterComPlus", IDS_DESC_REGISTERCOMPLUS, IDS_TEMP_REGISTERCOMPLUS, ACTION_RegisterComPlus, L"UnregisterComPlus" },
+-    { L"RegisterExtensionInfo", IDS_DESC_REGISTEREXTENSIONINFO, 0, ACTION_RegisterExtensionInfo, L"UnregisterExtensionInfo" },
+-    { L"RegisterFonts", IDS_DESC_REGISTERFONTS, IDS_TEMP_REGISTERFONTS, ACTION_RegisterFonts, L"UnregisterFonts" },
+-    { L"RegisterMIMEInfo", IDS_DESC_REGISTERMIMEINFO, IDS_TEMP_REGISTERMIMEINFO, ACTION_RegisterMIMEInfo, L"UnregisterMIMEInfo" },
++    { L"ProcessComponents", IDS_DESC_PROCESSCOMPONENTS, 0, ACTION_ProcessComponents, NULL },
++    { L"PublishComponents", IDS_DESC_PUBLISHCOMPONENTS, IDS_TEMP_PUBLISHCOMPONENTS, ACTION_PublishComponents, NULL },
++    { L"PublishFeatures", IDS_DESC_PUBLISHFEATURES, IDS_TEMP_PUBLISHFEATURES, ACTION_PublishFeatures, NULL },
++    { L"PublishProduct", IDS_DESC_PUBLISHPRODUCT, 0, ACTION_PublishProduct, NULL },
++    { L"RegisterClassInfo", IDS_DESC_REGISTERCLASSINFO, IDS_TEMP_REGISTERCLASSINFO, ACTION_RegisterClassInfo, NULL },
++    { L"RegisterComPlus", IDS_DESC_REGISTERCOMPLUS, IDS_TEMP_REGISTERCOMPLUS, ACTION_RegisterComPlus, NULL },
++    { L"RegisterExtensionInfo", IDS_DESC_REGISTEREXTENSIONINFO, 0, ACTION_RegisterExtensionInfo, NULL },
++    { L"RegisterFonts", IDS_DESC_REGISTERFONTS, IDS_TEMP_REGISTERFONTS, ACTION_RegisterFonts, NULL },
++    { L"RegisterMIMEInfo", IDS_DESC_REGISTERMIMEINFO, IDS_TEMP_REGISTERMIMEINFO, ACTION_RegisterMIMEInfo, NULL },
+     { L"RegisterProduct", IDS_DESC_REGISTERPRODUCT, 0, ACTION_RegisterProduct, NULL },
+-    { L"RegisterProgIdInfo", IDS_DESC_REGISTERPROGIDINFO, IDS_TEMP_REGISTERPROGIDINFO, ACTION_RegisterProgIdInfo, L"UnregisterProgIdInfo" },
+-    { L"RegisterTypeLibraries", IDS_DESC_REGISTERTYPELIBRARIES, IDS_TEMP_REGISTERTYPELIBRARIES, ACTION_RegisterTypeLibraries, L"UnregisterTypeLibraries" },
++    { L"RegisterProgIdInfo", IDS_DESC_REGISTERPROGIDINFO, IDS_TEMP_REGISTERPROGIDINFO, ACTION_RegisterProgIdInfo, NULL },
++    { L"RegisterTypeLibraries", IDS_DESC_REGISTERTYPELIBRARIES, IDS_TEMP_REGISTERTYPELIBRARIES, ACTION_RegisterTypeLibraries, NULL },
+     { L"RegisterUser", IDS_DESC_REGISTERUSER, 0, ACTION_RegisterUser, NULL },
+-    { L"RemoveDuplicateFiles", IDS_DESC_REMOVEDUPLICATEFILES, IDS_TEMP_REMOVEDUPLICATEFILES, ACTION_RemoveDuplicateFiles, L"DuplicateFiles" },
+-    { L"RemoveEnvironmentStrings", IDS_DESC_REMOVEENVIRONMENTSTRINGS, IDS_TEMP_REMOVEENVIRONMENTSTRINGS, ACTION_RemoveEnvironmentStrings, L"WriteEnvironmentStrings" },
++    { L"RemoveDuplicateFiles", IDS_DESC_REMOVEDUPLICATEFILES, IDS_TEMP_REMOVEDUPLICATEFILES, ACTION_RemoveDuplicateFiles, NULL },
++    { L"RemoveEnvironmentStrings", IDS_DESC_REMOVEENVIRONMENTSTRINGS, IDS_TEMP_REMOVEENVIRONMENTSTRINGS, ACTION_RemoveEnvironmentStrings, NULL },
+     { L"RemoveExistingProducts", IDS_DESC_REMOVEEXISTINGPRODUCTS, IDS_TEMP_REMOVEEXISTINGPRODUCTS, ACTION_RemoveExistingProducts, NULL },
+-    { L"RemoveFiles", IDS_DESC_REMOVEFILES, IDS_TEMP_REMOVEFILES, ACTION_RemoveFiles, L"InstallFiles" },
+-    { L"RemoveFolders", IDS_DESC_REMOVEFOLDERS, IDS_TEMP_REMOVEFOLDERS, ACTION_RemoveFolders, L"CreateFolders" },
+-    { L"RemoveIniValues", IDS_DESC_REMOVEINIVALUES, IDS_TEMP_REMOVEINIVALUES, ACTION_RemoveIniValues, L"WriteIniValues" },
++    { L"RemoveFiles", IDS_DESC_REMOVEFILES, IDS_TEMP_REMOVEFILES, ACTION_RemoveFiles, NULL },
++    { L"RemoveFolders", IDS_DESC_REMOVEFOLDERS, IDS_TEMP_REMOVEFOLDERS, ACTION_RemoveFolders, NULL },
++    { L"RemoveIniValues", IDS_DESC_REMOVEINIVALUES, IDS_TEMP_REMOVEINIVALUES, ACTION_RemoveIniValues, NULL },
+     { L"RemoveODBC", IDS_DESC_REMOVEODBC, 0, ACTION_RemoveODBC, L"InstallODBC" },
+-    { L"RemoveRegistryValues", IDS_DESC_REMOVEREGISTRYVALUES, IDS_TEMP_REMOVEREGISTRYVALUES, ACTION_RemoveRegistryValues, L"WriteRegistryValues" },
+-    { L"RemoveShortcuts", IDS_DESC_REMOVESHORTCUTS, IDS_TEMP_REMOVESHORTCUTS, ACTION_RemoveShortcuts, L"CreateShortcuts" },
++    { L"RemoveRegistryValues", IDS_DESC_REMOVEREGISTRYVALUES, IDS_TEMP_REMOVEREGISTRYVALUES, ACTION_RemoveRegistryValues, NULL },
++    { L"RemoveShortcuts", IDS_DESC_REMOVESHORTCUTS, IDS_TEMP_REMOVESHORTCUTS, ACTION_RemoveShortcuts, NULL },
+     { L"ResolveSource", 0, 0, ACTION_ResolveSource, NULL },
+     { L"RMCCPSearch", IDS_DESC_RMCCPSEARCH, 0, ACTION_RMCCPSearch, NULL },
+     { L"ScheduleReboot", 0, 0, ACTION_ScheduleReboot, NULL },
+@@ -7751,20 +8077,20 @@
+     { L"SetODBCFolders", IDS_DESC_SETODBCFOLDERS, 0, ACTION_SetODBCFolders, NULL },
+     { L"StartServices", IDS_DESC_STARTSERVICES, IDS_TEMP_STARTSERVICES, ACTION_StartServices, L"StopServices" },
+     { L"StopServices", IDS_DESC_STOPSERVICES, IDS_TEMP_STOPSERVICES, ACTION_StopServices, L"StartServices" },
+-    { L"UnpublishComponents", IDS_DESC_UNPUBLISHCOMPONENTS, IDS_TEMP_UNPUBLISHCOMPONENTS, ACTION_UnpublishComponents, L"PublishComponents" },
+-    { L"UnpublishFeatures", IDS_DESC_UNPUBLISHFEATURES, IDS_TEMP_UNPUBLISHFEATURES, ACTION_UnpublishFeatures, L"PublishFeatures" },
+-    { L"UnpublishProduct", IDS_DESC_UNPUBLISHPRODUCT, 0, ACTION_UnpublishProduct, NULL }, /* for rollback only */
+-    { L"UnregisterClassInfo", IDS_DESC_UNREGISTERCLASSINFO, IDS_TEMP_UNREGISTERCLASSINFO, ACTION_UnregisterClassInfo, L"RegisterClassInfo" },
+-    { L"UnregisterComPlus", IDS_DESC_UNREGISTERCOMPLUS, IDS_TEMP_UNREGISTERCOMPLUS, ACTION_UnregisterComPlus, L"RegisterComPlus" },
+-    { L"UnregisterExtensionInfo", IDS_DESC_UNREGISTEREXTENSIONINFO, IDS_TEMP_UNREGISTEREXTENSIONINFO, ACTION_UnregisterExtensionInfo, L"RegisterExtensionInfo" },
+-    { L"UnregisterFonts", IDS_DESC_UNREGISTERFONTS, IDS_TEMP_UNREGISTERFONTS, ACTION_UnregisterFonts, L"RegisterFonts" },
+-    { L"UnregisterMIMEInfo", IDS_DESC_UNREGISTERMIMEINFO, IDS_TEMP_UNREGISTERMIMEINFO, ACTION_UnregisterMIMEInfo, L"RegisterMIMEInfo" },
+-    { L"UnregisterProgIdInfo", IDS_DESC_UNREGISTERPROGIDINFO, IDS_TEMP_UNREGISTERPROGIDINFO, ACTION_UnregisterProgIdInfo, L"RegisterProgIdInfo" },
+-    { L"UnregisterTypeLibraries", IDS_DESC_UNREGISTERTYPELIBRARIES, IDS_TEMP_UNREGISTERTYPELIBRARIES, ACTION_UnregisterTypeLibraries, L"RegisterTypeLibraries" },
++    { L"UnpublishComponents", IDS_DESC_UNPUBLISHCOMPONENTS, IDS_TEMP_UNPUBLISHCOMPONENTS, ACTION_UnpublishComponents, NULL },
++    { L"UnpublishFeatures", IDS_DESC_UNPUBLISHFEATURES, IDS_TEMP_UNPUBLISHFEATURES, ACTION_UnpublishFeatures, NULL },
++    { L"UnpublishProduct", IDS_DESC_UNPUBLISHPRODUCT, 0, ACTION_UnpublishProduct, NULL },
++    { L"UnregisterClassInfo", IDS_DESC_UNREGISTERCLASSINFO, IDS_TEMP_UNREGISTERCLASSINFO, ACTION_UnregisterClassInfo, NULL },
++    { L"UnregisterComPlus", IDS_DESC_UNREGISTERCOMPLUS, IDS_TEMP_UNREGISTERCOMPLUS, ACTION_UnregisterComPlus, NULL },
++    { L"UnregisterExtensionInfo", IDS_DESC_UNREGISTEREXTENSIONINFO, IDS_TEMP_UNREGISTEREXTENSIONINFO, ACTION_UnregisterExtensionInfo, NULL },
++    { L"UnregisterFonts", IDS_DESC_UNREGISTERFONTS, IDS_TEMP_UNREGISTERFONTS, ACTION_UnregisterFonts, NULL },
++    { L"UnregisterMIMEInfo", IDS_DESC_UNREGISTERMIMEINFO, IDS_TEMP_UNREGISTERMIMEINFO, ACTION_UnregisterMIMEInfo, NULL },
++    { L"UnregisterProgIdInfo", IDS_DESC_UNREGISTERPROGIDINFO, IDS_TEMP_UNREGISTERPROGIDINFO, ACTION_UnregisterProgIdInfo, NULL },
++    { L"UnregisterTypeLibraries", IDS_DESC_UNREGISTERTYPELIBRARIES, IDS_TEMP_UNREGISTERTYPELIBRARIES, ACTION_UnregisterTypeLibraries, NULL },
+     { L"ValidateProductID", 0, 0, ACTION_ValidateProductID, NULL },
+-    { L"WriteEnvironmentStrings", IDS_DESC_WRITEENVIRONMENTSTRINGS, IDS_TEMP_WRITEENVIRONMENTSTRINGS, ACTION_WriteEnvironmentStrings, L"RemoveEnvironmentStrings" },
+-    { L"WriteIniValues", IDS_DESC_WRITEINIVALUES, IDS_TEMP_WRITEINIVALUES, ACTION_WriteIniValues, L"RemoveIniValues" },
+-    { L"WriteRegistryValues", IDS_DESC_WRITEREGISTRYVALUES, IDS_TEMP_WRITEREGISTRYVALUES, ACTION_WriteRegistryValues, L"RemoveRegistryValues" },
++    { L"WriteEnvironmentStrings", IDS_DESC_WRITEENVIRONMENTSTRINGS, IDS_TEMP_WRITEENVIRONMENTSTRINGS, ACTION_WriteEnvironmentStrings, NULL },
++    { L"WriteIniValues", IDS_DESC_WRITEINIVALUES, IDS_TEMP_WRITEINIVALUES, ACTION_WriteIniValues, NULL },
++    { L"WriteRegistryValues", IDS_DESC_WRITEREGISTRYVALUES, IDS_TEMP_WRITEREGISTRYVALUES, ACTION_WriteRegistryValues, NULL },
+     { L"INSTALL", 0, 0, ACTION_INSTALL, NULL },
+     { L"ADMIN", 0, 0, ACTION_ADMIN, NULL },
+     { 0 }
+@@ -7794,7 +8120,8 @@
+                 rc = StandardActions[i].handler( package );
+                 ui_actioninfo( package, action, FALSE, !rc );
+ 
+-                if (StandardActions[i].action_rollback && !package->need_rollback)
++                /* the journal takes care of the others */
++                if (StandardActions[i].action_rollback && package->script == SCRIPT_INSTALL)
+                 {
+                     TRACE("scheduling rollback action\n");
+                     msi_schedule_action( package, SCRIPT_ROLLBACK, StandardActions[i].action_rollback );
+@@ -7847,6 +8174,8 @@
+         }
+     }
+ 
++    if (msi_is_cancelled( package )) return ERROR_INSTALL_USEREXIT;
++
+     package->action_progress_increment = 0;
+     rc = ACTION_HandleStandardAction(package, action);
+ 
+@@ -7924,7 +8253,7 @@
+ UINT MSI_InstallPackage( MSIPACKAGE *package, LPCWSTR szPackagePath,
+                          LPCWSTR szCommandLine )
+ {
+-    WCHAR *reinstall = NULL, *productcode, *action;
++    WCHAR *productcode, *action;
+     UINT rc;
+     DWORD len = 0;
+ 
+@@ -7979,6 +8308,7 @@
+     msi_set_original_database_property( package->db, szPackagePath );
+     msi_parse_command_line( package, szCommandLine, FALSE );
+     msi_adjust_privilege_properties( package );
++    msi_set_shell_folder_properties( package );
+     msi_set_context( package );
+ 
+     productcode = msi_dup_property( package->db, L"ProductCode" );
+@@ -7997,7 +8327,25 @@
+     }
+ 
+     rc = ACTION_PerformAction(package, action);
++    if (msi_is_cancelled( package )) rc = ERROR_INSTALL_USEREXIT;
++    InterlockedExchange( &package->user_exit, 0 );
+ 
++    /* first undo what has been done, then say that it failed or was cancelled */
++    if (rc != ERROR_SUCCESS && rc != ERROR_INSTALL_SUSPEND && !package->committed
++        && !msi_get_property_int( package->db, L"RollbackDisabled", 0 ))
++        package->need_rollback = TRUE;
++    if (package->need_rollback)
++    {
++        ACTION_FinishCustomActions(package);
++        WARN("installation failed, running rollback script\n");
++        run_rollback_script( package );
++    }
++    if (!package->parent)
++    {
++        msi_free_replaced( package );
++        msi_journal_free( package );
++    }
++
+     /* process the ending type action */
+     if (rc == ERROR_SUCCESS)
+         ACTION_PerformEndAction(package, action, -1);
+@@ -8006,23 +8354,12 @@
+     else if (rc == ERROR_INSTALL_SUSPEND)
+         ACTION_PerformEndAction(package, action, -4);
+     else  /* failed */
+-    {
+         ACTION_PerformEndAction(package, action, -3);
+-        if (!msi_get_property_int( package->db, L"RollbackDisabled", 0 ))
+-        {
+-            package->need_rollback = TRUE;
+-        }
+-    }
+ 
+     /* finish up running custom actions */
+     ACTION_FinishCustomActions(package);
+ 
+-    if (package->need_rollback && !(reinstall = msi_dup_property( package->db, L"REINSTALL" )))
+-    {
+-        WARN("installation failed, running rollback script\n");
+-        execute_script( package, SCRIPT_ROLLBACK );
+-    }
+-    free( reinstall );
++    msi_basic_ui_close( package );
+     free( action );
+ 
+     if (rc == ERROR_SUCCESS && package->need_reboot_at_end)
+--- a/dlls/msi/assembly.c
++++ b/dlls/msi/assembly.c
+@@ -407,6 +407,11 @@
+     }
+     TRACE("installing assembly %s\n", debugstr_w(manifest));
+ 
++    if (!assembly->placed && assembly->display_name)
++    {
++        ASSEMBLY_INFO info = { sizeof(info) };
++        assembly->placed = FAILED(IAssemblyCache_QueryAssemblyInfo( cache, 0, assembly->display_name, &info ));
++    }
+     hr = IAssemblyCache_InstallAssembly( cache, 0, manifest, NULL );
+     if (hr != S_OK)
+     {
+@@ -484,9 +489,9 @@
+ 
+     if (context == MSIINSTALLCONTEXT_MACHINE)
+     {
+-        root = HKEY_CLASSES_ROOT;
+-        if (win32) path = L"Installer\\Win32Assemblies\\";
+-        else path = L"Installer\\Assemblies\\";
++        root = HKEY_LOCAL_MACHINE;
++        if (win32) path = L"Software\\Classes\\Installer\\Win32Assemblies\\";
++        else path = L"Software\\Classes\\Installer\\Assemblies\\";
+     }
+     else
+     {
+@@ -544,9 +549,9 @@
+ 
+     if (context == MSIINSTALLCONTEXT_MACHINE)
+     {
+-        root = HKEY_CLASSES_ROOT;
+-        if (win32) path = L"Installer\\Win32Assemblies\\Global";
+-        else path = L"Installer\\Assemblies\\Global";
++        root = HKEY_LOCAL_MACHINE;
++        if (win32) path = L"Software\\Classes\\Installer\\Win32Assemblies\\Global";
++        else path = L"Software\\Classes\\Installer\\Assemblies\\Global";
+     }
+     else
+     {
+--- a/dlls/msi/classes.c
++++ b/dlls/msi/classes.c
+@@ -656,11 +656,11 @@
+     return load_all_mimes( package );
+ }
+ 
+-static UINT register_appid(const MSIAPPID *appid, LPCWSTR app )
++static UINT register_appid( HKEY root, const MSIAPPID *appid, LPCWSTR app )
+ {
+     HKEY hkey2, hkey3;
+ 
+-    RegCreateKeyW( HKEY_CLASSES_ROOT, L"AppID", &hkey2 );
++    RegCreateKeyW( root, L"AppID", &hkey2 );
+     RegCreateKeyW( hkey2, appid->AppID, &hkey3 );
+     RegCloseKey(hkey2);
+     msi_reg_set_val_str( hkey3, NULL, app );
+@@ -689,6 +689,7 @@
+ 
+ UINT ACTION_RegisterClassInfo(MSIPACKAGE *package)
+ {
++    HKEY root;
+     REGSAM access = KEY_ALL_ACCESS;
+     MSIRECORD *uirow;
+     HKEY hkey, hkey2, hkey3;
+@@ -702,13 +703,18 @@
+     if (r != ERROR_SUCCESS)
+         return r;
+ 
++    if (msi_open_classes_root( package, &root )) return ERROR_FUNCTION_FAILED;
++
+     if (package->platform == PLATFORM_INTEL)
+         access |= KEY_WOW64_32KEY;
+     else
+         access |= KEY_WOW64_64KEY;
+ 
+-    if (RegCreateKeyExW( HKEY_CLASSES_ROOT, L"CLSID", 0, NULL, 0, access, NULL, &hkey, NULL ))
++    if (RegCreateKeyExW( root, L"CLSID", 0, NULL, 0, access, NULL, &hkey, NULL ))
++    {
++        RegCloseKey( root );
+         return ERROR_FUNCTION_FAILED;
++    }
+ 
+     LIST_FOR_EACH_ENTRY( cls, &package->classes, MSICLASS, entry )
+     {
+@@ -804,7 +810,7 @@
+         {
+             MSIAPPID *appid = cls->AppID;
+             msi_reg_set_val_str( hkey2, L"AppID", appid->AppID );
+-            register_appid( appid, cls->Description );
++            register_appid( root, appid, cls->Description );
+         }
+ 
+         if (cls->IconPath)
+@@ -833,7 +839,7 @@
+                 swprintf( keyname, lstrlenW(L"FileType\\%s\\%d") + lstrlenW(cls->clsid) + 4,
+                           L"FileType\\%s\\%d", cls->clsid, index );
+ 
+-                msi_reg_set_subkey_val( HKEY_CLASSES_ROOT, keyname, NULL, ptr );
++                msi_reg_set_subkey_val( root, keyname, NULL, ptr );
+                 free( keyname );
+ 
+                 if (ptr2)
+@@ -851,11 +857,13 @@
+         msiobj_release(&uirow->hdr);
+     }
+     RegCloseKey(hkey);
++    RegCloseKey( root );
+     return ERROR_SUCCESS;
+ }
+ 
+ UINT ACTION_UnregisterClassInfo( MSIPACKAGE *package )
+ {
++    HKEY root;
+     REGSAM access = KEY_ALL_ACCESS;
+     MSIRECORD *uirow;
+     MSICLASS *cls;
+@@ -869,13 +877,18 @@
+     if (r != ERROR_SUCCESS)
+         return r;
+ 
++    if (msi_open_classes_root( package, &root )) return ERROR_FUNCTION_FAILED;
++
+     if (package->platform == PLATFORM_INTEL)
+         access |= KEY_WOW64_32KEY;
+     else
+         access |= KEY_WOW64_64KEY;
+ 
+-    if (RegCreateKeyExW( HKEY_CLASSES_ROOT, L"CLSID", 0, NULL, 0, access, NULL, &hkey, NULL ))
++    if (RegCreateKeyExW( root, L"CLSID", 0, NULL, 0, access, NULL, &hkey, NULL ))
++    {
++        RegCloseKey( root );
+         return ERROR_FUNCTION_FAILED;
++    }
+ 
+     LIST_FOR_EACH_ENTRY( cls, &package->classes, MSICLASS, entry )
+     {
+@@ -915,7 +928,7 @@
+ 
+         if (cls->AppID)
+         {
+-            res = RegOpenKeyW( HKEY_CLASSES_ROOT, L"AppID", &hkey2 );
++            res = RegOpenKeyW( root, L"AppID", &hkey2 );
+             if (res == ERROR_SUCCESS)
+             {
+                 res = RegDeleteKeyW( hkey2, cls->AppID->AppID );
+@@ -931,7 +944,7 @@
+             {
+                 lstrcpyW( filetype, L"FileType\\" );
+                 lstrcatW( filetype, cls->clsid );
+-                res = RegDeleteTreeW( HKEY_CLASSES_ROOT, filetype );
++                res = RegDeleteTreeW( root, filetype );
+                 free( filetype );
+ 
+                 if (res != ERROR_SUCCESS)
+@@ -945,6 +958,7 @@
+         msiobj_release( &uirow->hdr );
+     }
+     RegCloseKey( hkey );
++    RegCloseKey( root );
+     return ERROR_SUCCESS;
+ }
+ 
+@@ -961,12 +975,12 @@
+     return NULL;
+ }
+ 
+-static UINT register_progid( const MSIPROGID* progid )
++static UINT register_progid( HKEY root, const MSIPROGID* progid )
+ {
+     HKEY hkey = 0;
+     UINT rc;
+ 
+-    rc = RegCreateKeyW( HKEY_CLASSES_ROOT, progid->ProgID, &hkey );
++    rc = RegCreateKeyW( root, progid->ProgID, &hkey );
+     if (rc == ERROR_SUCCESS)
+     {
+         LPCWSTR clsid = get_clsid_of_progid( progid );
+@@ -1025,6 +1039,7 @@
+ 
+ UINT ACTION_RegisterProgIdInfo(MSIPACKAGE *package)
+ {
++    HKEY root;
+     MSIPROGID *progid;
+     MSIRECORD *uirow;
+     UINT r;
+@@ -1036,6 +1051,8 @@
+     if (r != ERROR_SUCCESS)
+         return r;
+ 
++    if (msi_open_classes_root( package, &root )) return ERROR_FUNCTION_FAILED;
++
+     LIST_FOR_EACH_ENTRY( progid, &package->progids, MSIPROGID, entry )
+     {
+         if (!has_class_installed( progid ) && !has_one_extension_installed( package, progid ))
+@@ -1045,13 +1062,14 @@
+         }
+         TRACE("Registering progid %s\n", debugstr_w(progid->ProgID));
+ 
+-        register_progid( progid );
++        register_progid( root, progid );
+ 
+         uirow = MSI_CreateRecord( 1 );
+         MSI_RecordSetStringW( uirow, 1, progid->ProgID );
+         MSI_ProcessMessage(package, INSTALLMESSAGE_ACTIONDATA, uirow);
+         msiobj_release( &uirow->hdr );
+     }
++    RegCloseKey( root );
+     return ERROR_SUCCESS;
+ }
+ 
+@@ -1087,6 +1105,7 @@
+ 
+ UINT ACTION_UnregisterProgIdInfo( MSIPACKAGE *package )
+ {
++    HKEY root;
+     MSIPROGID *progid;
+     MSIRECORD *uirow;
+     LONG res;
+@@ -1098,6 +1117,8 @@
+     r = load_classes_and_such( package );
+     if (r != ERROR_SUCCESS)
+         return r;
++
++    if (msi_open_classes_root( package, &root )) return ERROR_FUNCTION_FAILED;
+ 
+     LIST_FOR_EACH_ENTRY( progid, &package->progids, MSIPROGID, entry )
+     {
+@@ -1109,7 +1130,7 @@
+         }
+         TRACE("Unregistering progid %s\n", debugstr_w(progid->ProgID));
+ 
+-        res = RegDeleteTreeW( HKEY_CLASSES_ROOT, progid->ProgID );
++        res = RegDeleteTreeW( root, progid->ProgID );
+         if (res != ERROR_SUCCESS)
+             TRACE("failed to delete progid key %ld\n", res);
+ 
+@@ -1118,10 +1139,11 @@
+         MSI_ProcessMessage(package, INSTALLMESSAGE_ACTIONDATA, uirow);
+         msiobj_release( &uirow->hdr );
+     }
++    RegCloseKey( root );
+     return ERROR_SUCCESS;
+ }
+ 
+-static UINT register_verb(MSIPACKAGE *package, LPCWSTR progid,
++static UINT register_verb(MSIPACKAGE *package, HKEY root, LPCWSTR progid,
+                 MSICOMPONENT* component, const MSIEXTENSION* extension,
+                 MSIVERB* verb, INT* Sequence )
+ {
+@@ -1134,7 +1156,7 @@
+     keyname = msi_build_directory_name(4, progid, L"shell", verb->Verb, L"command");
+ 
+     TRACE("Making Key %s\n",debugstr_w(keyname));
+-    RegCreateKeyW(HKEY_CLASSES_ROOT, keyname, &key);
++    RegCreateKeyW(root, keyname, &key);
+     size = lstrlenW(component->FullKeypath);
+     if (verb->Argument)
+         size += lstrlenW(verb->Argument);
+@@ -1176,7 +1198,7 @@
+      if (verb->Command)
+      {
+         keyname = msi_build_directory_name( 3, progid, L"shell", verb->Verb );
+-        msi_reg_set_subkey_val( HKEY_CLASSES_ROOT, keyname, NULL, verb->Command );
++        msi_reg_set_subkey_val( root, keyname, NULL, verb->Command );
+         free(keyname);
+      }
+ 
+@@ -1186,7 +1208,7 @@
+         {
+             *Sequence = verb->Sequence;
+             keyname = msi_build_directory_name( 2, progid, L"shell" );
+-            msi_reg_set_subkey_val( HKEY_CLASSES_ROOT, keyname, NULL, verb->Verb );
++            msi_reg_set_subkey_val( root, keyname, NULL, verb->Verb );
+             free(keyname);
+         }
+     }
+@@ -1195,6 +1217,7 @@
+ 
+ UINT ACTION_RegisterExtensionInfo(MSIPACKAGE *package)
+ {
++    HKEY root;
+     HKEY hkey = NULL;
+     MSIEXTENSION *ext;
+     MSIRECORD *uirow;
+@@ -1209,6 +1232,8 @@
+     if (r != ERROR_SUCCESS)
+         return r;
+ 
++    if (msi_open_classes_root( package, &root )) return ERROR_FUNCTION_FAILED;
++
+     /* We need to set install_on_demand based on if the shell handles advertised
+      * shortcuts and the like. Because Mike McCormack is working on this i am
+      * going to default to TRUE
+@@ -1253,7 +1278,7 @@
+         {
+             extension[0] = '.';
+             lstrcpyW( extension + 1, ext->Extension );
+-            res = RegCreateKeyW( HKEY_CLASSES_ROOT, extension, &hkey );
++            res = RegCreateKeyW( root, extension, &hkey );
+             free( extension );
+             if (res != ERROR_SUCCESS)
+                 WARN("failed to create extension key %ld\n", res);
+@@ -1289,7 +1314,7 @@
+             /* do all the verbs */
+             LIST_FOR_EACH_ENTRY( verb, &ext->verbs, MSIVERB, entry )
+             {
+-                register_verb( package, progid, ext->Component,
++                register_verb( package, root, progid, ext->Component,
+                                ext, verb, &Sequence);
+             }
+         }
+@@ -1301,11 +1326,13 @@
+         MSI_ProcessMessage(package, INSTALLMESSAGE_ACTIONDATA, uirow);
+         msiobj_release(&uirow->hdr);
+     }
++    RegCloseKey( root );
+     return ERROR_SUCCESS;
+ }
+ 
+ UINT ACTION_UnregisterExtensionInfo( MSIPACKAGE *package )
+ {
++    HKEY root;
+     MSIEXTENSION *ext;
+     MSIRECORD *uirow;
+     LONG res;
+@@ -1318,6 +1345,8 @@
+     if (r != ERROR_SUCCESS)
+         return r;
+ 
++    if (msi_open_classes_root( package, &root )) return ERROR_FUNCTION_FAILED;
++
+     LIST_FOR_EACH_ENTRY( ext, &package->extensions, MSIEXTENSION, entry )
+     {
+         LPWSTR extension;
+@@ -1352,7 +1381,7 @@
+         {
+             extension[0] = '.';
+             lstrcpyW( extension + 1, ext->Extension );
+-            res = RegDeleteTreeW( HKEY_CLASSES_ROOT, extension );
++            res = RegDeleteTreeW( root, extension );
+             free( extension );
+             if (res != ERROR_SUCCESS)
+                 WARN("failed to delete extension key %ld\n", res);
+@@ -1373,11 +1402,11 @@
+             {
+                 lstrcpyW( progid_shell, progid );
+                 lstrcatW( progid_shell, L"\\shell" );
+-                res = RegDeleteTreeW( HKEY_CLASSES_ROOT, progid_shell );
++                res = RegDeleteTreeW( root, progid_shell );
+                 free( progid_shell );
+                 if (res != ERROR_SUCCESS)
+                     WARN("failed to delete shell key %ld\n", res);
+-                RegDeleteKeyW( HKEY_CLASSES_ROOT, progid );
++                RegDeleteKeyW( root, progid );
+             }
+         }
+ 
+@@ -1386,11 +1415,13 @@
+         MSI_ProcessMessage(package, INSTALLMESSAGE_ACTIONDATA, uirow);
+         msiobj_release( &uirow->hdr );
+     }
++    RegCloseKey( root );
+     return ERROR_SUCCESS;
+ }
+ 
+ UINT ACTION_RegisterMIMEInfo(MSIPACKAGE *package)
+ {
++    HKEY root;
+     MSIRECORD *uirow;
+     MSIMIME *mt;
+     UINT r;
+@@ -1402,6 +1433,8 @@
+     if (r != ERROR_SUCCESS)
+         return r;
+ 
++    if (msi_open_classes_root( package, &root )) return ERROR_FUNCTION_FAILED;
++
+     LIST_FOR_EACH_ENTRY( mt, &package->mimes, MSIMIME, entry )
+     {
+         LPWSTR extension = NULL, key;
+@@ -1430,10 +1463,10 @@
+ 
+             lstrcpyW( key, L"MIME\\Database\\Content Type\\" );
+             lstrcatW( key, mt->ContentType );
+-            msi_reg_set_subkey_val( HKEY_CLASSES_ROOT, key, L"Extension", extension );
++            msi_reg_set_subkey_val( root, key, L"Extension", extension );
+ 
+             if (mt->clsid)
+-                msi_reg_set_subkey_val( HKEY_CLASSES_ROOT, key, L"CLSID", mt->clsid );
++                msi_reg_set_subkey_val( root, key, L"CLSID", mt->clsid );
+         }
+         free( extension );
+         free( key );
+@@ -1444,11 +1477,13 @@
+         MSI_ProcessMessage(package, INSTALLMESSAGE_ACTIONDATA, uirow);
+         msiobj_release( &uirow->hdr );
+     }
++    RegCloseKey( root );
+     return ERROR_SUCCESS;
+ }
+ 
+ UINT ACTION_UnregisterMIMEInfo( MSIPACKAGE *package )
+ {
++    HKEY root;
+     MSIRECORD *uirow;
+     MSIMIME *mime;
+     UINT r;
+@@ -1460,6 +1495,8 @@
+     if (r != ERROR_SUCCESS)
+         return r;
+ 
++    if (msi_open_classes_root( package, &root )) return ERROR_FUNCTION_FAILED;
++
+     LIST_FOR_EACH_ENTRY( mime, &package->mimes, MSIMIME, entry )
+     {
+         LONG res;
+@@ -1480,7 +1517,7 @@
+         {
+             lstrcpyW( mime_key, L"MIME\\Database\\Content Type\\" );
+             lstrcatW( mime_key, mime->ContentType );
+-            res = RegDeleteKeyW( HKEY_CLASSES_ROOT, mime_key );
++            res = RegDeleteKeyW( root, mime_key );
+             if (res != ERROR_SUCCESS)
+                 WARN("failed to delete MIME key %ld\n", res);
+             free( mime_key );
+@@ -1492,5 +1529,6 @@
+         MSI_ProcessMessage(package, INSTALLMESSAGE_ACTIONDATA, uirow);
+         msiobj_release( &uirow->hdr );
+     }
++    RegCloseKey( root );
+     return ERROR_SUCCESS;
+ }
+--- a/dlls/msi/custom.c
++++ b/dlls/msi/custom.c
+@@ -316,7 +316,7 @@
+     GetExitCodeProcess( process, &rc );
+     TRACE( "exit code is %lu\n", rc );
+     if (rc != 0)
+-        return ERROR_FUNCTION_FAILED;
++        return ERROR_INSTALL_FAILURE;
+     return ERROR_SUCCESS;
+ }
+ 
+@@ -573,19 +573,30 @@
+     return r;
+ }
+ 
+-static HANDLE get_admin_token(void)
++/* Asks the base to start a program as an administrator: it takes this entry out of the environment again. On Windows a
++ * service does that, there is no public call for it. The linked token is for looking at only. */
++static WCHAR *run_as_administrator( const WCHAR *env )
+ {
+-    TOKEN_ELEVATION_TYPE type;
+-    TOKEN_LINKED_TOKEN linked;
+-    DWORD size;
++    static const WCHAR mark[] = L"=Keainie:RunAs=administrator";
++    WCHAR *own = env ? NULL : GetEnvironmentStringsW(), *ret;
++    const WCHAR *from = env ? env : own, *end = from;
+ 
+-    if (!GetTokenInformation(GetCurrentThreadEffectiveToken(), TokenElevationType, &type, sizeof(type), &size)
+-            || type == TokenElevationTypeFull)
+-        return NULL;
++    if (!from) return NULL;
++    while (*end) end += wcslen( end ) + 1;
++    if ((ret = malloc( sizeof(mark) + (end + 1 - from) * sizeof(WCHAR) )))
++    {
++        memcpy( ret, mark, sizeof(mark) );
++        memcpy( ret + ARRAY_SIZE(mark), from, (end + 1 - from) * sizeof(WCHAR) );
++    }
++    if (own) FreeEnvironmentStringsW( own );
++    return ret;
++}
+ 
+-    if (!GetTokenInformation(GetCurrentThreadEffectiveToken(), TokenLinkedToken, &linked, sizeof(linked), &size))
+-        return NULL;
+-    return linked.LinkedToken;
++/* the processes for custom actions are there once for everything that is installed and removed together */
++static MSIPACKAGE *get_server_package( MSIPACKAGE *package )
++{
++    while (package->outer) package = package->outer;
++    return package;
+ }
+ 
+ static DWORD custom_start_server(MSIPACKAGE *package, DWORD arch)
+@@ -594,10 +605,12 @@
+     PROCESS_INFORMATION pi = {0};
+     STARTUPINFOW si = {0};
+     WCHAR buffer[24];
+-    HANDLE token;
++    WCHAR *env;
+     void *cookie;
+     HANDLE pipe;
++    BOOL ret;
+ 
++    package = get_server_package( package );
+     if ((arch == SCS_32BIT_BINARY && package->custom_server_32_process) ||
+         (arch == SCS_64BIT_BINARY && package->custom_server_64_process))
+         return ERROR_SUCCESS;
+@@ -616,19 +629,15 @@
+     lstrcatW(path, L"\\msiexec.exe");
+     swprintf(cmdline, ARRAY_SIZE(cmdline), L"%s -Embedding %d", path, GetCurrentProcessId());
+ 
+-    token = get_admin_token();
++    env = run_as_administrator( NULL );
+ 
+-    if (is_wow64 && arch == SCS_64BIT_BINARY)
+-    {
+-        Wow64DisableWow64FsRedirection(&cookie);
+-        CreateProcessAsUserW(token, path, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
+-        Wow64RevertWow64FsRedirection(cookie);
+-    }
+-    else
+-        CreateProcessAsUserW(token, path, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
++    if (is_wow64 && arch == SCS_64BIT_BINARY) Wow64DisableWow64FsRedirection(&cookie);
++    ret = CreateProcessW(path, cmdline, NULL, NULL, FALSE, CREATE_UNICODE_ENVIRONMENT, env, NULL, &si, &pi);
++    /* a program that is not allowed to become an administrator can still install something for its user */
++    if (!ret && env) CreateProcessW(path, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
++    if (is_wow64 && arch == SCS_64BIT_BINARY) Wow64RevertWow64FsRedirection(cookie);
++    free( env );
+ 
+-    if (token) CloseHandle(token);
+-
+     CloseHandle(pi.hThread);
+ 
+     if (arch == SCS_32BIT_BINARY)
+@@ -675,13 +684,13 @@
+ 
+     if (info->arch == SCS_32BIT_BINARY)
+     {
+-        process = info->package->custom_server_32_process;
+-        pipe = info->package->custom_server_32_pipe;
++        process = get_server_package( info->package )->custom_server_32_process;
++        pipe = get_server_package( info->package )->custom_server_32_pipe;
+     }
+     else
+     {
+-        process = info->package->custom_server_64_process;
+-        pipe = info->package->custom_server_64_pipe;
++        process = get_server_package( info->package )->custom_server_64_process;
++        pipe = get_server_package( info->package )->custom_server_64_pipe;
+     }
+ 
+     EnterCriticalSection(&custom_action_cs);
+@@ -784,7 +793,7 @@
+     list_add_tail( &pending_custom_actions, &info->entry );
+     LeaveCriticalSection( &custom_action_cs );
+ 
+-    if (!package->rpc_server_started)
++    if (!get_server_package( package )->rpc_server_started)
+     {
+         WCHAR endpoint[12];
+ 
+@@ -805,7 +814,7 @@
+             return NULL;
+         }
+ 
+-        info->package->rpc_server_started = 1;
++        get_server_package( package )->rpc_server_started = 1;
+     }
+ 
+     ret = get_binary_type(source, &info->arch);
+@@ -914,6 +923,12 @@
+     return info.hProcess;
+ }
+ 
++/* deferred actions are run by the installer service, which stays in the system directory */
++static const WCHAR *get_exe_directory( INT type )
++{
++    return type & msidbCustomActionTypeInScript ? sysdir : L"C:\\";
++}
++
+ static UINT HANDLE_CustomType2( MSIPACKAGE *package, const WCHAR *source, const WCHAR *target,
+                                 INT type, const WCHAR *action )
+ {
+@@ -927,7 +942,7 @@
+     deformat_string( package, target, &arg );
+     TRACE("exe %s arg %s\n", debugstr_w(binary->tmpfile), debugstr_w(arg));
+ 
+-    handle = execute_command( binary->tmpfile, arg, L"C:\\" );
++    handle = execute_command( binary->tmpfile, arg, get_exe_directory( type ) );
+     free( arg );
+     if (handle == INVALID_HANDLE_VALUE) return ERROR_SUCCESS;
+     return wait_process_handle( package, type, handle, action );
+@@ -965,7 +980,7 @@
+     deformat_string( package, target, &arg );
+     TRACE("exe %s arg %s\n", debugstr_w(file->TargetPath), debugstr_w(arg));
+ 
+-    handle = execute_command( file->TargetPath, arg, L"C:\\" );
++    handle = execute_command( file->TargetPath, arg, get_exe_directory( type ) );
+     free( arg );
+     if (handle == INVALID_HANDLE_VALUE) return ERROR_SUCCESS;
+     return wait_process_handle( package, type, handle, action );
+@@ -1117,7 +1132,7 @@
+ 
+     TRACE("installing %s concurrently\n", debugstr_w(source));
+ 
+-    handle = execute_command( L"msiexec", args, L"C:\\" );
++    handle = execute_command( L"msiexec", args, get_exe_directory( type ) );
+     free( args );
+     if (handle == INVALID_HANDLE_VALUE) return ERROR_SUCCESS;
+     return wait_process_handle( package, type, handle, action );
+@@ -1139,7 +1154,7 @@
+     deformat_string( package, target, &arg );
+     TRACE("exe %s arg %s\n", debugstr_w(exe), debugstr_w(arg));
+ 
+-    handle = execute_command( exe, arg, L"C:\\" );
++    handle = execute_command( exe, arg, get_exe_directory( type ) );
+     free( exe );
+     free( arg );
+     if (handle == INVALID_HANDLE_VALUE) return ERROR_SUCCESS;
+@@ -1416,8 +1431,9 @@
+     }
+     else if (type & msidbCustomActionTypeRollback)
+     {
++        /* it only counts once the script gets to it */
+         TRACE("deferring rollback action\n");
+-        msi_schedule_action( package, SCRIPT_ROLLBACK, deferred );
++        msi_schedule_action( package, SCRIPT_INSTALL, deferred );
+     }
+     else
+     {
+@@ -1468,6 +1484,11 @@
+         if (type & msidbCustomActionTypeNoImpersonate)
+             WARN("msidbCustomActionTypeNoImpersonate not handled\n");
+ 
++        if (package->script == SCRIPT_INSTALL && (type & msidbCustomActionTypeRollback))
++        {
++            rc = msi_schedule_action( package, SCRIPT_ROLLBACK, deferred_data ? deferred_data : action );
++            goto end;
++        }
+         if (!action_type_matches_script(type, package->script))
+         {
+             rc = defer_custom_action( package, action, type );
+--- a/dlls/msi/dialog.c
++++ b/dlls/msi/dialog.c
+@@ -3963,6 +3963,9 @@
+ static void dialog_end_dialog( msi_dialog *dialog )
+ {
+     TRACE("%p\n", dialog);
++    /* nobody waits for a modeless dialog, the one that shows the progress: whatever runs has to stop */
++    if (dialog->retval == IDCANCEL && !(dialog->attributes & msidbDialogAttributesModal))
++        InterlockedExchange( &dialog->package->user_exit, 1 );
+     dialog->finished = 1;
+     PostMessageW(dialog->hwnd, WM_NULL, 0, 0);
+ }
+@@ -4556,4 +4559,242 @@
+     }
+     FIXME("unhandled event %s arg(%s)\n", debugstr_w(event), debugstr_w(argument));
+     return ERROR_SUCCESS;
++}
++
++/******************** The basic user interface level ***********************/
++
++/* A package that is installed with /qb, is removed from the list of installed programs or has no dialogs of its own
++ * does not show any: a small window says what is going on. It lives on a thread of its own, so that it can be moved and
++ * cancelled while the installation runs. */
++struct basic_ui
++{
++    MSIPACKAGE *package;
++    HANDLE thread;
++    HWND hwnd;
++    DWORD max, current, start;
++    BOOL backwards, configuring;
++};
++
++static INT_PTR CALLBACK basic_ui_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
++{
++    struct basic_ui *ui = (struct basic_ui *)GetWindowLongPtrW( hwnd, GWLP_USERDATA );
++
++    switch (msg)
++    {
++    case WM_INITDIALOG:
++    {
++        RECT rect, work;
++
++        ui = (struct basic_ui *)lparam;
++        SetWindowLongPtrW( hwnd, GWLP_USERDATA, lparam );
++        SendDlgItemMessageW( hwnd, IDC_PROGRESS_ICON, STM_SETICON, (WPARAM)LoadIconW( 0, (LPWSTR)IDI_APPLICATION ), 0 );
++        SendDlgItemMessageW( hwnd, IDC_PROGRESS_BAR, PBM_SETRANGE, 0, MAKELPARAM(0, 100) );
++        if (ui->package->ui_level & INSTALLUILEVEL_HIDECANCEL) ShowWindow( GetDlgItem( hwnd, IDCANCEL ), SW_HIDE );
++        GetWindowRect( hwnd, &rect );
++        SystemParametersInfoW( SPI_GETWORKAREA, 0, &work, 0 );
++        SetWindowPos( hwnd, 0, (work.left + work.right - rect.right + rect.left) / 2,
++                      (work.top + work.bottom - rect.bottom + rect.top) / 2, 0, 0, SWP_NOSIZE | SWP_NOZORDER );
++        return TRUE;
++    }
++    case WM_COMMAND:
++        if (LOWORD(wparam) == IDCANCEL && IsWindowEnabled( GetDlgItem( hwnd, IDCANCEL ) )
++            && !(ui->package->ui_level & INSTALLUILEVEL_HIDECANCEL))
++        {
++            WCHAR text[200];
++
++            LoadStringW( msi_hInstance, IDS_CANCELLING, text, ARRAY_SIZE(text) );
++            SetDlgItemTextW( hwnd, IDC_PROGRESS_TEXT, text );
++            EnableWindow( GetDlgItem( hwnd, IDCANCEL ), FALSE );
++            InterlockedExchange( &ui->package->user_exit, 1 );
++        }
++        return TRUE;
++    case WM_CLOSE:
++        /* only the installation closes it */
++        if (lparam) DestroyWindow( hwnd );
++        return TRUE;
++    case WM_DESTROY:
++        PostQuitMessage( 0 );
++        return TRUE;
++    }
++    return FALSE;
+ }
++
++struct basic_ui_start
++{
++    struct basic_ui *ui;
++    HANDLE ready;
++};
++
++static DWORD CALLBACK basic_ui_thread( void *arg )
++{
++    struct basic_ui_start *start = arg;
++    struct basic_ui *ui = start->ui;
++    HWND hwnd;
++    MSG msg;
++
++    hwnd = CreateDialogParamW( msi_hInstance, MAKEINTRESOURCEW(IDD_PROGRESS), gUIhwnd, basic_ui_proc, (LPARAM)ui );
++    ui->hwnd = hwnd;
++    SetEvent( start->ready ); /* start is gone from here on */
++    if (!hwnd) return 0;
++    while (GetMessageW( &msg, 0, 0, 0 ) > 0)
++    {
++        if (IsDialogMessageW( hwnd, &msg )) continue;
++        TranslateMessage( &msg );
++        DispatchMessageW( &msg );
++    }
++    return 0;
++}
++
++static struct basic_ui *basic_ui_open( MSIPACKAGE *package )
++{
++    struct basic_ui_start start;
++    struct basic_ui *ui;
++    WCHAR *remove, text[200];
++
++    if (package->basic_ui) return package->basic_ui;
++    if (!(ui = calloc( 1, sizeof(*ui) ))) return NULL;
++    ui->package = package;
++    start.ui = ui;
++    if (!(start.ready = CreateEventW( NULL, TRUE, FALSE, NULL )))
++    {
++        free( ui );
++        return NULL;
++    }
++    if ((ui->thread = CreateThread( NULL, 0, basic_ui_thread, &start, 0, NULL )))
++        WaitForSingleObject( start.ready, INFINITE );
++    CloseHandle( start.ready );
++    package->basic_ui = ui; /* also when there is no window: one try is enough */
++    if (!ui->hwnd) return ui;
++
++    remove = msi_dup_property( package->db, L"REMOVE" );
++    LoadStringW( msi_hInstance, remove && !wcsicmp( remove, L"ALL" ) ? IDS_PREPARING_REMOVE : IDS_PREPARING_INSTALL,
++                 text, ARRAY_SIZE(text) );
++    free( remove );
++    SetDlgItemTextW( ui->hwnd, IDC_PROGRESS_TEXT, text );
++    ShowWindow( ui->hwnd, SW_SHOWNORMAL );
++    return ui;
++}
++
++/* the record holds the numbers, the template comes from the package's own Error table if it has one */
++static void basic_ui_text( struct basic_ui *ui, int control, int error, MSIRECORD *record )
++{
++    WCHAR *template = msi_get_error_message( ui->package->db, error ), *text = NULL;
++    DWORD len = 0;
++
++    if (!template) return;
++    MSI_RecordSetStringW( record, 0, template );
++    free( template );
++    MSI_FormatRecordW( ui->package, record, NULL, &len );
++    len++;
++    if ((text = malloc( len * sizeof(WCHAR) )) && !MSI_FormatRecordW( ui->package, record, text, &len ))
++        SetDlgItemTextW( ui->hwnd, control, text );
++    free( text );
++}
++
++static void basic_ui_configuring( struct basic_ui *ui )
++{
++    MSIRECORD *record;
++    WCHAR *name;
++
++    if (ui->configuring) return;
++    ui->configuring = TRUE;
++    /* asked for its own dialogs, and there are none: like Windows, it stays with "Preparing to install..." */
++    if ((ui->package->ui_level & INSTALLUILEVEL_MASK) != INSTALLUILEVEL_BASIC) return;
++    if ((name = msi_dup_property( ui->package->db, INSTALLPROPERTY_PRODUCTNAMEW ))) SetWindowTextW( ui->hwnd, name );
++    free( name );
++    if (!(record = MSI_CreateRecord( 0 ))) return;
++    basic_ui_text( ui, IDC_PROGRESS_TEXT, MSIERR_CONFIGURING, record );
++    msiobj_release( &record->hdr );
++}
++
++/* how long it will take, once that can be told */
++static void basic_ui_time( struct basic_ui *ui )
++{
++    DWORD spent = GetTickCount() - ui->start, done = ui->backwards ? ui->max - ui->current : ui->current, left;
++    MSIRECORD *record;
++
++    if (spent < 2000 || !done || done >= ui->max || !(record = MSI_CreateRecord( 2 ))) return;
++    left = MulDiv( spent, ui->max - done, done ) / 1000 + 1;
++    if (left >= 60) MSI_RecordSetInteger( record, 1, left / 60 );
++    MSI_RecordSetInteger( record, 2, left % 60 );
++    basic_ui_text( ui, IDC_PROGRESS_TIME, MSIERR_TIMEREMAINING, record );
++    msiobj_release( &record->hdr );
++}
++
++/* INSTALLMESSAGE_PROGRESS: "Parsing Windows Installer Messages" in MSDN */
++static void basic_ui_progress( struct basic_ui *ui, MSIRECORD *record )
++{
++    int value = MSI_RecordGetInteger( record, 2 );
++    DWORD ticks = value > 0 ? value : 0;
++
++    basic_ui_configuring( ui );
++    if ((ui->package->ui_level & INSTALLUILEVEL_MASK) != INSTALLUILEVEL_BASIC) return;
++    switch (MSI_RecordGetInteger( record, 1 ))
++    {
++    case 0: /* start over */
++        ui->max = max( ticks, 1 );
++        ui->backwards = MSI_RecordGetInteger( record, 3 ) == 1;
++        ui->current = ui->backwards ? ui->max : 0;
++        ui->start = GetTickCount();
++        ShowWindow( GetDlgItem( ui->hwnd, IDC_PROGRESS_BAR ), SW_SHOWNA );
++        break;
++    case 1: /* how much each INSTALLMESSAGE_ACTIONDATA is worth */
++        ui->package->action_progress_increment = MSI_RecordGetInteger( record, 3 ) == 1 ? ticks : 0;
++        return;
++    case 2: /* move */
++        if (ui->backwards) ui->current -= min( ticks, ui->current );
++        else ui->current += min( ticks, ui->max - ui->current );
++        break;
++    case 3: /* there is more to do */
++        ui->max += ticks;
++        if (ui->backwards) ui->current += ticks;
++        break;
++    default:
++        return;
++    }
++    if (!ui->max) return;
++    SendDlgItemMessageW( ui->hwnd, IDC_PROGRESS_BAR, PBM_SETPOS, MulDiv( 100, ui->current, ui->max ), 0 );
++    basic_ui_time( ui );
++}
++
++BOOL msi_has_basic_ui( MSIPACKAGE *package )
++{
++    if ((package->ui_level & INSTALLUILEVEL_MASK) == INSTALLUILEVEL_BASIC) return TRUE;
++    if (!package->dialog_count)
++    {
++        MSIRECORD *row = MSI_QueryGetRecord( package->db, L"SELECT `Dialog` FROM `Dialog`" );
++
++        if (row) msiobj_release( &row->hdr );
++        package->dialog_count = row ? 2 : 1;
++    }
++    return package->dialog_count == 1;
++}
++
++void msi_basic_ui_message( MSIPACKAGE *package, INSTALLMESSAGE type, MSIRECORD *record )
++{
++    struct basic_ui *ui;
++
++    if (type != INSTALLMESSAGE_ACTIONSTART && type != INSTALLMESSAGE_ACTIONDATA && type != INSTALLMESSAGE_PROGRESS) return;
++    if (!(ui = basic_ui_open( package )) || !ui->hwnd) return;
++    if (type == INSTALLMESSAGE_PROGRESS) basic_ui_progress( ui, record );
++}
++
++HWND msi_basic_ui_window( MSIPACKAGE *package )
++{
++    return package->basic_ui ? package->basic_ui->hwnd : NULL;
++}
++
++void msi_basic_ui_close( MSIPACKAGE *package )
++{
++    struct basic_ui *ui = package->basic_ui;
++
++    if (!ui) return;
++    package->basic_ui = NULL;
++    if (ui->hwnd) SendMessageW( ui->hwnd, WM_CLOSE, 0, 1 );
++    if (ui->thread)
++    {
++        WaitForSingleObject( ui->thread, INFINITE );
++        CloseHandle( ui->thread );
++    }
++    free( ui );
++}
+--- a/dlls/msi/files.c
++++ b/dlls/msi/files.c
+@@ -52,61 +52,153 @@
+ {
+     BOOL ret;
+     msi_disable_fs_redirection( package );
+-    ret = GetTempFileNameW( tmp_path, prefix, 0, tmp_filename );
++    if ((ret = GetTempFileNameW( tmp_path, prefix, 0, tmp_filename )))
++    {
++        /* it goes together with everything else */
++        DeleteFileW( tmp_filename );
++        msi_journal_file( package, tmp_filename, FALSE );
++    }
+     msi_revert_fs_redirection( package );
+     return ret;
+ }
+ 
++/* What has been put aside goes back when nothing could be put in its place. */
++static void put_back( MSIPACKAGE *package, unsigned int position )
++{
++    DWORD error = GetLastError();
++    msi_journal_forget( package, position );
++    SetLastError( error );
++}
++
+ HANDLE msi_create_file( MSIPACKAGE *package, const WCHAR *filename, DWORD access, DWORD sharing, DWORD creation,
+                         DWORD flags )
+ {
+-    HANDLE handle;
++    BOOL replace = creation == CREATE_ALWAYS || creation == CREATE_NEW;
++    unsigned int position = msi_journal_position( package );
++    HANDLE handle = INVALID_HANDLE_VALUE;
++
+     msi_disable_fs_redirection( package );
+-    handle = CreateFileW( filename, access, sharing, NULL, creation, flags, NULL );
++    if (!replace || msi_journal_file( package, filename, FALSE ))
++    {
++        handle = CreateFileW( filename, access, sharing, NULL, creation, flags, NULL );
++        if (replace && handle == INVALID_HANDLE_VALUE) put_back( package, position );
++    }
+     msi_revert_fs_redirection( package );
+     return handle;
+ }
+ 
+ BOOL msi_copy_file( MSIPACKAGE *package, const WCHAR *src, const WCHAR *dst, BOOL fail_if_exists )
+ {
+-    BOOL ret;
++    unsigned int position = msi_journal_position( package );
++    BOOL ret = FALSE;
++
+     msi_disable_fs_redirection( package );
+-    ret = CopyFileW( src, dst, fail_if_exists );
++    if (fail_if_exists && GetFileAttributesW( dst ) != INVALID_FILE_ATTRIBUTES) SetLastError( ERROR_FILE_EXISTS );
++    else if (msi_journal_file( package, dst, FALSE ) && !(ret = CopyFileW( src, dst, fail_if_exists )))
++        put_back( package, position );
+     msi_revert_fs_redirection( package );
+     return ret;
+ }
+ 
+ BOOL msi_delete_file( MSIPACKAGE *package, const WCHAR *filename )
+ {
+-    BOOL ret;
++    unsigned int position = msi_journal_position( package );
++    BOOL ret = FALSE;
++
+     msi_disable_fs_redirection( package );
+-    ret = DeleteFileW( filename );
++    if (GetFileAttributesW( filename ) == INVALID_FILE_ATTRIBUTES) SetLastError( ERROR_FILE_NOT_FOUND );
++    else if (msi_journal_file( package, filename, FALSE ))
++    {
++        /* it has been moved away already, or there is a copy */
++        ret = GetFileAttributesW( filename ) == INVALID_FILE_ATTRIBUTES || DeleteFileW( filename );
++        if (!ret) put_back( package, position );
++    }
+     msi_revert_fs_redirection( package );
+     return ret;
+ }
+ 
+-static BOOL create_directory( MSIPACKAGE *package, const WCHAR *path )
++/* Windows remembers which folders the installer has made and removes no others. The value is "1" for those from the
++ * CreateFolder table, and empty for those that a file has been put in. */
++static LSTATUS open_folder_list( HKEY *key )
+ {
++    return RegCreateKeyExW( HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows\\CurrentVersion\\Installer\\Folders",
++                            0, NULL, 0, KEY_ALL_ACCESS | KEY_WOW64_64KEY, NULL, key, NULL );
++}
++
++static BOOL create_directory( MSIPACKAGE *package, const WCHAR *path, const WCHAR *mark )
++{
++    WCHAR *name;
++    size_t len = wcslen( path );
++    HKEY key;
+     BOOL ret;
++
+     msi_disable_fs_redirection( package );
+-    ret = CreateDirectoryW( path, NULL );
++    if ((ret = CreateDirectoryW( path, NULL ))) msi_journal_folder( package, path, TRUE, 0 );
+     msi_revert_fs_redirection( package );
++    if (ret && package->script == SCRIPT_INSTALL && (name = malloc( (len + 2) * sizeof(WCHAR) )))
++    {
++        swprintf( name, len + 2, L"%s\\", path );
++        if (!open_folder_list( &key ))
++        {
++            RegSetValueExW( key, name, 0, REG_SZ, (const BYTE *)mark, (wcslen( mark ) + 1) * sizeof(WCHAR) );
++            RegCloseKey( key );
++        }
++        free( name );
++        SetLastError( ERROR_SUCCESS );
++    }
+     return ret;
+ }
+ 
+ BOOL msi_remove_directory( MSIPACKAGE *package, const WCHAR *path )
+ {
++    DWORD attrs;
+     BOOL ret;
++
+     msi_disable_fs_redirection( package );
+-    ret = RemoveDirectoryW( path );
++    attrs = GetFileAttributesW( path );
++    if ((ret = RemoveDirectoryW( path ))) msi_journal_folder( package, path, FALSE, attrs );
+     msi_revert_fs_redirection( package );
+     return ret;
+ }
+ 
++/* Removes a folder that the installer has made if it is empty, and then the ones above that it has made for it. */
++BOOL msi_remove_own_directory( MSIPACKAGE *package, const WCHAR *path )
++{
++    size_t len = wcslen( path );
++    BOOL ret = FALSE;
++    WCHAR *name, *p;
++    HKEY key;
++
++    if (!(name = malloc( (len + 2) * sizeof(WCHAR) ))) return FALSE;
++    wcscpy( name, path );
++    while (len && name[len - 1] == '\\') name[--len] = 0;
++    if (open_folder_list( &key ))
++    {
++        free( name );
++        return FALSE;
++    }
++    while (len)
++    {
++        wcscat( name, L"\\" );
++        if (RegQueryValueExW( key, name, NULL, NULL, NULL, NULL )) break;
++        if (!msi_remove_directory( package, name )) break;
++        RegDeleteValueW( key, name );
++        ret = TRUE;
++        name[len] = 0;
++        if (!(p = wcsrchr( name, '\\' ))) break;
++        *p = 0;
++        len = p - name;
++    }
++    RegCloseKey( key );
++    free( name );
++    return ret;
++}
++
+ BOOL msi_set_file_attributes( MSIPACKAGE *package, const WCHAR *filename, DWORD attrs )
+ {
+     BOOL ret;
+     msi_disable_fs_redirection( package );
++    msi_journal_attributes( package, filename );
+     ret = SetFileAttributesW( filename, attrs );
+     msi_revert_fs_redirection( package );
+     return ret;
+@@ -141,9 +233,22 @@
+ 
+ BOOL msi_move_file( MSIPACKAGE *package, const WCHAR *from, const WCHAR *to, DWORD flags )
+ {
+-    BOOL ret;
++    static const WCHAR session[] = L"System\\CurrentControlSet\\Control\\Session Manager";
++    unsigned int position = msi_journal_position( package );
++    BOOL ret = FALSE;
++
+     msi_disable_fs_redirection( package );
+-    ret = MoveFileExW( from, to, flags );
++    if (flags & MOVEFILE_DELAY_UNTIL_REBOOT)
++    {
++        /* must not happen any more if this is undone */
++        msi_journal_value( HKEY_LOCAL_MACHINE, session, L"PendingFileRenameOperations" );
++        ret = MoveFileExW( from, to, flags );
++    }
++    else if (msi_journal_file( package, to, FALSE ))
++    {
++        if ((ret = MoveFileExW( from, to, flags ))) msi_journal_moved( package, from, to );
++        else put_back( package, position );
++    }
+     msi_revert_fs_redirection( package );
+     return ret;
+ }
+@@ -222,7 +327,7 @@
+ }
+ 
+ /* Recursively create all directories in the path. */
+-BOOL msi_create_full_path( MSIPACKAGE *package, const WCHAR *path )
++static BOOL create_path( MSIPACKAGE *package, const WCHAR *path, const WCHAR *mark )
+ {
+     BOOL ret = TRUE;
+     WCHAR *new_path;
+@@ -234,7 +339,7 @@
+     while ((len = lstrlenW( new_path )) && new_path[len - 1] == '\\')
+     new_path[len - 1] = 0;
+ 
+-    while (!create_directory( package, new_path ))
++    while (!create_directory( package, new_path, mark ))
+     {
+         WCHAR *slash;
+         DWORD last_error = GetLastError();
+@@ -251,7 +356,7 @@
+         }
+         len = slash - new_path;
+         new_path[len] = 0;
+-        if (!msi_create_full_path( package, new_path ))
++        if (!create_path( package, new_path, mark ))
+         {
+             ret = FALSE;
+             break;
+@@ -262,6 +367,16 @@
+     return ret;
+ }
+ 
++BOOL msi_create_full_path( MSIPACKAGE *package, const WCHAR *path )
++{
++    return create_path( package, path, L"" );
++}
++
++BOOL msi_create_kept_path( MSIPACKAGE *package, const WCHAR *path )
++{
++    return create_path( package, path, L"1" );
++}
++
+ static void file_update_ui( MSIPACKAGE *package, MSIFILE *f, const WCHAR *action )
+ {
+     MSIRECORD *uirow;
+@@ -310,6 +425,30 @@
+     return !memcmp( &hash, &file->hash, sizeof(hash) );
+ }
+ 
++/* "Default File Versioning": a file without a version that has been modified after it was created belongs to the
++ * user, "because user customizations would be deleted". REINSTALLMODE=a writes every file. */
++static BOOL is_changed_by_user( MSIPACKAGE *package, const WCHAR *path )
++{
++    static const ULONGLONG two_seconds = 20000000; /* that much later is still the same time */
++    WIN32_FILE_ATTRIBUTE_DATA data;
++    ULARGE_INTEGER created, modified;
++    WCHAR *mode;
++    BOOL ret;
++
++    msi_disable_fs_redirection( package );
++    ret = GetFileAttributesExW( path, GetFileExInfoStandard, &data );
++    msi_revert_fs_redirection( package );
++    if (!ret) return FALSE;
++    created.u.LowPart = data.ftCreationTime.dwLowDateTime;
++    created.u.HighPart = data.ftCreationTime.dwHighDateTime;
++    modified.u.LowPart = data.ftLastWriteTime.dwLowDateTime;
++    modified.u.HighPart = data.ftLastWriteTime.dwHighDateTime;
++    if (modified.QuadPart <= created.QuadPart + two_seconds) return FALSE;
++    if ((mode = msi_dup_property( package->db, L"REINSTALLMODE" )) && wcspbrk( mode, L"aA" )) ret = FALSE;
++    free( mode );
++    return ret;
++}
++
+ static msi_file_state calculate_install_state( MSIPACKAGE *package, MSIFILE *file )
+ {
+     MSICOMPONENT *comp = file->Component;
+@@ -375,6 +514,11 @@
+             return state;
+         }
+     }
++    if (!file->Version && is_changed_by_user( package, file->TargetPath ))
++    {
++        TRACE("keeping %s (changed by the user)\n", debugstr_w(file->File));
++        return msifs_present;
++    }
+     if ((size = msi_get_disk_file_size( package, file->TargetPath )) != file->FileSize)
+     {
+         TRACE("overwriting %s (old size %lu new size %d)\n", debugstr_w(file->File), size, file->FileSize);
+@@ -464,7 +608,7 @@
+             free( pathW );
+             return ERROR_OUTOFMEMORY;
+         }
+-        if (!GetTempFileNameW( pathW, L"msi", 0, tmpfileW )) tmpfileW[0] = 0;
++        if (!msi_get_temp_file_name( package, pathW, L"msi", tmpfileW )) tmpfileW[0] = 0;
+         free( pathW );
+ 
+         if (msi_copy_file( package, source, tmpfileW, FALSE ) &&
+@@ -523,6 +667,7 @@
+ 
+     if (action == MSICABEXTRACT_BEGINEXTRACT)
+     {
++        if (msi_is_cancelled( package )) return FALSE;
+         if (!(file = find_file( package, file->disk_id, filename )))
+         {
+             TRACE("unknown file in cabinet (%s)\n", debugstr_w(filename));
+@@ -541,6 +686,7 @@
+     }
+     else if (action == MSICABEXTRACT_FILEEXTRACTED)
+     {
++        file_update_ui( package, file, L"InstallFiles" );
+         if (!msi_is_global_assembly( file->Component )) file->state = msifs_installed;
+     }
+ 
+@@ -593,7 +739,15 @@
+     {
+         BOOL is_global_assembly = msi_is_global_assembly( file->Component );
+ 
+-        file_update_ui( package, file, L"InstallFiles" );
++        if (msi_is_cancelled( package ))
++        {
++            rc = ERROR_INSTALL_USEREXIT;
++            goto done;
++        }
++
++        /* a file from a cabinet is reported when it has been extracted: a cabinet comes out in one go */
++        if (!file->IsCompressed || (file->state != msifs_missing && file->state != msifs_overwrite))
++            file_update_ui( package, file, L"InstallFiles" );
+ 
+         rc = msi_load_media_info( package, file->Sequence, mi );
+         if (rc != ERROR_SUCCESS)
+@@ -632,6 +786,11 @@
+                 rc = ERROR_INSTALL_FAILURE;
+                 goto done;
+             }
++            if (msi_is_cancelled( package ))
++            {
++                rc = ERROR_INSTALL_USEREXIT;
++                goto done;
++            }
+         }
+ 
+         if (!file->IsCompressed)
+@@ -1525,17 +1684,46 @@
+     return ret;
+ }
+ 
+-static void remove_folder( MSIFOLDER *folder )
++/* folders that belong to Windows or to the user stay, even when nothing is left in them */
++static BOOL is_shell_folder( const MSIPACKAGE *package, const MSIFOLDER *folder )
+ {
++    static const WCHAR * const names[] =
++    {
++        L"AdminToolsFolder", L"AppDataFolder", L"CommonAppDataFolder", L"CommonFiles64Folder", L"CommonFilesFolder",
++        L"DesktopFolder", L"FavoritesFolder", L"FontsFolder", L"LocalAppDataFolder", L"MyPicturesFolder", L"PersonalFolder",
++        L"ProgramFiles64Folder", L"ProgramFilesFolder", L"ProgramMenuFolder", L"SendToFolder", L"StartMenuFolder",
++        L"StartupFolder", L"System16Folder", L"System64Folder", L"SystemFolder", L"TempFolder", L"TemplateFolder",
++        L"WindowsFolder", L"WindowsVolume",
++    };
++    WCHAR *path;
++    size_t i, len = lstrlenW( folder->ResolvedTarget );
++    BOOL ret = FALSE;
++
++    while (len && folder->ResolvedTarget[len - 1] == '\\') len--;
++    for (i = 0; i < ARRAY_SIZE(names) && !ret; i++)
++    {
++        size_t len2;
++        if (!(path = msi_dup_property( package->db, names[i] ))) continue;
++        len2 = lstrlenW( path );
++        while (len2 && path[len2 - 1] == '\\') len2--;
++        ret = len == len2 && !wcsnicmp( path, folder->ResolvedTarget, len );
++        free( path );
++    }
++    return ret;
++}
++
++static void remove_folder( MSIPACKAGE *package, MSIFOLDER *folder )
++{
+     FolderList *fl;
+ 
+     LIST_FOR_EACH_ENTRY( fl, &folder->children, FolderList, entry )
+     {
+-        remove_folder( fl->folder );
++        remove_folder( package, fl->folder );
+     }
+-    if (!folder->persistent && folder->State != FOLDER_STATE_REMOVED)
++    if (!folder->persistent && folder->State != FOLDER_STATE_REMOVED && folder->ResolvedTarget &&
++        !is_shell_folder( package, folder ))
+     {
+-        if (RemoveDirectoryW( folder->ResolvedTarget )) folder->State = FOLDER_STATE_REMOVED;
++        if (msi_remove_own_directory( package, folder->ResolvedTarget )) folder->State = FOLDER_STATE_REMOVED;
+     }
+ }
+ 
+@@ -1625,8 +1813,42 @@
+         else
+         {
+             MSIFOLDER *folder = msi_get_loaded_folder( package, comp->Directory );
+-            if (folder) remove_folder( folder );
++            if (folder) remove_folder( package, folder );
+         }
+     }
+     return ERROR_SUCCESS;
+ }
++
++static UINT ITERATE_remove_shortcut_folder( MSIRECORD *row, LPVOID param )
++{
++    MSIPACKAGE *package = param;
++    MSICOMPONENT *comp = msi_get_loaded_component( package, MSI_RecordGetString( row, 4 ) );
++    MSIFOLDER *folder;
++
++    if (!comp || comp->Attributes & msidbComponentAttributesPermanent) return ERROR_SUCCESS;
++    if (msi_get_component_action( package, comp ) != INSTALLSTATE_ABSENT) return ERROR_SUCCESS;
++    if ((folder = msi_get_loaded_folder( package, MSI_RecordGetString( row, 2 ) ))) remove_folder( package, folder );
++    return ERROR_SUCCESS;
++}
++
++/* RemoveFiles leaves a folder that still holds one from the CreateFolder table; those are gone after RemoveFolders.
++ * The folders of shortcuts go as well when nothing is left in them. */
++void msi_remove_empty_folders( MSIPACKAGE *package )
++{
++    MSICOMPONENT *comp;
++    MSIQUERY *view;
++
++    LIST_FOR_EACH_ENTRY( comp, &package->components, MSICOMPONENT, entry )
++    {
++        MSIFOLDER *folder;
++
++        if (comp->Attributes & msidbComponentAttributesPermanent || comp->assembly) continue;
++        if (msi_get_component_action( package, comp ) != INSTALLSTATE_ABSENT) continue;
++        if ((folder = msi_get_loaded_folder( package, comp->Directory ))) remove_folder( package, folder );
++    }
++    if (!MSI_DatabaseOpenViewW( package->db, L"SELECT * FROM `Shortcut`", &view ))
++    {
++        MSI_IterateRecords( view, NULL, ITERATE_remove_shortcut_folder, package );
++        msiobj_release( &view->hdr );
++    }
++}
+--- a/dlls/msi/install.c
++++ b/dlls/msi/install.c
+@@ -717,7 +717,7 @@
+         break;
+ 
+     case MSIRUNMODE_SCHEDULED:
+-        r = package->scheduled_action_running;
++        r = package->scheduled_action_running && !package->rollback_action_running && !package->commit_action_running;
+         break;
+ 
+     case MSIRUNMODE_ROLLBACK:
+--- a/dlls/msi/journal.c
++++ b/dlls/msi/journal.c
+@@ -0,0 +1,848 @@
++/*
++ * What an installation has changed, to put it back when it fails or is cancelled
++ *
++ * Copyright 2026 Keainie contributors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/*
++ * Every change to a file, a folder or the registry between InstallInitialize and InstallFinalize is noted here
++ * before it is made. Files that are replaced or removed go to \Config.Msi, which is where Windows keeps them
++ * meanwhile, too. A rollback goes through the notes backwards; InstallFinalize throws them and the old files away.
++ *
++ * A product that is removed by RemoveExistingProducts writes into the notes of the one that replaces it.
++ */
++
++#include <stdarg.h>
++#include <stdio.h>
++
++#define COBJMACROS
++#define MSI_JOURNAL_ITSELF
++
++#include "ntstatus.h"
++#define WIN32_NO_STATUS
++#include "windef.h"
++#include "winbase.h"
++#include "winternl.h"
++#include "winreg.h"
++#include "winnls.h"
++#include "winsvc.h"
++#include "wine/debug.h"
++
++#include "msipriv.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(msi);
++
++enum change
++{
++    NOTE_FILE_CREATED,     /* path was not there */
++    NOTE_FILE_KEPT,        /* path is now at other, it has been moved or copied there to be replaced or removed */
++    NOTE_FILE_MOVED,       /* path is now at other because that is what the package wants */
++    NOTE_FILE_ATTRIBUTES,  /* path had these attributes */
++    NOTE_FOLDER_CREATED,
++    NOTE_FOLDER_REMOVED,   /* path had these attributes */
++    NOTE_VALUE_CHANGED,    /* the value called other in the key path was like this, or not there without data */
++    NOTE_KEY_CREATED,      /* path was not there; goes when it is empty again */
++    NOTE_KEY_REMOVED,
++    NOTE_TREE_CREATED,     /* path was not there; somebody else writes it */
++    NOTE_SERVICE_CREATED,
++};
++
++struct note
++{
++    struct list entry;
++    enum change change;
++    BOOL plain;       /* no redirection of system32 */
++    BOOL copied;      /* the contents stayed where they were, to be changed there */
++    BOOL in_use;      /* another program had the file open */
++    DWORD number;     /* attributes, or the type of a value */
++    DWORD size;
++    BYTE *data;
++    WCHAR *other;
++    WCHAR path[1];
++};
++
++struct journal
++{
++    struct list notes;
++    struct list stuck; /* files that could not be brought back yet */
++    unsigned int count;
++};
++
++/* the one that registry changes go to; there is one installation at a time */
++static struct journal *recording;
++
++static WCHAR backup_folder[MAX_PATH];
++
++static struct note *add_note( struct journal *journal, enum change change, const WCHAR *path )
++{
++    size_t size = (wcslen( path ) + 1) * sizeof(WCHAR);
++    struct note *note;
++
++    if (!(note = calloc( 1, offsetof( struct note, path ) + size ))) return NULL;
++    note->change = change;
++    memcpy( note->path, path, size );
++    list_add_tail( &journal->notes, &note->entry );
++    journal->count++;
++    return note;
++}
++
++static void free_note( struct journal *journal, struct note *note )
++{
++    list_remove( &note->entry );
++    journal->count--;
++    free( note->data );
++    free( note->other );
++    free( note );
++}
++
++/* Starts noting changes for a package; returns what to give to msi_journal_stop(). */
++struct journal *msi_journal_record( MSIPACKAGE *package )
++{
++    struct journal *previous = recording;
++
++    if (!package->journal && (package->journal = calloc( 1, sizeof(*package->journal) )))
++    {
++        list_init( &package->journal->notes );
++        list_init( &package->journal->stuck );
++    }
++    /* "RollbackDisabled property": the installer does not save the files either */
++    if (msi_get_property_int( package->parent ? package->parent->db : package->db, L"RollbackDisabled", 0 )) recording = NULL;
++    else recording = package->journal;
++    return previous;
++}
++
++void msi_journal_stop( struct journal *previous )
++{
++    recording = previous;
++}
++
++unsigned int msi_journal_position( MSIPACKAGE *package )
++{
++    return package->journal ? package->journal->count : 0;
++}
++
++static struct journal *journal_of( MSIPACKAGE *package )
++{
++    return recording && recording == package->journal ? recording : NULL;
++}
++
++/* whether this installation has put the file there */
++BOOL msi_journal_created( MSIPACKAGE *package, const WCHAR *path )
++{
++    struct note *note;
++
++    if (!package->journal) return FALSE;
++    LIST_FOR_EACH_ENTRY( note, &package->journal->notes, struct note, entry )
++        if (note->change == NOTE_FILE_CREATED && !wcsicmp( note->path, path )) return TRUE;
++    return FALSE;
++}
++
++/* ---- files ---- */
++
++static BOOL is_plain( MSIPACKAGE *package )
++{
++    return is_wow64 && is_platform_64bit( package->platform );
++}
++
++static const WCHAR *get_backup_folder(void)
++{
++    if (!backup_folder[0])
++    {
++        WCHAR windows[MAX_PATH];
++        if (!GetWindowsDirectoryW( windows, ARRAY_SIZE(windows) )) return NULL;
++        swprintf( backup_folder, ARRAY_SIZE(backup_folder), L"%c:\\Config.Msi", windows[0] );
++    }
++    if (CreateDirectoryW( backup_folder, NULL ))
++        SetFileAttributesW( backup_folder, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM );
++    return backup_folder;
++}
++
++static BOOL delete_file( const WCHAR *path )
++{
++    DWORD attrs = GetFileAttributesW( path );
++
++    if (attrs == INVALID_FILE_ATTRIBUTES) return TRUE;
++    if (attrs & FILE_ATTRIBUTE_READONLY) SetFileAttributesW( path, FILE_ATTRIBUTE_NORMAL );
++    return DeleteFileW( path );
++}
++
++/* Whether another program has the file open or runs it. It is replaced all the same when that is allowed, but the
++ * program goes on with the old one, so Windows wants a restart (ERROR_SUCCESS_REBOOT_REQUIRED), not when it is only
++ * removed. */
++static BOOL is_in_use( const WCHAR *path )
++{
++    HANDLE file = CreateFileW( path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL );
++
++    if (file == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED)
++        file = CreateFileW( path, GENERIC_READ, 0, NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL );
++    if (file == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_SHARING_VIOLATION;
++    CloseHandle( file );
++    return FALSE;
++}
++
++/* the name is free, not only taken by a file that goes when the last program closes it */
++static BOOL is_gone( const WCHAR *path )
++{
++    return GetFileAttributesW( path ) == INVALID_FILE_ATTRIBUTES
++           && (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND);
++}
++
++/* Something is about to write to a file, or remove it. With copy the contents stay, to be changed. Without, the
++ * file is gone afterwards; if it is in use and cannot be moved it stays, too. */
++BOOL msi_journal_file( MSIPACKAGE *package, const WCHAR *path, BOOL copy )
++{
++    struct journal *journal = journal_of( package );
++    WCHAR backup[MAX_PATH + 20];
++    const WCHAR *folder;
++    static LONG number;
++    struct note *note;
++    unsigned int i;
++    DWORD attrs, error;
++    BOOL ret = FALSE, tried = FALSE, in_use, stays = FALSE;
++
++    if (!journal) return TRUE;
++    if ((attrs = GetFileAttributesW( path )) == INVALID_FILE_ATTRIBUTES)
++    {
++        if (!(note = add_note( journal, NOTE_FILE_CREATED, path ))) return FALSE;
++        note->plain = is_plain( package );
++        return TRUE;
++    }
++    if (attrs & FILE_ATTRIBUTE_DIRECTORY) return TRUE;
++    if (copy)
++    {
++        /* what it was like in the beginning is known already */
++        LIST_FOR_EACH_ENTRY( note, &journal->notes, struct note, entry )
++            if (note->change <= NOTE_FILE_KEPT && !wcsicmp( note->path, path )) return TRUE;
++    }
++    if (!(folder = get_backup_folder())) return FALSE;
++    in_use = !copy && is_in_use( path );
++    if (!number) number = GetTickCount() ^ (GetCurrentProcessId() << 16);
++    for (i = 0; i < 1000 && !ret; i++)
++    {
++        swprintf( backup, ARRAY_SIZE(backup), L"%s\\%x.rbf", folder, InterlockedIncrement( &number ) );
++        if (GetFileAttributesW( backup ) != INVALID_FILE_ATTRIBUTES) continue;
++        if (!copy && !tried)
++        {
++            tried = TRUE;
++            if ((ret = MoveFileExW( path, backup, MOVEFILE_COPY_ALLOWED )))
++            {
++                /* on another volume it was copied, and the old one may only go when the program closes it */
++                stays = !is_gone( path );
++                break;
++            }
++            /* what it may have left on the way to another volume is ours, not a name that is taken */
++            if (GetFileAttributesW( path ) != INVALID_FILE_ATTRIBUTES) delete_file( backup );
++        }
++        if ((ret = CopyFileW( path, backup, TRUE ))) break;
++        error = GetLastError();
++        if (error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS) continue;
++        delete_file( backup );
++        SetLastError( error );
++        break;
++    }
++    if (!ret)
++    {
++        WARN( "cannot keep %s: %lu\n", debugstr_w(path), GetLastError() );
++        return FALSE;
++    }
++    if (!(note = add_note( journal, NOTE_FILE_KEPT, path )) || !(note->other = wcsdup( backup )))
++    {
++        if (note) free_note( journal, note );
++        MoveFileExW( backup, path, MOVEFILE_COPY_ALLOWED | MOVEFILE_REPLACE_EXISTING );
++        SetLastError( ERROR_OUTOFMEMORY );
++        return FALSE;
++    }
++    note->plain = is_plain( package );
++    note->copied = copy;
++    note->in_use = in_use;
++    note->number = attrs;
++    TRACE( "%s is kept as %s\n", debugstr_w(path), debugstr_w(backup) );
++    if (stays) SetLastError( ERROR_SHARING_VIOLATION );
++    return !stays;
++}
++
++void msi_journal_moved( MSIPACKAGE *package, const WCHAR *from, const WCHAR *to )
++{
++    struct journal *journal = journal_of( package );
++    struct note *note;
++
++    if (!journal || !(note = add_note( journal, NOTE_FILE_MOVED, from ))) return;
++    note->plain = is_plain( package );
++    if (!(note->other = wcsdup( to ))) free_note( journal, note );
++}
++
++void msi_journal_attributes( MSIPACKAGE *package, const WCHAR *path )
++{
++    struct journal *journal = journal_of( package );
++    DWORD attrs;
++    struct note *note;
++
++    if (!journal || (attrs = GetFileAttributesW( path )) == INVALID_FILE_ATTRIBUTES) return;
++    if (!(note = add_note( journal, NOTE_FILE_ATTRIBUTES, path ))) return;
++    note->plain = is_plain( package );
++    note->number = attrs;
++}
++
++void msi_journal_folder( MSIPACKAGE *package, const WCHAR *path, BOOL created, DWORD attrs )
++{
++    struct journal *journal = journal_of( package );
++    struct note *note;
++
++    if (!journal || !(note = add_note( journal, created ? NOTE_FOLDER_CREATED : NOTE_FOLDER_REMOVED, path ))) return;
++    note->plain = is_plain( package );
++    note->number = attrs;
++}
++
++void msi_journal_service( MSIPACKAGE *package, const WCHAR *name )
++{
++    struct journal *journal = journal_of( package );
++    if (journal) add_note( journal, NOTE_SERVICE_CREATED, name );
++}
++
++/* ---- the registry ---- */
++
++static const WCHAR machine_prefix[] = L"\\REGISTRY\\MACHINE\\";
++static const WCHAR user_prefix[] = L"\\REGISTRY\\USER\\";
++
++/* the name of a key as the system knows it, so that it does not matter who opened it and for which programs */
++static WCHAR *get_key_path( HKEY key )
++{
++    /* looked up instead of imported, all the string functions would come from there as well */
++    static NTSTATUS (WINAPI *query_key)( HANDLE, KEY_INFORMATION_CLASS, void *, DWORD, DWORD * );
++    KEY_NAME_INFORMATION *info;
++    WCHAR *ret = NULL;
++    DWORD size = 0;
++    HKEY real = key;
++
++    if (key == HKEY_LOCAL_MACHINE) return wcsdup( L"\\REGISTRY\\MACHINE" );
++    if (key == HKEY_USERS) return wcsdup( L"\\REGISTRY\\USER" );
++    if (key == HKEY_CLASSES_ROOT) return wcsdup( L"\\REGISTRY\\MACHINE\\SOFTWARE\\Classes" );
++    if (!query_key && !(query_key = (void *)GetProcAddress( GetModuleHandleW( L"ntdll.dll" ), "NtQueryKey" ))) return NULL;
++    if (key == HKEY_CURRENT_USER && RegOpenCurrentUser( KEY_READ, &real )) return NULL;
++    query_key( real, KeyNameInformation, NULL, 0, &size );
++    if (size && (info = calloc( 1, size + sizeof(WCHAR) )))
++    {
++        if (!query_key( real, KeyNameInformation, info, size, &size ))
++        {
++            info->Name[info->NameLength / sizeof(WCHAR)] = 0;
++            ret = wcsdup( info->Name );
++        }
++        free( info );
++    }
++    if (real != key) RegCloseKey( real );
++    if (!ret) WARN( "no name for key %p\n", key );
++    return ret;
++}
++
++static HKEY split_key_path( const WCHAR *path, const WCHAR **rest )
++{
++    if (!wcsnicmp( path, machine_prefix, ARRAY_SIZE(machine_prefix) - 1 ))
++    {
++        *rest = path + ARRAY_SIZE(machine_prefix) - 1;
++        return HKEY_LOCAL_MACHINE;
++    }
++    if (!wcsnicmp( path, user_prefix, ARRAY_SIZE(user_prefix) - 1 ))
++    {
++        *rest = path + ARRAY_SIZE(user_prefix) - 1;
++        return HKEY_USERS;
++    }
++    return NULL;
++}
++
++static HKEY open_key_path( const WCHAR *path, REGSAM access )
++{
++    const WCHAR *rest;
++    HKEY root = split_key_path( path, &rest ), key;
++
++    if (!root || RegOpenKeyExW( root, rest, 0, access | KEY_WOW64_64KEY, &key )) return NULL;
++    return key;
++}
++
++static HKEY create_key_path( const WCHAR *path )
++{
++    const WCHAR *rest;
++    HKEY root = split_key_path( path, &rest ), key;
++
++    if (!root || RegCreateKeyExW( root, rest, 0, NULL, 0, KEY_ALL_ACCESS | KEY_WOW64_64KEY, NULL, &key, NULL )) return NULL;
++    return key;
++}
++
++static WCHAR *append_path( const WCHAR *path, const WCHAR *sub )
++{
++    size_t len = wcslen( path ) + (sub ? wcslen( sub ) : 0) + 2;
++    WCHAR *ret = malloc( len * sizeof(WCHAR) );
++
++    if (!ret) return NULL;
++    while (sub && *sub == '\\') sub++;
++    if (sub && *sub) swprintf( ret, len, L"%s\\%s", path, sub );
++    else wcscpy( ret, path );
++    for (len = wcslen( ret ); len && ret[len - 1] == '\\'; len--) ret[len - 1] = 0;
++    return ret;
++}
++
++/* A key opened from HKEY_CLASSES_ROOT has bit 1 set and is the one of the machine or the one of the user; changes
++ * go to the user's if there is one. Returns the other side. */
++static WCHAR *get_other_classes( HKEY key, const WCHAR *path )
++{
++    static const WCHAR classes[] = L"\\REGISTRY\\MACHINE\\SOFTWARE\\Classes";
++    WCHAR *user, *ret = NULL;
++    HKEY hkcu;
++    size_t len;
++
++    if (key != HKEY_CLASSES_ROOT && (HandleToULong( key ) & 0x80000003) != 2) return NULL;
++    if (RegOpenKeyExW( HKEY_CURRENT_USER, L"Software\\Classes", 0, KEY_READ | KEY_WOW64_64KEY, &hkcu )) return NULL;
++    if ((user = get_key_path( hkcu )))
++    {
++        len = wcslen( user );
++        if (!wcsnicmp( path, classes, ARRAY_SIZE(classes) - 1 )) ret = append_path( user, path + ARRAY_SIZE(classes) - 1 );
++        else if (!wcsnicmp( path, user, len )) ret = append_path( classes, path + len );
++    }
++    free( user );
++    RegCloseKey( hkcu );
++    return ret;
++}
++
++static void note_value( struct journal *journal, const WCHAR *path, const WCHAR *name )
++{
++    struct note *note;
++    HKEY key;
++
++    if (!(note = add_note( journal, NOTE_VALUE_CHANGED, path ))) return;
++    if (name && *name && !(note->other = wcsdup( name )))
++    {
++        free_note( journal, note );
++        return;
++    }
++    if (!(key = open_key_path( path, KEY_QUERY_VALUE ))) return;
++    if (!RegQueryValueExW( key, name, NULL, &note->number, NULL, &note->size )
++        && (note->data = malloc( note->size + sizeof(WCHAR) )))
++    {
++        if (RegQueryValueExW( key, name, NULL, &note->number, note->data, &note->size ))
++        {
++            free( note->data );
++            note->data = NULL;
++        }
++    }
++    RegCloseKey( key );
++}
++
++/* notes what a key and everything below look like */
++static void note_tree( struct journal *journal, const WCHAR *path, BOOL removed )
++{
++    DWORD i, len, max_value = 0, max_key = 0;
++    WCHAR *name, *sub;
++    HKEY key;
++
++    if (!(key = open_key_path( path, KEY_READ ))) return;
++    RegQueryInfoKeyW( key, NULL, NULL, NULL, NULL, &max_key, NULL, NULL, &max_value, NULL, NULL, NULL );
++    len = max( max_key, max_value ) + 1;
++    if ((name = malloc( len * sizeof(WCHAR) )))
++    {
++        for (i = 0;; i++)
++        {
++            DWORD size = len;
++            if (RegEnumKeyExW( key, i, name, &size, NULL, NULL, NULL, NULL )) break;
++            if (!(sub = append_path( path, name ))) break;
++            note_tree( journal, sub, removed );
++            free( sub );
++        }
++        for (i = 0;; i++)
++        {
++            DWORD size = len;
++            if (RegEnumValueW( key, i, name, &size, NULL, NULL, NULL, NULL )) break;
++            note_value( journal, path, name );
++        }
++        free( name );
++    }
++    RegCloseKey( key );
++    if (removed) add_note( journal, NOTE_KEY_REMOVED, path );
++}
++
++/* Something that does not go through this file is about to write into a key or below. */
++void msi_journal_tree( HKEY root, const WCHAR *sub )
++{
++    WCHAR *parent, *path, *other;
++    unsigned int i;
++    HKEY key;
++
++    if (!recording || !(parent = get_key_path( root ))) return;
++    path = append_path( parent, sub );
++    other = path ? get_other_classes( root, path ) : NULL;
++    for (i = 0; i < 2; i++)
++    {
++        WCHAR *side = i ? other : path;
++        if (!side) continue;
++        if ((key = open_key_path( side, KEY_READ )))
++        {
++            RegCloseKey( key );
++            note_tree( recording, side, FALSE );
++        }
++        else add_note( recording, NOTE_TREE_CREATED, side );
++    }
++    free( other );
++    free( path );
++    free( parent );
++}
++
++static void note_values( HKEY key, const WCHAR *name )
++{
++    WCHAR *path, *other;
++
++    if (!(path = get_key_path( key ))) return;
++    note_value( recording, path, name );
++    if ((other = get_other_classes( key, path ))) note_value( recording, other, name );
++    free( other );
++    free( path );
++}
++
++/* somebody else is about to change a value */
++void msi_journal_value( HKEY root, const WCHAR *sub, const WCHAR *name )
++{
++    HKEY key;
++
++    if (!recording || RegOpenKeyExW( root, sub, 0, KEY_READ, &key )) return;
++    note_values( key, name );
++    RegCloseKey( key );
++}
++
++static void note_removed_tree( HKEY key, const WCHAR *sub, REGSAM view )
++{
++    WCHAR *path = NULL, *other;
++    HKEY opened;
++
++    if (RegOpenKeyExW( key, sub, 0, KEY_READ | view, &opened )) return;
++    if ((path = get_key_path( opened )))
++    {
++        note_tree( recording, path, TRUE );
++        if ((other = get_other_classes( opened, path ))) note_tree( recording, other, TRUE );
++        free( other );
++    }
++    free( path );
++    RegCloseKey( opened );
++}
++
++LSTATUS msi_RegSetValueExW( HKEY key, const WCHAR *name, DWORD reserved, DWORD type, const BYTE *data, DWORD size )
++{
++    if (recording) note_values( key, name );
++    return RegSetValueExW( key, name, reserved, type, data, size );
++}
++
++LSTATUS msi_RegDeleteValueW( HKEY key, const WCHAR *name )
++{
++    if (recording) note_values( key, name );
++    return RegDeleteValueW( key, name );
++}
++
++LSTATUS msi_RegDeleteKeyExW( HKEY key, const WCHAR *sub, REGSAM view, DWORD reserved )
++{
++    if (recording) note_removed_tree( key, sub, view & (KEY_WOW64_32KEY | KEY_WOW64_64KEY) );
++    return RegDeleteKeyExW( key, sub, view, reserved );
++}
++
++LSTATUS msi_RegDeleteKeyW( HKEY key, const WCHAR *sub )
++{
++    if (recording) note_removed_tree( key, sub, 0 );
++    return RegDeleteKeyW( key, sub );
++}
++
++LSTATUS msi_RegDeleteTreeW( HKEY key, const WCHAR *sub )
++{
++    if (recording) note_removed_tree( key, sub, 0 );
++    return RegDeleteTreeW( key, sub );
++}
++
++LSTATUS msi_RegCreateKeyExW( HKEY key, const WCHAR *sub, DWORD reserved, WCHAR *class, DWORD options, REGSAM access,
++                             SECURITY_ATTRIBUTES *sa, HKEY *result, DWORD *disposition )
++{
++    WCHAR *prefix, *path, *p;
++    unsigned int missing = 0;
++    LSTATUS ret;
++    HKEY opened;
++
++    if (!recording || !sub || !(prefix = append_path( sub, NULL )))
++        return RegCreateKeyExW( key, sub, reserved, class, options, access, sa, result, disposition );
++
++    /* how many of them are new */
++    while (*prefix)
++    {
++        ret = RegOpenKeyExW( key, prefix, 0, KEY_READ | (access & (KEY_WOW64_32KEY | KEY_WOW64_64KEY)), &opened );
++        if (!ret) RegCloseKey( opened );
++        if (ret != ERROR_FILE_NOT_FOUND) break;
++        missing++;
++        if (!(p = wcsrchr( prefix, '\\' ))) break;
++        while (p > prefix && *p == '\\') *p-- = 0;
++    }
++    free( prefix );
++
++    ret = RegCreateKeyExW( key, sub, reserved, class, options, access, sa, result, disposition );
++    if (!ret && missing && (path = get_key_path( *result )))
++    {
++        struct note *last = NULL, *note;
++
++        /* the outer ones first, they go last */
++        while (missing--)
++        {
++            if (!(note = add_note( recording, NOTE_KEY_CREATED, path ))) break;
++            if (last)
++            {
++                list_remove( &note->entry );
++                list_add_before( &last->entry, &note->entry );
++            }
++            last = note;
++            if (!(p = wcsrchr( path, '\\' ))) break;
++            *p = 0;
++        }
++        free( path );
++    }
++    return ret;
++}
++
++LSTATUS msi_RegCreateKeyW( HKEY key, const WCHAR *sub, HKEY *result )
++{
++    return msi_RegCreateKeyExW( key, sub, 0, NULL, REG_OPTION_NON_VOLATILE, MAXIMUM_ALLOWED, NULL, result, NULL );
++}
++
++/* ---- going back ---- */
++
++static BOOL bring_back( const WCHAR *from, const WCHAR *to )
++{
++    DWORD attrs;
++
++    if (GetFileAttributesW( from ) == INVALID_FILE_ATTRIBUTES) return FALSE;
++    attrs = GetFileAttributesW( to );
++    if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_READONLY)) SetFileAttributesW( to, FILE_ATTRIBUTE_NORMAL );
++    if (MoveFileExW( from, to, MOVEFILE_COPY_ALLOWED | MOVEFILE_REPLACE_EXISTING )) return TRUE;
++    /* somebody has it open: write into it */
++    if (!CopyFileW( from, to, FALSE )) return FALSE;
++    delete_file( from );
++    return TRUE;
++}
++
++/* The contents were changed where they are, so they go back there: the name may be a link to a file somewhere else. */
++static BOOL write_back( const WCHAR *from, const WCHAR *to )
++{
++    DWORD attrs = GetFileAttributesW( to );
++
++    if (attrs == INVALID_FILE_ATTRIBUTES) return FALSE;
++    if (attrs & FILE_ATTRIBUTE_READONLY) SetFileAttributesW( to, FILE_ATTRIBUTE_NORMAL );
++    if (!CopyFileW( from, to, FALSE )) return FALSE;
++    delete_file( from );
++    return TRUE;
++}
++
++static void delete_empty_key( const WCHAR *path )
++{
++    DWORD keys = 1, values = 1;
++    const WCHAR *rest;
++    HKEY root, key;
++
++    if (!(key = open_key_path( path, KEY_READ ))) return;
++    if (RegQueryInfoKeyW( key, NULL, NULL, NULL, &keys, NULL, NULL, &values, NULL, NULL, NULL, NULL )) keys = 1;
++    RegCloseKey( key );
++    if (!keys && !values && (root = split_key_path( path, &rest ))) RegDeleteKeyExW( root, rest, KEY_WOW64_64KEY, 0 );
++}
++
++static void delete_service( const WCHAR *name )
++{
++    SC_HANDLE manager, service;
++    SERVICE_STATUS status;
++
++    if (!(manager = OpenSCManagerW( NULL, NULL, SC_MANAGER_CONNECT ))) return;
++    if ((service = OpenServiceW( manager, name, DELETE | SERVICE_STOP )))
++    {
++        ControlService( service, SERVICE_CONTROL_STOP, &status );
++        DeleteService( service );
++        CloseServiceHandle( service );
++    }
++    CloseServiceHandle( manager );
++}
++
++/* returns FALSE when a file could not be brought back */
++static BOOL undo( struct note *note )
++{
++    BOOL ret = TRUE;
++    const WCHAR *rest;
++    void *cookie;
++    HKEY key;
++
++    TRACE( "%u %s %s\n", note->change, debugstr_w(note->path), debugstr_w(note->other) );
++    if (note->plain) Wow64DisableWow64FsRedirection( &cookie );
++    switch (note->change)
++    {
++    case NOTE_FILE_CREATED:
++        if (!delete_file( note->path )) WARN( "%s stays: %lu\n", debugstr_w(note->path), GetLastError() );
++        break;
++    case NOTE_FILE_KEPT:
++        WritePrivateProfileStringW( NULL, NULL, NULL, note->path ); /* it may be known by its old contents */
++        if ((note->copied && write_back( note->other, note->path )) || bring_back( note->other, note->path ))
++            SetFileAttributesW( note->path, note->number );
++        else if (GetFileAttributesW( note->other ) != INVALID_FILE_ATTRIBUTES)
++        {
++            ERR( "%s is still at %s: %lu\n", debugstr_w(note->path), debugstr_w(note->other), GetLastError() );
++            ret = FALSE;
++        }
++        break;
++    case NOTE_FILE_MOVED:
++        if (!bring_back( note->other, note->path )) WARN( "%s: %lu\n", debugstr_w(note->path), GetLastError() );
++        break;
++    case NOTE_FILE_ATTRIBUTES:
++        SetFileAttributesW( note->path, note->number );
++        break;
++    case NOTE_FOLDER_CREATED:
++        if (!RemoveDirectoryW( note->path )) TRACE( "%s stays: %lu\n", debugstr_w(note->path), GetLastError() );
++        break;
++    case NOTE_FOLDER_REMOVED:
++        if (CreateDirectoryW( note->path, NULL ) && note->number != INVALID_FILE_ATTRIBUTES)
++            SetFileAttributesW( note->path, note->number );
++        break;
++    case NOTE_VALUE_CHANGED:
++        if (note->data) key = create_key_path( note->path );
++        else key = open_key_path( note->path, KEY_SET_VALUE );
++        if (!key) break;
++        if (note->data) RegSetValueExW( key, note->other, 0, note->number, note->data, note->size );
++        else RegDeleteValueW( key, note->other );
++        RegCloseKey( key );
++        break;
++    case NOTE_KEY_CREATED:
++        delete_empty_key( note->path );
++        break;
++    case NOTE_KEY_REMOVED:
++        if ((key = create_key_path( note->path ))) RegCloseKey( key );
++        break;
++    case NOTE_TREE_CREATED:
++        if ((key = split_key_path( note->path, &rest )) && !RegOpenKeyExW( key, rest, 0, KEY_ALL_ACCESS | KEY_WOW64_64KEY, &key ))
++        {
++            RegDeleteTreeW( key, NULL );
++            RegCloseKey( key );
++            delete_empty_key( note->path );
++        }
++        break;
++    case NOTE_SERVICE_CREATED:
++        delete_service( note->path );
++        break;
++    }
++    if (note->plain) Wow64RevertWow64FsRedirection( cookie );
++    return ret;
++}
++
++static BOOL is_same_file( const WCHAR *path, const WCHAR *other )
++{
++    WIN32_FILE_ATTRIBUTE_DATA a, b;
++
++    return GetFileAttributesExW( path, GetFileExInfoStandard, &a ) && GetFileAttributesExW( other, GetFileExInfoStandard, &b )
++           && a.nFileSizeLow == b.nFileSizeLow && a.nFileSizeHigh == b.nFileSizeHigh
++           && !CompareFileTime( &a.ftLastWriteTime, &b.ftLastWriteTime );
++}
++
++/* What was noted after a position did not happen. A file that is in use has only been copied; it cannot be written,
++ * and does not have to be. */
++void msi_journal_forget( MSIPACKAGE *package, unsigned int position )
++{
++    struct journal *journal = package->journal;
++
++    while (journal && journal->count > position)
++    {
++        struct note *note = LIST_ENTRY( list_tail( &journal->notes ), struct note, entry );
++        if (note->change != NOTE_FILE_KEPT || !is_same_file( note->path, note->other )) break;
++        delete_file( note->other );
++        free_note( journal, note );
++    }
++    msi_journal_undo( package, position );
++}
++
++/* whether a file is in the list of what is moved with the next start */
++static BOOL is_pending( const WCHAR *path )
++{
++    static const WCHAR session[] = L"System\\CurrentControlSet\\Control\\Session Manager", name[] = L"PendingFileRenameOperations";
++    WCHAR *list, *p;
++    DWORD size = 0;
++    BOOL ret = FALSE;
++
++    if (RegGetValueW( HKEY_LOCAL_MACHINE, session, name, RRF_RT_REG_MULTI_SZ, NULL, NULL, &size )) return FALSE;
++    if (!(list = calloc( 1, size + 2 * sizeof(WCHAR) ))) return FALSE;
++    if (!RegGetValueW( HKEY_LOCAL_MACHINE, session, name, RRF_RT_REG_MULTI_SZ, NULL, list, &size ))
++    {
++        /* names of files and of where they go, which are empty for those that are deleted */
++        for (p = list; p < list + size / sizeof(WCHAR) && !ret; p += wcslen( p ) + 1) ret = wcsstr( p, path ) != NULL;
++    }
++    free( list );
++    return ret;
++}
++
++/* takes back everything after a position */
++void msi_journal_undo( MSIPACKAGE *package, unsigned int position )
++{
++    struct journal *journal = package->journal, *previous = recording;
++    struct note *stuck;
++
++    if (!journal) return;
++    recording = NULL;
++    while (journal->count > position)
++    {
++        struct note *note = LIST_ENTRY( list_tail( &journal->notes ), struct note, entry );
++        if (undo( note )) free_note( journal, note );
++        else
++        {
++            list_remove( &note->entry );
++            journal->count--;
++            list_add_tail( &journal->stuck, &note->entry );
++        }
++    }
++    /* Somebody still has these open. They go back with the next start; the list of what happens then was one of the
++     * things that have been taken back. */
++    LIST_FOR_EACH_ENTRY( stuck, &journal->stuck, struct note, entry )
++    {
++        void *cookie;
++
++        if (is_pending( stuck->other )) continue;
++        if (stuck->plain) Wow64DisableWow64FsRedirection( &cookie );
++        SetFileAttributesW( stuck->other, stuck->number );
++        MoveFileExW( stuck->other, stuck->path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_DELAY_UNTIL_REBOOT );
++        if (stuck->plain) Wow64RevertWow64FsRedirection( cookie );
++    }
++    recording = previous;
++}
++
++/* Forgets what has been done, there is no going back. Returns FALSE if an old file is in use, also when it could be
++ * put aside: the program that has it open keeps the old one until the next start. */
++BOOL msi_journal_free( MSIPACKAGE *package )
++{
++    struct journal *journal = package->journal;
++    struct note *note, *next;
++    BOOL ret = TRUE;
++
++    package->journal = NULL;
++    if (!journal || package->parent) return TRUE;
++    if (recording == journal) recording = NULL;
++    LIST_FOR_EACH_ENTRY_SAFE( note, next, &journal->notes, struct note, entry )
++    {
++        if (note->change == NOTE_FILE_KEPT && !delete_file( note->other ))
++        {
++            WARN( "%s stays: %lu\n", debugstr_w(note->other), GetLastError() );
++            MoveFileExW( note->other, NULL, MOVEFILE_DELAY_UNTIL_REBOOT );
++            ret = FALSE;
++        }
++        /* one that was only removed does not matter */
++        if (note->change == NOTE_FILE_KEPT && note->in_use && GetFileAttributesW( note->path ) != INVALID_FILE_ATTRIBUTES)
++            ret = FALSE;
++        free_note( journal, note );
++    }
++    LIST_FOR_EACH_ENTRY_SAFE( note, next, &journal->stuck, struct note, entry ) free_note( journal, note );
++    free( journal );
++    if (backup_folder[0]) RemoveDirectoryW( backup_folder );
++    return ret;
++}
+--- a/dlls/msi/msi.c
++++ b/dlls/msi/msi.c
+@@ -780,7 +780,7 @@
+ }
+ 
+ static UINT open_package( const WCHAR *product, const WCHAR *usersid,
+-                          MSIINSTALLCONTEXT context, MSIPACKAGE **package )
++                          MSIINSTALLCONTEXT context, DWORD options, MSIPACKAGE **package )
+ {
+     UINT r;
+     HKEY props;
+@@ -808,7 +808,7 @@
+     if (GetFileAttributesW( sourcepath ) == INVALID_FILE_ATTRIBUTES)
+         return ERROR_INSTALL_SOURCE_ABSENT;
+ 
+-    return MSI_OpenPackageW( sourcepath, 0, package );
++    return MSI_OpenPackageW( sourcepath, options, package );
+ }
+ 
+ UINT WINAPI MsiDeterminePatchSequenceW( const WCHAR *product, const WCHAR *usersid, MSIINSTALLCONTEXT context,
+@@ -820,7 +820,7 @@
+     TRACE( "%s, %s, %d, %lu, %p\n", debugstr_w(product), debugstr_w(usersid), context, count, patchinfo );
+ 
+     if (!product) return ERROR_INVALID_PARAMETER;
+-    r = open_package( product, usersid, context, &package );
++    r = open_package( product, usersid, context, 0, &package );
+     if (r != ERROR_SUCCESS) return r;
+ 
+     r = determine_patch_sequence( package, count, patchinfo );
+@@ -828,8 +828,9 @@
+     return r;
+ }
+ 
+-UINT WINAPI MsiConfigureProductExW(LPCWSTR szProduct, int iInstallLevel,
+-                        INSTALLSTATE eInstallState, LPCWSTR szCommandLine)
++/* With a parent, it is the product that replaces this one. */
++UINT msi_configure_product( MSIPACKAGE *parent, const WCHAR *szProduct, int iInstallLevel,
++                            INSTALLSTATE eInstallState, const WCHAR *szCommandLine )
+ {
+     MSIPACKAGE* package = NULL;
+     MSIINSTALLCONTEXT context;
+@@ -855,9 +856,20 @@
+     if (r != ERROR_SUCCESS)
+         return r;
+ 
+-    r = open_package(szProduct, NULL, context, &package);
++    r = open_package(szProduct, NULL, context, parent ? MSI_OPEN_FOR_ANOTHER : 0, &package);
+     if (r != ERROR_SUCCESS)
+         return r;
++
++    if (parent)
++    {
++        package->outer = parent;
++        if (parent->in_transaction && parent->journal)
++        {
++            package->parent = parent;
++            package->journal = parent->journal;
++            package->journal_start = msi_journal_position( parent );
++        }
++    }
+ 
+     sz = lstrlenW(L" Installed=1") + 1;
+ 
+@@ -906,11 +918,29 @@
+     r = MSI_InstallPackage( package, sourcepath, commandline );
+ 
+     free(commandline);
++
++    if (package->parent && (r == ERROR_SUCCESS || r == ERROR_SUCCESS_REBOOT_REQUIRED))
++    {
++        MSIPACKAGE **replaced = realloc( parent->replaced, (parent->num_replaced + 1) * sizeof(*replaced) );
++        if (replaced)
++        {
++            parent->replaced = replaced;
++            parent->replaced[parent->num_replaced++] = package;
++            return r;
++        }
++        r = ERROR_OUTOFMEMORY;
++    }
+ 
+ end:
+     msiobj_release( &package->hdr );
+ 
+     return r;
++}
++
++UINT WINAPI MsiConfigureProductExW(LPCWSTR szProduct, int iInstallLevel,
++                        INSTALLSTATE eInstallState, LPCWSTR szCommandLine)
++{
++    return msi_configure_product( NULL, szProduct, iInstallLevel, eInstallState, szCommandLine );
+ }
+ 
+ UINT WINAPI MsiConfigureProductExA(LPCSTR szProduct, int iInstallLevel,
+@@ -2190,7 +2220,9 @@
+             return r;
+         }
+ 
+-        if (lstrlenW(val) > 2 &&
++        if (!val[0])
++            *pdwState = INSTALLSTATE_NOTUSED;
++        else if (lstrlenW(val) > 2 &&
+             val[0] >= '0' && val[0] <= '9' && val[1] >= '0' && val[1] <= '9' && val[2] != ':')
+         {
+             *pdwState = INSTALLSTATE_SOURCE;
+@@ -3949,7 +3981,7 @@
+     if (dwReinstallMode & REINSTALLMODE_FILEOLDERVERSION)
+         *ptr++ = 'o';
+     if (dwReinstallMode & REINSTALLMODE_FILEEQUALVERSION)
+-        *ptr++ = 'w';
++        *ptr++ = 'e';
+     if (dwReinstallMode & REINSTALLMODE_FILEEXACT)
+         *ptr++ = 'd';
+     if (dwReinstallMode & REINSTALLMODE_FILEVERIFY)
+--- a/dlls/msi/msi.rc
++++ b/dlls/msi/msi.rc
+@@ -19,6 +19,8 @@
+  */
+ 
+ #include "windef.h"
++#include "winbase.h"
++#include "winuser.h"
+ #include "resource.h"
+ 
+ #pragma makedep po
+@@ -63,8 +65,25 @@
+ 	14 "feature from:"
+ 	15 "choose which folder contains %s"
+ 	100	"New Folder"
++	IDS_PREPARING_INSTALL "Preparing to install..."
++	IDS_PREPARING_REMOVE "Preparing to remove..."
++	IDS_CONFIRM_REMOVE "Are you sure you want to uninstall this product?"
++	IDS_CANCELLING "Cancelling..."
+ }
+ 
++/* The basic user interface level. Sizes as on Windows Server 2025. */
++IDD_PROGRESS DIALOGEX 0, 0, 261, 75
++STYLE DS_MODALFRAME | DS_NOIDLEMSG | WS_POPUP | WS_CAPTION
++CAPTION "Windows Installer"
++FONT 8, "MS Shell Dlg"
++{
++    ICON "", IDC_PROGRESS_ICON, 7, 7, 21, 20
++    LTEXT "", IDC_PROGRESS_TEXT, 31, 7, 223, 28
++    DEFPUSHBUTTON "Cancel", IDCANCEL, 195, 54, 60, 14
++    CONTROL "", IDC_PROGRESS_BAR, "msctls_progress32", NOT WS_VISIBLE, 7, 54, 180, 14
++    LTEXT "", IDC_PROGRESS_TIME, 7, 40, 247, 12
++}
++
+ /* Error messages */
+ STRINGTABLE
+ {
+@@ -79,6 +98,8 @@
+     IDS_INFO_ACTIONSTART "Action start [Time]: [1]."
+     IDS_INFO_ACTIONENDED "Action ended [Time]: [1]. Return value [2]."
+     IDS_INFO_LOGGINGSTART "=== Logging started: [Date]  [Time] ==="
++    IDS_TIMEREMAINING "Time remaining: {[1] minutes }{[2] seconds}"
++    IDS_CONFIGURING "Please wait while Windows configures [ProductName]"
+ 
+     IDS_ERR_INSERTDISK "Please insert the disk: [2]"
+     IDS_ERR_CABNOTFOUND "Source file not found{{(cabinet)}}: [2]. Verify that the file exists and that you can access it."
+--- a/dlls/msi/msipriv.h
++++ b/dlls/msi/msipriv.h
+@@ -465,6 +465,17 @@
+     MSIINSTALLCONTEXT Context;
+ 
+     struct list subscriptions;
++    struct basic_ui *basic_ui;
++    int dialog_count; /* whether the package has dialogs: 0 not looked yet, 1 it has none, 2 it has some */
++    LONG user_exit; /* cancelled while the actions were running */
++    struct journal *journal; /* what this run has changed */
++    unsigned int journal_start; /* where it begins, there may be something of the parent before */
++    BOOL is_temporary; /* localfile is not the package of an installed product */
++    struct tagMSIPACKAGE *outer; /* the one that removes this product */
++    struct tagMSIPACKAGE *parent; /* the same if its transaction has begun, this writes to its journal then */
++    struct tagMSIPACKAGE **replaced; /* products that have been removed, they may have to come back */
++    unsigned int num_replaced;
++    int progress_total;
+ 
+     struct list sourcelist_info;
+     struct list sourcelist_media;
+@@ -475,6 +486,8 @@
+     unsigned char need_reboot_at_end : 1;
+     unsigned char need_reboot_now : 1;
+     unsigned char need_rollback : 1;
++    unsigned char committed : 1; /* InstallFinalize has succeeded, there is nothing left to undo */
++    unsigned char in_transaction : 1; /* between InstallInitialize and InstallFinalize */
+     unsigned char rpc_server_started : 1;
+ } MSIPACKAGE;
+ 
+@@ -522,6 +535,7 @@
+     LPWSTR display_name;
+     LPWSTR tempdir;
+     BOOL clr_version[CLR_VERSION_MAX];
++    BOOL placed; /* this run has put it into the cache, where it was not before */
+ } MSIASSEMBLY;
+ 
+ typedef struct tagMSICOMPONENT
+@@ -911,8 +925,11 @@
+ extern UINT msi_package_add_info(MSIPACKAGE *, DWORD, DWORD, LPCWSTR, LPWSTR);
+ extern UINT msi_package_add_media_disk(MSIPACKAGE *, DWORD, DWORD, DWORD, LPWSTR, LPWSTR);
+ extern UINT msi_clone_properties(MSIDATABASE *);
++extern LSTATUS msi_open_classes_root(MSIPACKAGE *, HKEY *);
+ extern UINT msi_set_context(MSIPACKAGE *);
+ extern void msi_adjust_privilege_properties(MSIPACKAGE *);
++extern void msi_set_shell_folder_properties(MSIPACKAGE *);
++extern void msi_remove_empty_folders(MSIPACKAGE *);
+ extern UINT MSI_GetFeatureCost(MSIPACKAGE *, MSIFEATURE *, MSICOSTTREE, INSTALLSTATE, LPINT);
+ 
+ /* for deformating */
+@@ -973,6 +990,20 @@
+ extern LONG msi_reg_set_subkey_val( HKEY hkey, LPCWSTR path, LPCWSTR name, LPCWSTR val );
+ 
+ /* msi dialog interface */
++/* undoing what has been done cannot be cancelled */
++static inline BOOL msi_is_cancelled( MSIPACKAGE *package )
++{
++    if (package->need_rollback) return FALSE;
++    return package->user_exit || (package->parent && package->parent->user_exit);
++}
++
++extern void msi_free_replaced( MSIPACKAGE * );
++#define MSI_OPEN_FOR_ANOTHER 0x40000000 /* the product is about to be removed for another one, which has a user interface already */
++extern UINT msi_configure_product( MSIPACKAGE *, const WCHAR *, int, INSTALLSTATE, const WCHAR * );
++extern BOOL msi_has_basic_ui( MSIPACKAGE * );
++extern void msi_basic_ui_message( MSIPACKAGE *, INSTALLMESSAGE, MSIRECORD * );
++extern HWND msi_basic_ui_window( MSIPACKAGE * );
++extern void msi_basic_ui_close( MSIPACKAGE * );
+ extern void msi_dialog_check_messages( HANDLE );
+ extern void msi_dialog_destroy( msi_dialog* );
+ extern void msi_dialog_unregister_class( void );
+@@ -1096,11 +1127,52 @@
+ {
+     if (is_wow64 && is_platform_64bit( package->platform )) Wow64RevertWow64FsRedirection( package->cookie );
+ }
++
++/* journal.c */
++extern struct journal *msi_journal_record( MSIPACKAGE * );
++extern void msi_journal_stop( struct journal * );
++extern unsigned int msi_journal_position( MSIPACKAGE * );
++extern BOOL msi_journal_created( MSIPACKAGE *, const WCHAR * );
++extern BOOL msi_journal_file( MSIPACKAGE *, const WCHAR *, BOOL copy );
++extern void msi_journal_moved( MSIPACKAGE *, const WCHAR *, const WCHAR * );
++extern void msi_journal_attributes( MSIPACKAGE *, const WCHAR * );
++extern void msi_journal_folder( MSIPACKAGE *, const WCHAR *, BOOL created, DWORD attrs );
++extern void msi_journal_service( MSIPACKAGE *, const WCHAR * );
++extern void msi_journal_value( HKEY, const WCHAR *, const WCHAR * );
++extern void msi_journal_tree( HKEY, const WCHAR * );
++extern void msi_journal_undo( MSIPACKAGE *, unsigned int );
++extern void msi_journal_forget( MSIPACKAGE *, unsigned int );
++extern BOOL msi_journal_free( MSIPACKAGE * );
++extern LSTATUS msi_RegSetValueExW( HKEY, const WCHAR *, DWORD, DWORD, const BYTE *, DWORD );
++extern LSTATUS msi_RegDeleteValueW( HKEY, const WCHAR * );
++extern LSTATUS msi_RegDeleteKeyW( HKEY, const WCHAR * );
++extern LSTATUS msi_RegDeleteKeyExW( HKEY, const WCHAR *, REGSAM, DWORD );
++extern LSTATUS msi_RegDeleteTreeW( HKEY, const WCHAR * );
++extern LSTATUS msi_RegCreateKeyW( HKEY, const WCHAR *, HKEY * );
++extern LSTATUS msi_RegCreateKeyExW( HKEY, const WCHAR *, DWORD, WCHAR *, DWORD, REGSAM, SECURITY_ATTRIBUTES *, HKEY *, DWORD * );
++#ifndef MSI_JOURNAL_ITSELF
++#undef RegSetValueEx
++#undef RegDeleteValue
++#undef RegDeleteKey
++#undef RegDeleteKeyEx
++#undef RegDeleteTree
++#undef RegCreateKey
++#undef RegCreateKeyEx
++#define RegSetValueExW msi_RegSetValueExW
++#define RegDeleteValueW msi_RegDeleteValueW
++#define RegDeleteKeyW msi_RegDeleteKeyW
++#define RegDeleteKeyExW msi_RegDeleteKeyExW
++#define RegDeleteTreeW msi_RegDeleteTreeW
++#define RegCreateKeyW msi_RegCreateKeyW
++#define RegCreateKeyExW msi_RegCreateKeyExW
++#endif
++
+ extern BOOL msi_get_temp_file_name( MSIPACKAGE *, const WCHAR *, const WCHAR *, WCHAR * );
+ extern HANDLE msi_create_file( MSIPACKAGE *, const WCHAR *, DWORD, DWORD, DWORD, DWORD );
+ extern BOOL msi_copy_file( MSIPACKAGE *, const WCHAR *, const WCHAR *, BOOL );
+ extern BOOL msi_delete_file( MSIPACKAGE *, const WCHAR * );
+ extern BOOL msi_remove_directory( MSIPACKAGE *, const WCHAR * );
++extern BOOL msi_remove_own_directory( MSIPACKAGE *, const WCHAR * );
+ extern DWORD msi_get_file_attributes( MSIPACKAGE *, const WCHAR * );
+ extern BOOL msi_set_file_attributes( MSIPACKAGE *, const WCHAR *, DWORD );
+ extern HANDLE msi_find_first_file( MSIPACKAGE *, const WCHAR *, WIN32_FIND_DATAW * );
+@@ -1108,6 +1180,7 @@
+ extern BOOL msi_move_file( MSIPACKAGE *, const WCHAR *, const WCHAR *, DWORD );
+ extern BYTE *msi_get_file_version_info( MSIPACKAGE *, const WCHAR * );
+ extern BOOL msi_create_full_path( MSIPACKAGE *, const WCHAR * );
++extern BOOL msi_create_kept_path( MSIPACKAGE *, const WCHAR * );
+ extern DWORD msi_get_disk_file_size( MSIPACKAGE *, const WCHAR * );
+ extern VS_FIXEDFILEINFO *msi_get_disk_file_version( MSIPACKAGE *, const WCHAR * );
+ extern UINT msi_get_filehash( MSIPACKAGE *, const WCHAR *, MSIFILEHASHINFO * );
+--- a/dlls/msi/package.c
++++ b/dlls/msi/package.c
+@@ -326,6 +326,16 @@
+ 
+     /* cleanup control event subscriptions */
+     msi_event_cleanup_all_subscriptions( package );
++}
++
++void msi_free_replaced( MSIPACKAGE *package )
++{
++    unsigned int i;
++
++    for (i = 0; i < package->num_replaced; i++) msiobj_release( &package->replaced[i]->hdr );
++    free( package->replaced );
++    package->replaced = NULL;
++    package->num_replaced = 0;
+ }
+ 
+ static void MSI_FreePackage( MSIOBJECTHDR *arg)
+@@ -336,6 +346,8 @@
+         msi_dialog_destroy( package->dialog );
+ 
+     msiobj_release( &package->db->hdr );
++    msi_free_replaced( package );
++    msi_journal_free( package );
+     free_package_structures(package);
+     CloseHandle( package->log_file );
+     if (package->rpc_server_started)
+@@ -347,9 +359,10 @@
+     if (package->custom_server_64_process)
+         custom_stop_server(package->custom_server_64_process, package->custom_server_64_pipe);
+ 
++    msi_basic_ui_close( package );
+     if (package->delete_on_close) DeleteFileW( package->localfile );
+     free( package->localfile );
+-    MSI_ProcessMessage(NULL, INSTALLMESSAGE_TERMINATE, 0);
++    if (!package->outer) MSI_ProcessMessage(NULL, INSTALLMESSAGE_TERMINATE, 0);
+ }
+ 
+ static UINT create_temp_property_table(MSIPACKAGE *package)
+@@ -616,6 +629,36 @@
+ done:
+     free(fusion);
+     free(version);
++}
++
++/* MSDN: these are the folders of all users in a per-machine installation (ALLUSERS=1), and
++ * the user's own otherwise. The command line and the dialogs can still change ALLUSERS. */
++void msi_set_shell_folder_properties( MSIPACKAGE *package )
++{
++    static const struct
++    {
++        const WCHAR *property;
++        int user, machine;
++    }
++    folders[] =
++    {
++        { L"StartMenuFolder",   CSIDL_STARTMENU,        CSIDL_COMMON_STARTMENU },
++        { L"StartupFolder",     CSIDL_STARTUP,          CSIDL_COMMON_STARTUP },
++        { L"TemplateFolder",    CSIDL_TEMPLATES,        CSIDL_COMMON_TEMPLATES },
++        { L"DesktopFolder",     CSIDL_DESKTOPDIRECTORY, CSIDL_COMMON_DESKTOPDIRECTORY },
++        { L"ProgramMenuFolder", CSIDL_PROGRAMS,         CSIDL_COMMON_PROGRAMS },
++        { L"AdminToolsFolder",  CSIDL_ADMINTOOLS,       CSIDL_COMMON_ADMINTOOLS },
++    };
++    BOOL machine = msi_get_property_int( package->db, L"ALLUSERS", 0 ) == 1;
++    WCHAR path[MAX_PATH];
++    unsigned int i;
++
++    for (i = 0; i < ARRAY_SIZE(folders); i++)
++    {
++        if (SHGetFolderPathW( NULL, machine ? folders[i].machine : folders[i].user, NULL, 0, path )) continue;
++        PathAddBackslashW( path );
++        msi_set_property( package->db, folders[i].property, path, -1 );
++    }
+ }
+ 
+ static VOID set_installer_properties(MSIPACKAGE *package)
+@@ -654,31 +697,8 @@
+     lstrcatW(pth, L"\\");
+     msi_set_property( package->db, L"SendToFolder", pth, -1 );
+ 
+-    SHGetFolderPathW(NULL, CSIDL_STARTMENU, NULL, 0, pth);
+-    lstrcatW(pth, L"\\");
+-    msi_set_property( package->db, L"StartMenuFolder", pth, -1 );
+-
+-    SHGetFolderPathW(NULL, CSIDL_STARTUP, NULL, 0, pth);
+-    lstrcatW(pth, L"\\");
+-    msi_set_property( package->db, L"StartupFolder", pth, -1 );
+-
+-    SHGetFolderPathW(NULL, CSIDL_TEMPLATES, NULL, 0, pth);
+-    lstrcatW(pth, L"\\");
+-    msi_set_property( package->db, L"TemplateFolder", pth, -1 );
+-
+-    SHGetFolderPathW(NULL, CSIDL_DESKTOP, NULL, 0, pth);
+-    lstrcatW(pth, L"\\");
+-    msi_set_property( package->db, L"DesktopFolder", pth, -1 );
+-
+-    /* FIXME: set to AllUsers profile path if ALLUSERS is set */
+-    SHGetFolderPathW(NULL, CSIDL_PROGRAMS, NULL, 0, pth);
+-    lstrcatW(pth, L"\\");
+-    msi_set_property( package->db, L"ProgramMenuFolder", pth, -1 );
++    msi_set_shell_folder_properties( package );
+ 
+-    SHGetFolderPathW(NULL, CSIDL_ADMINTOOLS, NULL, 0, pth);
+-    lstrcatW(pth, L"\\");
+-    msi_set_property( package->db, L"AdminToolsFolder", pth, -1 );
+-
+     SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, pth);
+     lstrcatW(pth, L"\\");
+     msi_set_property( package->db, L"AppDataFolder", pth, -1 );
+@@ -934,7 +954,7 @@
+         list_init( &package->binaries );
+         list_init( &package->cabinet_streams );
+         list_init( &package->drlocators );
+-    }
++        }
+ 
+     return package;
+ }
+@@ -1349,7 +1369,7 @@
+ 
+     TRACE("%s %p\n", debugstr_w(szPackage), pPackage);
+ 
+-    MSI_ProcessMessage(NULL, INSTALLMESSAGE_INITIALIZE, 0);
++    if (!(dwOptions & MSI_OPEN_FOR_ANOTHER)) MSI_ProcessMessage(NULL, INSTALLMESSAGE_INITIALIZE, 0);
+ 
+     localfile[0] = 0;
+     if( szPackage[0] == '#' )
+@@ -1444,7 +1464,7 @@
+     msiobj_release( &db->hdr );
+     if (!package) return ERROR_INSTALL_PACKAGE_INVALID;
+     package->localfile = wcsdup( localfile );
+-    package->delete_on_close = delete_on_close;
++    package->delete_on_close = package->is_temporary = delete_on_close;
+ 
+     r = msi_get_suminfo( db->storage, 0, &si );
+     if (r != ERROR_SUCCESS)
+@@ -1578,7 +1598,7 @@
+             ret = ERROR_NOT_ENOUGH_MEMORY;
+         msiobj_release( &package->hdr );
+     }
+-    else
++    else if (!(dwOptions & MSI_OPEN_FOR_ANOTHER))
+         MSI_ProcessMessage(NULL, INSTALLMESSAGE_TERMINATE, 0);
+ 
+     return ret;
+@@ -1646,11 +1666,19 @@
+ 
+ static INT internal_ui_handler(MSIPACKAGE *package, INSTALLMESSAGE eMessageType, MSIRECORD *record, LPCWSTR message)
+ {
++    HWND owner = gUIhwnd;
++
+     if (!package || (package->ui_level & INSTALLUILEVEL_MASK) == INSTALLUILEVEL_NONE)
+         return 0;
+ 
+     /* todo: check if message needs additional styles (topmost/foreground/modality?) */
+ 
++    if (msi_has_basic_ui( package ))
++    {
++        msi_basic_ui_message( package, eMessageType & 0xff000000, record );
++        if (!owner) owner = msi_basic_ui_window( package );
++    }
++
+     switch (eMessageType & 0xff000000)
+     {
+     case INSTALLMESSAGE_FATALEXIT:
+@@ -1659,17 +1687,17 @@
+         if (package->ui_level & INSTALLUILEVEL_PROGRESSONLY) return 0;
+         if (!(eMessageType & MB_ICONMASK))
+             eMessageType |= MB_ICONEXCLAMATION;
+-        return MessageBoxW(gUIhwnd, message, L"Windows Installer", eMessageType & 0x00ffffff);
++        return MessageBoxW(owner, message, L"Windows Installer", eMessageType & 0x00ffffff);
+     case INSTALLMESSAGE_WARNING:
+         if (package->ui_level & INSTALLUILEVEL_PROGRESSONLY) return 0;
+         if (!(eMessageType & MB_ICONMASK))
+             eMessageType |= MB_ICONASTERISK;
+-        return MessageBoxW(gUIhwnd, message, L"Windows Installer", eMessageType & 0x00ffffff);
++        return MessageBoxW(owner, message, L"Windows Installer", eMessageType & 0x00ffffff);
+     case INSTALLMESSAGE_USER:
+         if (package->ui_level & INSTALLUILEVEL_PROGRESSONLY) return 0;
+         if (!(eMessageType & MB_ICONMASK))
+             eMessageType |= MB_USERICON;
+-        return MessageBoxW(gUIhwnd, message, L"Windows Installer", eMessageType & 0x00ffffff);
++        return MessageBoxW(owner, message, L"Windows Installer", eMessageType & 0x00ffffff);
+     case INSTALLMESSAGE_INFO:
+     case INSTALLMESSAGE_INITIALIZE:
+     case INSTALLMESSAGE_TERMINATE:
+@@ -1799,6 +1827,14 @@
+     TRACE("%x\n", eMessageType);
+     if (TRACE_ON(msi)) dump_record(record);
+ 
++    if (package && package->outer)
++    {
++        /* a program with a user interface of its own sees the actions and the progress of a product that is removed for
++         * another one, but only one beginning and one end */
++        INSTALLMESSAGE type = eMessageType & 0xff000000;
++        if (type == INSTALLMESSAGE_INITIALIZE || type == INSTALLMESSAGE_TERMINATE || type == INSTALLMESSAGE_COMMONDATA) return 0;
++    }
++
+     if (!package || !record)
+         message = NULL;
+     else {
+@@ -1837,9 +1873,26 @@
+         rc = gUIHandlerA( gUIContext, eMessageType, msg );
+     }
+ 
++    if (rc == IDCANCEL && package)
++    {
++        /* a program with a user interface of its own stops the installation this way */
++        INSTALLMESSAGE type = eMessageType & 0xff000000;
++        if (type == INSTALLMESSAGE_ACTIONSTART || type == INSTALLMESSAGE_ACTIONDATA || type == INSTALLMESSAGE_PROGRESS)
++            InterlockedExchange( &package->user_exit, 1 );
++    }
+     if (!rc)
+         rc = internal_ui_handler(package, eMessageType, record, message);
++    if (!rc && package && package->outer)
++    {
++        /* how a product is removed shows in the window of the one that removes it */
++        INSTALLMESSAGE type = eMessageType & 0xff000000;
++        MSIPACKAGE *outer = package->outer;
+ 
++        while (outer->outer) outer = outer->outer;
++        if (type == INSTALLMESSAGE_ACTIONSTART || type == INSTALLMESSAGE_ACTIONDATA || type == INSTALLMESSAGE_PROGRESS)
++            internal_ui_handler( outer, eMessageType, record, message );
++    }
++
+     if (!rc && package && package->log_file != INVALID_HANDLE_VALUE &&
+         (eMessageType & 0xff000000) != INSTALLMESSAGE_PROGRESS)
+     {
+@@ -2257,6 +2310,13 @@
+     return val;
+ }
+ 
++/* "Obtaining Context Information for Deferred Execution Custom Actions" in MSDN */
++static BOOL is_property_out_of_reach( MSIPACKAGE *package, const WCHAR *name )
++{
++    if (!package->scheduled_action_running) return FALSE;
++    return wcscmp( name, L"CustomActionData" ) && wcscmp( name, L"ProductCode" ) && wcscmp( name, L"UserSID" );
++}
++
+ UINT WINAPI MsiGetPropertyA(MSIHANDLE hinst, const char *name, char *buf, DWORD *sz)
+ {
+     const WCHAR *value = L"";
+@@ -2317,7 +2377,7 @@
+         return r;
+     }
+ 
+-    row = get_property_row(package->db, nameW);
++    row = is_property_out_of_reach(package, nameW) ? NULL : get_property_row(package->db, nameW);
+     if (row)
+         value = msi_record_get_string(row, 1, &len);
+ 
+@@ -2380,7 +2440,7 @@
+         return r;
+     }
+ 
+-    row = get_property_row(package->db, name);
++    row = is_property_out_of_reach(package, name) ? NULL : get_property_row(package->db, name);
+     if (row)
+         value = msi_record_get_string(row, 1, &len);
+ 
+--- a/dlls/msi/resource.h
++++ b/dlls/msi/resource.h
+@@ -22,9 +22,22 @@
+ #define MSIERR_INFO_LOGGINGSTART    12
+ #define MSIERR_INFO_ACTIONSTART     14
+ #define MSIERR_INFO_ACTIONENDED     15
++#define MSIERR_TIMEREMAINING        16
++#define MSIERR_CONFIGURING          20
+ 
+ #define IDS_NEWFOLDER               100
++#define IDS_PREPARING_INSTALL       101
++#define IDS_PREPARING_REMOVE        102
++#define IDS_CONFIRM_REMOVE          103 /* msiexec shows this one */
++#define IDS_CANCELLING              104
+ 
++/* the window of the basic user interface level */
++#define IDD_PROGRESS                200
++#define IDC_PROGRESS_TEXT           8
++#define IDC_PROGRESS_BAR            10
++#define IDC_PROGRESS_TIME           11
++#define IDC_PROGRESS_ICON           12
++
+ #define MSIERR_INSERTDISK           1302
+ #define MSIERR_CABNOTFOUND          1311
+ 
+@@ -40,6 +53,8 @@
+ #define IDS_COMMONDATA          (IDS_ERROR_BASE + MSIERR_COMMONDATA)
+ #define IDS_INFO_LOGGINGSTART   (IDS_ERROR_BASE + MSIERR_INFO_LOGGINGSTART)
+ #define IDS_INFO_ACTIONSTART    (IDS_ERROR_BASE + MSIERR_INFO_ACTIONSTART)
++#define IDS_TIMEREMAINING       (IDS_ERROR_BASE + MSIERR_TIMEREMAINING)
++#define IDS_CONFIGURING         (IDS_ERROR_BASE + MSIERR_CONFIGURING)
+ #define IDS_INFO_ACTIONENDED    (IDS_ERROR_BASE + MSIERR_INFO_ACTIONENDED)
+ 
+ #define IDS_ERR_INSERTDISK      (IDS_ERROR_BASE + MSIERR_INSERTDISK)
+--- a/po/zh_CN.po
++++ b/po/zh_CN.po
+@@ -8212,7 +8212,31 @@
+ #: dlls/mshtml/mshtml.rc:28
+ msgid "Done"
+ msgstr "完成"
++
++#: dlls/msi/msi.rc
++msgid "Preparing to install..."
++msgstr "正在准备安装..."
++
++#: dlls/msi/msi.rc
++msgid "Preparing to remove..."
++msgstr "正在准备删除..."
++
++#: dlls/msi/msi.rc
++msgid "Are you sure you want to uninstall this product?"
++msgstr "确实要卸载这个产品吗?"
++
++#: dlls/msi/msi.rc
++msgid "Cancelling..."
++msgstr "正在取消..."
+ 
++#: dlls/msi/msi.rc
++msgid "Time remaining: {[1] minutes }{[2] seconds}"
++msgstr "剩余时间: {[1] 分 }{[2] 秒}"
++
++#: dlls/msi/msi.rc
++msgid "Please wait while Windows configures [ProductName]"
++msgstr "Windows 正在配置 [ProductName]"
++
+ #: dlls/msi/msi.rc:31
+ msgid ""
+ "The specified installation package could not be opened. Please check the "
+--- a/po/zh_TW.po
++++ b/po/zh_TW.po
+@@ -8276,7 +8276,31 @@
+ #: dlls/mshtml/mshtml.rc:28
+ msgid "Done"
+ msgstr "已完成"
++
++#: dlls/msi/msi.rc
++msgid "Preparing to install..."
++msgstr "正在準備安裝..."
++
++#: dlls/msi/msi.rc
++msgid "Preparing to remove..."
++msgstr "正在準備移除..."
++
++#: dlls/msi/msi.rc
++msgid "Are you sure you want to uninstall this product?"
++msgstr "確定要解除安裝這個產品嗎?"
++
++#: dlls/msi/msi.rc
++msgid "Cancelling..."
++msgstr "正在取消..."
+ 
++#: dlls/msi/msi.rc
++msgid "Time remaining: {[1] minutes }{[2] seconds}"
++msgstr "剩餘時間: {[1] 分 }{[2] 秒}"
++
++#: dlls/msi/msi.rc
++msgid "Please wait while Windows configures [ProductName]"
++msgstr "Windows 正在設定 [ProductName]"
++
+ #: dlls/msi/msi.rc:31
+ msgid ""
+ "The specified installation package could not be opened. Please check the "
+--- a/programs/msiexec/msiexec.c
++++ b/programs/msiexec/msiexec.c
+@@ -41,6 +41,9 @@
+ DWORD DoService(void);
+ static BOOL silent;
+ 
++/* in the resources of msi.dll, "Are you sure you want to uninstall this product?" */
++#define IDS_CONFIRM_REMOVE 103
++
+ struct string_list
+ {
+ 	struct string_list *next;
+@@ -100,6 +103,34 @@
+     free(msi_res);
+     free(msiexec_help);
+     ExitProcess(ExitCode);
++}
++
++/* what MsiReinstallProduct does for a product code, for a package that is given by its file */
++static WCHAR *build_repair_properties( DWORD mode, const WCHAR *properties )
++{
++	static const struct { DWORD flag; WCHAR letter; } letters[] =
++	{
++		{ REINSTALLMODE_FILEMISSING, 'p' }, { REINSTALLMODE_FILEOLDERVERSION, 'o' },
++		{ REINSTALLMODE_FILEEQUALVERSION, 'e' }, { REINSTALLMODE_FILEEXACT, 'd' },
++		{ REINSTALLMODE_FILEVERIFY, 'c' }, { REINSTALLMODE_FILEREPLACE, 'a' },
++		{ REINSTALLMODE_USERDATA, 'u' }, { REINSTALLMODE_MACHINEDATA, 'm' },
++		{ REINSTALLMODE_SHORTCUT, 's' }, { REINSTALLMODE_PACKAGE, 'v' },
++	};
++	static const WCHAR prefix[] = L"REINSTALL=ALL REINSTALLMODE=";
++	WCHAR *ret;
++	unsigned int i, len = lstrlenW(prefix);
++
++	if (!(ret = malloc( (len + ARRAY_SIZE(letters) + (properties ? lstrlenW(properties) : 0) + 2) * sizeof(WCHAR) )))
++		return NULL;
++	lstrcpyW( ret, prefix );
++	for (i = 0; i < ARRAY_SIZE(letters); i++) if (mode & letters[i].flag) ret[len++] = letters[i].letter;
++	ret[len] = 0;
++	if (properties)
++	{
++		lstrcatW( ret, L" " );
++		lstrcatW( ret, properties );
++	}
++	return ret;
+ }
+ 
+ static BOOL IsProductCode(LPWSTR str)
+@@ -680,6 +711,7 @@
+ 	INSTALLTYPE InstallType = INSTALLTYPE_DEFAULT;
+ 
+ 	INSTALLUILEVEL InstallUILevel = INSTALLUILEVEL_FULL;
++	BOOL remove = FALSE;
+ 
+ 	LPWSTR DllName = NULL;
+ 	DWORD ReturnCode;
+@@ -830,6 +862,7 @@
+ 			}
+ 			WINE_TRACE("PackageName = %s\n", wine_dbgstr_w(PackageName));
+ 			StringListAppend(&property_list, L"REMOVE=ALL");
++			remove = TRUE;
+ 		}
+ 		else if(msi_option_prefix(argvW[i], "j"))
+ 		{
+@@ -1086,6 +1119,17 @@
+ 			StringListAppend(&property_list, argvW[i]);
+ 	}
+ 
++	/* removing a product does not show the dialogs of the package, it asks once */
++	if (remove && InstallUILevel == INSTALLUILEVEL_FULL)
++	{
++		WCHAR text[200];
++
++		LoadStringW(GetModuleHandleW(L"msi.dll"), IDS_CONFIRM_REMOVE, text, ARRAY_SIZE(text));
++		if (MessageBoxW(NULL, text, L"Windows Installer", MB_YESNO | MB_ICONQUESTION) != IDYES)
++			return ERROR_INSTALL_USEREXIT;
++		InstallUILevel = INSTALLUILEVEL_BASIC;
++	}
++
+ 	/* start the GUI */
+ 	MsiSetInternalUI(InstallUILevel, NULL);
+ 
+@@ -1102,7 +1146,17 @@
+ 	if(FunctionInstall)
+ 	{
+ 		if(IsProductCode(package_unquoted))
++		{
+ 			ReturnCode = MsiConfigureProductExW(package_unquoted, 0, INSTALLSTATE_DEFAULT, Properties);
++			if (ReturnCode == ERROR_UNKNOWN_PRODUCT && (InstallUILevel & 7) != INSTALLUILEVEL_NONE)
++			{
++				WCHAR text[400];
++
++				if (FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL,
++							ReturnCode, 0, text, ARRAY_SIZE(text), NULL))
++					MessageBoxW(NULL, text, L"Windows Installer", MB_OK);
++			}
++		}
+ 		else
+ 		{
+ 			if ((ReturnCode = MsiInstallProductW(package_unquoted, Properties)) == ERROR_FILE_NOT_FOUND
+@@ -1116,15 +1170,18 @@
+ 	else if(FunctionRepair)
+ 	{
+ 		if(IsProductCode(package_unquoted))
+-			WINE_FIXME("Product code treatment not implemented yet\n");
++			ReturnCode = MsiReinstallProductW(package_unquoted, RepairMode);
+ 		else
+ 		{
+-			if ((ReturnCode = MsiReinstallProductW(package_unquoted, RepairMode)) == ERROR_FILE_NOT_FOUND
++			WCHAR *repair = build_repair_properties( RepairMode, Properties );
++
++			if ((ReturnCode = MsiInstallProductW(package_unquoted, repair)) == ERROR_FILE_NOT_FOUND
+ 					&& (path = get_path_with_extension(package_unquoted)))
+ 			{
+-				ReturnCode = MsiReinstallProductW(path, RepairMode);
++				ReturnCode = MsiInstallProductW(path, repair);
+ 				free(path);
+ 			}
++			free(repair);
+ 		}
+ 	}
+ 	else if(FunctionAdvertise)

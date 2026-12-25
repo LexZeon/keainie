@@ -1,0 +1,149 @@
+From: Keainie contributors
+Subject: [PATCH] ntdll, shell32: Leave elevation to the base.
+
+A program whose manifest asks for an administrator ("Application manifests",
+requestedExecutionLevel) was given its linked token here, when its own code
+was already running. Any other program could do the same: with
+NtSetInformationProcess( ProcessAccessToken ), one at low integrity made
+itself an administrator. Windows wants SeAssignPrimaryTokenPrivilege for
+that, and does the elevation in a service before the program starts.
+
+The base reads the manifest before anything of the program runs, and starts
+it as an administrator (run_in_ntdll() and nt/src/installer.rs). This was
+also wrong in 64-bit programs: NtQueryInformationToken() without a length
+pointer is STATUS_ACCESS_VIOLATION on Windows, the result was not looked at,
+and uninitialized handles were duplicated and closed.
+
+The linked token is an impersonation token at identification level, as it is
+for every program on Windows without SeTcbPrivilege, so "runas" can no longer
+start a program with it. It asks the base instead, with an entry in front of
+the environment that the base takes out again (RUN_AS_ADMINISTRATOR in
+nt/src/start.rs). A program that has been locked up is refused.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -5030,43 +5030,7 @@
+         NtClose( hkey );
+     }
+ }
+-
+-static BOOL needs_elevation(void)
+-{
+-    ACTIVATION_CONTEXT_RUN_LEVEL_INFORMATION run_level;
+ 
+-    if (!RtlQueryInformationActivationContext( 0, NULL, NULL, RunlevelInformationInActivationContext,
+-                                               &run_level, sizeof(run_level), NULL ))
+-    {
+-        TRACE( "image requested run level %#x\n", run_level.RunLevel );
+-        if (run_level.RunLevel == ACTCTX_RUN_LEVEL_HIGHEST_AVAILABLE
+-                || run_level.RunLevel == ACTCTX_RUN_LEVEL_REQUIRE_ADMIN)
+-            return TRUE;
+-    }
+-    return FALSE;
+-}
+-
+-static void elevate_token(void)
+-{
+-    PROCESS_ACCESS_TOKEN token;
+-    TOKEN_ELEVATION_TYPE type;
+-    TOKEN_LINKED_TOKEN linked;
+-
+-    NtQueryInformationToken( GetCurrentThreadEffectiveToken(),
+-                             TokenElevationType, &type, sizeof(type), NULL );
+-
+-    if (type == TokenElevationTypeFull) return;
+-
+-    NtQueryInformationToken( GetCurrentThreadEffectiveToken(),
+-                             TokenLinkedToken, &linked, sizeof(linked), NULL );
+-    NtDuplicateToken( linked.LinkedToken, 0, NULL, FALSE, TokenPrimary, &token.Token );
+-
+-    token.Thread = NULL;
+-    NtSetInformationProcess( GetCurrentProcess(), ProcessAccessToken, &token, sizeof(token) );
+-    NtClose( token.Token );
+-    NtClose( linked.LinkedToken );
+-}
+-
+ static void open_known_dll_ntdir(void)
+ {
+     UNICODE_STRING dir = RTL_CONSTANT_STRING( L"\\KnownDlls" );
+@@ -5364,8 +5328,7 @@
+ 
+         actctx_init();
+         locale_init();
+-        if (needs_elevation())
+-            elevate_token();
++        /* Keainie: a program that asks for an administrator in its manifest already is one, see run_in_ntdll() */
+         get_env_var( L"WINESYSTEMDLLPATH", 0, &system_dll_path );
+         if (wm->ldr.Flags & LDR_COR_ILONLY)
+             status = fixup_imports_ilonly( wm, NULL, entry );
+--- a/dlls/shell32/shlexec.c
++++ b/dlls/shell32/shlexec.c
+@@ -294,19 +294,23 @@
+     return hr;
+ }
+ 
+-static HANDLE get_admin_token(void)
++/* Asks the base to start a program as an administrator: it takes this entry out of the environment again. On Windows a
++ * service does that, there is no public call for it. The linked token is for looking at only. */
++static WCHAR *run_as_administrator( const WCHAR *env )
+ {
+-    TOKEN_ELEVATION_TYPE type;
+-    TOKEN_LINKED_TOKEN linked;
+-    DWORD size;
++    static const WCHAR mark[] = L"=Keainie:RunAs=administrator";
++    WCHAR *own = env ? NULL : GetEnvironmentStringsW(), *ret;
++    const WCHAR *from = env ? env : own, *end = from;
+ 
+-    if (!GetTokenInformation(GetCurrentThreadEffectiveToken(), TokenElevationType, &type, sizeof(type), &size)
+-            || type == TokenElevationTypeFull)
+-        return NULL;
+-
+-    if (!GetTokenInformation(GetCurrentThreadEffectiveToken(), TokenLinkedToken, &linked, sizeof(linked), &size))
+-        return NULL;
+-    return linked.LinkedToken;
++    if (!from) return NULL;
++    while (*end) end += wcslen( end ) + 1;
++    if ((ret = malloc( sizeof(mark) + (end + 1 - from) * sizeof(WCHAR) )))
++    {
++        memcpy( ret, mark, sizeof(mark) );
++        memcpy( ret + ARRAY_SIZE(mark), from, (end + 1 - from) * sizeof(WCHAR) );
++    }
++    if (own) FreeEnvironmentStringsW( own );
++    return ret;
+ }
+ 
+ /*************************************************************************
+@@ -322,7 +326,7 @@
+     UINT gcdret = 0;
+     WCHAR curdir[MAX_PATH];
+     DWORD dwCreationFlags;
+-    HANDLE token = NULL;
++    WCHAR *admin_env = NULL;
+ 
+     TRACE("Execute %s from directory %s\n", debugstr_w(lpCmd), debugstr_w(psei->lpDirectory));
+ 
+@@ -346,10 +350,10 @@
+         dwCreationFlags |= CREATE_NEW_CONSOLE;
+ 
+     if (psei->lpVerb && !wcsicmp(psei->lpVerb, L"runas"))
+-        token = get_admin_token();
++        admin_env = run_as_administrator( env );
+ 
+-    if (CreateProcessAsUserW(token, NULL, (LPWSTR)lpCmd, NULL, NULL, FALSE,
+-            dwCreationFlags, env, NULL, &startup, &info))
++    if (CreateProcessW(NULL, (LPWSTR)lpCmd, NULL, NULL, FALSE,
++            dwCreationFlags, admin_env ? admin_env : env, NULL, &startup, &info))
+     {
+         /* Give 30 seconds to the app to come up, if desired. Probably only needed
+            when starting app immediately before making a DDE connection. */
+@@ -369,7 +373,7 @@
+         retval = ERROR_BAD_FORMAT;
+     }
+ 
+-    CloseHandle(token);
++    free(admin_env);
+ 
+     TRACE("returning %Iu\n", retval);
+ 

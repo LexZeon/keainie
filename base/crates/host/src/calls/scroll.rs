@@ -80,8 +80,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             AfterSet::ShowLater => {
                 self.windows.with(hwnd, |w| w.style |= bit);
             }
-            AfterSet::Keep if shown && a.get(3) as u32 != 0 && self.visible(hwnd) => self.draw_scroll_bars(full),
+            AfterSet::Keep if shown && a.get(3) as u32 != 0 && self.visible(hwnd) => {
+                self.draw_scroll_bars(full, &self.frame_part(full, 1));
+            }
             AfterSet::Keep => {}
+        }
+        if shown && a.get(3) as u32 != 0 {
+            // 没变的也报，说了不重画的不报（真 Windows 2025 的 `Events/scroll`）
+            use base_nt::win_event::{EVENT_OBJECT_VALUECHANGE, OBJID_HSCROLL, OBJID_VSCROLL};
+            let object = if bar == 0 { OBJID_HSCROLL } else { OBJID_VSCROLL };
+            self.announce(EVENT_OBJECT_VALUECHANGE, full, object, 0);
         }
         Status(answer as u32)
     }
@@ -203,21 +211,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.memory.write(at + 8, &out)
     }
 
-    /// 显示着的滚动条在窗口矩形里（窗口坐标）摆在哪：竖的在客户区右边、横的在下边，两条都有时右下角空一块。
-    /// 答 [横的, 竖的, 右下角]
+    /// 滚动条在窗口矩形里（窗口坐标）摆在哪：竖的在客户区右边、横的在下边，两条都有时右下角空一块。窗口小得让不出地方的那条
+    /// 不摆，不然压着边框（真 Windows 的 `ScrollSmall/*`）。答 [横的, 竖的, 右下角]
     fn scroll_bar_rects(&self, hwnd: u64) -> Option<[Option<Rect>; 3]> {
         use base_nt::window::*;
-        let (style, window, client) = self.windows.with(hwnd, |w| (w.style, w.window, w.client))?;
+        let menu = self.window_menu(hwnd).is_some();
+        let (style, window, client, fit) = self
+            .windows
+            .with(hwnd, |w| (w.style, w.window, w.client, bars_fit(w.style, w.ex_style, menu, w.window)))?;
         let screen = base_nt::metrics::Screen::FALLBACK;
         let (wide, high) = (base_nt::metrics::system_metric(2, &screen), base_nt::metrics::system_metric(3, &screen));
         let c = offset(&client, -window.left, -window.top);
-        let vertical = (style & WS_VSCROLL != 0).then_some(Rect {
+        let vertical = (style & WS_VSCROLL != 0 && fit[0]).then_some(Rect {
             left: c.right,
             top: c.top,
             right: c.right + wide,
             bottom: c.bottom,
         });
-        let horizontal = (style & WS_HSCROLL != 0).then_some(Rect {
+        let horizontal = (style & WS_HSCROLL != 0 && fit[1]).then_some(Rect {
             left: c.left,
             top: c.bottom,
             right: c.right,
@@ -232,30 +243,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Some([horizontal, vertical, corner])
     }
 
-    /// WM_NCHITTEST 点在显示着的滚动条上答 HTVSCROLL、HTHSCROLL（文档「WM_NCHITTEST」）；两条中间空着的那个角，
-    /// 能拖大小的窗口答 HTBOTTOMRIGHT（真 Windows 的 `Window/he_scroll_*`）；不在答 None
+    /// WM_NCHITTEST 点在滚动条上答什么（文档「WM_NCHITTEST」，[`base_nt::window::bar_hit`]；真 Windows 的 `Window/he_scroll_*`、
+    /// `ScrollSmall/*`）；不在答 None。没让出地方的在客户区里头，问客户区以前先问它
     pub(super) fn scroll_hit(&self, hwnd: u64, x: i32, y: i32) -> Option<i64> {
-        const HTBOTTOMRIGHT: i64 = 17;
-        let (window, style) = self.windows.with(hwnd, |w| (w.window, w.style))?;
-        let (x, y) = (x - window.left, y - window.top);
-        let rects = self.scroll_bar_rects(hwnd)?;
-        let inside = |r: &Option<Rect>| r.is_some_and(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom);
-        if inside(&rects[1]) {
-            Some(HTVSCROLL)
-        } else if inside(&rects[0]) {
-            Some(HTHSCROLL)
-        } else if inside(&rects[2]) && style & base_nt::window::WS_THICKFRAME != 0 {
-            Some(HTBOTTOMRIGHT)
-        } else {
-            None
-        }
+        use base_nt::window::*;
+        let bars = |w: &mut Window| w.style & (WS_VSCROLL | WS_HSCROLL) != 0;
+        self.windows.with(hwnd, bars).filter(|&has| has)?;
+        let menu = self.window_menu(hwnd).is_some();
+        self.windows.with(hwnd, |w| bar_hit(w.style, &w.client, bars_fit(w.style, w.ex_style, menu, w.window), x, y))?
     }
 
     /// 画显示着的滚动条（DefWindowProc 的 WM_NCPAINT、SetScrollInfo 要重画时）：槽、两头的箭头按钮、滑块、两条都有时的右下角
-    pub(super) fn draw_scroll_bars(&self, hwnd: u32) {
+    /// 只画在 `part` 里（[`Self::frame_part`]）
+    pub(super) fn draw_scroll_bars(&self, hwnd: u32, part: &base_nt::region::Region) {
         let pieces = self.scroll_pieces(hwnd);
         if !pieces.is_empty() {
-            self.fill_window(hwnd, &pieces);
+            self.fill_window(hwnd, Some(part), &pieces);
         }
     }
 

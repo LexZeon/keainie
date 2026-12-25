@@ -1,0 +1,11 @@
+Focus/hide	at=k msgs: k:0018 k:0047 k:0008(m) m:0007(k) focus=m active=t
+Focus/hide_pos	at=k msgs: k:0047 focus=k active=t
+Focus/hide_parent	at=k msgs: m:0018 m:0047 focus=k active=t
+Focus/destroy	at=k msgs: k:0018 k:0047 k:0008(m) m:0007(k) k:0002 k:0082 focus=m active=t
+Focus/destroy_parent	at=k msgs: m:0018 m:0047 m:0002 k:0008(m) m:0007(k) k:0002 m:0008(t) t:0007(m) k:0082 m:0082 focus=t active=t
+Focus/destroy_hidden	at=k msgs: k:0008(m) m:0007(k) k:0002 k:0082 focus=m active=t
+Focus/disable_parent	at=k msgs: m:000a focus=k active=t
+Focus/disabled_parent_destroy	at=k msgs: k:0018 k:0047 k:0002 k:0082 focus=0 active=t
+Focus/orphan	at=k msgs: k:0018 k:0047 k:0008(m) m:0007(k) k:0047 k:0018 k:0047 focus=m active=t
+Focus/top_hide	at=k msgs: t:0018 t:0047 k:0008(0) focus=0 active=0
+Focus/top_destroy	at=k msgs: t:0047 k:0008(0) t:0002 m:0002 k:0002 k:0082 m:0082 t:0082 focus=0 active=0

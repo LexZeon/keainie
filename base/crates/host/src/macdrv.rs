@@ -100,6 +100,12 @@ struct Record {
 
 /// 第 2 项。Wine 对不认得的窗口答空指针，DXMT 不查就读第 4 项会崩：这里给一份视图都空着的记录，DXMT 接着说建不了视图
 extern "C" fn get_win_data(hwnd: u64) -> *mut Record {
+    if cocoa::headless() {
+        // 没有 Mac 窗口：客户区视图那一格放窗口句柄，建图层时（[`create_metal_view`]）拿它记住是谁的
+        let client = hwnd as u32 as usize as cocoa::Id;
+        let none = std::ptr::null_mut();
+        return Box::into_raw(Box::new(Record { hwnd, window: none, view: none, client, keep: None }));
+    }
     let keep = PROVIDER.read().unwrap_or_else(PoisonError::into_inner).as_ref().and_then(|find| find(hwnd as u32));
     let (window, client) =
         keep.as_ref().map_or((std::ptr::null_mut(), std::ptr::null_mut()), |w| (w.window(), w.client()));
@@ -114,17 +120,45 @@ extern "C" fn release_win_data(record: *mut Record) {
     }
 }
 
-/// 第 7 项
+/// 第 7 项。不开窗口时答的「视图」就是图层自己（[`cocoa::offscreen`]），DXMT 只拿它换图层、拆的时候还回来
 extern "C" fn create_metal_view(parent: cocoa::Id, device: cocoa::Id) -> cocoa::Id {
+    if cocoa::headless() {
+        // 安全：device 是调用方（DXMT、OpenGL 的上屏）手里还活着的 Metal 设备
+        return unsafe { cocoa::offscreen::create(parent as usize as u32, device) };
+    }
     cocoa::create_metal_view(parent, device)
 }
 
 /// 第 8 项
 extern "C" fn get_metal_layer(view: cocoa::Id) -> cocoa::Id {
+    if cocoa::headless() {
+        return view;
+    }
     cocoa::metal_layer(view)
 }
 
 /// 第 9 项
 extern "C" fn release_metal_view(view: cocoa::Id) {
+    if cocoa::headless() {
+        return cocoa::offscreen::release(view);
+    }
     cocoa::release_metal_view(view);
+}
+
+/// 给底座自己的 OpenGL（[`crate::opengl`]）在窗口的客户区上建图层，和给 DXMT 的是同一条路。答（视图，图层），视图用
+/// [`remove_layer`] 拆。窗口在 Mac 上没有那一半的（子窗口）答 None
+pub fn layer_on(hwnd: u32, device: cocoa::Id) -> Option<(cocoa::Id, cocoa::Id)> {
+    let record = get_win_data(hwnd.into());
+    // 安全：刚借的记录，下面才还
+    let view = create_metal_view(unsafe { (*record).client }, device);
+    release_win_data(record);
+    if view.is_null() {
+        return None;
+    }
+    Some((view, get_metal_layer(view)))
+}
+
+/// 拆掉 [`layer_on`] 建的
+pub fn remove_layer(view: cocoa::Id) {
+    release_metal_view(view);
 }

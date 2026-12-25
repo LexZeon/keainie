@@ -12,11 +12,13 @@ use std::cell::Cell;
 thread_local! {
     /// 回调里调了 `NtCallbackReturn`：带回去的状态、数据
     static RETURNING: Cell<Option<(u32, Vec<u8>)>> = const { Cell::new(None) };
+    /// 现在开的回调算不算进 [`base_nt::window::CALLBACKS_MOST`]（[`uncounted`]）
+    static UNCOUNTED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// 在回答系统调用的时候开 `id` 号回调：从 ntdll.dll 的 `KiUserCallbackDispatcher` 开始执行，交给它 `arguments`，
 /// 等程序带回状态和数据。不在回答系统调用、底座没有接 ntdll.dll 的回调入口、或者在 arm64 上，答 `STATUS_NOT_IMPLEMENTED`；
-/// 程序的栈放不下，答 `STATUS_STACK_OVERFLOW`。
+/// 程序的栈放不下、已经套到顶了（[`base_nt::window::CALLBACKS_MOST`]），答 `STATUS_STACK_OVERFLOW`。
 /// 线程在回调里结束了（或者已经在结束），答 `STATUS_THREAD_IS_TERMINATING`：照常收尾、放掉拿着的东西，从这次系统调用回去，
 /// 不要再开回调；最外面那次系统调用回答完线程才结束（ADR 0229 后来）。
 ///
@@ -37,6 +39,34 @@ pub fn active() -> bool {
     return crate::thread::in_callback();
     #[cfg(not(target_arch = "x86_64"))]
     false
+}
+
+/// 这条线程开着的回调套到顶了（[`base_nt::window::CALLBACKS_MOST`]）：再开一个开不了
+pub fn full() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return !UNCOUNTED.get() && crate::thread::callbacks_open() >= base_nt::window::CALLBACKS_MOST;
+    #[cfg(not(target_arch = "x86_64"))]
+    false
+}
+
+/// `work` 里开的回调不算进最多几个里（真 Windows 在程序那一侧直接调窗口过程、不经过系统的那几样）；回调里程序再进来的照样算
+pub fn uncounted<R>(work: impl FnOnce() -> R) -> R {
+    let before = UNCOUNTED.replace(true);
+    let result = work();
+    UNCOUNTED.set(before);
+    result
+}
+
+/// 要开一个回调了：算不算。先记回「算」，回调里程序再进系统调用从头来；回来以后照原样放回去
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn count_from_here() -> bool {
+    !UNCOUNTED.replace(false)
+}
+
+/// 见 [`count_from_here`]
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn counted_again(counted: bool) {
+    UNCOUNTED.set(!counted);
 }
 
 /// 这条线程在回调里结束了自己（ExitThread），正一层层往回走（ADR 0232）：最外面那次系统调用回答完才真的结束，

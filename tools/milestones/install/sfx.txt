@@ -1,0 +1,5 @@
+;!@Install@!UTF-8!
+Title="捏捏演示"
+BeginPrompt="要装捏捏演示吗？"
+RunProgram="demo64.exe /report C:\\Users\\Public\\nienie-sfx.txt 自解压 \"带 空格\""
+;!@InstallEnd@!

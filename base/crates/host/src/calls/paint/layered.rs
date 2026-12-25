@@ -228,7 +228,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let whole = Rect { left: 0, top: 0, right: client.width(), bottom: client.height() };
             self.windows.with(u64::from(hwnd), |w| {
                 w.update.invalidate(whole, true);
-                w.update.frame = true;
+                w.update.owe_whole_frame();
             });
             self.sync_paint(hwnd);
             self.invalidate_children(hwnd);
@@ -367,6 +367,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     Some(look.shown(*pixel, (x, y), size))
                 });
             });
+            if crate::cocoa::headless() {
+                // D3D 画的在客户区最上面，撑满（图层平常也是这样摆的）；子窗口的盖住父窗口的
+                for hwnd in std::iter::once(top).chain(self.windows.descendants(top, None)) {
+                    let client = self.windows.with(u64::from(hwnd), |w| w.client).filter(|_| self.visible(hwnd.into()));
+                    let (Some(client), Some((wide, high, pixels))) = (client, crate::cocoa::offscreen::picture(hwnd))
+                    else {
+                        continue;
+                    };
+                    let (w, h) = (client.width().max(1) as usize, client.height().max(1) as usize);
+                    put(client, &|x, y| pixels.get(y as usize * high / h * wide + x as usize * wide / w).copied());
+                }
+            }
         }
         out
     }

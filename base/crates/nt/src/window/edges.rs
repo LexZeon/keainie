@@ -87,19 +87,22 @@ pub fn hit_edges(style: u32, ex_style: u32, window: Rect, x: i32, y: i32) -> i64
             _ => three(across, (wide, wide), sides),
         };
     }
-    // 没有标题栏的，角从边框往里再 22（SM_CYSIZE），上下左右都一样
+    // 没有标题栏的，角从边框往里再 22（SM_CYSIZE），上下左右都一样；小得两头的角挨到一起的，先认左边、上边
+    // （`ScrollSmall/thick_v_30x60`、`thick_v_60x30`）
     let long = system_metric(31, &Screen::FALLBACK);
-    if top < high {
-        three(across, (wide + long, wide + long), [HTTOPLEFT, HTTOP, HTTOPRIGHT])
-    } else if bottom < high {
-        three(across, (wide + long, wide + long), corners)
+    let [left, middle, right] = match (top, bottom) {
+        (top, _) if top < high + long => [HTTOPLEFT, HTTOP, HTTOPRIGHT],
+        (_, bottom) if bottom < high + long => corners,
+        _ => sides,
+    };
+    if top < high || bottom < high {
+        three(across, (wide + long, wide + long), [left, middle, right])
+    } else if across.0 >= wide && across.1 >= wide {
+        HTBORDER
+    } else if across.0 < wide + long {
+        left
     } else {
-        let sides = match (top, bottom) {
-            (top, _) if top < high + long => [HTTOPLEFT, HTBORDER, HTTOPRIGHT],
-            (_, bottom) if bottom < high + long => [HTBOTTOMLEFT, HTBORDER, HTBOTTOMRIGHT],
-            _ => sides,
-        };
-        three(across, (wide, wide), sides)
+        right
     }
 }
 
@@ -127,6 +130,31 @@ mod tests {
             }
         }
         runs.iter().map(|(hit, count)| format!("{hit}x{count}")).collect::<Vec<_>>().join(" ")
+    }
+
+    /// 小得两头的角挨到一起的，先认左边、上边（真 Windows 2025 的 `ScrollSmall/*`）
+    #[test]
+    fn a_small_thick_frame_prefers_left_and_top() {
+        let walk = |width: i32, height: i32, point: &dyn Fn(i32) -> (i32, i32), n: i32| {
+            let window = Rect { left: 0, top: 0, right: width, bottom: height };
+            let mut runs: Vec<(i64, i32)> = Vec::new();
+            for (x, y) in (0..n).map(point) {
+                let hit = hit_edges(THICK, 0, window, x, y);
+                match runs.last_mut() {
+                    Some((was, count)) if *was == hit => *count += 1,
+                    _ => runs.push((hit, 1)),
+                }
+            }
+            runs
+        };
+        let (row, column) = (|y| move |x| (x, y), |x| move |y| (x, y));
+        assert_eq!(walk(60, 30, &row(27), 60), [(13, 29), (12, 2), (14, 29)]);
+        assert_eq!(walk(60, 30, &row(29), 60), [(16, 29), (15, 2), (17, 29)]);
+        assert_eq!(walk(60, 30, &column(6), 30), [(13, 29), (16, 1)]);
+        assert_eq!(walk(60, 30, &column(30), 30), [(12, 7), (18, 16), (12, 6), (15, 1)]);
+        assert_eq!(walk(30, 60, &row(30), 30), [(10, 7), (18, 16), (10, 6), (11, 1)]);
+        assert_eq!(walk(30, 60, &column(27), 60), [(13, 29), (10, 2), (16, 29)]);
+        assert_eq!(walk(100, 80, &row(40), 100), [(10, 7), (18, 86), (11, 7)]);
     }
 
     /// 真 Windows 2025 的 `Window/he_*`：样式、扩展样式、哪一行（y）哪一列（x）、答案

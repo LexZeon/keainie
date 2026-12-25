@@ -196,6 +196,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         use base_nt::window::*;
         let hwnd = u64::from(full);
         let Some((window, parent)) = self.windows.with(hwnd, |w| (w.window, w.parent)) else { return };
+        self.announce_window(base_nt::win_event::EVENT_OBJECT_PARENTCHANGE, full);
         let origin = |p: u32| match p {
             0 => Some((0, 0)),
             p => self.windows.with(u64::from(p), |w| (w.client.left, w.client.top)),

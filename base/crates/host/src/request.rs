@@ -76,12 +76,15 @@ pub fn program_block(iosb: u64) -> u64 {
 /// 状态最后写：别的线程只看它就知道做完了没有（文档「HasOverlappedIoCompleted」）
 pub fn put_block(at: u64, status: Status, information: u64) {
     let memory = ProgramMemory::new();
-    if base_nt::wow::is_on() {
-        memory.write(at + 4, &(information as u32).to_ne_bytes());
-    } else {
-        memory.write(at + 8, &information.to_ne_bytes());
+    for (field, value, size) in block_writes(base_nt::wow::is_on(), status, information) {
+        memory.write(at + field, &value.to_ne_bytes()[..size]);
     }
-    memory.write(at, &status.0.to_ne_bytes());
+}
+
+/// [`put_block`] 依次写哪几格：离开头多远、写什么、几个字节
+fn block_writes(narrow: bool, status: Status, information: u64) -> [(u64, u64, usize); 2] {
+    let size = if narrow { 4 } else { 8 };
+    [(size as u64, information, size), (0, status.0.into(), 4)]
 }
 
 /// 一次请求做完以后要告诉谁
@@ -175,6 +178,27 @@ mod tests {
     fn only_the_last_one_wakes_everyone() {
         let waiting = AtomicUsize::new(3);
         assert_eq!([(); 3].map(|()| was_last(&waiting)), [false, false, true]);
+    }
+
+    /// 状态最后写：别的线程看着它，见到做完了就去读长度。32 位的两格各 4 个字节，不碰后面的
+    #[test]
+    fn the_status_is_written_last() {
+        let written = |narrow| {
+            let mut block = [0xcc; 16];
+            for (field, value, size) in block_writes(narrow, Status::BUFFER_OVERFLOW, 0x1_0000_0002) {
+                block[field as usize..][..size].copy_from_slice(&value.to_ne_bytes()[..size]);
+            }
+            block
+        };
+        let status = Status::BUFFER_OVERFLOW.0.to_ne_bytes();
+        let mut wide = [0xcc; 16];
+        wide[..4].copy_from_slice(&status);
+        wide[8..].copy_from_slice(&0x1_0000_0002u64.to_ne_bytes());
+        let mut narrow = [0xcc; 16];
+        narrow[..4].copy_from_slice(&status);
+        narrow[4..8].copy_from_slice(&2u32.to_ne_bytes());
+        assert_eq!((written(false), written(true)), (wide, narrow));
+        assert_eq!([false, true].map(|narrow| block_writes(narrow, Status(0), 0)[1].0), [0, 0]);
     }
 
     struct Setup {

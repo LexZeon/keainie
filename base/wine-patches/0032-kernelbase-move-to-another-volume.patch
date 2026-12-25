@@ -1,0 +1,89 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase: Move a read-only file to another volume, delete at once.
+
+"If the file is successfully copied to a different volume and the original file
+is unable to be deleted, the function succeeds leaving the source file intact"
+(MoveFileWithProgressW). It failed, so the caller thought that nothing had
+happened while the copy was there. A read-only file could never be moved to
+another volume; on Windows it can, and it stays read-only.
+
+DeleteFileW and RemoveDirectoryW free the name at once when somebody else has
+the file open and shares it for deleting (FILE_DISPOSITION_POSIX_SEMANTICS), as
+Windows Server 2025 does. The name was taken until the last handle
+was closed: a file that had been moved to another volume could not be brought
+back, and no new one could be made there.
+
+Checked against Windows Server 2025 (tools/milestones/install/keep.c,
+tools/nt-answers/deleting.c).
+---
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -1096,6 +1096,24 @@
+ 
+     if (!(pathW = file_name_AtoW( path, FALSE ))) return FALSE;
+     return DeleteFileW( pathW );
++}
++
++
++/* The name goes when this handle is closed, also when somebody else still has the file open and allows that: a new file
++ * can be made there at once (FILE_DISPOSITION_INFORMATION_EX, FILE_DISPOSITION_POSIX_SEMANTICS). This is what Windows
++ * Server 2025 does for DeleteFileW and RemoveDirectoryW. File systems that cannot do it get the old way. */
++static NTSTATUS delete_by_handle( HANDLE handle )
++{
++    FILE_DISPOSITION_INFORMATION_EX info_ex = { FILE_DISPOSITION_DELETE | FILE_DISPOSITION_POSIX_SEMANTICS };
++    FILE_DISPOSITION_INFORMATION info = { TRUE };
++    IO_STATUS_BLOCK io;
++    NTSTATUS status;
++
++    status = NtSetInformationFile( handle, &io, &info_ex, sizeof(info_ex), FileDispositionInformationEx );
++    if (status == STATUS_INVALID_PARAMETER || status == STATUS_INVALID_INFO_CLASS || status == STATUS_NOT_SUPPORTED
++        || status == STATUS_INVALID_DEVICE_REQUEST || status == STATUS_NOT_IMPLEMENTED)
++        status = NtSetInformationFile( handle, &io, &info, sizeof(info), FileDispositionInformation );
++    return status;
+ }
+ 
+ 
+@@ -1121,8 +1139,12 @@
+     InitializeObjectAttributes( &attr, &nameW, OBJ_CASE_INSENSITIVE, 0, NULL );
+     status = NtCreateFile( &hFile, SYNCHRONIZE | DELETE, &attr, &io, NULL, 0,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
+-                           FILE_DELETE_ON_CLOSE | FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT, NULL, 0 );
+-    if (status == STATUS_SUCCESS) status = NtClose(hFile);
++                           FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT, NULL, 0 );
++    if (status == STATUS_SUCCESS)
++    {
++        status = delete_by_handle( hFile );
++        NtClose( hFile );
++    }
+ 
+     RtlFreeUnicodeString( &nameW );
+     return set_ntstatus( status );
+@@ -2680,7 +2702,17 @@
+         if (!CopyFileExW( source, dest, progress, param, NULL,
+                           flag & MOVEFILE_REPLACE_EXISTING ? 0 : COPY_FILE_FAIL_IF_EXISTS ))
+             return FALSE;
+-        return DeleteFileW( source );
++        /* "If the file is successfully copied to a different volume and the original file is unable to be deleted, the
++         * function succeeds leaving the source file intact." A read-only one can be, Windows does. */
++        if (!DeleteFileW( source ))
++        {
++            DWORD attributes = GetFileAttributesW( source );
++
++            if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_READONLY)
++                && SetFileAttributesW( source, attributes & ~FILE_ATTRIBUTE_READONLY ) && !DeleteFileW( source ))
++                SetFileAttributesW( source, attributes );
++        }
++        return TRUE;
+     }
+ 
+     NtClose( source_handle );
+@@ -3747,8 +3779,7 @@
+ 
+     if (!status)
+     {
+-        FILE_DISPOSITION_INFORMATION info = { TRUE };
+-        status = NtSetInformationFile( handle, &io, &info, sizeof(info), FileDispositionInformation );
++        status = delete_by_handle( handle );
+         NtClose( handle );
+     }
+     return set_ntstatus( status );

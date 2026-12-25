@@ -9,8 +9,14 @@ use base_nt::gdi::{self, Object};
 
 use crate::wine;
 
-/// 要写进程序内存的一项：在哪、24 个字节
+/// 要写进程序内存的一项：在哪、24 个字节。只能在拿着这张表的锁时写：放了锁再写，别的线程正好把同一格删了、又建了新的，
+/// 会互相盖掉（`Race/*`，tools/nt-answers/gdirace.c）
 pub type Write = (u64, [u8; 24]);
+
+/// 空出来、还没给别人用的一格：第几项、上次用到第几代（[`Table::remove`]、[`Table::reuse`]）
+#[derive(Debug, PartialEq, Eq)]
+#[must_use = "收拾完要还给表（Table::reuse）"]
+pub struct Vacated(u32, u8);
 
 pub struct Table {
     /// 表在程序内存里的地址
@@ -61,17 +67,23 @@ impl Table {
         Some((wine::gdi_handle(slot, unique), (self.at + u64::from(slot) * wine::GDI_ENTRY_SIZE, entry)))
     }
 
-    /// 拿掉 `handle`（[`Table::add`] 放进来的）：答它和要写的那一项（全是 0，空着）；认不得的、库存的、系统颜色画刷答 None
-    pub fn remove(&mut self, handle: u32) -> Option<(Object, Write)> {
-        self.find(handle)?;
+    /// 拿掉 `handle`（[`Table::add`] 放进来的）：答它、空出来的那一格和要写的那一项（全是 0，空着）；认不得的、库存的、
+    /// 系统颜色画刷答 None。那一格要等 [`Table::reuse`] 才给别人用：底座别处照格子记着的（位图的像素、区域的形状）先收拾好
+    pub fn remove(&mut self, handle: u32) -> Option<(Object, Vacated, Write)> {
         let slot = handle & 0xffff;
-        let (unique, _) = self.objects[&slot];
+        let (_, full) = self.find_full(handle)?;
+        let unique = (full >> 16) as u16;
         if unique & 0x80 != 0 || self.sys_brushes.values().any(|&h| h & 0xffff == slot) {
             return None;
         }
         let (_, object) = self.objects.remove(&slot)?;
-        self.free.push((slot, (unique >> 8) as u8));
-        Some((object, (self.at + u64::from(slot) * wine::GDI_ENTRY_SIZE, [0; 24])))
+        let write = (self.at + u64::from(slot) * wine::GDI_ENTRY_SIZE, [0; 24]);
+        Some((object, Vacated(slot, (unique >> 8) as u8), write))
+    }
+
+    /// [`Table::remove`] 空出来的那一格收拾好了，可以给新的对象用
+    pub fn reuse(&mut self, Vacated(slot, generation): Vacated) {
+        self.free.push((slot, generation));
     }
 
     /// 改一个对象（区域换了矩形）；认不得的答 false
@@ -90,16 +102,20 @@ impl Table {
 
     /// 句柄的完整写法（高 16 位是这一项的 Unique）；认不得的答 None
     pub fn full(&self, handle: u32) -> Option<u32> {
-        self.find(handle)?;
-        let slot = handle & 0xffff;
-        Some(wine::gdi_handle(slot, self.objects[&slot].0))
+        self.find_full(handle).map(|(_, full)| full)
     }
 
     /// 句柄是哪个对象：照 gdi32 的认法（Wine 的 handle_entry），高 16 位是 0 或者和这一项的 Unique 一样
     pub fn find(&self, handle: u32) -> Option<Object> {
-        let (unique, object) = self.objects.get(&(handle & 0xffff))?;
+        self.find_full(handle).map(|(object, _)| object)
+    }
+
+    /// 同 [`Table::find`]，完整的句柄（[`Table::full`]）一起答
+    pub fn find_full(&self, handle: u32) -> Option<(Object, u32)> {
+        let slot = handle & 0xffff;
+        let (unique, object) = self.objects.get(&slot)?;
         let high = (handle >> 16) as u16;
-        (high == 0 || high == *unique).then_some(*object)
+        (high == 0 || high == *unique).then(|| (*object, wine::gdi_handle(slot, *unique)))
     }
 
     /// 第 `index` 号系统颜色的画刷：答句柄和要写的那一项（第一次要时才有）；超范围的、表满了的答 None
@@ -185,7 +201,9 @@ mod tests {
                 table.find(handle).map(|object| (object.kind(), object.size(), object.bytes())),
                 Some((kind, 0, None))
             );
-            assert!(table.remove(handle).is_some() && table.find(handle).is_none());
+            let (_, spot, _) = table.remove(handle).unwrap();
+            assert!(table.find(handle).is_none());
+            table.reuse(spot);
         }
     }
 
@@ -200,10 +218,13 @@ mod tests {
         assert_eq!(&entry[16..24], &0x7777_0000u64.to_le_bytes());
         assert_eq!(table.find(dc), Some(Object::Dc));
         assert_eq!(table.full(dc & 0xffff), Some(dc));
-        let (gone, (_, blank)) = table.remove(dc).unwrap();
+        let (gone, spot, (_, blank)) = table.remove(dc).unwrap();
         assert_eq!((gone, blank), (Object::Dc, [0; 24]));
         assert_eq!(table.find(dc), None);
         assert_eq!(table.remove(dc), None, "删两次");
+        let (other, _) = table.add(Object::Dc, 0).unwrap();
+        assert_ne!(other & 0xffff, dc & 0xffff, "还没收拾好的一格不给别人");
+        table.reuse(spot);
         let (again, _) = table.add(Object::Dc, 0).unwrap();
         assert_eq!(again & 0xffff, dc & 0xffff, "空出来的项再用");
         assert_eq!(again >> 16, 0x0201, "第二代");

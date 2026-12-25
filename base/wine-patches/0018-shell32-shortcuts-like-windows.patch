@@ -1,0 +1,457 @@
+From: Keainie contributors
+Subject: [PATCH] shell32: Write and run shortcuts like Windows.
+
+An installer's shortcut to a folder whose name the ANSI code page cannot
+hold came back as "????" and could not be opened. [MS-SHLLINK] 2.3 has room
+for the same path in UTF-16; it is now written when it is needed, and read
+first when it is there. The window state is read back, strings have no
+terminating nul (2.4), the relative path and the attributes, times and size
+of the target are stored, and GetFlags answers what the file will say.
+
+Saving a shortcut or changing a file type no longer starts winemenubuilder:
+the base shows programs on the Mac side by itself, and one process per
+shortcut slowed installers.
+
+ShellExecuteEx with SEE_MASK_NOCLOSEPROCESS returned no process for a
+shortcut, so programs that wait for what they opened did not wait.
+
+Checked against Windows Server 2025 (tools/milestones/install/look.c).
+---
+--- a/dlls/shell32/changenotify.c
++++ b/dlls/shell32/changenotify.c
+@@ -416,11 +416,6 @@
+     SHFree(Pidls[0]);
+     SHFree(Pidls[1]);
+ 
+-    if (wEventId & SHCNE_ASSOCCHANGED)
+-    {
+-        TRACE("refreshing file type associations\n");
+-        run_winemenubuilder( L" -a" );
+-    }
+ }
+ 
+ /*************************************************************************
+--- a/dlls/shell32/shell32_main.h
++++ b/dlls/shell32/shell32_main.h
+@@ -118,6 +118,7 @@
+ HRESULT WINAPI new_menu_create(IUnknown *outer, REFIID iid, void **out);
+ 
+ HRESULT IShellLink_ConstructFromFile(IUnknown * pUnkOuter, REFIID riid, LPCITEMIDLIST pidl, IUnknown **ppv);
++HRESULT shelllink_invoke_command(IContextMenu *menu, LPCMINVOKECOMMANDINFO ici, ULONG mask, HANDLE *process);
+ 
+ LPEXTRACTICONA	IExtractIconA_Constructor(LPCITEMIDLIST);
+ LPEXTRACTICONW	IExtractIconW_Constructor(LPCITEMIDLIST);
+--- a/dlls/shell32/shelllink.c
++++ b/dlls/shell32/shelllink.c
+@@ -94,8 +94,13 @@
+     DWORD  dwLocalPathOfs;
+     DWORD  dwNetworkVolTableOfs;
+     DWORD  dwFinalPathOfs;
++    /* [MS-SHLLINK] 2.3: only there if dwHeaderSize is at least 0x24 */
++    DWORD  dwLocalPathOfsW;
++    DWORD  dwFinalPathOfsW;
+ } LOCATION_INFO;
+ 
++#define LOCATION_INFO_SIZE_A FIELD_OFFSET(LOCATION_INFO, dwLocalPathOfsW)
++
+ typedef struct _LOCAL_VOLUME_INFO
+ {
+     DWORD dwSize;
+@@ -323,21 +328,16 @@
+     return ret;
+ }
+ 
+-static BOOL StartLinkProcessor( LPCOLESTR szLink )
++/* Windows stores where the target is, seen from the folder the link is saved in */
++static void ShellLink_UpdateRelativePath( IShellLinkImpl *This, const WCHAR *link )
+ {
+-    LONG len;
+-    LPWSTR buffer;
+-    BOOL ret;
++    WCHAR full[MAX_PATH], relative[MAX_PATH];
++    DWORD len = GetFullPathNameW( link, ARRAY_SIZE(full), full, NULL );
+ 
+-    len = (lstrlenW( szLink ) + 7) * sizeof(WCHAR);
+-    buffer = malloc( len );
+-    if( !buffer )
+-        return FALSE;
+-
+-    swprintf( buffer, len, L" -w \"%s\"", szLink );
+-    ret = run_winemenubuilder( buffer );
+-    free( buffer );
+-    return ret;
++    if (!This->sPath || !len || len >= ARRAY_SIZE(full)) return;
++    if (!PathRelativePathToW( relative, full, 0, This->sPath, 0 )) return;
++    free( This->sPathRel );
++    This->sPathRel = wcsdup( relative );
+ }
+ 
+ static HRESULT WINAPI IPersistFile_fnSave(IPersistFile* iface, LPCOLESTR pszFileName, BOOL fRemember)
+@@ -356,6 +356,8 @@
+         pszFileName = This->filepath;
+         fRemember = FALSE;
+     }
++
++    ShellLink_UpdateRelativePath( This, pszFileName );
+ 
+     r = SHCreateStreamOnFileW( pszFileName, STGM_READWRITE | STGM_CREATE | STGM_SHARE_DENY_WRITE, &stm );
+     if( SUCCEEDED( r ) )
+@@ -365,8 +367,6 @@
+ 
+         if( SUCCEEDED( r ) )
+ 	{
+-            StartLinkProcessor( pszFileName );
+-
+             if (fRemember)
+             {
+                 /* update file path */
+@@ -627,7 +627,7 @@
+         return r;
+ 
+     loc = (LOCATION_INFO*) p;
+-    if (loc->dwTotalSize < sizeof(LOCATION_INFO))
++    if (loc->dwTotalSize < LOCATION_INFO_SIZE_A)
+     {
+         free( p );
+         return E_FAIL;
+@@ -647,6 +647,24 @@
+     n = loc->dwLocalPathOfs;
+     if( n && (n < loc->dwTotalSize) )
+         *path = Stream_LoadPath( &p[n], loc->dwTotalSize - n );
++
++    /* the same path again, without the characters lost to the ANSI code page */
++    if( loc->dwHeaderSize >= sizeof(*loc) && loc->dwTotalSize >= sizeof(*loc) &&
++        (n = loc->dwLocalPathOfsW) && (n < loc->dwTotalSize) )
++    {
++        size_t i, max = (loc->dwTotalSize - n) / sizeof(WCHAR);
++        const WCHAR *src = (const WCHAR *)&p[n];
++        WCHAR *wide;
++
++        for (i = 0; i < max && src[i]; i++) ;
++        if (i && (wide = malloc( (i + 1) * sizeof(WCHAR) )))
++        {
++            memcpy( wide, src, i * sizeof(WCHAR) );
++            wide[i] = 0;
++            free( *path );
++            *path = wide;
++        }
++    }
+ 
+     TRACE("type %ld serial %08lx name %s path %s\n", volume->type,
+           volume->serial, debugstr_w(volume->label), debugstr_w(*path));
+@@ -765,6 +783,8 @@
+         
+     This->wHotKey = hdr.wHotKey;
+     This->iIcoNdx = hdr.nIcon;
++    /* [MS-SHLLINK] 2.1: anything but these three means SW_SHOWNORMAL */
++    This->iShowCmd = hdr.fStartup == SW_SHOWMAXIMIZED || hdr.fStartup == SW_SHOWMINNOACTIVE ? hdr.fStartup : SW_SHOWNORMAL;
+     FileTimeToSystemTime (&hdr.CreationTime, &This->CreationTime);
+     FileTimeToSystemTime (&hdr.AccessTime, &This->AccessTime);
+     FileTimeToSystemTime (&hdr.WriteTime, &This->WriteTime);
+@@ -874,12 +894,12 @@
+ /************************************************************************
+  * Stream_WriteString
+  *
+- * Helper function for IPersistStream_Save. Writes a unicode string 
+- *  with terminating nul byte to a stream, preceded by the its length.
++ * Helper function for IPersistStream_Save. Writes a unicode string to a
++ *  stream, preceded by its length. There is no terminating nul ([MS-SHLLINK] 2.4).
+  */
+ static HRESULT Stream_WriteString( IStream* stm, LPCWSTR str )
+ {
+-    USHORT len = lstrlenW( str ) + 1;
++    USHORT len = lstrlenW( str );
+     DWORD count;
+     HRESULT r;
+ 
+@@ -903,12 +923,15 @@
+  *
+  * FIXME: One day we might want to write the network volume information
+  *        and the final path.
+- *        Figure out how Windows deals with unicode paths here.
++ *
++ * A path the ANSI code page cannot hold is written a second time in UTF-16,
++ * and the header is longer to say where ([MS-SHLLINK] 2.3).
+  */
+ static HRESULT Stream_WriteLocationInfo( IStream* stm, LPCWSTR path,
+                                          volume_info *volume )
+ {
+-    DWORD total_size, path_size, volume_info_size, label_size, final_path_size;
++    DWORD total_size, path_size, volume_info_size, label_size, final_path_size, header_size, wide_size = 0;
++    WCHAR *back;
+     LOCAL_VOLUME_INFO *vol;
+     LOCATION_INFO *loc;
+     LPSTR szLabel, szPath, szFinalPath;
+@@ -924,23 +947,49 @@
+                                      NULL, 0, NULL, NULL );
+     volume_info_size = sizeof *vol + label_size;
+     final_path_size = 1;
+-    total_size = sizeof *loc + volume_info_size + path_size + final_path_size;
++    header_size = LOCATION_INFO_SIZE_A;
+ 
++    szPath = malloc( path_size );
++    back = malloc( path_size * sizeof(WCHAR) );
++    if (!szPath || !back)
++    {
++        free( szPath );
++        free( back );
++        return E_OUTOFMEMORY;
++    }
++    WideCharToMultiByte( CP_ACP, 0, path, -1, szPath, path_size, NULL, NULL );
++    if (!MultiByteToWideChar( CP_ACP, 0, szPath, -1, back, path_size ) || wcscmp( back, path ))
++    {
++        header_size = sizeof(*loc);
++        wide_size = (lstrlenW( path ) + 1) * sizeof(WCHAR);
++    }
++    free( szPath );
++    free( back );
++
++    total_size = header_size + volume_info_size + path_size + final_path_size;
++    if (wide_size) total_size = ((total_size + 1) & ~1) + wide_size + sizeof(WCHAR);
++
+     /* create pointers to everything */
+-    loc = calloc(1, total_size);
+-    vol = (LOCAL_VOLUME_INFO*) &loc[1];
++    if (!(loc = calloc(1, total_size))) return E_OUTOFMEMORY;
++    vol = (LOCAL_VOLUME_INFO*) ((char *)loc + header_size);
+     szLabel = (LPSTR) &vol[1];
+     szPath = &szLabel[label_size];
+     szFinalPath = &szPath[path_size];
+ 
+     /* fill in the location information header */
+     loc->dwTotalSize = total_size;
+-    loc->dwHeaderSize = sizeof (*loc);
++    loc->dwHeaderSize = header_size;
+     loc->dwFlags = 1;
+-    loc->dwVolTableOfs = sizeof (*loc);
+-    loc->dwLocalPathOfs = sizeof (*loc) + volume_info_size;
++    loc->dwVolTableOfs = header_size;
++    loc->dwLocalPathOfs = header_size + volume_info_size;
+     loc->dwNetworkVolTableOfs = 0;
+-    loc->dwFinalPathOfs = sizeof (*loc) + volume_info_size + path_size;
++    loc->dwFinalPathOfs = header_size + volume_info_size + path_size;
++    if (wide_size)
++    {
++        loc->dwLocalPathOfsW = total_size - wide_size - sizeof(WCHAR);
++        loc->dwFinalPathOfsW = total_size - sizeof(WCHAR);
++        memcpy( (char *)loc + loc->dwLocalPathOfsW, path, wide_size );
++    }
+ 
+     /* fill in the volume information */
+     vol->dwSize = volume_info_size;
+@@ -986,6 +1035,32 @@
+     return IStream_Write( stm, buffer, buffer->dbh.cbSize, &count );
+ }
+ 
++/* what is in the link, and so in the file */
++static DWORD ShellLink_Flags( const IShellLinkImpl *This )
++{
++    DWORD flags = SLDF_UNICODE;   /* strings are in unicode */
++
++    if( This->pPidl )
++        flags |= SLDF_HAS_ID_LIST;
++    if( This->sPath )
++        flags |= SLDF_HAS_LINK_INFO;
++    if( This->sDescription && This->sDescription[0] )
++        flags |= SLDF_HAS_NAME;
++    if( This->sPathRel )
++        flags |= SLDF_HAS_RELPATH;
++    if( This->sWorkDir && This->sWorkDir[0] )
++        flags |= SLDF_HAS_WORKINGDIR;
++    if( This->sArgs && This->sArgs[0] )
++        flags |= SLDF_HAS_ARGS;
++    if( This->sIcoPath && This->sIcoPath[0] )
++        flags |= SLDF_HAS_ICONLOCATION;
++    if( This->sProduct )
++        flags |= SLDF_HAS_LOGO3ID;
++    if( This->sComponent )
++        flags |= SLDF_HAS_DARWINID;
++    return flags;
++}
++
+ /************************************************************************
+  * IPersistStream_Save (IPersistStream)
+  *
+@@ -996,6 +1071,7 @@
+ 	IStream*         stm,
+ 	BOOL             fClearDirty)
+ {
++    WIN32_FILE_ATTRIBUTE_DATA target;
+     LINK_HEADER header;
+     ULONG   count;
+     DWORD   zero;
+@@ -1012,27 +1088,22 @@
+ 
+     header.wHotKey = This->wHotKey;
+     header.nIcon = This->iIcoNdx;
+-    header.dwFlags = SLDF_UNICODE;   /* strings are in unicode */
+-    if( This->pPidl )
+-        header.dwFlags |= SLDF_HAS_ID_LIST;
+-    if( This->sPath )
+-        header.dwFlags |= SLDF_HAS_LINK_INFO;
+-    if( This->sDescription )
+-        header.dwFlags |= SLDF_HAS_NAME;
+-    if( This->sWorkDir )
+-        header.dwFlags |= SLDF_HAS_WORKINGDIR;
+-    if( This->sArgs )
+-        header.dwFlags |= SLDF_HAS_ARGS;
+-    if( This->sIcoPath )
+-        header.dwFlags |= SLDF_HAS_ICONLOCATION;
+-    if( This->sProduct )
+-        header.dwFlags |= SLDF_HAS_LOGO3ID;
+-    if( This->sComponent )
+-        header.dwFlags |= SLDF_HAS_DARWINID;
++    header.dwFlags = ShellLink_Flags( This );
+ 
+-    SystemTimeToFileTime ( &This->CreationTime, &header.CreationTime );
+-    SystemTimeToFileTime ( &This->AccessTime, &header.AccessTime );
+-    SystemTimeToFileTime ( &This->WriteTime, &header.WriteTime );
++    if (This->sPath && GetFileAttributesExW( This->sPath, GetFileExInfoStandard, &target ))
++    {
++        header.dwFileAttr = target.dwFileAttributes;
++        header.CreationTime = target.ftCreationTime;
++        header.AccessTime = target.ftLastAccessTime;
++        header.WriteTime = target.ftLastWriteTime;
++        header.dwFileSize = target.nFileSizeLow;
++    }
++    else
++    {
++        SystemTimeToFileTime ( &This->CreationTime, &header.CreationTime );
++        SystemTimeToFileTime ( &This->AccessTime, &header.AccessTime );
++        SystemTimeToFileTime ( &This->WriteTime, &header.WriteTime );
++    }
+ 
+     /* write the Shortcut header */
+     r = IStream_Write( stm, &header, sizeof(header), &count );
+@@ -1058,19 +1129,19 @@
+     if( This->sPath )
+         Stream_WriteLocationInfo( stm, This->sPath, &This->volume );
+ 
+-    if( This->sDescription )
++    if( header.dwFlags & SLDF_HAS_NAME )
+         r = Stream_WriteString( stm, This->sDescription );
+ 
+     if( This->sPathRel )
+         r = Stream_WriteString( stm, This->sPathRel );
+ 
+-    if( This->sWorkDir )
++    if( header.dwFlags & SLDF_HAS_WORKINGDIR )
+         r = Stream_WriteString( stm, This->sWorkDir );
+ 
+-    if( This->sArgs )
++    if( header.dwFlags & SLDF_HAS_ARGS )
+         r = Stream_WriteString( stm, This->sArgs );
+ 
+-    if( This->sIcoPath )
++    if( header.dwFlags & SLDF_HAS_ICONLOCATION )
+         r = Stream_WriteString( stm, This->sIcoPath );
+ 
+     if( This->sProduct )
+@@ -2248,23 +2319,10 @@
+ ShellLink_GetFlags( IShellLinkDataList* iface, DWORD* pdwFlags )
+ {
+     IShellLinkImpl *This = impl_from_IShellLinkDataList(iface);
+-    DWORD flags = 0;
+-
+-    FIXME("(%p)->(%p): partially implemented\n", This, pdwFlags);
+ 
+-    /* FIXME: add more */
+-    if (This->sArgs)
+-        flags |= SLDF_HAS_ARGS;
+-    if (This->sComponent)
+-        flags |= SLDF_HAS_DARWINID;
+-    if (This->sIcoPath)
+-        flags |= SLDF_HAS_ICONLOCATION;
+-    if (This->sProduct)
+-        flags |= SLDF_HAS_LOGO3ID;
+-    if (This->pPidl)
+-        flags |= SLDF_HAS_ID_LIST;
++    TRACE("(%p)->(%p)\n", This, pdwFlags);
+ 
+-    *pdwFlags = flags;
++    *pdwFlags = ShellLink_Flags( This );
+ 
+     return S_OK;
+ }
+@@ -2442,8 +2500,7 @@
+     return path;
+ }
+ 
+-static HRESULT WINAPI
+-ShellLink_InvokeCommand( IContextMenu* iface, LPCMINVOKECOMMANDINFO lpici )
++static HRESULT ShellLink_Run( IContextMenu* iface, LPCMINVOKECOMMANDINFO lpici, ULONG mask, HANDLE *process )
+ {
+     IShellLinkImpl *This = impl_from_IContextMenu(iface);
+     SHELLEXECUTEINFOW sei;
+@@ -2500,7 +2557,7 @@
+ 
+     memset( &sei, 0, sizeof sei );
+     sei.cbSize = sizeof sei;
+-    sei.fMask = SEE_MASK_UNICODE | (lpici->fMask & (SEE_MASK_NOASYNC|SEE_MASK_NO_CONSOLE|SEE_MASK_ASYNCOK|SEE_MASK_FLAG_NO_UI));
++    sei.fMask = SEE_MASK_UNICODE | mask | (lpici->fMask & (SEE_MASK_NOASYNC|SEE_MASK_NO_CONSOLE|SEE_MASK_ASYNCOK|SEE_MASK_FLAG_NO_UI));
+     sei.lpFile = path;
+     sei.nShow = This->iShowCmd;
+     sei.lpIDList = This->pPidl;
+@@ -2512,11 +2569,19 @@
+         r = S_OK;
+     else
+         r = E_FAIL;
++    *process = sei.hProcess;
+ 
+     free( args );
+     free( path );
+ 
+     return r;
++}
++
++static HRESULT WINAPI
++ShellLink_InvokeCommand( IContextMenu* iface, LPCMINVOKECOMMANDINFO lpici )
++{
++    HANDLE process;
++    return ShellLink_Run( iface, lpici, 0, &process );
+ }
+ 
+ static HRESULT WINAPI
+@@ -2541,6 +2606,14 @@
+     ShellLink_GetCommandString
+ };
+ 
++/* What ShellExecuteEx does to open a shortcut: IContextMenu has no way to hand back the process
++ * that SEE_MASK_NOCLOSEPROCESS asks for. Any other context menu is left to run by itself. */
++HRESULT shelllink_invoke_command( IContextMenu *menu, LPCMINVOKECOMMANDINFO ici, ULONG mask, HANDLE *process )
++{
++    if (menu->lpVtbl != &cmvt) return IContextMenu_InvokeCommand( menu, ici );
++    return ShellLink_Run( menu, ici, mask & SEE_MASK_NOCLOSEPROCESS, process );
++}
++
+ static HRESULT WINAPI
+ ShellLink_ObjectWithSite_QueryInterface( IObjectWithSite* iface, REFIID riid, void** ppvObject )
+ {
+--- a/dlls/shell32/shlexec.c
++++ b/dlls/shell32/shlexec.c
+@@ -1439,7 +1439,7 @@
+     ici.hwnd = sei->hwnd;
+     ici.lpParametersW = sei->lpParameters;
+     
+-    r = IContextMenu_InvokeCommand( cm, (LPCMINVOKECOMMANDINFO) &ici );
++    r = shelllink_invoke_command( cm, (LPCMINVOKECOMMANDINFO) &ici, sei->fMask, &sei->hProcess );
+ 
+     TRACE("invoke command returned %08lx\n", r );
+ 
+@@ -1777,7 +1777,7 @@
+             ((sei_tmp.fMask & SEE_MASK_CLASSALL) == SEE_MASK_CLASSNAME) ?
+                 debugstr_w(sei_tmp.lpClass) : "not used");
+ 
+-    sei->hProcess = NULL;
++    sei->hProcess = sei_tmp.hProcess = NULL;
+ 
+     /* make copies of all path/command strings */
+     if (!sei_tmp.lpFile)
+@@ -1892,6 +1892,7 @@
+     if ( ERROR_SUCCESS == ShellExecute_FromContextMenu( &sei_tmp ) )
+     {
+         sei->hInstApp = (HINSTANCE) 33;
++        sei->hProcess = sei_tmp.hProcess;
+         free(wszApplicationName);
+         if (wszParameters != parametersBuffer)
+             free(wszParameters);

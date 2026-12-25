@@ -1,0 +1,12 @@
+UpdateClip/top	rect=1 0,0,200,150 null=1 rgn=2 0,0,200,150
+UpdateClip/cut	rect=1 0,0,50,50 null=1 rgn=2 0,0,50,50
+UpdateClip/out	rect=0 0,0,0,0 null=0 rgn=1 0,0,0,0
+UpdateClip/deep	rect=1 0,0,30,30 null=1 rgn=2 0,0,30,30
+UpdateClip/upper	rect=1 0,0,60,60 null=1 rgn=2 0,0,60,60
+UpdateClip/lower	rect=1 0,0,60,60 null=1 rgn=2 0,0,60,60
+UpdateClip/cut_painted	rect=0 0,0,0,0 null=0 rgn=1 0,0,0,0
+UpdateClip/cut_again	rect=1 0,0,50,50 null=1 rgn=2 0,0,50,50
+UpdateClip/cut_moved_in	rect=1 0,0,100,100 null=1 rgn=2 0,0,100,100
+UpdateClip/part_outside	rect=0 0,0,0,0 null=0 rgn=1 0,0,0,0
+UpdateClip/part_moved_in	rect=0 0,0,0,0 null=0 rgn=1 0,0,0,0
+UpdateClip/END	ok

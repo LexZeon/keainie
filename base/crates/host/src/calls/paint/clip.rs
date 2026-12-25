@@ -11,6 +11,7 @@
 //! - 逻辑坐标到设备坐标在 [`super::map`]。
 
 use base_nt::region::{Region, COMPLEXREGION, ERROR, NULLREGION, RGN_AND, RGN_COPY, RGN_DIFF};
+use base_nt::window::Covering;
 
 use super::bitmap::{Place, Target};
 use super::*;
@@ -76,7 +77,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 换掉区域句柄的形状（别的模块用）；不是区域答 false
-    pub(super) fn replace_region(&self, handle: u32, region: Region) -> bool {
+    pub(in crate::calls) fn replace_region(&self, handle: u32, region: Region) -> bool {
         self.set_region(handle, region)
     }
 
@@ -105,6 +106,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// DC 放掉时它的裁剪也不要了
     pub(super) fn forget_clipping(&self, dc: &Dc) {
         self.clips().remove(&(dc.handle & 0xffff));
+    }
+
+    /// 哪个 DC 的 SaveDC 里还存着选了第 `slot` 项的调色板
+    pub(super) fn palette_saved(&self, slot: u32) -> bool {
+        self.clips().values().any(|entry| entry.saved.iter().any(|saved| saved.dc.palette & 0xffff == slot))
     }
 
     pub(super) fn clipping(&self, dc: &Dc) -> Clipping {
@@ -172,7 +178,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 真 Windows（`Window/rgn_ext_bad_*`、`rgn_ext_create_bad`）：字节数不够放下头和那么多矩形、两个以上矩形时头不是
     /// 32 个字节的答 0，都不设错误码；只有一个矩形时头的大小不看；种类是 0 也行。给了变换的还没做
     pub(crate) fn ext_create_region(&self, a: &Arguments) -> Status {
-        let (size, at) = (a.get(1) as usize, a.get(2));
+        let (size, at) = (a.u32(1) as usize, a.get(2));
         let mut head = [0u8; RGNDATA_HEADER];
         if at == 0 || size < RGNDATA_HEADER || !self.memory.read(at, &mut head) {
             return Status(0);
@@ -286,7 +292,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(region) = self.region_of(a.get(0) as u32) else { return Status(0) };
         let rects = region.rects();
         let need = RGNDATA_HEADER + rects.len() * 16;
-        let (count, at) = (a.get(1) as usize, a.get(2));
+        let (count, at) = (a.u32(1) as usize, a.get(2));
         if at == 0 {
             return Status(need as u32);
         }
@@ -448,20 +454,30 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// `region`（屏幕坐标）里窗口 `hwnd` 画得到的：`clip_children` 的去掉看得见的子窗口；是子窗口的一层层往上，裁到父窗口的客户区里，
     /// 带 WS_CLIPSIBLINGS 的那一层去掉 Z 序在上面的兄弟——盖着父窗口的，也盖着它里头的（真 Windows 2025 的 `Window/thr_uncover_clip`）
-    fn uncovered_part(&self, hwnd: u32, mut region: Region, clip_children: bool) -> Region {
+    pub(super) fn uncovered_part(&self, hwnd: u32, mut region: Region, clip_children: bool) -> Region {
         let bounds = region.bounds();
-        let Some((left, over)) = self.windows.covering(hwnd, &bounds, clip_children) else { return Region::empty() };
+        let Some(Covering { left, inside, mut over, shaped }) = self.windows.covering(hwnd, &bounds, clip_children)
+        else {
+            return Region::empty();
+        };
         if left != bounds {
             region = region.combine(&Region::rect(left), RGN_AND).unwrap_or(region);
         }
-        // 盖着的一次去掉。没碰着的不算：要画的那块可能是几百个小矩形。带 WS_EX_TRANSPARENT 的不去掉（文档
-        // 「Extended Window Styles」：底下的兄弟先画好它才画；真 Windows 的 `Window/seethru_*`，建的时候给的、后来改的都算，是子窗口也一样）
-        let solid = over.into_iter().filter(|child| !child.see_through).map(|child| child.window);
-        let over: Vec<Rect> = solid.filter(|&window| region.touches(window)).collect();
-        if over.is_empty() {
-            return region;
+        // 它自己、它每一层父窗口的形状（文档「SetWindowRgn」；`Shape/popup_visible`、`parent`）
+        for shape in inside {
+            region = region.combine(&shape, RGN_AND).unwrap_or(region);
         }
-        region.without(&over)
+        // 盖着的一次去掉。没碰着的不算：要画的那块可能是几百个小矩形
+        over.retain(|&window| region.touches(window));
+        if !over.is_empty() {
+            region = region.without(&over);
+        }
+        for child in shaped {
+            if region.touches(child.window) {
+                region = region.combine(&child.extent(), RGN_DIFF).unwrap_or(region);
+            }
+        }
+        region
     }
 
     /// 程序给的裁剪和元区域合起来（设备坐标）；两样都没有答 None
@@ -488,13 +504,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 删掉 [`Self::make_region`] 建的
-    pub(super) fn drop_region_object(&self, handle: u32) {
-        self.forget_region(handle);
-        let gone =
-            self.gdi.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut().and_then(|t| t.remove(handle));
-        if let Some((_, (at, blank))) = gone {
-            self.memory.write(at, &blank);
-        }
+    pub(in crate::calls) fn drop_region_object(&self, handle: u32) {
+        self.leave_object(handle, |_| self.forget_region(handle));
     }
 
     /// 逻辑坐标的这一点在不在真能画的那块外面
@@ -517,7 +528,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if let Some((_, view)) = self.far_view(dc) {
             return !view.is_whole();
         }
-        self.windows.with(u64::from(dc.window), |w| w.style & (WS_CHILD | WS_VISIBLE) != WS_VISIBLE).unwrap_or(false)
+        self.windows
+            .with(u64::from(dc.window), |w| w.style & (WS_CHILD | WS_VISIBLE) != WS_VISIBLE || w.shape.is_some())
+            .unwrap_or(false)
             || (dc
                 .clip_children
                 .or_else(|| self.windows.with(u64::from(dc.window), |w| w.style & WS_CLIPCHILDREN != 0))

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! 给执行 Windows 代码的程序留出低 8 GB 地址（ADR 0132）：占地址的空段单独编成目标文件（`link/low_segment.rs`），
 //! 和链接参数一起只给可执行文件和测试，不进 `libbase_host.dylib`（ADR 0246）。别的 crate 要做这种程序，也得带上同样的东西。
-//! 再编出 Mac 那一侧的几个小 dylib（ADR 0235）：替身 `ntdll.so`、`winemac.so`，和测试用的 unix 库。
+//! 再编出 Mac 那一侧的几个小 dylib（ADR 0235）：替身 `ntdll.so`、`win32u.so`、`winemac.so`，和测试用的 unix 库。
 //!
 //! 参考了 Wine：configure.ac 的 WINELOADER_LDFLAGS（CrossOver 26.3.0 的源码，LGPL-2.1-or-later）。各参数见 `man ld`。
 
@@ -65,6 +65,9 @@ fn unix_side() {
     // 字符串小函数也是替身和底座的测试共用一份（ADR 0266）
     let strings = Path::new(env!("CARGO_MANIFEST_DIR")).join("unix").join("strings.rs");
     println!("cargo:rerun-if-changed={}", strings.display());
+    let list = Path::new(env!("CARGO_MANIFEST_DIR")).join("unix").join("win32u_calls.rs");
+    println!("cargo:rerun-if-changed={}", list.display());
+    build(&out, "win32u_so.rs", "win32u.so", &["-Wl,-install_name,@rpath/win32u.so"]);
     build(&out, "ntdll_so.rs", "ntdll.so", &["-Wl,-install_name,@rpath/ntdll.so"]);
     build(&out, "winemac_so.rs", "winemac.so", &["-Wl,-install_name,@rpath/winemac.so"]);
     let ntdll = out.join("ntdll.so");

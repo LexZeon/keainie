@@ -1,0 +1,4 @@
+﻿捏捏演示
+
+这是验收安装包用的小程序，自己写的，照 MIT 许可证随便用。
+This little program only exists to test installers. Use it as you like (MIT).

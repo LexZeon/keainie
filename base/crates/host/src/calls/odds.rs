@@ -118,12 +118,48 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 文档「GetWindowDisplayAffinity」：WDA_NONE（0），谁都能截
+    /// 能说让不让截的窗口：顶层的；子窗口、消息窗口、桌面的错误码 87（真 Windows 2025 的 `Affinity/*`，tools/nt-answers/affinity.c）
+    fn shareable(&self, hwnd: u64) -> Option<u32> {
+        use base_nt::window::{DESKTOP, WS_CHILD};
+        let bad =
+            hwnd as u32 == DESKTOP || self.windows.with(hwnd, |w| w.style & WS_CHILD != 0 || w.message) == Some(true);
+        if bad {
+            self.set_last_error(ERROR_INVALID_PARAMETER);
+            return None;
+        }
+        self.window_or_1400(hwnd)
+    }
+
+    /// `NtUserGetWindowDisplayAffinity(窗口, 放在哪)`（文档「GetWindowDisplayAffinity」）
     pub(super) fn display_affinity(&self, a: &Arguments) -> Status {
-        if self.window_or_1400(a.get(0)).is_none() {
+        let Some(full) = self.shareable(a.get(0)) else { return Status(0) };
+        let affinity = self.windows.with(full.into(), |w| w.affinity).unwrap_or(0);
+        if !self.memory.write(a.get(1), &affinity.to_le_bytes()) {
+            const ERROR_NOACCESS: u32 = 998;
+            self.set_last_error(ERROR_NOACCESS);
             return Status(0);
         }
-        Status(u32::from(self.memory.write(a.get(1), &0u32.to_le_bytes())))
+        Status(1)
+    }
+
+    /// 让不让别的程序截窗口（文档「SetWindowDisplayAffinity」）：不是 0 的，别的程序截不到这扇窗口。
+    /// WDA_MONITOR 在 Windows 上截出来是黑的、WDA_EXCLUDEFROMCAPTURE 是没有这扇窗口，Mac 上都是后一样
+    pub(super) fn set_display_affinity(&self, hwnd: u64, affinity: u32) -> Status {
+        if hwnd as u32 == base_nt::window::DESKTOP {
+            self.set_last_error(ERROR_ACCESS_DENIED);
+            return Status(0);
+        }
+        let Some(full) = self.shareable(hwnd) else { return Status(0) };
+        if !base_nt::window::affinity_ok(affinity) {
+            self.set_last_error(ERROR_INVALID_PARAMETER);
+            return Status(0);
+        }
+        self.windows.with(full.into(), |w| w.affinity = affinity);
+        let mac = self.cocoa.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&full).cloned();
+        if let Some(mac) = mac {
+            mac.set_shared(affinity == 0);
+        }
+        Status(1)
     }
 
     /// 窗口多出来的字节里的 16 位（16 位时代的 GetWindowWord、SetWindowWord，文档只列了名字）：位置是负的、放不下的错误码 1413
@@ -134,9 +170,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(0);
         }
         let word = self.windows.with(hwnd, |w| match field(offset, 2, w.extra.len()) {
-            Ok(Field::Extra(at)) => Some(match new {
-                Some(value) => write_extra(&mut w.extra, at, 2, u64::from(value)),
-                None => read_extra(&w.extra, at, 2),
+            // 自带控件自己的不给（`CtlBytes/*`）
+            Ok(Field::Extra(at)) => w.program_bytes(at, 2, new.is_some()).map(|own| match new {
+                Some(value) => write_extra(own, at, 2, u64::from(value)),
+                None => read_extra(own, at, 2),
             }),
             _ => None,
         });

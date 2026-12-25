@@ -413,6 +413,8 @@ impl Tree {
     }
 
     fn run(&mut self, steps: &[Step], low: bool) {
+        // 树的根自己不写在路径里，算哪一边的、换不换字都要从它写起
+        let from_root = |full: &[String]| [&["REGISTRY".to_string()][..], full].concat();
         let place = |root: &Root, path: &[String]| {
             let mut full = [root_path(*root, &self.user), path.to_vec()].concat();
             // 摆的时候不走链接：直接摆在它指着的那头
@@ -423,16 +425,14 @@ impl Tree {
             if classes(&full) {
                 full.splice(1..4, [format!("{}_Classes", self.user)]);
             }
-            // 树的根自己不写在路径里，算哪一边的要从它写起
-            let from_root = || [vec!["REGISTRY".to_string()], full.clone()].concat();
-            match if low { view::narrow_parts(&from_root()) } else { None } {
+            match if low { view::narrow_parts(&from_root(&full)) } else { None } {
                 Some(low) => low[1..].to_vec(),
                 None => full,
             }
         };
         let word = |full: &[String], data: &Data| match data {
-            Data::Text(text) if low => Data::Text(view::reword_text(full, text)),
-            Data::Expand(text) if low => Data::Expand(view::reword_text(full, text)),
+            Data::Text(text) if low => Data::Text(view::reword_text(&from_root(full), text)),
+            Data::Expand(text) if low => Data::Expand(view::reword_text(&from_root(full), text)),
             data => data.clone(),
         };
         for step in steps {
@@ -601,6 +601,46 @@ mod tests {
         assert_eq!(read(r"CLSID\{1}\InprocServer32"), r"C:\windows\system32\a.dll");
         assert_eq!(read(r"WOW6432Node\CLSID\{1}\InprocServer32"), r"C:\windows\syswow64\a.dll");
         assert_eq!(read("Prog.1"), r"C:\windows\syswow64\a.dll");
+    }
+
+    /// 32 位的 dll 自己写死了 system32 的，两种字都改成 SysWow64（wowreg.c 的 write_clsid_0_*、write_prog_0_*）；删也只删自己那边的；
+    /// 往用户的 `Software\Classes` 写的落在它指着的那头
+    #[test]
+    fn a_32_bit_dll_writes_and_deletes_like_a_32_bit_program() {
+        let steps = |script: &str| parse(&substitute(script, &[]).unwrap()).unwrap();
+        let mut tree = Tree::new("S-1");
+        let mut both = steps(r"HKCR { NoRemove CLSID { '{1}' { val a = s 'C:\Windows\System32\a' } '{2}' } }");
+        both.push(Step::Value {
+            root: Root::ClassesRoot,
+            path: vec!["CLSID".into(), "{1}".into()],
+            name: "b".into(),
+            data: Data::Expand(r"%SystemRoot%\system32\a".into()),
+        });
+        tree.register(&both);
+        tree.register_low(&both);
+        tree.register_low(&steps("HKCR { NoRemove CLSID { Delete '{2}' } }"));
+        tree.register(&steps("HKCU { NoRemove Software { NoRemove Classes { Mine = s 'x' } } }"));
+        let registry = crate::registry::Registry::new("S-1");
+        assert!(registry.attach_seed(std::sync::Arc::new(tree.to_bytes()), 7));
+        let wide = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+        let open = |path: &str| registry.open(None, &wide(path), 0);
+        let classes = r"\REGISTRY\MACHINE\SOFTWARE\Classes";
+        for (side, a, b) in [
+            ("", r"C:\Windows\System32\a", r"%SystemRoot%\system32\a"),
+            (r"WOW6432Node\", r"C:\Windows\SysWow64\a", r"%SystemRoot%\SysWow64\a"),
+        ] {
+            let key = open(&format!(r"{classes}\{side}CLSID\{{1}}")).unwrap();
+            assert_eq!((key.text(&wide("a")).as_deref(), key.text(&wide("b")).as_deref()), (Some(a), Some(b)));
+            assert_eq!(open(&format!(r"{classes}\{side}CLSID\{{2}}")).is_ok(), side.is_empty(), "{side}");
+        }
+        // 真 Windows 上开它名字答 `<用户>_Classes`（wowreg.c 的 CU/Software.Classes.CLSID）
+        let own = open(r"\REGISTRY\USER\S-1\SOFTWARE\Classes").unwrap();
+        assert_eq!(String::from_utf16_lossy(&own.path()), r"\REGISTRY\USER\S-1_Classes");
+        for path in [r"\REGISTRY\USER\S-1\SOFTWARE\Classes\Mine", r"\REGISTRY\USER\S-1_Classes\Mine"] {
+            assert_eq!(open(path).unwrap().text(&[]).as_deref(), Some("x"), "{path}");
+        }
+        // 没登录过的用户也有 `Software`（wowreg.c 的 native_user_0）
+        open(r"\REGISTRY\USER\.DEFAULT\Software").unwrap();
     }
 
     #[test]

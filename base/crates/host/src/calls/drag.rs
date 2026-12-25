@@ -56,7 +56,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (least, most) = ((info[6], info[7]), (info[8], info[9]));
         self.input.set_capture(me, hwnd);
         crate::cocoa::follow_cursor(true);
+        // 真 Windows 2025 的 `Events/loop_move`
+        self.announce_window(base_nt::win_event::EVENT_SYSTEM_MOVESIZESTART, hwnd);
         let _ = self.send(hwnd, WM_ENTERSIZEMOVE, 0, 0);
+        self.announce_window(base_nt::win_event::EVENT_SYSTEM_CAPTURESTART, hwnd);
         let mut now = from;
         let end = loop {
             let next = self.drag_message(hwnd);
@@ -74,10 +77,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         crate::cocoa::follow_cursor(false);
         if self.input.of(me).capture == hwnd {
             self.input.set_capture(me, 0);
+            self.announce_window(base_nt::win_event::EVENT_SYSTEM_CAPTUREEND, hwnd);
             let _ = self.send(hwnd, WM_CAPTURECHANGED, 0, 0);
         }
         self.drag_place(hwnd, parent, end, SWP_NOOWNERZORDER | SWP_NOZORDER | u32::from(edge == 0));
         let _ = self.send(hwnd, WM_EXITSIZEMOVE, 0, 0);
+        self.announce_window(base_nt::win_event::EVENT_SYSTEM_MOVESIZEEND, hwnd);
     }
 
     /// 最后取到的那条消息光标在哪（GetMessagePos，TEB 里的）：按下的那一点。之后光标可能已经走远了，不能拿现在的

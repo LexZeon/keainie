@@ -11,7 +11,7 @@ const SRCCOPY: u8 = 0xcc;
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 一张位图的拷贝：一样大、一样位数（DIB section 拷成同样的 DIB section），答新句柄；不是位图答 None
     pub(crate) fn copy_bitmap(&self, handle: u64) -> Option<u64> {
-        let (GdiObject::Bitmap { width, height, bpp, bits, top_down, masks }, _) = self.object_of(handle as u32)?
+        let (GdiObject::Bitmap { width, height, bpp, bits, top_down, masks, .. }, _) = self.object_of(handle as u32)?
         else {
             return None;
         };

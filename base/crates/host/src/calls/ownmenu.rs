@@ -59,15 +59,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 叫窗口 `owner` 画菜单 `handle` 的几项，画在 `on` 上（`whole` 是整个窗口的 DC，不然是客户区的）。
+    /// 叫窗口 `owner` 画菜单 `handle` 的几项，画在窗口 `on` 上：给了哪一块的是整个窗口的 DC（[`Self::part_dc`]），不然是客户区的。
     /// 画完画面交给 Mac
-    pub(super) fn draw_own_items(&self, owner: u32, handle: u64, on: u32, whole: bool, items: &[Drawn]) {
+    pub(super) fn draw_own_items(
+        &self,
+        owner: u32,
+        handle: u64,
+        (on, part): (u32, Option<&base_nt::region::Region>),
+        items: &[Drawn],
+    ) {
         if items.is_empty() {
             return;
         }
         for Drawn { item, origin, rect, selected, action } in items {
             // 一项一个新的 DC：上一项换的字体、颜色不留给下一项
-            let Some(hdc) = self.new_dc(on, whole, None, false) else { return };
+            let hdc = if part.is_some() { self.part_dc(on, part) } else { self.new_dc(on, false, None, false) };
+            let Some(hdc) = hdc else { return };
             let state = ODS_NOACCEL
                 | if *selected { ODS_SELECTED } else { 0 }
                 // MFS_GRAYED、MFS_DISABLED 和 ODS_GRAYED、ODS_DISABLED 差一位（`ownmenu_draw_bar_gray` 的 106）
@@ -86,7 +93,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.with_origin(u64::from(hdc), *origin, None, || {
                 sent = self.send_to_procedure(owner, WM_DRAWITEM, 0, 0, &b);
                 // 弹出菜单里带子菜单的，箭头系统接着用这个 DC 画：窗口把那块裁掉了就不画，变灰的也是黑的
-                if !whole && item.sub != 0 && item.kind & menu::MFT_OWNERDRAW != 0 {
+                if part.is_none() && item.sub != 0 && item.kind & menu::MFT_OWNERDRAW != 0 {
                     let color = system_color(if *selected { COLOR_HIGHLIGHTTEXT } else { COLOR_MENUTEXT });
                     let arrow = base_nt::menulook::own_arrow(rect.width(), rect.height()).into_iter();
                     let pieces = arrow.map(|(x, y, w, h)| {

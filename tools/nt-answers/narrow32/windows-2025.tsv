@@ -1,0 +1,80 @@
+Narrow/stopped	0 1 ax=10 bx=20 cx=30 dx=40 si=50 di=60 pc=1 sp=1 xmm=1111,2222
+Narrow/stopped_set	1 1 cx=99 dx=4321
+Narrow/stopped_after	0 exit=3 10 20 99 4321 50 60 xmm=3333,2222
+Narrow/own	1 cw=7f mxcsr=1fa0 cs=1 ss=1 fs=1
+Narrow/own_segments	ds=1 es=1 gs=1
+Narrow/stack_main	self=1 inside=1 limit=1000 1 below=1 same=1
+Narrow/chain_ends	1 some=1
+Narrow/stack_thread	self=1 inside=1 limit=1000 1 below=1 same=1
+Narrow/chain_ends	1 some=1
+Narrow/tls_where	1 1
+Narrow/tls_own	same=2 0 0
+Narrow/tls_other	0 0
+Narrow/raised	e0001234 flags=0 n=2 11 22 address=1
+Narrow/raised	e0005678 flags=0 n=0 11 22 address=1
+Narrow/raised_after	5
+Narrow/event_write	1000 early=0
+Narrow/event_read	1000 early=0
+Narrow/own_measure	5 a
+Narrow/own_measure_a	5 11
+Narrow/own_pos	9 91
+Narrow/own_calc	0 4 55
+Narrow/own_next_got	12 34 1
+Narrow/own_next	12 321
+Narrow/own_help_got	1 6 1 77 8,9
+Narrow/own_help	13
+Narrow/own_code_got	1 100 41 1e0001 5 6,7
+Narrow/own_code	14
+Narrow/own_code_got	没有
+Narrow/own_code_none	14
+Narrow/own_copy_got	42 6 hellq
+Narrow/own_copy	113
+Narrow/own_copy_got	43 5000 bbbbbbbbbbbbbbbbbbbb
+Narrow/own_copy_large	122
+Narrow/own_regions	1
+Narrow/mdi_made	KeainieDocument title=77,5bbd,0 1,2 130,140 param=77
+Narrow/mdi_own_0	1 title=77,5bbd,0 class=KeainieDocument child=1
+Narrow/mdi_made	KeainieDocument title=74,68,69 3,4 150,160 param=88
+Narrow/mdi_own_1	1 title=74,68,69 class=KeainieDocument child=1
+Narrow/mdi_made	KeainieDocument title=77,5bbd,0 1,2 130,140 param=77
+Narrow/mdi_thread_0	1 title=77,5bbd,0 class=KeainieDocument child=1
+Narrow/mdi_made	KeainieDocument title=74,68,69 3,4 150,160 param=88
+Narrow/mdi_thread_1	1 title=74,68,69 class=KeainieDocument child=1
+Narrow/other_measure	5 a
+Narrow/other_measure_a	5 11
+Narrow/other_pos	9 91
+Narrow/other_calc	0 4 55
+Narrow/thread_next_got	12 34 1
+Narrow/other_next	12 321
+Narrow/thread_help_got	1 6 1 77 8,9
+Narrow/other_help	13
+Narrow/thread_code_got	1 100 41 1e0001 5 6,7
+Narrow/other_code	14
+Narrow/thread_code_got	没有
+Narrow/other_code_none	14
+Narrow/thread_copy_got	42 6 hellq
+Narrow/other_copy	113
+Narrow/thread_copy_got	43 5000 bbbbbbbbbbbbbbbbbbbb
+Narrow/other_copy_large	122
+Narrow/other_regions	1
+Narrow/pointers_window	notify=0 487 post=0 487
+Narrow/pointers_all	notify=0 487 post=0 487
+Narrow/sent_measure	5 a
+Narrow/sent_measure_a	5 11
+Narrow/sent_pos	9 91
+Narrow/sent_calc	0 4 55
+Narrow/process_next_got	12 34 1
+Narrow/sent_next	12 321
+Narrow/process_help_got	1 6 1 77 8,9
+Narrow/sent_help	13
+Narrow/process_code_got	1 100 41 1e0001 5 6,7
+Narrow/sent_code	14
+Narrow/process_code_got	没有
+Narrow/sent_code_none	14
+Narrow/process_copy_got	42 6 hellq
+Narrow/sent_copy	113
+Narrow/process_copy_got	43 5000 bbbbbbbbbbbbbbbbbbbb
+Narrow/sent_copy_large	122
+Narrow/sent_regions	1
+Narrow/child	0
+Narrow/end	ok

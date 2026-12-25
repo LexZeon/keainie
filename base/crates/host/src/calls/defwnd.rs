@@ -69,7 +69,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     ICON_SMALL => std::mem::replace(&mut w.kept.icon_small, lparam),
                     _ => 0,
                 });
-                self.draw_frame(hwnd);
+                self.draw_frame_in(hwnd, || self.frame_part(hwnd, 1));
                 return old.unwrap_or(0) as i64;
             }
             // ICON_SMALL2：没有小的时真 Windows 从大的另做一个小的（`defproc_icon_from_big`，句柄和大的不一样），这里就给大的

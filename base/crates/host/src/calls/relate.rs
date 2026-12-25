@@ -57,11 +57,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(0);
         }
         let (x, y) = (x + client.left, y + client.top);
+        // 父窗口形状外面的答 0（`Shape/parent` 的 child），子窗口形状外面的算父窗口的（`Window/wr_child`）
+        if self.windows.with(parent, |w| w.has(x, y)) != Some(true) {
+            return Status(0);
+        }
         let found = self.windows.children(full).into_iter().find(|&child| {
-            self.windows.with(u64::from(child), |w| {
-                let r = w.window;
-                x >= r.left && x < r.right && y >= r.top && y < r.bottom && !skip(w.style, w.ex_style, w.class)
-            }) == Some(true)
+            let hit = |w: &mut Window| w.has(x, y) && !skip(w.style, w.ex_style, w.class);
+            self.windows.with(u64::from(child), hit) == Some(true)
         });
         Status(found.unwrap_or(full))
     }
@@ -73,6 +75,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         match self.dc_window(a.get(0)) {
             Some(Some(0)) => Status(DESKTOP),
+            // 程序拿着的 DC 可以比窗口活得久：窗口没了就不是谁的了（真 Windows 2025，wgl.c 的 gone）
+            Some(Some(hwnd))
+                if self.windows.full(hwnd.into()).is_none() && self.owner_abroad(hwnd.into()).is_none() =>
+            {
+                Status(0)
+            }
             Some(Some(hwnd)) => Status(hwnd),
             Some(None) => Status(0),
             None => {

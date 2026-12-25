@@ -346,7 +346,18 @@ pub fn device_info(machine: &Machine, kind: u32, size: u32, luid: (u32, i32), id
 pub struct Adapters {
     open: Vec<u32>,
     next: u32,
+    /// D3DKMTCreateDevice 建的设备：不跟着适配器的句柄走，那边关了照样用（`kmt/shared_b_adapter_closed`）
+    devices: Vec<u32>,
+    /// 显示源被谁占着：（源，设备，怎么占）
+    owners: Vec<(u32, u32, u32)>,
 }
+
+/// `D3DKMT_VIDPNSOURCEOWNER_TYPE`（文档「D3DKMT_VIDPNSOURCEOWNER_TYPE」）：放掉、和别人共用、独占
+pub const OWNER_NONE: u32 = 0;
+pub const OWNER_SHARED: u32 = 1;
+pub const OWNER_EXCLUSIVE: u32 = 2;
+/// 文档「D3DKMTSetVidPnSourceOwner」：别人占着
+pub const STATUS_GRAPHICS_VIDPN_SOURCE_IN_USE: u32 = 0xC01E_0342;
 
 impl Adapters {
     /// D3DKMTOpenAdapterFromLuid：号不对答 STATUS_INVALID_PARAMETER，不写句柄（`dd_kmt_open_bad_luid`）
@@ -374,10 +385,65 @@ impl Adapters {
         }
     }
 
+    /// D3DKMTCreateDevice：适配器没开着的答 STATUS_INVALID_PARAMETER（`kmt/create_bad`、`create_closed`）
+    pub fn create_device(&mut self, adapter: u32) -> Result<u32, u32> {
+        if !self.open.contains(&adapter) {
+            return Err(STATUS_INVALID_PARAMETER);
+        }
+        let device = self.number();
+        self.devices.push(device);
+        Ok(device)
+    }
+
+    /// D3DKMTDestroyDevice：它占着的显示源跟着放掉（`kmt/exclusive_b_after_destroy`）
+    pub fn destroy_device(&mut self, device: u32) -> u32 {
+        let Some(at) = self.devices.iter().position(|&d| d == device) else { return STATUS_INVALID_PARAMETER };
+        self.devices.swap_remove(at);
+        self.owners.retain(|(_, d, _)| *d != device);
+        STATUS_SUCCESS
+    }
+
+    /// D3DKMTSetVidPnSourceOwner：`wanted` 是（怎么占，哪个源），空的是全放掉。答什么都照真 Windows 2025 的 `kmt`：
+    /// 独占的只能有一个，别的设备要共用、要独占都答占着；别的设备共用着时可以独占；同一个设备换一种占法答参数不对，先放掉再占
+    pub fn own(&mut self, sources: usize, device: u32, wanted: &[(u32, u32)]) -> u32 {
+        if !self.devices.contains(&device)
+            || wanted.iter().any(|(kind, source)| *kind > OWNER_EXCLUSIVE || *source as usize >= sources)
+        {
+            return STATUS_INVALID_PARAMETER;
+        }
+        if wanted.is_empty() {
+            self.owners.retain(|(_, d, _)| *d != device);
+            return STATUS_SUCCESS;
+        }
+        // 先都看一遍再动：有一个不行的就都不占
+        for &(kind, source) in wanted.iter().filter(|(kind, _)| *kind != OWNER_NONE) {
+            for &(_, owner, held) in self.owners.iter().filter(|(s, _, _)| *s == source) {
+                if owner == device && held != kind {
+                    return STATUS_INVALID_PARAMETER;
+                }
+                if owner != device && held == OWNER_EXCLUSIVE {
+                    return STATUS_GRAPHICS_VIDPN_SOURCE_IN_USE;
+                }
+            }
+        }
+        for &(kind, source) in wanted {
+            self.owners.retain(|(s, d, _)| (*s, *d) != (source, device));
+            if kind != OWNER_NONE {
+                self.owners.push((source, device, kind));
+            }
+        }
+        STATUS_SUCCESS
+    }
+
     fn new_handle(&mut self) -> u32 {
+        let handle = self.number();
+        self.open.push(handle);
+        handle
+    }
+
+    fn number(&mut self) -> u32 {
         // 照真 Windows 的样子是个不是 0 的小数；我们从 0x40000000 起每次加 0x40，不重用
         self.next = if self.next == 0 { 0x4000_0000 } else { self.next + 0x40 };
-        self.open.push(self.next);
         self.next
     }
 }
@@ -544,6 +610,27 @@ mod tests {
         assert_eq!(text(&t[144..]), mon.id);
         let a = text(&device_info(&m, 4, ADAPTER_NAME_SIZE, luid, 0).unwrap());
         assert!(a.starts_with("\\\\?\\") && a.ends_with("#{5b45201d-f2f2-4f3b-85bb-30ff1f953599}"));
+    }
+
+    #[test]
+    fn kmt_devices_own_display_sources_the_way_windows_2025_says() {
+        const NO: u32 = STATUS_INVALID_PARAMETER;
+        const USED: u32 = STATUS_GRAPHICS_VIDPN_SOURCE_IN_USE;
+        let mut k = Adapters::default();
+        assert_eq!((k.create_device(0), k.create_device(0x1234)), (Err(NO), Err(NO)));
+        let adapter = k.open_luid(&machine(1), (0x1234, 0x56)).unwrap();
+        let (a, b) = (k.create_device(adapter).unwrap(), k.create_device(adapter).unwrap());
+        assert_ne!(a, b);
+        let mut own = |device, kind| k.own(1, device, &[(kind, 0)]);
+        assert_eq!((own(b, 2), own(a, 2), own(a, 1), own(b, 2), own(b, 1)), (0, USED, USED, 0, NO));
+        assert_eq!((k.own(1, b, &[]), k.own(1, b, &[])), (0, 0));
+        let mut own = |device, kind| k.own(1, device, &[(kind, 0)]);
+        assert_eq!((own(b, 1), own(a, 2), own(a, 1), own(b, 2)), (0, 0, NO, NO));
+        assert_eq!((own(a, 0), own(a, 3), own(a, 9), own(0x1234, 1), own(0, 1)), (0, NO, NO, NO, NO));
+        assert_eq!((k.own(1, a, &[(1, 99)]), k.own(1, 0, &[])), (NO, NO));
+        assert_eq!((k.own(1, a, &[(2, 0)]), k.destroy_device(a), k.destroy_device(a)), (0, 0, NO));
+        assert_eq!((k.own(1, b, &[]), k.own(1, b, &[(2, 0)])), (0, 0));
+        assert_eq!((k.close(adapter), k.create_device(adapter), k.own(1, b, &[(2, 0)])), (0, Err(NO), 0));
     }
 
     #[test]

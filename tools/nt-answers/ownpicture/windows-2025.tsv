@@ -1,0 +1,7 @@
+OwnPicture/bar_words	ask(1,101) 0:pic=-1 type=0 104x19 1:pic=0 type=0 34x19
+OwnPicture/bar_bare	ask(1,101) 0:pic=-1 type=0 70x19
+OwnPicture/bar_both	ask(1,101) ask(2,102) 0:pic=-1 type=100 84x19 1:pic=-1 type=100 84x19
+OwnPicture/bar_set	ask(1,99) 0:pic=-1 type=100 84x19
+OwnPicture/bar_drawn	ask(1,101) 0:pic=0 type=100 84x19
+OwnPicture/popup	0:pic=-1 type=0 1:pic=-1 type=100
+OwnPicture/END	ok

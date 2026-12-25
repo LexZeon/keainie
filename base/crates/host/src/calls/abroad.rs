@@ -20,7 +20,8 @@ use crate::wine::*;
 use base_nt::duplicate::Elsewhere;
 use base_nt::letter::{How, Letter, SMTO_BLOCK, SMTO_NOTIMEOUTIFNOTHUNG};
 use base_nt::remote::{
-    carries_pointers, is_private, keeps_text, length_message, message_shape, needs_place, refuses_notify,
+    carries_pointers, is_private, keeps_text, length_message, message_shape, needs_place, posted_wparam,
+    refuses_notify, sent_wparam,
 };
 use base_nt::remote::{Kind, Outcome, Parcel, LARGEST, LISTING_SHAPE, MESSAGE_ROOM, NAMED_SHAPE};
 use base_nt::window::DESKTOP;
@@ -64,6 +65,8 @@ enum Way {
     Refuse(u32),
     Send,
     Post,
+    /// 窗口的形状（[`Calls::shape_abroad`]）
+    Shape,
 }
 
 /// 头一个参数是窗口的调用，窗口是别的进程的时候怎么办。None：还在这边做（答窗口不在）
@@ -94,6 +97,8 @@ fn way(name: &str, a: &Arguments) -> Option<Way> {
             CALL_HWND_PARAM_CLIENT_TO_SCREEN | CALL_HWND_PARAM_SCREEN_TO_CLIENT => Way::Ask(&[Value, Both(8), Value]),
             CALL_HWND_PARAM_GET_WINDOW_RECT | CALL_HWND_PARAM_GET_CLIENT_RECT => Way::Ask(&[Value, Points(16), Value]),
             CALL_HWND_PARAM_GET_WINDOW_THREAD => Way::Ask(&[Value, Both(4), Value]),
+            // `Affinity/shell`
+            CALL_HWND_PARAM_SET_DISPLAY_AFFINITY => Way::Refuse(ERROR_ACCESS_DENIED),
             CALL_HWND_PARAM_GET_WINDOW_RELATIVE
             | CALL_HWND_PARAM_IS_CHILD
             | CALL_HWND_PARAM_MONITOR_FROM_WINDOW
@@ -111,6 +116,7 @@ fn way(name: &str, a: &Arguments) -> Option<Way> {
         "NtUserGetClassName" => Way::Ask(&[Value, Value, Name]),
         "NtUserInternalGetWindowText" => Way::Ask(&[Value, OutUnits(2), Value]),
         "NtUserGetWindowPlacement" => Way::Ask(&[Value, Both(44)]),
+        "NtUserGetWindowDisplayAffinity" => Way::Ask(&[Value, Both(4)]),
         "NtUserGetProp" | "NtUserRemoveProp" => Way::Ask(&[Value, Text]),
         "NtUserSetProp" => Way::Ask(&[Value, Text, Value]),
         FIND => Way::Ask(&[Value, Value, Text16, Text16, Value]),
@@ -132,6 +138,7 @@ fn way(name: &str, a: &Arguments) -> Option<Way> {
             _ => return None,
         },
         POST => Way::Post,
+        shape::SET | shape::GET => Way::Shape,
         _ => return None,
     })
 }
@@ -139,11 +146,13 @@ fn way(name: &str, a: &Arguments) -> Option<Way> {
 /// 这个调用要不要先看窗口是谁的（分派表建的时候问一次）
 pub(super) fn looks_abroad(name: &str) -> bool {
     matches!(name, "NtUserCallHwnd" | HWND_PARAM | MESSAGE_CALL | POST | FIND | LIST | "NtUserRedrawWindow")
+        || matches!(name, shape::SET | shape::GET)
         || [
             "NtUserGetAncestor",
             "NtUserGetClassName",
             "NtUserInternalGetWindowText",
             "NtUserGetWindowPlacement",
+            "NtUserGetWindowDisplayAffinity",
             "NtUserGetProp",
             "NtUserRemoveProp",
             "NtUserSetProp",
@@ -169,7 +178,8 @@ pub(super) fn looks_abroad(name: &str) -> bool {
 /// 别的进程能要这里跑的窗口调用
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 pub(super) fn known(name: &str) -> bool {
-    looks_abroad(name) || matches!(name, REGISTER | POST_THREAD | GUI_THREAD | idle::NAME)
+    looks_abroad(name)
+        || matches!(name, REGISTER | POST_THREAD | GUI_THREAD | idle::NAME | shape::SET_RECTS | shape::GET_RECTS)
 }
 
 /// 问别的进程的线程：线程号、GUITHREADINFO
@@ -204,10 +214,12 @@ pub(super) fn arrives(name: &str, a: &Arguments) -> Option<Vec<Kind>> {
         POST_THREAD => POST_SHAPE,
         GUI_THREAD => GUI_THREAD_SHAPE,
         idle::NAME => idle::SHAPE,
+        shape::SET_RECTS => shape::SET_SHAPE,
+        shape::GET_RECTS => shape::GET_SHAPE,
         _ => match way(name, a)? {
             Way::Ask(kinds) | Way::Wait(kinds) => kinds,
             Way::Post => POST_SHAPE,
-            Way::Refuse(_) => return None,
+            Way::Refuse(_) | Way::Shape => return None,
             Way::Send => {
                 let sent: Sent = std::array::from_fn(|i| a.get(i));
                 let (message, notify) = (sent[1] as u32, sent[5] as u32 == MESSAGE_CALL_SEND_NOTIFY);
@@ -236,6 +248,22 @@ pub(super) fn for_another<R>(f: impl FnOnce() -> R) -> (R, Option<u32>) {
     FOR_ANOTHER.set(Some(None));
     let done = f();
     (done, FOR_ANOTHER.take().flatten())
+}
+
+/// 这个程序发的消息，wParam 送到时是什么（[`sent_wparam`]）；替别的进程发的，那边已经换过了
+pub(super) fn sent(message: u32, wparam: u64) -> u64 {
+    if is_for_another() {
+        return wparam;
+    }
+    sent_wparam(message, wparam, base_nt::wow::is_on())
+}
+
+/// 同 [`sent`]，投递给窗口的（[`posted_wparam`]）
+pub(super) fn posted(message: u32, wparam: u64) -> u64 {
+    if is_for_another() {
+        return wparam;
+    }
+    posted_wparam(message, wparam, base_nt::wow::is_on())
 }
 
 /// 这条线程正在替别的进程跑一个调用
@@ -279,9 +307,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     return Some(Status(0));
                 }
                 let there = u64::from(self.message_abroad(process, message));
-                self.ask_abroad(process, name, POST_SHAPE, &[hwnd, there, a.get(2), a.get(3)])
+                self.ask_abroad(process, name, POST_SHAPE, &[hwnd, there, posted(message, a.get(2)), a.get(3)])
             }
             Way::Send => return Some(self.send_abroad(process, a)),
+            Way::Shape => return Some(self.shape_abroad(process, name, a)),
         };
         Some(self.answered_abroad(outcome))
     }
@@ -291,25 +320,30 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (hwnd, message, lparam, how) = (a.get(0), a.get(1) as u32, a.get(3), a.get(5) as u32);
         let notify = how == MESSAGE_CALL_SEND_NOTIFY;
         let sync_only = notify && refuses_notify(message, lparam);
+        // SendMessageTimeout 的「成没成」写在这里面。程序那边没先清过，没发出去的也要写
+        let block = if how == MESSAGE_CALL_SEND_MESSAGE_TIMEOUT { a.get(4) } else { 0 };
+        let not_sent = || {
+            if block != 0 {
+                self.memory.write(block + 8, &0u64.to_le_bytes());
+            }
+            Status(0)
+        };
         if sync_only || is_private(message, lparam) {
             let refused = if sync_only { ERROR_MESSAGE_SYNC_ONLY } else { ERROR_ACCESS_DENIED };
             self.set_last_error(refused);
-            return Status(0);
+            return not_sent();
         }
         // 自己画的列表框、组合框给的是数据还是字，看那边窗口的样式
         let keeps_text = keeps_text(message, || {
             let values = [hwnd, i64::from(GWL_STYLE) as u64, CALL_HWND_PARAM_GET_WINDOW_LONG_W.into()];
             self.ask_abroad(process, HWND_PARAM, &[Kind::Value; 3], &values).map_or(0, |outcome| outcome.status.0)
         });
-        let block = if how == MESSAGE_CALL_SEND_MESSAGE_TIMEOUT { a.get(4) } else { 0 };
         if lparam == 0 && needs_place(message, keeps_text) {
-            if block != 0 {
-                self.memory.write(block + 8, &0u64.to_le_bytes());
-            }
-            return Status(0);
+            return not_sent();
         }
         let there = u64::from(self.message_abroad(process, message));
-        let sent = [hwnd, there, a.get(2), lparam, block, how.into(), a.get(6), keeps_text.into()];
+        let wparam = sent(message, a.get(2));
+        let sent = [hwnd, there, wparam, lparam, block, how.into(), a.get(6), keeps_text.into()];
         if let Some(length) = length_message(message).filter(|_| !notify) {
             return self.fetch_text_abroad(process, sent, length);
         }
@@ -400,7 +434,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 那边答的：错误码设上，高 32 位带上。那边没了就是窗口不在
-    fn answered_abroad(&self, outcome: Result<Outcome, Status>) -> Status {
+    pub(super) fn answered_abroad(&self, outcome: Result<Outcome, Status>) -> Status {
         match outcome {
             Ok(outcome) => {
                 if let Some(code) = outcome.error {
@@ -420,7 +454,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    fn ask_abroad(&self, process: u32, name: &str, kinds: &[Kind], values: &[u64]) -> Result<Outcome, Status> {
+    pub(super) fn ask_abroad(
+        &self,
+        process: u32,
+        name: &str,
+        kinds: &[Kind],
+        values: &[u64],
+    ) -> Result<Outcome, Status> {
         let elsewhere = self.abroad().ok_or(Status::NOT_IMPLEMENTED)?;
         let parcel = Parcel::pack(kinds, values, &self.memory)?;
         let mut outcome = elsewhere.run_in(process, name, &parcel, false)?;
@@ -494,22 +534,35 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 给别的进程的线程投递消息（文档「PostThreadMessageW」）：挨个问开着窗口的进程，有这条线程的就放进去。答放了没有
     pub(super) fn post_thread_abroad(&self, a: &Arguments) -> bool {
         let Some(elsewhere) = self.abroad() else { return false };
-        let posted = |process: u32| {
-            let there = u64::from(self.message_abroad(process, a.get(1) as u32));
-            let done = self.ask_abroad(process, POST_THREAD, POST_SHAPE, &[a.get(0), there, a.get(2), a.get(3)]);
+        let message = a.get(1) as u32;
+        let wparam = sent(message, a.get(2));
+        let try_there = |process: u32| {
+            let there = u64::from(self.message_abroad(process, message));
+            let done = self.ask_abroad(process, POST_THREAD, POST_SHAPE, &[a.u32(0).into(), there, wparam, a.get(3)]);
             done.is_ok_and(|done| done.status.0 != 0)
         };
-        elsewhere.with_windows().into_iter().any(posted)
+        elsewhere.with_windows().into_iter().any(try_there)
     }
 
     /// 问别的进程的线程（文档「GetGUIThreadInfo」：活动窗口不在这个进程里也问得到）：挨个问开着窗口的进程，有这条线程的就答。
     /// 都没有的答 None
     pub(super) fn gui_thread_abroad(&self, a: &Arguments) -> Option<Status> {
         let ask = |process: u32| {
-            let outcome = self.ask_abroad(process, GUI_THREAD, GUI_THREAD_SHAPE, &[a.get(0), a.get(1)]);
+            let outcome = self.ask_abroad(process, GUI_THREAD, GUI_THREAD_SHAPE, &[a.u32(0).into(), a.get(1)]);
             outcome.ok().map(|outcome| outcome.status).filter(|status| status.0 != 0)
         };
         self.abroad()?.with_windows().into_iter().find_map(ask)
+    }
+
+    /// 开着窗口的别的进程里有没有这条线程
+    pub(super) fn has_thread_abroad(&self, thread: u32) -> bool {
+        let mut info = [0u32; 18];
+        info[0] = 72;
+        let values = [thread.into(), info.as_mut_ptr() as u64];
+        self.abroad().is_some_and(|elsewhere| {
+            let ask = |process| self.ask_abroad(process, GUI_THREAD, GUI_THREAD_SHAPE, &values);
+            elsewhere.with_windows().into_iter().any(|process| ask(process).is_ok_and(|found| found.status.0 != 0))
+        })
     }
 
     /// 别的进程的 `NtUserBuildHwndList` 列出来的，一个进程接着一个。`of` 是只问哪个进程
@@ -519,7 +572,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let mut room = LIST_ROOM;
             // 窗口随时会多，照它说的格数多备一些再问；几次都不够就算了
             for _ in 0..4 {
-                let parcel = Parcel::listing([0, a.get(1), a.get(2), desktop, a.get(4)], room);
+                let parcel = Parcel::listing([0, a.get(1), a.u32(2).into(), desktop, a.u32(4).into()], room);
                 let outcome = elsewhere.run_in(process, LIST, &parcel, false).ok()?;
                 let mut answers = outcome.answers.into_iter().map(|(_, bytes)| bytes);
                 let (list, need) = (answers.next()?, answers.next()?);
@@ -540,6 +593,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 窗口是哪个别的进程的
     pub(super) fn owner_abroad(&self, hwnd: u64) -> Option<u32> {
         self.abroad()?.window_owner(hwnd)
+    }
+
+    /// 进程 `process` 的窗口 `hwnd` 是哪条线程的；窗口不在了答 None
+    pub(super) fn thread_abroad(&self, process: u32, hwnd: u32) -> Option<u32> {
+        let values = [hwnd.into(), 0, CALL_HWND_PARAM_GET_WINDOW_THREAD.into()];
+        let outcome = self.ask_abroad(process, HWND_PARAM, &[Kind::Value; 3], &values).ok()?;
+        Some(outcome.status.0).filter(|&thread| thread != 0)
     }
 
     /// 窗口的客户区左上角在屏幕的哪儿，别的进程的也行（`map_points`、`map_points_mine`）
@@ -571,8 +631,10 @@ mod tests {
         use Kind::*;
         const WM_SETTEXT: u64 = 0xC;
         const WM_GETTEXT: u64 = 0xD;
-        let send =
-            |message: u64, how: u32, narrow: u64| arrives(MESSAGE_CALL, &[9, message, 0, 0, 0, how.into(), narrow]);
+        let give = |message: u64, how: u32, narrow: u64, lparam: u64| {
+            arrives(MESSAGE_CALL, &[9, message, 0, lparam, 0, how.into(), narrow])
+        };
+        let send = |message: u64, how: u32, narrow: u64| give(message, how, narrow, 0);
         let sent = |wide, result| Some(vec![Value, Value, Value, wide, result, Value, Value, Value]);
         assert_eq!(send(WM_SETTEXT, MESSAGE_CALL_SEND_MESSAGE, 0), sent(Text, Value));
         assert_eq!(send(WM_SETTEXT, MESSAGE_CALL_SEND_MESSAGE, 1), sent(NarrowText, Value));
@@ -580,6 +642,11 @@ mod tests {
         // 不等答案的：没有指针的才行
         assert_eq!(send(0x8001, MESSAGE_CALL_SEND_NOTIFY, 0), sent(Value, Value));
         assert_eq!(send(WM_SETTEXT, MESSAGE_CALL_SEND_NOTIFY, 0), None);
+        // 带指针、这里还不会搬、照数交的（WM_GESTURENOTIFY）一样不收；空的收，等着的也收
+        const WM_GESTURENOTIFY: u64 = 0x11A;
+        assert_eq!(give(WM_GESTURENOTIFY, MESSAGE_CALL_SEND_NOTIFY, 0, 0x5000), None);
+        assert_eq!(give(WM_GESTURENOTIFY, MESSAGE_CALL_SEND_NOTIFY, 0, 0), sent(Value, Value));
+        assert_eq!(give(WM_GESTURENOTIFY, MESSAGE_CALL_SEND_MESSAGE, 0, 0x5000), sent(Value, Value));
         // 不许跨进程发的（WM_CREATE），这边不交
         assert_eq!(send(1, MESSAGE_CALL_SEND_MESSAGE, 0), None);
         assert_eq!(arrives(LIST, &[]).as_deref(), Some(LISTING_SHAPE));
@@ -597,6 +664,10 @@ mod tests {
         );
         // 真 Windows 不许的、这边不交的
         assert_eq!(arrives("NtUserDestroyWindow", &[9]), None);
+        // 区域的句柄不过去，矩形过去
+        assert_eq!((arrives(shape::SET, &[9]), arrives(shape::GET, &[9])), (None, None));
+        assert_eq!(arrives(shape::SET_RECTS, &[9]).as_deref(), Some(shape::SET_SHAPE));
+        assert_eq!(arrives(shape::GET_RECTS, &[9]).as_deref(), Some(shape::GET_SHAPE));
         assert_eq!(arrives("NtUserSetWindowLongPtr", &[9, GWLP_WNDPROC as u32 as u64]), None);
         assert_eq!(arrives("NtUserCallHwnd", &[9, 0xffff]), None);
         assert_eq!(arrives("NtUserRedrawWindow", &[9, 0, 0x44]), None);

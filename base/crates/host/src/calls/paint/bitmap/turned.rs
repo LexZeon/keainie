@@ -248,8 +248,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Some(clip) => region.combine(clip, RGN_AND).unwrap_or_default(),
             None => region,
         };
-        let back = pixel(self.attr_color(dc, dc_attr::BACKGROUND_COLOR));
-        let fore = pixel(self.attr_color(dc, dc_attr::TEXT_COLOR));
+        let back = self.ink(dc, self.attr_color(dc, dc_attr::BACKGROUND_COLOR));
+        let fore = self.ink(dc, self.attr_color(dc, dc_attr::TEXT_COLOR));
         let mut fills: Vec<(Region, u32)> = Vec::new();
         if let Some(r) = rect.as_ref().filter(|_| flags & text::ETO_OPAQUE != 0) {
             fills.push((r.clone(), back));

@@ -71,7 +71,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         me: u64,
     ) -> Letter {
         let packed = self.narrow_packed(message, wparam, lparam, ansi);
-        Letter::new(hwnd, message, wparam, lparam, &packed, ansi, how, me)
+        let there = super::abroad::sent(message, wparam);
+        Letter::new(hwnd, message, there, lparam, &packed, ansi, how, me)
     }
 
     /// [`Calls::letter`] 等到了答案

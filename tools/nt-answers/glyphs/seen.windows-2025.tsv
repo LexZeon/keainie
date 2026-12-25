@@ -1,0 +1,78 @@
+seen_icon_mdl2_e921	here=1 wide=1000 near=1
+seen_icon_mdl2_e922	here=1 wide=1000 near=1
+seen_icon_mdl2_e923	here=1 wide=1000 near=1
+seen_icon_mdl2_e8bb	here=1 wide=1000 near=1
+seen_icon_mdl2_ef2d	here=1 wide=1000 near=1
+seen_icon_mdl2_e700	here=1 wide=1000 near=1
+seen_icon_mdl2_e70d	here=1 wide=1000 near=1
+seen_icon_mdl2_e70e	here=1 wide=1000 near=1
+seen_icon_mdl2_e76b	here=1 wide=1000 near=1
+seen_icon_mdl2_e76c	here=1 wide=1000 near=1
+seen_icon_mdl2_e710	here=1 wide=1000 near=1
+seen_icon_mdl2_e711	here=1 wide=1000 near=1
+seen_icon_mdl2_e712	here=1 wide=1000 near=1
+seen_icon_mdl2_e713	here=1 wide=1000 near=1
+seen_icon_mdl2_e721	here=1 wide=1000 near=1
+seen_icon_mdl2_e72a	here=1 wide=1000 near=1
+seen_icon_mdl2_e72b	here=1 wide=1000 near=1
+seen_icon_mdl2_e73e	here=1 wide=1000 near=1
+seen_icon_mdl2_e8fb	here=1 wide=1000 near=1
+seen_icon_mdl2_e739	here=1 wide=1000 near=1
+seen_icon_mdl2_e768	here=1 wide=1000 near=1
+seen_icon_mdl2_e80f	here=1 wide=1000 near=1
+seen_icon_mdl2_eddc	here=1 wide=1000 near=1
+seen_icon_mdl2_edd6	here=1 wide=1000 near=1
+seen_button_mdl2_e921	0 0 0 0 10 0 0 0 0 0 
+seen_button_mdl2_e922	10 2 2 2 2 2 2 2 2 10 
+seen_button_mdl2_e923	8 2 9 3 3 3 3 4 2 8 
+seen_button_mdl2_e8bb	1 1 1 1 1 1 1 1 1 1 
+seen_icon_fluent_e921	here=1 wide=1000 near=1
+seen_icon_fluent_e922	here=1 wide=1000 near=1
+seen_icon_fluent_e923	here=1 wide=1000 near=1
+seen_icon_fluent_e8bb	here=1 wide=1000 near=1
+seen_icon_fluent_ef2d	here=1 wide=1000 near=1
+seen_icon_fluent_e700	here=1 wide=1000 near=1
+seen_icon_fluent_e70d	here=1 wide=1000 near=1
+seen_icon_fluent_e70e	here=1 wide=1000 near=1
+seen_icon_fluent_e76b	here=1 wide=1000 near=1
+seen_icon_fluent_e76c	here=1 wide=1000 near=1
+seen_icon_fluent_e710	here=1 wide=1000 near=1
+seen_icon_fluent_e711	here=1 wide=1000 near=1
+seen_icon_fluent_e712	here=1 wide=1000 near=1
+seen_icon_fluent_e713	here=1 wide=1000 near=1
+seen_icon_fluent_e721	here=1 wide=1000 near=1
+seen_icon_fluent_e72a	here=1 wide=1000 near=1
+seen_icon_fluent_e72b	here=1 wide=1000 near=1
+seen_icon_fluent_e73e	here=1 wide=1000 near=1
+seen_icon_fluent_e8fb	here=1 wide=1000 near=1
+seen_icon_fluent_e739	here=1 wide=1000 near=1
+seen_icon_fluent_e768	here=1 wide=1000 near=1
+seen_icon_fluent_e80f	here=1 wide=1000 near=1
+seen_icon_fluent_eddc	here=1 wide=1000 near=1
+seen_icon_fluent_edd6	here=1 wide=1000 near=1
+seen_button_fluent_e921	0 0 0 0 8 0 0 0 0 0 
+seen_button_fluent_e922	8 2 2 2 2 2 2 2 2 8 
+seen_button_fluent_e923	5 0 7 3 3 3 3 2 2 6 
+seen_button_fluent_e8bb	1 1 1 1 1 1 1 1 1 1 
+seen_gdi_0	ink=1 colors=0 blob=0
+seen_gdi_1	ink=1 colors=0 blob=0
+seen_gdi_2	ink=1 colors=0 blob=0
+seen_gdi_3	ink=1 colors=0 blob=0
+seen_gdi_4	ink=1 colors=0 blob=0
+seen_gdi_5	ink=0 colors=0 blob=0
+seen_gdi_6	ink=1 colors=0 blob=0
+seen_gdi_7	ink=1 colors=0 blob=0
+seen_gdi_8	ink=1 colors=0 blob=0
+seen_gdi_9	ink=1 colors=0 blob=0
+seen_gdi_10	ink=1 colors=0 blob=0
+seen_dwrite_0	hr=00000000 glyph=1 length=2 color=1
+seen_dwrite_1	hr=00000000 glyph=1 length=2 color=1
+seen_dwrite_2	hr=00000000 glyph=1 length=1 color=1
+seen_dwrite_3	hr=00000000 glyph=1 length=2 color=1
+seen_dwrite_4	hr=00000000 glyph=1 length=2 color=1
+seen_dwrite_5	hr=8898500c glyph=1 length=2 color=0
+seen_dwrite_6	hr=00000000 glyph=1 length=1 color=1
+seen_dwrite_7	hr=00000000 glyph=1 length=2 color=1
+seen_dwrite_8	hr=00000000 glyph=1 length=2 color=1
+seen_dwrite_9	hr=00000000 glyph=1 length=1 color=0
+seen_dwrite_10	hr=00000000 glyph=1 length=1 color=1

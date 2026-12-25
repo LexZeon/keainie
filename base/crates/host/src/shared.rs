@@ -57,13 +57,13 @@ const ENTRY_WORDS: usize = MASK + WORDS;
 const MASK: usize = 2;
 /// 有名字的对象（[`named`]）：头三页，后面一项一项
 const NAMED_AT: usize = ENTRY_AT + ENTRIES * ENTRY_WORDS * 8;
-/// 窗口句柄的段（[`ranges`]）：三页
+/// 窗口句柄的段、线程号归谁（[`ranges`]）：三页加 64 页
 const RANGES_AT: usize = NAMED_AT + named::HEADER + named::NAMED * named::RECORD_WORDS * 8;
 pub(crate) const SIZE: usize = RANGES_AT + ranges::ROOM;
 /// 每个槽「写过哪几页」用几个 64 位的字
 const PAGE_WORDS: usize = 7;
 // 头 8 页，桶和文件记录是整页（32768 + 4096 × 64 + 16384 × (8 + 80) = 1736704 个字节，424 页），每个槽的页图放得下 424 页、放得进头里；
-// 有名字的对象接在后面（12288 + 1024 × 1192，301 页），再后面是窗口句柄的段（3 页），都不记页图，新占到槽的人一项项看
+// 有名字的对象接在后面（12288 + 1024 × 1192，301 页），再后面是窗口句柄的段（3 页）、线程号归谁（64 页），都不记页图，新占到槽的人一项项看
 const _: () = assert!(
     NAMED_AT.is_multiple_of(4096)
         && NAMED_AT == 1_736_704
@@ -71,7 +71,7 @@ const _: () = assert!(
         && PAGES_AT + SLOTS * PAGE_WORDS * 8 <= BUCKET_AT
         && SIZE.is_multiple_of(4096)
         && RANGES_AT == 2_969_600
-        && SIZE == 2_981_888
+        && SIZE == 3_244_032
 );
 
 /// OFD 锁用的字节，在文件尾以后（Mac 上文件尾以后照样能锁）：表锁一个，每个槽一个
@@ -769,6 +769,29 @@ mod tests {
         assert!(files.iter().all(|&id| !b.others_have(id, Kind::Section)));
         assert!(files.iter().all(|&id| !b.others_may_lock(id)));
         assert!(b.others_have((4, 4), Kind::Section));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// 线程号是谁领的问得到：没发过的、比头一批还小的、比最后一批还大的答没有；发完一圈再从头来的归后来的
+    #[test]
+    fn thread_ids_say_who_took_them() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, a) = table("takers");
+        let b = Shared::open(&path).unwrap();
+        let (first, second) = (a.take_threads(11), b.take_threads(22));
+        assert_eq!(second - first, 4 * base_nt::thread::IDS_AT_ONCE);
+        let last = second - 4;
+        assert_eq!([first, last, second].map(|id| a.thread_taker(id)), [Some(11), Some(11), Some(22)]);
+        assert_eq!(b.thread_taker(first + 4), Some(11));
+        let end = second + (second - first);
+        assert_eq!([0, 4, first - 4, end, u64::MAX].map(|id| a.thread_taker(id)), [None; 5]);
+        for _ in 2..ranges::THREAD_BATCHES {
+            a.take_threads(33);
+        }
+        // 最后一批的最后一个，再往后没有
+        let top = first + ranges::THREAD_BATCHES * (second - first);
+        assert_eq!([top - 4, top].map(|id| a.thread_taker(id)), [Some(33), None]);
+        assert_eq!((b.take_threads(44), a.thread_taker(first), a.thread_taker(second)), (first, Some(44), Some(22)));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

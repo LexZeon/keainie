@@ -913,7 +913,10 @@ mod tests {
         assert!(open(&linked(), r"\Mine").unwrap().value(&wide("z")).is_ok(), "没人写过的跟着链接走");
         let book = Book::default();
         let a = process(&book);
-        a.set_value(&make(&a, r"\Mine", 0).unwrap().0, &wide("own"), 1, &[9]).unwrap();
+        let mine = make(&a, r"\Mine", 0).unwrap().0;
+        a.set_value(&mine, &wide("own"), 1, &[9]).unwrap();
+        a.set_value(&mine, &wide("dropped"), 1, &[9]).unwrap();
+        a.delete_value(&mine, &wide("dropped")).unwrap();
         a.set_value(&make(&a, r"\Mine\Kept", 0).unwrap().0, &wide("own"), 1, &[8]).unwrap();
         let gone = make(&a, r"\Mine\Gone", 0).unwrap().0;
         a.set_value(&gone, &wide("own"), 1, &[7]).unwrap();
@@ -928,6 +931,8 @@ mod tests {
             let read = |path: &str| open(fresh, path).and_then(|key| key.value(&wide("own")));
             assert_eq!(read(r"\Mine"), Ok((1, vec![9])), "{name}");
             assert_eq!(read(r"\Mine\Kept"), Ok((1, vec![8])), "{name}");
+            let dropped = open(fresh, r"\Mine").unwrap().value(&wide("dropped"));
+            assert_eq!(dropped, Err(Status::OBJECT_NAME_NOT_FOUND), "{name}：写了又删的");
         }
         assert!(open(&by_ledger, r"\Mine\Gone").is_err() && open(&by_ledger, r"\Mine\Old").is_err());
         open(&by_ledger, r"\Mine\New").unwrap();
@@ -935,6 +940,8 @@ mod tests {
         for _ in 0..2 {
             assert!(open(&by_tree, r"\Mine").unwrap().value(&wide("z")).is_err());
         }
+        let target = open(&by_tree, r"\Mine").unwrap().value(&wide(view::LINK_VALUE));
+        assert_eq!(target, Err(Status::OBJECT_NAME_NOT_FOUND), "平常的键列不出链接的目标");
         let twice = linked();
         twice.lay_tree(Arc::new(by_tree.tree(&linked(), false)), 0);
         assert_eq!(open(&twice, r"\Mine\Kept").unwrap().value(&wide("own")), Ok((1, vec![8])));
@@ -943,6 +950,13 @@ mod tests {
         b.set_value(&make(&b, r"\Mine", 0).unwrap().0, &wide("own"), 1, &[9]).unwrap();
         one_value.lay_tree(Arc::new(b.tree(&plain(), false)), 0);
         assert_eq!(open(&one_value, r"\Mine").unwrap().value(&wide("own")), Ok((1, vec![9])));
+        // 自己一个值也没写过、下面有东西的
+        let b = plain();
+        make(&b, r"\Mine", 0).unwrap();
+        b.set_value(&make(&b, r"\Mine\Kept", 0).unwrap().0, &wide("own"), 1, &[8]).unwrap();
+        let only_below = linked();
+        only_below.lay_tree(Arc::new(b.tree(&plain(), false)), 0);
+        assert_eq!(open(&only_below, r"\Mine\Kept").unwrap().value(&wide("own")), Ok((1, vec![8])));
         // 程序自己删了种子里的链接，另建一把平常的同名键
         let c = linked();
         let link = c.open(None, &wide(&format!(r"{HOME}\Mine")), OBJ_OPENLINK).unwrap();
@@ -953,12 +967,77 @@ mod tests {
         after.lay_tree(Arc::new(c.tree(&linked(), false)), 0);
         assert_eq!(open(&after, r"\Mine").unwrap().value(&wide("own")), Ok((1, vec![9])));
         open(&after, r"\Mine\Below").unwrap();
-        // 没动过的链接，动了别处再压：还是链接
+        // 没动过的链接，动了别处再压：还是链接；谁也没动过就什么也不用写
+        assert_eq!(linked().tree(&linked(), false).len(), plain().tree(&plain(), false).len());
         let d = linked();
         make(&d, r"\Else", 0).unwrap();
         let after = linked();
         after.lay_tree(Arc::new(d.tree(&linked(), false)), 0);
         assert!(open(&after, r"\Mine").unwrap().value(&wide("z")).is_ok());
+    }
+
+    /// 一个进程建的链接、改的目标，别的进程跟着走；穿过链接写在那头，那头的路径比给的长得多，一笔账也放得下
+    #[test]
+    fn links_made_by_one_process_lead_the_others() {
+        let book = Book::default();
+        let (a, b) = (process(&book), process(&book));
+        let link = make(&a, r"\Link", REG_OPTION_CREATE_LINK).unwrap().0;
+        let point = |to: &str| {
+            let to: Vec<u8> = format!("{HOME}{to}").encode_utf16().flat_map(u16::to_le_bytes).collect();
+            a.set_value(&link, &wide(view::LINK_VALUE), crate::registrar::REG_LINK, &to).unwrap();
+        };
+        for (to, has, not) in [(r"\Two", "z", "x"), (r"\One", "x", "z")] {
+            point(to);
+            let there = open(&b, r"\Link").unwrap();
+            assert!(there.value(&wide(has)).is_ok() && there.value(&wide(not)).is_err(), "{to}");
+        }
+        let mut deep = String::new();
+        for part in ["d", "e", "f"] {
+            deep = format!(r"{deep}\{}", part.repeat(250));
+            make(&a, &deep, 0).unwrap();
+        }
+        point(&deep);
+        let new = make(&b, r"\Link\New", 0).unwrap().0;
+        b.set_value(&new, &wide("v"), 1, &[1]).unwrap();
+        assert_eq!(open(&a, &format!(r"{deep}\New")).unwrap().value(&wide("v")), Ok((1, vec![1])));
+        assert_eq!(vendor(&a, true), vendor(&b, true));
+    }
+
+    /// 找完到拿到账本之间别的进程先建了同名的链接：照样答已经有了（reglink.c 的 make_link_again），不跟着它走
+    #[test]
+    fn a_link_made_meanwhile_is_a_collision() {
+        /// 头一眼看不出账长了，写的时候才追上
+        #[derive(Debug)]
+        struct Late(Reader);
+        impl Ledger for Late {
+            fn tree(&self) -> Option<(tree::Held, usize)> {
+                None
+            }
+            fn behind(&self) -> bool {
+                false
+            }
+            fn write(&self, most: usize, apply: &mut dyn FnMut(&[u8]), change: &mut dyn FnMut() -> Vec<u8>) -> bool {
+                self.0.write(most, apply, change)
+            }
+            fn read(&self, apply: &mut dyn FnMut(&[u8])) {
+                self.0.read(apply);
+            }
+            fn listen(&self) {}
+            fn flush(&self) -> bool {
+                true
+            }
+        }
+        let book = Book::default();
+        let (a, b) = (process(&book), plain());
+        b.attach(Box::new(Late(Reader(book.clone(), AtomicUsize::new(0)))));
+        let link = make(&a, r"\Link", REG_OPTION_CREATE_LINK).unwrap().0;
+        let to: Vec<u8> = format!(r"{HOME}\Nowhere").encode_utf16().flat_map(u16::to_le_bytes).collect();
+        a.set_value(&link, &wide(view::LINK_VALUE), crate::registrar::REG_LINK, &to).unwrap();
+        let again = make(&b, r"\Link", REG_OPTION_CREATE_LINK);
+        assert_eq!(again.unwrap_err(), Status::OBJECT_NAME_COLLISION);
+        // 平常的键一样，说打开了已经有的
+        make(&a, r"\Plain", 0).unwrap();
+        assert_eq!(make(&b, r"\Plain", 0).unwrap().1, REG_OPENED_EXISTING_KEY);
     }
 
     /// 新种子里多出来的键正好和程序建过的同名：两边的都在，照账做、接树一样

@@ -1,0 +1,33 @@
+XT/take 00000000 id=1 process=1 wait=258 code=259
+XT/created same=1
+XT/take_twice 00000000 same=1
+XT/take_wait_only 00000000 wait=258 code=1000005
+XT/give_back 00000000 same=1 id=1 process=1
+XT/wait_two before=258 after=1 code=70
+XT/take_after_end 00000000 wait=0 code=70 same=1 theirs=0
+XT/id_after_end 1 1
+XT/take_close 00000000 theirs=0 wait=258
+XT/take_close_end wait=0 code=71
+XT/main 00000000 same=1 id=1 wait=258 code=259
+XT/give 00000000 id=1 process=1 wait=258 code=259
+XT/give_and_take 00000000 same=1
+XT/give_end wait=0 code=90
+XT/give_pseudo 00000000 id=1 wait=258
+XT/their_pseudo 00000000 mine=1 main=0 process=0
+XT/priority 0 set=1 now=1 theirs=1
+XT/suspend 0 1 resume 2 1 0
+XT/terminate 1 wait=0 code=88 theirs=88
+XT/process_exits wait=0 code=66 main=66
+XT/process_killed wait=0 code=55 main=55
+XT/after_gone 00000000 id=1
+XT/inherit id=1 process=1 wait=258 end=0 code=90
+XT/apc_main ok=1 error=0 wait=0 code=77
+XT/apc_suspended ok=1 error=0 wait=0 code=78
+XT/apc_taken ok=1 error=0 wait=0 code=79
+XT/apc_ended ok=0 error=31 wait=0 code=79
+XT/open_ended open=0 error=87
+XT/open_theirs open=1 id=1 process=1 wait=258
+XT/apc_opened ok=1 error=0 wait=0 code=81
+XT/open_main open=1
+XT/given_while_exiting failed=0 third_wrong=0 mine_wrong=0
+XT/done

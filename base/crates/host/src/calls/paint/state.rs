@@ -4,6 +4,7 @@
 
 use crate::wine::{dc_attr, dc_dword, dc_point, dc_word};
 
+use super::bitmap::held_in;
 use super::*;
 
 /// 文档「GetLastError」
@@ -171,6 +172,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             dc_word::ROP2 => self.attr_word(&dc, dc_attr::ROP_MODE),
             dc_word::TEXT_COLOR => self.attr_color(&dc, dc_attr::TEXT_COLOR),
             dc_word::IS_MEMORY => u32::from(dc.memory),
+            // 窗口的 DC 都画得了 OpenGL（[`crate::opengl`]）；内存 DC 也答有：选得了像素格式，画的时候才说还没做
+            dc_word::HAS_OPENGL => 1,
             other => {
                 self.not_done("NtGdiGetDCDword", other, None);
                 return Status(0);
@@ -244,23 +247,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// `NtGdiSetBitmapDimension(位图, 宽, 高, 以前的)`（文档「SetBitmapDimensionEx」：0.1 毫米，系统自己不用）：不是位图答 0、错误码 6
     pub(crate) fn set_bitmap_dimension(&self, a: &Arguments) -> Status {
-        let Some(slot) = self.bitmap_slot(a.get(0) as u32) else { return Status(0) };
+        let Some(bitmap) = self.bitmap_full(a.get(0) as u32) else { return Status(0) };
         let new = (a.get(1) as u32 as i32, a.get(2) as u32 as i32);
-        let old = std::mem::replace(&mut self.bitmaps().entry(slot).or_default().dimension, new);
+        let old = held_in(&mut self.bitmaps(), bitmap).map(|held| std::mem::replace(&mut held.dimension, new));
+        let old = old.unwrap_or((0, 0));
         Status(u32::from(a.get(3) == 0 || self.write_pair(a.get(3), old)))
     }
 
     /// `NtGdiGetBitmapDimension(位图, 放在哪)`（文档「GetBitmapDimensionEx」）
     pub(crate) fn get_bitmap_dimension(&self, a: &Arguments) -> Status {
-        let Some(slot) = self.bitmap_slot(a.get(0) as u32) else { return Status(0) };
-        let now = self.bitmaps().get(&slot).map_or((0, 0), |held| held.dimension);
+        let Some(bitmap) = self.bitmap_full(a.get(0) as u32) else { return Status(0) };
+        let now = held_in(&mut self.bitmaps(), bitmap).map_or((0, 0), |held| held.dimension);
         Status(u32::from(self.write_pair(a.get(1), now)))
     }
 
-    /// 位图在表里第几项；不是位图的错误码 6、答 None
-    fn bitmap_slot(&self, handle: u32) -> Option<u32> {
+    /// 位图的完整句柄；不是位图的错误码 6、答 None
+    fn bitmap_full(&self, handle: u32) -> Option<u32> {
         match self.object_of(handle) {
-            Some((GdiObject::Bitmap { .. }, full)) => Some(full & 0xffff),
+            Some((GdiObject::Bitmap { .. }, full)) => Some(full),
             _ => {
                 self.set_last_error(ERROR_INVALID_HANDLE);
                 None

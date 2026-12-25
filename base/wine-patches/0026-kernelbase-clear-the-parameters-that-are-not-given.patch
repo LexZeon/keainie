@@ -1,0 +1,32 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase: Clear the exception parameters that are not given.
+
+On 64-bit Windows a handler finds 0 in the fields of
+ExceptionInformation past NumberParameters after RaiseException(). Here
+it found what was on the stack. 32-bit Windows leaves them alone, so
+only the 64-bit entry changes.
+
+tools/nt-answers/threads.c, the raise_*_cells lines: all 0 past the
+given ones on Windows Server 2025, with a stack painted beforehand.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/kernelbase/debug.c
++++ b/dlls/kernelbase/debug.c
+@@ -350,6 +350,16 @@
+                    __ASM_SEH(".seh_stackalloc 0xc8\n\t")
+                    __ASM_SEH(".seh_endprologue\n\t")
+                    __ASM_CFI(".cfi_adjust_cfa_offset 0xc8\n\t")
++                   /* the parameters that are not given are 0, only 64-bit Windows does that */
++                   "xorps %xmm0,%xmm0\n\t"
++                   "movups %xmm0,0x40(%rsp)\n\t"
++                   "movups %xmm0,0x50(%rsp)\n\t"
++                   "movups %xmm0,0x60(%rsp)\n\t"
++                   "movups %xmm0,0x70(%rsp)\n\t"
++                   "movups %xmm0,0x80(%rsp)\n\t"
++                   "movups %xmm0,0x90(%rsp)\n\t"
++                   "movups %xmm0,0xa0(%rsp)\n\t"
++                   "movups %xmm0,0xb0(%rsp)\n\t"
+                    "leaq 0x20(%rsp),%rax\n\t"
+                    "movl %ecx,(%rax)\n\t" /* ExceptionCode */
+                    "and $1,%edx\n\t"

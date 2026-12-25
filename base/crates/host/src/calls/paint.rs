@@ -19,17 +19,20 @@ use base_nt::paint::{
     intersect, is_empty, offset, pixel, uses_pattern, uses_source, Brush, Fill, Frames, Surface, Tile,
 };
 use base_nt::region::{Region, RGN_AND};
+use base_nt::window::Near;
 
 use super::*;
 
 mod afar;
 mod bitmap;
 mod caret;
+mod carry;
 mod clip;
 mod frame;
 mod layered;
 mod locked;
 mod map;
+mod palette;
 mod redraw;
 mod scrolling;
 mod state;
@@ -87,6 +90,17 @@ struct Dc {
     tracing: bitmap::path::Tracing,
 }
 
+/// [`Calls::expose`] 碰着的子窗口，边框要画哪块（WM_NCPAINT 带的区域）
+#[derive(Clone, Copy)]
+pub(super) enum Edge<'a> {
+    /// 各自分到的那块
+    Own,
+    /// 都是这一整块（屏幕坐标），伸到子窗口外面的也不裁
+    Same(&'a Region),
+    /// 整个窗口（wParam 是 1）
+    Whole,
+}
+
 /// 一个顶层窗口的画面和上屏用的缓冲
 #[derive(Default)]
 struct Canvas {
@@ -117,7 +131,7 @@ pub(super) struct State {
     /// 表里第几项 → 区域的形状（ADR 0289）
     regions: std::sync::Mutex<HashMap<u32, Region>>,
     /// 表里第几项 → 图案画刷的图案，是不是单色的（单色的画的时候才照 DC 的文字、背景颜色上色）
-    tiles: std::sync::Mutex<HashMap<u32, (std::sync::Arc<Tile>, bool)>>,
+    tiles: std::sync::Mutex<HashMap<u32, (std::sync::Arc<Tile>, bitmap::brush::Dye)>>,
     /// DC 表里第几项 → 它的裁剪和存起来的几份（[`clip::Clipping`]）
     clips: std::sync::Mutex<HashMap<u32, clip::Clipping>>,
     /// DC 表里第几项 → 开着的、收了尾的路径（只有 [`Dc::tracing`] 说有的才有）
@@ -130,6 +144,8 @@ pub(super) struct State {
     drawn: std::sync::Mutex<HashMap<u32, state::Drawn>>,
     /// DC 表里第几项 → 程序设过的 COLORADJUSTMENT
     adjustments: std::sync::Mutex<HashMap<u32, [u8; state::ADJUSTMENT_SIZE]>>,
+    /// 表里第几项 → 程序建的调色板（[`palette`]）
+    palettes: std::sync::Mutex<HashMap<u32, base_nt::palette::Palette>>,
     /// 程序设过的伽马（SetDeviceGammaRamp）
     gamma: std::sync::Mutex<Option<Vec<u8>>>,
 }
@@ -169,29 +185,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         (hdc >> 16 == 0 || hdc == dc.handle).then_some(dc)
     }
 
-    /// DC 是哪个窗口的（WindowFromDC）：不是 DC 答 None，内存 DC 答 Some(None)，屏幕的是 0
-    pub(super) fn dc_window(&self, hdc: u64) -> Option<Option<u32>> {
-        self.find_dc(hdc).map(|dc| (!dc.memory).then_some(dc.window))
+    /// DC 选着哪个调色板；不是 DC 答 None。只问这一样的不用把整个 DC 抄出来
+    pub(super) fn dc_palette(&self, hdc: u64) -> Option<u32> {
+        let hdc = hdc as u32;
+        self.dcs().get(&(hdc & 0xffff)).filter(|dc| hdc >> 16 == 0 || hdc == dc.handle).map(|dc| dc.palette)
     }
 
-    /// `NtGdiGetNearestColor(DC, 颜色)`（[`base_nt::gdi::nearest_color`]）：不是 DC 答 CLR_INVALID、错误码不动；
-    /// 内存 DC 没选位图（默认的 1x1 单色）、选的是单色位图的在黑白里挑，别的（屏幕、窗口、真彩位图）原样
-    pub(super) fn nearest_color(&self, a: &Arguments) -> Status {
-        const CLR_INVALID: u32 = 0xffff_ffff;
-        let Some(dc) = self.find_dc(a.get(0)) else { return Status(CLR_INVALID) };
-        let place = if dc.memory { self.bitmap_target(dc.bitmap) } else { None };
-        // 有颜色表的答表里最近的（Window/dibpal_pixels_* 的 nearest）
-        if let Some(table) = place.and_then(|(target, _)| self.table_of(&target)) {
-            let rgb = base_nt::dib::swap(base_nt::gdi::nearest_color(a.get(1) as u32, false));
-            return Status(base_nt::dib::swap(table[base_nt::dib::nearest(&table, rgb) as usize]));
-        }
-        let mono = dc.memory
-            && match place {
-                Some((bitmap::Target::Bitmap { mono, .. }, _)) => mono,
-                Some(_) => false,
-                None => true,
-            };
-        Status(base_nt::gdi::nearest_color(a.get(1) as u32, mono))
+    /// DC 是哪个窗口的（WindowFromDC）：不是 DC 答 None，内存 DC 答 Some(None)，屏幕的是 0
+    pub(crate) fn dc_window(&self, hdc: u64) -> Option<Option<u32>> {
+        self.find_dc(hdc).map(|dc| (!dc.memory).then_some(dc.window))
     }
 
     /// 库存对象第 `n` 个的句柄
@@ -266,15 +268,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     fn make_dc(&self, memory: bool, window: u32, whole: bool, clip: Option<Rect>, painting: bool) -> Option<u32> {
         let attr = self.new_attr()?;
-        let mut gdi = self.gdi.lock().unwrap_or_else(PoisonError::into_inner);
-        let table = gdi.as_mut()?;
         let kind = if memory { GdiObject::MemoryDc } else { GdiObject::Dc };
-        let Some((handle, (at, entry))) = table.add(kind, attr) else {
-            drop(gdi);
+        let Some(handle) = self.enter_object(kind, attr) else {
             self.paint.attrs.lock().unwrap_or_else(PoisonError::into_inner).free.push(attr);
             return None;
         };
-        let stock = |n| Self::stock_handle(table, n);
+        let gdi = self.gdi.lock().unwrap_or_else(PoisonError::into_inner);
+        let stock = |n| gdi.as_ref().map_or(0, |table| Self::stock_handle(table, n));
         // 新 DC 选着的（文档「Device Context Defaults」）：白画刷、黑画笔、系统字体、默认调色板、1×1 的位图
         let dc = Dc {
             handle,
@@ -309,7 +309,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let attributes =
             crate::wine::dc_attr::new(handle, visible, pixels, (millimetres(pixels.0), millimetres(pixels.1)));
         self.memory.write(attr, &attributes);
-        self.memory.write(at, &entry);
         self.dcs().insert(handle & 0xffff, dc);
         Some(handle)
     }
@@ -317,20 +316,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 放掉一个 DC：表里那一项空出来、DC 属性放回去；画过的交给 Mac。认不得的答 false
     pub(super) fn free_dc(&self, hdc: u64) -> bool {
         let Some(dc) = self.find_dc(hdc) else { return false };
-        if dc.memory {
-            self.deselect(&dc);
-        }
-        self.forget_clipping(&dc);
-        self.forget_drawn(&dc);
-        if dc.tracing != Default::default() {
-            self.set_path(&dc, Default::default(), None);
-        }
-        self.paint.adjustments.lock().unwrap_or_else(PoisonError::into_inner).remove(&(dc.handle & 0xffff));
-        self.dcs().remove(&(dc.handle & 0xffff));
-        let removed =
-            self.gdi.lock().unwrap_or_else(PoisonError::into_inner).as_mut().and_then(|t| t.remove(dc.handle));
-        if let Some((_, (at, blank))) = removed {
-            self.memory.write(at, &blank);
+        let gone = self.leave_object(dc.handle, |_| {
+            if dc.memory {
+                self.deselect(&dc);
+            }
+            self.forget_clipping(&dc);
+            self.forget_drawn(&dc);
+            if dc.tracing != Default::default() {
+                self.set_path(&dc, Default::default(), None);
+            }
+            self.paint.adjustments.lock().unwrap_or_else(PoisonError::into_inner).remove(&(dc.handle & 0xffff));
+            self.dcs().remove(&(dc.handle & 0xffff));
+        });
+        if !gone {
+            return false;
         }
         self.paint.attrs.lock().unwrap_or_else(PoisonError::into_inner).free.push(dc.attr);
         if dc.window != 0 {
@@ -341,20 +340,64 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         true
     }
 
-    /// 在 DC 上画：`rect` 是 DC 坐标（MM_TEXT，一个逻辑单位一个像素），裁到 DC 能画的那块里（窗口的是顶层窗口的画面，
-    /// 内存 DC 的是选着的位图）。窗口的不在 BeginPaint 里的画完马上上屏；屏幕 DC 还没有桌面的画面，画了看不见
-    fn fill_on(&self, dc: &Dc, rect: Rect, fill: Fill) {
-        let (dc, rect) = if dc.map.is_some() { (dc.flat(), dc.device_rect(rect)) } else { (*dc, rect) };
-        self.paint_on(&dc, rect, |surface, r| surface.fill(r, fill));
+    /// 在 DC 上照先后涂几块颜色（0x00BBGGRR）：矩形是 DC 坐标（MM_TEXT，一个逻辑单位一个像素），裁到 DC 能画的那块里（窗口的是顶层窗口的画面，
+    /// 内存 DC 的是选着的位图）。窗口的不在 BeginPaint 里的画完马上上屏；屏幕 DC 还没有桌面的画面，画了看不见。
+    /// 画在哪、裁到哪几块整批只问一回：边框一圈是几个矩形，一块块问的话画一条滚动条要合几十回区域
+    fn fill_colors(&self, dc: &Dc, pieces: &[(Rect, u32)]) {
+        let flat = if dc.map.is_some() { dc.flat() } else { *dc };
+        let Some(place) = self.place_of(&flat) else { return };
+        let device = |rect| if dc.map.is_some() { dc.device_rect(rect) } else { rect };
+        let bitmap::Target::Canvas(top) = place.target else {
+            for &(rect, color) in pieces {
+                self.paint_in(&flat, &place, device(rect), |surface, r| surface.fill(r, Fill::Color(color)));
+            }
+            return;
+        };
+        let on = |rect| intersect(&offset(&device(rect), place.to.0, place.to.1), &place.bounds);
+        let all = pieces.iter().map(|&(rect, _)| on(rect)).filter(|r| !is_empty(r)).reduce(|a, b| a.union(b));
+        let Some(all) = all else { return };
+        self.note_pixels(&flat, all);
+        self.edit(place.target, all, |surface, _| {
+            for &(rect, color) in pieces {
+                let r = on(rect);
+                match &place.mask {
+                    // 涂一种颜色的，只涂落在每个矩形里的就行，不用先涂再把外头的放回去
+                    Some(mask) => mask.rects().iter().for_each(|m| surface.fill(intersect(&r, m), Fill::Color(color))),
+                    None => surface.fill(r, Fill::Color(color)),
+                }
+            }
+        });
+        if !flat.painting {
+            self.present(top);
+        }
     }
 
-    /// 在窗口 `hwnd` 整个窗口的 DC 上（窗口坐标）一块块填颜色（0x00BBGGRR），画完上屏（DefWindowProc 画滚动条用）
-    pub(super) fn fill_window(&self, hwnd: u32, pieces: &[(Rect, u32)]) {
-        let Some(hdc) = self.new_dc(hwnd, true, None, false) else { return };
+    /// 在窗口 `hwnd` 整个窗口的 DC 上（窗口坐标）一块块填颜色（0x00BBGGRR），画完上屏（DefWindowProc 画滚动条用）；
+    /// 只画在 `part` 里（[`Self::part_dc`]）
+    pub(super) fn fill_window(&self, hwnd: u32, part: Option<&Region>, pieces: &[(Rect, u32)]) {
+        let Some(hdc) = self.part_dc(hwnd, part) else { return };
         if let Some(dc) = self.find_dc(u64::from(hdc)) {
-            for &(rect, color) in pieces {
-                self.fill_on(&dc, rect, Fill::Color(color));
-            }
+            self.fill_colors(&dc, pieces);
+        }
+        self.free_dc(u64::from(hdc));
+    }
+
+    /// 一整张像素（一行行从上往下）从客户区左上角起画上去，看得见的那几块（[`crate::opengl::Windows::keep_picture`]）
+    pub(crate) fn keep_picture(&self, hwnd: u32, (width, height): (u32, u32), pixels: &[u32]) {
+        let Some(hdc) = self.new_dc(hwnd, false, None, false) else { return };
+        if let Some((dc, place)) = self.find_dc(u64::from(hdc)).and_then(|dc| Some((dc, self.place_of(&dc)?))) {
+            let all = Rect { left: 0, top: 0, right: width as i32, bottom: height as i32 };
+            // 裁剩的 `r` 是画面坐标的，换回这张像素里的
+            let whole = offset(&all, place.to.0, place.to.1);
+            let kept = intersect(&whole, &place.bounds);
+            self.paint_in(&dc, &place, all, |surface, r| {
+                let (left, top) = ((kept.left - whole.left) as usize, (kept.top - whole.top) as usize);
+                let mut part = Vec::with_capacity(r.width() as usize * r.height() as usize);
+                for line in pixels.chunks_exact(width as usize).skip(top).take(r.height() as usize) {
+                    part.extend_from_slice(&line[left..left + r.width() as usize]);
+                }
+                surface.blt(r, &part, 0, 0xcc);
+            });
         }
         self.free_dc(u64::from(hdc));
     }
@@ -375,20 +418,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 几块颜色（逻辑坐标）涂在 `hdc` 上
     pub(super) fn fill_pieces(&self, hdc: u32, pieces: &[(Rect, u32)]) {
         let Some(dc) = self.find_dc(u64::from(hdc)) else { return };
-        for &(rect, color) in pieces {
-            self.fill_on(&dc, rect, Fill::Color(color));
-        }
+        self.fill_colors(&dc, pieces);
     }
 
-    /// 在窗口 `hwnd` 整个窗口的 DC 上（窗口坐标）先填几块颜色，再用字体 `lf` 写几串字（[`Label`]），画完上屏（DefWindowProc 画菜单栏用）
+    /// 在窗口 `hwnd` 整个窗口的 DC 上（窗口坐标）先填几块颜色，再用字体 `lf` 写几串字（[`Label`]），画完上屏（DefWindowProc 画菜单栏用）；
+    /// 只画在 `part` 里（[`Self::part_dc`]）
     pub(super) fn draw_on_window(
         &self,
         hwnd: u32,
+        part: Option<&Region>,
         pieces: &[(Rect, u32)],
         texts: &[Label],
         lf: &base_nt::font::LogFont,
     ) {
-        let Some(hdc) = self.new_dc(hwnd, true, None, false) else { return };
+        let Some(hdc) = self.part_dc(hwnd, part) else { return };
         self.fill_pieces(hdc, pieces);
         if let Some(dc) = self.find_dc(u64::from(hdc)) {
             for (at, units, underline, color) in texts {
@@ -408,9 +451,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let Some(surface) = canvas.surface.as_mut() else { return };
             let Some(dirty) = surface.take_dirty() else { return };
             let frame = if look.changes_pixels() {
-                // 有一种颜色当透明的、有玻璃的：缓冲里存的是换过的。换法变了时 relayer、set_glass 整张都算画过
+                // 有一种颜色当透明的、有玻璃的、有形状的：缓冲里存的是换过的。换法变了时 relayer、set_glass、reshape 整张都算画过
                 let size = (surface.width, surface.height);
-                canvas.frames.next_changed(surface, dirty, |p, at| look.cut(p, at, size))
+                canvas.frames.next_changed(surface, dirty, look.shape.as_deref(), |p, at| look.cut(p, at, size))
             } else {
                 canvas.frames.next(surface, dirty)
             };
@@ -455,6 +498,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// 顶层窗口 `top` 的画面以前盖住 `was`、现在盖住 `now`（屏幕坐标）：画好的留在屏幕上原来的地方，多出来的是白的
+    pub(super) fn move_canvas(&self, top: u32, was: Rect, now: Rect) {
+        if was == now {
+            return;
+        }
+        let mut canvases = self.paint.canvases.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(surface) = canvases.get_mut(&top).and_then(|c| c.surface.as_mut()) else { return };
+        let mut next = Surface::new(now.width(), now.height());
+        let there = intersect(&intersect(&offset(&surface.bounds(), was.left, was.top), &was), &now);
+        if !is_empty(&there) {
+            let mut pixels = Vec::new();
+            surface.read_whole(offset(&there, -was.left, -was.top), 0, &mut pixels);
+            next.blt(offset(&there, -now.left, -now.top), &pixels, 0, 0xcc);
+        }
+        next.touch(next.bounds());
+        *surface = next;
+    }
+
     /// 窗口没了：它的画面也不要了
     pub(super) fn forget_canvas(&self, hwnd: u32) {
         self.paint.canvases.lock().unwrap_or_else(PoisonError::into_inner).remove(&hwnd);
@@ -464,7 +525,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 取的时候照窗口的先后算（[`base_nt::queue::PaintOrder`]）
     pub(super) fn sync_paint(&self, hwnd: u32) {
         let Some(full) = self.windows.full(u64::from(hwnd)) else { return };
-        let need = {
+        let fresh = {
             // 要不要画在队列的锁里看：别的线程同时标了要画、画完了，最后写进队列的总是当时的样子。次序是先队列、再窗口表，
             // 窗口表的锁里头不拿队列的
             let mut queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
@@ -474,10 +535,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let need = pending && self.visible(u64::from(hwnd));
             // 建窗口时就有了队列；没有的是线程已经没了，不替它再建一个
             let Some(queue) = queues.get_mut(&thread) else { return };
-            queue.set_paint(full, need);
-            need
+            queue.set_paint(full, need)
         };
-        if need {
+        if fresh {
             self.notify_queues();
         }
     }
@@ -499,7 +559,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 客户区在客户区坐标里（0, 0 起）
-    fn client_size(&self, hwnd: u64) -> Option<Rect> {
+    pub(crate) fn client_size(&self, hwnd: u64) -> Option<Rect> {
         self.windows.with(hwnd, |w| Rect { left: 0, top: 0, right: w.client.width(), bottom: w.client.height() })
     }
 
@@ -522,7 +582,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if let Some(client) = self.client_size(u64::from(child)) {
                 self.windows.with(u64::from(child), |w| {
                     w.update.invalidate(client, true);
-                    w.update.frame = true;
+                    w.update.owe_whole_frame();
                 });
                 self.sync_paint(child);
             }
@@ -530,27 +590,46 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 子窗口 `hwnd` 照 `change` 变了：父窗口、兄弟窗口露出来的（[`base_nt::paint::Change::bare`]）要重画、要擦，兄弟的边框也要画。
-    /// 答动手的那条线程要当场画的（[`Calls::paint_bare`]），头一个是父窗口
-    pub(super) fn uncover(&self, hwnd: u32, change: base_nt::paint::Change) -> Vec<u32> {
+    /// 子窗口 `hwnd` 照 `change` 变了：父窗口、兄弟窗口露出来的（[`base_nt::paint::Change::bare`]）要重画、要擦，兄弟的边框也要画；
+    /// `but` 这个子窗口不管（多半是它自己）。答动手的那条线程要当场画的（[`Calls::paint_bare`]），头一个是父窗口
+    pub(super) fn uncover(
+        &self,
+        hwnd: u32,
+        change: base_nt::paint::Change,
+        before: Option<&[Near]>,
+        but: u32,
+    ) -> Vec<u32> {
         use base_nt::window::WS_CLIPCHILDREN;
         let parent = self.windows.with(u64::from(hwnd), |w| w.parent).unwrap_or(0);
         let Some(clips) = self.windows.with(u64::from(parent), |w| w.style & WS_CLIPCHILDREN != 0) else {
             return Vec::new();
         };
-        // 它带 WS_CLIPSIBLINGS 的才要看上面的兄弟
-        let places = [change.was, change.now].into_iter().flatten().filter(|_| change.clips);
-        let above = places.flat_map(|place| self.windows.children_near(parent, &place, Some(hwnd)));
-        let above: Vec<Rect> = above.map(|child| child.window).collect();
+        // 它带 WS_CLIPSIBLINGS 的才要看上面的兄弟：旧地方看动手以前的（`before`），新地方看现在的
+        let above = |place: &Region, before: Option<&[Near]>| -> Vec<Region> {
+            if !change.clips || place.is_empty() {
+                return Vec::new();
+            }
+            let near = place.bounds();
+            match before {
+                Some(before) => before
+                    .iter()
+                    .take_while(|sibling| sibling.hwnd != hwnd)
+                    .filter(|sibling| !is_empty(&intersect(&sibling.window, &near)))
+                    .map(Near::extent)
+                    .collect(),
+                None => self.windows.children_near(parent, &near, Some(hwnd)).iter().map(Near::extent).collect(),
+            }
+        };
+        let above = (above(&change.was, before), above(&change.now, None));
         let mut at_once = Vec::new();
-        self.expose(parent, change.bare(clips, &above), hwnd, Some(&mut at_once));
+        self.expose(parent, change.bare(clips, above), but, Edge::Own, Some(&mut at_once));
         at_once
     }
 
     /// 窗口 `hwnd` 在 `bare`（屏幕坐标）里的要重画、要擦，和它的子窗口（`but` 除外，边框也要画）分着画（[`base_nt::paint::share`]）。
     /// `at_once`：当场就画的记在这里；带 WS_CLIPCHILDREN 的，子窗口也当场画，不带的子窗口留到它们自己的 WM_PAINT
-    /// （真 Windows 2025 的 `Window/thr_uncover_open`、`thr_uncover_deep*`）
-    fn expose(&self, hwnd: u32, bare: Region, but: u32, mut at_once: Option<&mut Vec<u32>>) {
+    /// （真 Windows 2025 的 `Window/thr_uncover_open`、`thr_uncover_deep*`）。`edge`：碰着的子窗口的边框要画哪块
+    pub(super) fn expose(&self, hwnd: u32, bare: Region, but: u32, edge: Edge, mut at_once: Option<&mut Vec<u32>>) {
         use base_nt::window::WS_CLIPCHILDREN;
         let look = self.windows.with(u64::from(hwnd), |w| (w.style, w.client));
         let Some((style, client)) = look.filter(|_| self.visible(u64::from(hwnd))) else { return };
@@ -558,7 +637,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut children = self.windows.children_near(hwnd, &inside.bounds(), None);
         children.retain(|child| child.hwnd != but);
         let clips = style & WS_CLIPCHILDREN != 0;
-        let (own, parts) = base_nt::paint::share(inside, clips, &children);
+        // 整个重画的，欠的是整个客户区，子窗口占的、被兄弟盖着的都不去掉（画的时候才裁）：记完以后子窗口再挪开，那里还欠着
+        // （`Whole/redraw_*`、`nocopy_*`，tools/nt-answers/repaint.c；只画露出来的照样去掉，`Whole/grow`）
+        let apart = clips && !matches!(edge, Edge::Whole);
+        let (own, parts) = base_nt::paint::share(inside, apart, &children);
         self.windows
             .with(u64::from(hwnd), |w| w.update.invalidate_region(&own.offset(-client.left, -client.top), true));
         self.sync_paint(hwnd);
@@ -566,11 +648,33 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             at_once.push(hwnd);
         }
         for (child, part) in children.into_iter().zip(parts).filter(|(_, part)| !part.is_empty()) {
+            // 整个重画的，伸在外面的那一截也欠着，以后挪进来还要画（`Whole/redraw_shrink_moves`）
+            let part = if matches!(edge, Edge::Whole) { child.extent() } else { part };
             let (left, top) = (child.window.left, child.window.top);
             let size = (child.window.width(), child.window.height());
-            self.windows.with(u64::from(child.hwnd), |w| w.update.add_border(&part.offset(-left, -top), size));
-            self.expose(child.hwnd, part, but, at_once.as_deref_mut().filter(|_| clips));
+            self.windows.with(u64::from(child.hwnd), |w| match edge {
+                Edge::Own => w.update.add_border(&part.offset(-left, -top), size),
+                Edge::Same(region) => w.update.add_border(&region.offset(-left, -top), size),
+                Edge::Whole => w.update.owe_frame(true, size),
+            });
+            self.expose(child.hwnd, part, but, edge, at_once.as_deref_mut().filter(|_| clips));
         }
+    }
+
+    /// `hwnd` 外面还有哪一层欠着没画、画的时候会盖到里头来（不带 WS_CLIPCHILDREN 的）：现在画了也要被盖掉、又记成不欠了，
+    /// 所以里头的都留到各自的 WM_PAINT，那时外层先画（真 Windows 2025 的 `Outer/*`、`Order/*`，tools/nt-answers/reshape.c：欠着的那块碰不着也一样）
+    pub(super) fn painted_over_later(&self, hwnd: u32) -> bool {
+        use base_nt::window::WS_CLIPCHILDREN;
+        let mut at = hwnd;
+        // 父窗口不会绕成圈，没了的答 None
+        while let Some(outer) = self.windows.with(u64::from(at), |w| w.parent).filter(|&outer| outer != 0) {
+            let over = |w: &mut base_nt::window::Window| w.style & WS_CLIPCHILDREN == 0 && !w.update.region.is_empty();
+            if self.windows.with(u64::from(outer), over) == Some(true) {
+                return true;
+            }
+            at = outer;
+        }
+        false
     }
 
     /// 子窗口变了，动手的那条线程当场擦父窗口、画兄弟窗口的边框、背景（`list` 是 [`Calls::uncover`] 答的）；别的线程的留到它们自己的
@@ -651,7 +755,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let brush = if background <= COLOR_MAX_PLUS_ONE {
             Some(Brush::Color(pixel(base_nt::metrics::system_color(background as i32 - 1))))
         } else {
-            let color = self.brush_color(background as u32, None).map(|color| Brush::Color(pixel(color)));
+            let color = self.brush_color(background as u32, None).map(|color| Brush::Color(self.ink(&dc, color)));
             color.or_else(|| self.tiled(background as u32, &dc, false))
         };
         if let Some(brush) = brush {
@@ -893,13 +997,36 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if a.get(2) as u32 != 0 && self.pay_owed(full).is_none() {
             return Status(0);
         }
-        let look = |w: &mut base_nt::window::Window| (w.update.asked(w.window, w.client), w.update.owes_border());
-        let Some((rect, border)) = self.windows.with(hwnd, look) else { return Status(0) };
+        let look = |w: &mut base_nt::window::Window| {
+            let window = offset(&w.window, -w.client.left, -w.client.top);
+            (w.update.asked(w.window, w.client), w.update.owes_border(), window)
+        };
+        let Some((rect, border, window)) = self.windows.with(hwnd, look) else { return Status(0) };
+        let rect = self.inside_parents(full, rect).map_or(rect, |inside| intersect(&rect, &inside));
+        // 整个伸在父窗口外面的，边框也不算（`UpdateClip/out`）
+        let border = border && self.inside_parents(full, window).is_none_or(|inside| !is_empty(&inside));
         if a.get(1) != 0 && !self.memory.write(a.get(1), &rect_bytes(&rect)) {
             return Status(0);
         }
         // 只露出边框、一点也不在客户区里的：矩形是空的，也答有（`Window/sk_border_only`）
         Status(u32::from(border || !is_empty(&rect)))
+    }
+
+    /// 子窗口 `hwnd` 的 `part`（客户区坐标）落在它每一层父窗口的客户区里的那块（包住它的矩形）：问还要画哪里的时候，伸在外面的不算（真 Windows 2025 的
+    /// `UpdateClip/cut`、`deep`、`out`；记着的还是整块，挪进来就都要画，`cut_moved_in`）；上面的兄弟盖着的照样算（`lower`）。
+    /// 顶层窗口的不裁，答 None
+    pub(super) fn inside_parents(&self, hwnd: u32, part: Rect) -> Option<Rect> {
+        let (mut parent, client) = self.windows.with(u64::from(hwnd), |w| (w.parent, w.client))?;
+        if parent == 0 {
+            return None;
+        }
+        let mut left = offset(&part, client.left, client.top);
+        while parent != 0 {
+            let (above, area) = self.windows.with(u64::from(parent), |w| (w.parent, w.client))?;
+            left = intersect(&left, &area);
+            parent = above;
+        }
+        Some(if is_empty(&left) { Rect::default() } else { offset(&left, -client.left, -client.top) })
     }
 
     /// `NtUserGetUpdateRgn(窗口, 区域, 擦不擦)`（文档「GetUpdateRgn」）：要画的地方（客户区坐标）拷进区域，答它的种类；
@@ -917,7 +1044,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if a.get(2) as u32 != 0 && self.pay_owed(full).is_none() {
             return Status(0);
         }
-        let Some(region) = self.windows.with(hwnd, |w| w.update.region.clone()) else { return Status(0) };
+        let Some(mut region) = self.windows.with(hwnd, |w| w.update.region.clone()) else { return Status(0) };
+        if let Some(inside) = self.inside_parents(full, region.bounds()) {
+            region = region.combine(&Region::rect(inside), RGN_AND).unwrap_or(region);
+        }
         let kind = region.kind() as u32;
         if !self.replace_region(a.get(1) as u32, region) {
             return Status(0);
@@ -1028,11 +1158,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 客户区），Mac 窗口露出来的也是这一块；边框、标题栏 Mac 那一半自己画。客户区伸进了标题栏的（程序自己画标题栏）连那里一起
     /// （[`base_nt::window::canvas_rect`]）
     pub(crate) fn canvas_area(&self, top: u32) -> Option<Rect> {
-        // 画面是程序交来的（[`layered`]）盖住整个窗口
-        self.windows.with(u64::from(top), |w| match w.layer.is_updated() {
-            true => w.window,
-            false => base_nt::window::canvas_rect(w.style, w.ex_style, w.window, w.client),
-        })
+        self.windows.with(u64::from(top), |w| w.canvas())
     }
 
     /// 发 WM_NCPAINT：`whole` 的 wParam 是 1（整个窗口），不然是一个窗口那么大的区域（屏幕坐标），发完删掉

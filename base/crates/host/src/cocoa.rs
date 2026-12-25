@@ -979,6 +979,16 @@ impl Window {
         });
     }
 
+    /// 让不让别的程序截到这扇窗口（SetWindowDisplayAffinity）。AppKit 文档「NSWindow」的 `sharingType`：NSWindowSharingNone 是 0、
+    /// NSWindowSharingReadOnly 是 1（新窗口就是）。截图的程序认不认由系统定
+    pub fn set_shared(&self, shared: bool) {
+        let window = self.window;
+        on_main(move |runtime| {
+            // 安全：在主线程上；窗口我们持有
+            unsafe { with_integer(runtime, window as Id, c"setSharingType:", shared.into()) }
+        });
+    }
+
     /// 换标题（WM_SETTEXT，ADR 0286）
     pub fn set_title(&self, title: &[u16]) {
         let window = self.window;
@@ -1320,7 +1330,9 @@ struct Point {
 const QUIT_KEY: u16 = 0x0C;
 
 pub mod cursor;
+pub mod offscreen;
 pub mod pasteboard;
+pub mod surfaces;
 
 /// `NSEvent.h` 的 NSEventType
 mod event_type {

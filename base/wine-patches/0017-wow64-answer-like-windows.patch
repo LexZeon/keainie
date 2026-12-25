@@ -1,5 +1,5 @@
 From: Keainie contributors
-Subject: [PATCH] wow64: Set file allocation sizes and refuse bad calls like Windows.
+Subject: [PATCH] wow64: Answer like Windows does in 32-bit programs.
 
 NtSetInformationFile() did not know FileAllocationInformation, so
 SetFileInformationByHandle(FileAllocationInfo) failed in 32-bit programs
@@ -7,15 +7,24 @@ only. A class or a length that is refused leaves the status block of the
 caller alone, a short length is STATUS_INFO_LENGTH_MISMATCH, and the new
 name of a rename has to end inside the buffer.
 
-Unknown object and section classes are STATUS_INVALID_INFO_CLASS, the
-start address of a thread wants its exact length, and a thread name may
-come in a longer buffer.
+Queries and settings of tokens, processes, threads, jobs, objects, sections
+and the system: what looks the same on both sides goes straight through,
+what holds pointers is converted, and what is not converted yet is refused
+by the native side, which says so. Without a place for the length, tokens and
+object types are refused like Windows refuses them. Tokens can be made for app containers and
+their groups can be adjusted. The rest is refused like Windows refuses it.
 
-Queries that hold no pointers (job accounting and UI limits, more process
-classes) go straight through, the command line and the handle snapshot of a
-process are converted, and limits of a job want their exact length. An
-extended memory parameter hands its whole value on, and no parameters is a
-null pointer: a 32-bit program could not replace a placeholder.
+Object attributes with a wrong length are refused before the handle is
+cleared, and a path without a name no longer crashes the redirection.
+Nothing can be allocated, mapped, freed or changed above the limit of the
+program (2 GB unless the exe is large address aware). The block from there to
+4 GB can be asked about, and ends a walk through the memory. An extended memory
+parameter hands its whole value on, and no parameters is a null pointer:
+a 32-bit program could not replace a placeholder. An address that is picked
+for the program always fits in 32 bits, also when the requirements have no
+highest address or the memory is for another process.
+
+A process is opened with object attributes, there is no opening it without.
 
 tools/nt-answers/windows32 and small32, asked on Windows Server 2022 and 2025.
 
@@ -23,7 +32,126 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 ---
 --- a/dlls/wow64/file.c
 +++ b/dlls/wow64/file.c
-@@ -816,6 +816,7 @@
+@@ -135,8 +135,9 @@
+         L"system32\\drivers\\etc", L"system32\\logfiles", L"system32\\spool"
+     };
+     static const WCHAR windirW[] = L"\\??\\C:\\windows\\";
+-    const WCHAR *name = attr->ObjectName->Buffer;
+-    unsigned int i, prefix_len = 0, len = attr->ObjectName->Length / sizeof(WCHAR);
++    /* no name at all is for the call itself to refuse */
++    const WCHAR *name = attr->ObjectName ? attr->ObjectName->Buffer : NULL;
++    unsigned int i, prefix_len = 0, len = attr->ObjectName ? attr->ObjectName->Length / sizeof(WCHAR) : 0;
+     const WCHAR *syswow64dir;
+     UNICODE_STRING redir;
+ 
+@@ -277,6 +278,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtCreateFile( &handle, access, objattr_32to64_redirect( &attr, attr32 ),
+                            iosb_32to64( &io, io32 ), alloc_size, attributes,
+@@ -306,6 +308,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtCreateMailslotFile( &handle, access, objattr_32to64( &attr, attr32 ),
+                                    iosb_32to64( &io, io32 ), options, quota, msg_size, timeout );
+@@ -340,6 +343,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtCreateNamedPipeFile( &handle, access, objattr_32to64( &attr, attr32 ),
+                                     iosb_32to64( &io, io32 ), sharing, dispo, options,
+@@ -538,6 +542,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtOpenFile( &handle, access, objattr_32to64_redirect( &attr, attr32 ),
+                          iosb_32to64( &io, io32 ), sharing, options );
+@@ -556,8 +561,13 @@
+     FILE_BASIC_INFORMATION *info = get_ptr( &args );
+ 
+     struct object_attr64 attr;
+-
+-    return NtQueryAttributesFile( objattr_32to64_redirect( &attr, attr32 ), info );
++    FILE_BASIC_INFORMATION local;
++    NTSTATUS status;
++
++    /* the padding at the end is left alone */
++    if (!(status = NtQueryAttributesFile( objattr_32to64_redirect( &attr, attr32 ), &local )))
++        memcpy( info, &local, offsetof( FILE_BASIC_INFORMATION, FileAttributes ) + sizeof(local.FileAttributes) );
++    return status;
+ }
+ 
+ 
+@@ -581,6 +591,30 @@
+     UNICODE_STRING mask;
+     IO_STATUS_BLOCK io;
+     NTSTATUS status;
++
++    switch (class)
++    {
++    case FileDirectoryInformation:
++    case FileFullDirectoryInformation:
++    case FileBothDirectoryInformation:
++    case FileNamesInformation:
++    case FileObjectIdInformation:
++    case FileQuotaInformation:
++    case FileReparsePointInformation:
++    case FileIdBothDirectoryInformation:
++    case FileIdFullDirectoryInformation:
++    case FileValidDataLengthInformation:
++    case FileIdGlobalTxDirectoryInformation:
++    case FileIdExtdDirectoryInformation:
++    case FileIdExtdBothDirectoryInformation:
++    case FileId64ExtdDirectoryInformation:
++    case FileId64ExtdBothDirectoryInformation:
++    case FileIdAllExtdDirectoryInformation:
++    case FileIdAllExtdBothDirectoryInformation:
++        break;
++    default:  /* not a listing: refused before anything else is looked at */
++        return STATUS_NOT_IMPLEMENTED;
++    }
+ 
+     status = NtQueryDirectoryFile( handle, event, apc_32to64( apc ), apc_param_32to64( apc, apc_param ),
+                                    iosb_32to64( &io, io32 ), buffer, len, class, single_entry,
+@@ -624,8 +658,13 @@
+     FILE_NETWORK_OPEN_INFORMATION *info = get_ptr( &args );
+ 
+     struct object_attr64 attr;
+-
+-    return NtQueryFullAttributesFile( objattr_32to64_redirect( &attr, attr32 ), info );
++    FILE_NETWORK_OPEN_INFORMATION local = { 0 };
++    NTSTATUS status;
++
++    /* written even when there is no such file */
++    status = NtQueryFullAttributesFile( objattr_32to64_redirect( &attr, attr32 ), &local );
++    *info = local;
++    return status;
+ }
+ 
+ 
+@@ -642,6 +681,11 @@
+ 
+     IO_STATUS_BLOCK io;
+     NTSTATUS status;
++
++    /* the ones that cannot be asked for are refused before anything else is looked at */
++    if (!class || class == FileEndOfFileInformation ||
++        (class >= FileMaximumInformation && class != WineFileUnixNameInformation))
++        return STATUS_NOT_IMPLEMENTED;
+ 
+     status = NtQueryInformationFile( handle, iosb_32to64( &io, io32 ), info, len, class );
+     put_iosb( io32, &io );
+@@ -816,6 +860,7 @@
      {
      case FileBasicInformation:   /* FILE_BASIC_INFORMATION */
      case FilePositionInformation:   /* FILE_POSITION_INFORMATION */
@@ -31,7 +159,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      case FileEndOfFileInformation:   /* FILE_END_OF_FILE_INFORMATION */
      case FilePipeInformation:   /* FILE_PIPE_INFORMATION */
      case FileMailslotSetInformation:   /* FILE_MAILSLOT_SET_INFORMATION */
-@@ -839,6 +840,9 @@
+@@ -839,6 +884,9 @@
              FILE_RENAME_INFORMATION *info;
              ULONG size;
  
@@ -41,7 +169,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
              name.Buffer = info32->FileName;
              name.Length = info32->FileNameLength;
              InitializeObjectAttributes( &attr, &name, 0, LongToHandle( info32->RootDirectory ), 0 );
-@@ -851,7 +855,7 @@
+@@ -851,7 +899,7 @@
              memcpy( info->FileName, name.Buffer, info->FileNameLength );
              status = NtSetInformationFile( handle, iosb_32to64( &io, io32 ), info, size, class );
          }
@@ -50,7 +178,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          break;
  
      case FileCompletionInformation:   /* FILE_COMPLETION_INFORMATION */
-@@ -864,13 +868,12 @@
+@@ -864,13 +912,34 @@
              info.CompletionKey  = info32->CompletionKey;
              status = NtSetInformationFile( handle, iosb_32to64( &io, io32 ), &info, sizeof(info), class );
          }
@@ -58,153 +186,130 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +        else return STATUS_INFO_LENGTH_MISMATCH;
          break;
  
-     default:
+-    default:
++    case FileModeInformation:   /* FILE_MODE_INFORMATION */
++    case FilePipeRemoteInformation:   /* FILE_PIPE_REMOTE_INFORMATION */
++    case FileObjectIdInformation:   /* FILE_OBJECTID_BUFFER */
++    case FileQuotaInformation:   /* FILE_QUOTA_INFORMATION */
++    case FileShortNameInformation:   /* FILE_NAME_INFORMATION */
++    case FileSfioReserveInformation:   /* FILE_SFIO_RESERVE_INFORMATION */
++    case FileDesiredStorageClassInformation:   /* two ULONGs */
++    case FileCaseSensitiveInformation:   /* FILE_CASE_SENSITIVE_INFORMATION */
++    case FileStorageReserveIdInformation:   /* ULONG */
++    case FileKnownFolderInformation:   /* ULONG */
++        /* the same size on both sides, nothing to map */
++        status = NtSetInformationFile( handle, iosb_32to64( &io, io32 ), ptr, len, class );
++        break;
++
++    case FileMoveClusterInformation:   /* FILE_MOVE_CLUSTER_INFORMATION */
++    case FileTrackingInformation:   /* FILE_TRACKING_INFORMATION */
++    case FileIoStatusBlockRangeInformation:   /* FILE_IOSTATUSBLOCK_RANGE_INFORMATION */
++    case FileReplaceCompletionInformation:   /* FILE_COMPLETION_INFORMATION */
++    case FileMemoryPartitionInformation:   /* FILE_MEMORY_PARTITION_INFORMATION */
++        /* pointers or handles inside, not mapped yet: the native side says so */
          FIXME( "unsupported class %u\n", class );
 -        status = io.Status = STATUS_INVALID_INFO_CLASS;
 -        break;
++        return NtSetInformationFile( handle, &io, NULL, 0, class );
++
++    default:   /* only to be asked for, or not there at all */
 +        return STATUS_INVALID_INFO_CLASS;
      }
      put_iosb( io32, &io );
      return status;
---- a/dlls/wow64/virtual.c
-+++ b/dlls/wow64/virtual.c
-@@ -87,7 +87,13 @@
-     MEM_ADDRESS_REQUIREMENTS *req;
-     MEM_ADDRESS_REQUIREMENTS32 *req32 = NULL;
- 
--    if (*count && !params32) return STATUS_INVALID_PARAMETER;
-+    /* no parameters is a null pointer, there is nothing else it could mean */
-+    if (!*count != !params32) return STATUS_INVALID_PARAMETER;
-+    if (!*count && !set_limit)
-+    {
-+        *ret_params = NULL;
-+        return STATUS_SUCCESS;
-+    }
- 
-     params = Wow64AllocateTemp( (*count + 1) * sizeof(*params) + sizeof(*req) );
-     req = (MEM_ADDRESS_REQUIREMENTS *)(params + *count + 1);
-@@ -105,7 +111,7 @@
-         case MemExtendedParameterAttributeFlags:
-         case MemExtendedParameterNumaNode:
-         case MemExtendedParameterImageMachine:
--            params[i].ULong = params32[i].ULong;
-+            params[i].ULong64 = params32[i].ULong;  /* the whole value is looked at */
-             break;
-         case MemExtendedParameterPartitionHandle:
-         case MemExtendedParameterUserPhysicalHandle:
---- a/dlls/wow64/sync.c
-+++ b/dlls/wow64/sync.c
-@@ -896,10 +896,16 @@
-     switch (class)
-     {
-     case JobObjectBasicAccountingInformation:   /* JOBOBJECT_BASIC_ACCOUNTING_INFORMATION */
-+    case JobObjectBasicUIRestrictions:   /* JOBOBJECT_BASIC_UI_RESTRICTIONS */
-+    case JobObjectEndOfJobTimeInformation:   /* JOBOBJECT_END_OF_JOB_TIME_INFORMATION */
-+    case JobObjectBasicAndIoAccountingInformation:   /* JOBOBJECT_BASIC_AND_IO_ACCOUNTING_INFORMATION */
-+    case JobObjectJobSetInformation:   /* JOBOBJECT_JOBSET_INFORMATION */
-+    case JobObjectGroupInformation:   /* USHORT[] */
-+        /* no pointers and nothing as wide as one */
-         return NtQueryInformationJobObject( handle, class, ptr, len, retlen );
- 
-     case JobObjectBasicLimitInformation:   /* JOBOBJECT_BASIC_LIMIT_INFORMATION */
--        if (len >= sizeof(JOBOBJECT_BASIC_LIMIT_INFORMATION32))
-+        if (len == sizeof(JOBOBJECT_BASIC_LIMIT_INFORMATION32))
-         {
-             JOBOBJECT_BASIC_LIMIT_INFORMATION32 *info32 = ptr;
-             JOBOBJECT_BASIC_LIMIT_INFORMATION info;
-@@ -935,7 +941,7 @@
-         else return STATUS_INFO_LENGTH_MISMATCH;
- 
-     case JobObjectExtendedLimitInformation:   /* JOBOBJECT_EXTENDED_LIMIT_INFORMATION */
--        if (len >= sizeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION32))
-+        if (len == sizeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION32))
-         {
-             JOBOBJECT_EXTENDED_LIMIT_INFORMATION32 *info32 = ptr;
-             JOBOBJECT_EXTENDED_LIMIT_INFORMATION info;
-@@ -956,9 +962,8 @@
-         else return STATUS_INFO_LENGTH_MISMATCH;
- 
-     default:
--        if (class >= MaxJobObjectInfoClass) return STATUS_INVALID_PARAMETER;
-         FIXME( "unsupported class %u\n", class );
--        return STATUS_NOT_IMPLEMENTED;
-+        return STATUS_INVALID_INFO_CLASS;
-     }
- }
- 
-@@ -1091,7 +1096,7 @@
- 
-     default:
-         FIXME( "unsupported class %u\n", class );
--        return STATUS_NOT_IMPLEMENTED;
-+        return STATUS_INVALID_INFO_CLASS;
-     }
- }
- 
-@@ -1154,7 +1159,7 @@
-     }
-     default:
- 	FIXME( "class %u not implemented\n", class );
--	return STATUS_NOT_IMPLEMENTED;
-+	return STATUS_INVALID_INFO_CLASS;
-     }
-     put_size( ret_ptr, ret_size );
-     return status;
-@@ -1438,11 +1443,11 @@
-             return NtSetInformationJobObject( handle, class, job_basic_limit_info_32to64( &info, ptr ),
-                                               sizeof(info) );
-         }
--        else return STATUS_INVALID_PARAMETER;
-+        else return STATUS_INFO_LENGTH_MISMATCH;
- 
--    case JobObjectBasicUIRestrictions:
--        FIXME( "unsupported class JobObjectBasicUIRestrictions\n" );
--        return STATUS_SUCCESS;
-+    case JobObjectBasicUIRestrictions:   /* JOBOBJECT_BASIC_UI_RESTRICTIONS */
-+    case JobObjectEndOfJobTimeInformation:   /* JOBOBJECT_END_OF_JOB_TIME_INFORMATION */
-+        return NtSetInformationJobObject( handle, class, ptr, len );
- 
-     case JobObjectAssociateCompletionPortInformation:   /* JOBOBJECT_ASSOCIATE_COMPLETION_PORT */
-         if (len == sizeof(JOBOBJECT_ASSOCIATE_COMPLETION_PORT32))
-@@ -1454,7 +1459,7 @@
-             info.CompletionPort = LongToHandle( info32->CompletionPort );
-             return NtSetInformationJobObject( handle, class, &info, sizeof(info) );
-         }
--        else return STATUS_INVALID_PARAMETER;
-+        else return STATUS_INFO_LENGTH_MISMATCH;
- 
-     case JobObjectExtendedLimitInformation:   /* JOBOBJECT_EXTENDED_LIMIT_INFORMATION */
-         if (len == sizeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION32))
-@@ -1472,12 +1477,11 @@
-                                                                            &info32->BasicLimitInformation ),
-                                               sizeof(info) );
-         }
--        else return STATUS_INVALID_PARAMETER;
-+        else return STATUS_INFO_LENGTH_MISMATCH;
- 
-     default:
--        if (class >= MaxJobObjectInfoClass) return STATUS_INVALID_PARAMETER;
-         FIXME( "unsupported class %u\n", class );
--        return STATUS_NOT_IMPLEMENTED;
-+        return STATUS_INVALID_INFO_CLASS;
-     }
- }
- 
-@@ -1499,7 +1503,7 @@
- 
-     default:
-         FIXME( "unsupported class %u\n", class );
--        return STATUS_NOT_IMPLEMENTED;
-+        return STATUS_INVALID_INFO_CLASS;
-     }
- }
- 
 --- a/dlls/wow64/process.c
 +++ b/dlls/wow64/process.c
-@@ -613,6 +613,16 @@
+@@ -58,11 +58,14 @@
+ 
+ static BOOL is_process_id_wow64( const CLIENT_ID *id )
+ {
++    OBJECT_ATTRIBUTES attr;
+     HANDLE handle;
+     BOOL ret = FALSE;
+ 
+     if (id->UniqueProcess == ULongToHandle(GetCurrentProcessId())) return TRUE;
+-    if (!NtOpenProcess( &handle, PROCESS_QUERY_LIMITED_INFORMATION, NULL, id ))
++    /* there is no opening a process without attributes */
++    InitializeObjectAttributes( &attr, NULL, 0, 0, NULL );
++    if (!NtOpenProcess( &handle, PROCESS_QUERY_LIMITED_INFORMATION, &attr, id ))
+     {
+         ret = is_process_wow64( handle );
+         NtClose( handle );
+@@ -387,6 +390,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     if (is_process_wow64( process ))
+     {
+@@ -535,6 +539,7 @@
+     CLIENT_ID id;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtOpenProcess( &handle, access, objattr_32to64( &attr, attr32 ), client_id_32to64( &id, id32 ));
+     put_handle( handle_ptr, handle );
+@@ -557,6 +562,7 @@
+     CLIENT_ID id;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtOpenThread( &handle, access, objattr_32to64( &attr, attr32 ), client_id_32to64( &id, id32 ));
+     put_handle( handle_ptr, handle );
+@@ -593,18 +599,42 @@
+                     info32->PebBaseAddress = 0;
+                 info32->ExitStatus = info.ExitStatus;
+                 info32->AffinityMask = info.AffinityMask;
+-                info32->BasePriority = info.BasePriority;
++                /* BasePriority is left alone */
+                 info32->UniqueProcessId = info.UniqueProcessId;
+                 info32->InheritedFromUniqueProcessId = info.InheritedFromUniqueProcessId;
+                 if (retlen) *retlen = sizeof(*info32);
+             }
+             return status;
+         }
+-        if (retlen) *retlen = sizeof(PROCESS_BASIC_INFORMATION32);
++        if (len == sizeof(PROCESS_EXTENDED_BASIC_INFORMATION32))
++        {
++            PROCESS_BASIC_INFORMATION info;
++            PROCESS_EXTENDED_BASIC_INFORMATION32 *info32 = ptr;
++
++            if (!(status = NtQueryInformationProcess( handle, class, &info, sizeof(info), NULL )))
++            {
++                BOOL wow64 = is_process_wow64( handle );
++
++                info32->Size = sizeof(*info32);
++                info32->BasicInfo.PebBaseAddress = wow64 ? PtrToUlong( info.PebBaseAddress ) + 0x1000 : 0;
++                info32->BasicInfo.ExitStatus = info.ExitStatus;
++                info32->BasicInfo.AffinityMask = info.AffinityMask;
++                info32->BasicInfo.UniqueProcessId = info.UniqueProcessId;
++                info32->BasicInfo.InheritedFromUniqueProcessId = info.InheritedFromUniqueProcessId;
++                info32->Flags = wow64 ? 2 : 0;
++                if (retlen) *retlen = sizeof(*info32);
++            }
++            return status;
++        }
+         return STATUS_INFO_LENGTH_MISMATCH;
+ 
+     case ProcessIoCounters:  /* IO_COUNTERS */
+-    case ProcessTimes:  /* KERNEL_USER_TIMES */
++    case ProcessLdtInformation:
++    case ProcessWorkingSetWatch:
++    case ProcessWx86Information:  /* ULONG */
++    case ProcessDeviceMap:  /* PROCESS_DEVICEMAP_INFORMATION */
++    case ProcessHandleTracing:
++    case ProcessWorkingSetWatchEx:
+     case ProcessDefaultHardErrorMode:  /* ULONG */
+     case ProcessPriorityClass:  /* PROCESS_PRIORITY_CLASS */
+     case ProcessPriorityBoost:  /* ULONG */
+@@ -613,9 +643,46 @@
      case ProcessDebugFlags:  /* ULONG */
      case ProcessExecuteFlags:  /* ULONG */
      case ProcessCookie:  /* ULONG */
+-    case ProcessCycleTime:  /* PROCESS_CYCLE_TIME_INFORMATION */
 +    case ProcessLUIDDeviceMapsEnabled:  /* ULONG */
 +    case ProcessBreakOnTermination:  /* ULONG */
 +    case ProcessIoPriority:  /* ULONG */
@@ -215,12 +320,62 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +    case ProcessProtectionInformation:  /* PS_PROTECTION */
 +    case ProcessTelemetryIdInformation:  /* PROCESS_TELEMETRY_ID_INFORMATION */
 +    case ProcessPowerThrottlingState:  /* PROCESS_POWER_THROTTLING_STATE */
-     case ProcessCycleTime:  /* PROCESS_CYCLE_TIME_INFORMATION */
++    case ProcessAffinityUpdateMode:  /* ULONG */
++    case ProcessMemoryAllocationMode:  /* ULONG */
++    case ProcessGroupInformation:  /* USHORT[] */
++    case ProcessHandleCheckingMode:  /* ULONG */
++    case ProcessCheckStackExtentsMode:  /* ULONG */
++    case ProcessDefaultCpuSetsInformation:  /* ULONG64[] */
++    case ProcessAllowedCpuSetsInformation:  /* ULONG64[] */
++    case ProcessInPrivate:  /* BOOLEAN */
++    case ProcessRaiseUMExceptionOnInvalidHandleClose:  /* ULONG */
++    case ProcessEnergyTrackingState:
++    case ProcessTelemetryCoverage:
++    case ProcessUptimeInformation:  /* PROCESS_UPTIME_INFORMATION */
++    case ProcessLeapSecondInformation:  /* PROCESS_LEAP_SECOND_INFO */
++    case ProcessEffectiveIoPriority:  /* ULONG */
++    case ProcessEffectivePagePriority:  /* ULONG */
          /* FIXME: check buffer alignment */
          return NtQueryInformationProcess( handle, class, ptr, len, retlen );
-@@ -701,11 +711,43 @@
++
++    case ProcessTimes:  /* KERNEL_USER_TIMES */
++    case ProcessCycleTime:  /* PROCESS_CYCLE_TIME_INFORMATION */
++    case ProcessJobMemoryInformation:  /* PROCESS_JOB_MEMORY_INFO */
++    case ProcessSecurityDomainInformation:  /* ULONG64 */
++    {
++        /* the same, but the size is written even when the length is refused */
++        ULONG size = 0;
++
++        status = NtQueryInformationProcess( handle, class, ptr, len, &size );
++        if (retlen && (!status || status == STATUS_INFO_LENGTH_MISMATCH)) *retlen = size;
++        return status;
++    }
+ 
+     case ProcessQuotaLimits:  /* QUOTA_LIMITS */
+         if (len == sizeof(QUOTA_LIMITS32))
+@@ -635,7 +702,6 @@
+             }
              return status;
          }
+-        if (retlen) *retlen = sizeof(QUOTA_LIMITS32);
+         return STATUS_INFO_LENGTH_MISMATCH;
+ 
+     case ProcessVmCounters:  /* VM_COUNTERS_EX */
+@@ -651,7 +717,6 @@
+             }
+             return status;
+         }
+-        if (retlen) *retlen = sizeof(VM_COUNTERS_EX32);
+         return STATUS_INFO_LENGTH_MISMATCH;
+ 
+     case ProcessWow64Information:  /* ULONG_PTR */
+@@ -700,12 +765,47 @@
+             }
+             return status;
+         }
++        /* two of them give away how much shorter the 32-bit value is */
++        if (retlen && (class == ProcessDebugPort || class == ProcessDebugObjectHandle))
++            *retlen = (ULONG)(0u - sizeof(ULONG));
          return STATUS_INFO_LENGTH_MISMATCH;
 +
 +    case ProcessHandleInformation:  /* PROCESS_HANDLE_SNAPSHOT_INFORMATION */
@@ -228,7 +383,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +            struct { ULONG_PTR count, reserved; struct { ULONG_PTR handle, handles, pointers; ULONG rest[4]; } entry[1]; } *info;
 +            struct { ULONG count, reserved; struct { ULONG handle, handles, pointers, rest[4]; } entry[1]; } *info32 = ptr;
 +            ULONG i, count, size;
- 
++
 +            if (len < offsetof( typeof(*info32), entry )) return STATUS_INFO_LENGTH_MISMATCH;
 +            count = (len - offsetof( typeof(*info32), entry )) / sizeof(info32->entry[0]);
 +            size = offsetof( typeof(*info), entry[count] );
@@ -253,31 +408,112 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +            }
 +            return status;
 +        }
-+
+ 
      case ProcessImageFileName:
      case ProcessImageFileNameWin32:  /* UNICODE_STRING + string */
-+    case ProcessCommandLineInformation:  /* UNICODE_STRING + string */
-         {
+-        {
 -            ULONG retsize, size = len + sizeof(UNICODE_STRING) - sizeof(UNICODE_STRING32);
++    case ProcessCommandLineInformation:  /* UNICODE_STRING + string */
++        {
 +            ULONG retsize = 0, size = len + sizeof(UNICODE_STRING) - sizeof(UNICODE_STRING32);
              UNICODE_STRING *str = Wow64AllocateTemp( size );
              UNICODE_STRING32 *str32 = ptr;
  
-@@ -716,7 +758,7 @@
+@@ -716,7 +816,12 @@
                  str32->Buffer = PtrToUlong( str32 + 1 );
                  memcpy( str32 + 1, str->Buffer, str->MaximumLength );
              }
 -            if (retlen) *retlen = retsize + sizeof(UNICODE_STRING32) - sizeof(UNICODE_STRING);
-+            if (retlen && retsize) *retlen = retsize + sizeof(UNICODE_STRING32) - sizeof(UNICODE_STRING);
++            if (retlen)
++            {
++                if (retsize) *retlen = retsize;
++                if (retsize || class != ProcessImageFileName)
++                    *retlen += sizeof(UNICODE_STRING32) - sizeof(UNICODE_STRING);
++            }
              return status;
          }
  
-@@ -792,8 +834,15 @@
+@@ -733,11 +838,18 @@
+             }
+             return status;
+         }
+-        if (retlen) *retlen = sizeof(SECTION_IMAGE_INFORMATION32);
++        if (retlen) *retlen = (ULONG)(sizeof(SECTION_IMAGE_INFORMATION32) - sizeof(SECTION_IMAGE_INFORMATION));
+         return STATUS_INFO_LENGTH_MISMATCH;
+ 
++    case ProcessPooledUsageAndLimits:  /* POOLED_USAGE_AND_LIMITS */
++    case ProcessImageFileMapping:  /* HANDLE */
++    case ProcessImageSection:  /* HANDLE */
++    case ProcessAvailableCpus:
++        /* pointers or sizes inside, not mapped yet: the native side says so */
++        FIXME( "unsupported class %u\n", class );
++        return NtQueryInformationProcess( handle, class, NULL, 0, NULL );
++
+     default:
+-        FIXME( "unsupported class %u\n", class );
+         return STATUS_INVALID_INFO_CLASS;
+     }
+ }
+@@ -763,6 +875,11 @@
+         THREAD_BASIC_INFORMATION32 info32;
+         THREAD_BASIC_INFORMATION info;
+ 
++        if (len != sizeof(info32))
++        {
++            if (retlen) *retlen = sizeof(info32);
++            return STATUS_INFO_LENGTH_MISMATCH;
++        }
+         status = NtQueryInformationThread( handle, class, &info, sizeof(info), NULL );
+         if (!status)
+         {
+@@ -774,13 +891,23 @@
+             info32.AffinityMask = info.AffinityMask;
+             info32.Priority = info.Priority;
+             info32.BasePriority = info.BasePriority;
+-            memcpy( ptr, &info32, min( len, sizeof(info32) ));
+-            if (retlen) *retlen = min( len, sizeof(info32) );
++            memcpy( ptr, &info32, sizeof(info32) );
++            if (retlen) *retlen = sizeof(info32);
+         }
+         return status;
+     }
+ 
+     case ThreadTimes:  /* KERNEL_USER_TIMES */
++    case ThreadCycleTime:  /* THREAD_CYCLE_TIME_INFORMATION */
++    {
++        /* nothing to map, but the size is written even when the length is refused */
++        ULONG size = 0;
++
++        status = NtQueryInformationThread( handle, class, ptr, len, &size );
++        if (retlen && (!status || status == STATUS_INFO_LENGTH_MISMATCH)) *retlen = size;
++        return status;
++    }
++
+     case ThreadEnableAlignmentFaultFixup:  /* set only */
+     case ThreadAmILastThread:  /* ULONG */
+     case ThreadIsIoPending:  /* ULONG */
+@@ -789,11 +916,32 @@
+     case ThreadSuspendCount:  /* ULONG */
+     case ThreadPriorityBoost:   /* ULONG */
+     case ThreadIdealProcessorEx: /* PROCESSOR_NUMBER */
++    case ThreadPerformanceCount:  /* LARGE_INTEGER */
++    case ThreadBreakOnTermination:  /* ULONG */
++    case ThreadIoPriority:  /* ULONG */
++    case ThreadPagePriority:  /* ULONG */
++    case ThreadActualBasePriority:  /* ULONG */
++    case ThreadCounterProfiling:
++    case ThreadCpuAccountingInformation:
++    case ThreadContainerId:  /* GUID */
++    case ThreadSelectedCpuSets:  /* ULONG64[] */
++    case ThreadDynamicCodePolicyInfo:  /* ULONG */
++    case ThreadWorkOnBehalfTicket:
++    case ThreadEffectiveIoPriority:  /* ULONG */
++    case ThreadEffectivePagePriority:  /* ULONG */
++    case ThreadIndexInformation:
          /* FIXME: check buffer alignment */
          return NtQueryInformationThread( handle, class, ptr, len, retlen );
  
--    case ThreadAffinityMask:  /* ULONG_PTR */
-     case ThreadQuerySetWin32StartAddress:  /* PRTL_THREAD_START_ROUTINE */
++    case ThreadQuerySetWin32StartAddress:  /* PRTL_THREAD_START_ROUTINE */
 +        /* unlike the affinity below, the length has to be exact */
 +        if (len != sizeof(ULONG))
 +        {
@@ -285,11 +521,193 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +            return STATUS_INFO_LENGTH_MISMATCH;
 +        }
 +        /* fall through */
-+    case ThreadAffinityMask:  /* ULONG_PTR */
+     case ThreadAffinityMask:  /* ULONG_PTR */
+-    case ThreadQuerySetWin32StartAddress:  /* PRTL_THREAD_START_ROUTINE */
      {
          ULONG_PTR data;
  
-@@ -1102,7 +1151,7 @@
+@@ -807,7 +955,9 @@
+     }
+ 
+     case ThreadDescriptorTableEntry:  /* THREAD_DESCRIPTOR_INFORMATION */
+-        return RtlWow64GetThreadSelectorEntry( handle, ptr, len, retlen );
++        status = RtlWow64GetThreadSelectorEntry( handle, ptr, len, retlen );
++        /* no such selector in the local table */
++        return status == STATUS_INVALID_INFO_CLASS ? STATUS_UNSUCCESSFUL : status;
+ 
+     case ThreadWow64Context:  /* WOW64_CONTEXT* */
+         return STATUS_INVALID_INFO_CLASS;
+@@ -816,12 +966,13 @@
+     {
+         GROUP_AFFINITY info;
+ 
++        if (len != sizeof(GROUP_AFFINITY32)) return STATUS_INFO_LENGTH_MISMATCH;
+         status = NtQueryInformationThread( handle, class, &info, sizeof(info), NULL );
+         if (!status)
+         {
++            /* the length is not given back */
+             GROUP_AFFINITY32 info32 = { info.Mask, info.Group };
+-            memcpy( ptr, &info32, min( len, sizeof(info32) ));
+-            if (retlen) *retlen = min( len, sizeof(info32) );
++            memcpy( ptr, &info32, sizeof(info32) );
+         }
+         return status;
+     }
+@@ -852,8 +1003,14 @@
+         return status;
+     }
+ 
++    case ThreadLastSystemCall:  /* THREAD_LAST_SYSCALL_INFORMATION */
++    case ThreadSystemThreadInformation:  /* SYSTEM_THREAD_INFORMATION */
++    case ThreadSchedulerSharedDataSlot:
++        /* pointers or sizes inside, not mapped yet: the native side says so */
++        FIXME( "unsupported class %u\n", class );
++        return NtQueryInformationThread( handle, class, NULL, 0, NULL );
++
+     default:
+-        FIXME( "unsupported class %u\n", class );
+         return STATUS_INVALID_INFO_CLASS;
+     }
+ }
+@@ -968,7 +1125,54 @@
+     case ProcessPowerThrottlingState:   /* PROCESS_POWER_THROTTLING_STATE */
+     case ProcessLeapSecondInformation:   /* PROCESS_LEAP_SECOND_INFO */
+     case ProcessWineGrantAdminToken:   /* NULL */
++    case ProcessRaisePriority:   /* ULONG */
++    case ProcessLdtInformation:
++    case ProcessLdtSize:
++    case ProcessIoPortHandlers:
++    case ProcessWorkingSetWatch:
++    case ProcessUserModeIOPL:
++    case ProcessEnableAlignmentFaultFixup:   /* BOOLEAN */
++    case ProcessWx86Information:   /* ULONG */
++    case ProcessSessionInformation:   /* ULONG */
++    case ProcessForegroundInformation:   /* BOOLEAN */
++    case ProcessDebugFlags:   /* ULONG */
++    case ProcessHandleTracing:
++    case ProcessIoPriority:   /* ULONG */
++    case ProcessTlsInformation:
++    case ProcessWorkingSetWatchEx:
++    case ProcessAffinityUpdateMode:   /* ULONG */
++    case ProcessMemoryAllocationMode:   /* ULONG */
++    case ProcessTokenVirtualizationEnabled:   /* ULONG */
++    case ProcessMitigationPolicy:   /* PROCESS_MITIGATION_POLICY_INFORMATION */
++    case ProcessHandleCheckingMode:   /* ULONG */
++    case ProcessCheckStackExtentsMode:   /* ULONG */
++    case ProcessFaultInformation:
++    case ProcessDefaultCpuSetsInformation:   /* ULONG64[] */
++    case ProcessAllowedCpuSetsInformation:   /* ULONG64[] */
++    case ProcessInPrivate:
++    case ProcessRaiseUMExceptionOnInvalidHandleClose:   /* ULONG */
++    case ProcessEnergyTrackingState:
++    case ProcessPriorityClassEx:   /* PROCESS_PRIORITY_CLASS_EX */
+         return NtSetInformationProcess( handle, class, ptr, len );
++
++    case ProcessQuotaLimits:   /* QUOTA_LIMITS */
++        if (len == sizeof(QUOTA_LIMITS32))
++        {
++            QUOTA_LIMITS32 *info32 = ptr;
++            QUOTA_LIMITS info;
++
++            info.PagedPoolLimit        = info32->PagedPoolLimit;
++            info.NonPagedPoolLimit     = info32->NonPagedPoolLimit;
++            /* -1 for both empties the working set */
++            info.MinimumWorkingSetSize = (LONG)info32->MinimumWorkingSetSize == -1 ? ~(SIZE_T)0
++                                                                                  : info32->MinimumWorkingSetSize;
++            info.MaximumWorkingSetSize = (LONG)info32->MaximumWorkingSetSize == -1 ? ~(SIZE_T)0
++                                                                                  : info32->MaximumWorkingSetSize;
++            info.PagefileLimit         = info32->PagefileLimit;
++            info.TimeLimit             = info32->TimeLimit;
++            return NtSetInformationProcess( handle, class, &info, sizeof(info) );
++        }
++        else return STATUS_INFO_LENGTH_MISMATCH;
+ 
+     case ProcessAccessToken: /* PROCESS_ACCESS_TOKEN */
+         if (len == sizeof(PROCESS_ACCESS_TOKEN32))
+@@ -987,14 +1191,6 @@
+         {
+             ULONG_PTR mask = *(ULONG *)ptr;
+             return NtSetInformationProcess( handle, class, &mask, sizeof(mask) );
+-        }
+-        else return STATUS_INVALID_PARAMETER;
+-
+-    case ProcessInstrumentationCallback:   /* PROCESS_INSTRUMENTATION_CALLBACK_INFORMATION */
+-        if (len >= sizeof(ULONG))
+-        {
+-            FIXME( "ProcessInstrumentationCallback stub\n" );
+-            return STATUS_SUCCESS;
+         }
+         else return STATUS_INFO_LENGTH_MISMATCH;
+ 
+@@ -1040,8 +1236,21 @@
+         }
+         else return STATUS_INFO_LENGTH_MISMATCH;
+ 
++    case ProcessExceptionPort:   /* HANDLE */
++    case ProcessDeviceMap:   /* HANDLE */
++    case ProcessInstrumentationCallback:   /* PROCESS_INSTRUMENTATION_CALLBACK_INFORMATION */
++    case ProcessConsoleHostProcess:   /* ULONG_PTR */
++    case ProcessDynamicFunctionTableInformation:
++    case ProcessMemoryExhaustion:   /* PROCESS_MEMORY_EXHAUSTION_INFO */
++    case ProcessTelemetryCoverage:
++    case ProcessCombineSecurityDomainsInformation:   /* HANDLE */
++    case ProcessAssignCpuPartitions:
++    case ProcessSchedulerSharedData:
++        /* pointers or sizes inside, not mapped yet: the native side says so */
++        FIXME( "unsupported class %u\n", class );
++        return NtSetInformationProcess( handle, class, NULL, 0 );
++
+     default:
+-        FIXME( "unsupported class %u\n", class );
+         return STATUS_INVALID_INFO_CLASS;
+     }
+ }
+@@ -1067,24 +1276,35 @@
+     case ThreadPowerThrottlingState:  /* THREAD_POWER_THROTTLING_STATE */
+     case ThreadIdealProcessor:   /* ULONG */
+     case ThreadPriorityBoost:   /* ULONG */
++    case ThreadBreakOnTermination:   /* ULONG */
++    case ThreadSwitchLegacyState:
++    case ThreadIoPriority:   /* ULONG */
++    case ThreadPagePriority:   /* ULONG */
++    case ThreadActualBasePriority:   /* ULONG */
++    case ThreadIdealProcessorEx:   /* PROCESSOR_NUMBER */
++    case ThreadSelectedCpuSets:   /* ULONG64[] */
++    case ThreadDynamicCodePolicyInfo:   /* ULONG */
++    case ThreadWorkOnBehalfTicket:
++    case ThreadWorkloadClass:   /* ULONG */
+         return NtSetInformationThread( handle, class, ptr, len );
+ 
+     case ThreadImpersonationToken:   /* HANDLE */
+-        if (len == sizeof(ULONG))
++        /* a longer one is fine */
++        if (len >= sizeof(ULONG))
+         {
+             HANDLE token = LongToHandle( *(ULONG *)ptr );
+             return NtSetInformationThread( handle, class, &token, sizeof(token) );
+         }
+-        else return STATUS_INVALID_PARAMETER;
++        else return STATUS_INFO_LENGTH_MISMATCH;
+ 
+     case ThreadAffinityMask:  /* ULONG_PTR */
+     case ThreadQuerySetWin32StartAddress:   /* PRTL_THREAD_START_ROUTINE */
+-        if (len == sizeof(ULONG))
++        if (len == sizeof(ULONG) || (len > sizeof(ULONG) && class == ThreadQuerySetWin32StartAddress))
+         {
+             ULONG_PTR mask = *(ULONG *)ptr;
+             return NtSetInformationThread( handle, class, &mask, sizeof(mask) );
+         }
+-        else return STATUS_INVALID_PARAMETER;
++        else return STATUS_INFO_LENGTH_MISMATCH;
+ 
+     case ThreadWow64Context:  /* WOW64_CONTEXT* */
+     case ThreadManageWritesToExecutableMemory: /* MANAGE_WRITES_TO_EXECUTABLE_MEMORY */
+@@ -1098,11 +1318,11 @@
+ 
+             return NtSetInformationThread( handle, class, &info, sizeof(info) );
+         }
+-        else return STATUS_INVALID_PARAMETER;
++        else return STATUS_INFO_LENGTH_MISMATCH;
  
      case ThreadNameInformation:   /* THREAD_NAME_INFORMATION */
      case ThreadWineNativeThreadName:
@@ -298,3 +716,1480 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          {
              THREAD_NAME_INFORMATION32 *info32 = ptr;
              THREAD_NAME_INFORMATION info;
+@@ -1113,8 +1333,16 @@
+         }
+         else return STATUS_INFO_LENGTH_MISMATCH;
+ 
++    case ThreadSetTlsArrayAddress:   /* ULONG_PTR */
++    case ThreadCounterProfiling:
++    case ThreadAttachContainer:   /* HANDLE */
++    case ThreadUpdateLockOwnership:
++    case ThreadSchedulerSharedDataSlot:
++        /* pointers or sizes inside, not mapped yet: the native side says so */
++        FIXME( "unsupported class %u\n", class );
++        return NtSetInformationThread( handle, class, NULL, 0 );
++
+     default:
+-        FIXME( "unsupported class %u\n", class );
+         return STATUS_INVALID_INFO_CLASS;
+     }
+ }
+--- a/dlls/wow64/registry.c
++++ b/dlls/wow64/registry.c
+@@ -50,6 +50,8 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
++    if (!attr32 || !attr32->ObjectName) return STATUS_ACCESS_VIOLATION;
+     *handle_ptr = 0;
+     status = NtCreateKey( &handle, access, objattr_32to64( &attr, attr32 ), index,
+                           unicode_str_32to64( &class, class32 ), options, dispos );
+@@ -77,6 +79,8 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
++    if (!attr32 || !attr32->ObjectName) return STATUS_ACCESS_VIOLATION;
+     *handle_ptr = 0;
+     status = NtCreateKeyTransacted( &handle, access, objattr_32to64( &attr, attr32 ), index,
+                                     unicode_str_32to64( &class, class32 ), options, transacted, dispos );
+@@ -275,6 +279,8 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
++    if (!attr32 || !attr32->ObjectName) return STATUS_ACCESS_VIOLATION;
+     *handle_ptr = 0;
+     status = NtOpenKey( &handle, access, objattr_32to64( &attr, attr32 ));
+     put_handle( handle_ptr, handle );
+@@ -296,6 +302,8 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
++    if (!attr32 || !attr32->ObjectName) return STATUS_ACCESS_VIOLATION;
+     *handle_ptr = 0;
+     status = NtOpenKeyEx( &handle, access, objattr_32to64( &attr, attr32 ), options );
+     put_handle( handle_ptr, handle );
+@@ -317,6 +325,8 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
++    if (!attr32 || !attr32->ObjectName) return STATUS_ACCESS_VIOLATION;
+     *handle_ptr = 0;
+     status = NtOpenKeyTransacted( &handle, access, objattr_32to64( &attr, attr32 ), transaction );
+     put_handle( handle_ptr, handle );
+@@ -339,6 +349,8 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
++    if (!attr32 || !attr32->ObjectName) return STATUS_ACCESS_VIOLATION;
+     *handle_ptr = 0;
+     status = NtOpenKeyTransactedEx( &handle, access, objattr_32to64( &attr, attr32 ), options, transaction );
+     put_handle( handle_ptr, handle );
+--- a/dlls/wow64/security.c
++++ b/dlls/wow64/security.c
+@@ -48,6 +48,44 @@
+     return groups;
+ }
+ 
++/* the SIDs follow the entries, also in the 64-bit list; returns the size of the 32-bit one */
++static ULONG token_groups_64to32( TOKEN_GROUPS32 *groups32, ULONG len, const TOKEN_GROUPS *groups, ULONG size )
++{
++    ULONG i, head = offsetof( TOKEN_GROUPS, Groups[groups->GroupCount] );
++    ULONG head32 = offsetof( TOKEN_GROUPS32, Groups[groups->GroupCount] );
++    ULONG sid_len = groups->GroupCount && size > head ? size - head : 0;
++
++    if (len >= head32 + sid_len)
++    {
++        const char *sids = (const char *)groups + head;
++        char *sids32 = (char *)groups32 + head32;
++
++        memcpy( sids32, sids, sid_len );
++        groups32->GroupCount = groups->GroupCount;
++        for (i = 0; i < groups->GroupCount; i++)
++        {
++            groups32->Groups[i].Sid = PtrToUlong( sids32 + ((const char *)groups->Groups[i].Sid - sids) );
++            groups32->Groups[i].Attributes = groups->Groups[i].Attributes;
++        }
++    }
++    return head32 + sid_len;
++}
++
++static SID_AND_ATTRIBUTES *sid_table_32to64( const SID_AND_ATTRIBUTES32 *table32, ULONG count )
++{
++    SID_AND_ATTRIBUTES *table;
++    ULONG i;
++
++    if (!table32 || !count) return NULL;
++    table = Wow64AllocateTemp( count * sizeof(*table) );
++    for (i = 0; i < count; i++)
++    {
++        table[i].Sid = ULongToPtr( table32[i].Sid );
++        table[i].Attributes = table32[i].Attributes;
++    }
++    return table;
++}
++
+ static inline OBJECT_TYPE_LIST *objtypelist_32to64( OBJECT_TYPE_LIST *list, const OBJECT_TYPE_LIST32 *list32 )
+ {
+     if (!list32) return NULL;
+@@ -149,13 +187,33 @@
+ {
+     HANDLE handle = get_handle( &args );
+     BOOLEAN reset = get_ulong( &args );
+-    TOKEN_GROUPS32 *groups = get_ptr( &args );
++    TOKEN_GROUPS32 *groups32 = get_ptr( &args );
+     ULONG len = get_ulong( &args );
+-    TOKEN_GROUPS32 *prev = get_ptr( &args );
++    TOKEN_GROUPS32 *prev32 = get_ptr( &args );
+     ULONG *retlen = get_ptr( &args );
+ 
+-    FIXME( "%p %d %p %lu %p %p\n", handle, reset, groups, len, prev, retlen );
+-    return STATUS_NOT_IMPLEMENTED;
++    TOKEN_GROUPS *prev, *groups = token_groups_32to64( groups32 );
++    ULONG size;
++    NTSTATUS status;
++
++    if (!prev32) return NtAdjustGroupsToken( handle, reset, groups, len, NULL, retlen );
++
++    /* a group that fits the buffer of the caller takes at most twice the room here */
++    *retlen = 0;
++    size = 2 * min( len, 0x10000 );
++    prev = Wow64AllocateTemp( size );
++    status = NtAdjustGroupsToken( handle, reset, groups, size, prev, &size );
++    if (NT_SUCCESS(status))
++    {
++        *retlen = token_groups_64to32( prev32, len, prev, size );
++        if (*retlen > len)
++        {
++            NtAdjustGroupsToken( handle, FALSE, prev, 0, NULL, NULL );
++            status = STATUS_BUFFER_TOO_SMALL;
++        }
++    }
++    else if (status == STATUS_BUFFER_TOO_SMALL) *retlen = size;
++    return status;
+ }
+ 
+ 
+@@ -205,11 +263,22 @@
+     ULONG handle_count = get_ulong( &args );
+     ULONG *handles32 = get_ptr( &args );
+ 
+-    FIXME( "%p %p %lx %p %p %lu %p %lu %p: stub\n",
+-           handle_ptr, token, access, attr32, sid, count, capabilities32, handle_count, handles32 );
+-
++    struct object_attr64 attr;
++    HANDLE handle = 0, *handles = NULL;
++    NTSTATUS status;
++    ULONG i;
++
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+-    return STATUS_SUCCESS;
++    if (handles32 && handle_count)
++    {
++        handles = Wow64AllocateTemp( handle_count * sizeof(*handles) );
++        for (i = 0; i < handle_count; i++) handles[i] = LongToHandle( handles32[i] );
++    }
++    status = NtCreateLowBoxToken( &handle, token, access, objattr_32to64( &attr, attr32 ), sid, count,
++                                  sid_table_32to64( capabilities32, count ), handle_count, handles );
++    put_handle( handle_ptr, handle );
++    return status;
+ }
+ 
+ 
+@@ -265,6 +334,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtDuplicateToken( token, access, objattr_32to64( &attr, attr32 ), effective_only, type, &handle );
+     put_handle( handle_ptr, handle );
+@@ -411,6 +481,36 @@
+ }
+ 
+ 
++/* Most classes are refused without a place for the size, these don't mind. */
++static BOOL token_class_needs_size( TOKEN_INFORMATION_CLASS class )
++{
++    switch (class)
++    {
++    case TokenUser:
++    case TokenOwner:
++    case TokenPrimaryGroup:
++    case TokenDefaultDacl:
++    case TokenStatistics:
++    case TokenGroupsAndPrivileges:
++    case TokenLinkedToken:
++    case TokenIntegrityLevel:
++    case TokenAppContainerSid:
++    case TokenProcessTrustLevel:
++    /* and these are refused anyway */
++    case TokenSessionReference:
++    case TokenRestrictedUserClaimAttributes:
++    case TokenRestrictedDeviceClaimAttributes:
++    case TokenRestrictedDeviceGroups:
++    case TokenIsRestricted:
++    case TokenChildProcessFlags:
++    case TokenLoggingInformation:
++        return FALSE;
++    default:
++        return class >= TokenUser && class < TokenLearningMode;
++    }
++}
++
++
+ /**********************************************************************
+  *           wow64_NtQueryInformationToken
+  */
+@@ -423,22 +523,38 @@
+     ULONG *retlen = get_ptr( &args );
+ 
+     NTSTATUS status;
+-    ULONG ret_size, sid_len;
++    ULONG ret_size = 0, sid_len;
++
++    if (!retlen && token_class_needs_size( class )) return STATUS_ACCESS_VIOLATION;
+ 
+     switch (class)
+     {
+     case TokenPrivileges: /* TOKEN_PRIVILEGES */
++    case TokenSource:  /* TOKEN_SOURCE */
+     case TokenImpersonationLevel:  /* SECURITY_IMPERSONATION_LEVEL */
+     case TokenStatistics:  /* TOKEN_STATISTICS */
+     case TokenType: /* TOKEN_TYPE */
+     case TokenElevationType:  /* TOKEN_ELEVATION_TYPE */
+     case TokenElevation: /* TOKEN_ELEVATION */
+     case TokenSessionId:  /* ULONG */
++    case TokenSandBoxInert:  /* ULONG */
++    case TokenAuditPolicy:  /* TOKEN_AUDIT_POLICY */
++    case TokenOrigin:  /* TOKEN_ORIGIN */
++    case TokenHasRestrictions:  /* BOOLEAN */
++    case TokenVirtualizationAllowed:  /* ULONG */
+     case TokenVirtualizationEnabled:  /* ULONG */
+     case TokenUIAccess:  /* ULONG */
++    case TokenMandatoryPolicy:  /* TOKEN_MANDATORY_POLICY */
+     case TokenIsAppContainer:  /* ULONG */
++    case TokenAppContainerNumber:  /* ULONG */
++    case TokenUserClaimAttributes:  /* CLAIM_SECURITY_ATTRIBUTES_INFORMATION, 16 bytes without attributes */
++    case TokenDeviceClaimAttributes:  /* CLAIM_SECURITY_ATTRIBUTES_INFORMATION */
++    case TokenPrivateNameSpace:  /* ULONG */
++    case TokenSingletonAttributes:  /* CLAIM_SECURITY_ATTRIBUTES_INFORMATION */
++    case TokenIsSandboxed:  /* ULONG */
++    case TokenIsAppSilo:  /* ULONG */
+         /* nothing to map */
+-        return NtQueryInformationToken( handle, class, info, len, retlen );
++        return NtQueryInformationToken( handle, class, info, len, retlen ? retlen : &ret_size );
+ 
+     case TokenUser:  /* TOKEN_USER + SID */
+     case TokenIntegrityLevel:  /* TOKEN_MANDATORY_LABEL + SID */
+@@ -466,6 +582,7 @@
+     case TokenOwner:  /* TOKEN_OWNER + SID  */
+     case TokenPrimaryGroup:  /* TOKEN_PRIMARY_GROUP + SID */
+     case TokenAppContainerSid:  /* TOKEN_APPCONTAINER_INFORMATION + SID */
++    case TokenProcessTrustLevel:  /* a pointer like the others */
+     {
+         ULONG_PTR buffer[(sizeof(TOKEN_OWNER) + SECURITY_MAX_SID_SIZE) / sizeof(ULONG_PTR)];
+         TOKEN_OWNER *owner = (TOKEN_OWNER *)buffer;
+@@ -475,10 +592,10 @@
+         status = NtQueryInformationToken( handle, class, &buffer, sizeof(buffer), &ret_size );
+         if (status) return status;
+         sid = owner->Owner;
+-        sid_len = offsetof( SID, SubAuthority[sid->SubAuthorityCount] );
++        sid_len = sid ? offsetof( SID, SubAuthority[sid->SubAuthorityCount] ) : 0;
+         if (len >= sizeof(*owner32) + sid_len)
+         {
+-            owner32->Owner = PtrToUlong( owner32 + 1 );
++            owner32->Owner = sid ? PtrToUlong( owner32 + 1 ) : 0;
+             memcpy( owner32 + 1, sid, sid_len );
+         }
+         else status = STATUS_BUFFER_TOO_SMALL;
+@@ -487,67 +604,148 @@
+     }
+ 
+     case TokenGroups:  /* TOKEN_GROUPS */
++    case TokenRestrictedSids:  /* TOKEN_GROUPS */
+     case TokenLogonSid:   /* TOKEN_GROUPS */
+-    {
+-        TOKEN_GROUPS32 *groups32 = info;
++    case TokenCapabilities:  /* TOKEN_GROUPS */
++    case TokenDeviceGroups:  /* TOKEN_GROUPS */
++    case TokenRestrictedDeviceGroups:  /* TOKEN_GROUPS */
++    {
+         TOKEN_GROUPS *groups;
+-        ULONG i, group_len, group32_len;
+ 
+         status = NtQueryInformationToken( handle, class, NULL, 0, &ret_size );
+         if (status != STATUS_BUFFER_TOO_SMALL) return status;
+         groups = Wow64AllocateTemp( ret_size );
+         status = NtQueryInformationToken( handle, class, groups, ret_size, &ret_size );
+         if (status) return status;
+-        group_len = offsetof( TOKEN_GROUPS, Groups[groups->GroupCount] );
+-        group32_len = offsetof( TOKEN_GROUPS32, Groups[groups->GroupCount] );
+-        sid_len = ret_size - group_len;
+-        ret_size = group32_len + sid_len;
+-        if (len >= ret_size)
+-        {
+-            SID *sid = (SID *)((char *)groups + group_len);
+-            SID *sid32 = (SID *)((char *)groups32 + group32_len);
+-
+-            memcpy( sid32, sid, sid_len );
+-            groups32->GroupCount = groups->GroupCount;
+-            for (i = 0; i < groups->GroupCount; i++)
++        ret_size = token_groups_64to32( info, len, groups, ret_size );
++        if (len < ret_size) status = STATUS_BUFFER_TOO_SMALL;
++        if (retlen) *retlen = ret_size;
++        return status;
++    }
++
++    case TokenDefaultDacl:  /* TOKEN_DEFAULT_DACL + ACL */
++    {
++        ULONG size = len + sizeof(TOKEN_DEFAULT_DACL) - sizeof(TOKEN_DEFAULT_DACL32);
++        TOKEN_DEFAULT_DACL32 *dacl32 = info;
++        TOKEN_DEFAULT_DACL *dacl;
++
++        status = NtQueryInformationToken( handle, class, NULL, 0, &ret_size );
++        if (status != STATUS_BUFFER_TOO_SMALL) return status;
++        size = min( size, ret_size );
++        dacl = Wow64AllocateTemp( size );
++        status = NtQueryInformationToken( handle, class, dacl, size, &ret_size );
++        if (!status)
++        {
++            dacl32->DefaultDacl = dacl->DefaultDacl ? PtrToUlong( dacl32 + 1 ) : 0;
++            if (dacl->DefaultDacl) memcpy( dacl32 + 1, dacl->DefaultDacl, ret_size - sizeof(*dacl) );
++        }
++        else if (status != STATUS_BUFFER_TOO_SMALL) return status;
++        if (retlen) *retlen = ret_size + sizeof(*dacl32) - sizeof(*dacl);
++        return status;
++    }
++
++    case TokenGroupsAndPrivileges:  /* TOKEN_GROUPS_AND_PRIVILEGES + the three lists */
++    {
++        TOKEN_GROUPS_AND_PRIVILEGES32 *all32 = info;
++        TOKEN_GROUPS_AND_PRIVILEGES *all;
++        ULONG i, sids_len, limited_len;
++
++        status = NtQueryInformationToken( handle, class, NULL, 0, &ret_size );
++        if (status != STATUS_BUFFER_TOO_SMALL) return status;
++        all = Wow64AllocateTemp( ret_size );
++        status = NtQueryInformationToken( handle, class, all, ret_size, &ret_size );
++        if (status) return status;
++        /* the lists take less room; a buffer that is too small gets the 64-bit size */
++        sids_len = all->SidLength - all->SidCount * (sizeof(SID_AND_ATTRIBUTES) - sizeof(SID_AND_ATTRIBUTES32));
++        limited_len = all->RestrictedSidLength
++                      - all->RestrictedSidCount * (sizeof(SID_AND_ATTRIBUTES) - sizeof(SID_AND_ATTRIBUTES32));
++        if (len >= sizeof(*all32) + sids_len + limited_len + all->PrivilegeLength)
++        {
++            char *at = (char *)(all32 + 1);
++            struct { SID_AND_ATTRIBUTES *from; ULONG count, len, len32, *to; } lists[2] =
+             {
+-                groups32->Groups[i].Sid = PtrToUlong(sid32) + ((char *)groups->Groups[i].Sid - (char *)sid);
+-                groups32->Groups[i].Attributes = groups->Groups[i].Attributes;
++                { all->Sids, all->SidCount, all->SidLength, sids_len, &all32->Sids },
++                { all->RestrictedSids, all->RestrictedSidCount, all->RestrictedSidLength, limited_len,
++                  &all32->RestrictedSids },
++            };
++
++            all32->SidCount = all->SidCount;
++            all32->SidLength = sids_len;
++            all32->RestrictedSidCount = all->RestrictedSidCount;
++            all32->RestrictedSidLength = limited_len;
++            all32->PrivilegeCount = all->PrivilegeCount;
++            all32->PrivilegeLength = all->PrivilegeLength;
++            all32->AuthenticationId = all->AuthenticationId;
++            for (i = 0; i < ARRAY_SIZE(lists); i++)
++            {
++                SID_AND_ATTRIBUTES32 *table = (SID_AND_ATTRIBUTES32 *)at;
++                char *sids = (char *)(lists[i].from + lists[i].count), *sids32 = (char *)(table + lists[i].count);
++                ULONG j;
++
++                *lists[i].to = lists[i].count ? PtrToUlong( table ) : 0;
++                if (!lists[i].count) continue;
++                memcpy( sids32, sids, lists[i].len - lists[i].count * sizeof(SID_AND_ATTRIBUTES) );
++                for (j = 0; j < lists[i].count; j++)
++                {
++                    table[j].Sid = PtrToUlong( sids32 + ((char *)lists[i].from[j].Sid - sids) );
++                    table[j].Attributes = lists[i].from[j].Attributes;
++                }
++                at += lists[i].len32;
+             }
++            all32->Privileges = PtrToUlong( at );
++            memcpy( at, all->Privileges, all->PrivilegeLength );
++            ret_size = sizeof(*all32) + sids_len + limited_len + all->PrivilegeLength;
+         }
+         else status = STATUS_BUFFER_TOO_SMALL;
+         if (retlen) *retlen = ret_size;
+         return status;
+     }
+ 
+-    case TokenDefaultDacl:  /* TOKEN_DEFAULT_DACL + ACL */
+-    {
+-        ULONG size = len + sizeof(TOKEN_DEFAULT_DACL) - sizeof(TOKEN_DEFAULT_DACL32);
+-        TOKEN_DEFAULT_DACL32 *dacl32 = info;
+-        TOKEN_DEFAULT_DACL *dacl = Wow64AllocateTemp( size );
+-
+-        status = NtQueryInformationToken( handle, class, dacl, size, &ret_size );
+-        if (!status)
+-        {
+-            dacl32->DefaultDacl = dacl->DefaultDacl ? PtrToUlong( dacl32 + 1 ) : 0;
+-            if (dacl->DefaultDacl) memcpy( dacl32 + 1, dacl->DefaultDacl, ret_size - sizeof(*dacl) );
+-        }
+-        if (retlen) *retlen = ret_size + sizeof(*dacl32) - sizeof(*dacl);
+-        return status;
+-    }
+-
+     case TokenLinkedToken:  /* TOKEN_LINKED_TOKEN */
+     {
+         TOKEN_LINKED_TOKEN link;
+ 
++        if (retlen) *retlen = sizeof(ULONG);
++        if (len != sizeof(ULONG)) return STATUS_INFO_LENGTH_MISMATCH;
+         status = NtQueryInformationToken( handle, class, &link, sizeof(link), &ret_size );
+         if (!status) *(ULONG *)info = HandleToLong( link.LinkedToken );
+-        if (retlen) *retlen = sizeof(ULONG);
+         return status;
+     }
+ 
++    case TokenBnoIsolation:  /* TOKEN_BNO_ISOLATION_INFORMATION + the prefix */
++    {
++        struct { WCHAR *IsolationPrefix; BOOLEAN IsolationEnabled; } *bno;
++        TOKEN_BNO_ISOLATION_INFORMATION32 *bno32 = info;
++        ULONG extra;
++
++        status = NtQueryInformationToken( handle, class, NULL, 0, &ret_size );
++        if (status != STATUS_BUFFER_TOO_SMALL) return status;
++        bno = Wow64AllocateTemp( ret_size );
++        status = NtQueryInformationToken( handle, class, bno, ret_size, &ret_size );
++        if (status) return status;
++        extra = bno->IsolationPrefix ? ret_size - sizeof(*bno) : 0;
++        if (len >= sizeof(*bno32) + extra)
++        {
++            bno32->IsolationPrefix = bno->IsolationPrefix ? PtrToUlong( bno32 + 1 ) : 0;
++            bno32->IsolationEnabled = bno->IsolationEnabled;
++            memcpy( bno32 + 1, bno->IsolationPrefix, extra );
++        }
++        else status = STATUS_BUFFER_TOO_SMALL;
++        if (retlen) *retlen = sizeof(*bno32) + extra;
++        return status;
++    }
++
++    case TokenAccessInformation:  /* TOKEN_ACCESS_INFORMATION */
++    case TokenSecurityAttributes:
++        FIXME( "unsupported class %u\n", class );
++        return STATUS_NOT_IMPLEMENTED;
++
++    case TokenLoggingInformation:
++        /* refused, but the size is made smaller anyway */
++        if (retlen) *retlen = 0u - 0x14;
++        return STATUS_INVALID_INFO_CLASS;
++
+     default:
+-        FIXME( "unsupported class %u\n", class );
+         return STATUS_INVALID_INFO_CLASS;
+     }
+ }
+@@ -593,7 +791,37 @@
+         }
+         else return STATUS_INFO_LENGTH_MISMATCH;
+ 
++    case TokenOwner:   /* TOKEN_OWNER */
++    case TokenPrimaryGroup:   /* TOKEN_PRIMARY_GROUP */
++        if (len >= sizeof(TOKEN_OWNER32))
++        {
++            TOKEN_OWNER owner;
++
++            return NtSetInformationToken( handle, class, token_owner_32to64( &owner, ptr ), sizeof(owner) );
++        }
++        else return STATUS_INFO_LENGTH_MISMATCH;
++
++    case TokenLinkedToken:   /* TOKEN_LINKED_TOKEN */
++        if (len >= sizeof(ULONG))
++        {
++            TOKEN_LINKED_TOKEN link = { LongToHandle( *(ULONG *)ptr ) };
++
++            return NtSetInformationToken( handle, class, &link, sizeof(link) );
++        }
++        else return STATUS_INFO_LENGTH_MISMATCH;
++
++    case TokenSecurityAttributes:
++        if (len) break;
++        /* fall through */
+     case TokenSessionId:   /* ULONG */
++    case TokenSessionReference:  /* ULONG */
++    case TokenAuditPolicy:  /* TOKEN_AUDIT_POLICY */
++    case TokenOrigin:  /* TOKEN_ORIGIN */
++    case TokenVirtualizationAllowed:  /* ULONG */
++    case TokenVirtualizationEnabled:  /* ULONG */
++    case TokenUIAccess:  /* ULONG */
++    case TokenMandatoryPolicy:  /* TOKEN_MANDATORY_POLICY */
++    case TokenPrivateNameSpace:  /* ULONG */
+         return NtSetInformationToken( handle, class, ptr, len );
+ 
+     case TokenDefaultDacl:   /* TOKEN_DEFAULT_DACL */
+@@ -607,9 +835,10 @@
+         else return STATUS_INFO_LENGTH_MISMATCH;
+ 
+     default:
+-        FIXME( "unsupported class %u\n", class );
+-        return STATUS_NOT_IMPLEMENTED;
+-    }
++        return STATUS_INVALID_INFO_CLASS;
++    }
++    FIXME( "unsupported class %u\n", class );
++    return STATUS_NOT_IMPLEMENTED;
+ }
+ 
+ 
+--- a/dlls/wow64/struct32.h
++++ b/dlls/wow64/struct32.h
+@@ -237,6 +237,13 @@
+ 
+ typedef struct
+ {
++    ULONG                       Size;
++    PROCESS_BASIC_INFORMATION32 BasicInfo;
++    ULONG                       Flags;
++} PROCESS_EXTENDED_BASIC_INFORMATION32;
++
++typedef struct
++{
+     ULONG ReserveSize;
+     ULONG ZeroBits;
+     ULONG StackBase;
+@@ -397,6 +404,26 @@
+ {
+     SID_AND_ATTRIBUTES32 User;
+ } TOKEN_USER32;
++
++typedef struct
++{
++    DWORD SidCount;
++    DWORD SidLength;
++    ULONG Sids;
++    DWORD RestrictedSidCount;
++    DWORD RestrictedSidLength;
++    ULONG RestrictedSids;
++    DWORD PrivilegeCount;
++    DWORD PrivilegeLength;
++    ULONG Privileges;
++    LUID  AuthenticationId;
++} TOKEN_GROUPS_AND_PRIVILEGES32;
++
++typedef struct
++{
++    ULONG   IsolationPrefix;
++    BOOLEAN IsolationEnabled;
++} TOKEN_BNO_ISOLATION_INFORMATION32;
+ 
+ typedef struct
+ {
+--- a/dlls/wow64/sync.c
++++ b/dlls/wow64/sync.c
+@@ -226,6 +226,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtCreateDebugObject( &handle, access, objattr_32to64( &attr, attr32 ), flags );
+     put_handle( handle_ptr, handle );
+@@ -246,6 +247,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtCreateDirectoryObject( &handle, access, objattr_32to64( &attr, attr32 ));
+     put_handle( handle_ptr, handle );
+@@ -268,6 +270,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtCreateEvent( &handle, access, objattr_32to64( &attr, attr32 ), type, state );
+     put_handle( handle_ptr, handle );
+@@ -289,6 +292,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtCreateIoCompletion( &handle, access, objattr_32to64( &attr, attr32 ), threads );
+     put_handle( handle_ptr, handle );
+@@ -309,6 +313,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtCreateJobObject( &handle, access, objattr_32to64( &attr, attr32 ));
+     put_handle( handle_ptr, handle );
+@@ -330,6 +335,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtCreateKeyedEvent( &handle, access, objattr_32to64( &attr, attr32 ), flags );
+     put_handle( handle_ptr, handle );
+@@ -351,6 +357,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtCreateMutant( &handle, access, objattr_32to64( &attr, attr32 ), owned );
+     put_handle( handle_ptr, handle );
+@@ -373,6 +380,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtCreatePort( &handle, objattr_32to64( &attr, attr32 ), info_len, data_len, reserved );
+     put_handle( handle_ptr, handle );
+@@ -397,6 +405,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtCreateSection( &handle, access, objattr_32to64( &attr, attr32 ), size, protect, flags, file );
+     put_handle( handle_ptr, handle );
+@@ -419,6 +428,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtCreateSemaphore( &handle, access, objattr_32to64( &attr, attr32 ), initial, max );
+     put_handle( handle_ptr, handle );
+@@ -441,6 +451,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtCreateSymbolicLinkObject( &handle, access, objattr_32to64( &attr, attr32 ),
+                                          unicode_str_32to64( &target, target32 ));
+@@ -463,6 +474,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtCreateTimer( &handle, access, objattr_32to64( &attr, attr32 ), type );
+     put_handle( handle_ptr, handle );
+@@ -582,6 +594,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtOpenDirectoryObject( &handle, access, objattr_32to64( &attr, attr32 ));
+     put_handle( handle_ptr, handle );
+@@ -602,6 +615,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtOpenEvent( &handle, access, objattr_32to64( &attr, attr32 ));
+     put_handle( handle_ptr, handle );
+@@ -622,6 +636,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtOpenIoCompletion( &handle, access, objattr_32to64( &attr, attr32 ));
+     put_handle( handle_ptr, handle );
+@@ -642,6 +657,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtOpenJobObject( &handle, access, objattr_32to64( &attr, attr32 ));
+     put_handle( handle_ptr, handle );
+@@ -662,6 +678,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtOpenKeyedEvent( &handle, access, objattr_32to64( &attr, attr32 ));
+     put_handle( handle_ptr, handle );
+@@ -682,6 +699,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtOpenMutant( &handle, access, objattr_32to64( &attr, attr32 ));
+     put_handle( handle_ptr, handle );
+@@ -702,6 +720,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtOpenSection( &handle, access, objattr_32to64( &attr, attr32 ));
+     put_handle( handle_ptr, handle );
+@@ -722,6 +741,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtOpenSemaphore( &handle, access, objattr_32to64( &attr, attr32 ));
+     put_handle( handle_ptr, handle );
+@@ -742,6 +762,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtOpenSymbolicLinkObject( &handle, access, objattr_32to64( &attr, attr32 ));
+     put_handle( handle_ptr, handle );
+@@ -762,6 +783,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtOpenTimer( &handle, access, objattr_32to64( &attr, attr32 ));
+     put_handle( handle_ptr, handle );
+@@ -896,10 +918,47 @@
+     switch (class)
+     {
+     case JobObjectBasicAccountingInformation:   /* JOBOBJECT_BASIC_ACCOUNTING_INFORMATION */
++    case JobObjectBasicAndIoAccountingInformation:   /* JOBOBJECT_BASIC_AND_IO_ACCOUNTING_INFORMATION */
++    case JobObjectNotificationLimitInformation:   /* JOBOBJECT_NOTIFICATION_LIMIT_INFORMATION */
++    case JobObjectLimitViolationInformation:   /* JOBOBJECT_LIMIT_VIOLATION_INFORMATION */
++    case JobObjectCompletionCounter:
++    case JobObjectExtendedAccountingInformation:
++    case JobObjectWakeInformation:
++    case JobObjectMemoryUsageInformation:
++    case JobObjectSharedCommit:
++    case JobObjectNetRateControlInformation:   /* JOBOBJECT_NET_RATE_CONTROL_INFORMATION */
++    case JobObjectNotificationLimitInformation2:   /* JOBOBJECT_NOTIFICATION_LIMIT_INFORMATION_2 */
++    case JobObjectLimitViolationInformation2:   /* JOBOBJECT_LIMIT_VIOLATION_INFORMATION_2 */
++    case JobObjectServerSiloUserSharedData:
++    {
++        /* nothing to map, but the size is written even when the length is refused */
++        ULONG size = 0;
++
++        status = NtQueryInformationJobObject( handle, class, ptr, len, &size );
++        if (retlen && (!status || status == STATUS_INFO_LENGTH_MISMATCH)) *retlen = size;
++        return status;
++    }
++
++    case JobObjectBasicUIRestrictions:   /* JOBOBJECT_BASIC_UI_RESTRICTIONS */
++    case JobObjectEndOfJobTimeInformation:   /* JOBOBJECT_END_OF_JOB_TIME_INFORMATION */
++    case JobObjectJobSetInformation:   /* JOBOBJECT_JOBSET_INFORMATION */
++    case JobObjectGroupInformation:   /* USHORT[] */
++    case JobObjectCpuRateControlInformation:   /* JOBOBJECT_CPU_RATE_CONTROL_INFORMATION */
++    case JobObjectCompletionFilter:
++    case JobObjectFreezeInformation:
++    case JobObjectBackgroundInformation:
++    case JobObjectContainerId:   /* GUID */
++    case JobObjectSiloBasicInformation:   /* SILOOBJECT_BASIC_INFORMATION */
++    case JobObjectContainerTelemetryId:   /* GUID */
++    case JobObjectThreadImpersonationInformation:
++    case JobObjectIoPriorityLimit:
++    case JobObjectPagePriorityLimit:
++    case JobObjectCpuPartition:
++        /* no pointers and nothing as wide as one */
+         return NtQueryInformationJobObject( handle, class, ptr, len, retlen );
+ 
+     case JobObjectBasicLimitInformation:   /* JOBOBJECT_BASIC_LIMIT_INFORMATION */
+-        if (len >= sizeof(JOBOBJECT_BASIC_LIMIT_INFORMATION32))
++        if (len == sizeof(JOBOBJECT_BASIC_LIMIT_INFORMATION32))
+         {
+             JOBOBJECT_BASIC_LIMIT_INFORMATION32 *info32 = ptr;
+             JOBOBJECT_BASIC_LIMIT_INFORMATION info;
+@@ -909,7 +968,8 @@
+             if (retlen) *retlen = sizeof(*info32);
+             return status;
+         }
+-        else return STATUS_INFO_LENGTH_MISMATCH;
++        if (retlen) *retlen = (ULONG)(sizeof(JOBOBJECT_BASIC_LIMIT_INFORMATION32) - sizeof(JOBOBJECT_BASIC_LIMIT_INFORMATION));
++        return STATUS_INFO_LENGTH_MISMATCH;
+ 
+     case JobObjectBasicProcessIdList:   /* JOBOBJECT_BASIC_PROCESS_ID_LIST */
+         if (len >= sizeof(JOBOBJECT_BASIC_PROCESS_ID_LIST32))
+@@ -935,7 +995,7 @@
+         else return STATUS_INFO_LENGTH_MISMATCH;
+ 
+     case JobObjectExtendedLimitInformation:   /* JOBOBJECT_EXTENDED_LIMIT_INFORMATION */
+-        if (len >= sizeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION32))
++        if (len == sizeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION32))
+         {
+             JOBOBJECT_EXTENDED_LIMIT_INFORMATION32 *info32 = ptr;
+             JOBOBJECT_EXTENDED_LIMIT_INFORMATION info;
+@@ -953,12 +1013,20 @@
+             if (retlen) *retlen = sizeof(*info32);
+             return status;
+         }
+-        else return STATUS_INFO_LENGTH_MISMATCH;
++        if (retlen) *retlen = 0;
++        return STATUS_INFO_LENGTH_MISMATCH;
++
++    case JobObjectSecurityLimitInformation:   /* JOBOBJECT_SECURITY_LIMIT_INFORMATION */
++    case JobObjectGroupInformationEx:   /* GROUP_AFFINITY[] */
++    case JobObjectIoRateControlInformation:
++    case JobObjectSiloRootDirectory:   /* SILOOBJECT_ROOT_DIRECTORY */
++    case JobObjectServerSiloBasicInformation:   /* SERVERSILO_BASIC_INFORMATION */
++        /* pointers or sizes inside, not mapped yet: the native side says so */
++        FIXME( "unsupported class %u\n", class );
++        return NtQueryInformationJobObject( handle, class, NULL, 0, NULL );
+ 
+     default:
+-        if (class >= MaxJobObjectInfoClass) return STATUS_INVALID_PARAMETER;
+-        FIXME( "unsupported class %u\n", class );
+-        return STATUS_NOT_IMPLEMENTED;
++        return STATUS_INVALID_INFO_CLASS;
+     }
+ }
+ 
+@@ -1010,6 +1078,17 @@
+     switch (class)
+     {
+     case ObjectBasicInformation:   /* OBJECT_BASIC_INFORMATION */
++    {
++        /* the handle is looked at before the buffer, and the size is written even when refused */
++        OBJECT_BASIC_INFORMATION info;
++
++        ret_size = 0;
++        status = NtQueryObject( handle, class, &info, len, &ret_size );
++        if (!status) memcpy( ptr, &info, sizeof(info) );
++        if (retlen) *retlen = ret_size;
++        return status;
++    }
++
+     case ObjectHandleFlagInformation:   /* OBJECT_HANDLE_FLAG_INFORMATION */
+         return NtQueryObject( handle, class, ptr, len, retlen );
+ 
+@@ -1048,14 +1127,19 @@
+         OBJECT_TYPE_INFORMATION *info = (OBJECT_TYPE_INFORMATION *)buffer;
+         OBJECT_TYPE_INFORMATION32 *info32 = ptr;
+ 
+-        if (!(status = NtQueryObject( handle, class, info, sizeof(buffer), NULL )))
++        if (!(status = NtQueryObject( handle, class, info, sizeof(buffer), &ret_size )))
+         {
+-            if (len >= sizeof(*info32) + info->TypeName.MaximumLength)
++            /* the size asked for is the 64-bit one less the pointer, the size given back is exact */
++            ret_size -= sizeof(*info) - sizeof(*info32);
++            if (len >= ret_size)
++            {
+                 put_object_type_info( info32, info );
+-            else
+-                status = STATUS_INFO_LENGTH_MISMATCH;
+-            if (retlen) *retlen = sizeof(*info32) + info->TypeName.Length + sizeof(WCHAR);
++                ret_size = sizeof(*info32) + info->TypeName.Length + sizeof(WCHAR);
++            }
++            else status = retlen ? STATUS_INFO_LENGTH_MISMATCH : STATUS_ACCESS_VIOLATION;
++            if (retlen) *retlen = ret_size;
+         }
++        else if (retlen) *retlen -= sizeof(*info) - sizeof(*info32);
+         return status;
+     }
+ 
+@@ -1091,7 +1175,7 @@
+ 
+     default:
+         FIXME( "unsupported class %u\n", class );
+-        return STATUS_NOT_IMPLEMENTED;
++        return STATUS_INVALID_INFO_CLASS;
+     }
+ }
+ 
+@@ -1129,7 +1213,11 @@
+         SECTION_BASIC_INFORMATION info;
+         SECTION_BASIC_INFORMATION32 *info32 = ptr;
+ 
+-        if (size < sizeof(*info32)) return STATUS_INFO_LENGTH_MISMATCH;
++        if (size < sizeof(*info32))
++        {
++            put_size( ret_ptr, (ULONG)(sizeof(*info32) - sizeof(info)) );
++            return STATUS_INFO_LENGTH_MISMATCH;
++        }
+         if (!(status = NtQuerySection( handle, class, &info, sizeof(info), &ret_size )))
+         {
+             info32->BaseAddress = PtrToUlong( info.BaseAddress );
+@@ -1144,17 +1232,19 @@
+         SECTION_IMAGE_INFORMATION info;
+         SECTION_IMAGE_INFORMATION32 *info32 = ptr;
+ 
+-        if (size < sizeof(*info32)) return STATUS_INFO_LENGTH_MISMATCH;
+-        if (!(status = NtQuerySection( handle, class, &info, sizeof(info), &ret_size )))
++        if (size < sizeof(*info32)) status = STATUS_INFO_LENGTH_MISMATCH;
++        else if (!(status = NtQuerySection( handle, class, &info, sizeof(info), &ret_size )))
+         {
+             put_section_image_info( info32, &info );
+             ret_size = sizeof(*info32);
++            break;
+         }
++        ret_size = (ULONG)(sizeof(*info32) - sizeof(info));
+         break;
+     }
+     default:
+ 	FIXME( "class %u not implemented\n", class );
+-	return STATUS_NOT_IMPLEMENTED;
++	return STATUS_INVALID_INFO_CLASS;
+     }
+     put_size( ret_ptr, ret_size );
+     return status;
+@@ -1431,21 +1521,21 @@
+     switch (class)
+     {
+     case JobObjectBasicLimitInformation:   /* JOBOBJECT_BASIC_LIMIT_INFORMATION */
+-        if (len == sizeof(JOBOBJECT_BASIC_LIMIT_INFORMATION32))
++        if (len >= sizeof(JOBOBJECT_BASIC_LIMIT_INFORMATION32))
+         {
+             JOBOBJECT_BASIC_LIMIT_INFORMATION info;
+ 
+             return NtSetInformationJobObject( handle, class, job_basic_limit_info_32to64( &info, ptr ),
+                                               sizeof(info) );
+         }
+-        else return STATUS_INVALID_PARAMETER;
+-
+-    case JobObjectBasicUIRestrictions:
+-        FIXME( "unsupported class JobObjectBasicUIRestrictions\n" );
+-        return STATUS_SUCCESS;
++        else return STATUS_INFO_LENGTH_MISMATCH;
++
++    case JobObjectBasicUIRestrictions:   /* JOBOBJECT_BASIC_UI_RESTRICTIONS */
++    case JobObjectEndOfJobTimeInformation:   /* JOBOBJECT_END_OF_JOB_TIME_INFORMATION */
++        return NtSetInformationJobObject( handle, class, ptr, len );
+ 
+     case JobObjectAssociateCompletionPortInformation:   /* JOBOBJECT_ASSOCIATE_COMPLETION_PORT */
+-        if (len == sizeof(JOBOBJECT_ASSOCIATE_COMPLETION_PORT32))
++        if (len >= sizeof(JOBOBJECT_ASSOCIATE_COMPLETION_PORT32))
+         {
+             JOBOBJECT_ASSOCIATE_COMPLETION_PORT32 *info32 = ptr;
+             JOBOBJECT_ASSOCIATE_COMPLETION_PORT info;
+@@ -1454,7 +1544,7 @@
+             info.CompletionPort = LongToHandle( info32->CompletionPort );
+             return NtSetInformationJobObject( handle, class, &info, sizeof(info) );
+         }
+-        else return STATUS_INVALID_PARAMETER;
++        else return STATUS_INFO_LENGTH_MISMATCH;
+ 
+     case JobObjectExtendedLimitInformation:   /* JOBOBJECT_EXTENDED_LIMIT_INFORMATION */
+         if (len == sizeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION32))
+@@ -1472,12 +1562,41 @@
+                                                                            &info32->BasicLimitInformation ),
+                                               sizeof(info) );
+         }
+-        else return STATUS_INVALID_PARAMETER;
+-
+-    default:
+-        if (class >= MaxJobObjectInfoClass) return STATUS_INVALID_PARAMETER;
++        else return STATUS_INFO_LENGTH_MISMATCH;
++
++    case JobObjectGroupInformation:   /* USHORTs */
++    case JobObjectNotificationLimitInformation:   /* JOBOBJECT_NOTIFICATION_LIMIT_INFORMATION */
++    case JobObjectCpuRateControlInformation:   /* JOBOBJECT_CPU_RATE_CONTROL_INFORMATION */
++    case JobObjectCompletionFilter:   /* ULONG */
++    case JobObjectFreezeInformation:
++    case JobObjectBackgroundInformation:   /* BOOLEAN */
++    case JobObjectSchedulingRankBiasInformation:   /* BOOLEAN */
++    case JobObjectTimerVirtualizationInformation:   /* BOOLEAN */
++    case JobObjectCycleTimeNotification:   /* ULONG64 */
++    case JobObjectClearEvent:   /* nothing */
++    case JobObjectNetRateControlInformation:   /* JOBOBJECT_NET_RATE_CONTROL_INFORMATION */
++    case JobObjectNotificationLimitInformation2:   /* JOBOBJECT_NOTIFICATION_LIMIT_INFORMATION_2 */
++    case JobObjectCreateSilo:   /* nothing */
++    case JobObjectServerSiloRunningState:
++    case JobObjectContainerTelemetryId:   /* GUID */
++    case JobObjectThreadImpersonationInformation:   /* BOOLEAN */
++    case JobObjectIoPriorityLimit:
++    case JobObjectPagePriorityLimit:
++        /* the same size on both sides, nothing to map */
++        return NtSetInformationJobObject( handle, class, ptr, len );
++
++    case JobObjectSecurityLimitInformation:   /* JOBOBJECT_SECURITY_LIMIT_INFORMATION */
++    case JobObjectGroupInformationEx:   /* GROUP_AFFINITYs */
++    case JobObjectIoRateControlInformation:   /* JOBOBJECT_IO_RATE_CONTROL_INFORMATION_NATIVE */
++    case JobObjectSiloRootDirectory:
++    case JobObjectSiloSystemRoot:
++    case JobObjectCpuPartition:
++        /* pointers or handles inside, not mapped yet: the native side says so */
+         FIXME( "unsupported class %u\n", class );
+-        return STATUS_NOT_IMPLEMENTED;
++        return NtSetInformationJobObject( handle, class, NULL, 0 );
++
++    default:   /* only to be asked for, or not there at all */
++        return STATUS_INVALID_INFO_CLASS;
+     }
+ }
+ 
+@@ -1499,7 +1618,7 @@
+ 
+     default:
+         FIXME( "unsupported class %u\n", class );
+-        return STATUS_NOT_IMPLEMENTED;
++        return STATUS_INVALID_INFO_CLASS;
+     }
+ }
+ 
+@@ -1860,6 +1979,7 @@
+     HANDLE handle = 0;
+     NTSTATUS status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtCreateTransaction( &handle, access, objattr_32to64( &attr, attr32 ), guid, tm, options,
+             isol_level, isol_flags, timeout, unicode_str_32to64( &desc, desc32 ));
+--- a/dlls/wow64/syscall.c
++++ b/dlls/wow64/syscall.c
+@@ -613,7 +613,7 @@
+     ULONG len = get_ulong( &args );
+     ULONG *retlen = get_ptr( &args );
+ 
+-    if (class != AtomBasicInformation) FIXME( "class %u not supported\n", class );
++    if (class > AtomTableInformation) return STATUS_INVALID_INFO_CLASS;
+     return NtQueryInformationAtom( atom, class, info, len, retlen );
+ }
+ 
+--- a/dlls/wow64/system.c
++++ b/dlls/wow64/system.c
+@@ -135,7 +135,8 @@
+             proc32->KernelTime                   = proc->KernelTime;
+             proc32->ProcessName.Length           = proc->ProcessName.Length;
+             proc32->ProcessName.MaximumLength    = proc->ProcessName.MaximumLength;
+-            proc32->ProcessName.Buffer           = PtrToUlong( (char *)proc32 + proc_len );
++            proc32->ProcessName.Buffer           = proc->ProcessName.Buffer ?
++                                                   PtrToUlong( (char *)proc32 + proc_len ) : 0;
+             proc32->dwBasePriority               = proc->dwBasePriority;
+             proc32->UniqueProcessId              = HandleToULong( proc->UniqueProcessId );
+             proc32->ParentProcessId              = HandleToULong( proc->ParentProcessId );
+@@ -338,6 +339,65 @@
+     case SystemWineVersionInformation:  /* char[] */
+         return NtQuerySystemInformation( class, ptr, len, retlen );
+ 
++    /* these have the same layout in 32-bit programs on Windows (the length asked for is the same) */
++    case SystemPathInformation:
++    case SystemCallCountInformation:
++    case SystemDeviceInformation:
++    case SystemFlagsInformation:
++    case SystemCallTimeInformation:
++    case SystemStackTraceInformation:
++    case SystemPagedPoolInformation:
++    case SystemNonPagedPoolInformation:
++    case SystemVdmInstemulInformation:
++    case SystemDpcBehaviorInformation:
++    case SystemFullMemoryInformation:
++    case SystemSummaryMemoryInformation:
++    case SystemPerformanceTraceInformation:
++    case SystemExceptionInformation:
++    case SystemContextSwitchInformation:
++    case SystemProcessorIdleInformation:
++    case SystemComPlusPackage:
++    case SystemNumaAvailableMemory:
++    case SystemProcessorPowerInformation:
++    case SystemLostDelayedWriteInformation:
++    case SystemObjectSecurityMode:
++    case SystemWatchdogTimerInformation:
++    case SystemSpecialPoolInformation:
++    case SystemBootEnvironmentInformation:
++    case SystemHypervisorInformation:
++    case SystemCoverageInformation:
++    case SystemPrefetchPatchInformation:
++    case SystemProcessorPerformanceDistribution:
++    case SystemNumaProximityNodeInformation:
++    case SystemProcessorCycleTimeInformation:
++    case SystemCpuQuotaInformation:
++    case SystemErrorPortTimeouts:
++    case SystemAcpiAuditInformation:
++    case SystemQueryPerformanceCounterInformation:
++    case SystemMemoryTopologyInformation:
++    case SystemMemoryChannelInformation:
++    case SystemProcessorPerformanceInformationEx:
++    case SystemSecureBootInformation:
++    case SystemCodeIntegrityPolicyInformation:
++    case SystemHardwareSecurityTestInterfaceResultsInformation:
++    case SystemCodeIntegrityPolicyFullInformation:
++    case SystemRootSiloInformation:
++    case SystemMemoryUsageInformation:
++    case SystemPhysicalMemoryInformation:
++    case SystemControlFlowTransition:
++    case SystemCodeIntegrityPoliciesFullInformation:
++    case SystemFlushInformation:
++    case SystemKernelVaShadowInformation:
++    case SystemFirmwareBootPerformanceInformation:
++    case SystemSpeculationControlInformation:
++    case SystemFlags2Information:
++    case SystemSecurityModelInformation:
++    case SystemShadowStackInformation:
++    case SystemDpcWatchdogInformation:
++    case SystemDpcWatchdogInformation2:
++    case SystemCodeIntegritySignedPoliciesFullInformation:
++        return NtQuerySystemInformation( class, ptr, len, retlen );
++
+     case SystemCpuInformation:  /* SYSTEM_CPU_INFORMATION */
+     case SystemEmulationProcessorInformation:  /* SYSTEM_CPU_INFORMATION */
+         status = NtQuerySystemInformation( SystemEmulationProcessorInformation, ptr, len, retlen );
+@@ -402,7 +462,7 @@
+         }
+         else status = NtQuerySystemInformation( class, NULL, 0, retlen );
+ 
+-        if (retlen)
++        if (retlen && (!status || status == STATUS_INFO_LENGTH_MISMATCH))
+         {
+             ULONG count = (*retlen - offsetof(RTL_PROCESS_MODULES, Modules)) / sizeof(RTL_PROCESS_MODULE_INFORMATION32);
+             *retlen = offsetof( RTL_PROCESS_MODULES32, Modules[count] );
+@@ -449,7 +509,7 @@
+                     info32->Handle[i].AccessMask    = info->Handle[i].AccessMask;
+                 }
+             }
+-            if (retlen)
++            if (retlen && (!status || status == STATUS_INFO_LENGTH_MISMATCH))
+             {
+                 ULONG count = (*retlen - offsetof(SYSTEM_HANDLE_INFORMATION, Handle)) / sizeof(SYSTEM_HANDLE_ENTRY);
+                 *retlen = offsetof( SYSTEM_HANDLE_INFORMATION32, Handle[count] );
+@@ -524,7 +584,7 @@
+                     info32->Handles[i].Reserved              = info->Handles[i].Reserved;
+                 }
+             }
+-            if (retlen)
++            if (retlen && (!status || status == STATUS_INFO_LENGTH_MISMATCH))
+             {
+                 ULONG count = (*retlen - offsetof(SYSTEM_HANDLE_INFORMATION_EX, Handles)) / sizeof(SYSTEM_HANDLE_TABLE_ENTRY_INFO_EX);
+                 *retlen = offsetof( SYSTEM_HANDLE_INFORMATION_EX32, Handles[count] );
+@@ -593,7 +653,7 @@
+         }
+         else status = NtQuerySystemInformation( class, NULL, 0, retlen );
+ 
+-        if (retlen)
++        if (retlen && (!status || status == STATUS_INFO_LENGTH_MISMATCH))
+         {
+             ULONG count = (*retlen - sizeof(USHORT)) / sizeof(RTL_PROCESS_MODULE_INFORMATION_EX);
+             *retlen = count * sizeof(RTL_PROCESS_MODULE_INFORMATION_EX32) + sizeof(USHORT);
+@@ -603,8 +663,62 @@
+     case SystemNativeBasicInformation:
+         return STATUS_INVALID_INFO_CLASS;
+ 
++    case SystemNumaProcessorMap:  /* SYSTEM_NUMA_INFORMATION */
++    {
++        struct { ULONG highest, reserved; GROUP_AFFINITY node[64]; } info;
++        struct { ULONG highest, reserved; GROUP_AFFINITY32 node[64]; } *info32 = ptr;
++        ULONG i, size, count = len < offsetof( typeof(*info32), node ) ? 0
++                               : min( 64, (len - offsetof( typeof(*info32), node )) / sizeof(info32->node[0]) );
++
++        if (!count) return STATUS_INFO_LENGTH_MISMATCH;
++        status = NtQuerySystemInformation( class, &info, offsetof( typeof(info), node[count] ), &size );
++        if (!status)
++        {
++            count = (size - offsetof( typeof(info), node )) / sizeof(info.node[0]);
++            info32->highest = info.highest;
++            info32->reserved = info.reserved;
++            for (i = 0; i < count; i++)
++            {
++                GROUP_AFFINITY32 node = { info.node[i].Mask, info.node[i].Group };
++                info32->node[i] = node;
++            }
++            if (retlen) *retlen = offsetof( typeof(*info32), node[count] );
++        }
++        return status;
++    }
++
++    case SystemLocksInformation:
++    case SystemObjectInformation:
++    case SystemPageFileInformation:
++    case SystemPoolTagInformation:
++    case SystemLegacyDriverInformation:
++    case SystemLookasideInformation:
++    case SystemRangeStartInformation:
++    case SystemVerifierInformation:
++    case SystemSessionProcessesInformation:
++    case SystemBigPoolInformation:
++    case SystemSessionPoolTagInformation:
++    case SystemSessionMappedViewInformation:
++    case SystemSuperfetchInformation:
++    case SystemMemoryListInformation:
++    case SystemFileCacheInformationEx:
++    case SystemVerifierCancellationInformation:
++    case SystemRefTraceInformation:
++    case SystemVerifierInformationEx:
++    case SystemSystemPartitionInformation:
++    case SystemSystemDiskInformation:
++    case SystemPagedPoolInformationEx:
++    case SystemSystemPtesInformationEx:
++    case SystemBasicPerformanceInformation:
++    case SystemPolicyInformation:
++    case SystemManufacturingInformation:
++    case SystemActivityModerationUserSettings:
++    case SystemHypervisorSharedPageInformation:
++        /* pointers or sizes inside, not mapped yet: the native side says so */
++        FIXME( "unsupported class %u\n", class );
++        return NtQuerySystemInformation( class, NULL, 0, NULL );
++
+     default:
+-        FIXME( "unsupported class %u\n", class );
+         return STATUS_INVALID_INFO_CLASS;
+     }
+ }
+--- a/dlls/wow64/virtual.c
++++ b/dlls/wow64/virtual.c
+@@ -82,12 +82,20 @@
+                                                 const MEM_EXTENDED_PARAMETER32 *params32, ULONG *count,
+                                                 BOOL set_limit )
+ {
++    /* set_limit: the native side picks the address, it has to fit in 32 bits. Whatever the limit of the
++     * other process is, the native side looks at that. */
+     ULONG i;
+     MEM_EXTENDED_PARAMETER *params;
+     MEM_ADDRESS_REQUIREMENTS *req;
+     MEM_ADDRESS_REQUIREMENTS32 *req32 = NULL;
+ 
+-    if (*count && !params32) return STATUS_INVALID_PARAMETER;
++    /* no parameters is a null pointer, there is nothing else it could mean */
++    if (!*count != !params32) return STATUS_INVALID_PARAMETER;
++    if (!*count && !set_limit)
++    {
++        *ret_params = NULL;
++        return STATUS_SUCCESS;
++    }
+ 
+     params = Wow64AllocateTemp( (*count + 1) * sizeof(*params) + sizeof(*req) );
+     req = (MEM_ADDRESS_REQUIREMENTS *)(params + *count + 1);
+@@ -105,7 +113,7 @@
+         case MemExtendedParameterAttributeFlags:
+         case MemExtendedParameterNumaNode:
+         case MemExtendedParameterImageMachine:
+-            params[i].ULong = params32[i].ULong;
++            params[i].ULong64 = params32[i].ULong;  /* the whole value is looked at */
+             break;
+         case MemExtendedParameterPartitionHandle:
+         case MemExtendedParameterUserPhysicalHandle:
+@@ -116,10 +124,13 @@
+ 
+     if (req32)
+     {
+-        if (req32->HighestEndingAddress > highest_user_address) return STATUS_INVALID_PARAMETER;
++        if (req32->HighestEndingAddress > highest_user_address ||
++            req32->LowestStartingAddress > highest_user_address) return STATUS_INVALID_PARAMETER;
+         req->LowestStartingAddress = ULongToPtr( req32->LowestStartingAddress );
+         req->HighestEndingAddress  = ULongToPtr( req32->HighestEndingAddress );
+         req->Alignment             = req32->Alignment;
++        /* 0 means no limit */
++        if (set_limit && !req32->HighestEndingAddress) req->HighestEndingAddress = (void *)highest_user_address;
+     }
+     else if (set_limit)
+     {
+@@ -136,6 +147,25 @@
+     return STATUS_SUCCESS;
+ }
+ 
++/* The range above the limit of the program (2 GB unless the exe is large address aware) is one
++ * reserved block on Windows: nothing can be put there, taken away from there or changed there. */
++static BOOL is_above_limit( HANDLE process, const void *addr )
++{
++    return (ULONG_PTR)addr > highest_user_address && RtlIsCurrentProcess( process );
++}
++
++/* What asking for more than there can be at addr is answered with, 0 when it may work.
++ * Without an address the limit goes down with the call: the answer depends on it. */
++static NTSTATUS check_new_range( HANDLE process, const void *addr, SIZE_T size, ULONG type )
++{
++    ULONG_PTR limit = highest_user_address + 1;
++
++    if (!addr || !RtlIsCurrentProcess( process )) return STATUS_SUCCESS;
++    if ((ULONG_PTR)addr >= limit) return STATUS_CONFLICTING_ADDRESSES;
++    if ((type & MEM_RESERVE) && size > limit - (ULONG_PTR)addr) return STATUS_CONFLICTING_ADDRESSES;
++    return STATUS_SUCCESS;
++}
++
+ /**********************************************************************
+  *           wow64_NtAllocateVirtualMemory
+  */
+@@ -153,6 +183,7 @@
+     BOOL is_current = RtlIsCurrentProcess( process );
+     NTSTATUS status;
+ 
++    if ((status = check_new_range( process, addr, size, type ))) return status;
+     if (!addr && (type & MEM_COMMIT)) type |= MEM_RESERVE;
+ 
+     if (!is_current) send_cross_process_notification( process, CrossProcessPreVirtualAlloc,
+@@ -192,9 +223,10 @@
+     NTSTATUS status;
+     MEM_EXTENDED_PARAMETER *params64;
+     BOOL is_current = RtlIsCurrentProcess( process );
+-    BOOL set_limit = (!*addr32 && is_current);
+-
+-    if (!addr) type |= MEM_RESERVE;
++    BOOL set_limit = !*addr32;
++
++    if ((status = check_new_range( process, addr, size, type ))) return status;
++    if (!addr && (type & MEM_COMMIT)) type |= MEM_RESERVE;
+ 
+     if ((status = mem_extended_parameters_32to64( &params64, params32, &count, set_limit ))) return status;
+ 
+@@ -251,6 +283,7 @@
+ 
+     if ((status = mem_extended_parameters_32to64( &params64, params32, &count, FALSE ))) return status;
+ 
++    if (is_bad_objattr( attr32 )) return STATUS_INVALID_PARAMETER;
+     *handle_ptr = 0;
+     status = NtCreateSectionEx( &handle, access, objattr_32to64( &attr, attr32 ),
+                                 size, protect, flags, file, params64, count );
+@@ -320,6 +353,7 @@
+     BOOL is_current = RtlIsCurrentProcess( process );
+     NTSTATUS status;
+ 
++    if (is_above_limit( process, addr )) return STATUS_FREE_VM_NOT_AT_BASE;
+     if (!is_current) send_cross_process_notification( process, CrossProcessPreVirtualFree,
+                                                       addr, size, 2, type, 0 );
+     else if (pBTCpuNotifyMemoryFree) pBTCpuNotifyMemoryFree( addr, size, type, FALSE, 0 );
+@@ -477,6 +511,7 @@
+     NTSTATUS status;
+     void *prev = NtCurrentTeb()->Tib.ArbitraryUserPointer;
+ 
++    if (addr32 && is_above_limit( process, ULongToPtr( *addr32 ))) return STATUS_INVALID_PARAMETER;
+     NtCurrentTeb()->Tib.ArbitraryUserPointer = ULongToPtr( NtCurrentTeb32()->Tib.ArbitraryUserPointer );
+     status = NtMapViewOfSection( handle, process, addr_32to64( &addr, addr32 ), get_zero_bits( zero_bits ),
+                                  commit, offset, size_32to64( &size, size32 ), inherit, alloc, protect );
+@@ -511,9 +546,10 @@
+     NTSTATUS status;
+     MEM_EXTENDED_PARAMETER *params64;
+     BOOL is_current = RtlIsCurrentProcess( process );
+-    BOOL set_limit = (!*addr32 && is_current);
++    BOOL set_limit = !*addr32;
+     void *prev = NtCurrentTeb()->Tib.ArbitraryUserPointer;
+ 
++    if (is_above_limit( process, ULongToPtr( *addr32 ))) return STATUS_INVALID_PARAMETER;
+     if ((status = mem_extended_parameters_32to64( &params64, params32, &count, set_limit ))) return status;
+ 
+     NtCurrentTeb()->Tib.ArbitraryUserPointer = ULongToPtr( NtCurrentTeb32()->Tib.ArbitraryUserPointer );
+@@ -545,6 +581,7 @@
+     BOOL is_current = RtlIsCurrentProcess( process );
+     NTSTATUS status;
+ 
++    if (is_above_limit( process, addr )) return STATUS_NOT_COMMITTED;
+     if (!is_current) send_cross_process_notification( process, CrossProcessPreVirtualProtect,
+                                                       addr, size, 2, new_prot, 0 );
+     else if (pBTCpuNotifyMemoryProtect) pBTCpuNotifyMemoryProtect( addr, size, new_prot, FALSE, 0 );
+@@ -563,6 +600,8 @@
+     return status;
+ }
+ 
++/* Memory is looked at up to here, in this process and in others, no matter how much a program can have. */
++#define QUERY_LIMIT ((ULONG_PTR)0xffff0000)
+ 
+ /**********************************************************************
+  *           wow64_NtQueryVirtualMemory
+@@ -576,7 +615,7 @@
+     ULONG len = get_ulong( &args );
+     ULONG *retlen = get_ptr( &args );
+ 
+-    SIZE_T res_len = 0;
++    SIZE_T res_len = 0;  /* the ones with a fixed size do without a buffer, too */
+     NTSTATUS status;
+ 
+     switch (class)
+@@ -584,14 +623,14 @@
+     case MemoryBasicInformation:  /* MEMORY_BASIC_INFORMATION */
+         if (len < sizeof(MEMORY_BASIC_INFORMATION32))
+             status = STATUS_INFO_LENGTH_MISMATCH;
+-        else if ((ULONG_PTR)addr > highest_user_address)
++        else if ((ULONG_PTR)addr >= QUERY_LIMIT)
+             status = STATUS_INVALID_PARAMETER;
+         else
+         {
+             MEMORY_BASIC_INFORMATION info;
+             MEMORY_BASIC_INFORMATION32 *info32 = ptr;
+ 
+-            if (!(status = NtQueryVirtualMemory( handle, addr, class, &info, sizeof(info), &res_len )))
++            if (!(status = NtQueryVirtualMemory( handle, addr, class, &info, sizeof(info), &res_len )) && info32)
+             {
+                 info32->BaseAddress = PtrToUlong( info.BaseAddress );
+                 info32->AllocationBase = PtrToUlong( info.AllocationBase );
+@@ -600,8 +639,13 @@
+                 info32->State = info.State;
+                 info32->Protect = info.Protect;
+                 info32->Type = info.Type;
+-                if ((ULONG_PTR)info.BaseAddress + info.RegionSize > highest_user_address)
+-                    info32->RegionSize = highest_user_address - (ULONG_PTR)info.BaseAddress + 1;
++                /* the block that nobody can have ends the walk through the memory of a program, although
++                 * everything is written; it can still be looked at from its second page on */
++                if (info.BaseAddress == info.AllocationBase &&
++                    (ULONG_PTR)info.BaseAddress + info.RegionSize == (ULONG_PTR)1 << 32)
++                    status = STATUS_INVALID_PARAMETER;
++                else if ((ULONG_PTR)info.BaseAddress + info.RegionSize > QUERY_LIMIT)
++                    info32->RegionSize = QUERY_LIMIT - (ULONG_PTR)info.BaseAddress;
+             }
+         }
+         res_len = sizeof(MEMORY_BASIC_INFORMATION32);
+@@ -636,7 +680,7 @@
+             MEMORY_REGION_INFORMATION info;
+             MEMORY_REGION_INFORMATION32 *info32 = ptr;
+ 
+-            if (!(status = NtQueryVirtualMemory( handle, addr, class, &info, sizeof(info), &res_len )))
++            if (!(status = NtQueryVirtualMemory( handle, addr, class, &info, sizeof(info), &res_len )) && info32)
+             {
+                 info32->AllocationBase = PtrToUlong( info.AllocationBase );
+                 info32->AllocationProtect = info.AllocationProtect;
+@@ -682,7 +726,7 @@
+             MEMORY_IMAGE_INFORMATION info;
+             MEMORY_IMAGE_INFORMATION32 *info32 = ptr;
+ 
+-            if (!(status = NtQueryVirtualMemory( handle, addr, class, &info, sizeof(info), &res_len )))
++            if (!(status = NtQueryVirtualMemory( handle, addr, class, &info, sizeof(info), &res_len )) && info32)
+             {
+                 info32->ImageBase   = PtrToUlong( info.ImageBase );
+                 info32->SizeOfImage = info.SizeOfImage;
+@@ -700,8 +744,13 @@
+         status = NtQueryVirtualMemory( handle, addr, MemoryWineUnixWow64Funcs, ptr, len, &res_len );
+         break;
+ 
++    case MemoryWorkingSetInformation:  /* MEMORY_WORKING_SET_INFORMATION */
++    case MemoryRegionInformationEx:  /* MEMORY_REGION_INFORMATION */
++        /* pointers or sizes inside, not mapped yet: the native side says so */
++        FIXME( "unsupported class %u\n", class );
++        return NtQueryVirtualMemory( handle, addr, class, NULL, 0, NULL );
++
+     default:
+-        FIXME( "unsupported class %u\n", class );
+         return STATUS_INVALID_INFO_CLASS;
+     }
+     if (!status || status == STATUS_INFO_LENGTH_MISMATCH) put_size( retlen, res_len );
+@@ -835,6 +884,7 @@
+     BOOL is_current = RtlIsCurrentProcess( process );
+     NTSTATUS status;
+ 
++    if (is_above_limit( process, addr )) return STATUS_NOT_MAPPED_VIEW;
+     if (is_current && pBTCpuNotifyUnmapViewOfSection) pBTCpuNotifyUnmapViewOfSection( addr, FALSE, 0 );
+     status = NtUnmapViewOfSection( process, addr );
+     if (is_current && pBTCpuNotifyUnmapViewOfSection) pBTCpuNotifyUnmapViewOfSection( addr, TRUE, status );
+@@ -854,6 +904,7 @@
+     BOOL is_current = RtlIsCurrentProcess( process );
+     NTSTATUS status;
+ 
++    if (is_above_limit( process, addr )) return STATUS_NOT_MAPPED_VIEW;
+     if (is_current && pBTCpuNotifyUnmapViewOfSection) pBTCpuNotifyUnmapViewOfSection( addr, FALSE, 0 );
+     status = NtUnmapViewOfSectionEx( process, addr, flags );
+     if (is_current && pBTCpuNotifyUnmapViewOfSection) pBTCpuNotifyUnmapViewOfSection( addr, TRUE, status );
+--- a/dlls/wow64/wow64_private.h
++++ b/dlls/wow64/wow64_private.h
+@@ -170,6 +170,12 @@
+     return out;
+ }
+ 
++/* a wrong length is refused before anything else is looked at, the handle is not even cleared */
++static inline BOOL is_bad_objattr( const OBJECT_ATTRIBUTES32 *attr32 )
++{
++    return attr32 && attr32->Length != sizeof(*attr32);
++}
++
+ static inline OBJECT_ATTRIBUTES *objattr_32to64( struct object_attr64 *out, const OBJECT_ATTRIBUTES32 *in )
+ {
+     memset( out, 0, sizeof(*out) );

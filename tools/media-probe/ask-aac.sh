@@ -15,8 +15,10 @@ out=$(cd "$out" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT
 cd "$here" # 小声音是照这里的相对路径夹进去的
-for pair in x86_64:aac.exe i686:aac32.exe; do
-    "${pair%%:*}-w64-mingw32-g++" -std=c++17 -O2 -Wall -Wextra -Werror -Wno-missing-field-initializers -Wa,-W -static -o "$work/${pair##*:}" aac.cpp \
+for pair in x86_64:aac.exe i686:aac32.exe:-Wl,--large-address-aware; do # 32 位的认 2 GB 以上的地址（high 那几行要）
+    IFS=: read -r compiler exe more <<< "$pair"
+    # shellcheck disable=SC2086 # 没有就什么都不给
+    "$compiler-w64-mingw32-g++" -std=c++17 -O2 -Wall -Wextra -Werror -Wno-missing-field-initializers -Wa,-W -static $more -o "$work/$exe" aac.cpp \
         -lmfplat -lmfuuid -lole32 -loleaut32 -luuid -lstrmiids -lwmcodecdspuuid
 done
 cd "$repo"

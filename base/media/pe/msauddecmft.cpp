@@ -63,25 +63,32 @@ template <class T> void drop(T *&p)
     if (p) p->Release();
     p = NULL;
 }
-// 能长大的一段字节；要不到内存答 false，原来的还在
+// 能长大的一段字节；要不到内存答 false，原来的还在。data 是还剩的从哪起：从前头扔的时候只挪这个数，不够地方了再把剩下的搬到头上，
+// 不然一份里装着几万帧的，每帧都搬一遍后面所有的
 struct Bytes {
-    BYTE *data = NULL;
-    size_t size = 0, room = 0;
-    ~Bytes() { free(data); }
+    BYTE *base = NULL, *data = NULL;
+    size_t size = 0, room = 0; // room：从 base 起一共多大
+    ~Bytes() { free(base); }
     bool add(const BYTE *from, size_t bytes)
     {
-        if (bytes > room - size) {
-            const size_t want = std::max(size + bytes, room * 2);
-            BYTE *bigger = (BYTE *)realloc(data, want);
-            if (!bigger) return false;
-            data = bigger, room = want;
+        if (!size) data = base;
+        const size_t gone = (size_t)(data - base);
+        if (bytes > room - gone - size) {
+            if (bytes <= room - size && size <= gone) memcpy(base, data, size); // 剩下的比扔掉的少才搬：搬的总数不超过扔的
+            else {
+                const size_t want = std::max(size + bytes, size * 2);
+                BYTE *bigger = want < bytes ? NULL : (BYTE *)malloc(want);
+                if (!bigger) return false;
+                if (size) memcpy(bigger, data, size);
+                free(base), base = bigger, room = want;
+            }
+            data = base;
         }
         if (bytes) memcpy(data + size, from, bytes);
         size += bytes;
         return true;
     }
-    void skip(size_t bytes) { memmove(data, data + bytes, size -= bytes); }
-    void swap(Bytes &o) { std::swap(data, o.data), std::swap(size, o.size), std::swap(room, o.room); }
+    void skip(size_t bytes) { data += bytes, size -= bytes; }
 };
 // 解出来的一帧
 struct Heard {
@@ -101,8 +108,10 @@ struct Decoder final : IMFTransform {
     bool floating = false;
 
     uint64_t stream = 0; // Mac 那一半的解码器；没有好的一帧以前随时重开
+    UINT32 kind = 0;     // 照哪种开的：KAUD_*
     UINT32 opened = 0;   // 它一格出几个声道
     bool checked = false; // 流里真是哪样已经知道，和挑的输出也对过了
+    bool known = false;   // 开着的这个解出过好的一帧：heard 就是流里真的那样
 
     // 手上还没解的一份；带头的是攒着的一串，里头可能有好几帧、半帧
     Bytes data;
@@ -118,7 +127,7 @@ struct Decoder final : IMFTransform {
     bool draining = false; // 说了后面没有了，held 不用再等
     bool drained = false;  // 排干以后没冲过，解码器还停在末尾：再给就先出一帧尾巴，再排不出东西（again_drain、drain_twice）
     Bytes last;            // 最近一帧好的，后面坏了拿它补
-    bool patched = false;  // 前一帧就是补的
+    unsigned patched = 0;  // 连着补了几份
     LONGLONG stamp = 0, next = 0; // stamp：前一份样本说的时候；next：照前一份往下数的时候
     bool stamped = false;
     bool looked = true; // 这以后又来取、又什么都没有的，才在 dwStatus 里写「没有样本」
@@ -144,18 +153,18 @@ struct Decoder final : IMFTransform {
     {
         kaud_handle h = { stream };
         if (stream) call(KAUD_CLOSE, &h);
-        stream = 0, checked = false;
+        stream = 0, checked = known = false;
     }
     // 后面的当从头来；手上那一份、说过的时候都留着（change_*）
     void restart()
     {
         kaud_handle h = { stream };
         if (stream) call(KAUD_RESET, &h);
-        holding = draining = drained = patched = false, last.size = 0;
+        holding = draining = drained = false, patched = 0, last.size = 0;
     }
     void flush()
     {
-        restart(), given = empty = synced = stamped = false, looked = true, data.size = 0, stamp = next = 0, given_time = none;
+        restart(), given = empty = given_broken = synced = stamped = false, looked = true, data.size = 0, stamp = next = 0, given_time = none;
     }
 
     // IUnknown
@@ -357,7 +366,8 @@ struct Decoder final : IMFTransform {
         if (FAILED(hr) || only_test) return hr;
         if (FAILED(hr = MFCreateMediaType(&copy))) return hr;
         if (FAILED(hr = type->CopyAllItems(copy))) return copy->Release(), hr;
-        if (!shape.same(out)) restart(); // 换了采样率、几个声道，解好没交的就不要了；只换位数的接着出（change_output_*）
+        // 换了采样率、几个声道，解好没交的就不要了，流里真是哪样也重新对一遍（rechoose_*）；只换位数的接着出（change_output_*）
+        if (!shape.same(out)) restart(), checked = false;
         drop(output), output = copy, out = shape, floating = is_float;
         return S_OK;
     }
@@ -454,28 +464,29 @@ struct Decoder final : IMFTransform {
         LONGLONG time = none;
         const bool timed = SUCCEEDED(sample->GetSampleTime(&time));
         if (timed || !headed) given_time = timed ? time : none, before = (holding || drained) + (synced && had);
-        given = true, empty = !bytes, given_broken = MFGetAttributeUINT32(sample, MFSampleExtension_Discontinuity, 0) != 0;
+        given = true, empty = !bytes, given_broken = MFGetAttributeUINT32(sample, MFSampleExtension_Discontinuity, 0) != 0 || given_broken;
         return S_OK;
     }
     LONGLONG length(UINT32 frames) const { return out.rate ? (frames * 10000000ll + out.rate / 2) / out.rate : 0; }
 
-    // 照现在的配置开一个：frame 是头一帧，拿它看有没有暗含着 SBR
-    bool open(const BYTE *frame, size_t bytes)
+    // 照现在的配置开一个；implied：流里暗含着 SBR
+    bool open(bool implied)
     {
         const UINT32 rate = aac::rates[config.rate];
-        UINT32 kind = KAUD_LC;
         if (!config.channels || config.channels > 6) return false; // 声道写在流里的（PCE）、七个以上的没做
-        if (config.sbr) kind = config.full == rate * 2 ? KAUD_SBR : KAUD_LC;
-        else if (rate <= 24000) {
-            kaud_sniff look = { address(frame), (uint32_t)bytes, config.rate, config.channels, 0 };
-            if (call(KAUD_SNIFF, &look) && look.found) kind = KAUD_SBR;
-        }
-        if (kind == KAUD_SBR && config.channels == 1) kind = KAUD_PS; // 一个声道的总当可能有 PS，出两个（play_he_mono）
+        kind = (config.sbr ? config.full == rate * 2 : implied) ? config.channels == 1 ? KAUD_PS : KAUD_SBR : KAUD_LC; // 一个声道的总当可能有 PS，出两个（play_he_mono）
         kaud_open a = { 0, config.rate, config.channels, kind, 0 };
         if (!call(KAUD_OPEN, &a) || !a.stream) return false;
         stream = a.stream, opened = a.out;
         heard = { kind == KAUD_LC ? rate : rate * 2, opened, opened == told.channels ? told.mask : mask_of(opened) };
         return true;
+    }
+    // 好的一帧里头，暗含的 SBR 有没有和开的时候不一样了：不带头的只会从没有变成有，带头的两边都会（mixed_*）
+    bool turned(const BYTE *frame, size_t bytes)
+    {
+        if (config.sbr || aac::rates[config.rate] > 24000 || (kind != KAUD_LC && !headed)) return false;
+        kaud_sniff look = { address(frame), (uint32_t)bytes, config.rate, config.channels, 0 };
+        return call(KAUD_SNIFF, &look) && (look.found != 0) != (kind != KAUD_LC);
     }
     // 解一帧放进 fresh；bytes 是 0：没有声音的一帧
     bool decode(const BYTE *frame, size_t bytes)
@@ -493,27 +504,46 @@ struct Decoder final : IMFTransform {
         Last,    // held 能交了，后面从头来
         Changed, // 要程序重挑输出；这一帧没动，挑好了再来
     };
+    // 声道不一样，可是挑的正好是真的那样，就不用改口（play_stereo_said_six_down）
+    bool differs() const { return heard.rate != out.rate || (heard.channels != told.channels && heard.channels != out.channels); }
     // 手上的一帧（去了头的）
     Turn turn(const BYTE *frame, size_t bytes)
     {
         if (drained && !holding && stream) decode(NULL, 0), std::swap(held, fresh), holding = held->frames != 0; // 排干以后的那一帧尾巴
-        if (!bytes || (!stream && !open(frame, bytes)) || !decode(frame, bytes)) {
+        // 半路改挑过、解码器还开着的：流里是什么早知道了，不合的先改口。不关了重开，前一帧的窗形要留着（rechoose_up_sound）
+        if (stream && !checked && known && differs()) return told = heard, drop(output), Changed;
+        // 有 SBR 的，里头一个声道也没有的一帧当没给过（broken_he_ones、broken_he_fill_end）；没有 SBR 的、只有一个字节的照坏的补（broken_ones、broken_he_only_end）
+        if (stream && kind != KAUD_LC && bytes > 1 && aac::empty(frame, bytes)) return Dropped;
+        if (!bytes || (!stream && !open(false)) || !decode(frame, bytes)) {
             // 头一帧好的还没来，坏的就当没有（broken_first_*）
-            if (!checked || !holding) return checked ? (void)0 : shut(), Dropped;
-            // 后面坏了的补一帧，时间不断。真 Windows 怎么补的没有公开说法，解出来像照前一帧的频谱再来一遍、连着坏就压下去：
-            // 这儿头一回拿前一帧再解一遍，接着还坏就没有声音
-            if ((patched || !last.size || !decode(last.data, last.size)) && !decode(NULL, 0)) quiet(fresh, held->frames, opened);
-            patched = true;
+            if (!checked || !holding) return Dropped;
+            // 后面坏了的补一帧，时间不断。真 Windows 怎么补的没有公开说法，解出来像照前一帧的频谱再来一遍，连着坏就一份比一份轻，
+            // 第七份压到没有（fade_*）。这儿拿前一帧再解，响度照那边量到的往下压
+            static const float down[] = { 1, 1, .5f, .37f, .27f, .19f, .13f, 0 };
+            constexpr unsigned most = sizeof down / sizeof *down - 1;
+            if (patched == most || (!(patched + 1 < most && last.size && decode(last.data, last.size)) && !decode(NULL, 0))) quiet(fresh, held->frames, opened);
+            const UINT32 all = fresh->frames * opened;
+            for (UINT32 i = 0; patched && patched < most && i < all; i++) fresh->at[i] *= down[patched] + (down[patched + 1] - down[patched]) * (float)i / (float)all;
+            patched = std::min(patched + 1, most);
             return Ready;
         }
-        if (!checked) {
-            // 流里真的和说好的不一样：先改口（play_r22050、play_mono_said_two）。声道不一样，可是挑的正好是真的那样，就不用（play_stereo_said_six_down）
-            if (heard.rate != out.rate || (heard.channels != told.channels && heard.channels != out.channels)) return shut(), told = heard, drop(output), Changed;
-            checked = true;
+        if (turned(frame, bytes)) {
+            const bool now = kind == KAUD_LC;
+            if (shut(), !open(now) || !decode(frame, bytes)) return shut(), Dropped;
         }
-        patched = false, last.size = 0, last.add(frame, bytes);
+        if (!checked) {
+            // 流里真的和说好的不一样：先改口（play_r22050、play_mono_said_two）
+            if (differs()) return shut(), told = heard, drop(output), Changed;
+            checked = known = true;
+        }
+        patched = 0, last.size = 0, last.add(frame, bytes);
         if (drained && !holding) quiet(held, fresh->frames, opened), holding = true; // 半路换了样子的，尾巴没处解了
         return holding ? Ready : Kept;
+    }
+    // 样本上写着「和前面接不上」的，标在它那一帧上；写在头一帧上的，真 Windows 标在第二份上（times_marked_first、adts_marked_*）
+    void mark(Turn now)
+    {
+        if (now != Kept) fresh->broken = given_broken, given_broken = false;
     }
     // 不带头的：手上那一份就是一帧
     Turn bare(LONGLONG &time)
@@ -521,7 +551,7 @@ struct Decoder final : IMFTransform {
         const Turn now = turn(data.data, data.size);
         if (now == Changed) return now;
         const bool timed = given_time != none;
-        given = false, time = timed ? stamp : next, fresh->broken = given_broken;
+        given = false, time = timed ? stamp : next, mark(now);
         // 说了时候的：交了一份的记下来，留给下一份；没交的，头一回才记（times_*、change_*）
         if (timed && now != Dropped && (now == Ready || !stamped)) next = stamp = given_time, stamped = true;
         return now;
@@ -542,7 +572,7 @@ struct Decoder final : IMFTransform {
         }
         const Turn now = turn(data.data + head.head, head.kind == 2 && head.blocks == 1 ? head.size - head.head : 0); // 不是 LC 的、一帧里装着好几块的没做，当坏的
         if (now == Changed) return now;
-        data.skip(head.size), fresh->broken = given_broken, given_broken = false;
+        data.skip(head.size), mark(now);
         if (now == Ready) time = heads();
         return now;
     }
@@ -578,7 +608,7 @@ struct Decoder final : IMFTransform {
         const UINT32 from = opened, n = out.channels;
         const float *at = held->at, side = .707f;
         for (UINT32 i = 0; i < held->frames; i++, at += from) {
-            float folded[2];
+            float folded[KAUD_MOST_CHANNELS] = {}; // 挑的比流里的多不会走到这儿（turn 里先改口），走到了也只是多出几个没声音的
             const float *now = at;
             if (from != n) {
                 const float middle = at[2] * side, left = from == 3 ? 0 : from == 4 ? at[3] : at[from - 2], right = from == 3 ? 0 : at[from - 1];
@@ -587,7 +617,8 @@ struct Decoder final : IMFTransform {
             if (floating) memcpy(to, now, n * 4), to += n * 4;
             else
                 for (UINT32 c = 0; c < n; c++, to += 2) {
-                    const short value = (short)lrintf(std::min(32767.f, std::max(-32768.f, now[c] * 32768)));
+                    const float full = std::min(32767.f, std::max(-32768.f, now[c] * 32768));
+                    const short value = (short)(full + (full < 0 ? -.5f : .5f)); // 四舍五入，正好半格的往离零远的那边（pcm_*）
                     memcpy(to, &value, 2);
                 }
         }
@@ -651,11 +682,13 @@ struct Factory final : IClassFactory {
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **out) override
     {
         if (!out) return E_POINTER;
-        *out = iid == IID_IUnknown || iid == IID_IClassFactory ? this : NULL;
-        return *out ? S_OK : E_NOINTERFACE;
+        *out = NULL;
+        if (iid != IID_IUnknown && iid != IID_IClassFactory) return E_NOINTERFACE;
+        return *out = this, AddRef(), S_OK;
     }
-    ULONG STDMETHODCALLTYPE AddRef() override { return 2; }
-    ULONG STDMETHODCALLTYPE Release() override { return 1; }
+    // 只有这一个，不放掉；有人拿着就算进 objects，不然 COM 收没人用的 dll 时把它一起收走，再拿它造就崩（DllCanUnloadNow 的文档，factory_*_held）
+    ULONG STDMETHODCALLTYPE AddRef() override { return (ULONG)InterlockedIncrement(&objects); }
+    ULONG STDMETHODCALLTYPE Release() override { return (ULONG)InterlockedDecrement(&objects); }
     HRESULT STDMETHODCALLTYPE CreateInstance(IUnknown *outer, REFIID iid, void **out) override
     {
         if (!out) return E_POINTER;

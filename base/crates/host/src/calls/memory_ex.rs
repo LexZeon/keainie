@@ -79,13 +79,35 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Ok(more)
     }
 
+    /// 别的进程替这个进程要内存、映射，没说上限（`asked` 是 0）：这个进程是 32 位的，就放在它的程序够得着的地方，
+    /// 64 位的进程来要也一样（tools/nt-answers/limit.c 的 `other_alloc_*`、`other_map*`）。答 ZeroBits。
+    /// 进程自己要的不管：那是 64 位那边，32 位那边的由 wow64.dll 带着上限来
+    pub(super) fn reach_for_another(asked: u64) -> u64 {
+        if asked == 0 && super::abroad::is_for_another() {
+            base_nt::wow::zero_bits()
+        } else {
+            asked
+        }
+    }
+
+    /// 同 [`Self::reach_for_another`]，上限写在「放在哪的要求」里的（`other_allocex_*`、`other_mapex_*`）。指定了地址的不看要求
+    fn place_for_another(base: u64, place: Place) -> Place {
+        let Some(most) = base_nt::wow::highest().filter(|_| base == 0 && super::abroad::is_for_another()) else {
+            return place;
+        };
+        Place { highest: if place.highest == 0 { most } else { place.highest.min(most) }, ..place }
+    }
+
     /// 7 个参数：进程、地址放在哪、大小放在哪、做什么、保护、参数表、几项
     pub(super) fn allocate_memory_ex(&self, a: &Arguments) -> Status {
         let place = match self.memory_parameters(a.get(5), a.get(6) as u32, For::Allocate) {
             Ok(more) => more.place,
             Err(status) => return status,
         };
-        let what = |base, size| self.space.allocate_ex(base, size, a.get(3) as u32, a.get(4) as u32, place);
+        let what = |base, size| {
+            let place = Self::place_for_another(base, place);
+            self.space.allocate_ex(base, size, a.get(3) as u32, a.get(4) as u32, place)
+        };
         self.change_memory(a, 1, 2, what).err().unwrap_or(Status::SUCCESS)
     }
 
@@ -116,6 +138,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             check_machine(&section, machine)?;
             let top_down = kind == space::MEM_TOP_DOWN;
             let call = MapView { base, zero_bits: 0, commit_size: 0, offset, size, top_down, protect };
+            let place = Self::place_for_another(base, place);
             let more = MapViewMore { replace: kind == space::MEM_REPLACE_PLACEHOLDER, place };
             let (range, status) = self.space.map_view_ex(&section, call, more)?;
             self.memory.write(base_at, &range.start.to_ne_bytes());

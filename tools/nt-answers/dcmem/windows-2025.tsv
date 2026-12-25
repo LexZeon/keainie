@@ -1,0 +1,71 @@
+exports	11
+format_0	status=c000000d dc=untouched bitmap=untouched
+format_20	status=00000000 size=1 w=16 h=8 bytes=48 bpp=24 bits=1 bi_h=8 comp=0 masks=0,0,0 image=0 type=10,7 row1=1080ff00 get=1080ff selected=1 destroy=00000000
+format_21	status=00000000 size=1 w=16 h=8 bytes=64 bpp=32 bits=1 bi_h=8 comp=0 masks=0,0,0 image=0 type=10,7 row1=1080ff00 get=1080ff selected=1 destroy=00000000
+format_22	status=00000000 size=1 w=16 h=8 bytes=64 bpp=32 bits=1 bi_h=8 comp=0 masks=0,0,0 image=0 type=10,7 row1=1080ff00 get=1080ff selected=1 destroy=00000000
+format_23	status=00000000 size=1 w=16 h=8 bytes=32 bpp=16 bits=1 bi_h=8 comp=3 masks=f800,7e0,1f image=0 type=10,7 row1=02fc0000 get=1082ff selected=1 destroy=00000000
+format_24	status=00000000 size=1 w=16 h=8 bytes=32 bpp=16 bits=1 bi_h=8 comp=3 masks=7c00,3e0,1f image=0 type=10,7 row1=027e0000 get=1084ff selected=1 destroy=00000000
+format_25	status=00000000 size=1 w=16 h=8 bytes=32 bpp=16 bits=1 bi_h=8 comp=3 masks=7c00,3e0,1f image=0 type=10,7 row1=027e0000 get=1084ff selected=1 destroy=00000000
+format_26	status=c000000d dc=untouched bitmap=untouched
+format_27	status=c000000d dc=untouched bitmap=untouched
+format_28	status=c000000d dc=untouched bitmap=untouched
+format_29	status=c000000d dc=untouched bitmap=untouched
+format_30	status=c000000d dc=untouched bitmap=untouched
+format_31	status=c000000d dc=untouched bitmap=untouched
+format_32	status=c000000d dc=untouched bitmap=untouched
+format_33	status=c000000d dc=untouched bitmap=untouched
+format_34	status=c000000d dc=untouched bitmap=untouched
+format_35	status=c000000d dc=untouched bitmap=untouched
+format_41	status=00000000 size=1 w=16 h=8 bytes=16 bpp=8 bits=1 bi_h=8 comp=0 masks=0,0,0 image=0 type=10,7 row1=ad000000 get=5652ad selected=1 destroy=00000000
+format_50	status=c000000d dc=untouched bitmap=untouched
+format_118	status=c000000d dc=untouched bitmap=untouched
+after	first=00000000 dc=3 bitmap=7 again=c000000d
+pitch_72	status=00000000 bytes=64 w=16 row2_at=144 destroy=00000000
+pitch_68	status=00000000 bytes=64 w=16 row2_at=136 destroy=00000000
+pitch_66	status=00000000 bytes=64 w=16 row2_at=128 destroy=00000000
+pitch_60	status=00000000 bytes=60 w=15 row2_at=120 destroy=00000000
+pitch_0	status=c000000d
+pitch_24bit_52	status=00000000 bytes=48 w=16 row2_at=104 destroy=00000000
+pitch_24bit_50	status=00000000 bytes=48 w=16 row2_at=96 destroy=00000000
+pitch_24bit_49	status=00000000 bytes=48 w=16 row2_at=96 destroy=00000000
+pitch_24bit_15wide	status=00000000 bytes=48 w=15 row2_at=96 destroy=00000000
+pitch_24bit_15wide_48	status=00000000 bytes=48 w=15 row2_at=96 destroy=00000000
+pitch_16bit_36	status=00000000 bytes=32 w=16 row2_at=72 destroy=00000000
+pitch_16bit_34	status=00000000 bytes=32 w=16 row2_at=72 destroy=00000000
+pitch_16bit_33	status=00000000 bytes=32 w=16 row2_at=64 destroy=00000000
+pitch_16bit_odd_width	status=00000000 bytes=32 w=15 row2_at=64 destroy=00000000
+pitch_8bit_20	status=00000000 bytes=16 w=16 row2_at=40 destroy=00000000
+pitch_8bit_17	status=00000000 bytes=16 w=16 row2_at=40 destroy=00000000
+pitch_big	status=00000000 bytes=64 w=16 row2_at=2048 destroy=00000000
+width_0	status=c000000d
+height_0	status=c000000d
+no_device_dc	status=c000000d
+p8_no_table	status=00000000 n=1 q1=000000
+no_memory	status=c000000d
+delete_dc	1 dc=3 bitmap=7 destroy=c000000d
+delete_bitmap	1 dc=10 bitmap=7 destroy=c000000d then_dc=3 then_bitmap=7
+select_other	was_ours=0 bitmap=7 destroy=00000000 dc=3 bitmap_after=7
+mixed_up	status=00000000 dc=3 bitmap=7 then=c000000d,c000000d
+select_elsewhere	0 destroy=00000000
+ordinary_dc	status=c000000d dc=10 bitmap=7
+defaults	text=000000 back=ffffff mode=2 caps=32,1,1
+memory_plus_1	status=c000000d
+memory_plus_2	status=c000000d
+memory_plus_4	status=00000000 same=1 destroy=00000000
+memory_to_the_end	status=00000000 same=1 destroy=00000000
+memory_past_the_end	status=c000000d
+memory_last_row_past	status=c000000d
+memory_read_only	status=c000000d
+memory_no_access	status=c000000d
+bad_device_dc	status=c000000d
+screen_dc	status=00000000
+alpha	fill=03020100 copy=11111111
+ordinary_deleted	dc=3 bitmap=7
+bits_20	size=0 get=0 touched=0 set=0 changed=0 like=ddb bpp=24 w=5 h=3
+bits_21	size=0 get=0 touched=0 set=0 changed=0 like=ddb bpp=32 w=5 h=3
+bits_22	size=0 get=0 touched=0 set=0 changed=0 like=ddb bpp=32 w=5 h=3
+bits_23	size=0 get=0 touched=0 set=0 changed=0 like=ddb bpp=16 w=5 h=3
+bits_24	size=0 get=0 touched=0 set=0 changed=0 like=ddb bpp=16 w=5 h=3
+bits_41	size=0 get=0 touched=0 set=0 changed=0 like=ddb bpp=8 w=5 h=3
+bits_0	size=512 get=512 touched=1 set=512 changed=1 like=dib bpp=32 w=5 h=3
+destroy_zero	status=c000000d

@@ -68,7 +68,8 @@ pub fn cell(item: &Item, text: i32, picture: (i32, i32), pad: i32, look: Look) -
         // 自己画的：答的宽加 14，高不看（`ownmenu_bar_rects`）
         _ if item.kind & MFT_OWNERDRAW != 0 => Cell { width: picture.0 + 2 * SIDE, high: ROW, text_left: SIDE },
         0 => Cell { width: text + 2 * pad, high: ROW, text_left: pad },
-        // 自己画的图比位图宽 2（`barpic_callback`）
+        // 自己画的图比位图宽 2（`barpic_callback`）；没有字的，窗口答多宽就多宽（`OwnPicture/bar_bare`）
+        HBMMENU_CALLBACK if text == 0 => Cell { width: picture.0, high: picture.1, text_left: SIDE },
         HBMMENU_CALLBACK => Cell { high: picture.1, ..after(picture.0 + 2, 0) },
         HBMMENU_SYSTEM => after(ICON - SIDE, 4),
         // 没有图的 4 号总是方的
@@ -167,7 +168,7 @@ mod tests {
         assert_eq!([16, 8, 40].map(|w| of(99, (w, w), 0).width), [30, 22, 54]);
         assert_eq!((of(99, (16, 16), 50).width, of(99, (16, 16), 50).text_left), (34 + 50, 27));
         assert_eq!([1, 2, 3, 4, 5, 8, 11].map(|b| of(b, (0, 0), 0).width), [23, 14, 14, 19, 14, 14, 14]);
-        assert_eq!(of(HBMMENU_CALLBACK, (30, 12), 50).width, 46 + 50);
+        assert_eq!([50, 0].map(|text| of(HBMMENU_CALLBACK, (30, 12), text).width), [46 + 50, 30]);
         let framed = Look { framed: true, classic: false };
         assert_eq!([2, 3, 5, 9].map(|b| cell(&picture(b, 0), 0, (0, 0), 7, framed).width), [19, 19, 19, 14]);
         let classic = Look { classic: true, framed: false };

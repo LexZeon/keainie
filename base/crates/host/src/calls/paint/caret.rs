@@ -5,6 +5,7 @@
 
 use super::*;
 use base_nt::caret::{Carets, Flip, Look};
+use base_nt::win_event::*;
 
 /// 文档「CreateCaret」：hBitmap 给 1 是灰的
 const GRAY: u64 = 1;
@@ -27,8 +28,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if let Some(dc) = self.find_dc(u64::from(hdc)) {
             let (width, whole) = (flip.rect.width(), flip.rect);
             // 裁掉的那几行、几列还要对得上位图：先看窗口坐标到画面坐标差多少
-            if let Some((_, (dx, dy), _)) = self.pixels_of(&dc) {
-                self.paint_on(&dc, whole, |surface, r| match &flip.look {
+            if let Some(place) = self.place_of(&dc) {
+                let (dx, dy) = place.to;
+                self.paint_in(&dc, &place, whole, |surface, r| match &flip.look {
                     Look::Solid => {
                         surface.blt(r, &[], 0, 0x55);
                     }
@@ -83,8 +85,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let border = |given: i32, index| if given == 0 { self.metric(index) } else { given };
         let (width, height) = (border(width, SM_CXBORDER), border(height, SM_CYBORDER));
+        let before = self.caret_before();
         let old = self.with_caret(|c| c.create(full, width, height, look));
         self.flip_all(old);
+        if let Some((window, ..)) = before {
+            self.announce(EVENT_OBJECT_DESTROY, window, OBJID_CARET, 0);
+        }
+        self.announce(EVENT_OBJECT_CREATE, full, OBJID_CARET, 0);
         Status(1)
     }
 
@@ -94,15 +101,42 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// `NtUserDestroyCaret()`（文档「DestroyCaret」）：没有的答 0、错误码 5
     pub(in crate::calls) fn destroy_caret(&self, _: &Arguments) -> Status {
+        let before = self.caret_before();
         match self.with_caret(Carets::destroy) {
             Ok(old) => {
                 self.flip_all(old);
+                self.announce_caret(before);
                 Status(1)
             }
             Err(code) => {
                 self.set_last_error(code);
                 Status(0)
             }
+        }
+    }
+
+    /// 动插入符以前是什么样，给 [`Self::announce_caret`]；没人装钩子的不看
+    fn caret_before(&self) -> Option<(u32, bool, Rect)> {
+        if self.has_event_hooks.load(std::sync::atomic::Ordering::Relaxed) {
+            self.with_caret(|c| c.info())
+        } else {
+            None
+        }
+    }
+
+    /// 插入符和刚才（`before`）比变了什么，报给窗口事件的钩子（真 Windows 2025 的 `Events/kid`、`edit`：藏着挪也报；
+    /// 显示着就毁掉的先报藏）
+    fn announce_caret(&self, before: Option<(u32, bool, Rect)>) {
+        let Some((window, shown, at)) = before else { return };
+        let now = self.with_caret(|c| c.info());
+        if shown && now.is_none_or(|(_, still, _)| !still) {
+            self.announce(EVENT_OBJECT_HIDE, window, OBJID_CARET, 0);
+        }
+        match now {
+            None => self.announce(EVENT_OBJECT_DESTROY, window, OBJID_CARET, 0),
+            Some((.., place)) if place != at => self.announce(EVENT_OBJECT_LOCATIONCHANGE, window, OBJID_CARET, 0),
+            Some((_, true, _)) if !shown => self.announce(EVENT_OBJECT_SHOW, window, OBJID_CARET, 0),
+            Some(_) => {}
         }
     }
 
@@ -136,21 +170,29 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `NtUserShowCaret(窗口)`（文档「ShowCaret」）
     pub(in crate::calls) fn show_caret(&self, a: &Arguments) -> Status {
         let Ok(window) = self.caret_window(a.get(0)) else { return Status(0) };
-        self.caret_answer(self.with_caret(|c| c.show(window, counter(), Self::blink_time())))
+        let before = self.caret_before();
+        let status = self.caret_answer(self.with_caret(|c| c.show(window, counter(), Self::blink_time())));
+        self.announce_caret(before);
+        status
     }
 
     /// `NtUserHideCaret(窗口)`（文档「HideCaret」）
     pub(in crate::calls) fn hide_caret(&self, a: &Arguments) -> Status {
         let Ok(window) = self.caret_window(a.get(0)) else { return Status(0) };
-        self.caret_answer(self.with_caret(|c| c.hide(window)))
+        let before = self.caret_before();
+        let status = self.caret_answer(self.with_caret(|c| c.hide(window)));
+        self.announce_caret(before);
+        status
     }
 
     /// `NtUserSetCaretPos(x, y)`（文档「SetCaretPos」）：没有插入符答 0、错误码 5
     pub(in crate::calls) fn set_caret_pos(&self, a: &Arguments) -> Status {
         let (x, y) = (a.get(0) as u32 as i32, a.get(1) as u32 as i32);
+        let before = self.caret_before();
         match self.with_caret(|c| c.place(x, y, counter(), Self::blink_time())) {
             Ok(flips) => {
                 self.flip_all(flips.into_iter().flatten());
+                self.announce_caret(before);
                 Status(1)
             }
             Err(code) => {

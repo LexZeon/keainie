@@ -7,6 +7,9 @@ use super::*;
 use base_nt::handles::{CURRENT_PROCESS, CURRENT_THREAD};
 use base_nt::thread::Thread;
 
+/// `whom_to_open` 读出来的：给没给名字、句柄的属性、CLIENT_ID 里的进程号和线程号
+type ToOpen = (bool, HandleFlags, Option<(u64, u64)>);
+
 /// 文档「Process Security and Access Rights」
 const PROCESS_VM_WRITE: u32 = 0x20;
 /// 文档「Synchronization Object Security and Access Rights」：EVENT_QUERY_STATE（winnt.h 里是 1）
@@ -138,37 +141,66 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         compare().err().unwrap_or(Status::SUCCESS)
     }
 
+    /// 「NtOpenProcess」「NtOpenThread」后两个参数，OBJECT_ATTRIBUTES 和 CLIENT_ID：给没给名字、句柄的属性、开谁。
+    /// 名字的指针在 0x10、属性在 0x18；不给不行（attrs.c 的 `*_none`），头一格写的多长不看（`*_short`、`*_zero`）
+    pub(super) fn whom_to_open(&self, a: &Arguments) -> Result<ToOpen, Status> {
+        let mut given = [0; 0x1c];
+        if a.get(2) == 0 || !self.memory.read(a.get(2), &mut given) {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        let named = given[0x10..0x18] != [0; 8];
+        let attributes = u32::from_le_bytes([given[0x18], given[0x19], given[0x1a], given[0x1b]]);
+        let client = match a.get(3) {
+            0 => None,
+            at => {
+                let process = self.memory.read_i64(at).ok_or(Status::ACCESS_VIOLATION)?;
+                let thread = self.memory.read_i64(at + 8).ok_or(Status::ACCESS_VIOLATION)?;
+                Some((process as u64, thread as u64))
+            }
+        };
+        Ok((named, HandleFlags::from_attributes(attributes), client))
+    }
+
     /// 文档「OpenThread」；4 个参数和「NtOpenProcess」一样：放句柄的地方、要的权限、OBJECT_ATTRIBUTES、CLIENT_ID
-    /// （规矩在 [`base_nt::thread::open_target`]）。现在只打得开这个进程自己的线程
+    /// （规矩在 [`base_nt::thread::open_target`]）。别的进程的也打得开（chromium/xthread.c 的 `open_*`）
     pub(super) fn open_thread(&self, a: &Arguments) -> Status {
         let open = || {
-            // 文档「OBJECT_ATTRIBUTES」：名字的指针在 0x10、属性在 0x18。不给不行（`null_attributes`），
-            // 头一格写的多长这里不看（`bad_attributes_length`）
-            let mut given = [0; 0x1c];
-            if a.get(2) == 0 || !self.memory.read(a.get(2), &mut given) {
-                return Err(Status::ACCESS_VIOLATION);
-            }
-            let named = given[0x10..0x18] != [0; 8];
-            let attributes = u32::from_le_bytes([given[0x18], given[0x19], given[0x1a], given[0x1b]]);
-            let client = match a.get(3) {
-                0 => None,
-                at => {
-                    let process = self.memory.read_i64(at).ok_or(Status::ACCESS_VIOLATION)?;
-                    let thread = self.memory.read_i64(at + 8).ok_or(Status::ACCESS_VIOLATION)?;
-                    Some((process as u64, thread as u64))
-                }
-            };
+            let (named, flags, client) = self.whom_to_open(a)?;
             if !self.memory.can_write(a.get(0), 8) {
                 return Err(Status::ACCESS_VIOLATION);
             }
-            let thread = base_nt::thread::open_target(client, named, process::this_id())?;
+            let thread = match (base_nt::thread::open_target(client, named, process::this_id()), client) {
+                (Err(Status::INVALID_CID), Some(client)) => self.thread_elsewhere(client).ok_or(Status::INVALID_CID)?,
+                (found, _) => found?,
+            };
             let access = base_nt::thread::open_access(a.get(1) as u32)?;
-            let flags = HandleFlags::from_attributes(attributes);
             let handle = self.handles.insert_with(Object::Thread(thread), access, flags, None);
             self.memory.write(a.get(0), &(handle as u64).to_le_bytes());
             Ok(())
         };
         open().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 别的进程的线程：线程号低两位不看，进程号是 0 不看。先看这边拿着的；号是哪个进程领的记在共用的表里，只问那一个，
+    /// 没发过的、这个进程自己的（没了才走到这里）马上答没有。共用的表打不开的才照进程单子一个个看
+    pub(super) fn thread_elsewhere(&self, (process, id): (u64, u64)) -> Option<Arc<base_nt::thread::Thread>> {
+        let id = id & !3;
+        if id == 0 {
+            return None;
+        }
+        let right = |owner: u32| process == 0 || process == u64::from(owner);
+        if let Some(thread) = crate::peer::threads::held(id) {
+            return right(thread.process()).then_some(thread);
+        }
+        let elsewhere = self.elsewhere.get()?;
+        let owner = match crate::shared::shared() {
+            Some(shared) => {
+                let mac = shared.thread_taker(id).filter(|&mac| mac != std::process::id())?;
+                Some(process::id_from_mac(mac)).filter(|&owner| right(owner))?
+            }
+            None => elsewhere.everyone().iter().find(|one| right(one.id) && one.threads.contains(&id))?.id,
+        };
+        crate::peer::threads::open(owner, id)
     }
 
     /// 文档「AllocateLocallyUniqueId」：放 LUID（8 个字节）的地方。这次开机以来不重，系统定好的那几个（到 0x3e7）以外

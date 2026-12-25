@@ -45,6 +45,17 @@ pub fn frame(context: &[u8; SIZE], code: Status, information: &[u64]) -> [u8; FR
     frame_with(context, &record)
 }
 
+/// 程序直接交来的记录（`NtRaiseException` 的第一次机会）：参数多于 [`MOST_PARAMETERS`] 个的答 STATUS_INVALID_PARAMETER，
+/// 没给的参数格清成 0（tools/nt-answers/threads.c 的 64 位答案 `direct`、`direct_status`）
+pub fn settle_record(record: &mut [u8; RECORD_SIZE]) -> Result<(), Status> {
+    let given = u32::from_le_bytes(record[0x18..0x1c].try_into().unwrap()) as usize;
+    if given > MOST_PARAMETERS {
+        return Err(Status::INVALID_PARAMETER);
+    }
+    record[0x20 + 8 * given..].fill(0);
+    Ok(())
+}
+
 /// 同 [`frame`]，记录是现成的（`NtRaiseException`）
 pub fn frame_with(context: &[u8; SIZE], record: &[u8; RECORD_SIZE]) -> [u8; FRAME_SIZE] {
     let mut frame = [0u8; FRAME_SIZE];
@@ -206,11 +217,12 @@ pub fn divisor(byte: impl Fn(usize) -> u8, registers: &[u64; 16], rip: u64, narr
     };
     address = address.wrapping_add(displacement as u64);
     // 32 位代码里下标是负的（`[ecx + eax*4]`，eax 是 -1）：CPU 只留 32 位，真 Windows 找除数时没有截，够到 4 GB 以上去、读不到，
-    // 答成除以零（`tools/nt-answers/bits32` 的 divide_overflow_negative，64 位程序的同一行答溢出）。照它不截
+    // 答成除以零（`tools/nt-answers/bits32` 的 divide_overflow_negative，64 位程序的同一行答溢出）。照它不截；底座自己的东西
+    // （exe、堆）就在 4 GB 以上，去读可能读得到，所以直接答看不出来
     if address_32 {
         address &= u64::from(u32::MAX);
     }
-    Some(Divisor::Memory(address, size))
+    (!narrow || address <= u64::from(u32::MAX)).then_some(Divisor::Memory(address, size))
 }
 
 /// 进 `KiUserExceptionDispatcher` 时标志寄存器里要清掉的：单步、方向、对齐检查（Wine 的 `setup_raise_exception`）
@@ -279,11 +291,32 @@ mod tests {
         assert_eq!(narrow(&[0xf7, 0x3d, 0x10, 0x20, 0x41, 0], &own), Some(Divisor::Memory(0x41_2010, 4)));
         // 下标是负的：和真 Windows 一样不截到 32 位。div dword ptr [ecx + eax*4 - 8]
         (own[0], own[1]) = (0xffff_ffff, 0x40_0000);
-        assert_eq!(narrow(&[0xf7, 0x74, 0x81, 0xf8], &own), Some(Divisor::Memory(0x4_003f_fff4, 4)));
+        assert_eq!(narrow(&[0xf7, 0x74, 0x81, 0xf8], &own), None);
+        own[0] = 3;
+        assert_eq!(narrow(&[0xf7, 0x74, 0x81, 0xf8], &own), Some(Divisor::Memory(0x40_0004, 4)));
         assert_eq!(narrow(&[0xf7, 0xf9], &own), Some(Divisor::Value(0x40_0000)));
         // inc eax、16 位寻址的：不是认得的写法
         assert_eq!(narrow(&[0x40, 0xf7, 0xf9], &own), None);
         assert_eq!(narrow(&[0x67, 0xf7, 0x3e, 0, 0], &own), None);
+    }
+
+    /// threads.c 的 64 位答案 `direct`、`direct_status`：没给的参数格是 0，15 个的全留着，16 个的不收
+    #[test]
+    fn a_record_from_the_program_loses_what_was_not_given() {
+        let given = |count: u32| {
+            let mut record = [0xeeu8; RECORD_SIZE];
+            record[0x18..0x1c].copy_from_slice(&count.to_le_bytes());
+            record
+        };
+        for count in [0, 2, 15] {
+            let mut record = given(count);
+            assert_eq!(settle_record(&mut record), Ok(()));
+            let end = 0x20 + 8 * count as usize;
+            assert_eq!(record[..end], given(count)[..end], "{count}");
+            assert!(record[end..].iter().all(|&b| b == 0), "{count}");
+        }
+        assert_eq!(settle_record(&mut given(16)), Err(Status::INVALID_PARAMETER));
+        assert_eq!(settle_record(&mut given(u32::MAX)), Err(Status::INVALID_PARAMETER));
     }
 
     #[test]

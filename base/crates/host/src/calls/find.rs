@@ -89,7 +89,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if a.get(7) != 0 && !self.memory.write(a.get(7), &(need as u32).to_le_bytes()) {
             return Status::ACCESS_VIOLATION;
         }
-        if a.get(5) < need {
+        if u64::from(a.u32(5)) < need {
             return Status::BUFFER_TOO_SMALL;
         }
         let mut bytes = Vec::with_capacity(need as usize * 8);
@@ -210,12 +210,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(5);
             return Status(0);
         }
-        match self.windows.with(hwnd, |w| {
-            if w.fnid == 0 {
-                w.fnid = fnid;
-            }
-            w.fnid == fnid
-        }) {
+        match self.windows.with(hwnd, |w| w.note_kind(fnid)) {
             Some(true) => Status(1),
             Some(false) => {
                 self.set_last_error(87);
@@ -368,10 +363,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         for top in self.windows.of_thread(me) {
             // 盖着的那块父窗口、兄弟窗口要重画、要擦，都留到它们自己的 WM_PAINT（真 Windows 的 `Window/thr_child_left`、`thr_uncover_left`）
             if self.visible(u64::from(top)) {
-                let look =
-                    self.windows.with(u64::from(top), |w| (w.window, w.style & base_nt::window::WS_CLIPSIBLINGS != 0));
+                let look = self
+                    .windows
+                    .with(u64::from(top), |w| (w.extent(), w.style & base_nt::window::WS_CLIPSIBLINGS != 0));
                 if let Some((was, clips)) = look {
-                    let _ = self.uncover(top, base_nt::paint::Change { was: Some(was), now: None, kept: None, clips });
+                    let (now, kept) = Default::default();
+                    let _ = self.uncover(top, base_nt::paint::Change { was, now, kept, clips }, None, top);
                 }
             }
             for child in self.windows.descendants(top, None).into_iter().rev() {
@@ -379,6 +376,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             forget(top);
         }
+        self.forget_event_hooks(me);
         self.windows.each(|w| w.joined = if w.joined == me { 0 } else { w.joined });
         let previous = self.input.previous(me);
         self.input.forget_thread(me, &self.window_thread());

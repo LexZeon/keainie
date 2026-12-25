@@ -109,10 +109,15 @@ pub struct Identity {
     groups: Vec<Sid>,
 }
 
+/// 这个进程提了权没有（[`Token::become_full`]）：管理员那两组准的时候也算数
+static FULL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 impl Identity {
-    /// 用户自己，或者在的组
-    pub fn is(&self, sid: &Sid) -> bool {
-        *sid == self.user || self.groups.contains(sid)
+    /// 用户自己，或者在的组；`deny` 是问「不准」的那种，没提权时管理员那两组只管拒绝（文档「SID Attributes in an Access Token」）
+    pub fn is(&self, sid: &Sid, deny: bool) -> bool {
+        *sid == self.user
+            || self.groups.contains(sid)
+            || is_powerful(sid) && (deny || FULL.load(std::sync::atomic::Ordering::Relaxed))
     }
 }
 
@@ -122,16 +127,26 @@ pub fn identity() -> &'static Identity {
     WHO.get_or_init(|| {
         let token = Token::this_process();
         let (_, group) = token.owner_and_group();
-        let groups =
-            token.state().groups.iter().filter(|(_, s)| s & INTEGRITY == 0).map(|(sid, _)| sid.clone()).collect();
+        let state = token.state().clone();
+        let groups = state.groups.into_iter().filter(|(_, s)| s & (INTEGRITY | DENY_ONLY) == 0).map(|(sid, _)| sid);
+        let groups = groups.collect();
         let logon = token.logon().unwrap_or_else(|| token.user.clone());
         Identity { user: token.user, group, logon, groups }
     })
 }
 
-/// 完整性等级（文档「Well-known SIDs」的 Mandatory Label）：低、中
+/// 完整性等级（文档「Well-known SIDs」的 Mandatory Label）：低、中、高
 pub const LOW: u32 = 0x1000;
 pub const MEDIUM: u32 = 0x2000;
+const HIGH: u32 = 0x3000;
+
+/// SeImpersonatePrivilege 的号（文档「Privilege Constants」的 SE_IMPERSONATE_NAME；号是真 Windows 的 LookupPrivilegeValueW 答的）
+const SE_IMPERSONATE: u64 = 29;
+
+/// 提了权的那个、没提权的那个（文档「TOKEN_ELEVATION_TYPE」的 TokenElevationTypeFull、TokenElevationTypeLimited）。
+/// 没有两个之分的账号是 1（TokenElevationTypeDefault）
+const FULL_ONE: u8 = 2;
+const LIMITED_ONE: u8 = 3;
 
 /// 冒充到什么程度（文档「SECURITY_IMPERSONATION_LEVEL」）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -165,6 +180,8 @@ struct Package {
 pub struct Token {
     /// 这个令牌自己的号，每个都不一样；同一次登录的号（文档「TOKEN_STATISTICS」的 TokenId、AuthenticationId）
     id: u64,
+    /// 从哪个收窄出来的（那个的 `id`），没收窄过的是 0；抄的、交给子进程的照抄（[`Token::can_start_with`]）
+    narrowed_from: u64,
     session: u64,
     user: Sid,
     /// 用户自己也只拿来拒绝（收窄时把用户的 SID 也写进去了，文档「CreateRestrictedToken」的 SidsToDisable）
@@ -199,6 +216,8 @@ struct State {
     dacl: Option<Acl>,
     integrity: u32,
     ui_access: bool,
+    /// 提了权的还是没提权的（[`FULL_ONE`]、[`LIMITED_ONE`]），或者不分（1）
+    elevation: u8,
     /// 改一次换一个（TOKEN_STATISTICS 的 ModifiedId）
     modified: u64,
 }
@@ -238,12 +257,20 @@ const SE_PRIVILEGE_REMOVED: u32 = 0x4;
 /// 文档「Privilege Constants」里的特权号从 2（SeCreateTokenPrivilege）到 36（SeDelegateSessionUserImpersonatePrivilege）
 const KNOWN_PRIVILEGES: std::ops::RangeInclusive<u64> = 2..=36;
 
-/// 普通用户（底座的令牌是普通用户、没提权，ADR 0195）有的特权：文档「User Rights Assignment」里工作站上默认给 Users 的
+/// 没提权的（底座的令牌一开始是没提权的，ADR 0195）有的特权：文档「User Rights Assignment」里工作站上默认给 Users 的
 /// 关机（19）、跳过遍历检查（23）、从扩展坞取下（25）、加大工作集（33）、改时区（34）。只有跳过遍历检查默认开着
 /// （真 Windows 的 NtAdjustPrivilegesToken/disable_change_notify 答旧状态 3）
 fn standard_user_privileges() -> Vec<(u64, u32)> {
     let on = SE_PRIVILEGE_ENABLED | SE_PRIVILEGE_ENABLED_BY_DEFAULT;
     vec![(19, 0), (23, on), (25, 0), (33, 0), (34, 0)]
+}
+
+/// 提了权的管理员有的特权，开着的只有 23、29、30（`TK/privileges`）
+fn administrator_privileges() -> Vec<(u64, u32)> {
+    const HELD: [u64; 24] =
+        [5, 8, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20, 22, 23, 24, 25, 28, 29, 30, 33, 34, 35, 36];
+    let on = SE_PRIVILEGE_ENABLED | SE_PRIVILEGE_ENABLED_BY_DEFAULT;
+    HELD.map(|luid| (luid, if matches!(luid, 23 | 29 | 30) { on } else { 0 })).to_vec()
 }
 
 /// [`Token::adjust`] 的结果：改之前的（只记真变了的），是不是要的都给了
@@ -256,14 +283,20 @@ pub struct Adjusted {
 impl Token {
     /// 这个进程的令牌。用户照本机账号的样子：颁发机构 5、5 段、第一段 21（/user_layout）。
     /// 后面几段每台机器、每个用户都不一样，题不问，程序也不该依赖；这里取 0、0、0、1000。
-    /// 组照真 Windows 上一个本机账号自己登录的样子（`mine_2`、`tu_2`），去掉管理员那两组；完整性是中等
-    /// （文档「Mandatory Integrity Control」：普通用户是 medium）。
+    /// 组照真 Windows 上一个本机账号自己登录的样子（`mine_2`、`tu_2`）；完整性是中等（文档「Mandatory Integrity Control」：
+    /// 普通用户是 medium）。
+    ///
+    /// 这个用户是管理员，平常拿的是没提权的那个令牌：装 Windows 时建的账号就是这样（文档「How User Account Control works」：
+    /// 管理员登录时做两个令牌，程序平常用普通用户的那个，管理员的组、特权都去掉了）。管理员那两组还在，只拿来拒绝（`tu_2`）。
+    /// 说自己要管理员的程序（清单里的 requestedExecutionLevel、外壳的 runas）换成另一个，[`Token::linked`]
     pub fn this_process() -> Token {
         let (user, users) = (Sid::new(5, &[21, 0, 0, 0, 1000]), Sid::new(5, &[21, 0, 0, 0, 513]));
         let session = LOGON_SESSION;
         let logon = Sid::new(5, &[5, 0, session as u32]);
-        let normal: [(u64, &[u32]); 9] = [
+        let normal: [(u64, &[u32]); 11] = [
             (1, &[0]),       // 所有人
+            (5, &[114]),     // 本机账号，还是管理员
+            (5, &[32, 544]), // 管理员
             (5, &[32, 545]), // 用户
             (5, &[4]),       // 坐在电脑前的
             (2, &[1]),       // 控制台登录
@@ -275,7 +308,12 @@ impl Token {
         ];
         let mut groups = vec![(users.clone(), NORMAL)];
         groups.extend(normal.map(|(authority, parts)| (Sid::new(authority, parts), NORMAL)));
-        groups.insert(7, (logon, LOGON | NORMAL));
+        for (sid, state) in &mut groups {
+            if is_powerful(sid) {
+                *state = DENY_ONLY;
+            }
+        }
+        groups.insert(9, (logon, LOGON | NORMAL));
         groups.push((Sid::new(16, &[MEDIUM]), INTEGRITY));
         let state = State {
             groups,
@@ -284,13 +322,89 @@ impl Token {
             dacl: Some(default_dacl(&user)),
             integrity: MEDIUM,
             ui_access: false,
+            elevation: LIMITED_ONE,
             modified: next_id(),
         };
         Token::made(user, session, standard_user_privileges(), state)
     }
+
+    /// 同一次登录的另一个（文档「TOKEN_LINKED_TOKEN」）：没提权的答提了权的，提了权的答没提权的，不分两个的没有（C000005F，`/linked_8`）。
+    /// 提了权的照真 Windows 上管理员的样子：组 `TK/groups`、特权 `TK/privileges`、完整性是高。
+    /// 没有 SeTcbPrivilege 的程序只拿得到识别级的冒充令牌（微软的文档没写，出处是 James Forshaw 讲令牌的公开演讲稿；
+    /// 答题的机器关着 UAC，问不到）：查得出是不是管理员组的人（文档「CheckTokenMembership」只收冒充令牌），开不了程序。要开走 [`Token::to_run_as`]
+    pub fn linked(&self) -> Result<Token, Status> {
+        Ok(Token { impersonation: true, level: Level::Identification, ..self.twin()? })
+    }
+
+    /// 照管理员开一个程序用哪个令牌（文档「ShellExecuteExW」的 runas）：平常那个没提权的给提了权的，已经提了权的给自己这个。
+    /// 真 Windows 在这里弹窗问用户，底座不问；别人有意关起来的（[`Token::is_plain_user`]）自己放不出来，照用户没答应办
+    pub fn to_run_as(&self) -> Result<Token, Status> {
+        if self.is_plain_user() {
+            return self.twin();
+        }
+        let state = self.state();
+        let open = !self.impersonation && !self.limited && !self.narrowed && self.package.is_none();
+        let full = open && state.elevation == FULL_ONE && state.integrity >= HIGH;
+        drop(state);
+        if full {
+            Ok(self.copy())
+        } else {
+            Err(Status::ACCESS_DENIED)
+        }
+    }
+
+    fn twin(&self) -> Result<Token, Status> {
+        match self.state().elevation {
+            LIMITED_ONE => {
+                let full = Token::this_process();
+                full.raise();
+                Ok(full)
+            }
+            FULL_ONE => Ok(Token::this_process()),
+            _ => Err(Status::NO_SUCH_LOGON_SESSION),
+        }
+    }
+
+    /// 没提权的变成提了权的
+    fn raise(&self) {
+        *self.privileges() = administrator_privileges();
+        let mut state = self.state();
+        for (sid, now) in &mut state.groups {
+            if is_powerful(sid) {
+                *now = if sid.parts.len() == 2 { NORMAL | GROUP_OWNER } else { NORMAL };
+            } else if *now & INTEGRITY != 0 {
+                *sid = Sid::new(16, &[HIGH]);
+            }
+        }
+        (state.integrity, state.elevation, state.modified) = (HIGH, FULL_ONE, next_id());
+    }
+
+    /// 这个进程从没提权的变成提了权的，换了答 true。只在开门的时候、说自己要管理员的程序用（宿主的 `run_in_ntdll`）；
+    /// 真 Windows 上这一步是系统的服务替它开的，程序自己换不了
+    pub fn become_full(&self) -> bool {
+        let can = self.is_plain_user();
+        if can {
+            self.raise();
+            self.is_mine();
+        }
+        can
+    }
+
+    /// 分两个令牌的管理员，平常那个没提权的。收窄过的、应用容器里的、完整性调低了的不是：那是别人有意关起来的
+    fn is_plain_user(&self) -> bool {
+        let state = self.state();
+        let closed = self.impersonation || self.limited || self.narrowed || self.package.is_some();
+        !closed && state.integrity >= MEDIUM && state.elevation == LIMITED_ONE
+    }
+
+    /// 这个令牌是这个进程的：查对象的描述符时照它（[`Identity::is`]）
+    pub fn is_mine(&self) {
+        FULL.store(self.state().elevation == FULL_ONE, std::sync::atomic::Ordering::Relaxed);
+    }
     fn made(user: Sid, session: u64, privileges: Vec<(u64, u32)>, state: State) -> Token {
         Token {
             id: next_id(),
+            narrowed_from: 0,
             session,
             user,
             user_denied: false,
@@ -316,6 +430,7 @@ impl Token {
             dacl: Some(default_dacl(&user)),
             integrity: 0,
             ui_access: false,
+            elevation: 1,
             modified: next_id(),
         };
         let traverse = vec![(23, SE_PRIVILEGE_ENABLED | SE_PRIVILEGE_ENABLED_BY_DEFAULT)];
@@ -335,6 +450,7 @@ impl Token {
         let state = self.state().clone();
         Token {
             id: next_id(),
+            narrowed_from: self.narrowed_from,
             session: self.session,
             user: self.user.clone(),
             user_denied: self.user_denied,
@@ -356,14 +472,40 @@ impl Token {
         self.narrowed || self.state().integrity < MEDIUM
     }
 
+    /// 主令牌是这个的进程，准不准拿 `other` 开子进程（文档「CreateProcessAsUserW」：是自己那个收窄出来的就不要 SeAssignPrimaryTokenPrivilege，
+    /// 底座的令牌都没有这样特权）。真 Windows 还准同一次登录里和自己从同一个收窄出来的、都没收窄过的；都不能比自己的完整性高，
+    /// 收窄两回的、匿名的不准（tools/nt-answers/chromium/lineage.c）。不然关进沙箱的程序拿到父进程的令牌，就开得了没关着的
+    pub fn can_start_with(&self, other: &Token) -> bool {
+        let sibling = (other.session, other.narrowed_from) == (self.session, self.narrowed_from);
+        (sibling || other.narrowed_from == self.id) && other.integrity() <= self.integrity()
+    }
+
+    /// 主令牌是这个的进程，准不准用 CreateProcessWithTokenW 拿 `other` 开子进程：替它开的是系统的服务，看它有没有
+    /// SeImpersonatePrivilege（文档「CreateProcessWithTokenW」），不看来历，收窄两回的也行。真 Windows 上完整性低于中等的连服务都叫不动（5），
+    /// 低于高的不算有这样特权，匿名的 5（tools/nt-answers/chromium/lineage.c 后一半）。比自己完整性高的没问过，不准
+    pub fn can_hand_over(&self, other: &Token) -> Result<(), Status> {
+        if self.integrity() < MEDIUM {
+            return Err(Status::ACCESS_DENIED);
+        }
+        if self.integrity() < HIGH || !self.enabled(SE_IMPERSONATE) || other.integrity() > self.integrity() {
+            return Err(Status::PRIVILEGE_NOT_HELD);
+        }
+        if other.user == Sid::new(5, &[7]) {
+            Err(Status::ACCESS_DENIED)
+        } else {
+            Ok(())
+        }
+    }
+
     /// 交给别的底座进程时的样子（子进程的令牌、它主线程先冒充着的）。那边做出来的是另一个令牌，号是新的
     /// （真 Windows 上子进程的也是照给的另做一个，`TK/child_low_same`）
     pub fn encode(&self) -> Vec<u8> {
         let state = self.state();
         let flags = [self.user_denied, self.impersonation, self.limited, self.only_write, self.narrowed];
         let flags = flags.iter().enumerate().fold(0u8, |all, (i, &on)| all | u8::from(on) << i);
-        let mut out = vec![flags, self.level as u8, state.ui_access.into()];
+        let mut out = vec![flags, self.level as u8, state.ui_access.into(), state.elevation];
         out.extend(self.session.to_le_bytes());
+        out.extend(self.narrowed_from.to_le_bytes());
         out.extend(state.integrity.to_le_bytes());
         let mut piece = |bytes: &[u8]| {
             out.extend((bytes.len() as u32).to_le_bytes());
@@ -391,8 +533,9 @@ impl Token {
 
     /// 别的底座进程交过来的；不对的是 None
     pub fn decode(bytes: &[u8]) -> Option<Token> {
-        let (&[flags, level, ui], rest) = bytes.split_first_chunk::<3>()?;
+        let (&[flags, level, ui, elevation], rest) = bytes.split_first_chunk::<4>()?;
         let (session, rest) = rest.split_first_chunk::<8>()?;
+        let (narrowed_from, rest) = rest.split_first_chunk::<8>()?;
         let (integrity, mut rest) = rest.split_first_chunk::<4>()?;
         let mut piece = || {
             let (length, after) = rest.split_first_chunk::<4>()?;
@@ -444,8 +587,9 @@ impl Token {
         let on = |i: u8| flags & 1 << i != 0;
         let integrity = u32::from_le_bytes(*integrity);
         let modified = next_id();
-        let state = State { groups, owner, primary_group, dacl, integrity, ui_access: ui != 0, modified };
+        let state = State { groups, owner, primary_group, dacl, integrity, ui_access: ui != 0, elevation, modified };
         Some(Token {
+            narrowed_from: u64::from_le_bytes(*narrowed_from),
             user_denied: on(0),
             impersonation: on(1),
             level: Level::new(level.into()).ok()?,
@@ -498,6 +642,7 @@ impl Token {
                 }
             }
         }
+        new.narrowed_from = self.id;
         new.user_denied |= deny.contains(&self.user);
         // 原来就有名单的，两份都要在里面
         if !restrict.is_empty() {
@@ -508,6 +653,10 @@ impl Token {
         new.limited |= flags & 8 != 0 || !restrict.is_empty();
         // 收窄出来的 ModifiedId 换新的，照抄出来的不换（`TK/filter_ids`、`TK/dup_ids`）
         new.state().modified = next_id();
+        // 提了权的收窄成普通用户，就是没提权的那一个的样子
+        if flags & 4 != 0 && new.state().elevation == FULL_ONE {
+            new.state().elevation = LIMITED_ONE;
+        }
         new.narrowed |= flags & 0xD != 0 || !remove.is_empty() || !deny.is_empty() || !restrict.is_empty();
         Ok(new)
     }
@@ -937,11 +1086,11 @@ impl Token {
             16 => Err(Status::PRIVILEGE_NOT_HELD),
             // 这次登录是 SYSTEM 替办的（`mine_17`：0x3e7）
             17 => Ok(0x3e7u64.to_le_bytes().to_vec()),
-            // 没有提权、没提权之分的账号（`mine_18`、`tu_18`）：TokenElevationTypeDefault；所以没有连着的另一个（`/linked_8`）
-            18 => word(1),
-            19 => Err(Status::NO_SUCH_LOGON_SESSION),
-            // 普通用户，没提权（ADR 0195）
-            20 => word(0),
+            18 => word(state.elevation.into()),
+            // 有没有另一个；有的话宿主放进句柄表，写句柄（[`Token::linked`]）
+            19 if state.elevation == 1 => Err(Status::NO_SUCH_LOGON_SESSION),
+            19 => Ok(vec![0; 8]),
+            20 => word((state.elevation == FULL_ONE).into()),
             21 => Ok(vec![self.narrowed.into()]),
             // 文件、登记项的虚拟化没准许（23），设了也还是关着（24，`TK/set_virtualization_on`）
             23 | 24 | 29 | 32 | 40 | 42 | 47 | 48 => word(match class {
@@ -1104,6 +1253,68 @@ mod tests {
         });
     }
 
+    /// 平常是没提权的那个，管理员的组只管拒绝；连着的是提了权的，组、特权、完整性照真 Windows 上管理员的（`TK/groups`、
+    /// `TK/privileges`）；连着的再连回来就是没提权的；交给子进程还是那样
+    #[test]
+    fn an_administrator_has_two_tokens() {
+        let limited = Token::this_process();
+        let admins = Sid::new(5, &[32, 544]);
+        let kinds = |token: &Token| [18, 20].map(|class| token.information(class, 0).unwrap()[0]);
+        assert_eq!((limited.is(&admins, false), limited.is(&admins, true), kinds(&limited)), (false, true, [3, 0]));
+        let full = Token::decode(&limited.linked().unwrap().encode()).unwrap();
+        assert_eq!((full.is(&admins, false), full.can_own(&admins), kinds(&full)), (true, true, [2, 1]));
+        let names: Vec<String> = full.state().groups.iter().map(|(sid, state)| format!("{sid}:{state:x}")).collect();
+        for one in ["S-1-5-32-544:f", "S-1-5-114:7", "S-1-16-12288:60"] {
+            assert!(names.iter().any(|name| name == one), "{one} 不在 {names:?}");
+        }
+        assert_eq!((names.len(), full.integrity(), full.privileges().len()), (14, HIGH, 24));
+        assert!(full.linked().unwrap().same_rights(&limited), "再连回来");
+        assert_eq!(Token::anonymous().linked().err(), Some(Status::NO_SUCH_LOGON_SESSION));
+        // 连着的只能拿来认人：种类是冒充（2）、级别是识别（1），做不成主令牌
+        for linked in [&limited, &full].map(|token| token.linked().unwrap()) {
+            assert_eq!([8, 9].map(|class| linked.information(class, 0).unwrap()[0]), [2, 1]);
+            assert_eq!(linked.duplicate(None, false).err(), Some(Status::BAD_IMPERSONATION_LEVEL));
+        }
+        // 收窄成普通用户就是没提权的样子（文档「CreateRestrictedToken」的 LUA_TOKEN）
+        assert_eq!(kinds(&full.filter(4, &[], &[], &[]).unwrap()), [3, 0]);
+    }
+
+    /// 没提权的那个换得成提了权的；自己已经是了的不用换。别人关起来的（收窄过、应用容器、完整性低）换不成，一样都不多
+    #[test]
+    fn only_the_plain_token_becomes_elevated() {
+        let mine = Token::this_process();
+        let low = Token::this_process();
+        low.set_integrity(LOW).unwrap();
+        let package = Sid::new(15, &[2, 1, 2, 3, 4, 5, 6, 7]);
+        let closed = [
+            low,
+            mine.filter(1, &[], &[], &[]).unwrap(),
+            mine.filter(0, &[23], &[], &[]).unwrap(),
+            mine.filter(8, &[], &[], &[]).unwrap(),
+            mine.filter(4, &[], &[], &[]).unwrap(),
+            mine.boxed(package, Vec::new()).unwrap(),
+            mine.duplicate(Some(Level::Impersonation), false).unwrap(),
+        ];
+        for token in &closed {
+            let before = token.encode();
+            assert!(!token.become_full(), "{token:?}");
+            assert_eq!(token.to_run_as().err(), Some(Status::ACCESS_DENIED), "runas 也放不出来：{token:?}");
+            assert_eq!(token.encode(), before);
+        }
+        let run_as = mine.to_run_as().unwrap();
+        assert!(!run_as.impersonation && run_as.state().elevation == FULL_ONE);
+        assert!(mine.become_full());
+        assert!(mine.to_run_as().unwrap().same_rights(&mine) && mine.same_rights(&run_as));
+        let closed = mine.filter(1, &[], &[], &[]).unwrap();
+        assert_eq!(closed.to_run_as().err(), Some(Status::ACCESS_DENIED), "提了权再收窄的");
+        assert!(mine.same_rights(&mine.linked().unwrap().linked().unwrap()) && !mine.become_full());
+        let who = identity();
+        let admins = Sid::new(5, &[32, 544]);
+        assert!(who.is(&admins, false) && who.is(&who.user, false), "给管理员的对象也开得了");
+        Token::this_process().is_mine();
+        assert_eq!((who.is(&admins, false), who.is(&admins, true)), (false, true));
+    }
+
     #[test]
     fn generic_rights_become_token_rights() {
         assert_eq!(token_access(TOKEN_QUERY), TOKEN_QUERY);
@@ -1252,6 +1463,58 @@ mod tests {
         assert_ne!(one.id, two.id);
     }
 
+    /// 真 Windows 的回答在 tools/nt-answers/chromium/lineage.windows-2025.txt
+    #[test]
+    fn only_related_tokens_start_a_child() {
+        // 交给子进程的那一个：号是新的，来历照旧
+        let child = |token: &Token| Token::decode(&token.encode()).unwrap();
+        let lowered = |token: &Token| {
+            let copy = token.duplicate(None, false).unwrap();
+            copy.set_integrity(LOW).unwrap();
+            copy
+        };
+        let mine = Token::this_process();
+        let narrow = |token: &Token| token.filter(1, &[], &[], &[]).unwrap();
+        let (narrowed, again) = (narrow(&mine), narrow(&mine));
+        // 自己的：这个、抄的、调低的、收窄的都行，收窄两回的、匿名的不行
+        assert!(mine.can_start_with(&mine) && mine.can_start_with(&lowered(&mine)));
+        assert!(mine.can_start_with(&narrowed) && mine.can_start_with(&child(&narrowed)));
+        assert!(!mine.can_start_with(&narrow(&narrowed)) && !mine.can_start_with(&Token::anonymous()));
+        // 调低了的子进程拿不了没调低的，拿得了一样低的
+        let low = child(&lowered(&mine));
+        assert!(!low.can_start_with(&child(&mine)) && !low.can_start_with(&mine.duplicate(None, false).unwrap()));
+        assert!(low.can_start_with(&child(&lowered(&mine))) && low.can_start_with(&narrow(&low)));
+        // 收窄了的子进程：同一个收窄出来的行，没收窄的不行；没收窄的子进程也拿不了别人收窄的
+        let closed = child(&narrowed);
+        assert!(closed.can_start_with(&child(&again)) && closed.can_start_with(&narrow(&closed)));
+        assert!(closed.can_start_with(&closed.duplicate(None, false).unwrap()));
+        assert!(!closed.can_start_with(&child(&mine)) && !child(&mine).can_start_with(&closed));
+        // CreateProcessWithTokenW 看特权不看来历：提了权的连收窄两回的都行，没提权的、关了特权的、调成中等的都不行；调低的、匿名的是 5
+        let raised = mine.to_run_as().unwrap();
+        let twice = narrow(&raised.duplicate(None, false).unwrap());
+        assert!(!raised.can_start_with(&twice));
+        for given in [&raised, &twice, &narrow(&twice), &lowered(&twice), &mine] {
+            assert_eq!(raised.can_hand_over(given), Ok(()));
+            assert_eq!(mine.can_hand_over(given), Err(Status::PRIVILEGE_NOT_HELD));
+            assert_eq!(low.can_hand_over(given), Err(Status::ACCESS_DENIED));
+        }
+        assert_eq!(raised.can_hand_over(&Token::anonymous()), Err(Status::ACCESS_DENIED));
+        assert_eq!(mine.can_hand_over(&Token::anonymous()), Err(Status::PRIVILEGE_NOT_HELD));
+        let system = raised.duplicate(None, false).unwrap();
+        system.state().integrity = 0x4000;
+        assert_eq!(raised.can_hand_over(&system), Err(Status::PRIVILEGE_NOT_HELD));
+        let (off, medium) = (raised.duplicate(None, false).unwrap(), raised.duplicate(None, false).unwrap());
+        off.adjust(false, &[(SE_IMPERSONATE, 0)], true);
+        medium.set_integrity(MEDIUM).unwrap();
+        assert_eq!(off.can_hand_over(&off), Err(Status::PRIVILEGE_NOT_HELD));
+        assert_eq!(medium.can_hand_over(&medium), Err(Status::PRIVILEGE_NOT_HELD));
+        assert_eq!(narrow(&raised).can_hand_over(&raised), Err(Status::PRIVILEGE_NOT_HELD));
+        // 自己调低以后，先抄好的也拿不了了
+        let early = low.duplicate(None, false).unwrap();
+        low.set_integrity(0).unwrap();
+        assert!(!low.can_start_with(&early));
+    }
+
     #[test]
     fn duplicates_never_gain_a_level() {
         use Level::*;
@@ -1348,7 +1611,7 @@ mod tests {
             assert_eq!(size(class), Ok(want), "第 {class} 类");
         }
         assert_eq!((size(9), size(16)), (Err(Status::INVALID_INFO_CLASS), Err(Status::PRIVILEGE_NOT_HELD)));
-        assert_eq!(size(19), Err(Status::NO_SUCH_LOGON_SESSION));
+        assert_eq!((size(19), Token::anonymous().information(19, 0)), (Ok(8), Err(Status::NO_SUCH_LOGON_SESSION)));
         // 组：指针指着表后面挨着放的 SID，头一个紧跟在表后面
         let groups = token.information(2, 0x1000).unwrap();
         let word = |at: usize| u64::from_le_bytes(groups[at..at + 8].try_into().unwrap());
@@ -1359,8 +1622,9 @@ mod tests {
             place += Sid::parse(&groups[place..]).unwrap().size();
         }
         assert_eq!(place, groups.len());
-        // 管理员不在里面
-        assert!(!token.is(&Sid::new(5, &[32, 544]), true) && token.is(&Sid::new(5, &[32, 545]), false));
+        // 管理员那一组只拿来拒绝
+        let admins = Sid::new(5, &[32, 544]);
+        assert!(token.is(&admins, true) && !token.is(&admins, false) && token.is(&Sid::new(5, &[32, 545]), false));
     }
 
     /// 一条线程收窄进程的令牌，另一条正在查它：查的拿着 `state` 等 `privileges`，复制的要是拿着 `privileges` 等 `state` 就都醒不来。

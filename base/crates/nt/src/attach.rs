@@ -31,6 +31,40 @@ impl Focus {
     }
 }
 
+/// 顶层窗口 `hwnd` 收过 WM_ACTIVATE 以后，系统要不要补着把键盘焦点给它。文档「WM_ACTIVATE」只说 DefWindowProc 会给；窗口自己接了、
+/// 不交给 DefWindowProc 的，真 Windows 2025 照样给（tools/nt-answers/activating.c）
+#[derive(Debug, Clone, Copy)]
+pub struct Activated {
+    pub hwnd: u32,
+    /// 这条线程原来有没有活动窗口
+    pub had_active: bool,
+    /// 发 WM_ACTIVATE 以前焦点在哪
+    pub focus_before: u32,
+    /// 处理 WM_ACTIVATE 的时候换过焦点没有（SetFocus(NULL) 也算，换了等于没换也算）
+    pub focus_moved: bool,
+    /// 是 SetFocus 引起的激活：它接着自己给
+    pub by_set_focus: bool,
+    pub minimized: bool,
+}
+
+impl Activated {
+    /// `now` 是处理完的样子，`inside` 是焦点在不在 `hwnd` 里头（它自己或者它的子窗口）。答焦点该换成谁，None 是不动：
+    /// - 最小化着的谁也不给，原来有的拿走（`Activating/minimized_*`、`active_min_*`）；
+    /// - 处理时换过焦点的照程序的意思（`show_3`、`behind_3`），又激活了别人的不管（`show_4`），焦点已经在它里头的不动（`both_4`）；
+    /// - 原来就有活动窗口、焦点却是 0 的，还是 0（`from_none_1`）；原来没有活动窗口的给它（`behind_1`）；
+    /// - SetFocus 引起的不补（`focus_child_1`：中间没有 `hwnd` 收到 WM_SETFOCUS）
+    pub fn focus(&self, now: Focus, inside: bool) -> Option<u32> {
+        if now.active != self.hwnd {
+            return None;
+        }
+        if self.minimized {
+            return (now.focus != 0).then_some(0);
+        }
+        let owed = !self.had_active || self.focus_before != 0;
+        (owed && !self.focus_moved && !self.by_set_focus && !inside).then_some(self.hwnd)
+    }
+}
+
 /// 一份输入状态，合用它的线程
 #[derive(Default)]
 struct Share {
@@ -38,6 +72,8 @@ struct Share {
     focus: Focus,
     /// 上一个活动窗口（[`Input::previous`]）
     previous: u32,
+    /// 换过几回焦点（[`Input::focus_changes`]）
+    focus_changes: u64,
 }
 
 #[derive(Default)]
@@ -86,7 +122,7 @@ impl State {
             let its = |hwnd: u32| owner(hwnd).is_some_and(|t| part.contains(&t));
             let focus = share.focus.only(its);
             let previous = if its(share.previous) { share.previous } else { 0 };
-            parts.push(Share { threads: part, focus, previous });
+            parts.push(Share { threads: part, focus, previous, focus_changes: share.focus_changes });
         }
         self.shares.splice(at..at, parts);
     }
@@ -204,7 +240,18 @@ impl Input {
 
     /// 换 `thread` 的焦点，答原来的
     pub fn set_focus(&self, thread: u64, hwnd: u32) -> u32 {
-        self.change(thread, |f| &mut f.focus, hwnd)
+        let mut state = self.lock();
+        let at = state.entry(thread);
+        let share = &mut state.shares[at];
+        share.focus_changes += 1;
+        std::mem::replace(&mut share.focus.focus, hwnd)
+    }
+
+    /// `thread` 那一份的焦点换过几回，换成一样的也算：激活时看窗口过程动没动过它。连着的别的线程动的也算
+    /// （`Activating/two_*`，tools/nt-answers/activating.c），没连着的不算
+    pub fn focus_changes(&self, thread: u64) -> u64 {
+        let state = self.lock();
+        state.at(thread).map_or(0, |at| state.shares[at].focus_changes)
     }
 
     /// 换 `thread` 抓着鼠标的窗口，答原来的
@@ -237,6 +284,7 @@ impl Input {
         let gone = state.shares.remove(one.min(two));
         let kept = &mut state.shares[one.max(two) - 1];
         kept.threads.splice(0..0, gone.threads);
+        kept.focus_changes += gone.focus_changes;
         let (mut focus, mut lost) = (kept.focus, gone.focus);
         if focus.active == 0 && lost.active != 0 {
             (focus, lost) = (lost, focus);
@@ -313,6 +361,42 @@ mod tests {
 
     fn focus(active: u32, focus: u32, capture: u32) -> Focus {
         Focus { active, focus, capture }
+    }
+
+    /// 真 Windows 2025 的 `Activating/*`：窗口自己接了 WM_ACTIVATE 以后焦点归谁
+    #[test]
+    fn a_window_that_keeps_wm_activate_still_gets_the_focus() {
+        // a（0x101，焦点在它的子窗口 0x102）换成 b（0x103）；b 的子窗口 0x104
+        let eaten = Activated {
+            hwnd: 0x103,
+            had_active: true,
+            focus_before: 0x102,
+            focus_moved: false,
+            by_set_focus: false,
+            minimized: false,
+        };
+        let now = focus(0x103, 0x102, 0);
+        assert_eq!(eaten.focus(now, false), Some(0x103), "active_1、show_1、back_1");
+        // 处理时 SetFocus(子窗口)、SetFocus(NULL)
+        let moved = Activated { focus_moved: true, ..eaten };
+        assert_eq!(moved.focus(focus(0x103, 0x104, 0), true), None, "active_2");
+        assert_eq!(moved.focus(focus(0x103, 0, 0), false), None, "active_3");
+        // 处理时又激活了 a
+        assert_eq!(eaten.focus(focus(0x101, 0x102, 0), false), None, "active_4");
+        // 焦点已经在它里头
+        assert_eq!(eaten.focus(focus(0x103, 0x104, 0), true), None, "both_4");
+        // 原来焦点是 0：有活动窗口的还是 0，没有的给它；没有焦点、SetFocus(NULL) 也算换过
+        let none = Activated { focus_before: 0, ..eaten };
+        assert_eq!(none.focus(focus(0x103, 0, 0), false), None, "from_none_1");
+        let first = Activated { had_active: false, ..none };
+        assert_eq!(first.focus(focus(0x103, 0, 0), false), Some(0x103), "behind_1");
+        assert_eq!(Activated { focus_moved: true, ..first }.focus(focus(0x103, 0, 0), false), None, "behind_3");
+        // SetFocus 引起的
+        assert_eq!(Activated { by_set_focus: true, ..eaten }.focus(now, false), None, "focus_child_1");
+        // 最小化着的
+        let small = Activated { minimized: true, ..eaten };
+        assert_eq!(small.focus(now, false), Some(0), "minimized_1");
+        assert_eq!(Activated { focus_moved: true, ..small }.focus(focus(0x103, 0, 0), false), None, "minimized_3");
     }
 
     /// 前台窗口整个桌面一个；活动窗口、焦点每条线程各一个；窗口没了，记着它的地方都清掉
@@ -438,6 +522,25 @@ mod tests {
         assert!(!input.linked(1, 2));
         assert!(!input.unlink(1, 2, &owner));
         assert_eq!((input.link(1, 1), input.unlink(1, 1, &owner)), (None, false), "自己连自己");
+    }
+
+    /// 焦点换过几回：连着的线程一起数，换成一样的也算；没连着的各数各的，断开、再连都不会数回去
+    #[test]
+    fn linked_threads_count_focus_changes_together() {
+        let input = Input::new();
+        assert_eq!(input.focus_changes(1), 0);
+        input.set_focus(3, 0x301);
+        input.link(1, 2);
+        let before = input.focus_changes(1);
+        input.set_focus(2, 0);
+        assert_eq!((input.focus_changes(1), input.focus_changes(2)), (before + 1, before + 1));
+        input.set_focus(2, 0);
+        input.set_focus(3, 0);
+        assert_eq!((input.focus_changes(1), input.focus_changes(3)), (before + 2, 2));
+        input.link(1, 3);
+        assert_eq!(input.focus_changes(1), before + 4);
+        assert!(input.unlink(1, 2, &owner));
+        assert!(input.focus_changes(1) >= before + 4 && input.focus_changes(2) >= before + 4);
     }
 
     /// 两边都有活动窗口的：留后来那条线程的，不管谁在前台（`Window/out_link_both`、`out_link_behind`）

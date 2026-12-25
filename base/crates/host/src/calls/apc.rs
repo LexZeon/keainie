@@ -15,13 +15,13 @@ use base_nt::thread::{Thread, THREAD_SET_CONTEXT};
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 5 个参数：线程、函数、交给它的三个（Wine 的 winternl.h 是线索；文档「QueueUserAPC」：要 THREAD_SET_CONTEXT）。
-    /// 结束了的线程答不成功（Window/apc_sleep 的 after_exit）；别的进程里的还做不了
+    /// 结束了的线程答不成功（Window/apc_sleep 的 after_exit）；别的进程里的到那边去排（[`Calls::run_on_another`]）
     pub(super) fn queue_apc_thread(&self, a: &Arguments) -> Status {
         self.queue_apc(a.handle(0), 0, Apc { function: a.get(1), arguments: [a.get(2), a.get(3), a.get(4)] })
     }
 
     /// 比 [`Self::queue_apc_thread`] 在线程后面多一个：预留的内存，或者几个标志（文档「QueueUserAPC2」的 QUEUE_USER_APC_FLAGS）。
-    /// 只做不给的；「特殊的」（不等到能被叫醒就跑）还没做
+    /// 只做不给的；「特殊的」（不等到能被叫醒就跑）、别的进程里的还没做
     pub(super) fn queue_apc_thread_ex(&self, a: &Arguments) -> Status {
         // 1 不是句柄，是「马上打断它跑」（Wine 的 winternl.h 里 QueueUserAPC2 的特殊调用走的那个数），没做
         if a.get(1) == 1 {
@@ -82,8 +82,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 能被叫醒的等待（`alertable` 是系统调用给的 BOOLEAN）每回先看一眼：有排着的就不等了，答 STATUS_USER_APC，回去以前跑它们。
     /// 等的东西好没好都不看、超时是 0 也先跑（真 Windows 的 Window/apc_ready、apc_auto、apc_zero）
-    pub(super) fn alerted(alertable: u64) -> Option<Status> {
-        (alertable as u8 != 0 && Self::run_apcs()).then_some(Status::USER_APC)
+    pub(super) fn alerted(alertable: bool) -> Option<Status> {
+        (alertable && Self::run_apcs()).then_some(Status::USER_APC)
     }
 
     /// 能被叫醒地睡（SleepEx 第二个参数是真）：排着的先跑，不管睡多久；睡着时排进来的叫得醒。
@@ -96,7 +96,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let key = Thread::current().map(|me| me.apcs().key());
         loop {
             let seen = wait::generation();
-            if let Some(status) = Self::alerted(1) {
+            if let Some(status) = Self::alerted(true) {
                 return status;
             }
             let Some(until) = until else {
@@ -111,8 +111,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 睡着时除了 `keys` 还等排给这条线程的调用；`keys` 空的本来就什么变了都醒
-    pub(super) fn with_apcs(alertable: u64, mut keys: Vec<usize>) -> Vec<usize> {
-        if alertable as u8 != 0 && !keys.is_empty() {
+    pub(super) fn with_apcs(alertable: bool, mut keys: Vec<usize>) -> Vec<usize> {
+        if alertable && !keys.is_empty() {
             keys.extend(Thread::current().map(|me| me.apcs().key()));
         }
         keys

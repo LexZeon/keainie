@@ -15,6 +15,8 @@
 //! 前台窗口、活动窗口、键盘焦点在 [`crate::attach`]。
 
 use crate::metrics::{metric_for_dpi, new_program, system_metric, Rect, Screen};
+use crate::region::Region;
+use crate::shape::extent;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -24,6 +26,11 @@ mod paint_order;
 mod zorder;
 pub use edges::hit_edges;
 pub use zorder::{shift, Move, Order, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST};
+
+/// 一条线程上最多同时开着几个用户态回调。微软没写进文档，真 Windows 2025 的 64 位、32 位都是 31（`Nesting/*`，
+/// tools/nt-answers/nesting.c）：系统发的窗口消息、钩子、枚举显示器记在同一本账上；程序自己 SendMessage、DispatchMessage
+/// 直接调窗口过程，不算、也没有顶；DefWindowProc 收到 WM_WINDOWPOSCHANGED 发的 WM_SIZE、WM_MOVE 也不算（`Nesting/size`、`moved`）。到顶以后那条消息不再送到窗口过程，当它答了 0；事情照做，调用照样答成功，错误码不动
+pub const CALLBACKS_MOST: u32 = 31;
 
 pub const WS_VISIBLE: u32 = 0x1000_0000;
 pub const WS_CHILD: u32 = 0x4000_0000;
@@ -139,6 +146,8 @@ pub const WS_EX_CLIENTEDGE: u32 = 0x0000_0200;
 pub const WS_EX_STATICEDGE: u32 = 0x0002_0000;
 /// 文档「Extended Window Styles」：可见时一定在任务栏上有按钮
 pub const WS_EX_APPWINDOW: u32 = 0x0004_0000;
+/// 从右往左排的（文档「Extended Window Styles」「Window Layout and Mirroring」）
+pub const WS_EX_LAYOUTRTL: u32 = 0x0040_0000;
 
 /// 建窗口时依次发的消息（文档「Window Messages」「WM_GETMINMAXINFO」「WM_NCCREATE」「WM_NCCALCSIZE」「WM_CREATE」）
 pub const WM_CREATE: u32 = 0x0001;
@@ -481,8 +490,11 @@ pub struct Window {
     pub kept: Kept,
     /// 第几回激活的（[`Windows::note_activated`]，[`Windows::next_active`] 要），越大越近；0 是没激活过
     pub activated: u64,
-    /// 自带控件的种类（借来的 user32 用 NtUserSetWindowFNID 记，高 8 位是它的字节从哪起、低 8 位几个），0 是还没记
+    /// 自带控件的种类，0 是还没记：借来的 user32 用 NtUserSetWindowFNID 记（补丁 0031），滚动条、MDI 客户区底座自己记。
+    /// 高 8 位是哪一种（[`FNID_CLOSED`] 起的几个），低 8 位是要几个字节
     pub fnid: u16,
+    /// 自带控件记自己东西的地方，记种类时照它要的大小备好（[`Window::own_bytes`]）
+    pub private: Vec<u8>,
     /// 窗口的属性（SetProp、GetProp、RemoveProp，ADR 0286）：原子、值、是不是用名字加的（拿掉时要把全局原子减一次）
     pub props: Vec<(u16, u64, bool)>,
     /// SetWindowContextHelpId 记的号
@@ -493,12 +505,114 @@ pub struct Window {
     pub layer: crate::layered::Layer,
     /// 哪里是玻璃（DwmExtendFrameIntoClientArea、DwmEnableBlurBehindWindow）
     pub glass: crate::layered::Glass,
+    /// 窗口的形状（文档「SetWindowRgn」）：从窗口左上角算，不跟着窗口变大变小；没设的是 None，外面的画不到、点不到。
+    /// 从右往左的窗口（WS_EX_LAYOUTRTL）也是从左上角算（[`crate::shape::mirrored`]）
+    pub shape: Option<std::sync::Arc<Region>>,
+    /// 上次摆的时候边框里有哪几样（[`Window::has_parts`]）
+    pub parts: u32,
+    /// 让不让截（SetWindowDisplayAffinity，[`affinity_ok`]）；0 是谁都能截
+    pub affinity: u32,
+}
+
+/// [`Window::fnid`] 的高 8 位，前三个和补丁 0031 里的一样。列表框、组合框、静态
+pub const FNID_CLOSED: u16 = 0;
+/// 编辑框
+pub const FNID_EDIT: u16 = 1;
+/// 按钮
+pub const FNID_BUTTON: u16 = 2;
+/// 滚动条
+pub const FNID_SCROLL_BAR: u16 = 3;
+/// MDI 客户区
+pub const FNID_MDI_CLIENT: u16 = 4;
+
+/// SetWindowDisplayAffinity 收哪些值（文档只写了 0、1、0x11）：真 Windows 2025 的 `Affinity/*` 收 0、1、0x10、0x11、0x80000001，
+/// 不收 2；别的没问过，照低四位是 0、1 的收
+pub fn affinity_ok(value: u32) -> bool {
+    value & 0xf <= 1
 }
 
 impl Window {
+    /// 自带控件记自己东西（字体、图标的句柄）的字节。说过要几个的（[`Window::fnid`]）另放一处，不和窗口多出来的字节合用：
+    /// 类上写着的只有 8 个，64 位的 Static 要 16 个；程序照它再做一个类、多要几个字节的，自己放的不能被盖掉
+    /// （真 Windows 2025 的 `StaticImage/icon`、`superclass`）。没说过的还是窗口多出来的字节
+    pub fn own_bytes(&mut self) -> &mut Vec<u8> {
+        if self.fnid == 0 {
+            &mut self.extra
+        } else {
+            &mut self.private
+        }
+    }
+
+    /// 程序要读写（`write`）窗口多出来的字节里从 `at` 起的 `size` 个（[`crate::long::field`] 认过、放得下的）：在哪一份里；不给的答 None，
+    /// 错误码是 ERROR_INVALID_INDEX。自带控件类上写着的那几个是控件自己的，读、写都不给，不然写坏了控件下一条消息就崩
+    /// （真 Windows 2025 的 `CtlBytes/*`）；编辑框读得到位置 0，按钮位置 0 的 16 位（按着没按着）能读能写，MDI 客户区位置 0
+    /// 能读、能写 16 位。照它再做的类多要的字节在后面，随便用
+    pub fn program_bytes(&mut self, at: usize, size: usize, write: bool) -> Option<&mut Vec<u8>> {
+        let kind = self.fnid >> 8;
+        let own = match kind {
+            FNID_SCROLL_BAR => 80,
+            FNID_MDI_CLIENT => 16,
+            _ => 8,
+        };
+        if self.fnid == 0 || at >= own {
+            return Some(&mut self.extra);
+        }
+        match (kind, at) {
+            (FNID_EDIT, 0) if !write && size >= 4 && size <= self.private.len() => Some(&mut self.private),
+            (FNID_BUTTON, 0) if size == 2 && size <= self.private.len() => Some(&mut self.private),
+            (FNID_MDI_CLIENT, 0) if size == 2 || !write => Some(&mut self.extra),
+            _ => None,
+        }
+    }
+
+    /// 自带控件头一回说自己是哪一种、要几个字节；说过的不改。答和记着的一不一样
+    pub fn note_kind(&mut self, fnid: u16) -> bool {
+        if self.fnid == 0 {
+            self.fnid = fnid;
+            self.private = vec![0; usize::from(fnid & 0xff)];
+        }
+        self.fnid == fnid
+    }
+
     /// 上屏时看着是什么
     pub fn look(&self) -> crate::layered::Look {
-        crate::layered::Look::of(self.layer, self.glass, self.style)
+        let shape = self.shape.clone().filter(|_| self.parent == 0);
+        crate::layered::Look::of(self.layer, self.glass, self.style).shaped(shape)
+    }
+
+    /// 屏幕上看，窗口占着哪一块：有形状的是形状落在窗口里的那块，没有的是整个矩形
+    pub fn extent(&self) -> Region {
+        extent(self.window, self.shape.as_deref())
+    }
+
+    /// 屏幕上的这一点（在窗口矩形里的）在不在形状里
+    fn shape_has(&self, x: i32, y: i32) -> bool {
+        self.shape.as_ref().is_none_or(|shape| shape.contains(x - self.window.left, y - self.window.top))
+    }
+
+    /// 边框里有哪几样：滚动条、菜单，最小化着没有。变了的报 EVENT_OBJECT_REORDER（真 Windows 2025 的 `Events/scroll` 的 bar、
+    /// `menubar` 的 set、`top_state` 的 min；最大化、去掉最大化按钮的没有）
+    pub fn has_parts(&self) -> u32 {
+        self.style & (WS_VSCROLL | WS_HSCROLL | WS_MINIMIZE) | u32::from(self.style & WS_CHILD == 0 && self.menu != 0)
+    }
+
+    /// 屏幕上的这一点在不在窗口里（[`Window::extent`]）
+    pub fn has(&self, x: i32, y: i32) -> bool {
+        let r = &self.window;
+        x >= r.left && x < r.right && y >= r.top && y < r.bottom && self.shape_has(x, y)
+    }
+
+    /// 边框、标题栏是不是我们自己画：[`has_own_frame`] 那些，和有形状的——Mac 的窗口只会画整扇的边框，剪不出形状
+    pub fn draws_frame(&self) -> bool {
+        self.shape.is_some() || has_own_frame(self.style)
+    }
+
+    /// 顶层窗口的画面盖住哪一块（屏幕坐标，[`canvas_rect`]）。画面是程序交来的、有形状的盖住整个窗口
+    pub fn canvas(&self) -> Rect {
+        if self.layer.is_updated() || self.shape.is_some() {
+            return self.window;
+        }
+        canvas_rect(self.style, self.ex_style, self.window, self.client)
     }
 }
 
@@ -516,14 +630,45 @@ struct Slot {
 }
 
 /// [`Windows::children_near`] 答的一个子窗口
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Near {
     pub hwnd: u32,
     pub window: Rect,
+    /// [`Window::shape`]
+    pub shape: Option<std::sync::Arc<Region>>,
     /// 带 WS_CLIPSIBLINGS
     pub clips: bool,
     /// 带 WS_EX_TRANSPARENT
     pub see_through: bool,
+}
+
+impl Near {
+    /// 占着屏幕上哪一块（[`Window::extent`]）
+    pub fn extent(&self) -> Region {
+        extent(self.window, self.shape.as_deref())
+    }
+
+    /// 只留在 `area`（屏幕坐标）里的那一截，形状跟着
+    fn within(self, area: &Rect) -> Near {
+        let cut = crate::paint::intersect(&self.window, area);
+        let shape = self
+            .shape
+            .map(|shape| std::sync::Arc::new(shape.offset(self.window.left - cut.left, self.window.top - cut.top)));
+        Near { window: cut, shape, ..self }
+    }
+}
+
+/// [`Windows::covering`] 答的
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Covering {
+    /// 裁到每一层父窗口的客户区里以后剩下的外框
+    pub left: Rect,
+    /// 它自己、它每一层父窗口的形状（屏幕坐标），只能画在这些里头
+    pub inside: Vec<Region>,
+    /// 盖在上面的，没有形状的
+    pub over: Vec<Rect>,
+    /// 盖在上面的，有形状的（平时是空的：每画一笔都要问，没有形状的只抄四个数）
+    pub shaped: Vec<Near>,
 }
 
 impl Slot {
@@ -534,6 +679,7 @@ impl Slot {
         Near {
             hwnd: self.handle(),
             window: w.window,
+            shape: w.shape.clone(),
             clips: w.style & WS_CLIPSIBLINGS != 0,
             see_through: w.ex_style & WS_EX_TRANSPARENT != 0,
         }
@@ -771,22 +917,36 @@ impl Windows {
         }
     }
 
+    /// 和 [`Windows::siblings`] 同一层里最上面的、最下面的、紧挨在下面的、上面的（GW_HWNDFIRST 到 GW_HWNDPREV）：扫一趟就够，不用排
+    fn beside(&self, handle: u64, relation: u32) -> Option<u32> {
+        let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mine = &slots[Windows::find(&slots, handle)?];
+        let (me, mine) = (mine.window.as_ref()?, mine.rank());
+        let mut best: Option<(Rank, u32)> = None;
+        for slot in slots.iter() {
+            let Some(w) = &slot.window else { continue };
+            if w.parent != me.parent || w.parent == 0 && (w.message, w.desktop) != (me.message, me.desktop) {
+                continue;
+            }
+            let rank = slot.rank();
+            let (fits, upper) = match relation {
+                GW_HWNDFIRST => (true, true),
+                GW_HWNDNEXT => (rank < mine, true),
+                GW_HWNDPREV => (rank > mine, false),
+                _ => (true, false),
+            };
+            if fits && best.is_none_or(|(so_far, _)| if upper { rank > so_far } else { rank < so_far }) {
+                best = Some((rank, slot.handle()));
+            }
+        }
+        best.map(|(_, hwnd)| hwnd)
+    }
+
     /// GetWindow（文档「GetWindow」，真 Windows 的 `Window/get_window`）：没有的答 0；关系不认识的答 None
     pub fn relative(&self, handle: u64, relation: u32) -> Option<u32> {
         let me = self.full(handle)?;
-        let siblings = || self.siblings(handle);
-        let at = |list: &[u32]| list.iter().position(|&h| h == me);
         Some(match relation {
-            GW_HWNDFIRST => siblings().first().copied().unwrap_or(0),
-            GW_HWNDLAST => siblings().last().copied().unwrap_or(0),
-            GW_HWNDNEXT => {
-                let list = siblings();
-                at(&list).and_then(|i| list.get(i + 1)).copied().unwrap_or(0)
-            }
-            GW_HWNDPREV => {
-                let list = siblings();
-                at(&list).and_then(|i| i.checked_sub(1)).map_or(0, |i| list[i])
-            }
+            GW_HWNDFIRST..=GW_HWNDPREV => self.beside(handle, relation).unwrap_or(0),
             GW_OWNER => self.with(handle, |w| if w.parent == 0 { w.owner } else { 0 }).unwrap_or(0),
             GW_CHILD => self.children(me).first().copied().unwrap_or(0),
             GW_ENABLEDPOPUP => self
@@ -848,35 +1008,71 @@ impl Windows {
             },
             None => 0,
         };
-        let mut found: Vec<(u64, Near)> = Windows::seen_kids(&slots, parent, floor)
-            .filter(|(_, w)| !crate::paint::is_empty(&crate::paint::intersect(&w.window, near)))
+        Windows::from_top(&slots, parent, floor, |w| !crate::paint::is_empty(&crate::paint::intersect(&w.window, near)))
+    }
+
+    /// `parent` 的子窗口里看得见的，按 Z 序从上往下：照一份那时的次序和位置
+    pub fn children_seen(&self, parent: u32) -> Vec<Near> {
+        let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Windows::from_top(&slots, parent, 0, |_| true)
+    }
+
+    /// `parent` 的子窗口里看得见、Z 序不在 `floor` 底下、合 `keep` 的，从上往下
+    fn from_top(slots: &[Slot], parent: u32, floor: u64, keep: impl Fn(&Window) -> bool) -> Vec<Near> {
+        let mut found: Vec<(u64, Near)> = Windows::seen_kids(slots, parent, floor)
+            .filter(|(_, w)| keep(w))
             .map(|(slot, w)| (slot.z, slot.near(w)))
             .collect();
         found.sort_by_key(|&(z, _)| std::cmp::Reverse(z));
         found.into_iter().map(|(_, near)| near).collect()
     }
 
-    /// 窗口 `hwnd` 上要画 `near`（屏幕坐标）那一块：答裁到每一层父窗口的客户区里以后剩下的外框，和盖在那里的窗口——`clip_children` 的是
-    /// 它的子窗口，再是每一层带 WS_CLIPSIBLINGS 的，Z 序在它上面的兄弟；看不见的、碰不着的不算，次序不定。窗口不在答 None。
+    /// 窗口 `hwnd` 上要画 `near`（屏幕坐标）那一块：答裁到每一层父窗口的客户区里以后剩下的外框、这几层的形状，和盖在那里的窗口——
+    /// `clip_children` 的是它的子窗口，再是每一层带 WS_CLIPSIBLINGS 的，Z 序在它上面的兄弟；看不见的、碰不着的不算，次序不定。
+    /// 带 WS_EX_TRANSPARENT 的也不算（文档「Extended Window Styles」：底下的兄弟先画好它才画；真 Windows 的 `Window/seethru_*`，
+    /// 建的时候给的、后来改的都算，是子窗口也一样）。窗口不在答 None。
     ///
     /// 每画一笔都要问：套了几层都只拿一次锁，只看这几层自己的子窗口，表里别的窗口再多也不碰
-    pub fn covering(&self, hwnd: u32, near: &Rect, clip_children: bool) -> Option<(Rect, Vec<Near>)> {
+    pub fn covering(&self, hwnd: u32, near: &Rect, clip_children: bool) -> Option<Covering> {
         let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut at = Windows::find(&slots, u64::from(hwnd))?;
         let mut left = *near;
+        let mut inside = Vec::new();
         let mut over = Vec::new();
-        let mut look = |parent: u32, floor: u64, left: &Rect| {
-            let near = |w: &Window| !crate::paint::is_empty(&crate::paint::intersect(&w.window, left));
-            over.extend(
-                Windows::seen_kids(&slots, parent, floor).filter(|(_, w)| near(w)).map(|(slot, w)| slot.near(w)),
-            );
-        };
+        let mut shaped = Vec::new();
+        let touches = |r: &Rect, left: &Rect| !crate::paint::is_empty(&crate::paint::intersect(r, left));
         if clip_children {
-            look(hwnd, 0, &left);
+            // 子窗口只有在客户区里头的那一截看得见，伸到边框、滚动条底下的不挡着它们（`Edge/*`，tools/nt-answers/repaint.c）
+            let client = slots[at].window.as_ref()?.client;
+            let left = crate::paint::intersect(&left, &client);
+            for (slot, w) in Windows::seen_kids(&slots, hwnd, 0) {
+                if w.ex_style & WS_EX_TRANSPARENT != 0 || !touches(&w.window, &left) {
+                    continue;
+                }
+                match w.shape {
+                    None => over.push(crate::paint::intersect(&w.window, &client)),
+                    Some(_) => shaped.push(slot.near(w).within(&client)),
+                }
+            }
         }
+        let mut look = |parent: u32, floor: u64, left: &Rect| {
+            for (slot, w) in Windows::seen_kids(&slots, parent, floor) {
+                if w.ex_style & WS_EX_TRANSPARENT != 0 || !touches(&w.window, left) {
+                    continue;
+                }
+                match w.shape {
+                    None => over.push(w.window),
+                    Some(_) => shaped.push(slot.near(w)),
+                }
+            }
+        };
         for _ in 0..DEEPEST {
             let slot = &slots[at];
-            let Some(w) = slot.window.as_ref().filter(|w| w.style & WS_CHILD != 0 && w.parent != 0) else { break };
+            let Some(w) = slot.window.as_ref() else { break };
+            inside.extend(w.shape.as_ref().map(|_| w.extent()));
+            if w.style & WS_CHILD == 0 || w.parent == 0 {
+                break;
+            }
             let Some(up) = Windows::find(&slots, w.parent.into()) else { break };
             let Some(parent) = slots[up].window.as_ref() else { break };
             left = crate::paint::intersect(&left, &parent.client);
@@ -885,8 +1081,9 @@ impl Windows {
             }
             at = up;
         }
-        over.retain(|n| !crate::paint::is_empty(&crate::paint::intersect(&n.window, &left)));
-        Some((left, over))
+        over.retain(|window| touches(window, &left));
+        shaped.retain(|n| touches(&n.window, &left));
+        Some(Covering { left, inside, over, shaped })
     }
 
     /// 主人是 `owner` 的顶层窗口，按 Z 序从上往下（DestroyWindow 先销毁它们，真 Windows 的 `Window/destroy_tree`，ADR 0275）
@@ -1024,7 +1221,8 @@ impl Windows {
     }
 
     /// 顶层窗口按 Z 序找 `area` 含这一点、看得见的（禁用的也算，真 Windows 的 `Window/enable_click_top`：WindowFromPoint 答它），
-    /// 再一层层往里找看得见、没禁用的子窗口（禁用的子窗口不算，落在父窗口上，`Window/enable_click_child`）
+    /// 再一层层往里找看得见、没禁用的子窗口（禁用的子窗口不算，落在父窗口上，`Window/enable_click_child`）。落在形状外面的不算
+    /// （`Window/wr_child` 的 out、`Shape/popup` 的 hit）
     fn point_in(&self, x: i32, y: i32, clear: &[u32], area: impl Fn(&Window) -> Rect) -> Option<(u32, Rect)> {
         let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let inside = |c: &Rect| x >= c.left && x < c.right && y >= c.top && y < c.bottom;
@@ -1034,7 +1232,8 @@ impl Windows {
                 .filter_map(|slot| {
                     let w = slot.window.as_ref()?;
                     let usable = parent == 0 || w.style & WS_DISABLED == 0;
-                    let hit = w.parent == parent && w.style & WS_VISIBLE != 0 && usable && inside(&area(w));
+                    let there = w.parent == parent && w.style & WS_VISIBLE != 0 && usable;
+                    let hit = there && inside(&area(w)) && w.shape_has(x, y);
                     let hwnd = slot.handle();
                     (hit && !clear.contains(&hwnd)).then(|| (slot.rank(), hwnd, area(w)))
                 })
@@ -1199,24 +1398,78 @@ pub fn asks_min_max(style: u32) -> bool {
 }
 
 /// 默认的非客户区处理：窗口矩形 `window` 换成客户区（见模块说明）。边框比窗口还大时客户区是空的。
-/// 显示着的滚动条右边、下边各让出 SM_CXVSCROLL、SM_CYHSCROLL（真 Windows 的 `Window/scroll_fresh`：200 宽的让成 183）
+/// 显示着的滚动条右边、下边各让出 SM_CXVSCROLL、SM_CYHSCROLL（真 Windows 的 `Window/scroll_fresh`：200 宽的让成 183）。
+///
+/// 放不下的不让（真 Windows 的 `ClientSmall/*`，二十种样式、宽高各二十二样）：
+/// - 边框、标题栏、菜单栏总是让，让过头的那一边当 0；
+/// - 客户区边框：剩下的宽、高都放得下两边（4）才让；
+/// - 滚动条：让客户区边框以前就是空的，两条都不让；竖的要剩下的宽够 17，横的要剩下的高比 17 还多。
+///
+/// 0 高的窗口显示、藏起滚动条，客户区因此一样大，不会再发 WM_SIZE：在 WM_SIZE 里显示滚动条的控件（RichEdit）才停得下来
+/// （`RichSmall/*`）
 pub fn client_rect(style: u32, ex_style: u32, menu: bool, window: Rect) -> Rect {
+    client_and_bars(style, ex_style, menu, window).0
+}
+
+/// 样式里有滚动条的窗口，[竖的, 横的] 让没让出地方：没让的不画，点还点得中（[`bar_hit`]）
+pub fn bars_fit(style: u32, ex_style: u32, menu: bool, window: Rect) -> [bool; 2] {
+    client_and_bars(style, ex_style, menu, window).1
+}
+
+/// 点（和 `client` 一样的坐标）在滚动条上答 WM_NCHITTEST 的 HTVSCROLL、HTHSCROLL，两条交着的角上能拖大小的答 HTBOTTOMRIGHT、
+/// 不能的答 HTGROWBOX；都不在答 None。`fit` 是 [`bars_fit`]：没让出地方的那条，认的是客户区里头贴着右边、下边的 17 点，
+/// 压着左边框、上边框也先认它；有标题栏的先认客户区（真 Windows 的 `ScrollSmall/*`）
+pub fn bar_hit(style: u32, client: &Rect, fit: [bool; 2], x: i32, y: i32) -> Option<i64> {
+    const HTGROWBOX: i64 = 4;
+    const HTHSCROLL: i64 = 6;
+    const HTVSCROLL: i64 = 7;
+    const HTBOTTOMRIGHT: i64 = 17;
+    let band = |has: u32, fit: bool, edge: i32, size: i32, at: i32| {
+        let from = if fit { edge } else { edge - size };
+        style & has != 0 && (from..from + size).contains(&at)
+    };
+    let inside = (client.left..client.right).contains(&x) && (client.top..client.bottom).contains(&y);
+    if inside && style & WS_CAPTION == WS_CAPTION {
+        return None;
+    }
+    let metric = |index| system_metric(index, &Screen::FALLBACK);
+    let in_vertical = band(WS_VSCROLL, fit[0], client.right, metric(2), x);
+    let in_horizontal = band(WS_HSCROLL, fit[1], client.bottom, metric(3), y);
+    match (in_vertical, in_horizontal) {
+        (true, true) => Some(if style & WS_THICKFRAME != 0 { HTBOTTOMRIGHT } else { HTGROWBOX }),
+        (true, false) if (client.top..client.bottom).contains(&y) => Some(HTVSCROLL),
+        (false, true) if (client.left..client.right).contains(&x) => Some(HTHSCROLL),
+        _ => None,
+    }
+}
+
+fn client_and_bars(style: u32, ex_style: u32, menu: bool, window: Rect) -> (Rect, [bool; 2]) {
     // 最小化的没有客户区（真 Windows 的 `Window/zm_min`：客户区 0×0，左上角就是窗口的）
     if style & WS_MINIMIZE != 0 {
-        return Rect { right: window.left, bottom: window.top, ..window };
+        return (Rect { right: window.left, bottom: window.top, ..window }, [true; 2]);
     }
-    let (x, y, caption) = frame(style, ex_style);
-    let bar = if menu { system_metric(15, &Screen::FALLBACK) } else { 0 };
-    let vertical = if style & WS_VSCROLL != 0 { system_metric(2, &Screen::FALLBACK) } else { 0 };
-    let horizontal = if style & WS_HSCROLL != 0 { system_metric(3, &Screen::FALLBACK) } else { 0 };
-    let left = window.left + x;
-    let top = window.top + y + caption + bar;
-    Rect {
-        left,
-        top,
-        right: (window.right - x - vertical).max(left),
-        bottom: (window.bottom - y - horizontal).max(top),
+    let metric = |index| system_metric(index, &Screen::FALLBACK);
+    let (x, y, caption) = frame(style, ex_style & !WS_EX_CLIENTEDGE);
+    let (left, top) = (window.left + x, window.top + y + caption + if menu { metric(15) } else { 0 });
+    let mut client = Rect { left, top, right: (window.right - x).max(left), bottom: (window.bottom - y).max(top) };
+    let empty = client.width() == 0 || client.height() == 0;
+    let (edge_x, edge_y) = (metric(45), metric(46));
+    if ex_style & WS_EX_CLIENTEDGE != 0 && client.width() >= 2 * edge_x && client.height() >= 2 * edge_y {
+        client = Rect {
+            left: client.left + edge_x,
+            top: client.top + edge_y,
+            right: client.right - edge_x,
+            bottom: client.bottom - edge_y,
+        };
     }
+    let fit = [!empty && client.width() >= metric(2), !empty && client.height() > metric(3)];
+    if style & WS_VSCROLL != 0 && fit[0] {
+        client.right -= metric(2);
+    }
+    if style & WS_HSCROLL != 0 && fit[1] {
+        client.bottom -= metric(3);
+    }
+    (client, fit)
 }
 
 /// 窗口矩形去掉边框、标题栏剩下的那块（菜单栏、客户区边框、滚动条、客户区都在里面）。Mac 那一半自己画边框和标题栏，
@@ -1374,10 +1627,14 @@ mod tests {
             activated: 0,
             joined: 0,
             fnid: 0,
+            private: Vec::new(),
             props: Vec::new(),
             help_id: 0,
             layer: Default::default(),
             glass: Default::default(),
+            shape: None,
+            parts: 0,
+            affinity: 0,
             scroll: None,
             system_menu: 0,
             flashing: false,
@@ -1729,6 +1986,19 @@ mod tests {
         assert_eq!(relative(m, GW_HWNDNEXT), Some(0));
         assert_eq!(relative(a, 99), None);
         assert_eq!(windows.relative(0xdead, GW_CHILD), None);
+        // 四种挨着的和 `siblings` 排出来的一样，换了次序也是
+        for lifted in [a, b, c1, c2] {
+            let z = windows.slots.lock().unwrap().iter().map(|slot| slot.z).max().unwrap() + 1;
+            let at = Windows::find(&windows.slots.lock().unwrap(), lifted.into()).unwrap();
+            windows.slots.lock().unwrap()[at].z = z;
+            for h in [a, b, o, c1, c2, g, m] {
+                let list = windows.siblings(h.into());
+                let i = list.iter().position(|&x| x == h).unwrap();
+                let beside = [list[0], list[list.len() - 1], *list.get(i + 1).unwrap_or(&0)];
+                assert_eq!([GW_HWNDFIRST, GW_HWNDLAST, GW_HWNDNEXT].map(|r| relative(h, r).unwrap()), beside);
+                assert_eq!(relative(h, GW_HWNDPREV), Some(i.checked_sub(1).map_or(0, |i| list[i])));
+            }
+        }
     }
 
     /// 滚动条让出客户区（`Window/scroll_show_horz`：200×80 的两条都显示是 183×63）；AdjustWindowRectEx 不算滚动条（文档）
@@ -1740,6 +2010,134 @@ mod tests {
         let vertical = client_rect(WS_CHILD | WS_VSCROLL, 0, false, window);
         assert_eq!((vertical.width(), vertical.height()), (183, 80));
         assert_eq!(window_rect(WS_CHILD | WS_VSCROLL, 0, false, window, 96), window);
+    }
+
+    /// 让不出地方的滚动条：竖的要剩 17 宽，横的要比 17 高；不画，点还点得中，压着边框也先认它（`ScrollSmall/*`）
+    #[test]
+    fn a_bar_without_room_is_still_hit() {
+        const V: u32 = WS_CHILD | WS_VSCROLL;
+        const H: u32 = WS_CHILD | WS_HSCROLL;
+        let at = |width, height| Rect { left: 0, top: 0, right: width, bottom: height };
+        let fit = |style, width, height| bars_fit(style, 0, false, at(width, height));
+        assert!(!fit(V | WS_THICKFRAME, 30, 60)[0] && fit(V | WS_THICKFRAME, 31, 60)[0]);
+        assert!(!fit(V | WS_BORDER, 18, 60)[0] && fit(V | WS_BORDER, 19, 60)[0]);
+        assert!(!fit(H, 60, 17)[1] && fit(H, 60, 18)[1]);
+        // 从头到尾走一遍，答的和次数连着数
+        let walk = |style, width, height, point: &dyn Fn(i32) -> (i32, i32), n: i32| {
+            let (window, mut runs) = (at(width, height), Vec::<(i64, i32)>::new());
+            let client = client_rect(style, 0, false, window);
+            for i in 0..n {
+                let (x, y) = point(i);
+                let hit = bar_hit(style, &client, bars_fit(style, 0, false, window), x, y).unwrap_or(0);
+                match runs.last_mut() {
+                    Some((last, count)) if *last == hit => *count += 1,
+                    _ => runs.push((hit, 1)),
+                }
+            }
+            runs
+        };
+        let across = |y| move |x| (x, y);
+        assert_eq!(walk(V | WS_THICKFRAME, 30, 60, &across(30), 30), [(0, 6), (7, 17), (0, 7)], "thick_v_30x60");
+        assert_eq!(walk(H, 60, 16, &across(8), 60), [(6, 60)], "h_60x16");
+        assert_eq!(walk(V | H, 100, 80, &across(8), 100), [(0, 83), (7, 17)], "vh_100x80");
+        assert_eq!(walk(V | H, 100, 80, &across(72), 100), [(6, 83), (4, 17)], "不能拖大小的角答 HTGROWBOX");
+        assert_eq!(walk(V | H | WS_THICKFRAME, 100, 80, &across(60), 100), [(0, 7), (6, 69), (17, 17), (0, 7)]);
+        assert_eq!(walk(V | H, 14, 14, &across(7), 14), [(4, 14)], "两条都没地方的全是角");
+        let caption = V | H | WS_CAPTION;
+        assert_eq!(walk(caption, 17, 60, &across(30), 17), [(7, 3), (0, 14)], "caption_vh_17x60：客户区先认");
+        assert_eq!(walk(caption, 17, 60, &across(54), 17), [(4, 14), (0, 3)]);
+        assert_eq!(walk(WS_CHILD | WS_BORDER, 60, 30, &across(7), 60), [(0, 60)], "没有滚动条的");
+    }
+
+    /// 自带控件的字节和程序自己多要的分开放（真 Windows 的 `StaticImage/*`：类上写着 8 个，图标、字体各记一个句柄，
+    /// 再做一个类多要 8 个的，自己放的还在）
+    #[test]
+    fn a_control_keeps_its_own_bytes_apart_from_the_programs() {
+        let mut w = Window { extra: vec![0; 16], ..plain() };
+        crate::long::write_extra(w.own_bytes(), 0, 8, 7);
+        assert_eq!(crate::long::read_extra(&w.extra, 0, 8), 7, "没说要几个的：就是窗口多出来的字节");
+        crate::long::write_extra(&mut w.extra, 8, 8, 0x5566_7788_1122_3344);
+        assert!(w.note_kind(16) && w.note_kind(16) && !w.note_kind(8), "只记头一回的");
+        assert_eq!(w.own_bytes().len(), 16);
+        crate::long::write_extra(w.own_bytes(), 8, 8, 0x10025);
+        assert_eq!(crate::long::read_extra(w.own_bytes(), 8, 8), 0x10025);
+        assert_eq!(crate::long::read_extra(&w.extra, 8, 8), 0x5566_7788_1122_3344, "程序放的没动");
+    }
+
+    /// 自带控件自己的字节，程序写不进（真 Windows 的 `CtlBytes/*`）；照它再做的类多要的随便用
+    #[test]
+    fn a_program_cannot_reach_a_controls_own_bytes() {
+        let control = |fnid: u16, extra: usize| {
+            let mut w = Window { extra: vec![0; extra], ..plain() };
+            assert!(w.note_kind(fnid));
+            w
+        };
+        let reach = |w: &mut Window, at, size| [false, true].map(|write| w.program_bytes(at, size, write).is_some());
+        let mut list = control(FNID_CLOSED << 8 | 8, 24);
+        for (at, size) in [(0, 8), (0, 4), (0, 2), (4, 4), (6, 2), (6, 4)] {
+            assert_eq!(reach(&mut list, at, size), [false, false], "{at} {size}");
+        }
+        assert_eq!(reach(&mut list, 8, 8), [true, true], "再做的类自己的");
+        let mut edit = control(FNID_EDIT << 8 | 8, 8);
+        crate::long::write_extra(edit.own_bytes(), 0, 8, 0x1_0000_0002);
+        assert_eq!((reach(&mut edit, 0, 8), reach(&mut edit, 0, 4)), ([true, false], [true, false]));
+        assert_eq!(crate::long::read_extra(edit.program_bytes(0, 8, false).unwrap(), 0, 8), 0x1_0000_0002);
+        assert_eq!((reach(&mut edit, 0, 2), reach(&mut edit, 4, 4)), ([false, false], [false, false]));
+        // 32 位的那一个指针 4 个字节；借给 8 个字节的读会读过头
+        assert_eq!(reach(&mut control(FNID_EDIT << 8 | 4, 8), 0, 8), [false, false]);
+        assert_eq!(reach(&mut control(FNID_EDIT << 8, 8), 0, 4), [false, false], "说要 0 个字节的");
+        assert_eq!(reach(&mut control(FNID_BUTTON << 8, 8), 0, 2), [false, false]);
+        let mut button = control(FNID_BUTTON << 8 | 20, 8);
+        assert_eq!((reach(&mut button, 0, 2), reach(&mut button, 0, 4)), ([true, true], [false, false]));
+        let mut bar = control(FNID_SCROLL_BAR << 8, 88);
+        assert_eq!((reach(&mut bar, 72, 8), reach(&mut bar, 80, 8)), ([false, false], [true, true]));
+        let mut mdi = control(FNID_MDI_CLIENT << 8, 16);
+        assert_eq!((reach(&mut mdi, 0, 8), reach(&mut mdi, 0, 2)), ([true, false], [true, true]));
+        assert_eq!(reach(&mut mdi, 8, 8), [false, false]);
+        let mut own = Window { extra: vec![0; 8], ..plain() };
+        assert_eq!(reach(&mut own, 0, 8), [true, true], "程序自己的类");
+    }
+
+    /// 放不下的边框、滚动条不让（真 Windows 的 `ClientSmall/*`）：样式、扩展样式、窗口宽高、客户区（左、上、宽、高）
+    #[test]
+    fn a_window_too_small_for_its_bars_keeps_its_client_area() {
+        const V: u32 = WS_CHILD | WS_VSCROLL;
+        const H: u32 = WS_CHILD | WS_HSCROLL;
+        const EDGE: u32 = WS_EX_CLIENTEDGE;
+        let cases = [
+            // 空的不让；竖的够 17 就让，横的要比 17 还多
+            ((V, 0), (100, 0), (0, 0, 100, 0)),
+            ((V, 0), (100, 1), (0, 0, 83, 1)),
+            ((V, 0), (16, 100), (0, 0, 16, 100)),
+            ((V, 0), (17, 100), (0, 0, 0, 100)),
+            ((V | H, 0), (100, 17), (0, 0, 83, 17)),
+            ((V | H, 0), (100, 18), (0, 0, 83, 1)),
+            ((V | H, 0), (0, 100), (0, 0, 0, 100)),
+            // 客户区边框两边都放得下才让；空不空看让它以前的
+            ((WS_CHILD, EDGE), (3, 100), (0, 0, 3, 100)),
+            ((WS_CHILD, EDGE), (4, 100), (2, 2, 0, 96)),
+            ((WS_CHILD, EDGE), (100, 3), (0, 0, 100, 3)),
+            ((V, EDGE), (100, 0), (0, 0, 100, 0)),
+            ((V, EDGE), (100, 3), (0, 0, 83, 3)),
+            ((V, EDGE), (100, 4), (2, 2, 79, 0)),
+            ((V, EDGE), (20, 100), (2, 2, 16, 96)),
+            ((V, EDGE), (21, 100), (2, 2, 0, 96)),
+            // 别的边框总是让，让过头的当 0
+            ((V | WS_BORDER, EDGE), (2, 100), (1, 1, 0, 98)),
+            ((V | WS_BORDER, EDGE), (100, 5), (1, 1, 81, 3)),
+            ((WS_OVERLAPPEDWINDOW | WS_VSCROLL | WS_HSCROLL, EDGE), (19, 100), (8, 31, 3, 44)),
+            ((WS_OVERLAPPEDWINDOW | WS_VSCROLL | WS_HSCROLL, EDGE), (100, 39), (8, 31, 84, 0)),
+            ((WS_OVERLAPPEDWINDOW | WS_VSCROLL | WS_HSCROLL, EDGE), (100, 40), (8, 31, 67, 1)),
+        ];
+        for ((style, ex_style), (wide, high), (left, top, width, height)) in cases {
+            let window = Rect { left: 1000, top: 500, right: 1000 + wide, bottom: 500 + high };
+            let client = client_rect(style, ex_style, false, window);
+            assert_eq!(
+                (client.left - 1000, client.top - 500, client.width(), client.height()),
+                (left, top, width, height),
+                "{style:#x} {ex_style:#x} {wide}×{high}"
+            );
+        }
     }
 
     /// 父窗口挪了：子孙的矩形（屏幕坐标）跟着挪，别的窗口不动（文档「Window Features」：子窗口的位置从父窗口客户区的左上角算）
@@ -1934,7 +2332,7 @@ mod tests {
         assert_eq!(names(Some(0xdead)), []);
         assert_eq!(
             windows.children_near(p, &at(0), Some(b)),
-            [Near { hwnd: a, window: at(0), clips: true, see_through: false }]
+            [Near { hwnd: a, window: at(0), shape: None, clips: true, see_through: false }]
         );
         assert_eq!(windows.children_near(0, &at(0), None), []);
     }
@@ -1957,38 +2355,95 @@ mod tests {
         let deep = new(middle, LOOSE, at(20, 0, 200, 200));
         let inside = new(deep, LOOSE, at(80, 50, 200, 60));
         let _outside = new(deep, LOOSE, at(95, 50, 200, 60));
+        let sorted = |mut over: Vec<Rect>| {
+            over.sort_unstable_by_key(|r| (r.left, r.top, r.right, r.bottom));
+            over
+        };
+        let of = |hwnds: &[u32]| {
+            sorted(hwnds.iter().map(|&hwnd| windows.with(u64::from(hwnd), |w| w.window).unwrap()).collect())
+        };
         let look = |hwnd, near, children| {
-            let (left, over) = windows.covering(hwnd, &near, children).unwrap();
-            let mut over: Vec<u32> = over.iter().map(|n| n.hwnd).collect();
-            over.sort_unstable();
-            (left, over)
+            let Covering { left, over, .. } = windows.covering(hwnd, &near, children).unwrap();
+            (left, sorted(over))
         };
         let whole = at(20, 0, 200, 200);
         // 自己不带 WS_CLIPSIBLINGS，不去 over_deep；中间那层带，去 over_all；裁到 middle、top 的客户区里
-        assert_eq!(look(deep, whole, false), (at(20, 10, 90, 100), vec![over_all]));
-        assert_eq!(look(deep, whole, true), (at(20, 10, 90, 100), vec![over_all, inside]));
+        assert_eq!(look(deep, whole, false), (at(20, 10, 90, 100), of(&[over_all])));
+        assert_eq!(look(deep, whole, true), (at(20, 10, 90, 100), of(&[over_all, inside])));
         windows.with(u64::from(deep), |w| w.style = CLIPS);
-        assert_eq!(look(deep, whole, false).1, vec![over_all, over_deep]);
-        assert_eq!(look(deep, at(20, 30, 40, 40), false), (at(20, 30, 40, 40), vec![over_deep]), "碰不着的不算");
+        assert_eq!(look(deep, whole, false).1, of(&[over_all, over_deep]));
+        assert_eq!(look(deep, at(20, 30, 40, 40), false), (at(20, 30, 40, 40), of(&[over_deep])), "碰不着的不算");
         windows.with(u64::from(middle), |w| w.style = LOOSE);
-        assert_eq!(look(deep, whole, false).1, vec![over_deep]);
+        assert_eq!(look(deep, whole, false).1, of(&[over_deep]));
         // 整个在外面的什么也不剩；顶层窗口只看子窗口
         let (left, over) = look(deep, at(150, 0, 200, 200), true);
         assert!(crate::paint::is_empty(&left) && over.is_empty());
         assert_eq!(look(top, at(0, 0, 100, 100), false), (at(0, 0, 100, 100), vec![]));
         assert_eq!(look(top, at(0, 0, 5, 5), true).1.len(), 2);
         assert_eq!(windows.covering(0xdead, &whole, true), None);
+        // 伸到边框、滚动条底下的只算客户区里的那一截（`Edge/*`），有形状的也是
+        let framed = new(0, WS_POPUP | WS_VISIBLE | WS_BORDER, at(200, 0, 300, 100));
+        windows.with(u64::from(framed), |w| w.client = at(201, 1, 283, 99));
+        let wide = new(framed, LOOSE, at(250, 20, 340, 40));
+        assert_eq!(look(framed, at(200, 0, 300, 100), true).1, [at(250, 20, 283, 40)]);
+        assert_eq!(look(framed, at(290, 0, 300, 100), true).1, []);
+        let round = Region::rect(at(10, 5, 90, 20));
+        windows.with(u64::from(wide), |w| w.shape = Some(std::sync::Arc::new(round)));
+        let shaped = windows.covering(framed, &at(200, 0, 300, 100), true).unwrap().shaped;
+        assert_eq!(shaped.iter().map(|n| n.extent()).collect::<Vec<_>>(), [Region::rect(at(260, 25, 283, 40))]);
+        // 伸到客户区左边、上边外头的：形状是照窗口左上角算的，截掉一块以后还在屏幕上原来的地方
+        windows.with(u64::from(wide), |w| w.window = at(190, -10, 280, 10));
+        let shaped = windows.covering(framed, &at(200, 0, 300, 100), true).unwrap().shaped;
+        assert_eq!(shaped.iter().map(|n| n.extent()).collect::<Vec<_>>(), [Region::rect(at(201, 1, 280, 10))]);
         // 换父窗口、没了，跟着变；格子给了新窗口，以前那个窗口的子窗口不算新窗口的
         assert_eq!(windows.set_parent(u64::from(over_deep), top), Some(middle));
         assert_eq!(look(deep, whole, false).1, vec![]);
-        assert_eq!(look(top, at(0, 30, 100, 40), true).1, vec![middle, below, over_deep]);
+        let middle_seen = at(10, 10, 90, 100);
+        assert_eq!(look(top, at(0, 30, 100, 40), true).1, [at(0, 0, 100, 100), at(10, 10, 30, 90), middle_seen]);
         windows.remove(u64::from(over_deep)).unwrap();
         assert_eq!(new(middle, LOOSE, at(0, 0, 200, 200)) & 0xffff, over_deep & 0xffff, "用的是它空出来的格子");
-        assert_eq!(look(top, at(0, 30, 100, 40), true).1, vec![middle, below]);
+        assert_eq!(look(top, at(0, 30, 100, 40), true).1, [at(0, 0, 100, 100), middle_seen]);
+        assert!(windows.full(below.into()).is_some());
         windows.remove(u64::from(deep)).unwrap();
         let again = new(top, LOOSE, at(0, 0, 200, 200));
         assert_eq!(again & 0xffff, deep & 0xffff);
         assert_eq!(look(again, at(80, 50, 90, 60), true).1, vec![]);
+    }
+
+    /// 形状（SetWindowRgn）：外面的点不到、画不到，里头的子窗口也一样
+    #[test]
+    fn shapes_cut_what_is_hit_and_painted() {
+        let windows = Windows::new();
+        let at = |left, top, right, bottom| Rect { left, top, right, bottom };
+        let new = |parent, style, r| windows.add(Window { parent, style, window: r, client: r, ..plain() }).unwrap();
+        let below = new(0, WS_POPUP | WS_VISIBLE, at(0, 0, 300, 300));
+        let top = new(0, WS_POPUP | WS_VISIBLE, at(100, 100, 300, 250));
+        let kid = new(top, WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, at(140, 130, 220, 190));
+        let shape = |hwnd: u32, r| {
+            let shape = Some(std::sync::Arc::new(Region::rect(r)));
+            windows.with(u64::from(hwnd), |w| w.shape = shape);
+        };
+        // `Shape/parent`：顶层窗口只剩左上 100×70，子窗口露在外面的点不到
+        shape(top, at(0, 0, 100, 70));
+        assert_eq!(windows.window_at(150, 140), Some(kid));
+        assert_eq!(windows.window_at(210, 140), Some(below));
+        let covering = windows.covering(kid, &at(140, 130, 220, 190), false).unwrap();
+        assert_eq!(covering.inside, [Region::rect(at(100, 100, 200, 170))]);
+        // 子窗口自己的：落在父窗口上；从窗口左上角算，两层都裁
+        shape(kid, at(10, 10, 30, 30));
+        assert_eq!(windows.window_at(141, 131), Some(top));
+        assert_eq!(windows.window_at(155, 145), Some(kid));
+        assert_eq!(windows.client_at(141, 131), Some((top, at(100, 100, 300, 250))));
+        let covering = windows.covering(kid, &at(140, 130, 220, 190), false).unwrap();
+        assert_eq!(covering.inside, [Region::rect(at(150, 140, 170, 160)), Region::rect(at(100, 100, 200, 170))]);
+        // 盖着父窗口的只有形状那块
+        let covering = windows.covering(top, &at(100, 100, 300, 250), true).unwrap();
+        assert_eq!(covering.over, []);
+        assert_eq!(covering.shaped[0].extent().rects(), [at(150, 140, 170, 160)]);
+        assert_eq!(
+            windows.with(u64::from(top), |w| (w.draws_frame(), w.canvas())),
+            Some((true, at(100, 100, 300, 250)))
+        );
     }
 
     /// 能拖大小的窗口宽高照 MINMAXINFO 夹住：最小在最大后面算，不会是负的

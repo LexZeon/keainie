@@ -1,4 +1,9 @@
 # 题的源文件	答案文件	至少对几行	要的库（small.sh 用）
+# 令牌那三份题（toks、toksec、appc）有 21 行和答案不一样，是有意的，别为了这几行改回去。答题的是 CI 的机器，那里的账号不分两个令牌：
+# TokenElevationType 答 1（Default），问连着的那个答 C000005F。底座扮的是普通人的机器：装 Windows 时建的账号是管理员，平常拿没提权的
+# 那个令牌（文档「How User Account Control works」「TOKEN_ELEVATION_TYPE」），所以答 3（Limited），连着的那个也给。安装包要管理员时靠它换。
+#   toks：primary_18、impersonation_18；toksec：linked（只有 64 位的问法对得上长度）；appc：各个 *_18，64 位九行，32 位七行（收窄的、装进应用容器的
+#   都跟着原来那个答 3；分两个令牌的真机上这几行没问过）
 chromium/plife.c	chromium/plife.windows-2025.txt	11	-luser32
 layered.c	layered/windows-2025.tsv	87	-luser32 -lgdi32
 afdrecv.c	afdrecv/windows-2025.tsv	85	-lws2_32 -lntdll
@@ -17,8 +22,10 @@ winscard.c	winscard/windows-2025.tsv	221	-lwinscard -ladvapi32
 chromium/closeport.c	chromium/closeport.windows-2025.txt	15	-
 chromium/deskparent.c	chromium/deskparent.windows-2025.txt	53	-luser32
 chromium/dupbits.c	chromium/dupbits.windows-2025.txt	266	-lntdll -ladvapi32
-chromium/htable.c	chromium/htable.windows-2025.txt	25	-lntdll
+chromium/htable.c	chromium/htable.windows-2025.txt	26	-lntdll
 chromium/job.c	chromium/job.windows-2025.txt	110	-lntdll
+chromium/lineage.c	chromium/lineage.windows-2025.txt	16	-ladvapi32 -lshell32
+deleting.c	deleting.windows-2025.txt	16	-
 chromium/objtype.c	chromium/objtype.windows-2025.txt	52	-lntdll -ladvapi32 -lws2_32
 chromium/packet.c	chromium/packet.windows-2025.txt	37	-luser32
 chromium/pgone.c	chromium/pgone.windows-2025.txt	61	-lntdll -lpsapi
@@ -39,10 +46,10 @@ chromium/secname5.c	chromium/secname5.windows-2025.txt	1	-lntdll -ladvapi32 -lps
 chromium/secname6.c	chromium/secname6.windows-2025.txt	17	-lntdll
 chromium/smd.c	chromium/smd.windows-2025.txt	93	-luser32
 chromium/sysmenu.c	chromium/sysmenu.windows-2025.txt	33	-luser32
-chromium/toks.c	chromium/toks.windows-2025.txt	216	-lntdll -ladvapi32
-chromium/toksec.c	chromium/toksec.windows-2025.txt	25	-lntdll -ladvapi32
+chromium/toks.c	chromium/toks.windows-2025.txt	214	-lntdll -ladvapi32
+chromium/toksec.c	chromium/toksec.windows-2025.txt	24	-lntdll -ladvapi32
 chromium/xdraw.c	chromium/xdraw.windows-2025.txt	24	-lgdi32 -luser32
-chromium/xdup.c	chromium/xdup.windows-2025.txt	50	-lntdll -ladvapi32
+chromium/xdup.c	chromium/xdup.windows-2025.txt	51	-lntdll -ladvapi32
 chromium/xgone.c	chromium/xgone.windows-2025.txt	16	-
 chromium/xmsg.c	chromium/xmsg.windows-2025.txt	114	-luser32
 chromium/zeroread.c	chromium/zeroread.windows-2025.txt	39	-
@@ -51,73 +58,167 @@ urgent.c	urgent/windows-2025.tsv	24	-lws2_32
 q_handed_pipe.c	handed_pipe/windows-2025.tsv	88	-ladvapi32
 q_lent_pipe.c	lent_pipe/windows-2025.tsv	63	-
 names.c	names/windows-2025.tsv	509	-lntdll
-chromium/appc.c	chromium/appc.windows-2025.txt	300	-ladvapi32
-glass.c	glass/windows-2025.tsv	61	-ldwmapi -lgdi32 -luser32
+chromium/appc.c	chromium/appc.windows-2025.txt	291	-ladvapi32
+glass.c	glass/windows-2025.tsv	62	-ldwmapi -lgdi32 -luser32
 chromium/loadlock.c	chromium/loadlock.windows-2025.txt	124	-
 regshare.c	regshare/windows-2025.tsv	48	-municode -ladvapi32
-reglink.c	reglink/windows-2025.tsv	45	-lntdll -ladvapi32
+reglink.c	reglink/windows-2025.tsv	46	-lntdll -ladvapi32
 wowreg.c	wowreg/windows-2025.tsv	226	-lntdll -ladvapi32
 wowreg.c	wowreg32/windows-2025.tsv	300	-m32 -lntdll -ladvapi32
-chromium/plife.c	small32/plife.windows-2025.txt	0	-m32 -luser32
-layered.c	small32/layered.windows-2025.txt	0	-m32 -luser32 -lgdi32
-afdrecv.c	small32/afdrecv.windows-2025.txt	0	-m32 -lws2_32 -lntdll
-connecting.c	small32/connecting.windows-2025.txt	0	-m32 -lws2_32
-firmware.c	small32/firmware.windows-2025.txt	0	-m32
+chromium/plife.c	small32/plife.windows-2025.txt	8	-m32 -luser32
+layered.c	small32/layered.windows-2025.txt	74	-m32 -luser32 -lgdi32
+afdrecv.c	small32/afdrecv.windows-2025.txt	85	-m32 -lws2_32 -lntdll
+connecting.c	small32/connecting.windows-2025.txt	9	-m32 -lws2_32
+firmware.c	small32/firmware.windows-2025.txt	27	-m32
 brand.c	small32/brand.windows-2025.txt	6	-m32
-net.c	small32/net.windows-2025.txt	0	-m32 -lws2_32 -liphlpapi -lntdll
-pipes.c	small32/pipes.windows-2025.txt	0	-m32
-rename.c	small32/rename.windows-2025.txt	0	-m32 -lntdll
-startup.c	small32/startup.windows-2025.txt	0	-m32
-sysreg.c	small32/sysreg.windows-2025.txt	0	-m32 -ladvapi32 -luser32 -lws2_32 -lshell32
-targets.c	small32/targets.windows-2025.txt	0	-m32
-wic.c	small32/wic.windows-2025.txt	0	-m32 -lole32 -loleaut32 -lwindowscodecs -lgdiplus -lshlwapi -ladvapi32 -lgdi32 -luuid
-winscard.c	small32/winscard.windows-2025.txt	0	-m32 -lwinscard -ladvapi32
-chromium/closeport.c	small32/closeport.windows-2025.txt	0	-m32
-chromium/deskparent.c	small32/deskparent.windows-2025.txt	0	-m32 -luser32
-chromium/dupbits.c	small32/dupbits.windows-2025.txt	0	-m32 -lntdll -ladvapi32
-chromium/htable.c	small32/htable.windows-2025.txt	0	-m32 -lntdll
-chromium/job.c	small32/job.windows-2025.txt	0	-m32 -lntdll
-chromium/objtype.c	small32/objtype.windows-2025.txt	0	-m32 -lntdll -ladvapi32 -lws2_32
-chromium/packet.c	small32/packet.windows-2025.txt	0	-m32 -luser32
-chromium/pgone.c	small32/pgone.windows-2025.txt	0	-m32 -lntdll -lpsapi
-chromium/ph.c	small32/ph.windows-2025.txt	0	-m32
-chromium/pipeinfo.c	small32/pipeinfo.windows-2025.txt	0	-m32 -lntdll
-chromium/pipemode.c	small32/pipemode.windows-2025.txt	0	-m32 -lntdll
-chromium/ptimes.c	small32/ptimes.windows-2025.txt	0	-m32 -lntdll
+net.c	small32/net.windows-2025.txt	282	-m32 -lws2_32 -liphlpapi -lntdll
+pipes.c	small32/pipes.windows-2025.txt	200	-m32
+rename.c	small32/rename.windows-2025.txt	95	-m32 -lntdll
+startup.c	small32/startup.windows-2025.txt	32	-m32
+sysreg.c	small32/sysreg.windows-2025.txt	155	-m32 -ladvapi32 -luser32 -lws2_32 -lshell32
+targets.c	small32/targets.windows-2025.txt	39	-m32
+wic.c	small32/wic.windows-2025.txt	185	-m32 -lole32 -loleaut32 -lwindowscodecs -lgdiplus -lshlwapi -ladvapi32 -lgdi32 -luuid
+winscard.c	small32/winscard.windows-2025.txt	222	-m32 -lwinscard -ladvapi32
+chromium/closeport.c	small32/closeport.windows-2025.txt	15	-m32
+chromium/deskparent.c	small32/deskparent.windows-2025.txt	52	-m32 -luser32
+chromium/dupbits.c	small32/dupbits.windows-2025.txt	266	-m32 -lntdll -ladvapi32
+chromium/htable.c	small32/htable.windows-2025.txt	27	-m32 -lntdll
+chromium/job.c	small32/job.windows-2025.txt	112	-m32 -lntdll
+chromium/lineage.c	chromium/lineage.windows-2025.txt	16	-m32 -ladvapi32 -lshell32
+deleting.c	deleting.windows-2025.txt	16	-m32
+chromium/objtype.c	small32/objtype.windows-2025.txt	52	-m32 -lntdll -ladvapi32 -lws2_32
+chromium/packet.c	small32/packet.windows-2025.txt	37	-m32 -luser32
+chromium/pgone.c	small32/pgone.windows-2025.txt	66	-m32 -lntdll -lpsapi
+chromium/ph.c	small32/ph.windows-2025.txt	134	-m32
+chromium/pipeinfo.c	small32/pipeinfo.windows-2025.txt	18	-m32 -lntdll
+chromium/pipemode.c	small32/pipemode.windows-2025.txt	32	-m32 -lntdll
+chromium/ptimes.c	small32/ptimes.windows-2025.txt	9	-m32 -lntdll
 chromium/samebase.c	small32/samebase.windows-2025.txt	6	-m32
-chromium/sdbits.c	small32/sdbits.windows-2025.txt	0	-m32 -ladvapi32
-chromium/secdirs.c	small32/secdirs.windows-2025.txt	0	-m32 -lntdll -ladvapi32
-chromium/secdup.c	small32/secdup.windows-2025.txt	0	-m32 -lntdll -ladvapi32
-chromium/secmap.c	small32/secmap.windows-2025.txt	0	-m32 -lntdll -ladvapi32
-chromium/secname.c	small32/secname.windows-2025.txt	0	-m32 -lntdll -ladvapi32 -lpsapi
-chromium/secname2.c	small32/secname2.windows-2025.txt	0	-m32 -lntdll -ladvapi32
-chromium/secname3.c	small32/secname3.windows-2025.txt	0	-m32 -lntdll -ladvapi32 -lpsapi
-chromium/secname4.c	small32/secname4.windows-2025.txt	0	-m32 -lntdll -ladvapi32
-chromium/secname5.c	small32/secname5.windows-2025.txt	0	-m32 -lntdll -ladvapi32 -lpsapi
-chromium/secname6.c	small32/secname6.windows-2025.txt	0	-m32 -lntdll
-chromium/smd.c	small32/smd.windows-2025.txt	0	-m32 -luser32
-chromium/sysmenu.c	small32/sysmenu.windows-2025.txt	0	-m32 -luser32
-chromium/toks.c	small32/toks.windows-2025.txt	0	-m32 -lntdll -ladvapi32
-chromium/toksec.c	small32/toksec.windows-2025.txt	0	-m32 -lntdll -ladvapi32
-chromium/xdraw.c	small32/xdraw.windows-2025.txt	0	-m32 -lgdi32 -luser32
-chromium/xdup.c	small32/xdup.windows-2025.txt	0	-m32 -lntdll -ladvapi32
-chromium/xgone.c	small32/xgone.windows-2025.txt	0	-m32
-chromium/xmsg.c	small32/xmsg.windows-2025.txt	0	-m32 -luser32
-chromium/zeroread.c	small32/zeroread.windows-2025.txt	0	-m32
-pipewait.c	small32/pipewait.windows-2025.txt	0	-m32 -ladvapi32
-urgent.c	small32/urgent.windows-2025.txt	0	-m32 -lws2_32
-q_handed_pipe.c	small32/q_handed_pipe.windows-2025.txt	0	-m32 -ladvapi32
-q_lent_pipe.c	small32/q_lent_pipe.windows-2025.txt	0	-m32
-names.c	small32/names.windows-2025.txt	0	-m32 -lntdll
-chromium/appc.c	small32/appc.windows-2025.txt	0	-m32 -ladvapi32
-glass.c	small32/glass.windows-2025.txt	0	-m32 -ldwmapi -lgdi32 -luser32
-regshare.c	small32/regshare.windows-2025.txt	0	-m32 -municode -ladvapi32
-reglink.c	small32/reglink.windows-2025.txt	0	-m32 -lntdll -ladvapi32
-wowmark.c	wowmark/windows-2025.tsv	0	-ladvapi32
-wowmark.c	wowmark32/windows-2025.tsv	0	-m32 -ladvapi32
-bits.c	bits/windows-2025.tsv	0	-lgdi32 -luser32
-bits.c	bits32/windows-2025.tsv	0	-m32 -lgdi32 -luser32
+chromium/sdbits.c	small32/sdbits.windows-2025.txt	49	-m32 -ladvapi32
+chromium/secdirs.c	small32/secdirs.windows-2025.txt	277	-m32 -lntdll -ladvapi32
+chromium/secdup.c	small32/secdup.windows-2025.txt	286	-m32 -lntdll -ladvapi32
+chromium/secmap.c	small32/secmap.windows-2025.txt	104	-m32 -lntdll -ladvapi32
+chromium/secname.c	small32/secname.windows-2025.txt	134	-m32 -lntdll -ladvapi32 -lpsapi
+chromium/secname2.c	small32/secname2.windows-2025.txt	14	-m32 -lntdll -ladvapi32
+chromium/secname3.c	small32/secname3.windows-2025.txt	11	-m32 -lntdll -ladvapi32 -lpsapi
+chromium/secname4.c	small32/secname4.windows-2025.txt	22	-m32 -lntdll -ladvapi32
+chromium/secname5.c	small32/secname5.windows-2025.txt	1	-m32 -lntdll -ladvapi32 -lpsapi
+chromium/secname6.c	small32/secname6.windows-2025.txt	17	-m32 -lntdll
+chromium/smd.c	small32/smd.windows-2025.txt	93	-m32 -luser32
+chromium/sysmenu.c	small32/sysmenu.windows-2025.txt	33	-m32 -luser32
+chromium/toks.c	small32/toks.windows-2025.txt	211	-m32 -lntdll -ladvapi32
+chromium/toksec.c	small32/toksec.windows-2025.txt	26	-m32 -lntdll -ladvapi32
+chromium/xdraw.c	small32/xdraw.windows-2025.txt	24	-m32 -lgdi32 -luser32
+chromium/xdup.c	small32/xdup.windows-2025.txt	51	-m32 -lntdll -ladvapi32
+chromium/xgone.c	small32/xgone.windows-2025.txt	15	-m32
+chromium/xmsg.c	small32/xmsg.windows-2025.txt	70	-m32 -luser32
+chromium/zeroread.c	small32/zeroread.windows-2025.txt	39	-m32
+pipewait.c	small32/pipewait.windows-2025.txt	36	-m32 -ladvapi32
+urgent.c	small32/urgent.windows-2025.txt	24	-m32 -lws2_32
+q_handed_pipe.c	small32/q_handed_pipe.windows-2025.txt	88	-m32 -ladvapi32
+q_lent_pipe.c	small32/q_lent_pipe.windows-2025.txt	63	-m32
+names.c	small32/names.windows-2025.txt	509	-m32 -lntdll
+chromium/appc.c	small32/appc.windows-2025.txt	253	-m32 -ladvapi32
+glass.c	small32/glass.windows-2025.txt	62	-m32 -ldwmapi -lgdi32 -luser32
+regshare.c	small32/regshare.windows-2025.txt	48	-m32 -municode -ladvapi32
+reglink.c	small32/reglink.windows-2025.txt	46	-m32 -lntdll -ladvapi32
+wowmark.c	wowmark/windows-2025.tsv	298	-ladvapi32
+wowmark.c	wowmark32/windows-2025.tsv	270	-m32 -ladvapi32
+bits.c	bits/windows-2025.tsv	73	-lgdi32 -luser32
+bits.c	bits32/windows-2025.tsv	72	-m32 -lgdi32 -luser32
 homes32/homes32.c	homes32/homes32.windows-2025.txt	16	-m32
 homes32/look32.c	homes32/look32.windows-2025.txt	7	-lpsapi
 hkcr.c	hkcr/windows-2025.tsv	432	-municode -ladvapi32 -lole32 -lshlwapi -luuid
 hkcr.c	hkcr32/windows-2025.tsv	432	-m32 -municode -ladvapi32 -lole32 -lshlwapi -luuid
+classes.c	classes.windows-2025.txt	182	-lntdll -ladvapi32
+classes.c	small32/classes.windows-2025.txt	461	-m32 -lntdll -ladvapi32
+fclasses.c	fclasses.windows-2025.txt	235	-lntdll -ladvapi32
+fclasses.c	small32/fclasses.windows-2025.txt	378	-m32 -lntdll -ladvapi32
+attrs.c	attrs.windows-2025.txt	112	-lntdll -ladvapi32
+attrs.c	small32/attrs.windows-2025.txt	151	-m32 -lntdll -ladvapi32
+dllat.c	small32/dllat.windows-2025.txt	10	-m32
+narrow.c	narrow/windows-2025.tsv	76	-lgdi32 -luser32
+narrow.c	narrow32/windows-2025.tsv	78	-m32 -lgdi32 -luser32
+shape.c	shape/windows-2025.tsv	25	-lgdi32 -luser32
+shape.c	shape32/windows-2025.tsv	23	-m32 -lgdi32 -luser32
+events.c	events/windows-2025.tsv	15	-lgdi32 -luser32
+events.c	events32/windows-2025.tsv	15	-m32 -lgdi32 -luser32
+focusgone.c	focusgone/windows-2025.tsv	11	-luser32
+focusgone.c	focusgone32/windows-2025.tsv	11	-m32 -luser32
+palette.c	palette/windows-2025.tsv	123	-lgdi32 -luser32
+palette.c	palette32/windows-2025.tsv	123	-m32 -lgdi32 -luser32
+affinity.c	affinity/windows-2025.tsv	15	-luser32
+affinity.c	affinity32/windows-2025.tsv	15	-m32 -luser32
+glyphs/sbix.c	glyphs/sbix.windows-2025.tsv	111	-ldwrite
+glyphs/families.c	glyphs/families.windows-2025.tsv	124	-ldwrite -lgdi32 -ladvapi32 -luser32
+glyphs/gdipic.c	glyphs/gdipic.windows-2025.tsv	26	-lgdi32 -luser32
+glyphs/seen.c	glyphs/seen.windows-2025.tsv	74	-ldwrite -lgdi32 -luser32 -lole32 -lwindowscodecs -luuid
+context.c	context/windows-2025.tsv	329	-
+context.c	context32/windows-2025.tsv	405	-m32
+threads.c	threads/windows-2025.tsv	73	-
+threads.c	threads32/windows-2025.tsv	74	-m32
+threads-large.c	threads-large/windows-2025.tsv	6	-m32 -Wl,--large-address-aware
+wparams.c	wparams/windows-2025.tsv	284	-luser32
+wparams.c	wparams32/windows-2025.tsv	332	-m32 -luser32
+gdirace.c	gdirace/windows-2025.tsv	24	-lgdi32 -luser32
+gdirace.c	gdirace32/windows-2025.tsv	24	-m32 -lgdi32 -luser32
+paletteuse.c	paletteuse/windows-2025.tsv	72	-lgdi32 -luser32
+paletteuse.c	paletteuse32/windows-2025.tsv	72	-m32 -lgdi32 -luser32
+again.c	again/windows-2025.tsv	51	-luser32
+again.c	again32/windows-2025.tsv	51	-m32 -luser32
+limit.c	limit.windows-2025.txt	385	-lntdll
+limit.c	small32/limit.windows-2025.txt	398	-m32 -lntdll
+nolen.c	nolen.windows-2025.txt	209	-lntdll -ladvapi32
+nolen.c	small32/nolen.windows-2025.txt	434	-m32 -lntdll -ladvapi32
+glyphs/mono.c	glyphs/mono.windows-2025.tsv	118	-ldwrite -lgdi32 -luser32 -lole32 -luuid
+glyphs/broken.c	glyphs/broken.windows-2025.tsv	14	-ldwrite -luuid
+filetypes.c	filetypes/windows-2025.tsv	331	-ladvapi32
+chromium/xthread.c	chromium/xthread.windows-2025.txt	31	-lntdll
+chromium/xthread.c	small32/xthread.windows-2025.txt	31	-m32 -lntdll
+chromium/envblock.c	chromium/envblock.windows-2025.txt	30	-ladvapi32 -luserenv
+manywin.c	manywin/windows-2025.tsv	15	-luser32
+manywin.c	manywin/windows-2025.tsv	15	-m32 -luser32
+kmt.c	kmt/windows-2025.tsv	51	-lgdi32
+kmt.c	small32/kmt.windows-2025.txt	51	-m32 -lgdi32
+dcmem.c	dcmem/windows-2025.tsv	65	-lgdi32 -luser32
+dcmem.c	small32/dcmem.windows-2025.txt	65	-m32 -lgdi32 -luser32
+chromium/req.c	chromium/req.windows-2025.txt	29	-
+chromium/req.c	small32/req.windows-2025.txt	29	-m32
+nesting.c	nesting/windows-2025.tsv	20	-luser32
+nesting.c	nesting32/windows-2025.tsv	20	-m32 -luser32
+activating.c	activating/windows-2025.tsv	185	-luser32
+activating.c	activating32/windows-2025.tsv	185	-m32 -luser32
+scrollpage.c	scrollpage/windows-2025.tsv	59	-luser32 -lgdi32
+clientsmall.c	clientsmall/windows-2025.tsv	441	-lgdi32 -luser32
+richsmall.c	richsmall/windows-2025.tsv	12	-lgdi32 -luser32
+staticimage.c	staticimage/windows-2025.tsv	8	-lgdi32 -luser32
+staticimage.c	staticimage32/windows-2025.tsv	8	-m32 -lgdi32 -luser32
+movepaint.c	movepaint/windows-2025.tsv	506	-lgdi32 -luser32
+updateclip.c	updateclip/windows-2025.tsv	12	-lgdi32 -luser32
+repaint.c	repaint/windows-2025.tsv	429	-lgdi32 -luser32
+mixpaint.c	mixpaint/windows-2025.tsv	147	-lgdi32 -luser32
+ncclip.c	ncclip/windows-2025.tsv	258	-lgdi32 -luser32
+reshape.c	reshape/windows-2025.tsv	183	-lgdi32 -luser32
+scrollsmall.c	scrollsmall/windows-2025.tsv	306	-lgdi32 -luser32
+ctlbytes.c	ctlbytes/windows-2025.tsv	86	-lgdi32 -luser32
+ctlbytes.c	ctlbytes32/windows-2025.tsv	87	-m32 -lgdi32 -luser32
+ownpicture.c	ownpicture/windows-2025.tsv	6	-lgdi32 -luser32
+ownpicture.c	ownpicture32/windows-2025.tsv	6	-m32 -lgdi32 -luser32
+gdipalpha.c	gdipalpha/windows-2025.tsv	17	-lgdiplus -lgdi32 -luser32
+spacemix.c	spacemix.windows-2025.txt	66	-
+spacemix.c	small32/spacemix.windows-2025.txt	66	-m32
+direction.c	direction/windows-2025.tsv	10	-lntdll
+sizes.c	sizes/windows-2025.tsv	57	-
+sizes.c	sizes32/windows-2025.tsv	97	-m32
+sizes.c	sizes-large/windows-2025.tsv	79	-m32 -Wl,--large-address-aware
+stopping.c	stopping/windows-2025.tsv	33	-luser32
+stopping.c	stopping32/windows-2025.tsv	33	-m32 -luser32
+nestend.c	nestend/windows-2025.tsv	11	-luser32
+nestend.c	nestend/windows-2025.tsv	11	-m32 -luser32
+bitmaprace.c	bitmaprace/windows-2025.tsv	3	-lgdi32 -luser32
+bitmaprace.c	bitmaprace/windows-2025.tsv	3	-m32 -lgdi32 -luser32
+highhalf.c	highhalf/windows-2025.tsv	35	-lntdll -luser32 -lgdi32
+wgl.c	wgl.windows-2025.txt	51	-lopengl32 -lgdi32 -luser32
+wgl.c	small32/wgl.windows-2025.txt	51	-m32 -lopengl32 -lgdi32 -luser32
+zerobits.c	zerobits/windows-2025.tsv	244	-lntdll
+zerobits.c	zerobits/windows-2025.tsv	175	-m32 -lntdll

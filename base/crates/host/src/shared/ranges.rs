@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! 窗口句柄的段（[`base_nt::window::Range`]），放在共用的表（[`super::Shared`]）最后三页。
+//! 窗口句柄的段（[`base_nt::window::Range`]），放在共用的表（[`super::Shared`]）最后几页。
 //!
 //! 真 Windows 上窗口句柄整个桌面一份，一个进程拿着另一个进程的窗口句柄照样能问（文档「IsWindow」「GetWindowThreadProcessId」，
 //! tools/nt-answers/firefox/xwin.c）。底座每个进程自己一张窗口表，所以句柄的低 16 位分成段，谁占了哪段记在这里：
@@ -7,19 +7,24 @@
 //!
 //! - 前面 [`BLOCKS`] 个字，一段一个：低 16 位是占着它的槽加一（0 是没人占），第 32 到 47 位是这个人的句柄高 16 位从几往后数；
 //! - 后面一个槽一个字：那个槽的 Mac 进程号；
-//! - 再一个字：线程号发到第几批了（[`base_nt::thread::ids_from`]，整个系统不重）。
+//! - 再一个字：线程号发到第几批了（[`base_nt::thread::ids_from`]，整个系统不重）；
+//! - 再从整页起，一批线程号半个字（4 个字节）：领了它的 Mac 进程号（0 是没人领过）。拿着一个线程号就知道该问哪个进程，
+//!   没发过的、自己进程里已经没了的马上答得出（文档「OpenThread」；一个个进程去问，十二个进程时要 175 微秒）。
 //!
 //! 占段拿表锁，看是谁的不拿。占着的人没了（槽的锁没了），段就能给别人，高 16 位往后挪一截，旧句柄不会指着新窗口。
 
 use super::{Shared, SLOTS};
 use base_nt::window::{Range, BLOCKS};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
-/// 占三页
-pub(super) const ROOM: usize = 3 * 4096;
+/// 前面几样占三页，后面是线程号归谁
+pub(super) const ROOM: usize = 3 * 4096 + THREAD_BATCHES as usize * 4;
 const PROCESSES_AT: usize = super::RANGES_AT + BLOCKS.next_multiple_of(8) * 8;
 const THREADS_AT: usize = PROCESSES_AT + SLOTS * 8;
-const _: () = assert!(THREADS_AT + 8 <= super::RANGES_AT + ROOM && SLOTS < OWNER as usize);
+/// 第几批线程号是谁领的。没碰过的页不占地方
+const TAKERS_AT: usize = super::RANGES_AT + 3 * 4096;
+const _: () = assert!(THREADS_AT + 8 <= TAKERS_AT && SLOTS < OWNER as usize);
+const _: () = assert!(TAKERS_AT + THREAD_BATCHES as usize * 4 == super::SIZE);
 
 /// 一段的字里占着它的槽加一；放开了、以前有人占过的（[`FREED`]）；高 16 位从几往后数
 const OWNER: u64 = 0xffff;
@@ -30,7 +35,7 @@ const USES_AT: u32 = 32;
 /// 线程号从这里起：进程号是 Mac 的进程号（不到十万）乘 4，都在它下面，不会重
 const FIRST_THREAD: u64 = 0x8_0000;
 /// 发多少批以后从头来：转了一圈还活着的线程才可能重
-const THREAD_BATCHES: u64 = 1 << 16;
+pub(super) const THREAD_BATCHES: u64 = 1 << 16;
 
 /// 段换人时高 16 位往后挪多少：一格平常用不到这么多次
 const STEP: u16 = 0x40;
@@ -57,11 +62,32 @@ pub(super) fn claim_in(shared: Option<&Shared>) -> Option<Range> {
 /// 一批线程号从哪开始；共用的表打不开的答 None
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 pub(crate) fn thread_ids() -> Option<u64> {
-    let batch = super::shared()?.word(THREADS_AT).fetch_add(1, Ordering::Relaxed);
-    Some(FIRST_THREAD + batch % THREAD_BATCHES * 4 * base_nt::thread::IDS_AT_ONCE)
+    Some(super::shared()?.take_threads(std::process::id()))
 }
+/// 一批占多少个号
+const BATCH: u64 = 4 * base_nt::thread::IDS_AT_ONCE;
 
 impl Shared {
+    /// Mac 进程 `mac` 领一批线程号，答从哪开始
+    pub(super) fn take_threads(&self, mac: u32) -> u64 {
+        let batch = self.word(THREADS_AT).fetch_add(1, Ordering::Relaxed) % THREAD_BATCHES;
+        // 号交出去以前先写上是谁的
+        self.taker(batch).store(mac, Ordering::Release);
+        FIRST_THREAD + batch * BATCH
+    }
+
+    /// 线程号 `id` 是哪个进程（Mac 的进程号）领的；没发过的答 None。领的人可能已经没了，线程也可能已经结束，去问它就知道
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    pub(crate) fn thread_taker(&self, id: u64) -> Option<u32> {
+        let batch = id.checked_sub(FIRST_THREAD)? / BATCH;
+        (batch < THREAD_BATCHES).then(|| self.taker(batch).load(Ordering::Acquire)).filter(|&mac| mac != 0)
+    }
+
+    fn taker(&self, batch: u64) -> &AtomicU32 {
+        // 安全：batch 小于 THREAD_BATCHES，在映射的 SIZE 个字节里、4 字节对齐（上面的 const 查过），映射一直在
+        unsafe { &*self.base.add(TAKERS_AT + batch as usize * 4).cast::<AtomicU32>() }
+    }
+
     fn range(&self, block: usize) -> &AtomicU64 {
         self.word(super::RANGES_AT + block * 8)
     }

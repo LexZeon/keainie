@@ -1,0 +1,11 @@
+Direction/get_context	00000000 stack=1 spilled=0
+Direction/get_context	info_direction=1
+Direction/queued	000000c0 ran=1
+Direction/create_thread	00000000 wait=0
+Direction/allocate	00000000 given=1 size=100000
+Direction/free	00000000
+Direction/thread_returns	wait=0 code=7
+Direction/thread_exits	wait=0 code=7
+Direction/thread_ends_itself	wait=0 code=7
+Direction/thread_calls_then_returns	wait=0 code=7
+END	ok

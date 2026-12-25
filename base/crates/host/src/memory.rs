@@ -209,6 +209,9 @@ impl ProgramMemory {
                     let mut ours: libc::sigaction = std::mem::zeroed();
                     ours.sa_sigaction = on_fault as extern "C" fn(_, _, _) as usize;
                     ours.sa_flags = libc::SA_SIGINFO | libc::SA_ONSTACK;
+                    // 挂起它的信号等交完异常再来：那时现场才是程序的（见 [`on_fault`]）
+                    libc::sigemptyset(&mut ours.sa_mask);
+                    libc::sigaddset(&mut ours.sa_mask, libc::SIGUSR2);
                     let mut before = std::mem::zeroed();
                     assert_eq!(libc::sigaction(signal, &ours, &mut before), 0);
                     before
@@ -303,16 +306,41 @@ fn helped(pc: u64, at: u64, write: bool) -> Help {
     };
     // Windows 代码出的错，要先换回 Mac 这一侧，才能用 Mac 的系统函数
     #[cfg(target_arch = "x86_64")]
-    return crate::thread::on_mac_side(|thread| help(&|at| thread.and_then(|t| t.grow_stack(at))));
+    return crate::thread::on_mac_side(|thread| {
+        // 本来就在 Mac 这一侧（系统调用正往程序的栈上写）：也是这条线程的栈。`_resetstkoflw` 给正用着的那页加上保护，
+        // 头一个碰它的常是这次调用自己写答案（threads.c 的 `*_guarded`）
+        let thread = thread.or_else(crate::thread::host_thread);
+        help(&|at| thread.and_then(|t| t.grow_stack(at)))
+    });
     #[cfg(not(target_arch = "x86_64"))]
     help(&|_| None)
 }
 
+/// 断点的陷阱号（Intel 手册卷 3「Exception and Interrupt Reference」）
+#[cfg(target_arch = "x86_64")]
+const BREAKPOINT: u16 = 3;
+
+/// 出错和挂起线程的信号（SIGUSR2，[`crate::suspend`]）可能同时到。Mac 先给一个摆好现场，再给另一个摆，后摆的先跑，它看到的现场是
+/// 前一个的入口（[`crate::suspend::is_entry`]），不是程序。出错的在前时，挂起的先挡着（`sa_mask`）；挂起的在前时，出错的这一回
+/// 什么都不做：前一个跑完，回到程序那条指令上，会再错一次（tools/nt-answers/stopping.c 的 `faulting*`）。断点不会再错：
+/// 停下时指令指针已经越过 int3，记一笔，让前一个先退回去（[`crate::suspend::broke`]）。只认那一个地址：
+/// 在信号处理里真的错了的照原来的办，不会原地打转
 extern "C" fn on_fault(signal: c_int, info: *mut libc::siginfo_t, context: *mut c_void) {
     // 安全：带 SA_SIGINFO 时，第三个参数就是出错线程的 ucontext_t，改了它，返回时就从新的地方接着跑
     unsafe {
         let scene = &*context.cast::<libc::ucontext_t>();
         let machine = &mut *scene.uc_mcontext;
+        #[cfg(target_arch = "x86_64")]
+        let pc = machine.__ss.__rip;
+        #[cfg(target_arch = "aarch64")]
+        let pc = machine.__ss.__pc;
+        if crate::suspend::is_entry(pc) {
+            #[cfg(target_arch = "x86_64")]
+            if signal == libc::SIGTRAP && machine.__es.__trapno == BREAKPOINT {
+                crate::suspend::broke();
+            }
+            return;
+        }
         #[cfg(target_arch = "x86_64")]
         let shift = crate::wow::float_shift(scene.uc_mcsize);
         #[cfg(target_arch = "x86_64")]
@@ -413,7 +441,6 @@ fn pass_on(signal: c_int, info: *mut libc::siginfo_t, context: *mut c_void, pc: 
 #[cfg(target_arch = "x86_64")]
 fn trap(signal: c_int, info: &libc::siginfo_t, machine: &mut libc::__darwin_mcontext64, shift: usize) -> Option<bool> {
     use base_nt::Status;
-    const BREAKPOINT: u16 = 3;
     const GENERAL_PROTECTION: u16 = 13;
     // libc 这个版本没有它：macOS 的 <sys/signal.h> 里整数除以零是 7
     const FPE_INTDIV: c_int = 7;

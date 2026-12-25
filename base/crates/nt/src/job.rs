@@ -51,8 +51,8 @@ const END_OF_JOB: u32 = 6;
 pub const PORT: u32 = 7;
 const ACCOUNTING_AND_IO: u32 = 8;
 const EXTENDED_LIMITS: u32 = 9;
-/// 文档里最后一个是 JobObjectNetRateControlInformation（32）；中间没有公开的也有
-const LAST_CLASS: u32 = 49;
+/// 文档里最后一个是 JobObjectNetRateControlInformation（32）；中间、后面没有公开的真 Windows 2025 也认（tools/nt-answers/nolen.c 的 job_*）
+const LAST_CLASS: u32 = 52;
 
 /// 文档「JOBOBJECT_ASSOCIATE_COMPLETION_PORT」：发给完成端口的几种
 const ACTIVE_PROCESS_ZERO: u32 = 4;

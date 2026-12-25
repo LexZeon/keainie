@@ -1,0 +1,25 @@
+Events/top	hook=1,777 create: o:8000:0:0 show: o:8002:0:0 fore: o:3:0:0 o:8005:-4:0 move: o:800b:0:0 size: o:800b:0:0 same: - lift: D:8004:-4:0 topmost: D:8004:-4:0 text: o:800c:0:0 sametext: o:800c:0:0 style: - frame: o:800b:0:0 region: o:800b:0:0 o:800b:0:0 off: 0:8005:-4:0 o:800a:0:0 on: o:800a:0:0
+Events/top_state	 min: o:8004:0:0 D:8004:-4:0 o:800b:0:0 o:16:0:0 t:3:0:0 t:8005:-4:0 restore: o:8004:0:0 D:8004:-4:0 o:3:0:0 o:8005:-4:0 o:800b:0:0 o:17:0:0 max: o:800b:0:0 restore: o:800b:0:0 hide: o:8003:0:0 t:3:0:0 t:8005:-4:0 movehidden: o:800b:0:0 texthidden: o:800c:0:0 destroy: o:8001:0:0 popup: o:8000:0:0 o:8002:0:0 o:3:0:0 o:8005:-4:0 gone: o:8003:0:0 t:3:0:0 D:8004:-4:0 t:8005:-4:0 o:8001:0:0
+Events/kid	 fore: - create: k:8000:0:0 k:8002:0:0 focus: k:8005:-4:0 move: k:800b:0:0 text: k:800c:0:0 off: 0:8005:-4:0 k:800a:0:0 on: k:800a:0:0 capture: k:8:0:0 release: k:9:0:0 second: o:8000:0:0 o:8002:0:0 lift: - parent: k:8003:0:0 k:800f:0:0 k:800b:0:0 k:8002:0:0 back: k:8003:0:0 k:800f:0:0 k:800b:0:0 k:8002:0:0 movetop: t:800b:0:0 hide: k:8003:0:0 show: k:8002:0:0 caret: k:8000:-8:0 showcaret: k:800b:-8:0 k:8002:-8:0 caretpos: k:800b:-8:0 hidecaret: k:8003:-8:0 nocaret: k:8001:-8:0 destroy: o:8003:0:0 o:8001:0:0 destroy: k:8003:0:0 k:8001:0:0
+Events/scroll	 bar: t:8004:0:0 t:800b:0:0 range: t:800e:-5:0 pos: t:800e:-5:0 same: t:800e:-5:0 quiet: - hide: t:8004:0:0 t:800b:0:0 scroll: -
+Events/button	 create: [Button]:8000:0:0 [Button]:8002:0:0 focus: [Button]:8005:-4:0 check: k:800a:-4:0 same: - click: k:8:0:0 k:800a:-4:0 k:800a:-4:0 k:800a:-4:0 k:9:0:0 push: k:800a:-4:0 gone: k:8003:0:0 k:800a:-4:0 t:8005:-4:0 k:8001:0:0
+Events/listbox	 create: [ListBox]:8000:0:0 [ListBox]:8002:0:0 focus: [ListBox]:8005:-4:0 [ListBox]:8005:-4:1 add: k:8000:-4:1 add: k:8000:-4:2 select: k:8005:-4:2 k:8006:-4:2 delete: k:8001:-4:1 gone: k:8003:0:0 t:8005:-4:0 k:8001:0:0
+Events/edit	 create: [Edit]:800e:-4:0 [Edit]:8000:0:0 [Edit]:8002:0:0 focus: [Edit]:8005:-4:0 [Edit]:8000:-8:0 [Edit]:800b:-8:0 [Edit]:8002:-8:0 text: k:800e:-4:0 k:8003:-8:0 k:8002:-8:0 char: k:8003:-8:0 k:800b:-8:0 k:8002:-8:0 k:800e:-4:0 select: k:8003:-8:0 k:800b:-8:0 k:8002:-8:0 gone: k:8003:0:0 k:8003:-8:0 k:8001:-8:0 t:8005:-4:0 k:8001:0:0
+Events/menubar	 set: t:8004:0:0 t:800b:0:0 gray: - check: - draw: t:800b:0:0 off: t:8004:0:0 t:800b:0:0
+Events/tree	 create: o:8000:0:0 k:8000:0:0 f:8000:0:0 move: k:800b:0:0 hide: - show: o:8002:0:0 destroy: o:8003:0:0 o:8001:0:0
+Events/loop_menu	 popup: t:8:0:0 t:4:0:0 D:8004:-4:0 t:9:0:0 t:5:0:0
+Events/loop_move	 move: t:a:0:0 t:19:0:10 t:8:0:0 t:9:0:0 t:800b:0:0 t:b:0:0
+Events/loop_dialog	 dialog: 0:8005:-4:0 t:800a:0:0 o:8000:0:0 o:3:0:0 o:8005:-4:0 o:8002:0:0 t:800a:0:0 o:8003:0:0 t:3:0:0 t:8005:-4:0 o:11:0:0 o:8001:0:0
+Events/when	 after: - send: <sent> status=400040 wait=0 - peek=1: - next=1,406: - badpeek=0: - sleep: - keys=0: - get=1,113: t:800c:0:0 t:800c:0:0 time=1 same=1
+Events/threads	 bythread: t:800c:0:0 own: t:800c:-4:9 there=0,6 still: t:800c:0:0 both=2 last=1 left=1,1 gone=1,0,6
+Events/errors	 order=0,1426 noproc=0,1427 nomodule=0,1428 nomodule_own=0,1428 incontext=1,0 flags=0,1004 flags8=1,777 skip=1,777 thread=0,1444 process=1,777 mismatch=1,777 both=1,777 zero=1,777 huge=1,777 unhook=0,6,0,6 notify=777,777,777 there=0,777
+Events/incontext	hook=1 at_once: t:800c:0:0 thread: t:800c:0:0 un=1
+Events/skip	 ownthread: - notify: - ownprocess: -
+Events/unhook_inside_0	 un=1 first=0 second=1 added=0 then=0,3,1
+Events/unhook_inside_1	 un=1 first=0 second=1 added=0 then=0,3,1
+Events/notify_at_once	 good=1,1,777 bad=0,0,1400 null=0,0,1400 gone=0,0,1400 message=0,0,1400 desktop=0,1,777 messageonly=1,1,777 broadcast=0,0,1400 one=0,0,1400 hidden=1,1,777
+Events/notify_at_once_thread	 good=me bad=- null=- gone=- message=- desktop=other messageonly=me low=-,0,0,1400 broadcast=- one=- hidden=me
+Events/notify_later	 good=1,1,777 bad=0,0,1400 null=0,0,1400 gone=0,0,1400 message=0,0,1400 desktop=0,1,777 messageonly=1,1,777 broadcast=0,0,1400 one=0,0,1400 hidden=1,1,777
+Events/notify_later_thread	 good=me bad=- null=- gone=- message=- desktop=other messageonly=me low=-,0,0,1400 broadcast=- one=- hidden=me
+Events/child	hook=1,777 theirs: f:800c:0:0! mine: -
+Events/abroad	hook=1,777 text: f:800c:0:0! move: f:800b:0:0! hide: f:8003:0:0! notify: f:800e:-4:3! mine: - theirs=0,1,777,them thread=1,777 text: f:800c:0:0! all=1,777 text: f:800c:0:0! dead=1,777

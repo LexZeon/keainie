@@ -59,9 +59,20 @@ impl Reach {
 }
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
-    /// 窗口 `hwnd` 和跟着的子窗口在 `region`（屏幕坐标）里的都照 `how` 标上
+    /// 窗口 `hwnd` 和跟着的子窗口在 `region`（屏幕坐标）里的都照 `how` 标上。要画的伸在父窗口外面的不算，挪进来也不补；整个客户区都要画的
+    /// 照旧是整个（真 Windows 2025 的 `UpdateClip/part_outside`、`part_moved_in`、`cut_moved_in`）
     fn mark(&self, hwnd: u32, region: &Region, how: Mark, reach: Reach) {
-        self.mark_within(hwnd, region, None, how, reach);
+        let rects = self.windows.with(u64::from(hwnd), |w| (w.window, w.client));
+        let Some((window, client)) = rects else { return };
+        let part = match self.inside_parents(hwnd, offset(&window, -client.left, -client.top)) {
+            Some(seen) if matches!(how, Mark::Paint { .. }) => {
+                let whole = Region::rect(client).combine(region, RGN_DIFF).is_some_and(|left| left.is_empty());
+                let seen = Region::rect(offset(&seen, client.left, client.top));
+                (!whole).then(|| region.combine(&seen, RGN_AND)).flatten()
+            }
+            _ => None,
+        };
+        self.mark_within(hwnd, part.as_ref().unwrap_or(region), None, how, reach);
     }
 
     /// 同 [`Calls::mark`]，窗口只有 `seen`（屏幕坐标）里的露在外面，别的被外面几层的客户区裁掉了；None 是没有外面几层

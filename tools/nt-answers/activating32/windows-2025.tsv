@@ -1,0 +1,185 @@
+Activating/show_0	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/b(b) b:SET0/ac(b) | active=b focus=b
+Activating/active_0	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/b(b) b:SET0/ac(b) | active=b focus=b
+Activating/foreground_0	a:NC0(a) a:ACT0(a) b:NC1(a) b:ACT1(a) a:KILL0/b(b) b:SET0/a(b) | active=b focus=b
+Activating/focus_child_0	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/b(b) b:SET0/ac(b) | b:KILL0/bc(bc) bc:SET0/b(bc) active=b focus=bc
+Activating/focus_self_0	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/b(b) b:SET0/ac(b) | b:KILL0/b(b) b:SET0/b(b) active=b focus=b
+Activating/pos_0	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/b(b) b:SET0/ac(b) | active=b focus=b
+Activating/restore_0	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/b(b) b:SET0/ac(b) | b:ACT1(b) | active=b focus=b
+Activating/minimized_0	a:NC0(ac) a:ACT0(ac) b:NC200001(ac) b:ACT200001(ac) | ac:KILL0/0(0) active=b focus=0
+Activating/active_min_0	a:NC0(ac) a:ACT0(ac) b:NC200001(ac) b:ACT200001(ac) | ac:KILL0/0(0) active=b focus=0
+Activating/disabled_0	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/b(b) b:SET0/ac(b) active=b focus=b
+Activating/hidden_0	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/b(b) b:SET0/ac(b) | active=b focus=b
+Activating/from_none_0	ac:KILL0/0(0) a:NC0(0) a:ACT0(0) b:NC1(0) b:ACT1(0) b:SET0/0(b) | active=b focus=b
+Activating/again_0	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/b(b) b:SET0/ac(b) | active=b focus=0
+Activating/back_0	a:NC0(a) a:ACT0(a) b:NC1(a) b:ACT1(a) a:KILL0/b(b) b:SET0/a(b) | active=b focus=b
+Activating/show_1	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/b(b) b:SET0/ac(b) active=b focus=b
+Activating/active_1	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/b(b) b:SET0/ac(b) active=b focus=b
+Activating/foreground_1	a:NC0(a) a:ACT0(a) b:NC1(a) b:ACT1(a) | a:KILL0/b(b) b:SET0/a(b) active=b focus=b
+Activating/focus_child_1	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/bc(bc) bc:SET0/ac(bc) active=b focus=bc
+Activating/focus_self_1	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/b(b) b:SET0/ac(b) active=b focus=b
+Activating/pos_1	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/b(b) b:SET0/ac(b) active=b focus=b
+Activating/restore_1	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/b(b) b:SET0/ac(b) b:ACT1(b) | active=b focus=b
+Activating/minimized_1	a:NC0(ac) a:ACT0(ac) b:NC200001(ac) b:ACT200001(ac) | ac:KILL0/0(0) active=b focus=0
+Activating/active_min_1	a:NC0(ac) a:ACT0(ac) b:NC200001(ac) b:ACT200001(ac) | ac:KILL0/0(0) active=b focus=0
+Activating/disabled_1	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/b(b) b:SET0/ac(b) active=b focus=b
+Activating/hidden_1	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/b(b) b:SET0/ac(b) active=b focus=b
+Activating/from_none_1	ac:KILL0/0(0) a:NC0(0) a:ACT0(0) b:NC1(0) b:ACT1(0) | active=b focus=0
+Activating/again_1	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/b(b) b:SET0/ac(b) active=b focus=0
+Activating/back_1	a:NC0(a) a:ACT0(a) b:NC1(a) b:ACT1(a) | a:KILL0/b(b) b:SET0/a(b) active=b focus=b
+Activating/show_2	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) | active=b focus=bc
+Activating/active_2	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) | active=b focus=bc
+Activating/foreground_2	a:NC0(a) a:ACT0(a) b:NC1(a) b:ACT1(a) a:KILL0/bc(bc) bc:SET0/a(bc) | active=b focus=bc
+Activating/focus_child_2	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) | bc:KILL0/bc(bc) bc:SET0/bc(bc) active=b focus=bc
+Activating/focus_self_2	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) | bc:KILL0/b(b) b:SET0/bc(b) active=b focus=b
+Activating/pos_2	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) | active=b focus=bc
+Activating/restore_2	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) | bc:KILL0/b(b) b:SET0/bc(b) b:ACT1(b) b:KILL0/bc(bc) bc:SET0/b(bc) | active=b focus=bc
+Activating/minimized_2	a:NC0(ac) a:ACT0(ac) b:NC200001(ac) b:ACT200001(ac) | ac:KILL0/0(0) active=b focus=0
+Activating/active_min_2	a:NC0(ac) a:ACT0(ac) b:NC200001(ac) b:ACT200001(ac) | ac:KILL0/0(0) active=b focus=0
+Activating/disabled_2	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/b(b) b:SET0/ac(b) active=b focus=b
+Activating/hidden_2	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) | active=b focus=bc
+Activating/from_none_2	ac:KILL0/0(0) a:NC0(0) a:ACT0(0) b:NC1(0) b:ACT1(0) bc:SET0/0(bc) | active=b focus=bc
+Activating/again_2	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) | active=b focus=0
+Activating/back_2	a:NC0(a) a:ACT0(a) b:NC1(a) b:ACT1(a) a:KILL0/bc(bc) bc:SET0/a(bc) | active=b focus=bc
+Activating/show_3	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/0(0) | active=b focus=0
+Activating/active_3	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/0(0) | active=b focus=0
+Activating/foreground_3	a:NC0(a) a:ACT0(a) b:NC1(a) b:ACT1(a) a:KILL0/0(0) | active=b focus=0
+Activating/focus_child_3	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/0(0) | bc:SET0/0(bc) active=b focus=bc
+Activating/focus_self_3	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/0(0) | b:SET0/0(b) active=b focus=b
+Activating/pos_3	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/0(0) | active=b focus=0
+Activating/restore_3	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/0(0) | b:SET0/0(b) b:ACT1(b) b:KILL0/0(0) | active=b focus=0
+Activating/minimized_3	a:NC0(ac) a:ACT0(ac) b:NC200001(ac) b:ACT200001(ac) ac:KILL0/0(0) | active=b focus=0
+Activating/active_min_3	a:NC0(ac) a:ACT0(ac) b:NC200001(ac) b:ACT200001(ac) ac:KILL0/0(0) | active=b focus=0
+Activating/disabled_3	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/0(0) | active=b focus=0
+Activating/hidden_3	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/0(0) | active=b focus=0
+Activating/from_none_3	ac:KILL0/0(0) a:NC0(0) a:ACT0(0) b:NC1(0) b:ACT1(0) | active=b focus=0
+Activating/again_3	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/0(0) | active=b focus=0
+Activating/back_3	a:NC0(a) a:ACT0(a) b:NC1(a) b:ACT1(a) a:KILL0/0(0) | active=b focus=0
+Activating/show_4	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) b:NC0(ac) b:ACT0(ac) a:NC1(ac) a:ACT1(ac) ac:KILL0/a(a) a:SET0/ac(a) | active=a focus=a
+Activating/active_4	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) b:NC0(ac) b:ACT0(ac) a:NC1(ac) a:ACT1(ac) ac:KILL0/a(a) a:SET0/ac(a) | active=a focus=a
+Activating/foreground_4	a:NC0(a) a:ACT0(a) b:NC1(a) b:ACT1(a) b:NC0(a) b:ACT0(a) a:NC1(a) a:ACT1(a) | active=a focus=a
+Activating/focus_child_4	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) b:NC0(ac) b:ACT0(ac) a:NC1(ac) a:ACT1(ac) ac:KILL0/a(a) a:SET0/ac(a) | active=a focus=a
+Activating/focus_self_4	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) b:NC0(ac) b:ACT0(ac) a:NC1(ac) a:ACT1(ac) ac:KILL0/a(a) a:SET0/ac(a) | active=a focus=a
+Activating/pos_4	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) b:NC0(ac) b:ACT0(ac) a:NC1(ac) a:ACT1(ac) ac:KILL0/a(a) a:SET0/ac(a) | active=a focus=a
+Activating/restore_4	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) b:NC0(ac) b:ACT0(ac) a:NC1(ac) a:ACT1(ac) ac:KILL0/a(a) a:SET0/ac(a) | a:NC0(a) a:ACT0(a) b:NC1(a) b:ACT1(a) b:NC0(a) b:ACT0(a) a:NC1(a) a:ACT1(a) | b:ACT1(a) | active=a focus=a
+Activating/minimized_4	a:NC0(ac) a:ACT0(ac) b:NC200001(ac) b:ACT200001(ac) b:NC200000(ac) b:ACT200000(ac) a:NC1(ac) a:ACT1(ac) ac:KILL0/a(a) a:SET0/ac(a) | active=a focus=a
+Activating/active_min_4	a:NC0(ac) a:ACT0(ac) b:NC200001(ac) b:ACT200001(ac) b:NC200000(ac) b:ACT200000(ac) a:NC1(ac) a:ACT1(ac) ac:KILL0/a(a) a:SET0/ac(a) | active=a focus=a
+Activating/disabled_4	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) b:NC0(ac) b:ACT0(ac) a:NC1(ac) a:ACT1(ac) ac:KILL0/a(a) a:SET0/ac(a) | active=a focus=a
+Activating/hidden_4	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) b:NC0(ac) b:ACT0(ac) a:NC1(ac) a:ACT1(ac) ac:KILL0/a(a) a:SET0/ac(a) | active=a focus=a
+Activating/from_none_4	ac:KILL0/0(0) a:NC0(0) a:ACT0(0) b:NC1(0) b:ACT1(0) b:NC0(0) b:ACT0(0) a:NC1(0) a:ACT1(0) a:SET0/0(a) | active=a focus=a
+Activating/again_4	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) b:NC0(ac) b:ACT0(ac) a:NC1(ac) a:ACT1(ac) ac:KILL0/a(a) a:SET0/ac(a) | a:NC0(0) a:ACT0(0) b:NC1(0) b:ACT1(0) b:NC0(0) b:ACT0(0) a:NC1(0) a:ACT1(0) a:SET0/0(a) | active=a focus=a
+Activating/back_4	a:NC0(a) a:ACT0(a) b:NC1(a) b:ACT1(a) b:NC0(a) b:ACT0(a) a:NC1(a) a:ACT1(a) | active=a focus=a
+Activating/show_5	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/b(b) b:SET0/ac(b) b:KILL0/0(0) | active=b focus=0
+Activating/active_5	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/b(b) b:SET0/ac(b) b:KILL0/0(0) | active=b focus=0
+Activating/foreground_5	a:NC0(a) a:ACT0(a) b:NC1(a) b:ACT1(a) a:KILL0/b(b) b:SET0/a(b) b:KILL0/0(0) | active=b focus=0
+Activating/focus_child_5	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/b(b) b:SET0/ac(b) b:KILL0/0(0) | bc:SET0/0(bc) active=b focus=bc
+Activating/focus_self_5	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/b(b) b:SET0/ac(b) b:KILL0/0(0) | b:SET0/0(b) active=b focus=b
+Activating/pos_5	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/b(b) b:SET0/ac(b) b:KILL0/0(0) | active=b focus=0
+Activating/restore_5	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/b(b) b:SET0/ac(b) b:KILL0/0(0) | b:SET0/0(b) b:ACT1(b) b:KILL0/0(0) | active=b focus=0
+Activating/minimized_5	a:NC0(ac) a:ACT0(ac) b:NC200001(ac) b:ACT200001(ac) ac:KILL0/0(0) | active=b focus=0
+Activating/active_min_5	a:NC0(ac) a:ACT0(ac) b:NC200001(ac) b:ACT200001(ac) ac:KILL0/0(0) | active=b focus=0
+Activating/disabled_5	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/0(0) | active=b focus=0
+Activating/hidden_5	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/b(b) b:SET0/ac(b) b:KILL0/0(0) | active=b focus=0
+Activating/from_none_5	ac:KILL0/0(0) a:NC0(0) a:ACT0(0) b:NC1(0) b:ACT1(0) b:SET0/0(b) b:KILL0/0(0) | active=b focus=0
+Activating/again_5	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/b(b) b:SET0/ac(b) b:KILL0/0(0) | active=b focus=0
+Activating/back_5	a:NC0(a) a:ACT0(a) b:NC1(a) b:ACT1(a) a:KILL0/b(b) b:SET0/a(b) b:KILL0/0(0) | active=b focus=0
+Activating/show_6	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/b(b) b:SET0/ac(b) active=b focus=b
+Activating/active_6	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/b(b) b:SET0/ac(b) active=b focus=b
+Activating/foreground_6	a:NC0(a) a:ACT0(a) b:NC1(a) b:ACT1(a) | a:KILL0/b(b) b:SET0/a(b) active=b focus=b
+Activating/focus_child_6	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/bc(bc) bc:SET0/ac(bc) active=b focus=bc
+Activating/focus_self_6	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/b(b) b:SET0/ac(b) active=b focus=b
+Activating/pos_6	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/b(b) b:SET0/ac(b) active=b focus=b
+Activating/restore_6	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/b(b) b:SET0/ac(b) b:ACT1(b) b:KILL0/0(0) | active=b focus=0
+Activating/minimized_6	a:NC0(ac) a:ACT0(ac) b:NC200001(ac) b:ACT200001(ac) | ac:KILL0/0(0) active=b focus=0
+Activating/active_min_6	a:NC0(ac) a:ACT0(ac) b:NC200001(ac) b:ACT200001(ac) | ac:KILL0/0(0) active=b focus=0
+Activating/disabled_6	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/b(b) b:SET0/ac(b) active=b focus=b
+Activating/hidden_6	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/b(b) b:SET0/ac(b) active=b focus=b
+Activating/from_none_6	ac:KILL0/0(0) a:NC0(0) a:ACT0(0) b:NC1(0) b:ACT1(0) | active=b focus=0
+Activating/again_6	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/b(b) b:SET0/ac(b) active=b focus=0
+Activating/back_6	a:NC0(a) a:ACT0(a) b:NC1(a) b:ACT1(a) | a:KILL0/b(b) b:SET0/a(b) active=b focus=b
+Activating/show_7	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) b:NC0(ac) b:ACT0(ac) a:NC1(ac) a:ACT1(ac) ac:KILL0/a(a) a:SET0/ac(a) | active=a focus=a
+Activating/active_7	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) b:NC0(ac) b:ACT0(ac) a:NC1(ac) a:ACT1(ac) ac:KILL0/a(a) a:SET0/ac(a) | active=a focus=a
+Activating/foreground_7	a:NC0(a) a:ACT0(a) b:NC1(a) b:ACT1(a) b:NC0(a) b:ACT0(a) a:NC1(a) a:ACT1(a) | active=a focus=a
+Activating/focus_child_7	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) b:NC0(ac) b:ACT0(ac) a:NC1(ac) a:ACT1(ac) ac:KILL0/a(a) a:SET0/ac(a) | active=a focus=a
+Activating/focus_self_7	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) b:NC0(ac) b:ACT0(ac) a:NC1(ac) a:ACT1(ac) ac:KILL0/a(a) a:SET0/ac(a) | active=a focus=a
+Activating/pos_7	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) b:NC0(ac) b:ACT0(ac) a:NC1(ac) a:ACT1(ac) ac:KILL0/a(a) a:SET0/ac(a) | active=a focus=a
+Activating/restore_7	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) b:NC0(ac) b:ACT0(ac) a:NC1(ac) a:ACT1(ac) ac:KILL0/a(a) a:SET0/ac(a) | a:NC0(a) a:ACT0(a) b:NC1(a) b:ACT1(a) | a:KILL0/b(b) b:SET0/a(b) b:ACT1(b) | active=b focus=b
+Activating/minimized_7	a:NC0(ac) a:ACT0(ac) b:NC200001(ac) b:ACT200001(ac) b:NC200000(ac) b:ACT200000(ac) a:NC1(ac) a:ACT1(ac) ac:KILL0/a(a) a:SET0/ac(a) | active=a focus=a
+Activating/active_min_7	a:NC0(ac) a:ACT0(ac) b:NC200001(ac) b:ACT200001(ac) b:NC200000(ac) b:ACT200000(ac) a:NC1(ac) a:ACT1(ac) ac:KILL0/a(a) a:SET0/ac(a) | active=a focus=a
+Activating/disabled_7	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) b:NC0(ac) b:ACT0(ac) a:NC1(ac) a:ACT1(ac) ac:KILL0/a(a) a:SET0/ac(a) | active=a focus=a
+Activating/hidden_7	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/b(b) b:SET0/ac(b) active=b focus=b
+Activating/from_none_7	ac:KILL0/0(0) a:NC0(0) a:ACT0(0) b:NC1(0) b:ACT1(0) b:NC0(0) b:ACT0(0) a:NC1(0) a:ACT1(0) a:SET0/0(a) | active=a focus=a
+Activating/again_7	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) b:NC0(ac) b:ACT0(ac) a:NC1(ac) a:ACT1(ac) ac:KILL0/a(a) a:SET0/ac(a) | a:NC0(0) a:ACT0(0) b:NC1(0) b:ACT1(0) | active=b focus=0
+Activating/back_7	a:NC0(a) a:ACT0(a) b:NC1(a) b:ACT1(a) | a:KILL0/b(b) b:SET0/a(b) active=b focus=b
+Activating/show_8	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) bc:KILL0/b(b) b:SET0/bc(b) | active=b focus=b
+Activating/active_8	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) bc:KILL0/b(b) b:SET0/bc(b) | active=b focus=b
+Activating/foreground_8	a:NC0(a) a:ACT0(a) b:NC1(a) b:ACT1(a) a:KILL0/bc(bc) bc:SET0/a(bc) bc:KILL0/b(b) b:SET0/bc(b) | active=b focus=b
+Activating/focus_child_8	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) bc:KILL0/b(b) b:SET0/bc(b) | b:KILL0/bc(bc) bc:SET0/b(bc) active=b focus=bc
+Activating/focus_self_8	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) bc:KILL0/b(b) b:SET0/bc(b) | b:KILL0/b(b) b:SET0/b(b) active=b focus=b
+Activating/pos_8	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) bc:KILL0/b(b) b:SET0/bc(b) | active=b focus=b
+Activating/restore_8	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) bc:KILL0/b(b) b:SET0/bc(b) | b:ACT1(b) b:KILL0/bc(bc) bc:SET0/b(bc) bc:KILL0/b(b) b:SET0/bc(b) | active=b focus=b
+Activating/minimized_8	a:NC0(ac) a:ACT0(ac) b:NC200001(ac) b:ACT200001(ac) | ac:KILL0/0(0) active=b focus=0
+Activating/active_min_8	a:NC0(ac) a:ACT0(ac) b:NC200001(ac) b:ACT200001(ac) | ac:KILL0/0(0) active=b focus=0
+Activating/disabled_8	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/b(b) b:SET0/ac(b) active=b focus=b
+Activating/hidden_8	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) bc:KILL0/b(b) b:SET0/bc(b) | active=b focus=b
+Activating/from_none_8	ac:KILL0/0(0) a:NC0(0) a:ACT0(0) b:NC1(0) b:ACT1(0) bc:SET0/0(bc) bc:KILL0/b(b) b:SET0/bc(b) | active=b focus=b
+Activating/again_8	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) bc:KILL0/b(b) b:SET0/bc(b) | active=b focus=0
+Activating/back_8	a:NC0(a) a:ACT0(a) b:NC1(a) b:ACT1(a) a:KILL0/bc(bc) bc:SET0/a(bc) bc:KILL0/b(b) b:SET0/bc(b) | active=b focus=b
+Activating/setfocus_0	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/b(b) b:SET0/ac(b) | b:KILL0/b(b) b:SET0/b(b) ret=b err=0 active=b focus=b
+Activating/setfocus_1	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/b(b) b:SET0/ac(b) | b:KILL0/bc(bc) bc:SET0/b(bc) ret=b err=0 active=b focus=bc
+Activating/setfocus_2	ret=0 err=57 active=a focus=ac
+Activating/setfocus_3	ret=0 err=57 active=a focus=ac
+Activating/setfocus_4	ret=0 err=57 active=a focus=ac
+Activating/setfocus_5	ret=0 err=57 active=a focus=ac
+Activating/setfocus_6	ret=0 err=57 active=a focus=ac
+Activating/setfocus_7	ret=0 err=57 active=a focus=ac
+Activating/setfocus_8	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) b:NC0(ac) b:ACT0(ac) a:NC1(ac) a:ACT1(ac) ac:KILL0/a(a) a:SET0/ac(a) | ret=0 err=57 active=a focus=a
+Activating/setfocus_9	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) b:NC0(ac) b:ACT0(ac) a:NC1(ac) a:ACT1(ac) ac:KILL0/a(a) a:SET0/ac(a) | ret=0 err=57 active=a focus=a
+Activating/setfocus_10	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/b(b) b:SET0/ac(b) | b:KILL0/b(b) b:SET0/b(b) ret=b err=0 active=b focus=b
+Activating/setfocus_11	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/b(b) b:SET0/ac(b) | b:KILL0/bc(bc) bc:SET0/b(bc) ret=b err=0 active=b focus=bc
+Activating/setfocus_12	ret=a err=dead active=a focus=a
+Activating/setfocus_13	ret=0 err=57 active=a focus=a
+Activating/behind_0	0,0: b:NC1(0) b:ACT1(0) b:SET0/0(b) | active=b focus=b
+Activating/behind_active_0	0,0: b:NC0(0) b:ACT1(0) b:SET0/0(b) | active=b focus=b
+Activating/both_0	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/b(b) b:SET0/ac(b) | active=b focus=b
+Activating/both_back_0	b:NC0(b) b:ACT0(b) a:NC1(b) a:ACT1(b) b:KILL0/a(a) a:SET0/b(a) a:KILL0/ac(ac) ac:SET0/a(ac) a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/b(b) b:SET0/ac(b) | active=b focus=b
+Activating/behind_1	0,0: b:NC1(0) b:ACT1(0) | b:SET0/0(b) active=b focus=b
+Activating/behind_active_1	0,0: b:NC0(0) b:ACT1(0) | b:SET0/0(b) active=b focus=b
+Activating/both_1	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/b(b) b:SET0/ac(b) active=b focus=b
+Activating/both_back_1	b:NC0(b) b:ACT0(b) a:NC1(b) a:ACT1(b) b:KILL0/a(a) a:SET0/b(a) a:KILL0/ac(ac) ac:SET0/a(ac) a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/b(b) b:SET0/ac(b) active=b focus=b
+Activating/behind_2	0,0: b:NC1(0) b:ACT1(0) bc:SET0/0(bc) | active=b focus=bc
+Activating/behind_active_2	0,0: b:NC0(0) b:ACT1(0) bc:SET0/0(bc) | active=b focus=bc
+Activating/both_2	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) | active=b focus=bc
+Activating/both_back_2	b:NC0(b) b:ACT0(b) a:NC1(b) a:ACT1(b) b:KILL0/a(a) a:SET0/b(a) a:KILL0/ac(ac) ac:SET0/a(ac) a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) | active=b focus=bc
+Activating/behind_3	0,0: b:NC1(0) b:ACT1(0) | active=b focus=0
+Activating/behind_active_3	0,0: b:NC0(0) b:ACT1(0) | active=b focus=0
+Activating/both_3	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/0(0) | active=b focus=0
+Activating/both_back_3	b:NC0(b) b:ACT0(b) a:NC1(b) a:ACT1(b) b:KILL0/a(a) a:SET0/b(a) a:KILL0/ac(ac) ac:SET0/a(ac) a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/0(0) | active=b focus=0
+Activating/behind_4	0,0: b:NC1(0) b:ACT1(0) b:NC0(0) b:ACT0(0) a:NC1(0) a:ACT1(0) a:SET0/0(a) | active=a focus=a
+Activating/behind_active_4	0,0: b:NC0(0) b:ACT1(0) b:NC0(0) b:ACT0(0) a:NC0(0) a:ACT1(0) a:SET0/0(a) | active=a focus=a
+Activating/both_4	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) b:NC0(ac) b:ACT0(ac) a:NC1(ac) a:ACT1(ac) | active=a focus=ac
+Activating/both_back_4	b:NC0(b) b:ACT0(b) a:NC1(b) a:ACT1(b) b:KILL0/a(a) a:SET0/b(a) a:KILL0/ac(ac) ac:SET0/a(ac) a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) b:NC0(ac) b:ACT0(ac) a:NC1(ac) a:ACT1(ac) | active=a focus=ac
+Activating/behind_5	0,0: b:NC1(0) b:ACT1(0) b:SET0/0(b) b:KILL0/0(0) | active=b focus=0
+Activating/behind_active_5	0,0: b:NC0(0) b:ACT1(0) b:SET0/0(b) b:KILL0/0(0) | active=b focus=0
+Activating/both_5	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/b(b) b:SET0/ac(b) b:KILL0/0(0) | active=b focus=0
+Activating/both_back_5	b:NC0(b) b:ACT0(b) a:NC1(b) a:ACT1(b) b:KILL0/a(a) a:SET0/b(a) a:KILL0/ac(ac) ac:SET0/a(ac) a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/b(b) b:SET0/ac(b) b:KILL0/0(0) | active=b focus=0
+Activating/behind_6	0,0: b:NC1(0) b:ACT1(0) | b:SET0/0(b) active=b focus=b
+Activating/behind_active_6	0,0: b:NC0(0) b:ACT1(0) | b:SET0/0(b) active=b focus=b
+Activating/both_6	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/b(b) b:SET0/ac(b) active=b focus=b
+Activating/both_back_6	b:NC0(b) b:ACT0(b) a:NC1(b) a:ACT1(b) b:KILL0/a(a) a:SET0/b(a) a:KILL0/ac(ac) ac:SET0/a(ac) a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/b(b) b:SET0/ac(b) active=b focus=b
+Activating/behind_7	0,0: b:NC1(0) b:ACT1(0) b:NC0(0) b:ACT0(0) | active=0 focus=0
+Activating/behind_active_7	0,0: b:NC0(0) b:ACT1(0) | b:SET0/0(b) active=b focus=b
+Activating/both_7	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) b:NC0(ac) b:ACT0(ac) a:NC1(ac) a:ACT1(ac) | active=a focus=ac
+Activating/both_back_7	b:NC0(b) b:ACT0(b) a:NC1(b) a:ACT1(b) b:KILL0/a(a) a:SET0/b(a) a:KILL0/ac(ac) ac:SET0/a(ac) a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) b:NC0(ac) b:ACT0(ac) a:NC1(ac) a:ACT1(ac) | active=a focus=ac
+Activating/behind_8	0,0: b:NC1(0) b:ACT1(0) bc:SET0/0(bc) bc:KILL0/b(b) b:SET0/bc(b) | active=b focus=b
+Activating/behind_active_8	0,0: b:NC0(0) b:ACT1(0) bc:SET0/0(bc) bc:KILL0/b(b) b:SET0/bc(b) | active=b focus=b
+Activating/both_8	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) bc:KILL0/b(b) b:SET0/bc(b) | active=b focus=b
+Activating/both_back_8	b:NC0(b) b:ACT0(b) a:NC1(b) a:ACT1(b) b:KILL0/a(a) a:SET0/b(a) a:KILL0/ac(ac) ac:SET0/a(ac) a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) bc:KILL0/b(b) b:SET0/bc(b) | active=b focus=b
+Activating/two_0	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/0(0) | active=b focus=0
+Activating/two_1	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) | active=b focus=bc
+Activating/two_2	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) bc:KILL0/0(0) | active=b focus=0
+Activating/two_3	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/b(b) b:SET0/ac(b) active=b focus=b
+Activating/two_4	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/b(b) b:SET0/ac(b) active=b focus=b
+Activating/two_5	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/0(0) | active=b focus=0
+Activating/two_6	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) | active=b focus=bc
+Activating/two_7	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) bc:KILL0/0(0) | active=b focus=0
+Activating/END	ok

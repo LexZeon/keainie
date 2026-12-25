@@ -1,0 +1,28 @@
+From: Keainie contributors
+Subject: [PATCH] opengl32: Let go of the current context when a thread ends.
+
+A thread that returned without wglMakeCurrent( 0, 0 ) left its context
+marked as in use: from then on every other thread got ERROR_BUSY (170)
+from wglMakeCurrent and wglDeleteContext, and the context could never be
+used or deleted again.
+
+Windows releases it. On Windows Server 2025 (tools/nt-answers/wgl.c,
+"leaving", 64 and 32 bits) both calls succeed after the thread has ended,
+and the drawing of that thread is still there.
+
+License: LGPL-2.1-or-later, the same as the file it changes.
+---
+ dlls/opengl32/wgl.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+--- a/dlls/opengl32/wgl.c
++++ b/dlls/opengl32/wgl.c
+@@ -1751,6 +1751,8 @@
+ #endif
+         /* fallthrough */
+     case DLL_THREAD_DETACH:
++        /* a thread that ends with a current context lets go of it, others can then use and delete it */
++        if (reason == DLL_THREAD_DETACH && unix_loaded && NtCurrentTeb()->glCurrentRC) wglMakeCurrent( 0, 0 );
+         free( NtCurrentTeb()->glReserved1[WINE_GL_RESERVED_FORMATS_PTR] );
+         return TRUE;
+     }

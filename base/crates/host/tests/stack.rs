@@ -69,7 +69,7 @@ fn the_stack_grows_when_windows_code_touches_its_guard_page() {
     let teb = thread.teb().cast::<u64>();
     let (base, limit) = unsafe { (*teb.add(1), *teb.add(2)) };
     // 文件头只要提交一页；底座把最下面 64 KB 以上的一开始就提交了（ADR 0241：Rosetta 碰到 push 中途缺页交不出异常）
-    assert_eq!(base - limit, 0x20_0000 - base_host::blocks::STACK_GROWS_BELOW, "最下面 64 KB 以上一开始就提交");
+    assert_eq!(base - limit, 0x20_0000 - base_nt::space::STACK_GROWS_BELOW, "最下面 64 KB 以上一开始就提交");
     assert_eq!(calls.space.query(limit - PAGE).unwrap().protect, PAGE_READWRITE | PAGE_GUARD);
     assert_eq!(base - calls.space.query(limit).unwrap().allocation_base, 0x20_0000, "预留的是文件头里写的");
 

@@ -1,0 +1,14 @@
+# 根在借来的 gdiplus（graphics.c）：往位图上画字、线、椭圆，直接借 GDI 画，不写透明度；真的自己画，写 255，磨边的写磨了多少。矩形真的也借 GDI。
+# 窗口的玻璃上看得出来：SumatraPDF 的标签条字混没了。要改补丁，没动手
+GdipAlpha/ddb_ellipse 透明度
+GdipAlpha/ddb_ellipse_smooth 透明度
+GdipAlpha/ddb_line 透明度
+GdipAlpha/ddb_line_smooth 透明度
+GdipAlpha/ddb_text 透明度
+GdipAlpha/ddb_text_cleartype 透明度
+GdipAlpha/ddb_text_anti 透明度
+GdipAlpha/dib_ellipse_smooth 透明度
+GdipAlpha/dib_line_smooth 透明度
+GdipAlpha/dib_text 透明度
+GdipAlpha/dib_text_cleartype 透明度
+GdipAlpha/dib_text_anti 透明度

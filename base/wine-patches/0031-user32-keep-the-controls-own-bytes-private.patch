@@ -1,0 +1,244 @@
+From: Keainie contributors
+Subject: [PATCH] user32: Keep the controls' own bytes out of the program's reach.
+
+Windows refuses SetWindowLongPtr and GetWindowLongPtr on the extra bytes a
+system control class declares: they return 0 with ERROR_INVALID_INDEX, and the
+control keeps working. ListBox, ComboBox, Edit and Button kept their own
+pointers there with the same calls, so a program that wrote to them crashed on
+the next message.
+
+They now name their kind with NtUserSetWindowFNID and use the private data, as
+Static already does. The high byte of the FNID tells the base which control it
+is: Windows lets a program read the first word of an Edit, and read and write
+the state of a Button as 16 bits. Button also stored more than the eight bytes
+of its class, so WM_GETFONT and BM_GETIMAGE lost what they were given on 64
+bits.
+
+tools/nt-answers/ctlbytes.c, asked on Windows Server 2025 as a 64-bit and as a
+32-bit program. Needs a base that knows the high byte.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/user32/controls.h
++++ b/dlls/user32/controls.h
+@@ -70,6 +70,12 @@
+ 
+ extern struct wow_handlers16 wow_handlers;
+ 
++/* Not in Wine: which control it is, in the high byte of the FNID. The base refuses SetWindowLongPtr on the
++ * control's own bytes, as Windows does, but answers a few reads (Edit) and 16-bit accesses (Button). */
++#define FNID_KIND_CLOSED 0
++#define FNID_KIND_EDIT   1
++#define FNID_KIND_BUTTON 2
++
+ extern LRESULT ButtonWndProc_common(HWND,UINT,WPARAM,LPARAM,BOOL);
+ extern LRESULT ComboWndProc_common(HWND,UINT,WPARAM,LPARAM,BOOL);
+ extern LRESULT EditWndProc_common(HWND,UINT,WPARAM,LPARAM,BOOL);
+--- a/dlls/user32/button.c
++++ b/dlls/user32/button.c
+@@ -112,22 +112,22 @@
+ 
+ static inline LONG get_button_state( HWND hwnd )
+ {
+-    return GetWindowLongW( hwnd, STATE_GWL_OFFSET );
++    return NtUserGetPrivateData( hwnd, STATE_GWL_OFFSET, sizeof(LONG) );
+ }
+ 
+ static inline void set_button_state( HWND hwnd, LONG state )
+ {
+-    SetWindowLongW( hwnd, STATE_GWL_OFFSET, state );
++    NtUserSetPrivateData( hwnd, STATE_GWL_OFFSET, sizeof(LONG), state );
+ }
+ 
+ static inline HFONT get_button_font( HWND hwnd )
+ {
+-    return (HFONT)GetWindowLongPtrW( hwnd, HFONT_GWL_OFFSET );
++    return (HFONT)NtUserGetPrivateData( hwnd, HFONT_GWL_OFFSET, sizeof(HFONT) );
+ }
+ 
+ static inline void set_button_font( HWND hwnd, HFONT font )
+ {
+-    SetWindowLongPtrW( hwnd, HFONT_GWL_OFFSET, (LONG_PTR)font );
++    NtUserSetPrivateData( hwnd, HFONT_GWL_OFFSET, sizeof(HFONT), (LONG_PTR)font );
+ }
+ 
+ static inline UINT get_button_type( LONG window_style )
+@@ -190,6 +190,11 @@
+         paint_button( hWnd, btn_type, ODA_DRAWENTIRE );
+         break;
+ 
++    case WM_NCCREATE:
++        NtUserSetWindowFNID( hWnd, MAKE_FNID(FNID_KIND_BUTTON, NB_EXTRA_BYTES) );
++        return unicode ? DefWindowProcW( hWnd, uMsg, wParam, lParam ) :
++                         DefWindowProcA( hWnd, uMsg, wParam, lParam );
++
+     case WM_CREATE:
+         if (btn_type >= MAX_BTN_TYPE)
+             return -1; /* abort */
+@@ -432,12 +437,12 @@
+         default:
+             return 0;
+         }
+-        oldHbitmap = (HBITMAP)SetWindowLongPtrW( hWnd, HIMAGE_GWL_OFFSET, lParam );
++        oldHbitmap = (HBITMAP)NtUserSetPrivateData( hWnd, HIMAGE_GWL_OFFSET, sizeof(HANDLE), lParam );
+ 	NtUserInvalidateRect( hWnd, NULL, FALSE );
+ 	return (LRESULT)oldHbitmap;
+ 
+     case BM_GETIMAGE:
+-        return GetWindowLongPtrW( hWnd, HIMAGE_GWL_OFFSET );
++        return NtUserGetPrivateData( hWnd, HIMAGE_GWL_OFFSET, sizeof(HANDLE) );
+ 
+     case BM_GETCHECK:
+         return get_button_state( hWnd ) & 3;
+@@ -576,7 +581,7 @@
+       }
+ 
+       case BS_ICON:
+-         if (!GetIconInfo((HICON)GetWindowLongPtrW( hwnd, HIMAGE_GWL_OFFSET ), &iconInfo))
++         if (!GetIconInfo((HICON)NtUserGetPrivateData( hwnd, HIMAGE_GWL_OFFSET, sizeof(HANDLE) ), &iconInfo))
+             goto empty_rect;
+ 
+          GetObjectW (iconInfo.hbmColor, sizeof(BITMAP), &bm);
+@@ -589,7 +594,7 @@
+          break;
+ 
+       case BS_BITMAP:
+-         if (!GetObjectW( (HANDLE)GetWindowLongPtrW( hwnd, HIMAGE_GWL_OFFSET ), sizeof(BITMAP), &bm))
++         if (!GetObjectW( (HANDLE)NtUserGetPrivateData( hwnd, HIMAGE_GWL_OFFSET, sizeof(HANDLE) ), sizeof(BITMAP), &bm))
+             goto empty_rect;
+ 
+          r.right  = r.left + bm.bmWidth;
+@@ -691,12 +696,12 @@
+ 
+       case BS_ICON:
+          flags |= DST_ICON;
+-         lp = GetWindowLongPtrW( hwnd, HIMAGE_GWL_OFFSET );
++         lp = NtUserGetPrivateData( hwnd, HIMAGE_GWL_OFFSET, sizeof(HANDLE) );
+          break;
+ 
+       case BS_BITMAP:
+          flags |= DST_BITMAP;
+-         lp = GetWindowLongPtrW( hwnd, HIMAGE_GWL_OFFSET );
++         lp = NtUserGetPrivateData( hwnd, HIMAGE_GWL_OFFSET, sizeof(HANDLE) );
+          break;
+ 
+       default:
+--- a/dlls/user32/combo.c
++++ b/dlls/user32/combo.c
+@@ -116,7 +116,8 @@
+     if( COMBO_Init() && (lphc = calloc( 1, sizeof(HEADCOMBO) )) )
+     {
+         lphc->self = hwnd;
+-        SetWindowLongPtrW( hwnd, 0, (LONG_PTR)lphc );
++        NtUserSetWindowFNID( hwnd, MAKE_FNID(FNID_KIND_CLOSED, sizeof(lphc)) );
++        NtUserSetPrivateData( hwnd, 0, sizeof(lphc), (LONG_PTR)lphc );
+ 
+        /* some braindead apps do try to use scrollbar/border flags */
+ 
+@@ -154,7 +155,7 @@
+        if( (CB_GETTYPE(lphc) != CBS_SIMPLE) && lphc->hWndLBox )
+            NtUserDestroyWindow( lphc->hWndLBox );
+ 
+-       SetWindowLongPtrW( lphc->self, 0, 0 );
++       NtUserSetPrivateData( lphc->self, 0, sizeof(lphc), 0 );
+        free( lphc );
+    }
+    return 0;
+@@ -1685,7 +1686,7 @@
+  */
+ LRESULT ComboWndProc_common( HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, BOOL unicode )
+ {
+-      LPHEADCOMBO lphc = (LPHEADCOMBO)GetWindowLongPtrW( hwnd, 0 );
++      LPHEADCOMBO lphc = (LPHEADCOMBO)NtUserGetPrivateData( hwnd, 0, sizeof(LPHEADCOMBO) );
+ 
+       TRACE("[%p]: msg %s wp %08Ix lp %08Ix\n",
+             hwnd, SPY_GetMsgName(message, hwnd), wParam, lParam );
+--- a/dlls/user32/edit.c
++++ b/dlls/user32/edit.c
+@@ -4390,7 +4390,8 @@
+ 
+ 	if (!(es = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*es))))
+ 		return FALSE;
+-        SetWindowLongPtrW( hwnd, 0, (LONG_PTR)es );
++        NtUserSetWindowFNID( hwnd, MAKE_FNID(FNID_KIND_EDIT, sizeof(es)) );
++        NtUserSetPrivateData( hwnd, 0, sizeof(es), (LONG_PTR)es );
+ 
+        /*
+         *      Note: since the EDITSTATE has not been fully initialized yet,
+@@ -4479,7 +4480,7 @@
+ 	return TRUE;
+ 
+ cleanup:
+-	SetWindowLongPtrW(es->hwndSelf, 0, 0);
++	NtUserSetPrivateData( es->hwndSelf, 0, sizeof(es), 0 );
+ 	EDIT_InvalidateUniscribeData(es);
+ 	HeapFree(GetProcessHeap(), 0, es->first_line_def);
+ 	HeapFree(GetProcessHeap(), 0, es->undo_text);
+@@ -4565,7 +4566,7 @@
+ 		pc = pp;
+ 	}
+ 
+-	SetWindowLongPtrW( es->hwndSelf, 0, 0 );
++	NtUserSetPrivateData( es->hwndSelf, 0, sizeof(es), 0 );
+ 	HeapFree(GetProcessHeap(), 0, es->undo_text);
+ 	HeapFree(GetProcessHeap(), 0, es);
+ 
+@@ -4590,7 +4591,7 @@
+  */
+ LRESULT EditWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, BOOL unicode )
+ {
+-	EDITSTATE *es = (EDITSTATE *)GetWindowLongPtrW( hwnd, 0 );
++	EDITSTATE *es = (EDITSTATE *)NtUserGetPrivateData( hwnd, 0, sizeof(EDITSTATE *) );
+ 	LRESULT result = 0;
+ 	POINT pt;
+ 
+--- a/dlls/user32/listbox.c
++++ b/dlls/user32/listbox.c
+@@ -2601,7 +2601,8 @@
+         descr->owner = lphc->self;
+     }
+ 
+-    SetWindowLongPtrW( descr->self, 0, (LONG_PTR)descr );
++    NtUserSetWindowFNID( descr->self, MAKE_FNID(FNID_KIND_CLOSED, sizeof(descr)) );
++    NtUserSetPrivateData( descr->self, 0, sizeof(descr), (LONG_PTR)descr );
+ 
+ /*    if (wnd->dwExStyle & WS_EX_NOPARENTNOTIFY) descr->style &= ~LBS_NOTIFY;
+  */
+@@ -2646,7 +2647,7 @@
+ static BOOL LISTBOX_Destroy( LB_DESCR *descr )
+ {
+     LISTBOX_ResetContent( descr );
+-    SetWindowLongPtrW( descr->self, 0, 0 );
++    NtUserSetPrivateData( descr->self, 0, sizeof(descr), 0 );
+     HeapFree( GetProcessHeap(), 0, descr );
+     return TRUE;
+ }
+@@ -2657,7 +2658,7 @@
+  */
+ LRESULT ListBoxWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, BOOL unicode )
+ {
+-    LB_DESCR *descr = (LB_DESCR *)GetWindowLongPtrW( hwnd, 0 );
++    LB_DESCR *descr = (LB_DESCR *)NtUserGetPrivateData( hwnd, 0, sizeof(LB_DESCR *) );
+     HEADCOMBO *lphc = NULL;
+     LRESULT ret;
+ 
+@@ -2670,7 +2671,7 @@
+ 	    CREATESTRUCTW *lpcs = (CREATESTRUCTW *)lParam;
+             if (lpcs->style & LBS_COMBOBOX) lphc = lpcs->lpCreateParams;
+             if (!LISTBOX_Create( hwnd, lphc )) return -1;
+-            TRACE("creating hwnd %p descr %p\n", hwnd, (void *)GetWindowLongPtrW( hwnd, 0 ) );
++            TRACE("creating hwnd %p descr %p\n", hwnd, (void *)NtUserGetPrivateData( hwnd, 0, sizeof(void *) ) );
+             return 0;
+         }
+         /* Ignore all other messages before we get a WM_CREATE */
+--- a/dlls/user32/static.c
++++ b/dlls/user32/static.c
+@@ -399,7 +399,7 @@
+         {
+             CREATESTRUCTW *cs = (CREATESTRUCTW *)lParam;
+ 
+-            NtUserSetWindowFNID( hwnd, MAKE_FNID(0, HICON_GWL_OFFSET + sizeof(HANDLE)) );
++            NtUserSetWindowFNID( hwnd, MAKE_FNID(FNID_KIND_CLOSED, HICON_GWL_OFFSET + sizeof(HANDLE)) );
+ 
+             if (full_style & SS_SUNKEN || style == SS_ETCHEDHORZ || style == SS_ETCHEDVERT)
+                 SetWindowLongW( hwnd, GWL_EXSTYLE,

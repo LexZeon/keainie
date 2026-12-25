@@ -1,0 +1,114 @@
+sbix_file	hr=00000000 supported=1 type=2 kind=1 faces=1
+sbix_face	hr=00000000 color=1 palettes=0 entries=0 formats=11
+sbix_formats_0_0_4294967295	hr=00000000 0
+sbix_formats_0_0_0	hr=00000000 0
+sbix_formats_0_20_20	hr=00000000 0
+sbix_formats_0_30_30	hr=00000000 0
+sbix_formats_1_0_4294967295	hr=00000000 10
+sbix_formats_1_0_0	hr=00000000 0
+sbix_formats_1_20_20	hr=00000000 10
+sbix_formats_1_30_30	hr=00000000 0
+sbix_formats_1_0_19	hr=00000000 0
+sbix_formats_1_21_39	hr=00000000 0
+sbix_formats_1_40_40	hr=00000000 10
+sbix_formats_1_41_100	hr=00000000 0
+sbix_formats_1_40_20	hr=00000000 0
+sbix_formats_2_0_4294967295	hr=00000000 0
+sbix_formats_2_0_0	hr=00000000 0
+sbix_formats_2_20_20	hr=00000000 0
+sbix_formats_2_30_30	hr=00000000 0
+sbix_formats_3_0_4294967295	hr=00000000 10
+sbix_formats_3_0_0	hr=00000000 0
+sbix_formats_3_20_20	hr=00000000 10
+sbix_formats_3_30_30	hr=00000000 0
+sbix_formats_4_0_4294967295	hr=00000000 10
+sbix_formats_4_0_0	hr=00000000 0
+sbix_formats_4_20_20	hr=00000000 10
+sbix_formats_4_30_30	hr=00000000 0
+sbix_formats_4_0_19	hr=00000000 0
+sbix_formats_4_21_39	hr=00000000 0
+sbix_formats_4_40_40	hr=00000000 0
+sbix_formats_4_41_100	hr=00000000 0
+sbix_formats_4_40_20	hr=00000000 0
+sbix_formats_5_0_4294967295	hr=00000000 0
+sbix_formats_5_0_0	hr=00000000 0
+sbix_formats_5_20_20	hr=00000000 0
+sbix_formats_5_30_30	hr=00000000 0
+sbix_formats_6_0_4294967295	hr=00000000 0
+sbix_formats_6_0_0	hr=00000000 0
+sbix_formats_6_20_20	hr=00000000 0
+sbix_formats_6_30_30	hr=00000000 0
+sbix_data_0_20_10	hr=00000000 data=0 ppem=0 size=0,0 left=0,0 right=0,0 top=0,0 bottom=0,0 context=0
+sbix_data_0_100_10	hr=00000000 data=0 ppem=0 size=0,0 left=0,0 right=0,0 top=0,0 bottom=0,0 context=0
+sbix_data_1_0_10	hr=00000000 data=1,84,89504e47 ppem=20 size=20,20 left=0,20 right=25,20 top=13,4 bottom=13,24 context=0
+sbix_data_1_1_10	hr=00000000 data=1,84,89504e47 ppem=20 size=20,20 left=0,20 right=25,20 top=13,4 bottom=13,24 context=0
+sbix_data_1_10_10	hr=00000000 data=1,84,89504e47 ppem=20 size=20,20 left=0,20 right=25,20 top=13,4 bottom=13,24 context=0
+sbix_data_1_19_10	hr=00000000 data=1,84,89504e47 ppem=20 size=20,20 left=0,20 right=25,20 top=13,4 bottom=13,24 context=0
+sbix_data_1_20_10	hr=00000000 data=1,84,89504e47 ppem=20 size=20,20 left=0,20 right=25,20 top=13,4 bottom=13,24 context=0
+sbix_data_1_21_10	hr=00000000 data=1,104,89504e47 ppem=40 size=40,40 left=0,40 right=50,40 top=25,8 bottom=25,48 context=0
+sbix_data_1_29_10	hr=00000000 data=1,104,89504e47 ppem=40 size=40,40 left=0,40 right=50,40 top=25,8 bottom=25,48 context=0
+sbix_data_1_30_10	hr=00000000 data=1,104,89504e47 ppem=40 size=40,40 left=0,40 right=50,40 top=25,8 bottom=25,48 context=0
+sbix_data_1_31_10	hr=00000000 data=1,104,89504e47 ppem=40 size=40,40 left=0,40 right=50,40 top=25,8 bottom=25,48 context=0
+sbix_data_1_39_10	hr=00000000 data=1,104,89504e47 ppem=40 size=40,40 left=0,40 right=50,40 top=25,8 bottom=25,48 context=0
+sbix_data_1_40_10	hr=00000000 data=1,104,89504e47 ppem=40 size=40,40 left=0,40 right=50,40 top=25,8 bottom=25,48 context=0
+sbix_data_1_41_10	hr=00000000 data=1,104,89504e47 ppem=40 size=40,40 left=0,40 right=50,40 top=25,8 bottom=25,48 context=0
+sbix_data_1_100_10	hr=00000000 data=1,104,89504e47 ppem=40 size=40,40 left=0,40 right=50,40 top=25,8 bottom=25,48 context=0
+sbix_data_1_1000_10	hr=00000000 data=1,104,89504e47 ppem=40 size=40,40 left=0,40 right=50,40 top=25,8 bottom=25,48 context=0
+sbix_data_2_20_10	hr=00000000 data=0 ppem=0 size=0,0 left=0,0 right=0,0 top=0,0 bottom=0,0 context=0
+sbix_data_2_100_10	hr=00000000 data=0 ppem=0 size=0,0 left=0,0 right=0,0 top=0,0 bottom=0,0 context=0
+sbix_data_3_0_10	hr=00000000 data=1,76,89504e47 ppem=20 size=10,12 left=-2,15 right=18,15 top=10,-1 bottom=10,19 context=0
+sbix_data_3_1_10	hr=00000000 data=1,76,89504e47 ppem=20 size=10,12 left=-2,15 right=18,15 top=10,-1 bottom=10,19 context=0
+sbix_data_3_10_10	hr=00000000 data=1,76,89504e47 ppem=20 size=10,12 left=-2,15 right=18,15 top=10,-1 bottom=10,19 context=0
+sbix_data_3_19_10	hr=00000000 data=1,76,89504e47 ppem=20 size=10,12 left=-2,15 right=18,15 top=10,-1 bottom=10,19 context=0
+sbix_data_3_20_10	hr=00000000 data=1,76,89504e47 ppem=20 size=10,12 left=-2,15 right=18,15 top=10,-1 bottom=10,19 context=0
+sbix_data_3_21_10	hr=00000000 data=1,86,89504e47 ppem=40 size=20,24 left=4,18 right=44,18 top=20,-14 bottom=20,26 context=0
+sbix_data_3_29_10	hr=00000000 data=1,86,89504e47 ppem=40 size=20,24 left=4,18 right=44,18 top=20,-14 bottom=20,26 context=0
+sbix_data_3_30_10	hr=00000000 data=1,86,89504e47 ppem=40 size=20,24 left=4,18 right=44,18 top=20,-14 bottom=20,26 context=0
+sbix_data_3_31_10	hr=00000000 data=1,86,89504e47 ppem=40 size=20,24 left=4,18 right=44,18 top=20,-14 bottom=20,26 context=0
+sbix_data_3_39_10	hr=00000000 data=1,86,89504e47 ppem=40 size=20,24 left=4,18 right=44,18 top=20,-14 bottom=20,26 context=0
+sbix_data_3_40_10	hr=00000000 data=1,86,89504e47 ppem=40 size=20,24 left=4,18 right=44,18 top=20,-14 bottom=20,26 context=0
+sbix_data_3_41_10	hr=00000000 data=1,86,89504e47 ppem=40 size=20,24 left=4,18 right=44,18 top=20,-14 bottom=20,26 context=0
+sbix_data_3_100_10	hr=00000000 data=1,86,89504e47 ppem=40 size=20,24 left=4,18 right=44,18 top=20,-14 bottom=20,26 context=0
+sbix_data_3_1000_10	hr=00000000 data=1,86,89504e47 ppem=40 size=20,24 left=4,18 right=44,18 top=20,-14 bottom=20,26 context=0
+sbix_data_4_20_10	hr=00000000 data=1,84,89504e47 ppem=20 size=20,20 left=0,20 right=25,20 top=13,4 bottom=13,24 context=0
+sbix_data_4_100_10	hr=00000000 data=1,84,89504e47 ppem=20 size=20,20 left=0,20 right=25,20 top=13,4 bottom=13,24 context=0
+sbix_data_5_20_10	hr=00000000 data=0 ppem=0 size=0,0 left=0,0 right=0,0 top=0,0 bottom=0,0 context=0
+sbix_data_5_100_10	hr=00000000 data=0 ppem=0 size=0,0 left=0,0 right=0,0 top=0,0 bottom=0,0 context=0
+sbix_data_6_20_10	hr=00000000 data=0 ppem=0 size=0,0 left=0,0 right=0,0 top=0,0 bottom=0,0 context=0
+sbix_data_6_100_10	hr=00000000 data=0 ppem=0 size=0,0 left=0,0 right=0,0 top=0,0 bottom=0,0 context=0
+sbix_data_1_20_0	hr=80070057
+sbix_data_1_20_1	hr=80070057
+sbix_data_1_20_20	hr=00000000 data=0 ppem=0 size=0,0 left=0,0 right=0,0 top=0,0 bottom=0,0 context=0
+sbix_data_1_20_8	hr=00000000 data=0 ppem=0 size=0,0 left=0,0 right=0,0 top=0,0 bottom=0,0 context=0
+sbix_data_1_20_80	hr=00000000 data=0 ppem=0 size=0,0 left=0,0 right=0,0 top=0,0 bottom=0,0 context=0
+sbix_data_1_20_11	hr=80070057
+sbix_twice	same=1 ids=1,0
+sbix_metrics_1	left=100 wide=1250 right=350 top=100 high=1000 bottom=100 origin=800
+sbix_metrics_2	left=100 wide=600 right=100 top=100 high=1000 bottom=200 origin=800
+sbix_metrics_3	left=0 wide=1000 right=1000 top=800 high=1000 bottom=200 origin=800
+sbix_metrics_4	left=0 wide=1250 right=250 top=0 high=1000 bottom=0 origin=800
+sbix_run_all_1ff	hr=00000000 | format=1 palette=ffff em=30 at=10,100 glyphs=1:37.5,2:18,1:30,1:37.5,5:9 | format=10 palette=ffff em=30 at=10,100 glyphs=1:55.5,3:30,4:37.5
+sbix_run_face_1ff	hr=00000000 | format=10 palette=ffff em=20 at=10,100 glyphs=1:25
+sbix_run_all_31	hr=00000000 | format=1 palette=ffff em=30 at=10,100 glyphs=1:37.5,2:18,1:30,1:37.5,5:9 | format=10 palette=ffff em=30 at=10,100 glyphs=1:55.5,3:30,4:37.5
+sbix_run_face_31	hr=00000000 | format=10 palette=ffff em=20 at=10,100 glyphs=1:25
+sbix_run_all_7	hr=8898500c
+sbix_run_face_7	hr=8898500c
+sbix_run_all_20	hr=8898500c
+sbix_run_face_20	hr=8898500c
+sbix_run_all_21	hr=8898500c
+sbix_run_face_21	hr=8898500c
+sbix_run_all_1	hr=8898500c
+sbix_run_face_1	hr=8898500c
+sbix_run_plain_1ff	hr=8898500c
+sbix_run_heart_1ff	hr=00000000 | format=10 palette=ffff em=30 at=10,100 glyphs=3:30
+sbix_run_tiny_1ff	hr=00000000 | format=10 palette=ffff em=4 at=10,100 glyphs=1:5
+sbix_run_old	hr=8898500c
+sbix_ink_1	hr=00000000 3,-28,37,4
+sbix_ink_2	hr=00000000 3,-28,21,0
+sbix_ink_3	hr=00000000 0,0,0,0
+sbix_ink_4	hr=00000000 -1,-32,41,8
+sbix_damaged_nothing	hr=00000000 glyph=0 names=00000000 Regular
+sbix_damaged_strikes_max	hr=00000000 glyph=0 names=00000000 Regular
+sbix_damaged_strikes_wrap	hr=00000000 glyph=0 names=00000000 Regular
+sbix_damaged_strike_far	hr=00000000 glyph=0 names=00000000 Regular
+sbix_damaged_no_style_name	hr=00000000 glyph=0 names=00000000 -

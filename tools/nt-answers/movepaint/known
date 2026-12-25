@@ -1,0 +1,79 @@
+# 知道不一样的，各属哪一类（除了第 2 类，最后画出来的都一样）：
+# 1. 顶层窗口（MovePaint）挪出屏幕：真 Windows 屏幕外面的不留，挪回来要重画；底座整张画面一直留着，不用重画
+# 2. 窗口过程答 WM_NCCALCSIZE 的 WVR_*（calc100、calc200、calc300）：真 Windows 把子窗口挪到以窗口左上角算的地方，没照做
+# 3. 刚显示、还没画过就又摆的（fresh_*）：带 WS_CLIPCHILDREN 的，边框、背景真 Windows 当场就发，底座留到 WM_PAINT
+# 4. 整个挪到父窗口外面、只露一半的子窗口，WM_NCPAINT 带的区域在窗口外面那头差一截
+MovePaint/clean_plain_partly_off 1 挪出屏幕
+MovePaint/clean_plain_off 1 挪出屏幕
+MovePaint/clean_plain_partly_off_back 1 挪出屏幕
+MovePaint/clean_plain_off_back 1 挪出屏幕
+MovePaint/part_plain_partly_off 1 挪出屏幕
+MovePaint/part_plain_off 1 挪出屏幕
+MovePaint/part_plain_partly_off_back 1 挪出屏幕
+MovePaint/part_plain_off_back 1 挪出屏幕
+MovePaint/part_noerase_plain_partly_off 1 挪出屏幕
+MovePaint/part_noerase_plain_off 1 挪出屏幕
+MovePaint/part_noerase_plain_partly_off_back 1 挪出屏幕
+MovePaint/part_noerase_plain_off_back 1 挪出屏幕
+MovePaint/kid_plain_partly_off 1 挪出屏幕
+MovePaint/kid_plain_off 1 挪出屏幕
+MovePaint/kid_plain_partly_off_back 1 挪出屏幕
+MovePaint/kid_plain_off_back 1 挪出屏幕
+MovePaint/fresh_plain_partly_off 1 挪出屏幕
+MovePaint/fresh_plain_off 1 挪出屏幕
+MovePaint/fresh_plain_partly_off_back 1 挪出屏幕
+MovePaint/fresh_plain_off_back 1 挪出屏幕
+MovePaint/internal_plain_partly_off 1 挪出屏幕
+MovePaint/internal_plain_off 1 挪出屏幕
+MovePaint/internal_plain_partly_off_back 1 挪出屏幕
+MovePaint/internal_plain_off_back 1 挪出屏幕
+MovePaint/part_frame_plain_partly_off 1 挪出屏幕
+MovePaint/part_frame_plain_off 1 挪出屏幕
+MovePaint/part_frame_plain_partly_off_back 1 挪出屏幕
+MovePaint/part_frame_plain_off_back 1 挪出屏幕
+MovePaint/clean_redraw_partly_off 1 挪出屏幕
+MovePaint/clean_redraw_off 1 挪出屏幕
+MovePaint/clean_redraw_partly_off_back 1 挪出屏幕
+MovePaint/clean_redraw_off_back 1 挪出屏幕
+MovePaint/clean_clip_partly_off 1 挪出屏幕
+MovePaint/clean_clip_off 1 挪出屏幕
+MovePaint/clean_clip_partly_off_back 1 挪出屏幕
+MovePaint/clean_clip_off_back 1 挪出屏幕
+MovePaint/fresh_clip_move_noredraw 3 边框、背景发得晚
+MovePaint/fresh_clip_move_defer 3 边框、背景发得晚
+MovePaint/fresh_clip_none 3 边框、背景发得晚
+MovePaint/fresh_clip_grow_noredraw 3 边框、背景发得晚
+MovePaint/fresh_clip_grow_defer 3 边框、背景发得晚
+MovePaint/fresh_clip_partly_off 1 挪出屏幕
+MovePaint/fresh_clip_off 1 挪出屏幕
+MovePaint/fresh_clip_partly_off_back 1 挪出屏幕
+MovePaint/fresh_clip_off_back 1 挪出屏幕
+MovePaint/clean_calc100_wider 2 答了 WVR_*
+MovePaint/clean_calc100_taller 2 答了 WVR_*
+MovePaint/clean_calc100_shrink 2 答了 WVR_*
+MovePaint/clean_calc100_grow_move 2 答了 WVR_*
+MovePaint/clean_calc100_shrink_move 2 答了 WVR_*
+MovePaint/clean_calc100_wider_shorter 2 答了 WVR_*
+MovePaint/clean_calc200_wider 2 答了 WVR_*
+MovePaint/clean_calc200_taller 2 答了 WVR_*
+MovePaint/clean_calc200_shrink 2 答了 WVR_*
+MovePaint/clean_calc200_grow_move 2 答了 WVR_*
+MovePaint/clean_calc200_shrink_move 2 答了 WVR_*
+MovePaint/clean_calc200_wider_shorter 2 答了 WVR_*
+MovePaint/clean_calc300_wider 2 答了 WVR_*
+MovePaint/clean_calc300_taller 2 答了 WVR_*
+MovePaint/clean_calc300_shrink 2 答了 WVR_*
+MovePaint/clean_calc300_grow_move 2 答了 WVR_*
+MovePaint/clean_calc300_shrink_move 2 答了 WVR_*
+MovePaint/clean_calc300_wider_shorter 2 答了 WVR_*
+MoveKid/part_plain_partly_off 4 窗口外面那头的区域
+MoveKidClip/part_plain_partly_off 4 窗口外面那头的区域
+MoveKidClip/part_plain_off 4 窗口外面那头的区域
+MoveKidClip/part_plain_partly_off_back 4 窗口外面那头的区域
+MoveKidClip/part_plain_off_back 4 窗口外面那头的区域
+MoveKidClip/kid_plain_partly_off_back 4 窗口外面那头的区域
+MoveKidClip/fresh_plain_move_noredraw 3 边框、背景发得晚
+MoveKidClip/fresh_plain_move_defer 3 边框、背景发得晚
+MoveKidClip/fresh_plain_none 3 边框、背景发得晚
+MoveKidClip/fresh_plain_grow_noredraw 3 边框、背景发得晚
+MoveKidClip/fresh_plain_off 3 边框、背景发得晚

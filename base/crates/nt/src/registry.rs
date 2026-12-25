@@ -768,6 +768,19 @@ impl Key {
         Ok((value.kind, value.data.clone()))
     }
 
+    /// 所有是文字的值（REG_SZ、REG_EXPAND_SZ），照写下的次序：名字、种类、内容。名字和内容都到头一个 0 为止，名字截完是空的不算
+    /// （真 Windows 的 CreateEnvironmentBlock 把 `nie_zero\0\0CD` 摆成 `nie_zero`，`tools/nt-answers/chromium/envblock.windows-2025.txt`）
+    pub fn texts(&self) -> Vec<(String, u32, String)> {
+        let until_zero = |units: &[u16]| String::from_utf16_lossy(units.split(|&unit| unit == 0).next().unwrap_or(&[]));
+        let text = |data: &[u8]| {
+            until_zero(&data.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes(*b)).collect::<Vec<_>>())
+        };
+        let me = lock(self);
+        let texts = me.values.iter().filter(|v| matches!(v.kind, 1 | 2));
+        let texts = texts.map(|v| (until_zero(&v.name), v.kind, text(&v.data)));
+        texts.filter(|(name, _, _)| !name.is_empty()).collect()
+    }
+
     /// 改最后写的时间（`NtSetInformationKey/time_now`）
     fn set_written(&self, time: u64) -> Result<(), Status> {
         let mut me = lock(self);
@@ -1303,12 +1316,17 @@ mod tests {
             make(name, 0);
         }
         make(r"\REGISTRY\MACHINE\SOFTWARE\Classes\CLSID\{one}", 0).set_value(&wide("名字"), 3, &[1, 2, 3]).unwrap();
+        let elsewhere: Vec<u8> = r"\REGISTRY\MACHINE\SOFTWARE".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        make(r"\REGISTRY\MACHINE\SOFTWARE\Classes\plain", 0).set_value(&wide(view::LINK_VALUE), 1, &elsewhere).unwrap();
         make(r"\REGISTRY\MACHINE\SOFTWARE\Classes\gone", REG_OPTION_VOLATILE);
         r.create_font_replacements_key(USER, 0);
         assert!(again.attach_seed(Arc::new(r.to_seed()), 0));
         let one = open(&again, None, r"\Registry\Machine\Software\Classes\CLSID\{ONE}").unwrap();
         let answer = one.query_value(&wide("名字"), KEY_VALUE_PARTIAL_INFORMATION).unwrap();
         assert_eq!(answer.bytes[4..], [3, 0, 0, 0, 3, 0, 0, 0, 1, 2, 3]);
+        // 普通键里和链接的目标同名、类型不是 REG_LINK 的值，只是个值，不变成链接
+        let plain = open(&again, None, r"\Registry\Machine\Software\Classes\plain").unwrap();
+        assert_eq!(plain.query_value(&wide(view::LINK_VALUE), KEY_VALUE_PARTIAL_INFORMATION).unwrap().bytes[4], 1);
         let missing = |name: &str| open(&again, None, name).unwrap_err() == Status::OBJECT_NAME_NOT_FOUND;
         assert!(missing(r"\Registry\Machine\Software\Classes\gone"));
         assert!(missing(&format!(r"\Registry\User\{USER}\Software\Wine\Fonts\Replacements")));
@@ -1721,5 +1739,18 @@ mod tests {
         k.delete().unwrap();
         k.fill(vec![(wide("d"), 1, vec![6])]);
         assert_eq!(lock(&k).values.len(), 3);
+    }
+
+    /// 环境变量的名字里带 0 的：到 0 为止，截完是空的不算
+    #[test]
+    fn text_names_end_at_the_first_zero() {
+        let r = Registry::new(USER);
+        let (k, _) = r.create(None, &wide("\\REGISTRY\\MACHINE\\SOFTWARE\\Env"), &[], 0, 0).unwrap();
+        let bytes = |s: &str| s.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+        k.set_value(&wide("nieB\0\0CD"), 1, &bytes("bad\0more")).unwrap();
+        k.set_value(&wide("\0"), 1, &bytes("nothing")).unwrap();
+        k.set_value(&wide(""), 1, &bytes("default")).unwrap();
+        k.set_value(&wide("n"), 4, &[1, 0, 0, 0]).unwrap();
+        assert_eq!(k.texts(), [("nieB".to_string(), 1, "bad".to_string())]);
     }
 }

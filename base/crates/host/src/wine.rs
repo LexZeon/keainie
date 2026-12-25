@@ -443,6 +443,8 @@ pub const CALL_HWND_PARAM_MONITOR_FROM_WINDOW: u32 = 22;
 /// 这两个 Wine 没有，是 base/wine-patches/0012 加给 dwmapi 用的：参数是 MARGINS 的地址；要不要模糊背后
 pub const CALL_HWND_PARAM_SET_GLASS_MARGINS: u32 = 0x1000;
 pub const CALL_HWND_PARAM_SET_GLASS_BLUR: u32 = 0x1001;
+/// Wine 没有，是 base/wine-patches 加给 user32 的 SetWindowDisplayAffinity 用的（0x1002、0x1003 留给换前台的那两个）
+pub const CALL_HWND_PARAM_SET_DISPLAY_AFFINITY: u32 = 0x1004;
 
 /// `NtUserGetThreadState` 的种类（`include/ntuser.h` 的 `USERTHREADSTATECLASS`，user32 的 GetFocus、GetActiveWindow 用前两个）
 pub const THREAD_STATE_FOCUS_WINDOW: u32 = 0;
@@ -560,6 +562,7 @@ pub mod dc_word {
     pub const ROP2: u32 = 8;
     pub const TEXT_COLOR: u32 = 9;
     pub const IS_MEMORY: u32 = 10;
+    pub const HAS_OPENGL: u32 = 11;
 }
 
 /// `NtGdiGetDCPoint(DC, 哪一项, 放在哪)` 的哪一项（`include/ntgdi.h`，Wine 自己的号）

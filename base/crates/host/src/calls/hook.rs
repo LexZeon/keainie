@@ -89,11 +89,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Some((i64::from_le_bytes(back[..8].try_into().unwrap()), back[8..].to_vec()))
     }
 
-    /// 这条线程上这一种钩子有没有、正在不在叫（同一种钩子在自己里面不再叫，免得一层层套下去）
+    /// 这条线程上这一种钩子有没有。正叫着的也照样再叫：钩子里又引来同一种的，真 Windows 2025 一层层套下去，
+    /// 到回调最多几层为止（`Nesting/in_hook`）
     fn hooked(&self, id: i32) -> Option<Hook> {
-        if RUNNING.with(|running| running.borrow().iter().any(|h| h.id == id)) {
-            return None;
-        }
         self.hooks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).first(id, Self::thread_id())
     }
 
@@ -146,6 +144,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn send_hooked(&self, block: &[u8], hwnd: u32, message: u32, wparam: u64, lparam: u64) -> Option<i64> {
         if self.hooked(hook::WH_CALLWNDPROC).is_none() && self.hooked(hook::WH_CALLWNDPROCRET).is_none() {
             return None;
+        }
+        // 回调套到顶了：当它答了 0（真 Windows 的 `Nesting/hooked`），不能答 None 让 user32 自己调
+        if crate::callback::full() {
+            return Some(0);
         }
         self.before_procedure(hwnd, message, wparam, lparam, &[]);
         let (status, back) = crate::callback::user_callback(crate::wine::CALL_WIN_PROC, block).ok()?;
@@ -252,9 +254,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         !self.cbt_refuses(hook::HCBT_ACTIVATE, u64::from(hwnd), 0, &data)
     }
 
-    /// HCBT_SETFOCUS：换焦点以前（`hwnd` 是 0 是拿走），lParam 是原来的；焦点没变的不问（`Window/cbt_focus_again`）
+    /// HCBT_SETFOCUS：换焦点以前（`hwnd` 是 0 是拿走），lParam 是原来的；焦点没变的不问（`Window/cbt_focus_again`），
+    /// 本来就没有、又拿走的照问（`Again/focus_none_nobody`）
     pub(super) fn cbt_focus(&self, hwnd: u32) -> bool {
         let old = self.input.of(Self::thread_id()).focus;
-        old == hwnd || !self.cbt_refuses(hook::HCBT_SETFOCUS, u64::from(hwnd), u64::from(old), &[])
+        old == hwnd && hwnd != 0 || !self.cbt_refuses(hook::HCBT_SETFOCUS, u64::from(hwnd), u64::from(old), &[])
     }
 }

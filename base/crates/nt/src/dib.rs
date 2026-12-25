@@ -109,6 +109,36 @@ pub const STANDARD: [u32; 3] = [0x00ff_0000, 0x0000_ff00, 0x0000_00ff];
 /// 16 位 BI_RGB 的掩码（5-5-5）
 pub const RGB555: [u32; 3] = [0x7c00, 0x03e0, 0x001f];
 
+/// 拿程序的内存当位图时，像素怎么摆（文档「D3DKMT_CREATEDCFROMMEMORY」）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lent {
+    /// 行距放不下那么宽的，只有放得下的那么宽
+    pub width: i32,
+    pub bpp: u16,
+    /// 16 位的掩码；别的是 0，当 BI_RGB
+    pub masks: [u32; 3],
+    /// 一行隔几个字节
+    pub pitch: i32,
+}
+
+/// `format` 是文档「D3DFORMAT」的号。只收 R8G8B8、A8R8G8B8、X8R8G8B8、R5G6B5、X1R5G5B5、A1R5G5B5、P8 七种，别的、行距放不下
+/// 一个像素的、宽是 0 的答 None。行距先除成几个像素、再照那么多个像素对齐到 4 个字节：给 34、一个像素两个字节的，一行隔 36
+/// （真 Windows 2025，tools/nt-answers/dcmem 的 format_*、pitch_*）
+pub fn lent(format: u32, width: u32, pitch: u32) -> Option<Lent> {
+    let (bpp, masks) = match format {
+        20 => (24u16, [0; 3]),
+        21 | 22 => (32, [0; 3]),
+        23 => (16, [0xf800, 0x07e0, 0x001f]),
+        24 | 25 => (16, RGB555),
+        41 => (8, [0; 3]),
+        _ => return None,
+    };
+    let pixels = i32::try_from(pitch / u32::from(bpp / 8)).ok()?;
+    let width = i32::try_from(width).ok()?.min(pixels);
+    let pitch = i32::try_from(stride(pixels, bpp)).ok()?;
+    (width > 0).then_some(Lent { width, bpp, masks, pitch })
+}
+
 /// 把一行行的字节换成底座的像素
 #[derive(Clone, Debug)]
 pub struct Decoder {
@@ -632,6 +662,32 @@ mod tests {
         assert_eq!(nearest(&[9, 0, 4], 2), 1, "两边一样远");
         put_index(4, &mut line, 0, 0xffff_fff8);
         assert_eq!(line[0], 0x80, "高出来的位不要");
+    }
+
+    #[test]
+    fn lent_memory_is_laid_out_the_way_windows_2025_says() {
+        let of = |format, width, pitch| lent(format, width, pitch).map(|l| (l.width, l.bpp, l.pitch));
+        // dcmem 的 pitch_*：row2_at 的一半、w
+        for (format, width, pitch, answer) in [
+            (22, 16, 72, (16, 32, 72)),
+            (22, 16, 66, (16, 32, 64)),
+            (22, 16, 60, (15, 32, 60)),
+            (20, 16, 52, (16, 24, 52)),
+            (20, 16, 49, (16, 24, 48)),
+            (20, 15, 45, (15, 24, 48)),
+            (23, 16, 34, (16, 16, 36)),
+            (23, 16, 33, (16, 16, 32)),
+            (23, 15, 30, (15, 16, 32)),
+            (41, 16, 17, (16, 8, 20)),
+        ] {
+            assert_eq!(of(format, width, pitch), Some(answer), "{format} {width} {pitch}");
+        }
+        for (format, width, pitch) in [(22, 16, 0), (22, 16, 3), (22, 0, 64), (0, 16, 64), (26, 16, 64), (32, 16, 64)] {
+            assert_eq!(of(format, width, pitch), None);
+        }
+        assert_eq!(lent(23, 4, 8).unwrap().masks, [0xf800, 0x7e0, 0x1f]);
+        assert_eq!((lent(25, 4, 8).unwrap().masks, lent(21, 4, 16).unwrap().masks), (RGB555, [0; 3]));
+        assert_eq!(lent(41, u32::MAX, u32::MAX), None);
     }
 
     #[test]

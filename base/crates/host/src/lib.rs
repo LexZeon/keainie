@@ -18,6 +18,8 @@ pub mod clock;
 pub mod cocoa;
 #[cfg(feature = "count")]
 pub mod count;
+#[cfg(feature = "dirty")]
+pub mod dirty;
 pub mod display;
 mod engine;
 pub mod files;
@@ -91,10 +93,12 @@ pub(crate) fn verbose_if_known() -> bool {
 pub mod cli;
 #[cfg(target_arch = "x86_64")]
 mod entry;
+pub mod late;
 #[cfg(target_arch = "x86_64")]
 pub mod low;
 #[cfg(target_arch = "x86_64")]
 mod module;
+pub mod opengl;
 #[cfg(target_arch = "x86_64")]
 mod peer;
 #[cfg(not(target_arch = "x86_64"))]

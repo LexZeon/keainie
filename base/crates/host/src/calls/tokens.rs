@@ -140,6 +140,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             let (mut inherit, mut quality) = (false, 0);
             if attributes != 0 {
+                // attrs.c 的 NtDuplicateToken_short、_zero
+                if self.u32_at(attributes)? != 0x30 {
+                    return Err(Status::INVALID_PARAMETER);
+                }
                 inherit = self.u32_at(attributes + 0x18)? & 2 != 0;
                 quality = self.u64_at(attributes + 0x28)?;
             }
@@ -368,13 +372,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 子进程的令牌：属性表里给了的照给的，没给的照这个进程现在的。句柄要 TOKEN_ASSIGN_PRIMARY、TOKEN_QUERY，不要
     /// TOKEN_DUPLICATE（文档「CreateProcessAsUserW」说要，真 Windows 不要：`CreateProcess/as_user_no_assign`、`/as_user_no_query`、
-    /// `/as_user_no_duplicate`）；给冒充用的也行（`/as_user_impersonation`），子进程拿到的是主令牌
-    pub(super) fn token_for_child(&self, given: Option<Handle>) -> Result<Arc<Token>, Status> {
+    /// `/as_user_no_duplicate`）；给冒充用的也行（`/as_user_impersonation`），子进程拿到的是主令牌。来历不对的 1314（[`Token::can_start_with`]）；
+    /// `with_token` 是 CreateProcessWithTokenW 来的，换一样看（[`Token::can_hand_over`]）
+    pub(super) fn token_for_child(&self, given: Option<Handle>, with_token: bool) -> Result<Arc<Token>, Status> {
         const NEEDS: u32 = token::TOKEN_QUERY | token::TOKEN_ASSIGN_PRIMARY;
         let Some(handle) = given else { return Ok(Arc::clone(&self.token)) };
         let (token, _) = token::find_real(&self.handles, &self.token, handle, NEEDS)?;
-        if token.is_impersonation() {
-            return token.duplicate(None, false).map(Arc::new);
+        let token = if token.is_impersonation() { token.duplicate(None, false).map(Arc::new)? } else { token };
+        if with_token {
+            self.token.can_hand_over(&token)?;
+        } else if !self.token.can_start_with(&token) {
+            return Err(Status::PRIVILEGE_NOT_HELD);
         }
         Ok(token)
     }

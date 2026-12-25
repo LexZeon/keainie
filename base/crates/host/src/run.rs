@@ -19,7 +19,7 @@ use base_nt::registry::Registry;
 use base_nt::remote::{Outcome, Parcel};
 use base_nt::start::Start;
 use base_nt::{Host, Object, Status};
-use base_pe::{DIR_TLS, FILE_DLL};
+use base_pe::{Image, DIR_TLS, FILE_DLL};
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::ffi::c_void;
@@ -425,6 +425,20 @@ fn place_gdi(calls: &Calls<Mac, Current>, peb: u64) -> Result<(), Error> {
     }
 }
 
+/// 登记项里写着的环境变量摆进 `start`（[`base_nt::start::environment_with`]）；三把键一把都没有时答 None
+fn kept_environment(registry: &Registry, user: &str, start: &[String]) -> Option<Vec<String>> {
+    registry.fresh();
+    let read = |path: String| Some(registry.open(None, &path.encode_utf16().collect::<Vec<_>>(), 0).ok()?.texts());
+    let machine = read(r"\REGISTRY\MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager\Environment".into());
+    let person = read(format!(r"\REGISTRY\USER\{user}\Environment"));
+    let volatile = read(format!(r"\REGISTRY\USER\{user}\Volatile Environment"));
+    if machine.is_none() && person.is_none() && volatile.is_none() {
+        return None;
+    }
+    let of = |table: Option<Vec<_>>| table.unwrap_or_default();
+    Some(base_nt::start::environment_with(start.to_vec(), &of(machine), &of(person), &of(volatile)))
+}
+
 /// 32 位的进程数据块里 `at` 那一格写上低处的地址 `value`；不是 32 位程序的不用写
 fn patch_narrow_peb(calls: &Calls<Mac, Current>, peb: u64, at: usize, value: u64) -> Result<(), base_nt::Status> {
     if !base_nt::wow::is_on() {
@@ -522,6 +536,23 @@ pub struct FromParent {
     pub token: Option<base_nt::token::Token>,
 }
 
+/// 是不是开起来就要是管理员的（[`base_nt::installer`]）。程序里没有清单的看旁边的 `<程序>.manifest`
+fn wants_administrator(exe: &Path, narrow: bool) -> bool {
+    const RT_VERSION: u16 = 16;
+    const RT_MANIFEST: u16 = 24;
+    let Some(file) = std::fs::File::open(exe).ok().and_then(|f| crate::runtime_registry::Mapped::new(&f)) else {
+        return false;
+    };
+    let Ok(image) = Image::parse(file.bytes()) else { return false };
+    let mut manifests = image.numbered_resources(RT_MANIFEST).unwrap_or_default();
+    // 版本资源只有 32 位的老安装包要看
+    let versions = if narrow { image.numbered_resources(RT_VERSION).unwrap_or_default() } else { Vec::new() };
+    let name = exe.file_name().unwrap_or_default().to_string_lossy();
+    let beside = std::fs::read(exe.with_file_name(format!("{name}.manifest"))).unwrap_or_default();
+    manifests.push(&beside);
+    base_nt::installer::wants_administrator(&name, &manifests, &versions, narrow)
+}
+
 /// 和 [`run`] 一样执行 `exe`，但走 ntdll.dll 自己的启动流程（ADR 0162）：只放 exe 和 ntdll.dll，往 ntdll.dll 里填 unix 调用的入口，
 /// 再照 Wine 的 unix 侧从 `LdrInitializeThunk` 进去。exe 的导入、TLS、要装的 dll 都交给 ntdll.dll 的装载器。
 pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromParent) -> Result<Infallible, Error> {
@@ -539,6 +570,10 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     let mut calls = Calls::<Mac, Current>::new(Current, MacPages::new()?);
     if let Some(token) = parent.token {
         calls.token = Arc::new(token);
+    }
+    // 提权只在这里：清单里要管理员的、老的安装包。换不成（被人收窄了、装进应用容器）就照原来的身份开
+    if wants_administrator(exe, narrow) {
+        calls.token.become_full();
     }
     let calls = Arc::new(calls);
     // 两个 BaseNamedObjects 里的事件、互斥体、信号量几个进程共用（ADR 0288）
@@ -585,7 +620,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         computer: &computer,
         guid: &guid,
     };
-    let print = format!("{facts:?} {:016x}", base_nt::system_keys::PRINT);
+    let print = base_nt::system_keys::print(&facts);
     let keys = || base_nt::system_keys::steps(&facts);
     let own = crate::runtime_registry::Own { user: &user, print, keys: &keys };
     let (seed, built) =
@@ -636,6 +671,9 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     let ntdll = load::place(&calls, ntdll, |_| Err(Error::Unsupported("要从别的 dll 导入东西的 ntdll.dll")))?;
     // 32 位程序里 64 位那边的东西不受 exe 的头管；32 位那边的由 wow64.dll 自己限在低处
     calls.space.follow_exe(narrow || image.high_entropy(), narrow || image.large_address_aware());
+    if let Some(highest) = base_nt::wow::highest() {
+        calls.space.end_at(highest);
+    }
     let module = load::map(&calls, exe)?;
     let entry = module.entry().ok_or(Error::Unsupported("没有入口的程序"))?;
     if crate::verbose() {
@@ -668,10 +706,14 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     // 新老程序（ADR 0285）：系统度量、窗口框、SystemParametersInfo 跟着变
     base_nt::metrics::set_subsystem_version(image.subsystem_version.0);
     place_gdi(&calls, process.peb() as u64)?;
+    // 从 Mac 这边开的第一个：装过的软件往环境里加的（登记项里写着）也算上；子进程的由开它的给
+    let kept =
+        if crate::child::is_child() { None } else { kept_environment(&calls.registry, &user, start.environment) };
+    let environment = kept.as_deref().unwrap_or(start.environment);
     // 32 位进程的环境变量是另一套说法；32 位程序开的 64 位子进程，换回来
     let environment = match narrow {
-        true => base_nt::wow::environment(start.environment),
-        false => base_nt::wow::native_environment(start.environment),
+        true => base_nt::wow::environment(environment),
+        false => base_nt::wow::native_environment(environment),
     };
     let start = Start { environment: &environment, ..start };
     process.set_start(&start, module.base() as *const u8, (image.stack_reserve, image.stack_commit))?;
@@ -694,6 +736,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     calls.set_elsewhere(Box::new(crate::peer::Peers::default()));
     calls.set_window_ranges(Box::new(crate::shared::claim_windows));
     base_nt::thread::ids_from(crate::shared::thread_ids);
+    base_nt::thread::tell_elsewhere(crate::peer::threads::tell);
     // 子进程用同一个 ntdll.dll（ADR 0211）
     calls.set_process_spawn(Box::new(move |exe, mut launch, inheritable, into| {
         // `inheritable` 拿着这些对象和它们的名字，一直到子进程装好、自己也接过去了
@@ -740,6 +783,9 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         // 父进程是低优先级的，一开始就不是普通的
         crate::thread::settle_priority(&main);
         crate::suspend::here(&main);
+        // 挂着开的，开它的进程这就来取、换寄存器了：以前都摆好（和 `thread::spawn` 一样）
+        let first = thread.first_context(thread_start, entry, process.peb() as u64);
+        main.begin_with(first.0);
         // 别的进程从现在起能往这里放句柄。开不了：说一句，接着跑，只是别的进程打不开它
         if let Err(e) = base_folder().map_err(|e| e.to_string()).and_then(|folder| {
             let owner = Arc::downgrade(&calls);
@@ -752,7 +798,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         {
             main.impersonate(Some(Arc::new(token))).map_err(Error::Status)?;
         }
-        thread.start_in_ntdll(init, &thread.first_context(thread_start, entry, process.peb() as u64))
+        thread.start_in_ntdll(init, &first)
     })
 }
 

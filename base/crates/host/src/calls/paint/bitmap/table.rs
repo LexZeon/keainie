@@ -45,40 +45,40 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !dib.has_table() {
             return None;
         }
-        let kept = self.bitmaps().get(&dib.slot).and_then(|held| held.table.clone());
+        let kept = held_in(&mut self.bitmaps(), dib.handle).and_then(|held| held.table.clone());
         Some(kept.unwrap_or_else(|| std::sync::Arc::new(dib::system_table(dib.bpp))))
     }
 
     /// 笔、实心画刷、字的颜色画在 `target`（颜色表是 `table`）上是第几号
     pub(super) fn ink_of<'t>(&self, dc: &Dc, target: &Target, table: &'t Table) -> impl FnMut(u32) -> u32 + 't {
         let mono = matches!(target, Target::Dib(dib) if dib.bpp == 1);
-        let back = pixel(self.attr_color(dc, crate::wine::dc_attr::BACKGROUND_COLOR));
+        let back = self.ink(dc, self.attr_color(dc, crate::wine::dc_attr::BACKGROUND_COLOR));
         let mut matcher = Matcher::new(table);
         move |p| if mono { dib::mono_ink(table, p, back) } else { matcher.index(p) }
     }
 
     /// 位图的颜色表换成 `table`
     pub(super) fn keep_table(&self, handle: u32, table: Table) {
-        self.bitmaps().entry(handle & 0xffff).or_default().table = Some(table);
+        if let Some(held) = held_in(&mut self.bitmaps(), handle) {
+            held.table = Some(table);
+        }
     }
 
     /// 新位图 `to` 用和 `from` 一样的颜色表
     pub(super) fn copy_table(&self, from: u32, to: u32) {
-        let table = self.bitmaps().get(&(from & 0xffff)).and_then(|held| held.table.clone());
+        let table = held_in(&mut self.bitmaps(), from).and_then(|held| held.table.clone());
         if let Some(table) = table {
             self.keep_table(to, table);
         }
     }
 
-    /// 读 `at` 起 `count` 项的颜色表（0x00RRGGBB）：RGBQUAD，或者调色板的下标（一项 2 个字节）。底座的 DC 都选着默认调色板，
-    /// 超出 20 个的下标绕回来（Window/dibpal_pal）
-    pub(super) fn read_table(&self, at: u64, usage: u32, count: usize) -> Option<Vec<u32>> {
+    /// 读 `at` 起 `count` 项的颜色表（0x00RRGGBB）：RGBQUAD，或者调色板 `palette` 的下标（一项 2 个字节），
+    /// 超出去的下标绕回来（`Window/dibpal_pal`、`Palette/dib_table_short`）。当场换成颜色，以后改了调色板也不跟（`Palette/dib_table_later`）
+    pub(super) fn read_table(&self, at: u64, usage: u32, count: usize, palette: u32) -> Option<Vec<u32>> {
         if usage == DIB_PAL_COLORS {
             let mut raw = vec![0u8; count * 2];
-            let system = &base_nt::gdi::DEFAULT_PALETTE;
             return self.memory.read(at, &mut raw).then(|| {
-                let numbers = raw.as_chunks::<2>().0.iter().map(|&pair| usize::from(u16::from_le_bytes(pair)));
-                numbers.map(|i| dib::swap(system[i % system.len()])).collect()
+                self.table_colors(palette, raw.as_chunks::<2>().0.iter().map(|&pair| u16::from_le_bytes(pair)))
             });
         }
         let mut raw = vec![0u8; count * 4];
@@ -216,12 +216,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// `NtGdiDoPalette(DC 或调色板, 从第几个起, 几个, 颜色, 第几种, 是不是读)`：做了 GetDIBColorTable、SetDIBColorTable（内存 DC 选着的
-    /// DIB 的颜色表，答读写了几个；没有颜色表的、超出去的答 0，Window/dibpal_table_*、_set_*、_24、_screen）；调色板的几种还没做
+    /// DIB 的颜色表，答读写了几个；没有颜色表的、超出去的答 0，Window/dibpal_table_*、_set_*、_24、_screen）；调色板的几种在 [`Self::palette_work`]
     pub(crate) fn do_palette(&self, a: &Arguments) -> Status {
         let (start, count, entries, which) = (a.get(1) as u16, a.get(2) as u16, a.get(3), a.get(4) as u32);
         if !matches!(which, GET_DIB_COLOR_TABLE | SET_DIB_COLOR_TABLE) {
-            self.not_done("NtGdiDoPalette", which, None);
-            return Status(0);
+            return self.palette_work(a);
         }
         let Some(dc) = self.find_dc(a.get(0)).filter(|dc| dc.memory) else { return Status(0) };
         let Some((target, _)) = self.bitmap_target(dc.bitmap) else { return Status(0) };
@@ -235,7 +234,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let raw: Vec<u8> = table[start..end].iter().flat_map(|color| color.to_le_bytes()).collect();
             return Status(if self.memory.write(entries, &raw) { (end - start) as u32 } else { 0 });
         }
-        let Some(given) = self.read_table(entries, 0, end - start) else { return Status(0) };
+        let Some(given) = self.read_table(entries, 0, end - start, 0) else { return Status(0) };
         let mut fresh = table.to_vec();
         fresh[start..end].copy_from_slice(&given);
         self.keep_table(dc.bitmap, std::sync::Arc::new(fresh));

@@ -89,7 +89,12 @@ pub enum Event {
     Show { hwnd: u32, command: u32 },
     /// 这条线程的顶层窗口去掉了标题栏，照新样式重算边框（SetWindowLong 说完就回去了，过后才算）
     Reframe(u32),
+    /// 这条线程装的窗口事件钩子 `hook` 要听的一件事（[`crate::win_event`]）
+    Happened { hook: u32, what: crate::win_event::Happened },
 }
+
+/// 一条线程攒着没送的窗口事件最多几件：不取消息的线程别让它一直攒（文档「PostMessage」：投递的消息一条线程最多攒 10000 条）
+const MOST_HAPPENED: usize = 10_000;
 
 impl Event {
     /// 是别的线程发来的（文档「About Messages and Message Queues」的 nonqueued messages）：最先做，GetQueueStatus 看得见
@@ -97,6 +102,11 @@ impl Event {
     /// 等 QS_SENDMESSAGE 的一样叫醒（真 Windows 2025，tools/ask-windows 问的；`Window/xsend_late`）
     fn sent(&self) -> bool {
         matches!(self, Event::Sent(_) | Event::Replied { .. } | Event::EndSession { .. })
+    }
+    /// 是窗口事件：和别的线程发来的一样，GetQueueStatus、MsgWaitForMultipleObjects 看得见 QS_SENDMESSAGE，可是投递的取完了才做，
+    /// 只看几种消息的 PeekMessage 也不做（真 Windows 2025 的 `Events/when`）
+    fn is_happened(&self) -> bool {
+        matches!(self, Event::Happened { .. })
     }
     /// 是换前台
     fn is_front(&self) -> bool {
@@ -367,19 +377,22 @@ impl Queue {
         self.posted.len()
     }
 
-    /// 窗口 `hwnd` 要不要画：要的话没有别的消息时生成 WM_PAINT（[`Queue::take_marked`]）
-    pub fn set_paint(&mut self, hwnd: u32, need: bool) {
+    /// 窗口 `hwnd` 要不要画：要的话没有别的消息时生成 WM_PAINT（[`Queue::take_marked`]）。答是不是这回才添上的：
+    /// 早就排着的，等消息的线程早叫过了
+    pub fn set_paint(&mut self, hwnd: u32, need: bool) -> bool {
         let there = self.paint.iter().position(|&h| h == hwnd);
         match (need, there) {
             (true, None) => {
                 self.paint.push(hwnd);
                 self.changed |= QS_PAINT;
+                return true;
             }
             (false, Some(at)) => {
                 self.paint.remove(at);
             }
             _ => {}
         }
+        false
     }
 
     /// 文档「PostQuitMessage」：记下退出码；再记一次用新的
@@ -428,7 +441,10 @@ impl Queue {
 
     /// 放一件系统给的事（[`Event`]）
     pub fn push_event(&mut self, event: Event) {
-        if event.sent() {
+        if event.is_happened() && self.events.len() >= MOST_HAPPENED {
+            return;
+        }
+        if event.sent() || event.is_happened() {
             self.changed |= QS_SENDMESSAGE;
         }
         self.front_seen &= !event.is_front();
@@ -464,7 +480,7 @@ impl Queue {
 
     /// 程序看得见的事（[`Event::sent`]）有没有
     fn has_sent(&self) -> bool {
-        self.events.iter().any(Event::sent)
+        self.events.iter().any(|e| e.sent() || e.is_happened())
     }
 
     /// 接下来该做的是第几件：别的线程发来的最先（[`Event::sent`]）；别的要等照 `filter` 没有投递的可取了。
@@ -478,7 +494,8 @@ impl Queue {
             let filter = filter?;
             let posted = filter.wants(QS_POSTMESSAGE) && self.posted.iter().any(|m| filter.takes(m));
             let leaves = filter.leaves_front();
-            self.events.iter().position(|e| !(leaves && e.is_front())).filter(|_| !posted)
+            let some = !filter.wants(QS_SENDMESSAGE);
+            self.events.iter().position(|e| !(leaves && e.is_front()) && !(some && e.is_happened())).filter(|_| !posted)
         })
     }
 
@@ -912,7 +929,9 @@ mod tests {
                 _ = q.caret.show(None, 0, 500);
             },
             |q| q.quit = Some(0),
-            |q| q.set_paint(W, true),
+            |q| {
+                q.set_paint(W, true);
+            },
             |q| q.post_input(message(W, 0x200), 0),
             |q| q.push_event(Event::Reframe(W)),
             |q| _ = q.set_timer(W, 1, 1000, 0),
@@ -1048,6 +1067,40 @@ mod tests {
         q.close();
         assert_eq!((kept.outcome(), handling.outcome()), (Outcome::Lost, Outcome::Lost));
         assert!(!q.has_due(Some(&only(0, 0))) && q.current().is_none());
+    }
+
+    /// 窗口事件（真 Windows 2025 的 `Events/when`）：等 QS_SENDMESSAGE 的叫得醒，等答的时候、投递的没取完、只看按键的时候不做；
+    /// 不取消息的线程不会一直攒
+    #[test]
+    fn window_events_wait_for_an_empty_look() {
+        let mut q = Queue::default();
+        let happened = || {
+            let what = crate::win_event::Happened {
+                event: 0x800c,
+                hwnd: W,
+                object: 0,
+                child: 0,
+                process: 1,
+                thread: 1,
+                time: 0,
+            };
+            Event::Happened { hook: 3, what }
+        };
+        q.push_event(happened());
+        q.post(message(W, MID));
+        let any = only(0, 0);
+        assert!(q.wakes(QS_SENDMESSAGE, false));
+        assert_eq!(q.status(QS_SENDMESSAGE), QS_SENDMESSAGE << 16 | QS_SENDMESSAGE);
+        // 问过了、还没送的，照样叫醒（`when` 的 wait=0）
+        assert!(q.wakes(QS_SENDMESSAGE, false) && !q.wakes(QS_PAINT, false));
+        assert!(!q.has_due(None) && !q.has_due(Some(&any)));
+        assert!(q.take(any, true).is_some());
+        assert!(!q.has_due(Some(&Filter { kinds: QS_PAINT, ..any })));
+        assert_eq!(q.pop_event(Some(&any)), Some(happened()));
+        for _ in 0..MOST_HAPPENED + 5 {
+            q.push_event(happened());
+        }
+        assert_eq!(q.events.len(), MOST_HAPPENED);
     }
 
     /// 真 Windows 2025：发来的先做，投递的取完了才轮到不等的挪窗口、换前台；过滤条件里没有投递的可取也轮到
@@ -1233,7 +1286,9 @@ mod tests {
                 }
             }
         };
-        after_a_key(&mut q, WM_PAINT, (1, 2), &|q| q.set_paint(W, true));
+        after_a_key(&mut q, WM_PAINT, (1, 2), &|q| {
+            q.set_paint(W, true);
+        });
         q.set_paint(W, false);
         after_a_key(&mut q, WM_QUIT, (1, 2), &|q| q.post_quit(3));
         after_a_key(&mut q, MID, (0, 0), &|q| {
@@ -1323,8 +1378,8 @@ mod tests {
         q.set_timer(W, 7, 10, 0);
         q.tick(Now { at: 1100 * MS, tick: 1100, pt: (1, 2) });
         assert_eq!(q.status(QS_PAINT), 0);
-        q.set_paint(W, true);
-        q.set_paint(W, true);
+        assert!(q.set_paint(W, true));
+        assert!(!q.set_paint(W, true), "早排着了，不用再叫一回");
         assert_eq!(q.status(QS_PAINT), QS_PAINT << 16 | QS_PAINT);
         q.post(message(W, MID));
         let paint = Message { hwnd: W, message: WM_PAINT, wparam: 0, lparam: 0, time: 1100, pt: (1, 2) };

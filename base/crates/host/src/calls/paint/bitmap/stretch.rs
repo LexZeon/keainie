@@ -24,7 +24,7 @@ thread_local! {
 }
 
 /// 文档「CreateDIBitmap」的 CBM_INIT
-const CBM_INIT: u64 = 4;
+const CBM_INIT: u32 = 4;
 /// SRCCOPY 的三元光栅操作
 const SRC_COPY: u8 = 0xcc;
 
@@ -90,9 +90,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 读 `at` 的 BITMAPINFO：头、掩码、颜色表。压缩的说一次；读不了、不认得的答 None。
     /// 颜色用法是 UINT，只看低 32 位（寄存器的高一半可能是别的东西：借来的 user32 建光标时 DIB_RGB_COLORS 被当成了
-    /// DIB_PAL_COLORS，ADR 0287）
-    pub(super) fn dib_info(&self, call: &'static str, at: u64, usage: u64) -> Option<(Info, Decoder)> {
-        let usage = usage as u32;
+    /// DIB_PAL_COLORS，ADR 0287）；`hdc` 选着的调色板是那些下标指着的
+    pub(super) fn dib_info(&self, call: &'static str, at: u64, usage: u32, hdc: u64) -> Option<(Info, Decoder)> {
         let mut header = [0u8; 40];
         if at == 0 || !self.memory.read(at, &mut header) {
             return None;
@@ -110,7 +109,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let table = match info.colors {
             0 => Vec::new(),
-            count => self.read_table(at + u64::from(info.table_offset()), usage, count as usize)?,
+            count => {
+                self.read_table(at + u64::from(info.table_offset()), usage, count as usize, self.palette_of(hdc))?
+            }
         };
         let table: Vec<u8> = table.iter().flat_map(|color| color.to_le_bytes()).collect();
         Some((info, Decoder::new(&info, &masks, &table)?))
@@ -360,7 +361,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(crate) fn stretch_dibits(&self, a: &Arguments) -> Status {
         let Some(dst) = self.find_dc(a.get(0)) else { return Status(0) };
         let rop = (a.get(12) as u32 >> 16) as u8;
-        let Some((info, decoder)) = self.dib_info("NtGdiStretchDIBitsInternal", a.get(10), a.get(11)) else {
+        let Some((info, decoder)) = self.dib_info("NtGdiStretchDIBitsInternal", a.get(10), a.u32(11), a.get(0)) else {
             return Status(0);
         };
         let bits = a.get(9);
@@ -424,7 +425,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 像素大小, 头大小, 变不变换, 变换)`（文档「SetDIBitsToDevice」）：程序给的那几条扫描线原样画到 DC 上。Wine 的 gdi32 的
     /// SetDIBits 也走这里：最后一个参数放位图句柄（[`Self::set_dibits`]）
     pub(crate) fn set_dibits_to_device(&self, a: &Arguments) -> Status {
-        let Some((info, decoder)) = self.dib_info("NtGdiSetDIBitsToDeviceInternal", a.get(10), a.get(11)) else {
+        let Some((info, decoder)) = self.dib_info("NtGdiSetDIBitsToDeviceInternal", a.get(10), a.u32(11), a.get(0))
+        else {
             return Status(0);
         };
         let (start, lines, bits) = (a.get(7) as u32, a.get(8) as u32, a.get(9));
@@ -490,15 +492,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let lift = if source.info.top_down { 0 } else { bounds.bottom - source.info.height };
         let r = Rect { left: 0, top: first + lift, right: source.info.width, bottom: end + lift };
         let visible = intersect(&r, &bounds);
-        if !is_empty(&visible) {
-            SCRATCH.with_borrow_mut(|pixels| {
+        let drawn = is_empty(&visible)
+            || SCRATCH.with_borrow_mut(|pixels| {
                 self.read_source(source, offset(&visible, 0, -lift), pixels);
                 self.edit(target, visible, |s, at| {
                     s.blt(at, pixels, 0, SRC_COPY);
-                });
+                })
             });
-        }
-        Status((end - first) as u32)
+        // 这会儿被别的线程删了的答 0，同一开头就没有的
+        Status(if drawn { (end - first) as u32 } else { 0 })
     }
 
     /// `NtGdiGetDIBitsInternal(DC, 位图, 起始扫描线, 几条, 像素, BITMAPINFO *, 颜色用法, 像素大小, 头大小)`（文档「GetDIBits」）：
@@ -508,6 +510,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(crate) fn get_dibits(&self, a: &Arguments) -> Status {
         const CALL: &str = "NtGdiGetDIBitsInternal";
         let (handle, start, lines, bits, at) = (a.get(1) as u32, a.get(2) as u32, a.get(3) as u32, a.get(4), a.get(5));
+        // DC 给空的、删掉的不行，要什么格式都一样（`PalUse/read_nodc`）
+        let Some(palette) = self.dc_palette(a.get(0)) else {
+            self.set_last_error(base_nt::class::ERROR_INVALID_PARAMETER);
+            return Status(0);
+        };
         let Some((GdiObject::Bitmap { width, height, bpp, bits: own, .. }, _)) = self.object_of(handle) else {
             return Status(0);
         };
@@ -557,14 +564,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let target = self.bitmap_target(handle).map(|(target, _)| target);
         // 1、4、8 位的：位数一样的 DIB section 给它自己的颜色表和号码，别的给系统的表、找最近的（Window/dibpal_read_*_as_*）；
-        // 只要格式、不要像素的也填（`Window/tables_*`：图像列表这么拿系统的表去建 8 位的 DIB）
+        // 只要格式、不要像素的也填（`Window/tables_*`：图像列表这么拿系统的表去建 8 位的 DIB）。
+        // DIB_PAL_COLORS 要的是这个 DC 选着的调色板里最近的那一项，位数一样的 DIB section 也不给自己的号码（`PalUse/read_*`）
+        let by_palette = a.get(6) as u32 == super::table::DIB_PAL_COLORS;
         let table = (compression == dib::BI_RGB && matches!(want, 1 | 4 | 8)).then(|| {
+            if by_palette {
+                return (std::sync::Arc::new(self.table_colors(palette, 0..1u16 << want)), false);
+            }
             let own = target.as_ref().filter(|_| bpp == want).and_then(|target| self.table_of(target));
             let same = own.is_some();
             (own.unwrap_or_else(|| std::sync::Arc::new(dib::system_table(want))), same)
         });
         if let Some((table, _)) = &table {
-            let raw: Vec<u8> = if a.get(6) as u32 == super::table::DIB_PAL_COLORS {
+            let raw: Vec<u8> = if by_palette {
                 (0..table.len() as u16).flat_map(u16::to_le_bytes).collect()
             } else {
                 table.iter().flat_map(|color| color.to_le_bytes()).collect()
@@ -588,7 +600,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let part = Rect { left: 0, top: first, right: w as i32, bottom: end };
         let mut line = vec![0u8; stride];
         let same = matches!(table, Some((_, true)));
-        self.read_pixels_into(if same { target.by_number() } else { target }, part, &mut pixels);
+        if !self.read_pixels_into(if same { target.by_number() } else { target }, part, &mut pixels) {
+            return Status(0);
+        }
         if let Some((table, false)) = &table {
             let mut matcher = dib::Matcher::new(table);
             pixels.iter_mut().for_each(|p| *p = matcher.index(*p));
@@ -615,8 +629,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.not_done(call, u32::from(bpp), Some("这种位数"));
             return None;
         }
-        let row =
-            GdiObject::Bitmap { width, height, bpp, bits: 0, top_down: false, masks: [0; 3] }.row_bytes() as usize;
+        let row = GdiObject::Bitmap { width, height, bpp, bits: 0, top_down: false, masks: [0; 3], pitch: 0 }
+            .row_bytes() as usize;
         Some((self.bitmap_target(handle)?.0, width, height, bpp, row))
     }
 
@@ -644,6 +658,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `NtGdiGetBitmapBits(位图, 几个字节, 像素)`（文档「GetBitmapBits」）：像素给 NULL 答整张图几个字节；不然从上往下
     /// 一行接一行（一行对齐到 2 个字节）拷前那么多个字节，答拷了几个（真 Windows 的 Window/bitmap_bits）
     pub(crate) fn get_bitmap_bits(&self, a: &Arguments) -> Status {
+        // 拿程序内存建的那种不给读、不给写，答 0（真 Windows 2025，dcmem.c 的 bits_*）
+        if self.is_lent(a.get(0) as u32) {
+            return Status(0);
+        }
         let Some((target, width, height, bpp, row)) = self.ddb_of("NtGdiGetBitmapBits", a.get(0) as u32) else {
             return Status(0);
         };
@@ -664,6 +682,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `NtGdiSetBitmapBits(位图, 几个字节, 像素)`（文档「SetBitmapBits」）：同 GetBitmapBits 的样子写进位图，答写了几个字节；
     /// DIB section 的也是原样写，最后一行只给了一部分的只写那几个字节
     pub(crate) fn set_bitmap_bits(&self, a: &Arguments) -> Status {
+        if self.is_lent(a.get(0) as u32) {
+            return Status(0);
+        }
         let Some((target, width, height, bpp, row)) = self.ddb_of("NtGdiSetBitmapBits", a.get(0) as u32) else {
             return Status(0);
         };
@@ -721,8 +742,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         let Some(rows) = height.checked_abs() else { return Status(0) };
         let Some(handle) = self.new_bitmap(width, rows, if mono { 1 } else { 32 }) else { return Status(0) };
-        if a.get(3) & CBM_INIT != 0 && a.get(4) != 0 {
-            if let Some((info, decoder)) = self.dib_info("NtGdiCreateDIBitmapInternal", a.get(5), a.get(6)) {
+        if a.u32(3) & CBM_INIT != 0 && a.get(4) != 0 {
+            if let Some((info, decoder)) = self.dib_info("NtGdiCreateDIBitmapInternal", a.get(5), a.u32(6), a.get(0)) {
                 let source = Source { info, decoder, bits: a.get(4), start: 0, lines: info.height as u32 };
                 self.set_dibits(handle, &source);
             }
