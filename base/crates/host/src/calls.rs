@@ -3944,7 +3944,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let child = style & (WS_CHILD | WS_POPUP) == WS_CHILD;
         // 子窗口的位置从父窗口客户区的左上角算；不是子窗口的，给的父窗口当主人（文档「Window Features」）。
         // 给的是桌面（GetDesktopWindow）：不是子窗口的没有主人，子窗口是桌面的孩子、位置从屏幕左上角算
-        // （真 Windows 的 tools/nt-answers/chromium/deskparent.c，17 行）
+        // （真 Windows 的 tools/nt-answers/chromium/deskparent.c 的 popup、overlapped、child）
         let (parent, owner, origin) = if given_parent as u32 == DESKTOP {
             (0, 0, (0, 0))
         } else if child {
@@ -3963,7 +3963,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             (0, 0, (0, 0))
         } else {
             match self.windows.full(given_parent) {
-                Some(owner) => (0, owner, (0, 0)),
+                Some(given) => (0, self.fit_to_own(given), (0, 0)),
                 None => {
                     self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
                     return Status(0);
@@ -3984,7 +3984,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             name: if title.is_some() { 0 } else { title_at },
             class: if class_text.is_some() { 0 } else { class_given },
             // CREATESTRUCT 里的扩展样式是补过的（真 Windows 的 `Window/cbt_create_top`：重叠窗口给 0 的是 100），样式照程序给的
-            ex_style: kept_ex_style,
+            ex_style: base_nt::window::edged(style, ex_style),
         };
         // 位置、大小给的 CW_USEDEFAULT 换成系统挑的（ADR 0307）。第几格记在这个进程里（真 Windows 跨进程也接着排，没做）
         {
@@ -7414,7 +7414,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let new =
             back.as_deref().filter(|b| b.len() >= 8).map_or(new, |b| u32::from_le_bytes(b[4..8].try_into().unwrap()));
         let new = self.windows.with(u64::from(hwnd), |w| {
-            let new = base_nt::window::stored_style(ex, w.parent != 0, if ex { w.ex_style } else { w.style }, new);
+            let (top, current) = (w.parent == 0 && !w.message, if ex { w.ex_style } else { w.style });
+            let new = base_nt::window::stored_style(ex, top, current, new);
             if ex {
                 w.ex_style = new;
             } else {

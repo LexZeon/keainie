@@ -91,24 +91,41 @@ pub fn default_place(
     ((x, y, cx, cy), used)
 }
 
-/// 建窗口时窗口记下的样式、扩展样式（ADR 0280，真 Windows 2022、2025 的 `Window/long_style`、`full_popup`）：
-/// 不是子窗口的加 WS_CLIPSIBLINGS（重叠窗口 04CF0000，弹出窗口 84000000，子窗口 40000000 照给的；WS_CHILD、WS_POPUP 都给的
-/// 算弹出窗口，C4000000：tools/nt-answers/chromium/deskparent.c 的 child_popup）；
-/// 有对话框边框、能拖大小的边框（WS_DLGFRAME、WS_THICKFRAME、WS_EX_DLGMODALFRAME）的加 WS_EX_WINDOWEDGE（重叠窗口 100，
-/// 没边框的弹出窗口、子窗口照给的）
+/// 建窗口时窗口记下的样式、扩展样式（ADR 0280，真 Windows 2022、2025 的 `Window/long_style`、`full_popup`，
+/// tools/nt-answers/chromium/deskparent.c 的 style_*）：
+/// - 不是子窗口的加 WS_CLIPSIBLINGS（重叠窗口 04CF0000，弹出窗口 84000000，子窗口 40000000 照给的；WS_CHILD、WS_POPUP 都给的
+///   算弹出窗口，C4000000）；
+/// - WS_CHILD、WS_POPUP 都没给的是重叠窗口（文档「Window Styles」：WS_OVERLAPPED 就是 0，有标题栏和边框），加 WS_CAPTION；
+/// - 扩展样式见 [`edged`]，标题栏是补上的也算。
 pub fn created_styles(style: u32, ex_style: u32) -> (u32, u32) {
-    let style = if style & (WS_CHILD | WS_POPUP) == WS_CHILD { style } else { style | WS_CLIPSIBLINGS };
+    let style = match style & (WS_CHILD | WS_POPUP) {
+        WS_CHILD => style,
+        0 => style | WS_CLIPSIBLINGS | WS_CAPTION,
+        _ => style | WS_CLIPSIBLINGS,
+    };
+    (style, edged(style, ex_style))
+}
+
+/// 有对话框边框、能拖大小的边框（WS_DLGFRAME、WS_THICKFRAME、WS_EX_DLGMODALFRAME）的加 WS_EX_WINDOWEDGE（重叠窗口 100，
+/// 没边框的弹出窗口、子窗口照给的）。CREATESTRUCT 里的扩展样式也补这一位（`Window/cbt_create_top`），但只看程序给的样式：
+/// 样式给 0 的，CREATESTRUCT 里是 0，窗口上是 100（deskparent.c 的 style_0）
+pub fn edged(style: u32, ex_style: u32) -> u32 {
     let framed = style & (WS_DLGFRAME | WS_THICKFRAME) != 0 || ex_style & WS_EX_DLGMODALFRAME != 0;
-    (style, if framed { ex_style | WS_EX_WINDOWEDGE } else { ex_style })
+    if framed {
+        ex_style | WS_EX_WINDOWEDGE
+    } else {
+        ex_style
+    }
 }
 
 /// SetWindowLong 改样式、扩展样式时真的存下的（ADR 0280）：`current` 是现在的，`new` 是窗口过程在 WM_STYLECHANGING 里认可的。
+/// 父窗口是桌面的（`top`，消息窗口不算）WS_CLIPSIBLINGS 去不掉，WM_STYLECHANGED 里说的也带着（deskparent.c 的 restyle_*）；
 /// 置顶只能用 SetWindowPos 改（文档「Extended Window Styles」的 WS_EX_TOPMOST），扩展样式里这一位照旧
-pub fn stored_style(ex: bool, _child: bool, current: u32, new: u32) -> u32 {
-    if ex {
-        new & !WS_EX_TOPMOST | current & WS_EX_TOPMOST
-    } else {
-        new
+pub fn stored_style(ex: bool, top: bool, current: u32, new: u32) -> u32 {
+    match (ex, top) {
+        (true, _) => new & !WS_EX_TOPMOST | current & WS_EX_TOPMOST,
+        (false, true) => new | WS_CLIPSIBLINGS,
+        (false, false) => new,
     }
 }
 
@@ -1158,6 +1175,35 @@ fn window_rect_for(style: u32, ex_style: u32, menu: bool, client: Rect, new: boo
 mod tests {
     use super::*;
     use crate::metrics::metric_for;
+
+    /// 真 Windows 2025 的 deskparent.c 的 style_*：WS_CHILD、WS_POPUP 都没有的补标题栏，于是也有 WS_EX_WINDOWEDGE；
+    /// CREATESTRUCT 里的扩展样式只看程序给的
+    #[test]
+    fn a_new_window_keeps_more_than_it_was_given() {
+        for (style, ex, told, kept) in [
+            (0, 0, 0, (0x04C0_0000, 0x100)),
+            (WS_BORDER, 0, 0, (0x04C0_0000, 0x100)),
+            (WS_DLGFRAME, 0, 0x100, (0x04C0_0000, 0x100)),
+            (WS_THICKFRAME, 0, 0x100, (0x04C4_0000, 0x100)),
+            (0, WS_EX_CLIENTEDGE, 0x200, (0x04C0_0000, 0x300)),
+            (WS_POPUP, 0, 0, (0x8400_0000, 0)),
+            (WS_POPUP | WS_BORDER, 0, 0, (0x8480_0000, 0)),
+            (WS_CHILD, 0, 0, (0x4000_0000, 0)),
+            (WS_CHILD | WS_POPUP, 0, 0, (0xC400_0000, 0)),
+        ] {
+            assert_eq!((edged(style, ex), created_styles(style, ex)), (told, kept), "{style:x} {ex:x}");
+        }
+    }
+
+    /// restyle_*：父窗口是桌面的，WS_CLIPSIBLINGS 去不掉；有父窗口的、消息窗口的照给的存
+    #[test]
+    fn a_top_window_always_clips_its_siblings() {
+        for new in [0, WS_POPUP, WS_CHILD, WS_BORDER] {
+            assert_eq!(stored_style(false, true, 0x04C0_0000, new), new | WS_CLIPSIBLINGS);
+            assert_eq!(stored_style(false, false, 0x4000_0000, new), new);
+        }
+        assert_eq!(stored_style(true, true, WS_EX_TOPMOST, 0), WS_EX_TOPMOST);
+    }
 
     /// `Window/default_*`（ADR 0307，2022 那台第一遍，工作区 1024×728）：弹出窗口、子窗口给 CW_USEDEFAULT 当 0；
     /// 重叠窗口大小是工作区宽的 3/4、高的 3/4 少 21（768×525），位置在第几格就离工作区左上角几个 26；

@@ -858,11 +858,15 @@ fn a_window_can_have_the_desktop_for_a_parent() {
         let (at, code) = (-16i64 as u64, u64::from(wine::CALL_HWND_PARAM_GET_WINDOW_LONG_W));
         probe.ask(HWND_PARAM, &[u64::from(hwnd), at, code])
     };
-    for (given, kept, parent) in [
-        (WS_POPUP, 0x8400_0000, 0),
-        (WS_OVERLAPPEDWINDOW, 0x04CF_0000, 0),
-        (WS_CHILD, 0x4000_0000, desktop as u32),
-        (WS_CHILD | WS_POPUP, 0xC400_0000, 0),
+    let within =
+        |hwnd: u32| probe.ask(HWND_PARAM, &[desktop, u64::from(hwnd), u64::from(wine::CALL_HWND_PARAM_IS_CHILD)]);
+    // 最后一格：是不是桌面的孩子（IsChild），是的话 GA_ROOTOWNER 也到桌面
+    for (given, kept, parent, child) in [
+        (WS_POPUP, 0x8400_0000, 0, false),
+        (WS_OVERLAPPEDWINDOW, 0x04CF_0000, 0, false),
+        (0, 0x04C0_0000, 0, false),
+        (WS_CHILD, 0x4000_0000, desktop as u32, true),
+        (WS_CHILD | WS_POPUP, 0xC400_0000, 0, false),
     ] {
         let hwnd = probe.create(given, [30, 40, 200, 100], desktop);
         assert_ne!(hwnd, 0, "{given:x}：错误码 {}", probe.last_error());
@@ -870,9 +874,62 @@ fn a_window_can_have_the_desktop_for_a_parent() {
         assert_eq!(probe.hwnd(hwnd, wine::CALL_HWND_GET_PARENT), parent, "{given:x}");
         assert_eq!(u64::from(probe.ask(ANCESTOR, &[u64::from(hwnd), 1])), desktop, "{given:x} 的 GA_PARENT");
         assert_eq!(style(hwnd), kept, "{given:x}");
+        assert_eq!(within(hwnd), u32::from(child), "{given:x} 的 IsChild");
+        let top = if child { desktop } else { u64::from(hwnd) };
+        assert_eq!(u64::from(probe.ask(ANCESTOR, &[u64::from(hwnd), 3])), top, "{given:x} 的 GA_ROOTOWNER");
+        // 孙子也是；普通顶层窗口的孩子不是（family_desk_grandchild、family_kid）
+        let kid = probe.create(WS_CHILD, [0, 0, 50, 50], hwnd.into());
+        assert_eq!(within(kid), u32::from(child), "{given:x} 的孩子的 IsChild");
+        assert_eq!(u64::from(probe.ask(ANCESTOR, &[u64::from(kid), 3])), top, "{given:x} 的孩子的 GA_ROOTOWNER");
     }
+    assert_eq!(within(desktop as u32), 0, "桌面不是自己的孩子");
     assert_eq!(probe.create(WS_POPUP, [30, 40, 200, 100], desktop & 0xFFFF), 0, "只给低 16 位的不算");
     assert_eq!(probe.last_error(), 1400);
+}
+
+/// WS_CHILD、WS_POPUP 都没给的窗口有标题栏（文档「Window Styles」：WS_OVERLAPPED 是 0，有标题栏和边框）。窗口记下的补过，
+/// CREATESTRUCT 里的样式照程序给的，扩展样式只看程序给的有没有粗边框（deskparent.c 的 style_0、style_thick、style_clientedge）
+#[test]
+fn a_plain_window_gets_a_caption() {
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    for (given, told, kept, client) in [
+        (0, 0, 0x04C0_0000, [0, 0, 194, 71]),
+        (0x4_0000, 0x100, 0x04C4_0000, [0, 0, 184, 61]),
+        (WS_CHILD | 0x8000_0000, 0, 0xC400_0000, [0, 0, 200, 100]),
+    ] {
+        let hwnd = probe.create(given, [30, 40, 200, 100], 0);
+        let long = |at: i64| {
+            let code = u64::from(wine::CALL_HWND_PARAM_GET_WINDOW_LONG_W);
+            probe.ask(HWND_PARAM, &[u64::from(hwnd), at as u64, code])
+        };
+        let seen = |i: usize| CREATE_SEEN[i].load(Ordering::Relaxed) as u32;
+        assert_eq!((u64::from(seen(6)), seen(9)), (given, told), "{given:x} 的 CREATESTRUCT");
+        assert_eq!((long(-16), long(-20)), (kept, if kept & 0x40_0000 != 0 { 0x100 } else { 0 }), "{given:x}");
+        assert_eq!(probe.rect(hwnd, wine::CALL_HWND_PARAM_GET_CLIENT_RECT), Some(client), "{given:x}");
+    }
+}
+
+/// 子窗口当不了主人（文档「Window Features」的 Owned Windows）：给的是子窗口，主人是它顶上不是子窗口的那个；
+/// 一路子窗口到桌面的，主人是桌面（deskparent.c 的 family_owned_by_kid、family_owned_by_grandchild）
+#[test]
+fn a_child_window_cannot_own_another() {
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let desktop = base_nt::window::DESKTOP;
+    let place = [0, 0, 50, 50];
+    for (style, given, owner) in [(WS_OVERLAPPEDWINDOW, 0, None), (WS_CHILD, desktop, Some(desktop))] {
+        let top = probe.create(style, place, given.into());
+        let kid = probe.create(WS_CHILD, place, top.into());
+        let grandchild = probe.create(WS_CHILD, place, kid.into());
+        for given in [top, kid, grandchild] {
+            // 顶上那个自己给桌面的孩子也一样
+            let owned = probe.create(0x8000_0000, place, given.into());
+            assert_eq!(probe.hwnd(owned, wine::CALL_HWND_GET_PARENT), owner.unwrap_or(top), "{style:x} {given:x}");
+        }
+    }
 }
 
 /// 没有这个类：答 0、错误码 1407，什么消息也不发
@@ -2114,7 +2171,8 @@ fn window_longs_monitors_and_placement() {
 
     // 改样式：WM_STYLECHANGING、WM_STYLECHANGED，wParam 是 GWL_STYLE；客户区不变，等 SWP_FRAMECHANGED
     let before = probe.rect(o, wine::CALL_HWND_PARAM_GET_CLIENT_RECT);
-    let old = probe.call(set_long, [u64::from(o), GWL_STYLE as u32 as u64, 0x0400_0000, 0]);
+    // 给的是 0：父窗口是桌面的，WS_CLIPSIBLINGS 去不掉（deskparent.c 的 style_set_0）
+    let old = probe.call(set_long, [u64::from(o), GWL_STYLE as u32 as u64, 0, 0]);
     assert_eq!(old, 0x04CF_0000);
     let styles: Vec<_> = probe
         .messages()

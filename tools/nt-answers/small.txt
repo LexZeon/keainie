@@ -14,7 +14,7 @@ targets.c	targets/windows-2025.tsv	40	-
 wic.c	wic/windows-2025.tsv	178	-lole32 -loleaut32 -lwindowscodecs -lgdiplus -lshlwapi -ladvapi32 -lgdi32 -luuid
 winscard.c	winscard/windows-2025.tsv	221	-lwinscard -ladvapi32
 chromium/closeport.c	chromium/closeport.windows-2025.txt	15	-
-chromium/deskparent.c	chromium/deskparent.windows-2025.txt	14	-luser32
+chromium/deskparent.c	chromium/deskparent.windows-2025.txt	53	-luser32
 chromium/dupbits.c	chromium/dupbits.windows-2025.txt	266	-lntdll -ladvapi32
 chromium/htable.c	chromium/htable.windows-2025.txt	25	-lntdll
 chromium/job.c	chromium/job.windows-2025.txt	110	-lntdll

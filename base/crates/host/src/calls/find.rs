@@ -312,13 +312,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(length as u32)
     }
 
-    /// 文档「IsChild」：`child` 往上一层层的父窗口里有 `parent`，中间每一层都是子窗口（WS_CHILD）才算
+    /// 文档「IsChild」：`child` 往上一层层的父窗口里有 `parent`，中间每一层都是子窗口（WS_CHILD）才算。`parent` 是桌面的也一样：
+    /// 一路子窗口到桌面的才是它的孩子，顶层窗口（WS_CHILD、WS_POPUP 都给的也算）和它里头的都不是（真 Windows 的 deskparent.c 的
+    /// child、child_popup、family_*）
     pub(super) fn is_child(&self, parent: u64, child: u64) -> bool {
-        let Some(parent) = self.windows.full(parent) else { return false };
+        use base_nt::window::{WS_CHILD, WS_POPUP};
+        let desktop = parent as u32 == DESKTOP;
+        let Some(parent) = (if desktop { Some(0) } else { self.windows.full(parent) }) else { return false };
         let mut at = child;
         loop {
-            let Some((style, up)) = self.windows.with(at, |w| (w.style, w.parent)) else { return false };
-            if style & base_nt::window::WS_CHILD == 0 || up == 0 {
+            let look = |w: &mut base_nt::window::Window| (w.style, w.parent, w.message);
+            let Some((style, up, message)) = self.windows.with(at, look) else { return false };
+            if style & WS_CHILD == 0 || up == 0 && (!desktop || message || style & WS_POPUP != 0) {
                 return false;
             }
             if up == parent {
@@ -326,6 +331,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             at = u64::from(up);
         }
+    }
+
+    /// 给的窗口 `given` 能不能当主人：子窗口不能，换成它顶上第一个不是子窗口的（文档「Window Features」的 Owned Windows：
+    /// 给的是子窗口就用它的顶层父窗口）；一路子窗口到桌面的是桌面（deskparent.c 的 family_owned_by_kid、family_owned_by_grandchild）
+    pub(super) fn fit_to_own(&self, given: u32) -> u32 {
+        use base_nt::window::{WS_CHILD, WS_POPUP};
+        let mut at = given;
+        while let Some((style, up)) = self.windows.with(u64::from(at), |w| (w.style, w.parent)) {
+            match (style & (WS_CHILD | WS_POPUP), up) {
+                (WS_CHILD, 0) => return DESKTOP,
+                (WS_CHILD, up) => at = up,
+                _ => break,
+            }
+        }
+        at
     }
 
     /// 线程要走了（借来的 user32 的 DllMain 收到 DLL_THREAD_DETACH 时调 NtUserCallNoParam 的 ThreadDetach）：
@@ -429,11 +449,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             },
             GA_ROOT => root(me),
             GA_ROOTOWNER => {
+                use base_nt::window::{WS_CHILD, WS_POPUP};
                 let mut at = root(me);
-                // GetParent 的规矩（`Window/parent_*`）：WS_POPUP 的是主人；顶层窗口没有 WS_POPUP 的到这里为止
+                // GetParent 的规矩（`Window/parent_*`）：WS_POPUP 的是主人；桌面的孩子是桌面（deskparent.c 的 child、
+                // family_desk_grandchild）；别的顶层窗口到这里为止
                 while let Some(owner) = self
                     .windows
-                    .with(u64::from(at), |w| if w.style & base_nt::window::WS_POPUP != 0 { w.owner } else { 0 })
+                    .with(u64::from(at), |w| match w.style & (WS_CHILD | WS_POPUP) {
+                        0 => 0,
+                        WS_CHILD if w.message => 0,
+                        WS_CHILD => DESKTOP,
+                        _ => w.owner,
+                    })
                     .filter(|&o| o != 0 && o != at)
                 {
                     at = root(owner);
