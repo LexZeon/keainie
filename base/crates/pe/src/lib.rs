@@ -128,7 +128,7 @@ pub struct Piece {
 }
 
 /// 把摆好的映像改成放在别处的样子要用的东西，已经查过每一项都合格。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Relocations {
     table: Vec<u8>,
     preferred_base: u64,

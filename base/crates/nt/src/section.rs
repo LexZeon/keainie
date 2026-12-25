@@ -50,6 +50,18 @@ pub trait Source: Sized {
         let _ = (identity, size);
         None
     }
+    /// 几个进程共用的一份：`identity` 这个文件摆成映像、改成放在 `home` 的样子，`size` 字节。摆过的直接打开，没有的先叫
+    /// `fill` 摆好（内存先是 0；答 false 是不能共用，什么都不留）。拿到的只能映射来看、写时复制，不能改。
+    /// 给不了、不能共用的答 Ok(None)，这时照样各摆各的
+    fn prepared(
+        identity: &Self::Identity,
+        home: u64,
+        size: u64,
+        fill: impl FnOnce(&mut [u8]) -> Result<bool, Status>,
+    ) -> Result<Option<Self>, Status> {
+        let _ = (identity, home, size, fill);
+        Ok(None)
+    }
     /// 从文件的 `at` 读，返回读了多少。只有到了末尾才会比 `out` 少
     fn read(&self, at: u64, out: &mut [u8]) -> Result<usize, Status>;
     /// 直接改共享内存的前 `size` 个字节。这时候不能有别人在用

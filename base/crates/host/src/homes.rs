@@ -78,8 +78,13 @@ fn open(path: &std::path::Path) -> io::Result<Homes> {
     }
     // 安全：上面映射的 WORDS 个字，按页对齐，几个进程都只用原子操作碰
     let words = unsafe { std::slice::from_raw_parts(at.cast::<AtomicU64>(), WORDS) };
-    if alone && words[1].load(Ordering::Relaxed) >= CROWDED {
-        words.iter().for_each(|word| word.store(0, Ordering::Relaxed));
+    if alone {
+        if words[1].load(Ordering::Relaxed) >= CROWDED {
+            words.iter().for_each(|word| word.store(0, Ordering::Relaxed));
+        }
+        if let Some(folder) = path.parent() {
+            crate::prepared::tidy(folder);
+        }
     }
     // 从独占换成共享；别人正独占着清表的等它清完
     lock(libc::LOCK_SH)?;

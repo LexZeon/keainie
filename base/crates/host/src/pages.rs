@@ -112,6 +112,15 @@ impl section::Source for MacSource {
         crate::homes::place(identity, size)
     }
 
+    fn prepared(
+        identity: &[i64; 7],
+        home: u64,
+        size: u64,
+        fill: impl FnOnce(&mut [u8]) -> Result<bool, Status>,
+    ) -> Result<Option<MacSource>, Status> {
+        crate::prepared::open(identity, home, size, fill).map(|file| file.map(|file| MacSource(file.into(), None)))
+    }
+
     /// 放在同一个文件里、内存后面隔开的几页上：拿着这个文件的进程都映射得到。文件不够长的先变长，几个进程一起变也是一样长
     fn marks(&self, size: u64, words: usize) -> Option<section::Marks> {
         let (at, length) = (size.next_multiple_of(MARKS_ALIGNED), words * size_of::<AtomicU64>());

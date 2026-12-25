@@ -172,7 +172,7 @@ mod layout;
 mod memory_ex;
 mod menu;
 mod odds;
-mod procinfo;
+pub(crate) mod procinfo;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use procinfo::{processor, vendor};
 mod raw;
