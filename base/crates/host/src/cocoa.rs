@@ -535,10 +535,14 @@ unsafe fn quit_reason(runtime: &Runtime) -> u32 {
     send::<extern "C" fn(Id, Id) -> u32>(runtime)(reason, sel(runtime, c"enumCodeValue"))
 }
 
-/// 让人注意这个程序（FlashWindowEx）：程序坞的图标跳一下（`requestUserAttention:`，程序在前台时系统自己不跳）
+/// [`ask_attention`] 叫过几回：不开窗口时看这个（`KEAINIE_BASE_STAGE` 的 `attention`）
+pub(crate) static ASKED_ATTENTION: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// 让人注意这个程序（FlashWindowEx、不许换前台的 SetForegroundWindow）：程序坞的图标跳一下（`requestUserAttention:`，程序在前台时系统自己不跳）
 pub fn ask_attention() {
     /// `NSInformationalRequest`
     const INFORMATIONAL: usize = 10;
+    ASKED_ATTENTION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     if headless() {
         return;
     }

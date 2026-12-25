@@ -234,6 +234,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             *self.refused.lock().unwrap_or_else(PoisonError::into_inner) = (top, Self::now());
             self.set_last_error(0);
         }
+        // 用户看得到它想出来：Windows 上任务栏的按钮闪（文档「SetForegroundWindow」的 Remarks），Mac 上跳一下程序坞的图标，每回都跳
+        if self.visible(top.into()) {
+            crate::cocoa::ask_attention();
+        }
         Status(0)
     }
 
@@ -272,19 +276,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 用户在 Mac 上把这个程序换到前面来了（点了程序坞、切换程序，或者键盘已经打到这里），前台窗口却还归别的进程、一个也没有：
-    /// 换给这个进程最上面的窗口。程序自己刚换走的不算（[`SETTLES`]）
+    /// 换给这个进程最近用过的那扇（[`base_nt::window::Windows::to_come_back`]）。程序自己刚换走的不算（[`SETTLES`]）
     pub(super) fn shown_by_mac(&self) {
         let ours = self.front_window().is_some_and(|(_, _, home)| home.is_none());
         if ours || self.input.desk().front_for(Self::now()) < SETTLES {
             return;
         }
-        let usable = |hwnd: &u32| {
-            use base_nt::window::{WS_DISABLED, WS_MINIMIZE, WS_VISIBLE};
-            self.on_screen(u64::from(*hwnd))
-                && self.windows.with(u64::from(*hwnd), |w| w.style & (WS_VISIBLE | WS_DISABLED | WS_MINIMIZE))
-                    == Some(WS_VISIBLE)
-        };
-        let Some(top) = self.windows.desktop_children(None).into_iter().find(usable) else { return };
+        let Some(top) = self.windows.to_come_back() else { return };
         let Some(thread) = self.windows.with(top.into(), |w| w.thread) else { return };
         // 用户自己换的，锁着的放开（文档「LockSetForegroundWindow」的 Remarks）
         self.input.desk().unlock();

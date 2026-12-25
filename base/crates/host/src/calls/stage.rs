@@ -8,6 +8,8 @@
 //! - `move <x> <y>`、`left|right|middle down|up <x> <y>`、`click|double|rclick <x> <y>`、`wheel <格>`（Windows 屏幕坐标）
 //! - `key <虚拟键，十六进制> [down|up]`（不给是按一下）；`text <可见的 ASCII 字>`；`wait <毫秒>`
 //! - `close <句柄>`：点那个窗口标题栏上的关闭按钮（Mac 画的，不在图里），和真的点它走同一条路
+//! - `switch <句柄>`：和用户在 Mac 上切换到有这个窗口的那个程序一样（点它的程序坞图标）；`attention <句柄>`：那个程序请人注意过几回
+//!   （程序坞的图标跳几下），别的程序不理
 //! - `quit`：和在 Mac 上按 Cmd-Q 一样，照结束会话的规矩问程序
 //!
 //! 子进程和它的父进程用同一个文件夹，一条命令几个进程都看得见：没有看得见的窗口的子进程不理也不答；
@@ -334,6 +336,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             ["wait", ms] => {
                 std::thread::sleep(Duration::from_millis(ms.parse().ok()?));
+                String::new()
+            }
+            [what @ ("switch" | "attention"), hwnd] => {
+                self.windows.full(u64::from(u32::from_str_radix(hwnd, 16).ok()?))?;
+                if *what == "attention" {
+                    return Some(format!("attention {}\n", crate::cocoa::ASKED_ATTENTION.load(Ordering::Relaxed)));
+                }
+                deliver(MacInput::Active);
                 String::new()
             }
             ["close", hwnd] => {

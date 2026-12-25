@@ -1379,6 +1379,37 @@ impl Windows {
         })
     }
 
+    /// 用户把这个程序换到前面来了（Mac 的程序坞、切换程序）：给它哪一扇。最近激活过的那扇，和它自己让出去以前一样；都没激活过的给
+    /// 最上面的。浮在上面的工具窗口只是显示着、没激活过，轮不到它；带 WS_EX_NOACTIVATE 的从来不挑（文档「Extended Window Styles」）。
+    /// 禁用着的（开着对话框的主人）给它最近激活过的弹窗（文档「GetLastActivePopup」说的就是这件事）。没有合适的答 None
+    pub fn to_come_back(&self) -> Option<u32> {
+        let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = |w: &Window| w.style & (WS_VISIBLE | WS_DISABLED | WS_MINIMIZE);
+        let on_top = |w: &Window| {
+            w.parent == 0
+                && !w.message
+                && w.desktop == crate::winstation::INPUT_DESKTOP
+                && w.ex_style & WS_EX_NOACTIVATE == 0
+        };
+        let mut all: Vec<(&Slot, &Window)> = slots
+            .iter()
+            .filter_map(|slot| Some((slot, slot.window.as_ref()?)))
+            .filter(|(_, w)| on_top(w) && state(w) & (WS_VISIBLE | WS_MINIMIZE) == WS_VISIBLE)
+            .collect();
+        all.sort_by_key(|(slot, w)| std::cmp::Reverse((w.activated, slot.rank())));
+        all.iter().find_map(|(slot, w)| {
+            let popup = || {
+                let popup = &slots[Windows::find(&slots, w.last_popup.into())?];
+                popup.window.as_ref().filter(|w| on_top(w) && state(w) == WS_VISIBLE).map(|_| popup.handle())
+            };
+            if state(w) == WS_VISIBLE {
+                Some(slot.handle())
+            } else {
+                popup()
+            }
+        })
+    }
+
     /// 挑下一个激活谁要看 `hwnd` 的哪几样，趁它还在表里记下来；不在答 None
     pub fn leaving(&self, hwnd: u32) -> Option<Left> {
         let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -2853,6 +2884,47 @@ mod tests {
         windows.with(u64::from(a), |w| w.style |= WS_DISABLED);
         assert_eq!((two(&[c, b]), two(&[d, c]), two(&[0, a])), (Some(c), Some(c), Some(c)));
         assert_eq!(windows.leaving(0xdead), None);
+    }
+
+    /// 用户切回这个程序：给最近激活过的，不给浮在上面的；主人禁用着的给它的对话框；最小化着的、藏着的、从来不激活的不给
+    #[test]
+    fn coming_back_goes_to_the_window_used_last() {
+        let windows = Windows::new();
+        let new =
+            |owner, ex_style| windows.add(Window { owner, ex_style, style: WS_POPUP | WS_VISIBLE, ..plain() }).unwrap();
+        assert_eq!(windows.to_come_back(), None);
+        let never = new(0, WS_EX_NOACTIVATE);
+        assert_eq!(windows.to_come_back(), None);
+        let (first, second) = (new(0, 0), new(0, 0));
+        assert_eq!(windows.to_come_back(), Some(second), "都没激活过，最上面的");
+        windows.note_activated(second);
+        windows.note_activated(first);
+        let tool = new(first, WS_EX_TOPMOST);
+        let _never = new(0, WS_EX_NOACTIVATE | WS_EX_TOPMOST);
+        assert_eq!(windows.to_come_back(), Some(first), "工具窗口在上面，可是没用过");
+        let dialog = new(first, 0);
+        let style = |hwnd: u32, on: u32, off: u32| {
+            windows.with(u64::from(hwnd), |w| w.style = w.style & !off | on);
+        };
+        style(first, WS_DISABLED, 0);
+        windows.note_activated(dialog);
+        windows.note_activated(second);
+        assert_eq!(windows.to_come_back(), Some(second));
+        style(second, WS_MINIMIZE, 0);
+        assert_eq!(windows.to_come_back(), Some(dialog));
+        // 对话框比主人先激活过、别的窗口更晚：主人是最近的，给它的对话框
+        windows.note_activated(tool);
+        style(tool, WS_DISABLED, 0);
+        style(dialog, 0, WS_VISIBLE);
+        assert_eq!(windows.to_come_back(), None);
+        style(dialog, WS_VISIBLE, 0);
+        windows.with(u64::from(first), |w| (w.activated, w.last_popup) = (99, dialog));
+        windows.with(u64::from(dialog), |w| w.activated = 0);
+        assert_eq!(windows.to_come_back(), Some(dialog));
+        windows.note_activated(never);
+        assert_eq!(windows.to_come_back(), Some(dialog), "从来不激活的，程序硬激活过也不给");
+        windows.with(u64::from(dialog), |w| w.desktop = 7);
+        assert_eq!(windows.to_come_back(), None);
     }
 
     /// 线程没了、窗口已经不在表里的（真 Windows 的 `Window/thr_front_left*`、`thr_front_next*`）：主人合适给主人，没有主人的给它原来的
