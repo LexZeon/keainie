@@ -52,7 +52,7 @@ q_handed_pipe.c	handed_pipe/windows-2025.tsv	88	-ladvapi32
 q_lent_pipe.c	lent_pipe/windows-2025.tsv	63	-
 names.c	names/windows-2025.tsv	509	-lntdll
 chromium/appc.c	chromium/appc.windows-2025.txt	300	-ladvapi32
-glass.c	glass/windows-2025.tsv	61	-ldwmapi -lgdi32 -luser32
+glass.c	glass/windows-2025.tsv	62	-ldwmapi -lgdi32 -luser32
 chromium/loadlock.c	chromium/loadlock.windows-2025.txt	124	-
 regshare.c	regshare/windows-2025.tsv	48	-municode -ladvapi32
 reglink.c	reglink/windows-2025.tsv	46	-lntdll -ladvapi32
@@ -110,13 +110,13 @@ q_handed_pipe.c	small32/q_handed_pipe.windows-2025.txt	88	-m32 -ladvapi32
 q_lent_pipe.c	small32/q_lent_pipe.windows-2025.txt	63	-m32
 names.c	small32/names.windows-2025.txt	509	-m32 -lntdll
 chromium/appc.c	small32/appc.windows-2025.txt	260	-m32 -ladvapi32
-glass.c	small32/glass.windows-2025.txt	61	-m32 -ldwmapi -lgdi32 -luser32
+glass.c	small32/glass.windows-2025.txt	62	-m32 -ldwmapi -lgdi32 -luser32
 regshare.c	small32/regshare.windows-2025.txt	48	-m32 -municode -ladvapi32
 reglink.c	small32/reglink.windows-2025.txt	46	-m32 -lntdll -ladvapi32
 wowmark.c	wowmark/windows-2025.tsv	298	-ladvapi32
 wowmark.c	wowmark32/windows-2025.tsv	270	-m32 -ladvapi32
 bits.c	bits/windows-2025.tsv	73	-lgdi32 -luser32
-bits.c	bits32/windows-2025.tsv	69	-m32 -lgdi32 -luser32
+bits.c	bits32/windows-2025.tsv	72	-m32 -lgdi32 -luser32
 homes32/homes32.c	homes32/homes32.windows-2025.txt	16	-m32
 homes32/look32.c	homes32/look32.windows-2025.txt	7	-lpsapi
 hkcr.c	hkcr/windows-2025.tsv	432	-municode -ladvapi32 -lole32 -lshlwapi -luuid
@@ -128,8 +128,8 @@ fclasses.c	small32/fclasses.windows-2025.txt	378	-m32 -lntdll -ladvapi32
 attrs.c	attrs.windows-2025.txt	112	-lntdll -ladvapi32
 attrs.c	small32/attrs.windows-2025.txt	151	-m32 -lntdll -ladvapi32
 dllat.c	small32/dllat.windows-2025.txt	10	-m32
-narrow.c	narrow/windows-2025.tsv	73	-lgdi32 -luser32
-narrow.c	narrow32/windows-2025.tsv	77	-m32 -lgdi32 -luser32
+narrow.c	narrow/windows-2025.tsv	76	-lgdi32 -luser32
+narrow.c	narrow32/windows-2025.tsv	78	-m32 -lgdi32 -luser32
 shape.c	shape/windows-2025.tsv	24	-lgdi32 -luser32
 shape.c	shape32/windows-2025.tsv	22	-m32 -lgdi32 -luser32
 events.c	events/windows-2025.tsv	15	-lgdi32 -luser32
