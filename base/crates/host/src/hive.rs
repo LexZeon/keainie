@@ -12,7 +12,7 @@
 //! - 活着的进程都共享地锁着 [`ALIVE`] 那一格。开门时独占得到的，就是没有别的进程：有易失的键就丢掉它们；要压的换成只有
 //!   一棵树的新文件，旧的那些不占地方了；
 //! - 每次开机头一个开的核对一遍。机器忽然没电时，开头那一页和后面的账哪个先到盘上说不准：「写到哪」只当参考，
-//!   校验连得上的都收下，坏的从那里截掉（截以前抄一份留在旁边）。核对完才写上 [`BOOT`]，没写上的谁都不能用。
+//!   校验连得上的都收下，坏的从那里起不要（不要以前抄一份留在旁边）。核对完才写上 [`BOOT`]，没写上的谁都不能用。
 
 use std::fs::File;
 use std::io;
@@ -211,7 +211,7 @@ fn open(path: &Path, plain: &dyn Fn() -> Registry) -> io::Result<Book> {
     }
 }
 
-/// 没有别的进程用着：新的写好开头；这次开机还没核对过的核对一遍，后面坏了的从那里截掉
+/// 没有别的进程用着：新的写好开头；这次开机还没核对过的核对一遍，后面坏了的从那里起不要
 fn check(file: File, path: &Path) -> io::Result<Book> {
     if file.metadata()?.len() < HEAD {
         file.set_len(HEAD)?;
@@ -252,8 +252,7 @@ fn check(file: File, path: &Path) -> io::Result<Book> {
             kept.display()
         );
     }
-    // 后面半笔的不能留着：以后写的短一截，剩下的说不定正好像一笔
-    book.file.set_len(HEAD + at)?;
+    // 后面坏了的留着也不碍事：再写以前那一片先填零（[`Book::reserve`]）
     word(TREE).store(tree, Ordering::Relaxed);
     word(END).store(at, Ordering::Relaxed);
     word(KIND).store(MAGIC, Ordering::Relaxed);
