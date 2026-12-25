@@ -178,7 +178,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          break;
  
      case FileCompletionInformation:   /* FILE_COMPLETION_INFORMATION */
-@@ -864,13 +912,12 @@
+@@ -864,13 +912,34 @@
              info.CompletionKey  = info32->CompletionKey;
              status = NtSetInformationFile( handle, iosb_32to64( &io, io32 ), &info, sizeof(info), class );
          }
@@ -186,10 +186,33 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +        else return STATUS_INFO_LENGTH_MISMATCH;
          break;
  
-     default:
+-    default:
++    case FileModeInformation:   /* FILE_MODE_INFORMATION */
++    case FilePipeRemoteInformation:   /* FILE_PIPE_REMOTE_INFORMATION */
++    case FileObjectIdInformation:   /* FILE_OBJECTID_BUFFER */
++    case FileQuotaInformation:   /* FILE_QUOTA_INFORMATION */
++    case FileShortNameInformation:   /* FILE_NAME_INFORMATION */
++    case FileSfioReserveInformation:   /* FILE_SFIO_RESERVE_INFORMATION */
++    case FileDesiredStorageClassInformation:   /* two ULONGs */
++    case FileCaseSensitiveInformation:   /* FILE_CASE_SENSITIVE_INFORMATION */
++    case FileStorageReserveIdInformation:   /* ULONG */
++    case FileKnownFolderInformation:   /* ULONG */
++        /* the same size on both sides, nothing to map */
++        status = NtSetInformationFile( handle, iosb_32to64( &io, io32 ), ptr, len, class );
++        break;
++
++    case FileMoveClusterInformation:   /* FILE_MOVE_CLUSTER_INFORMATION */
++    case FileTrackingInformation:   /* FILE_TRACKING_INFORMATION */
++    case FileIoStatusBlockRangeInformation:   /* FILE_IOSTATUSBLOCK_RANGE_INFORMATION */
++    case FileReplaceCompletionInformation:   /* FILE_COMPLETION_INFORMATION */
++    case FileMemoryPartitionInformation:   /* FILE_MEMORY_PARTITION_INFORMATION */
++        /* pointers or handles inside, not mapped yet: the native side says so */
          FIXME( "unsupported class %u\n", class );
 -        status = io.Status = STATUS_INVALID_INFO_CLASS;
 -        break;
++        return NtSetInformationFile( handle, &io, NULL, 0, class );
++
++    default:   /* only to be asked for, or not there at all */
 +        return STATUS_INVALID_INFO_CLASS;
      }
      put_iosb( io32, &io );
@@ -1624,7 +1647,15 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      }
      put_size( ret_ptr, ret_size );
      return status;
-@@ -1438,11 +1528,11 @@
+@@ -1431,21 +1521,21 @@
+     switch (class)
+     {
+     case JobObjectBasicLimitInformation:   /* JOBOBJECT_BASIC_LIMIT_INFORMATION */
+-        if (len == sizeof(JOBOBJECT_BASIC_LIMIT_INFORMATION32))
++        if (len >= sizeof(JOBOBJECT_BASIC_LIMIT_INFORMATION32))
+         {
+             JOBOBJECT_BASIC_LIMIT_INFORMATION info;
+ 
              return NtSetInformationJobObject( handle, class, job_basic_limit_info_32to64( &info, ptr ),
                                                sizeof(info) );
          }
@@ -1640,7 +1671,11 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +        return NtSetInformationJobObject( handle, class, ptr, len );
  
      case JobObjectAssociateCompletionPortInformation:   /* JOBOBJECT_ASSOCIATE_COMPLETION_PORT */
-         if (len == sizeof(JOBOBJECT_ASSOCIATE_COMPLETION_PORT32))
+-        if (len == sizeof(JOBOBJECT_ASSOCIATE_COMPLETION_PORT32))
++        if (len >= sizeof(JOBOBJECT_ASSOCIATE_COMPLETION_PORT32))
+         {
+             JOBOBJECT_ASSOCIATE_COMPLETION_PORT32 *info32 = ptr;
+             JOBOBJECT_ASSOCIATE_COMPLETION_PORT info;
 @@ -1454,7 +1544,7 @@
              info.CompletionPort = LongToHandle( info32->CompletionPort );
              return NtSetInformationJobObject( handle, class, &info, sizeof(info) );
@@ -1650,22 +1685,54 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
      case JobObjectExtendedLimitInformation:   /* JOBOBJECT_EXTENDED_LIMIT_INFORMATION */
          if (len == sizeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION32))
-@@ -1472,12 +1562,11 @@
+@@ -1472,12 +1562,41 @@
                                                                             &info32->BasicLimitInformation ),
                                                sizeof(info) );
          }
 -        else return STATUS_INVALID_PARAMETER;
-+        else return STATUS_INFO_LENGTH_MISMATCH;
- 
-     default:
+-
+-    default:
 -        if (class >= MaxJobObjectInfoClass) return STATUS_INVALID_PARAMETER;
++        else return STATUS_INFO_LENGTH_MISMATCH;
++
++    case JobObjectGroupInformation:   /* USHORTs */
++    case JobObjectNotificationLimitInformation:   /* JOBOBJECT_NOTIFICATION_LIMIT_INFORMATION */
++    case JobObjectCpuRateControlInformation:   /* JOBOBJECT_CPU_RATE_CONTROL_INFORMATION */
++    case JobObjectCompletionFilter:   /* ULONG */
++    case JobObjectFreezeInformation:
++    case JobObjectBackgroundInformation:   /* BOOLEAN */
++    case JobObjectSchedulingRankBiasInformation:   /* BOOLEAN */
++    case JobObjectTimerVirtualizationInformation:   /* BOOLEAN */
++    case JobObjectCycleTimeNotification:   /* ULONG64 */
++    case JobObjectClearEvent:   /* nothing */
++    case JobObjectNetRateControlInformation:   /* JOBOBJECT_NET_RATE_CONTROL_INFORMATION */
++    case JobObjectNotificationLimitInformation2:   /* JOBOBJECT_NOTIFICATION_LIMIT_INFORMATION_2 */
++    case JobObjectCreateSilo:   /* nothing */
++    case JobObjectServerSiloRunningState:
++    case JobObjectContainerTelemetryId:   /* GUID */
++    case JobObjectThreadImpersonationInformation:   /* BOOLEAN */
++    case JobObjectIoPriorityLimit:
++    case JobObjectPagePriorityLimit:
++        /* the same size on both sides, nothing to map */
++        return NtSetInformationJobObject( handle, class, ptr, len );
++
++    case JobObjectSecurityLimitInformation:   /* JOBOBJECT_SECURITY_LIMIT_INFORMATION */
++    case JobObjectGroupInformationEx:   /* GROUP_AFFINITYs */
++    case JobObjectIoRateControlInformation:   /* JOBOBJECT_IO_RATE_CONTROL_INFORMATION_NATIVE */
++    case JobObjectSiloRootDirectory:
++    case JobObjectSiloSystemRoot:
++    case JobObjectCpuPartition:
++        /* pointers or handles inside, not mapped yet: the native side says so */
          FIXME( "unsupported class %u\n", class );
 -        return STATUS_NOT_IMPLEMENTED;
++        return NtSetInformationJobObject( handle, class, NULL, 0 );
++
++    default:   /* only to be asked for, or not there at all */
 +        return STATUS_INVALID_INFO_CLASS;
      }
  }
  
-@@ -1499,7 +1588,7 @@
+@@ -1499,7 +1618,7 @@
  
      default:
          FIXME( "unsupported class %u\n", class );
@@ -1674,7 +1741,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      }
  }
  
-@@ -1860,6 +1949,7 @@
+@@ -1860,6 +1979,7 @@
      HANDLE handle = 0;
      NTSTATUS status;
  

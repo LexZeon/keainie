@@ -121,8 +121,8 @@ homes32/homes32.c	homes32/homes32.windows-2025.txt	16	-m32
 homes32/look32.c	homes32/look32.windows-2025.txt	7	-lpsapi
 hkcr.c	hkcr/windows-2025.tsv	432	-municode -ladvapi32 -lole32 -lshlwapi -luuid
 hkcr.c	hkcr32/windows-2025.tsv	432	-m32 -municode -ladvapi32 -lole32 -lshlwapi -luuid
-classes.c	classes.windows-2025.txt	175	-lntdll -ladvapi32
-classes.c	small32/classes.windows-2025.txt	454	-m32 -lntdll -ladvapi32
+classes.c	classes.windows-2025.txt	182	-lntdll -ladvapi32
+classes.c	small32/classes.windows-2025.txt	461	-m32 -lntdll -ladvapi32
 fclasses.c	fclasses.windows-2025.txt	235	-lntdll -ladvapi32
 fclasses.c	small32/fclasses.windows-2025.txt	378	-m32 -lntdll -ladvapi32
 attrs.c	attrs.windows-2025.txt	112	-lntdll -ladvapi32
@@ -159,3 +159,5 @@ again.c	again/windows-2025.tsv	51	-luser32
 again.c	again32/windows-2025.tsv	51	-m32 -luser32
 limit.c	limit.windows-2025.txt	385	-lntdll
 limit.c	small32/limit.windows-2025.txt	380	-m32 -lntdll
+nolen.c	nolen.windows-2025.txt	209	-lntdll -ladvapi32
+nolen.c	small32/nolen.windows-2025.txt	434	-m32 -lntdll -ladvapi32
