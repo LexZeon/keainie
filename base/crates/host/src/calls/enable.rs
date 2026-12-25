@@ -129,7 +129,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let mut gdi = self.gdi.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             match gdi.as_mut().and_then(|t| t.scroll_bar_brush()) {
                 Some((handle, Some((at, entry)))) => {
-                    drop(gdi);
                     if self.memory.write(at, &entry) {
                         handle
                     } else {

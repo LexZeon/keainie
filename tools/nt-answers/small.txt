@@ -151,3 +151,5 @@ threads.c	threads32/windows-2025.tsv	74	-m32
 threads-large.c	threads-large/windows-2025.tsv	6	-m32 -Wl,--large-address-aware
 wparams.c	wparams/windows-2025.tsv	284	-luser32
 wparams.c	wparams32/windows-2025.tsv	332	-m32 -luser32
+gdirace.c	gdirace/windows-2025.tsv	24	-lgdi32 -luser32
+gdirace.c	gdirace32/windows-2025.tsv	24	-m32 -lgdi32 -luser32

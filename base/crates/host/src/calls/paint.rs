@@ -249,15 +249,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     fn make_dc(&self, memory: bool, window: u32, whole: bool, clip: Option<Rect>, painting: bool) -> Option<u32> {
         let attr = self.new_attr()?;
-        let mut gdi = self.gdi.lock().unwrap_or_else(PoisonError::into_inner);
-        let table = gdi.as_mut()?;
         let kind = if memory { GdiObject::MemoryDc } else { GdiObject::Dc };
-        let Some((handle, (at, entry))) = table.add(kind, attr) else {
-            drop(gdi);
+        let Some(handle) = self.enter_object(kind, attr) else {
             self.paint.attrs.lock().unwrap_or_else(PoisonError::into_inner).free.push(attr);
             return None;
         };
-        let stock = |n| Self::stock_handle(table, n);
+        let gdi = self.gdi.lock().unwrap_or_else(PoisonError::into_inner);
+        let stock = |n| gdi.as_ref().map_or(0, |table| Self::stock_handle(table, n));
         // 新 DC 选着的（文档「Device Context Defaults」）：白画刷、黑画笔、系统字体、默认调色板、1×1 的位图
         let dc = Dc {
             handle,
@@ -292,7 +290,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let attributes =
             crate::wine::dc_attr::new(handle, visible, pixels, (millimetres(pixels.0), millimetres(pixels.1)));
         self.memory.write(attr, &attributes);
-        self.memory.write(at, &entry);
         self.dcs().insert(handle & 0xffff, dc);
         Some(handle)
     }
@@ -300,20 +297,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 放掉一个 DC：表里那一项空出来、DC 属性放回去；画过的交给 Mac。认不得的答 false
     pub(super) fn free_dc(&self, hdc: u64) -> bool {
         let Some(dc) = self.find_dc(hdc) else { return false };
-        if dc.memory {
-            self.deselect(&dc);
-        }
-        self.forget_clipping(&dc);
-        self.forget_drawn(&dc);
-        if dc.tracing != Default::default() {
-            self.set_path(&dc, Default::default(), None);
-        }
-        self.paint.adjustments.lock().unwrap_or_else(PoisonError::into_inner).remove(&(dc.handle & 0xffff));
-        self.dcs().remove(&(dc.handle & 0xffff));
-        let removed =
-            self.gdi.lock().unwrap_or_else(PoisonError::into_inner).as_mut().and_then(|t| t.remove(dc.handle));
-        if let Some((_, (at, blank))) = removed {
-            self.memory.write(at, &blank);
+        let gone = self.leave_object(dc.handle, |_| {
+            if dc.memory {
+                self.deselect(&dc);
+            }
+            self.forget_clipping(&dc);
+            self.forget_drawn(&dc);
+            if dc.tracing != Default::default() {
+                self.set_path(&dc, Default::default(), None);
+            }
+            self.paint.adjustments.lock().unwrap_or_else(PoisonError::into_inner).remove(&(dc.handle & 0xffff));
+            self.dcs().remove(&(dc.handle & 0xffff));
+        });
+        if !gone {
+            return false;
         }
         self.paint.attrs.lock().unwrap_or_else(PoisonError::into_inner).free.push(dc.attr);
         if dc.window != 0 {

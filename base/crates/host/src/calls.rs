@@ -3568,26 +3568,46 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Status(u32::from(self.free_dc(a.get(0))))
             }
             Some(base_nt::gdi::Object::Bitmap { .. }) => Status(u32::from(self.delete_bitmap(handle))),
-            Some(base_nt::gdi::Object::Palette { .. }) if !self.drop_palette(handle) => Status(0),
+            Some(base_nt::gdi::Object::Palette { .. }) if self.palette_in_use(handle) => Status(0),
             Some(found) => {
-                if matches!(found, base_nt::gdi::Object::Region { .. }) {
-                    self.forget_region(handle);
-                }
-                if matches!(found, base_nt::gdi::Object::Pattern { .. }) {
-                    self.forget_tile(handle);
-                }
-                let removed = self
-                    .gdi
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .as_mut()
-                    .and_then(|t| t.remove(handle));
-                if let Some((_, (at, blank))) = removed {
-                    self.memory.write(at, &blank);
-                }
+                self.leave_object(handle, |_| match found {
+                    base_nt::gdi::Object::Region { .. } => self.forget_region(handle),
+                    base_nt::gdi::Object::Pattern { .. } => self.forget_tile(handle),
+                    base_nt::gdi::Object::Palette { .. } => self.forget_palette(handle),
+                    _ => {}
+                });
                 Status(1)
             }
         }
+    }
+
+    /// 放进 GDI 对象表，答句柄；表还没放、满了答 None。`user_pointer` 见 [`crate::gdi::Table::add`]。
+    /// 程序内存里那一项在同一把锁里写（[`crate::gdi::Write`]）：加对象都走这里，删都走 [`Self::leave_object`]
+    fn enter_object(&self, object: base_nt::gdi::Object, user_pointer: u64) -> Option<u32> {
+        let mut gdi = self.gdi.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (handle, (at, entry)) = gdi.as_mut()?.add(object, user_pointer)?;
+        self.memory.write(at, &entry);
+        Some(handle)
+    }
+
+    /// 从 GDI 对象表里拿掉，再叫 `clean` 收拾底座别处照这一格记着的，收拾完这一格才给别人用。认不得的、库存的答 false、不叫。
+    /// 同一个句柄几条线程一起删，只有一条的 `clean` 会叫
+    fn leave_object(&self, handle: u32, clean: impl FnOnce(base_nt::gdi::Object)) -> bool {
+        let lock = || self.gdi.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let removed = {
+            let mut gdi = lock();
+            let removed = gdi.as_mut().and_then(|table| table.remove(handle));
+            removed.map(|(object, spot, (at, blank))| {
+                self.memory.write(at, &blank);
+                (object, spot)
+            })
+        };
+        let Some((object, spot)) = removed else { return false };
+        clean(object);
+        if let Some(table) = lock().as_mut() {
+            table.reuse(spot);
+        }
+        true
     }
 
     /// `NtGdiCreateClientObj(类)`：内容在借来的 gdi32 那一侧的对象（图元文件，和录旧式图元文件的 DC），这里只给一个句柄。
@@ -3603,17 +3623,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// `NtGdiDeleteClientObj(句柄)`：上面建的放掉；不是的、已经放掉的答 0
     fn delete_metafile_handle(&self, a: &Arguments) -> Status {
-        let removed = {
-            let mut gdi = self.gdi.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let handle = a.get(0) as u32;
-            gdi.as_mut().and_then(|table| match table.find(handle)? {
-                base_nt::gdi::Object::Metafile(_) => table.remove(handle),
-                _ => None,
-            })
-        };
-        let Some((_, (at, blank))) = removed else { return Status(0) };
-        self.memory.write(at, &blank);
-        Status(1)
+        let handle = a.get(0) as u32;
+        let ours = matches!(self.object_of(handle), Some((base_nt::gdi::Object::Metafile(_), _)));
+        Status(u32::from(ours && self.leave_object(handle, |_| {})))
     }
 
     /// 窗口调用失败时的错误码写进这条线程 TEB 的 LastErrorValue（[`crate::wine::TEB_LAST_ERROR`]，ADR 0228）：

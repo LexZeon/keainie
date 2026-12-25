@@ -44,17 +44,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(handle)
     }
 
-    /// 删调色板：还选在哪个 DC 里的删不掉（`Palette/swap_*` 的 delete）。默认的那个不归这里管，答 true
-    pub(in crate::calls) fn drop_palette(&self, handle: u32) -> bool {
+    /// 程序建的调色板还选在哪个 DC 里：删不掉（`Palette/swap_*` 的 delete）。默认的那个不归这里管，答 false
+    pub(in crate::calls) fn palette_in_use(&self, handle: u32) -> bool {
         let slot = handle & 0xffff;
-        if !self.palettes().contains_key(&slot) {
-            return true;
-        }
-        if self.dcs().values().any(|dc| dc.palette & 0xffff == slot) {
-            return false;
-        }
-        self.palettes().remove(&slot);
-        true
+        self.palettes().contains_key(&slot) && self.dcs().values().any(|dc| dc.palette & 0xffff == slot)
+    }
+
+    pub(in crate::calls) fn forget_palette(&self, handle: u32) {
+        self.palettes().remove(&(handle & 0xffff));
     }
 
     /// 程序给的颜色画在 `dc` 上是哪个像素

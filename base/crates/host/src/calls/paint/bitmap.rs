@@ -124,13 +124,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 放进 GDI 对象表，答句柄；表还没放、满了答 None
     pub(in crate::calls) fn add_object(&self, object: GdiObject) -> Option<u32> {
-        let (handle, (at, entry)) = self.gdi.lock().unwrap_or_else(PoisonError::into_inner).as_mut()?.add(object, 0)?;
-        self.memory.write(at, &entry);
-        Some(handle)
+        self.enter_object(object, 0)
     }
 
     /// 表里这个句柄的对象和完整句柄
-    pub(super) fn object_of(&self, handle: u32) -> Option<(GdiObject, u32)> {
+    pub(in crate::calls) fn object_of(&self, handle: u32) -> Option<(GdiObject, u32)> {
         let gdi = self.gdi.lock().unwrap_or_else(PoisonError::into_inner);
         let table = gdi.as_ref()?;
         let object = table.find(handle)?;
@@ -766,17 +764,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if self.bitmaps().get(&(handle & 0xffff)).is_some_and(|h| h.selected.is_some()) {
             return true;
         }
-        let removed = self.gdi.lock().unwrap_or_else(PoisonError::into_inner).as_mut().and_then(|t| t.remove(handle));
-        let Some((object, (at, blank))) = removed else { return true };
-        self.memory.write(at, &blank);
-        let held = self.bitmaps().remove(&(handle & 0xffff));
-        if let Some(m) = held.and_then(|h| h.mapped) {
-            let _ = self.space.unmap_view(m.view);
-        } else if let GdiObject::Bitmap { bits, .. } = object {
-            if bits != 0 {
-                let _ = self.space.free(bits, 0, base_nt::space::MEM_RELEASE);
+        self.leave_object(handle, |object| {
+            let held = self.bitmaps().remove(&(handle & 0xffff));
+            if let Some(m) = held.and_then(|h| h.mapped) {
+                let _ = self.space.unmap_view(m.view);
+            } else if let GdiObject::Bitmap { bits, .. } = object {
+                if bits != 0 {
+                    let _ = self.space.free(bits, 0, base_nt::space::MEM_RELEASE);
+                }
             }
-        }
+        });
         true
     }
 
