@@ -1,0 +1,36 @@
+single glFlush：设格式 1 有背面 0 看得见
+single glFinish：设格式 1 有背面 0 看得见
+single SwapBuffers：设格式 1 有背面 0 看得见
+single 放下上下文：设格式 1 有背面 0 看得见
+gone 没设过格式：GetPixelFormat 0 错误码 2000
+gone 开着：有格式 1 是这扇 1
+gone 关了：WindowFromDC 0
+gone GetPixelFormat 0 错误码 2000
+gone SwapBuffers 0 错误码 6
+gone wglCreateContext 0 有错误码 1
+gone wglMakeCurrent 0 有错误码 1
+gone 放下 1
+gone 删上下文 1
+gone 一直换画面的线程：等 0，SwapBuffers 失败的错误码 6
+gone 一直换画面的线程：等 0，SwapBuffers 失败的错误码 6
+two 第 0 次，第 0 个上下文：1 看得见
+two 第 1 次，第 1 个上下文：1 看得见
+two 第 2 次，第 0 个上下文：1 看得见
+two 第 3 次，第 1 个上下文：1 看得见
+two 第 4 次，第 0 个上下文：1 看得见
+two 删掉另一个以后：看得见
+elsewhere 上下文切去画别的窗口了：1 看得见
+elsewhere 正画着的：1 看得见
+elsewhere 放下以后换：1 看得见
+elsewhere 从来没画过的：0 有错误码 0
+elsewhere 别的线程替着换：1 看得见
+elsewhere 手里是别的上下文：1 看得见
+elsewhere 换完手里的还是原来那个：606060
+elsewhere 上下文在别的线程手里：1 看得见
+leaving 带着上下文退出的线程，别的线程接着用：1 错误码 0 里面是 112233
+leaving 删掉：1 错误码 0
+leaving 删掉：1 错误码 0
+whole GetDC(0)：1 1 视口是屏幕那么大 1 读回 00ff00 错误码 0
+whole 桌面窗口：1 1 视口是屏幕那么大 1 读回 00ff00 错误码 0
+wide 17000x50：1 1 读回 00ff00 错误码 0 换 1 看得见
+done
