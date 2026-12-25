@@ -100,6 +100,12 @@ struct Record {
 
 /// 第 2 项。Wine 对不认得的窗口答空指针，DXMT 不查就读第 4 项会崩：这里给一份视图都空着的记录，DXMT 接着说建不了视图
 extern "C" fn get_win_data(hwnd: u64) -> *mut Record {
+    if cocoa::headless() {
+        // 没有 Mac 窗口：客户区视图那一格放窗口句柄，建图层时（[`create_metal_view`]）拿它记住是谁的
+        let client = hwnd as u32 as usize as cocoa::Id;
+        let none = std::ptr::null_mut();
+        return Box::into_raw(Box::new(Record { hwnd, window: none, view: none, client, keep: None }));
+    }
     let keep = PROVIDER.read().unwrap_or_else(PoisonError::into_inner).as_ref().and_then(|find| find(hwnd as u32));
     let (window, client) =
         keep.as_ref().map_or((std::ptr::null_mut(), std::ptr::null_mut()), |w| (w.window(), w.client()));
@@ -114,17 +120,26 @@ extern "C" fn release_win_data(record: *mut Record) {
     }
 }
 
-/// 第 7 项
+/// 第 7 项。不开窗口时答的「视图」就是图层自己（[`cocoa::offscreen`]），DXMT 只拿它换图层、拆的时候还回来
 extern "C" fn create_metal_view(parent: cocoa::Id, device: cocoa::Id) -> cocoa::Id {
+    if cocoa::headless() {
+        return cocoa::offscreen::create(parent as usize as u32, device);
+    }
     cocoa::create_metal_view(parent, device)
 }
 
 /// 第 8 项
 extern "C" fn get_metal_layer(view: cocoa::Id) -> cocoa::Id {
+    if cocoa::headless() {
+        return view;
+    }
     cocoa::metal_layer(view)
 }
 
 /// 第 9 项
 extern "C" fn release_metal_view(view: cocoa::Id) {
+    if cocoa::headless() {
+        return cocoa::offscreen::release(view);
+    }
     cocoa::release_metal_view(view);
 }

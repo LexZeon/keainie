@@ -1,0 +1,332 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 不开 Mac 窗口时（[`super::headless`]）给 DXMT 的 Metal 图层：不挂在任何窗口上，D3D 程序照样建交换链、照样一帧帧画，
+//! 台子的 `shot` 读得到它最后画的那一张。
+//!
+//! 图层是 `CAMetalLayer` 的子类，只多记一件事：`nextDrawable` 给出去的是哪一张（QuartzCore 文档「CAMetalLayer」：图层自己管着
+//! 几张轮着用的画面，没挂到屏幕上的也照给）。DXMT 每上屏一次要一张，画进去、交回来，所以最后给出去的就是最新的一帧。
+//! 读它走 Metal 文档里的办法：从贴图拷进共享的缓冲，等做完再读。正画到一半时读到的可能是半张，拿来看画面够用。
+
+use super::*;
+use std::sync::{Mutex, PoisonError};
+
+/// 建着的图层
+struct Layer {
+    layer: usize,
+    hwnd: u32,
+    /// 最后给出去的那一张的贴图，我们持有一份引用；还没画过是 0
+    drawn: usize,
+}
+
+static LAYERS: Mutex<Vec<Layer>> = Mutex::new(Vec::new());
+
+fn layers() -> std::sync::MutexGuard<'static, Vec<Layer>> {
+    LAYERS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// 包在一个 autorelease pool 里做：来叫的可能是 Windows 程序自己的线程，没有人替它们开
+fn pooled<R>(runtime: &'static Runtime, f: impl FnOnce() -> R) -> R {
+    // 安全：NSAutoreleasePool 是 Foundation 公开的类，new 和 drain 配对，都在这条线程上
+    unsafe {
+        let pool = object(runtime, class(runtime, c"NSAutoreleasePool"), c"new");
+        let answer = f();
+        object(runtime, pool, c"drain");
+        answer
+    }
+}
+
+/// `CAMetalLayer` 自己的 `nextDrawable`
+type Next = extern "C" fn(Id, Id) -> Id;
+static ORIGINAL: OnceLock<Next> = OnceLock::new();
+
+/// 子类的 `nextDrawable`：要到以后记下它的贴图
+extern "C" fn next_drawable(layer: Id, selector: Id) -> Id {
+    let (Some(original), Some(runtime)) = (ORIGINAL.get(), runtime()) else { return std::ptr::null_mut() };
+    let drawable = original(layer, selector);
+    if drawable.is_null() {
+        return drawable;
+    }
+    // 安全：CAMetalDrawable 的 texture 答它的贴图；多留一份引用，换下一张、拆图层时放掉
+    let texture = unsafe { object(runtime, object(runtime, drawable, c"texture"), c"retain") } as usize;
+    let mut all = layers();
+    let old = match all.iter_mut().find(|l| l.layer == layer as usize) {
+        Some(l) => std::mem::replace(&mut l.drawn, texture),
+        None => texture,
+    };
+    drop(all);
+    // 安全：上一回留的那份引用；给空的发消息什么也不做
+    unsafe { object(runtime, old as Id, c"release") };
+    drawable
+}
+
+/// 子类，头一回用时登记
+fn layer_class(runtime: &'static Runtime) -> Id {
+    static CLASS: OnceLock<usize> = OnceLock::new();
+    *CLASS.get_or_init(|| {
+        let parent = class(runtime, c"CAMetalLayer");
+        let next = sel(runtime, c"nextDrawable");
+        // 安全：<objc/runtime.h> 的 class_getMethodImplementation，名字以 0 结尾
+        let find = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"class_getMethodImplementation".as_ptr()) };
+        if parent.is_null() || find.is_null() {
+            return 0;
+        }
+        // 安全：类型照头文件；答的是父类那个方法的实现，照它的声明不带参数、答一个对象
+        unsafe {
+            let find = std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Id, Id) -> *const c_void>(find);
+            let original = std::mem::transmute::<*const c_void, Next>(find(parent, next));
+            let _ = ORIGINAL.set(original);
+            let ours = (runtime.allocate_class)(parent, c"KeainieOffscreenLayer".as_ptr(), 0);
+            if ours.is_null() {
+                return 0;
+            }
+            (runtime.add_method)(ours, next, next_drawable as Next as *const c_void, c"@@:".as_ptr());
+            (runtime.register_class)(ours);
+            ours as usize
+        }
+    }) as Id
+}
+
+/// 给窗口 `hwnd` 建一个用 `device` 画的图层，调用方持有（+1），用 [`release`] 拆。建不了答空的
+pub fn create(hwnd: u32, device: Id) -> Id {
+    let Some(runtime) = runtime() else { return std::ptr::null_mut() };
+    let ours = layer_class(runtime);
+    if ours.is_null() || hwnd == 0 {
+        return std::ptr::null_mut();
+    }
+    pooled(runtime, || {
+        // 安全：new 答一个新的；device 是 DXMT 的 Metal 设备，还活着
+        let layer = unsafe {
+            let layer = object(runtime, ours, c"new");
+            with_object(runtime, layer, c"setDevice:", device);
+            layer
+        };
+        layers().push(Layer { layer: layer as usize, hwnd, drawn: 0 });
+        layer
+    })
+}
+
+/// 拆掉 [`create`] 给的
+pub fn release(layer: Id) {
+    let Some(runtime) = runtime() else { return };
+    let mut all = layers();
+    let Some(at) = all.iter().position(|l| l.layer == layer as usize) else { return };
+    let gone = all.remove(at);
+    drop(all);
+    // 安全：两份都是我们留的引用
+    unsafe {
+        object(runtime, gone.drawn as Id, c"release");
+        object(runtime, layer, c"release");
+    }
+}
+
+/// 窗口 `hwnd` 最后画出来的那一张：宽、高、一行行从上往下的 0x00RRGGBB。没有 Metal 图层的、还没画过的、格式不认得的答 None
+pub fn picture(hwnd: u32) -> Option<(usize, usize, Vec<u32>)> {
+    let runtime = runtime()?;
+    let texture = {
+        let all = layers();
+        let drawn = all.iter().rev().find(|l| l.hwnd == hwnd && l.drawn != 0)?.drawn;
+        // 安全：表里的引用还在（锁着表），再留一份读的时候用
+        unsafe { object(runtime, drawn as Id, c"retain") }
+    };
+    pooled(runtime, || {
+        // 安全：贴图我们留着一份引用
+        let answer = unsafe { read(runtime, texture) };
+        // 安全：上面留的那一份
+        unsafe { object(runtime, texture, c"release") };
+        answer
+    })
+}
+
+/// Metal 的 `MTLOrigin`、`MTLSize`：三个 NSUInteger
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Three(u64, u64, u64);
+
+/// 从贴图拷进共享的缓冲，等显卡做完，换成 0x00RRGGBB
+///
+/// 安全：`texture` 是还在的二维 Metal 贴图
+unsafe fn read(runtime: &'static Runtime, texture: Id) -> Option<(usize, usize, Vec<u32>)> {
+    /// 图层最大能有多大一边（Metal 的功能表：贴图最大 16384）
+    const MOST: u64 = 16384;
+    let number = |target: Id, name: &CStr| send::<extern "C" fn(Id, Id) -> u64>(runtime)(target, sel(runtime, name));
+    let (width, height) = (number(texture, c"width"), number(texture, c"height"));
+    let format = number(texture, c"pixelFormat");
+    let size = pixel_size(format)? as u64;
+    if !(1..=MOST).contains(&width) || !(1..=MOST).contains(&height) {
+        return None;
+    }
+    let row = width * size;
+    let device = object(runtime, texture, c"device");
+    // MTLResourceStorageModeShared 是 0
+    let new_buffer = send::<extern "C" fn(Id, Id, u64, u64) -> Id>(runtime);
+    let buffer = new_buffer(device, sel(runtime, c"newBufferWithLength:options:"), row * height, 0);
+    let queue = object(runtime, device, c"newCommandQueue");
+    let mut answer = None;
+    if !buffer.is_null() && !queue.is_null() {
+        let commands = object(runtime, queue, c"commandBuffer");
+        let blit = object(runtime, commands, c"blitCommandEncoder");
+        let copy = send::<extern "C" fn(Id, Id, Id, u64, u64, Three, Three, Id, u64, u64, u64)>(runtime);
+        copy(
+            blit,
+            sel(
+                runtime,
+                c"copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:",
+            ),
+            texture,
+            0,
+            0,
+            Three(0, 0, 0),
+            Three(width, height, 1),
+            buffer,
+            0,
+            row,
+            row * height,
+        );
+        object(runtime, blit, c"endEncoding");
+        object(runtime, commands, c"commit");
+        object(runtime, commands, c"waitUntilCompleted");
+        let contents = object(runtime, buffer, c"contents") as *const u8;
+        if !contents.is_null() {
+            let bytes = std::slice::from_raw_parts(contents, (row * height) as usize);
+            let pixels = bytes.chunks_exact(size as usize).map(|p| rgb(format, p)).collect();
+            answer = Some((width as usize, height as usize, pixels));
+        }
+    }
+    object(runtime, buffer, c"release");
+    object(runtime, queue, c"release");
+    answer
+}
+
+// `<Metal/MTLPixelFormat.h>`：图层文档列着能用的里，DXMT 会给的几种
+const RGBA8: u64 = 70;
+const BGRA8: u64 = 80;
+const RGB10A2: u64 = 90;
+const BGR10A2: u64 = 94;
+const RGBA16_FLOAT: u64 = 115;
+
+/// 一个像素几个字节。带 _sRGB 的（编号大 1）存着的字节一样读
+fn pixel_size(format: u64) -> Option<usize> {
+    match format {
+        RGBA8 | 71 | BGRA8 | 81 | RGB10A2 | BGR10A2 => Some(4),
+        RGBA16_FLOAT => Some(8),
+        _ => None,
+    }
+}
+
+/// 一个像素换成 0x00RRGGBB。`p` 有 [`pixel_size`] 那么长
+fn rgb(format: u64, p: &[u8]) -> u32 {
+    let put = |r: u32, g: u32, b: u32| r << 16 | g << 8 | b;
+    let word = u32::from_le_bytes([p[0], p[1], p[2], p[3]]);
+    let ten = |shift: u32| ((word >> shift & 0x3ff) * 255 + 511) / 1023;
+    match format {
+        RGBA8 | 71 => put(p[0].into(), p[1].into(), p[2].into()),
+        RGB10A2 => put(ten(0), ten(10), ten(20)),
+        BGR10A2 => put(ten(20), ten(10), ten(0)),
+        // 线性的 scRGB：1.0 是白，照 sRGB 的曲线压成 8 位
+        RGBA16_FLOAT => {
+            let half = |at: usize| to_srgb(half(u16::from_le_bytes([p[at], p[at + 1]])));
+            put(half(0), half(2), half(4))
+        }
+        _ => word & 0x00ff_ffff,
+    }
+}
+
+/// 16 位的浮点数（IEEE 754 binary16）
+fn half(bits: u16) -> f32 {
+    let (sign, exponent, fraction) = (bits >> 15, i32::from(bits >> 10 & 31), f32::from(bits & 1023));
+    let size = match exponent {
+        0 => fraction * (-24f32).exp2(),
+        31 => return if fraction == 0.0 && sign == 0 { f32::INFINITY } else { 0.0 },
+        e => (1.0 + fraction / 1024.0) * ((e - 15) as f32).exp2(),
+    };
+    if sign == 1 {
+        -size
+    } else {
+        size
+    }
+}
+
+fn to_srgb(linear: f32) -> u32 {
+    let v = linear.clamp(0.0, 1.0);
+    let v = if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+    (v * 255.0 + 0.5) as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pixels_of_every_layer_format_become_plain_rgb() {
+        assert_eq!(rgb(BGRA8, &[0x10, 0x20, 0x30, 0xff]), 0x0030_2010);
+        assert_eq!(rgb(RGBA8, &[0x10, 0x20, 0x30, 0xff]), 0x0010_2030);
+        let word = (1023u32 | 512 << 10 | 3 << 30).to_le_bytes();
+        assert_eq!((rgb(RGB10A2, &word), rgb(BGR10A2, &word)), (0x00ff_8000, 0x0000_80ff));
+        // 1.0、0.5、-1.0（binary16 的 3C00、3800、BC00）
+        assert_eq!(rgb(RGBA16_FLOAT, &[0, 0x3c, 0, 0x38, 0, 0xbc, 0, 0x3c]), 0x00ff_bc00);
+        assert_eq!((half(0x0001), half(0x7bff), half(0x7e00)), ((-24f32).exp2(), 65504.0, 0.0));
+        assert_eq!((pixel_size(BGRA8), pixel_size(RGBA16_FLOAT), pixel_size(252)), (Some(4), Some(8), None));
+    }
+
+    /// 没挂在窗口上的图层照样给得出画面，读回来的就是画进去的
+    #[test]
+    fn a_layer_without_a_window_is_drawn_and_read_back() {
+        let Some(runtime) = runtime() else { panic!("AppKit 装不上") };
+        #[link(name = "Metal", kind = "framework")]
+        unsafe extern "C" {
+            fn MTLCreateSystemDefaultDevice() -> Id;
+        }
+        // 安全：Metal 公开的函数
+        let device = unsafe { MTLCreateSystemDefaultDevice() };
+        if device.is_null() {
+            eprintln!("没有显卡，跳过");
+            return;
+        }
+        assert_eq!(picture(0x5a5a), None);
+        let layer = create(0x5a5a, device);
+        assert!(!layer.is_null());
+        // 比图层自己那几张多转几圈：没挂到屏幕上的也要轮得回来
+        for round in 0..8u32 {
+            pooled(runtime, || unsafe {
+                #[repr(C)]
+                #[derive(Clone, Copy)]
+                struct Size(f64, f64);
+                send::<extern "C" fn(Id, Id, Size)>(runtime)(
+                    layer,
+                    sel(runtime, c"setDrawableSize:"),
+                    Size(64.0, 32.0),
+                );
+                let drawable = object(runtime, layer, c"nextDrawable");
+                assert!(!drawable.is_null(), "第 {round} 张没给");
+                let pass = object(runtime, class(runtime, c"MTLRenderPassDescriptor"), c"renderPassDescriptor");
+                let colors = object(runtime, pass, c"colorAttachments");
+                let first = send::<extern "C" fn(Id, Id, u64) -> Id>(runtime)(
+                    colors,
+                    sel(runtime, c"objectAtIndexedSubscript:"),
+                    0,
+                );
+                with_object(runtime, first, c"setTexture:", object(runtime, drawable, c"texture"));
+                // MTLLoadActionClear 是 2，MTLStoreActionStore 是 1
+                with_integer(runtime, first, c"setLoadAction:", 2);
+                with_integer(runtime, first, c"setStoreAction:", 1);
+                #[repr(C)]
+                #[derive(Clone, Copy)]
+                struct Color(f64, f64, f64, f64);
+                let color = Color(f64::from(round) / 255.0, 0.2, 0.4, 1.0);
+                send::<extern "C" fn(Id, Id, Color)>(runtime)(first, sel(runtime, c"setClearColor:"), color);
+                let queue = object(runtime, device, c"newCommandQueue");
+                let commands = object(runtime, queue, c"commandBuffer");
+                let encoder = with_object(runtime, commands, c"renderCommandEncoderWithDescriptor:", pass);
+                object(runtime, encoder, c"endEncoding");
+                with_object(runtime, commands, c"presentDrawable:", drawable);
+                object(runtime, commands, c"commit");
+                object(runtime, commands, c"waitUntilCompleted");
+                object(runtime, queue, c"release");
+            });
+            let (width, height, pixels) = picture(0x5a5a).expect("有画面");
+            assert_eq!((width, height, pixels.len()), (64, 32, 64 * 32));
+            assert!(pixels.iter().all(|&p| p == round << 16 | 51 << 8 | 102), "第 {round} 张 {:x}", pixels[0]);
+        }
+        release(layer);
+        assert_eq!(picture(0x5a5a), None);
+    }
+}

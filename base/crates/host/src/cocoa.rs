@@ -1330,6 +1330,7 @@ struct Point {
 const QUIT_KEY: u16 = 0x0C;
 
 pub mod cursor;
+pub mod offscreen;
 pub mod pasteboard;
 
 /// `NSEvent.h` 的 NSEventType

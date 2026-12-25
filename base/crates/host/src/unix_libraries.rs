@@ -146,6 +146,11 @@ impl Libraries {
         if library.is_null() {
             return Err(refuse(last_error()));
         }
+        // 用 GCD 主队列的（`<dispatch/queue.h>` 的 dispatch_get_main_queue 是个宏，编出来就是导入 `_dispatch_main_q`）：排进去的
+        // 只有主线程的 run loop 会做，它平常到头一回有事才转起来。先交一件空的，不然库里 dispatch_sync 到主队列的一直等下去
+        if needs.imports.iter().any(|(_, name)| name == "_dispatch_main_q") {
+            crate::main_thread::on_main(|| ());
+        }
         // 对过布局的 DXMT 才给它窗口表（ADR 0238）
         let file_name = so.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
         crate::macdrv::library_loaded(&file_name, needs.uuid);
