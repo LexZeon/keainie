@@ -30,7 +30,7 @@ static void ddraw(int wait) {
     d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT; d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE; d.dwWidth = 320; d.dwHeight = 240;
     printf("dd_back=%08lx\n", IDirectDraw7_CreateSurface(dd, &d, &back, 0)); if (!front || !back) return;
     IDirectDrawClipper *c = 0; IDirectDraw7_CreateClipper(dd, 0, &c, 0); IDirectDrawClipper_SetHWnd(c, 0, w); printf("dd_clipper=%08lx\n", IDirectDrawSurface7_SetClipper(front, c));
-    DDBLTFX fx = {sizeof fx}; fx.dwFillColor = 0x336699; printf("dd_fill=%08lx pixel=%06lx\n", IDirectDrawSurface7_Blt(back, 0, 0, 0, DDBLT_COLORFILL | DDBLT_WAIT, &fx), at(back, 5, 5));
+    DDBLTFX fx = {sizeof fx}; fx.dwFillColor = 0x336699; h = IDirectDrawSurface7_Blt(back, 0, 0, 0, DDBLT_COLORFILL | DDBLT_WAIT, &fx); printf("dd_fill=%08lx pixel=%06lx\n", h, at(back, 5, 5));
     DDSURFACEDESC2 l = {sizeof l}; h = IDirectDrawSurface7_Lock(back, 0, &l, DDLOCK_WAIT, 0); printf("dd_lock=%08lx bits=%lu\n", h, l.ddpfPixelFormat.dwRGBBitCount);
     if (!h) { for (int y = 100; y < 140; y++) for (int x = 100; x < 200; x++) *(DWORD *)((char *)l.lpSurface + y * l.lPitch + x * 4) = 0xff8000; IDirectDrawSurface7_Unlock(back, 0); }
     HDC dc = 0; h = IDirectDrawSurface7_GetDC(back, &dc); printf("dd_getdc=%08lx\n", h);

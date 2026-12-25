@@ -49,4 +49,16 @@ mixed_up	status=00000000 dc=3 bitmap=7 then=c000000d,c000000d
 select_elsewhere	0 destroy=00000000
 ordinary_dc	status=c000000d dc=10 bitmap=7
 defaults	text=000000 back=ffffff mode=2 caps=32,1,1
+memory_plus_1	status=c000000d
+memory_plus_2	status=c000000d
+memory_plus_4	status=00000000 same=1 destroy=00000000
+memory_to_the_end	status=00000000 same=1 destroy=00000000
+memory_past_the_end	status=c000000d
+memory_last_row_past	status=c000000d
+memory_read_only	status=c000000d
+memory_no_access	status=c000000d
+bad_device_dc	status=c000000d
+screen_dc	status=00000000
+alpha	fill=03020100 copy=11111111
+ordinary_deleted	dc=3 bitmap=7
 destroy_zero	status=c000000d

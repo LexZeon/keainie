@@ -628,8 +628,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.not_done(call, u32::from(bpp), Some("这种位数"));
             return None;
         }
-        let row =
-            GdiObject::Bitmap { width, height, bpp, bits: 0, top_down: false, masks: [0; 3] }.row_bytes() as usize;
+        let row = GdiObject::Bitmap { width, height, bpp, bits: 0, top_down: false, masks: [0; 3], pitch: 0 }
+            .row_bytes() as usize;
         Some((self.bitmap_target(handle)?.0, width, height, bpp, row))
     }
 

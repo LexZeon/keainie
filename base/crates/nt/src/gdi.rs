@@ -68,8 +68,9 @@ pub enum Object {
     /// 字体（ADR 0284）：程序给的 LOGFONTW，GetObject 原样给回去
     Font(crate::font::LogFont),
     /// 位图（ADR 0281）：宽、高、每个像素几位。DIB section 的 `bits` 是像素在程序内存里的地址（别的是 0），
-    /// `top_down` 是从上往下一行行排（BITMAPINFOHEADER 的高是负的），`masks` 是 BI_BITFIELDS 的红、绿、蓝掩码（BI_RGB 的是 0，ADR 0291）
-    Bitmap { width: i32, height: i32, bpp: u16, bits: u64, top_down: bool, masks: [u32; 3] },
+    /// `top_down` 是从上往下一行行排（BITMAPINFOHEADER 的高是负的），`masks` 是 BI_BITFIELDS 的红、绿、蓝掩码（BI_RGB 的是 0，ADR 0291）。
+    /// `pitch` 是像素在程序借来的内存里时一行隔几个字节（[`crate::dib::lent`]），我们自己放的是 0，照 [`Object::row_bytes`] 排
+    Bitmap { width: i32, height: i32, bpp: u16, bits: u64, top_down: bool, masks: [u32; 3], pitch: i32 },
     /// 设备上下文（文档「Device Contexts」）：画在哪、选了什么记在底座的 DC 表里（ADR 0277）
     Dc,
     /// 内存 DC（文档「CreateCompatibleDC」，ADR 0281）：画在选进去的位图上，GetObjectType 答 OBJ_MEMDC
@@ -240,7 +241,7 @@ impl Object {
     /// 每行字节乘高）、3 个 DWORD 的 dsBitfields（BI_RGB 是 0，BI_BITFIELDS 的是建的时候给的掩码，真 Windows 的 `Window/dm_bitfields_*`）、对齐 4 个、
     /// dshSection 8 个、dsOffset 4 个（像素放在文件映射里的是建的时候给的 `section`、`offset`，别的给 0）、对齐 4 个。不是 DIB section 答 None
     pub fn dib_section(&self, section: u64, offset: u32) -> Option<Vec<u8>> {
-        let Object::Bitmap { width, height, bpp, bits, masks, .. } = *self else { return None };
+        let Object::Bitmap { width, height, bpp, bits, masks, pitch, .. } = *self else { return None };
         if bits == 0 {
             return None;
         }
@@ -253,7 +254,9 @@ impl Object {
         out.extend(bpp.to_le_bytes());
         let compression = if masks == [0; 3] { 0u32 } else { crate::dib::BI_BITFIELDS };
         out.extend(compression.to_le_bytes());
-        out.extend((self.row_bytes().saturating_mul(height) as u32).to_le_bytes());
+        // 像素在程序借来的内存里的（[`crate::dib::lent`]）答 0（tools/nt-answers/dcmem 的 image）
+        let size = if pitch == 0 { self.row_bytes().saturating_mul(height) as u32 } else { 0 };
+        out.extend(size.to_le_bytes());
         out.resize(64, 0);
         // 颜色表几项、几项要紧：给少了也答整张（Window/dibpal_make_*、dibpal_used）
         let colors = if bpp <= 8 { 1u32 << bpp } else { 0 };
@@ -303,7 +306,7 @@ pub fn stock(index: u32) -> Option<Object> {
 
 /// 1×1 的单色默认位图（真 Windows 是库存的第 21 号，Window/stock_21；新的内存 DC 选着它，文档「CreateCompatibleDC」）
 pub const DEFAULT_BITMAP: Object =
-    Object::Bitmap { width: 1, height: 1, bpp: 1, bits: 0, top_down: false, masks: [0; 3] };
+    Object::Bitmap { width: 1, height: 1, bpp: 1, bits: 0, top_down: false, masks: [0; 3], pitch: 0 };
 
 /// 系统颜色画刷（文档「GetSysColorBrush」）：0～30 号是纯色、颜色和系统颜色一样；超范围的没有（Window/color_N，ADR 0220）
 pub fn sys_color_brush(index: i32) -> Option<Object> {
@@ -370,33 +373,51 @@ mod tests {
 
     #[test]
     fn bitmap_rows_are_aligned() {
-        let ddb = |width, bpp| Object::Bitmap { width, height: 1, bpp, bits: 0, top_down: false, masks: [0; 3] };
+        let ddb =
+            |width, bpp| Object::Bitmap { width, height: 1, bpp, bits: 0, top_down: false, masks: [0; 3], pitch: 0 };
         assert_eq!(ddb(16, 32).row_bytes(), 64);
         assert_eq!(ddb(16, 1).row_bytes(), 2);
         assert_eq!(ddb(17, 1).row_bytes(), 4, "2 字节对齐");
         assert_eq!(ddb(3, 24).row_bytes(), 10);
-        let dib = Object::Bitmap { width: 3, height: 1, bpp: 24, bits: 0x1000, top_down: true, masks: [0; 3] };
+        let dib =
+            Object::Bitmap { width: 3, height: 1, bpp: 24, bits: 0x1000, top_down: true, masks: [0; 3], pitch: 0 };
         assert_eq!(dib.row_bytes(), 12, "DIB 4 字节对齐");
-        let bytes =
-            Object::Bitmap { width: 16, height: 8, bpp: 32, bits: 0x1234_5678_9000, top_down: false, masks: [0; 3] }
-                .bytes()
-                .unwrap();
+        let bytes = Object::Bitmap {
+            width: 16,
+            height: 8,
+            bpp: 32,
+            bits: 0x1234_5678_9000,
+            top_down: false,
+            masks: [0; 3],
+            pitch: 0,
+        }
+        .bytes()
+        .unwrap();
         assert_eq!(bytes.len(), 32);
         assert_eq!(&bytes[4..16], &[16, 0, 0, 0, 8, 0, 0, 0, 64, 0, 0, 0]);
         assert_eq!(&bytes[16..20], &[1, 0, 32, 0]);
         assert_eq!(&bytes[24..32], &0x1234_5678_9000u64.to_le_bytes());
-        let dib = Object::Bitmap { width: 8, height: 4, bpp: 32, bits: 0x5000, top_down: true, masks: [0; 3] };
+        let dib =
+            Object::Bitmap { width: 8, height: 4, bpp: 32, bits: 0x5000, top_down: true, masks: [0; 3], pitch: 0 };
         let section = dib.dib_section(0, 0).unwrap();
         assert_eq!(section.len(), 104);
         assert_eq!(&section[32..44], &[40, 0, 0, 0, 8, 0, 0, 0, 4, 0, 0, 0], "从上往下的高也是正的");
         assert_eq!(&section[52..56], &128u32.to_le_bytes(), "biSizeImage");
         assert_eq!(
-            Object::Bitmap { width: 8, height: 4, bpp: 32, bits: 0, top_down: false, masks: [0; 3] }.dib_section(0, 0),
+            Object::Bitmap { width: 8, height: 4, bpp: 32, bits: 0, top_down: false, masks: [0; 3], pitch: 0 }
+                .dib_section(0, 0),
             None
         );
         // BI_BITFIELDS 的：biCompression 3、dsBitfields 是建的时候给的（真 Windows 的 Window/dm_bitfields_565）
-        let masked =
-            Object::Bitmap { width: 2, height: 1, bpp: 16, bits: 0x5000, top_down: true, masks: [0xf800, 0x7e0, 0x1f] };
+        let masked = Object::Bitmap {
+            width: 2,
+            height: 1,
+            bpp: 16,
+            bits: 0x5000,
+            top_down: true,
+            masks: [0xf800, 0x7e0, 0x1f],
+            pitch: 0,
+        };
         let section = masked.dib_section(0, 0).unwrap();
         assert_eq!(section.len(), 104);
         assert_eq!(&section[48..52], &3u32.to_le_bytes());
@@ -407,7 +428,8 @@ mod tests {
     /// 像素放在文件映射里的（文档「DIBSECTION」）：dshSection 是程序给的句柄，dsOffset 是给的偏移（M3）
     #[test]
     fn a_mapped_dib_section_remembers_its_section_and_offset() {
-        let dib = Object::Bitmap { width: 8, height: 4, bpp: 32, bits: 0x5000, top_down: true, masks: [0; 3] };
+        let dib =
+            Object::Bitmap { width: 8, height: 4, bpp: 32, bits: 0x5000, top_down: true, masks: [0; 3], pitch: 0 };
         let section = dib.dib_section(0x1a4, 4100).unwrap();
         assert_eq!(section.len(), 104);
         assert_eq!(&section[84..88], &[0; 4], "dsBitfields 后面对齐");

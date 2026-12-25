@@ -19,6 +19,7 @@ pub(super) mod brush;
 mod font_files;
 mod glyph;
 mod icon;
+mod lent;
 mod line;
 pub(super) mod path;
 mod shape;
@@ -50,6 +51,8 @@ pub(super) struct Held {
     pub(super) dimension: (i32, i32),
     /// 选进了哪个 DC（表里第几项）
     selected: Option<u32>,
+    /// 选着的时候程序叫删过（只有 [`lent`] 看它）
+    doomed: bool,
     /// 像素放在程序给的文件映射里的 DIB section：程序给的句柄、偏移，底座映射的视图从哪儿起
     mapped: Option<Mapped>,
     /// 1、4、8 位的 DIB section 的颜色表（0x00RRGGBB），见 [`table`]
@@ -134,7 +137,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 位图画在哪、多大
     pub(super) fn bitmap_target(&self, handle: u32) -> Option<(Target, Rect)> {
-        let (object @ GdiObject::Bitmap { width, height, bpp, bits, top_down, masks }, full) =
+        let (object @ GdiObject::Bitmap { width, height, bpp, bits, top_down, masks, pitch }, full) =
             self.object_of(handle)?
         else {
             return None;
@@ -150,7 +153,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 bits,
                 height,
                 bpp,
-                stride: object.row_bytes(),
+                stride: if pitch == 0 { object.row_bytes() } else { pitch },
                 top_down,
                 masks,
                 slot: full & 0xffff,
@@ -466,8 +469,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if width <= 0 || height <= 0 || i64::from(width) * i64::from(height) > MOST_PIXELS {
             return None;
         }
-        let handle =
-            self.add_object(GdiObject::Bitmap { width, height, bpp, bits: 0, top_down: false, masks: [0; 3] })?;
+        let handle = self.add_object(GdiObject::Bitmap {
+            width,
+            height,
+            bpp,
+            bits: 0,
+            top_down: false,
+            masks: [0; 3],
+            pitch: 0,
+        })?;
         let surface = Surface::blank(width, height, 0);
         self.bitmaps().insert(handle & 0xffff, Held { surface: Some(surface), ..Held::default() });
         Some(handle)
@@ -528,8 +538,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 把程序给的设备相关位图的像素读进底座存的那张
     fn load_bits(&self, handle: u32, width: i32, height: i32, bpp: u32, bits: u64) {
-        let row = GdiObject::Bitmap { width, height, bpp: bpp as u16, bits: 0, top_down: false, masks: [0; 3] }
-            .row_bytes() as usize;
+        let row =
+            GdiObject::Bitmap { width, height, bpp: bpp as u16, bits: 0, top_down: false, masks: [0; 3], pitch: 0 }
+                .row_bytes() as usize;
         let mut data = vec![0u8; row * height as usize];
         if !self.memory.read(bits, &mut data) {
             return;
@@ -579,7 +590,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if width <= 0 || rows == 0 || i64::from(width) * i64::from(rows) > MOST_PIXELS {
             return None;
         }
-        let object = GdiObject::Bitmap { width, height: rows, bpp, bits: 1, top_down, masks };
+        let object = GdiObject::Bitmap { width, height: rows, bpp, bits: 1, top_down, masks, pitch: 0 };
         let size = object.row_bytes() as u64 * rows as u64;
         let (bits, mapped) = match mapped {
             None => (
@@ -614,7 +625,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Some(m) => drop(self.space.unmap_view(m.view)),
             None => drop(self.space.free(bits, 0, base_nt::space::MEM_RELEASE)),
         };
-        let Some(handle) = self.add_object(GdiObject::Bitmap { width, height: rows, bpp, bits, top_down, masks })
+        let Some(handle) =
+            self.add_object(GdiObject::Bitmap { width, height: rows, bpp, bits, top_down, masks, pitch: 0 })
         else {
             give_back();
             return None;
@@ -735,6 +747,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if full == dc.bitmap {
             return full;
         }
+        // 拿内存建的 DC 换不了位图（[`lent`]，真 Windows 的 dcmem 题 select_other：答 0，原来的还选着）
+        if self.is_lent(dc.bitmap) {
+            return 0;
+        }
         let here = dc.handle & 0xffff;
         let stock = full & crate::wine::GDI_STOCK_FLAG != 0;
         {
@@ -776,15 +792,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 删位图：表里那一项空出来，DIB section 的内存还回去。库存的、还选在 DC 里的答成功、什么都不变
     /// （真 Windows 的 Window/memdc_delete：选着的 DeleteObject 答 1，DeleteDC 以后那张也还在）
     pub(crate) fn delete_bitmap(&self, handle: u32) -> bool {
-        if self.bitmaps().get(&(handle & 0xffff)).is_some_and(|h| h.selected.is_some()) {
+        if let Some(held) = self.bitmaps().get_mut(&(handle & 0xffff)).filter(|h| h.selected.is_some()) {
+            held.doomed = true;
             return true;
         }
         self.leave_object(handle, |object| {
             let held = self.bitmaps().remove(&(handle & 0xffff));
             if let Some(m) = held.and_then(|h| h.mapped) {
                 let _ = self.space.unmap_view(m.view);
-            } else if let GdiObject::Bitmap { bits, .. } = object {
-                if bits != 0 {
+            } else if let GdiObject::Bitmap { bits, pitch, .. } = object {
+                if bits != 0 && pitch == 0 {
                     let _ = self.space.free(bits, 0, base_nt::space::MEM_RELEASE);
                 }
             }

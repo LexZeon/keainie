@@ -55,6 +55,17 @@ int main(void) {
     make(&c, 22, 16, 8, 64, dc, 0); HDC mem = CreateCompatibleDC(0); was = SelectObject(mem, c.hBitmap); printf("select_elsewhere\t%d", was != 0); DeleteDC(mem); s = gone(&c); printf(" destroy=%08lx\n", s);
     HDC plain = CreateCompatibleDC(0); HBITMAP pb = CreateBitmap(4, 4, 1, 32, 0); SelectObject(plain, pb); Destroy y = {plain, pb}; s = destroy(&y); t1 = GetObjectType(plain); t2 = GetObjectType(pb); printf("ordinary_dc\tstatus=%08lx dc=%lu bitmap=%lu\n", s, t1, t2);
     make(&c, 22, 16, 8, 64, dc, 0); COLORREF tx = GetTextColor(c.hDc), bk = GetBkColor(c.hDc); int mode = GetBkMode(c.hDc); printf("defaults\ttext=%06lx back=%06lx mode=%d caps=%d,%d,%d\n", tx, bk, mode, GetDeviceCaps(c.hDc, BITSPIXEL), GetDeviceCaps(c.hDc, TECHNOLOGY), GetDeviceCaps(c.hDc, HORZRES) == GetSystemMetrics(SM_CXSCREEN)); gone(&c);
+    unsigned char *pages = VirtualAlloc(0, 0x3000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE); DWORD old;
+    static const struct { const char *name; UINT at, protect; } places[] = {{"plus_1", 1, PAGE_READWRITE}, {"plus_2", 2, PAGE_READWRITE}, {"plus_4", 4, PAGE_READWRITE}, {"to_the_end", 0x3000 - 512, PAGE_READWRITE}, {"past_the_end", 0x3000 - 508, PAGE_READWRITE}, {"last_row_past", 0x3000 - 448, PAGE_READWRITE}, {"read_only", 0, PAGE_READONLY}, {"no_access", 0, PAGE_NOACCESS}};
+    for (int i = 0; i < (int)(sizeof places / sizeof *places); i++) {
+        VirtualProtect(pages, 0x3000, places[i].protect, &old); memset(&c, 0, sizeof c); c.pMemory = pages + places[i].at; c.Format = 22; c.Width = 16; c.Height = 8; c.Pitch = 64; c.hDeviceDc = dc;
+        s = create(&c); printf("memory_%s\tstatus=%08lx", places[i].name, s); if (!s) { BITMAP b; GetObjectA(c.hBitmap, sizeof b, &b); printf(" same=%d", b.bmBits == pages + places[i].at); s = gone(&c); printf(" destroy=%08lx", s); } printf("\n");
+    }
+    s = make(&c, 22, 16, 8, 64, (HDC)0x12345678, 0); printf("bad_device_dc\tstatus=%08lx\n", s); if (!s) gone(&c);
+    HDC screen = GetDC(0); s = make(&c, 22, 16, 8, 64, screen, 0); printf("screen_dc\tstatus=%08lx\n", s); if (!s) gone(&c); ReleaseDC(0, screen);
+    memset(memory, 0x11, 4096); make(&c, 21, 16, 8, 64, dc, 0); RECT all = {0, 0, 4, 1}; HBRUSH red = CreateSolidBrush(RGB(1, 2, 3)); FillRect(c.hDc, &all, red); BitBlt(c.hDc, 4, 0, 4, 1, c.hDc, 8, 3, SRCCOPY); GdiFlush();
+    printf("alpha\tfill=%02x%02x%02x%02x copy=%02x%02x%02x%02x\n", memory[0], memory[1], memory[2], memory[3], memory[16], memory[17], memory[18], memory[19]); gone(&c); DeleteObject(red);
+    HDC gone_dc = CreateCompatibleDC(0); HBITMAP gone_bitmap = CreateBitmap(4, 4, 1, 32, 0); DeleteDC(gone_dc); DeleteObject(gone_bitmap); t1 = GetObjectType(gone_dc); t2 = GetObjectType(gone_bitmap); printf("ordinary_deleted\tdc=%lu bitmap=%lu\n", t1, t2);
     Destroy z = {0, 0}; printf("destroy_zero\tstatus=%08lx\n", destroy(&z));
     return 0;
 }
