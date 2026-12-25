@@ -199,7 +199,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         if p.moved || p.resized {
             // 窗口过程在 WM_WINDOWPOSCHANGING 里改了位置、大小：照摆窗口的画，不照搬，整个重画
-            done.landed = self.land(&p, done.visible, Default::default());
+            done.landed = self.land(&p, &done, Default::default());
             self.paint_placed(&p, &done, false);
         } else if redraw && done.visible && self.paint_reshaped(&p, &old, asker).is_none() {
             return;

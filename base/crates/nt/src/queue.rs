@@ -377,19 +377,22 @@ impl Queue {
         self.posted.len()
     }
 
-    /// 窗口 `hwnd` 要不要画：要的话没有别的消息时生成 WM_PAINT（[`Queue::take_marked`]）
-    pub fn set_paint(&mut self, hwnd: u32, need: bool) {
+    /// 窗口 `hwnd` 要不要画：要的话没有别的消息时生成 WM_PAINT（[`Queue::take_marked`]）。答是不是这回才添上的：
+    /// 早就排着的，等消息的线程早叫过了
+    pub fn set_paint(&mut self, hwnd: u32, need: bool) -> bool {
         let there = self.paint.iter().position(|&h| h == hwnd);
         match (need, there) {
             (true, None) => {
                 self.paint.push(hwnd);
                 self.changed |= QS_PAINT;
+                return true;
             }
             (false, Some(at)) => {
                 self.paint.remove(at);
             }
             _ => {}
         }
+        false
     }
 
     /// 文档「PostQuitMessage」：记下退出码；再记一次用新的
@@ -926,7 +929,9 @@ mod tests {
                 _ = q.caret.show(None, 0, 500);
             },
             |q| q.quit = Some(0),
-            |q| q.set_paint(W, true),
+            |q| {
+                q.set_paint(W, true);
+            },
             |q| q.post_input(message(W, 0x200), 0),
             |q| q.push_event(Event::Reframe(W)),
             |q| _ = q.set_timer(W, 1, 1000, 0),
@@ -1281,7 +1286,9 @@ mod tests {
                 }
             }
         };
-        after_a_key(&mut q, WM_PAINT, (1, 2), &|q| q.set_paint(W, true));
+        after_a_key(&mut q, WM_PAINT, (1, 2), &|q| {
+            q.set_paint(W, true);
+        });
         q.set_paint(W, false);
         after_a_key(&mut q, WM_QUIT, (1, 2), &|q| q.post_quit(3));
         after_a_key(&mut q, MID, (0, 0), &|q| {
@@ -1371,8 +1378,8 @@ mod tests {
         q.set_timer(W, 7, 10, 0);
         q.tick(Now { at: 1100 * MS, tick: 1100, pt: (1, 2) });
         assert_eq!(q.status(QS_PAINT), 0);
-        q.set_paint(W, true);
-        q.set_paint(W, true);
+        assert!(q.set_paint(W, true));
+        assert!(!q.set_paint(W, true), "早排着了，不用再叫一回");
         assert_eq!(q.status(QS_PAINT), QS_PAINT << 16 | QS_PAINT);
         q.post(message(W, MID));
         let paint = Message { hwnd: W, message: WM_PAINT, wparam: 0, lparam: 0, time: 1100, pt: (1, 2) };

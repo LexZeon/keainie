@@ -874,22 +874,36 @@ impl Windows {
         }
     }
 
+    /// 和 [`Windows::siblings`] 同一层里最上面的、最下面的、紧挨在下面的、上面的（GW_HWNDFIRST 到 GW_HWNDPREV）：扫一趟就够，不用排
+    fn beside(&self, handle: u64, relation: u32) -> Option<u32> {
+        let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mine = &slots[Windows::find(&slots, handle)?];
+        let (me, mine) = (mine.window.as_ref()?, mine.rank());
+        let mut best: Option<(Rank, u32)> = None;
+        for slot in slots.iter() {
+            let Some(w) = &slot.window else { continue };
+            if w.parent != me.parent || w.parent == 0 && (w.message, w.desktop) != (me.message, me.desktop) {
+                continue;
+            }
+            let rank = slot.rank();
+            let (fits, upper) = match relation {
+                GW_HWNDFIRST => (true, true),
+                GW_HWNDNEXT => (rank < mine, true),
+                GW_HWNDPREV => (rank > mine, false),
+                _ => (true, false),
+            };
+            if fits && best.is_none_or(|(so_far, _)| if upper { rank > so_far } else { rank < so_far }) {
+                best = Some((rank, slot.handle()));
+            }
+        }
+        best.map(|(_, hwnd)| hwnd)
+    }
+
     /// GetWindow（文档「GetWindow」，真 Windows 的 `Window/get_window`）：没有的答 0；关系不认识的答 None
     pub fn relative(&self, handle: u64, relation: u32) -> Option<u32> {
         let me = self.full(handle)?;
-        let siblings = || self.siblings(handle);
-        let at = |list: &[u32]| list.iter().position(|&h| h == me);
         Some(match relation {
-            GW_HWNDFIRST => siblings().first().copied().unwrap_or(0),
-            GW_HWNDLAST => siblings().last().copied().unwrap_or(0),
-            GW_HWNDNEXT => {
-                let list = siblings();
-                at(&list).and_then(|i| list.get(i + 1)).copied().unwrap_or(0)
-            }
-            GW_HWNDPREV => {
-                let list = siblings();
-                at(&list).and_then(|i| i.checked_sub(1)).map_or(0, |i| list[i])
-            }
+            GW_HWNDFIRST..=GW_HWNDPREV => self.beside(handle, relation).unwrap_or(0),
             GW_OWNER => self.with(handle, |w| if w.parent == 0 { w.owner } else { 0 }).unwrap_or(0),
             GW_CHILD => self.children(me).first().copied().unwrap_or(0),
             GW_ENABLEDPOPUP => self
@@ -1870,6 +1884,19 @@ mod tests {
         assert_eq!(relative(m, GW_HWNDNEXT), Some(0));
         assert_eq!(relative(a, 99), None);
         assert_eq!(windows.relative(0xdead, GW_CHILD), None);
+        // 四种挨着的和 `siblings` 排出来的一样，换了次序也是
+        for lifted in [a, b, c1, c2] {
+            let z = windows.slots.lock().unwrap().iter().map(|slot| slot.z).max().unwrap() + 1;
+            let at = Windows::find(&windows.slots.lock().unwrap(), lifted.into()).unwrap();
+            windows.slots.lock().unwrap()[at].z = z;
+            for h in [a, b, o, c1, c2, g, m] {
+                let list = windows.siblings(h.into());
+                let i = list.iter().position(|&x| x == h).unwrap();
+                let beside = [list[0], list[list.len() - 1], *list.get(i + 1).unwrap_or(&0)];
+                assert_eq!([GW_HWNDFIRST, GW_HWNDLAST, GW_HWNDNEXT].map(|r| relative(h, r).unwrap()), beside);
+                assert_eq!(relative(h, GW_HWNDPREV), Some(i.checked_sub(1).map_or(0, |i| list[i])));
+            }
+        }
     }
 
     /// 滚动条让出客户区（`Window/scroll_show_horz`：200×80 的两条都显示是 183×63）；AdjustWindowRectEx 不算滚动条（文档）

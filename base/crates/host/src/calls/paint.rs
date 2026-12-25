@@ -480,7 +480,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 取的时候照窗口的先后算（[`base_nt::queue::PaintOrder`]）
     pub(super) fn sync_paint(&self, hwnd: u32) {
         let Some(full) = self.windows.full(u64::from(hwnd)) else { return };
-        let need = {
+        let fresh = {
             // 要不要画在队列的锁里看：别的线程同时标了要画、画完了，最后写进队列的总是当时的样子。次序是先队列、再窗口表，
             // 窗口表的锁里头不拿队列的
             let mut queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
@@ -490,10 +490,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let need = pending && self.visible(u64::from(hwnd));
             // 建窗口时就有了队列；没有的是线程已经没了，不替它再建一个
             let Some(queue) = queues.get_mut(&thread) else { return };
-            queue.set_paint(full, need);
-            need
+            queue.set_paint(full, need)
         };
-        if need {
+        if fresh {
             self.notify_queues();
         }
     }

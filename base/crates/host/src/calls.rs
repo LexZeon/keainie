@@ -7242,7 +7242,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let settled: Vec<(Placing, Settled)> = settled
             .into_iter()
             .map(|(done, p, before)| {
-                let landed = self.land(&p, done.visible, before);
+                let landed = self.land(&p, &done, before);
                 (p, Settled { landed, ..done })
             })
             .collect();

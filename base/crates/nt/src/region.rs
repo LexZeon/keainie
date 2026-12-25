@@ -42,6 +42,11 @@ fn upright(r: Rect) -> Rect {
     }
 }
 
+/// `a` 在 `rows` 那几行里的一段
+fn both_rows(a: Rect, rows: Rect) -> Rect {
+    Rect { top: rows.top, bottom: rows.bottom, ..a }
+}
+
 impl Region {
     /// 空的
     pub fn empty() -> Region {
@@ -184,6 +189,9 @@ impl Region {
             RGN_COPY => return Some(self.clone()),
             _ => return None,
         };
+        if let Some(answer) = self.combine_plain(other, mode) {
+            return Some(answer);
+        }
         // 一边是一个矩形、把另一边整个盖住的：答案就是另一边（窗口裁到自己、父窗口的客户区里，多半是这样）
         if mode == RGN_AND {
             for (one, other) in [(self, other), (other, self)] {
@@ -198,6 +206,40 @@ impl Region {
             }
         }
         Some(self.sweep(other, keep))
+    }
+
+    /// 用不着扫的：有一边是空的，两边各是一个矩形的（窗口挪一下要合十来回，几乎都是这两样）。答 None 的照扫
+    fn combine_plain(&self, other: &Region, mode: u32) -> Option<Region> {
+        let (a, b) = match (&self.rects[..], &other.rects[..]) {
+            ([], _) => return Some(if matches!(mode, RGN_OR | RGN_XOR) { other.clone() } else { Region::empty() }),
+            (_, []) => return Some(if mode == RGN_AND { Region::empty() } else { self.clone() }),
+            ([a], [b]) => (*a, *b),
+            _ => return None,
+        };
+        let both = intersect(&a, &b);
+        let apart = is_empty(&both);
+        match mode {
+            RGN_AND => Some(if apart { Region::empty() } else { Region { rects: vec![both] } }),
+            RGN_DIFF if apart => Some(self.clone()),
+            RGN_DIFF => {
+                // 上边一条、两旁、下边一条：正好是排好的次序
+                let left = [
+                    Rect { bottom: both.top, ..a },
+                    Rect { right: both.left, ..both_rows(a, both) },
+                    Rect { left: both.right, ..both_rows(a, both) },
+                    Rect { top: both.bottom, ..a },
+                ];
+                Some(Region { rects: left.into_iter().filter(|r| !is_empty(r)).collect() })
+            }
+            RGN_OR => {
+                // 合起来还是一个矩形的：一个盖住另一个，或者一样高（一样宽）又挨着
+                let same_rows = a.top == b.top && a.bottom == b.bottom && a.left <= b.right && b.left <= a.right;
+                let same_columns = a.left == b.left && a.right == b.right && a.top <= b.bottom && b.top <= a.bottom;
+                let joins = same_rows || same_columns || both == a || both == b;
+                joins.then(|| Region { rects: vec![a.union(b)] })
+            }
+            _ => None,
+        }
     }
 
     /// 合两个区域：一段段（上下边之间）算横线，和上一段一样就接上
@@ -580,6 +622,22 @@ mod tests {
                 assert_eq!(and, fast.sweep(&Region::rect(cover), |a, b| a && b));
                 assert_eq!(and, Region::rect(cover).combine(&fast, RGN_AND).unwrap());
             }
+        }
+    }
+
+    /// 直接答的（空的、各一个矩形）和扫一遍的一样，挨着的、只碰着一角的都有
+    #[test]
+    fn two_rectangles_answer_the_same_as_sweeping() {
+        let ends = [(0, 0), (0, 2), (1, 2), (2, 4), (0, 4), (1, 3), (3, 5)];
+        let all: Vec<Region> = ends
+            .iter()
+            .flat_map(|&(left, right)| ends.iter().map(move |&(top, bottom)| Region::rect(r(left, top, right, bottom))))
+            .collect();
+        for (a, b) in all.iter().flat_map(|a| all.iter().map(move |b| (a, b))) {
+            assert_eq!(a.combine(b, RGN_AND).unwrap(), a.sweep(b, |a, b| a && b), "{a:?} AND {b:?}");
+            assert_eq!(a.combine(b, RGN_OR).unwrap(), a.sweep(b, |a, b| a || b), "{a:?} OR {b:?}");
+            assert_eq!(a.combine(b, RGN_XOR).unwrap(), a.sweep(b, |a, b| a != b), "{a:?} XOR {b:?}");
+            assert_eq!(a.combine(b, RGN_DIFF).unwrap(), a.sweep(b, |a, b| a && !b), "{a:?} DIFF {b:?}");
         }
     }
 

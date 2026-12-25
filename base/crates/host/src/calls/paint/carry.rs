@@ -95,18 +95,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.canvas_area(top).filter(|_| drawn).map(|area| (top, area))
     }
 
-    /// 落下以后（`visible`：现在看不看得见）：照搬的像素放到新的地方，答哪些照搬了、哪些露出来了
-    pub(in crate::calls) fn land(&self, p: &Placing, visible: bool, before: Before) -> Landing {
+    /// 落下以后（`done`）：照搬的像素放到新的地方，答哪些照搬了、哪些露出来了
+    pub(in crate::calls) fn land(&self, p: &Placing, done: &Settled, before: Before) -> Landing {
+        let changes = p.moved || p.resized || p.pos.flags & SWP_FRAMECHANGED != 0;
+        // 只换了边框的，客户区也可能变了
+        if changes {
+            self.windows.with(u64::from(p.hwnd), |w| w.update.fit(p.old_client, w.client));
+        }
+        // 没挪没改大小没换边框的、刚显示的（整个重画）、不重画的：没有照搬的
+        if !changes || done.shown || p.pos.flags & SWP_NOREDRAW != 0 {
+            return Landing::default();
+        }
         // 客户区整个欠着的，边框也算（`MovePaint/fresh_plain_near`：挪了，WM_NCPAINT 是整个窗口的）
-        let owed = |w: &mut Window| {
-            w.update.fit(p.old_client, w.client);
-            match w.update.covers(w.client) {
-                true => Region::rect(w.window),
-                false => w.update.region.offset(w.client.left, w.client.top),
-            }
+        let owed = |w: &mut Window| match w.update.covers(w.client) {
+            true => Region::rect(w.window),
+            false => w.update.region.offset(w.client.left, w.client.top),
         };
         let pending = self.windows.with(u64::from(p.hwnd), owed).unwrap_or_default();
-        let now = if visible { self.seen_part(p.hwnd) } else { Region::empty() };
+        let now = if done.visible { self.seen_part(p.hwnd) } else { Region::empty() };
         let carried = self.carried(p);
         let landed = landing(&before.seen, &now, carried, &pending);
         let Some(Carried { by, .. }) = carried.filter(|_| moves_pixels(p) && !landed.kept.is_empty()) else {

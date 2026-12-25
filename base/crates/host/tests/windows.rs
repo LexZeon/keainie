@@ -1312,6 +1312,19 @@ fn a_moved_window_keeps_its_picture() {
     clean();
     assert_eq!(probe.set_pos(kid, 0, 45, 55, 0, 0, KEEP | SWP_NOSIZE | SWP_NOCOPYBITS), 1);
     assert_eq!(owed(kid), Some([0, 0, 80, 40]));
+
+    // 只换了边框、客户区跟着变大的：整个欠着的还是整个
+    let [set_long] = stubs(&[SET_LONG])[..] else { unreachable!() };
+    let client = || probe.rect(top, wine::CALL_HWND_PARAM_GET_CLIENT_RECT);
+    let before = client();
+    probe.ask(INVALIDATE, &[u64::from(top), 0, 0]);
+    assert_eq!(owed(top), before);
+    let bare = u64::from(WS_POPUP | WS_VISIBLE);
+    probe.call(set_long, [u64::from(top), base_nt::long::GWL_STYLE as u32 as u64, bare, 0]);
+    let still = SWP_NOMOVE | SWP_NOSIZE | SWP_NOREDRAW | SWP_FRAMECHANGED;
+    assert_eq!(probe.set_pos(top, 0, 0, 0, 0, 0, KEEP | still), 1);
+    assert_ne!(client(), before);
+    assert_eq!(owed(top), client());
 }
 
 /// 伸在父窗口外面的子窗口：问要画哪里只答露在里面的，记着的还是整个，挪进来都要画；只要画外面那一块的不记

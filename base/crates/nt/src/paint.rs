@@ -262,13 +262,6 @@ impl Update {
         }
     }
 
-    /// 只换了边框（SWP_FRAMECHANGED，客户区没变）：欠边框，客户区不用重画（真 Windows 2025 的 `Window/out_far_frame`：接着的 WM_ERASEBKGND
-    /// 一点也画不到，也没有 WM_PAINT）
-    pub fn reframe(&mut self, size: (i32, i32)) {
-        self.owe_frame(false, size);
-        self.erase = true;
-    }
-
     /// 欠着的边框不画了（RedrawWindow 的 RDW_VALIDATE 带 RDW_NOFRAME）
     pub fn forgive_frame(&mut self) {
         self.frame = false;
@@ -955,7 +948,8 @@ mod tests {
         }
         // 只换了边框：没有要画的地方；说了边框也不画的，什么也不欠
         let mut u = Update::default();
-        u.reframe(SIZE);
+        u.owe_frame(false, SIZE);
+        u.erase = true;
         assert_eq!((u.pending(), u.erase, u.erases()), (true, true, false));
         u.forgive_frame();
         assert_eq!(u, Update::default());
