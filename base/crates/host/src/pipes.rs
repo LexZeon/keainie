@@ -9,7 +9,7 @@
 //! Handed/idle_*），那边也没了（另一头报 POLLHUP）才收。那边一断开，实例就搬到那边名下（[`Board::adopt`]，Handed/serve_*），
 //! 跟这边说一声（[`Pipes::cut_for`]）：这边还留着自己那份的话，这一份也断开了，不再让人连、不算一个实例（Lent/cut_*、count_*）。
 //! 和真 Windows 不一样的：建管道的进程整个退了、那边还没断开过，就连不上了（答都占着）；第三个进程连着的不算进「几个实例」；
-//! 那边断开过以后，两边再等连接就是各等各的（真 Windows 上还是同一个实例，一个人连上，两边都等到了）。
+//! 一边断开过以后，几边再等连接就是各等各的（真 Windows 上还是同一个实例，一个人连上，几边都等到了）。
 //!
 //! 断开再连（DisconnectNamedPipe、ConnectNamedPipe）：断开时新建一对套接字，用 `dup2` 把建实例那一端的 fd 原地换成新的一头
 //! （句柄、MacFile 都不用变），老的客户端那头的对面就关了；在这个进程里的客户端还会知道自己是被断开的（C00000B0，233），
@@ -886,7 +886,7 @@ impl Pipes {
 
     /// 建实例的那一端等人来连（ConnectNamedPipe）。实例在这个进程里的见 [`Instance::listen`]；在别的进程里的去那边等：
     /// 还没人连就真的等着（Handed/wait_keep、wait_left，异步的 later_one），两个进程一起等的都等得到（later_two）。
-    /// 答 [`Status::NOT_SUPPORTED`] 是还没做：交过来以后，那边又断开过，这边拿着的已经不是它的那一头
+    /// 交过来以后，那边（或者一起拿着它的第三个进程）断开过的，这边拿着的已经不是它的那一头：在这边另做一个（Lent/relay_two_keep）
     pub fn listen(&self, end: &Arc<End>, mut request: Request, sync: bool) -> Status {
         if end.instance().is_none() && end.connected().is_err() {
             // 交过来的时候就断开着
@@ -914,6 +914,10 @@ impl Pipes {
                     Ok(instance) => instance.listen(end, request, sync),
                     Err(status) => status,
                 };
+            }
+            Some(((Status::NOT_SUPPORTED, _), _)) => {
+                let adopted = self.board.adopt(end, &end.moving());
+                return adopted.map_or_else(|status| status, |instance| instance.listen(end, request, sync));
             }
             Some(((status, client), _)) => {
                 if status == Status::PIPE_CONNECTED {

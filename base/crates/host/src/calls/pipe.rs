@@ -68,14 +68,9 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn pipe_control(&self, file: &Pipe, end: &Arc<End>, access: u32, a: &Arguments) -> Option<Status> {
         let done = |result: Result<Status, Status>| Some(result.unwrap_or_else(|status| status));
         match a.get(5) as u32 {
-            control::FSCTL_PIPE_LISTEN if end.is_server() => done(self.request(file, a).map(|request| {
-                let status = self.pipes.listen(end, request, is_synchronous(file));
-                if status == Status::NOT_SUPPORTED {
-                    let what = "建它的进程断开过，交给别的进程的那一份再等连接";
-                    self.not_done("NtFsControlFile", a.get(5) as u32, Some(what));
-                }
-                status
-            })),
+            control::FSCTL_PIPE_LISTEN if end.is_server() => {
+                done(self.request(file, a).map(|request| self.pipes.listen(end, request, is_synchronous(file))))
+            }
             control::FSCTL_PIPE_DISCONNECT if end.is_server() => done(self.request(file, a).map(|request| {
                 let status = self.pipes.disconnect(end);
                 wait::changed();

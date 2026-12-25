@@ -41,6 +41,14 @@ Lent/takeover_talk	open=0 write=0 read=0 ok
 Lent/takeover_read	error=233
 Lent/takeover_again	error=997
 Lent/takeover_open	open=0 came=0 hello
+Lent/relay_one_keep	listen=997 came=0 read=0 one
+Lent/relay_first_keep	open=0 write=0 read=0 ok
+Lent/relay_two_keep	listen=997 came=0 read=0 two
+Lent/relay_second_keep	open=0 write=0 read=0 ok
+Lent/relay_one_left	listen=997 came=0 read=0 one
+Lent/relay_first_left	open=0 write=0 read=0 ok
+Lent/relay_two_left	listen=997 came=0 read=0 two
+Lent/relay_second_left	open=0 write=0 read=0 ok
 Lent/pair_cut	listen=997,997 wait=0,0 result=233,233
 Lent/pair_open	listen=997,997 wait=0,0 result=0,0
 Lent/third_never_keep	error=0 client=right read=0

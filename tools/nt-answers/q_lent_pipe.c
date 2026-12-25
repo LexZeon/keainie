@@ -3,6 +3,7 @@
  * 「Handle Inheritance」：两份句柄指的是同一个实例，谁断开、谁等连接都算数。
  * cut：子进程等一会儿、撤掉，断开，再等（wait），不等就断开（never），撤了不断开（not），断开了不再等（only），父进程照样去连；
  * count：断开过的还是一个，不是两个；both、takeover：父进程自己也等着、子进程伺候完一个退了，父进程接着用；
+ * relay：一起继承了的两个子进程，头一个伺候完、断开、退了，第二个才头一回等连接；
  * pair：建管道的进程交给下一个就退，那边一个句柄上同时等着两个，断开（cut）、有人连上（open），两个都收场；
  * third：第三个进程连上，子进程没等过（never）、连上以后才等（after）、它又走了才等（gone），连着的是谁、等连接答什么。
  * 跑：one.sh … lent_pipe；答案在 lent_pipe/windows-2025.tsv */
@@ -73,6 +74,13 @@ static int child(char **v)
         if (c) return 0;
         snprintf(t, sizeof t, "%lu", GetCurrentProcessId()); WriteFile(h, t, (DWORD)strlen(t), &n, NULL); SetEvent(b); ReadFile(h, t, 20, &n, NULL); return 0;
     }
+    if (!strncmp(k, "relay", 5)) {
+        BOOL second = strstr(k, "two") != NULL; if (second) WaitForSingleObject(c, 20000);
+        e = ask(a, &o); SetEvent(b); w = WaitForSingleObject(o.hEvent, 3000); n = w ? 0 : get(a, t, 20); snprintf(s, sizeof s, "listen=%lu came=%lu read=%lu %s", e, w, n, w ? "-" : t); line(k, s);
+        if (!w) put(a, "ok");
+        if (!second) DisconnectNamedPipe(a);
+        return 0;
+    }
     if (!strcmp(k, "maker")) {
         /* 建好管道交给下一个，它等上了就退 */
         SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE}; a = CreateNamedPipeA(name, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED, 0, 1, 512, 512, 0, &sa);
@@ -119,6 +127,12 @@ int main(int c, char **v)
         e = ask(pipe, &o); snprintf(id, sizeof id, "%s_again", kind); word(id, "error", e);
         h = CreateFileA(name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL); e = h == INVALID_HANDLE_VALUE ? GetLastError() : 0; WriteFile(h, "hello", 5, &n, NULL);
         w = e == 0 ? WaitForSingleObject(o.hEvent, 1000) : 258; e |= w ? 0 : get(pipe, t, 20); snprintf(b, sizeof b, "open=%lu came=%lu %s", e, w, w ? "" : t); snprintf(id, sizeof id, "%s_open", kind); line(id, b); CloseHandle(h); CloseHandle(pipe);
+    }
+    for (i = 0; i < 2; i++) {
+        snprintf(name, sizeof name, "\\\\.\\pipe\\lent6-%lu-%d", GetCurrentProcessId(), i); pipe = MAKE_LATER(1); ResetEvent(at); ResetEvent(go);
+        snprintf(b, sizeof b, "relay_one_%s", keeps[i]); one = start(b, pipe, at, go, name); snprintf(b, sizeof b, "relay_two_%s", keeps[i]); two = start(b, pipe, at, go, name); if (i) CloseHandle(pipe);
+        WaitForSingleObject(at, 20000); snprintf(b, sizeof b, "relay_first_%s", keeps[i]); talk(b, name, "one"); over(one);
+        SetEvent(go); WaitForSingleObject(at, 20000); snprintf(b, sizeof b, "relay_second_%s", keeps[i]); talk(b, name, "two"); over(two); if (!i) CloseHandle(pipe);
     }
     for (i = 0; i < 2; i++) {
         HANDLE h = NULL; snprintf(name, sizeof name, "\\\\.\\pipe\\lent5-%lu-%s", GetCurrentProcessId(), i ? "open" : "cut"); over(start("maker", NULL, at, go, name)); Sleep(100);
