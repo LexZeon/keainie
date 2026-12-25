@@ -1647,7 +1647,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let mut disposition = [0; 4];
             self.memory.read(a.get(6), &mut disposition) && u32::from_le_bytes(disposition) == CREATED
         };
-        self.with_descriptor(a, Self::create_key, made)
+        let status = self.with_descriptor(a, Self::create_key, made);
+        if status == Status::SUCCESS && made() {
+            let handle = self.memory.read_i64(a.get(0)).unwrap_or(0) as Handle;
+            if let Ok(key) = registry::key_of(&self.handles, handle, 0) {
+                self.registry.note_security(&key);
+            }
+        }
+        status
     }
 
     /// 句柄指着的对象和权限；伪句柄有全部权限
@@ -1663,7 +1670,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 文档「ZwSetSecurityObject」的 3 个参数：句柄、改哪几样、新的描述符在哪（规矩在 [`security::set`]）
     fn set_security(&self, a: &Arguments) -> Status {
         let integrity = self.token.integrity();
-        security::set(&self.memory, || self.secured_object(a.handle(0)), a.get(1) as u32, a.get(2), integrity)
+        let set =
+            || security::set(&self.memory, || self.secured_object(a.handle(0)), a.get(1) as u32, a.get(2), integrity);
+        // 登记项的别的进程也要看到
+        match self.handles.get(a.handle(0)) {
+            Ok(Opened { object: Object::Key(open), .. }) => self.registry.secure(open.key(), set),
+            _ => set(),
+        }
     }
 
     /// 文档「ZwCreateEvent」的 5 个参数：句柄放在哪、权限、OBJECT_ATTRIBUTES、类型、开始时触发没有（ADR 0169）。
@@ -2116,9 +2129,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let name = Name::read(&self.memory, at)?;
         let start = match name.root {
             0 => None,
-            root => Some(registry::key_of(&self.handles, root, 0)?),
+            root => Some(self.key_at(root, 0)?),
         };
         Ok(KeyName { text: name.text.unwrap_or_default(), flags: name.flags, start })
+    }
+    /// 句柄指着的键（[`registry::key_of`]），先追上别的进程改的
+    fn key_at(&self, handle: Handle, need: u32) -> Result<Arc<Key>, Status> {
+        self.registry.fresh();
+        registry::key_of(&self.handles, handle, need)
     }
     fn put_key(&self, at: u64, key: Arc<Key>, access: u32, flags: u32) {
         let flags = HandleFlags::from_attributes(flags);
@@ -2129,7 +2147,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 文档「ZwSetValueKey」的 6 个参数：键、值的名字（UNICODE_STRING）、序号（不用）、类型、数据、多长。要 KEY_SET_VALUE。
     fn set_value_key(&self, a: &Arguments) -> Status {
         let set = || {
-            let key = registry::key_of(&self.handles, a.handle(0), registry::KEY_SET_VALUE)?;
+            let key = self.key_at(a.handle(0), registry::KEY_SET_VALUE)?;
             let name = self.unicode_string(a.get(1))?;
             let size = a.get(5) as u32 as usize;
             // 数据读不了是 C0000005：没问过
@@ -2140,7 +2158,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if size != 0 && !self.memory.read(a.get(4), &mut data) {
                 return Err(Status::ACCESS_VIOLATION);
             }
-            key.set_value(&name, a.get(3) as u32, &data)
+            self.registry.set_value(&key, &name, a.get(3) as u32, &data)
         };
         set().err().unwrap_or(Status::SUCCESS)
     }
@@ -2149,7 +2167,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 80000005、只放开头（/header_only），都放得下就全放（/partial）。
     fn query_value_key(&self, a: &Arguments) -> Status {
         let query = || {
-            let key = registry::key_of(&self.handles, a.handle(0), registry::KEY_QUERY_VALUE)?;
+            let key = self.key_at(a.handle(0), registry::KEY_QUERY_VALUE)?;
             let name = self.unicode_string(a.get(1))?;
             let answer = key.query_value(&name, a.get(2) as u32)?;
             self.give_key_answer(&answer, a.get(3), a.get(4), a.get(5))
@@ -2181,7 +2199,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 文档「ZwEnumerateKey」的 6 个参数：键、第几个、查什么、放在哪、多长、实际要多长放在哪。要 KEY_ENUMERATE_SUB_KEYS。
     fn enumerate_key(&self, a: &Arguments) -> Status {
         let list = || {
-            let key = registry::key_of(&self.handles, a.handle(0), registry::KEY_ENUMERATE_SUB_KEYS)?;
+            let key = self.key_at(a.handle(0), registry::KEY_ENUMERATE_SUB_KEYS)?;
             let answer = key.enumerate_key(a.get(1) as u32 as usize, a.get(2) as u32)?;
             self.give_key_answer(&answer, a.get(3), a.get(4), a.get(5))
         };
@@ -2190,7 +2208,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 文档「ZwEnumerateValueKey」的 6 个参数：键、第几个、查什么、放在哪、多长、实际要多长放在哪。要 KEY_QUERY_VALUE。
     fn enumerate_value_key(&self, a: &Arguments) -> Status {
         let list = || {
-            let key = registry::key_of(&self.handles, a.handle(0), registry::KEY_QUERY_VALUE)?;
+            let key = self.key_at(a.handle(0), registry::KEY_QUERY_VALUE)?;
             let answer = key.enumerate_value(a.get(1) as u32 as usize, a.get(2) as u32)?;
             self.give_key_answer(&answer, a.get(3), a.get(4), a.get(5))
         };
@@ -2200,7 +2218,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn query_key(&self, a: &Arguments) -> Status {
         let query = || {
             let class = a.get(1) as u32;
-            let key = registry::key_of(&self.handles, a.handle(0), registry::query_key_access(class))?;
+            let key = self.key_at(a.handle(0), registry::query_key_access(class))?;
             let answer = key.query_key(class)?;
             self.give_key_answer(&answer, a.get(2), a.get(3), a.get(4))
         };
@@ -2208,7 +2226,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
     /// 文档「ZwDeleteKey」：要 DELETE。
     fn delete_key(&self, a: &Arguments) -> Status {
-        let delete = || registry::key_of(&self.handles, a.handle(0), registry::DELETE)?.delete();
+        let delete = || self.registry.delete(&self.key_at(a.handle(0), registry::DELETE)?);
         delete().err().unwrap_or(Status::SUCCESS)
     }
     /// 程序内存里的 UNICODE_STRING：长度、最大长度、指针。读不了是 C0000005（没问过），长度是单数的去掉最后一个字节。

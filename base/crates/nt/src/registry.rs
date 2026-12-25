@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! 注册表（ADR 0198）：键和值。第一步只放在内存里，进程结束就没了；存盘、读 Wine 前缀里的 `.reg` 以后再做。
+//! 注册表（ADR 0198）：键和值。每个进程一棵树放在内存里，几个进程共用、存盘靠一本流水账（[`ledger`]，ADR 0319）；
+//! 读 Wine 前缀里的 `.reg` 以后再做。
 //! 一开始有 `\REGISTRY\MACHINE\SOFTWARE`、`\REGISTRY\MACHINE\SYSTEM`、`\REGISTRY\USER\<这个用户的 SID>\SOFTWARE`
 //! （查整条路径时照这样写，NtQueryKey/name：Windows Server 2025 答 `\SOFTWARE\KeainieAnswers`，2022 答 `\Software\…`，底座照新的）：
 //! Wine 的 kernelbase 打开 `HKEY_CURRENT_USER` 是用 `RtlOpenCurrentUser` 新建（已有就打开）`\Registry\User\<SID>`，
@@ -11,11 +12,13 @@
 //! NtSetValueKey/、NtQueryValueKey/）、`q_open_key_ex`（NtOpenKeyEx/）两组题，题目名写在规则旁边。
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use crate::handles::{Handle, Handles, Opened};
 use crate::names::key as fold;
 use crate::{Host, Object, Status};
+
+pub mod ledger;
 
 /// 文档「Registry Key Security and Access Rights」
 pub const KEY_QUERY_VALUE: u32 = 0x1;
@@ -116,6 +119,9 @@ struct State {
     watches: Vec<Watch>,
     /// 种子里对应的那把键，还没展开（ADR 0262，[`lock`]）
     seed: Option<Seed>,
+    /// 账上动过它自己、动过它下面的（[`ledger`]）：压短账时只看这些
+    touched: bool,
+    below: bool,
 }
 
 /// 等什么变（文档「RegNotifyChangeKeyValue」的 dwNotifyFilter）
@@ -175,6 +181,8 @@ impl State {
 struct Seed {
     bytes: Arc<[u8]>,
     at: usize,
+    /// 什么时候建的：展开出来的键都说是那时写的，几个进程答的一样
+    time: u64,
 }
 
 #[derive(Debug)]
@@ -276,18 +284,20 @@ fn grow(key: &Key, state: &mut State, seed: &Seed) {
     }
     for at in node.children {
         let Some(name) = crate::seed::name(&seed.bytes, at) else { continue };
-        let child_seed = Seed { bytes: Arc::clone(&seed.bytes), at };
+        let child_seed = Seed { bytes: Arc::clone(&seed.bytes), at, time: seed.time };
         let folded = fold(&name);
         match state.children.binary_search_by(|c| c.folded.cmp(&folded)) {
             Ok(found) => {
                 let mut child = raw_lock(&state.children[found].key);
                 if child.seed.is_none() && !child.deleted {
-                    child.seed = Some(child_seed);
+                    (child.written, child.seed) = (seed.time, Some(child_seed));
                 }
             }
             Err(at) => {
                 let child = Key::new(&name, &[], key.this.clone(), false, false);
-                raw_lock(&child).seed = Some(child_seed);
+                let mut new = raw_lock(&child);
+                (new.written, new.seed) = (seed.time, Some(child_seed));
+                drop(new);
                 state.children.insert(at, Child { folded, key: child });
             }
         }
@@ -388,6 +398,8 @@ impl Key {
             written: now(),
             watches: Vec::new(),
             seed: None,
+            touched: false,
+            below: false,
         };
         Arc::new_cyclic(|this| Key {
             name: Mutex::new(name.to_vec()),
@@ -404,7 +416,7 @@ impl Key {
 
     /// `NtRenameKey`（文档「RegRenameKey」）：名字换成 `name`，子键、值、开着的句柄都还是它。父键下已经有叫这个的
     /// （不是它自己）C0000022，`name` 是空的、里面有 `\` 的 C000000D；键删了 C000017C
-    pub fn rename(self: &Arc<Self>, name: &[u16]) -> Result<(), Status> {
+    fn rename_at(self: &Arc<Self>, name: &[u16], time: u64) -> Result<(), Status> {
         if name.is_empty() || name.contains(&BACKSLASH) {
             return Err(Status::INVALID_PARAMETER);
         }
@@ -428,7 +440,7 @@ impl Key {
             let place = at.children.partition_point(|c| c.folded < folded);
             at.children.insert(place, Child { folded, key: Arc::clone(self) });
             *self.name.lock().unwrap_or_else(PoisonError::into_inner) = name.to_vec();
-            at.written = now();
+            at.written = time;
         }
         parent.changed(REG_NOTIFY_CHANGE_NAME);
         Ok(())
@@ -474,7 +486,7 @@ impl Key {
     }
 
     /// `NtDeleteValueKey`：没有这个值 C0000034
-    pub fn delete_value(&self, name: &[u16]) -> Result<(), Status> {
+    fn delete_value_at(&self, name: &[u16], time: u64) -> Result<(), Status> {
         {
             let mut me = lock(self);
             if me.deleted {
@@ -482,7 +494,7 @@ impl Key {
             }
             let at = me.values.iter().position(|v| same_name(&v.name, name)).ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
             me.values.remove(at);
-            me.written = now();
+            me.written = time;
         }
         self.changed(REG_NOTIFY_CHANGE_LAST_SET);
         Ok(())
@@ -491,22 +503,38 @@ impl Key {
     /// `NtSetValueKey`：有这个名字的值（不分大小写）就换掉，没有就加上。键删了：C000017C（NtSetValueKey/deleted_key）。
     /// 数据可以是空的（NtSetValueKey/empty）。写的和原来一模一样（类型、数据）不算变：监看的不响、修改时间不动、名字的大小写
     /// 也不换（真 Windows 2025：Window/notify_manual 的 changed，tools/ask-windows 问过一遍）
+    /// 只改这个进程里的这棵树，不记账；程序要改的走 [`Registry::set_value`]
     pub fn set_value(&self, name: &[u16], kind: u32, data: &[u8]) -> Result<(), Status> {
-        if self.put_value(name, kind, data)? {
+        self.set_value_at(name, kind, data, now()).map(|_| ())
+    }
+
+    /// 有这个值、种类和数据都一样
+    fn has(&self, name: &[u16], kind: u32, data: &[u8]) -> Result<bool, Status> {
+        let me = lock(self);
+        if me.deleted {
+            return Err(Status::KEY_DELETED);
+        }
+        Ok(me.values.iter().any(|v| v.kind == kind && v.data == data && same_name(&v.name, name)))
+    }
+
+    /// 答变没变
+    fn set_value_at(&self, name: &[u16], kind: u32, data: &[u8], time: u64) -> Result<bool, Status> {
+        let changed = self.put_value(name, kind, data, time)?;
+        if changed {
             self.changed(REG_NOTIFY_CHANGE_LAST_SET);
         }
-        Ok(())
+        Ok(changed)
     }
 
     /// 写进去，答变没变
-    fn put_value(&self, name: &[u16], kind: u32, data: &[u8]) -> Result<bool, Status> {
+    fn put_value(&self, name: &[u16], kind: u32, data: &[u8], time: u64) -> Result<bool, Status> {
         let mut me = lock(self);
         if me.deleted {
             return Err(Status::KEY_DELETED);
         }
         let changed = me.put(Value { name: name.to_vec(), kind, data: data.to_vec() });
         if changed {
-            me.written = now();
+            me.written = time;
         }
         Ok(changed)
     }
@@ -547,7 +575,7 @@ impl Key {
     }
 
     /// 改最后写的时间（`NtSetInformationKey/time_now`）
-    pub fn set_written(&self, time: u64) -> Result<(), Status> {
+    fn set_written(&self, time: u64) -> Result<(), Status> {
         let mut me = lock(self);
         if me.deleted {
             return Err(Status::KEY_DELETED);
@@ -736,16 +764,41 @@ impl Key {
 
     /// 连子键一起删（文档「RegDeleteTree」）：先删子键，再删自己；注册脚本的 ForceRemove、Delete 用（ADR 0262）
     pub fn delete_tree(self: &Arc<Self>) -> Result<(), Status> {
+        self.delete_tree_at(now())
+    }
+
+    fn delete_tree_at(self: &Arc<Self>, time: u64) -> Result<(), Status> {
         let children = lock(self).children.clone();
         for child in children {
-            child.key.delete_tree()?;
+            child.key.delete_tree_at(time)?;
         }
-        self.delete()
+        self.delete_at(time)
     }
 
     /// `NtDeleteKey`：删了以后句柄还在，但写值、读值、在它下面找都是 C000017C（NtSetValueKey/deleted_key）。
     /// 删过的再删、有子键的不能删（C0000121）：没问过，照文档「RegDeleteKey」说的有子键删不了。
+    /// 只改这个进程里的这棵树，不记账；程序要删的走 [`Registry::delete`]
     pub fn delete(self: &Arc<Self>) -> Result<(), Status> {
+        self.delete_at(now())
+    }
+
+    /// 记下账上动过它：上面一层层也记着下面动过
+    fn touch(&self) {
+        let mut at = {
+            let mut me = lock(self);
+            me.touched = true;
+            me.parent.upgrade()
+        };
+        while let Some(key) = at {
+            let mut state = lock(&key);
+            if std::mem::replace(&mut state.below, true) {
+                return;
+            }
+            at = state.parent.upgrade();
+        }
+    }
+
+    fn delete_at(self: &Arc<Self>, time: u64) -> Result<(), Status> {
         let parent = {
             let mut me = lock(self);
             if me.deleted {
@@ -755,13 +808,15 @@ impl Key {
                 return Err(Status::CANNOT_DELETE);
             }
             me.deleted = true;
+            // 等着听它的都响，不管等的是什么（regshare.c 的 gone：别的进程删的也响）
+            me.watches.iter_mut().for_each(|watch| ring(&watch.fire()));
             me.parent.upgrade()
         };
         if let Some(parent) = parent {
             {
                 let mut parent = lock(&parent);
                 parent.children.retain(|c| !Arc::ptr_eq(&c.key, self));
-                parent.written = now();
+                parent.written = time;
             }
             parent.changed(REG_NOTIFY_CHANGE_NAME);
         }
@@ -780,12 +835,17 @@ pub const REPLACEMENTS_KEY: &str = r"\SOFTWARE\Wine\Fonts\Replacements";
 #[derive(Debug)]
 pub struct Registry {
     root: Arc<Key>,
+    /// 几个进程共用的流水账（[`ledger`]）；没接上的只有自己这一棵
+    ledger: OnceLock<Box<dyn ledger::Ledger>>,
+    /// 照做、改动一次一条线程
+    turn: Mutex<()>,
 }
 
 impl Registry {
     /// 一开始的几把键。`user` 是这个用户的 SID 写成的字（`S-1-5-21-…`）。
     pub fn new(user: &str) -> Registry {
-        let registry = Registry { root: Key::new(&wide("REGISTRY"), &[], Weak::new(), false, false) };
+        let root = Key::new(&wide("REGISTRY"), &[], Weak::new(), false, false);
+        let registry = Registry { root, ledger: OnceLock::new(), turn: Mutex::new(()) };
         for path in [
             "\\REGISTRY\\MACHINE\\SOFTWARE",
             "\\REGISTRY\\MACHINE\\SYSTEM",
@@ -800,11 +860,12 @@ impl Registry {
     }
 
     /// 接上种子（[`crate::seed`]，ADR 0262）：根键连着种子的根，之后用到哪把键才展开哪把。种子的根要叫 `REGISTRY`，
-    /// 读不出来答 false、什么也不接。要在程序碰注册表以前接
-    pub fn attach_seed(&self, bytes: Arc<[u8]>) -> bool {
+    /// 读不出来答 false、什么也不接。要在程序碰注册表以前接。
+    /// `time` 是种子什么时候建的（从 1601 年起的 100 纳秒数）
+    pub fn attach_seed(&self, bytes: Arc<[u8]>, time: u64) -> bool {
         let fits = crate::seed::read(&bytes, 0).is_some_and(|root| same_name(&root.name, &self.root.name()));
         if fits {
-            raw_lock(&self.root).seed = Some(Seed { bytes, at: 0 });
+            raw_lock(&self.root).seed = Some(Seed { bytes, at: 0, time });
         }
         fits
     }
@@ -889,6 +950,11 @@ impl Registry {
     /// `NtOpenKey`、`NtOpenKeyEx` 打开一把键。一段段往下找，哪一段没有都是 C0000034（NtOpenKey/missing、
     /// NtOpenKeyEx/missing_parent）。
     pub fn open(&self, start: Option<&Arc<Key>>, name: &[u16], attributes: u32) -> Result<Arc<Key>, Status> {
+        self.fresh();
+        self.open_here(start, name, attributes)
+    }
+
+    fn open_here(&self, start: Option<&Arc<Key>>, name: &[u16], attributes: u32) -> Result<Arc<Key>, Status> {
         let (mut key, parts) = self.parse(start, name)?;
         for part in parts {
             key = key.child(part)?.ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
@@ -899,14 +965,15 @@ impl Registry {
 
     /// `NtCreateKey`：最后一段没有就建，有就打开（NtCreateKey/new 答 1、/existing 答 2）；前面哪一段没有都是 C0000034，
     /// 不会一路建下去（/missing_parent）。选项里的易失、链接两位记在新键上（/make_link）。
-    /// 易失的键下面建不易失的（C0000181）还没做：没问过。
-    pub fn create(
+    /// 易失的键下面只能建易失的，不然 C0000181（tools/nt-answers/regshare.c 的 volatile_）。
+    fn create_here(
         &self,
         start: Option<&Arc<Key>>,
         name: &[u16],
         class: &[u16],
         attributes: u32,
         options: u32,
+        time: u64,
     ) -> Result<(Arc<Key>, u32), Status> {
         let (mut key, mut parts) = self.parse(start, name)?;
         let Some(last) = parts.pop() else {
@@ -927,9 +994,13 @@ impl Registry {
                 Err(at) => {
                     let volatile = options & REG_OPTION_VOLATILE != 0;
                     let link = options & REG_OPTION_CREATE_LINK != 0;
+                    if parent.volatile && !volatile {
+                        return Err(Status::CHILD_MUST_BE_VOLATILE);
+                    }
                     let child = Key::new(last, class, Arc::downgrade(&key), volatile, link);
+                    raw_lock(&child).written = time;
                     parent.children.insert(at, Child { folded, key: Arc::clone(&child) });
-                    parent.written = now();
+                    parent.written = time;
                     drop(parent);
                     key.changed(REG_NOTIFY_CHANGE_NAME);
                     return Ok((child, REG_CREATED_NEW_KEY));
@@ -1007,7 +1078,7 @@ mod tests {
         make(r"\REGISTRY\MACHINE\SOFTWARE\Classes\CLSID\{one}", 0).set_value(&wide("名字"), 3, &[1, 2, 3]).unwrap();
         make(r"\REGISTRY\MACHINE\SOFTWARE\Classes\gone", REG_OPTION_VOLATILE);
         r.create_font_replacements_key(USER);
-        assert!(again.attach_seed(r.to_seed().into()));
+        assert!(again.attach_seed(r.to_seed().into(), 0));
         let one = open(&again, None, r"\Registry\Machine\Software\Classes\CLSID\{ONE}").unwrap();
         let answer = one.query_value(&wide("名字"), KEY_VALUE_PARTIAL_INFORMATION).unwrap();
         assert_eq!(answer.bytes[4..], [3, 0, 0, 0, 3, 0, 0, 0, 1, 2, 3]);
@@ -1057,13 +1128,13 @@ mod tests {
         let (top, _) = r.create(Some(&software), &wide("Renames"), &[], 0, REG_OPTION_VOLATILE).unwrap();
         let make = |name: &str| r.create(Some(&top), &wide(name), &[], 0, REG_OPTION_VOLATILE).unwrap().0;
         let (first, _, _) = (make("a"), make("m"), make("t"));
-        first.rename(&wide("p")).unwrap();
+        first.rename_at(&wide("p"), now()).unwrap();
         for name in ["m", "p", "t"] {
             open(&r, Some(&top), name).unwrap();
         }
         assert_eq!(open(&r, Some(&top), "a").unwrap_err(), Status::OBJECT_NAME_NOT_FOUND);
-        first.rename(&wide("P")).unwrap();
-        assert_eq!(first.rename(&wide("T")).unwrap_err(), Status::ACCESS_DENIED);
+        first.rename_at(&wide("P"), now()).unwrap();
+        assert_eq!(first.rename_at(&wide("T"), now()).unwrap_err(), Status::ACCESS_DENIED);
         // KEY_BASIC_INFORMATION：16 个字节以后是名字
         let listed = |at| {
             let bytes = top.enumerate_key(at, 0).unwrap().bytes;

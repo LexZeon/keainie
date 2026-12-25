@@ -25,6 +25,7 @@ pub mod fonts;
 pub mod gdi;
 pub mod glyphs;
 pub mod gpu;
+mod hive;
 mod homes;
 #[cfg(target_arch = "x86_64")]
 mod jobs;

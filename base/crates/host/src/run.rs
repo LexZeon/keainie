@@ -15,6 +15,7 @@ use crate::pages::MacPages;
 use crate::thread::{Process, Thread};
 use base_nt::handles::{Handle, HandleFlags, Lent, Opened};
 use base_nt::process::{self, mac_exit_code, ThisProcess};
+use base_nt::registry::Registry;
 use base_nt::remote::{Outcome, Parcel};
 use base_nt::start::Start;
 use base_nt::{Host, Object, Status};
@@ -546,15 +547,34 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     if built.is_some() {
         make_folders(&folder.join("drive_c"), &base_nt::system_keys::folders(&keys))?;
     }
-    calls.registry.attach_seed(seed);
+    // 种子里的键都说是种子建好时写的：每个进程答的一样
+    let made = std::fs::metadata(&cache).and_then(|m| m.modified()).map_or(0, base_nt::info::system_time);
+    calls.registry.attach_seed(Arc::clone(&seed), made);
     // 登记时开的子进程有它自己的注册表，不存（也带着那个环境变量，所以不会再开一个去登记）
     if crate::runtime_registry::is_registering() && !crate::child::is_child() {
         let calls = Arc::downgrade(&calls);
         let seed = move || calls.upgrade().map(|calls| calls.registry.to_seed()).unwrap_or_default();
         crate::runtime_registry::save_when_done(seed);
     }
-    calls.registry.create_fonts_key();
-    calls.registry.create_font_replacements_key(&user);
+    let own_keys = |registry: &Registry| {
+        registry.create_fonts_key();
+        registry.create_font_replacements_key(&user);
+    };
+    own_keys(&calls.registry);
+    // 程序写的几个进程共用、留到下一次（ADR 0319）；登记时的不要，存进种子
+    if !crate::runtime_registry::is_registering() {
+        let plain = || {
+            let registry = Registry::new(&user);
+            registry.attach_seed(Arc::clone(&seed), made);
+            own_keys(&registry);
+            registry
+        };
+        let weak = Arc::downgrade(&calls);
+        let heard = move || weak.upgrade().inspect(|calls| calls.registry.fresh()).is_some();
+        if let Err(error) = crate::hive::attach(&calls.registry, &folder, plain, heard) {
+            eprintln!("底座：注册表的账本开不了（{error}）：程序写的别的进程看不到，关了就没了");
+        }
+    }
     if let Some(count) = built.filter(|c| c.failed != 0) {
         eprintln!("底座：运行时的注册脚本有 {} 段没跑成（KEAINIE_BASE_VERBOSE=1 看是哪几段）", count.failed);
     }

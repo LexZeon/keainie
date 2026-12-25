@@ -690,6 +690,12 @@ impl Secured {
             _ => Vec::new(),
         }
     }
+    /// 换成 [`Secured::handed`] 交出来的那一份。认不出来的不换
+    pub(crate) fn take_over(&self, handed: &[u8]) {
+        if let Some(descriptor) = Descriptor::read_back(handed) {
+            *self.lock() = Place::Here(Some(Arc::new(descriptor)));
+        }
+    }
     /// 对象搬到共用的表里（[`crate::Event::share`]）：`make` 拿着描述符去表里建一项，以后都看那一项上的。
     /// 搬的时候别的线程改不了，改了的不会丢
     pub(crate) fn move_to(&self, make: impl FnOnce(Vec<u8>) -> Option<Record>) -> Option<Record> {

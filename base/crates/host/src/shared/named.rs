@@ -589,7 +589,7 @@ fn functions() -> Option<(WaitFn, WaitTimeoutFn, WakeFn)> {
 }
 
 /// 睡到 `word` 不是 `seen`，或者过了 `tick`（None 是一直睡）。可以早醒
-fn sleep_on(word: &AtomicU64, seen: u64, tick: Option<Duration>) {
+pub(crate) fn sleep_on(word: &AtomicU64, seen: u64, tick: Option<Duration>) {
     let address = std::ptr::from_ref(word).cast_mut().cast();
     match (functions(), tick) {
         // 安全：address 是一直映射着的共享内存里 8 字节对齐的一个字
@@ -607,7 +607,7 @@ fn sleep_on(word: &AtomicU64, seen: u64, tick: Option<Duration>) {
     }
 }
 
-fn wake_all(word: &AtomicU64) {
+pub(crate) fn wake_all(word: &AtomicU64) {
     if let Some((_, _, wake)) = functions() {
         // 安全：同 sleep_on
         unsafe { wake(std::ptr::from_ref(word).cast_mut().cast(), 8, SHARED_FLAG) };

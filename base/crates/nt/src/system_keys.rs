@@ -411,7 +411,7 @@ mod tests {
         let mut tree = crate::registrar::Tree::new("S-1-5-21-1");
         tree.register(&steps(&facts));
         let registry = Registry::new("S-1-5-21-1");
-        assert!(registry.attach_seed(tree.to_bytes().into()));
+        assert!(registry.attach_seed(tree.to_bytes().into(), 0));
         registry
     }
 

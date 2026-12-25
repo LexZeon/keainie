@@ -34,7 +34,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 mod named;
 mod ranges;
 #[cfg(target_arch = "x86_64")]
-pub(crate) use named::Named;
+pub(crate) use named::{sleep_on, wake_all, Named};
 #[cfg(target_arch = "x86_64")]
 pub(crate) use ranges::{claim as claim_windows, thread_ids};
 
@@ -168,7 +168,7 @@ pub(crate) fn named() -> Option<&'static Named> {
 }
 
 /// 在 `fd` 的 `[at, at + 1)` 上设 OFD 锁（`kind` 是 F_WRLCK、F_UNLCK）；`wait` 时等到拿到
-fn ofd(fd: RawFd, at: i64, kind: libc::c_short, wait: bool) -> io::Result<()> {
+pub(crate) fn ofd(fd: RawFd, at: i64, kind: libc::c_short, wait: bool) -> io::Result<()> {
     // 安全：flock 是自己的内存，全填 0 再设要的几项
     let mut range: libc::flock = unsafe { std::mem::zeroed() };
     range.l_type = kind;
