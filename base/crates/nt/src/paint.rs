@@ -570,16 +570,24 @@ pub struct Frame {
 impl Frames {
     /// 画面画过 `dirty`（[`Surface::take_dirty`]）：答一块和画面一样的缓冲
     pub fn next(&mut self, surface: &Surface, dirty: Rect) -> Frame {
-        self.fill(surface, dirty, |to, from| to.copy_from_slice(from))
+        self.fill(surface, dirty, |to, from, _| to.copy_from_slice(from))
     }
 
     /// 同 [`Frames::next`]，像素搬过去时都照 `change` 换（有一种颜色当透明的窗口）。换法变了的那次 `dirty` 要是整张：以前的缓冲里是
     /// 照老办法换的
-    pub fn next_changed(&mut self, surface: &Surface, dirty: Rect, change: impl Fn(u32) -> u32) -> Frame {
-        self.fill(surface, dirty, |to, from| to.iter_mut().zip(from).for_each(|(to, &from)| *to = change(from)))
+    /// `change` 拿到的是像素和它在画面里的位置
+    pub fn next_changed(&mut self, surface: &Surface, dirty: Rect, change: impl Fn(u32, (i32, i32)) -> u32) -> Frame {
+        let width = surface.width.max(1) as usize;
+        self.fill(surface, dirty, |to, from, first| {
+            for (i, (to, &from)) in to.iter_mut().zip(from).enumerate() {
+                let at = first + i;
+                *to = change(from, ((at % width) as i32, (at / width) as i32));
+            }
+        })
     }
 
-    fn fill(&mut self, surface: &Surface, dirty: Rect, put: impl Fn(&mut [u32], &[u32])) -> Frame {
+    /// `put` 的第三个：这一段的头一个像素是画面里第几个
+    fn fill(&mut self, surface: &Surface, dirty: Rect, put: impl Fn(&mut [u32], &[u32], usize)) -> Frame {
         let size = (surface.width as usize) * (surface.height as usize);
         let mut returned = std::mem::take(&mut *self.returned.lock().unwrap_or_else(PoisonError::into_inner));
         if (surface.width, surface.height) != (self.width, self.height) {
@@ -600,7 +608,7 @@ impl Frames {
         self.returned.lock().unwrap_or_else(PoisonError::into_inner).extend(returned);
         let Some((since, mut pixels)) = reuse else {
             let mut pixels = vec![0; size];
-            put(&mut pixels, &surface.pixels);
+            put(&mut pixels, &surface.pixels, 0);
             return Frame { generation: self.generation, pixels, copied: size };
         };
         let width = surface.width as usize;
@@ -609,7 +617,7 @@ impl Frames {
             for row in r.top as usize..r.bottom as usize {
                 let range = row * width + r.left as usize..row * width + r.right as usize;
                 copied += range.len();
-                put(&mut pixels[range.clone()], &surface.pixels[range]);
+                put(&mut pixels[range.clone()], &surface.pixels[range.clone()], range.start);
             }
         }
         Frame { generation: self.generation, pixels, copied }
@@ -925,8 +933,20 @@ mod tests {
     /// 有一种颜色当透明的：只补变过的地方，和整张换的一样；换了当透明的颜色，整张算画过，老缓冲里一点不剩
     #[test]
     fn changed_frames_match_a_whole_change() {
-        let cut = |key: u32| move |p: u32| if p == key { 0 } else { p | 0xff00_0000 };
-        let whole = |s: &Surface, key: u32| s.pixels.iter().map(|&p| cut(key)(p)).collect::<Vec<u32>>();
+        // 位置也掺进去：给错了地方就对不上
+        let cut = |key: u32| {
+            move |p: u32, (x, y): (i32, i32)| {
+                if p == key {
+                    0
+                } else {
+                    p | 0xff00_0000 | (x as u32) << 8 | (y as u32) << 16
+                }
+            }
+        };
+        let whole = |s: &Surface, key: u32| {
+            let at = |i: usize| (i as i32 % s.width, i as i32 / s.width);
+            s.pixels.iter().enumerate().map(|(i, &p)| cut(key)(p, at(i))).collect::<Vec<u32>>()
+        };
         let mut s = Surface { width: 20, height: 10, pixels: (0..200).map(|i| i % 7).collect(), dirty: EMPTY };
         let mut frames = Frames::default();
         let give = frames.giver();

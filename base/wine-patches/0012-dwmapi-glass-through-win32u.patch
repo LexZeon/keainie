@@ -1,0 +1,85 @@
+From: Keainie contributors
+Subject: [PATCH] dwmapi: Pass the glass of a window on to win32u.
+
+DwmExtendFrameIntoClientArea() and DwmEnableBlurBehindWindow() did
+nothing, but they decide whether the alpha channel of what a program
+draws counts: inside the glass the pixels are blended, outside they
+are opaque. Without it the rounded corners and the shadow of menus
+drawn with premultiplied alpha are black.
+
+NtUserCallHwndParam() gets two private codes for them, and only the
+base answers them. What it does with them is what Windows Server 2025
+shows (tools/nt-answers/glass.c); like there, a null MARGINS pointer
+crashes.
+
+Wine's own win32u does not know the codes: with it both functions would
+fail instead of pretending, so before scripts/build-wine.sh applies
+this, win32u needs them too. Like the other patches here it is only for
+the base.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/include/ntuser.h
++++ b/include/ntuser.h
+@@ -1441,6 +1441,9 @@
+     NtUserCallHwndParam_SetRawWindowPos,
+     NtUserCallHwndParam_GetPrivateData,
+     NtUserCallHwndParam_SetPrivateData,
++    /* not in Wine: which part of a window lets through what is behind it, for dwmapi */
++    NtUserCallHwndParam_SetGlassMargins = 0x1000,
++    NtUserCallHwndParam_SetGlassBlur,
+ };
+ 
+ struct get_window_rects_params
+--- a/dlls/dwmapi/Makefile.in
++++ b/dlls/dwmapi/Makefile.in
+@@ -1,5 +1,5 @@
+ MODULE    = dwmapi.dll
+-IMPORTS   = user32
++IMPORTS   = user32 win32u
+ IMPORTLIB = dwmapi
+ 
+ SOURCES = \
+--- a/dlls/dwmapi/dwmapi_main.c
++++ b/dlls/dwmapi/dwmapi_main.c
+@@ -27,6 +27,7 @@
+ #include "winbase.h"
+ #include "wingdi.h"
+ #include "winuser.h"
++#include "ntuser.h"
+ #include "dwmapi.h"
+ #include "wine/debug.h"
+ 
+@@ -68,8 +69,12 @@
+  */
+ HRESULT WINAPI DwmExtendFrameIntoClientArea(HWND hwnd, const MARGINS* margins)
+ {
+-    FIXME("(%p, %p) stub\n", hwnd, margins);
++    MARGINS copy = *margins; /* Windows Server 2025 crashes without margins too */
+ 
++    TRACE("(%p, {%d,%d,%d,%d})\n", hwnd, copy.cxLeftWidth, copy.cxRightWidth, copy.cyTopHeight, copy.cyBottomHeight);
++
++    /* not for child windows either */
++    if (!NtUserCallHwndParam(hwnd, (UINT_PTR)&copy, NtUserCallHwndParam_SetGlassMargins)) return E_INVALIDARG;
+     return S_OK;
+ }
+ 
+@@ -162,9 +167,16 @@
+  */
+ HRESULT WINAPI DwmEnableBlurBehindWindow(HWND hWnd, const DWM_BLURBEHIND *pBlurBuf)
+ {
+-    FIXME("%p %p\n", hWnd, pBlurBuf);
++    static const DWORD known = DWM_BB_ENABLE | DWM_BB_BLURREGION | DWM_BB_TRANSITIONONMAXIMIZED;
++
++    TRACE("%p %p\n", hWnd, pBlurBuf);
+ 
+-    return E_NOTIMPL;
++    if (!pBlurBuf || !pBlurBuf->dwFlags || (pBlurBuf->dwFlags & ~known)) return E_INVALIDARG;
++    /* What is behind the window shows through, but is not blurred. Programs that want to see through their own
++     * pixels only (GLFW, SDL) give an empty region, for them there is no difference. */
++    if (pBlurBuf->dwFlags & DWM_BB_ENABLE &&
++        !NtUserCallHwndParam(hWnd, pBlurBuf->fEnable, NtUserCallHwndParam_SetGlassBlur)) return E_INVALIDARG;
++    return S_OK;
+ }
+ 
+ /**********************************************************************

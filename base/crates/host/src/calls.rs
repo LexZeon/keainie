@@ -4045,6 +4045,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             props: Vec::new(),
             help_id: 0,
             layer: base_nt::layered::Layer::created(kept_ex_style & WS_EX_LAYERED != 0),
+            glass: Default::default(),
             // 带滚动条样式建的两条都有（真 Windows 的 `Window/scroll_fresh`、`scroll_fresh_horz`）
             scroll: (kept_style & (WS_VSCROLL | WS_HSCROLL) != 0).then(Default::default),
         };
@@ -5997,6 +5998,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 // 关系不认识的答 0，错误码不动（真 Windows 的 `Window/get_window` 的 bad）
                 return Status(self.windows.relative(a.get(0), relation).unwrap_or(0));
             }
+            CALL_HWND_PARAM_SET_GLASS_MARGINS | CALL_HWND_PARAM_SET_GLASS_BLUR => {
+                return self.set_glass(a.get(0), code, a.get(1))
+            }
             CALL_HWND_PARAM_IS_CHILD => return Status(u32::from(self.is_child(a.get(0), a.get(1)))),
             CALL_HWND_PARAM_GET_SCROLL_INFO => return self.get_scroll_info(a.get(0), a.get(1)),
             // 文档「MapWindowPoints」（ADR 0286）：从一个窗口的客户区挪到另一个的，0 和桌面窗口是屏幕；
@@ -7428,18 +7432,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let back = self.send_to_procedure(hwnd, WM_STYLECHANGING, wparam, 0, &pack(old, new)).map(|(_, back)| back);
         let new =
             back.as_deref().filter(|b| b.len() >= 8).map_or(new, |b| u32::from_le_bytes(b[4..8].try_into().unwrap()));
-        let new = self.windows.with(u64::from(hwnd), |w| {
+        let (new, seen_other) = self.windows.with(u64::from(hwnd), |w| {
             let (top, current) = (w.parent == 0 && !w.message, if ex { w.ex_style } else { w.style });
             let new = base_nt::window::stored_style(ex, top, current, new);
+            let look = w.look();
             if ex {
                 w.ex_style = new;
             } else {
                 w.style = new;
             }
-            new
+            (new, w.look() != look && !w.look().is_plain())
         })?;
         if ex {
             self.layer_restyled(hwnd, old, new);
+        } else if seen_other {
+            // 玻璃后面是框还是底下的窗口，看有没有边框（`Glass/framed_then_bare`）
+            self.dress(hwnd);
+            self.present_all(hwnd);
         }
         send::last_message(|| true);
         self.send_to_procedure(hwnd, WM_STYLECHANGED, wparam, 0, &pack(old, new));

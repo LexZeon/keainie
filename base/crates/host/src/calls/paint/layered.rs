@@ -247,13 +247,39 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// 哪里是玻璃（文档「DwmExtendFrameIntoClientArea」「DwmEnableBlurBehindWindow」，规矩在 [`base_nt::layered::Glass`]）：借来的 dwmapi
+    /// 经 base/wine-patches/0012 问的。`what` 是 MARGINS 的地址，或者要不要模糊背后。子窗口、不在的窗口答 0
+    /// （`Glass/child_set`、`gone`），dwmapi 答 E_INVALIDARG
+    pub(in crate::calls) fn set_glass(&self, hwnd: u64, code: u32, what: u64) -> Status {
+        let Some((true, old)) = self.windows.with(hwnd, |w| (w.parent == 0, w.glass)) else { return Status(0) };
+        let hwnd = hwnd as u32;
+        let new = if code == crate::wine::CALL_HWND_PARAM_SET_GLASS_BLUR {
+            old.blurred(what != 0)
+        } else {
+            let mut edges = [0u8; 16];
+            if !self.memory.read(what, &mut edges) {
+                return Status(0);
+            }
+            old.extended(std::array::from_fn(|i| i32::from_le_bytes(std::array::from_fn(|b| edges[i * 4 + b]))))
+        };
+        if new != old {
+            self.windows.with(u64::from(hwnd), |w| w.glass = new);
+            self.dress(hwnd);
+            self.present_all(hwnd);
+        }
+        Status(1)
+    }
+
     /// Mac 的窗口该怎么透明；平常的窗口答 None
     pub(in crate::calls) fn clear_of(&self, hwnd: u32) -> Option<crate::cocoa::Clear> {
-        let (layer, ex_style) = self.windows.with(u64::from(hwnd), |w| (w.layer, w.ex_style))?;
-        (!layer.is_plain()).then(|| crate::cocoa::Clear {
-            pixels: layer.has_clear_pixels(),
+        let (look, ex_style) = self.windows.with(u64::from(hwnd), |w| (w.look(), w.ex_style))?;
+        let layer = look.layer;
+        (!look.is_plain()).then(|| crate::cocoa::Clear {
+            pixels: look.has_clear_pixels(),
             alpha: f64::from(layer.whole_alpha()) / 255.0,
-            passes: ex_style & WS_EX_TRANSPARENT != 0 || layer.whole_alpha() == 0,
+            // WS_EX_TRANSPARENT 只有分层的窗口才点不到（`Glass/click_through`）
+            passes: !layer.is_plain() && (ex_style & WS_EX_TRANSPARENT != 0 || layer.whole_alpha() == 0),
+            solid: look.solid(),
         })
     }
 
@@ -309,8 +335,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if !self.visible(u64::from(top)) {
                 continue;
             }
-            let (Some(canvas), Some((window, layer))) =
-                (self.canvas_area(top), self.windows.with(u64::from(top), |w| (w.window, w.layer)))
+            let (Some(canvas), Some((window, look))) =
+                (self.canvas_area(top), self.windows.with(u64::from(top), |w| (w.window, w.look())))
             else {
                 continue;
             };
@@ -320,22 +346,25 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     for x in seen.left..seen.right {
                         if let Some(color) = color(x - rect.left, y - rect.top) {
                             let at = &mut out[(y - area.top) as usize * width + (x - area.left) as usize];
-                            *at = if layer.is_plain() { color & 0x00ff_ffff } else { over(layer.shown(color), *at) };
+                            *at = if look.is_plain() { color & 0x00ff_ffff } else { over(color, *at) };
                         }
                     }
                 }
             };
             // 边框和画面不重叠：半透明的叠两遍就不对了
-            if !layer.is_updated() {
+            let size = (canvas.width(), canvas.height());
+            if !look.layer.is_updated() {
                 put(window, &|x, y| {
                     let (x, y) = (x + window.left, y + window.top);
                     let inside = x >= canvas.left && x < canvas.right && y >= canvas.top && y < canvas.bottom;
-                    (!inside).then_some(FRAME)
+                    // 边框不在画面里，不归玻璃管：只乘整扇的透明度
+                    (!inside).then(|| look.shown(FRAME | 0xff00_0000, (-1, -1), (0, 0)))
                 });
             }
             self.with_canvas(top, |surface| {
                 put(canvas, &|x, y| {
-                    surface.pixels.get((y * surface.width + x) as usize).filter(|_| x < surface.width).copied()
+                    let pixel = surface.pixels.get((y * surface.width + x) as usize).filter(|_| x < surface.width)?;
+                    Some(look.shown(*pixel, (x, y), size))
                 });
             });
         }

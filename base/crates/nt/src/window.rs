@@ -489,6 +489,15 @@ pub struct Window {
     pub scroll: Option<[crate::scroll::Bar; 2]>,
     /// 透明的样子（WS_EX_LAYERED）
     pub layer: crate::layered::Layer,
+    /// 哪里是玻璃（DwmExtendFrameIntoClientArea、DwmEnableBlurBehindWindow）
+    pub glass: crate::layered::Glass,
+}
+
+impl Window {
+    /// 上屏时看着是什么
+    pub fn look(&self) -> crate::layered::Look {
+        crate::layered::Look::of(self.layer, self.glass, self.style)
+    }
 }
 
 struct Slot {
@@ -1269,6 +1278,7 @@ mod tests {
             props: Vec::new(),
             help_id: 0,
             layer: Default::default(),
+            glass: Default::default(),
             scroll: None,
             system_menu: 0,
             flashing: false,

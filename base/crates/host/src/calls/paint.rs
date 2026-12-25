@@ -397,15 +397,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 顶层窗口 `top` 画过的地方交给它的 Mac 窗口（没有 Mac 窗口的留着）
     fn present(&self, top: u32) {
         let Some(mac) = self.cocoa.lock().unwrap_or_else(PoisonError::into_inner).get(&top).cloned() else { return };
-        let layer = self.windows.with(u64::from(top), |w| w.layer).unwrap_or_default();
+        let look = self.windows.with(u64::from(top), |w| w.look()).unwrap_or_default();
         let picture = {
             let mut canvases = self.paint.canvases.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(canvas) = canvases.get_mut(&top) else { return };
             let Some(surface) = canvas.surface.as_mut() else { return };
             let Some(dirty) = surface.take_dirty() else { return };
-            let frame = if layer.has_clear_pixels() && !layer.is_updated() {
-                // 有一种颜色当透明的：缓冲里存的是换过的。换了哪种颜色当透明，relayer 整张都算画过
-                canvas.frames.next_changed(surface, dirty, |p| layer.cut(p))
+            let frame = if look.changes_pixels() {
+                // 有一种颜色当透明的、有玻璃的：缓冲里存的是换过的。换法变了时 relayer、set_glass 整张都算画过
+                let size = (surface.width, surface.height);
+                canvas.frames.next_changed(surface, dirty, |p, at| look.cut(p, at, size))
             } else {
                 canvas.frames.next(surface, dirty)
             };
@@ -415,7 +416,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 width: surface.width,
                 height: surface.height,
                 pixels: frame.pixels,
-                clear: layer.has_clear_pixels(),
+                clear: look.has_clear_pixels(),
                 done: Box::new(move |pixels| give(generation, pixels)),
             }
         };
