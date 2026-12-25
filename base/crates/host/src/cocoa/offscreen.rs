@@ -315,13 +315,21 @@ mod tests {
         });
     }
 
-    /// 建了又拆的图层把画过的那几张都还回来：来叫的线程没有 run loop，改过图层的那笔事务没人提交，图层就一直被它拿着
+    /// 拆了的图层真的没了，画过的那几张跟着还回来：来叫的线程没有 run loop，改过图层的那笔事务没人提交，图层就一直被它拿着。
+    /// 拿弱引用看它还在不在（clang 文档「Objective-C Automatic Reference Counting」的 objc_initWeak、objc_loadWeakRetained），
+    /// 不数内存：同一个进程里别的测试也在用
     #[test]
-    fn layers_that_are_torn_down_give_their_pictures_back() {
+    fn a_layer_that_is_torn_down_is_gone() {
         let Some(runtime) = runtime() else { panic!("AppKit 装不上") };
         #[link(name = "Metal", kind = "framework")]
         unsafe extern "C" {
             fn MTLCreateSystemDefaultDevice() -> Id;
+        }
+        #[link(name = "objc")]
+        unsafe extern "C" {
+            fn objc_initWeak(slot: *mut Id, object: Id) -> Id;
+            fn objc_loadWeakRetained(slot: *mut Id) -> Id;
+            fn objc_destroyWeak(slot: *mut Id);
         }
         // 安全：Metal 公开的函数
         let device = unsafe { MTLCreateSystemDefaultDevice() };
@@ -329,40 +337,28 @@ mod tests {
             eprintln!("没有显卡，跳过");
             return;
         }
-        // 活动监视器里这个进程占了多少（libproc.h、sys/resource.h 的 ri_phys_footprint）
-        let footprint = || {
-            // 安全：给的是一块够大的空结构
-            unsafe {
-                let mut usage: libc::rusage_info_v4 = std::mem::zeroed();
-                let ok = libc::proc_pid_rusage(libc::getpid(), libc::RUSAGE_INFO_V4, (&raw mut usage).cast());
-                assert_eq!(ok, 0);
-                usage.ri_phys_footprint
-            }
-        };
-        let queue = unsafe { object(runtime, device, c"newCommandQueue") };
-        // 一扇 800×600 的窗口：建图层、上两回屏、拆
-        let once = || {
-            // 安全：device 是上面刚建的，还活着
-            let layer = unsafe { create(0x5a5b, device) };
-            // 安全：图层、队列都还在
-            (0..2).for_each(|_| unsafe { fill(runtime, queue, layer, (800.0, 600.0), 1.0) });
-            release(layer);
-        };
-        once();
-        let before = footprint();
-        (0..40).for_each(|_| once());
-        // 还的那一头在系统自己的线程上做，给它一会儿
-        let mut grown = u64::MAX;
-        for _ in 0..100 {
-            grown = footprint().saturating_sub(before) >> 20;
-            if grown < 40 {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
+        for round in 0..4 {
+            let mut slot: Id = std::ptr::null_mut();
+            // 安全：设备、队列、图层都是这里建的；slot 到 objc_destroyWeak 以前不挪地方
+            let there = unsafe {
+                let queue = object(runtime, device, c"newCommandQueue");
+                let layer = create(0x5a5b, device);
+                objc_initWeak(&raw mut slot, layer);
+                (0..2).for_each(|_| fill(runtime, queue, layer, (80.0, 60.0), 1.0));
+                object(runtime, queue, c"release");
+                release(layer);
+                // 还的那一头在系统自己的线程上做，给它一会儿
+                let gone = (0..200).any(|_| {
+                    let still = objc_loadWeakRetained(&raw mut slot);
+                    object(runtime, still, c"release");
+                    std::thread::sleep(std::time::Duration::from_millis(if still.is_null() { 0 } else { 10 }));
+                    still.is_null()
+                });
+                objc_destroyWeak(&raw mut slot);
+                !gone
+            };
+            assert!(!there, "第 {round} 个图层拆了还在");
         }
-        // 安全：上面建的那一个
-        unsafe { object(runtime, queue, c"release") };
-        assert!(grown < 40, "建拆 40 个图层多占了 {grown} MB");
     }
 
     /// 没挂在窗口上的图层照样给得出画面，读回来的就是画进去的
