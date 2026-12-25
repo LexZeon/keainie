@@ -63,25 +63,32 @@ template <class T> void drop(T *&p)
     if (p) p->Release();
     p = NULL;
 }
-// 能长大的一段字节；要不到内存答 false，原来的还在
+// 能长大的一段字节；要不到内存答 false，原来的还在。data 是还剩的从哪起：从前头扔的时候只挪这个数，不够地方了再把剩下的搬到头上，
+// 不然一份里装着几万帧的，每帧都搬一遍后面所有的
 struct Bytes {
-    BYTE *data = NULL;
-    size_t size = 0, room = 0;
-    ~Bytes() { free(data); }
+    BYTE *base = NULL, *data = NULL;
+    size_t size = 0, room = 0; // room：从 base 起一共多大
+    ~Bytes() { free(base); }
     bool add(const BYTE *from, size_t bytes)
     {
-        if (bytes > room - size) {
-            const size_t want = std::max(size + bytes, room * 2);
-            BYTE *bigger = (BYTE *)realloc(data, want);
-            if (!bigger) return false;
-            data = bigger, room = want;
+        if (!size) data = base;
+        const size_t gone = (size_t)(data - base);
+        if (bytes > room - gone - size) {
+            if (bytes <= room - size && size <= gone) memcpy(base, data, size); // 剩下的比扔掉的少才搬：搬的总数不超过扔的
+            else {
+                const size_t want = std::max(size + bytes, size * 2);
+                BYTE *bigger = want < bytes ? NULL : (BYTE *)malloc(want);
+                if (!bigger) return false;
+                if (size) memcpy(bigger, data, size);
+                free(base), base = bigger, room = want;
+            }
+            data = base;
         }
         if (bytes) memcpy(data + size, from, bytes);
         size += bytes;
         return true;
     }
-    void skip(size_t bytes) { memmove(data, data + bytes, size -= bytes); }
-    void swap(Bytes &o) { std::swap(data, o.data), std::swap(size, o.size), std::swap(room, o.room); }
+    void skip(size_t bytes) { data += bytes, size -= bytes; }
 };
 // 解出来的一帧
 struct Heard {
