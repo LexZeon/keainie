@@ -17,7 +17,7 @@
 
 mod names;
 
-use crate::cocoa::surfaces::{Screen, Surface};
+use crate::cocoa::surfaces::{Screen, Surface, MOST};
 use names::CORE;
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -385,8 +385,8 @@ impl Drawable {
     /// 安全：上下文是当前的
     unsafe fn fit(&mut self) {
         let Some((width, height)) = ask(|w| w.client_size(self.hwnd())).flatten() else { return };
-        // 最小化的窗口客户区是 0：帧缓冲对象至少要 1 个像素才算齐
-        let size = (width.max(1), height.max(1));
+        // 最小化的窗口客户区是 0：帧缓冲对象至少要 1 个像素才算齐。比一张贴图能有的还大的，超出的那一截不画
+        let size = (width.clamp(1, MOST), height.clamp(1, MOST));
         if size == self.own.size {
             return;
         }

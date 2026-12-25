@@ -317,6 +317,23 @@ fn frames_follow_the_size_of_the_window() {
     painter.shows((40, 30, &[(0x99_aa_bb, 1200)]), &[(39, 29, 0x99_aa_bb)]);
 }
 
+/// 比显卡一张贴图最大的一边（Metal 的功能表：16384）还宽的窗口：照样画、照样换，超出的那一截不管。
+/// 真 Windows 2025：17000×50 的窗口建得了上下文，清成绿的读得回来，SwapBuffers 答成功
+#[test]
+fn a_window_wider_than_a_texture_is_still_drawn() {
+    let Some(_one) = turn() else { return };
+    let painter = Painter::new(0x109, (17000, 50), 1);
+    // 安全：同上
+    unsafe {
+        clear(0x00_ff_00);
+        let mut pixel = 0u32;
+        glReadPixels(100, 25, 1, 1, 0x80E1, 0x8367, (&raw mut pixel).cast());
+        assert_eq!((pixel & 0xff_ffff, glGetError()), (0x00_ff_00, 0));
+    }
+    painter.swap();
+    painter.shows((16384, 50, &[(0x00_ff_00, 16384 * 50)]), &[]);
+}
+
 /// 没有背面的格式：glFlush 就上屏，SwapBuffers 什么也不做（文档「SwapBuffers」）
 #[test]
 fn a_single_buffer_is_shown_when_it_is_flushed() {

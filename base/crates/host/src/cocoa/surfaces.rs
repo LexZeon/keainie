@@ -47,6 +47,9 @@ fn metal() -> Option<(Id, Id)> {
     Some((device as Id, queue as Id))
 }
 
+/// 一边最多几个像素（Metal 的功能表：Mac 的显卡二维贴图最大 16384；OpenGL 的 GL_MAX_TEXTURE_SIZE 也是它）
+pub const MOST: u32 = 16384;
+
 /// 一块两边都看得见的画面，BGRA 各 8 位。放掉时两份引用都还
 pub struct Surface {
     surface: usize,
@@ -56,7 +59,11 @@ pub struct Surface {
 }
 
 impl Surface {
+    /// 是 0 的、比 [`MOST`] 大的答 None：Metal 拿断言查这个，不答空的，直接把进程结束掉
     pub fn new(width: u32, height: u32) -> Option<Self> {
+        if !(1..=MOST).contains(&width) || !(1..=MOST).contains(&height) {
+            return None;
+        }
         let runtime = runtime()?;
         let (device, _) = metal()?;
         offscreen::pooled(runtime, || {
@@ -179,5 +186,18 @@ impl Screen {
 impl Drop for Screen {
     fn drop(&mut self) {
         crate::macdrv::remove_layer(self.view as Id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 太大、是 0 的不去问 Metal：它拿断言把整个进程结束掉，不是答一个空的
+    #[test]
+    fn a_surface_no_texture_can_hold_is_refused() {
+        for (width, height) in [(0, 8), (8, 0), (MOST + 1, 8), (8, MOST + 1)] {
+            assert!(Surface::new(width, height).is_none(), "{width}×{height}");
+        }
     }
 }
