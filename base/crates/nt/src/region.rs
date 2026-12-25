@@ -32,6 +32,16 @@ pub struct Region {
 /// 一段横线：左含右不含
 type Span = (i32, i32);
 
+/// 左右、上下反了的换过来
+fn upright(r: Rect) -> Rect {
+    Rect {
+        left: r.left.min(r.right),
+        top: r.top.min(r.bottom),
+        right: r.left.max(r.right),
+        bottom: r.top.max(r.bottom),
+    }
+}
+
 impl Region {
     /// 空的
     pub fn empty() -> Region {
@@ -40,12 +50,7 @@ impl Region {
 
     /// 一个矩形（左右、上下反了的先换过来，文档「CreateRectRgn」）；没有面积的是空的
     pub fn rect(r: Rect) -> Region {
-        let r = Rect {
-            left: r.left.min(r.right),
-            top: r.top.min(r.bottom),
-            right: r.left.max(r.right),
-            bottom: r.top.max(r.bottom),
-        };
+        let r = upright(r);
         if is_empty(&r) {
             Region::empty()
         } else {
@@ -158,9 +163,9 @@ impl Region {
 
     /// 矩形（反了的先换过来）和区域有没有重叠
     pub fn touches(&self, r: Rect) -> bool {
-        let r = Region::rect(r);
-        let Some(r) = r.rects.first() else { return false };
-        self.rects.iter().any(|q| q.left < r.right && r.left < q.right && q.top < r.bottom && r.top < q.bottom)
+        let r = upright(r);
+        !is_empty(&r)
+            && self.rects.iter().any(|q| q.left < r.right && r.left < q.right && q.top < r.bottom && r.top < q.bottom)
     }
 
     /// 两个区域照合法合起来（`RGN_AND`……`RGN_COPY`；COPY 答自己的拷贝）。别的合法答 None

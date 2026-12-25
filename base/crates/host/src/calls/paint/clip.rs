@@ -449,31 +449,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `region`（屏幕坐标）里窗口 `hwnd` 画得到的：`clip_children` 的去掉看得见的子窗口；是子窗口的一层层往上，裁到父窗口的客户区里，
     /// 带 WS_CLIPSIBLINGS 的那一层去掉 Z 序在上面的兄弟——盖着父窗口的，也盖着它里头的（真 Windows 2025 的 `Window/thr_uncover_clip`）
     fn uncovered_part(&self, hwnd: u32, mut region: Region, clip_children: bool) -> Region {
-        use base_nt::window::{WS_CHILD, WS_CLIPSIBLINGS};
-        let look = |hwnd: u32| self.windows.with(u64::from(hwnd), |w| (w.style, w.parent, w.client));
-        // 盖着的窗口记下来，一次去掉。没碰着的不记：要画的那块可能是几百个小矩形。带 WS_EX_TRANSPARENT 的不去掉（文档
-        // 「Extended Window Styles」：底下的兄弟先画好它才画；真 Windows 的 `Window/seethru_*`，建的时候给的、后来改的都算，是子窗口也一样）
-        let mut over: Vec<Rect> = Vec::new();
-        let mut minus = |region: &Region, parent: u32, above: Option<u32>| {
-            let near = self.windows.children_near(parent, &region.bounds(), above).into_iter();
-            let solid = near.filter(|child| !child.see_through).map(|child| child.window);
-            over.extend(solid.filter(|&window| region.touches(window)));
-        };
-        let Some((mut style, mut parent, _)) = look(hwnd) else { return Region::empty() };
-        if clip_children {
-            minus(&region, hwnd, None);
+        let bounds = region.bounds();
+        let Some((left, over)) = self.windows.covering(hwnd, &bounds, clip_children) else { return Region::empty() };
+        if left != bounds {
+            region = region.combine(&Region::rect(left), RGN_AND).unwrap_or(region);
         }
-        let mut at = hwnd;
-        for _ in 0..64 {
-            if style & WS_CHILD == 0 || parent == 0 {
-                break;
-            }
-            if style & WS_CLIPSIBLINGS != 0 {
-                minus(&region, parent, Some(at));
-            }
-            let Some((up_style, up, client)) = look(parent) else { break };
-            region = region.combine(&Region::rect(client), RGN_AND).unwrap_or(region);
-            (at, style, parent) = (parent, up_style, up);
+        // 盖着的一次去掉。没碰着的不算：要画的那块可能是几百个小矩形。带 WS_EX_TRANSPARENT 的不去掉（文档
+        // 「Extended Window Styles」：底下的兄弟先画好它才画；真 Windows 的 `Window/seethru_*`，建的时候给的、后来改的都算，是子窗口也一样）
+        let solid = over.into_iter().filter(|child| !child.see_through).map(|child| child.window);
+        let over: Vec<Rect> = solid.filter(|&window| region.touches(window)).collect();
+        if over.is_empty() {
+            return region;
         }
         region.without(&over)
     }

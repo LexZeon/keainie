@@ -413,6 +413,8 @@ pub fn show_hide_extra(shown: bool, hidden: bool, owner: u32, ex_style: u32) -> 
 
 /// 窗口表最多几格：低 16 位从 0x20 起、隔 2，到 0xFFFE 为止
 const MOST: usize = (0x1_0000 - 0x20) / 2;
+/// 画的时候往上看几层父窗口（[`Windows::covering`]，防转圈）
+const DEEPEST: usize = 64;
 
 /// 一个窗口。矩形都是屏幕坐标
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -508,6 +510,9 @@ struct Slot {
     window: Option<Window>,
     /// 顶层窗口的 Z 序：越大越在上面（ADR 0273）。新建的在最上面
     z: u64,
+    /// 它的子窗口（只是下一层）在表里的第几个，次序不定：画一笔要问盖着的兄弟（[`Windows::covering`]），不用把整张表过一遍。
+    /// 建、换父窗口、没了的时候跟着改（[`Windows::link`]、[`Windows::unlink`]），[`Window::parent`] 不能从别处改
+    kids: Vec<u32>,
 }
 
 /// [`Windows::children_near`] 答的一个子窗口
@@ -525,6 +530,15 @@ impl Slot {
     fn handle(&self) -> u32 {
         u32::from(self.uses) << 16 | (0x20 + 2 * self.index) as u32
     }
+    fn near(&self, w: &Window) -> Near {
+        Near {
+            hwnd: self.handle(),
+            window: w.window,
+            clips: w.style & WS_CLIPSIBLINGS != 0,
+            see_through: w.ex_style & WS_EX_TRANSPARENT != 0,
+        }
+    }
+
     /// 排 Z 序用：置顶的顶层窗口一层，在不置顶的上面（ADR 0280），同一层里看 z
     fn rank(&self) -> Rank {
         (self.window.as_ref().is_some_and(|w| w.parent == 0 && w.ex_style & WS_EX_TOPMOST != 0), self.z)
@@ -627,7 +641,13 @@ impl Windows {
             return None;
         }
         let first = range.block * BLOCK;
-        slots.extend((first..first + BLOCK).map(|index| Slot { index, uses: range.uses, window: None, z: 0 }));
+        slots.extend((first..first + BLOCK).map(|index| Slot {
+            index,
+            uses: range.uses,
+            window: None,
+            z: 0,
+            kids: Vec::new(),
+        }));
         Some(())
     }
 
@@ -651,11 +671,41 @@ impl Windows {
         if slots.iter().all(|slot| slot.window.is_some()) {
             self.grow(&mut slots)?;
         }
-        let slot = slots.iter_mut().find(|slot| slot.window.is_none())?;
+        let at = slots.iter().position(|slot| slot.window.is_none())?;
+        let parent = window.parent;
+        let slot = &mut slots[at];
         slot.uses = slot.uses.wrapping_add(1).max(1);
         slot.window = Some(window);
         slot.z = z;
-        Some(slot.handle())
+        // 上一个窗口比它的子窗口先没的，还留着
+        slot.kids.clear();
+        let hwnd = slot.handle();
+        Windows::link(&mut slots, parent, at);
+        Some(hwnd)
+    }
+
+    /// 表里第 `at` 个成了 `parent` 的子窗口
+    fn link(slots: &mut [Slot], parent: u32, at: usize) {
+        if let Some(up) = Windows::find(slots, parent.into()) {
+            slots[up].kids.push(at as u32);
+        }
+    }
+
+    /// 表里第 `at` 个不再是 `parent` 的子窗口了
+    fn unlink(slots: &mut [Slot], parent: u32, at: usize) {
+        if let Some(up) = Windows::find(slots, parent.into()) {
+            slots[up].kids.retain(|&kid| kid as usize != at);
+        }
+    }
+
+    /// `parent` 看得见的子窗口，Z 值从 `floor` 起
+    fn seen_kids(slots: &[Slot], parent: u32, floor: u64) -> impl Iterator<Item = (&Slot, &Window)> {
+        let kids = Windows::find(slots, parent.into()).map_or(&[][..], |up| &slots[up].kids);
+        kids.iter().filter_map(move |&at| {
+            let slot = &slots[at as usize];
+            let w = slot.window.as_ref()?;
+            (slot.z >= floor && w.style & WS_VISIBLE != 0).then_some((slot, w))
+        })
     }
 
     /// 顶层窗口里最上面的 Z 值，一个也没有答 0
@@ -788,7 +838,7 @@ impl Windows {
     }
 
     /// `parent` 的子窗口里看得见、和 `near`（屏幕坐标）有重叠的，按 Z 序从上往下；给了 `over` 的只要排在它上面的。
-    /// 画一笔就要问一次，所以一趟扫完，不一个个去问
+    /// 一趟扫完，不一个个去问
     pub fn children_near(&self, parent: u32, near: &Rect, over: Option<u32>) -> Vec<Near> {
         let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let floor = match over {
@@ -798,18 +848,45 @@ impl Windows {
             },
             None => 0,
         };
-        let mut found: Vec<(u64, Near)> = Vec::new();
-        for slot in slots.iter().filter(|slot| slot.z >= floor) {
-            let child = |w: &&Window| parent != 0 && w.parent == parent && w.style & WS_VISIBLE != 0;
-            let Some(w) = slot.window.as_ref().filter(child) else { continue };
-            if !crate::paint::is_empty(&crate::paint::intersect(&w.window, near)) {
-                let clips = w.style & WS_CLIPSIBLINGS != 0;
-                let see_through = w.ex_style & WS_EX_TRANSPARENT != 0;
-                found.push((slot.z, Near { hwnd: slot.handle(), window: w.window, clips, see_through }));
-            }
-        }
+        let mut found: Vec<(u64, Near)> = Windows::seen_kids(&slots, parent, floor)
+            .filter(|(_, w)| !crate::paint::is_empty(&crate::paint::intersect(&w.window, near)))
+            .map(|(slot, w)| (slot.z, slot.near(w)))
+            .collect();
         found.sort_by_key(|&(z, _)| std::cmp::Reverse(z));
         found.into_iter().map(|(_, near)| near).collect()
+    }
+
+    /// 窗口 `hwnd` 上要画 `near`（屏幕坐标）那一块：答裁到每一层父窗口的客户区里以后剩下的外框，和盖在那里的窗口——`clip_children` 的是
+    /// 它的子窗口，再是每一层带 WS_CLIPSIBLINGS 的，Z 序在它上面的兄弟；看不见的、碰不着的不算，次序不定。窗口不在答 None。
+    ///
+    /// 每画一笔都要问：套了几层都只拿一次锁，只看这几层自己的子窗口，表里别的窗口再多也不碰
+    pub fn covering(&self, hwnd: u32, near: &Rect, clip_children: bool) -> Option<(Rect, Vec<Near>)> {
+        let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut at = Windows::find(&slots, u64::from(hwnd))?;
+        let mut left = *near;
+        let mut over = Vec::new();
+        let mut look = |parent: u32, floor: u64, left: &Rect| {
+            let near = |w: &Window| !crate::paint::is_empty(&crate::paint::intersect(&w.window, left));
+            over.extend(
+                Windows::seen_kids(&slots, parent, floor).filter(|(_, w)| near(w)).map(|(slot, w)| slot.near(w)),
+            );
+        };
+        if clip_children {
+            look(hwnd, 0, &left);
+        }
+        for _ in 0..DEEPEST {
+            let slot = &slots[at];
+            let Some(w) = slot.window.as_ref().filter(|w| w.style & WS_CHILD != 0 && w.parent != 0) else { break };
+            let Some(up) = Windows::find(&slots, w.parent.into()) else { break };
+            let Some(parent) = slots[up].window.as_ref() else { break };
+            left = crate::paint::intersect(&left, &parent.client);
+            if w.style & WS_CLIPSIBLINGS != 0 {
+                look(w.parent, slot.z + 1, &left);
+            }
+            at = up;
+        }
+        over.retain(|n| !crate::paint::is_empty(&crate::paint::intersect(&n.window, &left)));
+        Some((left, over))
     }
 
     /// 主人是 `owner` 的顶层窗口，按 Z 序从上往下（DestroyWindow 先销毁它们，真 Windows 的 `Window/destroy_tree`，ADR 0275）
@@ -1009,6 +1086,8 @@ impl Windows {
         let w = slots[index].window.as_mut()?;
         let old = std::mem::replace(&mut w.parent, parent);
         slots[index].z = z;
+        Windows::unlink(&mut slots, old, index);
+        Windows::link(&mut slots, parent, index);
         Some(old)
     }
 
@@ -1016,7 +1095,9 @@ impl Windows {
     pub fn remove(&self, handle: u64) -> Option<Window> {
         let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let index = Windows::find(&slots, handle)?;
-        slots[index].window.take()
+        let gone = slots[index].window.take()?;
+        Windows::unlink(&mut slots, gone.parent, index);
+        Some(gone)
     }
 }
 
@@ -1856,6 +1937,59 @@ mod tests {
             [Near { hwnd: a, window: at(0), clips: true, see_through: false }]
         );
         assert_eq!(windows.children_near(0, &at(0), None), []);
+    }
+
+    /// 画的时候问的：每一层父窗口的客户区都裁到，每一层带 WS_CLIPSIBLINGS 的去掉上面的兄弟，不带的那一层不去
+    /// （真 Windows 2025 的 `Window/thr_uncover_clip`、`thr_uncover_clip_plain`）
+    #[test]
+    fn covering_looks_at_every_level_at_once() {
+        const LOOSE: u32 = WS_CHILD | WS_VISIBLE;
+        const CLIPS: u32 = LOOSE | WS_CLIPSIBLINGS;
+        let windows = Windows::new();
+        let at = |left, top, right, bottom| Rect { left, top, right, bottom };
+        let new = |parent, style, r| windows.add(Window { parent, style, window: r, client: r, ..plain() }).unwrap();
+        let top = new(0, WS_POPUP | WS_VISIBLE, at(0, 0, 100, 100));
+        let over_all = new(top, LOOSE, at(0, 0, 100, 20));
+        let _hidden = new(top, WS_CHILD, at(0, 0, 100, 100));
+        let middle = new(top, CLIPS, at(10, 10, 90, 120));
+        let below = new(top, CLIPS, at(0, 0, 100, 100));
+        let over_deep = new(middle, CLIPS, at(10, 10, 30, 90));
+        let deep = new(middle, LOOSE, at(20, 0, 200, 200));
+        let inside = new(deep, LOOSE, at(80, 50, 200, 60));
+        let _outside = new(deep, LOOSE, at(95, 50, 200, 60));
+        let look = |hwnd, near, children| {
+            let (left, over) = windows.covering(hwnd, &near, children).unwrap();
+            let mut over: Vec<u32> = over.iter().map(|n| n.hwnd).collect();
+            over.sort_unstable();
+            (left, over)
+        };
+        let whole = at(20, 0, 200, 200);
+        // 自己不带 WS_CLIPSIBLINGS，不去 over_deep；中间那层带，去 over_all；裁到 middle、top 的客户区里
+        assert_eq!(look(deep, whole, false), (at(20, 10, 90, 100), vec![over_all]));
+        assert_eq!(look(deep, whole, true), (at(20, 10, 90, 100), vec![over_all, inside]));
+        windows.with(u64::from(deep), |w| w.style = CLIPS);
+        assert_eq!(look(deep, whole, false).1, vec![over_all, over_deep]);
+        assert_eq!(look(deep, at(20, 30, 40, 40), false), (at(20, 30, 40, 40), vec![over_deep]), "碰不着的不算");
+        windows.with(u64::from(middle), |w| w.style = LOOSE);
+        assert_eq!(look(deep, whole, false).1, vec![over_deep]);
+        // 整个在外面的什么也不剩；顶层窗口只看子窗口
+        let (left, over) = look(deep, at(150, 0, 200, 200), true);
+        assert!(crate::paint::is_empty(&left) && over.is_empty());
+        assert_eq!(look(top, at(0, 0, 100, 100), false), (at(0, 0, 100, 100), vec![]));
+        assert_eq!(look(top, at(0, 0, 5, 5), true).1.len(), 2);
+        assert_eq!(windows.covering(0xdead, &whole, true), None);
+        // 换父窗口、没了，跟着变；格子给了新窗口，以前那个窗口的子窗口不算新窗口的
+        assert_eq!(windows.set_parent(u64::from(over_deep), top), Some(middle));
+        assert_eq!(look(deep, whole, false).1, vec![]);
+        assert_eq!(look(top, at(0, 30, 100, 40), true).1, vec![middle, below, over_deep]);
+        windows.remove(u64::from(over_deep)).unwrap();
+        assert_eq!(look(top, at(0, 30, 100, 40), true).1, vec![middle, below]);
+        windows.remove(u64::from(deep)).unwrap();
+        let again = new(top, LOOSE, at(0, 0, 200, 200));
+        let last = new(top, LOOSE, at(0, 0, 200, 200));
+        assert!([again, last].iter().any(|hwnd| hwnd & 0xffff == deep & 0xffff), "用的是它空出来的格子");
+        assert_eq!(look(again, at(80, 50, 90, 60), true).1, vec![]);
+        assert_eq!(look(last, at(80, 50, 90, 60), true).1, vec![]);
     }
 
     /// 能拖大小的窗口宽高照 MINMAXINFO 夹住：最小在最大后面算，不会是负的
