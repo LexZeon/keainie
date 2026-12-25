@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# 出题：让 CI 上的真 Windows 跑一遍 h264.cpp，取回答案。ask.sh <放哪个文件夹>，约 2～4 分钟。
+# 出题：让 CI 上的真 Windows 跑一遍 h264.cpp，取回答案。ask.sh <放哪个文件夹>，约 2～4 分钟。AAC 的那份题用 ask-aac.sh
 #   server.tsv  windows-2025（服务器版，先装「媒体基础」这个功能；装完要重启才有的话就是空的）
 #   client.tsv  windows-11-arm（客户端版，x86_64 的程序由系统翻译着跑）
 # 推到出题分支 answers-media（强推，只为用 CI，不进 main）。要 gh 登录过、能推这个仓库。
