@@ -610,6 +610,8 @@ pub struct Picked {
     pub sized: Sized,
     /// 字形是彩色的图片（OpenType 的 `sbix` 表）
     pub pictures: bool,
+    /// 程序自己带来的
+    own: bool,
     /// 第几个字体（[`at`]）
     index: usize,
     /// 字宽要跑微调程序才知道的（[`Face::asks_program`]），头一回问字宽时挑好；None 是照表
@@ -683,6 +685,11 @@ impl Picked {
         Some(steps)
     }
 
+    /// 程序自己带来的字体里没有轮廓的字形（只有图的也是）：GDI 画不出来
+    fn is_empty(&self, glyph: u16) -> bool {
+        self.own && self.drawn(glyph).is_none_or(|steps| outline::is_hollow(&steps))
+    }
+
     /// 只有图、没有轮廓的字形（Mac 的表情）在这个字号下的轮廓：照平放着画的那个样子（[`glyphs::draw`] 换过的深浅）描一圈。
     /// 真 Windows 的 Segoe UI Emoji 有轮廓，转过的字、GetGlyphOutlineW、BeginPath 都画得出（`glyphs/mono_*`）。
     /// `ppem` 是每 em 横着、竖着多少像素；描过的留着
@@ -741,8 +748,11 @@ fn pick(i: usize, lf: &LogFont) -> Option<Picked> {
     let face = face_of(i)?;
     let sized = face.size(lf);
     let of = at(i)?;
-    let pictures = of.directory.find(b"sbix").is_some();
-    Some(Picked { source: of.source(), face, sized, pictures, index: i, asked: OnceLock::new() })
+    let source = of.source();
+    // 从字节建的画的是轮廓（[`glyphs::Data`]）
+    let pictures = matches!(source, glyphs::Source::Installed(_)) && of.directory.find(b"sbix").is_some();
+    let own = matches!(of, Of::Own(_));
+    Some(Picked { source, face, sized, pictures, own, index: i, asked: OnceLock::new() })
 }
 
 /// 程序要的字体在 Mac 上是哪个
@@ -781,6 +791,12 @@ fn is_letter(code: u32) -> bool {
 /// 真 Windows 的 Segoe UI Symbol 在私用区里有的图标（问的 GetFontUnicodeRanges：到 E2FE 为止，E700 往后没有）
 fn is_symbol_icon(code: u32) -> bool {
     matches!(code, 0xE000..=0xE2FF)
+}
+
+/// 箭头、图形、表情这些。真 Windows 按字写它们时不用程序自己带来的字体，换成系统的（自己造的字体里七十几个字挨个问的；
+/// 「€」「〰」「㊗」、私用区的照用）
+fn is_drawing(code: u32) -> bool {
+    matches!(code, 0x203C | 0x2100..=0x2BFF | 0x1F000..=0x1FAFF)
 }
 
 /// 私用区（Unicode 的「Private Use Area」）：放什么由每个字体自己定，别的字体里同一个码点是别的东西
@@ -829,6 +845,9 @@ impl Chosen {
             let private = is_private(code);
             let first = self.first.as_ref().is_some_and(|first| (first.is)(code));
             let mut found = (0, if first { 0 } else { main.face.glyph(code) });
+            if found.1 != 0 && is_drawing(code) && main.is_empty(found.1) {
+                found.1 = 0;
+            }
             if found.1 == 0 && code >= 0x20 && (first || !private) {
                 // 私用区的不到别的字体里找：真 Windows 也不找（`glyphs/families_*` 的 icons_map_*_e700），找来的是不相干的图
                 let among = if private { 1 } else { usize::MAX };

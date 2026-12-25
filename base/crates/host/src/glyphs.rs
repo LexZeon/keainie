@@ -163,7 +163,9 @@ impl Data {
         let described = self.described.get_or_init(|| {
             // 安全：字节和长度对得上，CFDataCreate 抄一份；建出来的数组自己放
             unsafe {
-                let data = (api.data_create)(std::ptr::null(), self.bytes.as_ptr(), self.bytes.len() as isize);
+                let hidden = without_pictures(&self.bytes, self.which);
+                let bytes = hidden.as_deref().unwrap_or(&self.bytes);
+                let data = (api.data_create)(std::ptr::null(), bytes.as_ptr(), bytes.len() as isize);
                 if data.is_null() {
                     return None;
                 }
@@ -186,6 +188,19 @@ impl Data {
             (which < count).then(|| made(which)).flatten()
         })
     }
+}
+
+/// 字体里有图片（`sbix` 表）的，把表的名字改掉的一份；没有的答 None。CoreText 见到这张表只画图、不画轮廓；真 Windows 的 GDI
+/// 画轮廓，只有图的字形什么也不画（`glyphs/gdipic_*`）。改成的名字排在原来的位置上，表目录还是照名字排好的
+fn without_pictures(bytes: &[u8], which: usize) -> Option<Vec<u8>> {
+    let word = |at: usize| Some(u32::from_be_bytes(*bytes.get(at..)?.first_chunk()?) as usize);
+    let start = if bytes.starts_with(b"ttcf") { word(which.checked_mul(4)?.checked_add(12)?)? } else { 0 };
+    let count = word(start.checked_add(4)?)? >> 16;
+    let tables = start.checked_add(12)?;
+    let at = (0..count).map(|i| tables + i * 16).find(|&at| bytes.get(at..at + 4) == Some(b"sbix"))?;
+    let mut hidden = bytes.to_vec();
+    hidden[at + 3] = b'w';
+    Some(hidden)
 }
 
 /// 从哪建 CTFont
@@ -451,6 +466,29 @@ fn line_art(colors: &[u8], width: usize) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 图片表换了名字，别的一个字节不动；没有的、写坏的不动
+    #[test]
+    fn picture_tables_are_hidden() {
+        let font = |tags: &[&[u8; 4]]| {
+            let mut out = vec![0, 1, 0, 0, 0, tags.len() as u8, 0, 0, 0, 0, 0, 0];
+            tags.iter().for_each(|tag| out.extend([&tag[..], &[7; 12]].concat()));
+            out
+        };
+        let (with, hidden) = (font(&[b"glyf", b"sbix"]), font(&[b"glyf", b"sbiw"]));
+        assert_eq!(without_pictures(&with, 0), Some(hidden.clone()));
+        assert_eq!(without_pictures(&hidden, 0), None);
+        // 几个字体放在一个文件里：只动要的那个
+        let head =
+            [&b"ttcf"[..], &[0, 1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 20], &(20 + with.len() as u32).to_be_bytes()].concat();
+        let both = [&head[..], &hidden, &with].concat();
+        assert_eq!(without_pictures(&both, 0), None);
+        assert_eq!(without_pictures(&both, 1), Some([&head[..], &hidden, &hidden].concat()));
+        assert_eq!(without_pictures(&both, 2), None);
+        assert_eq!(without_pictures(&both[..18], 1), None);
+        assert_eq!(without_pictures(&with[..30], 0), None);
+        assert_eq!(without_pictures(&[], usize::MAX), None);
+    }
 
     /// 彩色换成深浅：边上最实，黑的实，白的也留一点，透明的没有
     #[test]

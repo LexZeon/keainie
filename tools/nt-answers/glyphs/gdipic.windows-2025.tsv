@@ -6,6 +6,24 @@ gdipic_plain_24	h=24 a=19 d=5 in=0 ex=0 ave=19 max=24 B=14,24
 gdipic_ink_0	box=14,8,30,36 ink=448 colors=0
 gdipic_ink_1	box=15,14,46,41 ink=492 colors=0
 gdipic_ink_2	box=14,9,47,42 ink=585 colors=0
+gdipic_pictures_glyph_1	box=14,8,46,40 ink=1024
+gdipic_pictures_glyph_2	box=14,8,30,36 ink=448
+gdipic_pictures_glyph_3	box=64,64,0,0 ink=0
+gdipic_pictures_glyph_4	box=10,4,50,44 ink=1600
+gdipic_pictures_text_0	drawn=1
+gdipic_pictures_text_1	drawn=1
+gdipic_pictures_text_2	drawn=1
+gdipic_pictures_text_3	drawn=1
+gdipic_pictures_text_4	drawn=1
+gdipic_plain_glyph_1	box=14,8,46,40 ink=1024
+gdipic_plain_glyph_2	box=14,8,30,36 ink=448
+gdipic_plain_glyph_3	box=64,64,0,0 ink=0
+gdipic_plain_glyph_4	box=10,4,50,44 ink=1600
+gdipic_plain_text_0	drawn=1
+gdipic_plain_text_1	drawn=1
+gdipic_plain_text_2	drawn=1
+gdipic_plain_text_3	drawn=1
+gdipic_plain_text_4	drawn=1
 gdipic_win	800 200
 gdipic_added_zero	1
 gdipic_zero_-40	h=46 a=37 d=9 in=6 ex=0 ave=20 max=40 B=27,46

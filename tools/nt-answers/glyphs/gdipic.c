@@ -91,6 +91,49 @@ static void metrics(const char *name, HDC dc)
     }
 }
 
+// 一样东西画出来占哪、多少点：`glyph` 不是 0 的按字形号画，不然画 `text`
+static void ink(const char *name, HDC dc, DWORD *bits, const WCHAR *text, WORD glyph)
+{
+    int x, y, x0 = 64, y0 = 64, x1 = 0, y1 = 0, ink = 0;
+
+    memset(bits, 0xff, 64 * 64 * 4);
+    if (glyph) ExtTextOutW(dc, 10, 4, ETO_GLYPH_INDEX, NULL, (LPCWSTR)&glyph, 1, NULL);
+    else TextOutW(dc, 10, 4, text, lstrlenW(text));
+    GdiFlush();
+    for (y = 0; y < 64; ++y)
+        for (x = 0; x < 64; ++x)
+        {
+            if ((bits[y * 64 + x] & 0xffffff) == 0xffffff) continue;
+            ++ink;
+            x0 = min(x0, x); y0 = min(y0, y); x1 = max(x1, x + 1); y1 = max(y1, y + 1);
+        }
+    // 按字写的，真 Windows 有几个换成系统的字体，两边的不一样：只比画没画出来
+    if (glyph) printf("%s\tbox=%d,%d,%d,%d ink=%d\n", name, x0, y0, x1, y1, ink);
+    else printf("%s\tdrawn=%d\ninfo_%s\tbox=%d,%d,%d,%d ink=%d\n", name, ink > 60, name, x0, y0, x1, y1, ink);
+}
+
+// 按字形号、按字各画一遍：1 有轮廓又有图，2 只有轮廓，3 只有图，4 有轮廓、图是照抄 1 的
+static void shapes(const char *name, HDC dc, DWORD *bits, HFONT font)
+{
+    static const WCHAR *const texts[] = {L"\xd83d\xde00", L"B", L"\x2764", L"\xd83d\xde01", L"B\x2764"};
+    HFONT old = SelectObject(dc, font);
+    char full[64];
+    WORD g;
+    int i;
+
+    for (g = 1; g <= 4; ++g)
+    {
+        sprintf(full, "gdipic_%s_glyph_%u", name, g);
+        ink(full, dc, bits, NULL, g);
+    }
+    for (i = 0; i < 5; ++i)
+    {
+        sprintf(full, "gdipic_%s_text_%d", name, i);
+        ink(full, dc, bits, texts[i], 0);
+    }
+    DeleteObject(SelectObject(dc, old));
+}
+
 int main(void)
 {
     static unsigned char copy[PIC_SIZE];
@@ -139,6 +182,15 @@ int main(void)
         printf("gdipic_ink_%d\tbox=%d,%d,%d,%d ink=%d colors=%d\n", c, x0, y0, x1, y1, ink, colors);
     }
     DeleteObject(SelectObject(dc, GetStockObject(SYSTEM_FONT)));
+    shapes("pictures", dc, bits, CreateFontIndirectA(&lf));
+    RemoveFontMemResourceEx(one);
+
+    // 图片表换个名字，别的一样
+    memcpy(copy, pic_bytes, PIC_SIZE);
+    for (c = 0; c < copy[5]; ++c)
+        if (!memcmp(copy + 12 + c * 16, "sbix", 4)) copy[12 + c * 16 + 3] = 'w';
+    one = AddFontMemResourceEx(copy, PIC_SIZE, NULL, &count);
+    shapes("plain", dc, bits, CreateFontIndirectA(&lf));
     RemoveFontMemResourceEx(one);
 
     memcpy(copy, pic_bytes, PIC_SIZE);
