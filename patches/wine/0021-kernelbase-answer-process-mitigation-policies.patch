@@ -1,0 +1,100 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase: Answer GetProcessMitigationPolicy instead of only returning TRUE.
+
+GetProcessMitigationPolicy() returned TRUE without writing the answer,
+so the caller read whatever was in its buffer. A program that asks for
+ProcessSystemCallDisablePolicy to find out whether it may use windows
+then believes, by chance, that win32k is locked down.
+
+Answer what a process starts with on Windows Server 2025, and check the
+arguments the way it does (tools/nt-answers/firefox/mitig.c): the buffer
+has to be exactly 4 bytes, 8 for ProcessDEPPolicy, and at least 8 for
+ProcessMitigationOptionsMask, everything else is
+ERROR_INVALID_PARAMETER.
+
+Policies that a process sets for itself are remembered, so that asking
+afterwards agrees with it, but as before nothing enforces them, and a
+policy can still be set that Windows would refuse. The base
+(base/wine-patches/0009) keeps them in the kernel's place instead; Wine's
+ntdll has no class for them.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/kernelbase/process.c
++++ b/dlls/kernelbase/process.c
+@@ -1014,6 +1014,10 @@
+         return 0;
+     return pbi.UniqueProcessId;
+ }
++
++
++/* the mitigation policies this process has set for itself: they are remembered, not enforced */
++static LONG mitigation_flags[17];  /* up to ProcessRedirectionTrustPolicy */
+ 
+ 
+ /**********************************************************************
+@@ -1022,8 +1026,45 @@
+ BOOL WINAPI /* DECLSPEC_HOTPATCH */ GetProcessMitigationPolicy( HANDLE process, PROCESS_MITIGATION_POLICY policy,
+                                                           void *buffer, SIZE_T length )
+ {
+-    FIXME( "(%p, %u, %p, %Iu): stub\n", process, policy, buffer, length );
+-    return TRUE;
++    /* what CreateProcess and SetProcessMitigationPolicy know about, as Windows Server 2025 reports it */
++    static const ULONG64 options[] = { 0x3333333333333303, 0x0333333333333330 };
++    ULONG flags = 0;
++    DWORD pid;
++
++    TRACE( "(%p, %u, %p, %Iu)\n", process, policy, buffer, length );
++
++    switch (policy)
++    {
++    case ProcessDEPPolicy:
++    {
++        struct { DWORD flags; BOOLEAN permanent; } *dep = buffer;  /* PROCESS_MITIGATION_DEP_POLICY */
++
++        if (length != sizeof(*dep)) break;
++        if (!set_ntstatus( NtQueryInformationProcess( process, ProcessExecuteFlags, &flags, sizeof(flags), NULL )))
++            return FALSE;
++        dep->flags = 0;
++        if (flags & MEM_EXECUTE_OPTION_DISABLE) dep->flags |= PROCESS_DEP_ENABLE;
++        if (flags & MEM_EXECUTE_OPTION_DISABLE_THUNK_EMULATION) dep->flags |= PROCESS_DEP_DISABLE_ATL_THUNK_EMULATION;
++        dep->permanent = !!(flags & MEM_EXECUTE_OPTION_PERMANENT);
++        return TRUE;
++    }
++    case ProcessMitigationOptionsMask:
++        if (length < sizeof(options[0])) break;
++        memset( buffer, 0, length );
++        memcpy( buffer, options, min( length, sizeof(options) ));
++        return TRUE;
++    default:
++        if ((ULONG)policy >= ARRAY_SIZE(mitigation_flags) || length != sizeof(flags)) break;
++        /* what a process starts with */
++        if (policy == ProcessASLRPolicy) flags = 0x5;
++        else if ((ULONG)policy == 15 /* ProcessUserShadowStackPolicy */) flags = 0x100;
++        if (!(pid = GetProcessId( process ))) return FALSE;
++        if (pid == GetCurrentProcessId()) flags |= mitigation_flags[policy];
++        *(ULONG *)buffer = flags;
++        return TRUE;
++    }
++    SetLastError( ERROR_INVALID_PARAMETER );
++    return FALSE;
+ }
+ 
+ 
+@@ -1389,7 +1430,15 @@
+ BOOL WINAPI /* DECLSPEC_HOTPATCH */ SetProcessMitigationPolicy( PROCESS_MITIGATION_POLICY policy,
+                                                           void *buffer, SIZE_T length )
+ {
+-    FIXME( "(%d, %p, %Iu): stub\n", policy, buffer, length );
++    FIXME( "(%d, %p, %Iu): only remembered\n", policy, buffer, length );
++
++    if ((ULONG)policy >= ARRAY_SIZE(mitigation_flags) || policy == ProcessMitigationOptionsMask ||
++        length != sizeof(ULONG))
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    InterlockedOr( &mitigation_flags[policy], *(LONG *)buffer );
+     return TRUE;
+ }
+ 
