@@ -506,5 +506,225 @@
   Software\NieNieKeep 的 User：「user」
   没有值的键 Software\NieNieKeep\Empty：没有
   收着旧文件的夹 0
+十五、写进 HKEY_CLASSES_ROOT 的，给所有人装，原来没有
+装：答 0
+-- 装完
+  HKLM nieniekeep.key：「package 1」
+  HKLM nieniekeep.key\deep：「package 1」
+  HKLM CLSID\{4E1E4E1E-0000-4D53-8000-000000000061}：「package 1」
+  HKLM AppID\{4E1E4E1E-0000-4D53-8000-000000000062}：「package 1」
+  HKLM nieniekeep.doc：「package 1」
+  HKLM nieniekeep.doc\shell\open：「package 1」
+  HKLM .nieniekeep：「nieniekeep.doc」
+  HKLM MIME\Database\Content Type\application/x-nieniekeep：「.nieniekeep」
+  HKCU nieniekeep.key：没有这把键
+  HKCU nieniekeep.key\deep：没有这把键
+  HKCU CLSID\{4E1E4E1E-0000-4D53-8000-000000000061}：没有这把键
+  HKCU AppID\{4E1E4E1E-0000-4D53-8000-000000000062}：没有这把键
+  HKCU nieniekeep.doc：没有这把键
+  HKCU nieniekeep.doc\shell\open：没有这把键
+  HKCU .nieniekeep：没有这把键
+  HKCU MIME\Database\Content Type\application/x-nieniekeep：没有这把键
+卸：答 0
+-- 卸完
+  HKLM nieniekeep.key：没有这把键
+  HKLM nieniekeep.key\deep：没有这把键
+  HKLM CLSID\{4E1E4E1E-0000-4D53-8000-000000000061}：没有这把键
+  HKLM AppID\{4E1E4E1E-0000-4D53-8000-000000000062}：没有这把键
+  HKLM nieniekeep.doc：没有这把键
+  HKLM nieniekeep.doc\shell\open：没有这把键
+  HKLM .nieniekeep：没有这把键
+  HKLM MIME\Database\Content Type\application/x-nieniekeep：没有这把键
+  HKCU nieniekeep.key：没有这把键
+  HKCU nieniekeep.key\deep：没有这把键
+  HKCU CLSID\{4E1E4E1E-0000-4D53-8000-000000000061}：没有这把键
+  HKCU AppID\{4E1E4E1E-0000-4D53-8000-000000000062}：没有这把键
+  HKCU nieniekeep.doc：没有这把键
+  HKCU nieniekeep.doc\shell\open：没有这把键
+  HKCU .nieniekeep：没有这把键
+  HKCU MIME\Database\Content Type\application/x-nieniekeep：没有这把键
+装到一半不成：答 1603
+-- 不成以后
+  HKLM nieniekeep.key：没有这把键
+  HKLM nieniekeep.key\deep：没有这把键
+  HKLM CLSID\{4E1E4E1E-0000-4D53-8000-000000000061}：没有这把键
+  HKLM AppID\{4E1E4E1E-0000-4D53-8000-000000000062}：没有这把键
+  HKLM nieniekeep.doc：没有这把键
+  HKLM nieniekeep.doc\shell\open：没有这把键
+  HKLM .nieniekeep：没有这把键
+  HKLM MIME\Database\Content Type\application/x-nieniekeep：没有这把键
+  HKCU nieniekeep.key：没有这把键
+  HKCU nieniekeep.key\deep：没有这把键
+  HKCU CLSID\{4E1E4E1E-0000-4D53-8000-000000000061}：没有这把键
+  HKCU AppID\{4E1E4E1E-0000-4D53-8000-000000000062}：没有这把键
+  HKCU nieniekeep.doc：没有这把键
+  HKCU nieniekeep.doc\shell\open：没有这把键
+  HKCU .nieniekeep：没有这把键
+  HKCU MIME\Database\Content Type\application/x-nieniekeep：没有这把键
+十五、写进 HKEY_CLASSES_ROOT 的，给自己装，原来没有
+装：答 0
+-- 装完
+  HKLM nieniekeep.key：没有这把键
+  HKLM nieniekeep.key\deep：没有这把键
+  HKLM CLSID\{4E1E4E1E-0000-4D53-8000-000000000061}：没有这把键
+  HKLM AppID\{4E1E4E1E-0000-4D53-8000-000000000062}：没有这把键
+  HKLM nieniekeep.doc：没有这把键
+  HKLM nieniekeep.doc\shell\open：没有这把键
+  HKLM .nieniekeep：没有这把键
+  HKLM MIME\Database\Content Type\application/x-nieniekeep：没有这把键
+  HKCU nieniekeep.key：「package 1」
+  HKCU nieniekeep.key\deep：「package 1」
+  HKCU CLSID\{4E1E4E1E-0000-4D53-8000-000000000061}：「package 1」
+  HKCU AppID\{4E1E4E1E-0000-4D53-8000-000000000062}：「package 1」
+  HKCU nieniekeep.doc：「package 1」
+  HKCU nieniekeep.doc\shell\open：「package 1」
+  HKCU .nieniekeep：「nieniekeep.doc」
+  HKCU MIME\Database\Content Type\application/x-nieniekeep：「.nieniekeep」
+卸：答 0
+-- 卸完
+  HKLM nieniekeep.key：没有这把键
+  HKLM nieniekeep.key\deep：没有这把键
+  HKLM CLSID\{4E1E4E1E-0000-4D53-8000-000000000061}：没有这把键
+  HKLM AppID\{4E1E4E1E-0000-4D53-8000-000000000062}：没有这把键
+  HKLM nieniekeep.doc：没有这把键
+  HKLM nieniekeep.doc\shell\open：没有这把键
+  HKLM .nieniekeep：没有这把键
+  HKLM MIME\Database\Content Type\application/x-nieniekeep：没有这把键
+  HKCU nieniekeep.key：没有这把键
+  HKCU nieniekeep.key\deep：没有这把键
+  HKCU CLSID\{4E1E4E1E-0000-4D53-8000-000000000061}：没有这把键
+  HKCU AppID\{4E1E4E1E-0000-4D53-8000-000000000062}：没有这把键
+  HKCU nieniekeep.doc：没有这把键
+  HKCU nieniekeep.doc\shell\open：没有这把键
+  HKCU .nieniekeep：没有这把键
+  HKCU MIME\Database\Content Type\application/x-nieniekeep：没有这把键
+装到一半不成：答 1603
+-- 不成以后
+  HKLM nieniekeep.key：没有这把键
+  HKLM nieniekeep.key\deep：没有这把键
+  HKLM CLSID\{4E1E4E1E-0000-4D53-8000-000000000061}：没有这把键
+  HKLM AppID\{4E1E4E1E-0000-4D53-8000-000000000062}：没有这把键
+  HKLM nieniekeep.doc：没有这把键
+  HKLM nieniekeep.doc\shell\open：没有这把键
+  HKLM .nieniekeep：没有这把键
+  HKLM MIME\Database\Content Type\application/x-nieniekeep：没有这把键
+  HKCU nieniekeep.key：没有这把键
+  HKCU nieniekeep.key\deep：没有这把键
+  HKCU CLSID\{4E1E4E1E-0000-4D53-8000-000000000061}：没有这把键
+  HKCU AppID\{4E1E4E1E-0000-4D53-8000-000000000062}：没有这把键
+  HKCU nieniekeep.doc：没有这把键
+  HKCU nieniekeep.doc\shell\open：没有这把键
+  HKCU .nieniekeep：没有这把键
+  HKCU MIME\Database\Content Type\application/x-nieniekeep：没有这把键
+十五、写进 HKEY_CLASSES_ROOT 的，给所有人装，用户自己先有同名的
+装：答 0
+-- 装完
+  HKLM nieniekeep.key：「package 1」
+  HKLM nieniekeep.key\deep：「package 1」
+  HKLM CLSID\{4E1E4E1E-0000-4D53-8000-000000000061}：「package 1」
+  HKLM AppID\{4E1E4E1E-0000-4D53-8000-000000000062}：「package 1」
+  HKLM nieniekeep.doc：「package 1」
+  HKLM nieniekeep.doc\shell\open：「package 1」
+  HKLM .nieniekeep：「nieniekeep.doc」
+  HKLM MIME\Database\Content Type\application/x-nieniekeep：「.nieniekeep」
+  HKCU nieniekeep.key：「user own」
+  HKCU nieniekeep.key\deep：「user own」
+  HKCU CLSID\{4E1E4E1E-0000-4D53-8000-000000000061}：「user own」
+  HKCU AppID\{4E1E4E1E-0000-4D53-8000-000000000062}：「user own」
+  HKCU nieniekeep.doc：「user own」
+  HKCU nieniekeep.doc\shell\open：「user own」
+  HKCU .nieniekeep：「user own」
+  HKCU MIME\Database\Content Type\application/x-nieniekeep：「user own」
+卸：答 0
+-- 卸完
+  HKLM nieniekeep.key：没有这把键
+  HKLM nieniekeep.key\deep：没有这把键
+  HKLM CLSID\{4E1E4E1E-0000-4D53-8000-000000000061}：没有这把键
+  HKLM AppID\{4E1E4E1E-0000-4D53-8000-000000000062}：没有这把键
+  HKLM nieniekeep.doc：没有这把键
+  HKLM nieniekeep.doc\shell\open：没有这把键
+  HKLM .nieniekeep：没有这把键
+  HKLM MIME\Database\Content Type\application/x-nieniekeep：没有这把键
+  HKCU nieniekeep.key：「user own」
+  HKCU nieniekeep.key\deep：「user own」
+  HKCU CLSID\{4E1E4E1E-0000-4D53-8000-000000000061}：「user own」
+  HKCU AppID\{4E1E4E1E-0000-4D53-8000-000000000062}：「user own」
+  HKCU nieniekeep.doc：「user own」
+  HKCU nieniekeep.doc\shell\open：「user own」
+  HKCU .nieniekeep：「user own」
+  HKCU MIME\Database\Content Type\application/x-nieniekeep：「user own」
+装到一半不成：答 1603
+-- 不成以后
+  HKLM nieniekeep.key：没有这把键
+  HKLM nieniekeep.key\deep：没有这把键
+  HKLM CLSID\{4E1E4E1E-0000-4D53-8000-000000000061}：没有这把键
+  HKLM AppID\{4E1E4E1E-0000-4D53-8000-000000000062}：没有这把键
+  HKLM nieniekeep.doc：没有这把键
+  HKLM nieniekeep.doc\shell\open：没有这把键
+  HKLM .nieniekeep：没有这把键
+  HKLM MIME\Database\Content Type\application/x-nieniekeep：没有这把键
+  HKCU nieniekeep.key：「user own」
+  HKCU nieniekeep.key\deep：「user own」
+  HKCU CLSID\{4E1E4E1E-0000-4D53-8000-000000000061}：「user own」
+  HKCU AppID\{4E1E4E1E-0000-4D53-8000-000000000062}：「user own」
+  HKCU nieniekeep.doc：「user own」
+  HKCU nieniekeep.doc\shell\open：「user own」
+  HKCU .nieniekeep：「user own」
+  HKCU MIME\Database\Content Type\application/x-nieniekeep：「user own」
+十五、写进 HKEY_CLASSES_ROOT 的，给自己装，用户自己先有同名的
+装：答 0
+-- 装完
+  HKLM nieniekeep.key：没有这把键
+  HKLM nieniekeep.key\deep：没有这把键
+  HKLM CLSID\{4E1E4E1E-0000-4D53-8000-000000000061}：没有这把键
+  HKLM AppID\{4E1E4E1E-0000-4D53-8000-000000000062}：没有这把键
+  HKLM nieniekeep.doc：没有这把键
+  HKLM nieniekeep.doc\shell\open：没有这把键
+  HKLM .nieniekeep：没有这把键
+  HKLM MIME\Database\Content Type\application/x-nieniekeep：没有这把键
+  HKCU nieniekeep.key：「package 1」
+  HKCU nieniekeep.key\deep：「package 1」
+  HKCU CLSID\{4E1E4E1E-0000-4D53-8000-000000000061}：「package 1」
+  HKCU AppID\{4E1E4E1E-0000-4D53-8000-000000000062}：「package 1」
+  HKCU nieniekeep.doc：「package 1」
+  HKCU nieniekeep.doc\shell\open：「package 1」
+  HKCU .nieniekeep：「nieniekeep.doc」
+  HKCU MIME\Database\Content Type\application/x-nieniekeep：「.nieniekeep」
+卸：答 0
+-- 卸完
+  HKLM nieniekeep.key：没有这把键
+  HKLM nieniekeep.key\deep：没有这把键
+  HKLM CLSID\{4E1E4E1E-0000-4D53-8000-000000000061}：没有这把键
+  HKLM AppID\{4E1E4E1E-0000-4D53-8000-000000000062}：没有这把键
+  HKLM nieniekeep.doc：没有这把键
+  HKLM nieniekeep.doc\shell\open：没有这把键
+  HKLM .nieniekeep：没有这把键
+  HKLM MIME\Database\Content Type\application/x-nieniekeep：没有这把键
+  HKCU nieniekeep.key：没有这把键
+  HKCU nieniekeep.key\deep：没有这把键
+  HKCU CLSID\{4E1E4E1E-0000-4D53-8000-000000000061}：没有这把键
+  HKCU AppID\{4E1E4E1E-0000-4D53-8000-000000000062}：没有这把键
+  HKCU nieniekeep.doc：没有这把键
+  HKCU nieniekeep.doc\shell\open：没有这把键
+  HKCU .nieniekeep：没有这把键
+  HKCU MIME\Database\Content Type\application/x-nieniekeep：没有这把键
+装到一半不成：答 1603
+-- 不成以后
+  HKLM nieniekeep.key：没有这把键
+  HKLM nieniekeep.key\deep：没有这把键
+  HKLM CLSID\{4E1E4E1E-0000-4D53-8000-000000000061}：没有这把键
+  HKLM AppID\{4E1E4E1E-0000-4D53-8000-000000000062}：没有这把键
+  HKLM nieniekeep.doc：没有这把键
+  HKLM nieniekeep.doc\shell\open：没有这把键
+  HKLM .nieniekeep：没有这把键
+  HKLM MIME\Database\Content Type\application/x-nieniekeep：没有这把键
+  HKCU nieniekeep.key：「user own」
+  HKCU nieniekeep.key\deep：「user own」
+  HKCU CLSID\{4E1E4E1E-0000-4D53-8000-000000000061}：「user own」
+  HKCU AppID\{4E1E4E1E-0000-4D53-8000-000000000062}：「user own」
+  HKCU nieniekeep.doc：「user own」
+  HKCU nieniekeep.doc\shell\open：「user own」
+  HKCU .nieniekeep：「user own」
+  HKCU MIME\Database\Content Type\application/x-nieniekeep：「user own」
 收拾
 答完

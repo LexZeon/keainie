@@ -3,8 +3,9 @@
 // 自己拿 msi.dll 做一个小产品的两版（文件不压，摆在包旁边），用公开的接口装（文档「MsiInstallProductW」「MsiSetExternalUIW」：
 // 外面的界面答 IDCANCEL 就是取消），把装完以后盘上、登记项里的样子一行行打出来，和真 Windows 比。
 // 什么时候取消不看快慢：看到「该写的都写下了」才答 IDCANCEL。
-//   keep.exe [只做哪几段的号…]
-// 只在 C:\Program Files\捏捏留底、C:\Users\Public\nienie-keep 和 HKLM\Software\NieNieKeep 里动，都是自己建的。
+//   keep.exe [volume=另一个卷上的一个文件夹] [links=摆好了链接的文件夹] [只做哪几段的号…]
+// 只在 C:\Program Files\捏捏留底、C:\Users\Public\nienie-keep、HKLM\Software\NieNieKeep 和 Software\Classes 里名字带 nieniekeep 的几把键里动，
+// 都是自己建的。第十七段要另一个卷：没给就自己做一个 40 MB 的虚拟盘挂成 X:（只有 CI 上的真 Windows 这样）。
 // 库：-lmsi -ladvapi32
 #define UNICODE
 #define _UNICODE
@@ -20,6 +21,9 @@
 #define OTHER ROOT L"\\别处"
 #define KEY L"Software\\NieNieKeep"
 #define FOLDERS L"Software\\Microsoft\\Windows\\CurrentVersion\\Installer\\Folders"
+#define CLASSES L"Software\\Classes\\"
+#define CLASS L"{4E1E4E1E-0000-4D53-8000-000000000061}"
+#define APPLICATION L"{4E1E4E1E-0000-4D53-8000-000000000062}"
 #define PRODUCT_1 L"{4E1E4E1E-0000-4D53-8000-000000000031}"
 #define PRODUCT_2 L"{4E1E4E1E-0000-4D53-8000-000000000032}"
 
@@ -68,6 +72,20 @@ static void put(const wchar_t *path, const char *text)
     CloseHandle(h);
 }
 
+/// 改的时间往后挪一分钟：看着像装好以后被人改过
+static void later(const wchar_t *path)
+{
+    FILETIME now;
+    HANDLE h = CreateFileW(path, FILE_WRITE_ATTRIBUTES, 7, NULL, OPEN_EXISTING, 0, NULL);
+    GetSystemTimeAsFileTime(&now);
+    ULARGE_INTEGER moved = { .LowPart = now.dwLowDateTime, .HighPart = now.dwHighDateTime };
+    moved.QuadPart += 600000000;
+    now.dwLowDateTime = moved.LowPart;
+    now.dwHighDateTime = moved.HighPart;
+    SetFileTime(h, NULL, NULL, &now);
+    CloseHandle(h);
+}
+
 static const wchar_t *const tables[] = {
     L"`Property` (`Property` CHAR(72) NOT NULL, `Value` LONGCHAR NOT NULL LOCALIZABLE PRIMARY KEY `Property`)",
     L"`Directory` (`Directory` CHAR(72) NOT NULL, `Directory_Parent` CHAR(72), `DefaultDir` CHAR(255) NOT NULL LOCALIZABLE PRIMARY KEY `Directory`)",
@@ -79,6 +97,12 @@ static const wchar_t *const tables[] = {
     L"`Media` (`DiskId` SHORT NOT NULL, `LastSequence` SHORT NOT NULL, `DiskPrompt` CHAR(64) LOCALIZABLE, `Cabinet` CHAR(255), `VolumeLabel` CHAR(32), `Source` CHAR(72) PRIMARY KEY `DiskId`)",
     L"`Registry` (`Registry` CHAR(72) NOT NULL, `Root` SHORT NOT NULL, `Key` CHAR(255) NOT NULL LOCALIZABLE, `Name` CHAR(255) LOCALIZABLE, `Value` LONGCHAR LOCALIZABLE, `Component_` CHAR(72) NOT NULL PRIMARY KEY `Registry`)",
     L"`IniFile` (`IniFile` CHAR(72) NOT NULL, `FileName` CHAR(255) NOT NULL LOCALIZABLE, `DirProperty` CHAR(72), `Section` CHAR(96) NOT NULL LOCALIZABLE, `Key` CHAR(128) NOT NULL LOCALIZABLE, `Value` CHAR(255) NOT NULL LOCALIZABLE, `Action` SHORT NOT NULL, `Component_` CHAR(72) NOT NULL PRIMARY KEY `IniFile`)",
+    L"`Class` (`CLSID` CHAR(38) NOT NULL, `Context` CHAR(32) NOT NULL, `Component_` CHAR(72) NOT NULL, `ProgId_Default` CHAR(255), `Description` CHAR(255) LOCALIZABLE, `AppId_` CHAR(38), `FileTypeMask` CHAR(255), `Icon_` CHAR(72), `IconIndex` SHORT, `DefInprocHandler` CHAR(32), `Argument` CHAR(255), `Feature_` CHAR(38) NOT NULL, `Attributes` SHORT PRIMARY KEY `CLSID`, `Context`, `Component_`)",
+    L"`AppId` (`AppId` CHAR(38) NOT NULL, `RemoteServerName` CHAR(255), `LocalService` CHAR(255), `ServiceParameters` CHAR(255), `DllSurrogate` CHAR(255), `ActivateAtStorage` SHORT, `RunAsInteractiveUser` SHORT PRIMARY KEY `AppId`)",
+    L"`ProgId` (`ProgId` CHAR(255) NOT NULL, `ProgId_Parent` CHAR(255), `Class_` CHAR(38), `Description` CHAR(255) LOCALIZABLE, `Icon_` CHAR(72), `IconIndex` SHORT PRIMARY KEY `ProgId`)",
+    L"`Extension` (`Extension` CHAR(255) NOT NULL, `Component_` CHAR(72) NOT NULL, `ProgId_` CHAR(255), `MIME_` CHAR(64), `Feature_` CHAR(38) NOT NULL PRIMARY KEY `Extension`, `Component_`)",
+    L"`Verb` (`Extension_` CHAR(255) NOT NULL, `Verb` CHAR(32) NOT NULL, `Sequence` SHORT, `Command` CHAR(255) LOCALIZABLE, `Argument` CHAR(255) LOCALIZABLE PRIMARY KEY `Extension_`, `Verb`)",
+    L"`MIME` (`ContentType` CHAR(64) NOT NULL, `Extension_` CHAR(255) NOT NULL, `CLSID` CHAR(38) PRIMARY KEY `ContentType`)",
     L"`Upgrade` (`UpgradeCode` CHAR(38) NOT NULL, `VersionMin` CHAR(20), `VersionMax` CHAR(20), `Language` CHAR(255), `Attributes` SHORT NOT NULL, `Remove` CHAR(255), `ActionProperty` CHAR(72) NOT NULL PRIMARY KEY `UpgradeCode`, `VersionMin`, `VersionMax`, `Language`, `Attributes`)",
     L"`CustomAction` (`Action` CHAR(72) NOT NULL, `Type` SHORT NOT NULL, `Source` CHAR(72), `Target` CHAR(255) PRIMARY KEY `Action`)",
     L"`InstallExecuteSequence` (`Action` CHAR(72) NOT NULL, `Condition` CHAR(255), `Sequence` SHORT PRIMARY KEY `Action`)",
@@ -88,8 +112,10 @@ static const struct { const wchar_t *action, *condition; int at; } steps[] = {
     { L"FindRelatedProducts", L"", 200 }, { L"CostInitialize", L"", 800 }, { L"FileCost", L"", 900 }, { L"CostFinalize", L"", 1000 },
     { L"InstallValidate", L"", 1400 }, { L"InstallInitialize", L"", 1500 }, { L"RemoveExistingProducts", L"", 1510 },
     { L"ProcessComponents", L"", 1600 }, { L"UnpublishFeatures", L"", 1800 }, { L"RemoveRegistryValues", L"", 2600 },
+    { L"UnregisterClassInfo", L"", 2700 }, { L"UnregisterExtensionInfo", L"", 2800 }, { L"UnregisterProgIdInfo", L"", 2900 }, { L"UnregisterMIMEInfo", L"", 3000 },
     { L"RemoveIniValues", L"", 3100 }, { L"RemoveFiles", L"", 3500 }, { L"RemoveFolders", L"", 3600 }, { L"CreateFolders", L"", 3700 },
-    { L"InstallFiles", L"", 4000 }, { L"WriteRegistryValues", L"", 5000 }, { L"WriteIniValues", L"", 5100 }, { L"Break", L"FAIL = 1", 5200 },
+    { L"InstallFiles", L"", 4000 }, { L"RegisterClassInfo", L"", 4600 }, { L"RegisterExtensionInfo", L"", 4700 }, { L"RegisterProgIdInfo", L"", 4800 },
+    { L"RegisterMIMEInfo", L"", 4900 }, { L"WriteRegistryValues", L"", 5000 }, { L"WriteIniValues", L"", 5100 }, { L"Break", L"FAIL = 1", 5200 },
     { L"RegisterUser", L"", 6000 }, { L"RegisterProduct", L"", 6100 }, { L"PublishFeatures", L"", 6300 }, { L"PublishProduct", L"", 6400 },
     { L"BreakLate", L"FAIL = 2", 6500 }, { L"InstallFinalize", L"", 6600 }, { L"After", L"", 6700 }, { L"BreakAfter", L"FAIL = 3", 6710 },
 };
@@ -154,6 +180,15 @@ static void package(int version)
     run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Value`, `Component_`) VALUES ('r4', 2, '" KEY L"', 'package %d', 'A')", version); // 默认值
     // 一把没有值的键：文档「Registry Table」，名字写「*」、没有值的，装的时候建、卸的时候删
     run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Name`, `Component_`) VALUES ('r5', 2, '" KEY L"\\Empty', '*', 'A')");
+    // Root 写 0 的，和文件类型、COM 类那几张表：都写进 Software\\Classes，给所有人装时是 HKLM 的，给自己装时是 HKCU 的（文档「Registry Table」）
+    run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Value`, `Component_`) VALUES ('c1', 0, 'nieniekeep.key', 'package %d', 'A')", version);
+    run(db, L"INSERT INTO `Registry` (`Registry`, `Root`, `Key`, `Value`, `Component_`) VALUES ('c2', 0, 'nieniekeep.key\\deep', 'package %d', 'A')", version);
+    run(db, L"INSERT INTO `Class` (`CLSID`, `Context`, `Component_`, `ProgId_Default`, `Description`, `AppId_`, `Feature_`) VALUES ('" CLASS L"', 'InprocServer32', 'A', 'nieniekeep.doc', 'package %d', '" APPLICATION L"', 'Main')", version);
+    run(db, L"INSERT INTO `AppId` (`AppId`, `ServiceParameters`) VALUES ('" APPLICATION L"', 'package %d')", version);
+    run(db, L"INSERT INTO `ProgId` (`ProgId`, `Class_`, `Description`) VALUES ('nieniekeep.doc', '" CLASS L"', 'package %d')", version);
+    run(db, L"INSERT INTO `Extension` (`Extension`, `Component_`, `ProgId_`, `MIME_`, `Feature_`) VALUES ('nieniekeep', 'A', 'nieniekeep.doc', 'application/x-nieniekeep', 'Main')");
+    run(db, L"INSERT INTO `Verb` (`Extension_`, `Verb`, `Sequence`, `Command`) VALUES ('nieniekeep', 'open', 1, 'package %d')", version);
+    run(db, L"INSERT INTO `MIME` (`ContentType`, `Extension_`) VALUES ('application/x-nieniekeep', 'nieniekeep')");
     run(db, L"INSERT INTO `IniFile` (`IniFile`, `FileName`, `DirProperty`, `Section`, `Key`, `Value`, `Action`, `Component_`) VALUES ('i1', 'two.ini', 'INSTALLDIR', 'S', 'K', 'package %d', 0, 'A')", version);
     run(db, L"INSERT INTO `IniFile` (`IniFile`, `FileName`, `DirProperty`, `Section`, `Key`, `Value`, `Action`, `Component_`) VALUES ('i2', 'solo.ini', 'INSTALLDIR', 'S', 'K', 'package %d', 0, 'A')", version);
     run(db, L"INSERT INTO `Upgrade` (`UpgradeCode`, `VersionMin`, `VersionMax`, `Attributes`, `ActionProperty`) VALUES ('{4E1E4E1E-0000-4D53-8000-000000000030}', '0.0.1', '%d.0.0', 256, 'OLDER')", version);
@@ -245,6 +280,95 @@ static void state(const wchar_t *when)
     LSTATUS code = RegOpenKeyExW(HKEY_LOCAL_MACHINE, KEY L"\\Empty", 0, KEY_READ | KEY_WOW64_64KEY, &key);
     if (!code) RegCloseKey(key);
     line(L"  没有值的键 %ls：%ls", KEY L"\\Empty", code ? L"没有" : L"在");
+}
+
+/// 安装包写进 HKEY_CLASSES_ROOT 的几样，两边各看一遍：给所有人的在 HKLM，给自己的在 HKCU
+static const struct { const wchar_t *key, *value; } kinds[] = {
+    { CLASSES L"nieniekeep.key", NULL }, { CLASSES L"nieniekeep.key\\deep", NULL }, { CLASSES L"CLSID\\" CLASS, NULL }, { CLASSES L"AppID\\" APPLICATION, L"ServiceParameters" },
+    { CLASSES L"nieniekeep.doc", NULL }, { CLASSES L"nieniekeep.doc\\shell\\open", NULL }, { CLASSES L".nieniekeep", NULL },
+    { CLASSES L"MIME\\Database\\Content Type\\application/x-nieniekeep", L"Extension" } };
+/// 上面那几把键里最上头的，收拾和先放好用户自己的都照它
+static const wchar_t *const tops[] = { CLASSES L"nieniekeep.key", CLASSES L"CLSID\\" CLASS, CLASSES L"AppID\\" APPLICATION, CLASSES L"nieniekeep.doc",
+                                       CLASSES L".nieniekeep", CLASSES L"MIME\\Database\\Content Type\\application/x-nieniekeep" };
+
+static void classes(const wchar_t *when)
+{
+    line(L"-- %ls", when);
+    for (int side = 0; side < 2; side++) for (int i = 0; i < (int)ARRAYSIZE(kinds); i++) {
+        HKEY root = side ? HKEY_CURRENT_USER : HKEY_LOCAL_MACHINE, key;
+        wchar_t text[200] = L"";
+        DWORD size = sizeof text;
+        const wchar_t *name = kinds[i].key + wcslen(CLASSES), *where = side ? L"HKCU" : L"HKLM";
+        LSTATUS code = RegOpenKeyExW(root, kinds[i].key, 0, KEY_READ | KEY_WOW64_64KEY, &key);
+        if (code) { line(L"  %ls %ls：没有这把键", where, name); continue; }
+        RegCloseKey(key);
+        code = RegGetValueW(root, kinds[i].key, kinds[i].value, RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, NULL, text, &size);
+        if (code) line(L"  %ls %ls：在，没有值", where, name);
+        else line(L"  %ls %ls：「%ls」", where, name, text);
+    }
+}
+
+static void remove_classes(void)
+{
+    for (int side = 0; side < 2; side++) for (int i = 0; i < (int)ARRAYSIZE(tops); i++) {
+        HKEY root = side ? HKEY_CURRENT_USER : HKEY_LOCAL_MACHINE, key;
+        if (RegOpenKeyExW(root, tops[i], 0, KEY_ALL_ACCESS | KEY_WOW64_64KEY, &key)) continue;
+        RegDeleteTreeW(key, NULL);
+        RegCloseKey(key);
+        RegDeleteKeyExW(root, tops[i], KEY_WOW64_64KEY, 0);
+    }
+}
+
+/// 用户自己在 HKCU 里先有同名的键
+static void own_classes(void)
+{
+    for (int i = 0; i < (int)ARRAYSIZE(kinds); i++) {
+        HKEY key;
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, kinds[i].key, 0, NULL, 0, KEY_SET_VALUE | KEY_WOW64_64KEY, NULL, &key, NULL)) continue;
+        RegSetValueExW(key, kinds[i].value, 0, REG_SZ, (const BYTE *)L"user own", 9 * sizeof(wchar_t));
+        RegCloseKey(key);
+    }
+}
+
+/// 一个文件的字，后面带「只读」「链接」
+static void look(const wchar_t *what, const wchar_t *path)
+{
+    wchar_t text[300];
+    DWORD attributes = GetFileAttributesW(path);
+    text_of(path, text);
+    if (attributes == INVALID_FILE_ATTRIBUTES) attributes = 0;
+    line(L"  %ls：%ls%ls%ls", what, text, attributes & FILE_ATTRIBUTE_READONLY ? L" 只读" : L"", attributes & FILE_ATTRIBUTE_REPARSE_POINT ? L" 链接" : L"");
+}
+
+/// 收着旧文件的夹里还有几份
+static int kept(const wchar_t *volume)
+{
+    wchar_t path[MAX_PATH];
+    WIN32_FIND_DATAW data;
+    int number = 0;
+    swprintf(path, MAX_PATH, L"%ls\\Config.Msi\\*", volume);
+    HANDLE find = FindFirstFileW(path, &data);
+    if (find == INVALID_HANDLE_VALUE) return 0;
+    do number += data.cFileName[0] != '.'; while (FindNextFileW(find, &data));
+    FindClose(find);
+    return number;
+}
+
+static const char *volume_given, *links_given;
+
+/// 另一个卷上的一个文件夹
+static const wchar_t *other_volume(void)
+{
+    static wchar_t given[MAX_PATH];
+    static const char script[] = "create vdisk file=C:\\Users\\Public\\nienie-keep\\keep.vhd maximum=40 type=expandable\r\nselect vdisk file=C:\\Users\\Public\\nienie-keep\\keep.vhd\r\n"
+                                 "attach vdisk\r\ncreate partition primary\r\nformat fs=ntfs quick\r\nassign letter=X\r\n";
+    if (volume_given) {
+        MultiByteToWideChar(CP_UTF8, 0, volume_given, -1, given, MAX_PATH);
+        return given;
+    }
+    put(ROOT L"\\disk.txt", script);
+    _wsystem(L"diskpart /s C:\\Users\\Public\\nienie-keep\\disk.txt > C:\\Users\\Public\\nienie-keep\\disk.out");
+    return L"X:";
 }
 
 /// 安装包建的文件夹，Windows 记在这把键里，卸的时候照它收
@@ -398,6 +522,7 @@ static void begin(const wchar_t *what, BOOL mine)
         RegCloseKey(key);
         RegDeleteKeyExW(HKEY_LOCAL_MACHINE, KEY, KEY_WOW64_64KEY, 0);
     }
+    remove_classes();
     line(L"%ls", what);
     if (!mine) return;
     CreateDirectoryW(APP, NULL);
@@ -426,6 +551,10 @@ static BOOL wanted(int number)
 int main(int argc, char **argv)
 {
     if (argc > 1 && !strcmp(argv[1], "hold")) return holding();
+    for (; argc > 1 && strchr(argv[1], '='); argc--, argv++) {
+        if (!strncmp(argv[1], "volume=", 7)) volume_given = argv[1] + 7;
+        if (!strncmp(argv[1], "links=", 6)) links_given = argv[1] + 6;
+    }
     count = argc;
     words = argv;
     CreateDirectoryW(ROOT, NULL);
@@ -591,6 +720,22 @@ int main(int argc, char **argv)
         WaitForSingleObject(holder.hProcess, 10000);
         state(fails ? L"不成以后" : L"装完");
         line(L"  收着旧文件的夹 %d", there(L"C:\\Config.Msi"));
+    }
+    for (int own = 0; wanted(15) && own < 2; own++) for (int mine = 0; mine < 2; mine++) {
+        wchar_t what[200], properties[100];
+        swprintf(what, 200, L"十五、写进 HKEY_CLASSES_ROOT 的，%ls，%ls", mine ? L"给自己装" : L"给所有人装", own ? L"用户自己先有同名的" : L"原来没有");
+        swprintf(properties, 100, L"%ls", mine ? L"ALLUSERS=\"\"" : L"");
+        begin(what, FALSE);
+        if (own) own_classes();
+        install(L"装", 1, properties, NEVER);
+        classes(L"装完");
+        uninstall(L"卸", 1, L"", NEVER);
+        classes(L"卸完");
+        remove_classes();
+        if (own) own_classes();
+        wcscat(properties, L" FAIL=1");
+        install(L"装到一半不成", 1, properties, NEVER);
+        classes(L"不成以后");
     }
     begin(L"收拾", FALSE);
     remove_tree(ROOT);

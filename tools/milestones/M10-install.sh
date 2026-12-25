@@ -297,7 +297,7 @@ keeps() {
     # 知道的不同有两样，两边都换成一个写法再比。还原 ini 时整份文件放回去，用户原来的次序不变，真 Windows 是删了键再写回，次序会变；
     # 有文件被别的程序开着、装到一半又不成时，真 Windows 在夹里多留两样，我们不留
     same_order() {
-        tr -d '\r' <"$1" | sed -e 's#Other=user//K=user//#K=user//Other=user//#' -e '/^十三.*不成$/,/^收拾$/s/一共 [0-9]* 样/一共若干样/'
+        tr -d '\r' <"$1" | sed -e 's#Other=user//K=user//#K=user//Other=user//#' -e '/^十三.*不成$/,/^十五/s/一共 [0-9]* 样/一共若干样/'
     }
     "$cc" -O1 -static -o "$make/keep$bits.exe" "$parts/keep.c" -lmsi -ladvapi32 2>/dev/null
     (cd "$make" && run 200 "keep$bits.exe") >"$work/keep$bits.txt" 2>"$work/keep$bits.err"
