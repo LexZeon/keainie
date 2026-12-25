@@ -205,7 +205,9 @@ pub fn divisor(byte: impl Fn(usize) -> u8, registers: &[u64; 16], rip: u64, narr
         _ => 0,
     };
     address = address.wrapping_add(displacement as u64);
-    if address_32 || narrow {
+    // 32 位代码里下标是负的（`[ecx + eax*4]`，eax 是 -1）：CPU 只留 32 位，真 Windows 找除数时没有截，够到 4 GB 以上去、读不到，
+    // 答成除以零（`tools/nt-answers/bits32` 的 divide_overflow_negative，64 位程序的同一行答溢出）。照它不截
+    if address_32 {
         address &= u64::from(u32::MAX);
     }
     Some(Divisor::Memory(address, size))
@@ -275,9 +277,9 @@ mod tests {
         let mut own = registers();
         // idiv dword ptr [0x00412010]：就是这个地址，不是相对 rip
         assert_eq!(narrow(&[0xf7, 0x3d, 0x10, 0x20, 0x41, 0], &own), Some(Divisor::Memory(0x41_2010, 4)));
-        // 下标是负的：算到 32 位为止。div dword ptr [ecx + eax*4 - 8]
+        // 下标是负的：和真 Windows 一样不截到 32 位。div dword ptr [ecx + eax*4 - 8]
         (own[0], own[1]) = (0xffff_ffff, 0x40_0000);
-        assert_eq!(narrow(&[0xf7, 0x74, 0x81, 0xf8], &own), Some(Divisor::Memory(0x3f_fff4, 4)));
+        assert_eq!(narrow(&[0xf7, 0x74, 0x81, 0xf8], &own), Some(Divisor::Memory(0x4_003f_fff4, 4)));
         assert_eq!(narrow(&[0xf7, 0xf9], &own), Some(Divisor::Value(0x40_0000)));
         // inc eax、16 位寻址的：不是认得的写法
         assert_eq!(narrow(&[0x40, 0xf7, 0xf9], &own), None);
