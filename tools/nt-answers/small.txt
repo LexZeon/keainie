@@ -22,7 +22,7 @@ winscard.c	winscard/windows-2025.tsv	221	-lwinscard -ladvapi32
 chromium/closeport.c	chromium/closeport.windows-2025.txt	15	-
 chromium/deskparent.c	chromium/deskparent.windows-2025.txt	53	-luser32
 chromium/dupbits.c	chromium/dupbits.windows-2025.txt	266	-lntdll -ladvapi32
-chromium/htable.c	chromium/htable.windows-2025.txt	25	-lntdll
+chromium/htable.c	chromium/htable.windows-2025.txt	26	-lntdll
 chromium/job.c	chromium/job.windows-2025.txt	110	-lntdll
 chromium/objtype.c	chromium/objtype.windows-2025.txt	52	-lntdll -ladvapi32 -lws2_32
 chromium/packet.c	chromium/packet.windows-2025.txt	37	-luser32
@@ -47,7 +47,7 @@ chromium/sysmenu.c	chromium/sysmenu.windows-2025.txt	33	-luser32
 chromium/toks.c	chromium/toks.windows-2025.txt	214	-lntdll -ladvapi32
 chromium/toksec.c	chromium/toksec.windows-2025.txt	24	-lntdll -ladvapi32
 chromium/xdraw.c	chromium/xdraw.windows-2025.txt	24	-lgdi32 -luser32
-chromium/xdup.c	chromium/xdup.windows-2025.txt	50	-lntdll -ladvapi32
+chromium/xdup.c	chromium/xdup.windows-2025.txt	51	-lntdll -ladvapi32
 chromium/xgone.c	chromium/xgone.windows-2025.txt	16	-
 chromium/xmsg.c	chromium/xmsg.windows-2025.txt	114	-luser32
 chromium/zeroread.c	chromium/zeroread.windows-2025.txt	39	-
@@ -80,7 +80,7 @@ winscard.c	small32/winscard.windows-2025.txt	222	-m32 -lwinscard -ladvapi32
 chromium/closeport.c	small32/closeport.windows-2025.txt	15	-m32
 chromium/deskparent.c	small32/deskparent.windows-2025.txt	52	-m32 -luser32
 chromium/dupbits.c	small32/dupbits.windows-2025.txt	266	-m32 -lntdll -ladvapi32
-chromium/htable.c	small32/htable.windows-2025.txt	26	-m32 -lntdll
+chromium/htable.c	small32/htable.windows-2025.txt	27	-m32 -lntdll
 chromium/job.c	small32/job.windows-2025.txt	112	-m32 -lntdll
 chromium/objtype.c	small32/objtype.windows-2025.txt	52	-m32 -lntdll -ladvapi32 -lws2_32
 chromium/packet.c	small32/packet.windows-2025.txt	37	-m32 -luser32
@@ -105,7 +105,7 @@ chromium/sysmenu.c	small32/sysmenu.windows-2025.txt	33	-m32 -luser32
 chromium/toks.c	small32/toks.windows-2025.txt	211	-m32 -lntdll -ladvapi32
 chromium/toksec.c	small32/toksec.windows-2025.txt	26	-m32 -lntdll -ladvapi32
 chromium/xdraw.c	small32/xdraw.windows-2025.txt	24	-m32 -lgdi32 -luser32
-chromium/xdup.c	small32/xdup.windows-2025.txt	50	-m32 -lntdll -ladvapi32
+chromium/xdup.c	small32/xdup.windows-2025.txt	51	-m32 -lntdll -ladvapi32
 chromium/xgone.c	small32/xgone.windows-2025.txt	15	-m32
 chromium/xmsg.c	small32/xmsg.windows-2025.txt	70	-m32 -luser32
 chromium/zeroread.c	small32/zeroread.windows-2025.txt	39	-m32
