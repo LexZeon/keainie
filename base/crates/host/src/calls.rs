@@ -99,7 +99,7 @@ pub type ProcessSpawn<H> = Box<
     dyn Fn(
             std::path::PathBuf,
             crate::child::Launch,
-            Vec<(Handle, base_nt::handles::Opened<Object<H>>, HandleFlags)>,
+            Vec<(Handle, base_nt::handles::Lent<Object<H>>)>,
             IntoJobs<<H as Host>::Process>,
         ) -> Result<(Arc<<H as Host>::Process>, Arc<base_nt::thread::Thread>), Status>
         + Send
@@ -8788,7 +8788,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 交给子进程的句柄：标了继承的（文档「Handle Inheritance」）；属性表给了 HANDLE_LIST 的，只要其中的
     /// （单子里没标继承的不交，没问过真 Windows 会不会答错）。
-    fn to_inherit(&self, list: u64) -> Vec<(Handle, base_nt::handles::Opened<Object<H>>, HandleFlags)> {
+    fn to_inherit(&self, list: u64) -> Vec<(Handle, base_nt::handles::Lent<Object<H>>)> {
         let mut all = self.handles.inheritable();
         if let Some([_, size, at, _]) = self.attributes(list).into_iter().find(|item| item[0] == ATTRIBUTE_HANDLE_LIST)
         {
@@ -8797,7 +8797,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 bytes.clear();
             }
             let only: Vec<Handle> = bytes.as_chunks::<8>().0.iter().map(|c| i64::from_le_bytes(*c)).collect();
-            all.retain(|(handle, _, _)| only.contains(handle));
+            all.retain(|(handle, _)| only.contains(handle));
         }
         all
     }

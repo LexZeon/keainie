@@ -148,10 +148,15 @@ impl Owned {
             Owned::Shared(mutant) => Some(Arc::clone(mutant)),
         }
     }
+    /// 记着的是不是它。共用的看表里是不是同一项：这个进程里可能有几份，拿的时候用一个句柄、放的时候用另一个
+    /// （tools/nt-answers/names.c 的 `twice_given`）
     fn is(&self, mutant: &crate::Mutant) -> bool {
         match self {
             Owned::Here(here) => std::ptr::eq(here.as_ptr(), mutant),
-            Owned::Shared(shared) => std::ptr::eq(Arc::as_ptr(shared), mutant),
+            Owned::Shared(shared) => {
+                std::ptr::eq(Arc::as_ptr(shared), mutant)
+                    || shared.in_table().is_some_and(|there| mutant.in_table() == Some(there))
+            }
         }
     }
 }

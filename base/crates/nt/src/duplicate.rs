@@ -3,7 +3,7 @@
 //! 行为照真 Windows 的答案（tools/nt-answers/q_dup.h，「NtDuplicateObject/…」）；源、目标是别的进程的
 //! 见 tools/nt-answers/chromium/xdup.c（「XD/…」），那边的句柄表由宿主去说（[`Elsewhere`]）。
 
-use crate::handles::{Handle, HandleFlags, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
+use crate::handles::{Handle, HandleFlags, Handles, Lent, Opened, CURRENT_PROCESS, CURRENT_THREAD};
 use crate::metrics::Rect;
 use crate::process::{Process, PROCESS_DUP_HANDLE};
 use crate::remote::{Outcome, Parcel};
@@ -24,9 +24,9 @@ pub const THREAD_ALL_ACCESS: u32 = 0x1F_FFFF;
 
 /// 别的进程的句柄表，由宿主去说。结束了的进程都答 C000010A（XD/put_after_exit、take_after_exit、close_after_exit）。
 pub trait Elsewhere<H: Host>: Send + Sync {
-    /// 从 `from` 拿 `source` 指着的对象，带着它的权限和标志。`close` 时一起关掉那边的：关不掉的（保护着的）留着，照样拿得到
+    /// 从 `from` 拿 `source` 指着的对象，带着它的权限和标志、它占着的名字。`close` 时一起关掉那边的：关不掉的（保护着的）留着，照样拿得到
     /// （XD/take_protected）。`source` 是 -1 时是那个进程自己（XD/their_pseudo_process）
-    fn take(&self, from: &H::Process, source: Handle, close: bool) -> Result<Taken<H>, Status>;
+    fn take(&self, from: &H::Process, source: Handle, close: bool) -> Result<Lent<Object<H>>, Status>;
     /// 放进 `to`，答那边的新句柄
     fn put(&self, to: &H::Process, object: Object<H>, access: u32, flags: HandleFlags) -> Result<Handle, Status>;
     /// 关掉 `from` 的 `source`
@@ -85,9 +85,6 @@ pub trait Elsewhere<H: Host>: Send + Sync {
         Err(Status::NOT_IMPLEMENTED)
     }
 }
-
-/// 从别的进程拿来的：对象和那边的权限，那边句柄的标志
-pub type Taken<H> = (Opened<Object<H>>, HandleFlags);
 
 /// 句柄指着哪个进程，能不能从它复制、复制给它（文档「DuplicateHandle」：真句柄要 PROCESS_DUP_HANDLE，XD/no_dup_right_*）。
 /// 这个进程自己是 `None`。NULL 是 C0000008（/null_source_process），线程的伪句柄是 C0000024（/thread_as_target_process）。
@@ -222,6 +219,9 @@ fn pseudo<H: Host>(source: Handle) -> Result<Option<Opened<Object<H>>>, Status> 
 
 /// 源、目标里有别的进程（`None` 是这个进程自己）。源和目标是同一个别的进程时，整件事交给它自己做，
 /// 新句柄落在哪个号码、保护着的关不关，和在自己进程里复制一样。
+///
+/// 有名字的对象，新句柄也占着名字：源句柄关了、那个进程没了，按名字照样找得到（文档「Object Names」，tools/nt-answers/names.c 的
+/// `given_*`、`moved`、`fetched`、`grabbed`）。放进别的进程的，这边的 `name` 拿到那边放好，中间名字不断
 #[allow(clippy::too_many_arguments)]
 fn across<H: Host>(
     handles: &Handles<Object<H>>,
@@ -239,24 +239,24 @@ fn across<H: Host>(
             return elsewhere.within(from, source, access, attributes, options);
         }
     }
-    let (opened, has) = match &from {
+    let lent = match &from {
         // 线程的伪句柄总是调用的这条线程，不管源进程是谁（XD/their_pseudo_thread_is_mine）。`take` 找到了就关，拿不成也关
         Some(from) if source != CURRENT_THREAD => elsewhere.take(from, source, close_source)?,
         _ => match pseudo(source)? {
-            Some(opened) => (opened, HandleFlags::default()),
-            None => {
-                let found = handles.describe(source, |_, _| false)?;
-                (found.opened, found.flags)
-            }
+            Some(opened) => Lent { opened, flags: HandleFlags::default(), name: None },
+            None => handles.lend(source)?,
         },
     };
+    let Lent { opened, flags: has, name } = lent;
     let access = match options & DUPLICATE_SAME_ACCESS {
         0 => opened.object.duplicated_access(opened.access, access)?,
         _ => opened.access,
     };
     let flags = if options & DUPLICATE_SAME_ATTRIBUTES != 0 { has } else { HandleFlags::from_attributes(attributes) };
-    let Some(to) = to else { return Ok(handles.insert_with(opened.object, access, flags, None)) };
-    elsewhere.put(&to, opened.object, access, flags)
+    let Some(to) = to else { return Ok(handles.insert_with(opened.object, access, flags, name)) };
+    let put = elsewhere.put(&to, opened.object, access, flags);
+    drop(name);
+    put
 }
 
 #[cfg(test)]
@@ -283,7 +283,7 @@ mod tests {
 
     /// 子进程那边的句柄表
     #[derive(Default)]
-    struct There(Table);
+    struct There(Table, std::sync::Mutex<Option<std::sync::Weak<crate::handles::NameHold>>>);
     impl There {
         fn up(&self, kid: &Kid) -> Result<&Table, Status> {
             if kid.0 == 3 {
@@ -294,15 +294,19 @@ mod tests {
         }
     }
     impl Elsewhere<Os> for There {
-        fn take(&self, from: &Kid, source: Handle, close: bool) -> Result<Taken<Os>, Status> {
+        fn take(&self, from: &Kid, source: Handle, close: bool) -> Result<Lent<Object<Os>>, Status> {
             let table = self.up(from)?;
-            let found = table.describe(source, |_, _| false)?;
+            let lent = table.lend(source)?;
             if close {
                 table.close(source);
             }
-            Ok((found.opened, found.flags))
+            Ok(lent)
         }
         fn put(&self, to: &Kid, object: Object<Os>, access: u32, flags: HandleFlags) -> Result<Handle, Status> {
+            // 放的时候，这边的名字还占着
+            if let Some(name) = self.1.lock().unwrap().take() {
+                assert!(name.strong_count() > 0, "那边还没放好，名字先没了");
+            }
             Ok(self.up(to)?.insert_with(object, access, flags, None))
         }
         fn close(&self, from: &Kid, source: Handle) -> Result<(), Status> {
@@ -316,6 +320,43 @@ mod tests {
         }
         fn run(&self, _: &Kid, _: &str, _: &Parcel, _: Option<&Opened<Object<Os>>>) -> Result<Outcome, Status> {
             Err(Status::NOT_IMPLEMENTED)
+        }
+    }
+
+    /// 有名字的对象（tools/nt-answers/names.c 的 `given_event`、`moved`、`fetched`、`grabbed`）：新句柄也占着名字，源句柄关了名字还在，
+    /// 新句柄也关了才没。交给别的进程的，那边放好以前这边一直拿着，带 DUPLICATE_CLOSE_SOURCE 的也是
+    #[test]
+    fn a_duplicate_from_another_process_keeps_the_name() {
+        use crate::handles::NameHold;
+        const SAME: u32 = DUPLICATE_SAME_ACCESS;
+        const MOVE: u32 = DUPLICATE_CLOSE_SOURCE | DUPLICATE_SAME_ACCESS;
+        let (here, there) = (Table::default(), There::default());
+        let process = |id| here.insert(Object::Process(Arc::new(Kid(id))), PROCESS_ALL_ACCESS);
+        let (me, kid) = (CURRENT_PROCESS, process(2));
+        let named = |table: &Table| {
+            let hold = Arc::new(NameHold::default());
+            let name = Arc::downgrade(&hold);
+            (table.insert_named(Object::Event(Arc::new(Event::new(false, false))), 0x1F_0003, Some(hold)), name)
+        };
+        for (options, both) in [(SAME, true), (MOVE, false)] {
+            let (source, name) = named(&there.0);
+            let taken = duplicate(&here, Some(&there), kid, source, me, 0, 0, options).unwrap();
+            assert_eq!(there.0.get(source).is_ok(), both);
+            there.0.close(source);
+            assert_eq!(name.strong_count(), 1, "源句柄关了，拿来的还占着名字");
+            here.close(taken);
+            assert_eq!(name.strong_count(), 0);
+
+            let (source, name) = named(&here);
+            *there.1.lock().unwrap() = Some(name.clone());
+            duplicate(&here, Some(&there), me, source, kid, 0, 0, options).unwrap();
+            assert_eq!(there.1.lock().unwrap().take().map(|_| ()), None, "那边放的时候看过了");
+            here.close(source);
+            // 在那边它自己里面复制
+            let (source, name) = named(&there.0);
+            let again = duplicate(&here, Some(&there), kid, source, kid, 0, 0, options).unwrap();
+            there.0.close(source);
+            assert_eq!(name.strong_count(), usize::from(there.0.get(again).is_ok()));
         }
     }
 

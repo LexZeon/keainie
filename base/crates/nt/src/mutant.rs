@@ -76,6 +76,10 @@ impl Mutant {
     pub fn is_shared(&self) -> bool {
         self.link.is_some() || self.moved.get().is_some()
     }
+    /// 共用的：是表里的哪一项
+    pub(crate) fn in_table(&self) -> Option<shared::Shared> {
+        self.link.as_ref().or_else(|| self.moved.get()?.link.as_ref()).map(shared::Shared::from)
+    }
 
     /// `owned`：建它的线程一开始就拥有（NtCreateMutant 的 InitialOwner，/owned、/owner_two）
     pub fn new(owned: bool) -> Arc<Mutant> {

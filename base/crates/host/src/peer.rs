@@ -19,7 +19,7 @@ use crate::pipes::Handed;
 use crate::run::{Mac, MacProcess};
 use crate::sheet::Sheet;
 use base_nt::duplicate::{Elsewhere, PROCESS_ALL_ACCESS};
-use base_nt::handles::{Handle, HandleFlags, Handles, Opened, CURRENT_PROCESS};
+use base_nt::handles::{Handle, HandleFlags, Handles, Lent, NameHold, Opened, CURRENT_PROCESS};
 use base_nt::metrics::Rect;
 use base_nt::pipe::Shape;
 use base_nt::remote::{Outcome, Parcel};
@@ -296,16 +296,22 @@ fn pack_other(mac: u32, ended: impl Fn() -> Option<Ended>) -> Result<(What, Opti
     }
 }
 
-/// 照交过来的样子做一个对象。`access` 是那个句柄的权限
+/// 照交过来的样子做一个对象。`access` 是那个句柄的权限。
+///
+/// 在共用的表里的，同时答它的「有句柄」：放进句柄表时带上，这个进程也算有句柄，那边关了、没了，按名字照样找得到
+/// （tools/nt-answers/names.c 的 `inherited_*`、`given_*`、`grabbed`）。没名字的（[`Shelf::nameless`]）带着也不碍事
 pub(crate) fn unpack(
     carried: Carried,
     fd: Option<OwnedFd>,
     shelf: Option<&'static dyn Shelf>,
     access: u32,
-) -> Result<Object<Mac>, Status> {
+) -> Result<(Object<Mac>, Option<Arc<NameHold>>), Status> {
+    let name = std::cell::OnceCell::new();
     let adopt = |shared: Shared, kinds: &[SharedKind]| {
         let record = shelf.and_then(|shelf| shelf.adopt(shared.index, shared.serial));
-        record.filter(|record| kinds.contains(&record.kind)).ok_or(Status::INVALID_HANDLE)
+        let record = record.filter(|record| kinds.contains(&record.kind)).ok_or(Status::INVALID_HANDLE)?;
+        let _ = name.set(Arc::new(NameHold::shared(record.holder.clone())));
+        Ok(record)
     };
     let (fd, full) = (|| fd.ok_or(Status::INVALID_HANDLE), Status::INSUFFICIENT_RESOURCES);
     let object = match carried.what {
@@ -335,7 +341,7 @@ pub(crate) fn unpack(
             Object::Process(Arc::new(process))
         }
     };
-    object.with_handed_security(&carried.security)
+    Ok((object.with_handed_security(&carried.security)?, name.into_inner()))
 }
 
 /// Mac 进程号是 `mac` 的那个 Windows 进程：自己、自己开的，或者连上去等它的。`ended` 是交过来的人知道的：它结束了、最后的样子。
@@ -886,14 +892,15 @@ fn answer(line: &UnixStream, owner: &impl Owner, kind: u8, mut from: Fields, fd:
         TAKE => {
             let (handle, close) = (from.wide().ok_or_else(garbled)? as Handle, from.byte().ok_or_else(garbled)? != 0);
             let found = find(owner, handle);
-            let packed = found.as_ref().map_err(|s| *s).and_then(|(opened, _)| pack(&opened.object, shelf));
-            // 拿不成也关（文档「DuplicateHandle」的 DUPLICATE_CLOSE_SOURCE：不管成不成都关）。`found` 还拿着对象，等那边接好
+            let packed = found.as_ref().map_err(|s| *s).and_then(|lent| pack(&lent.opened.object, shelf));
+            // 拿不成也关（文档「DuplicateHandle」的 DUPLICATE_CLOSE_SOURCE：不管成不成都关）。`found` 还拿着对象和它的名字，等那边接好
             if close && found.is_ok() {
                 owner.close(handle);
             }
             match (&found, packed) {
-                (Ok((opened, flags)), Ok((carried, fd))) => {
-                    let body = Body::default().number(0).number(opened.access).flags(*flags).carried(&carried);
+                (Ok(lent), Ok((carried, fd))) => {
+                    let body = Body::default().number(0).number(lent.opened.access);
+                    let body = body.flags(lent.flags).carried(&carried);
                     send(line, &body.0, fd.as_ref().map(AsFd::as_fd))?;
                     receive(line)?.filter(|(body, _)| body == &[TAKEN]).map(drop).ok_or_else(garbled)
                 }
@@ -905,7 +912,7 @@ fn answer(line: &UnixStream, owner: &impl Owner, kind: u8, mut from: Fields, fd:
             let (access, flags, carried) = read().ok_or_else(garbled)?;
             reply(
                 unpack(carried, fd, shelf, access)
-                    .map(|object| owner.handles().insert_with(object, access, flags, None)),
+                    .map(|(object, name)| owner.handles().insert_with(object, access, flags, name)),
             )
         }
         CLOSE => {
@@ -939,7 +946,7 @@ fn answer(line: &UnixStream, owner: &impl Owner, kind: u8, mut from: Fields, fd:
             let (name, section, parcel) = read().ok_or_else(garbled)?;
             let section = match section.map(|(access, carried)| (access, unpack(carried, fd, shelf, access))) {
                 Some((_, Err(status))) => return reply(Err(status)),
-                Some((access, Ok(object))) => Some(Opened { object, access }),
+                Some((access, Ok((object, _)))) => Some(Opened { object, access }),
                 None => None,
             };
             let Outcome { status, high, error, answers } = owner.run(&name, parcel, section);
@@ -1094,12 +1101,13 @@ pub(crate) fn pipe_wait(mac: u32, name: &[u16], timeout: Option<Duration>) -> St
 }
 
 /// 别的进程要的句柄：-1 是这个进程自己（XD/their_pseudo_process）
-fn find(owner: &impl Owner, handle: Handle) -> Result<(Opened<Object<Mac>>, HandleFlags), Status> {
+fn find(owner: &impl Owner, handle: Handle) -> Result<Lent<Object<Mac>>, Status> {
     if handle == CURRENT_PROCESS {
         let object = Object::Process(Arc::new(MacProcess::This));
-        return Ok((Opened { object, access: PROCESS_ALL_ACCESS }, HandleFlags::default()));
+        let opened = Opened { object, access: PROCESS_ALL_ACCESS };
+        return Ok(Lent { opened, flags: HandleFlags::default(), name: None });
     }
-    owner.handles().describe(handle, |_, _| false).map(|found| (found.opened, found.flags))
+    owner.handles().lend(handle)
 }
 
 fn connect(mac: u32) -> io::Result<UnixStream> {
@@ -1249,18 +1257,14 @@ fn handle_in(mut answer: Fields) -> Result<Handle, Status> {
 }
 
 impl Elsewhere<Mac> for Peers {
-    fn take(
-        &self,
-        from: &MacProcess,
-        source: Handle,
-        close: bool,
-    ) -> Result<(Opened<Object<Mac>>, HandleFlags), Status> {
+    fn take(&self, from: &MacProcess, source: Handle, close: bool) -> Result<Lent<Object<Mac>>, Status> {
         let shelf = crate::shared::named().map(|shelf| shelf as &'static dyn Shelf);
         let body = Body::default().byte(TAKE).wide(source as u64).byte(close.into());
         self.ask(from, &body.0, None, |line, mut answer, fd| {
             let mut read = || Some((answer.number()?, answer.flags()?, answer.carried()?));
             let taken = read().ok_or(Status::UNSUCCESSFUL).and_then(|(access, flags, carried)| {
-                Ok((Opened { object: unpack(carried, fd, shelf, access)?, access }, flags))
+                let (object, name) = unpack(carried, fd, shelf, access)?;
+                Ok(Lent { opened: Opened { object, access }, flags, name })
             });
             // 接好了（或者接不了）：那边可以放手了
             let _ = send(line, &[TAKEN], None);
@@ -1555,7 +1559,7 @@ mod tests {
         let Some(Along::Fresh(fd)) = along else { panic!("要带着连接") };
         drop(object);
         finish(process);
-        let Object::Process(handed) = unpack(carried, Some(fd), None, PROCESS_ALL_ACCESS).unwrap() else {
+        let (Object::Process(handed), None) = unpack(carried, Some(fd), None, PROCESS_ALL_ACCESS).unwrap() else {
             panic!("是进程")
         };
         let exit_code = || base_nt::process::Process::exit_code(&*handed);

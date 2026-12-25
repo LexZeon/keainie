@@ -504,6 +504,10 @@ impl Event {
     pub fn is_shared(&self) -> bool {
         self.link.is_some() || self.moved.get().is_some()
     }
+    /// 共用的：是表里的哪一项
+    pub(crate) fn in_table(&self) -> Option<shared::Shared> {
+        self.link.as_ref().or_else(|| self.moved.get()?.link.as_ref()).map(shared::Shared::from)
+    }
     pub fn is_set(&self) -> bool {
         match self.set.load(Ordering::Acquire) {
             word if word & MOVED != 0 => self.moved.wait().is_set(),
@@ -687,6 +691,10 @@ impl Semaphore {
     pub fn is_shared(&self) -> bool {
         self.link.is_some() || self.moved.get().is_some()
     }
+    /// 共用的：是表里的哪一项
+    pub(crate) fn in_table(&self) -> Option<shared::Shared> {
+        self.link.as_ref().or_else(|| self.moved.get()?.link.as_ref()).map(shared::Shared::from)
+    }
     /// 要交给别的进程：搬到共享内存里（和 [`Event::share`] 一样）
     pub fn share(&self, shelf: &'static dyn Shelf) -> Option<shared::Shared> {
         let _gate = self.gate();
@@ -836,10 +844,25 @@ impl<H: Host> Clone for Object<H> {
 }
 
 impl<H: Host> Object<H> {
+    /// 几个进程共用的事件、信号量、互斥体、section 是表里的哪一项。别的种类、只在这个进程里的答 None
+    fn in_table(&self) -> Option<shared::Shared> {
+        match self {
+            Object::Event(event) => event.in_table(),
+            Object::Semaphore(semaphore) => semaphore.in_table(),
+            Object::Mutant(mutant) => mutant.in_table(),
+            Object::Section(section) => section.in_table(),
+            _ => None,
+        }
+    }
+
     /// 两个句柄指着的是不是同一个对象（NtQueryObject 的句柄个数，/basic_second_handle）。
-    /// 进程分别开的句柄各有一份，指着这个进程的都算同一个。
+    /// 进程分别开的句柄各有一份，指着这个进程的都算同一个；几个进程共用的，别的进程交过来的和自己按名字开的也各有一份，
+    /// 表里是同一项就是同一个（tools/nt-answers/names.c 的 `inherited_event_08`、`twice_given`）。
     pub fn same(&self, other: &Self) -> bool {
         use crate::process::Process;
+        if self.in_table().is_some_and(|mine| other.in_table() == Some(mine)) {
+            return true;
+        }
         match (self, other) {
             (Object::Event(a), Object::Event(b)) => Arc::ptr_eq(a, b),
             (Object::Semaphore(a), Object::Semaphore(b)) => Arc::ptr_eq(a, b),

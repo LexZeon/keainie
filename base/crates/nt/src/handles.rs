@@ -44,6 +44,15 @@ pub struct HandleFlags {
     pub protect: bool,
 }
 
+/// 要交给别的进程的一个句柄（[`Handles::lend`]、[`Handles::inheritable`]）、从别的进程拿来的（[`crate::duplicate::Elsewhere::take`]）：
+/// 对象和权限、标志，还有它占着的名字。那边接好以前一直拿着：不然这边先关掉源句柄，名字会断一下，别的进程正好在找就找不到了
+#[derive(Debug, Clone)]
+pub struct Lent<T> {
+    pub opened: Opened<T>,
+    pub flags: HandleFlags,
+    pub name: Option<Arc<NameHold>>,
+}
+
 /// [`Handles::describe`] 查到的：对象和权限、两个标志、这个进程里有几个句柄指着同一个对象。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Described<T> {
@@ -57,6 +66,12 @@ struct Entry<T> {
     flags: HandleFlags,
     /// 有名字的对象才有。只拿着、复制句柄时跟着走，不读
     name: Option<Arc<NameHold>>,
+}
+
+impl<T: Clone> Entry<T> {
+    fn lent(&self) -> Lent<T> {
+        Lent { opened: self.opened.clone(), flags: self.flags, name: self.name.clone() }
+    }
 }
 
 struct Slots<T> {
@@ -154,7 +169,8 @@ impl<T: Clone> Handles<T> {
     /// 子进程从父进程继承来的句柄，放在父进程那边同一个号码上（文档「Handle Inheritance」：
     /// 「same value and access privileges」）。要在子进程开别的句柄以前放；号码已经有人用、不是句柄的号码，答 INVALID_HANDLE。
     /// 前面空出来的号码之后新开的句柄从小到大补上。
-    pub fn insert_at(&self, handle: Handle, object: T, access: u32, flags: HandleFlags) -> Result<(), Status> {
+    /// 有名字的对象，子进程的句柄也占着名字：父进程的都关了，按名字照样找得到（tools/nt-answers/names.c 的 `inherited_*`）。
+    pub fn insert_at(&self, handle: Handle, lent: Lent<T>) -> Result<(), Status> {
         // 子进程照父进程的表放，表本身不会大到这样；挡住乱给的大号码，不一下子要一大块内存
         const MOST: usize = 1 << 20;
         let i = index(handle).filter(|_| handle & 3 == 0).ok_or(Status::INVALID_HANDLE)?;
@@ -173,18 +189,26 @@ impl<T: Clone> Handles<T> {
         slots.free.retain(|&free| free != i);
         // 新开的句柄从 free 的末尾拿：倒着排，先拿小的
         slots.free.sort_unstable_by(|a, b| b.cmp(a));
-        slots.entries[i] = Some(Entry { opened: Opened { object, access }, flags, name: None });
+        let Lent { opened, flags, name } = lent;
+        slots.entries[i] = Some(Entry { opened, flags, name });
         Ok(())
     }
 
     /// 标了继承的句柄（文档「Handle Inheritance」：只有这些交给子进程），带着号码、权限和标志，按号码从小到大。
-    pub fn inheritable(&self) -> Vec<(Handle, Opened<T>, HandleFlags)> {
+    pub fn inheritable(&self) -> Vec<(Handle, Lent<T>)> {
         let slots = self.lock();
         let kept = slots.entries.iter().enumerate().filter_map(|(i, entry)| {
             let entry = entry.as_ref().filter(|e| e.flags.inherit)?;
-            Some(((i as Handle + 1) << 2, entry.opened.clone(), entry.flags))
+            Some(((i as Handle + 1) << 2, entry.lent()))
         });
         kept.collect()
+    }
+
+    /// 查一个真句柄，连同它的标志、它占着的名字：要交给别的进程的，那边接好了再丢（[`Lent`]）
+    pub fn lend(&self, handle: Handle) -> Result<Lent<T>, Status> {
+        let slots = self.lock();
+        let entry = index(handle).and_then(|i| slots.entries.get(i)?.as_ref());
+        entry.map(Entry::lent).ok_or(Status::INVALID_HANDLE)
     }
 
     /// 现在开着的句柄，从小到大（`NtQueryInformationProcess` 第 58 类，HT/table_shape）。

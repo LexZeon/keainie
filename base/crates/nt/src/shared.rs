@@ -588,6 +588,37 @@ pub(crate) mod tests {
         assert_eq!([users(0), users(1)], [vec![2], vec![2]]);
     }
 
+    // tools/nt-answers/names.c 的 `twice_given`：别的进程交过来一份、按名字又开一份，是同一个；用一份拿、用另一份放，
+    // 线程就不再记着它，两份都关了这一项空得出来。没交过的、交过去又交回来的也认得出
+    #[test]
+    fn two_copies_of_one_record_are_the_same_object() {
+        type Object = crate::Object<crate::bare::Bare<crate::bare::NoProcess>>;
+        let store: &'static Store = Box::leak(Box::default());
+        let shelf = FakeShelf::leak(1, store);
+        let thread = Arc::new(crate::thread::Thread::new(0));
+        thread.register();
+        thread.started();
+        let entered = thread.enter();
+        // 句柄（holder）都开着
+        let records = [(); 2].map(|()| shelf.create(1, &[7], false, crate::Mutant::fresh()).unwrap().0);
+        let [first, second] = records.each_ref().map(crate::Mutant::shared);
+        assert!(Object::Mutant(first.clone()).same(&Object::Mutant(second.clone())));
+        assert_eq!((first.take(), second.take()), (Some(false), Some(false)));
+        assert_eq!((second.release(), second.release()), (Ok(-1), Ok(0)));
+        drop((first, second, records));
+        assert!(store.records.lock().unwrap()[0].users.lock().unwrap().is_empty(), "线程还记着放掉了的");
+        drop(entered);
+        thread.exit(0);
+
+        let (mine, other) = (Arc::new(crate::Event::new(false, false)), Arc::new(crate::Event::new(false, false)));
+        assert!(!Object::Event(mine.clone()).same(&Object::Event(other.clone())));
+        let back = shelf.adopt(mine.share(shelf).unwrap().index, mine.share(shelf).unwrap().serial).unwrap();
+        let back = Object::Event(Arc::new(crate::Event::shared(&back)));
+        assert!(back.same(&Object::Event(mine)));
+        other.share(shelf).unwrap();
+        assert!(!back.same(&Object::Event(other)));
+    }
+
     // 同时全都要：搬走了的几个，和没搬的一起拿
     #[test]
     fn waiting_for_all_sees_moved_objects() {

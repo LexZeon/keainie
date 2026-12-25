@@ -13,7 +13,7 @@ use crate::files::{self, MacFile};
 use crate::load::{self, Error};
 use crate::pages::MacPages;
 use crate::thread::{Process, Thread};
-use base_nt::handles::{Handle, HandleFlags, Opened};
+use base_nt::handles::{Handle, HandleFlags, Lent, Opened};
 use base_nt::process::{self, mac_exit_code, ThisProcess};
 use base_nt::remote::{Outcome, Parcel};
 use base_nt::start::Start;
@@ -290,8 +290,8 @@ fn place_inherited(
     let shelf = crate::shared::named().map(|shelf| shelf as _);
     for Inherited { handle, access, protect, what } in inherited {
         let fd = if what.has_fd() { fds.next() } else { None };
-        let object = match crate::peer::unpack(what, fd, shelf, access) {
-            Ok(object) => object,
+        let (object, name) = match crate::peer::unpack(what, fd, shelf, access) {
+            Ok(unpacked) => unpacked,
             // 接不了的说一句、跳过：为一个句柄整个进程开不成，比少一个句柄糟
             Err(status) => {
                 eprintln!("底座：父进程交过来的句柄 {handle:#x} 接不了（{:08X}），这里没有它", status.0);
@@ -299,7 +299,8 @@ fn place_inherited(
             }
         };
         let flags = HandleFlags { inherit: true, protect };
-        calls.handles.insert_at(handle as Handle, object, access, flags).map_err(Error::Status)?;
+        let lent = Lent { opened: Opened { object, access }, flags, name };
+        calls.handles.insert_at(handle as Handle, lent).map_err(Error::Status)?;
         placed.push(handle as Handle);
     }
     Ok(placed)
@@ -615,9 +616,9 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     base_nt::thread::ids_from(crate::shared::thread_ids);
     // 子进程用同一个 ntdll.dll（ADR 0211）
     calls.set_process_spawn(Box::new(move |exe, mut launch, inheritable, into| {
-        // `inheritable` 拿着这些对象，一直到子进程装好、自己也接过去了
+        // `inheritable` 拿着这些对象和它们的名字，一直到子进程装好、自己也接过去了
         let (mut fds, shelf) = (Vec::new(), crate::shared::named().map(|shelf| shelf as _));
-        for (handle, opened, flags) in &inheritable {
+        for (handle, Lent { opened, flags, .. }) in &inheritable {
             let (what, fd) = match crate::peer::pack(&opened.object, shelf) {
                 Ok(packed) => packed,
                 // 这一种还交不过去：子进程里没有这个句柄，照旧开

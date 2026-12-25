@@ -761,6 +761,59 @@ mod tests {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
+    /// 从别的进程接过来的句柄（继承的、DuplicateHandle 给的）也占着名字：交的那边关了，第三个进程照样打开得了、建不出第二个；
+    /// 接的这边也关了才没（tools/nt-answers/names.c 的 `inherited_third`、`given_*`）
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn a_handed_over_handle_keeps_the_name() {
+        use crate::run::Mac;
+        use base_nt::handles::Handles;
+        use base_nt::names::{Kind, Name, Names};
+        use base_nt::{Event, Mutant, Object, Semaphore, Status};
+        type Tree = (Names<Mac>, Handles<Object<Mac>>, &'static Named);
+        type Made = (Kind, u32, fn() -> Object<Mac>);
+        let _one = super::super::tests::ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, first) = table("named-handed");
+        let shelves = [shelf(first), shelf(Shared::open(&path).unwrap()), shelf(Shared::open(&path).unwrap())];
+        let trees = shelves.map(|shelf| -> Tree { (Names::default(), Handles::default(), shelf) });
+        trees.iter().for_each(|tree| tree.0.share_with(tree.2));
+        let [a, b, c] = &trees;
+        let name = Name::absolute("\\BaseNamedObjects\\handed", 0);
+        let kinds: [Made; 4] = [
+            (Kind::Event, 0x1f_0003, || Object::Event(Arc::new(Event::new(false, false)))),
+            (Kind::Event, 0x1f_0003, || Object::Event(Arc::new(Event::new(true, true)))),
+            (Kind::Semaphore, 0x1f_0003, || Object::Semaphore(Arc::new(Semaphore::new(1, 2).unwrap()))),
+            (Kind::Mutant, 0x1f_0001, || Object::Mutant(Mutant::new(false))),
+        ];
+        for (kind, all, new) in kinds {
+            let (made, _) = a.0.insert(&a.1, &name, new(), all).unwrap();
+            let lent = a.1.lend(made).unwrap();
+            let (carried, fd) = crate::peer::pack(&lent.opened.object, Some(a.2)).unwrap();
+            assert!(fd.is_none());
+            let (object, hold) = crate::peer::unpack(carried, None, Some(b.2), all).unwrap();
+            let taken = b.1.insert_with(object, all, Default::default(), hold);
+            drop(lent);
+            a.1.close(made);
+            // 建它的都关了：第三个进程、建它的那个，按名字都还找得到，建不出第二个
+            for tree in [a, c] {
+                let opened = tree.0.open(&tree.1, &name, kind, all).unwrap();
+                tree.1.close(opened);
+                let again = tree.0.insert(&tree.1, &name, new(), all);
+                assert_eq!(again.err(), Some(Status::OBJECT_NAME_COLLISION), "{kind:?}");
+            }
+            // 接的这边按名字再开一次：和接过来的是同一个
+            let opened = b.0.open(&b.1, &name, kind, all).unwrap();
+            let [taken_object, opened_object] = [taken, opened].map(|handle| b.1.get(handle).unwrap().object);
+            assert!(taken_object.same(&opened_object), "{kind:?}");
+            drop((taken_object, opened_object));
+            b.1.close(opened);
+            assert!(c.0.open(&c.1, &name, kind, all).map(|handle| c.1.close(handle)).is_ok());
+            b.1.close(taken);
+            assert_eq!(c.0.open(&c.1, &name, kind, all).err(), Some(Status::OBJECT_NAME_NOT_FOUND), "{kind:?}");
+        }
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
     /// 程序建的目录、链接几个进程都看得见（NtCreateDirectoryObject/xp_child_sees）：里头的名字也是共用的；目录都关了再建一个同名的，
     /// 里头是空的（/anew_is_empty）；目录、链接的名字总不分大小写（/again_case），里头的事件照标志（/event_case）
     #[test]
