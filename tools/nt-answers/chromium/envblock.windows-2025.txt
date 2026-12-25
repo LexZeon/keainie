@@ -1,0 +1,42 @@
+EV/user 1
+EV/one LIB=user
+EV/one LIBPATH=machine;user
+EV/one NIE_A=[%NIE_Z%][plain]
+EV/one NIE_BOTH=user(machine)
+EV/one nie_case=user
+EV/one NIE_EXP={SystemRoot}\exp
+EV/one NIE_HALF=%NIE_NO_SUCH{SystemRoot}|%{SystemRoot}%|%SystemRoot
+EV/one NIE_LIBPATH=machine
+EV/one NIE_NONE=%NIE_NO_SUCH%/%/%%
+EV/one NIE_PERSON=%USERPROFILE%|%APPDATA%|{SystemRoot}\TEMP|SYSTEM
+EV/one NIE_PLAIN=plain
+EV/one NIE_SZ=%SystemRoot%\sz
+EV/one NIE_THREE=volatile
+EV/one NIE_USER={SystemRoot}\exp|{USERPROFILE}|%NIE_VOL%|C:\Users\RUNNER~1\AppData\Local\Temp
+EV/one NIE_USER_SZ=%NIE_EXP%
+EV/one NIE_VOL={SystemRoot}\exp|{USERPROFILE}|%NIE_VOL%|C:\Users\RUNNER~1\AppData\Local\Temp+plain
+EV/one NIE_Z=<[%NIE_Z%][plain]><plain>
+EV/one OS2LIBPATH=machine;user
+EV/user Path 接在后面=1 前面是分号=1 C:\nie user;{SystemRoot}\exp
+EV/one PSModulePath2=user
+EV/machine 1
+EV/one LIB=machine
+EV/one LIBPATH=machine
+EV/one NIE_A=[%NIE_Z%][plain]
+EV/one NIE_BOTH=machine
+EV/one nie_case=machine
+EV/one NIE_EXP={SystemRoot}\exp
+EV/one NIE_GONE=machine
+EV/one NIE_GONE2=machine
+EV/one NIE_HALF=%NIE_NO_SUCH{SystemRoot}|%{SystemRoot}%|%SystemRoot
+EV/one NIE_LIBPATH=machine
+EV/one NIE_NONE=%NIE_NO_SUCH%/%/%%
+EV/one NIE_PERSON=%USERPROFILE%|%APPDATA%|{SystemRoot}\TEMP|SYSTEM
+EV/one NIE_PLAIN=plain
+EV/one NIE_SZ=%SystemRoot%\sz
+EV/one NIE_THREE=machine
+EV/one NIE_Z=<[%NIE_Z%][plain]><plain>
+EV/one OS2LIBPATH=machine
+EV/machine Path 接在后面=0 前面是分号=0
+EV/one PSModulePath2=machine
+EV/done

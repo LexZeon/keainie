@@ -425,6 +425,20 @@ fn place_gdi(calls: &Calls<Mac, Current>, peb: u64) -> Result<(), Error> {
     }
 }
 
+/// 登记项里写着的环境变量摆进 `start`（[`base_nt::start::environment_with`]）；三把键一把都没有时答 None
+fn kept_environment(registry: &Registry, user: &str, start: &[String]) -> Option<Vec<String>> {
+    registry.fresh();
+    let read = |path: String| Some(registry.open(None, &path.encode_utf16().collect::<Vec<_>>(), 0).ok()?.texts());
+    let machine = read(r"\REGISTRY\MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager\Environment".into());
+    let person = read(format!(r"\REGISTRY\USER\{user}\Environment"));
+    let volatile = read(format!(r"\REGISTRY\USER\{user}\Volatile Environment"));
+    if machine.is_none() && person.is_none() && volatile.is_none() {
+        return None;
+    }
+    let of = |table: Option<Vec<_>>| table.unwrap_or_default();
+    Some(base_nt::start::environment_with(start.to_vec(), &of(machine), &of(person), &of(volatile)))
+}
+
 /// 32 位的进程数据块里 `at` 那一格写上低处的地址 `value`；不是 32 位程序的不用写
 fn patch_narrow_peb(calls: &Calls<Mac, Current>, peb: u64, at: usize, value: u64) -> Result<(), base_nt::Status> {
     if !base_nt::wow::is_on() {
@@ -691,10 +705,14 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     // 新老程序（ADR 0285）：系统度量、窗口框、SystemParametersInfo 跟着变
     base_nt::metrics::set_subsystem_version(image.subsystem_version.0);
     place_gdi(&calls, process.peb() as u64)?;
+    // 从 Mac 这边开的第一个：装过的软件往环境里加的（登记项里写着）也算上；子进程的由开它的给
+    let kept =
+        if crate::child::is_child() { None } else { kept_environment(&calls.registry, &user, start.environment) };
+    let environment = kept.as_deref().unwrap_or(start.environment);
     // 32 位进程的环境变量是另一套说法；32 位程序开的 64 位子进程，换回来
     let environment = match narrow {
-        true => base_nt::wow::environment(start.environment),
-        false => base_nt::wow::native_environment(start.environment),
+        true => base_nt::wow::environment(environment),
+        false => base_nt::wow::native_environment(environment),
     };
     let start = Start { environment: &environment, ..start };
     process.set_start(&start, module.base() as *const u8, (image.stack_reserve, image.stack_commit))?;

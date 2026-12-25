@@ -768,6 +768,17 @@ impl Key {
         Ok((value.kind, value.data.clone()))
     }
 
+    /// 所有是文字的值（REG_SZ、REG_EXPAND_SZ），照写下的次序：名字、种类、内容
+    pub fn texts(&self) -> Vec<(String, u32, String)> {
+        let text = |data: &[u8]| {
+            let units: Vec<u16> = data.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes(*b)).collect();
+            String::from_utf16_lossy(units.split(|&unit| unit == 0).next().unwrap_or(&[]))
+        };
+        let me = lock(self);
+        let texts = me.values.iter().filter(|v| matches!(v.kind, 1 | 2));
+        texts.map(|v| (String::from_utf16_lossy(&v.name), v.kind, text(&v.data))).collect()
+    }
+
     /// 改最后写的时间（`NtSetInformationKey/time_now`）
     fn set_written(&self, time: u64) -> Result<(), Status> {
         let mut me = lock(self);

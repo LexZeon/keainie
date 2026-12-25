@@ -365,6 +365,101 @@ pub fn default_environment(machine: &crate::info::Machine, vendor: &str, compute
     .collect()
 }
 
+/// 起始环境里认人的那几个：摆机器的那一份时还没有它们（envblock 的 `NIE_PERSON`），摆完再放上。`TEMP`、`TMP` 不在里面：
+/// 用户自己那一把里没写就是机器的（同一行）
+const PERSONAL: [&str; 9] = [
+    "APPDATA",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "LOCALAPPDATA",
+    "LOGONSERVER",
+    "USERDOMAIN",
+    "USERDOMAIN_ROAMINGPROFILE",
+    "USERNAME",
+    "USERPROFILE",
+];
+
+/// 登记项里的环境变量：名字、种类（REG_SZ、REG_EXPAND_SZ）、内容，照登记项里的次序
+pub type Variables = [(String, u32, String)];
+
+/// 装上软件以后新开的程序的环境：安装包把自己的文件夹加进 `PATH`、写自己的变量，写的都是登记项
+/// （文档「Environment Variables」）。从 [`default_environment`] 起，先摆机器的（`HKLM\SYSTEM\CurrentControlSet\Control\Session
+/// Manager\Environment`），再用户的（`HKCU\Environment`），再这次登录的（`HKCU\Volatile Environment`）。
+///
+/// 规矩照真 Windows 2025 的 `CreateEnvironmentBlock`（`tools/nt-answers/chromium/envblock.windows-2025.txt`）：每一把先摆 REG_SZ 的、
+/// 原样；再摆 REG_EXPAND_SZ 的，照次序一个个展开，只展开一遍，还没有的名字原样留着；后来的盖掉先来的，名字照先来的写法；
+/// 后来的写成空的就是不要了；`Path`、`LIBPATH`、`OS2LIBPATH` 不盖，用分号接在后面。最后按名字排。
+pub fn environment_with(
+    start: Vec<String>,
+    machine: &Variables,
+    user: &Variables,
+    volatile: &Variables,
+) -> Vec<String> {
+    let split = |line: String| line.split_once('=').map(|(name, value)| (name.to_string(), value.to_string()));
+    let personal = |name: &str| PERSONAL.iter().any(|p| p.eq_ignore_ascii_case(name));
+    let (person, mut all): (Vec<_>, Vec<_>) = start.into_iter().filter_map(split).partition(|(name, _)| personal(name));
+    lay_variables(&mut all, machine, false);
+    // 机器那一份里也写着 USERNAME（SYSTEM），认人的盖过它
+    all.retain(|(name, _)| !person.iter().any(|(p, _)| same_variable(p, name)));
+    all.extend(person);
+    lay_variables(&mut all, user, true);
+    lay_variables(&mut all, volatile, true);
+    all.sort_by_cached_key(|(name, _)| name.to_uppercase());
+    all.into_iter().map(|(name, value)| format!("{name}={value}")).collect()
+}
+
+fn same_variable(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b) || a.to_uppercase() == b.to_uppercase()
+}
+
+/// 摆一把键里的。`join`：几个找文件的变量接在后面，不盖掉
+fn lay_variables(all: &mut Vec<(String, String)>, from: &Variables, join: bool) {
+    const PLAIN: u32 = 1;
+    for plain in [true, false] {
+        for (name, kind, text) in from.iter().filter(|v| (v.1 == PLAIN) == plain && !v.0.is_empty()) {
+            let text = if *kind == PLAIN { text.clone() } else { expanded(text, all) };
+            let at = all.iter().position(|(n, _)| same_variable(n, name));
+            let joins = join && ["PATH", "LIBPATH", "OS2LIBPATH"].iter().any(|n| n.eq_ignore_ascii_case(name));
+            match at {
+                Some(at) if text.is_empty() && !joins => drop(all.remove(at)),
+                Some(at) if joins && !all[at].1.is_empty() => {
+                    if !text.is_empty() {
+                        let old = &mut all[at].1;
+                        if !old.ends_with(';') {
+                            old.push(';');
+                        }
+                        old.push_str(&text);
+                    }
+                }
+                Some(at) => all[at].1 = text,
+                None if text.is_empty() => {}
+                None => all.push((name.clone(), text)),
+            }
+        }
+    }
+}
+
+/// `%名字%` 换成它的值，没有这个名字的原样留着（文档「ExpandEnvironmentStringsW」）
+fn expanded(text: &str, all: &[(String, String)]) -> String {
+    let (mut out, mut rest) = (String::new(), text);
+    while let Some(at) = rest.find('%') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let Some(end) = rest[1..].find('%').map(|e| e + 1) else { break };
+        match all.iter().find(|(name, _)| same_variable(name, &rest[1..end])) {
+            Some((_, value)) => {
+                out.push_str(value);
+                rest = &rest[end + 1..];
+            }
+            None => {
+                out.push_str(&rest[..end]);
+                rest = &rest[end..];
+            }
+        }
+    }
+    out + rest
+}
+
 /// 起始环境里提到的、C: 盘上要先建好的文件夹（ADR 0215），从盘的根算起、用反斜杠分段。
 /// 用户文件夹里游戏放存档的那几个也先建好（ADR 0257）：真 Windows 上它们本来就在，`SHGetKnownFolderPath`、`SHGetFolderPathW`
 /// 不带「建」的标志问，不在就答 0x80070002（小游戏题的 `folder_*`）。文档「KNOWNFOLDERID」写了默认放在 %USERPROFILE% 下哪一层
@@ -581,6 +676,85 @@ mod tests {
         let block = start.lay_out(0).unwrap();
         let at = |at: usize| u64::from_le_bytes(block[at..at + 8].try_into().unwrap()) as usize;
         assert_eq!((at(ENVIRONMENT_SIZE), &block[at(ENVIRONMENT)..][..4]), (4, &[0; 4][..]));
+    }
+
+    /// 装上软件以后新开的程序的环境：和 `envblock.c` 写同样的几个值，逐行对真 Windows 2025 的 `CreateEnvironmentBlock`
+    #[test]
+    fn environment_from_the_registry_is_like_windows() {
+        let machine: &[(&str, u32, &str)] = &[
+            (r"NIE_SZ", 1, r"%SystemRoot%\sz"),
+            (r"NIE_EXP", 2, r"%SystemRoot%\exp"),
+            (r"NIE_A", 2, r"[%NIE_Z%][%NIE_PLAIN%]"),
+            (r"NIE_Z", 2, r"<%NIE_A%><%NIE_PLAIN%>"),
+            (r"NIE_PLAIN", 1, r"plain"),
+            (r"NIE_NONE", 2, r"%NIE_NO_SUCH%/%/%%"),
+            (r"NIE_HALF", 2, r"%NIE_NO_SUCH%SystemRoot%|%%SystemRoot%%|%SystemRoot"),
+            (r"NIE_PERSON", 2, r"%USERPROFILE%|%APPDATA%|%TEMP%|%USERNAME%"),
+            (r"NIE_EMPTY", 1, r""),
+            (r"NIE_BOTH", 1, r"machine"),
+            (r"NIE_THREE", 1, r"machine"),
+            (r"NIE_GONE", 1, r"machine"),
+            (r"nie_case", 1, r"machine"),
+            (r"NIE_LIBPATH", 1, r"machine"),
+            (r"LIBPATH", 1, r"machine"),
+            (r"OS2LIBPATH", 1, r"machine"),
+            (r"LIB", 1, r"machine"),
+            (r"PSModulePath2", 1, r"machine"),
+            (r"NIE_GONE2", 1, r"machine"),
+        ];
+        let user: &[(&str, u32, &str)] = &[
+            (r"NIE_BOTH", 2, r"user(%NIE_BOTH%)"),
+            (r"NIE_THREE", 1, r"user"),
+            (r"NIE_GONE", 1, r""),
+            (r"NIE_CASE", 1, r"user"),
+            (r"NIE_GONE2", 2, r""),
+            (r"NIE_USER", 2, r"%NIE_EXP%|%USERPROFILE%|%NIE_VOL%|%TEMP%"),
+            (r"NIE_USER_SZ", 1, r"%NIE_EXP%"),
+            (r"Path", 2, r"C:\nie user;%NIE_EXP%"),
+            (r"LIBPATH", 1, r"user"),
+            (r"OS2LIBPATH", 1, r"user"),
+            (r"LIB", 1, r"user"),
+            (r"PSModulePath2", 1, r"user"),
+        ];
+        let volatile: &[(&str, u32, &str)] =
+            &[(r"NIE_THREE", 1, r"volatile"), (r"NIE_VOL", 2, r"%NIE_USER%+%NIE_PLAIN%")];
+        let owned = |table: &[(&str, u32, &str)]| -> Vec<(String, u32, String)> {
+            table.iter().map(|(name, kind, text)| (name.to_string(), *kind, text.to_string())).collect()
+        };
+        let line = |text: &str| text.to_string();
+        // 那台机器自己原来就有的几个（认人的名字、机器的 TEMP 和 USERNAME）
+        let start = vec![
+            line(r"SystemRoot=C:\Windows"),
+            line(r"USERPROFILE=C:\Users\me"),
+            line("USERNAME=me"),
+            line(r"Path=C:\Windows"),
+        ];
+        let mut machine = owned(machine);
+        machine.insert(0, (line("USERNAME"), 1, line("SYSTEM")));
+        machine.insert(0, (line("TEMP"), 2, line(r"%SystemRoot%\TEMP")));
+        let mut user = owned(user);
+        user.insert(0, (line("TEMP"), 2, line(r"%USERPROFILE%\Temp")));
+        let got = environment_with(start.clone(), &machine, &user, &owned(volatile));
+        let tidy = |text: &str| text.replace(r"C:\Windows", "{SystemRoot}").replace(r"C:\Users\me", "{USERPROFILE}");
+        let real = include_str!("../../../../tools/nt-answers/chromium/envblock.windows-2025.txt");
+        let real = real
+            .split("EV/machine 1")
+            .next()
+            .unwrap()
+            .replace(r"C:\Users\RUNNER~1\AppData\Local\Temp", r"{USERPROFILE}\Temp");
+        let want: Vec<&str> = real.lines().filter_map(|l| l.strip_prefix("EV/one ")).collect();
+        let own = |l: &&str| !["SystemRoot=", "USER", "TEMP=", "Path="].iter().any(|n| l.starts_with(n));
+        assert_eq!(
+            got.iter().map(|l| tidy(l)).collect::<Vec<_>>().iter().map(String::as_str).filter(own).collect::<Vec<_>>(),
+            want
+        );
+        // Path 接在后面，用户的不盖掉机器的
+        assert!(got.contains(&line(r"Path=C:\Windows;C:\nie user;C:\Windows\exp")), "{got:?}");
+        assert!(got.contains(&line("USERNAME=me")) && got.contains(&line(r"TEMP=C:\Users\me\Temp")), "{got:?}");
+        // 什么都没写：和原来一样，只是排过
+        let mut sorted = start.clone();
+        sorted.sort_by_key(|l| l.to_uppercase());
+        assert_eq!(environment_with(start, &[], &[], &[]), sorted);
     }
 
     /// 第一个进程的起始环境（ADR 0215）：照第四十四批真 Windows 的默认环境（q_env.h 的 env_default_*）
