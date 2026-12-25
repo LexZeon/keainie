@@ -7416,7 +7416,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 看得见的子窗口（换进来的弹窗也是，`Window/out_popup_in`）变了（真 Windows 的 `Window/scroll_set_grows`、`scroll_extra_show`、`scroll_extra_hide`）：
             // 子窗口自己的边框、背景都留到它的 WM_PAINT 里（[`base_nt::paint::Update::frame`]），父窗口、兄弟露出来的要重画
             // （[`Calls::uncover`]），动手的那条线程当场擦（[`Calls::paint_bare`]）
-            let mut exposed = self.uncover(hwnd, self.child_change(p, done), hwnd);
+            let mut exposed = self.uncover(hwnd, self.child_change(p, done), done.before.as_deref(), hwnd);
             if visible && changed {
                 let own = owe();
                 // 父窗口带 WS_CLIPCHILDREN 的，它也当场画（`MoveKidClip/clean_plain_grow`）；刚显示的照样留着（`Window/thr_uncover_shown`）

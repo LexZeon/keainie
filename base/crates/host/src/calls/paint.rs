@@ -547,16 +547,31 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 子窗口 `hwnd` 照 `change` 变了：父窗口、兄弟窗口露出来的（[`base_nt::paint::Change::bare`]）要重画、要擦，兄弟的边框也要画；
     /// `but` 这个子窗口不管（多半是它自己）。答动手的那条线程要当场画的（[`Calls::paint_bare`]），头一个是父窗口
-    pub(super) fn uncover(&self, hwnd: u32, change: base_nt::paint::Change, but: u32) -> Vec<u32> {
+    pub(super) fn uncover(
+        &self,
+        hwnd: u32,
+        change: base_nt::paint::Change,
+        before: Option<&[u32]>,
+        but: u32,
+    ) -> Vec<u32> {
         use base_nt::window::WS_CLIPCHILDREN;
         let parent = self.windows.with(u64::from(hwnd), |w| w.parent).unwrap_or(0);
         let Some(clips) = self.windows.with(u64::from(parent), |w| w.style & WS_CLIPCHILDREN != 0) else {
             return Vec::new();
         };
-        // 它带 WS_CLIPSIBLINGS 的才要看上面的兄弟
-        let places = [&change.was, &change.now].into_iter().filter(|place| change.clips && !place.is_empty());
-        let above = places.flat_map(|place| self.windows.children_near(parent, &place.bounds(), Some(hwnd)));
-        let above: Vec<Region> = above.map(|child| child.extent()).collect();
+        // 它带 WS_CLIPSIBLINGS 的才要看上面的兄弟：旧地方看换次序以前的，新地方看现在的
+        let above = |place: &Region, before: Option<&[u32]>| -> Vec<Region> {
+            if !change.clips || place.is_empty() {
+                return Vec::new();
+            }
+            let mut near = self.windows.children_near(parent, &place.bounds(), before.map_or(Some(hwnd), |_| None));
+            if let Some(before) = before {
+                let over = &before[..before.iter().position(|&h| h == hwnd).unwrap_or(0)];
+                near.retain(|child| over.contains(&child.hwnd));
+            }
+            near.iter().map(|child| child.extent()).collect()
+        };
+        let above = (above(&change.was, before), above(&change.now, None));
         let mut at_once = Vec::new();
         self.expose(parent, change.bare(clips, above), but, Edge::Own, Some(&mut at_once));
         at_once

@@ -93,16 +93,18 @@ pub struct Change {
 
 impl Change {
     /// 父窗口里哪一块要重画（真 Windows 2025 的 `Window/thr_uncover_*`）：以前占的、现在占的，去掉照搬过来的。
-    /// 它带 WS_CLIPSIBLINGS 的，上面的兄弟 `above` 占着的本来就没它的份，也去掉；父窗口又带 WS_CLIPCHILDREN（`parent_clips`）的，
-    /// 现在占的归它自己画
-    pub fn bare(&self, parent_clips: bool, above: Vec<Region>) -> Region {
-        let both = self.was.combine(&self.now, RGN_OR).unwrap_or_default();
-        let mut away = vec![self.kept.clone()];
-        if self.clips {
-            away.extend(above);
-            away.extend(parent_clips.then(|| self.now.clone()));
-        }
-        both.combine(&Region::union_all(away), RGN_DIFF).unwrap_or_default()
+    /// 它带 WS_CLIPSIBLINGS 的，上面的兄弟占着的本来就没它的份，也去掉——`above` 头一个是以前在它上面的（只管旧地方），第二个是
+    /// 现在在它上面的（只管新地方）：一次既换次序又挪的，两边不一样（`Order/*`，tools/nt-answers/repaint.c）。
+    /// 父窗口又带 WS_CLIPCHILDREN（`parent_clips`）的，现在看得见的归它自己画
+    pub fn bare(&self, parent_clips: bool, above: (Vec<Region>, Vec<Region>)) -> Region {
+        let seen = |place: &Region, above: Vec<Region>| {
+            let above = if self.clips { Region::union_all(above) } else { Region::empty() };
+            place.combine(&above, RGN_DIFF).unwrap_or_default()
+        };
+        let (was, now) = (seen(&self.was, above.0), seen(&self.now, above.1));
+        let own = if self.clips && parent_clips { now.clone() } else { Region::empty() };
+        let away = own.combine(&self.kept, RGN_OR).unwrap_or_default();
+        was.combine(&now, RGN_OR).and_then(|both| both.combine(&away, RGN_DIFF)).unwrap_or_default()
     }
 }
 
@@ -797,7 +799,8 @@ mod tests {
         let bare = |was, now, kept, clips, parent_clips, above: &[Rect]| {
             let [was, now, kept] = [was, now, kept].map(|r: Option<Rect>| r.map(Region::rect).unwrap_or_default());
             let above = above.iter().map(|r| Region::rect(*r)).collect();
-            Change { was, now, kept, clips }.bare(parent_clips, above).rects().to_vec()
+            let change = Change { was, now, kept, clips };
+            change.bare(parent_clips, (above, vec![])).rects().to_vec()
         };
         let beside = [rect(10, 20, 110, 50), rect(10, 50, 60, 100)];
         assert_eq!(bare(Some(cover), None, None, true, true, &[]), [cover], "thr_uncover_hide");
@@ -813,6 +816,21 @@ mod tests {
         let (wide, narrow) = (rect(10, 20, 130, 100), rect(10, 20, 80, 100));
         assert_eq!(bare(Some(cover), Some(wide), Some(cover), true, false, &[]), [rect(110, 20, 130, 100)], "变大");
         assert_eq!(bare(Some(cover), Some(narrow), Some(narrow), true, true, &[]), [rect(80, 20, 110, 100)], "变小");
+
+        // 换到底下又挪：旧地方上面没有兄弟，盖住的兄弟要画；提到最上面又挪：旧地方被兄弟盖着的不画（`Order/bottom_move`、`top_away`）
+        let far = Region::rect(rect(200, 200, 300, 280));
+        let change = Change { was: Region::rect(cover), now: far.clone(), kept: far, clips: true };
+        let over = || vec![Region::rect(sibling)];
+        assert_eq!(change.bare(false, (vec![], over())).rects(), [cover]);
+        assert_eq!(change.bare(false, (over(), vec![])).rects(), beside);
+        // 新地方被兄弟盖着的，父窗口带 WS_CLIPCHILDREN 也归不了它自己（`Order/bottom_near_clip`）
+        let near = Region::rect(rect(20, 20, 120, 100));
+        let kept = near.combine(&Region::rect(sibling), RGN_DIFF).unwrap();
+        let change = Change { was: Region::rect(cover), now: near, kept, clips: true };
+        assert_eq!(
+            change.bare(true, (vec![], over())).rects(),
+            [rect(10, 20, 20, 50), rect(10, 50, 20, 100), rect(60, 50, 110, 100)]
+        );
     }
 
     /// `thr_uncover_two`、`thr_uncover_two_open`、`thr_uncover_plain`：带 WS_CLIPCHILDREN 的，上面带 WS_CLIPSIBLINGS 的子窗口先拿走
@@ -846,8 +864,8 @@ mod tests {
         let client = Region::rect(rect(1, 1, 79, 59));
         let kept = client.combine(&now, RGN_AND).unwrap();
         let change = Change { was, now, kept, clips: true };
-        assert_eq!(change.bare(true, vec![]).rects(), [rect(40, 0, 80, 60)]);
-        let open = change.bare(false, vec![]);
+        assert_eq!(change.bare(true, Default::default()).rects(), [rect(40, 0, 80, 60)]);
+        let open = change.bare(false, Default::default());
         assert!(open.contains(10, 0) && open.contains(0, 30) && open.contains(60, 30) && !open.contains(10, 30));
     }
 

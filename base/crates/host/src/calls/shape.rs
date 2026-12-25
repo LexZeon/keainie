@@ -234,7 +234,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let own = clips && parent_clips == Some(true);
             let kept = both(&both(old, &new), &client);
             let change = base_nt::paint::Change { was: old.clone(), now: new.clone(), kept, clips };
-            let exposed = self.uncover(p.hwnd, change, if own { p.hwnd } else { 0 });
+            let exposed = self.uncover(p.hwnd, change, None, if own { p.hwnd } else { 0 });
             if let Some(list) = send::leave_bare(exposed) {
                 self.paint_bare(&list)?;
             }

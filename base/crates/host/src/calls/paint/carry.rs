@@ -7,7 +7,7 @@
 
 use super::*;
 use base_nt::paint::{landing, Carried, Landing};
-use base_nt::region::RGN_OR;
+use base_nt::region::{RGN_DIFF, RGN_OR};
 use base_nt::window::*;
 
 /// 摆以前看好的
@@ -124,7 +124,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let pending = self.windows.with(u64::from(p.hwnd), owed).unwrap_or_default();
         let now = if done.visible { self.seen_part(p.hwnd) } else { Region::empty() };
         let carried = self.carried(p);
-        let landed = landing(&before.seen, &now, carried, &pending);
+        let mut landed = landing(&before.seen, &now, carried, &pending);
+        if done.visible {
+            // 被上面的兄弟盖着的：照搬的不欠（`Order/bottom_move_clip`），不照搬的整个窗口都欠（`Order/bottom_nocopy`）
+            let extent = self.windows.with(u64::from(p.hwnd), |w| w.extent()).unwrap_or_default();
+            let bare = match carried {
+                Some(_) => extent.combine(&now, RGN_DIFF).and_then(|covered| landed.bare.combine(&covered, RGN_DIFF)),
+                None => landed.bare.combine(&extent, RGN_OR),
+            };
+            landed.bare = bare.unwrap_or(landed.bare);
+        }
         let Some(Carried { by, .. }) = carried.filter(|c| moves_pixels(p, c.by) && !landed.kept.is_empty()) else {
             return landed;
         };

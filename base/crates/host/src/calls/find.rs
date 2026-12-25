@@ -368,7 +368,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     .with(u64::from(top), |w| (w.extent(), w.style & base_nt::window::WS_CLIPSIBLINGS != 0));
                 if let Some((was, clips)) = look {
                     let (now, kept) = Default::default();
-                    let _ = self.uncover(top, base_nt::paint::Change { was, now, kept, clips }, top);
+                    let _ = self.uncover(top, base_nt::paint::Change { was, now, kept, clips }, None, top);
                 }
             }
             for child in self.windows.descendants(top, None).into_iter().rev() {
