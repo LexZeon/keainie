@@ -1,0 +1,29 @@
+# 知道不一样的，各属哪一类：
+# 1. 有标题栏的：最外面一圈的颜色差一点（4c4c4c 对 4d4d4d）；带横滚动条的，下边框最里头一行真 Windows 答客户区
+# 2. 那一点正好落在滑块、箭头上，滚动条画的样子不一样
+# 3. 5 点宽、整个就是边框的
+ScrollSmall/border_v_36x36 2
+ScrollSmall/border_h_36x36 2
+ScrollSmall/caption_vh_100x80 1
+ScrollSmall/caption_vh_60x30 1
+ScrollSmall/caption_vh_30x60 1
+ScrollSmall/caption_vh_60x16 1
+ScrollSmall/caption_vh_60x17 1
+ScrollSmall/caption_vh_60x18 1
+ScrollSmall/caption_vh_60x19 1
+ScrollSmall/caption_vh_60x20 1
+ScrollSmall/caption_vh_17x60 1
+ScrollSmall/caption_vh_18x60 1
+ScrollSmall/caption_vh_19x60 1
+ScrollSmall/caption_vh_16x60 1
+ScrollSmall/caption_vh_20x60 1
+ScrollSmall/caption_vh_31x60 1
+ScrollSmall/caption_vh_60x31 1
+ScrollSmall/caption_vh_60x32 1
+ScrollSmall/caption_vh_14x14 1
+ScrollSmall/caption_vh_5x60 1
+ScrollSmall/caption_vh_60x5 1
+ScrollSmall/caption_vh_20x20 1
+ScrollSmall/caption_vh_36x36 1
+ScrollSmall/caption_vh_40x24 1
+ScrollSmall/dlg_v_5x60 3

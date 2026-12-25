@@ -123,7 +123,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// `NtUserGetScrollBarInfo(窗口, OBJID_VSCROLL、OBJID_HSCROLL、OBJID_CLIENT, SCROLLBARINFO *)`：控件的问它自己
-    /// （SBM_GETSCROLLBARINFO，不是控件的答 0、错误码不动）；没显示着的整条是 STATE_SYSTEM_INVISIBLE、别的都是 0（`ba_noscroll` 的 hidden）；
+    /// （SBM_GETSCROLLBARINFO，不是控件的答 0、错误码不动）；没显示着的整条是 STATE_SYSTEM_INVISIBLE、别的都是 0（`ba_noscroll` 的 hidden），
+    /// 让不出地方的是 STATE_SYSTEM_OFFSCREEN；
     /// 窗口不在 1400，哪条、大小不对 87（`mo_sbinfo_*`）
     pub(in crate::calls) fn scroll_bar_info(&self, a: &Arguments) -> Status {
         if !self.wine_checked.load(Ordering::Relaxed) {
@@ -151,6 +152,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 填 SCROLLBARINFO（在 `at`），答填了没有；大小不对的 87
     fn fill_bar_info(&self, which: Which, at: u64) -> bool {
         const STATE_SYSTEM_INVISIBLE: u32 = 0x8000;
+        const STATE_SYSTEM_OFFSCREEN: u32 = 0x1_0000;
         let mut size = [0u8; 4];
         if !self.memory.read(at, &mut size) || u32::from_le_bytes(size) as usize != BAR_INFO_SIZE {
             self.set_last_error(ERROR_INVALID_PARAMETER);
@@ -158,7 +160,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let mut words = [0u32; (BAR_INFO_SIZE - 4) / 4];
         match self.bar_rect(which).zip(self.bar_of(which)) {
-            None => words[8] = STATE_SYSTEM_INVISIBLE,
+            None => {
+                // 样式里有、窗口小得让不出地方的（`ScrollSmall/*`）和本来就没有的不一样
+                let bit = if which.vertical { base_nt::window::WS_VSCROLL } else { base_nt::window::WS_HSCROLL };
+                let has = self.windows.with(u64::from(which.hwnd), |w| w.style & bit != 0) == Some(true);
+                words[8] = if has { STATE_SYSTEM_OFFSCREEN } else { STATE_SYSTEM_INVISIBLE };
+            }
             Some((r, mut bar)) => {
                 if which.control && !self.enabled(which.hwnd) {
                     bar.disabled = ESB_DISABLE_BOTH;

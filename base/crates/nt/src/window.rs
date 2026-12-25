@@ -1343,9 +1343,45 @@ pub fn asks_min_max(style: u32) -> bool {
 /// 0 高的窗口显示、藏起滚动条，客户区因此一样大，不会再发 WM_SIZE：在 WM_SIZE 里显示滚动条的控件（RichEdit）才停得下来
 /// （`RichSmall/*`）
 pub fn client_rect(style: u32, ex_style: u32, menu: bool, window: Rect) -> Rect {
+    client_and_bars(style, ex_style, menu, window).0
+}
+
+/// 样式里有滚动条的窗口，[竖的, 横的] 让没让出地方：没让的不画，点还点得中（[`bar_hit`]）
+pub fn bars_fit(style: u32, ex_style: u32, menu: bool, window: Rect) -> [bool; 2] {
+    client_and_bars(style, ex_style, menu, window).1
+}
+
+/// 点（和 `client` 一样的坐标）在滚动条上答 WM_NCHITTEST 的 HTVSCROLL、HTHSCROLL，两条交着的角上能拖大小的答 HTBOTTOMRIGHT、
+/// 不能的答 HTGROWBOX；都不在答 None。`fit` 是 [`bars_fit`]：没让出地方的那条，认的是客户区里头贴着右边、下边的 17 点，
+/// 压着左边框、上边框也先认它；有标题栏的先认客户区（真 Windows 的 `ScrollSmall/*`）
+pub fn bar_hit(style: u32, client: &Rect, fit: [bool; 2], x: i32, y: i32) -> Option<i64> {
+    const HTGROWBOX: i64 = 4;
+    const HTHSCROLL: i64 = 6;
+    const HTVSCROLL: i64 = 7;
+    const HTBOTTOMRIGHT: i64 = 17;
+    let band = |has: u32, fit: bool, edge: i32, size: i32, at: i32| {
+        let from = if fit { edge } else { edge - size };
+        style & has != 0 && (from..from + size).contains(&at)
+    };
+    let inside = (client.left..client.right).contains(&x) && (client.top..client.bottom).contains(&y);
+    if inside && style & WS_CAPTION == WS_CAPTION {
+        return None;
+    }
+    let metric = |index| system_metric(index, &Screen::FALLBACK);
+    let in_vertical = band(WS_VSCROLL, fit[0], client.right, metric(2), x);
+    let in_horizontal = band(WS_HSCROLL, fit[1], client.bottom, metric(3), y);
+    match (in_vertical, in_horizontal) {
+        (true, true) => Some(if style & WS_THICKFRAME != 0 { HTBOTTOMRIGHT } else { HTGROWBOX }),
+        (true, false) if (client.top..client.bottom).contains(&y) => Some(HTVSCROLL),
+        (false, true) if (client.left..client.right).contains(&x) => Some(HTHSCROLL),
+        _ => None,
+    }
+}
+
+fn client_and_bars(style: u32, ex_style: u32, menu: bool, window: Rect) -> (Rect, [bool; 2]) {
     // 最小化的没有客户区（真 Windows 的 `Window/zm_min`：客户区 0×0，左上角就是窗口的）
     if style & WS_MINIMIZE != 0 {
-        return Rect { right: window.left, bottom: window.top, ..window };
+        return (Rect { right: window.left, bottom: window.top, ..window }, [true; 2]);
     }
     let metric = |index| system_metric(index, &Screen::FALLBACK);
     let (x, y, caption) = frame(style, ex_style & !WS_EX_CLIENTEDGE);
@@ -1361,13 +1397,14 @@ pub fn client_rect(style: u32, ex_style: u32, menu: bool, window: Rect) -> Rect 
             bottom: client.bottom - edge_y,
         };
     }
-    if style & WS_VSCROLL != 0 && !empty && client.width() >= metric(2) {
+    let fit = [!empty && client.width() >= metric(2), !empty && client.height() > metric(3)];
+    if style & WS_VSCROLL != 0 && fit[0] {
         client.right -= metric(2);
     }
-    if style & WS_HSCROLL != 0 && !empty && client.height() > metric(3) {
+    if style & WS_HSCROLL != 0 && fit[1] {
         client.bottom -= metric(3);
     }
-    client
+    (client, fit)
 }
 
 /// 窗口矩形去掉边框、标题栏剩下的那块（菜单栏、客户区边框、滚动条、客户区都在里面）。Mac 那一半自己画边框和标题栏，
@@ -1908,6 +1945,43 @@ mod tests {
         let vertical = client_rect(WS_CHILD | WS_VSCROLL, 0, false, window);
         assert_eq!((vertical.width(), vertical.height()), (183, 80));
         assert_eq!(window_rect(WS_CHILD | WS_VSCROLL, 0, false, window, 96), window);
+    }
+
+    /// 让不出地方的滚动条：竖的要剩 17 宽，横的要比 17 高；不画，点还点得中，压着边框也先认它（`ScrollSmall/*`）
+    #[test]
+    fn a_bar_without_room_is_still_hit() {
+        const V: u32 = WS_CHILD | WS_VSCROLL;
+        const H: u32 = WS_CHILD | WS_HSCROLL;
+        let at = |width, height| Rect { left: 0, top: 0, right: width, bottom: height };
+        let fit = |style, width, height| bars_fit(style, 0, false, at(width, height));
+        assert!(!fit(V | WS_THICKFRAME, 30, 60)[0] && fit(V | WS_THICKFRAME, 31, 60)[0]);
+        assert!(!fit(V | WS_BORDER, 18, 60)[0] && fit(V | WS_BORDER, 19, 60)[0]);
+        assert!(!fit(H, 60, 17)[1] && fit(H, 60, 18)[1]);
+        // 从头到尾走一遍，答的和次数连着数
+        let walk = |style, width, height, point: &dyn Fn(i32) -> (i32, i32), n: i32| {
+            let (window, mut runs) = (at(width, height), Vec::<(i64, i32)>::new());
+            let client = client_rect(style, 0, false, window);
+            for i in 0..n {
+                let (x, y) = point(i);
+                let hit = bar_hit(style, &client, bars_fit(style, 0, false, window), x, y).unwrap_or(0);
+                match runs.last_mut() {
+                    Some((last, count)) if *last == hit => *count += 1,
+                    _ => runs.push((hit, 1)),
+                }
+            }
+            runs
+        };
+        let across = |y| move |x| (x, y);
+        assert_eq!(walk(V | WS_THICKFRAME, 30, 60, &across(30), 30), [(0, 6), (7, 17), (0, 7)], "thick_v_30x60");
+        assert_eq!(walk(H, 60, 16, &across(8), 60), [(6, 60)], "h_60x16");
+        assert_eq!(walk(V | H, 100, 80, &across(8), 100), [(0, 83), (7, 17)], "vh_100x80");
+        assert_eq!(walk(V | H, 100, 80, &across(72), 100), [(6, 83), (4, 17)], "不能拖大小的角答 HTGROWBOX");
+        assert_eq!(walk(V | H | WS_THICKFRAME, 100, 80, &across(60), 100), [(0, 7), (6, 69), (17, 17), (0, 7)]);
+        assert_eq!(walk(V | H, 14, 14, &across(7), 14), [(4, 14)], "两条都没地方的全是角");
+        let caption = V | H | WS_CAPTION;
+        assert_eq!(walk(caption, 17, 60, &across(30), 17), [(7, 3), (0, 14)], "caption_vh_17x60：客户区先认");
+        assert_eq!(walk(caption, 17, 60, &across(54), 17), [(4, 14), (0, 3)]);
+        assert_eq!(walk(WS_CHILD | WS_BORDER, 60, 30, &across(7), 60), [(0, 60)], "没有滚动条的");
     }
 
     /// 自带控件的字节和程序自己多要的分开放（真 Windows 的 `StaticImage/*`：类上写着 8 个，图标、字体各记一个句柄，

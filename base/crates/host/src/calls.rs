@@ -5879,11 +5879,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 if self.is_size_grip(full) {
                     return HTBOTTOMRIGHT;
                 }
-                if inside(&client) {
-                    return HTCLIENT;
-                }
                 if let Some(hit) = self.scroll_hit(hwnd, x, y) {
                     return hit;
+                }
+                if inside(&client) {
+                    return HTCLIENT;
                 }
                 if let Some(menu) = self.window_menu(hwnd) {
                     if inside(&menu_bar_rect(style, ex_style, window, self.menu_bar_height(menu))) {
