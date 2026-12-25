@@ -254,8 +254,6 @@ pub struct AfterCall {
 const NOTHING_AFTER: AfterCall = AfterCall { exit: None, high: 0, apcs: false };
 
 thread_local! {
-    /// 这条线程换过几回焦点（[`Calls::change_focus`]），激活时看窗口过程动没动过它
-    static FOCUS_CHANGES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static AFTER_CALL: std::cell::Cell<AfterCall> = const { std::cell::Cell::new(NOTHING_AFTER) };
 }
 
@@ -8333,7 +8331,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if self.send(hwnd, WM_NCACTIVATE, u64::from(front) | self.iconic_word(hwnd), 0).is_none() {
             return true;
         }
-        let (focus_before, changes) = (self.input.of(me).focus, FOCUS_CHANGES.get());
+        let (focus_before, changes) = (self.input.of(me).focus, self.input.focus_changes(me));
         let _ = self.send(hwnd, WM_ACTIVATE, u64::from(how) | self.iconic_word(hwnd), u64::from(old));
         if let Some(style) = self.windows.with(u64::from(hwnd), |w| w.style) {
             let now = self.input.of(me);
@@ -8341,7 +8339,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 hwnd,
                 had_active: old_thread.is_some(),
                 focus_before,
-                focus_moved: FOCUS_CHANGES.get() != changes,
+                focus_moved: self.input.focus_changes(me) != changes,
                 by_set_focus,
                 minimized: style & WS_MINIMIZE != 0,
             };
@@ -8485,7 +8483,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         /// 文档「WM_IME_NOTIFY」
         const IMN_CLOSESTATUSWINDOW: u64 = 1;
         const IMN_OPENSTATUSWINDOW: u64 = 2;
-        FOCUS_CHANGES.set(FOCUS_CHANGES.get().wrapping_add(1));
         let old = self.input.set_focus(Self::thread_id(), hwnd);
         let alive = |w: u32| w != 0 && self.is_there(w);
         let report = || {

@@ -6,8 +6,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#define WM_DO (WM_USER + 1)
 enum { PASS, EAT, EAT_CHILD, EAT_NONE, EAT_OTHER, PASS_NONE, EAT_DISABLE, EAT_HIDE, PASS_CHILD };
-static HWND a, b, c, ac, bc; static DWORD here; static int how, busy, on, both; static char line[8000];
+static HWND a, b, c, ac, bc, helper; static DWORD here; static int how, busy, on, both, act; static char line[8000];
 static const char *who(HWND h) { return !h ? "0" : h == a ? "a" : h == b ? "b" : h == ac ? "ac" : h == bc ? "bc" : h == c ? "c" : "?"; }
 static void add(const char *s) { if (strlen(line) + strlen(s) + 1 < sizeof line) strcat(line, s); }
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
@@ -29,6 +30,8 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
         case PASS_NONE: r = DefWindowProcW(h, m, w, l); SetFocus(NULL); break;
         case PASS_CHILD: SetFocus(bc); r = DefWindowProcW(h, m, w, l); break;
         case PASS: r = DefWindowProcW(h, m, w, l); break;
+        case 100: SendMessageW(helper, WM_DO, act, 0); break;
+        case 101: SetFocus(bc); EnableWindow(bc, FALSE); break;
         }
         busy = 0; add("| "); return r;
     }
@@ -57,9 +60,29 @@ static void behind(int k, int active, const char *name)
     done(name, k); SetEvent(over); WaitForSingleObject(t, INFINITE); CloseHandle(t); CloseHandle(ready); CloseHandle(over);
 }
 
+/* 两条线程连着输入（AttachThreadInput）：b 激活时，另一条线程动了焦点；或者另一条线程来激活、b 自己动 */
+static LRESULT CALLBACK help(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    if (m != WM_DO) return DefWindowProcW(h, m, w, l);
+    switch (w) { case 0: SetFocus(NULL); break; case 1: SetFocus(bc); break; case 2: SetFocus(bc); SetFocus(NULL); break; case 3: SetActiveWindow(b); break; }
+    return 0;
+}
+static DWORD WINAPI helping(void *p) { MSG m; helper = CreateWindowExW(0, L"help", L"", 0, 0, 0, 9, 9, HWND_MESSAGE, 0, NULL, NULL); (void)p; SetEvent(ready); while (GetMessageW(&m, 0, 0, 0) > 0) DispatchMessageW(&m); DestroyWindow(helper); return 0; }
+static void two(void)
+{
+    DWORD id; HANDLE t; int k; ready = CreateEventW(0, 0, 0, 0); t = CreateThread(0, 0, helping, 0, 0, &id); WaitForSingleObject(ready, INFINITE); AttachThreadInput(id, here, TRUE);
+    for (k = 0; k < 8; k++) {
+        /* 0～2：b 收 WM_ACTIVATE 时请另一条线程动焦点；3：谁也不动；4～7：另一条线程来激活 */
+        start(1); ShowWindow(b, SW_SHOWNA); act = k < 3 ? k : -1; how = k < 3 ? 100 : k == 5 ? EAT_NONE : k == 6 ? EAT_CHILD : k == 7 ? 101 : EAT;
+        if (k < 4) SetActiveWindow(b); else SendMessageW(helper, WM_DO, 3, 0);
+        done("two", k);
+    }
+    AttachThreadInput(id, here, FALSE); PostThreadMessageW(id, WM_QUIT, 0, 0); WaitForSingleObject(t, INFINITE); CloseHandle(t); CloseHandle(ready);
+}
+
 int main(void)
 {
-    WNDCLASSW k0; int k; memset(&k0, 0, sizeof k0); k0.lpfnWndProc = proc; k0.hInstance = GetModuleHandleW(NULL); k0.lpszClassName = L"act"; RegisterClassW(&k0); here = GetCurrentThreadId();
+    WNDCLASSW k0; int k; memset(&k0, 0, sizeof k0); k0.lpfnWndProc = proc; k0.hInstance = GetModuleHandleW(NULL); k0.lpszClassName = L"act"; RegisterClassW(&k0); k0.lpfnWndProc = help; k0.lpszClassName = L"help"; RegisterClassW(&k0); here = GetCurrentThreadId();
     for (k = PASS; k <= PASS_CHILD; k++) {
         start(1); how = k; ShowWindow(b, SW_SHOW); done("show", k);
         start(1); ShowWindow(b, SW_SHOWNA); how = k; SetActiveWindow(b); done("active", k);
@@ -93,5 +116,5 @@ int main(void)
         start(1); both = 1; ShowWindow(b, SW_SHOWNA); how = k; SetActiveWindow(b); done("both", k); both = 0;
         start(1); both = 1; ShowWindow(b, SW_SHOWNA); SetActiveWindow(b); line[0] = 0; how = k; SetActiveWindow(a); SetFocus(ac); SetActiveWindow(b); done("both_back", k); both = 0;
     }
-    printf("Activating/END\tok\n"); return 0;
+    two(); printf("Activating/END\tok\n"); return 0;
 }

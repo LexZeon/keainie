@@ -174,4 +174,12 @@ Activating/behind_8	0,0: b:NC1(0) b:ACT1(0) bc:SET0/0(bc) bc:KILL0/b(b) b:SET0/b
 Activating/behind_active_8	0,0: b:NC0(0) b:ACT1(0) bc:SET0/0(bc) bc:KILL0/b(b) b:SET0/bc(b) | active=b focus=b
 Activating/both_8	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) bc:KILL0/b(b) b:SET0/bc(b) | active=b focus=b
 Activating/both_back_8	b:NC0(b) b:ACT0(b) a:NC1(b) a:ACT1(b) b:KILL0/a(a) a:SET0/b(a) a:KILL0/ac(ac) ac:SET0/a(ac) a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) bc:KILL0/b(b) b:SET0/bc(b) | active=b focus=b
+Activating/two_0	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/0(0) | active=b focus=0
+Activating/two_1	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) | active=b focus=bc
+Activating/two_2	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) bc:KILL0/0(0) | active=b focus=0
+Activating/two_3	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/b(b) b:SET0/ac(b) active=b focus=b
+Activating/two_4	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) | ac:KILL0/b(b) b:SET0/ac(b) active=b focus=b
+Activating/two_5	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/0(0) | active=b focus=0
+Activating/two_6	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) | active=b focus=bc
+Activating/two_7	a:NC0(ac) a:ACT0(ac) b:NC1(ac) b:ACT1(ac) ac:KILL0/bc(bc) bc:SET0/ac(bc) bc:KILL0/0(0) | active=b focus=0
 Activating/END	ok

@@ -72,6 +72,8 @@ struct Share {
     focus: Focus,
     /// 上一个活动窗口（[`Input::previous`]）
     previous: u32,
+    /// 换过几回焦点（[`Input::focus_changes`]）
+    focus_changes: u64,
 }
 
 #[derive(Default)]
@@ -120,7 +122,7 @@ impl State {
             let its = |hwnd: u32| owner(hwnd).is_some_and(|t| part.contains(&t));
             let focus = share.focus.only(its);
             let previous = if its(share.previous) { share.previous } else { 0 };
-            parts.push(Share { threads: part, focus, previous });
+            parts.push(Share { threads: part, focus, previous, focus_changes: share.focus_changes });
         }
         self.shares.splice(at..at, parts);
     }
@@ -238,7 +240,18 @@ impl Input {
 
     /// 换 `thread` 的焦点，答原来的
     pub fn set_focus(&self, thread: u64, hwnd: u32) -> u32 {
-        self.change(thread, |f| &mut f.focus, hwnd)
+        let mut state = self.lock();
+        let at = state.entry(thread);
+        let share = &mut state.shares[at];
+        share.focus_changes += 1;
+        std::mem::replace(&mut share.focus.focus, hwnd)
+    }
+
+    /// `thread` 那一份的焦点换过几回，换成一样的也算：激活时看窗口过程动没动过它。连着的别的线程动的也算
+    /// （`Activating/two_*`，tools/nt-answers/activating.c），没连着的不算
+    pub fn focus_changes(&self, thread: u64) -> u64 {
+        let state = self.lock();
+        state.at(thread).map_or(0, |at| state.shares[at].focus_changes)
     }
 
     /// 换 `thread` 抓着鼠标的窗口，答原来的
@@ -271,6 +284,7 @@ impl Input {
         let gone = state.shares.remove(one.min(two));
         let kept = &mut state.shares[one.max(two) - 1];
         kept.threads.splice(0..0, gone.threads);
+        kept.focus_changes += gone.focus_changes;
         let (mut focus, mut lost) = (kept.focus, gone.focus);
         if focus.active == 0 && lost.active != 0 {
             (focus, lost) = (lost, focus);
@@ -508,6 +522,25 @@ mod tests {
         assert!(!input.linked(1, 2));
         assert!(!input.unlink(1, 2, &owner));
         assert_eq!((input.link(1, 1), input.unlink(1, 1, &owner)), (None, false), "自己连自己");
+    }
+
+    /// 焦点换过几回：连着的线程一起数，换成一样的也算；没连着的各数各的，断开、再连都不会数回去
+    #[test]
+    fn linked_threads_count_focus_changes_together() {
+        let input = Input::new();
+        assert_eq!(input.focus_changes(1), 0);
+        input.set_focus(3, 0x301);
+        input.link(1, 2);
+        let before = input.focus_changes(1);
+        input.set_focus(2, 0);
+        assert_eq!((input.focus_changes(1), input.focus_changes(2)), (before + 1, before + 1));
+        input.set_focus(2, 0);
+        input.set_focus(3, 0);
+        assert_eq!((input.focus_changes(1), input.focus_changes(3)), (before + 2, 2));
+        input.link(1, 3);
+        assert_eq!(input.focus_changes(1), before + 4);
+        assert!(input.unlink(1, 2, &owner));
+        assert!(input.focus_changes(1) >= before + 4 && input.focus_changes(2) >= before + 4);
     }
 
     /// 两边都有活动窗口的：留后来那条线程的，不管谁在前台（`Window/out_link_both`、`out_link_behind`）
