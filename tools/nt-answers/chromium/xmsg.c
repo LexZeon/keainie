@@ -14,6 +14,16 @@
 /* 子进程的指针都从这里起（先用 MODE、PLACE 告诉父进程），照原样收到的一看就知道。留了 FAR_SIZE，只提交了前面 1 MB，BAD_AT 一定读不了 */
 static ULONG_PTR far_at; enum { FAR_SIZE = 0x600000 };
 #define BAD_AT (far_at + 0x500000)
+/* 从哪找到哪、一步多大：32 位的在 2 GB 以内找（0x300000000 截成 32 位是 0，等于让系统随便给，照原样收到的就认不出了） */
+#ifdef _WIN64
+#define FAR_FROM 0x300000000ull
+#define FAR_TO 0x4000000000ull
+#define FAR_STEP 0x100000000ull
+#else
+#define FAR_FROM 0x30000000u
+#define FAR_TO 0x60000000u
+#define FAR_STEP 0x1000000u
+#endif
 enum { LONG_BUFFER = 512, MODE = WM_APP + 1, QUIET = 0, ONE = 1, TWO = 2, OWN = 3, PLACE = 4 };
 static int mode = OWN;
 /* first 不是 0 的，头 4 个字节是这个数：要说自己多大的结构 */
@@ -68,13 +78,15 @@ static void sweep_one(HWND h, UINT m, WPARAM w, int small, char *line)
     int ok; char out[40]; fill(buffer, small); LRESULT r = send_to(h, m, w, (LPARAM)buffer, &ok); DWORD e = GetLastError(); changed(buffer, small, out);
     if (!ok) sprintf(line, "fails e=%lu", e); else if (r == 0x10000) strcpy(line, "value"); else if (r == 0x20000) strcpy(line, "null"); else sprintf(line, "in=%d%s out=%s", (int)r & 0x3fff, r & 0x4000 ? " readonly" : "", out);
 }
+/* 32 位的收 WM_DEVICECHANGE 照结构里写的样子搬，收 WM_DDE_*（3E0 到 3E8）去拆 lParam，给乱的就把收的那个进程弄没了（真 Windows 2025 也是）：扫的时候跳过 */
+static int deadly(UINT m) { return sizeof(void *) == 4 && (m == WM_DEVICECHANGE || (m >= 0x3e0 && m <= 0x3e8)); }
 static void sweep(void)
 {
     char a[80], b[80], name[40]; static char first[0x400][80];
     SendMessageW(own, MODE, ONE, 0);
-    for (UINT m = 0; m < 0x400; m++) { sweep_one(own, m, 3, 0, first[m]); if (strcmp(first[m], "value")) { sprintf(name, "sweep_%x", m); SAY(name, "%s", first[m]); } }
+    for (UINT m = 0; m < 0x400; m++) { if (deadly(m)) { strcpy(first[m], "value"); continue; } sweep_one(own, m, 3, 0, first[m]); if (strcmp(first[m], "value")) { sprintf(name, "sweep_%x", m); SAY(name, "%s", first[m]); } }
     SendMessageW(own, MODE, ONE, 60);
-    for (UINT m = 0; m < 0x400; m++) { sweep_one(own, m, 3, 60, a); if (strcmp(first[m], a)) { sprintf(name, "sweep_60_%x", m); SAY(name, "%s", a); } }
+    for (UINT m = 0; m < 0x400; m++) { if (deadly(m) || (sizeof(void *) == 4 && m == EM_GETLINE)) continue; /* 32 位的 EM_GETLINE 这一遍带回来的有没初始化的，每回不一样 */ sweep_one(own, m, 3, 60, a); if (strcmp(first[m], a)) { sprintf(name, "sweep_60_%x", m); SAY(name, "%s", a); } }
     /* lParam 给空指针，发不出去的 */
     printf("XP/sweep_null_fails\t"); for (UINT m = 0; m < 0x400; m++) { int ok; LRESULT r = send_to(own, m, 3, 0, &ok); if (!ok || r != 0x20000) printf("%x:%lu ", m, ok ? 0 : GetLastError()); } printf("\n");
     /* 类不是列表框，样式里有列表框、组合框的 OWNERDRAWFIXED（10）、OWNERDRAWVARIABLE（20）、HASSTRINGS（40、200）这几位的：看不看类 */
@@ -83,7 +95,7 @@ static void sweep(void)
     for (int k = 0; k < 7; k++) { SetWindowLongW(own_items, GWL_STYLE, WS_CHILD | bits[k]); sprintf(name, "own_items_%lx", bits[k]); printf("XP/%s\t", name); for (int i = 0; i < 12; i++) { sweep_one(own_items, items_of[i], 3, 0, b); printf("%x:%s ", items_of[i], b); } printf("\n"); }
     static const struct { UINT m; WPARAM w; } few[] = { { 0x83, 0 }, { 0x83, 1 }, { 0x219, 0x8000 }, { 0x219, 7 }, { 0x218, 7 }, { 0x218, 4 }, { 0xcb, 0 }, { 0x191, 0 }, { 0xd, 0 }, { 0x192, 1 }, { 0x283, 5 }, { 0x283, 7 }, { 0x283, 9 }, { 0x283, 11 }, { 0x283, 12 }, { 0x288, 1 }, { 0x288, 6 } };
     SendMessageW(own, MODE, ONE, 60);
-    for (int i = 0; i < 17; i++) { sweep_one(own, few[i].m, few[i].w, 60, a); sprintf(name, "wparam_%x_%x", few[i].m, (UINT)few[i].w); SAY(name, "%s", a); }
+    for (int i = 0; i < 17; i++) { if (few[i].w == 7 && deadly(few[i].m)) continue; sweep_one(own, few[i].m, few[i].w, 60, a); sprintf(name, "wparam_%x_%x", few[i].m, (UINT)few[i].w); SAY(name, "%s", a); }
     static const struct { UINT m; int first; } sized[] = { { 0x53, 40 }, { 0x33f, 140 }, { 0x164, 64 }, { 0x3a, 12 } };
     for (int i = 0; i < 4; i++) { SendMessageW(own, MODE, ONE, sized[i].first); sweep_one(own, sized[i].m, 0, sized[i].first, a); sprintf(name, "sized_%x", sized[i].m); SAY(name, "%s", a); }
     /* 两个参数都指着东西的 */
@@ -108,7 +120,7 @@ static void blank(void) { for (int i = 0; i < 6000; i++) text[i] = L'Z'; text[60
 static int child(char **v)
 {
     for (int i = 0; i < COUNT; i++) *all[i] = (HWND)(ULONG_PTR)strtoull(v[i], NULL, 16);
-    for (far_at = 0x300000000ull; far_at < 0x4000000000ull && !VirtualAlloc((void *)far_at, FAR_SIZE, MEM_RESERVE, PAGE_READWRITE);) far_at += 0x100000000ull;
+    for (far_at = FAR_FROM; far_at < FAR_TO && !VirtualAlloc((void *)far_at, FAR_SIZE, MEM_RESERVE, PAGE_READWRITE);) far_at += FAR_STEP;
     buffer = VirtualAlloc((void *)far_at, 0x100000, MEM_COMMIT, PAGE_READWRITE); if (!buffer) { SAY("alloc", "e=%lu", GetLastError()); return 1; }
     text = (WCHAR *)(buffer + 0x10000); narrow = (char *)(buffer + 0x8000);
     LRESULT r; DWORD e; int *n = (int *)(buffer + 0x1000); RECT *rc = (RECT *)(buffer + 0x1100); DWORD_PTR dr;
