@@ -21,7 +21,8 @@ A deferred custom action only sees CustomActionData, ProductCode and
 UserSID, and MSIRUNMODE_SCHEDULED is not set while a rollback or commit
 action runs. A package that is replaced by a newer one is removed with
 UPGRADINGPRODUCTCODE, which is how packages know that they must keep the
-user's settings; there may be more than one of them.
+user's settings; there may be more than one of them. The process for custom
+actions is started as an administrator by the base (see patch 0030).
 
 Cancelling works: the button of a modeless progress dialog did nothing, a
 user interface handler that returned IDCANCEL was not heard, and what had
@@ -995,29 +996,89 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      return ERROR_SUCCESS;
  }
  
-@@ -588,6 +588,13 @@
-     return linked.LinkedToken;
+@@ -573,19 +573,30 @@
+     return r;
  }
  
+-static HANDLE get_admin_token(void)
++/* Asks the base to start a program as an administrator: it takes this entry out of the environment again. On Windows a
++ * service does that, there is no public call for it. The linked token is for looking at only. */
++static WCHAR *run_as_administrator( const WCHAR *env )
+ {
+-    TOKEN_ELEVATION_TYPE type;
+-    TOKEN_LINKED_TOKEN linked;
+-    DWORD size;
++    static const WCHAR mark[] = L"=Keainie:RunAs=administrator";
++    WCHAR *own = env ? NULL : GetEnvironmentStringsW(), *ret;
++    const WCHAR *from = env ? env : own, *end = from;
+ 
+-    if (!GetTokenInformation(GetCurrentThreadEffectiveToken(), TokenElevationType, &type, sizeof(type), &size)
+-            || type == TokenElevationTypeFull)
+-        return NULL;
++    if (!from) return NULL;
++    while (*end) end += wcslen( end ) + 1;
++    if ((ret = malloc( sizeof(mark) + (end + 1 - from) * sizeof(WCHAR) )))
++    {
++        memcpy( ret, mark, sizeof(mark) );
++        memcpy( ret + ARRAY_SIZE(mark), from, (end + 1 - from) * sizeof(WCHAR) );
++    }
++    if (own) FreeEnvironmentStringsW( own );
++    return ret;
++}
+ 
+-    if (!GetTokenInformation(GetCurrentThreadEffectiveToken(), TokenLinkedToken, &linked, sizeof(linked), &size))
+-        return NULL;
+-    return linked.LinkedToken;
 +/* the processes for custom actions are there once for everything that is installed and removed together */
 +static MSIPACKAGE *get_server_package( MSIPACKAGE *package )
 +{
 +    while (package->outer) package = package->outer;
 +    return package;
-+}
-+
+ }
+ 
  static DWORD custom_start_server(MSIPACKAGE *package, DWORD arch)
- {
-     WCHAR path[MAX_PATH], cmdline[MAX_PATH + 23];
-@@ -598,6 +605,7 @@
+@@ -594,10 +605,12 @@
+     PROCESS_INFORMATION pi = {0};
+     STARTUPINFOW si = {0};
+     WCHAR buffer[24];
+-    HANDLE token;
++    WCHAR *env;
      void *cookie;
      HANDLE pipe;
++    BOOL ret;
  
 +    package = get_server_package( package );
      if ((arch == SCS_32BIT_BINARY && package->custom_server_32_process) ||
          (arch == SCS_64BIT_BINARY && package->custom_server_64_process))
          return ERROR_SUCCESS;
-@@ -675,13 +683,13 @@
+@@ -616,19 +629,15 @@
+     lstrcatW(path, L"\\msiexec.exe");
+     swprintf(cmdline, ARRAY_SIZE(cmdline), L"%s -Embedding %d", path, GetCurrentProcessId());
+ 
+-    token = get_admin_token();
++    env = run_as_administrator( NULL );
+ 
+-    if (is_wow64 && arch == SCS_64BIT_BINARY)
+-    {
+-        Wow64DisableWow64FsRedirection(&cookie);
+-        CreateProcessAsUserW(token, path, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
+-        Wow64RevertWow64FsRedirection(cookie);
+-    }
+-    else
+-        CreateProcessAsUserW(token, path, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
++    if (is_wow64 && arch == SCS_64BIT_BINARY) Wow64DisableWow64FsRedirection(&cookie);
++    ret = CreateProcessW(path, cmdline, NULL, NULL, FALSE, CREATE_UNICODE_ENVIRONMENT, env, NULL, &si, &pi);
++    /* a program that is not allowed to become an administrator can still install something for its user */
++    if (!ret && env) CreateProcessW(path, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
++    if (is_wow64 && arch == SCS_64BIT_BINARY) Wow64RevertWow64FsRedirection(cookie);
++    free( env );
+ 
+-    if (token) CloseHandle(token);
+-
+     CloseHandle(pi.hThread);
+ 
+     if (arch == SCS_32BIT_BINARY)
+@@ -675,13 +684,13 @@
  
      if (info->arch == SCS_32BIT_BINARY)
      {
@@ -1035,7 +1096,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      }
  
      EnterCriticalSection(&custom_action_cs);
-@@ -784,7 +792,7 @@
+@@ -784,7 +793,7 @@
      list_add_tail( &pending_custom_actions, &info->entry );
      LeaveCriticalSection( &custom_action_cs );
  
@@ -1044,7 +1105,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      {
          WCHAR endpoint[12];
  
-@@ -805,7 +813,7 @@
+@@ -805,7 +814,7 @@
              return NULL;
          }
  
@@ -1053,7 +1114,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      }
  
      ret = get_binary_type(source, &info->arch);
-@@ -914,6 +922,12 @@
+@@ -914,6 +923,12 @@
      return info.hProcess;
  }
  
@@ -1066,7 +1127,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
  static UINT HANDLE_CustomType2( MSIPACKAGE *package, const WCHAR *source, const WCHAR *target,
                                  INT type, const WCHAR *action )
  {
-@@ -927,7 +941,7 @@
+@@ -927,7 +942,7 @@
      deformat_string( package, target, &arg );
      TRACE("exe %s arg %s\n", debugstr_w(binary->tmpfile), debugstr_w(arg));
  
@@ -1075,7 +1136,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      free( arg );
      if (handle == INVALID_HANDLE_VALUE) return ERROR_SUCCESS;
      return wait_process_handle( package, type, handle, action );
-@@ -965,7 +979,7 @@
+@@ -965,7 +980,7 @@
      deformat_string( package, target, &arg );
      TRACE("exe %s arg %s\n", debugstr_w(file->TargetPath), debugstr_w(arg));
  
@@ -1084,7 +1145,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      free( arg );
      if (handle == INVALID_HANDLE_VALUE) return ERROR_SUCCESS;
      return wait_process_handle( package, type, handle, action );
-@@ -1117,7 +1131,7 @@
+@@ -1117,7 +1132,7 @@
  
      TRACE("installing %s concurrently\n", debugstr_w(source));
  
@@ -1093,7 +1154,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      free( args );
      if (handle == INVALID_HANDLE_VALUE) return ERROR_SUCCESS;
      return wait_process_handle( package, type, handle, action );
-@@ -1139,7 +1153,7 @@
+@@ -1139,7 +1154,7 @@
      deformat_string( package, target, &arg );
      TRACE("exe %s arg %s\n", debugstr_w(exe), debugstr_w(arg));
  
@@ -1102,7 +1163,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      free( exe );
      free( arg );
      if (handle == INVALID_HANDLE_VALUE) return ERROR_SUCCESS;
-@@ -1416,8 +1430,9 @@
+@@ -1416,8 +1431,9 @@
      }
      else if (type & msidbCustomActionTypeRollback)
      {
@@ -1113,7 +1174,7 @@ Checked against Windows Server 2025 (tools/milestones/install/look.c, keep.c).
      }
      else
      {
-@@ -1468,6 +1483,11 @@
+@@ -1468,6 +1484,11 @@
          if (type & msidbCustomActionTypeNoImpersonate)
              WARN("msidbCustomActionTypeNoImpersonate not handled\n");
  

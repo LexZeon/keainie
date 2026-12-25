@@ -325,9 +325,30 @@ impl Token {
 
     /// 同一次登录的另一个（文档「TOKEN_LINKED_TOKEN」）：没提权的答提了权的，提了权的答没提权的，不分两个的没有（C000005F，`/linked_8`）。
     /// 提了权的照真 Windows 上管理员的样子：组 `TK/groups`、特权 `TK/privileges`、完整性是高。
-    /// 真 Windows 只给没有 SeTcbPrivilege 的程序一个只能识别的（微软的文档没写，出处是 James Forshaw 讲令牌的公开演讲稿；
-    /// 答题的机器关着 UAC，问不到），提权由系统的服务办；底座没有那个服务，借来的 shell32 拿它直接当子进程的令牌，所以给的是主令牌
+    /// 没有 SeTcbPrivilege 的程序只拿得到识别级的冒充令牌（微软的文档没写，出处是 James Forshaw 讲令牌的公开演讲稿；
+    /// 答题的机器关着 UAC，问不到）：查得出是不是管理员组的人（文档「CheckTokenMembership」只收冒充令牌），开不了程序。要开走 [`Token::to_run_as`]
     pub fn linked(&self) -> Result<Token, Status> {
+        Ok(Token { impersonation: true, level: Level::Identification, ..self.twin()? })
+    }
+
+    /// 照管理员开一个程序用哪个令牌（文档「ShellExecuteExW」的 runas）：平常那个没提权的给提了权的，已经提了权的给自己这个。
+    /// 真 Windows 在这里弹窗问用户，底座不问；别人有意关起来的（[`Token::is_plain_user`]）自己放不出来，照用户没答应办
+    pub fn to_run_as(&self) -> Result<Token, Status> {
+        if self.is_plain_user() {
+            return self.twin();
+        }
+        let state = self.state();
+        let open = !self.impersonation && !self.limited && !self.narrowed && self.package.is_none();
+        let full = open && state.elevation == FULL_ONE && state.integrity >= HIGH;
+        drop(state);
+        if full {
+            Ok(self.copy())
+        } else {
+            Err(Status::ACCESS_DENIED)
+        }
+    }
+
+    fn twin(&self) -> Result<Token, Status> {
         match self.state().elevation {
             LIMITED_ONE => {
                 let full = Token::this_process();
@@ -1213,6 +1234,11 @@ mod tests {
         assert_eq!((names.len(), full.integrity(), full.privileges().len()), (14, HIGH, 24));
         assert!(full.linked().unwrap().same_rights(&limited), "再连回来");
         assert_eq!(Token::anonymous().linked().err(), Some(Status::NO_SUCH_LOGON_SESSION));
+        // 连着的只能拿来认人：种类是冒充（2）、级别是识别（1），做不成主令牌
+        for linked in [&limited, &full].map(|token| token.linked().unwrap()) {
+            assert_eq!([8, 9].map(|class| linked.information(class, 0).unwrap()[0]), [2, 1]);
+            assert_eq!(linked.duplicate(None, false).err(), Some(Status::BAD_IMPERSONATION_LEVEL));
+        }
         // 收窄成普通用户就是没提权的样子（文档「CreateRestrictedToken」的 LUA_TOKEN）
         assert_eq!(kinds(&full.filter(4, &[], &[], &[]).unwrap()), [3, 0]);
     }
@@ -1236,9 +1262,15 @@ mod tests {
         for token in &closed {
             let before = token.encode();
             assert!(!token.become_full(), "{token:?}");
+            assert_eq!(token.to_run_as().err(), Some(Status::ACCESS_DENIED), "runas 也放不出来：{token:?}");
             assert_eq!(token.encode(), before);
         }
+        let run_as = mine.to_run_as().unwrap();
+        assert!(!run_as.impersonation && run_as.state().elevation == FULL_ONE);
         assert!(mine.become_full());
+        assert!(mine.to_run_as().unwrap().same_rights(&mine) && mine.same_rights(&run_as));
+        let closed = mine.filter(1, &[], &[], &[]).unwrap();
+        assert_eq!(closed.to_run_as().err(), Some(Status::ACCESS_DENIED), "提了权再收窄的");
         assert!(mine.same_rights(&mine.linked().unwrap().linked().unwrap()) && !mine.become_full());
         let who = identity();
         let admins = Sid::new(5, &[32, 544]);

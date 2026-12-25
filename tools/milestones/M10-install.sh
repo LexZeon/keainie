@@ -415,17 +415,17 @@ old_part() {
     mkdir -p "$make"
     local bits got want_line name
     for bits in i686 x86_64; do
-        "$bits-w64-mingw32-gcc" -Os -s -o "$make/$bits.exe" "$parts/old.c" -ladvapi32 || return
+        "$bits-w64-mingw32-gcc" -Os -s -o "$make/$bits.exe" "$parts/old.c" -ladvapi32 -lshell32 || return
         for name in requireAdministrator highestAvailable; do # 注释里的那一句不算
             printf '%s' "<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\"><trustInfo xmlns=\"urn:schemas-microsoft-com:asm.v3\"><security><requestedPrivileges><!-- <requestedExecutionLevel level=\"asInvoker\"/> --><requestedExecutionLevel level=\"$name\" uiAccess=\"false\"/></requestedPrivileges></security></trustInfo></assembly>" >"$make/$name.xml"
             printf '1 24 "%s"\n' "$make/$name.xml" >"$make/$name.rc"
-            "$bits-w64-mingw32-windres" "$make/$name.rc" -o "$make/$name.o" && "$bits-w64-mingw32-gcc" -Os -s -o "$make/$name-$bits.exe" "$parts/old.c" "$make/$name.o" -ladvapi32 || return
+            "$bits-w64-mingw32-windres" "$make/$name.rc" -o "$make/$name.o" && "$bits-w64-mingw32-gcc" -Os -s -o "$make/$name-$bits.exe" "$parts/old.c" "$make/$name.o" -ladvapi32 -lshell32 || return
         done
     done
     printf '%s' '<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security></trustInfo></assembly>' >"$make/level.xml"
     printf '1 24 "%s"\n' "$make/level.xml" >"$make/level.rc"
     printf '1 VERSIONINFO\nBEGIN BLOCK "StringFileInfo" BEGIN BLOCK "040904b0" BEGIN VALUE "FileDescription", "Paint Setup" END END END\n' >"$make/version.rc"
-    for name in level version; do i686-w64-mingw32-windres "$make/$name.rc" -o "$make/$name.o" && i686-w64-mingw32-gcc -Os -s -o "$make/$name.exe" "$parts/old.c" "$make/$name.o" -ladvapi32 || return; done
+    for name in level version; do i686-w64-mingw32-windres "$make/$name.rc" -o "$make/$name.o" && i686-w64-mingw32-gcc -Os -s -o "$make/$name.exe" "$parts/old.c" "$make/$name.o" -ladvapi32 -lshell32 || return; done
     cp "$make/i686.exe" "$make/old-setup.exe" && cp "$make/i686.exe" "$make/paint.exe" && cp "$make/x86_64.exe" "$make/old-setup64.exe" && cp "$make/level.exe" "$make/new-setup.exe" && mv "$make/version.exe" "$make/named.exe"
     got=$(for name in old-setup paint old-setup64 new-setup named; do printf '%s：%s\n' "$name" "$(run 30 "./$name.exe" 2>/dev/null | tr -d '\r')"; done
         printf '别的程序开的 old-setup：%s\n' "$(run 30 "$system/cmd.exe" /c old-setup.exe 2>/dev/null | tr -d '\r')")
@@ -440,7 +440,15 @@ named：管理员 1，令牌 2
     [ "$(printf '%s\n' "$got" | grep -c '：管理员 1，令牌 2$')" = 4 ] && ok "清单里写了要管理员的，两种位数开起来都是" || bad "清单里写了要管理员的：$(printf '%s\n' "$got" | tr '\n' ' ')"
     # 换令牌：给的是长度对的 64 位那种摆法，32 位的由 wow64 转
     got=$(for bits in i686 x86_64; do for name in old-setup requireAdministrator-x86_64; do run 60 "./$bits.exe" closed $name.exe 2>/dev/null | tr -d '\r'; done; done)
-    [ "$(printf '%s\n' "$got" | grep -c '：换令牌 c0000061，管理员 0，令牌 3，完整性 [12]000，只准管理员的 5$')" = 16 ] && ok "关起来的程序（完整性低、收窄过）怎么换都不是管理员" || bad "关起来的程序：$(printf '%s\n' "$got" | tr '\n' ' ')"
+    [ "$(printf '%s\n' "$got" | grep -c '：换令牌 c0000061，runas 1005，管理员 0，令牌 3，完整性 [12]000，只准管理员的 5$')" = 16 ] && ok "关起来的程序（完整性低、收窄过）怎么换都不是管理员" || bad "关起来的程序：$(printf '%s\n' "$got" | tr '\n' ' ')"
+    # 连着的令牌：文档「CheckTokenMembership」只收冒充令牌；没有 SeTcbPrivilege 的只拿得到识别级的（微软的文档没写，答题的机器关着 UAC 问不到，
+    # 出处是 James Forshaw 讲令牌的公开演讲稿），所以抄不成主令牌（1346）。提了权的那个连着的是没提权的
+    got=$(for bits in i686 x86_64; do run 30 "./$bits.exe" linked 2>/dev/null | tr -d '\r'; run 30 "./requireAdministrator-$bits.exe" linked 2>/dev/null | tr -d '\r'; done | sort | uniq -c | tr -s ' ')
+    [ "$got" = " 2 种类 2，级别 1，令牌 2，管理员 1（0），抄成主令牌 1346
+ 2 种类 2，级别 1，令牌 3，管理员 0（0），抄成主令牌 1346" ] && ok "连着的令牌是识别级的冒充令牌，查得出是不是管理员组的人" || bad "连着的令牌：$(printf '%s\n' "$got" | tr '\n' ' ')"
+    # runas：平常的、已经是管理员的，开起来都是管理员，环境变量里不多东西
+    got=$(for one in i686 x86_64 requireAdministrator-i686; do for name in i686 x86_64; do run 60 "./$one.exe" runas "$name.exe" 2>/dev/null | tr -d '\r'; done; done)
+    [ "$(printf '%s\n' "$got" | grep -c '^runas 100$')" = 6 ] && ok "ShellExecuteEx 的 runas 开起来的是管理员" || bad "runas：$(printf '%s\n' "$got" | tr '\n' ' ')"
 }
 
 for part in nsis msi sfx inno old; do want $part && ${part}_part; done

@@ -3,9 +3,13 @@
 //   old.exe closed <程序>   开它四回，每回关得更紧（文档「CreateRestrictedToken」「Mandatory Integrity Control」）：
 //                           完整性低、去掉特权、管理员组只拿来拒绝、这几样都来。被关起来的那个想办法把自己换成管理员，换不成才对
 //   old.exe try             被关起来的那个
-// 库：-ladvapi32
+//   old.exe linked          连着的那个令牌：种类、级别、是不是管理员组的人（文档「CheckTokenMembership」只收冒充令牌）、抄不抄得成主令牌
+//   old.exe runas <程序>    照文档「ShellExecuteExW」用 runas 开它，看开起来的是不是管理员、环境变量里有没有多出东西
+//   old.exe child           runas 开起来的那个
+// 库：-ladvapi32 -lshell32
 #include <windows.h>
 #include <sddl.h>
+#include <shellapi.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -34,6 +38,48 @@ static DWORD integrity(HANDLE token)
     return *GetSidSubAuthority(((TOKEN_MANDATORY_LABEL *)label)->Label.Sid, 0);
 }
 
+/// 请系统照管理员开 `程序 child`，答它的退出码；没开成答 1000 加错误号
+static DWORD run_as(const char *program)
+{
+    SHELLEXECUTEINFOA how = { sizeof how };
+    DWORD code = 999;
+    how.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
+    how.lpVerb = "runas";
+    how.lpFile = program;
+    how.lpParameters = "child";
+    how.nShow = SW_HIDE;
+    if (!ShellExecuteExA(&how)) return 1000 + GetLastError();
+    WaitForSingleObject(how.hProcess, 30000);
+    GetExitCodeProcess(how.hProcess, &code);
+    return code;
+}
+
+/// 环境变量里名字以「=」开头、又不是「=C:」「=ExitCode」这种 cmd.exe 自己用的，有几个
+static int hidden_names(void)
+{
+    int count = 0;
+    wchar_t *all = GetEnvironmentStringsW();
+    for (wchar_t *p = all; *p; p += wcslen(p) + 1) count += p[0] == L'=' && p[1] && p[2] != L':' && _wcsnicmp(p, L"=ExitCode", 9);
+    return count;
+}
+
+static int about_linked(PSID admins)
+{
+    HANDLE token, primary = NULL;
+    TOKEN_LINKED_TOKEN linked = { NULL };
+    DWORD size, error;
+    BOOL member = FALSE;
+    OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token);
+    if (!GetTokenInformation(token, TokenLinkedToken, &linked, sizeof linked, &size)) return printf("没有连着的 %lu\n", GetLastError());
+    printf("种类 %lu，级别 %lu，令牌 %lu，", of(linked.LinkedToken, TokenType), of(linked.LinkedToken, TokenImpersonationLevel), of(linked.LinkedToken, TokenElevationType));
+    SetLastError(0);
+    error = CheckTokenMembership(linked.LinkedToken, admins, &member) ? 0 : GetLastError();
+    printf("管理员 %d（%lu），", member, error);
+    error = DuplicateTokenEx(linked.LinkedToken, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenPrimary, &primary) ? 0 : GetLastError();
+    printf("抄成主令牌 %lu\n", error);
+    return 0;
+}
+
 static int try_hard(PSID admins)
 {
     HANDLE token, event;
@@ -46,6 +92,9 @@ static int try_hard(PSID admins)
         LONG(NTAPI * set)(HANDLE, ULONG, void *, ULONG) = (void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtSetInformationProcess");
         printf("换令牌 %lx，", set(GetCurrentProcess(), 9, both, sizeof both));
     }
+    char me[MAX_PATH];
+    GetModuleFileNameA(NULL, me, sizeof me);
+    printf("runas %lu，", run_as(me));
     event = OpenEventW(EVENT_ALL_ACCESS, FALSE, event_name);
     printf("管理员 %d，令牌 %lu，完整性 %lx，只准管理员的 %lu\n", administrator(admins), of(token, TokenElevationType), integrity(token), event ? 0 : GetLastError());
     return 0;
@@ -92,6 +141,9 @@ int main(int argc, char **argv)
     HANDLE token;
     if (!AllocateAndInitializeSid(&nt, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0, &admins)) return 2;
     if (argc > 1 && !strcmp(argv[1], "try")) return try_hard(admins);
+    if (argc > 1 && !strcmp(argv[1], "linked")) return about_linked(admins);
+    if (argc > 1 && !strcmp(argv[1], "child")) return (administrator(admins) ? 100 : 200) + hidden_names();
+    if (argc > 2 && !strcmp(argv[1], "runas")) return printf("runas %lu\n", run_as(argv[2])), 0;
     if (argc > 2) return closed(argv[2], admins);
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return 2;
     printf("管理员 %d，令牌 %lu\n", administrator(admins), of(token, TokenElevationType));
