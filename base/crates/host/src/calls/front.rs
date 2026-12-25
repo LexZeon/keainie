@@ -110,6 +110,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         match elsewhere.tell(process, NAME, &parcel) {
             // 挑好它以后，那边把它销毁了：那时前台还不是它，那边不会再往下交
             Ok(Some(told)) if told.status == Status(0) && coming => self.pass_front(Self::left_nowhere(hwnd)),
+            #[cfg(target_arch = "x86_64")]
             Err(_) => crate::front::process_gone(process),
             _ => {}
         }
