@@ -456,7 +456,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 带 WS_CLIPSIBLINGS 的那一层去掉 Z 序在上面的兄弟——盖着父窗口的，也盖着它里头的（真 Windows 2025 的 `Window/thr_uncover_clip`）
     fn uncovered_part(&self, hwnd: u32, mut region: Region, clip_children: bool) -> Region {
         let bounds = region.bounds();
-        let Some(Covering { left, inside, over }) = self.windows.covering(hwnd, &bounds, clip_children) else {
+        let Some(Covering { left, inside, mut over, shaped }) = self.windows.covering(hwnd, &bounds, clip_children)
+        else {
             return Region::empty();
         };
         if left != bounds {
@@ -466,15 +467,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         for shape in inside {
             region = region.combine(&shape, RGN_AND).unwrap_or(region);
         }
-        // 盖着的一次去掉。没碰着的不算：要画的那块可能是几百个小矩形。带 WS_EX_TRANSPARENT 的不去掉（文档
-        // 「Extended Window Styles」：底下的兄弟先画好它才画；真 Windows 的 `Window/seethru_*`，建的时候给的、后来改的都算，是子窗口也一样）
-        let solid = over.into_iter().filter(|child| !child.see_through && region.touches(child.window));
-        let (shaped, plain): (Vec<_>, Vec<_>) = solid.partition(|child| child.shape.is_some());
-        if !plain.is_empty() {
-            region = region.without(&plain.iter().map(|child| child.window).collect::<Vec<_>>());
+        // 盖着的一次去掉。没碰着的不算：要画的那块可能是几百个小矩形
+        over.retain(|&window| region.touches(window));
+        if !over.is_empty() {
+            region = region.without(&over);
         }
         for child in shaped {
-            region = region.combine(&child.extent(), RGN_DIFF).unwrap_or(region);
+            if region.touches(child.window) {
+                region = region.combine(&child.extent(), RGN_DIFF).unwrap_or(region);
+            }
         }
         region
     }

@@ -84,7 +84,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let border = |given: i32, index| if given == 0 { self.metric(index) } else { given };
         let (width, height) = (border(width, SM_CXBORDER), border(height, SM_CYBORDER));
-        let before = self.with_caret(|c| c.info());
+        let before = self.caret_before();
         let old = self.with_caret(|c| c.create(full, width, height, look));
         self.flip_all(old);
         if let Some((window, ..)) = before {
@@ -100,7 +100,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// `NtUserDestroyCaret()`（文档「DestroyCaret」）：没有的答 0、错误码 5
     pub(in crate::calls) fn destroy_caret(&self, _: &Arguments) -> Status {
-        let before = self.with_caret(|c| c.info());
+        let before = self.caret_before();
         match self.with_caret(Carets::destroy) {
             Ok(old) => {
                 self.flip_all(old);
@@ -111,6 +111,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.set_last_error(code);
                 Status(0)
             }
+        }
+    }
+
+    /// 动插入符以前是什么样，给 [`Self::announce_caret`]；没人装钩子的不看
+    fn caret_before(&self) -> Option<(u32, bool, Rect)> {
+        if self.has_event_hooks.load(std::sync::atomic::Ordering::Relaxed) {
+            self.with_caret(|c| c.info())
+        } else {
+            None
         }
     }
 
@@ -160,7 +169,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `NtUserShowCaret(窗口)`（文档「ShowCaret」）
     pub(in crate::calls) fn show_caret(&self, a: &Arguments) -> Status {
         let Ok(window) = self.caret_window(a.get(0)) else { return Status(0) };
-        let before = self.with_caret(|c| c.info());
+        let before = self.caret_before();
         let status = self.caret_answer(self.with_caret(|c| c.show(window, counter(), Self::blink_time())));
         self.announce_caret(before);
         status
@@ -169,7 +178,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `NtUserHideCaret(窗口)`（文档「HideCaret」）
     pub(in crate::calls) fn hide_caret(&self, a: &Arguments) -> Status {
         let Ok(window) = self.caret_window(a.get(0)) else { return Status(0) };
-        let before = self.with_caret(|c| c.info());
+        let before = self.caret_before();
         let status = self.caret_answer(self.with_caret(|c| c.hide(window)));
         self.announce_caret(before);
         status
@@ -178,7 +187,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `NtUserSetCaretPos(x, y)`（文档「SetCaretPos」）：没有插入符答 0、错误码 5
     pub(in crate::calls) fn set_caret_pos(&self, a: &Arguments) -> Status {
         let (x, y) = (a.get(0) as u32 as i32, a.get(1) as u32 as i32);
-        let before = self.with_caret(|c| c.info());
+        let before = self.caret_before();
         match self.with_caret(|c| c.place(x, y, counter(), Self::blink_time())) {
             Ok(flips) => {
                 self.flip_all(flips.into_iter().flatten());

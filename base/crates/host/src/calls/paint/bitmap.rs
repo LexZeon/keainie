@@ -374,10 +374,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 在 DC 上画：`rect` 是 DC 坐标，裁到能画的那块里，`f` 在那块像素上画。窗口的不在 BeginPaint 里的画完马上上屏。
     /// 画不了的 DC（屏幕）答 false
     pub(super) fn paint_on(&self, dc: &Dc, rect: Rect, f: impl FnOnce(&mut Surface, Rect)) -> bool {
-        let Some(Place { target, to: (x, y), bounds, mask }) = self.place_of(dc) else { return false };
+        let Some(place) = self.place_of(dc) else { return false };
+        self.paint_in(dc, &place, rect, f);
+        true
+    }
+
+    /// 同 [`Self::paint_on`]，画在哪已经问好了
+    fn paint_in(&self, dc: &Dc, place: &Place, rect: Rect, f: impl FnOnce(&mut Surface, Rect)) {
+        let &Place { target, to: (x, y), bounds, ref mask } = place;
         let r = intersect(&offset(&rect, x, y), &bounds);
         if is_empty(&r) {
-            return true;
+            return;
         }
         self.note_pixels(dc, r);
         self.edit_in(mask.as_ref(), target, r, f);
@@ -386,7 +393,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.present(top);
             }
         }
-        true
     }
 
     /// DC 属性里的一个颜色（文字颜色、背景颜色，gdi32 自己写）
@@ -814,16 +820,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (x, y, want) = (a.get(1) as u32 as i32, a.get(2) as u32 as i32, a.get(3) as u32);
         let (dc, (x, y)) = if dc.map.is_some() { (dc.flat(), dc.device_pixel((x, y))) } else { (dc, (x, y)) };
         let one = Rect { left: x, top: y, right: x.saturating_add(1), bottom: y.saturating_add(1) };
-        let Some((target, (ox, oy), bounds)) = self.pixels_of(&dc) else { return Status(CLR_INVALID) };
-        let at = offset(&one, ox, oy);
-        if intersect(&at, &bounds) != at {
+        let Some(place) = self.place_of(&dc) else { return Status(CLR_INVALID) };
+        let at = offset(&one, place.to.0, place.to.1);
+        if intersect(&at, &place.bounds) != at {
             return Status(CLR_INVALID);
         }
         let ink = self.ink(&dc, want);
-        self.paint_on(&dc, one, |s, r| {
+        self.paint_in(&dc, &place, one, |s, r| {
             s.blt(r, &[], ink, 0xf0);
         });
-        Status(self.read_pixels(target, at).first().map_or(CLR_INVALID, |&p| color(p)))
+        Status(self.read_pixels(place.target, at).first().map_or(CLR_INVALID, |&p| color(p)))
     }
 
     /// `NtGdiBitBlt(目标 DC, x, y, 宽, 高, 来源 DC, 来源 x, 来源 y, 光栅操作, 背景色, 标志)`（文档「BitBlt」）：

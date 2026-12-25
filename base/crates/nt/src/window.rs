@@ -595,8 +595,10 @@ pub struct Covering {
     pub left: Rect,
     /// 它自己、它每一层父窗口的形状（屏幕坐标），只能画在这些里头
     pub inside: Vec<Region>,
-    /// 盖在上面的
-    pub over: Vec<Near>,
+    /// 盖在上面的，没有形状的
+    pub over: Vec<Rect>,
+    /// 盖在上面的，有形状的（平时是空的：每画一笔都要问，没有形状的只抄四个数）
+    pub shaped: Vec<Near>,
 }
 
 impl Slot {
@@ -931,7 +933,9 @@ impl Windows {
     }
 
     /// 窗口 `hwnd` 上要画 `near`（屏幕坐标）那一块：答裁到每一层父窗口的客户区里以后剩下的外框、这几层的形状，和盖在那里的窗口——
-    /// `clip_children` 的是它的子窗口，再是每一层带 WS_CLIPSIBLINGS 的，Z 序在它上面的兄弟；看不见的、碰不着的不算，次序不定。窗口不在答 None。
+    /// `clip_children` 的是它的子窗口，再是每一层带 WS_CLIPSIBLINGS 的，Z 序在它上面的兄弟；看不见的、碰不着的不算，次序不定。
+    /// 带 WS_EX_TRANSPARENT 的也不算（文档「Extended Window Styles」：底下的兄弟先画好它才画；真 Windows 的 `Window/seethru_*`，
+    /// 建的时候给的、后来改的都算，是子窗口也一样）。窗口不在答 None。
     ///
     /// 每画一笔都要问：套了几层都只拿一次锁，只看这几层自己的子窗口，表里别的窗口再多也不碰
     pub fn covering(&self, hwnd: u32, near: &Rect, clip_children: bool) -> Option<Covering> {
@@ -940,11 +944,18 @@ impl Windows {
         let mut left = *near;
         let mut inside = Vec::new();
         let mut over = Vec::new();
+        let mut shaped = Vec::new();
+        let touches = |r: &Rect, left: &Rect| !crate::paint::is_empty(&crate::paint::intersect(r, left));
         let mut look = |parent: u32, floor: u64, left: &Rect| {
-            let near = |w: &Window| !crate::paint::is_empty(&crate::paint::intersect(&w.window, left));
-            over.extend(
-                Windows::seen_kids(&slots, parent, floor).filter(|(_, w)| near(w)).map(|(slot, w)| slot.near(w)),
-            );
+            for (slot, w) in Windows::seen_kids(&slots, parent, floor) {
+                if w.ex_style & WS_EX_TRANSPARENT != 0 || !touches(&w.window, left) {
+                    continue;
+                }
+                match w.shape {
+                    None => over.push(w.window),
+                    Some(_) => shaped.push(slot.near(w)),
+                }
+            }
         };
         if clip_children {
             look(hwnd, 0, &left);
@@ -964,8 +975,9 @@ impl Windows {
             }
             at = up;
         }
-        over.retain(|n| !crate::paint::is_empty(&crate::paint::intersect(&n.window, &left)));
-        Some(Covering { left, inside, over })
+        over.retain(|window| touches(window, &left));
+        shaped.retain(|n| touches(&n.window, &left));
+        Some(Covering { left, inside, over, shaped })
     }
 
     /// 主人是 `owner` 的顶层窗口，按 Z 序从上往下（DestroyWindow 先销毁它们，真 Windows 的 `Window/destroy_tree`，ADR 0275）
@@ -2041,21 +2053,26 @@ mod tests {
         let deep = new(middle, LOOSE, at(20, 0, 200, 200));
         let inside = new(deep, LOOSE, at(80, 50, 200, 60));
         let _outside = new(deep, LOOSE, at(95, 50, 200, 60));
+        let sorted = |mut over: Vec<Rect>| {
+            over.sort_unstable_by_key(|r| (r.left, r.top, r.right, r.bottom));
+            over
+        };
+        let of = |hwnds: &[u32]| {
+            sorted(hwnds.iter().map(|&hwnd| windows.with(u64::from(hwnd), |w| w.window).unwrap()).collect())
+        };
         let look = |hwnd, near, children| {
             let Covering { left, over, .. } = windows.covering(hwnd, &near, children).unwrap();
-            let mut over: Vec<u32> = over.iter().map(|n| n.hwnd).collect();
-            over.sort_unstable();
-            (left, over)
+            (left, sorted(over))
         };
         let whole = at(20, 0, 200, 200);
         // 自己不带 WS_CLIPSIBLINGS，不去 over_deep；中间那层带，去 over_all；裁到 middle、top 的客户区里
-        assert_eq!(look(deep, whole, false), (at(20, 10, 90, 100), vec![over_all]));
-        assert_eq!(look(deep, whole, true), (at(20, 10, 90, 100), vec![over_all, inside]));
+        assert_eq!(look(deep, whole, false), (at(20, 10, 90, 100), of(&[over_all])));
+        assert_eq!(look(deep, whole, true), (at(20, 10, 90, 100), of(&[over_all, inside])));
         windows.with(u64::from(deep), |w| w.style = CLIPS);
-        assert_eq!(look(deep, whole, false).1, vec![over_all, over_deep]);
-        assert_eq!(look(deep, at(20, 30, 40, 40), false), (at(20, 30, 40, 40), vec![over_deep]), "碰不着的不算");
+        assert_eq!(look(deep, whole, false).1, of(&[over_all, over_deep]));
+        assert_eq!(look(deep, at(20, 30, 40, 40), false), (at(20, 30, 40, 40), of(&[over_deep])), "碰不着的不算");
         windows.with(u64::from(middle), |w| w.style = LOOSE);
-        assert_eq!(look(deep, whole, false).1, vec![over_deep]);
+        assert_eq!(look(deep, whole, false).1, of(&[over_deep]));
         // 整个在外面的什么也不剩；顶层窗口只看子窗口
         let (left, over) = look(deep, at(150, 0, 200, 200), true);
         assert!(crate::paint::is_empty(&left) && over.is_empty());
@@ -2065,10 +2082,10 @@ mod tests {
         // 换父窗口、没了，跟着变；格子给了新窗口，以前那个窗口的子窗口不算新窗口的
         assert_eq!(windows.set_parent(u64::from(over_deep), top), Some(middle));
         assert_eq!(look(deep, whole, false).1, vec![]);
-        assert_eq!(look(top, at(0, 30, 100, 40), true).1, vec![middle, below, over_deep]);
+        assert_eq!(look(top, at(0, 30, 100, 40), true).1, of(&[middle, below, over_deep]));
         windows.remove(u64::from(over_deep)).unwrap();
         assert_eq!(new(middle, LOOSE, at(0, 0, 200, 200)) & 0xffff, over_deep & 0xffff, "用的是它空出来的格子");
-        assert_eq!(look(top, at(0, 30, 100, 40), true).1, vec![middle, below]);
+        assert_eq!(look(top, at(0, 30, 100, 40), true).1, of(&[middle, below]));
         windows.remove(u64::from(deep)).unwrap();
         let again = new(top, LOOSE, at(0, 0, 200, 200));
         assert_eq!(again & 0xffff, deep & 0xffff);
@@ -2102,8 +2119,9 @@ mod tests {
         let covering = windows.covering(kid, &at(140, 130, 220, 190), false).unwrap();
         assert_eq!(covering.inside, [Region::rect(at(150, 140, 170, 160)), Region::rect(at(100, 100, 200, 170))]);
         // 盖着父窗口的只有形状那块
-        let over = windows.covering(top, &at(100, 100, 300, 250), true).unwrap().over;
-        assert_eq!(over[0].extent().rects(), [at(150, 140, 170, 160)]);
+        let covering = windows.covering(top, &at(100, 100, 300, 250), true).unwrap();
+        assert_eq!(covering.over, []);
+        assert_eq!(covering.shaped[0].extent().rects(), [at(150, 140, 170, 160)]);
         assert_eq!(
             windows.with(u64::from(top), |w| (w.draws_frame(), w.canvas())),
             Some((true, at(100, 100, 300, 250)))
