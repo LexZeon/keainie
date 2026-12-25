@@ -61,6 +61,8 @@ pub fn stop(thread: &Thread) {
     if port == 0 || thread.exit_code().is_some() {
         return;
     }
+    // 它可能刚记下端口、还没走到 [`here`]：没装好就发，SIGUSR2 默认的做法是结束整个进程
+    install();
     // 安全：端口是那条线程开始时记的；拿不到（线程没了）是空的
     unsafe {
         let pthread = libc::pthread_from_mach_thread_np(port as libc::mach_port_t);
