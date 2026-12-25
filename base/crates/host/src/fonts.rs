@@ -634,17 +634,23 @@ impl Picked {
     pub fn shape(&self, glyph: u16, matrix: &Matrix, format: u32) -> Option<Shape> {
         let fit = self.face.fit(&self.sized, matrix, format);
         let units = self.face.units_wide(glyph);
+        let by_table = || (f64::from(units) * fit.across.0 + 0.5).floor() as i32;
         let mut shape = match hinter(self.index) {
             Some(h) => {
                 let tuned = h.tuned(fit.size, fit.plain, self.face.glyphs);
                 let g = h.glyph(&tuned, glyph)?;
-                fit.shape(g.steps(), g.gaps(&fit.size, &fit.rest), g.pixels(), units)
+                let traced =
+                    (self.pictures && outline::is_hollow(&g.steps())).then(|| self.traced(glyph, fit.size.ppem));
+                match traced.flatten() {
+                    Some(steps) => fit.shape(steps, Gaps::NONE, by_table(), units),
+                    None => fit.shape(g.steps(), g.gaps(&fit.size, &fit.rest), g.pixels(), units),
+                }
             }
             None => {
                 let em = f64::from(self.face.units.max(1));
                 let ppem = (f64::from(fit.size.ppem.0) / em, f64::from(fit.size.ppem.1) / em);
                 let steps = outline::scale(&self.drawn(glyph)?, ppem);
-                fit.shape(steps, Gaps::of(4), (f64::from(units) * fit.across.0 + 0.5).floor() as i32, units)
+                fit.shape(steps, Gaps::of(4), by_table(), units)
             }
         };
         // 没变过的照 GetCharWidth32W 说的（hdmx、LTSH 也算）
@@ -675,6 +681,45 @@ impl Picked {
         }
         kept.insert(key, steps.clone());
         Some(steps)
+    }
+
+    /// 只有图、没有轮廓的字形（Mac 的表情）在这个字号下的轮廓：照平放着画的那个样子（[`glyphs::draw`] 换过的深浅）描一圈。
+    /// 真 Windows 的 Segoe UI Emoji 有轮廓，转过的字、GetGlyphOutlineW、BeginPath 都画得出（`glyphs/mono_*`）。
+    /// `ppem` 是每 em 横着、竖着多少像素；描过的留着
+    fn traced(&self, glyph: u16, ppem: (i32, i32)) -> Option<Vec<Step>> {
+        type Kept = HashMap<(usize, u16, i32), Arc<Vec<Step>>>;
+        /// 再大的照这么大的描完放大
+        const LARGEST: i32 = 256;
+        /// 最多留多少个
+        const MOST: usize = 1024;
+        static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+        let kept = || KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+        let drawn_at = ppem.1.clamp(1, LARGEST);
+        let to_size = (f64::from(ppem.0) / f64::from(drawn_at), f64::from(ppem.1) / f64::from(drawn_at));
+        let key = (self.index, glyph, drawn_at);
+        if let Some(steps) = kept().get_or_insert_default().get(&key) {
+            return Some(outline::scale(steps, to_size));
+        }
+        let run = glyphs::Run {
+            source: &self.source,
+            ppem: drawn_at,
+            slant: false,
+            bold: false,
+            stretch: 1.0,
+            pictures: true,
+            glyphs: &[(glyph, 0)],
+        };
+        let wide = i32::from(self.face.units_wide(glyph)) * drawn_at / self.face.units.max(1);
+        let mask = glyphs::draw(&[run], drawn_at, &glyphs::reach(drawn_at, wide, drawn_at), true)?;
+        let corner = outline::Point { x: mask.left.into(), y: (drawn_at - mask.top).into() };
+        let steps = Arc::new(outline::trace(&mask.alpha, mask.width, corner));
+        let mut kept = kept();
+        let kept = kept.get_or_insert_default();
+        if kept.len() >= MOST {
+            kept.clear();
+        }
+        kept.insert(key, steps.clone());
+        Some(outline::scale(&steps, to_size))
     }
 
     /// 字体文件里的一张表（GetFontData）；`None` 是没有这张表
@@ -1433,6 +1478,40 @@ mod tests {
             let (pale, dark) = (count(20, 120), count(180, 255));
             assert!(pale > 200 && dark > 20, "{face}：浅的 {pale}，深的 {dark}");
         }
+    }
+
+    /// 只有图的字形描出来的轮廓：和平放着画的在一处，转过来也有；有轮廓的字（数字）不描
+    #[test]
+    fn emoji_have_outlines() {
+        for (face, code) in [("Segoe UI Emoji", 0x2764), ("Segoe UI Emoji", 0x1F600), ("Arial", 0x1F600)] {
+            let chosen = choose(&named(face, -32)).unwrap();
+            let mut units = [0; 2];
+            let units = char::from_u32(code).unwrap().encode_utf16(&mut units);
+            let (which, glyph, wide) = chosen.layout(units, false)[0];
+            let picked = chosen.picked(which);
+            assert!(picked.pictures, "{face} {code:x}");
+            let quarter = Matrix { a: 0.0, b: 1.0, c: -1.0, d: 0.0 };
+            let [flat, turned] =
+                [Matrix::SAME, quarter].map(|m| picked.shape(glyph, &m, outline::GGO_GRAY8_BITMAP).unwrap());
+            let around = |steps: &[Step]| {
+                let points = steps.iter().map(|s| match *s {
+                    Step::Move(p) | Step::Line(p) => p,
+                    _ => panic!("描出来的都是直线"),
+                });
+                points.fold([f64::MAX, f64::MIN, f64::MAX, f64::MIN], |[l, r, b, t], p| {
+                    [l.min(p.x), r.max(p.x), b.min(p.y), t.max(p.y)]
+                })
+            };
+            let ([l, r, b, t], [l2, r2, b2, t2]) = (around(&flat.steps), around(&turned.steps));
+            assert!(
+                r - l > 20.0 && t - b > 20.0 && l > -2.0 && r < f64::from(wide) + 2.0,
+                "{face} {code:x} {l} {r} {b} {t}"
+            );
+            assert!((r2 - l2 - (t - b)).abs() < 1.5 && (t2 - b2 - (r - l)).abs() < 1.5, "{l2} {r2} {b2} {t2}");
+        }
+        let emoji = &choose(&named("Segoe UI Emoji", -32)).unwrap().main;
+        let hash = emoji.shape(emoji.face.glyph(0x33), &Matrix::SAME, outline::GGO_GRAY8_BITMAP).unwrap();
+        assert!(hash.steps.iter().any(|s| !matches!(s, Step::Move(_) | Step::Line(_))));
     }
 
     fn named(face: &str, height: i32) -> LogFont {

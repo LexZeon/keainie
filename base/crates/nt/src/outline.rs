@@ -270,6 +270,104 @@ fn transform(steps: &[Step], matrix: &Matrix) -> Vec<Step> {
     })
 }
 
+/// 哪一圈也围不出地方来（没有圈的也算）：带图片的字体（OpenType 的 `sbix`）里只有图的字形，轮廓是两个单独的点，标着图的框
+pub fn is_hollow(steps: &[Step]) -> bool {
+    let mut around: Option<[f64; 4]> = None;
+    let mut wide = false;
+    for step in steps {
+        let points: &[Point] = match step {
+            Step::Move(p) => {
+                around = None;
+                &[*p]
+            }
+            Step::Line(p) => &[*p],
+            Step::Quad(c, p) | Step::Bend(c, p) => &[*c, *p],
+            Step::Cubic(c, d, p) => &[*c, *d, *p],
+        };
+        for p in points {
+            let [left, right, low, high] = around.unwrap_or([p.x, p.x, p.y, p.y]);
+            around = Some([left.min(p.x), right.max(p.x), low.min(p.y), high.max(p.y)]);
+        }
+        wide |= around.is_some_and(|[left, right, low, high]| left < right && low < high);
+    }
+    !wide
+}
+
+/// 一张只有深浅的图（一行 `width` 个点）描成轮廓：深过一半的在里头，圈都是直线，里外两种圈的方向相反。图的左上角在 `corner`
+/// （y 往上），一个点是 1。
+///
+/// 每四个相邻的点中间是一格，圈从格子的边上穿过，穿在哪照两头的深浅按比例算（「marching squares」）。图外头当没有墨，圈总是合得上
+pub fn trace(shades: &[u8], width: usize, corner: Point) -> Vec<Step> {
+    const HALF: f64 = 127.5;
+    const NONE: usize = usize::MAX;
+    if width == 0 || shades.len() < width {
+        return Vec::new();
+    }
+    // 四面各多一排没有墨的
+    let (wide, high) = (width + 2, shades.len() / width + 2);
+    let shade = |x: usize, y: usize| -> f64 {
+        let inside = (1..=width).contains(&x) && (1..high - 1).contains(&y);
+        if inside {
+            f64::from(shades[(y - 1) * width + x - 1])
+        } else {
+            0.0
+        }
+    };
+    // 格子的边：横着的（从 (x, y) 到右边那个点）是 y × wide + x，竖着的（到下边那个点）再加 wide × high。`next` 是从这条边穿过去到哪条
+    let down = wide * high;
+    let mut next = vec![NONE; down * 2];
+    for y in 0..high - 1 {
+        for x in 0..wide - 1 {
+            let corners = [shade(x, y), shade(x + 1, y), shade(x + 1, y + 1), shade(x, y + 1)];
+            let within = corners.map(|v| v > HALF);
+            if within == [false; 4] || within == [true; 4] {
+                continue;
+            }
+            // 顺时针的四条边：上、右、下、左
+            let edges = [y * wide + x, down + y * wide + x + 1, (y + 1) * wide + x, down + y * wide + x];
+            // 顺着走从里到外的边起头，到从外到里的边收住；两个对角都在里头的有两段，四个平均还在里头就是连着的
+            let joined = corners.iter().sum::<f64>() > HALF * 4.0;
+            for i in (0..4).filter(|&i| within[i] && !within[(i + 1) % 4]) {
+                let ends = |i: &usize| !within[*i] && within[(*i + 1) % 4];
+                let mut order = (1..4).map(|k| (i + k) % 4);
+                let to = if joined { order.find(ends) } else { order.rev().find(ends) };
+                if let Some(to) = to {
+                    next[edges[i]] = edges[to];
+                }
+            }
+        }
+    }
+    let crossing = |edge: usize| {
+        let (x, y) = (edge % down % wide, edge % down / wide);
+        let (from, to) = (shade(x, y), if edge < down { shade(x + 1, y) } else { shade(x, y + 1) });
+        let part = (HALF - from) / (to - from);
+        let (x, y) = (x as f64 - 0.5, y as f64 - 0.5);
+        let (x, y) = if edge < down { (x + part, y) } else { (x, y + part) };
+        Point { x: corner.x + x, y: corner.y - y }
+    };
+    let mut steps = Vec::new();
+    for start in 0..next.len() {
+        let mut points: Vec<Point> = Vec::new();
+        let mut at = start;
+        while next[at] != NONE {
+            let p = crossing(at);
+            at = std::mem::replace(&mut next[at], NONE);
+            // 一条直线上的只留两头
+            if let [.., a, b] = points[..] {
+                if ((b.x - a.x) * (p.y - b.y) - (b.y - a.y) * (p.x - b.x)).abs() < 1e-6 {
+                    points.pop();
+                }
+            }
+            points.push(p);
+        }
+        if let [first, rest @ ..] = &points[..] {
+            steps.push(Step::Move(*first));
+            steps.extend(rest.iter().map(|&p| Step::Line(p)));
+        }
+    }
+    steps
+}
+
 /// GLYPHMETRICS：黑框多大、左上角在哪（y 往上）、写完走多少
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Metrics {
@@ -1286,6 +1384,66 @@ mod tests {
 
     fn p(x: f64, y: f64) -> Point {
         Point { x, y }
+    }
+
+    /// 几圈，每圈围多大（正的、负的是两个方向）
+    fn areas(steps: &[Step]) -> Vec<f64> {
+        let rings = steps.split(|s| matches!(s, Step::Move(_))).skip(1);
+        let starts = steps.iter().filter_map(|s| if let Step::Move(p) = s { Some(*p) } else { None });
+        let area = |(start, ring): (Point, &[Step])| {
+            let mut points = vec![start];
+            points.extend(ring.iter().filter_map(|s| if let Step::Line(p) = s { Some(*p) } else { None }));
+            let each = |(i, a): (usize, &Point)| {
+                let b = points[(i + 1) % points.len()];
+                a.x * b.y - b.x * a.y
+            };
+            points.iter().enumerate().map(each).sum::<f64>() / 2.0
+        };
+        starts.zip(rings).map(area).collect()
+    }
+
+    /// 描出来的圈：实心一块、中间有洞、两块对角挨着、贴着图的边；再画回点阵和原来一样
+    #[test]
+    fn shades_become_outlines() {
+        let picture = |rows: &[&str]| -> (Vec<u8>, usize) {
+            (rows.iter().flat_map(|r| r.bytes().map(|b| if b == b'#' { 255 } else { 0 })).collect(), rows[0].len())
+        };
+        for (rows, rings) in [
+            (&["......", ".####.", ".####.", ".####.", ".####.", "......"][..], 1),
+            (&["#####", "#...#", "#...#", "#...#", "#####"][..], 2),
+            (&["##..", "##..", "..##", "..##"][..], 2),
+            (&["###..###", "###..###", "###..###"][..], 2),
+            (&["....", "...."][..], 0),
+        ] {
+            let (shades, width) = picture(rows);
+            let steps = trace(&shades, width, p(10.0, 20.0));
+            let areas = areas(&steps);
+            assert_eq!(areas.len(), rings, "{rows:?} {steps:?}");
+            assert_eq!(is_hollow(&steps), rings == 0);
+            // 有洞的里外方向相反；一共围多大和有墨的点差不多（每个角切掉八分之一）
+            assert!(areas.len() != 2 || rows.len() != 5 || areas[0] * areas[1] < 0.0, "{areas:?}");
+            let ink = shades.iter().filter(|&&s| s != 0).count() as f64;
+            let sum = areas.iter().sum::<f64>().abs();
+            assert!((sum - ink).abs() <= steps.len() as f64 * 0.125, "{rows:?} {sum} {ink}");
+            // 图的左上角在 (10, 20)；GGO_GRAY8 的一行凑成 4 的倍数，满的是 64
+            let size = (width as i32, rows.len() as i32);
+            let whole = Metrics { width: size.0, height: size.1, left: 10, top: 20, step: (0, 0) };
+            let again = bitmap(&steps, &whole, GGO_GRAY8_BITMAP, Gaps::NONE, (0, 0)).unwrap_or_default();
+            for (i, &shade) in shades.iter().enumerate().filter(|_| rings != 0) {
+                let got = again[i / width * width.next_multiple_of(4) + i % width];
+                assert_eq!(got > 16, shade != 0, "{rows:?} {i} {again:?}");
+            }
+        }
+        assert_eq!(trace(&[], 0, p(0.0, 0.0)), []);
+        assert_eq!(trace(&[255; 3], 4, p(0.0, 0.0)), []);
+    }
+
+    /// 只标着框的轮廓不算有；一个方块算
+    #[test]
+    fn single_points_are_hollow() {
+        assert!(is_hollow(&[]));
+        assert!(is_hollow(&[Step::Move(p(0.0, 0.0)), Step::Move(p(800.0, 800.0)), Step::Line(p(800.0, 800.0))]));
+        assert!(!is_hollow(&[Step::Move(p(0.0, 0.0)), Step::Line(p(0.0, 9.0)), Step::Line(p(9.0, 9.0))]));
     }
 
     fn block(left: f64, bottom: f64, right: f64, top: f64) -> Vec<Step> {
