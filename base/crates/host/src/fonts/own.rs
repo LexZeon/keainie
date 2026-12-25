@@ -225,17 +225,19 @@ mod tests {
         assert_eq!(asked("KQone", 400), arial);
     }
 
-    /// Window/memfont_arial：和装好的重名，一样合适的用自己的，要粗的还是装好的那个粗的
+    /// Window/memfont_arial：和装好的重名，一样合适的用自己的，要粗的还是装好的那个粗的。
+    /// 不拿 Arial 试：装上以后整个进程都看得见，同时在跑的别的测试要 Arial 会拿到这一份（字形那条就这样错过一回）
     #[test]
     fn an_own_font_beats_the_installed_one_of_the_same_name() {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
-        let (before, bold, all) = (asked("Arial", 400), asked("Arial", 700), rows("Arial"));
-        let (id, _) = add_memory(named("Arial")).unwrap();
-        assert_eq!(asked("Arial", 400), ("Arial".into(), 100, 40));
-        assert_eq!((asked("Arial", 700), rows("Arial")), (bold, all));
-        assert_eq!(asked("KQnon", 400), before, "没有的字体用装好的 Arial 顶");
+        let (before, bold, all) = (asked("Menlo", 400), asked("Menlo", 700), rows("Menlo"));
+        let instead = asked("KQnon", 400);
+        let (id, _) = add_memory(named("Menlo")).unwrap();
+        assert_eq!(asked("Menlo", 400), ("Menlo".into(), 100, 40));
+        assert_eq!((asked("Menlo", 700), rows("Menlo")), (bold, all));
+        assert_eq!(asked("KQnon", 400), instead, "没有的字体用装好的顶");
         // 字形也是自己那份的，不是 Mac 装好的同名字体的：一整块方的
-        let c = choose(&LogFont { height: -100, weight: 400, ..LogFont::default() }.with_face("Arial")).unwrap();
+        let c = choose(&LogFont { height: -100, weight: 400, ..LogFont::default() }.with_face("Menlo")).unwrap();
         let steps = square(&c);
         let ends = |s: &Step| match *s {
             Step::Move(p) | Step::Line(p) | Step::Quad(_, p) | Step::Bend(_, p) | Step::Cubic(_, _, p) => {
@@ -247,7 +249,7 @@ mod tests {
         ys.sort_by(f64::total_cmp);
         assert_eq!((xs[0], xs[xs.len() - 1], ys[0], ys[ys.len() - 1]), (10.0, 90.0, 0.0, 70.0));
         assert!(remove_memory(id));
-        assert_eq!(asked("Arial", 400), before);
+        assert_eq!(asked("Menlo", 400), before);
     }
 
     /// Window/memfont_bad_*、_ttc
