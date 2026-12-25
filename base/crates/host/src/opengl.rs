@@ -457,6 +457,17 @@ impl Drawable {
         Some(Frame { surface, texture, fbo })
     }
 
+    /// 程序现在画的就是屏幕上看得见的：格式没有背面，又没绑自己的帧缓冲
+    ///
+    /// 安全：上下文是当前的
+    unsafe fn on_screen(&self) -> bool {
+        let mut bound = 0;
+        if self.double == 0 {
+            glGetIntegerv(DRAW_FRAMEBUFFER_BINDING, &mut bound);
+        }
+        self.double == 0 && bound as u32 == self.draw_fbo
+    }
+
     /// 正面（`back` 假）或者背面放上屏幕
     ///
     /// 安全：上下文是当前的
@@ -629,11 +640,23 @@ unsafe extern "C" fn context_reset(
     1
 }
 
+/// 当前的上下文换走、放下、换一扇窗口画以前冲出去（文档「wglMakeCurrent」），画在屏幕上的到这里也该看得见了
+///
+/// 安全：`context` 是这条线程当前的
+unsafe fn leave(context: *const Context) {
+    let draw = (*context).draw;
+    if !draw.is_null() && (*draw).on_screen() {
+        (*draw).present(false, false);
+    } else {
+        glFlush();
+    }
+}
+
 unsafe extern "C" fn make_context_current(draw: u64, read: u64, context: *mut Context) -> i32 {
     let before = CURRENT.get();
     if context.is_null() {
         if !before.is_null() {
-            glFlush();
+            leave(before);
             CGLSetCurrentContext(std::ptr::null_mut());
             ((*before).draw, (*before).read) = (std::ptr::null_mut(), std::ptr::null_mut());
             CURRENT.set(std::ptr::null_mut());
@@ -648,9 +671,8 @@ unsafe extern "C" fn make_context_current(draw: u64, read: u64, context: *mut Co
     let Some((from, from_number)) = from else { return 0 };
     let cgl = (*context).private;
     if before != context {
-        // 换走以前要冲出去（文档「wglMakeCurrent」）
         if !before.is_null() {
-            glFlush();
+            leave(before);
         }
         if CGLSetCurrentContext(cgl) != 0 {
             return fail(ERROR_INVALID_HANDLE);
@@ -659,6 +681,8 @@ unsafe extern "C" fn make_context_current(draw: u64, read: u64, context: *mut Co
             ((*before).draw, (*before).read) = (std::ptr::null_mut(), std::ptr::null_mut());
         }
         CURRENT.set(context);
+    } else if !(*context).draw.is_null() && (*(*context).draw).hwnd() != hwnd {
+        leave(context);
     }
     let Some(draw) = drawable(hwnd, number, cgl) else { return fail(ERROR_INVALID_PIXEL_FORMAT) };
     let read = if from == hwnd { draw } else { drawable(from, from_number, cgl).unwrap_or(draw) };
@@ -670,7 +694,9 @@ unsafe extern "C" fn make_current(hdc: u64, context: *mut Context) -> i32 {
     make_context_current(hdc, hdc, context)
 }
 
-/// 程序调 glFlush、glFinish、glClear、glViewport 这些以前：大小跟上窗口；直接画在正面上的，冲的时候上屏
+/// 程序调 glFlush、glFinish（`flush` 是它们）、glClear、glViewport（`flush` 是空的）时：大小跟上窗口；画在屏幕上看得见的那一张上的，
+/// 冲的时候上屏。opengl32.so 的 PRESENT 只管自己叫过 glDrawBuffer(GL_FRONT) 的；没有背面的格式不用叫，画的就是正面
+/// （真 Windows 2025，wgl.c 的 single）
 unsafe extern "C" fn context_flush(context: *mut Context, flush: Option<unsafe extern "C" fn()>, flags: u32) -> i32 {
     const PRESENT: u32 = 8;
     let draw = (*context).draw;
@@ -681,7 +707,7 @@ unsafe extern "C" fn context_flush(context: *mut Context, flush: Option<unsafe e
     if let Some(flush) = flush {
         flush();
     }
-    if flags & PRESENT != 0 {
+    if flags & PRESENT != 0 || (flush.is_some() && (*draw).on_screen()) {
         (*draw).present(false, false);
     }
     1
@@ -697,7 +723,8 @@ unsafe extern "C" fn swap_buffers(hdc: u64) -> i32 {
         return 1;
     }
     if (*draw).double == 0 {
-        // 文档「SwapBuffers」：没有背面的什么也不做
+        // 没有背面的没有可换的（文档「SwapBuffers」），可画了的该看得见（wgl.c 的 single）
+        (*draw).present(false, false);
         return 1;
     }
     let interval = state().intervals.get(&hwnd).copied().unwrap_or(1);

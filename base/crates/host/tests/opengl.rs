@@ -162,7 +162,7 @@ impl Painter {
             }
         }
     }
-    /// 程序调 glFlush（flags 带 8）、glClear、glViewport（不带）以前 opengl32.so 先调的那个
+    /// 程序调 glFlush 时 opengl32.so 调的：真的 glFlush 交给驱动冲；自己叫过 glDrawBuffer(GL_FRONT) 的 flags 带 8
     fn flush(&mut self, present: bool) {
         // 安全：p_wgl_context_flush
         unsafe {
@@ -173,7 +173,27 @@ impl Painter {
     }
     fn resize(&mut self, size: (u32, u32)) {
         sizes(|all| all.insert(self.hwnd, size));
-        self.flush(false);
+        self.before();
+    }
+    /// 程序调 glClear、glViewport 以前 opengl32.so 先调的：没有要冲的
+    fn before(&mut self) {
+        // 安全：同上
+        unsafe {
+            let flush: extern "C" fn(*mut u64, usize, u32) -> i32 = std::mem::transmute(entry(1));
+            assert_eq!(flush(self.context.as_mut_ptr(), 0, 0), 1);
+        }
+    }
+    /// wglMakeCurrent(窗口, 上下文)
+    fn make_current(&mut self, hwnd: u32) -> i32 {
+        // 安全：p_wglMakeCurrent
+        let current: extern "C" fn(u64, *mut u64) -> i32 = unsafe { std::mem::transmute(entry(7)) };
+        current(hwnd.into(), self.context.as_mut_ptr())
+    }
+    /// wglMakeCurrent(0, 0)
+    fn release(&self) {
+        // 安全：同上
+        let current: extern "C" fn(u64, *mut u64) -> i32 = unsafe { std::mem::transmute(entry(7)) };
+        assert_eq!(current(0, std::ptr::null_mut()), 1);
     }
     /// 屏幕上那一张数出来每种颜色几个像素。交给显卡的画完要一小会儿：等到 `want`（宽、高、颜色和个数），
     /// 两秒还不对的，照最后看到的报
@@ -334,17 +354,45 @@ fn a_window_wider_than_a_texture_is_still_drawn() {
     painter.shows((16384, 50, &[(0x00_ff_00, 16384 * 50)]), &[]);
 }
 
-/// 没有背面的格式：glFlush 就上屏，SwapBuffers 什么也不做（文档「SwapBuffers」）
+/// 没有背面的格式：画的就是屏幕，冲出去就该看得见。真 Windows 2025（wgl.c 的 single）：只 glFlush、只 glFinish、只 SwapBuffers、
+/// 只放下上下文，四种都看得见。opengl32.so 的 PRESENT 只管自己叫过 glDrawBuffer(GL_FRONT) 的，这里不带
 #[test]
 fn a_single_buffer_is_shown_when_it_is_flushed() {
     let Some(_one) = turn() else { return };
     let mut painter = Painter::new(0x105, (24, 24), 9);
     // 安全：同上
     unsafe { clear(0xaa_bb_cc) };
-    painter.swap();
-    std::thread::sleep(Duration::from_millis(50));
     assert_eq!(picture(0x105), None);
-    painter.flush(true);
+    painter.flush(false);
+    painter.shows((24, 24, &[(0xaa_bb_cc, 576)]), &[]);
+    // 安全：同上
+    unsafe { clear(0x12_34_56) };
+    painter.swap();
+    painter.shows((24, 24, &[(0x12_34_56, 576)]), &[]);
+    // 安全：同上
+    unsafe { clear(0x65_43_21) };
+    painter.release();
+    painter.shows((24, 24, &[(0x65_43_21, 576)]), &[]);
+}
+
+/// 没有背面的格式，程序画在自己的帧缓冲里时冲出去，屏幕上还是原来的：窗口没动过。glClear、glViewport 以前叫的那一下也不上屏
+#[test]
+fn flushing_work_on_another_framebuffer_shows_nothing() {
+    let Some(_one) = turn() else { return };
+    let mut painter = Painter::new(0x10a, (24, 24), 9);
+    // 安全：同上
+    unsafe {
+        clear(0xaa_bb_cc);
+        painter.resize((24, 24));
+        let mut own = 0;
+        glGenFramebuffers(1, &mut own);
+        glBindFramebuffer(FRAMEBUFFER, own);
+        painter.flush(false);
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(picture(0x10a), None);
+        painter.bind_default();
+    }
+    painter.flush(false);
     painter.shows((24, 24, &[(0xaa_bb_cc, 576)]), &[]);
 }
 
