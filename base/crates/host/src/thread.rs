@@ -831,6 +831,8 @@ pub struct Thread<'p> {
     narrow: Option<Narrow<'p>>,
     /// 它当的 Windows 线程：回程序以前看挂起着没有。进 Windows 时从 [`crate::suspend::me`] 记下，没有的是空的
     me: Cell<*const base_nt::thread::Thread>,
+    /// 要停一停时不是 0 的那一格（[`base_nt::thread::Thread::pending_at`]）；还不是谁的指着 [`NEVER`]
+    pending: Cell<*const u8>,
     /// 最近一次从程序进来的调用（系统调用、unix 调用）的参数从哪里起（和 [`CALL`] 里的一样算），在 Mac 这一侧时停在它里面。
     /// 进来时换到 Mac 那一侧以前记，回去以后不清：不在里面的时候没人看它
     at: Cell<u64>,
@@ -880,6 +882,7 @@ impl<'p> Thread<'p> {
             opened_until: Cell::new(0),
             narrow,
             me: Cell::new(std::ptr::null()),
+            pending: Cell::new(&raw const NEVER),
             at: Cell::new(0),
             process,
         };
@@ -1010,6 +1013,7 @@ impl<'p> Thread<'p> {
         // 安全：自己多要的那一页，按 8 字节对齐
         unsafe {
             let pending = me.map_or(&raw const NEVER, |me| me.pending_at());
+            self.pending.set(pending);
             self.teb.base().add(PENDING).cast::<*const u8>().write(pending);
         }
         self.at.set(0);
@@ -1219,28 +1223,10 @@ impl<'p> Thread<'p> {
                 // 挂起着：在这里停下，恢复了再回去；别人改了寄存器的，照改过的接着跑（v5-23）
                 context = self.stop_in_call(at, status);
             }
-            if after.apcs {
-                match context {
-                    // 本来就不回到调用的地方：回去时的寄存器是一整份现成的。这一份在 Mac 的堆上，先放掉再走
-                    Some(context) => {
-                        if let Some(record) = resume::take_raised() {
-                            self.raise(context, record, outer);
-                        }
-                        let back = *context;
-                        drop(context);
-                        self.run_queued(back, outer)
-                    }
-                    None => self.before_queued(at),
-                }
+            if context.is_none() && !after.apcs {
+                return (status, false);
             }
-            let Some(context) = context else { return (status, false) };
-            if let Some(record) = resume::take_raised() {
-                self.raise(context, record, outer);
-            }
-            self.settle_stack(&context);
-            // 安全：自己线程上的格子，只有这里写、下面读
-            unsafe { *self.resume.get() = *context };
-            (status, true)
+            (status, self.go_elsewhere(at, context, after.apcs, outer))
         });
         // 上面看过以后才挂起的，回程序的最后几条指令自己看得到（entry.rs 的 `look`、keainie_base_resume）
         if resume {
@@ -1253,6 +1239,37 @@ impl<'p> Thread<'p> {
             })
         }
         status
+    }
+
+    /// 要停一停时不是 0 的那一格
+    pub(crate) fn pending_at(&self) -> *const u8 {
+        self.pending.get()
+    }
+
+    /// 参数从 `at` 起的这次系统调用不是平常地回去（Mac 这一侧，什么也没拿着）：先跑排着的调用（`apcs`），或者照 `context` 接着跑。
+    /// 答是不是回到 Windows 那一侧以后照 `self.resume` 跳，不是的还回到调用的地方。
+    ///
+    /// 单独放：里面有几整份寄存器，和平常的调用写在一起，每次都要在栈上给它们留地方
+    #[cold]
+    #[inline(never)]
+    fn go_elsewhere(&self, at: u64, context: Option<Box<Context>>, apcs: bool, outer: Call) -> bool {
+        let Some(context) = context else {
+            self.before_queued(at);
+            return false;
+        };
+        if let Some(record) = resume::take_raised() {
+            self.raise(context, record, outer);
+        }
+        if apcs {
+            // 本来就不回到调用的地方：回去时的寄存器是一整份现成的。这一份在 Mac 的堆上，先放掉再走
+            let back = *context;
+            drop(context);
+            self.run_queued(back, outer)
+        }
+        self.settle_stack(&context);
+        // 安全：自己线程上的格子，只有这里写、系统调用回去以前读
+        unsafe { *self.resume.get() = *context };
+        true
     }
 
     /// 它当的 Windows 线程

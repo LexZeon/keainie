@@ -69,7 +69,7 @@ macro_rules! leave {
 }
 // 回程序以前最后看一眼要不要停一停，看的和真的回去在几条指令里：
 //
-//   …_back：看 `pending`（[`crate::thread::PENDING`]），不是 0 就去停（[`held`]），停过了再看
+//   …_back：看 `pending`（rdx 指着，[`Answered`]），不是 0 就去停（[`held`]），停过了再看
 //   …_out ：从这里到 …_ret 的 `ret` 为止，看过了、正往回走。挂起它的信号落在这一段里，退回 …_back 重来（[`back_to_look`]）：
 //           要恢复的都还在栈上，做一半重来没有害处
 //
@@ -77,9 +77,7 @@ macro_rules! leave {
 // （tools/nt-answers/stopping.c 的 `calling_*`）
 macro_rules! look {
     () => {
-        "mov r11, gs:[0x30]
-        mov r11, [r11 + {pending}]
-        cmp byte ptr [r11], 0"
+        "cmp byte ptr [rdx], 0"
     };
 }
 macro_rules! hold {
@@ -89,7 +87,9 @@ macro_rules! hold {
         mov rdi, rax
         lea rsi, [rbp + 0x18]
         call {held}
-        test rdx, rdx"
+        test rdx, rdx
+        mov rdx, gs:[0x30]
+        mov rdx, [rdx + {pending}]"
     };
 }
 std::arch::global_asm!(
@@ -271,15 +271,25 @@ pub fn in_call(
     })
 }
 
-extern "C" fn system_call(number: u32, arguments: *const u64) -> u64 {
+/// 要答的（rax）、回程序以前看哪里（rdx，[`crate::thread::Thread::pending_at`]：线程活着时一直在）。带回来就不用在入口里再从 gs 找
+#[repr(C)]
+struct Answered {
+    answer: u64,
+    pending: *const u8,
+}
+
+extern "C" fn system_call(number: u32, arguments: *const u64) -> Answered {
     // 安全：Windows 代码只能在 Thread::windows 里执行，这时 gs 指着那条线程的数据块；arguments 指着上面摆好的一排
-    unsafe { Thread::current().system_call(number, Arguments::new(arguments)) }
+    let thread = unsafe { Thread::current() };
+    let answer = thread.system_call(number, unsafe { Arguments::new(arguments) });
+    Answered { answer, pending: thread.pending_at() }
 }
 
 /// 见 keainie_base_unix_entry。`at` 和系统调用的参数从哪里起一样算
-extern "C" fn unix_call(handle: u64, code: u32, args: u64, at: u64) -> u32 {
+extern "C" fn unix_call(handle: u64, code: u32, args: u64, at: u64) -> Answered {
     // 安全：同 system_call
-    unsafe { Thread::current().unix_call(handle, code, args, at) }
+    let thread = unsafe { Thread::current() };
+    Answered { answer: thread.unix_call(handle, code, args, at).into(), pending: thread.pending_at() }
 }
 
 /// 答完了、换回程序那一侧了，看到要停一停。`answer` 是要答的，原样交回去；`go` 不是 0 就不用再看，直接回去
