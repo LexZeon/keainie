@@ -535,6 +535,13 @@ pub fn changed_at(key: usize) {
     CHANGED.notify_all();
 }
 
+/// 哪条线程的消息队列有新东西了：只叫醒什么都等的（MsgWaitForMultipleObjectsEx 是这样睡的）。光等句柄的不看消息，
+/// 不用起来查一遍再睡
+pub fn queue_changed() {
+    static QUEUES: u8 = 0;
+    changed_at(key_of(&QUEUES));
+}
+
 // 测试看这条线程最近一次 [`changed_at`] 说的是哪样（每条线程各记各的，别的测试调了不碍事）
 #[cfg(test)]
 thread_local! {
@@ -786,6 +793,11 @@ mod tests {
         let port = Arc::new(crate::completion::Port::default());
         port.post(crate::completion::Packet { key: 1, value: 2, status: Status::SUCCESS, information: 3 });
         assert_eq!(last(), Some(key_of(&*port)));
+        // 消息队列的是同一个，不是上面哪一样的
+        queue_changed();
+        let queues = last();
+        queue_changed();
+        assert!(queues.is_some() && queues == last() && queues != Some(key_of(&*port)));
     }
 
     #[test]

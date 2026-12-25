@@ -4285,10 +4285,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }))
     }
 
-    /// 队列里有新东西了：GetMessage 等着的（条件变量）、MsgWaitForMultipleObjectsEx 和等句柄的（[`wait::changed`]）都叫醒
+    /// 队列里有新东西了：GetMessage 等着的（条件变量）、MsgWaitForMultipleObjectsEx（[`wait::queue_changed`]）都叫醒
     fn notify_queues(&self) {
         self.queue_changed.notify_all();
-        wait::changed();
+        wait::queue_changed();
     }
 
     /// 此刻（给队列里的计时器，ADR 0273）：中断时间、GetTickCount、光标

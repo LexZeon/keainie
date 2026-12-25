@@ -39,10 +39,21 @@ impl Waiting {
 
 impl Drop for Waiting {
     fn drop(&mut self) {
-        WAITING.fetch_sub(1, Ordering::AcqRel);
-        // 只剩一条线程在等的，重新判断还有没有人能触发
+        one_less();
+    }
+}
+
+/// 挂着的少了一个。一个都没有了，只剩一条线程在等的要重新判断还有没有人能触发；还有别的挂着时答案不变，不叫醒谁。
+/// 以前每做完一个都把所有睡着的叫起来：VS Code 的主进程开门那二十秒里白叫了七万七千次，占大半个核
+fn one_less() {
+    if was_last(&WAITING) {
         base_nt::wait::changed();
     }
+}
+
+/// 减一个，减的是不是最后一个
+fn was_last(waiting: &AtomicUsize) -> bool {
+    waiting.fetch_sub(1, Ordering::AcqRel) == 1
 }
 
 /// 一次请求做完以后要告诉谁
@@ -124,9 +135,7 @@ impl Request {
 impl Drop for Request {
     fn drop(&mut self) {
         if self.waiting {
-            WAITING.fetch_sub(1, Ordering::AcqRel);
-            // 只剩一条线程在等的，重新判断还有没有人能触发
-            base_nt::wait::changed();
+            one_less();
         }
     }
 }
@@ -135,6 +144,13 @@ impl Drop for Request {
 mod tests {
     use super::*;
     use base_nt::completion::{Packet, Port, FILE_SKIP_COMPLETION_PORT_ON_SUCCESS};
+
+    /// 还有别的挂着时，做完一个不去叫醒谁
+    #[test]
+    fn only_the_last_one_wakes_everyone() {
+        let waiting = AtomicUsize::new(3);
+        assert_eq!([(); 3].map(|()| was_last(&waiting)), [false, false, true]);
+    }
 
     struct Setup {
         iosb: Box<[u64; 2]>,
