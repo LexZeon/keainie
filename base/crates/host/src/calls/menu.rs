@@ -559,6 +559,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 每项的字从左边留白处起、上下居中，用 COLOR_MENUTEXT（变灰的用 COLOR_GRAYTEXT），`&` 的那个字下面不画线
     /// （文档「Keyboard Accelerators」：按 Alt 以前不显示，SPI_GETKEYBOARDCUES 默认关）
     pub(super) fn draw_menu_bar(&self, hwnd: u32) {
+        // 程序自己答 WM_NCCALCSIZE 的还没量过
+        if let Some(menu) = self.window_menu(u64::from(hwnd)) {
+            self.measure_menu(hwnd, menu);
+        }
         self.draw_menu_items(hwnd, None);
     }
 
@@ -694,17 +698,27 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.draw_own_items(hwnd, bar.menu, hwnd, true, &drawn);
     }
 
-    /// `NtUserDrawMenuBar(窗口)`（文档「DrawMenuBar」）：菜单改了以后重画菜单栏。窗口没挂菜单答 0
+    /// `NtUserDrawMenuBar(窗口)`（文档「DrawMenuBar」）：菜单改了以后重画菜单栏。带图的菜单栏高矮会变，所以和 SetMenu 一样照
+    /// SWP_FRAMECHANGED 重算边框，客户区跟着让（真 Windows 2025 的 `Window/barlate_*`：没变、没挂菜单的也这样），菜单栏由它发的 WM_NCPAINT 画。
+    /// 子窗口什么也不做，都答 1；窗口不在答 0、错误码 1400
     pub(super) fn draw_menu_bar_call(&self, a: &Arguments) -> Status {
-        let Some(full) = self.windows.full(a.get(0)) else { return Status(0) };
-        let Some(menu) = self.window_menu(u64::from(full)) else { return Status(0) };
-        // 借来的 user32 把最大化的 MDI 子窗口的几个小按钮加好以后来这里
-        let old = self.zoomed_child(a.get(0)).and_then(|child| self.icons.order_mdi_buttons(menu, child));
-        if let Some(bitmap) = old {
-            self.gdi_delete_object(&Arguments::over(&[bitmap]));
+        use base_nt::window::*;
+        let Some(full) = self.windows.full(a.get(0)) else {
+            self.set_last_error(1400);
+            return Status(0);
+        };
+        if self.windows.with(u64::from(full), |w| w.style & WS_CHILD != 0) != Some(false) {
+            return Status(1);
         }
-        self.measure_menu(full, menu);
-        self.draw_menu_bar(full);
+        if let Some(menu) = self.window_menu(u64::from(full)) {
+            // 借来的 user32 把最大化的 MDI 子窗口的几个小按钮加好以后来这里
+            let old = self.zoomed_child(a.get(0)).and_then(|child| self.icons.order_mdi_buttons(menu, child));
+            if let Some(bitmap) = old {
+                self.gdi_delete_object(&Arguments::over(&[bitmap]));
+            }
+        }
+        // 自己画的项由 WM_NCCALCSIZE 量
+        self.place(full, 0, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
         Status(1)
     }
 

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT
  * 菜单栏上的图（文档「MENUITEMINFOW」的 hbmpItem、MFT_RIGHTJUSTIFY，「AppendMenuW」的 MF_BITMAP，「WM_MEASUREITEM」「WM_DRAWITEM」
  * 「GetMenuItemRect」）：带图的项多宽、图画在哪，系统的小图，靠右的项，MDI 子窗口最大化时菜单栏上多出来的四项。
- * 用 w_menutall.h 的 mt_log 和 w_menubar.h 的 bar_*。window.c 的后半卷调 probe_barpic()、probe_barmdi()。 */
+ * 用 w_menutall.h 的 mt_log 和 w_menubar.h 的 bar_*。window.c 的后半卷调 probe_barpic()、probe_barlate()、probe_barmdi()。 */
 static HWND bp_window;
 static HMENU bp_bar;
 static int bp_on, bp_high = 12;
@@ -240,6 +240,55 @@ static void probe_barpic(void)
         DestroyWindow(w); bar_pump(20); DeleteObject(bp_blue);
         printf("Window/barpic_callback%s\t%s\n", kinds[k], mt_text); mt_text[0] = 0;
     }
+}
+
+/* 窗口开着以后菜单栏的高矮变了再 DrawMenuBar（文档「DrawMenuBar」）：客户区跟不跟着让、收到哪些消息、有没有要重画的 */
+static int bl_on;
+static LRESULT CALLBACK bl_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (bl_on) {
+        if (m == WM_WINDOWPOSCHANGING || m == WM_WINDOWPOSCHANGED) mt_log("%s:%x", m == WM_WINDOWPOSCHANGING ? "ing" : "ed", ((WINDOWPOS *)lp)->flags);
+        if (m == WM_NCCALCSIZE) mt_log("calc:%d", (int)wp);
+        if (m == WM_NCPAINT) mt_log("ncpaint:%s", wp == 1 ? "1" : "part");
+        if (m == WM_SIZE) mt_log("size");
+        if (m == WM_ERASEBKGND) mt_log("erase");
+        if (m == WM_PAINT) mt_log("paint");
+        if (m == WM_MEASUREITEM) mt_log("measure");
+    }
+    if (m == WM_MEASUREITEM) { MEASUREITEMSTRUCT *i = (MEASUREITEMSTRUCT *)lp; i->itemWidth = 30; i->itemHeight = 30; return TRUE; }
+    if (m == WM_DRAWITEM) return TRUE;
+    return DefWindowProcW(w, m, wp, lp);
+}
+static void bl_step(const char *name, HWND w)
+{
+    RECT win, u = {0};
+    POINT o = {0, 0}, was = {0, 0};
+    BOOL done;
+    DWORD error;
+    ClientToScreen(w, &was); mt_text[0] = 0; bl_on = 1; SetLastError(0xdead); done = DrawMenuBar(w); error = GetLastError(); bl_on = 0;
+    GetWindowRect(w, &win); ClientToScreen(w, &o); GetUpdateRect(w, &u, FALSE);
+    mt_log("| %d,%lu client=%ld moved=%ld hit=%ld", done, done ? 0 : error, o.y - win.top, o.y - was.y, (long)SendMessageW(w, WM_NCHITTEST, 0, MAKELPARAM(win.left + 200, o.y - 2)));
+    printf("Window/barlate_%s\t%s\n", name, mt_text); mt_text[0] = 0;
+    if (o.y != was.y && IsWindowVisible(w)) printf("Window/barlate_%s_update\t%ld,%ld\n", name, u.top, u.bottom); /* 客户区跟着挪过去，只有露出来的要重画 */
+    bar_pump(40);
+}
+static void probe_barlate(void)
+{
+    WNDCLASSW wc = {0};
+    HBITMAP p = bp_picture(40, 30, 0xff0000ff);
+    HMENU bar = CreateMenu();
+    HWND w, child;
+    wc.lpfnWndProc = bl_proc; wc.hInstance = GetModuleHandleW(NULL); wc.lpszClassName = L"KeainieBarLate"; wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1); RegisterClassW(&wc);
+    AppendMenuW(bar, MF_STRING, 1, L"HHHH"); bp_bar = bar;
+    w = CreateWindowW(wc.lpszClassName, L"late", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 200, 120, 500, 220, NULL, bar, wc.hInstance, NULL);
+    SetForegroundWindow(w); SetCursorPos(5, 5); bar_pump(80);
+    bl_step("same", w); bp_set(bar, 0, p, 0); bl_step("grow", w); bl_step("grown", w); bp_set(bar, 0, NULL, 0); bl_step("shrink", w);
+    bp_set(bar, 0, HBMMENU_CALLBACK, 0); bl_step("asked", w); bp_set(bar, 0, NULL, 0); bl_step("back", w);
+    ShowWindow(w, SW_HIDE); bar_pump(30); bp_set(bar, 0, p, 0); bl_step("hidden", w); ShowWindow(w, SW_SHOW); bar_pump(50); bl_step("shown", w);
+    SetMenu(w, NULL); bar_pump(30); bl_step("no_menu", w);
+    child = CreateWindowW(wc.lpszClassName, L"", WS_CHILD | WS_VISIBLE, 10, 10, 50, 50, w, NULL, wc.hInstance, NULL); bar_pump(30); bl_step("child", child);
+    DestroyWindow(w); bar_pump(20); DestroyMenu(bar); DeleteObject(p);
+    SetLastError(0xdead); { BOOL done = DrawMenuBar(w); printf("Window/barlate_gone\t%d %lu\n", done, GetLastError()); }
 }
 
 /* MDI：子窗口最大化以后菜单栏上多出来的项，从左到右 */

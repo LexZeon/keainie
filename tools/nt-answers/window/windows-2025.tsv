@@ -4938,3 +4938,18 @@ Window/poplook_ddb_old_gray_0000ff_at_35	 m9 ffffff
 Window/poplook_ddb_old_gray_808080_at_25	 m9 a0a0a0
 Window/poplook_ddb_old_gray_ffff00_at_25	 m9 a0a0a0
 Window/poplook_ddb_old_gray_ffffff_at_25	 m9 f0f0f0
+Window/barlate_same	 ing:37 calc:1 ncpaint:part erase ed:1837 | 1,0 client=51 moved=0 hit=5
+Window/barlate_grow	 ing:37 calc:1 ncpaint:part erase ed:37 size | 1,0 client=62 moved=11 hit=5
+Window/barlate_grow_update	0,0
+Window/barlate_grown	 ing:37 calc:1 ncpaint:part erase ed:1837 | 1,0 client=62 moved=0 hit=5
+Window/barlate_shrink	 ing:37 calc:1 ncpaint:part erase ed:37 size | 1,0 client=51 moved=-11 hit=5
+Window/barlate_shrink_update	150,161
+Window/barlate_asked	 ing:37 calc:1 measure ncpaint:part erase ed:37 size | 1,0 client=62 moved=11 hit=5
+Window/barlate_asked_update	0,0
+Window/barlate_back	 ing:37 calc:1 ncpaint:part erase ed:37 size | 1,0 client=51 moved=-11 hit=5
+Window/barlate_back_update	150,161
+Window/barlate_hidden	 ing:37 calc:1 ed:3f size | 1,0 client=62 moved=11 hit=5
+Window/barlate_shown	 ing:37 calc:1 ncpaint:part erase ed:1837 | 1,0 client=62 moved=0 hit=5
+Window/barlate_no_menu	 ing:37 calc:1 ncpaint:part erase ed:1837 | 1,0 client=31 moved=0 hit=2
+Window/barlate_child	 | 1,0 client=0 moved=0 hit=0
+Window/barlate_gone	0 1400
