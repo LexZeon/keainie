@@ -1927,6 +1927,89 @@ mod tests {
         }
     }
 
+    /// 后台的进程轮流把自己的几扇提到最上面（只到前台那扇的下面）：提多少回也盖不到前台那扇上面，最后提的在自己别的上面
+    /// （two/order.c 的 `rise`）。前台那扇下面还有前台进程别的、两个进程抢着提、下面什么也没有，都一样
+    #[test]
+    fn rising_behind_the_front_never_covers_it() {
+        for (under, both) in [(true, false), (false, false), (true, true), (false, true)] {
+            let pair = Pair::new();
+            let [a, b] = &pair.tables;
+            let mut lifted = vec![(1, pair.open(1, 0)), (1, pair.open(1, 0))];
+            if both {
+                lifted.push((0, pair.open(0, 0)));
+            }
+            let still = under.then(|| pair.open(0, 0));
+            let front = pair.open(0, 0);
+            for (who, hwnd) in lifted.iter().chain(&lifted) {
+                pair.tables[*who].put(Move { hwnd: *hwnd, after: front, topmost: None, stay: false });
+            }
+            for round in 0..3_000 {
+                let (who, hwnd) = lifted[round % lifted.len()];
+                assert!(pair.tables[who].put(Move { hwnd, after: front, topmost: None, stay: false }));
+                let order = a.everywhere_on(0);
+                assert_eq!(order[..2], [front, hwnd], "第 {round} 回，{under} {both}");
+                assert_eq!(b.everywhere_on(0), order);
+                assert!(still.is_none_or(|still| order.contains(&still)));
+            }
+        }
+    }
+
+    /// 一个跟在一个下面、夹在别的进程的两扇中间：放不下了自己这几扇一起重新排，次序不乱，也不出去
+    #[test]
+    fn a_crowd_between_two_foreign_windows_keeps_its_order() {
+        let pair = Pair::new();
+        let [_, b] = &pair.tables;
+        let (low, mut mine) = (pair.open(0, 0), Vec::new());
+        (0..40).for_each(|_| mine.push(pair.open(1, 0)));
+        let high = pair.open(0, 0);
+        for round in 0..20 {
+            let mut last = high;
+            for &hwnd in mine.iter().skip(round % 3).chain(mine.iter().take(round % 3)) {
+                b.put(Move { hwnd, after: last, topmost: None, stay: false });
+                last = hwnd;
+            }
+            let order = b.everywhere_on(0);
+            let want: Vec<u32> = mine.iter().skip(round % 3).chain(mine.iter().take(round % 3)).copied().collect();
+            assert_eq!((order[0], &order[1..41], order[41]), (high, &want[..], low), "第 {round} 回");
+        }
+    }
+
+    /// 别的进程的两扇一点空也没留：落在下面那扇的下面，不到上面那扇的上面去
+    #[test]
+    fn no_room_at_all_falls_below() {
+        let pair = Pair::new();
+        let [a, b] = &pair.tables;
+        let (mine, low, high) = (pair.open(1, 0), pair.open(0, 0), pair.open(0, 0));
+        {
+            let mut slots = a.slots.lock().unwrap();
+            let [low, high] = [low, high].map(|hwnd| Windows::find(&slots, hwnd.into()).unwrap());
+            slots[high].z = slots[low].z + 1;
+            a.show(&slots[high]);
+        }
+        b.put(Move { hwnd: mine, after: high, topmost: None, stay: false });
+        assert_eq!(a.everywhere_on(0), [high, low, mine]);
+    }
+
+    /// 置顶的消息窗口、别的桌面上置顶的，不挡这张桌面上的提到最上面（two/order.c 的 `msg`）；这张桌面上的置顶窗口照样在上面
+    #[test]
+    fn topmost_windows_elsewhere_do_not_stand_in_the_way() {
+        let pair = Pair::new();
+        let [a, b] = &pair.tables;
+        let top = |w: Window| Window { ex_style: WS_EX_TOPMOST, style: WS_VISIBLE, thread: 0x101, ..w };
+        let one = b.add(top(Window { message: true, ..plain() })).unwrap();
+        b.add(top(Window { desktop: 7, ..plain() })).unwrap();
+        let (first, second) = (pair.open(0, 0), pair.open(0, 0));
+        let lift = |hwnd: u32, after: u32| {
+            let plan = a.plan(hwnd, after, false).unwrap();
+            (plan[0].after, plan.into_iter().any(|m| a.put(m)))
+        };
+        assert_eq!((lift(first, HWND_TOP), a.everywhere_on(0)), ((HWND_TOP, true), vec![first, second]));
+        assert_eq!((lift(second, HWND_NOTOPMOST), a.everywhere_on(0)), ((HWND_TOP, false), vec![first, second]));
+        let real = b.add(top(plain())).unwrap();
+        assert_eq!((lift(second, HWND_TOP), a.everywhere_on(0)), ((real, true), vec![real, second, first]));
+        assert_eq!(b.last_seen(one.into()).map(|w| w.message), Some(true));
+    }
+
     /// 一个进程开了又关很多回以后没了：占到同一段的下一个进程的句柄，和它用过的一个也不重（two/order.c 的 `reuse`）。数到头从 1 再来
     #[test]
     fn handles_of_a_gone_process_do_not_come_back() {

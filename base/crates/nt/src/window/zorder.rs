@@ -4,6 +4,7 @@
 //! 有主人的窗口总在主人上面，动一个，主人和主人的别的弹窗一起动；再一个个落下（[`Windows::put`]）。
 
 use super::{Slot, Windows, CHILD_Z, HWND_TOP, WS_EX_TOPMOST, WS_VISIBLE};
+use crate::desk::{Card, Z_STEP};
 
 /// 文档「SetWindowPos」的 hWndInsertAfter：最下面、置顶、取消置顶（[`HWND_TOP`] 在 [`crate::window`]）。都只看低 32 位
 pub const HWND_BOTTOM: u32 = 1;
@@ -124,7 +125,7 @@ impl Windows {
         let stay = after == HWND_NOTOPMOST && list.iter().all(|&(_, new)| new.is_none());
         // 一个跟在一个下面；不置顶的跟在置顶的后面时，给的是最下面那个置顶窗口（`zo_owned_topmost`）
         let moving: Vec<u32> = list.iter().map(|&(w, _)| w).collect();
-        let lowest = self.lowest_topmost(&moving);
+        let lowest = self.lowest_topmost(hwnd, &moving);
         let mut out: Vec<Move> = Vec::with_capacity(list.len());
         let mut last = (at.unwrap_or(lowest), topmost);
         for (hwnd, topmost) in list {
@@ -235,42 +236,57 @@ impl Windows {
     }
 
     /// 顶层窗口 `hwnd` 已经在 `order` 里排好了（别的进程的也在里面），给它一个 Z 值：上面、下面同一层的两个中间的一个数，
-    /// 上面没有就是最上面，下面没有就是最下面。中间没有数了的，它和它上面这个进程自己的都重新发：别的进程的 Z 值改不了。
+    /// 上面没有就是最上面，下面没有就是最下面。中间没有数了的，连着的这一串自己的一起重新排：别的进程的 Z 值改不了，
+    /// 也不能越过上面那个别的进程的（真 Windows 2025 的 two/order.c 的 `rise`：在前台那扇下面提多少回，一回也盖不到它上面）。
     /// 答动了表里的第几个
     fn fit_in(&self, slots: &mut [Slot], order: &Order, hwnd: u32) -> Vec<usize> {
         let Some(at) = order.iter().position(|&(other, _)| other == hwnd) else { return Vec::new() };
         let topmost = order[at].1;
-        let z = |i: Option<usize>| {
-            let &(other, layer) = order.get(i?)?;
-            let z = match Windows::find(slots, u64::from(other)) {
-                Some(index) => Some(slots[index].z),
-                None => self.card(u64::from(other)).map(|card| card.z),
-            };
-            z.filter(|_| layer == topmost)
+        let layer = |i: usize| order.get(i).filter(|&&(_, layer)| layer == topmost).map(|&(other, _)| u64::from(other));
+        let mine = |i: usize| layer(i).and_then(|other| Windows::find(slots, other));
+        let z = |i: usize| match mine(i) {
+            Some(index) => Some(slots[index].z),
+            None => self.card(layer(i)?).map(|card| card.z),
         };
+        let above = |i: usize| i.checked_sub(1).and_then(z);
+        let Some(me) = Windows::find(slots, u64::from(hwnd)) else { return Vec::new() };
         let desk = self.desk();
-        let (above, below) = (z(at.checked_sub(1)), z(Some(at + 1)));
-        let mine: Vec<usize> = match (above, below) {
-            (Some(above), Some(below)) if above < below + 2 => order[..=at]
-                .iter()
-                .rev()
-                .filter(|&&(_, layer)| layer == topmost)
-                .filter_map(|&(other, _)| Windows::find(slots, u64::from(other)))
-                .collect(),
-            _ => Windows::find(slots, u64::from(hwnd)).into_iter().collect(),
+        // 动了的，和给它的 Z 值
+        let new: Vec<(usize, u64)> = match (above(at), z(at + 1)) {
+            (None, _) => vec![(me, desk.rise())],
+            (Some(_), None) => vec![(me, desk.sink())],
+            // 靠着下面那个放：后台的几个进程轮流到前台那扇下面来，就一个比一个高，留给下一个的地方还很大
+            (Some(high), Some(low)) if high >= low + 2 => {
+                vec![(me, low + ((high - low) / 2).min(Z_STEP >> 18))]
+            }
+            _ => {
+                let first = (0..at).rev().take_while(|&i| mine(i).is_some()).last().unwrap_or(at);
+                let last = (at + 1..order.len()).take_while(|&i| mine(i).is_some()).last().unwrap_or(at);
+                match (above(first), z(last + 1)) {
+                    // 上面都是自己的，提上去就是
+                    (None, _) => (first..=at).rev().filter_map(mine).map(|index| (index, desk.rise())).collect(),
+                    (Some(high), low) => {
+                        let many = (last - first + 2) as u64;
+                        let step = low.map_or((high / many).min(Z_STEP), |low| high.saturating_sub(low) / many);
+                        if step == 0 {
+                            // 别的进程的两个挨得一点空也没有：宁可在下面那个的下面，不到上面那个的上面去
+                            let mut order = order.clone();
+                            let window = order.remove(at);
+                            order.insert(last + 1, window);
+                            return self.fit_in(slots, &order, hwnd);
+                        }
+                        (first..=last).filter_map(mine).zip(1..).map(|(index, i)| (index, high - step * i)).collect()
+                    }
+                }
+            }
         };
-        for &index in &mine {
-            slots[index].z = match (above, below) {
-                (None, _) => desk.rise(),
-                (Some(_), None) => desk.sink(),
-                (Some(above), Some(below)) if above >= below + 2 => below + (above - below) / 2,
-                _ => desk.rise(),
-            };
+        for &(index, z) in &new {
+            slots[index].z = z;
         }
-        if let Some(w) = Windows::find(slots, u64::from(hwnd)).and_then(|index| slots[index].window.as_mut()) {
+        if let Some(w) = slots[me].window.as_mut() {
             w.ex_style = if topmost { w.ex_style | WS_EX_TOPMOST } else { w.ex_style & !WS_EX_TOPMOST };
         }
-        mine
+        new.into_iter().map(|(index, _)| index).collect()
     }
 
     /// 顶层窗口提到它那一层的最上面，只动它自己；答动了没有
@@ -278,11 +294,14 @@ impl Windows {
         self.full(handle).is_some_and(|hwnd| self.put(Move { hwnd, after: HWND_TOP, topmost: None, stay: false }))
     }
 
-    /// 置顶的顶层窗口里最下面那个（`moving` 是正在动的，不算），没有答 0。SetWindowPos 的 HWND_TOP、HWND_NOTOPMOST 把不置顶的窗口
+    /// 和 `hwnd` 同一层的置顶窗口里最下面那个（`moving` 是正在动的，不算），没有答 0。消息窗口、别的桌面上的不挡它的路，置顶的也是
+    /// （真 Windows 2025 的 two/order.c 的 `msg`）。SetWindowPos 的 HWND_TOP、HWND_NOTOPMOST 把不置顶的窗口
     /// 摆到它下面，WINDOWPOS 的 hwndInsertAfter 就是它（真 Windows 2022、2025 的 `Window/notopmost_alone`、`full_cover`：
     /// 那里是任务栏的窗口，底座里没有任务栏，ADR 0280）
-    fn lowest_topmost(&self, moving: &[u32]) -> u32 {
-        self.pick(|w| w.rank().0 && !moving.contains(&w.hwnd), |_| true, |new, old| new < old).unwrap_or(0)
+    fn lowest_topmost(&self, hwnd: u32, moving: &[u32]) -> u32 {
+        let Some(beside) = self.see(u64::from(hwnd), Windows::beside) else { return 0 };
+        let keep = |w: &Card| w.rank().0 && beside(w) && !moving.contains(&w.hwnd);
+        self.pick(keep, |_| true, |new, old| new < old).unwrap_or(0)
     }
 }
 

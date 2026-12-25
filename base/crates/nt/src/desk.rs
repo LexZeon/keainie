@@ -62,8 +62,8 @@ pub const ASFW_ANY: u32 = u32::MAX;
 pub const LOCK_TIMEOUT: u64 = 200_000;
 
 /// Z 值从这里往两头发，隔一格是为了中间还能插（[`crate::window::Windows::put`]）。子窗口的 Z 值在一半以上，不比
-const SEA_LEVEL: u64 = 1 << 40;
-const Z_STEP: u64 = 1 << 16;
+const SEA_LEVEL: u64 = 1 << 60;
+pub(crate) const Z_STEP: u64 = 1 << 28;
 
 /// 读的当口主人又写了一步的再读一遍；这么多遍还碰上，让出处理器再来
 const TRIES: usize = 256;
@@ -318,10 +318,10 @@ impl Desk {
         let _ = self.head(LOCKED).compare_exchange(process.into(), 0, Ordering::AcqRel, Ordering::Relaxed);
     }
 
-    /// 头一个进来的进程叫，别的一个也不在：上一回剩下的不算数了。前台、锁、许了谁都跟着没了的进程走；最后一次输入是什么时候、按过几回、
-    /// Z 值发到哪留着
+    /// 头一个进来的进程叫，别的一个也不在：上一回剩下的不算数了。前台、锁、许了谁都跟着没了的进程走，Z 值
+    /// 从头发；最后一次输入是什么时候、按过几回留着
     pub fn start_over(&self) {
-        for at in [FRONT, ACTIVE, LOCKED, ALLOWED, PRESSED_TO, PRESSED_BY, GONE, LOCK_TIME] {
+        for at in [FRONT, ACTIVE, LOCKED, ALLOWED, PRESSED_TO, PRESSED_BY, GONE, LOCK_TIME, RISEN, SUNK] {
             self.head(at).store(0, Ordering::Release);
         }
     }
