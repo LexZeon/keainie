@@ -784,7 +784,7 @@ static void xf_ask(const char *name, int how)
     xt_print(name);
 }
 
-/* 两条线程各有窗口，前台在头一条的窗口上，第二条的比主线程的后激活过。两条一起收工（或者头一条收工的时候第二条正在销毁它的），
+/* 两条线程各有窗口，前台在头一条的窗口上，第二条的比主线程的后激活过。两条一起收工（或者头一条收工的时候第二条正从上往下一个个销毁它的），
  * 收得有快有慢，错开的时候一回回不同：主线程的窗口还在，前台最后总要交到它手上，键盘按得到。答没交到的有几回 */
 #ifndef XF_ROUNDS
 #define XF_ROUNDS 8
@@ -817,7 +817,7 @@ static DWORD WINAPI xf_second(void *unused)
     SetEvent(xf_up);
     WaitForSingleObject(xf_go, 5000);
     if (xf_delay > 0) xf_spin(xf_delay);
-    if (xf_dying) DestroyWindow(w[0]);
+    if (xf_dying) for (i = XF_MANY - 1; i > 0; i--) DestroyWindow(w[i]);
     return 0;
 }
 
