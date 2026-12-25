@@ -755,7 +755,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn query_system_ex_more(&self, a: &Arguments) -> Option<Status> {
         let class = a.get(0) as u32;
         // 后 4 个参数和 NtQuerySystemInformation 的一样排
-        let rest = [u64::from(class), a.get(3), a.get(4), a.get(5)];
+        let rest = [class.into(), a.get(3), a.u32(4).into(), a.get(5)];
         let rest = Arguments::over(&rest);
         let (input, input_length) = (a.get(1), a.get(2) & 0xffff_ffff);
         let query = || {

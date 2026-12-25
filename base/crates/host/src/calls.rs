@@ -33,7 +33,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 /// 一次系统调用的参数：每个占 8 个字节，连成一排。比 8 个字节短的，高位可能是没清掉的旧东西，不能看
-/// （文档「x64 calling convention」的 Parameter passing：没用到的高位没定）：32 位的用 [`Arguments::u32`] 取，
+/// （文档「x64 calling convention」的 Parameter passing：没用到的高位没定）：32 位的用 [`Arguments::u32`]、BOOLEAN 用 [`Arguments::boolean`] 取，
 /// [`Arguments::get`] 只取真有 8 个字节的（指针、句柄、SIZE_T、WPARAM、LPARAM）。
 #[derive(Debug, Clone, Copy)]
 pub struct Arguments(*const u64);
@@ -52,6 +52,10 @@ impl Arguments {
     /// 32 位的（ULONG、DWORD、UINT、COLORREF、ACCESS_MASK、枚举）
     pub fn u32(&self, which: usize) -> u32 {
         self.get(which) as u32
+    }
+    /// 8 位的 BOOLEAN（BOOL 是 32 位的，不用这个）
+    fn boolean(&self, which: usize) -> bool {
+        self.get(which) as u8 != 0
     }
     /// 换一套参数再叫别的调用（参数排法一样、位置不同的）；`all` 要够那个调用用
     fn over(all: &[u64]) -> Arguments {
@@ -638,6 +642,9 @@ struct Entry<H: Host, P> {
     /// 编了 `count` 的：这种调用的账（[`crate::count`]，ADR 0297）
     #[cfg(feature = "count")]
     counter: Arc<crate::count::Counter>,
+    /// 编了 `dirty` 的：每个参数留哪几位（[`crate::dirty`]）
+    #[cfg(feature = "dirty")]
+    kept: Option<crate::dirty::Kept>,
 }
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
@@ -1365,6 +1372,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             table[number as usize] = Some(Entry {
                 #[cfg(feature = "count")]
                 counter,
+                #[cfg(feature = "dirty")]
+                kept: crate::dirty::Kept::of(&name),
                 name,
                 handler,
                 told: AtomicBool::new(false),
@@ -1411,6 +1420,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Self::unknown_number(&unknown, number);
                 return Status::NOT_IMPLEMENTED.0;
             };
+            #[cfg(feature = "dirty")]
+            let dirtied = entry.kept.as_ref().map(|kept| kept.dirtied(&arguments, crate::dirty::rubbish()));
+            #[cfg(feature = "dirty")]
+            let arguments = dirtied.as_ref().map_or(arguments, |all| Arguments::over(all));
             // 编了 `trace` 的（ADR 0291）每个调用进出各打一行：真程序卡住时看最后几个调用和答了什么
             #[cfg(feature = "trace")]
             let name = &entry.name;
@@ -2237,7 +2250,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let key = self.key_at(a.handle(0), registry::KEY_QUERY_VALUE)?;
             let name = self.unicode_string(a.get(1))?;
             let answer = key.query_value(&name, a.get(2) as u32)?;
-            self.give_key_answer(&answer, a.get(3), a.get(4), a.get(5))
+            self.give_key_answer(&answer, a.get(3), a.u32(4), a.get(5))
         };
         query().unwrap_or_else(|status| status)
     }
@@ -2247,13 +2260,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         &self,
         answer: &registry::ValueAnswer,
         buffer: u64,
-        length: u64,
+        length: u32,
         need_at: u64,
     ) -> Result<Status, Status> {
         if !self.memory.write(need_at, &(answer.bytes.len() as u32).to_le_bytes()) {
             return Err(Status::ACCESS_VIOLATION);
         }
-        let (part, status) = match length as u32 as usize {
+        let (part, status) = match length as usize {
             l if l < answer.fixed => return Ok(Status::BUFFER_TOO_SMALL),
             l if l < answer.bytes.len() => (&answer.bytes[..answer.fixed], Status::BUFFER_OVERFLOW),
             _ => (&answer.bytes[..], Status::SUCCESS),
@@ -2268,7 +2281,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let list = || {
             let key = self.key_at(a.handle(0), registry::KEY_ENUMERATE_SUB_KEYS)?;
             let answer = key.enumerate_key(a.get(1) as u32 as usize, a.get(2) as u32)?;
-            self.give_key_answer(&answer, a.get(3), a.get(4), a.get(5))
+            self.give_key_answer(&answer, a.get(3), a.u32(4), a.get(5))
         };
         list().unwrap_or_else(|status| status)
     }
@@ -2277,7 +2290,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let list = || {
             let key = self.key_at(a.handle(0), registry::KEY_QUERY_VALUE)?;
             let answer = key.enumerate_value(a.get(1) as u32 as usize, a.get(2) as u32)?;
-            self.give_key_answer(&answer, a.get(3), a.get(4), a.get(5))
+            self.give_key_answer(&answer, a.get(3), a.u32(4), a.get(5))
         };
         list().unwrap_or_else(|status| status)
     }
@@ -2288,7 +2301,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.registry.fresh();
             let open = registry::open_key_of(&self.handles, a.handle(0), registry::query_key_access(class))?;
             let answer = open.query_key(class)?;
-            self.give_key_answer(&answer, a.get(2), a.get(3), a.get(4))
+            self.give_key_answer(&answer, a.get(2), a.u32(3), a.get(4))
         };
         query().unwrap_or_else(|status| status)
     }
@@ -2869,7 +2882,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 从端口拿最多 `most` 个包，没有就等：`timeout_at` 是放 LARGE_INTEGER 的地方，0 是一直等。
     /// 等到时间还没有答 102（IoCompletion/empty_now、empty_wait）
     /// `alertable`：睡着时排给这条线程的调用也叫得醒（[`Self::alerted`]）
-    fn take_packets(&self, port: &Port, most: usize, timeout_at: u64, alertable: u64) -> Result<Vec<Packet>, Status> {
+    fn take_packets(&self, port: &Port, most: usize, timeout_at: u64, alertable: bool) -> Result<Vec<Packet>, Status> {
         let timeout = match timeout_at {
             0 => None,
             at => Some(self.memory.read_i64(at).ok_or(Status::ACCESS_VIOLATION)?),
@@ -2898,7 +2911,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn remove_io_completion(&self, a: &Arguments) -> Status {
         let remove = || {
             let port = self.port(a.handle(0), wait::SYNCHRONIZE | completion::IO_COMPLETION_MODIFY_STATE)?;
-            let packet = self.take_packets(&port, 1, a.get(4), 0)?[0];
+            let packet = self.take_packets(&port, 1, a.get(4), false)?[0];
             if !self.memory.write(a.get(1), &packet.key.to_le_bytes())
                 || !self.memory.write(a.get(2), &packet.value.to_le_bytes())
                 || !self.memory.write(a.get(3), &packet.io_status())
@@ -2919,7 +2932,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if most == 0 {
                 return Err(Status::INVALID_PARAMETER);
             }
-            let got = match self.take_packets(&port, most, a.get(4), a.get(5)) {
+            let got = match self.take_packets(&port, most, a.get(4), a.boolean(5)) {
                 Ok(got) => got,
                 Err(status) => {
                     self.memory.write(a.get(3), &0u32.to_le_bytes());
@@ -4531,7 +4544,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut first = true;
         let answer = loop {
             let seen = wait::generation();
-            if let Some(status) = Self::alerted(u64::from(flags & MWMO_ALERTABLE)) {
+            if let Some(status) = Self::alerted(flags & MWMO_ALERTABLE != 0) {
                 break status;
             }
             if let Some(index) = many.as_ref().and_then(|many| many.check()) {
@@ -5365,14 +5378,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// PeekMessage、GetMessage 的窗口参数（文档「PeekMessageW」的 hWnd）：0 是全要，-1 是只要线程消息；
     /// 别的要是还在的窗口，不在答 None
-    fn message_filter(&self, hwnd: u64, first: u64, last: u64) -> Option<base_nt::queue::Filter> {
+    fn message_filter(&self, hwnd: u64, first: u32, last: u32) -> Option<base_nt::queue::Filter> {
         use base_nt::queue::{Filter, Window};
         let window = match hwnd {
             0 => Window::Any,
             _ if hwnd as u32 == u32::MAX => Window::ThreadOnly,
             _ => Window::Only(self.windows.full(hwnd)?),
         };
-        Some(Filter { window, first: first as u32, last: last as u32, kinds: 0 })
+        Some(Filter { window, first, last, kinds: 0 })
     }
 
     /// 照过滤条件从自己的队列里取一条，写进程序给的 MSG（写不进去的不取走）。答取到的消息号，没有可取的答 None。
@@ -5420,7 +5433,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn peek_message(&self, a: &Arguments) -> Status {
         const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
         const ERROR_NOACCESS: u32 = 998;
-        let Some(filter) = self.message_filter(a.get(1), a.get(2), a.get(3)) else {
+        let Some(filter) = self.message_filter(a.get(1), a.u32(2), a.u32(3)) else {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
@@ -5494,7 +5507,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn get_message(&self, a: &Arguments) -> Status {
         const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
         const ERROR_NOACCESS: u32 = 998;
-        let Some(filter) = self.message_filter(a.get(1), a.get(2), a.get(3)) else {
+        let Some(filter) = self.message_filter(a.get(1), a.u32(2), a.u32(3)) else {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(u32::MAX);
         };
@@ -8660,7 +8673,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 没触发就睡，等到有东西变了（事件触发、线程结束，[`wait::changed`]）再看一遍，到了时间答超时（ADR 0194）。
     /// 只剩这一条线程在跑时，一直等就是谁也不会来触发：说一句，答 NOT_IMPLEMENTED，不让整个进程卡死（底座还没有定时器、APC）。
     fn wait_for_single_object(&self, a: &Arguments) -> Status {
-        self.wait_for_one(a.handle(0), a.get(1), a.get(2))
+        self.wait_for_one(a.handle(0), a.boolean(1), a.get(2))
     }
 
     /// 文档「SignalObjectAndWait」：触发第一个（事件、信号量放一个、互斥体放开），再等第二个；能不能被叫醒、放超时的地方。
@@ -8677,12 +8690,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             _ => wait::set_event(&self.handles, signal).map(|_| ()),
         };
         match signalled {
-            Ok(()) => self.wait_for_one(a.handle(1), a.get(2), a.get(3)),
+            Ok(()) => self.wait_for_one(a.handle(1), a.boolean(2), a.get(3)),
             Err(status) => status,
         }
     }
 
-    fn wait_for_one(&self, object: Handle, alertable: u64, timeout_at: u64) -> Status {
+    fn wait_for_one(&self, object: Handle, alertable: bool, timeout_at: u64) -> Status {
         let mut until = None;
         // 睡着时只等这一样变（[`wait::changed_at`]，v5-25）；头一回要睡时才问，同时登记脉冲（[`base_nt::pulse`]）
         let mut keys = None;
@@ -8692,7 +8705,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let seen = wait::generation();
             // 排着的先跑，等的东西好没好都不看、也不拿走（Window/apc_ready、apc_auto）；句柄不对的先答不对（没问过）。
             // 不能被叫醒的不去查这一遍句柄：多 16 纳秒，等一个已经好了的一共才 76
-            if alertable as u8 != 0 && (object < 0 || self.handles.get(object).is_ok()) {
+            if alertable && (object < 0 || self.handles.get(object).is_ok()) {
                 if let Some(status) = Self::alerted(alertable) {
                     return status;
                 }
@@ -8753,10 +8766,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let until = many.timeout.map(|value| wait::left(value, now).map(|left| std::time::Instant::now() + left));
         // 睡着时只等这几样变（[`wait::changed_at`]，v5-25）；头一回要睡时才问，同时登记脉冲（[`base_nt::pulse`]）
         let mut keys = None;
-        let falling_asleep = || (Self::with_apcs(a.get(3), many.keys()), many.watch());
+        let falling_asleep = || (Self::with_apcs(a.boolean(3), many.keys()), many.watch());
         loop {
             let seen = wait::generation();
-            if let Some(status) = Self::alerted(a.get(3)) {
+            if let Some(status) = Self::alerted(a.boolean(3)) {
                 return status;
             }
             if let Some(index) = keys.as_mut().and_then(|(_, watch)| many.check_pulse(watch)) {
@@ -9144,12 +9157,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             use process::Process as _;
             (u64::from(process.id()), thread.id())
         };
-        let access = |given: u64, all: u32| if given as u32 == 0 { all } else { given as u32 };
+        let access = |given: u32, all: u32| if given == 0 { all } else { given };
         let process_handle =
-            self.handles.insert(Object::Process(process), access(a.get(2), base_nt::duplicate::PROCESS_ALL_ACCESS));
+            self.handles.insert(Object::Process(process), access(a.u32(2), base_nt::duplicate::PROCESS_ALL_ACCESS));
         let thread_handle = self
             .handles
-            .insert(Object::Thread(Arc::clone(&thread)), access(a.get(3), base_nt::thread::THREAD_ALL_ACCESS));
+            .insert(Object::Thread(Arc::clone(&thread)), access(a.u32(3), base_nt::thread::THREAD_ALL_ACCESS));
         self.memory.write(process_at, &(process_handle as u64).to_le_bytes());
         self.memory.write(thread_at, &(thread_handle as u64).to_le_bytes());
         if list != 0 {

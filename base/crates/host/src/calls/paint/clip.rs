@@ -178,7 +178,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 真 Windows（`Window/rgn_ext_bad_*`、`rgn_ext_create_bad`）：字节数不够放下头和那么多矩形、两个以上矩形时头不是
     /// 32 个字节的答 0，都不设错误码；只有一个矩形时头的大小不看；种类是 0 也行。给了变换的还没做
     pub(crate) fn ext_create_region(&self, a: &Arguments) -> Status {
-        let (size, at) = (a.get(1) as usize, a.get(2));
+        let (size, at) = (a.u32(1) as usize, a.get(2));
         let mut head = [0u8; RGNDATA_HEADER];
         if at == 0 || size < RGNDATA_HEADER || !self.memory.read(at, &mut head) {
             return Status(0);
@@ -292,7 +292,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(region) = self.region_of(a.get(0) as u32) else { return Status(0) };
         let rects = region.rects();
         let need = RGNDATA_HEADER + rects.len() * 16;
-        let (count, at) = (a.get(1) as usize, a.get(2));
+        let (count, at) = (a.u32(1) as usize, a.get(2));
         if at == 0 {
             return Status(need as u32);
         }

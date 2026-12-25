@@ -19,6 +19,9 @@ use std::sync::atomic::{AtomicI64, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use waits::*;
 
+/// 32 位的参数高半截没定（文档「x64 calling convention」的 Parameter passing），程序给的可能是这样的
+const RUBBISH: u64 = 0xDEAD_BEEF << 32;
+
 const REGISTER: u32 = 0x60;
 const CREATE: u32 = 0x61;
 const RETURN: u32 = 0x62;
@@ -2470,8 +2473,7 @@ fn finding_and_listing_follow_windows() {
     assert!(a != 0 && b != 0 && c1 != 0 && c2 != 0 && g != 0);
 
     // 列窗口：子孙先序，最后一格是 HWND_BOTTOM（1）；顶层窗口后建的在上面。答状态、列出来的、要几格。
-    // 32 位的参数高半截没定（文档「x64 calling convention」）：这里放垃圾，有几格还是照低 32 位算，不写过头（tools/nt-answers/manywin.c）
-    const RUBBISH: u64 = 0xDEAD_BEEF << 32;
+    // 有几格照低 32 位算，不写过头（tools/nt-answers/manywin.c）
     let build = |hwnd: u32, children: u64, room: u64| {
         let mut list = [0u64; 8];
         let mut size = 0u32;
@@ -2649,7 +2651,10 @@ fn regions_and_clipping_follow_windows() {
     let rects = |h: u64| -> Vec<[i32; 4]> {
         let need = ask(REGION_DATA, &[h, 0, 0]) as usize;
         let mut data = vec![0u8; need];
-        assert_eq!(ask(REGION_DATA, &[h, need as u64, data.as_mut_ptr() as u64]) as usize, need);
+        let short = RUBBISH | (need as u64 - 1);
+        assert_eq!(ask(REGION_DATA, &[h, short, data.as_mut_ptr() as u64]), 0, "少一个字节的不写（highhalf.c）");
+        assert!(data.iter().all(|&byte| byte == 0));
+        assert_eq!(ask(REGION_DATA, &[h, RUBBISH | need as u64, data.as_mut_ptr() as u64]) as usize, need);
         let word = |at: usize| i32::from_le_bytes(data[at..at + 4].try_into().unwrap());
         assert_eq!((word(0), word(4)), (32, 1), "头 32 个字节、RDH_RECTANGLES");
         (0..word(8) as usize)

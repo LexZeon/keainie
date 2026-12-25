@@ -18,6 +18,8 @@ pub mod clock;
 pub mod cocoa;
 #[cfg(feature = "count")]
 pub mod count;
+#[cfg(feature = "dirty")]
+pub mod dirty;
 pub mod display;
 mod engine;
 pub mod files;

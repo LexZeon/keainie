@@ -32,7 +32,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// DIB 的像素紧接在颜色表后面，当场抄下来
     pub(crate) fn create_dib_brush(&self, a: &Arguments) -> Status {
         let (at, size) = (a.get(0), u64::from(a.get(2) as u32));
-        let Some((info, mut decoder)) = self.dib_info("NtGdiCreateDIBBrush", at, a.get(1), 0) else {
+        let Some((info, mut decoder)) = self.dib_info("NtGdiCreateDIBBrush", at, a.u32(1), 0) else {
             return Status(0);
         };
         let by_palette = a.get(1) as u32 == table::DIB_PAL_COLORS;

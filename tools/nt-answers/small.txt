@@ -202,3 +202,4 @@ nestend.c	nestend/windows-2025.tsv	8	-luser32
 nestend.c	nestend/windows-2025.tsv	8	-m32 -luser32
 bitmaprace.c	bitmaprace/windows-2025.tsv	3	-lgdi32 -luser32
 bitmaprace.c	bitmaprace/windows-2025.tsv	3	-m32 -lgdi32 -luser32
+highhalf.c	highhalf/windows-2025.tsv	35	-lntdll -luser32 -lgdi32

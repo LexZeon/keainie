@@ -11,8 +11,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 都当出错，文档「RegNotifyChangeKeyValue」：等到了答 ERROR_SUCCESS）。
     /// 异步的不去写 IO_STATUS_BLOCK：kernelbase 给的是它自己栈上的，那时早就没了
     pub(super) fn notify_change_key(&self, a: &Arguments) -> Status {
-        let [filter, tree, later] = [a.get(5), a.get(6), a.get(9)];
-        self.notify_key(a.handle(0), None, a.handle(1), a.get(2), filter as u32, tree as u8 != 0, later as u8 != 0)
+        let (filter, tree, later) = (a.u32(5), a.boolean(6), a.boolean(9));
+        self.notify_key(a.handle(0), None, a.handle(1), a.get(2), filter, tree, later)
     }
 
     /// 比 [`Self::notify_change_key`] 在键后面多两个：再等几把键、它们的 OBJECT_ATTRIBUTES（文档「NtNotifyChangeMultipleKeys」：
@@ -23,8 +23,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             1 => Some(a.get(2)),
             _ => return Status::NOT_IMPLEMENTED,
         };
-        let [filter, tree, later] = [a.get(7), a.get(8), a.get(11)];
-        self.notify_key(a.handle(0), other, a.handle(3), a.get(4), filter as u32, tree as u8 != 0, later as u8 != 0)
+        let (filter, tree, later) = (a.u32(7), a.boolean(8), a.boolean(11));
+        self.notify_key(a.handle(0), other, a.handle(3), a.get(4), filter, tree, later)
     }
 
     /// `other` 是另一把一起等的键的 OBJECT_ATTRIBUTES 在哪

@@ -32,6 +32,9 @@ libc = "0.2"
 trace = []
 # 每种系统调用记次数和在底座里花的时间，设了 KEAINIE_BASE_COUNT=<文件> 每秒追加一块（ADR 0297）。只在量性能时编进去
 count = []
+# 每次系统调用都把 32 位、更窄的参数的高位换成垃圾（文档「x64 calling convention」：那几位没定）。只在查有没有多看时编进去
+# （`tools/base-round/dirty.py`）
+dirty = []
 
 # 要在 Mac 的主线程上查（ADR 0237）：自己当 main，libtest 不在主线程上跑测试
 [[test]]

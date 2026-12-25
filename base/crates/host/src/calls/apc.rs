@@ -82,8 +82,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 能被叫醒的等待（`alertable` 是系统调用给的 BOOLEAN）每回先看一眼：有排着的就不等了，答 STATUS_USER_APC，回去以前跑它们。
     /// 等的东西好没好都不看、超时是 0 也先跑（真 Windows 的 Window/apc_ready、apc_auto、apc_zero）
-    pub(super) fn alerted(alertable: u64) -> Option<Status> {
-        (alertable as u8 != 0 && Self::run_apcs()).then_some(Status::USER_APC)
+    pub(super) fn alerted(alertable: bool) -> Option<Status> {
+        (alertable && Self::run_apcs()).then_some(Status::USER_APC)
     }
 
     /// 能被叫醒地睡（SleepEx 第二个参数是真）：排着的先跑，不管睡多久；睡着时排进来的叫得醒。
@@ -96,7 +96,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let key = Thread::current().map(|me| me.apcs().key());
         loop {
             let seen = wait::generation();
-            if let Some(status) = Self::alerted(1) {
+            if let Some(status) = Self::alerted(true) {
                 return status;
             }
             let Some(until) = until else {
@@ -111,8 +111,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 睡着时除了 `keys` 还等排给这条线程的调用；`keys` 空的本来就什么变了都醒
-    pub(super) fn with_apcs(alertable: u64, mut keys: Vec<usize>) -> Vec<usize> {
-        if alertable as u8 != 0 && !keys.is_empty() {
+    pub(super) fn with_apcs(alertable: bool, mut keys: Vec<usize>) -> Vec<usize> {
+        if alertable && !keys.is_empty() {
             keys.extend(Thread::current().map(|me| me.apcs().key()));
         }
         keys

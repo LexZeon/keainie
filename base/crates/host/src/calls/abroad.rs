@@ -538,7 +538,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let wparam = sent(message, a.get(2));
         let try_there = |process: u32| {
             let there = u64::from(self.message_abroad(process, message));
-            let done = self.ask_abroad(process, POST_THREAD, POST_SHAPE, &[a.get(0), there, wparam, a.get(3)]);
+            let done = self.ask_abroad(process, POST_THREAD, POST_SHAPE, &[a.u32(0).into(), there, wparam, a.get(3)]);
             done.is_ok_and(|done| done.status.0 != 0)
         };
         elsewhere.with_windows().into_iter().any(try_there)
@@ -548,7 +548,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 都没有的答 None
     pub(super) fn gui_thread_abroad(&self, a: &Arguments) -> Option<Status> {
         let ask = |process: u32| {
-            let outcome = self.ask_abroad(process, GUI_THREAD, GUI_THREAD_SHAPE, &[a.get(0), a.get(1)]);
+            let outcome = self.ask_abroad(process, GUI_THREAD, GUI_THREAD_SHAPE, &[a.u32(0).into(), a.get(1)]);
             outcome.ok().map(|outcome| outcome.status).filter(|status| status.0 != 0)
         };
         self.abroad()?.with_windows().into_iter().find_map(ask)
@@ -572,7 +572,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let mut room = LIST_ROOM;
             // 窗口随时会多，照它说的格数多备一些再问；几次都不够就算了
             for _ in 0..4 {
-                let parcel = Parcel::listing([0, a.get(1), a.get(2), desktop, a.get(4)], room);
+                let parcel = Parcel::listing([0, a.get(1), a.u32(2).into(), desktop, a.u32(4).into()], room);
                 let outcome = elsewhere.run_in(process, LIST, &parcel, false).ok()?;
                 let mut answers = outcome.answers.into_iter().map(|(_, bytes)| bytes);
                 let (list, need) = (answers.next()?, answers.next()?);

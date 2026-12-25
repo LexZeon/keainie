@@ -350,7 +350,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 折线每条至少 2 点、不动当前位置；PolylineTo 从当前位置起、当前位置挪到最后一点，0 点答 1。
     /// 多边形、贝塞尔见 [`Self::poly_polygon`]、[`Self::poly_bezier`]；认不得的 DC、读不到的答 0
     pub(crate) fn poly_poly_draw(&self, a: &Arguments) -> Status {
-        let (function, polys) = (a.get(4) as u32, a.get(3));
+        let (function, polys) = (a.u32(4), u64::from(a.u32(3)));
         if function == POLY_POLYGON_RGN {
             return self.polygon_region(a);
         }
@@ -434,7 +434,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn polygon_region(&self, a: &Arguments) -> Status {
         const ALTERNATE: u64 = 1;
         const WINDING: u64 = 2;
-        let (mode, polys) = (a.get(0), a.get(3));
+        let (mode, polys) = (a.get(0), u64::from(a.u32(3)));
         if (mode != ALTERNATE && mode != WINDING) || polys == 0 || polys > MOST_POINTS {
             return Status(0);
         }

@@ -1,0 +1,35 @@
+HighHalf/region_data_short	0 wrote=0 | 0 wrote=0
+HighHalf/region_data	96 wrote=96 | 96 wrote=96
+HighHalf/region_create_short	0 | 0
+HighHalf/region_create	1 | 1
+HighHalf/bitmap_bits	7 wrote=7 | 7 wrote=7
+HighHalf/get_object	32 wrote=32 | 32 wrote=32
+HighHalf/text_face	3 wrote=6 | 3 wrote=6
+HighHalf/pixel	ffffffff | ffffffff
+HighHalf/event_info	0 got=8 wrote=8 | 0 got=8 wrote=8
+HighHalf/event_info_short	c0000004 wrote=0 | c0000004 wrote=0
+HighHalf/object_type_short	c0000004 wrote=0 | c0000004 wrote=0
+HighHalf/process_info_short	c0000004 wrote=0 | c0000004 wrote=0
+HighHalf/process_info	0 got=48 | 0 got=48
+HighHalf/system_info_short	c0000004 wrote=0 | c0000004 wrote=0
+HighHalf/wait	102 | 102
+HighHalf/wait_many	0 | 0
+HighHalf/create_event	0 set=102 | 0 set=102
+HighHalf/allocate	0 size=1000 | 0 size=1000
+HighHalf/read_memory	0 got=7 | 0 got=7
+HighHalf/write	0 did=10 | 0 did=10
+HighHalf/read	0 did=4 wrote=4 | 0 did=4 wrote=4
+HighHalf/file_info_short	c0000004 wrote=0 | c0000004 wrote=0
+HighHalf/volume_info	0 wrote=8 | 0 wrote=8
+HighHalf/lock	0 0 | 0 0
+HighHalf/section	0 0 1000 | 0 0 1000
+HighHalf/window_long	84000000 | 84000000
+HighHalf/set_pos	1 -5,6,65,86 | 1 -5,6,65,86
+HighHalf/move	1 -9,8,24,52 | 1 -9,8,24,52
+HighHalf/class_name	3 wrote=8 | 3 wrote=8
+HighHalf/text	4 wrote=10 | 4 wrote=10
+HighHalf/post	1 1 401 123456789a 1abcdef012 | 1 1 401 123456789a 1abcdef012
+HighHalf/send	4 | 4
+HighHalf/enable	0 0 | 0 0
+HighHalf/metrics	32 | 32
+HighHalf/spi	1 3 | 1 3
