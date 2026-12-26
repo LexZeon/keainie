@@ -4,6 +4,9 @@
 //! 依据：微软公开的 PE Format（learn.microsoft.com/windows/win32/debug/pe-format），下面引用的「文档」都指它。
 //! 这里只处理字节，不碰真的内存映射，所以在哪种处理器上都能测。文件内容一律当成不可信的：坏文件只会得到错误，不会崩。
 
+mod clr;
+
+pub use clr::Clr;
 use std::fmt;
 use std::ops::Range;
 
@@ -24,6 +27,8 @@ pub const DIR_RELOC: usize = 5;
 pub const DIR_TLS: usize = 9;
 /// 延迟导入表（文档「PE Format」的 Delay-Load Import Tables）
 pub const DIR_DELAY_IMPORT: usize = 13;
+/// CLR 的头（文档「PE Format」的 CLR Runtime Header，内容见 ECMA-335 II.25.3.3）：有它的是 .NET 程序
+pub const DIR_CLR: usize = 14;
 
 const PAGE: u32 = 0x1000;
 /// 节的内容在文件里从这个大小的整数倍开始，写的不是整数倍就往下取（image_content_section_start_* 各题）
@@ -396,6 +401,21 @@ impl<'a> Image<'a> {
     /// 链接时有没有说可以换地方放。没说的，系统不替它改重定位（ADR 0125）。
     pub fn may_move(&self) -> bool {
         self.dll_characteristics & DLL_DYNAMIC_BASE != 0
+    }
+
+    /// 是不是 .NET 程序（[`DIR_CLR`]）
+    pub fn is_managed(&self) -> bool {
+        self.dirs[DIR_CLR].rva != 0 && self.dirs[DIR_CLR].size != 0
+    }
+
+    /// CLR 的头在文件的哪里。不是 .NET 的、头不完整的 None
+    pub fn clr_header(&self) -> Option<Range<u64>> {
+        let at = self.is_managed().then_some(self.dirs[DIR_CLR].rva)?;
+        let holds = |s: &&Section| at.checked_sub(s.rva).is_some_and(|within| within < s.file_size);
+        let section = self.sections.iter().find(holds)?;
+        let start = u64::from(section.file_offset) + u64::from(at - section.rva);
+        let end = start + Clr::SIZE as u64;
+        (end <= self.file_size).then_some(start..end)
     }
 
     /// 是 dll 还是 exe（文档「PE Format」的 IMAGE_FILE_DLL）

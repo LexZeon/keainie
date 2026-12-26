@@ -122,6 +122,10 @@ impl Hooks {
         Ok(())
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
     /// 线程 `thread` 上这一种钩子先叫哪个：本线程的后装的先叫，再是全局的后装的先叫
     pub fn first(&self, id: i32, thread: u64) -> Option<Hook> {
         self.chain(id, thread).into_iter().next()

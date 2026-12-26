@@ -61,6 +61,8 @@ pub struct Now {
     /// 状态（名字、权限、内容）最近一次改动
     pub changed: i128,
     pub mode: u32,
+    /// 有几个硬链接名。文件夹的是里头有几项，不算
+    pub links: u64,
 }
 
 /// 一个名字上出过的事
@@ -194,6 +196,8 @@ pub struct Watcher {
     made: HashSet<Vec<u16>>,
     /// 刚说过没了的（走了的）：哪个名字上的哪个文件。Mac 同一件会再说一遍（本机量过），不说两次
     gone: VecDeque<(Vec<u16>, u64)>,
+    /// 跟着文件夹走了的，开始盯以后才建的：哪个文件，原来在哪个文件夹里头、里头的哪儿。文件夹回来了，说到它不算新来的
+    away: HashMap<u64, (u64, Vec<u16>)>,
     /// 改名走了、新名字还没说到的（[`Happened::around`]）
     halves: Vec<Happened>,
     /// 说完一批，记着的在不在和刚才看的不一样的名字，和等过一回收拾没有（[`Watcher::tidy`]）
@@ -230,6 +234,7 @@ impl Watcher {
             listed: false,
             made: HashSet::new(),
             gone: VecDeque::new(),
+            away: HashMap::new(),
             halves: Vec::new(),
             doubts: HashMap::new(),
             settled: false,
@@ -642,7 +647,8 @@ impl Watcher {
         let fresh = match before {
             Some(before) => before.fresh,
             None => {
-                let new = one.created && sure && !self.told_gone(one);
+                let back = one.file.is_some_and(|file| self.is_back(one, file));
+                let new = one.created && sure && !back && !self.told_gone(one);
                 if new && self.names(one.folder) {
                     self.push(Action::Added, &one.name);
                 }
@@ -711,17 +717,34 @@ impl Watcher {
         // 里头的跟着都不在了，不一个个说。刚说过没了的留着：Mac 会再说一遍
         if one.folder {
             for name in self.inside(&one.name) {
-                self.known.remove(&name);
+                let Some(known) = self.known.remove(&name) else { continue };
+                if let Some(folder) = one.file.filter(|_| self.first.is_some_and(|first| known.id > first)) {
+                    if self.away.len() >= MOST_KNOWN {
+                        self.away.clear();
+                    }
+                    self.away.insert(known.id, (folder, name[one.name.len()..].to_vec()));
+                }
             }
             self.doubts.retain(|name, _| !is_inside(name, &one.name));
         }
+    }
+
+    /// `one` 说的 `file` 跟着文件夹搬出去又回来了，还在原来那儿：早就说过它来了（真 Windows Server 2025：盯以后建的 a\n，a 搬到
+    /// 外面再搬回来，给 a\n 添一笔只说改了，删它只说没了，改名只说改名；只听名字的，添一笔什么都不说）
+    fn is_back(&self, one: &Happened, file: u64) -> bool {
+        self.away.get(&file).is_some_and(|(folder, name)| {
+            let up = one.name.strip_suffix(&name[..]).and_then(|up| self.known.get(up));
+            up.is_some_and(|up| up.id == *folder)
+        })
     }
 
     /// 没列过的地方，头一回见到的名字是不是新来的（Window/watch_copy_tree、watch_write_tree）。不知道号的盘上：建的时间在开始盯以后；
     /// 底座自己刚建的；说建过、建的时间却早得多，是抄来的。说建过、建的时间早不了多少的说不准，当成本来就有的
     fn is_new(&self, one: &Happened, now: Now) -> bool {
         if let Some(first) = self.first {
-            return now.id > first;
+            // 说建过、又有别的硬链接名：在外面删了，回来以后在原来的名字上重新建的链接
+            let linked = one.created && !one.folder && now.links > 1;
+            return now.id > first && (linked || !self.is_back(one, now.id));
         }
         now.created >= self.since || self.made.contains(&one.name) || one.created && now.created < self.since - COPIED
     }
@@ -839,7 +862,7 @@ mod tests {
     const START: i128 = 1000;
 
     fn now(id: u64, size: u64, created: i128, changed: i128) -> Now {
-        Now { id, size, written: changed, accessed: created, created, changed, mode: 0o644 }
+        Now { id, size, written: changed, accessed: created, created, changed, mode: 0o644, links: 1 }
     }
 
     fn file(name: &str, id: u64) -> Listed {
@@ -855,6 +878,10 @@ mod tests {
     }
     fn came(name: &str, file: u64) -> Happened {
         Happened { renamed: true, ..event(name, Some(now(file, 5, 900, 1002))) }
+    }
+
+    fn wrote_to(name: &str, file: u64) -> Happened {
+        Happened { written: true, ..event(name, Some(now(file, 6, 1001, 1003))) }
     }
 
     /// 拿出来的打成「号:名字」
@@ -1475,6 +1502,64 @@ mod tests {
         watcher
             .saw(&[Happened { described: true, ..event("n\\f", Some(Now { mode: 0o600, ..now(71, 0, 1005, 1006) })) }]);
         assert_eq!(read(&mut watcher), ["1:n\\f", "1:n", "3:n\\f"]);
+    }
+
+    /// 文件夹搬到盯着的地方外面又搬回来（真 Windows Server 2025）：里头盯以后才建的，说过来了，改它不再说一遍；在外面删了、
+    /// 回来再建同名的只说来了，不说没了。真的新来的照说：在外面放进去的、给它起的另一个名字
+    #[test]
+    fn what_left_with_its_folder_is_not_new_when_it_comes_back() {
+        for (filter, first, wrote) in
+            [(ALL, vec!["1:a\\n", "3:a\\n"], vec!["3:b\\n"]), (FILE_NAME, vec!["1:a\\n"], vec![])]
+        {
+            let start = || {
+                let mut watcher = Watcher::new(filter, true, START, 4096);
+                watcher.has([(event("a", None).name, 3, true), (event("k", None).name, 4, true)]);
+                watcher.numbered_from(50);
+                let made = |name, file| Happened { created: true, ..wrote_to(name, file) };
+                watcher.saw(&[made("a\\n", 60), made("a\\s\\m", 61)]);
+                assert_eq!(read(&mut watcher)[..first.len()], first[..]);
+                watcher.saw(&[folder(left("a", 3))]);
+                // 回来时可以叫别的名字
+                watcher.saw(&[folder(came("b", 3))]);
+                read(&mut watcher);
+                watcher
+            };
+            let mut watcher = start();
+            watcher.saw(&[wrote_to("b\\n", 60)]);
+            assert_eq!(read(&mut watcher), wrote);
+            let new = |name, file| {
+                let mut watcher = start();
+                watcher.saw(&[Happened { created: true, ..wrote_to(name, file) }]);
+                read(&mut watcher).first().cloned()
+            };
+            // 号不一样的、不在原来那儿的是新来的
+            assert_eq!(new("b\\n", 70), Some("1:b\\n".into()));
+            for name in ["b\\n2", "k\\n", "b\\s\\n"] {
+                assert_eq!(new(name, 60), Some(format!("1:{name}")));
+            }
+            assert_ne!(new("b\\s\\m", 61), Some("1:b\\s\\m".into()));
+            // 「建过」还挂着的时候删了、改了名、搬走：早说过它来了
+            let hung = |one| Happened { created: true, written: true, ..one };
+            for (batch, want) in [
+                (vec![Happened { removed: true, ..hung(left("b\\n", 60)) }], vec!["2:b\\n"]),
+                (vec![hung(left("b\\n", 60)), came("b\\m", 60)], vec!["4:b\\n", "5:b\\m"]),
+                (vec![hung(left("b\\n", 60)), came("k\\m", 60)], vec!["2:b\\n", "1:k\\m"]),
+                (vec![hung(left("b\\n", 60))], vec!["2:b\\n"]),
+            ] {
+                let mut watcher = start();
+                watcher.saw(&batch);
+                assert_eq!(read(&mut watcher), want);
+            }
+            // 在外面删了，回来以后在原来的名字上照别的硬链接名重新建：是新来的。没说建过的只是改了它；文件夹的「链接数」是里头几项
+            let linked = |created, folder| {
+                let mut watcher = start();
+                let one = event("b\\n", Some(Now { links: 2, ..now(60, 6, 1001, 1003) }));
+                watcher.saw(&[Happened { created, folder, ..one }]);
+                read(&mut watcher)
+            };
+            assert_eq!(linked(true, false).first(), Some(&"1:b\\n".into()));
+            assert_eq!([linked(false, false), linked(true, true)], [vec![], Vec::<String>::new()]);
+        }
     }
 
     #[test]

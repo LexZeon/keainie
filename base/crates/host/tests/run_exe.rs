@@ -613,3 +613,52 @@ fn through_a_patched_ntdll_the_registered_classes_have_windows_paths() {
     assert!(count("C:\\windows\\system32\\windowscodecs.dll") > 0);
     let _ = fs::remove_dir_all(&home);
 }
+
+/// .NET 程序、运行时里又没有 Mono：借来的 mscoree 什么都不说、退出码 255，用户只看到「点了没反应」。要说得出缺什么。
+/// 只读到 exe 的头就拦下，所以头是手写的（文档「PE Format」：第 15 个数据目录是 CLR 的头），运行时是空架子
+#[test]
+fn a_dotnet_program_without_mono_says_what_is_missing() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("no-mono");
+    let _ = fs::remove_dir_all(&root);
+    let system = root.join("lib").join("wine").join("x86_64-windows");
+    fs::create_dir_all(&system).unwrap();
+    fs::write(system.join("ntdll.dll"), "").unwrap();
+    let mut pe = vec![0u8; 0x400];
+    let mut put = |at: usize, bytes: &[u8]| pe[at..at + bytes.len()].copy_from_slice(bytes);
+    put(0, b"MZ");
+    put(0x3c, &0x40u32.to_le_bytes());
+    put(0x40, b"PE\0\0");
+    // 处理器、节数、可选头多长、特征
+    put(0x44, &0x8664u16.to_le_bytes());
+    put(0x46, &1u16.to_le_bytes());
+    put(0x54, &240u16.to_le_bytes());
+    put(0x56, &0x22u16.to_le_bytes());
+    let optional = 0x58;
+    put(optional, &0x20bu16.to_le_bytes());
+    put(optional + 24, &0x1_4000_0000u64.to_le_bytes());
+    put(optional + 32, &0x1000u32.to_le_bytes());
+    put(optional + 36, &0x200u32.to_le_bytes());
+    for version in [40, 48] {
+        put(optional + version, &6u16.to_le_bytes());
+    }
+    put(optional + 56, &0x2000u32.to_le_bytes());
+    put(optional + 60, &0x200u32.to_le_bytes());
+    put(optional + 68, &3u16.to_le_bytes());
+    put(optional + 108, &16u32.to_le_bytes());
+    let clr = optional + 112 + 14 * 8;
+    put(clr, &0x1000u32.to_le_bytes());
+    put(clr + 4, &72u32.to_le_bytes());
+    let section = optional + 240;
+    put(section, b".text");
+    for (at, value) in [(8, 0x200u32), (12, 0x1000), (16, 0x200), (20, 0x200), (36, 0x6000_0020)] {
+        put(section + at, &value.to_le_bytes());
+    }
+    let exe = root.join("managed.exe");
+    fs::write(&exe, &pe).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_keainie-base-static"));
+    command.arg("--ntdll-start").arg(system.join("ntdll.dll")).arg(&exe).env("KEAINIE_HOME", root.join("home"));
+    let (code, out, err) = seen(command.output().unwrap());
+    assert_eq!((code, out.as_str()), (Some(126), ""), "{err}");
+    assert!(err.contains("没能运行：没有程序要用的 .NET") && err.contains("share/wine/mono"), "{err}");
+    fs::remove_dir_all(&root).unwrap();
+}

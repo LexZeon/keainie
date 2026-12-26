@@ -1,0 +1,466 @@
+From: Keainie contributors
+Subject: [PATCH] comctl32: Do not take the character set from IsWindowUnicode, and take the tooltip's subclass off again.
+
+IsWindowUnicode answers for the procedure a window has now, as it does on Windows,
+so it changes when the program puts its own procedure in front. Three places took
+it for something that stays the same:
+
+SetWindowSubclass always asked for the old procedure with GetWindowLongPtrW, but
+put it back with SetWindowLongPtrA when the window was an ANSI one. The address was
+taken for an ANSI procedure from then on, and the text of the window was garbled
+once the last subclass was removed. Use the Unicode function throughout.
+
+ComboBoxEx copied the text of an item as ANSI or Unicode depending on it, although
+its procedure is a Unicode one. It always is; what CBEM_GETUNICODEFORMAT answers at
+first comes from WM_NOTIFYFORMAT, as on Windows. The label editor of the list view
+is a Unicode window for the same reason.
+
+The combo box with visual styles changed the case of whatever CB_ADDSTRING and
+CB_INSERTSTRING were given, also when the box is owner drawn and lParam is just a
+value (documentation of CBS_HASSTRINGS). Leave those alone.
+
+A tooltip left its subclass on the window of a tool (TTF_SUBCLASS) after the tool was
+deleted or the tooltip destroyed, so an ANSI window stayed a Unicode one. All
+tooltips also shared one subclass, and a second one silenced the first. Give every
+tooltip its own, and take it off when the last tool on that window is gone.
+
+So subclasses go away while the program runs, and that has to work whatever is on
+the window by then. A program that installed a procedure of its own on top still
+calls ours: do not take its procedure off, and do not forget the window either, the
+messages have to reach the control. Stay in between, without a subclass, until the
+window gets its last message or ours is the topmost procedure again. A subclass set
+meanwhile goes into the same list; it is reached through the program's procedure.
+One removed while a message is on its way stays in the list until the message is
+done, since an outer message may be about to continue with it. There is one place
+now that cleans up, for a subclass removed and for a message done.
+
+tools/nt-answers/ansilayer.c (Mid, Die, Cover, Nest) and ansiold.c (Unsub, Ex, Combo, Tip, Label), asked on Windows Server 2025 as a
+64-bit and as a 32-bit program.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/comctl32/comboex.c
++++ b/dlls/comctl32/comboex.c
+@@ -483,27 +483,15 @@
+     {
+         if (buf)
+         {
+-            if (infoPtr->unicode)
+-                buf[0] = 0;
+-            else
+-                *((LPSTR)buf) = 0;
++            buf[0] = 0;
+         }
+         return 0;
+     }
+ 
+-    if (infoPtr->unicode)
+-    {
+-        if (buf)
+-            lstrcpyW(buf, str);
+-        return lstrlenW(str);
+-    }
+-    else
+-    {
+-        UINT r;
+-        r = WideCharToMultiByte(CP_ACP, 0, str, -1, (LPSTR)buf, 0x40000000, NULL, NULL);
+-        if (r) r--;
+-        return r;
+-    }
++    /* this comes from a Unicode procedure, whatever CBEM_SETUNICODEFORMAT says */
++    if (buf)
++        lstrcpyW(buf, str);
++    return lstrlenW(str);
+ }
+ 
+ 
+@@ -961,7 +949,6 @@
+     infoPtr->hwndSelf = hwnd;
+     infoPtr->selected = -1;
+ 
+-    infoPtr->unicode = IsWindowUnicode (hwnd);
+     infoPtr->hwndNotify = cs->hwndParent;
+ 
+     i = SendMessageW(infoPtr->hwndNotify, WM_NOTIFYFORMAT, (WPARAM)hwnd, NF_QUERY);
+@@ -970,6 +957,7 @@
+ 	i = NFR_ANSI;
+     }
+     infoPtr->NtfUnicode = (i == NFR_UNICODE);
++    infoPtr->unicode = infoPtr->NtfUnicode;  /* only what CBEM_GETUNICODEFORMAT answers */
+ 
+     SetWindowLongPtrW (hwnd, 0, (DWORD_PTR)infoPtr);
+ 
+--- a/dlls/comctl32/comctl32.h
++++ b/dlls/comctl32/comctl32.h
+@@ -221,8 +221,8 @@
+    SUBCLASSPROCS *SubclassProcs;
+    SUBCLASSPROCS *stackpos;
+    WNDPROC origproc;
+-   int is_unicode;
+    int running;
++   BOOL destroyed;
+ } SUBCLASS_INFO, *LPSUBCLASS_INFO;
+ 
+ /* WM_NOTIFY unicode to ansi conversion and forwarding stuff */
+--- a/dlls/comctl32/commctrl.c
++++ b/dlls/comctl32/commctrl.c
+@@ -1009,9 +1009,57 @@
+ VOID WINAPI InitMUILanguage (LANGID uiLang)
+ {
+    COMCTL32_uiLang = uiLang;
++}
++
++
++/* The first one from here on that has not been removed. A message that is still being processed may have to
++ * continue with one that was removed meanwhile, so those stay in the list, without a procedure, until the last
++ * message is done. */
++static LPSUBCLASSPROCS COMCTL32_NextSubclass (LPSUBCLASSPROCS proc)
++{
++   while (proc && !proc->subproc) proc = proc->next;
++   return proc;
+ }
+ 
++static LPSUBCLASSPROCS COMCTL32_FindSubclass (const SUBCLASS_INFO *stack, SUBCLASSPROC pfnSubclass, UINT_PTR id)
++{
++   LPSUBCLASSPROCS proc = COMCTL32_NextSubclass (stack->SubclassProcs);
+ 
++   while (proc && (proc->id != id || proc->subproc != pfnSubclass))
++      proc = COMCTL32_NextSubclass (proc->next);
++   return proc;
++}
++
++/* Clean up after a subclass was removed or a message was processed. Without any subclass left, put the original
++ * procedure back and forget about the window; but not when a procedure that the program installed later is on top.
++ * That one calls ours, so the empty stack stays and passes everything on to the original procedure, until it is our
++ * turn on top again, or until WM_NCDESTROY, the last message of a window. */
++static void COMCTL32_ReleaseSubclass (HWND hWnd, LPSUBCLASS_INFO stack)
++{
++   LPSUBCLASSPROCS *link = &stack->SubclassProcs, proc;
++
++   if (stack->running) return;
++
++   while ((proc = *link)) {
++      if (proc->subproc) link = &proc->next;
++      else {
++         *link = proc->next;
++         Free (proc);
++      }
++   }
++   if (stack->SubclassProcs) return;
++
++   if ((WNDPROC)GetWindowLongPtrW (hWnd, GWLP_WNDPROC) == COMCTL32_SubclassProc)
++      SetWindowLongPtrW (hWnd, GWLP_WNDPROC, (DWORD_PTR)stack->origproc);
++   else if (!stack->destroyed) {
++      TRACE("Window procedure has been modified, passing messages on\n");
++      return;
++   }
++   TRACE("Last Subclass removed, cleaning up\n");
++   RemovePropW( hWnd, COMCTL32_wSubclass );
++   Free (stack);
++}
++
+ /***********************************************************************
+  * SetWindowSubclass [COMCTL32.410]
+  *
+@@ -1061,33 +1109,23 @@
+       SetPropW (hWnd, COMCTL32_wSubclass, stack);
+ 
+       /* set window procedure to our own and save the current one */
+-      stack->is_unicode = IsWindowUnicode (hWnd);
+       stack->origproc = (WNDPROC)SetWindowLongPtrW (hWnd, GWLP_WNDPROC,
+                                                 (DWORD_PTR)COMCTL32_SubclassProc);
+    }
+    else {
+       /* Check to see if we have called this function with the same uIDSubClass
+        * and pfnSubclass */
+-      proc = stack->SubclassProcs;
+-      while (proc) {
+-         if ((proc->id == uIDSubclass) &&
+-            (proc->subproc == pfnSubclass)) {
+-            proc->ref = dwRef;
+-            return TRUE;
+-         }
+-         proc = proc->next;
++      proc = COMCTL32_FindSubclass (stack, pfnSubclass, uIDSubclass);
++      if (proc) {
++         proc->ref = dwRef;
++         return TRUE;
+       }
+    }
+    
+    proc = Alloc(sizeof(SUBCLASSPROCS));
+    if (!proc) {
+       ERR ("Failed to allocate subclass entry in stack\n");
+-      if (stack->is_unicode)
+-         SetWindowLongPtrW (hWnd, GWLP_WNDPROC, (DWORD_PTR)stack->origproc);
+-      else
+-         SetWindowLongPtrA (hWnd, GWLP_WNDPROC, (DWORD_PTR)stack->origproc);
+-      Free (stack);
+-      RemovePropW( hWnd, COMCTL32_wSubclass );
++      COMCTL32_ReleaseSubclass (hWnd, stack);
+       return FALSE;
+    }
+    
+@@ -1130,15 +1168,11 @@
+    if (!stack)
+       goto done;
+ 
+-   proc = stack->SubclassProcs;
+-   while (proc) {
+-      if ((proc->id == uID) &&
+-         (proc->subproc == pfnSubclass)) {
+-         if (pdwRef)
+-            *pdwRef = proc->ref;
+-         return TRUE;
+-      }
+-      proc = proc->next;
++   proc = COMCTL32_FindSubclass (stack, pfnSubclass, uID);
++   if (proc) {
++      if (pdwRef)
++         *pdwRef = proc->ref;
++      return TRUE;
+    }
+ 
+ done:
+@@ -1166,9 +1200,7 @@
+ BOOL WINAPI RemoveWindowSubclass(HWND hWnd, SUBCLASSPROC pfnSubclass, UINT_PTR uID)
+ {
+    LPSUBCLASS_INFO stack;
+-   LPSUBCLASSPROCS prevproc = NULL;
+    LPSUBCLASSPROCS proc;
+-   BOOL ret = FALSE;
+ 
+    TRACE("%p, %p, %Ix.\n", hWnd, pfnSubclass, uID);
+ 
+@@ -1177,41 +1209,13 @@
+    if (!stack)
+       return FALSE;
+ 
+-   proc = stack->SubclassProcs;
+-   while (proc) {
+-      if ((proc->id == uID) &&
+-         (proc->subproc == pfnSubclass)) {
+-         
+-         if (!prevproc)
+-            stack->SubclassProcs = proc->next;
+-         else
+-            prevproc->next = proc->next;
+-          
+-         if (stack->stackpos == proc)
+-            stack->stackpos = stack->stackpos->next;
+-            
+-         Free (proc);
+-         ret = TRUE;
+-         break;
+-      }
+-      prevproc = proc;
+-      proc = proc->next;
+-   }
+-   
+-   if (!stack->SubclassProcs && !stack->running) {
+-      TRACE("Last Subclass removed, cleaning up\n");
+-      /* clean up our heap and reset the original window procedure */
+-      if ((WNDPROC)GetWindowLongPtrW (hWnd, GWLP_WNDPROC) != COMCTL32_SubclassProc)
+-         WARN("Window procedure has been modified, skipping restore\n");
+-      else if (stack->is_unicode)
+-         SetWindowLongPtrW (hWnd, GWLP_WNDPROC, (DWORD_PTR)stack->origproc);
+-      else
+-         SetWindowLongPtrA (hWnd, GWLP_WNDPROC, (DWORD_PTR)stack->origproc);
+-      Free (stack);
+-      RemovePropW( hWnd, COMCTL32_wSubclass );
+-   }
+-   
+-   return ret;
++   proc = COMCTL32_FindSubclass (stack, pfnSubclass, uID);
++   if (!proc)
++      return FALSE;
++
++   proc->subproc = NULL;
++   COMCTL32_ReleaseSubclass (hWnd, stack);
++   return TRUE;
+ }
+ 
+ /***********************************************************************
+@@ -1233,7 +1237,10 @@
+       ERR ("Our sub classing stack got erased for %p!! Nothing we can do\n", hWnd);
+       return 0;
+    }
+-    
++
++   if (uMsg == WM_NCDESTROY)
++      stack->destroyed = TRUE;
++
+    /* Save our old stackpos to properly handle nested messages */
+    proc = stack->stackpos;
+    stack->stackpos = stack->SubclassProcs;
+@@ -1241,17 +1248,8 @@
+    ret = DefSubclassProc(hWnd, uMsg, wParam, lParam);
+    stack->running--;
+    stack->stackpos = proc;
+-    
+-   if (!stack->SubclassProcs && !stack->running) {
+-      TRACE("Last Subclass removed, cleaning up\n");
+-      /* clean up our heap and reset the original window procedure */
+-      if (stack->is_unicode)
+-         SetWindowLongPtrW (hWnd, GWLP_WNDPROC, (DWORD_PTR)stack->origproc);
+-      else
+-         SetWindowLongPtrA (hWnd, GWLP_WNDPROC, (DWORD_PTR)stack->origproc);
+-      Free (stack);
+-      RemovePropW( hWnd, COMCTL32_wSubclass );
+-   }
++
++   COMCTL32_ReleaseSubclass (hWnd, stack);
+    return ret;
+ }
+ 
+@@ -1274,6 +1272,7 @@
+ LRESULT WINAPI DefSubclassProc (HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
+ {
+    LPSUBCLASS_INFO stack;
++   LPSUBCLASSPROCS proc;
+    LRESULT ret;
+ 
+    TRACE("%p, %#x, %#Ix, %#Ix\n", hWnd, uMsg, wParam, lParam);
+@@ -1287,11 +1286,11 @@
+ 
+    /* If we are at the end of stack then we have to call the original
+     * window procedure */
+-   if (!stack->stackpos) {
++   proc = COMCTL32_NextSubclass (stack->stackpos);
++   if (!proc) {
+       ret = CallWindowProcW (stack->origproc, hWnd, uMsg, wParam, lParam);
+    } else {
+-      const SUBCLASSPROCS *proc = stack->stackpos;
+-      stack->stackpos = stack->stackpos->next; 
++      stack->stackpos = proc->next;
+       /* call the Subclass procedure from the stack */
+       ret = proc->subproc (hWnd, uMsg, wParam, lParam,
+             proc->id, proc->ref);
+--- a/dlls/comctl32/listview.c
++++ b/dlls/comctl32/listview.c
+@@ -5466,7 +5466,7 @@
+         /* handle value will be lost after LISTVIEW_EndEditLabelT */
+         HWND edit = infoPtr->hwndEdit;
+ 
+-        LISTVIEW_EndEditLabelT(infoPtr, TRUE, IsWindowUnicode(infoPtr->hwndEdit));
++        LISTVIEW_EndEditLabelT(infoPtr, TRUE, TRUE);
+         SendMessageW(edit, WM_CLOSE, 0, 0);
+     }
+ 
+--- a/dlls/comctl32/tooltips.c
++++ b/dlls/comctl32/tooltips.c
+@@ -1106,14 +1106,14 @@
+     if (ti->cbSize >= TTTOOLINFOW_V2_SIZE)
+ 	toolPtr->lParam = ti->lParam;
+ 
+-    /* install subclassing hook */
++    /* install subclassing hook, every tooltip its own */
+     if (toolPtr->uInternalFlags & TTF_SUBCLASS) {
+ 	if (toolPtr->uInternalFlags & TTF_IDISHWND) {
+-	    SetWindowSubclass((HWND)toolPtr->uId, TOOLTIPS_SubclassProc, 1,
++	    SetWindowSubclass((HWND)toolPtr->uId, TOOLTIPS_SubclassProc, (UINT_PTR)infoPtr->hwndSelf,
+ 			      (DWORD_PTR)infoPtr->hwndSelf);
+ 	}
+ 	else {
+-	    SetWindowSubclass(toolPtr->hwnd, TOOLTIPS_SubclassProc, 1,
++	    SetWindowSubclass(toolPtr->hwnd, TOOLTIPS_SubclassProc, (UINT_PTR)infoPtr->hwndSelf,
+ 			      (DWORD_PTR)infoPtr->hwndSelf);
+ 	}
+ 	TRACE("subclassing installed\n");
+@@ -1134,14 +1134,24 @@
+     return TRUE;
+ }
+ 
+-static void TOOLTIPS_ResetSubclass (const TTTOOL_INFO *toolPtr)
++static HWND TOOLTIPS_GetSubclassed (const TTTOOL_INFO *toolPtr)
+ {
+-    /* Reset subclassing data. */
+-    if (toolPtr->uInternalFlags & TTF_SUBCLASS)
+-        SetWindowSubclass(toolPtr->uInternalFlags & TTF_IDISHWND ? (HWND)toolPtr->uId : toolPtr->hwnd,
+-            TOOLTIPS_SubclassProc, 1, 0);
++    if (!(toolPtr->uInternalFlags & TTF_SUBCLASS)) return NULL;
++    return toolPtr->uInternalFlags & TTF_IDISHWND ? (HWND)toolPtr->uId : toolPtr->hwnd;
+ }
+ 
++/* The tool is going away: take the subclass off its window, unless another tool of this tooltip needs it. */
++static void TOOLTIPS_RemoveSubclass (const TOOLTIPS_INFO *infoPtr, const TTTOOL_INFO *toolPtr)
++{
++    HWND hwnd = TOOLTIPS_GetSubclassed (toolPtr);
++    UINT i;
++
++    if (!hwnd) return;
++    for (i = 0; i < infoPtr->uNumTools; i++)
++        if (&infoPtr->tools[i] != toolPtr && TOOLTIPS_GetSubclassed (&infoPtr->tools[i]) == hwnd) return;
++    RemoveWindowSubclass (hwnd, TOOLTIPS_SubclassProc, (UINT_PTR)infoPtr->hwndSelf);
++}
++
+ static void TOOLTIPS_FreeToolText(TTTOOL_INFO *toolPtr)
+ {
+     if (toolPtr->lpszText)
+@@ -1206,7 +1216,7 @@
+ 
+     toolPtr = &infoPtr->tools[nTool];
+     TOOLTIPS_FreeToolText (toolPtr);
+-    TOOLTIPS_ResetSubclass (toolPtr);
++    TOOLTIPS_RemoveSubclass (infoPtr, toolPtr);
+ 
+     /* delete tool from tool list */
+     if (infoPtr->uNumTools == 1) {
+@@ -1856,7 +1866,8 @@
+         toolPtr = &infoPtr->tools[i];
+ 
+         TOOLTIPS_FreeToolText (toolPtr);
+-        TOOLTIPS_ResetSubclass (toolPtr);
++        TOOLTIPS_RemoveSubclass (infoPtr, toolPtr);
++        toolPtr->uInternalFlags &= ~TTF_SUBCLASS;
+     }
+ 
+     Free (infoPtr->tools);
+@@ -2100,7 +2111,7 @@
+         }
+         break;
+     case WM_NCDESTROY:
+-        RemoveWindowSubclass(hwnd, TOOLTIPS_SubclassProc, 1);
++        RemoveWindowSubclass(hwnd, TOOLTIPS_SubclassProc, uID);
+         break;
+     default:
+         break;
+--- a/dlls/comctl32_v6/combo.c
++++ b/dlls/comctl32_v6/combo.c
+@@ -1670,6 +1670,16 @@
+     }
+ 
+     return TRUE;
++}
++
++/* The list may hold numbers or pointers of the program instead of strings, those are not to be touched. */
++static void COMBO_ChangeCase(const HEADCOMBO *lphc, WCHAR *string)
++{
++    if (!string || (CB_OWNERDRAWN(lphc) && !CB_HASSTRINGS(lphc))) return;
++    if (lphc->dwStyle & CBS_LOWERCASE)
++        CharLowerW(string);
++    else if (lphc->dwStyle & CBS_UPPERCASE)
++        CharUpperW(string);
+ }
+ 
+ static LRESULT CALLBACK COMBO_WindowProc( HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam )
+@@ -1950,17 +1960,11 @@
+ 
+     /* Combo messages */
+     case CB_ADDSTRING:
+-        if (lphc->dwStyle & CBS_LOWERCASE)
+-            CharLowerW((LPWSTR)lParam);
+-        else if (lphc->dwStyle & CBS_UPPERCASE)
+-            CharUpperW((LPWSTR)lParam);
++        COMBO_ChangeCase(lphc, (WCHAR *)lParam);
+         return SendMessageW(lphc->hWndLBox, LB_ADDSTRING, 0, lParam);
+ 
+     case CB_INSERTSTRING:
+-        if (lphc->dwStyle & CBS_LOWERCASE)
+-            CharLowerW((LPWSTR)lParam);
+-        else if (lphc->dwStyle & CBS_UPPERCASE)
+-            CharUpperW((LPWSTR)lParam);
++        COMBO_ChangeCase(lphc, (WCHAR *)lParam);
+         return SendMessageW(lphc->hWndLBox, LB_INSERTSTRING, wParam, lParam);
+ 
+     case CB_DELETESTRING:

@@ -1,0 +1,301 @@
+Devnames/CON	6 \??\CON type=2 file=0
+Devnames/CON.txt	0 HERE\CON.txt type=1 file=1
+Devnames/CON.	6 \??\CON type=2 file=0
+Devnames/CON..	6 \??\CON type=2 file=0
+Devnames/CON 	6 \??\CON type=2 file=0
+Devnames/CON .txt	0 HERE\CON .txt type=1 file=1
+Devnames/CON:	6 \??\CON type=2 file=0
+Devnames/CON:x	0 HERE\CON:x type=1 file=0
+Devnames/CON.:	6 \??\CON type=2 file=0
+Devnames/.\CON	0 HERE\CON type=1 file=1
+Devnames/.\CON.txt	0 HERE\CON.txt type=1 file=1
+Devnames/HERE\CON	0 HERE\CON type=1 file=1
+Devnames/HERE\CON.txt	0 HERE\CON.txt type=1 file=1
+Devnames/HERE\CON 	0 HERE\CON type=1 file=0
+Devnames/HERE\CON:	0 HERE\CON: err=123 file=0
+Devnames/C:CON	0 \??\C:\CON type=1 file=0
+Devnames/./CON	0 HERE\CON type=1 file=0
+Devnames/sub.CON	0 HERE\sub.CON type=1 file=1
+Devnames/ CON	0 HERE\ CON type=1 file=1
+Devnames/\\?\HERE\CON	0 HERE\CON type=1 file=1
+Devnames/\\.\CON	0 \??\CON type=2 file=0
+Devnames/\\.\CON.txt	0 \??\CON.txt err=2 file=0
+Devnames/\\?\CON	0 \??\CON type=2 file=0
+Devnames/nope\CON	0 HERE\nope\CON err=3 file=0
+Devnames/..\devnames_work\CON	0 HERE\CON type=1 file=1
+Devnames/\\server\share\CON	0 \??\UNC\server\share\CON
+Devnames/CONIN$	c \??\CONIN$ type=2 file=0
+Devnames/CONIN$.txt	0 HERE\CONIN$.txt type=1 file=1
+Devnames/CONIN$.	c \??\CONIN$ type=2 file=0
+Devnames/CONIN$..	c \??\CONIN$ type=2 file=0
+Devnames/CONIN$ 	c \??\CONIN$ type=2 file=0
+Devnames/CONIN$ .txt	0 HERE\CONIN$ .txt type=1 file=1
+Devnames/CONIN$:	c \??\CONIN$ type=2 file=0
+Devnames/CONIN$:x	0 HERE\CONIN$:x type=1 file=0
+Devnames/CONIN$.:	c \??\CONIN$ type=2 file=0
+Devnames/.\CONIN$	0 HERE\CONIN$ type=1 file=1
+Devnames/.\CONIN$.txt	0 HERE\CONIN$.txt type=1 file=1
+Devnames/HERE\CONIN$	0 HERE\CONIN$ type=1 file=1
+Devnames/HERE\CONIN$.txt	0 HERE\CONIN$.txt type=1 file=1
+Devnames/HERE\CONIN$ 	0 HERE\CONIN$ type=1 file=0
+Devnames/HERE\CONIN$:	0 HERE\CONIN$: err=123 file=0
+Devnames/C:CONIN$	0 \??\C:\CONIN$ type=1 file=0
+Devnames/./CONIN$	0 HERE\CONIN$ type=1 file=0
+Devnames/sub.CONIN$	0 HERE\sub.CONIN$ type=1 file=1
+Devnames/ CONIN$	0 HERE\ CONIN$ type=1 file=1
+Devnames/\\?\HERE\CONIN$	0 HERE\CONIN$ type=1 file=1
+Devnames/\\.\CONIN$	0 \??\CONIN$ type=2 file=0
+Devnames/\\.\CONIN$.txt	0 \??\CONIN$.txt err=2 file=0
+Devnames/\\?\CONIN$	0 \??\CONIN$ type=2 file=0
+Devnames/nope\CONIN$	0 HERE\nope\CONIN$ err=3 file=0
+Devnames/..\devnames_work\CONIN$	0 HERE\CONIN$ type=1 file=1
+Devnames/\\server\share\CONIN$	0 \??\UNC\server\share\CONIN$
+Devnames/CONOUT$	e \??\CONOUT$ type=2 file=0
+Devnames/CONOUT$.txt	0 HERE\CONOUT$.txt type=1 file=1
+Devnames/CONOUT$.	e \??\CONOUT$ type=2 file=0
+Devnames/CONOUT$..	e \??\CONOUT$ type=2 file=0
+Devnames/CONOUT$ 	e \??\CONOUT$ type=2 file=0
+Devnames/CONOUT$ .txt	0 HERE\CONOUT$ .txt type=1 file=1
+Devnames/CONOUT$:	e \??\CONOUT$ type=2 file=0
+Devnames/CONOUT$:x	0 HERE\CONOUT$:x type=1 file=0
+Devnames/CONOUT$.:	e \??\CONOUT$ type=2 file=0
+Devnames/.\CONOUT$	0 HERE\CONOUT$ type=1 file=1
+Devnames/.\CONOUT$.txt	0 HERE\CONOUT$.txt type=1 file=1
+Devnames/HERE\CONOUT$	0 HERE\CONOUT$ type=1 file=1
+Devnames/HERE\CONOUT$.txt	0 HERE\CONOUT$.txt type=1 file=1
+Devnames/HERE\CONOUT$ 	0 HERE\CONOUT$ type=1 file=0
+Devnames/HERE\CONOUT$:	0 HERE\CONOUT$: err=123 file=0
+Devnames/C:CONOUT$	0 \??\C:\CONOUT$ type=1 file=0
+Devnames/./CONOUT$	0 HERE\CONOUT$ type=1 file=0
+Devnames/sub.CONOUT$	0 HERE\sub.CONOUT$ type=1 file=1
+Devnames/ CONOUT$	0 HERE\ CONOUT$ type=1 file=1
+Devnames/\\?\HERE\CONOUT$	0 HERE\CONOUT$ type=1 file=1
+Devnames/\\.\CONOUT$	0 \??\CONOUT$ type=2 file=0
+Devnames/\\.\CONOUT$.txt	0 \??\CONOUT$.txt err=2 file=0
+Devnames/\\?\CONOUT$	0 \??\CONOUT$ type=2 file=0
+Devnames/nope\CONOUT$	0 HERE\nope\CONOUT$ err=3 file=0
+Devnames/..\devnames_work\CONOUT$	0 HERE\CONOUT$ type=1 file=1
+Devnames/\\server\share\CONOUT$	0 \??\UNC\server\share\CONOUT$
+Devnames/NUL	6 \??\NUL type=2 file=0
+Devnames/NUL.txt	0 HERE\NUL.txt type=1 file=1
+Devnames/NUL.	6 \??\NUL type=2 file=0
+Devnames/NUL..	6 \??\NUL type=2 file=0
+Devnames/NUL 	6 \??\NUL type=2 file=0
+Devnames/NUL .txt	0 HERE\NUL .txt type=1 file=1
+Devnames/NUL:	6 \??\NUL type=2 file=0
+Devnames/NUL:x	0 HERE\NUL:x type=1 file=0
+Devnames/NUL.:	6 \??\NUL type=2 file=0
+Devnames/.\NUL	40006 \??\NUL type=2 file=0
+Devnames/.\NUL.txt	0 HERE\NUL.txt type=1 file=1
+Devnames/HERE\NUL	20006 \??\NUL type=2 file=0
+Devnames/HERE\NUL.txt	0 HERE\NUL.txt type=1 file=1
+Devnames/HERE\NUL 	20006 \??\NUL type=2 file=0
+Devnames/HERE\NUL:	20006 \??\NUL type=2 file=0
+Devnames/C:NUL	40006 \??\NUL type=2 file=0
+Devnames/./NUL	40006 \??\NUL type=2 file=0
+Devnames/sub.NUL	0 HERE\sub.NUL type=1 file=1
+Devnames/ NUL	0 HERE\ NUL type=1 file=1
+Devnames/\\?\HERE\NUL	0 HERE\NUL type=1 file=1
+Devnames/\\.\NUL	0 \??\NUL type=2 file=0
+Devnames/\\.\NUL.txt	0 \??\NUL.txt err=2 file=0
+Devnames/\\?\NUL	0 \??\NUL type=2 file=0
+Devnames/nope\NUL	a0006 none err=3 file=0
+Devnames/..\devnames_work\NUL	220006 \??\NUL type=2 file=0
+Devnames/\\server\share\NUL	0 \??\UNC\server\share\NUL
+Devnames/AUX	6 \??\AUX err=2 file=0
+Devnames/AUX.txt	0 HERE\AUX.txt type=1 file=1
+Devnames/AUX.	6 \??\AUX err=2 file=0
+Devnames/AUX..	6 \??\AUX err=2 file=0
+Devnames/AUX 	6 \??\AUX err=2 file=0
+Devnames/AUX .txt	0 HERE\AUX .txt type=1 file=1
+Devnames/AUX:	6 \??\AUX err=2 file=0
+Devnames/AUX:x	0 HERE\AUX:x type=1 file=0
+Devnames/AUX.:	6 \??\AUX err=2 file=0
+Devnames/.\AUX	0 HERE\AUX type=1 file=1
+Devnames/.\AUX.txt	0 HERE\AUX.txt type=1 file=1
+Devnames/HERE\AUX	0 HERE\AUX type=1 file=1
+Devnames/HERE\AUX.txt	0 HERE\AUX.txt type=1 file=1
+Devnames/HERE\AUX 	0 HERE\AUX type=1 file=0
+Devnames/HERE\AUX:	0 HERE\AUX: err=123 file=0
+Devnames/C:AUX	0 \??\C:\AUX type=1 file=0
+Devnames/./AUX	0 HERE\AUX type=1 file=0
+Devnames/sub.AUX	0 HERE\sub.AUX type=1 file=1
+Devnames/ AUX	0 HERE\ AUX type=1 file=1
+Devnames/\\?\HERE\AUX	0 HERE\AUX type=1 file=1
+Devnames/\\.\AUX	0 \??\AUX err=2 file=0
+Devnames/\\.\AUX.txt	0 \??\AUX.txt err=2 file=0
+Devnames/\\?\AUX	0 \??\AUX err=2 file=0
+Devnames/nope\AUX	0 HERE\nope\AUX err=3 file=0
+Devnames/..\devnames_work\AUX	0 HERE\AUX type=1 file=1
+Devnames/\\server\share\AUX	0 \??\UNC\server\share\AUX
+Devnames/PRN	6 \??\PRN err=2 file=0
+Devnames/PRN.txt	0 HERE\PRN.txt type=1 file=1
+Devnames/PRN.	6 \??\PRN err=2 file=0
+Devnames/PRN..	6 \??\PRN err=2 file=0
+Devnames/PRN 	6 \??\PRN err=2 file=0
+Devnames/PRN .txt	0 HERE\PRN .txt type=1 file=1
+Devnames/PRN:	6 \??\PRN err=2 file=0
+Devnames/PRN:x	0 HERE\PRN:x type=1 file=0
+Devnames/PRN.:	6 \??\PRN err=2 file=0
+Devnames/.\PRN	0 HERE\PRN type=1 file=1
+Devnames/.\PRN.txt	0 HERE\PRN.txt type=1 file=1
+Devnames/HERE\PRN	0 HERE\PRN type=1 file=1
+Devnames/HERE\PRN.txt	0 HERE\PRN.txt type=1 file=1
+Devnames/HERE\PRN 	0 HERE\PRN type=1 file=0
+Devnames/HERE\PRN:	0 HERE\PRN: err=123 file=0
+Devnames/C:PRN	0 \??\C:\PRN type=1 file=0
+Devnames/./PRN	0 HERE\PRN type=1 file=0
+Devnames/sub.PRN	0 HERE\sub.PRN type=1 file=1
+Devnames/ PRN	0 HERE\ PRN type=1 file=1
+Devnames/\\?\HERE\PRN	0 HERE\PRN type=1 file=1
+Devnames/\\.\PRN	0 \??\PRN
+Devnames/\\.\PRN.txt	0 \??\PRN.txt
+Devnames/\\?\PRN	0 \??\PRN err=2 file=0
+Devnames/nope\PRN	0 HERE\nope\PRN err=3 file=0
+Devnames/..\devnames_work\PRN	0 HERE\PRN type=1 file=1
+Devnames/\\server\share\PRN	0 \??\UNC\server\share\PRN
+Devnames/COM1	8 \??\COM1 err=2 file=0
+Devnames/COM1.txt	0 HERE\COM1.txt type=1 file=1
+Devnames/COM1.	8 \??\COM1 err=2 file=0
+Devnames/COM1..	8 \??\COM1 err=2 file=0
+Devnames/COM1 	8 \??\COM1 err=2 file=0
+Devnames/COM1 .txt	0 HERE\COM1 .txt type=1 file=1
+Devnames/COM1:	8 \??\COM1 err=2 file=0
+Devnames/COM1:x	0 HERE\COM1:x type=1 file=0
+Devnames/COM1.:	8 \??\COM1 err=2 file=0
+Devnames/.\COM1	0 HERE\COM1 type=1 file=1
+Devnames/.\COM1.txt	0 HERE\COM1.txt type=1 file=1
+Devnames/HERE\COM1	0 HERE\COM1 type=1 file=1
+Devnames/HERE\COM1.txt	0 HERE\COM1.txt type=1 file=1
+Devnames/HERE\COM1 	0 HERE\COM1 type=1 file=0
+Devnames/HERE\COM1:	0 HERE\COM1: err=123 file=0
+Devnames/C:COM1	0 \??\C:\COM1 type=1 file=0
+Devnames/./COM1	0 HERE\COM1 type=1 file=0
+Devnames/sub.COM1	0 HERE\sub.COM1 type=1 file=1
+Devnames/ COM1	0 HERE\ COM1 type=1 file=1
+Devnames/\\?\HERE\COM1	0 HERE\COM1 type=1 file=1
+Devnames/\\.\COM1	0 \??\COM1
+Devnames/\\.\COM1.txt	0 \??\COM1.txt
+Devnames/\\?\COM1	0 \??\COM1 err=2 file=0
+Devnames/nope\COM1	0 HERE\nope\COM1 err=3 file=0
+Devnames/..\devnames_work\COM1	0 HERE\COM1 type=1 file=1
+Devnames/\\server\share\COM1	0 \??\UNC\server\share\COM1
+Devnames/COM9	8 \??\COM9 err=2 file=0
+Devnames/COM9.txt	0 HERE\COM9.txt type=1 file=1
+Devnames/COM9.	8 \??\COM9 err=2 file=0
+Devnames/COM9..	8 \??\COM9 err=2 file=0
+Devnames/COM9 	8 \??\COM9 err=2 file=0
+Devnames/COM9 .txt	0 HERE\COM9 .txt type=1 file=1
+Devnames/COM9:	8 \??\COM9 err=2 file=0
+Devnames/COM9:x	0 HERE\COM9:x type=1 file=0
+Devnames/COM9.:	8 \??\COM9 err=2 file=0
+Devnames/.\COM9	0 HERE\COM9 type=1 file=1
+Devnames/.\COM9.txt	0 HERE\COM9.txt type=1 file=1
+Devnames/HERE\COM9	0 HERE\COM9 type=1 file=1
+Devnames/HERE\COM9.txt	0 HERE\COM9.txt type=1 file=1
+Devnames/HERE\COM9 	0 HERE\COM9 type=1 file=0
+Devnames/HERE\COM9:	0 HERE\COM9: err=123 file=0
+Devnames/C:COM9	0 \??\C:\COM9 type=1 file=0
+Devnames/./COM9	0 HERE\COM9 type=1 file=0
+Devnames/sub.COM9	0 HERE\sub.COM9 type=1 file=1
+Devnames/ COM9	0 HERE\ COM9 type=1 file=1
+Devnames/\\?\HERE\COM9	0 HERE\COM9 type=1 file=1
+Devnames/\\.\COM9	0 \??\COM9
+Devnames/\\.\COM9.txt	0 \??\COM9.txt
+Devnames/\\?\COM9	0 \??\COM9 err=2 file=0
+Devnames/nope\COM9	0 HERE\nope\COM9 err=3 file=0
+Devnames/..\devnames_work\COM9	0 HERE\COM9 type=1 file=1
+Devnames/\\server\share\COM9	0 \??\UNC\server\share\COM9
+Devnames/LPT1	8 \??\LPT1 err=2 file=0
+Devnames/LPT1.txt	0 HERE\LPT1.txt type=1 file=1
+Devnames/LPT1.	8 \??\LPT1 err=2 file=0
+Devnames/LPT1..	8 \??\LPT1 err=2 file=0
+Devnames/LPT1 	8 \??\LPT1 err=2 file=0
+Devnames/LPT1 .txt	0 HERE\LPT1 .txt type=1 file=1
+Devnames/LPT1:	8 \??\LPT1 err=2 file=0
+Devnames/LPT1:x	0 HERE\LPT1:x type=1 file=0
+Devnames/LPT1.:	8 \??\LPT1 err=2 file=0
+Devnames/.\LPT1	0 HERE\LPT1 type=1 file=1
+Devnames/.\LPT1.txt	0 HERE\LPT1.txt type=1 file=1
+Devnames/HERE\LPT1	0 HERE\LPT1 type=1 file=1
+Devnames/HERE\LPT1.txt	0 HERE\LPT1.txt type=1 file=1
+Devnames/HERE\LPT1 	0 HERE\LPT1 type=1 file=0
+Devnames/HERE\LPT1:	0 HERE\LPT1: err=123 file=0
+Devnames/C:LPT1	0 \??\C:\LPT1 type=1 file=0
+Devnames/./LPT1	0 HERE\LPT1 type=1 file=0
+Devnames/sub.LPT1	0 HERE\sub.LPT1 type=1 file=1
+Devnames/ LPT1	0 HERE\ LPT1 type=1 file=1
+Devnames/\\?\HERE\LPT1	0 HERE\LPT1 type=1 file=1
+Devnames/\\.\LPT1	0 \??\LPT1
+Devnames/\\.\LPT1.txt	0 \??\LPT1.txt
+Devnames/\\?\LPT1	0 \??\LPT1 err=2 file=0
+Devnames/nope\LPT1	0 HERE\nope\LPT1 err=3 file=0
+Devnames/..\devnames_work\LPT1	0 HERE\LPT1 type=1 file=1
+Devnames/\\server\share\LPT1	0 \??\UNC\server\share\LPT1
+Devnames/LPT9	8 \??\LPT9 err=2 file=0
+Devnames/LPT9.txt	0 HERE\LPT9.txt type=1 file=1
+Devnames/LPT9.	8 \??\LPT9 err=2 file=0
+Devnames/LPT9..	8 \??\LPT9 err=2 file=0
+Devnames/LPT9 	8 \??\LPT9 err=2 file=0
+Devnames/LPT9 .txt	0 HERE\LPT9 .txt type=1 file=1
+Devnames/LPT9:	8 \??\LPT9 err=2 file=0
+Devnames/LPT9:x	0 HERE\LPT9:x type=1 file=0
+Devnames/LPT9.:	8 \??\LPT9 err=2 file=0
+Devnames/.\LPT9	0 HERE\LPT9 type=1 file=1
+Devnames/.\LPT9.txt	0 HERE\LPT9.txt type=1 file=1
+Devnames/HERE\LPT9	0 HERE\LPT9 type=1 file=1
+Devnames/HERE\LPT9.txt	0 HERE\LPT9.txt type=1 file=1
+Devnames/HERE\LPT9 	0 HERE\LPT9 type=1 file=0
+Devnames/HERE\LPT9:	0 HERE\LPT9: err=123 file=0
+Devnames/C:LPT9	0 \??\C:\LPT9 type=1 file=0
+Devnames/./LPT9	0 HERE\LPT9 type=1 file=0
+Devnames/sub.LPT9	0 HERE\sub.LPT9 type=1 file=1
+Devnames/ LPT9	0 HERE\ LPT9 type=1 file=1
+Devnames/\\?\HERE\LPT9	0 HERE\LPT9 type=1 file=1
+Devnames/\\.\LPT9	0 \??\LPT9
+Devnames/\\.\LPT9.txt	0 \??\LPT9.txt
+Devnames/\\?\LPT9	0 \??\LPT9 err=2 file=0
+Devnames/nope\LPT9	0 HERE\nope\LPT9 err=3 file=0
+Devnames/..\devnames_work\LPT9	0 HERE\LPT9 type=1 file=1
+Devnames/\\server\share\LPT9	0 \??\UNC\server\share\LPT9
+Devnames/COM0	0 HERE\COM0 type=1 file=1
+Devnames/COM0.txt	0 HERE\COM0.txt type=1 file=1
+Devnames/.\COM0	0 HERE\COM0 type=1 file=1
+Devnames/HERE\COM0	0 HERE\COM0 type=1 file=1
+Devnames/LPT0	0 HERE\LPT0 type=1 file=1
+Devnames/LPT0.txt	0 HERE\LPT0.txt type=1 file=1
+Devnames/.\LPT0	0 HERE\LPT0 type=1 file=1
+Devnames/HERE\LPT0	0 HERE\LPT0 type=1 file=1
+Devnames/COM10	0 HERE\COM10 type=1 file=1
+Devnames/COM10.txt	0 HERE\COM10.txt type=1 file=1
+Devnames/.\COM10	0 HERE\COM10 type=1 file=1
+Devnames/HERE\COM10	0 HERE\COM10 type=1 file=1
+Devnames/COM^00b9	8 \??\COM^00b9 err=2 file=0
+Devnames/COM^00b9.txt	0 HERE\COM^00b9.txt type=1 file=1
+Devnames/.\COM^00b9	0 HERE\COM^00b9 type=1 file=1
+Devnames/HERE\COM^00b9	0 HERE\COM^00b9 type=1 file=1
+Devnames/COM^00b2	8 \??\COM^00b2 err=2 file=0
+Devnames/COM^00b2.txt	0 HERE\COM^00b2.txt type=1 file=1
+Devnames/.\COM^00b2	0 HERE\COM^00b2 type=1 file=1
+Devnames/HERE\COM^00b2	0 HERE\COM^00b2 type=1 file=1
+Devnames/LPT^00b3	8 \??\LPT^00b3 err=2 file=0
+Devnames/LPT^00b3.txt	0 HERE\LPT^00b3.txt type=1 file=1
+Devnames/.\LPT^00b3	0 HERE\LPT^00b3 type=1 file=1
+Devnames/HERE\LPT^00b3	0 HERE\LPT^00b3 type=1 file=1
+Devnames/CLOCK$	0 HERE\CLOCK$ type=1 file=1
+Devnames/CLOCK$.txt	0 HERE\CLOCK$.txt type=1 file=1
+Devnames/.\CLOCK$	0 HERE\CLOCK$ type=1 file=1
+Devnames/HERE\CLOCK$	0 HERE\CLOCK$ type=1 file=1
+Devnames/CONERR$	0 HERE\CONERR$ type=1 file=1
+Devnames/CONERR$.txt	0 HERE\CONERR$.txt type=1 file=1
+Devnames/.\CONERR$	0 HERE\CONERR$ type=1 file=1
+Devnames/HERE\CONERR$	0 HERE\CONERR$ type=1 file=1
+Devnames/CON1	0 HERE\CON1 type=1 file=1
+Devnames/CON1.txt	0 HERE\CON1.txt type=1 file=1
+Devnames/.\CON1	0 HERE\CON1 type=1 file=1
+Devnames/HERE\CON1	0 HERE\CON1 type=1 file=1
+Devnames/NULL	0 HERE\NULL type=1 file=1
+Devnames/NULL.txt	0 HERE\NULL.txt type=1 file=1
+Devnames/.\NULL	0 HERE\NULL type=1 file=1
+Devnames/HERE\NULL	0 HERE\NULL type=1 file=1
+Devnames/clean	1

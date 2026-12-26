@@ -27,6 +27,8 @@ pub enum MacInput {
     Gone { x: i32, y: i32 },
     /// 光标关住时（ClipCursor，ADR 0287）鼠标挪了多少
     Delta { dx: i32, dy: i32 },
+    /// 这个程序到前面来了（Cmd-Tab、点程序坞），这时按着的键
+    Active { held: Held },
     /// 这个程序离开前台（Cmd-Tab 这些）：关住的光标放开
     Inactive,
     /// 鼠标键按下、松开，那一刻光标在 Windows 的屏幕坐标
@@ -42,7 +44,7 @@ pub enum MacInput {
 impl MacInput {
     /// 用户新按了一下：一个原来没按着的键（`keys` 是来这一次以前的）、一个字、一个鼠标键。松开的、按住不放重复来的不算，
     /// 它们是上一下的后一半：用键盘答「存不存」，框在按下时就关了。修饰键也不算：Cmd-Tab 切走也有（Command 本来就不给程序）
-    pub fn is_a_new_press(&self, keys: &base_nt::input::Keys) -> bool {
+    pub fn is_a_new_press(&self, keys: &base_nt::input::KeyBits) -> bool {
         use base_nt::input::{VK_LSHIFT, VK_RMENU};
         const VK_CAPITAL: u8 = 0x14;
         let modifier = |vk: u8| (VK_LSHIFT..=VK_RMENU).contains(&vk) || vk == VK_CAPITAL;
@@ -51,6 +53,23 @@ impl MacInput {
             MacInput::Unit { up, .. } | MacInput::Button { up, .. } => !up,
             _ => false,
         }
+    }
+}
+
+/// 此刻真按着的（NSEvent 的 `modifierFlags`、`pressedMouseButtons` 说得出来的），大写锁定亮没亮
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Held {
+    /// 修饰键：第几位是哪个键码
+    pub down: u64,
+    /// 鼠标键：第 0 位左、1 右、2 中，再往上是侧键
+    pub buttons: u64,
+    pub caps: bool,
+}
+
+impl Held {
+    /// 按着的修饰键，分左右的虚拟键
+    pub fn modifiers(self) -> impl Iterator<Item = u8> {
+        (0..64).filter(move |code| self.down & 1 << code != 0).filter_map(|code| Some(key(code)?.0))
     }
 }
 
@@ -100,23 +119,39 @@ const CAPS_LOCK: u16 = 0x39;
 /// 左右两个修饰键的键码和它们共用的那一位：Shift、Control、Option、Command
 const MODIFIERS: [(u16, u16, u64); 4] =
     [(0x38, 0x3C, SHIFT), (0x3B, 0x3E, CONTROL), (0x3A, 0x3D, OPTION), (0x37, 0x36, COMMAND)];
+/// 同一次序，左、右各自的位（苹果 SDK 公开的 `IOKit/hidsystem/IOLLEvent.h` 的 NX_DEVICELSHIFTKEYMASK 这几个）
+const SIDES: [(u64, u64); 4] = [(0x02, 0x04), (0x01, 0x2000), (0x20, 0x40), (0x08, 0x10)];
+/// NSEventModifierFlagCapsLock：灯亮着
+const CAPS: u64 = 1 << 16;
 
-/// 修饰键：AppKit 只给 flagsChanged（哪个键变了、变了以后的修饰键位），不说按下还是松开，这里记着每个键按没按着来分
+/// 修饰键：AppKit 只给 flagsChanged（哪个键变了、变了以后的修饰键位），不说按下还是松开
 #[derive(Default, Debug)]
 pub struct Modifiers {
     /// 按着的修饰键：第几位是哪个键码（修饰键的键码都小于 0x40）
     down: u64,
+    /// 大写锁的灯亮着
+    caps: bool,
 }
 
 impl Modifiers {
     /// 一次 flagsChanged：答这次哪几个键按下、松开（键码、松开）。
-    /// - Caps Lock 每按一下 AppKit 只来一次（灯亮、灯灭各一次），Windows 那边是按下再松开，一起给。
-    /// - 别的：那一位没了，左右两个都算松开；那一位还在，这个键原来按着就是松开（另一边还按着），没按着就是按下
+    /// - Caps Lock 每按一下 AppKit 只来一次（灯亮、灯灭各一次），Windows 那边是按下再松开，一起给。灯没变的不给：到前面来时已经照灯
+    ///   摆过了（[`Modifiers::align`]），这一下排在后面才到。
+    /// - 别的：那一位没了，左右两个都算松开；那一位还在、说得出左右的（[`SIDES`]），看这个键自己的那一位。到前面来时问的是此刻的键盘，
+    ///   排在后面的那一下已经算在里头，靠记着的来猜就反了：刚切过来就按 Ctrl+V，Ctrl 成了松开，打出一个 v 来。
+    /// - 说不出左右的（别的程序造的）：这个键原来按着就是松开（另一边还按着），没按着就是按下
     pub fn changed(&mut self, code: u16, flags: u64) -> Vec<(u16, bool)> {
         if code == CAPS_LOCK {
-            return vec![(code, false), (code, true)];
+            let lit = flags & CAPS != 0;
+            return if std::mem::replace(&mut self.caps, lit) == lit {
+                Vec::new()
+            } else {
+                vec![(code, false), (code, true)]
+            };
         }
-        let Some(&(left, right, bit)) = MODIFIERS.iter().find(|(l, r, _)| *l == code || *r == code) else {
+        let Some(((left, right, bit), sides)) =
+            MODIFIERS.into_iter().zip(SIDES).find(|((l, r, _), _)| *l == code || *r == code)
+        else {
             return Vec::new();
         };
         let mut changes = Vec::new();
@@ -128,11 +163,27 @@ impl Modifiers {
                 }
             }
         } else {
-            let was = self.down & 1 << code != 0;
-            self.down ^= 1 << code;
-            changes.push((code, was));
+            let own = if code == left { sides.0 } else { sides.1 };
+            let up = if flags & (sides.0 | sides.1) != 0 { flags & own == 0 } else { self.down & 1 << code != 0 };
+            self.down = if up { self.down & !(1 << code) } else { self.down | 1 << code };
+            changes.push((code, up));
         }
         changes
+    }
+
+    /// 程序到前面来了，此刻的修饰键是 `flags`、鼠标键是 `buttons`：在别的程序里按下、松开的没来过这里，照此刻的重记，不然下一次
+    /// flagsChanged 会把按下当成松开。说不出左右的，原来记着哪边就是哪边，都没记着的算左边
+    pub fn align(&mut self, flags: u64, buttons: u64) -> Held {
+        let was = std::mem::take(&mut self.down);
+        for ((left, right, bit), (left_bit, right_bit)) in MODIFIERS.into_iter().zip(SIDES) {
+            if flags & bit != 0 {
+                let both = 1 << left | 1 << right;
+                let told = u64::from(flags & left_bit != 0) << left | u64::from(flags & right_bit != 0) << right;
+                self.down |= [told, was & both, 1 << left].into_iter().find(|&down| down != 0).unwrap_or(0);
+            }
+        }
+        self.caps = flags & CAPS != 0;
+        Held { down: self.down, buttons, caps: self.caps }
     }
 
     /// Command 按着：这时的按键留给 Mac
@@ -244,7 +295,7 @@ mod tests {
     #[test]
     fn only_a_new_press_counts_as_using_the_program() {
         const N: u16 = 0x2D;
-        let mut keys = base_nt::input::Keys::default();
+        let mut keys = base_nt::input::KeyBits::default();
         let press = |code, up| MacInput::Key { code, up };
         assert!(press(N, false).is_a_new_press(&keys));
         keys.set(b'N', true);
@@ -276,11 +327,56 @@ mod tests {
         m.changed(0x3D, OPTION);
         assert_eq!(m.changed(0x3A, 0), [(0x3A, true), (0x3D, true)]);
         // Caps Lock：每次都是按下再松开
-        assert_eq!(m.changed(CAPS_LOCK, 1 << 16), [(CAPS_LOCK, false), (CAPS_LOCK, true)]);
+        assert_eq!(m.changed(CAPS_LOCK, CAPS), [(CAPS_LOCK, false), (CAPS_LOCK, true)]);
         assert_eq!(m.changed(CAPS_LOCK, 0), [(CAPS_LOCK, false), (CAPS_LOCK, true)]);
         // 不是修饰键：什么都不变
         assert!(m.changed(0x00, SHIFT).is_empty());
         assert!(Modifiers::command(COMMAND | SHIFT) && !Modifiers::command(SHIFT));
+    }
+
+    /// 按着 Shift 走了，在别处松开再回来：不按着，下一次 Shift 是按下不是松开。没见过按下、先来松开的：对过以后按着，松开就是松开
+    #[test]
+    fn modifiers_changed_elsewhere_are_told_on_coming_back() {
+        let mut m = Modifiers::default();
+        m.changed(0x38, SHIFT);
+        assert_eq!(m.align(0, 0), Held::default());
+        assert_eq!(m.changed(0x38, SHIFT), [(0x38, false)]);
+        assert_eq!(m.changed(0x38, 0), [(0x38, true)]);
+        let held = m.align(CONTROL | 0x2000 | SHIFT | 0x06 | CAPS | COMMAND, 0b101);
+        assert_eq!(held.modifiers().collect::<Vec<_>>(), [VK_LSHIFT, VK_RSHIFT, VK_RCONTROL]);
+        assert_eq!((held.buttons, held.caps), (0b101, true));
+        assert_eq!(m.changed(0x3E, SHIFT), [(0x3E, true)]);
+        assert_eq!(m.changed(0x38, SHIFT), [(0x38, true)]);
+        assert_eq!(m.changed(0x3C, 0), [(0x3C, true)]);
+        // 说不出左右的：记着右边的还是右边，没记着的算左边
+        m.changed(0x3D, OPTION);
+        assert_eq!(m.align(OPTION | CONTROL, 0).down, 1 << 0x3D | 1 << 0x3B);
+    }
+
+    /// 到前面来的那一刻键已经按下、它的 flagsChanged 还排在后面：对过以后再来还是按下，不是松开；大写锁的灯照过了，不再翻一回。
+    /// 那一刻已经松开了的，后到的按下、松开照样一对
+    #[test]
+    fn a_key_told_again_after_coming_back_is_still_down() {
+        for (code, bits) in [(0x3B, CONTROL | 0x01), (0x3C, SHIFT | 0x04), (0x3A, OPTION | 0x20)] {
+            let mut m = Modifiers::default();
+            assert_eq!(m.align(bits, 0).down, 1 << code);
+            assert_eq!(m.changed(code, bits), [(code, false)]);
+            assert_eq!(m.changed(code, 0), [(code, true)]);
+            m.align(0, 0);
+            assert_eq!([m.changed(code, bits), m.changed(code, 0)], [[(code, false)], [(code, true)]]);
+        }
+        // 两边都按着、一边一边松开；对的时候说不出是右边（猜成左边）的，按下的是右边就是右边
+        let mut m = Modifiers::default();
+        m.align(SHIFT | 0x06, 0);
+        assert_eq!(m.changed(0x38, SHIFT | 0x04), [(0x38, true)]);
+        assert_eq!(m.changed(0x3C, 0), [(0x3C, true)]);
+        m.align(CONTROL, 0);
+        assert_eq!(m.changed(0x3E, CONTROL | 0x2000), [(0x3E, false)]);
+        assert_eq!(m.changed(0x3E, 0), [(0x3B, true), (0x3E, true)]);
+        let mut m = Modifiers::default();
+        assert!(m.align(CAPS, 0).caps && m.changed(CAPS_LOCK, CAPS).is_empty());
+        assert_eq!(m.changed(CAPS_LOCK, 0), [(CAPS_LOCK, false), (CAPS_LOCK, true)]);
+        assert!(m.changed(CAPS_LOCK, 0).is_empty());
     }
 
     #[test]

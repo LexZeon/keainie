@@ -93,7 +93,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let owner = match self.windows.with(hwnd.into(), |w| w.thread as u32) {
             Some(thread) => Some((base_nt::process::this_id(), Some(thread))),
             None if hwnd == DESKTOP => Some((0, Some(0))),
-            None => self.owner_abroad(hwnd.into()).map(|process| (process, self.thread_abroad(process, hwnd))),
+            None => self
+                .owner_abroad(hwnd.into())
+                .map(|process| (process, self.windows.card(hwnd.into()).map(|w| w.thread))),
         };
         let Some((process, Some(thread))) = owner else {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);

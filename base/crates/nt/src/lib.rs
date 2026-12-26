@@ -12,6 +12,7 @@ pub mod attach;
 #[cfg(test)]
 mod bare;
 pub mod blend;
+pub mod bundled;
 pub mod caret;
 pub mod class;
 pub mod class_long;
@@ -22,10 +23,12 @@ pub mod context;
 pub mod control;
 pub mod cursor;
 pub mod defproc;
+pub mod desk;
 pub mod dib;
 pub mod directory;
 pub mod display;
 pub mod dos;
+pub mod dotnet;
 pub mod duplicate;
 pub mod electric;
 pub mod exception;
@@ -116,6 +119,7 @@ pub mod wic;
 pub mod widen;
 pub mod win_event;
 pub mod window;
+pub mod winproc;
 pub mod winstation;
 pub mod wow;
 pub mod xform;
@@ -309,6 +313,10 @@ impl Status {
     pub const NOT_A_REPARSE_POINT: Status = Status(0xC000_0275);
     /// 符号链接转着圈，跟不到头（[MS-ERREF] 的 NTSTATUS 表 STATUS_REPARSE_POINT_NOT_RESOLVED，kernel32 答 1921）
     pub const REPARSE_POINT_NOT_RESOLVED: Status = Status(0xC000_0280);
+    /// 照符号链接自己的句柄再开一次、没说要链接自己（[MS-ERREF] 的 STATUS_IO_REPARSE_DATA_INVALID，ReOpenFile 看到的是 4392）
+    pub const IO_REPARSE_DATA_INVALID: Status = Status(0xC000_0278);
+    /// 带了 OBJ_DONT_REPARSE，路上有链接（[MS-ERREF] 的 STATUS_REPARSE_POINT_ENCOUNTERED）
+    pub const REPARSE_POINT_ENCOUNTERED: Status = Status(0xC000_050B);
     /// 放回答的地方不够，放得下的已经放了。是警告，不是错误码（文档「NTSTATUS Values」）
     /// 进程不在、在作业里（[MS-ERREF] 2.3.1 STATUS_PROCESS_NOT_IN_JOB、STATUS_PROCESS_IN_JOB，JB/before_assign、after_assign）。
     /// 都是成功码

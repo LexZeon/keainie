@@ -127,7 +127,7 @@ impl Table {
         let Some((_, link)) = self.link_mut(id, at) else { return };
         let open = link.count != 0 && !link.gone;
         link.told.open = match link.told.open {
-            None if open => shared.opens_put(id, name).map(|at| (at, name)),
+            None if open => shared.opens_add(id, name, link.doomed).map(|at| (at, name)),
             Some((at, had)) if open && had != name => {
                 shared.opens_name(at, name);
                 Some((at, name))
@@ -262,10 +262,15 @@ impl Table {
         self.mark(id, at);
     }
 
-    /// 第 `at` 条还开着就设了删除：告诉别的进程。开着的那一项共用的表里放不下的（开得太多了）不说：别的进程看不到这边开着，
-    /// 会当成拿着的没了，替它删掉，取消不了（真 Windows Server 2025 取消得了、内容还在）
+    /// 第 `at` 条还开着就设了删除：告诉别的进程。开得太多、共用的表里没放下的，设了删除就放得下了（[`Shared::opens_add`]）；
+    /// 连留着的都满了的不说：别的进程看不到这边开着，会当成拿着的没了，替它删掉，取消不了
+    /// （真 Windows Server 2025 取消得了、内容还在）
     pub(super) fn tell_early(&mut self, id: Id, at: usize) {
-        if self.link_mut(id, at).is_some_and(|(_, link)| link.told.open.is_some()) {
+        let seen = |table: &mut Table| table.link_mut(id, at).is_some_and(|(_, link)| link.told.open.is_some());
+        if !seen(self) {
+            self.mark(id, at);
+        }
+        if seen(self) {
             self.tell(id, at);
         }
     }

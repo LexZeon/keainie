@@ -160,6 +160,14 @@ patient & waiter=$!
 sleep 1.5; echo 'key 41' >> "$stage/in"; sleep 1
 echo 6 > "$one/drive_c/leave/words.txt.answer"; wait $waiter
 check "答应以后又按过键：重新问了才走" "0||query(0,80000000) end(0,80000000) query(0,80000000) end(1,80000000) helper=1" "$(cat "$work/stopped")|$(here_now "$one")|$(tr -d '\r' < "$one/drive_c/leave/saved.txt")"
+# 前台刚给了别的程序、Mac 还没跟着换的时候按的键，转给了那个程序：动过的是它，走以前也重新问它
+rm -f "$one"/drive_c/leave/{words,saved,more}.txt "$stage/in"
+KEAINIE_BASE_STAGE=$stage open "$one" save 'C:\leave\saved.txt' gives
+open "$one" save 'C:\leave\more.txt' taken; open "$one" ask 'C:\leave\words.txt'
+patient & waiter=$!
+sleep 1.5; for _ in 1 2 3 4 5; do printf 'key 41\nwait 150\n'; done >> "$stage/in"; sleep 2
+echo 6 > "$one/drive_c/leave/words.txt.answer"; wait $waiter
+check "键转给了答应过的程序：也重新问了才走" "0||query(0,80000000) end(0,80000000) query(0,80000000) end(1,80000000) helper=1" "$(cat "$work/stopped")|$(here_now "$one")|$(tr -d '\r' < "$one/drive_c/leave/more.txt")"
 # 有两条窗口线程的：一条答应以后自己收工没了，另一条还在问用户。没了的不用等
 rm -f "$one/drive_c/leave/words.txt"
 open "$one" ask 'C:\leave\words.txt' two

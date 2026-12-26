@@ -1,0 +1,23 @@
+From: Keainie contributors
+Subject: [PATCH] comdlg32: Create the controls of the Find dialog as Unicode ones.
+
+The dialog was created with the ANSI function for FindTextW as well, so characters
+outside the code page of the system could not be typed into it. On Windows the
+controls in it are Unicode ones, for FindTextA too.
+
+tools/nt-answers/procinner.c.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+
+--- a/dlls/comdlg32/finddlg.c
++++ b/dlls/comdlg32/finddlg.c
+@@ -417,7 +417,8 @@
+ 		goto cleanup;
+         }
+ 
+-        hdlgwnd = CreateDialogIndirectParamA(COMDLG32_hInstance,
++        /* The controls are Unicode ones, for FindTextA too (keainie tools/nt-answers/procinner.c) */
++        hdlgwnd = CreateDialogIndirectParamW(COMDLG32_hInstance,
+ 					     rcs,
+                                              pdata->fr.hwndOwner,
+                                              COMDLG32_FindReplaceDlgProc,

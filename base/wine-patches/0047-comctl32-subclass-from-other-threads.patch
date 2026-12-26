@@ -1,0 +1,268 @@
+From: Keainie contributors
+Subject: [PATCH] comctl32: Keep the list of subclasses whole when several threads use it.
+
+SetWindowSubclass worked from any thread. The documentation says that a window can
+not be subclassed across threads, and Windows answers FALSE. GetWindowSubclass and
+RemoveWindowSubclass do work from another thread there. Two threads could change the
+list at the same time and one of them would crash: take a lock, but not while a
+procedure is called. When the last subclass is removed by another thread, the thread
+of the window may be on its way into our procedure; leave it to that one to take the
+procedure off.
+
+DefSubclassProc called while no message is being processed answers 0 and calls
+nothing. It called the procedure of the control.
+
+tools/nt-answers/subthread.c, asked as a 64-bit and as a 32-bit program, with both
+versions of the common controls.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+
+--- a/dlls/comctl32/comctl32.h
++++ b/dlls/comctl32/comctl32.h
+@@ -220,6 +220,7 @@
+ {
+    SUBCLASSPROCS *SubclassProcs;
+    SUBCLASSPROCS *stackpos;
++   DWORD thread;
+    WNDPROC origproc;
+    int running;
+    BOOL destroyed;
+--- a/dlls/comctl32/commctrl.c
++++ b/dlls/comctl32/commctrl.c
+@@ -1012,6 +1012,26 @@
+ }
+ 
+ 
++/* Only the thread that owns the window can install a subclass, but any thread of the process can remove one (keainie
++ * tools/nt-answers/subthread.c), so the lists are only looked at with the lock held. The procedures are called without
++ * it: 'running' keeps the entries. The stack itself is only freed by the thread that owns the window. */
++static CRITICAL_SECTION COMCTL32_subclass_cs;
++static CRITICAL_SECTION_DEBUG COMCTL32_subclass_debug =
++{
++    0, 0, &COMCTL32_subclass_cs,
++    { &COMCTL32_subclass_debug.ProcessLocksList, &COMCTL32_subclass_debug.ProcessLocksList },
++    0, 0, { (DWORD_PTR)(__FILE__ ": COMCTL32_subclass_cs") }
++};
++static CRITICAL_SECTION COMCTL32_subclass_cs = { &COMCTL32_subclass_debug, -1, 0, 0, 0, 0 };
++
++/* The thread that a window of this process belongs to, 0 if there is no such window */
++static DWORD COMCTL32_WindowThread (HWND hWnd)
++{
++   DWORD process, thread = GetWindowThreadProcessId (hWnd, &process);
++
++   return thread && process == GetCurrentProcessId () ? thread : 0;
++}
++
+ /* The first one from here on that has not been removed. A message that is still being processed may have to
+  * continue with one that was removed meanwhile, so those stay in the list, without a procedure, until the last
+  * message is done. */
+@@ -1048,6 +1068,8 @@
+       }
+    }
+    if (stack->SubclassProcs) return;
++   /* The thread of the window may be on its way into our procedure. It cleans up after its next message. */
++   if (stack->thread != GetCurrentThreadId ()) return;
+ 
+    if ((WNDPROC)GetWindowLongPtrW (hWnd, GWLP_WNDPROC) == COMCTL32_SubclassProc)
+       SetWindowLongPtrW (hWnd, GWLP_WNDPROC, (DWORD_PTR)stack->origproc);
+@@ -1089,7 +1111,7 @@
+ 
+    TRACE("%p, %p, %Ix, %Ix\n", hWnd, pfnSubclass, uIDSubclass, dwRef);
+ 
+-   if (!hWnd || !pfnSubclass)
++   if (!hWnd || !pfnSubclass || COMCTL32_WindowThread (hWnd) != GetCurrentThreadId ())
+        return FALSE;
+ 
+    /* Since the window procedure that we set here has two additional arguments,
+@@ -1097,6 +1119,7 @@
+     * set our own window procedure and then calculate the other two arguments
+     * from there. */
+ 
++   EnterCriticalSection (&COMCTL32_subclass_cs);
+    /* See if we have been called for this window */
+    stack = GetPropW (hWnd, COMCTL32_wSubclass);
+    if (!stack) {
+@@ -1104,8 +1127,10 @@
+       stack = Alloc (sizeof(SUBCLASS_INFO));
+       if (!stack) {
+          ERR ("Failed to allocate our Subclassing stack\n");
++         LeaveCriticalSection (&COMCTL32_subclass_cs);
+          return FALSE;
+       }
++      stack->thread = GetCurrentThreadId ();
+       SetPropW (hWnd, COMCTL32_wSubclass, stack);
+ 
+       /* set window procedure to our own and save the current one */
+@@ -1118,6 +1143,7 @@
+       proc = COMCTL32_FindSubclass (stack, pfnSubclass, uIDSubclass);
+       if (proc) {
+          proc->ref = dwRef;
++         LeaveCriticalSection (&COMCTL32_subclass_cs);
+          return TRUE;
+       }
+    }
+@@ -1126,6 +1152,7 @@
+    if (!proc) {
+       ERR ("Failed to allocate subclass entry in stack\n");
+       COMCTL32_ReleaseSubclass (hWnd, stack);
++      LeaveCriticalSection (&COMCTL32_subclass_cs);
+       return FALSE;
+    }
+    
+@@ -1135,6 +1162,7 @@
+    proc->next = stack->SubclassProcs;
+    stack->SubclassProcs = proc;
+ 
++   LeaveCriticalSection (&COMCTL32_subclass_cs);
+    return TRUE;
+ }
+ 
+@@ -1159,26 +1187,23 @@
+                               UINT_PTR uID, DWORD_PTR *pdwRef)
+ {
+    const SUBCLASS_INFO *stack;
+-   const SUBCLASSPROCS *proc;
++   const SUBCLASSPROCS *proc = NULL;
++   DWORD_PTR ref = 0;
+ 
+    TRACE("%p, %p, %Ix, %p\n", hWnd, pfnSubclass, uID, pdwRef);
+ 
+-   /* See if we have been called for this window */
+-   stack = GetPropW (hWnd, COMCTL32_wSubclass);
+-   if (!stack)
+-      goto done;
+-
+-   proc = COMCTL32_FindSubclass (stack, pfnSubclass, uID);
+-   if (proc) {
+-      if (pdwRef)
+-         *pdwRef = proc->ref;
+-      return TRUE;
++   if (COMCTL32_WindowThread (hWnd)) {
++      EnterCriticalSection (&COMCTL32_subclass_cs);
++      /* See if we have been called for this window */
++      if ((stack = GetPropW (hWnd, COMCTL32_wSubclass)) &&
++          (proc = COMCTL32_FindSubclass (stack, pfnSubclass, uID)))
++         ref = proc->ref;
++      LeaveCriticalSection (&COMCTL32_subclass_cs);
+    }
+ 
+-done:
+    if (pdwRef)
+-      *pdwRef = 0;
+-   return FALSE;
++      *pdwRef = ref;
++   return proc != NULL;
+ }
+ 
+ 
+@@ -1200,22 +1225,22 @@
+ BOOL WINAPI RemoveWindowSubclass(HWND hWnd, SUBCLASSPROC pfnSubclass, UINT_PTR uID)
+ {
+    LPSUBCLASS_INFO stack;
+-   LPSUBCLASSPROCS proc;
++   LPSUBCLASSPROCS proc = NULL;
+ 
+    TRACE("%p, %p, %Ix.\n", hWnd, pfnSubclass, uID);
+ 
+-   /* Find the Subclass to remove */
+-   stack = GetPropW (hWnd, COMCTL32_wSubclass);
+-   if (!stack)
+-      return FALSE;
+-
+-   proc = COMCTL32_FindSubclass (stack, pfnSubclass, uID);
+-   if (!proc)
++   if (!COMCTL32_WindowThread (hWnd))
+       return FALSE;
+ 
+-   proc->subproc = NULL;
+-   COMCTL32_ReleaseSubclass (hWnd, stack);
+-   return TRUE;
++   EnterCriticalSection (&COMCTL32_subclass_cs);
++   /* Find the Subclass to remove */
++   if ((stack = GetPropW (hWnd, COMCTL32_wSubclass)) &&
++       (proc = COMCTL32_FindSubclass (stack, pfnSubclass, uID))) {
++      proc->subproc = NULL;
++      COMCTL32_ReleaseSubclass (hWnd, stack);
++   }
++   LeaveCriticalSection (&COMCTL32_subclass_cs);
++   return proc != NULL;
+ }
+ 
+ /***********************************************************************
+@@ -1232,8 +1257,10 @@
+ 
+    TRACE("%p, %#x, %#Ix, %#Ix\n", hWnd, uMsg, wParam, lParam);
+ 
++   EnterCriticalSection (&COMCTL32_subclass_cs);
+    stack = GetPropW (hWnd, COMCTL32_wSubclass);
+-   if (!stack) {
++   if (!stack || stack->thread != GetCurrentThreadId ()) {
++      LeaveCriticalSection (&COMCTL32_subclass_cs);
+       ERR ("Our sub classing stack got erased for %p!! Nothing we can do\n", hWnd);
+       return 0;
+    }
+@@ -1245,11 +1272,14 @@
+    proc = stack->stackpos;
+    stack->stackpos = stack->SubclassProcs;
+    stack->running++;
++   LeaveCriticalSection (&COMCTL32_subclass_cs);
+    ret = DefSubclassProc(hWnd, uMsg, wParam, lParam);
++   EnterCriticalSection (&COMCTL32_subclass_cs);
+    stack->running--;
+    stack->stackpos = proc;
+ 
+    COMCTL32_ReleaseSubclass (hWnd, stack);
++   LeaveCriticalSection (&COMCTL32_subclass_cs);
+    return ret;
+ }
+ 
+@@ -1273,30 +1303,35 @@
+ {
+    LPSUBCLASS_INFO stack;
+    LPSUBCLASSPROCS proc;
+-   LRESULT ret;
++   SUBCLASSPROC subproc = NULL;
++   WNDPROC origproc;
++   UINT_PTR id = 0;
++   DWORD_PTR ref = 0;
+ 
+    TRACE("%p, %#x, %#Ix, %#Ix\n", hWnd, uMsg, wParam, lParam);
+ 
+-   /* retrieve our little stack from the Properties */
++   EnterCriticalSection (&COMCTL32_subclass_cs);
++   /* retrieve our little stack from the Properties; without a message being processed there is nothing to continue */
+    stack = GetPropW (hWnd, COMCTL32_wSubclass);
+-   if (!stack) {
+-      ERR ("Our sub classing stack got erased for %p!! Nothing we can do\n", hWnd);
++   if (!stack || !stack->running || stack->thread != GetCurrentThreadId ()) {
++      LeaveCriticalSection (&COMCTL32_subclass_cs);
++      WARN ("No message is being processed for %p\n", hWnd);
+       return 0;
+    }
+ 
+-   /* If we are at the end of stack then we have to call the original
+-    * window procedure */
+-   proc = COMCTL32_NextSubclass (stack->stackpos);
+-   if (!proc) {
+-      ret = CallWindowProcW (stack->origproc, hWnd, uMsg, wParam, lParam);
+-   } else {
++   origproc = stack->origproc;
++   if ((proc = COMCTL32_NextSubclass (stack->stackpos))) {
+       stack->stackpos = proc->next;
+-      /* call the Subclass procedure from the stack */
+-      ret = proc->subproc (hWnd, uMsg, wParam, lParam,
+-            proc->id, proc->ref);
++      subproc = proc->subproc;
++      id = proc->id;
++      ref = proc->ref;
+    }
++   LeaveCriticalSection (&COMCTL32_subclass_cs);
+ 
+-   return ret;
++   /* call the Subclass procedure from the stack, or at its end the original window procedure */
++   if (subproc)
++      return subproc (hWnd, uMsg, wParam, lParam, id, ref);
++   return CallWindowProcW (origproc, hWnd, uMsg, wParam, lParam);
+ }
+ 
+ 

@@ -1,0 +1,123 @@
+Dotnet/v4\Full/Install	4 1
+Dotnet/v4\Full/Release	4 够 4.8
+Dotnet/v4\Full/Version	1 4.8.<数，5 位>
+Dotnet/v4\Full/InstallPath	1 C:\Windows\Microsoft.NET\<夹>\v4.0.30319\
+Dotnet/v4\Full/Servicing	4 0
+Dotnet/v4\Full/TargetVersion	1 4.0.0
+Dotnet/v4\Full/CBS	4 1
+Dotnet/v4\Full/SP	e2
+Dotnet/v4\Client/Install	4 1
+Dotnet/v4\Client/Release	4 够 4.8
+Dotnet/v4\Client/Version	1 4.8.<数，5 位>
+Dotnet/v4\Client/InstallPath	1 C:\Windows\Microsoft.NET\<夹>\v4.0.30319\
+Dotnet/v4\Client/Servicing	4 0
+Dotnet/v4\Client/TargetVersion	1 4.0.0
+Dotnet/v4\Client/CBS	4 1
+Dotnet/v4\Client/SP	e2
+Dotnet/v4\Full\1033/Install	4 1
+Dotnet/v4\Full\1033/Release	4 够 4.8
+Dotnet/v4\Full\1033/Version	1 4.8.<数，5 位>
+Dotnet/v4\Full\1033/InstallPath	e2
+Dotnet/v4\Full\1033/Servicing	4 0
+Dotnet/v4\Full\1033/TargetVersion	1 4.0.0
+Dotnet/v4\Full\1033/CBS	4 1
+Dotnet/v4\Full\1033/SP	e2
+Dotnet/v2.0.50727/Install	4 1
+Dotnet/v2.0.50727/InstallSuccess	e2
+Dotnet/v2.0.50727/SP	4 2
+Dotnet/v2.0.50727/Version	1 2.0.50727.4927
+Dotnet/v2.0.50727/InstallPath	e2
+Dotnet/v2.0.50727/Increment	1 4927
+Dotnet/v3.0/Install	4 1
+Dotnet/v3.0/InstallSuccess	e2
+Dotnet/v3.0/SP	4 2
+Dotnet/v3.0/Version	1 3.0.30729.4926
+Dotnet/v3.0/InstallPath	e2
+Dotnet/v3.0/Increment	1 4926
+Dotnet/v3.0\Setup/Install	e2
+Dotnet/v3.0\Setup/InstallSuccess	4 1
+Dotnet/v3.0\Setup/SP	e2
+Dotnet/v3.0\Setup/Version	1 3.0.30729.4926
+Dotnet/v3.0\Setup/InstallPath	e2
+Dotnet/v3.0\Setup/Increment	e2
+Dotnet/v3.5/Install	4 1
+Dotnet/v3.5/InstallSuccess	e2
+Dotnet/v3.5/SP	4 1
+Dotnet/v3.5/Version	1 3.5.30729.4926
+Dotnet/v3.5/InstallPath	1 C:\Windows\Microsoft.NET\<夹>\v3.5\
+Dotnet/v3.5/Increment	e2
+Dotnet/v3.5\1033/Install	4 1
+Dotnet/v3.5\1033/InstallSuccess	e2
+Dotnet/v3.5\1033/SP	4 1
+Dotnet/v3.5\1033/Version	1 3.5.30729.4926
+Dotnet/v3.5\1033/InstallPath	e2
+Dotnet/v3.5\1033/Increment	e2
+Dotnet/v4.0\Client/Install	4 1
+Dotnet/v4.0\Client/InstallSuccess	e2
+Dotnet/v4.0\Client/SP	e2
+Dotnet/v4.0\Client/Version	1 4.0.0.0
+Dotnet/v4.0\Client/InstallPath	e2
+Dotnet/v4.0\Client/Increment	e2
+Dotnet/v1.1.4322/Install	e2
+Dotnet/v1.1.4322/InstallSuccess	e2
+Dotnet/v1.1.4322/SP	e2
+Dotnet/v1.1.4322/Version	e2
+Dotnet/v1.1.4322/InstallPath	e2
+Dotnet/v1.1.4322/Increment	e2
+Dotnet/v4.0/	1 deprecated
+Dotnet/v3.0\Setup\Windows Communication Foundation/InstallSuccess	4 1
+Dotnet/v3.0\Setup\Windows Presentation Foundation/InstallSuccess	4 1
+Dotnet/.NETFramework/InstallRoot	1 C:\Windows\Microsoft.NET\<夹>\
+Dotnet/.NETFramework/Enable64Bit	e2
+Dotnet/.NETFramework\policy\v4.0/30319	1 30319-30319
+Dotnet/.NETFramework\policy\v2.0/50727	1 50727-50727
+Dotnet/.NETFramework\policy\Upgrades/4.0.30319	1 4.0.0-4.0.30319
+Dotnet/sku/v4.0	e0
+Dotnet/sku/v4.0,Profile=Client	e0
+Dotnet/sku/v4.5	e0
+Dotnet/sku/v4.6.1	e0
+Dotnet/sku/v4.7.2	e0
+Dotnet/sku/v4.8	e0
+Dotnet/sku/v5.0	e2
+Dotnet/file/Framework/v4.0.30319	文件夹，列得出来
+Dotnet/file/Framework/v4.0.30319\mscorlib.dll	文件，列得出来
+Dotnet/file/Framework/v4.0.30319\System.dll	文件，列得出来
+Dotnet/file/Framework/v4.0.30319\System.Core.dll	文件，列得出来
+Dotnet/file/Framework/v4.0.30319\System.Windows.Forms.dll	文件，列得出来
+Dotnet/file/Framework/v4.0.30319\System.Xml.dll	文件，列得出来
+Dotnet/file/Framework/v4.0.30319\Microsoft.CSharp.dll	文件，列得出来
+Dotnet/file/Framework/v4.0.30319\csc.exe	文件，列得出来
+Dotnet/file/Framework/v4.0.30319\InstallUtil.exe	文件，列得出来
+Dotnet/file/Framework/v4.0.30319\MSBuild.exe	文件，列得出来
+Dotnet/file/Framework/v4.0.30319\ngen.exe	文件，列得出来
+Dotnet/file/Framework/v4.0.30319\Config\machine.config	文件，列得出来
+Dotnet/file/Framework/v4.0.30319\WPF\PresentationFramework.dll	文件，列得出来
+Dotnet/file/Framework/v4.0.30319\WPF\WindowsBase.dll	文件，列得出来
+Dotnet/file/Framework/v4.0.30319\nothing.dll	没有
+Dotnet/file/Framework/v3.5	文件夹，列得出来
+Dotnet/file/Framework/v2.0.50727\mscorlib.dll	文件，列得出来
+Dotnet/file/Framework/v2.0.50727\csc.exe	文件，列得出来
+Dotnet/file/Framework/v5.0	没有
+Dotnet/file/Framework64/v4.0.30319	文件夹，列得出来
+Dotnet/file/Framework64/v4.0.30319\mscorlib.dll	文件，列得出来
+Dotnet/file/Framework64/v4.0.30319\System.dll	文件，列得出来
+Dotnet/file/Framework64/v4.0.30319\System.Core.dll	文件，列得出来
+Dotnet/file/Framework64/v4.0.30319\System.Windows.Forms.dll	文件，列得出来
+Dotnet/file/Framework64/v4.0.30319\System.Xml.dll	文件，列得出来
+Dotnet/file/Framework64/v4.0.30319\Microsoft.CSharp.dll	文件，列得出来
+Dotnet/file/Framework64/v4.0.30319\csc.exe	文件，列得出来
+Dotnet/file/Framework64/v4.0.30319\InstallUtil.exe	文件，列得出来
+Dotnet/file/Framework64/v4.0.30319\MSBuild.exe	文件，列得出来
+Dotnet/file/Framework64/v4.0.30319\ngen.exe	文件，列得出来
+Dotnet/file/Framework64/v4.0.30319\Config\machine.config	文件，列得出来
+Dotnet/file/Framework64/v4.0.30319\WPF\PresentationFramework.dll	文件，列得出来
+Dotnet/file/Framework64/v4.0.30319\WPF\WindowsBase.dll	文件，列得出来
+Dotnet/file/Framework64/v4.0.30319\nothing.dll	没有
+Dotnet/file/Framework64/v3.5	文件夹，列得出来
+Dotnet/file/Framework64/v2.0.50727\mscorlib.dll	文件，列得出来
+Dotnet/file/Framework64/v2.0.50727\csc.exe	文件，列得出来
+Dotnet/file/Framework64/v5.0	没有
+Dotnet/csc/Framework	0 
+Dotnet/run/Framework	7 hello 2 4.0.30319.42000
+Dotnet/csc/Framework64	0 
+Dotnet/run/Framework64	7 hello 2 4.0.30319.42000

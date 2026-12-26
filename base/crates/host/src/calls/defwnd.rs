@@ -97,7 +97,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 const NFR_ANSI: i64 = 1;
                 const NFR_UNICODE: i64 = 2;
                 if lparam == NF_QUERY {
-                    let ansi = self.windows.with(full, |w| w.ansi).unwrap_or(false);
+                    // 只看是用哪一版的 CreateWindowEx 建的，不看类、不看后来换上的过程（tools/nt-answers/ansinote.c 的 `Own/*`）
+                    let ansi = self.windows.with(full, |w| w.made_ansi).unwrap_or(false);
                     return if ansi { NFR_ANSI } else { NFR_UNICODE };
                 }
             }
@@ -153,10 +154,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn default_key(&self, hwnd: u32, message: u32, key: u8, lparam: u64) {
         const CS_NOCLOSE: u32 = 0x200;
         let full = u64::from(hwnd);
-        let shift = {
-            let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            queues.get(&Self::thread_id()).is_some_and(|q| q.keys().down(VK_SHIFT))
-        };
+        let [shift] = self.down_here([VK_SHIFT]);
         match (message, key) {
             (WM_SYSKEYDOWN, VK_F4) if lparam & 1 << 29 != 0 => {
                 let Some(top) = self.windows.top_level(full) else { return };

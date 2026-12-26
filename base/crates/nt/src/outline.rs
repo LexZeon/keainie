@@ -293,6 +293,11 @@ pub fn is_hollow(steps: &[Step]) -> bool {
     !wide
 }
 
+/// 轮廓最左、最右到哪（像素）；什么也没画的答 None
+pub fn sides(steps: &[Step]) -> Option<(f64, f64)> {
+    reach(&pieces(steps, 1)).map(|(left, right, ..)| (left / 64.0, right / 64.0))
+}
+
 /// 一张只有深浅的图（一行 `width` 个点）描成轮廓：深过一半的在里头，圈都是直线，里外两种圈的方向相反。图的左上角在 `corner`
 /// （y 往上），一个点是 1。
 ///

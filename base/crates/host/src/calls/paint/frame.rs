@@ -48,7 +48,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn frame_of(&self, hwnd: u32) -> Frame {
         use base_nt::window::*;
         let mut out = Frame::default();
-        let look = |w: &mut Window| (w.style, w.ex_style, w.window, w.kept.caption_active, w.draws_frame());
+        let look = |w: &mut Held| (w.style, w.ex_style, w.window, w.kept.caption_active, w.draws_frame());
         let Some((style, ex_style, window, active, ours)) = self.windows.with(u64::from(hwnd), look) else {
             return out;
         };
@@ -163,7 +163,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(in crate::calls) fn frame_part(&self, hwnd: u32, asked: u64) -> Region {
         use base_nt::region::{RGN_AND, RGN_DIFF};
         use base_nt::window::*;
-        let look = |w: &mut Window| {
+        let look = |w: &mut Held| {
             let parts = has_caption(w.style) || w.style & (WS_VSCROLL | WS_HSCROLL) != 0;
             (w.window, w.client, parts)
         };

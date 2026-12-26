@@ -6,7 +6,7 @@
 //! - 按下那一下吃掉：老的按键消息、原始输入都没有，GetAsyncKeyState 照样是按着的；松开那一下照常来。
 //! - 同一个窗口（或线程）、同一个号再登记，换掉原来的；别的号要同样的键答 1409。窗口没了，它的也没了。
 
-use crate::input::{Keys, VK_CONTROL, VK_MENU, VK_SHIFT};
+use crate::input::{VK_CONTROL, VK_MENU, VK_SHIFT};
 
 pub const WM_HOTKEY: u32 = 0x0312;
 pub const MOD_ALT: u32 = 1;
@@ -93,13 +93,13 @@ impl Hotkeys {
         self.0.retain(|h| h.thread != thread);
     }
 
-    /// 按下 `vk`（不分左右的）：`keys` 是这一下以后按着的，`held` 是本来就按着（重复）
-    pub fn press(&self, vk: u8, keys: &Keys, held: bool) -> Hit {
+    /// 按下 `vk`（不分左右的）：`down` 答这一下以后按没按着，`held` 是本来就按着（重复）
+    pub fn press(&self, vk: u8, down: impl Fn(u8) -> bool, held: bool) -> Hit {
         if self.0.is_empty() {
             return Hit::None;
         }
         // 键自己是修饰键的也算进去：Ctrl 单按，对上的是登记成 MOD_CONTROL 加 VK_CONTROL 的（`Window/hk_modifier`）
-        let on = |which: u8, bit: u32| if keys.down(which) { bit } else { 0 };
+        let on = |which: u8, bit: u32| if down(which) { bit } else { 0 };
         let modifiers = on(VK_MENU, MOD_ALT)
             | on(VK_CONTROL, MOD_CONTROL)
             | on(VK_SHIFT, MOD_SHIFT)
@@ -116,6 +116,7 @@ impl Hotkeys {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::input::Keys;
 
     const F10: u32 = 0x79;
 
@@ -148,29 +149,29 @@ mod tests {
     fn modifiers_must_match_exactly() {
         let mut t = Hotkeys::default();
         let mut keys = Keys::default();
-        assert_eq!(t.press(F10 as u8, &keys, false), Hit::None);
+        assert_eq!(t.press(F10 as u8, |key| keys.down(key), false), Hit::None);
         let one = key(8, 30, MOD_CONTROL, F10);
         let once = key(8, 31, MOD_CONTROL | MOD_NOREPEAT, 0x78);
         t.register(one).unwrap();
         t.register(once).unwrap();
-        assert_eq!(t.press(F10 as u8, &keys, false), Hit::None);
+        assert_eq!(t.press(F10 as u8, |key| keys.down(key), false), Hit::None);
         keys.set(crate::input::VK_RCONTROL, true);
-        assert_eq!(t.press(F10 as u8, &keys, false), Hit::Fire(one));
-        assert_eq!(t.press(F10 as u8, &keys, true), Hit::Fire(one), "按着不放还来");
-        assert_eq!(t.press(0x78, &keys, false), Hit::Fire(once));
-        assert_eq!(t.press(0x78, &keys, true), Hit::Quiet);
+        assert_eq!(t.press(F10 as u8, |key| keys.down(key), false), Hit::Fire(one));
+        assert_eq!(t.press(F10 as u8, |key| keys.down(key), true), Hit::Fire(one), "按着不放还来");
+        assert_eq!(t.press(0x78, |key| keys.down(key), false), Hit::Fire(once));
+        assert_eq!(t.press(0x78, |key| keys.down(key), true), Hit::Quiet);
         assert_eq!(one.lparam(), 0x0079_0002);
         assert_eq!(once.lparam(), 0x0078_0002, "MOD_NOREPEAT 不给程序看");
         keys.set(crate::input::VK_LSHIFT, true);
-        assert_eq!(t.press(F10 as u8, &keys, false), Hit::None);
+        assert_eq!(t.press(F10 as u8, |key| keys.down(key), false), Hit::None);
         // 键自己是修饰键
         let bare = key(8, 70, 0, u32::from(VK_CONTROL));
         t.register(bare).unwrap();
         let mut keys = Keys::default();
         keys.set(crate::input::VK_LCONTROL, true);
-        assert_eq!(t.press(VK_CONTROL, &keys, false), Hit::None);
+        assert_eq!(t.press(VK_CONTROL, |key| keys.down(key), false), Hit::None);
         let itself = key(8, 70, MOD_CONTROL, u32::from(VK_CONTROL));
         t.register(itself).unwrap();
-        assert_eq!(t.press(VK_CONTROL, &keys, false), Hit::Fire(itself));
+        assert_eq!(t.press(VK_CONTROL, |key| keys.down(key), false), Hit::Fire(itself));
     }
 }

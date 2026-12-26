@@ -182,6 +182,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(u32::from(out.is_empty() || self.memory.write(a.get(5), &out)))
     }
 
+    /// `NtGdiGetCharWidthInfo(DC, 放的地方)`（没有文档，gdi32 的 GetCharWidthInfo；形状照 Wine 的 ntgdi.h）：三个 INT，头两个是
+    /// 所有的字里左、右边空得最少的（[`base_nt::font::Face::least_room`]），第三个不知道是什么，照填 0
+    pub(crate) fn char_width_info(&self, a: &Arguments) -> Status {
+        let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
+        let turned = self.turned_text(&dc);
+        let Some(chosen) = turned.as_ref().map_or_else(|| self.font_of(&dc), |t| Some(t.chosen.clone())) else {
+            return Status(0);
+        };
+        let (left, right) = chosen.main.face.least_room(chosen.sized());
+        let out = [left, right, 0].map(|v| dc.logical_length(v, true).to_le_bytes());
+        Status(u32::from(self.memory.write(a.get(1), out.as_flattened())))
+    }
+
     /// `NtGdiGetTextCharsetInfo(DC, FONTSIGNATURE, 标志)`（文档「GetTextCharsetInfo」）：答字符集（和 TEXTMETRIC 里的一样）；
     /// 给了地方的照 OS/2 表填字体签名。认不得的 DC 答 DEFAULT_CHARSET
     pub(crate) fn text_charset_info(&self, a: &Arguments) -> Status {

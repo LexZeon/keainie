@@ -474,6 +474,53 @@ mod tests {
         assert_eq!(space.query(p).unwrap().state, MEM_FREE);
     }
 
+    /// 一次要来、整块提交的，在 Mac 上分成几段的话，界线都在 64 KB 上。Metal 拿程序的内存直接当缓冲时
+    /// （`newBufferWithBytesNoCopy:length:options:deallocator:`），界线落在 16 KB 的一页中间就不收，答空的：DXMT 每次画图的参数
+    /// 放在这样一块 malloc 来的 4 MB 里，没建成就什么也画不出来，整个窗口是黑的
+    #[test]
+    fn a_whole_block_is_not_split_inside_a_page_of_the_graphics_card() {
+        const BIG: u64 = 0x40_1000;
+        let (space, pages) = (Space::new(MacPages::without_low()), MacPages::without_low());
+        let commit = |size: u64| {
+            let range = space.allocate(0, 0, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE).unwrap();
+            for page in range.clone().step_by(PAGE as usize) {
+                // 安全：刚提交的，没有别人用
+                unsafe { (page as *mut u8).write_volatile(1) };
+            }
+            range
+        };
+        let mut seed = 0x1234_5678u64;
+        let mut random = |below: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) % below
+        };
+        let mut held = vec![];
+        for round in 0..600 {
+            if round % 6 == 5 {
+                let whole = commit(BIG);
+                let mut at = whole.start;
+                while let Some(part) = pages.taken(&(at..whole.end)) {
+                    let end = part.end;
+                    assert!(
+                        end >= whole.end || end.is_multiple_of(GRANULARITY),
+                        "第 {round} 步 {whole:x?} 里界线在 {end:#x}"
+                    );
+                    at = end;
+                }
+                held.push(whole.start);
+            } else if random(2) == 0 {
+                held.push(commit(PAGE * (1 + random(0x60))).start);
+            }
+            if held.len() > 12 {
+                let at = held.swap_remove(random(held.len() as u64) as usize);
+                space.free(at, 0, MEM_RELEASE).unwrap();
+            }
+        }
+        for at in held {
+            space.free(at, 0, MEM_RELEASE).unwrap();
+        }
+    }
+
     /// section 的内存要能映射成可以执行：映像的代码就放在这里（ADR 0160）。直接问 macOS，arm64 上也查得到。
     /// 名字建好就删了，别人找不到，用完不留东西。
     #[test]

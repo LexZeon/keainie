@@ -1,0 +1,352 @@
+latin 0: items 1 | 0-1 hr 0 g1 2cdz clust 0 stops 0
+latin 1: items 2 | 0-1 hr 0 g1 2cdz clust 0 stops 0 | 1-2 hr 0 g1 2c-- clust 0 stops 1
+latin 2: items 2 | 0-2 hr 0 g2 2cdz 0-dz clust 0 0 stops 00 | 2-3 hr 0 g1 2c-- clust 0 stops 1
+latin 3: items 1 | 0-2 hr 0 g2 2cdz 0-dz clust 0 0 stops 00
+latin 4: items 1 | 0-2 hr 0 g1 2c-- clust 0 0 stops 10
+latin 5: items 2 | 0-2 hr 0 g2 2cdz 4c-- clust 0 1 stops 01 | 2-3 hr 0 g1 2c-- clust 0 stops 1
+latin 6: items 1 | 0-2 hr 0 g2 4c-- 0-dz clust 0 0 stops 10
+latin 7: items 1 | 0-2 hr 0 g2 0c-z 2c-- clust 0 1 stops 11
+latin 8: items 1 | 0-2 hr 0 g2 2c-- 0c-z clust 0 1 stops 11
+latin 9: items 1 | 0-1 hr 0 g1 0c-z clust 0 stops 1
+latin 10: items 1 | 0-2 hr 0 g2 0c-z 0-dz clust 0 0 stops 10
+latin 11: items 1 | 0-4 hr 0 g4 2c-- 0c-z 0-dz 0c-z clust 0 1 1 3 stops 1101
+latin 12: items 1 | 0-6 hr 0 g5 2cdz 2c-- 2c-- 0-dz 0-dz clust 0 1 1 2 2 2 stops 010100
+latin: every first letter ok, outside 0
+latin: piled ok, outside 0
+latin: random ok, outside 0
+hebrew 0: items 1 | 0-1 hr 0 g1 0cdz clust 0 stops 1
+hebrew 1: items 1 | 0-2 hr 0 g2 2c-- 0cdz clust 1 0 stops 11
+hebrew 2: items 1 | 0-3 hr 0 g2 2c-- 0cdz clust 1 1 0 stops 111
+hebrew 3: items 1 | 0-2 hr 0 g1 0cdz clust 0 0 stops 11
+hebrew 4: items 1 | 0-2 hr 0 g2 0-dz 0c-- clust 1 1 stops 10
+hebrew 5: items 1 | 0-3 hr 0 g3 2c-- 2c-- 0cdz clust 2 1 0 stops 111
+hebrew 6: items 1 | 0-2 hr 0 g2 0cdz 2c-- clust 1 0 stops 11
+hebrew 7: items 1 | 0-2 hr 0 g2 2c-- 2c-z clust 1 0 stops 11
+hebrew 8: items 1 | 0-2 hr 0 g1 0c-- clust 0 0 stops 10
+hebrew 9: items 1 | 0-1 hr 0 g1 0c-z clust 0 stops 1
+hebrew 10: items 1 | 0-2 hr 0 g2 0cdz 2c-z clust 1 0 stops 11
+hebrew 11: items 1 | 0-4 hr 0 g2 0-dz 0c-- clust 1 1 1 1 stops 1000
+hebrew 12: items 1 | 0-6 hr 0 g5 0-dz 0c-- 0-dz 0c-- 0cdz clust 4 3 3 1 1 0 stops 110101
+hebrew: every first letter ok, outside 0
+hebrew: piled ok, outside 0
+hebrew: random ok, outside 0
+arabic 0: items 1 | 0-1 hr 0 g2 0-dz 0c-- clust 1 stops 1
+arabic 1: items 1 | 0-2 hr 0 g3 0c-- 0-dz 0c-- clust 2 0 stops 11
+arabic 2: items 1 | 0-3 hr 0 g5 0c-- 0-dz 0c-- 0-dz 0c-- clust 4 2 0 stops 111
+arabic 3: items 1 | 0-2 hr 0 g4 0-dz 0c-- 0-dz 0c-- clust 3 1 stops 11
+arabic 4: items 1 | 0-2 hr 0 g2 0-dz 0c-- clust 1 1 stops 10
+arabic 5: items 1 | 0-3 hr 0 g4 0c-- 1c-- 0-dz 0c-- clust 3 1 0 stops 111
+arabic 6: items 1 | 0-2 hr 0 g2 0-dz 1c-- clust 1 1 stops 10
+arabic 7: items 1 | 0-2 hr 0 g2 9c-- 0c-z clust 1 0 stops 11
+arabic 8: items 1 | 0-2 hr 0 g2 0c-z 0c-- clust 1 0 stops 11
+arabic 9: items 1 | 0-1 hr 0 g1 0c-z clust 0 stops 1
+arabic 10: items 1 | 0-2 hr 0 g2 0-dz 0c-z clust 1 1 stops 10
+arabic 11: items 1 | 0-4 hr 0 g4 0c-z 0-dz 0c-z 0c-- clust 3 2 2 0 stops 1101
+arabic 12: items 1 | 0-6 hr 0 g7 0-dz 0-dz 9c-- 0-dz 0c-- 0-dz 0c-- clust 6 4 4 2 2 2 stops 110100
+arabic: every first letter ok, outside 0
+arabic: piled ok, outside 0
+arabic: random ok, outside 0
+syriac 0: items 1 | 0-1 hr 0 g2 0-dz 0c-- clust 1 stops 1
+syriac 1: items 1 | 0-2 hr 0 g3 0c-- 0-dz 0c-- clust 2 0 stops 11
+syriac 2: items 1 | 0-3 hr 0 g5 0c-- 0-dz 0c-- 0-dz 0c-- clust 4 2 0 stops 111
+syriac 3: items 1 | 0-2 hr 0 g4 0-dz 0c-- 0-dz 0c-- clust 3 1 stops 11
+syriac 4: items 1 | 0-2 hr 0 g2 0-dz 0c-- clust 1 1 stops 10
+syriac 5: items 1 | 0-3 hr 0 g4 0c-- 1c-- 0-dz 0c-- clust 3 1 0 stops 111
+syriac 6: items 1 | 0-2 hr 0 g2 0-dz 1c-- clust 1 1 stops 10
+syriac 7: items 1 | 0-2 hr 0 g2 7c-- 0c-z clust 1 0 stops 11
+syriac 8: items 1 | 0-2 hr 0 g2 0c-z 0c-- clust 1 0 stops 11
+syriac 9: items 1 | 0-1 hr 0 g1 0c-z clust 0 stops 1
+syriac 10: items 1 | 0-2 hr 0 g2 0-dz 0c-z clust 1 1 stops 10
+syriac 11: items 1 | 0-4 hr 0 g4 0c-z 0-dz 0c-z 0c-- clust 3 2 2 0 stops 1101
+syriac 12: items 1 | 0-6 hr 0 g7 0-dz 0-dz 7c-- 0-dz 0c-- 0-dz 0c-- clust 6 4 4 2 2 2 stops 110100
+syriac: every first letter ok, outside 0
+syriac: piled ok, outside 0
+syriac: random ok, outside 0
+thaana 0: items 1 | 0-1 hr 0 g2 0-dz 0c-- clust 1 stops 1
+thaana 1: items 1 | 0-2 hr 0 g3 2c-- 0-dz 0c-- clust 2 0 stops 11
+thaana 2: items 1 | 0-3 hr 0 g5 2c-- 0-dz 0c-- 0-dz 0c-- clust 4 2 0 stops 111
+thaana 3: items 1 | 0-2 hr 0 g4 0-dz 0c-- 0-dz 0c-- clust 3 1 stops 11
+thaana 4: items 1 | 0-2 hr 0 g2 0-dz 0c-- clust 1 1 stops 10
+thaana 5: items 1 | 0-3 hr 0 g4 2c-- 2c-- 0-dz 0c-- clust 3 1 0 stops 111
+thaana 6: items 1 | 0-2 hr 0 g3 0-dz 0c-- 2c-- clust 2 1 stops 11
+thaana 7: items 1 | 0-2 hr 0 g2 2c-- 2c-z clust 1 0 stops 11
+thaana 8: items 1 | 0-2 hr 0 g2 0--z 0c-- clust 1 1 stops 10
+thaana 9: items 1 | 0-1 hr 0 g1 0c-z clust 0 stops 1
+thaana 10: items 1 | 0-2 hr 0 g3 0-dz 0c-- 2c-z clust 2 1 stops 11
+thaana 11: items 1 | 0-4 hr 0 g4 0--z 0-dz 0--z 0c-- clust 3 3 3 3 stops 1000
+thaana 12: items 1 | 0-6 hr 0 g8 0-dz 0c-- 0-dz 0c-- 0-dz 0c-- 0-dz 0c-- clust 7 5 5 3 3 1 stops 110101
+thaana: every first letter ok, outside 0
+thaana: piled ok, outside 0
+thaana: random ok, outside 0
+devanagari 0: items 1 | 0-1 hr 0 g2 0c-- 0--- clust 0 stops 1
+devanagari 1: items 1 | 0-2 hr 0 g3 0c-- 0--- 0c-- clust 0 2 stops 11
+devanagari 2: items 1 | 0-3 hr 0 g5 0c-- 0--- 0c-- 0--- 0c-- clust 0 2 4 stops 111
+devanagari 3: items 1 | 0-2 hr 0 g4 0c-- 0--- 0c-- 0--- clust 0 2 stops 11
+devanagari 4: items 1 | 0-2 hr 0 g2 0c-- 0--- clust 0 0 stops 10
+devanagari 5: items 1 | 0-3 hr 0 g4 0c-- 0--- 4c-- 0c-- clust 0 2 3 stops 111
+devanagari 6: items 1 | 0-2 hr 0 g3 4c-- 0c-- 0--- clust 0 1 stops 11
+devanagari 7: items 1 | 0-2 hr 0 g2 0c-z 0c-- clust 0 1 stops 11
+devanagari 8: items 1 | 0-2 hr 0 g2 0c-- 0--z clust 0 0 stops 10
+devanagari 9: items 1 | 0-1 hr 0 g1 0c-z clust 0 stops 1
+devanagari 10: items 1 | 0-2 hr 0 g3 0c-- 0--- 0--z clust 0 0 stops 10
+devanagari 11: items 1 | 0-4 hr 0 g4 0c-- 0--- 0--z 0c-z clust 0 0 0 3 stops 1001
+devanagari 12: items 1 | 0-6 hr 0 g8 0c-- 0--- 0c-- 0--- 0c-- 0--- 0c-- 0--- clust 0 2 2 4 4 6 stops 110101
+devanagari: every first letter ok, outside 0
+devanagari: piled ok, outside 0
+devanagari: random ok, outside 0
+bengali 0: items 1 | 0-1 hr 0 g2 0c-- 0--- clust 0 stops 1
+bengali 1: items 1 | 0-2 hr 0 g3 0c-- 0--- 0c-- clust 0 2 stops 11
+bengali 2: items 1 | 0-3 hr 0 g5 0c-- 0--- 0c-- 0--- 0c-- clust 0 2 4 stops 111
+bengali 3: items 1 | 0-2 hr 0 g4 0c-- 0--- 0c-- 0--- clust 0 2 stops 11
+bengali 4: items 1 | 0-2 hr 0 g2 0c-- 0--- clust 0 0 stops 10
+bengali 5: items 1 | 0-3 hr 0 g4 0c-- 0--- 4c-- 0c-- clust 0 2 3 stops 111
+bengali 6: items 1 | 0-2 hr 0 g3 4c-- 0c-- 0--- clust 0 1 stops 11
+bengali 7: items 1 | 0-2 hr 0 g2 0c-z 0c-- clust 0 1 stops 11
+bengali 8: items 1 | 0-2 hr 0 g2 0c-- 0--z clust 0 0 stops 10
+bengali 9: items 1 | 0-1 hr 0 g1 0c-z clust 0 stops 1
+bengali 10: items 1 | 0-2 hr 0 g3 0c-- 0--- 0--z clust 0 0 stops 10
+bengali 11: items 1 | 0-4 hr 0 g4 0c-- 0--- 0--z 0c-z clust 0 0 0 3 stops 1001
+bengali 12: items 1 | 0-6 hr 0 g8 0c-- 0--- 0c-- 0--- 0c-- 0--- 0c-- 0--- clust 0 2 2 4 4 6 stops 110101
+bengali: every first letter ok, outside 0
+bengali: piled ok, outside 0
+bengali: random ok, outside 0
+gurmukhi 0: items 1 | 0-1 hr 0 g2 0c-- 0--- clust 0 stops 1
+gurmukhi 1: items 1 | 0-2 hr 0 g3 0c-- 0--- 0c-- clust 0 2 stops 11
+gurmukhi 2: items 1 | 0-3 hr 0 g5 0c-- 0--- 0c-- 0--- 0c-- clust 0 2 4 stops 111
+gurmukhi 3: items 1 | 0-2 hr 0 g4 0c-- 0--- 0c-- 0--- clust 0 2 stops 11
+gurmukhi 4: items 1 | 0-2 hr 0 g2 0c-- 0--- clust 0 0 stops 10
+gurmukhi 5: items 1 | 0-3 hr 0 g4 0c-- 0--- 4c-- 0c-- clust 0 2 3 stops 111
+gurmukhi 6: items 1 | 0-2 hr 0 g3 4c-- 0c-- 0--- clust 0 1 stops 11
+gurmukhi 7: items 1 | 0-2 hr 0 g2 0c-z 0c-- clust 0 1 stops 11
+gurmukhi 8: items 1 | 0-2 hr 0 g2 0c-- 0--z clust 0 0 stops 10
+gurmukhi 9: items 1 | 0-1 hr 0 g1 0c-z clust 0 stops 1
+gurmukhi 10: items 1 | 0-2 hr 0 g3 0c-- 0--- 0--z clust 0 0 stops 10
+gurmukhi 11: items 1 | 0-4 hr 0 g4 0c-- 0--- 0--z 0c-z clust 0 0 0 3 stops 1001
+gurmukhi 12: items 1 | 0-6 hr 0 g8 0c-- 0--- 0c-- 0--- 0c-- 0--- 0c-- 0--- clust 0 2 2 4 4 6 stops 110101
+gurmukhi: every first letter ok, outside 0
+gurmukhi: piled ok, outside 0
+gurmukhi: random ok, outside 0
+gujarati 0: items 1 | 0-1 hr 0 g2 0c-- 0--- clust 0 stops 1
+gujarati 1: items 1 | 0-2 hr 0 g3 0c-- 0--- 0c-- clust 0 2 stops 11
+gujarati 2: items 1 | 0-3 hr 0 g5 0c-- 0--- 0c-- 0--- 0c-- clust 0 2 4 stops 111
+gujarati 3: items 1 | 0-2 hr 0 g4 0c-- 0--- 0c-- 0--- clust 0 2 stops 11
+gujarati 4: items 1 | 0-2 hr 0 g2 0c-- 0--- clust 0 0 stops 10
+gujarati 5: items 1 | 0-3 hr 0 g4 0c-- 0--- 4c-- 0c-- clust 0 2 3 stops 111
+gujarati 6: items 1 | 0-2 hr 0 g3 4c-- 0c-- 0--- clust 0 1 stops 11
+gujarati 7: items 1 | 0-2 hr 0 g2 0c-z 0c-- clust 0 1 stops 11
+gujarati 8: items 1 | 0-2 hr 0 g2 0c-- 0--z clust 0 0 stops 10
+gujarati 9: items 1 | 0-1 hr 0 g1 0c-z clust 0 stops 1
+gujarati 10: items 1 | 0-2 hr 0 g3 0c-- 0--- 0--z clust 0 0 stops 10
+gujarati 11: items 1 | 0-4 hr 0 g4 0c-- 0--- 0--z 0c-z clust 0 0 0 3 stops 1001
+gujarati 12: items 1 | 0-6 hr 0 g8 0c-- 0--- 0c-- 0--- 0c-- 0--- 0c-- 0--- clust 0 2 2 4 4 6 stops 110101
+gujarati: every first letter ok, outside 0
+gujarati: piled ok, outside 0
+gujarati: random ok, outside 0
+oriya 0: items 1 | 0-1 hr 0 g2 0c-- 0--- clust 0 stops 1
+oriya 1: items 1 | 0-2 hr 0 g3 0c-- 0--- 0c-- clust 0 2 stops 11
+oriya 2: items 1 | 0-3 hr 0 g5 0c-- 0--- 0c-- 0--- 0c-- clust 0 2 4 stops 111
+oriya 3: items 1 | 0-2 hr 0 g4 0c-- 0--- 0c-- 0--- clust 0 2 stops 11
+oriya 4: items 1 | 0-2 hr 0 g2 0c-- 0--- clust 0 0 stops 10
+oriya 5: items 1 | 0-3 hr 0 g4 0c-- 0--- 4c-- 0c-- clust 0 2 3 stops 111
+oriya 6: items 1 | 0-2 hr 0 g3 4c-- 0c-- 0--- clust 0 1 stops 11
+oriya 7: items 1 | 0-2 hr 0 g2 0c-z 0c-- clust 0 1 stops 11
+oriya 8: items 1 | 0-2 hr 0 g2 0c-- 0--z clust 0 0 stops 10
+oriya 9: items 1 | 0-1 hr 0 g1 0c-z clust 0 stops 1
+oriya 10: items 1 | 0-2 hr 0 g3 0c-- 0--z 0--- clust 0 0 stops 10
+oriya 11: items 1 | 0-4 hr 0 g4 0c-- 0--z 0--- 0c-z clust 0 0 0 3 stops 1001
+oriya 12: items 1 | 0-6 hr 0 g8 0c-- 0--- 0c-- 0--- 0c-- 0--- 0c-- 0--- clust 0 2 2 4 4 6 stops 110101
+oriya: every first letter ok, outside 0
+oriya: piled ok, outside 0
+oriya: random ok, outside 0
+tamil 0: items 1 | 0-1 hr 0 g2 0c-- 0--- clust 0 stops 1
+tamil 1: items 1 | 0-2 hr 0 g3 0c-- 0--- 0c-- clust 0 2 stops 11
+tamil 2: items 1 | 0-3 hr 0 g5 0c-- 0--- 0c-- 0--- 0c-- clust 0 2 4 stops 111
+tamil 3: items 1 | 0-2 hr 0 g4 0c-- 0--- 0c-- 0--- clust 0 2 stops 11
+tamil 4: items 1 | 0-2 hr 0 g1 0c-- clust 0 0 stops 10
+tamil 5: items 1 | 0-3 hr 0 g4 0c-- 0--- 4c-- 0c-- clust 0 2 3 stops 111
+tamil 6: items 1 | 0-2 hr 0 g3 4c-- 0c-- 0--- clust 0 1 stops 11
+tamil 7: items 1 | 0-2 hr 0 g2 0c-z 0c-- clust 0 1 stops 11
+tamil 8: items 1 | 0-2 hr 0 g2 0c-- 0--z clust 0 0 stops 10
+tamil 9: items 1 | 0-1 hr 0 g1 0c-z clust 0 stops 1
+tamil 10: items 1 | 0-2 hr 0 g3 0c-- 0--z 0--- clust 0 0 stops 10
+tamil 11: items 1 | 0-4 hr 0 g4 0c-- 0--z 0--- 0c-z clust 0 0 0 3 stops 1001
+tamil 12: items 1 | 0-6 hr 0 g5 0c-- 0--- 0c-- 0c-- 0--- clust 0 2 2 3 3 3 stops 110100
+tamil: every first letter ok, outside 0
+tamil: piled ok, outside 0
+tamil: random ok, outside 0
+telugu 0: items 1 | 0-1 hr 0 g2 0c-- 0--- clust 0 stops 1
+telugu 1: items 1 | 0-2 hr 0 g3 0c-- 0--- 0c-- clust 0 2 stops 11
+telugu 2: items 1 | 0-3 hr 0 g5 0c-- 0--- 0c-- 0--- 0c-- clust 0 2 4 stops 111
+telugu 3: items 1 | 0-2 hr 0 g4 0c-- 0--- 0c-- 0--- clust 0 2 stops 11
+telugu 4: items 1 | 0-2 hr 0 g1 0c-- clust 0 0 stops 10
+telugu 5: items 1 | 0-3 hr 0 g4 0c-- 0--- 4c-- 0c-- clust 0 2 3 stops 111
+telugu 6: items 1 | 0-2 hr 0 g3 4c-- 0c-- 0--- clust 0 1 stops 11
+telugu 7: items 1 | 0-2 hr 0 g2 0c-z 0c-- clust 0 1 stops 11
+telugu 8: items 1 | 0-2 hr 0 g2 0c-- 0--z clust 0 0 stops 10
+telugu 9: items 1 | 0-1 hr 0 g1 0c-z clust 0 stops 1
+telugu 10: items 1 | 0-2 hr 0 g3 0c-- 0--z 0--- clust 0 0 stops 10
+telugu 11: items 1 | 0-4 hr 0 g4 0c-- 0--z 0--- 0c-z clust 0 0 0 3 stops 1001
+telugu 12: items 1 | 0-6 hr 0 g6 0c-- 0--- 0c-- 0c-- 0c-- 0--- clust 0 2 2 3 3 4 stops 110101
+telugu: every first letter ok, outside 0
+telugu: piled ok, outside 0
+telugu: random ok, outside 0
+kannada 0: items 1 | 0-1 hr 0 g2 0c-- 0--- clust 0 stops 1
+kannada 1: items 1 | 0-2 hr 0 g3 0c-- 0--- 0c-- clust 0 2 stops 11
+kannada 2: items 1 | 0-3 hr 0 g5 0c-- 0--- 0c-- 0--- 0c-- clust 0 2 4 stops 111
+kannada 3: items 1 | 0-2 hr 0 g4 0c-- 0--- 0c-- 0--- clust 0 2 stops 11
+kannada 4: items 1 | 0-2 hr 0 g1 0c-- clust 0 0 stops 10
+kannada 5: items 1 | 0-3 hr 0 g4 0c-- 0--- 4c-- 0c-- clust 0 2 3 stops 111
+kannada 6: items 1 | 0-2 hr 0 g3 4c-- 0c-- 0--- clust 0 1 stops 11
+kannada 7: items 1 | 0-2 hr 0 g2 0c-z 0c-- clust 0 1 stops 11
+kannada 8: items 1 | 0-2 hr 0 g2 0c-- 0--z clust 0 0 stops 10
+kannada 9: items 1 | 0-1 hr 0 g1 0c-z clust 0 stops 1
+kannada 10: items 1 | 0-2 hr 0 g3 0c-- 0--z 0--- clust 0 0 stops 10
+kannada 11: items 1 | 0-4 hr 0 g4 0c-- 0--z 0--- 0c-z clust 0 0 0 3 stops 1001
+kannada 12: items 1 | 0-6 hr 0 g6 0c-- 0--- 0c-- 0c-- 0c-- 0--- clust 0 2 2 3 3 4 stops 110101
+kannada: every first letter ok, outside 0
+kannada: piled ok, outside 0
+kannada: random ok, outside 0
+malayalam 0: items 1 | 0-1 hr 0 g2 0c-- 0--- clust 0 stops 1
+malayalam 1: items 1 | 0-2 hr 0 g3 0c-- 0--- 0c-- clust 0 2 stops 11
+malayalam 2: items 1 | 0-3 hr 0 g5 0c-- 0--- 0c-- 0--- 0c-- clust 0 2 4 stops 111
+malayalam 3: items 1 | 0-2 hr 0 g4 0c-- 0--- 0c-- 0--- clust 0 2 stops 11
+malayalam 4: items 1 | 0-2 hr 0 g2 0c-- 0--- clust 0 0 stops 10
+malayalam 5: items 1 | 0-3 hr 0 g4 0c-- 0--- 4c-- 0c-- clust 0 2 3 stops 111
+malayalam 6: items 1 | 0-2 hr 0 g3 4c-- 0c-- 0--- clust 0 1 stops 11
+malayalam 7: items 1 | 0-2 hr 0 g2 0c-z 0c-- clust 0 1 stops 11
+malayalam 8: items 1 | 0-2 hr 0 g2 0c-- 0--z clust 0 0 stops 10
+malayalam 9: items 1 | 0-1 hr 0 g1 0c-z clust 0 stops 1
+malayalam 10: items 1 | 0-2 hr 0 g3 0c-- 0--z 0--- clust 0 0 stops 10
+malayalam 11: items 1 | 0-4 hr 0 g4 0c-- 0--z 0--- 0c-z clust 0 0 0 3 stops 1001
+malayalam 12: items 1 | 0-6 hr 0 g7 0c-- 0--- 0c-- 0--- 0c-- 0--- 0--- clust 0 2 2 4 4 4 stops 110100
+malayalam: every first letter ok, outside 0
+malayalam: piled ok, outside 0
+malayalam: random ok, outside 0
+sinhala 0: items 1 | 0-1 hr 0 g2 0c-- 0--- clust 0 stops 1
+sinhala 1: items 1 | 0-2 hr 0 g3 0c-- 0--- 0c-- clust 0 2 stops 11
+sinhala 2: items 1 | 0-3 hr 0 g5 0c-- 0--- 0c-- 0--- 0c-- clust 0 2 4 stops 111
+sinhala 3: items 1 | 0-2 hr 0 g4 0c-- 0--- 0c-- 0--- clust 0 2 stops 11
+sinhala 4: items 1 | 0-2 hr 0 g1 0c-- clust 0 0 stops 10
+sinhala 5: items 1 | 0-3 hr 0 g4 0c-- 0--- 0c-- 0c-- clust 0 2 3 stops 111
+sinhala 6: items 1 | 0-2 hr 0 g3 0c-- 0c-- 0--- clust 0 1 stops 11
+sinhala 7: items 1 | 0-2 hr 0 g2 0c-z 0c-- clust 0 1 stops 11
+sinhala 8: items 1 | 0-2 hr 0 g2 0c-- 0--z clust 0 0 stops 10
+sinhala 9: items 1 | 0-1 hr 0 g1 0c-z clust 0 stops 1
+sinhala 10: items 1 | 0-2 hr 0 g3 0c-z 0c-- 0--- clust 0 1 stops 11
+sinhala 11: items 1 | 0-4 hr 0 g4 0c-- 0--z 0--- 0--z clust 0 0 0 0 stops 1000
+sinhala 12: items 1 | 0-6 hr 0 g5 0c-- 0--- 0c-- 0c-- 0--- clust 0 2 2 3 3 3 stops 110100
+sinhala: every first letter ok, outside 0
+sinhala: piled ok, outside 0
+sinhala: random ok, outside 0
+thai 0: items 1 | 0-1 hr 0 g2 0c-- 0-dz clust 0 stops 1
+thai 1: items 1 | 0-2 hr 0 g3 0c-- 2-dz 0c-- clust 0 2 stops 11
+thai 2: items 1 | 0-3 hr 0 g5 0c-- 2-dz 0c-- 2-dz 0c-- clust 0 2 4 stops 111
+thai 3: items 1 | 0-2 hr 0 g4 0c-- 2-dz 0c-- 0-dz clust 0 2 stops 11
+thai 4: items 1 | 0-2 hr 0 g2 0c-- 0-dz clust 0 0 stops 10
+thai 5: items 1 | 0-3 hr 0 g4 0c-- 2-dz 2c-- 0c-- clust 0 2 3 stops 111
+thai 6: items 1 | 0-2 hr 0 g3 2c-- 0c-- 0-dz clust 0 1 stops 10
+thai 7: items 1 | 0-2 hr 0 g2 2--z 0c-- clust 0 1 stops 11
+thai 8: items 1 | 0-2 hr 0 g2 0c-- 0--z clust 0 0 stops 11
+thai 9: items 1 | 0-1 hr 0 g1 0c-z clust 0 stops 1
+thai 10: items 1 | 0-2 hr 0 g3 2--z 0c-- 0-dz clust 0 1 stops 10
+thai 11: items 1 | 0-4 hr 0 g4 0c-- 0--z 0-dz 0--z clust 0 0 0 0 stops 1101
+thai 12: items 1 | 0-6 hr 0 g7 0c-- 2-dz 0c-- 2-dz 0c-- 0-dz 0-dz clust 0 2 2 4 4 4 stops 110101
+thai: every first letter ok, outside 0
+thai: piled ok, outside 0
+thai: random ok, outside 0
+thai leelawadee 0: items 1 | 0-1 hr 0 g2 0c-- 0-dz clust 0 stops 1
+thai leelawadee 1: items 1 | 0-2 hr 0 g3 0c-- 2-dz 0c-- clust 0 2 stops 11
+thai leelawadee 2: items 1 | 0-3 hr 0 g5 0c-- 2-dz 0c-- 2-dz 0c-- clust 0 2 4 stops 111
+thai leelawadee 3: items 1 | 0-2 hr 0 g4 0c-- 2-dz 0c-- 0-dz clust 0 2 stops 11
+thai leelawadee 4: items 1 | 0-2 hr 0 g2 0c-- 0-dz clust 0 0 stops 10
+thai leelawadee 5: items 1 | 0-3 hr 0 g4 0c-- 2-dz 2c-- 0c-- clust 0 2 3 stops 111
+thai leelawadee 6: items 1 | 0-2 hr 0 g3 2c-- 0c-- 0-dz clust 0 1 stops 11
+thai leelawadee 7: items 1 | 0-2 hr 0 g2 2--z 0c-- clust 0 1 stops 11
+thai leelawadee 8: items 1 | 0-2 hr 0 g2 0c-- 0--z clust 0 0 stops 11
+thai leelawadee 9: items 1 | 0-1 hr 0 g1 0c-z clust 0 stops 1
+thai leelawadee 10: items 1 | 0-2 hr 0 g3 2--z 0c-- 0-dz clust 0 1 stops 11
+thai leelawadee 11: items 1 | 0-4 hr 0 g4 0c-- 0--z 0-dz 0--z clust 0 0 0 0 stops 1111
+thai leelawadee 12: items 1 | 0-6 hr 0 g7 0c-- 2-dz 0c-- 2-dz 0c-- 0-dz 0-dz clust 0 2 2 4 4 4 stops 110100
+thai leelawadee: every first letter ok, outside 0
+thai leelawadee: piled ok, outside 0
+thai leelawadee: random ok, outside 0
+lao 0: items 1 | 0-1 hr 0 g2 0c-- 0-dz clust 0 stops 1
+lao 1: items 1 | 0-2 hr 0 g3 0c-- 2-dz 0c-- clust 0 2 stops 11
+lao 2: items 1 | 0-3 hr 0 g5 0c-- 2-dz 0c-- 2-dz 0c-- clust 0 2 4 stops 111
+lao 3: items 1 | 0-2 hr 0 g4 0c-- 2-dz 0c-- 0-dz clust 0 2 stops 11
+lao 4: items 1 | 0-2 hr 0 g2 0c-- 0-dz clust 0 0 stops 10
+lao 5: items 1 | 0-3 hr 0 g4 0c-- 2-dz 2c-- 0c-- clust 0 2 3 stops 111
+lao 6: items 1 | 0-2 hr 0 g3 2c-- 0c-- 0-dz clust 0 1 stops 10
+lao 7: items 1 | 0-2 hr 0 g2 2--z 0c-- clust 0 1 stops 11
+lao 8: items 1 | 0-2 hr 0 g2 0c-- 0--z clust 0 0 stops 11
+lao 9: items 1 | 0-1 hr 0 g1 0c-z clust 0 stops 1
+lao 10: items 1 | 0-2 hr 0 g3 2--z 0c-- 0-dz clust 0 1 stops 10
+lao 11: items 1 | 0-4 hr 0 g4 0c-- 0--z 0-dz 0--z clust 0 0 0 0 stops 1101
+lao 12: items 1 | 0-6 hr 0 g7 0c-- 2-dz 0c-- 2-dz 0c-- 0-dz 0-dz clust 0 2 2 4 4 4 stops 110101
+lao: every first letter ok, outside 0
+lao: piled ok, outside 0
+lao: random ok, outside 0
+tibetan 0: items 1 | 0-1 hr 0 g2 0c-- 0-dz clust 0 stops 1
+tibetan 1: items 1 | 0-2 hr 0 g3 0c-- 0-dz 0c-- clust 0 2 stops 11
+tibetan 2: items 1 | 0-3 hr 0 g5 0c-- 0-dz 0c-- 0-dz 0c-- clust 0 2 4 stops 111
+tibetan 3: items 1 | 0-2 hr 0 g4 0c-- 0-dz 0c-- 0-dz clust 0 2 stops 11
+tibetan 4: items 1 | 0-2 hr 0 g2 0c-- 0-dz clust 0 0 stops 10
+tibetan 5: items 1 | 0-3 hr 0 g4 0c-- 0-dz 0c-- 0c-- clust 0 2 3 stops 111
+tibetan 6: items 1 | 0-2 hr 0 g3 0c-- 0c-- 0-dz clust 0 1 stops 11
+tibetan 7: items 1 | 0-2 hr 0 g2 0c-z 0c-- clust 0 1 stops 11
+tibetan 8: items 1 | 0-2 hr 0 g2 0c-- 0--z clust 0 0 stops 10
+tibetan 9: items 1 | 0-1 hr 0 g1 0c-z clust 0 stops 1
+tibetan 10: items 1 | 0-2 hr 0 g3 0c-z 0c-- 0-dz clust 0 1 stops 11
+tibetan 11: items 1 | 0-4 hr 0 g4 0c-- 0--z 0-dz 0--z clust 0 0 0 0 stops 1000
+tibetan 12: items 1 | 0-6 hr 0 g7 0c-- 0-dz 0c-- 0-dz 0c-- 0-dz 0-dz clust 0 2 2 4 4 4 stops 110100
+tibetan: every first letter ok, outside 0
+tibetan: piled ok, outside 0
+tibetan: random ok, outside 0
+myanmar 0: items 1 | 0-1 hr 0 g2 0c-- 0-dz clust 0 stops 1
+myanmar 1: items 1 | 0-2 hr 0 g3 0c-- 0-dz 0c-- clust 0 2 stops 11
+myanmar 2: items 1 | 0-3 hr 0 g5 0c-- 0-dz 0c-- 0-dz 0c-- clust 0 2 4 stops 111
+myanmar 3: items 1 | 0-2 hr 0 g4 0c-- 0-dz 0c-- 0-dz clust 0 2 stops 11
+myanmar 4: items 1 | 0-2 hr 0 g2 0c-- 0-dz clust 0 0 stops 10
+myanmar 5: items 1 | 0-3 hr 0 g4 0c-- 0-dz 0c-- 0c-- clust 0 2 3 stops 111
+myanmar 6: items 1 | 0-2 hr 0 g3 0c-- 0c-- 0-dz clust 0 1 stops 11
+myanmar 7: items 1 | 0-2 hr 0 g2 0c-z 0c-- clust 0 1 stops 11
+myanmar 8: items 1 | 0-2 hr 0 g2 0c-- 0--z clust 0 0 stops 10
+myanmar 9: items 1 | 0-1 hr 0 g1 0c-z clust 0 stops 1
+myanmar 10: items 1 | 0-2 hr 0 g3 0c-z 0c-- 0-dz clust 0 1 stops 11
+myanmar 11: items 1 | 0-4 hr 0 g5 0c-- 0--z 0c-- 0-dz 0c-z clust 0 0 2 4 stops 1011
+myanmar 12: items 1 | 0-6 hr 0 g7 0c-- 0-dz 0c-- 0-dz 0c-- 0-dz 0-dz clust 0 2 2 4 4 4 stops 110100
+myanmar: every first letter ok, outside 0
+myanmar: piled ok, outside 0
+myanmar: random ok, outside 0
+khmer 0: items 1 | 0-1 hr 0 g2 0c-- 0-dz clust 0 stops 1
+khmer 1: items 1 | 0-2 hr 0 g3 0c-- 2-dz 0c-- clust 0 2 stops 11
+khmer 2: items 1 | 0-3 hr 0 g5 0c-- 2-dz 0c-- 2-dz 0c-- clust 0 2 4 stops 111
+khmer 3: items 1 | 0-2 hr 0 g4 0c-- 2-dz 0c-- 0-dz clust 0 2 stops 11
+khmer 4: items 1 | 0-2 hr 0 g2 0c-- 0-dz clust 0 0 stops 10
+khmer 5: items 1 | 0-3 hr 0 g4 0c-- 2-dz 2c-- 0c-- clust 0 2 3 stops 111
+khmer 6: items 1 | 0-2 hr 0 g3 2c-- 0c-- 0-dz clust 0 1 stops 11
+khmer 7: items 1 | 0-2 hr 0 g2 2--z 0c-- clust 0 1 stops 01
+khmer 8: items 1 | 0-2 hr 0 g2 0c-- 0--z clust 0 0 stops 10
+khmer 9: items 1 | 0-1 hr 0 g1 0c-z clust 0 stops 1
+khmer 10: items 1 | 0-2 hr 0 g3 2--z 0c-- 0-dz clust 0 1 stops 01
+khmer 11: items 1 | 0-4 hr 0 g4 0c-- 0--z 0-dz 0--z clust 0 0 0 0 stops 1000
+khmer 12: items 1 | 0-6 hr 0 g8 0c-- 2-dz 0c-- 2-dz 0c-- 2-dz 0c-- 0-dz clust 0 2 2 4 4 6 stops 110101
+khmer: every first letter ok, outside 0
+khmer: piled ok, outside 0
+khmer: random ok, outside 0
+mongolian 0: items 1 | 0-1 hr 0 g2 0c-- 0--z clust 0 stops 1
+mongolian 1: items 1 | 0-2 hr 0 g3 0c-- 0--z 0c-- clust 0 2 stops 11
+mongolian 2: items 1 | 0-3 hr 0 g5 0c-- 0--z 0c-- 0--z 0c-- clust 0 2 4 stops 111
+mongolian 3: items 1 | 0-2 hr 0 g4 0c-- 0--z 0c-- 0--z clust 0 2 stops 11
+mongolian 4: items 1 | 0-2 hr 0 g1 0c-- clust 0 0 stops 10
+mongolian 5: items 1 | 0-3 hr 0 g4 0c-- 0--z 0c-- 0c-- clust 0 2 3 stops 111
+mongolian 6: items 1 | 0-2 hr 0 g3 0c-- 0c-- 0--z clust 0 1 stops 11
+mongolian 7: items 1 | 0-2 hr 0 g2 0c-z 0c-- clust 0 1 stops 11
+mongolian 8: items 1 | 0-2 hr 0 g2 0c-- 0--z clust 0 0 stops 10
+mongolian 9: items 1 | 0-1 hr 0 g1 0c-z clust 0 stops 1
+mongolian 10: items 1 | 0-2 hr 0 g3 0c-z 0c-- 0--z clust 0 1 stops 11
+mongolian 11: items 1 | 0-4 hr 0 g4 0c-- 0--z 0--z 0--z clust 0 0 0 0 stops 1000
+mongolian 12: items 1 | 0-6 hr 0 g6 0c-- 0--z 0c-- 0--z 0c-- 0--z clust 0 2 2 4 4 4 stops 110100
+mongolian: every first letter ok, outside 0
+mongolian: piled ok, outside 0
+mongolian: random ok, outside 0

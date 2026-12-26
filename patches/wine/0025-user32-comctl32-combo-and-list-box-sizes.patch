@@ -1,0 +1,363 @@
+From: Keainie contributors
+Subject: [PATCH] user32, comctl32: Take the sizes of combo boxes and list boxes from Windows.
+
+A combo box that is a window of its own, with a caption, could not be created: the
+style with the caption was taken for one the program did not ask for. That it keeps
+strings (CBS_HASSTRINGS) shows in the style of the window.
+
+A visible combo box without a parent was refused. Windows creates it.
+
+GetComboBoxInfo gave the rectangle of the text with its border and, in version 6,
+that of the button without. The window of the item is the combo box itself when
+there is no edit control in it; that was the answer for one program by its name
+before. CB_SETITEMHEIGHT for the text answers 0, and CB_SETITEMHEIGHT for the
+items is not limited to owner drawn ones. CB_GETITEMHEIGHT and WM_MEASUREITEM
+count the height of the font without the border around it.
+
+A list box makes its height a whole number of items. What is made whole is the
+window without the border on both sides, but with the caption. The scrollbars do
+not change while it is being created.
+
+tools/nt-answers/edit: top.c, comboitem.c, comboheight.c, listcreate.c.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+
+--- a/dlls/user32/combo.c
++++ b/dlls/user32/combo.c
+@@ -121,8 +121,14 @@
+ 
+        /* some braindead apps do try to use scrollbar/border flags */
+ 
++	/* A window with a caption has more in its style than the program asked for. The list keeps strings
++	 * unless the program draws it, and the style of the window says so
++	 * (keainie tools/nt-answers/edit/top.c). */
++	style |= GetWindowLongW( hwnd, GWL_STYLE ) & WS_CAPTION;
++	if( !(style & (CBS_OWNERDRAWFIXED | CBS_OWNERDRAWVARIABLE)) ) style |= CBS_HASSTRINGS;
+ 	lphc->dwStyle = style & ~(WS_BORDER | WS_HSCROLL | WS_VSCROLL);
+-        SetWindowLongW( hwnd, GWL_STYLE, style & ~(WS_BORDER | WS_HSCROLL | WS_VSCROLL) );
++        SetWindowLongW( hwnd, GWL_STYLE, (GetWindowLongW( hwnd, GWL_STYLE ) & ~(WS_BORDER | WS_HSCROLL | WS_VSCROLL)) |
++                                         (style & CBS_HASSTRINGS) );
+ 
+ 	/*
+ 	 * We also have to remove the client edge style to make sure
+@@ -131,8 +137,6 @@
+         SetWindowLongW( hwnd, GWL_EXSTYLE,
+                         GetWindowLongW( hwnd, GWL_EXSTYLE ) & ~WS_EX_CLIENTEDGE );
+ 
+-	if( !(style & (CBS_OWNERDRAWFIXED | CBS_OWNERDRAWVARIABLE)) )
+-              lphc->dwStyle |= CBS_HASSTRINGS;
+ 	if( !(GetWindowLongW( hwnd, GWL_EXSTYLE ) & WS_EX_NOPARENTNOTIFY) )
+ 	      lphc->wState |= CBF_NOTIFY;
+ 
+@@ -246,7 +250,7 @@
+       measureItem.CtlID      = id;
+       measureItem.itemID     = 0;
+       measureItem.itemWidth  = clientRect.right;
+-      measureItem.itemHeight = originalItemHeight;
++      measureItem.itemHeight = originalItemHeight - 4; /* the height of the font */
+       measureItem.itemData   = 0;
+       SendMessageW(lphc->owner, WM_MEASUREITEM, id, (LPARAM)&measureItem);
+       lphc->fixedOwnerDrawHeight = measureItem.itemHeight;
+@@ -404,9 +408,7 @@
+    */
+   lphc->wState |= CBF_MEASUREITEM;
+ 
+-  /* M$ IE 3.01 actually creates (and rapidly destroys) an ownerless combobox */
+-
+-  if( lphc->owner || !(style & WS_VISIBLE) )
++  /* One without a parent is created as well, visible or not (keainie tools/nt-answers/edit/top.c) */
+   {
+       UINT lbeStyle   = 0;
+       UINT lbeExStyle = 0;
+@@ -543,7 +545,7 @@
+ 	  }
+ 	  ERR("edit control failure.\n");
+       } else ERR("listbox failure.\n");
+-  } else ERR("no owner for visible combo.\n");
++  }
+ 
+   /* CreateWindow() will send WM_NCDESTROY to cleanup */
+ 
+@@ -1521,10 +1523,10 @@
+ 	   CBForceDummyResize(lphc);
+ 	 }
+ 
+-	   lRet = height;
++	   lRet = 0;
+        }
+    }
+-   else if ( CB_OWNERDRAWN(lphc) )	/* set listbox item height */
++   else	/* set listbox item height */
+        lRet = SendMessageW(lphc->hWndLBox, LB_SETITEMHEIGHT, index, height);
+    return lRet;
+ }
+@@ -1668,8 +1670,15 @@
+     if (!pcbi || (pcbi->cbSize < sizeof(COMBOBOXINFO)))
+         return FALSE;
+ 
++    /* keainie tools/nt-answers/edit/comboitem.c */
+     pcbi->rcItem = lphc->textRect;
++    if (CB_GETTYPE(lphc) == CBS_DROPDOWNLIST)
++    {
++        InflateRect(&pcbi->rcItem, -EDIT_CONTROL_PADDING(), -EDIT_CONTROL_PADDING());
++        pcbi->rcItem.right = max(pcbi->rcItem.right, pcbi->rcItem.left);
++    }
+     pcbi->rcButton = lphc->buttonRect;
++    if (CB_GETTYPE(lphc) == CBS_SIMPLE) SetRectEmpty(&pcbi->rcButton);
+     pcbi->stateButton = 0;
+     if (lphc->wState & CBF_BUTTONDOWN)
+         pcbi->stateButton |= STATE_SYSTEM_PRESSED;
+@@ -1955,7 +1964,7 @@
+ 	case CB_GETITEMHEIGHT:
+ 		if( (INT)wParam >= 0 )	/* listbox item */
+                     return SendMessageW(lphc->hWndLBox, LB_GETITEMHEIGHT, wParam, 0);
+-                return CBGetTextAreaHeight(lphc, FALSE);
++                return CBGetTextAreaHeight(lphc, FALSE) - 2;
+ 	case CB_RESETCONTENT:
+ 		SendMessageW(lphc->hWndLBox, LB_RESETCONTENT, 0, 0);
+                 if( (lphc->wState & CBF_EDIT) && CB_HASSTRINGS(lphc) )
+--- a/dlls/comctl32_v6/combo.c
++++ b/dlls/comctl32_v6/combo.c
+@@ -129,8 +129,14 @@
+ 
+        /* some braindead apps do try to use scrollbar/border flags */
+ 
++	/* A window with a caption has more in its style than the program asked for. The list keeps strings
++	 * unless the program draws it, and the style of the window says so
++	 * (keainie tools/nt-answers/edit/top.c). */
++	style |= GetWindowLongW( hwnd, GWL_STYLE ) & WS_CAPTION;
++	if( !(style & (CBS_OWNERDRAWFIXED | CBS_OWNERDRAWVARIABLE)) ) style |= CBS_HASSTRINGS;
+ 	lphc->dwStyle = style & ~(WS_BORDER | WS_HSCROLL | WS_VSCROLL);
+-        SetWindowLongW( hwnd, GWL_STYLE, style & ~(WS_BORDER | WS_HSCROLL | WS_VSCROLL) );
++        SetWindowLongW( hwnd, GWL_STYLE, (GetWindowLongW( hwnd, GWL_STYLE ) & ~(WS_BORDER | WS_HSCROLL | WS_VSCROLL)) |
++                                         (style & CBS_HASSTRINGS) );
+ 
+ 	/*
+ 	 * We also have to remove the client edge style to make sure
+@@ -139,8 +145,6 @@
+         SetWindowLongW( hwnd, GWL_EXSTYLE,
+                         GetWindowLongW( hwnd, GWL_EXSTYLE ) & ~WS_EX_CLIENTEDGE );
+ 
+-	if( !(style & (CBS_OWNERDRAWFIXED | CBS_OWNERDRAWVARIABLE)) )
+-              lphc->dwStyle |= CBS_HASSTRINGS;
+ 	if( !(GetWindowLongW( hwnd, GWL_EXSTYLE ) & WS_EX_NOPARENTNOTIFY) )
+ 	      lphc->wState |= CBF_NOTIFY;
+ 
+@@ -254,7 +258,7 @@
+       measureItem.CtlID      = id;
+       measureItem.itemID     = 0;
+       measureItem.itemWidth  = clientRect.right;
+-      measureItem.itemHeight = originalItemHeight;
++      measureItem.itemHeight = originalItemHeight - 4; /* the height of the font */
+       measureItem.itemData   = 0;
+       SendMessageW(lphc->owner, WM_MEASUREITEM, id, (LPARAM)&measureItem);
+       lphc->fixedOwnerDrawHeight = measureItem.itemHeight;
+@@ -416,10 +420,8 @@
+    * Per default the comctl32 version of combo shows up to 30 items
+    */
+   lphc->visibleItems = 30;
+-
+-  /* M$ IE 3.01 actually creates (and rapidly destroys) an ownerless combobox */
+ 
+-  if( lphc->owner || !(style & WS_VISIBLE) )
++  /* One without a parent is created as well, visible or not (keainie tools/nt-answers/edit/top.c) */
+   {
+       UINT lbeStyle   = 0;
+       UINT lbeExStyle = 0;
+@@ -534,7 +536,7 @@
+ 	  }
+ 	  ERR("edit control failure.\n");
+       } else ERR("listbox failure.\n");
+-  } else ERR("no owner for visible combo.\n");
++  }
+ 
+   /* CreateWindow() will send WM_NCDESTROY to cleanup */
+ 
+@@ -1490,10 +1492,10 @@
+ 	   CBForceDummyResize(lphc);
+ 	 }
+ 
+-	   lRet = height;
++	   lRet = 0;
+        }
+    }
+-   else if ( CB_OWNERDRAWN(lphc) )	/* set listbox item height */
++   else	/* set listbox item height */
+        lRet = SendMessageW(lphc->hWndLBox, LB_SETITEMHEIGHT, index, height);
+    return lRet;
+ }
+@@ -1643,32 +1645,30 @@
+     if (!pcbi || (pcbi->cbSize < sizeof(COMBOBOXINFO)))
+         return FALSE;
+ 
++    /* keainie tools/nt-answers/edit/comboitem.c */
+     pcbi->rcItem = lphc->textRect;
+-    pcbi->rcButton = lphc->buttonRect;
++    if (CB_GETTYPE(lphc) == CBS_DROPDOWNLIST)
++    {
++        InflateRect(&pcbi->rcItem, -EDIT_CONTROL_PADDING(), -EDIT_CONTROL_PADDING());
++        pcbi->rcItem.right = max(pcbi->rcItem.right, pcbi->rcItem.left);
++    }
++    /* The button of version 6 goes up to the border. */
++    SetRectEmpty(&pcbi->rcButton);
++    if (!IsRectEmpty(&lphc->buttonRect))
++    {
++        GetClientRect(lphc->self, &pcbi->rcButton);
++        pcbi->rcButton.left = lphc->buttonRect.right - GetSystemMetrics(SM_CXVSCROLL) + 2;
++    }
++    InflateRect(&pcbi->rcButton, -1, -1);
+     pcbi->stateButton = 0;
+     if (lphc->wState & CBF_BUTTONDOWN)
+         pcbi->stateButton |= STATE_SYSTEM_PRESSED;
+     if (IsRectEmpty(&lphc->buttonRect))
+         pcbi->stateButton |= STATE_SYSTEM_INVISIBLE;
+     pcbi->hwndCombo = lphc->self;
+-    pcbi->hwndItem = lphc->hWndEdit;
++    pcbi->hwndItem = lphc->hWndEdit ? lphc->hWndEdit : lphc->self;
+     pcbi->hwndList = lphc->hWndLBox;
+ 
+-    /* Codeweavers Hack for Project 2010, see bug 9946 */
+-    if(!pcbi->hwndItem) {
+-        char process_name[MAX_PATH], *p;
+-
+-        GetModuleFileNameA(GetModuleHandleA(NULL), process_name, MAX_PATH);
+-        p = strrchr(process_name, '\\');
+-        if(p)
+-            p++;
+-        else
+-            p = process_name;
+-
+-        if(!strcasecmp(p, "winproj.exe"))
+-            pcbi->hwndItem = pcbi->hwndCombo;
+-    }
+-
+     return TRUE;
+ }
+ 
+@@ -1985,7 +1985,7 @@
+     case CB_GETITEMHEIGHT:
+         if ((INT)wParam >= 0) /* listbox item */
+             return SendMessageW(lphc->hWndLBox, LB_GETITEMHEIGHT, wParam, 0);
+-        return CBGetTextAreaHeight(lphc, FALSE);
++        return CBGetTextAreaHeight(lphc, FALSE) - 2;
+ 
+     case CB_RESETCONTENT:
+         SendMessageW(lphc->hWndLBox, LB_RESETCONTENT, 0, 0);
+--- a/dlls/user32/listbox.c
++++ b/dlls/user32/listbox.c
+@@ -458,24 +458,16 @@
+     descr->height = rect.bottom - rect.top;
+     if (!(descr->style & LBS_NOINTEGRALHEIGHT) && !(descr->style & LBS_OWNERDRAWVARIABLE))
+     {
+-        int height = descr->height;
+-        INT remaining;
+-        RECT rect;
+-
+-        /* The whole point of integral height is to ensure that partial items
+-         * aren't displayed. Native seems to fail to take the horizontal
+-         * scrollbar into account (while successfully taking into account e.g.
+-         * WS_EX_CLIENTEDGE), so it ends up obscuring partial items anyway.
+-         *
+-         * It's not clear if native is trying to work from
+-         * the window rect as opposed to the client rect [and badly
+-         * reimplementing AdjustWindowRect()] or poorly working around the case
+-         * where the horizontal scrollbar is repeatedly toggled (which could
+-         * unnecessarily shrink the scrollbar every time it happens). */
+-        if (GetWindowLongW( descr->self, GWL_STYLE ) & WS_HSCROLL)
+-            height += GetSystemMetrics( SM_CYHSCROLL );
++        INT height, remaining;
++        RECT rect, frame = {0};
+ 
++        /* What is made whole is the height of the window less the border above and below. A caption and
++         * a horizontal scrollbar stay in it, so that they end up hiding a part of an item
++         * (keainie tools/nt-answers/edit/top.c). */
++        AdjustWindowRectEx( &frame, GetWindowLongW( descr->self, GWL_STYLE ), FALSE,
++                            GetWindowLongW( descr->self, GWL_EXSTYLE ));
+         GetWindowRect( descr->self, &rect );
++        height = rect.bottom - rect.top - 2 * frame.bottom;
+         if(descr->item_height != 0)
+             remaining = height % descr->item_height;
+         else
+@@ -2564,6 +2556,7 @@
+     LB_DESCR *descr;
+     MEASUREITEMSTRUCT mis;
+     RECT rect;
++    UINT style;
+ 
+     if (!(descr = HeapAlloc( GetProcessHeap(), 0, sizeof(*descr) )))
+         return FALSE;
+@@ -2614,7 +2607,12 @@
+     if (descr->style & LBS_OWNERDRAWVARIABLE) descr->style |= LBS_NOINTEGRALHEIGHT;
+     if ((descr->style & (LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_SORT)) != LBS_OWNERDRAWFIXED)
+         descr->style &= ~LBS_NODATA;
++    /* The scrollbars are not touched before the first WM_SIZE, which a window that is neither a child nor
++     * a popup gets when it is shown (keainie tools/nt-answers/edit/listcreate.c) */
++    style = descr->style;
++    descr->style |= LBS_NOREDRAW;
+     descr->item_height = LISTBOX_SetFont( descr, 0 );
++    descr->style = style;
+ 
+     if (descr->style & LBS_OWNERDRAWFIXED)
+     {
+--- a/dlls/comctl32_v6/listbox.c
++++ b/dlls/comctl32_v6/listbox.c
+@@ -458,24 +458,23 @@
+     descr->height = rect.bottom - rect.top;
+     if (!(descr->style & LBS_NOINTEGRALHEIGHT) && !(descr->style & LBS_OWNERDRAWVARIABLE))
+     {
+-        int height = descr->height;
+-        INT remaining;
++        LONG style = GetWindowLongW( descr->self, GWL_STYLE ), ex_style = GetWindowLongW( descr->self, GWL_EXSTYLE );
++        INT border = 0, height, remaining;
+         RECT rect;
+ 
+-        /* The whole point of integral height is to ensure that partial items
+-         * aren't displayed. Native seems to fail to take the horizontal
+-         * scrollbar into account (while successfully taking into account e.g.
+-         * WS_EX_CLIENTEDGE), so it ends up obscuring partial items anyway.
+-         *
+-         * It's not clear if native is trying to work from
+-         * the window rect as opposed to the client rect [and badly
+-         * reimplementing AdjustWindowRect()] or poorly working around the case
+-         * where the horizontal scrollbar is repeatedly toggled (which could
+-         * unnecessarily shrink the scrollbar every time it happens). */
+-        if (GetWindowLongW( descr->self, GWL_STYLE ) & WS_HSCROLL)
+-            height += GetSystemMetrics( SM_CYHSCROLL );
+-
++        /* What is made whole is the height of the window less the border above and below. A caption and
++         * a horizontal scrollbar stay in it, so that they end up hiding a part of an item. A border that
++         * sizes the window counts as one wider than one that does not, however wide it is
++         * (keainie tools/nt-answers/edit/top.c). */
++        if ((ex_style & (WS_EX_STATICEDGE | WS_EX_DLGMODALFRAME)) == WS_EX_STATICEDGE)
++            border = GetSystemMetrics( SM_CYBORDER );
++        else if ((ex_style & WS_EX_DLGMODALFRAME) || (style & (WS_DLGFRAME | WS_THICKFRAME)))
++            border = GetSystemMetrics( SM_CYEDGE );
++        if (style & WS_THICKFRAME) border += GetSystemMetrics( SM_CYBORDER );
++        if ((ex_style & WS_EX_DLGMODALFRAME) || (style & (WS_BORDER | WS_DLGFRAME))) border += GetSystemMetrics( SM_CYBORDER );
++        if (ex_style & WS_EX_CLIENTEDGE) border += GetSystemMetrics( SM_CYEDGE );
+         GetWindowRect( descr->self, &rect );
++        height = rect.bottom - rect.top - 2 * border;
+         if(descr->item_height != 0)
+             remaining = height % descr->item_height;
+         else
+@@ -2543,6 +2542,7 @@
+     LB_DESCR *descr;
+     MEASUREITEMSTRUCT mis;
+     RECT rect;
++    UINT style;
+ 
+     if (!(descr = HeapAlloc( GetProcessHeap(), 0, sizeof(*descr) )))
+         return FALSE;
+@@ -2591,7 +2591,12 @@
+     if (descr->style & LBS_OWNERDRAWVARIABLE) descr->style |= LBS_NOINTEGRALHEIGHT;
+     if ((descr->style & (LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_SORT)) != LBS_OWNERDRAWFIXED)
+         descr->style &= ~LBS_NODATA;
++    /* The scrollbars are not touched before the first WM_SIZE, which a window that is neither a child nor
++     * a popup gets when it is shown (keainie tools/nt-answers/edit/listcreate.c) */
++    style = descr->style;
++    descr->style |= LBS_NOREDRAW;
+     descr->item_height = LISTBOX_SetFont( descr, 0 );
++    descr->style = style;
+ 
+     if (descr->style & LBS_OWNERDRAWFIXED)
+     {

@@ -1,0 +1,783 @@
+From: Keainie contributors
+Subject: [PATCH] user32: Convert text between ANSI and Unicode procedures without going out of bounds.
+
+An ANSI program that puts its own procedure in front of a control makes every
+message change character set on the way down and back. What went wrong:
+
+LB_GETTEXT and CB_GETLBTEXT went through a buffer of 512 characters on the stack
+whose size the callee does not know: an item of 1024 bytes or more wrote over the
+stack, and one of 768 or more came back cut short. Windows asks for the length
+first; do the same, in both directions, and take a buffer of that size. When the
+procedure is the list box or combo box of user32 itself, call its ANSI version: it
+writes straight to the caller, and nothing has to be asked twice. What a window
+has is the address that ntdll gave out for it, not the function in this module.
+
+WM_GETTEXT told an ANSI procedure that it had room for as many bytes as the caller
+has room for characters, so forty Chinese characters came back as thirty-one.
+Windows tells it twice as many; the buffer already was that large. A caller that
+says it has room for 0x80000000 or more got a buffer of nothing: take what the
+text needs then. An answer of -1 from the procedure wrote a zero in front of the
+buffer, and one larger than the room read past it. WM_ASKCBFORMATNAME is not
+doubled, neither here nor on Windows. An edit control asked with a size below zero
+takes it for a very large one, as Windows does.
+
+WM_GETTEXTLENGTH, LB_GETTEXTLEN and CB_GETLBTEXTLEN sent to an ANSI procedure
+answered in bytes. Windows fetches the text and counts the characters. Room for
+the text is reckoned from the longest character of the code page: rich edit counts
+characters, not bytes, and answered 0 as soon as one Chinese character was in it.
+
+A typed character was converted in the code page of the keyboard layout. The only
+layout there is so far is the American one, so Russian, Greek, Polish or Chinese
+became question marks. Take the code page of the system then. The messages that
+carry a character in wParam now carry both bytes, in the order the way back takes;
+a character that is not in the code page is a question mark and never what was on
+the stack. An ANSI list box waits for the second half of a character.
+
+A text can end in the first half of a double byte character, as any European text
+with an accent at the end does on a Chinese system. RtlMultiByteToUnicodeN took the
+terminating zero for the second half, and the title of a window went on with what
+was behind it in memory. On Windows it ends after a question mark.
+
+A resource number in lpszName of WM_NCCREATE and WM_CREATE (0xffff and the number)
+lost its 0xff on the way to an ANSI procedure and back, and the icon of a static
+control in a dialog was gone. Windows takes any ANSI name that starts with 0xff for
+a number; remember which buffers hold one instead, so that a Russian title that
+starts with 0xff stays a title.
+
+CB_ADDSTRING and CB_INSERTSTRING on a combo box with CBS_UPPERCASE or CBS_LOWERCASE
+changed whatever lParam was, also when the box is owner drawn and lParam is just a
+value, and changed the string of the ANSI caller in place. Windows leaves both alone.
+
+tools/nt-answers/ansitext.c (Long, Wrap), ansinote.c (Get, Lie, Item), ansimap.c
+(all messages that carry text, see its README.md), ansiold.c (Pick, Icon, Combo,
+Edit) and langtype.c (list, half, rich, title, tail), asked on Windows Server 2025 as a 64-bit and as a 32-bit
+program.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/user32/combo.c
++++ b/dlls/user32/combo.c
+@@ -1679,8 +1679,42 @@
+     pcbi->hwndItem = lphc->hWndEdit;
+     pcbi->hwndList = lphc->hWndLBox;
+     return TRUE;
++}
++
++/***********************************************************************
++ *           COMBO_AddString
++ *
++ * CB_ADDSTRING and CB_INSERTSTRING. The list may hold numbers or pointers of the program instead of
++ * strings, those are not to be touched. The Unicode version changes the case in the string of the
++ * program, the ANSI version does not.
++ */
++static LRESULT COMBO_AddString( HEADCOMBO *lphc, UINT msg, WPARAM wParam, LPARAM lParam, BOOL unicode )
++{
++    BOOL lower = lphc->dwStyle & CBS_LOWERCASE, upper = lphc->dwStyle & CBS_UPPERCASE;
++    char *string = NULL;
++    LRESULT ret;
++
++    if ((lower || upper) && lParam && (!CB_OWNERDRAWN(lphc) || CB_HASSTRINGS(lphc)))
++    {
++        if (unicode)
++        {
++            if (lower) CharLowerW( (WCHAR *)lParam );
++            else CharUpperW( (WCHAR *)lParam );
++        }
++        else if ((string = strdup( (char *)lParam )))
++        {
++            if (lower) CharLowerA( string );
++            else CharUpperA( string );
++        }
++    }
++
++    if (unicode) return SendMessageW( lphc->hWndLBox, msg, wParam, lParam );
++    ret = SendMessageA( lphc->hWndLBox, msg, wParam, string ? (LPARAM)string : lParam );
++    free( string );
++    return ret;
+ }
+ 
++
+ /***********************************************************************
+  *           ComboWndProc_common
+  */
+@@ -1902,53 +1936,9 @@
+ 	/* Combo messages */
+ 
+ 	case CB_ADDSTRING:
+-		if( unicode )
+-                {
+-                    if( lphc->dwStyle & CBS_LOWERCASE )
+-                        CharLowerW((LPWSTR)lParam);
+-                    else if( lphc->dwStyle & CBS_UPPERCASE )
+-                        CharUpperW((LPWSTR)lParam);
+-                    return SendMessageW(lphc->hWndLBox, LB_ADDSTRING, 0, lParam);
+-                }
+-                else /* unlike the unicode version, the ansi version does not overwrite
+-                        the string if converting case */
+-                {
+-                    char *string = NULL;
+-                    LRESULT ret;
+-                    if( lphc->dwStyle & CBS_LOWERCASE )
+-                    {
+-                        string = strdup((char *)lParam);
+-                        CharLowerA(string);
+-                    }
+-
+-                    else if( lphc->dwStyle & CBS_UPPERCASE )
+-                    {
+-                        string = strdup((char *)lParam);
+-                        CharUpperA(string);
+-                    }
+-
+-                    ret = SendMessageA(lphc->hWndLBox, LB_ADDSTRING, 0, string ? (LPARAM)string : lParam);
+-                    free(string);
+-                    return ret;
+-                }
++		return COMBO_AddString( lphc, LB_ADDSTRING, 0, lParam, unicode );
+ 	case CB_INSERTSTRING:
+-		if( unicode )
+-                {
+-                    if( lphc->dwStyle & CBS_LOWERCASE )
+-                        CharLowerW((LPWSTR)lParam);
+-                    else if( lphc->dwStyle & CBS_UPPERCASE )
+-                        CharUpperW((LPWSTR)lParam);
+-                    return SendMessageW(lphc->hWndLBox, LB_INSERTSTRING, wParam, lParam);
+-                }
+-                else
+-                {
+-                    if( lphc->dwStyle & CBS_LOWERCASE )
+-                        CharLowerA((LPSTR)lParam);
+-                    else if( lphc->dwStyle & CBS_UPPERCASE )
+-                        CharUpperA((LPSTR)lParam);
+-
+-                    return SendMessageA(lphc->hWndLBox, LB_INSERTSTRING, wParam, lParam);
+-                }
++		return COMBO_AddString( lphc, LB_INSERTSTRING, wParam, lParam, unicode );
+ 	case CB_DELETESTRING:
+ 		return unicode ? SendMessageW(lphc->hWndLBox, LB_DELETESTRING, wParam, 0) :
+ 				 SendMessageA(lphc->hWndLBox, LB_DELETESTRING, wParam, 0);
+--- a/dlls/user32/edit.c
++++ b/dlls/user32/edit.c
+@@ -3371,6 +3371,7 @@
+ static INT EDIT_WM_GetText(const EDITSTATE *es, INT count, LPWSTR dst, BOOL unicode)
+ {
+     if(!count) return 0;
++    if(count < 0) count = 0x7fffffff;  /* the room is unsigned: more than there can be */
+ 
+     if(unicode)
+     {
+--- a/dlls/user32/listbox.c
++++ b/dlls/user32/listbox.c
+@@ -89,6 +89,7 @@
+     HFONT       font;           /* Current font */
+     LCID        locale;         /* Current locale for string comparisons */
+     HEADCOMBO  *lphc;           /* ComboLBox */
++    BYTE        lead_byte;      /* First byte of a character of two, from an ANSI WM_CHAR */
+ } LB_DESCR;
+ 
+ 
+@@ -883,8 +884,9 @@
+             }
+             else
+             {
+-                len = WideCharToMultiByte(CP_ACP, 0, str, -1, (LPSTR)buffer,
+-                                          0x7FFFFFFF, NULL, NULL) - 1;
++                RtlUnicodeToMultiByteN((LPSTR)buffer, 0x7FFFFFFF, &len, str,
++                                       (lstrlenW(str) + 1) * sizeof(WCHAR));
++                len--;
+             }
+         }
+         __EXCEPT_PAGE_FAULT
+@@ -2591,6 +2593,7 @@
+     if (descr->style & LBS_NOSEL) descr->caret_on = FALSE;
+     descr->in_focus 	 = FALSE;
+     descr->captured      = FALSE;
++    descr->lead_byte     = 0;
+     descr->font          = 0;
+     descr->locale        = GetUserDefaultLCID();
+     descr->lphc		 = lphc;
+@@ -3216,8 +3219,19 @@
+             charW = (WCHAR)wParam;
+         else
+         {
+-            CHAR charA = (CHAR)wParam;
+-            MultiByteToWideChar(CP_ACP, 0, &charA, 1, &charW, 1);
++            /* a character of two bytes comes as two messages, as in an edit control */
++            BYTE ch[2] = { descr->lead_byte, wParam };
++            DWORD cp = get_input_codepage();
++
++            if (!descr->lead_byte && IsDBCSLeadByteEx( cp, ch[1] ))
++            {
++                descr->lead_byte = ch[1];
++                return 0;
++            }
++            charW = 0;
++            if (descr->lead_byte) MultiByteToWideChar( cp, 0, (char *)ch, 2, &charW, 1 );
++            else MultiByteToWideChar( cp, 0, (char *)ch + 1, 1, &charW, 1 );
++            descr->lead_byte = 0;
+         }
+         return LISTBOX_HandleChar( descr, charW );
+     }
+--- a/dlls/user32/message.c
++++ b/dlls/user32/message.c
+@@ -81,6 +81,10 @@
+     int ret;
+     HKL hkl = NtUserGetKeyboardLayout( 0 );
+ 
++    /* The only layout there is so far is the American one, whatever the language
++     * of the system; what is typed comes from the Mac and is in that language. */
++    if (HandleToULong( hkl ) == 0x04090409 && (cp = GetACP()) != CP_UTF8) return cp;
++
+     ret = GetLocaleInfoW( LOWORD(hkl), LOCALE_IDEFAULTANSICODEPAGE | LOCALE_RETURN_NUMBER,
+                           (WCHAR *)&cp, sizeof(cp) / sizeof(WCHAR) );
+     if (!ret) cp = CP_ACP;
+@@ -160,6 +164,7 @@
+         cp = get_input_codepage();
+         ch[0] = LOBYTE(*wparam);
+         ch[1] = HIBYTE(*wparam);
++        if (!ch[1] && IsDBCSLeadByte( ch[0] )) cp = 1252;  /* half a character, as before: 0x95 is a password bullet */
+         MultiByteToWideChar( cp, 0, ch, 2, wch, 2 );
+         *wparam = MAKEWPARAM(wch[0], wch[1]);
+         break;
+--- a/dlls/user32/winproc.c
++++ b/dlls/user32/winproc.c
+@@ -87,17 +87,16 @@
+ }
+ #endif  /* __i386__ */
+ 
+-static WPARAM map_wparam_char_WtoA( WPARAM wParam, DWORD len )
++/* Both bytes of a character go in one message. The first one is the low byte, as map_wparam_AtoW() takes
++ * it, except in WM_IME_CHAR (tools/nt-answers/langtype.c, half). */
++static WPARAM map_wparam_char_WtoA( WPARAM wParam, BOOL ime )
+ {
+     WCHAR wch = wParam;
+-    BYTE ch[2];
+-    DWORD cp = get_input_codepage();
++    BYTE ch[2] = { 0 };
+ 
+-    len = WideCharToMultiByte( cp, 0, &wch, 1, (LPSTR)ch, len, NULL, NULL );
+-    if (len == 2)
+-        return MAKEWPARAM( (ch[0] << 8) | ch[1], HIWORD(wParam) );
+-    else
+-        return MAKEWPARAM( ch[0], HIWORD(wParam) );
++    if (!WideCharToMultiByte( get_input_codepage(), 0, &wch, 1, (LPSTR)ch, 2, NULL, NULL )) ch[0] = '?';
++    if (ime && ch[1]) return MAKEWPARAM( MAKEWORD( ch[1], ch[0] ), HIWORD(wParam) );
++    return MAKEWPARAM( MAKEWORD( ch[0], ch[1] ), HIWORD(wParam) );
+ }
+ 
+ /* call a 32-bit window procedure */
+@@ -164,10 +163,112 @@
+         return (!(style & (CBS_OWNERDRAWFIXED | CBS_OWNERDRAWVARIABLE)) || (style & CBS_HASSTRINGS));
+     else
+         return (!(style & (LBS_OWNERDRAWFIXED | LBS_OWNERDRAWVARIABLE)) || (style & LBS_HASSTRINGS));
++
++}
++
++
++/* A window named by a resource number: 0xffff and the number. An ANSI procedure gets 0xff and the
++ * two bytes of the number. When it passes that on, it has to become 0xffff and the number again
++ * (Windows Server 2025, tools/nt-answers/ansimap.c, Name). But 0xff can also begin a real title, it
++ * is a letter in the Cyrillic code page, so put a mark in front of the names that were made here. */
++struct resource_name
++{
++    ULONG64 mark;
++    char    name[8];
++};
++#define RESOURCE_NAME_MARK 0x7b1d4c5fe0a93682ull
++
++static const char *set_resource_name( struct resource_name *res, WORD id )
++{
++    res->mark = RESOURCE_NAME_MARK;
++    res->name[0] = 0xff;
++    res->name[1] = id;
++    res->name[2] = id >> 8;
++    res->name[3] = 0;
++    return res->name;
++}
++
++/* the mark is within the same 16 bytes as the start of the name, so it can be read */
++static BOOL is_resource_name( const char *name )
++{
++    return ((ULONG_PTR)name & 15) == offsetof( struct resource_name, name ) && (BYTE)name[0] == 0xff &&
++           CONTAINING_RECORD( name, struct resource_name, name )->mark == RESOURCE_NAME_MARK;
++}
++
++
++/* The room to take for WM_GETTEXT and WM_ASKCBFORMATNAME, in characters. A program may claim far more
++ * than it has (0x7fffffff, -1); then ask how long the text is and take what that needs. */
++#define MAX_TEXT_ROOM 0x100000
++
++static DWORD get_text_room( winproc_callback_t callback, HWND hwnd, UINT msg, WPARAM room, void *arg, BOOL unicode )
++{
++    LRESULT len = 0;
++
++    if (room <= MAX_TEXT_ROOM) return room;
++    if (msg == WM_GETTEXT)
++    {
++        if (callback == call_window_proc) callback( hwnd, WM_GETTEXTLENGTH, 0, 0, &len, arg );
++        else if (unicode) len = SendMessageW( hwnd, WM_GETTEXTLENGTH, 0, 0 );
++        else len = SendMessageA( hwnd, WM_GETTEXTLENGTH, 0, 0 );
++    }
++    if (len < MAX_TEXT_ROOM) return MAX_TEXT_ROOM;
++    return min( room, min( len, 0x3ffffffe ) + 1 );
++}
++
++/* an answer to WM_GETTEXT or EM_GETLINE, never more than there was room for */
++static DWORD get_text_count( LRESULT result, DWORD most )
++{
++    return min( (ULONG_PTR)result, most );
++}
++
++/* Convert a text with the zero at its end, text[len], and answer its length without the zero. A text can end
++ * in the first half of a character: any European text with an accent at the end does on a Chinese system.
++ * RtlMultiByteToUnicodeN() takes the zero for the second half then, so nothing would end the result. */
++static DWORD get_unicode_text( WCHAR *dst, DWORD room, const char *text, DWORD len )
++{
++    DWORD count;
++
++    RtlMultiByteToUnicodeN( dst, room * sizeof(WCHAR), &count, text, len + 1 );
++    count /= sizeof(WCHAR);
++    if (count && (count == room || !dst[count - 1])) count--;
++    dst[count] = 0;
++    return count;
++}
++
++/* the room that takes, in characters */
++static DWORD get_unicode_room( const char *text, DWORD len )
++{
++    DWORD size;
++
++    RtlMultiByteToUnicodeSize( &size, text, len );
++    return size / sizeof(WCHAR) + 1;
++}
+ 
++/* a dialog procedure that answers FALSE has not touched the message */
++static BOOL is_answered( winproc_callback_t callback, LRESULT ret )
++{
++    return ret || callback != call_dialog_proc;
+ }
+ 
+ 
++/* The list box and the combo box exist in both versions, and the ANSI one writes an item straight to where
++ * the program wants it. Going through the Unicode one would ask for the length and copy the text twice.
++ * What a window has are the addresses that ntdll gave out for them (RtlRetrieveNtUserPfn). */
++static const ntuser_client_func_ptr *builtin_procsA, *builtin_procsW;
++
++static WNDPROC get_builtin_list_procA( winproc_callback_t callback, void *arg )
++{
++    static const enum ntuser_client_procs procs[] =
++        { NTUSER_WNDPROC_LISTBOX, NTUSER_WNDPROC_COMBO, NTUSER_WNDPROC_COMBOLBOX };
++    unsigned int i;
++
++    if (callback != call_window_proc || !builtin_procsW) return NULL;
++    for (i = 0; i < ARRAY_SIZE(procs); i++)
++        if (arg == builtin_procsW[procs[i]][0]) return builtin_procsA[procs[i]][0];
++    return NULL;
++}
++
++
+ /**********************************************************************
+  *	     WINPROC_CallProcAtoW
+  *
+@@ -185,7 +286,7 @@
+     case WM_NCCREATE:
+     case WM_CREATE:
+         {
+-            WCHAR *ptr, buffer[512];
++            WCHAR *ptr, buffer[512], res_name[3];
+             CREATESTRUCTA *csA = (CREATESTRUCTA *)lParam;
+             CREATESTRUCTW csW = *(CREATESTRUCTW *)csA;
+             MDICREATESTRUCTW mdi_cs;
+@@ -193,27 +294,33 @@
+ 
+             if (!IS_INTRESOURCE(csA->lpszClass))
+             {
+-                class_lenA = strlen(csA->lpszClass) + 1;
+-                RtlMultiByteToUnicodeSize( &class_lenW, csA->lpszClass, class_lenA );
++                class_lenA = strlen(csA->lpszClass);
++                class_lenW = get_unicode_room( csA->lpszClass, class_lenA );
+             }
+-            if (!IS_INTRESOURCE(csA->lpszName))
++            if (!IS_INTRESOURCE(csA->lpszName) && is_resource_name( csA->lpszName ))
+             {
+-                name_lenA = strlen(csA->lpszName) + 1;
+-                RtlMultiByteToUnicodeSize( &name_lenW, csA->lpszName, name_lenA );
++                res_name[0] = 0xffff;
++                res_name[1] = MAKEWORD( csA->lpszName[1], csA->lpszName[2] );
++                res_name[2] = 0;
++                csW.lpszName = res_name;
+             }
++            else if (!IS_INTRESOURCE(csA->lpszName))
++            {
++                name_lenA = strlen(csA->lpszName);
++                name_lenW = get_unicode_room( csA->lpszName, name_lenA );
++            }
+ 
+-            if (!(ptr = get_buffer( buffer, sizeof(buffer), class_lenW + name_lenW ))) break;
++            if (!(ptr = get_buffer( buffer, sizeof(buffer), (class_lenW + name_lenW) * sizeof(WCHAR) ))) break;
+ 
+             if (class_lenW)
+             {
+                 csW.lpszClass = ptr;
+-                RtlMultiByteToUnicodeN( ptr, class_lenW, NULL, csA->lpszClass, class_lenA );
++                get_unicode_text( ptr, class_lenW, csA->lpszClass, class_lenA );
+             }
+             if (name_lenW)
+             {
+-                csW.lpszName = ptr + class_lenW/sizeof(WCHAR);
+-                RtlMultiByteToUnicodeN( ptr + class_lenW/sizeof(WCHAR), name_lenW, NULL,
+-                                        csA->lpszName, name_lenA );
++                csW.lpszName = ptr + class_lenW;
++                get_unicode_text( ptr + class_lenW, name_lenW, csA->lpszName, name_lenA );
+             }
+ 
+             if (GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_MDICHILD)
+@@ -240,27 +347,26 @@
+ 
+             if (!IS_INTRESOURCE(csA->szTitle))
+             {
+-                title_lenA = strlen(csA->szTitle) + 1;
+-                RtlMultiByteToUnicodeSize( &title_lenW, csA->szTitle, title_lenA );
++                title_lenA = strlen(csA->szTitle);
++                title_lenW = get_unicode_room( csA->szTitle, title_lenA );
+             }
+             if (!IS_INTRESOURCE(csA->szClass))
+             {
+-                class_lenA = strlen(csA->szClass) + 1;
+-                RtlMultiByteToUnicodeSize( &class_lenW, csA->szClass, class_lenA );
++                class_lenA = strlen(csA->szClass);
++                class_lenW = get_unicode_room( csA->szClass, class_lenA );
+             }
+ 
+-            if (!(ptr = get_buffer( buffer, sizeof(buffer), title_lenW + class_lenW ))) break;
++            if (!(ptr = get_buffer( buffer, sizeof(buffer), (title_lenW + class_lenW) * sizeof(WCHAR) ))) break;
+ 
+             if (title_lenW)
+             {
+                 csW.szTitle = ptr;
+-                RtlMultiByteToUnicodeN( ptr, title_lenW, NULL, csA->szTitle, title_lenA );
++                get_unicode_text( ptr, title_lenW, csA->szTitle, title_lenA );
+             }
+             if (class_lenW)
+             {
+-                csW.szClass = ptr + title_lenW/sizeof(WCHAR);
+-                RtlMultiByteToUnicodeN( ptr + title_lenW/sizeof(WCHAR), class_lenW, NULL,
+-                                        csA->szClass, class_lenA );
++                csW.szClass = ptr + title_lenW;
++                get_unicode_text( ptr + title_lenW, class_lenW, csA->szClass, class_lenA );
+             }
+             ret = callback( hwnd, msg, wParam, (LPARAM)&csW, result, arg );
+             free_buffer( buffer, ptr );
+@@ -272,15 +378,14 @@
+         {
+             WCHAR *ptr, buffer[512];
+             LPSTR str = (LPSTR)lParam;
+-            DWORD len = wParam * sizeof(WCHAR);
++            DWORD len, room = get_text_room( callback, hwnd, msg, wParam, arg, TRUE );
+ 
+-            if (!(ptr = get_buffer( buffer, sizeof(buffer), len ))) break;
+-            ret = callback( hwnd, msg, wParam, (LPARAM)ptr, result, arg );
+-            if (wParam)
++            if (!(ptr = get_buffer( buffer, sizeof(buffer), room * sizeof(WCHAR) ))) break;
++            ret = callback( hwnd, msg, room, (LPARAM)ptr, result, arg );
++            if (wParam && is_answered( callback, ret ))
+             {
+-                len = 0;
+-                if (*result)
+-                    RtlUnicodeToMultiByteN( str, wParam - 1, &len, ptr, ret * sizeof(WCHAR) );
++                len = get_text_count( *result, room - 1 );
++                RtlUnicodeToMultiByteN( str, min( wParam, 0x7fffffff ) - 1, &len, ptr, len * sizeof(WCHAR) );
+                 str[len] = 0;
+                 *result = len;
+             }
+@@ -316,12 +421,11 @@
+         {
+             WCHAR *ptr, buffer[512];
+             LPCSTR strA = (LPCSTR)lParam;
+-            DWORD lenW, lenA = strlen(strA) + 1;
++            DWORD lenA = strlen(strA), lenW = get_unicode_room( strA, lenA );
+ 
+-            RtlMultiByteToUnicodeSize( &lenW, strA, lenA );
+-            if ((ptr = get_buffer( buffer, sizeof(buffer), lenW )))
++            if ((ptr = get_buffer( buffer, sizeof(buffer), lenW * sizeof(WCHAR) )))
+             {
+-                RtlMultiByteToUnicodeN( ptr, lenW, NULL, strA, lenA );
++                get_unicode_text( ptr, lenW, strA, lenA );
+                 ret = callback( hwnd, msg, wParam, (LPARAM)ptr, result, arg );
+                 free_buffer( buffer, ptr );
+             }
+@@ -330,18 +434,32 @@
+ 
+     case LB_GETTEXT:
+     case CB_GETLBTEXT:
+-        if (lParam && WINPROC_TestLBForStr( hwnd, msg ))
++        if (get_builtin_list_procA( callback, arg ))
++            ret = callback( hwnd, msg, wParam, lParam, result, get_builtin_list_procA( callback, arg ));
++        else if (lParam && WINPROC_TestLBForStr( hwnd, msg ))
+         {
+-            WCHAR buffer[512];  /* FIXME: fixed sized buffer */
++            WCHAR *ptr, buffer[512];
++            LRESULT count;
+ 
+-            ret = callback( hwnd, msg, wParam, (LPARAM)buffer, result, arg );
++            /* ask how long the item is first, as Windows does */
++            ret = callback( hwnd, msg == LB_GETTEXT ? LB_GETTEXTLEN : CB_GETLBTEXTLEN, wParam, 0, &count, arg );
++            *result = count;
++            if (count < 0) break;
++            *result = LB_ERR;
++            if (count >= 0x40000000) break;
++            count = max( count, ARRAY_SIZE(buffer) - 1 );  /* a program may say too little */
++            if (!(ptr = get_buffer( buffer, sizeof(buffer), (count + 1) * sizeof(WCHAR) ))) break;
++            ptr[0] = 0;
++            ret = callback( hwnd, msg, wParam, (LPARAM)ptr, result, arg );
+             if (*result >= 0)
+             {
+                 DWORD len;
+-                RtlUnicodeToMultiByteN( (LPSTR)lParam, 512 * 3, &len,
+-                                        buffer, (lstrlenW(buffer) + 1) * sizeof(WCHAR) );
++                if (!*result) ptr[0] = 0;
++                RtlUnicodeToMultiByteN( (LPSTR)lParam, (count + 1) * 3, &len,
++                                        ptr, (lstrlenW(ptr) + 1) * sizeof(WCHAR) );
+                 *result = len - 1;
+             }
++            free_buffer( buffer, ptr );
+         }
+         else ret = callback( hwnd, msg, wParam, lParam, result, arg );
+         break;
+@@ -354,10 +472,10 @@
+             if (!(ptr = get_buffer( buffer, sizeof(buffer), len * sizeof(WCHAR) ))) break;
+             *((WORD *)ptr) = len;   /* store the length */
+             ret = callback( hwnd, msg, wParam, (LPARAM)ptr, result, arg );
+-            if (*result)
++            if (is_answered( callback, ret ))
+             {
+-                DWORD reslen;
+-                RtlUnicodeToMultiByteN( (LPSTR)lParam, len, &reslen, ptr, *result * sizeof(WCHAR) );
++                DWORD reslen = get_text_count( *result, len );
++                RtlUnicodeToMultiByteN( (LPSTR)lParam, len, &reslen, ptr, reslen * sizeof(WCHAR) );
+                 if (reslen < len) ((LPSTR)lParam)[reslen] = 0;
+                 *result = reslen;
+             }
+@@ -390,8 +508,13 @@
+     case WM_GETTEXTLENGTH:
+     case CB_GETLBTEXTLEN:
+     case LB_GETTEXTLEN:
++        if (msg != WM_GETTEXTLENGTH && get_builtin_list_procA( callback, arg ))
++        {
++            ret = callback( hwnd, msg, wParam, lParam, result, get_builtin_list_procA( callback, arg ));
++            break;
++        }
+         ret = callback( hwnd, msg, wParam, lParam, result, arg );
+-        if (*result >= 0)
++        if (*result > 0 && *result < 0x40000000 && (msg == WM_GETTEXTLENGTH || WINPROC_TestLBForStr( hwnd, msg )))
+         {
+             WCHAR *ptr, buffer[512];
+             LRESULT tmp;
+@@ -408,8 +531,12 @@
+                 callback( hwnd, msgGetText, wp, (LPARAM)ptr, &tmp, arg );
+             else
+                 tmp = SendMessageW( hwnd, msgGetText, wp, (LPARAM)ptr );
+-            RtlUnicodeToMultiByteSize( &len, ptr, tmp * sizeof(WCHAR) );
+-            *result = len;
++            if (tmp >= 0 || msg == WM_GETTEXTLENGTH)
++            {
++                RtlUnicodeToMultiByteSize( &len, ptr, (tmp < 0 ? 0 : min( tmp, len )) * sizeof(WCHAR) );
++                *result = len;
++            }
++            else *result = LB_ERR;
+             free_buffer( buffer, ptr );
+         }
+         break;
+@@ -450,7 +577,7 @@
+             CREATESTRUCTA csA = *(CREATESTRUCTA *)csW;
+             MDICREATESTRUCTA mdi_cs;
+             DWORD name_lenA = 0, name_lenW = 0, class_lenA = 0, class_lenW = 0;
+-            char int_name_buf[4];
++            DECLSPEC_ALIGN(16) struct resource_name res_name;
+ 
+             if (!IS_INTRESOURCE(csW->lpszClass))
+             {
+@@ -461,13 +588,7 @@
+             {
+                 /* resource ID string is a special case */
+                 if (csW->lpszName[0] == 0xffff)
+-                {
+-                    int_name_buf[0] = 0xff;
+-                    int_name_buf[1] = csW->lpszName[1];
+-                    int_name_buf[2] = csW->lpszName[1] >> 8;
+-                    int_name_buf[3] = 0;
+-                    csA.lpszName = int_name_buf;
+-                }
++                    csA.lpszName = set_resource_name( &res_name, csW->lpszName[1] );
+                 else
+                 {
+                     name_lenW = (lstrlenW(csW->lpszName) + 1) * sizeof(WCHAR);
+@@ -498,6 +619,7 @@
+             }
+ 
+             ret = callback( hwnd, msg, wParam, (LPARAM)&csA, result, arg );
++            res_name.mark = 0;  /* nothing left on the stack to be taken for one */
+             free_buffer( buffer, cls );
+         }
+         break;
+@@ -506,23 +628,52 @@
+     case WM_ASKCBFORMATNAME:
+         {
+             char *ptr, buffer[512];
+-            DWORD len = wParam * 2;
++            DWORD len, room = get_text_room( callback, hwnd, msg, wParam, arg, FALSE );
+ 
+-            if (!(ptr = get_buffer( buffer, sizeof(buffer), len ))) break;
+-            ret = callback( hwnd, msg, wParam, (LPARAM)ptr, result, arg );
+-            if (len)
++            /* a character may take two bytes, and Windows says so for the text of a window */
++            if (msg == WM_GETTEXT) room *= 2;
++            if (!(ptr = get_buffer( buffer, sizeof(buffer), room ))) break;
++            ret = callback( hwnd, msg, room, (LPARAM)ptr, result, arg );
++            if (wParam && is_answered( callback, ret ))
+             {
+-                if (*result)
+-                {
+-                    RtlMultiByteToUnicodeN( (LPWSTR)lParam, wParam*sizeof(WCHAR), &len, ptr, ret + 1 );
+-                    *result = len/sizeof(WCHAR) - 1;  /* do not count terminating null */
+-                }
+-                ((LPWSTR)lParam)[*result] = 0;
++                len = get_text_count( *result, room - 1 );
++                ptr[len] = 0;
++                *result = get_unicode_text( (LPWSTR)lParam, min( wParam, 0x7fffffff ), ptr, len );
+             }
+             free_buffer( buffer, ptr );
+         }
+         break;
+ 
++    case WM_GETTEXTLENGTH:
++    case CB_GETLBTEXTLEN:
++    case LB_GETTEXTLEN:
++        ret = callback( hwnd, msg, wParam, lParam, result, arg );
++        if (*result > 0 && *result < 0x20000000 && (msg == WM_GETTEXTLENGTH || WINPROC_TestLBForStr( hwnd, msg )))
++        {
++            /* the answer is in bytes, look at the text to count characters. Some programs answer in characters
++             * (a rich edit control does), so take room for as many bytes as that may be */
++            CPINFO info;
++            char *ptr, buffer[512];
++            DWORD len = *result * (GetCPInfo( CP_ACP, &info ) ? info.MaxCharSize : 2) + 1;
++            LRESULT count = 0;
++            UINT get = msg == WM_GETTEXTLENGTH ? WM_GETTEXT : msg == LB_GETTEXTLEN ? LB_GETTEXT : CB_GETLBTEXT;
++            WPARAM wp = msg == WM_GETTEXTLENGTH ? len : wParam;
++
++            if (!(ptr = get_buffer( buffer, sizeof(buffer), len ))) break;
++            if (callback == call_window_proc)
++                callback( hwnd, get, wp, (LPARAM)ptr, &count, arg );
++            else
++                count = SendMessageA( hwnd, get, wp, (LPARAM)ptr );
++            if (count >= 0 || msg == WM_GETTEXTLENGTH)
++            {
++                RtlMultiByteToUnicodeSize( &len, ptr, count < 0 ? 0 : min( count, len ));
++                *result = len / sizeof(WCHAR);
++            }
++            else *result = LB_ERR;
++            free_buffer( buffer, ptr );
++        }
++        break;
++
+     case LB_ADDSTRING:
+     case LB_INSERTSTRING:
+     case LB_FINDSTRING:
+@@ -604,15 +755,26 @@
+     case CB_GETLBTEXT:
+         if (lParam && WINPROC_TestLBForStr( hwnd, msg ))
+         {
+-            char buffer[512];  /* FIXME: fixed sized buffer */
++            char *ptr, buffer[1024];
++            LRESULT count;
+ 
+-            ret = callback( hwnd, msg, wParam, (LPARAM)buffer, result, arg );
++            /* ask how long the item is first, as Windows does */
++            ret = callback( hwnd, msg == LB_GETTEXT ? LB_GETTEXTLEN : CB_GETLBTEXTLEN, wParam, 0, &count, arg );
++            *result = count;
++            if (count < 0) break;
++            *result = LB_ERR;
++            if (count >= 0x40000000) break;
++            /* a program may say too little, or count characters */
++            count = max( count * 2, ARRAY_SIZE(buffer) - 1 );
++            if (!(ptr = get_buffer( buffer, sizeof(buffer), count + 1 ))) break;
++            ptr[0] = 0;
++            ret = callback( hwnd, msg, wParam, (LPARAM)ptr, result, arg );
+             if (*result >= 0)
+             {
+-                DWORD len;
+-                RtlMultiByteToUnicodeN( (LPWSTR)lParam, 512 * 3, &len, buffer, strlen(buffer) + 1 );
+-                *result = len / sizeof(WCHAR) - 1;
++                if (!*result) ptr[0] = 0;
++                *result = get_unicode_text( (LPWSTR)lParam, count + 1, ptr, strlen(ptr) );
+             }
++            free_buffer( buffer, ptr );
+         }
+         else ret = callback( hwnd, msg, wParam, lParam, result, arg );
+         break;
+@@ -625,10 +787,10 @@
+             if (!(ptr = get_buffer( buffer, sizeof(buffer), len * 2 ))) break;
+             *((WORD *)ptr) = len * 2;   /* store the length */
+             ret = callback( hwnd, msg, wParam, (LPARAM)ptr, result, arg );
+-            if (*result)
++            if (is_answered( callback, ret ))
+             {
+-                DWORD reslen;
+-                RtlMultiByteToUnicodeN( (LPWSTR)lParam, len*sizeof(WCHAR), &reslen, ptr, *result );
++                DWORD reslen = get_text_count( *result, len * 2 );
++                RtlMultiByteToUnicodeN( (LPWSTR)lParam, len*sizeof(WCHAR), &reslen, ptr, reslen );
+                 *result = reslen / sizeof(WCHAR);
+                 if (*result < len) ((LPWSTR)lParam)[*result] = 0;
+             }
+@@ -646,10 +808,10 @@
+             case WM_DEADCHAR:
+             case WM_SYSCHAR:
+             case WM_SYSDEADCHAR:
+-                newmsg.wParam = map_wparam_char_WtoA( newmsg.wParam, 1 );
++                newmsg.wParam = map_wparam_char_WtoA( newmsg.wParam, FALSE );
+                 break;
+             case WM_IME_CHAR:
+-                newmsg.wParam = map_wparam_char_WtoA( newmsg.wParam, 2 );
++                newmsg.wParam = map_wparam_char_WtoA( newmsg.wParam, TRUE );
+                 break;
+             }
+             ret = callback( hwnd, msg, wParam, (LPARAM)&newmsg, result, arg );
+@@ -660,9 +822,10 @@
+     case WM_CHAR:
+         {
+             WCHAR wch = wParam;
+-            char ch[2];
++            char ch[2] = { 0 };
+             DWORD cp = get_input_codepage();
+             DWORD len = WideCharToMultiByte( cp, 0, &wch, 1, ch, 2, NULL, NULL );
++            if (!len) ch[0] = '?';
+             ret = callback( hwnd, msg, (BYTE)ch[0], lParam, result, arg );
+             if (len == 2) ret = callback( hwnd, msg, (BYTE)ch[1], lParam, result, arg );
+         }
+@@ -673,12 +836,15 @@
+     case WM_DEADCHAR:
+     case WM_SYSCHAR:
+     case WM_SYSDEADCHAR:
++        ret = callback( hwnd, msg, map_wparam_char_WtoA( wParam, FALSE ), lParam, result, arg );
++        break;
++
+     case EM_SETPASSWORDCHAR:
+-        ret = callback( hwnd, msg, map_wparam_char_WtoA(wParam,1), lParam, result, arg );
++        ret = callback( hwnd, msg, map_wparam_char_WtoA( LOWORD(wParam), FALSE ), lParam, result, arg );
+         break;
+ 
+     case WM_IME_CHAR:
+-        ret = callback( hwnd, msg, map_wparam_char_WtoA(wParam,2), lParam, result, arg );
++        ret = callback( hwnd, msg, map_wparam_char_WtoA( wParam, TRUE ), lParam, result, arg );
+         break;
+ 
+     case WM_PAINTCLIPBOARD:
+@@ -1137,6 +1303,8 @@
+                             client_procs.W, sizeof(client_procs.W),
+                             client_procs.workers, sizeof(client_procs.workers) );
+     RtlRetrieveNtUserPfn( (const void **)&ptr_A, (const void **)&ptr_W, (const void **)&ptr_workers );
++    builtin_procsA = ptr_A;
++    builtin_procsW = ptr_W;
+     NtUserInitializeClientPfnArrays( ptr_A, ptr_W, ptr_workers, user32_module );
+ #ifndef _WIN64
+     fixup_forwards();

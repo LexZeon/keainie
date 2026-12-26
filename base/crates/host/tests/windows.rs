@@ -2468,7 +2468,7 @@ fn ending_the_session_asks_the_windows_first() {
 /// 无边框全屏要用的几样（ADR 0280），照真 Windows 2022、2025 的 `Window/long_*`、`monitor_*`、`placement*`、`full_*`：
 /// GetWindowLong 的样式（建窗口时补的 WS_CLIPSIBLINGS、WS_EX_WINDOWEDGE）、64 位的 GWLP_USERDATA（高 32 位另外带回去）、
 /// 多出来的字节、不对的位置；SetWindowLong 改样式先 WM_STYLECHANGING 再 WM_STYLECHANGED（wParam 是 GWL_STYLE），边框不跟着变；
-/// 扩展样式里的置顶改不了，SetWindowPos 的 HWND_TOPMOST 才行；显示器和它的信息；GetWindowPlacement 不写 length
+/// 扩展样式里的置顶改不了，SetWindowPos 的 HWND_TOPMOST 才行；显示器和它的信息；GetWindowPlacement 把 length 写成 44
 #[test]
 fn window_longs_monitors_and_placement() {
     use base_nt::long::{GWLP_USERDATA, GWL_EXSTYLE, GWL_STYLE, WM_STYLECHANGED, WM_STYLECHANGING};
@@ -2519,13 +2519,14 @@ fn window_longs_monitors_and_placement() {
     assert_eq!(probe.rect(o, wine::CALL_HWND_PARAM_GET_CLIENT_RECT), before);
 
     // 置顶：SetWindowLong 改不了，SetWindowPos(HWND_TOPMOST) 才行，HWND_NOTOPMOST 取消
+    // 0x100（凸起的边）给了也不留：样式里没有边框（tools/nt-answers/edit/edges.c 的 change_*）
     probe.call(set_long, [u64::from(o), GWL_EXSTYLE as u32 as u64, 0x108, 0]);
-    assert_eq!(get(GWL_EXSTYLE), 0x100);
+    assert_eq!(get(GWL_EXSTYLE), 0);
     const NO_MOVE_SIZE_ACTIVATE: u32 = 0x0001 | 0x0002 | 0x0010;
     assert_eq!(probe.set_pos(o, u64::MAX, 0, 0, 0, 0, NO_MOVE_SIZE_ACTIVATE), 1);
-    assert_eq!(get(GWL_EXSTYLE), 0x108);
+    assert_eq!(get(GWL_EXSTYLE), 0x8);
     assert_eq!(probe.set_pos(o, u64::MAX - 1, 0, 0, 0, 0, NO_MOVE_SIZE_ACTIVATE), 1);
-    assert_eq!(get(GWL_EXSTYLE), 0x100);
+    assert_eq!(get(GWL_EXSTYLE), 0);
 
     // 显示器：窗口所在的是主显示器，MONITORINFO 两种大小，cbSize 不对答 FALSE、错误码 87
     use base_nt::monitor::{FIRST, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY};
@@ -2563,13 +2564,14 @@ fn window_longs_monitors_and_placement() {
     assert_eq!(from_rect(MONITOR_DEFAULTTONULL), 0);
     assert_eq!(from_rect(MONITOR_DEFAULTTOPRIMARY), FIRST);
 
-    // GetWindowPlacement：不写 length，SW_SHOWNORMAL，最小化最大化的位置是 -1，平常的位置就是窗口矩形（工作区从 0,0 起）
-    let mut placement = [0i32; 11];
+    // GetWindowPlacement：length 给什么都写成 44（nt-answers 的 placement.c），SW_SHOWNORMAL，最小化最大化的位置是 -1，平常的位置就是窗口矩形（工作区从 0,0 起）
+    let mut placement = [7i32; 11];
     assert_eq!(probe.ask(GET_PLACEMENT, &[u64::from(o), placement.as_mut_ptr() as u64]), 1);
     let window = probe.rect(o, wine::CALL_HWND_PARAM_GET_WINDOW_RECT).unwrap();
-    assert_eq!(placement[..7], [0, 0, 1, -1, -1, -1, -1]);
+    assert_eq!(placement[..7], [44, 0, 1, -1, -1, -1, -1]);
     assert_eq!(placement[7..], window);
     // SetWindowPlacement：length 不对答 FALSE、错误码 87；对的挪到平常的位置
+    placement[0] = 0;
     probe.teb_last_error_clear();
     assert_eq!(probe.call(set_placement, [u64::from(o), placement.as_ptr() as u64, 0, 0]), 0);
     assert_eq!(probe.last_error(), 87);

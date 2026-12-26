@@ -63,7 +63,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 窗口 `hwnd`（这个进程的）换成程序说的形状。子窗口、消息窗口设上以后错误码是 6（`Window/wr_child`、`Shape/wrong_get` 的 message），
     /// 带标题栏的是 0（`Window/wr_two`、`mo_rgn_set`），别的不动
     fn take_shape(&self, hwnd: u32, shape: Option<Region>, redraw: bool) -> Status {
-        let look = |w: &mut Window| {
+        let look = |w: &mut Held| {
             let framed = w.style & WS_CAPTION == WS_CAPTION;
             let code = if w.parent != 0 || w.message { Some(ERROR_INVALID_HANDLE) } else { framed.then_some(0) };
             (w.ex_style & WS_EX_LAYOUTRTL != 0, w.window.width(), code)
@@ -226,7 +226,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let handle = u64::from(p.hwnd);
         let both = |a: &Region, b: &Region| a.combine(b, RGN_AND).unwrap_or_default();
         let client = Region::rect(p.client);
-        let look = |w: &mut Window| (w.extent(), w.style & WS_CLIPSIBLINGS != 0, w.parent != 0 || w.layer.draws());
+        let look = |w: &mut Held| (w.extent(), w.style & WS_CLIPSIBLINGS != 0, w.parent != 0 || w.layer.draws());
         let (new, clips, draws) = self.windows.with(handle, look)?;
         if !draws {
             return Some(());

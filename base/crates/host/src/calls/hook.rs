@@ -34,8 +34,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         let id = ask.id;
         let alive = |thread| base_nt::thread::Thread::by_id(thread).is_some();
-        let installed =
-            self.hooks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).install(ask, Self::thread_id(), alive);
+        let installed = {
+            let mut hooks = self.hooks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let installed = hooks.install(ask, Self::thread_id(), alive);
+            self.has_hooks.store(!hooks.is_empty(), Ordering::Relaxed);
+            installed
+        };
         match installed {
             Ok(handle) => Status(handle as u32),
             Err(Refused::Error(code)) => {
@@ -52,7 +56,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     pub(super) fn unhook_windows_hook(&self, a: &Arguments) -> Status {
-        match self.hooks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(a.get(0)) {
+        let removed = {
+            let mut hooks = self.hooks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let removed = hooks.remove(a.get(0));
+            self.has_hooks.store(!hooks.is_empty(), Ordering::Relaxed);
+            removed
+        };
+        match removed {
             Ok(()) => Status(1),
             Err(code) => {
                 self.set_last_error(code);
@@ -90,8 +100,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 这条线程上这一种钩子有没有。正叫着的也照样再叫：钩子里又引来同一种的，真 Windows 2025 一层层套下去，
-    /// 到回调最多几层为止（`Nesting/in_hook`）
+    /// 到回调最多几层为止（`Nesting/in_hook`）。
+    ///
+    /// 每条消息前后各问一回，多半一个钩子也没装：先看有没有。别的线程给这条线程装上再发消息来的，信经过队列的锁，这边看得到
     fn hooked(&self, id: i32) -> Option<Hook> {
+        if !self.has_hooks.load(Ordering::Relaxed) {
+            return None;
+        }
         self.hooks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).first(id, Self::thread_id())
     }
 

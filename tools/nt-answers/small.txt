@@ -4,7 +4,7 @@
 # 那个令牌（文档「How User Account Control works」「TOKEN_ELEVATION_TYPE」），所以答 3（Limited），连着的那个也给。安装包要管理员时靠它换。
 #   toks：primary_18、impersonation_18；toksec：linked（只有 64 位的问法对得上长度）；appc：各个 *_18，64 位九行，32 位七行（收窄的、装进应用容器的
 #   都跟着原来那个答 3；分两个令牌的真机上这几行没问过）
-chromium/plife.c	chromium/plife.windows-2025.txt	11	-luser32
+chromium/plife.c	chromium/plife.windows-2025.txt	16	-luser32
 layered.c	layered/windows-2025.tsv	87	-luser32 -lgdi32
 afdrecv.c	afdrecv/windows-2025.tsv	85	-lws2_32 -lntdll
 connecting.c	connecting/windows-2025.tsv	9	-lws2_32
@@ -65,7 +65,7 @@ regshare.c	regshare/windows-2025.tsv	48	-municode -ladvapi32
 reglink.c	reglink/windows-2025.tsv	46	-lntdll -ladvapi32
 wowreg.c	wowreg/windows-2025.tsv	226	-lntdll -ladvapi32
 wowreg.c	wowreg32/windows-2025.tsv	300	-m32 -lntdll -ladvapi32
-chromium/plife.c	small32/plife.windows-2025.txt	8	-m32 -luser32
+chromium/plife.c	small32/plife.windows-2025.txt	16	-m32 -luser32
 layered.c	small32/layered.windows-2025.txt	74	-m32 -luser32 -lgdi32
 afdrecv.c	small32/afdrecv.windows-2025.txt	85	-m32 -lws2_32 -lntdll
 connecting.c	small32/connecting.windows-2025.txt	9	-m32 -lws2_32
@@ -137,8 +137,13 @@ fclasses.c	small32/fclasses.windows-2025.txt	378	-m32 -lntdll -ladvapi32
 attrs.c	attrs.windows-2025.txt	112	-lntdll -ladvapi32
 attrs.c	small32/attrs.windows-2025.txt	151	-m32 -lntdll -ladvapi32
 dllat.c	small32/dllat.windows-2025.txt	10	-m32
-narrow.c	narrow/windows-2025.tsv	76	-lgdi32 -luser32
-narrow.c	narrow32/windows-2025.tsv	78	-m32 -lgdi32 -luser32
+narrow.c	narrow/windows-2025.tsv	77	-lgdi32 -luser32
+narrow.c	narrow32/windows-2025.tsv	79	-m32 -lgdi32 -luser32
+two/fore.c	two/fore.windows-2025.txt	54	-luser32
+two/full.c	two/full.windows-2025.txt	6	-luser32
+two/newkeys.c	two/newkeys.windows-2025.txt	19	-luser32
+two/order.c	two/order.windows-2025.txt	42	-luser32
+two/third.c	two/third.windows-2025.txt	3	-luser32
 shape.c	shape/windows-2025.tsv	25	-lgdi32 -luser32
 shape.c	shape32/windows-2025.tsv	23	-m32 -lgdi32 -luser32
 events.c	events/windows-2025.tsv	15	-lgdi32 -luser32
@@ -164,6 +169,14 @@ gdirace.c	gdirace/windows-2025.tsv	24	-lgdi32 -luser32
 gdirace.c	gdirace32/windows-2025.tsv	24	-m32 -lgdi32 -luser32
 paletteuse.c	paletteuse/windows-2025.tsv	72	-lgdi32 -luser32
 paletteuse.c	paletteuse32/windows-2025.tsv	72	-m32 -lgdi32 -luser32
+anycpu.c	anycpu/windows-2025.tsv	48	-
+anycpu.c	anycpu32/windows-2025.tsv	50	-m32
+dotnet.c	dotnet/windows-2025.tsv	123	-ladvapi32
+dotnet.c	dotnet32/windows-2025.tsv	123	-m32 -ladvapi32
+framework.c	framework/windows-2025.tsv	86	-ladvapi32
+framework.c	framework32/windows-2025.tsv	86	-m32 -ladvapi32
+mshtml.c	mshtml/windows-2025.tsv	10	-lole32 -loleaut32 -luuid -luser32
+mshtml.c	mshtml32/windows-2025.tsv	10	-m32 -lole32 -loleaut32 -luuid -luser32
 again.c	again/windows-2025.tsv	51	-luser32
 again.c	again32/windows-2025.tsv	51	-m32 -luser32
 limit.c	limit.windows-2025.txt	385	-lntdll
@@ -196,7 +209,7 @@ staticimage.c	staticimage32/windows-2025.tsv	8	-m32 -lgdi32 -luser32
 movepaint.c	movepaint/windows-2025.tsv	506	-lgdi32 -luser32
 updateclip.c	updateclip/windows-2025.tsv	12	-lgdi32 -luser32
 repaint.c	repaint/windows-2025.tsv	429	-lgdi32 -luser32
-mixpaint.c	mixpaint/windows-2025.tsv	147	-lgdi32 -luser32
+mixpaint.c	mixpaint/windows-2025.tsv	150	-lgdi32 -luser32
 ncclip.c	ncclip/windows-2025.tsv	258	-lgdi32 -luser32
 reshape.c	reshape/windows-2025.tsv	183	-lgdi32 -luser32
 scrollsmall.c	scrollsmall/windows-2025.tsv	306	-lgdi32 -luser32
@@ -233,3 +246,132 @@ two-files/watched.c	two-files/watched.windows-2025.txt	27	-
 two-files/corners.c	two-files/corners.windows-2025.txt	8	-
 crypt.c	crypt/windows-2025.tsv	58	-lbcrypt -lcrypt32
 crypt.c	crypt/windows-2025.tsv	58	-m32 -lbcrypt -lcrypt32
+relopen.c	relopen/windows-2025.tsv	100	-
+relopen.c	relopen32/windows-2025.tsv	100	-m32
+linkroot.c	linkroot/windows-2025.tsv	139	-lntdll
+linkroot.c	linkroot32/windows-2025.tsv	139	-m32 -lntdll
+devnames.c	devnames/windows-2025.tsv	282	-lntdll
+devnames.c	devnames32/windows-2025.tsv	282	-m32 -lntdll
+swap.c	swap/windows-2025.tsv	22	-lntdll
+swap.c	swap32/windows-2025.tsv	22	-m32 -lntdll
+tree.c	tree/windows-2025.tsv	8	-lntdll
+tree.c	tree32/windows-2025.tsv	8	-m32 -lntdll
+placement.c	placement/windows-2025.tsv	24	-luser32
+placement.c	placement32/windows-2025.tsv	24	-m32 -luser32
+conopen.c	conopen/windows-2025.tsv	103	-
+conopen.c	conopen32/windows-2025.tsv	103	-m32
+# ansi* 几份：窗口过程分 A 版、W 版。自带的控件只跑 W 版的过程，用另一版问来的地址和真 Windows 不全一样，所以总分不满，哪些、为什么写在各自的 known 里；
+# 数的底管的是字对不对、有没有写到界外。ansitext、ansinote 两种位数都对 64 位的答案：32 位的真 Windows 有几行字会乱、会写到界外，不学它乱。
+# 32 位少的一行是 Kind/Mixed/ScrollBar_AAA_get：32 位真 Windows 就答 0（滚动条 A 版来问给地址），和 64 位的答案不同
+ansiproc.c	ansiproc/windows-2025.tsv	310	-lgdi32
+ansiproc.c	small32/ansiproc.windows-2025.txt	298	-m32 -lgdi32
+ansitext.c	ansitext/windows-2025.tsv	364	-lgdi32
+ansitext.c	ansitext/windows-2025.tsv	363	-m32 -lgdi32
+ansidlg.c	ansidlg/windows-2025.tsv	13	-lcomctl32 -lgdi32
+ansidlg.c	small32/ansidlg.windows-2025.txt	13	-m32 -lcomctl32 -lgdi32
+ansinote.c	ansinote/windows-2025.tsv	216	-lcomctl32 -lgdi32
+ansinote.c	ansinote/windows-2025.tsv	216	-m32 -lcomctl32 -lgdi32
+# ansimap：带字的消息在 A 版和 W 版之间怎么换，一格一格的表在 ansimap/README.md。ansiold：老的 A 版程序踩过的坑
+ansimap.c	ansimap/windows-2025.tsv	264	-lgdi32
+ansimap.c	small32/ansimap.windows-2025.txt	260	-m32 -lgdi32
+ansiold.c	ansiold/windows-2025.tsv	295	-lcomctl32 -lgdi32
+ansiold.c	small32/ansiold.windows-2025.txt	295	-m32 -lcomctl32 -lgdi32
+# Lay/Edit_Wa1～3 也读过了字的结尾，换个路径、换份 dll 是 288 或 289，底取低的
+ansilayer.c	ansilayer/windows-2025.tsv	288	-lgdi32
+ansilayer.c	ansilayer/windows-2025.tsv	288	-m32 -lgdi32
+# procways：程序套子类的走法全表，哪一版问、装、叫，一格一行；对的格子一格也不许少，不一样的是哪几类写在 procways/known
+# 32 位那份有几格（装和叫不是同一版的）读过了字的结尾，对几格看那块内存里剩下什么：题放在长短不同的十二个路径下是 4824 到 4833（编辑框改过以后），底取最低的
+procways.c	procways/windows-2025.tsv	5570	-lgdi32
+procways.c	small32/procways.windows-2025.txt	4824	-m32 -lgdi32
+# procinner：控件和对话框自己在里头建的窗口算哪一版的，不一样的是哪几类写在 procinner/known
+procinner.c	procinner/windows-2025.tsv	376	-lgdi32 -lcomdlg32
+procinner.c	small32/procinner.windows-2025.txt	368	-m32 -lgdi32 -lcomdlg32
+# langtype 的答案哪些是问来的、哪些是照文档填的，写在题头；中、日、韩少的七行是一条消息里放两个字节还是分两条，也写在那里
+langtype.c	langtype/answers.tsv	170	lang=ru-RU -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	170	lang=el-GR -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	170	lang=pl-PL -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	170	lang=tr-TR -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	170	lang=th-TH -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	170	lang=ar-SA -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	170	lang=he-IL -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	170	lang=vi-VN -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	156	lang=zh-CN -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	156	lang=zh-TW -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	156	lang=ja-JP -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	156	lang=ko-KR -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	170	lang=ru-RU -m32 -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	170	lang=ar-SA -m32 -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	156	lang=zh-CN -m32 -lgdi32 -ladvapi32
+shapemarks.c	shapemarks/windows-2025.txt	66	-lusp10 -lgdi32
+shapemarks.c	shapemarks/windows-2025.txt	66	-m32 -lusp10 -lgdi32
+shaperoom.c	shaperoom/windows-2025.txt	341	-lusp10 -lgdi32
+shaperoom.c	shaperoom/windows-2025.txt	341	-m32 -lusp10 -lgdi32
+# edit/：编辑框、下拉框、列表框，两版公共控件各问一遍；剩下不一样的是哪几类写在 edit/known
+edit/around.c	edit/around.windows-2025.txt	651	-lgdi32
+edit/around.c	edit/around.windows-2025-32.txt	650	-m32 -lgdi32
+edit/break.c	edit/break.windows-2025.txt	144	-lgdi32
+edit/breakansi.c	edit/breakansi.windows-2025.txt	16	-lgdi32
+edit/breakansi.c	edit/breakansi.windows-2025.txt	16	-m32 -lgdi32
+edit/breakclass.c	edit/breakclass.windows-2025.txt	8	-lgdi32
+edit/breakproc.c	edit/breakproc.windows-2025.txt	316	-lgdi32
+edit/breakproc.c	edit/breakproc.windows-2025.txt	316	-m32 -lgdi32
+edit/breakwalk.c	edit/breakwalk.windows-2025.txt	70	-lgdi32
+edit/caret.c	edit/caret.windows-2025.txt	40	-lgdi32
+edit/changeseen.c	edit/changeseen.windows-2025.txt	138	-lgdi32
+edit/changeseen.c	edit/changeseen.windows-2025.txt	138	-m32 -lgdi32
+edit/comboheight.c	edit/comboheight.windows-2025.txt	12	-lgdi32
+edit/comboitem.c	edit/comboitem.windows-2025.txt	326	-lgdi32
+edit/comboitem.c	edit/comboitem.windows-2025.txt	326	-m32 -lgdi32
+edit/edges.c	edit/edges.windows-2025.txt	1056	-luser32
+edit/edges.c	edit/edges.windows-2025.txt	1056	-m32 -luser32
+edit/edgescreate.c	edit/edgescreate.windows-2025.txt	91	-luser32
+edit/edgesmessage.c	edit/edgesmessage.windows-2025.txt	150	-luser32
+edit/ends.c	edit/ends.windows-2025.txt	72	-lgdi32
+edit/full.c	edit/full.windows-2025.txt	714	-lgdi32
+edit/full.c	edit/full.windows-2025-32.txt	744	-m32 -lgdi32
+edit/hidden.c	edit/hidden.windows-2025.txt	16	-lgdi32
+edit/items.c	edit/items.windows-2025.txt	40	-lusp10 -lgdi32
+edit/limit.c	edit/limit.windows-2025.txt	504	-lgdi32
+edit/limit.c	edit/limit.windows-2025.txt	504	-m32 -lgdi32
+edit/lines.c	edit/lines.windows-2025.txt	943	-lgdi32
+edit/listcreate.c	edit/listcreate.windows-2025.txt	18	-lgdi32
+edit/margin.c	edit/margin.windows-2025.txt	282	-lgdi32
+edit/marginfont.c	edit/marginfont.windows-2025.txt	28	-lgdi32
+edit/marks.c	edit/marks.windows-2025.txt	97	-lgdi32 -lusp10
+edit/nested.c	edit/nested.windows-2025.txt	2302	-DPART=1 -lgdi32
+edit/nested.c	edit/nested.windows-2025.txt	2277	-DPART=2 -lgdi32
+edit/nested.c	edit/nested.windows-2025.txt	2310	-DPART=3 -lgdi32
+edit/nested.c	edit/nested.windows-2025.txt	2272	-DPART=4 -lgdi32
+edit/nested.c	edit/nested.windows-2025.txt	2302	-m32 -DPART=1 -lgdi32
+edit/nested.c	edit/nested.windows-2025.txt	2277	-m32 -DPART=2 -lgdi32
+edit/nested.c	edit/nested.windows-2025.txt	2310	-m32 -DPART=3 -lgdi32
+edit/nested.c	edit/nested.windows-2025.txt	2272	-m32 -DPART=4 -lgdi32
+edit/nestedanywhere.c	edit/nestedanywhere.expected.txt	40	-lgdi32
+edit/nestedanywhere.c	edit/nestedanywhere.expected.txt	40	-m32 -lgdi32
+edit/nestedrandom.c	edit/nestedrandom.windows-2025.txt	19	-lgdi32
+edit/nestedrandom.c	edit/nestedrandom.windows-2025-32.txt	42	-m32 -lgdi32
+edit/nestedrandom.c	edit/nestedrandom.windows-2025-32.txt	42	-lgdi32
+edit/pairs.c	edit/pairs.windows-2025.txt	237	-lusp10 -lgdi32
+edit/rect.c	edit/rect.windows-2025.txt	112	-lgdi32
+edit/rect.c	edit/rect.windows-2025.txt	112	-m32 -lgdi32
+edit/relayout.c	edit/relayout.windows-2025.txt	16	-lgdi32
+edit/relayout.c	edit/relayout.windows-2025.txt	16	-m32 -lgdi32
+edit/rings.c	edit/rings.windows-2025.txt	43	-lgdi32
+edit/scroll.c	edit/scroll.windows-2025.txt	16	-lgdi32
+edit/scroll.c	edit/scroll.windows-2025.txt	16	-m32 -lgdi32
+edit/scrollmargin.c	edit/scrollmargin.windows-2025.txt	30	-lgdi32
+edit/sequence.c	edit/sequence.windows-2025.txt	188	-lgdi32
+edit/sequence.c	edit/sequence.windows-2025-32.txt	191	-m32 -lgdi32
+edit/size.c	edit/size.windows-2025.txt	80	-lgdi32
+edit/size.c	edit/size.windows-2025.txt	80	-m32 -lgdi32
+edit/slash.c	edit/slash.windows-2025.txt	1472	-lgdi32
+edit/softbreaks.c	edit/softbreaks.windows-2025.txt	178	-lusp10 -lgdi32
+edit/top.c	edit/top.windows-2025.txt	1022	-lgdi32
+edit/top.c	edit/top.windows-2025.txt	1022	-m32 -lgdi32
+edit/undo.c	edit/undo.windows-2025.txt	64	-lgdi32
+edit/undo.c	edit/undo.windows-2025-32.txt	60	-m32 -lgdi32
+edit/unit.c	edit/unit.windows-2025.txt	12	-lgdi32
+edit/wrap.c	edit/wrap.windows-2025.txt	129	-lgdi32
+edit/wrap.c	edit/wrap.windows-2025.txt	129	-m32 -lgdi32
+subthread.c	subthread/windows-2025.txt	54	-lgdi32
+subthread.c	subthread/windows-2025.txt	54	-m32 -lgdi32

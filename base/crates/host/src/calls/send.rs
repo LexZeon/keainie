@@ -127,7 +127,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `seam_front_place`）
     pub(super) fn by_owner(&self, hwnd: u32, act: Act) -> Option<u32> {
         let owner = self.windows.with(u64::from(hwnd), |w| w.thread).filter(|&owner| owner != Self::thread_id())?;
-        let me = Self::thread_id();
+        // 替别的进程跑着的，请它做的是那边的线程；前台换走了的，那边自己收尾（[`Calls::on_anothers_window`]）
+        let abroad = abroad::asker();
+        let me = abroad.unwrap_or_else(Self::thread_id);
         let front = self.in_front(me);
         let foretold = self.foretold(hwnd, &act);
         let letter = Arc::new(Letter::asking(hwnd, act, me));
@@ -136,7 +138,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         for list in letter.take_bare() {
             let _ = self.paint_bare(&list);
         }
-        if front && !self.in_front(me) {
+        if front && abroad.is_none() && !self.in_front(me) {
             self.catch_up_activation(false);
         }
         Some(answer)
@@ -163,7 +165,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 不等答的一条，排进窗口那条线程的队列，自己的窗口也排着（InSendMessageEx 是 ISMEX_NOTIFY）
     pub(super) fn notify_later(&self, hwnd: u32, message: u32, wparam: u64, lparam: u64) {
-        let Some(owner) = self.window_thread()(hwnd) else { return };
+        let Some(owner) = self.windows.with(hwnd.into(), |w| w.thread) else { return };
         let letter = self.letter(hwnd, message, wparam, lparam, false, How::Notify, Self::thread_id());
         self.drop_off(owner, &Arc::new(letter));
     }
@@ -466,7 +468,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if !letter.start() {
                 return;
             }
-            Self::own_queue(&mut queues).begin(letter.clone());
+            self.own_queue(&mut queues).begin(letter.clone());
             letter.flags()
         };
         self.write_receive_flags(flags);

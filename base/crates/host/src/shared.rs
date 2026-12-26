@@ -22,6 +22,7 @@
 //! - **有名字的对象**（ADR 0288，[`named`]）：两个 BaseNamedObjects 里的事件、互斥体、信号量、section、程序建的目录和链接的名字和状态，几个进程共用。
 //! - **窗口句柄的段**（[`ranges`]）：窗口句柄整个桌面一份，每个进程一段一段地占。
 //! - **开着的文件、等着删的名字**（[`opens`]）：谁经哪个名字开着什么，哪些名字设了删除。
+//! - **合用的桌面**（[`desk`]）：前台窗口是哪个，每扇窗口别的进程常问的那几样。
 //!
 //! 打不开、文件不对：照以前那样只管这个进程自己的，`KEAINIE_BASE_VERBOSE` 时说一句。
 //! 一个用户同时开着的底座进程超过 512 个、槽满了时，多出来的进程的锁、section 别人看不到（记在 ADR 0244），也开不了窗口
@@ -32,15 +33,18 @@ use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
+mod desk;
+#[cfg(target_arch = "x86_64")]
+pub(crate) use desk::{Everyone, Neighbours};
 mod named;
 mod opens;
 mod ranges;
 mod turn;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use named::{sleep_on, wake_all, Named};
-#[cfg(test)]
-pub(crate) use opens::FULL;
 pub(crate) use opens::{Going, Mark, Moving, Proof};
+#[cfg(test)]
+pub(crate) use opens::{KEEP, ROOM_LEFT};
 #[cfg(target_arch = "x86_64")]
 pub(crate) use ranges::{claim as claim_windows, thread_ids};
 
@@ -72,11 +76,14 @@ const NAMED_AT: usize = ENTRY_AT + ENTRIES * ENTRY_WORDS * 8;
 const RANGES_AT: usize = NAMED_AT + named::HEADER + named::NAMED * named::RECORD_WORDS * 8;
 /// 开着的文件、等着删的名字（[`opens`]）
 const OPENS_AT: usize = RANGES_AT + ranges::ROOM;
-pub(crate) const SIZE: usize = OPENS_AT + opens::ROOM;
+/// 合用的桌面（[`desk`]）：在最后
+const DESK_AT: usize = OPENS_AT + opens::ROOM;
+pub(crate) const SIZE: usize = DESK_AT + desk::ROOM;
 /// 每个槽「写过哪几页」用几个 64 位的字
 const PAGE_WORDS: usize = 7;
 // 头 8 页，桶和文件记录是整页（32768 + 4096 × 64 + 16384 × (8 + 80) = 1736704 个字节，424 页），每个槽的页图放得下 424 页、放得进头里；
-// 有名字的对象接在后面（12288 + 1024 × 1192，301 页），再后面是窗口句柄的段（3 页）、线程号归谁（64 页）、开着的文件，都不记页图，新占到槽的人一项项看
+// 有名字的对象接在后面（12288 + 1024 × 1192，301 页），再后面是窗口句柄的段（3 页）、线程号归谁（64 页）、开着的文件、合用的桌面，都不记页图，
+// 新占到槽的人一项项看
 const _: () = assert!(
     NAMED_AT.is_multiple_of(4096)
         && NAMED_AT == 1_736_704
@@ -85,6 +92,7 @@ const _: () = assert!(
         && SIZE.is_multiple_of(4096)
         && RANGES_AT == 2_969_600
         && OPENS_AT == 3_244_032
+        && DESK_AT.is_multiple_of(4096)
 );
 
 /// OFD 锁用的字节，在文件尾以后（Mac 上文件尾以后照样能锁）：表锁一个，每个槽一个
@@ -157,6 +165,9 @@ pub(crate) struct Shared {
     stuck: AtomicU64,
     /// 动名字的锁各等过、没等到的是哪一次（字里写着的）：拿着的给人停住了，同一次不再等第二回
     waited: [AtomicU64; NAMES_BYTES as usize],
+    /// 每个槽的进程上一回问到还在是什么时候（[`desk`]）
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    seen: Box<[AtomicU64]>,
 }
 
 /// 拿着的「动名字」的锁（[`Shared::lock_names`]），丢掉就放：先放进程之间的，再放进程里的
@@ -177,15 +188,23 @@ impl Drop for Shared {
 }
 
 /// 表的样子改了就换文件名（第 2 版加了有名字的对象，ADR 0288；第 3 版槽从 128 个加到 512 个；
-/// 第 4 版多了目录、链接两种，旧的底座不认得；第 7 版加了开着的文件、等着删的名字、底座进程各锁一个字节，第 5、6 版只在开发时用过）。名字里带上有几页：改了样子忘了换版本号、
+/// 第 4 版多了目录、链接两种，旧的底座不认得；第 7 版加了开着的文件、等着删的名字、底座进程各锁一个字节，第 5、6 版只在开发时用过；
+/// 第 8 版加了合用的桌面，窗口句柄的段只记是谁的）。名字里带上有几页：改了样子忘了换版本号、
 /// 长短又变了的，也不会去开长短不对的旧表、悄悄只管自己（ADR 0288 开发时踩过）
 pub(crate) fn table_in(folder: &std::path::Path) -> std::path::PathBuf {
-    folder.join(format!("shared-table-7-{}", SIZE / 4096))
+    folder.join(format!("shared-table-8-{}", SIZE / 4096))
+}
+
+static SHARED: OnceLock<Option<Shared>> = OnceLock::new();
+
+/// 这个用户的那张表，已经打开了的；没用过的不打开
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+pub(crate) fn already_open() -> Option<&'static Shared> {
+    SHARED.get()?.as_ref()
 }
 
 /// 这个用户的那张表；第一次用的时候打开
 pub(crate) fn shared() -> Option<&'static Shared> {
-    static SHARED: OnceLock<Option<Shared>> = OnceLock::new();
     SHARED
         .get_or_init(|| {
             let folder = crate::base_folder_from(|name| std::env::var_os(name))?;
@@ -363,6 +382,7 @@ impl Shared {
             free: Mutex::new(Vec::new()),
             stuck: AtomicU64::new(0),
             waited: [const { AtomicU64::new(0) }; NAMES_BYTES as usize],
+            seen: (0..SLOTS).map(|_| AtomicU64::new(0)).collect(),
         })
     }
 
@@ -506,7 +526,12 @@ impl Shared {
         *self.slot.get_or_init(|| {
             let claim = || {
                 let slot = (0..SLOTS).find(|&s| ofd(self.raw(), SLOT_BYTE + s as i64, libc::F_WRLCK, false).is_ok())?;
+                // 一个人也不在的，前台、前台锁是上一回剩下的（被杀的、断电时来不及收）
+                if !held_elsewhere(self.raw(), SLOT_BYTE, SLOTS as i64, libc::F_WRLCK).unwrap_or(true) {
+                    self.desk().start_over();
+                }
                 self.forget(slot);
+                self.settle(slot);
                 self.sweep();
                 Some(slot)
             };
@@ -1019,15 +1044,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
-    /// 窗口句柄的段：两个进程占到的不一样，拿着句柄问得到是谁的；没了的人的段给别人时高 16 位换了，旧句柄不会指着新窗口
+    /// 窗口句柄的段：两个进程占到的不一样，拿着句柄问得到是谁的；没了的人的段给别人
     #[test]
     fn window_ranges_belong_to_one_process_at_a_time() {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
         let (path, a) = table("ranges");
         let b = Shared::open(&path).unwrap();
         let (first, second, third) = (a.claim_range().unwrap(), b.claim_range().unwrap(), a.claim_range().unwrap());
-        assert_eq!([first.block, second.block, third.block], [0, 1, 2]);
-        assert_eq!([first.uses, second.uses], [0, 0]);
+        assert_eq!([first, second, third], [0, 1, 2]);
         let me = Some(std::process::id());
         assert_eq!([0, 1, 2, 3].map(|block| a.range_owner(block)), [None, me, None, None]);
         assert_eq!([0, 1, 2, 3].map(|block| b.range_owner(block)), [me, None, me, None]);
@@ -1035,15 +1059,12 @@ mod tests {
         assert_eq!(a.range_owner(base_nt::window::BLOCKS), None);
         a.die();
         // a 的槽没人拿着了：它的头一段给下一个来占的
-        let again = b.claim_range().unwrap();
-        assert_eq!(again.block, 0);
-        assert_ne!(again.uses, first.uses);
+        assert_eq!(b.claim_range(), Some(0));
         // 占到 a 那个槽的新进程不会把 a 剩下的那段当成自己的
         let c = Shared::open(&path).unwrap();
         assert!(c.slot().is_some());
         assert_eq!([b.range_owner(2), c.range_owner(2)], [None, None]);
-        let last = c.claim_range().unwrap();
-        assert_eq!((last.block, last.uses == third.uses), (2, false));
+        assert_eq!(c.claim_range(), Some(2));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -1061,20 +1082,20 @@ mod tests {
     fn processes_beyond_the_first_hundreds_are_told_apart() {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
         let (path, first) = table("crowd");
-        assert_eq!(first.claim_range().map(|range| range.block), Some(0));
+        assert_eq!(first.claim_range(), Some(0));
         let (_some, _more) = (crowd(&path, 1..44), crowd(&path, 45..300));
         // 第 44、300 个槽加一以后低 8 位都是 0x2d：不能当成一个
         let (middle, late) = (Shared::open(&path).unwrap(), Shared::open(&path).unwrap());
-        assert_eq!(middle.claim_range().map(|range| range.block), Some(1));
+        assert_eq!(middle.claim_range(), Some(1));
         late.record_add(FILE, Kind::Section);
         late.hint_add(FILE);
         assert_eq!((middle.slot(), late.slot()), (Some(44), Some(300)));
         assert!(first.others_have(FILE, Kind::Section) && first.others_may_lock(FILE));
-        assert_eq!(late.claim_range().map(|range| range.block), Some(2));
+        assert_eq!(late.claim_range(), Some(2));
         let me = Some(std::process::id());
         assert_eq!([0, 1, 2].map(|block| middle.range_owner(block)), [me, None, me]);
         assert_eq!([0, 1, 2].map(|block| late.range_owner(block)), [me, me, None]);
-        // 它没了：东西都没了，段给下一个，句柄的高 16 位换了；第 44 个的还在
+        // 它没了：东西都没了，段给下一个；第 44 个的还在
         drop(late);
         assert!(!first.others_have(FILE, Kind::Section));
         let next = Shared::open(&path).unwrap();
@@ -1082,8 +1103,7 @@ mod tests {
         assert_eq!(next.slot(), Some(300));
         assert!(!first.others_may_lock(FILE));
         assert_eq!([1, 2].map(|block| first.range_owner(block)), [me, None]);
-        let again = next.claim_range().unwrap();
-        assert_eq!((again.block, again.uses != 0), (2, true));
+        assert_eq!(next.claim_range(), Some(2));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -1095,7 +1115,7 @@ mod tests {
         let _others = crowd(&path, 0..SLOTS);
         assert_eq!(ranges::claim_in(Some(&late)), None);
         assert_eq!(late.slot(), None);
-        assert_eq!([0, 1].map(|_| ranges::claim_in(None).map(|range| range.block)), [Some(0), Some(1)]);
+        assert_eq!([0, 1].map(|_| ranges::claim_in(None)), [Some(0), Some(1)]);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

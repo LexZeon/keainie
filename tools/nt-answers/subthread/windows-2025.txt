@@ -1,0 +1,54 @@
+5 bare set_new 0 error 1234
+5 bare get_new 0 0 error 1234
+5 bare set_again 0 error 1234
+5 bare get_old 0 0 error 1234
+5 bare remove_old 0 error 1234
+5 bare remove_none 0 error 1234
+5 bare def 0 bottom 0
+5 bare_after one 0 two 0 bottom 1 answer 77
+5 own one 0 two 1 bottom 1 answer 77
+5 other set_new 0 error 1234
+5 other get_new 0 0 error 1234
+5 other set_again 0 error 1234
+5 other get_old 1 4 error 1234
+5 other remove_old 1 error 1234
+5 other remove_none 0 error 1234
+5 other def 0 bottom 0
+5 other_after one 0 two 0 bottom 1 answer 77
+5 same set_new 1 error 1234
+5 same get_new 1 5 error 1234
+5 same set_again 1 error 1234
+5 same get_old 1 6 error 1234
+5 same remove_old 1 error 1234
+5 same remove_none 0 error 1234
+5 same def 0 bottom 0
+5 same_after one 1 two 0 bottom 1 answer 77
+5 busy lost 0
+5 busy_after one 0 two 1 bottom 1 answer 77
+6 bare set_new 0 error 1234
+6 bare get_new 0 0 error 1234
+6 bare set_again 0 error 1234
+6 bare get_old 0 0 error 1234
+6 bare remove_old 0 error 1234
+6 bare remove_none 0 error 1234
+6 bare def 0 bottom 0
+6 bare_after one 0 two 0 bottom 1 answer 77
+6 own one 0 two 1 bottom 1 answer 77
+6 other set_new 0 error 1234
+6 other get_new 0 0 error 1234
+6 other set_again 0 error 1234
+6 other get_old 1 4 error 1234
+6 other remove_old 1 error 1234
+6 other remove_none 0 error 1234
+6 other def 0 bottom 0
+6 other_after one 0 two 0 bottom 1 answer 77
+6 same set_new 1 error 1234
+6 same get_new 1 5 error 1234
+6 same set_again 1 error 1234
+6 same get_old 1 6 error 1234
+6 same remove_old 1 error 1234
+6 same remove_none 0 error 1234
+6 same def 0 bottom 0
+6 same_after one 1 two 0 bottom 1 answer 77
+6 busy lost 0
+6 busy_after one 0 two 1 bottom 1 answer 77

@@ -341,6 +341,8 @@ pub struct Run<'a> {
     pub bold: bool,
     /// 横着拉多少（lfWidth 给了的，1 是不拉）
     pub stretch: f64,
+    /// 往右挪几个像素
+    pub shift: f64,
     /// 字形是彩色的图片
     pub pictures: bool,
     /// 字形号、离字格左边几个像素
@@ -425,7 +427,10 @@ unsafe fn draw_on(
                 let points: Vec<Point> = run
                     .glyphs
                     .iter()
-                    .map(|g| Point { x: f64::from(g.1) + f64::from(shift) - f64::from(area.left), y: baseline })
+                    .map(|g| Point {
+                        x: f64::from(g.1) + run.shift + f64::from(shift) - f64::from(area.left),
+                        y: baseline,
+                    })
                     .collect();
                 (api.draw_glyphs)(font.0 as Ref, glyphs.as_ptr(), points.as_ptr(), glyphs.len(), context);
             }
@@ -523,6 +528,7 @@ mod tests {
             slant: false,
             bold: false,
             stretch: 1.0,
+            shift: 0.0,
             pictures: false,
             glyphs: &[(laid[0].1, 0)],
         };

@@ -10,10 +10,16 @@
 //! 前台在别的线程上时，激活自己的窗口能不能到前台：每条线程有一回，新线程的头一个窗口靠它到前台来；自己激活过就用掉了，
 //! 以后只换自己线程里的活动窗口，直到自己把前台让给别的线程（藏掉、销毁前台窗口，最小化不算）又有一回；别的线程把它换到前台、
 //! 拿走前台都不算。前台还不在这个程序的时候就碰过窗口、消息的线程没有这一回（[`Input::settle`]）
-//! （真 Windows 2025 的 `Window/out_first_*`、`out_back_*`、`seam_spent_*`；文档「SetForegroundWindow」的 Remarks 只说进程之间的限制）
+//! （真 Windows 2025 的 `Window/out_first_*`、`out_back_*`、`seam_spent_*`；文档「SetForegroundWindow」的 Remarks 只说进程之间的限制）。
+//!
+//! 前台在别的进程里的，看的是整个进程的那一回（[`Input::may_return`]，two/fore.c）：新进程有，哪条线程用掉的都是用掉（`late2`：再开一条
+//! 线程、开窗口也到不了前台），别的进程把它换到前台的不算（`use1`）；有了以后用户又按了键、鼠标键，给的是别的进程，就没了（文档
+//! 「AllowSetForegroundWindow」；`key3`、`key4`：新进程的头一个窗口开在后面）；用 SetForegroundWindow 把前台给了别的进程的没有了
+//! （`use4`、`use6`），用别的办法让出去的又有一回（`use2`、`use3`、`hide`）
 
+use crate::desk::Desk;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 /// 活动窗口、键盘焦点、抓着鼠标的窗口（文档「SetCapture」，ADR 0289）；0 是没有
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -78,7 +84,6 @@ struct Share {
 
 #[derive(Default)]
 struct State {
-    foreground: u32,
     /// 前台换到现在这个窗口以前在哪条线程上（可以就是这一条），不知道的是 0（[`Input::behind`]）
     came_from: u64,
     /// 先用到的线程在前面
@@ -87,8 +92,14 @@ struct State {
     links: BTreeMap<(u64, u64), u32>,
     /// 到前台来的那一回用掉了的线程（见模块说明）
     spent: BTreeSet<u64>,
+    /// 整个进程的那一回（[`Input::may_return`]）用掉了
+    returned: bool,
+    /// 有了那一回的时候，给别的进程的输入到了第几回（[`Desk::pressed_elsewhere`]）
+    pressed: u64,
     /// 有没有那一回已经定了的线程（[`Input::settle`]）
     settled: BTreeSet<u64>,
+    /// 当过前台、又离开了的线程（[`Input::was_in_front`]）
+    left_front: BTreeSet<u64>,
 }
 
 impl State {
@@ -133,6 +144,8 @@ impl State {
 #[derive(Default)]
 pub struct Input {
     state: Mutex<State>,
+    /// 前台窗口在这里，几个进程合用（[`crate::desk`]）
+    desk: OnceLock<Arc<Desk>>,
 }
 
 impl Input {
@@ -140,26 +153,38 @@ impl Input {
         Input::default()
     }
 
+    /// 和别的进程合用一块桌面。开头叫一次，还没有前台窗口的时候
+    pub fn share(&self, desk: Arc<Desk>) {
+        let pressed = desk.pressed_elsewhere(crate::process::this_id());
+        if self.desk.set(desk).is_ok() {
+            self.lock().pressed = pressed;
+        }
+    }
+
+    /// 合用的桌面
+    pub fn desk(&self) -> &Desk {
+        self.desk.get_or_init(Arc::default)
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// 前台窗口，没有是 0
+    /// 前台窗口，可以是别的进程的；没有是 0
     pub fn foreground(&self) -> u32 {
-        self.lock().foreground
+        self.desk().front()
     }
 
     /// 换前台窗口，答原来的
     pub fn set_foreground(&self, hwnd: u32) -> u32 {
-        std::mem::replace(&mut self.lock().foreground, hwnd)
+        self.desk().set_front(hwnd)
     }
 
-    /// 没有前台窗口的时候记成 `hwnd`；这时别的线程已经拿走了前台的不动，答 false
+    /// 没有前台窗口的时候记成 `hwnd`；这时别的线程、别的进程已经拿走了前台的不动，答 false
     pub fn take_foreground(&self, hwnd: u32) -> bool {
         let mut state = self.lock();
-        let free = state.foreground == 0;
+        let free = self.desk().change_front(0, hwnd);
         if free {
-            state.foreground = hwnd;
             state.came_from = 0;
         }
         free
@@ -185,6 +210,23 @@ impl Input {
         !self.lock().spent.contains(&thread)
     }
 
+    /// 前台在别的进程里，这个进程还能不能到前台来一回（见模块说明）
+    pub fn may_return(&self) -> bool {
+        let pressed = self.desk().pressed_elsewhere(crate::process::this_id());
+        let state = self.lock();
+        !state.returned && pressed <= state.pressed
+    }
+
+    /// 这个进程自己到前台来过了、用 SetForegroundWindow 把前台给了别的进程（`false`），用别的办法让出去了（`true`）
+    pub fn set_may_return(&self, may: bool) {
+        let pressed = self.desk().pressed_elsewhere(crate::process::this_id());
+        let mut state = self.lock();
+        state.returned = !may;
+        if may {
+            state.pressed = pressed;
+        }
+    }
+
     /// `thread` 自己激活了前台窗口（`false`），自己把前台让出去了（`true`）：到前台来的那一回用掉、又有了
     pub fn set_may_come_front(&self, thread: u64, may: bool) {
         let mut state = self.lock();
@@ -193,6 +235,16 @@ impl Input {
         } else {
             state.spent.insert(thread);
         }
+    }
+
+    /// 前台离开了 `thread` 这条线程
+    pub fn leaves_front(&self, thread: u64) {
+        self.lock().left_front.insert(thread);
+    }
+
+    /// `thread` 以前当过前台：锁着前台的进程自己没有窗口了，轮到它的也不给（[`Desk::keep_for_nobody`]）
+    pub fn was_in_front(&self, thread: u64) -> bool {
+        self.lock().left_front.contains(&thread)
     }
 
     /// 前台到这个程序来（`came`）、离开这个程序的时候，`threads` 是碰过窗口、消息的线程：来以前就碰过的没有到前台来的那一回，
@@ -296,9 +348,7 @@ impl Input {
         if lost.active == 0 {
             return None;
         }
-        if state.foreground == lost.active {
-            state.foreground = focus.active;
-        }
+        self.desk().change_front(lost.active, focus.active);
         Some(lost)
     }
 
@@ -322,6 +372,7 @@ impl Input {
         let mut state = self.lock();
         state.spent.remove(&thread);
         state.settled.remove(&thread);
+        state.left_front.remove(&thread);
         if state.came_from == thread {
             state.came_from = 0;
         }
@@ -333,13 +384,10 @@ impl Input {
     }
 
     /// 窗口没了：前台、活动（上一个也是）、焦点里是它的都清掉。答它这时是不是前台窗口：几条线程一起动时，只有清掉前台的那一回答 true，
-    /// 前台交给下一个也归它（宿主的 `front_left`）
+    /// 前台交给下一个也归它（宿主的 `front_left`）。锁着前台留在原处的（[`Desk::keep_front`]）不清前台、不交
     pub fn forget(&self, hwnd: u32) -> bool {
         let mut state = self.lock();
-        let front = state.foreground == hwnd && hwnd != 0;
-        if front {
-            state.foreground = 0;
-        }
+        let front = hwnd != 0 && !self.desk().is_kept(hwnd) && self.desk().change_front(hwnd, 0);
         for share in &mut state.shares {
             share.focus = share.focus.only(|h| h != hwnd);
             if share.previous == hwnd {
@@ -481,6 +529,28 @@ mod tests {
         assert_eq!(input.behind(), 0);
     }
 
+    /// 整个进程的那一回：用掉就没了，让出去又有；起来以后又按了键，给自己的不碍事，给别的进程的就没了，起来以前按的不算
+    #[test]
+    fn a_process_returns_to_the_front_once() {
+        let me = crate::process::this_id();
+        let desk = Arc::new(Desk::default());
+        desk.pressed(me + 4, me + 4, 1);
+        let input = Input::new();
+        input.share(desk.clone());
+        assert!(input.may_return());
+        input.set_may_return(false);
+        assert!(!input.may_return());
+        input.set_may_return(true);
+        desk.pressed(me, me, 2);
+        assert!(input.may_return());
+        desk.pressed(me + 4, me, 3);
+        assert!(!input.may_return());
+        desk.pressed(me, me, 4);
+        assert!(!input.may_return());
+        input.set_may_return(true);
+        assert!(input.may_return());
+    }
+
     /// 到前台来的那一回：新线程有，用掉就没了，让出去又有；线程没了，号给了新线程的从头算
     #[test]
     fn a_thread_comes_front_once() {
@@ -541,6 +611,16 @@ mod tests {
         assert_eq!(input.focus_changes(1), before + 4);
         assert!(input.unlink(1, 2, &owner));
         assert!(input.focus_changes(1) >= before + 4 && input.focus_changes(2) >= before + 4);
+    }
+
+    /// 前台离开过的线程才算当过，线程没了号又给了别人的不算
+    #[test]
+    fn a_thread_the_foreground_left_was_in_front() {
+        let input = Input::new();
+        input.leaves_front(1);
+        assert_eq!([1, 2].map(|thread| input.was_in_front(thread)), [true, false]);
+        input.forget_thread(1, &owner);
+        assert!(!input.was_in_front(1));
     }
 
     /// 两边都有活动窗口的：留后来那条线程的，不管谁在前台（`Window/out_link_both`、`out_link_behind`）
