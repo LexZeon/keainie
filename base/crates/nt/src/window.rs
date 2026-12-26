@@ -14,12 +14,13 @@
 //!
 //! 前台窗口、活动窗口、键盘焦点在 [`crate::attach`]。
 
+use crate::desk::{Card, Desk};
 use crate::metrics::{metric_for_dpi, new_program, system_metric, Rect, Screen};
 use crate::region::Region;
 use crate::shape::extent;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 
 mod edges;
 mod paint_order;
@@ -103,27 +104,25 @@ pub fn default_place(
 /// tools/nt-answers/chromium/deskparent.c 的 style_*）：
 /// - 不是子窗口的加 WS_CLIPSIBLINGS（重叠窗口 04CF0000，弹出窗口 84000000，子窗口 40000000 照给的；WS_CHILD、WS_POPUP 都给的
 ///   算弹出窗口，C4000000）；
-/// - WS_CHILD、WS_POPUP 都没给的是重叠窗口（文档「Window Styles」：WS_OVERLAPPED 就是 0，有标题栏和边框），加 WS_CAPTION；
-/// - 扩展样式见 [`edged`]，标题栏是补上的也算。
+/// - WS_CHILD、WS_POPUP 都没给的是重叠窗口（文档「Window Styles」：WS_OVERLAPPED 就是 0，有标题栏和边框），加 WS_CAPTION，
+///   总有 WS_EX_WINDOWEDGE（带着 WS_EX_STATICEDGE 的也有，考题 edit/edges.c 的 make_0_*）；
+/// - 别的扩展样式见 [`edged`]。
 pub fn created_styles(style: u32, ex_style: u32) -> (u32, u32) {
-    let style = match style & (WS_CHILD | WS_POPUP) {
-        WS_CHILD => style,
-        0 => style | WS_CLIPSIBLINGS | WS_CAPTION,
-        _ => style | WS_CLIPSIBLINGS,
-    };
-    (style, edged(style, ex_style))
+    match style & (WS_CHILD | WS_POPUP) {
+        WS_CHILD => (style, edged(style, ex_style)),
+        0 => (style | WS_CLIPSIBLINGS | WS_CAPTION, ex_style | WS_EX_WINDOWEDGE),
+        _ => (style | WS_CLIPSIBLINGS, edged(style, ex_style)),
+    }
 }
 
-/// 有对话框边框、能拖大小的边框（WS_DLGFRAME、WS_THICKFRAME、WS_EX_DLGMODALFRAME）的加 WS_EX_WINDOWEDGE（重叠窗口 100，
-/// 没边框的弹出窗口、子窗口照给的）。CREATESTRUCT 里的扩展样式也补这一位（`Window/cbt_create_top`），但只看程序给的样式：
-/// 样式给 0 的，CREATESTRUCT 里是 0，窗口上是 100（deskparent.c 的 style_0）
+/// WS_EX_WINDOWEDGE 不听程序的，照样式定（真 Windows 的考题 edit/edges.c，建窗口的 180 种、SetWindowLong 换样式的 792 种一种不差）：
+/// WS_EX_DLGMODALFRAME 的有；带对话框边框、能拖大小的边框（WS_DLGFRAME、WS_THICKFRAME）的，没有 WS_EX_STATICEDGE 才有；别的没有。
+/// CREATESTRUCT 里的扩展样式也这样，但只看程序给的样式：样式给 0 的，CREATESTRUCT 里是 0，窗口上是 100（deskparent.c 的
+/// style_0）。换了样式、扩展样式以后窗口存的也重新定，两条消息（WM_STYLECHANGING、WM_STYLECHANGED）里说的还是程序给的
 pub fn edged(style: u32, ex_style: u32) -> u32 {
-    let framed = style & (WS_DLGFRAME | WS_THICKFRAME) != 0 || ex_style & WS_EX_DLGMODALFRAME != 0;
-    if framed {
-        ex_style | WS_EX_WINDOWEDGE
-    } else {
-        ex_style
-    }
+    let raised = ex_style & WS_EX_DLGMODALFRAME != 0
+        || (ex_style & WS_EX_STATICEDGE == 0 && style & (WS_DLGFRAME | WS_THICKFRAME) != 0);
+    ex_style & !WS_EX_WINDOWEDGE | if raised { WS_EX_WINDOWEDGE } else { 0 }
 }
 
 /// SetWindowLong 改样式、扩展样式时真的存下的（ADR 0280）：`current` 是现在的，`new` 是窗口过程在 WM_STYLECHANGING 里认可的。
@@ -430,9 +429,18 @@ const DEEPEST: usize = 64;
 pub struct Window {
     /// 类的原子
     pub class: u16,
-    /// 窗口过程（注册类时给的）、类是不是 A 版注册的
+    /// 现在的窗口过程、它收不收 A 版的字、刚建时的是哪个（[`crate::winproc`]）
     pub procedure: u64,
-    pub ansi: bool,
+    pub takes_ansi: bool,
+    pub first: crate::winproc::Procedure,
+    /// 过程交进来时的地址，和它算哪一版（IsWindowUnicode 是不是答「不是」）；系统的类里两版来问都给地址的（[`crate::winproc`]）
+    pub address: u64,
+    pub shown_ansi: bool,
+    pub both_versions: bool,
+    /// 系统的滚动条，用 A 版的函数建的
+    pub scroll_ansi: bool,
+    /// 用 A 版的 CreateWindowEx 建的，或者是 A 版的多文档客户窗口里的子窗口
+    pub made_ansi: bool,
     pub style: u32,
     pub ex_style: u32,
     pub window: Rect,
@@ -617,6 +625,13 @@ impl Window {
         self.shape.is_some() || has_own_frame(self.style)
     }
 
+    /// 客户区外面有没有我们自己画的：边框、滚动条、菜单栏。平常的顶层窗口一样也没有，收到 WM_NCPAINT 不用先算边框是哪一圈
+    pub fn paints_outside(&self) -> bool {
+        // 子窗口的那一格是 ID，不是菜单
+        let menu = self.style & WS_CHILD == 0 && self.menu != 0;
+        menu || self.style & (WS_VSCROLL | WS_HSCROLL) != 0 || self.draws_frame()
+    }
+
     /// 顶层窗口的画面盖住哪一块（屏幕坐标，[`canvas_rect`]）。画面是程序交来的、有形状的盖住整个窗口
     pub fn canvas(&self) -> Rect {
         if self.layer.is_updated() || self.shape.is_some() {
@@ -718,31 +733,33 @@ pub const GW_CHILD: u32 = 5;
 pub const GW_ENABLEDPOPUP: u32 = 6;
 
 /// 窗口句柄整个桌面一份（tools/nt-answers/firefox/xwin.c 的 `handle_differs`：别的进程的窗口，低 16 位也不和自己的一样），
-/// 所以每个进程要多少窗口就一段一段地占：一段 [`BLOCK`] 个，谁占了哪段记在几个进程共用的表里（[`Range::owner`]）
+/// 所以每个进程要多少窗口就一段一段地占：一段 [`BLOCK`] 个，谁占了哪段记在几个进程共用的表里（[`Claim`]）
 pub const BLOCK: usize = 64;
 /// 一共几段（末尾不满一段的 48 个不用）
 pub const BLOCKS: usize = MOST / BLOCK;
 
-/// 占到的一段
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Range {
-    /// 第几段
-    pub block: usize,
-    /// 句柄的高 16 位从几往后数：以前占过这段的进程没了，它的旧句柄不会又指着新窗口
-    pub uses: u16,
-}
+/// 一个进程最多几段：再多的开不出来，剩下的留给别的进程（文档「User Objects」：每个进程一万个；真 Windows 2025 的 two/full.c
+/// 开到第 9999 扇为止，错误码 1158，别的进程照样开）
+const BLOCKS_EACH: usize = 10_000 / BLOCK;
 
-/// 再占一段：答 None 是满了
-pub type Claim = Box<dyn Fn() -> Option<Range> + Send + Sync>;
+/// 句柄的高 16 位从 1 数到这里再从头来：最高位留着不用，句柄当 32 位有符号数扩展时不会变成负的
+const USES: u16 = 0x3fff;
+
+/// 再占一段，答第几段；答 None 是满了
+pub type Claim = Box<dyn Fn() -> Option<usize> + Send + Sync>;
 
 /// 顶层窗口在 Z 序里的地方，越大越在上面（[`Windows::rank`]）：置顶的一层在上，同一层里看 Z 值
 pub type Rank = (bool, u64);
+
+/// 排次序用：Z 序里的地方，和是哪个窗口。两个进程同时摆，Z 值撞上了的看句柄，哪个进程排出来都一样
+type Place = (Rank, std::cmp::Reverse<u32>);
 
 /// 没了的活动窗口：下一个激活谁要看它的这几样（[`Windows::next_active`]），它可能已经不在表里了
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Left {
     pub hwnd: u32,
     pub owner: u32,
+    pub desktop: u64,
     pub rank: Rank,
 }
 
@@ -766,10 +783,94 @@ pub struct Seen {
     pub dialog: bool,
 }
 
+/// 表里的格子，和哪些格子上有窗口：格子一段 [`BLOCK`] 个地要来，平常大半空着，从头到尾看一遍（排 Z 序、找弹窗，
+/// 换一次前台要看好几遍）只看有窗口的
+#[derive(Default)]
+struct Slots {
+    all: Vec<Slot>,
+    /// 第几格上有窗口，一位一格
+    live: Vec<u64>,
+    /// 没有父窗口的（顶层窗口、消息窗口）在表里的第几个，次序不定；和 [`Slot::kids`] 一起改
+    tops: Vec<u32>,
+}
+
+impl Slots {
+    /// 第 `at` 格放进窗口了、空出来了
+    fn mark(&mut self, at: usize, live: bool) {
+        if self.live.len() <= at / 64 {
+            self.live.resize(self.all.len().div_ceil(64), 0);
+        }
+        let bit = 1 << (at % 64);
+        if live {
+            self.live[at / 64] |= bit;
+        } else {
+            self.live[at / 64] &= !bit;
+        }
+    }
+
+    /// 有窗口的格子，从头起
+    #[inline]
+    fn live(&self) -> impl Iterator<Item = (&Slot, &Window)> {
+        self.live
+            .iter()
+            .enumerate()
+            .flat_map(move |(i, &word)| {
+                let mut left = word;
+                std::iter::from_fn(move || {
+                    let at = left.trailing_zeros() as usize;
+                    left &= left.wrapping_sub(1);
+                    (at < 64).then_some(i * 64 + at)
+                })
+            })
+            .filter_map(|at| {
+                let slot = self.all.get(at)?;
+                Some((slot, slot.window.as_ref()?))
+            })
+    }
+
+    /// `parent` 的下一层（0 是没有父窗口的），次序不定。照单子走，别的窗口开着多少都不碰：顶层窗口之间走一步，不该跟着子窗口的
+    /// 多少变慢
+    #[inline]
+    fn level(&self, parent: u32) -> impl Iterator<Item = (&Slot, &Window)> {
+        let (list, gone) = match Windows::find(self, parent.into()) {
+            _ if parent == 0 => (&self.tops[..], false),
+            Some(up) => (&self.all[up].kids[..], false),
+            // 父窗口没了、自己还在的（正一个个销毁）
+            None => (&[][..], true),
+        };
+        let left = gone.then(|| self.live().filter(move |(_, w)| w.parent == parent));
+        let listed = list.iter().filter_map(|&at| {
+            let slot = &self.all[at as usize];
+            Some((slot, slot.window.as_ref()?))
+        });
+        listed.chain(left.into_iter().flatten())
+    }
+
+    /// 头一个空着的格子
+    fn free(&self) -> Option<usize> {
+        let full = self.live.iter().take_while(|&&word| word == u64::MAX).count();
+        let at = full * 64 + self.live.get(full).map_or(0, |word| word.trailing_ones() as usize);
+        (at < self.all.len()).then_some(at)
+    }
+}
+
+impl std::ops::Deref for Slots {
+    type Target = [Slot];
+    fn deref(&self) -> &[Slot] {
+        &self.all
+    }
+}
+
+impl std::ops::DerefMut for Slots {
+    fn deref_mut(&mut self) -> &mut [Slot] {
+        &mut self.all
+    }
+}
+
 /// 窗口表
 #[derive(Default)]
 pub struct Windows {
-    slots: Mutex<Vec<Slot>>,
+    slots: Mutex<Slots>,
     /// 激活过几回
     activations: AtomicU64,
     /// 收起过看得见的顶层窗口的线程，各收过几回（[`Windows::on_screen`]）；最近一回是什么时候
@@ -777,12 +878,136 @@ pub struct Windows {
     /// 有过顶层窗口，看得见看不见都算（[`Windows::had_any`]）
     had: AtomicBool,
     /// 开出头一个顶层窗口时叫一声，见 [`Windows::on_first`]
-    first: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
+    first: OnceLock<Box<dyn Fn() + Send + Sync>>,
     /// 向谁要段；没有的（测试）就是整个桌面只有这一张表，一段接一段
-    claim: std::sync::OnceLock<Claim>,
+    claim: OnceLock<Claim>,
+    /// 几个进程合用的桌面（[`crate::desk`]）：Z 值从那里发，窗口的样子写在牌上给别的进程看
+    desk: OnceLock<Arc<Desk>>,
+    /// 别的进程占着哪些段；没有的（测试）就是没有别的进程
+    others: OnceLock<Box<dyn Others>>,
+    /// 上回看来的别的进程的窗口（[`Windows::abroad`]）
+    abroad: Mutex<Abroad>,
+    /// 段换到第几回人（加一）的时候，一扇别的进程的窗口也没有；还是这一回的就只看自己的表
+    alone: AtomicU64,
 }
 
-fn index_of(handle: u64) -> Option<usize> {
+/// 别的进程的窗口，上回看来的
+#[derive(Default)]
+struct Abroad {
+    /// 段换到第几回人（加一）时问的，0 是没问过
+    asked: u64,
+    /// 别的活着的进程占着的段
+    blocks: Vec<Glance>,
+}
+
+/// 上回看来的一段
+struct Glance {
+    block: usize,
+    /// 牌写到第几回时看的（[`Desk::times`]），None 是还没看过
+    times: Option<u64>,
+    cards: Vec<Card>,
+}
+
+/// 别的活着的进程占着哪些段
+pub trait Others: Send + Sync {
+    /// 段换过几回人（占下、收回都算）：没变的，上回问的 [`Others::blocks`] 还算数，只是占着的进程可能没了
+    fn changes(&self) -> u64;
+    /// 它们占着哪些段
+    fn blocks(&self) -> Vec<usize>;
+    /// 第 `block` 段是不是它们哪一个占着
+    fn hold(&self, block: usize) -> bool;
+}
+
+/// [`Windows::with`] 给的窗口，和有没有拿去改：只看不改的不用重写牌（[`Windows::show`]）
+pub struct Held<'a>(&'a mut Window, Change);
+
+/// 拿去改了什么
+#[derive(PartialEq)]
+enum Change {
+    Nothing,
+    /// 只有程序自己放的一格
+    UserData,
+    Any,
+}
+
+impl std::ops::Deref for Held<'_> {
+    type Target = Window;
+    fn deref(&self) -> &Window {
+        self.0
+    }
+}
+
+impl Held<'_> {
+    /// 拿去改牌上没有的（窗口多出来的字节、还有哪些要画、上回摆的样子）：改了也不用重写牌
+    pub fn off_card(&mut self) -> &mut Window {
+        self.0
+    }
+
+    /// 换程序自己放的一格（GWLP_USERDATA），答原来的：牌上只重写这一个字
+    pub fn set_user_data(&mut self, value: u64) -> u64 {
+        if self.1 == Change::Nothing {
+            self.1 = Change::UserData;
+        }
+        std::mem::replace(&mut self.0.user_data, value)
+    }
+}
+
+impl std::ops::DerefMut for Held<'_> {
+    fn deref_mut(&mut self) -> &mut Window {
+        self.1 = Change::Any;
+        self.0
+    }
+}
+
+impl Glance {
+    /// 又看见第 `block` 段：上回看过它的接着用（换没换过主人，牌写到第几回都接着往下数）
+    fn again(block: usize, old: &mut Vec<Glance>) -> Glance {
+        match old.iter().position(|seen| seen.block == block) {
+            Some(at) => old.swap_remove(at),
+            None => Glance { block, times: None, cards: Vec::new() },
+        }
+    }
+
+    /// 这一段现在的牌。先看写到第几回再看牌：看的时候又写了的，下一回再看一遍
+    fn look(&mut self, desk: &Desk) -> &[Card] {
+        let times = Some(desk.times(self.block));
+        if self.times != times {
+            let all = self.block * BLOCK..(self.block + 1) * BLOCK;
+            self.cards.clear();
+            self.cards.extend(all.filter_map(|index| desk.look(index)));
+            self.times = times;
+        }
+        &self.cards
+    }
+}
+
+impl Slot {
+    /// 写给别的进程看的牌
+    #[inline]
+    fn card(&self) -> Card {
+        let Some(w) = self.window.as_ref() else { return Card::default() };
+        Card {
+            hwnd: self.handle(),
+            thread: w.thread as u32,
+            style: w.style,
+            ex_style: w.ex_style,
+            window: w.window,
+            client: w.client,
+            parent: w.parent,
+            owner: w.owner,
+            z: self.z,
+            desktop: w.desktop,
+            menu: w.menu,
+            user_data: w.user_data,
+            instance: w.instance,
+            last_popup: w.last_popup,
+            message: w.message,
+            ansi: w.shown_ansi,
+        }
+    }
+}
+
+pub(crate) fn index_of(handle: u64) -> Option<usize> {
     let low = (handle & 0xffff) as usize;
     (low >= 0x20 && low.is_multiple_of(2)).then(|| (low - 0x20) / 2)
 }
@@ -793,6 +1018,148 @@ pub fn block_of(handle: u64) -> Option<usize> {
 }
 
 impl Windows {
+    /// 和别的进程合用一块桌面。开头叫一次，还没有窗口的时候
+    pub fn share(&self, desk: Arc<Desk>, others: Box<dyn Others>) {
+        let _ = self.desk.set(desk);
+        let _ = self.others.set(others);
+    }
+
+    fn desk(&self) -> &Desk {
+        self.desk.get_or_init(Arc::default)
+    }
+
+    /// 这一格的牌照现在的样子重写。拿着窗口表的锁叫：写牌的一回只有一个
+    fn show(&self, slot: &Slot) {
+        let desk = self.desk();
+        if desk.has_cards() {
+            desk.show(slot.index, slot.card());
+        }
+    }
+
+    /// 句柄 `handle` 在这个进程占着的段里（不看那里有没有窗口）
+    pub fn has_block(&self, handle: u64) -> bool {
+        let Some(block) = block_of(handle) else { return false };
+        let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        slots.chunks(BLOCK).any(|range| range[0].index / BLOCK == block)
+    }
+
+    /// 别的进程的窗口 `handle` 的牌；这个进程自己的、没有的、那个进程已经没了的答 None
+    pub fn card(&self, handle: u64) -> Option<Card> {
+        self.others.get().filter(|others| block_of(handle).is_some_and(|block| others.hold(block)))?;
+        self.last_seen(handle)
+    }
+
+    /// 句柄 `handle` 的牌，不管它的进程还在不在
+    pub fn last_seen(&self, handle: u64) -> Option<Card> {
+        self.desk().look(index_of(handle)?).filter(|card| card.hwnd == handle as u32)
+    }
+
+    /// 看窗口 `handle` 从哪张窗口表上看都一样的那几样，别的进程的也看得到（[`Card`]）；不在答 None
+    #[inline]
+    pub fn see<R>(&self, handle: u64, f: impl FnOnce(&Card) -> R) -> Option<R> {
+        {
+            let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(at) = Windows::find(&slots, handle) {
+                return Some(f(&slots[at].card()));
+            }
+        }
+        self.card(handle).map(|card| f(&card))
+    }
+
+    /// 同 [`Windows::see`]，整张给
+    pub fn peek(&self, handle: u64) -> Option<Card> {
+        self.see(handle, |card| *card)
+    }
+
+    /// 往上找到顶层窗口，同 [`Windows::top_level`]，别的进程的也找得到
+    pub fn root(&self, handle: u64) -> Option<u32> {
+        let mut card = self.peek(handle)?;
+        for _ in 0..DEEPEST {
+            match card.parent {
+                0 => return Some(card.hwnd),
+                parent => card = self.peek(parent.into())?,
+            }
+        }
+        None
+    }
+
+    /// 照 `keep` 挑出来的窗口在 Z 序里的地方，一个个给 `f`，别的进程的也在里面，次序不定。只要一个父窗口的子窗口的，`under` 给它
+    /// （不是的给 0）：它是这个进程的，子窗口就都是（SetParent、CreateWindow 不收别的进程的窗口），只看它们，别的进程开着多少都不碰。
+    /// 这个进程自己的不整张抄牌，`f`、`keep` 里不要再碰窗口表
+    #[inline]
+    fn places(&self, under: u32, keep: impl Fn(&Card) -> bool, mut f: impl FnMut(Place)) {
+        let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(up) = Windows::find(&slots, under.into()) {
+            return Windows::kids(&slots, up).for_each(|(slot, _)| f((slot.rank(), std::cmp::Reverse(slot.handle()))));
+        }
+        slots.level(under).for_each(|(slot, _)| {
+            let card = slot.card();
+            if keep(&card) {
+                f((card.rank(), std::cmp::Reverse(card.hwnd)));
+            }
+        });
+        drop(slots);
+        self.abroad(|card| {
+            if keep(card) {
+                f((card.rank(), std::cmp::Reverse(card.hwnd)));
+            }
+        });
+    }
+
+    /// 别的进程的窗口一扇扇给 `f`，次序不定。常问（EnumWindows、GetWindow、换前台），所以不每回都看牌：段没换过人、那一段的牌
+    /// 没写过的，用上回看来的；没有别的进程的，看两个数就回来。`f` 里不要再碰窗口表
+    fn abroad(&self, mut f: impl FnMut(&Card)) {
+        let Some(others) = self.others.get() else { return };
+        // 先记换到第几回再问：问的时候又换了的，下一回再问一遍
+        let changes = others.changes() + 1;
+        if self.alone.load(Ordering::Relaxed) == changes {
+            return;
+        }
+        let mut seen = self.abroad.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if seen.asked != changes {
+            let mut old = std::mem::take(&mut seen.blocks);
+            seen.blocks = others.blocks().into_iter().map(|block| Glance::again(block, &mut old)).collect();
+            seen.asked = changes;
+        }
+        // 进程没了的不算：它的段再有人占，段就换了一回人，那时再问
+        seen.blocks.retain(|seen| others.hold(seen.block));
+        if seen.blocks.is_empty() {
+            self.alone.store(changes, Ordering::Relaxed);
+        }
+        for block in &mut seen.blocks {
+            block.look(self.desk()).iter().for_each(&mut f);
+        }
+    }
+
+    /// `under` 的下一层（0 是顶层窗口、消息窗口）里照 `keep` 挑出来的，别的进程的也在里面，按 Z 序从上往下，连它们在 Z 序里的地方
+    fn ranked_everywhere(&self, under: u32, keep: impl Fn(&Card) -> bool) -> Vec<(Rank, u32)> {
+        let mut found = Vec::new();
+        self.places(under, keep, |place| found.push(place));
+        found.sort_unstable_by_key(|&place| std::cmp::Reverse(place));
+        found.into_iter().map(|(rank, hwnd)| (rank, hwnd.0)).collect()
+    }
+
+    /// 顶层窗口、消息窗口里照 `keep` 挑出来的，几个进程的一起，按 Z 序从上往下
+    pub fn everywhere(&self, keep: impl Fn(&Card) -> bool) -> Vec<u32> {
+        self.ranked_everywhere(0, keep).into_iter().map(|(_, hwnd)| hwnd).collect()
+    }
+
+    /// `desktop` 这个桌面上的顶层窗口，几个进程的一起，按 Z 序从上往下（消息窗口不算）
+    pub fn everywhere_on(&self, desktop: u64) -> Vec<u32> {
+        self.everywhere(|w| w.parent == 0 && !w.message && w.desktop == desktop)
+    }
+
+    /// 别的进程的窗口里照 `keep` 挑出来的，次序不定
+    fn cards(&self, keep: impl Fn(&Card) -> bool) -> Vec<Card> {
+        let mut found = Vec::new();
+        self.abroad(|card| {
+            if keep(card) {
+                found.push(*card);
+            }
+        });
+        found
+    }
+
     pub fn new() -> Windows {
         Windows::default()
     }
@@ -808,18 +1175,24 @@ impl Windows {
     }
 
     /// 要一段新的，接在 `slots` 后面
-    fn grow(&self, slots: &mut Vec<Slot>) -> Option<()> {
-        let range = match self.claim.get() {
-            Some(claim) => claim()?,
-            None => Range { block: slots.len() / BLOCK, uses: 0 },
-        };
-        if range.block >= BLOCKS {
+    fn grow(&self, slots: &mut Slots) -> Option<()> {
+        if slots.len() >= BLOCKS_EACH * BLOCK {
             return None;
         }
-        let first = range.block * BLOCK;
-        slots.extend((first..first + BLOCK).map(|index| Slot {
+        let block = match self.claim.get() {
+            Some(claim) => claim()?,
+            None => slots.len() / BLOCK,
+        };
+        if block >= BLOCKS {
+            return None;
+        }
+        // 占着它的上一个进程可能没来得及收
+        let desk = self.desk();
+        desk.clear_block(block);
+        let first = block * BLOCK;
+        slots.all.extend((first..first + BLOCK).map(|index| Slot {
             index,
-            uses: range.uses,
+            uses: desk.used(index),
             window: None,
             z: 0,
             kids: Vec::new(),
@@ -833,78 +1206,74 @@ impl Windows {
     pub fn add(&self, window: Window) -> Option<u32> {
         let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let z = if window.parent == 0 {
-            slots
-                .iter()
-                .filter(|slot| slot.window.as_ref().is_some_and(|w| w.parent == 0))
-                .map(|slot| slot.z)
-                .max()
-                .unwrap_or(0)
-                + 1
+            self.desk().rise()
         } else {
-            let sibling = |slot: &&Slot| slot.window.as_ref().is_some_and(|w| w.parent == window.parent);
-            slots.iter().filter(sibling).map(|slot| slot.z).min().unwrap_or(CHILD_Z) - 1
+            slots.level(window.parent).map(|(slot, _)| slot.z).min().unwrap_or(CHILD_Z) - 1
         };
-        if slots.iter().all(|slot| slot.window.is_some()) {
-            self.grow(&mut slots)?;
-        }
-        let at = slots.iter().position(|slot| slot.window.is_none())?;
+        let at = match slots.free() {
+            Some(at) => at,
+            None => {
+                self.grow(&mut slots)?;
+                slots.free()?
+            }
+        };
+        slots.mark(at, true);
         let parent = window.parent;
         if window.is_top() && !self.had.swap(true, Ordering::Relaxed) {
             self.first.get().inspect(|tell| tell());
         }
         let slot = &mut slots[at];
-        slot.uses = slot.uses.wrapping_add(1).max(1);
+        slot.uses = slot.uses % USES + 1;
         slot.window = Some(window);
         slot.z = z;
         // 上一个窗口比它的子窗口先没的，还留着
         slot.kids.clear();
         let hwnd = slot.handle();
+        self.show(slot);
         Windows::link(&mut slots, parent, at);
         Some(hwnd)
     }
 
     /// 表里第 `at` 个成了 `parent` 的子窗口
-    fn link(slots: &mut [Slot], parent: u32, at: usize) {
-        if let Some(up) = Windows::find(slots, parent.into()) {
+    fn link(slots: &mut Slots, parent: u32, at: usize) {
+        if parent == 0 {
+            slots.tops.push(at as u32);
+        } else if let Some(up) = Windows::find(slots, parent.into()) {
             slots[up].kids.push(at as u32);
         }
     }
 
     /// 表里第 `at` 个不再是 `parent` 的子窗口了
-    fn unlink(slots: &mut [Slot], parent: u32, at: usize) {
-        if let Some(up) = Windows::find(slots, parent.into()) {
+    fn unlink(slots: &mut Slots, parent: u32, at: usize) {
+        if parent == 0 {
+            slots.tops.retain(|&top| top as usize != at);
+        } else if let Some(up) = Windows::find(slots, parent.into()) {
             slots[up].kids.retain(|&kid| kid as usize != at);
         }
     }
 
-    /// `parent` 看得见的子窗口，Z 值从 `floor` 起
-    fn seen_kids(slots: &[Slot], parent: u32, floor: u64) -> impl Iterator<Item = (&Slot, &Window)> {
-        let kids = Windows::find(slots, parent.into()).map_or(&[][..], |up| &slots[up].kids);
-        kids.iter().filter_map(move |&at| {
+    /// 表里第 `up` 个的子窗口，次序不定
+    fn kids(slots: &[Slot], up: usize) -> impl Iterator<Item = (&Slot, &Window)> {
+        slots[up].kids.iter().filter_map(|&at| {
             let slot = &slots[at as usize];
-            let w = slot.window.as_ref()?;
-            (slot.z >= floor && w.style & WS_VISIBLE != 0).then_some((slot, w))
+            Some((slot, slot.window.as_ref()?))
         })
     }
 
-    /// 顶层窗口里最上面的 Z 值，一个也没有答 0
-    fn highest(slots: &[Slot]) -> u64 {
-        slots
-            .iter()
-            .filter(|slot| slot.window.as_ref().is_some_and(|w| w.parent == 0))
-            .map(|slot| slot.z)
-            .max()
-            .unwrap_or(0)
+    /// `parent` 看得见的子窗口，Z 值从 `floor` 起
+    fn seen_kids(slots: &[Slot], parent: u32, floor: u64) -> impl Iterator<Item = (&Slot, &Window)> {
+        let kids = Windows::find(slots, parent.into()).map(|up| Windows::kids(slots, up));
+        kids.into_iter().flatten().filter(move |(slot, w)| slot.z >= floor && w.style & WS_VISIBLE != 0)
     }
 
     /// `thread` 这条线程的顶层窗口，按 Z 序从上往下（WM_ACTIVATEAPP 发给它们，ADR 0273）；消息窗口不算
     pub fn top_levels(&self, thread: u64) -> Vec<u32> {
-        self.listed(|w| w.parent == 0 && !w.message && w.thread == thread)
+        self.listed_tops(|w| !w.message && w.thread == thread)
     }
 
     /// 桌面上的顶层窗口（消息窗口不算），按 Z 序从上往下；给了线程只要它的（EnumWindows、EnumThreadWindows，ADR 0286）
     pub fn desktop_children(&self, thread: Option<u64>) -> Vec<u32> {
-        self.listed(|w| w.parent == 0 && !w.message && thread.is_none_or(|t| w.thread == t))
+        self.listed_tops(|w| !w.message && thread.is_none_or(|t| w.thread == t))
     }
 
     /// 这条线程建的所有窗口（顶层的、消息窗口、别的线程窗口里的子窗口都算）
@@ -914,12 +1283,12 @@ impl Windows {
 
     /// 同上，只要 `desktop` 这个桌面上的（`find_from_there`、`windows_there`）
     pub fn on_desktop(&self, desktop: u64) -> Vec<u32> {
-        self.listed(|w| w.parent == 0 && !w.message && w.desktop == desktop)
+        self.listed_tops(|w| !w.message && w.desktop == desktop)
     }
 
     /// `desktop` 上的消息窗口，按 Z 序从上往下（FindWindowEx(HWND_MESSAGE, ...)）
     pub fn message_windows(&self, desktop: u64) -> Vec<u32> {
-        self.listed(|w| w.parent == 0 && w.message && w.desktop == desktop)
+        self.listed_tops(|w| w.message && w.desktop == desktop)
     }
 
     /// 线程 `thread` 有没有窗口
@@ -928,8 +1297,19 @@ impl Windows {
     }
 
     /// `parent` 下面所有的子孙，先序：一个子窗口、它的子孙、下一个子窗口（真 Windows 的 `Window/enum_child`）；给了线程只要它的
+    /// 别的进程的窗口也答
     pub fn descendants(&self, parent: u32, thread: Option<u64>) -> Vec<u32> {
         let mut out = Vec::new();
+        if self.full(parent.into()).is_none() {
+            let mut kids = self.cards(|w| w.parent != 0);
+            kids.sort_by_key(|w| std::cmp::Reverse(w.z));
+            Windows::below(&kids, parent, DEEPEST, &mut |w| {
+                if thread.is_none_or(|t| u64::from(w.thread) == t) {
+                    out.push(w.hwnd);
+                }
+            });
+            return out;
+        }
         for child in self.children(parent) {
             if self.with(u64::from(child), |w| thread.is_none_or(|t| w.thread == t)) == Some(true) {
                 out.push(child);
@@ -939,58 +1319,76 @@ impl Windows {
         out
     }
 
-    /// 和它同一层的（顶层窗口、消息窗口、同一个父窗口的子窗口），按 Z 序从上往下，连它自己
+    /// `kids` 里 `parent` 的子孙，先序，一个个给 `f`；最多 `deep` 层
+    fn below(kids: &[Card], parent: u32, deep: usize, f: &mut impl FnMut(&Card)) {
+        for kid in kids.iter().filter(|kid| deep > 0 && kid.parent == parent) {
+            f(kid);
+            Windows::below(kids, kid.hwnd, deep - 1, f);
+        }
+    }
+
+    /// 和它同一层的（顶层窗口、消息窗口、同一个父窗口的子窗口），按 Z 序从上往下，连它自己，别的进程的也在里面
     pub fn siblings(&self, handle: u64) -> Vec<u32> {
-        let place = self.with(handle, |w| (w.parent, w.message, w.desktop));
-        let Some((parent, message, desktop)) = place else { return Vec::new() };
-        match parent {
-            0 if message => self.message_windows(desktop),
-            0 => self.on_desktop(desktop),
-            _ => self.children(parent),
+        match self.see(handle, |w| (w.parent, Windows::beside(w))) {
+            None => Vec::new(),
+            Some((parent, _)) if self.full(parent.into()).is_some() => self.children(parent),
+            Some((parent, beside)) => {
+                self.ranked_everywhere(parent, beside).into_iter().map(|(_, hwnd)| hwnd).collect()
+            }
         }
     }
 
-    /// 和 [`Windows::siblings`] 同一层里最上面的、最下面的、紧挨在下面的、上面的（GW_HWNDFIRST 到 GW_HWNDPREV）：扫一趟就够，不用排
-    fn beside(&self, handle: u64, relation: u32) -> Option<u32> {
-        let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mine = &slots[Windows::find(&slots, handle)?];
-        let (me, mine) = (mine.window.as_ref()?, mine.rank());
-        let mut best: Option<(Rank, u32)> = None;
-        for slot in slots.iter() {
-            let Some(w) = &slot.window else { continue };
-            if w.parent != me.parent || w.parent == 0 && (w.message, w.desktop) != (me.message, me.desktop) {
-                continue;
-            }
-            let rank = slot.rank();
-            let (fits, upper) = match relation {
-                GW_HWNDFIRST => (true, true),
-                GW_HWNDNEXT => (rank < mine, true),
-                GW_HWNDPREV => (rank > mine, false),
-                _ => (true, false),
-            };
-            if fits && best.is_none_or(|(so_far, _)| if upper { rank > so_far } else { rank < so_far }) {
-                best = Some((rank, slot.handle()));
-            }
-        }
-        best.map(|(_, hwnd)| hwnd)
+    /// 是不是和 `me` 同一层的
+    #[inline]
+    fn beside(me: &Card) -> impl Fn(&Card) -> bool {
+        let (parent, message, desktop) = (me.parent, me.message, me.desktop);
+        move |w| w.parent == parent && (parent != 0 || w.message == message && w.desktop == desktop)
     }
 
-    /// GetWindow（文档「GetWindow」，真 Windows 的 `Window/get_window`）：没有的答 0；关系不认识的答 None
+    /// GetWindow（文档「GetWindow」，真 Windows 的 `Window/get_window`）：没有的答 0；关系不认识的答 None。别的进程的窗口也答
     pub fn relative(&self, handle: u64, relation: u32) -> Option<u32> {
-        let me = self.full(handle)?;
-        Some(match relation {
-            GW_HWNDFIRST..=GW_HWNDPREV => self.beside(handle, relation).unwrap_or(0),
-            GW_OWNER => self.with(handle, |w| if w.parent == 0 { w.owner } else { 0 }).unwrap_or(0),
-            GW_CHILD => self.children(me).first().copied().unwrap_or(0),
-            GW_ENABLEDPOPUP => self
-                .owned(me)
-                .into_iter()
-                .find(|&h| {
-                    self.with(u64::from(h), |w| w.style & (WS_VISIBLE | WS_DISABLED) == WS_VISIBLE) == Some(true)
-                })
-                .unwrap_or(me),
-            _ => return None,
-        })
+        type Better = fn(&Place, &Place) -> bool;
+        let (me, parent, owner, at, beside) = self.see(handle, |w| {
+            let owner = if w.parent == 0 { w.owner } else { 0 };
+            (w.hwnd, w.parent, owner, (w.rank(), std::cmp::Reverse(w.hwnd)), Windows::beside(w))
+        })?;
+        // 从头到尾看一趟，留下最合适的那个：程序会顺着 GW_HWNDNEXT 一个个走完，每走一步都排一遍太贵
+        let highest: Better = |new, old| new > old;
+        let lowest: Better = |new, old| new < old;
+        Some(
+            match relation {
+                GW_HWNDFIRST => self.pick(parent, beside, |_| true, highest),
+                GW_HWNDLAST => self.pick(parent, beside, |_| true, lowest),
+                GW_HWNDNEXT => self.pick(parent, beside, |place| *place < at, highest),
+                GW_HWNDPREV => self.pick(parent, beside, |place| *place > at, lowest),
+                GW_OWNER => Some(owner),
+                GW_CHILD => self.pick(me, |w| w.parent == me, |_| true, highest),
+                GW_ENABLEDPOPUP => {
+                    let ready = |w: &Card| w.style & (WS_VISIBLE | WS_DISABLED) == WS_VISIBLE;
+                    self.pick(0, |w| w.parent == 0 && w.owner == me && ready(w), |_| true, highest).or(Some(me))
+                }
+                _ => return None,
+            }
+            .unwrap_or(0),
+        )
+    }
+
+    /// 照 `keep` 挑出来的窗口（几个进程的一起，`under` 见 [`Windows::places`]）里，在 Z 序里的地方 `fits`、又比别的都 `better` 的那一个
+    #[inline]
+    fn pick(
+        &self,
+        under: u32,
+        keep: impl Fn(&Card) -> bool,
+        fits: impl Fn(&Place) -> bool,
+        better: impl Fn(&Place, &Place) -> bool,
+    ) -> Option<u32> {
+        let mut best: Option<Place> = None;
+        self.places(under, keep, |place| {
+            if fits(&place) && best.as_ref().is_none_or(|best| better(&place, best)) {
+                best = Some(place);
+            }
+        });
+        best.map(|(_, hwnd)| hwnd.0)
     }
 
     /// 有没有看得见的顶层窗口（消息窗口不算；缩到程序坞里的算）
@@ -1039,19 +1437,16 @@ impl Windows {
         Windows::seen_in(&self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
     }
 
-    fn seen_in(slots: &[Slot]) -> Vec<Seen> {
-        let seen = |slot: &Slot| {
-            let w = slot.window.as_ref().filter(|w| w.seen())?;
-            Some(Seen { hwnd: slot.handle(), thread: w.thread, dialog: w.dialog != 0 })
-        };
-        slots.iter().filter_map(seen).collect()
+    fn seen_in(slots: &Slots) -> Vec<Seen> {
+        let seen = slots.level(0).filter(|(_, w)| w.seen());
+        seen.map(|(slot, w)| Seen { hwnd: slot.handle(), thread: w.thread, dialog: w.dialog != 0 }).collect()
     }
 
     /// 有顶层窗口的线程，照它们最上面那个顶层窗口的 Z 序从上往下（结束会话一条条问，ADR 0279）。只有消息窗口的不算，和
     /// [`Windows::top_levels`] 一样：叫过 CoInitialize 的线程都有一扇，问它也没有窗口可问，它不取消息就白等到没响应
     pub fn top_level_threads(&self) -> Vec<u64> {
         let mut threads: Vec<u64> = Vec::new();
-        for hwnd in self.listed(Window::is_top) {
+        for hwnd in self.listed_tops(Window::is_top) {
             if let Some(thread) = self.with(u64::from(hwnd), |w| w.thread) {
                 if !threads.contains(&thread) {
                     threads.push(thread);
@@ -1063,26 +1458,34 @@ impl Windows {
 
     /// 照 `keep` 挑出来的窗口，按 Z 序从上往下（子窗口也有 Z 值：建的时候给的，后建的在上面）
     fn listed(&self, keep: impl Fn(&Window) -> bool) -> Vec<u32> {
-        self.ranked(keep).into_iter().map(|(_, hwnd)| hwnd).collect()
+        let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Windows::ranked(slots.live().filter(|(_, w)| keep(w)))
     }
 
-    /// 同 [`Windows::listed`]，连它们在 Z 序里的地方
-    fn ranked(&self, keep: impl Fn(&Window) -> bool) -> Vec<(Rank, u32)> {
+    /// 同 [`Windows::listed`]，只在没有父窗口的里头挑，子窗口开着多少都不碰
+    fn listed_tops(&self, keep: impl Fn(&Window) -> bool) -> Vec<u32> {
         let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut found: Vec<(Rank, u32)> = slots
-            .iter()
-            .filter_map(|slot| {
-                let w = slot.window.as_ref()?;
-                keep(w).then(|| (slot.rank(), slot.handle()))
-            })
-            .collect();
+        Windows::ranked(slots.level(0).filter(|(_, w)| keep(w)))
+    }
+
+    /// 这些窗口的句柄，按 Z 序从上往下
+    fn ranked<'a>(windows: impl Iterator<Item = (&'a Slot, &'a Window)>) -> Vec<u32> {
+        let mut found: Vec<(Rank, u32)> = Vec::new();
+        windows.for_each(|(slot, _)| found.push((slot.rank(), slot.handle())));
         found.sort_by_key(|&(rank, _)| std::cmp::Reverse(rank));
-        found
+        found.into_iter().map(|(_, hwnd)| hwnd).collect()
     }
 
     /// `parent` 的子窗口（只是下一层），按 Z 序从上往下（DestroyWindow 一个个销毁，ADR 0275）
     pub fn children(&self, parent: u32) -> Vec<u32> {
-        self.listed(|w| w.parent == parent && parent != 0)
+        let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if parent == 0 {
+            return Vec::new();
+        }
+        let mut found: Vec<(u64, u32)> = Vec::new();
+        slots.level(parent).for_each(|(slot, _)| found.push((slot.z, slot.handle())));
+        found.sort_by_key(|&(z, _)| std::cmp::Reverse(z));
+        found.into_iter().map(|(_, hwnd)| hwnd).collect()
     }
 
     /// `parent` 的子窗口里看得见、和 `near`（屏幕坐标）有重叠的，按 Z 序从上往下；给了 `over` 的只要排在它上面的。
@@ -1176,21 +1579,22 @@ impl Windows {
 
     /// 主人是 `owner` 的顶层窗口，按 Z 序从上往下（DestroyWindow 先销毁它们，真 Windows 的 `Window/destroy_tree`，ADR 0275）
     pub fn owned(&self, owner: u32) -> Vec<u32> {
-        self.listed(|w| w.parent == 0 && w.owner == owner && owner != 0)
+        self.listed_tops(|w| w.owner == owner && owner != 0)
     }
 
     /// 活动窗口 `gone` 隐藏、最小化、销毁以后该激活谁（ADR 0275）：看得见、没最小化、没禁用、不是 WS_EX_NOACTIVATE 的顶层窗口，
-    /// 不是它自己、也不是它拥有的。它的主人合适就先给主人（对话框关了回到主窗口），再给 `previous` 里头一个合适的（动手的线程的
+    /// 在同一个桌面上，不是它自己、也不是它拥有的，别的进程的也算（two/fore.c 的 `hide`、`leave`）。它的主人合适就先给主人（对话框关了回到主窗口），再给 `previous` 里头一个合适的（动手的线程的
     /// 上一个活动窗口，[`crate::attach::Input::previous`]，真 Windows 2025 的 `Window/seam_next_*_before`；前台来以前那条线程的，
     /// [`crate::attach::Input::behind`]），都不行的看 `fallback`。一个也没有答 None
     pub fn next_active(&self, gone: &Left, previous: &[u32], fallback: Fallback) -> Option<u32> {
-        let fits = |w: &Window| {
+        let fits = |w: &Card| {
             w.parent == 0
                 && w.style & (WS_VISIBLE | WS_DISABLED | WS_MINIMIZE) == WS_VISIBLE
                 && w.ex_style & WS_EX_NOACTIVATE == 0
                 && w.owner != gone.hwnd
+                && w.desktop == gone.desktop
         };
-        let mut found = self.ranked(fits);
+        let mut found = self.ranked_everywhere(0, fits);
         found.retain(|&(_, hwnd)| hwnd != gone.hwnd);
         let fits = |hwnd: &u32| found.iter().any(|(_, fit)| fit == hwnd);
         let first = std::iter::once(&gone.owner).chain(previous).copied().find(fits);
@@ -1205,11 +1609,37 @@ impl Windows {
         })
     }
 
+    /// 用户把这个程序换到前面来了（Mac 的程序坞、切换程序）：给它哪一扇。最近激活过的那扇，和它自己让出去以前一样；都没激活过的给
+    /// 最上面的。浮在上面的工具窗口只是显示着、没激活过，轮不到它；带 WS_EX_NOACTIVATE 的从来不挑（文档「Extended Window Styles」）。
+    /// 禁用着的（开着对话框的主人）给它最近激活过的弹窗（文档「GetLastActivePopup」说的就是这件事）。没有合适的答 None
+    pub fn to_come_back(&self) -> Option<u32> {
+        let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = |w: &Window| w.style & (WS_VISIBLE | WS_DISABLED | WS_MINIMIZE);
+        let on_top = |w: &Window| {
+            w.is_top() && w.desktop == crate::winstation::INPUT_DESKTOP && w.ex_style & WS_EX_NOACTIVATE == 0
+        };
+        let mut all: Vec<(&Slot, &Window)> =
+            slots.level(0).filter(|(_, w)| on_top(w) && state(w) & (WS_VISIBLE | WS_MINIMIZE) == WS_VISIBLE).collect();
+        all.sort_by_key(|(slot, w)| std::cmp::Reverse((w.activated, slot.rank())));
+        all.iter().find_map(|(slot, w)| {
+            let popup = || {
+                let popup = &slots[Windows::find(&slots, w.last_popup.into())?];
+                popup.window.as_ref().filter(|w| on_top(w) && state(w) == WS_VISIBLE).map(|_| popup.handle())
+            };
+            if state(w) == WS_VISIBLE {
+                Some(slot.handle())
+            } else {
+                popup()
+            }
+        })
+    }
+
     /// 挑下一个激活谁要看 `hwnd` 的哪几样，趁它还在表里记下来；不在答 None
     pub fn leaving(&self, hwnd: u32) -> Option<Left> {
         let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let slot = &slots[Windows::find(&slots, u64::from(hwnd))?];
-        Some(Left { hwnd, owner: slot.window.as_ref()?.owner, rank: slot.rank() })
+        let w = slot.window.as_ref()?;
+        Some(Left { hwnd, owner: w.owner, desktop: w.desktop, rank: slot.rank() })
     }
 
     /// 往上找到顶层窗口（父窗口是 0 的那个）；不在答 None
@@ -1227,7 +1657,7 @@ impl Windows {
     /// `hwnd` 激活了：记在它主人那一串最上面的窗口上（孙辈的弹出窗口也算到最上面的主人，真 Windows 的 `Window/bits_popup`）
     pub fn note_activated(&self, hwnd: u32) {
         let times = self.activations.fetch_add(1, Ordering::Relaxed) + 1;
-        self.with(u64::from(hwnd), |w| w.activated = times);
+        self.with(u64::from(hwnd), |w| w.off_card().activated = times);
         let mut top = hwnd;
         for _ in 0..MOST {
             match self.with(u64::from(top), |w| w.owner) {
@@ -1235,15 +1665,18 @@ impl Windows {
                 _ => break,
             }
         }
-        self.with(u64::from(top), |w| w.last_popup = hwnd);
+        self.with(u64::from(top), |w| {
+            if w.last_popup != hwnd {
+                w.last_popup = hwnd;
+            }
+        });
     }
 
     /// 文档「GetLastActivePopup」：自己，或者它这一串里最后激活的弹出窗口（没了就又是自己）。
     /// 有主人的、子窗口都答自己（`Window/bits_popup`）；窗口不在答 None
     pub fn last_active_popup(&self, handle: u64) -> Option<u32> {
-        let me = self.full(handle)?;
-        let last = self.with(handle, |w| w.last_popup)?;
-        Some(self.full(u64::from(last)).unwrap_or(me))
+        let (me, last) = self.see(handle, |w| (w.hwnd, w.last_popup))?;
+        Some(self.see(last.into(), |w| w.hwnd).unwrap_or(me))
     }
 
     /// 句柄对得上的那个窗口的格子号；只看低 32 位
@@ -1266,14 +1699,26 @@ impl Windows {
     }
 
     /// 对这个窗口做 `f`。不在答 None。`f` 里不要再碰窗口表
-    pub fn with<R>(&self, handle: u64, f: impl FnOnce(&mut Window) -> R) -> Option<R> {
+    pub fn with<R>(&self, handle: u64, f: impl FnOnce(&mut Held) -> R) -> Option<R> {
         let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let index = Windows::find(&slots, handle)?;
-        let window = slots[index].window.as_mut()?;
-        let (seen, thread) = (window.seen(), window.thread);
-        let answer = f(window);
+        let mut held = Held(slots[index].window.as_mut()?, Change::Nothing);
+        let (seen, thread) = (held.0.seen(), held.0.thread);
+        let answer = f(&mut held);
         // 看得见的变成看不见的有好几处（SetWindowPos、WM_SETREDRAW、改样式），都要过这里
-        if seen && !window.seen() {
+        let hid = seen && !held.0.seen();
+        match held.1 {
+            Change::Nothing => {}
+            Change::UserData => {
+                let value = held.0.user_data;
+                let desk = self.desk();
+                if desk.has_cards() {
+                    desk.show_user_data(slots[index].index, value);
+                }
+            }
+            Change::Any => self.show(&slots[index]),
+        }
+        if hid {
             self.went_out(thread);
         }
         Some(answer)
@@ -1296,6 +1741,7 @@ impl Windows {
     pub fn each(&self, mut f: impl FnMut(&mut Window)) {
         let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         slots.iter_mut().filter_map(|slot| slot.window.as_mut()).for_each(&mut f);
+        slots.live().for_each(|(slot, _)| self.show(slot));
     }
 
     /// 鼠标消息给谁（ADR 0271、0276）：光标下面看得见的顶层窗口里 Z 序最上面的，再往下找盖住那一点、看得见的子窗口，
@@ -1323,11 +1769,10 @@ impl Windows {
         let inside = |c: &Rect| x >= c.left && x < c.right && y >= c.top && y < c.bottom;
         let top_most = |parent: u32| {
             slots
-                .iter()
-                .filter_map(|slot| {
-                    let w = slot.window.as_ref()?;
+                .level(parent)
+                .filter_map(|(slot, w)| {
                     let usable = parent == 0 || w.style & WS_DISABLED == 0;
-                    let there = w.parent == parent && w.style & WS_VISIBLE != 0 && usable;
+                    let there = w.style & WS_VISIBLE != 0 && usable;
                     let hit = there && inside(&area(w)) && w.shape_has(x, y);
                     let hwnd = slot.handle();
                     (hit && !clear.contains(&hwnd)).then(|| (slot.rank(), hwnd, area(w)))
@@ -1352,10 +1797,12 @@ impl Windows {
         let shift =
             |r: &mut Rect| *r = Rect { left: r.left + dx, top: r.top + dy, right: r.right + dx, bottom: r.bottom + dy };
         for hwnd in below {
-            if let Some(w) = Windows::find(&slots, u64::from(hwnd)).and_then(|i| slots[i].window.as_mut()) {
+            let Some(at) = Windows::find(&slots, u64::from(hwnd)) else { continue };
+            if let Some(w) = slots[at].window.as_mut() {
                 shift(&mut w.window);
                 shift(&mut w.client);
             }
+            self.show(&slots[at]);
         }
     }
 
@@ -1372,14 +1819,14 @@ impl Windows {
             Windows::find(&slots, parent.into())?;
         }
         let z = if parent == 0 {
-            Windows::highest(&slots) + 1
+            self.desk().rise()
         } else {
-            let sibling = |slot: &&Slot| slot.window.as_ref().is_some_and(|w| w.parent == parent);
-            slots.iter().filter(sibling).map(|slot| slot.z).max().map_or(CHILD_Z - 1, |z| z + 1)
+            slots.level(parent).map(|(slot, _)| slot.z).max().map_or(CHILD_Z - 1, |z| z + 1)
         };
         let w = slots[index].window.as_mut()?;
         let old = std::mem::replace(&mut w.parent, parent);
         slots[index].z = z;
+        self.show(&slots[index]);
         Windows::unlink(&mut slots, old, index);
         Windows::link(&mut slots, parent, index);
         Some(old)
@@ -1390,6 +1837,8 @@ impl Windows {
         let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let index = Windows::find(&slots, handle)?;
         let gone = slots[index].window.take()?;
+        slots.mark(index, false);
+        self.show(&slots[index]);
         if gone.seen() {
             self.went_out(gone.thread);
         }
@@ -1437,30 +1886,29 @@ fn frame(style: u32, ex_style: u32) -> (i32, i32, i32) {
 }
 
 /// 同 [`frame`]，新老程序由 `new` 给（ADR 0285，真 Windows 的 Window/spi_subsystem、spi_subsystem6）：
-/// - 能拖大小的边框是 SM_CXFRAME 加 SM_CXPADDEDBORDER（新老都是 8），没有 WS_BORDER 的少一个 SM_CXBORDER（7）；
-/// - 新程序里带标题栏的窗口不能拖大小也是这么宽（老程序是对话框的 3）；不带标题栏的新老一样
+/// - 从外往里一层一层加（真 Windows 的考题 edit/edges.c，和窗口、AdjustWindowRectEx 都对过）：凸起的两圈（WS_DLGFRAME、
+///   WS_THICKFRAME、WS_EX_DLGMODALFRAME 任一个），要是浅的一圈（[`static_edge`]）就只有那一圈；能拖大小的再加 SM_CXFRAME 加
+///   SM_CXPADDEDBORDER 少 SM_CXDLGFRAME（5）；有 WS_BORDER、WS_DLGFRAME、WS_EX_DLGMODALFRAME 的里面还有一圈；
+/// - 新程序里带标题栏的窗口不能拖大小也当能拖的算（8，老程序是 3）；不带标题栏的新老一样
 ///
 /// `dpi` 不是 96 的，每个数都换成那个 DPI 的（文档「AdjustWindowRectExForDpi」，真 Windows 的 `Window/bits_adjust_*`）
 fn frame_for(style: u32, ex_style: u32, new: bool, dpi: u32) -> (i32, i32, i32) {
     let metric = |index| metric_for_dpi(index, &Screen::FALLBACK, dpi);
-    let sizing = |frame, border| metric(frame) + metric(92) - if style & WS_BORDER == 0 { metric(border) } else { 0 };
-    let (mut x, mut y) = if static_edge(style, ex_style) {
-        // 浅的一圈，里面没有凸起的两圈：能拖大小的少那两圈，对话框边框的只剩一圈（`Window/frame_static_*`）
-        let inside = |frame, border, raised| match style {
-            s if s & WS_THICKFRAME != 0 => sizing(frame, border) - raised,
-            s if s & (WS_BORDER | WS_DLGFRAME) != 0 => metric(border),
-            _ => 0,
+    let modal = ex_style & WS_EX_DLGMODALFRAME != 0;
+    let wide = style & WS_THICKFRAME != 0 || (new && style & WS_CAPTION == WS_CAPTION);
+    let raised = modal || style & (WS_DLGFRAME | WS_THICKFRAME) != 0;
+    let lined = modal || style & (WS_BORDER | WS_DLGFRAME) != 0;
+    // SM_CXBORDER、SM_CXDLGFRAME、SM_CXFRAME（高的号各大一），凸起的两圈是 SM_CXDLGFRAME 少一条边框
+    let across = |border, dialog, sizing| {
+        let line = metric(border);
+        let outer = match () {
+            () if static_edge(ex_style) => line,
+            () if raised => metric(dialog) - line,
+            () => 0,
         };
-        (metric(5) + inside(32, 5, metric(45)), metric(6) + inside(33, 6, metric(46)))
-    } else if style & WS_THICKFRAME != 0 || (new && style & WS_CAPTION == WS_CAPTION) {
-        (sizing(32, 5), sizing(33, 6))
-    } else if style & WS_DLGFRAME != 0 || ex_style & WS_EX_DLGMODALFRAME != 0 {
-        (metric(7), metric(8))
-    } else if style & WS_BORDER != 0 {
-        (metric(5), metric(6))
-    } else {
-        (0, 0)
+        outer + if wide { metric(sizing) + metric(92) - metric(dialog) } else { 0 } + if lined { line } else { 0 }
     };
+    let (mut x, mut y) = (across(5, 7, 32), across(6, 8, 33));
     if ex_style & WS_EX_CLIENTEDGE != 0 {
         x += metric(45);
         y += metric(46);
@@ -1479,10 +1927,10 @@ pub fn border(style: u32, ex_style: u32) -> (i32, i32) {
     (x, y)
 }
 
-/// 浅的一圈（WS_EX_STATICEDGE）算不算：没有标题栏、不是对话框的凸边（WS_EX_DLGMODALFRAME）时才算
-/// （真 Windows 的 `Window/frame_static_modal`；带标题栏的没问过，照不算）
-pub fn static_edge(style: u32, ex_style: u32) -> bool {
-    ex_style & (WS_EX_STATICEDGE | WS_EX_DLGMODALFRAME) == WS_EX_STATICEDGE && style & WS_CAPTION != WS_CAPTION
+/// 浅的一圈（WS_EX_STATICEDGE）算不算：不是对话框的凸边（WS_EX_DLGMODALFRAME）时才算（真 Windows 的 `Window/frame_static_modal`）；
+/// 重叠窗口刚建好还带着 WS_EX_WINDOWEDGE（[`created_styles`]），那时不算（考题 edit/edges.c 的 make_0_*_20000）
+pub fn static_edge(ex_style: u32) -> bool {
+    ex_style & (WS_EX_STATICEDGE | WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE) == WS_EX_STATICEDGE
 }
 
 /// 边框是不是窗口自己画（子窗口的，没标题栏也不能拖大小的弹出窗口的）；别的顶层窗口 Mac 那一半画
@@ -1621,7 +2069,8 @@ pub fn window_rect(style: u32, ex_style: u32, menu: bool, client: Rect, dpi: u32
 }
 
 fn window_rect_for(style: u32, ex_style: u32, menu: bool, client: Rect, new: bool, dpi: u32) -> Rect {
-    let (x, y, caption) = frame_for(style, ex_style, new, dpi);
+    // 问的是样式，不是哪个窗口：WS_EX_WINDOWEDGE 不管（考题 edit/edges.c 的 make_*_20100）
+    let (x, y, caption) = frame_for(style, ex_style & !WS_EX_WINDOWEDGE, new, dpi);
     let bar = if menu { metric_for_dpi(15, &Screen::FALLBACK, dpi) } else { 0 };
     Rect {
         left: client.left - x,
@@ -1691,11 +2140,577 @@ mod tests {
 
     const WS_OVERLAPPEDWINDOW: u32 = 0x00CF_0000;
 
+    /// 两个进程各一张窗口表，合用一块桌面
+    struct Pair {
+        tables: [Windows; 2],
+        world: Arc<World>,
+        words: &'static [AtomicU64],
+    }
+
+    /// 哪个进程活着，段换过几回人，占着哪些段问过几回
+    struct World {
+        living: [std::sync::atomic::AtomicBool; 2],
+        changes: AtomicU64,
+        asked: AtomicU64,
+        /// 那一段还占不占着问过几回：看别的进程的窗口，每回都先问
+        held: AtomicU64,
+    }
+
+    impl Pair {
+        fn new() -> Pair {
+            struct Rest(usize, Arc<World>);
+            impl Others for Rest {
+                fn changes(&self) -> u64 {
+                    self.1.changes.load(Ordering::Relaxed)
+                }
+                fn blocks(&self) -> Vec<usize> {
+                    self.1.asked.fetch_add(1, Ordering::Relaxed);
+                    (0..2).filter(|&block| self.hold(block)).collect()
+                }
+                fn hold(&self, block: usize) -> bool {
+                    self.1.held.fetch_add(1, Ordering::Relaxed);
+                    block == self.0 && self.1.living[block].load(Ordering::Relaxed)
+                }
+            }
+            let words = crate::desk::tests::shared();
+            let world = Arc::new(World {
+                living: [true.into(), true.into()],
+                changes: 0.into(),
+                asked: 0.into(),
+                held: 0.into(),
+            });
+            let tables = [0, 1].map(|me| {
+                let windows = Windows::new();
+                windows.claim_from(Box::new(move || Some(me)));
+                windows.share(Arc::new(Desk::over(words).unwrap()), Box::new(Rest(1 - me, world.clone())));
+                windows
+            });
+            Pair { tables, world, words }
+        }
+
+        /// 第 1 个进程被杀了：牌还在，段还记在它名下
+        fn kill(&self) {
+            self.world.living[1].store(false, Ordering::Relaxed);
+        }
+
+        /// 又来一个进程，占下第 1 个进程以前的段（宿主的 claim_range：换的回数加一）
+        fn start(&self) -> Windows {
+            let windows = Windows::new();
+            windows.claim_from(Box::new(|| Some(1)));
+            let _ = windows.desk.set(Arc::new(Desk::over(self.words).unwrap()));
+            self.world.living[1].store(true, Ordering::Relaxed);
+            self.world.changes.fetch_add(1, Ordering::Relaxed);
+            windows
+        }
+
+        /// 在第 `which` 个进程里开一扇看得见的顶层窗口
+        fn open(&self, which: usize, owner: u32) -> u32 {
+            let thread = 0x100 + which as u64;
+            self.tables[which].add(Window { style: WS_VISIBLE, owner, thread, ..plain() }).unwrap()
+        }
+    }
+
+    /// 后台的进程轮流把自己的几扇提到最上面（只到前台那扇的下面）：提多少回也盖不到前台那扇上面，最后提的在自己别的上面
+    /// （two/order.c 的 `rise`）。前台那扇下面还有前台进程别的、两个进程抢着提、下面什么也没有，都一样
+    #[test]
+    fn rising_behind_the_front_never_covers_it() {
+        for (under, both) in [(true, false), (false, false), (true, true), (false, true)] {
+            let pair = Pair::new();
+            let [a, b] = &pair.tables;
+            let mut lifted = vec![(1, pair.open(1, 0)), (1, pair.open(1, 0))];
+            if both {
+                lifted.push((0, pair.open(0, 0)));
+            }
+            let still = under.then(|| pair.open(0, 0));
+            let front = pair.open(0, 0);
+            for (who, hwnd) in lifted.iter().chain(&lifted) {
+                pair.tables[*who].put(Move { hwnd: *hwnd, after: front, topmost: None, stay: false });
+            }
+            for round in 0..3_000 {
+                let (who, hwnd) = lifted[round % lifted.len()];
+                assert!(pair.tables[who].put(Move { hwnd, after: front, topmost: None, stay: false }));
+                let order = a.everywhere_on(0);
+                assert_eq!(order[..2], [front, hwnd], "第 {round} 回，{under} {both}");
+                assert_eq!(b.everywhere_on(0), order);
+                assert!(still.is_none_or(|still| order.contains(&still)));
+            }
+        }
+    }
+
+    /// 一个跟在一个下面、夹在别的进程的两扇中间：放不下了自己这几扇一起重新排，次序不乱，也不出去
+    #[test]
+    fn a_crowd_between_two_foreign_windows_keeps_its_order() {
+        let pair = Pair::new();
+        let [_, b] = &pair.tables;
+        let (low, mut mine) = (pair.open(0, 0), Vec::new());
+        (0..40).for_each(|_| mine.push(pair.open(1, 0)));
+        let high = pair.open(0, 0);
+        for round in 0..20 {
+            let mut last = high;
+            for &hwnd in mine.iter().skip(round % 3).chain(mine.iter().take(round % 3)) {
+                b.put(Move { hwnd, after: last, topmost: None, stay: false });
+                last = hwnd;
+            }
+            let order = b.everywhere_on(0);
+            let want: Vec<u32> = mine.iter().skip(round % 3).chain(mine.iter().take(round % 3)).copied().collect();
+            assert_eq!((order[0], &order[1..41], order[41]), (high, &want[..], low), "第 {round} 回");
+        }
+    }
+
+    /// 别的进程的一扇下面自己好些扇一扇跟一扇，中间放不下重新排过以后，送到最下面的还是真在最下面，再摆到它下面的也是（真 Windows 2025 的
+    /// two/order.c 的 `crowd`）
+    #[test]
+    fn the_bottom_is_below_a_crowd_that_was_spread_again() {
+        for many in [4, 11, 12, 13, 14, 24, 60] {
+            let pair = Pair::new();
+            let [a, b] = &pair.tables;
+            let front = pair.open(0, 0);
+            let crowd: Vec<u32> = (0..many).map(|_| pair.open(1, 0)).collect();
+            let put = |hwnd, after| b.put(Move { hwnd, after, topmost: None, stay: false });
+            put(crowd[many - 1], front);
+            let mut want = vec![front, crowd[many - 1]];
+            for (i, &hwnd) in crowd[..many - 1].iter().enumerate() {
+                put(hwnd, want[i]);
+                want.insert(i + 1, hwnd);
+                assert_eq!(a.everywhere_on(0)[many - 2 - i..], want, "{many} 扇，第 {i} 扇");
+            }
+            for after in [crate::window::zorder::HWND_BOTTOM, 0] {
+                let new = pair.open(1, 0);
+                put(new, if after == 0 { want[many + 1] } else { after });
+                want.push(new);
+                assert_eq!((a.everywhere_on(0), b.everywhere_on(0)), (want.clone(), want.clone()), "{many} 扇");
+            }
+            put(crowd[0], crate::window::zorder::HWND_BOTTOM);
+            want.remove(1);
+            want.push(crowd[0]);
+            assert_eq!(a.everywhere_on(0), want);
+        }
+    }
+
+    /// 别的进程的两扇一点空也没留：落在下面那扇的下面，不到上面那扇的上面去
+    #[test]
+    fn no_room_at_all_falls_below() {
+        let pair = Pair::new();
+        let [a, b] = &pair.tables;
+        let (mine, low, high) = (pair.open(1, 0), pair.open(0, 0), pair.open(0, 0));
+        {
+            let mut slots = a.slots.lock().unwrap();
+            let [low, high] = [low, high].map(|hwnd| Windows::find(&slots, hwnd.into()).unwrap());
+            slots[high].z = slots[low].z + 1;
+            a.show(&slots[high]);
+        }
+        b.put(Move { hwnd: mine, after: high, topmost: None, stay: false });
+        assert_eq!(a.everywhere_on(0), [high, low, mine]);
+    }
+
+    /// 置顶的消息窗口、别的桌面上置顶的，不挡这张桌面上的提到最上面（two/order.c 的 `msg`）；这张桌面上的置顶窗口照样在上面
+    #[test]
+    fn topmost_windows_elsewhere_do_not_stand_in_the_way() {
+        let pair = Pair::new();
+        let [a, b] = &pair.tables;
+        let top = |w: Window| Window { ex_style: WS_EX_TOPMOST, style: WS_VISIBLE, thread: 0x101, ..w };
+        let one = b.add(top(Window { message: true, ..plain() })).unwrap();
+        b.add(top(Window { desktop: 7, ..plain() })).unwrap();
+        let (first, second) = (pair.open(0, 0), pair.open(0, 0));
+        let lift = |hwnd: u32, after: u32| {
+            let plan = a.plan(hwnd, after, false).unwrap();
+            (plan[0].after, plan.into_iter().any(|m| a.put(m)))
+        };
+        assert_eq!((lift(first, HWND_TOP), a.everywhere_on(0)), ((HWND_TOP, true), vec![first, second]));
+        assert_eq!((lift(second, HWND_NOTOPMOST), a.everywhere_on(0)), ((HWND_TOP, false), vec![first, second]));
+        let real = b.add(top(plain())).unwrap();
+        assert_eq!((lift(second, HWND_TOP), a.everywhere_on(0)), ((real, true), vec![real, second, first]));
+        assert_eq!(b.last_seen(one.into()).map(|w| w.message), Some(true));
+    }
+
+    /// 一个进程开了又关很多回以后没了：占到同一段的下一个进程的句柄，和它用过的一个也不重（two/order.c 的 `reuse`）。数到头从 1 再来
+    #[test]
+    fn handles_of_a_gone_process_do_not_come_back() {
+        for times in [1, 64, 65, 200, 0x3ffe, 0x3fff] {
+            let pair = Pair::new();
+            let mut last = 0;
+            for time in 0..times {
+                if time != 0 {
+                    pair.tables[1].remove(last.into());
+                }
+                last = pair.open(1, 0);
+            }
+            let beside = pair.open(1, 0);
+            pair.kill();
+            let next = pair.start();
+            let new = [0, 1].map(|_| next.add(plain()).unwrap());
+            assert_eq!(new.map(|h| h & 0xffff), [last, beside].map(|h| h & 0xffff), "同样的两格");
+            assert_eq!(new.map(|h| h >> 16), [times % 0x3fff + 1, 2], "开关了 {times} 回");
+        }
+    }
+
+    /// 两个进程的窗口排在同一个 Z 序里：后开的在上面，提到最上面的盖住对面的（two/fore.c 的 `behind`、`first`）
+    #[test]
+    fn windows_of_two_processes_share_one_order() {
+        let pair = Pair::new();
+        let [a, b] = &pair.tables;
+        let (a1, b1, a2) = (pair.open(0, 0), pair.open(1, 0), pair.open(0, 0));
+        assert_eq!((a.everywhere_on(0), b.everywhere_on(0)), (vec![a2, b1, a1], vec![a2, b1, a1]));
+        b.put(Move { hwnd: b1, after: HWND_TOP, topmost: None, stay: false });
+        assert_eq!(a.everywhere_on(0), [b1, a2, a1]);
+        // 摆到对面的窗口下面
+        b.put(Move { hwnd: b1, after: a2, topmost: None, stay: false });
+        assert_eq!(a.everywhere_on(0), [a2, b1, a1]);
+        let step = |table: &Windows, from: u32, relation| table.relative(from.into(), relation);
+        assert_eq!((step(a, a2, GW_HWNDNEXT), step(a, b1, GW_HWNDNEXT)), (Some(b1), Some(a1)));
+        assert_eq!((step(b, a1, GW_HWNDPREV), step(b, a1, GW_HWNDFIRST)), (Some(b1), Some(a2)));
+    }
+
+    /// 前台窗口没了轮到谁，对面的窗口也算（`hide`）；对面的进程没了，它的窗口就都不在了（`killed`）
+    #[test]
+    fn the_next_active_window_may_belong_to_another_process() {
+        let pair = Pair::new();
+        let [a, b] = &pair.tables;
+        let (a1, b1, a2) = (pair.open(0, 0), pair.open(1, 0), pair.open(0, 0));
+        let gone = a.leaving(a2).unwrap();
+        assert_eq!(a.next_active(&gone, &[], Fallback::Under), Some(b1));
+        b.with(b1.into(), |w| w.style |= WS_DISABLED);
+        assert_eq!(a.next_active(&gone, &[], Fallback::Under), Some(a1));
+        b.with(b1.into(), |w| w.style &= !WS_DISABLED);
+        pair.kill();
+        assert_eq!((a.next_active(&gone, &[], Fallback::Under), a.peek(b1.into())), (Some(a1), None));
+        assert_eq!((a.last_seen(b1.into()).map(|w| w.hwnd), a.everywhere_on(0)), (Some(b1), vec![a2, a1]));
+    }
+
+    /// 段没换过人的不重新问，牌没写过的不重新看；进程没了、又来一个占了它的段，看见的马上是新的。没了的进程的句柄不会指着新来的窗口
+    #[test]
+    fn others_are_asked_about_again_only_when_something_changed() {
+        let pair = Pair::new();
+        let asked = || pair.world.asked.load(Ordering::Relaxed);
+        let [a, b] = &pair.tables;
+        let (a1, b1) = (pair.open(0, 0), pair.open(1, 0));
+        assert_eq!((a.everywhere_on(0), asked()), (vec![b1, a1], 1));
+        let b2 = pair.open(1, 0);
+        b.with(b1.into(), |w| w.message = true);
+        assert_eq!((a.everywhere_on(0), asked()), (vec![b2, a1], 1), "牌写过了，看见新的，不用重新问");
+        // 牌没写过的用上回看来的：偷偷改了共享内存，数没变
+        let place = crate::desk::tests::hwnd_of(BLOCK + 1);
+        let before = pair.words[place].swap(0, Ordering::Relaxed);
+        assert_eq!(a.everywhere_on(0), [b2, a1]);
+        pair.words[place].store(before, Ordering::Relaxed);
+
+        pair.kill();
+        assert_eq!((a.everywhere_on(0), a.relative(a1.into(), GW_HWNDPREV), asked()), (vec![a1], Some(0), 1));
+        let new = pair.start();
+        let c1 = new.add(Window { style: WS_VISIBLE, thread: 0x200, ..plain() }).unwrap();
+        assert_eq!((a.everywhere_on(0), asked()), (vec![c1, a1], 2));
+        assert_eq!((c1 & 0xffff, c1 == b1), (b1 & 0xffff, false), "同一格，句柄不一样");
+        assert_eq!((a.peek(b1.into()), a.last_seen(b2.into())), (None, None));
+        assert_eq!(a.see(c1.into(), |w| w.thread), Some(0x200));
+    }
+
+    /// 窗口没了、那一格又给了新窗口：旧句柄别的进程也认得出不是它，前台、Z 序、关系都不会错到新窗口头上
+    #[test]
+    fn an_old_handle_does_not_reach_the_window_that_took_its_place() {
+        let pair = Pair::new();
+        let [a, b] = &pair.tables;
+        let (a1, old) = (pair.open(0, 0), pair.open(1, 0));
+        assert_eq!(a.relative(old.into(), GW_HWNDNEXT), Some(a1));
+        b.remove(old.into());
+        let new = pair.open(1, a1);
+        assert_eq!((new & 0xffff, new == old), (old & 0xffff, false));
+        for table in [a, b] {
+            assert_eq!((table.peek(old.into()), table.root(old.into())), (None, None));
+            assert_eq!((table.last_seen(old.into()), table.relative(old.into(), GW_OWNER)), (None, None));
+            assert_eq!(table.siblings(old.into()), []);
+            assert_eq!(table.plan(a1, old, false), None, "摆到没了的窗口下面");
+            assert_eq!(table.relative(new.into(), GW_OWNER), Some(a1));
+        }
+        // 占满一格的次数会转回来，但不会是 0
+        assert_ne!(new >> 16, 0);
+    }
+
+    /// 一个进程开满了自己的就开不出来，关一扇又能开一扇，别的进程照样开（two/full.c）
+    #[test]
+    fn a_process_that_leaks_windows_runs_out_alone() {
+        let windows = Windows::new();
+        let kid = |parent| Window { style: WS_CHILD, parent, ..plain() };
+        let top = windows.add(plain()).unwrap();
+        // 只有最后一段会满：前面的直接当成满的，不一扇扇开
+        {
+            let mut slots = windows.slots.lock().unwrap();
+            while slots.len() < BLOCKS_EACH * BLOCK {
+                windows.grow(&mut slots).unwrap();
+            }
+            for at in 1..slots.len() {
+                let slot = &mut slots[at];
+                (slot.uses, slot.z, slot.window) = (1, CHILD_Z - slot.index as u64, Some(kid(top)));
+                slots.mark(at, true);
+                Windows::link(&mut slots, top, at);
+            }
+        }
+        assert_eq!(windows.add(plain()), None);
+        let gone = windows.children(top)[5];
+        windows.remove(gone.into());
+        let again = windows.add(kid(top));
+        assert_eq!((again.map(|hwnd| hwnd & 0xffff), windows.add(plain())), (Some(gone & 0xffff), None));
+        const { assert!(BLOCKS_EACH * 3 < BLOCKS, "几个开满了的进程，别的进程还开得了") };
+    }
+
+    /// 随便建、换父窗口（换进换出、父窗口先没了的）、换桌面、删：每一层的单子和一格格数出来的一样，问顶层的几样也一样
+    #[test]
+    fn every_level_is_listed_as_it_is() {
+        let windows = Windows::new();
+        let mut turn = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut roll = |n: usize| {
+            turn = turn.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(0x1405_7b7e_f767_814f);
+            (turn >> 33) as usize % n
+        };
+        let (mut all, mut gone): (Vec<u32>, Vec<u32>) = (Vec::new(), Vec::new());
+        for step in 0..3000 {
+            match roll(8) {
+                0..=3 if all.len() < 2 * BLOCK => {
+                    let parent = if all.is_empty() || roll(4) == 0 { 0 } else { all[roll(all.len())] };
+                    let (message, desktop) = (parent == 0 && roll(5) == 0, 1 + roll(2) as u64);
+                    let style = if parent == 0 { 0 } else { WS_CHILD };
+                    all.push(windows.add(Window { parent, message, desktop, style, ..plain() }).unwrap());
+                }
+                0..=5 if all.len() > 1 => {
+                    let to = if roll(3) == 0 { 0 } else { all[roll(all.len())] };
+                    windows.set_parent(all[roll(all.len())].into(), to);
+                }
+                _ if !all.is_empty() => {
+                    let hwnd = all.swap_remove(roll(all.len()));
+                    windows.remove(hwnd.into()).unwrap();
+                    gone.push(hwnd);
+                }
+                _ => {}
+            }
+            let slots = windows.slots.lock().unwrap();
+            for &parent in [0, 0x1234].iter().chain(&all).chain(gone.iter().rev().take(8)) {
+                let mut listed: Vec<u32> = slots.level(parent).map(|(slot, _)| slot.handle()).collect();
+                let there = slots.iter().filter(|slot| slot.window.as_ref().is_some_and(|w| w.parent == parent));
+                let mut counted: Vec<u32> = there.map(Slot::handle).collect();
+                listed.sort_unstable();
+                counted.sort_unstable();
+                assert_eq!(listed, counted, "第 {step} 步 {parent:x}");
+            }
+            drop(slots);
+            assert_eq!(windows.everywhere(|_| true), windows.listed(|w| w.parent == 0), "第 {step} 步");
+            assert_eq!(windows.on_desktop(1), windows.listed(|w| w.is_top() && w.desktop == 1), "第 {step} 步");
+            if let Some(&hwnd) = all.last() {
+                let up = windows.with(hwnd.into(), |w| w.parent).unwrap();
+                let level = windows.listed(|w| w.parent == up);
+                let mine = windows.see(hwnd.into(), Windows::beside).unwrap();
+                let slow: Vec<u32> =
+                    level.into_iter().filter(|&h| windows.see(h.into(), &mine) == Some(true)).collect();
+                assert_eq!(windows.siblings(hwnd.into()), slow, "第 {step} 步 {hwnd:x} 同一层的");
+                let next = slow.iter().skip_while(|&&h| h != hwnd).nth(1).copied().unwrap_or(0);
+                assert_eq!(windows.relative(hwnd.into(), GW_HWNDNEXT), Some(next), "第 {step} 步 {hwnd:x}");
+            }
+        }
+        assert!(gone.len() > 500);
+    }
+
+    /// 子窗口从上往下、父窗口没了还答得出、换了父窗口跟着走：和从头到尾看一遍的一样
+    #[test]
+    fn children_are_the_ones_whose_parent_it_is() {
+        let windows = Windows::new();
+        let kid = |parent| windows.add(Window { style: WS_CHILD, parent, ..plain() }).unwrap();
+        let (one, two) = (windows.add(plain()).unwrap(), windows.add(plain()).unwrap());
+        let kids: Vec<u32> = (0..70).map(|i| kid(if i % 3 == 0 { two } else { one })).collect();
+        let same = |step: &str| {
+            for parent in [one, two, kids[1], kids[5], 0, 0x1234] {
+                let slow = windows.listed(|w| w.parent == parent && parent != 0);
+                assert_eq!(windows.children(parent), slow, "{step} {parent:x}");
+            }
+        };
+        same("建好");
+        windows.put(Move { hwnd: kids[1], after: 1, topmost: None, stay: false });
+        windows.put(Move { hwnd: kids[69], after: 0, topmost: None, stay: false });
+        same("挪过");
+        for (hwnd, to) in [(kids[2], two), (kids[3], kids[1]), (kids[4], 0)] {
+            windows.set_parent(hwnd.into(), to);
+        }
+        same("换过父窗口");
+        for hwnd in [kids[7], kids[8], kids[5]] {
+            windows.remove(hwnd.into());
+        }
+        (0..3).for_each(|_| _ = kid(two));
+        same("没了又开");
+        windows.remove(one.into());
+        assert!(!windows.children(one).is_empty());
+        same("父窗口先没");
+    }
+
+    /// 子窗口挪来挪去，次序、答的变没变和从头排的（[`zorder::shift`]）一样：老往一处塞、塞到没空的，半路换了父窗口、开了新的、有一扇带
+    /// WS_EX_TOPMOST 的；没塞满的，合用的牌只写自己那一张
+    #[test]
+    fn a_child_moves_alone_among_its_siblings() {
+        let pair = Pair::new();
+        let a = &pair.tables[0];
+        let kid = |parent, ex_style| a.add(Window { style: WS_CHILD, parent, ex_style, ..plain() }).unwrap();
+        let (top, other) = (pair.open(0, 0), pair.open(0, 0));
+        let stranger = kid(other, 0);
+        let mut order: zorder::Order = (0..12).map(|_| (kid(top, 0), false)).collect();
+        let (mut seed, mut slow) = (7u64, 0);
+        let mut next = |most: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % most
+        };
+        let written = || a.desk().times(block_of(top.into()).unwrap());
+        for round in 0..1500 {
+            let one = order[next(order.len())].0;
+            let after = match next(9) {
+                0 => HWND_TOP,
+                1 => zorder::HWND_BOTTOM,
+                2 => order[next(order.len())].0,
+                // 不是兄弟的
+                3 => stranger,
+                // 老往头一扇下面塞
+                _ => order[0].0,
+            };
+            let m = Move { hwnd: one, after, topmost: None, stay: false };
+            let (before, was) = (written(), order.clone());
+            let moved = zorder::shift(&mut order, m);
+            assert_eq!(a.put(m), moved, "第 {round} 回 {m:x?} {was:x?}");
+            assert_eq!(a.children(top), order.iter().map(|&(w, _)| w).collect::<Vec<_>>(), "第 {round} 回 {m:x?}");
+            let wrote = written() - before;
+            slow += u64::from(wrote > 1);
+            assert!(
+                wrote == u64::from(moved) || (2..=order.len()).contains(&(wrote as usize)),
+                "第 {round} 回写了 {wrote} 张"
+            );
+            if round % 100 == 99 {
+                order.push((kid(top, 0), false));
+                let gone = order.remove(3).0;
+                a.set_parent(gone.into(), other);
+            }
+        }
+        assert!((1..150).contains(&slow), "从头排了 {slow} 回");
+        // 文档「SetWindowPos」：本来就不置顶的又取消置顶，不动
+        assert!(!a.put(Move { hwnd: order[5].0, after: HWND_TOP, topmost: None, stay: true }));
+        assert_eq!(a.children(top)[5], order[5].0);
+        // 带 WS_EX_TOPMOST 的在头里，提到最上面的停在它下面
+        let high = kid(top, WS_EX_TOPMOST);
+        a.put(Move { hwnd: high, after: HWND_TOP, topmost: Some(true), stay: false });
+        let last = order.pop().unwrap().0;
+        assert!(a.put(Move { hwnd: last, after: HWND_TOP, topmost: None, stay: false }));
+        assert_eq!(a.children(top)[..2], [high, last]);
+    }
+
+    /// 别的进程的窗口开着，在自己的子窗口里走、挪次序：和没有它们时一样，一回也不去问它们；问它们的子窗口照样答得出
+    #[test]
+    fn walking_ones_own_children_does_not_look_abroad() {
+        let pair = Pair::new();
+        let [a, b] = &pair.tables;
+        let kid = |table: &Windows, parent| table.add(Window { style: WS_CHILD, parent, ..plain() }).unwrap();
+        let (mine, theirs) = (pair.open(0, 0), pair.open(1, 0));
+        let kids = [0; 5].map(|_| kid(a, mine));
+        let far = [0; 3].map(|_| kid(b, theirs));
+        let step = |hwnd: u32, how| a.relative(hwnd.into(), how).unwrap();
+        // 先把别的进程的看过一回；以后每去看一回，这里都多数一回
+        a.everywhere_on(0);
+        let looked = || pair.world.held.load(Ordering::Relaxed);
+        let before = looked();
+        assert_eq!([GW_HWNDFIRST, GW_HWNDLAST].map(|how| step(kids[2], how)), [kids[0], kids[4]]);
+        assert_eq!([GW_HWNDNEXT, GW_HWNDPREV].map(|how| step(kids[2], how)), [kids[3], kids[1]]);
+        assert_eq!((step(kids[4], GW_HWNDNEXT), step(mine, GW_CHILD), step(kids[0], GW_CHILD)), (0, kids[0], 0));
+        assert!(a.put(Move { hwnd: kids[3], after: 0, topmost: None, stay: false }));
+        assert_eq!(a.siblings(kids[0].into()), [kids[3], kids[0], kids[1], kids[2], kids[4]]);
+        assert_eq!(looked(), before);
+        assert_eq!((step(theirs, GW_CHILD), step(far[1], GW_HWNDNEXT)), (far[0], far[2]));
+        assert_eq!((a.siblings(far[1].into()), step(mine, GW_HWNDPREV)), (far.to_vec(), theirs));
+        assert!(looked() > before);
+    }
+
+    /// 平常的顶层窗口客户区外面没有我们画的；有滚动条、菜单栏、没有标题栏、有形状、是子窗口的都有
+    #[test]
+    fn only_a_plain_top_level_window_leaves_its_outside_to_the_mac() {
+        let top = || Window { style: WS_OVERLAPPEDWINDOW, ..plain() };
+        assert!(!top().paints_outside());
+        assert!(Window { menu: 5, ..top() }.paints_outside());
+        assert!(Window { style: WS_OVERLAPPEDWINDOW | WS_VSCROLL, ..top() }.paints_outside());
+        assert!(Window { style: WS_OVERLAPPEDWINDOW | WS_HSCROLL, ..top() }.paints_outside());
+        assert!(Window { style: WS_POPUP | WS_BORDER, ..top() }.paints_outside());
+        assert!(Window { style: WS_CHILD | WS_BORDER, menu: 5, ..top() }.paints_outside());
+        assert!(Window { shape: Some(Default::default()), ..top() }.paints_outside());
+    }
+
+    /// 只看有窗口的格子：放进去、拿走、段满了再要一段，和从头到尾看一遍的一样，新的总放在头一个空格子里
+    #[test]
+    fn the_marks_say_which_slots_hold_a_window() {
+        let windows = Windows::new();
+        let same = || {
+            let slots = windows.slots.lock().unwrap();
+            let marked: Vec<usize> = slots.live().map(|(slot, _)| slot.index).collect();
+            let there: Vec<usize> = slots.iter().filter(|slot| slot.window.is_some()).map(|slot| slot.index).collect();
+            assert_eq!(marked, there);
+            assert_eq!(slots.free(), slots.iter().position(|slot| slot.window.is_none()));
+        };
+        same();
+        let all: Vec<u32> = (0..2 * BLOCK + 3).map(|_| windows.add(plain()).unwrap()).inspect(|_| same()).collect();
+        // 一段的头一个、末一个，中间的，下一段的头一个
+        let gone = [0, 5, BLOCK - 1, BLOCK, 2 * BLOCK];
+        for at in gone {
+            assert!(windows.remove(all[at].into()).is_some());
+            same();
+        }
+        for at in gone {
+            let again = windows.add(plain()).unwrap();
+            assert_eq!(block_of(again.into()).zip(index_of(again.into())), Some((at / BLOCK, at)));
+            same();
+        }
+        assert_eq!(windows.everywhere(|_| true).len(), all.len());
+    }
+
+    /// 对面看得见这边窗口的样子，改了马上就是新的；销毁了就没有了。主人、子窗口、弹窗隔着进程也问得到（`popup`）
+    #[test]
+    fn another_process_sees_the_window_as_it_is_now() {
+        let pair = Pair::new();
+        let [a, b] = &pair.tables;
+        let a1 = pair.open(0, 0);
+        let b1 = pair.open(1, a1);
+        let kid = |parent, id| a.add(Window { style: WS_CHILD, parent, menu: id, thread: 0x100, ..plain() }).unwrap();
+        let (k1, k2) = (kid(a1, 1), kid(a1, 2));
+        let k3 = kid(k1, 3);
+        assert_eq!(b.descendants(a1, None), a.descendants(a1, None));
+        assert_eq!(b.descendants(a1, None).len(), 3);
+        assert_eq!((b.root(k3.into()), b.see(k2.into(), |w| w.menu)), (Some(a1), Some(2)));
+        assert_eq!(b.relative(a1.into(), GW_CHILD), a.relative(a1.into(), GW_CHILD));
+        assert_eq!((a.relative(b1.into(), GW_OWNER), a.relative(a1.into(), GW_ENABLEDPOPUP)), (Some(a1), Some(b1)));
+        let moved = Rect { left: 5, top: 6, right: 7, bottom: 8 };
+        a.with(a1.into(), |w| (w.window, w.user_data) = (moved, 9));
+        assert_eq!(b.see(a1.into(), |w| (w.window, w.user_data)), Some((moved, 9)));
+        // 只换这一格的、和别的一起换的，别的进程都看得到
+        assert_eq!(a.with(a1.into(), |w| w.set_user_data(10)), Some(9));
+        assert_eq!(b.see(a1.into(), |w| (w.window, w.user_data)), Some((moved, 10)));
+        a.with(a1.into(), |w| {
+            w.menu = 5;
+            w.set_user_data(11)
+        });
+        assert_eq!(b.see(a1.into(), |w| (w.menu, w.user_data)), Some((5, 11)));
+        a.with(a1.into(), |w| {
+            w.set_user_data(12);
+            w.menu = 6;
+        });
+        assert_eq!(b.see(a1.into(), |w| (w.menu, w.user_data)), Some((6, 12)));
+        // IsWindowUnicode 照现在的过程：换过过程，别的进程问到的也跟着变
+        let procedures = crate::winproc::Procedures::default();
+        for ansi in [true, false] {
+            a.with(a1.into(), |w| procedures.install(w, 0x7ff0_1234, ansi));
+            assert_eq!((a.see(a1.into(), |w| w.ansi), b.see(a1.into(), |w| w.ansi)), (Some(ansi), Some(ansi)));
+        }
+        a.remove(k2.into());
+        assert_eq!((b.peek(k2.into()), b.card(b1.into())), (None, None));
+    }
+
     pub(super) fn plain() -> Window {
         Window {
             class: 0xC000,
             procedure: 0x1000,
-            ansi: false,
+            takes_ansi: false,
+            first: (0x1000, false),
+            address: 0x1000,
+            shown_ansi: false,
+            both_versions: false,
+            scroll_ansi: false,
+            made_ansi: false,
             style: 0,
             ex_style: 0,
             window: Rect { left: 0, top: 0, right: 10, bottom: 10 },
@@ -2463,6 +3478,50 @@ mod tests {
         windows.with(u64::from(a), |w| w.style |= WS_DISABLED);
         assert_eq!((two(&[c, b]), two(&[d, c]), two(&[0, a])), (Some(c), Some(c), Some(c)));
         assert_eq!(windows.leaving(0xdead), None);
+    }
+
+    /// 用户切回这个程序：给最近激活过的，不给浮在上面的；主人禁用着的给它的对话框；最小化着的、藏着的、从来不激活的不给
+    #[test]
+    fn coming_back_goes_to_the_window_used_last() {
+        let windows = Windows::new();
+        let new =
+            |owner, ex_style| windows.add(Window { owner, ex_style, style: WS_POPUP | WS_VISIBLE, ..plain() }).unwrap();
+        assert_eq!(windows.to_come_back(), None);
+        let never = new(0, WS_EX_NOACTIVATE);
+        assert_eq!(windows.to_come_back(), None);
+        let (first, second) = (new(0, 0), new(0, 0));
+        assert_eq!(windows.to_come_back(), Some(second), "都没激活过，最上面的");
+        windows.note_activated(second);
+        windows.note_activated(first);
+        let tool = new(first, WS_EX_TOPMOST);
+        let _never = new(0, WS_EX_NOACTIVATE | WS_EX_TOPMOST);
+        assert_eq!(windows.to_come_back(), Some(first), "工具窗口在上面，可是没用过");
+        let dialog = new(first, 0);
+        let style = |hwnd: u32, on: u32, off: u32| {
+            windows.with(u64::from(hwnd), |w| w.style = w.style & !off | on);
+        };
+        style(first, WS_DISABLED, 0);
+        windows.note_activated(dialog);
+        windows.note_activated(second);
+        assert_eq!(windows.to_come_back(), Some(second));
+        style(second, WS_MINIMIZE, 0);
+        assert_eq!(windows.to_come_back(), Some(dialog));
+        // 对话框比主人先激活过、别的窗口更晚：主人是最近的，给它的对话框
+        windows.note_activated(tool);
+        style(tool, WS_DISABLED, 0);
+        style(dialog, 0, WS_VISIBLE);
+        assert_eq!(windows.to_come_back(), None);
+        style(dialog, WS_VISIBLE, 0);
+        windows.with(u64::from(first), |w| (w.activated, w.last_popup) = (99, dialog));
+        windows.with(u64::from(dialog), |w| w.activated = 0);
+        // 开得了的那扇用得比对话框晚、比主人早，也还是对话框
+        style(second, 0, WS_MINIMIZE);
+        assert_eq!(windows.to_come_back(), Some(dialog));
+        style(second, WS_MINIMIZE, 0);
+        windows.note_activated(never);
+        assert_eq!(windows.to_come_back(), Some(dialog), "从来不激活的，程序硬激活过也不给");
+        windows.with(u64::from(dialog), |w| w.desktop = 7);
+        assert_eq!(windows.to_come_back(), None);
     }
 
     /// 线程没了、窗口已经不在表里的（真 Windows 的 `Window/thr_front_left*`、`thr_front_next*`）：主人合适给主人，没有主人的给它原来的

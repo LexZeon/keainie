@@ -59,6 +59,8 @@ pub struct Launch {
     /// 启动参数里的标准输入、输出、错误三个句柄号码（`RTL_USER_PROCESS_PARAMETERS` 的 hStdInput 这些）。
     /// 子进程里是继承来的句柄就用它，不是就照以前用 Mac 这边的标准输入输出（[`crate::run::run_in_ntdll`]）
     pub standard: [u64; 3],
+    /// 启动参数里控制台那一格（[`base_nt::console::at_start`]）
+    pub console: u64,
     /// 它的令牌（[`base_nt::token::Token::encode`]）
     pub token: Vec<u8>,
     /// 交给子进程的句柄，fd 按顺序放在子进程的 [`FIRST_INHERITED_FD`] 起
@@ -97,7 +99,7 @@ impl Launch {
         for number in self.startup.numbers {
             out.extend_from_slice(&number.to_le_bytes());
         }
-        for handle in self.standard {
+        for handle in self.standard.into_iter().chain([self.console]) {
             out.extend_from_slice(&handle.to_le_bytes());
         }
         put(&mut out, &self.token);
@@ -125,6 +127,7 @@ impl Launch {
             *number = from.number()?;
         }
         let standard = [from.wide()?, from.wide()?, from.wide()?];
+        let console = from.wide()?;
         let token = from.piece()?.to_vec();
         let parent = from.number()?;
         let count = from.number()? as usize;
@@ -139,6 +142,7 @@ impl Launch {
             parent,
             startup,
             standard,
+            console,
             token,
             handles,
             look,
@@ -557,8 +561,10 @@ fn reap(mut channel: UnixStream, mut process: std::process::Child, child: &Child
     // 没人可问了：句柄还开着也不占着连接
     #[cfg(target_arch = "x86_64")]
     child.line.hang_up();
-    // 它没来得及删的先删掉，再叫醒等它的（真 Windows 的 xgone.c 的 killed）
+    // 它没来得及删的先删掉，再叫醒等它的（真 Windows 的 xgone.c 的 killed）；没来得及收的窗口、交的前台也是
     crate::files::process_gone(process.id(), child.created);
+    #[cfg(target_arch = "x86_64")]
+    crate::front::process_gone(process.id());
     // 先叫醒（`ended_elsewhere` 里有一次）再减「还有几个子进程」：一直等的看到一个也不剩时，世代一定已经变了，
     // 会再看一次自己等的东西（`NtWaitForSingleObject` 的 nobody_can_signal）。减完再叫一次，让还在等的重新判断
     // 作业先数清楚，再叫醒等这个进程的
@@ -812,6 +818,7 @@ mod tests {
                 runtime: vec![0, 255, 1],
             },
             standard: [0x1c, 0, 0xffff_ffff_ffff_fff4],
+            console: 0xffff_ffff_ffff_fffe,
             token: base_nt::token::Token::this_process().encode(),
             parent: 2004,
             look: Look::NEW.with_class(base_nt::tuning::CLASS_BELOW_NORMAL).unwrap(),

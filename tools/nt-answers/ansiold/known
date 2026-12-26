@@ -1,0 +1,23 @@
+# 知道不一样的，各属哪一类：
+# 1. 多文档的子窗口用和建它的不是同一版的函数套过子类：公共控件的通知发哪一版，真 Windows 看套了以后的，64 位和 32 位还不一样；底座看建的时候的
+# 2. 对话框过程没理会的取字消息：外面那层窗口过程换字时缓冲开头清 0。真 Windows 的对话框分 A 版、W 版，底座只有 W 版那一个，所以 A 版建的正好反过来；没人答的消息，缓冲里是什么本来就没说好
+Mdi/A_subW_sendA 1
+Mdi/W_subA_sendA 1
+Quiet/AA_30c 2
+Quiet/AA_c4 2
+Quiet/AA_189 2
+Quiet/AA_148 2
+Quiet/AW_30c 2
+Quiet/AW_c4 2
+Quiet/AW_189 2
+Quiet/AW_148 2
+Quiet/WA_30c 2
+Quiet/AA_swap_30c 2
+Quiet/AA_swap_c4 2
+Quiet/AA_swap_189 2
+Quiet/AA_swap_148 2
+Quiet/AW_swap_30c 2
+Quiet/AW_swap_c4 2
+Quiet/AW_swap_189 2
+Quiet/AW_swap_148 2
+Quiet/WA_swap_30c 2

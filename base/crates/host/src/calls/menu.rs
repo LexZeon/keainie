@@ -841,15 +841,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(0);
         };
         let Some(hwnd) = self.windows.full(a.get(0)) else { return Status(0) };
-        let thread = Self::thread_id();
-        let held = {
+        let [shift, control, alt] = {
             use base_nt::input::{VK_CONTROL, VK_MENU, VK_SHIFT};
-            let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            queues.get(&thread).map_or_else(menu::Modifiers::default, |q| {
-                let k = q.keys();
-                menu::Modifiers { shift: k.down(VK_SHIFT), control: k.down(VK_CONTROL), alt: k.down(VK_MENU) }
-            })
+            self.down_here([VK_SHIFT, VK_CONTROL, VK_MENU])
         };
+        let held = menu::Modifiers { shift, control, alt };
         let Some(cmd) = menu::accel_command(&keys, m.message, m.wparam, m.lparam, held) else { return Status(0) };
         let cmd = u32::from(cmd);
         let items_of = |h: u64| self.icons.with_menu(h, |m| m.items.clone());
@@ -857,7 +853,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if menu::command_path(bar, cmd, &items_of).is_some() {
                 let disabled =
                     self.windows.with(u64::from(hwnd), |w| w.style & base_nt::window::WS_DISABLED != 0).unwrap_or(true);
-                if !disabled && self.input.of(thread).capture == 0 {
+                if !disabled && self.input.of(Self::thread_id()).capture == 0 {
                     let _ = self.send(hwnd, WM_INITMENU, bar, 0);
                     // WM_INITMENU 里程序可能改了菜单：再找一次
                     for (popup, i) in menu::command_path(bar, cmd, &items_of).map(|(p, _)| p).unwrap_or_default() {

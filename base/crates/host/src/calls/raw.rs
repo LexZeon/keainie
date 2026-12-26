@@ -37,7 +37,7 @@ impl Came {
     /// 现在、在这条线程上来的：Mac 的键盘鼠标在输入线程上来，不是程序的线程；程序的线程上来的是它自己送的（SendInput）
     pub(super) fn now() -> Came {
         let origin = if base_nt::thread::Thread::current().is_some() { Origin::Injected } else { Origin::Hardware };
-        Came { origin, time: crate::clock::shared_tick_count(counter()) as u32, extra: 0 }
+        Came { origin, time: crate::clock::shared_tick_count(counter) as u32, extra: 0 }
     }
 
     /// 系统自己补的鼠标移动
@@ -243,7 +243,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return FAILED;
         }
         let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let queue = Self::own_queue(&mut queues);
+        let queue = self.own_queue(&mut queues);
         let waiting: Vec<Vec<u8>> = {
             let records = self.raw_records.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             // 太久没取、整条已经不留了的答一条没动的鼠标，个数照样对得上
@@ -287,8 +287,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 按下、松开一个键：先给原始输入，再照常（不要老消息的只记下按着没有）
     pub(super) fn mouse_pressed(&self, button: base_nt::input::Button, up: bool, came: Came) {
+        let _changing = self.desk().changing_keys();
         if self.raw_mouse(Mouse::button(button, up), MAC_MOUSE) {
-            self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys.set(button.vk(), !up);
+            self.button_changed(button, up, came);
+            self.swallowed(button.vk(), !up);
         } else {
             self.mouse_button(button, up, came);
         }

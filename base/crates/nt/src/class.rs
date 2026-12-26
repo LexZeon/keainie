@@ -105,7 +105,9 @@ pub struct Class<T> {
     pub fields: Fields,
     /// 用 A 版注册的（窗口过程收 ANSI 的消息）
     pub ansi: bool,
-    /// 系统里的类（按钮这些）和 CS_GLOBALCLASS：哪个实例都查得到
+    /// 系统里的类（按钮这些）
+    pub system: bool,
+    /// 系统里的类和 CS_GLOBALCLASS：哪个实例都查得到
     pub global: bool,
     /// 调用的那一边要留着的东西（借来的 user32 的菜单名），注销时还回去
     pub kept: T,
@@ -166,7 +168,7 @@ impl<T: Clone> Classes<T> {
             _ => atom,
         };
         let extra = vec![0; fields.class_extra.min(crate::long::MOST_EXTRA as i32) as usize];
-        list.push(Class { atom, base, fields, ansi, global, kept, extra });
+        list.push(Class { atom, base, fields, ansi, system, global, kept, extra });
         Ok(atom)
     }
 

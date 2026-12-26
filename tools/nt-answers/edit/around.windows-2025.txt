@@ -1,0 +1,696 @@
+v5 line unichar 71: / =0 "hello big world" 0,0 m0 u0 n1
+v5 line unichar 20ac: / =0 "hello big world" 0,0 m0 u0 n1
+v5 line unichar 1f600: / =0 "hello big world" 0,0 m0 u0 n1
+v5 line unichar ffff: / =0 "hello big world" 0,0 m0 u0 n1
+v5 line modified type: 400/7:14,3,3,m1 300/7:14,3,3,m1 =1 "hexo big world" 3,3 m1 u1 n1
+v5 line modified back: 400/7:13,2,2,m1 300/7:13,2,2,m1 =1 "heo big world" 2,2 m1 u1 n1
+v5 line modified send: 400/7:16,5,5,m1 300/7:16,5,5,m1 =1 "henewo big world" 5,5 m1 u1 n1
+v5 line modified undo: 400/7:15,2,4,m1 300/7:15,2,4,m1 =1 "hello big world" 2,4 m1 u1 n1
+v5 line cut none: emptied . 400/7:12,6,6,m1 300/7:12,6,6,m1 clip=big =0 "hello  world" 6,6 m1 u1 n1
+v5 line cut text: emptied (400/7:12,0,0,m0 (300/7:12,0,0,m0 . clip=cha =0 "changed text" 0,0 m0 u0 n1
+v5 line cut sel: emptied . 400/7:13,1,1,m1 300/7:13,1,1,m1 clip=ell =0 "hlo big world" 1,1 m1 u1 n1
+v5 line cut handle: emptied . 400/7:12,6,6,m1 300/7:12,6,6,m1 clip=big =0 "hello  world" 6,6 m1 u1 n1
+v5 line cut font: emptied . 400/7:12,6,6,m1 300/7:12,6,6,m1 clip=big =0 "hello  world" 6,6 m1 u1 n1
+v5 line cut size: emptied . 400/7:12,6,6,m1 300/7:12,6,6,m1 clip=big =0 "hello  world" 6,6 m1 u1 n1
+v5 line cut destroy: emptied . 400/7:0,0,0,m0 300/7:0,0,0,m0 =0 gone
+v5 line paste none: render . 400/7:16,10,10,m1 300/7:16,10,10,m1 =1 "hello LATE world" 10,10 m1 u1 n1
+v5 line paste text: render (400/7:12,0,0,m0 (300/7:12,0,0,m0 . 400/7:16,4,4,m1 300/7:16,4,4,m1 =1 "LATEchanged text" 4,4 m1 u1 n1
+v5 line paste sel: render . 400/7:16,7,7,m1 300/7:16,7,7,m1 =1 "helLATElo  world" 7,7 m1 u1 n1
+v5 line paste handle: render . 400/7:16,10,10,m1 300/7:16,10,10,m1 =1 "hello LATE world" 10,10 m1 u1 n1
+v5 line paste font: render . 400/7:16,10,10,m1 300/7:16,10,10,m1 =1 "hello LATE world" 10,10 m1 u1 n1
+v5 line paste size: render . 400/7:16,10,10,m1 300/7:16,10,10,m1 =1 "hello LATE world" 10,10 m1 u1 n1
+v5 line paste destroy: render . 400/7:0,0,0,m0 300/7:0,0,0,m0 =1 gone
+v5 line pasteclip 1: 400/7:15,9,9,m1 [shut] . 300/7:15,9,9,m1 =1 "hello OLD world" 9,9 m1 u1 n1
+v5 line pasteclip 2: 400/7:15,9,9,m1 300/7:15,9,9,m1 [shut] . =1 "hello OLD world" 9,9 m1 u1 n1
+v5 line pasteclip 3: 400/7:15,9,9,m1 300/7:15,9,9,m1 =1 "hello OLD world" 9,9 m1 u1 n1
+v5 line pasteclip 4: 400/7:15,9,9,m1 300/7:15,9,9,m1 =1 "hello OLD world" 9,9 m1 u1 n1
+v5 line color none: color . right 121 =0 "hello big world" 0,0 m0 u0 n1
+v5 line color text: color (400/7:12,0,0,m0 (300/7:12,0,0,m0 . right 96 =0 "changed text" 0,0 m0 u0 n1
+v5 line color sel: color . right 121 =0 "hello big world" 1,3 m0 u0 n1
+v5 line color handle: color . right 121 =0 "hello big world" 0,0 m0 u0 n1
+v5 line color font: color . right 95 =0 "hello big world" 0,0 m0 u0 n1
+v5 line color size: color . right 56 =0 "hello big world" 0,0 m0 u0 n1
+v5 line color destroy: color . right -1 =0 gone
+v5 line focus none: 100/7:15,0,0,m0 . focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v5 line unfocus none: 200/7:15,0,0,m0 . focus other caret none =0 "hello big world" 0,0 m0 u0 n1
+v5 line focuscolor none: color . 100/7:15,0,0,m0 focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v5 line focus text: 100/7:15,0,0,m0 (400/7:12,0,0,m0 (300/7:12,0,0,m0 . focus edit caret edit =0 "changed text" 0,0 m0 u0 n1
+v5 line unfocus text: 200/7:15,0,0,m0 (400/7:12,0,0,m0 (300/7:12,0,0,m0 . focus other caret none =0 "changed text" 0,0 m0 u0 n1
+v5 line focuscolor text: color (400/7:12,0,0,m0 (300/7:12,0,0,m0 . 100/7:12,0,0,m0 focus edit caret edit =0 "changed text" 0,0 m0 u0 n1
+v5 line focus sel: 100/7:15,0,0,m0 . focus edit caret edit =0 "hello big world" 1,3 m0 u0 n1
+v5 line unfocus sel: 200/7:15,0,0,m0 . focus other caret none =0 "hello big world" 1,3 m0 u0 n1
+v5 line focuscolor sel: color . 100/7:15,1,3,m0 focus edit caret edit =0 "hello big world" 1,3 m0 u0 n1
+v5 line focus handle: 100/7:15,0,0,m0 . focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v5 line unfocus handle: 200/7:15,0,0,m0 . focus other caret none =0 "hello big world" 0,0 m0 u0 n1
+v5 line focuscolor handle: color . 100/7:15,0,0,m0 focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v5 line focus font: 100/7:15,0,0,m0 . focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v5 line unfocus font: 200/7:15,0,0,m0 . focus other caret none =0 "hello big world" 0,0 m0 u0 n1
+v5 line focuscolor font: color . 100/7:15,0,0,m0 focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v5 line focus size: 100/7:15,0,0,m0 . focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v5 line unfocus size: 200/7:15,0,0,m0 . focus other caret none =0 "hello big world" 0,0 m0 u0 n1
+v5 line focuscolor size: color . 100/7:15,0,0,m0 focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v5 line focus away: 100/7:15,0,0,m0 (200/7:15,0,0,m0 . focus other caret none =0 "hello big world" 0,0 m0 u0 n1
+v5 line unfocus away: 200/7:15,0,0,m0 . focus other caret none =0 "hello big world" 0,0 m0 u0 n1
+v5 line focuscolor away: color (200/7:15,0,0,m0 . 100/7:15,0,0,m0 focus other caret edit =0 "hello big world" 0,0 m0 u0 n1
+v5 line focus destroy: 100/7:15,0,0,m0 (200/7:15,0,0,m0 . focus edit caret none =0 gone
+v5 line unfocus destroy: 200/7:15,0,0,m0 . focus other caret none =0 gone
+v5 line focuscolor destroy: color (200/7:15,0,0,m0 . 100/7:0,0,0,m0 focus edit caret none =0 gone
+v5 line settext 0: pos ffc3 first 0 400/7:387,0,0,m0 300/7:387,0,0,m0 pos 2 first 0 pos 2 first 0 =1
+v5 line settext 1: pos ffc3 first 0 400/7:5,0,0,m0 300/7:5,0,0,m0 pos 2 first 0 pos 2 first 0 =1
+v5 line settext 2: pos ffc3 first 0 400/7:387,0,0,m0 300/7:387,0,0,m0 pos 2 first 0 pos 2 first 0 =1
+v5 line settext 3: pos ffc3 first 0 400/7:5,0,0,m0 300/7:5,0,0,m0 pos 2 first 0 pos 2 first 0 =1
+v5 line settext 4: pos ffc3 first 0 400/7:387,0,0,m0 300/7:387,0,0,m0 pos 2 first 0 pos 2 first 0 =1
+v5 line settext 5: pos ffc3 first 0 400/7:5,0,0,m0 300/7:5,0,0,m0 pos 2 first 0 pos 2 first 0 =1
+v5 line readonly undo typed: 400/7:15,0,0,m1 300/7:15,0,0,m1 =1 "hello big world" 0,0 m1 u1 n1 | 400/7:16,6,7,m1 300/7:16,6,7,m1 =1 "hello Xbig world" 6,7 m1 u1 n1
+v5 line readonly undo deleted: 400/7:15,6,9,m1 300/7:15,6,9,m1 =1 "hello big world" 6,9 m1 u1 n1 | 400/7:12,6,6,m1 300/7:12,6,6,m1 =1 "hello  world" 6,6 m1 u1 n1
+v5 line readonly undo replaced: 400/7:15,6,9,m1 300/7:15,6,9,m1 =1 "hello big world" 6,9 m1 u1 n1 | 400/7:13,6,7,m1 300/7:13,6,7,m1 =1 "hello X world" 6,7 m1 u1 n1
+v5 line readonly wm_undo: 400/7:15,6,9,m1 300/7:15,6,9,m1 =1 "hello big world" 6,9 m1 u1 n1 | 400/7:13,6,7,m1 300/7:13,6,7,m1 =1 "hello X world" 6,7 m1 u1 n1
+v5 line readonly ctrlz: =1 "hello X world" 7,7 m1 u1 n1 | =1 "hello X world" 7,7 m1 u1 n1
+v5 line readonly send: 400/7:11,3,3,m1 300/7:11,3,3,m1 =1 "new X world" 3,3 m1 u1 n1 | 400/7:14,6,6,m1 300/7:14,6,6,m1 =1 "newnew X world" 6,6 m1 u1 n1
+v5 line readonly sendempty: 400/7:8,0,0,m1 300/7:8,0,0,m1 =1 " X world" 0,0 m1 u1 n1 | 400/7:8,0,0,m1 300/7:8,0,0,m1 =1 " X world" 0,0 m1 u0 n1
+v5 line readonly settext: 400/7:3,0,0,m0 300/7:3,0,0,m0 =1 "set" 0,0 m0 u0 n1 | 400/7:3,0,0,m0 300/7:3,0,0,m0 =1 "set" 0,0 m0 u0 n1
+v5 line readonly altback: 400/7:15,6,9,m1 300/7:15,6,9,m1 clip=OLD =1 "hello big world" 6,9 m1 u1 n1
+v5 line readonly paste: clip=OLD =1 "hello big world" 6,9 m0 u0 n1
+v5 line readonly cut: clip=OLD =0 "hello big world" 6,9 m0 u0 n1
+v5 line readonly clear: clip=OLD =0 "hello big world" 6,9 m0 u0 n1
+v5 line empty paste: 400/7:12,6,6,m1 300/7:12,6,6,m1 =1 "hello  world" 6,6 m1 u1 n1
+v5 line held paste: 400/7:12,6,6,m1 300/7:12,6,6,m1 clip=OLD =1 "hello  world" 6,6 m1 u1 n1
+v5 line held cut: clip=OLD =0 "hello big world" 6,9 m0 u0 n1
+v5 line held copy: clip=OLD =0 "hello big world" 6,9 m0 u0 n1
+v5 line nothing cut: clip=OLD =0 "hello big world" 6,6 m0 u0 n1
+v5 line altback: 400/7:15,6,9,m1 300/7:15,6,9,m1 clip=OLD =1 "hello big world" 6,9 m1 u1 n1
+v5 line unseen back at start: pos 2 first 0 =1 "hello big world" 0,0 m0 u0 n1
+v5 line unseen delete at end: pos ffc3 first 0 =1 "hello big world" 15,15 m0 u0 n1
+v5 line unseen back: 400/7:14,1,1,m1 300/7:14,1,1,m1 pos fffe first 0 =1 "hllo big world" 1,1 m1 u1 n1
+v5 line unseen delete: 400/7:14,0,0,m1 300/7:14,0,0,m1 pos 2 first 0 =1 "ello big world" 0,0 m1 u1 n1
+v5 line unseen type: 400/7:16,1,1,m1 300/7:16,1,1,m1 pos 2 first 0 =1 "xhello big world" 1,1 m1 u1 n1
+v5 line unseen settext none: 400/7:0,0,0,m0 300/7:0,0,0,m0 pos ffffffff first 0 =1 "" 0,0 m0 u0 n1
+v5 line undo after settext empty: 400/7:0,0,0,m0 300/7:0,0,0,m0 =1 "" 0,0 m0 u0 n1
+v5 line nofit type 10: 501/7:6,6,6,m0 . =1 "helloX" 6,6 m0 u1 n1 | 400/7:5,0,0,m1 300/7:5,0,0,m1 =1 "hello" 0,0 m1 u1 n1
+v5 line nofit type 11: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 . =1 "hello" 5,5 m1 u1 n1 | 400/7:6,5,6,m1 300/7:6,5,6,m1 =1 "helloX" 5,6 m1 u1 n1
+v5 line nofit type 12: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 (400/7:6,6,6,m1 (300/7:6,6,6,m1 . =1 "helloK" 6,6 m1 u1 n1 | 400/7:6,5,6,m1 300/7:6,5,6,m1 =1 "helloX" 5,6 m1 u1 n1
+v5 line nofit type 13: 501/7:6,6,6,m0 (400/7:7,7,7,m1 (300/7:7,7,7,m1 . =1 "helloXK" 7,7 m1 u1 n1 | 400/7:5,0,0,m1 300/7:5,0,0,m1 =1 "hello" 0,0 m1 u1 n1
+v5 line nofit type 14: 501/7:6,6,6,m0 (400/7:3,0,0,m1 (300/7:3,0,0,m1 . =1 "loX" 0,0 m1 u1 n1 | 400/7:6,0,3,m1 300/7:6,0,3,m1 =1 "helloX" 0,3 m1 u1 n1
+v5 line nofit type 15: 501/7:6,6,6,m0 (400/7:5,0,0,m1 (300/7:5,0,0,m1 . =1 "hello" 0,0 m1 u1 n1 | 400/7:6,5,6,m1 300/7:6,5,6,m1 =1 "helloX" 5,6 m1 u1 n1
+v5 line nofit type 16: 501/7:6,6,6,m0 (400/7:12,0,0,m0 (300/7:12,0,0,m0 . =1 "changed text" 0,0 m0 u0 n1 | =1 "changed text" 0,0 m0 u0 n1
+v5 line nofit paste 10: 501/7:6,6,6,m0 . 400/7:6,6,6,m0 300/7:6,6,6,m0 =1 "helloX" 6,6 m0 u1 n1 | 400/7:5,0,0,m1 300/7:5,0,0,m1 =1 "hello" 0,0 m1 u1 n1
+v5 line nofit paste 11: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 . 400/7:5,5,5,m1 300/7:5,5,5,m1 =1 "hello" 5,5 m1 u1 n1 | 400/7:6,5,6,m1 300/7:6,5,6,m1 =1 "helloX" 5,6 m1 u1 n1
+v5 line nofit paste 12: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 (400/7:6,6,6,m1 (300/7:6,6,6,m1 . 400/7:6,6,6,m1 300/7:6,6,6,m1 =1 "helloK" 6,6 m1 u1 n1 | 400/7:6,5,6,m1 300/7:6,5,6,m1 =1 "helloX" 5,6 m1 u1 n1
+v5 line nofit paste 13: 501/7:6,6,6,m0 (400/7:7,7,7,m1 (300/7:7,7,7,m1 . 400/7:7,7,7,m1 300/7:7,7,7,m1 =1 "helloXK" 7,7 m1 u1 n1 | 400/7:5,0,0,m1 300/7:5,0,0,m1 =1 "hello" 0,0 m1 u1 n1
+v5 line nofit paste 14: 501/7:6,6,6,m0 (400/7:3,0,0,m1 (300/7:3,0,0,m1 . 400/7:3,0,0,m1 300/7:3,0,0,m1 =1 "loX" 0,0 m1 u1 n1 | 400/7:6,0,3,m1 300/7:6,0,3,m1 =1 "helloX" 0,3 m1 u1 n1
+v5 line nofit paste 15: 501/7:6,6,6,m0 (400/7:5,0,0,m1 (300/7:5,0,0,m1 . 400/7:5,0,0,m1 300/7:5,0,0,m1 =1 "hello" 0,0 m1 u1 n1 | 400/7:6,5,6,m1 300/7:6,5,6,m1 =1 "helloX" 5,6 m1 u1 n1
+v5 line nofit paste 16: 501/7:6,6,6,m0 (400/7:12,0,0,m0 (300/7:12,0,0,m0 . 400/7:12,0,0,m0 300/7:12,0,0,m0 =1 "changed text" 0,0 m0 u0 n1 | =1 "changed text" 0,0 m0 u0 n1
+v5 line nofit send 10: 501/7:6,6,6,m0 . =1 "helloX" 6,6 m0 u0 n1 | =1 "helloX" 6,6 m0 u0 n1
+v5 line nofit send 11: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 . =1 "hello" 5,5 m1 u0 n1 | =1 "hello" 5,5 m1 u0 n1
+v5 line nofit send 12: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 (400/7:6,6,6,m1 (300/7:6,6,6,m1 . =1 "helloK" 6,6 m1 u0 n1 | =1 "helloK" 6,6 m1 u0 n1
+v5 line nofit send 13: 501/7:6,6,6,m0 (400/7:7,7,7,m1 (300/7:7,7,7,m1 . =1 "helloXK" 7,7 m1 u0 n1 | =1 "helloXK" 7,7 m1 u0 n1
+v5 line nofit send 14: 501/7:6,6,6,m0 (400/7:3,0,0,m1 (300/7:3,0,0,m1 . =1 "loX" 0,0 m1 u0 n1 | =1 "loX" 0,0 m1 u0 n1
+v5 line nofit send 15: 501/7:6,6,6,m0 . =1 "helloX" 6,6 m0 u0 n1 | =1 "helloX" 6,6 m0 u0 n1
+v5 line nofit send 16: 501/7:6,6,6,m0 (400/7:12,0,0,m0 (300/7:12,0,0,m0 . =1 "changed text" 0,0 m0 u0 n1 | =1 "changed text" 0,0 m0 u0 n1
+v5 line nofit send no undo 10: 501/7:6,6,6,m0 . =1 "helloX" 6,6 m0 u0 n1 | =1 "helloX" 6,6 m0 u0 n1
+v5 line nofit send no undo 11: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 . =1 "hello" 5,5 m1 u0 n1 | =1 "hello" 5,5 m1 u0 n1
+v5 line nofit send no undo 12: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 (400/7:6,6,6,m1 (300/7:6,6,6,m1 . =1 "helloK" 6,6 m1 u0 n1 | =1 "helloK" 6,6 m1 u0 n1
+v5 line nofit send no undo 13: 501/7:6,6,6,m0 (400/7:7,7,7,m1 (300/7:7,7,7,m1 . =1 "helloXK" 7,7 m1 u0 n1 | =1 "helloXK" 7,7 m1 u0 n1
+v5 line nofit send no undo 14: 501/7:6,6,6,m0 (400/7:3,0,0,m1 (300/7:3,0,0,m1 . =1 "loX" 0,0 m1 u0 n1 | =1 "loX" 0,0 m1 u0 n1
+v5 line nofit send no undo 15: 501/7:6,6,6,m0 . =1 "helloX" 6,6 m0 u0 n1 | =1 "helloX" 6,6 m0 u0 n1
+v5 line nofit send no undo 16: 501/7:6,6,6,m0 (400/7:12,0,0,m0 (300/7:12,0,0,m0 . =1 "changed text" 0,0 m0 u0 n1 | =1 "changed text" 0,0 m0 u0 n1
+v5 line nofit send some 10: 501/7:7,7,7,m1 . 400/7:7,7,7,m1 300/7:7,7,7,m1 =1 "helloXR" 7,7 m1 u1 n1 | 400/7:6,0,0,m1 300/7:6,0,0,m1 =1 "helloX" 0,0 m1 u1 n1
+v5 line nofit send some 11: 501/7:7,7,7,m1 (400/7:6,6,6,m1 (300/7:6,6,6,m1 . 400/7:6,6,6,m1 300/7:6,6,6,m1 =1 "helloX" 6,6 m1 u1 n1 | 400/7:7,6,7,m1 300/7:7,6,7,m1 =1 "helloXR" 6,7 m1 u1 n1
+v5 line nofit send some 12: 501/7:7,7,7,m1 (400/7:6,6,6,m1 (300/7:6,6,6,m1 (400/7:7,7,7,m1 (300/7:7,7,7,m1 . 400/7:7,7,7,m1 300/7:7,7,7,m1 =1 "helloXK" 7,7 m1 u1 n1 | 400/7:7,6,7,m1 300/7:7,6,7,m1 =1 "helloXR" 6,7 m1 u1 n1
+v5 line nofit send some 13: 501/7:7,7,7,m1 (400/7:8,8,8,m1 (300/7:8,8,8,m1 . 400/7:8,8,8,m1 300/7:8,8,8,m1 =1 "helloXRK" 8,8 m1 u1 n1 | 400/7:6,0,0,m1 300/7:6,0,0,m1 =1 "helloX" 0,0 m1 u1 n1
+v5 line nofit send some 14: 501/7:7,7,7,m1 (400/7:4,0,0,m1 (300/7:4,0,0,m1 . 400/7:4,0,0,m1 300/7:4,0,0,m1 =1 "loXR" 0,0 m1 u1 n1 | 400/7:7,0,3,m1 300/7:7,0,3,m1 =1 "helloXR" 0,3 m1 u1 n1
+v5 line nofit send some 15: 501/7:7,7,7,m1 (400/7:6,0,0,m1 (300/7:6,0,0,m1 . 400/7:6,0,0,m1 300/7:6,0,0,m1 =1 "helloX" 0,0 m1 u1 n1 | 400/7:7,6,7,m1 300/7:7,6,7,m1 =1 "helloXR" 6,7 m1 u1 n1
+v5 line nofit send some 16: 501/7:7,7,7,m1 (400/7:12,0,0,m0 (300/7:12,0,0,m0 . 400/7:12,0,0,m0 300/7:12,0,0,m0 =1 "changed text" 0,0 m0 u0 n1 | =1 "changed text" 0,0 m0 u0 n1
+v5 line enter 0: =1 "hello big world" 6,6 m0 u0 n1
+v5 line enter want 0: =1 "hello big world" 6,6 m0 u0 n1
+v5 line enter readonly 0: =1 "hello big world" 6,6 m0 u0 n1
+v5 line enter want readonly 0: =1 "hello big world" 6,6 m0 u0 n1
+v5 line enter lf 0: =1 "hello big world" 6,6 m0 u0 n1
+v5 line enter want lf 0: =1 "hello big world" 6,6 m0 u0 n1
+v5 line enter readonly lf 0: =1 "hello big world" 6,6 m0 u0 n1
+v5 line enter want readonly lf 0: =1 "hello big world" 6,6 m0 u0 n1
+v5 line enter 1: =1 "hello big world" 6,9 m0 u0 n1
+v5 line enter want 1: =1 "hello big world" 6,9 m0 u0 n1
+v5 line enter readonly 1: =1 "hello big world" 6,9 m0 u0 n1
+v5 line enter want readonly 1: =1 "hello big world" 6,9 m0 u0 n1
+v5 line enter lf 1: =1 "hello big world" 6,9 m0 u0 n1
+v5 line enter want lf 1: =1 "hello big world" 6,9 m0 u0 n1
+v5 line enter readonly lf 1: =1 "hello big world" 6,9 m0 u0 n1
+v5 line enter want readonly lf 1: =1 "hello big world" 6,9 m0 u0 n1
+v5 multi unichar 71: / =0 "hello big world" 0,0 m0 u0 n1
+v5 multi unichar 20ac: / =0 "hello big world" 0,0 m0 u0 n1
+v5 multi unichar 1f600: / =0 "hello big world" 0,0 m0 u0 n1
+v5 multi unichar ffff: / =0 "hello big world" 0,0 m0 u0 n1
+v5 multi modified type: 400/7:13,2,2,m1 300/7:13,2,2,m1 400/7:14,3,3,m1 300/7:14,3,3,m1 =1 "hexo big world" 3,3 m1 u1 n1
+v5 multi modified back: 400/7:13,2,2,m1 300/7:13,2,2,m1 =1 "heo big world" 2,2 m1 u1 n1
+v5 multi modified send: 400/7:13,2,2,m1 300/7:13,2,2,m1 400/7:16,5,5,m1 300/7:16,5,5,m1 =1 "henewo big world" 5,5 m1 u1 n1
+v5 multi modified undo: 400/7:13,2,2,m1 300/7:13,2,2,m1 400/7:15,4,4,m1 300/7:15,4,4,m1 =1 "hello big world" 2,4 m1 u1 n1
+v5 multi cut none: emptied . 400/7:12,6,6,m1 300/7:12,6,6,m1 clip=big =0 "hello  world" 6,6 m1 u1 n1
+v5 multi cut text: emptied . clip=cha =0 "changed text" 0,0 m0 u0 n1
+v5 multi cut sel: emptied . 400/7:13,1,1,m1 300/7:13,1,1,m1 clip=ell =0 "hlo big world" 1,1 m1 u1 n1
+v5 multi cut handle: emptied . 400/7:12,6,6,m1 300/7:12,6,6,m1 clip=big =0 "hello  world" 6,6 m1 u1 n1
+v5 multi cut font: emptied . 400/7:12,6,6,m1 300/7:12,6,6,m1 clip=big =0 "hello  world" 6,6 m1 u1 n1
+v5 multi cut size: emptied . 400/7:12,6,6,m1 300/7:12,6,6,m1 clip=big =0 "hello  world" 6,6 m1 u1 n1
+v5 multi cut destroy: crash c0000374
+v5 multi paste none: render . 400/7:12,6,6,m1 300/7:12,6,6,m1 400/7:16,10,10,m1 300/7:16,10,10,m1 =1 "hello LATE world" 10,10 m1 u1 n1
+v5 multi paste text: render . 400/7:16,4,4,m1 300/7:16,4,4,m1 =1 "LATEchanged text" 4,4 m1 u1 n1
+v5 multi paste sel: render . 400/7:13,1,1,m1 300/7:13,1,1,m1 400/7:17,5,5,m1 300/7:17,5,5,m1 =1 "hLATElo big world" 5,5 m1 u1 n1
+v5 multi paste handle: render . 400/7:12,6,6,m1 300/7:12,6,6,m1 400/7:16,10,10,m1 300/7:16,10,10,m1 =1 "hello LATE world" 10,10 m1 u1 n1
+v5 multi paste font: render . 400/7:12,6,6,m1 300/7:12,6,6,m1 400/7:16,10,10,m1 300/7:16,10,10,m1 =1 "hello LATE world" 10,10 m1 u1 n1
+v5 multi paste size: render . 400/7:12,6,6,m1 300/7:12,6,6,m1 400/7:16,10,10,m1 601/7:16,10,10,m1 300/7:16,10,10,m1 =1 "hello LATE world" 10,10 m1 u1 n1
+v5 multi paste destroy: render . =1 gone
+v5 multi pasteclip 1: 400/7:12,6,6,m1 [open:edit] noopen . 300/7:12,6,6,m1 400/7:15,9,9,m1 300/7:15,9,9,m1 =1 "hello OLD world" 9,9 m1 u1 n1
+v5 multi pasteclip 2: 400/7:12,6,6,m1 300/7:12,6,6,m1 [open:edit] noopen . 400/7:15,9,9,m1 300/7:15,9,9,m1 =1 "hello OLD world" 9,9 m1 u1 n1
+v5 multi pasteclip 3: 400/7:12,6,6,m1 300/7:12,6,6,m1 400/7:15,9,9,m1 [open:edit] noopen . 300/7:15,9,9,m1 =1 "hello OLD world" 9,9 m1 u1 n1
+v5 multi pasteclip 4: 400/7:12,6,6,m1 300/7:12,6,6,m1 400/7:15,9,9,m1 300/7:15,9,9,m1 [open:edit] noopen . =1 "hello OLD world" 9,9 m1 u1 n1
+v5 multi color none: color . right 121 =0 "hello big world" 0,0 m0 u0 n1
+v5 multi color text: color . right 96 =0 "changed text" 0,0 m0 u0 n1
+v5 multi color sel: color . right 121 =0 "hello big world" 1,3 m0 u0 n1
+v5 multi color handle: color . right 121 =0 "hello big world" 0,0 m0 u0 n1
+v5 multi color font: color . right 121 =0 "hello big world" 0,0 m0 u0 n1
+v5 multi color size: color . right 56 =0 "hello big world" 0,0 m0 u0 n1
+v5 multi color destroy: color . right -1 =0 gone
+v5 multi focus none: 100/7:15,0,0,m0 . focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v5 multi unfocus none: 200/7:15,0,0,m0 . focus other caret none =0 "hello big world" 0,0 m0 u0 n1
+v5 multi focuscolor none: 100/7:15,0,0,m0 focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v5 multi focus text: 100/7:15,0,0,m0 . focus edit caret edit =0 "changed text" 0,0 m0 u0 n1
+v5 multi unfocus text: 200/7:15,0,0,m0 . focus other caret none =0 "changed text" 0,0 m0 u0 n1
+v5 multi focuscolor text: 100/7:15,0,0,m0 focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v5 multi focus sel: 100/7:15,0,0,m0 . focus edit caret edit =0 "hello big world" 1,3 m0 u0 n1
+v5 multi unfocus sel: 200/7:15,0,0,m0 . focus other caret none =0 "hello big world" 1,3 m0 u0 n1
+v5 multi focuscolor sel: 100/7:15,0,0,m0 focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v5 multi focus handle: 100/7:15,0,0,m0 . focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v5 multi unfocus handle: 200/7:15,0,0,m0 . focus other caret none =0 "hello big world" 0,0 m0 u0 n1
+v5 multi focuscolor handle: 100/7:15,0,0,m0 focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v5 multi focus font: 100/7:15,0,0,m0 . focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v5 multi unfocus font: 200/7:15,0,0,m0 . focus other caret none =0 "hello big world" 0,0 m0 u0 n1
+v5 multi focuscolor font: 100/7:15,0,0,m0 focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v5 multi focus size: 100/7:15,0,0,m0 . focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v5 multi unfocus size: 200/7:15,0,0,m0 . focus other caret none =0 "hello big world" 0,0 m0 u0 n1
+v5 multi focuscolor size: 100/7:15,0,0,m0 focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v5 multi focus away: 100/7:15,0,0,m0 (200/7:15,0,0,m0 . focus other caret none =0 "hello big world" 0,0 m0 u0 n1
+v5 multi unfocus away: 200/7:15,0,0,m0 . focus other caret none =0 "hello big world" 0,0 m0 u0 n1
+v5 multi focuscolor away: 100/7:15,0,0,m0 focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v5 multi focus destroy: 100/7:15,0,0,m0 (200/7:15,0,0,m0 . focus edit caret none =0 gone
+v5 multi unfocus destroy: 200/7:15,0,0,m0 . focus other caret none =0 gone
+v5 multi focuscolor destroy: 100/7:15,0,0,m0 focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v5 multi settext 0: pos ffc00002 first 4 pos 2 first 0 pos 2 first 0 =1
+v5 multi settext 1: pos 2 first 0 pos 2 first 0 pos 2 first 0 =1
+v5 multi settext 2: pos ffc00002 first 4 pos 2 first 0 pos 2 first 0 =1
+v5 multi settext 3: pos 2 first 0 pos 2 first 0 pos 2 first 0 =1
+v5 multi settext 4: pos ffb00001 first 5 pos 2 first 0 pos 2 first 0 =1
+v5 multi settext 5: pos ffb00001 first 5 pos 2 first 0 pos 2 first 0 =1
+v5 multi linescroll 40 -2: 601/7:23,0,0,m0 pos fff2 =1
+v5 multi linescroll 40 4: 601/7:23,0,0,m0 pos ffe2 =1
+v5 multi linescroll 40 10: 601/7:23,0,0,m0 pos ffb6 =1
+v5 multi linescroll 40 16: 601/7:23,0,0,m0 pos ffb6 =1
+v5 multi linescroll 40 22: 601/7:23,0,0,m0 pos ffb6 =1
+v5 multi linescroll 40 28: 601/7:23,0,0,m0 pos ffb6 =1
+v5 multi linescroll 40 34: 601/7:23,0,0,m0 pos ffb6 =1
+v5 multi linescroll 60 -2: 601/7:23,0,0,m0 pos fff2 =1
+v5 multi linescroll 60 4: 601/7:23,0,0,m0 pos ffe2 =1
+v5 multi linescroll 60 10: 601/7:23,0,0,m0 pos ffca =1
+v5 multi linescroll 60 16: 601/7:23,0,0,m0 pos ffca =1
+v5 multi linescroll 60 22: 601/7:23,0,0,m0 pos ffca =1
+v5 multi linescroll 60 28: 601/7:23,0,0,m0 pos ffca =1
+v5 multi linescroll 60 34: 601/7:23,0,0,m0 pos ffca =1
+v5 multi linescroll 100 -2: 601/7:23,0,0,m0 pos 2 =1
+v5 multi linescroll 100 4: 601/7:23,0,0,m0 pos fff2 =1
+v5 multi linescroll 100 10: 601/7:23,0,0,m0 pos fff2 =1
+v5 multi linescroll 100 16: 601/7:23,0,0,m0 pos fff2 =1
+v5 multi linescroll 100 22: 601/7:23,0,0,m0 pos fff2 =1
+v5 multi linescroll 100 28: 601/7:23,0,0,m0 pos fff2 =1
+v5 multi linescroll 100 34: 601/7:23,0,0,m0 pos fff2 =1
+v5 multi linescroll 118 -2: pos 2 =1
+v5 multi linescroll 118 4: pos 2 =1
+v5 multi linescroll 118 10: pos 2 =1
+v5 multi linescroll 118 16: pos 2 =1
+v5 multi linescroll 118 22: pos 2 =1
+v5 multi linescroll 118 28: pos 2 =1
+v5 multi linescroll 118 34: pos 2 =1
+v5 multi linescroll 200 -2: pos 2 =1
+v5 multi linescroll 200 4: pos 2 =1
+v5 multi linescroll 200 10: pos 2 =1
+v5 multi linescroll 200 16: pos 2 =1
+v5 multi linescroll 200 22: pos 2 =1
+v5 multi linescroll 200 28: pos 2 =1
+v5 multi linescroll 200 34: pos 2 =1
+v5 multi readonly undo typed: =1 "hello Xbig world" 6,7 m1 u0 n1 | =0 "hello Xbig world" 6,7 m1 u0 n1
+v5 multi readonly undo deleted: 400/7:15,9,9,m1 300/7:15,9,9,m1 =1 "hello big world" 6,9 m1 u1 n1 | =1 "hello big world" 6,9 m1 u0 n1
+v5 multi readonly undo replaced: 400/7:16,9,9,m1 300/7:16,9,9,m1 =1 "hello bigX world" 6,9 m1 u1 n1 | =1 "hello bigX world" 6,9 m1 u0 n1
+v5 multi readonly wm_undo: 400/7:16,9,9,m1 300/7:16,9,9,m1 =1 "hello bigX world" 6,9 m1 u1 n1 | =1 "hello bigX world" 6,9 m1 u0 n1
+v5 multi readonly ctrlz: =1 "hello X world" 7,7 m1 u1 n1 | =1 "hello X world" 7,7 m1 u1 n1
+v5 multi readonly send: 400/7:8,0,0,m1 300/7:8,0,0,m1 400/7:11,3,3,m1 300/7:11,3,3,m1 =1 "new X world" 3,3 m1 u1 n1 | 400/7:14,6,6,m1 300/7:14,6,6,m1 =1 "newnew X world" 6,6 m1 u1 n1
+v5 multi readonly sendempty: 400/7:8,0,0,m1 300/7:8,0,0,m1 =1 " X world" 0,0 m1 u1 n1 | =1 " X world" 0,0 m1 u0 n1
+v5 multi readonly settext: =1 "set" 0,0 m0 u0 n1 | =1 "set" 0,0 m0 u0 n1
+v5 multi readonly altback: clip=OLD =0 "hello X world" 7,7 m1 u1 n1
+v5 multi readonly paste: clip=OLD =1 "hello big world" 6,9 m0 u0 n1
+v5 multi readonly cut: clip=OLD =0 "hello big world" 6,9 m0 u0 n1
+v5 multi readonly clear: clip=OLD =0 "hello big world" 6,9 m0 u0 n1
+v5 multi empty paste: =1 "hello big world" 6,9 m0 u0 n1
+v5 multi held paste: clip=OLD =1 "hello big world" 6,9 m0 u0 n1
+v5 multi held cut: clip=OLD =0 "hello big world" 6,9 m0 u0 n1
+v5 multi held copy: clip=OLD =0 "hello big world" 6,9 m0 u0 n1
+v5 multi nothing cut: clip=OLD =0 "hello big world" 6,6 m0 u0 n1
+v5 multi altback: clip=OLD =0 "hello X world" 7,7 m1 u1 n1
+v5 multi unseen back at start: pos ffc00002 first 4 =1 "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix" 0,0 m0 u0 n6
+v5 multi unseen delete at end: pos 2 first 0 =1 "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix" 32,32 m0 u0 n6
+v5 multi unseen back: 400/7:31,1,1,m1 602/7:31,1,1,m1 300/7:31,1,1,m1 pos 2 first 0 =1 "oe\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix" 1,1 m1 u1 n6
+v5 multi unseen delete: 400/7:31,0,0,m1 602/7:31,0,0,m1 300/7:31,0,0,m1 pos 2 first 0 =1 "ne\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix" 0,0 m1 u1 n6
+v5 multi unseen type: 400/7:33,1,1,m1 602/7:33,1,1,m1 300/7:33,1,1,m1 pos 2 first 0 =1 "xone\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix" 1,1 m1 u1 n6
+v5 multi unseen settext none: pos ffffffff first 0 =1 "" 0,0 m0 u0 n1
+v5 multi undo after settext empty: =1 "" 0,0 m0 u0 n1
+v5 multi full 1 none: 400/7:8,1,1,m1 . 300/7:8,1,1,m1 501/7:8,1,1,m1 =1 "one\r\ntwo" 1,1 m1 u0 n2
+v5 multi full 2 none: 400/7:8,1,1,m1 300/7:8,1,1,m1 . 501/7:8,1,1,m1 =1 "one\r\ntwo" 1,1 m1 u0 n2
+v5 multi full 3 none: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 . 300/7:7,1,1,m1 501/7:7,1,1,m1 =1 "oe\r\ntwo" 1,1 m1 u1 n2
+v5 multi full 4 none: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 300/7:7,1,1,m1 . 501/7:7,1,1,m1 =1 "oe\r\ntwo" 1,1 m1 u1 n2
+v5 multi full 5 none: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 300/7:7,1,1,m1 501/7:7,1,1,m1 . =1 "oe\r\ntwo" 1,1 m1 u1 n2
+v5 multi full 1 text: 400/7:8,1,1,m1 . 300/7:12,0,0,m1 501/7:12,0,0,m1 =1 "changed text" 0,0 m1 u0 n1
+v5 multi full 2 text: 400/7:8,1,1,m1 300/7:8,1,1,m1 . 501/7:12,0,0,m0 =1 "changed text" 0,0 m0 u0 n1
+v5 multi full 3 text: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 . 300/7:12,0,0,m1 501/7:12,0,0,m1 =1 "changed text" 0,0 m1 u1 n1
+v5 multi full 4 text: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 300/7:7,1,1,m1 . 501/7:12,0,0,m0 =1 "changed text" 0,0 m0 u1 n1
+v5 multi full 5 text: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 300/7:7,1,1,m1 501/7:7,1,1,m1 . =1 "changed text" 0,0 m0 u0 n1
+v5 multi full 1 sel: 400/7:8,1,1,m1 . 300/7:8,1,3,m1 501/7:8,1,3,m1 =1 "one\r\ntwo" 1,3 m1 u0 n2
+v5 multi full 2 sel: 400/7:8,1,1,m1 300/7:8,1,1,m1 . 501/7:8,1,3,m1 =1 "one\r\ntwo" 1,3 m1 u0 n2
+v5 multi full 3 sel: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 . 300/7:7,1,3,m1 501/7:7,1,3,m1 =1 "oe\r\ntwo" 1,3 m1 u1 n2
+v5 multi full 4 sel: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 300/7:7,1,1,m1 . 501/7:7,1,3,m1 =1 "oe\r\ntwo" 1,3 m1 u1 n2
+v5 multi full 5 sel: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 300/7:7,1,1,m1 501/7:7,1,1,m1 . =1 "oe\r\ntwo" 1,3 m1 u1 n2
+v5 multi full 1 handle: 400/7:8,1,1,m1 . 300/7:8,1,1,m1 501/7:8,1,1,m1 =1 "one\r\ntwo" 1,1 m1 u0 n2
+v5 multi full 2 handle: 400/7:8,1,1,m1 300/7:8,1,1,m1 . 501/7:8,1,1,m1 =1 "one\r\ntwo" 1,1 m1 u0 n2
+v5 multi full 3 handle: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 . 300/7:7,1,1,m1 501/7:7,1,1,m1 =1 "oe\r\ntwo" 1,1 m1 u1 n2
+v5 multi full 4 handle: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 300/7:7,1,1,m1 . 501/7:7,1,1,m1 =1 "oe\r\ntwo" 1,1 m1 u1 n2
+v5 multi full 5 handle: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 300/7:7,1,1,m1 501/7:7,1,1,m1 . =1 "oe\r\ntwo" 1,1 m1 u1 n2
+v5 multi full 1 font: 400/7:8,1,1,m1 . 300/7:8,1,1,m1 501/7:8,1,1,m1 =1 "one\r\ntwo" 1,1 m1 u0 n2
+v5 multi full 2 font: 400/7:8,1,1,m1 300/7:8,1,1,m1 . 501/7:8,1,1,m1 =1 "one\r\ntwo" 1,1 m1 u0 n2
+v5 multi full 3 font: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 . 300/7:7,1,1,m1 501/7:7,1,1,m1 =1 "oe\r\ntwo" 1,1 m1 u1 n2
+v5 multi full 4 font: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 300/7:7,1,1,m1 . 501/7:7,1,1,m1 =1 "oe\r\ntwo" 1,1 m1 u1 n2
+v5 multi full 5 font: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 300/7:7,1,1,m1 501/7:7,1,1,m1 . =1 "oe\r\ntwo" 1,1 m1 u1 n2
+v5 multi full 1 size: 400/7:8,1,1,m1 . 300/7:8,1,1,m1 501/7:8,1,1,m1 =1 "one\r\ntwo" 1,1 m1 u0 n2
+v5 multi full 2 size: 400/7:8,1,1,m1 300/7:8,1,1,m1 . 501/7:8,1,1,m1 =1 "one\r\ntwo" 1,1 m1 u0 n2
+v5 multi full 3 size: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 . 300/7:7,1,1,m1 501/7:7,1,1,m1 =1 "oe\r\ntwo" 1,1 m1 u1 n2
+v5 multi full 4 size: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 300/7:7,1,1,m1 . 501/7:7,1,1,m1 =1 "oe\r\ntwo" 1,1 m1 u1 n2
+v5 multi full 5 size: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 300/7:7,1,1,m1 501/7:7,1,1,m1 . =1 "oe\r\ntwo" 1,1 m1 u1 n2
+v5 multi full 1 destroy: crash c0000374
+v5 multi full 2 destroy: crash c0000374
+v5 multi full 3 destroy: crash c0000374
+v5 multi full 4 destroy: crash c0000374
+v5 multi full 5 destroy: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 300/7:7,1,1,m1 501/7:7,1,1,m1 . =1 gone
+v5 multi nofit type 10: 501/7:6,6,6,m0 . =1 "helloX" 6,6 m0 u1 n1 | 400/7:5,5,5,m1 300/7:5,5,5,m1 =1 "hello" 5,5 m1 u1 n1
+v5 multi nofit type 11: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 . =1 "hello" 5,5 m1 u1 n1 | 400/7:6,6,6,m1 300/7:6,6,6,m1 =1 "helloX" 5,6 m1 u1 n1
+v5 multi nofit type 12: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 (400/7:6,6,6,m1 (300/7:6,6,6,m1 . =1 "helloK" 6,6 m1 u1 n1 | 400/7:5,5,5,m1 300/7:5,5,5,m1 400/7:6,6,6,m1 300/7:6,6,6,m1 =1 "helloX" 5,6 m1 u1 n1
+v5 multi nofit type 13: 501/7:6,6,6,m0 (400/7:7,7,7,m1 (300/7:7,7,7,m1 . =1 "helloXK" 7,7 m1 u1 n1 | 400/7:5,5,5,m1 300/7:5,5,5,m1 =1 "hello" 5,5 m1 u1 n1
+v5 multi nofit type 14: 501/7:6,6,6,m0 (400/7:3,0,0,m1 (300/7:3,0,0,m1 . =1 "loX" 0,0 m1 u1 n1 | 400/7:6,3,3,m1 300/7:6,3,3,m1 =1 "helloX" 0,3 m1 u1 n1
+v5 multi nofit type 15: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 . =1 "hello" 5,5 m1 u1 n1 | 400/7:6,6,6,m1 300/7:6,6,6,m1 =1 "helloX" 5,6 m1 u1 n1
+v5 multi nofit type 16: 501/7:6,6,6,m0 . =1 "changed text" 0,0 m0 u0 n1 | =0 "changed text" 0,0 m0 u0 n1
+v5 multi nofit paste 10: 501/7:6,6,6,m0 . =1 "helloX" 6,6 m0 u1 n1 | 400/7:5,5,5,m1 300/7:5,5,5,m1 =1 "hello" 5,5 m1 u1 n1
+v5 multi nofit paste 11: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 . =1 "hello" 5,5 m1 u1 n1 | 400/7:6,6,6,m1 300/7:6,6,6,m1 =1 "helloX" 5,6 m1 u1 n1
+v5 multi nofit paste 12: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 (400/7:6,6,6,m1 (300/7:6,6,6,m1 . =1 "helloK" 6,6 m1 u1 n1 | 400/7:5,5,5,m1 300/7:5,5,5,m1 400/7:6,6,6,m1 300/7:6,6,6,m1 =1 "helloX" 5,6 m1 u1 n1
+v5 multi nofit paste 13: 501/7:6,6,6,m0 (400/7:7,7,7,m1 (300/7:7,7,7,m1 . =1 "helloXK" 7,7 m1 u1 n1 | 400/7:5,5,5,m1 300/7:5,5,5,m1 =1 "hello" 5,5 m1 u1 n1
+v5 multi nofit paste 14: 501/7:6,6,6,m0 (400/7:3,0,0,m1 (300/7:3,0,0,m1 . =1 "loX" 0,0 m1 u1 n1 | 400/7:6,3,3,m1 300/7:6,3,3,m1 =1 "helloX" 0,3 m1 u1 n1
+v5 multi nofit paste 15: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 . =1 "hello" 5,5 m1 u1 n1 | 400/7:6,6,6,m1 300/7:6,6,6,m1 =1 "helloX" 5,6 m1 u1 n1
+v5 multi nofit paste 16: 501/7:6,6,6,m0 . =1 "changed text" 0,0 m0 u0 n1 | =0 "changed text" 0,0 m0 u0 n1
+v5 multi nofit send 10: 501/7:6,6,6,m0 . =1 "helloX" 6,6 m0 u0 n1 | =0 "helloX" 6,6 m0 u0 n1
+v5 multi nofit send 11: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 . =1 "hello" 5,5 m1 u0 n1 | =0 "hello" 5,5 m1 u0 n1
+v5 multi nofit send 12: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 (400/7:6,6,6,m1 (300/7:6,6,6,m1 . =1 "helloK" 6,6 m1 u0 n1 | =0 "helloK" 6,6 m1 u0 n1
+v5 multi nofit send 13: 501/7:6,6,6,m0 (400/7:7,7,7,m1 (300/7:7,7,7,m1 . =1 "helloXK" 7,7 m1 u0 n1 | =0 "helloXK" 7,7 m1 u0 n1
+v5 multi nofit send 14: 501/7:6,6,6,m0 (400/7:3,0,0,m1 (300/7:3,0,0,m1 . =1 "loX" 0,0 m1 u0 n1 | =0 "loX" 0,0 m1 u0 n1
+v5 multi nofit send 15: 501/7:6,6,6,m0 . =1 "helloX" 6,6 m0 u0 n1 | =0 "helloX" 6,6 m0 u0 n1
+v5 multi nofit send 16: 501/7:6,6,6,m0 . =1 "changed text" 0,0 m0 u0 n1 | =0 "changed text" 0,0 m0 u0 n1
+v5 multi nofit send no undo 10: 501/7:6,6,6,m0 . =1 "helloX" 6,6 m0 u0 n1 | =0 "helloX" 6,6 m0 u0 n1
+v5 multi nofit send no undo 11: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 . =1 "hello" 5,5 m1 u0 n1 | =0 "hello" 5,5 m1 u0 n1
+v5 multi nofit send no undo 12: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 (400/7:6,6,6,m1 (300/7:6,6,6,m1 . =1 "helloK" 6,6 m1 u0 n1 | =0 "helloK" 6,6 m1 u0 n1
+v5 multi nofit send no undo 13: 501/7:6,6,6,m0 (400/7:7,7,7,m1 (300/7:7,7,7,m1 . =1 "helloXK" 7,7 m1 u0 n1 | =0 "helloXK" 7,7 m1 u0 n1
+v5 multi nofit send no undo 14: 501/7:6,6,6,m0 (400/7:3,0,0,m1 (300/7:3,0,0,m1 . =1 "loX" 0,0 m1 u0 n1 | =0 "loX" 0,0 m1 u0 n1
+v5 multi nofit send no undo 15: 501/7:6,6,6,m0 . =1 "helloX" 6,6 m0 u0 n1 | =0 "helloX" 6,6 m0 u0 n1
+v5 multi nofit send no undo 16: 501/7:6,6,6,m0 . =1 "changed text" 0,0 m0 u0 n1 | =0 "changed text" 0,0 m0 u0 n1
+v5 multi nofit send some 10: 400/7:7,7,7,m1 300/7:7,7,7,m1 501/7:7,7,7,m1 . =1 "helloXR" 7,7 m1 u1 n1 | 400/7:6,6,6,m1 300/7:6,6,6,m1 =1 "helloX" 6,6 m1 u1 n1
+v5 multi nofit send some 11: 400/7:7,7,7,m1 300/7:7,7,7,m1 501/7:7,7,7,m1 (400/7:6,6,6,m1 (300/7:6,6,6,m1 . =1 "helloX" 6,6 m1 u1 n1 | 400/7:7,7,7,m1 300/7:7,7,7,m1 =1 "helloXR" 6,7 m1 u1 n1
+v5 multi nofit send some 12: 400/7:7,7,7,m1 300/7:7,7,7,m1 501/7:7,7,7,m1 (400/7:6,6,6,m1 (300/7:6,6,6,m1 (400/7:7,7,7,m1 (300/7:7,7,7,m1 . =1 "helloXK" 7,7 m1 u1 n1 | 400/7:6,6,6,m1 300/7:6,6,6,m1 400/7:7,7,7,m1 300/7:7,7,7,m1 =1 "helloXR" 6,7 m1 u1 n1
+v5 multi nofit send some 13: 400/7:7,7,7,m1 300/7:7,7,7,m1 501/7:7,7,7,m1 (400/7:8,8,8,m1 (300/7:8,8,8,m1 . =1 "helloXRK" 8,8 m1 u1 n1 | 400/7:6,6,6,m1 300/7:6,6,6,m1 =1 "helloX" 6,6 m1 u1 n1
+v5 multi nofit send some 14: 400/7:7,7,7,m1 300/7:7,7,7,m1 501/7:7,7,7,m1 (400/7:4,0,0,m1 (300/7:4,0,0,m1 . =1 "loXR" 0,0 m1 u1 n1 | 400/7:7,3,3,m1 300/7:7,3,3,m1 =1 "helloXR" 0,3 m1 u1 n1
+v5 multi nofit send some 15: 400/7:7,7,7,m1 300/7:7,7,7,m1 501/7:7,7,7,m1 (400/7:6,6,6,m1 (300/7:6,6,6,m1 . =1 "helloX" 6,6 m1 u1 n1 | 400/7:7,7,7,m1 300/7:7,7,7,m1 =1 "helloXR" 6,7 m1 u1 n1
+v5 multi nofit send some 16: 400/7:7,7,7,m1 300/7:7,7,7,m1 501/7:7,7,7,m1 . =1 "changed text" 0,0 m0 u0 n1 | =0 "changed text" 0,0 m0 u0 n1
+v5 multi enter 0: 400/7:34,8,8,m1 300/7:34,8,8,m1 =1 "one\r\nt\r\nwo\r\nthree\r\nfour\r\nfive\r\nsix" 8,8 m1 u1 n7
+v5 multi enter want 0: 400/7:34,8,8,m1 300/7:34,8,8,m1 =1 "one\r\nt\r\nwo\r\nthree\r\nfour\r\nfive\r\nsix" 8,8 m1 u1 n7
+v5 multi enter readonly 0: =1 "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix" 6,6 m0 u0 n6
+v5 multi enter want readonly 0: =1 "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix" 6,6 m0 u0 n6
+v5 multi enter lf 0: 400/7:34,8,8,m1 300/7:34,8,8,m1 =1 "one\r\nt\r\nwo\r\nthree\r\nfour\r\nfive\r\nsix" 8,8 m1 u1 n7
+v5 multi enter want lf 0: 400/7:34,8,8,m1 300/7:34,8,8,m1 =1 "one\r\nt\r\nwo\r\nthree\r\nfour\r\nfive\r\nsix" 8,8 m1 u1 n7
+v5 multi enter readonly lf 0: =1 "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix" 6,6 m0 u0 n6
+v5 multi enter want readonly lf 0: =1 "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix" 6,6 m0 u0 n6
+v5 multi enter 1: 400/7:29,6,6,m1 300/7:29,6,6,m1 400/7:31,8,8,m1 300/7:31,8,8,m1 =1 "one\r\nt\r\n\nthree\r\nfour\r\nfive\r\nsix" 8,8 m1 u1 n6
+v5 multi enter want 1: 400/7:29,6,6,m1 300/7:29,6,6,m1 400/7:31,8,8,m1 300/7:31,8,8,m1 =1 "one\r\nt\r\n\nthree\r\nfour\r\nfive\r\nsix" 8,8 m1 u1 n6
+v5 multi enter readonly 1: =1 "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix" 6,9 m0 u0 n6
+v5 multi enter want readonly 1: =1 "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix" 6,9 m0 u0 n6
+v5 multi enter lf 1: 400/7:29,6,6,m1 300/7:29,6,6,m1 400/7:31,8,8,m1 300/7:31,8,8,m1 =1 "one\r\nt\r\n\nthree\r\nfour\r\nfive\r\nsix" 8,8 m1 u1 n6
+v5 multi enter want lf 1: 400/7:29,6,6,m1 300/7:29,6,6,m1 400/7:31,8,8,m1 300/7:31,8,8,m1 =1 "one\r\nt\r\n\nthree\r\nfour\r\nfive\r\nsix" 8,8 m1 u1 n6
+v5 multi enter readonly lf 1: =1 "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix" 6,9 m0 u0 n6
+v5 multi enter want readonly lf 1: =1 "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix" 6,9 m0 u0 n6
+v6 line unichar 71: / =0 "hello big world" 0,0 m0 u0 n1
+v6 line unichar 20ac: / =0 "hello big world" 0,0 m0 u0 n1
+v6 line unichar 1f600: / =0 "hello big world" 0,0 m0 u0 n1
+v6 line unichar ffff: / =0 "hello big world" 0,0 m0 u0 n1
+v6 line modified type: 400/7:14,3,3,m1 300/7:14,3,3,m1 =1 "hexo big world" 3,3 m1 u1 n1
+v6 line modified back: 400/7:13,2,2,m1 300/7:13,2,2,m1 =1 "heo big world" 2,2 m1 u1 n1
+v6 line modified send: 400/7:16,5,5,m1 300/7:16,5,5,m1 =1 "henewo big world" 5,5 m1 u1 n1
+v6 line modified undo: 400/7:15,2,4,m1 300/7:15,2,4,m1 =1 "hello big world" 2,4 m1 u1 n1
+v6 line cut none: emptied . 400/7:12,6,6,m1 300/7:12,6,6,m1 clip=big =0 "hello  world" 6,6 m1 u1 n1
+v6 line cut text: emptied (400/7:12,0,0,m0 (300/7:12,0,0,m0 . clip=cha =0 "changed text" 0,0 m0 u0 n1
+v6 line cut sel: emptied . 400/7:13,1,1,m1 300/7:13,1,1,m1 clip=ell =0 "hlo big world" 1,1 m1 u1 n1
+v6 line cut handle: emptied . 400/7:12,6,6,m1 300/7:12,6,6,m1 clip=big =0 "hello  world" 6,6 m1 u1 n1
+v6 line cut font: emptied . 400/7:12,6,6,m1 300/7:12,6,6,m1 clip=big =0 "hello  world" 6,6 m1 u1 n1
+v6 line cut size: emptied . 400/7:12,6,6,m1 300/7:12,6,6,m1 clip=big =0 "hello  world" 6,6 m1 u1 n1
+v6 line cut destroy: emptied . =0 gone
+v6 line paste none: render . 400/7:16,10,10,m1 300/7:16,10,10,m1 =1 "hello LATE world" 10,10 m1 u1 n1
+v6 line paste text: render (400/7:12,0,0,m0 (300/7:12,0,0,m0 . 400/7:16,4,4,m1 300/7:16,4,4,m1 =1 "LATEchanged text" 4,4 m1 u1 n1
+v6 line paste sel: render . 400/7:16,7,7,m1 300/7:16,7,7,m1 =1 "helLATElo  world" 7,7 m1 u1 n1
+v6 line paste handle: render . 400/7:16,10,10,m1 300/7:16,10,10,m1 =1 "hello LATE world" 10,10 m1 u1 n1
+v6 line paste font: render . 400/7:16,10,10,m1 300/7:16,10,10,m1 =1 "hello LATE world" 10,10 m1 u1 n1
+v6 line paste size: render . 400/7:16,10,10,m1 300/7:16,10,10,m1 =1 "hello LATE world" 10,10 m1 u1 n1
+v6 line paste destroy: render . 400/0:0,0,0,m0 300/0:0,0,0,m0 =1 gone
+v6 line pasteclip 1: 400/7:15,9,9,m1 [shut] . 300/7:15,9,9,m1 =1 "hello OLD world" 9,9 m1 u1 n1
+v6 line pasteclip 2: 400/7:15,9,9,m1 300/7:15,9,9,m1 [shut] . =1 "hello OLD world" 9,9 m1 u1 n1
+v6 line pasteclip 3: 400/7:15,9,9,m1 300/7:15,9,9,m1 =1 "hello OLD world" 9,9 m1 u1 n1
+v6 line pasteclip 4: 400/7:15,9,9,m1 300/7:15,9,9,m1 =1 "hello OLD world" 9,9 m1 u1 n1
+v6 line color none: color . right 121 =0 "hello big world" 0,0 m0 u0 n1
+v6 line color text: color (400/7:12,0,0,m0 (300/7:12,0,0,m0 . right 96 =0 "changed text" 0,0 m0 u0 n1
+v6 line color sel: color . right 121 =0 "hello big world" 1,3 m0 u0 n1
+v6 line color handle: color . right 121 =0 "hello big world" 0,0 m0 u0 n1
+v6 line color font: color . right 121 =0 "hello big world" 0,0 m0 u0 n1
+v6 line color size: color . right 199 =0 "hello big world" 0,0 m0 u0 n1
+v6 line color destroy: color . right 199 =0 gone
+v6 line focus none: 100/7:15,0,0,m0 . focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v6 line unfocus none: 200/7:15,0,0,m0 . focus other caret none =0 "hello big world" 0,0 m0 u0 n1
+v6 line focuscolor none: color . 100/7:15,0,0,m0 focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v6 line focus text: 100/7:15,0,0,m0 (400/7:12,0,0,m0 (300/7:12,0,0,m0 . focus edit caret edit =0 "changed text" 0,0 m0 u0 n1
+v6 line unfocus text: 200/7:15,0,0,m0 (400/7:12,0,0,m0 (300/7:12,0,0,m0 . focus other caret none =0 "changed text" 0,0 m0 u0 n1
+v6 line focuscolor text: color (400/7:12,0,0,m0 (300/7:12,0,0,m0 . 100/7:12,0,0,m0 focus edit caret edit =0 "changed text" 0,0 m0 u0 n1
+v6 line focus sel: 100/7:15,0,0,m0 . focus edit caret edit =0 "hello big world" 1,3 m0 u0 n1
+v6 line unfocus sel: 200/7:15,0,0,m0 . focus other caret none =0 "hello big world" 1,3 m0 u0 n1
+v6 line focuscolor sel: color . 100/7:15,1,3,m0 focus edit caret edit =0 "hello big world" 1,3 m0 u0 n1
+v6 line focus handle: 100/7:15,0,0,m0 . focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v6 line unfocus handle: 200/7:15,0,0,m0 . focus other caret none =0 "hello big world" 0,0 m0 u0 n1
+v6 line focuscolor handle: color . 100/7:15,0,0,m0 focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v6 line focus font: 100/7:15,0,0,m0 . focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v6 line unfocus font: 200/7:15,0,0,m0 . focus other caret none =0 "hello big world" 0,0 m0 u0 n1
+v6 line focuscolor font: color . 100/7:15,0,0,m0 focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v6 line focus size: 100/7:15,0,0,m0 . focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v6 line unfocus size: 200/7:15,0,0,m0 . focus other caret none =0 "hello big world" 0,0 m0 u0 n1
+v6 line focuscolor size: color . 100/7:15,0,0,m0 focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v6 line focus away: 100/7:15,0,0,m0 (200/7:15,0,0,m0 . focus other caret none =0 "hello big world" 0,0 m0 u0 n1
+v6 line unfocus away: 200/7:15,0,0,m0 . focus other caret none =0 "hello big world" 0,0 m0 u0 n1
+v6 line focuscolor away: color (200/7:15,0,0,m0 . 100/7:15,0,0,m0 focus other caret edit =0 "hello big world" 0,0 m0 u0 n1
+v6 line focus destroy: 100/7:15,0,0,m0 (200/7:15,0,0,m0 . focus edit caret none =0 gone
+v6 line unfocus destroy: 200/7:15,0,0,m0 . focus other caret none =0 gone
+v6 line focuscolor destroy: color (200/7:15,0,0,m0 . 100/7:0,0,0,m0 focus edit caret none =0 gone
+v6 line settext 0: pos ffc3 first 0 400/7:387,0,0,m0 300/7:387,0,0,m0 pos 2 first 0 pos 2 first 0 =1
+v6 line settext 1: pos ffc3 first 0 400/7:5,0,0,m0 300/7:5,0,0,m0 pos 2 first 0 pos 2 first 0 =1
+v6 line settext 2: pos ffc3 first 0 400/7:387,0,0,m0 300/7:387,0,0,m0 pos 2 first 0 pos 2 first 0 =1
+v6 line settext 3: pos ffc3 first 0 400/7:5,0,0,m0 300/7:5,0,0,m0 pos 2 first 0 pos 2 first 0 =1
+v6 line settext 4: pos ffc3 first 0 400/7:387,0,0,m0 300/7:387,0,0,m0 pos 2 first 0 pos 2 first 0 =1
+v6 line settext 5: pos ffc3 first 0 400/7:5,0,0,m0 300/7:5,0,0,m0 pos 2 first 0 pos 2 first 0 =1
+v6 line readonly undo typed: 400/7:15,6,6,m1 300/7:15,6,6,m1 =1 "hello big world" 6,6 m1 u1 n1 | 400/7:16,6,7,m1 300/7:16,6,7,m1 =1 "hello Xbig world" 6,7 m1 u1 n1
+v6 line readonly undo deleted: 400/7:15,6,9,m1 300/7:15,6,9,m1 =1 "hello big world" 6,9 m1 u1 n1 | 400/7:12,6,6,m1 300/7:12,6,6,m1 =1 "hello  world" 6,6 m1 u1 n1
+v6 line readonly undo replaced: 400/7:15,6,9,m1 300/7:15,6,9,m1 =1 "hello big world" 6,9 m1 u1 n1 | 400/7:13,6,7,m1 300/7:13,6,7,m1 =1 "hello X world" 6,7 m1 u1 n1
+v6 line readonly wm_undo: 400/7:15,6,9,m1 300/7:15,6,9,m1 =1 "hello big world" 6,9 m1 u1 n1 | 400/7:13,6,7,m1 300/7:13,6,7,m1 =1 "hello X world" 6,7 m1 u1 n1
+v6 line readonly ctrlz: =1 "hello X world" 7,7 m1 u1 n1 | =1 "hello X world" 7,7 m1 u1 n1
+v6 line readonly send: 400/7:11,3,3,m1 300/7:11,3,3,m1 =1 "new X world" 3,3 m1 u1 n1 | 400/7:14,6,6,m1 300/7:14,6,6,m1 =1 "newnew X world" 6,6 m1 u1 n1
+v6 line readonly sendempty: 400/7:8,0,0,m1 300/7:8,0,0,m1 =1 " X world" 0,0 m1 u1 n1 | 400/7:8,0,0,m1 300/7:8,0,0,m1 =1 " X world" 0,0 m1 u0 n1
+v6 line readonly settext: 400/7:3,0,0,m0 300/7:3,0,0,m0 =1 "set" 0,0 m0 u0 n1 | 400/7:3,0,0,m0 300/7:3,0,0,m0 =1 "set" 0,0 m0 u0 n1
+v6 line readonly altback: 400/7:15,6,9,m1 300/7:15,6,9,m1 clip=OLD =1 "hello big world" 6,9 m1 u1 n1
+v6 line readonly paste: clip=OLD =1 "hello big world" 6,9 m0 u0 n1
+v6 line readonly cut: clip=OLD =0 "hello big world" 6,9 m0 u0 n1
+v6 line readonly clear: clip=OLD =0 "hello big world" 6,9 m0 u0 n1
+v6 line empty paste: 400/7:12,6,6,m1 300/7:12,6,6,m1 =1 "hello  world" 6,6 m1 u1 n1
+v6 line held paste: 400/7:12,6,6,m1 300/7:12,6,6,m1 clip=OLD =1 "hello  world" 6,6 m1 u1 n1
+v6 line held cut: clip=OLD =0 "hello big world" 6,9 m0 u0 n1
+v6 line held copy: clip=OLD =0 "hello big world" 6,9 m0 u0 n1
+v6 line nothing cut: clip=OLD =0 "hello big world" 6,6 m0 u0 n1
+v6 line altback: 400/7:15,6,9,m1 300/7:15,6,9,m1 clip=OLD =1 "hello big world" 6,9 m1 u1 n1
+v6 line unseen back at start: pos 2 first 0 =1 "hello big world" 0,0 m0 u0 n1
+v6 line unseen delete at end: pos ffc3 first 0 =1 "hello big world" 15,15 m0 u0 n1
+v6 line unseen back: 400/7:14,1,1,m1 300/7:14,1,1,m1 pos fffe first 0 =1 "hllo big world" 1,1 m1 u1 n1
+v6 line unseen delete: 400/7:14,0,0,m1 300/7:14,0,0,m1 pos 2 first 0 =1 "ello big world" 0,0 m1 u1 n1
+v6 line unseen type: 400/7:16,1,1,m1 300/7:16,1,1,m1 pos 2 first 0 =1 "xhello big world" 1,1 m1 u1 n1
+v6 line unseen settext none: 400/7:0,0,0,m0 300/7:0,0,0,m0 pos ffffffff first 0 =1 "" 0,0 m0 u0 n1
+v6 line undo after settext empty: 400/7:0,0,0,m0 300/7:0,0,0,m0 =1 "" 0,0 m0 u0 n1
+v6 line nofit type 10: 501/7:6,6,6,m0 . =1 "helloX" 6,6 m0 u1 n1 | 400/7:5,5,5,m1 300/7:5,5,5,m1 =1 "hello" 5,5 m1 u1 n1
+v6 line nofit type 11: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 . =1 "hello" 5,5 m1 u1 n1 | 400/7:6,5,6,m1 300/7:6,5,6,m1 =1 "helloX" 5,6 m1 u1 n1
+v6 line nofit type 12: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 (400/7:6,6,6,m1 (300/7:6,6,6,m1 . =1 "helloK" 6,6 m1 u1 n1 | 400/7:6,5,6,m1 300/7:6,5,6,m1 =1 "helloX" 5,6 m1 u1 n1
+v6 line nofit type 13: 501/7:6,6,6,m0 (400/7:7,7,7,m1 (300/7:7,7,7,m1 . =1 "helloXK" 7,7 m1 u1 n1 | 400/7:5,5,5,m1 300/7:5,5,5,m1 =1 "hello" 5,5 m1 u1 n1
+v6 line nofit type 14: 501/7:6,6,6,m0 (400/7:3,0,0,m1 (300/7:3,0,0,m1 . =1 "loX" 0,0 m1 u1 n1 | 400/7:6,0,3,m1 300/7:6,0,3,m1 =1 "helloX" 0,3 m1 u1 n1
+v6 line nofit type 15: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 . =1 "hello" 5,5 m1 u1 n1 | 400/7:6,5,6,m1 300/7:6,5,6,m1 =1 "helloX" 5,6 m1 u1 n1
+v6 line nofit type 16: 501/7:6,6,6,m0 (400/7:12,0,0,m0 (300/7:12,0,0,m0 . =1 "changed text" 0,0 m0 u0 n1 | =1 "changed text" 0,0 m0 u0 n1
+v6 line nofit paste 10: 501/7:6,6,6,m0 . =1 "helloX" 6,6 m0 u1 n1 | 400/7:5,5,5,m1 300/7:5,5,5,m1 =1 "hello" 5,5 m1 u1 n1
+v6 line nofit paste 11: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 . =1 "hello" 5,5 m1 u1 n1 | 400/7:6,5,6,m1 300/7:6,5,6,m1 =1 "helloX" 5,6 m1 u1 n1
+v6 line nofit paste 12: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 (400/7:6,6,6,m1 (300/7:6,6,6,m1 . =1 "helloK" 6,6 m1 u1 n1 | 400/7:6,5,6,m1 300/7:6,5,6,m1 =1 "helloX" 5,6 m1 u1 n1
+v6 line nofit paste 13: 501/7:6,6,6,m0 (400/7:7,7,7,m1 (300/7:7,7,7,m1 . =1 "helloXK" 7,7 m1 u1 n1 | 400/7:5,5,5,m1 300/7:5,5,5,m1 =1 "hello" 5,5 m1 u1 n1
+v6 line nofit paste 14: 501/7:6,6,6,m0 (400/7:3,0,0,m1 (300/7:3,0,0,m1 . =1 "loX" 0,0 m1 u1 n1 | 400/7:6,0,3,m1 300/7:6,0,3,m1 =1 "helloX" 0,3 m1 u1 n1
+v6 line nofit paste 15: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 . =1 "hello" 5,5 m1 u1 n1 | 400/7:6,5,6,m1 300/7:6,5,6,m1 =1 "helloX" 5,6 m1 u1 n1
+v6 line nofit paste 16: 501/7:6,6,6,m0 (400/7:12,0,0,m0 (300/7:12,0,0,m0 . =1 "changed text" 0,0 m0 u0 n1 | =1 "changed text" 0,0 m0 u0 n1
+v6 line nofit send 10: 501/7:6,6,6,m0 . =1 "helloX" 6,6 m0 u0 n1 | =1 "helloX" 6,6 m0 u0 n1
+v6 line nofit send 11: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 . =1 "hello" 5,5 m1 u0 n1 | =1 "hello" 5,5 m1 u0 n1
+v6 line nofit send 12: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 (400/7:6,6,6,m1 (300/7:6,6,6,m1 . =1 "helloK" 6,6 m1 u0 n1 | =1 "helloK" 6,6 m1 u0 n1
+v6 line nofit send 13: 501/7:6,6,6,m0 (400/7:7,7,7,m1 (300/7:7,7,7,m1 . =1 "helloXK" 7,7 m1 u0 n1 | =1 "helloXK" 7,7 m1 u0 n1
+v6 line nofit send 14: 501/7:6,6,6,m0 (400/7:3,0,0,m1 (300/7:3,0,0,m1 . =1 "loX" 0,0 m1 u0 n1 | =1 "loX" 0,0 m1 u0 n1
+v6 line nofit send 15: 501/7:6,6,6,m0 . =1 "helloX" 6,6 m0 u0 n1 | =1 "helloX" 6,6 m0 u0 n1
+v6 line nofit send 16: 501/7:6,6,6,m0 (400/7:12,0,0,m0 (300/7:12,0,0,m0 . =1 "changed text" 0,0 m0 u0 n1 | =1 "changed text" 0,0 m0 u0 n1
+v6 line nofit send no undo 10: 501/7:6,6,6,m0 . =1 "helloX" 6,6 m0 u0 n1 | =1 "helloX" 6,6 m0 u0 n1
+v6 line nofit send no undo 11: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 . =1 "hello" 5,5 m1 u0 n1 | =1 "hello" 5,5 m1 u0 n1
+v6 line nofit send no undo 12: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 (400/7:6,6,6,m1 (300/7:6,6,6,m1 . =1 "helloK" 6,6 m1 u0 n1 | =1 "helloK" 6,6 m1 u0 n1
+v6 line nofit send no undo 13: 501/7:6,6,6,m0 (400/7:7,7,7,m1 (300/7:7,7,7,m1 . =1 "helloXK" 7,7 m1 u0 n1 | =1 "helloXK" 7,7 m1 u0 n1
+v6 line nofit send no undo 14: 501/7:6,6,6,m0 (400/7:3,0,0,m1 (300/7:3,0,0,m1 . =1 "loX" 0,0 m1 u0 n1 | =1 "loX" 0,0 m1 u0 n1
+v6 line nofit send no undo 15: 501/7:6,6,6,m0 . =1 "helloX" 6,6 m0 u0 n1 | =1 "helloX" 6,6 m0 u0 n1
+v6 line nofit send no undo 16: 501/7:6,6,6,m0 (400/7:12,0,0,m0 (300/7:12,0,0,m0 . =1 "changed text" 0,0 m0 u0 n1 | =1 "changed text" 0,0 m0 u0 n1
+v6 line nofit send some 10: 501/7:7,7,7,m1 . 400/7:7,7,7,m1 300/7:7,7,7,m1 =1 "helloXR" 7,7 m1 u1 n1 | 400/7:6,6,6,m1 300/7:6,6,6,m1 =1 "helloX" 6,6 m1 u1 n1
+v6 line nofit send some 11: 501/7:7,7,7,m1 (400/7:6,6,6,m1 (300/7:6,6,6,m1 . 400/7:6,6,6,m1 300/7:6,6,6,m1 =1 "helloX" 6,6 m1 u1 n1 | 400/7:7,6,7,m1 300/7:7,6,7,m1 =1 "helloXR" 6,7 m1 u1 n1
+v6 line nofit send some 12: 501/7:7,7,7,m1 (400/7:6,6,6,m1 (300/7:6,6,6,m1 (400/7:7,7,7,m1 (300/7:7,7,7,m1 . 400/7:7,7,7,m1 300/7:7,7,7,m1 =1 "helloXK" 7,7 m1 u1 n1 | 400/7:7,6,7,m1 300/7:7,6,7,m1 =1 "helloXR" 6,7 m1 u1 n1
+v6 line nofit send some 13: 501/7:7,7,7,m1 (400/7:8,8,8,m1 (300/7:8,8,8,m1 . 400/7:8,8,8,m1 300/7:8,8,8,m1 =1 "helloXRK" 8,8 m1 u1 n1 | 400/7:6,6,6,m1 300/7:6,6,6,m1 =1 "helloX" 6,6 m1 u1 n1
+v6 line nofit send some 14: 501/7:7,7,7,m1 (400/7:4,0,0,m1 (300/7:4,0,0,m1 . 400/7:4,0,0,m1 300/7:4,0,0,m1 =1 "loXR" 0,0 m1 u1 n1 | 400/7:7,0,3,m1 300/7:7,0,3,m1 =1 "helloXR" 0,3 m1 u1 n1
+v6 line nofit send some 15: 501/7:7,7,7,m1 (400/7:6,6,6,m1 (300/7:6,6,6,m1 . 400/7:6,6,6,m1 300/7:6,6,6,m1 =1 "helloX" 6,6 m1 u1 n1 | 400/7:7,6,7,m1 300/7:7,6,7,m1 =1 "helloXR" 6,7 m1 u1 n1
+v6 line nofit send some 16: 501/7:7,7,7,m1 (400/7:12,0,0,m0 (300/7:12,0,0,m0 . 400/7:12,0,0,m0 300/7:12,0,0,m0 =1 "changed text" 0,0 m0 u0 n1 | =1 "changed text" 0,0 m0 u0 n1
+v6 line enter 0: =1 "hello big world" 6,6 m0 u0 n1
+v6 line enter want 0: =1 "hello big world" 6,6 m0 u0 n1
+v6 line enter readonly 0: =1 "hello big world" 6,6 m0 u0 n1
+v6 line enter want readonly 0: =1 "hello big world" 6,6 m0 u0 n1
+v6 line enter lf 0: =1 "hello big world" 6,6 m0 u0 n1
+v6 line enter want lf 0: =1 "hello big world" 6,6 m0 u0 n1
+v6 line enter readonly lf 0: =1 "hello big world" 6,6 m0 u0 n1
+v6 line enter want readonly lf 0: =1 "hello big world" 6,6 m0 u0 n1
+v6 line enter 1: =1 "hello big world" 6,9 m0 u0 n1
+v6 line enter want 1: =1 "hello big world" 6,9 m0 u0 n1
+v6 line enter readonly 1: =1 "hello big world" 6,9 m0 u0 n1
+v6 line enter want readonly 1: =1 "hello big world" 6,9 m0 u0 n1
+v6 line enter lf 1: =1 "hello big world" 6,9 m0 u0 n1
+v6 line enter want lf 1: =1 "hello big world" 6,9 m0 u0 n1
+v6 line enter readonly lf 1: =1 "hello big world" 6,9 m0 u0 n1
+v6 line enter want readonly lf 1: =1 "hello big world" 6,9 m0 u0 n1
+v6 multi unichar 71: / =0 "hello big world" 0,0 m0 u0 n1
+v6 multi unichar 20ac: / =0 "hello big world" 0,0 m0 u0 n1
+v6 multi unichar 1f600: / =0 "hello big world" 0,0 m0 u0 n1
+v6 multi unichar ffff: / =0 "hello big world" 0,0 m0 u0 n1
+v6 multi modified type: 400/7:13,2,2,m1 300/7:13,2,2,m1 400/7:14,3,3,m1 300/7:14,3,3,m1 =1 "hexo big world" 3,3 m1 u1 n1
+v6 multi modified back: 400/7:13,2,2,m1 300/7:13,2,2,m1 =1 "heo big world" 2,2 m1 u1 n1
+v6 multi modified send: 400/7:13,2,2,m1 300/7:13,2,2,m1 400/7:16,5,5,m1 300/7:16,5,5,m1 =1 "henewo big world" 5,5 m1 u1 n1
+v6 multi modified undo: 400/7:13,2,2,m1 300/7:13,2,2,m1 400/7:15,4,4,m1 300/7:15,4,4,m1 =1 "hello big world" 2,4 m1 u1 n1
+v6 multi cut none: emptied . 400/7:12,6,6,m1 300/7:12,6,6,m1 clip=big =0 "hello  world" 6,6 m1 u1 n1
+v6 multi cut text: emptied . clip=cha =0 "changed text" 0,0 m0 u0 n1
+v6 multi cut sel: emptied . 400/7:13,1,1,m1 300/7:13,1,1,m1 clip=ell =0 "hlo big world" 1,1 m1 u1 n1
+v6 multi cut handle: emptied . 400/7:12,6,6,m1 300/7:12,6,6,m1 clip=big =0 "hello  world" 6,6 m1 u1 n1
+v6 multi cut font: emptied . 400/7:12,6,6,m1 300/7:12,6,6,m1 clip=big =0 "hello  world" 6,6 m1 u1 n1
+v6 multi cut size: emptied . 400/7:12,6,6,m1 300/7:12,6,6,m1 clip=big =0 "hello  world" 6,6 m1 u1 n1
+v6 multi cut destroy: emptied . =0 gone
+v6 multi paste none: render . 400/7:12,6,6,m1 300/7:12,6,6,m1 400/7:16,10,10,m1 300/7:16,10,10,m1 =1 "hello LATE world" 10,10 m1 u1 n1
+v6 multi paste text: render . 400/7:16,4,4,m1 300/7:16,4,4,m1 =1 "LATEchanged text" 4,4 m1 u1 n1
+v6 multi paste sel: render . 400/7:13,1,1,m1 300/7:13,1,1,m1 400/7:17,5,5,m1 300/7:17,5,5,m1 =1 "hLATElo big world" 5,5 m1 u1 n1
+v6 multi paste handle: render . 400/7:12,6,6,m1 300/7:12,6,6,m1 400/7:16,10,10,m1 300/7:16,10,10,m1 =1 "hello LATE world" 10,10 m1 u1 n1
+v6 multi paste font: render . 400/7:12,6,6,m1 300/7:12,6,6,m1 400/7:16,10,10,m1 300/7:16,10,10,m1 =1 "hello LATE world" 10,10 m1 u1 n1
+v6 multi paste size: render . 400/7:12,6,6,m1 300/7:12,6,6,m1 400/7:16,10,10,m1 601/7:16,10,10,m1 300/7:16,10,10,m1 =1 "hello LATE world" 10,10 m1 u1 n1
+v6 multi paste destroy: render . =1 gone
+v6 multi pasteclip 1: 400/7:12,6,6,m1 [open:edit] noopen . 300/7:12,6,6,m1 400/7:15,9,9,m1 300/7:15,9,9,m1 =1 "hello OLD world" 9,9 m1 u1 n1
+v6 multi pasteclip 2: 400/7:12,6,6,m1 300/7:12,6,6,m1 [open:edit] noopen . 400/7:15,9,9,m1 300/7:15,9,9,m1 =1 "hello OLD world" 9,9 m1 u1 n1
+v6 multi pasteclip 3: 400/7:12,6,6,m1 300/7:12,6,6,m1 400/7:15,9,9,m1 [open:edit] noopen . 300/7:15,9,9,m1 =1 "hello OLD world" 9,9 m1 u1 n1
+v6 multi pasteclip 4: 400/7:12,6,6,m1 300/7:12,6,6,m1 400/7:15,9,9,m1 300/7:15,9,9,m1 [open:edit] noopen . =1 "hello OLD world" 9,9 m1 u1 n1
+v6 multi color none: color . right 121 =0 "hello big world" 0,0 m0 u0 n1
+v6 multi color text: color . right 96 =0 "changed text" 0,0 m0 u0 n1
+v6 multi color sel: color . right 121 =0 "hello big world" 1,3 m0 u0 n1
+v6 multi color handle: color . right 121 =0 "hello big world" 0,0 m0 u0 n1
+v6 multi color font: color . right 121 =0 "hello big world" 0,0 m0 u0 n1
+v6 multi color size: color . right 56 =0 "hello big world" 0,0 m0 u0 n1
+v6 multi color destroy: crash c0000005
+v6 multi focus none: 100/7:15,0,0,m0 . focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v6 multi unfocus none: 200/7:15,0,0,m0 . focus other caret none =0 "hello big world" 0,0 m0 u0 n1
+v6 multi focuscolor none: 100/7:15,0,0,m0 focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v6 multi focus text: 100/7:15,0,0,m0 . focus edit caret edit =0 "changed text" 0,0 m0 u0 n1
+v6 multi unfocus text: 200/7:15,0,0,m0 . focus other caret none =0 "changed text" 0,0 m0 u0 n1
+v6 multi focuscolor text: 100/7:15,0,0,m0 focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v6 multi focus sel: 100/7:15,0,0,m0 . focus edit caret edit =0 "hello big world" 1,3 m0 u0 n1
+v6 multi unfocus sel: 200/7:15,0,0,m0 . focus other caret none =0 "hello big world" 1,3 m0 u0 n1
+v6 multi focuscolor sel: 100/7:15,0,0,m0 focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v6 multi focus handle: 100/7:15,0,0,m0 . focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v6 multi unfocus handle: 200/7:15,0,0,m0 . focus other caret none =0 "hello big world" 0,0 m0 u0 n1
+v6 multi focuscolor handle: 100/7:15,0,0,m0 focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v6 multi focus font: 100/7:15,0,0,m0 . focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v6 multi unfocus font: 200/7:15,0,0,m0 . focus other caret none =0 "hello big world" 0,0 m0 u0 n1
+v6 multi focuscolor font: 100/7:15,0,0,m0 focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v6 multi focus size: 100/7:15,0,0,m0 . focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v6 multi unfocus size: 200/7:15,0,0,m0 . focus other caret none =0 "hello big world" 0,0 m0 u0 n1
+v6 multi focuscolor size: 100/7:15,0,0,m0 focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v6 multi focus away: 100/7:15,0,0,m0 (200/7:15,0,0,m0 . focus other caret none =0 "hello big world" 0,0 m0 u0 n1
+v6 multi unfocus away: 200/7:15,0,0,m0 . focus other caret none =0 "hello big world" 0,0 m0 u0 n1
+v6 multi focuscolor away: 100/7:15,0,0,m0 focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v6 multi focus destroy: 100/7:15,0,0,m0 (200/7:15,0,0,m0 . focus edit caret none =0 gone
+v6 multi unfocus destroy: 200/7:15,0,0,m0 . focus other caret none =0 gone
+v6 multi focuscolor destroy: 100/7:15,0,0,m0 focus edit caret edit =0 "hello big world" 0,0 m0 u0 n1
+v6 multi settext 0: pos ffc00002 first 4 pos 2 first 0 pos 2 first 0 =1
+v6 multi settext 1: pos 2 first 0 pos 2 first 0 pos 2 first 0 =1
+v6 multi settext 2: pos ffc00002 first 4 pos 2 first 0 pos 2 first 0 =1
+v6 multi settext 3: pos 2 first 0 pos 2 first 0 pos 2 first 0 =1
+v6 multi settext 4: pos ffb00001 first 5 pos 2 first 0 pos 2 first 0 =1
+v6 multi settext 5: pos ffb00001 first 5 pos 2 first 0 pos 2 first 0 =1
+v6 multi linescroll 40 -2: 601/7:23,0,0,m0 pos fff2 =1
+v6 multi linescroll 40 4: 601/7:23,0,0,m0 pos ffe2 =1
+v6 multi linescroll 40 10: 601/7:23,0,0,m0 pos ffb6 =1
+v6 multi linescroll 40 16: 601/7:23,0,0,m0 pos ffb6 =1
+v6 multi linescroll 40 22: 601/7:23,0,0,m0 pos ffb6 =1
+v6 multi linescroll 40 28: 601/7:23,0,0,m0 pos ffb6 =1
+v6 multi linescroll 40 34: 601/7:23,0,0,m0 pos ffb6 =1
+v6 multi linescroll 60 -2: 601/7:23,0,0,m0 pos fff2 =1
+v6 multi linescroll 60 4: 601/7:23,0,0,m0 pos ffe2 =1
+v6 multi linescroll 60 10: 601/7:23,0,0,m0 pos ffca =1
+v6 multi linescroll 60 16: 601/7:23,0,0,m0 pos ffca =1
+v6 multi linescroll 60 22: 601/7:23,0,0,m0 pos ffca =1
+v6 multi linescroll 60 28: 601/7:23,0,0,m0 pos ffca =1
+v6 multi linescroll 60 34: 601/7:23,0,0,m0 pos ffca =1
+v6 multi linescroll 100 -2: 601/7:23,0,0,m0 pos 2 =1
+v6 multi linescroll 100 4: 601/7:23,0,0,m0 pos fff2 =1
+v6 multi linescroll 100 10: 601/7:23,0,0,m0 pos fff2 =1
+v6 multi linescroll 100 16: 601/7:23,0,0,m0 pos fff2 =1
+v6 multi linescroll 100 22: 601/7:23,0,0,m0 pos fff2 =1
+v6 multi linescroll 100 28: 601/7:23,0,0,m0 pos fff2 =1
+v6 multi linescroll 100 34: 601/7:23,0,0,m0 pos fff2 =1
+v6 multi linescroll 118 -2: pos 2 =1
+v6 multi linescroll 118 4: pos 2 =1
+v6 multi linescroll 118 10: pos 2 =1
+v6 multi linescroll 118 16: pos 2 =1
+v6 multi linescroll 118 22: pos 2 =1
+v6 multi linescroll 118 28: pos 2 =1
+v6 multi linescroll 118 34: pos 2 =1
+v6 multi linescroll 200 -2: pos 2 =1
+v6 multi linescroll 200 4: pos 2 =1
+v6 multi linescroll 200 10: pos 2 =1
+v6 multi linescroll 200 16: pos 2 =1
+v6 multi linescroll 200 22: pos 2 =1
+v6 multi linescroll 200 28: pos 2 =1
+v6 multi linescroll 200 34: pos 2 =1
+v6 multi readonly undo typed: =1 "hello Xbig world" 6,7 m1 u0 n1 | =0 "hello Xbig world" 6,7 m1 u0 n1
+v6 multi readonly undo deleted: 400/7:15,9,9,m1 300/7:15,9,9,m1 =1 "hello big world" 6,9 m1 u1 n1 | =1 "hello big world" 6,9 m1 u0 n1
+v6 multi readonly undo replaced: 400/7:16,9,9,m1 300/7:16,9,9,m1 =1 "hello bigX world" 6,9 m1 u1 n1 | =1 "hello bigX world" 6,9 m1 u0 n1
+v6 multi readonly wm_undo: 400/7:16,9,9,m1 300/7:16,9,9,m1 =1 "hello bigX world" 6,9 m1 u1 n1 | =1 "hello bigX world" 6,9 m1 u0 n1
+v6 multi readonly ctrlz: =1 "hello X world" 7,7 m1 u1 n1 | =1 "hello X world" 7,7 m1 u1 n1
+v6 multi readonly send: 400/7:8,0,0,m1 300/7:8,0,0,m1 400/7:11,3,3,m1 300/7:11,3,3,m1 =1 "new X world" 3,3 m1 u1 n1 | 400/7:14,6,6,m1 300/7:14,6,6,m1 =1 "newnew X world" 6,6 m1 u1 n1
+v6 multi readonly sendempty: 400/7:8,0,0,m1 300/7:8,0,0,m1 =1 " X world" 0,0 m1 u1 n1 | =1 " X world" 0,0 m1 u0 n1
+v6 multi readonly settext: =1 "set" 0,0 m0 u0 n1 | =1 "set" 0,0 m0 u0 n1
+v6 multi readonly altback: clip=OLD =0 "hello X world" 7,7 m1 u1 n1
+v6 multi readonly paste: clip=OLD =1 "hello big world" 6,9 m0 u0 n1
+v6 multi readonly cut: clip=OLD =0 "hello big world" 6,9 m0 u0 n1
+v6 multi readonly clear: clip=OLD =0 "hello big world" 6,9 m0 u0 n1
+v6 multi empty paste: =1 "hello big world" 6,9 m0 u0 n1
+v6 multi held paste: clip=OLD =1 "hello big world" 6,9 m0 u0 n1
+v6 multi held cut: clip=OLD =0 "hello big world" 6,9 m0 u0 n1
+v6 multi held copy: clip=OLD =0 "hello big world" 6,9 m0 u0 n1
+v6 multi nothing cut: clip=OLD =0 "hello big world" 6,6 m0 u0 n1
+v6 multi altback: clip=OLD =0 "hello X world" 7,7 m1 u1 n1
+v6 multi unseen back at start: pos ffc00002 first 4 =1 "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix" 0,0 m0 u0 n6
+v6 multi unseen delete at end: pos 2 first 0 =1 "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix" 32,32 m0 u0 n6
+v6 multi unseen back: 400/7:31,1,1,m1 602/7:31,1,1,m1 300/7:31,1,1,m1 pos 2 first 0 =1 "oe\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix" 1,1 m1 u1 n6
+v6 multi unseen delete: 400/7:31,0,0,m1 602/7:31,0,0,m1 300/7:31,0,0,m1 pos 2 first 0 =1 "ne\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix" 0,0 m1 u1 n6
+v6 multi unseen type: 400/7:33,1,1,m1 602/7:33,1,1,m1 300/7:33,1,1,m1 pos 2 first 0 =1 "xone\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix" 1,1 m1 u1 n6
+v6 multi unseen settext none: pos ffffffff first 0 =1 "" 0,0 m0 u0 n1
+v6 multi undo after settext empty: =1 "" 0,0 m0 u0 n1
+v6 multi full 1 none: 400/7:8,1,1,m1 . 300/7:8,1,1,m1 501/7:8,1,1,m1 =1 "one\r\ntwo" 1,1 m1 u0 n2
+v6 multi full 2 none: 400/7:8,1,1,m1 300/7:8,1,1,m1 . 501/7:8,1,1,m1 =1 "one\r\ntwo" 1,1 m1 u0 n2
+v6 multi full 3 none: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 . 300/7:7,1,1,m1 501/7:7,1,1,m1 =1 "oe\r\ntwo" 1,1 m1 u1 n2
+v6 multi full 4 none: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 300/7:7,1,1,m1 . 501/7:7,1,1,m1 =1 "oe\r\ntwo" 1,1 m1 u1 n2
+v6 multi full 5 none: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 300/7:7,1,1,m1 501/7:7,1,1,m1 . =1 "oe\r\ntwo" 1,1 m1 u1 n2
+v6 multi full 1 text: 400/7:8,1,1,m1 . 300/7:12,0,0,m1 501/7:12,0,0,m1 =1 "changed text" 0,0 m1 u0 n1
+v6 multi full 2 text: 400/7:8,1,1,m1 300/7:8,1,1,m1 . 501/7:12,0,0,m0 =1 "changed text" 0,0 m0 u0 n1
+v6 multi full 3 text: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 . 300/7:12,0,0,m1 501/7:12,0,0,m1 =1 "changed text" 0,0 m1 u1 n1
+v6 multi full 4 text: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 300/7:7,1,1,m1 . 501/7:12,0,0,m0 =1 "changed text" 0,0 m0 u1 n1
+v6 multi full 5 text: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 300/7:7,1,1,m1 501/7:7,1,1,m1 . =1 "changed text" 0,0 m0 u0 n1
+v6 multi full 1 sel: 400/7:8,1,1,m1 . 300/7:8,1,3,m1 501/7:8,1,3,m1 =1 "one\r\ntwo" 1,3 m1 u0 n2
+v6 multi full 2 sel: 400/7:8,1,1,m1 300/7:8,1,1,m1 . 501/7:8,1,3,m1 =1 "one\r\ntwo" 1,3 m1 u0 n2
+v6 multi full 3 sel: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 . 300/7:7,1,3,m1 501/7:7,1,3,m1 =1 "oe\r\ntwo" 1,3 m1 u1 n2
+v6 multi full 4 sel: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 300/7:7,1,1,m1 . 501/7:7,1,3,m1 =1 "oe\r\ntwo" 1,3 m1 u1 n2
+v6 multi full 5 sel: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 300/7:7,1,1,m1 501/7:7,1,1,m1 . =1 "oe\r\ntwo" 1,3 m1 u1 n2
+v6 multi full 1 handle: 400/7:8,1,1,m1 . 300/7:8,1,1,m1 501/7:8,1,1,m1 =1 "one\r\ntwo" 1,1 m1 u0 n2
+v6 multi full 2 handle: 400/7:8,1,1,m1 300/7:8,1,1,m1 . 501/7:8,1,1,m1 =1 "one\r\ntwo" 1,1 m1 u0 n2
+v6 multi full 3 handle: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 . 300/7:7,1,1,m1 501/7:7,1,1,m1 =1 "oe\r\ntwo" 1,1 m1 u1 n2
+v6 multi full 4 handle: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 300/7:7,1,1,m1 . 501/7:7,1,1,m1 =1 "oe\r\ntwo" 1,1 m1 u1 n2
+v6 multi full 5 handle: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 300/7:7,1,1,m1 501/7:7,1,1,m1 . =1 "oe\r\ntwo" 1,1 m1 u1 n2
+v6 multi full 1 font: 400/7:8,1,1,m1 . 300/7:8,1,1,m1 501/7:8,1,1,m1 =1 "one\r\ntwo" 1,1 m1 u0 n2
+v6 multi full 2 font: 400/7:8,1,1,m1 300/7:8,1,1,m1 . 501/7:8,1,1,m1 =1 "one\r\ntwo" 1,1 m1 u0 n2
+v6 multi full 3 font: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 . 300/7:7,1,1,m1 501/7:7,1,1,m1 =1 "oe\r\ntwo" 1,1 m1 u1 n2
+v6 multi full 4 font: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 300/7:7,1,1,m1 . 501/7:7,1,1,m1 =1 "oe\r\ntwo" 1,1 m1 u1 n2
+v6 multi full 5 font: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 300/7:7,1,1,m1 501/7:7,1,1,m1 . =1 "oe\r\ntwo" 1,1 m1 u1 n2
+v6 multi full 1 size: 400/7:8,1,1,m1 . 300/7:8,1,1,m1 501/7:8,1,1,m1 =1 "one\r\ntwo" 1,1 m1 u0 n2
+v6 multi full 2 size: 400/7:8,1,1,m1 300/7:8,1,1,m1 . 501/7:8,1,1,m1 =1 "one\r\ntwo" 1,1 m1 u0 n2
+v6 multi full 3 size: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 . 300/7:7,1,1,m1 501/7:7,1,1,m1 =1 "oe\r\ntwo" 1,1 m1 u1 n2
+v6 multi full 4 size: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 300/7:7,1,1,m1 . 501/7:7,1,1,m1 =1 "oe\r\ntwo" 1,1 m1 u1 n2
+v6 multi full 5 size: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 300/7:7,1,1,m1 501/7:7,1,1,m1 . =1 "oe\r\ntwo" 1,1 m1 u1 n2
+v6 multi full 1 destroy: crash c0000374
+v6 multi full 2 destroy: crash c0000374
+v6 multi full 3 destroy: crash c0000374
+v6 multi full 4 destroy: crash c0000374
+v6 multi full 5 destroy: 400/7:7,1,1,m1 300/7:7,1,1,m1 400/7:7,1,1,m1 300/7:7,1,1,m1 501/7:7,1,1,m1 . =1 gone
+v6 multi nofit type 10: 501/7:6,6,6,m0 . =1 "helloX" 6,6 m0 u1 n1 | 400/7:5,5,5,m1 300/7:5,5,5,m1 =1 "hello" 5,5 m1 u1 n1
+v6 multi nofit type 11: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 . =1 "hello" 5,5 m1 u1 n1 | 400/7:6,6,6,m1 300/7:6,6,6,m1 =1 "helloX" 5,6 m1 u1 n1
+v6 multi nofit type 12: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 (400/7:6,6,6,m1 (300/7:6,6,6,m1 . =1 "helloK" 6,6 m1 u1 n1 | 400/7:5,5,5,m1 300/7:5,5,5,m1 400/7:6,6,6,m1 300/7:6,6,6,m1 =1 "helloX" 5,6 m1 u1 n1
+v6 multi nofit type 13: 501/7:6,6,6,m0 (400/7:7,7,7,m1 (300/7:7,7,7,m1 . =1 "helloXK" 7,7 m1 u1 n1 | 400/7:5,5,5,m1 300/7:5,5,5,m1 =1 "hello" 5,5 m1 u1 n1
+v6 multi nofit type 14: 501/7:6,6,6,m0 (400/7:3,0,0,m1 (300/7:3,0,0,m1 . =1 "loX" 0,0 m1 u1 n1 | 400/7:6,3,3,m1 300/7:6,3,3,m1 =1 "helloX" 0,3 m1 u1 n1
+v6 multi nofit type 15: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 . =1 "hello" 5,5 m1 u1 n1 | 400/7:6,6,6,m1 300/7:6,6,6,m1 =1 "helloX" 5,6 m1 u1 n1
+v6 multi nofit type 16: 501/7:6,6,6,m0 . =1 "changed text" 0,0 m0 u0 n1 | =0 "changed text" 0,0 m0 u0 n1
+v6 multi nofit paste 10: 501/7:6,6,6,m0 . =1 "helloX" 6,6 m0 u1 n1 | 400/7:5,5,5,m1 300/7:5,5,5,m1 =1 "hello" 5,5 m1 u1 n1
+v6 multi nofit paste 11: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 . =1 "hello" 5,5 m1 u1 n1 | 400/7:6,6,6,m1 300/7:6,6,6,m1 =1 "helloX" 5,6 m1 u1 n1
+v6 multi nofit paste 12: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 (400/7:6,6,6,m1 (300/7:6,6,6,m1 . =1 "helloK" 6,6 m1 u1 n1 | 400/7:5,5,5,m1 300/7:5,5,5,m1 400/7:6,6,6,m1 300/7:6,6,6,m1 =1 "helloX" 5,6 m1 u1 n1
+v6 multi nofit paste 13: 501/7:6,6,6,m0 (400/7:7,7,7,m1 (300/7:7,7,7,m1 . =1 "helloXK" 7,7 m1 u1 n1 | 400/7:5,5,5,m1 300/7:5,5,5,m1 =1 "hello" 5,5 m1 u1 n1
+v6 multi nofit paste 14: 501/7:6,6,6,m0 (400/7:3,0,0,m1 (300/7:3,0,0,m1 . =1 "loX" 0,0 m1 u1 n1 | 400/7:6,3,3,m1 300/7:6,3,3,m1 =1 "helloX" 0,3 m1 u1 n1
+v6 multi nofit paste 15: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 . =1 "hello" 5,5 m1 u1 n1 | 400/7:6,6,6,m1 300/7:6,6,6,m1 =1 "helloX" 5,6 m1 u1 n1
+v6 multi nofit paste 16: 501/7:6,6,6,m0 . =1 "changed text" 0,0 m0 u0 n1 | =0 "changed text" 0,0 m0 u0 n1
+v6 multi nofit send 10: 501/7:6,6,6,m0 . =1 "helloX" 6,6 m0 u0 n1 | =0 "helloX" 6,6 m0 u0 n1
+v6 multi nofit send 11: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 . =1 "hello" 5,5 m1 u0 n1 | =0 "hello" 5,5 m1 u0 n1
+v6 multi nofit send 12: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 (400/7:6,6,6,m1 (300/7:6,6,6,m1 . =1 "helloK" 6,6 m1 u0 n1 | =0 "helloK" 6,6 m1 u0 n1
+v6 multi nofit send 13: 501/7:6,6,6,m0 (400/7:7,7,7,m1 (300/7:7,7,7,m1 . =1 "helloXK" 7,7 m1 u0 n1 | =0 "helloXK" 7,7 m1 u0 n1
+v6 multi nofit send 14: 501/7:6,6,6,m0 (400/7:3,0,0,m1 (300/7:3,0,0,m1 . =1 "loX" 0,0 m1 u0 n1 | =0 "loX" 0,0 m1 u0 n1
+v6 multi nofit send 15: 501/7:6,6,6,m0 . =1 "helloX" 6,6 m0 u0 n1 | =0 "helloX" 6,6 m0 u0 n1
+v6 multi nofit send 16: 501/7:6,6,6,m0 . =1 "changed text" 0,0 m0 u0 n1 | =0 "changed text" 0,0 m0 u0 n1
+v6 multi nofit send no undo 10: 501/7:6,6,6,m0 . =1 "helloX" 6,6 m0 u0 n1 | =0 "helloX" 6,6 m0 u0 n1
+v6 multi nofit send no undo 11: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 . =1 "hello" 5,5 m1 u0 n1 | =0 "hello" 5,5 m1 u0 n1
+v6 multi nofit send no undo 12: 501/7:6,6,6,m0 (400/7:5,5,5,m1 (300/7:5,5,5,m1 (400/7:6,6,6,m1 (300/7:6,6,6,m1 . =1 "helloK" 6,6 m1 u0 n1 | =0 "helloK" 6,6 m1 u0 n1
+v6 multi nofit send no undo 13: 501/7:6,6,6,m0 (400/7:7,7,7,m1 (300/7:7,7,7,m1 . =1 "helloXK" 7,7 m1 u0 n1 | =0 "helloXK" 7,7 m1 u0 n1
+v6 multi nofit send no undo 14: 501/7:6,6,6,m0 (400/7:3,0,0,m1 (300/7:3,0,0,m1 . =1 "loX" 0,0 m1 u0 n1 | =0 "loX" 0,0 m1 u0 n1
+v6 multi nofit send no undo 15: 501/7:6,6,6,m0 . =1 "helloX" 6,6 m0 u0 n1 | =0 "helloX" 6,6 m0 u0 n1
+v6 multi nofit send no undo 16: 501/7:6,6,6,m0 . =1 "changed text" 0,0 m0 u0 n1 | =0 "changed text" 0,0 m0 u0 n1
+v6 multi nofit send some 10: 400/7:7,7,7,m1 300/7:7,7,7,m1 501/7:7,7,7,m1 . =1 "helloXR" 7,7 m1 u1 n1 | 400/7:6,6,6,m1 300/7:6,6,6,m1 =1 "helloX" 6,6 m1 u1 n1
+v6 multi nofit send some 11: 400/7:7,7,7,m1 300/7:7,7,7,m1 501/7:7,7,7,m1 (400/7:6,6,6,m1 (300/7:6,6,6,m1 . =1 "helloX" 6,6 m1 u1 n1 | 400/7:7,7,7,m1 300/7:7,7,7,m1 =1 "helloXR" 6,7 m1 u1 n1
+v6 multi nofit send some 12: 400/7:7,7,7,m1 300/7:7,7,7,m1 501/7:7,7,7,m1 (400/7:6,6,6,m1 (300/7:6,6,6,m1 (400/7:7,7,7,m1 (300/7:7,7,7,m1 . =1 "helloXK" 7,7 m1 u1 n1 | 400/7:6,6,6,m1 300/7:6,6,6,m1 400/7:7,7,7,m1 300/7:7,7,7,m1 =1 "helloXR" 6,7 m1 u1 n1
+v6 multi nofit send some 13: 400/7:7,7,7,m1 300/7:7,7,7,m1 501/7:7,7,7,m1 (400/7:8,8,8,m1 (300/7:8,8,8,m1 . =1 "helloXRK" 8,8 m1 u1 n1 | 400/7:6,6,6,m1 300/7:6,6,6,m1 =1 "helloX" 6,6 m1 u1 n1
+v6 multi nofit send some 14: 400/7:7,7,7,m1 300/7:7,7,7,m1 501/7:7,7,7,m1 (400/7:4,0,0,m1 (300/7:4,0,0,m1 . =1 "loXR" 0,0 m1 u1 n1 | 400/7:7,3,3,m1 300/7:7,3,3,m1 =1 "helloXR" 0,3 m1 u1 n1
+v6 multi nofit send some 15: 400/7:7,7,7,m1 300/7:7,7,7,m1 501/7:7,7,7,m1 (400/7:6,6,6,m1 (300/7:6,6,6,m1 . =1 "helloX" 6,6 m1 u1 n1 | 400/7:7,7,7,m1 300/7:7,7,7,m1 =1 "helloXR" 6,7 m1 u1 n1
+v6 multi nofit send some 16: 400/7:7,7,7,m1 300/7:7,7,7,m1 501/7:7,7,7,m1 . =1 "changed text" 0,0 m0 u0 n1 | =0 "changed text" 0,0 m0 u0 n1
+v6 multi enter 0: 400/7:34,8,8,m1 300/7:34,8,8,m1 =1 "one\r\nt\r\nwo\r\nthree\r\nfour\r\nfive\r\nsix" 8,8 m1 u1 n7
+v6 multi enter want 0: 400/7:34,8,8,m1 300/7:34,8,8,m1 =1 "one\r\nt\r\nwo\r\nthree\r\nfour\r\nfive\r\nsix" 8,8 m1 u1 n7
+v6 multi enter readonly 0: =1 "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix" 6,6 m0 u0 n6
+v6 multi enter want readonly 0: =1 "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix" 6,6 m0 u0 n6
+v6 multi enter lf 0: 400/7:34,8,8,m1 300/7:34,8,8,m1 =1 "one\r\nt\r\nwo\r\nthree\r\nfour\r\nfive\r\nsix" 8,8 m1 u1 n7
+v6 multi enter want lf 0: 400/7:34,8,8,m1 300/7:34,8,8,m1 =1 "one\r\nt\r\nwo\r\nthree\r\nfour\r\nfive\r\nsix" 8,8 m1 u1 n7
+v6 multi enter readonly lf 0: =1 "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix" 6,6 m0 u0 n6
+v6 multi enter want readonly lf 0: =1 "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix" 6,6 m0 u0 n6
+v6 multi enter 1: 400/7:29,6,6,m1 300/7:29,6,6,m1 400/7:31,8,8,m1 300/7:31,8,8,m1 =1 "one\r\nt\r\n\nthree\r\nfour\r\nfive\r\nsix" 8,8 m1 u1 n6
+v6 multi enter want 1: 400/7:29,6,6,m1 300/7:29,6,6,m1 400/7:31,8,8,m1 300/7:31,8,8,m1 =1 "one\r\nt\r\n\nthree\r\nfour\r\nfive\r\nsix" 8,8 m1 u1 n6
+v6 multi enter readonly 1: =1 "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix" 6,9 m0 u0 n6
+v6 multi enter want readonly 1: =1 "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix" 6,9 m0 u0 n6
+v6 multi enter lf 1: 400/7:29,6,6,m1 300/7:29,6,6,m1 400/7:31,8,8,m1 300/7:31,8,8,m1 =1 "one\r\nt\r\n\nthree\r\nfour\r\nfive\r\nsix" 8,8 m1 u1 n6
+v6 multi enter want lf 1: 400/7:29,6,6,m1 300/7:29,6,6,m1 400/7:31,8,8,m1 300/7:31,8,8,m1 =1 "one\r\nt\r\n\nthree\r\nfour\r\nfive\r\nsix" 8,8 m1 u1 n6
+v6 multi enter readonly lf 1: =1 "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix" 6,9 m0 u0 n6
+v6 multi enter want readonly lf 1: =1 "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix" 6,9 m0 u0 n6

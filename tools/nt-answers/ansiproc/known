@@ -1,0 +1,30 @@
+# 知道不一样的，各属哪一类（全表在 procways）：
+# 1. 只有 32 位的不一样：32 位的真 Windows 里自带的过程有两个地址（procways/known 第 2 条），按钮套了再拆以后、A 版建的滚动条，给地址还是给句柄和 64 位不同；底座照 64 位
+# 2. 用 A 版的函数问来的自带的过程直接拿 W 版的函数登记，真 Windows 当 A 版的字读，只剩头一个字；底座一律当收 W 版的那个，字是全的
+# 3. 用 W 版问来的过程（句柄）再拿 W 版登记，真 Windows 照登记的函数算一版，字也只剩一个；底座照句柄里记的换，字是全的，IsWindowUnicode 也照它
+# 4. 类的过程用一版换、另一版换回，真 Windows 上换着时建不成窗口；底座建得成
+Kind/Class/ScrollBar_made_A 1
+Kind/Sub/Button_AA- 1
+Kind/Sub/Button_WA- 1
+Kind/Sub/Button_AW- 1
+Kind/Sub/Button_WW- 1
+Kind/Sub/Button_AAA 1
+Kind/Sub/Button_WAA 1
+Kind/Sub/Button_AWA 1
+Kind/Sub/Button_WWA 1
+Kind/Sub/Button_AAW 1
+Kind/Sub/Button_WAW 1
+Kind/Sub/Button_AWW 1
+Kind/Sub/Button_WWW 1
+Super/Edit_AW_A 2
+Super/Edit_AW_W 2
+Super/OwnA_WW_A 3
+Kind/Super/OwnA_WW_A 3
+Super/OwnA_WW_W 3
+Kind/Super/OwnA_WW_W 3
+Kind/ClassSet/WAAA 4
+Kind/ClassSet/WWAA 4
+Kind/ClassSet/WAWA 4
+Kind/ClassSet/WWWA 4
+Kind/ClassSet/AAWW 4
+Kind/ClassSet/AWWW 4

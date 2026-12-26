@@ -88,9 +88,13 @@ fn kept<R>(f: impl FnOnce(&mut HashMap<u32, Picture>) -> R) -> R {
     f(KEPT.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_default())
 }
 
-/// 屏幕上看得见的：图层盖着窗口自己的画面
+/// 屏幕上看得见的：图层盖着窗口自己的画面。图层不透明，读出来的个个是 0xFFRRGGBB；比的时候只比颜色
 fn seen(hwnd: u32) -> Option<Picture> {
-    picture(hwnd).or_else(|| kept(|all| all.get(&hwnd).cloned()))
+    let drawn = picture(hwnd).map(|(width, height, pixels)| {
+        assert!(pixels.iter().all(|p| p >> 24 == 0xff), "图层是不透明的");
+        (width, height, pixels.iter().map(|p| p & 0x00ff_ffff).collect())
+    });
+    drawn.or_else(|| kept(|all| all.get(&hwnd).cloned()))
 }
 
 /// 窗口关了

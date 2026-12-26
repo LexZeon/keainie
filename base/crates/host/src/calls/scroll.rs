@@ -247,7 +247,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `ScrollSmall/*`）；不在答 None。没让出地方的在客户区里头，问客户区以前先问它
     pub(super) fn scroll_hit(&self, hwnd: u64, x: i32, y: i32) -> Option<i64> {
         use base_nt::window::*;
-        let bars = |w: &mut Window| w.style & (WS_VSCROLL | WS_HSCROLL) != 0;
+        let bars = |w: &mut Held| w.style & (WS_VSCROLL | WS_HSCROLL) != 0;
         self.windows.with(hwnd, bars).filter(|&has| has)?;
         let menu = self.window_menu(hwnd).is_some();
         self.windows.with(hwnd, |w| bar_hit(w.style, &w.client, bars_fit(w.style, w.ex_style, menu, w.window), x, y))?

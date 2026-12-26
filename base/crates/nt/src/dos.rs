@@ -15,6 +15,8 @@ pub enum Target {
     File(FilePath),
     /// `\??\NUL`：NUL 设备
     Nul,
+    /// `\??\CONIN$`、`\??\CONOUT$`、`\??\CON`：控制台（conopen.c）
+    Console(crate::console::Named),
     /// `\Device\Afd`、`\Device\Afd\随便什么`：套接字（Net/afd_open；libuv、wepoll、mio 在后面加自己的名字）
     Socket,
     /// `\??\Nsi`：问网卡、地址、路由的设备（[`crate::adapters`]，Adapters/device_open_0）
@@ -34,9 +36,36 @@ pub struct FilePath {
     pub must_be_folder: bool,
 }
 
+/// 照一个打开着的文件夹写的名字，拆成一段一段的，第二个同 [`FilePath::must_be_folder`]（文档「OBJECT_ATTRIBUTES」的 RootDirectory；
+/// 真 Windows Server 2025：relopen.c）。名字是空的说的是它自己，文件也行（`empty`、`on_a_file_empty`）；没有名字不行（`no_name`）；
+/// 不能再从根写起（`leading_slash`、`whole_name`）
+pub fn split_below(text: Option<&[u16]>) -> Result<(Vec<Vec<u16>>, bool), Status> {
+    match text.ok_or(Status::OBJECT_NAME_INVALID)? {
+        [] => Ok((Vec::new(), false)),
+        [BACKSLASH, ..] => Err(Status::INVALID_PARAMETER),
+        text => split(text, Vec::new()),
+    }
+}
+
+/// [`split_below`]，`root` 不是文件夹，是放名字的目录（`\??`）：换成从根写起的
+pub fn below(root: &str, text: Option<&[u16]>) -> Result<Vec<u16>, Status> {
+    let text = text.ok_or(Status::OBJECT_NAME_INVALID)?;
+    if text.first() == Some(&BACKSLASH) {
+        return Err(Status::INVALID_PARAMETER);
+    }
+    let mut whole: Vec<u16> = root.encode_utf16().collect();
+    if !text.is_empty() {
+        if whole.last() != Some(&BACKSLASH) {
+            whole.push(BACKSLASH);
+        }
+        whole.extend_from_slice(text);
+    }
+    Ok(whole)
+}
+
 /// 拆开程序给的名字。先查整个名字的写法，再去找（写法不对和找不到一起来时，报写法不对：没问过）。
 pub fn parse(name: &Name) -> Result<Target, Status> {
-    // 相对于一个打开的文件夹：还没做
+    // 相对于一个打开的文件夹的，先换成从根写起的（[`below`]）
     if name.root != 0 {
         return Err(Status::NOT_IMPLEMENTED);
     }
@@ -54,7 +83,7 @@ pub fn parse(name: &Name) -> Result<Target, Status> {
         Root::Other(target) => return Ok(target),
         Root::Drive { drive, below, after } => (drive, below, after),
     };
-    let mut tail = match after {
+    let tail = match after {
         // 只有盘符：C000000D（/drive_only）
         [] if below.is_none() => return Err(Status::INVALID_PARAMETER),
         [] => after,
@@ -62,21 +91,31 @@ pub fn parse(name: &Name) -> Result<Target, Status> {
         // `\??\C:a`：没问过，找不到
         _ => return Err(Status::OBJECT_NAME_NOT_FOUND),
     };
+    let above = below.map(|folder| folder.encode_utf16().collect()).into_iter().collect();
+    let (parts, must_be_folder) = split(tail, above)?;
+    Ok(Target::File(FilePath { drive, parts, must_be_folder }))
+}
+
+/// 盘或者文件夹下面的名字拆成一段一段，接在 `parts` 后面；第二个是 [`FilePath::must_be_folder`]
+fn split(mut tail: &[u16], mut parts: Vec<Vec<u16>>) -> Result<(Vec<Vec<u16>>, bool), Status> {
     // 结尾的反斜杠：文件夹可以（/folder_trailing_backslash），文件不行（/file_trailing_backslash，找的时候报）
     let must_be_folder = tail.last() == Some(&BACKSLASH) || tail.is_empty();
-    if let [rest @ .., last] = tail {
-        if *last == BACKSLASH {
-            tail = rest;
-        }
+    if let [rest @ .., BACKSLASH] = tail {
+        tail = rest;
     }
-    let mut parts: Vec<Vec<u16>> = below.map(|folder| folder.encode_utf16().collect()).into_iter().collect();
     if !tail.is_empty() {
         parts.extend(tail.split(|c| *c == BACKSLASH).map(<[u16]>::to_vec));
     }
-    if parts.iter().any(|part| !legal(part)) {
+    // 中间有一段是 `.` 的说前面那段找不到，不说写法不对（relopen.c 的 `dot_inside`、`no_root_dot_inside`）；最后一段是 `.` 的、`..` 照样不对
+    let last = parts.len().saturating_sub(1);
+    let here = |(i, part): (usize, &Vec<u16>)| i < last && part[..] == [u16::from(b'.')];
+    if parts.iter().enumerate().any(|(i, part)| !legal(part) && !here((i, part))) {
         return Err(Status::OBJECT_NAME_INVALID);
     }
-    Ok(Target::File(FilePath { drive, parts, must_be_folder }))
+    if parts.iter().enumerate().any(here) {
+        return Err(Status::OBJECT_PATH_NOT_FOUND);
+    }
+    Ok((parts, must_be_folder))
 }
 
 /// 只写了盘、后面什么都没有的（`\??\C:`、`\Device\HarddiskVolume3`，[`parse`] 答 C000000D）：是哪个盘
@@ -122,6 +161,9 @@ fn on_a_drive(text: &[u16], hops: u32) -> Result<Root<'_>, Status> {
     let Some(rest) = rest else { return Err(Status::OBJECT_PATH_NOT_FOUND) };
     if same_letters(rest, "NUL") {
         return Ok(Root::Other(Target::Nul));
+    }
+    if let Some(console) = crate::console::Named::of(rest) {
+        return Ok(Root::Other(Target::Console(console)));
     }
     if same_letters(rest, "Nsi") {
         return Ok(Root::Other(Target::Network));
@@ -202,6 +244,10 @@ mod tests {
         assert_eq!(parse_str(r"\??\C:\"), file(b'C', &[], true));
         assert_eq!(parse_str(r"\??\C:\a\b.txt."), file(b'C', &["a", "b.txt."], false));
         assert_eq!(parse_str(r"\??\nul"), Ok(Target::Nul));
+        // conopen.c：`device_conout`、`question_conout` 和 `CONOUT$` 一样，后面还有一段的是 C000003A（`conout_below`）
+        let output = crate::console::Named::This(crate::console::End::Output);
+        assert_eq!(parse_str(r"\??\conout$"), Ok(Target::Console(output)));
+        assert_eq!(parse_str(r"\??\CONOUT$\a"), Err(Status::OBJECT_PATH_NOT_FOUND));
         assert_eq!(parse_str(r"\??\NSI"), Ok(Target::Network));
         assert_eq!(parse_str(r"\??\Nsi2"), Err(Status::OBJECT_NAME_NOT_FOUND));
         assert_eq!(parse_str(r"\??\PIPE\a\b"), Ok(Target::Pipe("a\\b".encode_utf16().collect())));
@@ -209,15 +255,46 @@ mod tests {
         assert_eq!(parse_str(r"\??\missing\pipe"), Err(Status::OBJECT_PATH_NOT_FOUND));
         assert_eq!(parse_str(r"\??\missing"), Err(Status::OBJECT_NAME_NOT_FOUND));
         assert_eq!(parse_str(r"\??\C:"), Err(Status::INVALID_PARAMETER));
-        for bad in [r"\??\C:\a\\b", r"\??\C:\a/b", r"\??\C:\.\b", r"\??\C:\a\..", r"\??\C:\a*", r"\??\C:\a\\"] {
+        for bad in
+            [r"\??\C:\a\\b", r"\??\C:\a/b", r"\??\C:\a\.", r"\??\C:\a\..", r"\??\C:\..\b", r"\??\C:\a*", r"\??\C:\a\\"]
+        {
             assert_eq!(parse_str(bad), Err(Status::OBJECT_NAME_INVALID), "{bad}");
         }
         let alone = |text: &str| drive_alone(&Name::absolute(text, 0x40));
         assert_eq!((alone(r"\??\q:"), alone(r"\??\GLOBALROOT\Device\HarddiskVolume4")), (Some(b'Q'), Some(b'D')));
         assert_eq!((alone(r"\??\C:\"), alone(r"\??\C:\a"), alone(r"\??\nul"), alone("")), (None, None, None, None));
+        assert_eq!(parse_str(r"\??\C:\.\b"), Err(Status::OBJECT_PATH_NOT_FOUND));
+        assert_eq!(parse_str(r"\??\C:\.\b*"), Err(Status::OBJECT_NAME_INVALID));
         assert_eq!(parse_str("a.txt"), Err(Status::OBJECT_PATH_SYNTAX_BAD));
         assert_eq!(parse_str(""), Err(Status::OBJECT_PATH_SYNTAX_BAD));
         assert_eq!(parse(&Name { root: 0, text: None, flags: 0 }), Err(Status::OBJECT_PATH_SYNTAX_BAD));
+    }
+
+    /// 照开着的文件夹写的（relopen.c）
+    #[test]
+    fn names_below_an_open_folder() {
+        let split = |text: &str| {
+            let (parts, folder) = split_below(Some(&text.encode_utf16().collect::<Vec<_>>()))?;
+            Ok((parts.iter().map(|part| String::from_utf16(part).unwrap()).collect::<Vec<_>>().join("|"), folder))
+        };
+        let good = |parts: &str, folder| Ok((parts.to_string(), folder));
+        for (text, want) in [
+            ("b.txt", good("b.txt", false)),
+            (r"b\c", good("b|c", false)),
+            (r"b\", good("b", true)),
+            ("", good("", false)),
+            (r"\b", Err(Status::INVALID_PARAMETER)),
+            (r"\", Err(Status::INVALID_PARAMETER)),
+            ("..", Err(Status::OBJECT_NAME_INVALID)),
+            (r"b\..\c", Err(Status::OBJECT_NAME_INVALID)),
+            (r"b\\c", Err(Status::OBJECT_NAME_INVALID)),
+            (r".\c", Err(Status::OBJECT_PATH_NOT_FOUND)),
+        ] {
+            assert_eq!(split(text), want, "{text}");
+        }
+        assert_eq!(split_below(None), Err(Status::OBJECT_NAME_INVALID));
+        let whole = below(r"\??", Some(&r"C:\a".encode_utf16().collect::<Vec<_>>())).unwrap();
+        assert_eq!(String::from_utf16(&whole).unwrap(), r"\??\C:\a");
     }
 
     /// 不从 `\??\` 写起的（真 Windows：devpath.c）

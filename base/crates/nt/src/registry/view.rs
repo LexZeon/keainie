@@ -467,8 +467,16 @@ mod tests {
         use crate::registry::Registry;
         let mut tree = crate::registrar::Tree::new("S-1");
         let machine = crate::info::Machine { processors: 1, physical_pages: 1, signature: 0 };
-        let facts =
-            crate::system_keys::Facts { machine: &machine, vendor: "", processor: "", mhz: 0, computer: "C", guid: "" };
+        let facts = crate::system_keys::Facts {
+            machine: &machine,
+            vendor: "",
+            processor: "",
+            mhz: 0,
+            computer: "C",
+            guid: "",
+            mono: false,
+            gecko: None,
+        };
         tree.register(&crate::system_keys::steps(&facts));
         let registry = Registry::new("S-1");
         assert!(registry.attach_seed(std::sync::Arc::new(tree.to_bytes()), 7));

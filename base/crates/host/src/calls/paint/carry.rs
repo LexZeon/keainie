@@ -110,14 +110,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let changes = p.moved || p.resized || p.pos.flags & SWP_FRAMECHANGED != 0;
         // 只换了边框的，客户区也可能变了
         if changes {
-            self.windows.with(u64::from(p.hwnd), |w| w.update.fit(p.old_client, w.client));
+            self.windows.with(u64::from(p.hwnd), |w| {
+                let w = w.off_card();
+                w.update.fit(p.old_client, w.client)
+            });
         }
         // 没挪没改大小没换边框的、刚显示的（整个重画）、不重画的：没有照搬的
         if !changes || done.shown || p.pos.flags & SWP_NOREDRAW != 0 {
             return Landing::default();
         }
         // 客户区整个欠着的，边框也算（`MovePaint/fresh_plain_near`：挪了，WM_NCPAINT 是整个窗口的）
-        let owed = |w: &mut Window| match w.update.covers(w.client) {
+        let owed = |w: &mut Held| match w.update.covers(w.client) {
             true => Region::rect(w.window),
             false => w.update.region.offset(w.client.left, w.client.top),
         };
@@ -164,7 +167,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let hwnd = u64::from(p.hwnd);
         let Some(extent) = self.windows.with(hwnd, |w| w.extent()) else { return Vec::new() };
         let mut bare = landed.bare.clone();
-        let above = |w: &mut Window| {
+        let above = |w: &mut Held| {
             (w.style & WS_CLIPCHILDREN == 0).then(|| w.update.region.offset(w.client.left, w.client.top))
         };
         if let Some(owed) = self.windows.with(u64::from(p.parent), above).flatten().filter(|owed| !owed.is_empty()) {
@@ -176,6 +179,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let size = (p.window.width(), p.window.height());
         let whole = self.windows.with(hwnd, |w| {
+            let w = w.off_card();
             w.update.add_border(&bare.offset(-w.window.left, -w.window.top), size);
             w.update.erase = true;
             w.update.border.is_none()

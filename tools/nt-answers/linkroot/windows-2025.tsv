@@ -1,0 +1,140 @@
+Linkroot/itself_open	c000003a
+Linkroot/itself_NtOpenFile	c000003a
+Linkroot/itself_open_missing	c000003a
+Linkroot/itself_open_itself	c000003a
+Linkroot/itself_open_dont	c000050b
+Linkroot/itself_make	c000003a D\made=no
+Linkroot/itself_make_folder	c000003a D\made=no
+Linkroot/itself_overwrite	c000003a D\in="inner"
+Linkroot/itself_delete_on_close	c000003a D\in="inner"
+Linkroot/itself_NtDeleteFile	c000003a D\in="inner"
+Linkroot/itself_leading_slash	c000000d
+Linkroot/itself_dot_dot	00000000
+Linkroot/itself_below_attributes	c000003a 0 c000003a 0
+Linkroot/itself_rename_into	c000003a D\moved=no src="source"
+Linkroot/itself_link_into	c000003a D\moved=no src="source"
+Linkroot/itself_empty	c0000278
+Linkroot/itself_empty_NtOpenFile	c0000278
+Linkroot/itself_empty_itself	00000000
+Linkroot/itself_empty_dont	c0000278
+Linkroot/itself_empty_dont_itself	00000000
+Linkroot/itself_empty_as_file	c00000ba
+Linkroot/itself_empty_open_if	c0000278
+Linkroot/itself_empty_NtDeleteFile	c0000278 LD=link D=folder
+Linkroot/itself_empty_attributes	00000000 410 00000000 410
+Linkroot/file_link_open	c000003a
+Linkroot/file_link_make	c000003a
+Linkroot/file_link_empty	c0000278
+Linkroot/file_link_empty_itself	00000000
+Linkroot/file_link_empty_overwrite	c0000278 T="target" LT=link
+Linkroot/file_link_empty_NtDeleteFile	c0000278 T="target" LT=link
+Linkroot/file_link_empty_attributes	00000000 400 00000000 400
+Linkroot/reopen_read	00001128 T="target" LT=link
+Linkroot/reopen_write	00001128 T="target" LT=link
+Linkroot/reopen_delete	00001128 F="file" LF=link
+Linkroot/reopen_folder	00000005 E=folder LE=link
+Linkroot/reopen_itself	00000000 T="target" LT=link
+Linkroot/followed_open	00000000
+Linkroot/followed_make	00000000 D\made=""
+Linkroot/followed_empty	00000000
+Linkroot/below_plain	00000000
+Linkroot/below_plain_dont	00000000
+Linkroot/below_plain_dont_NtOpenFile	00000000
+Linkroot/below_plain_dont_missing	c0000034
+Linkroot/below_plain_dont_no_folder	c000003a
+Linkroot/below_plain_dont_make	00000000 D\made=""
+Linkroot/below_mid	00000000
+Linkroot/below_mid_make	00000000 D\made=""
+Linkroot/below_mid_dont	c000050b
+Linkroot/below_mid_dont_NtOpenFile	c000050b
+Linkroot/below_mid_dont_itself	c000050b
+Linkroot/below_mid_dont_missing	c000050b
+Linkroot/below_mid_dont_make	c000050b D\made=no
+Linkroot/below_mid_dont_delete	c000050b D\in="inner"
+Linkroot/below_mid_file_dont	c000050b
+Linkroot/below_mid_file	c000003a
+Linkroot/below_mid_broken_dont	c000050b
+Linkroot/below_last_dont	c000050b
+Linkroot/below_last_dont_itself	00000000
+Linkroot/below_last_dont_overwrite	c000050b T="target" LT=link
+Linkroot/below_last_dont_create	c000050b T="target" LT=link
+Linkroot/below_last_dont_folder	c000050b
+Linkroot/below_last_dont_slash	c000050b
+Linkroot/below_last_dont_slash_itself	00000000
+Linkroot/below_last_dont_broken	c000050b LN=link nothing=no
+Linkroot/below_last_dont_loop	c000050b
+Linkroot/below_last_dont_delete_itself	00000000 F="file"
+Linkroot/below_mid_attributes	00000000 0 00000000 0
+Linkroot/below_mid_dont_attributes	c000050b 0 c000050b 0
+Linkroot/below_last_attributes	00000000 410 00000000 410
+Linkroot/below_last_dont_attributes	00000000 410 00000000 410
+Linkroot/below_plain_dont_attributes	00000000 0 00000000 0
+Linkroot/below_delete_file_link	00000000 F=no LF=link
+Linkroot/below_delete_empty_folder_link	00000000 E=no LE=link
+Linkroot/below_delete_folder_link	00000000 D=folder D\in="inner" LD=link
+Linkroot/below_delete_folder_link_slash	00000000 E=no LE=link
+Linkroot/below_delete_broken_link	c0000034 LN=link
+Linkroot/below_delete_loop	c0000034 LL=link
+Linkroot/below_delete_read_only_link	c0000121 R="read only" LR=link
+Linkroot/below_delete_read_only	c0000121 R="read only" LR=link
+Linkroot/below_delete_mid	00000000 D\in=no
+Linkroot/below_delete_mid_dont	c000050b D\in="inner"
+Linkroot/below_delete_last_dont	c000050b F="file" LF=link
+Linkroot/below_delete_plain_dont	00000000 F=no LF=link
+Linkroot/below_rename_mid	00000000 D\moved="source" src=no
+Linkroot/below_rename_over_link	c0000035 T="target" LT=link src="source"
+Linkroot/below_link_mid	00000000 D\moved="source" src="source"
+Linkroot/below_link_over_link	c0000035 T="target" LT=link src="source"
+Linkroot/whole_plain	00000000
+Linkroot/whole_plain_dont	00000000
+Linkroot/whole_plain_dont_NtOpenFile	00000000
+Linkroot/whole_plain_dont_missing	c0000034
+Linkroot/whole_plain_dont_no_folder	c000003a
+Linkroot/whole_plain_dont_make	00000000 D\made=""
+Linkroot/whole_mid	00000000
+Linkroot/whole_mid_make	00000000 D\made=""
+Linkroot/whole_mid_dont	c000050b
+Linkroot/whole_mid_dont_NtOpenFile	c000050b
+Linkroot/whole_mid_dont_itself	c000050b
+Linkroot/whole_mid_dont_missing	c000050b
+Linkroot/whole_mid_dont_make	c000050b D\made=no
+Linkroot/whole_mid_dont_delete	c000050b D\in="inner"
+Linkroot/whole_mid_file_dont	c000050b
+Linkroot/whole_mid_file	c000003a
+Linkroot/whole_mid_broken_dont	c000050b
+Linkroot/whole_last_dont	c000050b
+Linkroot/whole_last_dont_itself	00000000
+Linkroot/whole_last_dont_overwrite	c000050b T="target" LT=link
+Linkroot/whole_last_dont_create	c000050b T="target" LT=link
+Linkroot/whole_last_dont_folder	c000050b
+Linkroot/whole_last_dont_slash	c000050b
+Linkroot/whole_last_dont_slash_itself	00000000
+Linkroot/whole_last_dont_broken	c000050b LN=link nothing=no
+Linkroot/whole_last_dont_loop	c000050b
+Linkroot/whole_last_dont_delete_itself	00000000 F="file"
+Linkroot/whole_mid_attributes	00000000 0 00000000 0
+Linkroot/whole_mid_dont_attributes	c000050b 0 c000050b 0
+Linkroot/whole_last_attributes	00000000 410 00000000 410
+Linkroot/whole_last_dont_attributes	00000000 410 00000000 410
+Linkroot/whole_plain_dont_attributes	00000000 0 00000000 0
+Linkroot/whole_delete_file_link	00000000 F=no LF=link
+Linkroot/whole_delete_empty_folder_link	00000000 E=no LE=link
+Linkroot/whole_delete_folder_link	00000000 D=folder D\in="inner" LD=link
+Linkroot/whole_delete_folder_link_slash	00000000 E=no LE=link
+Linkroot/whole_delete_broken_link	c0000034 LN=link
+Linkroot/whole_delete_loop	c0000034 LL=link
+Linkroot/whole_delete_read_only_link	c0000121 R="read only" LR=link
+Linkroot/whole_delete_read_only	c0000121 R="read only" LR=link
+Linkroot/whole_delete_mid	00000000 D\in=no
+Linkroot/whole_delete_mid_dont	c000050b D\in="inner"
+Linkroot/whole_delete_last_dont	c000050b F="file" LF=link
+Linkroot/whole_delete_plain_dont	00000000 F=no LF=link
+Linkroot/whole_rename_mid	00000000 D\moved="source" src=no
+Linkroot/whole_rename_over_link	c0000035 T="target" LT=link src="source"
+Linkroot/whole_link_mid	00000000 D\moved="source" src="source"
+Linkroot/whole_link_over_link	c0000035 T="target" LT=link src="source"
+Linkroot/file_make	c000003a
+Linkroot/file_NtDeleteFile	c000003a
+Linkroot/file_rename_into	c000000d src="source"
+Linkroot/file_link_into	c000000d src="source"
+Linkroot/file_below_attributes	c000003a 0 c000003a 0

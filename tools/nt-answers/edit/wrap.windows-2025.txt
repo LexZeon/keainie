@@ -1,0 +1,129 @@
+courier_0 lines=63 hash=583f7a7c starts 50 98 149 199 248 292 342 386 last 2983 len 51
+courier_0_insert lines=63 hash=00a38ac7 starts 51 101 143 191 238 288 335 383 last 2967 len 43
+courier_0_cut lines=61 hash=033a04fe starts 51 101 143 191 238 288 335 383 last 2877 len 51
+courier_0_put lines=61 hash=8d03387e starts 51 101 143 191 239 289 336 384 last 2878 len 51
+courier_1 lines=63 hash=68083917 starts 50 98 142 189 239 286 330 379 last 2993 len 50
+courier_1_insert lines=63 hash=fcefb8d8 starts 51 98 148 192 242 289 339 389 last 3010 len 50
+courier_1_cut lines=61 hash=d62ae4a2 starts 51 98 148 192 242 289 339 389 last 2902 len 50
+courier_1_put lines=61 hash=5ff41822 starts 51 98 148 192 243 290 340 390 last 2903 len 50
+courier_2 lines=63 hash=b3910c53 starts 50 101 152 199 248 294 344 393 last 2996 len 44
+courier_2_insert lines=63 hash=d6f752f9 starts 51 99 146 196 245 294 342 387 last 3013 len 46
+courier_2_cut lines=61 hash=480f5e90 starts 51 99 146 196 245 294 342 387 last 2923 len 49
+courier_2_put lines=61 hash=d1d89210 starts 51 99 146 196 246 295 343 388 last 2924 len 49
+courier_3 lines=60 hash=8a5bdddc starts 50 100 150 200 250 300 350 400 last 2950 len 50
+courier_3_insert lines=62 hash=2baa554f starts 51 57 107 157 207 257 307 357 last 3007 len 50
+courier_3_cut lines=60 hash=7a959ebd starts 51 57 107 157 207 257 307 357 last 2907 len 50
+courier_3_put lines=60 hash=7a959ebd starts 51 57 107 157 207 257 307 357 last 2907 len 50
+courier_4 lines=20 hash=8f08b495 starts 51 101 150 201 252 303 354 405 last 949 len 51
+courier_4_insert lines=21 hash=3d89fdd3 starts 51 102 153 203 254 305 356 407 last 997 len 51
+courier_4_cut lines=19 hash=50897f22 starts 51 102 153 203 254 305 356 407 last 901 len 51
+courier_4_put lines=19 hash=3e74c243 starts 51 102 153 204 255 306 357 408 last 902 len 51
+courier_5 lines=50 hash=7132e44b starts 30 60 90 123 150 183 213 243 last 1470 len 30
+courier_5_insert lines=51 hash=14be705e starts 30 67 97 127 157 187 217 247 last 1507 len 27
+courier_5_cut lines=48 hash=df53a996 starts 30 67 97 127 157 187 217 247 last 1417 len 30
+courier_5_put lines=48 hash=81b4e717 starts 30 67 97 127 157 187 218 248 last 1418 len 30
+courier_6 lines=141 hash=6ee3cf21 starts 47 97 142 193 239 288 302 348 last 6040 len 51
+courier_6_insert lines=141 hash=709e57d9 starts 51 97 146 193 242 291 319 365 last 6057 len 51
+courier_6_cut lines=138 hash=fea5f52c starts 51 97 146 193 242 291 319 365 last 5967 len 51
+courier_6_put lines=138 hash=1ae87ced starts 51 97 146 193 243 292 320 366 last 5968 len 51
+courier_7 lines=19 hash=e3c66e61 starts 50 98 148 198 248 298 348 398 last 893 len 50
+courier_7_insert lines=20 hash=63cd00f3 starts 51 100 115 165 215 265 315 365 last 910 len 50
+courier_7_cut lines=18 hash=3f95b3d9 starts 51 100 115 165 215 265 315 365 last 796 len 50
+courier_7_put lines=18 hash=41591c39 starts 51 100 115 165 215 265 315 365 last 797 len 50
+courier_8 lines=49 hash=6460469b starts 51 100 150 196 246 295 344 392 last 2366 len 48
+courier_8_insert lines=50 hash=037603cc starts 51 97 148 197 248 297 348 397 last 2405 len 49
+courier_8_cut lines=48 hash=09df56bb starts 51 97 148 197 248 297 348 397 last 2303 len 46
+courier_8_put lines=48 hash=0b695e56 starts 51 97 148 197 246 297 346 396 last 2304 len 46
+courier_narrow_0 lines=505 hash=9d6e7c82 starts 7 9 16 19 26 29 36 44 last 2999 len 5
+courier_narrow_0_insert lines=508 hash=398652dd starts 7 9 16 19 26 29 36 39 last 3016 len 7
+courier_narrow_0_cut lines=493 hash=f8efae6e starts 7 9 16 19 26 29 36 39 last 2926 len 8
+courier_narrow_0_put lines=493 hash=a91a1aee starts 7 9 16 19 26 29 36 39 last 2927 len 8
+courier_narrow_1 lines=476 hash=1bedae0d starts 7 14 18 26 33 38 46 50 last 2997 len 6
+courier_narrow_1_insert lines=479 hash=6d605972 starts 7 14 18 26 33 38 46 51 last 3014 len 4
+courier_narrow_1_cut lines=465 hash=a0cf6f26 starts 7 14 18 26 33 38 46 51 last 2924 len 7
+courier_narrow_1_put lines=465 hash=e4a3ea26 starts 7 14 18 26 33 38 46 51 last 2925 len 7
+courier_narrow_2 lines=477 hash=692678a4 starts 7 10 16 20 28 32 39 42 last 2996 len 6
+courier_narrow_2_insert lines=479 hash=741a7dd0 starts 7 10 16 20 28 32 39 46 last 3013 len 4
+courier_narrow_2_cut lines=464 hash=bfcf9417 starts 7 10 16 20 28 32 39 46 last 2923 len 8
+courier_narrow_2_put lines=464 hash=03a40f17 starts 7 10 16 20 28 32 39 46 last 2924 len 8
+courier_narrow_3 lines=429 hash=5e387d1a starts 7 14 21 28 35 42 49 56 last 2996 len 7
+courier_narrow_3_insert lines=432 hash=0e5ae6c4 starts 7 14 21 28 35 42 46 51 last 3011 len 7
+courier_narrow_3_cut lines=419 hash=567158f5 starts 7 14 21 28 35 42 46 51 last 2920 len 7
+courier_narrow_3_put lines=420 hash=77b9d11a starts 7 14 21 28 35 42 46 51 last 2927 len 7
+courier_narrow_4 lines=153 hash=ce57d42f starts 5 11 18 23 30 37 44 51 last 993 len 8
+courier_narrow_4_insert lines=156 hash=b22c613d starts 5 11 18 23 30 37 44 51 last 1010 len 8
+courier_narrow_4_cut lines=145 hash=cce5d28b starts 5 11 18 23 30 37 44 51 last 920 len 8
+courier_narrow_4_put lines=145 hash=2b3b8fac starts 5 11 18 23 30 37 44 51 last 921 len 8
+courier_narrow_5 lines=300 hash=74d50eee starts 5 10 15 20 25 30 35 40 last 1495 len 5
+courier_narrow_5_insert lines=303 hash=fa2521f3 starts 5 10 15 20 25 30 35 40 last 1512 len 5
+courier_narrow_5_cut lines=285 hash=d147d9e6 starts 5 10 15 20 25 30 35 40 last 1422 len 5
+courier_narrow_5_put lines=285 hash=24b0daa7 starts 5 10 15 20 25 30 35 40 last 1423 len 5
+courier_narrow_6 lines=1003 hash=6bb20a8c starts 8 15 18 25 29 34 38 45 last 6040 len 7
+courier_narrow_6_insert lines=1006 hash=71dbf6b1 starts 8 15 18 25 29 34 38 46 last 6057 len 8
+courier_narrow_6_cut lines=992 hash=9f5fbd42 starts 8 15 18 25 29 34 38 46 last 5967 len 7
+courier_narrow_6_put lines=993 hash=3d4a73c1 starts 8 15 18 25 29 34 38 46 last 5968 len 6
+courier_narrow_7 lines=144 hash=08a1bc77 starts 8 15 21 27 33 41 46 50 last 897 len 7
+courier_narrow_7_insert lines=147 hash=b5b10a5b starts 8 15 21 27 33 37 44 51 last 914 len 7
+courier_narrow_7_cut lines=134 hash=92f789b7 starts 8 15 21 27 33 37 44 51 last 824 len 7
+courier_narrow_7_put lines=134 hash=1b8a6a58 starts 8 15 21 27 33 37 44 51 last 825 len 7
+courier_narrow_8 lines=383 hash=f34b9ad7 starts 7 15 20 26 32 38 46 52 last 2395 len 6
+courier_narrow_8_insert lines=386 hash=99387103 starts 7 15 20 26 32 38 46 51 last 2412 len 6
+courier_narrow_8_cut lines=373 hash=4325db6b starts 7 15 20 26 32 38 46 51 last 2322 len 8
+courier_narrow_8_put lines=374 hash=d20b0791 starts 7 15 20 26 32 38 46 51 last 2323 len 8
+arial_0 lines=44 hash=eb62946e starts 71 144 214 282 354 429 493 564 last 2983 len 63
+arial_0_insert lines=44 hash=3821a525 starts 67 143 210 288 359 430 497 560 last 2987 len 71
+arial_0_cut lines=43 hash=8ecc03ad starts 67 143 210 288 359 430 497 560 last 2910 len 71
+arial_0_put lines=43 hash=a48d162d starts 67 143 211 289 360 431 498 561 last 2911 len 71
+arial_1 lines=54 hash=4267e0e6 starts 125 249 372 498 622 745 869 995 last 2967 len 37
+arial_1_insert lines=54 hash=8303adb3 starts 110 236 359 482 604 728 851 974 last 2984 len 37
+arial_1_cut lines=52 hash=f3e8c321 starts 110 236 359 482 604 728 851 974 last 2894 len 36
+arial_1_put lines=53 hash=1b7e8e05 starts 110 228 348 474 597 721 845 968 last 2903 len 33
+arial_2 lines=54 hash=7eb7b53e starts 39 75 113 149 188 220 257 294 last 2886 len 36
+arial_2_insert lines=55 hash=8d64a08e starts 39 84 122 157 188 224 260 297 last 3008 len 35
+arial_2_cut lines=53 hash=4458bb1d starts 39 84 122 157 188 224 260 297 last 2813 len 36
+arial_2_put lines=53 hash=5fdf7c3e starts 39 84 122 157 188 225 261 298 last 2814 len 36
+arial_3 lines=46 hash=6c090c9d starts 63 124 186 251 318 384 452 518 last 2979 len 70
+arial_3_insert lines=46 hash=98e6cc94 starts 57 120 179 248 313 380 446 512 last 2972 len 67
+arial_3_cut lines=45 hash=73be8b1e starts 57 120 179 248 313 380 446 512 last 2906 len 71
+arial_3_put lines=45 hash=8e3d63dc starts 57 120 179 246 313 379 445 511 last 2907 len 71
+arial_4 lines=12 hash=346a800b starts 69 136 214 340 466 592 669 742 last 955 len 77
+arial_4_insert lines=12 hash=0ee78732 starts 68 135 203 317 443 569 665 738 last 952 len 96
+arial_4_cut lines=12 hash=e89f33fb starts 68 135 203 317 443 548 622 694 last 907 len 74
+arial_4_put lines=12 hash=1b6e737c starts 68 135 204 318 444 549 623 695 last 908 len 74
+arial_5 lines=43 hash=a6de86bf starts 35 70 105 140 175 210 245 280 last 1470 len 35
+arial_5_insert lines=44 hash=d95f7962 starts 35 77 112 147 182 217 252 287 last 1512 len 35
+arial_5_cut lines=41 hash=73e75da3 starts 35 77 112 147 182 217 252 287 last 1407 len 35
+arial_5_put lines=41 hash=804fdf84 starts 35 77 112 147 182 218 253 288 last 1408 len 35
+arial_6 lines=101 hash=2c080045 starts 62 136 210 277 302 365 430 506 last 6040 len 70
+arial_6_insert lines=101 hash=87397269 starts 64 141 215 283 319 382 447 523 last 6057 len 70
+arial_6_cut lines=99 hash=509c77ab starts 64 141 215 283 319 382 447 523 last 5967 len 69
+arial_6_put lines=99 hash=89445650 starts 64 141 211 284 320 383 448 524 last 5968 len 69
+arial_7 lines=14 hash=3f479b29 starts 64 98 169 240 311 382 453 524 last 875 len 71
+arial_7_insert lines=14 hash=0970436c starts 67 115 186 257 328 399 470 541 last 892 len 71
+arial_7_cut lines=13 hash=0872e616 starts 67 115 186 257 328 399 470 539 last 824 len 71
+arial_7_put lines=13 hash=d5c0c617 starts 67 115 186 256 327 398 469 540 last 825 len 71
+arial_8 lines=31 hash=8872ffff starts 78 155 235 311 392 471 551 630 last 2352 len 80
+arial_8_insert lines=32 hash=39f0dd37 starts 75 152 231 312 389 465 541 619 last 2403 len 78
+arial_8_cut lines=30 hash=e642b48b starts 75 152 231 312 389 465 541 619 last 2255 len 74
+arial_8_put lines=30 hash=5afe334c starts 75 152 229 308 386 464 542 620 last 2256 len 74
+marks_0_8 lines=1 hash=00000000 starts last 0 len 8
+marks_0_12 lines=4 hash=00000804 starts 2 4 6 last 6 len 2
+marks_0_16 lines=4 hash=00000804 starts 2 4 6 last 6 len 2
+marks_0_20 lines=2 hash=00000004 starts 4 last 4 len 4
+marks_0_24 lines=2 hash=00000004 starts 4 last 4 len 4
+marks_0_28 lines=2 hash=00000006 starts 6 last 6 len 2
+marks_0_32 lines=2 hash=00000006 starts 6 last 6 len 2
+marks_1_8 lines=1 hash=00000000 starts last 0 len 8
+marks_1_12 lines=4 hash=00000804 starts 2 4 6 last 6 len 2
+marks_1_16 lines=4 hash=00000804 starts 2 4 6 last 6 len 2
+marks_1_20 lines=2 hash=00000004 starts 4 last 4 len 4
+marks_1_24 lines=2 hash=00000004 starts 4 last 4 len 4
+marks_1_28 lines=2 hash=00000006 starts 6 last 6 len 2
+marks_1_32 lines=2 hash=00000006 starts 6 last 6 len 2
+marks_2_8 lines=1 hash=00000000 starts last 0 len 7
+marks_2_12 lines=3 hash=00000063 starts 3 6 last 6 len 3
+marks_2_16 lines=3 hash=00000063 starts 3 6 last 6 len 3
+marks_2_20 lines=2 hash=00000006 starts 6 last 6 len 1
+marks_2_24 lines=2 hash=00000006 starts 6 last 6 len 1
+marks_2_28 lines=1 hash=00000000 starts last 0 len 7
+marks_2_32 lines=1 hash=00000000 starts last 0 len 7

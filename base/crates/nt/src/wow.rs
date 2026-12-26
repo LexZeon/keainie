@@ -146,11 +146,12 @@ pub fn peb(facts: PebFacts) -> Vec<Put> {
     let word = |at: usize, value: u32| (at, value.to_le_bytes().to_vec());
     vec![
         word(8, facts.image as u32),
-        word(0x10, facts.parameters as u32),
+        word(PEB_PARAMETERS, facts.parameters as u32),
         word(0x64, facts.processors),
         word(0x1d4, crate::names::SESSION),
     ]
 }
+pub const PEB_PARAMETERS: usize = 0x10;
 pub const PEB_API_SET_MAP: usize = 0x38;
 pub const PEB_GDI_HANDLES: usize = 0x94;
 

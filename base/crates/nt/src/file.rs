@@ -858,6 +858,8 @@ impl<S: Storage> File<S> {
         match (self.kind, place) {
             // Adapters/device_write_c0000000
             (Kind::Stream(Stream::Network), _) => Err(Status::INVALID_DEVICE_REQUEST),
+            // 控制台的输入端写不了，0 个字节也不行（conopen.c 的 `write_file_to_input`、`write_nothing_to_input`）
+            (Kind::Stream(Stream::Console(crate::console::End::Input)), _) => Err(Status::INVALID_HANDLE),
             // 位置不算数（NtWriteFile/pipe_offset、console_offset）。写 0 个字节也要走一趟：读的一端走了要报出来，
             // 而且排在坏地址前面（NtWriteFile/pipe_broken_zero、pipe_broken_null_buffer）
             (Kind::Stream(_), _) => {

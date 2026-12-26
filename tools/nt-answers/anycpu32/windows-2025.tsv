@@ -1,0 +1,50 @@
+Anycpu/csc/0	0
+Anycpu/csc/1	0
+Anycpu/csc/2	0
+Anycpu/csc/3	0
+Anycpu/csc/4	0
+Anycpu/csc/5	0
+Anycpu/csc/6	0
+Anycpu/image_exe_anycpu	00000000 机器 14c 特征 102 dll特征 8540 有代码 1 标志 03 1 映射 行 头 10b
+Anycpu/type_exe_anycpu	0
+Anycpu/start_exe_anycpu	wow 0 机器 0
+Anycpu/run_exe_anycpu	7 bits=64 os64=True p64=True v=4.0.30319.42000 最高 7ffffffeffff 从高处分 4 GB 以上
+Anycpu/image_dll_anycpu	00000000 机器 14c 特征 2102 dll特征 8540 有代码 1 标志 03 1 映射 行 头 10b
+Anycpu/load_dll_anycpu/0	装上 头 10b
+Anycpu/load_dll_anycpu/1	装上 头 10b
+Anycpu/load_dll_anycpu/2	装上 头 10b
+Anycpu/load_dll_anycpu/3	装上 头 10b
+Anycpu/image_exe_x86	00000000 机器 14c 特征 102 dll特征 8540 有代码 1 标志 02 1 映射 行 头 10b
+Anycpu/type_exe_x86	0
+Anycpu/start_exe_x86	wow 1 机器 14c
+Anycpu/run_exe_x86	7 bits=32 os64=True p64=False v=4.0.30319.42000 最高 7ffeffff 从高处分 4 GB 以下
+Anycpu/image_dll_x86	00000000 机器 14c 特征 2102 dll特征 8540 有代码 1 标志 02 1 映射 行 头 10b
+Anycpu/load_dll_x86/0	装上 头 10b
+Anycpu/load_dll_x86/1	装上 头 10b
+Anycpu/load_dll_x86/2	装上 头 10b
+Anycpu/load_dll_x86/3	装上 头 10b
+Anycpu/image_exe_x64	00000000 机器 8664 特征 22 dll特征 8540 有代码 1 标志 02 1 映射 行 头 20b
+Anycpu/type_exe_x64	6
+Anycpu/start_exe_x64	wow 0 机器 0
+Anycpu/run_exe_x64	7 bits=64 os64=True p64=True v=4.0.30319.42000 最高 7ffffffeffff 从高处分 4 GB 以上
+Anycpu/image_dll_x64	00000000 机器 8664 特征 2022 dll特征 8540 有代码 1 标志 02 1 映射 行 头 20b
+Anycpu/load_dll_x64/0	e193
+Anycpu/load_dll_x64/1	e193
+Anycpu/load_dll_x64/2	装上 头 20b
+Anycpu/load_dll_x64/3	装上 头 20b
+Anycpu/image_exe_anycpu32bitpreferred	00000000 机器 14c 特征 102 dll特征 8540 有代码 1 标志 23 1 映射 行 头 10b
+Anycpu/type_exe_anycpu32bitpreferred	0
+Anycpu/start_exe_anycpu32bitpreferred	wow 1 机器 14c
+Anycpu/run_exe_anycpu32bitpreferred	7 bits=32 os64=True p64=False v=4.0.30319.42000 最高 7ffeffff 从高处分 4 GB 以下
+Anycpu/image_bent_anycpu_mixed	00000000 机器 14c 特征 102 dll特征 8540 有代码 1 标志 04 1 映射 行 头 10b
+Anycpu/image_bent_anycpu_mixed_32	00000000 机器 14c 特征 102 dll特征 8540 有代码 1 标志 04 1 映射 行 头 10b
+Anycpu/image_bent_anycpu_short	00000000 机器 14c 特征 102 dll特征 8540 有代码 1 标志 03 1 映射 行 头 10b
+Anycpu/image_bent_anycpu_long	00000000 机器 14c 特征 102 dll特征 8540 有代码 1 标志 03 1 映射 行 头 10b
+Anycpu/image_bent_anycpu_zero	00000000 机器 14c 特征 102 dll特征 8540 有代码 1 标志 03 1 映射 行 头 10b
+Anycpu/image_bent_anycpu_signed	00000000 机器 14c 特征 102 dll特征 8540 有代码 1 标志 03 1 映射 行 头 10b
+Anycpu/image_bent_x64_mixed	00000000 机器 8664 特征 22 dll特征 8540 有代码 1 标志 04 1 映射 行 头 20b
+Anycpu/image_bent_x64_mixed_32	00000000 机器 8664 特征 22 dll特征 8540 有代码 1 标志 04 1 映射 行 头 20b
+Anycpu/image_bent_x64_short	00000000 机器 8664 特征 22 dll特征 8540 有代码 1 标志 02 1 映射 行 头 20b
+Anycpu/image_bent_x64_long	00000000 机器 8664 特征 22 dll特征 8540 有代码 1 标志 02 1 映射 行 头 20b
+Anycpu/image_bent_x64_zero	00000000 机器 8664 特征 22 dll特征 8540 有代码 1 标志 02 1 映射 行 头 20b
+Anycpu/image_bent_x64_signed	00000000 机器 8664 特征 22 dll特征 8540 有代码 1 标志 02 1 映射 行 头 20b

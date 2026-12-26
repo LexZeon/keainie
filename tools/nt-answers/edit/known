@@ -1,0 +1,38 @@
+# edit/ 里知道不一样的，各属哪一类，后面是哪份题。问的是 Windows Server 2025；行首的 v5（5）是系统自带的一版控件，v6（6）是清单里写的第 6 版公共控件。
+# 没有一类是字写坏、丢字：改过的、撤回的和重新放进去的一字不差（另有随机改字九千六百次，工具没收进来）。
+#
+# 1. 字体。Courier New、Verdana、Georgia、Segoe UI、Consolas、MS Gothic 这些在 Mac 上的文件和 Windows 的不是同一版，宽、左右侧距差一点；
+#    System、MS Sans Serif、Courier、Terminal 和矢量的 Modern、Roman、Script 在 Mac 上没有，拿别的字体顶，所以没有伸出去的那几点；
+#    缺的字（汉字、全角标点、表情）从哪个字体补也不同。
+#    → margin、marginfont 的 vector*、breakwalk 的 raster*、rect 的 *_new、unit 的 font6 和 font7、break 的 amid_*、wide_*、chinese、mixed、emoji
+# 2. 控制符和看不见的字（1–1F、7F、85、AD、2003、200B–200F、3000）量出来多宽、挂不挂在行尾。
+#    → undo 的 width*、items 的 12 和 15、break 的 mark_*、twice_*、blank_*、lines、pairs 的 200b、softbreaks
+# 3. ScriptBreak：泰文真 Windows 有词典，我们只在空格后断；拿一段字的分析结果去问另一种字，答的不全一样。→ pairs 的 e01、e40、5bf，softbreaks
+# 4. 自带的一版单行框一个字都放不下、又一次放几个时，真 Windows（64 位）自己崩（c0000005），我们照第 6 版答。→ full、sequence 的 crash
+# 5. 自带的一版改过字以后，单独的 \n 旁边那几行真 Windows 有时合不回去，和重新放进去的不一样；我们永远一样。→ sequence、ends
+# 6. 单独的 \r、\r\r\n 中间那个字的位置：真 Windows 有时答 0。→ ends
+# 7. 改了字重折时我们从前一行起，比真的多叫程序的断词函数一两次，断在哪一样。→ breakproc、breakwalk
+# 8. 看不见的窗口：真 Windows 的单行框晚一步才滚，多行框的光标停在原处；我们马上滚、马上放。→ hidden、caret
+# 9. 没有 ES_AUTOVSCROLL 的多行框里，方向键往看不见的那行走，真 Windows 不动。→ scroll
+# 10. 横着滚的那一步取整，窄框里偶尔差一格。→ scrollmargin
+# 11. 类登记时用一版换进去、建窗口用另一版的编辑框，断词函数拿到哪种字，我们照最后算哪一版。→ breakclass 的 reg*
+# 12. 下拉框自己带标题栏、粗边、单浅边（WS_EX_STATICEDGE）：真 Windows 刚建好时里头各块照整个窗口的宽摆，自带的一版还抹掉 WS_EX_WINDOWEDGE；
+#     第 6 版的高不算边框。WS_EX_RIGHT、WS_EX_LEFTSCROLLBAR 的按钮在左边；窄到 4 个点时右边算成负数。→ top、comboitem
+# 13. CBS_SIMPLE 的下拉框 CB_SETITEMHEIGHT(-1) 真 Windows 不改字那块的高，却把整个框越改越矮。→ comboheight 的 s1
+# 14. 带滚动条的列表框建的时候滚动条多动一次。→ listcreate、top 的 LISTBOX_200
+# 15. 带标题栏的子窗口，边框是主题画的，颜色不是系统颜色。→ rings 的 s00c*
+# 16. ScriptStringXtoCP 问阿拉伯文最左边那一点：真的答末尾（7.0），我们答最后一个字的后一半（6.1），位置是同一处。→ marks 的 text4
+# 17. 字偶距：真 Windows 的编辑框把 PA、AT、11 这样的两个字按字体里记的收近一点（GetTextExtentExPoint 不收），我们不收。→ slash 的 text1、text4
+# 18. 往外叫、回来以后（nested、around、changeseen、nestedrandom）。真 Windows 自己在这里也崩：
+#     nested 的 64 位有 57 格 c0000374，32 位有 4 处 c0000005，后面整段就空了；nestedrandom 里带销毁窗口的 25 段，64 位全崩，32 位崩 5 段，
+#     不带销毁的 64 位也崩了 4 段（自带一版的多行框，c0000005）。我们一格不崩，所以这些行对不上。
+#     哪种位数的答案就叫哪种位数的名字；崩得多的那种另拿别的位数的答案再比一遍（small.txt 里 nested 的 -m32、nestedrandom 的 64 位各多一行）。
+#     剩下不一样的：
+#     窗口在通知里销毁以后真的还往下发几条（第 6 版有的编号是 0），我们发得少；
+#     自带的一版单行框滚着的时候按 Delete，父窗口在通知里又选了一段，真的连那一段也删掉，我们不删；
+#     多行框贴到一半剪贴板换了内容，真的贴进后来的；单行框要贴的时候主人才改选区，真的删原来那一段、往新的光标放。我们照贴的那一刻；
+#     撤回放字的时候限长又变小、撤回记录又被清掉，真的说还能撤回（nestedrandom 多行框第 2 段第 479 步，三种多行框都是这一步）；
+#     单行框滚到末尾差 1 点；上色时才换的字体，真的头一遍还用旧的画。
+# 19. nestedanywhere 没有真 Windows 的答案（它自己崩），对的是「一处不错」：每一处往外叫的地方都乱动，字、行表、选区、句柄自己要对得上。
+# 20. shapemarks（在上一层）看的是「不崩、不写出界」那 66 行。别的行是字形的编号、个数和属性：字体不是同一版，真 Windows 还在没有
+#     底字的组合符前面补一个虚线圆圈，我们不补。

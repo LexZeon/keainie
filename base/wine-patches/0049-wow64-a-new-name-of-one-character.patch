@@ -1,0 +1,24 @@
+From: Keainie contributors
+Subject: [PATCH] wow64: Give the whole structure for a new name of one character.
+
+NtSetInformationFile() wants at least a whole FILE_RENAME_INFORMATION, which
+ends with padding behind the first character of the name. The length that a
+32-bit program gives was checked, but the converted structure was cut off
+right behind the name, so a rename or a hard link to a name of one character
+below a directory handle failed with STATUS_INFO_LENGTH_MISMATCH. Windows
+Server 2025 does it (tools/nt-answers/tree.c).
+
+License: LGPL-2.1-or-later, the same as the file it changes.
+---
+--- a/dlls/wow64/file.c
++++ b/dlls/wow64/file.c
+@@ -891,7 +891,8 @@
+             name.Length = info32->FileNameLength;
+             InitializeObjectAttributes( &attr, &name, 0, LongToHandle( info32->RootDirectory ), 0 );
+             get_file_redirect( &attr );
+-            size = offsetof( FILE_RENAME_INFORMATION, FileName[name.Length/sizeof(WCHAR)] );
++            /* a name of one character ends inside the padding of the structure */
++            size = max( sizeof(*info), offsetof( FILE_RENAME_INFORMATION, FileName[name.Length/sizeof(WCHAR)] ));
+             info = Wow64AllocateTemp( size );
+             info->Flags           = info32->Flags;
+             info->RootDirectory   = attr.RootDirectory;

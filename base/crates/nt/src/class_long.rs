@@ -80,7 +80,16 @@ mod tests {
 
     fn class() -> Class<()> {
         let fields = Fields { procedure: 0x77, class_extra: 16, background: 6, cursor: 0x10003, ..Fields::default() };
-        Class { atom: 0xc123, base: 0xc123, fields, ansi: false, global: false, kept: (), extra: vec![0; 16] }
+        Class {
+            atom: 0xc123,
+            base: 0xc123,
+            fields,
+            ansi: false,
+            system: false,
+            global: false,
+            kept: (),
+            extra: vec![0; 16],
+        }
     }
 
     /// 真 Windows 的 `Window/mo_class`：都答原来的

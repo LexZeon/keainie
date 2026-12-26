@@ -1,0 +1,25 @@
+# 知道不一样的，各属哪一类：
+# 1. 给的地方不够时，真 Windows 填满、结尾不放 0；底座少放一个字、结尾总有 0（文档「WM_GETTEXT」：结尾一定有 0）
+# 2. LB_GETTEXT、CB_GETLBTEXT 以前问长度，真 Windows 问长度时又多取一遍字；底座少取一遍，快一些。过程自己多报了的，字还是对的
+Get/own_40_40 1
+Get/own_40_10 1
+Get/own_3_1 1
+Get/edit_40_40 1
+Get/edit_40_10 1
+Get/edit_3_1 1
+Item/list_AW_0 2
+Item/list_AW_1 2
+Item/list_AW_2 2
+Item/list_AW_3 2
+Item/list_WA_0 2
+Item/list_WA_1 2
+Item/list_WA_2 2
+Item/list_WA_3 2
+Item/combo_AW_0 2
+Item/combo_AW_1 2
+Item/combo_AW_2 2
+Item/combo_AW_3 2
+Item/combo_WA_0 2
+Item/combo_WA_1 2
+Item/combo_WA_2 2
+Item/combo_WA_3 2

@@ -521,6 +521,7 @@ fn look(path: &Path, name: Vec<u16>, flags: u32) -> Happened {
             created: created(&m),
             changed: time(m.ctime(), m.ctime_nsec()),
             mode: m.mode(),
+            links: m.nlink(),
         }),
     }
 }
@@ -1457,6 +1458,43 @@ mod tests {
         }
         shared.heard(901, vec![Said::Lost]);
         assert_eq!(shared.lock().cut, Some(0));
+    }
+
+    /// 合成的那条起来以后哑了一阵（系统忙的时候量到过：头几秒的事、连记号，一件都不说）：旧的接着听，新的听得见了再换，不漏、不重
+    #[test]
+    fn a_new_stream_that_is_deaf_at_first_misses_nothing() {
+        let folder = Folder::new("deaf");
+        let names: Vec<String> = (0..=streams::GROUP).map(|i| format!("d{i}")).collect();
+        names.iter().for_each(|name| std::fs::create_dir(folder.at(name)).unwrap());
+        let (last, first) = names.split_last().unwrap();
+        let mut all: Vec<Watch> = first.iter().map(|name| folder.watch(name)).collect();
+        assert!(wait_for(|| all.iter().all(|watch| watch.shared.lock().cut.is_some())));
+        let old = all[1].shared.lock().stream;
+        let slow = streams::slow::begin_next();
+        all.push(folder.watch(last));
+        // 旧的要是走了，早走了
+        let over = || streams::count() == 2;
+        let end = Instant::now() + Duration::from_secs(2);
+        while !over() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let written = |at: usize| {
+            let name = format!("d{at}/x");
+            folder.write(&name);
+            assert!(wait_for(|| streams::slow::has(&folder.at(&name), MODIFIED)));
+            until(&all[at], &["1", "3"])
+        };
+        assert_eq!(written(0), ["1:x", "3:x"]);
+        // 这时候旧的说漏了，也得接着听
+        streams::slow::lose(old);
+        assert_eq!(until_lost(&all[1], &["1"]), None);
+        assert_eq!(written(1), ["1:x", "3:x"]);
+        streams::slow::forget();
+        drop(slow);
+        assert!(wait_for(over), "{} 条流", streams::count());
+        folder.write("d0/y");
+        assert_eq!(until(&all[0], &["1", "3"]), ["1:y", "3:y"]);
+        assert_eq!(rest_now(&all[0]), Vec::<String>::new());
     }
 
     /// 旧的流一直没说完，不等了：漏没漏说不清，叫程序自己从头看，不能当没事

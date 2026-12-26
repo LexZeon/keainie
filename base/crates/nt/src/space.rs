@@ -1796,7 +1796,7 @@ impl<P: Pages> Space<P> {
         }
         let mac = self.pages.page_size();
         let whole = up(range.start, mac)..down(range.end, mac);
-        if whole.start < whole.end && !self.change_whole(&whole, new) {
+        if whole.start < whole.end && !self.change_whole(regions, &whole, new) {
             return false;
         }
         let mut edges = [down(range.start, mac), down(range.end, mac)].to_vec();
@@ -1815,7 +1815,7 @@ impl<P: Pages> Space<P> {
                         return false;
                     }
                 }
-                Become::Gone if neighbours.is_empty() => self.gone(&edge),
+                Become::Gone if neighbours.is_empty() => self.gone(regions, &edge),
                 _ if neighbours.iter().all(|p| *p == RESERVED) => self.pages.clear(edge.start, mac),
                 // 邻居的内容要留着，只能自己把这一截写成 0
                 _ => {
@@ -1828,31 +1828,45 @@ impl<P: Pages> Space<P> {
         true
     }
 
-    fn change_whole(&self, range: &Range<u64>, new: Become) -> bool {
+    fn change_whole(&self, regions: &Regions<P::Source>, range: &Range<u64>, new: Become) -> bool {
         let size = range.end - range.start;
         match new {
             Become::Committed(_) | Become::Armed(_) => {
                 return self.pages.allow(range.start, size, new.access().unwrap_or_default());
             }
             Become::Reserved => self.pages.clear(range.start, size),
-            Become::Gone => self.gone(range),
+            Become::Gone => self.gone(regions, range),
         }
         true
     }
 
-    fn gone(&self, range: &Range<u64>) {
-        let size = range.end - range.start;
-        self.pages.clear(range.start, size);
-        if !self.pages.own().contains(&range.start) {
-            self.keep_spare(range);
+    /// 放掉了：重新映射成占位。同一格（64 KB）里空着的零头跟着一起映射，一格空着的时候总是一次映射来的。
+    ///
+    /// 只映射放掉的那些的话，零头还是旧的那一段，下回一整块跨过去，在 Mac 上就分成两段，界线在格子中间。Metal 拿程序的内存
+    /// 直接当缓冲时（`newBufferWithBytesNoCopy:length:options:deallocator:`），界线落在 16 KB 的一页中间的不收，答空的。
+    /// 问过：界线在 0x31000 的不收，在 0x34000、0x40000 的收。`regions` 是放掉以前的样子
+    fn gone(&self, regions: &Regions<P::Source>, range: &Range<u64>) {
+        let own = self.pages.own();
+        if !own.contains(&range.start) {
+            return self.keep_spare(range);
         }
+        let mac = self.pages.page_size();
+        // 同一格里还有别的一块（占位切开的、只放掉一截的），到它为止；放掉一截时表里还是整块，自己就挡着
+        let before = regions.range(..range.start).next_back().map_or(0, |(_, r)| up(r.end, mac));
+        let after = match region_at(regions, range.end) {
+            Some(_) => range.end,
+            None => regions.range(range.end..).next().map_or(own.end, |(start, _)| down(*start, mac)),
+        };
+        let start = down(range.start, GRANULARITY).max(before).max(own.start).min(range.start);
+        let end = up(range.end, GRANULARITY).min(after).min(own.end).max(range.end);
+        self.pages.clear(start, end - start);
     }
 
     fn spare(&self) -> MutexGuard<'_, BTreeMap<u64, u64>> {
         self.spare.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// 程序放掉的 `range` 记成留着的（Mac 那边已经盖成占位了），和挨着的合起来
+    /// 没有人用了的 `range` 重新映射成占位，记成留着的，和挨着的合起来。同一格里也留着的零头跟着一起映射（[`Space::gone`] 说为什么）
     fn keep_spare(&self, range: &Range<u64>) {
         let mut spare = self.spare();
         let (mut start, mut end) = (range.start, range.end);
@@ -1868,6 +1882,8 @@ impl<P: Pages> Space<P> {
         if let Some(after_end) = spare.remove(&end) {
             end = after_end;
         }
+        let (from, to) = (down(range.start, GRANULARITY).max(start), up(range.end, GRANULARITY).min(end));
+        self.pages.clear(from, to - from);
         spare.insert(start, end);
     }
 
@@ -2174,6 +2190,9 @@ mod tests {
         refuse_views: Cell<bool>,
         /// 写回过的几段
         flushed: RefCell<Vec<(u64, u64)>>,
+        /// 每一页是第几次映射来的；没有的是一开始就占着的
+        mapped: RefCell<BTreeMap<u64, u64>>,
+        times: Cell<u64>,
     }
     #[derive(Debug, Clone, Default)]
     struct FakeSource(Arc<Mutex<BTreeMap<u64, u8>>>, Arc<std::sync::OnceLock<Words>>);
@@ -2217,6 +2236,10 @@ mod tests {
         }
     }
     impl Fake {
+        fn mapped(&self, at: u64, size: u64) {
+            self.times.set(self.times.get() + 1);
+            self.mapped.borrow_mut().extend(self.each(at, size).map(|p| (p, self.times.get())));
+        }
         fn forget(&self, at: u64, size: u64) {
             self.bytes.borrow_mut().retain(|b, _| !(at..at + size).contains(b));
             self.shared.borrow_mut().retain(|b, _| !(at..at + size).contains(b));
@@ -2250,6 +2273,7 @@ mod tests {
                 self.next.set(up(start + size, GRANULARITY));
             }
             self.pages.borrow_mut().extend(self.each(start, size).map(|p| (p, Access::default())));
+            self.mapped(start, size);
             Some(start)
         }
         /// 和真的 Mac 一样：从半页上问也答得出那一页，挨着的几段（不管是谁占的）连成一段答
@@ -2284,6 +2308,7 @@ mod tests {
             for page in self.each(at, size) {
                 self.pages.borrow_mut().insert(page, Access::default());
             }
+            self.mapped(at, size);
             self.forget(at, size);
         }
         fn allow(&self, at: u64, size: u64, access: Access) -> bool {
@@ -2362,6 +2387,8 @@ mod tests {
             mac: RefCell::default(),
             refuse_views: Cell::new(false),
             flushed: RefCell::default(),
+            mapped: RefCell::default(),
+            times: Cell::new(0),
         })
     }
     impl Space<Fake> {
@@ -2427,6 +2454,21 @@ mod tests {
                 assert!(check_free(&regions, &(*start..*end)).is_ok(), "留着的 {start:#x} 程序在用");
                 for page in (down(*start, self.pages.page)..*end).step_by(self.pages.page as usize) {
                     assert!(real.contains_key(&page), "留着的 {page:#x} Mac 那边没占着");
+                }
+            }
+            // 空着的一格是一次映射来的：下回跨过去的一整块不会在格子中间分成两段
+            let free =
+                |at: u64| region_at(&regions, at).is_none() && (self.pages.own.contains(&at) || within(&spare, at));
+            let mapped = self.pages.mapped.borrow();
+            for cell in mapped.keys().map(|page| down(*page, GRANULARITY)).collect::<std::collections::BTreeSet<_>>() {
+                let pages = || (cell..cell + GRANULARITY).step_by(PAGE as usize);
+                if pages().all(free) {
+                    let times = pages().map(|at| mapped.get(&down(at, self.pages.page)));
+                    assert_eq!(
+                        times.collect::<std::collections::BTreeSet<_>>().len(),
+                        1,
+                        "空着的 {cell:#x} 是几次映射来的"
+                    );
                 }
             }
             for (start, r) in regions.iter() {
@@ -2556,6 +2598,35 @@ mod tests {
         s.consistent();
         assert_eq!(s.allocate(first.start, 0, 0x1000, BOTH, PAGE_READWRITE).unwrap().start, first.start);
         assert_eq!(s.read(first.start), Some(0));
+    }
+
+    /// 一格里一截一截地放：还在的几截内容不动，都放完以后整格是一次映射来的（[`Space::consistent`] 查着）。
+    /// 自己那段低地址里的、向 Mac 要的，4 KB 和 16 KB 的页都一样
+    #[test]
+    fn pieces_let_go_one_by_one_leave_the_rest_alone() {
+        const PIECE: u64 = 0x4000;
+        for (page, mask) in [(0x1000, 0xf_ffff), (0x4000, 0xf_ffff), (0x1000, 0), (0x4000, 0)] {
+            for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+                let s = space(page);
+                let at = s.allocate(0, mask, 3 * PIECE, BOTH, PAGE_READWRITE).unwrap().start;
+                let next = s.allocate(0, mask, 0x1000, BOTH, PAGE_READWRITE).unwrap().start;
+                let piece = |which: u64| at + which * PIECE;
+                (0..3).for_each(|which| s.write(piece(which), 7 + which as u8));
+                s.write(next, 6);
+                for (done, which) in order.iter().enumerate() {
+                    s.free(piece(*which), PIECE, MEM_RELEASE).unwrap();
+                    s.consistent();
+                    for left in &order[done + 1..] {
+                        assert_eq!(
+                            s.read(piece(*left)),
+                            Some(7 + *left as u8),
+                            "{page:#x} {mask:#x} {order:?} {which}"
+                        );
+                    }
+                    assert_eq!(s.read(next), Some(6));
+                }
+            }
+        }
     }
 
     /// 共享数据页：程序怎么弄都还在，真的内存一下都没碰。
