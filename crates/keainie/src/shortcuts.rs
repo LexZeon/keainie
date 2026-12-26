@@ -171,7 +171,8 @@ fn app(prefix: &Path, path: &Path, uninstalls: &[Uninstall]) -> Option<App> {
 }
 
 /// 照装完以后新放的、改过的快捷方式建图标，返回建了的、更新了的 App。`before` 是装以前的 [`all`]。
-/// 换了版本、程序挪了地方的，原来那个图标跟着改；快捷方式和程序都没了的，图标收掉
+/// 换了版本、程序挪了地方的，原来那个图标跟着改；快捷方式和程序都没了的，图标收掉。
+/// 同一个安装包开了两份的，先走的那份看不出哪个是卸载，给它也建了：现在对得上卸载命令的也收掉
 pub fn publish(
     home: &Home,
     env: &str,
@@ -185,10 +186,10 @@ pub fn publish(
     let fresh: Vec<&Path> =
         now.iter().filter(|(place, stamp)| before.get(place) != Some(stamp)).map(|((_, path), _)| &**path).collect();
     let mut apps: Vec<App> = Vec::new();
+    let mut removers: Vec<Uninstall> = Vec::new();
     if !fresh.is_empty() {
-        let lines = uninstalls();
-        let uninstalls: Vec<Uninstall> = lines.iter().filter_map(|line| uninstall(prefix, line)).collect();
-        for app in fresh.into_iter().filter_map(|path| app(prefix, path, &uninstalls)) {
+        removers = uninstalls().iter().filter_map(|line| uninstall(prefix, line)).collect();
+        for app in fresh.into_iter().filter_map(|path| app(prefix, path, &removers)) {
             if !apps.iter().any(|other| (&other.mac, &other.args) == (&app.mac, &app.args)) {
                 apps.push(app);
             }
@@ -222,7 +223,11 @@ pub fn publish(
     }
     for old in launcher::list(folder).into_iter().filter(|l| l.env == env) {
         let gone = |windows: &str| winpath::to_mac(prefix, windows).is_some_and(|path| !path.exists());
-        if old.shortcut.as_deref().is_some_and(gone) && gone(&old.program) {
+        let removes = || {
+            let mac = inside(prefix, &old.program).map(|(mac, _)| mac);
+            removers.iter().any(|u| Some(&u.program) == mac.as_ref() && u.args == old.args)
+        };
+        if old.shortcut.as_deref().is_some_and(|link| gone(link) && gone(&old.program) || removes()) {
             launcher::delete(folder, &old.name)?;
         }
     }
@@ -364,6 +369,28 @@ pub(crate) mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.root);
         }
+    }
+
+    /// 同一个安装包开了两份，后一份在快捷方式放好、卸载命令还没写的时候走，那时看不出哪个是卸载。装完了的那一份把它的图标收掉；
+    /// 用户自己给同一个程序建的不动
+    #[test]
+    fn an_uninstaller_taken_for_a_program_goes_away() {
+        let mut p = Place::new("late");
+        for name in ["App", "Keep"] {
+            p.put(&format!("Program Files/App/{name}.exe"), &program(2));
+        }
+        p.put(&format!("{MENU}/App.lnk"), &link(r"C:\Program Files\App\App.exe", "", "", "", 0));
+        p.put(&format!("{MENU}/Take it off.lnk"), &link(r"C:\Program Files\App\Keep.exe", "/remove", "", "", 0));
+        assert_eq!(p.installed(&[]), ["App", "Take it off"]);
+        let own = launcher::Target {
+            args: &["/remove".to_string()],
+            ..launcher::Target::program("demo", r"C:\Program Files\App\Keep.exe")
+        };
+        launcher::create(&p.home, &p.folder(), &own, Some("Mine"), Path::new("/tool")).unwrap();
+        // 头一份开的时候还什么都没有
+        p.before = BTreeMap::new();
+        assert_eq!(p.installed(&[r#""C:\Program Files\App\Keep.exe" /remove"#]), ["App"]);
+        assert_eq!(p.list(), ["App", "Mine"]);
     }
 
     /// 装一个有两个程序、说明、网页、卸载的：两个程序各一个图标，别的没有
