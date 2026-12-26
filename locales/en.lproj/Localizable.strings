@@ -942,6 +942,8 @@
 "cli.cmd.cache_empty" = "The download cache is empty. No changes were made.";
 /* 1 为 removed.len()，2 为 freed >> 20 */
 "cli.cmd.cache_removed" = "Downloaded packages removed: %1$@. Space freed: %2$@ MB";
+/* %@ 为文件名，几个的用空格隔开 */
+"cli.cmd.cache_in_use" = "Still being downloaded or installed, so not removed: %@";
 /* 无参数 */
 "cli.cmd.env_empty" = "No environments yet. Create one with keainie env create <name>";
 /* 无参数 */
@@ -1167,6 +1169,7 @@
 "wine.install.runtime_in_use" = "Environments %1$@ still use runtime %2$@: switch their runtime first (keainie env set <name> --runtime <id>) or delete these environments";
 "wine.install.trash_failed" = "Could not move %1$@ to the Trash (trash exit code %2$@)";
 "wine.install.download_failed" = "Could not download %1$@ (curl exit code %2$@)";
+"wine.install.download_cut" = "The download of %1$@ was interrupted (curl exit code %2$@). The %3$@ MB already downloaded is kept, and trying again continues from there";
 "wine.install.no_file_name" = "The download address has no file name";
 "wine.install.cleanup_failed" = "Could not clean up %@";
 "wine.install.verify_failed" = "The downloaded file failed verification";

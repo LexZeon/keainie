@@ -4,14 +4,14 @@
 //! 带一份 `keainie-component.json`。仓库里不放它们的二进制。
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 use keainie_core::runlog::fill;
 use keainie_core::Home;
 use serde::{Deserialize, Serialize};
 
-use crate::install::{cache_path, fetch, install_lock, Outcome, Staging};
+use crate::download::{download, once, turn, Turn};
+use crate::install::{install_lock, Outcome, Staging};
 use crate::pins::Pin;
 use crate::Words;
 
@@ -120,14 +120,14 @@ pub fn installed_gstreamer(home: &Home) -> Option<PathBuf> {
     find(GSTREAMER).and_then(|p| installed(home, p))
 }
 
-pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
-    install_with(home, pin, quiet, &Words::default())
+/// 同一个组件别的进程正在下、正在装的，先叫一声 `waits`，等它装完就用它的；它半路没了就接着来
+pub fn install(home: &Home, pin: &Pin, quiet: bool, waits: &dyn Fn()) -> Result<Outcome> {
+    install_with(home, pin, quiet, waits, &Words::default())
 }
 
 /// 同 [`install`]，出错的话、进度照 `words` 说（命令行照用户的语言取好交进来，ADR 0213 第二十六轮）
-pub fn install_with(home: &Home, pin: &Pin, quiet: bool, words: &Words) -> Result<Outcome> {
+pub fn install_with(home: &Home, pin: &Pin, quiet: bool, waits: &dyn Fn(), words: &Words) -> Result<Outcome> {
     home.ensure()?;
-    let _lock = install_lock(home, words)?;
     let dest = home.components().join(pin.id);
     keainie_core::paths::check_managed_path(home.root(), &dest.join(MANIFEST_FILE))?;
     if is_gstreamer(pin) {
@@ -138,6 +138,12 @@ pub fn install_with(home: &Home, pin: &Pin, quiet: bool, words: &Words) -> Resul
     if let Some(dir) = installed(home, pin) {
         return Ok(Outcome::AlreadyInstalled(dir));
     }
+    let waits = &once(waits);
+    // 拿着这一份包，这个组件就只有我们在弄
+    let mut package = match turn(home, pin, || Ok(installed(home, pin)), waits, words)? {
+        Turn::There(dir) => return Ok(Outcome::AlreadyInstalled(dir)),
+        Turn::Ours(package) => package,
+    };
     if dest.exists() {
         if is_gstreamer(pin) && dest.symlink_metadata()?.is_dir() && dest.join(crate::gstreamer::MARKER).is_file() {
             // 老版本已经装好、后来索引丢失的，也可以从最后一步继续。
@@ -145,18 +151,19 @@ pub fn install_with(home: &Home, pin: &Pin, quiet: bool, words: &Words) -> Resul
                 std::fs::rename(dest.join(MANIFEST_FILE), dest.join(PENDING))?;
             }
             if matching_manifest(&dest.join(PENDING), pin) {
-                finish_media(&dest, words, |dir| crate::gstreamer::build_registry(dir, words))?;
-                let _ = std::fs::remove_file(cache_path(home, pin, words)?);
+                finish_media(&dest, words, |dir| crate::gstreamer::build_registry(dir, package.hold()?, words))?;
+                package.done();
                 return Ok(Outcome::Installed(dest));
             }
         }
         bail!(fill(&words.exists_unknown, &[&dest.display().to_string()]));
     }
-    let archive = fetch(home, pin, quiet, words)?;
+    package.fetch(pin, &|part, pin| download(part, pin, quiet, words), words)?;
 
+    let lock = install_lock(home, waits, words)?;
     let staging = home.components().join(format!(".{}.staging", pin.id));
     keainie_core::paths::check_managed_path(home.root(), &staging)?;
-    let _cleanup = Staging::create(&staging, words)?;
+    let cleanup = Staging::create(&staging, words)?;
     let m = ComponentManifest {
         id: pin.id.into(),
         version: pin.version.into(),
@@ -167,28 +174,22 @@ pub fn install_with(home: &Home, pin: &Pin, quiet: bool, words: &Words) -> Resul
     manifest.push('\n');
     if is_gstreamer(pin) {
         let root = staging.join("root");
-        crate::gstreamer::unpack(&archive, pin.version, &staging, &root, words)?;
+        crate::gstreamer::unpack(package.path(), pin.version, &staging, &root, || package.hold(), words)?;
         // 索引要在最终路径上生成。目录改名时一并带上进度标记，重启后能认出这一轮安装。
         std::fs::write(root.join(PENDING), &manifest)?;
         std::fs::rename(&root, &dest).with_context(|| renamed(words, &root, &dest))?;
+        // 摆好了。建索引要一分钟，只动自己这个文件夹，别让装别的陪着等
+        drop(cleanup);
+        drop(lock);
         // 索引里记着插件的绝对路径，所以在最终位置建；清单最后写，有清单才算装好。
         if !quiet {
             eprintln!("{}", fill(&words.building_index, &[]));
         }
-        finish_media(&dest, words, |dir| crate::gstreamer::build_registry(dir, words))?;
-        let _ = std::fs::remove_file(&archive);
+        finish_media(&dest, words, |dir| crate::gstreamer::build_registry(dir, package.hold()?, words))?;
+        package.done();
         return Ok(Outcome::Installed(dest));
     }
-    let status = Command::new("/usr/bin/tar")
-        .arg("-xf")
-        .arg(&archive)
-        .arg("-C")
-        .arg(&staging)
-        .status()
-        .with_context(|| fill(&words.run_failed, &["tar"]))?;
-    if !status.success() {
-        bail!(fill(&words.untar_failed, &[&archive.display().to_string(), &status.to_string()]));
-    }
+    package.untar(&staging, words)?;
     // 发布包里有一层版本目录（v0.81/），取包含 x86_64-windows 的那一层。
     let inner = find_arch_root(&staging).with_context(|| fill(&words.no_arch_dir, &[]))?;
     if !inner.join("x86_64-windows/d3d11.dll").is_file() {
@@ -196,8 +197,7 @@ pub fn install_with(home: &Home, pin: &Pin, quiet: bool, words: &Words) -> Resul
     }
     std::fs::write(inner.join(MANIFEST_FILE), manifest)?;
     std::fs::rename(&inner, &dest).with_context(|| renamed(words, &inner, &dest))?;
-    // 装好以后不再需要下载包，删掉省空间。
-    let _ = std::fs::remove_file(&archive);
+    package.done();
     Ok(Outcome::Installed(dest))
 }
 
@@ -562,7 +562,7 @@ mod tests {
         let inspect = dir.join("bin/gst-inspect-1.0");
         std::fs::write(&inspect, "#!/bin/sh\nprintf half > \"$GST_REGISTRY_1_0\"\nexit 1\n").unwrap();
         std::fs::set_permissions(&inspect, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(install(&home, pin, true).is_err());
+        assert!(install(&home, pin, true, &|| ()).is_err());
         assert!(dir.join(PENDING).is_file() && !dir.join(MANIFEST_FILE).exists());
         assert!(installed(&home, pin).is_none());
         std::fs::write(
@@ -570,13 +570,13 @@ mod tests {
             "#!/bin/sh\ntest ! -e \"$GST_REGISTRY_1_0\" || exit 2\nprintf ready > \"$GST_REGISTRY_1_0\"\n",
         )
         .unwrap();
-        assert!(matches!(install(&home, pin, true).unwrap(), Outcome::Installed(_)));
+        assert!(matches!(install(&home, pin, true, &|| ()).unwrap(), Outcome::Installed(_)));
         assert!(!dir.join(PENDING).exists());
         assert_eq!(std::fs::read(dir.join(crate::gstreamer::REGISTRY)).unwrap(), b"ready");
         assert_eq!(installed(&home, pin), Some(dir.clone()));
         std::fs::remove_file(dir.join(crate::gstreamer::REGISTRY)).unwrap();
-        assert!(matches!(install(&home, pin, true).unwrap(), Outcome::Installed(_)));
-        assert!(matches!(install(&home, pin, true).unwrap(), Outcome::AlreadyInstalled(_)));
+        assert!(matches!(install(&home, pin, true, &|| ()).unwrap(), Outcome::Installed(_)));
+        assert!(matches!(install(&home, pin, true, &|| ()).unwrap(), Outcome::AlreadyInstalled(_)));
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -1,9 +1,10 @@
-//! 底座的主包不带 .NET 那份：开 .NET 程序的先补齐它再开，开别的不等、也不联网。
+//! 底座的主包不带 .NET 那份：开 .NET 程序的先补齐它再开，开别的不等、也不联网。别人正下着的：等它说一声，清缓存不动它。
 
 use std::fs;
+use std::io::BufRead as _;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use keainie_core::{EnvConfig, Home};
 
@@ -30,7 +31,12 @@ fn program(clr: bool) -> Vec<u8> {
 
 /// 网断着的 Mac：代理指到没人听的口
 fn keainie(root: &Path, home: &Home, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_keainie"))
+    command(root, home, args).output().unwrap()
+}
+
+fn command(root: &Path, home: &Home, args: &[&str]) -> Command {
+    let mut keainie = Command::new(env!("CARGO_BIN_EXE_keainie"));
+    keainie
         .args(args)
         .env_clear()
         .env("HOME", root)
@@ -38,9 +44,8 @@ fn keainie(root: &Path, home: &Home, args: &[&str]) -> Output {
         .env("KEAINIE_HOME", home.root())
         .env("PATH", "/usr/bin:/bin")
         .env("https_proxy", "http://127.0.0.1:9")
-        .env("KEAINIE_LANGUAGE", "zh-Hans")
-        .output()
-        .unwrap()
+        .env("KEAINIE_LANGUAGE", "zh-Hans");
+    keainie
 }
 
 #[test]
@@ -103,5 +108,47 @@ fn a_dotnet_program_waits_for_its_part_and_others_do_not() {
     let out = keainie(&root, &home, &["runtime", "addons", "own", "--json"]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), r#"{"added":[],"id":"own"}"#);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn what_another_is_downloading_is_waited_for_and_not_cleaned() {
+    let root = std::env::temp_dir().join(format!("keainie-cli-downloading-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let home = Home::at(root.join("kh"));
+    home.ensure().unwrap();
+    // 别人正下着这一份：锁在半截自己身上
+    let pin = keainie_wine::pins::find("wine-stable-11.0_1").unwrap();
+    let part = home.cache().join(format!("{}.part", pin.url.rsplit('/').next().unwrap()));
+    fs::write(&part, vec![7; 3 << 20]).unwrap();
+    let held = fs::File::open(&part).unwrap();
+    held.lock().unwrap();
+    fs::write(home.cache().join("old.tar.xz"), b"old").unwrap();
+
+    let name = part.file_name().unwrap().to_str().unwrap();
+    let out = keainie(&root, &home, &["cache", "clean", "--json"]);
+    let rows: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(rows, serde_json::json!({ "removed": ["old.tar.xz"], "freed_bytes": 3, "in_use": [name] }));
+    let out = keainie(&root, &home, &["cache", "clean"]);
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("没有删") && said.contains(name) && !said.contains("是空的"), "{said}");
+    assert_eq!(part.metadata().unwrap().len(), 3 << 20);
+
+    let mut waiting = command(&root, &home, &["runtime", "install", pin.id])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = std::io::BufReader::new(waiting.stdout.take().unwrap()).lines();
+    assert!(lines.any(|line| line.unwrap().contains("先等它做完")), "等别人的要说一声");
+    assert!(waiting.try_wait().unwrap().is_none());
+    // 它没下完就走了：接着来。没网，几秒就说，半截还留着
+    drop(held);
+    let out = waiting.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && said.contains("断在半路") && said.contains("3 MB"), "{said}");
+    assert_eq!(part.metadata().unwrap().len(), 3 << 20);
+    let said = keainie(&root, &home, &["cache", "clean"]);
+    assert!(String::from_utf8_lossy(&said.stdout).contains("腾出 3 MB") && !part.exists());
     fs::remove_dir_all(root).unwrap();
 }

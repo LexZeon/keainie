@@ -14,6 +14,7 @@ pub mod addons;
 pub mod base;
 pub mod chromium;
 pub mod components;
+pub mod download;
 pub mod features;
 pub mod folders;
 pub mod fonts;
@@ -436,6 +437,8 @@ pub struct Words {
     pub trash_failed: String,
     /// %1$@ 是下载地址，%2$@ 是退出码
     pub download_failed: String,
+    /// 下到一半断了：%1$@、%2$@ 同上，%3$@ 是留着的有多少 MB
+    pub download_cut: String,
     pub no_file_name: String,
     /// %@ 是没下完的文件
     pub cleanup_failed: String,
@@ -545,6 +548,7 @@ impl Default for Words {
             runtime_in_use: owned("环境 %1$@ 还在用运行时 %2$@：先换运行时（keainie env set <名字> --runtime <id>）或者删掉这些环境"),
             trash_failed: owned("把 %1$@ 移到废纸篓失败（trash 退出码 %2$@）"),
             download_failed: owned("下载 %1$@ 失败（curl 退出码 %2$@）"),
+            download_cut: owned("下载 %1$@ 断在半路（curl 退出码 %2$@）。下到的 %3$@ MB 留着，再来一次会接着下"),
             no_file_name: owned("下载地址里没有文件名"),
             cleanup_failed: owned("清理 %@ 失败"),
             verify_failed: owned("下载的文件没通过校验"),

@@ -958,6 +958,8 @@
 "cli.cmd.cache_empty" = "下载缓存是空的，没有改动";
 /* 1 为 removed.len()，2 为 freed >> 20 */
 "cli.cmd.cache_removed" = "删掉了 %1$@ 个下载包，腾出 %2$@ MB";
+/* %@ 为文件名，几个的用空格隔开 */
+"cli.cmd.cache_in_use" = "这些正在下载或安装，没有删：%@";
 /* 无参数 */
 "cli.cmd.env_empty" = "还没有环境（keainie env create <名字>）";
 /* 无参数 */
@@ -1183,6 +1185,7 @@
 "wine.install.runtime_in_use" = "环境 %1$@ 还在用运行时 %2$@：先换运行时（keainie env set <名字> --runtime <id>）或者删掉这些环境";
 "wine.install.trash_failed" = "把 %1$@ 移到废纸篓失败（trash 退出码 %2$@）";
 "wine.install.download_failed" = "下载 %1$@ 失败（curl 退出码 %2$@）";
+"wine.install.download_cut" = "下载 %1$@ 断在半路（curl 退出码 %2$@）。下到的 %3$@ MB 留着，再来一次会接着下";
 "wine.install.no_file_name" = "下载地址里没有文件名";
 "wine.install.cleanup_failed" = "清理 %@ 失败";
 "wine.install.verify_failed" = "下载的文件没通过校验";
