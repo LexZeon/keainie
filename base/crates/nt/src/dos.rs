@@ -21,6 +21,8 @@ pub enum Target {
     Socket,
     /// `\??\Nsi`：问网卡、地址、路由的设备（[`crate::adapters`]，Adapters/device_open_0）
     Network,
+    /// `\??\KeainieParked`：我们自己的 dll 拿它当「能等、能撤」的句柄（host 的 `parked`）。真 Windows 没有这个名字
+    Parked,
     /// `\??\pipe\名字`：命名管道（ADR 0173）。名字照程序写的，大小写由管道那边不分
     Pipe(Vec<u16>),
     /// `\??\pipe\` 自己：等有空的实例（WaitNamedPipe）在它上面问
@@ -168,6 +170,9 @@ fn on_a_drive(text: &[u16], hops: u32) -> Result<Root<'_>, Status> {
     if same_letters(rest, "Nsi") {
         return Ok(Root::Other(Target::Network));
     }
+    if same_letters(rest, "KeainieParked") {
+        return Ok(Root::Other(Target::Parked));
+    }
     let (device, below) = match rest.iter().position(|c| *c == BACKSLASH) {
         Some(at) => (&rest[..at], Some(&rest[at + 1..])),
         None => (rest, None),
@@ -249,6 +254,7 @@ mod tests {
         assert_eq!(parse_str(r"\??\conout$"), Ok(Target::Console(output)));
         assert_eq!(parse_str(r"\??\CONOUT$\a"), Err(Status::OBJECT_PATH_NOT_FOUND));
         assert_eq!(parse_str(r"\??\NSI"), Ok(Target::Network));
+        assert_eq!(parse_str(r"\??\KeainieParked"), Ok(Target::Parked));
         assert_eq!(parse_str(r"\??\Nsi2"), Err(Status::OBJECT_NAME_NOT_FOUND));
         assert_eq!(parse_str(r"\??\PIPE\a\b"), Ok(Target::Pipe("a\\b".encode_utf16().collect())));
         assert_eq!(parse_str(r"\??\pipe\"), Ok(Target::PipeRoot));

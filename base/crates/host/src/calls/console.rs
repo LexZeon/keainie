@@ -120,6 +120,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if let Some(changes) = file.storage().changes() {
             return self.adapter_control(&file, changes, a);
         }
+        if let Some(parked) = file.storage().parked() {
+            return self.parked_control(&file, parked, a);
+        }
         let end = match file.kind() {
             Kind::Stream(Stream::Console(end)) => end,
             _ if console::is_console_code(code) => return Status::INVALID_HANDLE,

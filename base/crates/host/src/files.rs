@@ -51,6 +51,8 @@ pub struct MacFile {
     socket: Option<std::sync::Arc<crate::net::Socket>>,
     /// 设备 `\\.\Nsi`：等着网卡、地址变的（[`crate::adapters`]）
     changes: Option<std::sync::Arc<crate::adapters::Changes>>,
+    /// 设备 `\\.\KeainieParked`：挂着等我们自己的 dll 来做完的（[`crate::parked`]）
+    parked: Option<std::sync::Arc<crate::parked::Parked>>,
     /// 盘的根：列的时候没有 `.`、`..`（根上的 `..` 在 Mac 上是环境外面的文件夹）
     root: bool,
     /// 经只读挂着的文件夹、Fonts 里的链接开的（[`Found::read_only`]）：不能再给它起别的名字（[`link`]）
@@ -293,6 +295,9 @@ impl Drop for MacFile {
         }
         if let Some(changes) = &self.changes {
             changes.close();
+        }
+        if let Some(parked) = &self.parked {
+            parked.cancel(|_| true);
         }
         if let Some(end) = &self.pipe {
             end.close();
@@ -621,6 +626,7 @@ fn wrap_with(
             pipe_root: false,
             socket: None,
             changes: None,
+            parked: None,
             root,
             guarded,
             hides_links,
@@ -2038,6 +2044,13 @@ pub fn open_network(how: base_nt::file::Open) -> Result<File<MacFile>, Status> {
     Ok(File::new(mac, Kind::Stream(Stream::Network)))
 }
 
+/// 设备 `\\.\KeainieParked`（[`crate::parked`]）。只收控制码，读写不行，和上面那个一样
+pub fn open_parked(how: base_nt::file::Open) -> Result<File<MacFile>, Status> {
+    let mut mac = open_nul(how)?.into_storage();
+    mac.parked = Some(Default::default());
+    Ok(File::new(mac, Kind::Stream(Stream::Network)))
+}
+
 /// 管道的根（`\??\pipe\`）：WaitNamedPipe 打开它，在上面等
 pub fn open_pipe_root(how: base_nt::file::Open) -> Result<File<MacFile>, Status> {
     let mut mac = open_nul(how)?.into_storage();
@@ -2726,6 +2739,11 @@ impl MacFile {
         self.changes.as_ref()
     }
 
+    /// 是 `\\.\KeainieParked` 的话
+    pub(crate) fn parked(&self) -> Option<&std::sync::Arc<crate::parked::Parked>> {
+        self.parked.as_ref()
+    }
+
     pub(crate) fn raw(&self) -> RawFd {
         self.fd.as_raw_fd()
     }
@@ -2924,7 +2942,7 @@ impl Storage for MacFile {
             return Ok(base_nt::pipe::standard(end.shape().quota(), readable.into()));
         }
         // Adapters/device_size_*
-        if self.changes.is_some() {
+        if self.changes.is_some() || self.parked.is_some() {
             return Err(Status::INVALID_DEVICE_REQUEST);
         }
         let stat = self.stat()?;

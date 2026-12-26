@@ -3266,6 +3266,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Target::Console(named) => (self.open_console(*named, how)?, file::FILE_CREATED),
             Target::Socket => (crate::files::open_socket()?, file::FILE_OPENED),
             Target::Network => (crate::files::open_network(how)?, file::FILE_OPENED),
+            Target::Parked => (crate::files::open_parked(how)?, file::FILE_OPENED),
             // 打开管道的另一端（NtCreateNamedPipeFile/open_other_end，ADR 0173）。怎么建（disposition）对管道有什么用还没问过，都当打开
             Target::Pipe(name) => (self.pipes.open(name, how)?, file::FILE_OPENED),
             Target::PipeRoot => (crate::files::open_pipe_root(how)?, file::FILE_OPENED),
@@ -3398,6 +3399,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 | base_nt::dos::Target::Console(_)
                 | base_nt::dos::Target::Socket
                 | base_nt::dos::Target::Network
+                | base_nt::dos::Target::Parked
                 | base_nt::dos::Target::File(_) => return Err(Status::NOT_IMPLEMENTED),
             };
             let flags = HandleFlags::from_attributes(name.flags);

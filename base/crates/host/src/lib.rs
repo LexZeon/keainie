@@ -46,6 +46,7 @@ pub mod memory;
 pub mod net;
 pub mod nls;
 pub mod pages;
+pub mod parked;
 pub mod pipes;
 pub mod power;
 mod prepared;

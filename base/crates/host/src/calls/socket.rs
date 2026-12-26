@@ -402,6 +402,10 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
             count += changes
                 .cancel(|r| which.is_none_or(|at| r.iosb == at) && thread.is_none_or(|thread| r.thread == thread));
         }
+        if let Some(parked) = file.storage().parked() {
+            count += parked
+                .cancel(|r| which.is_none_or(|at| r.iosb == at) && thread.is_none_or(|thread| r.thread == thread));
+        }
         // 盯着文件夹等变的（Window/watch_cancel）
         if let Some(watch) = file.storage().watching() {
             count += watch.cancel(|request| {
