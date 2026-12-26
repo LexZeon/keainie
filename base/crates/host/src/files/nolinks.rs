@@ -301,6 +301,27 @@ pub(super) fn settled(path: &Path) -> PathBuf {
 mod tests {
     use super::*;
 
+    /// 在开着的文件夹里的，问在哪个文件夹：答开着的那个，它自己后来改了名、原来的名字给了别人也一样。时间记不到纳秒的盘
+    /// （HFS+、exFAT、FAT32）认文件要看这个
+    #[test]
+    fn a_name_in_an_open_folder_knows_the_folder() {
+        let root = std::env::temp_dir().join(format!("keainie-spot-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("one")).unwrap();
+        let root = root.canonicalize().unwrap();
+        let one = root.join("one");
+        std::fs::write(one.join("file"), "x").unwrap();
+        let number = Metadata::direct(&one).unwrap().ino();
+        let open = std::fs::File::open(&one).unwrap();
+        let inside = Spot { folder: open.as_raw_fd(), path: "file".as_ref() };
+        assert_eq!((inside.parent(), Spot::from(&one.join("file")).parent()), (Some(number), Some(number)));
+        std::fs::rename(&one, root.join("two")).unwrap();
+        std::fs::create_dir(&one).unwrap();
+        assert_eq!(inside.parent(), Some(number));
+        assert_ne!(Spot::from(&one.join("file")).parent(), Some(number));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// 路上有链接的每一样都答 ELOOP、什么都没动；同样的事经真正的位置都做得成
     #[test]
     fn nothing_is_done_through_a_link() {

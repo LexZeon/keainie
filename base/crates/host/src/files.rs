@@ -1633,11 +1633,18 @@ pub fn open_existing(
     wrap_removing(fd, how.keeps_position, remove, found.root, Some(known)).map(Some).map_err(mac_error)
 }
 
-/// 找、打开，中间又变了的（`once` 答 None）从头再来。一直有人在动的，试够了答 None
+/// 找、打开，中间又变了的（`once` 答 None）从头再来。一直有人在动的，试够了答 None：最少一百回，还不行的再试四分之一秒。
+/// 只数一百回不够：HFS+ 上两个程序不停地改名存同一份，每问一句都排在别人的下一次改名后面，一百回只要几毫秒，开一万回里总有
+/// 一回从头到尾都赶上刚换过的：那份文件明明一直都在，却答了没有
 pub fn until_settled<T>(mut once: impl FnMut() -> Result<Option<T>, Status>) -> Result<Option<T>, Status> {
-    for _ in 0..100 {
+    const LONGER: std::time::Duration = std::time::Duration::from_millis(250);
+    let mut since = None;
+    for tries in 1.. {
         if let Some(done) = once()? {
             return Ok(Some(done));
+        }
+        if tries >= 100 && since.get_or_insert_with(std::time::Instant::now).elapsed() > LONGER {
+            break;
         }
     }
     Ok(None)
@@ -3113,6 +3120,21 @@ mod tests {
         let (access, hung) = (Some(0x11_0080), Vec::new());
         let known = Known { entry, sharing: None, access, guarded: false, hides_links: false, hung, loan: None };
         wrap_removing(fd, true, remove, false, Some(known)).unwrap()
+    }
+
+    /// 找到以后又变了的从头再来：连着三百回都变的，第三百零一回也等得到；一直变下去的，再等四分之一秒就算了
+    #[test]
+    fn a_name_that_keeps_changing_is_asked_again() {
+        let mut asked = 0;
+        let settled = until_settled(|| {
+            asked += 1;
+            Ok((asked > 300).then_some(asked))
+        });
+        assert_eq!(settled, Ok(Some(301)));
+        let began = std::time::Instant::now();
+        assert_eq!(until_settled(|| Ok(None::<()>)), Ok(None));
+        assert!(began.elapsed().as_millis() >= 250, "{:?}", began.elapsed());
+        assert_eq!(until_settled(|| Err::<Option<()>, _>(Status::ACCESS_DENIED)), Err(Status::ACCESS_DENIED));
     }
 
     /// 打开的、新建的都不带给子进程（开程序的那条路自己挑要给的）
