@@ -377,3 +377,4 @@ subthread.c	subthread/windows-2025.txt	54	-m32 -lgdi32
 boxfront.c	boxfront/windows-2025.txt	16	-luser32
 evrpresenter.c	evrpresenter/windows-2025.txt	14	-ld3d9 -ldxva2 -levr -lmf -lmfplat -lstrmiids -lmfuuid -lole32 -luuid -luser32
 evrpresenter.c	evrpresenter/windows-2025.txt	14	-m32 -ld3d9 -ldxva2 -levr -lmf -lmfplat -lstrmiids -lmfuuid -lole32 -luuid -luser32
+nofront.c	nofront/windows-2025.txt	2	-luser32
