@@ -30,7 +30,7 @@ fetch() { # 名-版本 后缀 sha256 地址…：头一个下得到、摘要对�
     fi
     [ "$(shasum -a 256 "$tars/$file" | cut -d' ' -f1)" = "$sum" ] || { echo "$file 的摘要不对"; exit 1; }
     tar -xf "$tars/$file" -C "$work"
-    echo "$name：$1（sha256 $sum）" >> "$to/SOURCE.txt"
+    echo "${name}：${1}（sha256 ${sum}）" >> "$to/SOURCE.txt"
 }
 
 make_it() { # 名-版本 configure 的参数…：编好装进 $root
