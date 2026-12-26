@@ -525,7 +525,8 @@ impl Socket {
             }
             tried => {
                 let status = request.wait();
-                state.connecting = Some(Connecting { request: Some(request), overlapped: !call.synchronous, data: call.data });
+                state.connecting =
+                    Some(Connecting { request: Some(request), overlapped: !call.synchronous, data: call.data });
                 state.phase = Phase::Connecting;
                 match tried {
                     Ok(true) => self.connected(&mut state),
@@ -607,12 +608,12 @@ impl Socket {
         state.bound = own;
         let tried = self.renew(&mut state, create).and_then(|()| {
             // 挑到的正好是对面那个端口的话，会自己连上自己
-            while !own {
+            if !own {
                 mac::bind(self.fd, &Address::any(create.family))?;
-                if mac::name(self.fd).is_none_or(|me| !me.same_port(&peer)) {
-                    break;
+                while mac::name(self.fd).is_some_and(|me| me.same_port(&peer)) {
+                    self.renew(&mut state, create)?;
+                    mac::bind(self.fd, &Address::any(create.family))?;
                 }
-                self.renew(&mut state, create)?;
             }
             mac::connect(self.fd, &peer)
         });
