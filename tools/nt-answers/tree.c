@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT
  * 几层文件夹、五个符号链接、几个开着的文件夹句柄，照种子随机地照句柄（有时照整条路径）开、建、清空、删、改名、挪、建硬链接、问、列，
  * 每一步拿程序自己记的那棵树对：句柄说的是树上哪个文件夹，它后来叫什么、在哪都不影响。对不上就说是哪一步、停下。
- *   tree.exe [文件夹，写成 Z:\…\ 那样] [种子，默认 1] [走多少个五百步，默认 8]
+ *   tree.exe [文件夹，写成 Z:\…\ 那样] [种子，默认 1] [走多少个五百步，默认 8] [nohard：盘上没有硬链接，不建]
  * 树记对了没有，拿真 Windows 验：那里也要一步都对得上。每行一个答案：Tree/<第几个五百步>\t对了几步、树上剩几样。
  * 名字分四种：a、b、c 只给文件夹，f、g、h 只给文件，L、M 是指着文件夹的链接，N、O、P 是指着文件的（真 Windows 的链接自己记着指的是不是文件夹，混着用就问成别的事了）。
  * 链接有就用现成的（底座上由 tree.links 先摆好），没有的自己建；它们会给改名、挪走，不删。库：-lntdll */
@@ -17,6 +17,7 @@ NT(NTSTATUS, NtQueryInformationFile, HANDLE, IO_STATUS_BLOCK *, void *, ULONG, i
 NT(NTSTATUS, NtQueryDirectoryFile, HANDLE, HANDLE, void *, void *, IO_STATUS_BLOCK *, void *, ULONG, int, BOOLEAN, UNICODE_STRING *, BOOLEAN);
 
 #define ALL 4000
+static int nohard;
 #define DONT 0x1000 /* OBJ_DONT_REPARSE */
 #define NO_NAME ((NTSTATUS)0xC0000034)
 #define EXISTS ((NTSTATUS)0xC0000035)
@@ -273,7 +274,7 @@ static int step(NTSTATUS *got, NTSTATUS *want)
     { /* 改名、挪；建硬链接 */
         struct { ULONG flags; HANDLE root; ULONG length; WCHAR name[400]; } to;
         IO_STATUS_BLOCK io;
-        int hard = !rnd(4), over = !rnd(2), kind;
+        int hard = !rnd(4) && !nohard, over = !rnd(2), kind;
         a = ask(any);
         a.dont = 0;
         kind = strchr("abc", a.path[strlen(a.path) - 1]) ? FOLDER : strchr("fgh", a.path[strlen(a.path) - 1]) ? FILE_ : LINK;
@@ -325,6 +326,7 @@ int main(int argc, char **argv)
     if (argc > 1 && argv[1][1] == ':') { SetCurrentDirectoryA(argv[1]); argc--; argv++; }
     if (argc > 1) first = atoi(argv[1]);
     if (argc > 2) blocks = atoi(argv[2]);
+    nohard = argc > 3 && !strcmp(argv[3], "nohard");
     if (first > 1) sprintf(folder, "tree_work%d", first); /* 真机上几个种子一起跑，各用各的 */
     CreateDirectoryA(folder, NULL);
     SetCurrentDirectoryA(folder);

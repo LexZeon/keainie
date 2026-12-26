@@ -62,12 +62,15 @@ for kind in "APFS:apfs" "HFS+:hfs" "ExFAT:exfat" "MS-DOS FAT32:fat32"; do
     echo "  kill -9 $kills 回，夹里留下的临时名 $left 个"
 
     "$here/../links.sh" "$here/../swap.c" "$disk" || fail "摆不了链接"
-    wrong=$(diff "$here/../swap/windows-2025.tsv" <(run ./swap.exe "$(windows "$disk")\\" "$swaps" | tr -d '\r'))
+    # Mac 自己在这种盘上也建不了硬链接的（exFAT、FAT32），不考硬链接
+    touch "$disk/one" && { ln "$disk/one" "$disk/two" 2> /dev/null && hard=hard || hard=nohard; }; rm -f "$disk/one" "$disk/two"
+    asked() { if [ $hard = hard ]; then cat; else grep -v /hard_link; fi; }
+    wrong=$(diff <(asked < "$here/../swap/windows-2025.tsv") <(run ./swap.exe "$(windows "$disk")\\" "$swaps" | tr -d '\r' | asked))
     [ -z "$wrong" ] && echo "  对换着两个文件夹、照句柄做事：各 $swaps 秒，一回没错" || fail "照句柄做事：$wrong"
     for seed in 1 2 3; do
         mkdir "$disk/tree$seed" && "$here/../links.sh" "$here/../tree.c" "$disk/tree$seed" || fail "摆不了链接"
         [ "$seed" = 1 ] || mv "$disk/tree$seed/tree_work" "$disk/tree$seed/tree_work$seed"
-        got=$(run ./tree.exe "$(windows "$disk/tree$seed")\\" "$seed" | tr -d '\r')
+        got=$(run ./tree.exe "$(windows "$disk/tree$seed")\\" "$seed" 8 $hard | tr -d '\r')
         [ "$(grep -c $'\t500 ' <<< "$got")" = 8 ] && echo "  随机的树，种子 $seed：四千步都对" || fail "随机的树，种子 $seed：$(tail -1 <<< "$got" | cut -c1-600)"
         rm -rf "${disk:?}/tree$seed"
     done
