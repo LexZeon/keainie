@@ -10,12 +10,12 @@
 /* 请求头最长多少（请求行也算；真 Windows 的 MaxRequestBytes 默认是这个数），最多几行 */
 enum { MOST_HEAD = 16384, MOST_FIELDS = 200 };
 /* 写坏了的：系统自己答什么（httpapi.c 的 refusals 照这个次序） */
-enum Bad { GOOD, BAD_VERB, BAD_URL, BAD_HOST, BAD_FIELD, BAD_LENGTH, BAD_CODING, NO_LENGTH, BAD_VERSION, LONG_URL, LONG_HEAD, NOT_FOUND, UNAVAILABLE };
+enum Bad { GOOD, BAD_VERB, BAD_URL, BAD_HOST, BAD_FIELD, BAD_LENGTH, BAD_CODING, NO_LENGTH, BAD_VERSION, LONG_URL, LONG_HEAD, NOT_FOUND, UNAVAILABLE, OFFLINE, NO_QUEUE };
 
 typedef struct { const char *at; int length; } Text;
 typedef struct { Text name, value; int next; } Field; /* next：同名的下一个，没有是 -1 */
 typedef struct {
-    Text verb, raw, host, path, query; /* query 带着问号；host 不带端口 */
+    Text verb, raw, host, whole_host, path, query; /* query 带着问号；host 不带端口，whole_host 带着 */
     int major, minor, fields;
     Field field[MOST_FIELDS];
     int64_t length; /* 正文多长；没说是 -1 */
@@ -202,6 +202,7 @@ static enum Bad read_head(const char *at, int length, Head *h)
     /* 两样都写了的，照哪个都可能被人钻空子（RFC 9112 第 6.1 节）：不收 */
     if (h->chunked && h->length >= 0) return BAD_LENGTH;
     if (hosts.length <= 0) return BAD_HOST;
+    h->whole_host = hosts;
     h->host = host_of(hosts);
     if (h->host.length <= 0) return BAD_HOST;
     if (h->length < 0 && !h->chunked && (same(h->verb, "POST") || same(h->verb, "PUT"))) return NO_LENGTH;

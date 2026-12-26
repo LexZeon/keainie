@@ -31,7 +31,7 @@ for arch in x86_64 i386; do
             { echo EXPORTS; awk 'int($2 / 2) % 2 && tolower($1) !~ /^ucnv/ { print $1 " = icu." $1 }' "$here/../icu/names.txt"; } > "$def"
             parts+=("$def")
         fi
-        "$tool-w64-mingw32-gcc" "${flags[@]}" ${extra[@]+"${extra[@]}"} -o "$dll" -x c "$source" -x none ${parts[@]+"${parts[@]}"}
+        "$tool-w64-mingw32-gcc" "${flags[@]}" ${extra[@]+"${extra[@]}"} -o "$dll" -x c "$source" -x none ${parts[@]+"${parts[@]}"} -lws2_32 -lntdll # 用不着的不会链进去
         if [ -n "${resource:-}" ]; then rm "$resource"; resource=; fi
         if [ -n "${def:-}" ]; then rm "$def"; def=; fi
         python3 -I "$here/../d3d12/mark_builtin.py" "$dll"

@@ -63,8 +63,8 @@ rm -f "$to/lib/wine/x86_64-unix/"{win32u,winemac}.so
 for f in COPYING.LIB LICENSE THIRD-PARTY.txt LICENSE-LLVM.txt SOURCE.txt; do [ ! -f "$dxmt/$f" ] || cp "$dxmt/$f" "$to/share/doc/keainie-base/dxmt-$f"; done
 printf '{ "id": "%s", "kind": "base", "version": "%s", "source": "local", "sha256": "0", "entry": "bin/keainie-base" }\n' "$id" "${id#keainie-base-}" > "$to/keainie-runtime.json"
 # 少一样都开不起来，宁可在这里停下：两种位数各要的那几个、替身、数据
-for need in bin/{keainie-base,libbase_host.dylib,ntdll.so,win32u.so,winemac.so} lib/wine/x86_64-windows/{ntdll,kernelbase,user32,wow64,wow64cpu,wow64win,icu,icuin,icuuc,kbdus,winscard,msmpeg2vdec}.dll \
-    lib/wine/i386-windows/{ntdll,kernelbase,user32,icu,icuin,icuuc,kbdus,winscard,msauddecmft}.dll lib/wine/x86_64-unix/{winemetal,dwrite,msmpeg2vdec,msauddecmft}.so lib/{libgnutls.30,libfreetype.6,libSDL2-2.0.0}.dylib share/wine/{wine.inf,nls/locale.nls,fonts} share/icu/icudt79l.dat; do
+for need in bin/{keainie-base,libbase_host.dylib,ntdll.so,win32u.so,winemac.so} lib/wine/x86_64-windows/{ntdll,kernelbase,user32,wow64,wow64cpu,wow64win,icu,icuin,icuuc,httpapi,kbdus,winscard,msmpeg2vdec}.dll \
+    lib/wine/i386-windows/{ntdll,kernelbase,user32,icu,icuin,icuuc,httpapi,kbdus,winscard,msauddecmft}.dll lib/wine/x86_64-unix/{winemetal,dwrite,msmpeg2vdec,msauddecmft}.so lib/{libgnutls.30,libfreetype.6,libSDL2-2.0.0}.dylib share/wine/{wine.inf,nls/locale.nls,fonts} share/icu/icudt79l.dat; do
     [ -e "$to/$need" ] || { echo "拼出来的缺 $need"; exit 1; }
 done
 echo "$to"

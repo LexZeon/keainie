@@ -401,3 +401,7 @@ icu.c	icu/icu.windows-2025.txt	92
 icu.c	icu/icu.windows-2025.txt	92	-m32
 texlimit.c	texlimit/windows-2025.txt	25	-ld3d11 -ldxgi
 texlimit.c	texlimit/windows-2025.txt	25	-m32 -ld3d11 -ldxgi
+refused.c	refused/windows-2025.txt	23	-lws2_32
+refused.c	refused/windows-2025.txt	23	-m32 -lws2_32
+httpd.c	httpd/windows-2025.txt	410	-lhttpapi -lws2_32
+httpd.c	httpd/small32.windows-2025.txt	410	-m32 -lhttpapi -lws2_32

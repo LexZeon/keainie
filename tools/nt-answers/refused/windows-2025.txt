@@ -1,0 +1,24 @@
+plain	0 10061 2.0
+plain_6	0 10061 2.0
+plain_up_at_0.2	0 0 0.5
+plain_up_at_0.7	0 0 1.0
+plain_up_at_1.2	0 0 1.5
+plain_up_at_1.7	0 0 2.0
+rto_none	0 10061 0.0
+rto_zero	0 10061 2.0
+rto_one	0 10061 0.5
+rto_five	0 10061 2.5
+rto_quick	0 10061 2.0
+rto_slow	0 10061 1.0
+rto_unspecified	0 10061 2.0
+select	10035 0 10037 1 w0 x1 10061 2.0
+select_up_at_0.7	10035 0 10037 1 w1 x0 0 1.0
+events	10035 0 10 10061 2.0
+events_up_at_0.7	10035 0 10 0 1.0
+ex	997 c0000236 2.0
+ex_up_at_0.7	997 0 1.0
+ex_cancel	997 c0000120 0.5
+ex_close	997 c0000120 0.5
+closed_under	10038 0.5
+again	10061 2.0
+again	10061 2.0

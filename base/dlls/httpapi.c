@@ -76,7 +76,7 @@ typedef struct Url {
     SOCKADDR_STORAGE address;       /* 写的是数字地址的 */
 } Url;
 typedef struct Session { struct Session *next; ULONGLONG id; } Session;
-typedef struct Listener { struct Listener *next; int port, loops; SOCKET sockets[2]; } Listener;
+typedef struct Listener { struct Listener *next; int port, loops; SOCKET sockets[2], holds[2]; } Listener;  /* holds：见 listen_on */
 typedef struct Out { struct Out *next; BYTE *data; ULONG at, length; HANDLE file; ULONGLONG from, left; } Out;
 typedef struct Request {
     HTTP_REQUEST_ID id;
@@ -115,7 +115,7 @@ static Queue *queues;
 static Listener *listeners;
 static Connection *connections;
 static ULONGLONG numbers = 0x100000000ULL;
-static int serving;
+static int serving, configuring;
 
 static void work(Connection *c);
 
@@ -229,10 +229,20 @@ static ULONG leave(Call *c, ULONG r)
 
 /* ---- 找 ---- */
 
+static void watch_queue(Queue *q);
+static void close_queue(Queue *q, int handle_too);
+/* 盯着的那个请求还在，句柄就还开着。不在了：句柄关了（one_end），或者只是程序撤了它所有的 */
+static int still_open(Queue *q)
+{
+    if (*(volatile NTSTATUS *)&q->watch.Status == PENDING) return 1;
+    if (tell(q->handle, NULL, FINISH, 0, 0, 0, NULL, 0, NULL, 0) != (NTSTATUS)0xC0000225) { close_queue(q, 0); return 0; }
+    watch_queue(q);
+    return 1;
+}
 static Queue *queue_of(HANDLE handle)
 {
     Queue *q;
-    for (q = queues; q; q = q->next) if (q->handle == handle) return q;
+    for (q = queues; q; q = q->next) if (q->handle == handle) return still_open(q) ? q : NULL;
     return NULL;
 }
 static Group *group_of(ULONGLONG id)
@@ -343,7 +353,9 @@ static Pack pack(Connection *c, BYTE *base, ULONG flags, ULONG size)
         ULONG value, length;
         if (follows[i]) continue;
         value = add(&p, NULL, 0, 1);
-        for (k = i; k >= 0; k = h->field[k].next) { if (k != i) add(&p, ", ", 2, 1); add(&p, h->field[k].value.at, h->field[k].value.length, 1); }
+        /* 请求行里写着整个地址的，Host 照请求行的（absolute） */
+        if (same(h->field[i].name, "Host")) add(&p, h->whole_host.at, h->whole_host.length, 1);
+        else for (k = i; k >= 0; k = h->field[k].next) { if (k != i) add(&p, ", ", 2, 1); add(&p, h->field[k].value.at, h->field[k].value.length, 1); }
         length = p.b.length - value;
         add(&p, "", 1, 1);
         for (k = 0; k < HttpHeaderRequestMaximum; k++) if (same(h->field[i].name, request_names[k])) break;
@@ -514,6 +526,8 @@ static const struct { const char *line, *title, *heading, *text; } refusals[] = 
     [LONG_HEAD] = {"400 Bad Request", "Bad Request", "Bad Request - Request Too Long", "HTTP Error 400. The size of the request headers is too long."},
     [NOT_FOUND] = {"404 Not Found", "Not Found", "Not Found", "HTTP Error 404. The requested resource is not found."},
     [UNAVAILABLE] = {"503 Service Unavailable", "Service Unavailable", "Service Unavailable", "HTTP Error 503. The service is unavailable."},
+    [OFFLINE] = {"503 Service Unavailable", "Service Unavailable", "Application Offline", "HTTP Error 503. The application is offline."},
+    [NO_QUEUE] = {"400 Bad Request", "Bad Request", "Bad Request", "HTTP Error 400. The request is badly formed."},
 };
 static void refuse(Connection *c, enum Bad bad, int bare)
 {
@@ -538,14 +552,14 @@ static void refuse(Connection *c, enum Bad bad, int bare)
 
 static int same_wide(const WCHAR *a, int length, const WCHAR *b, int other) { return CompareStringOrdinal(a, length, b, other, TRUE) == CSTR_EQUAL; }
 /* 真 Windows 的次序：+ 最先，写着这个名字的其次，写着数字地址的（连着的是这个地址就算，不看 Host），* 最后；同一级里路长的先。
- * 有地址管着这个名字、只是路不对的答 404；没有的答 400 */
-static Url *route(Connection *c, const WCHAR *host, int host_length, const WCHAR *path, int path_length, enum Bad *bad)
+ * 有地址管着这个名字、只是路不对的答 404；没有的答 400。组没绑队列的，交给别的管得着的那个队列（no_queue） */
+static Url *route(Connection *c, const WCHAR *host, int host_length, const WCHAR *path, int path_length, int bound, enum Bad *bad)
 {
     Url *u, *best = NULL;
     int best_kind = 0, best_length = -1, covered = 0;
     for (u = urls; u; u = u->next) {
         int kind = u->kind, length = lstrlenW(u->path);
-        if (u->port != c->port || u->secure || !u->group->queue) continue;
+        if (u->port != c->port || u->secure || (bound && !u->group->queue)) continue;
         if (kind == 3 && !same_wide(host, host_length, u->host, -1)) continue;
         if (kind == 2) {
             const SOCKADDR_IN *a = (void *)&u->address, *b = (void *)&c->here;
@@ -557,7 +571,8 @@ static Url *route(Connection *c, const WCHAR *host, int host_length, const WCHAR
         if (kind > best_kind || (kind == best_kind && length > best_length)) { best = u; best_kind = kind; best_length = length; }
     }
     *bad = best ? GOOD : covered ? NOT_FOUND : BAD_HOST;
-    if (best && (best->group->off || best->group->queue->off || best->group->queue->down)) *bad = UNAVAILABLE;
+    if (best && best->group->off) *bad = UNAVAILABLE;
+    else if (best && bound && best->group->queue->off) *bad = OFFLINE;
     return best;
 }
 
@@ -569,6 +584,7 @@ static void begin(Connection *c, int length)
     int i, n, room;
     enum Bad bad;
     Url *url;
+    HTTP_URL_CONTEXT context = 0;
     if (!r || !(r->text = malloc(length))) { free(r); kill(c, 1); return; }
     memcpy(r->text, first(&c->in), length);
     eat(&c->in, length);
@@ -583,7 +599,8 @@ static void begin(Connection *c, int length)
     for (i = 0; port[i]; i++) r->cooked[n++] = port[i];
     r->host_length = n - 7;
     r->path_length = cook_path(r->head.path, r->cooked + n);
-    url = route(c, r->cooked + 7, r->head.host.length, r->cooked + n, r->path_length, &bad);
+    url = route(c, r->cooked + 7, r->head.host.length, r->cooked + n, r->path_length, 0, &bad);
+    if (!bad) { context = url->context; url = route(c, r->cooked + 7, r->head.host.length, r->cooked + n, r->path_length, 1, &bad); if (!url) bad = NO_QUEUE; }
     n += r->path_length;
     for (i = 0; i < r->head.query.length; i++) r->cooked[n++] = (BYTE)r->head.query.at[i];
     r->cooked[n] = 0;
@@ -592,7 +609,7 @@ static void begin(Connection *c, int length)
     if (bad) { free(r->cooked); free(r->text); free(r); refuse(c, bad, 0); return; }
     r->id = ++numbers;
     r->queue = url->group->queue;
-    r->context = url->context;
+    r->context = context;
     r->text_length = length;
     r->received = length;
     r->left = r->head.length > 0 ? r->head.length : 0;
@@ -704,9 +721,6 @@ static void welcome(SOCKET s, int port)
     connections = c;
     work(c);
 }
-static void watch_queue(Queue *q);
-static void close_queue(Queue *q, int handle_too);
-
 static DWORD WINAPI serve(void *unused)
 {
     (void)unused;
@@ -719,10 +733,7 @@ static DWORD WINAPI serve(void *unused)
         enter();
         for (q = queues; q; q = next) {
             next = q->next;
-            /* 盯着的那个撤了：句柄关了，或者只是程序撤了它所有的 */
-            if (*(volatile NTSTATUS *)&q->watch.Status != PENDING) {
-                if (tell(q->handle, NULL, FINISH, 0, 0, 0, NULL, 0, NULL, 0) == (NTSTATUS)0xC0000225) watch_queue(q); else close_queue(q, 0);
-            }
+            still_open(q);
         }
         for (l = listeners; l; l = l->next) for (i = 0; i < 2; i++) {
             SOCKET s;
@@ -750,25 +761,44 @@ static void watch_queue(Queue *q)
     SetEvent(wake);
 }
 
+static SOCKET bound_to(int family, const SOCKADDR *at, int size)
+{
+    int yes = 1;
+    SOCKET s = socket(family, SOCK_STREAM, IPPROTO_TCP);
+    if (s == INVALID_SOCKET) return s;
+    setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (char *)&yes, sizeof(yes));
+    if (family == AF_INET6) setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, (char *)&yes, sizeof(yes));
+    if (!bind(s, at, size)) return s;
+    closesocket(s);
+    return INVALID_SOCKET;
+}
+/* 只听本机的，也把这个端口在所有地址上占住（只占不听）：真 Windows 上一个端口给了网页服务，别的程序就用不了，反过来也是（taken、takes） */
 static int listen_on(Listener *l, int family, int loops)
 {
     SOCKADDR_STORAGE at = {0};
     SOCKADDR_IN *a = (void *)&at;
     SOCKADDR_IN6 *a6 = (void *)&at;
-    int yes = 1, six = family == AF_INET6;
-    SOCKET s = socket(family, SOCK_STREAM, IPPROTO_TCP);
+    int six = family == AF_INET6, size = six ? sizeof(*a6) : sizeof(*a);
+    SOCKET s;
+    at.ss_family = (short)family;
+    if (six) a6->sin6_port = htons((USHORT)l->port); else a->sin_port = htons((USHORT)l->port);
+    if (loops) {
+        l->holds[six] = bound_to(family, (SOCKADDR *)&at, size);
+        if (l->holds[six] == INVALID_SOCKET) return 0;
+        if (six) a6->sin6_addr = in6addr_loopback; else a->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    }
+    s = bound_to(family, (SOCKADDR *)&at, size);
     if (s == INVALID_SOCKET) return 0;
-    setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (char *)&yes, sizeof(yes));
-    if (six) {
-        setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, (char *)&yes, sizeof(yes));
-        a6->sin6_family = AF_INET6; a6->sin6_port = htons((USHORT)l->port);
-        if (loops) a6->sin6_addr = in6addr_loopback;
-    } else { a->sin_family = AF_INET; a->sin_port = htons((USHORT)l->port); a->sin_addr.s_addr = loops ? htonl(INADDR_LOOPBACK) : 0; }
-    if (bind(s, (SOCKADDR *)&at, six ? sizeof(*a6) : sizeof(*a)) || listen(s, SOMAXCONN) || WSAEventSelect(s, wake, FD_ACCEPT)) { closesocket(s); return 0; }
+    if (listen(s, SOMAXCONN) || WSAEventSelect(s, wake, FD_ACCEPT)) { closesocket(s); return 0; }
     l->sockets[six] = s;
     return 1;
 }
-static void hush(Listener *l) { int i; for (i = 0; i < 2; i++) if (l->sockets[i] != INVALID_SOCKET) { closesocket(l->sockets[i]); l->sockets[i] = INVALID_SOCKET; } }
+static void hush(Listener *l)
+{
+    SOCKET *all[] = {&l->sockets[0], &l->sockets[1], &l->holds[0], &l->holds[1]};
+    int i;
+    for (i = 0; i < 4; i++) { if (*all[i] != INVALID_SOCKET) closesocket(*all[i]); *all[i] = INVALID_SOCKET; }
+}
 /* 照登记着的地址，这个端口该怎么听：没人要就不听，都只要本机的只听本机的（Mac 的防火墙也就不会来问）。听不了答 0 */
 static int relisten(int port)
 {
@@ -782,7 +812,7 @@ static int relisten(int port)
     if (l && l->loops == loops) return 1;
     if (!l) {
         if (!(l = calloc(1, sizeof(*l)))) return 0;
-        l->port = port; l->sockets[0] = l->sockets[1] = INVALID_SOCKET; l->next = listeners; l->loops = -1;
+        l->port = port; l->sockets[0] = l->sockets[1] = l->holds[0] = l->holds[1] = INVALID_SOCKET; l->next = listeners; l->loops = -1;
         listeners = l;
     }
     hush(l);
@@ -790,6 +820,7 @@ static int relisten(int port)
         if (l->loops >= 0 && listen_on(l, AF_INET, l->loops)) { listen_on(l, AF_INET6, l->loops); return 0; }
         for (from = &listeners; *from != l;) from = &(*from)->next;
         *from = l->next;
+        hush(l);
         free(l);
         return 0;
     }
@@ -953,11 +984,13 @@ ULONG WINAPI HttpInitialize(HTTPAPI_VERSION version, ULONG flags, void *reserved
     WSADATA data;
     if (!good_version(version)) return ERROR_INVALID_DLL;
     if (reserved || flags & ~(ULONG)(HTTP_INITIALIZE_SERVER | HTTP_INITIALIZE_CONFIG)) return ERROR_INVALID_PARAMETER;
+    if (flags & HTTP_INITIALIZE_CONFIG) InterlockedIncrement((LONG *)&configuring);
     return WSAStartup(0x202, &data);
 }
 ULONG WINAPI HttpTerminate(ULONG flags, void *reserved)
 {
     if (reserved || flags & ~(ULONG)(HTTP_INITIALIZE_SERVER | HTTP_INITIALIZE_CONFIG)) return ERROR_INVALID_PARAMETER;
+    if (flags & HTTP_INITIALIZE_CONFIG && InterlockedDecrement((LONG *)&configuring) < 0) configuring = 0;
     WSACleanup();
     return 0;
 }
@@ -1093,7 +1126,10 @@ ULONG WINAPI HttpReceiveHttpRequest(HANDLE handle, HTTP_REQUEST_ID id, ULONG fla
     if (!q || q->down) return leave(NULL, ERROR_INVALID_HANDLE);
     if (id) {
         c = connection_of(q, id);
-        return leave(NULL, c && !c->request->fetched ? hand_over(c, NULL, &call, flags) : ERROR_CONNECTION_INVALID);
+        if (c && !c->request->fetched) return leave(NULL, hand_over(c, NULL, &call, flags));
+        /* 拿过了又来拿的，真 Windows 把连接断了（thrice） */
+        if (c) kill(c, 1);
+        return leave(NULL, ERROR_CONNECTION_INVALID);
     }
     /* 号是一个个往上加的：最小的先来 */
     if (q->ready) for (c = connections; c; c = c->next) if (!c->dead && c->request && c->request->ready && c->request->queue == q && (!oldest || c->request->id < oldest->request->id)) oldest = c;
@@ -1333,7 +1369,7 @@ static ULONG set_property(Group *g, HTTP_SERVER_PROPERTY property, const void *i
 }
 static ULONG query_property(Group *g, HTTP_SERVER_PROPERTY property, void *out, ULONG room, ULONG *got)
 {
-    static const BYTE wide[] = {64, 0, 24, 20, 0, 8, 0, 0, 64, 8, 24}, narrow[] = {40, 0, 12, 20, 0, 8, 0, 0, 40, 8, 16};
+    static const BYTE wide[] = {64, 0, 24, 20, 0, 8, 0, 0, 64, 8, 24}, narrow[] = {36, 0, 16, 20, 0, 8, 0, 0, 36, 8, 16};
     BYTE value[64] = {0};
     ULONG size = (ULONG)property < sizeof(wide) ? (sizeof(void *) == 8 ? wide : narrow)[property] : 0;
     if (!size) return ERROR_INVALID_PARAMETER;
@@ -1368,6 +1404,7 @@ ULONG WINAPI HttpQueryServiceConfiguration(HANDLE service, HTTP_SERVICE_CONFIG_I
 {
     (void)service; (void)in_size; (void)out; (void)room; (void)over;
     if (got) *got = 0;
+    if (!configuring) return ERROR_INVALID_HANDLE;
     /* 一个个往下问的（QueryNext）：没有了；问某一个的：没有它。几种查法头一格都是问法 */
     if (id != HttpServiceConfigIPListenList && in && *(HTTP_SERVICE_CONFIG_QUERY_TYPE *)in == HttpServiceConfigQueryNext) return ERROR_NO_MORE_ITEMS;
     return ERROR_FILE_NOT_FOUND;

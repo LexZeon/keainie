@@ -1,0 +1,53 @@
+From: Keainie contributors
+Subject: [PATCH] ws2_32: Pass SIO_TCP_INITIAL_RTO on.
+
+A connection to a port that nobody listens on is not refused at once:
+Windows knocks again every half second, four more times by default, and
+reaches a program that starts to listen in the meantime. Programs that do
+not want to wait turn this off with SIO_TCP_INITIAL_RTO (the JDK does so for
+loopback addresses). Wine answered WSAEOPNOTSUPP.
+
+What Windows Server 2025 answers: tools/nt-answers/refused.c.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/include/mstcpip.h
++++ b/include/mstcpip.h
+@@ -40,6 +40,7 @@
+ #define SIO_INDEX_MCASTIF     _WSAIOW(IOC_VENDOR, 9)
+ #define SIO_INDEX_ADD_MCAST   _WSAIOW(IOC_VENDOR, 10)
+ #define SIO_INDEX_DEL_MCAST   _WSAIOW(IOC_VENDOR, 11)
++#define SIO_TCP_INITIAL_RTO   _WSAIOW(IOC_VENDOR, 17)
+ 
+ #define RCVALL_OFF             0
+ #define RCVALL_ON              1
+--- a/include/wine/afd.h
++++ b/include/wine/afd.h
+@@ -291,6 +291,7 @@
+ #define IOCTL_AFD_WINE_SET_TCP_KEEPCNT                  WINE_AFD_IOC(302)
+ #define IOCTL_AFD_WINE_GET_TCP_KEEPINTVL                WINE_AFD_IOC(303)
+ #define IOCTL_AFD_WINE_SET_TCP_KEEPINTVL                WINE_AFD_IOC(304)
++#define IOCTL_AFD_WINE_TCP_INITIAL_RTO                  WINE_AFD_IOC(400)
+ 
+ struct afd_iovec
+ {
+--- a/dlls/ws2_32/socket.c
++++ b/dlls/ws2_32/socket.c
+@@ -2606,6 +2606,17 @@
+         return ret ? -1 : 0;
+     }
+ 
++    case SIO_TCP_INITIAL_RTO:
++    {
++        DWORD ret;
++
++        ret = server_ioctl_sock( s, IOCTL_AFD_WINE_TCP_INITIAL_RTO, in_buff, in_size,
++                                 out_buff, out_size, ret_size, overlapped, completion );
++        if (!overlapped || completion) *ret_size = 0;
++        SetLastError( ret );
++        return ret ? -1 : 0;
++    }
++
+     case SIO_ROUTING_INTERFACE_QUERY:
+     {
+         struct sockaddr *daddr = (struct sockaddr *)in_buff;

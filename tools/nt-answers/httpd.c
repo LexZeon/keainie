@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT
  * 程序自己开网页服务（文档「HTTP Server API」，httpapi.dll；.NET 的 HttpListener 就是它）：地址怎么登记，一个请求交给程序时长什么样，
  * 程序答的话变成哪些字节，没人接的、写坏了的系统自己答什么。客户端是同一个程序里的套接字，发的、收的都是原样的字节。
- *   x86_64-w64-mingw32-gcc -O1 -static -o httpd.exe httpd.c -lhttpapi -lws2_32；参数：一个端口（没有就 48123） */
+ *   x86_64-w64-mingw32-gcc -O1 -static -o httpd.exe httpd.c -lhttpapi -lws2_32；32 位的用另一个端口，两份能一起跑 */
 #define _WIN32_WINNT 0x0A00
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -18,7 +18,15 @@
 #define HTTP_CREATE_REQUEST_QUEUE_FLAG_OPEN_EXISTING 1
 #endif
 
-static int port = 48123;
+#ifdef _WIN64
+#define PORT "48123"
+#else
+#define PORT "48323"
+#endif
+#define WIDE2(x) L##x
+#define WIDE(x) WIDE2(x)
+#define PORT_W WIDE(PORT)
+static int port;
 static HANDLE queue;
 static HTTP_SERVER_SESSION_ID session;
 static HTTP_URL_GROUP_ID group;
@@ -91,7 +99,7 @@ static ULONG take(const char *what, ULONG flags, ULONG size)
     printf("trailers %u\n", q->Headers.TrailerCount);
     printf("%s\tmore\treceived %llu chunks %u", what, q->BytesReceived, q->EntityChunkCount);
     for (i = 0; i < q->EntityChunkCount; i++) { printf(" type %d ", q->pEntityChunks[i].DataChunkType); bytes(q->pEntityChunks[i].FromMemory.pBuffer, q->pEntityChunks[i].FromMemory.BufferLength); }
-    printf(" ssl %d family %d info %u\n", q->pSslInfo != NULL, q->Address.pRemoteAddress->sa_family, request->RequestInfoCount);
+    printf(" ssl %d family %d\n", q->pSslInfo != NULL, q->Address.pRemoteAddress->sa_family);
     return 0;
 }
 static void body(const char *what, ULONG size)
@@ -150,7 +158,7 @@ static void names(void)
     url(L"http://+:%d/"); url(L"http://*:%d/a/"); url(L"https://localhost:%d/"); url(L"ftp://localhost:%d/"); url(L"localhost:%d/"); url(L"http://localhost:0/"); url(L"http://localhost:70000/"); url(L"http://:%d/"); url(L"http://localhost:%d/a%%20b/"); url(L"http://localhost:%d/a//b/"); url(L"");
 }
 
-#define HOST "Host: localhost:48123\r\n"
+#define HOST "Host: localhost:" PORT "\r\n"
 #define END "Connection: close\r\n\r\n"
 static int bind_(SOCKET s, struct sockaddr_in *at) { return bind(s, (void *)at, sizeof(*at)); }
 #define SELF(what, text) c = start(text, 0, 1500); told(what, c)
@@ -203,11 +211,11 @@ static void requests(void)
     c = start("POST /slow HTTP/1.1\r\n" HOST "Expect: 100-continue\r\nContent-Length: 5\r\n" END "hello", 106, 0); if (!take("slow", 0, sizeof(room))) { body("slow", 100); answer("slow", 200, "OK", 0, "x", 0, NULL, NULL, NULL); } told("slow", c);
     c = start("GET /shut HTTP/1.1\r\n" HOST "\r\n", 0, 0); if (!take("shut", 0, sizeof(room))) answer("shut", 200, "OK", 0, "x", HttpHeaderConnection, "close", NULL, NULL); told("shut", c);
     c = start("GET /drop HTTP/1.1\r\n" HOST "\r\n", 0, 0); if (!take("drop", 0, sizeof(room))) answer("drop", 404, "Nope", HTTP_SEND_RESPONSE_FLAG_DISCONNECT, NULL, HttpHeaderDate, "today", NULL, NULL); told("drop", c);
-    c = start("DELETE /A%2Fb%C3%A9%2b+c/./e//f%5Cg\\h?q=%20\xc3\xa9 HTTP/1.1\r\nhost: LOCALHOST:48123\r\nx-mine:\r\nRange:bytes=0-\r\n" END, 0, 0); if (!take("escape", 0, sizeof(room))) answer("escape", 200, "OK", 0, NULL, 0, NULL, NULL, NULL); told("escape", c);
+    c = start("DELETE /A%2Fb%C3%A9%2b+c/./e//f%5Cg\\h?q=%20\xc3\xa9 HTTP/1.1\r\nhost: LOCALHOST:" PORT "\r\nx-mine:\r\nRange:bytes=0-\r\n" END, 0, 0); if (!take("escape", 0, sizeof(room))) answer("escape", 200, "OK", 0, NULL, 0, NULL, NULL, NULL); told("escape", c);
     c = start("PUT / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n" END, 0, 0); if (!take("host_no_port", 0, sizeof(room))) answer("host_no_port", 200, "OK", 0, NULL, 0, NULL, NULL, NULL); told("host_no_port", c);
     c = start("GET / HTTP/1.1\r\nHost: localhost:1\r\n" END, 0, 0); if (!take("host_port", 0, sizeof(room))) answer("host_port", 200, "OK", 0, NULL, 0, NULL, NULL, NULL); told("host_port", c);
-    c = start("GET / HTTP/1.1\r\nHost: 127.0.0.1:48123\r\n" END, 0, 0); if (!take("host_ip", 0, sizeof(room))) answer("host_ip", 200, "OK", 0, NULL, 0, NULL, NULL, NULL); told("host_ip", c);
-    c = start("GET http://localhost:48123/abs HTTP/1.1\r\nHost: other\r\n" END, 0, 0); if (!take("absolute", 0, sizeof(room))) answer("absolute", 200, "OK", 0, NULL, 0, NULL, NULL, NULL); told("absolute", c);
+    c = start("GET / HTTP/1.1\r\nHost: 127.0.0.1:" PORT "\r\n" END, 0, 0); if (!take("host_ip", 0, sizeof(room))) answer("host_ip", 200, "OK", 0, NULL, 0, NULL, NULL, NULL); told("host_ip", c);
+    c = start("GET http://localhost:" PORT "/abs HTTP/1.1\r\nHost: other\r\n" END, 0, 0); if (!take("absolute", 0, sizeof(room))) answer("absolute", 200, "OK", 0, NULL, 0, NULL, NULL, NULL); told("absolute", c);
     c = start("BREW /pot HTTP/1.1\r\n" HOST "A : b\r\n" END, 0, 0); if (!take("own_verb", 0, sizeof(room))) answer("own_verb", 200, "OK", 0, NULL, 0, NULL, NULL, NULL); told("own_verb", c);
     c = start("GET /cancel HTTP/1.1\r\n" HOST "\r\n", 0, 0);
     if (!take("cancel", 0, sizeof(room))) { printf("cancel\t%lu\n", HttpCancelHttpRequest(queue, request->RequestId, NULL)); answer("cancel", 200, "OK", 0, "x", 0, NULL, NULL, NULL); } told("cancel", c);
@@ -267,7 +275,7 @@ static void second(void)
     bind.RequestQueueHandle = queue; HttpSetUrlGroupProperty(group, HttpServerBindingProperty, &bind, sizeof(bind)); io = CreateIoCompletionPort(queue, NULL, 0x77, 1);
     add(L"http://localhost:%d/", port, 1);
     swprintf(text, 200, L"http://localhost:%d/", port); printf("other_group\t%lu\n", HttpAddUrlToUrlGroup(other, text, 0, 0)); swprintf(text, 200, L"http://localhost:%d/none/", port); printf("no_queue\t%lu\n", HttpAddUrlToUrlGroup(other, text, 0, 0));
-    whose("no_queue", "/none/x", "localhost:48123");
+    whose("no_queue", "/none/x", "localhost:" PORT);
     for (round = 0; round < 2; round++) {
         const char *what = round ? "skip" : "plain";
         if (round) SetFileCompletionNotificationModes(queue, 3);
@@ -305,9 +313,9 @@ static void second(void)
     } told("file", c);
     /* 地址谁先谁后 */
     add(L"http://localhost:%d/p/", port, 2); add(L"http://+:%d/p/", port, 3); add(L"http://*:%d/p/", port, 4); add(L"http://127.0.0.1:%d/p/", port, 5); add(L"http://localhost:%d/p/q/", port, 6);
-    whose("all", "/p/x", "localhost:48123"); whose("all", "/P", "localhost:48123"); whose("all", "/px", "localhost:48123"); whose("all", "/p/Q/x", "localhost:48123"); whose("all", "/p/x", "127.0.0.1:48123"); whose("all", "/p/x", "example.com"); whose("all", "/z", "example.com");
-    drop(L"http://+:%d/p/", port); whose("no_plus", "/p/x", "localhost:48123"); whose("no_plus", "/p/q", "LocalHost"); whose("no_plus", "/p/x", "127.0.0.1:48123"); whose("no_plus", "/p/x", "example.com"); whose("no_plus", "/q", "127.0.0.1");
-    drop(L"http://127.0.0.1:%d/p/", port); whose("no_ip", "/p/x", "127.0.0.1:48123"); whose("no_ip", "/q", "127.0.0.1");
+    whose("all", "/p/x", "localhost:" PORT); whose("all", "/P", "localhost:" PORT); whose("all", "/px", "localhost:" PORT); whose("all", "/p/Q/x", "localhost:" PORT); whose("all", "/p/x", "127.0.0.1:" PORT); whose("all", "/p/x", "example.com"); whose("all", "/z", "example.com");
+    drop(L"http://+:%d/p/", port); whose("no_plus", "/p/x", "localhost:" PORT); whose("no_plus", "/p/q", "LocalHost"); whose("no_plus", "/p/x", "127.0.0.1:" PORT); whose("no_plus", "/p/x", "example.com"); whose("no_plus", "/q", "127.0.0.1");
+    drop(L"http://127.0.0.1:%d/p/", port); whose("no_ip", "/p/x", "127.0.0.1:" PORT); whose("no_ip", "/q", "127.0.0.1");
     /* 端口已经给普通套接字占着 */
     { struct sockaddr_in at = {AF_INET}; SOCKET s = socket(AF_INET, SOCK_STREAM, 0); at.sin_port = htons(port + 1); printf("taken\t%d %d\n", bind_(s, &at), listen(s, 5)); add(L"http://localhost:%d/", port + 1, 1); add(L"http://+:%d/", port + 1, 1); closesocket(s);
       s = socket(AF_INET, SOCK_STREAM, 0); at.sin_port = htons(port + 2); at.sin_addr.s_addr = htonl(INADDR_LOOPBACK); printf("taken\t%d %d\n", bind_(s, &at), listen(s, 5)); add(L"http://localhost:%d/", port + 2, 1); closesocket(s);
@@ -317,7 +325,7 @@ static void second(void)
     { HTTP_TIMEOUT_LIMIT_INFO times = {{1}, 10, 11, 12, 13, 14, 1000}; ULONG length = 5000, level = Http503ResponseVerbosityFull; HTTP_STATE_INFO off = {{1}, HttpEnabledStateInactive}, on = {{1}, HttpEnabledStateActive}; HTTP_ENABLED_STATE state = HttpEnabledStateInactive; HTTP_SERVER_AUTHENTICATION_INFO basic = {{1}, HTTP_AUTH_ENABLE_BASIC};
       printf("set\t%lu %lu %lu %lu", HttpSetUrlGroupProperty(group, HttpServerTimeoutsProperty, &times, sizeof(times)), HttpSetServerSessionProperty(session, HttpServerTimeoutsProperty, &times, sizeof(times)), HttpSetRequestQueueProperty(queue, HttpServerQueueLengthProperty, &length, sizeof(length), 0, NULL), HttpSetRequestQueueProperty(queue, HttpServer503VerbosityProperty, &level, sizeof(level), 0, NULL)); printf(" %lu %lu\n", HttpSetUrlGroupProperty(group, HttpServerAuthenticationProperty, &basic, sizeof(basic)), HttpSetUrlGroupProperty(group, HttpServerStateProperty, &off, 3)); basic.AuthSchemes = 0; HttpSetUrlGroupProperty(group, HttpServerAuthenticationProperty, &basic, sizeof(basic));
       printf("state\t%lu\n", HttpSetUrlGroupProperty(group, HttpServerStateProperty, &off, sizeof(off))); SELF("group_off", "GET /x HTTP/1.1\r\n" HOST END); HttpSetUrlGroupProperty(group, HttpServerStateProperty, &on, sizeof(on)); printf("state\t%lu\n", HttpSetRequestQueueProperty(queue, HttpServerStateProperty, &state, sizeof(state), 0, NULL)); SELF("queue_off", "GET /x HTTP/1.1\r\n" HOST END); state = HttpEnabledStateActive; HttpSetRequestQueueProperty(queue, HttpServerStateProperty, &state, sizeof(state), 0, NULL); }
-    { HTTP_SERVICE_CONFIG_URLACL_QUERY ask = {HttpServiceConfigQueryNext, {NULL}, 0}; got = 0; r = HttpQueryServiceConfiguration(NULL, HttpServiceConfigUrlAclInfo, &ask, sizeof(ask), NULL, 0, &got, NULL); printf("config\t%lu %lu", r, HttpFlushResponseCache(queue, L"http://localhost:48123/", 0, NULL)); back = HttpInitialize(two, HTTP_INITIALIZE_CONFIG, NULL); r = HttpQueryServiceConfiguration(NULL, HttpServiceConfigUrlAclInfo, &ask, sizeof(ask), NULL, 0, &got, NULL); printf(" %lu %lu\n", back, r); HttpTerminate(HTTP_INITIALIZE_CONFIG, NULL); }
+    { HTTP_SERVICE_CONFIG_URLACL_QUERY ask = {HttpServiceConfigQueryNext, {NULL}, 0}; got = 0; r = HttpQueryServiceConfiguration(NULL, HttpServiceConfigUrlAclInfo, &ask, sizeof(ask), NULL, 0, &got, NULL); printf("config\t%lu %lu", r, HttpFlushResponseCache(queue, L"http://localhost:" PORT_W L"/", 0, NULL)); back = HttpInitialize(two, HTTP_INITIALIZE_CONFIG, NULL); r = HttpQueryServiceConfiguration(NULL, HttpServiceConfigUrlAclInfo, &ask, sizeof(ask), NULL, 0, &got, NULL); printf(" %lu %lu\n", back, r); HttpTerminate(HTTP_INITIALIZE_CONFIG, NULL); }
     /* 关了：有名字的再开、正答到一半的、地址还登记着队列没了 */
     { HANDLE again = NULL; printf("named\t%lu", HttpCreateRequestQueue(two, L"KeainieAsk", NULL, 0, &again)); printf(" %lu", HttpCreateRequestQueue(two, L"KeainieAsk", NULL, HTTP_CREATE_REQUEST_QUEUE_FLAG_OPEN_EXISTING, &again)); if (again) printf(" %d", CloseHandle(again)); printf(" %lu\n", HttpCreateRequestQueue(two, L"KeainieNone", NULL, HTTP_CREATE_REQUEST_QUEUE_FLAG_OPEN_EXISTING, &again)); }
     c = start("GET /half HTTP/1.1\r\n" HOST "\r\n", 0, 1500); if (!get("half", HTTP_NULL_ID, sizeof(room), NULL)) answer("half", 200, "OK", HTTP_SEND_RESPONSE_FLAG_MORE_DATA, NULL, HttpHeaderContentLength, "9", NULL, NULL);
@@ -341,7 +349,7 @@ static void first(void)
 int main(int count, char **args)
 {
     WSADATA data; HTTPAPI_VERSION two = HTTPAPI_VERSION_2; WCHAR text[100];
-    if (count > 1) port = atoi(args[1]);
+    port = atoi(PORT);
     setvbuf(stdout, NULL, _IONBF, 0); WSAStartup(0x202, &data);
     printf("start\t%lu", HttpInitialize(two, HTTP_INITIALIZE_SERVER, NULL)); printf(" %lu", HttpCreateServerSession(two, &session, 0)); printf(" %lu", HttpCreateUrlGroup(session, &group, 0)); printf(" %lu\n", HttpCreateRequestQueue(two, NULL, NULL, 0, &queue));
     names();
