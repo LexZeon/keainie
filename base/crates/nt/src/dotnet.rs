@@ -156,9 +156,6 @@ pub(crate) fn narrow_text(text: &str) -> String {
     text.replace(r"\Microsoft.NET\Framework64\", r"\Microsoft.NET\Framework\")
 }
 
-/// 两个系统文件夹（64 位、32 位的），从 C: 的根算起
-pub const FOLDERS: [&str; 2] = [r"windows\Microsoft.NET\Framework64", r"windows\Microsoft.NET\Framework"];
-
 /// 真 Windows 的 `Framework64\v4.0.30319` 里有的程序集放在哪（`tools/nt-answers/dotnet.c` 列过）：WPF 那几个在 `WPF` 里，别的直接在里面；
 /// 编译的程序、安装包拿它们的完整路径当引用。Mono 自己的那些（`Mono.*`、`I18N.*`）不是它的，None
 pub fn assembly_folder(name: &str) -> Option<&'static str> {

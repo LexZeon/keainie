@@ -516,7 +516,7 @@ fn make_folders(c: &Path, folders: &[String]) -> Result<(), Error> {
 ///   链接那头是 Mac 的文件，只读。
 /// - `C:\windows\winsxs` 只读地挂运行时 dll 带的程序集清单摆成的文件夹（[`crate::side_by_side`]，`print` 是运行时的指纹）。
 /// - 运行时带着 Mono、Gecko 的，挂在借来的 dll 找它们的地方（[`crate::bundled`]），答有哪几样；
-///   有 Mono 的，`C:\windows\Microsoft.NET` 下面两个系统文件夹也摆上（[`crate::dotnet`]）。
+///   有 Mono 的，`C:\windows\Microsoft.NET` 下面两个系统文件夹也摆上（真的文件夹，[`crate::dotnet`]）。
 fn set_drives(drives: &files::Drives, system: &Path, print: Option<&str>) -> Result<Bundled, Error> {
     let base = base_folder()?;
     let c = base.join("drive_c");
@@ -537,17 +537,11 @@ fn set_drives(drives: &files::Drives, system: &Path, print: Option<&str>) -> Res
         crate::fonts::bring_from(data.join("fonts"));
         bundled = crate::bundled::mount(drives, &c, &data);
     }
-    // 有 Mono 的，把装软件时要找的 `C:\windows\Microsoft.NET\Framework{,64}` 也摆上。上一层是真的文件夹，程序往里装自己的
-    if let (Some(mono), Some(print)) = (&bundled.mono, print) {
-        let from =
-            crate::dotnet::From { mono, wide: system, narrow: &crate::runtime_registry::narrow_folder(system), print };
-        if let Some(folder) = crate::dotnet::folder(&from, &base, crate::verbose()) {
-            make_folders(&c, &[r"windows\Microsoft.NET".to_string()])?;
-            for under in base_nt::dotnet::FOLDERS {
-                let name = under.rsplit('\\').next().unwrap_or(under);
-                drives.mount_read_only(b'C', under, folder.join(name));
-            }
-        }
+    // 有 Mono 的，把装软件时要找的 `C:\windows\Microsoft.NET\Framework{,64}` 也摆上
+    if let Some(print) = print {
+        let narrow = crate::runtime_registry::narrow_folder(system);
+        let from = bundled.mono.as_ref().map(|mono| crate::dotnet::From { mono, wide: system, narrow: &narrow, print });
+        crate::dotnet::place(from.as_ref(), &base, &c, crate::verbose());
     }
     crate::fonts::place_links(&fonts, &base.join("fonts.stamp"));
     drives.guard_links(b'C', r"windows\Fonts", fonts);

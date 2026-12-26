@@ -173,6 +173,8 @@ anycpu.c	anycpu/windows-2025.tsv	48	-
 anycpu.c	anycpu32/windows-2025.tsv	50	-m32
 dotnet.c	dotnet/windows-2025.tsv	123	-ladvapi32
 dotnet.c	dotnet32/windows-2025.tsv	123	-m32 -ladvapi32
+framework.c	framework/windows-2025.tsv	86	-ladvapi32
+framework.c	framework32/windows-2025.tsv	86	-m32 -ladvapi32
 mshtml.c	mshtml/windows-2025.tsv	10	-lole32 -loleaut32 -luuid -luser32
 mshtml.c	mshtml32/windows-2025.tsv	10	-m32 -lole32 -loleaut32 -luuid -luser32
 again.c	again/windows-2025.tsv	51	-luser32

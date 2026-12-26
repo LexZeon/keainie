@@ -1159,6 +1159,12 @@ impl Found {
         Found { folder: found.folder || folder, ..found }
     }
 
+    /// 不给改、不给删：只读挂着的、Fonts 里指着 Mac 字体的（[`Found::read_only`]），系统自己摆在 C: 盘里的（[`crate::dotnet`]）
+    fn is_kept(&self) -> bool {
+        let (dev, ino) = self.metadata.file();
+        self.read_only || crate::dotnet::is_placed(&self.path, dev, ino)
+    }
+
     /// 在哪，碰 Mac 的时候照它
     fn spot(&self) -> nolinks::Spot<'_> {
         let folder = self.within.as_ref().map_or(libc::AT_FDCWD, |within| within.as_raw_fd());
@@ -1756,7 +1762,7 @@ pub fn open_existing(
     use base_nt::file::Want;
     // 挂上的只读文件夹里不给改（ADR 0164）。和「要文件给的是文件夹」谁先没问过
     let changes = how.access & CHANGES != 0 || empty || remove;
-    if how.access == 0 || (found.read_only && changes) {
+    if how.access == 0 || changes && found.is_kept() {
         return Err(Status::ACCESS_DENIED);
     }
     let folder = found.folder;
@@ -2194,7 +2200,7 @@ pub fn rename(drives: &Drives, file: &File<MacFile>, to: Place, last: &[u16], ho
             Place::Found(found) => {
                 let read_only = !found.folder && found.metadata.mode() & 0o222 == 0 && !how.ignore_read_only;
                 let mounted = || drives.holds_a_mount(found.metadata.file());
-                if found.read_only || found.folder && mounted() {
+                if found.is_kept() || found.folder && mounted() {
                     return Err(Status::ACCESS_DENIED);
                 }
                 if how.posix {
@@ -2339,7 +2345,7 @@ pub fn link(file: &File<MacFile>, to: Place, how: LinkHow) -> Result<(), Status>
                 if how.posix && found.folder {
                     return Err(Status::FILE_IS_A_DIRECTORY);
                 }
-                if found.folder || found.read_only || read_only && !how.ignore_read_only {
+                if found.folder || found.is_kept() || read_only && !how.ignore_read_only {
                     return Err(Status::ACCESS_DENIED);
                 }
                 let steady = names::steady(mac.raw(), id.0);

@@ -6,10 +6,14 @@
 //!
 //! - 一个运行时摆一次：放在底座文件夹的 `winsxs/<指纹>`（指纹见 [`crate::runtime_registry::fingerprint`]，运行时换了就换一个），
 //!   先摆在旁边再换名字，几个进程一起摆也不会看到摆了一半的。
+//! - 用着的那一份锁着（旁边的 `<指纹>.lock`，`man 2 flock` 的共享锁），进程结束 Mac 自己放开。换了运行时，以前的那一份没人锁着才收走
+//!   （[`sweep`]）：一份十几 MB，不收的话换一次多一份。
 //! - dll 先试硬链接（不占地方），不在同一个卷上就复制（APFS 上复制是克隆）。
 //! - 64 位的（处理器 `amd64`）和 32 位的（`x86`，运行时里有 `i386-windows` 才有）摆在同一个文件夹里，和真 Windows 一样：
 //!   文件夹的名字以处理器开头，不会撞。
 
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use base_nt::side_by_side;
@@ -30,6 +34,8 @@ pub fn folder(system: &Path, print: &str, base: &Path, verbose: bool) -> Option<
     }
     let home = base.join("winsxs");
     let done = home.join(format!("{hash:016x}"));
+    claim(&done);
+    sweep_beside(&home, &done);
     if done.is_dir() {
         return Some(done);
     }
@@ -58,6 +64,81 @@ pub fn folder(system: &Path, print: &str, base: &Path, verbose: bool) -> Option<
                 eprintln!("底座：winsxs 没摆成（{}）：{e}", building.display());
             }
             None
+        }
+    }
+}
+
+/// 说这个进程用着 `done`，直到结束。正有人在收它的等他收完，再摆一份新的
+fn claim(done: &Path) {
+    if done.parent().is_none_or(|home| std::fs::create_dir_all(home).is_err()) {
+        return;
+    }
+    for _ in 0..8 {
+        let Ok(lock) = lock(done, libc::LOCK_SH) else { return };
+        // 收的人连锁一起删：锁着的已经不是那里那一个，再来
+        if still_there(&lock, done) {
+            // 开着就锁着
+            std::mem::forget(lock);
+            return;
+        }
+    }
+}
+
+fn lock(done: &Path, how: libc::c_int) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    let lock = options.read(true).write(true).create(true).truncate(false).open(done.with_extension("lock"))?;
+    // 安全：只锁自己打开的文件
+    while unsafe { libc::flock(lock.as_raw_fd(), how) } != 0 {
+        let error = std::io::Error::last_os_error();
+        if error.kind() != std::io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+    Ok(lock)
+}
+
+fn still_there(lock: &std::fs::File, done: &Path) -> bool {
+    let there = std::fs::metadata(done.with_extension("lock"));
+    there.is_ok_and(|there| lock.metadata().is_ok_and(|own| (own.dev(), own.ino()) == (there.dev(), there.ino())))
+}
+
+/// `home` 里除了 `ours` 还有别的，在旁边的线程里收，不耽误开门
+fn sweep_beside(home: &Path, ours: &Path) {
+    let old = left_over(home, ours);
+    if !old.is_empty() {
+        let _ = std::thread::Builder::new().name("keainie-winsxs".into()).spawn(move || sweep(&old));
+    }
+}
+
+/// 以前的运行时的，和摆到一半、收到一半停下的（一个小时没人动过）
+fn left_over(home: &Path, ours: &Path) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(home).into_iter().flatten().filter_map(Result::ok);
+    let all = entries.map(|entry| entry.path()).filter(|path| path != ours);
+    all.filter(|path| match path.extension().and_then(|tail| tail.to_str()) {
+        None => true,
+        Some("tmp") => {
+            let changed = std::fs::symlink_metadata(path).and_then(|own| own.modified()).ok();
+            changed.and_then(|at| at.elapsed().ok()).is_some_and(|ago| ago.as_secs() > 3600)
+        }
+        _ => false,
+    })
+    .collect()
+}
+
+/// 收走没人用着的；正用着的留到下一回
+fn sweep(old: &[PathBuf]) {
+    for path in old {
+        if path.extension().is_some() {
+            let _ = std::fs::remove_dir_all(path);
+            continue;
+        }
+        let Ok(lock) = lock(path, libc::LOCK_EX | libc::LOCK_NB) else { continue };
+        // 先换名字再删：删到一半停了，也没人会当它是摆好的
+        let away = path.with_extension(format!("{}.tmp", std::process::id()));
+        if still_there(&lock, path) && std::fs::rename(path, &away).is_ok() {
+            let _ = std::fs::remove_file(path.with_extension("lock"));
+            drop(lock);
+            let _ = std::fs::remove_dir_all(&away);
         }
     }
 }
@@ -179,6 +260,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         folder
+    }
+
+    /// 以前的运行时那一份：有人用着的不动，没人用的收走；自己这一份、刚停下的不动
+    #[test]
+    fn what_an_old_runtime_left_is_swept_when_nobody_uses_it() {
+        let home = scratch("sweep");
+        for name in ["old", "used", "ours", "new.1.tmp"] {
+            std::fs::create_dir_all(home.join(name).join("manifests")).unwrap();
+        }
+        // 这个进程用着两份
+        claim(&home.join("used"));
+        claim(&home.join("ours"));
+        let ours = home.join("ours");
+        let mut left = left_over(&home, &ours);
+        left.sort();
+        assert_eq!(left, [home.join("old"), home.join("used")]);
+        sweep(&left);
+        assert!(!home.join("old").exists() && !home.join("old.lock").exists());
+        assert!(home.join("used/manifests").exists() && ours.join("manifests").exists());
+        assert_eq!(left_over(&home, &ours), [home.join("used")]);
+        // 收走以后又要用它：能再说一次、再摆
+        claim(&home.join("old"));
+        assert!(lock(&home.join("old"), libc::LOCK_EX | libc::LOCK_NB).is_err());
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     /// 运行时的 comctl32_v6.dll 摆成 `winsxs\amd64_microsoft.windows.common-controls_…\comctl32.dll` 和它的清单；
