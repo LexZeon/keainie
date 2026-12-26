@@ -39,6 +39,24 @@ pub(super) fn fresh() -> Loan {
     (u64::from(std::process::id()) << 32 | since, NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
+/// 起一个没用过的，压成一个数：没有固定文件号的盘上当文件的号（[`super::names`] 的规矩 7），两个进程起的也不能一样，
+/// 一样的话那边删它的文件，这边的跟着没了。进程号、起头的时候、第几个要一层层打散，直接异或不行：同一秒起头、
+/// 进程号挨着的两个进程（一个开另一个就是这样），这边第几个和那边第几个几乎个个都撞
+pub(super) fn fresh_number() -> u64 {
+    number_for(fresh())
+}
+
+fn number_for((process, nth): Loan) -> u64 {
+    // splitmix64（公开的算法）：一对一，同一个进程起的一定不同
+    let spread = |x: u64| {
+        let x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let x = (x ^ x >> 30).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        let x = (x ^ x >> 27).wrapping_mul(0x94D0_49BB_1331_11EB);
+        x ^ x >> 31
+    };
+    spread(spread(process) ^ nth)
+}
+
 /// 这个进程拿着的，各有几个打开
 static LENT: Mutex<BTreeMap<Loan, usize>> = Mutex::new(BTreeMap::new());
 
@@ -103,6 +121,18 @@ mod tests {
     use super::super::tests::opened_to_go;
     use super::super::*;
     use std::path::{Path, PathBuf};
+
+    /// 同一秒起头、进程号挨着的几个进程，各起几千个号，没有一个一样的
+    #[test]
+    fn processes_never_make_the_same_number() {
+        let mut all = std::collections::BTreeSet::new();
+        for process in [28104, 28105, 28106, 28112, 28360, 90001] {
+            for since in [1_798_256_000, 1_798_256_001] {
+                assert!((1..4000).all(|nth| all.insert(super::number_for((process << 32 | since, nth)))), "{process}");
+            }
+        }
+        assert_ne!(super::fresh_number(), super::fresh_number());
+    }
 
     /// 自己的文件夹里一个带 FILE_DELETE_ON_CLOSE 开着的文件
     fn leaving(test: &str) -> (PathBuf, File<MacFile>) {

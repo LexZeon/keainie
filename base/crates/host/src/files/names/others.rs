@@ -426,8 +426,7 @@ impl Table {
     /// 算出来是 `stood` 的地方，以后来的是别的文件
     fn vacate(&self, id: Id, stood: Option<u64>) {
         let Some((shared, stood)) = shared().zip(stood) else { return };
-        let fresh = lent::fresh();
-        shared.place_set(id.0, stood, crate::shared::mix(fresh));
+        shared.place_set(id.0, stood, lent::fresh_number());
     }
 }
 
