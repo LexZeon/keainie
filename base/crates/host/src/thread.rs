@@ -78,24 +78,31 @@ const _: () = assert!(PENDING + 8 <= BLOCK_SIZE);
 static NEVER: u8 = 0;
 
 /// gs 里要换的几格在哪：[`Slots`] 照这个次序
-const SLOTS: [usize; 6] = [SELF, TLS_POINTER, PEB, STACK_BASE, STACK_LIMIT, FIBER_DATA];
+///
+/// 进程号、线程号也在里面：Qt 6 的 `QThread::currentThreadId` 展开成直接取 `gs:0x48`（qtbase 的 qthread.h）。那一格在 Mac 上是
+/// libdispatch 放信号量的，几条线程读到同一个数，从别的线程发来的信号就当场叫、不排队，界面和工作线程一起改同一样东西
+const SLOTS: [usize; 8] = [SELF, TLS_POINTER, PEB, CLIENT_ID, CLIENT_ID + 8, STACK_BASE, STACK_LIMIT, FIBER_DATA];
 /// 从这一格起，程序会直接往 gs 里写（自己换栈、换纤程的），出来时要抄回 TEB
-const WRITTEN: usize = 3;
+const WRITTEN: usize = 5;
 type Slots = [usize; SLOTS.len()];
 
 /// 安全：只能在自己的线程上用；写进去以后、恢复以前，不能让 macOS 用到这几格：0x60（localtime、线程退出）、0x08（errno）、
-/// 0x10（Mach 调用的回信端口）、0x20（线程的优先档）。
+/// 0x10（Mach 调用的回信端口）、0x20（线程的优先档）、0x40（Mach 的专用回信端口）、0x48（libdispatch 的信号量），
+/// 各是什么照 apple-oss-distributions 的 libsyscall/os/tsd.h。
 unsafe fn write_slots(values: Slots) {
     unsafe {
         asm!(
             "mov qword ptr gs:[0x30], {}",
             "mov qword ptr gs:[0x58], {}",
             "mov qword ptr gs:[0x60], {}",
+            "mov qword ptr gs:[0x40], {}",
+            "mov qword ptr gs:[0x48], {}",
             "mov qword ptr gs:[0x08], {}",
             "mov qword ptr gs:[0x10], {}",
             "mov qword ptr gs:[0x20], {}",
             in(reg) values[0], in(reg) values[1], in(reg) values[2],
             in(reg) values[3], in(reg) values[4], in(reg) values[5],
+            in(reg) values[6], in(reg) values[7],
             options(nostack, preserves_flags)
         );
     }
@@ -487,21 +494,23 @@ fn gs_base() -> u64 {
 }
 
 fn read_slots() -> Slots {
-    let (a, b, c, d, e, f);
+    let (a, b, c, d, e, f, g, h);
     // 安全：gs 总是指着本线程的数据，只读
     unsafe {
         asm!(
             "mov {}, qword ptr gs:[0x30]",
             "mov {}, qword ptr gs:[0x58]",
             "mov {}, qword ptr gs:[0x60]",
+            "mov {}, qword ptr gs:[0x40]",
+            "mov {}, qword ptr gs:[0x48]",
             "mov {}, qword ptr gs:[0x08]",
             "mov {}, qword ptr gs:[0x10]",
             "mov {}, qword ptr gs:[0x20]",
-            out(reg) a, out(reg) b, out(reg) c, out(reg) d, out(reg) e, out(reg) f,
+            out(reg) a, out(reg) b, out(reg) c, out(reg) d, out(reg) e, out(reg) f, out(reg) g, out(reg) h,
             options(nostack, preserves_flags, readonly)
         );
     }
-    [a, b, c, d, e, f]
+    [a, b, c, d, e, f, g, h]
 }
 
 /// 一个 Windows 进程共用的东西：PEB、启动参数（见 [`crate::blocks`]），和回答系统调用的函数。
