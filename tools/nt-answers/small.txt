@@ -222,3 +222,4 @@ wgl.c	wgl.windows-2025.txt	51	-lopengl32 -lgdi32 -luser32
 wgl.c	small32/wgl.windows-2025.txt	51	-m32 -lopengl32 -lgdi32 -luser32
 zerobits.c	zerobits/windows-2025.tsv	244	-lntdll
 zerobits.c	zerobits/windows-2025.tsv	175	-m32 -lntdll
+notconn.c	notconn/windows-2025.tsv	77	-lws2_32
