@@ -1,0 +1,16 @@
+late 0 touch 0 owner 0 busy 0: before main, order bw, front box
+late 0 touch 1 owner 0 busy 0: before main, order wb, front main
+late 0 touch 0 owner 1 busy 0: before main, order bw, front box
+late 0 touch 1 owner 1 busy 0: before main, order bw, front box
+late 0 touch 0 owner 0 busy 1: before main, order bw, front box
+late 0 touch 1 owner 0 busy 1: before main, order wb, front main
+late 0 touch 0 owner 1 busy 1: before main, order bw, front box
+late 0 touch 1 owner 1 busy 1: before main, order bw, front box
+late 1 touch 0 owner 0 busy 0: before main, order bw, front box
+late 1 touch 1 owner 0 busy 0: before main, order bw, front box
+late 1 touch 0 owner 1 busy 0: before main, order bw, front box
+late 1 touch 1 owner 1 busy 0: before main, order bw, front box
+late 1 touch 0 owner 0 busy 1: before main, order bw, front box
+late 1 touch 1 owner 0 busy 1: before main, order bw, front box
+late 1 touch 0 owner 1 busy 1: before main, order bw, front box
+late 1 touch 1 owner 1 busy 1: before main, order bw, front box
