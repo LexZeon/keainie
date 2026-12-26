@@ -2,6 +2,7 @@
  * 停一个环境时程序遇到什么（ADR 0320，leave.sh 跑它）。第一个参数：
  * - save <文件>：有窗口。问它时答应，说结束时花 0.3 秒把经过写进 <文件>，像存盘；它开着一个没有窗口的帮手，写的时候帮手要还在；
  * - slow <文件>：有窗口。说结束时花 8 秒一行行写 <文件>，不取消息；写完最后一行是 DONE；
+ * - busy <文件>：同上，一边写一边还取消息；
  * - hide <文件> <end|close|main> <秒>：同上，花这么多秒，写以前先把窗口藏起来（很多程序这样退）。在 WM_ENDSESSION、WM_CLOSE
  *   里写，或者窗口都没了、离开消息循环以后写；
  * - refuse：有窗口，问它时不答应；说了结束，经过写进 refused.txt；
@@ -21,8 +22,9 @@
 #include <string.h>
 static const char *file;
 static HANDLE helper;
-/* slow：花几秒写文件；when：在哪条消息里写，0 是离开消息循环以后；hides：写以前先把窗口藏起来 */
-static int slow, hides;
+/* slow：花几秒写文件；when：在哪条消息里写，0 是离开消息循环以后；hides：写以前先把窗口藏起来；
+   pumps：写着的时候还取消息 */
+static int slow, hides, pumps;
 static UINT when = WM_ENDSESSION;
 static char seen[200], answer[MAX_PATH];
 /* 替用户点：框开着、有人写了答案，才点 */
@@ -52,10 +54,13 @@ static int raise_it(const char *how, const char *what)
 }
 static void write_slowly(HWND h)
 {
-    int i; FILE *f;
+    int i; FILE *f; MSG m;
     if (hides) ShowWindow(h, SW_HIDE);
     f = fopen(file, "w");
-    for (i = 0; f && i < slow * 10; i++) { fprintf(f, "line %d\n", i); fflush(f); Sleep(100); }
+    for (i = 0; f && i < slow * 10; i++) {
+        fprintf(f, "line %d\n", i); fflush(f); Sleep(100);
+        while (pumps && PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageA(&m);
+    }
     if (f) { fprintf(f, "DONE\n"); fclose(f); }
 }
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
@@ -109,7 +114,7 @@ int main(int argc, char **argv)
     hidden = !strcmp(argv[argc - 1], "hidden"); two = !strcmp(argv[argc - 1], "two");
     if (!strcmp(argv[1], "quiet")) { printf("ready\n"); fflush(stdout); Sleep(INFINITE); return 1; }
     if (argc > 2 && !strcmp(argv[1], "ask")) { file = argv[2]; snprintf(answer, sizeof answer, "%s.answer", file); CreateThread(NULL, 0, hand, NULL, 0, NULL); }
-    else if (argc > 2 && !strcmp(argv[1], "slow")) { file = argv[2]; slow = 8; }
+    else if (argc > 2 && (!strcmp(argv[1], "slow") || !strcmp(argv[1], "busy"))) { file = argv[2]; slow = 8; pumps = *argv[1] == 'b'; }
     else if (argc > 4 && !strcmp(argv[1], "hide")) {
         file = argv[2]; hides = 1; slow = atoi(argv[4]); when = !strcmp(argv[3], "end") ? WM_ENDSESSION : !strcmp(argv[3], "close") ? WM_CLOSE : 0;
     }

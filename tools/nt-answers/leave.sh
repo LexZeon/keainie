@@ -178,6 +178,12 @@ for how in quit logout; do
     of "$one" --wait 20; check "$how 的，存 8 秒也等它存完" "0|DONE" "$?|$(tail -1 "$one/drive_c/leave/late.txt" | tr -d '\r')"
 done
 
+# 注销时窗口藏着的也一样
+rm -f "$one/drive_c/leave/late.txt" "$stage/in"
+KEAINIE_BASE_STAGE=$stage open "$one" slow 'C:\leave\late.txt' hidden
+sleep 0.5; echo logout >> "$stage/in"
+of "$one" --wait 20; check "注销，藏着窗口存 8 秒也等它存完" "0|DONE" "$?|$(tail -1 "$one/drive_c/leave/late.txt" | tr -d '\r')"
+
 # 用户刚按了 Cmd-Q，它先藏了窗口、或者窗口都关了，再存盘 4 秒：这时停环境，等它自己存完走，不再问一遍，也不拦腰结束
 for how in end close main; do
     for given in '' 30; do
@@ -235,6 +241,20 @@ of "$one" --stop 30; check "接着强行结束：也等它存完" "0|DONE" "$?|$
 rm -f "$one/drive_c/leave/late.txt"
 open "$one" slow 'C:\leave\late.txt' hidden
 of "$one" --stop 30; check "一上来就说 30 秒的：也等它存完" "0|DONE" "$?|$(tail -1 "$one/drive_c/leave/late.txt" | tr -d '\r')"
+
+# 一边存一边还取消息的，没有框可答，5 秒没做完也说得出是谁
+rm -f "$one/drive_c/leave/late.txt"
+open "$one" busy 'C:\leave\late.txt' hidden; saver=$pid
+patient; now=$(tail -1 "$one/drive_c/leave/late.txt" | tr -d '\r')
+of "$one" --wait 20
+check "藏着窗口、取着消息在存盘的：说得出是谁，它存完了自己走" "2|silent $saver leave.exe|line|DONE" "$(cat "$work/stopped")|$(tr '\t' ' ' < "$work/left")|${now% *}|$(tail -1 "$one/drive_c/leave/late.txt" | tr -d '\r')"
+# 藏着窗口的两个：一个 5 秒没做完，一个弹着框。等用户答完了再说，只说还在的那个
+rm -f "$one"/drive_c/leave/{words,late}.txt
+open "$one" ask 'C:\leave\words.txt' hidden; open "$one" busy 'C:\leave\late.txt' hidden; saver=$pid
+patient & waiter=$!
+sleep 6.5; before=$(cat "$work/stopped" 2>/dev/null); echo 6 > "$one/drive_c/leave/words.txt.answer"; wait $waiter
+check "一个没做完、一个在问用户：答完了才说没做完的那个" "|2|silent $saver leave.exe|words" "$before|$(cat "$work/stopped")|$(tr '\t' ' ' < "$work/left")|$(tr -d '\r' < "$one/drive_c/leave/words.txt")"
+of "$one" --wait 20
 
 # 不理人的：窗口的线程不取消息的、整个停住了的。都不动它；停住的后来醒了，也不自己走
 rm -f "$one"/{quiet,hang,save}.out "$one/drive_c/leave/saved.txt"
