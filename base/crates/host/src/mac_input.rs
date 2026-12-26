@@ -250,6 +250,7 @@ mod tests {
         keys.set(b'N', true);
         assert!(!press(N, false).is_a_new_press(&keys), "按住不放重复来的");
         assert!(!press(N, true).is_a_new_press(&keys));
+        assert!(!press(0x00, true).is_a_new_press(&keys), "在别的程序里按下、到这里才松开的");
         assert!(press(0x00, false).is_a_new_press(&keys), "按着 N 又按 A");
         // 左右 Shift、Control、Option、Command，Caps Lock
         for code in [0x38, 0x3C, 0x3B, 0x3E, 0x3A, 0x3D, 0x37, 0x36, CAPS_LOCK] {
