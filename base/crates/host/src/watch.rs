@@ -428,9 +428,10 @@ impl Shared {
             before.mark = Some(mark);
         }
         state.place = place;
-        for (name, here, folder) in names.map(|names| state.watcher.differs(names)).unwrap_or_default() {
-            let flags = if here { CREATED | MODIFIED } else { REMOVED } | if folder { IS_FOLDER } else { 0 };
-            let one = look(&to.join(String::from_utf16_lossy(&name)), name, flags);
+        for (name, gone, folder) in names.map(|names| state.watcher.differs(names)).unwrap_or_default() {
+            let flags = gone.map_or(CREATED | MODIFIED, |_| REMOVED) | if folder { IS_FOLDER } else { 0 };
+            // 不在了的记着是几号：Mac 晚说的「建过它」才认得出是老事，不当成又来了
+            let one = Happened { file: gone, ..look(&to.join(String::from_utf16_lossy(&name)), name, flags) };
             state.held.push((u64::MAX, one));
         }
         state.sort_out();
@@ -639,13 +640,26 @@ mod tests {
     use super::*;
     use base_nt::completion::{Packet, Port};
 
-    /// 等到 `watch` 攒够 `want` 里写的（「号:名字」），或者 3 秒
+    /// 该来的最多等这么久，来了就不等。文件通知是整台机器共用的一个系统服务（fseventsd），别的程序成万回地搬文件的时候，
+    /// 它自己就晚：不经底座直接听，量到过晚 16.7 秒
+    const COMES: Duration = Duration::from_secs(120);
+
+    /// 等到 `watch` 攒够 `want` 里写的（「号:名字」），或者 [`COMES`]
     fn until(watch: &Watch, want: &[&str]) -> Vec<String> {
-        let (end, mut got) = (Instant::now() + Duration::from_secs(3), Vec::new());
+        until_lost(watch, want).expect("说漏了")
+    }
+
+    /// 同上，说漏了的答 None。刚起的流，系统忙的时候头几秒的事会一件都不说，连记号也没有（不经底座直接听也这样，
+    /// [`Shared::tidy`]）：底座管不了，可是一定要明说漏了，程序好自己从头看。一次起几十条流的测试碰得上
+    fn until_lost(watch: &Watch, want: &[&str]) -> Option<Vec<String>> {
+        let (end, mut got) = (Instant::now() + COMES, Vec::new());
         while got.len() < want.len() && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(10));
             let taken = watch.shared.lock().watcher.take(1 << 16);
             if let Some(taken) = taken {
+                if taken.status == Status::NOTIFY_ENUM_DIR {
+                    return None;
+                }
                 assert_eq!(taken.status, Status::SUCCESS);
                 let mut at = 0;
                 loop {
@@ -665,7 +679,7 @@ mod tests {
                 }
             }
         }
-        got
+        Some(got)
     }
 
     /// 带着没做完的请求关掉：每一笔都回到端口，次序是要的次序，0x10B、0 字节（真 Windows 的 closeport.c：watch_two_close）
@@ -705,7 +719,7 @@ mod tests {
     /// 真的 Mac 文件夹：建、写、改名、删、子文件夹里的，都说得对；开始盯以前就有的不说
     #[test]
     fn a_real_folder_tells_what_changed() {
-        let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let _alone = alone();
         let root = std::env::temp_dir().join(format!("keainie-watch-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("inner")).unwrap();
@@ -735,7 +749,7 @@ mod tests {
     /// 只盯建立时间、只盯看过的时间（tools/nt-answers/firefox/watchtime.c）：真的设一回，要那一种的听得到，要另一种的听不到
     #[test]
     fn a_real_folder_tells_which_time_was_set() {
-        let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let _alone = alone();
         let root = std::env::temp_dir().join(format!("keainie-watch-times-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
@@ -771,9 +785,43 @@ mod tests {
     /// 真听 FSEvents 的一个一个来：有的会占满流、堵住队列
     static ALONE: Mutex<()> = Mutex::new(());
 
+    /// 轮到自己，并且系统这会儿说事不晚：晚的时候「没有多说」考不出来，刚做完的说不定过一会儿才说。
+    /// 一秒改几千个名字的程序在跑，量到过晚 95 秒。十分钟还没缓过来的照样考
+    fn alone() -> MutexGuard<'static, ()> {
+        let alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let since = Instant::now();
+        while !is_prompt() && since.elapsed() < Duration::from_secs(600) {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        assert!(wait_for(|| streams::count() == 0), "{} 条流", streams::count());
+        if since.elapsed() > Duration::from_secs(5) {
+            eprintln!("系统的文件通知晚，等了 {:.0?}", since.elapsed());
+        }
+        alone
+    }
+
+    /// 刚写的一个文件，系统马上就说
+    fn is_prompt() -> bool {
+        let root =
+            std::env::temp_dir().canonicalize().unwrap().join(format!("keainie-watch-calm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let watch = Watch::start(root.clone(), (0, 9), 0x1, false, 1 << 16).unwrap();
+        let tells = |name: &str| {
+            let written = Instant::now();
+            std::fs::write(root.join(name), "").unwrap();
+            until_lost(&watch, &["1"]).is_some_and(|got| got == [format!("1:{name}")]).then(|| written.elapsed())
+        };
+        // 头一个要连流一起起来，第二个才算数
+        let prompt = tells("a").and_then(|_| tells("b")).is_some_and(|late| late < Duration::from_millis(300));
+        drop(watch);
+        let _ = std::fs::remove_dir_all(&root);
+        prompt
+    }
+
     impl Folder {
         fn new(name: &str) -> Folder {
-            let alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+            let alone = alone();
             let root = std::env::temp_dir().join(format!("keainie-watch-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
             std::fs::create_dir_all(root.join("in")).unwrap();
@@ -910,22 +958,20 @@ mod tests {
         }
         assert!(!watch.shared.lock().gone);
         std::fs::remove_dir_all(folder.at("other")).unwrap();
-        let end = Instant::now() + Duration::from_secs(3);
-        while !watch.shared.lock().gone && Instant::now() < end {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert!(watch.shared.lock().gone);
+        assert!(wait_for(|| watch.shared.lock().gone));
     }
 
     /// 搬了家、队列还没顾上跟过去的时候出的事：新地方那时没人听，把这一层再列一遍找出来
     #[test]
     fn what_happens_during_the_move_is_found() {
+        use std::os::unix::fs::MetadataExt;
         unsafe extern "C" fn busy(_: *mut c_void) {
             std::thread::sleep(Duration::from_millis(400));
         }
         let folder = Folder::new("during");
         folder.write("in/old");
         folder.write("in/kept");
+        let old = std::fs::metadata(folder.at("in/old")).unwrap().ino();
         let watch = folder.watch("in");
         assert_eq!(rest(&watch), Vec::<String>::new());
         streams::on_queue(busy, 0);
@@ -934,6 +980,12 @@ mod tests {
         folder.delete("out/old");
         assert_eq!(until(&watch, &["2", "1", "3"]), ["2:old", "1:new", "3:new"]);
         assert_eq!(rest(&watch), Vec::<String>::new());
+        // 刚说过没了的，Mac 晚一步才说它建过、又没了：不是又来了一回
+        let stream = watch.shared.lock().stream;
+        for flags in [CREATED | MODIFIED, CREATED | MODIFIED | REMOVED] {
+            watch.shared.heard(stream, vec![Said::Name("old".into(), flags, u64::MAX, Some(old))]);
+            assert_eq!(rest_now(&watch), Vec::<String>::new());
+        }
     }
 
     /// 搬了家、还没跟过去的时候才听到搬以前的事：文件还在，不能说成删了又建（Window/watch_moved）
@@ -1026,7 +1078,7 @@ mod tests {
         folder.rename("t", &away("t"));
         folder.delete(&away("t"));
         // 中间有没有「改了」、分几批说，看 Mac 那一刻看见了什么
-        let (end, mut got) = (Instant::now() + Duration::from_secs(3), Vec::new());
+        let (end, mut got) = (Instant::now() + COMES, Vec::new());
         while got.last().is_none_or(|last| last != "2:t") && Instant::now() < end {
             got.extend(until(&watch, &["一批"]));
         }
@@ -1078,8 +1130,12 @@ mod tests {
         ["in/a0", "two/a0", "in/log", "in/go"].iter().for_each(|name| folder.write(name));
         let watch = folder.watch("");
         assert_eq!(rest(&watch), Vec::<String>::new());
-        let since = Instant::now();
+        // 从 Mac 说出来的那一刻算起
+        let slow = streams::slow::begin();
         std::fs::rename(folder.at("in/go"), &out).unwrap();
+        assert!(wait_for(|| streams::slow::has(&folder.at("in/go"), RENAMED)));
+        let since = Instant::now();
+        drop(slow);
         assert_eq!(until(&watch, &["2"]), ["2:in\\go"]);
         assert!(since.elapsed() < Duration::from_millis(300), "{:?}", since.elapsed());
         std::fs::remove_file(&out).unwrap();
@@ -1181,27 +1237,38 @@ mod tests {
             want.sort();
             want
         };
-        let got = std::cell::RefCell::new(vec![Vec::new(); all.len()]);
+        // 听到的、说没说漏了
+        let got = std::cell::RefCell::new(vec![(Vec::new(), false); all.len()]);
         let hear = || {
-            for (watch, got) in all.iter().zip(got.borrow_mut().iter_mut()) {
-                got.extend(rest_now(watch));
+            for (watch, (got, lost)) in all.iter().zip(got.borrow_mut().iter_mut()) {
+                while watch.shared.lock().watcher.is_ready() {
+                    match until_lost(watch, &["一批"]) {
+                        Some(said) => got.extend(said),
+                        None => *lost = true,
+                    }
+                }
                 got.dedup();
             }
         };
         wait_for(|| {
             hear();
-            got.borrow().iter().enumerate().all(|(i, got)| got.len() >= want(i).len())
+            got.borrow().iter().enumerate().all(|(i, (got, lost))| *lost || got.len() >= want(i).len())
         });
         // 多说的也要抓到
         std::thread::sleep(Duration::from_millis(500));
         hear();
-        let mut wrong = Vec::new();
-        for (i, mut got) in got.into_inner().into_iter().enumerate() {
+        let (mut wrong, mut all_lost) = (Vec::new(), 0);
+        for (i, (mut got, lost)) in got.into_inner().into_iter().enumerate() {
             got.sort();
-            if want(i) != got {
+            // 明说漏了的可以少，不能多
+            let mut more = got.clone();
+            want(i).iter().for_each(|one| drop(more.iter().position(|had| had == one).map(|at| more.remove(at))));
+            if if lost { !more.is_empty() } else { want(i) != got } {
                 wrong.push((i, got));
             }
+            all_lost += usize::from(lost);
         }
+        assert!(all_lost < 20, "{all_lost} 个说漏了");
         assert!(wrong.is_empty(), "{} 个不对：{:?}", wrong.len(), &wrong[..wrong.len().min(5)]);
         drop(all);
     }
@@ -1238,9 +1305,9 @@ mod tests {
         assert_eq!(silent(), 0);
     }
 
-    /// 等 `done`，最多 30 秒：电脑忙的时候 Mac 说事晚好几秒。答等到了没有
+    /// 等 `done`，最多 [`COMES`]。答等到了没有
     fn wait_for(done: impl Fn() -> bool) -> bool {
-        let end = Instant::now() + Duration::from_secs(30);
+        let end = Instant::now() + COMES;
         while Instant::now() < end {
             if done() {
                 return true;
@@ -1271,9 +1338,14 @@ mod tests {
         std::thread::sleep(Duration::from_millis(2700));
         assert!(all.iter().all(|watch| !watch.shared.lock().watcher.is_ready()));
         drop(slow);
+        let mut lost = 0;
         for (i, watch) in all.iter().enumerate() {
-            assert_eq!(until(watch, &["1", "3"]), ["1:first", "3:first"], "第 {i} 个");
+            match until_lost(watch, &["1", "3"]) {
+                Some(got) => assert_eq!(got, ["1:first", "3:first"], "第 {i} 个"),
+                None => lost += 1,
+            }
         }
+        assert!(lost < 4, "{lost} 个说漏了");
         assert!(wait_for(|| streams::count() <= 2), "{} 条流", streams::count());
     }
 

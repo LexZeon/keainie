@@ -51,10 +51,10 @@ const OVER: &str = "over";
 /// 隔多久收拾一次（[`tidy`]）
 const TIDY_EVERY: Duration = Duration::from_millis(500);
 /// 记号最多等这么久，再不来就当漏了，叫程序自己从头看。平常十几毫秒，忙的时候几秒，fseventsd 忙不过来时量到过三十几秒；
-/// 一条流照编号的次序说，等的时候听到的都攒着，不会漏，只是晚一点说
-pub(super) const LATE: Duration = Duration::from_secs(30);
+/// 一条流照编号的次序说，等的时候听到的都攒着，不会漏，只是晚一点说。测试里多等一倍，机器忙也少碰上
+pub(super) const LATE: Duration = Duration::from_secs(if cfg!(test) { 60 } else { 30 });
 /// 还一个记号都没听到过的进程，说不定放记号的地方 Mac 根本不说：头一个只等这么久
-const FIRST_LATE: Duration = Duration::from_secs(5);
+const FIRST_LATE: Duration = Duration::from_secs(if cfg!(test) { 60 } else { 5 });
 /// 这个进程听到过记号
 static MARKS_COME: AtomicBool = AtomicBool::new(false);
 
