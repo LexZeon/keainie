@@ -431,7 +431,7 @@ impl StackBlock<'_> {
         }
     }
 
-    /// 从 `at` 到 `sp` 放得下放不下。`top` 是线程数据块里的 StackBase，`limit` 问它里的 StackLimit，`grow` 往下长一页。
+    /// 从 `at` 到 `sp` 放得下放不下。`top` 是线程数据块里的 StackBase，`limit` 问它里的 StackLimit，`grow` 去掉那一页的保护、往下长一页。
     ///
     /// 在栈里的，比 StackLimit 低就照栈往下长的规矩一页一页长出来（真 Windows 摆异常的记录时碰到保护页也是这样长，ADR 0141），
     /// 长不出来（到底了、不是照规矩摆的栈）答放不下。程序拿别的内存当栈、没告诉线程数据块的，看那一段提交了没有。
@@ -458,7 +458,7 @@ impl StackBlock<'_> {
             }
             let guard = limit - base_nt::space::PAGE;
             // 摆别的异常时把栈用完了：保底那几页已经提交，放得下就放（真 Windows 这时怎么报，还没问）
-            if !crate::memory::unguard(guard) || grow(guard).is_none() {
+            if grow(guard).is_none() {
                 return false;
             }
         }

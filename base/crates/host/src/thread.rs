@@ -1172,7 +1172,9 @@ impl<'p> Thread<'p> {
     fn room_on_stack(&self, at: u64, rsp: u64) -> bool {
         self.look_at_stack();
         let limit = || self.stack_field(STACK_LIMIT);
-        self.stack.has_room(at, rsp, self.stack_field(STACK_BASE), limit, |guard| self.grow_stack(guard))
+        self.stack.has_room(at, rsp, self.stack_field(STACK_BASE), limit, |guard| {
+            crate::memory::unguard(guard).then(|| self.grow_stack(guard))?
+        })
     }
 
     /// 同 [`Thread::room_on_stack`]，32 位代码的栈
@@ -1181,7 +1183,9 @@ impl<'p> Thread<'p> {
         let Some(narrow) = &self.narrow else { return false };
         let limit = || self.narrow_field(STACK_LIMIT).into();
         let top = self.narrow_field(STACK_BASE).into();
-        narrow.stack.has_room(at, esp, top, limit, |guard| self.grow_narrow_stack(guard))
+        narrow.stack.has_room(at, esp, top, limit, |guard| {
+            crate::memory::unguard(guard).then(|| self.grow_narrow_stack(guard))?
+        })
     }
 
     /// 现在是不是在 Windows 这一侧。
