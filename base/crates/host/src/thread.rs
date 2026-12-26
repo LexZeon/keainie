@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! Windows 的线程数据块（TEB）和进程数据块（PEB），以及进出 Windows 代码时的切换（ADR 0128）。
 //!
-//! 64 位的 Windows 代码固定从 `gs:0x30`、`gs:0x58`、`gs:0x60` 找到它们，编译时就写死了。macOS 上 gs 指着系统自己的线程数据，
-//! 所以只能往里面写这三格。写哪三格参考了 Wine：dlls/ntdll/unix/signal_x86_64.c（CrossOver 26.3.0 的源码），
+//! 64 位的 Windows 代码固定从 `gs:0x30`、`gs:0x48`、`gs:0x58`、`gs:0x60` 找到它们，编译时就写死了。macOS 上 gs 指着系统自己的线程数据，
+//! 所以只能往里面写这四格。0x48 以外的三格参考了 Wine：dlls/ntdll/unix/signal_x86_64.c（CrossOver 26.3.0 的源码），
 //! Copyright 1999, 2005 Alexandre Julliard，LGPL-2.1-or-later。
 //! 和 Wine 不同的是，这里每次回到 Mac 代码都把系统的原值换回去。
 //!
-//! 各项的位置：前 0x38 字节是公开文档里的 NT_TIB；0x58 是 x64 编译器取线程局部变量的地方；0x60 是文档「TEB structure」里的 PEB 指针。
+//! 各项的位置：前 0x38 字节是公开文档里的 NT_TIB；0x48 是线程号：Qt 6 的 `QThread::currentThreadId`（qtbase 的
+//! src/corelib/thread/qthread.h）不叫系统，直接读它来认「是不是同一条线程」；0x58 是 x64 编译器取线程局部变量的地方；
+//! 0x60 是文档「TEB structure」里的 PEB 指针。0x48 在 macOS 上是信号量的缓存（apple-oss-distributions 的 libsyscall/os/tsd.h
+//! 的 9 号格），没换以前每条线程读到的都是 0，Qt 把别的线程当成自己，在错的线程上跑界面的代码（`tools/nt-answers/threadid.c`）。
 //!
 //! 栈也换（ADR 0144）：Windows 代码在线程自己的 Windows 栈上跑（从内存表要的，ADR 0143），回到 Mac 这边的代码在 Mac 线程自己的栈上跑。
 //! 程序的栈可能很小，也不该看到底座用了多少；Mac 这边的代码也不该踩到程序的保护页。
@@ -31,6 +34,7 @@ const STACK_LIMIT: usize = 0x10;
 const SELF: usize = 0x30;
 /// 进程号、线程号（CLIENT_ID；文档「TEB structure」没列，位置照 Wine 的 include/winternl.h）。`GetCurrentThreadId` 从这里读
 const CLIENT_ID: usize = 0x40;
+const THREAD_ID: usize = CLIENT_ID + 8;
 /// 不叫 dll 的线程通知这些（Wine 的 include/winternl.h）
 const SAME_TEB_FLAGS: usize = 0x17ee;
 const TLS_POINTER: usize = 0x58;
@@ -71,8 +75,9 @@ const _: () = assert!(PENDING + 8 <= BLOCK_SIZE);
 /// 没有当哪个 Windows 线程的（测试直接跑 Windows 代码），没人挂起它
 static NEVER: u8 = 0;
 
-/// gs 里要换的三格
-type Slots = [usize; 3];
+/// gs 里要换的四格在哪
+const SLOTS: [usize; 4] = [SELF, TLS_POINTER, PEB, THREAD_ID];
+type Slots = [usize; SLOTS.len()];
 
 /// 安全：只能在自己的线程上用；写进去以后、恢复以前，不能让 macOS 用到 0x60 这一格（localtime、线程退出）。
 unsafe fn write_slots(values: Slots) {
@@ -81,7 +86,8 @@ unsafe fn write_slots(values: Slots) {
             "mov qword ptr gs:[0x30], {}",
             "mov qword ptr gs:[0x58], {}",
             "mov qword ptr gs:[0x60], {}",
-            in(reg) values[0], in(reg) values[1], in(reg) values[2],
+            "mov qword ptr gs:[0x48], {}",
+            in(reg) values[0], in(reg) values[1], in(reg) values[2], in(reg) values[3],
             options(nostack, preserves_flags)
         );
     }
@@ -464,7 +470,7 @@ fn gs_base() -> u64 {
         return 0;
     }
     // 安全：线程数据在进程自己的内存里，前面几百个字节都在用；只读
-    let there = unsafe { [SELF, TLS_POINTER, PEB].map(|at| ((handle as usize + at) as *const usize).read()) };
+    let there = unsafe { SLOTS.map(|at| ((handle as usize + at) as *const usize).read()) };
     if there == read_slots() {
         handle
     } else {
@@ -473,18 +479,19 @@ fn gs_base() -> u64 {
 }
 
 fn read_slots() -> Slots {
-    let (a, b, c);
+    let (a, b, c, d);
     // 安全：gs 总是指着本线程的数据，只读
     unsafe {
         asm!(
             "mov {}, qword ptr gs:[0x30]",
             "mov {}, qword ptr gs:[0x58]",
             "mov {}, qword ptr gs:[0x60]",
-            out(reg) a, out(reg) b, out(reg) c,
+            "mov {}, qword ptr gs:[0x48]",
+            out(reg) a, out(reg) b, out(reg) c, out(reg) d,
             options(nostack, preserves_flags, readonly)
         );
     }
-    [a, b, c]
+    [a, b, c, d]
 }
 
 /// 一个 Windows 进程共用的东西：PEB、启动参数（见 [`crate::blocks`]），和回答系统调用的函数。
@@ -725,7 +732,7 @@ pub(crate) fn stop_here(machine: &mut libc::__darwin_mcontext64, shift: usize, m
     });
 }
 
-/// 现在是不是在执行 Windows 代码（信号处理里用：那三格不是空的，就是在 Windows 那一侧）
+/// 现在是不是在执行 Windows 代码（信号处理里用：那几格不是空的，就是在 Windows 那一侧）
 pub(crate) fn in_windows_code() -> bool {
     read_slots()[0] != 0
 }
@@ -879,7 +886,7 @@ impl<'p> Thread<'p> {
         let thread = Thread {
             teb,
             stack,
-            mac: Cell::new([0; 3]),
+            mac: Cell::new([0; SLOTS.len()]),
             mac_stack: Cell::new(0),
             windows_stack: Cell::new(top as u64),
             in_windows: Cell::new(false),
@@ -946,7 +953,7 @@ impl<'p> Thread<'p> {
         // 安全：自己的 TEB，按 8 字节对齐
         unsafe {
             self.teb.base().add(CLIENT_ID).cast::<u64>().write(process);
-            self.teb.base().add(CLIENT_ID + 8).cast::<u64>().write(thread);
+            self.teb.base().add(THREAD_ID).cast::<u64>().write(thread);
             if self.narrow.is_some() {
                 let teb_32 = self.teb.base().add(base_nt::wow::TEB_AFTER as usize);
                 crate::blocks::put_all(teb_32, &base_nt::wow::ids(process, thread));
@@ -1037,11 +1044,11 @@ impl<'p> Thread<'p> {
     /// Windows 代码调回来时用：换回 Mac 线程自己的栈和系统的原值再执行 `f`，结束后再换成 Windows 的。
     pub fn mac<R>(&self, f: impl FnOnce() -> R) -> R {
         assert!(self.in_windows.get(), "本来就在 Mac 这边");
-        // 先换栈再换那三格：换栈的这几步还在程序的栈上，碰到保护页时，信号里要靠那三格认出是哪条线程的栈
+        // 先换栈再换那几格：换栈的这几步还在程序的栈上，碰到保护页时，信号里要靠那几格认出是哪条线程的栈
         on_stack(&self.windows_stack, &self.mac_stack, || self.here_on_mac(f))
     }
 
-    /// 不换栈，只把那三格换回系统的原值执行 `f`。
+    /// 不换栈，只把那几格换回系统的原值执行 `f`。
     fn here_on_mac<R>(&self, f: impl FnOnce() -> R) -> R {
         self.leave();
         let _back = OnDrop(|| self.enter());
@@ -1669,7 +1676,7 @@ impl<'p> Thread<'p> {
         unsafe { self.teb.base().add(OURS).cast::<*const Thread>().write(self) };
         // 以线程数据块里记的为准：Mac 这边可能替它换过 TLS 指针
         // 安全：都在自己的内存里，按 8 字节对齐，只读
-        let values = [SELF, TLS_POINTER, PEB].map(|at| unsafe { self.teb.base().add(at).cast::<usize>().read() });
+        let values = SLOTS.map(|at| unsafe { self.teb.base().add(at).cast::<usize>().read() });
         self.mac.set(mac_slots(read_slots(), self.mac.get(), values));
         self.in_windows.set(true);
         // 安全：离开以前只执行 Windows 代码，见 windows 的说明
@@ -1696,7 +1703,7 @@ pub(crate) fn on_mac_side<R>(f: impl FnOnce(Option<&Thread>) -> R) -> R {
     thread.here_on_mac(|| f(Some(thread)))
 }
 
-/// 进 Windows 以前 Mac 这一侧的三格各是什么。`now` 是现在读到的，`before` 是上一次进去时记的，`windows` 是 TEB 里的。
+/// 进 Windows 以前 Mac 这一侧的四格各是什么。`now` 是现在读到的，`before` 是上一次进去时记的，`windows` 是 TEB 里的。
 ///
 /// 别的线程装带线程局部变量的 dll 时，ntdll.dll 把新的 TLS 指针先写进这条线程的 TEB、再照 [`GS_BASE`] 直接写进它的 gs
 /// （alloc_tls_slot）；那时这条线程可能正在 Mac 这一侧，那一格的 Mac 原值就给盖了。读到的和 TEB 里的一样就是这么来的，
@@ -1796,10 +1803,10 @@ mod tests {
     /// 别的线程把 TLS 指针写进了 gs 那一格（和 TEB 里的一样）：Mac 的原值照上一次记的；没写过的照读到的
     #[test]
     fn a_tls_pointer_written_from_another_thread_is_not_taken_for_the_macs() {
-        let before = [1, 2, 3];
-        assert_eq!(mac_slots([1, 0x5000, 7], before, [9, 0x5000, 8]), [1, 2, 7]);
-        assert_eq!(mac_slots([1, 6, 7], before, [9, 0x5000, 8]), [1, 6, 7]);
+        let before = [1, 2, 3, 4];
+        assert_eq!(mac_slots([1, 0x5000, 7, 5], before, [9, 0x5000, 8, 6]), [1, 2, 7, 5]);
+        assert_eq!(mac_slots([1, 6, 7, 5], before, [9, 0x5000, 8, 6]), [1, 6, 7, 5]);
         // TEB 里还没有 TLS 指针（线程刚开）：读到的就是 Mac 的
-        assert_eq!(mac_slots([1, 0, 7], [0; 3], [9, 0, 8]), [1, 0, 7]);
+        assert_eq!(mac_slots([1, 0, 7, 5], [0; 4], [9, 0, 8, 6]), [1, 0, 7, 5]);
     }
 }

@@ -14,6 +14,8 @@ net.c	net/windows-2025.tsv	274	-lws2_32 -liphlpapi -lntdll
 pipes.c	pipes/windows-2025.tsv	200	-
 rename.c	rename/windows-2025.tsv	95	-lntdll
 start.c	start/windows-2025.tsv	12	-municode
+threadid.c	threadid/windows-2025.txt	16	-luser32
+threadid.c	threadid/windows-2025.txt	16	-m32 -luser32
 startup.c	startup/windows-2025.tsv	32	-
 sysreg.c	sysreg/windows-2025.tsv	157	-ladvapi32 -luser32 -lws2_32 -lshell32
 targets.c	targets/windows-2025.tsv	40	-
