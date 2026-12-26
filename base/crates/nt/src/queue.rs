@@ -1279,7 +1279,7 @@ mod tests {
             q.sleep_at(look, stack, at, same, || with.clone());
             at
         };
-        let mut q = Queue::new(0);
+        let mut q = Queue::new(0, &Desk::default());
         sleeps(&mut q, look, loop_at, Some(vec![mark(&wake)]));
         assert!(q.keeps_looping(closed));
         // 菜单在更里面：睡在里面时不算，出来还是原来那个循环
@@ -1309,7 +1309,7 @@ mod tests {
     /// 给自己投的还没取完，或者取走了正在做：还没回到消息循环里（ADR 0320）
     #[test]
     fn caught_up_after_posting_to_itself() {
-        let mut q = Queue::new(0);
+        let mut q = Queue::new(0, &Desk::default());
         assert!(!q.caught_up());
         q.sleep(Look::ALL);
         assert!(q.caught_up());
