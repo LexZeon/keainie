@@ -43,6 +43,12 @@ https://developer.apple.com/news/?id=w5ngl9k2）。
   最终幻想 14 测试 FEX 12624、Rosetta 11966（M5 Air，冷机，CrossOver 预览版，blendlogic）。后一个作者自己说差 5.5% 在波动以内，算打平。
 - **DXMT v0.81** 已经带 `aarch64-windows` 和 `aarch64-unix/winemetal.so`，图形这一层已经为 ARM64 准备好。
 
+## 2026-12-26 更正：离开 Rosetta 不一定要付费账号
+
+上面说的门槛是对 Wine 的原生 ARM64 版说的。我们自己的底座编成 arm64，只靠自签就跑得了 arm64 的 Windows 程序，x86-64 的由我们自己翻译也跑得对
+（两把探路，命令行程序那一段，数在手册的「探路记录」）：x18 用 macOS 26.4 起公开的 `os_set_custom_x18_abi_enabled`；内存先后换带先后的装存指令，慢一两成。
+还要苹果授权的只剩 4 KB 的页、低 4 GB 的地址（32 位程序要用）和处理器自带的 x86 内存先后。
+
 ## 可选路线
 
 | 路线 | 现状 | 风险 |
