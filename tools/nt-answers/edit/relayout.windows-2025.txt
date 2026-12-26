@@ -1,0 +1,16 @@
+v5 one paragraph paint: does not grow
+v5 one paragraph resize: does not grow
+v5 one paragraph setrect: does not grow
+v5 one paragraph delete lines: does not grow
+v5 paragraphs paint: does not grow
+v5 paragraphs resize: does not grow
+v5 paragraphs setrect: does not grow
+v5 paragraphs delete lines: does not grow
+v6 one paragraph paint: does not grow
+v6 one paragraph resize: does not grow
+v6 one paragraph setrect: does not grow
+v6 one paragraph delete lines: does not grow
+v6 paragraphs paint: does not grow
+v6 paragraphs resize: does not grow
+v6 paragraphs setrect: does not grow
+v6 paragraphs delete lines: does not grow

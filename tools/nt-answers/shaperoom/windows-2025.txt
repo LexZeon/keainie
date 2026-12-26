@@ -1,0 +1,615 @@
+Tahoma 0e01 x2 in 2: 8007000e 0, outside 0
+Tahoma 0e01 x2 in 3: 0 3, outside 0
+Tahoma 0e01 x2 in 4: 0 3, outside 0
+Tahoma 0e01 x2 in 5: 0 3, outside 0
+Tahoma 0e01 x2 in 6: 0 3, outside 0
+Tahoma 0e01 x2 in 7: 0 3, outside 0
+Tahoma 0e01 x2 in 8: 0 3, outside 0
+Tahoma 0e33 x1 in 1: 8007000e 0, outside 0
+Tahoma 0e33 x1 in 2: 8007000e 0, outside 0
+Tahoma 0e33 x1 in 3: 0 3, outside 0
+Tahoma 0e33 x1 in 4: 0 3, outside 0
+Tahoma 0e33 x1 in 5: 0 3, outside 0
+Tahoma 0e33 x4 in 4: 8007000e 0, outside 0
+Tahoma 0e33 x4 in 5: 8007000e 0, outside 0
+Tahoma 0e33 x4 in 6: 8007000e 0, outside 0
+Tahoma 0e33 x4 in 7: 8007000e 0, outside 0
+Tahoma 0e33 x4 in 8: 8007000e 0, outside 0
+Tahoma 0e33 x4 in 9: 8007000e 0, outside 0
+Tahoma 0e33 x4 in 10: 8007000e 0, outside 0
+Tahoma 0e33 x4 in 11: 8007000e 0, outside 0
+Tahoma 0e33 x4 in 12: 0 12, outside 0
+Tahoma 0e33 x4 in 13: 0 12, outside 0
+Tahoma 0e33 x4 in 14: 0 12, outside 0
+Tahoma 0e19 x3 in 3: 8007000e 0, outside 0
+Tahoma 0e19 x3 in 4: 0 4, outside 0
+Tahoma 0e19 x3 in 5: 0 4, outside 0
+Tahoma 0e19 x3 in 6: 0 4, outside 0
+Tahoma 0e19 x3 in 7: 0 4, outside 0
+Tahoma 0e19 x3 in 8: 0 4, outside 0
+Tahoma 0e19 x3 in 9: 0 4, outside 0
+Tahoma 0e19 x3 in 10: 0 4, outside 0
+Tahoma 0e19 x3 in 11: 0 4, outside 0
+Tahoma 0e01 x2 in 2: 0 2, outside 0
+Tahoma 0e01 x2 in 3: 0 2, outside 0
+Tahoma 0e01 x2 in 4: 0 2, outside 0
+Tahoma 0e01 x2 in 5: 0 2, outside 0
+Tahoma 0e01 x2 in 6: 0 2, outside 0
+Tahoma 0e01 x2 in 7: 0 2, outside 0
+Tahoma 0e01 x2 in 8: 0 2, outside 0
+Tahoma 0061 x2 in 2: 0 2, outside 0
+Tahoma 0061 x2 in 3: 0 2, outside 0
+Tahoma 0061 x2 in 4: 0 2, outside 0
+Tahoma 0061 x2 in 5: 0 2, outside 0
+Tahoma 0061 x2 in 6: 0 2, outside 0
+Tahoma 0061 x2 in 7: 0 2, outside 0
+Tahoma 0061 x2 in 8: 0 2, outside 0
+Tahoma 0eb3 x3 in 3: 0 3, outside 0
+Tahoma 0eb3 x3 in 4: 0 3, outside 0
+Tahoma 0eb3 x3 in 5: 0 3, outside 0
+Tahoma 0eb3 x3 in 6: 0 3, outside 0
+Tahoma 0eb3 x3 in 7: 0 3, outside 0
+Tahoma 0eb3 x3 in 8: 0 3, outside 0
+Tahoma 0eb3 x3 in 9: 0 3, outside 0
+Tahoma 0eb3 x3 in 10: 0 3, outside 0
+Tahoma 0eb3 x3 in 11: 0 3, outside 0
+Tahoma 0dde x1 in 1: 80040200 0, outside 0
+Tahoma 0dde x1 in 2: 80040200 0, outside 0
+Tahoma 0dde x1 in 3: 80040200 0, outside 0
+Tahoma 0dde x1 in 4: 80040200 0, outside 0
+Tahoma 0dde x1 in 5: 80040200 0, outside 0
+Tahoma 0d9a x2 in 2: 80040200 0, outside 0
+Tahoma 0d9a x2 in 3: 80040200 0, outside 0
+Tahoma 0d9a x2 in 4: 80040200 0, outside 0
+Tahoma 0d9a x2 in 5: 80040200 0, outside 0
+Tahoma 0d9a x2 in 6: 80040200 0, outside 0
+Tahoma 0d9a x2 in 7: 80040200 0, outside 0
+Tahoma 0d9a x2 in 8: 80040200 0, outside 0
+Tahoma 0d9a x4 in 4: 80040200 0, outside 0
+Tahoma 0d9a x4 in 5: 80040200 0, outside 0
+Tahoma 0d9a x4 in 6: 80040200 0, outside 0
+Tahoma 0d9a x4 in 7: 80040200 0, outside 0
+Tahoma 0d9a x4 in 8: 80040200 0, outside 0
+Tahoma 0d9a x4 in 9: 80040200 0, outside 0
+Tahoma 0d9a x4 in 10: 80040200 0, outside 0
+Tahoma 0d9a x4 in 11: 80040200 0, outside 0
+Tahoma 0d9a x4 in 12: 80040200 0, outside 0
+Tahoma 0d9a x4 in 13: 80040200 0, outside 0
+Tahoma 0d9a x4 in 14: 80040200 0, outside 0
+Tahoma 0995 x4 in 4: 80040200 0, outside 0
+Tahoma 0995 x4 in 5: 80040200 0, outside 0
+Tahoma 0995 x4 in 6: 80040200 0, outside 0
+Tahoma 0995 x4 in 7: 80040200 0, outside 0
+Tahoma 0995 x4 in 8: 80040200 0, outside 0
+Tahoma 0995 x4 in 9: 80040200 0, outside 0
+Tahoma 0995 x4 in 10: 80040200 0, outside 0
+Tahoma 0995 x4 in 11: 80040200 0, outside 0
+Tahoma 0995 x4 in 12: 80040200 0, outside 0
+Tahoma 0995 x4 in 13: 80040200 0, outside 0
+Tahoma 0995 x4 in 14: 80040200 0, outside 0
+Tahoma 09cb x2 in 2: 80040200 0, outside 0
+Tahoma 09cb x2 in 3: 80040200 0, outside 0
+Tahoma 09cb x2 in 4: 80040200 0, outside 0
+Tahoma 09cb x2 in 5: 80040200 0, outside 0
+Tahoma 09cb x2 in 6: 80040200 0, outside 0
+Tahoma 09cb x2 in 7: 80040200 0, outside 0
+Tahoma 09cb x2 in 8: 80040200 0, outside 0
+Tahoma 0b15 x3 in 3: 80040200 0, outside 0
+Tahoma 0b15 x3 in 4: 80040200 0, outside 0
+Tahoma 0b15 x3 in 5: 80040200 0, outside 0
+Tahoma 0b15 x3 in 6: 80040200 0, outside 0
+Tahoma 0b15 x3 in 7: 80040200 0, outside 0
+Tahoma 0b15 x3 in 8: 80040200 0, outside 0
+Tahoma 0b15 x3 in 9: 80040200 0, outside 0
+Tahoma 0b15 x3 in 10: 80040200 0, outside 0
+Tahoma 0b15 x3 in 11: 80040200 0, outside 0
+Tahoma 0b95 x4 in 4: 80040200 0, outside 0
+Tahoma 0b95 x4 in 5: 80040200 0, outside 0
+Tahoma 0b95 x4 in 6: 80040200 0, outside 0
+Tahoma 0b95 x4 in 7: 80040200 0, outside 0
+Tahoma 0b95 x4 in 8: 80040200 0, outside 0
+Tahoma 0b95 x4 in 9: 80040200 0, outside 0
+Tahoma 0b95 x4 in 10: 80040200 0, outside 0
+Tahoma 0b95 x4 in 11: 80040200 0, outside 0
+Tahoma 0b95 x4 in 12: 80040200 0, outside 0
+Tahoma 0b95 x4 in 13: 80040200 0, outside 0
+Tahoma 0b95 x4 in 14: 80040200 0, outside 0
+Tahoma 0c15 x3 in 3: 80040200 0, outside 0
+Tahoma 0c15 x3 in 4: 80040200 0, outside 0
+Tahoma 0c15 x3 in 5: 80040200 0, outside 0
+Tahoma 0c15 x3 in 6: 80040200 0, outside 0
+Tahoma 0c15 x3 in 7: 80040200 0, outside 0
+Tahoma 0c15 x3 in 8: 80040200 0, outside 0
+Tahoma 0c15 x3 in 9: 80040200 0, outside 0
+Tahoma 0c15 x3 in 10: 80040200 0, outside 0
+Tahoma 0c15 x3 in 11: 80040200 0, outside 0
+Tahoma 0c95 x3 in 3: 80040200 0, outside 0
+Tahoma 0c95 x3 in 4: 80040200 0, outside 0
+Tahoma 0c95 x3 in 5: 80040200 0, outside 0
+Tahoma 0c95 x3 in 6: 80040200 0, outside 0
+Tahoma 0c95 x3 in 7: 80040200 0, outside 0
+Tahoma 0c95 x3 in 8: 80040200 0, outside 0
+Tahoma 0c95 x3 in 9: 80040200 0, outside 0
+Tahoma 0c95 x3 in 10: 80040200 0, outside 0
+Tahoma 0c95 x3 in 11: 80040200 0, outside 0
+Tahoma 0d15 x4 in 4: 80040200 0, outside 0
+Tahoma 0d15 x4 in 5: 80040200 0, outside 0
+Tahoma 0d15 x4 in 6: 80040200 0, outside 0
+Tahoma 0d15 x4 in 7: 80040200 0, outside 0
+Tahoma 0d15 x4 in 8: 80040200 0, outside 0
+Tahoma 0d15 x4 in 9: 80040200 0, outside 0
+Tahoma 0d15 x4 in 10: 80040200 0, outside 0
+Tahoma 0d15 x4 in 11: 80040200 0, outside 0
+Tahoma 0d15 x4 in 12: 80040200 0, outside 0
+Tahoma 0d15 x4 in 13: 80040200 0, outside 0
+Tahoma 0d15 x4 in 14: 80040200 0, outside 0
+Tahoma 05d0 x5 in 5: 8007000e 0, outside 0
+Tahoma 05d0 x5 in 6: 8007000e 0, outside 0
+Tahoma 05d0 x5 in 7: 8007000e 0, outside 0
+Tahoma 05d0 x5 in 8: 0 3, outside 0
+Tahoma 05d0 x5 in 9: 0 3, outside 0
+Tahoma 05d0 x5 in 10: 0 3, outside 0
+Tahoma 05d0 x5 in 11: 0 3, outside 0
+Tahoma 05d0 x5 in 12: 0 3, outside 0
+Tahoma 05d0 x5 in 13: 0 3, outside 0
+Tahoma 05d0 x5 in 14: 0 3, outside 0
+Tahoma 05d0 x5 in 15: 0 3, outside 0
+Tahoma 05d0 x5 in 16: 0 3, outside 0
+Tahoma 05d0 x5 in 17: 0 3, outside 0
+Tahoma 0628 x5 in 5: 0 5, outside 0
+Tahoma 0628 x5 in 6: 0 5, outside 0
+Tahoma 0628 x5 in 7: 0 5, outside 0
+Tahoma 0628 x5 in 8: 0 5, outside 0
+Tahoma 0628 x5 in 9: 0 5, outside 0
+Tahoma 0628 x5 in 10: 0 5, outside 0
+Tahoma 0628 x5 in 11: 0 5, outside 0
+Tahoma 0628 x5 in 12: 0 5, outside 0
+Tahoma 0628 x5 in 13: 0 5, outside 0
+Tahoma 0628 x5 in 14: 0 5, outside 0
+Tahoma 0628 x5 in 15: 0 5, outside 0
+Tahoma 0628 x5 in 16: 0 5, outside 0
+Tahoma 0628 x5 in 17: 0 5, outside 0
+Tahoma 0712 x5 in 5: 80040200 0, outside 0
+Tahoma 0712 x5 in 6: 80040200 0, outside 0
+Tahoma 0712 x5 in 7: 80040200 0, outside 0
+Tahoma 0712 x5 in 8: 80040200 0, outside 0
+Tahoma 0712 x5 in 9: 80040200 0, outside 0
+Tahoma 0712 x5 in 10: 80040200 0, outside 0
+Tahoma 0712 x5 in 11: 80040200 0, outside 0
+Tahoma 0712 x5 in 12: 80040200 0, outside 0
+Tahoma 0712 x5 in 13: 80040200 0, outside 0
+Tahoma 0712 x5 in 14: 80040200 0, outside 0
+Tahoma 0712 x5 in 15: 80040200 0, outside 0
+Tahoma 0712 x5 in 16: 80040200 0, outside 0
+Tahoma 0712 x5 in 17: 80040200 0, outside 0
+Tahoma 0780 x5 in 5: 80040200 0, outside 0
+Tahoma 0780 x5 in 6: 80040200 0, outside 0
+Tahoma 0780 x5 in 7: 80040200 0, outside 0
+Tahoma 0780 x5 in 8: 80040200 0, outside 0
+Tahoma 0780 x5 in 9: 80040200 0, outside 0
+Tahoma 0780 x5 in 10: 80040200 0, outside 0
+Tahoma 0780 x5 in 11: 80040200 0, outside 0
+Tahoma 0780 x5 in 12: 80040200 0, outside 0
+Tahoma 0780 x5 in 13: 80040200 0, outside 0
+Tahoma 0780 x5 in 14: 80040200 0, outside 0
+Tahoma 0780 x5 in 15: 80040200 0, outside 0
+Tahoma 0780 x5 in 16: 80040200 0, outside 0
+Tahoma 0780 x5 in 17: 80040200 0, outside 0
+Tahoma: outside 0
+Tahoma, 60 in a row: 0 of another width
+Tahoma, line typed: heap whole
+Tahoma, multi typed: heap whole
+Tahoma, DrawText: heap whole
+Tahoma, ScriptStringAnalyse: heap whole
+Tahoma, line set: heap whole
+Tahoma, TextOut: heap whole
+Microsoft Sans Serif 0e01 x2 in 2: 8007000e 0, outside 0
+Microsoft Sans Serif 0e01 x2 in 3: 0 3, outside 0
+Microsoft Sans Serif 0e01 x2 in 4: 0 3, outside 0
+Microsoft Sans Serif 0e01 x2 in 5: 0 3, outside 0
+Microsoft Sans Serif 0e01 x2 in 6: 0 3, outside 0
+Microsoft Sans Serif 0e01 x2 in 7: 0 3, outside 0
+Microsoft Sans Serif 0e01 x2 in 8: 0 3, outside 0
+Microsoft Sans Serif 0e33 x1 in 1: 8007000e 0, outside 0
+Microsoft Sans Serif 0e33 x1 in 2: 8007000e 0, outside 0
+Microsoft Sans Serif 0e33 x1 in 3: 0 3, outside 0
+Microsoft Sans Serif 0e33 x1 in 4: 0 3, outside 0
+Microsoft Sans Serif 0e33 x1 in 5: 0 3, outside 0
+Microsoft Sans Serif 0e33 x4 in 4: 8007000e 0, outside 0
+Microsoft Sans Serif 0e33 x4 in 5: 8007000e 0, outside 0
+Microsoft Sans Serif 0e33 x4 in 6: 8007000e 0, outside 0
+Microsoft Sans Serif 0e33 x4 in 7: 8007000e 0, outside 0
+Microsoft Sans Serif 0e33 x4 in 8: 8007000e 0, outside 0
+Microsoft Sans Serif 0e33 x4 in 9: 8007000e 0, outside 0
+Microsoft Sans Serif 0e33 x4 in 10: 8007000e 0, outside 0
+Microsoft Sans Serif 0e33 x4 in 11: 8007000e 0, outside 0
+Microsoft Sans Serif 0e33 x4 in 12: 0 12, outside 0
+Microsoft Sans Serif 0e33 x4 in 13: 0 12, outside 0
+Microsoft Sans Serif 0e33 x4 in 14: 0 12, outside 0
+Microsoft Sans Serif 0e19 x3 in 3: 8007000e 0, outside 0
+Microsoft Sans Serif 0e19 x3 in 4: 0 4, outside 0
+Microsoft Sans Serif 0e19 x3 in 5: 0 4, outside 0
+Microsoft Sans Serif 0e19 x3 in 6: 0 4, outside 0
+Microsoft Sans Serif 0e19 x3 in 7: 0 4, outside 0
+Microsoft Sans Serif 0e19 x3 in 8: 0 4, outside 0
+Microsoft Sans Serif 0e19 x3 in 9: 0 4, outside 0
+Microsoft Sans Serif 0e19 x3 in 10: 0 4, outside 0
+Microsoft Sans Serif 0e19 x3 in 11: 0 4, outside 0
+Microsoft Sans Serif 0e01 x2 in 2: 0 2, outside 0
+Microsoft Sans Serif 0e01 x2 in 3: 0 2, outside 0
+Microsoft Sans Serif 0e01 x2 in 4: 0 2, outside 0
+Microsoft Sans Serif 0e01 x2 in 5: 0 2, outside 0
+Microsoft Sans Serif 0e01 x2 in 6: 0 2, outside 0
+Microsoft Sans Serif 0e01 x2 in 7: 0 2, outside 0
+Microsoft Sans Serif 0e01 x2 in 8: 0 2, outside 0
+Microsoft Sans Serif 0061 x2 in 2: 0 2, outside 0
+Microsoft Sans Serif 0061 x2 in 3: 0 2, outside 0
+Microsoft Sans Serif 0061 x2 in 4: 0 2, outside 0
+Microsoft Sans Serif 0061 x2 in 5: 0 2, outside 0
+Microsoft Sans Serif 0061 x2 in 6: 0 2, outside 0
+Microsoft Sans Serif 0061 x2 in 7: 0 2, outside 0
+Microsoft Sans Serif 0061 x2 in 8: 0 2, outside 0
+Microsoft Sans Serif 0eb3 x3 in 3: 0 3, outside 0
+Microsoft Sans Serif 0eb3 x3 in 4: 0 3, outside 0
+Microsoft Sans Serif 0eb3 x3 in 5: 0 3, outside 0
+Microsoft Sans Serif 0eb3 x3 in 6: 0 3, outside 0
+Microsoft Sans Serif 0eb3 x3 in 7: 0 3, outside 0
+Microsoft Sans Serif 0eb3 x3 in 8: 0 3, outside 0
+Microsoft Sans Serif 0eb3 x3 in 9: 0 3, outside 0
+Microsoft Sans Serif 0eb3 x3 in 10: 0 3, outside 0
+Microsoft Sans Serif 0eb3 x3 in 11: 0 3, outside 0
+Microsoft Sans Serif 0dde x1 in 1: 80040200 0, outside 0
+Microsoft Sans Serif 0dde x1 in 2: 80040200 0, outside 0
+Microsoft Sans Serif 0dde x1 in 3: 80040200 0, outside 0
+Microsoft Sans Serif 0dde x1 in 4: 80040200 0, outside 0
+Microsoft Sans Serif 0dde x1 in 5: 80040200 0, outside 0
+Microsoft Sans Serif 0d9a x2 in 2: 80040200 0, outside 0
+Microsoft Sans Serif 0d9a x2 in 3: 80040200 0, outside 0
+Microsoft Sans Serif 0d9a x2 in 4: 80040200 0, outside 0
+Microsoft Sans Serif 0d9a x2 in 5: 80040200 0, outside 0
+Microsoft Sans Serif 0d9a x2 in 6: 80040200 0, outside 0
+Microsoft Sans Serif 0d9a x2 in 7: 80040200 0, outside 0
+Microsoft Sans Serif 0d9a x2 in 8: 80040200 0, outside 0
+Microsoft Sans Serif 0d9a x4 in 4: 80040200 0, outside 0
+Microsoft Sans Serif 0d9a x4 in 5: 80040200 0, outside 0
+Microsoft Sans Serif 0d9a x4 in 6: 80040200 0, outside 0
+Microsoft Sans Serif 0d9a x4 in 7: 80040200 0, outside 0
+Microsoft Sans Serif 0d9a x4 in 8: 80040200 0, outside 0
+Microsoft Sans Serif 0d9a x4 in 9: 80040200 0, outside 0
+Microsoft Sans Serif 0d9a x4 in 10: 80040200 0, outside 0
+Microsoft Sans Serif 0d9a x4 in 11: 80040200 0, outside 0
+Microsoft Sans Serif 0d9a x4 in 12: 80040200 0, outside 0
+Microsoft Sans Serif 0d9a x4 in 13: 80040200 0, outside 0
+Microsoft Sans Serif 0d9a x4 in 14: 80040200 0, outside 0
+Microsoft Sans Serif 0995 x4 in 4: 80040200 0, outside 0
+Microsoft Sans Serif 0995 x4 in 5: 80040200 0, outside 0
+Microsoft Sans Serif 0995 x4 in 6: 80040200 0, outside 0
+Microsoft Sans Serif 0995 x4 in 7: 80040200 0, outside 0
+Microsoft Sans Serif 0995 x4 in 8: 80040200 0, outside 0
+Microsoft Sans Serif 0995 x4 in 9: 80040200 0, outside 0
+Microsoft Sans Serif 0995 x4 in 10: 80040200 0, outside 0
+Microsoft Sans Serif 0995 x4 in 11: 80040200 0, outside 0
+Microsoft Sans Serif 0995 x4 in 12: 80040200 0, outside 0
+Microsoft Sans Serif 0995 x4 in 13: 80040200 0, outside 0
+Microsoft Sans Serif 0995 x4 in 14: 80040200 0, outside 0
+Microsoft Sans Serif 09cb x2 in 2: 80040200 0, outside 0
+Microsoft Sans Serif 09cb x2 in 3: 80040200 0, outside 0
+Microsoft Sans Serif 09cb x2 in 4: 80040200 0, outside 0
+Microsoft Sans Serif 09cb x2 in 5: 80040200 0, outside 0
+Microsoft Sans Serif 09cb x2 in 6: 80040200 0, outside 0
+Microsoft Sans Serif 09cb x2 in 7: 80040200 0, outside 0
+Microsoft Sans Serif 09cb x2 in 8: 80040200 0, outside 0
+Microsoft Sans Serif 0b15 x3 in 3: 80040200 0, outside 0
+Microsoft Sans Serif 0b15 x3 in 4: 80040200 0, outside 0
+Microsoft Sans Serif 0b15 x3 in 5: 80040200 0, outside 0
+Microsoft Sans Serif 0b15 x3 in 6: 80040200 0, outside 0
+Microsoft Sans Serif 0b15 x3 in 7: 80040200 0, outside 0
+Microsoft Sans Serif 0b15 x3 in 8: 80040200 0, outside 0
+Microsoft Sans Serif 0b15 x3 in 9: 80040200 0, outside 0
+Microsoft Sans Serif 0b15 x3 in 10: 80040200 0, outside 0
+Microsoft Sans Serif 0b15 x3 in 11: 80040200 0, outside 0
+Microsoft Sans Serif 0b95 x4 in 4: 80040200 0, outside 0
+Microsoft Sans Serif 0b95 x4 in 5: 80040200 0, outside 0
+Microsoft Sans Serif 0b95 x4 in 6: 80040200 0, outside 0
+Microsoft Sans Serif 0b95 x4 in 7: 80040200 0, outside 0
+Microsoft Sans Serif 0b95 x4 in 8: 80040200 0, outside 0
+Microsoft Sans Serif 0b95 x4 in 9: 80040200 0, outside 0
+Microsoft Sans Serif 0b95 x4 in 10: 80040200 0, outside 0
+Microsoft Sans Serif 0b95 x4 in 11: 80040200 0, outside 0
+Microsoft Sans Serif 0b95 x4 in 12: 80040200 0, outside 0
+Microsoft Sans Serif 0b95 x4 in 13: 80040200 0, outside 0
+Microsoft Sans Serif 0b95 x4 in 14: 80040200 0, outside 0
+Microsoft Sans Serif 0c15 x3 in 3: 80040200 0, outside 0
+Microsoft Sans Serif 0c15 x3 in 4: 80040200 0, outside 0
+Microsoft Sans Serif 0c15 x3 in 5: 80040200 0, outside 0
+Microsoft Sans Serif 0c15 x3 in 6: 80040200 0, outside 0
+Microsoft Sans Serif 0c15 x3 in 7: 80040200 0, outside 0
+Microsoft Sans Serif 0c15 x3 in 8: 80040200 0, outside 0
+Microsoft Sans Serif 0c15 x3 in 9: 80040200 0, outside 0
+Microsoft Sans Serif 0c15 x3 in 10: 80040200 0, outside 0
+Microsoft Sans Serif 0c15 x3 in 11: 80040200 0, outside 0
+Microsoft Sans Serif 0c95 x3 in 3: 80040200 0, outside 0
+Microsoft Sans Serif 0c95 x3 in 4: 80040200 0, outside 0
+Microsoft Sans Serif 0c95 x3 in 5: 80040200 0, outside 0
+Microsoft Sans Serif 0c95 x3 in 6: 80040200 0, outside 0
+Microsoft Sans Serif 0c95 x3 in 7: 80040200 0, outside 0
+Microsoft Sans Serif 0c95 x3 in 8: 80040200 0, outside 0
+Microsoft Sans Serif 0c95 x3 in 9: 80040200 0, outside 0
+Microsoft Sans Serif 0c95 x3 in 10: 80040200 0, outside 0
+Microsoft Sans Serif 0c95 x3 in 11: 80040200 0, outside 0
+Microsoft Sans Serif 0d15 x4 in 4: 80040200 0, outside 0
+Microsoft Sans Serif 0d15 x4 in 5: 80040200 0, outside 0
+Microsoft Sans Serif 0d15 x4 in 6: 80040200 0, outside 0
+Microsoft Sans Serif 0d15 x4 in 7: 80040200 0, outside 0
+Microsoft Sans Serif 0d15 x4 in 8: 80040200 0, outside 0
+Microsoft Sans Serif 0d15 x4 in 9: 80040200 0, outside 0
+Microsoft Sans Serif 0d15 x4 in 10: 80040200 0, outside 0
+Microsoft Sans Serif 0d15 x4 in 11: 80040200 0, outside 0
+Microsoft Sans Serif 0d15 x4 in 12: 80040200 0, outside 0
+Microsoft Sans Serif 0d15 x4 in 13: 80040200 0, outside 0
+Microsoft Sans Serif 0d15 x4 in 14: 80040200 0, outside 0
+Microsoft Sans Serif 05d0 x5 in 5: 8007000e 0, outside 0
+Microsoft Sans Serif 05d0 x5 in 6: 8007000e 0, outside 0
+Microsoft Sans Serif 05d0 x5 in 7: 8007000e 0, outside 0
+Microsoft Sans Serif 05d0 x5 in 8: 0 3, outside 0
+Microsoft Sans Serif 05d0 x5 in 9: 0 3, outside 0
+Microsoft Sans Serif 05d0 x5 in 10: 0 3, outside 0
+Microsoft Sans Serif 05d0 x5 in 11: 0 3, outside 0
+Microsoft Sans Serif 05d0 x5 in 12: 0 3, outside 0
+Microsoft Sans Serif 05d0 x5 in 13: 0 3, outside 0
+Microsoft Sans Serif 05d0 x5 in 14: 0 3, outside 0
+Microsoft Sans Serif 05d0 x5 in 15: 0 3, outside 0
+Microsoft Sans Serif 05d0 x5 in 16: 0 3, outside 0
+Microsoft Sans Serif 05d0 x5 in 17: 0 3, outside 0
+Microsoft Sans Serif 0628 x5 in 5: 0 5, outside 0
+Microsoft Sans Serif 0628 x5 in 6: 0 5, outside 0
+Microsoft Sans Serif 0628 x5 in 7: 0 5, outside 0
+Microsoft Sans Serif 0628 x5 in 8: 0 5, outside 0
+Microsoft Sans Serif 0628 x5 in 9: 0 5, outside 0
+Microsoft Sans Serif 0628 x5 in 10: 0 5, outside 0
+Microsoft Sans Serif 0628 x5 in 11: 0 5, outside 0
+Microsoft Sans Serif 0628 x5 in 12: 0 5, outside 0
+Microsoft Sans Serif 0628 x5 in 13: 0 5, outside 0
+Microsoft Sans Serif 0628 x5 in 14: 0 5, outside 0
+Microsoft Sans Serif 0628 x5 in 15: 0 5, outside 0
+Microsoft Sans Serif 0628 x5 in 16: 0 5, outside 0
+Microsoft Sans Serif 0628 x5 in 17: 0 5, outside 0
+Microsoft Sans Serif 0712 x5 in 5: 80040200 0, outside 0
+Microsoft Sans Serif 0712 x5 in 6: 80040200 0, outside 0
+Microsoft Sans Serif 0712 x5 in 7: 80040200 0, outside 0
+Microsoft Sans Serif 0712 x5 in 8: 80040200 0, outside 0
+Microsoft Sans Serif 0712 x5 in 9: 80040200 0, outside 0
+Microsoft Sans Serif 0712 x5 in 10: 80040200 0, outside 0
+Microsoft Sans Serif 0712 x5 in 11: 80040200 0, outside 0
+Microsoft Sans Serif 0712 x5 in 12: 80040200 0, outside 0
+Microsoft Sans Serif 0712 x5 in 13: 80040200 0, outside 0
+Microsoft Sans Serif 0712 x5 in 14: 80040200 0, outside 0
+Microsoft Sans Serif 0712 x5 in 15: 80040200 0, outside 0
+Microsoft Sans Serif 0712 x5 in 16: 80040200 0, outside 0
+Microsoft Sans Serif 0712 x5 in 17: 80040200 0, outside 0
+Microsoft Sans Serif 0780 x5 in 5: 80040200 0, outside 0
+Microsoft Sans Serif 0780 x5 in 6: 80040200 0, outside 0
+Microsoft Sans Serif 0780 x5 in 7: 80040200 0, outside 0
+Microsoft Sans Serif 0780 x5 in 8: 80040200 0, outside 0
+Microsoft Sans Serif 0780 x5 in 9: 80040200 0, outside 0
+Microsoft Sans Serif 0780 x5 in 10: 80040200 0, outside 0
+Microsoft Sans Serif 0780 x5 in 11: 80040200 0, outside 0
+Microsoft Sans Serif 0780 x5 in 12: 80040200 0, outside 0
+Microsoft Sans Serif 0780 x5 in 13: 80040200 0, outside 0
+Microsoft Sans Serif 0780 x5 in 14: 80040200 0, outside 0
+Microsoft Sans Serif 0780 x5 in 15: 80040200 0, outside 0
+Microsoft Sans Serif 0780 x5 in 16: 80040200 0, outside 0
+Microsoft Sans Serif 0780 x5 in 17: 80040200 0, outside 0
+Microsoft Sans Serif: outside 0
+Microsoft Sans Serif, 60 in a row: 0 of another width
+Microsoft Sans Serif, line typed: heap whole
+Microsoft Sans Serif, multi typed: heap whole
+Microsoft Sans Serif, DrawText: heap whole
+Microsoft Sans Serif, ScriptStringAnalyse: heap whole
+Microsoft Sans Serif, line set: heap whole
+Microsoft Sans Serif, TextOut: heap whole
+Segoe UI 0e01 x2 in 2: 8007000e 0, outside 0
+Segoe UI 0e01 x2 in 3: 0 3, outside 0
+Segoe UI 0e01 x2 in 4: 0 3, outside 0
+Segoe UI 0e01 x2 in 5: 0 3, outside 0
+Segoe UI 0e01 x2 in 6: 0 3, outside 0
+Segoe UI 0e01 x2 in 7: 0 3, outside 0
+Segoe UI 0e01 x2 in 8: 0 3, outside 0
+Segoe UI 0e33 x1 in 1: 8007000e 0, outside 0
+Segoe UI 0e33 x1 in 2: 8007000e 0, outside 0
+Segoe UI 0e33 x1 in 3: 0 3, outside 0
+Segoe UI 0e33 x1 in 4: 0 3, outside 0
+Segoe UI 0e33 x1 in 5: 0 3, outside 0
+Segoe UI 0e33 x4 in 4: 8007000e 0, outside 0
+Segoe UI 0e33 x4 in 5: 8007000e 0, outside 0
+Segoe UI 0e33 x4 in 6: 8007000e 0, outside 0
+Segoe UI 0e33 x4 in 7: 8007000e 0, outside 0
+Segoe UI 0e33 x4 in 8: 8007000e 0, outside 0
+Segoe UI 0e33 x4 in 9: 8007000e 0, outside 0
+Segoe UI 0e33 x4 in 10: 8007000e 0, outside 0
+Segoe UI 0e33 x4 in 11: 8007000e 0, outside 0
+Segoe UI 0e33 x4 in 12: 0 12, outside 0
+Segoe UI 0e33 x4 in 13: 0 12, outside 0
+Segoe UI 0e33 x4 in 14: 0 12, outside 0
+Segoe UI 0e19 x3 in 3: 8007000e 0, outside 0
+Segoe UI 0e19 x3 in 4: 0 4, outside 0
+Segoe UI 0e19 x3 in 5: 0 4, outside 0
+Segoe UI 0e19 x3 in 6: 0 4, outside 0
+Segoe UI 0e19 x3 in 7: 0 4, outside 0
+Segoe UI 0e19 x3 in 8: 0 4, outside 0
+Segoe UI 0e19 x3 in 9: 0 4, outside 0
+Segoe UI 0e19 x3 in 10: 0 4, outside 0
+Segoe UI 0e19 x3 in 11: 0 4, outside 0
+Segoe UI 0e01 x2 in 2: 0 2, outside 0
+Segoe UI 0e01 x2 in 3: 0 2, outside 0
+Segoe UI 0e01 x2 in 4: 0 2, outside 0
+Segoe UI 0e01 x2 in 5: 0 2, outside 0
+Segoe UI 0e01 x2 in 6: 0 2, outside 0
+Segoe UI 0e01 x2 in 7: 0 2, outside 0
+Segoe UI 0e01 x2 in 8: 0 2, outside 0
+Segoe UI 0061 x2 in 2: 0 2, outside 0
+Segoe UI 0061 x2 in 3: 0 2, outside 0
+Segoe UI 0061 x2 in 4: 0 2, outside 0
+Segoe UI 0061 x2 in 5: 0 2, outside 0
+Segoe UI 0061 x2 in 6: 0 2, outside 0
+Segoe UI 0061 x2 in 7: 0 2, outside 0
+Segoe UI 0061 x2 in 8: 0 2, outside 0
+Segoe UI 0eb3 x3 in 3: 8007000e 0, outside 0
+Segoe UI 0eb3 x3 in 4: 8007000e 0, outside 0
+Segoe UI 0eb3 x3 in 5: 8007000e 0, outside 0
+Segoe UI 0eb3 x3 in 6: 8007000e 0, outside 0
+Segoe UI 0eb3 x3 in 7: 8007000e 0, outside 0
+Segoe UI 0eb3 x3 in 8: 8007000e 0, outside 0
+Segoe UI 0eb3 x3 in 9: 0 9, outside 0
+Segoe UI 0eb3 x3 in 10: 0 9, outside 0
+Segoe UI 0eb3 x3 in 11: 0 9, outside 0
+Segoe UI 0dde x1 in 1: 80040200 0, outside 0
+Segoe UI 0dde x1 in 2: 80040200 0, outside 0
+Segoe UI 0dde x1 in 3: 80040200 0, outside 0
+Segoe UI 0dde x1 in 4: 80040200 0, outside 0
+Segoe UI 0dde x1 in 5: 80040200 0, outside 0
+Segoe UI 0d9a x2 in 2: 80040200 0, outside 0
+Segoe UI 0d9a x2 in 3: 80040200 0, outside 0
+Segoe UI 0d9a x2 in 4: 80040200 0, outside 0
+Segoe UI 0d9a x2 in 5: 80040200 0, outside 0
+Segoe UI 0d9a x2 in 6: 80040200 0, outside 0
+Segoe UI 0d9a x2 in 7: 80040200 0, outside 0
+Segoe UI 0d9a x2 in 8: 80040200 0, outside 0
+Segoe UI 0d9a x4 in 4: 80040200 0, outside 0
+Segoe UI 0d9a x4 in 5: 80040200 0, outside 0
+Segoe UI 0d9a x4 in 6: 80040200 0, outside 0
+Segoe UI 0d9a x4 in 7: 80040200 0, outside 0
+Segoe UI 0d9a x4 in 8: 80040200 0, outside 0
+Segoe UI 0d9a x4 in 9: 80040200 0, outside 0
+Segoe UI 0d9a x4 in 10: 80040200 0, outside 0
+Segoe UI 0d9a x4 in 11: 80040200 0, outside 0
+Segoe UI 0d9a x4 in 12: 80040200 0, outside 0
+Segoe UI 0d9a x4 in 13: 80040200 0, outside 0
+Segoe UI 0d9a x4 in 14: 80040200 0, outside 0
+Segoe UI 0995 x4 in 4: 80040200 0, outside 0
+Segoe UI 0995 x4 in 5: 80040200 0, outside 0
+Segoe UI 0995 x4 in 6: 80040200 0, outside 0
+Segoe UI 0995 x4 in 7: 80040200 0, outside 0
+Segoe UI 0995 x4 in 8: 80040200 0, outside 0
+Segoe UI 0995 x4 in 9: 80040200 0, outside 0
+Segoe UI 0995 x4 in 10: 80040200 0, outside 0
+Segoe UI 0995 x4 in 11: 80040200 0, outside 0
+Segoe UI 0995 x4 in 12: 80040200 0, outside 0
+Segoe UI 0995 x4 in 13: 80040200 0, outside 0
+Segoe UI 0995 x4 in 14: 80040200 0, outside 0
+Segoe UI 09cb x2 in 2: 80040200 0, outside 0
+Segoe UI 09cb x2 in 3: 80040200 0, outside 0
+Segoe UI 09cb x2 in 4: 80040200 0, outside 0
+Segoe UI 09cb x2 in 5: 80040200 0, outside 0
+Segoe UI 09cb x2 in 6: 80040200 0, outside 0
+Segoe UI 09cb x2 in 7: 80040200 0, outside 0
+Segoe UI 09cb x2 in 8: 80040200 0, outside 0
+Segoe UI 0b15 x3 in 3: 80040200 0, outside 0
+Segoe UI 0b15 x3 in 4: 80040200 0, outside 0
+Segoe UI 0b15 x3 in 5: 80040200 0, outside 0
+Segoe UI 0b15 x3 in 6: 80040200 0, outside 0
+Segoe UI 0b15 x3 in 7: 80040200 0, outside 0
+Segoe UI 0b15 x3 in 8: 80040200 0, outside 0
+Segoe UI 0b15 x3 in 9: 80040200 0, outside 0
+Segoe UI 0b15 x3 in 10: 80040200 0, outside 0
+Segoe UI 0b15 x3 in 11: 80040200 0, outside 0
+Segoe UI 0b95 x4 in 4: 8007000e 0, outside 0
+Segoe UI 0b95 x4 in 5: 8007000e 0, outside 0
+Segoe UI 0b95 x4 in 6: 8007000e 0, outside 0
+Segoe UI 0b95 x4 in 7: 8007000e 0, outside 0
+Segoe UI 0b95 x4 in 8: 8007000e 0, outside 0
+Segoe UI 0b95 x4 in 9: 8007000e 0, outside 0
+Segoe UI 0b95 x4 in 10: 0 9, outside 0
+Segoe UI 0b95 x4 in 11: 0 9, outside 0
+Segoe UI 0b95 x4 in 12: 0 9, outside 0
+Segoe UI 0b95 x4 in 13: 0 9, outside 0
+Segoe UI 0b95 x4 in 14: 0 9, outside 0
+Segoe UI 0c15 x3 in 3: 80040200 0, outside 0
+Segoe UI 0c15 x3 in 4: 80040200 0, outside 0
+Segoe UI 0c15 x3 in 5: 80040200 0, outside 0
+Segoe UI 0c15 x3 in 6: 80040200 0, outside 0
+Segoe UI 0c15 x3 in 7: 80040200 0, outside 0
+Segoe UI 0c15 x3 in 8: 80040200 0, outside 0
+Segoe UI 0c15 x3 in 9: 80040200 0, outside 0
+Segoe UI 0c15 x3 in 10: 80040200 0, outside 0
+Segoe UI 0c15 x3 in 11: 80040200 0, outside 0
+Segoe UI 0c95 x3 in 3: 80040200 0, outside 0
+Segoe UI 0c95 x3 in 4: 80040200 0, outside 0
+Segoe UI 0c95 x3 in 5: 80040200 0, outside 0
+Segoe UI 0c95 x3 in 6: 80040200 0, outside 0
+Segoe UI 0c95 x3 in 7: 80040200 0, outside 0
+Segoe UI 0c95 x3 in 8: 80040200 0, outside 0
+Segoe UI 0c95 x3 in 9: 80040200 0, outside 0
+Segoe UI 0c95 x3 in 10: 80040200 0, outside 0
+Segoe UI 0c95 x3 in 11: 80040200 0, outside 0
+Segoe UI 0d15 x4 in 4: 8007000e 0, outside 0
+Segoe UI 0d15 x4 in 5: 8007000e 0, outside 0
+Segoe UI 0d15 x4 in 6: 8007000e 0, outside 0
+Segoe UI 0d15 x4 in 7: 8007000e 0, outside 0
+Segoe UI 0d15 x4 in 8: 8007000e 0, outside 0
+Segoe UI 0d15 x4 in 9: 8007000e 0, outside 0
+Segoe UI 0d15 x4 in 10: 0 9, outside 0
+Segoe UI 0d15 x4 in 11: 0 9, outside 0
+Segoe UI 0d15 x4 in 12: 0 9, outside 0
+Segoe UI 0d15 x4 in 13: 0 9, outside 0
+Segoe UI 0d15 x4 in 14: 0 9, outside 0
+Segoe UI 05d0 x5 in 5: 8007000e 0, outside 0
+Segoe UI 05d0 x5 in 6: 8007000e 0, outside 0
+Segoe UI 05d0 x5 in 7: 8007000e 0, outside 0
+Segoe UI 05d0 x5 in 8: 0 3, outside 0
+Segoe UI 05d0 x5 in 9: 0 3, outside 0
+Segoe UI 05d0 x5 in 10: 0 3, outside 0
+Segoe UI 05d0 x5 in 11: 0 3, outside 0
+Segoe UI 05d0 x5 in 12: 0 3, outside 0
+Segoe UI 05d0 x5 in 13: 0 3, outside 0
+Segoe UI 05d0 x5 in 14: 0 3, outside 0
+Segoe UI 05d0 x5 in 15: 0 3, outside 0
+Segoe UI 05d0 x5 in 16: 0 3, outside 0
+Segoe UI 05d0 x5 in 17: 0 3, outside 0
+Segoe UI 0628 x5 in 5: 0 5, outside 0
+Segoe UI 0628 x5 in 6: 0 5, outside 0
+Segoe UI 0628 x5 in 7: 0 5, outside 0
+Segoe UI 0628 x5 in 8: 0 5, outside 0
+Segoe UI 0628 x5 in 9: 0 5, outside 0
+Segoe UI 0628 x5 in 10: 0 5, outside 0
+Segoe UI 0628 x5 in 11: 0 5, outside 0
+Segoe UI 0628 x5 in 12: 0 5, outside 0
+Segoe UI 0628 x5 in 13: 0 5, outside 0
+Segoe UI 0628 x5 in 14: 0 5, outside 0
+Segoe UI 0628 x5 in 15: 0 5, outside 0
+Segoe UI 0628 x5 in 16: 0 5, outside 0
+Segoe UI 0628 x5 in 17: 0 5, outside 0
+Segoe UI 0712 x5 in 5: 80040200 0, outside 0
+Segoe UI 0712 x5 in 6: 80040200 0, outside 0
+Segoe UI 0712 x5 in 7: 80040200 0, outside 0
+Segoe UI 0712 x5 in 8: 80040200 0, outside 0
+Segoe UI 0712 x5 in 9: 80040200 0, outside 0
+Segoe UI 0712 x5 in 10: 80040200 0, outside 0
+Segoe UI 0712 x5 in 11: 80040200 0, outside 0
+Segoe UI 0712 x5 in 12: 80040200 0, outside 0
+Segoe UI 0712 x5 in 13: 80040200 0, outside 0
+Segoe UI 0712 x5 in 14: 80040200 0, outside 0
+Segoe UI 0712 x5 in 15: 80040200 0, outside 0
+Segoe UI 0712 x5 in 16: 80040200 0, outside 0
+Segoe UI 0712 x5 in 17: 80040200 0, outside 0
+Segoe UI 0780 x5 in 5: 80040200 0, outside 0
+Segoe UI 0780 x5 in 6: 80040200 0, outside 0
+Segoe UI 0780 x5 in 7: 80040200 0, outside 0
+Segoe UI 0780 x5 in 8: 80040200 0, outside 0
+Segoe UI 0780 x5 in 9: 80040200 0, outside 0
+Segoe UI 0780 x5 in 10: 80040200 0, outside 0
+Segoe UI 0780 x5 in 11: 80040200 0, outside 0
+Segoe UI 0780 x5 in 12: 80040200 0, outside 0
+Segoe UI 0780 x5 in 13: 80040200 0, outside 0
+Segoe UI 0780 x5 in 14: 80040200 0, outside 0
+Segoe UI 0780 x5 in 15: 80040200 0, outside 0
+Segoe UI 0780 x5 in 16: 80040200 0, outside 0
+Segoe UI 0780 x5 in 17: 80040200 0, outside 0
+Segoe UI: outside 0
+Segoe UI, 60 in a row: 0 of another width
+Segoe UI, line typed: heap whole
+Segoe UI, multi typed: heap whole
+Segoe UI, DrawText: heap whole
+Segoe UI, ScriptStringAnalyse: heap whole
+Segoe UI, line set: heap whole
+Segoe UI, TextOut: heap whole
