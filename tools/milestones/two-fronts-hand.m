@@ -15,6 +15,13 @@ static void mouse(CGEventType type, CGPoint at)
     if (type != kCGEventMouseMoved) CGEventSetIntegerValueField(e, kCGMouseEventClickState, 1);
     CGEventPost(kCGHIDEventTap, e); CFRelease(e); sleep_ms(40);
 }
+// 这一点在哪块屏上去掉程序坞和菜单栏以后剩下的地方里（CoreGraphics 的坐标从主屏左上角往下数，AppKit 的从左下角往上数）
+static BOOL usable(CGPoint at) {
+    CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
+    for (NSScreen *screen in NSScreen.screens) if (NSPointInRect(NSMakePoint(at.x, top - at.y), screen.visibleFrame)) return YES;
+    return NO;
+}
+
 int main(int argc, char **argv)
 {
     @autoreleasepool {
@@ -47,6 +54,8 @@ int main(int argc, char **argv)
             for (NSDictionary *w in all) { // 从最上面的往下，头一个盖着这一点的要是它（菜单栏、程序坞这些高层的不算普通窗口，也要不挡着）
                 CGRect r; CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)w[(id)kCGWindowBounds], &r);
                 if (!CGRectContainsPoint(r, at) || [w[(id)kCGWindowAlpha] doubleValue] == 0) continue;
+                // 程序坞在哪块屏上，就在那块屏上铺着一层看不见的、和屏一样大的窗口，点得穿；露出来的那一条由下面的 usable 挡着
+                if ([w[(id)kCGWindowLayer] intValue] == CGWindowLevelForKey(kCGDockWindowLevelKey) && usable(at)) continue;
                 if ([w[(id)kCGWindowOwnerPID] intValue] != pid) { printf("stop: 那一点上是 %s\n", [w[(id)kCGWindowOwnerName] UTF8String]); return 5; }
                 break;
             }
