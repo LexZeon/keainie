@@ -1,18 +1,26 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! 真的往 Mac 的文件、管道和终端里写。
 
+mod lent;
+mod moves;
+mod names;
+
+pub(crate) use moves::{is_aside, is_holding, own_name_of, spelled};
+pub use names::Handed;
+pub(crate) use names::{any_name, fd_path, path_by_id, Id};
+
 use crate::winmeta::Points;
 use base_nt::control::Peeked;
 use base_nt::file::{
-    Capacity, Dispose, File, Kind, LinkHow, Standard, Storage, Stream, FILE_APPEND_DATA, FILE_WRITE_DATA,
+    Capacity, Dispose, File, Kind, LinkHow, Standard, Storage, Stream, DELETE, FILE_APPEND_DATA, FILE_WRITE_DATA,
 };
 use base_nt::Status;
+use moves::{Mover, Onto};
+use names::{open_files, Name, Ready, Through, DOOMED, GONE};
 use std::ffi::c_void;
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::sync::Arc;
-
-mod lent;
 
 /// macOS 的 read、write 一次最多 2 GB 减 1 个字节，再多就报错（man 2 write 的 EINVAL）；Windows 的长度有 32 位
 pub(crate) const MOST_AT_ONCE: usize = 0x4000_0000;
@@ -23,10 +31,9 @@ pub struct MacFile {
     fd: OwnedFd,
     /// 打开时就带了 O_APPEND：每次写都自动到末尾
     always_appends: bool,
-    /// 带了 FILE_DELETE_ON_CLOSE：最后一个句柄关上时删掉这个（ADR 0168）
-    remove: Option<std::path::PathBuf>,
-    /// 带了 FILE_DELETE_ON_CLOSE 的句柄交给过别的进程，或者是别的进程交过来的：谁最后关谁删（[`lent`]）
-    lent: std::sync::atomic::AtomicBool,
+    /// 带了 FILE_DELETE_ON_CLOSE（ADR 0168）、又不是盘上的普通文件的（管道文件这些，不记进 [`names`] 的账）：自己留着名字，
+    /// 最后一个句柄关上时删掉它。盘上的带没带记在账上（[`names::Table::leaves`]）
+    apart: Option<Box<Name>>,
     /// 普通文件：一次读不满只会是到了末尾
     regular: bool,
     /// 管道的一端：读写都归它（[`crate::pipes::End`]，ADR 0173）
@@ -47,10 +54,12 @@ pub struct MacFile {
     hung: Vec<Hung>,
     /// 开的是符号链接自己（[`locate_itself`]，Mac 上用 O_SYMLINK 开的），指着文件还是文件夹。删、改名、设属性动的都是链接，那头不动
     symlink: Option<Points>,
-    /// 盘上的文件、文件夹：在 [`OPEN_FILES`] 里记着（设备号、inode）
-    id: Option<(u64, u64)>,
-    /// 经哪个名字开的：[`Opens::links`] 里的第几个（ADR 0254）。那张表在这个文件还有打开时只加不减，号一直算数
+    /// 盘上的文件、文件夹：在 [`names`] 的账上是哪个
+    id: Option<Id>,
+    /// 经哪个名字开的：账上那个文件的第几条（ADR 0254）。在这个文件还有打开时只加不减，号一直算数
     link: usize,
+    /// 开到的是哪个文件还没让谁知道（[`moves`] 的规矩 5）
+    untold: moves::Untold,
     /// 文件锁里的「谁」（ADR 0242）：每打开一次一个号，复制的句柄拿的是同一个 MacFile，所以是同一个人
     owner: u64,
     /// 这次打开占着的共享方式（ADR 0245）：跟着 MacFile 走，复制的句柄是同一个，最后一个句柄关了才放
@@ -69,7 +78,7 @@ pub struct MacFile {
     wrote: std::sync::atomic::AtomicBool,
 }
 
-/// 这个进程每个文件（设备号、inode）上开着的共享方式（ADR 0245），规矩见 [`base_nt::share`]；
+/// 这个进程每个文件（[`Id`]）上开着的共享方式（ADR 0245），规矩见 [`base_nt::share`]；
 /// 别的进程的在几个进程共用的表里（[`crate::shared`]，ADR 0244）
 static SHARES: std::sync::Mutex<std::collections::BTreeMap<(u64, u64), base_nt::share::Counts>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
@@ -86,14 +95,15 @@ pub(crate) struct Sharing {
 }
 
 impl Sharing {
-    /// `stat` 是刚打开的文件的：`access`（换过的文件权限）、`share` 和这个进程、别的还在的进程开着的合不来就是 C0000043，什么都不记。
+    /// `entry` 是刚打开的文件：`access`（换过的文件权限）、`share` 和这个进程、别的还在的进程开着的合不来就是 C0000043，什么都不记。
     /// 读、写、删都不要的打开（只要属性这些，/share_none_then_attributes）、不是普通文件的不查不记。文件夹的还没问过
-    fn take(stat: &libc::stat, access: u32, share: u32) -> Result<Option<Sharing>, Status> {
-        Sharing::take_of((stat.st_dev as u64, stat.st_ino), u32::from(stat.st_mode), access, share)
+    fn take(entry: &Entry, access: u32, share: u32) -> Result<Option<Sharing>, Status> {
+        let Some(id) = entry.booked.as_ref().map(|booked| booked.id) else { return Ok(None) };
+        Sharing::take_of(id, u32::from(entry.stat.st_mode), access, share)
     }
 
-    /// 和 [`Sharing::take`] 一样，给的是文件的号和 Mac 的种类
-    fn take_of(id: (u64, u64), mode: u32, access: u32, share: u32) -> Result<Option<Sharing>, Status> {
+    /// 和 [`Sharing::take`] 一样，给的是账上的号和 Mac 的种类
+    fn take_of(id: Id, mode: u32, access: u32, share: u32) -> Result<Option<Sharing>, Status> {
         let Some(opening) = base_nt::share::Opening::new(access, share) else { return Ok(None) };
         // 符号链接自己和那头各算各的（真 Windows Server 2025：独占开着链接自己，那头照样能开，再开链接自己答 32）
         if !matches!(mode as libc::mode_t & libc::S_IFMT, libc::S_IFREG | libc::S_IFLNK) {
@@ -130,7 +140,7 @@ impl Drop for Sharing {
     }
 }
 
-/// 这个进程里每个文件（设备号、inode）上的文件锁（ADR 0242），规矩见 [`base_nt::lock`]。
+/// 这个进程里每个文件（[`Id`]）上的文件锁（ADR 0242），规矩见 [`base_nt::lock`]。
 /// 两个进程之间靠 Mac 的 OFD 锁（`man fcntl`：锁跟着打开的那个文件走，不跟着进程；关掉别的 fd 不会放掉，最后一个引用关了才放）
 static LOCKS: std::sync::Mutex<std::collections::BTreeMap<(u64, u64), base_nt::lock::Locks>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
@@ -159,137 +169,8 @@ fn forget_if_empty(
     }
 }
 
-/// 这个进程开着的盘上的文件（ADR 0241）：开着的文件不能被改名盖掉（NtSetInformationFile/rename_replace_open）。
-/// 别的进程开着的还看不到。
-static OPEN_FILES: std::sync::Mutex<std::collections::BTreeMap<(u64, u64), Opens>> =
-    std::sync::Mutex::new(std::collections::BTreeMap::new());
-
-/// 一个文件开着几个，经哪几个名字开的（ADR 0249、0254）
-#[derive(Debug, Default)]
-struct Opens {
-    count: usize,
-    /// 删除挂在名字上（第五十三批 /dispose2_link_*）：经 x 开的设了删除，按名字找 x 答 C0000056，经 y 开的看不到待删，
-    /// 经 x 开的最后一个关了 x 就没了。只有一个名字的文件只有一条，和以前记在文件上一样
-    /// （哪个有 DELETE 权限的打开都能设、能取消，最后一个关了才删，/dispose_other_open 的 mid）
-    links: Links,
-}
-
-/// 文件的几个名字：第一个就放在表项里，第二个起才另外分配。反复开关同一个文件时表项每次重建，
-/// 用 `Vec` 每次多分配一次内存，成对量开再关慢 1.5%（ADR 0254）
-#[derive(Debug, Default)]
-struct Links {
-    first: Option<Link>,
-    more: Vec<Link>,
-}
-
-impl Links {
-    fn iter(&self) -> impl Iterator<Item = &Link> {
-        self.first.iter().chain(&self.more)
-    }
-    fn iter_mut(&mut self) -> impl Iterator<Item = &mut Link> {
-        self.first.iter_mut().chain(self.more.iter_mut())
-    }
-    fn get(&self, at: usize) -> Option<&Link> {
-        if at == 0 {
-            self.first.as_ref()
-        } else {
-            self.more.get(at - 1)
-        }
-    }
-    fn get_mut(&mut self, at: usize) -> Option<&mut Link> {
-        if at == 0 {
-            self.first.as_mut()
-        } else {
-            self.more.get_mut(at - 1)
-        }
-    }
-    /// 加一个名字，返回第几个
-    fn push(&mut self, link: Link) -> usize {
-        if self.first.is_none() {
-            self.first = Some(link);
-            0
-        } else {
-            self.more.push(link);
-            self.more.len()
-        }
-    }
-}
-
-/// 经哪个名字开的，和怎么把它找回来（[`MacFile::where_is`]）
-#[derive(Debug, Clone, Default)]
-struct Kept {
-    /// 开的时候的 Mac 路径，经这个名字改了名就跟着改。文件只有一个名字、又没要 DELETE 权限的不记（空的，省得每次打开都复制一份路径）：
-    /// 按路径删、改名的都要这个权限；经第 11 类建第二个名字时补上（[`link`]）
-    name: std::path::PathBuf,
-    /// 要了 DELETE 权限的才记
-    anchor: Option<Anchor>,
-    /// 记的时候文件有几个名字：以后就算只剩一个，也不一定是这个
-    several: bool,
-}
-
-/// 名字不在原来的路径上了（别的程序、Mac 上改了名、挪走了，上层文件夹改了名），凭它问现在在哪（[`path_by_id`]）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Anchor {
-    /// 文件有几个名字时开的：这个名字自己的号（[`link_id`]）。改名、挪走都不变，名字删了就问不到（本机量过）
-    Link(u64),
-    /// 只有一个名字时开的、名字没有自己的号的：它在的文件夹的 inode
-    Folder(u64),
-}
-
-/// 记住 `path`（[`real_name`] 解开过的）这个名字，文件是 `stat`。`deletes`：会按它删、改名
-fn keep(path: std::path::PathBuf, stat: &libc::stat, deletes: bool) -> Kept {
-    use std::os::unix::fs::MetadataExt;
-    let several = names(u32::from(stat.st_mode), u64::from(stat.st_nlink)) > 1;
-    let folder = || Some(Anchor::Folder(std::fs::metadata(path.parent()?).ok()?.ino()));
-    // 符号链接自己的几个名字，Mac 给的是同一个号（inode），分不出是哪个（本机量过）
-    let own = || link_id(&path).filter(|id| several && *id != stat.st_ino).map(Anchor::Link);
-    let anchor = if deletes { own().or_else(folder) } else { None };
-    Kept { name: path, anchor, several }
-}
-
-/// 文件的一个名字：经它开着几个，设成了关掉时删除没有
-#[derive(Debug)]
-struct Link {
-    kept: Kept,
-    count: usize,
-    /// 其中带 FILE_DELETE_ON_CLOSE 开的有几个：进程没关它们就结束时也要删（[`finish`]）
-    leaving: usize,
-    doomed: bool,
-    /// 名字已经删了（照 POSIX 删的那个打开先关了、或者经它开的都关了而文件还有别的名字开着）：经它开的还看得到正在删
-    /// （第五十三批 /dispose2_cancel_reset 的 afterA），关的时候不再按路径删一次——那时同名的可能已经是别的文件了
-    gone: bool,
-}
-
-/// 一个文件有几个名字：普通文件是链接数；文件夹在 Mac 上的链接数是另一回事（数的是里面的文件夹），文件夹没有硬链接，算一个
-fn names(mode: u32, nlink: u64) -> u64 {
-    if mode & u32::from(libc::S_IFMT) == u32::from(libc::S_IFDIR) {
-        1
-    } else {
-        nlink
-    }
-}
-
-impl Opens {
-    /// 设了删除、名字还在的有几个：查标准信息时链接数要减掉（/dispose2_doc_set_a 的 18:0:1、/dispose2_link_a 的 18:1）
-    fn pending(&self) -> u32 {
-        self.links.iter().filter(|link| link.doomed && !link.gone).count() as u32
-    }
-
-    /// 按名字找到的 `path`（文件有 `nlink` 个名字）是不是正在删。只有一个名字的：哪一条设了都算
-    /// （改过名、从别的盘符进来的路径不一样，名字只有一个）
-    fn doomed_name(&self, path: &std::path::Path, nlink: u64) -> bool {
-        self.links.iter().any(|link| link.doomed && !link.gone && (nlink <= 1 || link.kept.name == path))
-    }
-}
-
-/// 设成关掉时删除、还开着的文件有几个：0 的时候按名字找不用去拿 [`OPEN_FILES`] 的锁
-static DOOMED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// 因为关掉时删除删过几次（Codex T-290）：按名字找的前后各看一次，变了就是中间有文件被删了，要再看一次
-static GONE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
 /// 按名字找到的 `metadata`（找之前 [`GONE`] 是 `before`）还算不算数。没有设了删除还开着的、中间也没删过：原样交出去，
-/// 只看两个数，不拿锁。不然在 [`OPEN_FILES`] 的锁里再看一次（删除和设删除都在这把锁里）：没了答 C0000034，
+/// 只看两个数，不拿锁。不然在 [`names`] 那张表的锁里再看一次（删除和设删除都在这把锁里）：没了答 C0000034，
 /// 设了删除的答 C0000056（/dispose_file 的 held、again）。以前先查表再交出去，中间被删了也交出删之前的属性
 /// `itself`：找的是符号链接自己
 fn still_there(
@@ -298,10 +179,9 @@ fn still_there(
     itself: bool,
     before: u64,
 ) -> Result<std::fs::Metadata, Status> {
-    use std::os::unix::fs::MetadataExt;
     use std::sync::atomic::Ordering;
     // 先看 DOOMED 再看 GONE：删的一边先加 GONE 再减 DOOMED，看到减过的就一定看到加过的
-    if DOOMED.load(Ordering::Acquire) == 0 && GONE.load(Ordering::Acquire) == before {
+    if DOOMED.load(Ordering::Acquire) == 0 && GONE.load(Ordering::Acquire) == before && !doomed_far(&metadata) {
         return Ok(metadata);
     }
     if !itself && link_doomed(at) {
@@ -309,26 +189,31 @@ fn still_there(
     }
     // 经符号链接找到的，名字是那头的（几个名字的要比名字）；找的是链接自己的，看链接自己
     let at = &if itself { at.to_path_buf() } else { real_name(at) };
-    let open = open_files();
+    let mut open = open_files();
     let now = if itself { std::fs::symlink_metadata(at) } else { std::fs::metadata(at) };
     let now = now.map_err(|_| Status::OBJECT_NAME_NOT_FOUND)?;
-    if open.get(&(now.dev(), now.ino())).is_some_and(|opens| opens.doomed_name(at, names(now.mode(), now.nlink()))) {
+    if open.doomed_at(at) {
         return Err(Status::DELETE_PENDING);
     }
     Ok(now)
 }
 
-/// `at` 是等着关掉时删除的符号链接：链接自己要没了，经它找那头的也答 C0000056（真 Windows Server 2025）。
-/// 没有等着删的（[`DOOMED`]）不用问 Mac
-fn link_doomed(at: &std::path::Path) -> bool {
+/// 别的进程可能给这个文件的哪个名字设了删除（[`crate::shared::Shared::going_near`]）：不拿锁，要问清楚的还要看账
+fn doomed_far(metadata: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
-    if DOOMED.load(std::sync::atomic::Ordering::Acquire) == 0 {
-        return false;
-    }
-    let link = at.symlink_metadata().ok().filter(std::fs::Metadata::is_symlink);
-    link.is_some_and(|m| {
-        open_files().get(&(m.dev(), m.ino())).is_some_and(|opens| opens.doomed_name(at, names(m.mode(), m.nlink())))
-    })
+    crate::shared::shared().is_some_and(|shared| shared.going_near((metadata.dev(), metadata.ino())))
+}
+
+/// 这个进程、别的进程有没有设了删除的名字：都没有的不用往下问
+fn any_doomed() -> bool {
+    DOOMED.load(std::sync::atomic::Ordering::Acquire) != 0
+        || crate::shared::shared().is_some_and(crate::shared::Shared::going_any)
+}
+
+/// `at` 是等着关掉时删除的符号链接：链接自己要没了，经它找那头的也答 C0000056（真 Windows Server 2025）。
+/// 没有等着删的（[`any_doomed`]）不用问 Mac
+fn link_doomed(at: &std::path::Path) -> bool {
+    any_doomed() && at.symlink_metadata().is_ok_and(|m| m.is_symlink()) && open_files().doomed_at(at)
 }
 
 /// 跟着走到的文件自己的名字：`at` 最后一段是符号链接的，是那头的路径，不是的就是 `at`。
@@ -340,31 +225,7 @@ fn real_name(at: &std::path::Path) -> std::path::PathBuf {
     }
 }
 
-fn open_files() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<(u64, u64), Opens>> {
-    OPEN_FILES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// 改一个名字的「设成关掉时删除」：[`DOOMED`] 跟着改
-fn set_doomed(link: &mut Link, doomed: bool) {
-    use std::sync::atomic::Ordering;
-    if link.doomed != doomed {
-        link.doomed = doomed;
-        if doomed {
-            DOOMED.fetch_add(1, Ordering::AcqRel);
-        } else {
-            DOOMED.fetch_sub(1, Ordering::AcqRel);
-        }
-    }
-}
-
-/// 按名字找到的这个文件（设备号、inode，`path` 是找到的名字，文件有 `nlink` 个名字）正在删：
-/// 答 C0000056（/dispose_file 的 held、again，/dispose2_link_a 的 held 只有 x）
-fn is_doomed_name(id: (u64, u64), path: &std::path::Path, nlink: u64) -> bool {
-    DOOMED.load(std::sync::atomic::Ordering::Acquire) != 0
-        && open_files().get(&id).is_some_and(|opens| opens.doomed_name(path, nlink))
-}
-
-/// 这个进程里还在的文件 section 各有几个（ADR 0243）：（设备号、inode）→ 个数，section 的句柄、视图都还拿着它，最后一个没了才减。
+/// 这个进程里还在的文件 section 各有几个（ADR 0243）：[`Id`] → 个数，section 的句柄、视图都还拿着它，最后一个没了才减。
 /// 有的时候文件不能截短（NtSetInformationFile/eof_mapped_shrink、/eof_section_no_view_shrink：没有视图、只剩 section 也不行）。
 /// 第一个建了、最后一个没了的时候在几个进程共用的表里记上、擦掉（ADR 0244），别的进程也就不能截短了
 static MAPPED: std::sync::Mutex<std::collections::BTreeMap<(u64, u64), usize>> =
@@ -412,9 +273,6 @@ impl Drop for MacFile {
     /// 打开时带 FILE_DELETE_ON_CLOSE 的（ADR 0168）：关的时候设成删除，别的打开还在就等它们，中间按名字找的答 C0000056
     /// （NtCreateFile/share_all_delete_on_close 的 held）
     fn drop(&mut self) {
-        // 句柄交给过别的进程的，那边还拿着就不归这边删
-        let goes = self.remove.is_some()
-            && self.id.is_none_or(|id| !self.lent.load(std::sync::atomic::Ordering::Acquire) || lent::end(id));
         // 套接字先收尾（挂着的都撤掉），fd 才能关
         if let Some(socket) = &self.socket {
             socket.close();
@@ -434,110 +292,107 @@ impl Drop for MacFile {
                     forget_if_empty(&mut all, id, true);
                 }
             }
-            let mut waiting = false;
-            let mut open = open_files();
-            if let Some(opens) = open.get_mut(&id) {
-                opens.count -= 1;
-                if let Some(link) = opens.links.get_mut(self.link) {
-                    link.count -= 1;
-                    link.leaving -= usize::from(self.remove.is_some());
-                    if goes {
-                        set_doomed(link, true);
-                    } else if self.remove.is_some() {
-                        self.where_is(&link.kept).into_iter().for_each(|path| lent::leave_behind(id, path));
-                    }
-                    if link.doomed
-                        && !link.gone
-                        && (link.count == 0 || self.posix.load(std::sync::atomic::Ordering::Acquire))
-                    {
-                        // 只删经它开的那个名字；已经没了的（被别人删了、换掉了）什么都不删，文件还有别的名字也留着
-                        // （真 Windows Server 2025）
-                        if let Some(path) = self.where_is(&link.kept) {
-                            let _ = std::fs::remove_file(&path).or_else(|_| std::fs::remove_dir(&path));
-                        }
-                        GONE.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-                        link.gone = true;
-                    }
-                    waiting = goes && !link.gone;
-                }
-                if opens.count == 0 {
-                    for link in opens.links.iter_mut() {
-                        set_doomed(link, false);
-                    }
-                    open.remove(&id);
-                }
-            }
-            drop(open);
+            let posix = self.posix.load(std::sync::atomic::Ordering::Acquire);
+            // 只删经它开的那个名字；已经没了的（被别人删了、换掉了）、认不准的什么都不删，文件还有别的名字也留着
+            // （真 Windows Server 2025，[`names`]）；句柄交给过别的进程、那边还拿着的不归这边删（[`lent`]）
+            let waiting = open_files().close(id, self.link, self.raw(), posix, Some(&self.untold));
             if waiting && !self.regular {
                 crate::watch::doomed(id);
             }
-        } else if let Some(opened_as) = &self.remove {
-            let path = self.where_is(&Kept { name: opened_as.clone(), ..Kept::default() });
-            let _ = path.map(std::fs::remove_file);
+        } else if let Some(name) = &self.apart {
+            name.remove_alone(self.raw());
         }
     }
 }
 
 /// 进程要结束了（[`crate::run::exit_now`]）：还开着的句柄这时都算关了（文档「Terminating a Process」），关掉时要删的名字在这里删
-/// （真 Windows 的 xgone.c 的 quit、killed）。别的线程还在跑，拿不到锁的等一小会儿就算了，不能让结束卡住
+/// （真 Windows 的 xgone.c 的 quit、killed）。别的线程还在跑，拿不到锁的等一小会儿就算了，不能让结束卡住。
+///
+/// 答的拿着账的锁，留到进程真没了为止：放了的话，正等着它的线程这时才起头改名、删，断在哪一步说不准
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
-pub(crate) fn finish() {
-    finish_those(|_| true);
+pub(crate) fn finish() -> Option<impl Drop> {
+    finish_those(|_| true)
 }
 
 /// [`finish`]，只管 `mine` 认的文件（测试里别的测试也开着文件）
-fn finish_those(mine: impl Fn((u64, u64)) -> bool) {
-    use std::sync::TryLockError;
+fn finish_those(mine: impl Fn(Id) -> bool) -> Option<std::sync::MutexGuard<'static, names::Table>> {
     let until = std::time::Instant::now() + std::time::Duration::from_millis(200);
-    let mut open = loop {
-        match OPEN_FILES.try_lock() {
-            Ok(open) => break open,
-            Err(TryLockError::Poisoned(open)) => break open.into_inner(),
-            Err(TryLockError::WouldBlock) if std::time::Instant::now() < until => {
-                std::thread::sleep(std::time::Duration::from_millis(1));
-            }
-            Err(TryLockError::WouldBlock) => return,
-        }
-    };
-    for (&id, opens) in open.iter_mut().filter(|(id, _)| mine(**id)) {
-        for link in opens.links.iter_mut().filter(|link| !link.gone && (link.doomed || link.leaving > 0)) {
-            if link.doomed || lent::end_all(id) {
-                if let Some(path) = name_now(&link.kept, id) {
-                    let _ = std::fs::remove_file(&path).or_else(|_| std::fs::remove_dir(&path));
-                }
-                GONE.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-                link.gone = true;
-            }
-        }
-    }
-    drop(open);
-    lent::look_again();
+    let mut table = names::open_files_until(until)?;
+    table.finish(&mine);
+    Some(table)
 }
 
-/// 别的进程没了：它最后一个拿着的、关掉时要删的，没来得及删就由这边删（[`lent`]）
-pub(crate) fn process_gone() {
-    lent::look_again();
-}
-
-/// 同 [`MacFile::where_is`]，手里没有它的 fd 时用。只有一个名字的才按号找：几个名字的，号答的是哪个说不准
-fn name_now(kept: &Kept, id: (u64, u64)) -> Option<std::path::PathBuf> {
-    use std::os::unix::fs::MetadataExt;
-    let mine = |path: &std::path::PathBuf| identity_at(path) == Some(id);
-    if mine(&kept.name) {
-        return Some(kept.name.clone());
+/// Mac 进程 `pid` 没了，等它结束的还没叫醒：它最后一个拿着的、关掉时要删的，没来得及删就由这边删（[`lent`]）
+pub(crate) fn process_gone(pid: u32) {
+    if any_doomed() {
+        lent::look_again(&mut open_files(), pid);
     }
-    // 在外面改了名、挪走了：借原来的文件夹认是哪个卷
-    let folder = std::fs::File::open(kept.name.parent()?).ok().filter(|_| !kept.several)?;
-    let path = path_by_id(folder.as_raw_fd(), id.1).ok().filter(mine)?;
-    let only = path.symlink_metadata().is_ok_and(|now| names(now.mode(), now.nlink()) <= 1);
-    only.then_some(path)
 }
 
 /// 包成 Windows 的文件。是普通文件还是管道、终端，问 macOS；`keeps_position` 只对普通文件有用。
 ///
 /// 标成不给子进程：Windows 的句柄默认不继承（文档「Handle Inheritance」）。漏给子进程的话，管道和窗口关了也没人知道。
 pub fn wrap(fd: OwnedFd, keeps_position: bool) -> io::Result<File<MacFile>> {
-    wrap_removing(fd, keeps_position, None, false, None)
+    wrap_removing(fd, keeps_position, false, false, None)
+}
+
+/// 刚打开的是什么，盘上的已经记进账了
+struct Entry {
+    stat: libc::stat,
+    /// 盘有固定的文件号（[`names::steady`]）；不是盘上的也算有
+    steady: bool,
+    /// 盘上的文件、文件夹；别的是 None
+    booked: Option<Booked>,
+    /// 不是盘上的，经一条路径开的（管道文件这些）：自己留着名字
+    apart: Option<Box<Name>>,
+}
+
+/// [`names`] 的账上的一笔：账上哪个文件、经哪个名字开的。没走到包成文件那一步的（共享方式合不来）丢掉就销账，要比 fd 先丢
+struct Booked {
+    fd: RawFd,
+    id: Id,
+    link: usize,
+}
+
+impl Entry {
+    /// 设备号、inode；盘没有固定文件号的（号随时会变）、不是盘上的 None
+    fn file(&self) -> Option<Id> {
+        self.booked.as_ref().filter(|_| self.steady).map(|booked| booked.id)
+    }
+}
+
+impl Drop for Booked {
+    fn drop(&mut self) {
+        open_files().close(self.id, self.link, self.fd, false, None);
+    }
+}
+
+/// 问一次 `fd`，盘上的记进账。经那条路径开到的已经不在那条路径上了的答 None：当没开过，重新打开（[`names`] 的规矩 4）
+fn enter(fd: &OwnedFd, through: &Through, deletes: bool) -> io::Result<Option<Entry>> {
+    // 先看钟，再看有几个名字：这一刻只有一个的，以后加的都比它晚
+    let then = names::now();
+    let stat = stat_of(fd)?;
+    let raw = fd.as_raw_fd();
+    if !matches!(stat.st_mode & libc::S_IFMT, libc::S_IFREG | libc::S_IFLNK | libc::S_IFDIR) {
+        let apart = match through {
+            Through::Path(path) | Through::Made(path) if deletes => Name::alone(raw, path).map(Box::new),
+            _ => None,
+        };
+        return Ok(Some(Entry { stat, steady: true, booked: None, apart }));
+    }
+    let steady = names::steady(raw, stat.st_dev as u64);
+    let Some(noted) = names::note(&names::EARS, raw, (&stat, then), steady, through, deletes) else { return Ok(None) };
+    let booked = open_files().enter(noted, through).map(|(id, link)| Booked { fd: raw, id, link });
+    Ok(booked.map(|booked| Entry { stat, steady, booked: Some(booked), apart: None }))
+}
+
+/// [`enter`]，不能重新打开的
+fn enter_as_it_is(fd: &OwnedFd, through: Through, deletes: bool) -> io::Result<Entry> {
+    if let Some(entry) = enter(fd, &through, deletes)? {
+        return Ok(entry);
+    }
+    // 不说经哪个名字开的，不会要重新打开
+    enter(fd, &Through::Lost, deletes)?.ok_or_else(|| io::ErrorKind::NotFound.into())
 }
 
 /// `fd` 的 stat
@@ -558,7 +413,7 @@ pub(crate) fn wrap_pipe_end(
     keeps_position: bool,
     end: std::sync::Arc<crate::pipes::End>,
 ) -> io::Result<File<MacFile>> {
-    wrap_with(fd, keeps_position, None, Some(end), false, None)
+    wrap_with(fd, keeps_position, false, Some(end), false, None)
 }
 
 /// 开子进程时交过去要的（ADR 0211「后来」）：fd，和子进程重新包成文件时要的几项（[`Passed`]）。
@@ -572,25 +427,23 @@ pub fn to_inherit(file: &File<MacFile>) -> (BorrowedFd<'_>, Passed) {
     let keeps_position = matches!(file.kind(), Kind::Disk { keeps_position: true })
         || file.mode() & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT) != 0;
     let mac = file.storage();
+    mac.untold.asked();
     let socket = mac.socket.as_ref().and_then(|socket| socket.carried());
-    // 头一回交出去：记上，关的时候要看别人还拿着没有
-    let leaving = mac.id.filter(|_| mac.remove.is_some());
-    if let Some(id) = leaving.filter(|_| !mac.lent.swap(true, std::sync::atomic::Ordering::AcqRel)) {
-        lent::begin(id);
-    }
-    let link = || match keep(mac.own_name()?, &mac.stat().ok()?, true).anchor? {
-        Anchor::Link(id) => Some(id),
-        Anchor::Folder(_) => None,
+    // 带 FILE_DELETE_ON_CLOSE 的头一回交出去：记上，关的时候要看别人还拿着没有
+    let named = |id| {
+        let mut table = open_files();
+        (table.hand(id, mac.link), table.lend(id, mac.link, mac.raw()))
     };
+    let (link, leaves) = mac.id.map_or((None, None), named);
     let passed = Passed {
         keeps_position,
         root: mac.root,
         pipe: mac.pipe.as_ref().and_then(|end| end.handed()),
         socket,
         guarded: mac.guarded,
-        link: link(),
+        link,
         hides_links: mac.hides_links,
-        leaves: leaving.is_some(),
+        leaves,
     };
     (mac.fd.as_fd(), passed)
 }
@@ -610,196 +463,100 @@ pub struct Passed {
     pub guarded: bool,
     /// 里面的符号链接当普通文件的文件夹（`MacFile::hides_links`）
     pub hides_links: bool,
-    /// 文件有几个名字的，经它开的那个名字自己的号（`man getattrlist` 的 ATTR_CMNEXT_LINKID）。只交 fd 过去，
-    /// 那边问 Mac 叫什么，答的可能是另一个名字，删、改名就动错了
-    pub link: Option<u64>,
-    /// 带 FILE_DELETE_ON_CLOSE 开的：两边谁最后关谁删（[`lent`]）
-    pub leaves: bool,
+    /// 经哪个名字开的。只交 fd 过去，那边问 Mac 叫什么，答的可能是另一个名字，删、改名就动错了；这边认不准的是 None
+    pub link: Option<Handed>,
+    /// 带 FILE_DELETE_ON_CLOSE 开的，这个文件对象的号：两边谁最后关谁删（[`lent`]）
+    pub leaves: Option<lent::Loan>,
 }
 
 /// 接过来的这边：把别的进程交过来的 fd 重新包成文件（ADR 0211「后来」）。命名管道的实例留在原来那边。
 /// 同步打开的照样同步（只交过来「同步」这一位，提醒的和不提醒的不分，底座还不管提醒）。`access` 是句柄的权限。
-/// 文件有几个名字的，凭那边交过来的号找经哪个名字开的（[`Passed::link`]）；没有号的问 Mac 叫什么
+/// 经哪个名字开的凭 [`Passed::link`] 找；找不着的，那边拿它删不了、改不了名
 pub fn wrap_inherited(fd: OwnedFd, passed: Passed, access: u32) -> io::Result<File<MacFile>> {
     if let Some(carried) = passed.socket {
         let socket = crate::net::Socket::arrived(fd.as_raw_fd(), carried);
         return wrap_socket(fd, socket);
     }
-    let stat = stat_of(&fd)?;
-    // 关掉时要删的，句柄没有 DELETE 权限也要记住是哪个名字（xgone.c 的 read_only）
-    let deletes = access & DELETE != 0 || passed.leaves;
-    let name = passed.link.and_then(|id| path_by_id(fd.as_raw_fd(), id).ok());
-    let name = name.or_else(|| fd_path(fd.as_raw_fd()).ok().filter(|_| deletes));
-    let remove = passed.leaves.then(|| name.clone().unwrap_or_default());
+    let through = passed.link.and_then(|name| name.find(fd.as_raw_fd())).map_or(Through::Lost, Through::Path);
     let known = Known {
-        stat,
+        // 关掉时要删的，句柄没有 DELETE 权限也要记住是哪个名字（xgone.c 的 read_only）
+        entry: enter_as_it_is(&fd, through, access & DELETE != 0 || passed.leaves.is_some())?,
         sharing: None,
-        kept: name.map(|path| keep(path, &stat, deletes)),
+        access: None,
         guarded: passed.guarded,
         hides_links: passed.hides_links,
         hung: Vec::new(),
+        loan: passed.leaves,
     };
     let end = passed.pipe.map(|handed| crate::pipes::End::arrived(fd.as_raw_fd(), handed));
-    let file = wrap_with(fd, passed.keeps_position, remove, end, passed.root, Some(known))?;
-    if let Some(id) = file.storage().id.filter(|_| passed.leaves) {
-        file.storage().lent.store(true, std::sync::atomic::Ordering::Release);
-        lent::begin(id);
-    }
+    let file = wrap_with(fd, passed.keeps_position, passed.leaves.is_some(), end, passed.root, Some(known))?;
     let mode = if passed.keeps_position { base_nt::file::FILE_SYNCHRONOUS_IO_NONALERT } else { 0 };
     Ok(file.with_mode(mode))
 }
 
 /// 打开时已经知道的
 struct Known {
-    /// 问过的，不用再问一次
-    stat: libc::stat,
+    /// 问过、记过账的
+    entry: Entry,
     /// 这次打开占着的共享方式
     sharing: Option<Sharing>,
-    /// 经哪个 Mac 路径开的：文件有几个名字、要了 DELETE 权限的才给（[`Kept::name`]）
-    kept: Option<Kept>,
+    /// 刚打开的要了什么权限（换过的）；现成的 fd 是 None
+    access: Option<u32>,
     /// [`MacFile::guarded`]
     guarded: bool,
     /// [`MacFile::hides_links`]
     hides_links: bool,
     /// [`MacFile::hung`]
     hung: Vec<Hung>,
+    /// 从别的进程接过来的、带 FILE_DELETE_ON_CLOSE 的，那个文件对象的号
+    loan: Option<lent::Loan>,
 }
 
 /// 同 [`wrap`]，`remove` 是关上时要删掉的
 fn wrap_removing(
     fd: OwnedFd,
     keeps_position: bool,
-    remove: Option<std::path::PathBuf>,
+    remove: bool,
     root: bool,
     known: Option<Known>,
 ) -> io::Result<File<MacFile>> {
     wrap_with(fd, keeps_position, remove, None, root, known)
 }
 
-/// 记上一个打开：文件开着的数加一，找到经这个名字开的那一条（没有就加一条），返回第几条（ADR 0254）。
-/// 文件只有一个名字时就是名字还在的那一条，名字跟着这次的路径（别处改过名、从别的盘符进来路径会不一样）；
-/// 有过几个名字的除外：剩下的这个不一定是原来那条的，那条的可能在外面删了，跟着改会删错。`leaving`：带了 FILE_DELETE_ON_CLOSE
-fn register(id: (u64, u64), kept: Kept, nlink: u64, leaving: bool) -> usize {
-    let mut open = open_files();
-    let opens = open.entry(id).or_default();
-    opens.count += 1;
-    let unknown = kept.name.as_os_str().is_empty();
-    let at = opens.links.iter().position(|link| {
-        let only = nlink <= 1 && (unknown || !link.kept.several);
-        !link.gone && (only || link.kept.name == kept.name)
-    });
-    let (at, link) = match at.and_then(|at| Some((at, opens.links.get_mut(at)?))) {
-        Some((at, link)) => {
-            if !unknown && (nlink <= 1 || kept.anchor.is_some()) {
-                link.kept = kept;
-            }
-            (at, link)
-        }
-        None => {
-            let at = opens.links.push(Link { kept, count: 0, leaving: 0, doomed: false, gone: false });
-            (at, opens.links.get_mut(at).expect("刚加的"))
-        }
-    };
-    link.count += 1;
-    link.leaving += usize::from(leaving);
-    at
-}
-
-/// 这个 fd 现在在 Mac 上叫什么（`man fcntl` 的 F_GETPATH）。文件有几个名字时答的是最近查过的那个，
-/// 不一定是经它开的（量过：开 x、查一次 y，就一直答 y）；名字被删了、换掉了的，还答原来的路径，那上面可能是后来的文件。
-/// 所以要按路径动手的用 [`MacFile::where_is`]，见 [`MacFile::mac_path`]
-pub(crate) fn fd_path(fd: libc::c_int) -> Result<std::path::PathBuf, Status> {
-    use std::os::unix::ffi::OsStrExt;
-    let mut path = vec![0u8; libc::PATH_MAX as usize];
-    // 安全：fd 是打开的，F_GETPATH 要的是 MAXPATHLEN 那么大的地方
-    if unsafe { libc::fcntl(fd, libc::F_GETPATH, path.as_mut_ptr()) } != 0 {
-        return Err(status_of(&io::Error::last_os_error()));
-    }
-    let len = path.iter().position(|&b| b == 0).unwrap_or(path.len());
-    Ok(std::ffi::OsStr::from_bytes(&path[..len]).into())
-}
-
-/// `path` 这个名字自己的号（`man getattrlist` 的 ATTR_CMNEXT_LINKID）：同一个文件的几个名字各有各的。不给号的文件系统是 None
-fn link_id(path: &std::path::Path) -> Option<u64> {
-    use std::os::unix::ffi::OsStrExt;
-    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
-    // 答的是 4 个字节的长度，挨着 8 个字节的号
-    let mut out = [0u8; 12];
-    // 安全：attrlist 清零后只填要的；path 以 0 结尾，out 是自己的内存
-    let done = unsafe {
-        let mut list: libc::attrlist = std::mem::zeroed();
-        list.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
-        list.forkattr = libc::ATTR_CMNEXT_LINKID;
-        let options = libc::FSOPT_NOFOLLOW | libc::FSOPT_ATTR_CMN_EXTENDED;
-        libc::getattrlist(path.as_ptr(), (&raw mut list).cast(), out.as_mut_ptr().cast(), out.len(), options)
-    };
-    let whole = out[..4] == (out.len() as u32).to_ne_bytes();
-    (done == 0 && whole).then(|| u64::from_ne_bytes(std::array::from_fn(|i| out[4 + i])))
-}
-
-/// 和 `fd` 同一个卷上，号是 `id` 的（inode，或者 [`link_id`]）现在在哪（`man 2 fsgetpath`，公开的）；给 inode 的硬链接答其中一个名字。
-/// 已经删掉的是 ENOENT（量过，还开着也是），不会答的卷是别的错
-pub(crate) fn path_by_id(fd: RawFd, id: u64) -> io::Result<std::path::PathBuf> {
-    use std::os::unix::ffi::OsStrExt;
-    extern "C" {
-        fn fsgetpath(into: *mut libc::c_char, size: usize, fsid: *mut libc::fsid_t, id: u64) -> isize;
-    }
-    let mut path = [0u8; libc::PATH_MAX as usize];
-    // 安全：fd 是打开的，statfs、path 是自己的内存
-    let len = unsafe {
-        let mut fs: libc::statfs = std::mem::zeroed();
-        if libc::fstatfs(fd, &mut fs) != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        fsgetpath(path.as_mut_ptr().cast(), path.len(), &mut fs.f_fsid, id)
-    };
-    if len <= 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // 长度连着最后的 0
-    let path = path.get(..len as usize - 1).ok_or(io::ErrorKind::InvalidData)?;
-    Ok(std::ffi::OsStr::from_bytes(path).into())
-}
-
-/// `path` 上现在的是哪个（设备号、inode）；是符号链接的看链接自己
-fn identity_at(path: &std::path::Path) -> Option<(u64, u64)> {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::symlink_metadata(path).ok().map(|there| (there.dev(), there.ino()))
-}
-
-/// 开着的 `fd` 的一个名字，哪个都行，核对过是它；一个名字都没有了的是 None
-pub(crate) fn any_name(fd: RawFd) -> Option<std::path::PathBuf> {
-    // 安全：fd 是打开的，stat 是自己的内存
-    let id = unsafe {
-        let mut stat: libc::stat = std::mem::zeroed();
-        (libc::fstat(fd, &mut stat) == 0).then_some((stat.st_dev as u64, stat.st_ino))
-    }?;
-    let mine = |path: &std::path::PathBuf| identity_at(path) == Some(id);
-    fd_path(fd).ok().filter(mine).or_else(|| path_by_id(fd, id.1).ok().filter(mine))
-}
-
 fn wrap_with(
     fd: OwnedFd,
     keeps_position: bool,
-    remove: Option<std::path::PathBuf>,
+    remove: bool,
     pipe: Option<std::sync::Arc<crate::pipes::End>>,
     root: bool,
     known: Option<Known>,
 ) -> io::Result<File<MacFile>> {
-    let Known { stat, sharing, kept, guarded, hides_links, hung } = match known {
+    let known = match known {
         Some(known) => known,
-        None => {
-            let stat = stat_of(&fd)?;
-            let kept = remove.clone().map(|path| keep(path, &stat, true));
-            Known { stat, sharing: None, kept, guarded: false, hides_links: false, hung: Vec::new() }
-        }
+        // 现成的 fd，不知道要了什么权限：当会按名字删
+        None => Known {
+            entry: enter_as_it_is(&fd, Through::Only, true)?,
+            sharing: None,
+            access: None,
+            guarded: false,
+            hides_links: false,
+            hung: Vec::new(),
+            loan: None,
+        },
     };
+    let Known { entry: Entry { stat, booked, apart, .. }, sharing, access, guarded, hides_links, hung, loan } = known;
+    if let Some(booked) = booked.as_ref().filter(|_| remove) {
+        if !open_files().leaves(booked.id, booked.link, booked.fd, loan) {
+            return Err(io::Error::from_raw_os_error(libc::ENOMEM));
+        }
+    }
     // 安全：fd 是打开的
-    let (flags, mode, id) = unsafe {
-        if libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) != 0 {
+    let (flags, mode) = unsafe {
+        // 这里刚打开的，标准库开的时候就带了（O_CLOEXEC）
+        if access.is_none() && libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) != 0 {
             return Err(io::Error::last_os_error());
         }
-        (libc::fcntl(fd.as_raw_fd(), libc::F_GETFL), stat.st_mode, (stat.st_dev as u64, stat.st_ino))
+        (libc::fcntl(fd.as_raw_fd(), libc::F_GETFL), stat.st_mode)
     };
     if flags == -1 {
         return Err(io::Error::last_os_error());
@@ -807,7 +564,7 @@ fn wrap_with(
     // 普通文件是磁盘文件，终端是控制台，管道、套接字是管道（ADR 0156）。
     // 别的（比如 /dev/null）先当管道：只能往后写，写什么都收；Windows 的 NUL 报什么还没量
     // 安全：fd 是打开的
-    let terminal = unsafe { libc::isatty(fd.as_raw_fd()) } == 1;
+    let terminal = || unsafe { libc::isatty(fd.as_raw_fd()) } == 1;
     // 开着符号链接自己的：看它指着的现在是不是文件夹
     let symlink = (mode & libc::S_IFMT == libc::S_IFLNK).then(|| {
         Points::to(fd_path(fd.as_raw_fd()).is_ok_and(|path| std::fs::metadata(path).is_ok_and(|there| there.is_dir())))
@@ -816,24 +573,18 @@ fn wrap_with(
         _ if symlink == Some(Points::Folder) => Kind::Folder,
         libc::S_IFREG | libc::S_IFLNK => Kind::Disk { keeps_position },
         libc::S_IFDIR => Kind::Folder,
-        _ if terminal => Kind::Stream(Stream::Console(base_nt::console::End::Output)),
+        _ if terminal() => Kind::Stream(Stream::Console(base_nt::console::End::Output)),
         libc::S_IFCHR if is_null(&fd) => Kind::Stream(Stream::Null),
         _ => Kind::Stream(Stream::Pipe),
     };
     let regular = mode & libc::S_IFMT == libc::S_IFREG;
     let always_appends = flags & libc::O_APPEND != 0;
-    let id = matches!(kind, Kind::Disk { .. } | Kind::Folder).then_some(id);
-    // 不知道经哪个名字开的（子进程接过来的、包现成 fd 的）：问 Mac 现在叫什么
-    let link = match id {
-        Some(id) => {
-            let count = names(u32::from(stat.st_mode), u64::from(stat.st_nlink));
-            // 只有一个名字的不用知道；几个名字、又不知道经哪个开的（子进程接过来的、包现成 fd 的）问 Mac 现在叫什么
-            let ask = || Some(keep(fd_path(fd.as_raw_fd()).ok()?, &stat, false));
-            let kept = if count <= 1 { kept } else { kept.or_else(ask) };
-            register(id, kept.unwrap_or_default(), count, remove.is_some())
-        }
-        None => 0,
-    };
+    // 从这里起账跟着 MacFile 走，关的时候销
+    let (id, link) = booked.map_or((None, 0), |booked| {
+        let booked = std::mem::ManuallyDrop::new(booked);
+        (Some(booked.id), booked.link)
+    });
+    let apart = apart.filter(|_| remove);
     // 别的 Mac 程序给的管道（开程序时的标准输入、输出）也这样读写
     let foreign = || crate::pipes::End::foreign(fd.as_raw_fd(), flags & libc::O_ACCMODE != libc::O_WRONLY);
     let pipe = pipe.or_else(|| (kind == Kind::Stream(Stream::Pipe)).then(foreign));
@@ -842,8 +593,7 @@ fn wrap_with(
         MacFile {
             fd,
             always_appends,
-            remove,
-            lent: std::sync::atomic::AtomicBool::new(false),
+            apart,
             regular,
             pipe,
             pipe_root: false,
@@ -856,6 +606,7 @@ fn wrap_with(
             symlink,
             id,
             link,
+            untold: moves::Untold::new(access),
             owner,
             _sharing: sharing,
             frozen: std::sync::Mutex::new([None; 4]),
@@ -1076,6 +827,12 @@ impl Found {
         self.symlink.then(|| Points::to(self.folder))
     }
 
+    /// 设备号、inode
+    fn file(&self) -> (u64, u64) {
+        use std::os::unix::fs::MetadataExt;
+        (self.metadata.dev(), self.metadata.ino())
+    }
+
     /// `path` 上的，`itself` 时是符号链接的不跟过去
     fn at(path: std::path::PathBuf, itself: bool) -> io::Result<Found> {
         let metadata = if itself { std::fs::symlink_metadata(&path)? } else { std::fs::metadata(&path)? };
@@ -1127,21 +884,113 @@ pub enum Place {
     },
 }
 
+impl Place {
+    /// 在哪个文件夹里
+    fn folder(&self) -> Option<&std::path::Path> {
+        match self {
+            Place::Found(found) => found.path.parent(),
+            Place::Missing { folder, .. } => Some(folder),
+        }
+    }
+
+    /// 上面现在是哪个文件（设备号、inode）；没有的 None
+    fn file(&self) -> Option<(u64, u64)> {
+        match self {
+            Place::Found(found) => Some(found.file()),
+            Place::Missing { .. } => None,
+        }
+    }
+
+    /// 改名、建链接的目标，动手前再看一眼：找的时候有的现在没了、没有的现在有了，照现在的算
+    fn again(self) -> Place {
+        match self {
+            Place::Missing { folder, name, read_only: false, dangling } => match Found::at(folder.join(&name), true) {
+                Ok(found) => Place::Found(found),
+                Err(_) => Place::Missing { folder, name, read_only: false, dangling },
+            },
+            Place::Found(old) if !old.read_only => match Found::at(old.path.clone(), true) {
+                Ok(new) => Place::Found(Found { root: old.root, hides_links: old.hides_links, hung: old.hung, ..new }),
+                Err(_) => {
+                    let last = old.path.file_name().and_then(|name| name.to_str()).map(str::to_string);
+                    match (old.path.parent().map(std::path::Path::to_path_buf), last) {
+                        (Some(folder), Some(name)) => {
+                            Place::Missing { folder, name, read_only: false, dangling: false }
+                        }
+                        _ => Place::Found(old),
+                    }
+                }
+            },
+            same => same,
+        }
+    }
+}
+
 /// 同 [`find`]，只是最后一段没有时说在哪个文件夹里、叫什么。
 ///
 /// 最后一段是符号链接、那头没有的（断了的链接）：说的是那头要放在哪（真 Windows Server 2025：建新的、没有就建的，文件建在链接那头，
 /// 链接照旧）；转着圈的答 C0000280。
 pub fn locate(drives: &Drives, path: &base_nt::dos::FilePath) -> Result<Place, Status> {
-    locate_last(drives, path, false)
+    locate_last(drives, path, Last::End)
 }
 
-/// 同 [`locate`]，最后一段是符号链接的，找的是链接自己，断了的也算有。改名、建硬链接的目标也这样找：
-/// 盖掉的是链接，那头不动（真 Windows Server 2025）。前面几段的链接照样跟过去
+/// 同 [`locate`]，最后一段是符号链接的，找的是链接自己，断了的也算有。前面几段的链接照样跟过去
 pub fn locate_itself(drives: &Drives, path: &base_nt::dos::FilePath) -> Result<Place, Status> {
-    locate_last(drives, path, true)
+    locate_last(drives, path, Last::Itself)
 }
 
-fn locate_last(drives: &Drives, path: &base_nt::dos::FilePath, itself: bool) -> Result<Place, Status> {
+/// 改名、建硬链接的目标：同 [`locate_itself`]，盖掉的是链接，那头不动（真 Windows Server 2025）；正在删的也给，
+/// 是不是同一个文件、答什么由 [`rename`]、[`link`] 看
+pub fn locate_target(drives: &Drives, path: &base_nt::dos::FilePath) -> Result<Place, Status> {
+    locate_last(drives, path, Last::Target)
+}
+
+/// 最后一段要的是什么
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Last {
+    /// 是符号链接的跟到那头
+    End,
+    /// 是符号链接的要它自己
+    Itself,
+    /// 同上，正在删的也要
+    Target,
+}
+
+fn locate_last(drives: &Drives, path: &base_nt::dos::FilePath, last: Last) -> Result<Place, Status> {
+    let mut place = locate_as_it_is(drives, path, last);
+    // 占住新名字的链接（[`moves::is_holding`]）不是程序的文件：等改完、收掉没人管的，再找一遍
+    if let Ok(Place::Found(found)) = &place {
+        if found.symlink && moves::is_holding(&found.path) {
+            moves::settle_holding(&found.path);
+            place = locate_as_it_is(drives, path, last);
+        }
+    }
+    // 正在删的文件夹里什么都打不开、什么都放不进去，隔着几层没有的也是 C0000056（真 Windows Server 2025，
+    // `tools/nt-answers/two-files/corners.c` 的 into_marked）
+    let stops_at = match &place {
+        Ok(Place::Missing { folder, .. }) if any_doomed() => Some(folder.clone()),
+        Err(Status::OBJECT_PATH_NOT_FOUND) if any_doomed() => deepest(drives, path),
+        _ => None,
+    };
+    match stops_at {
+        Some(folder) if open_files().doomed_at(&real_name(&folder)) => Err(Status::DELETE_PENDING),
+        _ => place,
+    }
+}
+
+/// `path` 一层层往下，最后还在的那个文件夹
+fn deepest(drives: &Drives, path: &base_nt::dos::FilePath) -> Option<std::path::PathBuf> {
+    let (mut at, skip, _) = drives.start(path)?;
+    for part in path.parts.get(skip..)? {
+        match String::from_utf16(part).ok().and_then(|name| entry(&at, &name)).filter(|next| next.is_dir()) {
+            Some(next) => at = next,
+            None => break,
+        }
+    }
+    Some(at)
+}
+
+fn locate_as_it_is(drives: &Drives, path: &base_nt::dos::FilePath, last: Last) -> Result<Place, Status> {
+    let itself = last != Last::End;
     let before = GONE.load(std::sync::atomic::Ordering::Acquire);
     let (mut at, skip, guard) = drives.start(path).ok_or(Status::OBJECT_PATH_NOT_FOUND)?;
     let read_only = guard == Guard::Everything
@@ -1154,7 +1003,10 @@ fn locate_last(drives: &Drives, path: &base_nt::dos::FilePath, itself: bool) -> 
         if path.must_be_folder && !found.folder {
             return Err(Status::NOT_A_DIRECTORY);
         }
-        let metadata = still_there(&found.path, found.metadata, found.symlink, before)?;
+        let metadata = match last {
+            Last::Target => found.metadata,
+            _ => still_there(&found.path, found.metadata, found.symlink, before)?,
+        };
         Ok(Place::Found(Found { metadata, root, read_only, hides_links, hung: drives.hung_under(path), ..found }))
     };
     let parts = &path.parts[skip.min(path.parts.len())..];
@@ -1352,7 +1204,6 @@ fn same_part(a: &[u16], b: &[u16]) -> bool {
 }
 
 /// 删、改名要的权限（文档「Standard Access Rights」）
-const DELETE: u32 = 0x1_0000;
 /// 盘上的文件，安全描述符存在这个扩展属性里（挨着放的一段，照原样）
 const FILE_SECURITY: &std::ffi::CStr = c"com.keainie.security";
 /// 会改动文件的权限：写、追加、写扩展属性、删子项、写属性、删、改权限、改所有者（文档「File Access Rights Constants」「Standard Access Rights」）
@@ -1387,12 +1238,14 @@ pub fn find_to_open(
 /// 找到的是符号链接自己（[`Found::symlink`]）：开的就是它（`man open` 的 O_SYMLINK），清空的话链接换成一个空的普通文件，
 /// 那头不动（真 Windows Server 2025：带 FILE_OPEN_REPARSE_POINT 清空、换新，名字上是一个 0 字节的 0x20，那头原样）。
 /// 链接指着文件夹的，清空在前面就答 C0000035 了（[`base_nt::file::decide`]）
+///
+/// 找到以后又变了的（没了、换掉了、改名走了，[`names`] 的规矩 4）答 None：等于还没开始开，从找起重来（[`until_settled`]）
 pub fn open_existing(
     found: &Found,
     how: base_nt::file::Open,
     empty: bool,
     remove: bool,
-) -> Result<File<MacFile>, Status> {
+) -> Result<Option<File<MacFile>>, Status> {
     use base_nt::file::Want;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     // 挂上的只读文件夹里不给改（ADR 0164）。和「要文件给的是文件夹」谁先没问过
@@ -1418,9 +1271,8 @@ pub fn open_existing(
     }
     // 关时删的是哪个名字：经符号链接跟过来的是那头的，不是链接的
     let own_name = || if found.symlink { found.path.clone() } else { real_name(&found.path) };
-    let goes = remove.then(own_name);
-    if let Some(name) = &goes {
-        deletable(name)?;
+    if remove {
+        deletable(&own_name())?;
     }
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
@@ -1432,25 +1284,52 @@ pub fn open_existing(
         // 清空要能写：程序能不能写还是看句柄的权限
         options.write(true);
     }
-    let mut fd: OwnedFd = options.open(&found.path).map_err(mac_error)?.into();
-    let mut stat = stat_of(&fd).map_err(mac_error)?;
+    let moves = names::moves();
+    let mut fd: OwnedFd = match options.open(&found.path) {
+        Ok(file) => file.into(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(mac_error(error)),
+    };
+    let deletes = remove || how.access & DELETE != 0;
+    let entry = enter(&fd, &Through::Path(found.path.clone()), deletes).map_err(mac_error)?;
+    let Some(mut entry) = entry else { return Ok(None) };
+    // 跟着占住新名字的链接走到了原文件（[`moves::is_holding`]，不会一步改名的盘上才有）：改完了、收掉了再重新找。
+    // 就这么用下去，改的那个要是断在了半路上，照新名字清空的就是原文件
+    if !entry.steady && moves::is_holding(&found.path) {
+        moves::settle_holding(&found.path);
+        return Ok(None);
+    }
     // 共享方式合得来才清空：不让开的时候文件不动（NtCreateFile/share_read_then_overwrite、/share_read_then_supersede，ADR 0245）
-    let mut sharing = if folder { None } else { Sharing::take(&stat, how.access, how.share)? };
+    let mut sharing = if folder { None } else { Sharing::take(&entry, how.access, how.share)? };
+    // 开和记上账中间，有人（别的线程、别的进程）正好把它换掉、删掉、改了名的：当没开过，重新找（[`names::moved_since`]）
+    if names::moved_since(moves, entry.file()) && !names::leads_to(&found.path, fd.as_raw_fd(), entry.steady) {
+        return Ok(None);
+    }
     if empty && found.symlink {
-        fd = empty_instead_of(&found.path)?;
-        stat = stat_of(&fd).map_err(mac_error)?;
-        sharing = Sharing::take(&stat, how.access, how.share)?;
+        // 旧的那笔账先销，再关旧的 fd
+        let new = empty_instead_of(&found.path)?;
+        entry = enter_as_it_is(&new, Through::Made(found.path.clone()), deletes).map_err(mac_error)?;
+        fd = new;
+        sharing = Sharing::take(&entry, how.access, how.share)?;
     }
     // 安全：fd 是打开的
     if empty && unsafe { libc::ftruncate(fd.as_raw_fd(), 0) } != 0 {
         return Err(mac_error(io::Error::last_os_error()));
     }
-    let deletes = remove || how.access & DELETE != 0;
-    let kept = (deletes || names(u32::from(stat.st_mode), u64::from(stat.st_nlink)) > 1)
-        .then(|| keep(goes.clone().unwrap_or_else(own_name), &stat, deletes));
-    let hung = found.hung.clone();
-    let known = Known { stat, sharing, kept, guarded: found.read_only, hides_links: found.hides_links, hung };
-    wrap_removing(fd, how.keeps_position, goes, found.root, Some(known)).map_err(mac_error)
+    let (access, guarded, hides_links, hung) =
+        (Some(how.access), found.read_only, found.hides_links, found.hung.clone());
+    let known = Known { entry, sharing, access, guarded, hides_links, hung, loan: None };
+    wrap_removing(fd, how.keeps_position, remove, found.root, Some(known)).map(Some).map_err(mac_error)
+}
+
+/// 找、打开，中间又变了的（`once` 答 None）从头再来。一直有人在动的，试够了答 None
+pub fn until_settled<T>(mut once: impl FnMut() -> Result<Option<T>, Status>) -> Result<Option<T>, Status> {
+    for _ in 0..100 {
+        if let Some(done) = once()? {
+            return Ok(Some(done));
+        }
+    }
+    Ok(None)
 }
 
 /// Mac 让不让删 `path` 这个名字（符号链接就是链接自己）：上层文件夹不能写、别人的、锁着的（`chflags uchg`）、只读的盘都删不掉。
@@ -1467,17 +1346,9 @@ fn deletable(path: &std::path::Path) -> Result<(), Status> {
     Ok(())
 }
 
-/// `path` 旁边一个没人用的名字：先在这里弄好，再改名盖过去
-fn unused_beside(path: &std::path::Path) -> Result<std::path::PathBuf, Status> {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let folder = path.parent().ok_or(Status::ACCESS_DENIED)?;
-    let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    Ok(folder.join(format!(".keainie-{}-{number}.tmp", std::process::id())))
-}
-
 /// 把符号链接 `link` 换成一个空的普通文件，返回打开的（读写）。先在旁边建好再改名盖过去：中途出错链接还在，那头从头到尾不碰
 fn empty_instead_of(link: &std::path::Path) -> Result<OwnedFd, Status> {
-    let beside = unused_beside(link)?;
+    let beside = moves::unused_beside(link, false).map_err(mac_error)?;
     let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&beside).map_err(mac_error)?;
     if let Err(e) = std::fs::rename(&beside, link) {
         let _ = std::fs::remove_file(&beside);
@@ -1502,6 +1373,7 @@ pub fn make(
         return Err(Status::ACCESS_DENIED);
     }
     let path = folder.join(name);
+    let moves = names::moves();
     let made = if how.want == base_nt::file::Want::Folder {
         std::fs::create_dir(&path)
             .and_then(|()| std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY).open(&path))
@@ -1518,13 +1390,24 @@ pub fn make(
     crate::winmeta::set_new(fd.as_raw_fd(), attributes)?;
     crate::watch::made(fd.as_raw_fd());
     // 刚建的也记上共享方式：之后再开的要和它比（别的进程刚好同时开了它才会不让，那时建好的文件留着）
-    let stat = stat_of(&fd).map_err(mac_error)?;
-    let sharing =
-        if how.want == base_nt::file::Want::Folder { None } else { Sharing::take(&stat, how.access, how.share)? };
     let deletes = remove || how.access & DELETE != 0;
-    let kept = deletes.then(|| keep(path.clone(), &stat, deletes));
-    let known = Known { stat, sharing, kept, guarded: false, hides_links: false, hung: Vec::new() };
-    wrap_removing(fd, how.keeps_position, remove.then_some(path), false, Some(known)).map_err(mac_error)
+    let entry = enter_as_it_is(&fd, Through::Made(path), deletes).map_err(mac_error)?;
+    let sharing =
+        if how.want == base_nt::file::Want::Folder { None } else { Sharing::take(&entry, how.access, how.share)? };
+    // 刚建好，还没记上账，就给别人盖掉、删掉了的：当成没建成、名字上又有了别的，从头再找
+    if names::moved_since(moves, entry.file()) && stat_of(&fd).map_err(mac_error)?.st_nlink == 0 {
+        return Err(Status::OBJECT_NAME_COLLISION);
+    }
+    let known = Known {
+        entry,
+        sharing,
+        access: Some(how.access),
+        guarded: false,
+        hides_links: false,
+        hung: Vec::new(),
+        loan: None,
+    };
+    wrap_removing(fd, how.keeps_position, remove, false, Some(known)).map_err(mac_error)
 }
 
 /// NUL 设备：Mac 的 /dev/null（ADR 0158）
@@ -1573,7 +1456,8 @@ fn mac_error(e: io::Error) -> Status {
     match e.kind() {
         io::ErrorKind::PermissionDenied => Status::ACCESS_DENIED,
         io::ErrorKind::NotFound => Status::OBJECT_NAME_NOT_FOUND,
-        _ => Status::UNSUCCESSFUL,
+        // 盘满了建不出来的是 C000007F，程序看到的是 112「磁盘空间不足」
+        _ => status_of(&e),
     }
 }
 
@@ -1621,7 +1505,7 @@ pub fn network_open_information(found: &Found) -> [u8; 56] {
 /// 改名时只给了一段名字（不带反斜杠）：在 `file` 现在所在的文件夹里找（/rename_simple_name）。是符号链接的找的是它自己（[`locate_itself`]）。
 /// 名字已经没了的答 C0000022（真 Windows Server 2025）
 pub fn beside(file: &File<MacFile>, name: &str) -> Result<Place, Status> {
-    let here = file.storage().own_name().ok_or(Status::ACCESS_DENIED)?;
+    let here = file.storage().some_name().ok_or(Status::ACCESS_DENIED)?;
     let folder = here.parent().ok_or(Status::ACCESS_DENIED)?;
     match entry(folder, name) {
         Some(path) => Ok(Place::Found(Found::at(path, true).map_err(mac_error)?)),
@@ -1634,31 +1518,6 @@ pub fn beside(file: &File<MacFile>, name: &str) -> Result<Place, Status> {
     }
 }
 
-/// 这个进程开着的有没有在 `folder` 里头的（不算它自己，子文件夹里的也算）：有的话文件夹改不了名
-/// （[MS-FSA] 2.1.5.15 的 FileRenameInformation 和 2.1.4.2；Window/watch_rename_over_open）。
-/// 2.1.4.2 看的是经里头哪个名字开的（Open.Link）：文件在外头还有名字、经外头那个开的不算，名字已经删了的也不算。
-/// 名字现在在哪照号去问 Mac（[`path_by_id`]）；问不了的盘当没有。别的底座进程开着的看不到
-fn anything_open_in(file: &File<MacFile>, folder: &std::path::Path) -> bool {
-    let Some((disk, own)) = file.storage().id else { return false };
-    let mut open = Vec::new();
-    for (&(_, id), opens) in open_files().range((disk, 0)..=(disk, u64::MAX)).filter(|((_, id), _)| *id != own) {
-        open.extend(
-            opens.links.iter().filter(|link| link.count != 0 && !link.gone).map(|link| (id, link.kept.clone())),
-        );
-    }
-    let fd = file.storage().raw();
-    let within = |path: &std::path::Path| path.starts_with(folder);
-    open.into_iter().any(|(id, kept)| match kept.anchor {
-        Some(Anchor::Link(link)) => path_by_id(fd, link).is_ok_and(|path| within(&path)),
-        // 记着名字、那上面还是它的：上层文件夹里可能有链接，解开了再比
-        _ if !kept.name.as_os_str().is_empty() && identity_at(&kept.name) == Some((disk, id)) => {
-            kept.name.parent().and_then(|parent| parent.canonicalize().ok()).is_some_and(|parent| within(&parent))
-        }
-        // 开的时候只有一个名字
-        _ => path_by_id(fd, id).is_ok_and(|path| within(&path)),
-    })
-}
-
 /// 改名（NtSetInformationFile 第 10 类，ADR 0241）：`file` 改成 `to`，`last` 是程序给的最后一段（只改大小写时要用它）。
 /// 目标已经有了：是这个文件自己（只改大小写）照改；不替换的答 C0000035；是文件夹、开着的答 C0000022
 /// （/rename_exists、/rename_over_folder、/rename_replace_open），只读的也是（真 Windows Server 2025，MoveFileEx 答 5；
@@ -1669,62 +1528,85 @@ fn anything_open_in(file: &File<MacFile>, folder: &std::path::Path) -> bool {
 /// 挂着东西的文件夹和它上面的（[`Drives::holds_a_mount`]）答 C0000022：真 Windows（Server 2025，管理员）的 `C:\Windows\Fonts`
 /// 带 DELETE 开得了、改名答 5；`C:\Windows` 有人用着，开都开不了。
 ///
-/// `to` 要用 [`locate_itself`]、[`beside`] 找：目标是符号链接的，盖掉的是链接，那头不动；指着文件夹的链接和文件夹一样答 C0000022
+/// `to` 要用 [`locate_target`]、[`beside`] 找：目标是符号链接的，盖掉的是链接，那头不动；指着文件夹的链接和文件夹一样答 C0000022
 /// （真 Windows Server 2025）。`file` 开的是链接自己的，改的是链接的名字。
 ///
-/// 改的是经 `file` 开的那个名字（[`MacFile::own_name`]）。它已经没了的（被别人删了、换掉了）答 C0000022，目标有没有都一样
-/// （真 Windows Server 2025），后来放在原处的不动
+/// 改的是经 `file` 开的那个名字（[`MacFile::own_name`]）。它已经没了的（被别人删了、换掉了）、认不准的答 C0000022，目标有没有都一样
+/// （真 Windows Server 2025），后来放在原处的不动。改成同一个文件的另一个名字见 [`moves::take_place_of`]
 ///
 /// 照 POSIX 换（第 65 类，`tools/nt-answers/rename.c`）：目标开着也换，开着的句柄照旧用原来的；可是算一次删除，有不许删的打开就答
 /// C0000043。只读的说了忽略才换，不说答 C0000022。空的文件夹也能换掉（有东西的 C0000101），两头得是一种：文件换文件夹答 C00000BA，
 /// 文件夹换文件答 C0000103
-pub fn rename(drives: &Drives, file: &File<MacFile>, to: Place, last: &[u16], how: LinkHow) -> Result<(), Status> {
-    use std::os::unix::ffi::OsStrExt;
+///
+/// 认名字、看目标、动手都在别的底座进程动不了这两个文件夹的时候做；动的时候名字已经换了人的从头再认（[`moves`]）
+pub fn rename(drives: &Drives, file: &File<MacFile>, mut to: Place, last: &[u16], how: LinkHow) -> Result<(), Status> {
     use std::os::unix::fs::MetadataExt;
+    let mac = file.storage();
+    let id = mac.id.ok_or(Status::ACCESS_DENIED)?;
+    let here = mac.stat()?;
+    if file.is_folder() && drives.holds_a_mount((here.st_dev as u64, here.st_ino)) {
+        return Err(Status::ACCESS_DENIED);
+    }
+    let folder = to.folder().and_then(|folder| folder.metadata().ok()).map(|folder| (folder.dev(), folder.ino()));
+    // 从认名字到改完都拿着锁：中间不会有别的线程删它、开到一半
+    let mut table = open_files();
+    // 动的是哪两个文件，说得出来别的进程才不用白等：文件夹改了名，里头的都跟着变，说不出来
+    let known = !file.is_folder() && names::steady(mac.raw(), id.0);
+    let moving = names::moving(known.then_some([id, id]));
     // 正在删的不能改名，谁设的都一样（第五十三批 /dispose2_rename_self、_other）
-    if file.storage().doom().0 {
+    if table.dooms(id, mac.link).0 {
         return Err(Status::ACCESS_DENIED);
     }
-    if file.is_folder() && file.storage().id.is_some_and(|id| drives.holds_a_mount(id)) {
-        return Err(Status::ACCESS_DENIED);
-    }
-    let from = file.storage().own_name().ok_or(Status::ACCESS_DENIED)?;
-    let here = file.storage().stat()?;
-    if file.is_folder() && anything_open_in(file, &from) {
-        return Err(Status::ACCESS_DENIED);
-    }
-    // 照 POSIX 换掉的目标：改完名才放
-    let mut _deleting = None;
-    let (target, exclusive) = match to {
-        Place::Missing { read_only: true, .. } => return Err(Status::ACCESS_DENIED),
-        Place::Missing { folder, name, .. } => (folder.join(name), true),
-        Place::Found(found) => {
-            let folder = found.path.parent().ok_or(Status::ACCESS_DENIED)?.to_path_buf();
-            if (found.metadata.dev(), found.metadata.ino()) == (here.st_dev as u64, here.st_ino) {
-                // 是文件自己的另一个名字：原来的没了，那个留着，替不替换都一样（真 Windows Server 2025）。Mac 的 rename 碰到
-                // 同一个文件的两个名字什么都不做（`man 2 rename`），要自己删。号不一样才是两个名字：只差大小写的是同一个，不能删
-                if let (Some(a), Some(b)) = (link_id(&from), link_id(&found.path)) {
-                    if a != b {
-                        std::fs::remove_file(&from).map_err(mac_error)?;
-                        file.storage().renamed(found.path);
-                        return Ok(());
-                    }
-                }
+    for round in 0..16 {
+        let first = (round == 0).then_some(&mac.untold);
+        let ready = table.ready((id, mac.link, mac.raw()), folder, first);
+        let Ready { path: from, seen, mut others, _lock } = ready.ok_or(Status::ACCESS_DENIED)?;
+        let live = table.live(id, mac.raw()).ok_or(Status::ACCESS_DENIED)?;
+        if file.is_folder() && table.anything_in(id, &from) {
+            return Err(Status::ACCESS_DENIED);
+        }
+        // 改到自己里头：C000000D；再往下几层的，那几层开着的也算在里面，上面就答了（真 Windows Server 2025，corners.c 的 into_itself）
+        if file.is_folder() && folder == Some((here.st_dev as u64, here.st_ino)) {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        // 照 POSIX 换掉的目标：改完名才放
+        let mut _deleting = None;
+        // 找目标的时候还没拿锁：再看一眼上面现在是什么。占着的（[`moves::is_holding`]）这时没人在改，收掉
+        to = to.again();
+        let held = |to: &Place| match to {
+            Place::Found(found) if found.symlink && moves::is_holding(&found.path) => Some(found.path.clone()),
+            _ => None,
+        };
+        if let Some(path) = _lock.as_ref().and_then(|_| held(&to)) {
+            moves::clear_holding(&path);
+            to = to.again();
+        }
+        moving.on(known.then_some([id, to.file().unwrap_or(id)]));
+        let (target, onto, there) = match &to {
+            Place::Missing { read_only: true, .. } => return Err(Status::ACCESS_DENIED),
+            Place::Missing { folder, name, .. } => (folder.join(name), Onto::New, None),
+            Place::Found(found) if table.holds(id, &found.path, found.file()) => {
                 let name = String::from_utf16(last).map_err(|_| Status::OBJECT_NAME_INVALID)?;
-                (folder.join(name), false)
-            } else if !how.replace {
-                return Err(Status::OBJECT_NAME_COLLISION);
-            } else if is_doomed_name(
-                (found.metadata.dev(), found.metadata.ino()),
-                &found.path,
-                names(found.metadata.mode(), found.metadata.nlink()),
-            ) {
-                // 目标正在删，替换答 C0000056（/dispose2_target_simple_replace）
-                return Err(Status::DELETE_PENDING);
-            } else {
-                let id = (found.metadata.dev(), found.metadata.ino());
+                let folder = found.path.parent().ok_or(Status::ACCESS_DENIED)?;
+                let target = folder.join(name);
+                match table.one_entry(id, &from, &found.path) {
+                    // 只改大小写。分大小写的盘上，换了写法就是另一个名字，中间别人建了的不能盖
+                    Some(true) => {
+                        let new = target != found.path && !ignores_case(folder);
+                        (target, if new { Onto::New } else { Onto::Itself }, None)
+                    }
+                    Some(false) if !found.read_only => (target, Onto::New, Some(found.path.clone())),
+                    // 说不准是不是同一个的不动：当成两个就会删掉一个，文件可能只有这一个名字
+                    _ => return Err(Status::ACCESS_DENIED),
+                }
+            }
+            Place::Found(_) if !how.replace => return Err(Status::OBJECT_NAME_COLLISION),
+            // 目标正在删，替换答 C0000056（/dispose2_target_simple_replace）
+            Place::Found(found) if table.doomed_at(&found.path) => return Err(Status::DELETE_PENDING),
+            Place::Found(found) => {
                 let read_only = !found.folder && found.metadata.mode() & 0o222 == 0 && !how.ignore_read_only;
-                if found.read_only || found.folder && drives.holds_a_mount(id) {
+                let mounted = || drives.holds_a_mount((found.metadata.dev(), found.metadata.ino()));
+                if found.read_only || found.folder && mounted() {
                     return Err(Status::ACCESS_DENIED);
                 }
                 if how.posix {
@@ -1732,41 +1614,77 @@ pub fn rename(drives: &Drives, file: &File<MacFile>, to: Place, last: &[u16], ho
                         (false, true) => return Err(Status::FILE_IS_A_DIRECTORY),
                         (true, false) => return Err(Status::NOT_A_DIRECTORY),
                         _ if read_only => return Err(Status::ACCESS_DENIED),
-                        _ => _deleting = Sharing::take_of(id, found.metadata.mode(), base_nt::file::DELETE, 7)?,
+                        _ => {}
                     }
-                } else if found.folder || read_only || open_files().contains_key(&id) {
+                    let steady = names::steady(mac.raw(), id.0);
+                    let there = table.id_at(&found.path, steady).ok_or(Status::ACCESS_DENIED)?;
+                    _deleting = Sharing::take_of(there, found.metadata.mode(), DELETE, 7)?;
+                } else if found.folder
+                    || read_only
+                    || table.open_at(&found.path, names::steady(mac.raw(), id.0), found.file())
+                {
                     return Err(Status::ACCESS_DENIED);
                 }
-                (found.path, false)
+                let onto = if found.folder && !found.symlink {
+                    Onto::Folder
+                } else {
+                    Onto::File((found.metadata.dev(), found.metadata.ino()))
+                };
+                (found.path.clone(), onto, None)
+            }
+        };
+        let (mut other, mut replaced) = (None, None);
+        let stood = table.stands(id, mac.raw());
+        let done = match &there {
+            // 改成同一个文件的另一个名字：原来经那个名字开的从此和 `file` 是同一个名字，设过的删除不算了（真 Windows Server 2025）
+            Some(there) => {
+                deletable(&from)?;
+                deletable(there)?;
+                other = table.at(id, there);
+                let Some(before) = live.look(there) else { continue };
+                let who =
+                    Mover { live: &live, seen: &seen, untold: &mac.untold, moved: &mut || table.moved(id, mac.link) };
+                let done = moves::take_place_of(who, &from, (there, &before), &target);
+                replaced = Some((there, before));
+                done
+            }
+            None => {
+                // 有记录的挪过去以前，给那边的文件夹打上记号（ADR 0251）
+                crate::winmeta::before_moving(mac.raw(), &target)?;
+                let who =
+                    Mover { live: &live, seen: &seen, untold: &mac.untold, moved: &mut || table.moved(id, mac.link) };
+                moves::rename(who, &from, &target, onto)
+            }
+        };
+        if let Ok(Some(())) = done {
+            table.moved_on(id, mac.raw(), stood);
+            table.renamed(id, mac.link, target);
+            if let Some(other) = other {
+                table.merge(id, other, mac.link);
+                others.retain(|(at, _)| *at != other);
+            }
+            if let Some((there, seen)) = &replaced {
+                table.replaced(id, there, seen);
             }
         }
-    };
-    // 有记录的挪过去以前，给那边的文件夹打上记号（ADR 0251）
-    crate::winmeta::before_moving(file.storage().raw(), &target)?;
-    let c =
-        |p: &std::path::Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(|_| Status::OBJECT_NAME_INVALID);
-    let (from, to) = (c(&from)?, c(&target)?);
-    // 安全：两个都是以 0 结尾的字符串
-    let done = unsafe {
-        if exclusive {
-            libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL)
-        } else {
-            libc::rename(from.as_ptr(), to.as_ptr())
+        table.resettle(id, others);
+        if let Some(()) = done.map_err(rename_error)? {
+            return Ok(());
         }
-    };
-    if done == 0 {
-        file.storage().renamed(target);
-        return Ok(());
     }
-    let error = io::Error::last_os_error();
-    Err(match error.raw_os_error() {
+    Err(Status::ACCESS_DENIED)
+}
+
+fn rename_error(error: io::Error) -> Status {
+    match error.raw_os_error() {
         Some(libc::EEXIST) => Status::OBJECT_NAME_COLLISION,
         Some(libc::EXDEV) => Status::NOT_SAME_DEVICE,
         Some(libc::ENOENT) => Status::OBJECT_PATH_NOT_FOUND,
         Some(libc::ENOTEMPTY) => Status::DIRECTORY_NOT_EMPTY,
-        Some(libc::EACCES | libc::EPERM | libc::EISDIR | libc::ENOTDIR) => Status::ACCESS_DENIED,
+        // EINVAL：文件夹改到自己里头好几层（`man 2 rename`）
+        Some(libc::EACCES | libc::EPERM | libc::EISDIR | libc::ENOTDIR | libc::EINVAL) => Status::ACCESS_DENIED,
         _ => status_of(&error),
-    })
+    }
 }
 
 /// 建硬链接（NtSetInformationFile 第 11 类，ADR 0254）：`file` 多一个名字 `to`（`man 2 link`），记录在 inode 上的属性跟着。
@@ -1779,81 +1697,94 @@ pub fn rename(drives: &Drives, file: &File<MacFile>, to: Place, last: &[u16], ho
 /// `C:\Windows\Fonts\arial.ttf`、`System32\version.dll` 建得成，可新名字照样写不了（答 5）：权限跟着文件走。
 /// 底座护的是名字，Mac 上的新名字没人护，写它改的就是 Mac 的原文件，所以不给建。
 ///
-/// 源开的是符号链接自己的（CreateHardLinkW 这样开），新名字也是那个链接；目标是链接的（`to` 用 [`locate_itself`] 找），
+/// 源开的是符号链接自己的（CreateHardLinkW 这样开），新名字也是那个链接；目标是链接的（`to` 用 [`locate_target`] 找），
 /// 换掉的是链接，那头不动；指着文件夹的链接当源答 C00000BA、当目标答 C0000022（都是真 Windows Server 2025 的答案）。
 ///
 /// 经它开的那个名字没了，文件还有别的名字的照样建得成；一个名字都没有了的答 C0000022，目标有没有都一样（真 Windows Server 2025）
-pub fn link(file: &File<MacFile>, to: Place, how: LinkHow) -> Result<(), Status> {
+pub fn link(file: &File<MacFile>, mut to: Place, how: LinkHow) -> Result<(), Status> {
     use std::os::unix::fs::MetadataExt;
     let mac = file.storage();
-    if mac.id.is_none() {
-        return Err(Status::NOT_IMPLEMENTED);
-    }
+    // 从新名字读得到它的内容
+    mac.untold.asked();
+    let id = mac.id.ok_or(Status::NOT_IMPLEMENTED)?;
     if !mac.is_a_file() {
         return Err(Status::FILE_IS_A_DIRECTORY);
     }
     if mac.guarded {
         return Err(Status::ACCESS_DENIED);
     }
-    let own = mac.own_name();
-    let from = own.or_else(|| any_name(mac.raw())).ok_or(Status::ACCESS_DENIED)?;
-    let (target, replaces) = match to {
-        Place::Missing { read_only: true, .. } => return Err(Status::ACCESS_DENIED),
-        Place::Missing { folder, name, .. } => (folder.join(name), false),
-        Place::Found(_) if !how.replace => return Err(Status::OBJECT_NAME_COLLISION),
-        Place::Found(found) => {
-            let id = (found.metadata.dev(), found.metadata.ino());
-            if mac.id == Some(id) {
+    let mut table = open_files();
+    let known = names::steady(mac.raw(), id.0);
+    let moving = how.replace.then(|| names::moving(known.then_some([id, id])));
+    for _ in 0..16 {
+        let from = table.find(id, mac.link).or_else(|| table.any(id, mac.raw())).ok_or(Status::ACCESS_DENIED)?;
+        // 名字全在删的，再给一个也不行，目标是什么都一样；还有名字没在删的可以（真 Windows Server 2025）
+        if u64::from(table.dooms(id, mac.link).1) >= u64::from(mac.stat()?.st_nlink) {
+            return Err(Status::ACCESS_DENIED);
+        }
+        // 照 POSIX 换掉的目标：换完才放
+        let mut _deleting = None;
+        to = to.again();
+        if let Some(moving) = &moving {
+            moving.on(known.then_some([id, to.file().unwrap_or(id)]));
+        }
+        let (target, replaces) = match &to {
+            Place::Missing { read_only: true, .. } => return Err(Status::ACCESS_DENIED),
+            Place::Missing { folder, name, .. } => (folder.join(name), false),
+            Place::Found(_) if !how.replace => return Err(Status::OBJECT_NAME_COLLISION),
+            // 自己的一个名字，哪怕正在删：别的都不变，大小写照新写的（真 Windows Server 2025，corners.c 的 link_own_case）
+            Place::Found(found) if table.holds(id, &found.path, found.file()) => {
+                if !found.read_only {
+                    moves::spell(&found.path);
+                }
                 return Ok(());
             }
-            if is_doomed_name(id, &found.path, names(found.metadata.mode(), found.metadata.nlink())) {
-                return Err(Status::DELETE_PENDING);
+            Place::Found(found) if table.doomed_at(&found.path) => return Err(Status::DELETE_PENDING),
+            Place::Found(found) => {
+                // 只读的、开着的不换，除非第 72 类说了忽略只读、照 POSIX（ADR 0256）。Mac 上删名字不碍着开着的 fd，
+                // 开着的句柄照旧读原来的
+                // 只读是 Mac 上谁都没有写的权限（ADR 0251）；挂上的只读文件夹里的怎么都不换
+                let read_only = found.metadata.mode() & 0o222 == 0;
+                if how.posix && found.folder {
+                    return Err(Status::FILE_IS_A_DIRECTORY);
+                }
+                if found.folder || found.read_only || read_only && !how.ignore_read_only {
+                    return Err(Status::ACCESS_DENIED);
+                }
+                let steady = names::steady(mac.raw(), id.0);
+                if !how.posix && table.open_at(&found.path, steady, found.file()) {
+                    return Err(Status::ACCESS_DENIED);
+                }
+                // 不在同一个盘上的建不成
+                if id.0 != found.metadata.dev() {
+                    return Err(Status::NOT_SAME_DEVICE);
+                }
+                // 照 POSIX 换算一次删除：有不许删的打开就不行（真 Windows Server 2025 答 C0000043）
+                if how.posix {
+                    let there = table.id_at(&found.path, steady).ok_or(Status::ACCESS_DENIED)?;
+                    _deleting = Sharing::take_of(there, found.metadata.mode(), DELETE, 7)?;
+                }
+                (found.path.clone(), true)
             }
-            // 只读的、开着的不换，除非第 72 类说了忽略只读、照 POSIX（ADR 0256）。Mac 上删名字不碍着开着的 fd，
-            // 开着的句柄照旧读原来的
-            // 只读是 Mac 上谁都没有写的权限（ADR 0251）；挂上的只读文件夹里的怎么都不换
-            let open = open_files().contains_key(&id);
-            let read_only = found.metadata.mode() & 0o222 == 0;
-            if found.folder || found.read_only || read_only && !how.ignore_read_only || open && !how.posix {
-                return Err(Status::ACCESS_DENIED);
-            }
-            // 不在同一个盘上的建不成
-            if mac.id.is_some_and(|(device, _)| device != found.metadata.dev()) {
-                return Err(Status::NOT_SAME_DEVICE);
-            }
-            (found.path, true)
-        }
-    };
-    crate::winmeta::before_moving(mac.raw(), &target)?;
-    let single = mac.stat()?.st_nlink <= 1;
-    // 换掉已经有的：先在旁边建好，再改名盖过去，中途出错原来的还在
-    let made = if replaces {
-        let beside = unused_beside(&target)?;
-        std::fs::hard_link(&from, &beside).and_then(|()| {
-            std::fs::rename(&beside, &target).inspect_err(|_| {
-                let _ = std::fs::remove_file(&beside);
-            })
-        })
-    } else {
-        std::fs::hard_link(&from, &target)
-    };
-    made.map_err(|error| match error.raw_os_error() {
-        Some(libc::EEXIST) => Status::OBJECT_NAME_COLLISION,
-        Some(libc::EXDEV) => Status::NOT_SAME_DEVICE,
-        Some(libc::ENOENT) => Status::OBJECT_PATH_NOT_FOUND,
-        Some(libc::EACCES | libc::EPERM) => Status::ACCESS_DENIED,
-        _ => status_of(&error),
-    })?;
-    // 只有一个名字时开的，名字就是 `from`：有了第二个名字以后问 Mac 不准了，记上名字和它的号
-    if let (true, Some(id)) = (single, mac.id) {
-        let kept = keep(from, &mac.stat()?, true);
-        if let Some(opens) = open_files().get_mut(&id) {
-            for link in opens.links.iter_mut().filter(|link| !link.gone && !link.kept.several) {
-                link.kept = kept.clone();
-            }
+        };
+        crate::winmeta::before_moving(mac.raw(), &target)?;
+        let single = mac.stat()?.st_nlink <= 1;
+        let opens = table.settle(id, None, single.then_some(&from));
+        let live = table.live(id, mac.raw()).ok_or(Status::ACCESS_DENIED)?;
+        let made = moves::link(&live, &from, &target, replaces);
+        table.resettle(id, opens);
+        let made = made.map_err(|error| match error.raw_os_error() {
+            Some(libc::EEXIST) => Status::OBJECT_NAME_COLLISION,
+            Some(libc::EXDEV) => Status::NOT_SAME_DEVICE,
+            Some(libc::ENOENT) => Status::OBJECT_PATH_NOT_FOUND,
+            Some(libc::EACCES | libc::EPERM) => Status::ACCESS_DENIED,
+            _ => status_of(&error),
+        })?;
+        if let Some(()) = made {
+            return Ok(());
         }
     }
-    Ok(())
+    Err(Status::ACCESS_DENIED)
 }
 
 /// 这个 Mac 进程自己的标准输入、输出或错误，包成 Windows 的文件，加上该给的权限。启动时就关着的是 None。
@@ -2003,65 +1934,34 @@ impl MacFile {
         self.watch.get()
     }
 
-    /// 这个打开现在在 Mac 上叫什么，给人看的、拿来问别的事的：改过名的是改过以后的。只有一个名字的问 Mac（[`fd_path`]，别处改的名也跟得上）；
-    /// 几个名字的用经它开的那个名字（ADR 0254：F_GETPATH 答的是最近查过的名字）。名字没了的答没以前叫的，不答文件别的名字
-    /// （真 Windows Server 2025 答一个内部的名字），那上面不一定是它：按路径删、改名的用 [`MacFile::own_name`]
+    /// 这个打开现在在 Mac 上叫什么，给人看的、拿来问别的事的：改过名的是改过以后的（Mac 上别处改的也跟得上）。
+    /// 名字没了的、认不准的答以前叫的，不答文件别的名字（真 Windows Server 2025 答一个内部的名字），那上面不一定是它：
+    /// 按路径删、改名的用 [`MacFile::own_name`]。没记是哪个名字的，它现在有的哪个都行（原来那个没了、别处给它加过名字的，Mac 的
+    /// F_GETPATH 答不出来；真 Windows 上问名字没有不成的）
     pub(crate) fn mac_path(&self) -> Result<std::path::PathBuf, Status> {
-        let stat = self.stat()?;
-        let kept = self.kept();
-        let only = names(u32::from(stat.st_mode), u64::from(stat.st_nlink)) <= 1;
-        if only && kept.as_ref().is_none_or(|(kept, gone)| !gone && !kept.several) {
-            if let Ok(path) = fd_path(self.raw()) {
-                return Ok(path);
-            }
-        }
-        let was = || kept.map(|(kept, _)| kept.name).filter(|name| !name.as_os_str().is_empty());
-        self.own_name().or_else(was).map_or_else(|| fd_path(self.raw()), Ok)
-    }
-
-    /// 经这个打开开的那个名字：记着什么，是不是已经经别的打开删了
-    fn kept(&self) -> Option<(Kept, bool)> {
-        let open = open_files();
-        let link = open.get(&self.id?)?.links.get(self.link)?;
-        Some((link.kept.clone(), link.gone))
-    }
-
-    /// 经这个打开开的那个名字现在在 Mac 上的路径（[`MacFile::where_is`]）；已经没了的是 None。
-    /// 没记是哪个名字的（没要 DELETE 权限，开的时候只有一个名字）答它现在有的一个
-    pub(crate) fn own_name(&self) -> Option<std::path::PathBuf> {
-        let (kept, gone) = self.kept()?;
-        if gone {
-            return None;
-        }
-        if kept.name.as_os_str().is_empty() {
-            return any_name(self.raw());
-        }
-        self.where_is(&kept)
-    }
-
-    /// `kept` 这个名字现在在哪，核对过那上面就是这个文件（设备号、inode）；名字没了的（删了、被换掉了）是 None，不拿文件别的名字充数。
-    /// 真 Windows 的句柄一直跟着打开时的那个名字：改名、挪走都跟着，名字删了就没了，文件还有别的名字也一样（Server 2025）。
-    ///
-    /// 知道不了的：只有一个名字时开的，别的进程给它加了名字、又把原来的删了，和改名分不出来，当改名；
-    /// 加了名字、又把原来的改名（不是上层文件夹改名）的，有几个名字的符号链接在外面改名的，找不到，当没了
-    fn where_is(&self, kept: &Kept) -> Option<std::path::PathBuf> {
-        let stat = self.stat().ok()?;
-        let mine = |path: &std::path::PathBuf| identity_at(path) == Some((stat.st_dev as u64, stat.st_ino));
-        let single = names(u32::from(stat.st_mode), u64::from(stat.st_nlink)) <= 1;
-        // 一直只有一个名字的：Mac 记着它现在叫什么
-        if single && !kept.several {
-            if let Some(path) = fd_path(self.raw()).ok().filter(mine) {
-                return Some(path);
-            }
-        }
-        if mine(&kept.name) {
-            return Some(kept.name.clone());
-        }
-        let moved = match kept.anchor? {
-            Anchor::Link(id) => path_by_id(self.raw(), id).ok()?,
-            Anchor::Folder(id) => path_by_id(self.raw(), id).ok()?.join(kept.name.file_name()?),
+        self.untold.asked();
+        let named = |id| {
+            let mut table = open_files();
+            table.find(id, self.link).or_else(|| table.called(id, self.link))
         };
-        Some(moved).filter(mine)
+        let path = self.id.and_then(named).filter(|path| !path.as_os_str().is_empty());
+        // 文件夹没有第二个名字，问 Mac 就是它；列文件夹的都要问，不多核对四回
+        let folder = || self.stat().is_ok_and(|stat| stat.st_mode & libc::S_IFMT == libc::S_IFDIR);
+        path.or_else(|| if folder() { None } else { any_name(self.raw()) }).map_or_else(|| fd_path(self.raw()), Ok)
+    }
+
+    /// 经这个打开开的那个名字现在在 Mac 上的路径，能照它删、改名的（[`names`]）；已经没了的、认不准的、没要 DELETE 权限没记的是 None
+    pub(crate) fn own_name(&self) -> Option<std::path::PathBuf> {
+        open_files().find(self.id?, self.link)
+    }
+
+    /// 同 [`MacFile::own_name`]，没记是哪个名字的答它现在有的一个：问它在哪个文件夹里、当建硬链接的源用，不能照它删、改名
+    pub(crate) fn some_name(&self) -> Option<std::path::PathBuf> {
+        self.untold.asked();
+        let id = self.id?;
+        let mut table = open_files();
+        let unnamed = table.called(id, self.link).is_none();
+        table.find(id, self.link).or_else(|| table.any(id, self.raw()).filter(|_| unnamed))
     }
 
     /// 盘上的文件：普通的，或者指着文件的符号链接自己
@@ -2072,27 +1972,17 @@ impl MacFile {
     /// 开的是符号链接自己：它里头写的路径（`man readlink`）；不是链接的 None
     pub(crate) fn symlink_target(&self) -> Option<std::path::PathBuf> {
         self.symlink?;
+        // 链接里头写的是文件的内容，哪个名字读都一样
         std::fs::read_link(self.own_name().or_else(|| any_name(self.raw()))?).ok()
-    }
-
-    /// 经这个打开改了名（ADR 0241、0254）：经同一个名字开的都跟着。号也重新问：文件只剩一个名字时再改名，原来的号就不认了（本机量过）
-    fn renamed(&self, to: std::path::PathBuf) {
-        let (Some(id), Ok(stat)) = (self.id, self.stat()) else { return };
-        let kept = keep(to, &stat, true);
-        if let Some(link) = open_files().get_mut(&id).and_then(|opens| opens.links.get_mut(self.link)) {
-            link.kept = kept;
-        }
     }
 
     /// 经这个打开的名字设了删除没有，和文件设了删除、名字还在的有几个（ADR 0254）。在外面被删了的看不出来（[`MacFile::standard`]）
     fn doom(&self) -> (bool, u32) {
         let Some(id) = self.id else { return (false, 0) };
-        if DOOMED.load(std::sync::atomic::Ordering::Acquire) == 0 {
+        if !any_doomed() {
             return (false, 0);
         }
-        open_files()
-            .get(&id)
-            .map_or((false, 0), |opens| (opens.links.get(self.link).is_some_and(|link| link.doomed), opens.pending()))
+        open_files().dooms(id, self.link)
     }
 
     fn stat(&self) -> Result<libc::stat, Status> {
@@ -2390,6 +2280,7 @@ impl Storage for MacFile {
     /// 待删：设成了关掉时删除、还开着的是真的（ADR 0249）。管道的两头照 [`base_nt::pipe::standard`]：文件尾是这一头
     /// 现在能读的字节数。控制台还没问，答还没做。
     fn standard(&self) -> Result<Standard, Status> {
+        self.untold.asked();
         if let Some(end) = &self.pipe {
             let readable = end.peek(0, 0).map_or(0, |seen| seen.available);
             return Ok(base_nt::pipe::standard(end.shape().quota(), readable.into()));
@@ -2411,8 +2302,9 @@ impl Storage for MacFile {
         // 待删看的是经这个打开的名字（/dispose2_link_a 的 b=18:1:0）。文件夹没问过
         let links = if directory { links } else { links.saturating_sub(pending) };
         // 在外面被删了、换掉了，一个名字都没有的：0 个链接、待删；文件夹也是（真 Windows Server 2025）。
-        // Mac 上删了的文件夹 st_nlink 还是 2，要看名字
-        let nameless = if directory { self.own_name().is_none() } else { stat.st_nlink == 0 };
+        // Mac 上删了的文件夹 st_nlink 还是 2，没有固定文件号的盘上删了的文件还是 1，要看名字
+        let counted = !directory && names::steady(self.raw(), stat.st_dev as u64);
+        let nameless = if counted { stat.st_nlink == 0 } else { self.some_name().is_none() };
         let (links, delete_pending) = if nameless { (0, true) } else { (links, delete_pending) };
         Ok(Standard { allocation, end_of_file, links, delete_pending, directory })
     }
@@ -2420,11 +2312,12 @@ impl Storage for MacFile {
     /// 文件号和卷（ADR 0294）：文件号是 Mac 的 inode（列文件夹答的文件号也是它），卷序列号由设备号算出来（[`volume_serial`]），
     /// 建卷的时间是这个卷挂的地方（`man statfs` 的 f_mntonname）的建立时间。管道、控制台这些还没问过
     fn identity(&self) -> Result<base_nt::file::Identity, Status> {
-        let Some((device, inode)) = self.id else {
+        let Some((device, _)) = self.id else {
             return Err(Status::NOT_IMPLEMENTED);
         };
+        self.untold.asked();
         Ok(base_nt::file::Identity {
-            file: inode,
+            file: self.stat()?.st_ino,
             volume: volume_serial(device),
             volume_created: volume_created(self.raw(), device),
         })
@@ -2468,7 +2361,11 @@ impl Storage for MacFile {
     /// 名字已经没了的，设、取消都是 C0000123，文件还有别的名字也一样（真 Windows Server 2025）
     fn dispose(&self, how: Dispose) -> Result<(), Status> {
         let Some(id) = self.id else { return Err(Status::NOT_IMPLEMENTED) };
-        let path = self.own_name().ok_or(Status::FILE_DELETED)?;
+        let mut table = open_files();
+        // 没记名字的是没要 DELETE 权限的
+        let lost = if table.called(id, self.link).is_none() { Status::ACCESS_DENIED } else { Status::FILE_DELETED };
+        let found = table.find_untold((id, self.link, self.raw()), &self.untold);
+        let mut path = found.map(|(path, _)| path).ok_or(lost)?;
         if how.delete {
             if self.root {
                 return Err(Status::CANNOT_DELETE);
@@ -2478,25 +2375,44 @@ impl Storage for MacFile {
             if file && self.stat()?.st_mode & 0o222 == 0 && !how.ignore_read_only {
                 return Err(Status::CANNOT_DELETE);
             }
-            if !file && self.symlink.is_none() && std::fs::read_dir(&path).map_err(mac_error)?.next().is_some() {
-                return Err(Status::DIRECTORY_NOT_EMPTY);
-            }
             // 有 section 或视图的：普通删除 C0000121，照 POSIX 删可以（第五十三批 /dispose2_sec、_view、/dispose2_posix_sec）
             if self.regular && !how.posix && has_sections(id) {
                 return Err(Status::CANNOT_DELETE);
             }
-            deletable(&path)?;
+            let allowed = |path: &std::path::Path| {
+                if !file && self.symlink.is_none() && std::fs::read_dir(path).map_err(mac_error)?.next().is_some() {
+                    return Err(Status::DIRECTORY_NOT_EMPTY);
+                }
+                deletable(path)
+            };
+            let mut again = 0;
+            while let Err(error) = allowed(&path) {
+                // 认到名字以后别的进程正好又改了名：照新名字再问（真 Windows Server 2025：一边改名一边设，6000 回都成）
+                // 答没有的一律再问：这时候去看一眼路径，可能又改回来了
+                again += 1;
+                if again == 100 || error != Status::OBJECT_NAME_NOT_FOUND && path.symlink_metadata().is_ok() {
+                    return Err(error);
+                }
+                path = table.find(id, self.link).ok_or(lost)?;
+            }
         }
-        let mut open = open_files();
-        if let Some(link) = open.get_mut(&id).and_then(|opens| opens.links.get_mut(self.link)) {
-            set_doomed(link, how.delete);
-        }
-        drop(open);
+        table.doom(id, self.link, how.delete);
+        drop(table);
         if how.delete && !self.regular {
             crate::watch::doomed(id);
         }
         self.posix.store(how.delete && how.posix, std::sync::atomic::Ordering::Release);
         Ok(())
+    }
+
+    /// 打开时带的 FILE_DELETE_ON_CLOSE 还算不算（真 Windows Server 2025：带了的设、不算都成功，不算的关了文件留着；没带的见 trait）
+    fn delete_on_close(&self, delete: bool) -> Result<(), Status> {
+        let opened_so = self.id.is_some_and(|id| open_files().keep(id, self.link, self.raw(), !delete));
+        if opened_so || !delete {
+            Ok(())
+        } else {
+            Err(Status::NOT_SUPPORTED)
+        }
     }
 
     /// 设基本信息（第 4 类，ADR 0251）：盘上的文件、文件夹做了，盘的根和别的没问过。怎么存见 [`crate::winmeta`]
@@ -2505,7 +2421,13 @@ impl Storage for MacFile {
             return Err(Status::NOT_IMPLEMENTED);
         }
         let mut frozen = self.frozen.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // 改了建立时间，没有固定文件号的盘上算出来的就不一样了
+        let id = self.id.filter(|_| how.times[0].is_some() || how.times[2].is_some());
+        let stood = id.and_then(|id| open_files().stands(id, self.raw()));
         let done = crate::winmeta::set(self.raw(), &how, &mut frozen, self.symlink);
+        if let Some(id) = id.filter(|_| stood.is_some()) {
+            open_files().moved_on(id, self.raw(), stood);
+        }
         self.frozen_any.store(frozen.iter().any(Option::is_some), std::sync::atomic::Ordering::Release);
         done
     }
@@ -2725,6 +2647,7 @@ impl Storage for MacFile {
             dir
         };
         let mut entries = Vec::new();
+        let mut back = false;
         loop {
             // 安全：dir 是开着的；读到的这一条在下一次 readdir 之前有效
             let one = unsafe { libc::readdir(dir) };
@@ -2740,6 +2663,18 @@ impl Storage for MacFile {
             let wide: Vec<u16> = text.encode_utf16().collect();
             if !keep(&wide) {
                 continue;
+            }
+            // 底座删东西时搁一下的，程序不该看见；半路断了留下的放回去
+            let bytes = std::ffi::OsStr::from_bytes(name.to_bytes());
+            if is_aside(bytes) {
+                match here().map_or(moves::Leftover::Stays, |folder| moves::put_back(folder, bytes)) {
+                    moves::Leftover::Busy => continue,
+                    moves::Leftover::Back => {
+                        back = true;
+                        continue;
+                    }
+                    moves::Leftover::Stays => {}
+                }
             }
             let mut stat: libc::stat = unsafe { std::mem::zeroed() };
             // 安全：dirfd 属于开着的 dir，name 以 0 结尾，stat 是自己的内存
@@ -2757,6 +2692,10 @@ impl Storage for MacFile {
                 let there = look(&mut there, 0).then_some(there);
                 if self.hides_links {
                     stat = there.unwrap_or(stat);
+                } else if let Some(path) = here().map(|here| here.join(bytes)).filter(|path| moves::is_holding(path)) {
+                    // 正在改过去的新名字：原来的名字还在，列那一个就行
+                    moves::settle_holding(&path);
+                    continue;
                 } else {
                     symlink = Some(Points::to(there.is_some_and(|there| is(&there, libc::S_IFDIR))));
                 }
@@ -2791,6 +2730,9 @@ impl Storage for MacFile {
         }
         // 安全：只关一次
         unsafe { libc::closedir(dir) };
+        if back {
+            return self.entries(keep);
+        }
         // 挂在下面的（ADR 0164）：盘上已经有同名的（Fonts 就是盘上那个）不列两遍
         for (name, folder) in &self.hung {
             if keep(name) && !entries.iter().any(|e| same_part(&e.name, name)) {
@@ -2812,23 +2754,980 @@ mod tests {
     use super::*;
     use base_nt::file::FILE_READ_DATA;
 
+    /// 经 `path` 开的，带 FILE_DELETE_ON_CLOSE
+    pub(super) fn opened_to_go(fd: OwnedFd, path: &std::path::Path) -> File<MacFile> {
+        opened_as_programs_do(fd, path, true)
+    }
+
+    /// 程序用 CreateFile 要 DELETE 开的：总多一样 FILE_READ_ATTRIBUTES
+    fn opened_as_programs_do(fd: OwnedFd, path: &std::path::Path, remove: bool) -> File<MacFile> {
+        let entry = enter(&fd, &Through::Path(path.to_path_buf()), true).unwrap().unwrap();
+        let (access, hung) = (Some(0x11_0080), Vec::new());
+        let known = Known { entry, sharing: None, access, guarded: false, hides_links: false, hung, loan: None };
+        wrap_removing(fd, true, remove, false, Some(known)).unwrap()
+    }
+
+    /// 打开的、新建的都不带给子进程（开程序的那条路自己挑要给的）
+    #[test]
+    fn opened_files_stay_out_of_child_processes() {
+        let root = std::env::temp_dir().join(format!("keainie-cloexec-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let how = base_nt::file::open_options(0x0012_0089, 7, 0x20).unwrap();
+        let made = make(&root, "a", false, how, false, 0).unwrap();
+        let found = Found::at(root.join("a"), false).unwrap();
+        let opened = open_existing(&found, how, false, false).unwrap().unwrap();
+        // 现成的 fd 没带的，包的时候设
+        let bare = std::fs::File::open(root.join("a")).unwrap();
+        // 安全：fd 是打开的
+        assert_eq!(unsafe { libc::fcntl(bare.as_raw_fd(), libc::F_SETFD, 0) }, 0);
+        let given = wrap(bare.into(), true).unwrap();
+        for file in [&made, &opened, &given] {
+            // 安全：fd 是打开的
+            let flags = unsafe { libc::fcntl(file.storage().raw(), libc::F_GETFD) };
+            assert_eq!(flags & libc::FD_CLOEXEC, libc::FD_CLOEXEC);
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 盘不会一步改成「还没有的名字」（FAT32、exFAT）：先占住再盖过去，文件、文件夹都行；已经有了的不盖，原来的都还在
+    #[test]
+    fn a_new_name_is_held_before_moving() {
+        let root = std::env::temp_dir().join(format!("keainie-hold-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("d")).unwrap();
+        let (a, b, d, e) = (root.join("a"), root.join("b"), root.join("d"), root.join("e"));
+        std::fs::write(&a, "a").unwrap();
+        std::fs::write(d.join("in"), "in").unwrap();
+        moves::hold_and_move(&a, &b).unwrap();
+        moves::hold_and_move(&d, &e).unwrap();
+        assert!(!a.exists() && !d.exists());
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "a");
+        assert_eq!(std::fs::read_to_string(e.join("in")).unwrap(), "in");
+        std::fs::write(&a, "new").unwrap();
+        std::fs::create_dir(&d).unwrap();
+        for (from, to) in [(&a, &b), (&d, &e), (&a, &e), (&d, &b)] {
+            assert_eq!(
+                moves::hold_and_move(from, to).unwrap_err().raw_os_error(),
+                Some(libc::EEXIST),
+                "{from:?} {to:?}"
+            );
+        }
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "a");
+        assert_eq!(std::fs::read_to_string(e.join("in")).unwrap(), "in");
+        // 改的时候谁来读新名字，读到的都是要改过来的那份：占着的不是空文件（真 Windows Server 2025 上 400 回里没有一回空的）
+        let z = root.join("z");
+        for _ in 0..200 {
+            std::fs::write(&a, "whole").unwrap();
+            std::thread::scope(|scope| {
+                let reader = scope.spawn(|| loop {
+                    if let Ok(text) = std::fs::read_to_string(&z) {
+                        break text;
+                    }
+                });
+                moves::hold_and_move(&a, &z).unwrap();
+                assert_eq!(reader.join().unwrap(), "whole");
+            });
+            assert!(!z.symlink_metadata().unwrap().is_symlink());
+            std::fs::remove_file(&z).unwrap();
+        }
+        // 占住了又改不成的（锁着的文件，`man 2 chflags` 的 UF_IMMUTABLE），占着的收掉
+        std::fs::write(&a, "locked").unwrap();
+        let c = std::ffi::CString::new(a.as_os_str().as_encoded_bytes()).unwrap();
+        // 安全：c 以 0 结尾
+        let lock = |flags| assert_eq!(unsafe { libc::chflags(c.as_ptr(), flags) }, 0);
+        lock(libc::UF_IMMUTABLE);
+        assert_eq!(moves::hold_and_move(&a, &z).unwrap_err().raw_os_error(), Some(libc::EPERM));
+        lock(0);
+        assert!(z.symlink_metadata().is_err() && a.exists());
+        std::fs::remove_file(&a).unwrap();
+        // 源没了的，占的位置也不留
+        assert!(moves::hold_and_move(&root.join("none"), &root.join("z")).is_err());
+        assert!(!root.join("z").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 没有读属性的权限也问得到的：几个链接、文件号、叫什么，还有给它多一个名字、交给子进程。问过、给过就有人知道开到的是哪个文件了，
+    /// 以后动它的名字要先拿走再核对（[`moves`] 的规矩 5）
+    #[test]
+    fn whatever_tells_which_file_it_is_counts_as_asking() {
+        let (root, drives) = dispose_drive("asking");
+        type Ask = fn(&Drives, &File<MacFile>);
+        let asks: [Ask; 6] = [
+            |_, file| assert!(file.storage().standard().is_ok()),
+            |_, file| assert!(file.storage().identity().is_ok()),
+            |_, file| assert!(file.storage().mac_path().is_ok()),
+            |_, file| assert!(file.storage().some_name().is_some()),
+            |drives, file| link(file, place_of(drives, "k"), Default::default()).unwrap(),
+            |_, file| assert!(to_inherit(file).1.link.is_some()),
+        ];
+        for (at, ask) in asks.iter().enumerate() {
+            std::fs::write(root.join("s"), "s").unwrap();
+            let file = open_place(&drives, "s", 0x11_0000).unwrap();
+            assert!(!file.storage().untold.was_asked());
+            ask(&drives, &file);
+            assert!(file.storage().untold.was_asked(), "第 {at} 样");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 句柄开着，Mac 上别的程序拿新文件盖掉它的名字（存盘的老办法），撞上它关掉时删除、改名：新文件一次都不能没、不能给搬走
+    /// （真 Windows Server 2025 各 3000 回一次没有）。等盖完再动的那些回，顺带看不是自己的不动
+    #[test]
+    fn a_newcomer_is_never_deleted_or_moved() {
+        let root = std::env::temp_dir().join(format!("keainie-newcomer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let (s, z, new) = (root.join("s"), root.join("z"), root.join("new"));
+        let drives = Drives::default();
+        let z_name: Vec<u16> = "z".encode_utf16().collect();
+        for turn in 0..1200u64 {
+            std::fs::write(&s, "OLD").unwrap();
+            std::fs::write(&new, "NEW").unwrap();
+            let file = opened_to_go(std::fs::File::open(&s).unwrap().into(), &s);
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let until = std::time::Instant::now() + std::time::Duration::from_nanos(turn * 100 % 60_000);
+                    while std::time::Instant::now() < until {}
+                    std::fs::rename(&new, &s).unwrap();
+                });
+                if turn % 2 == 0 {
+                    drop(file);
+                } else {
+                    let to =
+                        Place::Missing { folder: root.clone(), name: "z".into(), read_only: false, dangling: false };
+                    let done = rename(&drives, &file, to, &z_name, LinkHow::default());
+                    assert!(matches!(done, Ok(()) | Err(Status::ACCESS_DENIED)), "{done:?}");
+                }
+            });
+            assert_eq!(std::fs::read_to_string(&s).unwrap(), "NEW", "第 {turn} 回");
+            let _ = std::fs::remove_file(&z);
+            let left: Vec<_> = root.read_dir().unwrap().flatten().map(|entry| entry.file_name()).collect();
+            assert_eq!(left, ["s"], "第 {turn} 回");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 自己的空文件夹
+    fn empty_folder(test: &str) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!("keainie-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root.canonicalize().unwrap()
+    }
+    /// 程序开着 `from` 的句柄（要了 DELETE）
+    fn opened(from: &std::path::Path) -> File<MacFile> {
+        opened_as_programs_do(std::fs::File::open(from).unwrap().into(), from, false)
+    }
+    /// 经 `file` 改成 `to`
+    fn rename_to(file: &File<MacFile>, to: &std::path::Path, replace: bool) -> Result<(), Status> {
+        let last: Vec<u16> = to.file_name().unwrap().to_str().unwrap().encode_utf16().collect();
+        let place = match Found::at(to.to_path_buf(), true) {
+            Ok(found) => Place::Found(found),
+            Err(_) => Place::Missing {
+                folder: to.parent().unwrap().to_path_buf(),
+                name: to.file_name().unwrap().to_str().unwrap().into(),
+                read_only: false,
+                dangling: false,
+            },
+        };
+        rename(&Drives::default(), file, place, &last, LinkHow { replace, ..LinkHow::default() })
+    }
+    /// 一边做 `work`，一边一直问 `watched` 现在叫什么：叫过的里头有没有底座搁东西的怪名字
+    fn never_aside(watched: &std::path::Path, work: impl FnOnce()) {
+        let fd = std::fs::File::open(watched).unwrap();
+        // 正在换的那一下 Mac 偶尔答不出来
+        let aside = || fd_path(fd.as_raw_fd()).is_ok_and(|name| is_aside(name.file_name().unwrap()));
+        assert_eq!(while_looking(aside, work), 0, "有几回它叫着怪名字");
+    }
+
+    /// `work` 从头到尾，另一条线程一直 `look`：答看到几回。`work` 里断言没过的那条也停，不会一直等
+    pub(super) fn while_looking(look: impl Fn() -> bool + Sync, work: impl FnOnce()) -> usize {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        struct Over<'a>(&'a AtomicBool);
+        impl Drop for Over<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        let over = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let looking = scope.spawn(|| {
+                let mut seen = 0;
+                while !over.load(Ordering::Acquire) {
+                    seen += usize::from(look());
+                }
+                seen
+            });
+            let working = Over(&over);
+            work();
+            drop(working);
+            looking.join().unwrap()
+        })
+    }
+
+    /// 改名改到哪一刻，文件都叫程序认得的名字：进程这时没了也不丢（真 Windows Server 2025 上改名改到一半被结束 600 回，每回都正好
+    /// 剩一个名字）。改成还没有的、盖掉已经有的、只改大小写、挪到别的文件夹、改成同一个文件的另一个名字都是
+    #[test]
+    fn a_file_being_renamed_always_has_a_name() {
+        let root = empty_folder("always-named");
+        let (a, b, c, d) = (root.join("a"), root.join("b"), root.join("A"), root.join("d"));
+        std::fs::create_dir(&d).unwrap();
+        std::fs::write(&a, "a").unwrap();
+        let file = opened(&a);
+        never_aside(&a, || {
+            for _ in 0..300 {
+                rename_to(&file, &b, false).unwrap();
+                rename_to(&file, &d.join("x"), false).unwrap();
+                std::fs::write(&a, "old").unwrap();
+                rename_to(&file, &a, true).unwrap();
+                rename_to(&file, &c, false).unwrap();
+                rename_to(&file, &a, false).unwrap();
+            }
+        });
+        // 有两个名字时 Mac 随便答哪一个，看名字在不在：两个名字先后看，中间换了的再看一回头一个
+        let is = |path: &std::path::Path| path.symlink_metadata().is_ok();
+        let gone = while_looking(
+            || !(is(&a) || is(&b) || is(&a) || is(&b)),
+            || {
+                for _ in 0..300 {
+                    std::fs::hard_link(&a, &b).unwrap();
+                    rename_to(&file, &b, true).unwrap();
+                    std::fs::hard_link(&b, &a).unwrap();
+                    rename_to(&file, &a, true).unwrap();
+                }
+            },
+        );
+        assert_eq!(gone, 0, "有几回两个名字都不在");
+        let left = || root.read_dir().unwrap().flatten().map(|entry| entry.file_name()).collect::<Vec<_>>();
+        assert_eq!((std::fs::read_to_string(&a).unwrap().as_str(), left().len()), ("a", 2), "{:?}", left());
+        drop(file);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 注定改不成的，文件、文件夹一下都没离开过原处（真 Windows Server 2025：目标只读，一直改不成，另一个进程从头到尾开得到）：
+    /// 目标锁着、照 POSIX 换一个有东西的文件夹、在另一个盘上
+    #[test]
+    fn a_rename_that_cannot_be_done_moves_nothing() {
+        let root = empty_folder("cannot-rename");
+        let (a, locked, d, full) = (root.join("a"), root.join("locked"), root.join("d"), root.join("full"));
+        std::fs::write(&a, "a").unwrap();
+        std::fs::write(&locked, "locked").unwrap();
+        std::fs::create_dir(&d).unwrap();
+        std::fs::create_dir(&full).unwrap();
+        std::fs::write(full.join("in"), "in").unwrap();
+        let lock = |flags| {
+            let c = std::ffi::CString::new(locked.as_os_str().as_encoded_bytes()).unwrap();
+            // 安全：c 以 0 结尾
+            assert_eq!(unsafe { libc::chflags(c.as_ptr(), flags) }, 0);
+        };
+        lock(libc::UF_IMMUTABLE);
+        let (file, folder) = (opened(&a), opened(&d));
+        let stays = |there: &std::path::Path, work: &dyn Fn()| {
+            let gone = while_looking(|| there.symlink_metadata().is_err(), work);
+            assert_eq!(gone, 0, "{} 不见过", there.display());
+        };
+        stays(&a, &|| (0..300).for_each(|_| assert!(rename_to(&file, &locked, true).is_err())));
+        let full_name: Vec<u16> = "full".encode_utf16().collect();
+        stays(&d, &|| {
+            for _ in 0..300 {
+                let to = Place::Found(Found::at(full.clone(), true).unwrap());
+                let how = LinkHow { replace: true, posix: true, ..LinkHow::default() };
+                let done = rename(&Drives::default(), &folder, to, &full_name, how);
+                assert_eq!(done, Err(Status::DIRECTORY_NOT_EMPTY));
+            }
+        });
+        // /dev 是另一个盘，谁都写不进去
+        let other = std::path::Path::new("/dev/keainie-other-disk");
+        stays(&a, &|| (0..300).for_each(|_| assert!(rename_to(&file, other, false).is_err())));
+        lock(0);
+        assert_eq!(std::fs::read_to_string(&locked).unwrap(), "locked");
+        drop((file, folder));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 改成一模一样的名字，盘上的写法和它不一样（打开时程序写的大小写不同，文件还有别的名字，Mac 只答得出一个）：
+    /// 盘上照新写的（真 Windows Server 2025）
+    #[test]
+    fn renaming_to_the_same_name_spells_it_as_given() {
+        let root = empty_folder("same-name");
+        std::fs::write(root.join("a"), "x").unwrap();
+        std::fs::hard_link(root.join("a"), root.join("b")).unwrap();
+        // 分大小写的盘上没有这回事
+        if root.join("A").exists() {
+            let file = opened(&root.join("A"));
+            rename_to(&file, &root.join("A"), false).unwrap();
+            let mut names: Vec<_> = root.read_dir().unwrap().map(|entry| entry.unwrap().file_name()).collect();
+            names.sort();
+            assert_eq!(names, ["A", "b"]);
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 只改大小写的时候名字一直在：别人「没有才建」一次也建不成，更不会建成了又给盖掉
+    /// （真 Windows Server 2025 上改 3000 回，建成 0 次；先拿走再放回来的做法 369 份新内容丢了 368 份）
+    #[test]
+    fn changing_only_the_case_never_empties_the_name() {
+        let root = empty_folder("case");
+        let (low, high) = (root.join("note"), root.join("NOTE"));
+        std::fs::write(&low, "old").unwrap();
+        let file = opened(&low);
+        let make = || std::fs::OpenOptions::new().write(true).create_new(true).open(&low).is_ok();
+        let made = while_looking(make, || {
+            for _ in 0..600 {
+                rename_to(&file, &high, false).unwrap();
+                rename_to(&file, &low, false).unwrap();
+            }
+        });
+        assert_eq!(made, 0);
+        assert_eq!(std::fs::read_to_string(&low).unwrap(), "old");
+        drop(file);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 文件有两个名字，经 s 开着、关了就删；这时别的程序删掉 s、把另一个名字改成 s：先后怎么排，文件都该剩一个名字
+    /// （真 Windows Server 2025 上 3000 回都还在）
+    #[test]
+    fn another_link_moved_onto_the_name_is_not_deleted() {
+        let root = empty_folder("link-onto");
+        let (s, k) = (root.join("s"), root.join("k"));
+        for turn in 0..1500u64 {
+            std::fs::write(&s, "data").unwrap();
+            std::fs::hard_link(&s, &k).unwrap();
+            let file = opened_to_go(std::fs::File::open(&s).unwrap().into(), &s);
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let until = std::time::Instant::now() + std::time::Duration::from_nanos(turn * 100 % 60_000);
+                    while std::time::Instant::now() < until {}
+                    let _ = std::fs::remove_file(&s);
+                    std::fs::rename(&k, &s).unwrap();
+                });
+                drop(file);
+            });
+            assert_eq!(std::fs::read_to_string(&s).unwrap(), "data", "第 {turn} 回");
+            std::fs::remove_file(&s).unwrap();
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 要盖掉的、改过来的，中间别的程序往这两个名字上放了新文件：哪份新的都不能没
+    #[test]
+    fn a_newcomer_on_either_side_of_a_replace_stays() {
+        let root = empty_folder("replace-newcomer");
+        let (from, to, new) = (root.join("from"), root.join("to"), root.join("new"));
+        for turn in 0..1200u64 {
+            std::fs::write(&from, "MOVED").unwrap();
+            std::fs::write(&to, "OLD").unwrap();
+            std::fs::write(&new, "NEW").unwrap();
+            let file = opened(&from);
+            let onto = if turn % 2 == 0 { &from } else { &to };
+            let done = std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let until = std::time::Instant::now() + std::time::Duration::from_nanos(turn * 100 % 90_000);
+                    while std::time::Instant::now() < until {}
+                    std::fs::rename(&new, onto).unwrap();
+                });
+                rename_to(&file, &to, true)
+            });
+            drop(file);
+            let read = |path: &std::path::Path| std::fs::read_to_string(path).unwrap_or_default();
+            let (at_from, at_to) = (read(&from), read(&to));
+            if turn % 2 == 0 {
+                // 换上来的在 from 上：没改成的，要盖掉的那份也还在
+                assert_eq!(at_from, "NEW", "第 {turn} 回 {done:?} {at_to:?}");
+                assert_eq!(at_to, if done.is_ok() { "MOVED" } else { "OLD" }, "第 {turn} 回 {done:?}");
+            } else {
+                // 换上来的在 to 上：它先到的给盖掉、后到的盖掉改过来的，都是真 Windows 上有的先后
+                assert!(matches!(at_to.as_str(), "NEW" | "MOVED"), "第 {turn} 回 {done:?} {at_from:?} {at_to:?}");
+            }
+            for path in [&from, &to] {
+                let _ = std::fs::remove_file(path);
+            }
+            let left: Vec<_> = root.read_dir().unwrap().flatten().map(|entry| entry.file_name()).collect();
+            assert!(left.is_empty(), "第 {turn} 回 {left:?}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 搁东西的名字比原来的长：路径快到头的，拿不走也照样删得掉、改得了名
+    #[test]
+    fn names_near_the_longest_path_still_go() {
+        let root = empty_folder("long");
+        let mut folder = root.clone();
+        while folder.as_os_str().len() < 900 {
+            folder.push("d".repeat(60));
+        }
+        folder.push("e".repeat(1010 - folder.as_os_str().len()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (a, b, c) = (folder.join("a"), folder.join("b"), folder.join("c"));
+        std::fs::write(&a, "a").unwrap();
+        drop(opened_to_go(std::fs::File::open(&a).unwrap().into(), &a));
+        assert!(!a.exists());
+        std::fs::write(&a, "a").unwrap();
+        std::fs::write(&c, "c").unwrap();
+        let file = opened(&a);
+        rename_to(&file, &b, false).unwrap();
+        rename_to(&file, &c, true).unwrap();
+        assert_eq!((std::fs::read_to_string(&c).unwrap().as_str(), folder.read_dir().unwrap().count()), ("a", 1));
+        drop(file);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 改成同一个文件的另一个名字，经那个名字开的带着 FILE_DELETE_ON_CLOSE 也不算了：都关了文件还在
+    /// （真 Windows Server 2025）；改名的那个自己带的照旧
+    #[test]
+    fn two_names_made_one_drop_delete_on_close_of_the_other() {
+        let root = std::env::temp_dir().join(format!("keainie-made-one-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let (x, y) = (root.join("x"), root.join("y"));
+        let last: Vec<u16> = "y".encode_utf16().collect();
+        for remove in [true, false] {
+            std::fs::write(&x, "abc").unwrap();
+            std::fs::hard_link(&x, &y).unwrap();
+            let one = opened_as_programs_do(std::fs::File::open(&x).unwrap().into(), &x, false);
+            let two = opened_as_programs_do(std::fs::File::open(&y).unwrap().into(), &y, remove);
+            let to = Place::Found(Found::at(y.clone(), true).unwrap());
+            let how = LinkHow { replace: true, ..LinkHow::default() };
+            rename(&Drives::default(), &one, to, &last, how).unwrap();
+            assert_eq!((x.exists(), y.exists()), (false, true));
+            drop(two);
+            assert!(y.exists(), "改名的那个还开着");
+            drop(one);
+            assert!(y.exists(), "经 y 开的带没带 {remove}");
+            std::fs::remove_file(&y).unwrap();
+        }
+        std::fs::write(&x, "abc").unwrap();
+        std::fs::hard_link(&x, &y).unwrap();
+        let one = opened_to_go(std::fs::File::open(&x).unwrap().into(), &x);
+        rename_to(&one, &y, true).unwrap();
+        drop(one);
+        assert!(!x.exists() && !y.exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 第 64 类带 FILE_DISPOSITION_ON_CLOSE 的（真 Windows Server 2025）：带 FILE_DELETE_ON_CLOSE 开的，单给 8 是不算了、关了文件留着，
+    /// 9 是照旧算；没带的 8 答成功、什么都不改，9 答 C00000BB。交给别的进程的，两边是同一个文件对象
+    #[test]
+    fn delete_on_close_can_be_taken_back() {
+        let root = empty_folder("on-close");
+        let a = root.join("a");
+        let open = || {
+            std::fs::write(&a, "a").unwrap();
+            opened_to_go(std::fs::File::open(&a).unwrap().into(), &a)
+        };
+        for (set, stays) in [(&[false][..], true), (&[true], false), (&[true, false], true), (&[false, true], false)] {
+            let file = open();
+            set.iter().for_each(|&delete| file.storage().delete_on_close(delete).unwrap());
+            drop(file);
+            assert_eq!(a.exists(), stays, "{set:?}");
+        }
+        std::fs::write(&a, "a").unwrap();
+        let file = opened(&a);
+        assert_eq!(file.storage().delete_on_close(false), Ok(()));
+        assert_eq!(file.storage().delete_on_close(true), Err(Status::NOT_SUPPORTED));
+        drop(file);
+        assert!(a.exists());
+        // 交过去以后这边说不算，那边最后关也留着；反过来那边说的，这边也听
+        for here in [true, false] {
+            let mine = open();
+            let (fd, passed) = to_inherit(&mine);
+            let theirs = wrap_inherited(fd.try_clone_to_owned().unwrap(), passed, base_nt::file::DELETE).unwrap();
+            if here { &mine } else { &theirs }.storage().delete_on_close(false).unwrap();
+            if here {
+                drop(mine);
+                drop(theirs);
+            } else {
+                drop(theirs);
+                drop(mine);
+            }
+            assert!(a.exists(), "这边说的 {here}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 正在删的（真 Windows Server 2025）：名字全在删的不能再建硬链接，目标是新名字、已经有的、它自己都答 C0000022、什么都不动；
+    /// 还有别的名字没在删的，经正在删的那个也建得成
+    #[test]
+    fn a_file_with_every_name_going_gets_no_new_one() {
+        let root = empty_folder("link-going");
+        let (a, b, l, n) = (root.join("a"), root.join("b"), root.join("l"), root.join("n"));
+        std::fs::write(&a, "A").unwrap();
+        std::fs::write(&b, "B").unwrap();
+        let file = opened(&a);
+        let delete = Dispose { delete: true, posix: false, ignore_read_only: false };
+        file.storage().dispose(delete).unwrap();
+        let to = |path: &std::path::Path| match Found::at(path.to_path_buf(), true) {
+            Ok(found) => Place::Found(found),
+            Err(_) => {
+                let name = path.file_name().unwrap().to_str().unwrap().into();
+                Place::Missing { folder: root.clone(), name, read_only: false, dangling: false }
+            }
+        };
+        for (target, replace) in [(&n, false), (&b, true), (&b, false), (&a, true)] {
+            let how = LinkHow { replace, ..LinkHow::default() };
+            assert_eq!(link(&file, to(target), how), Err(Status::ACCESS_DENIED), "{}", target.display());
+        }
+        file.storage().dispose(Dispose { delete: false, ..delete }).unwrap();
+        std::fs::hard_link(&a, &l).unwrap();
+        file.storage().dispose(delete).unwrap();
+        link(&file, to(&b), LinkHow { replace: true, ..LinkHow::default() }).unwrap();
+        drop(file);
+        let read = |path: &std::path::Path| std::fs::read_to_string(path).unwrap_or_default();
+        assert_eq!([&a, &b, &l].map(|path| read(path)), ["", "A", "A"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 装作另一个底座进程：同一张共用的表再开一次。没有表的机器上不测
+    fn another_process() -> Option<crate::shared::Shared> {
+        crate::shared::shared().map(crate::shared::Shared::another)
+    }
+    /// 它要在共用的表里说的：`path` 上那个文件的那个名字
+    fn name_of(path: &std::path::Path) -> crate::shared::Going {
+        use std::os::unix::fs::MetadataExt;
+        let there = path.symlink_metadata().unwrap();
+        let folder = path.parent().unwrap().metadata().unwrap().ino();
+        crate::shared::Going {
+            id: (there.dev(), there.ino()),
+            steady: true,
+            loan: None,
+            kept: false,
+            folder,
+            name: names::proof_at(path),
+            path: path.to_path_buf(),
+        }
+    }
+
+    /// 它没要 DELETE 权限、这一刻开的，那时候文件只有一个名字
+    fn just_opened() -> crate::shared::Proof {
+        crate::shared::Proof { own: None, mark: crate::shared::Mark::Alone(names::now()) }
+    }
+
+    /// 别的进程开着的文件，不照 POSIX 的改名、建硬链接盖不掉（真 Windows Server 2025：MoveFileEx 答 5，那边接着写的都在）；
+    /// 那边经文件的另一个名字开着的照样盖得掉；关了就盖得掉
+    #[test]
+    fn a_file_open_in_another_process_is_not_replaced() {
+        let Some(there) = another_process() else { return };
+        let root = empty_folder("open-there");
+        let (new, doc, other) = (root.join("new"), root.join("doc"), root.join("other"));
+        std::fs::write(&new, "new").unwrap();
+        std::fs::write(&doc, "doc").unwrap();
+        let file = opened(&new);
+        let open = there.opens_put(name_of(&doc).id, just_opened()).unwrap();
+        assert_eq!(rename_to(&file, &doc, true), Err(Status::ACCESS_DENIED));
+        let target = || Place::Found(Found::at(doc.clone(), true).unwrap());
+        let replace = LinkHow { replace: true, ..LinkHow::default() };
+        assert_eq!(link(&file, target(), replace), Err(Status::ACCESS_DENIED));
+        // 它开的时候还没有的名字，不是它开着的：盖得掉（拿硬链接留底的存盘，真 Windows Server 2025）
+        std::fs::hard_link(&doc, &other).unwrap();
+        assert_eq!(rename_to(&file, &doc, true), Err(Status::ACCESS_DENIED));
+        rename_to(&file, &other, true).unwrap();
+        there.opens_take(open);
+        drop(file);
+        // 经另一个名字开着的，和说不出经哪个的
+        let read = |path: &std::path::Path| std::fs::read_to_string(path).unwrap();
+        for unknown in [false, true] {
+            std::fs::write(&new, "new").unwrap();
+            std::fs::write(&doc, "doc").unwrap();
+            let _ = std::fs::remove_file(&other);
+            std::fs::hard_link(&doc, &other).unwrap();
+            let file = opened(&new);
+            let name = if unknown { crate::shared::Proof::default() } else { name_of(&other).name };
+            let open = there.opens_put(name_of(&doc).id, name).unwrap();
+            rename_to(&file, &doc, true).unwrap();
+            there.opens_take(open);
+            assert_eq!((read(&doc), read(&other)), ("new".into(), "doc".into()));
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 搬到别的文件夹里，凭据就换了：别的进程开着的、等着删的都替它们换，开着的照样盖不掉；开着的是另一个硬链接名的不动
+    #[test]
+    fn a_move_takes_along_what_other_processes_have() {
+        let Some(there) = another_process() else { return };
+        let root = empty_folder("along");
+        let (x, y, d) = (root.join("x"), root.join("y"), root.join("d"));
+        std::fs::create_dir(&d).unwrap();
+        std::fs::write(&x, "x").unwrap();
+        let mut old = name_of(&x);
+        let unnamed = there.opens_put(old.id, just_opened()).unwrap();
+        std::fs::hard_link(&x, &y).unwrap();
+        let file = opened(&x);
+        old.name = name_of(&x).name;
+        let (named, other) =
+            (there.opens_put(old.id, old.name).unwrap(), there.opens_put(old.id, name_of(&y).name).unwrap());
+        assert!(there.going_put(&crate::shared::Going { loan: Some((5, 5)), ..old.clone() }));
+        let to = d.join("x");
+        rename_to(&file, &to, false).unwrap();
+        let now = name_of(&to);
+        assert_ne!(now.name, old.name);
+        assert!([unnamed, named].iter().all(|&at| there.opens_at(at).unwrap().same(&now.name)));
+        assert_eq!(there.opens_at(other).unwrap().mark, name_of(&y).name.mark);
+        drop(file);
+        std::fs::write(&x, "new").unwrap();
+        let file = opened(&x);
+        there.opens_take(named);
+        assert_eq!(rename_to(&file, &to, true), Err(Status::ACCESS_DENIED));
+        drop(file);
+        [unnamed, other].into_iter().for_each(|at| there.opens_take(at));
+        there.going_loan_over((5, 5));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 盖过去的时候说了盖掉的是哪个文件：不说的话，别的进程正在开那个文件的不知道要等，拿着的就是一个早没了名字的，写进去的都丢
+    #[test]
+    fn what_is_being_replaced_is_told() {
+        let Some(there) = another_process() else { return };
+        let root = empty_folder("told-over");
+        let (new, doc) = (root.join("new"), root.join("doc"));
+        let over = |by_link: bool| {
+            [&new, &doc].into_iter().for_each(|path| std::fs::write(path, "x").unwrap());
+            let (file, both) = (opened(&new), [name_of(&new).id, name_of(&doc).id]);
+            if by_link {
+                let place = Place::Found(Found::at(doc.clone(), true).unwrap());
+                link(&file, place, LinkHow { replace: true, ..LinkHow::default() }).unwrap();
+                std::fs::remove_file(&new).unwrap();
+            } else {
+                rename_to(&file, &doc, true).unwrap();
+            }
+            there.has_moved(both)
+        };
+        // 别的测试也在这个进程里改名，刚说的会给它们盖掉
+        assert!([false, true].map(|by_link| (0..200).any(|_| over(by_link))).iter().all(|&told| told));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 文件夹改名盖过一个文件：文件没了，名字上是文件夹（真 Windows Server 2025）；照 POSIX 盖的不行。Mac 一步改名不肯（ENOTDIR），
+    /// 分几步做的，不留多出来的名字；没改成的文件还在
+    #[test]
+    fn a_folder_takes_the_name_of_a_file() {
+        let root = empty_folder("folder-over");
+        let (d, g) = (root.join("d"), root.join("g"));
+        std::fs::create_dir(&d).unwrap();
+        std::fs::write(d.join("f"), "f").unwrap();
+        std::fs::write(&g, "g").unwrap();
+        let folder = opened(&d);
+        let (place, last) = (Place::Found(Found::at(g.clone(), true).unwrap()), "g".encode_utf16().collect::<Vec<_>>());
+        let how = LinkHow { replace: true, posix: true, ..LinkHow::default() };
+        assert_eq!(rename(&Drives::default(), &folder, place, &last, how), Err(Status::NOT_A_DIRECTORY));
+        let held = opened(&g);
+        assert_eq!(rename_to(&folder, &g, true), Err(Status::ACCESS_DENIED));
+        assert_eq!(std::fs::read(&g).unwrap(), b"g");
+        drop(held);
+        // 看过以后换了人的，一样都不动，从头再认
+        let mac = folder.storage();
+        let live = open_files().live(mac.id.unwrap(), mac.raw()).unwrap();
+        let seen = live.look(&d).unwrap();
+        let who = Mover { live: &live, seen: &seen, untold: &mac.untold, moved: &mut || None };
+        assert_eq!(moves::rename(who, &d, &g, Onto::File(mac.id.unwrap())).unwrap(), None);
+        assert_eq!((std::fs::read(&g).unwrap(), root.read_dir().unwrap().count()), (b"g".to_vec(), 2));
+        rename_to(&folder, &g, true).unwrap();
+        assert_eq!(std::fs::read(g.join("f")).unwrap(), b"f");
+        assert_eq!(root.read_dir().unwrap().count(), 1);
+        drop(folder);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 改名盖过去，从头到尾哪个名字上都看不到另一个的旧内容，也没有多出来的名字：进程断在哪一刻，留下的都是盖以前或盖以后的样子。
+    /// 以前先换位再删换下来的，那一刻新名字上是旧内容，存到一半给结束了的，下一次存盘就拿它盖掉最后一份好的
+    #[test]
+    fn a_replaced_file_never_shows_on_the_name_it_came_from() {
+        let root = empty_folder("never-back");
+        let (new, doc, bak) = (root.join("new"), root.join("doc"), root.join("bak"));
+        let over = std::sync::atomic::AtomicBool::new(false);
+        let wrong = std::thread::scope(|scope| {
+            let look = scope.spawn(|| {
+                let mut wrong = 0;
+                while !over.load(std::sync::atomic::Ordering::Acquire) {
+                    wrong += usize::from(std::fs::read(&new).is_ok_and(|there| there == b"old"));
+                    // 建链接盖过去的先在旁边弄好：那上面是新内容，不能写着盖掉的那个名字，半路断了会给放回去
+                    let names = root.read_dir().unwrap().flatten().map(|one| one.file_name());
+                    wrong += names.filter(|name| moves::own_name_of(name).is_some()).count();
+                }
+                wrong
+            });
+            for _ in 0..400 {
+                // 上一轮的不接着用：旁边开着它还没读的，会读到这一轮写的旧内容
+                let _ = [&doc, &bak].map(std::fs::remove_file);
+                std::fs::write(&doc, "old").unwrap();
+                let made = root.join("tmp");
+                std::fs::write(&made, "new").unwrap();
+                std::fs::rename(&made, &new).unwrap();
+                let file = opened(&new);
+                rename_to(&file, &doc, true).unwrap();
+                assert_eq!(std::fs::read(&doc).unwrap(), b"new");
+                std::fs::write(&bak, "old").unwrap();
+                let target = Place::Found(Found::at(bak.clone(), true).unwrap());
+                link(&file, target, LinkHow { replace: true, ..LinkHow::default() }).unwrap();
+                assert_eq!(std::fs::read(&bak).unwrap(), b"new");
+            }
+            over.store(true, std::sync::atomic::Ordering::Release);
+            look.join().unwrap()
+        });
+        assert_eq!(wrong, 0);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 别的进程设了删除的：按名字找答 C0000056，改名答 C0000022，这边取消得了；取消了以后都关了文件还在
+    /// （真 Windows Server 2025，谁先关都一样）
+    #[test]
+    fn a_delete_set_in_another_process_is_seen_and_can_be_taken_back() {
+        let Some(there) = another_process() else { return };
+        let root = empty_folder("doomed-there");
+        let a = root.join("a");
+        std::fs::write(&a, "keep").unwrap();
+        let file = opened(&a);
+        let find = || {
+            let found = Found::at(a.clone(), false).unwrap();
+            still_there(&a, found.metadata, false, GONE.load(std::sync::atomic::Ordering::Acquire)).map(drop)
+        };
+        assert_eq!(find(), Ok(()));
+        let open = there.opens_put(name_of(&a).id, just_opened()).unwrap();
+        assert!(there.going_put(&name_of(&a)));
+        assert_eq!(find(), Err(Status::DELETE_PENDING));
+        assert_eq!(rename_to(&file, &root.join("c"), false), Err(Status::ACCESS_DENIED));
+        assert_eq!(file.storage().doom(), (true, 1));
+        file.storage().dispose(Dispose { delete: false, posix: false, ignore_read_only: false }).unwrap();
+        assert!(there.going_of(name_of(&a).id).is_empty(), "那边也看得到取消了");
+        assert_eq!((find(), file.storage().doom()), (Ok(()), (false, 0)));
+        there.opens_take(open);
+        drop(file);
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "keep");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 谁最后关谁删：这边设了、那边还开着，这边关了不删，记着的还在；那边设了先关、这边最后关的，这边只是开着读也归它删
+    #[test]
+    fn the_last_process_to_close_deletes_the_name() {
+        let Some(there) = another_process() else { return };
+        let root = empty_folder("last-there");
+        let a = root.join("a");
+        std::fs::write(&a, "x").unwrap();
+        let id = name_of(&a).id;
+        let open = there.opens_put(id, just_opened()).unwrap();
+        let file = opened(&a);
+        file.storage().dispose(Dispose { delete: true, posix: false, ignore_read_only: false }).unwrap();
+        drop(file);
+        assert!(a.exists());
+        assert_eq!(there.going_of(id).len(), 1, "那边关的时候看得到要删");
+        assert!(open_files().doomed_at(&a));
+        // 换过来：那边先关，这边最后。没要 DELETE 权限的不记名字
+        let entry = enter(&std::fs::File::open(&a).unwrap().into(), &Through::Path(a.clone()), false).unwrap().unwrap();
+        drop(entry);
+        let reading: OwnedFd = std::fs::File::open(&a).unwrap().into();
+        let entry = enter(&reading, &Through::Path(a.clone()), false).unwrap().unwrap();
+        there.opens_take(open);
+        assert!(a.exists());
+        drop(entry);
+        assert!(!a.exists());
+        assert!(there.going_of(id).is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 别的进程正在动名字，它查谁开着的时候这边还没开、没建：等它动完，名字上已经换了人就重新找，不会拿着换掉了的那个写
+    #[test]
+    fn an_open_waits_for_the_rename_under_way() {
+        let Some(there) = another_process() else { return };
+        let root = empty_folder("under-way");
+        let (a, new) = (root.join("a"), root.join("new"));
+        std::fs::write(&a, "old").unwrap();
+        std::fs::write(&new, "new").unwrap();
+        let found = Found::at(a.clone(), true).unwrap();
+        let moving = there.moving(Some([name_of(&a).id, name_of(&new).id]));
+        let how = base_nt::file::open_options(0x0012_0089, 7, 0x20).unwrap();
+        let got = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                std::fs::rename(&new, &a).unwrap();
+                drop(moving);
+            });
+            open_existing(&found, how, false, false).unwrap().is_none()
+        });
+        assert!(got, "开到的是换掉了的那个");
+        // 刚建好，还没记上账就给它删了：当没建成，从头再找
+        let (made, moving) = (root.join("made"), there.moving(None));
+        let got = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while std::fs::remove_file(&made).is_err() {
+                    std::thread::yield_now();
+                }
+                drop(moving);
+            });
+            make(&root, "made", false, how, false, 0).err()
+        });
+        assert_eq!(got, Some(Status::OBJECT_NAME_COLLISION));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 带 FILE_DELETE_ON_CLOSE 的先关了、这个进程还有别的打开：别的进程马上看得到它正在删，写不进去
+    /// （真 Windows Server 2025：随机题 `use/f.c` 那样的两个进程，那边再开、再建都答 5）
+    #[test]
+    fn a_delete_on_close_that_closed_first_is_seen_at_once() {
+        let Some(there) = another_process() else { return };
+        let root = empty_folder("closed-first");
+        let a = root.join("a");
+        std::fs::write(&a, "x").unwrap();
+        let id = name_of(&a).id;
+        let rest = opened(&a);
+        drop(opened_to_go(std::fs::File::open(&a).unwrap().into(), &a));
+        assert_eq!(there.going_of(id).len(), 1);
+        drop(rest);
+        assert!(!a.exists() && there.going_of(id).is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 几个硬链接名各关各的：别的进程开着的是另一个名字，这边关了就删，不管它是后来开的，还是开的时候文件只有那一个名字
+    #[test]
+    fn no_name_is_left_behind_by_the_last_to_close() {
+        let Some(there) = another_process() else { return };
+        let root = empty_folder("left-behind");
+        let (a, b) = (root.join("a"), root.join("b"));
+        std::fs::write(&b, "x").unwrap();
+        let id = name_of(&b).id;
+        // 开的时候只有一个名字，后来那边经新加的名字开着
+        let file = opened_to_go(std::fs::File::open(&b).unwrap().into(), &b);
+        std::fs::hard_link(&b, &a).unwrap();
+        let open = there.opens_put(id, name_of(&a).name).unwrap();
+        drop(file);
+        assert!(!b.exists() && a.exists());
+        // 先设的删除，后有的另一个名字，也一样
+        std::fs::remove_file(&a).unwrap();
+        there.opens_take(open);
+        std::fs::write(&b, "x").unwrap();
+        let id = name_of(&b).id;
+        let file = opened(&b);
+        file.storage().dispose(DELETE).unwrap();
+        std::fs::hard_link(&b, &a).unwrap();
+        let open = there.opens_put(id, name_of(&a).name).unwrap();
+        drop(file);
+        assert!(!b.exists() && a.exists());
+        there.opens_take(open);
+        // 那边开的时候文件只有一个名字，后来才加的这个
+        let open = there.opens_put(id, just_opened()).unwrap();
+        std::fs::hard_link(&a, &b).unwrap();
+        drop(opened_to_go(std::fs::File::open(&b).unwrap().into(), &b));
+        assert!(!b.exists() && a.exists() && there.going_of(id).is_empty());
+        // 它开着的就是要删的这个：留给它，文件照样只看这个名字正在删
+        std::fs::hard_link(&a, &b).unwrap();
+        drop(opened_to_go(std::fs::File::open(&a).unwrap().into(), &a));
+        assert!(a.exists() && open_files().doomed_at(&a) && !open_files().doomed_at(&b));
+        let reading = opened(&b);
+        there.opens_take(open);
+        assert!(a.exists());
+        drop(reading);
+        assert!(!a.exists() && b.exists() && there.going_of(id).is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 记着正在删的，名字已经没了（别的进程刚删掉、还没来得及擦）：不碍着给文件再加名字。以前照条数数，成片答拒绝访问
+    #[test]
+    fn a_name_just_gone_does_not_stop_a_new_link() {
+        let Some(there) = another_process() else { return };
+        let root = empty_folder("just-gone");
+        let (q, s) = (root.join("q"), root.join("s"));
+        std::fs::write(&q, "x").unwrap();
+        std::fs::hard_link(&q, &s).unwrap();
+        let going = name_of(&s);
+        let open = there.opens_put(going.id, going.name).unwrap();
+        assert!(there.going_put(&going));
+        let file = opened(&q);
+        assert_eq!(file.storage().doom(), (false, 1));
+        std::fs::remove_file(&s).unwrap();
+        assert_eq!(file.storage().doom(), (false, 0));
+        let to = Place::Missing { folder: root.clone(), name: "s".into(), read_only: false, dangling: false };
+        link(&file, to, LinkHow::default()).unwrap();
+        assert!(!open_files().doomed_at(&s), "新加的不是在删的那个");
+        there.going_drop(&going);
+        there.opens_take(open);
+        drop(file);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 拿着的进程没来得及关就没了：等它结束的那边替它删；没人等的，碰到的擦掉记着的，文件从此是平常的，后来写的不会再给删掉
+    #[test]
+    fn what_a_dead_process_was_to_delete() {
+        if crate::shared::shared().is_none() {
+            return;
+        }
+        let root = empty_folder("dead-there");
+        let a = root.join("a");
+        for waited in [true, false] {
+            std::fs::write(&a, "x").unwrap();
+            let there = another_process().unwrap();
+            assert!(there.opens_put(name_of(&a).id, just_opened()).is_some() && there.going_put(&name_of(&a)));
+            // 别的测试在开子进程的那一下，它的槽的锁还拿着：等它放
+            there.die();
+            if waited {
+                process_gone(std::process::id());
+                assert!(!a.exists());
+            } else {
+                assert!(!open_files().doomed_at(&a));
+                std::fs::write(&a, "NEW").unwrap();
+                process_gone(std::process::id());
+                drop(opened(&a));
+                assert_eq!(std::fs::read_to_string(&a).unwrap(), "NEW");
+            }
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 改成同一个文件的另一个名字，中间别的文件盖到那个名字上（Mac 上别的程序盖的）：新文件留着；先后都行，
+    /// 旧文件要么改过去了再给盖掉，要么没改成、还在原来的名字上（真 Windows Server 2025 上 2000 回，新文件一次没丢）
+    #[test]
+    fn a_newcomer_on_the_other_name_stays() {
+        let root = std::env::temp_dir().join(format!("keainie-newcomer-two-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let (s, k, new) = (root.join("s"), root.join("k"), root.join("new"));
+        let drives = Drives::default();
+        let last: Vec<u16> = "k".encode_utf16().collect();
+        for turn in 0..600u64 {
+            std::fs::write(&s, "OLD").unwrap();
+            std::fs::hard_link(&s, &k).unwrap();
+            std::fs::write(&new, "NEW").unwrap();
+            let file = opened_as_programs_do(std::fs::File::open(&s).unwrap().into(), &s, false);
+            let done = std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let until = std::time::Instant::now() + std::time::Duration::from_nanos(turn * 500 % 250_000);
+                    while std::time::Instant::now() < until {}
+                    std::fs::rename(&new, &k).unwrap();
+                });
+                let to = Place::Found(Found::at(k.clone(), true).unwrap());
+                rename(&drives, &file, to, &last, LinkHow::default())
+            });
+            assert_eq!(std::fs::read_to_string(&k).unwrap(), "NEW", "第 {turn} 回 {done:?}");
+            if s.exists() {
+                assert_eq!(std::fs::read_to_string(&s).unwrap(), "OLD", "第 {turn} 回 {done:?}");
+            }
+            drop(file);
+            for path in [&s, &k] {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// 交给子进程的文件也知道是经哪个名字开的，哪怕交之前、之后别处查过另一个名字；交过去以后改了名也跟着
     #[test]
     fn an_inherited_file_keeps_its_name() {
         let root = std::env::temp_dir().join(format!("keainie-inherit-name-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let root = root.canonicalize().unwrap();
         let (s, k, z) = (root.join("s"), root.join("k"), root.join("z"));
         std::fs::write(&s, b"old").unwrap();
         std::fs::hard_link(&s, &k).unwrap();
         let fd: OwnedFd = std::fs::File::open(&s).unwrap().into();
-        let parent = wrap_removing(fd, true, Some(s.clone()), false, None).unwrap();
+        let parent = opened_to_go(fd, &s);
         let _ = k.symlink_metadata().unwrap();
         let (fd, passed) = to_inherit(&parent);
         // 子进程自己另有一份账，这里先把父进程的记录拿掉，不然会并到它那条上
         let fd = fd.try_clone_to_owned().unwrap();
         let ours = parent.storage().id.unwrap();
-        let taken = open_files().remove(&ours);
+        let taken = open_files().take(ours);
         let child = wrap_inherited(fd, passed, super::DELETE).unwrap();
         let _ = k.symlink_metadata().unwrap();
         assert_eq!(child.storage().own_name(), Some(s.clone()));
@@ -2837,7 +3736,7 @@ mod tests {
         assert_eq!(child.storage().own_name(), Some(z.clone()));
         drop(child);
         assert!(z.exists() && k.exists(), "子进程关了不删");
-        open_files().insert(ours, taken.unwrap());
+        open_files().put(ours, taken.unwrap());
         drop(parent);
         assert!(!z.exists() && k.exists());
         std::fs::remove_dir_all(&root).unwrap();
@@ -3031,8 +3930,8 @@ mod tests {
     }
 
     fn status_of_name(drives: &Drives, name: &str) -> Option<u32> {
-        let path =
-            base_nt::dos::FilePath { drive: b'C', parts: vec![name.encode_utf16().collect()], must_be_folder: false };
+        let parts = name.split('\\').map(|part| part.encode_utf16().collect()).collect();
+        let path = base_nt::dos::FilePath { drive: b'C', parts, must_be_folder: false };
         find(drives, &path).err().map(|e| e.0)
     }
 
@@ -3121,7 +4020,7 @@ mod tests {
 
         std::fs::write(root.join("o.dat"), b"").unwrap();
         let fd = std::fs::File::open(root.join("o.dat")).unwrap().into();
-        let on_close = wrap_removing(fd, true, Some(root.join("o.dat")), false, None).unwrap();
+        let on_close = opened_to_go(fd, &root.join("o.dat"));
         on_close.storage().dispose(KEEP).unwrap();
         assert_eq!(status("o.dat"), None);
         drop(on_close);
@@ -3209,8 +4108,8 @@ mod tests {
                 Open { access: 1, keeps_position: true, want: Want::Folder, share: 7, mode: 0x20 },
                 false,
                 false,
-            )
-            .unwrap();
+            );
+            let opened = opened.unwrap().unwrap();
             let entries = opened.storage().entries(&|_| true).unwrap();
             entries
                 .iter()
@@ -3269,7 +4168,7 @@ mod tests {
         std::fs::write(&path, b"").unwrap();
         let reader = wrap(std::fs::File::open(&path).unwrap().into(), true).unwrap();
         let fd = std::fs::File::open(&path).unwrap().into();
-        let on_close = wrap_removing(fd, true, Some(path.clone()), false, None).unwrap();
+        let on_close = opened_to_go(fd, &path);
         assert_eq!(status("doc.dat"), None, "开着的时候还不算正在删（/dispose_on_close_then_false 的 held）");
         drop(on_close);
         assert_eq!(status("doc.dat"), Some(Status::DELETE_PENDING.0));
@@ -3279,7 +4178,7 @@ mod tests {
 
         std::fs::write(&path, b"").unwrap();
         let fd = std::fs::File::open(&path).unwrap().into();
-        drop(wrap_removing(fd, true, Some(path.clone()), false, None).unwrap());
+        drop(opened_to_go(fd, &path));
         assert_eq!(status("doc.dat"), Some(Status::OBJECT_NAME_NOT_FOUND.0));
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -3445,17 +4344,21 @@ mod tests {
             };
             find(&drives, &path).unwrap()
         };
-        let open = |name: &str, access| {
+        let open_shared = |name: &str, access, share| {
             open_found(
                 &found(name),
-                base_nt::file::Open { access, keeps_position: true, want: Want::File, share: 7, mode: 0x20 },
+                base_nt::file::Open { access, keeps_position: true, want: Want::File, share, mode: 0x20 },
             )
             .unwrap()
         };
+        let open = |name: &str, access| open_shared(name, access, 7);
         let how = |flags| LinkHow::from_flags(flags, base_nt::file::LINK_FLAGS);
         let a = open("x.dat", 0x10_0000);
         let b = open("y.dat", 0x1 | 0x10_0000);
         assert_eq!(link(&a, beside(&a, "y.dat").unwrap(), how(1)), Err(Status::ACCESS_DENIED), "开着的");
+        let guarded = open_shared("y.dat", 0x1 | 0x10_0000, 3);
+        assert_eq!(link(&a, beside(&a, "y.dat").unwrap(), how(3)), Err(Status::SHARING_VIOLATION), "不许删的");
+        drop(guarded);
         assert_eq!(link(&a, beside(&a, "y.dat").unwrap(), how(3)), Ok(()), "POSIX");
         let mut old = String::new();
         std::fs::File::open(format!("/dev/fd/{}", b.storage().raw())).unwrap().read_to_string(&mut old).unwrap();
@@ -3536,6 +4439,75 @@ mod tests {
         assert_eq!(to(&folder, "e", 3), Ok(()));
         assert_eq!((root.join("d").exists(), root.join("e").exists(), holds("f")), (false, true, "f".into()));
         drop((file, folder));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 正在删的文件夹里什么都打不开、放不进去（C0000056，隔着没有的几层也是）；带 FILE_DELETE_ON_CLOSE 的文件夹关的时候里面有东西，
+    /// 就不算设了删除；文件夹改到自己里头 C000000D。都是真 Windows Server 2025 的（`tools/nt-answers/two-files/corners.c`）
+    #[test]
+    fn nothing_goes_into_a_folder_on_its_way_out() {
+        let (root, drives) = dispose_drive("dispose-inside");
+        let open = |name: &str| wrap(std::fs::File::open(root.join(name)).unwrap().into(), true).unwrap();
+        let (pending, gone) = (Some(Status::DELETE_PENDING.0), Some(Status::OBJECT_NAME_NOT_FOUND.0));
+        std::fs::create_dir(root.join("d")).unwrap();
+        assert_eq!(status_of_name(&drives, "d\\x"), gone);
+        let d = open("d");
+        d.storage().dispose(DELETE).unwrap();
+        assert_eq!((status_of_name(&drives, "d\\x"), status_of_name(&drives, "d\\x\\y")), (pending, pending));
+        assert_eq!(status_of_name(&drives, "e\\y"), Some(Status::OBJECT_PATH_NOT_FOUND.0), "别的文件夹照旧");
+        d.storage().dispose(KEEP).unwrap();
+        assert_eq!(status_of_name(&drives, "d\\x"), gone);
+
+        std::fs::write(root.join("d/in"), b"").unwrap();
+        let on_close = opened_to_go(std::fs::File::open(root.join("d")).unwrap().into(), &root.join("d"));
+        drop(on_close);
+        assert_eq!(status_of_name(&drives, "d"), None, "里面有东西，不算设了");
+        std::fs::remove_file(root.join("d/in")).unwrap();
+        drop(d);
+        assert!(root.join("d").exists());
+
+        let d = open("d");
+        let last: Vec<u16> = "x".encode_utf16().collect();
+        let inside =
+            |folder: std::path::PathBuf| Place::Missing { folder, name: "x".into(), read_only: false, dangling: false };
+        let to =
+            |folder| rename(&drives, &d, inside(folder), &last, LinkHow::from_flags(0, base_nt::file::RENAME_FLAGS));
+        assert_eq!(to(root.join("d")), Err(Status::INVALID_PARAMETER));
+        std::fs::create_dir(root.join("d/deep")).unwrap();
+        assert_eq!(to(root.join("d/deep")), Err(Status::ACCESS_DENIED));
+        drop(d);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 盘满了、路径里没有的、没权限的，建不出文件时各答各的（`tools/nt-answers/two-files/disks.sh` 在真的满盘上看 112）
+    #[test]
+    fn a_full_disk_is_told_as_such() {
+        let status = |error| mac_error(std::io::Error::from_raw_os_error(error));
+        assert_eq!(
+            [libc::ENOSPC, libc::ENOENT, libc::EACCES].map(status),
+            [Status::DISK_FULL, Status::OBJECT_NAME_NOT_FOUND, Status::ACCESS_DENIED]
+        );
+    }
+
+    /// 别人正来回改它的名字，设删除、不删了每回都成（真 Windows Server 2025 也是），不会因为认到的名字刚好旧了答「没有」
+    #[test]
+    fn deleting_is_set_while_the_name_keeps_changing() {
+        let (root, _drives) = dispose_drive("dispose-moving");
+        let (a, b) = (root.join("a"), root.join("b"));
+        std::fs::write(&a, b"KEEP").unwrap();
+        let file = opened_as_programs_do(std::fs::File::open(&a).unwrap().into(), &a, false);
+        let mut failed = 0;
+        let away_and_back = || {
+            std::fs::rename(&a, &b).unwrap();
+            std::fs::rename(&b, &a).is_err()
+        };
+        while_looking(away_and_back, || {
+            let one = |_: &i32| file.storage().dispose(DELETE).is_err() | file.storage().dispose(KEEP).is_err();
+            failed = (0..3000).filter(one).count();
+        });
+        assert_eq!(failed, 0);
+        drop(file);
+        assert_eq!(std::fs::read(&a).unwrap(), b"KEEP");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -3726,7 +4698,7 @@ mod tests {
 
     /// 打开找到的，不清空、关掉也不删
     fn open_found(found: &Found, how: base_nt::file::Open) -> Result<File<MacFile>, Status> {
-        open_existing(found, how, false, false)
+        open_existing(found, how, false, false).map(|file| file.expect("没人动过"))
     }
 
     fn open_place(drives: &Drives, path: &str, access: u32) -> Result<File<MacFile>, Status> {
@@ -3796,15 +4768,13 @@ mod tests {
     fn a_link_across_disks_keeps_the_target() {
         let (root, drives) = dispose_drive("link-across");
         std::fs::write(root.join("a.dat"), b"a").unwrap();
-        std::fs::write(root.join("b.dat"), b"b").unwrap();
         let file = open_place(&drives, "a.dat", 0x10_0000).unwrap();
-        let Place::Found(there) = place_of(&drives, "b.dat") else { panic!("没有 b.dat") };
-        // 换一个盘上的东西的属性，当 b.dat 在别的盘上
-        let there = Found { metadata: std::fs::metadata("/dev/null").unwrap(), ..there };
-        let how = base_nt::file::LinkHow { replace: true, ..Default::default() };
+        // /dev 是另一个盘，普通用户往里建不了东西
+        let there = Found::at("/dev/null".into(), true).unwrap();
+        let how = LinkHow { replace: true, ..Default::default() };
         assert!(how.replace);
         assert_eq!(link(&file, Place::Found(there), how), Err(Status::NOT_SAME_DEVICE));
-        assert_eq!(std::fs::read(root.join("b.dat")).unwrap(), b"b");
+        assert!(std::path::Path::new("/dev/null").exists());
         drop(file);
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -3817,7 +4787,7 @@ mod tests {
             let at = root.join("o.dat");
             std::fs::write(&at, b"old").unwrap();
             let fd = std::fs::File::open(&at).unwrap().into();
-            let file = wrap_removing(fd, true, Some(at.clone()), false, None).unwrap();
+            let file = opened_to_go(fd, &at);
             std::fs::remove_file(&at).unwrap();
             std::fs::write(root.join("other.dat"), b"other").unwrap();
             if link {
@@ -3964,6 +4934,7 @@ mod tests {
                 false,
             );
             let mut names: Vec<String> = folder
+                .unwrap()
                 .unwrap()
                 .storage()
                 .entries(&|_| true)

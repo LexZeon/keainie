@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! 窗口句柄的段（[`base_nt::window::Range`]），放在共用的表（[`super::Shared`]）最后几页。
+//! 窗口句柄的段（[`base_nt::window::Range`]），放在共用的表（[`super::Shared`]）里，有名字的对象后面、开着的文件前面。
 //!
 //! 真 Windows 上窗口句柄整个桌面一份，一个进程拿着另一个进程的窗口句柄照样能问（文档「IsWindow」「GetWindowThreadProcessId」，
 //! tools/nt-answers/firefox/xwin.c）。底座每个进程自己一张窗口表，所以句柄的低 16 位分成段，谁占了哪段记在这里：
@@ -24,7 +24,7 @@ const THREADS_AT: usize = PROCESSES_AT + SLOTS * 8;
 /// 第几批线程号是谁领的。没碰过的页不占地方
 const TAKERS_AT: usize = super::RANGES_AT + 3 * 4096;
 const _: () = assert!(THREADS_AT + 8 <= TAKERS_AT && SLOTS < OWNER as usize);
-const _: () = assert!(TAKERS_AT + THREAD_BATCHES as usize * 4 == super::SIZE);
+const _: () = assert!(TAKERS_AT + THREAD_BATCHES as usize * 4 == super::OPENS_AT);
 
 /// 一段的字里占着它的槽加一；放开了、以前有人占过的（[`FREED`]）；高 16 位从几往后数
 const OWNER: u64 = 0xffff;

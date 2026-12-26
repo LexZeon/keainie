@@ -3135,8 +3135,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 base_nt::dos::Target::PipeRoot => crate::files::open_pipe_root(how)?,
                 base_nt::dos::Target::File(path) => {
                     let itself = options & file::FILE_OPEN_REPARSE_POINT != 0;
-                    let found = crate::files::find_to_open(&self.drives, &path, how, itself)?;
-                    crate::files::open_existing(&found, how, false, delete_on_close)?
+                    let once = || {
+                        let found = crate::files::find_to_open(&self.drives, &path, how, itself)?;
+                        crate::files::open_existing(&found, how, false, delete_on_close)
+                    };
+                    crate::files::until_settled(once)?.ok_or(Status::OBJECT_NAME_NOT_FOUND)?
                 }
             };
             let flags = HandleFlags::from_attributes(name.flags);
@@ -3175,25 +3178,36 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 // 管道的另一端：和 NtOpenFile 一样。怎么建（disposition）对管道有什么用还没问过，都当打开
                 base_nt::dos::Target::Pipe(name) => (self.pipes.open(&name, how.open)?, file::FILE_OPENED),
                 base_nt::dos::Target::PipeRoot => (crate::files::open_pipe_root(how.open)?, file::FILE_OPENED),
-                base_nt::dos::Target::File(path) => match locate(&self.drives, &path)? {
-                    Place::Found(found) => match file::decide(how.disposition, Some(found.folder))? {
-                        (Action::Open { empty }, information) => {
-                            (crate::files::open_existing(&found, how.open, empty, how.delete_on_close)?, information)
+                base_nt::dos::Target::File(path) => {
+                    // 有没有、开哪个要落在同一刻：找到以后没了的、没找到以后给别人建了的，从头再找
+                    // （两条线程同时「没有就建」，后到的那条要开到先到的建的）
+                    let mut unsettled = Status::OBJECT_NAME_NOT_FOUND;
+                    let once = || match locate(&self.drives, &path)? {
+                        Place::Found(found) => match file::decide(how.disposition, Some(found.folder))? {
+                            (Action::Open { empty }, information) => {
+                                let file = crate::files::open_existing(&found, how.open, empty, how.delete_on_close)?;
+                                Ok(file.map(|file| (file, information)))
+                            }
+                            (Action::Make, _) => unreachable!("有的不会再建"),
+                        },
+                        Place::Missing { folder, name, read_only, dangling } => {
+                            if dangling {
+                                file::dangling(how.open.want, how.disposition)?;
+                            }
+                            let (_, information) = file::decide(how.disposition, None)?;
+                            let (open, attributes) = (how.open, a.get(5) as u32);
+                            match crate::files::make(&folder, &name, read_only, open, how.delete_on_close, attributes) {
+                                Err(Status::OBJECT_NAME_COLLISION) => {
+                                    unsettled = Status::OBJECT_NAME_COLLISION;
+                                    Ok(None)
+                                }
+                                made => made.map(|file| Some((file, information))),
+                            }
                         }
-                        (Action::Make, _) => unreachable!("有的不会再建"),
-                    },
-                    Place::Missing { folder, name, read_only, dangling } => {
-                        if dangling {
-                            file::dangling(how.open.want, how.disposition)?;
-                        }
-                        let (_, information) = file::decide(how.disposition, None)?;
-                        let attributes = a.get(5) as u32;
-                        (
-                            crate::files::make(&folder, &name, read_only, how.open, how.delete_on_close, attributes)?,
-                            information,
-                        )
-                    }
-                },
+                    };
+                    let done = crate::files::until_settled(once)?;
+                    done.ok_or(unsettled)?
+                }
             };
             let flags = HandleFlags::from_attributes(name.flags);
             let handle = self.handles.insert_with(
@@ -9961,7 +9975,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 改名、建链接的目标在哪（ADR 0241、0254）：只有一段、不带反斜杠的在 `opened` 现在所在的文件夹里（/rename_simple_name）；
     /// 别的照打开文件的规矩找（从一个打开的文件夹算起的还没做），只能是盘上的文件。
-    /// 目标正在删：按名字找答 C0000056，不替换时照「已经有了」答 C0000035（第五十三批 /dispose2_target_full）。
+    /// 目标正在删的也找给 [`crate::files::rename`]、[`crate::files::link`]：是同一个文件的另一个名字时不碍事，别的在那边拦。
     /// 只有一段的，经 `opened` 开的名字已经没了、文件还有别的名字：没有文件夹可放，C000000D（真 Windows Server 2025）
     fn target_of(
         &self,
@@ -9971,7 +9985,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if to.root == 0 && !to.name.is_empty() && !to.name.contains(&u16::from(b'\\')) {
             let name = String::from_utf16(&to.name).map_err(|_| Status::OBJECT_NAME_INVALID)?;
             let mac = opened.storage();
-            if mac.own_name().is_none() && crate::files::any_name(mac.raw()).is_some() {
+            if mac.some_name().is_none() && crate::files::any_name(mac.raw()).is_some() {
                 return Err(Status::INVALID_PARAMETER);
             }
             return crate::files::beside(opened, &name);
@@ -9981,10 +9995,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             base_nt::dos::Target::File(path) => path,
             _ => return Err(Status::ACCESS_DENIED),
         };
-        match crate::files::locate_itself(&self.drives, &path) {
-            Err(status) if status == Status::DELETE_PENDING && !to.replace => Err(Status::OBJECT_NAME_COLLISION),
-            other => other,
-        }
+        crate::files::locate_target(&self.drives, &path)
     }
 
     /// 改名（ADR 0241）：名字照打开文件的规矩找（[`base_nt::dos::parse`]，从一个打开的文件夹算起的还没做），
@@ -10007,11 +10018,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 _ => return Err(Status::ACCESS_DENIED),
             };
             let last = path.parts.last().cloned().unwrap_or_default();
-            // 目标正在删：按名字找答 C0000056，不替换时照「已经有了」答 C0000035（第五十三批 /dispose2_target_full）
-            match crate::files::locate_itself(&self.drives, &path) {
-                Err(status) if status == Status::DELETE_PENDING && !how.replace => Err(Status::OBJECT_NAME_COLLISION),
-                other => other.map(|place| (place, last)),
-            }
+            crate::files::locate_target(&self.drives, &path).map(|place| (place, last))
         };
         let done = match find() {
             Err(status) if status != Status::DELETE_PENDING && status != Status::OBJECT_NAME_COLLISION => {

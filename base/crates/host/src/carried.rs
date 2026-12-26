@@ -142,9 +142,21 @@ impl Body {
                 link,
                 leaves,
             }) => {
-                let body = self.byte(4).byte((*keeps_position).into()).byte((*root).into()).byte((*leaves).into());
+                let body = self.byte(4).byte((*keeps_position).into()).byte((*root).into());
                 let body = body.byte((*guarded).into()).byte((*hides_links).into());
-                let body = body.byte(link.is_some().into()).wide(link.unwrap_or(0));
+                // 经哪个名字开的：认得准的才有
+                let body = match link {
+                    None => body.byte(0),
+                    Some(name) => {
+                        let (second, nano) = name.added.unzip();
+                        let body = body.byte(1).maybe(name.own);
+                        body.maybe(second.map(|n| n as u64)).maybe(nano.map(|n| n as u64)).wide(name.place)
+                    }
+                };
+                let body = match leaves {
+                    None => body.byte(0),
+                    Some((who, number)) => body.byte(1).wide(*who).wide(*number),
+                };
                 let body = body.wide(socket.map_or(0, |socket| socket.pack())).byte(pipe.is_some().into());
                 pipe.iter().fold(body, |body, pipe| body.pipe_end(pipe))
             }
@@ -253,10 +265,17 @@ impl<'a> Fields<'a> {
             4 => What::File(crate::files::Passed {
                 keeps_position: self.byte()? != 0,
                 root: self.byte()? != 0,
-                leaves: self.byte()? != 0,
                 guarded: self.byte()? != 0,
                 hides_links: self.byte()? != 0,
-                link: Some((self.byte()?, self.wide()?)).filter(|(has, _)| *has != 0).map(|(_, id)| id),
+                link: match self.byte()? {
+                    0 => None,
+                    _ => Some(crate::files::Handed {
+                        own: self.maybe()?,
+                        added: self.maybe()?.zip(self.maybe()?).map(|(second, nano)| (second as i64, nano as i64)),
+                        place: self.wide()?,
+                    }),
+                },
+                leaves: if self.byte()? != 0 { Some((self.wide()?, self.wide()?)) } else { None },
                 socket: crate::net::Carried::unpack(self.wide()?),
                 pipe: if self.byte()? != 0 { Some(self.pipe_end()?) } else { None },
             }),
@@ -311,7 +330,7 @@ mod tests {
             guarded: true,
             hides_links: false,
             link: None,
-            leaves: false,
+            leaves: None,
         };
         let handed = |left: Option<u32>| Handed {
             server: left.is_some(),
@@ -323,6 +342,7 @@ mod tests {
             other: 1234,
             home: left.map(|_| Home { mac: 77, number: 1 << 40, turn: 3 }),
         };
+        let named = |own| Some(crate::files::Handed { own, added: own.map(|_| (-1, 999_999_999)), place: 7 });
         let socket = crate::net::Carried {
             create: base_nt::socket::Create { family: 23, kind: 1, protocol: 6 },
             listening: true,
@@ -348,8 +368,14 @@ mod tests {
             What::File(passed(Some(handed(Some(9))))),
             What::File(crate::files::Passed { socket: Some(socket), ..passed(None) }),
             What::File(passed(Some(Handed { name: Vec::new(), ..handed(None) }))),
-            What::File(crate::files::Passed { guarded: false, hides_links: true, link: Some(7), ..passed(None) }),
-            What::File(crate::files::Passed { guarded: false, leaves: true, ..passed(None) }),
+            What::File(crate::files::Passed {
+                guarded: false,
+                hides_links: true,
+                link: named(Some(7)),
+                ..passed(None)
+            }),
+            What::File(crate::files::Passed { link: named(None), ..passed(None) }),
+            What::File(crate::files::Passed { guarded: false, leaves: Some((1 << 40 | 3, 9)), ..passed(None) }),
             What::Section(shape.clone(), Some(shared)),
             What::Section(shape, None),
             What::Process(123, None),

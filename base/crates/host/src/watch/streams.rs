@@ -4,6 +4,8 @@
 //! - 量过：一个进程起到第 513 条流就起不来，一条流听几十个文件夹没事，所有的都塞进一条偶尔会说漏了。所以头 [`GROUP`] 个文件夹各起一条，
 //!   攒够了合成一条；同一个文件夹的几个监看用同一条。
 //! - 流起来以后不能再加文件夹，合并是起一条新的、和旧的一起听，旧的听完了（听到自己的 [`OVER`]）再换过去（[`leave`]）。
+//!   新的起来以前的事只有旧的听得到，所以没听到就不换：电脑忙的时候 Mac 说事晚好几秒（本机量过：三个进程各盯 600 个文件夹，
+//!   中位 2.2 秒、最长 3.4 秒），到点硬换会悄悄漏掉刚开始盯就写的。实在等不来的（[`LATE`]），叫程序自己从头看。
 //! - 流起来的时候，起来以前的事还会晚到，照编号、照时间都分不开。每个监看开始以后在流自己的小文件夹里建一个文件，它的事件编号就是界：
 //!   编号小的都是开始盯以前的事。量过，存盘、删、改名各四十遍，前后一条不差，被盯的文件夹在另一个盘上也一样；平均十几毫秒听到。
 
@@ -11,7 +13,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{c_char, c_void, CStr};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -20,30 +22,43 @@ use super::{Said, Shared};
 pub(super) type Ref = *const c_void;
 pub(super) type Work = unsafe extern "C" fn(*mut c_void);
 
-/// `FSEvents.h`：马上说头一件（不等攒够 latency）、说到一个个文件
+/// `FSEvents.h`：用 CF 的数组说、马上说头一件（不等攒够 latency）、说到一个个文件、带上是哪个文件（macOS 10.13 起，苹果文档
+/// kFSEventStreamCreateFlagUseExtendedData）
+const CF_TYPES: u32 = 0x1;
 const NO_DEFER: u32 = 0x2;
 const FILE_EVENTS: u32 = 0x10;
+const WITH_FILE: u32 = 0x40;
 /// 说漏了，要自己从头看（MustScanSubDirs、UserDropped、KernelDropped）
 const LOST: u32 = 0x1 | 0x2 | 0x4;
 /// 攒多久说一次（秒）：短了多叫几回，长了程序看见得晚
 const LATENCY: f64 = 0.02;
 /// `FSEvents.h` 的 kFSEventStreamEventIdSinceNow：从起来那一刻听起，不翻以前的（翻一遍要 5～130 毫秒，这段时间里新的也不说）
 const SINCE_NOW: u64 = u64::MAX;
-/// `CFString.h` 的 kCFStringEncodingUTF8
+/// `CFString.h` 的 kCFStringEncodingUTF8、`CFNumber.h` 的 kCFNumberSInt64Type
 const UTF8: u32 = 0x0800_0100;
+const SINT64: isize = 4;
 
 /// 一个文件夹一条的流攒到这么多就合成一条
-const GROUP: usize = 64;
+pub(super) const GROUP: usize = 64;
+/// 等着听完的旧流最多留多少条，再多就等。整台机器一共约 1024 条（本机量过：三个进程各起到第 320 条就都起不来了），
+/// 一个进程攒几百条，别的程序就一条也起不来
+const MOST_LEAVING: usize = 2 * GROUP;
 /// 放记号的文件夹叫什么（在 Mac 的临时文件夹里，每个进程、每条流各一个小文件夹）。盯着整个盘的程序也会听到它们，一律不报
 const MARKS: &str = "keainie-watch-marks";
-/// 让一条流说「前面的都说完了」的记号
+/// 让一条流说「前面的都说完了」的记号。编号不一定照发生的先后（[`Watcher::after_all`](base_nt::notify::Watcher::after_all)），
+/// 排到它后面的，新的流也听得到（忙时四万六千对里八件，都听到了；本机量过）
 const OVER: &str = "over";
-/// 记号最多等这么久（量过，最多 130 毫秒），再不来就当没有界
-pub(super) const MARK_LATE: Duration = Duration::from_millis(500);
-/// 旧的流最多再听这么久；流满了，也最多等它们这么久
-const LEAVE_LATE: Duration = Duration::from_secs(2);
+/// 隔多久收拾一次（[`tidy`]）
+const TIDY_EVERY: Duration = Duration::from_millis(500);
+/// 记号最多等这么久，再不来就当漏了，叫程序自己从头看。平常十几毫秒，忙的时候几秒，fseventsd 忙不过来时量到过三十几秒；
+/// 一条流照编号的次序说，等的时候听到的都攒着，不会漏，只是晚一点说
+pub(super) const LATE: Duration = Duration::from_secs(30);
+/// 还一个记号都没听到过的进程，说不定放记号的地方 Mac 根本不说：头一个只等这么久
+const FIRST_LATE: Duration = Duration::from_secs(5);
+/// 这个进程听到过记号
+static MARKS_COME: AtomicBool = AtomicBool::new(false);
 
-type Callback = unsafe extern "C" fn(Ref, *mut c_void, usize, *const *const c_char, *const u32, *const u64);
+type Callback = unsafe extern "C" fn(Ref, *mut c_void, usize, Ref, *const u32, *const u64);
 
 #[repr(C)]
 struct Context {
@@ -59,6 +74,13 @@ pub(super) struct Apple {
     string: unsafe extern "C" fn(Ref, *const u8, isize, u32, u8) -> Ref,
     array: unsafe extern "C" fn(Ref, *const Ref, isize, Ref) -> Ref,
     array_calls: Ref,
+    in_array: unsafe extern "C" fn(Ref, isize) -> Ref,
+    in_dictionary: unsafe extern "C" fn(Ref, Ref) -> Ref,
+    text: unsafe extern "C" fn(Ref, *mut c_char, isize, u32) -> u8,
+    number: unsafe extern "C" fn(Ref, isize, *mut i64) -> u8,
+    /// `FSEvents.h` 的 kFSEventStreamEventExtendedDataPathKey、kFSEventStreamEventExtendedFileIDKey（头文件里写的就是这两个字）
+    path_key: Ref,
+    file_key: Ref,
     release_ref: unsafe extern "C" fn(Ref),
     create: unsafe extern "C" fn(Ref, Callback, *const Context, Ref, u64, f64, u32) -> Ref,
     set_queue: unsafe extern "C" fn(Ref, *mut c_void),
@@ -102,10 +124,21 @@ pub(super) fn apple() -> Option<&'static Apple> {
                         std::mem::transmute::<*mut c_void, $kind>(find($name)?)
                     };
                 }
+                let string = function!(
+                    c"CFStringCreateWithBytes" as unsafe extern "C" fn(Ref, *const u8, isize, u32, u8) -> Ref
+                );
+                let key = |name: &[u8]| {
+                    let key = string(std::ptr::null(), name.as_ptr(), name.len() as isize, UTF8, 0);
+                    (!key.is_null()).then_some(key)
+                };
                 Some(Apple {
-                    string: function!(
-                        c"CFStringCreateWithBytes" as unsafe extern "C" fn(Ref, *const u8, isize, u32, u8) -> Ref
-                    ),
+                    string,
+                    in_array: function!(c"CFArrayGetValueAtIndex" as unsafe extern "C" fn(Ref, isize) -> Ref),
+                    in_dictionary: function!(c"CFDictionaryGetValue" as unsafe extern "C" fn(Ref, Ref) -> Ref),
+                    text: function!(c"CFStringGetCString" as unsafe extern "C" fn(Ref, *mut c_char, isize, u32) -> u8),
+                    number: function!(c"CFNumberGetValue" as unsafe extern "C" fn(Ref, isize, *mut i64) -> u8),
+                    path_key: key(b"path")?,
+                    file_key: key(b"fileID")?,
                     array: function!(c"CFArrayCreate" as unsafe extern "C" fn(Ref, *const Ref, isize, Ref) -> Ref),
                     array_calls: find(c"kCFTypeArrayCallBacks")?.cast_const(),
                     release_ref: function!(c"CFRelease" as unsafe extern "C" fn(Ref)),
@@ -137,8 +170,37 @@ struct Stream {
     heard_by: HashMap<PathBuf, Vec<Arc<Shared>>>,
     /// 什么时候起在等它听完、好换到合成的那条
     leaving: Option<Instant>,
-    /// 最近听到的编号
-    last: u64,
+}
+
+/// 听到的一件
+#[derive(Debug, Clone)]
+pub(super) struct Heard {
+    pub path: PathBuf,
+    pub flags: u32,
+    /// 编号
+    pub id: u64,
+    /// 是哪个文件（inode）：一个名字上换过文件的，旧的、新的各说一件
+    pub file: Option<u64>,
+}
+
+/// 一个没用过的记号
+pub(super) fn new_mark() -> u64 {
+    static MARK: AtomicU64 = AtomicU64::new(1);
+    MARK.fetch_add(1, Ordering::Relaxed)
+}
+
+/// 在 `number` 这条流里放一个记号，答几号：听到它，这以前的事就都听到了。流已经没了、放不了的 None
+pub(super) fn mark_now(number: usize) -> Option<u64> {
+    let mark = new_mark();
+    streams().all.get(&number)?.mark(&mark.to_string()).map(|_| mark)
+}
+
+/// 开始盯的记号最多等多久
+pub(super) fn mark_late() -> Duration {
+    match MARKS_COME.load(Ordering::Relaxed) {
+        true => LATE,
+        false => FIRST_LATE,
+    }
 }
 
 impl Stream {
@@ -246,7 +308,7 @@ impl Streams {
             }
             let info = number as *mut c_void;
             let context = Context { version: 0, info, retain: None, release: None, describe: None };
-            let flags = NO_DEFER | FILE_EVENTS;
+            let flags = CF_TYPES | NO_DEFER | FILE_EVENTS | WITH_FILE;
             let stream = (apple.create)(std::ptr::null(), heard, &context, paths, SINCE_NOW, LATENCY, flags);
             (apple.release_ref)(paths);
             if stream.is_null() {
@@ -260,14 +322,19 @@ impl Streams {
             }
             stream as usize
         };
-        self.all.insert(number, Stream { at, roots, marks, heard_by: HashMap::new(), leaving: None, last: 0 });
+        self.all.insert(number, Stream { at, roots, marks, heard_by: HashMap::new(), leaving: None });
         Some(number)
     }
 
-    /// 只听一个文件夹的攒够了，合成一条：新的先起来，旧的各放一个 [`OVER`]，听到了再换
+    /// 合成了一条、等着听完的旧流，早的在前
+    fn leaving(&self) -> impl Iterator<Item = usize> + '_ {
+        self.all.iter().filter(|(_, stream)| stream.leaving.is_some()).map(|(number, _)| *number)
+    }
+
+    /// 只听一个文件夹的攒够了，合成一条：新的先起来，旧的各放一个 [`OVER`]，听到了再换。放不了记号的说不清听没听完，不换
     fn gather(&mut self) {
         let single = |(number, stream): (&usize, &Stream)| {
-            (stream.roots.len() == 1 && stream.leaving.is_none()).then_some(*number)
+            (stream.roots.len() == 1 && stream.leaving.is_none() && stream.marks.is_some()).then_some(*number)
         };
         let singles: Vec<usize> = self.all.iter().filter_map(single).collect();
         if singles.len() < GROUP {
@@ -277,6 +344,10 @@ impl Streams {
         let Some(group) = self.add(roots) else { return };
         for number in singles {
             let Some(old) = self.all.get_mut(&number) else { continue };
+            // 拿着流的锁：听到它的要等这里都换好了才分得出去（[`tell`]）
+            if old.mark(OVER).is_none() {
+                continue;
+            }
             old.leaving = Some(Instant::now());
             let heard_by = old.heard_by.clone();
             let mut moving = HashMap::new();
@@ -289,8 +360,10 @@ impl Streams {
                     new.heard_by.entry(root).or_default().extend(all);
                 }
             }
-            // 放不了记号的到点再换（[`tidy`]）
-            let _ = self.all[&number].mark(OVER);
+        }
+        // 一个都没换过来
+        if self.all.get(&group).is_some_and(|new| new.heard_by.is_empty()) {
+            self.all.remove(&group).into_iter().for_each(Stream::stop);
         }
         tidy_later();
     }
@@ -312,7 +385,7 @@ impl Streams {
 /// `shared` 从现在起听 `root`：已经有流听着它的一起用，没有就起一条。已经关了的、起不来的答 false。
 /// `mark` 是要放的记号；放不了的叫它不用等。搬了家的在队列上叫，没有记号
 pub(super) fn join(shared: &Arc<Shared>, root: &Path, mark: Option<u64>) -> bool {
-    let end = Instant::now() + LEAVE_LATE + MARK_LATE;
+    let end = Instant::now() + LATE + 2 * TIDY_EVERY;
     let (mut streams, number) = loop {
         let mut streams = streams();
         let ready = |(number, stream): (&usize, &Stream)| {
@@ -321,18 +394,21 @@ pub(super) fn join(shared: &Arc<Shared>, root: &Path, mark: Option<u64>) -> bool
         if let Some(number) = streams.all.iter().find_map(ready) {
             break (streams, number);
         }
-        streams.gather();
-        if let Some(number) = streams.add(HashSet::from([root.to_path_buf()])) {
-            break (streams, number);
+        let crowded = streams.leaving().count() >= MOST_LEAVING && mark.is_some() && Instant::now() < end;
+        if !crowded {
+            streams.gather();
+            if let Some(number) = streams.add(HashSet::from([root.to_path_buf()])) {
+                break (streams, number);
+            }
         }
-        // 满了：合并以前的旧流走了就有地方（一口气盯上千个、电脑又忙的时候会攒着几百条没走）
-        let oldest = streams.all.iter().find_map(|(number, stream)| stream.leaving.map(|_| *number));
-        let Some(oldest) = oldest.filter(|_| Instant::now() < end) else { return false };
+        // 满了：旧流走了就有地方。自己没有要走的，是别的程序占满了，等也没用
+        let oldest = streams.leaving().next();
         drop(streams);
-        match mark {
-            Some(_) => std::thread::sleep(Duration::from_millis(5)),
-            // 自己就在队列上，等不来
-            None => leave(oldest, None),
+        match (mark, oldest) {
+            (Some(_), Some(_)) if Instant::now() < end => std::thread::sleep(Duration::from_millis(5)),
+            // 自己就在队列上，等不来它听完
+            (None, Some(oldest)) => leave(oldest, true),
+            _ => return false,
         }
     };
     let joined = shared.joined(number, root);
@@ -363,19 +439,18 @@ pub(super) fn quit(shared: &Arc<Shared>, keep: impl Fn(usize, &Path) -> bool) {
     empty.into_iter().for_each(Stream::stop);
 }
 
-/// 旧的流听完了（`id` 是 [`OVER`] 的编号；没等到的 None）：听它的都换到合成的那条。只在队列上叫
-fn leave(number: usize, id: Option<u64>) {
+/// 旧的流听完了：听它的都换到合成的那条。`lost` 是没等到，可能有事只有它知道，叫程序自己从头看。只在队列上叫
+fn leave(number: usize, lost: bool) {
     let mut streams = streams();
     if streams.all.get(&number).is_none_or(|stream| stream.leaving.is_none()) {
         return;
     }
     let Some(old) = streams.all.remove(&number) else { return };
     drop(streams);
-    let id = id.unwrap_or(old.last);
     let all: Vec<_> = old.heard_by.values().flatten().cloned().collect();
     old.stop();
     for shared in all {
-        shared.moved_over(number, id);
+        shared.moved_over(number, lost);
     }
 }
 
@@ -385,7 +460,7 @@ pub(super) fn tidy_later() {
     if !TIDYING.swap(true, Ordering::AcqRel) {
         // 安全：队列一直在，不带上下文
         unsafe {
-            dispatch_after_f(dispatch_time(0, MARK_LATE.as_nanos() as i64), apple.queue, std::ptr::null_mut(), tidy)
+            dispatch_after_f(dispatch_time(0, TIDY_EVERY.as_nanos() as i64), apple.queue, std::ptr::null_mut(), tidy)
         };
     }
 }
@@ -402,8 +477,8 @@ unsafe extern "C" fn tidy(_: *mut c_void) {
     let leaving: Vec<(usize, Instant)> =
         streams().all.iter().filter_map(|(number, stream)| Some((*number, stream.leaving?))).collect();
     for (number, since) in leaving {
-        if since.elapsed() >= LEAVE_LATE {
-            leave(number, None);
+        if since.elapsed() >= LATE {
+            leave(number, true);
         } else {
             again = true;
         }
@@ -421,30 +496,105 @@ pub(super) fn on_queue(work: Work, context: usize) {
     }
 }
 
-/// 苹果叫的：几个名字、每个的标志和编号
+/// 苹果叫的：几件，每件的标志和编号
 unsafe extern "C" fn heard(
     _stream: Ref,
     info: *mut c_void,
     count: usize,
-    paths: *const *const c_char,
+    events: Ref,
     flags: *const u32,
     ids: *const u64,
 ) {
-    // 安全：`paths`、`flags`、`ids` 各 `count` 个，这次叫完以前有效，每个名字以 0 结尾
-    let batch = unsafe {
-        let one = |i: usize| {
-            let path = CStr::from_ptr(*paths.add(i)).to_bytes();
-            (PathBuf::from(std::ffi::OsStr::from_bytes(path)), *flags.add(i), *ids.add(i))
+    let Some(apple) = apple() else { return };
+    let mut room = vec![0u8; 4 * libc::PATH_MAX as usize];
+    // 安全：`events` 是数组，`flags`、`ids` 各 `count` 个，这次叫完以前有效；数组里每件一张表，路径是字符串、文件号是数
+    // （要的就是 CF_TYPES、WITH_FILE）；名字写在自己的地方里，不超过给的大小，以 0 结尾
+    let batch: Vec<Heard> = unsafe {
+        let mut one = |at: usize| {
+            let event = (apple.in_array)(events, at as isize);
+            let path = (apple.in_dictionary)(event, apple.path_key);
+            if path.is_null() || (apple.text)(path, room.as_mut_ptr().cast(), room.len() as isize, UTF8) == 0 {
+                return None;
+            }
+            let path = CStr::from_bytes_until_nul(&room).ok()?.to_bytes();
+            let number = (apple.in_dictionary)(event, apple.file_key);
+            let mut file = 0;
+            let told = !number.is_null() && (apple.number)(number, SINT64, &mut file) != 0;
+            Some(Heard {
+                path: PathBuf::from(std::ffi::OsStr::from_bytes(path)),
+                flags: *flags.add(at),
+                id: *ids.add(at),
+                file: told.then_some(file as u64),
+            })
         };
-        (0..count).map(one).collect::<Vec<_>>()
+        (0..count).filter_map(&mut one).collect()
     };
-    share_out(info as usize, &batch);
+    #[cfg(test)]
+    let Some(batch) = slow::keep(info as usize, batch) else {
+        return;
+    };
+    tell(info as usize, &plain(batch));
 }
 
-/// 一条流听到的一批分给各个监看
-fn share_out(number: usize, batch: &[(PathBuf, u32, u64)]) {
+/// 底座自己的几步不该给程序看见，换成一步做完的样子：
+///
+/// - 要核对的删，是先搁到旁边（[`crate::files::is_aside`]）再删：旧名字上说的是「改名走了」，添上「没了」。核对下来不是的又放回去的，
+///   是别的程序刚换上来的，照样说；
+/// - FAT32、exFAT 上改成新名字，先拿一个链接占着：说的是建了个链接，名字上现在不是链接了，或者又有别的文件改名来过。
+fn plain(mut batch: Vec<Heard>) -> Vec<Heard> {
+    use std::os::unix::fs::MetadataExt;
+    const LINK: u32 = 0x4_0000;
+    let aside = |one: &Heard| one.path.file_name().is_some_and(crate::files::is_aside);
+    let deleted: Vec<Heard> =
+        batch.iter().filter(|one| one.flags & super::REMOVED != 0 && aside(one)).cloned().collect();
+    batch.retain(|one| !aside(one));
+    if !deleted.is_empty() {
+        let mut renamed: HashMap<u64, Vec<usize>> = HashMap::new();
+        for (at, one) in batch.iter().enumerate().filter(|(_, one)| one.flags & super::RENAMED != 0) {
+            if let Some(file) = one.file {
+                renamed.entry(file).or_default().push(at);
+            }
+        }
+        for gone in deleted {
+            let Some(all) = gone.file.and_then(|file| renamed.get(&file)) else { continue };
+            // 搁的名字里写着原来叫什么；没写的就是最后一次改名走的那个
+            let own = gone.path.file_name().and_then(crate::files::own_name_of).and_then(|own| own.to_str());
+            let is_own = |&&at: &&usize| {
+                let name = batch[at].path.file_name().and_then(|name| name.to_str());
+                batch[at].path.parent() == gone.path.parent()
+                    && own.is_none_or(|own| name.is_some_and(|name| crate::files::same_name(name, own)))
+            };
+            let Some(&at) = all.iter().rev().find(is_own) else { continue };
+            if batch[at].path.symlink_metadata().map_or(true, |there| Some(there.ino()) != gone.file) {
+                batch[at].flags |= super::REMOVED;
+            }
+        }
+    }
+    let is_link = |one: &Heard| one.flags & LINK != 0 && one.flags & super::CREATED != 0;
+    if batch.iter().any(is_link) {
+        let moved: HashSet<PathBuf> = batch
+            .iter()
+            .filter(|one| one.flags & super::RENAMED != 0 && one.flags & LINK == 0)
+            .map(|one| one.path.clone())
+            .collect();
+        batch.retain(|one| {
+            if !is_link(one) {
+                return true;
+            }
+            let there = one.path.symlink_metadata();
+            !there.map_or_else(
+                |_| moved.contains(&one.path),
+                |there| !there.is_symlink() || crate::files::is_holding(&one.path),
+            )
+        });
+    }
+    batch
+}
+
+/// 一批分给各个监看
+fn tell(number: usize, batch: &[Heard]) {
     let mut all: Vec<(Arc<Shared>, Vec<Said>)> = Vec::new();
-    let mut over = None;
+    let mut over = false;
     {
         let mut streams = streams();
         // 已经停了的
@@ -454,16 +604,17 @@ fn share_out(number: usize, batch: &[(PathBuf, u32, u64)]) {
                 Some((_, saids)) => saids.push(said),
                 None => all.push((shared.clone(), vec![said])),
             };
-        for (path, flags, id) in batch {
-            stream.last = stream.last.max(*id);
-            // 说漏了不一定说得清漏了哪里：听这条流的都算漏了
+        for Heard { path, flags, id, file } in batch {
+            // 说漏了不一定说得清漏了哪里：听这条流的都算漏了。[`OVER`] 可能也在里头，不等它了：程序会自己从头看，以后的有新的那条说
             if flags & LOST != 0 {
                 stream.heard_by.values().flatten().for_each(|shared| tell(shared, Said::Lost));
+                over = true;
                 continue;
             }
             if let Some(name) = stream.marks.as_ref().and_then(|marks| path.strip_prefix(marks).ok()) {
+                MARKS_COME.store(true, Ordering::Relaxed);
                 if name == Path::new(OVER) {
-                    over = over.or(Some(*id));
+                    over = true;
                 } else if let Some(mark) = name.to_str().and_then(|name| name.parse().ok()) {
                     stream.heard_by.values().flatten().for_each(|shared| tell(shared, Said::Mark(mark, *id)));
                 }
@@ -475,19 +626,97 @@ fn share_out(number: usize, batch: &[(PathBuf, u32, u64)]) {
             for folder in path.ancestors() {
                 let Some(here) = stream.heard_by.get(folder) else { continue };
                 let Ok(rest) = path.strip_prefix(folder) else { continue };
-                here.iter().for_each(|shared| tell(shared, Said::Name(rest.to_path_buf(), *flags, *id)));
+                here.iter().for_each(|shared| tell(shared, Said::Name(rest.to_path_buf(), *flags, *id, *file)));
             }
         }
     }
     for (shared, saids) in all {
         shared.heard(number, saids);
     }
-    if over.is_some() {
-        leave(number, over);
+    if over {
+        leave(number, false);
     }
 }
 
 #[cfg(test)]
 pub(super) fn count() -> usize {
     streams().all.len()
+}
+
+/// 等着走的都不等了，像等满了 [`LATE`] 那样
+#[cfg(test)]
+pub(super) fn give_up() {
+    unsafe extern "C" fn all(_: *mut c_void) {
+        let leaving: Vec<usize> = streams().leaving().collect();
+        leaving.into_iter().for_each(|number| leave(number, true));
+    }
+    on_queue(all, 0);
+}
+
+/// 测试里装成 Mac 说事说得晚：听到的先扣着，放开了照原来的次序说
+#[cfg(test)]
+pub(super) mod slow {
+    use super::*;
+
+    type Kept = Vec<(usize, Vec<Heard>)>;
+    static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+
+    fn kept() -> MutexGuard<'static, Option<Kept>> {
+        KEPT.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// 放手就放开：测试半路没过也不拖累后面的
+    #[must_use]
+    pub struct Slow;
+
+    pub fn begin() -> Slow {
+        *kept() = Some(Vec::new());
+        Slow
+    }
+
+    impl Drop for Slow {
+        fn drop(&mut self) {
+            unsafe extern "C" fn say(_: *mut c_void) {
+                let all = kept().take();
+                all.into_iter().flatten().for_each(|(number, batch)| tell(number, &plain(batch)));
+            }
+            on_queue(say, 0);
+        }
+    }
+
+    /// 扣着的里有没有说 `path` 出过 `flags` 这样的事
+    pub fn has(path: &Path, flags: u32) -> bool {
+        kept().iter().flatten().flat_map(|(_, batch)| batch).any(|one| one.path == path && one.flags & flags != 0)
+    }
+
+    /// `mark` 号记号扣着了没有
+    pub fn has_mark(mark: u64) -> bool {
+        let name = mark.to_string();
+        kept().iter().flatten().flat_map(|(_, batch)| batch).any(|one| one.path.ends_with(&name))
+    }
+
+    /// 扣着的里说 `path` 的挪到最后：Mac 给的编号颠倒了，记号先来、以前的事后来
+    pub fn put_off(path: &Path) {
+        let mut kept = kept();
+        let Some(all) = kept.as_mut() else { return };
+        let mut later = Vec::new();
+        for (number, batch) in all.iter_mut() {
+            let (off, stay): (Vec<_>, _) = std::mem::take(batch).into_iter().partition(|one| one.path == path);
+            *batch = stay;
+            if !off.is_empty() {
+                later.push((*number, off));
+            }
+        }
+        all.extend(later);
+    }
+
+    pub(super) fn keep(number: usize, batch: Vec<Heard>) -> Option<Vec<Heard>> {
+        match &mut *kept() {
+            Some(all) => {
+                all.push((number, batch));
+                None
+            }
+            None => Some(batch),
+        }
+    }
 }

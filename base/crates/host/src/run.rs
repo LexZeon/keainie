@@ -199,8 +199,8 @@ impl ThisProcess for Current {
 pub fn exit_now(code: u32) -> ! {
     // 别的线程可能正在开子进程：从现在起不放行（作业，[`crate::jobs::place_new`]）
     crate::peer::leave();
-    // 等着它结束的人看到以前：关掉时要删的文件先删了
-    crate::files::finish();
+    // 等着它结束的人看到以前：关掉时要删的文件先删了；从这里起别的线程动不了名字
+    let _still = crate::files::finish();
     // 是别的底座开的子进程：先把完整的退出码交回去（ADR 0211）
     crate::child::report_exit(code);
     crate::runtime_registry::finish(code);

@@ -16,7 +16,7 @@ pub const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
 pub const FILE_EXECUTE: u32 = 0x20;
 /// 文档「Synchronization Object Security and Access Rights」。
 pub const EVENT_MODIFY_STATE: u32 = 0x2;
-const SYNCHRONIZE: u32 = 0x10_0000;
+pub const SYNCHRONIZE: u32 = 0x10_0000;
 
 /// 文档「File Security and Access Rights」：通用权限对到文件的权限。
 pub const FILE_GENERIC_READ: u32 = 0x12_0089;
@@ -315,6 +315,15 @@ pub trait Storage {
     /// 设成关掉时删除、或者取消（第 13、64 类，ADR 0249），规矩见 [`dispose`]。只有盘上的文件、文件夹做了
     fn dispose(&self, _how: Dispose) -> Result<(), Status> {
         Err(Status::NOT_IMPLEMENTED)
+    }
+
+    /// 打开时带的 FILE_DELETE_ON_CLOSE 还算不算（[`Disposing::OnClose`]）；没带的，设成算的答 C00000BB，不算的成功、什么都不改
+    fn delete_on_close(&self, delete: bool) -> Result<(), Status> {
+        if delete {
+            Err(Status::NOT_SUPPORTED)
+        } else {
+            Ok(())
+        }
     }
     /// 设基本信息（第 4 类「设」，ADR 0251），规矩见 [`set_basic`]。只有盘上的文件、文件夹做了
     fn set_basic(&self, _how: SetBasic) -> Result<(), Status> {
@@ -1526,12 +1535,22 @@ pub struct Dispose {
     pub ignore_read_only: bool,
 }
 
+/// 程序设的是哪一样
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Disposing {
+    /// 名字删不删
+    Name(Dispose),
+    /// 打开时带的 FILE_DELETE_ON_CLOSE 还算不算（第 64 类带了 FILE_DISPOSITION_ON_CLOSE）
+    OnClose(bool),
+}
+
 const DISPOSE_DELETE: u32 = 1;
 const DISPOSE_POSIX: u32 = 2;
 const DISPOSE_IGNORE_READ_ONLY: u32 = 0x10;
 /// 查映像 section（FILE_DISPOSITION_FORCE_IMAGE_SECTION_CHECK）：只是附带的，删不删照 DELETE（/dispose2_ex_4）
 const DISPOSE_FORCE_IMAGE_SECTION_CHECK: u32 = 4;
-/// 关掉时删除那个状态（FILE_DISPOSITION_ON_CLOSE）：单给什么都不改（/dispose2_ex_8），和删一起给是 C00000BB（/dispose2_ex_9）
+/// 说的是打开时带的 FILE_DELETE_ON_CLOSE（FILE_DISPOSITION_ON_CLOSE）：单给是不算了，关了文件留着，和 DELETE 一起给是照旧算
+/// （真 Windows Server 2025）。没带的，单给什么都不改（/dispose2_ex_8），一起给是 C00000BB（/dispose2_ex_9）
 const DISPOSE_ON_CLOSE: u32 = 8;
 
 /// 第 13 类要 1 个字节、第 64 类要 4 个（真 Windows：给 0 个、第 64 类给 1 个都是 C0000004，/dispose_len0、/dispose_ex_short；
@@ -1544,11 +1563,11 @@ fn dispose_size(class: u32) -> Option<u32> {
     }
 }
 
-/// 从程序给的那几个字节读出要怎么做；None 是什么都不改（只给了 ON_CLOSE）。第 64 类别的标志没问过，答还没做
-pub fn dispose_from(class: u32, bytes: &[u8]) -> Result<Option<Dispose>, Status> {
+/// 从程序给的那几个字节读出要怎么做。第 64 类别的标志没问过，答还没做
+pub fn dispose_from(class: u32, bytes: &[u8]) -> Result<Disposing, Status> {
     if class == FILE_DISPOSITION_INFORMATION {
         let delete = *bytes.first().ok_or(Status::INFO_LENGTH_MISMATCH)? != 0;
-        return Ok(Some(Dispose { delete, posix: false, ignore_read_only: false }));
+        return Ok(Disposing::Name(Dispose { delete, posix: false, ignore_read_only: false }));
     }
     let flags = u32::from_le_bytes(bytes.get(..4).and_then(|b| b.try_into().ok()).ok_or(Status::INFO_LENGTH_MISMATCH)?);
     let known = DISPOSE_DELETE
@@ -1561,9 +1580,9 @@ pub fn dispose_from(class: u32, bytes: &[u8]) -> Result<Option<Dispose>, Status>
     }
     let delete = flags & DISPOSE_DELETE != 0;
     if flags & DISPOSE_ON_CLOSE != 0 {
-        return if delete { Err(Status::NOT_SUPPORTED) } else { Ok(None) };
+        return Ok(Disposing::OnClose(delete));
     }
-    Ok(Some(Dispose {
+    Ok(Disposing::Name(Dispose {
         delete,
         posix: delete && flags & DISPOSE_POSIX != 0,
         ignore_read_only: flags & DISPOSE_IGNORE_READ_ONLY != 0,
@@ -1588,8 +1607,8 @@ pub fn dispose<H: Host>(
         return Err(Status::ACCESS_VIOLATION);
     }
     match dispose_from(call.class, &bytes[..need])? {
-        Some(how) => file.storage().dispose(how),
-        None => Ok(()),
+        Disposing::Name(how) => file.storage().dispose(how),
+        Disposing::OnClose(delete) => file.storage().delete_on_close(delete),
     }
 }
 
@@ -1684,29 +1703,30 @@ mod tests {
     /// 第五十一批：第 13 类只看第一个字节（给 4 个也是），第 64 类的 Flags：1 删、0 不删、3 照 POSIX 删、0x11 只读的也删
     #[test]
     fn disposition_reads_one_byte_or_the_flags() {
-        let plain = |delete| Dispose { delete, posix: false, ignore_read_only: false };
-        assert_eq!(dispose_from(13, &[1]), Ok(Some(plain(true))));
-        assert_eq!(dispose_from(13, &[0]), Ok(Some(plain(false))));
-        assert_eq!(dispose_from(13, &[1, 0, 0, 0]), Ok(Some(plain(true))));
+        let plain = |delete| Disposing::Name(Dispose { delete, posix: false, ignore_read_only: false });
+        assert_eq!(dispose_from(13, &[1]), Ok(plain(true)));
+        assert_eq!(dispose_from(13, &[0]), Ok(plain(false)));
+        assert_eq!(dispose_from(13, &[1, 0, 0, 0]), Ok(plain(true)));
         assert_eq!(dispose_from(13, &[]), Err(Status::INFO_LENGTH_MISMATCH));
-        assert_eq!(dispose_from(64, &1u32.to_le_bytes()), Ok(Some(plain(true))));
-        assert_eq!(dispose_from(64, &0u32.to_le_bytes()), Ok(Some(plain(false))));
+        assert_eq!(dispose_from(64, &1u32.to_le_bytes()), Ok(plain(true)));
+        assert_eq!(dispose_from(64, &0u32.to_le_bytes()), Ok(plain(false)));
         assert_eq!(
             dispose_from(64, &3u32.to_le_bytes()),
-            Ok(Some(Dispose { delete: true, posix: true, ignore_read_only: false }))
+            Ok(Disposing::Name(Dispose { delete: true, posix: true, ignore_read_only: false }))
         );
         assert_eq!(
             dispose_from(64, &0x11u32.to_le_bytes()),
-            Ok(Some(Dispose { delete: true, posix: false, ignore_read_only: true }))
+            Ok(Disposing::Name(Dispose { delete: true, posix: false, ignore_read_only: true }))
         );
         // 不删的时候 POSIX 没有意思
-        assert_eq!(dispose_from(64, &2u32.to_le_bytes()), Ok(Some(plain(false))));
+        assert_eq!(dispose_from(64, &2u32.to_le_bytes()), Ok(plain(false)));
         assert_eq!(dispose_from(64, &[1]), Err(Status::INFO_LENGTH_MISMATCH));
-        // 第五十三批（/dispose2_ex_4、_8、_9）：4（查映像 section）只是附带的；8（ON_CLOSE）单给什么都不改；和删一起给是 C00000BB
-        assert_eq!(dispose_from(64, &4u32.to_le_bytes()), Ok(Some(plain(false))));
-        assert_eq!(dispose_from(64, &5u32.to_le_bytes()), Ok(Some(plain(true))));
-        assert_eq!(dispose_from(64, &8u32.to_le_bytes()), Ok(None));
-        assert_eq!(dispose_from(64, &9u32.to_le_bytes()), Err(Status::NOT_SUPPORTED));
+        // 第五十三批（/dispose2_ex_4、_8、_9）：4（查映像 section）只是附带的；8（ON_CLOSE）说的是打开时带的关时删除，
+        // 没带的答什么由文件那边看
+        assert_eq!(dispose_from(64, &4u32.to_le_bytes()), Ok(plain(false)));
+        assert_eq!(dispose_from(64, &5u32.to_le_bytes()), Ok(plain(true)));
+        assert_eq!(dispose_from(64, &8u32.to_le_bytes()), Ok(Disposing::OnClose(false)));
+        assert_eq!(dispose_from(64, &9u32.to_le_bytes()), Ok(Disposing::OnClose(true)));
         assert_eq!(dispose_from(64, &0x20u32.to_le_bytes()), Err(Status::NOT_IMPLEMENTED));
         assert_eq!((dispose_size(13), dispose_size(64), dispose_size(14)), (Some(1), Some(4), None));
     }

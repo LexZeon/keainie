@@ -41,7 +41,9 @@ use std::time::{Duration, Instant};
 #[path = "threads.rs"]
 pub(crate) mod threads;
 
-/// 拿：句柄、关不关源句柄 → 权限、标志、[`Carried`]、fd。拿的那边接好了再回一个 [`TAKEN`]，这边才放手
+/// 拿：句柄、关不关源句柄 → 权限、标志、[`Carried`]、fd。拿的那边接好了再回一个 [`TAKEN`]，这边才放手，放了手也回一个：
+/// 那边的 DuplicateHandle 到这时才返回。不然这边这一份还没放，那边关掉、重新建了同名的文件，这边才轮到最后一个关，
+/// 按名字删掉的是新文件（真 Windows Server 2025 上 DuplicateHandle 回来时那边已经不拿着了）
 /// （先放的话，表里那一项、共享内存在没人拿着的那一下就没了）
 const TAKE: u8 = 1;
 const TAKEN: u8 = 2;
@@ -105,7 +107,7 @@ const WITHIN_TIME: Duration = Duration::from_secs(20);
 const ABOUT_WITHIN: Duration = Duration::from_secs(2);
 
 /// 套接字放在哪个文件夹。消息的样子改了就换名字：两版底座同时开着时互相不认，不会读错
-const FOLDER: &str = "p-7";
+const FOLDER: &str = "p-8";
 
 /// 进程 `mac` 的套接字放在哪。套接字的路径最长 103 个字节（`man 4 unix`），底座文件夹太深的放系统给这个用户的临时文件夹里，
 /// 名字带上底座文件夹的散列，两个环境不会撞
@@ -926,7 +928,13 @@ fn answer(line: &UnixStream, owner: &impl Owner, kind: u8, mut from: Fields, fd:
                     let body = Body::default().number(0).number(lent.opened.access);
                     let body = body.flags(lent.flags).carried(&carried);
                     send(line, &body.0, fd.as_ref().map(AsFd::as_fd))?;
-                    receive(line)?.filter(|(body, _)| body == &[TAKEN]).map(drop).ok_or_else(garbled)
+                    drop((carried, fd));
+                    let taken = receive(line)?.is_some_and(|(body, _)| body == [TAKEN]);
+                    drop(found);
+                    if !taken {
+                        return Err(garbled());
+                    }
+                    send(line, &[TAKEN], None)
                 }
                 (_, packed) => reply(Err(packed.err().unwrap_or(Status::UNSUCCESSFUL))),
             }
@@ -1322,8 +1330,8 @@ impl Elsewhere<Mac> for Peers {
                 let (object, name) = unpack(carried, fd, shelf, access)?;
                 Ok(Lent { opened: Opened { object, access }, flags, name })
             });
-            // 接好了（或者接不了）：那边可以放手了
-            let _ = send(line, &[TAKEN], None);
+            // 接好了（或者接不了）：那边可以放手了；等它真放了手
+            let _ = send(line, &[TAKEN], None).and_then(|()| receive(line));
             taken
         })
     }

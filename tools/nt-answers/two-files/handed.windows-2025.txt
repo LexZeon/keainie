@@ -1,0 +1,9 @@
+LT/killed_folder	held=1 then=0
+LT/killed_two_names	held=1 moved=0 then=0,0,1
+LT/linked_closed	link=0 held=1 then=0,1
+LT/linked_killed	link=0 held=1 then=0,1
+LT/orphan	held=1 killed=0 new=0,NEW after=NEW
+LT/orphan_child	held=1 killed=0 new=0,NEW after=NEW
+LT/folder	full=1,IN emptied=0 after=1
+LT/back	still=0 lost=0 failed=0
+LT/folder_empty	1

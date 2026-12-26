@@ -1,0 +1,27 @@
+WD/temp_delete_on_close	5x 1:t 2:t
+WD/made_then_gone_by_handle	5x 1:t 3:t 2:t
+WD/made_then_DeleteFile	5x 1:t 3:t 2:t
+WD/made_then_moved_out	5x 1:t 3:t 2:t
+WD/folder_made_then_gone_by_handle	5x 1:d 2:d
+WD/folder_made_then_RemoveDirectory	5x 1:d 2:d
+WD/save_over	5x 1:doc.tmp 3:doc.tmp 2:doc 4:doc.tmp 5:doc
+WD/save_delete_then_rename	5x 2:doc 1:doc.tmp 3:doc.tmp 4:doc.tmp 5:doc
+WD/delete_then_write_back	5x 2:doc 1:doc 3:doc
+WD/renamed_then_gone	5x 4:r 5:s 2:s
+WD/case_only	5x 2:doc 4:doc 5:DOC
+WD/a_name_like_a_temporary	1x 1:.keainie-notes.tmp 3:.keainie-notes.tmp
+WD/a_name_like_a_temporary_gone	1x 2:.keainie-notes.tmp
+WD/refused_over_open	1x nothing
+WD/refused_over_open_error	5
+WD/refused_no_folder	1x nothing
+WD/refused_no_folder_error	3
+WD/deep_gone_then_moved_in	5x 2:sub\b 1:sub\c
+WD/deep_moved_out_then_moved_in	5x 2:sub\b 1:sub\c
+WD/deep_save_over	5x 1:sub\doc.tmp 3:sub\doc.tmp 2:sub\doc 4:sub\doc.tmp 5:sub\doc
+WD/two_folders_renaming	old=400 new=400 other=0
+WD/moved_out_told_late	0
+WD/contents_save_over	5x 3:doc.tmp
+WD/contents_save_delete_then_rename	5x 3:doc.tmp
+WD/contents_delete_then_write_back	5x 3:doc
+WD/contents_DeleteFile_then_write_back	5x 3:doc
+WD/folder_empty	1
