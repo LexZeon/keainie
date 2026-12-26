@@ -486,14 +486,14 @@ impl Named for Known {
     }
 }
 
-/// 竖排的（带着 `@`）少比一个字，见 [`Wanted::new`]
+/// 竖排的（带着 `@`）少比一个字，见 [`Wanted::new`]。没有名字的不收：没给名字的谁都不是（[`Wanted::is`]）
 fn index(all: &[Known]) -> Index {
     let mut index = Index::new();
     for which in [Called::Family, Called::Typographic, Called::Full] {
         for room in [NAME_ROOM, NAME_ROOM - 1] {
             let by_name = index.entry((which, room)).or_default();
             for (i, known) in all.iter().enumerate() {
-                for name in which.names(known) {
+                for name in which.names(known).iter().filter(|name| !name.is_empty()) {
                     let found: &mut Vec<usize> = by_name.entry(cut(name, room)).or_default();
                     if found.last() != Some(&i) {
                         found.push(i);
@@ -511,12 +511,14 @@ impl Named for (usize, Arc<own::Own>) {
     }
 }
 
+fn looked_up(index: &Index, want: &Wanted, which: Called) -> Vec<usize> {
+    index.get(&(which, want.room)).and_then(|by_name| by_name.get(&want.seen)).cloned().unwrap_or_default()
+}
+
 /// `all` 里哪几个（下标，从小到大）叫 `want`
 fn called<T: Named>(all: &[T], want: &Wanted, which: Called) -> Vec<usize> {
-    match T::index(all).and_then(|index| index.get(&(which, want.room))) {
-        // 没给名字的谁都不是（[`Wanted::is`]）
-        Some(_) if want.seen.is_empty() => Vec::new(),
-        Some(by_name) => by_name.get(&want.seen).cloned().unwrap_or_default(),
+    match T::index(all) {
+        Some(index) => looked_up(index, want, which),
         None => (0..all.len()).filter(|&i| which.names(all[i].known()).iter().any(|n| want.is(n))).collect(),
     }
 }
@@ -1747,6 +1749,14 @@ mod tests {
                 assert_eq!(called(all, &want, which), compared, "{name:?} {which:?}");
             }
         }
+        // 装好的里头没有的两种：两个名字截短了一样的只答一回，没有名字的谁都找不到
+        let long = "KQ Alpha Display Semi Condensed";
+        let mut twice = made(&format!("{long} One"), "", 400);
+        twice.naming.families.push(format!("{long} Two"));
+        let (made, want) = (index(&[made("", "", 400), twice]), Wanted::new(long));
+        assert_eq!(looked_up(&made, &want, Called::Family), [1]);
+        assert!(looked_up(&made, &Wanted::new(""), Called::Family).is_empty());
+        assert!(looked_up(&made, &Wanted::new("@"), Called::Full).is_empty());
     }
 
     #[test]
