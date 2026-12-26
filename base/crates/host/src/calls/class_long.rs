@@ -46,7 +46,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let change = |c: &mut base_nt::class::Class<_>| {
             let before = (c.fields.procedure, c.ansi);
             let old = set(c, offset, size, value, ansi)?;
-            Ok(if procedure { self.procedures.of_class(before, ansi) } else { old })
+            Ok(if procedure { self.procedures.of_class(before, c.system, ansi) } else { old })
         };
         match self.classes.with(atom, instance, change) {
             Some(Ok(old)) => {
@@ -80,7 +80,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return Ok(u64::from_le_bytes(c.kept[at..at + 8].try_into().unwrap_or_default()));
             }
             if offset == GCLP_WNDPROC && size >= 4 {
-                return Ok(self.procedures.of_class((c.fields.procedure, c.ansi), ansi));
+                return Ok(self.procedures.of_class((c.fields.procedure, c.ansi), c.system, ansi));
             }
             get(c, offset, size)
         });

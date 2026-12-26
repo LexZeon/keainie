@@ -1,50 +1,47 @@
 # 知道不一样的，各属哪一类：
-# 1. IsWindowUnicode：W 版建的滚动条用 A 版装、拆，真 Windows 拆了以后答 A 版，底座答 W 版
-# 2. A 版建的滚动条装上 A 版的子类，真 Windows 上字就乱（1 6f）；底座的字都对
-# 3. A 版建的只能选的下拉框，GetWindowTextLengthW 真 Windows 多答一个字；底座答实在的字数
-# 4. A 版建的下拉框，四千字的项拿 W 版取，真 Windows 答 -1，32 位的还一会儿答 4；底座取得到
-# 5. 类的过程用一版换、另一版换回：真 Windows 的类里两版各记各的，换着时另一版建的窗口收不到字，换回以后读到字后面的内存；
+# 1. A 版建的滚动条装上 A 版的子类，真 Windows 上字就乱（1 6f）；底座的字都对
+# 2. A 版建的只能选的下拉框，GetWindowTextLengthW 真 Windows 多答一个字；底座答实在的字数
+# 3. A 版建的下拉框，四千字的项拿 W 版取，真 Windows 答 -1，32 位的还一会儿答 4；底座取得到
+# 4. 类的过程用一版换、另一版换回：真 Windows 的类里两版各记各的，换着时另一版建的窗口收不到字，换回以后读到字后面的内存；
 #    底座照句柄换回，字都对（IsWindowUnicode 也照这个答）
-Mixed/ScrollBar_AAA 2
-Kind/Mixed/ScrollBar_WAA 1
-Mixed/ScrollBar_AAW 2
-Mixed/ScrollBar_AAA_get 2
-Kind/Mixed/ScrollBar_WAA_get 1
-Mixed/ScrollBar_AAW_get 2
-Long/simple_A_4000 4
-Long/drop_A_4000 4
-Long/droplist_A_5 3
-Long/droplist_A_511 3
-Long/droplist_A_512 3
-Long/droplist_A_767 3
-Long/droplist_A_768 3
-Long/droplist_A_1024 3
-Long/droplist_A_1100 3
-Long/droplist_A_4000 4
-Wrap/combo_AA_4000 4
-Wrap/combo_WA_4000 4
-Wrap/inner_AW_4000 4
-ClassMixed/Button_WAA 5
-ClassMixed/Button_AWA 5
-Kind/ClassMixed/Button_AWA 5
-ClassMixed/Button_WWA 5
-ClassMixed/Button_AWW 5
-Kind/ClassMixed/Button_AWW 5
-ClassMixed/Static_WAA 5
-ClassMixed/Static_AWA 5
-Kind/ClassMixed/Static_AWA 5
-ClassMixed/Static_WWA 5
-ClassMixed/Static_AWW 5
-Kind/ClassMixed/Static_AWW 5
-ClassMixed/Edit_WAA 5
-ClassMixed/Edit_AWA 5
-Kind/ClassMixed/Edit_AWA 5
-ClassMixed/Edit_WWA 5
-ClassMixed/Edit_AWW 5
-Kind/ClassMixed/Edit_AWW 5
-ClassMixed/ListBox_WAA 5
-ClassMixed/ListBox_AWA 5
-Kind/ClassMixed/ListBox_AWA 5
-ClassMixed/ListBox_WWA 5
-ClassMixed/ListBox_AWW 5
-Kind/ClassMixed/ListBox_AWW 5
+Mixed/ScrollBar_AAA 1
+Mixed/ScrollBar_AAW 1
+Mixed/ScrollBar_AAA_get 1
+Mixed/ScrollBar_AAW_get 1
+Long/simple_A_4000 3
+Long/drop_A_4000 3
+Long/droplist_A_5 2
+Long/droplist_A_511 2
+Long/droplist_A_512 2
+Long/droplist_A_767 2
+Long/droplist_A_768 2
+Long/droplist_A_1024 2
+Long/droplist_A_1100 2
+Long/droplist_A_4000 3
+Wrap/combo_AA_4000 3
+Wrap/combo_WA_4000 3
+Wrap/inner_AW_4000 3
+ClassMixed/Button_WAA 4
+ClassMixed/Button_AWA 4
+Kind/ClassMixed/Button_AWA 4
+ClassMixed/Button_WWA 4
+ClassMixed/Button_AWW 4
+Kind/ClassMixed/Button_AWW 4
+ClassMixed/Static_WAA 4
+ClassMixed/Static_AWA 4
+Kind/ClassMixed/Static_AWA 4
+ClassMixed/Static_WWA 4
+ClassMixed/Static_AWW 4
+Kind/ClassMixed/Static_AWW 4
+ClassMixed/Edit_WAA 4
+ClassMixed/Edit_AWA 4
+Kind/ClassMixed/Edit_AWA 4
+ClassMixed/Edit_WWA 4
+ClassMixed/Edit_AWW 4
+Kind/ClassMixed/Edit_AWW 4
+ClassMixed/ListBox_WAA 4
+ClassMixed/ListBox_AWA 4
+Kind/ClassMixed/ListBox_AWA 4
+ClassMixed/ListBox_WWA 4
+ClassMixed/ListBox_AWW 4
+Kind/ClassMixed/ListBox_AWW 4

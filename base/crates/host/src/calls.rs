@@ -3758,7 +3758,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let ansi = a.get(4) as u32 != 0;
         let menu = if ansi { &class.kept[0..8] } else { &class.kept[8..16] };
         let f = class.fields;
-        let procedure = self.procedures.of_class((f.procedure, class.ansi), ansi);
+        let procedure = self.procedures.of_class((f.procedure, class.ansi), class.system, ansi);
         let mut out = [0u8; 60];
         out[0..4].copy_from_slice(&f.style.to_le_bytes());
         out[4..12].copy_from_slice(&procedure.to_le_bytes());
@@ -4168,8 +4168,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             procedure: 0,
             takes_ansi: false,
             first: (0, false),
+            address: 0,
             shown_ansi: false,
-            keeps_shown: None,
+            both_versions: false,
             // 多文档的子窗口跟着它的客户窗口：WM_MDICREATE 一律由借来的 user32 用 W 版函数建（真 Windows 的 `Mdi/`，tools/nt-answers/ansiold.c）
             made_ansi: a.get(16) as u32 != 0
                 || ex_style & base_nt::window::WS_EX_MDICHILD != 0
@@ -4214,7 +4215,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 带滚动条样式建的两条都有（真 Windows 的 `Window/scroll_fresh`、`scroll_fresh_horz`）
             scroll: (kept_style & (WS_VSCROLL | WS_HSCROLL) != 0).then(Default::default),
         };
-        self.procedures.start(&mut window, (class.fields.procedure, class.ansi), class.global);
+        self.procedures.start(&mut window, (class.fields.procedure, class.ansi), class.system);
         let Some(hwnd) = self.windows.add(window) else {
             self.set_last_error(ERROR_NOT_ENOUGH_MEMORY);
             return Status(0);
@@ -5704,7 +5705,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         let hwnd = self.windows.full(a.get(0)).unwrap_or(a.get(0) as u32);
         // 字是哪一版、过程收哪一版的各看各的（[`base_nt::winproc`]），不一样的 user32 换
-        let ((procedure, takes_ansi), ansi) = self.procedures.called(procedure, a.get(6) as u32 != 0);
+        let ((procedure, takes_ansi), ansi) =
+            self.procedures.called(procedure, a.get(6) as u32 != 0, || self.windows.with(u64::from(hwnd), |w| w.first));
         let (message, w, l) = (a.get(1) as u32, a.get(2), a.get(3));
         let block = crate::wine::call_window_proc_params(procedure, hwnd, message, w, l, ansi, takes_ansi);
         Status(u32::from(self.memory.write(a.get(4), &block)))

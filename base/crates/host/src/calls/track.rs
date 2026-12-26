@@ -1155,7 +1155,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             max_position: (-1, -1),
             ..Window::default()
         };
-        self.procedures.start(&mut window, (class.fields.procedure, class.ansi), class.global);
+        self.procedures.start(&mut window, (class.fields.procedure, class.ansi), class.system);
         self.windows.add(window)
     }
 

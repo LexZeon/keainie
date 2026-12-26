@@ -224,10 +224,10 @@ zerobits.c	zerobits/windows-2025.tsv	244	-lntdll
 zerobits.c	zerobits/windows-2025.tsv	175	-m32 -lntdll
 # ansi* 几份：窗口过程分 A 版、W 版。自带的控件只跑 W 版的过程，用另一版问来的地址和真 Windows 不全一样，所以总分不满，哪些、为什么写在各自的 known 里；
 # 数的底管的是字对不对、有没有写到界外。ansitext、ansinote 两种位数都对 64 位的答案：32 位的真 Windows 有几行字会乱、会写到界外，不学它乱
-ansiproc.c	ansiproc/windows-2025.tsv	282	-lgdi32
-ansiproc.c	small32/ansiproc.windows-2025.txt	272	-m32 -lgdi32
-ansitext.c	ansitext/windows-2025.tsv	362	-lgdi32
-ansitext.c	ansitext/windows-2025.tsv	362	-m32 -lgdi32
+ansiproc.c	ansiproc/windows-2025.tsv	310	-lgdi32
+ansiproc.c	small32/ansiproc.windows-2025.txt	297	-m32 -lgdi32
+ansitext.c	ansitext/windows-2025.tsv	364	-lgdi32
+ansitext.c	ansitext/windows-2025.tsv	364	-m32 -lgdi32
 ansidlg.c	ansidlg/windows-2025.tsv	13	-lcomctl32 -lgdi32
 ansidlg.c	small32/ansidlg.windows-2025.txt	13	-m32 -lcomctl32 -lgdi32
 ansinote.c	ansinote/windows-2025.tsv	216	-lcomctl32 -lgdi32
@@ -239,6 +239,9 @@ ansiold.c	ansiold/windows-2025.tsv	295	-lcomctl32 -lgdi32
 ansiold.c	small32/ansiold.windows-2025.txt	295	-m32 -lcomctl32 -lgdi32
 ansilayer.c	ansilayer/windows-2025.tsv	288	-lgdi32
 ansilayer.c	ansilayer/windows-2025.tsv	288	-m32 -lgdi32
+# procways：程序套子类的走法全表，哪一版问、装、叫，一格一行；对的格子一格也不许少，不一样的是哪几类写在 procways/known
+procways.c	procways/windows-2025.tsv	5570	-lgdi32
+procways.c	small32/procways.windows-2025.txt	4796	-m32 -lgdi32
 # langtype 的答案哪些是问来的、哪些是照文档填的，写在题头；中、日、韩少的七行是一条消息里放两个字节还是分两条，也写在那里
 langtype.c	langtype/answers.tsv	170	lang=ru-RU -lgdi32 -ladvapi32
 langtype.c	langtype/answers.tsv	170	lang=el-GR -lgdi32 -ladvapi32
