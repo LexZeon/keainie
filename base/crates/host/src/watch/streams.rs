@@ -3,9 +3,10 @@
 //!
 //! - 量过：一个进程起到第 513 条流就起不来，一条流听几十个文件夹没事，所有的都塞进一条偶尔会说漏了。所以头 [`GROUP`] 个文件夹各起一条，
 //!   攒够了合成一条；同一个文件夹的几个监看用同一条。
-//! - 流起来以后不能再加文件夹，合并是起一条新的、和旧的一起听，旧的听完了（听到自己的 [`OVER`]）再换过去（[`leave`]）。
-//!   新的起来以前的事只有旧的听得到，所以没听到就不换：电脑忙的时候 Mac 说事晚好几秒（本机量过：三个进程各盯 600 个文件夹，
-//!   中位 2.2 秒、最长 3.4 秒），到点硬换会悄悄漏掉刚开始盯就写的。实在等不来的（[`LATE`]），叫程序自己从头看。
+//! - 流起来以后不能再加文件夹，合并是起一条新的、和旧的一起听：新的听得见了（听到自己的 [`AWAKE`]），才在旧的里放 [`OVER`]，
+//!   旧的听到它、说完了再换过去（[`leave`]）。新的听得见以前的事只有旧的听得到，所以没听到就不换：电脑忙的时候 Mac 说事晚好几秒
+//!   （本机量过：三个进程各盯 600 个文件夹，中位 2.2 秒、最长 3.4 秒），到点硬换会悄悄漏掉刚开始盯就写的。实在等不来的
+//!   （[`LATE`]），叫程序自己从头看。
 //! - 流起来的时候，起来以前的事还会晚到，照编号、照时间都分不开。每个监看开始以后在流自己的小文件夹里建一个文件，它的事件编号就是界：
 //!   编号小的都是开始盯以前的事。量过，存盘、删、改名各四十遍，前后一条不差，被盯的文件夹在另一个盘上也一样；平均十几毫秒听到。
 
@@ -48,6 +49,9 @@ const MARKS: &str = "keainie-watch-marks";
 /// 让一条流说「前面的都说完了」的记号。编号不一定照发生的先后（[`Watcher::after_all`](base_nt::notify::Watcher::after_all)），
 /// 排到它后面的，新的流也听得到（忙时四万六千对里八件，都听到了；本机量过）
 const OVER: &str = "over";
+/// 合成的那条听得见了没有，拿这个记号问。刚起的流，系统忙的时候头几秒的事一件都不说，这时候放的记号也一起丢了（不经底座直接听也
+/// 这样，本机量过），所以没听到就再放一个（[`tidy`]）
+const AWAKE: &str = "awake";
 /// 隔多久收拾一次（[`tidy`]）
 const TIDY_EVERY: Duration = Duration::from_millis(500);
 /// 记号最多等这么久，再不来就当漏了，叫程序自己从头看。平常十几毫秒，忙的时候几秒，fseventsd 忙不过来时量到过三十几秒；
@@ -168,8 +172,18 @@ struct Stream {
     marks: Option<PathBuf>,
     /// 哪个文件夹是谁在听
     heard_by: HashMap<PathBuf, Vec<Arc<Shared>>>,
-    /// 什么时候起在等它听完、好换到合成的那条
-    leaving: Option<Instant>,
+    /// 在等它听完，好换到合成的那条
+    leaving: Option<Leaving>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Leaving {
+    /// 什么时候起在等：先等合成的那条听得见，再从头等它自己说完，各最多 [`LATE`]
+    since: Instant,
+    /// 合成的是哪条
+    to: usize,
+    /// 那条听得见了，[`OVER`] 放好了。没放的还只有它在听，不能走
+    asked: bool,
 }
 
 /// 听到的一件
@@ -331,7 +345,7 @@ impl Streams {
         self.all.iter().filter(|(_, stream)| stream.leaving.is_some()).map(|(number, _)| *number)
     }
 
-    /// 只听一个文件夹的攒够了，合成一条：新的先起来，旧的各放一个 [`OVER`]，听到了再换。放不了记号的说不清听没听完，不换
+    /// 只听一个文件夹的攒够了，合成一条：新的先起来，听得见了再一条条换（[`hand_over`]）。放不了记号的说不清听没听完，不换
     fn gather(&mut self) {
         let single = |(number, stream): (&usize, &Stream)| {
             (stream.roots.len() == 1 && stream.leaving.is_none() && stream.marks.is_some()).then_some(*number)
@@ -342,13 +356,15 @@ impl Streams {
         }
         let roots = singles.iter().flat_map(|number| self.all[number].roots.clone()).collect();
         let Some(group) = self.add(roots) else { return };
+        // 拿着流的锁：听到它的要等这里都换好了才分得出去（[`tell`]）
+        if self.all[&group].mark(AWAKE).is_none() {
+            self.all.remove(&group).into_iter().for_each(Stream::stop);
+            return;
+        }
+        let leaving = Leaving { since: Instant::now(), to: group, asked: false };
         for number in singles {
             let Some(old) = self.all.get_mut(&number) else { continue };
-            // 拿着流的锁：听到它的要等这里都换好了才分得出去（[`tell`]）
-            if old.mark(OVER).is_none() {
-                continue;
-            }
-            old.leaving = Some(Instant::now());
+            old.leaving = Some(leaving);
             let heard_by = old.heard_by.clone();
             let mut moving = HashMap::new();
             for (root, all) in heard_by {
@@ -364,6 +380,8 @@ impl Streams {
         // 一个都没换过来
         if self.all.get(&group).is_some_and(|new| new.heard_by.is_empty()) {
             self.all.remove(&group).into_iter().for_each(Stream::stop);
+            let olds = self.all.values_mut().filter(|old| old.leaving.is_some_and(|leaving| leaving.to == group));
+            olds.for_each(|old| old.leaving = None);
         }
         tidy_later();
     }
@@ -385,7 +403,7 @@ impl Streams {
 /// `shared` 从现在起听 `root`：已经有流听着它的一起用，没有就起一条。已经关了的、起不来的答 false。
 /// `mark` 是要放的记号；放不了的叫它不用等。搬了家的在队列上叫，没有记号
 pub(super) fn join(shared: &Arc<Shared>, root: &Path, mark: Option<u64>) -> bool {
-    let end = Instant::now() + LATE + 2 * TIDY_EVERY;
+    let end = Instant::now() + 2 * (LATE + TIDY_EVERY);
     let (mut streams, number) = loop {
         let mut streams = streams();
         let ready = |(number, stream): (&usize, &Stream)| {
@@ -439,10 +457,24 @@ pub(super) fn quit(shared: &Arc<Shared>, keep: impl Fn(usize, &Path) -> bool) {
     empty.into_iter().for_each(Stream::stop);
 }
 
-/// 旧的流听完了：听它的都换到合成的那条。`lost` 是没等到，可能有事只有它知道，叫程序自己从头看。只在队列上叫
+/// 合成的 `group` 听得见了：合到它的旧流各放一个 [`OVER`]。放不了的说不清听没听完，当漏了。只在队列上叫
+fn hand_over(group: usize) {
+    let mut lost = Vec::new();
+    for (number, old) in &mut streams().all {
+        let Some(leaving) = old.leaving.filter(|leaving| leaving.to == group && !leaving.asked) else { continue };
+        match old.mark(OVER) {
+            Some(_) => old.leaving = Some(Leaving { since: Instant::now(), asked: true, ..leaving }),
+            None => lost.push(*number),
+        }
+    }
+    lost.into_iter().for_each(|number| leave(number, true));
+}
+
+/// 旧的流听完了：听它的都换到合成的那条，那条还听不见的不换。`lost` 是等不了了，可能有事只有它知道，叫程序自己从头看。只在队列上叫
 fn leave(number: usize, lost: bool) {
     let mut streams = streams();
-    if streams.all.get(&number).is_none_or(|stream| stream.leaving.is_none()) {
+    let done = |stream: &Stream| stream.leaving.is_some_and(|leaving| leaving.asked || lost);
+    if !streams.all.get(&number).is_some_and(done) {
         return;
     }
     let Some(old) = streams.all.remove(&number) else { return };
@@ -467,20 +499,29 @@ pub(super) fn tidy_later() {
 
 static TIDYING: AtomicBool = AtomicBool::new(false);
 
-/// 没等到记号的不等了，搬家以前的流、合并以前的流到点不听了
+/// 没等到记号的不等了，搬家以前的流、合并以前的流到点不听了；合成的还没听得见的，再问一声
 unsafe extern "C" fn tidy(_: *mut c_void) {
     TIDYING.store(false, Ordering::Release);
     let mut again = false;
     for shared in super::watched() {
         again |= shared.tidy();
     }
-    let leaving: Vec<(usize, Instant)> =
+    let leaving: Vec<(usize, Leaving)> =
         streams().all.iter().filter_map(|(number, stream)| Some((*number, stream.leaving?))).collect();
-    for (number, since) in leaving {
+    let mut deaf = HashSet::new();
+    for (number, Leaving { since, to, asked }) in leaving {
         if since.elapsed() >= LATE {
             leave(number, true);
-        } else {
-            again = true;
+            continue;
+        }
+        again = true;
+        if !asked {
+            deaf.insert(to);
+        }
+    }
+    for group in deaf {
+        if let Some(group) = streams().all.get(&group) {
+            group.mark(AWAKE);
         }
     }
     if again {
@@ -594,7 +635,7 @@ fn plain(mut batch: Vec<Heard>) -> Vec<Heard> {
 /// 一批分给各个监看
 fn tell(number: usize, batch: &[Heard]) {
     let mut all: Vec<(Arc<Shared>, Vec<Said>)> = Vec::new();
-    let mut over = false;
+    let (mut awake, mut over) = (false, false);
     {
         let mut streams = streams();
         // 已经停了的
@@ -605,7 +646,8 @@ fn tell(number: usize, batch: &[Heard]) {
                 None => all.push((shared.clone(), vec![said])),
             };
         for Heard { path, flags, id, file } in batch {
-            // 说漏了不一定说得清漏了哪里：听这条流的都算漏了。[`OVER`] 可能也在里头，不等它了：程序会自己从头看，以后的有新的那条说
+            // 说漏了不一定说得清漏了哪里：听这条流的都算漏了。放过的 [`OVER`] 可能也在里头，不等它了：程序会自己从头看，
+            // 以后的有新的那条说
             if flags & LOST != 0 {
                 stream.heard_by.values().flatten().for_each(|shared| tell(shared, Said::Lost));
                 over = true;
@@ -615,6 +657,8 @@ fn tell(number: usize, batch: &[Heard]) {
                 MARKS_COME.store(true, Ordering::Relaxed);
                 if name == Path::new(OVER) {
                     over = true;
+                } else if name == Path::new(AWAKE) {
+                    awake = true;
                 } else if let Some(mark) = name.to_str().and_then(|name| name.parse().ok()) {
                     stream.heard_by.values().flatten().for_each(|shared| tell(shared, Said::Mark(mark, *id)));
                 }
@@ -632,6 +676,9 @@ fn tell(number: usize, batch: &[Heard]) {
     }
     for (shared, saids) in all {
         shared.heard(number, saids);
+    }
+    if awake {
+        hand_over(number);
     }
     if over {
         leave(number, false);
@@ -658,7 +705,11 @@ pub(super) fn give_up() {
 pub(super) mod slow {
     use super::*;
 
-    type Kept = Vec<(usize, Vec<Heard>)>;
+    /// 扣着的，只扣号不比 `from` 小的流
+    struct Kept {
+        from: usize,
+        all: Vec<(usize, Vec<Heard>)>,
+    }
     static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
 
     fn kept() -> MutexGuard<'static, Option<Kept>> {
@@ -670,15 +721,35 @@ pub(super) mod slow {
     pub struct Slow;
 
     pub fn begin() -> Slow {
-        *kept() = Some(Vec::new());
+        *kept() = Some(Kept { from: 0, all: Vec::new() });
         Slow
+    }
+
+    /// 只扣以后新起的流
+    pub fn begin_next() -> Slow {
+        let from = streams().next;
+        *kept() = Some(Kept { from, all: Vec::new() });
+        Slow
+    }
+
+    /// 扣着的都丢掉：不是说得晚，是哑了
+    pub fn forget() {
+        kept().iter_mut().for_each(|kept| kept.all.clear());
+    }
+
+    /// 装成 Mac 说 `number` 这条流漏了
+    pub fn lose(number: usize) {
+        unsafe extern "C" fn say(number: *mut c_void) {
+            tell(number as usize, &[Heard { path: PathBuf::new(), flags: LOST, id: 0, file: None }]);
+        }
+        on_queue(say, number);
     }
 
     impl Drop for Slow {
         fn drop(&mut self) {
             unsafe extern "C" fn say(_: *mut c_void) {
-                let all = kept().take();
-                all.into_iter().flatten().for_each(|(number, batch)| tell(number, &plain(batch)));
+                let all = kept().take().map_or(Vec::new(), |kept| kept.all);
+                all.into_iter().for_each(|(number, batch)| tell(number, &plain(batch)));
             }
             on_queue(say, 0);
         }
@@ -686,19 +757,23 @@ pub(super) mod slow {
 
     /// 扣着的里有没有说 `path` 出过 `flags` 这样的事
     pub fn has(path: &Path, flags: u32) -> bool {
-        kept().iter().flatten().flat_map(|(_, batch)| batch).any(|one| one.path == path && one.flags & flags != 0)
+        any(|one| one.path == path && one.flags & flags != 0)
     }
 
     /// `mark` 号记号扣着了没有
     pub fn has_mark(mark: u64) -> bool {
         let name = mark.to_string();
-        kept().iter().flatten().flat_map(|(_, batch)| batch).any(|one| one.path.ends_with(&name))
+        any(|one| one.path.ends_with(&name))
+    }
+
+    fn any(is: impl Fn(&Heard) -> bool) -> bool {
+        kept().iter().flat_map(|kept| &kept.all).flat_map(|(_, batch)| batch).any(is)
     }
 
     /// 扣着的里说 `path` 的挪到最后：Mac 给的编号颠倒了，记号先来、以前的事后来
     pub fn put_off(path: &Path) {
         let mut kept = kept();
-        let Some(all) = kept.as_mut() else { return };
+        let Some(Kept { all, .. }) = kept.as_mut() else { return };
         let mut later = Vec::new();
         for (number, batch) in all.iter_mut() {
             let (off, stay): (Vec<_>, _) = std::mem::take(batch).into_iter().partition(|one| one.path == path);
@@ -712,11 +787,11 @@ pub(super) mod slow {
 
     pub(super) fn keep(number: usize, batch: Vec<Heard>) -> Option<Vec<Heard>> {
         match &mut *kept() {
-            Some(all) => {
-                all.push((number, batch));
+            Some(kept) if number >= kept.from => {
+                kept.all.push((number, batch));
                 None
             }
-            None => Some(batch),
+            _ => Some(batch),
         }
     }
 }
